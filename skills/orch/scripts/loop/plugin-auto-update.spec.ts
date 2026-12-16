@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test } from '../../tests/helpers/lock-test.ts'
+import { pruneWithoutSessions } from '../../tests/helpers/plugin-prune.ts'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { acquireUpdateLock, comparePluginVersion, configDirs, distinctConfigDirs, readUpdateReport, updatePlugins, UPDATE_MS } from './plugin-auto-update.ts'
+import { acquireUpdateLock, comparePluginVersion, configDirs, distinctConfigDirs, readUpdateReport, updatePlugins as update, UPDATE_MS } from './plugin-auto-update.ts'
+
+const updatePlugins = (options: Parameters<typeof update>[0]) => update({ ...options, prune: pruneWithoutSessions })
 
 const SHA = 'a'.repeat(40)
 function fixture(t: { after: (fn: () => void) => void }) {

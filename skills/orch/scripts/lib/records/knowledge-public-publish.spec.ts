@@ -11,6 +11,7 @@ import { withGitHub } from '../github/port.ts'
 import { type RunOptions, withRun } from '../proc.ts'
 import { readRequestStrict } from '../coordinator/requests.ts'
 import { MemoryGitHub } from '../../../tests/fixtures/github-memory-model.ts'
+import { withRepoGitTop } from '../../../tests/helpers/repo-path-test.ts'
 import { PublicGit } from '../../../tests/helpers/public-git.ts'
 import { previewSha } from '../board/approvals.ts'
 import { collectPr, inspectPush, originRef, publishOne, publishPlace, type PublishPlace, replyAll } from './knowledge-public-publish.ts'
@@ -29,7 +30,7 @@ beforeEach(() => {
   gh = new MemoryGitHub()
 })
 afterEach(() => rmSync(sandbox, { recursive: true, force: true }))
-const test = (name: string, body: () => void | Promise<void>) => nodeTest(name, () => withRun(fake.runner, () => withGitHub(gh, body)))
+const test = (name: string, body: () => void | Promise<void>) => nodeTest(name, () => withRepoGitTop(() => withRun(fake.runner, () => withGitHub(gh, body))))
 
 const LINK = 'https://example.com/docs 공식 문서'
 const cand = (id: string, topic: string, fact = `${topic} 설정 화면 위치는 Settings 다`): PayloadCandidate => ({

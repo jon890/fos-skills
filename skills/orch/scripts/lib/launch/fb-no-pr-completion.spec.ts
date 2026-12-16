@@ -24,6 +24,7 @@ beforeEach((t) => {
   process.env.GIT_CEILING_DIRECTORIES = repo
   bin = fakeCommandRules(repo, 'orca', [])
   process.env.ORCA = bin.path
+  process.env.GH = fakeCommandRules(repo, 'gh', [{ args: ['pr', 'list'], stdout: '[]' }]).path
   mkdirSync(join(repo, '.orch', 'state', 'done-seen'), { recursive: true })
   writeFileSync(join(repo, '.orch', 'state', 'done-seen', 'R.json'), JSON.stringify({ ids: ['old'], last: '2026-12-06T00:00:00Z', suspects: [], events: [] }))
   bin.setRules([

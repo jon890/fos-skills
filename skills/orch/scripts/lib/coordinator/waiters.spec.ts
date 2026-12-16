@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, before, describe, test } from 'node:test'
+import { after, before, describe } from 'node:test'
+import { fakeCommand, test } from '../../../tests/helpers/command-test.ts'
 import { waiterPids } from './waiters.ts'
 
 let dir: string
@@ -18,11 +19,7 @@ after(() => {
 })
 
 function fakePs(out: string, code = 0): void {
-  const bin = join(dir, 'ps')
-  writeFileSync(join(dir, 'ps.out'), out)
-  writeFileSync(bin, `#!/bin/sh\ncat "${join(dir, 'ps.out')}"\nexit ${code}\n`)
-  chmodSync(bin, 0o755)
-  process.env.PS = bin
+  process.env.PS = fakeCommand(join(dir, 'ps'), () => ({ code, stdout: out }))
 }
 
 describe('waiterPids', () => {

@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { utimesSync } from 'node:fs'
-import { afterEach, beforeEach } from 'node:test'
-import { test } from '../../../tests/helpers/command-test.ts'
+import { afterEach, beforeEach, type TestContext } from 'node:test'
+import { test as commandTest } from '../../../tests/helpers/command-test.ts'
 import { withRepoPathGit } from '../../../tests/helpers/repo-path-test.ts'
+import { withGitHub } from '../github/port.ts'
 import {
   MAX_MESSAGE_LIMIT,
   MESSAGE_LIMIT,
@@ -29,6 +30,8 @@ beforeEach(() => {
   f.config()
 })
 afterEach(() => f.close())
+
+const test = (name: string, body: (context: TestContext) => unknown) => commandTest(name, (context) => withGitHub(f.github, () => body(context)))
 
 test('필수 관측값과 PR 제목, 요청·effective·행을 보존하며 본문과 비용은 남기지 않는다', async () => {
   f.state.pr.title = '목록에 보일 PR 제목'

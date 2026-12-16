@@ -1,7 +1,7 @@
 // lib/launch/worker-path.ts 가 worker 셸의 PATH 에서 orch 실행기를 찾는지 본다. 가짜 셸과 임시 HOME 만 쓴다.
 
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
@@ -15,16 +15,20 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
-// 받은 인자와 PATH 환경 변수를 기록하고, 설정 파일이 낸 출력 뒤에 표지와 정한 PATH 를 내는 가짜 셸. 이름이 셸 종류를 정한다
-function fakeShell(name: string, printed: string, exit = 0): { shell: string; record: string } {
-  const dir = join(tmp, `sh-${name}`)
-  mkdirSync(dir, { recursive: true })
-  const shell = join(dir, name)
-  const record = join(tmp, `record-${name}`)
-  writeFileSync(shell, `#!/bin/sh\nprintf '%s|%s' "$*" "\${PATH-unset}" > '${record}'\n[ ${exit} -eq 0 ] && printf '%s\\n__ORCH_PATH__%s' 'rc 가 낸 출력 /fake/bin' '${printed}'\nexit ${exit}\n`)
-  chmodSync(shell, 0o755)
-  return { shell, record }
+// 로그인 셸이 본 인자와 환경을 확인하고 정해 둔 출력으로 답한다.
+function fakeShell(name: string, printed: string, status = 0) {
+  const shell = join(tmp, name)
+  const probe: NonNullable<Parameters<typeof workerShellPath>[1]> = (file, args, env) => {
+    assert.equal(file, shell)
+    assert.equal(args[0], '-lc')
+    assert.match(args[1], /__ORCH_PATH__.*"\$PATH"/)
+    assert.equal(env.PATH, undefined)
+    return { status, stdout: `rc 가 낸 출력 /fake/bin\n__ORCH_PATH__${printed}` }
+  }
+  return { shell, probe }
 }
+
+const missingShell = () => ({ status: null, stdout: '' })
 
 function home(withCopy: boolean): string {
   const h = join(tmp, 'home')
@@ -35,21 +39,23 @@ function home(withCopy: boolean): string {
 
 describe('workerShellPath', () => {
   test('ORCH_WORKER_PATH 가 있으면 셸을 열지 않고 그 값을 낸다', () => {
-    assert.equal(workerShellPath({ ORCH_WORKER_PATH: '/a:/b', ORCH_WORKER_SHELL: join(tmp, 'none') }), '/a:/b')
+    assert.equal(
+      workerShellPath({ ORCH_WORKER_PATH: '/a:/b', ORCH_WORKER_SHELL: join(tmp, 'none') }, () => assert.fail('셸을 열었다')),
+      '/a:/b',
+    )
   })
 
   test('셸 종류와 무관하게 -lc 로 PATH 없이 띄우고 표지 뒤의 PATH 만 읽는다', () => {
     for (const name of ['zsh', 'bash']) {
       const fake = fakeShell(name, '/z/bin:/usr/bin')
-      assert.equal(workerShellPath({ ORCH_WORKER_SHELL: fake.shell, PATH: '/coordinator/only' }), '/z/bin:/usr/bin')
-      // 셸이 PATH 가 없을 때 스스로 정하는 기본값은 막지 못한다. 코디네이터의 PATH 가 새지 않았는지만 본다
-      assert.match(readFileSync(fake.record, 'utf8'), /^-lc .*\|(?!.*coordinator)/)
+      assert.equal(workerShellPath({ ORCH_WORKER_SHELL: fake.shell, PATH: '/coordinator/only' }, fake.probe), '/z/bin:/usr/bin')
     }
   })
 
   test('셸이 실패하거나 없으면 null 이다', () => {
-    assert.equal(workerShellPath({ ORCH_WORKER_SHELL: fakeShell('zsh', '', 1).shell }), null)
-    assert.equal(workerShellPath({ ORCH_WORKER_SHELL: join(tmp, 'none') }), null)
+    const failed = fakeShell('zsh', '', 1)
+    assert.equal(workerShellPath({ ORCH_WORKER_SHELL: failed.shell }, failed.probe), null)
+    assert.equal(workerShellPath({ ORCH_WORKER_SHELL: join(tmp, 'none') }, missingShell), null)
   })
 })
 
@@ -63,7 +69,7 @@ describe('checkWorkerOrch', () => {
   test('코디네이터 프로세스의 PATH 에 실행기가 있어도 worker 셸에 없으면 막는다', () => {
     const coordinator = workerPathWithOrch(tmp)
     const shell = fakeShell('zsh', '/usr/bin:/bin')
-    const r = checkWorkerOrch({ PATH: coordinator, ORCH_WORKER_SHELL: shell.shell }, home(false))
+    const r = checkWorkerOrch({ PATH: coordinator, ORCH_WORKER_SHELL: shell.shell }, home(false), shell.probe)
     assert.equal(r.ok, false)
   })
 
@@ -105,7 +111,7 @@ describe('checkWorkerOrch', () => {
   })
 
   test('셸을 열지 못하면 그 이유를 낸다', () => {
-    const r = checkWorkerOrch({ ORCH_WORKER_SHELL: join(tmp, 'none') }, home(false))
+    const r = checkWorkerOrch({ ORCH_WORKER_SHELL: join(tmp, 'none') }, home(false), missingShell)
     assert.equal(r.ok, false)
     assert.match(!r.ok ? r.reason : '', /PATH 를 읽지 못했다/)
   })

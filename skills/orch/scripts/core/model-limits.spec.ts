@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { withRun } from '../lib/proc.ts'
 import { test } from 'node:test'
 import { tempDir } from '../../../../modules/testkit/temp.ts'
 import { chooseWithinLimits, exhaustedWindows, refusalLines } from './model-limits.ts'
@@ -99,18 +101,23 @@ test('Claude 공유 캐시의 계정 귀속, 오래된 성공 값과 모델별 �
   assert.ok(readClaudeLimits(account, () => 'b'.repeat(64))('fable').unknown)
   const module = join(root, 'fake-omc', 'dist', 'hud', 'usage-api.js')
   assert.match(readFileSync(module, 'utf8'), /CLAUDE_CONFIG_DIR/)
-  writeFileSync(
-    module,
-    `export function getUsageCredentialIdentity() {
-    return process.env.CLAUDE_CONFIG_DIR === ${JSON.stringify(home + '/')} ? '${CREDENTIAL_ID}' : null
-  }`,
+  withRun(
+    (argv, opts) => {
+      assert.equal(argv[0], process.execPath)
+      assert.equal(argv.at(-1), pathToFileURL(module).href)
+      assert.equal(opts?.env?.CLAUDE_CONFIG_DIR, home + '/')
+      return { code: 0, stdout: CREDENTIAL_ID, stderr: '', timedOut: false }
+    },
+    () => assert.equal(readClaudeIdentity({ ...account, configDir: home + '/' }), CREDENTIAL_ID),
   )
-  assert.equal(readClaudeIdentity({ ...account, configDir: home + '/' }), CREDENTIAL_ID)
   const key = 'CLAUDE_CODE_OAUTH_TOKEN'
   const original = process.env[key]
   process.env[key] = 'fake-override'
   try {
-    assert.equal(readClaudeIdentity(account), null)
+    withRun(
+      () => assert.fail('인증 환경을 덮은 상태에서 조회했다'),
+      () => assert.equal(readClaudeIdentity(account), null),
+    )
   } finally {
     if (original === undefined) delete process.env[key]
     else process.env[key] = original

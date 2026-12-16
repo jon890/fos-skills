@@ -4,7 +4,7 @@
 //   process.argv  [node, argv[0], ...argv.slice(1)]. 그래서 본문의 process.argv.slice(2) 가 받은 인자다
 //   process.env   지금 환경 위에 opts.env 를 덮은 것. 값이 undefined 인 키는 지운다
 //   출력          console, process.stdout.write, process.stderr.write, require('node:fs').writeSync(1 이나 2) 를 결과로 모은다
-//   입력          require('node:fs').readFileSync(0) 은 opts.input 이다
+//   입력          require('node:fs').readFileSync(0) 과 process.stdin 의 data 한 덩어리는 opts.input 이다
 //   종료          process.exit(code) 나 process.exitCode. 본문이 던진 예외는 종료 코드 1 과 stderr 다
 // 동기 본문만 돈다. 비동기 출력, 신호, 자식 생명주기는 이 도우미의 범위가 아니다.
 // 본문이 require('node:child_process') 를 부르면 거절한다. 가짜가 몰래 실제 프로세스를 띄우지 않게 하려는 것이다.
@@ -51,6 +51,12 @@ export function runBody(body: string, argv: string[], opts: RunOptions = {}, mod
     pid: process.pid,
     ppid: process.pid,
     cwd: () => opts.cwd ?? process.cwd(),
+    stdin: {
+      on(event: string, receive: (chunk: Buffer) => void) {
+        if (event === 'data' && opts.input) receive(Buffer.from(opts.input))
+        return this
+      },
+    },
     stdout: { write: (data: string) => { output(1, data); return true } },
     stderr: { write: (data: string) => { output(2, data); return true } },
     exitCode: 0 as number | undefined,

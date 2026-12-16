@@ -4,9 +4,12 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
-import { updatePlugins } from './plugin-auto-update.ts'
+import { test } from '../../tests/helpers/lock-test.ts'
+import { pruneWithoutSessions } from '../../tests/helpers/plugin-prune.ts'
+import { updatePlugins as update } from './plugin-auto-update.ts'
 import type { RunOptions, RunResult } from '../lib/proc.ts'
+
+const updatePlugins = (options: Parameters<typeof update>[0]) => update({ ...options, prune: pruneWithoutSessions })
 
 const ORIGIN_HEAD = 'b'.repeat(40)
 const LOCAL_HEAD = 'a'.repeat(40)

@@ -260,6 +260,9 @@ describe('공개 여부 기억(REQ6)', () => {
 })
 
 describe('doctor 안내(REQ2)', () => {
+  const git = new MemoryGit()
+  const read = (...args: Parameters<typeof privateWordsLines>) => withGitExec(git.exec, () => privateWordsLines(...args))
+
   function home(words: string | null): void {
     const dir = mkdtempSync(join(tmp, 'home-'))
     if (words !== null) {
@@ -272,23 +275,23 @@ describe('doctor 안내(REQ2)', () => {
   test('공개 저장소에서 목록이 없으면 한 줄로 알리고, 있거나 비공개면 내지 않는다', () => {
     const dir = mkdtempSync(join(tmp, 'doctor-'))
     home(null)
-    const lines = privateWordsLines(dir, () => 'public')
+    const lines = read(dir, () => 'public')
     assert.match(lines[0], /^PRIVATE-WORDS-MISSING .*\.config\/orch\/private-words\.txt$/)
     assert.equal(lines.filter((line) => !line.startsWith('  ')).length, 1)
     home('# 비었다\n')
-    assert.equal(privateWordsLines(mkdtempSync(join(tmp, 'doctor-')), () => 'public').length, 2)
+    assert.equal(read(mkdtempSync(join(tmp, 'doctor-')), () => 'public').length, 2)
     assert.deepEqual(
-      privateWordsLines(mkdtempSync(join(tmp, 'doctor-')), () => 'private'),
+      read(mkdtempSync(join(tmp, 'doctor-')), () => 'private'),
       [],
     )
     assert.deepEqual(
-      privateWordsLines(mkdtempSync(join(tmp, 'doctor-')), () => 'unknown'),
+      read(mkdtempSync(join(tmp, 'doctor-')), () => 'unknown'),
       [],
     )
     home(`${WORD}\n`)
     let asked = false
     assert.deepEqual(
-      privateWordsLines(mkdtempSync(join(tmp, 'doctor-')), () => {
+      read(mkdtempSync(join(tmp, 'doctor-')), () => {
         asked = true
         return 'public'
       }),
@@ -302,7 +305,7 @@ describe('doctor 안내(REQ2)', () => {
     process.env.ORCH_MULTI_MAC_POLICY = policy([{ id: 'p', names: ['n'], addresses: ['a'], devices: [DEVICE] }])
     try {
       home(null)
-      const lines = privateWordsLines(mkdtempSync(join(tmp, 'doctor-')), () => 'public')
+      const lines = read(mkdtempSync(join(tmp, 'doctor-')), () => 'public')
       assert.match(lines[0] ?? '', /^PRIVATE-WORDS-MISSING /)
     } finally {
       process.env.ORCH_MULTI_MAC_POLICY = saved

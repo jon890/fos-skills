@@ -1,8 +1,9 @@
 import { join, resolve } from 'node:path'
 import type { TestContext } from 'node:test'
 import { matchRule, type FakeRule, type FakeCall, type FakeBin } from '../../../../modules/testkit/fake-bin.ts'
-import { childEnv, currentRunner, withRun, type RunOptions, type Runner, type RunResult } from '../../scripts/lib/proc.ts'
+import { childEnv, currentRunner, runAsync, withRun, withRunAsync, type RunOptions, type Runner, type RunResult } from '../../scripts/lib/proc.ts'
 import { test as repoTest } from './repo-path-test.ts'
+import { runBody } from '../fixtures/node-body.ts'
 
 const commands = new Map<string, Runner>()
 
@@ -10,6 +11,10 @@ const commands = new Map<string, Runner>()
 export function fakeCommand(file: string, answer: (args: string[], opts?: RunOptions) => Partial<RunResult>): string {
   commands.set(file, ([, ...args], opts) => ({ code: 0, stdout: '', stderr: '', timedOut: false, ...answer(args, opts) }))
   return file
+}
+
+export function fakeNodeCommand(file: string, body: string): string {
+  return fakeCommand(file, (args, opts) => runBody(body, [file, ...args], opts))
 }
 
 export function fakeCommandRules(dir: string, name: string, rules: FakeRule[], { recordEnv = [] }: { recordEnv?: string[] } = {}): FakeBin {
@@ -36,7 +41,14 @@ export function test(name: string, body: (context: TestContext) => unknown): Pro
     const fallback = currentRunner()
     return withRun(
       (argv, opts) => (commands.get(argv[0]) ?? fallback)(argv, opts),
-      () => body(context),
+      () =>
+        withRunAsync(
+          async (argv, opts) => {
+            const answer = commands.get(argv[0])
+            return answer ? answer(argv, opts) : runAsync(argv, opts)
+          },
+          () => body(context),
+        ),
     )
   })
 }

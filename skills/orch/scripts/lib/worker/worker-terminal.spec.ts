@@ -2,17 +2,15 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { fakeCommand, fakeCommandRules, test } from '../../../tests/helpers/command-test.ts'
 import { APPROVAL_STATES, LIVE_STATES, lookupWorkerTerminals } from './worker-terminal.ts'
-import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
-import { linkBin } from '../../../../../modules/testkit/fake-bin.ts'
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
 const rows = (handles: string[], scope = 'all', next: string | null = null) =>
   envelope({ workers: handles.map((agentTerminalHandle) => ({ agentTerminalHandle, dispatchId: 'd' })), scope: { source: scope }, page: { nextCursor: next } })
 test('approval 은 released 를 읽고 hook 상태 목록은 읽지 않는다', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'worker-terminal-'))
   const old = process.env.ORCA
-  const fake = fakeBin(dir, 'orca', [{ args: ['released'], stdout: rows(['term_w']) }, { stdout: rows([]) }])
+  const fake = fakeCommandRules(dir, 'orca', [{ args: ['released'], stdout: rows(['term_w']) }, { stdout: rows([]) }])
   process.env.ORCA = fake.path
   try {
     const hook = await lookupWorkerTerminals(['term_w'], { states: LIVE_STATES })
@@ -28,7 +26,7 @@ test('approval 은 released 를 읽고 hook 상태 목록은 읽지 않는다', 
 test('bound 조회는 다른 Run 의 모든 상태와 페이지를 읽는다', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'worker-terminal-'))
   const old = process.env.ORCA
-  const fake = fakeBin(dir, 'orca', [
+  const fake = fakeCommandRules(dir, 'orca', [
     { args: ['run-list'], stdout: envelope({ runs: [{ id: 'other' }], nextCursor: null }) },
     { args: ['--run', 'other', '--cursor', 'next'], stdout: rows(['term_w'], 'flag') },
     { args: ['--run', 'other'], stdout: rows([], 'flag', 'next') },
@@ -45,7 +43,7 @@ test('bound 조회는 다른 Run 의 모든 상태와 페이지를 읽는다', a
     assert.ok(!timed.ok && timed.timeout)
     fake.setRules([{ stdout: envelope({ workers: {} }) }])
     assert.equal((await lookupWorkerTerminals(['term_w'], { states: APPROVAL_STATES })).ok, false)
-    process.env.ORCA = linkBin(dir, 'slow-orca', 'setTimeout(() => console.log(JSON.stringify({result:{workers:[],scope:{source:"all"}}})), 300)')
+    process.env.ORCA = fakeCommand(join(dir, 'slow-orca'), () => ({ code: 124, timedOut: true }))
     const slow = await lookupWorkerTerminals(['term_w'], { states: APPROVAL_STATES, deadline: Date.now() + 100 })
     assert.ok(!slow.ok && slow.timeout)
   } finally {

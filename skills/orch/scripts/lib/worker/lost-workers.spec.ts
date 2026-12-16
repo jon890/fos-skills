@@ -3,7 +3,7 @@ import { test } from '../../../tests/helpers/command-test.ts'
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tempDir } from '../../../../../modules/testkit/temp.ts'
-import { fakeBin, fakeCommandRules } from '../../../tests/fixtures/fake-bin.ts'
+import { fakeCommandRules } from '../../../tests/fixtures/fake-bin.ts'
 import { watchLost } from './lost-workers.ts'
 const env = { ...process.env }
 // 기록이 있는 Run 으로 만든다. 기록이 없으면 첫 판정이라 알리지 않는다.
@@ -100,8 +100,8 @@ test('끊김 알림에 그 워크트리를 작업 폴더로 둔 부모 없는 �
   ])
   process.env.ORCA = bin.path
   seen(repo)
-  process.env.PS = fakeBin(repo, 'ps', [{ stdout: '  77     1 node vitest --watch\n  78   900 zsh\n' }]).path
-  const lsof = fakeBin(repo, 'lsof', [{ stdout: `p77\nfcwd\nn${realpathSync(wt)}/pkg\n` }])
+  process.env.PS = fakeCommandRules(repo, 'ps', [{ stdout: '  77     1 node vitest --watch\n  78   900 zsh\n' }]).path
+  const lsof = fakeCommandRules(repo, 'lsof', [{ stdout: `p77\nfcwd\nn${realpathSync(wt)}/pkg\n` }])
   process.env.LSOF = lsof.path
   await watchLost(repo, 'R', 'main')
   const sent = bin.calls().find((c) => c.argv.includes('send'))
