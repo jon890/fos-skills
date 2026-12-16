@@ -1,0 +1,32 @@
+// 경로를 확인하는 테스트는 임시 폴더의 .git 표지를 읽는 대역을 쓴다.
+// 테스트가 직접 준 withRun 은 그대로 우선하고, 그 밖의 명령은 기존 실행 함수로 보낸다.
+import { test as nodeTest, type TestContext } from 'node:test'
+import { currentRunner, withRun } from '../../scripts/lib/proc.ts'
+import { repoGit } from './repo-git.ts'
+
+export function withRepoPathGit<T>(body: () => T): T {
+  const fallback = currentRunner()
+  const lookup = repoGit(fallback)
+  return withRun((argv, opts) => {
+    if (argv[0] === 'git' && argv[1] === '-C') {
+      const args = argv.slice(3)
+      const command = args.join(' ')
+      if (
+        command === 'rev-parse --path-format=absolute --git-common-dir' ||
+        command === 'rev-parse --git-dir' ||
+        command === 'rev-parse --show-toplevel' ||
+        command === 'rev-parse --path-format=absolute --git-path info/exclude' ||
+        (args.length === 4 && args[0] === 'check-ignore' && args[1] === '-q' && args[2] === '--no-index')
+      ) {
+        return lookup(argv, opts)
+      }
+    }
+    return fallback(argv, opts)
+  }, body)
+}
+
+export function test(name: string, body: (context: TestContext) => unknown): Promise<void> {
+  return nodeTest(name, async (context) => {
+    await withRepoPathGit(() => body(context))
+  })
+}

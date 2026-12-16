@@ -2,7 +2,8 @@
 // 스펙: docs/features/verify-worktree/spec.md 의 REQ3, REQ4, DECISION5. 줄 규칙은 scripts/cleanup/steps/output.ts 의 sweepLine 이 소유한다.
 
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { describe } from 'node:test'
+import { test } from '../../tests/helpers/repo-path-test.ts'
 import { exists, fx, git, gone, runSweep } from '../../tests/fixtures/cleanup-sweep.ts'
 import { sweepLine } from './cleanup-sweep.ts'
 import { VERIFY_TTL_MS, verifyPath, writeVerifyRecord } from '../lib/cleanup/verify-records.ts'

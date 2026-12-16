@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { test } from '../../../tests/helpers/repo-path-test.ts'
 import { workerSteps } from './board.ts'
 import { recordHistory } from '../../lib/launch/launch-history.ts'
 

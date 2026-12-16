@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { test } from '../../../tests/helpers/repo-path-test.ts'
 import { readGateActivity, recordGateWait } from './gate-activity.ts'
 import { nap } from '../../queue/steps/runtime.ts'
 

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { test, beforeEach, afterEach } from 'node:test'
+import { beforeEach, afterEach } from 'node:test'
+import { test } from '../../../tests/helpers/repo-path-test.ts'
 import { join } from 'node:path'
 import { tempDir } from '../../../../../modules/testkit/temp.ts'
 import { fakeBin, type FakeBin } from '../../../tests/fixtures/fake-bin.ts'

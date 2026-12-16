@@ -1,7 +1,8 @@
 // PR 없는 worker 의 완료를 정리가 지시서를 휴지통으로 옮긴 뒤에도 의심 완료로 분류하지 않는다.
 // 띄울 때 허락 줄의 PR 없음을 `completion: none` 으로 남기고(launch-worker), 완료 감시는 지시서보다 그 값을 먼저 본다
 import assert from 'node:assert/strict'
-import { test, beforeEach, afterEach } from 'node:test'
+import { beforeEach, afterEach } from 'node:test'
+import { test } from '../../../tests/helpers/repo-path-test.ts'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tempDir } from '../../../../../modules/testkit/temp.ts'

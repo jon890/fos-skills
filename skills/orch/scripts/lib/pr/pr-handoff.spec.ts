@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { test } from '../../../tests/helpers/repo-path-test.ts'
 import { cleanupPrHandoff } from './pr-handoff.ts'
 
 test('머지된 PR 폴더만 휴지통으로 옮기고 옛 파일은 개수만 센다', () => {
