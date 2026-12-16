@@ -5,28 +5,16 @@
 import * as fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { orchContext, orchOutput, takeEntrySignals } from '../../scripts/lib/bundle.ts'
+import { runProcess } from '../../scripts/lib/proc.ts'
 import type { RunResult } from '../../scripts/lib/proc.ts'
 import type { TickRunner } from '../../scripts/loop/lifecycle.ts'
 import { main, reportError } from '../../scripts/loop/orch-loop.ts'
 import { setLogFile } from '../../scripts/loop/steps/shared.ts'
 import { createStatefulRun } from './stateful-run.ts'
+import { loopFakeCommands } from '../helpers/loop-fake-commands.ts'
 import { withMemorySpec } from './github-spec.ts'
 
-export const statefulRun = createStatefulRun({
-  resolveCommand(argv, env) {
-    if (![env.GH, env.ORCA, env.PS].filter(Boolean).includes(argv[0])) return undefined
-    if (argv[0] === env.ORCA && env.FAKE_DIR && fs.existsSync(`${env.FAKE_DIR}/orca.json`)) {
-      try {
-        const state = JSON.parse(fs.readFileSync(`${env.FAKE_DIR}/orca.json`, 'utf8'))
-        if (state.sleep || state.slow_run_current) return undefined
-      } catch {
-        // 깨진 상태의 오류도 실제 가짜 자식이 명령 실패로 돌려주게 한다.
-        return undefined
-      }
-    }
-    return argv[0]
-  },
-})
+const statefulRun = createStatefulRun(loopFakeCommands, runProcess)
 
 const SELF = fileURLToPath(import.meta.url)
 

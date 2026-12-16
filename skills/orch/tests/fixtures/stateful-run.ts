@@ -1,5 +1,5 @@
 // 함수 평가에는 timeoutMs·input·maxBuffer 를 적용하지 않는다.
-// 지연·입력·출력 한도를 검증하는 가짜는 resolveCommand 에서 undefined 를 돌려 실제 실행으로 넘긴다.
+// 지연·입력·출력 한도가 필요한 호출은 resolveCommand 에서 undefined 를 돌려 호출자가 준 실행 함수에 넘긴다.
 // 동기 CommonJS 가짜 실행 파일만 같은 프로세스에서 평가한다.
 // 허용 목록·PATH 해석·실제 실행 조건은 호출자가 정한다.
 // argv/env/cwd, console·writeSync 출력과 exitCode/exit 만 지원한다.
@@ -10,7 +10,6 @@ import { Console } from 'node:console'
 import { createRequire } from 'node:module'
 import { isAbsolute } from 'node:path'
 import { Writable } from 'node:stream'
-import { runAsync, runProcess } from '../../scripts/lib/proc.ts'
 import type { AsyncRunner, RunOptions, RunResult, Runner } from '../../scripts/lib/proc.ts'
 
 const require = createRequire(import.meta.url)
@@ -19,15 +18,15 @@ type Options = {
   resolveCommand: (argv: string[], env: NodeJS.ProcessEnv) => string | undefined
 }
 
-export function createStatefulRun(options: Options): Runner {
+export function createStatefulRun(options: Options, fallback: Runner): Runner {
   const evaluate = createEvaluator(options)
-  return (argv: string[], opts: RunOptions = {}) => evaluate(argv, opts) ?? runProcess(argv, opts)
+  return (argv: string[], opts: RunOptions = {}) => evaluate(argv, opts) ?? fallback(argv, opts)
 }
 
-// runAsync 용(proc.ts 의 withRunAsync). 같은 프로세스에서 평가할 수 없는 명령은 runAsync 로 실제로 띄운다
-export function createStatefulAsyncRun(options: Options): AsyncRunner {
+// 비동기 호출도 같은 평가 규칙을 쓰고, 평가 밖의 호출은 주입받은 함수에 넘긴다.
+export function createStatefulAsyncRun(options: Options, fallback: AsyncRunner): AsyncRunner {
   const evaluate = createEvaluator(options)
-  return async (argv: string[], opts: RunOptions = {}) => evaluate(argv, opts) ?? runAsync(argv, opts)
+  return async (argv: string[], opts: RunOptions = {}) => evaluate(argv, opts) ?? fallback(argv, opts)
 }
 
 // 같은 프로세스에서 평가할 수 없으면 undefined 다

@@ -1,6 +1,6 @@
 // orch 스크립트가 다른 orch 스크립트(`node <scripts>/<경로>.ts ...`)를 자식으로 띄우는 자리에서, 그 자식도 GitHub 메모리 모델로 돌게 하는 실행기다(설계 DECISION8).
 // 비동기 실행기(runAsync 자리)는 그 모듈의 main 을 지금 프로세스의 같은 withGitHub 안에서 부른다. 출력은 받아 결과로 돌려준다.
-// 동기 자리(run)는 모듈을 동기로 불러올 수 없다. 그 자식은 github-memory-main.ts 나 memory-main.ts 로 띄운다.
+// 동기 자리(run)는 호출자가 넘긴 실행 함수에서 답한다.
 // orch 스크립트가 아닌 명령은 base 실행기로 넘긴다.
 import { resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
