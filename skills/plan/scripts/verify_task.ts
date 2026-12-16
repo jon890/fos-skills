@@ -25,6 +25,8 @@
 // 상한의 80% 를 넘을 때 경고, 상한을 넘을 때 위반으로 낸다. 수정 파일 하나의 추정은 MODIFIED_FILE_CAP 을 넘지 않는다.
 // 계수와 근거는 references/plan-size.md 가 소유한다.
 // 「패키지 클래스 상한」 이 있으면 신규 파일을 더한 폴더별 클래스 파일 수가 상한을 넘을 때 경고한다.
+// 오버레이에 「크기 검사 스크립트」 가 있으면 계획 폴더를 인자로 그 스크립트를 부른다. 표준 출력 한 줄이 경고 하나다.
+// 구현 후 검사(--audit)에서는 부르지 않는다. 계약은 references/monorepo.md 의 「크기 검사 스크립트」 가 소유한다.
 // `claude plugin test [dir]` 은 dir 아래의 `*.test.ts`, `*.test.tsx` 를 모두 실행하는 테스트 명령으로 본다.
 // 코드 변경에 테스트 파일이나 검증 스크립트 작업이 없으면 위반이다. phase 에 `**테스트 예외**: <사유>` 줄이 있으면 경고로 낮춘다.
 // 완료 표시는 요구하지 않는다. 계획의 수명은 references/plan-lifecycle.md 가 정한다.
@@ -58,7 +60,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { posix } from 'node:path'
-import { capture, isExpected, isMain, readTextFile, ValueError, write } from './io.ts'
+import { capture, isExpected, isMain, readTextFile, spawnSync, ValueError, write } from './io.ts'
 import { type Spec, parseCli, UsageError } from './cli.ts'
 import { run as checkFeature } from './check_feature.ts'
 import * as overlayValues from './overlay_values.ts'
@@ -1440,6 +1442,45 @@ export function checkPackageSize(path: string, entries: Set<string>, repo: strin
   }
 }
 
+const SIZE_CHECK_SCRIPT = '크기 검사 스크립트'
+// node 로 부르는 스크립트다. 그 외 경로는 bash 로 부른다
+const NODE_SCRIPT = /\.(?:[cm]?[jt]sx?)$/
+
+// 오버레이의 크기 검사 스크립트를 계획 폴더 인자로 부른다. 표준 출력의 빈 줄이 아닌 한 줄이 경고 하나다.
+// 종료 코드가 0 이 아니면 검사를 마치지 못한 사실을 경고로 더한다. 계획 검사의 위반으로는 세지 않는다.
+// 스크립트가 없으면 아무 것도 하지 않는다. 경로가 저장소 밖이거나 파일이 없으면 실행하지 않고 경고한다
+export function checkPlanSizeScript(repo: string, planRel: string, warnings: string[]): void {
+  const sub = overlayValues.targets(repo, [planRel])[0]
+  const [value, source] = overlayValues.lookup(repo, ['plan'], SIZE_CHECK_SCRIPT, sub)
+  if (value === null) return
+  for (const script of overlayValues.codes(value)) {
+    if (script.startsWith('/') || script.split('/').includes('..')) {
+      warnings.push(`${source} — 「${SIZE_CHECK_SCRIPT}」 는 저장소 루트 아래 경로여야 한다: ${script}`)
+      continue
+    }
+    const abs = pjoin(repo, script)
+    if (!isFile(abs)) {
+      warnings.push(`${source} — 「${SIZE_CHECK_SCRIPT}」 파일이 없다: ${script}`)
+      continue
+    }
+    const argv = NODE_SCRIPT.test(script) ? [process.execPath, abs, planRel] : ['bash', abs, planRel]
+    const done = spawnSync(argv[0], argv.slice(1), { cwd: repo, encoding: 'utf8' })
+    const stdout = typeof done.stdout === 'string' ? done.stdout : ''
+    for (const line of pySplitLines(normalizeNewlines(stdout))) {
+      const text = pyStrip(line)
+      if (text) warnings.push(text)
+    }
+    if (done.status === 0) continue
+    const stderr = typeof done.stderr === 'string' ? done.stderr : ''
+    const reason = pyStrip(stderr)
+      .split('\n')
+      .map((line) => pyStrip(line))
+      .find((line) => line !== '')
+    const status = done.status === null ? '실행하지 못함' : `종료 코드 ${done.status}`
+    warnings.push(`${planRel} — 크기 검사 스크립트 ${script} 가 ${status} 이다${reason ? `: ${reason}` : ''}`)
+  }
+}
+
 // 레포 설정의 PR 변경 파일 상한, 파일 길이 상한, PR 줄 수 상한, 패키지 클래스 상한을 읽는다. 없으면 null, 읽지 못하면 경고를 남기고 null 이다
 function repoLimits(repo: string, planDir: string, warnings: string[]): [Limit | null, [number, string[], string] | null, Limit | null, string[], [number, string[], string] | null] {
   const sub = overlayValues.targets(repo, [planDir])[0]
@@ -2311,6 +2352,7 @@ export function main(argv: string[]): number {
       if (!audit) {
         checkCallers(phaseEntries, repo, tasksDir, warnings)
         checkImportedTests(phaseEntries, repo, tasksDir, warnings)
+        checkPlanSizeScript(repo, planRel, warnings)
       }
     }
   } catch (error) {

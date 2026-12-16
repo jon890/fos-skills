@@ -2,10 +2,11 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { checkEstimatedSize, type Entry } from '../scripts/verify_task.ts'
+import { checkEstimatedSize, checkPlanSizeScript, type Entry } from '../scripts/verify_task.ts'
 import { MODIFIED_FILE_CAP, NEW_FILE_LINES } from '../scripts/pr_size.ts'
 import { number } from '../scripts/overlay_values.ts'
-import { Repo, verify, writePlan } from './fixtures.ts'
+import { useIo } from '../scripts/io.ts'
+import { Repo, VERIFY, verify, writePlan } from './fixtures.ts'
 
 const set = (entries: Entry[]) => new Set(entries.map(([rel, action]) => `${rel}\0${action}`))
 
@@ -304,4 +305,125 @@ test('패키지 클래스 대상이 없거나 상한을 읽지 못하면 알리�
   const broken = classRepo([['패키지 클래스 상한', '`abc`'], CLASS_ROWS[1]])
   writePlan(broken, 'plan1-a', [{ entries: [['app/a/application/New0.java', '신규']] }])
   assert.ok(verify(broken, ['plan1-a']).warnings.some((w) => w.includes('「패키지 클래스 상한」 을 읽지 못해')))
+})
+
+type SpawnCall = { command: string; args: string[]; cwd?: string }
+
+function sizeOverlay(repo: Repo, value: string): void {
+  repo.file('.claude/plan-overlay.md', `| 값 | 값 |\n| --- | --- |\n| 크기 검사 스크립트 | ${value} |\n`)
+}
+
+function withSpawn(respond: (call: SpawnCall) => { status: number | null; stdout?: string; stderr?: string }, body: (calls: SpawnCall[]) => void): void {
+  const calls: SpawnCall[] = []
+  const previous = useIo({
+    spawnSync: ((command: string, args: string[] = [], opts: { cwd?: string } = {}) => {
+      const call = { command, args, cwd: opts.cwd }
+      calls.push(call)
+      const done = respond(call)
+      return { pid: 0, output: [], signal: null, stdout: done.stdout ?? '', stderr: done.stderr ?? '', status: done.status }
+    }) as never,
+  })
+  try {
+    body(calls)
+  } finally {
+    useIo(previous)
+  }
+}
+
+test('크기 검사 스크립트 행이 없으면 실행하지 않는다', () => {
+  const repo = new Repo()
+  withSpawn(
+    () => ({ status: 0 }),
+    (calls) => {
+      const warnings: string[] = []
+      checkPlanSizeScript(repo.root, 'tasks/plan1-a', warnings)
+      assert.deepEqual(warnings, [])
+      assert.deepEqual(calls, [])
+    },
+  )
+})
+
+test('크기 검사 스크립트 경로가 저장소 밖이거나 파일이 없으면 실행하지 않고 경고한다', () => {
+  const repo = new Repo()
+  sizeOverlay(repo, '`../outside.sh` `/tmp/check.sh` `scripts/missing.sh`')
+  withSpawn(
+    () => ({ status: 0 }),
+    (calls) => {
+      const warnings: string[] = []
+      checkPlanSizeScript(repo.root, 'tasks/plan1-a', warnings)
+      assert.deepEqual(calls, [])
+      assert.ok(warnings.some((line) => line.includes('저장소 루트 아래 경로여야 한다: ../outside.sh')))
+      assert.ok(warnings.some((line) => line.includes('저장소 루트 아래 경로여야 한다: /tmp/check.sh')))
+      assert.ok(warnings.some((line) => line.includes('파일이 없다: scripts/missing.sh')))
+    },
+  )
+})
+
+test('크기 검사 스크립트는 js 를 node 로, 그 외를 bash 로 계획 폴더 인자 하나와 함께 부른다', () => {
+  const repo = new Repo()
+  repo.file('scripts/check.js', '')
+  repo.file('scripts/check.sh', '')
+  sizeOverlay(repo, '`scripts/check.js` `scripts/check.sh`')
+  withSpawn(
+    () => ({ status: 0, stdout: '메서드가 길다\n\n칸이 많다\n' }),
+    (calls) => {
+      const warnings: string[] = []
+      checkPlanSizeScript(repo.root, 'tasks/plan1-a', warnings)
+      assert.deepEqual(
+        calls.map((call) => [call.command, call.args, call.cwd]),
+        [
+          [process.execPath, [`${repo.root}/scripts/check.js`, 'tasks/plan1-a'], repo.root],
+          ['bash', [`${repo.root}/scripts/check.sh`, 'tasks/plan1-a'], repo.root],
+        ],
+      )
+      assert.deepEqual(warnings, ['메서드가 길다', '칸이 많다', '메서드가 길다', '칸이 많다'])
+    },
+  )
+})
+
+test('크기 검사 스크립트가 0 이 아닌 종료 코드면 표준 출력 경고를 남기고 마치지 못한 사실을 더한다', () => {
+  const repo = new Repo()
+  repo.file('scripts/check.sh', '')
+  sizeOverlay(repo, '`scripts/check.sh`')
+  withSpawn(
+    () => ({ status: 2, stdout: '남은 경고\n', stderr: '첫 줄\n둘째\n' }),
+    () => {
+      const warnings: string[] = []
+      checkPlanSizeScript(repo.root, 'tasks/plan1-a', warnings)
+      assert.deepEqual(warnings, ['남은 경고', 'tasks/plan1-a — 크기 검사 스크립트 scripts/check.sh 가 종료 코드 2 이다: 첫 줄'])
+    },
+  )
+  withSpawn(
+    () => ({ status: null, stdout: '', stderr: '' }),
+    () => {
+      const warnings: string[] = []
+      checkPlanSizeScript(repo.root, 'tasks/plan1-a', warnings)
+      assert.deepEqual(warnings, ['tasks/plan1-a — 크기 검사 스크립트 scripts/check.sh 가 실행하지 못함 이다'])
+    },
+  )
+})
+
+test('계획 검사는 크기 검사 스크립트의 표준 출력을 경고로 내고 구현 후 검사에서는 부르지 않는다', () => {
+  const repo = new Repo()
+  repo.file('docs/flow.md', '흐름\n')
+  repo.file('scripts/check-plan-size.sh', '')
+  sizeOverlay(repo, '`scripts/check-plan-size.sh`')
+  writePlan(repo, 'plan1-a', [{ entries: [['docs/flow.md', '수정']] }], { index: { created_at: '2026-11-20', pr_scope: '문서를 고친다', deferred: [] } })
+  const calls: string[][] = []
+  const commands = {
+    bash: (args: string[]) => {
+      calls.push(args)
+      return { status: 0, stdout: '메서드가 길다\n' }
+    },
+  }
+  const seen = repo.run(VERIFY, ['plan1-a'], { commands })
+  assert.ok(seen.stdout.includes('경고: 메서드가 길다'), seen.stdout)
+  assert.ok(
+    calls.some((args) => args[1] === 'tasks/plan1-a'),
+    calls.map((args) => args.join(' ')).join('\n'),
+  )
+  calls.length = 0
+  const audit = repo.run(VERIFY, ['plan1-a', '--audit'], { commands })
+  assert.equal(calls.length, 0, calls.map((args) => args.join(' ')).join('\n'))
+  assert.ok(!audit.stdout.includes('메서드가 길다'), audit.stdout)
 })
