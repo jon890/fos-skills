@@ -84,6 +84,7 @@
 틀의 `figure.diagram` 안에 `<pre><code class="language-mermaid">` 로 Mermaid 원문을 쓴다.
 원문의 `&`, `<`, `>` 는 각각 `&amp;`, `&lt;`, `&gt;` 로 적는다.
 틀의 예시처럼 Mermaid 머리의 `config` 에 `look: handDrawn` 을 쓴다.
+가로(`LR`)로 한 줄에 칸이 네 개 이상 이어지면 세로(`TD`)로 그려 본문 폭에서 글자가 작아지는 일을 줄인다.
 순서도에서는 `classDef` 로 노드 종류마다 색을 정한다. 시퀀스 다이어그램은 참여자를 묶어야 할 때 색이 있는 `box` 를 쓴다.
 손그림에서는 `classDef` 의 `stroke` 색이 칸 안의 빗금까지 칠해 글자를 가린다. `render-mermaid.ts` 가 렌더링 뒤 이 규칙을 빼므로, `stroke` 는 테두리에만 쓰인다.
 코드 블록 바로 아래에 `<figcaption>` 을 두고 독자가 그림에서 읽어야 할 내용을 한 문장으로 쓴다.
