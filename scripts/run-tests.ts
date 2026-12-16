@@ -280,6 +280,10 @@ export function testEnv(base: Record<string, string | undefined>): Record<string
   return env
 }
 
+export function nodeTestEnv(base: Record<string, string | undefined>, home: string, files: string[]): Record<string, string | undefined> {
+  return testEnv({ ...base, HOME: home, USERPROFILE: home, RUN_TESTS_FILES: JSON.stringify(files) })
+}
+
 function cacheHome() {
   return process.env.XDG_CACHE_HOME || join(homedir(), '.cache')
 }
@@ -328,7 +332,7 @@ export function trimCompileCache(dir: string, max = COMPILE_CACHE_MAX_ENTRIES): 
   return { entries, reset }
 }
 
-function boardSnapshot(file: string): string | undefined {
+export function boardSnapshot(file: string): string | undefined {
   try {
     const { mtimeNs } = statSync(file, { bigint: true })
     return `${mtimeNs}:${createHash('sha256').update(readFileSync(file)).digest('hex')}`
@@ -420,7 +424,7 @@ async function nodePhase(r: Runner, files: string[], concurrency: number, testHo
   ]
   const cacheEnv = compileCacheEnv(r.cwd, process.env)
   if (cacheEnv.NODE_COMPILE_CACHE) trimCompileCache(cacheEnv.NODE_COMPILE_CACHE)
-  const env = testEnv(childEnv({ HOME: testHome, USERPROFILE: testHome, RUN_TESTS_FILES: JSON.stringify(files), ...cacheEnv }))
+  const env = nodeTestEnv(childEnv(cacheEnv), testHome, files)
   const child = spawn(process.execPath, args, { cwd: r.cwd, detached: true, stdio: ['ignore', 'pipe', fd], env })
   r.running.add(child)
   const reported = new Set<string>()

@@ -13,7 +13,7 @@ import { after } from 'node:test'
 
 const folders: string[] = []
 
-function cleanupAll(): void {
+export function cleanupAll(): void {
   const list = folders.splice(0)
   for (const dir of list) removeOrKeep(dir)
 }
