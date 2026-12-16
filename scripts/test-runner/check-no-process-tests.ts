@@ -20,6 +20,7 @@
 //
 // 종료 코드: 0 NEW 도 STALE 도 없다, 1 있다, 2 사용법 오류나 허용 목록을 읽지 못했다
 
+import { stripTypeScriptTypes } from 'node:module'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, posix, resolve } from 'node:path'
 import { isMainModule } from '../lib/is-main.ts'
@@ -67,7 +68,18 @@ type Import = { clause: string | null; from: string; dynamic: boolean }
 
 // import, export from, 동적 import, require 의 경로. 문자열과 주석 안의 글은 코드로 보지 않는다(scanLiterals 가 가린다).
 // clause 는 정적 import 의 이름 묶음이고, 경로만 쓰는 import 와 동적 import 는 null 이다
+function runtimeImportsSource(source: string): string {
+  // 타입의 import(...) 는 TypeScript 파서가 지운다. 검사 입력이 구문상 불완전해도 기존 검색을 계속한다.
+  if (!/\bimport\s*\(/.test(source)) return source
+  try {
+    return stripTypeScriptTypes(source, { mode: 'transform' })
+  } catch {
+    return source
+  }
+}
+
 export function importsOf(source: string): Import[] {
+  source = runtimeImportsSource(source)
   const out: Import[] = []
   for (const lit of scanLiterals(source)) {
     const before = source.slice(Math.max(0, lit.start - 400), lit.start)
