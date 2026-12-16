@@ -40,9 +40,8 @@ import { ensure, pathOf } from '../paths.ts'
 import { SLACK_MS, sessionTokens, TOKENS_READER } from './session-tokens.ts'
 import type { SessionFileReader } from './session-files.ts'
 import type { Tokens } from '../../core/task-cost.ts'
-import { resetCuts } from '../../core/limit-share.ts'
 import { accountSwitches, type AccountSwitch } from './account-switches.ts'
-import { readLimitCycles } from './limit-cycles.ts'
+import { readLimitCycles, resetCuts } from './limit-cycles.ts'
 import { isQuietStop, stopDispatch } from '../../core/stop-reports.ts'
 import { recipientOf, senderOf, threadOf } from '../../core/message-fields.ts'
 
@@ -443,7 +442,7 @@ export function accountsOf(row: LaunchHistory, switches: AccountSwitch[], window
     .map((sw) => ({ at: sw.at, account: sw.account }))
 }
 
-// dispatch 기간을 한도 초기화 시각과 계정 바뀐 시각에서 나눈 조각(smart-routing 설계 「한도 비율 계산」).
+// dispatch 기간을 한도 초기화 시각과 계정 바뀐 시각에서 나눈 조각.
 // 조각 값은 기간 처음부터 그 끝까지 누적 판독의 차이다. Codex 판독이 시작한 세션의 누적값이라 기간을 잘라 다시 읽으면 걸친 세션 뒤쪽이 빠지기 때문이다.
 // 조각 판독이 null 이면 그 사이 쓴 토큰이 없는 것이다. 차이가 음수인 항목은 0 으로 둔다
 export function segmentsOf(agent: string, window: { worktree: string; from: number; until: number }, cuts: number[], readFile?: SessionFileReader): Segment[] {

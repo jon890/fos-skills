@@ -14,7 +14,6 @@ function cand(model: string, over: Partial<Summary> = {}): Candidate {
     cost_token_missing_prs: 0,
     cost_per_pr: v(4),
     merge_minutes_median: v(60),
-    limit_share_per_pr: v(1),
     ci_failures_per_pr: v(0.2),
     severe_per_pr: v(0.5),
     redispatch_ratio: v(0.1),

@@ -1,5 +1,5 @@
-// 한도 판독 값을 초기화 주기마다 최댓값으로 쌓는다(smart-routing 스펙 REQ5, DECISION14, DECISION28).
-// 계약은 docs/features/smart-routing/design.md 의 「새 상태 파일」, 「한도 비율 계산」 이다.
+// 한도 판독 값을 초기화 주기마다 최댓값으로 쌓는다(smart-routing 스펙 REQ10).
+// 계약은 docs/features/smart-routing/design.md 의 「새 상태 파일」 이다.
 //
 // 파일 <orch 루트>/state/limit-cycles.json: 열쇠 `<제공자>\t<계정 id>\t<한도 id>\t<초기화 시각을 시 단위로 반올림한 ISO>` 에서
 //     { provider, account, limit, label, max_used, first_at, last_at, resets_at } 로. 지우지 않는다(DECISION18).
@@ -87,4 +87,23 @@ export function combineCycles(all: LimitCycles[]): LimitCycles {
           }
     }
   return out
+}
+
+export function isAccountCycle(c: { provider: string; limit: string; label: string }): boolean {
+  if (c.provider === 'claude') return c.limit === '주간'
+  if (c.provider === 'codex') return c.limit === 'codex 주간'
+  if (c.provider === 'grok') return c.label === '주간' || c.label === '월간'
+  return false
+}
+
+// dispatch 기간을 이 제공자 계정 한도 주기의 초기화 시각에서 나눌 곳
+export function resetCuts(cycles: LimitCycle[], provider: string, from: number, until: number): number[] {
+  return [
+    ...new Set(
+      cycles
+        .filter((c) => c.provider === provider && isAccountCycle(c))
+        .map((c) => Date.parse(c.resets_at))
+        .filter((t) => t > from && t < until),
+    ),
+  ].sort((a, b) => a - b)
 }

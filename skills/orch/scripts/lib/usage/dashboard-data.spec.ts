@@ -213,7 +213,7 @@ test('등록을 지운 저장소는 다음 읽기에서 바로 빠진다', () =>
   )
 })
 
-test('진행 중 작업이 한도 초기화를 걸치면 초기화 앞 사용량은 앞 주기에, 뒤 사용량은 지금 주기에 넣는다', () => {
+test('진행 중 작업이 한도 초기화를 걸쳐도 두 턴의 비용을 합산한다', () => {
   const wt = join(dir, 'wt-beta')
   const reset = new Date(NOW - 1800_000).toISOString()
   write(b, 'launch-history.jsonl', [
@@ -245,12 +245,11 @@ test('진행 중 작업이 한도 초기화를 걸치면 초기화 앞 사용량
     })
   writeFileSync(join(project, 'w.jsonl'), [turn('w1', NOW - 2400_000), turn('w2', NOW - 600_000)].join('\n') + '\n')
   const live = tasksJson(snapshot(ctx()), ctx(), b, 'this-week')[0].active[0]
-  // 나누지 않으면 두 턴이 모두 지금 주기(20%)에 들어 20 이다
-  assert.deepEqual(live.limit_share, { value: 30 })
+  assert.equal(Object.hasOwn(live, 'limit_share'), false)
   assert.deepEqual(live.cost, { value: 10 })
 })
 
-test('진행 중 토큰의 읽기 시간이 끝나면 같은 주기의 한도 비율을 읽는 중으로 표시하고 다음 요청에서 복구한다', () => {
+test('세션 읽기가 늦어지면 진행 중 작업의 비용만 읽는 중으로 표시하고 다음 요청에서 채운다', () => {
   const start = new Date(NOW - 3600_000).toISOString()
   const end = new Date(NOW - 1800_000).toISOString()
   const earlier = new Date(NOW - 2000_000).toISOString()
@@ -285,14 +284,14 @@ test('진행 중 토큰의 읽기 시간이 끝나면 같은 주기의 한도 �
   )
   const context = ctx()
   const data = snapshot(context)
-  const shares = (deadline: number) => {
+  const costs = (deadline: number) => {
     const groups = tasksJson(data, context, 'all', 'all', deadline)
-    return [...groups.find((g) => g.repo === a)!.done, ...groups.find((g) => g.repo === b)!.active].map((row) => row.limit_share)
+    return [...groups.find((g) => g.repo === a)!.done, ...groups.find((g) => g.repo === b)!.active].map((row) => row.cost)
   }
   const reading = { value: null, reason: '읽는 중' }
-  assert.deepEqual(shares(Date.now() - 1), [reading, { value: 30 }, reading])
-  assert.deepEqual(shares(Date.now() + 5000), [{ value: 20 }, { value: 30 }, { value: 20 }])
-  assert.deepEqual(candidatesJson(data, context, 'impl-planned').candidates[0].limit_share_per_pr, { value: 40 })
+  assert.deepEqual(costs(Date.now() - 1), [{ value: 5 }, { value: 5 }, reading])
+  assert.deepEqual(costs(Date.now() + 5000), [{ value: 5 }, { value: 5 }, { value: 5 }])
+  assert.ok(candidatesJson(data, context, 'impl-planned').candidates.every((candidate) => !Object.hasOwn(candidate, 'limit_share_per_pr')))
 })
 
 test('진행 중 세션이 그대로면 판독 결과를 다시 쓰고 크기나 수정 시각이 바뀌면 새로 읽는다', () => {
