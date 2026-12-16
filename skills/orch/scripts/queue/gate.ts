@@ -47,7 +47,7 @@
 //     - 지금 HEAD 에 요청한 믿는 봇의 리뷰 결과가 아직 없다.
 //   P1·P2 판정은 바꾸지 않는다. 리뷰가 끝나 지금 HEAD 에 P1 지적이 남았거나 P2 스레드가 미해결이면 GATE-FAIL 이다.
 //   P0·P1·P2 지적을 고친 커밋은 문서만 바꾼 PR 과 loop none PR 에서도 재리뷰를 기다린다.
-//   고친 커밋의 재리뷰는 대기 전에 요청한다. 그 밖의 봇 리뷰는 queue.auto_review.gate_request_after_sec(기본 600초)까지 시작 표시가 없으면 요청한다.
+//   고친 커밋의 재리뷰는 대기 전에 요청한다. 그 밖의 봇 리뷰는 queue.auto_review.gate_request_after_sec(기본 360초)까지 시작 표시가 없으면 요청한다.
 //   같은 HEAD 에는 request_comment 를 한 번만 단다.
 //   영수증이 가리키는 서로 다른 커밋이 max_rounds(기본 2, 첫 리뷰 포함)에 닿으면 재요청하지 않고 REVIEW-CAP 을 남긴다.
 //   회차가 상한을 넘으면 지적 여부와 관계없이 사람 판단 필요로 GATE-FAIL 이고 REVIEW-CAP-EXCEEDED 를 남긴다.

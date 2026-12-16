@@ -829,7 +829,7 @@ export const DEFAULT_AUTO_MERGE = false
 export type ReviewCapHandling = 'human' | 'coordinator'
 export const DEFAULT_REVIEW_ON_CAP: ReviewCapHandling = 'human'
 export const DEFAULT_REVIEW_REQUEST_AFTER_SEC = 180
-export const DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC = 600
+export const DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC = 360
 // 믿는 봇 영수증이 가리키는 서로 다른 커밋 수의 상한. 첫 리뷰를 포함한다
 export const DEFAULT_REVIEW_MAX_ROUNDS = 2
 

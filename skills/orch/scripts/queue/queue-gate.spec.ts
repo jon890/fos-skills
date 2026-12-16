@@ -242,6 +242,7 @@ describe('orch queue gate', () => {
     const g = await gate(c, state, 0)
     assert.equal(g.code, 0, both(g))
     assert.deepEqual(g.stdout.match(/^HOLD (지시서|PR 본문|보드)/gm), ['HOLD 지시서', 'HOLD PR 본문', 'HOLD 보드'])
+    assert.match(g.stdout, /^HOLD 지시서.*unreadable-specs: ENOTDIR/m)
     const q = await queue(c, state, 0)
     assert.equal(q.code, 1, both(q))
     assert.match(queueReason(q), /지시서를 읽지 못해.*PR 본문을 읽지 못해.*보드를 읽지 못했다/)
@@ -937,14 +938,24 @@ describe('orch queue gate', () => {
       assert.doesNotMatch(r.stdout, /GATE-FAIL/)
     })
 
+    test('기본 대기 안에 리뷰 시작 표시가 없으면 첫 실행에서 요청 댓글을 단다', async (t) => {
+      const c = setup(t)
+      trusted(c, true)
+      c.env.ORCH_OUTPUT = 'short'
+      const r = await gate(c, { '1': pr({ bot_review: { comments: [] } }) }, 0, ['--wait'])
+      assert.equal(r.code, 3, both(r))
+      assert.match(r.stdout, /^BOT-REVIEW-REQUEST #1 aaaaaaaa$/m, both(r))
+      assert.match(r.stdout, /^GATE-PENDING 1$/m)
+    })
+
     test('전체 한도 뒤에 리뷰 대기를 이어 가고 시작 표시가 없으면 HEAD 당 한 번만 재요청한다', async (t) => {
       const c = setup(t)
       trusted(c, true)
-      const flags = ['--wait', '--max-wait', '420']
+      const flags = ['--wait', '--max-wait', '300']
       const stateFile = join(c.tmp, 'state.json')
       const first = await gate(c, { '1': pr({ bot_review: { comments: [] } }) }, 0, flags)
       assert.equal(first.code, 3, both(first))
-      assert.match(first.stdout, /전체 대기 한도\(420초\)/)
+      assert.match(first.stdout, /전체 대기 한도\(300초\)/)
       assert.match(first.stdout, /현재 HEAD 를 확인한 봇 영수증이 없다/)
       assert.doesNotMatch(first.stdout, /BOT-REVIEW-REQUEST/)
       const second = await gate(c, JSON.parse(readFileSync(stateFile, 'utf8')), 0, flags)

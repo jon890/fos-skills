@@ -1,11 +1,12 @@
 // lib/pr/last-pr.ts 의 마지막 PR 판정. 프로세스를 띄우지 않는다.
 // git 은 modules/testkit/git-memory.ts 의 MemoryGit(lib/proc.ts 의 withRun), GitHub 는 tests/fixtures/github-memory-model.ts 의 메모리 모델(lib/github/port.ts 의 withGitHub)이 답한다.
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import Module from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { branchRefs, judgeLastPr, specDeclaresFollowUp, taskNumberOf } from './last-pr.ts'
+import { branchRefs, judgeLastPr, readSpecFiles, specDeclaresFollowUp, taskNumberOf } from './last-pr.ts'
 import type { LastPrRules, LastPrVerdict, MergedPr } from './last-pr.ts'
 import { withRun } from '../proc.ts'
 import type { RunOptions, RunResult } from '../proc.ts'
@@ -88,6 +89,29 @@ function judgePhrase(t: { after: (fn: () => void) => void }, body: string, taskL
     },
   )
 }
+
+test('YAML 판독 모듈이 없으면 마지막 PR 판정에 파일 경로와 모듈 이름을 남긴다', (t) => {
+  const requireModule = Module.prototype.require
+  t.mock.method(Module.prototype, 'require', function (this: Module, id: string) {
+    if (id === 'zod') throw Object.assign(new Error("Cannot find module 'zod'\nRequire stack:"), { code: 'MODULE_NOT_FOUND' })
+    return requireModule.call(this, id)
+  })
+  const verdict = judgePhrase(t, '---\nversion: 1\n---\n')
+  assert.equal(verdict.last, null)
+  assert.equal(verdict.retry, true)
+  assert.match(verdict.reason, /spec-next\.md: 지시서 판독에 필요한 모듈이 없다 \(MODULE_NOT_FOUND\): Cannot find module 'zod'/)
+  assert.doesNotMatch(verdict.reason, /Require stack/)
+})
+
+test('지시서 폴더가 없거나 목록을 읽은 뒤 파일이 사라지면 건너뛴다', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'last-pr-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const missing = join(dir, 'missing')
+  assert.deepEqual(readSpecFiles(missing), { files: [], unreadable: [] })
+  const spec = join(dir, 'spec-next.md')
+  symlinkSync(missing, spec)
+  assert.deepEqual(readSpecFiles(dir), { files: [], unreadable: [] })
+})
 
 test('YAML 지시서를 읽지 못하면 마지막 PR인지 모른다고 보고한다', (t) => {
   const verdict = judgePhrase(t, '---\nversion: 1\n')
