@@ -60,7 +60,7 @@ let context: Record<string, string> = {}
 let output = ''
 
 // 진입점의 신호 ORCH_CONTEXT 와 ORCH_OUTPUT 을 읽고 환경에서 지운다. 모듈 로드 때 한 번 부른다.
-// 같은 프로세스에서 진입점 main 을 여러 번 부르는 테스트 서버(tests/fixtures/script-server.ts)는 호출마다 다시 부른다. 로드 때만 읽으면 첫 호출의 값이 남는다
+// 같은 프로세스에서 진입점 main 을 여러 번 부르는 테스트는 호출마다 다시 부른다. 로드 때만 읽으면 첫 호출의 값이 남는다
 export function takeEntrySignals(): void {
   // 진입점이 새 꼴에서 채운 문맥 인자의 출처(ORCH_CONTEXT). 읽은 뒤 환경에서 지워, 이 스크립트가 띄우는 자식과 상주 루프, 핸들러로 새지 않게 한다
   context = Object.fromEntries(

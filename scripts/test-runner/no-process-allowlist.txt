@@ -19,16 +19,3 @@ modules/testkit/tests/measure.spec.ts
 scripts/repo-checks/runtime-policy.spec.ts
 scripts/run-tests.spec.ts
 scripts/team-export/export-to-team.spec.ts
-skills/orch/scripts/slot/remote-run.spec.ts
-skills/orch/scripts/worker/launch-worker-board.spec.ts
-skills/orch/scripts/worker/launch-worker-checks.spec.ts
-skills/orch/scripts/worker/launch-worker-launch.spec.ts
-skills/orch/scripts/worker/launch-worker-review.spec.ts
-skills/orch/scripts/worker/launch-worker.spec.ts
-skills/orch/scripts/worker/relaunch-worker.spec.ts
-skills/orch/tests/cli/worker-doctor-run.spec.ts
-skills/orch/tests/fixtures/launch-worker-run.ts
-skills/orch/tests/fixtures/orch-doctor-run.ts
-skills/orch/tests/fixtures/script-server.ts
-skills/orch/tests/helpers/fake-inproc-launch.ts
-skills/orch/tests/helpers/launch-worker-world.ts

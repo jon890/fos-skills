@@ -1,5 +1,5 @@
 // orch 스크립트의 main 을 테스트 프로세스 안에서 부른다. 실제 프로세스를 띄우지 않는다(사용자 결정 2026-12-14).
-// 호출마다 cwd, 환경 변수, stdout·stderr 를 바꾸고 끝나면 되돌린다(script-server-main.ts 의 요청 처리와 같다).
+// 호출마다 cwd, 환경 변수, stdout·stderr 를 바꾸고 끝나면 되돌린다.
 // 환경의 GITHUB_ISSUES_STATE 가 있으면 GitHub 는 그 상태 파일의 메모리 모델이다(issues-github.ts).
 // 같은 프로세스에서 동시에 부르지 않는다(환경과 cwd 를 바꾼다).
 import { readFileSync } from 'node:fs'

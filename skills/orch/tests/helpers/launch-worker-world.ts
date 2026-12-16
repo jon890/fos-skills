@@ -1,25 +1,113 @@
 // launch-worker 테스트 파일들이 함께 쓰는 준비와 도우미. 테스트 파일마다 useLaunchWorld() 를 한 번 부른다.
 // 가짜 orca 는 상태 파일(FAKE_STATE)로 움직이고 받은 인자를 FAKE_LOG 에 적는다. make-worktree 도 가짜다. Orca 에는 닿지 않는다.
-// 함수 진입점 서버(script-server.ts)는 이 모듈을 읽은 테스트 파일마다 하나다. node --test 가 파일마다 프로세스를 따로 띄운다.
 // launch-worker.spec.ts 를 나누며 뺐다. 실행기가 나눈 파일들을 동시에 돌려 한 파일이 전체 실행의 끝을 붙잡지 않게 한다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
-import { after, afterEach, before, beforeEach } from 'node:test'
+import { delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { after, afterEach, before, beforeEach } from 'node:test'
 import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
 import { selectionsOf } from '../../scripts/lib/spec/spec.ts'
 import { workerPathWithOrch } from '../fixtures/worker-orch.ts'
-import { scriptServer } from '../fixtures/script-server.ts'
+import { launchRunner, serve } from '../fixtures/launch-worker-run.ts'
+import { callIn, type Bins, type HookFake } from './queue-world.ts'
+import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
+import { withLocker } from '../../scripts/lib/flock.ts'
+import { withRun, type RunOptions, type RunResult } from '../../scripts/lib/proc.ts'
+import { withGitExec } from '../../../../modules/kit/git-exec.ts'
+import { withProbe } from '../../scripts/lib/distribution/multi-mac-policy.ts'
+import { sshConfigFake } from '../fixtures/multi-mac.ts'
 import { FAKE_LINT_ENV, fakeLintValue } from '../fixtures/fake-spec-lint.ts'
-import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 
-const FUNCTION_RUNNER = fileURLToPath(new URL('../fixtures/launch-worker-run.ts', import.meta.url))
-// FUNCTION_RUNNER 호출은 파일마다 하나 띄운 서버에서 돈다. 진입점 계약(셸, 인자 오류, 종료 코드)은 SCRIPT 를 실제로 띄우는 테스트가 본다
-export const server = scriptServer(FUNCTION_RUNNER)
+let git: MemoryGit
+
+export function useGit(memory: MemoryGit): void {
+  git = memory
+}
+let bins: Bins
+let hooks: Record<string, HookFake>
+export const result = (code = 0, stdout = '', stderr = ''): RunResult => ({ code, stdout, stderr, timedOut: false })
+
+export function gitCommand(args: string[], opts: RunOptions = {}) {
+  // 독립 워크트리로 쓰는 임시 폴더에서 바깥의 테스트 저장소를 찾아 올라가지 않는다.
+  const dir = args[0] === '-C' ? resolve(args[1]) : resolve(opts.cwd ?? process.cwd())
+  if (dir.startsWith(`${tmp}/`) && env?.GIT_CEILING_DIRECTORIES?.split(delimiter).includes(tmp) && args[0] !== 'init') {
+    let current = dir
+    while (current !== tmp && !existsSync(join(current, '.git'))) current = dirname(current)
+    if (current === tmp) return result(128, '', 'fatal: not a git repository\n')
+  }
+  const call = { ...opts, env: { ...env, ...opts.env } }
+  if (args.at(-2) === '--git-path' && args.at(-1) === 'orch-review-launch.json') {
+    // MemoryGit 은 --git-path 를 공용 Git 디렉터리로 푼다. 리뷰 표지는 각 워크트리의 관리 폴더에 있다.
+    const done = git.run(['-C', dir, 'rev-parse', '--absolute-git-dir'], call)
+    return done.code === 0 ? { ...done, stdout: `${join(done.stdout.trim(), args.at(-1)!)}\n` } : done
+  }
+  if (args.includes('--porcelain') && args.includes('--untracked-files=all')) {
+    const done = git.run([...args, '-z'], call)
+    return { ...done, stdout: done.stdout.replaceAll('\0', '\n') }
+  }
+  if (args.includes('ls-remote') && args.includes('--exit-code')) {
+    const done = git.run(
+      args.filter((arg) => arg !== '--exit-code'),
+      call,
+    )
+    return done.code === 0 && !done.stdout ? { ...done, code: 2 } : done
+  }
+  return git.run(args, call)
+}
+
+export function withWorldGit<T>(action: () => T): T {
+  return withRun(
+    (argv, opts) => {
+      if (argv[0] === 'git') return gitCommand(argv.slice(1), opts)
+      if (argv[0] === 'ps' && argv.includes('-p')) return Number(argv[argv.indexOf('-p') + 1]) === process.pid ? result(0, 'node\n') : result(1)
+      throw new Error(`가짜가 없는 명령: ${argv.join(' ')}`)
+    },
+    () => withGitExec(gitCommand, action),
+  )
+}
+
+export function command(name: string, run: (argv: string[], opts: RunOptions) => RunResult): void {
+  bins[name] = run
+}
+
+export function hook(event: string, run: HookFake): void {
+  hooks[`${event}.ts`] = run
+}
+
+export function makeWorktree(dir: string, args?: string[]): void {
+  command('bash', (argv, opts) => {
+    if (argv[1] === '-c') {
+      const action = prepared[argv[2]]
+      if (action) return action(argv, opts)
+      const exit = /^exit (\d+)$/.exec(argv[2])
+      if (exit) return result(Number(exit[1]))
+      throw new Error(`가짜가 없는 셸 명령: ${argv[2]}`)
+    }
+    const external = scripts[argv[1]]
+    if (external) return external(argv.slice(2), opts)
+    assert.equal(argv[1], env.MAKE_WORKTREE)
+    appendFileSync(log, `make ${argv.slice(2).join(' ')}\n`)
+    if (args) {
+      const done = gitCommand(args)
+      if (done.code !== 0) return done
+    } else mkdirSync(dir, { recursive: true })
+    return result(0, `${dir}\n`)
+  })
+}
+
+let prepared: Record<string, (argv: string[], opts: RunOptions) => RunResult>
+let scripts: Record<string, (argv: string[], opts: RunOptions) => RunResult>
+export function shellScript(file: string, run: (args: string[], opts: RunOptions) => RunResult): void {
+  scripts[file] = run
+}
+
+export function prepare(command: string, run: (argv: string[], opts: RunOptions) => RunResult): string {
+  prepared[command] = run
+  return command
+}
 
 // 상태 파일로 움직이는 가짜 orca. 받은 인자를 한 줄씩 기록한다. 확장자가 없어 타입 문법 없이 쓴다.
 // macOS 에서 파이프로 가는 process.stdout 쓰기는 비동기라 process.exit 가 출력을 자를 수 있어 writeSync 로 쓴다.
@@ -75,7 +163,6 @@ if (is('repo', 'show')) out({ repo: { externalWorktreeVisibility: state.visibili
 if (is('repo', 'list')) out({ repos: state.repos || [] })
 if (is('terminal', 'list')) out({ terminals: state.terminals || [] })
 if (is('terminal', 'create')) out(state.create_fails ? { error: 'remote unreachable' } : { terminal: { handle: 'term_probe' } }, state.create_fails ? 1 : 0)
-if (is('terminal', 'read') && state.read_delay && args.includes('term_probe')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.read_delay * 1000)
 if (is('terminal', 'read') && state.screen) out({ terminal: { tail: state.screen } })
 if (is('terminal', 'close')) out({}, state.close_fails ? 1 : 0)
 if (is('orchestration', 'worker-start')) {
@@ -109,7 +196,6 @@ process.exit(3)
 
 // CI 에는 git 작성자 설정이 없고, 로컬의 전역 설정은 결과를 바꿀 수 있어 고정한다.
 const GIT_ENV: Record<string, string> = {
-  ...GIT_ISOLATION,
   GIT_AUTHOR_NAME: 't',
   GIT_AUTHOR_EMAIL: 't@example.com',
   GIT_COMMITTER_NAME: 't',
@@ -130,7 +216,8 @@ let ceiling: string | undefined
 // --repo 는 작업 트리 루트여야 한다(lib/coordinator/main-coordinator.ts 의 resolveRepoArg). 그 폴더를 --repo 로 주는 테스트가 기록을 쓰기 전에 부른다
 // 테스트가 만든 파일이 커밋 안 된 변경 거부에 걸리지 않게 모든 파일을 git 이 무시하게 한다
 export function gitRepo(dir: string): void {
-  spawnSync('git', ['init', '-q', '-b', 'main', dir], { env: { ...process.env, ...GIT_ENV }, encoding: 'utf8' })
+  assert.equal(gitCommand(['init', '-q', '-b', 'main', dir]).code, 0)
+  mkdirSync(join(dir, '.git', 'info'), { recursive: true })
   writeFileSync(join(dir, '.git', 'info', 'exclude'), '*\n')
 }
 
@@ -142,6 +229,10 @@ export function useLaunchWorld(): void {
   after(() => rmSync(binDir, { recursive: true, force: true }))
 
   beforeEach(() => {
+    git = new MemoryGit()
+    prepared = {}
+    scripts = {}
+    hooks = {}
     tmp = realpathSync(mkdtempSync(join(tmpdir(), 'launch-worker-')))
     stateFile = join(tmp, 'state.json')
     log = join(tmp, 'log.txt')
@@ -150,12 +241,10 @@ export function useLaunchWorld(): void {
     worktree = join(tmp, 'wt')
     mkdirSync(worktree)
     // --repo 는 작업 트리 루트여야 한다(lib/coordinator/main-coordinator.ts 의 resolveRepoArg). 하위 폴더는 GIT_CEILING_DIRECTORIES 가 이 저장소를 보지 않게 막는다
-    spawnSync('git', ['init', '-q', '-b', 'main', tmp], { env: { ...process.env, ...GIT_ENV }, encoding: 'utf8' })
     // 테스트 프로세스가 직접 읽는 기록(launchHistory(worktree) 같은 것)도 하위 폴더에서 이 저장소를 보지 않게 막는다
     ceiling = process.env.GIT_CEILING_DIRECTORIES
     process.env.GIT_CEILING_DIRECTORIES = tmp
     const make = join(tmp, 'make-worktree.sh')
-    writeFileSync(make, `echo "make $*" >> "$FAKE_LOG"; mkdir -p ${tmp}/new; echo ${tmp}/new\n`)
     env = {
       ...process.env,
       ...GIT_ENV,
@@ -196,6 +285,51 @@ export function useLaunchWorld(): void {
       FAKE_WT_DEFAULT: `${worktree}:${tmp}/new:${tmp}/hookwt`,
     }
     delete env.ORCH_DIR
+    assert.equal(gitCommand(['init', '-q', '-b', 'main', tmp]).code, 0)
+    const evaluate = launchRunner((argv) => result(127, '', `실행 파일 없음: ${argv[0]}`))
+    bins = {
+      git: (argv, opts) => gitCommand(argv.slice(1), opts),
+      orca: (argv, opts) => {
+        if (argv[1] === 'terminal' && argv[2] === 'read' && argv.includes('term_probe')) {
+          const state = JSON.parse(readFileSync(stateFile, 'utf8'))
+          if (state.read_delay && opts.timeoutMs && state.read_delay * 1000 > opts.timeoutMs) {
+            appendFileSync(
+              log,
+              `orca ${argv
+                .slice(1)
+                .filter((a) => a !== '--json')
+                .join(' ')}\n`,
+            )
+            return { ...result(124), timedOut: true }
+          }
+        }
+        return evaluate(argv, opts)
+      },
+      codex: evaluate,
+      'no-codex': () => result(127, '', `spawnSync ${env.CODEX_BIN} ENOENT`),
+      'no-grok': evaluate,
+      'fake-grok': evaluate,
+      'ssh-add': () => result(1),
+      lsof: () => result(),
+      gh: (argv) => {
+        assert.deepEqual(argv.slice(1), ['api', 'user', '--jq', '.login'])
+        const state = JSON.parse(readFileSync(env.GITHUB_ISSUES_STATE!, 'utf8'))
+        return result(0, `${env.GITHUB_ISSUES_LOGIN ?? state.login}\n`)
+      },
+      ps: (argv) => (argv.includes('-a') || !argv.includes('-p') ? result() : Number(argv[argv.indexOf('-p') + 1]) === process.pid ? result(0, 'node\n') : result(1)),
+      node: (argv, opts) => {
+        if (argv[2]?.endsWith('/codex-hook-trust.ts') && argv[3] === '--list') {
+          return evaluate([env.CODEX_BIN!, 'hooks-list'], opts)
+        }
+        if (argv[1] === '--input-type=module' && argv[4]?.endsWith('/usage-api.js')) {
+          const match = /\? '([^']+)' : null/.exec(readFileSync(fileURLToPath(argv[4]), 'utf8'))
+          assert.ok(match)
+          return result(0, match[1])
+        }
+        throw new Error(`가짜가 없는 node 명령: ${argv.join(' ')}`)
+      },
+    }
+    makeWorktree(join(tmp, 'new'))
   })
 
   afterEach(() => {
@@ -247,24 +381,31 @@ function fillSelection(args: string[]): void {
   writeFileSync(spec, `${text}\nworker 선택: \`${agent}\` \`${model}\` effort \`${value('--effort') ?? '기본'}\`. 행: impl-planned. 이유: 테스트. 후보 밖: 실행 경로 테스트용 가짜 모델.\n`)
 }
 
-export function launch(args: string[], shell = 'bash', fill = true, script = FUNCTION_RUNNER): Launch {
+export async function launch(args: string[], fill = true): Promise<Launch> {
   if (fill) fillSelection(args)
   // 이 테스트의 호출은 각각 별도 띄우기다. 연속 시작의 제한은 머신 부하 테스트에서 본다
   rmSync(join(env.ORCH_MACHINE_DIR!, 'worker-launch'), { recursive: true, force: true })
-  if (script === FUNCTION_RUNNER && shell === 'bash') {
-    const r = server.call(['--spec', spec, ...args], { env, cwd: process.cwd() })
-    return { code: r.code, stdout: r.stdout, stderr: r.stderr }
-  }
-  const done = spawnSync(shell, ['-c', 'exec "$NODE_BIN" --disable-warning=ExperimentalWarning "$@"', 'launch', script, '--spec', spec, ...args], {
+  return callIn(
+    () =>
+      withLocker(
+        async (_file, action) => action(),
+        () =>
+          withProbe(
+            (file, args, opts) => {
+              if (file === 'git') {
+                const done = gitCommand(args, opts)
+                return { status: done.code, stdout: done.stdout }
+              }
+              assert.equal(file, 'ssh')
+              return { status: 0, stdout: sshConfigFake(args) }
+            },
+            () => serve(['--spec', spec, ...args]),
+          ),
+      ),
     env,
-    encoding: 'utf8',
-    timeout: 60_000,
-  })
-  return { code: done.status, stdout: done.stdout, stderr: done.stderr }
-}
-
-export function hasShell(shell: string): boolean {
-  return spawnSync(shell, ['-c', 'true']).status === 0
+    bins,
+    { hooks },
+  )
 }
 
 export function both(r: Launch): string {
