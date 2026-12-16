@@ -233,15 +233,15 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     )
   })
 
-  test('P2 만 고친 push 나 지적 없는 push 뒤에 봇이 스스로 다시 돈 리뷰는 상한 회차에 세지 않고, P1 을 고친 뒤의 리뷰만 센다', () => {
-    const p2 = (commit: string) => ({ ...finding(commit, `P${commit[0]}`), comments: { nodes: [{ ...finding(commit, 'x').comments.nodes[0], body: '![P2 Badge] 다듬을 것' }] } })
+  test('P2 를 고친 재리뷰는 상한 회차에 세고 P3 만 고친 뒤 자동으로 돈 리뷰는 세지 않는다', () => {
+    const thread = finding(C1, 'T1')
+    const findingAtLevel = (level: number) => ({ ...thread, comments: { nodes: [{ ...thread.comments.nodes[0], body: `![P${level} Badge] 지적` }] } })
     const trusted = bots()
-    // C1 에 P2 만 있었고 C2, C3 은 봇이 push 마다 스스로 다시 돌았다
-    const autoRuns = data({ comments: [comment(C1, 1), comment(C2, 2), comment(C3, 3)], reviewThreads: [p2(C1)] })
+    const autoRuns = data({ comments: [comment(C1, 1), comment(C2, 2), comment(C3, 3)], reviewThreads: [findingAtLevel(3)] })
     assert.deepEqual([reviewRounds(autoRuns, trusted).rounds, reviewRounds(autoRuns, trusted).capped], [1, false])
     assert.equal(judgeTrustedBotReviews(C4, autoRuns, trusted).ok, true)
-    // C1 의 P1 을 고친 C2 의 재리뷰는 센다. 기본 상한 2 에 닿는다
-    const fixedRun = data({ comments: [comment(C1, 1), comment(C2, 2)], reviewThreads: fixedP1(C1) })
+
+    const fixedRun = data({ comments: [comment(C1, 1), comment(C2, 2)], reviewThreads: [findingAtLevel(2)] })
     assert.deepEqual([reviewRounds(fixedRun, trusted).rounds, reviewRounds(fixedRun, trusted).capped], [2, true])
   })
 
