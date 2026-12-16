@@ -82,6 +82,7 @@ import {
   readRequestStrict,
   changeRequestScope,
   type KnowledgeInput,
+  type RequestResult,
   registerDelivery,
   repoName,
   requestId,
@@ -443,15 +444,18 @@ function answer(action: RequestAction, values: Values, machine: boolean): number
   }
   const version = values['scope-version'] === undefined ? undefined : scopeVersion(values['scope-version'])
   const filename = values['result-file']
-  let resultFile
+  let resultFile: RequestResult | undefined
   if (filename !== undefined) {
     const raw = readFileSync(resolve(filename), 'utf8')
+    let parsed: unknown
     try {
-      resultFile = JSON.parse(raw) as unknown
+      parsed = JSON.parse(raw) as unknown
     } catch {
       throw new Usage('--result-file 의 JSON 을 읽을 수 없다')
     }
-    if (!validResult(resultFile)) throw new Usage('--result-file 에 merged_prs, deployment, summary 를 준다')
+    const problem = validResult(parsed)
+    if (problem !== null) throw new Usage(`--result-file 의 ${problem}`)
+    resultFile = parsed as RequestResult
   }
   const knowledge = knowledgeInput(values)
   const config = action === 'done' && resultFile ? rawSection(loadConfig(repo), 'finish') : {}

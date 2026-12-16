@@ -1107,6 +1107,52 @@ describe('저장소 판정', () => {
     assert.equal(r.stdout.split('ADR-RESERVE-MISSING').length - 1, 1)
   })
 
+  test('ADR 예약 안내에는 오버레이 폴더와 저장소의 모듈 docs/adr 을 모두 넣고, 없는 glob 과 심볼릭 링크는 빼며 진행을 막지 않는다', async () => {
+    write(join(tmp, '.claude', 'plan-overlay.md'), '| 값 | 값 |\n| --- | --- |\n| ADR 색인 생성 | 한다 |\n| ADR 폴더 | `docs/adr` `modules/*/docs/adr` `missing/*/docs/adr` |\n')
+    write(join(tmp, 'docs/adr/001-root.md'), '# ADR\n')
+    write(join(tmp, 'modules/admin-api/docs/adr/002-mod.md'), '# ADR\n')
+    write(join(tmp, 'modules/sensor-api/docs/adr/INDEX.md'), '# 색인\n')
+    write(join(tmp, 'node_modules/secret/docs/adr/009-skip.md'), '# ADR\n')
+    mkdirSync(join(tmp, 'modules'), { recursive: true })
+    symlinkSync(join(tmp, 'node_modules/secret'), join(tmp, 'modules', 'linked'))
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    const found = r.stdout.match(/config set adr\.dirs '(\{.*\})' --json/)
+    assert.ok(found, r.stdout)
+    assert.deepEqual(JSON.parse(found[1]), {
+      docs: 'docs/adr',
+      'admin-api': 'modules/admin-api/docs/adr',
+      'sensor-api': 'modules/sensor-api/docs/adr',
+    })
+  })
+
+  test('모듈 폴더의 번호 붙은 ADR 만 있으면 그 폴더만 권하고, 색인 파일만 있으면 알리지 않는다', async () => {
+    write(join(tmp, 'modules/api/docs/adr/INDEX.md'), '# 색인\n')
+    assert.doesNotMatch((await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])).stdout, /ADR-RESERVE-MISSING/)
+    write(join(tmp, 'modules/api/docs/adr/003-only.md'), '# ADR\n')
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    const found = r.stdout.match(/config set adr\.dirs '(\{.*\})' --json/)
+    assert.ok(found, r.stdout)
+    assert.deepEqual(JSON.parse(found[1]), { api: 'modules/api/docs/adr' })
+    assert.equal(r.stdout.split('ADR-RESERVE-MISSING').length - 1, 1)
+  })
+
+  test('같은 폴더 이름이 겹쳐도 이미 쓴 키를 덮지 않고 찾은 docs/adr 를 모두 권한다', async () => {
+    write(join(tmp, 'apps/foo/docs/adr/001-a.md'), '# ADR\n')
+    write(join(tmp, 'packages/foo/docs/adr/002-b.md'), '# ADR\n')
+    write(join(tmp, 'services/foo-2/docs/adr/003-c.md'), '# ADR\n')
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    const found = r.stdout.match(/config set adr\.dirs '(\{.*\})' --json/)
+    assert.ok(found, r.stdout)
+    assert.deepEqual(JSON.parse(found[1]), {
+      foo: 'apps/foo/docs/adr',
+      'foo-2': 'packages/foo/docs/adr',
+      'foo-2-2': 'services/foo-2/docs/adr',
+    })
+  })
+
   test('검사표를 불러오지 못하면 CLI-DEPS-MISSING 을 내고 설정 검사만 건너뛰며 다른 줄은 지금처럼 나온다', async () => {
     write(join(tmp, '.orch', 'config.json'), JSON.stringify({ pipeline: { tick_sec: '60' } }))
     write(join(tmp, '.orch', 'hooks', 'befor-merge.ts'), '')

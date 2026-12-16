@@ -1,5 +1,7 @@
 // 동기화와 doctor 가 같은 검사기로 루트 AGENTS.md 의 표지와 번들의 원본을 읽는다.
 // 공통 worker 지시서는 항목별 예외를 해석하고, 여기서는 표지로 정한 문서 범위를 통째로 비교한다.
+// AGENTS.md 가 심볼릭 링크면 링크를 따라 표지 개수만 센다. 표지가 없으면 줄을 내지 않고 파일을 쓰지 않는다.
+// 표지가 있거나 표지가 깨졌으면 일반 파일이 아니라는 오류로 두고, 링크가 가리키는 파일은 그대로 둔다.
 import { constants, lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { bundleRoot } from '../bundle.ts'
@@ -68,6 +70,7 @@ export function inspectFragments(file: string, sources = join(bundleRoot(), 'fra
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { text: null, edits: [] }
     throw err
   }
+  if (stat.isSymbolicLink()) return inspectLinkedAgents(file)
   if (!stat.isFile()) throw new Error('AGENTS.md 는 일반 파일이어야 한다')
   const bytes = readFileSync(file, { flag: constants.O_RDONLY | constants.O_NOFOLLOW })
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
@@ -84,6 +87,22 @@ export function inspectFragments(file: string, sources = join(bundleRoot(), 'fra
     return { ...fragment, before, after }
   })
   return { text, edits }
+}
+
+// 링크 너머의 표지 개수만 본다. 표지가 없으면 반영할 조각이 없는 것과 같다. 표지가 있으면 일반 파일 오류다
+function inspectLinkedAgents(file: string): Inspection {
+  let text: string
+  try {
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(file))
+  } catch {
+    throw new Error('AGENTS.md 는 일반 파일이어야 한다')
+  }
+  try {
+    if (fragments(text).length === 0) return { text, edits: [] }
+  } catch {
+    /* 깨진 표지도 표지가 있는 문서로 본다 */
+  }
+  throw new Error('AGENTS.md 는 일반 파일이어야 한다')
 }
 
 export function updatedText(text: string, edits: Edit[]): string {

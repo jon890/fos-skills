@@ -32,6 +32,29 @@ test('worker 가 보낸 질문은 dispatch 가 끝나도 전달 실패 알림 �
   assert.equal(closedNotice(question, [{ dispatchId: 'ctx_released', terminalState: 'released' }]), null)
 })
 
+test('끝난 worker 의 전달 실패 후속 알림은 미답변에서 빼고, 살아 있거나 행이 없는 dispatch 와 일반 질문은 남긴다', () => {
+  const rows = [
+    { dispatchId: 'ctx_done', dispatchStatus: 'completed' },
+    { dispatchId: 'ctx_live', dispatchStatus: 'running' },
+  ]
+  const followup = (dispatch: string, id = `msg_followup_${dispatch}`) => ({
+    id,
+    type: 'escalation',
+    subject: 'Mail did not reach the finished worker',
+    payload: { dispatchId: dispatch, reason: 'finished' },
+  })
+  assert.equal(isDeliveryNotice(followup('ctx_done')), true)
+  assert.match(closedNotice(followup('ctx_done'), rows) ?? '', /ctx_done/)
+  assert.equal(closedNotice(followup('ctx_live'), rows), null, '살아 있는 worker 의 후속 알림은 남긴다')
+  assert.equal(closedNotice(followup('ctx_missing'), rows), null, '목록에 없는 dispatch 는 끝났는지 몰라 남긴다')
+  const subjectOnly = { id: 'msg_other', type: 'escalation', subject: 'Mail did not reach the finished worker', payload: { dispatchId: 'ctx_done' } }
+  assert.equal(isDeliveryNotice(subjectOnly), true)
+  assert.match(closedNotice(subjectOnly, rows) ?? '', /ctx_done/)
+  const question = { id: 'msg_q1', type: 'question', subject: '어느 쪽으로 할까요', payload: { dispatchId: 'ctx_done' } }
+  assert.equal(isDeliveryNotice(question), false)
+  assert.equal(closedNotice(question, rows), null)
+})
+
 test('dispatchEnded 는 살아 있는 상태와 상태를 모르는 행을 끝난 것으로 보지 않는다', () => {
   for (const status of ['pending', 'dispatched', 'running']) assert.equal(dispatchEnded({ dispatchStatus: status }), false, status)
   assert.equal(dispatchEnded({ dispatchStatus: null }), false)

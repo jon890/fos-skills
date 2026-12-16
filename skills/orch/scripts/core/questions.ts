@@ -13,11 +13,15 @@ export function isQuestionCandidate(message: Message): boolean {
   return KINDS.has(String(message.type)) && !isQuietStop(message) && !(message.type === 'question' && readyOf(message))
 }
 
-// Orca 의 전달 실패 알림. worker 가 메일을 읽지 않았다고 코디네이터에게 알리는 escalation 이고 id 가 `msg_undelivered_` 로 시작한다.
-// payload 는 { dispatchId, kind: held|stopped|ended, reason, unreadCount, latestMessageId } 다(2026-12-14 설치본 실측).
-// worker 가 보낸 질문이 아니라 답할 곳이 없다. 그 dispatch 가 끝났거나 해제됐으면 미답변으로 세지 않는다
+// Orca 의 전달 실패 알림. worker 가 메일을 읽지 않았다고 코디네이터에게 알리는 escalation 이다.
+// id 가 `msg_undelivered_` 또는 `msg_followup_` 로 시작하거나, 제목이 아래 문장이면 알림이다.
+// 읽지 않은 메일 알림의 payload 는 { dispatchId, kind: held|stopped|ended, reason, unreadCount, latestMessageId } 다(2026-12-14 설치본 실측).
+// 끝난 worker 후속 알림의 payload 는 { dispatchId, reason } 이다. worker 가 보낸 질문이 아니라 답할 곳이 없다.
+// 그 dispatch 가 끝났거나 해제됐으면 미답변으로 세지 않는다
+const FINISHED_MAIL_SUBJECT = 'Mail did not reach the finished worker'
 export function isDeliveryNotice(message: Message): boolean {
-  return String(message.id ?? '').startsWith('msg_undelivered_')
+  const id = String(message.id ?? '')
+  return id.startsWith('msg_undelivered_') || id.startsWith('msg_followup_') || String(message.subject ?? '') === FINISHED_MAIL_SUBJECT
 }
 
 // worker 목록 행의 dispatch 가 더 이상 살아 있지 않은가. 상태가 비어도 터미널이나 자원이 해제됐으면 끝난 것이다.
