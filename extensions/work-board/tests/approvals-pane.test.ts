@@ -287,6 +287,57 @@ test('「고쳐 달라」 는 글칸을 열고, 빈 글은 아무것도 부르�
 
 const COMMAND = entry({ id: 'cmd-1', kind: 'command', preview: null, command: 'orch ship --approve', then: null })
 
+test('외부 게시만 보내지 않음을 보이고 이유를 비우거나 적어 한 번에 제출한다', async ($, on) => {
+  const otherCards = [
+    { ...COMMAND, version: 5 },
+    entry({ id: 'spec-1', version: 6, kind: 'spec' }),
+    entry({ id: 'step-1', version: 7, kind: 'step' }),
+    entry({ id: 'real-1', version: 8, kind: 'real' }),
+  ]
+  let h: Awaited<ReturnType<typeof start>>
+  const open = [entry({}), entry({ id: 'post-2', version: 4 })]
+  h = await start($, on, {
+    approvals: file(...open, ...otherCards),
+    press: (argv) => {
+      h.state.approvals = file(...otherCards, ...open.filter((card) => !argv.includes(card.id)))
+      if (argv.includes('post-2')) h.state.approvals = file(...otherCards)
+      return { exitCode: 0, stdout: 'PRESS-OK msg_1\n', stderr: '' }
+    },
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  for (const card of otherCards) expect(await ui.find({ type: 'Button', key: `approval:${card.id}:${card.version}:decline` })).toBeFalsy()
+  await ui.press({ key: 'approval:post-1:3:decline' })
+  expect(presses(h.calls)).toHaveLength(0)
+  expect((await ui.find({ type: 'Input', key: 'approval:post-1:3:decline-note' })).props.label).toBe('이유 (선택)')
+  await ui.input({ key: 'approval:post-1:3:decline-note', text: '' })
+  expect(await ui.find({ type: 'Button', key: 'approval:post-1:3:decline' })).toBeFalsy()
+  await ui.press({ key: 'approval:post-2:4:decline' })
+  await ui.input({ key: 'approval:post-2:4:decline-note', text: '게시 보류' })
+  expect(presses(h.calls)).toEqual([
+    ['press', 'post-1', '3', 'decline', '--origin', 'engine', '--repo', '/repo'],
+    ['press', 'post-2', '4', 'decline', '--origin', 'engine', '--repo', '/repo', '--note=게시 보류'],
+  ])
+  await ui.unmount()
+})
+
+test('거절 폼을 카드별로 열고 실패한 버전이 목록에 남아 있으면 다시 제출한다', async ($, on) => {
+  const h = await start($, on, {
+    approvals: file(entry({}), entry({ id: 'post-2', version: 4 })),
+    press: () => ({ exitCode: 1, stdout: '', stderr: 'Orca가 거절 신호를 받지 않았어요. 이 카드에서 다시 제출할 수 있어요\n' }),
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'approval:post-1:3:decline' })
+  await ui.press({ key: 'approval:post-2:4:revise' })
+  expect(await ui.find({ type: 'Input', key: 'approval:post-1:3:decline-note' })).toBeFalsy()
+  expect(await ui.find({ type: 'Input', key: 'approval-note:post-2:4' })).toBeTruthy()
+  await ui.press({ key: 'approval:post-1:3:decline' })
+  await ui.input({ key: 'approval:post-1:3:decline-note', text: '게시 보류' })
+  expect(h.toasts.some((toast) => toast.includes('다시 제출할 수 있어요'))).toBe(true)
+  await ui.input({ key: 'approval:post-1:3:decline-note', text: '게시 보류' })
+  expect(presses(h.calls)).toHaveLength(2)
+  await ui.unmount()
+})
+
 test('command 대기는 올린 터미널의 창에서 명령 채우기를 그리고 누르면 입력란에 ! 명령을 채운다', async ($, on) => {
   const h = await start($, on, { approvals: file(COMMAND), self: { terminal: 'term_c', worker: false } })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })

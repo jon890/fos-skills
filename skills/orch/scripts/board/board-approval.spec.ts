@@ -16,7 +16,7 @@ import { main as entry } from '../../bin/orch.ts'
 import { freshReference, startScript } from '../../tests/helpers/entry-start.ts'
 import { inProcess } from '../../tests/helpers/in-process.ts'
 import { repoGit } from '../../tests/helpers/repo-git.ts'
-import { applyAdd } from '../core/approvals.ts'
+import { applyAdd, applyPress } from '../core/approvals.ts'
 import type { AddInput, ApprovalFile } from '../core/approvals.ts'
 import { FOLDER_DAYS, PREVIEW_GRACE_MS, previewCandidates } from '../lib/cleanup/folder-retention.ts'
 import { BODY_COPY_MAX_BYTES, checkSelfWorkerRetrying, previewSha, updateApprovals } from '../lib/board/approvals.ts'
@@ -88,6 +88,29 @@ function fixture() {
   }
   return { root, preview, env, file, fake, read, write, run, orch, add, approve, clean: () => rmSync(root, { recursive: true, force: true }) }
 }
+test('거절은 전체 이력에만 남고 게시 확인은 외부 조회 전에 막힌다', async () => {
+  const f = fixture()
+  try {
+    assert.equal((await f.add()).code, 0)
+    const declined = applyPress(f.read(), { id: 'demo', version: 1, action: 'decline', origin: 'person', terminal: 'term_p', nonce: 'n', note: null }, new Date())
+    assert.ok('entry' in declined)
+    f.write(declined.file)
+    assert.equal((await f.run(['list'])).out, '')
+    assert.match((await f.run(['list', '--full'])).out, /declined v1/)
+    rmSync(f.preview)
+    const calls = f.fake.calls().length
+    assert.deepEqual(await f.run(['check', 'demo', '--version', '1']), { code: 1, out: 'APPROVAL-REJECT demo 보내지 않음', err: '' })
+    assert.ok(
+      !f.fake
+        .calls()
+        .slice(calls)
+        .some((args) => args.includes('inbox')),
+    )
+  } finally {
+    f.clean()
+  }
+})
+
 test('종류별 필수 인자, 미리보기 해시와 Run·터미널 저장, 입력 거절', async () => {
   const f = fixture()
   try {

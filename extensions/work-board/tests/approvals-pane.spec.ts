@@ -59,6 +59,13 @@ test('approvalArgv: 인자 순서와 - 로 시작하는 글', () => {
   assert.equal(argv[argv.indexOf('--origin') + 1], 'none')
 })
 
+test('거절 이유는 생략할 수 있고 옵션으로 보이는 이유도 본문으로 전달한다', () => {
+  const noReason = approvalArgv('/plugin', '/repo', entry(), 'decline', '', 'human')
+  assert.equal(noReason[6], 'decline')
+  assert.equal(noReason.at(-1), '/repo')
+  assert.equal(approvalArgv('/plugin', '/repo', entry(), 'decline', '--게시 보류', 'human').at(-1), '--note=--게시 보류')
+})
+
 test('armedState: 처음 누른 키를 10초 안에 다시 눌러야 armed 다', () => {
   const armed = { key: 'k', until: 10_000 }
   assert.equal(armedState(armed, 'k', 9_999), 'armed')

@@ -84,7 +84,7 @@ const SENT = envelope({ message: { id: 'msg_abc123' } })
 
 const ORCA = 'orca-fake'
 // 규칙은 위에서부터 보고, args 에 적은 문자열이 argv 에 모두 든 첫 규칙의 출력과 종료 코드를 낸다. args 가 없는 규칙은 늘 맞는다
-type Rule = { args?: string[]; stdout?: string; stderr?: string; code?: number }
+type Rule = { args?: string[]; stdout?: string | (() => string); stderr?: string; code?: number; timedOut?: boolean }
 let current: { rules: Rule[]; calls: { argv: string[] }[] } | null = null
 const refuse: Runner = (argv) => {
   throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}`)
@@ -95,7 +95,7 @@ function runner(argv: string[], opts: RunOptions = {}): RunResult {
   const args = argv.slice(1)
   current.calls.push({ argv: args })
   const rule = current.rules.find((r) => !r.args || r.args.every((a) => args.includes(a))) ?? {}
-  return { code: rule.code ?? 0, stdout: rule.stdout ?? '', stderr: rule.stderr ?? '', timedOut: false }
+  return { code: rule.code ?? 0, stdout: typeof rule.stdout === 'function' ? rule.stdout() : (rule.stdout ?? ''), stderr: rule.stderr ?? '', timedOut: rule.timedOut ?? false }
 }
 const recordPress = (...args: Parameters<typeof realRecordPress>) =>
   withGitExec(
@@ -141,6 +141,102 @@ function rulesFor(send: { stdout?: string; code?: number; stderr?: string }, han
   return [{ args: ['send'], ...send }, { stdout: workers(handles) }]
 }
 const sends = (calls: { argv: string[] }[]) => calls.filter((c) => c.argv.includes('send'))
+const decline = { id: 'demo', version: 1, action: 'decline' as const, note: null, origin: 'person' }
+const refused = JSON.stringify({ ok: false, error: { code: 'rejected' } })
+
+test('거절은 올린 Run으로 제목과 선택 이유만 보내고 동시 승인에 신호를 더 보내지 않는다', async () => {
+  await withRepo('term_person', rulesFor({ stdout: SENT }), async (f) => {
+    const results = await Promise.all([recordPress(f.root, { ...decline, note: '  게시 보류  ' }), recordPress(f.root, { ...decline, action: 'approve' })])
+    assert.equal(results.filter((result) => result.ok).length, 1)
+    assert.equal(sends(f.calls()).length, 1)
+    const [call] = sends(f.calls())
+    const arg = (name: string) => call.argv[call.argv.indexOf(name) + 1]
+    assert.equal(arg('--to'), 'run:R')
+    assert.equal(arg('--type'), 'question')
+    assert.equal(arg('--subject'), 'DECLINED demo 1')
+    assert.equal(arg('--body'), '제목\n게시 보류')
+    assert.deepEqual(JSON.parse(arg('--payload')), { source: 'board-approval', action: 'decline', id: 'demo', version: 1, nonce: f.read().entries[0].press?.nonce })
+  })
+})
+
+test('명시적으로 거부된 거절은 같은 버전을 다시 열고 빈 이유는 제목만 보낸다', async () => {
+  let tries = 0
+  await withRepo('term_person', [{ args: ['send'], stdout: () => (tries++ === 0 ? refused : SENT) }, { stdout: workers() }], async (f) => {
+    assert.match(JSON.stringify(await recordPress(f.root, decline)), /다시 제출할 수 있어요/)
+    assert.equal(f.read().entries[0].state, 'open')
+    assert.equal((await recordPress(f.root, decline)).ok, true)
+    const [{ argv }] = sends(f.calls())
+    assert.equal(argv[argv.indexOf('--body') + 1], '제목')
+  })
+})
+
+test('영수증에서 ID가 빠져도 같은 Run의 기록을 찾으면 실제 메시지 ID로 응답한다', async () => {
+  const inbox = () => {
+    const [{ argv }] = sends(current!.calls)
+    const payload = argv[argv.indexOf('--payload') + 1]
+    const message = { id: 'msg_delivered', from_handle: 'term_person', to_handle: 'run:R', subject: 'DECLINED demo 1', type: 'question', payload }
+    return envelope({ messages: [{ ...message, id: 'msg_other', to_handle: 'run:elsewhere' }, message] })
+  }
+  await withRepo('term_person', [{ args: ['send'], stdout: envelope({}) }, { args: ['inbox', '--full'], stdout: inbox }, { stdout: workers() }], async (f) => {
+    assert.deepEqual(await recordPress(f.root, decline), { ok: true, messageId: 'msg_delivered' })
+    assert.equal(f.read().entries[0].state, 'declined')
+    assert.equal(sends(f.calls()).length, 1)
+  })
+})
+
+test('발송 시간이 지나고 메일함에서도 신호를 찾지 못하면 거절 기록을 보존한다', async () => {
+  await withRepo('term_person', [{ args: ['send'], code: 1, timedOut: true, stdout: refused }, { args: ['inbox'], stdout: envelope({ messages: [] }) }, { stdout: workers() }], async (f) => {
+    assert.match(JSON.stringify(await recordPress(f.root, decline)), /다시 올려 달라고/)
+    assert.equal(f.read().entries[0].state, 'declined')
+    assert.equal((await recordPress(f.root, decline)).ok, false)
+    assert.equal(sends(f.calls()).length, 1)
+  })
+})
+
+test('저장 실패에는 거절 신호를 보내지 않고 복구 쓰기 실패에는 재등록을 안내한다', async () => {
+  let temp = ''
+  const send = () => {
+    mkdirSync(temp)
+    return refused
+  }
+  await withRepo('term_person', [{ args: ['send'], stdout: send }, { stdout: workers() }], async (f) => {
+    temp = `${f.file}.${process.pid}.tmp`
+    mkdirSync(temp)
+    assert.match(JSON.stringify(await recordPress(f.root, decline)), /승인 파일을 쓰지 못했어요/)
+    assert.equal(sends(f.calls()).length, 0)
+    rmSync(temp, { recursive: true })
+    assert.match(JSON.stringify(await recordPress(f.root, decline)), /되돌리지 못했어요.*다시 올려/)
+    assert.equal(f.read().entries[0].state, 'declined')
+  })
+})
+
+test('전달 거부와 복구 사이에 올라온 새 버전은 열어 두고 이전 기록은 보존한다', async () => {
+  let replace = () => {}
+  await withRepo(
+    'term_person',
+    [
+      {
+        args: ['send'],
+        stdout: () => {
+          replace()
+          return refused
+        },
+      },
+      { stdout: workers() },
+    ],
+    async (f) => {
+      replace = () => writeFileSync(f.file, JSON.stringify(applyAdd(f.read(), base({ title: '다시 올린 글' }), new Date()).file))
+      assert.match(JSON.stringify(await recordPress(f.root, decline)), /카드가 바뀌었어요.*다시 올려/)
+      assert.deepEqual(
+        f.read().entries.map((entry) => [entry.state, entry.version]),
+        [
+          ['declined', 1],
+          ['open', 2],
+        ],
+      )
+    },
+  )
+})
 
 test('recordPress: 승인을 기록하고 올린 Run 으로 APPROVED 신호를 보낸다', async () => {
   await withRepo('term_coord', rulesFor({ stdout: SENT }), async (f) => {

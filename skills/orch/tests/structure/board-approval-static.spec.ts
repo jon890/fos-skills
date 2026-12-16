@@ -11,9 +11,9 @@ function sources(dir: string): string[] {
   )
 }
 const code = (line: string) => !line.trimStart().startsWith('//')
-// 상태 값 approved 는 어디서든, revise 는 같은 줄에 state 가 있을 때만 상태로 센다. 창과 스크립트는 동작 이름 approve, revise 를 쓴다.
+// approved 는 어디서든 센다. revise 는 동작 이름이고 declined 는 큐의 status 로도 쓰므로 state 가 있는 줄만 센다.
 function stateLiterals(source: string): number[] {
-  return source.split('\n').flatMap((line, i) => (code(line) && (/['"]approved['"]/.test(line) || (/['"]revise['"]/.test(line) && /state/.test(line))) ? [i + 1] : []))
+  return source.split('\n').flatMap((line, i) => (code(line) && (/['"]approved['"]/.test(line) || /\bstate\b['"]?\]?\s*[:=].*['"](?:revise|declined)['"]/.test(line)) ? [i + 1] : []))
 }
 const read = (path: string) => readFileSync(join(root, path), 'utf8')
 const lines = (path: string) => read(path).split('\n').filter(code).join('\n')
@@ -29,7 +29,13 @@ test('승인 상태 문자열은 core 밖에서 만들지 않는다', () => {
   assert.deepEqual(problems, [])
 })
 test('조건식·대괄호·변수 초기화로 만든 승인 상태도 잡는다', () => {
-  for (const source of ["state: action === 'approve' ? 'approved' : 'revise'", "entry['state'] = 'approved'", "const next = 'approved'; const entry = { state: next }", "entry.state = 'revise'"])
+  for (const source of [
+    "state: action === 'approve' ? 'approved' : 'revise'",
+    "entry['state'] = 'approved'",
+    "const next = 'approved'; const entry = { state: next }",
+    "entry.state = 'revise'",
+    "entry.state = 'declined'",
+  ])
     assert.deepEqual(stateLiterals(source), [1])
   assert.deepEqual(stateLiterals("// state: 'approved'\nconst state = fromCore()"), [])
 })
@@ -53,18 +59,19 @@ test('승인 기록을 쓰는 길은 한 줄기다: applyPress → recordPress �
   const body = register.slice(register.indexOf('async function pressApproval'))
   assert.ok(body.slice(0, body.indexOf('\n}\n')).includes('approvalArgv('), '호출은 pressApproval 안에 있다')
   // 사람이 누른 이벤트 처리(onPress, onSubmit 의 처리 함수)만 pressApproval 을 부른다
-  assert.equal(count(register, /\bpressApproval\(/g), 3, 'pressApproval 은 정의 하나와 버튼 처리 두 곳에서만 쓴다')
+  assert.equal(count(register, /\bpressApproval\(/g), 4, 'pressApproval 은 정의와 승인, 수정 제출, 거절 제출에서만 쓴다')
   assert.match(register, /onSubmit:\s*\(value, event\)\s*=>\s*\{\s*if \(value\.trim\(\)\)\s+void pressApproval\(/, '수정 요청은 글을 제출할 때 보낸다')
+  assert.match(register, /onSubmit:\s*\(value, event\)\s*=>\s*\{\s*void pressApproval\(\$, entry, 'decline', value,/, '거절 폼은 이유가 비어도 제출할 수 있다')
   const approve = register.slice(register.indexOf('async function approveApproval'))
   assert.ok(approve.slice(0, approve.indexOf('\n}\n')).includes('pressApproval('), 'approve 호출은 approveApproval 안에 있다')
   assert.equal(count(register, /\bapproveApproval\(/g), 2, 'approveApproval 은 정의 하나와 버튼 onPress 하나에서만 쓴다')
   assert.ok(/onPress:\s*\(event\)\s*=>\s*\{\s*void approveApproval\(/.test(register), 'approveApproval 은 버튼 onPress 안에서 부른다')
   assert.ok(!register.includes('$.fs.write'), '창은 승인 파일을 직접 쓰지 않는다')
 })
-test('orch 명령 표에 승인·고쳐 달라를 기록하는 동작이 없다', () => {
+test('orch 명령 표에 사람이 누르는 승인, 수정 요청, 거절이 없다', () => {
   const table = lines('skills/orch/scripts/lib/commands.ts')
-  assert.ok(!/verb: 'approval (?:press|approve|revise)/.test(table))
-  assert.ok(!/board-approval\.ts', prepend: \['(?:press|approve|revise)'\]/.test(table))
+  assert.ok(!/verb: 'approval (?:press|approve|revise|decline)'/.test(table))
+  assert.ok(!/board-approval\.ts', prepend: \['(?:press|approve|revise|decline)'\]/.test(table))
 })
 
 test('보드는 orch 공개 함수로 승인 대기와 머지 큐를 읽는다', () => {

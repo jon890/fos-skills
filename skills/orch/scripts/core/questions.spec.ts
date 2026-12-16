@@ -2,7 +2,15 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { closedNotice, dispatchEnded, isDeliveryNotice } from './questions.ts'
+import { closedNotice, dispatchEnded, isDeliveryNotice, isQuestionCandidate } from './questions.ts'
+
+test('제목과 출처가 맞는 카드 거절 신호만 미답변 질문에서 뺀다', () => {
+  const message = { type: 'question', subject: 'DECLINED post-1 3', payload: '{"source":"board-approval","action":"decline"}' }
+  assert.equal(isQuestionCandidate(message), false)
+  assert.equal(isQuestionCandidate({ ...message, subject: '어떤 글을 보낼까요' }), true)
+  assert.equal(isQuestionCandidate({ ...message, payload: {} }), true)
+  assert.equal(isQuestionCandidate({ ...message, type: 'escalation' }), true)
+})
 
 const notice = (dispatch: string, kind = 'held') => ({
   id: `msg_undelivered_${dispatch}_${kind}`,

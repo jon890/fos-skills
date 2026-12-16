@@ -14,8 +14,8 @@
 //         worker 는 승인 쪽 판정(active, 남은 터미널 상태, released)이고 조회가 실패하면 null 이다.
 //         timeout 은 worker 가 null 인 까닭이 Orca 조회 시간 초과인지다. 창은 이때 「Orca 응답이 늦어」 안내를 보인다.
 //         --live 는 active 와 남은 터미널 상태만 읽는다(released 를 건너뛴다). 창이 60초마다 다시 읽을 때 쓴다
-//     approvals.ts press <id> <버전> approve|revise [--note=<글>] --origin <kind> --repo DIR
-//         승인이나 고쳐 달라를 기록하고 그 대기를 올린 Run 으로 신호를 보낸다. 성공하면 PRESS-OK <메시지 id>
+//     approvals.ts press <id> <버전> approve|revise|decline [--note=<글>] --origin <kind> --repo DIR
+//         승인, 수정 요청, 거절을 기록하고 대기를 올린 Run 으로 신호를 보낸다. 성공하면 PRESS-OK <메시지 id>
 //         글은 --note=<글> 한 낱말로 준다. 글이 - 로 시작해도 옵션으로 읽히지 않게 하려는 것이다
 //
 // 종료 코드: 0 성공(self, where 는 늘 0), 1 거절이나 실패(stderr 에 이유 한 줄), 2 사용법 오류
@@ -25,7 +25,7 @@ import { parseArgs } from 'node:util'
 import { boardApprovalPath, checkSelfWorker, recordPress } from '../../../skills/orch/scripts/lib/board-queries/board-approvals.ts'
 import { checkLiveWorkerTerminal } from '../../../skills/orch/scripts/lib/board-queries/board-worker-terminal.ts'
 
-const USAGE = '사용법: approvals.ts where --repo DIR | self [--live] | press <id> <버전> approve|revise [--note=글] --origin kind --repo DIR'
+const USAGE = '사용법: approvals.ts where --repo DIR | self [--live] | press <id> <버전> approve|revise|decline [--note=글] --origin kind --repo DIR'
 const out = (line: string) => process.stdout.write(line + '\n')
 const err = (line: string) => process.stderr.write(line + '\n')
 
@@ -57,7 +57,7 @@ async function main(): Promise<number> {
     /^\d+$/.test(versionText) &&
     Number(versionText) > 0 &&
     Number.isSafeInteger(Number(versionText)) &&
-    (action === 'approve' || action === 'revise')
+    (action === 'approve' || action === 'revise' || action === 'decline')
   ) {
     const done = await recordPress(resolve(v.repo), { id, version: Number(versionText), action, note: v.note ?? null, origin: v.origin })
     if (done.ok) {

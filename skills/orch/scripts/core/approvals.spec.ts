@@ -4,6 +4,7 @@ import {
   applyAdd,
   applyCancel,
   applyExpire,
+  applyPress,
   applyUsed,
   checkVerdict,
   COMMAND_STEP_HINT,
@@ -14,6 +15,7 @@ import {
   parseFile,
   pressExpired,
   prune,
+  revertPress,
   signalMatches,
   validateAdd,
   waitedText,
@@ -44,6 +46,31 @@ function added(file: ReturnType<typeof emptyFile>, value: AddInput = input(), at
   if ('error' in result) throw new Error(`종류가 달라 거절됐다: ${result.openKind}`)
   return result
 }
+
+test('외부 게시의 현재 버전만 거절하고 공백을 걷은 이유와 누름을 이력에 남긴다', () => {
+  const request = { id: 'demo', version: 1, action: 'decline' as const, terminal: 'term_person', origin: 'person', nonce: 'n', note: '  게시 보류  ' }
+  const open = added(emptyFile()).file
+  assert.equal(parseFile(JSON.stringify(open)).entries[0].declineHandledAt, undefined)
+  const declined = applyPress(open, request, now)
+  assert.ok('entry' in declined)
+  assert.equal(declined.entry.note, '게시 보류')
+  assert.equal(declined.entry.closedAt, now.toISOString())
+  assert.equal(parseFile(JSON.stringify(declined.file)).entries[0].state, 'declined')
+  assert.deepEqual(applyUsed(declined.file, 'demo', 1, 'n', now), { reason: '보내지 않음' })
+  assert.deepEqual(applyPress(declined.file, request, now), { refusal: '다른 창에서 이미 눌렀어요' })
+  assert.deepEqual(applyPress(open, { ...request, version: 2 }, now), { refusal: '내용이 바뀌었어요' })
+  for (const kind of ['spec', 'step', 'real', 'command'] as const) {
+    assert.deepEqual(applyPress(added(emptyFile(), input(kind)).file, request, now), { refusal: '외부 게시만 거절할 수 있어요' })
+  }
+  const blank = applyPress(open, { ...request, note: ' \n ' }, now)
+  assert.ok('entry' in blank)
+  assert.equal(blank.entry.note, null)
+  assert.deepEqual(revertPress(blank.file, 'demo', 1, 'n'), { file: open })
+  blank.entry.declineHandledAt = now.toISOString()
+  assert.deepEqual(revertPress(blank.file, 'demo', 1, 'n'), { skipped: true })
+  assert.equal(prune(declined.file, new Date(now.getTime() + 7 * 86_400_000)).entries.length, 1)
+  assert.equal(prune(declined.file, new Date(now.getTime() + 7 * 86_400_000 + 1)).entries.length, 0)
+})
 test('종류별 필수 칸을 모두 알리고 command 는 미리보기 없이 받는다', () => {
   for (const kind of ['post', 'spec', 'step', 'real', 'command'] as const) {
     assert.deepEqual(validateAdd(input(kind)), { ok: true })
