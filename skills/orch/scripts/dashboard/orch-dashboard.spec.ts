@@ -252,14 +252,16 @@ test('완료 작업과 진행 중 작업을 먼저 돌려주고 다음 요청에
   assert.equal(initial.done[0].title, '완료 작업')
   assert.equal(initial.active[0].status, '진행 중')
   assert.equal(typeof initial.active[0].minutes.value, 'number')
-  for (const field of ['tokens', 'cost', 'limit_share']) assert.equal(initial.active[0][field].reason, '읽는 중')
+  for (const field of ['tokens', 'cost']) assert.equal(initial.active[0][field].reason, '읽는 중')
   assert.equal(initial.coordinator.tokens.reason, '읽는 중')
   const final = await waitForTasks(port, url)
   const [group] = JSON.parse(final.body)
   assert.equal(final.readAt, first.readAt)
   assert.equal(group.active[0].tokens.input, 300)
   assert.equal(group.coordinator.tokens.input, 200)
-  assert.notEqual(group.active[0].limit_share.reason, '읽는 중')
+  assert.equal(typeof group.active[0].cost.value, 'number')
+  assert.equal(Object.hasOwn(group.active[0], 'limit_share'), false)
+  assert.equal(Object.hasOwn(group.done[0], 'limit_share'), false)
 })
 
 test('이 맥의 다른 인터페이스 주소로는 접속되지 않는다', async (t) => {

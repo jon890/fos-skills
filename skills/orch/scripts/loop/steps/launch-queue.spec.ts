@@ -233,7 +233,7 @@ test('맥 상태 강제 전환에서 CLI가 대기하고 루프가 시작 경계
   // 루프가 다시 띄우는 launch-worker 는 진짜 지시서 검사를 쓴다. 그 검사를 통과하는 지시서다
   writeFileSync(
     spec,
-    '# 확인\n\n브랜치: `main`\n허락: 파일 읽기를 사용자가 허락했다. PR 은 열지 않는다.\nworker 선택: `claude` `claude-opus-5-5` effort `medium`. 행: impl-explore. 이유: 테스트.\n## 할 일\n루프 없이: 테스트 지시서다\n',
+    '# 확인\n\n브랜치: `main`\n허락: 파일 읽기를 사용자가 허락했다. PR 은 열지 않는다.\nworker 선택: `claude` `claude-opus-5-5` effort `medium`. 행: impl-explore. 이유: 테스트. 후보 밖: 사용자가 지정했다.\n## 할 일\n루프 없이: 테스트 지시서다\n',
   )
   let reached: string[] | null = null
   let notice: { kind: string; body: string } | null = null

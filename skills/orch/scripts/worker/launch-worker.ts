@@ -43,7 +43,7 @@
 //     0-0. 지시서의 조합 그대로 세대를 정한다(교대 없음, worker-model-choice 스펙 REQ1). 사용 한도가 소진됐으면 한도 표의 같은 등급 대응으로 바꾼다.
 //        옛 저장소 설정 worker.prefer_provider 가 남아 있으면 띄우기를 막지 않고 지우라는 경고 한 줄을 낸다. 제공자는 바꾸지 않는다.
 //        Grok 은 `grok usage --json` 의 요금제 한도를 읽는다(lib/accounts/grok-limits.ts). 읽지 못하면 `USAGE-UNKNOWN grok <이유>` 한 줄을 내고 그대로 띄운다.
-//        Grok 이 소진되면 지시서 행의 Grok 이 아닌 후보를 표 순서로, Codex 나 Claude 가 소진되면 한도 표의 같은 등급 대응 뒤에 그 행의 Grok 후보를 본다.
+//        Grok 이 소진되면 지시서 행의 후보를, Codex 나 Claude 가 소진되면 한도 표에 적힌 대응을 순서대로 본다.
 //        행 후보로 바꿀 때 effort 는 그 후보 칸의 값이다. 한도로 Grok 이 정해졌는데 지시서 본문에 결제나 잠금 낱말이 있으면 경고 한 줄을 낸다(멈추지 않는다).
 //        모든 후보가 소진됐으면 워크트리와 Task 를 만들기 전에 초기화 시각을 안내하고 멈춘다. 자료가 없으면 USAGE-UNKNOWN 을 내고 이용을 허용한다.
 //        직접 고른 모델(후보 밖:)에도 한도 검사를 한다. 세대 고정 규칙은 원래 모델에만 적용한다.
@@ -942,7 +942,6 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
     for (const entry of limitRowOf(table, initial)?.same ?? []) {
       yield prepare({ ...entry, effort: entry.effort ?? requested.effort })
     }
-    for (const worker of row) if (worker.agent === 'grok') yield fromRow(worker)
   }
   // Codex 는 신뢰를 기다리는 hook 이 있으면 시작 화면에서 멈춘다. 믿을 출처의 hook 은 먼저 신뢰로 기록하고(lib/accounts/codex-hook-trust.ts 의 keepHookTrust),
   // 그래도 남으면 codex 후보를 빼고 같은 등급의 다른 제공자로 띄운다

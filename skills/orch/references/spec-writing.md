@@ -157,7 +157,7 @@ fos-skills 에서 프로세스를 띄우는 테스트를 한 묶음씩 옮길 �
 - 작업 행의 후보 가운데 하나를 프론트매터의 `worker` 칸에 적는다. 모든 개별 지시서에 필수다.
   칸은 `agent`, `model`, `effort`, `row`, `reason` 이고, 행과 다른 worker 면 `outside` 에 후보 밖 이유를 적는다. 사용 한도 표로 바꾸는 경우도 같다.
   기본 effort 는 `기본` 이라고 적는다.
-  예: `worker:` 아래에 `agent: codex`, `model: gpt-6.1-sol`, `effort: low`, `row: impl-planned`, `reason: 계획서가 수정 위치와 검증 명령을 정했다.` 를 적는다.
+  예: `worker:` 아래에 `agent: codex`, `model: gpt-6.2-sol`, `effort: medium`, `row: impl-planned`, `reason: 계획서가 수정 위치와 검증 명령을 정했다.` 를 적는다.
   옛 형식(프론트매터가 없는 지시서)은 본문의 `worker 선택: ...` 줄로 적고, `launch-worker` 와 `spec-lint` 가 그 줄을 아직 읽는다. 새 지시서에 그 줄을 쓰면 `spec-lint` 가 옛 실행 줄로 거절한다. 옛 지시서는 `orch spec migrate` 로 옮긴다.
   행과 worker 는 [`agent-selection.md`](agent-selection.md) 가 소유한다. 문서 수정의 내용과 난도로 행을 고르고 어려운 행은 그 까닭을 이유에 적는다.
   새 지시서에 `비교:` 항목이나 `experiment:` 줄(새 형식은 `experiment` 칸)을 쓰면 `spec-lint` 와 `launch-worker` 가 거절한다. 선택 오류는 `--lint-ack` 으로 넘기지 못한다.

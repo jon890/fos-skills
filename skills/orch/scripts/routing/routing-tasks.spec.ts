@@ -1,4 +1,4 @@
-// orch routing tasks: PR 마다 토큰, API 환산 비용, 한도 비율(smart-routing 스펙 REQ5).
+// orch routing tasks: PR 마다 토큰과 API 환산 비용(smart-routing 스펙 REQ5).
 // 프로세스를 띄우지 않는다. routing-tasks.ts 의 main 을 in-process.ts 의 inProcess 로 부른다. git 은 거절되어 임시 폴더가 저장소 밖으로 읽힌다.
 // 진입점(bin/orch.ts)이 `orch routing tasks` 를 이 스크립트로 푸는지 함수로 본다.
 import assert from 'node:assert/strict'
@@ -76,7 +76,7 @@ const weekly = {
   },
 }
 
-test('PR 마다 토큰과 API 환산 비용과 한도 비율을 한 줄씩 내고 코디네이터 몫 안내를 붙인다', async () => {
+test('한도 기록이 있어도 작업마다 토큰과 비용만 집계한다', async () => {
   const root = repo(
     [record(1), record(2, { tokens: { input: 3_000_000, output: 0, cache_read: 0, cache_write: 0 } }, { tokens: { input: 3_000_000, output: 0, cache_read: 0, cache_write: 0 } })],
     weekly,
@@ -84,23 +84,23 @@ test('PR 마다 토큰과 API 환산 비용과 한도 비율을 한 줄씩 내�
   const result = await cli(['--repo', root])
   assert.equal(result.status, 0, result.stderr)
   const lines = result.stdout.trim().split('\n')
-  assert.match(lines[0], /^ROUTING-TASK repo=test\/a pr=1 outcome=merged .* model=claude-opus-5-5 .* cost_usd=4 limit_share_pct=7\.5$/)
-  assert.match(lines[1], /pr=2 .* cost_usd=12 limit_share_pct=22\.5$/)
-  assert.match(lines[2], /^ROUTING-TASKS-NOTE .*코디네이터 세션/)
+  assert.match(lines[0], /^ROUTING-TASK repo=test\/a pr=1 outcome=merged .* model=claude-opus-5-5 .* cost_usd=4$/)
+  assert.match(lines[1], /pr=2 .* cost_usd=12$/)
+  assert.equal(lines.length, 2)
   const json = JSON.parse((await cli(['--repo', root, '--json'])).stdout)
-  assert.deepEqual(json.tasks[0].limit_share_pct, { value: 7.5 })
-  assert.match(json.note, /코디네이터/)
+  assert.equal(Object.hasOwn(json.tasks[0], 'limit_share_pct'), false)
+  assert.equal(Object.hasOwn(json, 'note'), false)
 })
 
-test('한도 주기 기록이 없으면 한도 모름, 단가표에 없는 모델은 단가 없음, 토큰이 없으면 토큰 기록 없음으로 보인다', async () => {
+test('단가표에 없는 모델과 토큰 기록이 없는 작업은 각각 비용을 못 낸 이유가 보인다', async () => {
   const unpriced = record(2, {}, { agent: 'grok', effective: { agent: 'grok', model: 'grok-9-build', effort: 'high' } })
   const none = record(3, { tokens: null, tokens_source: 'unavailable' }, { tokens: null })
   const result = await cli(['--repo', repo([record(1), unpriced, none], null)])
   assert.equal(result.status, 0, result.stderr)
   const lines = result.stdout.trim().split('\n')
-  assert.match(lines[0], /pr=1 .* cost_usd=4 limit_share_pct="한도 모름"$/)
-  assert.match(lines[1], /pr=2 .* model=grok-9 .* cost_usd="단가 없음" limit_share_pct="단가 없음"$/)
-  assert.match(lines[2], /pr=3 .* tokens="토큰 기록 없음" cost_usd="토큰 기록 없음" limit_share_pct="토큰 기록 없음"$/)
+  assert.match(lines[0], /pr=1 .* cost_usd=4$/)
+  assert.match(lines[1], /pr=2 .* model=grok-9 .* cost_usd="단가 없음"$/)
+  assert.match(lines[2], /pr=3 .* tokens="토큰 기록 없음" cost_usd="토큰 기록 없음"$/)
 })
 
 test('잘못된 날짜는 사용법 오류다', async () => {

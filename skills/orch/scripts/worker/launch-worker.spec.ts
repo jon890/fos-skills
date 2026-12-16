@@ -164,7 +164,7 @@ describe('거부와 사용법', () => {
 })
 
 describe('worker 선택 줄 대조', () => {
-  const SELECTED = '# 일\n허락: push\n- **worker 선택:** `codex` `gpt-6.1-sol` effort `low`. 행: impl-planned. 이유: CI 리뷰가 Claude 다.\n'
+  const SELECTED = '# 일\n허락: push\n- **worker 선택:** `codex` `gpt-6.1-sol` effort `medium`. 행: impl-planned. 이유: CI 리뷰가 Claude 다.\n'
 
   test('선택 줄이 없으면 orca 를 부르기 전에 형식과 함께 거부한다', () => {
     state({ next_ids: ['ctx_1'] })
@@ -176,7 +176,7 @@ describe('worker 선택 줄 대조', () => {
   })
 
   test('행이나 이유가 빠진 선택 줄은 거부하고 --lint-ack 으로도 넘기지 못한다', () => {
-    writeFileSync(spec, '# 일\n허락: push\nworker 선택: `codex` `gpt-6.1-sol` effort `low`\n')
+    writeFileSync(spec, '# 일\n허락: push\nworker 선택: `codex` `gpt-6.1-sol` effort `medium`\n')
     state({ next_ids: ['ctx_1'] })
     const r = launch(['--worktree', worktree, '--lint-ack', '의도', '--', '--agent', 'codex', '--model', 'gpt-6.1-sol'], 'bash', false)
     assert.equal(r.code, 1, both(r))
@@ -196,21 +196,21 @@ describe('worker 선택 줄 대조', () => {
   test('선택 줄과 effort 가 같으면 띄운다', () => {
     writeFileSync(spec, SELECTED)
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-    const r = launch(['--worktree', worktree, '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'low'], 'bash', false)
+    const r = launch(['--worktree', worktree, '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'medium'], 'bash', false)
     assert.equal(r.code, 0, both(r))
     assert.match(r.stdout, /LAUNCHED ctx_1/)
   })
 
   for (const [row, effort, reason, allowed] of [
-    ['impl-planned', 'low', '', true],
-    ['impl-planned', 'medium', '', false],
+    ['impl-planned', 'medium', '', true],
+    ['impl-planned', 'low', '', false],
     ['impl-explore', 'medium', '', true],
     ['impl-explore', 'high', '', false],
     ['impl-explore', 'high', '후보 밖: 재현에 깊은 추론이 필요하다.', true],
     ['hard-design', 'high', '', false],
   ] as const) {
     test(`행의 worker 를 실제 띄우기 전에 검사한다: ${row} ${effort} ${reason}`, () => {
-      writeFileSync(spec, SELECTED.replace('impl-planned', row).replace('effort `low`', `effort \`${effort}\``).trimEnd() + ` ${reason}\n`)
+      writeFileSync(spec, SELECTED.replace('impl-planned', row).replace('effort `medium`', `effort \`${effort}\``).trimEnd() + ` ${reason}\n`)
       state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
       const r = launch(['--worktree', worktree, '--lint-ack', '의도', '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', ...(effort === '기본' ? [] : ['--effort', effort])], 'bash', false)
       assert.equal(r.code, allowed ? 0 : 1, both(r))
@@ -237,21 +237,21 @@ describe('worker 선택 줄 대조', () => {
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     const r = launch(['--worktree', worktree], 'bash', false)
     assert.equal(r.code, 0, both(r))
-    assert.match(r.stderr, /지시서 3번 줄의 `worker 선택:` 값으로 띄운다: --agent codex --model gpt-6\.1-sol --effort low/)
-    assert.match(lines('orca orchestration worker-start')[0], /--agent codex --model gpt-6\.1-sol --effort low/)
+    assert.match(r.stderr, /지시서 3번 줄의 `worker 선택:` 값으로 띄운다: --agent codex --model gpt-6\.1-sol --effort medium/)
+    assert.match(lines('orca orchestration worker-start')[0], /--agent codex --model gpt-6\.1-sol --effort medium/)
     assert.deepEqual(
       ['agent', 'model', 'effort'].map((k) => readLaunch(worktree, 'ctx_1')?.[k as 'agent']),
-      ['codex', 'gpt-6.1-sol', 'low'],
+      ['codex', 'gpt-6.1-sol', 'medium'],
     )
   })
 
   test('선택 줄의 effort 가 기본이면 값을 채울 때 --effort 를 넣지 않는다', () => {
-    writeFileSync(spec, SELECTED.replace('impl-planned', 'impl-hard').replace('`codex` `gpt-6.1-sol` effort `low`', '`claude` `claude-fable-5-2` effort `기본`'))
+    writeFileSync(spec, SELECTED.replace('impl-planned', 'simple-apply').replace('`codex` `gpt-6.1-sol` effort `medium`', '`claude` `claude-haiku-5-5` effort `기본`'))
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     const r = launch(['--worktree', worktree, '--'], 'bash', false)
     assert.equal(r.code, 0, both(r))
     // 채운 값은 알림 줄로 본다
-    assert.match(r.stderr, /값으로 띄운다: --agent claude --model claude-fable-5-2$/m)
+    assert.match(r.stderr, /값으로 띄운다: --agent claude --model claude-haiku-5-5$/m)
   })
 
   test('선택 인자를 하나라도 주면 채우지 않고 빠진 값을 거부한다', () => {
@@ -259,7 +259,7 @@ describe('worker 선택 줄 대조', () => {
     state({ next_ids: ['ctx_1'] })
     const r = launch(['--worktree', worktree, '--', '--agent', 'codex'], 'bash', false)
     assert.equal(r.code, 1, both(r))
-    assert.match(r.stderr, /--model \(없음\), 지시서 gpt-6\.1-sol; --effort \(없음\), 지시서 low/)
+    assert.match(r.stderr, /--model \(없음\), 지시서 gpt-6\.1-sol; --effort \(없음\), 지시서 medium/)
     assert.doesNotMatch(r.stderr, /`worker 선택:` 값으로 띄운다/)
     assert.equal(existsSync(log), false)
   })
@@ -272,10 +272,10 @@ describe('worker 선택 줄 대조', () => {
     assert.doesNotMatch(r.stderr, /`worker 선택:` 값으로 띄운다/)
   })
 
-  test('Fable 기본 effort 는 옵션을 생략하고 띄운다', () => {
-    writeFileSync(spec, SELECTED.replace('impl-planned', 'impl-hard').replace('`codex` `gpt-6.1-sol` effort `low`', '`claude` `claude-fable-5-2` effort `기본`'))
+  test('Haiku 기본 effort 는 옵션을 생략하고 띄운다', () => {
+    writeFileSync(spec, SELECTED.replace('impl-planned', 'simple-apply').replace('`codex` `gpt-6.1-sol` effort `medium`', '`claude` `claude-haiku-5-5` effort `기본`'))
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-    const r = launch(['--worktree', worktree, '--', '--agent', 'claude', '--model', 'claude-fable-5-2'], 'bash', false)
+    const r = launch(['--worktree', worktree, '--', '--agent', 'claude', '--model', 'claude-haiku-5-5'], 'bash', false)
     assert.equal(r.code, 0, both(r))
     assert.match(r.stdout, /LAUNCHED ctx_1/)
   })
@@ -284,9 +284,9 @@ describe('worker 선택 줄 대조', () => {
     test(`후보 밖 모델은 유효한 이유 없이 시작하지 않는다: ${reason || '표시 없음'}`, () => {
       writeFileSync(spec, SELECTED.replace('gpt-6.1-sol', 'gpt-6-astra').trimEnd() + reason + '\n')
       state({ next_ids: ['ctx_1'] })
-      const r = launch(['--worktree', worktree, '--lint-ack', '의도', '--', '--agent', 'codex', '--model', 'gpt-6-astra', '--effort', 'low'], 'bash', false)
+      const r = launch(['--worktree', worktree, '--lint-ack', '의도', '--', '--agent', 'codex', '--model', 'gpt-6-astra', '--effort', 'medium'], 'bash', false)
       assert.equal(r.code, 1, both(r))
-      assert.match(r.stderr, /worker: codex gpt-6\.2-sol effort low/)
+      assert.match(r.stderr, /worker: codex gpt-6\.2-sol effort medium/)
       assert.match(r.stderr, /후보 밖: <이유>/)
       assert.deepEqual(lines('orca orchestration worker-start'), [])
     })
@@ -297,13 +297,13 @@ describe('worker 선택 줄 대조', () => {
       writeFileSync(spec, SELECTED.replace('gpt-6.1-sol', 'gpt-6-astra').trimEnd() + ' 후보 밖: 사용자 지정 비교 작업.\n')
       if (short) env.ORCH_OUTPUT = 'short'
       state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-      const r = launch(['--worktree', worktree, '--', '--agent', 'codex', '--model', 'gpt-6-astra', '--effort', 'low'], 'bash', false)
+      const r = launch(['--worktree', worktree, '--', '--agent', 'codex', '--model', 'gpt-6-astra', '--effort', 'medium'], 'bash', false)
       assert.equal(r.code, 0, both(r))
       const line = r.stdout.split('\n').find((line) => line.startsWith('LAUNCH-EFFECTIVE '))!
       assert.deepEqual(JSON.parse(line.slice('LAUNCH-EFFECTIVE '.length)).candidateOverride, {
         row: 'impl-planned',
         agent: 'codex',
-        effort: 'low',
+        effort: 'medium',
         model: 'gpt-6-astra',
         reason: '사용자 지정 비교 작업',
       })
@@ -317,8 +317,8 @@ describe('worker 선택 줄 대조', () => {
 
   for (const [model, row, marker, effort] of [
     ['gpt-6.1-sol', 'review', '', 'medium'],
-    ['gpt-6.2-sol', 'visual', '', 'low'],
-    ['claude-fable-5-2', 'impl-hard', '', '기본'],
+    ['claude-sonnet-5-5', 'visual', '', 'low'],
+    ['claude-opus-5-5', 'ui-design', '', 'high'],
   ]) {
     test(`리뷰와 후보 모델을 띄운다: ${model}`, () => {
       const agent = model.startsWith('claude-') ? 'claude' : 'codex'
@@ -338,9 +338,9 @@ describe('worker 선택 줄 대조', () => {
     test(`후보 밖 이유가 있어도 실제 예외가 아니면 기록하지 않는다: ${row}`, () => {
       writeFileSync(spec, SELECTED.replace('impl-planned', row).trimEnd() + ' 후보 밖: 선택 줄에서 복사한 이유.\n')
       env.ORCH_OUTPUT = 'short'
-      const effective = { agent: 'codex', model: 'gpt-6.1-sol', effort: 'low' }
+      const effective = { agent: 'codex', model: 'gpt-6.1-sol', effort: 'medium' }
       state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') }, effective })
-      const r = launch(['--worktree', worktree, '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'low'], 'bash', false)
+      const r = launch(['--worktree', worktree, '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'medium'], 'bash', false)
       assert.equal(r.code, 0, both(r))
       const line = r.stdout.split('\n').find((line) => line.startsWith('LAUNCH-EFFECTIVE '))!
       assert.deepEqual(JSON.parse(line.slice('LAUNCH-EFFECTIVE '.length)), effective)
@@ -357,7 +357,7 @@ describe('worker 선택 줄 대조', () => {
   for (const extra of [' 비교: Sonnet.', '\nexperiment: old']) {
     test(`새 지시서의 금지 형식은 ack 으로도 넘기지 못한다: ${extra}`, () => {
       writeFileSync(spec, extra.startsWith(' 비교:') ? SELECTED.replace('이유:', `${extra.trim()} 이유:`) : SELECTED.trimEnd() + extra + '\n')
-      const r = launch(['--worktree', worktree, '--lint-ack', '의도', '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'low'], 'bash', false)
+      const r = launch(['--worktree', worktree, '--lint-ack', '의도', '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'medium'], 'bash', false)
       assert.equal(r.code, 1, both(r))
       assert.match(r.stderr, /쓰지 않는다/)
       assert.deepEqual(lines('orca orchestration worker-start'), [])
@@ -382,7 +382,7 @@ describe('시작 전 모델 한도', () => {
 
   test('REQ1: 같은 지시서를 두 번 띄워도 지시서의 조합으로 뜨고 같은 행의 다른 후보를 인자로 주면 거부한다', () => {
     const claude = ['--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'medium']
-    const selected = PLANNED.replace('`codex` `gpt-6.2-sol`', '`claude` `claude-opus-5-5`')
+    const selected = PLANNED.replace('`codex` `gpt-6.2-sol`', '`claude` `claude-opus-5-5`') + ' 후보 밖: 사용자 지정.'
     const next_ids = ['ctx_1', 'ctx_2', 'ctx_3']
     state({ next_ids, dispatches: Object.fromEntries(next_ids.map((id) => [id, shown('input_accepted')])) })
     writeFileSync(spec, selected)
@@ -411,17 +411,17 @@ describe('시작 전 모델 한도', () => {
       const claude = ['--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'medium']
       mkdirSync(join(worktree, '.orch'), { recursive: true })
       writeFileSync(join(worktree, '.orch', 'config.json'), JSON.stringify({ worker: { prefer_provider: value } }))
-      writeFileSync(spec, PLANNED.replace('`codex` `gpt-6.2-sol`', '`claude` `claude-opus-5-5`'))
+      writeFileSync(spec, PLANNED.replace('`codex` `gpt-6.2-sol`', '`claude` `claude-opus-5-5`') + ' 후보 밖: 사용자 지정.')
       state(once)
       const r = launch(['--worktree', worktree, '--', ...claude], 'bash', false)
       assert.equal(r.code, 0, both(r))
       assert.deepEqual(r.stderr.match(/^경고: .*prefer_provider.*$/gm), ['경고: worker.prefer_provider 는 없어졌다. 지시서의 worker 선택으로 띄운다. 저장소 설정에서 이 키를 지운다'])
-      assert.match(started(), /--agent claude --model opus --effort medium/)
+      assert.match(started(), /--agent claude --model claude-opus-5-5 --effort medium/)
     })
   }
 
   test('REQ1: 선택 인자를 빼고 띄워도 지시서의 조합으로 뜨고 기록에 교대 이유가 남지 않는다', () => {
-    const selected = PLANNED.replace('`codex` `gpt-6.2-sol`', '`claude` `claude-opus-5-5`')
+    const selected = PLANNED.replace('`codex` `gpt-6.2-sol`', '`claude` `claude-opus-5-5`') + ' 후보 밖: 사용자 지정.'
     const next_ids = ['ctx_1', 'ctx_2']
     state({ next_ids, dispatches: Object.fromEntries(next_ids.map((id) => [id, shown('input_accepted')])) })
     writeFileSync(spec, selected)
@@ -455,18 +455,17 @@ describe('시작 전 모델 한도', () => {
     assert.equal(lines('orca orchestration worker-start').length, 1)
   })
 
-  test('REQ3, REQ8: small-fix 행의 Grok 은 후보 밖 이유 없이 Grok 으로 뜨고 한도를 읽지 못하면 이유 한 줄을 낸다', () => {
-    writeFileSync(spec, GROK_SMALL)
+  test('작은 수정에서 Grok 을 직접 고르면 후보 밖 이유 없이 띄울 수 없다', () => {
+    writeFileSync(spec, GROK_SMALL.replace(' 후보 밖: 사용자 지정.', ''))
     state(once)
     const r = launch(['--worktree', worktree], 'bash', false)
-    assert.equal(r.code, 0, both(r))
-    assert.match(started(), /--agent grok --model grok-4\.7 --effort high/)
-    assert.deepEqual(r.stdout.match(/^USAGE-UNKNOWN grok .*$/gm), ['USAGE-UNKNOWN grok grok 실행 파일을 찾지 못했다. Grok 결제 인증 파일을 읽지 못했다'])
-    assert.equal(override(r), undefined)
+    assert.notEqual(r.code, 0, both(r))
+    assert.match(both(r), /후보 밖/)
+    assert.equal(started(), '')
   })
 
   // 가짜 `grok usage --json`. used 가 null 이면 Grok Build 1.0 처럼 요금제 한도를 내지 않고 1 로 끝난다
-  const GROK_SMALL = '# 일\n허락: push\nworker 선택: `grok` `grok-4.7` effort `high`. 행: small-fix. 이유: 정해진 작은 수정.'
+  const GROK_SMALL = '# 일\n허락: push\nworker 선택: `grok` `grok-4.7` effort `high`. 행: small-fix. 이유: 정해진 작은 수정. 후보 밖: 사용자 지정.'
   const CODEX_SMALL = '# 일\n허락: push\n결제 승인 화면의 문구를 고친다.\nworker 선택: `codex` `gpt-6.2-sol` effort `low`. 행: small-fix. 이유: 정해진 작은 수정.'
   function grok(used: number | null) {
     const reset = new Date(Date.now() + 3_600_000).toISOString()
@@ -486,7 +485,7 @@ describe('시작 전 모델 한도', () => {
     assert.match(started(), /--agent grok --model grok-4\.7 --effort high/)
     assert.doesNotMatch(r.stdout, /USAGE-UNKNOWN grok/)
     assert.equal(lines('grok usage --json').length, 1)
-    assert.equal(override(r), undefined)
+    assert.equal(override(r)?.reason, '사용자 지정')
   })
 
   test('REQ8: Grok 이 요금제 한도를 내지 않으면(Grok Build 1.0) 종료 코드를 이유로 USAGE-UNKNOWN 을 내고 Grok 으로 띄운다', () => {
@@ -512,21 +511,10 @@ describe('시작 전 모델 한도', () => {
       agent: 'codex',
       model: 'gpt-6.2-sol',
       effort: 'low',
-      from: { agent: 'grok', model: 'grok-4.7', effort: 'high' },
+      from: { agent: 'grok', model: 'grok-4.7', effort: 'high', outsideReason: '사용자 지정' },
       reason: `한도: grok-4.7 주간 100%, ${reset}`,
     })
     assert.deepEqual(launchHistory(worktree).at(-1)?.effective?.candidateOverride?.from?.agent, 'grok')
-  })
-
-  test('REQ9: Grok 과 행의 Codex 가 소진되면 표 순서의 다음 후보인 Claude 를 그 칸의 effort 로 띄운다', () => {
-    grok(100)
-    const { account } = codex(100)
-    state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0) } })
-    writeFileSync(spec, GROK_SMALL)
-    const r = launch(['--worktree', worktree], 'bash', false)
-    assert.equal(r.code, 0, both(r))
-    assert.match(started(), /--agent claude --model opus --effort medium/)
-    assert.match(override(r)?.reason, /^한도: grok-4\.7 주간 100%/)
   })
 
   test('REQ9: simple-apply 의 Grok 이 소진되면 행의 첫 후보 Claude Haiku 를 그 칸의 effort 기본(--effort 없음)으로 띄운다', () => {
@@ -554,7 +542,7 @@ describe('시작 전 모델 한도', () => {
     assert.equal(started(), '')
   })
 
-  test('REQ9: Codex 와 같은 등급 Claude 가 소진되면 행의 Grok 으로 대체하고 결제 낱말 경고와 기록을 남긴다', () => {
+  test('REQ9: Codex 와 같은 등급 Claude 가 소진되면 한도 표 끝의 Grok 으로 대체하고 결제 낱말 경고와 기록을 남긴다', () => {
     grok(10)
     const { account } = codex(100)
     state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100) } })
@@ -567,6 +555,28 @@ describe('시작 전 모델 한도', () => {
     assert.equal(recorded?.agent, 'grok')
     assert.deepEqual(recorded?.from, { agent: 'codex', model: 'gpt-6.2-sol', effort: 'low' })
     assert.match(recorded?.reason, /^한도: gpt-6\.2-sol /)
+  })
+
+  for (const row of ['impl-planned', 'impl-explore', 'design']) {
+    test(`${row}의 Sol과 Opus가 모두 소진되면 한도 표 끝의 Grok으로 띄운다`, () => {
+      grok(10)
+      const { account } = codex(100)
+      state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100) } })
+      writeFileSync(spec, PLANNED.replace('impl-explore', row))
+      const r = launch(['--worktree', worktree], 'bash', false)
+      assert.equal(r.code, 0, both(r))
+      assert.match(started(), /--agent grok --model grok-4\.7 --effort high/)
+    })
+  }
+
+  test('단순 반영에서 Haiku와 Luna가 모두 소진되면 한도 표 끝의 Grok으로 띄운다', () => {
+    grok(10)
+    const { account } = codex(100)
+    state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100) } })
+    writeFileSync(spec, '# 일\n허락: push\nworker 선택: `claude` `claude-haiku-5-5` effort `기본`. 행: simple-apply. 이유: 문구 수정.')
+    const r = launch(['--worktree', worktree], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(started(), /--agent grok --model grok-4\.7 --effort high/)
   })
 
   test('REQ9: Grok 으로 대체하지 않으면 결제 낱말이 있어도 한도 경고를 내지 않는다', () => {
@@ -710,8 +720,9 @@ describe('시작 전 모델 한도', () => {
     })
   }
 
-  test('같은 등급이 모두 소진되고 행에 Grok 후보가 없으면 Task 와 워크트리를 만들기 전에 멈춘다', () => {
+  test('한도 표의 대체 후보가 모두 소진되면 Task 와 워크트리를 만들기 전에 멈춘다', () => {
     gitRepo(worktree)
+    grok(100)
     const { account } = codex(100)
     state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100) } })
     env.ORCH_OUTPUT = 'short'
@@ -810,7 +821,7 @@ describe('시작 전 모델 한도', () => {
 describe('모델 세대', () => {
   const SOL = '# 일\n허락: push\n- **worker 선택:** `codex` `gpt-6.1-sol` effort `medium`. 행: impl-explore. 이유: 탐색이 필요하다.\n'
   const NEW_SOL = SOL.replace('gpt-6.1-sol', 'gpt-6.2-sol')
-  const FABLE = '# 일\n허락: push\n- **worker 선택:** `claude` `claude-fable-5-2` effort `기본`. 행: impl-hard. 이유: 어렵다.\n'
+  const FABLE = '# 일\n허락: push\n- **worker 선택:** `claude` `claude-fable-5-2` effort `기본`. 행: impl-hard. 이유: 어렵다. 후보 밖: 사용자 지정.\n'
   const sol = (slug: string, description: string) => ({ slug, visibility: 'list', description, supported_reasoning_levels: [{ effort: 'low' }, { effort: 'medium' }] })
 
   // 실제 codex 를 부르지 않고 `codex debug models` 출력을 흉내 낸다
@@ -936,8 +947,9 @@ describe('모델 세대', () => {
     assert.equal(effective(r)?.generation, undefined)
   })
 
+  const HAIKU = '# 일\n허락: push\nworker 선택: `claude` `claude-haiku-5-5` effort `기본`. 행: simple-apply. 이유: 문구 수정.'
   test('Claude 는 계열 이름으로 띄우고 worker 세션 기록의 실제 모델 ID 를 기록에 남긴다', () => {
-    writeFileSync(spec, FABLE)
+    writeFileSync(spec, HAIKU)
     const home = join(tmp, 'claude-home')
     env.CLAUDE_CONFIG_DIR = home
     env.LAUNCH_MODEL_WAIT = '1'
@@ -949,7 +961,7 @@ describe('모델 세대', () => {
     const at = (ms: number) => new Date(Date.now() + ms).toISOString()
     writeFileSync(
       session,
-      [JSON.stringify({ type: 'user', timestamp: at(30_000), message: { content: 'hi' } }), JSON.stringify({ type: 'assistant', timestamp: at(31_000), message: { model: 'claude-fable-5-3' } })].join(
+      [JSON.stringify({ type: 'user', timestamp: at(30_000), message: { content: 'hi' } }), JSON.stringify({ type: 'assistant', timestamp: at(31_000), message: { model: 'claude-haiku-5-6' } })].join(
         '\n',
       ) + '\n',
     )
@@ -958,37 +970,37 @@ describe('모델 세대', () => {
       old,
       [
         JSON.stringify({ type: 'user', timestamp: at(-3_600_000), message: { content: 'old' } }),
-        JSON.stringify({ type: 'assistant', timestamp: at(40_000), message: { model: 'claude-fable-5-2' } }),
+        JSON.stringify({ type: 'assistant', timestamp: at(40_000), message: { model: 'claude-haiku-5-5' } }),
       ].join('\n') + '\n',
     )
     utimesSync(old, new Date(Date.now() + 60_000), new Date(Date.now() + 60_000))
     const later = new Date(Date.now() + 60_000)
     utimesSync(session, later, later)
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-    const r = launch(['--worktree', worktree, '--', '--agent', 'claude', '--model', 'claude-fable-5-2'], 'bash', false)
+    const r = launch(['--worktree', worktree, '--', '--agent', 'claude', '--model', 'claude-haiku-5-5'], 'bash', false)
     assert.equal(r.code, 0, both(r))
-    assert.match(started(), / --agent claude --model fable(?: |$)/)
-    const generation = { from: 'claude-fable-5-2', to: 'fable', reason: '계열 이름으로 최신' }
+    assert.match(started(), / --agent claude --model haiku(?: |$)/)
+    const generation = { from: 'claude-haiku-5-5', to: 'haiku', reason: '계열 이름으로 최신' }
     assert.deepEqual(effective(r)?.generation, generation)
-    assert.equal(history().model, 'claude-fable-5-3')
-    assert.equal(history().effective.modelId, 'claude-fable-5-3')
+    assert.equal(history().model, 'claude-haiku-5-6')
+    assert.equal(history().effective.modelId, 'claude-haiku-5-6')
   })
 
   test('Claude 세션 기록을 읽지 못하면 modelId 는 null 이고 기록의 model 은 표의 모델 ID 다', () => {
-    writeFileSync(spec, FABLE)
+    writeFileSync(spec, HAIKU)
     env.CLAUDE_CONFIG_DIR = join(tmp, 'empty-home')
     env.LAUNCH_MODEL_WAIT = '0.5'
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-    const r = launch(['--worktree', worktree, '--', '--agent', 'claude', '--model', 'claude-fable-5-2'], 'bash', false)
+    const r = launch(['--worktree', worktree, '--', '--agent', 'claude', '--model', 'claude-haiku-5-5'], 'bash', false)
     assert.equal(r.code, 0, both(r))
-    assert.equal(history().model, 'claude-fable-5-2')
+    assert.equal(history().model, 'claude-haiku-5-5')
     assert.equal(history().effective.modelId, null)
   })
 
   test('지시서가 처음부터 계열 이름이어도 실제 모델 ID 와 지시서의 할 일·파일 수를 이력에 남긴다', () => {
     writeFileSync(
       spec,
-      '# 일\n허락: push\n- **worker 선택:** `claude` `fable` effort `기본`. 행: impl-hard. 이유: 어렵다.\n\n## 할 일\n\n1. `lib/a.ts` 를 고친다\n2. `docs/b.md` 와 `lib/a.ts:3` 을 맞춘다\n',
+      '# 일\n허락: push\n- **worker 선택:** `claude` `fable` effort `기본`. 행: impl-hard. 이유: 어렵다. 후보 밖: 사용자 지정.\n\n## 할 일\n\n1. `lib/a.ts` 를 고친다\n2. `docs/b.md` 와 `lib/a.ts:3` 을 맞춘다\n',
     )
     const home = join(tmp, 'claude-home-family')
     env.CLAUDE_CONFIG_DIR = home

@@ -169,7 +169,7 @@ describe('spec-lint 검사', () => {
     fakeLint(0)
     const records = join(tmp, 'records')
     const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString()
-    const codex = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'low' }
+    const codex = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }
     const previous = { ...codex, model: 'gpt-6.1-sol' }
     const tokens = { input: 1_000_000, output: 0, cache_read: 0, cache_write: 0 }
     mkdirSync(join(records, '.orch', 'state'), { recursive: true })
@@ -195,7 +195,7 @@ describe('spec-lint 검사', () => {
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     const r = launch(['--repo', tmp, '--name', 'x', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
-    assert.deepEqual(lintCall().recommend, { agent: 'codex', model: 'gpt-6.2-sol', effort: 'low' })
+    assert.deepEqual(lintCall().recommend, { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' })
     const history = JSON.parse(readFileSync(join(tmp, '.orch/state/launch-history.jsonl'), 'utf8').trim().split('\n').at(-1)!)
     assert.deepEqual(history.recommended, codex)
     assert.equal(history.reason, null, '줄 형식 옛 지시서는 이유를 읽지 않는다(설계)')

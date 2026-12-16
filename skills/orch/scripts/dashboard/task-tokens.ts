@@ -35,7 +35,7 @@ async function read(request: TaskTokenRequest): Promise<void> {
       if ('reason' in got && got.reason === READING) ready = false
     }
     port.postMessage({ id, active, coordinatorTurns } satisfies TaskTokenResult)
-    if (ready && active.every((task) => !task.pending.length)) return
+    if (ready && active.every((task) => !task.pending)) return
     // 파일 판독을 이어 읽기 전에 새 스냅샷 요청을 받을 기회를 준다.
     await setImmediate()
   }

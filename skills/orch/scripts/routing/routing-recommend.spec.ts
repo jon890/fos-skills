@@ -20,6 +20,7 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 const opus = { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
+const sol = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }
 const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString()
 function record(pr: number, worker = opus, row = 'impl-planned', hours = 1) {
   const tokens = { input: 1_000_000, output: 0, cache_read: 0, cache_write: 0 }
@@ -61,19 +62,16 @@ async function cli(args: string[], rows: unknown[]) {
   return { status: done.code, stdout: done.stdout, stderr: done.stderr }
 }
 
-test('후보마다 PR 수, 비용, 시간, 한도 비율, 품질 값, 판정을 한 줄씩 점수순으로 내고 1등 줄을 붙인다', async () => {
-  const result = await cli(
-    ['--row', 'impl-planned'],
-    [1, 2, 3, 4, 5, 6].map((pr) => record(pr)),
-  )
+test('후보마다 PR 수, 비용, 시간, 품질 값과 판정을 내고 1등을 알린다', async () => {
+  const result = await cli(['--row', 'impl-planned'], [...[1, 2, 3, 4, 5, 6].map((pr) => record(pr, sol)), record(7)])
   assert.equal(result.status, 0, result.stderr)
   const lines = result.stdout.trim().split('\n')
   assert.match(
     lines[0],
-    /^ROUTING-RECOMMEND row=impl-planned rank=1 candidate="claude claude-opus-5-5 medium" verdict=- score=1 prs=6 merged=6 cost_per_pr_usd=\d+(?:\.\d+)? merge_minutes_median=60 limit_share_pct=.+ ci_failures_per_pr=0 severe_per_pr=0 redispatch_ratio=0 limit=unknown top=yes$/,
+    /^ROUTING-RECOMMEND row=impl-planned rank=1 candidate="codex gpt-6\.2-sol medium" verdict=- score=1 prs=6 merged=6 cost_per_pr_usd=\d+(?:\.\d+)? merge_minutes_median=60 ci_failures_per_pr=0 severe_per_pr=0 redispatch_ratio=0 limit=unknown top=yes$/,
   )
-  assert.match(lines[1], /candidate="codex gpt-6.2-sol low" verdict="측정 부족" .* top=no$/)
-  assert.equal(lines.at(-1), 'ROUTING-RECOMMEND-TOP row=impl-planned candidate="claude claude-opus-5-5 medium"')
+  assert.match(lines[1], /candidate="claude claude-opus-5-5 medium" verdict="후보 밖" .* top=no$/)
+  assert.equal(lines.at(-1), 'ROUTING-RECOMMEND-TOP row=impl-planned candidate="codex gpt-6.2-sol medium"')
 })
 
 test('순위를 받은 후보가 없으면 1등 줄이 none 이다', async () => {
@@ -93,6 +91,7 @@ test('기록이 더 좋은 후보 밖 모델과 이전 세대는 순위 없이 �
   const { candidates, top } = JSON.parse(result.stdout)
   assert.equal(top.model, current.model)
   assert.equal(top.score, 1)
+  assert.ok(candidates.every((candidate: object) => !Object.hasOwn(candidate, 'limit_share_per_pr')))
   assert.equal(top.prs, 6)
   for (const worker of [outside, previous]) {
     const found = candidates.find((c: typeof top) => c.model === worker.model)
@@ -132,13 +131,13 @@ test('단가를 모르는 모델은 빠진 건수를 표시하고 같은 계열�
 })
 
 test('토큰이 없는 PR 건수는 단가가 없는 조각 수와 별도로 일반 출력과 JSON에 나타난다', async () => {
-  const worker = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'low' }
+  const worker = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }
   const known = record(1, worker)
   const absent = record(2, worker)
   const rows = [known, { ...absent, tokens: null, dispatches: absent.dispatches.map((d) => ({ ...d, tokens: null })) }]
   const plain = await cli(['--row', 'impl-planned'], rows)
   assert.equal(plain.status, 0, plain.stderr)
-  assert.match(plain.stdout, /candidate="codex gpt-6\.2-sol low".*cost_per_pr_usd=2.*cost_token_missing_prs=1/)
+  assert.match(plain.stdout, /candidate="codex gpt-6\.2-sol medium".*cost_per_pr_usd=2.*cost_token_missing_prs=1/)
   assert.doesNotMatch(plain.stdout, /cost_missing=/)
   const json = await cli(['--row', 'impl-planned', '--json'], rows)
   assert.equal(json.status, 0, json.stderr)

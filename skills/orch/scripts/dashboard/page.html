@@ -134,9 +134,9 @@ function candidates(c) {
   const rank = (x) => x.verdict ? el('span', { class: 'why' }, x.verdict)
     : el('span', {}, `${x.rank}등`, x.top ? el('span', { class: 'pill live' }, '추천') : null, ` 점수 ${x.score.toFixed(2)}`,
       x.limit === 'exhausted' ? el('span', { class: 'why' }, ' 한도 소진') : x.limit === 'unknown' ? el('span', { class: 'tok' }, ' 한도 모름') : null)
-  const main = table(['후보', 'PR 수', '머지', 'PR 하나 비용', '머지까지 시간 중앙값', 'PR 하나 한도 비율', 'CI 실패/PR', '심각 지적/PR', '다시 띄운 비율', '순위'],
+  const main = table(['후보', 'PR 수', '머지', 'PR 하나 비용', '머지까지 시간 중앙값', 'CI 실패/PR', '심각 지적/PR', '다시 띄운 비율', '순위'],
     c.candidates.map(x => el('tr', {}, el('td', {}, name(x)), el('td', { class: 'n' }, x.prs), el('td', { class: 'n' }, x.merged),
-      el('td', { class: 'n' }, candidateCost(x)), el('td', { class: 'n' }, show(x.merge_minutes_median, mins)), el('td', { class: 'n' }, show(x.limit_share_per_pr, pctRaw)),
+      el('td', { class: 'n' }, candidateCost(x)), el('td', { class: 'n' }, show(x.merge_minutes_median, mins)),
       el('td', { class: 'n' }, show(x.ci_failures_per_pr, ratio)), el('td', { class: 'n' }, show(x.severe_per_pr, ratio)), el('td', { class: 'n' }, show(x.redispatch_ratio, pct)),
       el('td', {}, rank(x)))))
   const sizes = ['small', 'medium', 'large']
@@ -157,8 +157,7 @@ function taskLine(t, cols) {
     el('td', {}, el('span', { class: t.status === '진행 중' ? 'pill live' : 'pill' }, t.status)),
     el('td', { class: 'n' }, show(t.minutes, mins)),
     el('td', {}, tokens(t.tokens)),
-    el('td', { class: 'n' }, show(t.cost, usd)),
-    el('td', { class: 'n' }, show(t.limit_share, pctRaw)))
+    el('td', { class: 'n' }, show(t.cost, usd)))
   tr.addEventListener('click', async () => {
     if (tr.nextSibling && tr.nextSibling.classList && tr.nextSibling.classList.contains('log')) { tr.nextSibling.remove(); return }
     const cell = el('td', { colspan: String(cols) }, '읽는 중')
@@ -172,15 +171,15 @@ function taskLine(t, cols) {
 }
 
 function tasks(groups) {
-  const head = ['작업', '저장소', '모델', '상태', '걸린 시간', '토큰 구성', 'API 환산 비용', '한도 비율']
+  const head = ['작업', '저장소', '모델', '상태', '걸린 시간', '토큰 구성', 'API 환산 비용']
   return groups.map(g => {
     const rows = [...g.active, ...g.done].map(t => taskLine(t, head.length))
     const c = g.coordinator
     rows.push(el('tr', { class: 'coord' }, el('td', {}, '코디네이터'), el('td', {}, g.name), el('td', {}, '-'), el('td', {}, c.status ? el('span', { class: 'why' }, c.status) : `${c.turns}턴`),
-      el('td', {}, '-'), el('td', {}, tokens(c.tokens)), el('td', { class: 'n' }, show(c.cost, usd)), el('td', {}, '-')))
+      el('td', {}, '-'), el('td', {}, tokens(c.tokens)), el('td', { class: 'n' }, show(c.cost, usd))))
     rows.push(el('tr', { class: 'total' }, el('td', {}, `합계 PR ${g.total.prs}건`), el('td', {}, ''), el('td', {}, ''), el('td', {}, ''),
       el('td', { class: 'n' }, show(g.total.merge_minutes_median, mins)), el('td', {}, el('div', {}, 'PR 작업 ', tokens(g.total.tokens)), el('div', {}, '코디네이터 ', tokens(g.total.coordinator_tokens))),
-      el('td', { class: 'n' }, el('div', {}, 'PR ', show(g.total.cost, usd)), el('div', {}, '코디네이터 ', show(g.total.coordinator_cost, usd))), el('td', {}, '')))
+      el('td', { class: 'n' }, el('div', {}, 'PR ', show(g.total.cost, usd)), el('div', {}, '코디네이터 ', show(g.total.coordinator_cost, usd)))))
     return [el('h2', {}, g.name, el('span', { class: 's' }, g.status ? g.status : `진행 중 ${g.active.length}건, 끝난 작업 ${g.done.length}건${g.corrupt ? `, 손상 줄 ${g.corrupt}개` : ''}`)), table(head, rows)]
   })
 }
