@@ -202,19 +202,19 @@ test('worker 목록이나 터미널 목록을 확인하지 못하면 묶지 않�
   assert.deepEqual(useCalls(env), [])
 })
 
-test('이 터미널이 같은 Run 의 worker 행으로 나오면 자동으로 묶지 않는다', async (t) => {
+test('이 터미널이 같은 Run 의 worker 행으로 나오면 다시 묶기 안내를 생략한다', async (t) => {
   const env = scene(t)
   await within(() => registerRun(env.repo, 'run_a', null))
   arm(env, { workers: [worker('term_now', 'run_a')] })
-  assert.equal(await sessionStart(env.repo), rebound('run_a'))
+  assert.equal(await sessionStart(env.repo), '')
   assert.deepEqual(useCalls(env), [])
 })
 
-test('현재 터미널이 다른 Run 의 Task 로 배정된 worker 면 자동으로 묶지 않는다', async (t) => {
+test('현재 터미널에 dispatch 문맥이 있으면 다시 묶기 안내를 생략한다', async (t) => {
   const env = scene(t)
   await within(() => registerRun(env.repo, 'run_a', null))
-  arm(env, { dispatch: 'ctx_other' })
-  assert.equal(await sessionStart(env.repo), rebound('run_a'))
+  arm(env, { current: 'run_other', dispatch: 'ctx_other' })
+  assert.equal(await sessionStart(env.repo), '')
   assert.deepEqual(useCalls(env), [])
 })
 

@@ -202,6 +202,16 @@ function lint(files: string[], over?: string, extra?: NodeJS.ProcessEnv): { code
   return { code: r.code, stdout: r.stdout }
 }
 
+test('안내 문서의 YAML 지시서 예시가 spec-lint 를 통과한다', () => {
+  const guide = readFileSync(new URL('../../references/spec-writing.md', import.meta.url), 'utf8')
+  const example = guide.match(/^```markdown\n(---\n[\s\S]+?)^```$/m)?.[1]
+  assert.ok(example, '안내 문서에 YAML 작업 지시서 예시가 있어야 한다')
+  const common = write(join(specs, 'spec-common.md'), readFileSync(TEMPLATE, 'utf8'))
+  const file = write(join(specs, 'spec-retry-message.md'), example.replace('"/repo/.orch/specs/spec-common.md"', JSON.stringify(common)))
+  const result = lint([file])
+  assert.equal(result.code, 0, result.stdout)
+})
+
 test('계획의 변경 파일 중 담당 범위 밖에 있는 신규 파일만 경고한다', () => {
   const plan = 'docs/features/inbox/tasks/pr-1'
   write(
