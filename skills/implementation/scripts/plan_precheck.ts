@@ -7,7 +7,8 @@
 //   --repo      저장소 루트 (기본: 현재 디렉터리)
 //   --branch    원격 브랜치 이름 (기본: task 디렉터리 이름)
 //   --base      기준 브랜치. 저장소 설정에서 정한 값을 넘긴다
-//   --tasks-dir 계획서 디렉터리. 저장소 루트 기준 (기본: tasks)
+//   --tasks-dir 계획서 디렉터리. 저장소 루트 기준 상대 경로이거나 절대 경로 (기본: tasks)
+//               저장소 밖이거나 Git 이 무시하는 폴더면 그 폴더의 index.json 만 보고, 원격 브랜치와 삭제 이력은 보지 않는다
 //   --docs-dir  기획 커밋으로 볼 docs 경로. 여러 번 줄 수 있다 (기본: docs)
 //   --resume    인계된 같은 계획·브랜치의 재개. 구현 변경/열린 PR 만 허용하고 완료·삭제 보호는 유지한다. --branch 가 필요하다
 //   --json      사실을 JSON 으로 출력한다
@@ -19,7 +20,7 @@
 //   2  검사기가 돌지 못함, 또는 사용법 오류
 
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { basename, join, resolve } from 'node:path'
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { isMain, spawnSync, write } from './io.ts'
 import { expandArgs } from './kit/args.ts'
@@ -87,9 +88,31 @@ export function tryRun(args: string[], cwd: string): string | null {
 const isDir = (path: string) => existsSync(path) && statSync(path).isDirectory()
 const isFile = (path: string) => existsSync(path) && statSync(path).isFile()
 
+function outsideRepo(repo: string, abs: string): boolean {
+  const rel = relative(repo, abs)
+  return rel.startsWith('..') || isAbsolute(rel)
+}
+
+// check-ignore 종료 코드 0 이 무시하는 경로다. 폴더 규칙은 끝의 / 가 있어야 맞을 수 있다.
+function gitIgnored(repo: string, abs: string): boolean {
+  const probe = (path: string) => exec(['git', 'check-ignore', '-q', '--no-index', path], repo).ok
+  return probe(abs) || (!abs.endsWith('/') && probe(`${abs}/`))
+}
+
+// 절대 경로와, git 경로로 쓸 저장소 상대 경로. 저장소 밖이거나 Git 이 무시하면 git 경로는 null 이다.
+function locateTasks(repo: string, tasksDir: string): { abs: string; gitPath: string | null } {
+  const resolved = resolve(repo, tasksDir)
+  const abs = existsSync(resolved) ? realpathSync(resolved) : resolved
+  if (outsideRepo(repo, abs) || gitIgnored(repo, abs)) return { abs, gitPath: null }
+  if (!isAbsolute(tasksDir)) return { abs, gitPath: tasksDir }
+  const rel = relative(repo, abs).split(sep).join('/')
+  return { abs, gitPath: rel }
+}
+
 // plan 이름이나 그 앞부분으로 task 디렉터리를 찾는다.
 export function findLocal(repo: string, plan: string, tasksDir = 'tasks'): string | null {
-  const tasks = join(repo, tasksDir)
+  // join 은 절대 경로를 저장소 아래에 붙인다. resolve 는 절대 경로를 그대로 받는다.
+  const tasks = resolve(repo, tasksDir)
   if (!isDir(tasks)) return null
   const exact = join(tasks, plan).replace(/(?<=.)\/+$/, '')
   if (isFile(join(exact, 'index.json'))) return exact
@@ -236,8 +259,8 @@ export function notes(branch: Facts, where: string): string[] {
 
 const merged = (branch: Facts) => Boolean(branch.merged_into_base ?? branch.merged_into_main)
 
-// 진행을 막을 사실만 모은다.
-export function judge(index: Index, branch: Facts, prs: Pr[], resume = false): string[] {
+// 진행을 막을 사실만 모은다. remote 가 거짓이면 원격 브랜치를 보지 않은 계획이라 상태만 본다.
+export function judge(index: Index, branch: Facts, prs: Pr[], resume = false, remote = true): string[] {
   const found: string[] = []
   const status = index.status
   if (resume) {
@@ -246,7 +269,7 @@ export function judge(index: Index, branch: Facts, prs: Pr[], resume = false): s
     if (status !== 'pending' || !Number.isInteger(phase) || !Number.isInteger(total) || !(1 <= (phase as number) && (phase as number) <= (total as number))) {
       found.push('재개는 pending 계획의 유효한 current_phase/total_phases 가 필요하다')
     }
-    if (merged(branch)) found.push('이미 기준 브랜치에 머지된 계획은 재개하지 않는다')
+    if (remote && merged(branch)) found.push('이미 기준 브랜치에 머지된 계획은 재개하지 않는다')
   }
 
   if (status !== undefined && DONE_STATUS.has(status)) {
@@ -255,6 +278,8 @@ export function judge(index: Index, branch: Facts, prs: Pr[], resume = false): s
     const reason = truthy(index.blocked_reason) ? index.blocked_reason : truthy(index.error_message) ? index.error_message : '사유 없음'
     found.push(`index.json 상태가 \`${status}\` 다: ${reason}`)
   }
+
+  if (!remote) return found
 
   if (!branch.remote_exists) {
     if (status !== undefined && DONE_STATUS.has(status)) {
@@ -316,8 +341,8 @@ export function main(argv: string[]): number {
 
   // Path.resolve() 처럼 심볼릭 링크를 따라간 경로다
   const repo = existsSync(values.repo) ? realpathSync(resolve(values.repo)) : resolve(values.repo)
-  const tasksDir = values['tasks-dir'].replace(/\/+$/, '')
-  const prefixes = [tasksDir, ...(values['docs-dir']?.length ? values['docs-dir'] : ['docs'])].map((d) => `${d.replace(/\/+$/, '')}/`)
+  const located = locateTasks(repo, values['tasks-dir'].replace(/\/+$/, ''))
+  const tasksDir = located.gitPath ?? located.abs
   let taskDir: string | null
   let name: string
   let branch: Facts
@@ -326,29 +351,44 @@ export function main(argv: string[]): number {
   let where: string
   let deleted: [string, string] | null
   let mergedPrs: Pr[]
+  // 저장소 밖이거나 Git 이 무시하는 폴더는 원격과 삭제 이력에 계획서가 없다.
+  const localOnly = located.gitPath === null
   try {
-    taskDir = findLocal(repo, plan, tasksDir)
+    taskDir = findLocal(repo, plan, located.abs)
     name = taskDir ? basename(taskDir) : plan
-    const base = resolveBase(repo, values.base)
-    branch = branchFacts(repo, values.branch || name, base, prefixes)
-    prs = branch.remote_exists ? openPr(repo, branch.branch) : []
-
-    if (taskDir) {
+    if (localOnly) {
+      if (!taskDir) {
+        throw new PrecheckError(`'${plan}' 의 index.json 을 ${located.abs}/ 에서 찾지 못했다. 이 폴더는 저장소 밖이거나 Git 이 무시해서 원격 브랜치와 삭제 이력을 보지 않는다.`)
+      }
       index = parseIndex(join(taskDir, 'index.json'))
       where = '로컬'
-    } else if (branch.remote_exists) {
-      index = loadRemoteIndex(repo, branch.branch, name, tasksDir)
-      where = '브랜치'
+      branch = { branch: values.branch || name, remote_exists: false, base: normalizeBase(values.base) || 'main' }
+      prs = []
+      deleted = null
+      mergedPrs = []
     } else {
-      index = null
-      where = '없음'
-    }
+      const prefixes = [tasksDir, ...(values['docs-dir']?.length ? values['docs-dir'] : ['docs'])].map((d) => `${d.replace(/\/+$/, '')}/`)
+      const base = resolveBase(repo, values.base)
+      branch = branchFacts(repo, values.branch || name, base, prefixes)
+      prs = branch.remote_exists ? openPr(repo, branch.branch) : []
 
-    deleted = index === null ? findDeleted(repo, plan, tasksDir) : null
-    if (deleted) name = deleted[0]
-    mergedPrs = values.resume ? mergedPr(repo, branch.branch, true) : index === null && !deleted && !branch.remote_exists ? mergedPr(repo, branch.branch) : []
-    if (index === null && !branch.remote_exists && !deleted && !mergedPrs.length) {
-      throw new PrecheckError(`'${plan}' 의 index.json 을 로컬 ${tasksDir}/ 에서도 원격 브랜치에서도 찾지 못했다. plan 을 먼저 돌린다.`)
+      if (taskDir) {
+        index = parseIndex(join(taskDir, 'index.json'))
+        where = '로컬'
+      } else if (branch.remote_exists) {
+        index = loadRemoteIndex(repo, branch.branch, name, tasksDir)
+        where = '브랜치'
+      } else {
+        index = null
+        where = '없음'
+      }
+
+      deleted = index === null ? findDeleted(repo, plan, tasksDir) : null
+      if (deleted) name = deleted[0]
+      mergedPrs = values.resume ? mergedPr(repo, branch.branch, true) : index === null && !deleted && !branch.remote_exists ? mergedPr(repo, branch.branch) : []
+      if (index === null && !branch.remote_exists && !deleted && !mergedPrs.length) {
+        throw new PrecheckError(`'${plan}' 의 index.json 을 로컬 ${tasksDir}/ 에서도 원격 브랜치에서도 찾지 못했다. plan 을 먼저 돌린다.`)
+      }
     }
   } catch (error) {
     if (!(error instanceof PrecheckError)) throw error
@@ -371,7 +411,7 @@ export function main(argv: string[]): number {
     found = [`\`${branch.branch}\` 브랜치는 있는데 그 안에 ${tasksDir}/${name}/index.json 이 없다. plan 이 중단됐거나 push 되지 않았다.`]
     if (prs.length) found.push(openList())
   } else {
-    found = judge(index, branch, prs, Boolean(values.resume))
+    found = judge(index, branch, prs, Boolean(values.resume), !localOnly)
     info = notes(branch, where)
     if (where === '브랜치') found.unshift(`task 가 로컬 ${tasksDir}/ 에 없고 \`${branch.branch}\` 브랜치에만 있다.`)
   }
