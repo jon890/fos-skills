@@ -1,5 +1,10 @@
 # CHANGELOG: orch
 
+## 0.127.0 (2026-12-16)
+
+- 지시서에 `merge.draft` 와 `merge.ready_when`, 허락 `pr-ready` 를 더해요. 셋이 있을 때만 worker 가 Ready 로 바꿔요.
+- `orch doctor` 는 `orch queue ready` 만 옛 명령으로 알리고, 보류가 없으면 Ready 로 연다고 안내해요. <!-- orch-compat -->
+
 ## 0.126.0 (2026-12-16)
 
 - 수정 요청을 보내면 PR을 Draft로 바꿔요. 같은 worker가 새 커밋으로 준비됐다고 보고하면 Ready로 되돌려요.
