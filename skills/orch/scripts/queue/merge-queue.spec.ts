@@ -1557,6 +1557,15 @@ describe('merge_queue 이벤트', { skip: !HAS_TOOLS && 'bash 가 필요하다',
     lacks(c.log(), 'pulls.merge')
   })
 
+  test('before-merge 중 Draft 로 전환한 PR 은 실제 머지 직전에 보류한다', async (t) => {
+    const c = setup(t)
+    hook(c, 'before-merge', stateHook(c, { '1': pr({ isDraft: true }) }))
+    const r = await c.runQueue({ '1': pr() }, ['--stop-on-hold', '1'])
+    assert.equal(r.code, 1)
+    has(r.stdout, 'GATE-HOLD draft PR 이다')
+    assert.doesNotMatch(c.log(), /pr merge|pulls\.merge/)
+  })
+
   test('before-merge 뒤에 생긴 보드 보류도 실제 머지를 막는다', async (t) => {
     const c = setup(t)
     const board = join(c.tmp, 'board.json')

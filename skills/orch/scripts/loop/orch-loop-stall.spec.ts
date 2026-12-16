@@ -722,7 +722,7 @@ describe('움직임 확인', () => {
     }
   }
 
-  test('루프가 최신화한 Ready PR 만 새 HEAD 의 CI 대기 중 머지 대기로 본다', async () => {
+  test('CI 를 통과한 Draft 와 루프가 최신화한 Ready 는 머지 대기로 본다', async () => {
     write(orchFile('config.json'), JSON.stringify({ pipeline: { authors: ['me'] }, queue: { required: 'Tests' } }))
     const prs = [
       openPr(1, 'refreshed'),
@@ -731,6 +731,7 @@ describe('움직임 확인', () => {
       openPr(4, 'failed', { statusCheckRollup: [{ name: 'Tests', status: 'COMPLETED', conclusion: 'FAILURE' }] }),
       openPr(5, 'no-refresh'),
       openPr(6, 'expired'),
+      openPr(7, 'draft-passed', { isDraft: true, statusCheckRollup: [{ name: 'Tests', status: 'COMPLETED', conclusion: 'SUCCESS' }] }),
     ]
     writeMemorySpec(env.GITHUB_MEMORY!, { state: {}, lists: [{ query: {}, rows: prs }] })
     const updated = { action: 'update', value: 'updated', base: 'c'.repeat(40), from: 'b'.repeat(40), at: new Date().toISOString() }

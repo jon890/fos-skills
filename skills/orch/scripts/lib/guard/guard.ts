@@ -7,7 +7,7 @@
 // 거부:
 //   orca  위치 인자 가운데 terminal 뒤 어디든 send 가 온다. 대상과 무관하다. worker 에게 보내는 일은 코어 명령(send-to-worker)이 한다.
 //         대상이 worker 인지 보려면 shim 안에서 orca 를 다시 조회해야 하고, 그 조회가 실패하면 결국 거부해야 해서 모두 거부한다
-//   gh    pr merge, pr update-branch
+//   gh    pr merge, pr update-branch, pr ready
 //   gh    api 의 경로가 repos/<o>/<r>/pulls/<번호>/update-branch 다. 메서드와 무관하다
 //   gh    api 의 경로가 repos/<o>/<r>/pulls/<번호>/merge 이고 메서드가 GET 이 아니다(PUT 이 PR 머지다)
 //         메서드는 -X/--method 값이고, 없으면 -f/-F/--field/--raw-field/--input 이 있을 때 POST, 아니면 GET 이다(gh api 의 규칙)
@@ -122,7 +122,7 @@ function fromFile(value: string | null): boolean {
 function checkGh(argv: string[]): string | null {
   const { positionals, flags } = parse(argv, GH_VALUE_FLAGS)
   const [first, second] = positionals
-  if (first === 'pr' && (second === 'merge' || second === 'update-branch')) return `gh pr ${second} 는 핸들러에서 부를 수 없다`
+  if (first === 'pr' && (second === 'merge' || second === 'update-branch' || second === 'ready')) return `gh pr ${second} 는 핸들러에서 부를 수 없다`
   if (first !== 'api' || second === undefined) return null
   if (second === 'graphql') {
     if (flags.some((flag) => flag.name === '--input')) return 'gh api graphql --input 은 내용을 확인할 수 없어 핸들러에서 부를 수 없다'

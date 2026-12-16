@@ -63,7 +63,7 @@ export function memoryStateFromFake(fake: Json, threads: string | null): MemoryS
     else if (match[5]) state.permissions[match[5]] = String((value as Json).permission)
   }
   for (const [n, pr] of prs(fake)) {
-    state.prs[n] = { ...pr }
+    state.prs[n] = { isDraft: false, ...pr }
     if (threads !== null) state.threads[n] = threads
     for (const base of [pr.baseRefName, 'main']) if (typeof base === 'string') state.requiredChecks[base] = rules
     const files = (pr.files_rest as unknown[]) ?? ((pr.files as Json[]) ?? []).map((file) =>

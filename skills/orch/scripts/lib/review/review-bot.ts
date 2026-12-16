@@ -11,7 +11,7 @@ export type BotReviewData = ReviewNodes & { firstReviewOnly?: FirstReviewOnly }
 
 export type ReviewTarget = { host: string; slug: string; number: string | number }
 type TrustedReview = { ok: true; receipts: ReviewNote[] } | { ok: false; wait: string; pending?: true }
-type BotReviewSnapshot = { ok: true; data: BotReviewData; ready: boolean } | { ok: false; wait: string }
+type BotReviewSnapshot = { ok: true; data: BotReviewData; open: boolean } | { ok: false; wait: string }
 
 // gh pr view 는 봇 login 에서 [bot] 을 빼고 계정 종류도 내보내지 않는다.
 // GraphQL 에서 계정 종류와 줄 댓글의 해결 여부를 읽고, 모든 페이지를 다 읽어야 판정한다.
@@ -25,7 +25,7 @@ export function loadBotReviewSnapshot(repo: string, target: ReviewTarget, head: 
   const read = github().pulls.reviews({ host: target.host, slug: target.slug }, target.number, head, { cwd: repo, ...(timeoutMs === undefined ? {} : { timeoutMs }) })
   if (!read.ok) return read
   const once = firstReviewOnly(repo, read.branch, read.files)
-  return { ok: true, data: { ...read.data, ...(once ? { firstReviewOnly: once } : {}) }, ready: read.ready }
+  return { ok: true, data: { ...read.data, ...(once ? { firstReviewOnly: once } : {}) }, open: read.open }
 }
 
 // 버전 봇처럼 사람이 아닌 계정이 연 PR 인가. 이런 PR 에는 작성자가 리뷰 요청을 달지 않는다

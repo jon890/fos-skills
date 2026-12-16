@@ -45,7 +45,7 @@ export type ReviewPageRequest = { read: Connection[]; cursors: Partial<Record<Co
 export type ReviewPageFetch = (request: ReviewPageRequest) => Record<string, unknown> | undefined
 
 // branch 와 files 는 첫 리뷰 한 번으로 끝내는 PR 인지 정하는 데 쓴다(lib/review/review-once.ts)
-export type ReviewPages = { ok: true; data: ReviewNodes; ready: boolean; branch?: string; files?: PrFiles } | { ok: false; wait: string }
+export type ReviewPages = { ok: true; data: ReviewNodes; open: boolean; branch?: string; files?: PrFiles } | { ok: false; wait: string }
 
 export function timelineCommit(item: ReviewTimelineItem): string | undefined {
   if (item.__typename === 'PullRequestCommit') return item.commit?.oid
@@ -56,7 +56,7 @@ export function timelineCommit(item: ReviewTimelineItem): string | undefined {
 export function readReviewPages(fetchPage: ReviewPageFetch, head: string): ReviewPages {
   const rows: Record<Connection, unknown[]> = { comments: [], reviews: [], reviewThreads: [], timelineItems: [] }
   const cursors = new Map<Connection, string | null>(CONNECTIONS.map((key) => [key, null]))
-  let ready = true
+  let open = true
   let commits: string[] | undefined
   let reactions: ReviewNodes['reactions']
   let author: Actor | undefined
@@ -87,7 +87,7 @@ export function readReviewPages(fetchPage: ReviewPageFetch, head: string): Revie
     if (author === undefined && isObject(pr.author) && typeof pr.author.__typename === 'string' && typeof pr.author.login === 'string') {
       author = { __typename: pr.author.__typename, login: pr.author.login }
     }
-    ready &&= pr.state === 'OPEN' && pr.isDraft === false
+    open &&= pr.state === 'OPEN'
     for (const [key, previous] of cursors) {
       const page = pr[key]
       if (!isObject(page) || !Array.isArray(page.nodes) || !page.nodes.every(isObject) || !isObject(page.pageInfo)) {
@@ -110,5 +110,5 @@ export function readReviewPages(fetchPage: ReviewPageFetch, head: string): Revie
     }
   }
   const data = { ...(rows as Omit<ReviewNodes, 'commits' | 'reactions'>), ...(author ? { author } : {}), ...(commits ? { commits } : {}), ...(reactions ? { reactions } : {}) }
-  return { ok: true, data, ready, ...(branch === undefined ? {} : { branch }), ...(files === undefined ? {} : { files }) }
+  return { ok: true, data, open, ...(branch === undefined ? {} : { branch }), ...(files === undefined ? {} : { files }) }
 }

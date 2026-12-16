@@ -41,15 +41,15 @@ export async function syncPrRows(ctx: StepContext, state: StepState): Promise<St
       if (judged.has(number)) return judged.get(number)!
       const names = state.ciNames?.get(number)
       let fact: OpenFact | null = null
-      // draft 는 CI 감시가 판정하지 않는다. 필수 체크 이름을 모르는 다른 PR 은 조회 실패로 본다
-      if (names !== undefined || pr.draft) {
+      // 필수 체크 이름을 모르면 마지막 상태를 유지한다
+      if (names !== undefined) {
         const target: PrTarget = { repo: ctx.repo, number, head: pr.head, base: pr.base, branch: pr.branch, host: pr.host, slug: pr.slug, draft: pr.draft }
         const readiness = await checkReadiness(
           target,
           { scope: 'light', only: ['draft', 'ci', 'threads', 'review'] },
           {
             known: { checks: { ok: true, value: currentChecks(pr.rollup, pr.head) } },
-            required: names ?? [],
+            required: names,
             allowNoChecks: ctx.allowNoChecks,
             threadsCmd: process.env.THREADS_CMD || defaultThreadsCmd(LOOP_DIR),
           },

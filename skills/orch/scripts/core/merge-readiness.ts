@@ -127,6 +127,7 @@ type Condition = {
   id: string
   kind: ConditionKind
   stage: Stage
+  draftStage?: Stage
   scope: 'light' | 'full'
   // 평가 순서. stopAtFirst 로 물을 때 이 순서로 보고 첫 이유에서 멈춘다
   evaluate: number
@@ -270,13 +271,13 @@ export const CONDITIONS: readonly Condition[] = [
   {
     id: 'draft',
     kind: 'draft',
-    stage: 'ready',
+    stage: 'merge',
     scope: 'light',
     evaluate: 1,
     output: 1,
     needs: () => [],
     judge(ctx) {
-      return ctx.pr.draft ? { reasons: [reason(this, 'draft', 'draft PR 이다', 'draft', 'draft')] } : {}
+      return ctx.pr.draft ? { reasons: [reason(this, 'draft', 'draft PR 이다. Ready 로 바꾸기 전에는 머지하지 않는다', 'draft', 'draft')] } : {}
     },
   },
   {
@@ -411,6 +412,7 @@ export const CONDITIONS: readonly Condition[] = [
     id: 'review',
     kind: 'review',
     stage: 'ready',
+    draftStage: 'merge',
     scope: 'light',
     evaluate: 9,
     output: 5,
@@ -644,7 +646,8 @@ export function judgeReadiness(snapshot: ReadinessSnapshot, policy: ReadinessPol
   const notes: { output: number; note: string }[] = []
   const summary: { output: number; fact: string }[] = []
   let basis: string | null = null
-  for (const cond of conditions) {
+  for (const condition of conditions) {
+    const cond = ctx.pr.draft && condition.draftStage ? { ...condition, stage: condition.draftStage } : condition
     const wanted = cond.needs(ctx)
     const missing = wanted.filter((name) => ctx.facts[name] === undefined)
     if (missing.length > 0) {

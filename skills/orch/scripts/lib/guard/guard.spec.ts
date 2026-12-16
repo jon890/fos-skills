@@ -132,6 +132,8 @@ describe('거부 표의 호출은 126 이고 진짜 실행 파일을 부르지 �
     ['gh', ['pr', '-R', 'o/r', 'merge', '1']],
     ['gh', ['-R', 'o/r', 'pr', 'merge', '1']],
     ['gh', ['pr', 'update-branch', '7']],
+    ['gh', ['pr', 'ready', '7']],
+    ['gh', ['pr', '-R', 'o/r', 'ready', '7', '--undo']],
     ['gh', ['api', 'repos/o/r/pulls/1/update-branch']],
     ['gh', ['api', '-X', 'GET', '/repos/o/r/pulls/1/update-branch']],
     ['gh', ['api', '-X', 'PUT', 'repos/o/r/pulls/1/merge']],

@@ -50,7 +50,7 @@ export function requestBotReview(repo: string, target: ReviewTarget, head: strin
       }
       const snapshot = loadBotReviewSnapshot(repo, target, head)
       if (!snapshot.ok) return { kind: 'failed', reason: snapshot.wait }
-      if (!snapshot.ready) return { kind: 'skip', reason: '조회 중 PR HEAD 가 바뀌었거나 PR 이 열린 Ready 상태가 아니다' }
+      if (!snapshot.open) return { kind: 'skip', reason: 'PR 이 열려 있지 않다' }
       const data = snapshot.data
       const marker = `<!-- orch-bot-review-request:${head} -->`
       const requests = data.comments.filter((comment) => comment.body.split(/\r?\n/).includes(marker))
