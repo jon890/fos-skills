@@ -9,7 +9,7 @@ import { gitExec, withGitExec } from '../../../../modules/kit/git-exec.ts'
 import { boardRoot } from '../../../../modules/work-board/path.ts'
 import { inProcess } from './in-process.ts'
 
-// 제품 코드처럼 child_process 를 직접 부르는 자리다. 이 파일의 호출은 감싸기가 막거나 인자 오류로 끝나 띄우지 않는다
+// 제품 코드처럼 child_process 를 직접 부르는 자리다. 이 파일의 호출은 감싸기가 막는다
 const { execFile, spawnSync } = process.getBuiltinModule('node:child_process')
 
 test('같은 프로세스 호출 안에서 child_process 를 직접 부르면 띄우지 않고 inProcess 가 실패한다', async () => {
@@ -79,11 +79,15 @@ test('테스트가 withGitExec 로 먼저 준 git 실행은 inProcess 가 덮지
   assert.deepEqual(result.spawned, [])
 })
 
-test('호출 밖의 child_process 는 감싸기가 막지 않는다', async () => {
-  await inProcess(() => 0)
-  // 실행 파일 이름이 비면 node 가 띄우기 전에 인자 오류를 던진다. 감싸기가 막았다면 다른 오류 문구가 나온다
-  assert.throws(
-    () => spawnSync(''),
-    (error: Error) => !error.message.includes('lib/proc 밖에서'),
+test('직접 실행을 막은 뒤 다음 호출은 새 기록으로 시작한다', async () => {
+  await assert.rejects(
+    inProcess(() => {
+      spawnSync('git', ['status'])
+      return 0
+    }),
+    /git status/,
   )
+  const next = await inProcess(() => 0)
+  assert.deepEqual(next.spawned, [])
+  assert.equal(next.code, 0)
 })

@@ -117,6 +117,7 @@ export const END_PREFIX = '결과: '
 const SUMMARY = 'summary.txt'
 export const REMOTE_LOG_LINES = 400
 const PID_FILE = 'runner.pid'
+const PROCESS_GUARD = new URL('./test-runner/no-process-preload.ts', import.meta.url).href
 const REPORTER = fileURLToPath(new URL('./test-runner/run-tests-reporter.ts', import.meta.url))
 // Node 컴파일 캐시 항목 수의 상한. 항목은 하나에 평균 10KB 쯤이라 상한까지 차도 200MB 안이다.
 // 같은 checkout 에서 테스트 30개를 다시 돌릴 때마다 임시 폴더 스크립트의 항목이 554개 늘었다(2026-12-13 실측).
@@ -413,6 +414,7 @@ async function nodePhase(r: Runner, files: string[], concurrency: number, testHo
   writeFileSync(log, '')
   const args = [
     '--test',
+    `--import=${PROCESS_GUARD}`,
     `--test-concurrency=${concurrency}`,
     `--test-timeout=${r.timeout * 1000}`,
     `--test-reporter=${REPORTER}`,

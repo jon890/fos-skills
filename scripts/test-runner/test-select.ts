@@ -37,7 +37,17 @@ import { existsSync, readFileSync } from 'node:fs'
 import { posix } from 'node:path'
 
 // 바뀌면 전체를 도는 실행 설정 파일. 저장소 루트 기준 경로다. tsconfig*.json 은 RUNTIME_PATTERN 이 맡는다.
-export const RUNTIME_FILES = ['package.json', 'package-lock.json', 'scripts/run-tests.ts', 'scripts/test-runner/run-tests-reporter.ts', 'scripts/test-runner/test-select.ts']
+export const RUNTIME_FILES = [
+  'package.json',
+  'package-lock.json',
+  'scripts/run-tests.ts',
+  'scripts/test-runner/run-tests-reporter.ts',
+  'scripts/test-runner/no-process-preload.ts',
+  'scripts/test-runner/child-process-guard.ts',
+  'scripts/test-runner/no-process-allowlist.ts',
+  'scripts/test-runner/no-process-allowlist.txt',
+  'scripts/test-runner/test-select.ts',
+]
 const RUNTIME_PATTERN = /^tsconfig[^/]*\.json$/
 
 // 파일 이름을 직접 참조하지 않는 검사를 바뀐 경로로 고른다.

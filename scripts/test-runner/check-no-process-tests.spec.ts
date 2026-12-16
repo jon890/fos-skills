@@ -23,9 +23,9 @@ describe('직접 띄우는지', () => {
     assert.deepEqual(directReasons("// process.getBuiltinModule('node:child_process')"), [])
   })
 
-  test('실행을 가로채는 도우미와 테스트 파일에서만 getBuiltinModule 을 예외로 본다', () => {
+  test('실행을 가로채는 테스트 파일에서만 getBuiltinModule 을 예외로 본다', () => {
     const source = "process.getBuiltinModule('node:child_process')"
-    assert.deepEqual(directReasons(source, 'skills/orch/tests/helpers/in-process.ts'), [])
+    assert.deepEqual(directReasons(source, 'skills/orch/tests/helpers/in-process.ts'), ['node:child_process'])
     assert.deepEqual(directReasons(source, 'skills/orch/tests/helpers/in-process.spec.ts'), [])
     assert.deepEqual(directReasons(source, 'other/tests/helpers/in-process.ts'), ['node:child_process'])
   })

@@ -20,22 +20,23 @@
 //
 // 종료 코드: 0 NEW 도 STALE 도 없다, 1 있다, 2 사용법 오류나 허용 목록을 읽지 못했다
 
-import { stripTypeScriptTypes } from 'node:module'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
 import { join, posix, resolve } from 'node:path'
 import { isMainModule } from '../lib/is-main.ts'
+import { ALLOWLIST, parseAllowlist } from './no-process-allowlist.ts'
 import { scanLiterals } from './scan-literals.ts'
 import { TEST_FILE, TEST_HELPER_FILE } from './test-select.ts'
 
-export const ALLOWLIST = 'scripts/test-runner/no-process-allowlist.txt'
+export { ALLOWLIST, parseAllowlist }
 
 export type SourceFile = { path: string; source: string }
 // 띄우는 파일과 그 까닭. 까닭은 `node:child_process`, `proc.ts runProcess` 같은 직접 호출이나 import 한 도우미 경로다
 export type Spawning = Map<string, string[]>
 export type Verdict = { added: [string, string[]][]; stale: string[] }
 
-// 실행을 가로채는 도우미와 그 가로채기를 검사하는 테스트다.
-const BUILTIN_PROCESS_EXCEPTIONS = new Set(['skills/orch/tests/helpers/in-process.ts', 'skills/orch/tests/helpers/in-process.spec.ts'])
+// 프로세스를 띄우기 전에 실행 차단을 확인하는 테스트다.
+const BUILTIN_PROCESS_EXCEPTIONS = new Set(['skills/orch/tests/helpers/in-process.spec.ts'])
 
 const CHILD_PROCESS = /^(?:node:)?child_process$/
 const ALWAYS_SPAWNS = new Set(['runProcess', 'runGroup', 'runInherit'])
@@ -142,14 +143,6 @@ export function findSpawning(files: SourceFile[]): Spawning {
     if (reasons.length > 0) out.set(path, reasons)
   }
   return out
-}
-
-// 허용 목록 파일의 경로들. `#` 줄과 빈 줄은 건너뛴다
-export function parseAllowlist(text: string): string[] {
-  return text
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line !== '' && !line.startsWith('#'))
 }
 
 export function compare(found: Spawning, allowed: string[]): Verdict {

@@ -124,7 +124,8 @@ function runnerChild(calls: LaunchCall[], onStall?: () => void) {
         assert.equal(args[0], '--test')
         assert.equal(options.detached, true)
         const files: string[] = JSON.parse(options.env?.RUN_TESTS_FILES ?? '[]')
-        assert.deepEqual(args.slice(7), files)
+        assert.equal(args[1], `--import=${new URL('./test-runner/no-process-preload.ts', import.meta.url).href}`)
+        assert.deepEqual(args.slice(-files.length), files)
         const fixtures = files.map((file) => readFileSync(resolve(String(options.cwd), file), 'utf8'))
         let failed = false
         let signal: string | null = null
