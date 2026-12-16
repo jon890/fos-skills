@@ -11,6 +11,8 @@
 //     knowledge-candidates.ts send --card ID (--version V | --chat) [--direct] --run RUN [--repo DIR]
 //     knowledge-candidates.ts moved --file 경로 (--id ID[,ID...] | --none 이유) [--repo DIR]
 //     knowledge-candidates.ts harvest [--repo DIR]
+//     knowledge-candidates.ts search --topic 주제 [--repo DIR]
+//     knowledge-candidates.ts public --bundle 묶음 (--version V --confirm 근거 [--by 역할] | --exclude 후보 id --reason 이유 | --edit 경로 --file 본문 파일) [--repo DIR]
 //
 //     add    같은 후보(층, 주제, 종류, 원본 문서나 고칠 쪽이 같은 것)가 보류나 후보면 사실 줄을 더하고, 뺌이면 적지 않고,
 //            없거나 보냄, 넘김뿐이면 새 파일을 만든다. 출처가 비면 보류로 둔다. --repo-doc 은 이 저장소 문서가 원본인 사실이다.
@@ -26,6 +28,11 @@
 //     moved  <orch 루트>/from-workers/knowledge/ 의 지식 파일 하나를 후보로 옮겼다고(--id) 또는 옮길 것이 없다고(--none) 적는다.
 //            파일은 고치지 않고, 지금 내용의 지문을 state/knowledge-harvest.json 에 적는다. 내용이 바뀌면 다시 옮기지 않은 파일이 된다.
 //            --file 은 작업 디렉터리 기준이다. 근거는 docs/features/knowledge-harvest/design.md 의 「지식 파일 거두기」 다
+//     search 관련 작업을 시작할 때 knowledge.public_remote 의 기본 브랜치에 머지된 공개 지식 문서를 주제로 찾는다.
+//            출력과 무결과, 조회 실패의 구분은 lib/records/knowledge-public-search.ts 가 소유한다
+//     public 받는 fos-skills 메인이 공개 원고를 확인한다. --confirm 은 공식 링크나 공개 화면을 열어 값이 없음을 확인한 근거다.
+//            --exclude 는 그 후보만 뺌으로 닫고, --edit 는 그 공개 문서의 본문을 바꿔 새 버전으로 다시 확인받는다.
+//            확인을 남겨야 상주 루프가 승인 카드를 만든다(lib/records/knowledge-public-review.ts)
 //     harvest 옮기지 않은 지식 파일을 한 줄에 하나씩 낸다. 세션 마무리 보고와 압축 직후 안내도 같은 목록을 보인다
 //     --repo orch 루트를 찾을 저장소. 기본은 작업 디렉터리다. 워크트리에서 불러도 주 checkout 의 orch 루트에 쌓인다
 //
@@ -50,6 +57,8 @@
 //     KNOWLEDGE-MOVE-REFUSED <이유>            폴더 밖이거나 없는 파일, 없는 후보 id, 깨진 옮김 기록이라 적지 않았다(1)
 //     KNOWLEDGE-FILE <절대경로>                harvest 가 찾은 옮기지 않은 지식 파일
 //     KNOWLEDGE-FILE-ERROR <이유>              옮김 기록을 읽지 못했다(1)
+//     KNOWLEDGE-PUBLIC-HIT, -NONE, -FAIL(1)    search 의 결과(lib/records/knowledge-public-search.ts)
+//     KNOWLEDGE-PUBLIC-CONFIRMED 등, KNOWLEDGE-PUBLIC-REFUSED <이유>(1)  public 의 결과
 //
 // 종료 코드:
 //     0  했다
@@ -72,6 +81,8 @@ import { git } from '../lib/git.ts'
 import { harvestRecordFile, markKnowledgeMoved, unmovedKnowledgeFilesOf } from '../lib/records/knowledge-harvest.ts'
 import { addCandidate, bundleStep, configuredLayers, isOpen, knowledgeDir, scan, sendBundle, setStatus, writerOf } from '../lib/records/knowledge.ts'
 import { orchDir } from '../lib/paths.ts'
+import { confirmDraft, type ConfirmInput } from '../lib/records/knowledge-public-review.ts'
+import { searchPublic } from '../lib/records/knowledge-public-search.ts'
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 
 const USAGE = [
@@ -82,6 +93,8 @@ const USAGE = [
   '        orch knowledge send --card knowledge-<날짜> (--version V | --chat) [--direct] [--repo DIR]',
   '        orch knowledge moved --file <from-workers/knowledge 아래 파일> (--id 후보 id[,...] | --none 이유) [--repo DIR]',
   '        orch knowledge harvest [--repo DIR]',
+  '        orch knowledge search --topic 주제 [--repo DIR]',
+  '        orch knowledge public --bundle 묶음 (--version V --confirm 확인 근거 [--by 역할] | --exclude 후보 id --reason 이유 | --edit 공개 문서 경로 --file 본문 파일) [--repo DIR]',
   `--fact 에는 ${KNOWLEDGE_CRITERIA}을 하나 적고, --source 에는 링크, 메일 제목, 날짜가 적힌 담당자 확인을 적는다.`,
   '출처가 비면 보류로 남고 넘기지 않는다. 비밀값과 이메일 주소는 적지 않는다. 사람 이름 대신 역할을 쓴다.',
   '이 저장소 문서가 원본인 사실은 --repo-doc 에 그 문서 경로를 준다. 맥락 문서의 틀린 쪽은 --fix 에 그 쪽 경로를 주고 --fact 에 맞는 사실을 적는다.',
@@ -108,6 +121,12 @@ const OPTIONS = {
   run: { type: 'string' },
   file: { type: 'string' },
   none: { type: 'string' },
+  bundle: { type: 'string' },
+  confirm: { type: 'string' },
+  by: { type: 'string' },
+  exclude: { type: 'string' },
+  reason: { type: 'string' },
+  edit: { type: 'string' },
   ...MAIN_GUARD_OPTIONS,
   help: { type: 'boolean', short: 'h' },
 } as const
@@ -132,6 +151,12 @@ type Values = {
   run?: string
   file?: string
   none?: string
+  bundle?: string
+  confirm?: string
+  by?: string
+  exclude?: string
+  reason?: string
+  edit?: string
   'not-main'?: string
   help?: boolean
 }
@@ -368,10 +393,46 @@ function harvest(repo: string): number {
   return 0
 }
 
+// 머지된 공개 지식 문서를 주제로 찾는다(lib/records/knowledge-public-search.ts)
+function search(repo: string, values: Values): number {
+  const topic = values.topic?.trim()
+  if (!topic) throw new Usage('search 는 --topic 이 필요하다')
+  const got = searchPublic(repo, topic, warn)
+  for (const line of got.lines) out(line)
+  return got.code
+}
+
+// 받는 쪽 공개 원고의 사람 확인, 후보 제외, 본문 고침(lib/records/knowledge-public-review.ts 의 confirmDraft)
+function publicDraft(repo: string, values: Values): number {
+  const short = values.bundle?.trim()
+  if (!short) throw new Usage('public 은 --bundle 이 필요하다')
+  const modes = [values.confirm, values.exclude, values.edit].filter((v) => v !== undefined)
+  if (modes.length !== 1) throw new Usage('public 은 --confirm, --exclude, --edit 가운데 하나만 준다')
+  let input: ConfirmInput
+  if (values.confirm !== undefined) {
+    const version = Number(values.version)
+    if (!Number.isInteger(version) || version < 1) throw new Usage('--confirm 은 확인한 원고 버전 --version 이 필요하다')
+    input = { by: values.by?.trim() || '받는 메인 확인 담당', note: values.confirm, version }
+  } else if (values.exclude !== undefined) {
+    if (!values.reason?.trim()) throw new Usage('--exclude 는 --reason 이 필요하다')
+    input = { exclude: values.exclude, reason: values.reason }
+  } else {
+    if (!values.file) throw new Usage('--edit 는 --file 이 필요하다')
+    input = { edit: values.edit!, text: readFileSync(resolve(values.file), 'utf8') }
+  }
+  const done = confirmDraft(repo, short, input, new Date().toISOString())
+  if (!done.ok) {
+    out(`KNOWLEDGE-PUBLIC-REFUSED ${done.reason}`)
+    return 1
+  }
+  out(done.line)
+  return 0
+}
+
 export async function main(argv: string[]): Promise<number> {
   let parsed
   try {
-    parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ['layer', 'topic', 'fact', 'source', 'repo-doc', 'fix', 'note', 'none']), options: OPTIONS, allowPositionals: true })
+    parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ['layer', 'topic', 'fact', 'source', 'repo-doc', 'fix', 'note', 'none', 'confirm', 'reason']), options: OPTIONS, allowPositionals: true })
   } catch (e) {
     process.stderr.write(`${USAGE}\nknowledge: ${(e as Error).message}\n`)
     return 2
@@ -382,8 +443,8 @@ export async function main(argv: string[]): Promise<number> {
     return 0
   }
   const [command, ...rest] = parsed.positionals
-  if (!['add', 'list', 'set', 'bundle', 'send', 'moved', 'harvest'].includes(command ?? '') || rest.length > 0) {
-    process.stderr.write(`${USAGE}\nknowledge: 명령은 add, list, set, bundle, send, moved, harvest 가운데 하나다\n`)
+  if (!['add', 'list', 'set', 'bundle', 'send', 'moved', 'harvest', 'search', 'public'].includes(command ?? '') || rest.length > 0) {
+    process.stderr.write(`${USAGE}\nknowledge: 명령은 add, list, set, bundle, send, moved, harvest, search, public 가운데 하나다\n`)
     return 2
   }
   const repo = values.repo ?? process.cwd()
@@ -394,6 +455,8 @@ export async function main(argv: string[]): Promise<number> {
     if (command === 'send') return await send(repo, values)
     if (command === 'moved') return moved(repo, values)
     if (command === 'harvest') return harvest(repo)
+    if (command === 'search') return search(repo, values)
+    if (command === 'public') return publicDraft(repo, values)
     return set(repo, values)
   } catch (e) {
     if (e instanceof Usage) {
