@@ -29,6 +29,7 @@ import { releaseClaim, takeClaim } from '../queue/pr-claim.ts'
 import { shQuote } from '../py.ts'
 import { notifyRun } from './run-notice.ts'
 import { closingSection, type HarvestLine, isKnowledgeDelivery, SECTION_TITLE, withSection } from '../../core/knowledge-harvest.ts'
+import { isPublicDelivery } from '../../core/knowledge-public.ts'
 import { chosenLines, requestWorkerLines } from '../records/knowledge-harvest.ts'
 
 export type RequestHistory = { at: string; state: RequestState; reason: string | null; run: string | null }
@@ -653,13 +654,14 @@ function answerDelivery(record: RequestRecord, next: RequestState, reason: strin
         delivery_state: 'delivered',
         history: [...record.history, event],
         pending_replies: [...(record.pending_replies ?? []), event],
-        board: { ...record.board, pending: record.board.from ? ['to', 'from'] : ['to'] },
+        // 공개 지식 요청은 보드 카드를 두지 않는다
+        board: isPublicDelivery(record.delivery_id) ? { ...record.board, pending: [] } : { ...record.board, pending: record.board.from ? ['to', 'from'] : ['to'] },
         ...(result ? { result } : {}),
         ...(closing.lines ? { knowledge: { lines: closing.lines, at: now } } : {}),
         ...(isClosed(next) ? { scope_proposals: rejectPending(record.scope_proposals ?? [], '요청이 끝났다'), pending_scope_notices: [] } : {}),
       })
     : record
-  const boards = syncBoards(updated)
+  const boards = isPublicDelivery(record.delivery_id) ? { record: updated, outcomes: [] } : syncBoards(updated)
   const reply = flushReply(boards.record)
   return { ok: true, record: boards.record, boards: boards.outcomes, ...reply, ...(closing.warning ? { warning: closing.warning } : {}) }
 }
@@ -843,11 +845,32 @@ function confirmPlainDelivery(record: RequestRecord, main: string): DeliveryRetr
   return { record: synced.record, boards: synced.outcomes }
 }
 
+// 공개 지식 요청(knowledge-public-repo 설계 「수신과 최종 승인」)은 보드 항목과 원문을 넣은 REQUEST 알림을 만들지 않는다.
+// 받는 메인에게 전달됐다고만 적고, 원고 처리는 받는 메인의 루프(loop/steps/requests.ts)가 공개 처리로 맡는다.
+// 공개 유형이나 버전이 맞지 않는 요청도 전송 식별자로 먼저 갈라 일반 업무와 이슈에 원고가 흘러가지 않게 한다
+function publicDelivery(record: RequestRecord, main: string | null): DeliveryRetry {
+  let updated = record
+  if (updated.board.pending?.length) updated = updateResponse(updated, { board: { ...updated.board, pending: [] } })
+  if (updated.delivery_state === 'pending' && main) updated = updateResponse(updated, { delivery_state: 'delivered', to_run: main })
+  let error: string | undefined
+  if (updated.pending_replies?.length) {
+    const reply = flushReply(updated)
+    error = reply.pending
+    if (!reply.pending && !reply.skipped) updated = readRequestStrict(record.repo, record.number)!
+  }
+  return { record: updated, boards: [], ...(error ? { error } : {}) }
+}
+
+export function isPublicRequest(record: Pick<RequestRecord, 'delivery_id'>): boolean {
+  return isPublicDelivery(record.delivery_id)
+}
+
 export function retryDelivery(repo: string, number: number, main: string | null): DeliveryRetry {
   return lockRequest(repo, number, () => {
     const record = readRequestStrict(repo, number)
     if (record?.repo !== repo) return { record: null, boards: [] }
     if (!hasPendingDelivery(record)) return { record, boards: [] }
+    if (isPublicDelivery(record.delivery_id)) return publicDelivery(record, main)
     if (record.delivery_id === undefined) return main ? confirmPlainDelivery(record, main) : { record, boards: [] }
     let updated = record
     let error: string | undefined
@@ -1034,6 +1057,8 @@ export function startRequestFinish(snapshot: RequestRecord, final: boolean) {
 function directWorkFinished(record: RequestRecord): boolean {
   const prs = new Set((record.pr_evidence ?? []).map((pr) => Number(pr.url.split('/').at(-1))))
   if (loadFollowups(record.repo).some((item) => prs.has(item.pr) && item.done_at === null)) return false
+  // 공개 지식 요청은 보드 항목이 없다. 후보별 종결은 lib/records/knowledge-public-store.ts 가 본다
+  if (isPublicDelivery(record.delivery_id)) return true
   const file = realPath(boardPath(record.repo))
   if (!existsSync(file)) return true
   const item = boardItemObject(file, record.board.to)
