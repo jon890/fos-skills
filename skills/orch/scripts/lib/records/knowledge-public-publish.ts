@@ -154,6 +154,14 @@ export function publishOne(place: PublishPlace, key: string): PublishStep {
       lines.push(`${tag} 대기: 원격 브랜치를 조회하지 못했다(${remote.error})`)
       return { lines }
     }
+    // 열린 PR 의 다음 버전이면 push 직전에 PR 이 아직 열려 있는지 본다. 그 사이 머지되거나 닫혔으면 PR 결과(collectPr)가 옛 버전 후보로 닫는다
+    if (remote !== pub.commit && pub.pr !== null) {
+      const view = github().pulls.viewJson(pub.pr, 'state', { cwd: place.repo })
+      if (!view.ok || String(view.value.state ?? '').toUpperCase() !== 'OPEN') {
+        lines.push(`${tag} 대기: push 전에 PR 이 열려 있는지 확인하지 못했다`)
+        return { lines }
+      }
+    }
     if (remote !== pub.commit) {
       const pushed = git(place.repo, ['push', 'origin', `${pub.commit}:refs/heads/${pub.branch}`])
       if (pushed.code !== 0) {

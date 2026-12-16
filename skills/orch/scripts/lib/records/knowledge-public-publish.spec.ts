@@ -283,6 +283,9 @@ test('다음 버전을 승인하고 push 하기 전에 옛 버전이 머지되�
   assert.equal(readStore(repo).bundles[key].publish!.state, 'ready', '다시 승인했지만 아직 push 하지 않았다')
   assert.deepEqual(readStore(repo).bundles[key].publish!.candidates, ['a'])
   Object.assign(gh.state.prs[String(first.pr)], { state: 'MERGED', mergeCommit: { oid: 'f'.repeat(40) } })
+  const pushes = fake.pushes.length
+  assert.match(publishOne(place(), key).lines.join('\n'), /push 전에 PR 이 열려 있는지/, '머지된 옛 PR 의 브랜치에 다음 버전을 push 하지 않는다')
+  assert.equal(fake.pushes.length, pushes)
   assert.match(collectPr(place(), key).lines[0], /머지됨/)
   assert.equal(readStore(repo).candidates['/repos/notes\0a'].result?.status, 'merged')
   assert.equal(readStore(repo).candidates['/repos/notes\0x'].result, null)
