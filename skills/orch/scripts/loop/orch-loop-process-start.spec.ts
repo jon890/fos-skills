@@ -18,6 +18,20 @@ import { tmp, repo, orca, alive, legacyRun, orchFile, write, config, loop, jsonl
 useLoopHarness()
 
 describe('--start, --status, --stop', () => {
+  test('다른 세션이 등록 잠금을 쥐고 있으면 시작 요청은 새 루프나 Run을 만들지 않는다', async () => {
+    const lock = orchFile('state', 'loop-runs.lock')
+    const holder = String(world.otherProcess())
+    write(lock, holder)
+
+    const result = await loop(['--run', 'r1', '--start'], { ORCH_LOOP_RUNS_LOCK_WAIT_SEC: '0.01' })
+
+    assert.equal(result.code, 1, result.stdout + result.stderr)
+    assert.equal(result.stdout.trim(), `LOOP-RUNS-BUSY ${lock}`)
+    assert.equal(readFileSync(lock, 'utf8'), holder)
+    assert.equal(existsSync(orchFile('state', 'loop-runs', 'r1.json')), false)
+    assert.deepEqual(world.spawnedEnv, [])
+  })
+
   test('루프 시작 때 워크트리의 낡은 SSH 소켓을 현재 소켓으로 갱신한다', async (t) => {
     config({ pipeline: { tick_sec: 3600 } })
     // 가짜는 설정 값을 하나씩만 두므로 --replace-all 과 --unset-all 은 값 하나를 쓰고 지우는 꼴로 넘긴다(ssh-agent.spec.ts 와 같다)
