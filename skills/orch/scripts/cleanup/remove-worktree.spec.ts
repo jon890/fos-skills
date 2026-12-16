@@ -40,6 +40,7 @@ type State = {
   takeoverOnList?: boolean
   // 리뷰 브랜치 판정이 읽는 것. 메모리 모델의 PR 사실(PR 번호에서)과 task-list 의 Task
   prViews?: Record<string, unknown>
+  prListFailure?: Parameters<MemoryGitHub['failNext']>[1]
   tasks?: unknown[]
   tasksFail?: boolean
   // 가짜 docker 가 답할 컨테이너(docker container inspect 의 행)와 데몬이 꺼졌는지. 부른 인자는 dockerCalls 에 쌓인다
@@ -178,6 +179,7 @@ function proc(pid: number, command: string, opts: { gone?: number; ppid?: number
 async function removeWorktree(state: State, args: string[] = [], opts: { hookWait?: number; env?: NodeJS.ProcessEnv } = {}) {
   writeFileSync(stateFile, JSON.stringify({ slept: 0, ...state }))
   const memory = new MemoryGitHub({ prs: (state.prViews ?? {}) as Record<string, PrFacts> })
+  if (state.prListFailure) memory.failNext('pulls.list', state.prListFailure)
   const runEnv = { ...env, ...opts.env }
   if (opts.hookWait !== undefined) runEnv.ORCH_HOOK_WAIT = String(opts.hookWait)
   const done = await withRun(route, () =>
@@ -470,6 +472,24 @@ describe('터미널 소유 상태', () => {
     has(r.out, 'deleted branch feat')
     assert.equal(existsSync(wt), false)
     assert.equal(memoryGit.run(['-C', repo, 'rev-parse', '--verify', '-q', 'refs/heads/feat']).code, 1)
+  })
+  test('브랜치에 열린 PR 이 있으면 워크트리만 지운다', async () => {
+    env.ORCH_OUTPUT = 'short'
+    const r = await removeWorktree({ prViews: { 7: { state: 'OPEN', headRefName: 'feat' } } }, ['--delete-branch'])
+    assert.equal(r.code, 0, r.out)
+    has(r.out, `REMOVED ${wt}`)
+    has(r.out, 'KEPT branch:feat PR 이 열려 있다')
+    assert.equal(existsSync(wt), false)
+    git('-C', repo, 'rev-parse', '--verify', 'refs/heads/feat')
+  })
+
+  test('열린 PR 목록 조회가 실패하면 워크트리만 지운다', async () => {
+    env.ORCH_OUTPUT = 'short'
+    const r = await removeWorktree({ prListFailure: { kind: 'exit' } }, ['--delete-branch'])
+    assert.equal(r.code, 0, r.out)
+    has(r.out, `REMOVED ${wt}`)
+    has(r.out, 'KEPT branch:feat PR 을 읽지 못했다')
+    git('-C', repo, 'rev-parse', '--verify', 'refs/heads/feat')
   })
 })
 

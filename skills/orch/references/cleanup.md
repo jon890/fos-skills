@@ -505,6 +505,8 @@ orch cleanup worktree "$WORKTREE" --delete-branch
 ```
 
 squash 머지된 PR 이면 `--merged-head "$PR_HEAD"` 를 더한다. `cleanup-sweep.ts` 는 이 값을 스스로 넘긴다.
+브랜치에 연결된 워크트리는 삭제한 뒤 열린 PR 을 조회한다. PR 이 열려 있거나 조회에 실패하면 브랜치를 남긴다.
+짧은 출력에는 각각 `KEPT branch:<브랜치> PR 이 열려 있다` 와 `KEPT branch:<브랜치> PR 을 읽지 못했다` 가 나온다.
 리뷰 worker 의 워크트리처럼 PR head 에 detached 로 놓인 워크트리도 같은 명령으로 지운다. `--delete-branch` 는 PR 이 닫히고 그 리뷰가 끝났을 때 그 워크트리를 만든 `review/pr-<N>` 브랜치를 함께 지운다.
 
 **검증 하위 에이전트의 워크트리는 `orch worktree verify-remove --name <이름>` 으로 지운다.** `orch worktree verify-add` 가 만든 것이다([`verification.md`](verification.md) 의 「검증 하위 에이전트의 워크트리」).
