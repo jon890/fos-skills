@@ -1,0 +1,149 @@
+// 공개 지식 문서의 꼴, 같은 내용 비교, 공개 가능 판정(core/knowledge-public.ts)을 본다(스펙 REQ2, REQ3, REQ6, REQ8).
+// 민감값은 모두 지어낸 가짜다. 판정 사유에 값이 나오지 않는지도 본다.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+  candidatesHash,
+  checkAutomatic,
+  checkPublic,
+  checkText,
+  docPath,
+  isPublicDelivery,
+  keyOfPath,
+  mergeDoc,
+  parseDoc,
+  parseEvidence,
+  payloadBody,
+  type Payload,
+  type PublicDoc,
+  readPayload,
+  renderDoc,
+  replyLine,
+  sameContent,
+  topicKey,
+} from './knowledge-public.ts'
+
+const REVIEW = { by: '원고 확인 담당', note: '공식 배포처 링크와 공개 화면을 다시 열어 확인했고 값은 남지 않았다', at: '2026-12-16T00:00:00Z' }
+const LINK = 'https://github.com/openai/codex/blob/main/docs/config.md 설정 문서'
+const SCREEN = '공개 화면 2026-12-10: 저장소 Settings 의 Code review 메뉴를 연다'
+
+function doc(over: Partial<PublicDoc> = {}): PublicDoc {
+  return { topic: 'Codex 리뷰 설정', verified: '2026-12-10', context: ['리뷰 설정은 저장소 설정 화면의 Code review 메뉴에 있다'], evidence: [LINK], ...over }
+}
+
+test('주제 키는 정규화한 주제를 공개 폴더 한 층의 안전한 파일 이름으로 바꾼다', () => {
+  assert.equal(topicKey('  Codex  리뷰 설정 '), 'codex-리뷰-설정')
+  assert.equal(topicKey('../../etc/passwd'), 'etc-passwd')
+  assert.match(topicKey('!!!'), /^topic-[0-9a-f]{8}$/)
+  assert.equal(docPath('codex-리뷰-설정'), 'docs/knowledge/public/codex-리뷰-설정.md')
+  assert.equal(keyOfPath('docs/knowledge/public/codex.md'), 'codex')
+  for (const bad of ['docs/knowledge/public/sub/a.md', 'docs/knowledge/public/../x.md', 'docs/knowledge/public/A.md', 'docs/knowledge/public/a.txt']) assert.equal(keyOfPath(bad), null, bad)
+})
+
+test('문서를 쓰고 다시 읽으면 같은 주제, 맥락, 근거, 확인 날짜가 나온다', () => {
+  const text = renderDoc(doc())
+  assert.deepEqual(parseDoc(text), doc())
+  assert.equal(parseDoc(text.replace('2026-12-10', '모름'))?.verified, null, '날짜 꼴이 아니면 날짜 모름이다')
+  assert.equal(parseDoc('# 머리 없음\n'), null)
+})
+
+test('본문과 근거가 같고 날짜만 다른 원고는 같은 내용으로 본다', () => {
+  assert.equal(sameContent(doc(), doc({ verified: '2026-12-16' })), true)
+  assert.equal(sameContent(doc(), doc({ context: ['리뷰 설정은 조직 설정으로 옮겨졌다'] })), false)
+  assert.equal(sameContent(doc(), doc({ evidence: [SCREEN] })), false)
+})
+
+test('같은 주제의 새 사실은 기존 문서에 더하고 이미 있는 줄은 다시 넣지 않는다', () => {
+  const merged = mergeDoc(doc(), 'Codex 리뷰 설정', ['리뷰 설정은 저장소 설정 화면의 Code review 메뉴에 있다', '조직 설정이 저장소 설정보다 앞선다'], [SCREEN], null)
+  assert.deepEqual(merged.context, ['리뷰 설정은 저장소 설정 화면의 Code review 메뉴에 있다', '조직 설정이 저장소 설정보다 앞선다'])
+  assert.deepEqual(merged.evidence, [LINK, SCREEN])
+  assert.equal(merged.verified, '2026-12-10', '다시 확인한 기록이 없으면 날짜를 바꾸지 않는다')
+  assert.equal(mergeDoc(doc(), 'x', [], [], '2026-12-16').verified, '2026-12-16', '실제로 다시 확인했으면 날짜를 갱신한다')
+  assert.equal(mergeDoc(null, '새 주제', ['사실'], [SCREEN], null).verified, '2026-12-10', '새 문서는 공개 화면 확인 날짜를 쓴다')
+})
+
+test('근거 줄은 공식 링크, 공개 화면 확인, 원본 문서 세 꼴만 읽는다', () => {
+  assert.deepEqual(parseEvidence(LINK), { kind: 'link', url: 'https://github.com/openai/codex/blob/main/docs/config.md', note: '설정 문서' })
+  assert.deepEqual(parseEvidence(SCREEN), { kind: 'screen', date: '2026-12-10', how: '저장소 Settings 의 Code review 메뉴를 연다' })
+  assert.deepEqual(parseEvidence('원본 문서: docs/flow.md'), { kind: 'repo', path: 'docs/flow.md' })
+  assert.equal(parseEvidence('동료에게 들었다'), null)
+})
+
+test('공식 링크 경로의 공개 계정 이름은 허용하고 사람 확인을 마치면 통과한다', () => {
+  assert.deepEqual(checkPublic(doc(), REVIEW), { verdict: 'pass' })
+  assert.deepEqual(checkPublic(doc({ evidence: [SCREEN] }), REVIEW), { verdict: 'pass' }, '링크 없이 공개 화면 재현 방법과 날짜가 있으면 근거다')
+})
+
+test('사람 확인이 없으면 자동 규칙을 통과해도 검사 불가로 돌려 승인 카드를 만들지 않는다', () => {
+  assert.deepEqual(checkPublic(doc(), null), { verdict: 'unknown', reasons: ['원고 확인 필요'] })
+  assert.deepEqual(checkPublic(doc(), { ...REVIEW, note: ' ' }), { verdict: 'unknown', reasons: ['원고 확인 필요'] })
+})
+
+test('가짜 민감값은 값 없이 사유만 남기고 막는다', () => {
+  const cases: Array<[Partial<PublicDoc>, string]> = [
+    [{ context: ['담당자 메일 fake.person@example.com 로 묻는다'] }, '비밀값 꼴(email)'],
+    [{ context: [`토큰 ghp_${'z'.repeat(36)} 를 넣는다`] }, '비밀값 꼴(github-token)'],
+    [{ context: ['사내 위키 https://wiki.corp.internal/page 에 있다'] }, '사내 주소'],
+    [{ context: ['서버 10.1.2.3 에서 확인한다'] }, '사내 주소'],
+    [{ context: ['리뷰어 @fake-person 이 승인한다'] }, '계정 이름'],
+    [{ context: ['review_model = "fake-model" 로 둔다'] }, '설정 값'],
+    [{ evidence: ['https://fake:pw@example.com/docs'] }, 'URL 인증 정보'],
+    [{ evidence: ['http://example.com/docs'] }, '비공개 목적지'],
+    [{ evidence: ['https://localhost/docs'] }, '사내 주소'],
+    [{ evidence: ['https://example.com/docs?token=abc'] }, '비밀값 꼴(password)'],
+    [{ evidence: [] }, '근거 없음'],
+    [{ evidence: ['동료에게 들었다'] }, '근거 꼴'],
+    [{ evidence: ['원본 문서: docs/flow.md'] }, '원본 문서'],
+  ]
+  for (const [over, reason] of cases) {
+    const verdict = checkPublic(doc(over), REVIEW)
+    assert.equal(verdict.verdict, 'blocked', reason)
+    assert.ok(verdict.verdict === 'blocked' && verdict.reasons.includes(reason), `${reason}: ${JSON.stringify(verdict)}`)
+    assert.doesNotMatch(JSON.stringify(verdict), /fake|ghp_|10\.1\.2\.3|wiki\.corp/, '사유에 검출한 값을 담지 않는다')
+  }
+})
+
+test('근거 없이 공식 출처라고 주장한 원고는 사람 확인이 있어도 통과하지 않는다', () => {
+  const verdict = checkPublic(doc({ evidence: ['공식 문서에서 확인했다'] }), REVIEW)
+  assert.equal(verdict.verdict, 'blocked')
+})
+
+test('공개 폴더 밖이나 하위 폴더 경로는 파일 경로 사유로 막는다', () => {
+  const verdict = checkAutomatic({ ...doc(), path: 'docs/knowledge/public/../secret.md' })
+  assert.ok(verdict.verdict === 'blocked' && verdict.reasons.includes('파일 경로'))
+  assert.deepEqual(checkAutomatic({ ...doc(), path: 'docs/knowledge/public/codex.md' }), { verdict: 'pass' })
+})
+
+test('커밋 메시지와 PR 문구도 같은 본문 규칙으로 본다', () => {
+  assert.deepEqual(checkText('docs(knowledge): 공개 지식 문서를 더한다'), { verdict: 'pass' })
+  assert.equal(checkText('요청 출처 fake.person@example.com').verdict, 'blocked')
+})
+
+test('공개 전송 데이터는 지문이 맞고 버전을 아는 것만 읽는다', () => {
+  const candidates = [{ id: '2026-12-16-aaaaaaaa', layer: '공개', topic: 'Codex 리뷰 설정', kind: '새 사실', fix: '', facts: [{ date: '2026-12-16', fact: '설정 화면 위치', source: LINK }] }]
+  const payload: Payload = {
+    kind: 'orch-knowledge-public',
+    version: 1,
+    bundle: '2026-12-16',
+    deliveryId: 'knowledge-public-2026-12-16-3',
+    source: { repo: '/r', run: 'run_1' },
+    candidates,
+    hash: candidatesHash(candidates),
+  }
+  const read = readPayload(payloadBody(payload))
+  assert.ok(read.ok)
+  assert.deepEqual(read.ok && read.payload, payload)
+  const forged = payloadBody(payload).replace('설정 화면 위치', '다른 사실')
+  assert.deepEqual(readPayload(forged), { ok: false, reason: '공개 데이터 지문이 맞지 않는다' })
+  assert.deepEqual(readPayload(payloadBody({ ...payload, version: 2 })), { ok: false, reason: '모르는 공개 데이터 버전 2' })
+  assert.equal(readPayload('# 일반 요청').ok, false)
+  assert.equal(isPublicDelivery('knowledge-public-2026-12-16-3'), true)
+  assert.equal(isPublicDelivery('knowledge-2026-12-16-3'), false)
+})
+
+test('후보 결과는 보내는 쪽 회신 꼴의 넘김, 뺌, 미반영 줄로 바뀐다', () => {
+  assert.equal(replyLine('a', { status: 'merged', note: 'https://github.com/o/r/pull/1' }), 'a\t넘김\thttps://github.com/o/r/pull/1')
+  assert.equal(replyLine('a', { status: 'existing', note: 'docs/knowledge/public/x.md' }), 'a\t넘김\t이미 반영: docs/knowledge/public/x.md')
+  assert.equal(replyLine('a', { status: 'excluded', note: '공개 검사: 설정 값' }), 'a\t뺌\t공개 검사: 설정 값')
+  assert.equal(replyLine('a', { status: 'unmerged', note: 'PR 이 머지 없이 닫혔다' }), 'a\t미반영\tPR 이 머지 없이 닫혔다')
+})
