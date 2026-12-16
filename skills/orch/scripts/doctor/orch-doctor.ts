@@ -57,8 +57,12 @@
 //     검사표는 zod 에 기대므로 불러오지 못하면(의존 설치 실패) CLI-DEPS-MISSING <이유> 한 줄을 내고 설정 검사만 건너뛴다. 종료 코드는 바꾸지 않는다.
 //     ORCH_CONFIG_SCHEMA 는 테스트 전용이다. 검사표 모듈 대신 그 경로의 파일을 불러와 불러오기 실패를 흉내 낸다.
 //     UNKNOWN-HOOK 은 종료 코드를 바꾸지 않는다. 오타 난 핸들러는 불리지 않아 조용히 빠지므로 알려야 한다.
-//     ADR-RESERVE-MISSING 은 plan 오버레이 표에서 `ADR 색인 생성 | 한다` 이거나 docs/adr 바로 아래에 번호로 시작하는 .md 가 있는데
-//     config.json 의 adr.dirs 가 없을 때 낸다. 색인 생성이나 번호 붙은 ADR 은 병렬 PR 의 번호 충돌 가능성을 드러내며, 경고라 종료 코드를 바꾸지 않는다.
+//     ADR-RESERVE-MISSING 은 plan 오버레이 표에서 `ADR 색인 생성 | 한다` 이거나, 저장소의 docs/adr
+//     (모듈 폴더 아래 docs/adr 포함) 바로 아래에 번호로 시작하는 .md 가 있는데 config.json 의 adr.dirs 가 없을 때 낸다.
+//     고칠 명령의 JSON 은 오버레이 `ADR 폴더` 칸(백틱 경로, `*` 는 한 층)과 발견한 docs/adr 폴더를 모두 담는다.
+//     점 폴더, node_modules, worktrees, dist, target, build, coverage, 심볼릭 링크 폴더는 찾지 않는다.
+//     폴더가 하나도 없으면 예전처럼 docs 키의 docs/adr 만 권한다. 키는 경로에서 끝의 adr 와 docs 를 뺀 마지막 층이고, docs/adr 은 docs 다.
+//     색인 생성이나 번호 붙은 ADR 은 병렬 PR 의 번호 충돌 가능성을 드러내며, 경고라 종료 코드를 바꾸지 않는다.
 //     MISSING-BOARD <절>.board <경로> 는 finish.board 나 cleanup.board 가 적은 보드 파일이 없을 때 낸다. 마무리와 정리가 빈 보드로 판정하므로
 //     알린다(옛 .omc/board.json 을 그대로 둔 설정이 있었다, 2026-12-03). 경고라 종료 코드를 바꾸지 않는다.
 //     BOARD-FEATURE-MISSING <항목> <경로> 는 done 이 아닌 항목의 feature 폴더가 없을 때 낸다. 기능 id 는 경로의 마지막 폴더 이름이다.
@@ -260,7 +264,7 @@ import { callerRun, mainDoctorLines } from '../lib/coordinator/main-guard.ts'
 import { BOARD_FILE, boardRoot, defaultBoardPath, legacyBoardIn } from '../../../../modules/work-board/path.ts'
 import { boardFormatProblem } from '../../../../modules/work-board/format.ts'
 import { legacyBoardRoot, resolveBoardSetting } from '../lib/board/board-file.ts'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync } from 'node:fs'
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync } from 'node:fs'
 import { bundleRoot, installLayout, staleBundle, staleLoopBundles } from '../lib/coordinator/loop-bundle.ts'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -824,24 +828,133 @@ export function privateWordsLines(repo: string, lookup: (cwd: string) => Visibil
   ]
 }
 
+const ADR_WALK_SKIP = new Set(['node_modules', 'worktrees', 'dist', 'target', 'build', 'coverage'])
+const ADR_NUMBERED = /^\d+[-_].+\.md$/i
+const ADR_DEPTH = 12
+
+function adrTokens(cell: string): string[] {
+  const coded = [...cell.matchAll(/`([^`]+)`/g)].map((match) => match[1].trim()).filter((token) => token !== '')
+  return coded.length > 0 ? coded : [cell.trim()].filter((token) => token !== '')
+}
+
+function safeAdrPath(token: string): string | null {
+  const trimmed = token.trim().replace(/^\.\//, '').replace(/\/+$/, '')
+  if (!trimmed || trimmed.startsWith('/')) return null
+  const parts = trimmed.split('/')
+  if (parts.some((part) => part === '' || part === '.' || part === '..')) return null
+  return parts.join('/')
+}
+
+function isRealDir(dir: string): boolean {
+  try {
+    return lstatSync(dir).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+function expandAdrGlob(repo: string, glob: string): string[] {
+  const parts = glob.split('/')
+  let current = ['']
+  for (const part of parts) {
+    const next: string[] = []
+    for (const base of current) {
+      if (!part.includes('*')) {
+        next.push(base ? `${base}/${part}` : part)
+        continue
+      }
+      const re = new RegExp(`^${part.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*')}$`)
+      let entries
+      try {
+        entries = readdirSync(join(repo, base), { withFileTypes: true })
+      } catch {
+        continue
+      }
+      for (const entry of entries) {
+        if (entry.name.startsWith('.') || ADR_WALK_SKIP.has(entry.name) || !entry.isDirectory()) continue
+        if (re.test(entry.name)) next.push(base ? `${base}/${entry.name}` : entry.name)
+      }
+    }
+    current = next
+  }
+  return current.filter((rel) => rel !== '' && isRealDir(join(repo, rel)))
+}
+
+function declaredAdrDirs(repo: string, text: string): string[] {
+  const found = /^\|\s*ADR 폴더\s*\|\s*(.*?)\s*\|/m.exec(text)
+  if (!found) return []
+  const dirs: string[] = []
+  for (const token of adrTokens(found[1])) {
+    const path = safeAdrPath(token)
+    if (!path) continue
+    if (path.includes('*')) dirs.push(...expandAdrGlob(repo, path))
+    else dirs.push(path)
+  }
+  return dirs
+}
+
+function adrDirsOnDisk(repo: string): string[] {
+  const found: string[] = []
+  const walk = (dir: string, rel: string, depth: number) => {
+    let entries
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.') || ADR_WALK_SKIP.has(entry.name) || !entry.isDirectory()) continue
+      const child = rel ? `${rel}/${entry.name}` : entry.name
+      if (child === 'docs/adr' || child.endsWith('/docs/adr')) found.push(child)
+      if (depth + 1 < ADR_DEPTH) walk(join(dir, entry.name), child, depth + 1)
+    }
+  }
+  walk(repo, '', 0)
+  return found
+}
+
+function adrDirHasNumbered(repo: string, rel: string): boolean {
+  try {
+    return readdirSync(join(repo, rel)).some((name) => ADR_NUMBERED.test(name) && isFile(join(repo, rel, name)))
+  } catch {
+    return false
+  }
+}
+
+function adrDirKey(rel: string): string {
+  const parts = rel.split('/')
+  if (parts.at(-1) === 'adr') parts.pop()
+  if (parts.at(-1) === 'docs') parts.pop()
+  return parts.at(-1) || 'docs'
+}
+
+function adrDirsJson(dirs: string[]): string {
+  const unique = [...new Set(dirs)].sort((a, b) => (a === 'docs/adr' ? -1 : b === 'docs/adr' ? 1 : a < b ? -1 : a > b ? 1 : 0))
+  if (unique.length === 0) return '{"docs":"docs/adr"}'
+  const used = new Map<string, number>()
+  const out: Record<string, string> = {}
+  for (const rel of unique) {
+    const base = adrDirKey(rel)
+    const count = (used.get(base) ?? 0) + 1
+    used.set(base, count)
+    out[count === 1 ? base : `${base}-${count}`] = rel
+  }
+  return JSON.stringify(out)
+}
+
 function missingAdrReservation(repo: string, config: Config): string[] {
   if (config.adr?.dirs !== undefined) return []
-  const overlay = join(repo, '.claude', 'plan-overlay.md')
-  let indexEnabled = false
+  let overlay = ''
   try {
-    indexEnabled = /^\|\s*ADR 색인 생성\s*\|\s*한다\s*\|/m.test(readFileSync(overlay, 'utf8'))
+    overlay = readFileSync(join(repo, '.claude', 'plan-overlay.md'), 'utf8')
   } catch {
     /* 오버레이가 없으면 ADR 폴더만 본다 */
   }
-  const adrDir = join(repo, 'docs', 'adr')
-  let numbered = false
-  try {
-    numbered = readdirSync(adrDir).some((name) => /^\d+[-_].+\.md$/i.test(name) && isFile(join(adrDir, name)))
-  } catch {
-    /* 폴더가 없으면 오버레이만 본다 */
-  }
-  if (!indexEnabled && !numbered) return []
-  return ['ADR-RESERVE-MISSING ADR 색인 생성 또는 번호 붙은 docs/adr 파일이 있는데 adr.dirs 설정이 없다', `  고칠 명령: ${orchWord()} config set adr.dirs '{"docs":"docs/adr"}' --json`]
+  const indexEnabled = /^\|\s*ADR 색인 생성\s*\|\s*한다\s*\|/m.test(overlay)
+  const onDisk = adrDirsOnDisk(repo)
+  if (!indexEnabled && !onDisk.some((rel) => adrDirHasNumbered(repo, rel))) return []
+  const json = adrDirsJson([...declaredAdrDirs(repo, overlay), ...onDisk])
+  return ['ADR-RESERVE-MISSING ADR 색인 생성 또는 번호 붙은 docs/adr 파일이 있는데 adr.dirs 설정이 없다', `  고칠 명령: ${orchWord()} config set adr.dirs '${json}' --json`]
 }
 
 function checkFeedback(repo: string, config: unknown): string[] {
