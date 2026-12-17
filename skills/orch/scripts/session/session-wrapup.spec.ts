@@ -7,9 +7,13 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
+import { repoGit } from '../../tests/helpers/repo-git.ts'
 import { tempDir } from '../../../../modules/testkit/temp.ts'
 import { real } from '../lib/fs.ts'
 import { withRun, type RunResult } from '../lib/proc.ts'
+import { addCandidate } from '../lib/records/knowledge.ts'
+import { main as knowledge } from '../knowledge/knowledge-candidates.ts'
+import { callCapturedAsync } from '../lib/coordinator/captured-call.ts'
 import { loopStatus } from '../lib/coordinator/loop.ts'
 import type { RunStopResult } from '../loop/lifecycle.ts'
 import { main, type Deps, type SweepResult } from './session-wrapup.ts'
@@ -37,6 +41,8 @@ function fake(argv: string[]): RunResult {
   const cmd = basename(argv[0])
   const value = (name: string) => argv[argv.indexOf(name) + 1]
   if (cmd === 'orca' && argv.includes('run-current')) return envelope({ run: caller ? { id: caller } : null })
+  if (cmd === 'orca' && argv.includes('run-list')) return envelope({ runs: [{ id: 'r1', coordinator_handle: 'term_r1' }] })
+  if (cmd === 'orca' && argv[1] === 'terminal' && argv[2] === 'list') return envelope({ terminals: [{ handle: 'term_r1', agentIdentity: 'claude', connected: true }] })
   if (cmd === 'orca' && argv.includes('worker-list')) {
     const listed = rows[value('--run')] ?? []
     if (listed === 'fail') return { code: 1, stdout: '', stderr: 'orca: 연결 실패\n', timedOut: false }
@@ -215,6 +221,38 @@ describe('세션 마무리의 루프 종료', () => {
     assert.equal(titles.indexOf('지식 점검'), titles.indexOf('열린 PR') + 1)
     assert.equal(titles.indexOf('다른 Run의 남은 일'), titles.indexOf('지식 점검') + 1)
     assert.deepEqual(got.sections['지식 점검'], ['- 확인 실패: 후보 폴더를 읽지 못했다'])
+  })
+
+  test('마무리 직후 카드 준비 성공과 실패를 각각 보고해도 기존 BUSY 판정은 유지한다', async () => {
+    register('r1')
+    loopJson(['r1'])
+    rows.r1 = [worker('busy')]
+    const first = await call()
+    assert.equal(first.code, 3)
+    assert.match(first.sections['루프 상태'][0], /^- BUSY/)
+    mkdirSync(join(repo, '.git'))
+    await withRun(
+      repoGit((argv) => fake(argv)),
+      async () => {
+        const bundle = () => callCapturedAsync(() => knowledge(['bundle', '--repo', repo]), { timeoutMs: 5_000 })
+        const add = (source: string) => addCandidate(repo, { kind: '새 사실', layer: 'team', topic: '마무리 대화에서 확인한 사실', fact: '가상 사실', source, from: '코디네이터' })
+        const empty = await bundle()
+        assert.equal(empty.code, 0, empty.stderr + empty.stdout)
+        assert.equal(empty.stdout, '')
+        add('')
+        const held = await bundle()
+        assert.equal(held.code, 0)
+        assert.equal(held.stdout, '')
+        add('실측 2026-12-17 가상 기록')
+        const ready = await bundle()
+        assert.equal(ready.code, 0, ready.stderr)
+        assert.match(ready.stdout, /^KNOWLEDGE-BUNDLE /)
+        write(state('knowledge.json'), '{')
+        await assert.rejects(bundle, /진행 표시를 읽지 못했다/)
+      },
+    )
+    const last = await call()
+    assert.deepEqual([last.code, last.sections['루프 상태']], [first.code, first.sections['루프 상태']])
   })
 
   test('보고 묶음 하나가 읽기에 실패하면 그 묶음만 확인 실패 줄이고 루프 상태 줄은 그대로 두며 종료 코드 1 이다', async () => {

@@ -55,3 +55,4 @@ claude plugin test .
 | `skills/orch/references/waiting.md` | 수정 |
 | `skills/orch/changes/knowledge-bundle-twice.minor.md` | 신규 |
 | `docs/features/knowledge-harvest/spec.md` | 수정 |
+| `skills/orch/scripts/session/session-wrapup.spec.ts` | 수정 |
