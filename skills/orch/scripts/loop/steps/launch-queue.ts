@@ -29,7 +29,7 @@ import { readLaunch, recordLaunch } from '../../lib/launch/launched.ts'
 import { TURN_BUSY_MS } from '../../lib/machine/launch-turn.ts'
 import { describe, observe } from '../../lib/machine/machine-capacity.ts'
 import { growIntervalSec } from '../../lib/machine/machine-config.ts'
-import { pathOf } from '../../lib/paths.ts'
+import { orchDir, pathOf } from '../../lib/paths.ts'
 import { runAsync, scriptCommand, type RunResult } from '../../lib/proc.ts'
 import { acquireQueueLock, releaseQueueLock } from '../../lib/queue/queue-lock.ts'
 import { LIVE_DISPATCH, workerFor, workerRows } from '../../lib/worker/workers.ts'
@@ -228,15 +228,7 @@ function blocker(row: LaunchWait, rows: LaunchWait[]): string {
 export async function retryLaunchWaits(
   repo: string,
   run: string,
-  deps: {
-    replay?: typeof replay
-    observe?: typeof observe
-    notify?: typeof notifyRun
-    now?: () => number
-    sleep?: (ms: number) => Promise<void>
-    workers?: (run: string) => Rows
-    digestRepo?: string
-  } = {},
+  deps: { replay?: typeof replay; observe?: typeof observe; notify?: typeof notifyRun; now?: () => number; sleep?: (ms: number) => Promise<void>; workers?: (run: string) => Rows } = {},
 ): Promise<void> {
   try {
     await reconcileWaitingAssignments(repo, run, deps.workers ?? workerRows)
@@ -256,8 +248,7 @@ export async function retryLaunchWaits(
   const failures: string[] = []
   const notify = (kind: string, content: string): boolean => {
     try {
-      const noticeRepo = DIGEST_KINDS.has(kind) ? (deps.digestRepo ?? repo) : repo
-      const sent = (deps.notify ?? deliverNotice)(run, kind, content, null, { repo: noticeRepo })
+      const sent = (deps.notify ?? deliverNotice)(run, kind, content, null, { repo })
       if (sent.ok) return true
       failures.push(`${kind} ${sent.error}`)
     } catch (error) {
@@ -405,18 +396,45 @@ export async function retryLaunchWaits(
   }
 }
 
+function restoreOrchDir(previous: string | undefined): void {
+  if (previous === undefined) delete process.env.ORCH_DIR
+  else process.env.ORCH_DIR = previous
+}
+
+async function retryCoveredLaunchWaits(repo: string, run: string, digest: { repo: string; orchDir: string }): Promise<void> {
+  const previous = process.env.ORCH_DIR
+  delete process.env.ORCH_DIR
+  try {
+    if (findMain(repo).kind !== 'none') return
+    await retryLaunchWaits(repo, run, {
+      notify: (target, kind, text, pr, options) => {
+        if (!DIGEST_KINDS.has(kind)) return deliverNotice(target, kind, text, pr, options)
+        // 담당 저장소의 기본 경로로 재시도하되, 묶음 알림은 메인 루프가 읽는 곳에 기록한다.
+        process.env.ORCH_DIR = digest.orchDir
+        try {
+          return deliverNotice(target, kind, text, pr, { ...options, repo: digest.repo })
+        } finally {
+          delete process.env.ORCH_DIR
+        }
+      },
+    })
+  } finally {
+    restoreOrchDir(previous)
+  }
+}
+
 export async function checkLaunchQueue(ctx: StepContext, _state: StepState): Promise<StepResult> {
   if (!ctx.primary) return {}
   let error: string | null = null
+  const digest = { repo: ctx.repo, orchDir: orchDir(ctx.repo) }
   for (const repo of new Set([ctx.repo, ...coveredRepos(ctx.repo)])) {
     try {
-      if (repo !== ctx.repo && findMain(repo).kind !== 'none') continue
-      await retryLaunchWaits(repo, ctx.primary, { digestRepo: ctx.repo })
       if (repo === ctx.repo) {
+        await retryLaunchWaits(repo, ctx.primary)
         for (const { run } of ctx.runs) {
           if (run && run !== ctx.primary) await reconcileWaitingAssignments(repo, run, workerRows)
         }
-      }
+      } else await retryCoveredLaunchWaits(repo, ctx.primary, digest)
     } catch (e) {
       const message = oneLine(e)
       log(`LAUNCH-WAIT-ERROR ${message}`)

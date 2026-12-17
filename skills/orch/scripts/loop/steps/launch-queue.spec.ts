@@ -219,7 +219,7 @@ test('재시도 시간 상한에 닿으면 시작 여부를 확인하라고 알�
   assert.deepEqual(launchWaits(repo), [])
 })
 
-async function checkQueuedLaunch(loopOwnsRepo: boolean): Promise<void> {
+async function checkQueuedLaunch(loopOwnsRepo: boolean, customRoot?: 'absolute' | 'relative'): Promise<void> {
   // 프로세스를 띄우지 않는다. git 은 메모리 가짜, orca 와 gh 는 함수가 답하고, launch-worker, worker wait-list, 루프 틱은 진입점 함수를 이 프로세스에서 부른다
   const git = new MemoryGit()
   for (const args of [
@@ -298,9 +298,11 @@ async function checkQueuedLaunch(loopOwnsRepo: boolean): Promise<void> {
     assert.equal(listed.code, 0, listed.stdout + listed.stderr)
     assert.deepEqual(JSON.parse(listed.stdout), launchWaits(repo))
     const loopRepo = loopOwnsRepo ? repo : other
+    const loopRoot = join(loopRepo, customRoot ? 'custom-orch' : '.orch')
+    const orchDirOverride = customRoot === 'absolute' ? loopRoot : customRoot === 'relative' ? 'custom-orch' : undefined
     if (!loopOwnsRepo) {
-      mkdirSync(join(loopRepo, '.orch'), { recursive: true })
-      writeFileSync(join(loopRepo, '.orch/config.json'), JSON.stringify({ pipeline: { main_repos: ['../repo'] } }))
+      mkdirSync(loopRoot, { recursive: true })
+      writeFileSync(join(loopRoot, 'config.json'), JSON.stringify({ pipeline: { main_repos: ['../repo'] } }))
       await editLaunchWaits(repo, (rows) => {
         rows[0].registeredAt = Date.now() - WAIT_NOTICE_MS
       })
@@ -308,7 +310,7 @@ async function checkQueuedLaunch(loopOwnsRepo: boolean): Promise<void> {
     const tick = async (n: number) => {
       const result = await loopCall(['--repo', loopRepo, '--run', 'run_a', '--tick', '--fast', '--tick-number', String(n)], {
         ...call,
-        env: { ...fakeEnv, ORCH_CAPACITY_FORCE: process.env.ORCH_CAPACITY_FORCE },
+        env: { ...fakeEnv, ORCH_CAPACITY_FORCE: process.env.ORCH_CAPACITY_FORCE, ORCH_DIR: orchDirOverride },
         runner: (argv, opts, refuse) => runner(argv, opts, refuse),
       })
       assert.equal(result.code, 0, result.stdout + result.stderr)
@@ -318,7 +320,7 @@ async function checkQueuedLaunch(loopOwnsRepo: boolean): Promise<void> {
     await tick(1)
     assert.equal(reached, null)
     if (!loopOwnsRepo) {
-      const digest = JSON.parse(readFileSync(join(loopRepo, '.orch/state/notice-digest', `${runKey('run_a')}.json`), 'utf8'))
+      const digest = JSON.parse(readFileSync(join(loopRoot, 'state/notice-digest', `${runKey('run_a')}.json`), 'utf8'))
       assert.ok(digest.items.some((item: { kind: string; text: string }) => item.kind === 'LAUNCH-WAIT-LONG' && item.text.includes(spec)))
     }
     process.env.ORCH_CAPACITY_FORCE = 'open'
@@ -333,7 +335,8 @@ async function checkQueuedLaunch(loopOwnsRepo: boolean): Promise<void> {
 }
 
 test('맥 상태가 열리면 루프가 자기 저장소의 띄우기 대기를 다시 시도한다', () => checkQueuedLaunch(true))
-test('담당 저장소의 띄우기 대기를 재시도하고 오래 기다린 알림은 메인 루프의 묶음에 담는다', () => checkQueuedLaunch(false))
+test('메인 루프가 절대경로 작업 폴더를 써도 담당 저장소의 대기를 재시도하고 알림을 받는다', () => checkQueuedLaunch(false, 'absolute'))
+test('메인 루프가 상대경로 작업 폴더를 써도 담당 저장소의 대기를 재시도하고 알림을 받는다', () => checkQueuedLaunch(false, 'relative'))
 
 test('대기 항목은 보드 항목과 기능 단계를 함께 보존하고, 기능 단위로 한 번에 지운다', async () => {
   const a1 = await admitLaunch(repo, { ...request('a1'), item: 'feat-a', stage: 'implementation 1/2' })
