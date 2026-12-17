@@ -208,12 +208,13 @@ import { CONDITIONAL_RULES, outsideFences, retiredRuleHint, ruleBodies, ruleIssu
 import { featureStageLineHead, featureStageText, ORDER, parseFeatureStagesWithError, prlessStages } from '../core/feature-stages.ts'
 import { featureSpecOf, featureSpecTarget, featureStageLine, prRowLine, prRowOf, taskFirstLine } from '../lib/spec/spec.ts'
 import { legacyMergeHoldLines, readSpecFrontmatter, specOutputPaths, type FrontmatterRead } from '../lib/spec/spec-frontmatter.ts'
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, normalize, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
+import { changeFiles, dispatchReferences, ownedPaths, phasePaths, readDispatchDocument, type LoopSource } from '../lib/spec/dispatch-plan.ts'
 import { isFile, realPath } from '../lib/fs.ts'
 import { readKeys } from '../core/config-zone.ts'
 import { loadConfig } from '../lib/config.ts'
@@ -229,7 +230,7 @@ import { boardQuery, readBoard } from '../lib/board/board.ts'
 import { findBoardItem, similarItems, startStageProblem } from '../core/board-find.ts'
 import { adoptsAskStage, stepSource } from '../../../../modules/work-board/item.ts'
 import { branchRowNumber, hiddenStageLine, prRowsOf, rowMerged } from '../../../../modules/work-board/pr-rows.ts'
-import { cellsOf, sections } from '../../../../modules/kit/markdown-tables.ts'
+import { sections } from '../../../../modules/kit/markdown-tables.ts'
 import {
   assignsMergeToHuman,
   autoStepNumberOf,
@@ -840,14 +841,7 @@ function readSpec(path: string): Spec {
   const text = readFileSync(path, 'utf8')
   const document = readSpecFrontmatter(text)
   const lines = document.format === 'frontmatter' ? [...Array<string>(document.bodyLine - 1).fill(''), ...document.body.split(/\r?\n/)] : splitLines(text)
-  const owned: [string, number][] = []
-  if (document.format === 'frontmatter') {
-    document.meta.paths?.forEach((glob, index) => owned.push([glob, document.line(['paths', index])]))
-  } else if (document.format === 'legacy')
-    lines.forEach((line, index) => {
-      const rest = field(line, '담당')
-      if (rest !== null) for (const glob of ticks(rest)) owned.push([glob, index + 1])
-    })
+  const owned = ownedPaths(lines, document)
   const name = basename(path)
   return { path: normalize(path), name, stem: basename(path, extname(path)), owned, lines, text, document }
 }
@@ -1089,8 +1083,6 @@ const LOOP_NONE = /^루프 없이\s*:(.*)$/
 const LOOP_NEW = '새로 쓴다'
 
 // 상대경로 스펙을 읽을 곳. 기본은 origin/<base> 이고, launch-worker 가 worker 가 실제로 일할 곳을 준다
-type LoopSource = { ref: string } | { root: string }
-
 // 스펙 경로를 읽는다. 절대경로(`~/` 는 홈)는 디스크에서, 상대경로는 source 에서 읽는다. 못 읽으면 이유
 function readLoopSpec(repoRoot: string, source: LoopSource, target: string): { text: string } | { why: string } {
   const abs = target.startsWith('~/') ? join(homedir(), target.slice(2)) : target
@@ -1108,59 +1100,15 @@ function readLoopSpec(repoRoot: string, source: LoopSource, target: string): { t
   return { text: git(repoRoot, ['show', `${ref}:${rel}`]).stdout }
 }
 
-const PLAN_REF = /(?:^|\/)tasks\/[^/]+(?:\/(?:phase[^/]*\.md|index\.json|verification-plan\.md))?\/?$/
-const DESIGN_REF = /(?:^|\/)(?:technical-)?design\.md$/
-const PHASE_FILE = /^phase[^/]*\.md$/
 const PREMEASURE = /^\s*(?:[-*+]\s+)?PR\s+([1-9]\d*)\s+시작 전 실측(?:\s*\(\d{4}-\d{2}-\d{2}\))?\s*:\s*\S/
 const PREMEASURE_RESULT = /^\s*(?:[-*+]\s+)?PR\s+([1-9]\d*)\s+시작 전 실측 결과\s*:[ \t]*[^\s<{]/
-
-// 계획은 아직 커밋하지 않았을 수 있어 현재 작업 경로를 먼저 본다. 기준 브랜치에만 있는 계획도 읽는다.
-function phasePaths(repoRoot: string, source: LoopSource, target: string): string[] {
-  const leaf = basename(target)
-  if (PHASE_FILE.test(leaf)) return [target]
-  const dir = /^(?:index\.json|verification-plan\.md)$/.test(leaf) ? dirname(target) : target.replace(/\/$/, '')
-  const disk = documentDiskPath(repoRoot, source, dir)
-  if (existsSync(disk) && statSync(disk).isDirectory()) {
-    const local = readdirSync(disk)
-      .filter((name) => PHASE_FILE.test(name))
-      .map((name) => join(dir, name))
-    if (local.length > 0) return local
-  }
-  if (isAbsolute(dir) || dir.startsWith('~/') || 'root' in source) return []
-  const rel = removePrefix(dir, './')
-  const files = git(repoRoot, ['ls-tree', '-r', '--name-only', '-z', source.ref, '--', rel]).stdout.split('\0')
-  return files.filter((file) => dirname(file) === rel && PHASE_FILE.test(basename(file)))
-}
-
-function documentDiskPath(repoRoot: string, source: LoopSource, target: string): string {
-  if (target.startsWith('~/')) return join(homedir(), target.slice(2))
-  return isAbsolute(target) ? target : join('root' in source ? source.root : repoRoot, target)
-}
-
-function readDispatchDocument(repoRoot: string, source: LoopSource, target: string): string | null {
-  const disk = documentDiskPath(repoRoot, source, target)
-  if (isFile(disk)) return readFileSync(disk, 'utf8')
-  if (isAbsolute(target) || target.startsWith('~/') || 'root' in source) return null
-  const found = git(repoRoot, ['show', `${source.ref}:${removePrefix(target, './')}`])
-  return found.code === 0 ? found.stdout : null
-}
 
 function dispatchDocumentWarnings(spec: Spec, repo: Repo, source: LoopSource): Draft[] {
   if (spec.document.format === 'frontmatter' && spec.document.meta.kind !== 'work') return []
   if (reviewPrOfSpec(spec.text) !== null || interimOf(spec.text) !== null) return []
   const body = spec.document.format === 'frontmatter' ? spec.document.body : spec.text
   const offset = spec.document.format === 'frontmatter' ? spec.document.bodyLine - 1 : 0
-  const plans = new Map<string, number>()
-  const designs = new Map<string, number>()
-  for (const [index, line] of outsideFences(splitLines(body)).entries()) {
-    const words = [...ticks(line), ...line.replace(TICK, '').split(/[\s()[\]"',;]+/)]
-    for (const word of words) {
-      const path = word.trim().replace(/[.:]+$/, '')
-      if (/[<>$*{}]|:\/\//.test(path)) continue
-      const refs = PLAN_REF.test(path) ? plans : DESIGN_REF.test(path) ? designs : null
-      if (refs && !refs.has(path)) refs.set(path, offset + index + 1)
-    }
-  }
+  const { plans, designs } = dispatchReferences(body, offset)
 
   const warnings: Draft[] = []
   const seenPhases = new Set<string>()
@@ -1170,13 +1118,7 @@ function dispatchDocumentWarnings(spec: Spec, repo: Repo, source: LoopSource): D
       seenPhases.add(phase)
       const doc = readDispatchDocument(repo.root, source, phase)
       if (doc === null) continue
-      const parts = sections(doc)
-      const files = parts.get('변경 파일') ?? parts.get('Critical Files') ?? ''
-      for (const row of splitLines(files)) {
-        if (!row.trimStart().startsWith('|')) continue
-        const file = /^`([^`]+)`$/.exec(cellsOf(row)[0] ?? '')?.[1]
-        if (!file) continue
-        const path = removePrefix(file, './')
+      for (const path of changeFiles(doc)) {
         if (!spec.owned.some(([glob]) => covers(glob, path))) {
           warnings.push(draft(spec.name, line, '계획 경로', `\`${phase}\` 의 변경 파일 \`${path}\` 가 담당 경로 밖에 있다. paths 또는 담당에 넣거나 계획을 고친다`))
         }

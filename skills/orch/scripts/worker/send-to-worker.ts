@@ -59,6 +59,7 @@ import { recordStepLaunch } from '../lib/advance/auto-advance.ts'
 import { selectionVerdict } from '../lib/spec/selection.ts'
 import { readLaunch, recordLaunch } from '../lib/launch/launched.ts'
 import type { Effective } from '../lib/launch/launched.ts'
+import { assignedWorkId } from '../lib/launch/work-assignment.ts'
 import { recordHistory } from '../lib/launch/launch-history.ts'
 import { artifactBoardId, registerBoard } from '../lib/board/board.ts'
 import { fire } from '../lib/coordinator/events.ts'
@@ -491,7 +492,14 @@ async function recordFollowUp(a: Args, prior: Described, run: string, receipt: J
   if (SETTING_KEYS.some((key) => actual[key] && actual[key] !== (key === 'effort' && choice[key] === '기본' ? null : choice[key]))) {
     out(`note: 지시서의 worker 선택과 실제 실행 설정이 달라 실제 값으로 기록한다: ${JSON.stringify(actual)}`)
   }
+  let workId: string | undefined
+  try {
+    workId = assignedWorkId(repo, a.dispatch, inherited?.task ?? null)
+  } catch (error) {
+    err(`send-to-worker: 최초 배정 키를 확인하지 못했다: ${(error as Error).message}`)
+  }
   const launch = {
+    ...(workId ? { work_id: workId } : {}),
     ...(inherited?.main_guard ? { main_guard: inherited.main_guard } : {}),
     ...(a.notMain ? { not_main: a.notMain } : inherited?.not_main ? { not_main: inherited.not_main } : {}),
     dispatch,

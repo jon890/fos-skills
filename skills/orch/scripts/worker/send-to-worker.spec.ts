@@ -881,10 +881,14 @@ describe('Orca 후속 일과 기록', () => {
 
   test('이어 맡기기의 까닭(--origin)을 영구 이력에 남기고 지시서 없는 --origin 은 사용법 오류다', async () => {
     follow()
+    const prior = join(tmp, 'orch/state/launched-workers/ctx_1.json')
+    mkdirSync(dirname(prior), { recursive: true })
+    writeFileSync(prior, JSON.stringify({ dispatch: 'ctx_1', worktree: '/w/feat', work_id: 'first-assignment' }))
     const r = await send('--spec', join(tmp, 'next.md'), '--origin', 'returned')
     assert.equal(r.code, 0, both(r))
     const history = JSON.parse(readFileSync(join(tmp, 'orch/state/launch-history.jsonl'), 'utf8'))
     assert.equal(history.origin, 'returned')
+    assert.equal(history.work_id, 'first-assignment')
     assert.equal((await send('--body', 'x', '--origin', 'returned')).code, 2)
     assert.equal((await send('--spec', join(tmp, 'next.md'), '--origin', 'other')).code, 2)
   })

@@ -24,6 +24,7 @@ import { git } from '../../lib/git.ts'
 import { handoffHold } from '../../lib/distribution/handoff-hold.ts'
 import { launchHistory, recordHistory } from '../../lib/launch/launch-history.ts'
 import { editLaunchWaits, launchClaimActive, launchWaits, nextLaunchWait, publishLaunchTurn, REPLAY_ID, START_CALL, WAIT_NOTICE_MS, type LaunchWait } from '../../lib/launch/launch-queue.ts'
+import { reconcileWaitingAssignments, recoverAssignment } from '../../lib/launch/work-assignment.ts'
 import { readLaunch, recordLaunch } from '../../lib/launch/launched.ts'
 import { TURN_BUSY_MS } from '../../lib/machine/launch-turn.ts'
 import { describe, observe } from '../../lib/machine/machine-capacity.ts'
@@ -91,7 +92,7 @@ type Json = Record<string, unknown>
 const text = (value: unknown): string | null => (typeof value === 'string' && value ? value : null)
 
 // 판정 줄 없이 끝났지만 worker-start 까지 간 실행의 결과를 worker 목록으로 정한다(머리 주석의 「판정 줄 없는 끝」)
-function probeStarted(repo: string, run: string, row: LaunchWait, result: RunResult, worktree: string, rows: Rows): { kind: string; text: string } | null {
+async function probeStarted(repo: string, run: string, row: LaunchWait, result: RunResult, worktree: string, rows: Rows): Promise<{ kind: string; text: string } | null> {
   const exit = exitText(result)
   const reasons = failureText(result)
   // worker-start 가 실패를 답한 실행(START-FAIL)은 끊긴 것이 아니다. 거부 줄과 같이 dispatch 가 없으면 실패다
@@ -114,7 +115,7 @@ function probeStarted(repo: string, run: string, row: LaunchWait, result: RunRes
         }
   }
   const dispatch = text(found.dispatchId) as string
-  const recorded = recordFound(repo, run, row, found, worktree, result)
+  const recorded = await recordFound(repo, run, row, found, worktree, result)
   return {
     kind: 'LAUNCH-WAIT-STARTED',
     text:
@@ -142,7 +143,7 @@ function specText(spec: string | null): string {
 // 찾은 dispatch 의 띄운 기록과 영구 이력을 따로 확인해 빠진 것만 남긴다. 기록에 실패해도 시작됨 알림은 보낸다.
 // launch-worker 는 worker-start 가 실패를 돌려줘도 dispatch 가 있으면 띄운 기록만 쓰고 이력은 쓰지 않는다. 기록이 있다고 이력까지 건너뛰면
 // 완료 감시가 띄운 시각을 몰라 머지된 PR 의 완료 보고를 DONE-SUSPECT 로 알렸다(2026-12-07 nhncloud-cli)
-function recordFound(repo: string, run: string, row: LaunchWait, found: Json, worktree: string, result: RunResult): string {
+async function recordFound(repo: string, run: string, row: LaunchWait, found: Json, worktree: string, result: RunResult): Promise<string> {
   const dispatch = text(found.dispatchId) as string
   try {
     const recorded = readLaunch(repo, dispatch)
@@ -160,11 +161,27 @@ function recordFound(repo: string, run: string, row: LaunchWait, found: Json, wo
       spec: row.spec,
       branch: head.code === 0 ? head.stdout.trim() || null : null,
     }
-    if (!recorded) recordLaunch(repo, launch)
+    const at = new Date().toISOString()
+    let workId: string | undefined
+    try {
+      if (found.dispatchStatus === 'running' || found.workerState === 'working')
+        workId = await recoverAssignment(repo, {
+          spec: launch.spec ?? null,
+          branch: launch.branch ?? null,
+          worktree,
+          task: launch.task ?? null,
+          dispatch,
+          at,
+        })
+    } catch (error) {
+      process.stderr.write(`launch-queue: 최초 배정 복구 실패: ${oneLine(error)}\n`)
+    }
+    if (workId || !recorded) recordLaunch(repo, { ...launch, ...(workId ? { work_id: workId } : {}) })
     if (!inHistory)
       recordHistory(repo, {
         ...launch,
-        at: new Date().toISOString(),
+        ...(workId ? { work_id: workId } : {}),
+        at,
         title: null,
         row: null,
         retry_of: null,
@@ -211,6 +228,11 @@ export async function retryLaunchWaits(
   run: string,
   deps: { replay?: typeof replay; observe?: typeof observe; notify?: typeof notifyRun; now?: () => number; sleep?: (ms: number) => Promise<void>; workers?: (run: string) => Rows } = {},
 ): Promise<void> {
+  try {
+    await reconcileWaitingAssignments(repo, run, deps.workers ?? workerRows)
+  } catch (error) {
+    log(`WORK-ASSIGNMENT-RECOVERY-FAIL ${oneLine(error)}`)
+  }
   const clock = deps.now ?? Date.now
   const waits = launchWaits(repo)
   // 틱마다 등록부의 시각을 갱신해 이 루프가 살아 있음을 알린다. 비었으면 지운다
@@ -263,7 +285,7 @@ export async function retryLaunchWaits(
       text: verdict ?? failureText(result),
     }
     const worktree = verdict ? null : startCallWorktree(result)
-    const probed = worktree ? probeStarted(repo, run, current, result, worktree, (deps.workers ?? workerRows)(run)) : null
+    const probed = worktree ? await probeStarted(repo, run, current, result, worktree, (deps.workers ?? workerRows)(run)) : null
     if (probed) {
       outcome = probed
       log(`${probed.kind} ${row.id} ${worktree} ${exitText(result)}`)
@@ -376,6 +398,9 @@ export async function checkLaunchQueue(ctx: StepContext, _state: StepState): Pro
   if (!ctx.primary) return {}
   try {
     await retryLaunchWaits(ctx.repo, ctx.primary)
+    for (const { run } of ctx.runs) {
+      if (run && run !== ctx.primary) await reconcileWaitingAssignments(ctx.repo, run, workerRows)
+    }
     return typeof ctx.previous?.launchQueue === 'string' ? { errors: { launchQueue: null } } : {}
   } catch (e) {
     const error = oneLine(e)

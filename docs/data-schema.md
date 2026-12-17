@@ -111,7 +111,7 @@ worker 가 `worker-ask` 로, 코디네이터가 사용자에게 묻는 결정 �
 | `routing` | `review_author` | 비지 않은 GitHub 로그인 문자열 | 첫 자동 리뷰를 남기는 계정. 절이 없으면 첫 리뷰와 크기 등급은 null이다 |
 | `routing` | `review_pattern` | JS 정규식 문자열(`m`). P1~P5 수를 순서대로 캡처한다 | 첫 자동 리뷰 본문의 지적 수를 읽는 꼴 |
 | `routing` | `size_pattern` | JS 정규식 문자열(`m`). 첫 캡처가 크기 등급이다 | 저장소가 리뷰 본문에 적은 등급을 읽는다(`size_grade`). 리뷰 봇과 무관한 크기 구간은 따로 계산한다 |
-| `routing` | `review_sources` | 객체 목록. 항목은 `author`(GitHub 로그인), `kind`(`table` 기본, `badges`), 선택 `pattern`, `size_pattern`(`table`), `clean_pattern`(`badges`) | 첫 리뷰를 읽을 출처를 더한다. `review_author` 가 있으면 그것이 맨 앞의 `table` 출처다. `badges` 는 그 계정의 첫 PR 리뷰 인라인 댓글의 `![P0 Badge]` 꼴 배지를 센다(Codex 봇). 출처마다 따로 기록한다 |
+| `routing` | `review_sources` | 객체 목록. 항목은 `author`(GitHub 로그인), `kind`(`table` 기본, `badges`), 선택 `pattern`, `size_pattern`(`table`), `clean_pattern`(`badges`), `provider`(`codex`, `claude`, `grok`) | 첫 리뷰를 읽을 출처를 더한다. `review_author` 가 있으면 그것이 맨 앞의 `table` 출처다. `badges` 는 그 계정의 첫 PR 리뷰 인라인 댓글의 `![P0 Badge]` 꼴 배지를 센다(Codex 봇). 출처마다 따로 기록한다 |
 | `routing` | `usage_boost` | 값이 남아 있으면 시작할 때 삭제를 안내한다 | [모델 사용 한도 회피](features/exhausted-model-avoid/spec.md)가 시작 전에 고른 모델의 한도를 확인한다. 옛 설정은 제거할 때까지 읽을 수 있다 |
 | `issues` | `enabled`, `scope`, `link_from_task`, `project` | `enabled`, `link_from_task` 는 bool(기본 false), `scope` 는 `feature`(기본) 또는 `all`, `project` 는 `<owner>/<번호>` 문자열 | `enabled` 를 켜면 `scope` 가 정한 새 작업 항목에 이슈를 만든다. `link_from_task` 는 업무에 적힌 이슈의 연결과 그 연결에 따른 닫기를 허용한다. `project` 가 있으면 연결한 이슈를 그 Project 에 넣는다. [보드 이슈](../skills/orch/references/board.md#이슈와-맡은-쪽) |
 | `distribute` | `enabled`, `instances` | `enabled` 는 bool(기본 false), `instances` 는 겹치지 않는 인스턴스 id 문자열 배열 | [여러 인스턴스에 일 나누기](features/instance-distribution/design.md#분배-설정pr2). 켜면 상주 루프가 이 맥 대기 목록에서 오래 기다린 기능을 다른 인스턴스의 코디네이터에게 넘긴다. `instances` 는 넘길 인스턴스와 순서이고, 없으면 머신 설정 `distribute.instances` 의 순서다. 인스턴스별 상한과 대기 시간은 머신 설정이 둔다 |
@@ -348,6 +348,15 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 | `knowledge/<적은 날>-<해시>.md` | 지식 후보 하나. `orch knowledge add` 가 만들거나 같은 후보에 사실 줄을 더하고 `orch knowledge set` 이 상태를 고친다. 형식과 상태 전이는 `core/knowledge.ts` 머리 주석과 [지식 후보 모으기](../skills/orch/references/knowledge-candidates.md)가 소유한다. 고치는 길은 모두 `knowledge/.lock` 잠금 안에서 쓴다 | 명령이 지우지 않는다 |
 | `data/knowledge-public-repo/store.json` | 받는 fos-skills 메인의 공개 지식 처리 기록. 송신 저장소와 후보 id 로 찾는 후보별 결과, 묶음별 원고(버전, 해시, 기준 커밋, 사람 확인, 카드 버전과 미리보기 해시), 게시(브랜치, 커밋, PR, 상태), 요청별 회신 여부를 담는다. 형식과 잠금은 `skills/orch/scripts/lib/records/knowledge-public-store.ts` 머리 주석이 소유한다. 같은 폴더의 `cache.git` 은 검색과 아침 묶음이 원격 기본 브랜치를 받아 두는 bare 저장소다 | 명령이 지우지 않는다. 재전송을 앞 처리로 이어 가려고 종결한 후보도 남긴다 |
 | `study/<slug>.md` | 공부 후보 하나. `orch study add` 가 만들고 `orch study set` 이 상태를 고친다. 형식과 상태 전이는 `lib/records/study.ts` 머리 주석이 소유한다 | 명령이 지우지 않는다 |
+
+### 작업 최초 배정과 종료 PR 관측
+
+- `state/work-assignments.json`은 저장소 안의 최초 배정을 배열로 보존해요. 브랜치와 정규화한 지시서 경로, 보드 항목과 단계 또는 PR 행이 동일한 요청을 식별해요. `work_id`, `first_requested_at`, 시작을 확인했을 때의 `first_started_at`과 `first_dispatch`, 모델 선택 표의 `task_row`, Orca Task와 dispatch 연결을 남겨요.
+- 띄우기 직전 배정과 시작 소유권을 `work-assignments.lock` 안에서 확보하고 파일을 원자적으로 교체해요. Orca 호출 동안에는 파일 잠금을 풀어요. 시작 여부가 불명확하면 `pending`을 유지해 동시 시작을 막아요. 대기열 복구가 같은 워크트리에서 새로운 실행을 확인하면 시작 기록을 이어 써요. 첫 화면에서 기다리거나 시작 확인이 늦으면 Orca 실행 영수증을 `pending`에 남겨요. 상주 루프는 대기열이 비어 있어도 해당 Task와 dispatch가 실제로 일을 시작했는지 확인해 기록을 보강해요. Orca가 Task 생성 전에 시작을 거절했거나 실행이 실패 또는 취소로 끝난 것이 확인되면 보류를 해제해요. 시작을 확인하지 못했으면 시작 시각을 비워 둬요. 재시도와 이어 맡기기는 `state/launch-history.jsonl`에 같은 `work_id`를 남겨요. 기록이 없거나 시작을 확인하지 못한 경우에는 당시 크기를 확정하지 않아요.
+- `input_size`는 규칙 버전, `todo_count`, `owned_file_count`, `planned_file_count`, `bucket`을 담아요. 출처에는 지시서와 확인한 계획 파일의 경로와 내용 해시를 써요. 수를 확인할 수 없는 항목은 `null`이고 `reason`에 근거가 빠진 까닭을 적어요. 계획이 없는 경우에는 `plan_linked: false`를 써요. `0`은 빈 목록을 확인한 값이에요.
+- `state/routing-log.jsonl`의 종료 PR에는 확인한 최초 배정의 `work_id`와 `input_size`를 더해요. 기존 `size`는 실제 PR 변경량이에요. 옛 이력은 최초 dispatch에 연결된 문서 버전이나 같은 규칙의 초기 집계가 있을 때 읽는 단계에서 복원해요. 문서 버전은 커밋 SHA와 경로 또는 보존 문서의 내용 해시와 경로로 확인해요.
+- `ci_failures`는 완전히 조회한 CI 실패 시도 수예요. `redispatched`는 확인된 같은 작업의 시작이 두 번 이상이면 참이에요. `human_questions`는 원 질문을 메시지 ID와 스레드로 중복 없이 세어요. 조회나 계보가 불완전하면 `null`이에요. `review_observations`의 각 리뷰는 출처, 시각, 지적 수, 제공자와 실제 작업 모델 제공자의 비교 결과를 담아요. 제공자를 확인할 수 없으면 비교 결과는 `unknown`이에요. 이 칸들은 옛 기록에서 생략될 수 있어요.
+- 머지 PR에는 머지 SHA(`merge_sha`)와 `follow_up`을 둘 수 있어요. `follow_up`은 `state`, 마지막 조회 시각 `checked_at`(조회 전에는 `null`), 후속 PR 번호 배열 `prs`를 담아요. 14일이 지나기 전에는 `observing`, 조회 범위가 부족하면 `unavailable`, 전체 기간을 확인하면 `complete`예요. `complete`의 빈 배열은 후속 수정이 없다는 뜻이에요. 상주 수집기는 원 PR의 저장소와 번호, 머지 SHA와 조회 시각을 대조하고 `routing-log.lock` 안에서 이 두 칸만 갱신해요.
 
 ## 머신 폴더에 두는 파일
 

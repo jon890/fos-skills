@@ -1,0 +1,434 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { readFileSync, statSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, isAbsolute, join, normalize, relative, resolve } from 'node:path'
+import { acquireLock, releaseLock } from '../coordinator/events.ts'
+import { atomicWrite, realPath } from '../fs.ts'
+import { ensure, pathOf } from '../paths.ts'
+import { outsideFences } from '../spec/common-rules.ts'
+import { changeFiles, ownedPaths, planDirectory, planReferences } from '../spec/dispatch-plan.ts'
+import { readSpecFrontmatter } from '../spec/spec-frontmatter.ts'
+import { autoStepNumberOf, boardIdOf, prRowOf, selectionsOf } from '../spec/spec.ts'
+import { git } from '../git.ts'
+import { launchHistory, recordHistory, type DocumentVersion, type HistoricalDocument, type LaunchHistory } from './launch-history.ts'
+import { launchesAt, readLaunch } from './launched.ts'
+
+export const INPUT_SIZE_VERSION = 1
+export type SizeBucket = 'small' | 'medium' | 'large'
+export type InputSize = {
+  version: typeof INPUT_SIZE_VERSION
+  todo_count: number | null
+  owned_file_count: number | null
+  planned_file_count: number | null
+  bucket: SizeBucket | null
+  sources: { spec?: DocumentVersion; plan?: DocumentVersion[]; plan_linked?: boolean; initial_dispatch?: string }
+  reason?: string
+}
+
+export function unmeasured(reason: string): InputSize {
+  return { version: INPUT_SIZE_VERSION, todo_count: null, owned_file_count: null, planned_file_count: null, bucket: null, sources: {}, reason }
+}
+
+export function inputBucket(todos: number, files: number): SizeBucket {
+  if (todos <= 4 && files <= 8) return 'small'
+  if (todos <= 5 && files <= 12) return 'medium'
+  return 'large'
+}
+
+export function hashDocument(text: string): string {
+  return createHash('sha256').update(text).digest('hex')
+}
+
+function fileName(raw: string, root: string): string | null {
+  const value = raw.trim().replace(/:\d+(?:-\d+)?$/, '')
+  if (!value || /[<>*?{}]|:\/\//.test(value)) return null
+  const name = relative(root, resolve(root, value))
+  return name && name !== '..' && !name.startsWith('../') ? name : null
+}
+
+function planFiles(root: string, dir: string, read: (path: string) => string): { files: Set<string>; evidence: DocumentVersion[] } {
+  const evidence: DocumentVersion[] = []
+  const capture = (path: string): string => {
+    const text = read(path)
+    evidence.push({ path, sha256: hashDocument(text) })
+    return text
+  }
+  const index = JSON.parse(capture(join(dir, 'index.json')))
+  if (!Array.isArray(index.phases) || index.total_phases !== index.phases.length) throw new Error('plan_index_incomplete')
+  const files = new Set<string>()
+  const names = new Set<string>()
+  for (const phase of index.phases) {
+    const name = phase?.file
+    if (typeof name !== 'string' || basename(name) !== name || !/^phase[^/]*\.md$/.test(name) || names.has(name)) throw new Error('plan_index_incomplete')
+    names.add(name)
+    const text = capture(join(dir, name))
+    if (!outsideFences(text.split(/\r?\n/)).some((line) => /^#{2,6}\s+(?:변경 파일|Critical Files)\s*$/.test(line))) throw new Error('plan_files_missing')
+    for (const raw of changeFiles(text)) {
+      const file = fileName(raw, root)
+      if (!file || raw.endsWith('/')) throw new Error('plan_files_invalid')
+      files.add(file)
+    }
+  }
+  return { files, evidence }
+}
+
+function readDocument(root: string, path: string): string {
+  return readFileSync(resolve(root, path.startsWith('~/') ? join(homedir(), path.slice(2)) : path), 'utf8')
+}
+
+export function measureInput(
+  root: string,
+  spec: string,
+  text: string,
+  read = (path: string) => readDocument(root, path),
+  fileKind = (path: string): 'file' | 'directory' | undefined => {
+    const info = statSync(join(root, path), { throwIfNoEntry: false })
+    return info?.isFile() ? 'file' : info?.isDirectory() ? 'directory' : undefined
+  },
+): InputSize {
+  const result = unmeasured('spec_unmeasurable')
+  result.sources.spec = { path: spec, sha256: hashDocument(text) }
+  const doc = readSpecFrontmatter(text)
+  const lines = (doc.format === 'frontmatter' ? doc.body : text).split(/\r?\n/)
+  const visible = outsideFences(lines)
+  const start = visible.findIndex((line) => /^##\s+할 일\s*#*\s*$/.test(line))
+  if (start >= 0) {
+    const end = visible.findIndex((line, i) => i > start && /^#{1,2}\s/.test(line))
+    result.todo_count = visible.slice(start + 1, end < 0 ? undefined : end).filter((line) => /^(?:\d+[.)]|[-*+])\s+/.test(line)).length
+  }
+  if (doc.format === 'invalid') return result
+  const candidates = new Map<string, string>()
+  for (const path of planReferences(text).keys()) {
+    const dir = planDirectory(path)
+    const absolute = resolve(root, dir.startsWith('~/') ? join(homedir(), dir.slice(2)) : dir)
+    if (!candidates.has(absolute)) candidates.set(absolute, dir)
+  }
+  const dirs = [...candidates.values()]
+  result.sources.plan_linked = dirs.length > 0
+  if (dirs.length > 1) return { ...result, reason: 'plan_ambiguous' }
+  let planned: Set<string> | null = null
+  if (dirs.length === 1) {
+    try {
+      const measured = planFiles(root, dirs[0], read)
+      planned = measured.files
+      result.planned_file_count = planned.size
+      result.sources.plan = measured.evidence
+    } catch {
+      return { ...result, reason: 'plan_unverified' }
+    }
+  }
+  const owned = new Set<string>()
+  const declarations = ownedPaths(lines, doc)
+  if (doc.format === 'legacy' && !declarations.length && !visible.some((line) => /^\s*(?:[-*]\s+)?담당:/.test(line))) return result
+  if (doc.format === 'frontmatter' && !doc.meta.paths) return result
+  for (const [raw] of declarations) {
+    const directoryGlob = raw.endsWith('/**')
+    const name = fileName(directoryGlob ? raw.slice(0, -2) : raw, root)
+    if (!name) return { ...result, reason: 'scope_unverified' }
+    const kind = fileKind(name)
+    if (!directoryGlob && (kind === 'file' || (!kind && !raw.endsWith('/')))) {
+      owned.add(name)
+      continue
+    }
+    const covered = [...(planned ?? [])].filter((file) => file.startsWith(`${name}/`))
+    if (!covered.length) return { ...result, reason: 'scope_unverified' }
+    for (const file of covered) owned.add(file)
+  }
+  result.owned_file_count = owned.size
+  if (result.todo_count === null) return result
+  const { reason: _reason, ...measured } = result
+  return { ...measured, bucket: inputBucket(result.todo_count, Math.max(owned.size, planned?.size ?? 0)) }
+}
+
+export type WorkAssignment = {
+  work_id: string
+  first_requested_at: string
+  first_started_at?: string
+  first_dispatch?: string
+  task_row: string | null
+  branch: string
+  spec: string
+  board: { item: string; step: number | null; pr_row: number | null } | null
+  input_size: InputSize
+  tasks: string[]
+  dispatches: string[]
+  failed_dispatches?: string[]
+  last_settled_at?: string
+  pending?: { token: string; worktree: string; at: string; prior_dispatches: string[]; task: string | null; receipt?: LaunchHistory }
+}
+
+export function workAssignments(repo: string): WorkAssignment[] {
+  try {
+    const rows: unknown = JSON.parse(readFileSync(join(pathOf('state', repo), 'work-assignments.json'), 'utf8'))
+    if (!Array.isArray(rows) || rows.some((row) => !row || typeof row.work_id !== 'string' || !Array.isArray(row.tasks) || !Array.isArray(row.dispatches))) throw new Error('최초 배정 기록 형식 오류')
+    return rows
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
+  }
+}
+
+async function update<T>(repo: string, change: (rows: WorkAssignment[]) => T): Promise<T> {
+  const dir = ensure('state', repo)
+  const lock = join(dir, 'work-assignments.lock')
+  if (!(await acquireLock(lock, Date.now() + 5000))) throw new Error('최초 배정 기록 잠금 시간 초과')
+  try {
+    const rows = workAssignments(repo)
+    const result = change(rows)
+    const file = join(dir, 'work-assignments.json')
+    try {
+      writeFileSync(file, '[]\n', { flag: 'wx' })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
+    atomicWrite(file, JSON.stringify(rows, null, 2) + '\n')
+    return result
+  } finally {
+    releaseLock(lock)
+  }
+}
+
+export function assignedWorkId(repo: string, dispatch: string | null, task: string | null = null): string | undefined {
+  const linked = workAssignments(repo).filter(
+    (row) => (!!dispatch && (row.dispatches.includes(dispatch) || row.pending?.receipt?.dispatch === dispatch)) || (!!task && (row.tasks.includes(task) || row.pending?.receipt?.task === task)),
+  )
+  if (linked.length) return linked.length === 1 ? linked[0].work_id : undefined
+  if (!dispatch) return undefined
+  return readLaunch(repo, dispatch)?.work_id ?? launchHistory(repo).find((row) => row.dispatch === dispatch)?.work_id
+}
+
+type Request = { spec: string; text: string; worktree: string; branch: string; task: string | null; previous: string | null; at: string; boardItem?: string | null }
+export type AssignmentClaim = { work_id: string; token: string }
+export async function claimAssignment(repo: string, request: Request): Promise<AssignmentClaim | 'pending' | undefined> {
+  const { text, branch, at, task, previous } = request
+  const spec = relative(realPath(repo), realPath(request.spec))
+  const item = boardIdOf(text)?.id ?? request.boardItem
+  const board = item ? { item, step: autoStepNumberOf(text), pr_row: prRowOf(text) } : null
+  const same = (row: WorkAssignment) => row.branch === branch && row.spec === spec && JSON.stringify(row.board) === JSON.stringify(board)
+  const continuation = !!(task || previous)
+  return update(repo, (rows) => {
+    const priorKey = continuation ? assignedWorkId(repo, previous, task) : undefined
+    const row = continuation ? rows.find((entry) => entry.work_id === priorKey) : rows.find(same)
+    if (row?.pending || (!continuation && row?.last_settled_at && at <= row.last_settled_at)) return 'pending'
+    const target: WorkAssignment = row ?? {
+      work_id: randomUUID(),
+      first_requested_at: at,
+      task_row: selectionsOf(text)[0]?.row ?? null,
+      branch,
+      spec,
+      board,
+      tasks: [],
+      dispatches: [],
+      input_size:
+        continuation || launchHistory(repo).some((old) => old.branch === branch && !!old.spec && relative(realPath(repo), realPath(old.spec)) === spec)
+          ? unmeasured('first_dispatch_unverified')
+          : measureInput(request.worktree, spec, text),
+    }
+    if (!row) rows.push(target)
+    const token = randomUUID()
+    target.pending = {
+      token,
+      worktree: realPath(request.worktree),
+      at,
+      task,
+      prior_dispatches: [...new Set([...launchesAt(repo, request.worktree), ...launchHistory(repo).filter((row) => realPath(row.worktree) === realPath(request.worktree))].map((row) => row.dispatch))],
+    }
+    return { work_id: target.work_id, token }
+  })
+}
+
+type StartEvidence = { task: string | null; dispatch: string | null; startedAt: string | null }
+
+function applyStart(row: WorkAssignment, evidence: StartEvidence): string {
+  delete row.pending
+  row.last_settled_at = new Date().toISOString()
+  if (evidence.task && !row.tasks.includes(evidence.task)) row.tasks.push(evidence.task)
+  if (evidence.dispatch && !row.dispatches.includes(evidence.dispatch)) row.dispatches.push(evidence.dispatch)
+  if (evidence.dispatch && !evidence.startedAt) {
+    row.failed_dispatches ??= []
+    if (!row.failed_dispatches.includes(evidence.dispatch)) row.failed_dispatches.push(evidence.dispatch)
+  }
+  if (evidence.dispatch && evidence.startedAt && !row.first_started_at && row.input_size.reason !== 'first_dispatch_unverified') {
+    row.first_started_at = evidence.startedAt
+    row.first_dispatch = evidence.dispatch
+  }
+  return row.work_id
+}
+
+export async function settleAssignment(repo: string, claim: AssignmentClaim, evidence: StartEvidence): Promise<string | undefined> {
+  return update(repo, (rows) => {
+    const row = rows.find((entry) => entry.work_id === claim.work_id)
+    if (!row || row.pending?.token !== claim.token) return undefined
+    return applyStart(row, evidence)
+  })
+}
+
+export async function rememberAssignmentReceipt(repo: string, claim: AssignmentClaim, receipt: LaunchHistory): Promise<void> {
+  if (!receipt.task) return
+  await update(repo, (rows) => {
+    const row = rows.find((entry) => entry.work_id === claim.work_id)
+    if (row?.pending?.token === claim.token) row.pending.receipt = { ...receipt, work_id: row.work_id }
+  })
+}
+
+type WorkerRow = Record<string, unknown>
+type WorkerList = { ok: true; rows: WorkerRow[] } | { ok: false; error: string }
+
+export async function reconcileWaitingAssignments(repo: string, run: string, readWorkers: (run: string) => WorkerList): Promise<void> {
+  const pending = workAssignments(repo).flatMap((row) => {
+    const current = row.pending
+    const receipt = current?.receipt
+    return current && receipt && (!receipt.run || receipt.run === run) ? [{ workId: row.work_id, current, receipt }] : []
+  })
+  if (!pending.length) return
+  const workers = readWorkers(run)
+  if (!workers.ok) throw new Error(workers.error)
+  const byDispatch = new Map(workers.rows.map((row) => [row.dispatchId, row]))
+  await update(repo, (rows) => {
+    const history = new Map(launchHistory(repo).map((row) => [row.dispatch, row]))
+    for (const { workId, current, receipt } of pending) {
+      const row = rows.find((entry) => entry.work_id === workId && entry.pending?.token === current.token)
+      if (!row || !receipt.task) continue
+      const worker = byDispatch.get(receipt.dispatch)
+      const saved = history.get(receipt.dispatch)
+      const recordedStart = saved?.task === receipt.task && saved.work_id === workId
+      const matches = worker?.taskId === receipt.task
+      const started = recordedStart || (matches && (['running', 'completed'].includes(String(worker.dispatchStatus)) || ['working', 'ready', 'succeeded'].includes(String(worker.workerState))))
+      const ended = matches && ['failed', 'canceled'].includes(String(worker.dispatchStatus))
+      if (!started && !ended) continue
+      if (started && !recordedStart) recordHistory(repo, receipt)
+      applyStart(row, { task: receipt.task, dispatch: receipt.dispatch, startedAt: started ? receipt.at : null })
+    }
+  })
+}
+
+export async function recoverAssignment(
+  repo: string,
+  match: { spec: string | null; branch: string | null; worktree: string; task: string | null; dispatch: string; at: string },
+): Promise<string | undefined> {
+  if (!match.spec || !match.branch || !match.task) return undefined
+  const spec = relative(realPath(repo), realPath(match.spec))
+  const candidates = workAssignments(repo).filter(
+    (row) =>
+      row.branch === match.branch &&
+      row.spec === spec &&
+      row.pending?.worktree === realPath(match.worktree) &&
+      row.pending.at <= match.at &&
+      !row.pending.prior_dispatches.includes(match.dispatch) &&
+      (!row.pending.task || row.pending.task === match.task) &&
+      (!row.pending.receipt || row.pending.receipt.dispatch === match.dispatch),
+  )
+  const row = candidates.length === 1 ? candidates[0] : undefined
+  if (!row?.pending) return assignedWorkId(repo, match.dispatch)
+  return settleAssignment(repo, { work_id: row.work_id, token: row.pending.token }, { task: match.task, dispatch: match.dispatch, startedAt: match.at })
+}
+
+function readHistorical(repo: string, document: HistoricalDocument): string {
+  if ('commit' in document) {
+    if (!/^[a-f0-9]{40}$/.test(document.commit) || isAbsolute(document.path) || !fileName(document.path, repo)) throw new Error('문서 버전 형식 오류')
+    const found = git(repo, ['cat-file', 'blob', `${document.commit}:${document.path}`])
+    if (found.code !== 0) throw new Error('문서 버전 조회 실패')
+    return found.stdout
+  }
+  const text = readDocument(repo, document.path)
+  if (hashDocument(text) !== document.sha256) throw new Error('문서 해시 불일치')
+  return text
+}
+
+export function restoreFirstInput(repo: string, first: LaunchHistory | undefined): InputSize {
+  if (!first) return unmeasured('first_dispatch_unverified')
+  const proof = first.first_input
+  if (!proof || proof.dispatch !== first.dispatch || proof.version !== INPUT_SIZE_VERSION) return unmeasured('initial_version_missing')
+  if (typeof proof.plan_linked !== 'boolean') return unmeasured('plan_link_unknown')
+  if (proof.source === 'counts') {
+    const { todo_count, owned_file_count, planned_file_count } = proof
+    const counted = (n: unknown) => Number.isSafeInteger(n) && Number(n) >= 0
+    if (proof.owned_rule !== 'declared-files' || !counted(todo_count) || !counted(owned_file_count) || (proof.plan_linked ? !counted(planned_file_count) : planned_file_count !== null)) {
+      return unmeasured('initial_counts_unverified')
+    }
+    return {
+      version: INPUT_SIZE_VERSION,
+      todo_count,
+      owned_file_count,
+      planned_file_count,
+      bucket: inputBucket(todo_count, Math.max(owned_file_count, planned_file_count ?? 0)),
+      sources: { plan_linked: proof.plan_linked, initial_dispatch: first.dispatch },
+    }
+  }
+  try {
+    const text = readHistorical(repo, proof.spec)
+    const readPlan = (path: string) => {
+      const document = proof.plan.find((file) => normalize(file.path) === normalize(path))
+      if (!document) throw new Error('계획 버전 누락')
+      return readHistorical(repo, document)
+    }
+    const result = measureInput(repo, proof.spec.path, text, readPlan, (path) => {
+      if (!('commit' in proof.spec)) return undefined
+      const kind = git(repo, ['cat-file', '-t', `${proof.spec.commit}:${path}`]).stdout.trim()
+      return kind === 'blob' ? 'file' : kind === 'tree' ? 'directory' : undefined
+    })
+    if (result.sources.plan_linked !== proof.plan_linked) return unmeasured('plan_link_unknown')
+    return result.reason === 'plan_unverified' ? unmeasured('document_version_unverified') : result
+  } catch {
+    return unmeasured('document_version_unverified')
+  }
+}
+
+export function workLineage(
+  opener: LaunchHistory,
+  rows: LaunchHistory[],
+  assignments: WorkAssignment[],
+): {
+  rows: LaunchHistory[]
+  first?: LaunchHistory
+  assignment?: WorkAssignment
+  complete: boolean
+} {
+  const assignment = assignments.find((entry) => entry.work_id === opener.work_id || entry.dispatches.includes(opener.dispatch) || (!!opener.task && entry.tasks.includes(opener.task)))
+  const sameWork = (row: LaunchHistory) => assignment && (row.work_id === assignment.work_id || assignment.dispatches.includes(row.dispatch) || (!!row.task && assignment.tasks.includes(row.task)))
+  const byDispatch = new Map(rows.map((row) => [row.dispatch, row]))
+  const byParent = new Map<string, LaunchHistory[]>()
+  const byTask = new Map<string, LaunchHistory[]>()
+  for (const row of rows) {
+    if (row.retry_of) {
+      const children = byParent.get(row.retry_of) ?? []
+      children.push(row)
+      byParent.set(row.retry_of, children)
+    }
+    if (row.task) {
+      const taskRows = byTask.get(row.task) ?? []
+      taskRows.push(row)
+      byTask.set(row.task, taskRows)
+    }
+  }
+  const members = new Set<string>()
+  const tasks = new Set<string>()
+  const related: LaunchHistory[] = []
+  let complete = true
+  const remaining = [opener, ...rows.filter(sameWork)]
+  while (remaining.length) {
+    const row = remaining.pop()!
+    if (members.has(row.dispatch)) continue
+    if (opener.work_id && row.work_id && row.work_id !== opener.work_id) {
+      complete = false
+      continue
+    }
+    members.add(row.dispatch)
+    related.push(row)
+    if (row.retry_of) {
+      const parent = byDispatch.get(row.retry_of)
+      if (parent) remaining.push(parent)
+      else if (!assignment?.failed_dispatches?.includes(row.retry_of)) complete = false
+    }
+    for (const child of byParent.get(row.dispatch) ?? []) remaining.push(child)
+    if (row.task && !tasks.has(row.task)) {
+      tasks.add(row.task)
+      for (const sibling of byTask.get(row.task) ?? []) remaining.push(sibling)
+    }
+  }
+  related.sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+  const roots = related.filter((row) => !row.retry_of)
+  const first = assignment ? related.find((row) => row.dispatch === assignment.first_dispatch) : roots.length === 1 && roots[0].task ? roots[0] : undefined
+  complete &&= !!first && (assignment ? !!assignment.first_started_at && !assignment.pending : roots.length === 1 && (related.length > 1 || !!first?.first_input))
+  return { rows: related, assignment, first, complete }
+}

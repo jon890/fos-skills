@@ -64,7 +64,7 @@ test('같은 결과는 수집도 반복하지 않고 closed 다음 merged는 한
   await recordRouting(f.dir, 7, 'closed')
   const count = f.calls().length
   await recordRouting(f.dir, 7, 'closed')
-  assert.equal(f.calls().length, count)
+  assert.deepEqual(f.calls().slice(count), [['pulls.viewJson']], '저장소를 확인한 뒤에는 수집을 반복하지 않는다')
   assert.equal(f.rows()[0].merged_at, null)
   Object.assign(f.state.pr, PR)
   f.save()
@@ -622,4 +622,114 @@ test('이유와 1등이 없는 옛 이력은 두 칸을 null 로 남긴다', asy
   await recordRouting(f.dir, 7, 'merged')
   assert.equal(f.rows()[0].dispatches[0].reason, null)
   assert.equal(f.rows()[0].dispatches[0].recommended, null)
+})
+
+test('최초 실행 당시의 집계만 쓰고 결과 PR 크기를 따로 보존한다', async () => {
+  f.history(
+    launch({
+      dispatch: 'ctx_open',
+      at: '2026-11-06T01:02:00Z',
+      task: 'task_open',
+      first_input: {
+        dispatch: 'ctx_open',
+        source: 'counts',
+        version: 1,
+        plan_linked: true,
+        owned_rule: 'declared-files',
+        todo_count: 4,
+        owned_file_count: 2,
+        planned_file_count: 9,
+      },
+    }),
+  )
+  f.state.inbox['run:run_a'] = [msg('ready', { dispatch_id: 'ctx_open', body: `준비됨 #7, head ${'a'.repeat(40)}` })]
+  f.save()
+  await recordRouting(f.dir, 7, 'merged')
+  const row = f.rows()[0]
+  assert.equal(row.input_size?.bucket, 'medium')
+  assert.equal(row.input_size?.planned_file_count, 9)
+  assert.equal(row.size?.files, 3)
+  assert.equal(row.redispatched, false)
+})
+
+test('같은 브랜치에 겹친 작업이 있어도 묶인 재시도와 원 질문만 센다', async () => {
+  f.history(launch({ dispatch: 'ctx_retry', retry_of: 'ctx_a', at: '2026-11-06T01:08:00Z' }), launch({ dispatch: 'ctx_other', task: 'task_other', at: '2026-11-06T01:09:00Z' }))
+  const q = msg('q', { type: 'question', thread_id: 'q', created_at: '2026-11-06T01:06:00Z' })
+  f.state.inbox['run:run_a'] = [
+    q,
+    msg('q-reply', { type: 'question', thread_id: 'q', dispatch_id: 'ctx_retry' }),
+    msg('ignored', { type: 'question', dispatch_id: 'ctx_other' }),
+    msg('escalation', { type: 'escalation' }),
+    msg('ready', { body: `준비됨 #7, head ${'a'.repeat(40)}`, dispatch_id: 'ctx_retry' }),
+  ]
+  f.state.inbox['dispatch:ctx_a'] = [q]
+  f.save()
+  await recordRouting(f.dir, 7, 'merged')
+  const row = f.rows()[0]
+  assert.equal(row.redispatched, true)
+  assert.equal(row.human_questions, 1)
+  assert.equal(row.input_size?.reason, 'initial_version_missing')
+})
+
+test('완전한 CI 조회의 빈 목록은 0이고 일부만 조회되면 미기록으로 남긴다', async () => {
+  f.state.runs.head1 = []
+  f.state.runs.head2 = []
+  f.save()
+  await recordRouting(f.dir, 7, 'merged')
+  assert.equal(f.rows()[0].ci_failures, 0)
+  rmRecord()
+  f.state.runCount = 1
+  f.save()
+  await recordRouting(f.dir, 7, 'merged')
+  assert.equal(f.rows()[0].ci_failures, null)
+
+  function rmRecord() {
+    writeFileSync(join(f.dir, '.orch/state/routing-log.jsonl'), '')
+  }
+})
+
+test('리뷰마다 실제 실행 모델과 출처의 제공자가 같은지, 다른지, 미상인지 남긴다', async () => {
+  const entry = f.state.comments[0]
+  f.state.comments = ['codex-review', 'claude-review', 'legacy-review'].map((login) => ({ ...entry, user: { login } }))
+  writeFileSync(
+    join(f.dir, '.orch/config.json'),
+    JSON.stringify({ routing: { review_sources: [{ author: 'codex-review', provider: 'codex' }, { author: 'claude-review', provider: 'claude' }, { author: 'legacy-review' }] } }),
+  )
+  f.save()
+  await recordRouting(f.dir, 7, 'merged')
+  const row = f.rows()[0]
+  assert.deepEqual(
+    row.review_observations?.map((review) => [review.source, review.relation, review.counts.P2]),
+    [
+      ['codex-review', 'same', 1],
+      ['claude-review', 'different', 1],
+      ['legacy-review', 'unknown', 1],
+    ],
+  )
+})
+
+test('실행 시작 뒤 영구 이력 저장 전에 들어온 원 질문과 CI도 관측한다', async () => {
+  const at = '2026-11-06T00:58:00.000Z'
+  writeFileSync(
+    join(f.dir, '.orch/state/work-assignments.json'),
+    JSON.stringify([
+      {
+        work_id: 'known-assignment',
+        first_requested_at: at,
+        first_started_at: at,
+        first_dispatch: 'ctx_a',
+        tasks: ['task_a'],
+        dispatches: ['ctx_a'],
+        input_size: { version: 1, todo_count: 1, owned_file_count: 1, planned_file_count: null, bucket: 'small', sources: { plan_linked: false } },
+      },
+    ]),
+  )
+  f.state.inbox['run:run_a'] = [msg('early-question', { type: 'question', created_at: '2026-11-06T00:59:00Z' })]
+  f.save()
+  await recordRouting(f.dir, 7, 'merged')
+  const row = f.rows()[0]
+  assert.equal(row.human_questions, 1)
+  assert.equal(row.work_id, 'known-assignment')
+  assert.equal(row.input_size?.bucket, 'small')
+  assert.ok(f.calls().some((call) => call[1]?.includes(encodeURIComponent(at))))
 })

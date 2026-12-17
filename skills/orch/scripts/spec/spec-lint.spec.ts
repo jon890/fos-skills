@@ -248,6 +248,15 @@ test('계획의 변경 파일 중 담당 범위 밖에 있는 신규 파일만 �
   )
 })
 
+test('인계 폴더의 index를 가리킨 지시서도 변경 파일의 담당 범위를 검사한다', () => {
+  const plan = join(repo, '.orch', 'data/inbox/plan/pr-1')
+  write(join(plan, 'index.json'), JSON.stringify({ phases: [{ file: 'phase-01.md' }] }))
+  write(join(plan, 'phase-01.md'), '## 변경 파일\n| `dist/inbox.js` | 신규 |\n')
+  const result = lint([spec('handoff-plan', `담당: \`src/\`\n계획은 \`${plan}/index.json\` 에서 읽는다.`)])
+  assert.equal(result.code, 0, result.stdout)
+  assert.match(result.stdout, /계획 경로:.*phase-01.*dist\/inbox\.js/)
+})
+
 test('작업 트리에 없는 계획도 기준 브랜치에서 읽어 각 phase 의 담당 범위를 검사한다', () => {
   const plan = 'tasks/inbox'
   const first = write(join(repo, plan, 'phase-1.md'), '## 변경 파일\n| `src/a/index.ts` | 수정 |\n')

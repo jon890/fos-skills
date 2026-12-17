@@ -101,6 +101,20 @@ describe('선택 정책과 영구 이력', () => {
     assert.equal(history()[0].retry_of, null)
   })
 
+  test('최초 배정 기록을 읽을 수 없어도 실행하고 확인된 크기 키는 남기지 않는다', async () => {
+    select()
+    gitCommand(['init', '-q', '-b', 'feat/x', worktree])
+    gitCommand(['-C', worktree, 'commit', '-q', '--allow-empty', '-m', 'init'])
+    const stateDir = join(worktree, '.orch/state')
+    mkdirSync(stateDir, { recursive: true })
+    writeFileSync(join(stateDir, 'work-assignments.json'), '{')
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const result = await launch(['--worktree', worktree, '--dirty-ack', '테스트 상태 파일', '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'medium'], false)
+    assert.equal(result.code, 0, both(result))
+    assert.match(result.stderr, /최초 배정 기록을 쓰지 못해 크기 없이 시작한다/)
+    assert.equal(history()[0].work_id, undefined)
+  })
+
   test('띄운 뒤 지시서가 사라져도 이력을 남기고 성공을 유지한다', async () => {
     select()
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') }, remove_spec: spec, effective: 'unknown' })
@@ -566,6 +580,8 @@ describe('띄우기', () => {
   })
 
   test('worktree_creating 에서 시간이 넘으면 멈춤만 알리고 abandon 과 재시도를 하지 않는다', async () => {
+    gitCommand(['init', '-q', '-b', 'feat/x', worktree])
+    gitCommand(['-C', worktree, 'commit', '-q', '--allow-empty', '-m', 'init'])
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('worktree_creating') } })
     const r = await launch(['--worktree', worktree, '--watch', '3', '--', ...CLAUDE])
     assert.equal(r.code, 1, both(r))
@@ -573,6 +589,10 @@ describe('띄우기', () => {
     assert.equal(lines('orca orchestration worker-start').length, 1)
     assert.match(r.stdout, /^STALLED-START ctx_1 worktree_creating watch=3s,no-signs-of-life terminal=- screen=unavailable$/m)
     assert.doesNotMatch(r.stdout, /LAUNCHED/)
+    const rows = JSON.parse(readFileSync(join(worktree, '.orch/state/work-assignments.json'), 'utf8'))
+    assert.equal(rows[0].first_started_at, undefined)
+    assert.equal(rows[0].pending.receipt.dispatch, 'ctx_1')
+    assert.equal(rows[0].pending.receipt.task, 'task_1')
   })
 
   test('worktree_creating 이어도 heartbeat 가 있으면 abandon 하지 않고 LAUNCHED 다', async () => {
@@ -668,9 +688,11 @@ describe('띄우기', () => {
       })
       const r = await launch(['--worktree', worktree, '--run', 'run_a', '--', ...CLAUDE])
       assert.equal(r.code, 0, both(r))
-      const { main_guard, ...saved } = JSON.parse(readFileSync(recordOf('ctx_1'), 'utf8'))
+      const { main_guard, work_id, ...saved } = JSON.parse(readFileSync(recordOf('ctx_1'), 'utf8'))
       assert.equal(main_guard.main, null)
       assert.equal(main_guard.target_repo, worktree)
+      assert.match(work_id, /^[a-f0-9-]{36}$/)
+      assert.equal(launchHistory(worktree)[0].work_id, work_id)
       assert.deepEqual(saved, {
         dispatch: 'ctx_1',
         task: 'task_1',
@@ -842,6 +864,35 @@ describe('Orca 의 워크트리 인식', () => {
     assert.equal(r.code, 0, both(r))
     assert.equal(lines('orca orchestration worker-start').length, 2)
     assert.match(r.stdout, /LAUNCHED ctx_1/)
+  })
+
+  test('에이전트 선택이 Task 생성 전에 거절되면 같은 최초 배정으로 다시 시작한다', async () => {
+    gitCommand(['init', '-q', '-b', 'feat/x', worktree])
+    gitCommand(['-C', worktree, 'commit', '-q', '--allow-empty', '-m', 'init'])
+    state({ start_error_obj: { code: 'agent_not_found', message: '설정에 에이전트 없음' } })
+    const refused = await launch(['--worktree', worktree, '--', ...CLAUDE])
+    assert.equal(refused.code, 1, both(refused))
+    const file = join(worktree, '.orch/state/work-assignments.json')
+    const [before] = JSON.parse(readFileSync(file, 'utf8'))
+    assert.equal(before.pending, undefined)
+    assert.equal(before.first_started_at, undefined)
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const resumed = await launch(['--worktree', worktree, '--', ...CLAUDE])
+    assert.equal(resumed.code, 0, both(resumed))
+    const [after] = JSON.parse(readFileSync(file, 'utf8'))
+    assert.equal(after.work_id, before.work_id)
+    assert.equal(after.first_dispatch, 'ctx_1')
+  })
+
+  test('오류 메시지에만 에이전트 오류 이름이 있으면 시작 여부를 미확인으로 남긴다', async () => {
+    gitCommand(['init', '-q', '-b', 'feat/x', worktree])
+    gitCommand(['-C', worktree, 'commit', '-q', '--allow-empty', '-m', 'init'])
+    state({ start_error_obj: { code: 'transport_error', message: 'agent_not_found 수신 전 연결이 끊겼다' } })
+    const result = await launch(['--worktree', worktree, '--', ...CLAUDE])
+    assert.equal(result.code, 1, both(result))
+    const [saved] = JSON.parse(readFileSync(join(worktree, '.orch/state/work-assignments.json'), 'utf8'))
+    assert.ok(saved.pending)
+    assert.equal(saved.first_started_at, undefined)
   })
 
   test('selector_not_found 가 두 번이면 실패하고 다른 오류는 다시 부르지 않는다', async () => {

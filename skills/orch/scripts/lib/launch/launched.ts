@@ -60,6 +60,7 @@ export type Launch = {
   completion?: 'none' | null
   branch?: string | null
   dispatch: string
+  work_id?: string
   task?: string | null
   terminal: string | null
   worktree: string
@@ -115,6 +116,7 @@ export function readLaunch(repo: string, dispatch: string): Launch | null {
     const extras = {
       ...(invalidStamp || v.invalid_main_guard === true ? { invalid_main_guard: true as const } : stamp ? { main_guard: stamp } : {}),
       ...(typeof v.not_main === 'string' ? { not_main: v.not_main } : {}),
+      ...(typeof v.work_id === 'string' ? { work_id: v.work_id } : {}),
     }
     const raw = typeof v.effective === 'object' && v.effective !== null ? (v.effective as Effective) : null
     const override = raw?.candidateOverride

@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { test } from '../../../tests/helpers/lock-test.ts'
+import { withRepoPathGit } from '../../../tests/helpers/repo-path-test.ts'
+import { assignedWorkId, claimAssignment, hashDocument, inputBucket, measureInput, recoverAssignment, restoreFirstInput, settleAssignment, workAssignments } from './work-assignment.ts'
+import { launch } from '../../../tests/fixtures/routing-fakes.ts'
+
+function sample(files: string[], todos = 1, extra = ''): string {
+  return [
+    '# 시나리오',
+    `담당: ${files.map((file) => `\`${file}\``).join(', ')}`,
+    extra,
+    '## 할 일',
+    ...Array.from({ length: todos }, (_, i) => `${i + 1}. 작업`),
+    '   - 하위 참고',
+    '참고 [설명](docs/other.md)',
+    '~~~',
+    '1. 예제',
+    '~~~',
+    '## 완료 기준',
+  ].join('\n')
+}
+
+test('할 일과 예상 파일의 경계값으로 작음, 중간, 큼을 구분한다', () => {
+  assert.deepEqual(
+    [
+      [4, 8],
+      [4, 9],
+      [5, 12],
+      [5, 13],
+      [6, 2],
+    ].map(([todos, files]) => inputBucket(todos, files)),
+    ['small', 'medium', 'medium', 'large', 'large'],
+  )
+})
+
+test('중복과 하위 참고를 빼고 인계 계획의 모든 단계에서 서로 다른 변경 파일을 센다', () => {
+  const root = '/tmp/work-assignment-size'
+  const dir = '/tmp/orch/data/sample/plan/pr-1'
+  const text = sample(['src/a.ts:10', './src/a.ts', 'src/group/'], 4, `계획은 [인계본](${dir}/index.json) 에서 읽는다.`).replace('src/group/`', 'src/group/` [참고](`other.ts`)')
+  const table = (files: string[]) => ['## 변경 파일', '| 파일 | 변경 |', '| --- | --- |', ...files.map((file) => `| \`${file}\` | 신규 |`)].join('\n')
+  const documents = new Map([
+    [join(dir, 'index.json'), JSON.stringify({ total_phases: 2, phases: [{ file: 'phase-01.md' }, { file: 'phase-02.md' }] })],
+    [join(dir, 'phase-01.md'), table(['src/group/a.ts', 'src/group/a.ts:1'])],
+    [join(dir, 'phase-02.md'), table(Array.from({ length: 8 }, (_, i) => `lib/file-${i}.ts`))],
+  ])
+  const read = (name: string) => {
+    if (!documents.has(name)) throw new Error('없는 문서')
+    return documents.get(name)!
+  }
+  const size = measureInput(root, 'spec.md', text, read, () => undefined)
+  assert.deepEqual([size.todo_count, size.owned_file_count, size.planned_file_count, size.bucket], [4, 2, 9, 'medium'])
+  assert.equal(size.sources.spec?.sha256, hashDocument(text))
+  assert.equal(size.sources.plan?.length, documents.size)
+  documents.delete(join(dir, 'phase-02.md'))
+  assert.equal(measureInput(root, 'spec.md', text, read).reason, 'plan_unverified')
+  assert.equal(measureInput(root, 'spec.md', sample(['src/group/'])).reason, 'scope_unverified')
+  assert.deepEqual(measureInput(root, 'spec.md', sample([], 0)).bucket, 'small')
+  assert.equal(measureInput(root, 'spec.md', sample([], 0, '계획 `tasks/a/`와 `tasks/b/`')).reason, 'plan_ambiguous')
+})
+
+test('동시 요청은 한 번만 시작하고 실패와 복구, 재시도에도 처음의 입력을 유지한다', async (t) => {
+  const repo = mkdtempSync(join(tmpdir(), 'work-assignment-'))
+  const prior = process.env.ORCH_DIR
+  process.env.ORCH_DIR = join(repo, '.orch')
+  t.after(() => {
+    if (prior === undefined) delete process.env.ORCH_DIR
+    else process.env.ORCH_DIR = prior
+    rmSync(repo, { recursive: true, force: true })
+  })
+  await withRepoPathGit(async () => {
+    const at = '2026-12-16T00:00:00Z'
+    const request = { spec: join(repo, 'spec.md'), text: sample(['src/a.ts']), worktree: repo, branch: 'feat/a', task: null, previous: null, at }
+    const claims = await Promise.all([claimAssignment(repo, request), claimAssignment(repo, request)])
+    const accepted = claims.find((claim) => claim && claim !== 'pending')
+    assert.ok(accepted && accepted !== 'pending')
+    assert.equal(claims.filter((claim) => claim === 'pending').length, 1)
+    assert.equal(workAssignments(repo)[0].first_started_at, undefined)
+    await settleAssignment(repo, accepted, { task: 'task_a', dispatch: 'ctx_failed', startedAt: null })
+    assert.equal(workAssignments(repo)[0].first_started_at, undefined)
+    const retried = await claimAssignment(repo, { ...request, task: 'task_a', previous: 'ctx_failed', text: sample(['a.ts'], 6) })
+    assert.ok(retried && retried !== 'pending')
+    assert.equal(retried.work_id, accepted.work_id)
+    assert.equal(await recoverAssignment(repo, { ...request, task: 'task_other', dispatch: 'ctx_other', at }), undefined)
+    const key = await recoverAssignment(repo, { ...request, task: 'task_a', dispatch: 'ctx_started', at })
+    assert.equal(key, accepted.work_id)
+    assert.equal(assignedWorkId(repo, null, 'task_a'), key)
+    assert.equal(workAssignments(repo)[0].first_started_at, at)
+    assert.equal(workAssignments(repo)[0].input_size.bucket, 'small')
+    const next = await claimAssignment(repo, { ...request, spec: join(repo, 'another.md') })
+    assert.ok(next && next !== 'pending' && next.work_id !== key)
+  })
+})
+
+test('최초 실행에 묶인 내용 해시로만 보존 지시서를 복원한다', (t) => {
+  const repo = mkdtempSync(join(tmpdir(), 'work-assignment-source-'))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  const path = join(repo, 'archive/spec.md')
+  mkdirSync(dirname(path))
+  const text = sample(['first.ts'])
+  writeFileSync(path, text)
+  const first = launch({ first_input: { source: 'documents', version: 1, dispatch: 'ctx_a', plan_linked: false, spec: { path, sha256: hashDocument(text) }, plan: [] } })
+  assert.equal(restoreFirstInput(repo, first).bucket, 'small')
+  writeFileSync(path, sample(['changed.ts'], 6))
+  assert.equal(restoreFirstInput(repo, first).reason, 'document_version_unverified')
+  assert.equal(restoreFirstInput(repo, launch({ spec_todos: 1, spec_files: 1 })).reason, 'initial_version_missing')
+})

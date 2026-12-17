@@ -26,6 +26,8 @@ import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { loadConfig } from '../config.ts'
 import { readKeys } from '../../core/config-zone.ts'
+import type { ReviewProvider } from '../../core/config-keys.ts'
+import { parseModel } from '../../core/model-names.ts'
 import type { Config } from '../../core/config.ts'
 import { context, isReport, payload, readyOf } from '../spec/completion.ts'
 import { finishStarted } from '../queue/finish-marks.ts'
@@ -33,7 +35,9 @@ import { acquireLock, releaseLock } from '../coordinator/events.ts'
 import { apiTarget } from '../github/gh.ts'
 import { github, jsonResult } from '../github/port.ts'
 import type { Got } from '../github/types.ts'
+import { observeFollowUps, type FollowUp, type FollowUpUpdate } from './routing-follow-up.ts'
 import { closedPrs, FIELDS, rateLimited } from './closed-prs.ts'
+import { restoreFirstInput, unmeasured, workAssignments, workLineage, type InputSize } from '../launch/work-assignment.ts'
 import { launchHistory, type LaunchHistory } from '../launch/launch-history.ts'
 import { orcaJson } from '../orca.ts'
 import { ensure, pathOf } from '../paths.ts'
@@ -53,6 +57,7 @@ export type Segment = { from: string; until: string; tokens: Tokens | null }
 export type PrSize = { lines: number; files: number; modules: number; bucket: SizeBucket }
 export type FirstReview = { source: string; at: string; counts: Record<string, number> }
 // 리뷰 한 번. commit 은 PR 리뷰의 commit_id, 댓글이면 null 이다
+export type ReviewObservation = FirstReview & { provider: ReviewProvider | null; relation: 'same' | 'different' | 'unknown' }
 export type ReviewRound = { source: string; at: string; commit: string | null }
 export type RoutingRecord = {
   version: 1
@@ -62,6 +67,8 @@ export type RoutingRecord = {
   branch: string
   pr_title?: string | null
   merged_at: string | null
+  merge_sha?: string
+  follow_up?: FollowUp
   closed_at: string | null
   outcome: Outcome
   // origin, alternation, spec_todos, spec_files 는 옛 기록에 없다
@@ -91,6 +98,11 @@ export type RoutingRecord = {
     reason?: string | null
     recommended?: { agent: string | null; model: string | null; effort: string | null } | null
   }>
+  work_id?: string
+  input_size?: InputSize
+  redispatched?: boolean | null
+  human_questions?: number | null
+  review_observations?: ReviewObservation[] | null
   task_row: string | null
   size_grade: string | null
   first_review: Record<string, number> | null
@@ -124,7 +136,7 @@ export type QuestionEvent = { at: string; answered_at: string | null }
 export type RoutingEvents = { ready_at: string | null; questions: QuestionEvent[] | null; ci: Array<{ at: string; conclusion: string | null }> | null }
 
 const CI_FAILURES = new Set(['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE'])
-const VIEW_FIELDS = `${FIELDS},title,additions,deletions,changedFiles`
+const VIEW_FIELDS = `${FIELDS},title,additions,deletions,changedFiles,mergeCommit`
 export const MESSAGE_LIMIT = 200
 export const MAX_MESSAGE_LIMIT = MESSAGE_LIMIT * 32
 const ms = (value: unknown): number => (typeof value === 'string' ? Date.parse(value) : NaN)
@@ -149,12 +161,14 @@ function must<T>(got: Got<unknown>): T {
 function pages(repo: string, host: string, endpoint: string, key?: string): Json[] {
   const data = must<unknown>(github().repos.rest(host, endpoint, readOf(repo), true))
   if (!Array.isArray(data)) throw new Error('GitHub 페이지 형식 오류')
-  return data.flatMap((page) => {
-    if (key === 'workflow_runs' && page?.total_count > 1000) throw new Error('CI 조회 한도 도달')
+  const found = data.flatMap((page) => {
+    if (key === 'workflow_runs' && Number.isInteger(page?.total_count) && page.total_count >= 1000) throw new Error('CI 조회 한도 도달')
     const rows = key ? page?.[key] : page
     if (!Array.isArray(rows) || !rows.every(object)) throw new Error('GitHub 목록 형식 오류')
     return rows
   })
+  if (key === 'workflow_runs' && (!data.length || data.some((page) => page?.total_count !== found.length))) throw new Error('CI 실행 페이지 누락')
+  return found
 }
 
 // onInvalid 를 준 읽기 전용 보고서는 손상 줄만 건너뛴다. 쓰기는 기본 예외로 원본을 보존한다.
@@ -184,8 +198,20 @@ export function routingRecords(repo: string, onInvalid?: (error: Error) => void)
   return rows
 }
 
+export function routingInputSize(repo: string, record: RoutingRecord): InputSize {
+  if (record.input_size) return record.input_size
+  const opener = record.dispatches.find((row) => row.opened_pr)
+  if (!opener) return unmeasured('first_dispatch_unverified')
+  const history = launchHistory(repo).filter((row) => record.dispatches.some((entry) => entry.dispatch === row.dispatch))
+  const opened = history.find((row) => row.dispatch === opener.dispatch)
+  if (!opened) return unmeasured('first_dispatch_unverified')
+  const lineage = workLineage(opened, history, workAssignments(repo))
+  if (!lineage.first || !history.every((row) => lineage.rows.includes(row))) return unmeasured('first_dispatch_unverified')
+  return lineage.assignment?.input_size ?? restoreFirstInput(repo, lineage.first)
+}
+
 // 같은 outcome은 보존하고 closed → merged만 바꾼다. 잠금 뒤 다시 읽어 동시 PR도 보존한다.
-export async function writeRoutingRecord(repo: string, record: RoutingRecord): Promise<void> {
+async function editRoutingRecords(repo: string, edit: (rows: RoutingRecord[]) => boolean): Promise<void> {
   const dir = ensure('state', repo)
   const file = join(dir, 'routing-log.jsonl')
   const lock = join(dir, 'routing-log.lock')
@@ -193,16 +219,45 @@ export async function writeRoutingRecord(repo: string, record: RoutingRecord): P
   const temp = `${file}.${process.pid}.${randomUUID()}.tmp`
   try {
     const rows = routingRecords(repo)
-    const index = rows.findIndex((row) => row.pr === record.pr)
-    if (index >= 0 && (rows[index].outcome === record.outcome || rows[index].outcome === 'merged')) return
-    if (index < 0) rows.push(record)
-    else rows[index] = record
+    if (!edit(rows)) return
     writeFileSync(temp, rows.map((row) => JSON.stringify(row)).join('\n') + '\n')
     renameSync(temp, file)
   } finally {
     attempt(() => unlinkSync(temp))
     releaseLock(lock)
   }
+}
+
+export async function writeRoutingRecord(repo: string, record: RoutingRecord): Promise<void> {
+  await editRoutingRecords(repo, (rows) => {
+    const index = rows.findIndex((row) => row.pr === record.pr && row.repo.toLowerCase() === record.repo.toLowerCase())
+    if (index >= 0 && (rows[index].outcome === record.outcome || rows[index].outcome === 'merged')) return false
+    if (index < 0) rows.push(record)
+    else rows[index] = record
+    return true
+  })
+}
+
+export async function storeFollowUps(repo: string, updates: FollowUpUpdate[]): Promise<void> {
+  if (!updates.length) return
+  await editRoutingRecords(repo, (rows) => {
+    let changed = false
+    for (const { original, merge_sha, follow_up } of updates) {
+      const current = rows.find((row) => row.pr === original.pr && row.repo.toLowerCase() === original.repo.toLowerCase() && row.outcome === 'merged')
+      if (
+        !current ||
+        current.merged_at !== original.merged_at ||
+        (current.merge_sha && current.merge_sha !== merge_sha) ||
+        (current.follow_up?.state === 'complete' && follow_up.state !== 'complete') ||
+        (current.follow_up && ms(current.follow_up.checked_at) >= ms(follow_up.checked_at))
+      )
+        continue
+      if (merge_sha) current.merge_sha = merge_sha
+      current.follow_up = follow_up
+      changed = true
+    }
+    return changed
+  })
 }
 
 // 같은 브랜치의 앞 PR과 종료 뒤 띄운 dispatch를 뺀다.
@@ -234,7 +289,7 @@ export function reviewCounts(body: string, pattern?: string): Record<string, num
   return Object.fromEntries(values.map((value, i) => [`P${i + 1}`, Number(value)]))
 }
 
-export type ReviewSource = { author: string; kind: 'table' | 'badges'; pattern?: string; size_pattern?: string; clean_pattern?: string }
+export type ReviewSource = { author: string; kind: 'table' | 'badges'; pattern?: string; size_pattern?: string; clean_pattern?: string; provider?: ReviewProvider }
 const BADGE = /!\[(P[0-3]) Badge\]/
 const CLEAN = "Didn't find any major issues"
 
@@ -254,10 +309,10 @@ export function reviewSources(settings: Config['routing']): ReviewSource[] {
   return sources
 }
 
-type Reviews = { first_reviews: FirstReview[]; size_grade: string | null; rounds: ReviewRound[] | null }
+type Reviews = { first_reviews: FirstReview[]; size_grade: string | null; rounds: ReviewRound[] | null; observed: Array<FirstReview & { provider: ReviewProvider | null }> }
 function reviews(repo: string, target: { host: string; slug: string }, pr: number): Reviews {
   const sources = reviewSources(loadConfig(repo).routing)
-  if (!sources.length) return { first_reviews: [], size_grade: null, rounds: null }
+  if (!sources.length) return { first_reviews: [], size_grade: null, rounds: null, observed: [] }
   const endpoint = `repos/${target.slug}`
   const issue = pages(repo, target.host, `${endpoint}/issues/${pr}/comments?per_page=100`)
   const prReviews = pages(repo, target.host, `${endpoint}/pulls/${pr}/reviews?per_page=100`)
@@ -266,6 +321,14 @@ function reviews(repo: string, target: { host: string; slug: string }, pr: numbe
   const at = (row: Json) => String(row.submitted_at ?? row.created_at)
   const sorted = (rows: Json[]) => rows.filter((row) => Number.isFinite(ms(at(row)))).sort((a, b) => ms(at(a)) - ms(at(b)))
   const found: FirstReview[] = []
+  const observed: Reviews['observed'] = []
+  const observe = (source: ReviewSource, row: Json, counts: Record<string, number>) =>
+    observed.push({
+      source: source.author,
+      at: at(row),
+      counts,
+      provider: source.provider ?? null,
+    })
   const rounds: ReviewRound[] = []
   const round = (source: ReviewSource, row: Json) => rounds.push({ source: source.author, at: at(row), commit: typeof row.commit_id === 'string' ? row.commit_id : null })
   let size: string | null = null
@@ -279,6 +342,7 @@ function reviews(repo: string, target: { host: string; slug: string }, pr: numbe
         if (!counts && !grade) continue
         // 표나 크기 꼴이 든 리뷰와 댓글은 모두 한 회차다. 첫 리뷰 판정은 그 가운데 첫 것만 쓴다
         round(source, row)
+        if (counts) observe(source, row, counts)
         if (!first) continue
         first = false
         if (counts) found.push({ source: source.author, at: at(row), counts })
@@ -290,17 +354,19 @@ function reviews(repo: string, target: { host: string; slug: string }, pr: numbe
     const all = sorted([...prReviews.filter(by(source.author)).map((row) => ({ ...row, review: true })), ...issue.filter(by(source.author)).filter((row) => clean.test(String(row.body ?? '')))])
     // 배지 출처는 PR 리뷰와 「문제 없음」 댓글이 모두 한 회차다
     for (const row of all) round(source, row)
-    const first = all[0]
-    if (!first) continue
-    const counts: Record<string, number> = { P0: 0, P1: 0, P2: 0, P3: 0 }
-    if (first.review)
-      for (const c of inline) {
-        const badge = by(source.author)(c) && c.pull_request_review_id === first.id ? BADGE.exec(String(c.body ?? ''))?.[1] : undefined
-        if (badge) counts[badge]++
+    for (const [index, review] of all.entries()) {
+      const counts: Record<string, number> = { P0: 0, P1: 0, P2: 0, P3: 0 }
+      if (review.review) {
+        for (const c of inline) {
+          const badge = by(source.author)(c) && c.pull_request_review_id === review.id ? BADGE.exec(String(c.body ?? ''))?.[1] : undefined
+          if (badge) counts[badge]++
+        }
       }
-    found.push({ source: source.author, at: at(first), counts })
+      observe(source, review, counts)
+      if (index === 0) found.push({ source: source.author, at: at(review), counts })
+    }
   }
-  return { first_reviews: found.sort((a, b) => ms(a.at) - ms(b.at)), size_grade: size, rounds: rounds.sort((a, b) => ms(a.at) - ms(b.at)) }
+  return { first_reviews: found.sort((a, b) => ms(a.at) - ms(b.at)), size_grade: size, rounds: rounds.sort((a, b) => ms(a.at) - ms(b.at)), observed: observed.sort((a, b) => ms(a.at) - ms(b.at)) }
 }
 
 // 최상위 모듈. 앞 두 조각이고 skills/<스킬>/ 아래는 한 조각, skills/<스킬>/scripts/ 아래는 두 조각 더 본다. 루트 파일은 `.` 이다
@@ -345,6 +411,7 @@ type MessageMetrics = Pick<RoutingRecord, 'questions' | 'escalations' | 'coordin
   minutes_waiting_user_to_end: number | null
   ready_at: string | null
   asked: QuestionEvent[]
+  human_questions: number | null
 }
 // 겹친 대기 구간은 한 번만 센다
 function waited(intervals: Array<[number, number]>): number {
@@ -357,21 +424,39 @@ function waited(intervals: Array<[number, number]>): number {
   }
   return total
 }
-function messages(pr: number | null, rows: LaunchHistory[], ended: number): MessageMetrics {
+function messages(pr: number | null, rows: LaunchHistory[], ended: number, since = ms(rows[0].at)): MessageMetrics {
   const all = new Map<string, Json>()
   const runs = new Map<string, Json[]>()
   for (const row of rows) {
     if (!row.run) throw new Error('dispatch Run 누락')
-    if (!runs.has(row.run)) runs.set(row.run, inbox(`run:${row.run}`, ms(rows[0].at)))
-    for (const m of [...runs.get(row.run)!, ...inbox(`dispatch:${row.dispatch}`, ms(rows[0].at))]) {
+    if (!runs.has(row.run)) runs.set(row.run, inbox(`run:${row.run}`, since))
+    for (const m of [...runs.get(row.run)!, ...inbox(`dispatch:${row.dispatch}`, since)]) {
       if (typeof m.id !== 'string' || !Number.isFinite(ms(m.created_at))) throw new Error('메시지 필수 값 누락')
-      if (ms(m.created_at) >= ms(rows[0].at) && ms(m.created_at) <= ended) all.set(m.id, m)
+      if (ms(m.created_at) >= since && ms(m.created_at) <= ended) all.set(m.id, m)
     }
   }
   const list = [...all.values()]
   const from = (m: Json) => rows.find((row) => context(m)[1] === row.dispatch && (senderOf(m) === row.terminal || senderOf(m) === `dispatch:${row.dispatch}`))
   const sent = list.filter((m) => from(m))
   const questions = sent.filter((m) => m.type === 'question' && !readyOf(m))
+  const questionKeys = new Set<string>()
+  let questionsKnown = true
+  for (const message of list.filter((entry) => entry.type === 'question' && !readyOf(entry))) {
+    const row = from(message)
+    const source = senderOf(message)
+    if (!row) {
+      const dispatch = context(message)[1]
+      if (rows.some((entry) => dispatch === entry.dispatch || (!dispatch && ((!!entry.terminal && entry.terminal === source) || source === `dispatch:${entry.dispatch}`)))) questionsKnown = false
+      continue
+    }
+    const thread = threadOf(message)
+    if (thread && thread !== message.id) {
+      if (all.has(thread)) continue
+      questionsKnown = false
+      continue
+    }
+    questionKeys.add(thread || message.id)
+  }
   const escalation = sent.filter((m) => m.type === 'escalation' && !isQuietStop(m))
   const stops = list.filter((m) => isQuietStop(m) && (from(m) || rows.some((row) => row.dispatch === stopDispatch(m))))
   const ready = sent.filter((m) => isReport(m) && (pr === null ? !!readyOf(m) : readyOf(m)?.pr === pr)).sort((a, b) => ms(a.created_at) - ms(b.created_at))[0]
@@ -409,9 +494,10 @@ function messages(pr: number | null, rows: LaunchHistory[], ended: number): Mess
   }
   return {
     questions: questions.length,
+    human_questions: questionsKnown ? questionKeys.size : null,
     escalations: escalation.length,
     coordinator_messages: commands.length,
-    minutes_to_ready: ready ? (until - ms(rows[0].at)) / 60_000 : null,
+    minutes_to_ready: ready ? (until - since) / 60_000 : null,
     minutes_waiting_user: waitingKnown ? waited(toReady) / 60_000 : null,
     stopped: stops.length,
     opener: ready ? from(ready)!.dispatch : null,
@@ -550,11 +636,11 @@ export function continuedFrom<T extends { dispatch: string; retry_of?: string | 
 async function collect(repo: string, pr: number, outcome: Outcome): Promise<void> {
   const history = launchHistory(repo)
   if (!history.length) return
-  if (routingRecords(repo).some((row) => row.pr === pr && (row.outcome === outcome || row.outcome === 'merged'))) return
   const info = must<Json>(github().pulls.viewJson(String(pr), VIEW_FIELDS, readOf(repo)))
   if (info.state !== outcome.toUpperCase()) throw new Error('PR 결과 불일치')
   const target = apiTarget(info.url)
   if (!target) throw new Error('PR URL 형식 오류')
+  if (routingRecords(repo).some((row) => row.pr === pr && row.repo.toLowerCase() === target.slug.toLowerCase() && (row.outcome === outcome || row.outcome === 'merged'))) return
   const siblings = must<Json[]>(github().pulls.list({ state: 'all', head: info.headRefName, limit: 1000, fields: FIELDS, order: ['head', 'state', 'limit', 'json'] }, readOf(repo)))
   if (!Array.isArray(siblings) || siblings.length >= 1000) throw new Error('PR 브랜치 조회 한도 도달')
   const rows = dispatchesFor(info, siblings, history)
@@ -569,9 +655,17 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
     if (found.length >= 250 || found.some((c) => !Number.isFinite(ms(c.commit?.committer?.date)))) throw new Error('커밋 조회 범위 또는 형식 오류')
     return found
   })
+  // 첫 응답을 확인하고 영구 이력을 쓰기 전에 도착한 질문과 CI도 시작 확인 시각부터 읽는다.
+  const assignments = attempt(() => workAssignments(repo)) ?? []
+  const activityStart = (dispatches: LaunchHistory[]): number => {
+    const ids = new Set(dispatches.map((row) => row.dispatch))
+    const starts = assignments.flatMap((row) => (row.first_dispatch && ids.has(row.first_dispatch) && Number.isFinite(ms(row.first_started_at)) ? [ms(row.first_started_at)] : []))
+    return Math.min(ms(dispatches[0].at), ...starts)
+  }
+  const since = activityStart(rows)
   const ci = attempt(() => {
     // 현재 커밋 목록에서 사라진 force-push head도 브랜치 실행 이력에는 남는다.
-    const created = `${rows[0].at}..${info.mergedAt ?? info.closedAt}`
+    const created = `${since < ms(rows[0].at) ? new Date(since).toISOString() : rows[0].at}..${info.mergedAt ?? info.closedAt}`
     const runs = pages(repo, target.host, `repos/${target.slug}/actions/runs?branch=${encodeURIComponent(info.headRefName)}&created=${encodeURIComponent(created)}&per_page=100`, 'workflow_runs')
     let failures = 0
     const runsAt: Array<{ at: string; conclusion: string | null }> = []
@@ -579,7 +673,7 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
     for (const run of runs) {
       if (!Number.isInteger(run.id)) throw new Error('CI 실행 id 누락')
       const attempts = run.run_attempt ?? 1
-      if (!Number.isInteger(attempts) || attempts < 1) throw new Error('CI 시도 번호 오류')
+      if (!Number.isInteger(attempts) || attempts < 1 || attempts > 100) throw new Error('CI 시도 번호 오류')
       for (let n = 1; n <= attempts; n++) {
         const key = `${run.id}:${n}`
         if (seen.has(key)) continue
@@ -594,8 +688,22 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
     return { failures, runs: runsAt.sort((a, b) => ms(a.at) - ms(b.at)) }
   })
   const ended = ms(info.mergedAt ?? info.closedAt)
-  const message = attempt(() => messages(pr, rows, ended))
+  const message = attempt(() => messages(pr, rows, ended, since))
   const opener = continuedFrom(rows, rows.find((row) => row.dispatch === message?.opener) ?? rows.filter((row) => ms(row.at) <= ms(info.createdAt)).at(-1)!)
+  const lineage = workLineage(opener, rows, assignments)
+  // 준비 보고나 PR 생성 시각 이전의 유일한 계보만 새 관측에 쓴다.
+  const linked = !!message?.opener || rows.every((row) => ms(row.at) > ms(info.createdAt) || lineage.rows.includes(row))
+  const firstInput = linked && lineage.first ? (lineage.assignment?.input_size ?? restoreFirstInput(repo, lineage.first)) : unmeasured('first_dispatch_unverified')
+  const qualityOwner = linked && lineage.rows.filter((row) => ms(row.at) <= ms(info.createdAt)).at(-1)
+  const model = qualityOwner ? (qualityOwner.effective?.modelId ?? qualityOwner.effective?.model) : null
+  const parsed = parseModel(model)
+  const provider = parsed?.generation ? parsed.provider : /^grok-\d+(?:\.\d+)*(?:-[a-z][\w-]*)?$/.test(model ?? '') ? 'grok' : null
+  const observed = review?.rounds
+    ? review.observed.map((entry): ReviewObservation => ({
+        ...entry,
+        relation: entry.provider && provider ? (entry.provider === provider ? 'same' : 'different') : 'unknown',
+      }))
+    : null
   const tokens = collectTokens(rows, history, ended)
   const switches = attempt(() => accountSwitches(repo)) ?? []
   const cycles = Object.values(attempt(() => readLimitCycles(repo)) ?? {})
@@ -617,6 +725,8 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
     branch: info.headRefName,
     pr_title: typeof info.title === 'string' ? info.title : null,
     merged_at: outcome === 'merged' ? info.mergedAt : null,
+    ...(outcome === 'merged' && /^[a-f0-9]{40}$/i.test(info.mergeCommit?.oid ?? '') ? { merge_sha: info.mergeCommit.oid } : {}),
+    ...(outcome === 'merged' ? { follow_up: { state: 'observing', checked_at: null, prs: [] } } : {}),
     closed_at: outcome === 'closed' ? info.closedAt : null,
     outcome,
     dispatches: rows.map((row) => ({
@@ -639,6 +749,14 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
       ...launchNote(row),
       ...extra.get(row.dispatch)!,
     })),
+    ...(linked && lineage.first && lineage.assignment ? { work_id: lineage.assignment.work_id } : {}),
+    input_size: firstInput,
+    redispatched: linked && lineage.complete ? lineage.rows.length > 1 : null,
+    human_questions:
+      linked && lineage.complete
+        ? ((lineage.rows.length === rows.length ? message?.human_questions : attempt(() => messages(pr, lineage.rows, ended, activityStart(lineage.rows)))?.human_questions) ?? null)
+        : null,
+    review_observations: observed,
     task_row: opener.row ?? null,
     first_review: first?.counts ?? null,
     first_review_source: first?.source ?? null,
@@ -651,7 +769,7 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
     fix_commits_after_review: first && commits ? commits.filter((c) => ms(c.commit?.committer?.date) > ms(first.at)).length : null,
     returned: rows.filter((row) => row.origin === 'returned').length,
     stopped: message?.stopped ?? null,
-    ci_failures: ci?.failures ?? null,
+    ci_failures: linked && lineage.rows.length === rows.length ? (ci?.failures ?? null) : null,
     questions: message?.questions ?? null,
     escalations: message?.escalations ?? null,
     coordinator_messages: message?.coordinator_messages ?? null,
@@ -698,6 +816,12 @@ export async function sweepRouting(repo: string, now = Date.now()): Promise<void
   }
   try {
     const records = routingRecords(repo)
+    const followUps = observeFollowUps(
+      repo,
+      records.filter((row) => row.outcome === 'merged'),
+      now,
+    )
+    await storeFollowUps(repo, followUps)
     const allHistory = launchHistory(repo)
     const history = allHistory.filter((row) => row.branch && ms(row.at) >= now - 30 * 86400_000)
     const branches = new Map<string, LaunchHistory>()
