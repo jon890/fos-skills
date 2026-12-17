@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
@@ -7,7 +7,8 @@ import { main as orch } from '../../bin/orch.ts'
 import { throughEntry } from '../../tests/helpers/entry-start.ts'
 import { inProcess } from '../../tests/helpers/in-process.ts'
 import { main } from './routing-recommend.ts'
-import { selectionReject } from '../worker/launch-worker.ts'
+import { refreshRoutingPolicy } from '../lib/usage/routing-policy.ts'
+import { readModelPrices } from '../lib/usage/model-prices.ts'
 
 let dir: string
 beforeEach(() => {
@@ -44,82 +45,88 @@ function record(pr: number, worker = opus, row = 'impl-planned', hours = 1) {
     dispatches: [{ dispatch: `d${pr}`, at: ago(pr + hours), agent: worker.agent, model: null, effort: null, effective: worker, row, opened_pr: true, tokens }],
   }
 }
-async function cli(args: string[], rows: unknown[], row = 'impl-planned', assignments = true) {
-  const root = join(dir, 'a')
-  mkdirSync(join(root, '.orch/state'), { recursive: true })
-  writeFileSync(join(root, '.orch/state/routing-log.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n')
-  if (assignments)
-    writeFileSync(
-      join(root, '.orch/state/work-assignments.json'),
-      JSON.stringify([{ work_id: 'started', task_row: row, first_started_at: ago(10), input_size: { bucket: 'small' }, tasks: [], dispatches: [] }]),
-    )
-  const env = { ORCH_DIR: '.orch', HOME: dir, ORCH_DASHBOARD_REPOS: root, ORCH_OUTPUT: undefined }
-  const done = await inProcess(() => main(args, NOW), { cwd: dir, env })
+function savePolicy(records = [1, 2, 3, 4, 5, 6].map((pr) => record(pr, sol))) {
+  refreshRoutingPolicy({
+    now: NOW,
+    file: join(dir, 'routing-policy.json'),
+    codexList: () => ({ models: [{ slug: sol.model, visibility: 'list', description: 'Current.', efforts: ['medium'] }], failure: null }),
+    prices: readModelPrices,
+    starts: () => [],
+    accountId: () => null,
+    selectedAccount: () => null,
+    resetCodex: () => {},
+    snapshot: () => ({
+      records,
+      assignments: [{ work_id: 'started', task_row: 'impl-planned', first_started_at: ago(10), input_size: { bucket: 'small' }, tasks: [], dispatches: [] }],
+      factor: null,
+    }),
+  })
+}
+
+async function cli(args: string[]) {
+  const done = await inProcess(() => main(args), { cwd: dir, env: { ORCH_MACHINE_DIR: dir } })
   return { status: done.code, stdout: done.stdout, stderr: done.stderr }
 }
 
-test('후보마다 PR 수, 비용, 시간, 품질 값과 판정을 내고 1등을 알린다', async () => {
-  const result = await cli(['--row', 'impl-planned'], [...[1, 2, 3, 4, 5, 6].map((pr) => record(pr, sol)), record(7)])
+test('하루 스냅샷의 순위와 비율 및 크기별 실측을 보여 준다', async () => {
+  savePolicy()
+  const result = await cli(['--row', 'impl-planned'])
   assert.equal(result.status, 0, result.stderr)
-  const lines = result.stdout.trim().split('\n')
-  assert.match(lines[0], /입력 크기 비중 small 100%/)
-  assert.match(lines[1], /^ROUTING-RECOMMEND row=impl-planned rank=1 candidate="codex gpt-6\.2-sol medium" verdict=- prs=6 merged=6 weighted_cost_usd=[\d.]+ weighted_minutes=60 top=yes$/)
+  assert.match(result.stdout, /rank=1 candidate="codex gpt-6\.2-sol medium" verdict=- prs=6 merged=6 weighted_cost_usd=[\d.]+ weighted_minutes=60 top=yes ratio=/)
   assert.match(result.stdout, /CI 실패 0 · 관측 6건/)
-  assert.match(result.stdout, /candidate="claude claude-opus-5-5 medium" verdict="후보 밖" .* top=no/)
-  assert.equal(lines.at(-1), 'ROUTING-RECOMMEND-TOP row=impl-planned candidate="codex gpt-6.2-sol medium"')
+  assert.match(result.stdout, /ROUTING-RECOMMEND-TOP row=impl-planned candidate="codex gpt-6\.2-sol medium"/)
 })
 
-test('순위를 받은 후보가 없으면 1등 줄이 none 이다', async () => {
-  const result = await cli(['--row', 'impl-planned'], [record(1)])
-  assert.equal(result.status, 0, result.stderr)
-  assert.equal(result.stdout.trim().split('\n').at(-1), 'ROUTING-RECOMMEND-TOP row=impl-planned none')
+test('스냅샷이 없으면 비율과 순위를 비워 두고 모델 표의 기본 후보를 보여 준다', async () => {
+  const plain = await cli(['--row', 'impl-planned'])
+  assert.equal(plain.status, 0, plain.stderr)
+  assert.match(plain.stdout, /배정 비율 없음/)
+  assert.match(plain.stdout, /현재 기본 후보 codex/)
+  const json = await cli(['--row', 'impl-planned', '--json'])
+  const { distribution, candidates, recommendations, top, default_candidate } = JSON.parse(json.stdout)
+  assert.deepEqual([distribution, candidates, recommendations, top], ['withheld', [], [], null])
+  assert.equal(default_candidate.agent, 'codex')
 })
 
-test('승인 도전자는 추천할 수 있고 실행 선택은 기존 모델 표의 허용 정책을 따른다', async () => {
-  const challenger = { ...sol, effort: 'high' }
+test('스냅샷의 과거 후보는 실측을 유지하고 비율을 비워 둔다', async () => {
   const previous = { ...sol, model: 'gpt-6.1-sol' }
-  const records = [1, 2, 3, 4, 5, 6].flatMap((pr) => [record(pr, challenger), record(pr + 6, previous)])
-  const result = await cli(['--row', 'impl-planned', '--json'], records)
+  savePolicy([...Array.from({ length: 6 }, (_, i) => record(i + 1, sol)), record(7, previous)])
+  const result = await cli(['--row', 'impl-planned', '--json'])
   assert.equal(result.status, 0, result.stderr)
-  const { candidates, recommendations, top } = JSON.parse(result.stdout)
-  assert.equal(top.effort, 'high')
-  assert.deepEqual(recommendations, [top])
-  assert.equal(top.rank, 1)
-  assert.ok(candidates.every((candidate: object) => !Object.hasOwn(candidate, 'limit')))
-  assert.equal(candidates.find((c: typeof top) => c.model === previous.model).verdict, '후보 밖')
+  const historical = JSON.parse(result.stdout).candidates.find((candidate) => candidate.model === previous.model)
+  assert.equal(historical.ratio, null)
+  assert.equal(historical.rank, null)
+  assert.equal(historical.by_size.small.prs, 1)
+})
 
-  const specFile = join(dir, 'spec.md')
-  writeFileSync(specFile, 'worker 선택: `codex` `gpt-6.2-sol` effort `high`. 행: impl-planned. 이유: 계획 반영.\n')
-  assert.match(selectionReject(specFile, ['--agent', challenger.agent, '--model', challenger.model, '--effort', challenger.effort], dir, false, false) ?? '', /후보 밖/)
+test('전체 집계가 없는 이전 스냅샷에서도 크기별 실측과 저장 비율을 출력한다', async () => {
+  savePolicy()
+  const file = join(dir, 'routing-policy.json')
+  const snapshot = JSON.parse(readFileSync(file, 'utf8'))
+  const row = snapshot.rows.find(({ id }) => id === 'impl-planned')
+  row.candidates = row.candidates.map(({ agent, model, effort, ratio, rank, verdict, issues, weighted_cost, by_size }) => ({
+    agent,
+    model,
+    effort,
+    ratio,
+    rank,
+    verdict,
+    issues,
+    weighted_cost,
+    by_size,
+  }))
+  writeFileSync(file, JSON.stringify(snapshot))
+  const result = await cli(['--row', row.id])
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /prs=- merged=-.*top=yes ratio=/)
+  assert.match(result.stdout, /small 비용 .*관측 6건/)
 })
 
 test('--row 가 없거나 모델 표에 없는 행이면 사용법 오류 2 로 끝난다', async () => {
-  assert.equal((await cli([], [])).status, 2)
-  const result = await cli(['--row', 'no-such-row'], [])
+  assert.equal((await cli([])).status, 2)
+  const result = await cli(['--row', 'no-such-row'])
   assert.equal(result.status, 2)
   assert.match(result.stderr, /모델 표에 없는 행이다: no-such-row/)
-})
-
-test('단가 누락과 토큰 미기록을 분리해 출력하고 정상적으로 빈 크기 비중은 0으로 끝낸다', async () => {
-  const row = 'impl-planned'
-  const known = record(1, sol)
-  const absent = record(2, sol)
-  const unknown = record(3, { ...sol, model: 'unknown' })
-  const rows = [known, { ...absent, dispatches: absent.dispatches.map((d) => ({ ...d, tokens: null })) }, unknown]
-  const plain = await cli(['--row', row], rows, row, false)
-  assert.equal(plain.status, 0, plain.stderr)
-  assert.match(plain.stdout, /토큰 기록 없음 1건/)
-  assert.match(plain.stdout, /단가 없음 1건/)
-  assert.match(plain.stdout, /판단 보류 · 크기 비중 없음/)
-  const json = await cli(['--row', row, '--json'], rows, row, false)
-  const { size_weights, recommendations, top } = JSON.parse(json.stdout)
-  assert.deepEqual([size_weights, recommendations, top], [null, [], null])
-})
-
-test('종료 PR을 읽지 못하면 판단 보류 대신 조회 실패 사유와 종료 코드 1을 반환한다', async () => {
-  const got = await cli(['--row', 'impl-planned'], ['잘못된 형식'])
-  assert.equal(got.status, 1)
-  assert.match(got.stderr, /ROUTING-RECOMMEND-FAIL .*routing 기록 형식 오류/)
 })
 
 test('진입점이 orch routing recommend 를 이 스크립트에 같은 인자로 넘긴다', async () => {
