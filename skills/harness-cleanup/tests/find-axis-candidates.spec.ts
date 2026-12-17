@@ -182,6 +182,23 @@ describe('설정 키', () => {
     assert.match(done.stdout, new RegExp(`근거: settings.json:${lineOf(settings, '"allow"')} 키 permissions\\.allow Read\\(\\.secrets/\\*\\*\\)`))
   })
 
+  test('다른 동작의 금지 항목은 읽기 금지를 지우는 근거가 아니다', () => {
+    const settings = '{\n  "permissions": {\n    "deny": ["Edit(.secrets/**)"]\n  }\n}\n'
+    const { done } = run({ 'rules.md': '.secrets 경로는 읽지 않는다.\n', 'settings.json': settings }, ['--rules', 'rules.md', '--settings', 'settings.json'])
+    assert.equal(done.code, 1, done.stdout)
+    assert.equal(done.stdout.includes('문장을 지운다. permissions 항목이 있다'), false)
+    assert.match(done.stdout, /판정: 보류\n안: deny 항목의 동작이 그 금지와 같은지 확인한다/)
+    assert.match(done.stdout, new RegExp(`근거: settings.json:${lineOf(settings, '"deny"')} 키 permissions\\.deny Edit\\(\\.secrets/\\*\\*\\)`))
+  })
+
+  test('같은 동작의 금지 항목은 그 문장을 지우는 근거로 쓴다', () => {
+    const settings = '{\n  "permissions": {\n    "deny": ["Edit(.secrets/**)"]\n  }\n}\n'
+    const { done } = run({ 'rules.md': '.secrets 경로는 쓰지 않는다.\n', 'settings.json': settings }, ['--rules', 'rules.md', '--settings', 'settings.json'])
+    assert.equal(done.code, 1, done.stdout)
+    assert.match(done.stdout, /판정: 제거\n안: 문장을 지운다\. permissions 항목이 있다/)
+    assert.match(done.stdout, new RegExp(`근거: settings.json:${lineOf(settings, '"deny"')} 키 permissions\\.deny Edit\\(\\.secrets/\\*\\*\\)`))
+  })
+
   test('허용과 금지가 같이 겹치면 금지 항목만 지우는 근거로 쓴다', () => {
     const settings = '{\n  "permissions": {\n    "allow": ["Read(.secrets/**)"],\n    "deny": ["Read(.secrets/**)"]\n  }\n}\n'
     const { done } = run({ 'rules.md': '.secrets 경로는 읽지 않는다.\n', 'settings.json': settings }, ['--rules', 'rules.md', '--settings', 'settings.json'])
