@@ -33,6 +33,7 @@ import { pathOf } from '../../lib/paths.ts'
 import { runAsync, scriptCommand, type RunResult } from '../../lib/proc.ts'
 import { acquireQueueLock, releaseQueueLock } from '../../lib/queue/queue-lock.ts'
 import { LIVE_DISPATCH, workerFor, workerRows } from '../../lib/worker/workers.ts'
+import { DIGEST_KINDS } from '../../lib/coordinator/notice-digest.ts'
 import { coveredRepos, findMain } from '../../lib/coordinator/main-coordinator.ts'
 import { deliverNotice, notifyRun } from '../../lib/coordinator/run-notice.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
@@ -227,7 +228,15 @@ function blocker(row: LaunchWait, rows: LaunchWait[]): string {
 export async function retryLaunchWaits(
   repo: string,
   run: string,
-  deps: { replay?: typeof replay; observe?: typeof observe; notify?: typeof notifyRun; now?: () => number; sleep?: (ms: number) => Promise<void>; workers?: (run: string) => Rows } = {},
+  deps: {
+    replay?: typeof replay
+    observe?: typeof observe
+    notify?: typeof notifyRun
+    now?: () => number
+    sleep?: (ms: number) => Promise<void>
+    workers?: (run: string) => Rows
+    digestRepo?: string
+  } = {},
 ): Promise<void> {
   try {
     await reconcileWaitingAssignments(repo, run, deps.workers ?? workerRows)
@@ -247,7 +256,8 @@ export async function retryLaunchWaits(
   const failures: string[] = []
   const notify = (kind: string, content: string): boolean => {
     try {
-      const sent = (deps.notify ?? deliverNotice)(run, kind, content, null, { repo })
+      const noticeRepo = DIGEST_KINDS.has(kind) ? (deps.digestRepo ?? repo) : repo
+      const sent = (deps.notify ?? deliverNotice)(run, kind, content, null, { repo: noticeRepo })
       if (sent.ok) return true
       failures.push(`${kind} ${sent.error}`)
     } catch (error) {
@@ -401,7 +411,7 @@ export async function checkLaunchQueue(ctx: StepContext, _state: StepState): Pro
   for (const repo of new Set([ctx.repo, ...coveredRepos(ctx.repo)])) {
     try {
       if (repo !== ctx.repo && findMain(repo).kind !== 'none') continue
-      await retryLaunchWaits(repo, ctx.primary)
+      await retryLaunchWaits(repo, ctx.primary, { digestRepo: ctx.repo })
       if (repo === ctx.repo) {
         for (const { run } of ctx.runs) {
           if (run && run !== ctx.primary) await reconcileWaitingAssignments(repo, run, workerRows)

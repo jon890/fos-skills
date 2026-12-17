@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach } from 'node:test'
@@ -20,6 +20,7 @@ import { loopCall } from '../../../tests/helpers/loop-inproc.ts'
 import { inprocAsyncRunner } from '../../../tests/fixtures/orch-script-inproc.ts'
 import { main as orch } from '../../../bin/orch.ts'
 import { freshReference, SCRIPTS, startScript } from '../../../tests/helpers/entry-start.ts'
+import { runKey } from '../../lib/coordinator/loop.ts'
 import { orchOutput } from '../../lib/bundle.ts'
 
 let root: string
@@ -300,6 +301,9 @@ async function checkQueuedLaunch(loopOwnsRepo: boolean): Promise<void> {
     if (!loopOwnsRepo) {
       mkdirSync(join(loopRepo, '.orch'), { recursive: true })
       writeFileSync(join(loopRepo, '.orch/config.json'), JSON.stringify({ pipeline: { main_repos: ['../repo'] } }))
+      await editLaunchWaits(repo, (rows) => {
+        rows[0].registeredAt = Date.now() - WAIT_NOTICE_MS
+      })
     }
     const tick = async (n: number) => {
       const result = await loopCall(['--repo', loopRepo, '--run', 'run_a', '--tick', '--fast', '--tick-number', String(n)], {
@@ -313,6 +317,10 @@ async function checkQueuedLaunch(loopOwnsRepo: boolean): Promise<void> {
     }
     await tick(1)
     assert.equal(reached, null)
+    if (!loopOwnsRepo) {
+      const digest = JSON.parse(readFileSync(join(loopRepo, '.orch/state/notice-digest', `${runKey('run_a')}.json`), 'utf8'))
+      assert.ok(digest.items.some((item: { kind: string; text: string }) => item.kind === 'LAUNCH-WAIT-LONG' && item.text.includes(spec)))
+    }
     process.env.ORCH_CAPACITY_FORCE = 'open'
     const opened = await tick(2)
     assert.ok(reached, [opened, JSON.stringify(notice), JSON.stringify(launchWaits(repo))].join('\n'))
@@ -325,7 +333,7 @@ async function checkQueuedLaunch(loopOwnsRepo: boolean): Promise<void> {
 }
 
 test('맥 상태가 열리면 루프가 자기 저장소의 띄우기 대기를 다시 시도한다', () => checkQueuedLaunch(true))
-test('맥 상태가 열리면 루프가 자체 메인이 없는 담당 저장소의 띄우기 대기도 다시 시도한다', () => checkQueuedLaunch(false))
+test('담당 저장소의 띄우기 대기를 재시도하고 오래 기다린 알림은 메인 루프의 묶음에 담는다', () => checkQueuedLaunch(false))
 
 test('대기 항목은 보드 항목과 기능 단계를 함께 보존하고, 기능 단위로 한 번에 지운다', async () => {
   const a1 = await admitLaunch(repo, { ...request('a1'), item: 'feat-a', stage: 'implementation 1/2' })
