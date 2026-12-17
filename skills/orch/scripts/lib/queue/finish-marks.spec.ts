@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 import { withRun } from '../proc.ts'
 import type { RunResult } from '../proc.ts'
 import { repoGit } from '../../../tests/helpers/repo-git.ts'
-import { finishStarted, markFinishStarted } from './finish-marks.ts'
+import { finishStarted, markFinishStarted, markMergedAt } from './finish-marks.ts'
 
 // 프로세스를 띄우지 않는다. 저장소는 `.git` 폴더 하나이고, orch 루트를 무시 목록에 넣는 git 은 tests/helpers/repo-git.ts 의 가짜가 답한다
 const refuse = (argv: string[]): RunResult => {
@@ -42,5 +42,13 @@ describe('finish-marks', () => {
   gitTest('PR 번호가 아니면 남기지 않고 본 적 없는 것으로 본다', () => {
     assert.throws(() => markFinishStarted(repo, '../x'), /PR 번호가 아니다/)
     assert.equal(finishStarted(repo, '../x'), false)
+  })
+
+  gitTest('머지 시각은 처음 한 번만 남기고 나중에 다시 쓰지 않는다', () => {
+    markMergedAt(repo, 16, new Date('2026-12-16T06:00:00Z'))
+    markMergedAt(repo, '16', new Date('2026-12-17T06:00:00Z'))
+    const file = join(repo, '.orch', 'state', 'merged-at', '16')
+    assert.equal(readFileSync(file, 'utf8'), '2026-12-16T06:00:00Z\n')
+    assert.throws(() => markMergedAt(repo, '../x'), /PR 번호가 아니다/)
   })
 })

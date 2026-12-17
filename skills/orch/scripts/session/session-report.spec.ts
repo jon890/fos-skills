@@ -313,6 +313,11 @@ function finish(number: number, at: string): void {
   utimesSync(file, when, when)
 }
 
+function stamp(number: number, at: string): void {
+  const iso = new Date(at).toISOString().replace(/\.\d{3}Z$/, 'Z')
+  write(join(pathOf('state', repo), 'merged-at', String(number)), `${iso}\n`)
+}
+
 function requestRecord(number: number, title: string, state: string, at: string, historyState = state): void {
   write(join(pathOf('state', repo), 'requests', `R${number}.json`), {
     id: `R${number}`,
@@ -333,7 +338,7 @@ function todaySection(now: Date = NOW): ReportSection {
 }
 
 describe('세션 마무리의 오늘 끝낸 일', () => {
-  test('06시 이후에 끝난 보드 항목, 오늘 수정된 finish 파일의 PR, 오늘 완료나 실패로 회신한 요청만 순서대로 낸다', () => {
+  test('06시 이후에 끝난 보드 항목, 오늘 확인된 머지, 오늘 완료나 실패로 회신한 요청만 순서대로 낸다', () => {
     write(boardFile(), {
       items: [
         { id: 'doc-only', title: '문서만 끝냄', status: 'done', stepAt: TODAY },
@@ -347,13 +352,16 @@ describe('세션 마무리의 오늘 끝낸 일', () => {
         { id: 'solo', title: '파일 없는 머지', status: 'done', stepAt: TODAY, 'merged-pr': 13 },
         { id: 'old-merge', title: '어제 머지', status: 'done', stepAt: TODAY, 'merged-pr': 14 },
         { id: 'still', title: '진행 중 머지', status: 'wait', stepAt: TODAY, 'merged-pr': 15 },
+        { id: 'restarted', title: '다시 연 마무리', status: 'done', stepAt: TODAY, 'merged-pr': 16 },
         { id: 'boundary', title: '경계 직후', status: 'done', stepAt: '2026-12-17T06:30:00+09:00' },
       ],
     })
-    finish(12, TODAY)
+    stamp(12, TODAY)
     finish(10, YESTERDAY)
     finish(14, YESTERDAY)
     finish(15, TODAY)
+    stamp(16, YESTERDAY)
+    finish(16, TODAY)
     requestRecord(2, '둘째 요청', 'done', TODAY)
     requestRecord(1, '첫째\n요청', 'failed', TODAY)
     requestRecord(9, '거절한 요청', 'rejected', TODAY)
@@ -376,10 +384,10 @@ describe('세션 마무리의 오늘 끝낸 일', () => {
       'fair 여러 PR',
       'solo 파일 없는 머지',
       'old-merge 어제 머지',
+      'restarted 다시 연 마무리',
       'boundary 경계 직후',
       '#12 여러 PR',
       '#13 파일 없는 머지',
-      '#15 진행 중 머지',
       'REQ1 「첫째 요청」',
       'REQ2 「둘째 요청」',
       'REQ5 「이력 없는 완료」',
@@ -393,8 +401,8 @@ describe('세션 마무리의 오늘 끝낸 일', () => {
         { id: 'morning', title: '아침 이후', status: 'done', stepAt: '2026-12-17T07:00:00+09:00', 'merged-pr': 22 },
       ],
     })
-    finish(21, '2026-12-17T01:00:00+09:00')
-    finish(22, '2026-12-17T07:00:00+09:00')
+    stamp(21, '2026-12-17T01:00:00+09:00')
+    stamp(22, '2026-12-17T07:00:00+09:00')
     requestRecord(7, '새벽 요청', 'done', '2026-12-17T01:00:00+09:00')
     requestRecord(8, '아침 요청', 'failed', '2026-12-17T07:00:00+09:00')
     const got = todaySection(new Date('2026-12-17T05:00:00+09:00'))
@@ -411,6 +419,21 @@ describe('세션 마무리의 오늘 끝낸 일', () => {
     assert.match(got.items[1], /^확인 실패: 보드를 읽지 못했다: /)
     assert.equal(got.items[2], '확인 실패: 머지 큐 로그를 읽지 못했다: 머지 큐 폴더가 폴더가 아니다')
     assert.equal(got.items.length, 3)
+  })
+
+  test('머지 시각 폴더가 파일이거나 안의 시각을 읽지 못하면 확인 실패를 더하고 실패로 세지 않는다', () => {
+    write(join(pathOf('state', repo), 'merged-at'), '폴더가 아님')
+    const asFile = todaySection()
+    assert.equal(asFile.failed, false)
+    assert.deepEqual(asFile.items, ['확인 실패: 머지 시각을 읽지 못했다: 머지 시각 폴더가 폴더가 아니다'])
+  })
+
+  test('머지 시각 파일의 내용이 시각이 아니면 그 번호는 빼고 확인 실패를 더한다', () => {
+    stamp(12, TODAY)
+    write(join(pathOf('state', repo), 'merged-at', '18'), '어제\n')
+    const got = todaySection()
+    assert.equal(got.failed, false)
+    assert.deepEqual(got.items, ['#12', '확인 실패: 머지 시각을 읽지 못했다: 18: 시각이 아니다'])
   })
 
   test('끝낸 일이 없으면 빈 목록이고 gh 를 부르지 않는다', () => {

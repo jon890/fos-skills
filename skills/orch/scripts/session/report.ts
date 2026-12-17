@@ -25,9 +25,9 @@
 // 지식 점검이 열린 PR 바로 다음이라는 기존 차례를 유지하고, 이 묶음의 읽기 실패가 종료 코드를 바꾸지 않게 하려는 것이다.
 // 오늘은 nightDate(한국 시간 06시 경계) 하루다. 지식 점검이 함께 보는 이 머신의 날짜는 쓰지 않는다. GitHub 를 부르지 않는다.
 //     보드     status 가 done 이고 stepAt 이 오늘인 항목의 id 와 제목. 파일 순서. stepAt 이 없거나 시각이 아니면 뺀다
-//     PR       queue/finish-<번호>.out 의 수정 시각이 오늘인 번호와, 그 번호가 merged-pr 이나 pr 에 있는 첫 항목의 제목.
-//              finish 파일이 하나도 없고 오늘 끝난 항목의 merged-pr 이 번호 하나뿐이면 그 번호를 넣는다.
-//              더 오래된 finish 파일이 있으면 그 번호는 다른 날 머지된 것이라 넣지 않는다
+//     PR       머지가 확인된 뒤 한 번만 남긴 state/merged-at/<번호> 의 시각이 오늘인 번호와, 그 번호가 merged-pr 이나 pr 에 있는 첫 항목의 제목.
+//              그 파일이 없고 queue/finish-<번호>.out 도 없으며 오늘 끝난 항목의 merged-pr 이 번호 하나뿐이면 그 번호를 넣는다.
+//              확인 전 로그나 다시 쓴 로그의 수정 시각은 쓰지 않는다. 그 로그가 있으면 위 번호 하나 대체를 쓰지 않는다
 //     요청     받은 요청에서 완료나 실패 이력의 마지막 시각이 오늘인 것. 줄은 `REQ<번호> 「제목」`. 거절은 넣지 않는다.
 //              닫는 이력이 없고 현재 상태가 완료나 실패이며 updated_at 이 오늘이면 그 시각을 쓴다
 //     차례는 보드, PR 번호 오름차순, 요청 번호 오름차순. 읽기 실패는 항목 뒤에 `확인 실패:` 줄을 더하고 failed 는 false 다.
@@ -167,7 +167,8 @@ export const DONE_TODAY_TITLE = '오늘 끝낸 일'
 const FINISH_OUT = /^finish-(\d+)\.out$/
 
 type DoneItem = Item & { stepAt?: unknown; pr?: unknown; 'merged-pr'?: unknown }
-type FinishFile = { number: number; mtime: Date }
+type MergedStamp = { number: number; at: string }
+const MERGED_NAME = /^[1-9]\d*$/
 
 // 한국 시간 06시 경계의 오늘인지. 시각이 아니면 아니다
 function onNight(value: unknown, today: string): boolean {
@@ -194,47 +195,77 @@ function soleMerged(item: DoneItem): number | null {
   return Number.isSafeInteger(number) ? number : null
 }
 
-function mergedLines(items: DoneItem[], files: FinishFile[], today: string): string[] {
-  const anyAge = new Set(files.map((file) => file.number))
+function mergedLines(items: DoneItem[], stamps: MergedStamp[], finishNumbers: Set<number>, today: string): string[] {
+  const stamped = new Set(stamps.map((stamp) => stamp.number))
   const chosen = new Map<number, string>()
-  for (const file of files) {
-    if (!onNight(file.mtime, today) || chosen.has(file.number)) continue
-    chosen.set(file.number, titleOf(items, file.number))
+  for (const stamp of stamps) {
+    if (!onNight(stamp.at, today) || chosen.has(stamp.number)) continue
+    chosen.set(stamp.number, titleOf(items, stamp.number))
   }
   for (const item of items) {
     if (!onNight(item.stepAt, today)) continue
     const number = soleMerged(item)
-    if (number === null || anyAge.has(number) || chosen.has(number)) continue
+    if (number === null || stamped.has(number) || finishNumbers.has(number) || chosen.has(number)) continue
     chosen.set(number, oneLine(String(item.title || item.id || '')))
   }
   return [...chosen.entries()].sort((a, b) => a[0] - b[0]).map(([number, title]) => (title ? `#${number} ${title}` : `#${number}`))
 }
 
-// 머지 큐가 머지 직후 남긴 finish 출력. 폴더가 없으면 빈 목록이고, 읽지 못하면 error 다
-function readFinish(repo: string): { files: FinishFile[]; error: string | null } {
+// 머지 확인 시각. 폴더가 없으면 빈 목록이고, 폴더가 아니거나 시각을 읽지 못하면 error 다
+function readMerged(repo: string): { stamps: MergedStamp[]; error: string | null } {
+  const dir = join(pathOf('state', repo), 'merged-at')
+  let names: string[]
+  try {
+    if (!existsSync(dir)) return { stamps: [], error: null }
+    if (!lstatSync(dir).isDirectory()) return { stamps: [], error: '머지 시각 폴더가 폴더가 아니다' }
+    names = readdirSync(dir)
+  } catch (error) {
+    return { stamps: [], error: message(error) }
+  }
+  const stamps: MergedStamp[] = []
+  const problems: string[] = []
+  for (const name of names) {
+    if (!MERGED_NAME.test(name)) continue
+    try {
+      const file = join(dir, name)
+      if (!lstatSync(file).isFile()) continue
+      const text = readFileSync(file, 'utf8').trim()
+      if (Number.isNaN(new Date(text).getTime())) {
+        problems.push(`${name}: 시각이 아니다`)
+        continue
+      }
+      stamps.push({ number: Number(name), at: text })
+    } catch (error) {
+      problems.push(`${name}: ${message(error)}`)
+    }
+  }
+  return { stamps, error: problems.length > 0 ? problems.join(', ') : null }
+}
+
+// 확인 전이나 다시 쓴 마무리 로그가 있는 번호. 시각은 보지 않는다. 폴더가 없으면 빈 집합이고, 읽지 못하면 error 다
+function readFinish(repo: string): { numbers: Set<number>; error: string | null } {
   const dir = pathOf('queue', repo)
   let names: string[]
   try {
-    if (!existsSync(dir)) return { files: [], error: null }
-    if (!lstatSync(dir).isDirectory()) return { files: [], error: '머지 큐 폴더가 폴더가 아니다' }
+    if (!existsSync(dir)) return { numbers: new Set(), error: null }
+    if (!lstatSync(dir).isDirectory()) return { numbers: new Set(), error: '머지 큐 폴더가 폴더가 아니다' }
     names = readdirSync(dir)
   } catch (error) {
-    return { files: [], error: message(error) }
+    return { numbers: new Set(), error: message(error) }
   }
-  const files: FinishFile[] = []
+  const numbers = new Set<number>()
   const problems: string[] = []
   for (const name of names) {
     const found = FINISH_OUT.exec(name)
     if (!found) continue
     try {
-      const stat = lstatSync(join(dir, name))
-      if (!stat.isFile()) continue
-      files.push({ number: Number(found[1]), mtime: stat.mtime })
+      if (!lstatSync(join(dir, name)).isFile()) continue
+      numbers.add(Number(found[1]))
     } catch (error) {
       problems.push(`${name}: ${message(error)}`)
     }
   }
-  return { files, error: problems.length > 0 ? problems.join(', ') : null }
+  return { numbers, error: problems.length > 0 ? problems.join(', ') : null }
 }
 
 // 완료나 실패로 닫힌 마지막 시각. 닫는 이력이 없으면 현재 상태가 완료나 실패일 때의 updated_at
@@ -290,11 +321,13 @@ export function doneTodaySection(repo: string, deps: ReportDeps = {}): ReportSec
     } catch (error) {
       errors.push(`보드를 읽지 못했다: ${message(error)}`)
     }
+    const merged = readMerged(repo)
+    if (merged.error) errors.push(`머지 시각을 읽지 못했다: ${merged.error}`)
     const finish = readFinish(repo)
     if (finish.error) errors.push(`머지 큐 로그를 읽지 못했다: ${finish.error}`)
     const requests = readClosed(repo, today)
     if (requests.error) errors.push(`요청 기록을 읽지 못했다: ${requests.error}`)
-    const lines = [...doneLines(items, today), ...mergedLines(items, finish.files, today), ...requests.lines]
+    const lines = [...doneLines(items, today), ...mergedLines(items, merged.stamps, finish.numbers, today), ...requests.lines]
     for (const reason of errors) lines.push(`확인 실패: ${oneLine(reason)}`)
     return { title: DONE_TODAY_TITLE, items: lines, failed: false }
   } catch (error) {
