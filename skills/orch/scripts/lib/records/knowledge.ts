@@ -108,15 +108,20 @@ export type AddResult =
   | { action: 'merged'; id: string; status: string; file: string }
   | { action: 'dropped'; id: string; reason: string }
 
+// inProcess 가 테스트에서 멈추는 시계는 Date.now 다. 인자 없는 new Date() 는 그 시계를 보지 않아 실제 오늘이 된다.
+function clockNow(given?: Date): Date {
+  return given ?? new Date(Date.now())
+}
+
 // 같은 후보를 찾아 사실을 더하거나 새 파일을 만든다. 판정은 core/knowledge.ts 의 decideAdd 다
 export function addCandidate(repo: string, input: AddInput): AddResult {
-  const date = input.date ?? localDate()
+  const date = input.date ?? localDate(clockNow())
   const fact: Fact = { date, fact: input.fact, source: input.source, from: input.from }
   return underLock(repo, (dir) => {
     const { candidates } = scan(dir)
     const state = readKnowledgeState(repo)
     const approvals = Object.values(state.days).some((day) => day.pending) ? readApprovals(repo) : { seq: 0, entries: [] }
-    const started = reservedCandidates(state, nightDate(new Date()), new Map(candidates.map((c) => [c.id, c.status ?? ''])), approvals)
+    const started = reservedCandidates(state, nightDate(clockNow()), new Map(candidates.map((c) => [c.id, c.status ?? ''])), approvals)
     const decision = decideAdd(
       candidates.map((c) => (c.status !== null && MERGEABLE.has(c.status) && started.has(c.id) ? { ...c, status: '보냄' } : c)),
       { layer: input.layer, topic: input.topic, kind: input.kind, repoDoc: input.repoDoc, fix: input.fix },
@@ -327,7 +332,7 @@ function requestNumberOf(value: string): number | null {
 
 // 보낸 후보의 회신을 읽어 상태를 바꾼다(설계 「보낸 결과 읽기」). 회신을 기다리는 후보가 있으면 돈 날짜를 syncedOn 에 적는다
 export function syncReplies(repo: string, opts: { now?: Date; to: string | null; query?: ReplyQuery }): SyncResult {
-  const today = nightDate(opts.now ?? new Date())
+  const today = nightDate(clockNow(opts.now))
   const query = opts.query ?? queryReply
   const out: SyncResult = { lines: [], mismatched: 0, waiting: new Map() }
   type Job = { date: string; number: number; deliveryId: string; run: string; ids: string[]; to: string | null; extended: boolean }
@@ -593,7 +598,7 @@ function makeStaleFixes(
 
 // 아침 묶음 단계(설계 「묶음 단계와 진행 표시」). 종료 코드를 돌려준다. 넘길 것이 없으면 아무것도 내지 않는다
 export function bundleStep(repo: string, opts: BundleOptions = {}): number {
-  const now = opts.now ?? new Date()
+  const now = clockNow(opts.now)
   const out = opts.out ?? ((line: string) => console.log(line))
   const warn = opts.warn ?? ((line: string) => process.stderr.write(`knowledge: ${line}\n`))
   const deps = opts.deps ?? {}
@@ -837,9 +842,10 @@ function splitExtra(dir: string, c: Candidate, count: number): Candidate {
   const extra = factBlocks(c).slice(count)
   if (!extra.length) return c
   const taken = new Set(readdirSafe(dir))
-  const newId = freeId(idBase(localDate(), c.values['층'] ?? '', c.values['주제'] ?? ''), (x) => taken.has(`${x}.md`))
+  const written = localDate(clockNow())
+  const newId = freeId(idBase(written, c.values['층'] ?? '', c.values['주제'] ?? ''), (x) => taken.has(`${x}.md`))
   const head = FIELDS.map((f) =>
-    `${f}: ${f === '상태' ? (extra.some((b) => b.sourced) ? '후보' : '보류') : f === '적은 날' ? localDate() : f === '이전' ? c.id : f === '겹침' ? '' : (c.values[f] ?? '')}`.trimEnd(),
+    `${f}: ${f === '상태' ? (extra.some((b) => b.sourced) ? '후보' : '보류') : f === '적은 날' ? written : f === '이전' ? c.id : f === '겹침' ? '' : (c.values[f] ?? '')}`.trimEnd(),
   )
   save(join(dir, `${newId}.md`), ['---', ...head, '---', ...extra.flatMap((b) => b.lines), ''].join('\n'))
   const kept = keepFacts(c, count)
@@ -986,7 +992,7 @@ export async function sendBundle(repo: string, opts: SendOptions): Promise<numbe
   const out = opts.out ?? ((line: string) => console.log(line))
   const warn = opts.warn ?? ((line: string) => process.stderr.write(`knowledge: ${line}\n`))
   const deps = opts.deps ?? {}
-  const today = localDate(opts.now ?? new Date())
+  const today = localDate(clockNow(opts.now))
   const key = bundleKeyFromCard(opts.card)
   const reject = (reason: string) => {
     out(`APPROVAL-REJECT ${reason}`)
