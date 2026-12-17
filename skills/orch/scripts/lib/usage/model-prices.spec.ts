@@ -1,9 +1,12 @@
 // 단가표(references/model-prices.md) 판독과 비용 계산(core/task-cost.ts). 계약은 docs/features/smart-routing/design.md 의 「단가표」 다.
 import assert from 'node:assert/strict'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import { tempDir } from '../../../../../modules/testkit/temp.ts'
 import { canonicalModel } from '../../core/model-names.ts'
 import { NO_PRICE, NO_TOKENS, recordCost, recordTokens, tokenCost } from '../../core/task-cost.ts'
-import { parseModelPrices, readModelPrices } from './model-prices.ts'
+import { loadModelPrices, parseModelPrices, readModelPrices } from './model-prices.ts'
 
 const TABLE =
   '# x\n\n## 단가\n\n| 모델 id | 입력 | 출력 | 캐시 읽기 | 캐시 쓰기 | 확인한 날 | 출처 |\n| --- | --- | --- | --- | --- | --- | --- |\n' +
@@ -33,6 +36,21 @@ test('표에 없는 모델이나 토큰이 있는 항목의 단가가 비면 0 �
   assert.deepEqual(tokenCost({ input: 1, output: 0, cache_read: 0, cache_write: 0 }, 'half', prices), { value: 1e-6 })
   assert.deepEqual(tokenCost(null, 'claude-opus-5-5', prices), { value: null, reason: NO_TOKENS })
   assert.deepEqual(tokenCost({ input: null, output: null, cache_read: null, cache_write: null }, 'claude-opus-5-5', prices), { value: null, reason: NO_TOKENS })
+})
+
+test('단가 파일이 없으면 읽기 실패이고 같은 경로를 비용 계산이 읽으면 빈 표다', () => {
+  const missing = join(tempDir('model-prices-'), 'missing.md')
+  const loaded = loadModelPrices(missing)
+  assert.equal(loaded.ok, false)
+  if (loaded.ok) return
+  assert.match(loaded.failure, /ENOENT/)
+  assert.equal(readModelPrices(missing).size, 0)
+  const empty = join(tempDir('model-prices-'), 'empty.md')
+  writeFileSync(empty, '# 제목\n')
+  const parsed = loadModelPrices(empty)
+  assert.equal(parsed.ok, true)
+  if (!parsed.ok) return
+  assert.equal(parsed.prices.size, 0)
 })
 
 test('단가표 제목이나 칸이 없으면 빈 표다', () => {

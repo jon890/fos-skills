@@ -19,6 +19,10 @@ import {
   render,
   replyOutcome,
   statusAfterMerge,
+  dropReasonOf,
+  dropRepeatSlug,
+  repeatedDropReason,
+  sameDropReason,
   statusOf,
   textProblem,
   withFact,
@@ -51,6 +55,19 @@ describe('파일 꼴', () => {
     assert.equal(statusOf('뺌: 중복'), '뺌')
     assert.equal(statusOf('보류중'), null)
     assert.equal(statusOf(''), null)
+  })
+
+  test('뺀 이유는 빈칸, 대소문자, 한글 정규화만 맞추고 둘 이상일 때 반복이다', () => {
+    const folded = '  Dooray   cli 한계 '.normalize('NFD')
+    assert.equal(sameDropReason('Dooray CLI 한계', folded), true)
+    assert.equal(sameDropReason('Dooray CLI 한계', '다른 이유'), false)
+    assert.equal(sameDropReason('   ', '   '), false)
+    assert.equal(dropReasonOf('뺌: Dooray CLI 한계'), 'Dooray CLI 한계')
+    assert.equal(dropReasonOf('넘김: https://example.invalid/pr/1'), '')
+    assert.equal(repeatedDropReason(['Dooray CLI 한계'], 'dooray cli 한계'), false)
+    assert.equal(repeatedDropReason(['Dooray CLI 한계', 'dooray cli 한계'], folded), true)
+    assert.equal(dropRepeatSlug('Dooray CLI 한계'), dropRepeatSlug(folded))
+    assert.match(dropRepeatSlug('Dooray CLI 한계'), /^knowledge-drop-[0-9a-f]{8}$/)
   })
 
   test('사실을 더하면 본문 끝에 줄이 붙고 상태를 바꿀 수 있다', () => {

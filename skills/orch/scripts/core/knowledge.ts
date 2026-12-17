@@ -15,6 +15,7 @@
 // 상태 칸:
 //     첫 낱말이 상태다. `보류`, `후보`, `보냄: R<번호> <날짜>`, `보냄: 직접 <날짜>`, `넘김: <PR 주소>`, `뺌: <이유>`.
 //     어느 것도 아니면 상태를 모르는 파일이라 같은 후보 판정과 열린 후보에 들지 않는다.
+//     뺀 이유가 같은지는 dropReasonOf 와 repeatedDropReason 이 본다. 주제와 같이 빈칸, 대소문자, 한글 정규화만 맞춘다.
 
 import { createHash } from 'node:crypto'
 import { PUBLIC_LAYER } from './knowledge-public.ts'
@@ -56,6 +57,32 @@ export function statusOf(value: string): Status | null {
     if (value === status || new RegExp(`^${status}(?=[\\s:：])`).test(value)) return status
   }
   return null
+}
+
+// `뺌: <이유>` 에서 이유만 꺼낸다. 뺌이 아니면 빈 문자열이다
+export function dropReasonOf(value: string): string {
+  if (statusOf(value) !== '뺌') return ''
+  return value.replace(/^뺌\s*[:：]?\s*/, '').trim()
+}
+
+// 빈칸, 대소문자, 한글 정규화만 다르면 같은 뺀 이유다. 빈 이유는 같지 않다
+export function sameDropReason(a: string, b: string): boolean {
+  const key = normTopic(a)
+  return key !== '' && key === normTopic(b)
+}
+
+// 이유 목록에 note 와 같은 이유가 둘 이상이면 반복이다. 빈 이유는 반복이 아니다
+export function repeatedDropReason(reasons: readonly string[], note: string): boolean {
+  if (!sameDropReason(note, note)) return false
+  let count = 0
+  for (const reason of reasons) if (sameDropReason(reason, note)) count += 1
+  return count >= 2
+}
+
+// 같은 이유의 스킬 개선 후보는 파일 이름 하나로 모은다. 정규화한 이유의 sha256 앞 8자다
+export function dropRepeatSlug(note: string): string {
+  const hash = createHash('sha256').update(normTopic(note)).digest('hex').slice(0, 8)
+  return `knowledge-drop-${hash}`
 }
 
 export function kindOf(candidate: Candidate): Kind | null {

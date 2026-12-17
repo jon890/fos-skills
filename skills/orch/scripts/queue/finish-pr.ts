@@ -159,7 +159,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
-import { markFinishStarted } from '../lib/queue/finish-marks.ts'
+import { markFinishStarted, markMergedAt } from '../lib/queue/finish-marks.ts'
 import { recordUnmatched } from '../lib/board/board-unmatched.ts'
 import { featureMergePlan, isFeatureItem } from '../core/feature-stages.ts'
 import { advanceProblem, featureAdvance, hasFeaturePr, rowChangeLines, type FeatureAdvance } from '../lib/board/feature-advance.ts'
@@ -918,6 +918,11 @@ async function finish(args: Args, repo: string): Promise<number> {
   if (merged === null) return fail()
   const { merge, branch } = merged
   log(`PR ${args.pr} 머지됨 ${merge.slice(0, 9)} (${branch})`)
+  try {
+    markMergedAt(repo, args.pr)
+  } catch (error) {
+    log(`머지 시각을 남기지 못했다: ${(error as Error).message}`)
+  }
 
   // 보드 항목을 워크트리 이름으로도 찾는다. 정리가 워크트리를 지우므로 그 전에 읽는다
   const worktree = branch ? worktreePath(repo, branch) : null

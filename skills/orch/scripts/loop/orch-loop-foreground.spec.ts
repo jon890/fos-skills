@@ -4,13 +4,13 @@
 // 신호와 --repo 폴더 삭제로 끝낼지와 그때의 정리 차례는 orch-loop-process.spec.ts 가 본다. 틱 자식이 별도 프로세스라 그 안의 동기 조회가 부모를 막지 않는 것은 운영체제 동작으로 보고 테스트하지 않는다.
 
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { describe, test } from 'node:test'
 import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
 import { inProcessTick } from '../../tests/helpers/loop-inproc.ts'
-import { config, events, logText, loop, loopState, orchFile, repo, script, tmp, useLoopHarness } from '../../tests/helpers/loop-harness.ts'
+import { config, events, logText, loop, loopState, once, orchFile, repo, script, tmp, useLoopHarness } from '../../tests/helpers/loop-harness.ts'
 import type { Json, Result } from '../../tests/helpers/loop-harness.ts'
 import type { TickRunner } from './lifecycle.ts'
 
@@ -100,6 +100,12 @@ describe('틱의 실패', () => {
     const watch = JSON.parse(readFileSync(join(tmp, 'machine', 'model-watch.json'), 'utf8'))
     assert.deepEqual(watch.found, ['gpt-6.2-astra'])
     assert.deepEqual(watch.repos[repo].announced, ['gpt-6.2-astra'])
+    assert.ok(existsSync(join(tmp, 'machine', 'routing-policy.json')) || /ROUTING-POLICY-FAIL/.test(logText()))
+  })
+
+  test('--once 는 routing-policy.json 을 만들지 않는다', async () => {
+    await once()
+    assert.equal(existsSync(join(tmp, 'machine', 'routing-policy.json')), false)
   })
 })
 

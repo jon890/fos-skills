@@ -19,15 +19,16 @@
 //     4. 남은 일 재확인: 2 와 같은 조회를 정리가 끝난 뒤 다시 한다. 정리 도중 생기거나 끝난 일도 여기서 잡는다
 //     5. 루프: 이 Run 의 등록이나 옛 루프가 없으면 ABSENT, Run 이 없는데 루프가 돌면 UNBOUND, 남은 일이 있고 --force 가 없으면 BUSY,
 //        아니면 loop/lifecycle.ts 의 stopRun 결과를 STOPPED, LEFT, ABSENT, FAILED 로 바꾼다
-//     6. 보고(session/report.ts): 보드 대기, 외부 대기, 승인 대기, 판정할 개선 후보, 열린 PR, 지식 점검을 정리 뒤 상태에서 읽는다. 루프 판정에는 쓰지 않는다
+//     6. 보고(session/report.ts): 보드 대기, 외부 대기, 승인 대기, 판정할 개선 후보, 열린 PR, 지식 점검을 정리 뒤 상태에서 읽는다. 루프 판정에는 쓰지 않는다.
+//        오늘 끝낸 일(doneTodaySection)은 다른 Run의 남은 일 뒤에 찍는다. 이 묶음의 읽기 실패는 종료 코드에 넣지 않는다
 //
 // 출력(stdout, 이 순서로 한 번씩): [남은 일], [오류, 끊김 worker], [정리 결과], [루프 상태], [보드 대기], [외부 대기], [승인 대기],
-//     [판정할 개선 후보], [열린 PR], [지식 점검], [다른 Run의 남은 일].
+//     [판정할 개선 후보], [열린 PR], [지식 점검], [다른 Run의 남은 일], [오늘 끝낸 일].
 //     항목은 `- ` 로 시작하고, 빈 묶음은 `- 없음`, 읽기 실패는 `- 확인 실패: <이유>` 다. 루프 상태의 첫 항목이 판정 낱말이다
 //
 // 종료 코드:
 //     0  STOPPED, LEFT, ABSENT
-//     1  조회, 정리, 종료, 보고 가운데 실패가 있다(루프 상태는 실제 상태나 FAILED <이유>). 지식 점검 묶음의 읽기 실패는 세지 않는다
+//     1  조회, 정리, 종료, 보고 가운데 실패가 있다(루프 상태는 실제 상태나 FAILED <이유>). 지식 점검 묶음과 오늘 끝낸 일 묶음의 읽기 실패는 세지 않는다
 //     2  사용법 오류(stderr)
 //     3  BUSY. 부른 Run 의 남은 일 때문에 루프를 끄지 않았다
 //     4  UNBOUND. 루프가 도는데 세션이 Run 에 묶이지 않았다
@@ -47,7 +48,7 @@ import { processes } from '../lib/queue/queue-process.ts'
 import { stopRun, type RunStopResult } from '../loop/lifecycle.ts'
 import { SWEEP_TIMEOUT_MS } from '../loop/steps/shared.ts'
 import { procText, processWork, runWork, workerText, type OpenBranches, type ProcLine } from './remaining.ts'
-import { readReport, type ReportSection } from './report.ts'
+import { DONE_TODAY_TITLE, doneTodaySection, readReport, type ReportSection } from './report.ts'
 
 const USAGE = '사용법: session-wrapup.ts --repo DIR [--force]'
 
@@ -57,6 +58,8 @@ export type Deps = {
   sweep?: (repo: string, run: string | null) => Promise<SweepResult>
   stop?: (repo: string, run: string) => Promise<RunStopResult>
   report?: (repo: string) => Promise<ReportSection[]>
+  // 없으면 doneTodaySection. 이 결과가 실패를 표시하거나 예외를 던져도 종료 코드에 넣지 않는다
+  doneToday?: (repo: string) => ReportSection
 }
 
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
@@ -226,9 +229,15 @@ export async function main(argv: string[], deps: Deps = {}): Promise<number> {
   else if (ownBusy && !values.force) loop = { line: 'BUSY 남은 일 때문에 루프를 끄지 않았다', code: 3 }
   else loop = stopLine(await (deps.stop ?? stopRun)(repo, run), repo)
 
-  // 6. 보고. 정리와 루프 종료 뒤 상태를 읽는다
+  // 6. 보고. 정리와 루프 종료 뒤 상태를 읽는다. 오늘 끝낸 일은 실패해도 종료 코드를 바꾸지 않는다
   const report = await (deps.report ?? ((dir: string) => readReport(dir)))(repo)
   const reportFailed = report.some((one) => one.failed)
+  let today: ReportSection
+  try {
+    today = (deps.doneToday ?? doneTodaySection)(repo)
+  } catch (error) {
+    today = { title: DONE_TODAY_TITLE, items: [`확인 실패: ${oneLine((error as Error).message)}`], failed: false }
+  }
 
   section('남은 일', own)
   section('오류, 끊김 worker', stopped)
@@ -236,6 +245,7 @@ export async function main(argv: string[], deps: Deps = {}): Promise<number> {
   section('루프 상태', [loop.line])
   for (const one of report) section(one.title, one.items)
   section('다른 Run의 남은 일', others)
+  section(today.title, today.items)
   if (loop.code === 1 || ownFailed !== null || otherFailed || swept.code !== 0 || reportFailed) return 1
   return loop.code
 }

@@ -20,7 +20,8 @@
 //            Codex 캐시의 스킬 Markdown 을 각각 1초까지 보고, 검색에 실패한 위치는 건너뛴다.
 //            --fix 는 맥락 문서 저장소의 틀린 쪽(<층>/<층 안의 파일>)을 고칠 사실이다. 종류가 기존 쪽 고침이 된다. 둘은 함께 주지 않는다
 //     list   한 줄에 후보 하나를 `<id>\t<종류>\t<층>\t<상태 칸>\t<주제>` 로 id 순서대로 낸다. --open 이면 보류, 후보, 보냄만 낸다
-//     set    상태를 바꾼다. 보류와 후보와 보냄은 뺌으로, 보냄과 저장소 문서 후보, 자기 세션에서 직접 처리할 본문에 든 후보는 넘김으로 바꿀 수 있다. --note 는 이유나 PR 주소다
+//     set    상태를 바꾼다. 보류와 후보와 보냄은 뺌으로, 보냄과 저장소 문서 후보, 자기 세션에서 직접 처리할 본문에 든 후보는 넘김으로 바꿀 수 있다. --note 는 이유나 PR 주소다.
+//            뺌의 이유가 이미 뺀 후보와 같으면 스킬 개선 후보를 하나 만든다. 같은 이유 비교는 references/knowledge-candidates.md 가 소유한다
 //     bundle 아침 처리(orch night morning)와 같은 묶음 단계를 혼자 돌린다. 보낸 결과를 먼저 읽고, 오늘(06시 경계) 묶음 본문을
 //            previews/knowledge-<날짜>/bundle.md 에 쓴다. --rebuild 는 오늘 묶음을 지금 후보로 다시 만든다. 메인 코디네이터만 부른다
 //     send   승인된 묶음 카드 knowledge-<날짜> 를 확인하고 빼지 않은 후보를 맥락 문서 저장소 메인에 요청 하나로 보낸다.
@@ -45,6 +46,7 @@
 //     KNOWLEDGE-LAYER <값> <허용 목록>          설정 knowledge.layers 밖의 층이다. 적지 않았다
 //     KNOWLEDGE-MISSING <칸>                   층, 주제, 사실 가운데 빈 칸이 있다
 //     KNOWLEDGE-SET <id> <상태 칸>             set 이 바꿨다
+//     KNOWLEDGE-CRITERIA <slug>                같은 뺀 이유로 스킬 개선 후보를 새로 만들었다. stderr. 파일이 이미 있으면 내지 않는다
 //     KNOWLEDGE-BUNDLE <날짜> <본문 경로> <개수>  묶음을 만들었다. 코디네이터가 content-preview 로 카드를 올린다
 //     KNOWLEDGE-BUNDLED <날짜>                 오늘 카드까지 올라갔다
 //     KNOWLEDGE-REBUILD-REFUSED <날짜>          승인 뒤라 다시 만들지 않았다(1)
@@ -99,6 +101,7 @@ const USAGE = [
   '출처가 비면 보류로 남고 넘기지 않는다. 비밀값과 이메일 주소는 적지 않는다. 사람 이름 대신 역할을 쓴다.',
   '이 저장소 문서가 원본인 사실은 --repo-doc 에 그 문서 경로를 준다. 맥락 문서의 틀린 쪽은 --fix 에 그 쪽 경로를 주고 --fact 에 맞는 사실을 적는다.',
   '후보는 주 checkout 의 orch 루트에 쌓인다.',
+  '뺌의 --note 가 이미 뺀 후보의 이유와 같으면 스킬 개선 후보를 하나 만든다. 비교는 references/knowledge-candidates.md 를 본다.',
 ].join('\n')
 
 const OPTIONS = {
@@ -327,6 +330,7 @@ function set(repo: string, values: Values): number {
     return 1
   }
   out(`KNOWLEDGE-SET ${result.id} ${result.value}`)
+  if (result.criteria) process.stderr.write(`KNOWLEDGE-CRITERIA ${result.criteria}\n`)
   return 0
 }
 

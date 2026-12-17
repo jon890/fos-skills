@@ -3,7 +3,7 @@
 // 묶음 순서와 루프 상태 줄과의 관계는 session-wrapup.spec.ts 가 본다.
 
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe } from 'node:test'
 import { test } from '../../tests/helpers/repo-path-test.ts'
@@ -14,7 +14,7 @@ import { withRun, type RunResult } from '../lib/proc.ts'
 import { pathOf } from '../lib/paths.ts'
 import type { FeedbackRepo } from '../lib/records/feedback-loop.ts'
 import { render } from '../lib/records/feedback.ts'
-import { readReport, REPORT_TITLES, type ReportDeps, type ReportSection } from './report.ts'
+import { doneTodaySection, readReport, REPORT_TITLES, type ReportDeps, type ReportSection } from './report.ts'
 import { render as renderKnowledge } from '../core/knowledge.ts'
 import { localDate } from '../lib/records/study.ts'
 
@@ -298,5 +298,168 @@ describe('세션 마무리의 지식 점검 묶음', () => {
       },
     })
     assert.deepEqual(got['지식 점검'], { items: ['오늘 적힌 지식 후보 없음', '옮기지 않은 지식 파일: 확인 실패: 옮김 기록이 깨졌다', ...KNOWLEDGE_TAIL], failed: false })
+  })
+})
+
+const NOW = new Date('2026-12-17T10:00:00+09:00')
+const TODAY = '2026-12-17T09:00:00+09:00'
+const BEFORE_BOUNDARY = '2026-12-17T05:30:00+09:00'
+const YESTERDAY = '2026-12-16T15:00:00+09:00'
+
+function finish(number: number, at: string): void {
+  const file = join(pathOf('queue', repo), `finish-${number}.out`)
+  write(file, `21:38 PR ${number} 머지됨 abc\nFINISH-DONE\n`)
+  const when = new Date(at)
+  utimesSync(file, when, when)
+}
+
+function stamp(number: number, at: string): void {
+  const iso = new Date(at).toISOString().replace(/\.\d{3}Z$/, 'Z')
+  write(join(pathOf('state', repo), 'merged-at', String(number)), `${iso}\n`)
+}
+
+function requestRecord(number: number, title: string, state: string, at: string, historyState = state): void {
+  write(join(pathOf('state', repo), 'requests', `R${number}.json`), {
+    id: `R${number}`,
+    number,
+    title,
+    state,
+    from: { repo, run: null },
+    updated_at: at,
+    history: [{ at, state: historyState, reason: null, run: null }],
+  })
+}
+
+function todaySection(now: Date = NOW): ReportSection {
+  return withGitTop(
+    () => repo,
+    () => doneTodaySection(repo, { now }),
+  )
+}
+
+describe('세션 마무리의 오늘 끝낸 일', () => {
+  test('06시 이후에 끝난 보드 항목, 오늘 확인된 머지, 오늘 완료나 실패로 회신한 요청만 순서대로 낸다', () => {
+    write(boardFile(), {
+      items: [
+        { id: 'doc-only', title: '문서만 끝냄', status: 'done', stepAt: TODAY },
+        { id: 'still-wait', title: '대기 항목', status: 'wait', stepAt: TODAY },
+        { id: 'doing-item', title: '진행 중', status: 'doing', stepAt: TODAY },
+        { id: 'yesterday-done', title: '어제 끝', status: 'done', stepAt: YESTERDAY },
+        { id: 'no-stamp', title: '시각 없음', status: 'done' },
+        { id: 'bad-stamp', title: '시각 아님', status: 'done', stepAt: '어제' },
+        { id: 'before-boundary', title: '06시 전', status: 'done', stepAt: BEFORE_BOUNDARY },
+        { id: 'fair', title: '여러 PR', status: 'done', stepAt: TODAY, 'merged-pr': '10, 11, 12' },
+        { id: 'solo', title: '파일 없는 머지', status: 'done', stepAt: TODAY, 'merged-pr': 13 },
+        { id: 'old-merge', title: '어제 머지', status: 'done', stepAt: TODAY, 'merged-pr': 14 },
+        { id: 'still', title: '진행 중 머지', status: 'wait', stepAt: TODAY, 'merged-pr': 15 },
+        { id: 'restarted', title: '다시 연 마무리', status: 'done', stepAt: TODAY, 'merged-pr': 16 },
+        { id: 'boundary', title: '경계 직후', status: 'done', stepAt: '2026-12-17T06:30:00+09:00' },
+      ],
+    })
+    stamp(12, TODAY)
+    finish(10, YESTERDAY)
+    finish(14, YESTERDAY)
+    finish(15, TODAY)
+    stamp(16, YESTERDAY)
+    finish(16, TODAY)
+    requestRecord(2, '둘째 요청', 'done', TODAY)
+    requestRecord(1, '첫째\n요청', 'failed', TODAY)
+    requestRecord(9, '거절한 요청', 'rejected', TODAY)
+    requestRecord(4, '어제 요청', 'done', YESTERDAY)
+    requestRecord(5, '이력 없는 완료', 'done', TODAY, 'sent')
+    write(join(pathOf('state', repo), 'requests', 'R6.json'), {
+      id: 'R6',
+      number: 6,
+      title: '어제 닫고 오늘 고친 요청',
+      state: 'done',
+      from: { repo, run: null },
+      updated_at: TODAY,
+      history: [{ at: YESTERDAY, state: 'done', reason: null, run: null }],
+    })
+    const got = todaySection()
+    assert.equal(got.failed, false)
+    assert.equal(got.title, '오늘 끝낸 일')
+    assert.deepEqual(got.items, [
+      'doc-only 문서만 끝냄',
+      'fair 여러 PR',
+      'solo 파일 없는 머지',
+      'old-merge 어제 머지',
+      'restarted 다시 연 마무리',
+      'boundary 경계 직후',
+      '#12 여러 PR',
+      '#13 파일 없는 머지',
+      'REQ1 「첫째 요청」',
+      'REQ2 「둘째 요청」',
+      'REQ5 「이력 없는 완료」',
+    ])
+  })
+
+  test('지금이 한국 시간 06시 전이면 그 전날 06시 이후에 끝난 일만 오늘로 본다', () => {
+    write(boardFile(), {
+      items: [
+        { id: 'night', title: '새벽 전에 끝남', status: 'done', stepAt: '2026-12-17T01:00:00+09:00', 'merged-pr': 21 },
+        { id: 'morning', title: '아침 이후', status: 'done', stepAt: '2026-12-17T07:00:00+09:00', 'merged-pr': 22 },
+      ],
+    })
+    stamp(21, '2026-12-17T01:00:00+09:00')
+    stamp(22, '2026-12-17T07:00:00+09:00')
+    requestRecord(7, '새벽 요청', 'done', '2026-12-17T01:00:00+09:00')
+    requestRecord(8, '아침 요청', 'failed', '2026-12-17T07:00:00+09:00')
+    const got = todaySection(new Date('2026-12-17T05:00:00+09:00'))
+    assert.deepEqual(got.items, ['night 새벽 전에 끝남', '#21 새벽 전에 끝남', 'REQ7 「새벽 요청」'])
+  })
+
+  test('보드와 머지 큐 폴더를 읽지 못해도 읽은 요청은 남기고 확인 실패를 더하며 실패로 세지 않는다', () => {
+    write(boardFile(), '{ 깨진 json')
+    write(pathOf('queue', repo), '폴더가 아님')
+    requestRecord(3, '남은 요청', 'done', TODAY)
+    const got = todaySection()
+    assert.equal(got.failed, false)
+    assert.equal(got.items[0], 'REQ3 「남은 요청」')
+    assert.match(got.items[1], /^확인 실패: 보드를 읽지 못했다: /)
+    assert.equal(got.items[2], '확인 실패: 머지 큐 로그를 읽지 못했다: 머지 큐 폴더가 폴더가 아니다')
+    assert.equal(got.items.length, 3)
+  })
+
+  test('머지 시각 폴더가 파일이거나 안의 시각을 읽지 못하면 확인 실패를 더하고 실패로 세지 않는다', () => {
+    write(join(pathOf('state', repo), 'merged-at'), '폴더가 아님')
+    const asFile = todaySection()
+    assert.equal(asFile.failed, false)
+    assert.deepEqual(asFile.items, ['확인 실패: 머지 시각을 읽지 못했다: 머지 시각 폴더가 폴더가 아니다'])
+  })
+
+  test('머지 시각 파일의 내용이 시각이 아니면 그 번호는 빼고 확인 실패를 더한다', () => {
+    stamp(12, TODAY)
+    write(join(pathOf('state', repo), 'merged-at', '18'), '어제\n')
+    const got = todaySection()
+    assert.equal(got.failed, false)
+    assert.deepEqual(got.items, ['#12', '확인 실패: 머지 시각을 읽지 못했다: 18: 시각이 아니다'])
+  })
+
+  test('깨진 요청 기록은 확인 실패로 알리고 나머지 요청은 남긴다', () => {
+    requestRecord(3, '남은 요청', 'done', TODAY)
+    write(join(pathOf('state', repo), 'requests', 'R8.json'), '{ 깨진')
+    const got = todaySection()
+    assert.equal(got.failed, false)
+    assert.equal(got.items[0], 'REQ3 「남은 요청」')
+    assert.match(got.items[1], /^확인 실패: 요청 기록을 읽지 못했다: /)
+    assert.equal(got.items.length, 2)
+  })
+
+  test('끝낸 일이 없으면 빈 목록이고 gh 를 부르지 않는다', () => {
+    let sawGh = false
+    const got = withGitTop(
+      () => repo,
+      () =>
+        withRun(
+          (argv) => {
+            if (basename(argv[0]) === 'gh') sawGh = true
+            return { code: 0, stdout: '', stderr: '', timedOut: false }
+          },
+          () => doneTodaySection(repo, { now: NOW }),
+        ),
+    )
+    assert.deepEqual(got, { title: '오늘 끝낸 일', items: [], failed: false })
+    assert.equal(sawGh, false)
   })
 })

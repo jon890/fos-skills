@@ -13,6 +13,7 @@ import { basename, join } from 'node:path'
 import { withFileLock } from '../../../../../modules/file-lock.ts'
 import type { LockOptions } from '../../../../../modules/file-lock.ts'
 import { lineBody, lineProblem, MAX_BODY } from '../../../../../extensions/work-board/hooks/line-rules.js'
+import { requestDisplayName } from '../../../../../extensions/work-board/hooks/request-tag.js'
 import { prNumbers } from '../../core/board.ts'
 import { boardWorkerRows } from '../../core/board-workers.ts'
 import { boardIds, canFinishScope, isClosed, nextRequestState, replyKind, replyTarget, REQUEST_STATES } from '../../core/main-coordinator.ts'
@@ -199,6 +200,26 @@ export function readRequest(repo: string, number: number): RequestRecord | null 
   }
 }
 
+// 오늘 끝낸 일 목록용이다. 파일이 없으면 record 가 null 이다. 읽기, JSON, 기본 형식이 실패하면 error 에 이유를 담고 예외를 던지지 않는다
+export function readRequestReport(repo: string, number: number): { record: RequestRecord | null; error: string | null } {
+  const file = recordFile(repo, number)
+  let raw: string
+  try {
+    raw = readFileSync(file, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { record: null, error: null }
+    return { record: null, error: `${file}: ${(error as Error).message}` }
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch (error) {
+    return { record: null, error: `${file}: ${(error as Error).message}` }
+  }
+  if (!valid(parsed)) return { record: null, error: `요청 기록이 손상됐다: ${file}` }
+  return { record: parsed, error: null }
+}
+
 export function readRequestStrict(repo: string, number: number): RequestRecord | null {
   const file = recordFile(repo, number)
   let raw: string
@@ -372,7 +393,7 @@ export function requestText(record: RequestRecord): string {
   // 지식 묶음 요청은 결과 요약이 후보별 회신 자리라 지식 점검을 하지 않는다
   const knowledge = isKnowledgeDelivery(record.delivery_id) ? '' : ' --knowledge <후보 id> 나 --no-knowledge "<이유>"'
   return [
-    `${repoName(record.from.repo)} 의 ${runLabel(record)} 이 ${repoName(record.repo)} 에 새 요청을 보냈다(${requestLabel(record)}): 「${record.title}」`,
+    `${repoName(record.from.repo)} 의 ${runLabel(record)} 이 ${repoName(record.repo)} 에 새 요청을 보냈다: ${requestName(record)}`,
     '',
     record.body,
     '',
@@ -452,7 +473,7 @@ function syncBoards(record: RequestRecord): { record: RequestRecord; outcomes: B
   const fromFile = record.board.from ? realPath(boardPath(record.from.repo)) : null
   const pending = record.board.pending ?? []
   const recover = record.delivery_id !== undefined
-  // 제목은 요청 제목 그대로다. 보낸 곳과 번호는 칸과 항목 id 로 남기고 보드 창(work-board 의 hooks/request-tag.js)이 「[보낸 곳 요청] 제목 · 요청 46」 으로 그린다
+  // 저장하는 제목은 요청 제목 그대로다. 보낸 곳과 번호는 칸과 항목 id 로 남기고 보드 창이 requestDisplayName 으로 그린다
   const to =
     !recover || pending.includes('to')
       ? writeItem(
@@ -502,14 +523,11 @@ export function replyPlan(record: RequestRecord): { target: string; unreachable:
   return { target, unreachable: main.kind === 'none' ? `보낸 Run ${record.from.run} 이 끝났고 ${repoName(record.from.repo)} 에 메인이 없다. ${fallback}` : null }
 }
 
-// 사람이 읽는 번호 「요청 46」 이다. 명령 인자와 기록 파일 이름은 R46 을 그대로 쓴다
-export function requestLabel(record: Pick<RequestRecord, 'number'>): string {
-  return `요청 ${record.number}`
-}
-
-// 사람에게 전하는 요청 이름 「요청 46 「보드 단계 정리」」 이다. 명령 출력 줄 끝과 보고에 쓴다
+// 사람에게 전하는 요청 이름 「REQ46 「보드 단계 정리」」 이다. 꼴은 work-board 의 requestDisplayName 하나다.
+// 명령 출력 줄 끝과 알림 본문이 이 함수를 쓴다. 알림 제목과 보드 창은 requestDisplayName 을 직접 쓴다.
+// 명령 인자와 기록 파일 이름은 R46 을 그대로 쓴다
 export function requestName(record: Pick<RequestRecord, 'number' | 'title'>): string {
-  return `${requestLabel(record)} 「${record.title}」`
+  return requestDisplayName(record.number, record.title)
 }
 
 const NOTICE_WORDS: Record<string, [string, string]> = {
@@ -525,12 +543,12 @@ const NOTICE_WORDS: Record<string, [string, string]> = {
 }
 const SUBJECT_MAX = 120
 
-// 알림 제목. 「새 요청 · ai-analysis 가 보냄 · 「보드 단계 정리」 (요청 46)」 꼴이다.
+// 알림 제목. 「새 요청 · ai-analysis 가 보냄 · REQ46 「보드 단계 정리」」 꼴이다.
 // 새 요청은 보낸 저장소, 답과 답 없음 알림은 받은 저장소가 주어다. 길면 제목만 줄인다
 export function noticeSubject(kind: string, record: Pick<RequestRecord, 'number' | 'title' | 'repo' | 'from'>): string {
   const [head, verb] = NOTICE_WORDS[kind] ?? [kind, '보냄']
   const who = repoName(kind === 'REQUEST' || kind === 'REQUEST-SCOPE-PROPOSED' ? record.from.repo : record.repo)
-  const build = (title: string) => `${head} · ${who} 가 ${verb} · 「${title}」 (${requestLabel(record)})`
+  const build = (title: string) => `${head} · ${who} 가 ${verb} · ${requestDisplayName(record.number, title)}`
   const full = build(record.title)
   if ([...full].length <= SUBJECT_MAX) return full
   const room = Math.max(1, SUBJECT_MAX - [...build('')].length - 1)
@@ -597,11 +615,7 @@ function lockRequest<T>(repo: string, number: number, work: () => T): T {
 
 function replyText(record: RequestRecord, state: RequestState, reason: string | null): string {
   const section = (state === 'done' || state === 'failed') && record.knowledge ? [SECTION_TITLE, ...record.knowledge.lines.map((line) => `- ${line}`)] : []
-  return [
-    `${repoName(record.repo)} 에 보낸 ${requestLabel(record)}(「${record.title}」)이 ${stateWord(state)} 상태가 됐다.${reason ? ` 이유: ${reason}` : ''}`,
-    ...section,
-    `받은 저장소: ${record.repo}`,
-  ].join('\n')
+  return [`${repoName(record.repo)} 에 보낸 ${requestName(record)}이 ${stateWord(state)} 상태가 됐다.${reason ? ` 이유: ${reason}` : ''}`, ...section, `받은 저장소: ${record.repo}`].join('\n')
 }
 
 type Closing = { ok: true; lines: string[] | null; warning?: string } | { ok: false; code: 2 | 4; line: string }

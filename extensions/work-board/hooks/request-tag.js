@@ -1,8 +1,9 @@
-// 메인 사이 요청(orch request)의 보드 항목을 「[보낸 저장소 요청] 제목 · 요청 46」 꼴로 보이게 읽는다.
+// 메인 사이 요청(orch request)의 보드 항목을 「[보낸 저장소 요청] REQ46 「제목」」 꼴로 보이게 읽는다.
 // 새 항목은 칸에서 읽는다. request-from 은 받는 쪽 항목의 보낸 저장소 이름, request-to 는 보낸 쪽 항목의 받는 저장소 이름이다.
-// 번호는 항목 id(req-<받는 저장소 이름>-<n>, 옛 id req-<n>)의 끝 숫자다. 제목은 요청 제목 그대로다.
+// 번호는 항목 id(req-<받는 저장소 이름>-<n>, 옛 id req-<n>)의 끝 숫자다. 저장하는 제목은 요청 제목 그대로다.
 // 옛 항목은 제목 「요청 R46: <제목> (<보낸 저장소>)」 와 「<받는 저장소> 요청 R46 기다림: <제목>」 에서 읽는다.
 // 요청 항목이 아니면 null 이다.
+// 사람이 읽는 이름 REQ<n> 「<제목>」 은 requestDisplayName 하나다. orch 의 requestName 도 이 함수를 부른다.
 
 const ID = /^req-(?:.+-)?(\d+)$/
 const OLD_TO = /^요청 R(\d+): (.+?)(?: \(([^()\s]+)\))?$/
@@ -36,6 +37,7 @@ function tagOf(from, to) {
   return null
 }
 
-export function requestNumberText(number) {
-  return '요청 ' + number
+// 사람이 읽는 요청 이름. 명령 줄, 알림, 보드 창이 이 문자열만 쓴다. 기록 파일 R<n>.json 과 항목 id 는 바꾸지 않는다.
+export function requestDisplayName(number, title) {
+  return 'REQ' + number + ' 「' + title + '」'
 }

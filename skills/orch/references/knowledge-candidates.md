@@ -11,7 +11,14 @@
 | --- | --- | --- |
 | 지식 후보 | 코드, 문서, 업무, 위키를 읽어도 알 수 없고 몇 달 뒤에도 맞는 사실. 예: "배포 서버의 DNS 설정은 운영 담당에게 요청해야 바뀐다" | `orch knowledge add` |
 | 공부 후보 | 저장소 밖에서도 통하는 일반 기술 개념. 기준은 [`study-candidates.md`](study-candidates.md) | `orch study add` |
-| 스킬 개선 후보 | 스킬과 orch 의 동작 문제. 기준은 [`feedback-review.md`](feedback-review.md) | `orch feedback add` |
+| 스킬 개선 후보 | 스킬과 orch 의 동작 문제. 외부 시스템이나 CLI 의 동작이라도, 그 사실을 읽어야 하는 쪽이 특정 스킬이나 도구 하나이면 지식 후보가 아니라 그 문서 고침이다. 기준은 [`feedback-review.md`](feedback-review.md) | `orch feedback add` |
+
+그 문서 고침은 스킬 개선 후보이거나, 그 저장소 문서의 PR 이다.
+
+지식 후보에서 빼 그 문서로 보낸 예:
+
+- Dooray 활동 피드의 일정 초대와 취소 메일. dooray CLI 의 알려진 한계라 그 도구 문서에 남긴다.
+- Falcon Scope 예외 설정이 비밀값 탐지에만 적용된다. falcon-scope 스킬 문서에 둔다.
 
 일시적인 상태와 실측 수치, 저장소나 스킬 문서에 있는 내용, 설정 값, 업무 틀에서 알 수 있는 내용은 후보에서 뺀다.
 한 발견이 둘에 걸리면 각 기준에 맞는 부분을 따로 적는다.
@@ -84,6 +91,8 @@ orch knowledge add --layer team --topic "배포 서버의 DNS 설정 변경" --f
 orch knowledge set --id <id> --status 뺌 --note "<이유>"
 orch knowledge set --id <id> --status 넘김 --note "<PR 주소>"
 ```
+
+`뺌` 의 이유가 반복되면 스킬 개선 후보가 하나 생긴다. 이미 `뺌` 인 다른 후보의 이유와 이번 `--note` 를 비교한다. 빈칸을 하나로 줄이고, 앞뒤 빈칸을 떼고, 소문자로 맞추고, 한글 정규화 차이를 무시한다. 주제를 같은지로 볼 때와 같이 맞춘다. 이유의 뜻은 풀지 않는다. 같은 이유가 이미 하나 있으면 `orch feedback add` 와 같은 꼴로 스킬 개선 후보를 하나 만든다. 파일 이름은 `knowledge-drop-` 뒤에 그 이유의 해시 앞 8자다. 그 파일이 있으면 다시 만들지 않는다. 새로 만든 때만 stderr 에 `KNOWLEDGE-CRITERIA <slug>` 를 낸다. stdout 의 `KNOWLEDGE-SET` 줄은 그대로다. `넘김` 은 세지 않는다.
 
 ## 설정
 

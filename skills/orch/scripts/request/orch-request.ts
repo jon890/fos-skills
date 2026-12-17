@@ -26,7 +26,7 @@
 //             번호를 잡고 기록을 sent 로 쓴 뒤 메인 Run 에 REQUEST 메시지를 보낸다. Orca 가 거절하면 기록을 지우고 REQUEST-SEND-FAIL 과 1.
 //             시간 초과나 영수증 id 가 없으면 기록을 delivery_state pending 으로 남기고 REQUEST-SEND-UNCONFIRMED 와 1. 받는 저장소 루프가 다시 확인한다.
 //             성공하면 양쪽 보드 항목을 쓰고 REQUEST-SENT <번호> repo=<받는 저장소> main=<메인 Run> [via=<저장소>] <요청 이름> 과 0.
-//             <요청 이름> 은 사람이 읽는 「요청 <n> 「<제목>」」 이다(lib/coordinator/requests.ts 의 requestName). 답과 list 줄도 끝에 같은 이름을 붙인다.
+//             <요청 이름> 은 사람이 읽는 「REQ<n> 「<제목>」」 이다(lib/coordinator/requests.ts 의 requestName). 답과 list 줄도 끝에 같은 이름을 붙인다.
 //     send --notice
 //             답을 기다리지 않는 알림이다. 받는 메인을 찾는 단계와 그 실패 줄은 send 와 같다. 번호, 기록, 보드 항목을 만들지 않고
 //             메인 Run 에 REQUEST-NOTICE 메시지만 보낸다(lib/coordinator/requests.ts 의 sendNotice). 기록이 없어 답 없음 알림과 재전송도 없다.
