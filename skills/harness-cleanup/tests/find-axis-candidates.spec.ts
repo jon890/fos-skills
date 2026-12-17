@@ -136,7 +136,7 @@ describe('설정 키', () => {
 
   test('환경 변수 키가 있으면 그 줄을 근거로 하고 값은 출력하지 않는다', () => {
     const settings = '{\n  "env": {\n    "FOO": "super-secret-value"\n  }\n}\n'
-    const { done } = run({ 'rules.md': '환경 변수 `FOO` 를 셸에 넣지 않는다.\n', 'settings.json': settings }, ['--rules', 'rules.md', '--settings', 'settings.json'])
+    const { done } = run({ 'rules.md': '환경 변수 `FOO` 를 셸에 넣는다.\n', 'settings.json': settings }, ['--rules', 'rules.md', '--settings', 'settings.json'])
     assert.equal(done.code, 1)
     assert.match(done.stdout, new RegExp(`근거: settings.json:${lineOf(settings, '"FOO"')} 키 env\\.FOO`))
     assert.match(done.stdout, /판정: 제거\n안: 문장을 지운다\. env\.FOO 키가 있다/)
@@ -144,8 +144,25 @@ describe('설정 키', () => {
   })
 
   test('환경 변수 키가 없으면 만들라고 한다', () => {
-    const { done } = run({ 'rules.md': '환경 변수 `FOO` 를 셸에 넣지 않는다.\n', 'settings.json': EMPTY }, ['--rules', 'rules.md', '--settings', 'settings.json'])
+    const { done } = run({ 'rules.md': '환경 변수 `FOO` 를 셸에 넣는다.\n', 'settings.json': EMPTY }, ['--rules', 'rules.md', '--settings', 'settings.json'])
     assert.match(done.stdout, /판정: 추가\n안: env\.FOO 키를 만든다\n근거: settings.json 키 env\.FOO 없음/)
+  })
+
+  test('환경 변수 출력 금지는 키가 있어도 문장을 지우라고 하지 않는다', () => {
+    const settings = '{\n  "env": {\n    "API_TOKEN": "super-secret-value"\n  }\n}\n'
+    const { done } = run({ 'rules.md': '환경 변수 API_TOKEN 을 출력하지 않는다.\n', 'settings.json': settings }, ['--rules', 'rules.md', '--settings', 'settings.json'])
+    assert.equal(done.code, 1, done.stdout)
+    assert.equal(done.stdout.includes('문장을 지운다. env.API_TOKEN 키가 있다'), false)
+    assert.equal(done.stdout.includes('super-secret-value'), false)
+    assert.match(done.stdout, /판정: 보류\n안: env 키는 이 문장을 대신하지 않는다/)
+    assert.match(done.stdout, new RegExp(`근거: settings.json:${lineOf(settings, '"API_TOKEN"')} 키 env\\.API_TOKEN`))
+  })
+
+  test('환경 변수를 넣지 말라는 문장은 키가 없어도 만들라고 하지 않는다', () => {
+    const { done } = run({ 'rules.md': '환경 변수 `FOO` 를 셸에 넣지 않는다.\n', 'settings.json': EMPTY }, ['--rules', 'rules.md', '--settings', 'settings.json'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout.includes('env.FOO 키를 만든다'), false)
+    assert.match(done.stdout, /판정: 보류\n안: env 키는 이 문장을 대신하지 않는다\n근거: settings.json 키 env\.FOO 없음/)
   })
 
   test('권한 목록에 있는 경로를 금지하면 그 항목을 근거로 한다', () => {

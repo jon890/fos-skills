@@ -115,6 +115,8 @@ const GIT_HOOK_NAMES = [
 ]
 
 const PROHIBITION = /금지|읽지|쓰지\s*않|출력하지|막는다|허용하지|두지\s*않/
+const ENV_SET = /넣는다|넣어라|넣으라|둔다|두어라|설정한다|만든다|지정한다/
+const ENV_BLOCK = /출력하지|쓰지\s*않|넣지\s*않|사용하지|금지|노출하지|찍지\s*않|남기지\s*않/
 // 끄라는 말과 켜라는 말을 나눈다. 사용하지 와 비활성화 는 켜라는 말이 아니다. 저장만으로는 방향을 정하지 않는다.
 const MEMORY_OFF = /쓰지\s*않|사용하지\s*않|끄라고|끈다|꺼\s*둔|비활성|금지/
 const MEMORY_ON = /사용해|사용한다|사용하라|켜라고|켠다|켜\s*둔|(?<!비)활성화(?!하지)/
@@ -455,14 +457,16 @@ function candidatesOf(rules: { path: string; text: string }[], files: SettingsFi
           if (item) hit = { path: file.path, line: item.line }
         }
         const line = para.lines.find((item) => item.text.includes(name))?.n ?? para.lines[0].n
+        const evidence = hit ? `${hit.path}:${hit.line} 키 env.${name}` : `${files[0].path} 키 env.${name} 없음`
+        const asks = ENV_SET.test(text) && !ENV_BLOCK.test(text)
         found.push({
           file: rule.path,
           line,
           axis: '도구 대체',
-          verdict: hit ? '제거' : '추가',
-          action: hit ? `문장을 지운다. env.${name} 키가 있다` : `env.${name} 키를 만든다`,
-          evidence: hit ? `${hit.path}:${hit.line} 키 env.${name}` : `${files[0].path} 키 env.${name} 없음`,
-          grade: '도구 대체',
+          verdict: asks ? (hit ? '제거' : '추가') : '보류',
+          action: asks ? (hit ? `문장을 지운다. env.${name} 키가 있다` : `env.${name} 키를 만든다`) : 'env 키는 이 문장을 대신하지 않는다',
+          evidence,
+          grade: asks ? '도구 대체' : '추정',
         })
       }
       if (PROHIBITION.test(text)) {
