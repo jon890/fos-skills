@@ -69,7 +69,7 @@ export function assignRatios(candidates: RankedShare[], unrankedReceiver: Policy
   if (candidates.length === 0) return { status: 'withheld' }
   const shares = [...candidates].sort(compareCandidate)
   const explore = 0.1 / shares.length
-  const weighted = shares.filter((candidate) => ranked(candidate.rank))
+  const weighted = shares.filter((candidate): candidate is RankedShare & { rank: number } => ranked(candidate.rank))
   if (weighted.length === 0) {
     if (!unrankedReceiver || !shares.some((candidate) => sameCandidate(candidate, unrankedReceiver))) return { status: 'withheld' }
     return {
