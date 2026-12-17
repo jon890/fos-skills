@@ -7,7 +7,7 @@ import { collectCandidateObservations, type CandidateRecord, type RoutingCohorts
 import type { Prices } from '../../core/task-cost.ts'
 import { WATCH_MS } from '../../loop/model-watch.ts'
 import { loadModelPrices } from './model-prices.ts'
-import { assignRatios, buildCatalog, claudeMembership, nextDefault, refreshRoutingPolicy, type PolicyCandidate, type RankedShare, type StartRow } from './routing-policy.ts'
+import { assignRatios, buildCatalog, claudeMembership, collectStarts, nextDefault, refreshRoutingPolicy, type PolicyCandidate, type RankedShare, type StartRow } from './routing-policy.ts'
 
 const close = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) <= 1e-10, `${actual} 와 ${expected} 의 차가 1e-10 보다 크다`)
 
@@ -368,6 +368,50 @@ test('단가 파일이 없으면 읽기 실패로 보고 이전 스냅샷을 유
   assert.equal(again.calls.snapshot, 0)
   assert.equal(again.calls.prices, 0)
   assert.equal(again.lines[0], 'ROUTING-POLICY-FAIL 단가표를 읽지 못했다')
+})
+
+test('시작 이력은 홈이 아닌 저장소에서 ORCH_DIR 을 지운 뒤에 읽고 끝나면 되돌린다', () => {
+  const saved = process.env.ORCH_DIR
+  process.env.ORCH_DIR = '/tmp/shared-orch'
+  const seen: Array<{ path: string; dir: string | undefined }> = []
+  try {
+    const rows = collectStarts(
+      [
+        { path: '/repos/a', home: false },
+        { path: '/repos/b', home: true },
+      ],
+      (repo) => {
+        seen.push({ path: repo, dir: process.env.ORCH_DIR })
+        if (repo === '/repos/a') {
+          return [
+            { effective: { agent: 'claude', model: 'claude-opus-5-6', effort: 'high' }, account: 'acct-1' },
+            { effective: { agent: 'codex', model: 'gpt-6.3-sol', effort: 'medium' }, account: null },
+            { effective: { agent: 'claude', model: 'claude-haiku-5-5', effort: 'high', model_unverified: true }, account: null },
+          ]
+        }
+        return [{ effective: { agent: 'grok', model: 'grok-4.7-build', effort: 'high' }, account: null }]
+      },
+    )
+    assert.deepEqual(seen, [
+      { path: '/repos/a', dir: undefined },
+      { path: '/repos/b', dir: '/tmp/shared-orch' },
+    ])
+    assert.deepEqual(
+      rows.map((row) => `${row.agent} ${row.model} ${row.effort} ${row.account}`),
+      ['claude claude-opus-5-6 high acct-1', 'grok grok-4.7-build high null'],
+    )
+    assert.throws(
+      () =>
+        collectStarts([{ path: '/repos/a', home: false }], () => {
+          throw new Error('시작 이력을 읽지 못했다')
+        }),
+      /시작 이력을 읽지 못했다/,
+    )
+    assert.equal(process.env.ORCH_DIR, '/tmp/shared-orch')
+  } finally {
+    if (saved === undefined) delete process.env.ORCH_DIR
+    else process.env.ORCH_DIR = saved
+  }
 })
 
 test('단가 절이 없는 파일은 읽기 실패가 아니어서 빈 단가로 스냅샷을 쓴다', () => {

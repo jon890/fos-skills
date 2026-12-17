@@ -24,6 +24,7 @@
 // 재계산 시각부터 24시간이 지나기 전에는 단가, Codex 목록, 시작 기록, 순위 스냅샷을 읽지 않는다.
 // 그 시각이 지나면 Codex 목록 캐시와 계정 홈 캐시를 비운 뒤 목록을 다시 읽는다.
 // 단가 파일을 읽지 못하면 이전 스냅샷을 유지한다. 파일은 읽었는데 단가 절이 없으면 빈 단가로 계산한다.
+// 시작 이력은 추천 스냅샷과 같이 저장소마다 ORCH_DIR 을 가른다. 홈이 아닌 저장소는 그 값을 지운 뒤 읽는다.
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -39,7 +40,7 @@ import { selectedCodexAccount } from '../accounts/worker-account.ts'
 import { launchHistory } from '../launch/launch-history.ts'
 import { machineDir } from '../machine/machine.ts'
 import { modelPolicies } from '../spec/selection.ts'
-import { listRepos, recommendationSnapshot } from './dashboard-data.ts'
+import { listRepos, recommendationSnapshot, withRepoEnv } from './dashboard-data.ts'
 import { loadModelPrices } from './model-prices.ts'
 import { WATCH_MS } from '../../loop/model-watch.ts'
 import { log, oneLine } from '../../loop/steps/shared.ts'
@@ -459,10 +460,13 @@ function rowsOf(
   return rows
 }
 
-function defaultStarts(): StartRow[] {
+type StartLaunch = Pick<ReturnType<typeof launchHistory>[number], 'effective' | 'account'>
+
+// 홈이 아닌 저장소는 ORCH_DIR 을 지운 뒤 읽는다. 절대경로 ORCH_DIR 이 모든 저장소에 같게 적용되지 않게 한다.
+export function collectStarts(repos: Array<{ path: string; home: boolean }>, read: (repo: string) => StartLaunch[]): StartRow[] {
   const rows: StartRow[] = []
-  for (const repo of listRepos(null)) {
-    for (const launch of launchHistory(repo.path)) {
+  for (const repo of repos) {
+    for (const launch of withRepoEnv(repo.home, () => read(repo.path))) {
       const effective = launch.effective
       const model = effective?.modelId ?? effective?.model
       if (!effective || effective.model_unverified || !model) continue
@@ -471,6 +475,10 @@ function defaultStarts(): StartRow[] {
     }
   }
   return rows
+}
+
+function defaultStarts(): StartRow[] {
+  return collectStarts(listRepos(null), launchHistory)
 }
 
 function readStarts(input: RefreshInput): StartRow[] | null {

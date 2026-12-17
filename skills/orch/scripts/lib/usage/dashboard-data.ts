@@ -82,16 +82,20 @@ export function periodRange(period: Period, now: number): { current: Range; prev
   return { current: { from: -Infinity, until: now }, previous: null }
 }
 
-// 저장소마다 orch 루트를 고른다. home 만 그 셸의 ORCH_DIR 을 쓴다(머리 주석)
-function inRepo<T>(repo: Repo, fn: () => T): T {
+// 저장소마다 orch 루트를 고른다. home 만 그 셸의 ORCH_DIR 을 쓴다(머리 주석).
+export function withRepoEnv<T>(home: boolean, fn: () => T): T {
   const saved = process.env.ORCH_DIR
-  if (!repo.home) delete process.env.ORCH_DIR
+  if (!home) delete process.env.ORCH_DIR
   try {
     return fn()
   } finally {
     if (saved === undefined) delete process.env.ORCH_DIR
     else process.env.ORCH_DIR = saved
   }
+}
+
+function inRepo<T>(repo: Repo, fn: () => T): T {
+  return withRepoEnv(repo.home, fn)
 }
 
 type RepoLookup = Pick<Context, 'memo'> & { deadline?: number }
