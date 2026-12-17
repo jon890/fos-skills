@@ -136,5 +136,10 @@ describe('지식 묶음 전송 ID', () => {
     assert.equal(isKnowledgeDelivery('knowledge-2026-12-14'), false)
     assert.equal(isKnowledgeDelivery('feedback-2026-12-14-3'), false)
     assert.equal(isKnowledgeDelivery(undefined), false)
+    assert.equal(isKnowledgeDelivery('knowledge-2026-12-14-2-chat'), true)
+    assert.equal(isKnowledgeDelivery('knowledge-2026-12-14-3-42'), true)
+    for (const suffix of ['1-3', '02-3', '9007199254740992-3', '2-3-extra']) {
+      assert.equal(isKnowledgeDelivery(`knowledge-2026-12-14-${suffix}`), false)
+    }
   })
 })

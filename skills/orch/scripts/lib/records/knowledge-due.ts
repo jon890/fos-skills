@@ -13,6 +13,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { latest, parseFile } from '../../core/approvals.ts'
+import { parseBundleKey } from '../../core/knowledge-bundle-key.ts'
 import { isObject } from '../../core/json.ts'
 import { kindOf, parse } from '../../core/knowledge.ts'
 import { candidatesHash, type PayloadCandidate } from '../../core/knowledge-public.ts'
@@ -30,8 +31,6 @@ export type KnowledgeDay = {
   public?: PublicDay
 }
 export type KnowledgeState = { syncedOn: string | null; days: Record<string, KnowledgeDay> }
-
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
 // 진행 표시를 읽는다. 없으면 빈 표시다. JSON 이 깨졌으면 예외를 던진다(같은 묶음을 두 번 보내지 않으려고 추측하지 않는다)
 export function readKnowledgeState(repo: string): KnowledgeState {
@@ -53,7 +52,7 @@ export function readKnowledgeState(repo: string): KnowledgeState {
   const state: KnowledgeState = { syncedOn: typeof body.syncedOn === 'string' ? body.syncedOn : null, days: {} }
   if (isObject(body.days)) {
     for (const [date, value] of Object.entries(body.days)) {
-      if (!DATE_RE.test(date) || !isObject(value)) continue
+      if (!parseBundleKey(date) || !isObject(value)) continue
       const candidates: Record<string, number> = {}
       if (isObject(value.candidates)) for (const [id, n] of Object.entries(value.candidates)) if (typeof n === 'number') candidates[id] = n
       const a = value.approved

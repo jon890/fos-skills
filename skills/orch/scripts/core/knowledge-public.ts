@@ -22,6 +22,7 @@
 //
 // 판정 결과에는 검출한 값을 담지 않는다. 정해진 사유 낱말만 돌려준다(스펙 REQ3).
 
+import { deliveryBundleKey, parseBundleKey } from './knowledge-bundle-key.ts'
 import { createHash } from 'node:crypto'
 import { findSecret } from './knowledge-secrets.ts'
 import { normTopic } from './topic.ts'
@@ -52,7 +53,7 @@ export function publicDeliveryId(date: string, version: number | 'chat'): string
 }
 
 export function isPublicDelivery(id: string | null | undefined): boolean {
-  return typeof id === 'string' && /^knowledge-public-\d{4}-\d{2}-\d{2}-(\d+|chat)$/.test(id)
+  return deliveryBundleKey(id, 'knowledge-public-') !== null
 }
 
 export function isPublicBranch(branch: string | null | undefined): boolean {
@@ -367,6 +368,7 @@ export function readPayload(body: string): PayloadRead {
   if (!isStr(p.bundle) || !isStr(p.deliveryId) || !isStr(p.hash) || !p.source || !isStr(p.source.repo) || !isStr(p.source.run) || !Array.isArray(p.candidates) || !p.candidates.every(okCandidate)) {
     return { ok: false, reason: '공개 데이터 꼴이 깨졌다' }
   }
+  if (!parseBundleKey(p.bundle) || deliveryBundleKey(p.deliveryId, 'knowledge-public-') !== p.bundle) return { ok: false, reason: '공개 묶음과 전송 ID가 다르다' }
   if (candidatesHash(p.candidates) !== p.hash) return { ok: false, reason: '공개 데이터 지문이 맞지 않는다' }
   return { ok: true, payload: p as Payload }
 }
