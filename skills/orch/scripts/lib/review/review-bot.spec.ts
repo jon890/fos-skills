@@ -507,6 +507,18 @@ test('커밋 표식 없는 이전 일반 댓글은 새 지적이 없다는 현�
   assert.equal(earlier.ok, false)
 })
 
+test('깨끗한 영수증보다 나중에 달린 커밋 표식 없는 일반 댓글은 막는다', () => {
+  const head = HEAD_1312
+  const clean = receipt(head, '2026-01-01T00:02:00Z', "Didn't find any major issues. You're on a roll.")
+  const rows = { reviews: [], reviewThreads: [], commits: [FINDING_1312, head] }
+  const later = { author: BOT, createdAt: '2026-01-01T00:05:00Z', body: '![P1 Badge] 제목' }
+  const judged = judgeTrustedBotReviews(head, { ...rows, comments: [clean, later] }, trustedBots!)
+  assert.equal(judged.ok, false)
+  const edited = { author: BOT, createdAt: '2026-01-01T00:01:00Z', updatedAt: '2026-01-01T00:05:00Z', body: '![P1 Badge] 제목' }
+  const revised = judgeTrustedBotReviews(head, { ...rows, comments: [clean, edited] }, trustedBots!)
+  assert.equal(revised.ok, false)
+})
+
 test('한 봇의 진행 중 리뷰가 다른 봇의 현재 HEAD 지적을 가리지 않는다', () => {
   const second = { ...BOT, login: 'another-review-app' }
   const head = HEAD_1314

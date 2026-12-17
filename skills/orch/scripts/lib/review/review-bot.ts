@@ -44,7 +44,7 @@ function receiptCommit(body: string, bot: TrustedReviewBot): string | null {
   return commits.size === 1 && commit && /^[0-9a-f]{7,40}$/.test(commit) ? commit : null
 }
 
-// Codex 깨끗한 영수증이 새 지적이 없음을 말하는 문장. 이 문장이 있는 지금 HEAD 영수증만 커밋 표식 없는 이전 이슈 댓글을 닫는다
+// Codex 깨끗한 영수증이 새 지적이 없음을 말하는 문장. 이 문장이 있는 지금 HEAD 영수증만, 그 영수증보다 늦지 않은 커밋 표식 없는 이슈 댓글을 닫는다
 const NO_NEW_FINDINGS = "Didn't find any major issues"
 
 // 영수증 줄이 없는 일반 댓글이 가리키는 커밋. blob, commit, commits 경로의 SHA 가 하나일 때만 그 커밋이다.
@@ -286,8 +286,16 @@ function fixedCommit(data: BotReviewData, thread: Thread): string | null | undef
 // 막는 지적 하나. at 은 지적이 묶인 커밋(모르면 undefined), fixed 는 fixedCommit 의 값이다(스레드에만 있다).
 // minor 는 문서만 바꿨거나 기능 루프를 생략한 PR 에서 배지를 읽지 못한 줄 댓글 지적이다.
 // minor 지적도 스레드가 미해결이면 judgeTrustedBotReviews 가 막는다. 고친 커밋의 새 영수증만 요구하지 않는다.
-// unmarked 는 커밋 표식이 없는 이슈 댓글이다. 새 지적이 없다는 지금 HEAD 영수증이 있으면 막지 않는다
-type Blocking = { at: string | undefined; fixed?: string | null; minor?: true; unmarked?: true }
+// unmarked 는 커밋 표식이 없는 이슈 댓글이다. posted 는 그 댓글의 작성 시각과 갱신 시각 중 늦은 쪽이다.
+// 새 지적이 없다는 지금 HEAD 영수증보다 늦지 않으면 막지 않는다
+type Blocking = { at: string | undefined; fixed?: string | null; minor?: true; unmarked?: true; posted?: string }
+
+function commentInstant(comment: { createdAt: string; updatedAt?: string }): string {
+  const updated = comment.updatedAt
+  const createdMs = Date.parse(comment.createdAt)
+  const updatedMs = updated === undefined ? Number.NaN : Date.parse(updated)
+  return updated !== undefined && Number.isFinite(updatedMs) && (!Number.isFinite(createdMs) || updatedMs > createdMs) ? updated : comment.createdAt
+}
 
 // 봇의 막는 지적 목록(아래 judgeTrustedBotReviews 의 표)
 function blockingFindings(data: BotReviewData, bot: TrustedReviewBot, declined?: ReadonlySet<string>): Blocking[] {
@@ -326,7 +334,7 @@ function blockingFindings(data: BotReviewData, bot: TrustedReviewBot, declined?:
   for (const comment of data.comments) {
     if (fromBot(comment.author, bot) && blockingBadge(comment.body) && !declined?.has(comment.id ?? '')) {
       const at = commentCommit(comment.body, bot)
-      blocking.push({ at, ...(at === undefined ? { unmarked: true as const } : {}) })
+      blocking.push({ at, ...(at === undefined ? { unmarked: true as const, posted: commentInstant(comment) } : {}) })
     }
   }
   return blocking
@@ -578,7 +586,7 @@ export function botRereviewAwaited(head: string, data: BotReviewData, bots: read
 //   - 영수증은 봇의 이슈 댓글이나 리뷰에 든 receipt_marker 와 리뷰한 커밋이다. 리뷰 영수증은 GitHub 가 기록한 리뷰 커밋과 맞아야 한다.
 //     고르는 영수증은 지금 HEAD 의 것이 먼저이고, 없으면 PR 커밋 순서로 가장 뒤 커밋의 것이다.
 //   - 고른 영수증의 커밋과 같거나 PR 커밋 순서로 그 뒤 커밋에 묶인 막는 지적이 하나라도 있으면 인정하지 않는다. 커밋이나 순서를 모르는 막는 지적도 막는다.
-//     커밋 표식이 없는 이슈 댓글만 예외다. 고른 영수증이 지금 HEAD 이고 본문이 새 지적이 없다고 하면 막지 않는다.
+//     커밋 표식이 없는 이슈 댓글만 예외다. 고른 영수증이 지금 HEAD 이고 본문이 새 지적이 없으며, 그 댓글이 영수증보다 늦지 않으면 막지 않는다.
 //     문서만 바꾼 PR 과 loop none PR 에서 배지를 읽지 못한 줄 댓글은 스레드 해결만 본다. P0·P1·P2 는 재리뷰를 받는다(사용자 결정 2026-12-16).
 //     같은 커밋을 다시 리뷰받아도 풀리지 않는다. 고친 뒤 커밋의 영수증이 있어야 한다.
 //   - 해결한 스레드에 사람이 답글을 달았으면 고른 영수증의 커밋이 그 답글의 커밋과 같거나 뒤여야 한다. 지적 뒤 기준 브랜치 병합 같은 커밋을
@@ -689,9 +697,13 @@ export function judgeTrustedBotReviews(
       continue
     }
     // 막는 지적의 커밋이 고른 영수증의 커밋과 같거나 그 뒤인가. 커밋이나 순서를 모르면 그렇다고 본다(안전한 쪽).
-    // 커밋 표식 없는 이슈 댓글은, 지금 HEAD 영수증이 새 지적이 없다고 하면 그 영수증보다 앞 지적이다
+    // 커밋 표식 없는 이슈 댓글은, 지금 HEAD 영수증이 새 지적이 없고 그 댓글이 영수증보다 늦지 않으면 막지 않는다
     const sameOrAfter = (finding: Blocking): boolean => {
-      if (finding.unmarked && last.onHead && last.clean) return false
+      if (finding.unmarked && last.onHead && last.clean) {
+        const posted = finding.posted === undefined ? Number.NaN : Date.parse(finding.posted)
+        const reviewedAt = Date.parse(last.at)
+        if (!(Number.isFinite(posted) && Number.isFinite(reviewedAt) && posted > reviewedAt)) return false
+      }
       const commit = finding.at
       if (!commit) return true
       if (sameCommit(commit, last.reviewed)) return true
