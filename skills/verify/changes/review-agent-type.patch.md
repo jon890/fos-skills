@@ -1,1 +1,0 @@
-- 코드 검토는 fos-skills:code-reviewer 로, 문서 검토는 fos-skills:verifier 로 맡겨요.
