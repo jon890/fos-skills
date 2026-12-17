@@ -229,16 +229,24 @@ function replay(row: LaunchWait, run: string, from: string) {
   })
 }
 
-function requestedRun(repo: string, row: LaunchWait, primary: string): string {
-  if (row.run) return row.run
-  // 이미 저장된 대기 항목에는 run 칸이 없을 수 있다.
-  for (const [index, arg] of row.args.entries()) {
+function runArgument(args: string[]): string | undefined {
+  for (const [index, arg] of args.entries()) {
     if (arg === '--') break
-    if (/^--run?$/.test(arg)) return row.args[index + 1] || primary
+    if (/^--run?$/.test(arg)) return args[index + 1]
     const assigned = /^--run?=(.+)$/.exec(arg)?.[1]
     if (assigned) return assigned
   }
-  return (row.resumeDispatch && readLaunch(repo, row.resumeDispatch)?.run) || primary
+}
+
+function requestedRun(repo: string, row: LaunchWait, primary: string): string {
+  // 이미 저장된 대기 항목에는 run 칸이 없을 수 있다.
+  return row.run || runArgument(row.args) || (row.resumeDispatch && readLaunch(repo, row.resumeDispatch)?.run) || primary
+}
+
+function manualCommand(row: LaunchWait, target: string): string {
+  const run = runArgument(row.args) ? [] : ['--run', target]
+  const command = ['orch', 'worker', row.command, ...run, ...row.args].map(shQuote).join(' ')
+  return `cd ${shQuote(row.cwd)} && ${command}`
 }
 
 function coordinatorFor(run: string): string | undefined {
@@ -325,10 +333,10 @@ export async function retryLaunchWaits(
     const current = launchWaits(repo).find((entry) => entry.id === row.id)
     if (!current || launchClaimActive(current)) return 'started'
     if (result.stderr.split('\n').includes(START_FENCED)) {
-      const command = ['orch', 'worker', row.command, ...row.args].map(shQuote).join(' ')
+      const retryHint = row.command === 'resume' ? '남은 터미널을 잇는 NEXT 명령을 쓴다.' : `남은 워크트리가 있으면 출력의 이어 띄우기 명령을 쓴다.\n${manualCommand(row, target)}`
       await settle(row, {
         kind: 'LAUNCH-WAIT-READY',
-        text: `Run ${target} 의 코디네이터 터미널로 띄우기가 거절됐다. 해당 Run 에서 아래 출력을 보고 직접 띄운다. 남은 워크트리가 있으면 출력의 이어 띄우기 명령을 쓴다.\ncd ${shQuote(row.cwd)} && ${command}\n\n${failureText(result)}`,
+        text: `Run ${target} 의 코디네이터 터미널로 띄우기가 거절됐다. 해당 Run 에서 직접 띄운다. ${retryHint}\n\n${failureText(result)}`,
       })
       return 'failed'
     }
@@ -426,10 +434,9 @@ export async function retryLaunchWaits(
             })
             return
           }
-          const command = ['orch', 'worker', next.command, ...next.args].map(shQuote).join(' ')
           await settle(next, {
             kind: 'LAUNCH-WAIT-READY',
-            text: `맥에 지금 띄울 자리가 있다. 루프가 Run ${target} 의 코디네이터 터미널을 확인하지 못했다. 그 Run 에서 직접 띄운다.\ncd ${shQuote(next.cwd)} && ${command}`,
+            text: `맥에 지금 띄울 자리가 있다. 루프가 Run ${target} 의 코디네이터 터미널을 확인하지 못했다. 그 Run 에서 직접 띄운다.\n${manualCommand(next, target)}`,
           })
           continue
         }

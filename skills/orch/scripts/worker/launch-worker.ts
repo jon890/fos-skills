@@ -183,7 +183,7 @@
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts). WORKER_ARGS 는 펼치지 않는다.
 
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
+import { callerRun, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -860,7 +860,7 @@ export function selectionReject(specPath: string, passthru: string[], repo: stri
     if (given !== want) mismatched.push(`${name} ${given ?? '(없음)'}, 지시서 ${want}`)
   }
   if (mismatched.length === 0) return null
-  return `지시서 ${selection.no}번 줄의 ${yaml ? '프론트매터의 `worker`' : '`worker 선택:`'} 값과 띄우는 값이 다르다: ${mismatched.join('; ')}. 지시서를 고치거나 그 값으로 띄운다`
+  return `지시서 ${selection.no}번 줄의 ${yaml ? '프론트매터의 `worker` 값과' : '`worker 선택:` 과'} 띄우는 값이 다르다: ${mismatched.join('; ')}. 지시서를 고치거나 그 값으로 띄운다`
 }
 
 const accountField = (account: string | null): { account?: string } => (account ? { account } : {})
@@ -1574,7 +1574,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   retryRepo = a.repo || mainCheckout(a.worktree.replace(/^path:/, '') || process.cwd())
   const mainGuard = guardWrite(retryRepo, 'worker launch', a.notMain, a.worktree ? { worktree: a.worktree.replace(/^path:/, '') } : {})
   if (mainGuard.code !== 0) return mainGuard.code
-  const queueRun = a.run || mainGuard.ownerRun || mainGuard.stamp.main
+  const caller = !a.run && a.notMain !== undefined ? callerRun() : null
+  const queueRun = a.run || mainGuard.ownerRun || (caller?.kind === 'caller' && caller.run) || mainGuard.stamp.main
   if (!a.worktree) {
     const refusal = remoteBranchRefusal(retryRepo, readFileSync(a.spec, 'utf8'), a.resumeRemote, argv)
     if (refusal) {

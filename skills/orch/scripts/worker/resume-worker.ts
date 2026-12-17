@@ -61,7 +61,7 @@ import { mainCheckout } from '../lib/git.ts'
 import { readLaunch, recordLaunch } from '../lib/launch/launched.ts'
 import { launchLimits } from '../lib/accounts/launch-limits.ts'
 import { recordAccountSwitch } from '../lib/usage/account-switches.ts'
-import { admitLaunch, REPLAY_FROM, REPLAY_ID } from '../lib/launch/launch-queue.ts'
+import { admitLaunch, REPLAY_FROM, REPLAY_ID, START_FENCED } from '../lib/launch/launch-queue.ts'
 import type { WorkerLease } from '../lib/machine/machine-capacity.ts'
 import { relinkBoard } from '../lib/board/board-relink.ts'
 import { orca, orcaJson } from '../lib/orca.ts'
@@ -466,7 +466,10 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   const result = objectOr(receipt.result)
   const newDispatch = text(objectOr(result.dispatch).id) || text(result.dispatchId) || text(objectOr(result.worker).dispatchId)
   if (newDispatch) admission.lease?.identify(newDispatch)
-  else if (replayFrom && receipt.ok === false && objectOr(receipt.error).code === 'consumer_fenced') admission.lease?.cancel()
+  else if (replayFrom && receipt.ok === false && objectOr(receipt.error).code === 'consumer_fenced') {
+    admission.lease?.cancel()
+    process.stderr.write(`${START_FENCED}\n`)
+  }
   if (linked.code !== 0 || receipt.ok !== true || !newDispatch) {
     // receipt 의 잔여 자원과 request id 를 자르지 않는다(adopt-sessions, launch-worker 와 같다)
     const detail = `${linked.stdout} ${linked.stderr}`.trim().replace(/\s+/g, ' ')

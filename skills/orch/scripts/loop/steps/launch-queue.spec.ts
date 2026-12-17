@@ -382,7 +382,7 @@ test('Run 코디네이터를 찾지 못하면 용량이 열릴 때까지 기다�
   assert.equal(notices.length, 1)
   assert.equal(notices[0][0], 'run_request')
   assert.equal(notices[0][1], 'LAUNCH-WAIT-READY')
-  assert.match(notices[0][2], /orch worker launch --spec first\.md --name first/)
+  assert.match(notices[0][2], /orch worker launch --run run_request --spec first\.md --name first/)
 })
 
 test('대기 항목은 보드 항목과 기능 단계를 함께 보존하고, 기능 단위로 한 번에 지운다', async () => {
