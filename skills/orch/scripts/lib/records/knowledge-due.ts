@@ -12,7 +12,7 @@
 
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { latest, parseFile } from '../../core/approvals.ts'
+import { type Approval, type ApprovalFile, latest, parseFile } from '../../core/approvals.ts'
 import { parseBundleKey } from '../../core/knowledge-bundle-key.ts'
 import { isObject } from '../../core/json.ts'
 import { kindOf, parse } from '../../core/knowledge.ts'
@@ -131,11 +131,17 @@ export function started(day: KnowledgeDay): boolean {
   return day.approved !== null || day.delivery !== null
 }
 
-export function reservedCandidates(state: KnowledgeState, today: string, statuses: ReadonlyMap<string, string>): Set<string> {
+export function usedBundleBinding(day: KnowledgeDay, card: Approval | null): BundleBinding | null {
+  const pending = day.pending
+  return pending && card?.state === 'used' && pending.version === card.version && pending.binding.sha256 === card.preview?.sha256 ? pending.binding : null
+}
+
+export function reservedCandidates(state: KnowledgeState, today: string, statuses: ReadonlyMap<string, string>, approvals: ApprovalFile): Set<string> {
   const reserved = new Set<string>()
   for (const [key, day] of Object.entries(state.days)) {
-    if (!started(day)) continue
-    for (const id of Object.keys(day.candidates)) {
+    const candidates = started(day) ? day.candidates : usedBundleBinding(day, latest(approvals, `knowledge-${key}`))?.snapshot.candidates
+    if (!candidates) continue
+    for (const id of Object.keys(candidates)) {
       if (parseBundleKey(key)!.date === today || (!day.delivery?.number && !day.applied) || (day.applied === false && !day.returned?.includes(id) && statuses.get(id) === '후보')) reserved.add(id)
     }
   }
@@ -164,11 +170,11 @@ function statuses(repo: string): Map<string, string> {
   return out
 }
 
-function cardExists(repo: string, id: string): boolean {
+function approvalFile(repo: string): ApprovalFile {
   try {
-    return latest(parseFile(readFileSync(join(pathOf('state', repo), 'approvals.json'), 'utf8')), id) !== null
+    return parseFile(readFileSync(join(pathOf('state', repo), 'approvals.json'), 'utf8'))
   } catch {
-    return false
+    return { seq: 0, entries: [] }
   }
 }
 
@@ -186,8 +192,9 @@ export function bundleDue(repo: string, now: Date = new Date()): boolean {
     return true
   }
   const today = nightDate(now)
-  const reserved = reservedCandidates(state, today, list)
+  const approvals = approvalFile(repo)
+  const reserved = reservedCandidates(state, today, list, approvals)
   const open = [...list].some(([id, status]) => status === '후보' && !reserved.has(id))
-  if (open && (!state.days[today] || (!state.days[today].approved && !state.days[today].delivery && !cardExists(repo, `knowledge-${today}`)))) return true
+  if (open && (!state.days[today] || (!state.days[today].approved && !state.days[today].delivery && !latest(approvals, `knowledge-${today}`)))) return true
   return state.syncedOn !== today && [...list.values()].some((s) => /^보냄\s*[:：]\s*R\d+/.test(s))
 }

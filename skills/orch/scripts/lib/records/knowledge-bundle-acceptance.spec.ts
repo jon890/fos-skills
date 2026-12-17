@@ -13,7 +13,7 @@ import { repoRunner } from '../../../tests/helpers/repo-git.ts'
 import { applyPress } from '../../core/approvals.ts'
 import { readApprovals, updateApprovals } from '../board/approvals.ts'
 import { callCaptured, callCapturedAsync } from '../coordinator/captured-call.ts'
-import { addCandidate, sendBundle, syncReplies, type SendDeps } from './knowledge.ts'
+import { addCandidate, bundleStep, sendBundle, syncReplies, type SendDeps } from './knowledge.ts'
 import { readKnowledgeState } from './knowledge-due.ts'
 
 const date = '2026-12-17'
@@ -132,6 +132,10 @@ test('아침 카드와 같은 날 추가 카드는 각 승인으로 임시 수�
       )
       const used = readApprovals(sender).entries.find((entry) => entry.id === two.card && entry.version === twoReplaced.version)
       assert.equal(used?.state, 'used')
+      const nextMorning = await run(() => bundleStep(sender, { now: new Date('2026-12-17T21:00:00Z'), mode: 'morning' }))
+      assert.equal(nextMorning.code, 0, nextMorning.stderr)
+      assert.doesNotMatch(nextMorning.stdout, /KNOWLEDGE-BUNDLE /)
+      assert.equal(readKnowledgeState(sender).days['2026-12-18'], undefined)
       rmSync(used!.preview!.path)
       const secondSent = await send(two.card, twoReplaced.version)
       assert.deepEqual(secondSent, { code: 0, lines: ['KNOWLEDGE-SENT R2 1'] })

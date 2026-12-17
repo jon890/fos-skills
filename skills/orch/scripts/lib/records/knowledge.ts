@@ -43,7 +43,7 @@ import {
   withMemo,
 } from '../../core/knowledge.ts'
 import { previewSha, readApprovals, updateApprovals } from '../board/approvals.ts'
-import { type BundleBinding, type KnowledgeDay, type KnowledgeState, readKnowledgeState, reservedCandidates, started } from './knowledge-due.ts'
+import { type BundleBinding, type KnowledgeDay, type KnowledgeState, readKnowledgeState, reservedCandidates, started, usedBundleBinding } from './knowledge-due.ts'
 import { findReceivingMain, resolveReceiver, type MainResult } from '../coordinator/main-coordinator.ts'
 import { nightDate } from './night-log.ts'
 import type { RunResult } from '../proc.ts'
@@ -107,7 +107,9 @@ export function addCandidate(repo: string, input: AddInput): AddResult {
   const fact: Fact = { date, fact: input.fact, source: input.source, from: input.from }
   return underLock(repo, (dir) => {
     const { candidates } = scan(dir)
-    const started = reservedCandidates(readKnowledgeState(repo), nightDate(new Date()), new Map(candidates.map((c) => [c.id, c.status ?? ''])))
+    const state = readKnowledgeState(repo)
+    const approvals = Object.values(state.days).some((day) => day.pending) ? readApprovals(repo) : { seq: 0, entries: [] }
+    const started = reservedCandidates(state, nightDate(new Date()), new Map(candidates.map((c) => [c.id, c.status ?? ''])), approvals)
     const decision = decideAdd(
       candidates.map((c) => (started.has(c.id) ? { ...c, status: '보냄' } : c)),
       { layer: input.layer, topic: input.topic, kind: input.kind, repoDoc: input.repoDoc, fix: input.fix },
@@ -564,7 +566,7 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
   }
 
   const first = scan(knowledgeDir(repo))
-  const reserved = reservedCandidates(before, date, new Map(first.candidates.map((c) => [c.id, c.status ?? ''])))
+  const reserved = reservedCandidates(before, date, new Map(first.candidates.map((c) => [c.id, c.status ?? ''])), readApprovals(repo))
   const picked = first.candidates.filter((c) => c.status === '후보' && kindOf(c) !== null && !reserved.has(c.id))
   const remote = picked.length || !explicit ? publicSettings(repo, warn).remote : null
   const publicRead = remote === null ? null : (deps.publicDocs ?? defaultPublicDocs)(repo, remote)
@@ -587,8 +589,9 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
     const days = Object.entries(state.days)
       .filter(([key]) => parseBundleKey(key)!.date === date)
       .sort(([a], [b]) => parseBundleKey(b)!.sequence - parseBundleKey(a)!.sequence)
-    const pending = explicit ? days.find(([, day]) => !started(day)) : state.days[date] && !started(state.days[date]) ? ([date, state.days[date]] as const) : undefined
-    if (!explicit && state.days[date] && started(state.days[date])) return opts.rebuild ? 'refused' : 'bundled'
+    const sending = (key: string, day: KnowledgeDay) => started(day) || usedBundleBinding(day, latest(approvals, bundleCardId(key))) !== null
+    const pending = explicit ? days.find(([key, day]) => !sending(key, day)) : state.days[date] && !sending(date, state.days[date]) ? ([date, state.days[date]] as const) : undefined
+    if (!explicit && state.days[date] && sending(date, state.days[date])) return opts.rebuild ? 'refused' : 'bundled'
     if (opts.rebuild && !pending && days.length) return 'refused'
     const sequence = days.length ? parseBundleKey(days[0][0])!.sequence + 1 : 1
     if (!Number.isSafeInteger(sequence)) throw new Error('묶음 순번의 한도를 넘었다')
@@ -596,7 +599,7 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
     const card = latest(approvals, bundleCardId(key))
     if (stateReason(card) === null || card?.state === 'used') return explicit ? null : 'bundled'
     if (!explicit && !opts.rebuild && card) return 'bundled'
-    const blocked = reservedCandidates(state, date, new Map(all.map((c) => [c.id, c.status ?? ''])))
+    const blocked = reservedCandidates(state, date, new Map(all.map((c) => [c.id, c.status ?? ''])), approvals)
     const still = all.filter((c) => c.status === '후보' && kindOf(c) !== null && !blocked.has(c.id))
     // 오래된 공개 문서의 다시 확인 고침. 다른 층 후보와 한 묶음이 되면 보낼 수 없으므로(MIXED_LAYERS) 그런 날은 만들지 않는다
     const mixed = still.some((c) => (c.values['층'] ?? '').trim() !== PUBLIC_LAYER)
@@ -648,7 +651,7 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
       const number = day.delivery?.number
       const waiting = !!number && Object.keys(day.candidates).some((id) => requestNumberOf(byId.get(id)?.values['상태'] ?? '') === number)
       const applying = day.applied === false && Object.keys(day.candidates).some((id) => !day.returned?.includes(id) && byId.get(id)?.status === '후보')
-      const incomplete = started(day) && ((!number && !day.applied) || applying)
+      const incomplete = sending(d, day) && ((!number && !day.applied) || applying)
       if (!waiting && !incomplete) delete state.days[d]
     }
     const waiting = all.filter((c) => c.status === '보냄')
@@ -899,9 +902,8 @@ function approvalScope(repo: string, key: string, day: KnowledgeDay, opts: SendO
   }
   if (!entry || entry.version !== opts.version) return '지금 등록된 카드 버전과 다르다. 미리보기를 다시 확인한다'
   if (entry.state === 'used') {
-    if (!opts.chat && day.pending?.version === entry.version && day.pending.binding.sha256 === entry.preview?.sha256) {
-      return { candidates: day.pending.binding.snapshot.candidates, binding: day.pending.binding, used: true }
-    }
+    const recovery = usedBundleBinding(day, entry)
+    if (!opts.chat && recovery) return { candidates: recovery.snapshot.candidates, binding: recovery, used: true }
     return '이미 사용한 승인이다'
   }
   if (opts.chat && (entry.state !== 'open' || day.pending?.version === entry.version)) return '채팅 승인으로 확인할 수 없는 카드 상태다'

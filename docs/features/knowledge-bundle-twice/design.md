@@ -18,7 +18,7 @@
 ## 인터페이스와 데이터
 
 - [진행 표시](../../data-schema.md)의 `state/knowledge.json`에서 `days`의 키를 첫 묶음의 `<날짜>`와 추가 묶음의 `<날짜>-<번호>`로 읽는다. `nightDate`로 날짜를 구하고 해당 날짜의 최대 번호 다음을 배정한다. 키에서 `knowledge-<키>` 카드와 미리보기 경로를 만든다. 기존 날짜 키는 첫 묶음으로 읽어 기존 카드, 승인, 미리보기, 전송 ID를 이어 쓴다.
-- 묶음별로 후보 ID와 사실 줄 수, 승인, 전송 ID와 요청 번호, 최초 Run, 공개 전송 고정본을 둔다. `approved` 또는 `delivery`가 기록된 묶음은 보내기를 시작한 묶음이다. 후보 파일이 아직 `후보`여도 그 묶음의 ID는 다음 묶음에서 제외한다. `addCandidate`도 전송 중인 후보에 새 사실을 합치지 않는다. 승인 전에 같은 후보에 더해졌으나 확인본에 없는 사실은 기존 `splitExtra`로 떼어 낸다.
+- 묶음별로 후보 ID와 사실 줄 수, 승인, 전송 ID와 요청 번호, 최초 Run, 공개 전송 고정본을 둔다. `approved` 또는 `delivery`가 기록된 묶음은 보내기를 시작한 묶음이다. 승인 사용 직후 끊겼다면 복구 기록의 버전과 HTML 해시가 카드의 `used` 기록과 일치할 때 확인본의 후보를 같은 방식으로 제외한다. 후보 파일이 아직 `후보`여도 다시 묶지 않는다. `addCandidate`도 전송 중인 후보에 새 사실을 합치지 않는다. 승인 전에 같은 후보에 더해졌으나 확인본에 없는 사실은 기존 `splitExtra`로 떼어 낸다.
 - `sendBundle`, `prepareSelfBody`, `selfFactCount`는 날짜 대신 묶음 키로 대조한다. [일반 전송](../../../skills/orch/scripts/core/knowledge-harvest.ts)과 [공개 전송](../../../skills/orch/scripts/core/knowledge-public.ts)의 ID는 묶음 키와 승인 버전으로 만들고, 요청 분류는 첫 묶음과 추가 묶음의 두 형식을 읽는다. 공개 요청의 `bundle`에도 같은 키를 넣는다. [공개 수신 검증](../../../skills/orch/scripts/lib/records/knowledge-public-review.ts)과 [수신 기록](../../../skills/orch/scripts/lib/records/knowledge-public-store.ts)은 이 키로 보내는 쪽 고정본과 수신 원고를 각각 찾는다.
 - `syncReplies`와 오래된 기록 정리는 묶음마다 처리한다. 회신은 저장된 목적지, Run, 전송 ID로 조회하고 묶음과 후보의 요청 번호를 대조한다. 보관 기한은 키의 날짜 부분으로 계산하고, 전송 재시도나 회신을 기다리는 기록은 보존한다. `closePastCards`는 카드 ID에서 날짜를 읽어 지난 날짜의 열린 카드만 닫는다.
 
