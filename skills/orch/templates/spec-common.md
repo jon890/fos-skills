@@ -42,6 +42,7 @@
 - **PR 생성은 지시서가 허락한 경우에만 한다.** 새 지시서는 `permissions`의 `pr-create`, 기존 지시서는 `허락:` 줄을 본다. <!-- orch-rule: pr-permission -->
   - 허락이 없으면 push 까지만 하고 `orch worker report --body` 로 알린다.
   - base 는 {{BASE}} 이고, 다른 PR 브랜치를 base 로 두지 않는다.
+  - 붙일 라벨이 있으면 PR 을 열 때 `gh pr create --label <라벨>` 로 함께 지정한다.
   - 제목과 본문은 {{PR_FORMAT}} 을 따른다.
   - 지시서가 정한 PR 만 연다.
 - 지시서가 `merge.draft` 를 적었으면 PR 을 Draft 로 열고, `pr-ready` 와 `merge.ready_when` 이 함께 있을 때만 조건의 근거를 확인해 Ready 로 바꾼다. 그 밖에는 준비됨 본문에 근거를 적고 코디네이터에게 맡긴다. <!-- orch-rule: draft-ready -->
