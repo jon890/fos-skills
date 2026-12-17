@@ -5,7 +5,7 @@
 //
 // 줄마다 `OK <항목>: ...` 또는 `FAIL <항목>: ...` 를 낸다. FAIL 이 하나라도 있으면 종료 코드 1, 모두 OK 면 0 이다.
 // 실제 orca 를 원격으로 부르지 않는다. 허용과 차단은 같은 판정 함수에 합성 호출을 넣어 확인한다.
-// 실제 두 맥 사이의 허용과 차단은 이 점검이 OK 인 뒤 코디네이터가 skills/orch/references/multi-mac.md 「양쪽 맥 확인」 대로 한다.
+// 실제 인스턴스 사이의 허용과 차단은 이 점검이 OK 인 뒤 코디네이터가 skills/orch/references/instance-distribution.md 「양쪽 인스턴스 확인」 대로 한다.
 
 import { readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'

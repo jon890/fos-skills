@@ -311,8 +311,8 @@ type Machine = { ok: true; owner: string; self: SelfMac } | { ok: false; reason:
 
 function machine(): Machine {
   const policy = loadMachinePolicy()
-  if (!policy.ok) return { ok: false, reason: `${policy.error}. 이슈 기능은 머신 정책의 owner 와 self 가 필요하다(skills/orch/references/multi-mac.md)` }
-  if (!policy.value.self) return { ok: false, reason: '머신 정책에 self 칸이 없다. 이슈 기능은 머신 정책의 owner 와 self 가 필요하다(skills/orch/references/multi-mac.md)' }
+  if (!policy.ok) return { ok: false, reason: `${policy.error}. 이슈 기능은 머신 정책의 owner 와 self 가 필요하다(skills/orch/references/instance-distribution.md)` }
+  if (!policy.value.self) return { ok: false, reason: '머신 정책에 self 칸이 없다. 이슈 기능은 머신 정책의 owner 와 self 가 필요하다(skills/orch/references/instance-distribution.md)' }
   return { ok: true, owner: policy.value.owner, self: policy.value.self }
 }
 
