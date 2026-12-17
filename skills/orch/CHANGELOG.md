@@ -1,5 +1,11 @@
 # CHANGELOG: orch
 
+## 0.141.0 (2026-12-18)
+
+- 주 checkout 에 `.orch` 가 있는 저장소에서 `git worktree add` 와 `move` 가 `worktrees/<저장소 이름>/<이름>` 밖이면 플러그인 훅이 거부해요.
+- 호환성: 그 저장소에서 Claude 가 만드는 워크트리는 `.claude/worktrees/<이름>` 이 아니라 `worktrees/<저장소 이름>/<이름>` 에 생겨요. `.orch` 가 없으면 예전 자리 그대로예요.
+- 호환성: WorktreeCreate 훅이 있으면 Claude 는 `.worktreeinclude` 를 적용하지 않아요. `.orch` 가 없는 저장소의 워크트리 자리는 예전과 같아요.
+
 ## 0.140.0 (2026-12-18)
 
 - 모델 추천 탭과 추천 명령에서 하루 스냅샷의 순위, 배정 비율, 기본 후보와 변경 이력을 확인해요.
