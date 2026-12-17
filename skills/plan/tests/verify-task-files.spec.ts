@@ -344,6 +344,17 @@ test('staged: 목록에 있는데 staged 에 없는 파일', () => {
   assert.deepEqual(r.warnings, ['p.md — 수정로 적은 파일이 staged 에 없다: src/edit.py'])
 })
 
+test('저장소 밖 phase 파일을 절대경로로 읽어 저장소의 staged 변경을 대조한다', () => {
+  const repo = stagedRepo()
+  repo.file('src/new.py', 'new\n')
+  repo.git('add', 'src/new.py')
+  const phase = new Repo('external-plan-').file('phase-01.md', manifest('| `src/new.py` | 신규 |\n'))
+  assert.equal(verify(repo, ['--staged', phase]).code, 0)
+  repo.file('src/other.py', 'other\n')
+  repo.git('add', 'src/other.py')
+  assert.deepEqual(verify(repo, ['--staged', phase]).violations, [`${phase} — phase 범위 밖의 staged 파일: src/other.py`])
+})
+
 function metadataRepo() {
   const repo = stagedRepo()
   const planDirs = ['tasks/plan1-app', 'docs/features/app/tasks/plan1-app']
@@ -774,7 +785,7 @@ test('staged: 저장소 루트에 없는 경로는 --tasks-dir 기준으로 찾�
   assert.deepEqual(r.violations, [])
 })
 
-test('staged: 찾지 못한 phase 는 저장소 루트 기준 경로 예시를 알린다', () => {
+test('찾지 못한 phase 는 절대경로와 저장소 루트 기준 상대경로 예시를 알린다', () => {
   const repo = stagedRepo()
   for (const args of [
     ['--staged', '1'],
@@ -782,7 +793,7 @@ test('staged: 찾지 못한 phase 는 저장소 루트 기준 경로 예시를 �
   ]) {
     const r = verify(repo, args)
     assert.equal(r.code, 2, args.join(' '))
-    assert.ok(r.stderr.includes('phase 파일을 찾지 못했다') && r.stderr.includes('저장소 루트 기준 phase 파일 경로'), r.stderr)
+    assert.ok(r.stderr.includes('phase 파일을 찾지 못했다') && r.stderr.includes('절대경로 또는 저장소 루트 기준 상대경로'), r.stderr)
   }
   const both = verify(repo, ['plan1-x', '--staged', 'p.md'])
   assert.equal(both.code, 2)

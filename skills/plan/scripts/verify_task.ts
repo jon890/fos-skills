@@ -41,7 +41,7 @@
 //
 // 기본 검사는 구현 전 파일 상태를 대조한다. --audit 는 구현 후 문서 검사라
 // 신규/수정/삭제 파일의 현재 존재 조건을 대조하지 않는다.
-// --staged 는 git index 와 phase 변경 파일 목록을 대조한다. 값은 저장소 루트 기준 phase 파일 경로이고,
+// --staged 는 git index 와 phase 변경 파일 목록을 대조한다. 값은 phase 파일의 절대경로 또는 저장소 루트 기준 상대경로이고,
 // 그 경로에 파일이 없으면 --tasks-dir 기준 경로로 다시 찾는다. phase 번호만으로는 찾지 않는다.
 // 같은 계획 폴더 바로 아래 index.json, phase-*.md, verification-plan.md, remote-verification.md 는 계획 메타데이터로 분리한다.
 // 메타데이터만 staged 되어 있으면 구현 파일 누락을 검사하지 않는다. 구현 변경은 현재 index 만 대조한다.
@@ -2232,16 +2232,16 @@ options:
   --require-verification
                         새 기능 계획의 인수 검증 계획을 요구한다
   --audit               구현 후 문서 검사. 구현 전 파일 상태는 대조하지 않는다
-  --staged PHASE        phase 변경 파일 목록과 git index 대조. PHASE 는 저장소 루트 기준
-                        phase 파일 경로 (예: tasks/plan3-cancel/phase-01.md). 없으면
-                        --tasks-dir 기준으로 찾는다
+  --staged PHASE        phase 변경 파일 목록과 git index 대조. PHASE 는 절대경로 또는
+                        저장소 루트 기준 상대경로 (예: tasks/plan3-cancel/phase-01.md).
+                        상대경로로 찾지 못하면 --tasks-dir 기준으로 찾는다
   --tasks-dir TASKS_DIR
                         계획서 디렉터리. 저장소 루트 기준 (기본값 tasks)
 `
 
-const STAGED_EXAMPLE = '--staged 는 저장소 루트 기준 phase 파일 경로를 받는다 (예: --staged tasks/plan3-cancel/phase-01.md, 기능 폴더면 --staged docs/features/cancel/tasks/plan3-cancel/phase-01.md)'
+const STAGED_EXAMPLE = '--staged 는 phase 파일의 절대경로 또는 저장소 루트 기준 상대경로를 받는다 (예: --staged tasks/plan3-cancel/phase-01.md, 저장소 밖이면 --staged /path/to/plan/phase-01.md)'
 
-// --staged 값은 현재 폴더(저장소 루트) 기준 경로다. 없으면 --tasks-dir 기준으로 한 번 더 찾는다
+// --staged 는 절대경로를 그대로 읽고, 상대경로는 저장소 루트와 --tasks-dir 순서로 찾는다
 export function stagedPath(repo: string, value: string, tasksDir: string): string {
   const direct = pyPath(value)
   if (isFile(pjoin(repo, direct))) return direct
