@@ -9,7 +9,7 @@ import { hasPrRows, prRowsOf, rowMerged, rowViews, rowsProgress } from '../../..
 import { compareFosPluginVersions } from '../../../modules/kit/fos-plugin-version.ts'
 import { boardFormatProblem } from '../../../modules/work-board/format.ts'
 import { normalizeLines, openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReasons } from './wait-reasons.js'
-import { requestNumberText, requestView } from './request-tag.js'
+import { requestDisplayName, requestView } from './request-tag.js'
 import { PR_MS, createNetworkPoll } from './network-poll.js'
 import { updateSchedules, visibleSchedules, sortSchedules, scheduleLine, scheduleDetail, scheduleSoon } from './schedules.js'
 // 단계 줄과 대기 사유는 wait-reasons.js 가 갖는다. 이 창의 이름으로 불러 쓰던 곳(테스트, orch 훅)을 위해 다시 내보낸다
@@ -2191,13 +2191,12 @@ export function register(on) {
     // 제목만 버튼으로 그려 상태 확인 요청문을 채운다.
     const itemHead = (item, section, done, worker, active) => {
       const chip = chipOf(item, done)
-      // 요청 항목은 「[보낸 저장소 요청] 제목 · 요청 46」 이다(hooks/request-tag.js)
+      // 요청 항목은 「[보낸 저장소 요청] REQ46 「제목」」 이다(hooks/request-tag.js 의 requestDisplayName)
       const request = requestView(item)
       const title = request
         ? [
             ...(request.tag ? [Text({ key: 'request-tag', color: 'cyan', bold: false, children: [request.tag] }), ' '] : []),
-            request.title,
-            ...(request.number !== null ? [Text({ key: 'request-number', dimColor: true, bold: false, children: ['  · ' + requestNumberText(request.number)] })] : []),
+            request.number !== null ? requestDisplayName(request.number, request.title) : request.title,
           ]
         : [item.title || item.id]
       const mark = Text({ key: 'mark', color: section.color, children: [section.mark] })

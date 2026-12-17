@@ -160,6 +160,8 @@ test(
     const sent = sends()[0]
     assert.equal(sent[sent.indexOf('--to') + 1], 'run:rA')
     assert.match(sent[sent.indexOf('--payload') + 1], /REQUEST-NO-ACK/)
+    assert.match(sent[sent.indexOf('--body') + 1], /REQ1 「정리」/)
+    assert.match(sent[sent.indexOf('--subject') + 1], /REQ1 「정리」/)
     assert.ok(JSON.parse(readFileSync(file, 'utf8')).ack_notice_at)
     await notifyUnacked(ctx(), state)
     assert.equal(sends().length, 1)
