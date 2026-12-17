@@ -53,6 +53,7 @@ import { allWorkers, LookupError, rowHandles, type WorkerRow } from '../cleanup/
 import { identity } from '../process.ts'
 import { acquireQueueLock, releaseQueueLock } from '../queue/queue-lock.ts'
 import { isLive } from '../worker/worker-state.ts'
+import { terminalFacts } from '../coordinator/main-coordinator.ts'
 
 export type Reason = 'cpu' | 'memory' | null
 export type State = { open: boolean; changedAt: number; reason: Reason; lastSampleAt: number }
@@ -286,12 +287,13 @@ const WORKER_START_MS = 120_000
 const LAUNCH_LOCK_RETRY_MS = 2000
 
 type WorkerAllowance = { count: number; raisedAt: number }
-type WorkerStart = { pid: number; identity: string; at: number; growth: boolean; growthCount?: number; startedAt: number | null; dispatch: string | null; replaces?: string }
+type WorkerStart = { pid: number; identity: string; at: number; growth: boolean; growthCount?: number; startedAt: number | null; dispatch: string | null; replaces?: string; terminal?: string }
 
 export type WorkerLease = {
   starting: () => void
   identify: (dispatch: string) => void
   cancel: () => void
+  retainTerminal: (handle: string) => void
   finish: () => void
 }
 
@@ -324,6 +326,7 @@ export async function reserveWorker(
   deps: {
     observe?: typeof observe
     workers?: typeof allWorkers
+    terminals?: typeof terminalFacts
     now?: () => number
     reuseTerminal?: string
     replaceTerminal?: string
@@ -372,6 +375,7 @@ export async function reserveWorker(
     let committed = saved && Number.isSafeInteger(saved.count) && Number.isFinite(saved.raisedAt) && saved.raisedAt <= now ? saved : { count: 0, raisedAt: 0 }
     let provisional = committed
     let pending = 0
+    let terminalList: ReturnType<typeof terminalFacts> | undefined
     const replacing = new Set<string>()
     for (const name of readdirSync(dir).filter((name) => name.startsWith('start-') && name.endsWith('.json'))) {
       const file = join(dir, name)
@@ -380,12 +384,18 @@ export async function reserveWorker(
         rmSync(file, { force: true })
         continue
       }
-      const visible = start.dispatch !== null && listed.has(start.dispatch)
+      const visible = (start.dispatch !== null && listed.has(start.dispatch)) || (start.terminal && terminals.has(start.terminal))
       const running = typeof start.identity === 'string' && identity(start.pid) === start.identity
+      let pendingStart = running || now - Math.max(start.startedAt ?? 0, start.at) < WORKER_START_MS
+      if (!visible && start.terminal) {
+        terminalList ??= (deps.terminals ?? terminalFacts)(3_000)
+        // 닫힘을 확인하거나 dispatch 목록에 들어오기 전에는 이미 실행 중인 에이전트의 자리를 지킨다.
+        pendingStart = typeof terminalList === 'string' || terminalList.has(start.terminal)
+      }
       // 준비 중에는 예약의 시각만 본다. 확정 거절로 예약을 지우면 이 시각도 사라진다.
       const raisedAt = start.startedAt ?? start.at
       const growth = start.growth && raisedAt <= now ? { raisedAt, count: start.growthCount ?? committed.count } : null
-      if (!visible && (running || now - Math.max(start.startedAt ?? 0, start.at) < WORKER_START_MS)) {
+      if (!visible && pendingStart) {
         if (growth && raisedAt >= provisional.raisedAt) provisional = growth
         // 옛 에이전트가 살아 있는 동안 같은 자리를 두 번 세지 않는다. 옛 터미널이 닫히면 예약이 자리를 지킨다.
         if (!start.replaces || !terminals.has(start.replaces)) pending++
@@ -449,6 +459,11 @@ export async function reserveWorker(
         cancel() {
           rmSync(file, { force: true })
           canceled = true
+        },
+        retainTerminal(handle) {
+          start.terminal = handle
+          start.growth = false
+          writeWorkerState(file, start)
         },
         finish() {
           if (canceled) return

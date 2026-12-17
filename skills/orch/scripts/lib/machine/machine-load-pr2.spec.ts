@@ -6,6 +6,7 @@ import { afterEach, beforeEach } from 'node:test'
 import { test } from '../../../tests/helpers/lock-test.ts'
 import { reserveWorker, type WorkerLease } from './machine-capacity.ts'
 import { LookupError } from '../cleanup/ownership.ts'
+import type { terminalFacts } from '../coordinator/main-coordinator.ts'
 
 let root: string
 let old: NodeJS.ProcessEnv
@@ -98,6 +99,20 @@ test('Orca 가 시작을 확실히 거절하면 자리를 돌려주고 직전 �
   refused.cancel()
   refused.finish()
   const next = await take(check(existing))
+  next.finish()
+})
+
+test('연결되지 않은 재개 터미널은 2분이 지나도 자리를 쓰고 닫히면 바로 반납한다', async () => {
+  writeFileSync(process.env.ORCH_MACHINE_CONFIG!, JSON.stringify({ capacity: { worker_max: 1 } }))
+  const resumed = await take()
+  resumed.starting()
+  resumed.retainTerminal('term_fresh')
+  resumed.finish()
+  now += 120_001
+  const reserve = (terminals: typeof terminalFacts) => reserveWorker({ now: () => now, workers: async () => [], terminals })
+  assert.match(((await reserve(() => '터미널 조회 실패')) as { reason: string }).reason, /상한 1\/1/)
+  assert.match(((await reserve(() => new Map([['term_fresh', { handle: 'term_fresh', agent: true, connected: true }]]))) as { reason: string }).reason, /상한 1\/1/)
+  const next = await take(reserve(() => new Map()))
   next.finish()
 })
 

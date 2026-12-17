@@ -333,7 +333,7 @@ export async function retryLaunchWaits(
     const current = launchWaits(repo).find((entry) => entry.id === row.id)
     if (!current || launchClaimActive(current)) return 'started'
     if (result.stderr.split('\n').includes(START_FENCED)) {
-      const retryHint = row.command === 'resume' ? '남은 터미널을 잇는 NEXT 명령을 쓴다.' : `남은 워크트리가 있으면 출력의 이어 띄우기 명령을 쓴다.\n${manualCommand(row, target)}`
+      const retryHint = row.command === 'resume' ? '출력의 NEXT 명령을 쓴다.' : `남은 워크트리가 있으면 출력의 이어 띄우기 명령을 쓴다.\n${manualCommand(row, target)}`
       await settle(row, {
         kind: 'LAUNCH-WAIT-READY',
         text: `Run ${target} 의 코디네이터 터미널로 띄우기가 거절됐다. 해당 Run 에서 직접 띄운다. ${retryHint}\n\n${failureText(result)}`,
