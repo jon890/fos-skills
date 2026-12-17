@@ -3,6 +3,10 @@
 버전은 `plugin.json`의 `version`과 같다. main에 머지될 때 GitHub Actions가 버전을 올리고 한 줄을 더한다.
 자동 올림 등급과 직접 번호를 정하는 경우는 [버전과 변경 이력](../docs/contributing.md#버전과-변경-이력)을 따른다.
 
+## 0.519.0 (2026-12-18)
+
+- harness-cleanup 0.8.0 (#1309)
+
 ## 0.518.0 (2026-12-18)
 
 - implementation 0.10.18, plan 0.23.6, spec 0.7.6, technical-design 0.4.1, verify 0.3.6 (#1310)
