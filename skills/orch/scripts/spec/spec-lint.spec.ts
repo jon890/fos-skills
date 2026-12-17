@@ -2112,7 +2112,7 @@ test('추천: 고른 후보가 그 행의 1등이 아니면 이유 칸을 채우
   assert.equal(other.code, 0, other.stdout + other.stderr)
   assert.match(
     other.stdout,
-    /recommend\.md:\d+: 추천: 행 impl-planned 의 1등은 `codex gpt-6\.2-sol medium` 다\(orch routing recommend --row impl-planned\)\. 고른 `codex gpt-6\.1-sol medium` 로 띄우려면 worker 선택의 이유 칸에 1등이 아닌 이유를 적는다/,
+    /recommend\.md:\d+: 추천: 행 impl-planned 의 1등은 `codex gpt-6\.2-sol medium` \(orch routing recommend --row impl-planned\)\. 고른 `codex gpt-6\.1-sol medium` 로 띄우려면 worker 선택의 이유 칸에 선택한 이유를 적는다/,
   )
   assert.match(other.stderr, /추천 경고 1건/)
   assert.doesNotMatch(other.stderr, /경로 경고 [1-9]/)
@@ -2166,6 +2166,11 @@ test('추천: 최근 4주 기록에서 더 빠른 행 후보 밖 모델이 있�
     closed_at: null,
     task_row: 'impl-planned',
     tokens_reader: 2,
+    input_size: { bucket: 'small' },
+    ci_failures: 0,
+    redispatched: false,
+    human_questions: 0,
+    follow_up: { state: 'complete', prs: [] },
     tokens_source: 'session',
     tokens,
     minutes_waiting_user_to_end: 0,
@@ -2173,9 +2178,12 @@ test('추천: 최근 4주 기록에서 더 빠른 행 후보 밖 모델이 있�
   })
   const rows = [1, 2, 3, 4, 5, 6].flatMap((pr) => [record(pr, sol, 2), record(pr + 6, sonnet, 1)])
   write(join(root, '.orch', 'state', 'routing-log.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n')
+  write(
+    join(root, '.orch', 'state', 'work-assignments.json'),
+    JSON.stringify([{ work_id: 'started', task_row: 'impl-planned', first_started_at: ago(1), input_size: { bucket: 'small' }, tasks: [], dispatches: [] }]),
+  )
   const file = spec('recommend-live', '보드 항목 없음: 테스트')
   // liveRecommend 가 자식으로 띄우는 `orch routing recommend --json` 을 함수로 부른다. 그 출력을 recommendTop 으로 읽어 넘긴다.
-  // 한도 판독이 실제 계정을 읽지 않게 Orca 와 Grok 실행 파일을 없는 경로로 둔다(한도 모름은 쓸 수 있는 후보다). 띄우려 한 명령은 거절된다
   const looked = await inProcess(() => withGitExec(fake.exec, () => recommendMain(['--row', 'impl-planned', '--json'])), {
     cwd: repo,
     env: {
@@ -2197,7 +2205,7 @@ test('추천: 최근 4주 기록에서 더 빠른 행 후보 밖 모델이 있�
   })
   assert.deepEqual(asked, [`${repo} impl-planned`])
   assert.equal(r.code, 0, r.stdout + r.stderr)
-  assert.match(r.stdout, /추천: 행 impl-planned 의 1등은 `codex gpt-6\.2-sol medium` 다/)
+  assert.match(r.stdout, /추천: 행 impl-planned 의 1등은 `codex gpt-6\.2-sol medium`/)
 })
 
 test('추천: --recommended 를 읽지 못하면 사용법 오류로 끝내지 않고 추천 검사만 건너뛴다', () => {
@@ -2213,7 +2221,7 @@ describe('발견 목록(lintSpecs)', () => {
     const asked: string[] = []
     const recommend: Recommend = (root, row) => {
       asked.push(`${root} ${row}`)
-      return { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }
+      return [{ agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }]
     }
     const findings = withEnv(undefined, () => withFake(() => lintSpecs({ repo, specs: [a, b], recommend })))
     const overlap = findings.find((f) => f.kind === '겹침')
@@ -2241,16 +2249,27 @@ describe('발견 목록(lintSpecs)', () => {
   })
 })
 
-describe('추천 1등 읽기(recommendTop)', () => {
-  test('routing recommend --json 출력의 top 을 읽고, 없거나 읽지 못하면 null 이다', () => {
-    assert.deepEqual(recommendTop(JSON.stringify({ top: { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' } })), {
-      agent: 'claude',
-      model: 'claude-opus-5-5',
-      effort: 'medium',
-    })
-    assert.deepEqual(recommendTop(JSON.stringify({ top: { agent: 'codex', model: 'gpt-6.1-sol' } })), { agent: 'codex', model: 'gpt-6.1-sol', effort: null })
-    assert.equal(recommendTop(JSON.stringify({ top: null })), null)
-    assert.equal(recommendTop(JSON.stringify({ top: { agent: 'claude' } })), null)
-    assert.equal(recommendTop('ROUTING-RECOMMEND-TOP row=x none'), null)
+describe('공동 1등 읽기', () => {
+  const first = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }
+  const challenger = { ...first, effort: 'high' }
+  test('새 결과의 공동 1위와 빈 목록을 그대로 읽고 옛 결과에서만 단일 top을 읽는다', () => {
+    assert.deepEqual(recommendTop(JSON.stringify({ top: first })), [first])
+    assert.deepEqual(recommendTop(JSON.stringify({ top: first, recommendations: [] })), [])
+    assert.deepEqual(recommendTop(JSON.stringify({ top: first, recommendations: [first, challenger] })), [first, challenger])
+    assert.deepEqual(recommendTop(JSON.stringify({ top: { agent: 'claude' } })), [])
+    assert.deepEqual(recommendTop('ROUTING-RECOMMEND-TOP row=x none'), [])
+  })
+
+  test('공동 1등이면 안내를 생략하고 다른 선택에는 승인 후보를 포함한 공동 1등을 알린다', () => {
+    const file = spec('recommend-joint', '보드 항목 없음: 테스트')
+    const old = readFileSync(file, 'utf8')
+    const lookup = fixedRecommend([first, challenger])
+    const prior = runInProcess(['--repo', repo, file], undefined, lookup)
+    assert.equal(prior.code, 0, prior.stdout + prior.stderr)
+    assert.match(prior.stdout, /공동 1등.*gpt-6\.2-sol medium.*gpt-6\.2-sol high/)
+    write(file, old.replace('gpt-6.1-sol', 'gpt-6.2-sol'))
+    assert.doesNotMatch(runInProcess(['--repo', repo, file], undefined, lookup).stdout, /추천:/)
+    write(file, readFileSync(file, 'utf8').replace('effort `medium`', 'effort `high`') + ' 후보 밖: 직접 선택.\n')
+    assert.doesNotMatch(runInProcess(['--repo', repo, file], undefined, lookup).stdout, /추천:/)
   })
 })

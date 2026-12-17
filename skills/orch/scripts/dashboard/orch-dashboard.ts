@@ -3,7 +3,6 @@
 //
 // 접속 제한(설계 결정 「로컬 화면 서버의 접속 제한」): 127.0.0.1 에만 묶어 다른 머신에서 열리지 않는다.
 //     Host 머리가 127.0.0.1:<포트> 나 localhost:<포트> 가 아니면 403 이다. 다른 사이트가 이름을 이 맥 주소로 바꿔 붙여(DNS rebinding) 기록을 읽지 못하게 한다.
-//     한도 판독(추천 탭의 한도 소진)은 띄우기와 같은 lib/accounts/launch-limits.ts 로 읽고 5분 기억한다.
 //     GET 과 HEAD 밖의 메서드는 405 다. 서버는 파일을 쓰지 않는다. GitHub 는 로컬 기록에 없는 PR 제목을 읽을 때만 부른다.
 // 사용법: orch dashboard [--port N]
 //     명령을 친 터미널에서 전경으로 돌고 Ctrl+C(SIGINT, SIGTERM)로 끈다. 기본 포트는 7788 이다.
@@ -18,13 +17,12 @@ import { Worker } from 'node:worker_threads'
 import { readModelPrices } from '../lib/usage/model-prices.ts'
 import { mainCheckout } from '../lib/git.ts'
 import { createCoordinatorReader } from '../lib/usage/coordinator-tokens.ts'
-import { launchLimits } from '../lib/accounts/launch-limits.ts'
 import { createSessionFileReader } from '../lib/usage/session-files.ts'
 import { createPrTitleReader } from '../lib/usage/dashboard-pr-titles.ts'
 import {
   candidatesJson,
   diagnosisJson,
-  limitStateReader,
+  recommendationSnapshot,
   overviewJson,
   PERIODS,
   reposJson,
@@ -39,8 +37,6 @@ import type { TaskTokenRequest, TaskTokenResult } from './task-tokens.ts'
 
 const USAGE = 'orch dashboard [--port N]'
 const PAGE = fileURLToPath(new URL('./page.html', import.meta.url))
-// 한도 판독을 기억하는 시간(design 「실패와 일관성」)
-const LIMIT_TTL_MS = 5 * 60_000
 const SNAPSHOT_TTL_MS = 30_000
 const API_PATHS = new Set(['/api/repos', '/api/overview', '/api/candidates', '/api/tasks', '/api/tasks/log', '/api/diagnosis'])
 const DIAGNOSIS_READ_BUDGET_MS = 5_000
@@ -70,7 +66,7 @@ const onSignals: OnStop = (stop) => {
   process.once('SIGTERM', stop)
 }
 
-export function main(argv: string[], onStop: OnStop = onSignals): Promise<number> | number {
+export function main(argv: string[], onStop: OnStop = onSignals, currentTime = Date.now): Promise<number> | number {
   let port: number
   try {
     const { values } = parseArgs({ args: argv, options: { port: { type: 'string' }, help: { type: 'boolean', short: 'h' } } })
@@ -96,7 +92,7 @@ export function main(argv: string[], onStop: OnStop = onSignals): Promise<number
   const readPrTitles = createPrTitleReader()
   const memo = new Map<string, { at: number; value: unknown }>()
   const page = readFileSync(PAGE, 'utf8')
-  let limits: { at: number; read: NonNullable<Context['limits']> } | null = null
+  let recommendationCache: { readAt: number; ctx: Pick<Context, 'now' | 'prices' | 'home' | 'memo'>; data: ReturnType<typeof recommendationSnapshot> } | undefined
   let cached: DashboardSnapshot | null = null
   let snapshotId = 0
   let tokenWorker: Worker | undefined
@@ -132,10 +128,18 @@ export function main(argv: string[], onStop: OnStop = onSignals): Promise<number
     if (!PERIODS.includes(periodArg as Period)) return send(res, 400, JSON.stringify({ error: `period 는 ${PERIODS.join(', ')} 중 하나다` }))
     const period = periodArg as Period
     try {
-      const now = Date.now()
-      if (!cached || now - cached.readAt >= SNAPSHOT_TTL_MS) {
-        if (!limits || now - limits.at >= LIMIT_TTL_MS) limits = { at: now, read: limitStateReader(launchLimits(false, now), now) }
-        const ctx: Context = { now, prices: readModelPrices(), home, coordinator, memo, readSessionFile, coordinatorTurns: new Map(), limits: limits.read }
+      const now = currentTime()
+      if (url.pathname === '/api/candidates') {
+        if (!recommendationCache || now - recommendationCache.readAt >= SNAPSHOT_TTL_MS) {
+          const ctx = { now, prices: readModelPrices(), home, memo }
+          recommendationCache = { readAt: now, ctx, data: recommendationSnapshot(ctx) }
+        }
+        const { readAt, ctx, data } = recommendationCache
+        res.setHeader('x-orch-read-at', new Date(readAt).toISOString())
+        return send(res, 200, JSON.stringify(candidatesJson(data, ctx, url.searchParams.get('row'))))
+      }
+      if (!cached || now - cached.ctx.now >= SNAPSHOT_TTL_MS) {
+        const ctx: Context = { now, prices: readModelPrices(), home, coordinator, memo, readSessionFile, coordinatorTurns: new Map() }
         const data = snapshot(ctx)
         cached = { id: ++snapshotId, readAt: Date.now(), ctx, data, tokensStarted: false }
       }
@@ -143,7 +147,6 @@ export function main(argv: string[], onStop: OnStop = onSignals): Promise<number
       let body: unknown
       if (url.pathname === '/api/repos') body = reposJson(s)
       else if (url.pathname === '/api/overview') body = overviewJson(s, ctx, repo, period)
-      else if (url.pathname === '/api/candidates') body = candidatesJson(s, ctx, url.searchParams.get('row'))
       else if (url.pathname === '/api/tasks') {
         if (cached.tokenError) throw cached.tokenError
         const groups = tasksJson(s, ctx, repo, period, 0)

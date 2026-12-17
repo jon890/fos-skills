@@ -81,4 +81,4 @@ claude plugin test .
 | `docs/features/smart-routing/spec.md` | 수정 |
 | `docs/features/smart-routing/design.md` | 수정 |
 | `skills/orch/references/agent-selection.md` | 수정 |
-| `skills/orch/changes/fair-model-recommendation.patch.md` | 신규 |
+| `skills/orch/changes/fair-model-recommendation.minor.md` | 신규 |

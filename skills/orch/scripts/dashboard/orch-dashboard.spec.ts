@@ -9,6 +9,8 @@ import { createServer, request } from 'node:http'
 import { networkInterfaces, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
+import { runInNewContext } from 'node:vm'
+import { main as recommend } from '../routing/routing-recommend.ts'
 import { setTimeout as delay } from 'node:timers/promises'
 import { main as orch } from '../../bin/orch.ts'
 import { throughEntry } from '../../tests/helpers/entry-start.ts'
@@ -53,7 +55,7 @@ function freePort(): Promise<number> {
 }
 
 // ready 는 서버가 포트를 열고 주소 줄을 낸 뒤 풀린다. done 은 서버가 끝난 뒤의 종료 코드와 출력이다
-function start(port: number, gh: GhExecAsync = failingGh): { ready: Promise<void>; stop: () => void; done: Promise<InProcessResult> } {
+function start(port: number, gh: GhExecAsync = failingGh, now = Date.now): { ready: Promise<void>; stop: () => void; done: Promise<InProcessResult> } {
   const env = {
     HOME: join(dir, 'home'),
     ORCH_DASHBOARD_REPOS: join(dir, 'repo'),
@@ -72,10 +74,14 @@ function start(port: number, gh: GhExecAsync = failingGh): { ready: Promise<void
   const done = inProcess(
     () =>
       withGhExecAsync(gh, () =>
-        main(['--port', String(port)], (stopServer) => {
-          stop = stopServer
-          listening()
-        }),
+        main(
+          ['--port', String(port)],
+          (stopServer) => {
+            stop = stopServer
+            listening()
+          },
+          now,
+        ),
       ),
     { env, cwd: join(dir, 'repo') },
   )
@@ -328,4 +334,115 @@ test('진입점이 orch dashboard 를 이 스크립트에 같은 인자로 넘�
     r.started.map((s) => [s.script, s.args]),
     [['dashboard/orch-dashboard.ts', ['--port', '7788']]],
   )
+})
+
+class Element {
+  children: Array<Element | string> = []
+  options: Element[] = []
+  className = ''
+  addEventListener() {}
+  setAttribute() {}
+  append(child: Element | string) {
+    this.children.push(child)
+  }
+  replaceChildren(...children: Element[]) {
+    this.children = children
+  }
+  querySelectorAll() {
+    return []
+  }
+
+  readonly tag: string
+  constructor(tag: string) {
+    this.tag = tag
+  }
+  get text(): string {
+    return this.children.map((child) => (typeof child === 'string' ? child : child.text)).join('')
+  }
+  find(tag: string): Element[] {
+    return [...(this.tag === tag ? [this] : []), ...this.children.flatMap((child) => (typeof child === 'string' ? [] : child.find(tag)))]
+  }
+}
+
+async function renderCandidates(page: string, response: { status: number; body: string }) {
+  const script = page.match(/<script>([\s\S]+)<\/script>/)?.[1]
+  assert.ok(script)
+  const nodes = new Map(['#main', '#stamp', '#repo', '#period'].map((key) => [key, new Element('div')]))
+  await runInNewContext(script.replace(/^init\(\).+$/m, 'render()'), {
+    location: { search: '?tab=candidates&row=impl-planned' },
+    AbortController,
+    URLSearchParams,
+    clearTimeout,
+    Node: Element,
+    document: { createElement: (tag: string) => new Element(tag), querySelector: (id: string) => nodes.get(id), querySelectorAll: () => [] },
+    fetch: async () => ({ ok: response.status === 200, json: async () => JSON.parse(response.body), headers: new Headers() }),
+  })
+  return nodes.get('#main')!
+}
+
+test('CLI와 HTTP가 같은 공동 1위와 근거를 내고 추천 탭이 값과 누락 사유를 표에 그린다', async () => {
+  const port = await freePort()
+  const now = Date.parse('2026-12-17T00:00:00Z')
+  const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString()
+  const repo = join(dir, 'repo')
+  const state = join(repo, '.orch', 'state')
+  const row = 'impl-planned'
+  const tokens = { input: 1_000_000, output: 0, cache_read: 0, cache_write: 0 }
+  const records = ['medium', 'high', 'low'].flatMap((effort, candidate) =>
+    Array.from({ length: 5 }, (_, sample) => {
+      const id = candidate * 5 + sample
+      return {
+        ...record(id + 1),
+        merged_at: at(1),
+        task_row: row,
+        input_size: { bucket: 'small' },
+        redispatched: false,
+        human_questions: 0,
+        ci_failures: effort === 'low' ? (sample === 0 ? null : 1) : 0,
+        follow_up: { state: effort === 'low' ? 'observing' : 'complete', prs: [] },
+        dispatches: [{ dispatch: `d${id}`, at: at(61), effective: { agent: 'codex', model: 'gpt-6.2-sol', effort }, opened_pr: true, tokens }],
+      }
+    }),
+  )
+  writeFileSync(join(state, 'routing-log.jsonl'), records.map((r) => JSON.stringify(r)).join('\n'))
+  writeFileSync(join(state, 'work-assignments.json'), JSON.stringify([{ work_id: 'assigned', task_row: row, first_started_at: at(60), input_size: { bucket: 'small' }, tasks: [], dispatches: [] }]))
+  const cli = await inProcess(() => recommend(['--row', row, '--json'], now), { cwd: repo, env: { HOME: join(dir, 'home'), ORCH_DASHBOARD_REPOS: repo, ORCH_DIR: undefined } })
+  assert.equal(cli.code, 0, cli.stderr)
+  let serverTime = now
+  const server = start(port, failingGh, () => serverTime)
+  await server.ready
+  const api = await call(port, `/api/candidates?row=${row}`)
+  assert.equal(api.status, 200, api.body)
+  const { rows, note, ...common } = JSON.parse(api.body)
+  assert.ok(rows.includes(row))
+  assert.match(note, /입력 크기 비중/)
+  assert.deepEqual(common, JSON.parse(cli.stdout))
+  assert.deepEqual(
+    common.recommendations.map((c: { effort: string }) => c.effort),
+    ['high', 'medium'],
+  )
+  assert.deepEqual(common.top, common.recommendations[0])
+  const filtered = await call(port, `/api/candidates?row=${row}&repo=other&period=last-week`)
+  assert.equal(filtered.body, api.body)
+  const page = (await call(port, '/')).body
+  const rendered = await renderCandidates(page, api)
+  assert.equal(rendered.find('span').filter((e) => e.className === 'pill live' && e.text === '추천').length, 2)
+  const cells = rendered.find('td').map((item) => item.text)
+  assert.ok(cells.includes('0.00 · 관측 5건'))
+  assert.ok(cells.some((cell) => cell.includes('미기록 · 관측 0건 · 관찰 중 5건')))
+  assert.ok(cells.some((cell) => cell.includes('CI 실패/PR 기준 초과')))
+  assert.ok(cells.some((cell) => cell.includes('기록 없음 1건')))
+  assert.doesNotMatch(rendered.text, /한도|점수/)
+
+  writeFileSync(join(state, 'work-assignments.json'), '[]')
+  serverTime += 31_000
+  const held = await call(port, `/api/candidates?row=${row}`)
+  assert.equal(held.status, 200)
+  assert.match((await renderCandidates(page, held)).text, /판단 보류 · 크기 비중 없음/)
+  writeFileSync(join(state, 'work-assignments.json'), '{}')
+  serverTime += 31_000
+  const failed = await call(port, `/api/candidates?row=${row}`)
+  assert.equal(failed.status, 500)
+  assert.match((await renderCandidates(page, failed)).text, /최초 배정 기록 형식 오류/)
+  assert.equal((await call(port, '/api/overview')).status, 200)
 })
