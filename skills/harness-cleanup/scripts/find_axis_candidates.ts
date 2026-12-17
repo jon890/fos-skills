@@ -115,6 +115,9 @@ const GIT_HOOK_NAMES = [
 ]
 
 const PROHIBITION = /금지|읽지|쓰지\s*않|출력하지|막는다|허용하지|두지\s*않/
+// 끄라는 말과 켜라는 말을 나눈다. 사용하지 와 비활성화 는 켜라는 말이 아니다. 저장만으로는 방향을 정하지 않는다.
+const MEMORY_OFF = /쓰지\s*않|사용하지\s*않|끄라고|끈다|꺼\s*둔|비활성|금지/
+const MEMORY_ON = /사용해|사용한다|사용하라|켜라고|켠다|켜\s*둔|(?<!비)활성화(?!하지)/
 const ENV_WORD = /환경\s*변수|환경변수/
 const TOKEN = /[A-Za-z0-9_.-]{6,}/g
 
@@ -399,16 +402,20 @@ function candidatesOf(rules: { path: string; text: string }[], files: SettingsFi
       const memoryLine = matchLine(para, [/자동\s*메모리|autoMemory/i])
       if (memoryLine) {
         const memory = boolAt(files, 'autoMemoryEnabled')
-        const off = memory?.value === false
-        found.push({
-          file: rule.path,
-          line: memoryLine,
-          axis: '도구 대체',
-          verdict: off ? '제거' : '추가',
-          action: off ? '문장을 지운다. 설정이 이미 끈다' : memory ? 'autoMemoryEnabled 를 false 로 둔다' : 'autoMemoryEnabled 를 false 로 만든다',
-          evidence: memory ? `${memory.path}:${memory.line} 키 autoMemoryEnabled` : `${files[0].path} 키 autoMemoryEnabled 없음`,
-          grade: '도구 대체',
-        })
+        const evidence = memory ? `${memory.path}:${memory.line} 키 autoMemoryEnabled` : `${files[0].path} 키 autoMemoryEnabled 없음`
+        const disable = MEMORY_OFF.test(text)
+        const enable = MEMORY_ON.test(text)
+        const pushMemory = (verdict: Verdict, action: string, grade: Candidate['grade']) => {
+          found.push({ file: rule.path, line: memoryLine, axis: '도구 대체', verdict, action, evidence, grade })
+        }
+        if (disable === enable) pushMemory('보류', '끄거나 켜라는 문장인지 확인한다', '추정')
+        else if (disable) {
+          const off = memory?.value === false
+          pushMemory(off ? '제거' : '추가', off ? '문장을 지운다. 설정이 이미 끈다' : memory ? 'autoMemoryEnabled 를 false 로 둔다' : 'autoMemoryEnabled 를 false 로 만든다', '도구 대체')
+        } else {
+          const on = memory?.value === true
+          pushMemory(on ? '제거' : '추가', on ? '문장을 지운다. 설정이 이미 켠다' : memory ? 'autoMemoryEnabled 를 true 로 둔다' : 'autoMemoryEnabled 를 true 로 만든다', '도구 대체')
+        }
       }
       const languageLine = matchLine(para, [/응답/, /한국어/])
       if (languageLine) {

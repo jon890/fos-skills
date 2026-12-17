@@ -63,6 +63,55 @@ describe('설정 키', () => {
     assert.match(done.stdout, /판정: 추가\n안: autoMemoryEnabled 를 false 로 둔다\n근거: settings.json:2 키 autoMemoryEnabled/)
   })
 
+  test('자동 메모리를 쓰라는 문장은 꺼진 키를 true 로 두라고 한다', () => {
+    const settings = '{\n  "autoMemoryEnabled": false\n}\n'
+    const { done } = run({ 'rules.md': '자동 메모리를 사용해 프로젝트 학습 내용을 저장한다.\n', 'settings.json': settings }, ['--rules', 'rules.md', '--settings', 'settings.json'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout.includes('false 로'), false)
+    assert.match(done.stdout, /판정: 추가\n안: autoMemoryEnabled 를 true 로 둔다\n근거: settings.json:2 키 autoMemoryEnabled/)
+  })
+
+  test('자동 메모리를 쓰라는 문장은 이미 켜진 키면 문장을 지우라고 한다', () => {
+    const settings = '{\n  "autoMemoryEnabled": true\n}\n'
+    const { done } = run({ 'rules.md': '자동 메모리를 사용해 프로젝트 학습 내용을 저장한다.\n', 'settings.json': settings }, ['--rules', 'rules.md', '--settings', 'settings.json'])
+    assert.equal(done.code, 1)
+    assert.match(done.stdout, /판정: 제거\n안: 문장을 지운다\. 설정이 이미 켠다\n근거: settings.json:2 키 autoMemoryEnabled/)
+  })
+
+  test('자동 메모리를 쓰라는 문장이고 키가 없으면 true 로 만들라고 한다', () => {
+    const { done } = run({ 'rules.md': '자동 메모리를 사용해 프로젝트 학습 내용을 저장한다.\n', 'settings.json': EMPTY }, ['--rules', 'rules.md', '--settings', 'settings.json'])
+    assert.equal(done.code, 1)
+    assert.match(done.stdout, /판정: 추가\n안: autoMemoryEnabled 를 true 로 만든다\n근거: settings.json 키 autoMemoryEnabled 없음/)
+  })
+
+  test('자동 메모리만 언급하면 끄거나 켜라는 문장인지 보류한다', () => {
+    const { done } = run({ 'rules.md': '자동 메모리에 학습 내용을 남긴다.\n', 'settings.json': EMPTY }, ['--rules', 'rules.md', '--settings', 'settings.json'])
+    assert.equal(done.code, 1)
+    assert.match(done.stdout, /판정: 보류\n안: 끄거나 켜라는 문장인지 확인한다\n근거: settings.json 키 autoMemoryEnabled 없음\n등급: 추정/)
+  })
+
+  test('자동 메모리를 쓰지 말라는 말은 켜라는 말로 보지 않는다', () => {
+    const settings = '{\n  "autoMemoryEnabled": false\n}\n'
+    const { done } = run({ 'rules.md': '자동 메모리를 사용하지 않는다.\n', 'settings.json': settings }, ['--rules', 'rules.md', '--settings', 'settings.json'])
+    assert.equal(done.code, 1)
+    assert.match(done.stdout, /판정: 제거\n안: 문장을 지운다\. 설정이 이미 끈다/)
+  })
+
+  test('자동 메모리를 비활성화하라는 말은 켜라는 말로 보지 않는다', () => {
+    const settings = '{\n  "autoMemoryEnabled": false\n}\n'
+    const { done } = run({ 'rules.md': '자동 메모리를 비활성화한다.\n', 'settings.json': settings }, ['--rules', 'rules.md', '--settings', 'settings.json'])
+    assert.equal(done.code, 1)
+    assert.match(done.stdout, /판정: 제거\n안: 문장을 지운다\. 설정이 이미 끈다/)
+  })
+
+  test('끄라는 말과 켜라는 말이 같이 있으면 보류한다', () => {
+    const { done } = run({ 'rules.md': '자동 메모리를 사용한다. 쓰지 않는다.\n', 'settings.json': EMPTY }, ['--rules', 'rules.md', '--settings', 'settings.json'])
+    assert.equal(done.code, 1)
+    assert.match(done.stdout, /판정: 보류\n안: 끄거나 켜라는 문장인지 확인한다/)
+    assert.equal(done.stdout.includes('false 로'), false)
+    assert.equal(done.stdout.includes('true 로'), false)
+  })
+
   test('응답 언어 키가 있으면 문장을 지우고 값은 출력하지 않는다', () => {
     const settings = '{\n  "language": "ko-KR-SECRET"\n}\n'
     const { done } = run({ 'rules.md': '응답은 한국어로 쓴다.\n', 'settings.json': settings }, ['--rules', 'rules.md', '--settings', 'settings.json'])
