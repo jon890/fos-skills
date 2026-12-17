@@ -25,8 +25,10 @@ import {
   recommendationSnapshot,
   overviewJson,
   PERIODS,
+  READING,
   reposJson,
   snapshot,
+  taskCardsJson,
   taskLogJson,
   tasksJson,
   tasksReading,
@@ -38,7 +40,7 @@ import type { TaskTokenRequest, TaskTokenResult } from './task-tokens.ts'
 const USAGE = 'orch dashboard [--port N]'
 const PAGE = fileURLToPath(new URL('./page.html', import.meta.url))
 const SNAPSHOT_TTL_MS = 30_000
-const API_PATHS = new Set(['/api/repos', '/api/overview', '/api/candidates', '/api/tasks', '/api/tasks/log', '/api/diagnosis'])
+const API_PATHS = new Set(['/api/repos', '/api/overview', '/api/candidates', '/api/tasks', '/api/tasks/cards', '/api/tasks/log', '/api/diagnosis'])
 const DIAGNOSIS_READ_BUDGET_MS = 5_000
 
 type DashboardSnapshot = {
@@ -153,11 +155,21 @@ export function main(argv: string[], onStop: OnStop = onSignals, currentTime = D
         if (req.method === 'GET') {
           const reading = tasksReading(groups)
           if (reading) startTaskTokens(cached)
-          const readingTitles = readPrTitles(groups)
+          const readingTitles = readPrTitles(groups.flatMap(({ active, done }) => [...active, ...done]))
           if (reading || readingTitles) res.setHeader('x-orch-tasks-reading', '1')
         }
         body = groups
-      } else if (url.pathname === '/api/tasks/log') body = taskLogJson(s, url.searchParams.get('repo') ?? '', url.searchParams.get('key') ?? '')
+      } else if (url.pathname === '/api/tasks/cards') {
+        if (cached.tokenError) throw cached.tokenError
+        const cards = taskCardsJson(s, ctx, repo, period, url.searchParams.get('row'), 0)
+        if (req.method === 'GET') {
+          const reading = cards.active.some((task) => 'reason' in task.cost && task.cost.reason === READING)
+          if (reading) startTaskTokens(cached)
+          const readingTitles = readPrTitles([...cards.active, ...cards.cards.flatMap(({ tasks }) => tasks)])
+          if (reading || readingTitles) res.setHeader('x-orch-tasks-reading', '1')
+        }
+        body = cards
+      } else if (url.pathname === '/api/tasks/log') body = taskLogJson(s, url.searchParams.get('repo') ?? '', url.searchParams.get('key') ?? '', ctx, req.method === 'HEAD' ? 0 : undefined)
       else if (url.pathname === '/api/diagnosis') body = diagnosisJson(s, ctx, repo, period, Date.now() + DIAGNOSIS_READ_BUDGET_MS)
       else return send(res, 404, JSON.stringify({ error: '없는 경로' }))
       if (body === null) return send(res, 404, JSON.stringify({ error: '기록 없음' }))

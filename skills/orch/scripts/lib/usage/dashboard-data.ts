@@ -32,11 +32,25 @@ import { modelPolicies } from '../spec/selection.ts'
 import { SLACK_MS, sessionTokens } from './session-tokens.ts'
 import { createCoordinatorReader, type CoordinatorTurns, type Turn } from './coordinator-tokens.ts'
 import type { SessionFileReader } from './session-files.ts'
-import { canonicalModel, sameCandidate, sameWorker } from '../../core/model-names.ts'
+import { canonicalModel, parseModel, sameCandidate, sameWorker } from '../../core/model-names.ts'
 import { NO_PRICE, NO_TOKENS, recordCost, recordTokens, tokenCost, type Prices, type Tokens } from '../../core/task-cost.ts'
-import { collectRoutingCohorts, median, mergeMinutes, workerOf, WINDOW_MS, type Value, type Worker } from '../../core/routing-candidates.ts'
-import { timeline, type Step } from '../../core/task-timeline.ts'
-import { rankRoutingCohorts, workerName } from '../../core/routing-score.ts'
+import {
+  collectCandidateObservations,
+  collectRoutingCohorts,
+  executionCosts,
+  median,
+  mergeMinutes,
+  openerOf,
+  severeOf,
+  totalExecutionCost,
+  workerOf,
+  WINDOW_MS,
+  type CohortCandidate,
+  type Value,
+  type Worker,
+} from '../../core/routing-candidates.ts'
+import { timeline } from '../../core/task-timeline.ts'
+import { MIN_PRS, rankRoutingCohorts, workerName } from '../../core/routing-score.ts'
 import { diagnose, type DiagTask } from '../../core/token-diagnosis.ts'
 
 export const NO_RECORD = '기록 없음'
@@ -496,7 +510,7 @@ function modelsOf(dispatches: RoutingRecord['dispatches']): string[] {
 
 const titleText = (title: unknown) => (typeof title === 'string' ? title.trim() || null : null)
 
-function taskRow(s: Snapshot, ctx: Context, d: RepoData, r: RoutingRecord, status: string, minutes: Value) {
+function taskRow(s: Snapshot, ctx: Context, d: RepoData, r: RoutingRecord, status: string, minutes: Value, cost: Value = recordCost(r, s.factor, ctx.prices)) {
   const tokens = recordTokens(r, s.factor)
   const prTitle = titleText(r.pr_title)
   return {
@@ -511,7 +525,7 @@ function taskRow(s: Snapshot, ctx: Context, d: RepoData, r: RoutingRecord, statu
     status,
     minutes,
     tokens: tokens ?? missing(NO_TOKENS),
-    cost: recordCost(r, s.factor, ctx.prices),
+    cost,
     reason: reasonOf(r.dispatches),
   }
 }
@@ -558,19 +572,20 @@ function specTitle(a: Active): string | null {
   return null
 }
 
+function activeTask(s: Snapshot, ctx: Context, d: RepoData, a: ReturnType<Snapshot['readActiveRecords']>[number]) {
+  return {
+    ...taskRow(s, ctx, d, a.record, '진행 중', { value: Math.max(0, (ctx.now - Date.parse(a.record.dispatches[0]?.at ?? '')) / 60_000) }),
+    ...(a.pending ? { tokens: missing(READING), cost: missing(READING) } : {}),
+    key: a.active.launch.dispatch,
+    title: specTitle(a.active) ?? (a.active.launch.branch || a.active.launch.task || a.active.launch.dispatch),
+  }
+}
+
 export function tasksJson(s: Snapshot, ctx: Context, repo: string, period: Period, deadline = Date.now() + LIVE_TOKEN_BUDGET_MS) {
   const { current } = periodRange(period, ctx.now)
   const activeRecords = s.readActiveRecords(deadline)
   return pick(s, repo).map((d) => {
-    const active = activeRecords
-      .filter((a) => a.repo === d.repo.path)
-      .map((a) => ({
-        ...taskRow(s, ctx, d, a.record, '진행 중', { value: Math.max(0, (ctx.now - Date.parse(a.record.dispatches[0]?.at ?? '')) / 60_000) }),
-        ...(a.pending ? { tokens: missing(READING), cost: missing(READING) } : {}),
-        key: a.active.launch.dispatch,
-        title: specTitle(a.active) ?? (a.active.launch.branch || a.active.launch.task || a.active.launch.dispatch),
-        pr: null as number | null,
-      }))
+    const active = activeRecords.filter((a) => a.repo === d.repo.path).map((a) => activeTask(s, ctx, d, a))
     const done = d.records
       .filter((r) => within(endOf(r), current))
       .sort((a, b) => endOf(b) - endOf(a))
@@ -603,15 +618,165 @@ export function tasksReading(groups: ReturnType<typeof tasksJson>): boolean {
   return groups.some((g) => g.coordinator.status === READING || g.active.some((t) => 'reason' in t.tokens && t.tokens.reason === READING))
 }
 
-export function taskLogJson(s: Snapshot, repo: string, key: string): { steps: Step[] } | null {
+const workerKey = (worker: Worker) => JSON.stringify([worker.agent, worker.model, worker.effort])
+
+function shortWorkerName({ model, effort }: Worker, current: Set<string>) {
+  if (!model) return '모델 기록 없음'
+  const parsed = parseModel(model)
+  const generation = parsed?.generation?.join('.')
+  let name = model
+  if (parsed?.provider === 'claude') name = [parsed.family[0].toUpperCase() + parsed.family.slice(1), generation].filter(Boolean).join(' ')
+  if (parsed?.provider === 'codex') name = ['Codex', parsed.family, current.has(model) ? null : generation].filter(Boolean).join(' ')
+  if (/^grok-\d/.test(model)) name = current.has(model) ? 'Grok' : model.replace('grok-', 'Grok ')
+  return [name, effort].filter(Boolean).join(' ')
+}
+
+export function taskCardsJson(s: Snapshot, ctx: Context, repo: string, period: Period, rowFilter: string | null, deadline = Date.now() + LIVE_TOKEN_BUDGET_MS) {
+  const row = rowFilter && rowFilter !== 'all' ? rowFilter : null
+  const { current } = periodRange(period, ctx.now)
+  const repos = new Map(pick(s, repo).map((d) => [d.repo.path, d]))
+  const done = [...repos.values()].flatMap((d) => d.records.filter((r) => within(endOf(r), current)).map((r) => ({ d, r })))
+  done.sort((a, b) => endOf(b.r) - endOf(a.r))
+  const running = s.readActiveRecords(deadline).filter((a) => repos.has(a.repo))
+  const rows = [...new Set([...done.map(({ r }) => r.task_row), ...running.map(({ record }) => record.task_row)].filter((id): id is string => !!id))].sort()
+  const currentModels = new Set([...modelPolicies(ctx.table ?? readSelectionTable()).values()].flatMap(({ workers }) => workers.flatMap((w) => canonicalModel(w.model) ?? [])))
+  const opts = { prices: ctx.prices, factor: s.factor }
+  const groups = new Map<
+    string,
+    {
+      worker: Worker
+      tasks: Array<ReturnType<typeof taskRow> & { input_size: string | null; row: string | null; ended_at: string }>
+      active_count: number
+      cohorts: Array<{ row: string | null; by_size: CohortCandidate['by_size']; insufficient_metrics: Record<string, string[]> }>
+    }
+  >()
+  const cardFor = (worker: Worker) => {
+    const key = workerKey(worker)
+    let group = groups.get(key)
+    if (!group) {
+      group = { worker, tasks: [], active_count: 0, cohorts: [] }
+      groups.set(key, group)
+    }
+    return group
+  }
+  const byRow = new Map<string | null, RoutingRecord[]>()
+  for (const { d, r } of done) {
+    const kind = r.task_row || null
+    if (row && row !== kind) continue
+    const opener = openerOf(r)
+    if (!opener) continue
+    const cost = totalExecutionCost(r, executionCosts(r, opts))
+    cardFor(workerOf(opener)).tasks.push({
+      ...taskRow(s, ctx, d, r, r.outcome === 'merged' ? '머지' : '닫힘', minutesOf(r), cost),
+      input_size: r.input_size?.bucket ?? null,
+      row: kind,
+      ended_at: new Date(endOf(r)).toISOString(),
+    })
+    const batch = byRow.get(kind) ?? []
+    // 같은 이름의 별도 저장소에 같은 PR 번호가 있을 수 있다.
+    batch.push({ ...r, repo: d.repo.path })
+    byRow.set(kind, batch)
+  }
+  const active = running
+    .filter(({ record }) => !row || record.task_row === row)
+    .map((a) => {
+      const dispatch = a.record.dispatches.at(-1)
+      const worker = dispatch ? workerOf(dispatch) : { agent: null, model: null, effort: null }
+      cardFor(worker).active_count++
+      const task = activeTask(s, ctx, repos.get(a.repo)!, a)
+      const cost = a.pending ? task.cost : totalExecutionCost(a.record, executionCosts(a.record, opts))
+      return { ...task, cost, worker, model_name: shortWorkerName(worker, currentModels), row: a.record.task_row || null }
+    })
+  for (const [kind, records] of byRow) {
+    for (const candidate of collectCandidateObservations(records, [], opts)) {
+      const group = groups.get(workerKey(candidate))
+      if (!group) continue
+      const insufficientMetrics = Object.fromEntries(
+        Object.entries(candidate.by_size).map(([size, cohort]) => [
+          size,
+          Object.entries(cohort).flatMap(([name, metric]) => (typeof metric === 'object' && 'observed' in metric && metric.observed < MIN_PRS ? [name] : [])),
+        ]),
+      )
+      group.cohorts.push({ row: kind, by_size: candidate.by_size, insufficient_metrics: insufficientMetrics })
+    }
+  }
+  const cards = [...groups].map(([key, group]) => {
+    const costs = sumValues(group.tasks.map(({ cost }) => cost))
+    const costObserved = group.tasks.length - costs.missing
+    return {
+      ...group,
+      key,
+      name: shortWorkerName(group.worker, currentModels),
+      done_count: group.tasks.length,
+      cost_observed: costObserved,
+      cost_missing: costs.missing,
+      average_cost: costs.value === null ? missing(costs.reason!) : { value: costs.value / costObserved },
+      insufficient: costObserved < MIN_PRS,
+    }
+  })
+  cards.sort(
+    (a, b) => Number(a.insufficient) - Number(b.insufficient) || (a.average_cost.value ?? Infinity) - (b.average_cost.value ?? Infinity) || a.name.localeCompare(b.name) || a.key.localeCompare(b.key),
+  )
+  const corrupt = [...repos.values()].filter((d) => d.corrupt).map((d) => ({ name: d.repo.name, count: d.corrupt }))
+  return { scope: { repo, period, row, rows, min_observations: MIN_PRS }, cards, active, corrupt }
+}
+
+function taskExecutions(record: RoutingRecord, s: Snapshot, ctx: Context, pending = false) {
+  return executionCosts(record, { factor: s.factor, prices: ctx.prices }).map(({ dispatch, cost }) => ({
+    dispatch: dispatch.dispatch,
+    worker: workerOf(dispatch),
+    cost: pending && cost.value === null && cost.reason === NO_TOKENS ? missing(READING) : cost,
+    reason: record.dispatches.find((d) => d === dispatch)?.reason ?? null,
+  }))
+}
+
+export function taskLogJson(s: Snapshot, repo: string, key: string, ctx?: Context, deadline?: number) {
   const d = s.data.find((x) => x.repo.path === repo)
   if (!d) return null
   const record = d.records.find((r) => String(r.pr) === key)
-  if (record) return { steps: timeline(record) }
-  const active = s.readActiveRecords().find((a) => a.repo === repo && a.active.launch.dispatch === key)
+  if (record) {
+    const steps = timeline(record)
+    if (!ctx) return { steps }
+    const executions = taskExecutions(record, s, ctx)
+    const cost = totalExecutionCost(record, executionCosts(record, { factor: s.factor, prices: ctx.prices }))
+    const first = record.first_review ? [{ source: record.first_review_source ?? '출처 미기록', at: record.first_review_at ?? null, counts: record.first_review }] : []
+    const reviews = record.review_observations?.length
+      ? record.review_observations
+      : (record.first_reviews?.length ? record.first_reviews : first).map((review) => ({
+          ...review,
+          provider: null,
+          relation: 'unknown' as const,
+        }))
+    return {
+      steps,
+      status: record.outcome,
+      input_size: record.input_size ?? null,
+      size: record.size ?? null,
+      cost,
+      executions,
+      reason: reasonOf(record.dispatches),
+      reviews,
+      follow_up: record.follow_up ?? null,
+      exclusions: [
+        ...(!record.input_size?.bucket ? ['입력 크기 미기록'] : []),
+        ...(cost.value === null ? [cost.reason] : []),
+        ...(record.outcome === 'closed' ? ['닫힌 PR은 머지 기준 지표에서 제외'] : []),
+        ...(record.outcome === 'merged' && mergeMinutes(record).value === null ? ['머지 시간 미기록'] : []),
+        ...(record.ci_failures == null ? ['CI 실패 횟수 미기록'] : []),
+        ...(record.redispatched == null ? ['재실행 여부 미기록'] : []),
+        ...(record.human_questions == null ? ['사용자 질문 수 미기록'] : []),
+        ...(severeOf(record.first_review) === null ? ['심각 리뷰 지적 수 미기록'] : []),
+        ...(record.outcome === 'merged' && record.follow_up?.state !== 'complete'
+          ? [`재수정 ${record.follow_up?.state === 'observing' ? '관찰 중' : record.follow_up?.state === 'unavailable' ? '조회 불가' : '미기록'}`]
+          : []),
+      ],
+    }
+  }
+  const active = s.readActiveRecords(deadline).find((a) => a.repo === repo && a.active.launch.dispatch === key)
   if (!active) return null
   const events = inRepo(d.repo, () => liveEvents(active.active.rows))
-  return { steps: timeline({ ...active.record, closed_at: null, merged_at: null, events }) }
+  const steps = timeline({ ...active.record, closed_at: null, merged_at: null, events })
+  return ctx ? { steps, status: 'active', executions: taskExecutions(active.record, s, ctx, active.pending), reason: reasonOf(active.record.dispatches) } : { steps }
 }
 
 export function diagnosisJson(s: Snapshot, ctx: Context, repo: string, period: Period, deadline = Date.now() + 10_000) {
