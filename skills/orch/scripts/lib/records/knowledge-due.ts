@@ -89,7 +89,7 @@ export function readKnowledgeState(repo: string): KnowledgeState {
       if (Array.isArray(value.returned)) state.days[date].returned = value.returned.filter((id): id is string => typeof id === 'string')
       const day = state.days[date]
       if (typeof value.chatVersion === 'number') day.chatVersion = value.chatVersion
-      if (value.applied === true) day.applied = true
+      if (typeof value.applied === 'boolean') day.applied = value.applied
       if (isObject(value.plain) && typeof value.plain.destination === 'string' && typeof value.plain.body === 'string' && Array.isArray(value.plain.ids)) {
         day.plain = { destination: value.plain.destination, body: value.plain.body, ids: value.plain.ids.filter((id): id is string => typeof id === 'string') }
       }
@@ -136,7 +136,7 @@ export function reservedCandidates(state: KnowledgeState, today: string, statuse
   for (const [key, day] of Object.entries(state.days)) {
     if (!started(day)) continue
     for (const id of Object.keys(day.candidates)) {
-      if (parseBundleKey(key)!.date === today || (!day.delivery?.number && !day.applied) || (!day.applied && !day.returned?.includes(id) && statuses.get(id) === '후보')) reserved.add(id)
+      if (parseBundleKey(key)!.date === today || (!day.delivery?.number && !day.applied) || (day.applied === false && !day.returned?.includes(id) && statuses.get(id) === '후보')) reserved.add(id)
     }
   }
   return reserved

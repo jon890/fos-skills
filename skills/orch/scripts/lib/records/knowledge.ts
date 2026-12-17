@@ -647,7 +647,8 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
       if (parseBundleKey(d)!.date >= cutoff) continue
       const number = day.delivery?.number
       const waiting = !!number && Object.keys(day.candidates).some((id) => requestNumberOf(byId.get(id)?.values['상태'] ?? '') === number)
-      const incomplete = started(day) && !day.applied && (!number || Object.keys(day.candidates).some((id) => !day.returned?.includes(id) && byId.get(id)?.status === '후보'))
+      const applying = day.applied === false && Object.keys(day.candidates).some((id) => !day.returned?.includes(id) && byId.get(id)?.status === '후보')
+      const incomplete = started(day) && ((!number && !day.applied) || applying)
       if (!waiting && !incomplete) delete state.days[d]
     }
     const waiting = all.filter((c) => c.status === '보냄')
@@ -918,7 +919,7 @@ function approvalScope(repo: string, key: string, day: KnowledgeDay, opts: SendO
 }
 
 function applyDelivery(repo: string, dir: string, state: KnowledgeState, day: KnowledgeDay, number: number, today: string): void {
-  if (day.applied) return
+  if (day.applied !== false) return
   const byId = new Map(scan(dir).candidates.map((candidate) => [candidate.id, candidate]))
   const ids = day.plain?.ids ?? day.public?.candidates.map((candidate) => candidate.id) ?? Object.keys(day.candidates)
   for (const id of ids) {
@@ -1122,6 +1123,7 @@ export async function sendBundle(repo: string, opts: SendOptions): Promise<numbe
     const day = state.days[key]
     if (day?.delivery?.id !== prepared.deliveryId) return
     day.delivery.number = number
+    day.applied ??= false
     writeState(repo, state)
     applyDelivery(repo, dir, state, day, number, today)
   })

@@ -162,6 +162,7 @@ describe('보내기', () => {
     day.approved = { card: CARD, version: 3 }
     day.run = 'run-a'
     day.delivery = { id: CARD + '-3', number: 12 }
+    day.applied = false
     writeState(repo, state)
     const { deps: ports, calls } = deps()
     assert.deepEqual(await send(ports), { code: 0, lines: ['KNOWLEDGE-ALREADY-SENT R12'] })
@@ -169,6 +170,23 @@ describe('보내기', () => {
     assert.equal(calls.checks, 0)
     assert.equal(calls.delivers.length, 0)
     assert.equal(readKnowledgeState(repo).days['2026-12-12'].applied, true)
+  })
+
+  test('옛 전송에 실패 회신이 와 다시 열린 후보는 재호출해도 상태를 보존한다', async () => {
+    const id = add('다시 확인할 후보')
+    bundle()
+    const state = readKnowledgeState(repo)
+    const day = state.days['2026-12-12']
+    day.approved = { card: CARD, version: 3 }
+    day.run = 'run-a'
+    day.delivery = { id: CARD + '-3', number: 12 }
+    writeState(repo, state)
+    const { deps: ports, calls } = deps()
+    assert.deepEqual(await send(ports), { code: 0, lines: ['KNOWLEDGE-ALREADY-SENT R12'] })
+    assert.equal(status(id), '후보')
+    assert.equal(calls.delivers.length, 0)
+    const next = bundle(undefined, new Date('2026-12-13T01:00:00Z'))
+    assert.ok(next.some((line) => line.startsWith('KNOWLEDGE-BUNDLE 2026-12-13 ')))
   })
 
   test('승인된 카드면 빼지 않은 새 사실 후보만 요청 하나로 보내고 보냄: R<번호> 로 바꾼다. 저장소 문서 후보는 본문에 없다', async () => {
