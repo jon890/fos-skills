@@ -7,7 +7,7 @@
 // 설정: knowledge.layers 가 있으면 층 값이 그 안에 있어야 한다. 설정이 없거나 설정 파일을 읽지 못하면 층 값을 보지 않는다(스펙 DECISION12, REQ12).
 
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { bundleKeyFromCard, parseBundleKey } from '../../core/knowledge-bundle-key.ts'
 import { applyCancel, latest, stateReason } from '../../core/approvals.ts'
@@ -18,6 +18,10 @@ import {
   type Candidate,
   canSet,
   decideAdd,
+  dropReasonOf,
+  dropRepeatSlug,
+  repeatedDropReason,
+  sameDropReason,
   type Fact,
   factBlocks,
   FIELDS,
@@ -54,7 +58,9 @@ import { parseRequestId } from '../coordinator/requests.ts'
 import { loadConfig } from '../config.ts'
 import { real } from '../fs.ts'
 import { git, mainCheckout } from '../git.ts'
-import { localDate } from './study.ts'
+import { localDate, oneLine } from './study.ts'
+import { render as renderFeedback } from './feedback.ts'
+import { pathOf } from '../paths.ts'
 import { findSecret } from '../../core/knowledge-secrets.ts'
 import { knowledgeDeliveryId } from '../../core/knowledge-harvest.ts'
 import { candidatesHash, matchesTopic, PAYLOAD_KIND, PAYLOAD_VERSION, type PayloadCandidate, payloadBody, PUBLIC_LAYER, publicDeliveryId, sha256 } from '../../core/knowledge-public.ts'
@@ -159,9 +165,10 @@ function readdirSafe(dir: string): string[] {
   }
 }
 
-export type SetResult = { ok: true; id: string; value: string } | { ok: false; reason: string }
+export type SetResult = { ok: true; id: string; value: string; criteria?: string } | { ok: false; reason: string }
 
-// 코디네이터가 사용자 결정이나 문서 PR 뒤에 상태를 바꾼다. 바꿀 수 있는 전이는 core/knowledge.ts 의 canSet 이다
+// 코디네이터가 사용자 결정이나 문서 PR 뒤에 상태를 바꾼다. 바꿀 수 있는 전이는 core/knowledge.ts 의 canSet 이다.
+// 뺌의 이유가 이미 뺀 다른 후보와 같으면 스킬 개선 후보를 하나 만든다. 비교와 파일 이름은 core/knowledge.ts, 적는 기준은 references/knowledge-candidates.md 가 소유한다.
 export function setStatus(repo: string, id: string, next: '뺌' | '넘김', note: string): SetResult {
   return underLock(repo, (dir) => {
     let c = scan(dir).candidates.find((x) => x.id === id)
@@ -172,8 +179,47 @@ export function setStatus(repo: string, id: string, next: '뺌' | '넘김', note
     if (count !== null) c = splitExtra(dir, c, count)
     const value = `${next}: ${note}`
     save(join(dir, `${c.id}.md`), `${withField(c.lines, c, '상태', value).join('\n')}`)
-    return { ok: true, id: c.id, value }
+    const criteria = next === '뺌' ? recordRepeatedDrop(repo, dir, note) : undefined
+    return criteria ? { ok: true, id: c.id, value, criteria } : { ok: true, id: c.id, value }
   })
+}
+
+// 같은 뺀 이유가 둘 이상이면 feedback/<slug>.md 를 하나 만든다. 파일이 있으면 다시 만들지 않고, 상태 변경은 그대로 둔다.
+function recordRepeatedDrop(repo: string, dir: string, note: string): string | undefined {
+  const dropped = scan(dir).candidates.filter((candidate) => candidate.status === '뺌')
+  const reasons = dropped.map((candidate) => dropReasonOf(candidate.values['상태'] ?? ''))
+  if (!repeatedDropReason(reasons, note)) return undefined
+  const slug = dropRepeatSlug(note)
+  const folder = pathOf('feedback', repo)
+  const file = join(folder, `${slug}.md`)
+  if (existsSync(file)) return undefined
+  const listed = dropped
+    .filter((candidate) => sameDropReason(dropReasonOf(candidate.values['상태'] ?? ''), note))
+    .map((candidate) => candidate.id)
+    .sort()
+    .join(', ')
+  const shown = oneLine(note)
+  mkdirSync(folder, { recursive: true })
+  try {
+    writeFileSync(
+      file,
+      renderFeedback('지식 후보를 같은 이유로 다시 뺐다', {
+        스킬: 'orch (skills/orch/references/knowledge-candidates.md)',
+        대상: 'core 스킬',
+        상황: '지식 후보를 뺌으로 바꾸면서 같은 이유를 다시 적었다',
+        문제: `뺀 이유가 후보 ${listed} 에서 반복된다. 적는 기준이 그 경우를 지식 후보로 남겨 다음에도 같은 후보가 생긴다. 이유: ${shown}`,
+        '바라는 기능': '그 이유를 지식 후보 경계에서 빼고, 읽어야 하는 쪽이 스킬이나 도구 하나면 그 문서 고침으로 보낸다',
+        근거: `orch knowledge set --status 뺌 의 메모가 같은 후보 ${listed}`,
+        판단: '유의미한가: 같은 오분류가 다음 지식 후보로 다시 쌓인다 / 단순 함정이 아닌가: 상태 메모가 같은 후보가 둘 이상이다 / 구조로 막을 수 있는가: 지식 후보 경계에 그 이유를 적는다',
+        상태: '후보',
+      }),
+      { flag: 'wx' },
+    )
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return undefined
+    throw error
+  }
+  return slug
 }
 
 // ── 아침 묶음, 보낸 결과 읽기, 보내기(설계 「묶음 단계와 진행 표시」, 「보내기」, 「보낸 결과 읽기」) ──
