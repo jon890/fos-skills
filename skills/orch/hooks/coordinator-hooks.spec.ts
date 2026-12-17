@@ -986,9 +986,9 @@ describe('require-spec-line', () => {
 })
 
 describe('hooks.json', () => {
-  test('모든 hook 을 node 로 부르고 timeout 은 10초다', async () => {
+  test('워크트리 만들기만 60초이고 나머지 hook 은 node 로 10초다', async () => {
     const config = JSON.parse(readFileSync(join(HOOKS, 'hooks.json'), 'utf8'))
-    // PreToolUse 와 UserPromptSubmit 을 함께 본다
+    // 이벤트 종류와 관계없이 등록된 command 훅을 함께 본다
     const hooks: { command: string; timeout: number }[] = Object.values(config.hooks as Record<string, { hooks: unknown[] }[]>)
       .flat()
       .flatMap((e) => e.hooks) as { command: string; timeout: number }[]
@@ -998,7 +998,8 @@ describe('hooks.json', () => {
       const command = `node --disable-warning=ExperimentalWarning "\${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/${script}"`
       const entry = hooks.find((h) => h.command === command)
       assert.ok(entry, `${script} 를 부르는 명령이 없다: ${hooks.map((h) => h.command).join('\n')}`)
-      assert.equal(entry.timeout, 10, script)
+      // orca worktree create 의 45초가 지난 뒤 git 폴백이 끝나게 WorktreeCreate 만 60초다
+      assert.equal(entry.timeout, script === 'worktree-create.ts' ? 60 : 10, script)
     }
     for (const h of hooks) {
       const file = h.command.match(/orch\/hooks\/([^"]+)"/)?.[1] ?? ''

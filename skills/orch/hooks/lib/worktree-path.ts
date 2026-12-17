@@ -1,0 +1,238 @@
+// git worktree 의 대상 경로와, 그 저장소가 Orca 자리를 쓰는지 판정한다.
+// block-worktree-path.ts 와 worktree-create.ts 가 이 파일을 같이 쓴다. hooks 맨 위의 .ts 는 hooks.json 등록 대상이라 여기 둔다.
+//
+// 자리:
+//     허용 자리는 <주 checkout>/worktrees/<저장소 이름>/ 아래다.
+//     주 checkout 은 `git rev-parse --path-format=absolute --git-common-dir` 가 `/.git` 으로 끝날 때만 dirname 이다.
+//     bare 처럼 그 꼴이 아니면 저장소를 못 찾은 것으로 본다. lib/git.ts 의 mainCheckout 은 bare 에서 폴더를 돌려주므로 쓰지 않는다.
+//
+// orch 저장소:
+//     주 checkout 에 `.orch` 디렉터리가 있으면 orch 저장소다.
+//     없더라도 ORCH_DIR 이 그 저장소 안(루트 자신은 아님)을 가리키면 orch 저장소다. 상대 경로는 주 checkout 기준이다.
+//     저장소 밖 절대 경로는 증거가 아니다. 워커 환경의 ORCH_DIR 가 다른 저장소까지 orch 로 만들면 안 된다.
+//     `~` 와 `~/` 만 풀고, `~사용자` 는 풀지 않는다.
+//
+// 경로 판정은 judge 가 맡는다. 저장소를 못 찾거나 orch 저장소가 아니면 거부하지 않는다(null).
+// 값을 알 수 없는 `$변수` 가 대상에 남으면, 그 세그먼트의 저장소가 orch 일 때만 거부하고 뒤 세그먼트는 보지 않는다.
+
+import { statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
+import { git } from '../../scripts/lib/git.ts'
+import { shSplit } from '../../scripts/lib/py.ts'
+
+const SEPARATORS = [';', '\n', '&&', '||', '|']
+const OPTIONS_WITH_VALUE = new Set(['-b', '-B', '--reason'])
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
+const VARIABLE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+function expandUser(value: string): string {
+  if (value === '~') return homedir()
+  return value.startsWith('~/') ? join(homedir(), value.slice(2)) : value
+}
+
+// 절대 경로인 둘째 인자는 첫째를 버린다. node 의 path.join 은 그렇게 하지 않는다.
+function pyJoin(base: string, extra: string): string {
+  return extra.startsWith('/') ? extra : join(base, extra)
+}
+
+function resolvePath(base: string, extra: string): string {
+  return normalize(pyJoin(base, expandUser(extra)))
+}
+
+function expand(text: string, assigned: Map<string, string>): { text: string; missing: string[] } {
+  const missing: string[] = []
+  const expanded = text.replace(VARIABLE, (full, braced: string | undefined, plain: string | undefined) => {
+    const name = braced || plain || ''
+    if (assigned.has(name)) return assigned.get(name) ?? ''
+    if (Object.hasOwn(process.env, name)) return process.env[name] ?? ''
+    missing.push(name)
+    return full
+  })
+  return { text: expanded, missing }
+}
+
+function splitSegments(command: string): string[] {
+  const segments: string[] = []
+  let current = ''
+  let quote = ''
+  let i = 0
+  while (i < command.length) {
+    const char = command[i]
+    if (quote) {
+      if (char === '\\' && quote === '"' && i + 1 < command.length) {
+        current += command.slice(i, i + 2)
+        i += 2
+        continue
+      }
+      if (char === quote) quote = ''
+      current += char
+      i += 1
+      continue
+    }
+    if (char === '\\' && i + 1 < command.length) {
+      current += command.slice(i, i + 2)
+      i += 2
+      continue
+    }
+    if (char === "'" || char === '"') {
+      quote = char
+      current += char
+      i += 1
+      continue
+    }
+    const separator = SEPARATORS.find((item) => command.startsWith(item, i))
+    if (separator) {
+      segments.push(current)
+      current = ''
+      i += separator.length
+      continue
+    }
+    current += char
+    i += 1
+  }
+  segments.push(current)
+  return segments
+}
+
+function gitOk(directory: string, args: string[]): string | null {
+  try {
+    const done = git(directory, args, { timeoutMs: 5_000 })
+    if (done.code !== 0) return null
+    return done.stdout.trim() || null
+  } catch {
+    return null
+  }
+}
+
+function mainRepoRoot(directory: string): string | null {
+  const common = gitOk(directory, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+  if (!common?.endsWith('/.git')) return null
+  return dirname(common)
+}
+
+// WorktreeCreate 가 쓸 루트다. common dir 가 `/.git` 이 아니면 show-toplevel 로 넘어간다.
+export function createRoot(directory: string): string | null {
+  const common = gitOk(directory, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+  if (common === null) return null
+  if (common.endsWith('/.git')) return dirname(common)
+  return gitOk(directory, ['rev-parse', '--show-toplevel'])
+}
+
+export function repoUsesOrch(root: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (isDirectory(join(root, '.orch'))) return true
+  const configured = env.ORCH_DIR
+  if (!configured) return false
+  const abs = isAbsolute(expandUser(configured)) ? expandUser(configured) : resolve(root, expandUser(configured))
+  const rel = relative(root, abs)
+  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return false
+  return true
+}
+
+function worktreeTarget(tokens: string[]): { sub: string; gitDir: string | null; target: string } | null {
+  const at = tokens.indexOf('git')
+  if (at < 0) return null
+  let rest = tokens.slice(at + 1)
+  let gitDir: string | null = null
+  while (rest.length > 0 && rest[0].startsWith('-')) {
+    if (rest[0] === '-C' && rest.length > 1) {
+      gitDir = rest[1]
+      rest = rest.slice(2)
+    } else if (rest[0] === '-c' && rest.length > 1) {
+      rest = rest.slice(2)
+    } else {
+      rest = rest.slice(1)
+    }
+  }
+  if (rest.length < 2 || rest[0] !== 'worktree' || (rest[1] !== 'add' && rest[1] !== 'move')) return null
+  const sub = rest[1]
+  const positional: string[] = []
+  let skip = false
+  for (const arg of rest.slice(2)) {
+    if (skip) {
+      skip = false
+      continue
+    }
+    if (OPTIONS_WITH_VALUE.has(arg)) {
+      skip = true
+      continue
+    }
+    if (arg.startsWith('-')) continue
+    positional.push(arg)
+  }
+  if (sub === 'add' && positional.length > 0) return { sub, gitDir, target: positional[0] }
+  if (sub === 'move' && positional.length >= 2) return { sub, gitDir, target: positional[1] }
+  return null
+}
+
+function outsideReason(root: string, sub: string, targetAbs: string): string {
+  const allowed = join(root, 'worktrees', basename(root)) + sep
+  const leaf = basename(targetAbs) || '<이름>'
+  return (
+    `워크트리 자리 밖입니다: ${targetAbs}\n` +
+    `워크트리는 ${allowed}<이름> 에만 둡니다. ` +
+    `\`orca worktree create --repo path:${root} --name ${leaf}\` 로 만들거나 ` +
+    `\`git worktree ${sub} ... ${allowed}${leaf}\` 로 경로를 고쳐 다시 실행하세요.`
+  )
+}
+
+// 자리 밖이거나 풀 수 없는 변수가 있으면 거절 사유를 낸다. 통과면 null.
+export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  let base = cwd
+  const assigned = new Map<string, string>()
+  for (const segment of splitSegments(command)) {
+    let tokens: string[]
+    try {
+      tokens = shSplit(segment)
+    } catch {
+      continue
+    }
+    while (tokens.length > 0 && ASSIGNMENT.test(tokens[0])) {
+      const raw = tokens.shift() ?? ''
+      const eq = raw.indexOf('=')
+      assigned.set(raw.slice(0, eq), expand(raw.slice(eq + 1), assigned).text)
+    }
+    const unresolved = new Set<string>()
+    const expanded: string[] = []
+    for (const token of tokens) {
+      const part = expand(token, assigned)
+      expanded.push(part.text)
+      for (const name of part.missing) unresolved.add(name)
+    }
+    tokens = expanded
+    if (tokens.length === 0) continue
+    if (tokens[0] === 'cd' && tokens.length > 1) {
+      base = resolvePath(base, tokens[1])
+      continue
+    }
+    const found = worktreeTarget(tokens)
+    if (!found) continue
+    const runDir = found.gitDir ? resolvePath(base, found.gitDir) : base
+    const root = mainRepoRoot(runDir)
+    if (!root || !repoUsesOrch(root, env)) continue
+    if (unresolved.size > 0 && found.target.includes('$')) {
+      const names = [...unresolved]
+        .sort()
+        .map((name) => `$${name}`)
+        .join(', ')
+      return (
+        `워크트리 경로에 값을 알 수 없는 변수가 있습니다: ${found.target} (${names})\n` +
+        '이 점검은 같은 명령 안에서 대입한 변수와 환경 변수만 풉니다. ' +
+        '변수 대신 경로를 그대로 적어 다시 실행하세요.'
+      )
+    }
+    const allowed = join(root, 'worktrees', basename(root)) + sep
+    const targetAbs = resolvePath(runDir, found.target)
+    if (`${targetAbs}${sep}`.startsWith(allowed)) continue
+    return outsideReason(root, found.sub, targetAbs)
+  }
+  return null
+}
