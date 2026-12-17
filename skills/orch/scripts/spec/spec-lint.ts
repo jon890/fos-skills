@@ -99,6 +99,7 @@
 //                 경고이며 띄우기나 종료 코드에 영향을 주지 않는다.
 //     Grok        `worker 선택:` 의 에이전트가 grok 인데 코드 블록 밖 본문에 결제나 잠금 낱말이 있다(lib/spec/selection.ts 의 riskyGrokChoice).
 //                 결제 경로 작은 수정에서 Grok 이 잠금 순서 교착을 놓쳤다(worker-model-choice 스펙 REQ5). 첫 낱말의 줄에 한 줄만 낸다.
+//                 Grok 을 고른 지시서가 spec 단계를 맡으면 기능 단계 줄에도 경고 한 줄을 낸다.
 //                 --active 로만 넘긴 지시서는 보지 않는다. 경고이고 종료 코드에 넣지 않는다. 띄우기는 막지 않는다
 //     공통        지시서 폴더의 spec-common.md 에 틀(skills/orch/templates/spec-common.md)의 `<!-- orch-rule: <이름> -->` 표지가 빠졌거나,
 //                 표지가 붙은 규칙의 본문이 틀과 다르다.
@@ -203,7 +204,7 @@
 import { confirmProblem, splitLines } from '../lib/spec/spec-confirm.ts'
 import { duplicateRuleHeads } from './sync-common.ts'
 import { CONDITIONAL_RULES, outsideFences, retiredRuleHint, ruleBodies, ruleIssues, sameBody, type RuleBody } from '../lib/spec/common-rules.ts'
-import { featureStageLineHead, featureStageText, ORDER, parseFeatureStagesWithError, prlessStages } from '../core/feature-stages.ts'
+import { featureStageLineHead, featureStageText, ORDER, parseFeatureStages, parseFeatureStagesWithError, prlessStages } from '../core/feature-stages.ts'
 import { featureSpecOf, featureSpecTarget, featureStageLine, prRowLine, prRowOf, taskFirstLine } from '../lib/spec/spec.ts'
 import { legacyMergeHoldLines, readSpecFrontmatter, specOutputPaths, type FrontmatterRead } from '../lib/spec/spec-frontmatter.ts'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
@@ -1374,6 +1375,12 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
     if (remote) errors.push(draft(spec.name, remote.no, '원격', `허락 줄의 \`${remote.phrase}\` 와 codex 선택이 함께 있다. ${REMOTE_HINT}`))
     const risky = targets.has(spec.path) ? riskyGrokChoice(text) : null
     if (risky) warnings.push(draft(spec.name, risky.no, 'Grok', `본문의 \`${risky.word}\` 는 결제나 잠금 경로의 일로 보인다. ${GROK_HINT}`))
+    if (targets.has(spec.path) && selectionsOf(text)[0]?.agent === 'grok') {
+      const stage = featureStageLine(text)
+      if (stage && parseFeatureStages(stage.text)?.some(({ name }) => name === 'spec')) {
+        warnings.push(draft(spec.name, stage.line, 'Grok', '사용자 인터뷰와 스펙을 쓰는 spec 단계에는 Grok 을 고르지 않는다. 그 단계의 모델 후보로 바꾼다(references/agent-selection.md)'))
+      }
+    }
     if (!(document.format === 'frontmatter' ? document.title || document.meta.board.id : spec.lines.some((line) => /^#\s+\S/.test(line) || field(line, '보드 항목 id') !== null))) {
       warnings.push(draft(spec.name, 1, '제목', TITLE_HINT))
     }

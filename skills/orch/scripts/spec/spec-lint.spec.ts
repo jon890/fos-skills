@@ -973,6 +973,34 @@ describe('지시서 검사', () => {
     for (const file of [fenced, codex]) assert.doesNotMatch(run(['--repo', repo, file]).stdout, /Grok:/, file)
   })
 
+  test('Grok 을 고른 지시서가 스펙을 맡으면 단계 줄에 경고 한 줄을 내고 실행을 막지 않는다', () => {
+    const runStage = (agent: 'grok' | 'codex', stages: string) => {
+      const worker = agent === 'grok' ? 'agent: grok, model: grok-4.7, effort: high, outside: 사용자 지정' : 'agent: codex, model: gpt-6.2-sol, effort: medium'
+      const header = [
+        '---',
+        'version: 1',
+        'kind: work',
+        'branch: feat/write-spec',
+        `common: "${join(specs, 'spec-common.md')}"`,
+        `worker: {${worker}, row: design, reason: 요구사항 확인}`,
+        'board: {none: 테스트}',
+      ]
+      const lines = [...header, `loop: {new: true, stages: ${stages}}`, 'permissions: []', '---', '# 요구사항 확인', '## 할 일', '요구사항을 정리한다.', '']
+      const file = write(join(specs, 'write-spec.md'), lines.join('\n'))
+      const result = run(['--repo', repo, file])
+      assert.equal(result.code, 0, result.stdout + result.stderr)
+      return { ...result, stageLine: header.length + 1 }
+    }
+    for (const stages of ['spec', 'spec technical-design']) {
+      const result = runStage('grok', stages)
+      assert.equal(result.stdout.match(/: Grok: /g)?.length, 1, result.stdout)
+      assert.match(result.stdout, new RegExp(`^write-spec\\.md:${result.stageLine}: Grok: .*spec 단계`, 'm'))
+      assert.match(result.stderr, /Grok 경고 1건/)
+    }
+    assert.doesNotMatch(runStage('grok', 'technical-design').stdout, /: Grok: /)
+    assert.doesNotMatch(runStage('codex', 'spec').stdout, /: Grok: /)
+  })
+
   test('원격 조회를 허락하고 Codex 를 고른 지시서는 실행을 막고 Claude 선택을 안내한다', () => {
     const header = (permission: string, agent: string) =>
       [
