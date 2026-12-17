@@ -117,6 +117,13 @@ function readHeredocOp(command: string, start: number): { delimiter: string; str
   return { delimiter, stripTabs, end: index }
 }
 
+// 따옴표 밖에서 낱말 처음의 # 만 주석이다. foo#bar 의 # 는 그 낱말에 남는다.
+function startsComment(command: string, index: number): boolean {
+  if (command[index] !== '#') return false
+  if (index === 0) return true
+  return ' \t\n;|&()<>'.includes(command[index - 1])
+}
+
 function consumeHeredocBodies(command: string, start: number, pending: PendingDoc[]): number {
   let index = start
   for (const doc of pending) {
@@ -179,6 +186,11 @@ function splitSegments(command: string): string[] {
         i = doc.end
         continue
       }
+    }
+    if (startsComment(command, i)) {
+      const nl = command.indexOf('\n', i)
+      i = nl < 0 ? command.length : nl
+      continue
     }
     if (char === '\n' && pending.length > 0) {
       i = consumeHeredocBodies(command, i + 1, pending)
