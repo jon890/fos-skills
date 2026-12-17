@@ -9,19 +9,21 @@
 //     먼저 `orca worktree create --repo path:<루트> --name <이름> --setup skip --no-parent --json` 으로 만든다.
 //     git 만으로 만들면 Orca 가 외부 워크트리로 숨긴다(2026-10-02). orca 가 만들면 브랜치는 <이름> 이고 이 훅은 브랜치를 만들지 않는다.
 //     orca 가 없거나(종료 127), 45초를 넘기거나, JSON 을 읽지 못하면 메시지 없이 git 으로 넘어간다.
-//     그 밖 실패나 경로가 자리가 아니면 stderr 에 이유를 남기고, 자리가 이미 디렉터리면 그 경로로 성공한다.
+//     그 밖 실패나 경로가 자리가 아니면 stderr 에 이유를 남기고, 그 경로가 등록된 워크트리면 성공한다.
 // orch 가 아니면 orca 를 부르지 않고 `.claude/worktrees/<이름>` 에 git 으로만 만든다.
 //
 // git 폴백의 브랜치는 `worktree-<이름>` 이다. 이미 있으면 그 브랜치를, 없으면 원격 기본 브랜치(없으면 HEAD)에서 `-b` 로 만든다.
-// 부모 디렉터리는 git 폴백 직전에만 만든다. 이미 디렉터리면 생성 명령을 부르지 않고 그 경로를 낸다.
+// 부모 디렉터리는 git 폴백 직전에만 만든다.
+// 그 경로가 이 저장소에 등록된 워크트리면 생성 명령을 부르지 않고 그 경로를 낸다.
+// 빈 디렉터리는 워크트리가 아니므로 만들기를 이어 간다. 내용이 있는 다른 디렉터리는 실패한다.
 // git 과 orca 의 stdout 은 훅 stdout 에 넣지 않는다. 경로 외의 글자가 섞이면 Claude 가 경로를 읽지 못한다.
 // 이름은 영문, 숫자, `.`, `_`, `-` 만 남기고 나머지는 `-` 로 바꾼 뒤 앞뒤의 `-` 와 `.` 을 뺀다. 비면 실패한다.
 //
 // 입력은 stdin 의 JSON(name, cwd)이다. 실패는 종료 코드 1 이다. 테스트는 readInput 으로 입력을 넘긴다.
 // hooks.json 의 timeout 은 60초다. orca 의 45초가 지난 뒤 git 폴백이 끝나게 하려는 것이다.
 
-import { mkdirSync, readFileSync, statSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { basename, dirname, join, normalize } from 'node:path'
 import { git } from '../scripts/lib/git.ts'
 import { RunDeadline, run } from '../scripts/lib/proc.ts'
 import type { RunResult } from '../scripts/lib/proc.ts'
@@ -36,6 +38,35 @@ function isDirectory(path: string): boolean {
   } catch {
     return false
   }
+}
+
+function isEmptyDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory() && readdirSync(path).length === 0
+  } catch {
+    return false
+  }
+}
+
+function samePath(left: string, right: string): boolean {
+  try {
+    return realpathSync(left) === realpathSync(right)
+  } catch {
+    return normalize(left) === normalize(right)
+  }
+}
+
+// porcelain 의 `worktree <경로>` 만 본다. 따옴표로 감싼 경로는 git 이 특수 문자를 넣을 때 쓴다.
+function porcelainPath(line: string): string {
+  const raw = line.slice('worktree '.length)
+  if (raw.startsWith('"') && raw.endsWith('"')) return raw.slice(1, -1).replace(/\\([\\"])/g, '$1')
+  return raw
+}
+
+function isRegisteredWorktree(root: string, target: string): boolean {
+  const listed = git(root, ['worktree', 'list', '--porcelain'])
+  if (listed.code !== 0) return false
+  return listed.stdout.split('\n').some((line) => line.startsWith('worktree ') && samePath(porcelainPath(line), target))
 }
 
 function worktreeName(raw: unknown): string {
@@ -79,7 +110,7 @@ function createWithOrca(root: string, name: string, target: string): boolean {
   if (done.code !== 0 || parsed.path !== target) {
     const shown = parsed.path == null ? 'None' : String(parsed.path)
     process.stderr.write(`worktree-create: orca 로 만들지 못해 git 으로 만든다 (path=${shown})\n`)
-    return isDirectory(target)
+    return isDirectory(target) && isRegisteredWorktree(root, target)
   }
   return true
 }
@@ -144,7 +175,13 @@ export function main(readInput?: () => string): number {
     return 1
   }
   const target = repoUsesOrch(root) ? join(root, 'worktrees', basename(root), name) : join(root, '.claude', 'worktrees', name)
-  if (isDirectory(target)) return emit(target)
+  if (isDirectory(target)) {
+    if (isRegisteredWorktree(root, target)) return emit(target)
+    if (!isEmptyDirectory(target)) {
+      process.stderr.write(`worktree-create: 워크트리가 아닌 디렉터리다: ${target}\n`)
+      return 1
+    }
+  }
   if (repoUsesOrch(root) && createWithOrca(root, name, target)) return emit(target)
   if (!gitFallback(root, name, target)) return 1
   return emit(target)

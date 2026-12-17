@@ -2,7 +2,7 @@
 // orca 와 git worktree add 는 가짜가 답한다. 워크트리 디렉터리는 만들지 않는다.
 
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { after, describe, test } from 'node:test'
@@ -18,6 +18,7 @@ const done = (code: number, stdout = '', stderr = '', timedOut = false): RunResu
 type Call = { argv: string[]; cwd?: string; timeoutMs?: number }
 type Scene = {
   orca?: RunResult | ((argv: string[]) => RunResult)
+  list?: RunResult
   symbolic?: RunResult
   showRef?: RunResult
   add?: RunResult
@@ -52,6 +53,7 @@ describe('worktree-create', () => {
       if (args[0] === 'rev-parse') return repoGit(refuse)(argv, opts)
       if (args[0] === 'symbolic-ref') return scene.symbolic ?? done(1)
       if (args[0] === 'show-ref') return scene.showRef ?? done(1)
+      if (args[0] === 'worktree' && args[1] === 'list') return scene.list ?? done(0, '')
       if (args[0] === 'worktree') return scene.add ?? done(0)
       return refuse(argv, opts)
     }
@@ -91,20 +93,44 @@ describe('worktree-create', () => {
     assert.equal(r.stdout, '')
   })
 
-  test('이미 있는 디렉터리는 orca 와 git 없이 그 경로를 낸다', async () => {
+  test('등록된 워크트리만 다시 만들지 않고 그 경로를 낸다', async () => {
     const repo = makeRepo(true)
     const target = orcaSlot(repo, 'probe')
     mkdirSync(target, { recursive: true })
-    const r = await run(repo, { name: 'probe', cwd: repo })
-    assert.equal(r.code, 0)
-    assert.equal(r.stdout, `${target}\n`)
-    assert.equal(r.stderr, '')
+    const listed = await run(repo, { name: 'probe', cwd: repo }, { list: done(0, `worktree ${target}\n`) })
+    assert.equal(listed.code, 0, listed.stderr)
+    assert.equal(listed.stdout, `${target}\n`)
+    assert.equal(listed.stderr, '')
     assert.deepEqual(
-      r.calls.filter((call) => call.argv[0] === 'orca'),
+      listed.calls.filter((call) => call.argv[0] === 'orca'),
       [],
     )
     assert.deepEqual(
-      r.calls.filter((call) => gitArgs(call)[0] === 'worktree'),
+      listed.calls.filter((call) => gitArgs(call)[0] === 'worktree' && gitArgs(call)[1] === 'add'),
+      [],
+    )
+
+    const empty = await run(repo, { name: 'fresh', cwd: repo }, { orca: done(127) })
+    const fresh = orcaSlot(repo, 'fresh')
+    mkdirSync(fresh, { recursive: true })
+    const again = await run(repo, { name: 'fresh', cwd: repo }, { orca: done(127) })
+    assert.equal(again.code, 0, again.stderr)
+    assert.equal(again.stdout, `${fresh}\n`)
+    assert.ok(again.calls.some((call) => gitArgs(call)[1] === 'add'))
+    assert.equal(empty.code, 0)
+  })
+
+  test('내용이 있는 다른 디렉터리는 만들지 않고 실패한다', async () => {
+    const repo = makeRepo(true)
+    const target = orcaSlot(repo, 'probe')
+    mkdirSync(target, { recursive: true })
+    writeFileSync(join(target, 'note'), 'x')
+    const r = await run(repo, { name: 'probe', cwd: repo })
+    assert.equal(r.code, 1)
+    assert.equal(r.stdout, '')
+    assert.match(r.stderr, /워크트리가 아닌 디렉터리다/)
+    assert.deepEqual(
+      r.calls.filter((call) => call.argv[0] === 'orca' || gitArgs(call)[1] === 'add'),
       [],
     )
   })
@@ -134,7 +160,7 @@ describe('worktree-create', () => {
     assert.equal(r.stdout, `${target}\n`)
     assert.match(r.stderr, /orca: 실패/)
     assert.match(r.stderr, /orca 로 만들지 못해 git 으로 만든다 \(path=None\)/)
-    const add = r.calls.find((call) => gitArgs(call)[0] === 'worktree')
+    const add = r.calls.find((call) => gitArgs(call)[0] === 'worktree' && gitArgs(call)[1] === 'add')
     assert.deepEqual(gitArgs(add ?? { argv: [] }), ['worktree', 'add', '-b', 'worktree-probe', target, 'HEAD'])
   })
 
@@ -145,17 +171,18 @@ describe('worktree-create', () => {
       assert.equal(r.code, 0, r.stderr)
       assert.equal(r.stdout, `${orcaSlot(repo, 'probe')}\n`)
       assert.equal(r.stderr, '')
-      assert.ok(r.calls.some((call) => gitArgs(call)[0] === 'worktree'))
+      assert.ok(r.calls.some((call) => gitArgs(call)[0] === 'worktree' && gitArgs(call)[1] === 'add'))
     }
   })
 
-  test('orca 가 다른 경로를 냈어도 자리가 이미 있으면 git 을 부르지 않는다', async () => {
+  test('orca 가 다른 경로를 내도 등록된 워크트리면 git 을 부르지 않는다', async () => {
     const repo = makeRepo(true)
     const target = orcaSlot(repo, 'probe')
     const r = await run(
       repo,
       { name: 'probe', cwd: repo },
       {
+        list: done(0, `worktree ${target}\n`),
         orca: () => {
           mkdirSync(target, { recursive: true })
           return done(1, JSON.stringify({ result: { worktree: { path: '/somewhere/else' } } }))
@@ -166,7 +193,7 @@ describe('worktree-create', () => {
     assert.equal(r.stdout, `${target}\n`)
     assert.match(r.stderr, /path=\/somewhere\/else/)
     assert.deepEqual(
-      r.calls.filter((call) => gitArgs(call)[0] === 'worktree'),
+      r.calls.filter((call) => gitArgs(call)[1] === 'add'),
       [],
     )
   })
@@ -175,7 +202,7 @@ describe('worktree-create', () => {
     const repo = makeRepo(true)
     const target = orcaSlot(repo, 'probe')
     const r = await run(repo, { name: 'probe', cwd: repo }, { orca: done(127), symbolic: done(0, 'origin/main\n'), showRef: done(0) })
-    const add = r.calls.find((call) => gitArgs(call)[0] === 'worktree')
+    const add = r.calls.find((call) => gitArgs(call)[0] === 'worktree' && gitArgs(call)[1] === 'add')
     assert.deepEqual(gitArgs(add ?? { argv: [] }), ['worktree', 'add', target, 'worktree-probe'])
     assert.equal(r.stdout, `${target}\n`)
   })
@@ -198,7 +225,7 @@ describe('worktree-create', () => {
       r.calls.filter((call) => call.argv[0] === 'orca'),
       [],
     )
-    const add = r.calls.find((call) => gitArgs(call)[0] === 'worktree')
+    const add = r.calls.find((call) => gitArgs(call)[0] === 'worktree' && gitArgs(call)[1] === 'add')
     assert.deepEqual(gitArgs(add ?? { argv: [] }), ['worktree', 'add', '-b', 'worktree-probe', target, 'origin/main'])
   })
 
