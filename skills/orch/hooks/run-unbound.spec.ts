@@ -164,6 +164,40 @@ function useCalls({ orca }: Scene) {
     .filter((args) => args.includes('run-use'))
 }
 
+test('resume 뒤 낡은 핸들이면 이 저장소 터미널로 고치고 빈 코디네이터를 다시 묶는다', async (t) => {
+  const env = scene(t)
+  const file = join(env.repo, 'env.sh')
+  await within(() => registerRun(env.repo, 'run_a', null, false, 'term_old'))
+  arm(env, {
+    coordinator: 'term_old',
+    terminals: [
+      { ...liveTerminal('term_now'), worktreePath: env.repo },
+      { ...liveTerminal('term_old'), connected: false, status: 'exited' },
+    ],
+  })
+  const text = await sessionStart(env.repo, { ORCA_TERMINAL_HANDLE: 'term_old', ORCA_PANE_KEY: '', ORCA_AGENT_PANE: '', CLAUDE_ENV_FILE: file })
+  assert.match(text, /TERMINAL-REBOUND term_old term_now/)
+  assert.match(text, /^RUN-REBOUND run_a /m)
+  assert.match(readFileSync(file, 'utf8'), /export ORCA_TERMINAL_HANDLE=term_now\n/)
+  assert.deepEqual(useCalls(env), [['orchestration', 'run-use', '--id', 'run_a', '--from', 'term_now', '--json', '--full']])
+})
+
+test('이 저장소 터미널이 둘이면 세션 시작이 핸들을 고르지 않고 수동 명령을 알린다', async (t) => {
+  const env = scene(t)
+  await within(() => registerRun(env.repo, 'run_a', null, false, 'term_dead'))
+  arm(env, {
+    coordinator: 'term_dead',
+    terminals: [
+      { ...liveTerminal('term_now'), worktreePath: env.repo },
+      { ...liveTerminal('term_other'), worktreePath: env.repo },
+    ],
+  })
+  const text = await sessionStart(env.repo, { ORCA_TERMINAL_HANDLE: 'term_old', ORCA_PANE_KEY: '', ORCA_AGENT_PANE: '' })
+  assert.doesNotMatch(text, /TERMINAL-REBOUND/)
+  assert.match(text, /RUN-UNBOUND run_a/)
+  assert.equal(useCalls(env).length, 0)
+})
+
 test('코디네이터가 죽었고 기존 명의가 없으면 세션 시작 때 다시 묶는다', async (t) => {
   const env = scene(t)
   await within(() => registerRun(env.repo, 'run_a', null, false, 'term_old'))

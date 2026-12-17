@@ -14,6 +14,9 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'terminal-handle-'))
   process.env.ORCA_TERMINAL_HANDLE = 'old'
   process.env.ORCA_PANE_KEY = 'tab:leaf'
+  delete process.env.ORCA_AGENT_PANE
+  delete process.env.ORCH_LOOP_BOUND
+  delete process.env.CLAUDE_ENV_FILE
 })
 afterEach(() => {
   for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
@@ -30,27 +33,33 @@ function setup(rows: unknown[], truncated = false) {
   process.env.ORCA = fake.path
   return fake
 }
-test('실제 pane 과 다른 핸들이면 Run 을 읽기 전에 멈추고 맞는 핸들을 안내한다', () => {
+test('실제 pane 과 다른 핸들이면 run-current 를 그 창의 핸들로 부른다', () => {
   const fake = setup([row('old', 'other'), row('correct')])
-  const got = orcaJson(['orchestration', 'run-current'])
-  assert.equal(got.ok, false)
-  if (!got.ok) assert.match(got.error, /TERMINAL-HANDLE-MISMATCH.*correct.*export ORCA_TERMINAL_HANDLE=correct/)
-  assert.deepEqual(
-    fake.calls().map((c) => c.argv.slice(0, 2)),
-    [['terminal', 'list']],
+  assert.deepEqual(orcaJson(['orchestration', 'run-current'], { cwd: dir }), { ok: true, data: { run: { id: 'wrong-run' } } })
+  assert.ok(fake.calls().some((call) => call.argv[1] === 'run-current' && call.argv.includes('--from') && call.argv.includes('correct')))
+  assert.equal(
+    fake.calls().some((call) => call.argv.includes('run-use')),
+    false,
   )
-  assert.equal(process.env.ORCA_TERMINAL_HANDLE, 'old')
+  assert.equal(process.env.ORCA_TERMINAL_HANDLE, 'correct')
 })
 test('같은 pane 이면 다른 폴더 대상 호출도 원래 Run 을 읽는다', () => {
   setup([row('old')])
   assert.deepEqual(orcaJson(['orchestration', 'run-current'], { cwd: dir }), { ok: true, data: { run: { id: 'wrong-run' } } })
 })
-test('거절된 쓰기는 재시도하지 않고 실제 창의 핸들만 안내한다', () => {
+test('거절된 쓰기는 이 저장소의 터미널이 하나면 그 핸들로 한 번만 다시 보낸다', () => {
   const fake = setup([row('correct')])
-  const done = orca(['orchestration', 'send'])
+  const done = orca(['orchestration', 'send'], { cwd: dir })
   assert.equal(done.code, 1)
-  assert.match(done.stderr, /TERMINAL-HANDLE-MISMATCH/)
-  assert.equal(fake.calls().filter((c) => c.argv[1] === 'send').length, 1)
+  assert.doesNotMatch(done.stderr, /TERMINAL-HANDLE-MISMATCH/)
+  const sends = fake.calls().filter((call) => call.argv[1] === 'send')
+  assert.equal(sends.length, 2)
+  assert.ok(sends.some((call) => call.argv.includes('--from') && call.argv.includes('correct')))
+  assert.equal(
+    fake.calls().some((call) => call.argv.includes('run-use')),
+    false,
+  )
+  assert.equal(process.env.ORCA_TERMINAL_HANDLE, 'correct')
 })
 test('pane 근거가 없으면 후보라고 알리고 현재 창이라고 단정하지 않는다', () => {
   delete process.env.ORCA_PANE_KEY
@@ -81,14 +90,101 @@ test('성공한 응답 본문의 consumer_fenced 낱말은 오류로 다루지 �
   assert.deepEqual(orcaJson(['orchestration', 'send']), { ok: true, data: { body: 'consumer_fenced 설명' } })
   assert.equal(fake.calls().length, 1)
 })
-test('종료 코드가 0 이어도 실패 봉투의 안내를 JSON 호출자에게 돌려준다', () => {
+test('종료 코드가 0 이어도 실패 봉투면 한 번 다시 보내고 그 실패를 JSON 호출자에게 돌려준다', () => {
   const fake = fakeCommandRules(dir, 'orca', [
     { args: ['orchestration', 'send'], stdout: JSON.stringify({ ok: false, error: { code: 'consumer_fenced' } }) },
     { args: ['terminal', 'list'], stdout: JSON.stringify({ ok: true, result: { terminals: [row('correct')] } }) },
   ])
   process.env.ORCA = fake.path
-  const got = orcaJson(['orchestration', 'send'])
+  const got = orcaJson(['orchestration', 'send'], { cwd: dir })
   assert.equal(got.ok, false)
-  if (!got.ok) assert.match(got.error, /TERMINAL-HANDLE-MISMATCH/)
-  assert.equal(fake.calls().filter((c) => c.argv[1] === 'send').length, 1)
+  if (!got.ok) {
+    assert.match(got.error, /consumer_fenced/)
+    assert.doesNotMatch(got.error, /TERMINAL-HANDLE-MISMATCH/)
+  }
+  assert.equal(fake.calls().filter((call) => call.argv[1] === 'send').length, 2)
+})
+
+const fenced = (code: string) => JSON.stringify({ ok: false, error: { code, message: code } })
+const listed = (runs: unknown[]) => JSON.stringify({ ok: true, result: { runs } })
+const terminals = (rows: unknown[]) => JSON.stringify({ ok: true, result: { terminals: rows } })
+
+test('보내는 쪽 터미널이 없다는 거절은 맞는 핸들로 한 번 다시 보내 성공한다', () => {
+  const fake = fakeCommandRules(dir, 'orca', [
+    { args: ['send', '--from', 'correct'], stdout: JSON.stringify({ ok: true, result: { sent: true } }) },
+    { args: ['send'], code: 1, stdout: fenced('no_active_sender_terminal') },
+    { args: ['terminal', 'list'], stdout: terminals([row('correct')]) },
+  ])
+  process.env.ORCA = fake.path
+  assert.deepEqual(orcaJson(['orchestration', 'send'], { cwd: dir }), { ok: true, data: { sent: true } })
+  assert.equal(process.env.ORCA_TERMINAL_HANDLE, 'correct')
+  assert.equal(fake.calls().filter((call) => call.argv[1] === 'send').length, 2)
+  assert.equal(
+    fake.calls().some((call) => call.argv.includes('run-use')),
+    false,
+  )
+})
+
+test('상주 루프는 거절돼도 핸들을 바꾸거나 다시 보내지 않는다', () => {
+  process.env.ORCH_LOOP_BOUND = '{"run":"r"}'
+  const fake = setup([row('correct')])
+  const done = orca(['orchestration', 'send'], { cwd: dir })
+  assert.equal(done.code, 1)
+  assert.equal(fake.calls().filter((call) => call.argv[1] === 'send').length, 1)
+  assert.equal(
+    fake.calls().some((call) => call.argv.includes('run-use')),
+    false,
+  )
+  assert.equal(process.env.ORCA_TERMINAL_HANDLE, 'old')
+})
+
+test('다른 살아 있는 터미널이 Run 을 맡고 있으면 다시 묶지 않고 쓰기만 한 번 더 보낸다', () => {
+  const fake = fakeCommandRules(dir, 'orca', [
+    { args: ['run-list'], stdout: listed([{ id: 'run_a', coordinator_handle: 'other' }]) },
+    { args: ['send'], code: 1, stdout: fenced('consumer_fenced') },
+    { args: ['terminal', 'list'], stdout: terminals([row('correct'), row('other', 'other-tab', 'leaf')]) },
+  ])
+  process.env.ORCA = fake.path
+  const done = orca(['orchestration', 'send'], { cwd: dir })
+  assert.equal(done.code, 1)
+  assert.equal(fake.calls().filter((call) => call.argv[1] === 'send').length, 2)
+  assert.equal(
+    fake.calls().some((call) => call.argv.includes('run-use')),
+    false,
+  )
+})
+
+test('코디네이터가 죽은 핸들인 Run 이 하나면 그 Run 을 지금 터미널에 묶고 쓰기를 다시 보낸다', () => {
+  const fake = fakeCommandRules(dir, 'orca', [
+    { args: ['run-list'], stdout: listed([{ id: 'run_a', coordinator_handle: 'old' }]) },
+    { args: ['send', '--from', 'correct'], stdout: JSON.stringify({ ok: true, result: { sent: true } }) },
+    { args: ['send'], code: 1, stdout: fenced('no_active_sender_terminal') },
+    { args: ['terminal', 'list'], stdout: terminals([row('correct')]) },
+  ])
+  process.env.ORCA = fake.path
+  assert.deepEqual(orcaJson(['orchestration', 'send'], { cwd: dir }), { ok: true, data: { sent: true } })
+  const rebound = fake.calls().filter((call) => call.argv.includes('run-use'))
+  assert.equal(rebound.length, 1)
+  assert.ok(rebound[0].argv.includes('--id') && rebound[0].argv.includes('run_a') && rebound[0].argv.includes('--from') && rebound[0].argv.includes('correct'))
+})
+
+test('죽은 코디네이터 Run 이 둘이고 명령이 Run 을 가리키지 않으면 묶지 않는다', () => {
+  const fake = fakeCommandRules(dir, 'orca', [
+    {
+      args: ['run-list'],
+      stdout: listed([
+        { id: 'run_a', coordinator_handle: 'dead-a' },
+        { id: 'run_b', coordinator_handle: 'dead-b' },
+      ]),
+    },
+    { args: ['send'], code: 1, stdout: fenced('consumer_fenced') },
+    { args: ['terminal', 'list'], stdout: terminals([row('correct')]) },
+  ])
+  process.env.ORCA = fake.path
+  orca(['orchestration', 'send'], { cwd: dir })
+  assert.equal(
+    fake.calls().some((call) => call.argv.includes('run-use')),
+    false,
+  )
+  assert.equal(fake.calls().filter((call) => call.argv[1] === 'send').length, 2)
 })

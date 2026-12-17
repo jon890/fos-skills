@@ -165,6 +165,8 @@ beforeEach(() => {
   delete process.env.ORCH_LOOP_CALLER
   delete process.env.ORCA_AGENT_PANE
   delete process.env.ORCA_PANE_KEY
+  delete process.env.ORCH_LOOP_BOUND
+  delete process.env.CLAUDE_ENV_FILE
   process.env.ORCA_TERMINAL_HANDLE = 'bound-coordinator'
   process.env.ORCA = orca
 })
@@ -210,17 +212,20 @@ it('Run 이 묶인 세션의 메인 조회 실패와 호출자 조회 실패는 
 
 const paneRow = (handle: string, tabId: string, leafId: string, worktreePath: string) => ({ handle, tabId, leafId, worktreePath, connected: true, agentIdentity: 'codex' })
 
-it('핸들이 어긋나면 화면의 창 대신 이 세션의 탭과 pane 에 맞는 핸들을 안내한다', () => {
+it('핸들이 어긋나면 run-current 를 이 세션 pane 의 핸들로 부르고 화면의 창으로 묶지 않는다', () => {
   process.env.ORCA_AGENT_PANE = 'agent-tab:agent-leaf'
   process.env.ORCA_PANE_KEY = 'screen-tab:agent-leaf'
   settings({ terminals: [paneRow('focused', 'screen-tab', 'agent-leaf', repo), paneRow('own', 'agent-tab', 'agent-leaf', repo)] })
   const caller = callerRun()
-  assert.equal(caller.kind, 'unknown')
-  if (caller.kind !== 'unknown') return
-  assert.match(caller.error, /TERMINAL-HANDLE-MISMATCH.*pane 핸들은 own/)
-  assert.doesNotMatch(caller.error, /focused|export|run-use/)
+  assert.equal(caller.kind, 'caller')
+  if (caller.kind !== 'caller') return
+  assert.equal(caller.run, 'other')
+  assert.equal(process.env.ORCA_TERMINAL_HANDLE, 'own')
+  const current = calls().filter((row) => row[1] === 'run-current')
+  assert.equal(current.length, 1)
+  assert.equal(current[0][current[0].indexOf('--from') + 1], 'own')
   assert.equal(
-    calls().some((a) => a[1] === 'run-current'),
+    calls().some((row) => row[1] === 'run-use' || row.includes('focused')),
     false,
   )
 })
@@ -228,14 +233,19 @@ it('핸들이 어긋나면 화면의 창 대신 이 세션의 탭과 pane 에 �
 it('이 세션의 pane 을 확인할 수 없으면 다른 터미널로 Run 을 옮기기 전에 사람에게 확인하도록 안내한다', () => {
   process.env.ORCA_AGENT_PANE = 'agent-tab:agent-leaf'
   process.env.ORCA_PANE_KEY = 'screen-tab:agent-leaf'
-  settings({ terminals: [paneRow('focused', 'screen-tab', 'agent-leaf', repo)] })
+  settings({ mismatch: true, terminals: [paneRow('focused', 'screen-tab', 'agent-leaf', repo)] })
   const caller = callerRun()
   assert.equal(caller.kind, 'unknown')
   if (caller.kind !== 'unknown') return
   assert.match(caller.error, /다른 터미널로 run-use 하지 말고 사람에게 확인/)
   assert.doesNotMatch(caller.error, /focused|export/)
+  assert.equal(process.env.ORCA_TERMINAL_HANDLE, 'bound-coordinator')
   assert.equal(
-    calls().some((a) => a[1] === 'run-list'),
+    calls().some((row) => row[1] === 'run-current'),
+    true,
+  )
+  assert.equal(
+    calls().some((row) => row[1] === 'run-list' || row[1] === 'run-use'),
     false,
   )
 })
@@ -254,6 +264,7 @@ it('이 세션의 핸들이 다른 Run 의 메인이면 그 Run 과 저장소를
   gitRepo(foreignRepo)
   process.env.ORCA_AGENT_PANE = 'agent-tab:agent-leaf'
   settings({
+    mismatch: true,
     terminals: [paneRow('own', 'agent-tab', 'agent-leaf', foreignRepo)],
     runs: [{ id: 'foreign-run', coordinator_handle: 'own' }],
   })

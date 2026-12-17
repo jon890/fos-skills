@@ -108,6 +108,7 @@ const LIB_TOP = [
   'py',
   'retired',
   'stdout-pipe',
+  'terminal-rebind',
 ]
 function libTopFiles(lib: string): string[] {
   return readdirSync(lib, { withFileTypes: true })
