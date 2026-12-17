@@ -1,4 +1,4 @@
-// 주 Run 이 자기 저장소의 대기 목록을 등록 순서대로 다시 시도하고 지연과 결과를 알린다.
+// 주 Run 이 자기 저장소와 자체 메인이 없는 담당 저장소의 대기 목록을 다시 시도하고 지연과 결과를 알린다.
 //
 // 한 틱에 여러 건  맥이 열려 있는 동안 맨 앞부터 차례로 띄운다(받은 요청 99). 한 건이 자리를 받으면(선점되거나 끝나면) 증원 간격
 //                  (머신 설정 capacity.grow_interval_sec)을 기다린 뒤 맥 상태를 다시 보고 다음 건을 띄운다. 맥이 닫히거나, 다시 대기로 끝나거나
@@ -33,6 +33,7 @@ import { pathOf } from '../../lib/paths.ts'
 import { runAsync, scriptCommand, type RunResult } from '../../lib/proc.ts'
 import { acquireQueueLock, releaseQueueLock } from '../../lib/queue/queue-lock.ts'
 import { LIVE_DISPATCH, workerFor, workerRows } from '../../lib/worker/workers.ts'
+import { coveredRepos, findMain } from '../../lib/coordinator/main-coordinator.ts'
 import { deliverNotice, notifyRun } from '../../lib/coordinator/run-notice.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { log, oneLine } from './shared.ts'
@@ -396,15 +397,21 @@ export async function retryLaunchWaits(
 
 export async function checkLaunchQueue(ctx: StepContext, _state: StepState): Promise<StepResult> {
   if (!ctx.primary) return {}
-  try {
-    await retryLaunchWaits(ctx.repo, ctx.primary)
-    for (const { run } of ctx.runs) {
-      if (run && run !== ctx.primary) await reconcileWaitingAssignments(ctx.repo, run, workerRows)
+  let error: string | null = null
+  for (const repo of new Set([ctx.repo, ...coveredRepos(ctx.repo)])) {
+    try {
+      if (repo !== ctx.repo && findMain(repo).kind !== 'none') continue
+      await retryLaunchWaits(repo, ctx.primary)
+      if (repo === ctx.repo) {
+        for (const { run } of ctx.runs) {
+          if (run && run !== ctx.primary) await reconcileWaitingAssignments(repo, run, workerRows)
+        }
+      }
+    } catch (e) {
+      const message = oneLine(e)
+      log(`LAUNCH-WAIT-ERROR ${message}`)
+      error ??= message
     }
-    return typeof ctx.previous?.launchQueue === 'string' ? { errors: { launchQueue: null } } : {}
-  } catch (e) {
-    const error = oneLine(e)
-    log(`LAUNCH-WAIT-ERROR ${error}`)
-    return { errors: { launchQueue: error } }
   }
+  return error !== null || typeof ctx.previous?.launchQueue === 'string' ? { errors: { launchQueue: error } } : {}
 }

@@ -218,12 +218,13 @@ test('재시도 시간 상한에 닿으면 시작 여부를 확인하라고 알�
   assert.deepEqual(launchWaits(repo), [])
 })
 
-test('맥 상태 강제 전환에서 CLI가 대기하고 루프가 시작 경계까지 다시 진행한다', async () => {
+async function checkQueuedLaunch(loopOwnsRepo: boolean): Promise<void> {
   // 프로세스를 띄우지 않는다. git 은 메모리 가짜, orca 와 gh 는 함수가 답하고, launch-worker, worker wait-list, 루프 틱은 진입점 함수를 이 프로세스에서 부른다
   const git = new MemoryGit()
   for (const args of [
     ['init', '-q', '-b', 'main', repo],
     ['commit', '-qm', 'init', '--allow-empty'],
+    ['init', '-q', '-b', 'main', other],
   ]) {
     const done = git.run(args, { cwd: repo })
     assert.equal(done.code, 0, done.stderr)
@@ -295,8 +296,13 @@ test('맥 상태 강제 전환에서 CLI가 대기하고 루프가 시작 경계
     })
     assert.equal(listed.code, 0, listed.stdout + listed.stderr)
     assert.deepEqual(JSON.parse(listed.stdout), launchWaits(repo))
+    const loopRepo = loopOwnsRepo ? repo : other
+    if (!loopOwnsRepo) {
+      mkdirSync(join(loopRepo, '.orch'), { recursive: true })
+      writeFileSync(join(loopRepo, '.orch/config.json'), JSON.stringify({ pipeline: { main_repos: ['../repo'] } }))
+    }
     const tick = async (n: number) => {
-      const result = await loopCall(['--repo', repo, '--run', 'run_a', '--tick', '--fast', '--tick-number', String(n)], {
+      const result = await loopCall(['--repo', loopRepo, '--run', 'run_a', '--tick', '--fast', '--tick-number', String(n)], {
         ...call,
         env: { ...fakeEnv, ORCH_CAPACITY_FORCE: process.env.ORCH_CAPACITY_FORCE },
         runner: (argv, opts, refuse) => runner(argv, opts, refuse),
@@ -316,7 +322,10 @@ test('맥 상태 강제 전환에서 CLI가 대기하고 루프가 시작 경계
     assert.equal((notice as { kind: string } | null)?.kind, 'LAUNCH-WAIT-FAILED', opened)
     assert.deepEqual(launchWaits(repo), [])
   }
-})
+}
+
+test('맥 상태가 열리면 루프가 자기 저장소의 띄우기 대기를 다시 시도한다', () => checkQueuedLaunch(true))
+test('맥 상태가 열리면 루프가 자체 메인이 없는 담당 저장소의 띄우기 대기도 다시 시도한다', () => checkQueuedLaunch(false))
 
 test('대기 항목은 보드 항목과 기능 단계를 함께 보존하고, 기능 단위로 한 번에 지운다', async () => {
   const a1 = await admitLaunch(repo, { ...request('a1'), item: 'feat-a', stage: 'implementation 1/2' })
