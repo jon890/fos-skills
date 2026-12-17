@@ -2,7 +2,6 @@
 //   main 과 lintSpecs 를 같은 프로세스에서 부른다. 제품 코드가 부르는 git 은 메모리 가짜(modules/testkit/git-memory.ts)가 답한다.
 //     저장소 파일은 디스크에 쓰고 색인과 커밋, 참조는 가짜에 둔다. 다른 명령은 거절하고 기록해, 몰래 띄우지 않았는지 본다.
 //   추천 1등은 고정값(없음)으로 둔다. 실제 조회는 머신 스냅샷 표본으로 검증한다.
-//     조회를 시간 제한이 있는 자식 프로세스로 띄우는 것(liveRecommend)은 운영체제의 동작이라 보지 않는다.
 //   짧은 출력(ORCH_OUTPUT=short)은 in-process.ts 의 inProcess 로 진입 신호를 다시 읽혀 본다.
 //   진입점(bin/orch.ts)이 `orch spec lint` 를 spec-lint.ts 로 푸는지 함수로 본다.
 

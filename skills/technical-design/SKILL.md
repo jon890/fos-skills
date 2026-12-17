@@ -5,7 +5,7 @@ description: |
   "기술 설계", "아키텍처 설계", "모듈 경계", "스펙을 어떻게 구현할지 설계" 요청이나 spec 다음 단계에 쓴다.
   사용자 동작은 spec, PR 작업 분해는 plan, 구현은 implementation 이 맡는다.
 metadata:
-  version: "0.4.0"
+  version: "0.4.1"
 ---
 
 # technical-design
@@ -52,7 +52,8 @@ metadata:
 5. 기본은 기능 폴더의 `design.md` 다. 작은 변경은 spec 의 `## 기술 설계` 절에 같은 내용을 짧게 쓴다.
    [설계 템플릿](../spec/references/feature-docs.md#기술-설계-템플릿)을 따른다. 전체 시스템을 다시 설계하거나 클래스 전체를 열거하지 않는다.
 6. [위임 계약](../implementation/references/team-spawn.md)으로 대화를 모르는 검토자에게 스펙·설계·관련 코드만 준다.
-   요구사항의 해결 경로, 소유권, 경계 간 모순, 기존 원칙 위반을 찾게 한다. 발견을 해결한 뒤 구조 검사를 실행한다.
+   에이전트 타입은 이 스킬을 제공한 플러그인 이름에 `:critic` 을 붙인 값이다. 그 에이전트가 없으면 [팀원 위임 계약](../implementation/references/team-spawn.md)의 대체 경로를 쓴다. 검토 범위는 요구사항의 해결 경로, 소유권, 경계 간 모순, 기존 원칙 위반이다. 계획 판정 형식은 쓰지 않는다.
+   발견을 해결한 뒤 구조 검사를 실행한다.
 
 ```bash
 # cwd: 대상 저장소 루트. PLAN_SKILL_DIR 은 형제 plan 번들이다.

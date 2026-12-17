@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { machineDir } from '../machine/machine.ts'
 import type { CohortCandidate, RoutingCohorts } from '../../core/routing-candidates.ts'
-import type { rankRoutingCohorts } from '../../core/routing-score.ts'
+import type { rankRoutingCohorts, RankedCohort } from '../../core/routing-score.ts'
 
 export type PolicyCandidate = { agent: string; model: string; effort: string | null }
 export type DefaultChange = { from: PolicyCandidate; to: PolicyCandidate; at: number; reason: string }
@@ -18,7 +18,7 @@ export type StoredCandidate = {
   issues: ReturnType<typeof rankRoutingCohorts>['candidates'][number]['issues']
   weighted_cost: number | null
   by_size: CohortCandidate['by_size']
-}
+} & Partial<Omit<RankedCohort, keyof PolicyCandidate | 'rank' | 'verdict' | 'issues' | 'weighted_cost' | 'by_size'>>
 
 export type StoredRow = {
   id: string

@@ -19,27 +19,14 @@ import { mainCheckout } from '../lib/git.ts'
 import { createCoordinatorReader } from '../lib/usage/coordinator-tokens.ts'
 import { createSessionFileReader } from '../lib/usage/session-files.ts'
 import { createPrTitleReader } from '../lib/usage/dashboard-pr-titles.ts'
-import {
-  candidatesJson,
-  diagnosisJson,
-  recommendationSnapshot,
-  overviewJson,
-  PERIODS,
-  READING,
-  reposJson,
-  snapshot,
-  taskCardsJson,
-  taskLogJson,
-  tasksJson,
-  tasksReading,
-  type Context,
-  type Period,
-} from '../lib/usage/dashboard-data.ts'
+import { diagnosisJson, overviewJson, PERIODS, READING, reposJson, snapshot, taskCardsJson, taskLogJson, tasksJson, tasksReading, type Context, type Period } from '../lib/usage/dashboard-data.ts'
+import { readRoutingPolicy, routingRecommendation } from '../lib/usage/routing-policy.ts'
 import type { TaskTokenRequest, TaskTokenResult } from './task-tokens.ts'
 
 const USAGE = 'orch dashboard [--port N]'
 const PAGE = fileURLToPath(new URL('./page.html', import.meta.url))
 const SNAPSHOT_TTL_MS = 30_000
+
 const API_PATHS = new Set(['/api/repos', '/api/overview', '/api/candidates', '/api/tasks', '/api/tasks/cards', '/api/tasks/log', '/api/diagnosis'])
 const DIAGNOSIS_READ_BUDGET_MS = 5_000
 
@@ -94,7 +81,7 @@ export function main(argv: string[], onStop: OnStop = onSignals, currentTime = D
   const readPrTitles = createPrTitleReader()
   const memo = new Map<string, { at: number; value: unknown }>()
   const page = readFileSync(PAGE, 'utf8')
-  let recommendationCache: { readAt: number; ctx: Pick<Context, 'now' | 'prices' | 'home' | 'memo'>; data: ReturnType<typeof recommendationSnapshot> } | undefined
+  let recommendationCache: { readAt: number; data: ReturnType<typeof readRoutingPolicy> } | undefined
   let cached: DashboardSnapshot | null = null
   let snapshotId = 0
   let tokenWorker: Worker | undefined
@@ -133,12 +120,12 @@ export function main(argv: string[], onStop: OnStop = onSignals, currentTime = D
       const now = currentTime()
       if (url.pathname === '/api/candidates') {
         if (!recommendationCache || now - recommendationCache.readAt >= SNAPSHOT_TTL_MS) {
-          const ctx = { now, prices: readModelPrices(), home, memo }
-          recommendationCache = { readAt: now, ctx, data: recommendationSnapshot(ctx) }
+          recommendationCache = { readAt: now, data: readRoutingPolicy() }
         }
-        const { readAt, ctx, data } = recommendationCache
+        const { readAt, data } = recommendationCache
+        const result = routingRecommendation(data, url.searchParams.get('row'), undefined, true)
         res.setHeader('x-orch-read-at', new Date(readAt).toISOString())
-        return send(res, 200, JSON.stringify(candidatesJson(data, ctx, url.searchParams.get('row'))))
+        return send(res, 200, JSON.stringify({ ...result, note: '하루 스냅샷은 등록 저장소의 최근 4주 기록과 같은 입력 크기 비중으로 후보를 비교해요.' }))
       }
       if (!cached || now - cached.ctx.now >= SNAPSHOT_TTL_MS) {
         const ctx: Context = { now, prices: readModelPrices(), home, coordinator, memo, readSessionFile, coordinatorTurns: new Map() }

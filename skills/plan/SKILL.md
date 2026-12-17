@@ -5,7 +5,7 @@ description: |
   "계획 세워줘", "task 파일 만들어줘", "PR 로 나눠줘", "스펙 구현 계획", "리팩토링 계획", "plan" 요청에 쓴다.
   "이 기능 설계해 보자" 처럼 요구사항은 spec, 구조와 경계 설계는 technical-design 이 맡는다. 구현은 implementation 가 맡는다.
 metadata:
-  version: "0.23.5"
+  version: "0.23.6"
 ---
 # plan
 
@@ -88,7 +88,8 @@ node "$SKILL_DIR/scripts/verify_task.ts" "$PLAN" --tasks-dir "$TASKS_DIR" --requ
 ```
 
 통과하면 [critic 계약](../implementation/references/role-critic.md)으로 계획을 검토한다.
-[팀원 위임 계약](../implementation/references/team-spawn.md)을 따른 독립 검토자에게 스펙·설계와 plan 을 함께 준다.
+에이전트 타입은 이 스킬을 제공한 플러그인 이름에 `:critic` 을 붙인 값이다. 그 에이전트가 없으면 [팀원 위임 계약](../implementation/references/team-spawn.md)의 대체 경로를 쓴다. 타입 표는 그 계약이 소유한다.
+그 계약의 독립 검토자에게 스펙과 설계와 plan 을 함께 준다.
 critic 은 개발 테스트와 인수 검증 사례를 구분하고 필수 사례가 빠지지 않았는지 확인한다.
 테스트가 인수 조건을 증명하는지 확인하고, 계획 결함만 수정한다. 새 제품 결정은 spec, 구조 결정은 technical-design 으로 반환한다.
 

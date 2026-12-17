@@ -1,5 +1,9 @@
 # CHANGELOG: implementation
 
+## 0.10.18 (2026-12-18)
+
+- 검토 위임에 fos-skills 의 critic, code-reviewer, verifier 타입을 적어요. 그 에이전트가 없으면 역할 계약만 일반 하위 에이전트에 넘겨요.
+
 ## 0.10.17 (2026-12-17)
 
 - 저장소 밖에 둔 phase 파일도 절대경로를 주면 커밋 전 staged 검사에 쓸 수 있다고 안내해요.

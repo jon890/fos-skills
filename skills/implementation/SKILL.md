@@ -6,7 +6,7 @@ description: |
   독립 리뷰와 인수 검증은 verify 가 맡고, 기능 계획의 PR 과 머지와 정리는 이 스킬을 부른 쪽이 정한다.
   스펙 없는 계획은 리뷰와 PR 까지 맡는다.
 metadata:
-  version: "0.10.17"
+  version: "0.10.18"
 ---
 # implementation
 
@@ -39,6 +39,7 @@ plan 의 index.json 을 먼저 읽는다. `spec` 필드가 없는 계획과 task
    완료한 phase 를 처음부터 다시 실행하지 않는다. 각 phase 커밋에 다음 phase 를 `current_phase` 로 기록하고,
    모든 phase 구현 뒤에는 그 값을 유지한 채 인계에 구현 완료를 적는다. 최종 completed/계획서 정리는 이 스킬을 부른 쪽이 맡는다.
 2. 스펙·설계와 phase 를 함께 읽는다. [팀원 위임 계약](references/team-spawn.md)에 따라 하위 에이전트가 있으면 executor 에게 phase 를 맡기고, 없으면 주 에이전트가 같은 계약으로 순차 구현한다.
+   executor 는 플러그인 에이전트 타입이 없다. `oh-my-claudecode:executor` 를 고르지 않는다.
    [executor 계약](references/role-executor.md)과 [실행 등급](references/executor-routing.md)을 따른다.
    plan 의 critic 결과를 실행 형태의 근거로 받으며, 없으면 구현 전에 plan 에서 검토하게 한다.
 3. executor 는 구현과 phase 테스트를 실행한다. 버그 수정은 증상을 재현하는 테스트가 수정 전 실패하고 수정 후 통과하는지 확인한다.

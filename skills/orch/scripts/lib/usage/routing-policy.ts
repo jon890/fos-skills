@@ -12,7 +12,7 @@
 //     held_reason        그 행의 순위를 읽지 못한 이유. 계산에 성공하면 null.
 //     size_weights       순위 입력의 크기 비중.
 //     period             순위 입력의 기간.
-//     candidates         agent, model, effort, ratio, rank, verdict, issues, weighted_cost, by_size.
+//     candidates         agent, model, effort, ratio, rank, verdict, issues, weighted_cost, by_size, 전체 및 작업 구간의 실측.
 //     distribution       ready 또는 withheld. 비율을 만들지 않으면 withheld 이고 ratio 는 null.
 //     default_candidate  현재 기본 후보.
 //     previous_default   직전에 바꾼 기본 후보. 한 번도 바꾸지 않았으면 null.
@@ -31,7 +31,7 @@ import { dirname } from 'node:path'
 import { withFileLock } from '../../../../../modules/file-lock.ts'
 import { collectRoutingCohorts, type CohortCandidate, type RoutingCohorts, type Worker } from '../../core/routing-candidates.ts'
 import { canonicalEffort, canonicalModel, compareGeneration, FAMILY_IDS, parseModel, sameCandidate } from '../../core/model-names.ts'
-import { rankRoutingCohorts } from '../../core/routing-score.ts'
+import { rankRoutingCohorts, type RankedCohort } from '../../core/routing-score.ts'
 import type { Prices } from '../../core/task-cost.ts'
 import { chooseGeneration, forgetCodexModels, isCurrent, readCodexModels, type CodexList, type CodexModel } from '../accounts/model-generation.ts'
 import { launchLimits, SYSTEM_ACCOUNT } from '../accounts/launch-limits.ts'
@@ -47,6 +47,7 @@ import { loadModelPrices } from './model-prices.ts'
 import { WATCH_MS } from '../../loop/model-watch.ts'
 import { log, oneLine } from '../../loop/steps/shared.ts'
 
+export { readRoutingSnapshot as readRoutingPolicy } from './routing-snapshot.ts'
 export type { PolicyCandidate, DefaultChange, StoredCandidate, StoredRow, Snapshot } from './routing-snapshot.ts'
 export { assignRatios, type RankedShare, type RatioRow } from './routing-allocation.ts'
 
@@ -203,6 +204,27 @@ function pricesOf(input: RefreshInput, writeLog: (line: string) => void): Prices
   return null
 }
 
+// 추천 탭과 명령은 저장된 행에서 순위를 읽는다. 공란인 이전 스냅샷의 집계는 그대로 둔다.
+export function routingRecommendation(snapshot: Snapshot | null, row: string | null, table = readSelectionTable(), fallback = false) {
+  const policies = modelPolicies(table)
+  const rows = [...policies.keys()]
+  const chosen = row && policies.has(row) ? row : row && !fallback ? null : (rows[0] ?? null)
+  const stored = snapshot?.rows.find((entry) => entry?.id === chosen)
+  const { id: _id, candidates: saved, ...policy } = stored ?? holdRow(chosen ?? '', undefined, null)
+  const candidates = [...(saved ?? [])].sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || compareCandidate(a, b))
+  const recommendations = candidates.filter(({ rank }) => rank === 1)
+  const tableDefault = chosen ? policies.get(chosen)!.workers[0] : null
+  return {
+    rows,
+    row: chosen,
+    ...policy,
+    default_candidate: stored?.calculated_at != null ? policy.default_candidate : (tableDefault ?? null),
+    candidates,
+    recommendations,
+    top: recommendations[0] ?? null,
+  }
+}
+
 function writeSnapshot(file: string, snapshot: Snapshot): void {
   mkdirSync(dirname(file), { recursive: true })
   const tmp = `${file}.${process.pid}.tmp`
@@ -258,7 +280,7 @@ function findRanked(candidates: Ranked['candidates'], key: PolicyCandidate): Ran
 }
 
 function storedOf(
-  candidate: { agent: string | null; model: string | null; effort: string | null; by_size: CohortCandidate['by_size'] },
+  candidate: CohortCandidate | RankedCohort,
   ratio: number | null,
   rank: number | null,
   verdict: string | null,
@@ -266,7 +288,7 @@ function storedOf(
   weighted: number | null,
 ): StoredCandidate | null {
   if (!candidate.agent || !candidate.model) return null
-  return { agent: candidate.agent, model: candidate.model, effort: candidate.effort, ratio, rank, verdict, issues, weighted_cost: weighted, by_size: candidate.by_size }
+  return { ...candidate, agent: candidate.agent, model: candidate.model, ratio, rank, verdict, issues, weighted_cost: weighted }
 }
 
 function storedCandidates(ranked: Ranked['candidates'], pre: CohortCandidate[], allowed: PolicyCandidate[], ratios: RatioRow): StoredCandidate[] {
@@ -292,7 +314,7 @@ function storedCandidates(ranked: Ranked['candidates'], pre: CohortCandidate[], 
   return out
 }
 
-function holdRow(id: string, previous: StoredRow | undefined, reason: string): StoredRow {
+function holdRow(id: string, previous: StoredRow | undefined, reason: string | null): StoredRow {
   if (previous) return { ...previous, id, held_reason: reason }
   return {
     id,
