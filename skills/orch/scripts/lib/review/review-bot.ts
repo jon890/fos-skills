@@ -44,6 +44,20 @@ function receiptCommit(body: string, bot: TrustedReviewBot): string | null {
   return commits.size === 1 && commit && /^[0-9a-f]{7,40}$/.test(commit) ? commit : null
 }
 
+// Codex 깨끗한 영수증이 새 지적이 없음을 말하는 문장. 이 문장이 있는 지금 HEAD 영수증만, 그 영수증보다 늦지 않은 커밋 표식 없는 이슈 댓글을 닫는다
+const NO_NEW_FINDINGS = "Didn't find any major issues"
+
+// 영수증 줄이 없는 일반 댓글이 가리키는 커밋. blob, commit, commits 경로의 SHA 가 하나일 때만 그 커밋이다.
+// 링크가 없거나 SHA 가 둘 이상이면 모른다. 영수증 줄이 있으면 그 커밋이 우선이다
+function commentCommit(body: string, bot: TrustedReviewBot): string | undefined {
+  const receipt = receiptCommit(body, bot)
+  if (receipt) return receipt
+  const found = body.matchAll(/\/(?:blob|commits|commit)\/([0-9a-f]{7,40})(?![0-9a-f])/gi)
+  const commits = new Set(Array.from(found, (match) => match[1]?.toLowerCase()).filter((commit): commit is string => Boolean(commit)))
+  if (commits.size !== 1) return undefined
+  return [...commits][0]
+}
+
 export function hasCurrentBotReceipt(head: string, data: BotReviewData, bot: TrustedReviewBot): boolean {
   const matches = (body: string): boolean => {
     const commit = receiptCommit(body, bot)
@@ -271,8 +285,17 @@ function fixedCommit(data: BotReviewData, thread: Thread): string | null | undef
 
 // 막는 지적 하나. at 은 지적이 묶인 커밋(모르면 undefined), fixed 는 fixedCommit 의 값이다(스레드에만 있다).
 // minor 는 문서만 바꿨거나 기능 루프를 생략한 PR 에서 배지를 읽지 못한 줄 댓글 지적이다.
-// minor 지적도 스레드가 미해결이면 judgeTrustedBotReviews 가 막는다. 고친 커밋의 새 영수증만 요구하지 않는다
-type Blocking = { at: string | undefined; fixed?: string | null; minor?: true }
+// minor 지적도 스레드가 미해결이면 judgeTrustedBotReviews 가 막는다. 고친 커밋의 새 영수증만 요구하지 않는다.
+// unmarked 는 커밋 표식이 없는 이슈 댓글이다. posted 는 그 댓글의 작성 시각과 갱신 시각 중 늦은 쪽이다.
+// 새 지적이 없다는 지금 HEAD 영수증보다 늦지 않으면 막지 않는다
+type Blocking = { at: string | undefined; fixed?: string | null; minor?: true; unmarked?: true; posted?: string }
+
+function commentInstant(comment: { createdAt: string; updatedAt?: string }): string {
+  const updated = comment.updatedAt
+  const createdMs = Date.parse(comment.createdAt)
+  const updatedMs = updated === undefined ? Number.NaN : Date.parse(updated)
+  return updated !== undefined && Number.isFinite(updatedMs) && (!Number.isFinite(createdMs) || updatedMs > createdMs) ? updated : comment.createdAt
+}
 
 // 봇의 막는 지적 목록(아래 judgeTrustedBotReviews 의 표)
 function blockingFindings(data: BotReviewData, bot: TrustedReviewBot, declined?: ReadonlySet<string>): Blocking[] {
@@ -310,7 +333,8 @@ function blockingFindings(data: BotReviewData, bot: TrustedReviewBot, declined?:
   }
   for (const comment of data.comments) {
     if (fromBot(comment.author, bot) && blockingBadge(comment.body) && !declined?.has(comment.id ?? '')) {
-      blocking.push({ at: receiptCommit(comment.body, bot) ?? undefined })
+      const at = commentCommit(comment.body, bot)
+      blocking.push({ at, ...(at === undefined ? { unmarked: true as const, posted: commentInstant(comment) } : {}) })
     }
   }
   return blocking
@@ -517,7 +541,10 @@ export function coordinatorCapState(
   const marker = reviewCapConfirmMarker(head)
   const confirmed = data.comments.some((comment) => comment.author !== null && comment.author.__typename !== 'Bot' && comment.body.includes(marker) && canConfirm?.(comment.author.login) === true)
   if (confirmed) return { kind: 'confirmed' }
-  return { kind: 'wait', wait: `코디네이터 확인 필요: ${label}(상한)의 마지막 지적을 고쳤다. 코디네이터가 diff 를 읽고 지금 HEAD 의 확인 댓글을 남긴다: ${reviewCapConfirmCommand(pr, head)}` }
+  return {
+    kind: 'wait',
+    wait: `코디네이터 확인 필요: ${label}(상한)의 마지막 지적을 고쳤다. worker 는 준비됨을 보내고 확인 댓글은 달지 않는다. 코디네이터가 diff 를 읽고 지금 HEAD 의 확인 댓글을 남긴다: ${reviewCapConfirmCommand(pr, head)}`,
+  }
 }
 
 export function reviewCapLine(pr: string | number, rounds: number, limit: number): string {
@@ -534,7 +561,8 @@ export function reviewCapAckLine(pr: string | number, reason: string): string {
 
 // 머지 전 검사 --wait 가 고친 커밋의 재리뷰를 기다릴지 본다. 막는 지적을 남긴 봇이 있고, 모든 봇의 막는 지적이 PR 커밋 순서로
 // 지금 HEAD 보다 앞 커밋에 묶였으며, 지적을 남긴 봇 가운데 HEAD 영수증이 아직 없는 봇이 있으면 참이다. 판단은 커밋 순서로만 한다.
-// HEAD 에 묶이거나 커밋·순서를 모르는 막는 지적이 하나라도 있으면 거짓이다(기다리지 않고 지금처럼 GATE-FAIL)
+// HEAD 에 묶이거나 커밋·순서를 모르는 막는 지적이 하나라도 있으면 거짓이다.
+// 그 경우 지금 HEAD 리뷰가 진행 중이면 judgeTrustedBotReviews 가 그 결과를 기다리고, 리뷰가 돌지 않으면 GATE-FAIL 이다
 export function botRereviewAwaited(head: string, data: BotReviewData, bots: readonly TrustedReviewBot[], declined?: ReadonlySet<string>, maxRounds = DEFAULT_REVIEW_MAX_ROUNDS): boolean {
   if (reviewJudgment(reviewRounds(data, bots, maxRounds, declined))) return false
   const headAt = commitOrder(data, head.toLowerCase())
@@ -553,11 +581,12 @@ export function botRereviewAwaited(head: string, data: BotReviewData, bots: read
 // | 줄 댓글 스레드(봇이 연 것) | 첫 배지가 P0·P1·P2 이거나 배지를 읽지 못함. 미해결이면 곧바로 기다린다 | 댓글의 originalCommit. 고친 커밋은 사람이 단 마지막 답글의 리뷰 커밋 |
 // | 리뷰 state | CHANGES_REQUESTED, 또는 영수증이 리뷰 커밋과 맞지 않는 COMMENTED(등급을 모른다) | 리뷰의 commit |
 // | 리뷰 본문 | P0·P1·P2 배지 | 리뷰의 commit |
-// | 이슈 댓글 본문 | P0·P1·P2 배지 | 그 댓글의 영수증 커밋. 없으면 모른다 |
+// | 이슈 댓글 본문 | P0·P1·P2 배지 | 그 댓글의 영수증 커밋. 없으면 본문 링크의 커밋이 하나일 때 그 커밋. 없거나 여럿이면 모른다 |
 //
 //   - 영수증은 봇의 이슈 댓글이나 리뷰에 든 receipt_marker 와 리뷰한 커밋이다. 리뷰 영수증은 GitHub 가 기록한 리뷰 커밋과 맞아야 한다.
 //     고르는 영수증은 지금 HEAD 의 것이 먼저이고, 없으면 PR 커밋 순서로 가장 뒤 커밋의 것이다.
 //   - 고른 영수증의 커밋과 같거나 PR 커밋 순서로 그 뒤 커밋에 묶인 막는 지적이 하나라도 있으면 인정하지 않는다. 커밋이나 순서를 모르는 막는 지적도 막는다.
+//     커밋 표식이 없는 이슈 댓글만 예외다. 고른 영수증이 지금 HEAD 이고 본문이 새 지적이 없으며, 그 댓글이 영수증보다 늦지 않으면 막지 않는다.
 //     문서만 바꾼 PR 과 loop none PR 에서 배지를 읽지 못한 줄 댓글은 스레드 해결만 본다. P0·P1·P2 는 재리뷰를 받는다(사용자 결정 2026-12-16).
 //     같은 커밋을 다시 리뷰받아도 풀리지 않는다. 고친 뒤 커밋의 영수증이 있어야 한다.
 //   - 해결한 스레드에 사람이 답글을 달았으면 고른 영수증의 커밋이 그 답글의 커밋과 같거나 뒤여야 한다. 지적 뒤 기준 브랜치 병합 같은 커밋을
@@ -567,6 +596,9 @@ export function botRereviewAwaited(head: string, data: BotReviewData, bots: read
 //   - 현재 HEAD 에 요청한 봇의 결과가 없으면 기다린다. 결과가 나온 뒤 PR 타임라인에 다시 단 요청도 그 결과를 기다린다.
 //   - 앞 커밋의 영수증을 인정하려는데 믿는 봇 가운데 하나라도 지금 HEAD 를 리뷰하는 중이면 기다린다.
 //   - 영수증이 없는데 막는 지적이 있으면 기다린다. 둘 다 없는 봇은 영수증을 내지 않는다.
+//   - 막는 지적이 지금 HEAD 에 묶이지 않았는데(커밋을 모르는 지적 포함) 지금 HEAD 리뷰가 진행 중이면 그 결과를 기다린다.
+//     이 대기는 모든 봇의 즉시 실패를 본 뒤에 반환한다. 미해결 스레드는 여기서 기다리지 않고 바로 막는다.
+//     리뷰가 끝나 지금 HEAD 영수증이 있어도 줄 댓글과 리뷰의 커밋을 모르는 지적은 막는다.
 //   - 배지는 작성자가 Bot 이고 trusted_bots 의 login 인 글만 읽는다. 누구나 쓸 수 있는 글로 통과시키지 않는다(사용자 2026-11-24).
 export function judgeTrustedBotReviews(
   head: string,
@@ -606,11 +638,27 @@ export function judgeTrustedBotReviews(
   let invalidReceipt: string | undefined
   const headOid = head.toLowerCase()
   const order = (commit: string) => commitOrder(data, commit)
-  type Candidate = ReviewNote & { reviewed: string; onHead: boolean }
+  // 지적이 지금 HEAD 에 묶이지 않았고 그 HEAD 리뷰가 진행 중이면 종료 결과를 기다린다.
+  // HEAD 에 묶인 지적(끝난 변경 요청 포함)은 진행 표시가 있어도 바로 막는다. 미해결 스레드는 위에서 이미 막았다.
+  // 대기 반환은 모든 봇의 즉시 실패를 본 뒤에 한다. 앞 봇에서 바로 반환하면 뒤 봇의 현재 HEAD 지적을 놓친다
+  const waitIfReviewing = (findings: readonly Blocking[]): TrustedReview | undefined => {
+    if (findings.some((finding) => finding.at !== undefined && sameCommit(finding.at, headOid))) return undefined
+    const reviewing = bots.find((one) => botReviewRunning(head, data, one))
+    return reviewing ? { ok: false, pending: true, wait: `${reviewing.login} 봇이 현재 HEAD 를 리뷰하는 중이다` } : undefined
+  }
+  let failed: TrustedReview | undefined
+  let pendingReview: TrustedReview | undefined
+  const noteWait = (findings: readonly Blocking[], fail: TrustedReview) => {
+    const waiting = waitIfReviewing(findings)
+    if (waiting) pendingReview ??= waiting
+    else failed ??= fail
+  }
+  type Candidate = ReviewNote & { reviewed: string; onHead: boolean; clean: boolean }
   for (const bot of bots) {
     const candidate: Candidate[] = []
-    // reviewed 는 GitHub 가 기록한 리뷰의 커밋이다. 리뷰 영수증은 그 커밋이 지금 HEAD 와 같을 때만 지금 HEAD 의 것이다
-    const addReceipt = (commit: string | null, at: string | null, reviewed?: string) => {
+    // reviewed 는 GitHub 가 기록한 리뷰의 커밋이다. 리뷰 영수증은 그 커밋이 지금 HEAD 와 같을 때만 지금 HEAD 의 것이다.
+    // clean 은 영수증 본문이 새 지적이 없다고 말하는가이다
+    const addReceipt = (commit: string | null, at: string | null, body: string, reviewed?: string) => {
       if (commit && at && Number.isFinite(Date.parse(at))) {
         const onHead = reviewed === undefined ? headOid.startsWith(commit) : reviewed === headOid
         candidate.push({
@@ -620,6 +668,7 @@ export function judgeTrustedBotReviews(
           receiptBot: bot.login,
           reviewed: (reviewed ?? commit).toLowerCase(),
           onHead,
+          clean: body.includes(NO_NEW_FINDINGS),
           ...(onHead ? {} : { earlier: true }),
         })
       }
@@ -633,28 +682,42 @@ export function judgeTrustedBotReviews(
       if (!fromBot(review.author, bot) || review.state === 'PENDING' || review.state === 'DISMISSED') continue
       const commit = receiptCommit(review.body, bot)
       const reviewOid = review.commit?.oid.toLowerCase()
-      if (review.state !== 'CHANGES_REQUESTED' && commit && reviewOid?.startsWith(commit)) addReceipt(commit, review.submittedAt, reviewOid)
+      if (review.state !== 'CHANGES_REQUESTED' && commit && reviewOid?.startsWith(commit)) addReceipt(commit, review.submittedAt, review.body, reviewOid)
     }
     for (const comment of data.comments) {
-      if (fromBot(comment.author, bot)) addReceipt(receiptCommit(comment.body, bot), comment.createdAt)
+      if (fromBot(comment.author, bot)) addReceipt(receiptCommit(comment.body, bot), comment.createdAt, comment.body)
     }
     // 지금 HEAD 의 영수증이 먼저, 그다음 PR 커밋 순서로 뒤 커밋의 영수증이다
     candidate.sort((a, b) => Number(a.onHead) - Number(b.onHead) || order(a.reviewed) - order(b.reviewed))
     const last = candidate.at(-1)
     if (!last) {
-      if (blocking.length > 0) return { ok: false, wait: `${bot.login} 봇이 지적을 남겼다. 지적을 해결한 뒤 현재 HEAD 의 영수증을 다시 받아야 한다` }
+      if (blocking.length > 0) {
+        noteWait(blocking, { ok: false, wait: `${bot.login} 봇이 지적을 남겼다. 지적을 해결한 뒤 현재 HEAD 의 영수증을 다시 받아야 한다` })
+      }
       continue
     }
-    // 막는 지적의 커밋이 고른 영수증의 커밋과 같거나 그 뒤인가. 커밋이나 순서를 모르면 그렇다고 본다(안전한 쪽)
-    const sameOrAfter = (commit: string | undefined): boolean => {
+    // 막는 지적의 커밋이 고른 영수증의 커밋과 같거나 그 뒤인가. 커밋이나 순서를 모르면 그렇다고 본다(안전한 쪽).
+    // 커밋 표식 없는 이슈 댓글은, 지금 HEAD 영수증이 새 지적이 없고 그 댓글이 영수증보다 늦지 않으면 막지 않는다
+    const sameOrAfter = (finding: Blocking): boolean => {
+      if (finding.unmarked && last.onHead && last.clean) {
+        const posted = finding.posted === undefined ? Number.NaN : Date.parse(finding.posted)
+        const reviewedAt = Date.parse(last.at)
+        if (!(Number.isFinite(posted) && Number.isFinite(reviewedAt) && posted > reviewedAt)) return false
+      }
+      const commit = finding.at
       if (!commit) return true
       if (sameCommit(commit, last.reviewed)) return true
       const at = order(commit)
       const base = order(last.reviewed)
       return at < 0 || base < 0 || at >= base
     }
-    if (rereview.some((finding) => sameOrAfter(finding.at))) {
-      return { ok: false, wait: `${bot.login} 봇이 재리뷰가 필요한 지적(P0·P1·P2)을 남겼다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다` }
+    let held = false
+    if (rereview.some(sameOrAfter)) {
+      noteWait(rereview.filter(sameOrAfter), {
+        ok: false,
+        wait: `${bot.login} 봇이 재리뷰가 필요한 지적(P0·P1·P2)을 남겼다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다`,
+      })
+      held = true
     }
     // 고른 영수증이 지적을 고친 커밋보다 앞인가. 지금 HEAD 의 영수증은 고친 커밋을 언제나 포함한다
     const beforeFix = (fixed: string | null | undefined): boolean => {
@@ -665,16 +728,25 @@ export function judgeTrustedBotReviews(
       return at < 0 || base < 0 || at > base
     }
     if (rereview.some((finding) => beforeFix(finding.fixed))) {
-      return { ok: false, wait: `${bot.login} 봇의 재리뷰가 필요한 지적(P0·P1·P2)을 고친 커밋을 아직 리뷰받지 않았다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다` }
+      noteWait(
+        rereview.filter((finding) => beforeFix(finding.fixed)),
+        {
+          ok: false,
+          wait: `${bot.login} 봇의 재리뷰가 필요한 지적(P0·P1·P2)을 고친 커밋을 아직 리뷰받지 않았다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다`,
+        },
+      )
+      held = true
     }
+    if (held) continue
     // force-push 로 지워진 커밋의 리뷰를 인정하지 않는다. 리뷰한 커밋이 지금 PR 커밋 목록에 없으면 기다린다
     if (last.earlier && order(last.reviewed) < 0) {
       invalidReceipt ??= `${bot.login} 봇이 리뷰한 커밋이 지금 PR 커밋 목록에 없다. 현재 HEAD 의 영수증을 다시 받아야 한다`
       continue
     }
-    const { reviewed: _reviewed, onHead: _onHead, ...note } = last
+    const { reviewed: _reviewed, onHead: _onHead, clean: _clean, ...note } = last
     receipts.push(note)
   }
+  if (failed) return failed
   const requested = bots.find((bot) => botReviewRequested(head, data, bot))
   if (requested) return { ok: false, pending: true, wait: `${requested.login} 봇에 요청한 현재 HEAD 의 리뷰 결과를 기다린다` }
   if (invalidReceipt) {
@@ -685,5 +757,6 @@ export function judgeTrustedBotReviews(
   // 앞 리뷰를 인정하려면 믿는 봇 가운데 누구도 지금 HEAD 를 리뷰하는 중이 아니어야 한다
   const reviewing = receipts.some((note) => note.earlier) ? bots.find((bot) => botReviewRunning(head, data, bot)) : undefined
   if (reviewing) return { ok: false, pending: true, wait: `${reviewing.login} 봇이 현재 HEAD 를 리뷰하는 중이다` }
+  if (pendingReview) return pendingReview
   return { ok: true, receipts }
 }

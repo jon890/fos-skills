@@ -156,6 +156,15 @@ function lacks(text: string, part: string, detail = text): void {
   assert.ok(!text.includes(part), `${JSON.stringify(part)} 가 있으면 안 된다:\n${detail}`)
 }
 
+// 로그에서 머지 호출만 고른다. git 줄의 merge-base 와, 경로 끝이 pr 인 임시 디렉터리 인자는 머지가 아니다
+function mergedLines(log: string): string[] {
+  return log.split('\n').filter((line) => {
+    const tokens = line.trim().split(/\s+/).filter(Boolean)
+    if (tokens.length === 0 || tokens[0] === 'git') return false
+    return tokens[0] === 'pulls.merge' || (tokens[0] === 'pr' && tokens[1] === 'merge') || (tokens[0] === 'gh' && tokens[1] === 'pr' && tokens[2] === 'merge')
+  })
+}
+
 function count(text: string, part: string): number {
   return text.split(part).length - 1
 }
@@ -1583,7 +1592,7 @@ describe('merge_queue 이벤트', () => {
     const r = await c.runQueue({ '1': pr() }, ['--stop-on-hold', '1'])
     assert.equal(r.code, 1)
     has(r.stdout, 'GATE-HOLD draft PR 이다')
-    assert.doesNotMatch(c.log(), /pr merge|pulls\.merge/)
+    assert.deepEqual(mergedLines(c.log()), [])
   })
 
   test('before-merge 가 10 이면 그 PR 은 HOOK-REJECT 로 멈추고 머지하지 않는다', async (t) => {

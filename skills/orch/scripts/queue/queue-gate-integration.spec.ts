@@ -98,6 +98,15 @@ function both(r: Done): string {
   return `종료 코드 ${r.code}\n--- stdout\n${r.stdout}\n--- stderr\n${r.stderr}`
 }
 
+// 로그에서 머지 호출만 고른다. git 줄의 merge-base 와, 경로 끝이 pr 인 임시 디렉터리 인자는 머지가 아니다
+function mergedLines(log: string): string[] {
+  return log.split('\n').filter((line) => {
+    const tokens = line.trim().split(/\s+/).filter(Boolean)
+    if (tokens.length === 0 || tokens[0] === 'git') return false
+    return tokens[0] === 'pulls.merge' || (tokens[0] === 'pr' && tokens[1] === 'merge') || (tokens[0] === 'gh' && tokens[1] === 'pr' && tokens[2] === 'merge')
+  })
+}
+
 // 시각이 붙은 진행 줄을 뺀 출력 줄
 function verdict(r: Done): string[] {
   return r.stdout
@@ -142,7 +151,7 @@ describe('통합 테스트 기록 머지 전 검사', () => {
     const q = await queue(c, state)
     assert.equal(q.code, 1, both(q))
     assert.match(q.stdout, /통합 테스트 기록 없음: api \(\.\/gradlew :api:integrationTest\); 통합 테스트 기록이 head 가 아니다: core/)
-    assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /pr merge/)
+    assert.deepEqual(mergedLines(readFileSync(c.env.FAKE_LOG!, 'utf8')), [])
   })
 
   test('이유가 있는 생략 줄은 넘기고 gate 와 머지 출력에 보인다', async (t) => {
