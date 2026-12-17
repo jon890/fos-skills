@@ -19,6 +19,7 @@ import { shQuote } from './py.ts'
 import { isObject, objectOr } from '../core/json.ts'
 import { run } from './proc.ts'
 import type { RunOptions, RunResult } from './proc.ts'
+import { hasFrom, pickLiveHandle, readConnected, rememberHandle, runToRebind, senderRejection, type ListedRun } from './terminal-rebind.ts'
 
 export function orcaBin(): string {
   return process.env.ORCA || 'orca'
@@ -31,35 +32,155 @@ export function withFull(args: string[]): string[] {
 }
 
 export function orca(args: string[], opts?: RunOptions): RunResult {
-  const current = args[0] === 'orchestration' && args[1] === 'run-current'
-  const preflight = current ? terminalHandleHint(opts, true) : ''
-  if (preflight) return { code: 1, stdout: '', stderr: preflight, timedOut: false }
-  const done = run([orcaBin(), ...withFull(args)], opts)
-  if (args[0] === 'orchestration' && /consumer_fenced/.test(done.stdout + done.stderr)) {
-    let failed = done.code !== 0
-    try {
-      failed ||= objectOr(JSON.parse(done.stdout)).ok === false
-    } catch {
-      /* 일반 stderr 오류도 처리한다 */
-    }
-    const hint = failed ? terminalHandleHint(opts, false) : ''
-    if (hint) return { ...done, stderr: `${failureDetail(done.stdout, done.stderr)}\n${hint}` }
+  const previous = process.env.ORCA_TERMINAL_HANDLE
+  const call = steerRunCurrent(args, opts)
+  const done = run([orcaBin(), ...withFull(call.args)], call.opts)
+  if (!senderRejection(done.stdout, done.stderr, done.code)) {
+    if (call.handle) rememberHandle(call.handle)
+    return done
   }
-  return done
+  // 루프와, 이미 --from 을 준 호출은 핸들을 바꾸거나 다시 보내지 않는다.
+  if (process.env.ORCH_LOOP_BOUND || hasFrom(args)) return withHandleHint(done, call.opts)
+  return rebindAndRetry(call.args, call.opts, previous) ?? withHandleHint(done, call.opts)
 }
 
-function connectedTerminals(opts?: RunOptions): Record<string, unknown>[] | null {
-  const listed = run([orcaBin(), 'terminal', 'list', '--limit', '10000', '--json'], { ...opts, timeoutMs: 3_000 })
-  if (listed.code !== 0) return null
-  let body: Record<string, unknown>
+// pane 이 환경 핸들과 다르면 run-current 를 그 창의 핸들로 부른다. 거절되기 전에는 run-use 하지 않는다.
+function steerRunCurrent(args: string[], opts?: RunOptions): { args: string[]; opts?: RunOptions; handle?: string } {
+  if (args[0] !== 'orchestration' || args[1] !== 'run-current' || hasFrom(args) || process.env.ORCH_LOOP_BOUND) return { args, opts }
+  const env = { ...process.env, ...opts?.env }
+  // 작업 폴더만 맞는 터미널은 거절된 뒤에 고친다. 창을 모르면 목록을 묻지 않는다.
+  if (!env.ORCA_AGENT_PANE && !env.ORCA_PANE_KEY) return { args, opts }
+  const cwd = opts?.cwd ?? process.cwd()
+  const pick = pickLiveHandle(readConnected(opts), env, cwd)
+  if (pick.kind !== 'replace' || pick.via !== 'pane') return { args, opts }
+  return {
+    args: [...args, '--from', pick.handle],
+    opts: { ...opts, env: { ...opts?.env, ORCA_TERMINAL_HANDLE: pick.handle } },
+    handle: pick.handle,
+  }
+}
+
+// 거절된 호출을 살아 있는 터미널 하나로 한 번만 다시 보낸다. 그 터미널이 이미 맞으면 진짜 거절이라 다시 보내지 않는다.
+function rebindAndRetry(args: string[], opts: RunOptions | undefined, previous: string | undefined): RunResult | null {
+  const cwd = opts?.cwd ?? process.cwd()
+  const quick = { ...opts, timeoutMs: 3_000 }
+  const rows = readConnected(quick)
+  const pick = pickLiveHandle(rows, { ...process.env, ...opts?.env, ORCA_TERMINAL_HANDLE: previous }, cwd)
+  if (pick.kind !== 'replace') return null
+  const handle = pick.handle
+  const connected = new Set((rows ?? []).map((row) => String(row.handle)))
+  const candidate = runToRebind(listedRuns(quick, handle), args, handle, connected, { cwd, previous })
+  const child = { ...opts, env: { ...opts?.env, ORCA_TERMINAL_HANDLE: handle } }
+  // 목록만으로는 worker 와 dispatch 를 모른다. 그 터미널이 이미 다른 Run 에 묶여 있으면 run-use 하지 않는다.
+  const runId = candidate && !replacementHeld(quick, handle, candidate) ? candidate : null
+  if (runId) run([orcaBin(), ...withFull(['orchestration', 'run-use', '--id', runId, '--from', handle, '--json'])], quick)
+  if (!runId && hasFrom(args)) return null
+  rememberHandle(handle)
+  const retry = hasFrom(args) ? args : [...args, '--from', handle]
+  return run([orcaBin(), ...withFull(retry)], child)
+}
+
+function envelopeResult(done: RunResult): Record<string, unknown> | null {
+  if (done.code !== 0) return null
   try {
-    body = objectOr(JSON.parse(listed.stdout))
+    const body = objectOr(JSON.parse(done.stdout))
+    if (body.ok !== true) return null
+    return objectOr(body.result)
   } catch {
     return null
   }
-  const result = objectOr(body.result)
-  if (body.ok !== true || !Array.isArray(result.terminals) || result.truncated) return null
-  return result.terminals.filter(isObject).filter((r) => typeof r.handle === 'string' && !!r.handle && r.connected === true && r.orphaned !== true)
+}
+
+// 교체 터미널의 현재 Run. 실패하거나 묶인 Run 을 못 읽으면 undefined 라서 run-use 하지 않는다.
+function currentRunOf(opts: RunOptions, handle: string): string | null | undefined {
+  const result = envelopeResult(run([orcaBin(), ...withFull(['orchestration', 'run-current', '--from', handle, '--json'])], opts))
+  if (!result) return undefined
+  const nested = objectOr(result.run)
+  const id = nested.id ?? result.runId
+  if (typeof id === 'string' && id) return id
+  if (result.run === null || result.runId === null) return null
+  return undefined
+}
+
+// --peek 는 메시지를 읽음 처리하지 않고 이 터미널의 dispatch 를 돌려준다. 조회가 실패하면 undefined.
+function dispatchOf(opts: RunOptions, handle: string): { id: string | null; run: string | null } | undefined {
+  const result = envelopeResult(run([orcaBin(), ...withFull(['orchestration', 'check', '--terminal', handle, '--peek', '--types', 'question', '--json'])], opts))
+  if (!result) return undefined
+  const id = typeof result.dispatchId === 'string' ? result.dispatchId.trim() : ''
+  const bound = typeof result.runId === 'string' ? result.runId.trim() : ''
+  return { id: id || null, run: bound || null }
+}
+
+// 이 터미널이 그 Run 의 worker 인지. 목록을 끝까지 확인하지 못하면 undefined 라서 run-use 하지 않는다.
+function terminalWorksOn(opts: RunOptions, handle: string, runId: string): boolean | undefined {
+  const seen = new Set<string>()
+  let cursor: string | null = null
+  for (let page = 0; page < 20; page++) {
+    const args = ['orchestration', 'worker-list', '--run', runId, '--limit', '100', ...(cursor ? ['--cursor', cursor] : []), '--json']
+    const result = envelopeResult(run([orcaBin(), ...withFull(args)], opts))
+    const workers = result?.workers
+    if (!result || !Array.isArray(workers) || (Array.isArray(result.warnings) && result.warnings.length > 0)) return undefined
+    for (const row of workers) {
+      if (!isObject(row) || !Object.hasOwn(row, 'agentTerminalHandle')) return undefined
+      if (row.agentTerminalHandle === handle || objectOr(row.resource).terminalHandle === handle) return true
+    }
+    const info = objectOr(result.page)
+    const next = info.nextCursor
+    if (next === undefined || next === null || next === '') return info.hasMore === true ? undefined : false
+    if (typeof next !== 'string' || seen.has(next)) return undefined
+    seen.add(next)
+    cursor = next
+  }
+  return undefined
+}
+
+// 고른 터미널이 이미 Run, dispatch, worker 에 속하면 true. 확인하지 못해도 true 다.
+function replacementHeld(opts: RunOptions, handle: string, candidate: string): boolean {
+  const current = currentRunOf(opts, handle)
+  if (current === undefined || current) return true
+  const dispatch = dispatchOf(opts, handle)
+  if (!dispatch || dispatch.id) return true
+  if (dispatch.run && dispatch.run !== candidate) return true
+  return terminalWorksOn(opts, handle, candidate) !== false
+}
+
+function listedRuns(opts: RunOptions, handle: string): ListedRun[] | null {
+  const listed: ListedRun[] = []
+  const seen = new Set<string>()
+  let cursor: string | null = null
+  for (let page = 0; page < 20; page++) {
+    const args = ['orchestration', 'run-list', '--from', handle, '--limit', '100', ...(cursor ? ['--cursor', cursor] : []), '--json']
+    const done = run([orcaBin(), ...withFull(args)], opts)
+    let body: Record<string, unknown>
+    try {
+      body = objectOr(JSON.parse(done.stdout))
+    } catch {
+      return null
+    }
+    const result = objectOr(body.result)
+    if (done.code !== 0 || body.ok !== true || !Array.isArray(result.runs)) return null
+    for (const row of result.runs) {
+      if (!isObject(row) || typeof row.id !== 'string' || !row.id) continue
+      const coordinator = row.coordinator_handle
+      listed.push({ id: row.id, coordinator: typeof coordinator === 'string' && coordinator ? coordinator : null })
+    }
+    const next = result.nextCursor
+    if (next === undefined || next === null || next === '') return listed
+    if (typeof next !== 'string' || seen.has(next)) return null
+    seen.add(next)
+    cursor = next
+  }
+  return null
+}
+
+function connectedTerminals(opts?: RunOptions): Record<string, unknown>[] | null {
+  return readConnected(opts)
+}
+
+function withHandleHint(done: RunResult, opts?: RunOptions): RunResult {
+  const hint = terminalHandleHint(opts)
+  if (!hint) return done
+  return { ...done, stderr: `${failureDetail(done.stdout, done.stderr)}\n${hint}` }
 }
 
 function paneTerminals(rows: Record<string, unknown>[], pane?: string): Record<string, unknown>[] {
@@ -76,11 +197,11 @@ export function agentPaneTerminal(): { handle: string; worktreePath: string | nu
   return { handle: String(row.handle), worktreePath: typeof row.worktreePath === 'string' ? row.worktreePath : null }
 }
 
-// 셸 핸들을 자동으로 바꾸거나 실패한 쓰기를 다시 보내지 않는다.
-function terminalHandleHint(opts: RunOptions | undefined, exactOnly: boolean): string {
+// 터미널을 하나로 못 고를 때 안내만 한다. 하나면 orca() 가 핸들을 고치고 한 번 다시 보낸다.
+function terminalHandleHint(opts: RunOptions | undefined): string {
   const env = { ...process.env, ...opts?.env }
   const handle = env.ORCA_TERMINAL_HANDLE
-  if (!handle || (exactOnly && !env.ORCA_AGENT_PANE && !env.ORCA_PANE_KEY)) return ''
+  if (!handle) return ''
   const rows = connectedTerminals(opts)
   if (!rows) return ''
   const agent = paneTerminals(rows, env.ORCA_AGENT_PANE)
@@ -89,7 +210,6 @@ function terminalHandleHint(opts: RunOptions | undefined, exactOnly: boolean): s
     if (exact[0].handle === handle) return ''
     return `TERMINAL-HANDLE-MISMATCH 셸 핸들 ${handle} 은 현재 창의 핸들이 아니다. 현재 창: ${exact[0].handle}. export ORCA_TERMINAL_HANDLE=${shQuote(String(exact[0].handle))} 로 고친 뒤 다시 실행한다`
   }
-  if (exactOnly) return ''
   const cwd = resolve(opts?.cwd ?? process.cwd())
   const candidates = rows.filter((r) => typeof r.worktreePath === 'string' && (cwd === resolve(r.worktreePath) || cwd.startsWith(resolve(r.worktreePath) + sep)))
   if (!candidates.length) return 'TERMINAL-HANDLE-CHECK 셸 핸들과 현재 창의 연결을 확인하지 못했다. orca terminal list --limit 10000 --json 으로 현재 창의 핸들을 확인한다'

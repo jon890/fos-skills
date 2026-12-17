@@ -8,6 +8,7 @@ import { mainCheckout } from '../scripts/lib/git.ts'
 import { terminalFacts } from '../scripts/lib/coordinator/main-coordinator.ts'
 import { readRebindRun, runRebindCommand, runRebindTarget, RUN_LOOKUP_NOTICE } from '../scripts/lib/coordinator/main-guard.ts'
 import { orcaJson } from '../scripts/lib/orca.ts'
+import { adoptSessionHandle } from '../scripts/lib/terminal-rebind.ts'
 import { withOwnerLock } from '../scripts/lib/owner-lock.ts'
 import { pathOf } from '../scripts/lib/paths.ts'
 import { directRun } from './shell-text.ts'
@@ -122,7 +123,7 @@ export function main(readInput: () => string = () => readFileSync(0, 'utf8')): n
     const input = JSON.parse(readInput()) as { hook_event_name?: unknown; cwd?: unknown }
     if (input?.hook_event_name === 'SessionStart') {
       const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd()
-      const line = notice(mainCheckout(cwd))
+      const line = [adoptSessionHandle(cwd), notice(mainCheckout(cwd))].filter(Boolean).join('\n')
       if (line) {
         process.stdout.write(
           JSON.stringify({

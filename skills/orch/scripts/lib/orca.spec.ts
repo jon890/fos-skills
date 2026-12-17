@@ -11,7 +11,14 @@ import type { FakeBin } from '../../tests/fixtures/fake-bin.ts'
 
 let dir: string
 let fake: FakeBin
-const saved = { ORCA: process.env.ORCA, ORCA_CLI_COMMAND: process.env.ORCA_CLI_COMMAND, ORCA_PANE_KEY: process.env.ORCA_PANE_KEY }
+const saved = {
+  ORCA: process.env.ORCA,
+  ORCA_CLI_COMMAND: process.env.ORCA_CLI_COMMAND,
+  ORCA_PANE_KEY: process.env.ORCA_PANE_KEY,
+  ORCA_AGENT_PANE: process.env.ORCA_AGENT_PANE,
+  ORCH_LOOP_BOUND: process.env.ORCH_LOOP_BOUND,
+  CLAUDE_ENV_FILE: process.env.CLAUDE_ENV_FILE,
+}
 
 before(() => {
   dir = mkdtempSync(join(tmpdir(), 'lib-orca-'))
@@ -27,6 +34,9 @@ before(() => {
   ])
   process.env.ORCA = fake.path
   delete process.env.ORCA_PANE_KEY
+  delete process.env.ORCA_AGENT_PANE
+  delete process.env.ORCH_LOOP_BOUND
+  delete process.env.CLAUDE_ENV_FILE
   // ORCA_CLI_COMMAND 는 읽지 않는다. 엉뚱한 값을 두어 이 값이 쓰이지 않음을 본다.
   process.env.ORCA_CLI_COMMAND = join(dir, 'must-not-run')
 })

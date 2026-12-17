@@ -10,7 +10,7 @@ import { admitLaunch, deferLaunch, dropLaunchWait, dropLaunchWaitsOfItem, editLa
 import { reserveWorker } from '../../lib/machine/machine-capacity.ts'
 import type { RunOptions, RunResult, Runner } from '../../lib/proc.ts'
 import { acquireQueueLock, releaseQueueLock } from '../../lib/queue/queue-lock.ts'
-import { exitText, failureText, noPrArg, retryLaunchWaits, startCallWorktree } from './launch-queue.ts'
+import { coordinatorFor, exitText, failureText, noPrArg, retryLaunchWaits, startCallWorktree } from './launch-queue.ts'
 import { claimAssignment, rememberAssignmentReceipt, workAssignments } from '../../lib/launch/work-assignment.ts'
 import { launchHistory } from '../../lib/launch/launch-history.ts'
 import { readLaunch, recordLaunch } from '../../lib/launch/launched.ts'
@@ -340,6 +340,8 @@ async function checkQueuedLaunch(loopOwnsRepo: boolean, customRoot?: 'absolute' 
     assert.equal((notice as { kind: string } | null)?.kind, fenced ? 'LAUNCH-WAIT-READY' : 'LAUNCH-WAIT-FAILED', opened)
     assert.deepEqual(launchWaits(repo), [])
     if (fenced) {
+      assert.match(notice?.body ?? '', /orca orchestration run-use --id run_a --from term_coordinator/)
+      assert.match(notice?.body ?? '', /orch loop start --repo .+ --run run_a/)
       const capacity = await reserveWorker({ workers: async () => [] })
       assert.ok('lease' in capacity && capacity.lease, JSON.stringify(capacity))
       capacity.lease.finish()
@@ -350,7 +352,72 @@ async function checkQueuedLaunch(loopOwnsRepo: boolean, customRoot?: 'absolute' 
 test('맥 상태가 열리면 루프가 자기 저장소의 띄우기 대기를 다시 시도한다', () => checkQueuedLaunch(true))
 test('메인 루프가 절대경로 작업 폴더를 써도 담당 저장소의 대기를 재시도하고 알림을 받는다', () => checkQueuedLaunch(false, 'absolute'))
 test('메인 루프가 상대경로 작업 폴더를 써도 담당 저장소의 대기를 재시도하고 알림을 받는다', () => checkQueuedLaunch(false, 'relative'))
-test('조회 뒤 Run 코디네이터가 바뀌어 시작을 거절하면 직접 띄울 방법을 알리고 증원 간격을 새로 걸지 않는다', () => checkQueuedLaunch(true, undefined, true))
+test('조회 뒤 시작이 거절되면 다시 묶는 명령과 루프 시작을 알리고 증원 간격을 새로 걸지 않는다', () => checkQueuedLaunch(true, undefined, true))
+
+async function lookupCoordinator(ambiguous: boolean): Promise<{ value: string | undefined; lists: string[][]; used: boolean }> {
+  const calls: string[][] = []
+  const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
+  const terminals = ambiguous
+    ? [
+        { handle: 'term_live', connected: true, orphaned: false, worktreePath: repo },
+        { handle: 'term_other', connected: true, orphaned: false, worktreePath: repo },
+      ]
+    : [{ handle: 'term_live', connected: true, orphaned: false, worktreePath: repo }]
+  const runner = (argv: string[], _opts: RunOptions, refuse: Runner): RunResult => {
+    if (argv[0] !== process.env.ORCA) return refuse(argv, _opts)
+    const args = argv.slice(1)
+    calls.push(args)
+    if (args[0] === 'terminal') return { code: 0, stdout: envelope({ terminals, truncated: false }), stderr: '', timedOut: false }
+    if (args.includes('run-list') && args.includes('--from')) {
+      return { code: 0, stdout: envelope({ runs: [{ id: 'run_loop', coordinator_handle: 'term_coordinator' }] }), stderr: '', timedOut: false }
+    }
+    if (args.includes('run-list')) {
+      return { code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'no_active_sender_terminal', message: 'stale' } }), stderr: '', timedOut: false }
+    }
+    return { code: 0, stdout: envelope({}), stderr: '', timedOut: false }
+  }
+  let value: string | undefined = 'unset'
+  const done = await inProcess(
+    () => {
+      value = coordinatorFor('run_loop')
+      return 0
+    },
+    {
+      cwd: repo,
+      env: {
+        ORCA: 'orca-lookup',
+        ORCA_TERMINAL_HANDLE: 'term_old',
+        ORCA_AGENT_PANE: undefined,
+        ORCA_PANE_KEY: undefined,
+        ORCH_LOOP_BOUND: '{"run":"run_loop"}',
+        CLAUDE_ENV_FILE: undefined,
+      },
+      runner,
+    },
+  )
+  assert.equal(done.code, 0, done.stderr)
+  assert.deepEqual(done.spawned, [])
+  return {
+    value: value === 'unset' ? undefined : value,
+    lists: calls.filter((args) => args.includes('run-list')),
+    used: calls.some((args) => args.includes('run-use')),
+  }
+}
+
+test('루프의 코디네이터 조회가 낡은 핸들로 거절되면 이 저장소 터미널 하나로 한 번 더 조회한다', async () => {
+  const found = await lookupCoordinator(false)
+  assert.equal(found.value, 'term_coordinator')
+  assert.equal(found.lists.length, 2)
+  assert.equal(found.lists[1][found.lists[1].indexOf('--from') + 1], 'term_live')
+  assert.equal(found.used, false)
+})
+
+test('이 저장소의 살아 있는 터미널이 둘이면 거절된 코디네이터 조회를 다시 하지 않는다', async () => {
+  const found = await lookupCoordinator(true)
+  assert.equal(found.value, undefined)
+  assert.equal(found.lists.length, 1)
+  assert.equal(found.used, false)
+})
 
 test('Run 코디네이터를 찾지 못하면 용량이 열릴 때까지 기다렸다가 그 Run 에 직접 띄울 명령을 알린다', async () => {
   const queued = await admitLaunch(repo, { ...request('first'), run: 'run_request' })
