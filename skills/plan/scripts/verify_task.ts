@@ -1715,6 +1715,7 @@ export function checkPhasePrompt(
   checkPythonTestNames(path, commands, cwds, entries, out)
   checkRemoteCommands(path, commands, warnings)
   checkContractCommands(path, commands, cwds, entries, repo, out)
+  checkKoreanCommands(path, commands, cwds, entries, repo, warnings)
   checkIntegrationFilters(path, commands, entries, repo, warnings)
 
   const runs = (part: string) => {
@@ -1816,6 +1817,22 @@ export function checkPhasePrompt(
     if (command.some((arg) => (arg.startsWith('./') ? arg.slice(2) : arg).startsWith('scripts/')))
       warnings.push(`${path} — 저장소 스크립트의 테스트 범위와 실패 종료 코드는 직접 확인한다: ${command.join(' ')}`)
   }
+}
+
+function checkKoreanCommands(path: string, commands: Command[], cwds: string[], entries: Entry[], repo: string, warnings: string[]): void {
+  const modified = entries.filter(([, action]) => action === '수정').map(([rel]) => rel)
+  if (!modified.length) return
+  commands.forEach((command, i) => {
+    const [runner, script, ...args] = unwrap(command)
+    if (!runner || pathName(runner) !== 'node' || !script || !/(?:korean-check\/scripts|\$\{?KOREAN_CHECK_DIR\}?(?:\/scripts)?)\/check\.ts$/.test(script)) return
+    if (args[0]?.startsWith('-')) return
+    for (const arg of args) {
+      if (!/\.mdx?$/i.test(arg)) continue
+      const target = posixNormpath(pjoin(repo, cwds[i], arg))
+      if (!modified.some((rel) => matches(target, pjoin(repo, rel)))) continue
+      warnings.push(`${path} — korean-check 가 수정 문서 전체를 검사한다: ${arg}. --diff "$BASE" -- ${arg} 로 바뀐 줄을 검사한다`)
+    }
+  })
 }
 
 // 경로와 명령의 대응만 오버레이에서 읽는다. 명령은 실행하지 않는다.
