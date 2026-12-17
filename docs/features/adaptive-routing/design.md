@@ -141,6 +141,7 @@ Codex는 매일 목록을 다시 읽으므로 목록에서 사라진 모델이 �
 | [모델 선택 안내](../../../skills/orch/references/agent-selection.md)의 도전자 문장과 추천 문장 | 승인 도전자 추첨 대신 스냅샷 배정을 가리킨다. 표의 후보 칸은 재계산이 고치지 않는다 | 배정 |
 | [데이터 스키마](../../data-schema.md)의 `routing.challengers`, `allocation`, 머신 폴더 | 새 머신 파일과 `weighted` 배정, 더 이상 읽지 않는 설정 키를 적는다 | 배정 |
 | 설정 키의 `routing.challengers` | 읽지 않는 옛 키로 표시하고 경고한다 | 배정 |
+| 설정 키의 `routing.pins` | 고정한 행은 성과 배정과 기본 후보 자동 변경에서 빠진다 | 배정 |
 
 [ADR-047](../../adr/047-fair-routing-cohort-ranking.md)은 대체하지 않는다. [ADR-050](../../adr/050-adaptive-routing-snapshot.md)이 저장 자리를 양방향으로 연결한다.
 
