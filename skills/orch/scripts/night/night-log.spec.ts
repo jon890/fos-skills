@@ -1,5 +1,5 @@
 // 밤사이 기록(lib/records/night-log.ts, night/night-log.ts)의 06시 경계, 기록 꼴, add, check, morning 을 본다(스펙 REQ6~REQ10).
-// 임시 저장소(`.git` 폴더 하나)의 .orch 와 가짜 홈을 쓴다. morning 은 함수로 불러 카드 추가 직후 끊김을 넣는다.
+// 임시 저장소(`.git` 폴더 하나)의 .orch 와 가짜 홈을 쓴다. morning 은 함수로 불러 보고서나 결정 항목 저장 직후 끊김을 넣는다.
 // 프로세스를 띄우지 않는다. 명령은 night-log.ts 의 main 을 in-process.ts 의 inProcess 로 부르고, 저장소 위치를 묻는 git 은 repo-git.ts 의 가짜가 답한다.
 // 머신 시간대가 UTC 인 경우는 이 프로세스의 TZ 를 잠시 바꿔 본다. morning 의 요약 HTML 구조 검사는 withReportCheck 로 검사 함수를 직접 부른다. 진입점(bin/orch.ts)이 `orch night <동작>` 을 이 스크립트로 푸는지 함수로 본다.
 
@@ -14,8 +14,9 @@ import { throughEntry } from '../../tests/helpers/entry-start.ts'
 import { inProcess } from '../../tests/helpers/in-process.ts'
 import { repoGit, repoRunner, repoTop } from '../../tests/helpers/repo-git.ts'
 import { withGitTop } from '../../../../modules/work-board/path.ts'
-import type { ApprovalFile } from '../core/approvals.ts'
-import { dueRecords, nightDate, parseRecord, readProgress, recordPath, renderRecord, summaryCardId } from '../lib/records/night-log.ts'
+import { applyAdd, emptyFile, type ApprovalFile } from '../core/approvals.ts'
+import { decisionEntries } from '../core/decisions.ts'
+import { askKey, dueRecords, legacyAskCardId, nightDate, parseRecord, progressFile, readProgress, recordPath, renderRecord, summaryId } from '../lib/records/night-log.ts'
 import { addEntry, main, morning, withReportCheck } from './night-log.ts'
 import { check as checkReport } from '../../../report/scripts/check-report.ts'
 import { withRun } from '../lib/proc.ts'
@@ -78,7 +79,11 @@ function approvals(): ApprovalFile {
   return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { seq: 0, entries: [] }
 }
 
-function runMorning(now: Date, afterCard?: (id: string) => void): string[] {
+const boardFile = () => join(repo, '.orch', 'board.json')
+const boardItems = () => (existsSync(boardFile()) ? JSON.parse(readFileSync(boardFile(), 'utf8')).items : [])
+const reports = (lines: string[]) => lines.filter((line) => line.startsWith('NIGHT-REPORT ')).map((line) => line.slice('NIGHT-REPORT '.length))
+
+function runMorning(now: Date, afterWrite?: (kind: 'report' | 'decision') => void): string[] {
   const lines: string[] = []
   // 요약 HTML 의 구조 검사는 report 스킬의 검사 함수를 이 프로세스에서 부른다(실제로는 check-report.ts 를 자식 프로세스로 돌린다)
   const reportCheck = (_checker: string, draft: string) => {
@@ -88,7 +93,7 @@ function runMorning(now: Date, afterCard?: (id: string) => void): string[] {
   withReportCheck(reportCheck, () =>
     withGitTop(
       (cwd) => repoTop(cwd) ?? '',
-      () => withRun(repoGit(refuse), () => morning(repo, { run: 'R', now, trash, out: (line) => lines.push(line), afterCard })),
+      () => withRun(repoGit(refuse), () => morning(repo, { now, trash, out: (line) => lines.push(line), afterWrite })),
     ),
   )
   return lines
@@ -210,26 +215,21 @@ describe('아침 처리', () => {
     process.env.ORCH_DIR = join(repo, '.orch')
   })
 
-  test('요약 카드에서 건수와 날짜별 기록을 담은 HTML을 열고, 질문 카드와 기록 정리도 마친다', async () => {
+  test('날짜별 HTML 요약을 출력하고 질문을 결정 필요 단계로 모으며 승인 파일을 만들지 않는다', async () => {
     const files = [
       writeRecord('2026-12-11', { decided: ['23:40 셋째 날 결정'], ask: ['02:30 셋째 날 질문'] }),
       writeRecord('2026-12-09', { handled: ['01:12 PR 머지 완료', '01:13 승인 대기 막힘', '01:14 <script>alert(1)</script> & 기록'], ask: ['03:00 첫날 질문 하나', '04:00 첫날 질문 둘'] }),
       writeRecord('2026-12-10', { decided: ['22:00 둘째 날 결정'] }),
     ]
     const lines = runMorning(MORNING)
-    const cards = approvals().entries
-    const summaries = cards.filter((c) => c.id.startsWith('night-summary-'))
-    assert.equal(summaries.length, 1)
-    assert.equal(summaries[0].id, summaryCardId(['2026-12-09', '2026-12-10', '2026-12-11']))
-    assert.equal(summaries[0].kind, 'spec')
-    assert.equal(summaries[0].then, '읽음 표시만 한다')
-    const body = readFileSync(summaries[0].preview!.path, 'utf8')
+    const [report] = reports(lines)
+    const body = readFileSync(report, 'utf8')
     const order = ['2026-12-09', '2026-12-10', '2026-12-11'].map((date) => body.indexOf(`<summary>${date}</summary>`))
     assert.ok(
       order.every((i, n) => i >= 0 && (n === 0 || i > order[n - 1])),
       body,
     )
-    assert.match(summaries[0].preview!.path, /\.orch\/previews\/night-log-2026-12-12\/summary-[0-9a-f]{12}\.html$/)
+    assert.match(report, /\.orch\/previews\/night-log-2026-12-12\/summary-[0-9a-f]{12}\.html$/)
     assert.match(body, /<p class="lead">머지 완료 기록 1건, 막힘 기록 1건, 아침에 물을 것 3건<\/p>/)
     assert.ok(body.indexOf('class="lead"') < order[0])
     assert.ok(body.includes('&lt;script&gt;alert(1)&lt;/script&gt; &amp; 기록'))
@@ -238,12 +238,19 @@ describe('아침 처리', () => {
     assert.ok(script)
     assert.doesNotThrow(() => new Script(script))
     assert.ok(!body.includes('상품 조회 캐시'))
-    const asks = cards.filter((c) => c.id.startsWith('night-ask-'))
-    assert.equal(asks.length, 3)
-    assert.ok(asks.every((c) => c.then === '고른 답으로 미뤄 둔 일을 이어 간다' && c.run === 'R'))
-    assert.ok(asks.every((c) => c.preview?.path.endsWith('.md')))
-    assert.equal(lines.filter((l) => l.startsWith('NIGHT-REPORT ')).length, 1)
-    assert.equal(lines.filter((l) => l.startsWith('NIGHT-ASK ')).length, 3)
+    assert.equal(existsSync(join(repo, '.orch', 'state', 'approvals.json')), false)
+    const items = boardItems()
+    assert.ok(items.every((item) => item.status === 'decide'))
+    const questions = ['첫날 질문 하나', '첫날 질문 둘', '셋째 날 질문']
+    assert.deepEqual(
+      decisionEntries([], items, []).map(({ item }) => item?.text),
+      questions.map((text) => `1. ${text}`),
+    )
+    assert.deepEqual(
+      lines.filter((line) => line.startsWith('NIGHT-ASK ')),
+      questions.map((text, index) => `NIGHT-ASK ${items[index].id} ${text}`),
+    )
+    assert.equal(reports(lines).length, 1)
     assert.deepEqual(
       lines.filter((l) => l.startsWith('NIGHT-DONE ')).map((l) => l.split(' ')[1]),
       ['2026-12-09', '2026-12-10', '2026-12-11'],
@@ -254,54 +261,123 @@ describe('아침 처리', () => {
     assert.deepEqual(runMorning(MORNING), ['NIGHT-NONE'])
   })
 
-  test('HTML 미리보기를 쓸 수 없으면 카드에 이유를 남기고 마크다운 요약과 질문 처리를 마친다', async () => {
+  test('HTML 요약을 쓰지 못하면 이유가 적힌 마크다운 경로를 내고 질문 처리도 마친다', () => {
     const date = '2026-12-11'
     writeRecord(date, { handled: ['01:00 머지 완료'], ask: ['02:00 아침 질문'] })
-    const card = summaryCardId([date])
-    const html = join(repo, '.orch', 'previews', 'night-log-2026-12-12', `summary-${card.slice('night-summary-'.length)}.html`)
+    const html = join(repo, '.orch', 'previews', 'night-log-2026-12-12', `${summaryId([date])}.html`)
     mkdirSync(html, { recursive: true })
 
     const lines = runMorning(MORNING)
-    const summary = approvals().entries.find((entry) => entry.id === card)!
-    assert.match(summary.then, /HTML 보고서를 만들지 못했다.*HTML 미리보기를 읽지 못했다/)
-    assert.match(summary.preview!.path, /\.md$/)
-    assert.match(readFileSync(summary.preview!.path, 'utf8'), /HTML 보고서를 만들지 못했다/)
-    assert.ok(lines.includes(`NIGHT-REPORT ${summary.preview!.path}`))
+    const [report] = reports(lines)
+    assert.match(report, /\.md$/)
+    assert.match(readFileSync(report, 'utf8'), /HTML 보고서를 만들지 못했다/)
+    assert.equal(approvals().entries.length, 0)
     assert.ok(lines.some((line) => line.startsWith('NIGHT-ASK ')))
     assert.ok(lines.some((line) => line.startsWith(`NIGHT-DONE ${date} `)))
   })
 
-  test('카드를 올린 뒤 진행 표시를 쓰기 전에 끊겨도 다시 돌리면 같은 카드와 요약 보고가 두 번 생기지 않고 남은 항목부터 이어 간다', async () => {
+  test('보드에 같은 질문이 있으면 번호와 공백이 달라도 그 항목을 가리킨다', () => {
+    writeRecord('2026-12-10', { ask: ['02:00 배포 시각을 정할까요?'] })
+    writeRecord('2026-12-11', { ask: ['03:00 배포 시각을 정할까요?'] })
+    const existing = {
+      items: [{ id: 'existing', status: 'decide', title: '배포 일정', details: [{ text: '3. [ask] 배포  시각을 정할까요?', done: false }] }],
+    }
+    writeFileSync(boardFile(), JSON.stringify(existing))
+    const lines = runMorning(MORNING)
+    assert.deepEqual(
+      lines.filter((line) => line.startsWith('NIGHT-ASK')),
+      ['NIGHT-ASKED existing', 'NIGHT-ASKED existing'],
+    )
+    assert.deepEqual(boardItems(), existing.items)
+  })
+
+  test('결정 항목 저장 직후 끊겨도 그 항목을 재사용하고 같은 질문과 요약을 다시 올리지 않는다', () => {
     writeRecord('2026-12-10', { decided: ['23:00 결정'], ask: ['02:00 질문 하나'] })
-    writeRecord('2026-12-11', { ask: ['03:00 질문 둘'] })
-    let calls = 0
+    writeRecord('2026-12-11', { ask: ['03:00 질문 하나', '03:30 질문 둘'] })
     assert.throws(
       () =>
-        runMorning(MORNING, () => {
-          calls += 1
-          if (calls === 2) throw new Error('끊김')
+        runMorning(MORNING, (kind) => {
+          if (kind === 'decision') throw new Error('끊김')
         }),
       /끊김/,
     )
-    const progress = inRepo(() => readProgress(repo))
-    assert.equal(progress.pendingSummary, null)
-    assert.equal(Object.values(progress.records).filter((r) => r.summary).length, 2)
-    assert.equal(approvals().entries.filter((c) => c.id.startsWith('night-ask-')).length, 1)
+    const [saved] = boardItems()
     const lines = runMorning(MORNING)
-    assert.equal(lines.filter((l) => l.startsWith('NIGHT-REPORT ')).length, 0)
+    assert.equal(reports(lines).length, 0)
     assert.deepEqual(
-      lines.filter((l) => l.startsWith('NIGHT-REPORTED ')),
+      lines.filter((line) => line.startsWith('NIGHT-REPORTED ')),
       ['NIGHT-REPORTED 2026-12-10', 'NIGHT-REPORTED 2026-12-11'],
     )
-    // 첫 실행은 질문 카드를 올린 직후 끊겨 NIGHT-ASK 를 내지 못했다. 다시 돌린 실행이 같은 카드를 돌려받고 두 질문을 한 번씩 알린다
-    assert.equal(lines.filter((l) => l.startsWith('NIGHT-ASK ')).length, 2, lines.join('\n'))
-    const cards = approvals().entries
-    assert.equal(cards.filter((c) => c.id.startsWith('night-summary-')).length, 1)
-    assert.equal(cards.filter((c) => c.id.startsWith('night-ask-')).length, 2)
-    assert.equal(lines.filter((l) => l.startsWith('NIGHT-DONE ')).length, 2)
+    assert.deepEqual(
+      lines.filter((line) => line.startsWith('NIGHT-ASKED ')),
+      [`NIGHT-ASKED ${saved.id}`, `NIGHT-ASKED ${saved.id}`],
+    )
+    assert.equal(lines.filter((line) => line.startsWith('NIGHT-ASK ')).length, 1)
+    assert.equal(boardItems().length, 2)
+    assert.equal(lines.filter((line) => line.startsWith('NIGHT-DONE ')).length, 2)
   })
 
-  test('요약 카드를 올린 직후 끊기면 다음 실행이 같은 묶음을 같은 카드로 끝내고 요약 보고를 한 번 낸다', async () => {
+  test('보드 저장에 실패하면 기록을 남겨 다음 실행에서 질문을 이어서 올린다', () => {
+    const date = '2026-12-11'
+    const record = writeRecord(date, { ask: ['02:00 결정할 질문'] })
+    writeFileSync(boardFile(), '깨진 보드')
+    assert.throws(() => runMorning(MORNING), /결정 항목을 올리지 못했다/)
+    assert.equal(existsSync(record), true)
+    assert.deepEqual(inRepo(() => readProgress(repo)).records[date].asks, {})
+    assert.equal(readFileSync(boardFile(), 'utf8'), '깨진 보드')
+
+    writeFileSync(boardFile(), JSON.stringify({ items: [] }))
+    const lines = runMorning(MORNING)
+    assert.equal(reports(lines).length, 0)
+    assert.ok(lines.some((line) => line.startsWith(`NIGHT-ASK ${boardItems()[0].id} `)))
+    assert.equal(existsSync(record), false)
+  })
+
+  test('옛 질문 카드는 진행 표시가 있거나 카드 저장 직후 끊겼어도 다시 올리지 않는다', () => {
+    const date = '2026-12-11'
+    const saved = { time: '02:00', text: '진행 표시에 적힌 질문' }
+    const interrupted = { time: '03:00', text: '카드만 저장된 질문' }
+    writeRecord(date, { ask: [`${saved.time} ${saved.text}`, `${interrupted.time} ${interrupted.text}`] })
+    const progress = inRepo(() => progressFile(repo))
+    mkdirSync(join(progress, '..'), { recursive: true })
+    const savedId = legacyAskCardId(date, saved)
+    const interruptedId = legacyAskCardId(date, interrupted)
+    writeFileSync(progress, JSON.stringify({ records: { [date]: { summary: 'night-summary-옛보고', asks: { [askKey(saved)]: savedId } } } }))
+    const approvalFile = join(repo, '.orch', 'state', 'approvals.json')
+    const old = applyAdd(
+      emptyFile(),
+      {
+        id: interruptedId,
+        title: interrupted.text,
+        kind: 'spec',
+        run: 'R',
+        terminal: null,
+        preview: { path: join(repo, 'ask.md'), sha256: '0'.repeat(64) },
+        item: null,
+        step: null,
+        then: '답으로 이어 간다',
+        real: null,
+        command: null,
+        links: [],
+        keepOpen: true,
+      },
+      MORNING,
+    )
+    assert.ok('entry' in old)
+    const bytes = JSON.stringify(old.file)
+    writeFileSync(approvalFile, bytes)
+
+    const lines = runMorning(MORNING)
+    assert.deepEqual(
+      lines.filter((line) => line.startsWith('NIGHT-ASK')),
+      [`NIGHT-ASKED ${savedId}`, `NIGHT-ASKED ${interruptedId}`],
+    )
+    assert.ok(lines.includes(`NIGHT-REPORTED ${date}`))
+    assert.equal(readFileSync(approvalFile, 'utf8'), bytes)
+    assert.equal(existsSync(boardFile()), false)
+  })
+
+  test('요약 파일 저장 직후 끊기면 다음 실행이 같은 묶음부터 보고한 뒤 새 기록을 따로 보고한다', () => {
     writeRecord('2026-12-11', { decided: ['23:00 결정'] })
     assert.throws(
       () =>
@@ -310,27 +386,29 @@ describe('아침 처리', () => {
         }),
       /끊김/,
     )
-    assert.deepEqual(inRepo(() => readProgress(repo)).pendingSummary?.dates, ['2026-12-11'])
+    const state = inRepo(() => readProgress(repo))
+    assert.deepEqual(state.pendingSummary?.dates, ['2026-12-11'])
+    // 이전 버전이 저장한 묶음도 같은 보고서 경로로 읽힌다.
+    const progress = inRepo(() => progressFile(repo))
+    writeFileSync(progress, JSON.stringify({ ...state, pendingSummary: { dates: state.pendingSummary?.dates, card: `night-${state.pendingSummary?.id}` } }))
     writeRecord('2026-12-10', { handled: ['01:00 뒤늦게 고친 기록'] })
     const lines = runMorning(MORNING)
-    const summaries = approvals().entries.filter((c) => c.id.startsWith('night-summary-'))
     assert.deepEqual(
-      summaries.map((c) => c.id),
-      [summaryCardId(['2026-12-11']), summaryCardId(['2026-12-10'])],
+      reports(lines).map((file) => file.split('/').pop()),
+      [`${summaryId(['2026-12-11'])}.html`, `${summaryId(['2026-12-10'])}.html`],
     )
-    assert.equal(lines.filter((l) => l.startsWith('NIGHT-REPORT ')).length, 2)
-    assert.equal(lines.filter((l) => l.startsWith('NIGHT-DONE ')).length, 2)
+    assert.equal(lines.filter((line) => line.startsWith('NIGHT-DONE ')).length, 2)
+    assert.equal(approvals().entries.length, 0)
   })
 
-  test('같은 날 두 번째 요약은 다른 카드와 다른 미리보기 파일로 올라가 첫 카드를 덮지 않는다', async () => {
+  test('같은 날 두 번째 요약은 다른 HTML 파일에 저장해 첫 보고서를 덮지 않는다', () => {
     writeRecord('2026-12-10', { decided: ['23:00 첫 묶음'] })
-    runMorning(MORNING)
+    const [first] = reports(runMorning(MORNING))
     writeRecord('2026-12-11', { decided: ['23:30 둘째 묶음'] })
-    runMorning(new Date(MORNING.getTime() + 3600_000))
-    const summaries = approvals().entries.filter((c) => c.id.startsWith('night-summary-'))
-    assert.equal(summaries.length, 2)
-    assert.notEqual(summaries[0].preview!.path, summaries[1].preview!.path)
-    assert.match(readFileSync(summaries[0].preview!.path, 'utf8'), /첫 묶음/)
+    const [second] = reports(runMorning(new Date(MORNING.getTime() + 3600_000)))
+    assert.notEqual(first, second)
+    assert.match(readFileSync(first, 'utf8'), /첫 묶음/)
+    assert.match(readFileSync(second, 'utf8'), /둘째 묶음/)
   })
 
   test('깨진 기록은 옮기지 않고 경로와 이유를 아침 처리 때마다 다시 알린다', async () => {
