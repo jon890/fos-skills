@@ -1,0 +1,1 @@
+- 계획 검토를 fos-skills:critic 타입으로 맡겨요.

@@ -29,6 +29,11 @@
     "./skills/test-speed",
     "./skills/verify"
   ],
+  "agents": [
+    "./agents/code-reviewer.md",
+    "./agents/critic.md",
+    "./agents/verifier.md"
+  ],
   "hooks": [
     "./skills/orch/hooks/hooks.json",
     "./export-only-skills/korean-check/hooks/hooks.json",

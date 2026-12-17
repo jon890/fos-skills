@@ -1,0 +1,1 @@
+- 검토 위임에 fos-skills 의 critic, code-reviewer, verifier 타입을 적어요.

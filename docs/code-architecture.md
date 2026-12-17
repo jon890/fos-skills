@@ -13,6 +13,7 @@
 | 팀에도 내보내는 원본을 스킬로 등록한다 | `export-only-skills/` 의 `content-preview` 와 `korean-check` ([ADR-034](adr/034-export-only-skills-registered.md)) |
 | 플러그인과 함께 복사되지만 스킬이 아니다 | `modules/`, `types/`, `scripts/`, `githooks/`, `docs/` |
 | 플러그인이 싣는 훅 | `skills/orch/hooks/hooks.json` 의 PreToolUse 훅과 `export-only-skills/korean-check/hooks/hooks.json` 의 PostToolUse 편집 훅(`korean-style-check.ts --hook`). `plugin.json` 의 `hooks` 배열이 가리킨다([ADR-005](adr/005-plugin-hooks-under-skill.md)) |
+| 플러그인에 등록하는 검토 에이전트 | 플러그인 루트 `agents/` 의 Markdown. `.claude-plugin/plugin.json` 의 `agents` 배열이 가리킨다. Codex 매니페스트에는 두지 않는다 |
 | 플러그인이 싣는 mod | `extensions/work-board/hooks/hooks.json` 의 hooks 모듈. 작업 현황 창 `/board` 를 그린다. `hooks` 배열이 가리킨다([ADR-006](adr/006-work-board-in-plugin.md)) |
 | Codex 가 싣는 것 | `.codex-plugin/plugin.json` 에 스킬과 완료 보고 검사 훅을 등록한다. mod 는 Claude Code 에서 읽는다([ADR-007](adr/007-codex-manifest-without-hooks.md)) |
 | 플러그인이 설치하지 않는다 | `~/.claude/rules/` 의 규칙 파일, `~/.claude/scripts/` 의 링크 |
@@ -24,6 +25,7 @@
 | 경로 | 책임 |
 | --- | --- |
 | `.claude-plugin/`, `.codex-plugin/` | 저장소 루트를 배포하는 하네스별 매니페스트 |
+| `agents/` | Claude Code 검토 에이전트. 도구 제한과 역할 계약 파일의 위치를 적는다 |
 | `skills/<이름>/` | 설치 스킬과 그 스킬의 references, templates, scripts, hooks, tests |
 | `export-only-skills/<이름>/` | 팀 내보내기 원본. 플러그인 스킬로도 등록한다 |
 | `extensions/work-board/` | 보드 확장 기능과 그 전용 훅, 명령, 테스트 |
@@ -46,9 +48,10 @@
 마켓플레이스 이름과 플러그인 소스는 [`.claude-plugin/marketplace.json`](../.claude-plugin/marketplace.json) 에서 확인한다. 같은 저장소에서 플러그인을 설치하므로 `source` 는 저장소 루트인 `./` 다.
 
 등록한 스킬의 정확한 목록은 `.claude-plugin/plugin.json` 과 `.codex-plugin/plugin.json` 이 소유한다.
+검토 에이전트 목록은 Claude 매니페스트의 `agents` 배열이 소유한다. Codex 매니페스트에는 에이전트 배열을 두지 않는다.
 이 문서에 배열 사본을 두지 않는다. 두 매니페스트의 일치는 `scripts/repo-checks/plugin-manifest.spec.ts` 가 확인한다.
 
-`skills` 배열은 이름순으로 둔다. 스킬을 더하거나 이름을 바꾸면 이 배열을 함께 고친다.
+`skills` 배열과 `agents` 배열은 이름순으로 둔다. 스킬이나 에이전트를 더하거나 이름을 바꾸면 해당 배열을 함께 고친다.
 `export-only-skills/` 아래 스킬도 배열에 등록한다([ADR-034](adr/034-export-only-skills-registered.md)).
 `version` 은 main 머지마다 workflow 가 올린다. 버전 등급의 근거는 [ADR-038](adr/038-pre-release-versions.md) 에 있다.
 
@@ -57,7 +60,7 @@
 | 경로 | 책임 | 읽거나 부르는 쪽 |
 | --- | --- | --- |
 | `.claude-plugin/marketplace.json` | 마켓플레이스 이름과 플러그인 소스 | `claude plugin marketplace add` |
-| `.claude-plugin/plugin.json` | 플러그인 이름, version, 담을 스킬의 경로 | `claude plugin install`, 세션 시작 |
+| `.claude-plugin/plugin.json` | 플러그인 이름, version, 담을 스킬과 검토 에이전트의 경로 | `claude plugin install`, 세션 시작 |
 | `scripts/release/bump-plugin-version.ts` | main 트리의 변경 이력 조각을 적용해 스킬 버전을 올리고, push 범위의 스킬 CHANGELOG 와 조각으로 플러그인 version 과 `.claude-plugin/CHANGELOG.md` 를 올린다 | `.github/workflows/plugin-version.yml` |
 | `scripts/release/skill_changes.ts` | 변경 이력 조각(`<스킬>/changes/<슬러그>.<등급>.md`)의 형식 검사, 머지 순서 정렬, 스킬 버전과 CHANGELOG 절 적용 | `scripts/release/check-skill-docs.ts`, `scripts/release/bump-plugin-version.ts` |
 | `skills/orch/hooks/` | PreToolUse 훅. `hooks.json` 이 `<이름>.ts` 를 PATH 의 node 로 부른다. 무엇을 거부하는지와 판정은 각 파일 머리 주석이 소유한다 | 세션의 모든 Bash 호출 |
