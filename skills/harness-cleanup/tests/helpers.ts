@@ -23,6 +23,7 @@ import { main as checkRenameDrift } from '../scripts/check_rename_drift.ts'
 import { main as checkSkillStructure } from '../scripts/check_skill_structure.ts'
 import { main as collectTargets } from '../scripts/collect_targets.ts'
 import { main as extractSkillUsage } from '../scripts/extract_skill_usage.ts'
+import { main as findAxisCandidates } from '../scripts/find_axis_candidates.ts'
 import { main as findTestRequirements } from '../scripts/find_test_requirements.ts'
 import { main as modelFitSignals } from '../scripts/model_fit_signals.ts'
 import { main as renderSession } from '../scripts/render_session.ts'
@@ -40,6 +41,7 @@ const MAINS: Record<string, (argv: string[]) => number> = {
   check_skill_structure: checkSkillStructure,
   collect_targets: collectTargets,
   extract_skill_usage: extractSkillUsage,
+  find_axis_candidates: findAxisCandidates,
   find_test_requirements: findTestRequirements,
   model_fit_signals: modelFitSignals,
   render_session: renderSession,

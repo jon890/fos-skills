@@ -125,6 +125,10 @@ node "$SKILL_DIR/scripts/run_checks.ts" "$ROOT" --base "$BASE"
 도구가 이미 막는다는 근거로 지우려면 `scripts/check_enforcement.ts` 로 확인한다.
 발동 조건과 모드별 통과 조건은 `references/judgment.md` 가 소유한다.
 
+개인 지침 파일을 감사할 때는 도구 대체 축과 스킬 소유 축을 기본으로 본다.
+후보와 근거 형식은 `references/audit-axes.md` 의 그 두 축이 소유하고, `$SKILL_DIR/scripts/find_axis_candidates.ts` 가 설정 키와 훅 목록을 읽어 낸다.
+판정표 근거에는 그 출력의 설정 키나 스킬 파일과 줄을 적는다.
+
 **제거, 축소, 이름 변경으로 판정하기 전에 그 제목과 문장을 테스트가 요구하는지 찾는다.**
 무엇을 읽고 어떤 줄을 내는지는 `find_test_requirements.ts` 의 머리 주석이 소유한다.
 `--document` 로 대상 문서를 지정하고, 출력된 테스트 후보의 단언을 읽는다.
