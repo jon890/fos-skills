@@ -507,6 +507,24 @@ test('커밋 표식 없는 이전 일반 댓글은 새 지적이 없다는 현�
   assert.equal(earlier.ok, false)
 })
 
+test('한 봇의 진행 중 리뷰가 다른 봇의 현재 HEAD 지적을 가리지 않는다', () => {
+  const second = { ...BOT, login: 'another-review-app' }
+  const head = HEAD_1314
+  const unmarked = { author: BOT, createdAt: REVIEWED_AT, body: '![P2 Badge] 제목' }
+  const onHead = { ...findingComment(head, 'skills/orch/scripts/lib/review/review-bot.ts'), author: second }
+  const rows = { reviews: [], reviewThreads: [], comments: [unmarked, runningState(head), onHead], commits: [FINDING_1314, head] }
+  for (const trusted_bots of [
+    [BOT_SETTING, { ...BOT_SETTING, login: second.login }],
+    [{ ...BOT_SETTING, login: second.login }, BOT_SETTING],
+  ]) {
+    const bots = autoMergeConfig({ queue: { auto_review: { ...CONFIG, trusted_bots } } }).review!.trustedBots!
+    const judged = judgeTrustedBotReviews(head, rows, bots)
+    assert.equal(judged.ok, false, trusted_bots.map((bot) => bot.login).join(','))
+    assert.equal(judged.ok === false && judged.pending, undefined)
+    assert.match(judged.ok ? '' : judged.wait, /another-review-app/)
+  }
+})
+
 test('커밋을 모르는 지적과 blob 로 묶인 이전 지적은 미해결 스레드 없이 현재 HEAD 리뷰가 진행 중이면 그 결과를 기다린다', () => {
   const head = HEAD_1314
   const unknown = judgeTrustedBotReviews(

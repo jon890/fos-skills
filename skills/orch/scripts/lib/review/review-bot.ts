@@ -589,7 +589,8 @@ export function botRereviewAwaited(head: string, data: BotReviewData, bots: read
 //   - 앞 커밋의 영수증을 인정하려는데 믿는 봇 가운데 하나라도 지금 HEAD 를 리뷰하는 중이면 기다린다.
 //   - 영수증이 없는데 막는 지적이 있으면 기다린다. 둘 다 없는 봇은 영수증을 내지 않는다.
 //   - 막는 지적이 지금 HEAD 에 묶이지 않았는데(커밋을 모르는 지적 포함) 지금 HEAD 리뷰가 진행 중이면 그 결과를 기다린다.
-//     미해결 스레드는 여기서 기다리지 않고 바로 막는다. 리뷰가 끝나 지금 HEAD 영수증이 있어도 줄 댓글과 리뷰의 커밋을 모르는 지적은 막는다.
+//     이 대기는 모든 봇의 즉시 실패를 본 뒤에 반환한다. 미해결 스레드는 여기서 기다리지 않고 바로 막는다.
+//     리뷰가 끝나 지금 HEAD 영수증이 있어도 줄 댓글과 리뷰의 커밋을 모르는 지적은 막는다.
 //   - 배지는 작성자가 Bot 이고 trusted_bots 의 login 인 글만 읽는다. 누구나 쓸 수 있는 글로 통과시키지 않는다(사용자 2026-11-24).
 export function judgeTrustedBotReviews(
   head: string,
@@ -630,11 +631,19 @@ export function judgeTrustedBotReviews(
   const headOid = head.toLowerCase()
   const order = (commit: string) => commitOrder(data, commit)
   // 지적이 지금 HEAD 에 묶이지 않았고 그 HEAD 리뷰가 진행 중이면 종료 결과를 기다린다.
-  // HEAD 에 묶인 지적(끝난 변경 요청 포함)은 진행 표시가 있어도 바로 막는다. 미해결 스레드는 위에서 이미 막았다
+  // HEAD 에 묶인 지적(끝난 변경 요청 포함)은 진행 표시가 있어도 바로 막는다. 미해결 스레드는 위에서 이미 막았다.
+  // 대기 반환은 모든 봇의 즉시 실패를 본 뒤에 한다. 앞 봇에서 바로 반환하면 뒤 봇의 현재 HEAD 지적을 놓친다
   const waitIfReviewing = (findings: readonly Blocking[]): TrustedReview | undefined => {
     if (findings.some((finding) => finding.at !== undefined && sameCommit(finding.at, headOid))) return undefined
     const reviewing = bots.find((one) => botReviewRunning(head, data, one))
     return reviewing ? { ok: false, pending: true, wait: `${reviewing.login} 봇이 현재 HEAD 를 리뷰하는 중이다` } : undefined
+  }
+  let failed: TrustedReview | undefined
+  let pendingReview: TrustedReview | undefined
+  const noteWait = (findings: readonly Blocking[], fail: TrustedReview) => {
+    const waiting = waitIfReviewing(findings)
+    if (waiting) pendingReview ??= waiting
+    else failed ??= fail
   }
   type Candidate = ReviewNote & { reviewed: string; onHead: boolean; clean: boolean }
   for (const bot of bots) {
@@ -675,7 +684,7 @@ export function judgeTrustedBotReviews(
     const last = candidate.at(-1)
     if (!last) {
       if (blocking.length > 0) {
-        return waitIfReviewing(blocking) ?? { ok: false, wait: `${bot.login} 봇이 지적을 남겼다. 지적을 해결한 뒤 현재 HEAD 의 영수증을 다시 받아야 한다` }
+        noteWait(blocking, { ok: false, wait: `${bot.login} 봇이 지적을 남겼다. 지적을 해결한 뒤 현재 HEAD 의 영수증을 다시 받아야 한다` })
       }
       continue
     }
@@ -690,13 +699,13 @@ export function judgeTrustedBotReviews(
       const base = order(last.reviewed)
       return at < 0 || base < 0 || at >= base
     }
+    let held = false
     if (rereview.some(sameOrAfter)) {
-      return (
-        waitIfReviewing(rereview.filter(sameOrAfter)) ?? {
-          ok: false,
-          wait: `${bot.login} 봇이 재리뷰가 필요한 지적(P0·P1·P2)을 남겼다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다`,
-        }
-      )
+      noteWait(rereview.filter(sameOrAfter), {
+        ok: false,
+        wait: `${bot.login} 봇이 재리뷰가 필요한 지적(P0·P1·P2)을 남겼다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다`,
+      })
+      held = true
     }
     // 고른 영수증이 지적을 고친 커밋보다 앞인가. 지금 HEAD 의 영수증은 고친 커밋을 언제나 포함한다
     const beforeFix = (fixed: string | null | undefined): boolean => {
@@ -707,13 +716,16 @@ export function judgeTrustedBotReviews(
       return at < 0 || base < 0 || at > base
     }
     if (rereview.some((finding) => beforeFix(finding.fixed))) {
-      return (
-        waitIfReviewing(rereview.filter((finding) => beforeFix(finding.fixed))) ?? {
+      noteWait(
+        rereview.filter((finding) => beforeFix(finding.fixed)),
+        {
           ok: false,
           wait: `${bot.login} 봇의 재리뷰가 필요한 지적(P0·P1·P2)을 고친 커밋을 아직 리뷰받지 않았다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다`,
-        }
+        },
       )
+      held = true
     }
+    if (held) continue
     // force-push 로 지워진 커밋의 리뷰를 인정하지 않는다. 리뷰한 커밋이 지금 PR 커밋 목록에 없으면 기다린다
     if (last.earlier && order(last.reviewed) < 0) {
       invalidReceipt ??= `${bot.login} 봇이 리뷰한 커밋이 지금 PR 커밋 목록에 없다. 현재 HEAD 의 영수증을 다시 받아야 한다`
@@ -722,6 +734,7 @@ export function judgeTrustedBotReviews(
     const { reviewed: _reviewed, onHead: _onHead, clean: _clean, ...note } = last
     receipts.push(note)
   }
+  if (failed) return failed
   const requested = bots.find((bot) => botReviewRequested(head, data, bot))
   if (requested) return { ok: false, pending: true, wait: `${requested.login} 봇에 요청한 현재 HEAD 의 리뷰 결과를 기다린다` }
   if (invalidReceipt) {
@@ -732,5 +745,6 @@ export function judgeTrustedBotReviews(
   // 앞 리뷰를 인정하려면 믿는 봇 가운데 누구도 지금 HEAD 를 리뷰하는 중이 아니어야 한다
   const reviewing = receipts.some((note) => note.earlier) ? bots.find((bot) => botReviewRunning(head, data, bot)) : undefined
   if (reviewing) return { ok: false, pending: true, wait: `${reviewing.login} 봇이 현재 HEAD 를 리뷰하는 중이다` }
+  if (pendingReview) return pendingReview
   return { ok: true, receipts }
 }
