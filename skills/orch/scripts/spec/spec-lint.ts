@@ -198,7 +198,7 @@
 //
 // 모듈로 부르기: lintSpecs 가 발견 목록(Finding: 종류, 막는지, 파일, 줄, 글)을 돌려준다. CLI 는 그 목록을 renderFinding 과
 // lintSummary 로 위 꼴대로 그리기만 한다. launch-worker 는 글을 다시 읽지 않고 이 목록의 종류로 거부를 정한다.
-// 「추천」 의 1등 조회는 recommend 인자로 받는다. liveRecommend 는 orch routing recommend 를 시간 제한 안에서 부르고,
+// 「추천」 의 1등 조회는 recommend 인자로 받는다. liveRecommend 는 실시간 추천을 시간 제한 안에서 조회하고,
 // fixedRecommend 는 정해 둔 값(--recommended, launch-worker 가 미리 계산한 1등, 테스트)을 돌려준다.
 
 import { confirmProblem, splitLines } from '../lib/spec/spec-confirm.ts'
@@ -248,7 +248,7 @@ import {
 import { bundleRoot } from '../lib/bundle.ts'
 import { modelPolicies, riskyGrokChoice, selectionVerdict } from '../lib/spec/selection.ts'
 import { readSelectionTable } from '../lib/accounts/limit-table.ts'
-import { spawnSync } from 'node:child_process'
+import { topFor } from '../lib/usage/dashboard-data.ts'
 import { canonicalEffort, canonicalModel, sameCandidate } from '../core/model-names.ts'
 import { routingChallengers } from '../lib/usage/routing-challengers.ts'
 import { workerName } from '../core/routing-score.ts'
@@ -999,48 +999,18 @@ function bodyPathWarnings(repo: Repo, line: string): string[] {
 
 export type Recommend = (repo: string, row: string) => Worker[]
 
-const RECOMMEND = fileURLToPath(new URL('../routing/routing-recommend.ts', import.meta.url))
-
 // 조회를 5초로 제한하고 같은 저장소와 행의 결과를 재사용한다.
 export function liveRecommend(): Recommend {
   const tops = new Map<string, Worker[]>()
   return (repo, row) => {
     const key = `${repo}\t${row}`
-    if (!tops.has(key)) tops.set(key, computeTop(repo, row))
+    if (!tops.has(key)) tops.set(key, topFor(repo, row))
     return tops.get(key)!
   }
 }
 
 export function fixedRecommend(top: Worker[] | Worker | null): Recommend {
   return () => (Array.isArray(top) ? top : top ? [top] : [])
-}
-
-function computeTop(repo: string, row: string): Worker[] {
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', RECOMMEND, '--row', row, '--json'], {
-    cwd: repo,
-    encoding: 'utf8',
-    timeout: 5_000,
-    env: process.env,
-    stdio: ['ignore', 'pipe', 'ignore'],
-  })
-  if (done.status !== 0 || done.error) return []
-  return recommendTop(done.stdout)
-}
-
-// 옛 JSON에는 단일 top만 있다. 새 JSON의 빈 recommendations는 판단 보류다.
-export function recommendTop(stdout: string): Worker[] {
-  try {
-    const data = JSON.parse(stdout) as { top?: Partial<Worker> | null; recommendations?: Array<Partial<Worker> | null> }
-    const candidates = Object.hasOwn(data, 'recommendations') ? data.recommendations : [data.top]
-    if (!Array.isArray(candidates)) return []
-    return candidates.flatMap((candidate) =>
-      candidate && typeof candidate.agent === 'string' && typeof candidate.model === 'string'
-        ? [{ agent: candidate.agent, model: candidate.model, effort: typeof candidate.effort === 'string' ? candidate.effort : null }]
-        : [],
-    )
-  } catch {
-    return []
-  }
 }
 
 function recommendWarnings(spec: Spec, repo: string, recommend: Recommend): Draft[] {

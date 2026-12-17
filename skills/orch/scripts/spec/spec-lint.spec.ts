@@ -1,8 +1,7 @@
 // spec-lint.ts 를 저장소와 지시서 파일로 본다. 프로세스를 띄우지 않는다.
 //   main 과 lintSpecs 를 같은 프로세스에서 부른다. 제품 코드가 부르는 git 은 메모리 가짜(modules/testkit/git-memory.ts)가 답한다.
 //     저장소 파일은 디스크에 쓰고 색인과 커밋, 참조는 가짜에 둔다. 다른 명령은 거절하고 기록해, 몰래 띄우지 않았는지 본다.
-//   추천 1등은 고정값(없음)으로 둔다. 실제 조회의 계산은 routing-recommend.ts 의 main 을 함수로 불러 그 출력을 recommendTop 으로 읽어 넘긴다.
-//     조회를 시간 제한이 있는 자식 프로세스로 띄우는 것(liveRecommend)은 운영체제의 동작이라 보지 않는다.
+//   추천 1등은 기본적으로 고정값을 쓰고 실시간 조회도 임시 저장소에서 확인한다.
 //   짧은 출력(ORCH_OUTPUT=short)은 in-process.ts 의 inProcess 로 진입 신호를 다시 읽혀 본다.
 //   진입점(bin/orch.ts)이 `orch spec lint` 를 spec-lint.ts 로 푸는지 함수로 본다.
 
@@ -25,8 +24,7 @@ import { readSpecFrontmatter } from '../lib/spec/spec-frontmatter.ts'
 import { prDecisionOf } from '../lib/spec/completion.ts'
 import { FINISH_STAGE_HINT } from '../core/board-find.ts'
 import { GROUPS } from '../lib/commands.ts'
-import { main as recommendMain } from '../routing/routing-recommend.ts'
-import { fixedRecommend, lintSpecs, main, recommendTop, renderFinding, SCRIPT_BASE_DIRS, scriptFolderOutsideRule, type Recommend } from './spec-lint.ts'
+import { fixedRecommend, lintSpecs, main, liveRecommend, renderFinding, SCRIPT_BASE_DIRS, scriptFolderOutsideRule, type Recommend } from './spec-lint.ts'
 
 const TEMPLATE = fileURLToPath(new URL('../../templates/spec-common.md', import.meta.url))
 const ENV: NodeJS.ProcessEnv = { ...process.env }
@@ -2233,27 +2231,7 @@ test('추천: 최근 4주 기록에서 더 빠른 행 후보 밖 모델이 있�
     JSON.stringify([{ work_id: 'started', task_row: 'impl-planned', first_started_at: ago(1), input_size: { bucket: 'small' }, tasks: [], dispatches: [] }]),
   )
   const file = spec('recommend-live', '보드 항목 없음: 테스트')
-  // liveRecommend 가 자식으로 띄우는 `orch routing recommend --json` 을 함수로 부른다. 그 출력을 recommendTop 으로 읽어 넘긴다.
-  const looked = await inProcess(() => withGitExec(fake.exec, () => recommendMain(['--row', 'impl-planned', '--json'])), {
-    cwd: repo,
-    env: {
-      ORCH_DASHBOARD_REPOS: root,
-      ORCA: join(tmp, 'no-orca'),
-      GROK_BIN: join(tmp, 'no-grok'),
-      HOME: tmp,
-      ORCA_CLAUDE_PROFILES: join(tmp, 'profiles'),
-      ORCA_CODEX_ACCOUNTS: join(tmp, 'codex'),
-    },
-    runner: (argv, opts, refuse) => (argv[0] === 'git' ? fake.run(argv.slice(1), { cwd: opts.cwd }) : refuse(argv, opts)),
-  })
-  assert.equal(looked.code, 0, looked.stderr)
-  const top = recommendTop(looked.stdout)
-  const asked: string[] = []
-  const r = runInProcess(['--repo', repo, file], undefined, (root, row) => {
-    asked.push(`${root} ${row}`)
-    return top
-  })
-  assert.deepEqual(asked, [`${repo} impl-planned`])
+  const r = runInProcess(['--repo', repo, file], { ORCH_DASHBOARD_REPOS: root, ORCH_MACHINE_DIR: join(tmp, 'empty-machine') }, liveRecommend())
   assert.equal(r.code, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /추천: 행 impl-planned 의 1등은 `codex gpt-6\.2-sol medium`/)
 })
@@ -2302,13 +2280,6 @@ describe('발견 목록(lintSpecs)', () => {
 describe('공동 1등 읽기', () => {
   const first = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }
   const challenger = { ...first, effort: 'high' }
-  test('새 결과의 공동 1위와 빈 목록을 그대로 읽고 옛 결과에서만 단일 top을 읽는다', () => {
-    assert.deepEqual(recommendTop(JSON.stringify({ top: first })), [first])
-    assert.deepEqual(recommendTop(JSON.stringify({ top: first, recommendations: [] })), [])
-    assert.deepEqual(recommendTop(JSON.stringify({ top: first, recommendations: [first, challenger] })), [first, challenger])
-    assert.deepEqual(recommendTop(JSON.stringify({ top: { agent: 'claude' } })), [])
-    assert.deepEqual(recommendTop('ROUTING-RECOMMEND-TOP row=x none'), [])
-  })
 
   test('공동 1등이면 안내를 생략하고 다른 선택에는 승인 후보를 포함한 공동 1등을 알린다', () => {
     const file = spec('recommend-joint', '보드 항목 없음: 테스트')
