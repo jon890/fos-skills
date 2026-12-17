@@ -350,7 +350,7 @@ export async function reserveWorker(
   if (!observed.open) return { reason: describe(observed), cause: 'closed' }
   // 일반 요청은 양보 여부를 먼저 확인해 다른 저장소의 잠금 경쟁을 줄인다.
   // 교체는 실제로 이어 쓸 자리가 있는지 Orca 목록을 확인한 뒤 차례를 정한다.
-  const ahead = !deps.replaceTerminal && deps.turn ? earlierWaiter(deps.turn, clock()) : null
+  const ahead = !deps.replaceTerminal && !deps.reuseTerminal && deps.turn ? earlierWaiter(deps.turn, clock()) : null
   if (ahead) return { reason: describeWaiter(ahead), cause: 'turn' }
   const dir = join(machineDir(), 'worker-launch')
   mkdirSync(dir, { recursive: true })
@@ -391,6 +391,7 @@ export async function reserveWorker(
         terminalList ??= (deps.terminals ?? terminalFacts)(3_000)
         // 닫힘을 확인하거나 dispatch 목록에 들어오기 전에는 이미 실행 중인 에이전트의 자리를 지킨다.
         pendingStart = typeof terminalList === 'string' || terminalList.has(start.terminal)
+        if (start.terminal === deps.reuseTerminal && typeof terminalList !== 'string' && terminalList.has(start.terminal)) return { lease: null }
       }
       // 준비 중에는 예약의 시각만 본다. 확정 거절로 예약을 지우면 이 시각도 사라진다.
       const raisedAt = start.startedAt ?? start.at

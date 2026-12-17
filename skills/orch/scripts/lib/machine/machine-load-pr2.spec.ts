@@ -109,9 +109,11 @@ test('연결되지 않은 재개 터미널은 2분이 지나도 자리를 쓰고
   resumed.retainTerminal('term_fresh')
   resumed.finish()
   now += 120_001
-  const reserve = (terminals: typeof terminalFacts) => reserveWorker({ now: () => now, workers: async () => [], terminals })
+  const open = () => new Map([['term_fresh', { handle: 'term_fresh', agent: true, connected: true }]])
+  const reserve = (terminals: typeof terminalFacts, reuseTerminal?: string) => reserveWorker({ now: () => now, workers: async () => [], terminals, reuseTerminal })
   assert.match(((await reserve(() => '터미널 조회 실패')) as { reason: string }).reason, /상한 1\/1/)
-  assert.match(((await reserve(() => new Map([['term_fresh', { handle: 'term_fresh', agent: true, connected: true }]]))) as { reason: string }).reason, /상한 1\/1/)
+  assert.match(((await reserve(open)) as { reason: string }).reason, /상한 1\/1/)
+  assert.deepEqual(await reserve(open, 'term_fresh'), { lease: null }, '상한에 찬 상태에서도 같은 터미널은 기존 자리를 써서 연결한다')
   const next = await take(reserve(() => new Map()))
   next.finish()
 })
