@@ -1632,18 +1632,29 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   const baselineReason = continuing ? 'input_unverified' : direct ? 'explicit_selection' : !local || remoteSelector ? 'remote_account' : undefined
   const mayDraw = !baselineReason && !!policyRow?.policy_version && Array.isArray(policyRow.candidates)
 
+  let firstRequested: Candidate | undefined
   const selectedFor = (allocation: RoutingAllocation | undefined) => {
     if (!allocation || reusedTerminal) return undefined
     if (!continuing && (direct || !local || remoteSelector)) return undefined
-    if (continuing && explicitSelection && !sameCandidate(requested, allocation.default)) return undefined
+    // 가중 배정의 default는 당시 행의 기본 후보라 최초 요청과 다를 수 있다.
+    const original = allocation.kind === 'weighted' ? (firstRequested ?? allocation.selected) : allocation.default
+    if (continuing && explicitSelection && !sameCandidate(requested, original)) return undefined
     return allocation.selected
   }
   let saved: RoutingAllocation | undefined
   try {
     const key = continuing ? assignedWorkId(retryRepo, previous, a.task || null) : undefined
-    saved = workAssignments(retryRepo).find((row) =>
+    const work = workAssignments(retryRepo).find((row) =>
       continuing ? row.work_id === key : row.allocation && !sameCandidate(row.allocation.selected, requested) && resolve(realPath(retryRepo), row.spec) === realPath(a.spec),
-    )?.allocation
+    )
+    saved = work?.allocation
+    if (continuing && explicitSelection && saved?.kind === 'weighted' && work?.first_dispatch) {
+      const first =
+        priorSelection?.dispatch === work.first_dispatch
+          ? priorSelection
+          : (launchHistory(retryRepo).find((entry) => entry.dispatch === work.first_dispatch) ?? readLaunch(retryRepo, work.first_dispatch))
+      firstRequested = first?.effective?.requested
+    }
   } catch {
     // 실행할 때 최초 배정 기록의 오류를 알리고 기본 선택을 쓴다.
   }

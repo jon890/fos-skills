@@ -122,7 +122,7 @@ describe('선택 정책과 영구 이력', () => {
       )
     mkdirSync(join(orchDir, 'hooks'), { recursive: true })
     writeFileSync(join(orchDir, 'hooks/before-launch.ts'), '')
-    policy('design')
+    policy('design', astra, astra)
     writeSpec(8)
     const draw = t.mock.method(Math, 'random', () => 0)
     env.ORCH_SYSTEM_CODEX_HOME = join(tmp, 'codex-home')
@@ -162,7 +162,8 @@ describe('선택 정책과 영구 이력', () => {
     assert.equal(preflight.code, 0, both(preflight))
     assert.equal(readFileSync(assignments, 'utf8'), contents)
     state({ accounts, next_ids: ['ctx_retry'], dispatches: { ctx_retry: shown('input_accepted') }, effective: actual })
-    const second = await launch(retry, false)
+    // 스냅샷 기본 후보와 달라도 최초 요청을 그대로 명시한 재시도는 같은 배정을 쓴다.
+    const second = await launch([...retry, '--', '--agent', sol.agent, '--model', sol.model, '--effort', sol.effort], false)
     assert.equal(second.code, 0, both(second))
     assert.equal(beforeStart, 2)
     assert.equal(draw.mock.callCount(), 1)
