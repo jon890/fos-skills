@@ -7,9 +7,8 @@
 // 설정: knowledge.layers 가 있으면 층 값이 그 안에 있어야 한다. 설정이 없거나 설정 파일을 읽지 못하면 층 값을 보지 않는다(스펙 DECISION12, REQ12).
 
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, sep } from 'node:path'
-import { withFileLock } from '../../../../../modules/file-lock.ts'
+import { mkdirSync, readdirSync, readFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { bundleKeyFromCard, parseBundleKey } from '../../core/knowledge-bundle-key.ts'
 import { applyCancel, latest } from '../../core/approvals.ts'
 import { ConfigError } from '../../core/config.ts'
@@ -54,14 +53,15 @@ import { parseRequestId } from '../coordinator/requests.ts'
 import { loadConfig } from '../config.ts'
 import { real } from '../fs.ts'
 import { git, mainCheckout } from '../git.ts'
-import { ensure, pathOf } from '../paths.ts'
 import { localDate } from './study.ts'
 import { findSecret } from '../../core/knowledge-secrets.ts'
 import { knowledgeDeliveryId } from '../../core/knowledge-harvest.ts'
 import { candidatesHash, matchesTopic, PAYLOAD_KIND, PAYLOAD_VERSION, type PayloadCandidate, payloadBody, PUBLIC_LAYER, publicDeliveryId } from '../../core/knowledge-public.ts'
 import { publicCacheDir, type PublicRead, readPublicDocs } from './knowledge-public-read.ts'
+import { bundleCardId, previewDir, save, saveSnapshot, underLock, writeState } from './knowledge-state.ts'
 import { knowledgeDir, scan } from './knowledge-read.ts'
 
+export { bundleCardId, previewDir, stateFile } from './knowledge-state.ts'
 export { knowledgeDir, scan, type Scan } from './knowledge-read.ts'
 
 export function isOpen(candidate: Candidate): boolean {
@@ -92,21 +92,6 @@ export function writerOf(repo: string): string {
   const dir = top.code === 0 ? top.stdout.trim() : ''
   if (dir === '' || real(dir) === mainCheckout(repo)) return '코디네이터'
   return `worker ${basename(dir)}`
-}
-
-function save(file: string, text: string): void {
-  const tmp = `${file}.tmp-${process.pid}`
-  try {
-    writeFileSync(tmp, text)
-    renameSync(tmp, file)
-  } finally {
-    rmSync(tmp, { force: true })
-  }
-}
-
-function underLock<T>(repo: string, work: (dir: string) => T): T {
-  const dir = ensure('knowledge', repo)
-  return withFileLock(`${dir}${sep}`, () => work(dir))
 }
 
 export type AddInput = { layer: string; topic: string; fact: string; source: string; kind: Kind; repoDoc?: string; fix?: string; from: string; date?: string }
@@ -228,24 +213,6 @@ export function publicSettings(repo: string, warn: (line: string) => void): Publ
     warn(`설정을 읽지 못해 공개 지식 설정이 없는 것으로 본다: ${e.message}`)
     return { sources: null, remote: null }
   }
-}
-
-export function stateFile(repo: string): string {
-  return join(pathOf('state', repo), 'knowledge.json')
-}
-
-function writeState(repo: string, state: KnowledgeState): void {
-  const file = stateFile(repo)
-  mkdirSync(dirname(file), { recursive: true })
-  save(file, `${JSON.stringify(state, null, 2)}\n`)
-}
-
-export function bundleCardId(date: string): string {
-  return `knowledge-${date}`
-}
-
-export function previewDir(repo: string, date: string): string {
-  return join(pathOf('previews', repo), `knowledge-${date}`)
 }
 
 export type SearchRun = (argv: string[], cwd: string, timeoutMs: number) => { code: number | null; stdout: string; timedOut: boolean; error?: string }
@@ -664,7 +631,20 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
       const overlap = overlaps.get(c.id)
       if (overlap && overlap.kind !== 'off') save(join(dir, `${c.id}.md`), withField(c.lines, c, '겹침', overlap.text).join('\n'))
     }
-    state.days[key] = { candidates: Object.fromEntries(still.map((c) => [c.id, factBlocks(c).length])), approved: null, delivery: null, run: null }
+    const candidates = Object.fromEntries(still.map((c) => [c.id, factBlocks(c).length]))
+    const previous = state.days[key]
+    const same =
+      previous?.snapshot &&
+      Object.keys(candidates).length === Object.keys(previous.snapshot.candidates).length &&
+      Object.entries(candidates).every(([id, count]) => previous.snapshot?.candidates[id] === count)
+    const registered = card ? previous?.bindings?.[card.version] : undefined
+    if (same && card?.state === 'open' && registered?.snapshot.hash === previous.snapshot?.hash && registered?.sha256 === card.preview?.sha256) return null
+    const day = previous ?? { candidates, approved: null, delivery: null, run: null }
+    if (previous && !day.snapshot && card && parseBundleKey(key)!.sequence === 1) {
+      day.legacy = { version: card.version, previewSha: card.preview?.sha256 ?? null, candidates: day.candidates }
+    }
+    day.candidates = candidates
+    state.days[key] = day
     const cutoff = dayBefore(date, DAY_KEEP)
     for (const [d, day] of Object.entries(state.days)) {
       if (parseBundleKey(d)!.date >= cutoff) continue
@@ -672,7 +652,6 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
       const waiting = !!number && Object.keys(day.candidates).some((id) => requestNumberOf(byId.get(id)?.values['상태'] ?? '') === number)
       if (!waiting && !(started(day) && !number)) delete state.days[d]
     }
-    writeState(repo, state)
     const waiting = all.filter((c) => c.status === '보냄')
     const pass = still.filter((c) => kindOf(c) !== '저장소 문서')
     const layers = new Map<string, number>()
@@ -702,7 +681,10 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
     const counts = unknownDates > 0 ? `${summary} 날짜 모름 ${unknownDates}` : summary
     const file = join(previewDir(repo, key), 'bundle.md')
     mkdirSync(dirname(file), { recursive: true })
-    save(file, renderBundle({ date: key, settings, picked: still, overlaps, byId, waiting, waitingState: synced.waiting, summary: counts }))
+    const markdown = renderBundle({ date: key, settings, picked: still, overlaps, byId, waiting, waitingState: synced.waiting, summary: counts })
+    day.snapshot = saveSnapshot(repo, key, markdown, candidates)
+    save(file, markdown)
+    writeState(repo, state)
     return { key, file, summary }
   })
   if (result === null) return 0

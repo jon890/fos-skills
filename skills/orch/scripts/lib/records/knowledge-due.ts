@@ -23,6 +23,8 @@ import { pathOf } from '../paths.ts'
 // 공개 전송의 첫 승인 고정본(docs/features/knowledge-public-repo/design.md 의 「수신과 최종 승인」). 받는 쪽이 요청 본문과 이 고정본을 대조한다.
 // destination 은 처음 보낼 때 고른 목적지다. 회신도 이 목적지에서 읽는다
 export type PublicDay = { deliveryId: string; destination: string; hash: string; candidates: PayloadCandidate[] }
+export type BundleSnapshot = { hash: string; candidates: Record<string, number> }
+export type BundleBinding = { sha256: string; snapshot: BundleSnapshot }
 export type KnowledgeDay = {
   candidates: Record<string, number>
   approved: { card: string; version: number | 'chat' } | null
@@ -30,8 +32,29 @@ export type KnowledgeDay = {
   run: string | null
   public?: PublicDay
   returned?: string[]
+  snapshot?: BundleSnapshot
+  bindings?: Record<string, BundleBinding>
+  legacy?: { version: number; previewSha: string | null; candidates: Record<string, number> }
+  pending?: { version: number; binding: BundleBinding }
 }
 export type KnowledgeState = { syncedOn: string | null; days: Record<string, KnowledgeDay> }
+
+const validHash = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
+
+function countsOf(value: unknown): Record<string, number> {
+  return isObject(value) ? Object.fromEntries(Object.entries(value).filter(([, n]) => typeof n === 'number')) : {}
+}
+
+function snapshotOf(value: unknown): BundleSnapshot | undefined {
+  if (!isObject(value) || !validHash(value.hash) || !isObject(value.candidates)) return undefined
+  return { hash: value.hash, candidates: countsOf(value.candidates) }
+}
+
+function bindingOf(value: unknown): BundleBinding | undefined {
+  if (!isObject(value) || !validHash(value.sha256)) return undefined
+  const snapshot = snapshotOf(value.snapshot)
+  return snapshot ? { sha256: value.sha256, snapshot } : undefined
+}
 
 // 진행 표시를 읽는다. 없으면 빈 표시다. JSON 이 깨졌으면 예외를 던진다(같은 묶음을 두 번 보내지 않으려고 추측하지 않는다)
 export function readKnowledgeState(repo: string): KnowledgeState {
@@ -54,14 +77,30 @@ export function readKnowledgeState(repo: string): KnowledgeState {
   if (isObject(body.days)) {
     for (const [date, value] of Object.entries(body.days)) {
       if (!parseBundleKey(date) || !isObject(value)) continue
-      const candidates: Record<string, number> = {}
-      if (isObject(value.candidates)) for (const [id, n] of Object.entries(value.candidates)) if (typeof n === 'number') candidates[id] = n
+      const candidates = countsOf(value.candidates)
       const a = value.approved
       const approved = isObject(a) && typeof a.card === 'string' && (typeof a.version === 'number' || a.version === 'chat') ? { card: a.card, version: a.version as number | 'chat' } : null
       const d = value.delivery
       const delivery = isObject(d) && typeof d.id === 'string' ? { id: d.id, number: typeof d.number === 'number' ? d.number : null } : null
       state.days[date] = { candidates, approved, delivery, run: typeof value.run === 'string' ? value.run : null }
       if (Array.isArray(value.returned)) state.days[date].returned = value.returned.filter((id): id is string => typeof id === 'string')
+      const day = state.days[date]
+      const snapshot = snapshotOf(value.snapshot)
+      if (snapshot) day.snapshot = snapshot
+      if (isObject(value.bindings)) {
+        day.bindings = {}
+        for (const [version, raw] of Object.entries(value.bindings)) {
+          const binding = bindingOf(raw)
+          if (binding) day.bindings[version] = binding
+        }
+      }
+      if (isObject(value.legacy) && typeof value.legacy.version === 'number' && (value.legacy.previewSha === null || validHash(value.legacy.previewSha))) {
+        day.legacy = { version: value.legacy.version, previewSha: value.legacy.previewSha, candidates: countsOf(value.legacy.candidates) }
+      }
+      if (isObject(value.pending) && typeof value.pending.version === 'number') {
+        const binding = bindingOf(value.pending.binding)
+        if (binding) day.pending = { version: value.pending.version, binding }
+      }
       const pub = publicDayOf(value.public)
       if (pub) state.days[date].public = pub
     }
