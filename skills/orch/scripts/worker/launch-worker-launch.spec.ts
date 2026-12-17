@@ -83,14 +83,27 @@ describe('선택 정책과 영구 이력', () => {
     ...extra,
   })
 
-  test('한도로 대체된 도전자 작업의 최초 배정과 실제 모델을 시작부터 종료 PR과 작업 카드까지 연결한다', async (t) => {
+  const sol = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }
+  const astra = { agent: 'codex', model: 'gpt-6.3-astra', effort: 'medium' }
+  const opus = { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
+  const policy = (row: string, first = astra, current = sol) => {
+    mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
+    writeFileSync(
+      join(env.ORCH_MACHINE_DIR!, 'routing-policy.json'),
+      JSON.stringify({
+        recalculated_at: Date.now(),
+        catalog: [first],
+        rows: [{ id: row, default_candidate: current, policy_version: first.model, distribution: 'ready', candidates: [{ ...first, rank: 1, ratio: 1 }] }],
+      }),
+    )
+  }
+  const assignmentsOfWorktree = () => JSON.parse(readFileSync(join(worktree, '.orch/state/work-assignments.json'), 'utf8'))
+
+  test('한도로 대체된 가중 배정 작업의 최초 배정과 실제 모델을 시작부터 종료 PR과 작업 카드까지 연결한다', async (t) => {
     gitRepo(worktree)
     gitCommand(['-C', worktree, 'checkout', '-qb', 'feat/a'])
     const orchDir = join(worktree, '.orch')
-    const config = join(orchDir, 'config.json')
     const assignments = join(orchDir, 'state/work-assignments.json')
-    const astra = { agent: 'codex', model: 'gpt-6.3-astra', effort: 'medium' }
-    const opus = { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
     const actual = { agent: 'claude', model: 'claude-fable-5-2', effort: 'medium' }
     const writeSpec = (files: number) =>
       writeFileSync(
@@ -109,9 +122,9 @@ describe('선택 정책과 영구 이력', () => {
       )
     mkdirSync(join(orchDir, 'hooks'), { recursive: true })
     writeFileSync(join(orchDir, 'hooks/before-launch.ts'), '')
-    writeFileSync(config, JSON.stringify({ routing: { challengers: { design: [astra, opus] } } }))
+    policy('design')
     writeSpec(8)
-    t.mock.method(Math, 'random', () => 0)
+    const draw = t.mock.method(Math, 'random', () => 0)
     env.ORCH_SYSTEM_CODEX_HOME = join(tmp, 'codex-home')
     codexUsage(env.ORCH_SYSTEM_CODEX_HOME!, 100)
     const accounts = {
@@ -132,6 +145,9 @@ describe('선택 정책과 영구 이력', () => {
     assert.equal(first.code, 0, both(first))
     assert.match(lines('orca orchestration worker-start')[0], /--agent claude --model fable/)
     const [initial] = JSON.parse(readFileSync(assignments, 'utf8'))
+    assert.equal(initial.allocation.kind, 'weighted')
+    assert.equal(initial.allocation.policy_version, astra.model)
+    assert.deepEqual(initial.allocation.shares, [{ ...astra, ratio: 1 }])
     assert.deepEqual([initial.input_size.todo_count, initial.input_size.owned_file_count], [4, 8])
     const duplicate = await launch(['--worktree', worktree, '--run', 'run_a', '--dirty-ack', '임시 설정'], false)
     assert.equal(duplicate.code, 1, both(duplicate))
@@ -139,7 +155,7 @@ describe('선택 정책과 영구 이력', () => {
     assert.equal(lines('orca orchestration worker-start').length, 1)
 
     writeSpec(13)
-    writeFileSync(config, JSON.stringify({ routing: { challengers: { design: [opus] } } }))
+    policy('design', opus)
     const contents = readFileSync(assignments, 'utf8')
     const retry = ['--repo', worktree, '--task', 'task_1', '--run', 'run_a', '--dirty-ack', '임시 설정']
     const preflight = await launch([...retry, '--preflight'], false)
@@ -149,6 +165,7 @@ describe('선택 정책과 영구 이력', () => {
     const second = await launch(retry, false)
     assert.equal(second.code, 0, both(second))
     assert.equal(beforeStart, 2)
+    assert.equal(draw.mock.callCount(), 1)
     const executions = launchHistory(worktree)
     assert.deepEqual(
       executions.map((row) => row.work_id),
@@ -249,7 +266,7 @@ describe('선택 정책과 영구 이력', () => {
     )
   })
 
-  test('고정한 조합은 도전자를 뽑지 않고, 그 모델의 사용 한도가 바닥이면 한도 표의 같은 등급으로 띄운다', async (t) => {
+  test('고정한 조합은 추첨을 건너뛰고 한도를 소진하면 같은 등급으로 대체한다', async (t) => {
     gitRepo(worktree)
     writeFileSync(spec, ['# 설계 작업', '허락: push', 'worker 선택: `codex` `gpt-6.3-astra` effort `high`. 행: design. 이유: 테스트.', '담당: `src/a.ts`', '## 할 일', '1. 한 가지 일', ''].join('\n'))
     const orchDir = join(worktree, '.orch')
@@ -259,16 +276,12 @@ describe('선택 정책과 영구 이력', () => {
       JSON.stringify({
         routing: {
           pins: { design: { agent: 'codex', model: 'gpt-6.3-astra', effort: 'high' } },
-          challengers: {
-            design: [
-              { agent: 'codex', model: 'gpt-6.3-astra', effort: 'medium' },
-              { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' },
-            ],
-          },
+          challengers: '옛 설정은 읽지 않는다',
         },
       }),
     )
-    t.mock.method(Math, 'random', () => 0)
+    const draw = t.mock.method(Math, 'random', () => assert.fail('추첨하면 안 된다'))
+    policy('design', opus)
     env.ORCH_SYSTEM_CODEX_HOME = join(tmp, 'codex-home')
     codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 100)
     state({
@@ -278,6 +291,8 @@ describe('선택 정책과 영구 이력', () => {
     })
     const result = await launch(['--worktree', worktree, '--dirty-ack', '임시 설정'], false)
     assert.equal(result.code, 0, both(result))
+    assert.equal(draw.mock.callCount(), 0)
+    assert.equal(result.stderr.match(/routing\.challengers 는 없어졌다/g)?.length, 1)
     assert.match(lines('orca orchestration worker-start')[0], /--agent claude --model fable --effort high/)
     const line = result.stdout.split('\n').find((row) => row.startsWith('LAUNCH-EFFECTIVE '))
     const override = line ? JSON.parse(line.slice('LAUNCH-EFFECTIVE '.length)).candidateOverride : undefined
@@ -288,21 +303,153 @@ describe('선택 정책과 영구 이력', () => {
     assert.deepEqual(assignment.allocation.selected, { agent: 'codex', model: 'gpt-6.3-astra', effort: 'high' })
   })
 
-  test('활성 후보가 있어도 직접 지정한 요청은 지시서 조합을 최초 배정으로 남긴다', async (t) => {
+  for (const source of ['explicit', 'table', 'computed'] as const) {
+    const title = {
+      explicit: '어려운 설계에 Astra를 인자로 직접 지정하면 최초 배정으로 지킨다',
+      table: '어려운 설계의 표 후보 Astra는 인자를 생략하면 추첨할 수 있다',
+      computed: '지시서가 계산된 기본 후보를 고르고 인자를 생략하면 추첨할 수 있다',
+    }[source]
+    test(title, async (t) => {
+      gitRepo(worktree)
+      const chosen = source === 'computed' ? opus : astra
+      writeFileSync(
+        spec,
+        [
+          '# 설계 작업',
+          '허락: push',
+          `worker 선택: \`${chosen.agent}\` \`${chosen.model}\` effort \`${chosen.effort}\`. 행: hard-design. 이유: 테스트.`,
+          '담당: `src/a.ts`',
+          '## 할 일',
+          '1. 한 가지 일',
+        ].join('\n'),
+      )
+      const picked = source === 'computed' ? sol : opus
+      policy('hard-design', picked, chosen)
+      const draw = t.mock.method(Math, 'random', () => 0)
+      state({ next_ids: ['ctx_first'], dispatches: { ctx_first: shown('input_accepted') } })
+      const selection = source === 'explicit' ? ['--', '--agent', chosen.agent, '--model', chosen.model, '--effort', chosen.effort] : []
+      const result = await launch(['--worktree', worktree, '--dirty-ack', '임시 설정', ...selection], false)
+      assert.equal(result.code, 0, both(result))
+      const [{ allocation }] = assignmentsOfWorktree()
+      assert.equal(draw.mock.callCount(), source === 'explicit' ? 0 : 1)
+      assert.equal(allocation.kind, source === 'explicit' ? 'default' : 'weighted')
+      assert.deepEqual(allocation.selected, source === 'explicit' ? chosen : picked)
+    })
+  }
+
+  test('결제 작업을 띄울 때 Grok을 제외하고 남은 후보의 비율을 기록한다', async () => {
     gitRepo(worktree)
-    select('codex', 'gpt-6.2-sol', 'medium')
-    writeFileSync(spec, readFileSync(spec, 'utf8') + '담당: `src/a.ts`\n## 할 일\n1. 한 가지 일\n')
-    const orchDir = join(worktree, '.orch')
-    mkdirSync(orchDir, { recursive: true })
-    writeFileSync(join(orchDir, 'config.json'), JSON.stringify({ routing: { challengers: { 'impl-explore': [{ agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }] } } }))
-    t.mock.method(Math, 'random', () => 0)
-    state({ next_ids: ['ctx_explicit'], dispatches: { ctx_explicit: shown('input_accepted') } })
-    const result = await launch(['--worktree', worktree, '--dirty-ack', '임시 설정', '--', '--agent', 'codex', '--model', 'gpt-6.2-sol', '--effort', 'medium'], false)
+    select(sol.agent, sol.model, sol.effort)
+    writeFileSync(spec, readFileSync(spec, 'utf8') + '담당: `src/a.ts`\n## 할 일\n1. 결제 처리\n')
+    const grok = { agent: 'grok', model: 'grok-4.7', effort: 'high' }
+    mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
+    writeFileSync(
+      join(env.ORCH_MACHINE_DIR!, 'routing-policy.json'),
+      JSON.stringify({
+        recalculated_at: 1,
+        catalog: [sol, grok],
+        rows: [
+          {
+            id: 'impl-explore',
+            default_candidate: grok,
+            distribution: 'ready',
+            policy_version: 'payment',
+            candidates: [
+              { ...grok, rank: 1, ratio: 0.95 },
+              { ...sol, rank: null, ratio: 0.05 },
+            ],
+          },
+        ],
+      }),
+    )
+    state({ next_ids: ['ctx_first'], dispatches: { ctx_first: shown('input_accepted') } })
+    const result = await launch(['--worktree', worktree, '--dirty-ack', '임시 설정'], false)
     assert.equal(result.code, 0, both(result))
-    assert.match(lines('orca orchestration worker-start')[0], /--agent codex --model gpt-6.2-sol --effort medium/)
-    const [assignment] = JSON.parse(readFileSync(join(orchDir, 'state/work-assignments.json'), 'utf8'))
-    assert.equal(assignment.allocation.kind, 'default')
-    assert.equal(assignment.allocation.reason, 'explicit_selection')
+    const [{ allocation }] = assignmentsOfWorktree()
+    assert.equal(allocation.reason, 'filtered')
+    assert.deepEqual(allocation.shares, [{ ...sol, ratio: 1 }])
+  })
+
+  for (const scenario of [
+    { name: '후보 밖 이유를 적은 작업', extra: '후보 밖: 직접 지정.', reason: 'explicit_selection' },
+    { name: '고정 행에서 모델 표를 골랐을 때', pin: true, reason: 'explicit_selection' },
+    { name: '명시적으로 로컬 환경을 골랐을 때', remote: true, reason: 'remote_account' },
+    { name: '크기를 확인할 수 없을 때', unmeasured: true, reason: 'input_unverified' },
+    { name: '스냅샷이 없을 때', absent: true, reason: 'policy_unavailable' },
+    { name: '스냅샷이 깨졌을 때', corrupt: true, reason: 'policy_unavailable' },
+  ]) {
+    test(`${scenario.name} 추첨을 건너뛰고 원래 선택과 사유를 기록한다`, async (t) => {
+      gitRepo(worktree)
+      const chosen = scenario.extra ? astra : sol
+      select(chosen.agent, chosen.model, chosen.effort, scenario.extra)
+      if (!scenario.unmeasured) writeFileSync(spec, readFileSync(spec, 'utf8') + '담당: `src/a.ts`\n## 할 일\n1. 한 가지 일\n')
+      const dir = join(worktree, '.orch')
+      if (scenario.pin) {
+        mkdirSync(dir, { recursive: true })
+        writeFileSync(join(dir, 'config.json'), JSON.stringify({ routing: { pins: { 'impl-explore': astra } } }))
+      }
+      if (!scenario.absent) policy('impl-explore', opus)
+      if (scenario.corrupt) writeFileSync(join(env.ORCH_MACHINE_DIR!, 'routing-policy.json'), '{')
+      const draw = t.mock.method(Math, 'random', () => assert.fail('추첨하면 안 된다'))
+      state({ next_ids: ['ctx_first'], dispatches: { ctx_first: shown('input_accepted') } })
+      const args = ['--worktree', worktree, '--dirty-ack', '임시 설정', ...(scenario.remote ? ['--', '--environment', 'local'] : [])]
+      const result = await launch(args, false)
+      assert.equal(result.code, 0, both(result))
+      assert.equal(draw.mock.callCount(), 0)
+      const [assignment] = assignmentsOfWorktree()
+      assert.equal(assignment.allocation.kind, 'default')
+      assert.equal(assignment.allocation.reason, scenario.reason)
+      assert.deepEqual(assignment.allocation.selected, chosen)
+    })
+  }
+
+  for (const reuse of [false, true]) {
+    test(`${reuse ? '터미널을 다시 써도' : '새로 띄워 이어 맡겨도'} 최초 배정을 유지한다`, async (t) => {
+      gitRepo(worktree)
+      select(sol.agent, sol.model, sol.effort)
+      writeFileSync(spec, readFileSync(spec, 'utf8') + '담당: `src/a.ts`\n## 할 일\n1. 한 가지 일\n')
+      policy('impl-explore', opus)
+      const draw = t.mock.method(Math, 'random', () => 0)
+      const shownFirst = { ...shown('input_accepted'), worker: { agentTerminalHandle: 'term_first' } }
+      state({ next_ids: ['ctx_first'], dispatches: { ctx_first: shownFirst }, effective: opus })
+      const args = ['--worktree', worktree, '--dirty-ack', '임시 설정']
+      const first = await launch(args, false)
+      assert.equal(first.code, 0, both(first))
+      const [initial] = assignmentsOfWorktree()
+      assert.equal(initial.allocation.kind, 'weighted')
+      assert.deepEqual(initial.allocation.selected, opus)
+      const [firstRun] = launchHistory(worktree)
+      policy('impl-explore', astra)
+      state({
+        next_ids: ['ctx_next'],
+        dispatches: { ctx_next: shown('input_accepted') },
+        effective: opus,
+        ...(reuse && firstRun.terminal ? { terminals: [{ handle: firstRun.terminal, worktreePath: worktree }] } : {}),
+      })
+      if (reuse) assert.ok(firstRun.terminal)
+      const second = await launch([...args, '--origin', 'returned', '--continued-from', 'ctx_first', ...(reuse ? ['--', '--terminal', firstRun.terminal!] : [])], false)
+      assert.equal(second.code, 0, both(second))
+      assert.equal(draw.mock.callCount(), 1)
+      const [saved] = assignmentsOfWorktree()
+      assert.deepEqual(saved.allocation, initial.allocation)
+      const [_, next] = launchHistory(worktree)
+      assert.equal(next.work_id, initial.work_id)
+      if (!reuse) assert.match(lines('orca orchestration worker-start').at(-1)!, /--agent claude --model opus/)
+    })
+  }
+
+  test('배정 기록을 저장할 수 없으면 추첨 결과 대신 원래 조합으로 띄운다', async () => {
+    gitRepo(worktree)
+    select(sol.agent, sol.model, sol.effort)
+    writeFileSync(spec, readFileSync(spec, 'utf8') + '담당: `src/a.ts`\n## 할 일\n1. 한 가지 일\n')
+    policy('impl-explore', opus)
+    const dir = join(worktree, '.orch/state')
+    mkdirSync(join(dir, 'work-assignments.json'), { recursive: true })
+    state({ next_ids: ['ctx_first'], dispatches: { ctx_first: shown('input_accepted') } })
+    const result = await launch(['--worktree', worktree, '--dirty-ack', '임시 설정'], false)
+    assert.equal(result.code, 0, both(result))
+    assert.match(result.stderr, /최초 배정 기록을 쓰지 못해/)
+    assert.match(lines('orca orchestration worker-start')[0], /--agent codex --model gpt-6.2-sol/)
   })
 
   test('행 누락, 후보 밖 이유 누락과 effort 불일치는 ack 으로도 새 워크트리를 만들기 전에 거부한다', async () => {

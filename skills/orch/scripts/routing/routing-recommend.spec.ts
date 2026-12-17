@@ -75,22 +75,22 @@ test('순위를 받은 후보가 없으면 1등 줄이 none 이다', async () =>
   assert.equal(result.stdout.trim().split('\n').at(-1), 'ROUTING-RECOMMEND-TOP row=impl-planned none')
 })
 
-test('승인 도전자는 추천할 수 있고 실행 선택은 기존 모델 표의 허용 정책을 따른다', async () => {
-  const challenger = { ...sol, effort: 'high' }
+test('모델 표 후보만 추천하고 옛 승인 목록은 배정이나 순위에 쓰지 않는다', async () => {
   const previous = { ...sol, model: 'gpt-6.1-sol' }
-  const records = [1, 2, 3, 4, 5, 6].flatMap((pr) => [record(pr, challenger), record(pr + 6, previous)])
+  const records = [1, 2, 3, 4, 5, 6].flatMap((pr) => [record(pr, sol), record(pr + 6, previous)])
   const result = await cli(['--row', 'impl-planned', '--json'], records)
   assert.equal(result.status, 0, result.stderr)
   const { candidates, recommendations, top } = JSON.parse(result.stdout)
-  assert.equal(top.effort, 'high')
+  assert.equal(top.effort, 'medium')
   assert.deepEqual(recommendations, [top])
   assert.equal(top.rank, 1)
   assert.ok(candidates.every((candidate: object) => !Object.hasOwn(candidate, 'limit')))
   assert.equal(candidates.find((c: typeof top) => c.model === previous.model).verdict, '후보 밖')
+  assert.ok(!candidates.some((candidate: typeof top) => candidate.effort === 'high'))
 
   const specFile = join(dir, 'spec.md')
-  writeFileSync(specFile, 'worker 선택: `codex` `gpt-6.2-sol` effort `high`. 행: impl-planned. 이유: 계획 반영.\n')
-  assert.match(selectionReject(specFile, ['--agent', challenger.agent, '--model', challenger.model, '--effort', challenger.effort], dir, false, false) ?? '', /후보 밖/)
+  writeFileSync(specFile, 'worker 선택: `codex` `gpt-6.2-sol` effort `medium`. 행: impl-planned. 이유: 계획 반영.\n')
+  assert.equal(selectionReject(specFile, ['--agent', 'codex', '--model', 'gpt-6.2-sol', '--effort', 'medium'], dir, false, false), null)
 })
 
 test('--row 가 없거나 모델 표에 없는 행이면 사용법 오류 2 로 끝난다', async () => {

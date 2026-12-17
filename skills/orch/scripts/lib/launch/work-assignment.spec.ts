@@ -6,7 +6,7 @@ import { test } from '../../../tests/helpers/lock-test.ts'
 import { withRepoPathGit } from '../../../tests/helpers/repo-path-test.ts'
 import { assignedWorkId, claimAssignment, hashDocument, inputBucket, measureInput, recoverAssignment, restoreFirstInput, settleAssignment, workAssignments } from './work-assignment.ts'
 import { launch } from '../../../tests/fixtures/routing-fakes.ts'
-import { challengerPolicy } from '../usage/routing-challengers.ts'
+import type { RoutingAllocation } from '../usage/routing-allocation.ts'
 
 function sample(files: string[], todos = 1, extra = ''): string {
   return [
@@ -76,7 +76,7 @@ test('동시 요청은 한 번만 시작하고 실패와 복구, 재시도에도
     const request = { spec: join(repo, 'spec.md'), text: sample(['src/a.ts']), worktree: repo, branch: 'feat/a', task: null, previous: null, at }
     const baseline = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }
     const challenger = { ...baseline, effort: 'high' }
-    const allocation = challengerPolicy('impl-planned', { 'impl-planned': [challenger] }, baseline).select({ random: () => 0 })
+    const allocation: RoutingAllocation = { kind: 'challenger', default: baseline, selected: challenger, reason: 'challenger_draw', policy_version: 1, approval_version: 'old-version' }
     let picks = 0
     const allocate = () => {
       picks++

@@ -26,7 +26,6 @@ import { combineCycles, isAccountCycle, readLimitCycles, type LimitCycle } from 
 import { readCodexFactor } from './codex-token-factor.ts'
 import { readModelPrices } from './model-prices.ts'
 import { workAssignments, type WorkAssignment } from '../launch/work-assignment.ts'
-import { routingChallengers } from './routing-challengers.ts'
 import { readSelectionTable } from '../accounts/limit-table.ts'
 import { modelPolicies } from '../spec/selection.ts'
 import { SLACK_MS, sessionTokens } from './session-tokens.ts'
@@ -472,7 +471,7 @@ export function recommendation(s: ReturnType<typeof recommendationSnapshot>, ctx
   if (chosen === null) {
     return { rows, row: null, period: { from: ctx.now - WINDOW_MS, until: ctx.now }, size_weights: null, candidates: [], recommendations: [], top: null }
   }
-  const workers = [...policies.get(chosen)!.workers, ...routingChallengers(chosen)]
+  const workers = policies.get(chosen)!.workers
   const values = collectRoutingCohorts(s.records, s.assignments, workers, chosen, { now: ctx.now, prices: ctx.prices, factor: s.factor })
   const ranked = rankRoutingCohorts(values)
   return { rows, ...ranked, top: ranked.recommendations[0] ?? null }
