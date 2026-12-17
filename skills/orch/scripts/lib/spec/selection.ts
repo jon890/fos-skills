@@ -1,12 +1,15 @@
 // 지침 표와 지시서의 선택 계약. lint 와 launch 차례 0 이 같은 검사를 쓴다.
 // 모델 표(references/agent-selection.md 「모델」)의 행마다 후보 칸에 `에이전트` `모델` `effort` 조합을 ` / ` 로 나눠 적는다.
-// 지시서의 조합이 그 행의 후보이면 이유만으로, 아니면 `후보 밖:` 이유가 있어야 받는다. launch 는 지시서의 조합 그대로 띄운다(교대 없음).
+// 지시서의 조합이 그 행의 후보이거나 routing.pins 에 고정한 조합이면 이유만으로, 아니면 `후보 밖:` 이유가 있어야 받는다.
+// launch 는 지시서의 조합 그대로 띄운다(교대 없음). 고정은 허용 조합을 더할 뿐 표 후보를 빼지 않는다.
 import { selectionsOf, type Candidate } from './spec.ts'
 import type { CandidateOverride } from '../launch/launched.ts'
 import { outsideFences } from './common-rules.ts'
 import { readSpecFrontmatter } from './spec-frontmatter.ts'
+import { ROUTING } from '../../core/config-keys.ts'
 import { sameFamily, sameWorker } from '../../core/model-names.ts'
 import { readSelectionTable } from '../accounts/limit-table.ts'
+import { loadConfig } from '../config.ts'
 import { LINE_BREAK } from '../../core/text.ts'
 
 type ModelPolicy = { workers: Candidate[] }
@@ -89,7 +92,29 @@ function describe(worker: Candidate): string {
   return `${worker.agent} ${worker.model} effort ${worker.effort}`
 }
 
-export function selectionVerdict(text: string, _repo: string, options: { launch?: boolean; table?: string; retry?: boolean; continuation?: boolean } = {}): string[] {
+// 저장소 routing.pins 의 그 행. 설정이 없거나 깨졌거나 꼴이 틀리면 고정이 없는 것으로 본다.
+function routingPin(repo: string, row: string) {
+  let raw: unknown
+  try {
+    raw = loadConfig(repo).routing?.pins
+  } catch {
+    return null
+  }
+  if (raw === undefined) return null
+  const parsed = ROUTING.pins.form(raw)
+  if (!parsed.ok) return null
+  return parsed.value[row] ?? null
+}
+
+// 지시서의 worker 가 그 행에 고정한 조합과 같은지. 모델은 같은 계열이면 세대가 달라도 같다.
+export function matchesRoutingPin(text: string, repo: string): boolean {
+  const [selection] = selectionsOf(text)
+  if (!selection?.row || !selection.agent || !selection.model || !selection.effort) return false
+  const pin = routingPin(repo, selection.row)
+  return !!pin && sameWorker(selection, pin)
+}
+
+export function selectionVerdict(text: string, repo: string, options: { launch?: boolean; table?: string; retry?: boolean; continuation?: boolean } = {}): string[] {
   const choices = selectionsOf(text)
   if (!choices.length) return ['`worker 선택:` 줄이 없다']
   const selection = choices[0]
@@ -122,7 +147,7 @@ export function selectionVerdict(text: string, _repo: string, options: { launch?
   if (options.continuation) return errors
   if (policy) {
     if (!policy.workers.length) errors.push(`행 ${selection.row} 의 worker 를 읽지 못했다`)
-    else if (!policy.workers.some((w) => sameWorker(selection, w)) && !selection.outsideReason) {
+    else if (!policy.workers.some((w) => sameWorker(selection, w)) && !selection.outsideReason && !matchesRoutingPin(text, repo)) {
       errors.push(`행 ${selection.row} 의 worker: ${policy.workers.map(describe).join(' / ')}. 다른 worker 면 \`worker 선택:\` 줄에 \`후보 밖: <이유>\` 를 적는다`)
     }
   }

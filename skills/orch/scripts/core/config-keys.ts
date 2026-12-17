@@ -164,6 +164,34 @@ export const reviewSourceList: Form<ReviewSourceConfig[]> = (raw) => {
 
 type ChallengerConfig = { agent: string; model: string; effort: string | null }
 
+// 모델 표(references/agent-selection.md 「모델」)의 행 id. 표 순서를 유지한다. 표를 고치면 이 목록도 맞춘다.
+// core 는 파일을 읽지 못하므로 동기화는 lib/spec/selection.spec.ts 가 본다.
+export const ROUTING_ROW_IDS = ['impl-planned', 'impl-explore', 'small-fix', 'simple-apply', 'design', 'hard-design', 'impl-hard', 'visual', 'ui-design', 'review', 'security-review'] as const
+
+const PIN_AGENTS = ['claude', 'codex', 'grok'] as const
+const PIN_EFFORTS = ['기본', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const
+
+export type RoutingPin = { agent: string; model: string; effort: string }
+
+const pinRows: Form<Record<string, RoutingPin>> = (raw) => {
+  if (!isObject(raw)) return fail('작업 종류에서 고정 조합으로 가는 객체여야 한다')
+  const rows = new Map<string, RoutingPin>()
+  for (const [row, value] of Object.entries(raw)) {
+    if (!(ROUTING_ROW_IDS as readonly string[]).includes(row)) return fail('모델 표에 없는 행 id다', row)
+    if (!isObject(value) || Object.keys(value).some((key) => !['agent', 'model', 'effort'].includes(key))) {
+      return fail('고정 값에 agent, model, effort를 넣어야 한다', row)
+    }
+    const agent = trimmedText(value.agent)
+    const model = trimmedText(value.model)
+    const effort = trimmedText(value.effort)
+    if (!agent.ok || !model.ok || !effort.ok) return fail('agent, model, effort는 비지 않은 문자열이어야 한다', row)
+    if (!(PIN_AGENTS as readonly string[]).includes(agent.value)) return fail('agent는 claude, codex, grok 중 하나여야 한다', row)
+    if (!(PIN_EFFORTS as readonly string[]).includes(effort.value)) return fail('effort는 기본, low, medium, high, xhigh, max, ultra 중 하나여야 한다', row)
+    rows.set(row, { agent: agent.value, model: model.value, effort: effort.value })
+  }
+  return ok(Object.fromEntries(rows))
+}
+
 const challengerRows: Form<Record<string, ChallengerConfig[]>> = (raw) => {
   if (!isObject(raw)) return fail('작업 종류에서 후보 목록으로 가는 객체여야 한다')
   const rows = new Map<string, ChallengerConfig[]>()
@@ -335,6 +363,7 @@ export const KNOWLEDGE = {
 // 읽는 곳: lib/usage/routing-log.ts 의 reviewSources. 옛 키 셋은 참인 값만 String() 으로 읽고, review_sources 는 null 이면 빈 목록이다
 export const ROUTING = {
   challengers: optional(challengerRows, '신규 작업을 기본 후보로 시작한다', '작업 종류별로 활성화할 승인 도전자 목록', { nullIsAbsent: true, nullNote: '생략과 같다' }),
+  pins: optional(pinRows, '행을 고정하지 않는다', '작업 종류별로 고정할 에이전트, 모델, effort'),
   review_author: optional(anything, '첫 리뷰와 크기 등급을 기록하지 않는다', '첫 자동 리뷰를 남기는 GitHub 계정'),
   review_pattern: computedBy(anything, 'P1~P5 머리의 Markdown 표를 읽는 내장 정규식', '첫 자동 리뷰 본문에서 P1~P5 지적 수를 읽는 JS 정규식'),
   size_pattern: optional(anything, '등급을 읽지 않는다', '리뷰 본문에서 크기 등급을 읽는 JS 정규식'),
