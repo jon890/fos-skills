@@ -106,7 +106,7 @@ orch 테스트는 확인하는 스크립트 바로 옆에 `<이름>.spec.ts` 로
 
 | 대상 | 자리 |
 | --- | --- |
-| 스크립트 하나를 확인하는 테스트 | 그 스크립트와 같은 폴더(`scripts/core/config.ts` 의 테스트는 `scripts/core/config.spec.ts`) |
+| 스크립트 하나를 확인하는 테스트 | 그 스크립트와 같은 폴더(`scripts/core/config-schema.ts` 의 테스트는 `scripts/core/config-schema.spec.ts`) |
 | 여러 스크립트를 다루는 테스트 | 테스트 이름과 앞 낱말이 가장 많이 겹치는 스크립트 옆. 겹치는 것이 없으면 가장 많이 가리킨 폴더 |
 | 진입점으로 명령 하나를 부르는 테스트 | 그 명령 스크립트 옆(`board-edit.spec.ts` 는 `scripts/board/`) |
 | 훅 테스트 | `hooks/` 의 훅 스크립트 옆 |

@@ -48,6 +48,10 @@ export type Effective = {
   alternation?: Alternation
   generation?: Generation
   modelId?: string | null
+  /** 내부 배정과 한도 판정 전 지시서에 맞춰 확인한 요청 조합. */
+  requested?: NonNullable<CandidateOverride['from']>
+  selection_changes?: string[]
+  model_unverified?: true
 }
 export type MainGuardStamp = { version: 1; main: string | null; caller_repo: string; target_repo: string }
 
@@ -158,6 +162,9 @@ export function readLaunch(repo: string, dispatch: string): Launch | null {
           ...(alternation ? { alternation } : {}),
           ...(generation ? { generation } : {}),
           ...(raw.modelId !== undefined ? { modelId: text(raw.modelId) } : {}),
+          ...(raw.requested && typeof raw.requested === 'object' ? { requested: { agent: text(raw.requested.agent), model: text(raw.requested.model), effort: text(raw.requested.effort) } } : {}),
+          ...(Array.isArray(raw.selection_changes) ? { selection_changes: raw.selection_changes.filter((reason) => typeof reason === 'string') } : {}),
+          ...(raw.model_unverified === true ? { model_unverified: true as const } : {}),
         }
       : null
     return {
