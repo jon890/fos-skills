@@ -126,6 +126,15 @@ function both(r: Done): string {
   return `종료 코드 ${r.code}\n--- stdout\n${r.stdout}\n--- stderr\n${r.stderr}`
 }
 
+// 로그에서 머지 호출만 고른다. git 줄의 merge-base 와, 경로 끝이 pr 인 임시 디렉터리 인자는 머지가 아니다
+function mergedLines(log: string): string[] {
+  return log.split('\n').filter((line) => {
+    const tokens = line.trim().split(/\s+/).filter(Boolean)
+    if (tokens.length === 0 || tokens[0] === 'git') return false
+    return tokens[0] === 'pulls.merge' || (tokens[0] === 'pr' && tokens[1] === 'merge') || (tokens[0] === 'gh' && tokens[1] === 'pr' && tokens[2] === 'merge')
+  })
+}
+
 // 판정 줄 다음의 이유 줄을 `; ` 로 이은 것
 function gateReason(r: Done): string {
   return r.stdout
@@ -208,7 +217,8 @@ describe('orch queue gate', () => {
     assert.equal(q.code, 1, both(q))
     assert.match(q.stdout, /^GATE-HOLD draft PR 이다\. Ready 로 바꾸기 전에는 머지하지 않는다$/m)
     assert.equal(queueReason(q), 'draft PR 이다. Ready 로 바꾸기 전에는 머지하지 않는다')
-    assert.doesNotMatch(readFileSync(log, 'utf8'), /statusCheckRollup|pr update-branch|pr merge|pulls\.(updateBranch|merge)/)
+    assert.doesNotMatch(readFileSync(log, 'utf8'), /statusCheckRollup|(^|\n)pr update-branch|(^|\n)pulls\.updateBranch/)
+    assert.deepEqual(mergedLines(readFileSync(log, 'utf8')), [])
   })
 
   test('정수가 아닌 스레드 출력은 머지 전 검사와 큐에서 조회 실패다', async (t) => {
@@ -1043,7 +1053,7 @@ describe('orch queue gate', () => {
     const blocked = await queue(c, withReceipt('b'.repeat(40), 2), 0)
     assert.equal(blocked.code, 1, both(blocked))
     assert.match(queueReason(blocked), /봇이 재리뷰가 필요한 지적\(P0·P1·P2\)을 남겼다/)
-    assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /pr merge|pulls\.merge/)
+    assert.deepEqual(mergedLines(readFileSync(c.env.FAKE_LOG!, 'utf8')), [])
     const merged = await queue(c, withReceipt('b'.repeat(40), 3), 0)
     assert.equal(merged.code, 0, both(merged))
     assert.match(merged.stdout, /1 MERGED/)
@@ -1490,7 +1500,7 @@ describe('orch queue gate', () => {
       const q = await queue(c, state, 0)
       assert.equal(q.code, 1, both(q))
       assert.ok(!`${q.stdout}${q.stderr}`.toLowerCase().includes(WORD), both(q))
-      assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /pr merge|pulls\.merge/)
+      assert.deepEqual(mergedLines(readFileSync(c.env.FAKE_LOG!, 'utf8')), [])
     })
 
     test('낱말이 없거나 비공개 저장소거나 목록이 없으면 통과한다', async (t) => {
