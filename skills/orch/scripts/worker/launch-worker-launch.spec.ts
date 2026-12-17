@@ -10,8 +10,34 @@ import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
 import { launchHistory as launchHistoryImpl, recordHistory as recordHistoryImpl } from '../lib/launch/launch-history.ts'
 import { recordLaunch as recordLaunchImpl } from '../lib/launch/launched.ts'
 import { prReadyCases } from '../../tests/fixtures/pr-ready-cases.ts'
-import { CLAUDE, CODEX, both, env, gitCommand, gitRepo, launch, lines, resetLog, shown, spec, state, tmp, worktree, useLaunchWorld, withWorldGit } from '../../tests/helpers/launch-worker-world.ts'
+import {
+  CLAUDE,
+  CODEX,
+  both,
+  env,
+  gitCommand,
+  gitRepo,
+  hook,
+  launch,
+  lines,
+  resetLog,
+  shown,
+  spec,
+  state,
+  tmp,
+  worktree,
+  useLaunchWorld,
+  withWorldGit,
+} from '../../tests/helpers/launch-worker-world.ts'
 import { FAKE_LINT_ENV } from '../../tests/fixtures/fake-spec-lint.ts'
+import { claudeProfile, codexUsage, CREATOR } from '../../tests/fixtures/usage-limits.ts'
+import { fixture as routingFixture, msg } from '../../tests/fixtures/routing-fakes.ts'
+import { withGitHub } from '../lib/github/port.ts'
+import { withRun } from '../lib/proc.ts'
+import { recordRouting, routingRecords } from '../lib/usage/routing-log.ts'
+import { createCoordinatorReader } from '../lib/usage/coordinator-tokens.ts'
+import { SLACK_MS } from '../lib/usage/session-tokens.ts'
+import { candidatesJson, recommendationSnapshot, snapshot, taskCardsJson, taskLogJson } from '../lib/usage/dashboard-data.ts'
 
 // 함수 진입점 서버가 아니라 명령 전체를 띄워 진입점 계약(셸, 인자 오류, 종료 코드)을 보는 테스트가 쓴다
 const SCRIPT = fileURLToPath(new URL('./launch-worker.ts', import.meta.url))
@@ -55,6 +81,189 @@ describe('선택 정책과 영구 이력', () => {
     effort: 'medium',
     retry_of: null,
     ...extra,
+  })
+
+  test('한도로 대체된 도전자 작업의 최초 배정과 실제 모델을 시작부터 종료 PR과 작업 카드까지 연결한다', async (t) => {
+    gitRepo(worktree)
+    gitCommand(['-C', worktree, 'checkout', '-qb', 'feat/a'])
+    const orchDir = join(worktree, '.orch')
+    const config = join(orchDir, 'config.json')
+    const assignments = join(orchDir, 'state/work-assignments.json')
+    const astra = { agent: 'codex', model: 'gpt-6.3-astra', effort: 'medium' }
+    const opus = { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
+    const actual = { agent: 'claude', model: 'claude-fable-5-2', effort: 'medium' }
+    const writeSpec = (files: number) =>
+      writeFileSync(
+        spec,
+        [
+          '# 설계 작업',
+          '허락: push',
+          'worker 선택: `codex` `gpt-6.2-sol` effort `medium`. 행: design. 이유: 테스트.',
+          '담당: ' + Array.from({ length: files }, (_, i) => `\`src/file-${i}.ts\``).join(', '),
+          '## 할 일',
+          '1. 첫 번째 일',
+          '2. 두 번째 일',
+          '3. 세 번째 일',
+          '4. 네 번째 일',
+        ].join('\n'),
+      )
+    mkdirSync(join(orchDir, 'hooks'), { recursive: true })
+    writeFileSync(join(orchDir, 'hooks/before-launch.ts'), '')
+    writeFileSync(config, JSON.stringify({ routing: { challengers: { design: [astra, opus] } } }))
+    writeSpec(8)
+    t.mock.method(Math, 'random', () => 0)
+    env.ORCH_SYSTEM_CODEX_HOME = join(tmp, 'codex-home')
+    codexUsage(env.ORCH_SYSTEM_CODEX_HOME!, 100)
+    const accounts = {
+      codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } },
+      claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0),
+    }
+    let beforeStart = 0
+    hook('before-launch', () => {
+      beforeStart++
+      const [work] = JSON.parse(readFileSync(assignments, 'utf8'))
+      assert.ok(work.pending)
+      assert.deepEqual(work.allocation.selected, astra)
+      assert.equal(work.input_size.bucket, 'small')
+      return { code: 0 }
+    })
+    state({ accounts, next_ids: ['ctx_first'], dispatches: { ctx_first: shown('input_accepted') }, effective: actual })
+    const first = await launch(['--worktree', worktree, '--run', 'run_a', '--dirty-ack', '임시 설정'], false)
+    assert.equal(first.code, 0, both(first))
+    assert.match(lines('orca orchestration worker-start')[0], /--agent claude --model fable/)
+    const [initial] = JSON.parse(readFileSync(assignments, 'utf8'))
+    assert.deepEqual([initial.input_size.todo_count, initial.input_size.owned_file_count], [4, 8])
+    const duplicate = await launch(['--worktree', worktree, '--run', 'run_a', '--dirty-ack', '임시 설정'], false)
+    assert.equal(duplicate.code, 1, both(duplicate))
+    assert.match(duplicate.stderr, /이미 시작했다/)
+    assert.equal(lines('orca orchestration worker-start').length, 1)
+
+    writeSpec(13)
+    writeFileSync(config, JSON.stringify({ routing: { challengers: { design: [opus] } } }))
+    const contents = readFileSync(assignments, 'utf8')
+    const retry = ['--repo', worktree, '--task', 'task_1', '--run', 'run_a', '--dirty-ack', '임시 설정']
+    const preflight = await launch([...retry, '--preflight'], false)
+    assert.equal(preflight.code, 0, both(preflight))
+    assert.equal(readFileSync(assignments, 'utf8'), contents)
+    state({ accounts, next_ids: ['ctx_retry'], dispatches: { ctx_retry: shown('input_accepted') }, effective: actual })
+    const second = await launch(retry, false)
+    assert.equal(second.code, 0, both(second))
+    assert.equal(beforeStart, 2)
+    const executions = launchHistory(worktree)
+    assert.deepEqual(
+      executions.map((row) => row.work_id),
+      [initial.work_id, initial.work_id],
+    )
+    assert.deepEqual(
+      executions.map((row) => row.effective?.candidateOverride?.from),
+      [astra, astra],
+    )
+    assert.deepEqual(
+      executions.map((row) => row.effective?.model),
+      [actual.model, actual.model],
+    )
+    assert.equal(executions[1].retry_of, 'ctx_first')
+    const savedRows = JSON.parse(readFileSync(assignments, 'utf8'))
+    assert.equal(savedRows.length, 1)
+    const [saved] = savedRows
+    assert.deepEqual(saved.allocation, initial.allocation)
+    assert.deepEqual(saved.input_size, initial.input_size)
+
+    const f = routingFixture()
+    t.after(f.close)
+    const previousRepos = process.env.ORCH_DASHBOARD_REPOS
+    t.after(() => {
+      if (previousRepos === undefined) delete process.env.ORCH_DASHBOARD_REPOS
+      else process.env.ORCH_DASHBOARD_REPOS = previousRepos
+    })
+    process.env.ORCH_DIR = orchDir
+    process.env.ORCH_DASHBOARD_REPOS = worktree
+    const start = Date.parse(executions[0].at)
+    const next = Date.parse(executions[1].at)
+    const iso = (time: number) => new Date(time).toISOString()
+    Object.assign(f.state.pr, { createdAt: iso(start + 1), mergedAt: iso(next + 60_000) })
+    const message = (id: string, values: Record<string, unknown>) => msg(id, { dispatch_id: 'ctx_first', from_handle: 'dispatch:ctx_first', created_at: iso(next + 10_000), ...values })
+    const messages = [message('ready', { body: `준비됨 #7, head ${'a'.repeat(40)}` }), message('question', { type: 'question', body: '사용자에게 물어볼 한 가지' })]
+    f.claudeSession(
+      worktree,
+      executions.map((row, i) => ({
+        type: 'assistant',
+        timestamp: iso(Date.parse(row.at) - SLACK_MS),
+        message: { id: `turn-${i}`, model: actual.model, usage: { input_tokens: 1_000_000, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } },
+      })),
+    )
+    const context = {
+      now: next + 120_000,
+      prices: new Map([
+        [actual.model, { input: 3 }],
+        [astra.model, { input: 12 }],
+      ]),
+      home: f.home(),
+      coordinator: createCoordinatorReader(),
+    }
+    await withGitHub(f.github, () =>
+      withRun(
+        (argv, opts) => {
+          if (argv[0] === 'git') return gitCommand(argv.slice(1), opts)
+          const stdout = argv.includes('inbox') ? JSON.stringify({ ok: true, result: { messages } }) : '{}'
+          return { code: 0, stdout, stderr: '', timedOut: false }
+        },
+        async () => {
+          const live = taskLogJson(snapshot(context), worktree, 'ctx_retry', context)
+          assert.deepEqual(live?.allocation, initial.allocation)
+          assert.deepEqual(
+            live?.executions?.map((row) => row.worker.model),
+            [actual.model, actual.model],
+          )
+          await recordRouting(worktree, 7, 'merged')
+          const [record] = routingRecords(worktree)
+          assert.equal(record.work_id, initial.work_id)
+          assert.equal(record.input_size?.bucket, 'small')
+          assert.equal(record.size?.files, 3)
+          assert.equal(record.ci_failures, 1)
+          assert.equal(record.human_questions, 1)
+          assert.equal(record.redispatched, true)
+          const stored = readFileSync(assignments, 'utf8')
+          const snap = snapshot(context)
+          const cards = taskCardsJson(snap, context, worktree, 'all', 'design', 0)
+          const card = cards.cards.find((entry) => entry.worker.model === actual.model)!
+          assert.deepEqual(
+            card.tasks.map((task) => task.key),
+            ['7'],
+          )
+          assert.equal(card.average_cost.value, 6)
+          assert.ok(!cards.cards.some((entry) => entry.worker.model === astra.model && entry.tasks.length))
+          const detail = taskLogJson(snap, worktree, card.tasks[0].key, context)
+          assert.deepEqual(detail?.allocation, initial.allocation)
+          assert.deepEqual(
+            detail?.executions?.map((row) => row.cost.value),
+            [3, 3],
+          )
+          assert.ok(detail?.executions?.every((row) => row.selection_changes?.length))
+          const comparison = candidatesJson(recommendationSnapshot(context), context, 'design')
+          assert.deepEqual(comparison.size_weights, { small: 1, medium: 0, large: 0 })
+          assert.equal(comparison.candidates.find((entry) => entry.model === astra.model)?.prs ?? 0, 0)
+          assert.equal(readFileSync(assignments, 'utf8'), stored)
+        },
+      ),
+    )
+  })
+
+  test('활성 후보가 있어도 직접 지정한 요청은 지시서 조합을 최초 배정으로 남긴다', async (t) => {
+    gitRepo(worktree)
+    select('codex', 'gpt-6.2-sol', 'medium')
+    writeFileSync(spec, readFileSync(spec, 'utf8') + '담당: `src/a.ts`\n## 할 일\n1. 한 가지 일\n')
+    const orchDir = join(worktree, '.orch')
+    mkdirSync(orchDir, { recursive: true })
+    writeFileSync(join(orchDir, 'config.json'), JSON.stringify({ routing: { challengers: { 'impl-explore': [{ agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }] } } }))
+    t.mock.method(Math, 'random', () => 0)
+    state({ next_ids: ['ctx_explicit'], dispatches: { ctx_explicit: shown('input_accepted') } })
+    const result = await launch(['--worktree', worktree, '--dirty-ack', '임시 설정', '--', '--agent', 'codex', '--model', 'gpt-6.2-sol', '--effort', 'medium'], false)
+    assert.equal(result.code, 0, both(result))
+    assert.match(lines('orca orchestration worker-start')[0], /--agent codex --model gpt-6.2-sol --effort medium/)
+    const [assignment] = JSON.parse(readFileSync(join(orchDir, 'state/work-assignments.json'), 'utf8'))
+    assert.equal(assignment.allocation.kind, 'default')
+    assert.equal(assignment.allocation.reason, 'explicit_selection')
   })
 
   test('행 누락, 후보 밖 이유 누락과 effort 불일치는 ack 으로도 새 워크트리를 만들기 전에 거부한다', async () => {
@@ -704,7 +913,11 @@ describe('띄우기', () => {
         agent: 'claude',
         model: 'm',
         effort: null,
-        effective: { candidateOverride: { row: 'impl-planned', agent: 'claude', model: 'm', effort: '기본', reason: '실행 경로 테스트용 가짜 모델' } },
+        effective: {
+          candidateOverride: { row: 'impl-planned', agent: 'claude', model: 'm', effort: '기본', reason: '실행 경로 테스트용 가짜 모델' },
+          requested: { agent: 'claude', model: 'm', effort: null },
+          model_unverified: true,
+        },
         experiment: null,
       })
     })

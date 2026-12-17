@@ -914,7 +914,7 @@ describe('한국어 커밋 검사 걸기', () => {
     mkdirSync(join(proj, '.orch'), { recursive: true })
     writeFileSync(join(proj, '.orch', 'config.json'), JSON.stringify({ worker: { commit_check: false } }))
     state({ next_ids: ['ctx_2'], dispatches: { ctx_2: shown('input_accepted') } })
-    const r = await launch(['--worktree', wt, '--', ...CLAUDE])
+    const r = await launch(['--repo', proj, '--task', 'task_1', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
     assert.equal(gitOut(wt, 'config', '--get', 'core.hooksPath').code, 1)
     assert.equal(existsSync(hooks), false)

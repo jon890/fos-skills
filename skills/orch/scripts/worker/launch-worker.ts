@@ -221,6 +221,8 @@ import { closeTerminal, orca, orcaBin, repoRegistered, repoVisibility, repoVisib
 import { idleShellVerdict, orcaTerminals, type Holder, type ShellTerminal } from '../lib/cleanup/idle-shells.ts'
 import { holdersOf, REAL_HOST } from '../cleanup/steps/processes.ts'
 import { writeReviewLaunch } from '../lib/review/review-launch.ts'
+import { implementerOf } from '../lib/review/review-spec.ts'
+import { github, jsonResult } from '../lib/github/port.ts'
 import { pathOf, requireMigrated } from '../lib/paths.ts'
 import { pidFileAlive } from '../lib/process.ts'
 import { readScreen, screenLines } from '../core/screen.ts'
@@ -235,7 +237,7 @@ import { installCommitCheck, removeCommitCheck } from '../lib/launch/commit-chec
 import { configureShellSshAgent, configureSshAgent } from '../lib/launch/ssh-agent.ts'
 import { checkWorkerOrch } from '../lib/launch/worker-path.ts'
 import { reviewPrOfSpec, verifyTargetOfSpec } from '../lib/review/review.ts'
-import { claimAssignment, rememberAssignmentReceipt, settleAssignment, type AssignmentClaim } from '../lib/launch/work-assignment.ts'
+import { assignedWorkId, claimAssignment, rememberAssignmentReceipt, settleAssignment, workAssignments, type AssignmentClaim } from '../lib/launch/work-assignment.ts'
 import { latestTerminal, launchHistory, recordHistory, specCounts } from '../lib/launch/launch-history.ts'
 import { candidateOverrideOf, modelPolicies, pinnedSelection, riskyWord, selectionVerdict } from '../lib/spec/selection.ts'
 import { limitRowOf, readSelectionTable } from '../lib/accounts/limit-table.ts'
@@ -243,6 +245,7 @@ import { launchLimits, type LimitReading } from '../lib/accounts/launch-limits.t
 import { topFor } from '../lib/usage/dashboard-data.ts'
 import type { Worker } from '../core/routing-candidates.ts'
 import { recordLimitCycles } from '../lib/usage/limit-cycles.ts'
+import { challengerPolicy, type RoutingAllocation } from '../lib/usage/routing-challengers.ts'
 import { admitLaunch, deferLaunch, START_CALL, type LaunchRequest } from '../lib/launch/launch-queue.ts'
 import { resolveRepoArg } from '../lib/coordinator/main-coordinator.ts'
 import type { WorkerLease } from '../lib/machine/machine-capacity.ts'
@@ -879,8 +882,36 @@ function candidateOf(args: string[]): Candidate {
   return { agent: passValue(args, '--agent'), model: passValue(args, '--model'), effort: passValue(args, '--effort') }
 }
 
+const sameCandidate = (a: Candidate, b: Candidate) => a.agent === b.agent && a.model === b.model && a.effort === b.effort
+
+function effectiveOf(output: string): Effective | null {
+  try {
+    const result = JSON.parse(output)?.result
+    const value = result?.launch?.effective ?? result?.worker?.launch?.effective
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null
+  } catch {
+    return null
+  }
+}
+
+export function reviewChallenger(repo: string, pr: number | null, row: string | null): (worker: Worker) => boolean {
+  if (pr === null) return () => false
+  try {
+    const view = jsonResult<{ headRefName: string }>(github().pulls.viewJson(pr, 'headRefName,url', { cwd: repo, repoFromCwd: true, timeoutMs: 10_000 }))
+    if (!view.ok || typeof view.data?.headRefName !== 'string') return () => false
+    const history = launchHistory(repo)
+    const implementer = implementerOf(history, view.data.headRefName).found
+    const execution = history.find((entry) => entry.dispatch === implementer?.dispatch)?.effective
+    if (!implementer || (execution?.model_unverified && !execution.agent)) return () => false
+    const allowed = modelPolicies(readSelectionTable()).get(row ?? '')?.workers ?? []
+    return (worker) => worker.agent !== implementer.agent && allowed.some((candidate) => sameCandidate(worker, { ...candidate, effort: candidate.effort === '기본' ? null : candidate.effort }))
+  } catch {
+    return () => false
+  }
+}
+
 // 원래 지시서는 그대로 두고 시작 인자 사본에서 후보를 비교한다. 최종 후보가 정해지면 인자를 바꾼다.
-export function decideSettings(specPath: string, passthru: string[], repo: string, opts: { retry: boolean; continuation: boolean }): Decided {
+export function decideSettings(specPath: string, passthru: string[], repo: string, opts: { retry: boolean; continuation: boolean; selected?: Candidate }): Decided {
   const warnings: string[] = []
   const notices: string[] = []
   const remote = remoteSelectorOf(passthru) !== null
@@ -899,7 +930,7 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
     return result
   } // spec-line 이 파일 오류를 알린다.
   const [selection] = selectionsOf(text)
-  const requested = candidateOf(passthru)
+  const requested = opts.selected ?? candidateOf(passthru)
   if (!selection) return result
   if (Object.hasOwn(loadConfig(repo).routing ?? {}, 'usage_boost')) {
     warnings.push('routing.usage_boost 는 없어졌다. 저장소 설정에서 이 키를 지운다')
@@ -1393,9 +1424,9 @@ export function missingSpecMessage(spec: string, trashRoot = process.env.ORCH_TR
 }
 
 // lint 는 지시서 검사 함수다. 테스트가 가짜를 넣는다(머리 주석의 「1-1」)
-export async function main(argv: string[], runner?: Runner, asyncRunner: typeof runAsync = runAsync, lint: SpecLint = lintSpecs): Promise<number> {
+export async function main(argv: string[], runner?: Runner, asyncRunner: typeof runAsync = runAsync, lint: SpecLint = lintSpecs, random = Math.random): Promise<number> {
   const admission: { lease?: WorkerLease } = {}
-  const execute = () => executeMain(argv, asyncRunner, admission, lint)
+  const execute = () => executeMain(argv, asyncRunner, admission, lint, random)
   try {
     return await (runner ? withRun(runner, execute) : execute())
   } finally {
@@ -1480,7 +1511,7 @@ export function remoteBranchRefusal(repo: string, specText: string, resumeRemote
   return [`거부: ${reason}. 대기열에 넣지 않았고 아무것도 만들지 않았다. 아래로 다시 띄운다`, `${orchWord()} worker launch ${fixed.map(shQuote).join(' ')}`]
 }
 
-async function executeMain(argv: string[], execute: typeof runAsync, admission: { lease?: WorkerLease }, lint: SpecLint): Promise<number> {
+async function executeMain(argv: string[], execute: typeof runAsync, admission: { lease?: WorkerLease }, lint: SpecLint, random: () => number): Promise<number> {
   const a = parse(argv)
   if (a === 'help') {
     out(USAGE)
@@ -1548,7 +1579,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       return 1
     }
   }
-  // 이어하기 판단(sameSettings)과 선택 대조 전에 채워, 채운 값을 직접 준 값과 똑같이 다룬다
+  const explicitSelection = ['--agent', '--model', '--effort'].some((name) => passthru.includes(name))
+  // 원래 인자의 출처를 보존한 뒤 이어하기 판단과 지시서 대조에 쓸 기본값을 채운다.
   const filledNotice = fillSelectionDefaults(a.spec, passthru)
   if (filledNotice) err(filledNotice)
   const reusedTerminal = passValue(passthru, '--terminal')
@@ -1564,7 +1596,10 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   const sameSettings =
     !!priorSelection &&
     ['agent', 'model', 'effort'].every((name) => {
-      const previous = (priorSelection.effective?.alternation?.from ?? priorSelection.effective?.candidateOverride?.from ?? priorSelection)[name as 'agent' | 'model' | 'effort'] ?? null
+      const previous =
+        (priorSelection.effective?.requested ?? priorSelection.effective?.alternation?.from ?? priorSelection.effective?.candidateOverride?.from ?? priorSelection)[
+          name as 'agent' | 'model' | 'effort'
+        ] ?? null
       // 기록의 모델은 세대를 바꾼 뒤의 값이다(0-0-1). 같은 계열이면 같은 설정으로 본다
       const given = passValue(passthru, `--${name}`)
       return reusedTerminal || previous === given || (name === 'model' && sameFamily(previous, given))
@@ -1576,13 +1611,37 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     return 1
   }
   const originalArgs = [...passthru]
-  const decide = () => {
-    passthru.splice(0, passthru.length, ...originalArgs)
-    return decideSettings(a.spec, passthru, retryRepo, { retry: !!a.task, continuation })
+  const requestText = readFileSync(a.spec, 'utf8')
+  const selection = selectionsOf(requestText)[0]
+  const requested = candidateOf(originalArgs)
+  const pinned = pinnedSelection(requestText)
+  const continuing = !!(a.task || a.continuedFrom || reusedTerminal)
+  const previous = a.continuedFrom || retryDispatch || (sameSpec ? terminalLaunch?.dispatch : null) || null
+  const baselineReason = reusedTerminal ? 'terminal_reused' : continuing ? 'continuation' : explicitSelection || pinned ? 'explicit_selection' : undefined
+  const policy = challengerPolicy(selection?.row ?? '', loadConfig(retryRepo).routing?.challengers, requested)
+  const selectedFor = (allocation: RoutingAllocation | undefined) => {
+    if (!allocation || reusedTerminal || pinned) return undefined
+    if (explicitSelection && (!continuing || !sameCandidate(requested, allocation.default))) return undefined
+    return allocation.selected
   }
-  const firstDecision = decide()
+  let saved: RoutingAllocation | undefined
+  try {
+    const key = continuing ? assignedWorkId(retryRepo, previous, a.task || null) : undefined
+    saved = workAssignments(retryRepo).find((row) =>
+      continuing ? row.work_id === key : row.allocation && !sameCandidate(row.allocation.selected, requested) && resolve(realPath(retryRepo), row.spec) === realPath(a.spec),
+    )?.allocation
+  } catch {
+    // 실행할 때 최초 배정 기록의 오류를 알리고 기본 선택을 쓴다.
+  }
+  const savedSelection = selectedFor(saved)
+  const deferDecision = !a.preflight && ((!baselineReason && policy.candidates.length > 0) || (!!savedSelection && !sameCandidate(savedSelection, requested)))
+  const decide = (selected?: Candidate) => {
+    passthru.splice(0, passthru.length, ...originalArgs)
+    return decideSettings(a.spec, passthru, retryRepo, { retry: !!a.task, continuation, selected })
+  }
+  const firstDecision = deferDecision ? null : decide(a.preflight ? selectedFor(saved) : undefined)
   let decided = firstDecision
-  function reportDecision(): number | null {
+  function reportDecision(decided: Decided): number | null {
     for (const warning of decided.warnings) err(`경고: ${warning}`)
     for (const notice of decided.notices) out(notice)
     if (!decided.reject) return null
@@ -1592,14 +1651,21 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     return decided.reject.code
   }
   // 이미 거부할 상황이면 계정 전환 때문에 이전 한도를 읽은 것인지 바로 확인한다.
-  if (decided.reject && !decided.accountsChanged()) return reportDecision()!
+  if (decided?.reject && !decided.accountsChanged()) return reportDecision(decided)!
+  if (deferDecision && !reusedTerminal) {
+    const rejected = selectionReject(a.spec, originalArgs, retryRepo, !!a.task, continuation)
+    if (rejected) {
+      err(`거부: ${rejected}`)
+      return 1
+    }
+  }
   const remoteSelector = remoteSelectorOf(passthru)
   const local = remoteSelector
     ? remoteSelector.option === '--environment' && remoteSelector.args[1] === 'local'
     : !process.env.ORCA_PAIRING_CODE && (!process.env.ORCA_ENVIRONMENT || process.env.ORCA_ENVIRONMENT === 'local')
   const projectDirs = a.worktree ? [retryRepo, a.worktree.replace(/^path:/, '')] : [retryRepo]
-  if (!decided.reject && !launchEnvironmentReady(passthru, remoteSelector, projectDirs)) {
-    reportDecision()
+  if (decided && !decided.reject && !launchEnvironmentReady(passthru, remoteSelector, projectDirs)) {
+    reportDecision(decided)
     return 1
   }
   if (passthru.includes('--terminal')) {
@@ -1632,8 +1698,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     return 0
   }
   // 번호와 워크트리를 만들기 직전에 다시 조회한다. 준비 중 계정이 바뀌었으면 새 계정으로 한도를 읽는다.
-  if (decided.reject || decided.accountsChanged()) {
-    decided = decide()
+  if (decided && (decided.reject || decided.accountsChanged())) {
+    decided = decide(a.preflight ? selectedFor(saved) : undefined)
     if (decided.accountsChanged()) {
       const message = '거부: Orca 의 선택 계정이 검사 중 계속 바뀌었다. 선택한 뒤 다시 띄운다'
       if (short()) out(message)
@@ -1641,21 +1707,15 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       return 1
     }
   }
-  const decisionStop = reportDecision()
-  if (decisionStop !== null) return decisionStop
-  const { limitOverride, generation } = decided
-  if (decided !== firstDecision && !launchEnvironmentReady(passthru, remoteSelector, projectDirs)) return 1
-  const checkPath = !passthru.includes('--terminal') && passValue(passthru, '--agent') !== 'claude'
+  if (decided) {
+    const decisionStop = reportDecision(decided)
+    if (decisionStop !== null) return decisionStop
+    if (decided !== firstDecision && !launchEnvironmentReady(passthru, remoteSelector, projectDirs)) return 1
+  }
   // --preflight 는 0~1-1 의 거부만 보고 끝낸다. 지시서, 워크트리, Orca 를 바꾸지 않는다(relaunch-worker 가 옛 worker 를 abandon 하기 전에 부른다)
   if (a.preflight) {
     out('PREFLIGHT-OK')
     return 0
-  }
-  // 띄우기 판정에서 읽은 한도를 주기 기록에 더한다(lib/usage/limit-cycles.ts). 실패해도 띄우기를 계속한다
-  try {
-    recordLimitCycles(retryRepo, decided.limitReadings())
-  } catch (e) {
-    err(`LIMIT-CYCLES-FAIL ${(e as Error).message}`)
   }
 
   // 보드 항목의 이슈를 worker 시작 전에 만들거나 지시서의 이슈 줄로 붙이고 맡는다(lib/board/issues.ts, docs/features/issue-tracking/design.md 의 "띄우기의 순서").
@@ -1722,7 +1782,6 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   const commandWarning = coordinatorCommandWarning(specText)
   if (commandWarning) err(`경고: ${a.spec}:${commandWarning.no}: ${commandWarning.command} 명령은 worker 가 직접 실행하지 않는다. 명령과 대상을 ask 로 코디네이터에게 보낸다고 허락 줄에 적는다`)
   const autoStep = autoStepNumberOf(specText)
-  const candidateOverride = limitOverride ?? candidateOverrideOf(specText)
   const reviewPr = reviewPrOfSpec(specText)
   let verifyTarget: ReturnType<typeof verifyTargetOfSpec>
   try {
@@ -1773,91 +1832,170 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   }
 
   const repo = a.repo || mainCheckout(worktree)
-  // 원격 환경의 worker 는 다른 서버의 셸에서 떠서 이 머신의 경로를 박은 훅 폴더를 쓰지 못한다
-  if (remoteSelector) out('COMMIT-CHECK-SKIP 원격 환경의 worker 라 걸지 않는다')
-  else if (!commitCheck) {
-    // 저장소가 끈 것은 알릴 문제가 아니라 진행 줄로만 남긴다. 앞서 건 것이 있으면 푼다
-    const removed = removeCommitCheck(worktree)
-    if (removed.status === 'failed') out(`COMMIT-CHECK-FAIL 앞서 건 훅을 풀지 못했다: ${removed.reason}`)
-    else out(`한국어 커밋 검사를 걸지 않는다: 설정 worker.commit_check 가 false 다${removed.status === 'removed' ? '. 앞서 건 훅을 풀었다' : ''}`)
-  } else {
-    const check = installCommitCheck(worktree)
-    if (check.status === 'set') out(`한국어 커밋 검사를 걸었다: ${check.hooks}`)
-    else if (check.status === 'failed') out(`COMMIT-CHECK-FAIL ${check.reason}`)
-    else if (!check.quiet) out(`COMMIT-CHECK-SKIP ${check.reason}`)
-  }
-
-  const agent = passValue(passthru, '--agent')
-  const codex = agent === 'codex' || (reusedTerminal && priorSelection?.agent === 'codex')
-  if (agent === 'codex') {
-    const ssh = configureSshAgent(worktree, process.env.SSH_AUTH_SOCK)
-    if (ssh.status === 'set') out(`SSH-AGENT 워크트리 core.sshCommand 를 설정했다: ${ssh.command}`)
-    else if (ssh.status === 'failed') err(`경고: ssh-agent 설정을 건너뛴다. ${ssh.reason}`)
-    else if (ssh.reason.startsWith('core.sshCommand')) err(`SSH-AGENT 건너뜀: ${ssh.reason}`)
-  }
-  let sshInstruction = ''
-  if (codex && local) {
-    const shellSsh = configureShellSshAgent(worktree, process.env.SSH_AUTH_SOCK)
-    if (shellSsh.status === 'set') {
-      sshInstruction = `이 워크트리에서 허락된 일반 ssh 명령에는 \`${shellSsh.command} ssh …\` 꼴로 에이전트 소켓을 넘긴다.`
-      out(`SSH-AGENT-SHELL ${sshInstruction}`)
-    } else if (shellSsh.status === 'failed') err(`SSH-AGENT-SHELL-FAIL ${shellSsh.reason}`)
-  }
-
-  if (reviewPr !== null || verifyTarget !== null) {
-    let stopped: number | null
-    try {
-      stopped = reviewPr !== null ? await prepareReview(worktree, repo, reviewPr, execute) : await prepareVerify(worktree, repo, verifyTarget as NonNullable<typeof verifyTarget>, execute)
-    } catch (e) {
-      if (!(e instanceof ConfigError)) throw e
-      err(`launch-worker: ${e.message}`)
-      stopped = 2
-    }
-    if (stopped !== null) {
-      err(`워크트리는 남아 있다: ${worktree}`)
-      return stopped
-    }
-  }
-  let workerSpecLine = firstLine.line.trim()
-  if (sshInstruction) workerSpecLine += ` ${sshInstruction}`
-  if (preparedIssue.issue) workerSpecLine += ` ${issueLine(preparedIssue.issue)}`
-  if (passValue(passthru, '--agent') === 'claude' || (reusedTerminal && priorSelection?.agent === 'claude')) {
-    workerSpecLine = copiedWorkerSpecLine(workerSpecLine, a.spec, repo, worktree, (message) => err(`경고: ${message}`))
-  }
-  if (passValue(passthru, '--agent') === 'grok') {
-    const rules = grokRules(worktree)
-    workerSpecLine += rules.line
-    if (rules.warning) err(`경고: ${rules.warning}`)
-  }
-  const artifacts = artifactInstruction(specText, repo, worktree, artifactBoardId(repo, specText, worktree, a.name))
-  if (artifacts) workerSpecLine += ` ${artifacts}`
-  // 핸들러는 base 를 브랜치 이름으로 받는다. --base origin/main 으로 불러도 defaultBase 와 같은 꼴(main)로 넘긴다
-  const ctx: FireContext = { repo, base: (a.base || defaultBase(repo) || '').replace(/^origin\//, ''), run: a.run || null }
   const branchOut = git(worktree, ['branch', '--show-current'])
-  const common = {
-    branch: (branchOut.code === 0 && branchOut.stdout.trim()) || null,
-    agent: passValue(passthru, '--agent'),
-    model: passValue(passthru, '--model'),
-    effort: passValue(passthru, '--effort'),
-  }
-  const worker = { worktree: resolve(worktree), spec: resolve(a.spec) }
-
-  // 원격 환경이면 이 머신의 PATH 가 아니라 원격 머신에서 orch 와 node 를 찾는지 본다. 확인하지 못하면(연결 문제) 막지 않고 경고만 낸다
-  if (checkPath && remoteSelector) {
-    const callRemote = (args: string[], timeoutMs?: number): Promise<RunResult> => execute([orcaBin(), ...args], { timeoutMs })
-    const probed = await remoteOrchProbe(remoteSelector, worktree, callRemote)
-    if (probed.kind === 'missing') {
-      err(
-        `거부: 원격 환경(${remoteSelector.option} ${remoteSelector.args[1]})의 worker 터미널 PATH 에서 ${probed.names.join(', ')} 를 찾지 못했다. 지시서가 \`orch …\` 로만 부르므로 worker 가 첫 명령에서 막힌다`,
-      )
-      err('그 머신에서 `orch doctor install-cli` 를 돌리고 ~/.local/bin 을 로그인 셸이 읽는 설정(zsh 는 ~/.zshenv)의 PATH 에 둔다. node 가 없으면 그 머신에 설치한다')
-      err(`워크트리는 남아 있다: ${worktree}`)
-      return 1
+  const specBranch = launchBranch(specText)
+  const branch = (branchOut.code === 0 && branchOut.stdout.trim()) || ('branch' in specBranch && (reviewPr !== null || verifyTarget !== null) ? specBranch.branch : null)
+  let assignment: AssignmentClaim | undefined
+  let startInvoked = false
+  let alreadyClaimed = false
+  const releaseUnstarted = async () => {
+    if (!assignment) return
+    try {
+      await settleAssignment(repo, assignment, { task: null, dispatch: null, startedAt: null })
+      assignment = undefined
+    } catch (error) {
+      err(`launch-worker: 최초 배정의 시작 실패를 기록하지 못했다: ${(error as Error).message}`)
     }
-    if (probed.kind === 'unknown') err(`경고: 원격 PATH 에서 orch 를 찾는지 확인하지 못해 그대로 띄운다. ${probed.reason}`)
   }
   let started = false
   try {
+    if (branch && (!reusedTerminal || previous)) {
+      const reviewRow = reviewPr !== null || selection?.row === 'review' || selection?.row === 'security-review'
+      const reviewEligible = !baselineReason && policy.candidates.length && reviewRow ? reviewChallenger(repo, reviewPr, selection?.row ?? null) : null
+      const risky = riskyWord(specText)
+      try {
+        const claimed = await claimAssignment(
+          repo,
+          {
+            spec: a.spec,
+            text: specText,
+            worktree,
+            branch,
+            task: a.task || null,
+            previous,
+            boardItem: preparedIssue.item,
+            at: new Date().toISOString(),
+          },
+          (input) =>
+            policy.select({
+              reason: baselineReason ?? (!input.bucket ? 'input_unverified' : undefined),
+              eligible: (worker) => !(risky && worker.agent === 'grok') && (!reviewEligible || reviewEligible(worker)),
+              random,
+            }),
+        )
+        if (claimed === 'pending') {
+          alreadyClaimed = true
+          err('최초 배정의 시작이 확인 중이거나 이미 시작했다. Orca 실행과 이력을 먼저 확인한다')
+          return 1
+        }
+        assignment = claimed
+      } catch (error) {
+        err(`launch-worker: 최초 배정 기록을 쓰지 못해 크기 없이 시작한다: ${(error as Error).message}`)
+      }
+    }
+    const allocation = assignment?.allocation
+    const selected = selectedFor(allocation)
+    if (!decided || (selected && !sameCandidate(selected, requested))) {
+      decided = decide(selected)
+      if (decided.accountsChanged()) {
+        decided = decide(selected)
+        if (decided.accountsChanged()) {
+          err('거부: Orca 의 선택 계정이 검사 중 계속 바뀌었다. 선택한 뒤 다시 띄운다')
+          return 1
+        }
+      }
+      const decisionStop = reportDecision(decided)
+      if (decisionStop !== null) return decisionStop
+      if (!launchEnvironmentReady(passthru, remoteSelector, [...projectDirs, worktree])) return 1
+    }
+    const settings = decided
+    const { limitOverride, generation } = settings
+    const candidateOverride = limitOverride ?? candidateOverrideOf(specText)
+    const selectionChanges = [
+      ...(reusedTerminal && allocation ? ['terminal_reused'] : []),
+      ...(!reusedTerminal && allocation && !selected && !sameCandidate(requested, allocation.selected) ? ['explicit_selection'] : []),
+      ...(limitOverride ? [limitOverride.reason] : []),
+      ...(generation && generation.from !== generation.to ? [generation.reason] : []),
+    ]
+    const requireActualModel = !!allocation
+    const checkPath = !reusedTerminal && passValue(passthru, '--agent') !== 'claude'
+    try {
+      recordLimitCycles(repo, settings.limitReadings())
+    } catch (e) {
+      err(`LIMIT-CYCLES-FAIL ${(e as Error).message}`)
+    }
+    // 원격 환경의 worker 는 다른 서버의 셸에서 떠서 이 머신의 경로를 박은 훅 폴더를 쓰지 못한다
+    if (remoteSelector) out('COMMIT-CHECK-SKIP 원격 환경의 worker 라 걸지 않는다')
+    else if (!commitCheck) {
+      // 저장소가 끈 것은 알릴 문제가 아니라 진행 줄로만 남긴다. 앞서 건 것이 있으면 푼다
+      const removed = removeCommitCheck(worktree)
+      if (removed.status === 'failed') out(`COMMIT-CHECK-FAIL 앞서 건 훅을 풀지 못했다: ${removed.reason}`)
+      else out(`한국어 커밋 검사를 걸지 않는다: 설정 worker.commit_check 가 false 다${removed.status === 'removed' ? '. 앞서 건 훅을 풀었다' : ''}`)
+    } else {
+      const check = installCommitCheck(worktree)
+      if (check.status === 'set') out(`한국어 커밋 검사를 걸었다: ${check.hooks}`)
+      else if (check.status === 'failed') out(`COMMIT-CHECK-FAIL ${check.reason}`)
+      else if (!check.quiet) out(`COMMIT-CHECK-SKIP ${check.reason}`)
+    }
+
+    const agent = passValue(passthru, '--agent')
+    const codex = agent === 'codex' || (reusedTerminal && priorSelection?.agent === 'codex')
+    if (agent === 'codex') {
+      const ssh = configureSshAgent(worktree, process.env.SSH_AUTH_SOCK)
+      if (ssh.status === 'set') out(`SSH-AGENT 워크트리 core.sshCommand 를 설정했다: ${ssh.command}`)
+      else if (ssh.status === 'failed') err(`경고: ssh-agent 설정을 건너뛴다. ${ssh.reason}`)
+      else if (ssh.reason.startsWith('core.sshCommand')) err(`SSH-AGENT 건너뜀: ${ssh.reason}`)
+    }
+    let sshInstruction = ''
+    if (codex && local) {
+      const shellSsh = configureShellSshAgent(worktree, process.env.SSH_AUTH_SOCK)
+      if (shellSsh.status === 'set') {
+        sshInstruction = `이 워크트리에서 허락된 일반 ssh 명령에는 \`${shellSsh.command} ssh …\` 꼴로 에이전트 소켓을 넘긴다.`
+        out(`SSH-AGENT-SHELL ${sshInstruction}`)
+      } else if (shellSsh.status === 'failed') err(`SSH-AGENT-SHELL-FAIL ${shellSsh.reason}`)
+    }
+
+    if (reviewPr !== null || verifyTarget !== null) {
+      let stopped: number | null
+      try {
+        stopped = reviewPr !== null ? await prepareReview(worktree, repo, reviewPr, execute) : await prepareVerify(worktree, repo, verifyTarget as NonNullable<typeof verifyTarget>, execute)
+      } catch (e) {
+        if (!(e instanceof ConfigError)) throw e
+        err(`launch-worker: ${e.message}`)
+        stopped = 2
+      }
+      if (stopped !== null) {
+        err(`워크트리는 남아 있다: ${worktree}`)
+        return stopped
+      }
+    }
+    let workerSpecLine = firstLine.line.trim()
+    if (sshInstruction) workerSpecLine += ` ${sshInstruction}`
+    if (preparedIssue.issue) workerSpecLine += ` ${issueLine(preparedIssue.issue)}`
+    if (passValue(passthru, '--agent') === 'claude' || (reusedTerminal && priorSelection?.agent === 'claude')) {
+      workerSpecLine = copiedWorkerSpecLine(workerSpecLine, a.spec, repo, worktree, (message) => err(`경고: ${message}`))
+    }
+    if (passValue(passthru, '--agent') === 'grok') {
+      const rules = grokRules(worktree)
+      workerSpecLine += rules.line
+      if (rules.warning) err(`경고: ${rules.warning}`)
+    }
+    const artifacts = artifactInstruction(specText, repo, worktree, artifactBoardId(repo, specText, worktree, a.name))
+    if (artifacts) workerSpecLine += ` ${artifacts}`
+    // 핸들러는 base 를 브랜치 이름으로 받는다. --base origin/main 으로 불러도 defaultBase 와 같은 꼴(main)로 넘긴다
+    const ctx: FireContext = { repo, base: (a.base || defaultBase(repo) || '').replace(/^origin\//, ''), run: a.run || null }
+    const common = {
+      branch,
+      agent: passValue(passthru, '--agent'),
+      model: passValue(passthru, '--model'),
+      effort: passValue(passthru, '--effort'),
+    }
+    const worker = { worktree: resolve(worktree), spec: resolve(a.spec) }
+
+    // 원격 환경이면 이 머신의 PATH 가 아니라 원격 머신에서 orch 와 node 를 찾는지 본다. 확인하지 못하면(연결 문제) 막지 않고 경고만 낸다
+    if (checkPath && remoteSelector) {
+      const callRemote = (args: string[], timeoutMs?: number): Promise<RunResult> => execute([orcaBin(), ...args], { timeoutMs })
+      const probed = await remoteOrchProbe(remoteSelector, worktree, callRemote)
+      if (probed.kind === 'missing') {
+        err(
+          `거부: 원격 환경(${remoteSelector.option} ${remoteSelector.args[1]})의 worker 터미널 PATH 에서 ${probed.names.join(', ')} 를 찾지 못했다. 지시서가 \`orch …\` 로만 부르므로 worker 가 첫 명령에서 막힌다`,
+        )
+        err('그 머신에서 `orch doctor install-cli` 를 돌리고 ~/.local/bin 을 로그인 셸이 읽는 설정(zsh 는 ~/.zshenv)의 PATH 에 둔다. node 가 없으면 그 머신에 설치한다')
+        err(`워크트리는 남아 있다: ${worktree}`)
+        return 1
+      }
+      if (probed.kind === 'unknown') err(`경고: 원격 PATH 에서 orch 를 찾는지 확인하지 못해 그대로 띄운다. ${probed.reason}`)
+    }
     const before = await fire('before-launch', { worker: { task: a.task || null, dispatch: null, terminal: passValue(passthru, '--terminal'), ...worker }, ...common }, ctx)
     if (before.result !== 'pass' && before.result !== 'none') {
       err(`before-launch 가 ${before.result} 로 끝나 worker 를 띄우지 않는다`)
@@ -1875,17 +2013,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     }
     err(`Orca 가 워크트리를 알아보기까지 ${secondsText(waited)}초 기다렸다`)
 
-    let assignment: AssignmentClaim | undefined
     let snapshot = ''
-    const releaseUnstarted = async () => {
-      if (!assignment) return
-      try {
-        await settleAssignment(repo, assignment, { task: null, dispatch: null, startedAt: null })
-        assignment = undefined
-      } catch (error) {
-        err(`launch-worker: 최초 배정의 시작 실패를 기록하지 못했다: ${(error as Error).message}`)
-      }
-    }
     const start = async (args: string[]): Promise<RunResult> => {
       const stop = (stderr: string): RunResult => {
         err(stderr)
@@ -1894,35 +2022,17 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       const accountChanged = () => stop(`Orca 의 선택 계정이 준비 중 바뀌었다. 남은 워크트리 ${worktree} 로 다시 띄운다`)
       const prepareReviewLaunch = reviewPr !== null && !reusedTerminal
       if (prepareReviewLaunch) {
-        if (decided.accountsChanged()) return accountChanged()
+        if (settings.accountsChanged()) return accountChanged()
         try {
           writeReviewLaunch(worktree, repo, reviewPr, limitOverride?.agent ?? null)
         } catch {
           return stop(`리뷰 실행 정보를 저장하지 못했다. 남은 워크트리 ${worktree} 로 다시 띄운다`)
         }
         // 원격 PR 을 조회하는 동안 사용자 선택이 바뀔 수 있다.
-        if (limitOverride && decided.accountsChanged()) return accountChanged()
-      }
-      if (common.branch) {
-        try {
-          const claimed = await claimAssignment(repo, {
-            spec: a.spec,
-            text: specText,
-            worktree,
-            branch: common.branch,
-            task: a.task || null,
-            previous: a.continuedFrom || retryDispatch || (sameSpec ? terminalLaunch?.dispatch : null) || null,
-            boardItem: preparedIssue.item,
-            at: new Date().toISOString(),
-          })
-          if (claimed === 'pending') return stop('최초 배정의 시작이 확인 중이거나 이미 시작했다. Orca 실행과 이력을 먼저 확인한다')
-          assignment = claimed
-        } catch (error) {
-          err(`launch-worker: 최초 배정 기록을 쓰지 못해 크기 없이 시작한다: ${(error as Error).message}`)
-        }
+        if (limitOverride && settings.accountsChanged()) return accountChanged()
       }
       try {
-        if (!prepareReviewLaunch && decided.accountsChanged()) {
+        if (!prepareReviewLaunch && settings.accountsChanged()) {
           await releaseUnstarted()
           return accountChanged()
         }
@@ -1934,13 +2044,14 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       }
       // 대기열 루프가 판정 줄 없이 끝난 실행에서 이 워크트리의 dispatch 를 조회하는 표지다(loop/steps/launch-queue.ts 의 「판정 줄 없는 끝」)
       err(`${START_CALL} ${worktree}`)
+      startInvoked = true
       let result = await call(['orchestration', 'worker-start', ...args, '--json'], LONG_MS)
       // 워크트리 선택이 거절된 경우만 같은 소유권으로 한 번 다시 시도한다.
       if (startRefusal(result, a.task || null) === 'selector_not_found') {
         err(`worker-start 가 selector_not_found 로 끝나 ${secondsText(wtPoll)}초 뒤 한 번 다시 부른다`)
         try {
           await sleep(wtPoll * 1000)
-          if (decided.accountsChanged()) {
+          if (settings.accountsChanged()) {
             await releaseUnstarted()
             return accountChanged()
           }
@@ -1953,16 +2064,10 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       if (startRefusal(result, a.task || null)) await releaseUnstarted()
       out(result.stdout + result.stderr)
       // 짧은 출력은 worker-start JSON 을 내지 않는다. 코디네이터가 고른 값과 대조하는 launch.effective 만 판정 줄로 남긴다(references/launch.md 「띄운 직후 확인」)
-      if (result.code === 0 && (candidateOverride || generation)) {
-        let effective = {}
-        try {
-          const value = JSON.parse(result.stdout)?.result?.launch?.effective
-          if (value && typeof value === 'object' && !Array.isArray(value)) effective = value
-        } catch {
-          /* receipt 가 손상돼도 후보 밖 이유는 남긴다 */
-        }
+      if (result.code === 0 && (candidateOverride || generation || (selected && !sameCandidate(selected, requested)))) {
+        const effective = effectiveOf(result.stdout)
         out(
-          `LAUNCH-EFFECTIVE ${JSON.stringify({ ...(limitOverride ? candidateOf(passthru) : {}), ...effective, ...(candidateOverride ? { candidateOverride } : {}), ...(generation ? { generation } : {}) })}`,
+          `LAUNCH-EFFECTIVE ${JSON.stringify({ ...(limitOverride && allocation?.kind !== 'challenger' ? candidateOf(passthru) : {}), ...effective, ...(candidateOverride ? { candidateOverride } : {}), ...(generation ? { generation } : {}) })}`,
         )
       } else if (short() && result.code === 0) out(`LAUNCH-EFFECTIVE ${jget(result.stdout, 'launch.effective') || '-'}`)
       // 실패한 시작의 receipt(failedStage, 남은 자원, request id)는 다시 불러 볼 수 없다. 다시 부르면 Task 가 하나 더 생긴다.
@@ -2050,14 +2155,15 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     // 시작 확인이 늦어도 worker 가 끝났다고 단정할 수 없다. 그대로 두고 코디네이터에게 멈춤만 알린다.
     // 사람 대기와 시작 실패는 단계를 보지 않는다. 성공으로 알리지 않는 것은 멈춤과 같다
     const stalled = !!waiting || startFailed || (a.watch > 0 && !(await watch(dispatch)))
-    let workId: string | undefined
+    let settled = false
+    const workId = assignment?.work_id
     if (assignment && !result.timedOut && (!stalled || startFailed)) {
       try {
-        workId = await settleAssignment(repo, assignment, {
+        settled = !!(await settleAssignment(repo, assignment, {
           task: task || null,
           dispatch,
           startedAt: stalled ? null : new Date(launchedAt).toISOString(),
-        })
+        }))
       } catch (error) {
         err(`launch-worker: 최초 배정의 시작을 기록하지 못했다: ${(error as Error).message}`)
       }
@@ -2077,24 +2183,35 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       )
     }
     const text = specText
-    let effective: Effective | null = null
-    try {
-      const value = JSON.parse(result.stdout)?.result?.launch?.effective
-      if (value && typeof value === 'object' && !Array.isArray(value)) effective = value
-    } catch {
-      /* receipt 를 읽지 못하면 실행 설정은 null 로 기록한다 */
+    const reused = passValue(passthru, '--terminal')
+    const inherited = reused ? (terminalLaunch ?? retryLaunch) : null
+    let effective = effectiveOf(result.stdout)
+    if (requireActualModel && !effective?.model && !stalled) {
+      if (!lastShow) lastShow = (await call(['orchestration', 'worker-show', '--dispatch', dispatch, '--json']).catch(() => ({ stdout: '' }))).stdout
+      const observed = effectiveOf(lastShow)
+      if (observed?.model) effective = { ...effective, ...observed }
+      else if (reused && !inherited?.effective?.model_unverified && inherited?.effective?.model) {
+        const { agent, model, modelId, effort } = inherited.effective
+        effective = { ...effective, agent, model, modelId, effort }
+      }
     }
-    if (candidateOverride) effective = { ...(limitOverride ? candidateOf(passthru) : {}), ...effective, candidateOverride }
+    if (candidateOverride) effective = { ...(limitOverride && !requireActualModel ? candidateOf(passthru) : {}), ...effective, candidateOverride }
     // Claude 를 계열 이름으로 띄웠으면 worker 세션 기록에서 실제 모델 ID 를 읽어 남긴다(머리 주석의 「0-0-1」).
     // 세대를 바꾼 띄우기뿐 아니라 지시서가 처음부터 계열 이름(`--model opus`)이거나 모델을 주지 않은 띄우기도 읽는다.
     // 예전에는 세대를 바꾼 때만 읽어 계열 이름으로 띄운 기록의 모델이 `opus` 로 남고 가격을 찾지 못했다(2026-11-28)
     const claude = passValue(passthru, '--agent') === 'claude'
     const familyOnly = claude && (!passValue(passthru, '--model') || parseModel(passValue(passthru, '--model'))?.generation === null)
-    const modelId = !stalled && ((claude && generation) || familyOnly) ? await claudeModelId(worktree, launchedAt) : null
+    const modelId = !stalled && (familyOnly || (claude && (generation || (requireActualModel && !effective?.model)))) ? await claudeModelId(worktree, launchedAt) : null
     if (generation) effective = { ...effective, generation, ...(claude ? { modelId } : {}) }
-    else if (familyOnly) effective = { ...effective, modelId }
-    const reused = passValue(passthru, '--terminal')
-    const inherited = reused ? (terminalLaunch ?? retryLaunch) : null
+    else if (familyOnly || modelId) effective = { ...effective, modelId }
+    if ((allocation && (!effective?.model || !sameCandidate(candidateOf(passthru), requested))) || selectionChanges.length) {
+      effective = {
+        ...effective,
+        ...(allocation ? { requested } : {}),
+        ...(selectionChanges.length ? { selection_changes: selectionChanges } : {}),
+        ...(requireActualModel && !effective?.model && !effective?.modelId ? { model_unverified: true as const } : {}),
+      }
+    }
     const launch = {
       main_guard: priorSelection?.main_guard ?? (priorSelection || mainGuard.worktrees ? { ...mainGuard.stamp, main: null } : mainGuard.stamp),
       ...(mainGuard.reason ? { not_main: mainGuard.reason } : {}),
@@ -2115,7 +2232,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       effective,
       experiment: experimentOf(text)?.name ?? null,
       // 띄울 때 고른 계정 id. 시스템 기본 계정은 system-default 다. 모르면 칸을 두지 않는다. 같은 터미널을 다시 쓰면 앞 기록의 값이다
-      ...accountField(reused ? (inherited?.account ?? null) : decided.accountOf(common.agent)),
+      ...accountField(reused ? (inherited?.account ?? null) : settings.accountOf(common.agent)),
       ...(gate.acked ? { lint_ack: gate.acked } : {}),
     }
     try {
@@ -2135,7 +2252,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       recommended,
       ...(a.origin ? { origin: a.origin } : {}),
     }
-    if (stalled && assignment && (!startFailed || result.timedOut)) {
+    if (!settled && assignment) {
       try {
         await rememberAssignmentReceipt(repo, assignment, { ...historyRow, at: new Date(launchedAt).toISOString() })
       } catch (error) {
@@ -2183,9 +2300,11 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     }
     return stalled ? 1 : 0
   } finally {
-    if (created && !started) {
+    if (!startInvoked) await releaseUnstarted()
+    if (created && !started && !alreadyClaimed) {
       const hint = ['node', '--disable-warning=ExperimentalWarning', scriptPath('launch-worker'), '--spec', a.spec, '--worktree', worktree]
-      hint.push(...(a.run ? ['--run', a.run] : []), '--', ...passthru)
+      const split = argv.indexOf('--')
+      hint.push(...(a.run ? ['--run', a.run] : []), ...(split < 0 ? [] : argv.slice(split)))
       err(
         `워크트리는 남아 있다: ${worktree}\n같은 --name 으로 다시 부르면 make-worktree 가 거부한다. ` + `이어 띄우려면 --repo/--name/--base 대신 --worktree 를 준다:\n  ${hint.map(shQuote).join(' ')}`,
       )

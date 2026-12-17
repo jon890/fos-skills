@@ -29,6 +29,9 @@ import {
   withWorldGit,
 } from '../../tests/helpers/launch-worker-world.ts'
 import type { Launch } from '../../tests/helpers/launch-worker-world.ts'
+import { MemoryGitHub } from '../../tests/fixtures/github-memory-model.ts'
+import { withGitHub } from '../lib/github/port.ts'
+import { reviewChallenger } from './launch-worker.ts'
 
 useLaunchWorld()
 
@@ -74,6 +77,33 @@ describe('리뷰 worker 준비', () => {
   function launchReview(): Promise<Launch> {
     return launch(['--repo', proj, '--name', 'review-pr-5', '--', ...CLAUDE])
   }
+
+  test('리뷰 도전자는 구현 제공자를 확인하고 리뷰 행에서 허용하는 다른 제공자로 제한한다', () => {
+    const gh = new MemoryGitHub()
+    gh.state.prs[5] = { headRefName: 'feat/impl', url: 'https://github.com/o/r/pull/5' }
+    const codex = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }
+    const sonnet = { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'high' }
+    const eligible = (row: string) => withGitHub(gh, () => withWorldGit(() => reviewChallenger(proj, 5, row)))
+    assert.equal(eligible('review')(codex), false)
+    recordHistory(proj, {
+      dispatch: 'ctx_impl',
+      task: 'task_impl',
+      run: null,
+      terminal: null,
+      at: '2026-11-20T00:00:00.000Z',
+      branch: 'feat/impl',
+      worktree,
+      spec,
+      title: '구현',
+      ...codex,
+      effective: sonnet,
+      row: 'impl-explore',
+      retry_of: null,
+    })
+    assert.equal(eligible('review')(codex), true)
+    assert.equal(eligible('review')(sonnet), false)
+    assert.equal(eligible('security-review')(codex), false)
+  })
 
   test('리뷰 PR 줄이 있으면 워크트리를 PR head 에 detached 로 두고 공유 저장소에 pr-N 브랜치를 만들지 않는다', async () => {
     reviewSpec(5)
@@ -150,15 +180,13 @@ describe('리뷰 worker 준비', () => {
     // 워크트리가 origin/main 위에 만들어져 이미 그 커밋이어도 브랜치에서 떼어 detached 로 둔다
     assert.match(ok.stdout, new RegExp(`^VERIFY-CHECKOUT feat/impl ${base}$`, 'm'))
     assert.equal(git('-C', reviewWt, 'branch', '--show-current'), '')
-    git('-C', proj, 'worktree', 'remove', '--force', reviewWt)
-    git('-C', proj, 'branch', '-D', 'review/pr-5')
     state({ next_ids: ['ctx_2'], dispatches: { ctx_2: shown('input_accepted') } })
     verifySpec(`\`main\` ${prHead}`)
-    const off = await launchReview()
+    const off = await launch(['--repo', proj, '--task', 'task_1', '--', ...CLAUDE])
     assert.equal(off.code, 1, both(off))
     assert.match(off.stderr, new RegExp(`검증 대상 커밋 ${prHead} 이 main 에 없다`))
     verifySpec('feat/impl 그리고 더')
-    const bad = await launch(['--repo', proj, '--name', 'verify-bad', '--', ...CLAUDE])
+    const bad = await launch(['--repo', proj, '--task', 'task_1', '--', ...CLAUDE])
     assert.equal(bad.code, 2, both(bad))
     assert.match(bad.stdout + bad.stderr, /거부: 검증 대상 줄은/)
   })
@@ -226,7 +254,7 @@ describe('리뷰 worker 준비', () => {
     })
     assert.equal((await launchReview()).code, 0)
     state({ next_ids: ['ctx_2'], dispatches: { ctx_2: shown('input_accepted') } })
-    const r = await launch(['--worktree', reviewWt, '--', ...CLAUDE])
+    const r = await launch(['--repo', proj, '--task', 'task_1', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
     assert.match(r.stdout, new RegExp(`^REVIEW-CHECKOUT #5 ${prHead} 이미 준비됨$`, 'm'))
     assert.deepEqual(readFileSync(seen, 'utf8').trim().split('\n'), ['run'])

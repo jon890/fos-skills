@@ -38,6 +38,7 @@ import type { Got } from '../github/types.ts'
 import { observeFollowUps, type FollowUp, type FollowUpUpdate } from './routing-follow-up.ts'
 import { closedPrs, FIELDS, rateLimited } from './closed-prs.ts'
 import { restoreFirstInput, unmeasured, workAssignments, workLineage, type InputSize } from '../launch/work-assignment.ts'
+import type { RoutingAllocation } from './routing-challengers.ts'
 import { launchHistory, type LaunchHistory } from '../launch/launch-history.ts'
 import { orcaJson } from '../orca.ts'
 import { ensure, pathOf } from '../paths.ts'
@@ -79,6 +80,7 @@ export type RoutingRecord = {
     model: string | null
     effort: string | null
     effective: { agent: string | null; model: string | null; effort: string | null } | null
+    selection_changes?: string[]
     experiment: string | null
     row: string | null
     retry_of: string | null
@@ -99,6 +101,7 @@ export type RoutingRecord = {
     recommended?: { agent: string | null; model: string | null; effort: string | null } | null
   }>
   work_id?: string
+  allocation?: RoutingAllocation
   input_size?: InputSize
   redispatched?: boolean | null
   human_questions?: number | null
@@ -610,6 +613,18 @@ export function collectTokens(rows: LaunchHistory[], history: LaunchHistory[], e
 
 // 띄우기 이력 행의 이유와 1등. 머리 주석의 「이유와 1등」
 type Recommended = { agent: string | null; model: string | null; effort: string | null }
+
+export function routingSettings(row: LaunchHistory) {
+  const effective = row.effective
+  return {
+    agent: row.agent ?? null,
+    model: effective?.model_unverified ? null : (row.model ?? null),
+    effort: row.effort ?? null,
+    effective: effective ? { agent: effective.agent ?? null, model: effective.modelId ?? effective.model ?? null, effort: effective.effort ?? null } : null,
+    ...(effective?.selection_changes?.length ? { selection_changes: effective.selection_changes } : {}),
+  }
+}
+
 export function launchNote(row: LaunchHistory): { reason: string | null; recommended: Recommended | null } {
   const raw = row as LaunchHistory & { reason?: unknown; recommended?: unknown }
   const rec = raw.recommended as Partial<Recommended> | null | undefined
@@ -732,10 +747,7 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
     dispatches: rows.map((row) => ({
       dispatch: row.dispatch,
       at: row.at,
-      agent: row.agent ?? null,
-      model: row.model ?? null,
-      effort: row.effort ?? null,
-      effective: row.effective ? { agent: row.effective.agent ?? null, model: row.effective.modelId ?? row.effective.model ?? null, effort: row.effective.effort ?? null } : null,
+      ...routingSettings(row),
       experiment: row.experiment ?? null,
       row: row.row ?? null,
       retry_of: row.retry_of ?? null,
@@ -749,7 +761,7 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
       ...launchNote(row),
       ...extra.get(row.dispatch)!,
     })),
-    ...(linked && lineage.first && lineage.assignment ? { work_id: lineage.assignment.work_id } : {}),
+    ...(linked && lineage.first && lineage.assignment ? { work_id: lineage.assignment.work_id, ...(lineage.assignment.allocation ? { allocation: lineage.assignment.allocation } : {}) } : {}),
     input_size: firstInput,
     redispatched: linked && lineage.complete ? lineage.rows.length > 1 : null,
     human_questions:

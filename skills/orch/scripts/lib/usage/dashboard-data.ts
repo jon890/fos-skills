@@ -19,13 +19,13 @@ import { mainCheckout } from '../git.ts'
 import { orcaJson } from '../orca.ts'
 import { pathOf } from '../paths.ts'
 import { real } from '../fs.ts'
-import { launchNote, liveEvents, routingRecords, type RoutingRecord } from './routing-log.ts'
+import { launchNote, liveEvents, routingRecords, routingSettings, type RoutingRecord } from './routing-log.ts'
 import { launchHistory, type LaunchHistory } from '../launch/launch-history.ts'
 import { allLaunches, type Launch } from '../launch/launched.ts'
 import { combineCycles, isAccountCycle, readLimitCycles, type LimitCycle } from './limit-cycles.ts'
 import { readCodexFactor } from './codex-token-factor.ts'
 import { readModelPrices } from './model-prices.ts'
-import { workAssignments } from '../launch/work-assignment.ts'
+import { workAssignments, type WorkAssignment } from '../launch/work-assignment.ts'
 import { routingChallengers } from './routing-challengers.ts'
 import { readSelectionTable } from '../accounts/limit-table.ts'
 import { modelPolicies } from '../spec/selection.ts'
@@ -162,6 +162,7 @@ type RepoData = {
   cycles: Record<string, LimitCycle>
   factor: number | null
   hasRecords: boolean
+  assignments?: Map<string, WorkAssignment>
 }
 
 function loadRepo(repo: Repo): RepoData {
@@ -217,6 +218,14 @@ function loadRepo(repo: Repo): RepoData {
     }
     const state = pathOf('state', repo.path)
     const factor = readCodexFactor(repo.path)?.factor ?? null
+    let assignments: RepoData['assignments']
+    if (latest.size) {
+      try {
+        assignments = new Map(workAssignments(repo.path).map((assignment) => [assignment.work_id, assignment]))
+      } catch {
+        // 배정 기록을 못 읽어도 기존 작업 상세는 제공한다.
+      }
+    }
     return {
       repo,
       records,
@@ -227,6 +236,7 @@ function loadRepo(repo: Repo): RepoData {
       cycles: readLimitCycles(repo.path),
       factor,
       hasRecords: records.length > 0 || active.length > 0,
+      assignments,
     }
   })
 }
@@ -306,7 +316,9 @@ type Snapshot = ReturnType<typeof snapshot>
 // 진행 중인 작업을 기록 꼴로 만든다. 지금 닫혔다고 보고 지금까지 토큰을 dispatch 마다 읽는다.
 function activeRecord(d: RepoData, a: Active, ctx: Context, deadline: number, readDispatches: Map<LaunchHistory, RoutingRecord['dispatches'][number]>) {
   const now = ctx.now
-  const rows = [...a.rows].sort((x, y) => Date.parse(x.at) - Date.parse(y.at))
+  const workId = a.launch.work_id ?? a.rows.find((row) => row.dispatch === a.launch.dispatch)?.work_id
+  const assignment = workId ? d.assignments?.get(workId) : undefined
+  const rows = a.rows.filter((row) => !workId || row.work_id === workId || assignment?.dispatches.includes(row.dispatch)).sort((x, y) => Date.parse(x.at) - Date.parse(y.at))
   let pending = false
   const dispatches = rows.map((row, i) => {
     const read = readDispatches.get(row)
@@ -328,10 +340,7 @@ function activeRecord(d: RepoData, a: Active, ctx: Context, deadline: number, re
     const dispatch = {
       dispatch: row.dispatch,
       at: row.at,
-      agent: row.agent ?? null,
-      model: row.model ?? null,
-      effort: row.effort ?? null,
-      effective: row.effective ? { agent: row.effective.agent ?? null, model: row.effective.modelId ?? row.effective.model ?? null, effort: row.effective.effort ?? null } : null,
+      ...routingSettings(row),
       experiment: null,
       row: row.row ?? null,
       retry_of: row.retry_of ?? null,
@@ -354,6 +363,8 @@ function activeRecord(d: RepoData, a: Active, ctx: Context, deadline: number, re
     closed_at: new Date(now).toISOString(),
     outcome: 'closed',
     dispatches,
+    ...(workId ? { work_id: workId } : {}),
+    ...(assignment?.allocation ? { allocation: assignment.allocation } : {}),
     task_row: rows[0]?.row ?? null,
     size_grade: null,
     first_review: null,
@@ -722,12 +733,16 @@ export function taskCardsJson(s: Snapshot, ctx: Context, repo: string, period: P
 }
 
 function taskExecutions(record: RoutingRecord, s: Snapshot, ctx: Context, pending = false) {
-  return executionCosts(record, { factor: s.factor, prices: ctx.prices }).map(({ dispatch, cost }) => ({
-    dispatch: dispatch.dispatch,
-    worker: workerOf(dispatch),
-    cost: pending && cost.value === null && cost.reason === NO_TOKENS ? missing(READING) : cost,
-    reason: record.dispatches.find((d) => d === dispatch)?.reason ?? null,
-  }))
+  return executionCosts(record, { factor: s.factor, prices: ctx.prices }).map(({ dispatch, cost }) => {
+    const details = record.dispatches.find((entry) => entry === dispatch)
+    return {
+      dispatch: dispatch.dispatch,
+      worker: workerOf(dispatch),
+      cost: pending && cost.value === null && cost.reason === NO_TOKENS ? missing(READING) : cost,
+      reason: details?.reason ?? null,
+      ...(details?.selection_changes ? { selection_changes: details.selection_changes } : {}),
+    }
+  })
 }
 
 export function taskLogJson(s: Snapshot, repo: string, key: string, ctx?: Context, deadline?: number) {
@@ -750,6 +765,7 @@ export function taskLogJson(s: Snapshot, repo: string, key: string, ctx?: Contex
     return {
       steps,
       status: record.outcome,
+      ...(record.allocation ? { allocation: record.allocation } : {}),
       input_size: record.input_size ?? null,
       size: record.size ?? null,
       cost,
@@ -776,7 +792,15 @@ export function taskLogJson(s: Snapshot, repo: string, key: string, ctx?: Contex
   if (!active) return null
   const events = inRepo(d.repo, () => liveEvents(active.active.rows))
   const steps = timeline({ ...active.record, closed_at: null, merged_at: null, events })
-  return ctx ? { steps, status: 'active', executions: taskExecutions(active.record, s, ctx, active.pending), reason: reasonOf(active.record.dispatches) } : { steps }
+  return ctx
+    ? {
+        steps,
+        status: 'active',
+        ...(active.record.allocation ? { allocation: active.record.allocation } : {}),
+        executions: taskExecutions(active.record, s, ctx, active.pending),
+        reason: reasonOf(active.record.dispatches),
+      }
+    : { steps }
 }
 
 export function diagnosisJson(s: Snapshot, ctx: Context, repo: string, period: Period, deadline = Date.now() + 10_000) {

@@ -34,15 +34,15 @@ export type RoutingAllocation = {
 const key = (worker: Worker) => JSON.stringify([worker.agent, worker.model, worker.effort])
 
 export function challengerPolicy(row: string, configured: unknown, baseline: Worker) {
-  const approvedKeys = new Set(routingChallengers(row).map(key))
+  const approved = routingChallengers(row)
   const config = ROUTING.challengers.form(configured)
   const active = config.ok && Object.hasOwn(config.value, row) ? config.value[row] : []
-  const enabled = new Map(active.filter((candidate) => approvedKeys.has(key(candidate))).map((candidate) => [key(candidate), candidate]))
+  const activeKeys = new Set(active.map(key))
+  const enabled = approved.filter((candidate) => activeKeys.has(key(candidate)))
   const approvalVersion = createHash('sha256')
-    .update(JSON.stringify([row, [...approvedKeys].sort(), [...enabled.keys()].sort()]))
+    .update(JSON.stringify([row, approved.map(key), enabled.map(key)]))
     .digest('hex')
-  enabled.delete(key(baseline))
-  const candidates = [...enabled.values()]
+  const candidates = enabled.filter((candidate) => key(candidate) !== key(baseline))
   return {
     candidates,
     select({ reason, eligible, random = Math.random }: { reason?: string; eligible?: (worker: Worker) => boolean; random?: () => number } = {}): RoutingAllocation {

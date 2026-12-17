@@ -62,13 +62,14 @@ node export-only-skills/korean-check/scripts/check.ts --diff HEAD -- docs/data-s
 | `skills/orch/scripts/worker/launch-worker.ts` | 수정 |
 | `skills/orch/scripts/lib/launch/launched.ts` | 수정 |
 | `skills/orch/scripts/worker/launch-worker-launch.spec.ts` | 수정 |
-| `skills/orch/scripts/worker/launch-worker-functions.spec.ts` | 수정 |
+| `skills/orch/scripts/worker/launch-worker-checks.spec.ts` | 수정 |
 | `skills/orch/scripts/worker/launch-worker-review.spec.ts` | 수정 |
 | `skills/orch/scripts/lib/usage/routing-log.ts` | 수정 |
 | `skills/orch/scripts/lib/usage/dashboard-data.ts` | 수정 |
 | `skills/orch/scripts/lib/usage/routing-log.spec.ts` | 수정 |
-| `skills/orch/scripts/lib/usage/dashboard-data.spec.ts` | 수정 |
 | `docs/data-schema.md` | 수정 |
+| `docs/features/fair-model-compare/design.md` | 수정 |
+| `skills/orch/scripts/lib/usage/routing-challengers.ts` | 수정 |
 | `docs/features/worker-model-choice/spec.md` | 수정 |
 | `skills/orch/references/agent-selection.md` | 수정 |
 | `skills/orch/references/launch.md` | 수정 |

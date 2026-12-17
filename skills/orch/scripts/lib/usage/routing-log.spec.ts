@@ -624,6 +624,18 @@ test('이유와 1등이 없는 옛 이력은 두 칸을 null 로 남긴다', asy
   assert.equal(f.rows()[0].dispatches[0].recommended, null)
 })
 
+test('도전자 실행에서 실제 모델을 확인하지 못하면 종료 기록이 요청 모델로 비용을 귀속하지 않는다', async () => {
+  const requested = { agent: 'codex', model: 'gpt-6.3-astra', effort: 'medium' }
+  const dispatch = launch({ ...requested, effective: { requested, model_unverified: true, selection_changes: ['explicit_selection'] } })
+  writeFileSync(join(f.dir, '.orch/state/launch-history.jsonl'), JSON.stringify(dispatch) + '\n')
+  await recordRouting(f.dir, 7, 'merged')
+  const [record] = f.rows()
+  assert.equal(record.dispatches[0].model, null)
+  assert.equal(record.dispatches[0].effective?.model, null)
+  assert.deepEqual(record.dispatches[0].selection_changes, ['explicit_selection'])
+  assert.equal(record.allocation, undefined)
+})
+
 test('최초 실행 당시의 집계만 쓰고 결과 PR 크기를 따로 보존한다', async () => {
   f.history(
     launch({
