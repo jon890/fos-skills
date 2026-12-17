@@ -8,8 +8,9 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import type { Approval } from '../../core/approvals.ts'
-import { previewSha } from '../board/approvals.ts'
+import { applyAdd, type Approval } from '../../core/approvals.ts'
+import { readPayload, sha256 } from '../../core/knowledge-public.ts'
+import { previewSha, updateApprovals } from '../board/approvals.ts'
 import { readRequestStrict } from '../coordinator/requests.ts'
 import { withGitHub } from '../github/port.ts'
 import { type RunOptions, withRun } from '../proc.ts'
@@ -222,5 +223,73 @@ test('보낸 공개 후보가 받는 쪽 확인과 승인을 거쳐 PR 하나로
     assert.equal(found.code, 0)
     assert.match(found.lines[0], new RegExp(`^KNOWLEDGE-PUBLIC-HIT docs/knowledge/public/codex-리뷰-설정\\.md 확인 2026-12-11 커밋 ${pub.commit!.slice(0, 12)} `))
     assert.deepEqual(searchPublic(other, '미머지', () => {}).lines, [`KNOWLEDGE-PUBLIC-NONE 미머지 커밋 ${pub.commit!.slice(0, 12)}`])
+  })
+})
+
+test('추가 공개 묶음은 확인된 버전으로 고정하고 재전송에도 같은 공개 데이터를 쓴다', async () => {
+  await world(async () => {
+    const state = readKnowledgeState(sender)
+    state.days[DATE] = { candidates: {}, approved: { card: 'knowledge-' + DATE, version: 1 }, delivery: { id: 'knowledge-public-' + DATE + '-1', number: 7 }, run: 'first_run' }
+    writeState(sender, state)
+    const candidate = addCandidate(sender, { layer: '공개', topic: '공개 사용법', fact: '설정 메뉴를 연다', source: 'https://example.com/guide 확인', kind: '새 사실', from: '코디네이터', date: DATE })
+    assert.equal(bundleStep(sender, { now: NOW, mode: 'explicit', out: () => {} }), 0)
+    const key = DATE + '-2'
+    const card = 'knowledge-' + key
+    const current = readKnowledgeState(sender)
+    const day = current.days[key]
+    assert.ok(day.snapshot)
+    const html = join(sandbox, 'preview.html')
+    const content = readFileSync(join(sender, '.orch/previews', card, 'bundle.md'), 'utf8')
+    writeFileSync(html, content)
+    const hash = sha256(content)
+    const version = updateApprovals(sender, (file, now) => {
+      const next = applyAdd(
+        file,
+        { id: card, title: '지식 묶음', kind: 'post', run: 'run_a', terminal: null, preview: { path: html, sha256: hash }, item: null, step: null, then: null, real: null, command: null },
+        now,
+      )
+      assert.ok('entry' in next)
+      return { file: next.file, result: next.entry.version }
+    })
+    day.bindings = { [version]: { sha256: hash, snapshot: day.snapshot } }
+    writeState(sender, current)
+    const attempts: string[] = []
+    for (const [run, code] of [
+      ['run_a', 1],
+      ['run_b', 0],
+    ] as const) {
+      assert.equal(
+        await sendBundle(sender, {
+          card,
+          version,
+          run,
+          chat: true,
+          now: NOW,
+          out: () => {},
+          warn: () => {},
+          deps: {
+            findMain: () => ({ kind: 'main', run: 'receiving_run', terminal: 't', alive: [] }),
+            contextDir: () => fos,
+            deliver: (q) => {
+              assert.equal(q.run, 'run_a')
+              assert.equal(q.deliveryId, 'knowledge-public-' + key + '-chat')
+              attempts.push(readFileSync(q.bodyFile, 'utf8'))
+              return { number: code === 0 ? 8 : null, error: code === 0 ? null : '잠시 수신 불가' }
+            },
+          },
+        }),
+        code,
+      )
+    }
+    assert.equal(attempts[0], attempts[1])
+    const read = readPayload(attempts[1])
+    assert.ok(read.ok)
+    assert.equal(read.payload.bundle, key)
+    assert.deepEqual(
+      read.payload.candidates.map(({ id }) => id),
+      [candidate.id],
+    )
+    assert.equal(readKnowledgeState(sender).days[DATE].delivery?.number, 7)
+    assert.equal(readKnowledgeState(sender).days[key].delivery?.number, 8)
   })
 })

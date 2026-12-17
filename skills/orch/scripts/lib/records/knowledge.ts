@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { bundleKeyFromCard, parseBundleKey } from '../../core/knowledge-bundle-key.ts'
-import { applyCancel, latest } from '../../core/approvals.ts'
+import { applyCancel, latest, stateReason } from '../../core/approvals.ts'
 import { ConfigError } from '../../core/config.ts'
 import { DEFAULT_KNOWLEDGE_SEARCH_TIMEOUT_SEC, DEFAULT_KNOWLEDGE_STALE_DAYS } from '../../core/config-keys.ts'
 import { readKeys } from '../../core/config-zone.ts'
@@ -594,7 +594,7 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
     if (!Number.isSafeInteger(sequence)) throw new Error('묶음 순번의 한도를 넘었다')
     const key = pending?.[0] ?? (sequence === 1 ? date : `${date}-${sequence}`)
     const card = latest(approvals, bundleCardId(key))
-    if (card?.state === 'approved' || card?.state === 'used') return explicit ? null : 'bundled'
+    if (stateReason(card) === null || card?.state === 'used') return explicit ? null : 'bundled'
     if (!explicit && !opts.rebuild && card) return 'bundled'
     const blocked = reservedCandidates(state, date, new Map(all.map((c) => [c.id, c.status ?? ''])))
     const still = all.filter((c) => c.status === '후보' && kindOf(c) !== null && !blocked.has(c.id))
@@ -612,7 +612,13 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
     }
     if (!still.length) return null
     // 오래된 쪽 고침 후보(PR 3). 만든 후보도 오늘 묶음에 들어간다
-    const stale = makeStaleFixes(dir, all, overlaps, { today: date, written: localDate(now), staleDays: settings.staleDays, layers: allowedLayers })
+    const activeOverlaps = new Map(
+      still.flatMap((c) => {
+        const overlap = overlaps.get(c.id)
+        return overlap ? [[c.id, overlap] as const] : []
+      }),
+    )
+    const stale = makeStaleFixes(dir, all, activeOverlaps, { today: date, written: localDate(now), staleDays: settings.staleDays, layers: allowedLayers })
     for (const c of stale.made) {
       all.push(c)
       byId.set(c.id, c)
@@ -998,17 +1004,17 @@ export async function sendBundle(repo: string, opts: SendOptions): Promise<numbe
     const pinned = underLock(repo, () => {
       const state = readKnowledgeState(repo)
       const day = state.days[key]
-      if (!day || day.approved) return day?.approved?.version === version ? 'approved' : '묶음 상태가 바뀌었다'
+      if (!day || day.approved) return day?.approved?.version === version ? 'confirmed' : '묶음 상태가 바뀌었다'
       const current = approvalScope(repo, key, day, opts)
       if (typeof current === 'string') return current
-      if (current.used) return 'approved'
+      if (current.used) return 'confirmed'
       if (current.binding) {
         day.pending = { version, binding: current.binding }
         writeState(repo, state)
       }
       return null
     })
-    if (pinned !== null && pinned !== 'approved') return reject(pinned)
+    if (pinned !== null && pinned !== 'confirmed') return reject(pinned)
     if (pinned === null) {
       const checked = await (deps.checkCard ?? checkCardDefault(repo))(opts.card, version)
       if (!checked.ok) {

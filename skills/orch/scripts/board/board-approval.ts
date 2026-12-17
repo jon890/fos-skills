@@ -225,7 +225,7 @@ async function run(argv: string[]): Promise<number> {
             if (markdown === null || sha256(markdown) !== snapshot.hash || sha256(html) !== input.preview.sha256) {
               throw new Error('현재 지식 묶음과 미리보기가 다르다. 최신 본문으로 다시 렌더링한다')
             }
-            if (current?.state === 'approved' || current?.state === 'used' || day?.approved || day?.delivery) {
+            if (stateReason(current) === null || current?.state === 'used' || day?.approved || day?.delivery) {
               throw new Error('승인을 받은 지식 묶음은 교체하지 않는다')
             }
             if (current?.state === 'open' && registered?.snapshot.hash === snapshot.hash && registered.sha256 === current.preview?.sha256 && previewSha(current.preview.path) === registered.sha256) {
