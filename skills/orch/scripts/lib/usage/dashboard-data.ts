@@ -11,10 +11,9 @@
 // 손상 줄: 실측 기록의 형식 오류 줄은 건너뛰고 저장소마다 corrupt 수로 낸다.
 // 로컬 테스트 기록은 작업 브랜치가 같고 시각이 첫 dispatch 와 끝 사이인 줄을 그 작업 몫으로 더한다.
 // 한도 멈춤 뒤 이어 받음: limit-stops 의 dispatch 가 작업에 있고 그 뒤 다른 후보 dispatch 가 있으면, 그 앞 dispatch 들의 비용이 더 든 비용이다.
-// 추천(smart-routing PR 3): recommendation 이 후보 값(core/routing-candidates.ts)에 점수와 판정(core/routing-score.ts)을 붙인다.
-//     추천 탭, orch routing recommend, 지시서 검사, 띄우기가 같은 함수를 쓴다. 한도 판독은 Context.limits 가 주고, 없으면 모든 후보가 "한도 모름" 이다.
+// 추천은 등록 저장소의 최초 배정과 종료 기록을 같은 시각으로 묶어 읽는다.
 // 작업 줄의 reason: dispatch 가 띄울 때의 1등(recommended)과 다른 후보로 떴으면 그 dispatch 의 이유(지시서 worker.reason)를 보인다(REQ20).
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { mainCheckout } from '../git.ts'
 import { orcaJson } from '../orca.ts'
@@ -26,6 +25,8 @@ import { allLaunches, type Launch } from '../launch/launched.ts'
 import { combineCycles, isAccountCycle, readLimitCycles, type LimitCycle } from './limit-cycles.ts'
 import { readCodexFactor } from './codex-token-factor.ts'
 import { readModelPrices } from './model-prices.ts'
+import { workAssignments } from '../launch/work-assignment.ts'
+import { routingChallengers } from './routing-challengers.ts'
 import { readSelectionTable } from '../accounts/limit-table.ts'
 import { modelPolicies } from '../spec/selection.ts'
 import { SLACK_MS, sessionTokens } from './session-tokens.ts'
@@ -33,12 +34,9 @@ import { createCoordinatorReader, type CoordinatorTurns, type Turn } from './coo
 import type { SessionFileReader } from './session-files.ts'
 import { canonicalModel, sameCandidate, sameWorker } from '../../core/model-names.ts'
 import { NO_PRICE, NO_TOKENS, recordCost, recordTokens, tokenCost, type Prices, type Tokens } from '../../core/task-cost.ts'
-import { candidateValues, median, mergeMinutes, workerOf, type CandidateRecord, type Value } from '../../core/routing-candidates.ts'
+import { collectRoutingCohorts, median, mergeMinutes, workerOf, WINDOW_MS, type Value, type Worker } from '../../core/routing-candidates.ts'
 import { timeline, type Step } from '../../core/task-timeline.ts'
-import { rankCandidates, workerName, type LimitState, type Ranked } from '../../core/routing-score.ts'
-import type { Worker } from '../../core/routing-candidates.ts'
-import { exhaustedWindows } from '../../core/model-limits.ts'
-import { launchLimits } from '../accounts/launch-limits.ts'
+import { rankRoutingCohorts, workerName } from '../../core/routing-score.ts'
 import { diagnose, type DiagTask } from '../../core/token-diagnosis.ts'
 
 export const NO_RECORD = '기록 없음'
@@ -82,7 +80,12 @@ function inRepo<T>(repo: Repo, fn: () => T): T {
   }
 }
 
-export function listRepos(home: string | null, ctx?: Context): Repo[] {
+type RepoLookup = Pick<Context, 'memo'> & { deadline?: number }
+function checkReadBudget(ctx?: RepoLookup) {
+  if (ctx?.deadline !== undefined && Date.now() >= ctx.deadline) throw new Error('추천 자료를 읽을 시간이 남지 않았다')
+}
+
+export function listRepos(home: string | null, ctx?: RepoLookup, strict = false): Repo[] {
   const fixed = process.env.ORCH_DASHBOARD_REPOS
   let rows: Array<{ path: string; name: string }>
   if (fixed !== undefined)
@@ -95,6 +98,9 @@ export function listRepos(home: string | null, ctx?: Context): Repo[] {
     const left = ctx?.deadline === undefined ? 5_000 : Math.min(5_000, ctx.deadline - Date.now())
     if (left <= 0) throw new Error('저장소 목록을 읽을 시간이 남지 않았다')
     const got = orcaJson<{ repos?: Array<{ path?: unknown; displayName?: unknown }> }>(['repo', 'list'], { timeoutMs: left })
+    if (strict && (!got.ok || !Array.isArray(got.data.repos) || got.data.repos.some((repo) => typeof repo?.path !== 'string' || !repo.path.trim()))) {
+      throw new Error('등록 저장소 목록을 읽지 못했다')
+    }
     rows =
       got.ok && Array.isArray(got.data.repos)
         ? got.data.repos.filter((r) => typeof r.path === 'string').map((r) => ({ path: r.path as string, name: typeof r.displayName === 'string' ? r.displayName : basename(r.path as string) }))
@@ -103,6 +109,8 @@ export function listRepos(home: string | null, ctx?: Context): Repo[] {
   const homeReal = home ? real(home) : null
   const seen = new Set<string>()
   return rows.flatMap((r) => {
+    checkReadBudget(ctx)
+    if (strict && !statSync(r.path).isDirectory()) throw new Error(`등록 저장소 경로가 폴더가 아니다: ${r.path}`)
     const exists = existsSync(r.path)
     // 새 스냅샷에서 등록 목록을 다시 읽는다. 주 checkout 풀이는 기억한다.
     const path = exists ? remember(ctx?.memo, `checkout\t${r.path}`, Infinity, () => real(mainCheckout(r.path))) : resolve(r.path)
@@ -243,10 +251,6 @@ export type Context = {
   readSessionFile?: SessionFileReader
   // 스냅샷마다 저장소별 코디네이터 판독을 한 번 모아 작업 목록과 진단에서 함께 쓴다.
   coordinatorTurns?: Map<string, CoordinatorTurns>
-  // 후보 하나의 한도 상태. 없으면 모든 후보가 "한도 모름" 이다
-  limits?: (w: Worker) => LimitState
-  // 이 시각(ms)이 지나면 저장소 목록을 읽지 않고 실패한다. 지시서 검사와 띄우기의 1등 계산(topFor)이 쓴다
-  deadline?: number
 }
 const LIVE_TOKEN_BUDGET_MS = 5_000
 export const READING = '읽는 중'
@@ -362,7 +366,7 @@ export function reposJson(s: Snapshot) {
 }
 
 function minutesOf(r: RoutingRecord): Value {
-  return mergeMinutes(r as unknown as CandidateRecord)
+  return mergeMinutes(r)
 }
 
 export function overviewJson(s: Snapshot, ctx: Context, repo: string, period: Period) {
@@ -403,83 +407,69 @@ export function overviewJson(s: Snapshot, ctx: Context, repo: string, period: Pe
   }
 }
 
-// 모델 표 행 하나의 추천. row 가 표에 없으면 표의 첫 행이다. 후보는 점수순이고 1등(top)은 한도가 남은 가장 높은 후보다
-export function recommendation(s: Snapshot, ctx: Context, row: string | null): { rows: string[]; row: string | null; candidates: Ranked[]; top: Ranked | null } {
-  const policies = modelPolicies(ctx.table ?? readSelectionTable())
-  const rows = [...policies.keys()]
-  const chosen = row && policies.has(row) ? row : row === null ? (rows[0] ?? null) : null
-  const records = s.data.flatMap((d) => d.records) as unknown as CandidateRecord[]
-  const values = chosen
-    ? candidateValues(
-        records,
-        policies.get(chosen)!.workers.map((w) => ({ agent: w.agent ?? null, model: w.model ?? null, effort: w.effort ?? null })),
-        chosen,
-        { now: ctx.now, prices: ctx.prices, factor: s.factor },
-      )
-    : []
-  const candidates = rankCandidates(values, ctx.limits ?? (() => 'unknown'))
-  return { rows, row: chosen, candidates, top: candidates.find((c) => c.top) ?? null }
+type RecommendationContext = Pick<Context, 'now' | 'home' | 'prices' | 'table' | 'memo'> & RepoLookup
+
+export function recommendationRows(table: string) {
+  return [...modelPolicies(table).keys()]
 }
 
-export function candidatesJson(s: Snapshot, ctx: Context, row: string | null) {
-  const got = recommendation(s, ctx, row && row.length ? row : null)
+export function recommendationSnapshot(ctx: RecommendationContext) {
+  const data = listRepos(ctx.home, ctx, true).map((repo) =>
+    inRepo(repo, () => {
+      checkReadBudget(ctx)
+      const records = routingRecords(repo.path)
+      if (records.some((r) => typeof r.repo !== 'string' || !Array.isArray(r.dispatches) || !r.dispatches.length)) {
+        throw new Error(`종료 PR 기록 형식 오류: ${repo.name}`)
+      }
+      checkReadBudget(ctx)
+      const assignments = workAssignments(repo.path)
+      checkReadBudget(ctx)
+      const factor = readCodexFactor(repo.path)?.factor ?? null
+      return { records, assignments, factor }
+    }),
+  )
+  checkReadBudget(ctx)
+  return {
+    records: data.flatMap((d) => d.records),
+    assignments: data.flatMap((d) => d.assignments),
+    factor: data.find((d) => d.factor !== null)?.factor ?? null,
+  }
+}
+
+export function recommendation(s: ReturnType<typeof recommendationSnapshot>, ctx: RecommendationContext, row: string | null) {
+  const policies = modelPolicies(ctx.table ?? readSelectionTable())
+  const rows = [...policies.keys()]
+  const chosen = row === null ? (rows[0] ?? null) : policies.has(row) ? row : null
+  if (chosen === null) {
+    return { rows, row: null, period: { from: ctx.now - WINDOW_MS, until: ctx.now }, size_weights: null, candidates: [], recommendations: [], top: null }
+  }
+  const workers = [...policies.get(chosen)!.workers, ...routingChallengers(chosen)]
+  const values = collectRoutingCohorts(s.records, s.assignments, workers, chosen, { now: ctx.now, prices: ctx.prices, factor: s.factor })
+  const ranked = rankRoutingCohorts(values)
+  return { rows, ...ranked, top: ranked.recommendations[0] ?? null }
+}
+
+export function candidatesJson(s: ReturnType<typeof recommendationSnapshot>, ctx: RecommendationContext, row: string | null) {
+  const got = recommendation(s, ctx, row || null)
   const fallback = got.row === null && got.rows.length ? recommendation(s, ctx, null) : got
   return {
     ...fallback,
-    note: '최근 4주 모든 등록 저장소의 기록으로 계산한다. 순위는 PR 하나 비용과 머지까지 시간을 각각 가장 낮은 후보로 나눠 더한 점수순이다. 품질 하한을 넘지 못하거나 표본이 적은 후보는 이유와 함께 순위 없이 보인다',
+    note: '등록 저장소의 최근 4주 기록으로 비교해요. 모든 후보에 같은 입력 크기 비중을 적용해요.',
   }
 }
 
-// 띄우기와 같은 한도 판독(lib/accounts/launch-limits.ts)과 소진 기준(exhaustedWindows)으로 후보의 한도 상태를 낸다(DECISION28).
-// 판독은 후보 제공자마다 한 번이다. 읽지 못하면 "한도 모름" 이다
-export function limitStateReader(usage: Pick<ReturnType<typeof launchLimits>, 'read'>, now: number): (w: Worker) => LimitState {
-  const seen = new Map<string, LimitState>()
-  return (w) => {
-    const key = `${w.agent}\t${w.model}`
-    const got = seen.get(key)
-    if (got) return got
-    let state: LimitState = 'unknown'
-    if ((w.agent === 'claude' || w.agent === 'codex' || w.agent === 'grok') && w.model) {
-      try {
-        const evidence = usage.read(w.agent, w.model)
-        state = exhaustedWindows(evidence.windows, now).length ? 'exhausted' : evidence.windows.length || !evidence.unknown ? 'ok' : 'unknown'
-      } catch {
-        state = 'unknown'
-      }
-    }
-    seen.set(key, state)
-    return state
-  }
-}
-
-// 지시서 검사와 띄우기가 쓰는 1등 한 후보(REQ19, REQ20). 1등이 없거나, 읽기에 실패하거나, budgetMs 를 넘기면 null 이다(design 「실패와 일관성」).
-// limits 가 없으면 띄우기와 같은 판독(launchLimits)으로 순위를 받은 후보만 읽는다
-//     시간 제한: 저장소 목록 읽기에 남은 시간만 주고, 단계마다 남은 시간을 본다. 넘으면 한도를 더 읽지 않고 null 이다
-export function topFor(home: string, row: string, opts: { limits?: Context['limits']; budgetMs?: number; table?: string } = {}): Worker | null {
-  const deadline = Date.now() + (opts.budgetMs ?? 5_000)
-  const late = () => Date.now() > deadline
+export function topFor(home: string, row: string, opts: { budgetMs?: number; table?: string } = {}): Worker[] {
+  const now = Date.now()
   try {
-    const now = Date.now()
-    const read = opts.limits ?? limitStateReader(launchLimits(false, now), now)
-    const ctx: Context = {
-      now,
-      prices: readModelPrices(),
-      home,
-      coordinator: createCoordinatorReader(),
-      table: opts.table,
-      deadline,
-      limits: (w) => {
-        if (late()) throw new Error('1등 계산 시간 초과')
-        return read(w)
-      },
-    }
-    const s = snapshot(ctx)
-    if (late()) return null
+    const deadline = now + (opts.budgetMs ?? 5_000)
+    checkReadBudget({ deadline })
+    const ctx: RecommendationContext = { now, deadline, prices: readModelPrices(), home, table: opts.table }
+    const s = recommendationSnapshot(ctx)
     const got = recommendation(s, ctx, row)
-    if (late() || !got.top || typeof got.top.agent !== 'string' || typeof got.top.model !== 'string') return null
-    return { agent: got.top.agent, model: got.top.model, effort: got.top.effort }
+    checkReadBudget(ctx)
+    return got.recommendations.map(({ agent, model, effort }) => ({ agent, model, effort }))
   } catch {
-    return null
+    return []
   }
 }
 

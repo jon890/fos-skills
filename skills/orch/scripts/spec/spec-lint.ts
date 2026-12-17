@@ -92,13 +92,11 @@
 //     원격        `허락:` 줄이 ssh, 원격 조회(머신 이름을 쓴 조회 포함)를 허락하는데 `worker 선택:` 의 에이전트가 codex 다(lib/spec/spec.ts 의 remoteWithCodex).
 //                 Codex worker 는 ssh 가 권한 거부로 막혀 코디네이터가 대신 조회해야 했다. claude 로 고르라고 알린다.
 //                 --active 로만 넘긴 지시서는 보지 않는다. 막을 발견이며 launch-worker 의 --lint-ack 으로 넘기지 못한다
-//     추천        고른 후보(에이전트, 모델, effort)가 그 행의 1등(한도가 남은 가장 높은 후보)이 아니다(smart-routing 스펙 REQ19, DECISION29).
-//                 1등은 orch routing recommend 를 시간 제한 5초인 자식 프로세스로 돌려 얻는다. 이 맥에 등록된 모든 저장소의 최근 4주 기록과 지금 한도로 계산한다.
-//                 --recommended 로 1등(JSON 의 {agent, model, effort})이나 none 을 받으면 다시 계산하지 않는다. launch-worker 가 이미 읽은 한도로 계산해 넘기고,
-//                 원격 띄우기는 none 을 넘긴다. 1등이 없거나, 읽기에 실패하거나, 5초를 넘기면 내지 않는다. 읽지 못한 --recommended 도 none 으로 본다.
-//                 같은 행의 지시서 여럿은 1등을 한 번만 계산한다.
-//                 1등과 이유 칸을 채우라고 알린다. 이유는 띄우기 이력과 실측 기록에 남는다(REQ20). --active 지시서는 보지 않는다.
-//                 경고이고 종료 코드에 넣지 않는다. 띄우기는 막지 않는다
+//     추천        고른 후보가 공통 순위의 공동 1등에 들지 않으면 추천 후보와 선택 이유를 안내한다.
+//                 orch routing recommend 를 5초 안에 실행해 등록 저장소의 최근 4주 추천을 읽는다. 같은 행은 한 번 조회한다.
+//                 --recommended 의 단일 후보(JSON 의 {agent, model, effort})나 none 을 받으면 다시 계산하지 않는다.
+//                 launch-worker 는 미리 계산한 공동 1등을 전달한다. 조회 실패, 시간 초과, 원격 띄우기와 --active 에서는 안내를 생략한다.
+//                 경고이며 띄우기나 종료 코드에 영향을 주지 않는다.
 //     Grok        `worker 선택:` 의 에이전트가 grok 인데 코드 블록 밖 본문에 결제나 잠금 낱말이 있다(lib/spec/selection.ts 의 riskyGrokChoice).
 //                 결제 경로 작은 수정에서 Grok 이 잠금 순서 교착을 놓쳤다(worker-model-choice 스펙 REQ5). 첫 낱말의 줄에 한 줄만 낸다.
 //                 --active 로만 넘긴 지시서는 보지 않는다. 경고이고 종료 코드에 넣지 않는다. 띄우기는 막지 않는다
@@ -251,6 +249,7 @@ import { modelPolicies, riskyGrokChoice, selectionVerdict } from '../lib/spec/se
 import { readSelectionTable } from '../lib/accounts/limit-table.ts'
 import { spawnSync } from 'node:child_process'
 import { canonicalEffort, canonicalModel, sameCandidate } from '../core/model-names.ts'
+import { routingChallengers } from '../lib/usage/routing-challengers.ts'
 import { workerName } from '../core/routing-score.ts'
 import type { Worker } from '../core/routing-candidates.ts'
 import { short } from '../lib/output.ts'
@@ -997,15 +996,13 @@ function bodyPathWarnings(repo: Repo, line: string): string[] {
   return found
 }
 
-// 머리 주석의 「추천」 이 쓰는 1등 조회. 저장소와 행을 받아 1등을 돌려주고, 1등이 없거나 조회하지 못하면 null 이다
-export type Recommend = (repo: string, row: string) => Worker | null
+export type Recommend = (repo: string, row: string) => Worker[]
 
 const RECOMMEND = fileURLToPath(new URL('../routing/routing-recommend.ts', import.meta.url))
 
-// 실제 조회기. 한도 판독이 동기로 오래 걸릴 수 있어 orch routing recommend 를 시간 제한(5초)이 있는 자식 프로세스로 돌린다.
-// 시간을 넘기거나 실패하면 null 이다. 지시서 여러 개가 같은 행이면 1등을 한 번만 계산한다
+// 조회를 5초로 제한하고 같은 저장소와 행의 결과를 재사용한다.
 export function liveRecommend(): Recommend {
-  const tops = new Map<string, Worker | null>()
+  const tops = new Map<string, Worker[]>()
   return (repo, row) => {
     const key = `${repo}\t${row}`
     if (!tops.has(key)) tops.set(key, computeTop(repo, row))
@@ -1013,12 +1010,11 @@ export function liveRecommend(): Recommend {
   }
 }
 
-// 정해 둔 1등. --recommended 의 값, launch-worker 가 미리 계산한 1등, 테스트가 쓴다
-export function fixedRecommend(top: Worker | null): Recommend {
-  return () => top
+export function fixedRecommend(top: Worker[] | Worker | null): Recommend {
+  return () => (Array.isArray(top) ? top : top ? [top] : [])
 }
 
-function computeTop(repo: string, row: string): Worker | null {
+function computeTop(repo: string, row: string): Worker[] {
   const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', RECOMMEND, '--row', row, '--json'], {
     cwd: repo,
     encoding: 'utf8',
@@ -1026,45 +1022,49 @@ function computeTop(repo: string, row: string): Worker | null {
     env: process.env,
     stdio: ['ignore', 'pipe', 'ignore'],
   })
-  if (done.status !== 0 || done.error) return null
+  if (done.status !== 0 || done.error) return []
   return recommendTop(done.stdout)
 }
 
-// `orch routing recommend --json` 의 출력에서 1등을 읽는다. 1등이 없거나 읽지 못하면 null 이다
-export function recommendTop(stdout: string): Worker | null {
+// 옛 JSON에는 단일 top만 있다. 새 JSON의 빈 recommendations는 판단 보류다.
+export function recommendTop(stdout: string): Worker[] {
   try {
-    const top = (JSON.parse(stdout) as { top?: Partial<Worker> | null }).top
-    return top && typeof top.agent === 'string' && typeof top.model === 'string' ? { agent: top.agent, model: top.model, effort: typeof top.effort === 'string' ? top.effort : null } : null
+    const data = JSON.parse(stdout) as { top?: Partial<Worker> | null; recommendations?: Array<Partial<Worker> | null> }
+    const candidates = Object.hasOwn(data, 'recommendations') ? data.recommendations : [data.top]
+    if (!Array.isArray(candidates)) return []
+    return candidates.flatMap((candidate) =>
+      candidate && typeof candidate.agent === 'string' && typeof candidate.model === 'string'
+        ? [{ agent: candidate.agent, model: candidate.model, effort: typeof candidate.effort === 'string' ? candidate.effort : null }]
+        : [],
+    )
   } catch {
-    return null
+    return []
   }
 }
 
-// 머리 주석의 「추천」
 function recommendWarnings(spec: Spec, repo: string, recommend: Recommend): Draft[] {
   const [selection] = selectionsOf(spec.text)
   if (!selection?.row || !selection.agent || !selection.model) return []
-  const top = recommend(repo, selection.row)
-  if (!top || sameCandidate(selection, top)) return []
+  const row = selection.row
+  const tops = recommend(repo, row)
+  if (!tops.length || tops.some((worker) => sameCandidate(selection, worker))) return []
   let table: string
   try {
     table = readSelectionTable()
   } catch {
     return []
   }
-  if (
-    !modelPolicies(table)
-      .get(selection.row)
-      ?.workers.some((worker) => sameCandidate(worker, top))
-  )
-    return []
+  const allowed = [...(modelPolicies(table).get(row)?.workers ?? []), ...routingChallengers(row)]
+  const suggested = tops.filter((top) => allowed.some((worker) => sameCandidate(worker, top)))
+  if (!suggested.length) return []
+  const names = suggested.map((worker) => `\`${workerName(worker)}\``).join(', ')
   const chosen = { ...selection, model: canonicalModel(selection.model), effort: canonicalEffort(selection.effort) }
   return [
     draft(
       spec.name,
       selection.no,
       '추천',
-      `행 ${selection.row} 의 1등은 \`${workerName(top)}\` 다(orch routing recommend --row ${selection.row}). 고른 \`${workerName(chosen)}\` 로 띄우려면 worker 선택의 이유 칸에 1등이 아닌 이유를 적는다`,
+      `행 ${row} 의 ${suggested.length > 1 ? '공동 1등' : '1등'}은 ${names} (orch routing recommend --row ${row}). 고른 \`${workerName(chosen)}\` 로 띄우려면 worker 선택의 이유 칸에 선택한 이유를 적는다`,
     ),
   ]
 }

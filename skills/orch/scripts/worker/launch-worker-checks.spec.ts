@@ -11,6 +11,7 @@ import { recordHistory as recordHistoryImpl } from '../lib/launch/launch-history
 import { launchWaits as launchWaitsImpl } from '../lib/launch/launch-queue.ts'
 import { grokRules, itemFinishRunning as itemFinishRunningImpl, lintLaunchLines, unackableRefusal } from './launch-worker.ts'
 import type { Finding } from '../spec/spec-lint.ts'
+import { claudeProfile, codexUsage, CREATOR } from '../../tests/fixtures/usage-limits.ts'
 import { FAKE_LINT_ENV, fakeLintValue, type LoggedLint } from '../../tests/fixtures/fake-spec-lint.ts'
 import { claimMarker, ME, PEER } from '../../tests/helpers/claims-fixture.ts'
 import { boardItems, creates, issueFixture, patchGh, type IssueFixture } from '../../tests/helpers/issues-fixture.ts'
@@ -187,12 +188,12 @@ describe('spec-lint 검사', () => {
     lintWith(code === 1 ? [blocking('겹침', '담당 경로가 겹친다', 3)] : [], code === 2)
   }
 
-  test('띄우기는 기록이 더 빠른 이전 세대가 있어도 행에 있는 1등을 지시서 검사와 띄우기 이력에 넘긴다', async () => {
+  test('계정 한도로 다른 모델이 실행돼도 공동 1등을 검사에 넘기고 첫 후보를 이력에 기록한다', async () => {
     fakeLint(0)
     const records = join(tmp, 'records')
     const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString()
     const codex = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }
-    const previous = { ...codex, model: 'gpt-6.1-sol' }
+    const challenger = { ...codex, effort: 'high' }
     const tokens = { input: 1_000_000, output: 0, cache_read: 0, cache_write: 0 }
     mkdirSync(join(records, '.orch', 'state'), { recursive: true })
     const record = (pr: number, worker: typeof codex, hours: number) => ({
@@ -205,22 +206,41 @@ describe('spec-lint 검사', () => {
       merged_at: ago(pr),
       closed_at: null,
       task_row: 'impl-planned',
+      input_size: { bucket: 'small' },
+      ci_failures: 0,
+      redispatched: false,
+      human_questions: 0,
+      follow_up: { state: 'complete', prs: [] },
       tokens_reader: 2,
       tokens_source: 'session',
       tokens,
       minutes_waiting_user_to_end: 0,
       dispatches: [{ dispatch: `d${pr}`, at: ago(pr + hours), agent: 'codex', effective: worker, opened_pr: true, tokens }],
     })
-    const rows = [1, 2, 3, 4, 5, 6].flatMap((pr) => [record(pr, codex, 2), record(pr + 6, previous, 1)])
+    const rows = [1, 2, 3, 4, 5, 6].flatMap((pr) => [record(pr, codex, 2), record(pr + 6, challenger, 2)])
     writeFileSync(join(records, '.orch', 'state', 'routing-log.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n')
+    writeFileSync(
+      join(records, '.orch', 'state', 'work-assignments.json'),
+      JSON.stringify([{ work_id: 'started', task_row: 'impl-planned', first_started_at: ago(1), input_size: { bucket: 'small' }, tasks: [], dispatches: [] }]),
+    )
     env.ORCH_DASHBOARD_REPOS = records
-    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-    const r = await launch(['--repo', tmp, '--name', 'x', '--', ...CLAUDE])
+    writeFileSync(spec, '# 일\n허락: push\nworker 선택: `codex` `gpt-6.2-sol` effort `medium`. 행: impl-planned. 이유: 계획 반영.\n')
+    env.ORCH_SYSTEM_CODEX_HOME = join(tmp, 'codex-home')
+    codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 100)
+    state({
+      next_ids: ['ctx_1'],
+      dispatches: { ctx_1: shown('input_accepted') },
+      accounts: {
+        codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } },
+        claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0),
+      },
+    })
+    const r = await launch(['--worktree', worktree, '--', '--agent', codex.agent, '--model', codex.model, '--effort', codex.effort], false)
     assert.equal(r.code, 0, both(r))
-    assert.deepEqual(lintCall().recommend, { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' })
-    const history = JSON.parse(readFileSync(join(tmp, '.orch/state/launch-history.jsonl'), 'utf8').trim().split('\n').at(-1)!)
-    assert.deepEqual(history.recommended, codex)
-    assert.equal(history.reason, null, '줄 형식 옛 지시서는 이유를 읽지 않는다(설계)')
+    assert.deepEqual(lintCall().recommend, [challenger, codex])
+    const history = JSON.parse(readFileSync(join(worktree, '.orch/state/launch-history.jsonl'), 'utf8').trim().split('\n').at(-1)!)
+    assert.deepEqual(history.recommended, challenger)
+    assert.match(lines('orca orchestration worker-start')[0], /--agent claude --model opus/)
   })
 
   test('기록이 없어 1등이 없으면 지시서 검사에 1등 없음을 넘기고 이력의 1등은 null 이다', async () => {
@@ -228,7 +248,7 @@ describe('spec-lint 검사', () => {
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     const r = await launch(['--repo', tmp, '--name', 'x', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
-    assert.equal(lintCall().recommend, null)
+    assert.deepEqual(lintCall().recommend, [])
     const history = JSON.parse(readFileSync(join(tmp, '.orch/state/launch-history.jsonl'), 'utf8').trim().split('\n').at(-1)!)
     assert.equal(history.recommended, null)
   })
@@ -451,7 +471,7 @@ describe('spec-lint 검사', () => {
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     let r = await launch(['--repo', tmp, '--name', 'x', '--base', 'origin/release', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
-    assert.deepEqual(lintSource(lintCall()), { base: 'release', specRoot: undefined, specRef: undefined, specs: [spec], recommend: null })
+    assert.deepEqual(lintSource(lintCall()), { base: 'release', specRoot: undefined, specRef: undefined, specs: [spec], recommend: [] })
     // --base 가 없으면 origin/HEAD 의 브랜치다
     const proj = join(tmp, 'proj')
     gitCommand(['init', '-q', '-b', 'main', proj])
@@ -462,14 +482,14 @@ describe('spec-lint 검사', () => {
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     r = await launch(['--repo', proj, '--name', 'x', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
-    assert.deepEqual(lintSource(lintCall()), { base: 'develop', specRoot: undefined, specRef: undefined, specs: [spec], recommend: null })
+    assert.deepEqual(lintSource(lintCall()), { base: 'develop', specRoot: undefined, specRef: undefined, specs: [spec], recommend: [] })
     // --resume-remote 면 지시서 브랜치의 원격 ref 에서 읽는다
     writeFileSync(spec, `${readFileSync(spec, 'utf8')}브랜치: \`feat/a\`\n`)
     resetLog()
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     r = await launch(['--repo', proj, '--name', 'x', '--base', 'main', '--resume-remote', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
-    assert.deepEqual(lintSource(lintCall()), { base: 'main', specRoot: undefined, specRef: 'origin/feat/a', specs: [spec], recommend: null })
+    assert.deepEqual(lintSource(lintCall()), { base: 'main', specRoot: undefined, specRef: 'origin/feat/a', specs: [spec], recommend: [] })
     // --worktree 면 그 워크트리 아래 디스크에서 읽는다
     resetLog()
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })

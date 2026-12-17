@@ -5,7 +5,21 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach } from 'node:test'
 import { test } from '../../../tests/helpers/repo-path-test.ts'
-import { candidatesJson, diagnosisJson, overviewJson, periodRange, reasonOf, reposJson, snapshot, taskLogJson, tasksJson, weekStart, type Context } from './dashboard-data.ts'
+import {
+  candidatesJson,
+  recommendationSnapshot,
+  topFor,
+  diagnosisJson,
+  overviewJson,
+  periodRange,
+  reasonOf,
+  reposJson,
+  snapshot,
+  taskLogJson,
+  tasksJson,
+  weekStart,
+  type Context,
+} from './dashboard-data.ts'
 import { createCoordinatorReader } from './coordinator-tokens.ts'
 import { claudeProjectName } from './tokens-claude.ts'
 import { createSessionFileReader } from './session-files.ts'
@@ -292,7 +306,6 @@ test('세션 읽기가 늦어지면 진행 중 작업의 비용만 읽는 중으
   const reading = { value: null, reason: '읽는 중' }
   assert.deepEqual(costs(Date.now() - 1), [{ value: 5 }, { value: 5 }, reading])
   assert.deepEqual(costs(Date.now() + 5000), [{ value: 5 }, { value: 5 }, { value: 5 }])
-  assert.ok(candidatesJson(data, context, 'impl-planned').candidates.every((candidate) => !Object.hasOwn(candidate, 'limit_share_per_pr')))
 })
 
 test('진행 중 세션이 그대로면 판독 결과를 다시 쓰고 크기나 수정 시각이 바뀌면 새로 읽는다', () => {
@@ -349,25 +362,40 @@ test('토큰 절약 진단은 패턴마다 해당 작업과 더 든 비용을 �
   assert.ok(alpha.share.value! > 0 && alpha.share.value! < 1)
 })
 
-test('모델 추천 탭은 저장소 고르기와 상관없이 4주 모든 저장소 기록으로 후보 값을 내고 표본이 적으면 측정 부족으로 순위를 비운다', () => {
-  const c = candidatesJson(snapshot(ctx()), ctx(), null)
+test('추천은 존재하는 등록 저장소의 최초 배정과 PR을 합치고 표본이 부족해도 관측값을 보인다', () => {
+  process.env.ORCH_DASHBOARD_REPOS = [a, b, b, empty].join('\n')
+  const started = new Date(NOW - 1000).toISOString()
+  write(a, 'routing-log.jsonl', [record('test/alpha', 1, started, { input_size: { bucket: 'small' }, ci_failures: 0 })])
+  write(b, 'routing-log.jsonl', [record('test/beta', 1, started, { input_size: { bucket: 'medium' }, ci_failures: 1 })])
+  for (const [repo, bucket] of [
+    [a, 'small'],
+    [b, 'medium'],
+  ]) {
+    writeFileSync(
+      join(state(repo), 'work-assignments.json'),
+      JSON.stringify([{ work_id: repo, task_row: 'impl-planned', first_started_at: started, input_size: { bucket }, tasks: [], dispatches: [] }]),
+    )
+  }
+  const c = candidatesJson(recommendationSnapshot(ctx()), ctx(), '없는 행')
   assert.equal(c.row, 'impl-planned')
-  assert.equal(c.candidates[0].prs, 4)
-  assert.equal(c.candidates[0].verdict, '측정 부족')
-  assert.equal(c.candidates[1].model, 'gpt-6.2-sol')
-  assert.equal(c.top, null)
+  assert.deepEqual(c.size_weights, { small: 0.5, medium: 0.5, large: 0 })
+  const candidate = c.candidates.find((x) => x.model === opus.model)!
+  assert.equal(candidate.prs, 2)
+  assert.deepEqual(candidate.by_size.small.ci_failures_per_pr, { value: 0, observed: 1, missing: 0, reasons: {} })
+  assert.equal(candidate.verdict, '판단 보류')
+  assert.deepEqual(c.recommendations, [])
 })
 
-test('표본이 모이면 추천 탭이 순위와 1등을 내고, 한도가 바닥난 후보는 순위를 두되 1등이 되지 않는다', () => {
-  const at = (h: number) => new Date(weekStart(NOW) + h * 3600_000).toISOString()
-  appendFileSync(join(state(b), 'routing-log.jsonl'), [11, 12, 13].map((pr) => JSON.stringify(record('test/beta', pr, at(pr)))).join('\n') + '\n')
-  const ranked = candidatesJson(snapshot(ctx()), { ...ctx(), limits: () => 'ok' }, 'impl-planned')
-  const opusRow = ranked.candidates.find((x) => x.model === 'claude-opus-5-5')!
-  assert.deepEqual([opusRow.rank, opusRow.score, opusRow.top, opusRow.limit], [1, 1, true, 'ok'])
-  assert.equal(ranked.top?.model, 'claude-opus-5-5')
-  const exhausted = candidatesJson(snapshot(ctx()), { ...ctx(), limits: () => 'exhausted' }, 'impl-planned')
-  assert.equal(exhausted.candidates[0].rank, 1)
-  assert.equal(exhausted.top, null)
+test('추천 조회는 등록 경로와 기록 읽기 오류를 알리고 지시서 검사는 같은 실패와 시간 초과를 건너뛴다', () => {
+  assert.throws(() => recommendationSnapshot(ctx()), /ENOENT/)
+  process.env.ORCH_DASHBOARD_REPOS = [a, b, empty].join('\n')
+  assert.throws(() => recommendationSnapshot(ctx()), /routing 기록 형식 오류/)
+  write(a, 'routing-log.jsonl', [])
+  writeFileSync(join(state(a), 'work-assignments.json'), '{}')
+  assert.throws(() => recommendationSnapshot(ctx()), /최초 배정 기록 형식 오류/)
+  assert.doesNotThrow(() => snapshot(ctx()))
+  assert.deepEqual(topFor(a, 'impl-planned', { table: TABLE }), [])
+  assert.deepEqual(topFor(a, 'impl-planned', { budgetMs: 0, table: TABLE }), [])
 })
 
 test('띄울 때 1등과 다른 후보로 뜬 작업 줄은 지시서의 이유와 그때의 1등을 보이고, 1등으로 뜬 줄은 비운다', () => {
@@ -396,7 +424,7 @@ test('화면을 읽어도 orch 루트에 파일이 생기거나 바뀌지 않고
   overviewJson(s, ctx(), 'all', 'this-week')
   tasksJson(s, ctx(), 'all', 'this-week')
   diagnosisJson(s, ctx(), 'all', 'this-week')
-  candidatesJson(s, ctx(), null)
+  assert.throws(() => recommendationSnapshot(ctx()), /ENOENT/)
   assert.deepEqual(list(), before)
   appendFileSync(join(state(b), 'routing-log.jsonl'), JSON.stringify(record('test/beta', 8, new Date(weekStart(NOW) + 3600_000).toISOString())) + '\n')
   assert.equal(overviewJson(snapshot(ctx()), ctx(), b, 'this-week').merged_prs, 1)

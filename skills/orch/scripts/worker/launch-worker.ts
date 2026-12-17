@@ -76,8 +76,8 @@
 //        「보드」 발견은 --lint-ack 이 있어도 5 로 멈춘다. 넘기면 워크트리 이름으로 따로 항목이 생겨, 지시서 머리의 `보드 항목 id:`, `보드 항목: 새로`, `보드 항목 없음: <이유>` 가운데 하나로 고친다
 //        저장소 설정 worker.require_frontmatter 를 켠 뒤 처음 띄우는 줄 형식 지시서(spec-lint 의 「전환」 막을 발견)도 --lint-ack 으로 넘기지 못하고 5 다
 //        「원격」 발견도 --lint-ack 으로 넘기지 못하고 5 로 멈춘다.
-//        spec-lint 에 앞서 그 행의 1등(한도가 남은 가장 높은 후보)을 계산해 --recommended 로 넘긴다(smart-routing REQ19). 0 의 판정에서 읽은 한도를 다시 쓰고,
-//        1등이 없거나 원격 띄우기면 none 이다. 같은 1등과 지시서의 worker.reason 을 띄우기 이력의 recommended, reason 에 남긴다(REQ20)
+//        spec-lint 에 앞서 그 행의 공동 1등을 계산해 검사에 넘긴다. 원격 띄우기는 추천 안내를 생략한다.
+//        표시 순서의 첫 공동 1등과 worker.reason 을 띄우기 이력의 recommended, reason 에 남긴다(smart-routing REQ20).
 //        spec-lint 는 같은 프로세스에서 모듈로 부르고(spec/spec-lint.ts 의 lintSpecs) 발견 목록의 종류로 거부를 정한다. 출력 글을 다시 읽지 않는다.
 //        테스트는 main 의 네 번째 인자로 검사 함수를 바꿔 넣는다
 //     1-1-1. 저장소(주 checkout)가 Orca 에 등록됐는지 `orca repo show` 로 본다(lib/orca.ts 의 repoRegistered). repo_not_found 면 번호 예약과
@@ -240,8 +240,7 @@ import { latestTerminal, launchHistory, recordHistory, specCounts } from '../lib
 import { candidateOverrideOf, modelPolicies, pinnedSelection, riskyWord, selectionVerdict } from '../lib/spec/selection.ts'
 import { limitRowOf, readSelectionTable } from '../lib/accounts/limit-table.ts'
 import { launchLimits, type LimitReading } from '../lib/accounts/launch-limits.ts'
-import { limitStateReader, topFor } from '../lib/usage/dashboard-data.ts'
-import type { LimitEvidence } from '../core/model-limits.ts'
+import { topFor } from '../lib/usage/dashboard-data.ts'
 import type { Worker } from '../core/routing-candidates.ts'
 import { recordLimitCycles } from '../lib/usage/limit-cycles.ts'
 import { admitLaunch, deferLaunch, START_CALL, type LaunchRequest } from '../lib/launch/launch-queue.ts'
@@ -754,7 +753,7 @@ export function itemFinishRunning(repo: string, specPath: string, worktree: stri
 // spec-lint 로 이 지시서를 검사한다. 머리 주석의 「1-1」. 막으면 종료 코드, 통과하거나 넘기면 null 이다.
 // acked 는 --lint-ack 으로 넘긴 발견의 이유다. 넘길 발견이 없으면 null 이라 기록에 남지 않는다.
 // deferFinish 는 단계 불일치만 있고 같은 항목의 정리가 도는 때다. 발견 줄을 내지 않고 부르는 쪽이 대기열에 넣는다.
-function lintGate(a: Args, continuation: boolean, lint: SpecLint, allowFinishWait: boolean, recommended: Worker | null): { stop: number | null; acked: string | null; deferFinish: boolean } {
+function lintGate(a: Args, continuation: boolean, lint: SpecLint, allowFinishWait: boolean, recommendations: Worker[]): { stop: number | null; acked: string | null; deferFinish: boolean } {
   const specPath = resolve(a.spec)
   const repo = a.repo || mainCheckout(realPath(a.worktree.replace(/^path:/, '')))
   const live = liveSpecPaths(a.run || null)
@@ -767,7 +766,7 @@ function lintGate(a: Args, continuation: boolean, lint: SpecLint, allowFinishWai
   // 이어 띄우면 보드 검사(spec-lint 의 `보드`)가 그 워크트리의 worker 줄로 항목을 찾는다
   const worktree = a.worktree ? realPath(a.worktree.replace(/^path:/, '')) : undefined
   const active = [...others, ...(continuation ? [specPath] : [])]
-  const options: LintOptions = { repo, specs: [specPath], active, ...(base ? { base } : {}), ...source, worktree, recommend: fixedRecommend(recommended) }
+  const options: LintOptions = { repo, specs: [specPath], active, ...(base ? { base } : {}), ...source, worktree, recommend: fixedRecommend(recommendations) }
   const done = runSpecLint(options, lint)
   if (done.code !== 1) {
     if (done.code === 0) {
@@ -801,20 +800,16 @@ function lintGate(a: Args, continuation: boolean, lint: SpecLint, allowFinishWai
 
 // 띄울 때의 1등(smart-routing REQ19, REQ20). 판정에서 이미 읽은 제공자의 한도만 다시 쓰고 새로 읽지 않는다.
 // 한도 판독은 동기로 오래 걸릴 수 있어(Orca 조회, Grok 사용량 조회) 판정에서 읽지 않은 제공자는 "한도 모름" 이다.
-// 1등이 없거나, 읽기에 실패하거나, 5초를 넘기면 null 이다(lib/usage/dashboard-data.ts 의 topFor)
-function launchTop(specPath: string, repo: string, decided: Decided): Worker | null {
+// 조회 실패나 5초 초과는 공동 1등이 없는 경우와 같이 추천 안내를 생략한다.
+function launchTop(specPath: string, repo: string): Worker[] {
   let text: string
   try {
     text = readFileSync(specPath, 'utf8')
   } catch {
-    return null
+    return []
   }
   const row = selectionsOf(text)[0]?.row
-  if (!row) return null
-  const read = decided.limitRead
-  const seen = new Set(decided.limitReadings().map((r) => r.provider))
-  const state = read ? limitStateReader({ read: (agent, model) => read(agent as 'claude' | 'codex' | 'grok', model) }, Date.now()) : null
-  return topFor(repo, row, { limits: (w) => (state && w.agent && seen.has(w.agent as never) ? state(w) : 'unknown') })
+  return row ? topFor(repo, row) : []
 }
 
 // 지시서의 worker.reason. 줄 형식 옛 지시서는 이유를 읽지 않고 null 이다(smart-routing 설계 「다른 기능의 규칙 변경」)
@@ -878,8 +873,6 @@ export type Decided = {
   // 판정에서 읽은 한도(한도 주기 기록이 받는다)와 제공자의 선택 계정 id(smart-routing 설계 「계정 기록」)
   limitReadings: () => LimitReading[]
   accountOf: (agent: string | null) => string | null
-  // 판정에 쓴 한도 판독. 1등 계산(launchTop)이 같은 판독을 다시 쓴다. 판정 전에 끝났으면 null
-  limitRead: ((agent: 'claude' | 'codex' | 'grok', model: string) => LimitEvidence) | null
 }
 
 function candidateOf(args: string[]): Candidate {
@@ -891,7 +884,7 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
   const warnings: string[] = []
   const notices: string[] = []
   const remote = remoteSelectorOf(passthru) !== null
-  const result: Decided = { reject: null, warnings, notices, limitOverride: null, generation: null, accountsChanged: () => false, limitReadings: () => [], accountOf: () => null, limitRead: null }
+  const result: Decided = { reject: null, warnings, notices, limitOverride: null, generation: null, accountsChanged: () => false, limitReadings: () => [], accountOf: () => null }
   if (passthru.includes('--terminal')) return result
   function reject(text: string, code: number): Decided {
     return { ...result, reject: { text, code } }
@@ -919,7 +912,6 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
   const usage = launchLimits(remote, now)
   result.accountsChanged = usage.changed
   result.limitReadings = usage.readings
-  result.limitRead = (agent, model) => usage.read(agent, model)
   result.accountOf = (agent) => (agent === 'claude' || agent === 'codex' || agent === 'grok' ? usage.account(agent) : null)
   const codexHome = (agent: string | null) => (!remote && agent === 'codex' ? usage.codexHome() : undefined)
   type Prepared = Candidate & { generation: Generation | null }
@@ -1630,8 +1622,9 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   }
 
   // 띄울 때의 1등(머리 주석의 「1-1」). 원격 띄우기는 계산하지 않는다
-  const recommended = local ? launchTop(a.spec, retryRepo, decided) : null
-  const gate = lintGate(a, continuation, lint, local && !a.preflight, recommended)
+  const recommendations = local ? launchTop(a.spec, retryRepo) : []
+  const recommended = recommendations[0] ?? null
+  const gate = lintGate(a, continuation, lint, local && !a.preflight, recommendations)
   if (gate.stop !== null) return gate.stop
   if (gate.deferFinish) {
     const queued = await deferLaunch(retryRepo, launchWaitRequest(a, argv, retryRepo, reusedTerminal))
