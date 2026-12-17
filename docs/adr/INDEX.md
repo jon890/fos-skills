@@ -50,6 +50,7 @@
 | [ADR-047](047-fair-routing-cohort-ranking.md) | 배정 시점 크기를 기준으로 모델 순위를 계산한다 | accepted | - |
 | [ADR-048](048-board-approval-decline-consumption.md) | 게시 거절의 마무리는 코디네이터가 현재 승인 기록을 확인한 뒤 반영한다 | accepted | - |
 | [ADR-049](049-knowledge-bundle-identity.md) | 지식 전송 상태를 묶음별로 저장한다 | accepted | - |
+| [ADR-050](050-adaptive-routing-snapshot.md) | 배정 결과는 머신 스냅샷에 둔다 | accepted | - |
 
 ## 대체됨
 
