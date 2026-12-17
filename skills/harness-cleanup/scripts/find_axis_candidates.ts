@@ -270,14 +270,14 @@ function envKeys(file: SettingsFile): { name: string; line: number }[] {
     .filter((item) => item.line > 0)
 }
 
-function permissionEntries(file: SettingsFile): { path: string; entry: string; line: number }[] {
+function permissionEntries(file: SettingsFile): { path: string; entry: string; line: number; kind: 'allow' | 'deny' }[] {
   const permissions = asObject(file.data.permissions)
   const range = objectRange(file.raw, 'permissions')
   if (!permissions || !range) return []
-  const found: { path: string; entry: string; line: number }[] = []
+  const found: { path: string; entry: string; line: number; kind: 'allow' | 'deny' }[] = []
   for (const kind of ['allow', 'deny'] as const) {
     const line = lineOf(file.raw, kind, range.from, range.to) || range.line
-    for (const entry of strings(permissions[kind])) found.push({ path: file.path, entry, line })
+    for (const entry of strings(permissions[kind])) found.push({ path: file.path, entry, line, kind })
   }
   return found
 }
@@ -442,17 +442,21 @@ function candidatesOf(rules: { path: string; text: string }[], files: SettingsFi
         })
       }
       if (PROHIBITION.test(text)) {
-        const entry = entries.find((item) => permissionTokens(item.entry).some((token) => text.includes(token)))
+        const overlaps = (item: { entry: string }) => permissionTokens(item.entry).some((token) => text.includes(token))
+        const deny = entries.find((item) => item.kind === 'deny' && overlaps(item))
+        const allow = entries.find((item) => item.kind === 'allow' && overlaps(item))
+        const entry = deny ?? allow
         if (entry) {
           const line = para.lines.find((item) => permissionTokens(entry.entry).some((token) => item.text.includes(token)))?.n ?? para.lines[0].n
+          const blocks = entry.kind === 'deny'
           found.push({
             file: rule.path,
             line,
             axis: '도구 대체',
-            verdict: '제거',
-            action: '문장을 지운다. permissions 항목이 있다',
-            evidence: `${entry.path}:${entry.line} 키 permissions ${entry.entry}`,
-            grade: '도구 대체',
+            verdict: blocks ? '제거' : '보류',
+            action: blocks ? '문장을 지운다. permissions 항목이 있다' : 'allow 항목은 금지를 대신하지 않는다',
+            evidence: `${entry.path}:${entry.line} 키 permissions.${entry.kind} ${entry.entry}`,
+            grade: blocks ? '도구 대체' : '추정',
           })
         }
       }
