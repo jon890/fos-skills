@@ -17,7 +17,7 @@ import { callCapturedAsync } from '../lib/coordinator/captured-call.ts'
 import { loopStatus } from '../lib/coordinator/loop.ts'
 import type { RunStopResult } from '../loop/lifecycle.ts'
 import { main, type Deps, type SweepResult } from './session-wrapup.ts'
-import { REPORT_TITLES, type ReportSection } from './report.ts'
+import { DONE_TODAY_TITLE, REPORT_TITLES, type ReportSection } from './report.ts'
 
 const KEYS = ['ORCA', 'GH', 'ORCH_DIR', 'ORCA_TERMINAL_HANDLE', 'ORCA_AGENT_PANE', 'ORCA_PANE_KEY', 'ORCH_LOOP_RUNS_LOCK_WAIT_SEC', 'GIT_CEILING_DIRECTORIES'] as const
 const saved = Object.fromEntries(KEYS.map((key) => [key, process.env[key]]))
@@ -121,7 +121,10 @@ type Out = { code: number; out: string; sections: Record<string, string[]>; stop
 // 보고 묶음은 session-report.spec.ts 가 본다. 여기서는 빈 묶음을 기본으로 두고 순서와 실패 전달만 본다
 const emptyReport = (): ReportSection[] => REPORT_TITLES.map((title) => ({ title, items: [], failed: false }))
 
-async function call(args: string[] = [], opts: { sweep?: SweepResult; onSweep?: () => void; stop?: RunStopResult | 'real'; report?: ReportSection[] } = {}): Promise<Out> {
+async function call(
+  args: string[] = [],
+  opts: { sweep?: SweepResult; onSweep?: () => void; stop?: RunStopResult | 'real'; report?: ReportSection[]; doneToday?: () => ReportSection } = {},
+): Promise<Out> {
   const stopCalls: string[] = []
   const sweepCalls: (string | null)[] = []
   const deps: Deps = {
@@ -131,6 +134,7 @@ async function call(args: string[] = [], opts: { sweep?: SweepResult; onSweep?: 
       return opts.sweep ?? { code: 0, stdout: 'REMOVED wt/merged PR #1 MERGED\nKEPT wt/open PR #2 OPEN\n', stderr: '' }
     },
     report: async () => opts.report ?? emptyReport(),
+    doneToday: () => (opts.doneToday ? opts.doneToday() : { title: DONE_TODAY_TITLE, items: [], failed: false }),
     ...(opts.stop === 'real'
       ? {}
       : {
@@ -205,9 +209,11 @@ describe('세션 마무리의 루프 종료', () => {
       '열린 PR',
       '지식 점검',
       '다른 Run의 남은 일',
+      '오늘 끝낸 일',
     ])
     assert.deepEqual(got.sections['남은 일'], ['- 없음'])
     for (const title of REPORT_TITLES) assert.deepEqual(got.sections[title], ['- 없음'])
+    assert.deepEqual(got.sections['오늘 끝낸 일'], ['- 없음'])
   })
 
   test('지식 점검 묶음이 확인 실패 줄만 가져도 열린 PR 과 다른 Run의 남은 일 사이에 나오고 종료 코드는 루프 상태대로 0 이다', async () => {
@@ -221,6 +227,26 @@ describe('세션 마무리의 루프 종료', () => {
     assert.equal(titles.indexOf('지식 점검'), titles.indexOf('열린 PR') + 1)
     assert.equal(titles.indexOf('다른 Run의 남은 일'), titles.indexOf('지식 점검') + 1)
     assert.deepEqual(got.sections['지식 점검'], ['- 확인 실패: 후보 폴더를 읽지 못했다'])
+  })
+
+  test('오늘 끝낸 일 묶음이 실패로 표시되거나 읽기에서 예외가 나도 다른 Run 뒤에 나오고 종료 코드는 0 이다', async () => {
+    register('r1')
+    loopJson(['r1'])
+    const failed = await call([], { doneToday: () => ({ title: DONE_TODAY_TITLE, items: ['확인 실패: 보드를 읽지 못했다'], failed: true }) })
+    assert.equal(failed.code, 0)
+    assert.match(failed.sections['루프 상태'][0], /^- STOPPED/)
+    const titles = Object.keys(failed.sections)
+    assert.equal(titles.indexOf('오늘 끝낸 일'), titles.indexOf('다른 Run의 남은 일') + 1)
+    assert.equal(titles.at(-1), '오늘 끝낸 일')
+    assert.deepEqual(failed.sections['오늘 끝낸 일'], ['- 확인 실패: 보드를 읽지 못했다'])
+    const thrown = await call([], {
+      doneToday: () => {
+        throw new Error('보드를 읽지 못했다')
+      },
+    })
+    assert.equal(thrown.code, 0)
+    assert.deepEqual(thrown.sections['오늘 끝낸 일'], ['- 확인 실패: 보드를 읽지 못했다'])
+    assert.match(thrown.sections['루프 상태'][0], /^- STOPPED/)
   })
 
   test('마무리 직후 카드 준비 성공과 실패를 각각 보고해도 기존 BUSY 판정은 유지한다', async () => {

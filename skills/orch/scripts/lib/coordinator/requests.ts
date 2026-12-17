@@ -200,6 +200,26 @@ export function readRequest(repo: string, number: number): RequestRecord | null 
   }
 }
 
+// 오늘 끝낸 일 목록용이다. 파일이 없으면 record 가 null 이다. 읽기, JSON, 기본 형식이 실패하면 error 에 이유를 담고 예외를 던지지 않는다
+export function readRequestReport(repo: string, number: number): { record: RequestRecord | null; error: string | null } {
+  const file = recordFile(repo, number)
+  let raw: string
+  try {
+    raw = readFileSync(file, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { record: null, error: null }
+    return { record: null, error: `${file}: ${(error as Error).message}` }
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch (error) {
+    return { record: null, error: `${file}: ${(error as Error).message}` }
+  }
+  if (!valid(parsed)) return { record: null, error: `요청 기록이 손상됐다: ${file}` }
+  return { record: parsed, error: null }
+}
+
 export function readRequestStrict(repo: string, number: number): RequestRecord | null {
   const file = recordFile(repo, number)
   let raw: string
