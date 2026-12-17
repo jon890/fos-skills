@@ -12,6 +12,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { main as recommend } from '../routing/routing-recommend.ts'
+import { refreshRoutingPolicy } from '../lib/usage/routing-policy.ts'
+import { readModelPrices } from '../lib/usage/model-prices.ts'
 import { setTimeout as delay } from 'node:timers/promises'
 import { main as orch } from '../../bin/orch.ts'
 import { throughEntry } from '../../tests/helpers/entry-start.ts'
@@ -61,6 +63,7 @@ function start(port: number, gh: GhExecAsync = failingGh, now = Date.now, repos 
   const env = {
     HOME: join(dir, 'home'),
     ORCH_DASHBOARD_REPOS: repos.join('\n'),
+    ORCH_MACHINE_DIR: join(dir, 'machine'),
     ORCA_CLAUDE_PROFILES: join(dir, 'p'),
     ORCA_CODEX_ACCOUNTS: join(dir, 'c'),
     GROK_HOME: join(dir, 'g'),
@@ -502,9 +505,29 @@ test('CLI와 HTTP가 같은 공동 1위와 근거를 내고 추천 탭이 값과
       }
     }),
   )
-  writeFileSync(join(state, 'routing-log.jsonl'), records.map((r) => JSON.stringify(r)).join('\n'))
-  writeFileSync(join(state, 'work-assignments.json'), JSON.stringify([{ work_id: 'assigned', task_row: row, first_started_at: at(60), input_size: { bucket: 'small' }, tasks: [], dispatches: [] }]))
-  const cli = await inProcess(() => recommend(['--row', row, '--json'], now), { cwd: repo, env: { HOME: join(dir, 'home'), ORCH_DASHBOARD_REPOS: repo, ORCH_DIR: undefined } })
+  const machine = join(dir, 'machine')
+  const policyFile = join(machine, 'routing-policy.json')
+  refreshRoutingPolicy({
+    now,
+    file: policyFile,
+    codexList: () => ({ models: [{ slug: 'gpt-6.2-sol', visibility: 'list', description: 'Current.', efforts: ['medium', 'high', 'low'] }], failure: null }),
+    prices: readModelPrices,
+    starts: () => [],
+    accountId: () => null,
+    selectedAccount: () => null,
+    resetCodex: () => {},
+    snapshot: () => ({
+      records,
+      assignments: [{ work_id: 'assigned', task_row: row, first_started_at: at(60), input_size: { bucket: 'small' }, tasks: [], dispatches: [] }],
+      factor: null,
+    }),
+  })
+  const policy = JSON.parse(readFileSync(policyFile, 'utf8'))
+  const saved = policy.rows.find((entry) => entry.id === row)
+  const { agent, model } = saved.default_candidate
+  saved.history = [{ from: { agent, model, effort: 'medium' }, to: { agent, model, effort: 'high' }, at: now, reason: '품질 기준을 통과한 단독 1위' }]
+  writeFileSync(policyFile, JSON.stringify(policy))
+  const cli = await inProcess(() => recommend(['--row', row, '--json']), { cwd: repo, env: { ORCH_MACHINE_DIR: machine } })
   assert.equal(cli.code, 0, cli.stderr)
   let serverTime = now
   const server = start(port, failingGh, () => serverTime)
@@ -532,15 +555,17 @@ test('CLI와 HTTP가 같은 공동 1위와 근거를 내고 추천 탭이 값과
   assert.ok(cells.some((cell) => cell.includes('기록 없음 1건')))
   assert.doesNotMatch(rendered.text, /한도|점수/)
 
-  writeFileSync(join(state, 'work-assignments.json'), '[]')
-  serverTime += 31_000
-  const held = await call(port, `/api/candidates?row=${row}`)
-  assert.equal(held.status, 200)
-  assert.match((await renderPage(page, held)).text, /판단 보류 · 크기 비중 없음/)
+  assert.match(rendered.text, /배정 비율/)
+  assert.ok(cells.includes(`${(saved.candidates.find((candidate) => candidate.rank === 1).ratio * 100).toFixed(1)}%`))
+  assert.match(rendered.text, /기본 후보 변경 이력.*medium → codex gpt-6\.2-sol high.*품질 기준을 통과한 단독 1위/)
   writeFileSync(join(state, 'work-assignments.json'), '{}')
+  writeFileSync(join(state, 'routing-log.jsonl'), '깨진 기록')
   serverTime += 31_000
-  const failed = await call(port, `/api/candidates?row=${row}`)
-  assert.equal(failed.status, 500)
-  assert.match((await renderPage(page, failed)).text, /최초 배정 기록 형식 오류/)
-  assert.equal((await call(port, '/api/overview')).status, 200)
+  assert.equal((await call(port, `/api/candidates?row=${row}`)).body, api.body)
+
+  rmSync(policyFile)
+  serverTime += 31_000
+  const missing = await call(port, `/api/candidates?row=${row}`)
+  assert.equal(missing.status, 200)
+  assert.match((await renderPage(page, missing)).text, /현재 기본 후보.*배정 비율 없음/)
 })

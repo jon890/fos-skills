@@ -166,18 +166,24 @@ function candidates(c) {
     merge_minutes_median: ['머지 시간 중앙값', mins],
     severe_per_pr: ['첫 리뷰 심각 지적/PR', ratio],
   }
-  const name = x => [x.agent, x.model, x.effort].filter(Boolean).join(' ')
+  const name = x => [x.agent, x.model, x.effort ?? '기본'].filter(Boolean).join(' ')
+  const time = at => new Date(at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })
   const measure = (v, fmt) => {
     const missing = Object.entries(v.reasons).map(([reason, count]) => `${reason} ${count}건`)
     return el('span', {}, v.value === null ? '미기록' : fmt(v.value),
       el('span', { class: 'tok' }, ` · ${[`관측 ${v.observed}건`, ...missing].join(' · ')}`))
   }
   const rank = x => x.verdict ? el('span', { class: 'why' }, x.verdict)
+    : x.rank == null ? el('span', { class: 'why' }, '순위 없음')
     : el('span', {}, `${x.rank}등 `, x.rank === 1 ? el('span', { class: 'pill live' }, '추천') : null)
-  const summary = table(['후보', 'PR 수', '머지', '가중 비용', '가중 시간', '순위'],
-    c.candidates.map(x => el('tr', {}, el('td', {}, name(x)), el('td', { class: 'n' }, x.prs), el('td', { class: 'n' }, x.merged),
-      el('td', { class: 'n' }, show(x.weighted_cost, usd)), el('td', { class: 'n' }, show(x.weighted_minutes, mins)), el('td', {}, rank(x)))))
-  const body = c.candidates.flatMap(x => [...Object.entries(sizes), ['all', '전체 참고']].map(([size, label]) => {
+  const summary = table(['후보', 'PR 수', '머지', '가중 비용', '가중 시간', '순위', '배정 비율'],
+    c.candidates.map(x => el('tr', {}, el('td', {}, name(x)), el('td', { class: 'n' }, x.prs ?? '미기록'), el('td', { class: 'n' }, x.merged ?? '미기록'),
+      el('td', { class: 'n' }, show(x.weighted_cost, usd)), el('td', { class: 'n' }, show(x.weighted_minutes ?? null, mins)), el('td', {}, rank(x)),
+      el('td', { class: 'n' }, x.ratio == null ? '비율 없음' : pct(x.ratio)))))
+  const history = (c.history ?? []).slice().reverse()
+  const changes = history.length ? el('details', {}, el('summary', {}, '기본 후보 변경 이력'),
+    el('ul', {}, history.map(({ from, to, at, reason }) => el('li', {}, `${time(at)} · ${name(from)} → ${name(to)}. ${reason}`)))) : null
+  const body = c.candidates.flatMap(x => [...Object.entries(sizes), ...(x.prs == null ? [] : [['all', '전체 참고']])].map(([size, label]) => {
     const cell = size === 'all' ? x : x.by_size[size]
     const reasons = x.issues.filter(issue => issue.bucket === size).map(issue => {
       const [label, format] = metrics[issue.metric]
@@ -193,11 +199,16 @@ function candidates(c) {
   const weights = Object.entries(sizes).map(([size, label]) => `${label} ${pct(c.size_weights?.[size] ?? 0)}`)
   return [
     el('div', {}, '모델 표 행 ', pick),
-    el('p', { class: 'note' }, c.note),
+    el('p', { class: 'note' }, '현재 기본 후보 ', el('strong', {}, c.default_candidate ? name(c.default_candidate) : '없음'),
+      c.calculated_at == null ? null : ` · 마지막 반영 ${time(c.calculated_at)}`),
+    c.distribution === 'withheld' ? el('p', { class: 'why' }, '배정 비율 없음') : null,
+    c.held_reason ? el('p', { class: 'why' }, c.held_reason) : null,
+    c.calculated_at == null ? null : el('p', { class: 'note' }, c.note),
     el('p', { class: c.size_weights ? 'note' : 'why' }, c.size_weights ? `입력 크기 비중 · ${weights.join(' · ')}` : '판단 보류 · 크기 비중 없음'),
-    summary,
-    el('h2', {}, '입력 크기별 실측'),
-    table(['후보', '입력 크기', 'PR 수', ...Object.values(metrics).map(([label]) => label), '판정 근거'], body),
+    c.candidates.length ? summary : null,
+    changes,
+    body.length ? el('h2', {}, '입력 크기별 실측') : null,
+    body.length ? table(['후보', '입력 크기', 'PR 수', ...Object.values(metrics).map(([label]) => label), '판정 근거'], body) : null,
   ]
 }
 
