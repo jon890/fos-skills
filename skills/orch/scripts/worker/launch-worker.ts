@@ -473,16 +473,14 @@ function startErrorFields(text: string): { code: string; message: string } {
   return { code: typeof code === 'string' ? code : '', message: typeof message === 'string' ? message : '' }
 }
 
-const PRE_DISPATCH_REFUSALS = new Set(['selector_not_found', 'agent_unconfigured', 'agent_not_found'])
-
-function startRefusal(result: RunResult, priorTask: string | null): string {
-  if (result.code <= 0 || result.timedOut) return ''
-  const { code } = startErrorFields(result.stdout)
-  if (!PRE_DISPATCH_REFUSALS.has(code)) return ''
+// Orca 가 반환한 실패 응답에서 생성된 자원이 없을 때 최초 배정을 해제할 수 있다.
+function rejectedBeforeStart(result: RunResult, priorTask: string | null): boolean {
+  if (result.code <= 0 || result.timedOut) return false
+  if (!startErrorFields(result.stdout).code && !jget(result.stdout, 'failedStage')) return false
   const failed = failedStartOf(result.stdout)
   const dispatch = failed.dispatch || jget(result.stdout, 'dispatch.id|worker.dispatchId')
   const task = failed.task || jget(result.stdout, 'task.id|dispatch.taskId')
-  return !dispatch && (!task || task === priorTask) ? code : ''
+  return !dispatch && (!task || task === priorTask)
 }
 
 // WORKER_ARGS 에서 옵션의 값. 없거나 값이 빠졌으면 null.
@@ -2047,7 +2045,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       startInvoked = true
       let result = await call(['orchestration', 'worker-start', ...args, '--json'], LONG_MS)
       // 워크트리 선택이 거절된 경우만 같은 소유권으로 한 번 다시 시도한다.
-      if (startRefusal(result, a.task || null) === 'selector_not_found') {
+      if (startErrorFields(result.stdout).code === 'selector_not_found' && rejectedBeforeStart(result, a.task || null)) {
         err(`worker-start 가 selector_not_found 로 끝나 ${secondsText(wtPoll)}초 뒤 한 번 다시 부른다`)
         try {
           await sleep(wtPoll * 1000)
@@ -2061,7 +2059,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
         }
         result = await call(['orchestration', 'worker-start', ...args, '--json'], LONG_MS)
       }
-      if (startRefusal(result, a.task || null)) await releaseUnstarted()
+      if (rejectedBeforeStart(result, a.task || null)) await releaseUnstarted()
       out(result.stdout + result.stderr)
       // 짧은 출력은 worker-start JSON 을 내지 않는다. 코디네이터가 고른 값과 대조하는 launch.effective 만 판정 줄로 남긴다(references/launch.md 「띄운 직후 확인」)
       if (result.code === 0 && (candidateOverride || generation || (selected && !sameCandidate(selected, requested)))) {

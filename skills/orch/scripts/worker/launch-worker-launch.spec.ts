@@ -415,6 +415,23 @@ describe('선택 정책과 영구 이력', () => {
     assert.deepEqual(lines('make'), [])
   })
 
+  test('기존 Task 를 다시 띄우다 새 실행 없이 거절되면 배정을 해제한다', async () => {
+    gitCommand(['init', '-q', '-b', 'feat/a', worktree])
+    gitCommand(['-C', worktree, 'commit', '-q', '--allow-empty', '-m', 'init'])
+    select()
+    recordHistory(tmp, prior())
+    const args = ['--repo', tmp, '--task', 'task_1', '--retry-of', 'ctx_old', '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'medium']
+    state({ start_fail_receipt: { error: { code: 'invalid_argument' }, task: { id: 'task_1' } } })
+    const refused = await launch(args, false)
+    assert.equal(refused.code, 1, both(refused))
+    const [saved] = JSON.parse(readFileSync(join(tmp, '.orch/state/work-assignments.json'), 'utf8'))
+    assert.equal(saved.pending, undefined)
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const retried = await launch(args, false)
+    assert.equal(retried.code, 0, both(retried))
+    assert.match(retried.stdout, /LAUNCHED ctx_1/)
+  })
+
   test('같은 Task 재시도에서도 사용할 수 없는 Codex 모델은 시작 전에 거부한다', async () => {
     select()
     recordHistory(tmp, prior({ completion: 'none' }))
@@ -1079,10 +1096,10 @@ describe('Orca 의 워크트리 인식', () => {
     assert.match(r.stdout, /LAUNCHED ctx_1/)
   })
 
-  test('에이전트 선택이 Task 생성 전에 거절되면 같은 최초 배정으로 다시 시작한다', async () => {
+  test('잘못된 인자로 Task 생성 전에 거절되면 같은 최초 배정으로 다시 시작한다', async () => {
     gitCommand(['init', '-q', '-b', 'feat/x', worktree])
     gitCommand(['-C', worktree, 'commit', '-q', '--allow-empty', '-m', 'init'])
-    state({ start_error_obj: { code: 'agent_not_found', message: '설정에 에이전트 없음' } })
+    state({ start_error_obj: { code: 'invalid_argument', message: '지원하지 않는 인자' } })
     const refused = await launch(['--worktree', worktree, '--', ...CLAUDE])
     assert.equal(refused.code, 1, both(refused))
     const file = join(worktree, '.orch/state/work-assignments.json')
@@ -1097,15 +1114,26 @@ describe('Orca 의 워크트리 인식', () => {
     assert.equal(after.first_dispatch, 'ctx_1')
   })
 
-  test('오류 메시지에만 에이전트 오류 이름이 있으면 시작 여부를 미확인으로 남긴다', async () => {
+  test('오류 메시지에만 워크트리 선택 오류 이름이 있으면 배정은 해제하고 자동 재시도는 하지 않는다', async () => {
     gitCommand(['init', '-q', '-b', 'feat/x', worktree])
     gitCommand(['-C', worktree, 'commit', '-q', '--allow-empty', '-m', 'init'])
-    state({ start_error_obj: { code: 'transport_error', message: 'agent_not_found 수신 전 연결이 끊겼다' } })
+    state({ start_error_obj: { code: 'unexpected_error_code', message: 'selector_not_found 문자열을 포함한 새 오류' } })
+    const result = await launch(['--worktree', worktree, '--', ...CLAUDE])
+    assert.equal(result.code, 1, both(result))
+    const [saved] = JSON.parse(readFileSync(join(worktree, '.orch/state/work-assignments.json'), 'utf8'))
+    assert.equal(saved.pending, undefined)
+    assert.equal(saved.first_started_at, undefined)
+    assert.equal(lines('orca orchestration worker-start').length, 1)
+  })
+
+  test('실패 응답에 생성된 Task 가 있으면 최초 배정을 확인 대기로 남긴다', async () => {
+    gitCommand(['init', '-q', '-b', 'feat/x', worktree])
+    gitCommand(['-C', worktree, 'commit', '-q', '--allow-empty', '-m', 'init'])
+    state({ start_fail_receipt: { error: { code: 'invalid_argument' }, task: { id: 'task_started' } } })
     const result = await launch(['--worktree', worktree, '--', ...CLAUDE])
     assert.equal(result.code, 1, both(result))
     const [saved] = JSON.parse(readFileSync(join(worktree, '.orch/state/work-assignments.json'), 'utf8'))
     assert.ok(saved.pending)
-    assert.equal(saved.first_started_at, undefined)
   })
 
   test('selector_not_found 가 두 번이면 실패하고 다른 오류는 다시 부르지 않는다', async () => {
