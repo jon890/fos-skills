@@ -123,6 +123,15 @@ describe('재리뷰 상한 도달 처리(on_cap)', { concurrency: 1 }, () => {
     assert.ok(result.reasons.some((reason) => reason.text === '사람 판단 필요: 리뷰 4/4회차의 마지막 영수증에 새 지적이 있다'))
   })
 
+  test('coordinator 에서 확인이 필요할 때 worker 에게 준비됨을 보내고 확인 댓글은 달지 말라고 안내한다', () => {
+    const judged = judgeTrustedBotReviews(C5, capped(), bots(), undefined, 4, false, COORDINATOR)
+    assert.equal(judged.ok, false)
+    if (!judged.ok) {
+      assert.match(judged.wait, /준비됨을 보내고 확인 댓글은 달지 않는다/)
+      assert.match(judged.wait, /gh pr comment 12 --body '/)
+    }
+  })
+
   test('coordinator 에서 지적을 고치고 스레드를 해결했지만 확인 댓글이 없으면 막고 댓글 다는 명령을 안내한다', async (t) => {
     const rows = capped()
     const judged = judgeTrustedBotReviews(C5, rows, bots(), undefined, 4, false, COORDINATOR)

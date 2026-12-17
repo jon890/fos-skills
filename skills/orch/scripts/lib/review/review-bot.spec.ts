@@ -438,6 +438,88 @@ test('막는 지적이 오는 곳마다 같은 커밋의 뒤 영수증으로는 
   assert.ok(judge({ comments: [{ author: BOT, createdAt: REVIEWED_AT, body: `${receipt(OLD).body}\n![P3 Badge] 제목` }] }).ok)
 })
 
+// PR 1314, 1312: Codex 지적 일반 댓글은 영수증 줄이 없고 blob URL 에만 커밋이 있다
+const FINDING_1314 = '7cce8aa4411afa57ec621b373fd6485b293e9eb8'
+const HEAD_1314 = '61ccbd586f127df32198c44b50d7b5e2f7f44c41'
+const FINDING_1312 = '7bb4fe7ffd19e574d903b2efd277bf16c7af7586'
+const HEAD_1312 = 'dcef52b1eee42588a9330d73d15ea382afa57269'
+
+function findingComment(sha: string, file: string, kind: 'blob' | 'commit' | 'commits' = 'blob') {
+  return {
+    author: BOT,
+    createdAt: REVIEWED_AT,
+    body: [`<!-- codex-code-review-finding:v1 -->`, `https://github.com/jon890/fos-skills/${kind}/${sha}/${file}#L1638`, '![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)'].join('\n'),
+  }
+}
+
+function runningState(head: string) {
+  return {
+    author: BOT,
+    createdAt: REREVIEWED_AT,
+    body: `<!-- codex-review-state:v1 ${JSON.stringify({ code_review: { commit_sha: head, status: 'running' } })} -->`,
+  }
+}
+
+test('일반 댓글 blob 링크의 이전 커밋 지적(PR 1314, 1312)은 뒤 커밋의 깨끗한 영수증으로 닫힌다', () => {
+  const cases = [
+    [FINDING_1314, HEAD_1314, 'skills/orch/scripts/worker/launch-worker.ts'],
+    [FINDING_1312, HEAD_1312, 'skills/orch/scripts/queue/gate.ts'],
+  ] as const
+  for (const [sha, head, file] of cases) {
+    for (const kind of ['blob', 'commit', 'commits'] as const) {
+      const closed = judgeTrustedBotReviews(head, { reviews: [], reviewThreads: [], comments: [findingComment(sha, file, kind), receipt(head, REREVIEWED_AT)], commits: [sha, head] }, trustedBots!)
+      assert.equal(closed.ok, true, `${kind} ${sha}`)
+    }
+    const same = judgeTrustedBotReviews(sha, { reviews: [], reviewThreads: [], comments: [findingComment(sha, file), receipt(sha)], commits: [sha, head] }, trustedBots!)
+    assert.equal(same.ok, false, sha)
+  }
+  const sameSha = `![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)\nhttps://github.com/jon890/fos-skills/blob/${FINDING_1314}/a.ts\nhttps://github.com/jon890/fos-skills/commit/${FINDING_1314}`
+  const linked = judgeTrustedBotReviews(
+    HEAD_1314,
+    { reviews: [], reviewThreads: [], comments: [{ author: BOT, createdAt: REVIEWED_AT, body: sameSha }, receipt(HEAD_1314, REREVIEWED_AT)], commits: [FINDING_1314, HEAD_1314] },
+    trustedBots!,
+  )
+  assert.equal(linked.ok, true)
+  const two = `![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)\nhttps://github.com/jon890/fos-skills/blob/${FINDING_1314}/a.ts\nhttps://github.com/jon890/fos-skills/commit/${HEAD_1314}`
+  const unknown = judgeTrustedBotReviews(
+    HEAD_1314,
+    { reviews: [], reviewThreads: [], comments: [{ author: BOT, createdAt: REVIEWED_AT, body: two }, receipt(HEAD_1314, REREVIEWED_AT)], commits: [FINDING_1314, HEAD_1314] },
+    trustedBots!,
+  )
+  assert.equal(unknown.ok, false)
+})
+
+test('커밋을 모르는 지적과 blob 로 묶인 이전 지적은 미해결 스레드 없이 현재 HEAD 리뷰가 진행 중이면 그 결과를 기다린다', () => {
+  const head = HEAD_1314
+  const unknown = judgeTrustedBotReviews(
+    head,
+    { reviews: [], reviewThreads: [], comments: [{ author: BOT, createdAt: REVIEWED_AT, body: '![P2 Badge] 제목' }, runningState(head)], commits: [FINDING_1314, head] },
+    trustedBots!,
+  )
+  assert.deepEqual(unknown, { ok: false, pending: true, wait: `${BOT.login} 봇이 현재 HEAD 를 리뷰하는 중이다` })
+  const linked = judgeTrustedBotReviews(
+    head,
+    { reviews: [], reviewThreads: [], comments: [findingComment(FINDING_1314, 'skills/orch/scripts/worker/launch-worker.ts'), runningState(head)], commits: [FINDING_1314, head] },
+    trustedBots!,
+  )
+  assert.equal(linked.ok, false)
+  assert.equal(linked.ok === false && linked.pending, true)
+  const finished = judgeTrustedBotReviews(
+    head,
+    { reviews: [], reviewThreads: [], comments: [{ author: BOT, createdAt: REVIEWED_AT, body: '![P2 Badge] 제목' }, receipt(head, REREVIEWED_AT)], commits: [FINDING_1314, head] },
+    trustedBots!,
+  )
+  assert.equal(finished.ok, false)
+  assert.equal(finished.ok === false && finished.pending, undefined)
+  const onHead = judgeTrustedBotReviews(
+    head,
+    { reviews: [], reviewThreads: [], comments: [findingComment(head, 'skills/orch/scripts/worker/launch-worker.ts'), runningState(head)], commits: [FINDING_1314, head] },
+    trustedBots!,
+  )
+  assert.equal(onHead.ok, false)
+  assert.equal(onHead.ok === false && onHead.pending, undefined)
+})
+
 // 머지 전 검사 --wait 의 재리뷰 대기. 막는 지적이 모두 HEAD 앞 커밋에 묶이고 HEAD 영수증이 없을 때만 기다린다
 test('막는 지적을 고친 새 커밋은 HEAD 영수증이 없을 때만 재리뷰를 기다리고, 커밋 순서를 모르면 기다리지 않는다', () => {
   const thread = (commit: string | null) => ({
