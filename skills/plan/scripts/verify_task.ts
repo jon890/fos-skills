@@ -64,7 +64,7 @@ import { capture, isExpected, isMain, readTextFile, spawnSync, ValueError, write
 import { type Spec, parseCli, UsageError } from './cli.ts'
 import { run as checkFeature } from './check_feature.ts'
 import * as overlayValues from './overlay_values.ts'
-import { type Estimate, type Kind as SizeKind, excludedByDefault, fileLines, lineLimitFinding } from './pr_size.ts'
+import { type Estimate, type Kind as SizeKind, excludedByDefault, fileLines, lineLimitFinding, topFileContributors } from './pr_size.ts'
 import { resolveTargets, subprojects } from './overlay_paths.ts'
 import {
   fnmatchcase,
@@ -1281,6 +1281,7 @@ export function checkEstimatedSize(path: string, entries: Set<string>, repo: str
     const deletedNames = names(onlyDeleted),
       addedNames = names(onlyAdded)
     const coreLines = new Map<string, number>()
+    const totalLines = new Map<string, number>()
     const byKind: Record<SizeKind, number> = { production: 0, tests: 0, docs: 0 }
     let total = 0,
       count = 0,
@@ -1303,6 +1304,7 @@ export function checkEstimatedSize(path: string, entries: Set<string>, repo: str
       }
       if (action.includes('신규') || (!action.includes('수정') && !action.includes('삭제'))) added++
       total += lines
+      totalLines.set(rel, lines)
       // 파일째 지우는 운영 코드는 저장소의 운영 코드 상한이 세지 않는다. 테스트와 문서의 삭제는 그 분류에 센다
       if (kind === 'production' && onlyDeleted(action)) {
         removed += lines
@@ -1333,7 +1335,7 @@ export function checkEstimatedSize(path: string, entries: Set<string>, repo: str
       .filter(Boolean)
       .join(', ')
     warnings.push(
-      `${path} — PR 크기 추정${grade ? ` ${grade}등급` : ''}: 운영 코드 ${core}줄, 테스트 ${byKind.tests}줄, 문서 ${byKind.docs}줄, 전체 ${total}줄, ${count}개 파일${notes ? ` (${notes})` : ''}.${grade === 'D' && unknown === 0 ? ' PR 나눔 검토' : ''}`,
+      `${path} — PR 크기 추정${grade ? ` ${grade}등급` : ''}: 운영 코드 ${core}줄, 테스트 ${byKind.tests}줄, 문서 ${byKind.docs}줄, 전체 ${total}줄, ${count}개 파일${notes ? ` (${notes})` : ''}.${topFileContributors(totalLines)}${grade === 'D' && unknown === 0 ? ' PR 나눔 검토' : ''}`,
     )
     const seen = new Set<string>()
     const byPhase = phases.map(([phase, rels]): [string, number] => {
@@ -1345,7 +1347,7 @@ export function checkEstimatedSize(path: string, entries: Set<string>, repo: str
       }
       return [pathStem(phase), sum]
     })
-    return { core, unknown, phases: byPhase }
+    return { core, unknown, phases: byPhase, coreFiles: coreLines }
   } catch {
     warnings.push(`${configPath} — PR 크기 설정을 읽지 못해 줄 수를 추정하지 못했다`)
     return null

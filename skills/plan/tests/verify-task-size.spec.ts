@@ -3,12 +3,33 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { checkEstimatedSize, checkPlanSizeScript, type Entry } from '../scripts/verify_task.ts'
-import { MODIFIED_FILE_CAP, NEW_FILE_LINES } from '../scripts/pr_size.ts'
+import { lineLimitFinding, MODIFIED_FILE_CAP, NEW_FILE_LINES } from '../scripts/pr_size.ts'
 import { number } from '../scripts/overlay_values.ts'
 import { useIo } from '../scripts/io.ts'
 import { Repo, VERIFY, verify, writePlan } from './fixtures.ts'
 
 const set = (entries: Entry[]) => new Set(entries.map(([rel, action]) => `${rel}\0${action}`))
+
+test('PR 크기 경고는 추정 줄 수가 큰 파일부터 보여 주고 운영 코드 상한 경고는 운영 코드 파일만 보여 준다', () => {
+  const repo = new Repo()
+  repo.file('src/big.ts', 'x\n'.repeat(1000))
+  repo.file('docs/big.md', 'x\n'.repeat(1500))
+  const entries: Entry[] = [
+    ['src/small.ts', '신규'],
+    ['src/big.ts', '수정'],
+    ['docs/big.md', '수정'],
+    ['tests/a.test.ts', '신규'],
+  ]
+  const warnings: string[] = []
+  const estimate = checkEstimatedSize('plan', set(entries), repo.root, warnings)!
+  assert.match(warnings[0], /추정 줄 수 상위 파일: docs\/big.md 300줄, src\/big.ts 200줄, tests\/a.test.ts 130줄\./)
+  assert.doesNotMatch(warnings[0], /src\/small.ts/)
+  for (const cap of [300, 250]) {
+    const finding = lineLimitFinding('plan', estimate, cap, '설정')
+    assert.match(finding?.[1] ?? '', /추정 줄 수 상위 파일: src\/big.ts 200줄, src\/small.ts 60줄\./)
+    assert.doesNotMatch(finding?.[1] ?? '', /docs\/big.md|tests\/a.test.ts/)
+  }
+})
 
 test('9000줄 파일을 수정하면 추정은 비율이 아니라 파일별 상한이다', () => {
   const repo = new Repo()

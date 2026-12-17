@@ -51,7 +51,18 @@ export function fileLines(repo: string, rel: string, action: string, kind: Kind,
   return code ? NEW_FILE_LINES[kind] : NEW_FILE_LINES.other
 }
 
-export type Estimate = { core: number; unknown: number; phases: [string, number][] }
+export type Estimate = { core: number; unknown: number; phases: [string, number][]; coreFiles: Map<string, number> }
+
+const TOP_FILE_COUNT = 3
+
+export function topFileContributors(files: Map<string, number>): string {
+  const top = [...files]
+    .filter(([, lines]) => lines > 0)
+    .sort(([, a], [, b]) => b - a)
+    .slice(0, TOP_FILE_COUNT)
+    .map(([rel, lines]) => `${rel} ${lines}줄`)
+  return top.length ? ` 추정 줄 수 상위 파일: ${top.join(', ')}.` : ''
+}
 
 // 레포 설정의 PR 줄 수 상한과 운영 코드 추정을 비교한 결과 한 줄이다. 넘지 않으면 null 이다.
 // [종류, 문장] 의 종류가 violation 이면 상한을 넘었고, warning 이면 상한의 80% 를 넘었다
@@ -61,6 +72,10 @@ export function lineLimitFinding(path: string, estimate: Estimate, cap: number, 
   const split = estimate.phases.map(([phase, lines]) => `${phase} ${lines}줄`).join(', ')
   const unknown = estimate.unknown ? ` 줄 수를 모르는 ${estimate.unknown}개는 빼고 셌다.` : ''
   const head = `${path} — 운영 코드 추정 ${estimate.core}줄이 저장소의 PR 줄 수 상한(${cap}줄, ${source})`
-  if (estimate.core > cap) return ['violation', `${head}을 넘는다. phase 별 추정: ${split}.${unknown} 나눌 선을 정해 plan 을 나누고 뒤의 일은 deferred 에 둔다`]
-  return ['warning', `${head}의 ${Math.round(LINE_LIMIT_WARN_RATIO * 100)}%(${floor}줄)를 넘는다. phase 별 추정: ${split}.${unknown} 추정 오차로 구현 뒤 상한을 넘을 수 있으니 자를 선을 미리 정한다`]
+  const files = topFileContributors(estimate.coreFiles)
+  if (estimate.core > cap) return ['violation', `${head}을 넘는다. phase 별 추정: ${split}.${files}${unknown} 나눌 선을 정해 plan 을 나누고 뒤의 일은 deferred 에 둔다`]
+  return [
+    'warning',
+    `${head}의 ${Math.round(LINE_LIMIT_WARN_RATIO * 100)}%(${floor}줄)를 넘는다. phase 별 추정: ${split}.${files}${unknown} 추정 오차로 구현 뒤 상한을 넘을 수 있으니 자를 선을 미리 정한다`,
+  ]
 }
