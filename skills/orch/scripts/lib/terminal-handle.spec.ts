@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach } from 'node:test'
@@ -14,6 +14,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'terminal-handle-'))
   process.env.ORCA_TERMINAL_HANDLE = 'old'
   process.env.ORCA_PANE_KEY = 'tab:leaf'
+  process.env.ORCH_DIR = join(dir, 'orch-root')
   delete process.env.ORCA_AGENT_PANE
   delete process.env.ORCH_LOOP_BOUND
   delete process.env.CLAUDE_ENV_FILE
@@ -250,6 +251,105 @@ test('교체할 터미널이 그 Run 의 worker 이면 코디네이터로 묶지
     fake.calls().some((call) => call.argv.includes('run-use')),
     false,
   )
+})
+
+function registerRunFile(run: string) {
+  const folder = join(dir, 'orch-root', 'state', 'loop-runs')
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(join(folder, `${run}.json`), `${JSON.stringify({ run })}\n`)
+}
+
+test('Run 을 지정하지 않았고 복구 가능한 Run 이 이 저장소 등록도 옛 핸들도 아니면 묶지 않는다', () => {
+  const fake = fakeCommandRules(dir, 'orca', [
+    ...unbound,
+    { args: ['run-list'], stdout: listed([{ id: 'run_other', coordinator_handle: 'dead-other' }]) },
+    { args: ['send'], code: 1, stdout: fenced('no_active_sender_terminal') },
+    { args: ['terminal', 'list'], stdout: terminals([row('correct')]) },
+  ])
+  process.env.ORCA = fake.path
+  const done = orca(['orchestration', 'send'], { cwd: dir })
+  assert.equal(done.code, 1)
+  assert.equal(fake.calls().filter((call) => call.argv[1] === 'send').length, 2)
+  assert.equal(
+    fake.calls().some((call) => call.argv.includes('run-use')),
+    false,
+  )
+})
+
+test('워크트리에서 연 세션도 주 checkout 에 등록된 죽은 Run 을 묶는다', () => {
+  const main = join(dir, 'main')
+  const wt = join(dir, 'wt')
+  mkdirSync(join(main, '.git'), { recursive: true })
+  mkdirSync(wt, { recursive: true })
+  writeFileSync(join(wt, '.git'), `gitdir: ${join(main, '.git', 'worktrees', 'wt')}\n`)
+  const folder = join(main, '.orch', 'state', 'loop-runs')
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(join(folder, 'run_here.json'), `${JSON.stringify({ run: 'run_here' })}\n`)
+  delete process.env.ORCH_DIR
+  const fake = fakeCommandRules(dir, 'orca', [
+    ...unbound,
+    { args: ['run-list'], stdout: listed([{ id: 'run_here', coordinator_handle: 'dead-other' }]) },
+    { args: ['send', '--from', 'correct'], stdout: JSON.stringify({ ok: true, result: { sent: true } }) },
+    { args: ['send'], code: 1, stdout: fenced('no_active_sender_terminal') },
+    { args: ['terminal', 'list'], stdout: terminals([row('correct', 'tab', 'leaf')]) },
+  ])
+  process.env.ORCA = fake.path
+  assert.deepEqual(orcaJson(['orchestration', 'send'], { cwd: wt }), { ok: true, data: { sent: true } })
+  const rebound = fake.calls().filter((call) => call.argv.includes('run-use'))
+  assert.equal(rebound.length, 1)
+  assert.ok(rebound[0].argv.includes('--id') && rebound[0].argv.includes('run_here'))
+})
+
+test('이 저장소 루프에 등록된 죽은 Run 이 하나면 옛 핸들이 아니어도 그 Run 을 묶는다', () => {
+  registerRunFile('run_here')
+  const fake = fakeCommandRules(dir, 'orca', [
+    ...unbound,
+    { args: ['run-list'], stdout: listed([{ id: 'run_here', coordinator_handle: 'dead-other' }]) },
+    { args: ['send', '--from', 'correct'], stdout: JSON.stringify({ ok: true, result: { sent: true } }) },
+    { args: ['send'], code: 1, stdout: fenced('no_active_sender_terminal') },
+    { args: ['terminal', 'list'], stdout: terminals([row('correct')]) },
+  ])
+  process.env.ORCA = fake.path
+  assert.deepEqual(orcaJson(['orchestration', 'send'], { cwd: dir }), { ok: true, data: { sent: true } })
+  const rebound = fake.calls().filter((call) => call.argv.includes('run-use'))
+  assert.equal(rebound.length, 1)
+  assert.ok(rebound[0].argv.includes('--id') && rebound[0].argv.includes('run_here'))
+})
+
+test('옛 핸들이 맡던 Run 과 다른 저장소의 죽은 Run 이 함께 있으면 옛 핸들 Run 만 묶는다', () => {
+  const fake = fakeCommandRules(dir, 'orca', [
+    ...unbound,
+    {
+      args: ['run-list'],
+      stdout: listed([
+        { id: 'run_old', coordinator_handle: 'old' },
+        { id: 'run_other', coordinator_handle: 'dead-other' },
+      ]),
+    },
+    { args: ['send', '--from', 'correct'], stdout: JSON.stringify({ ok: true, result: { sent: true } }) },
+    { args: ['send'], code: 1, stdout: fenced('no_active_sender_terminal') },
+    { args: ['terminal', 'list'], stdout: terminals([row('correct')]) },
+  ])
+  process.env.ORCA = fake.path
+  assert.deepEqual(orcaJson(['orchestration', 'send'], { cwd: dir }), { ok: true, data: { sent: true } })
+  const rebound = fake.calls().filter((call) => call.argv.includes('run-use'))
+  assert.equal(rebound.length, 1)
+  assert.ok(rebound[0].argv.includes('--id') && rebound[0].argv.includes('run_old'))
+})
+
+test('명령이 Run 을 가리키면 이 저장소에 등록되지 않은 죽은 Run 도 그 Run 만 묶는다', () => {
+  const fake = fakeCommandRules(dir, 'orca', [
+    ...unbound,
+    { args: ['run-list'], stdout: listed([{ id: 'run_named', coordinator_handle: 'dead-other' }]) },
+    { args: ['send', '--from', 'correct'], stdout: JSON.stringify({ ok: true, result: { sent: true } }) },
+    { args: ['send'], code: 1, stdout: fenced('no_active_sender_terminal') },
+    { args: ['terminal', 'list'], stdout: terminals([row('correct')]) },
+  ])
+  process.env.ORCA = fake.path
+  assert.deepEqual(orcaJson(['orchestration', 'send', '--run', 'run_named'], { cwd: dir }), { ok: true, data: { sent: true } })
+  const rebound = fake.calls().filter((call) => call.argv.includes('run-use'))
+  assert.equal(rebound.length, 1)
+  assert.ok(rebound[0].argv.includes('--id') && rebound[0].argv.includes('run_named'))
 })
 
 test('죽은 코디네이터 Run 이 둘이고 명령이 Run 을 가리키지 않으면 묶지 않는다', () => {

@@ -5,10 +5,13 @@
 // 연결된 터미널이 하나(pane 이 하나이거나, 없으면 이 작업 폴더의 터미널이 하나)일 때만 그 핸들을 고른다.
 // 여럿이면 고르지 않는다. 다른 살아 있는 터미널이 Run 을 맡고 있으면 run-use 로 옮기지 않는다.
 // 고른 터미널이 이미 어떤 Run 의 코디네이터여도 그 연결을 끊지 않는다.
+// Run 을 지정하지 않은 호출은 이 저장소 루프에 등록된 Run 이나 옛 핸들이 맡던 Run 만 다시 묶는다.
+// Orca Run 에는 저장소가 없어, 목록만 보고 고르면 다른 저장소의 코디네이터를 맡게 된다.
 // 상주 루프 프로세스(ORCH_LOOP_BOUND)는 여기서 묶지 않는다. 루프의 호출 명의는 프로세스가 나온 터미널이라,
 // 루프가 run-use 로 Run 을 옮기면 루프 자신이 거절된다.
-import { appendFileSync } from 'node:fs'
-import { resolve, sep } from 'node:path'
+import { appendFileSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { isObject, objectOr } from '../core/json.ts'
 import { run, type RunOptions } from './proc.ts'
 import { shQuote } from './py.ts'
@@ -116,10 +119,67 @@ function reclaimable(coordinator: string | null, liveHandle: string, connected: 
   return !connected.has(coordinator)
 }
 
-// 다시 묶을 Run 하나. 명령이 Run 을 가리키면 그 Run 만 보고, 아니면 빈자리나 죽은 코디네이터가 하나일 때만 고른다.
+function expandOrch(value: string): string {
+  if (value === '~') return homedir()
+  return value.startsWith('~/') ? join(homedir(), value.slice(2)) : value
+}
+
+// 주 checkout. git 을 띄우지 않는다. 거절을 복구하는 길이 테스트의 프로세스 금지를 깨지 않게 하려는 것이다.
+// 워크트리의 .git 파일은 gitdir 이 주 checkout 의 .git/worktrees 아래를 가리킨다.
+function checkoutOf(start: string): string {
+  let current = resolve(start)
+  for (;;) {
+    try {
+      const marker = join(current, '.git')
+      const info = statSync(marker)
+      if (info.isDirectory()) return current
+      const line = readFileSync(marker, 'utf8').match(/^gitdir:\s*(.+)$/m)
+      if (!line) return current
+      const parts = resolve(current, line[1].trim()).split(sep)
+      const at = parts.lastIndexOf('.git')
+      if (at > 0) return parts.slice(0, at).join(sep)
+      return current
+    } catch {
+      // 이 폴더에는 .git 이 없다
+    }
+    const parent = dirname(current)
+    if (parent === current) return resolve(start)
+    current = parent
+  }
+}
+
+// loop-runs 자리. ORCH_DIR 이 있으면 paths.ts 의 orchDir 과 같이 그 폴더를 쓰고, 없으면 <주 checkout>/.orch 다.
+function loopRunsDir(cwd: string): string {
+  const env = process.env.ORCH_DIR
+  const root = env ? expandOrch(env) : join(checkoutOf(cwd), '.orch')
+  return join(isAbsolute(root) ? root : join(checkoutOf(cwd), root), 'state', 'loop-runs')
+}
+
+// 이 저장소 루프에 등록된 Run. 폴더가 없거나 읽지 못하면 등록이 없다고 본다. 깨진 파일은 그 Run 만 빠진다.
+function registeredHere(cwd: string): ReadonlySet<string> {
+  const ids = new Set<string>()
+  try {
+    const folder = loopRunsDir(cwd)
+    for (const name of readdirSync(folder)) {
+      if (!name.endsWith('.json')) continue
+      try {
+        const parsed = JSON.parse(readFileSync(join(folder, name), 'utf8')) as { run?: unknown }
+        if (typeof parsed?.run === 'string' && parsed.run) ids.add(parsed.run)
+      } catch {
+        // 깨진 등록은 이 저장소 Run 으로 세지 않는다
+      }
+    }
+  } catch {
+    // 등록을 모르면 Run 을 지정하지 않은 호출은 옛 핸들이 맡던 Run 만 묶는다
+  }
+  return ids
+}
+
+// 다시 묶을 Run 하나. 명령이 Run 을 가리키면 그 Run 만 보고, 아니면 이 저장소에 등록됐거나 옛 핸들이 맡던 Run 가운데
+// 빈자리나 죽은 코디네이터가 하나일 때만 고른다. 어느 쪽도 확인하지 못하면 묶지 않는다.
 // 고른 터미널이 이미 코디네이터인 Run 이 있으면 묶지 않는다. 그 Run 의 연결과 worker 보고가 끊긴다.
 // runs 가 null 이면 목록을 모르는 것이라 묶지 않는다.
-export function runToRebind(runs: ListedRun[] | null, args: string[], liveHandle: string, connected: ReadonlySet<string>): string | null {
+export function runToRebind(runs: ListedRun[] | null, args: string[], liveHandle: string, connected: ReadonlySet<string>, scope: { cwd: string; previous?: string }): string | null {
   if (!runs) return null
   if (runs.some((row) => row.coordinator === liveHandle)) return null
   const open = (row: ListedRun) => row.id && reclaimable(row.coordinator, liveHandle, connected)
@@ -128,7 +188,10 @@ export function runToRebind(runs: ListedRun[] | null, args: string[], liveHandle
     const row = runs.find((item) => item.id === named)
     return row && open(row) ? named : null
   }
-  const candidates = runs.filter(open)
+  const previous = scope.previous || ''
+  const registered = registeredHere(scope.cwd)
+  const ours = (row: ListedRun) => (previous !== '' && row.coordinator === previous) || registered.has(row.id)
+  const candidates = runs.filter(open).filter(ours)
   return candidates.length === 1 ? candidates[0].id : null
 }
 

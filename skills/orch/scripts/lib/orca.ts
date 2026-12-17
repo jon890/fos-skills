@@ -69,7 +69,7 @@ function rebindAndRetry(args: string[], opts: RunOptions | undefined, previous: 
   if (pick.kind !== 'replace') return null
   const handle = pick.handle
   const connected = new Set((rows ?? []).map((row) => String(row.handle)))
-  const candidate = runToRebind(listedRuns(quick, handle), args, handle, connected)
+  const candidate = runToRebind(listedRuns(quick, handle), args, handle, connected, { cwd, previous })
   const child = { ...opts, env: { ...opts?.env, ORCA_TERMINAL_HANDLE: handle } }
   // 목록만으로는 worker 와 dispatch 를 모른다. 그 터미널이 이미 다른 Run 에 묶여 있으면 run-use 하지 않는다.
   const runId = candidate && !replacementHeld(quick, handle, candidate) ? candidate : null
