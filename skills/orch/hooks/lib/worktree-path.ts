@@ -86,8 +86,55 @@ function expand(text: string, assigned: Map<string, string>): { text: string; mi
   return { text: expanded, missing }
 }
 
+type PendingDoc = { delimiter: string; stripTabs: boolean }
+
+// `<<<` 는 한 줄 문자열이라 여기서 나누지 않는다. 구분자 줄은 탭을 뺀 줄 전체와 같아야 한다.
+function readHeredocOp(command: string, start: number): { delimiter: string; stripTabs: boolean; end: number } | null {
+  if (!command.startsWith('<<', start) || command.startsWith('<<<', start)) return null
+  let index = start + 2
+  const stripTabs = command[index] === '-'
+  if (stripTabs) index += 1
+  while (command[index] === ' ' || command[index] === '\t') index += 1
+  if (index >= command.length || command[index] === '\n') return null
+  let delimiter = ''
+  const quote = command[index]
+  if (quote === "'" || quote === '"') {
+    const close = command.indexOf(quote, index + 1)
+    delimiter = command.slice(index + 1, close < 0 ? command.length : close)
+    index = close < 0 ? command.length : close + 1
+  } else {
+    while (index < command.length && !' \t\n;|&<>'.includes(command[index])) {
+      if (command[index] === '\\' && index + 1 < command.length && command[index + 1] !== '\n') {
+        delimiter += command[index + 1]
+        index += 2
+        continue
+      }
+      delimiter += command[index]
+      index += 1
+    }
+  }
+  if (!delimiter) return null
+  return { delimiter, stripTabs, end: index }
+}
+
+function consumeHeredocBodies(command: string, start: number, pending: PendingDoc[]): number {
+  let index = start
+  for (const doc of pending) {
+    while (index < command.length) {
+      const nl = command.indexOf('\n', index)
+      const lineEnd = nl < 0 ? command.length : nl
+      const raw = command.slice(index, lineEnd)
+      const line = doc.stripTabs ? raw.replace(/^\t+/, '') : raw
+      index = nl < 0 ? command.length : nl + 1
+      if (line === doc.delimiter) break
+    }
+  }
+  return index
+}
+
 function splitSegments(command: string): string[] {
   const segments: string[] = []
+  const pending: PendingDoc[] = []
   let current = ''
   let quote = ''
   let i = 0
@@ -113,6 +160,22 @@ function splitSegments(command: string): string[] {
       quote = char
       current += char
       i += 1
+      continue
+    }
+    if (char === '<' && command.startsWith('<<', i) && !command.startsWith('<<<', i)) {
+      const doc = readHeredocOp(command, i)
+      if (doc) {
+        current += command.slice(i, doc.end)
+        pending.push({ delimiter: doc.delimiter, stripTabs: doc.stripTabs })
+        i = doc.end
+        continue
+      }
+    }
+    if (char === '\n' && pending.length > 0) {
+      i = consumeHeredocBodies(command, i + 1, pending)
+      pending.length = 0
+      segments.push(current)
+      current = ''
       continue
     }
     const separator = SEPARATORS.find((item) => command.startsWith(item, i))

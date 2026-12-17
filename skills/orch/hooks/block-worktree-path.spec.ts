@@ -137,6 +137,21 @@ describe('block-worktree-path', () => {
     assert.equal(await outcome({ cwd: repo, tool_input: { command: 'command -v git worktree add outside' } }, repo), null)
   })
 
+  test('here-document 본문의 git worktree 는 명령으로 보지 않는다', async () => {
+    const repo = makeRepo(true)
+    for (const command of ["cat <<'EOF'\ngit worktree add outside\nEOF", 'cat <<EOF\ngit worktree add outside\nEOF', 'cat <<-EOF\n\tgit worktree add outside\n\tEOF']) {
+      assert.equal(await outcome({ cwd: repo, tool_input: { command } }, repo), null, command)
+    }
+  })
+
+  test('here-document 다음의 git worktree 는 자리 밖이면 거부한다', async () => {
+    const repo = makeRepo(true)
+    for (const command of ["cat <<'EOF'\nbody\nEOF\ngit worktree add outside", "cat <<'EOF'; git worktree add outside\nbody\nEOF"]) {
+      const output = await outcome({ cwd: repo, tool_input: { command } }, repo)
+      assert.equal(denied(output), true, command)
+    }
+  })
+
   test('따옴표 안의 git worktree 는 명령으로 나누지 않는다', async () => {
     const repo = makeRepo(true)
     for (const command of ['git commit -q -m "feat: 설명\n\ngit worktree add 로 만든 워크트리는 숨는다"', "git commit -m 'a; git worktree add outside'", 'echo "x | git worktree add outside"']) {
