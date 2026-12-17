@@ -15,6 +15,32 @@ function ego(t: T, stdout = '') {
 }
 
 describe('출력 분리', () => {
+  test('reset 결과 뒤에 진단 줄이 붙어도 공간을 닫은 결과를 알린다', (t) => {
+    const result = {
+      space: 9,
+      refused: null,
+      res: { closedManagedLabels: ['p2'], closedSpace: true },
+      closing: [['p2', '9:p2\tabout:blank']],
+    }
+    const { box } = ego(t, egoOut(`${JSON.stringify(result)}\nego 진단 메시지\n`))
+    const done = box.run(['reset', '--space-id', '9'])
+    assert.equal(done.code, 0, done.stderr)
+    assert.equal(done.stdout, '9:p2\tabout:blank\n')
+    assert.match(done.stderr, /공간 9 를 닫았다/)
+  })
+
+  test('js 결과 뒤에 진단 줄이 붙어도 문자열 값의 줄바꿈을 보존한다', (t) => {
+    const { box } = ego(t, egoOut(`${JSON.stringify('첫 줄\n둘째 줄')}\nego 진단 메시지\n`))
+    const done = box.run(['js', '9:p2', 'document.title'])
+    assert.deepEqual([done.code, done.stdout], [0, '첫 줄\n둘째 줄\n'], done.stderr)
+  })
+
+  test('js 반환값이 없으면 진단 줄이 붙어도 빈 결과를 낸다', (t) => {
+    const { box } = ego(t, egoOut('\nego 진단 메시지\n'))
+    const done = box.run(['js', '9:p2', 'undefined'])
+    assert.deepEqual([done.code, done.stdout], [0, '\n'], done.stderr)
+  })
+
   test('open 의 stdout 은 핸들 한 줄뿐이다', (t) => {
     const { box } = ego(t, egoOut(`9:p2\tDefault\tPersonal\tbrowser-driver/Default${NOTICE} 업데이트가 있다`))
     const done = box.run(['open', 'about:blank'])

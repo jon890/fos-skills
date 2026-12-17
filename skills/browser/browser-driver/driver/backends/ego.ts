@@ -43,6 +43,11 @@ const NOTICE = '[ego-browser:notice]'
 // json.dumps(값). 스크립트에 값을 넣는 모든 자리가 쓴다
 const jd = (value: unknown): string => dumpJson(value, { ascii: true })
 
+// 결과 표식 바로 뒤에 JSON.stringify 가 한 줄로 값을 쓴다. 이후 줄은 ego 의 진단 출력이다.
+function jsonResultLine(output: string): string {
+  return output.split('\n', 1)[0]
+}
+
 // 공간의 기준 이름을 검증한다. 없거나 빈 값이면 기존 이름을 쓴다
 export function resolveSpace(): string | null {
   const raw = runtimeEnv()[SPACE_ENV]
@@ -315,7 +320,7 @@ export class EgoBackend extends Backend {
         '__out(JSON.stringify({ space: task ? task.spaceId : null,\n' +
         '  refused, res, closing }));\n',
     )
-    const result = loadJson(raw) as Map<string, any>
+    const result = loadJson(jsonResultLine(raw)) as Map<string, any>
     const refused = result.get('refused')
     if (refused) {
       const reasons: Record<string, string> = {
@@ -449,12 +454,12 @@ export class EgoBackend extends Backend {
         }
         throw error
       }
-      raw = raw.replace(/\n+$/, '')
-      if (!raw) return ''
+      const result = jsonResultLine(raw)
+      if (!result) return ''
       try {
-        return jsValue(loadJson(raw))
+        return jsValue(loadJson(result))
       } catch (error) {
-        if (error instanceof JsonDecodeError) return raw
+        if (error instanceof JsonDecodeError) return raw.replace(/\n+$/, '')
         throw error
       }
     }
