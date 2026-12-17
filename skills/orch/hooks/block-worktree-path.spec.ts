@@ -111,6 +111,32 @@ describe('block-worktree-path', () => {
     }
   })
 
+  test('git 이 인자에만 있으면 거부하지 않는다', async () => {
+    const repo = makeRepo(true)
+    for (const command of ['echo git worktree add outside', 'ls git worktree add outside']) {
+      assert.equal(await outcome({ cwd: repo, tool_input: { command } }, repo), null, command)
+    }
+  })
+
+  test('sudo 와 env 와 command 로 실행한 git worktree 는 자리 밖이면 거부한다', async () => {
+    const repo = makeRepo(true)
+    const outside = join(repo, 'outside')
+    for (const command of [
+      `sudo git worktree add ${outside}`,
+      `sudo -u root git worktree add ${outside}`,
+      `sudo -- git worktree add ${outside}`,
+      `env FOO=1 git worktree add ${outside}`,
+      `env -u FOO git worktree add ${outside}`,
+      `command git worktree add ${outside}`,
+      `command -p git worktree add ${outside}`,
+    ]) {
+      const output = await outcome({ cwd: repo, tool_input: { command } }, repo)
+      assert.equal(denied(output), true, command)
+    }
+    assert.equal(await outcome({ cwd: repo, tool_input: { command: `sudo git worktree add ${slot(repo)}` } }, repo), null)
+    assert.equal(await outcome({ cwd: repo, tool_input: { command: 'command -v git worktree add outside' } }, repo), null)
+  })
+
   test('따옴표 안의 git worktree 는 명령으로 나누지 않는다', async () => {
     const repo = makeRepo(true)
     for (const command of ['git commit -q -m "feat: 설명\n\ngit worktree add 로 만든 워크트리는 숨는다"', "git commit -m 'a; git worktree add outside'", 'echo "x | git worktree add outside"']) {

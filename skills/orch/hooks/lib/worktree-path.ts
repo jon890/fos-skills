@@ -23,6 +23,32 @@ import { shSplit } from '../../scripts/lib/py.ts'
 
 const SEPARATORS = [';', '\n', '&&', '||', '|']
 const OPTIONS_WITH_VALUE = new Set(['-b', '-B', '--reason'])
+const WRAPPERS = new Set(['sudo', 'env', 'command'])
+const SUDO_WITH_VALUE = new Set([
+  '-u',
+  '--user',
+  '-g',
+  '--group',
+  '-h',
+  '--host',
+  '-p',
+  '--prompt',
+  '-C',
+  '--close-from',
+  '-D',
+  '--chdir',
+  '-R',
+  '--chroot',
+  '-T',
+  '--command-timeout',
+  '-U',
+  '--other-user',
+  '-r',
+  '--role',
+  '-t',
+  '--type',
+])
+const ENV_WITH_VALUE = new Set(['-u', '--unset', '-C', '--chdir', '-S', '--split-string'])
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
 const VARIABLE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g
 
@@ -137,10 +163,43 @@ export function repoUsesOrch(root: string, env: NodeJS.ProcessEnv = process.env)
   return true
 }
 
+function optionTakesValue(wrapper: string, name: string): boolean {
+  if (wrapper === 'sudo') return SUDO_WITH_VALUE.has(name)
+  if (wrapper === 'env') return ENV_WITH_VALUE.has(name)
+  return false
+}
+
+// sudo, env, command 만 벗긴다. echo 의 인자로 적힌 git 은 실행 명령이 아니다.
+// command 의 -v 와 -V 는 명령을 실행하지 않으므로 그 세그먼트는 보지 않는다.
+function skipWrapperArgs(wrapper: string, tokens: string[]): string[] {
+  let index = 0
+  while (index < tokens.length) {
+    const token = tokens[index]
+    if (token === '--') return tokens.slice(index + 1)
+    if ((wrapper === 'sudo' || wrapper === 'env') && ASSIGNMENT.test(token)) {
+      index += 1
+      continue
+    }
+    if (!token.startsWith('-')) return tokens.slice(index)
+    if (wrapper === 'command' && /[vV]/.test(token)) return []
+    const name = token.includes('=') ? token.slice(0, token.indexOf('=')) : token
+    index += optionTakesValue(wrapper, name) && !token.includes('=') ? 2 : 1
+  }
+  return tokens.slice(index)
+}
+
+function executedCommand(tokens: string[]): string[] {
+  let rest = tokens
+  while (rest.length > 0 && WRAPPERS.has(rest[0])) {
+    rest = skipWrapperArgs(rest[0], rest.slice(1))
+  }
+  return rest
+}
+
 function worktreeTarget(tokens: string[]): { sub: string; gitDir: string | null; target: string } | null {
-  const at = tokens.indexOf('git')
-  if (at < 0) return null
-  let rest = tokens.slice(at + 1)
+  const command = executedCommand(tokens)
+  if (command[0] !== 'git') return null
+  let rest = command.slice(1)
   let gitDir: string | null = null
   while (rest.length > 0 && rest[0].startsWith('-')) {
     if (rest[0] === '-C' && rest.length > 1) {
