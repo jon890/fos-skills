@@ -17,6 +17,10 @@ import { legacyHandoffRefusal } from '../lib/cleanup/legacy-handoff.ts'
 import { parseArgs } from 'node:util'
 import { applyAdd, applyCancel, applyUsed, checkVerdict, formatLine, latest, stateReason, validateAdd } from '../core/approvals.ts'
 import type { AddInput, ApprovalKind, CheckFacts, CheckReason } from '../core/approvals.ts'
+import { bundleKeyFromCard } from '../core/knowledge-bundle-key.ts'
+import { sha256 } from '../core/knowledge-public.ts'
+import { readKnowledgeState } from '../lib/records/knowledge-due.ts'
+import { saveCardPreview, underLock, writeState } from '../lib/records/knowledge-state.ts'
 import { expandArgs } from '../lib/args.ts'
 import { checkSelfWorkerRetrying, keepPreview, previewSha, readApprovals, readSignal, signalWorkers, updateApprovals } from '../lib/board/approvals.ts'
 import { checkDecline, DeclineUsageError } from '../lib/board/approval-decline.ts'
@@ -201,23 +205,58 @@ async function run(argv: string[]): Promise<number> {
       return 1
     }
     if (!(await coordinatorAllowed())) return 1
-    const added = updateApprovals(
-      repo,
-      (file, now) => {
-        const result = applyAdd(file, input, now)
-        // 잠금 안에서 교체 여부를 확인한 뒤 새 카드의 미리보기만 복사한다.
-        if (!('error' in result) && !result.kept && input.preview) {
-          const kept = keepPreview(repo, id, input.preview.path)
-          if (!kept) throw new Error(`미리보기 파일을 읽지 못했다: ${input.preview.path}`)
-          if (kept.sha256 !== input.preview.sha256) throw new Error('등록하는 동안 미리보기가 바뀌었다. 파일을 확인하고 다시 올린다')
-          if (kept.path !== input.preview.path) err(`미리보기를 복사했다: ${kept.path}${kept.copied.length ? ` (본문 ${kept.copied.length}개 함께)` : ''}`)
-          for (const skipped of kept.skipped) err(`본문 후보를 복사하지 않았다(링크, 폴더, 한도 초과): ${skipped}`)
-          result.entry.preview = { path: kept.path, sha256: kept.sha256 }
-        }
-        return { file: result.file, result }
-      },
-      { recoverBroken: true, onBroken: (path) => err(`깨진 승인 파일을 옮겼다: ${path}`) },
-    )
+    const add = (key: string | null) =>
+      updateApprovals(
+        repo,
+        (file, now) => {
+          const state = key ? readKnowledgeState(repo) : null
+          const day = key && state ? state.days[key] : undefined
+          const snapshot = day?.snapshot
+          const current = snapshot ? latest(file, id) : null
+          const registered = current ? day?.bindings?.[current.version] : undefined
+          let html: string | null = null
+          if (snapshot) {
+            if (input.kind !== 'post' || !input.preview) throw new Error('지식 묶음은 HTML 미리보기를 갖춘 post 카드로 올린다')
+            html = readFileSync(input.preview.path, 'utf8')
+            const marker = '<script type="text/markdown" id="src">'
+            const start = html.indexOf(marker)
+            const end = html.indexOf('</script>', start + marker.length)
+            const markdown = start >= 0 && end >= 0 ? html.slice(start + marker.length, end) : null
+            if (markdown === null || sha256(markdown) !== snapshot.hash || sha256(html) !== input.preview.sha256) {
+              throw new Error('현재 지식 묶음과 미리보기가 다르다. 최신 본문으로 다시 렌더링한다')
+            }
+            if (stateReason(current) === null || current?.state === 'used' || day?.approved || day?.delivery) {
+              throw new Error('승인을 받은 지식 묶음은 교체하지 않는다')
+            }
+            if (current?.state === 'open' && registered?.snapshot.hash === snapshot.hash && registered.sha256 === current.preview?.sha256 && previewSha(current.preview.path) === registered.sha256) {
+              return { file, result: { file, entry: current, replaced: false, kept: true } as ReturnType<typeof applyAdd> }
+            }
+            if (input.keepOpen) throw new Error('지식 묶음의 내용을 갱신하려면 --replace 를 준다')
+          }
+          const result = applyAdd(file, input, now)
+          // 잠금 안에서 교체 여부를 확인한 뒤 새 카드의 미리보기만 복사한다.
+          if (!('error' in result) && !result.kept && input.preview) {
+            if (state && key && day && snapshot && html !== null) {
+              const hash = input.preview.sha256
+              result.entry.preview = { path: saveCardPreview(repo, key, hash, html), sha256: hash }
+              day.bindings ??= {}
+              day.bindings[result.entry.version] = { sha256: hash, snapshot }
+              writeState(repo, state)
+              return { file: result.file, result }
+            }
+            const kept = keepPreview(repo, id, input.preview.path)
+            if (!kept) throw new Error(`미리보기 파일을 읽지 못했다: ${input.preview.path}`)
+            if (kept.sha256 !== input.preview.sha256) throw new Error('등록하는 동안 미리보기가 바뀌었다. 파일을 확인하고 다시 올린다')
+            if (kept.path !== input.preview.path) err(`미리보기를 복사했다: ${kept.path}${kept.copied.length ? ` (본문 ${kept.copied.length}개 함께)` : ''}`)
+            for (const skipped of kept.skipped) err(`본문 후보를 복사하지 않았다(링크, 폴더, 한도 초과): ${skipped}`)
+            result.entry.preview = { path: kept.path, sha256: kept.sha256 }
+          }
+          return { file: result.file, result }
+        },
+        { recoverBroken: true, onBroken: (path) => err(`깨진 승인 파일을 옮겼다: ${path}`) },
+      )
+    const key = bundleKeyFromCard(id)
+    const added = key ? underLock(repo, () => add(key)) : add(null)
     if ('error' in added) {
       err(added.error === 'kind' ? kindRefusal(added.openKind, input.kind) : '제목이나 미리보기 내용이 다른 승인 대기가 열려 있다. 다른 항목에 올리거나 --replace 를 준다')
       return 1

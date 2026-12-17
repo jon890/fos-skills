@@ -9,6 +9,7 @@
 //     - 지식 후보 기록 없음                  자동으로 닫았고 고를 후보가 없을 때
 // 뺀 후보(`상태: 뺌`)는 어디에도 고르지 않는다(스펙 DECISION10).
 
+import { deliveryBundleKey } from './knowledge-bundle-key.ts'
 import { type Candidate, compareIds, type Fact, factBlocks, NO_SOURCE, SEPARATOR } from './knowledge.ts'
 
 export type HarvestLine = { id: string; line: string }
@@ -103,7 +104,7 @@ export function knowledgeDeliveryId(date: string, version: number | 'chat'): str
 }
 
 export function isKnowledgeDelivery(id: string | null | undefined): boolean {
-  return typeof id === 'string' && /^knowledge-\d{4}-\d{2}-\d{2}-(\d+|chat)$/.test(id)
+  return deliveryBundleKey(id, 'knowledge-') !== null
 }
 
 // from-workers/knowledge/ 지식 파일의 옮김 기록(<orch 루트>/state/knowledge-harvest.json). 키는 knowledge/ 기준 상대경로다.

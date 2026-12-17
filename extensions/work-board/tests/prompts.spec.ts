@@ -133,6 +133,21 @@ test('세션 끝내기 요청문은 마무리 명령을 부르고, 보고 전에
   assert.doesNotMatch(WRAPUP_PROMPT, /아침까지|대신 결정/)
 })
 
+test('보드와 채팅 마무리는 대화에서 적은 후보로 승인 카드를 준비하고 루프 판정을 보존한다', () => {
+  const waiting = read('skills/orch/references/waiting.md')
+  const chat = waiting.slice(waiting.indexOf('세션을 끝낼 때는'), waiting.indexOf('WAITER-LEFT 는'))
+  for (const text of [WRAPUP_PROMPT, chat]) {
+    const add = text.indexOf('orch knowledge add')
+    const bundle = text.indexOf('orch knowledge bundle')
+    const card = text.indexOf('KNOWLEDGE-BUNDLE')
+    assert.ok(add >= 0 && add < bundle && bundle < card)
+    assert.match(text, /승인한 뒤에만/)
+    assert.match(text, /보류만.*카드 안내 없이/)
+    assert.match(text, /실패하면 이유를 따로 보고하고.*루프 상태와 종료 코드/)
+    assert.doesNotMatch(text, /orch knowledge send/)
+  }
+})
+
 test('세션 끝내기 버튼은 오늘 마무리 바로 뒤에서 e 가 요청문을 채운다', () => {
   assert.match(
     read('extensions/work-board/hooks/register.js'),

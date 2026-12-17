@@ -103,18 +103,20 @@ orch knowledge set --id <id> --status 넘김 --note "<PR 주소>"
 
 ## 아침 묶음
 
-`orch night morning` 이 밤사이 기록 뒤에 묶음 단계를 돈다. 훅, 상주 루프의 `NIGHT-LOG` 알림, `orch doctor` 의 `NIGHT-LOG ... 지식묶음` 줄은 밤사이 기록이 없어도 묶음 할 일이 있으면 이 명령을 안내한다. 묶음만 다시 돌릴 때는 `orch knowledge bundle` 을 부른다.
-묶음에는 적은 날짜와 상관없이 상태가 `후보` 인 모든 후보가 들어간다. `보류` 는 개수로만 보이고, 보류만 있는 날은 아무것도 내지 않는다.
+`orch night morning` 이 밤사이 기록 뒤에 묶음 단계를 돈다. 훅, 상주 루프의 `NIGHT-LOG` 알림, `orch doctor` 의 `NIGHT-LOG ... 지식묶음` 줄은 밤사이 기록이 없어도 묶음 할 일이 있으면 이 명령을 안내한다. 아침에는 그날 첫 카드만 준비한다. 같은 날 뒤에 모은 후보는 `orch knowledge bundle` 로 준비한다. 첫 키는 `<날짜>` 이고 그 뒤에는 `<날짜>-2`, `<날짜>-3` 처럼 순번을 붙인다. 날짜는 한국 시간 06시에 바뀐다.
+아직 보내기 시작하지 않은 후보를 묶는다. 그날 앞 묶음에서 전송을 시작한 후보와 전송 실패로 재시도 중이거나 회신을 기다리는 후보는 제외한다. `보류` 는 개수로만 보이고, 보류만 있는 날은 아무것도 내지 않는다.
 
 | 줄 | 할 일 |
 | --- | --- |
-| `KNOWLEDGE-BUNDLE <날짜> <본문 경로> <개수>` | 본문을 `content-preview` 의 GitHub 미리보기로 HTML 로 만들고 `orch board approval add knowledge-<날짜> --kind post --preview <HTML> --title "지식 묶음 <날짜>" --then "빼지 않은 후보를 맥락 문서 저장소로 보낸다"` 로 카드를 올린다. 채팅에는 개수를 줄여 보고한다 |
+| `KNOWLEDGE-BUNDLE <묶음 키> <본문 경로> <개수>` | 본문을 `content-preview` 의 GitHub 미리보기로 HTML 로 만들고 `orch board approval add knowledge-<묶음 키> --kind post --preview <HTML> --title "지식 묶음 <묶음 키>" --then "빼지 않은 후보를 맥락 문서 저장소로 보낸다"` 로 카드를 올린다. 채팅에는 개수를 줄여 보고한다 |
 | `KNOWLEDGE-BUNDLED <날짜>` | 오늘 카드가 이미 올라갔다. 다시 보고하지 않는다 |
 | `KNOWLEDGE-REPLY <id> <상태 칸>` | 받는 쪽 회신으로 그 후보가 넘김이나 뺌이 됐다. 한 줄로 보고한다 |
 | `KNOWLEDGE-REPLY-MISMATCH R<번호> <수>` | 요청은 끝났는데 후보별 회신 줄이 없다. `orch request get` 으로 결과를 사용자에게 보이고, 후보마다 넘김이나 뺌을 확인받아 `set` 으로 적는다. 적을 때까지 날마다 다시 나온다 |
 | `KNOWLEDGE-REPLY-UNKNOWN R<번호> <이유>` | 회신을 읽지 못했다. 상태는 그대로다. 다음 아침에 다시 읽는다 |
-| `KNOWLEDGE-REBUILD-REFUSED <날짜>` | 승인 뒤라 다시 만들지 않았다. 그 뒤 생긴 후보는 다음 아침 묶음에 들어간다 |
+| `KNOWLEDGE-REBUILD-REFUSED <날짜>` | 보내기를 시작한 묶음이다. 새 후보가 있으면 `--rebuild` 없이 추가 묶음을 준비한다 |
 | `KNOWLEDGE-FAIL <이유>` | 묶음 단계가 실패했다. 밤사이 기록 처리는 끝났다. 이유를 고친 뒤 `orch knowledge bundle` 을 돌린다 |
+
+승인 대기 중에 후보를 더하면 같은 키로 새 본문을 준비한다. 최신 본문으로 HTML을 만들어 같은 카드를 `--replace` 한다. 후보 범위가 그대로면 새 카드 안내가 없다. 승인을 받은 카드의 버전은 보내기를 시작할 때까지 유지한다.
 
 후보마다 겹침 칸이 있다. 검색에 걸린 쪽은 `<층>/<파일>` 경로, 없으면 `새 쪽`, 검색이 실패하면 `겹침 확인 못 함: <이유>` 다. 앞서 보냈거나 넘긴 주제면 그 앞에 이전 후보와 상태가 보인다.
 저장소 문서 후보는 "이 저장소 문서 고침" 절에만 보이고 맥락 문서 저장소로 가지 않는다. 사용자가 고르면 이 저장소 문서 PR 로 고치고 `set --status 넘김 --note <PR 주소>` 로 닫는다.
@@ -135,8 +137,8 @@ orch knowledge set --id <id> --status 넘김 --note "<PR 주소>"
 카드가 승인되면 `board approval check` 대신 이 명령을 부른다. 명령이 카드를 확인하고, 승인 전에는 아무것도 보내지 않는다.
 
 ```bash
-orch knowledge send --card knowledge-<날짜> --version <받은 버전>
-orch knowledge send --card knowledge-<날짜> --chat     # 채팅으로 승인받았을 때. 카드를 닫고 보낸다
+orch knowledge send --card knowledge-<묶음 키> --version <받은 버전>
+orch knowledge send --card knowledge-<묶음 키> --chat --version <채팅에서 확인한 카드 버전>
 ```
 
 | 줄 | 할 일 |
@@ -149,6 +151,8 @@ orch knowledge send --card knowledge-<날짜> --chat     # 채팅으로 승인�
 | `KNOWLEDGE-NO-CONFIG <설정 명령>` | 설정이 없다. 카드와 상태는 그대로다 |
 | `KNOWLEDGE-SEND-FAIL <이유>` | 요청 번호 없이 실패해 후보는 그대로다. 이유를 고친 뒤 같은 명령을 다시 부르면 카드를 다시 누르지 않고 같은 전송 ID 로 보낸다 |
 | `APPROVAL-REJECT <이유>` | 승인되지 않았다. 보내지 않고 이유와 함께 사용자에게 묻는다 |
+
+묶음마다 따로 승인받는다. 카드가 바뀌었다는 거절이 나오면 최신 미리보기를 보여 주고 다시 확인받는다. 날짜만 있는 옛 첫 묶음은 기존 승인으로 이어 보낼 수 있다. 추가 묶음을 쓰기 전에 같은 진행 표시를 쓰는 설치본을 함께 갱신한다.
 
 카드를 올린 뒤 같은 주제에 더해진 사실은 사용자가 보지 않았으므로 본문에서 뺀다. 새 후보 파일로 떼어 다음 묶음에 남긴다. `KNOWLEDGE-SELF` 로 직접 처리하면 `set` 할 때 떼어 낸다.
 받는 쪽은 처리가 끝나면 요청 결과의 `summary` 에 후보마다 `<후보 id>\t넘김\t<PR 주소>` 나 `<후보 id>\t뺌\t<이유>` 를 쓴다. 이 꼴은 보내는 본문 끝에도 적혀 있다.

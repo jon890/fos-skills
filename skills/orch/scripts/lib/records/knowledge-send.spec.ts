@@ -11,6 +11,8 @@ import { afterEach, beforeEach, describe, test as nodeTest } from 'node:test'
 import { main as orch } from '../../../bin/orch.ts'
 import { freshReference, throughEntry } from '../../../tests/helpers/entry-start.ts'
 import { addCandidate, bundleStep, type Deliver, type ReplyQuery, sendBundle, type SendDeps, setStatus } from './knowledge.ts'
+import { nightDate } from './night-log.ts'
+import { writeState } from './knowledge-state.ts'
 import { bundleDue, readKnowledgeState } from './knowledge-due.ts'
 import { inProcess } from '../../../tests/helpers/in-process.ts'
 import type { InProcessOptions } from '../../../tests/helpers/in-process.ts'
@@ -92,6 +94,13 @@ function add(topic: string, more: { repoDoc?: string; fact?: string; source?: st
 function bundle(query?: ReplyQuery, now = NOW) {
   const lines: string[] = []
   bundleStep(repo, { now, out: (l) => lines.push(l), warn: () => {}, deps: { query } })
+  // 기존 카드가 저장한 날짜 전용 상태로 종전 전송 경로를 확인한다.
+  const state = readKnowledgeState(repo)
+  const day = state.days[nightDate(now)]
+  if (day) {
+    delete day.snapshot
+    writeState(repo, state)
+  }
   return lines
 }
 
@@ -145,6 +154,53 @@ describe('진입점', () => {
 })
 
 describe('보내기', () => {
+  test('요청 번호를 기록한 뒤 끊기면 요청을 만들지 않고 후보 상태를 마저 적는다', async () => {
+    const id = add('중단 복구 후보')
+    bundle()
+    const state = readKnowledgeState(repo)
+    const day = state.days['2026-12-12']
+    day.approved = { card: CARD, version: 3 }
+    day.run = 'run-a'
+    day.delivery = { id: CARD + '-3', number: 12 }
+    day.applied = false
+    writeState(repo, state)
+    const { deps: ports, calls } = deps()
+    assert.deepEqual(await send(ports), { code: 0, lines: ['KNOWLEDGE-ALREADY-SENT R12'] })
+    assert.match(status(id), /^보냄: R12 /)
+    assert.equal(calls.checks, 0)
+    assert.equal(calls.delivers.length, 0)
+    assert.equal(readKnowledgeState(repo).days['2026-12-12'].applied, true)
+  })
+
+  test('전송 재시도를 기다리다가 뺀 주제에는 새 후보를 만들지 않는다', async () => {
+    const topic = '다시 적지 않기로 한 주제'
+    const id = add(topic)
+    bundle()
+    const { deps: ports } = deps({ number: null, error: '수신 불가' })
+    assert.equal((await send(ports)).code, 1)
+    assert.equal(setStatus(repo, id, '뺌', '추가 제출을 막는다').ok, true)
+    const next = addCandidate(repo, { layer: 'team', topic, fact: '같은 주제의 새 사실', source: '실측 2026-12-12 가상 기록', kind: '새 사실', from: '코디네이터' })
+    assert.deepEqual(next, { action: 'dropped', id, reason: '추가 제출을 막는다' })
+    assert.match(status(id), /^뺌:/)
+  })
+
+  test('옛 전송에 실패 회신이 와 다시 열린 후보는 재호출해도 상태를 보존한다', async () => {
+    const id = add('다시 확인할 후보')
+    bundle()
+    const state = readKnowledgeState(repo)
+    const day = state.days['2026-12-12']
+    day.approved = { card: CARD, version: 3 }
+    day.run = 'run-a'
+    day.delivery = { id: CARD + '-3', number: 12 }
+    writeState(repo, state)
+    const { deps: ports, calls } = deps()
+    assert.deepEqual(await send(ports), { code: 0, lines: ['KNOWLEDGE-ALREADY-SENT R12'] })
+    assert.equal(status(id), '후보')
+    assert.equal(calls.delivers.length, 0)
+    const next = bundle(undefined, new Date('2026-12-13T01:00:00Z'))
+    assert.ok(next.some((line) => line.startsWith('KNOWLEDGE-BUNDLE 2026-12-13 ')))
+  })
+
   test('승인된 카드면 빼지 않은 새 사실 후보만 요청 하나로 보내고 보냄: R<번호> 로 바꾼다. 저장소 문서 후보는 본문에 없다', async () => {
     const a = add('배포 절차')
     const b = add('휴가 신청')

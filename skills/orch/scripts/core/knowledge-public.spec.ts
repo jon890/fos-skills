@@ -156,6 +156,10 @@ test('공개 전송 데이터는 지문이 맞고 버전을 아는 것만 읽는
   assert.equal(readPayload('# 일반 요청').ok, false)
   assert.equal(isPublicDelivery('knowledge-public-2026-12-16-3'), true)
   assert.equal(isPublicDelivery('knowledge-2026-12-16-3'), false)
+  const second = { ...payload, bundle: '2026-12-16-2', deliveryId: 'knowledge-public-2026-12-16-2-chat' }
+  assert.equal(isPublicDelivery(second.deliveryId), true)
+  assert.equal(readPayload(payloadBody(second)).ok, true)
+  assert.equal(readPayload(payloadBody({ ...second, deliveryId: payload.deliveryId })).ok, false)
 })
 
 test('후보 결과는 보내는 쪽 회신 꼴의 넘김, 뺌, 미반영 줄로 바뀐다', () => {

@@ -131,7 +131,7 @@ orch request fail <n> --reason "<이유>" (--knowledge <후보 id>[,<후보 id>]
 후보 줄이 있는데 `--no-knowledge` 도 주면 이유는 쓰지 않고 `REQUEST-KNOWLEDGE-WARN` 경고 줄만 낸다.
 닫으면 결과 요약 끝에 `지식 후보:` 절이 고정된다. 줄은 `<주제>: <사실> (<후보 id>)` 이고 보류 후보는 끝에 `(출처 없음)` 이 붙는다. 닫은 뒤 후보를 바꿔도 절은 그대로다.
 머지 뒤 마무리와 루프의 자동 완료는 막지 않고, 고를 후보가 없으면 `지식 후보 기록 없음` 을 적는다.
-`accept`, `hold`, `reject` 와 지식 묶음 요청(전송 ID `knowledge-<날짜>-<버전>`)은 점검하지 않는다.
+`accept`, `hold`, `reject` 와 지식 묶음 요청(전송 ID `knowledge-<묶음 키>-<버전 또는 chat>`)은 점검하지 않는다.
 
 전송 ID가 있는 요청의 직접 완료는 `done <번호> --scope-version <버전> --result-file <JSON>`을 쓴다. 위 표의 결과 객체를 파일에 담고 PR이 없으면 요약을 쓴다. PR이 있으면 마무리가 기록한 머지와 배포 결과를 사용한다. `fail <번호> --reason <이유>`에는 확인한 범위 버전과 결과 파일을 각각 붙일 수 있다. 배포 성공을 확인할 수 없으면 `unknown`을 쓴다. 결과 칸이 틀리면 사용 오류(`REQUEST-USAGE`)에 틀린 칸 이름과 허용 값을 적는다. `deployment` 는 `success`, `not_required`, `unknown` 이고 `merged_prs` 는 PR URL 이다. 두 명령에서 `--json`을 주면 전체 JSON 응답을 받는다.
 
@@ -149,7 +149,7 @@ orch request fail <n> --reason "<이유>" (--knowledge <후보 id>[,<후보 id>]
 
 ### 공개 지식 요청
 
-전송 ID 가 `knowledge-public-<날짜>-<버전>` 인 요청은 fos-skills 메인의 상주 루프가 맡는다. 보드 카드와 `REQUEST` 알림이 없고, 코디네이터가 `accept`, `done` 을 직접 부르지 않는다. 흐름의 원본은 [공개 지식 저장소 설계](../../../docs/features/knowledge-public-repo/design.md) 다.
+전송 ID 가 `knowledge-public-<묶음 키>-<버전 또는 chat>` 인 요청은 fos-skills 메인의 상주 루프가 맡는다. 보드 카드와 `REQUEST` 알림이 없고, 코디네이터가 `accept`, `done` 을 직접 부르지 않는다. 흐름의 원본은 [공개 지식 저장소 설계](../../../docs/features/knowledge-public-repo/design.md) 다.
 
 | 줄 | 할 일 |
 | --- | --- |
