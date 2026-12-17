@@ -712,7 +712,7 @@ test('칩이 있으면 첫 줄에 표시와 칩, 다음 줄에 들여 쓴 제목
   await ui.unmount()
 })
 
-test('요청 항목은 제목 앞에 보낸 저장소를 색 있게, 뒤에 「· 요청 n」 을 흐리게 그리고 옛 제목도 같은 모양이다', async ($, on) => {
+test('요청 항목은 제목 앞에 보낸 저장소를 색 있게 그리고 이름은 REQ 번호와 제목이다', async ($, on) => {
   await start(
     $,
     on,
@@ -732,19 +732,18 @@ test('요청 항목은 제목 앞에 보낸 저장소를 색 있게, 뒤에 「�
     ['req-fos-skills-46', 'req-fos-skills-43', 'plain', 'req-other-7', 'req-fos-skills-8'].map(async (id) => textOf((await ui.find({ type: 'Button', key: 'check-' + id })) as Drawn)),
   )
   expect(titles).toEqual([
-    '[ai-analysis 요청] 보드 단계 정리  · 요청 46',
-    '[AiSdtSkill 요청] 등록 승인 방식 정정  · 요청 43',
+    '[ai-analysis 요청] REQ46 「보드 단계 정리」',
+    '[AiSdtSkill 요청] REQ43 「등록 승인 방식 정정」',
     '기능 단위 보드 항목',
-    '[other 에 보낸 요청] 보낸 일  · 요청 7',
-    '같은 저장소 일  · 요청 8',
+    '[other 에 보낸 요청] REQ7 「보낸 일」',
+    'REQ8 「같은 저장소 일」',
   ])
-  // 제목 버튼 안 Text 의 첫 조각이 표시, 끝 조각이 번호다
+  // 제목 버튼 안 Text 의 첫 조각이 저장소 표시, 끝 조각이 요청 이름이다
   const parts = (((await ui.find({ type: 'Button', key: 'check-req-fos-skills-46' })) as Drawn).children[0] as Drawn).children as Drawn[]
-  const [tag, number] = [parts[0], parts.at(-1)!]
+  const [tag, name] = [parts[0], parts.at(-1)!]
   expect(textOf(tag)).toBe('[ai-analysis 요청]')
   expect(tag.props.color).toBe('cyan')
-  expect(textOf(number)).toBe('  · 요청 46')
-  expect(number.props.dimColor).toBe(true)
+  expect(textOf(name)).toBe('REQ46 「보드 단계 정리」')
   await ui.unmount()
 })
 
