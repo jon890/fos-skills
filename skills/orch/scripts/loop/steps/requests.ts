@@ -19,7 +19,7 @@ import {
   listRequests,
   replyRunOf,
   repoName,
-  requestLabel,
+  requestName,
   requestNotice,
   markAckNoticed,
   retryDelivery,
@@ -65,7 +65,7 @@ function sweepRepo(ctx: StepContext, repo: string, now: number, mine?: (toRun: s
       continue
     }
     const minutes = Math.floor((now - Date.parse(record.created_at)) / 60_000)
-    const text = `${repoName(record.repo)} 에 보낸 ${requestLabel(record)}(「${record.title}」)이 ${minutes}분째 받음·보류·거절 답이 없다. 받은 당시 메인 Run: ${record.to_run}. 다시 보낼지 정한다`
+    const text = `${repoName(record.repo)} 에 보낸 ${requestName(record)}이 ${minutes}분째 받음·보류·거절 답이 없다. 받은 당시 메인 Run: ${record.to_run}. 다시 보낼지 정한다`
     const sent = requestNotice(target, 'REQUEST-NO-ACK', record, text)
     if (!sent.ok) {
       log(`NOTICE-FAIL REQUEST-NO-ACK ${record.id} ${oneLine(sent.error)}`)
