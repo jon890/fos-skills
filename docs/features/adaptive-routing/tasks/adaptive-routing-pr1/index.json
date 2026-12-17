@@ -1,0 +1,39 @@
+{
+  "name": "adaptive-routing-pr1",
+  "description": "하루 재계산이 허용 후보의 배정 비율과 기본 후보를 머신 스냅샷에 저장한다",
+  "pr_scope": "카탈로그와 비율, 기본 후보 변경을 하루 스냅샷에 저장하고 띄우기와 추천 화면은 바꾸지 않는다.",
+  "deferred": [
+    {
+      "what": "추천 탭과 orch routing recommend 가 스냅샷의 순위, 비율, 기본 후보, 이력을 보여 준다.",
+      "why": "설계의 PR 나눔 2번이다. 화면이 실시간 순위를 다시 계산하지 않게 하는 일은 스냅샷이 머지된 뒤에 한다.",
+      "after": "이 PR 의 스냅샷 파일과 행 결과 형식이 main 에 머지된 뒤"
+    },
+    {
+      "what": "띄우기가 스냅샷을 읽어 추첨하고, 지시서 검사의 허용 목록과 순위 안내를 스냅샷에 맞추며, 승인 목록을 정리한다.",
+      "why": "설계의 PR 나눔 3번이다. 추첨과 배정 기록은 저장된 비율이 있어야 한다.",
+      "after": "이 PR 의 스냅샷 파일과 비율 함수가 main 에 머지된 뒤"
+    }
+  ],
+  "status": "pending",
+  "created_at": "2026-12-17",
+  "spec": "docs/features/adaptive-routing/spec.md",
+  "design": "docs/features/adaptive-routing/design.md",
+  "verification_plan": "verification-plan.md",
+  "requirements": ["REQ1", "REQ2", "REQ3"],
+  "total_phases": 2,
+  "current_phase": 2,
+  "phases": [
+    {
+      "number": 1,
+      "file": "phase-01.md",
+      "execution_profile": "standard",
+      "requirements": ["REQ2", "REQ3"]
+    },
+    {
+      "number": 2,
+      "file": "phase-02.md",
+      "execution_profile": "standard",
+      "requirements": ["REQ1", "REQ2", "REQ3"]
+    }
+  ]
+}
