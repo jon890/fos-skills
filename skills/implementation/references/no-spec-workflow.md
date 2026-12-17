@@ -115,7 +115,7 @@ critic 을 띄우기 전에 계획서 형식을 검사한다. `$PLAN_SKILL_DIR` 
 node "$PLAN_SKILL_DIR/scripts/verify_task.ts" "$PLAN" --tasks-dir "${TASKS_DIR:-tasks}"
 ```
 
-이 스킬을 제공한 플러그인 이름에 `:critic` 을 붙인 타입으로 critic 을 스폰하고 호출 인자(task 파일 절대경로, 반복 함정 목록 경로)를 담는다.
+이 스킬을 제공한 플러그인 이름에 `:critic` 을 붙인 타입으로 critic 을 스폰하고 호출 인자(task 파일 절대경로, 반복 함정 목록 경로)를 담는다. 그 에이전트가 없으면 [위임 계약](team-spawn.md)의 대체 경로를 쓴다.
 **plan 의 모든 phase 를 한 번에 넘긴다.**
 
 회신에 **실행 형태가 없으면 재요청한다.**
@@ -183,7 +183,7 @@ executor 가 `git mv` 를 staged 로 남겼으면 team-lead 는 그 phase 의 �
 
 ### 5. 코드 리뷰와 문서 정합성 검토
 
-**모든 phase 가 끝난 뒤에 code-reviewer 와 docs-verifier 를 함께 스폰한다.** 타입은 이 스킬을 제공한 플러그인 이름에 `:code-reviewer` 와 `:verifier` 를 붙인 값이다. 두 검토는 병렬로 돈다.
+**모든 phase 가 끝난 뒤에 code-reviewer 와 docs-verifier 를 함께 스폰한다.** 타입은 이 스킬을 제공한 플러그인 이름에 `:code-reviewer` 와 `:verifier` 를 붙인 값이다. 그 에이전트가 없으면 [위임 계약](team-spawn.md)의 대체 경로를 쓴다. 두 검토는 병렬로 돈다.
 
 스폰 프롬프트에 담을 것이다.
 

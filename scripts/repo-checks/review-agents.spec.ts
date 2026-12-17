@@ -65,7 +65,12 @@ describe('읽기 전용 검토 에이전트', () => {
     const spawn = read('skills/implementation/references/team-spawn.md')
     for (const name of ['`critic`', '`code-reviewer`', '`verifier`']) assert.ok(spawn.includes(name), name)
     assert.match(spawn, /oh-my-claudecode/)
+    assert.match(spawn, /그 에이전트가 플러그인에 없으면 호출 이름을 만들지 않는다/)
+    assert.match(spawn, /일반 하위 에이전트에 넘기/)
     assert.equal(spawn.includes('fos-skills'), false)
+    for (const rel of [...files, 'skills/verify/SKILL.md', 'skills/implementation/references/no-spec-workflow.md']) {
+      assert.match(read(rel), /대체 경로/, rel)
+    }
     const workflow = read('skills/implementation/references/no-spec-workflow.md')
     assert.match(workflow, /`:code-reviewer`/)
     assert.match(workflow, /`:verifier`/)

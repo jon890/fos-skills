@@ -1,1 +1,1 @@
-- 검토 위임에 fos-skills 의 critic, code-reviewer, verifier 타입을 적어요.
+- 검토 위임에 fos-skills 의 critic, code-reviewer, verifier 타입을 적어요. 그 에이전트가 없으면 역할 계약만 일반 하위 에이전트에 넘겨요.
