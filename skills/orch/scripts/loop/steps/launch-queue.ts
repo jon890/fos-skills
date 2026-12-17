@@ -4,6 +4,7 @@
 //                  (머신 설정 capacity.grow_interval_sec)을 기다린 뒤 맥 상태를 다시 보고 다음 건을 띄운다. 맥이 닫히거나, 다시 대기로 끝나거나
 //                  BATCH_MS 가 지나면 새로 띄우기를 멈춘다. 잠금 경쟁과 증원 간격은 기한 안에서 남은 시간을 기다렸다가 다시 시도한다.
 //                  띄운 실행은 모두 끝날 때까지 기다려 결과를 알린다.
+// 시작 명의        요청의 Run 에 묶인 코디네이터를 조회한다. 확인하지 못하면 자리를 예약하지 않고 용량만 파악해 LAUNCH-WAIT-READY 를 알린다.
 // 시도 기록        맥이 닫혀 시도하지 못해도 맨 앞 항목의 lastTry 를 고쳐 맥 공용 차례 등록부(lib/machine/launch-turn.ts)에 이 저장소가 차례를 기다림을 알린다.
 // 인계 중인 기능    그 기능에 끝나지 않은 맥 사이 인계 기록(준비 표시 포함)이 있으면 띄우지 않고 LAUNCH-WAIT-HANDOFF 로 끝낸다(lib/distribution/handoff-hold.ts).
 // 30분 알림        LAUNCH-WAIT-LONG 둘째 줄에 막는 것(이 저장소의 앞 요청이나 마지막으로 뜨지 못한 이유)을 적는다.
@@ -23,19 +24,33 @@ import { launchSkipsPr } from '../../lib/spec/completion.ts'
 import { git } from '../../lib/git.ts'
 import { handoffHold } from '../../lib/distribution/handoff-hold.ts'
 import { launchHistory, recordHistory } from '../../lib/launch/launch-history.ts'
-import { editLaunchWaits, launchClaimActive, launchWaits, nextLaunchWait, publishLaunchTurn, REPLAY_ID, START_CALL, WAIT_NOTICE_MS, type LaunchWait } from '../../lib/launch/launch-queue.ts'
+import {
+  editLaunchWaits,
+  launchClaimActive,
+  launchWaits,
+  nextLaunchWait,
+  publishLaunchTurn,
+  REPLAY_FROM,
+  REPLAY_ID,
+  REPLAY_RUN,
+  START_CALL,
+  START_FENCED,
+  WAIT_NOTICE_MS,
+  type LaunchWait,
+} from '../../lib/launch/launch-queue.ts'
 import { reconcileWaitingAssignments, recoverAssignment } from '../../lib/launch/work-assignment.ts'
 import { readLaunch, recordLaunch } from '../../lib/launch/launched.ts'
 import { TURN_BUSY_MS } from '../../lib/machine/launch-turn.ts'
-import { describe, observe } from '../../lib/machine/machine-capacity.ts'
+import { describe, observe, reserveWorker } from '../../lib/machine/machine-capacity.ts'
 import { growIntervalSec } from '../../lib/machine/machine-config.ts'
 import { orchDir, pathOf } from '../../lib/paths.ts'
 import { runAsync, scriptCommand, type RunResult } from '../../lib/proc.ts'
 import { acquireQueueLock, releaseQueueLock } from '../../lib/queue/queue-lock.ts'
 import { LIVE_DISPATCH, workerFor, workerRows } from '../../lib/worker/workers.ts'
 import { DIGEST_KINDS } from '../../lib/coordinator/notice-digest.ts'
-import { coveredRepos, findMain } from '../../lib/coordinator/main-coordinator.ts'
+import { coveredRepos, findMain, runCoordinators } from '../../lib/coordinator/main-coordinator.ts'
 import { deliverNotice, notifyRun } from '../../lib/coordinator/run-notice.ts'
+import { shQuote } from '../../lib/py.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { log, oneLine } from './shared.ts'
 
@@ -200,16 +215,43 @@ const unknownOutcome = {
   text: '앞 실행의 결과를 받지 못했다. worker 목록에서 시작 여부를 확인한다.',
 }
 
-function replay(row: LaunchWait) {
+function replay(row: LaunchWait, run: string, from: string) {
   return runAsync(scriptCommand(workerScripts[row.command], row.args), {
     cwd: row.cwd,
     env: {
       [REPLAY_ID]: row.id,
+      [REPLAY_RUN]: run,
+      [REPLAY_FROM]: from,
       ORCH_OUTPUT: 'short',
     },
     timeoutMs: RETRY_TIMEOUT_MS,
     group: true,
   })
+}
+
+function runArgument(args: string[]): string | undefined {
+  for (const [index, arg] of args.entries()) {
+    if (arg === '--') break
+    if (/^--run?$/.test(arg)) return args[index + 1]
+    const assigned = /^--run?=(.+)$/.exec(arg)?.[1]
+    if (assigned) return assigned
+  }
+}
+
+function requestedRun(repo: string, row: LaunchWait, primary: string): string {
+  // 이미 저장된 대기 항목에는 run 칸이 없을 수 있다.
+  return row.run || runArgument(row.args) || (row.resumeDispatch && readLaunch(repo, row.resumeDispatch)?.run) || primary
+}
+
+function manualCommand(row: LaunchWait, target: string): string {
+  const run = runArgument(row.args) ? [] : ['--run', target]
+  const command = ['orch', 'worker', row.command, ...run, ...row.args].map(shQuote).join(' ')
+  return `cd ${shQuote(row.cwd)} && ${command}`
+}
+
+function coordinatorFor(run: string): string | undefined {
+  const coordinators = runCoordinators(3_000)
+  return typeof coordinators === 'string' ? undefined : coordinators.get(run)
 }
 
 type Attempt = 'started' | 'failed' | 'queued'
@@ -228,7 +270,16 @@ function blocker(row: LaunchWait, rows: LaunchWait[]): string {
 export async function retryLaunchWaits(
   repo: string,
   run: string,
-  deps: { replay?: typeof replay; observe?: typeof observe; notify?: typeof notifyRun; now?: () => number; sleep?: (ms: number) => Promise<void>; workers?: (run: string) => Rows } = {},
+  deps: {
+    replay?: typeof replay
+    coordinator?: typeof coordinatorFor
+    capacity?: typeof reserveWorker
+    observe?: typeof observe
+    notify?: typeof notifyRun
+    now?: () => number
+    sleep?: (ms: number) => Promise<void>
+    workers?: (run: string) => Rows
+  } = {},
 ): Promise<void> {
   try {
     await reconcileWaitingAssignments(repo, run, deps.workers ?? workerRows)
@@ -246,9 +297,9 @@ export async function retryLaunchWaits(
   const now = clock()
   const sleep = deps.sleep ?? pause
   const failures: string[] = []
-  const notify = (kind: string, content: string): boolean => {
+  const notify = (kind: string, content: string, target = run): boolean => {
     try {
-      const sent = (deps.notify ?? deliverNotice)(run, kind, content, null, { repo })
+      const sent = (deps.notify ?? deliverNotice)(target, kind, content, null, { repo })
       if (sent.ok) return true
       failures.push(`${kind} ${sent.error}`)
     } catch (error) {
@@ -263,7 +314,7 @@ export async function retryLaunchWaits(
     })
   const sendOutcome = async (row: LaunchWait) => {
     const outcome = row.outcome
-    if (!outcome || !notify(outcome.kind, `${row.id} ${row.spec ?? row.command}\n${outcome.text}`)) return
+    if (!outcome || !notify(outcome.kind, `${row.id} ${row.spec ?? row.command}\n${outcome.text}`, requestedRun(repo, row, run))) return
     await editLaunchWaits(repo, (rows) => {
       const at = rows.findIndex((entry) => entry.id === row.id)
       if (at >= 0) rows.splice(at, 1)
@@ -277,17 +328,25 @@ export async function retryLaunchWaits(
     await sendOutcome(row)
   }
   // 한 건의 실행 결과를 기록한다. queued 는 다시 대기로 끝남, failed 는 자리를 쓰지 않고 실패함이다
-  const finish = async (row: LaunchWait, result: RunResult): Promise<Attempt> => {
+  const finish = async (row: LaunchWait, result: RunResult, target: string): Promise<Attempt> => {
     if (result.code === 0 && result.stdout.split('\n').some((line) => line.startsWith(`LAUNCH-QUEUED ${row.id} `))) return 'queued'
     const current = launchWaits(repo).find((entry) => entry.id === row.id)
     if (!current || launchClaimActive(current)) return 'started'
+    if (result.stderr.split('\n').includes(START_FENCED)) {
+      const retryHint = row.command === 'resume' ? '출력의 NEXT 명령을 쓴다.' : `남은 워크트리가 있으면 출력의 이어 띄우기 명령을 쓴다.\n${manualCommand(row, target)}`
+      await settle(row, {
+        kind: 'LAUNCH-WAIT-READY',
+        text: `Run ${target} 의 코디네이터 터미널로 띄우기가 거절됐다. 해당 Run 에서 직접 띄운다. ${retryHint}\n\n${failureText(result)}`,
+      })
+      return 'failed'
+    }
     const verdict = result.stdout.split('\n').find((line) => /^(?:LAUNCHED|RESUMED|LAUNCH-WAITING-PERSON|STALLED-START) /.test(line))
     let outcome = {
       kind: verdict ? 'LAUNCH-WAIT-STARTED' : 'LAUNCH-WAIT-FAILED',
       text: verdict ?? failureText(result),
     }
     const worktree = verdict ? null : startCallWorktree(result)
-    const probed = worktree ? await probeStarted(repo, run, current, result, worktree, (deps.workers ?? workerRows)(run)) : null
+    const probed = worktree ? await probeStarted(repo, target, current, result, worktree, (deps.workers ?? workerRows)(target)) : null
     if (probed) {
       outcome = probed
       log(`${probed.kind} ${row.id} ${worktree} ${exitText(result)}`)
@@ -296,10 +355,10 @@ export async function retryLaunchWaits(
     return verdict || probed || current.claimedAt !== undefined ? 'started' : 'failed'
   }
   // 띄운 실행이 자리를 받을 때까지(선점하거나 끝날 때까지) 기다린다
-  const launch = async (row: LaunchWait, running: Map<string, Promise<Attempt>>): Promise<Attempt> => {
+  const launch = async (row: LaunchWait, target: string, from: string, running: Map<string, Promise<Attempt>>): Promise<Attempt> => {
     let done: Attempt | null = null
-    const task = (deps.replay ?? replay)(row)
-      .then((result) => finish(row, result))
+    const task = (deps.replay ?? replay)(row, target, from)
+      .then((result) => finish(row, result, target))
       .then((attempt) => {
         done = attempt
         return attempt
@@ -359,7 +418,29 @@ export async function retryLaunchWaits(
           await settle(next, { kind: 'LAUNCH-WAIT-HANDOFF', text: `${hold.item} 은 인계 준비 중이라(${hold.handoff}) 다시 띄우지 않았다. 인계를 거둔 뒤 다시 띄운다` })
           continue
         }
-        const attempt = await launch(next, running)
+        const target = requestedRun(repo, next, run)
+        const from = deps.coordinator ? deps.coordinator(target) : deps.replay ? '' : coordinatorFor(target)
+        if (from === undefined) {
+          const capacity = await (deps.capacity ?? reserveWorker)({
+            probe: true,
+            observe: async () => observed,
+            reuseTerminal: next.reuseTerminal,
+            replaceTerminal: next.replaceTerminal,
+            turn: { repo, registeredAt: next.registeredAt },
+          })
+          if ('reason' in capacity) {
+            await update(next.id, (entry) => {
+              entry.lastTry = { at: clock(), ...capacity }
+            })
+            return
+          }
+          await settle(next, {
+            kind: 'LAUNCH-WAIT-READY',
+            text: `맥에 지금 띄울 자리가 있다. 루프가 Run ${target} 의 코디네이터 터미널을 확인하지 못했다. 그 Run 에서 직접 띄운다.\n${manualCommand(next, target)}`,
+          })
+          continue
+        }
+        const attempt = await launch(next, target, from, running)
         if (attempt === 'queued') {
           const lastTry = launchWaits(repo).find((row) => row.id === next.id)?.lastTry
           if (!lastTry || lastTry.retryAt === undefined || lastTry.retryAt >= deadline) return
@@ -382,7 +463,7 @@ export async function retryLaunchWaits(
         row.notifiedAt === null &&
         row.claimedAt === undefined &&
         now - row.registeredAt >= WAIT_NOTICE_MS &&
-        notify('LAUNCH-WAIT-LONG', `worker 띄우기 대기 30분 ${row.id} ${row.spec ?? row.command}\n${blocker(row, rows)}`)
+        notify('LAUNCH-WAIT-LONG', `worker 띄우기 대기 30분 ${row.id} ${row.spec ?? row.command}\n${blocker(row, rows)}`, requestedRun(repo, row, run))
       ) {
         await update(row.id, (entry) => {
           entry.notifiedAt = now

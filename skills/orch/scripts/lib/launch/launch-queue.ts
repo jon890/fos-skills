@@ -15,8 +15,11 @@ import { ensure, pathOf } from '../paths.ts'
 import { identity } from '../process.ts'
 
 export const REPLAY_ID = 'ORCH_LAUNCH_WAIT_ID'
+export const REPLAY_RUN = 'ORCH_LAUNCH_WAIT_RUN'
+export const REPLAY_FROM = 'ORCH_LAUNCH_WAIT_FROM'
 // 띄우기가 worker-start 를 부르기 직전에 stderr 로 내는 표지. 뒤에 워크트리 경로가 온다. 대기열 루프가 판정 줄 없이 끝난 실행에서 읽는다
 export const START_CALL = 'LAUNCH-START-CALL'
+export const START_FENCED = 'LAUNCH-START-FENCED'
 export const WAIT_NOTICE_MS = 30 * 60_000
 // 같은 항목의 정리가 단계 줄을 고치기 전에 띄우기가 막힌 이유. 자리는 잡지 않는다(deferLaunch).
 export const FINISH_WAIT_REASON = '같은 보드 항목의 정리(finish)가 돌아 단계가 아직 맞지 않는다. 정리가 끝나면 다시 판정한다'
@@ -26,6 +29,7 @@ export type LaunchRequest = {
   spec: string | null
   args: string[]
   cwd: string
+  run?: string
   worktree?: string
   reuseTerminal?: string
   replaceTerminal?: string
@@ -57,6 +61,7 @@ function list(file: string): LaunchWait[] {
           typeof row.id === 'string' &&
           (row.command === 'launch' || row.command === 'resume') &&
           typeof row.cwd === 'string' &&
+          (row.run === undefined || typeof row.run === 'string') &&
           Array.isArray(row.args) &&
           row.args.every((arg: unknown) => typeof arg === 'string') &&
           (row.worktree === undefined || typeof row.worktree === 'string') &&

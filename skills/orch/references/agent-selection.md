@@ -27,7 +27,8 @@
 | `review` | 리뷰와 검증 | `claude` `claude-sonnet-5-5` `high` / `codex` `gpt-6.2-sol` `medium` | 구현한 쪽과 다른 제공자를 고른다 |
 | `security-review` | 공격 경로를 재현하는 보안 리뷰 | `claude` `claude-sonnet-5-5` `high` | Claude 만 고른다 |
 
-- `spec-lint`와 `launch-worker`는 행의 후보를 모두 허용한다. 다른 에이전트, 모델, effort 를 쓰려면 `outside`에 이유를 적는다.
+- `spec-lint`와 `launch-worker`는 제목이나 할 일에서 화면 시안 제작을 직접 요청하면 `ui-design` 행을 요구한다. 기존 시안을 보고 판정하거나 배경에서 언급하는 일은 이 검사에 걸리지 않는다.
+- 다른 행, 에이전트, 모델, effort 를 쓸 이유가 있으면 프론트매터에 `worker.outside: "<이유>"` 를 적는다. 옛 형식은 `worker 선택:` 줄에 `후보 밖: <이유>` 를 적는다.
 - [활성화한 승인 도전자](../../../docs/features/fair-model-compare/design.md#최초-도전자-배정)는 모델 인자를 생략한 신규 작업에서만 추첨한다. 첫 배정을 저장한 뒤 실행 한도와 환경을 확인한다. 재시도는 저장된 배정부터 확인한다. 직접 고르는 값은 지시서의 `worker` 칸과 실행 옵션에 준다.
 - 저장소 설정 `routing.pins` 는 행마다 `{agent, model, effort}` 조합을 하나 더 허용한다. 지시서의 `worker` 칸이 그 조합과 같으면 `outside` 없이 통과하고, 모델 인자를 생략한 신규 작업이어도 도전자 추첨에 들어가지 않는다. 표의 후보는 그대로 허용한다. 고정한 모델이 사용 한도에 걸리면 아래 한도 표를 그대로 따른다. 세대 변경을 멈추는 것은 `outside` 로 모델을 정한 지시서뿐이고, 고정은 세대를 바꾸지 않는다.
 - 작업 상세의 최초 배정과 실행별 실제 조합 및 변경 이유는 [작업 최초 배정과 종료 PR 관측](../../../docs/data-schema.md#작업-최초-배정과-종료-pr-관측)에 따라 조회한다.

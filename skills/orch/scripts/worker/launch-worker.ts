@@ -183,7 +183,7 @@
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts). WORKER_ARGS 는 펼치지 않는다.
 
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
+import { callerRun, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -246,7 +246,7 @@ import { topFor } from '../lib/usage/dashboard-data.ts'
 import type { Worker } from '../core/routing-candidates.ts'
 import { recordLimitCycles } from '../lib/usage/limit-cycles.ts'
 import { challengerPolicy, type RoutingAllocation } from '../lib/usage/routing-challengers.ts'
-import { admitLaunch, deferLaunch, START_CALL, type LaunchRequest } from '../lib/launch/launch-queue.ts'
+import { admitLaunch, deferLaunch, REPLAY_FROM, REPLAY_ID, REPLAY_RUN, START_CALL, START_FENCED, type LaunchRequest } from '../lib/launch/launch-queue.ts'
 import { resolveRepoArg } from '../lib/coordinator/main-coordinator.ts'
 import type { WorkerLease } from '../lib/machine/machine-capacity.ts'
 import { releaseRelaunch } from '../lib/launch/relaunch-hold.ts'
@@ -847,7 +847,8 @@ export function selectionReject(specPath: string, passthru: string[], repo: stri
     return null
   }
   const verdict = selectionVerdict(text, repo, { launch: true, retry, continuation })
-  if (verdict.length) return `${verdict.join('; ')}. 형식: ${SELECTION_FORMAT}`
+  const yaml = readSpecFrontmatter(text).format === 'frontmatter'
+  if (verdict.length) return `${verdict.join('; ')}. 형식: ${yaml ? '프론트매터의 worker' : SELECTION_FORMAT}`
   const [selection] = selectionsOf(text)
   const mismatched: string[] = []
   for (const [name, want] of [
@@ -859,7 +860,7 @@ export function selectionReject(specPath: string, passthru: string[], repo: stri
     if (given !== want) mismatched.push(`${name} ${given ?? '(없음)'}, 지시서 ${want}`)
   }
   if (mismatched.length === 0) return null
-  return `지시서 ${selection.no}번 줄의 \`worker 선택:\` 과 띄우는 값이 다르다: ${mismatched.join('; ')}. 지시서를 고치거나 그 값으로 띄운다`
+  return `지시서 ${selection.no}번 줄의 ${yaml ? '프론트매터의 `worker` 값과' : '`worker 선택:` 과'} 띄우는 값이 다르다: ${mismatched.join('; ')}. 지시서를 고치거나 그 값으로 띄운다`
 }
 
 const accountField = (account: string | null): { account?: string } => (account ? { account } : {})
@@ -1464,7 +1465,7 @@ function waitFields(repo: string, specPath: string, worktree: string): { item?: 
   return { ...(item ? { item } : {}), ...(stage ? { stage } : {}) }
 }
 
-function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: string | null, item?: string | null): LaunchRequest {
+function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: string | null, run: string | null, item?: string | null): LaunchRequest {
   const fields = waitFields(repo, a.spec, a.worktree)
   const picked = item || fields.item
   return {
@@ -1472,6 +1473,7 @@ function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: stri
     spec: realPath(a.spec),
     args: argv,
     cwd: process.cwd(),
+    ...(run ? { run } : {}),
     ...(picked ? { item: picked } : {}),
     ...(fields.stage ? { stage: fields.stage } : {}),
     ...(a.worktree ? { worktree: realPath(a.worktree.replace(/^path:/, '')) } : {}),
@@ -1567,9 +1569,13 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     a.worktree = prior.worktree
     a.run ||= prior.run ?? ''
   }
+  const replayFrom = process.env[REPLAY_ID] ? process.env[REPLAY_FROM] : undefined
+  if (replayFrom) a.run ||= process.env[REPLAY_RUN] ?? ''
   retryRepo = a.repo || mainCheckout(a.worktree.replace(/^path:/, '') || process.cwd())
   const mainGuard = guardWrite(retryRepo, 'worker launch', a.notMain, a.worktree ? { worktree: a.worktree.replace(/^path:/, '') } : {})
   if (mainGuard.code !== 0) return mainGuard.code
+  const caller = !a.run && a.notMain !== undefined ? callerRun() : null
+  const queueRun = a.run || mainGuard.ownerRun || (caller?.kind === 'caller' && caller.run) || mainGuard.stamp.main
   if (!a.worktree) {
     const refusal = remoteBranchRefusal(retryRepo, readFileSync(a.spec, 'utf8'), a.resumeRemote, argv)
     if (refusal) {
@@ -1693,7 +1699,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   const gate = lintGate(a, continuation, lint, local && !a.preflight, recommendations)
   if (gate.stop !== null) return gate.stop
   if (gate.deferFinish) {
-    const queued = await deferLaunch(retryRepo, launchWaitRequest(a, argv, retryRepo, reusedTerminal))
+    const queued = await deferLaunch(retryRepo, launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun))
     out(`LAUNCH-QUEUED ${queued.id} ${queued.reason}`)
     return 0
   }
@@ -1767,7 +1773,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   }
   let replayed = false
   if (local) {
-    const capacity = await admitLaunch(retryRepo, launchWaitRequest(a, argv, retryRepo, reusedTerminal, preparedIssue.item))
+    const capacity = await admitLaunch(retryRepo, launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, preparedIssue.item))
     if ('id' in capacity) {
       out(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}`)
       return 0
@@ -2061,7 +2067,11 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
         }
         result = await call(['orchestration', 'worker-start', ...args, '--json'], LONG_MS)
       }
-      if (rejectedBeforeStart(result, a.task || null)) await releaseUnstarted()
+      if (rejectedBeforeStart(result, a.task || null)) {
+        admission.lease?.cancel()
+        if (replayFrom && startErrorFields(result.stdout).code === 'consumer_fenced') err(START_FENCED)
+        await releaseUnstarted()
+      }
       out(result.stdout + result.stderr)
       // 짧은 출력은 worker-start JSON 을 내지 않는다. 코디네이터가 고른 값과 대조하는 launch.effective 만 판정 줄로 남긴다(references/launch.md 「띄운 직후 확인」)
       if (result.code === 0 && (candidateOverride || generation || (selected && !sameCandidate(selected, requested)))) {
@@ -2100,13 +2110,14 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     }
 
     const runArgs = a.run ? ['--run', a.run] : []
+    const workerArgs = replayFrom ? [...passthru.filter((arg, index) => arg !== '--from' && !arg.startsWith('--from=') && passthru[index - 1] !== '--from'), '--from', replayFrom] : passthru
     const launchedAt = Date.now()
     const result = await start([
       ...runArgs,
       ...(a.task ? ['--task', a.task, ...(a.retryOf ? ['--retry-of', a.retryOf] : [])] : ['--spec', workerSpecLine]),
       '--worktree',
       `path:${worktree}`,
-      ...passthru,
+      ...workerArgs,
     ])
     const failed = result.code !== 0 ? failedStartOf(result.stdout) : null
     const startedDispatch = failed?.dispatch || jget(result.stdout, 'dispatch.id|dispatchId|worker.dispatchId')

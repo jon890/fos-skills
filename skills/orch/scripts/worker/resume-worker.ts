@@ -13,6 +13,7 @@
 //        (resume 한 화면은 앞 대화의 한도 오류 줄이 다시 그려져 error 로 보일 수 있다)
 //     7. worker-start --task <T> --terminal <새> --worktree path:<W> --run <Run> 으로 같은 Task 에 잇는다.
 //        Task 가 failed, blocked 면 --retry-of <옛 dispatch> 를 붙인다
+//        대기열의 코디네이터가 바뀌어 연결을 확실히 거절당하면 새 터미널을 닫고 자리를 돌려준다. 닫기에 실패하면 그 터미널 자리를 계속 센다.
 //     8. launched-workers 기록(실행 설정 agent, model, effort, 계정 포함)을 쓰고(계정이 바뀌었으면 state/account-switches.jsonl 에도 남긴다), 보드의 옛 dispatch 줄을 새 dispatch 로 바꾼 뒤(lib/board/board-relink.ts) RESUMED 를 낸다. 요청 폴더를 지운다. 실패하면 진단을 위해 남긴다
 // Run 은 옛 dispatch 의 runId 다. --run 을 주면 그 값과 같은지만 본다. 다른 Run 의 worker 를 지금 Run 으로 잇지 않는다.
 //
@@ -61,7 +62,7 @@ import { mainCheckout } from '../lib/git.ts'
 import { readLaunch, recordLaunch } from '../lib/launch/launched.ts'
 import { launchLimits } from '../lib/accounts/launch-limits.ts'
 import { recordAccountSwitch } from '../lib/usage/account-switches.ts'
-import { admitLaunch } from '../lib/launch/launch-queue.ts'
+import { admitLaunch, REPLAY_FROM, REPLAY_ID, START_FENCED } from '../lib/launch/launch-queue.ts'
 import type { WorkerLease } from '../lib/machine/machine-capacity.ts'
 import { relinkBoard } from '../lib/board/board-relink.ts'
 import { orca, orcaJson } from '../lib/orca.ts'
@@ -331,6 +332,7 @@ async function waitAgent(handle: string, agent: Agent, until: number): Promise<{
 }
 
 async function resume(dispatchId: string, runFlag: string | undefined, repo: string, timeoutMs: number, admission: { lease?: WorkerLease }, args: string[]): Promise<number> {
+  const replayFrom = process.env[REPLAY_ID] ? process.env[REPLAY_FROM] : undefined
   const target = judge(dispatchId, runFlag, repo)
   if (target.agent === 'codex') {
     const checked = checkLaunchSettings({ agent: target.agent, model: target.model, effort: target.effort })
@@ -345,6 +347,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     spec: readLaunch(repo, dispatchId)?.spec ?? null,
     args,
     cwd: process.cwd(),
+    run: target.run,
     worktree: target.worktree,
     ...(target.kind === 'limited' && target.oldTerminal ? { replaceTerminal: target.oldTerminal } : {}),
   }).catch((error: unknown) => {
@@ -423,7 +426,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     closeNewTerminal(fresh)
     throw asStage(stage, error, again)
   }
-  // 7. 같은 Task 에 잇는다. 실패하면 연결이 이미 일어났을 수 있어 터미널을 닫지 않고 재시도하지 않는다
+  // 7. 같은 Task 에 잇는다. 연결 결과가 불명확하면 터미널을 보존하고 재시도하지 않는다
   const recoverySpec = readLaunch(repo, dispatchId)?.spec ?? '<지시서 경로>'
   const recovery = [orchWord(), 'worker', 'launch', '--spec', recoverySpec, '--repo', repo, '--task', target.task, '--run', target.run]
   const tasks = orcaJson<Json>(['orchestration', 'task-list', '--run', target.run])
@@ -438,7 +441,21 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   }
   const taskStatus = text(objectOr((Array.isArray(tasks.data.tasks) ? tasks.data.tasks : []).find((t) => objectOr(t).id === target.task)).status)
   const retry = taskStatus === 'failed' || taskStatus === 'blocked' ? ['--retry-of', dispatchId] : []
-  const startArgs = ['orchestration', 'worker-start', '--task', target.task, ...retry, '--terminal', fresh, '--worktree', `path:${target.worktree}`, '--run', target.run, '--json']
+  const startArgs = [
+    'orchestration',
+    'worker-start',
+    '--task',
+    target.task,
+    ...retry,
+    '--terminal',
+    fresh,
+    '--worktree',
+    `path:${target.worktree}`,
+    '--run',
+    target.run,
+    ...(replayFrom ? ['--from', replayFrom] : []),
+    '--json',
+  ]
   const linkNext = [...recovery, ...retry, '--', '--terminal', fresh].map(shQuote).join(' ')
   const linked = orca(startArgs)
   let receipt: Json = {}
@@ -450,6 +467,16 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   const result = objectOr(receipt.result)
   const newDispatch = text(objectOr(result.dispatch).id) || text(result.dispatchId) || text(objectOr(result.worker).dispatchId)
   if (newDispatch) admission.lease?.identify(newDispatch)
+  else if (replayFrom && receipt.ok === false && objectOr(receipt.error).code === 'consumer_fenced') {
+    process.stderr.write(`${START_FENCED}\n`)
+    const closed = closeOrcaTerminal(fresh, { mode: 'result' })
+    if (closed.ok) {
+      admission.lease?.cancel()
+      throw new Fail('link', `Run ${target.run} 의 코디네이터가 바뀌어 연결을 거절했다. 새 터미널 ${fresh} 을 닫았다`, `${again} --run ${shQuote(target.run)} --repo ${shQuote(repo)}`, 1)
+    }
+    admission.lease?.retainTerminal(fresh)
+    emit(`RESUME-WARN 새 터미널 ${fresh} 을 닫지 못해 자리를 유지한다: ${closed.error}`)
+  }
   if (linked.code !== 0 || receipt.ok !== true || !newDispatch) {
     // receipt 의 잔여 자원과 request id 를 자르지 않는다(adopt-sessions, launch-worker 와 같다)
     const detail = `${linked.stdout} ${linked.stderr}`.trim().replace(/\s+/g, ' ')

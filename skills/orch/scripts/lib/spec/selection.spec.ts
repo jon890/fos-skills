@@ -133,13 +133,23 @@ test('고정 설정이 없거나 깨졌거나 꼴이 틀리면 고정이 없는 
   assert.equal(matchesRoutingPin(pinned, repo), false)
 })
 
+test('시안에 맞는 행에 고정한 모델은 허용하고 다른 행에 고정한 모델은 행 검사도 받는다', () => {
+  const pin = { agent: 'codex', model: 'gpt-6.3-astra', effort: 'high' }
+  writePins({ 'ui-design': pin, 'impl-explore': pin })
+  const mockup = (row: string) => `# 화면 시안을 만든다\n${choose(pin.agent, pin.model, pin.effort, row)}\n`
+  assert.deepEqual(selectionVerdict(mockup('ui-design'), repo), [])
+  const findings = selectionVerdict(mockup('impl-explore'), repo)
+  assert.equal(findings.length, 1)
+  assert.match(findings[0], /화면 시안.*ui-design/)
+})
+
 test('화면 구성 설계와 화면 판정에는 각각 지정된 모델을 쓴다', () => {
   const text = 'worker 선택: `claude` `claude-opus-5-5` effort `high`. 행: ui-design. 이유: 화면을 설계한다.'
   assert.deepEqual(selectionVerdict(text, repo), [])
   assert.match(selectionVerdict(text.replace('ui-design', 'visual'), repo).join(), /후보 밖/)
 })
 
-test('DECISION8: 같은 선택을 YAML 프론트매터와 옛 줄 형식으로 적으면 같은 판정이 나온다', () => {
+test('같은 후보 밖 선택도 YAML 과 옛 줄 형식에 맞는 이유 칸을 안내한다', () => {
   const yaml = (agent: string, model: string, effort: string, row: string) =>
     [
       '---',
@@ -172,7 +182,9 @@ test('DECISION8: 같은 선택을 YAML 프론트매터와 옛 줄 형식으로 �
     const fromYaml = selectionVerdict(yaml('grok', 'grok-4.7', 'high', row), repo)
     const fromLine = selectionVerdict(grok(row), repo)
     assert.equal(fromYaml.length === 0, expectOk, fromYaml.join())
-    assert.deepEqual(fromYaml, fromLine)
+    assert.match(fromYaml.join(), /worker\.outside: "<이유>"/)
+    assert.doesNotMatch(fromYaml.join(), /worker 선택:|후보 밖:/)
+    assert.match(fromLine.join(), /worker 선택:.*후보 밖: <이유>/)
   }
 })
 

@@ -219,7 +219,7 @@ test('재시도 시간 상한에 닿으면 시작 여부를 확인하라고 알�
   assert.deepEqual(launchWaits(repo), [])
 })
 
-async function checkQueuedLaunch(loopOwnsRepo: boolean, customRoot?: 'absolute' | 'relative'): Promise<void> {
+async function checkQueuedLaunch(loopOwnsRepo: boolean, customRoot?: 'absolute' | 'relative', fenced = false): Promise<void> {
   // 프로세스를 띄우지 않는다. git 은 메모리 가짜, orca 와 gh 는 함수가 답하고, launch-worker, worker wait-list, 루프 틱은 진입점 함수를 이 프로세스에서 부른다
   const git = new MemoryGit()
   for (const args of [
@@ -245,7 +245,8 @@ async function checkQueuedLaunch(loopOwnsRepo: boolean, customRoot?: 'absolute' 
     const arg = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined)
     if (verb === 'worker-start') {
       reached = args
-      return { code: 1, stdout: `${JSON.stringify({ ok: false, error: { code: 'fixture_stop', message: 'fixture_stop' } })}\n`, stderr: '', timedOut: false }
+      const code = fenced ? 'consumer_fenced' : 'fixture_stop'
+      return { code: 1, stdout: `${JSON.stringify({ ok: false, error: { code, message: code } })}\n`, stderr: '', timedOut: false }
     }
     if (verb === 'send') {
       const payload = JSON.parse(arg('--payload') || '{}') as { kind?: string }
@@ -253,7 +254,13 @@ async function checkQueuedLaunch(loopOwnsRepo: boolean, customRoot?: 'absolute' 
       return reply({ message: { id: 'sent' } })
     }
     if (group === 'repo') return reply({ repo: { externalWorktreeVisibility: 'hide' } })
-    if (verb === 'run-list') return reply({ runs: [{ id: 'run_other' }, { id: 'run_a' }] })
+    if (verb === 'run-list')
+      return reply({
+        runs: [
+          { id: 'run_other', coordinator_handle: 'term_loop' },
+          { id: 'run_a', coordinator_handle: 'term_coordinator' },
+        ],
+      })
     if (verb === 'worker-list') return reply({ scope: { source: 'flag' }, workers: [] })
     if (group === 'worktree') return reply({ worktrees: [{ path: repo }] })
     if (group === 'terminal') return reply({ terminals: [] })
@@ -328,15 +335,55 @@ async function checkQueuedLaunch(loopOwnsRepo: boolean, customRoot?: 'absolute' 
     assert.ok(reached, [opened, JSON.stringify(notice), JSON.stringify(launchWaits(repo))].join('\n'))
     const started = reached as string[]
     assert.equal(started[started.indexOf('--run') + 1], 'run_a')
+    assert.equal(started[started.indexOf('--from') + 1], 'term_coordinator')
     assert.equal(started[started.indexOf('--worktree') + 1], `path:${repo}`)
-    assert.equal((notice as { kind: string } | null)?.kind, 'LAUNCH-WAIT-FAILED', opened)
+    assert.equal((notice as { kind: string } | null)?.kind, fenced ? 'LAUNCH-WAIT-READY' : 'LAUNCH-WAIT-FAILED', opened)
     assert.deepEqual(launchWaits(repo), [])
+    if (fenced) {
+      const capacity = await reserveWorker({ workers: async () => [] })
+      assert.ok('lease' in capacity && capacity.lease, JSON.stringify(capacity))
+      capacity.lease.finish()
+    }
   }
 }
 
 test('맥 상태가 열리면 루프가 자기 저장소의 띄우기 대기를 다시 시도한다', () => checkQueuedLaunch(true))
 test('메인 루프가 절대경로 작업 폴더를 써도 담당 저장소의 대기를 재시도하고 알림을 받는다', () => checkQueuedLaunch(false, 'absolute'))
 test('메인 루프가 상대경로 작업 폴더를 써도 담당 저장소의 대기를 재시도하고 알림을 받는다', () => checkQueuedLaunch(false, 'relative'))
+test('조회 뒤 Run 코디네이터가 바뀌어 시작을 거절하면 직접 띄울 방법을 알리고 증원 간격을 새로 걸지 않는다', () => checkQueuedLaunch(true, undefined, true))
+
+test('Run 코디네이터를 찾지 못하면 용량이 열릴 때까지 기다렸다가 그 Run 에 직접 띄울 명령을 알린다', async () => {
+  const queued = await admitLaunch(repo, { ...request('first'), run: 'run_request' })
+  assert.ok('id' in queued)
+  process.env.ORCH_CAPACITY_FORCE = 'open'
+  const notices: string[][] = []
+  let room = false
+  const deps = {
+    coordinator: (run: string) => {
+      assert.equal(run, 'run_request')
+      return undefined
+    },
+    replay: async () => assert.fail('코디네이터를 확인하기 전에는 worker-start 를 부르지 않는다'),
+    capacity: async (input?: Parameters<typeof reserveWorker>[0]) => {
+      assert.equal(input?.probe, true)
+      return room ? { lease: null } : { reason: '증원 간격', cause: 'cooling' as const, retryAt: Date.now() + 60_000 }
+    },
+    notify: (run: string, kind: string, body: string) => {
+      notices.push([run, kind, body])
+      return { ok: true as const, id: 'sent' }
+    },
+  }
+  await retryLaunchWaits(repo, 'run_loop', deps)
+  assert.equal(launchWaits(repo)[0].lastTry?.cause, 'cooling')
+  assert.deepEqual(notices, [])
+  room = true
+  await retryLaunchWaits(repo, 'run_loop', deps)
+  assert.deepEqual(launchWaits(repo), [])
+  assert.equal(notices.length, 1)
+  assert.equal(notices[0][0], 'run_request')
+  assert.equal(notices[0][1], 'LAUNCH-WAIT-READY')
+  assert.match(notices[0][2], /orch worker launch --run run_request --spec first\.md --name first/)
+})
 
 test('대기 항목은 보드 항목과 기능 단계를 함께 보존하고, 기능 단위로 한 번에 지운다', async () => {
   const a1 = await admitLaunch(repo, { ...request('a1'), item: 'feat-a', stage: 'implementation 1/2' })

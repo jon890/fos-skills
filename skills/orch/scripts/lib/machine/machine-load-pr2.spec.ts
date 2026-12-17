@@ -6,6 +6,7 @@ import { afterEach, beforeEach } from 'node:test'
 import { test } from '../../../tests/helpers/lock-test.ts'
 import { reserveWorker, type WorkerLease } from './machine-capacity.ts'
 import { LookupError } from '../cleanup/ownership.ts'
+import type { terminalFacts } from '../coordinator/main-coordinator.ts'
 
 let root: string
 let old: NodeJS.ProcessEnv
@@ -82,6 +83,39 @@ test('동시 요청 중 하나만 늘리고 2분 전 빈 자리는 이어받는�
   now++
   const after = await take(check([row('started'), row('replacement')]))
   after.finish()
+})
+
+test('Orca 가 시작을 확실히 거절하면 자리를 돌려주고 직전 성공의 증원 간격만 적용한다', async () => {
+  const previous = await take()
+  previous.starting()
+  previous.identify('old')
+  previous.finish()
+  now += 120_000
+  const existing = [row('old')]
+  const refused = await take(check(existing))
+  refused.starting()
+  now += 1
+  assert.match(((await check(existing)) as { reason: string }).reason, /2분/)
+  refused.cancel()
+  refused.finish()
+  const next = await take(check(existing))
+  next.finish()
+})
+
+test('연결되지 않은 재개 터미널은 2분이 지나도 자리를 쓰고 닫히면 바로 반납한다', async () => {
+  writeFileSync(process.env.ORCH_MACHINE_CONFIG!, JSON.stringify({ capacity: { worker_max: 1 } }))
+  const resumed = await take()
+  resumed.starting()
+  resumed.retainTerminal('term_fresh')
+  resumed.finish()
+  now += 120_001
+  const open = () => new Map([['term_fresh', { handle: 'term_fresh', agent: true, connected: true }]])
+  const reserve = (terminals: typeof terminalFacts, reuseTerminal?: string) => reserveWorker({ now: () => now, workers: async () => [], terminals, reuseTerminal })
+  assert.match(((await reserve(() => '터미널 조회 실패')) as { reason: string }).reason, /상한 1\/1/)
+  assert.match(((await reserve(open)) as { reason: string }).reason, /상한 1\/1/)
+  assert.deepEqual(await reserve(open, 'term_fresh'), { lease: null }, '상한에 찬 상태에서도 같은 터미널은 기존 자리를 써서 연결한다')
+  const next = await take(reserve(() => new Map()))
+  next.finish()
 })
 
 test('Orca 가 살아 있다고 확인한 로컬 에이전트의 상태를 우선한다', async () => {

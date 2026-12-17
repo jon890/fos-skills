@@ -92,6 +92,23 @@ function describe(worker: Candidate): string {
   return `${worker.agent} ${worker.model} effort ${worker.effort}`
 }
 
+const FRONTMATTER_OUTSIDE = '`worker.outside: "<이유>"` 를 적는다'
+const LEGACY_OUTSIDE = '`worker 선택:` 줄에 `후보 밖: <이유>` 를 적는다'
+
+// 배경과 예시를 빼고 제목과 할 일에서 시안 제작을 직접 요구하는 문장만 본다.
+const MOCKUP = /(?:시안|\bmockups?\b)(?:\s*(?:\([^)]{1,60}\)|`[^`\n]*\.html`|[\w./-]+\.html|(?:\d+|한|두|세|네)\s*(?:종|개|장)))?(?:을|은|도)?\s*(?:만[들든드]|제작|작성|그리|그려|설계)/i
+const ENGLISH_MOCKUP = /\b(?:create|build|produce|prepare|design|draft)\s+(?:(?:[\w-]+|\d+)\s+){0,4}mockups?\b/i
+
+function asksForMockup(body: string): boolean {
+  let tasks = false
+  for (const line of outsideFences(body.split(LINE_BREAK))) {
+    if (/^##\s/.test(line)) tasks = /^##\s+할 일\s*$/.test(line)
+    if (!(tasks || /^#\s/.test(line)) || /^\s*>|(?:만들|제작하|작성하|그리|설계하)지\s+않|(?:일|작업)(?:이|인)?면/.test(line)) continue
+    if (MOCKUP.test(line) || ENGLISH_MOCKUP.test(line)) return true
+  }
+  return false
+}
+
 // 저장소 routing.pins 의 그 행. 설정이 없거나 깨졌거나 꼴이 틀리면 고정이 없는 것으로 본다.
 function routingPin(repo: string, row: string) {
   let raw: unknown
@@ -119,6 +136,8 @@ export function selectionVerdict(text: string, repo: string, options: { launch?:
   if (!choices.length) return ['`worker 선택:` 줄이 없다']
   const selection = choices[0]
   const errors = choices.length > 1 ? ['`worker 선택:` 줄은 하나만 둔다'] : []
+  const spec = readSpecFrontmatter(text)
+  const outside = spec.format === 'frontmatter' ? FRONTMATTER_OUTSIDE : LEGACY_OUTSIDE
   // 이미 떠 있는 worker 의 같은 지시서·설정 이어하기는 옛 형식을 그대로 받는다.
   errors.push(...selection.problems.filter((p) => !(options.continuation && p === '행')).map((p) => `${p} 가 빠졌거나 형식이 틀렸다`))
   if (!options.continuation) {
@@ -127,7 +146,6 @@ export function selectionVerdict(text: string, repo: string, options: { launch?:
     const head = visible[selection.no - 1].split(/(?:^|\s)(?:이유|후보 밖)\s*:/, 1)[0]
     if (/(?:^|\s)비교\s*:/.test(head)) errors.push('새 지시서에는 `비교:` 칸을 쓰지 않는다')
     // 새 형식은 공용 판독기의 experiment 칸으로 본다. 줄 형식과 같이 새로 띄우는 지시서에서 거절한다
-    const spec = readSpecFrontmatter(text)
     if (spec.format === 'frontmatter' && spec.meta.experiment) errors.push('새 지시서에는 `experiment` 칸을 쓰지 않는다')
     else if (spec.format === 'legacy' && visible.some((line) => /^\s*(?:[-*]\s+)?(?:\*\*)?experiment\s*:/.test(line))) errors.push('새 지시서에는 `experiment:` 줄을 쓰지 않는다')
   }
@@ -146,9 +164,13 @@ export function selectionVerdict(text: string, repo: string, options: { launch?:
   const policy = rows.get(selection.row ?? '')
   if (options.continuation) return errors
   if (policy) {
+    if (selection.row !== 'ui-design' && !selection.outsideReason && (spec.format === 'legacy' || (spec.format === 'frontmatter' && spec.meta.kind === 'work'))) {
+      const body = spec.format === 'frontmatter' ? spec.body : text
+      if (asksForMockup(body)) errors.push('화면 시안을 만드는 일은 `ui-design` 행을 고른다. 다른 행을 쓸 이유가 있으면 ' + outside)
+    }
     if (!policy.workers.length) errors.push(`행 ${selection.row} 의 worker 를 읽지 못했다`)
     else if (!policy.workers.some((w) => sameWorker(selection, w)) && !selection.outsideReason && !matchesRoutingPin(text, repo)) {
-      errors.push(`행 ${selection.row} 의 worker: ${policy.workers.map(describe).join(' / ')}. 다른 worker 면 \`worker 선택:\` 줄에 \`후보 밖: <이유>\` 를 적는다`)
+      errors.push(`행 ${selection.row} 의 worker: ${policy.workers.map(describe).join(' / ')}. 다른 worker 면 ${outside}`)
     }
   }
   return errors

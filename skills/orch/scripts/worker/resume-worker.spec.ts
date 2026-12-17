@@ -9,7 +9,7 @@
 // 죽은 pid 의 잠금은 회수하고, 살아 있는 pid 의 잠금과 회수 중 표시(reclaim)는 거부한다.
 // 진입점(bin/orch.ts)이 `orch worker resume` 을 resume-worker.ts 로 푸는지 함수로 본다.
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, afterEach, beforeEach } from 'node:test'
@@ -27,6 +27,7 @@ import { linkedWorktree, repoGit, repoTop } from '../../tests/helpers/repo-git.t
 import { withGitExec } from '../../../../modules/kit/git-exec.ts'
 import { evalNodeBin } from '../../../../modules/testkit/inproc-bin.ts'
 import { main as resumeMain } from './resume-worker.ts'
+import { REPLAY_FROM, REPLAY_ID, START_FENCED } from '../lib/launch/launch-queue.ts'
 
 // 확장자 없는 실행 파일은 타입 제거 대상이 아니라 타입 문법을 쓰지 않는다
 const FAKE_ORCA = `#!/usr/bin/env node
@@ -40,7 +41,7 @@ const go = fs.existsSync(path.join(s.reqDir, 'go'))
 const entry = { args, go }
 const val = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null }
 const say = (result) => { fs.writeSync(1, JSON.stringify({ ok: true, result }) + '\\n') }
-const fail = (text) => { fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(entry) + '\\n'); fs.writeSync(1, JSON.stringify({ ok: false, error: { message: text } }) + '\\n'); process.exit(1) }
+const fail = (text, code) => { fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(entry) + '\\n'); fs.writeSync(1, JSON.stringify({ ok: false, error: { message: text, code } }) + '\\n'); process.exit(1) }
 const has = (...words) => words.every((w) => args.includes(w))
 if (has('terminal', 'create')) {
   if (s.fail.create) fail('create failed')
@@ -63,6 +64,7 @@ else if (has('terminal', 'read')) {
 } else if (has('terminal', 'close')) {
   const h = val('--terminal')
   if (s.fail.close && h !== s.newHandle) fail('close failed')
+  if (s.fail.closeFresh && h === s.newHandle) fail('새 터미널을 닫지 못했다')
   s.terminals = s.terminals.filter((t) => t.handle !== h)
   save(); say({ closed: h })
 } else if (has('worker-abandon')) {
@@ -72,6 +74,7 @@ else if (has('terminal', 'read')) {
 else if (has('task-list')) say({ tasks: s.tasks })
 else if (has('dispatch-show')) say({ dispatch: { id: s.latest, status: s.dispatch.status } })
 else if (has('worker-start')) {
+  if (s.fail.startFence) fail('코디네이터가 바뀌었다', 'consumer_fenced')
   if (s.fail.start) fail('outcome_unknown')
   s.latest = 'ctx_new'; save()
   say({ dispatch: { id: 'ctx_new', taskId: s.dispatch.taskId } })
@@ -652,6 +655,52 @@ test('link 실패: 새 터미널을 남기고 launch 명령 하나를 낸다. �
   assert.equal(again.status, 3)
   assert.match(again.stdout, /^RESUME-FAIL target 앞 실행이 진행 중이거나 결과 터미널 term_new 이 열려 있다/m)
 })
+
+for (const keepTerminal of [false, true]) {
+  const title = keepTerminal ? '재개한 터미널을 닫지 못하면 자리를 보존하고 그 터미널을 잇는 명령을 안내한다' : '대기열에서 재개 연결이 거절되면 새 터미널을 닫고 자리를 반환한다'
+  test(title, async () => {
+    setState((s) => {
+      s.fail.startFence = true
+      s.fail.closeFresh = keepTerminal
+    })
+    recordLaunch(repo, { dispatch: 'ctx_old', task: 'task_a', terminal: 'term_old', worktree, run: 'run_a', spec: '/specs/old.md' })
+    const queue = join(repo, '.orch', 'queue')
+    mkdirSync(queue, { recursive: true })
+    const args = ['--dispatch', 'ctx_old']
+    writeFileSync(
+      join(queue, 'launch-wait.json'),
+      JSON.stringify([
+        {
+          id: 'wait_resume',
+          command: 'resume',
+          resumeDispatch: 'ctx_old',
+          run: 'run_a',
+          spec: '/specs/old.md',
+          args: ['--repo', repo, ...args],
+          cwd: repo,
+          registeredAt: Date.now(),
+          notifiedAt: null,
+        },
+      ]),
+    )
+    const r = await run(args, { [REPLAY_ID]: 'wait_resume', [REPLAY_FROM]: 'term_coordinator' })
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.match(r.stderr, new RegExp(START_FENCED))
+    const start = calls('worker-start')[0].args
+    assert.equal(start[start.indexOf('--from') + 1], 'term_coordinator')
+    assert.ok(calls('terminal', 'close').some((e) => e.args.includes('term_new')))
+    const dir = join(root, 'machine', 'worker-launch')
+    const files = readdirSync(dir).filter((name) => name.startsWith('start-'))
+    if (keepTerminal) {
+      assert.match(r.stdout, /^NEXT .* --terminal term_new$/m)
+      assert.equal(files.length, 1)
+      assert.equal(JSON.parse(readFileSync(join(dir, files[0]), 'utf8')).terminal, 'term_new')
+    } else {
+      assert.match(r.stdout, /^NEXT .*worker resume --dispatch ctx_old --run run_a --repo /m)
+      assert.deepEqual(files, [])
+    }
+  })
+}
 
 test('orch worker resume 은 resume-worker.ts 를 dispatch 와 저장소로 부른다', async () => {
   const r = await throughEntry((start) => orch(['worker', 'resume', '--dispatch', 'ctx_old', '--repo', repo], start), root)

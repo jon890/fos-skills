@@ -220,7 +220,7 @@ worker 의 `gh pr create` 와 GitHub 회신은 권한 분류기에 자주 막힌
 반복해서 막히는 저장소는 worker 프로필의 사용자 `settings.json` 에 저장소를 한정한 `autoMode.allow` 를 두면 풀린다([`launch.md`](launch.md) 의 `.claude/settings.local.json` 복사 설명).
 지시서대로 worker 가 push 한 뒤 본문 파일의 절대경로(`from-workers/pending/<워크트리 이름>/` 의 파일)를 `orch worker report --body` 로 보내면 코디네이터가 처리한다.
 
-- PR 은 그 본문 파일로 연다. 본문 파일이 없으면 브랜치 diff 를 읽고 직접 쓴 뒤 `gh pr edit --body-file` 로 넣는다
+- PR 은 그 본문 파일로 연다. 붙일 라벨도 `gh pr create --label <라벨>` 로 함께 지정한다. 본문 파일이 없으면 브랜치 diff 를 읽고 직접 쓴다.
 - 리뷰 회신은 `orch pr reply` 도 막혔을 때만 받는다. 스레드 id 와 회신 파일을 받아 `review-fix` 스킬이 소유한 절차로 달고, 반영한 스레드만 `resolve` 한다
 
 ### 인계 파일을 둔다
