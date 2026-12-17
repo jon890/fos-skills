@@ -108,6 +108,11 @@ test('종료 코드가 0 이어도 실패 봉투면 한 번 다시 보내고 그
 const fenced = (code: string) => JSON.stringify({ ok: false, error: { code, message: code } })
 const listed = (runs: unknown[]) => JSON.stringify({ ok: true, result: { runs } })
 const terminals = (rows: unknown[]) => JSON.stringify({ ok: true, result: { terminals: rows } })
+const unbound = [
+  { args: ['run-current'], stdout: JSON.stringify({ ok: true, result: { run: null } }) },
+  { args: ['check', '--peek'], stdout: JSON.stringify({ ok: true, result: { dispatchId: null, runId: null } }) },
+  { args: ['worker-list'], stdout: JSON.stringify({ ok: true, result: { workers: [], page: {} } }) },
+]
 
 test('보내는 쪽 터미널이 없다는 거절은 맞는 핸들로 한 번 다시 보내 성공한다', () => {
   const fake = fakeCommandRules(dir, 'orca', [
@@ -156,6 +161,7 @@ test('다른 살아 있는 터미널이 Run 을 맡고 있으면 다시 묶지 �
 
 test('코디네이터가 죽은 핸들인 Run 이 하나면 그 Run 을 지금 터미널에 묶고 쓰기를 다시 보낸다', () => {
   const fake = fakeCommandRules(dir, 'orca', [
+    ...unbound,
     { args: ['run-list'], stdout: listed([{ id: 'run_a', coordinator_handle: 'old' }]) },
     { args: ['send', '--from', 'correct'], stdout: JSON.stringify({ ok: true, result: { sent: true } }) },
     { args: ['send'], code: 1, stdout: fenced('no_active_sender_terminal') },
@@ -166,6 +172,84 @@ test('코디네이터가 죽은 핸들인 Run 이 하나면 그 Run 을 지금 �
   const rebound = fake.calls().filter((call) => call.argv.includes('run-use'))
   assert.equal(rebound.length, 1)
   assert.ok(rebound[0].argv.includes('--id') && rebound[0].argv.includes('run_a') && rebound[0].argv.includes('--from') && rebound[0].argv.includes('correct'))
+})
+
+test('교체할 터미널이 이미 다른 Run 의 코디네이터면 죽은 Run 을 그 터미널로 묶지 않는다', () => {
+  const fake = fakeCommandRules(dir, 'orca', [
+    {
+      args: ['run-list'],
+      stdout: listed([
+        { id: 'run_b', coordinator_handle: 'correct' },
+        { id: 'run_a', coordinator_handle: 'old' },
+      ]),
+    },
+    { args: ['send'], code: 1, stdout: fenced('no_active_sender_terminal') },
+    { args: ['terminal', 'list'], stdout: terminals([row('correct')]) },
+  ])
+  process.env.ORCA = fake.path
+  const done = orca(['orchestration', 'send'], { cwd: dir })
+  assert.equal(done.code, 1)
+  assert.equal(fake.calls().filter((call) => call.argv[1] === 'send').length, 2)
+  assert.equal(
+    fake.calls().some((call) => call.argv.includes('run-use')),
+    false,
+  )
+})
+
+test('교체할 터미널의 현재 Run 이 다른 Run 이면 죽은 코디네이터 Run 을 묶지 않는다', () => {
+  const fake = fakeCommandRules(dir, 'orca', [
+    { args: ['run-current'], stdout: JSON.stringify({ ok: true, result: { run: { id: 'run_b' } } }) },
+    {
+      args: ['run-list'],
+      stdout: listed([
+        { id: 'run_a', coordinator_handle: 'old' },
+        { id: 'run_b', coordinator_handle: 'someone' },
+      ]),
+    },
+    { args: ['send'], code: 1, stdout: fenced('consumer_fenced') },
+    { args: ['terminal', 'list'], stdout: terminals([row('correct'), row('someone', 'other-tab', 'other-leaf')]) },
+  ])
+  process.env.ORCA = fake.path
+  orca(['orchestration', 'send'], { cwd: dir })
+  assert.equal(
+    fake.calls().some((call) => call.argv.includes('run-use')),
+    false,
+  )
+  assert.equal(fake.calls().filter((call) => call.argv[1] === 'send').length, 2)
+})
+
+test('교체할 터미널에 dispatch 가 있으면 빈 코디네이터 Run 을 묶지 않는다', () => {
+  const fake = fakeCommandRules(dir, 'orca', [
+    { args: ['run-current'], stdout: JSON.stringify({ ok: true, result: { run: null } }) },
+    { args: ['check', '--peek'], stdout: JSON.stringify({ ok: true, result: { dispatchId: 'ctx_live', runId: 'run_b' } }) },
+    { args: ['worker-list'], stdout: JSON.stringify({ ok: true, result: { workers: [], page: {} } }) },
+    { args: ['run-list'], stdout: listed([{ id: 'run_a', coordinator_handle: 'old' }]) },
+    { args: ['send'], code: 1, stdout: fenced('no_active_sender_terminal') },
+    { args: ['terminal', 'list'], stdout: terminals([row('correct')]) },
+  ])
+  process.env.ORCA = fake.path
+  orca(['orchestration', 'send'], { cwd: dir })
+  assert.equal(
+    fake.calls().some((call) => call.argv.includes('run-use')),
+    false,
+  )
+})
+
+test('교체할 터미널이 그 Run 의 worker 이면 코디네이터로 묶지 않는다', () => {
+  const fake = fakeCommandRules(dir, 'orca', [
+    { args: ['run-current'], stdout: JSON.stringify({ ok: true, result: { run: null } }) },
+    { args: ['check', '--peek'], stdout: JSON.stringify({ ok: true, result: { dispatchId: null, runId: null } }) },
+    { args: ['worker-list'], stdout: JSON.stringify({ ok: true, result: { workers: [{ agentTerminalHandle: 'correct' }], page: {} } }) },
+    { args: ['run-list'], stdout: listed([{ id: 'run_a', coordinator_handle: 'old' }]) },
+    { args: ['send'], code: 1, stdout: fenced('no_active_sender_terminal') },
+    { args: ['terminal', 'list'], stdout: terminals([row('correct')]) },
+  ])
+  process.env.ORCA = fake.path
+  orca(['orchestration', 'send'], { cwd: dir })
+  assert.equal(
+    fake.calls().some((call) => call.argv.includes('run-use')),
+    false,
+  )
 })
 
 test('죽은 코디네이터 Run 이 둘이고 명령이 Run 을 가리키지 않으면 묶지 않는다', () => {

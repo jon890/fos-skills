@@ -69,13 +69,79 @@ function rebindAndRetry(args: string[], opts: RunOptions | undefined, previous: 
   if (pick.kind !== 'replace') return null
   const handle = pick.handle
   const connected = new Set((rows ?? []).map((row) => String(row.handle)))
-  const runId = runToRebind(listedRuns(quick, handle), args, handle, connected)
+  const candidate = runToRebind(listedRuns(quick, handle), args, handle, connected)
   const child = { ...opts, env: { ...opts?.env, ORCA_TERMINAL_HANDLE: handle } }
+  // 목록만으로는 worker 와 dispatch 를 모른다. 그 터미널이 이미 다른 Run 에 묶여 있으면 run-use 하지 않는다.
+  const runId = candidate && !replacementHeld(quick, handle, candidate) ? candidate : null
   if (runId) run([orcaBin(), ...withFull(['orchestration', 'run-use', '--id', runId, '--from', handle, '--json'])], quick)
   if (!runId && hasFrom(args)) return null
   rememberHandle(handle)
   const retry = hasFrom(args) ? args : [...args, '--from', handle]
   return run([orcaBin(), ...withFull(retry)], child)
+}
+
+function envelopeResult(done: RunResult): Record<string, unknown> | null {
+  if (done.code !== 0) return null
+  try {
+    const body = objectOr(JSON.parse(done.stdout))
+    if (body.ok !== true) return null
+    return objectOr(body.result)
+  } catch {
+    return null
+  }
+}
+
+// 교체 터미널의 현재 Run. 실패하거나 묶인 Run 을 못 읽으면 undefined 라서 run-use 하지 않는다.
+function currentRunOf(opts: RunOptions, handle: string): string | null | undefined {
+  const result = envelopeResult(run([orcaBin(), ...withFull(['orchestration', 'run-current', '--from', handle, '--json'])], opts))
+  if (!result) return undefined
+  const nested = objectOr(result.run)
+  const id = nested.id ?? result.runId
+  if (typeof id === 'string' && id) return id
+  if (result.run === null || result.runId === null) return null
+  return undefined
+}
+
+// --peek 는 메시지를 읽음 처리하지 않고 이 터미널의 dispatch 를 돌려준다. 조회가 실패하면 undefined.
+function dispatchOf(opts: RunOptions, handle: string): { id: string | null; run: string | null } | undefined {
+  const result = envelopeResult(run([orcaBin(), ...withFull(['orchestration', 'check', '--terminal', handle, '--peek', '--types', 'question', '--json'])], opts))
+  if (!result) return undefined
+  const id = typeof result.dispatchId === 'string' ? result.dispatchId.trim() : ''
+  const bound = typeof result.runId === 'string' ? result.runId.trim() : ''
+  return { id: id || null, run: bound || null }
+}
+
+// 이 터미널이 그 Run 의 worker 인지. 목록을 끝까지 확인하지 못하면 undefined 라서 run-use 하지 않는다.
+function terminalWorksOn(opts: RunOptions, handle: string, runId: string): boolean | undefined {
+  const seen = new Set<string>()
+  let cursor: string | null = null
+  for (let page = 0; page < 20; page++) {
+    const args = ['orchestration', 'worker-list', '--run', runId, '--limit', '100', ...(cursor ? ['--cursor', cursor] : []), '--json']
+    const result = envelopeResult(run([orcaBin(), ...withFull(args)], opts))
+    const workers = result?.workers
+    if (!result || !Array.isArray(workers) || (Array.isArray(result.warnings) && result.warnings.length > 0)) return undefined
+    for (const row of workers) {
+      if (!isObject(row) || !Object.hasOwn(row, 'agentTerminalHandle')) return undefined
+      if (row.agentTerminalHandle === handle || objectOr(row.resource).terminalHandle === handle) return true
+    }
+    const info = objectOr(result.page)
+    const next = info.nextCursor
+    if (next === undefined || next === null || next === '') return info.hasMore === true ? undefined : false
+    if (typeof next !== 'string' || seen.has(next)) return undefined
+    seen.add(next)
+    cursor = next
+  }
+  return undefined
+}
+
+// 고른 터미널이 이미 Run, dispatch, worker 에 속하면 true. 확인하지 못해도 true 다.
+function replacementHeld(opts: RunOptions, handle: string, candidate: string): boolean {
+  const current = currentRunOf(opts, handle)
+  if (current === undefined || current) return true
+  const dispatch = dispatchOf(opts, handle)
+  if (!dispatch || dispatch.id) return true
+  if (dispatch.run && dispatch.run !== candidate) return true
+  return terminalWorksOn(opts, handle, candidate) !== false
 }
 
 function listedRuns(opts: RunOptions, handle: string): ListedRun[] | null {

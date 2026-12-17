@@ -3,7 +3,8 @@
 // 세션을 다시 열면 셸의 핸들이 죽은 터미널을 가리켜 orchestration 이 no_active_sender_terminal 로 거절한다.
 // consumer_fenced 도 그 핸들이 지금 창이 아닐 때 같은 원인일 수 있다.
 // 연결된 터미널이 하나(pane 이 하나이거나, 없으면 이 작업 폴더의 터미널이 하나)일 때만 그 핸들을 고른다.
-// 여럿이면 고르지 않는다. 다른 살아 있는 터미널이 Run 을 맡고 있으면 run-use 로 빼앗지 않는다.
+// 여럿이면 고르지 않는다. 다른 살아 있는 터미널이 Run 을 맡고 있으면 run-use 로 옮기지 않는다.
+// 고른 터미널이 이미 어떤 Run 의 코디네이터여도 그 연결을 끊지 않는다.
 // 상주 루프 프로세스(ORCH_LOOP_BOUND)는 여기서 묶지 않는다. 루프의 호출 명의는 프로세스가 나온 터미널이라,
 // 루프가 run-use 로 Run 을 옮기면 루프 자신이 거절된다.
 import { appendFileSync } from 'node:fs'
@@ -116,9 +117,11 @@ function reclaimable(coordinator: string | null, liveHandle: string, connected: 
 }
 
 // 다시 묶을 Run 하나. 명령이 Run 을 가리키면 그 Run 만 보고, 아니면 빈자리나 죽은 코디네이터가 하나일 때만 고른다.
+// 고른 터미널이 이미 코디네이터인 Run 이 있으면 묶지 않는다. 그 Run 의 연결과 worker 보고가 끊긴다.
 // runs 가 null 이면 목록을 모르는 것이라 묶지 않는다.
 export function runToRebind(runs: ListedRun[] | null, args: string[], liveHandle: string, connected: ReadonlySet<string>): string | null {
   if (!runs) return null
+  if (runs.some((row) => row.coordinator === liveHandle)) return null
   const open = (row: ListedRun) => row.id && reclaimable(row.coordinator, liveHandle, connected)
   const named = namedRun(args)
   if (named) {
