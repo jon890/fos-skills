@@ -29,7 +29,8 @@
 //              그 파일이 없고 queue/finish-<번호>.out 도 없으며 오늘 끝난 항목의 merged-pr 이 번호 하나뿐이면 그 번호를 넣는다.
 //              확인 전 로그나 다시 쓴 로그의 수정 시각은 쓰지 않는다. 그 로그가 있으면 위 번호 하나 대체를 쓰지 않는다
 //     요청     받은 요청에서 완료나 실패 이력의 마지막 시각이 오늘인 것. 줄은 `REQ<번호> 「제목」`. 거절은 넣지 않는다.
-//              닫는 이력이 없고 현재 상태가 완료나 실패이며 updated_at 이 오늘이면 그 시각을 쓴다
+//              닫는 이력이 없고 현재 상태가 완료나 실패이며 updated_at 이 오늘이면 그 시각을 쓴다.
+//              파일을 읽지 못하거나 기록이 손상되면 그 파일만 확인 실패로 알리고 다른 요청은 남긴다
 //     차례는 보드, PR 번호 오름차순, 요청 번호 오름차순. 읽기 실패는 항목 뒤에 `확인 실패:` 줄을 더하고 failed 는 false 다.
 
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
@@ -43,7 +44,7 @@ import { prNumbers } from '../core/board-pr-stages.ts'
 import { boardPath } from '../lib/board/board-file.ts'
 import { approvalsFile } from '../lib/board/approvals.ts'
 import { boardApprovalReader } from '../lib/board-queries/board-approval-view.ts'
-import { readRequest, requestsDir, type RequestRecord } from '../lib/coordinator/requests.ts'
+import { readRequestReport, requestsDir, type RequestRecord } from '../lib/coordinator/requests.ts'
 import { github, jsonResult } from '../lib/github/port.ts'
 import { pathOf } from '../lib/paths.ts'
 import { feedbackRepos, pendingFeedback, type FeedbackRepo } from '../lib/records/feedback-loop.ts'
@@ -298,16 +299,22 @@ function readClosed(repo: string, today: string): { lines: string[]; error: stri
     return { lines: [], error: message(error) }
   }
   const rows: { number: number; line: string }[] = []
+  const problems: string[] = []
   for (const name of names) {
     const found = /^R(\d+)\.json$/.exec(name)
     if (!found) continue
-    const record = readRequest(repo, Number(found[1]))
+    const read = readRequestReport(repo, Number(found[1]))
+    if (read.error) {
+      problems.push(read.error)
+      continue
+    }
+    const record = read.record
     if (!record || !Number.isSafeInteger(record.number)) continue
     const line = requestLine(record, today)
     if (line) rows.push({ number: record.number, line })
   }
   rows.sort((a, b) => a.number - b.number)
-  return { lines: rows.map((row) => row.line), error: null }
+  return { lines: rows.map((row) => row.line), error: problems.length > 0 ? problems.join(', ') : null }
 }
 
 // 오늘 끝낸 일. 예외를 던지지 않고, failed 는 늘 false 다(머리 주석)

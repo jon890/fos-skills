@@ -436,6 +436,16 @@ describe('세션 마무리의 오늘 끝낸 일', () => {
     assert.deepEqual(got.items, ['#12', '확인 실패: 머지 시각을 읽지 못했다: 18: 시각이 아니다'])
   })
 
+  test('깨진 요청 기록은 확인 실패로 알리고 나머지 요청은 남긴다', () => {
+    requestRecord(3, '남은 요청', 'done', TODAY)
+    write(join(pathOf('state', repo), 'requests', 'R8.json'), '{ 깨진')
+    const got = todaySection()
+    assert.equal(got.failed, false)
+    assert.equal(got.items[0], 'REQ3 「남은 요청」')
+    assert.match(got.items[1], /^확인 실패: 요청 기록을 읽지 못했다: /)
+    assert.equal(got.items.length, 2)
+  })
+
   test('끝낸 일이 없으면 빈 목록이고 gh 를 부르지 않는다', () => {
     let sawGh = false
     const got = withGitTop(
