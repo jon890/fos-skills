@@ -55,3 +55,4 @@ node scripts/run-tests.ts skills/orch/scripts/lib/records/knowledge-send.spec.ts
 | `skills/orch/scripts/lib/records/knowledge-public-flow.spec.ts` | 수정 |
 | `skills/orch/scripts/knowledge/knowledge-candidates.spec.ts` | 수정 |
 | `skills/orch/scripts/lib/records/knowledge-bundle-acceptance.spec.ts` | 신규 |
+| `skills/orch/scripts/board/board-approval.spec.ts` | 수정 |

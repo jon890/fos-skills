@@ -16,6 +16,8 @@ import { type RunOptions, withRun } from '../proc.ts'
 import { MemoryGitHub } from '../../../tests/fixtures/github-memory-model.ts'
 import { withRepoGitTop } from '../../../tests/helpers/repo-path-test.ts'
 import { PublicGit } from '../../../tests/helpers/public-git.ts'
+import { readKnowledgeState } from './knowledge-due.ts'
+import { writeState } from './knowledge-state.ts'
 import { addCandidate, bundleStep, sendBundle } from './knowledge.ts'
 import { readPublicDocs } from './knowledge-public-read.ts'
 import { confirmDraft, publicTick, type ReviewPorts, shortId } from './knowledge-public-review.ts'
@@ -115,6 +117,9 @@ test('보낸 공개 후보가 받는 쪽 확인과 승인을 거쳐 PR 하나로
     const base = fake.commit({ 'README.md': fake.doc('# fos-skills') })
     fake.remote.main = base
     bundleStep(sender, { now: NOW, out: () => {}, warn: () => {} })
+    const old = readKnowledgeState(sender)
+    delete old.days[DATE].snapshot
+    writeState(sender, old)
     let number = 0
     const delivered = await sendBundle(sender, {
       card: `knowledge-${DATE}`,

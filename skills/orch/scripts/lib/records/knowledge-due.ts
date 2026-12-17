@@ -32,6 +32,9 @@ export type KnowledgeDay = {
   run: string | null
   public?: PublicDay
   returned?: string[]
+  applied?: boolean
+  chatVersion?: number
+  plain?: { destination: string; body: string; ids: string[] }
   snapshot?: BundleSnapshot
   bindings?: Record<string, BundleBinding>
   legacy?: { version: number; previewSha: string | null; candidates: Record<string, number> }
@@ -42,7 +45,7 @@ export type KnowledgeState = { syncedOn: string | null; days: Record<string, Kno
 const validHash = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
 
 function countsOf(value: unknown): Record<string, number> {
-  return isObject(value) ? Object.fromEntries(Object.entries(value).filter(([, n]) => typeof n === 'number')) : {}
+  return isObject(value) ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, number] => typeof entry[1] === 'number')) : {}
 }
 
 function snapshotOf(value: unknown): BundleSnapshot | undefined {
@@ -85,6 +88,11 @@ export function readKnowledgeState(repo: string): KnowledgeState {
       state.days[date] = { candidates, approved, delivery, run: typeof value.run === 'string' ? value.run : null }
       if (Array.isArray(value.returned)) state.days[date].returned = value.returned.filter((id): id is string => typeof id === 'string')
       const day = state.days[date]
+      if (typeof value.chatVersion === 'number') day.chatVersion = value.chatVersion
+      if (value.applied === true) day.applied = true
+      if (isObject(value.plain) && typeof value.plain.destination === 'string' && typeof value.plain.body === 'string' && Array.isArray(value.plain.ids)) {
+        day.plain = { destination: value.plain.destination, body: value.plain.body, ids: value.plain.ids.filter((id): id is string => typeof id === 'string') }
+      }
       const snapshot = snapshotOf(value.snapshot)
       if (snapshot) day.snapshot = snapshot
       if (isObject(value.bindings)) {
@@ -119,21 +127,36 @@ function publicDayOf(value: unknown): PublicDay | null {
   }
 }
 
-function statuses(repo: string): string[] {
+export function started(day: KnowledgeDay): boolean {
+  return day.approved !== null || day.delivery !== null
+}
+
+export function reservedCandidates(state: KnowledgeState, today: string, statuses: ReadonlyMap<string, string>): Set<string> {
+  const reserved = new Set<string>()
+  for (const [key, day] of Object.entries(state.days)) {
+    if (!started(day)) continue
+    for (const id of Object.keys(day.candidates)) {
+      if (parseBundleKey(key)!.date === today || (!day.delivery?.number && !day.applied) || (!day.applied && !day.returned?.includes(id) && statuses.get(id) === '후보')) reserved.add(id)
+    }
+  }
+  return reserved
+}
+
+function statuses(repo: string): Map<string, string> {
   const dir = pathOf('knowledge', repo)
   let names: string[]
   try {
     names = readdirSync(dir)
   } catch {
-    return []
+    return new Map()
   }
-  const out: string[] = []
+  const out = new Map<string, string>()
   for (const name of names) {
     if (!name.endsWith('.md') || name === 'README.md' || name.startsWith('.')) continue
     try {
       const c = parse(readFileSync(join(dir, name), 'utf8'), name.slice(0, -3))
       // 종류를 모르는 후보는 묶음 단계가 건너뛰므로 할 일로 세지 않는다
-      if (c && kindOf(c) !== null) out.push(c.values['상태'] ?? '')
+      if (c && kindOf(c) !== null) out.set(c.id, c.values['상태'] ?? '')
     } catch {
       /* 읽지 못한 파일은 건너뛴다 */
     }
@@ -155,7 +178,7 @@ function cardExists(repo: string, id: string): boolean {
 //   보냄: R<번호> 후보가 있고 syncedOn 이 오늘이 아니다(회신을 읽을 날이다)
 export function bundleDue(repo: string, now: Date = new Date()): boolean {
   const list = statuses(repo)
-  if (!list.length) return false
+  if (!list.size) return false
   let state: KnowledgeState
   try {
     state = readKnowledgeState(repo)
@@ -163,7 +186,8 @@ export function bundleDue(repo: string, now: Date = new Date()): boolean {
     return true
   }
   const today = nightDate(now)
-  const open = list.some((s) => s === '후보')
+  const reserved = reservedCandidates(state, today, list)
+  const open = [...list].some(([id, status]) => status === '후보' && !reserved.has(id))
   if (open && (!state.days[today] || (!state.days[today].approved && !state.days[today].delivery && !cardExists(repo, `knowledge-${today}`)))) return true
-  return state.syncedOn !== today && list.some((s) => /^보냄\s*[:：]\s*R\d+/.test(s))
+  return state.syncedOn !== today && [...list.values()].some((s) => /^보냄\s*[:：]\s*R\d+/.test(s))
 }

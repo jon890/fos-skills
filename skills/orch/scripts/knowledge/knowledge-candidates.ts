@@ -8,7 +8,7 @@
 //     knowledge-candidates.ts list [--open] [--repo DIR]
 //     knowledge-candidates.ts set --id ID --status 뺌|넘김 --note 글 [--repo DIR]
 //     knowledge-candidates.ts bundle [--rebuild] [--repo DIR]
-//     knowledge-candidates.ts send --card ID (--version V | --chat) [--direct] --run RUN [--repo DIR]
+//     knowledge-candidates.ts send --card ID (--version V | --chat --version V) [--direct] --run RUN [--repo DIR]
 //     knowledge-candidates.ts moved --file 경로 (--id ID[,ID...] | --none 이유) [--repo DIR]
 //     knowledge-candidates.ts harvest [--repo DIR]
 //     knowledge-candidates.ts search --topic 주제 [--repo DIR]
@@ -90,7 +90,7 @@ const USAGE = [
   '        orch knowledge list [--open] [--repo DIR]',
   '        orch knowledge set --id ID --status 뺌|넘김 --note 글 [--repo DIR]',
   '        orch knowledge bundle [--rebuild] [--repo DIR]',
-  '        orch knowledge send --card knowledge-<날짜> (--version V | --chat) [--direct] [--repo DIR]',
+  '        orch knowledge send --card knowledge-<묶음 키> (--version V | --chat --version V) [--direct] [--repo DIR]',
   '        orch knowledge moved --file <from-workers/knowledge 아래 파일> (--id 후보 id[,...] | --none 이유) [--repo DIR]',
   '        orch knowledge harvest [--repo DIR]',
   '        orch knowledge search --topic 주제 [--repo DIR]',
@@ -333,13 +333,13 @@ function set(repo: string, values: Values): number {
 function bundle(repo: string, values: Values): number {
   const guard = guardWrite(repo, 'knowledge bundle', values['not-main'])
   if (guard.code !== 0) return guard.code
-  return bundleStep(repo, { rebuild: values.rebuild === true, warn })
+  return bundleStep(repo, { mode: 'explicit', rebuild: values.rebuild === true, warn })
 }
 
 async function send(repo: string, values: Values): Promise<number> {
   const card = values.card?.trim()
   if (!card) throw new Usage('--card 에 knowledge-<날짜> 카드 id 를 준다')
-  if ((values.chat === true) === (values.version !== undefined)) throw new Usage('--version 과 --chat 가운데 하나를 준다')
+  if (values.chat !== true && values.version === undefined) throw new Usage('--version 또는 --chat --version 을 준다')
   const version = values.version === undefined ? undefined : Number(values.version)
   if (version !== undefined && (!/^\d+$/.test(values.version ?? '') || !Number.isSafeInteger(version) || version < 1)) throw new Usage('--version 은 양의 정수다')
   const run = values.run?.trim()

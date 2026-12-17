@@ -22,8 +22,7 @@ import { FOLDER_DAYS, PREVIEW_GRACE_MS, previewCandidates } from '../lib/cleanup
 import { BODY_COPY_MAX_BYTES, checkSelfWorkerRetrying, previewSha, updateApprovals } from '../lib/board/approvals.ts'
 import type { SelfCheck } from '../lib/board/approvals.ts'
 import { sha256 } from '../core/knowledge-public.ts'
-import { readKnowledgeState } from '../lib/records/knowledge-due.ts'
-import { writeState } from '../lib/records/knowledge-state.ts'
+import type { KnowledgeState } from '../lib/records/knowledge-due.ts'
 import type { RunOptions, RunResult, Runner } from '../lib/proc.ts'
 import { main as approval } from './board-approval.ts'
 import { boardWriteSeam } from '../lib/board/board-file.ts'
@@ -95,16 +94,17 @@ function fixture() {
 }
 test('지식 카드의 최신 확인본만 등록하고 같은 버전을 유지한다', async () => {
   const f = fixture()
-  const previousOrchDir = process.env.ORCH_DIR
-  process.env.ORCH_DIR = f.env.ORCH_DIR
   try {
     const key = '2026-12-12-2'
     const id = `knowledge-${key}`
+    const file = join(f.root, '.orch/state/knowledge.json')
+    const readState = (): KnowledgeState => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { days: {}, syncedOn: null })
     const prepare = (markdown: string, candidates: Record<string, number>) => {
-      const state = readKnowledgeState(f.root)
+      const state = readState()
       state.days[key] ??= { candidates, approved: null, delivery: null, run: null }
       state.days[key].snapshot = { hash: sha256(markdown), candidates }
-      writeState(f.root, state)
+      mkdirSync(join(f.root, '.orch/state'), { recursive: true })
+      writeFileSync(file, JSON.stringify(state))
     }
     const render = (body: string) => writeFileSync(f.preview, marked(`<script type="text/markdown" id="src">${body}</script>`))
     prepare('첫 사실', { a: 1 })
@@ -115,14 +115,12 @@ test('지식 카드의 최신 확인본만 등록하고 같은 버전을 유지�
     assert.equal((await f.add(id, 'post', ['--replace'])).code, 1)
     render('새 사실')
     assert.match((await f.add(id, 'post', ['--replace'])).out, / 2 replaced$/)
-    const bindings = readKnowledgeState(f.root).days[key].bindings!
+    const bindings = readState().days[key].bindings!
     assert.deepEqual(bindings[1].snapshot.candidates, { a: 1 })
     assert.deepEqual(bindings[2].snapshot.candidates, { a: 2 })
     f.approve()
     assert.equal((await f.add(id, 'post', ['--replace'])).code, 1)
   } finally {
-    if (previousOrchDir === undefined) delete process.env.ORCH_DIR
-    else process.env.ORCH_DIR = previousOrchDir
     f.clean()
   }
 })
