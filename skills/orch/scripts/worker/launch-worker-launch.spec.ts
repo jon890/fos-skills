@@ -415,6 +415,23 @@ describe('선택 정책과 영구 이력', () => {
     assert.deepEqual(lines('make'), [])
   })
 
+  test('기존 Task 를 다시 띄우다 새 실행 없이 거절되면 배정을 해제한다', async () => {
+    gitCommand(['init', '-q', '-b', 'feat/a', worktree])
+    gitCommand(['-C', worktree, 'commit', '-q', '--allow-empty', '-m', 'init'])
+    select()
+    recordHistory(tmp, prior())
+    const args = ['--repo', tmp, '--task', 'task_1', '--retry-of', 'ctx_old', '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'medium']
+    state({ start_fail_receipt: { error: { code: 'invalid_argument' }, task: { id: 'task_1' } } })
+    const refused = await launch(args, false)
+    assert.equal(refused.code, 1, both(refused))
+    const [saved] = JSON.parse(readFileSync(join(tmp, '.orch/state/work-assignments.json'), 'utf8'))
+    assert.equal(saved.pending, undefined)
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const retried = await launch(args, false)
+    assert.equal(retried.code, 0, both(retried))
+    assert.match(retried.stdout, /LAUNCHED ctx_1/)
+  })
+
   test('같은 Task 재시도에서도 사용할 수 없는 Codex 모델은 시작 전에 거부한다', async () => {
     select()
     recordHistory(tmp, prior({ completion: 'none' }))

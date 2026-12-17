@@ -474,7 +474,7 @@ function startErrorFields(text: string): { code: string; message: string } {
 }
 
 // Orca 가 반환한 실패 응답에서 생성된 자원이 없을 때 최초 배정을 해제할 수 있다.
-function rejectedBeforeStart(result: RunResult, priorTask: string | null = null): boolean {
+function rejectedBeforeStart(result: RunResult, priorTask: string | null): boolean {
   if (result.code <= 0 || result.timedOut) return false
   if (!startErrorFields(result.stdout).code && !jget(result.stdout, 'failedStage')) return false
   const failed = failedStartOf(result.stdout)
@@ -2059,7 +2059,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
         }
         result = await call(['orchestration', 'worker-start', ...args, '--json'], LONG_MS)
       }
-      if (rejectedBeforeStart(result)) await releaseUnstarted()
+      if (rejectedBeforeStart(result, a.task || null)) await releaseUnstarted()
       out(result.stdout + result.stderr)
       // 짧은 출력은 worker-start JSON 을 내지 않는다. 코디네이터가 고른 값과 대조하는 launch.effective 만 판정 줄로 남긴다(references/launch.md 「띄운 직후 확인」)
       if (result.code === 0 && (candidateOverride || generation || (selected && !sameCandidate(selected, requested)))) {
