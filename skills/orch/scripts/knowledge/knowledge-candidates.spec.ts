@@ -17,7 +17,9 @@ import { linkedWorktree, repoRunner, repoTop } from '../../tests/helpers/repo-gi
 import { withGitTop } from '../../../../modules/work-board/path.ts'
 import { main } from './knowledge-candidates.ts'
 import { PublicGit } from '../../tests/helpers/public-git.ts'
+import { dropRepeatSlug } from '../core/knowledge.ts'
 import { docPath, renderDoc } from '../core/knowledge-public.ts'
+import { parse as parseFeedback } from '../lib/records/feedback.ts'
 import type { InProcessOptions } from '../../tests/helpers/in-process.ts'
 
 let sandbox: string
@@ -70,6 +72,16 @@ function idOf(stdout: string): string {
   const m = /^KNOWLEDGE-(?:ADDED|MERGED) (\S+) /m.exec(stdout)
   assert.ok(m, stdout)
   return m[1]
+}
+
+function feedbackFiles(): string[] {
+  try {
+    return readdirSync(join(repo, '.orch', 'feedback'))
+      .filter((name) => name.endsWith('.md'))
+      .sort()
+  } catch {
+    return []
+  }
 }
 
 describe('적기', () => {
@@ -289,6 +301,58 @@ describe('상태 바꾸기', () => {
     await run(['set', '--id', b, '--status', '뺌', '--note', 'x'])
     const r = await run(['list', '--open'])
     assert.equal(r.stdout, `${a}\t새 사실\tteam\t보류\t가\n`)
+  })
+
+  test('같은 이유로 두 번째 빼면 스킬 개선 후보가 하나 생기고 세 번째는 다시 만들지 않는다', async () => {
+    const reason = 'Dooray CLI 한계'
+    const firstId = idOf((await add('team', '가', '사실', '--source', 's')).stdout)
+    const first = await run(['set', '--id', firstId, '--status', '뺌', '--note', reason])
+    assert.equal(first.code, 0, first.stderr)
+    assert.equal(first.stdout, `KNOWLEDGE-SET ${firstId} 뺌: ${reason}\n`)
+    assert.equal(first.stderr, '')
+    assert.deepEqual(feedbackFiles(), [])
+
+    const secondNote = '  Dooray   cli 한계 '.normalize('NFD')
+    const secondId = idOf((await add('team', '나', '사실', '--source', 's')).stdout)
+    const second = await run(['set', '--id', secondId, '--status', '뺌', '--note', secondNote])
+    const slug = dropRepeatSlug(reason)
+    assert.equal(second.code, 0, second.stderr)
+    assert.equal(second.stdout, `KNOWLEDGE-SET ${secondId} 뺌: ${secondNote.trim()}\n`)
+    assert.equal(second.stderr, `KNOWLEDGE-CRITERIA ${slug}\n`)
+    assert.deepEqual(feedbackFiles(), [`${slug}.md`])
+    const parsed = parseFeedback(readFileSync(join(repo, '.orch', 'feedback', `${slug}.md`), 'utf8'), '', slug)
+    assert.equal(parsed?.values['상태'], '후보')
+    assert.equal(parsed?.values['대상'], 'core 스킬')
+    assert.match(parsed?.values['문제'] ?? '', new RegExp(firstId))
+    assert.match(parsed?.values['문제'] ?? '', new RegExp(secondId))
+
+    const thirdId = idOf((await add('team', '다', '사실', '--source', 's')).stdout)
+    const third = await run(['set', '--id', thirdId, '--status', '뺌', '--note', reason])
+    assert.equal(third.code, 0, third.stderr)
+    assert.equal(third.stdout, `KNOWLEDGE-SET ${thirdId} 뺌: ${reason}\n`)
+    assert.equal(third.stderr, '')
+    assert.deepEqual(feedbackFiles(), [`${slug}.md`])
+  })
+
+  test('이유가 다르면 스킬 개선 후보를 만들지 않는다', async () => {
+    const a = idOf((await add('team', '가', '사실', '--source', 's')).stdout)
+    const b = idOf((await add('team', '나', '사실', '--source', 's')).stdout)
+    assert.equal((await run(['set', '--id', a, '--status', '뺌', '--note', '문서에 있다'])).stderr, '')
+    const other = await run(['set', '--id', b, '--status', '뺌', '--note', '도구 문서에 둔다'])
+    assert.equal(other.code, 0, other.stderr)
+    assert.equal(other.stderr, '')
+    assert.deepEqual(feedbackFiles(), [])
+  })
+
+  test('넘김을 같은 메모로 두 번 해도 스킬 개선 후보를 만들지 않는다', async () => {
+    const a = idOf((await add('team', '가', '사실', '--source', 's', '--repo-doc', 'docs/a.md')).stdout)
+    const b = idOf((await add('team', '나', '사실', '--source', 's', '--repo-doc', 'docs/b.md')).stdout)
+    const note = 'https://example.invalid/pr/1'
+    assert.equal((await run(['set', '--id', a, '--status', '넘김', '--note', note])).code, 0)
+    const second = await run(['set', '--id', b, '--status', '넘김', '--note', note])
+    assert.equal(second.code, 0, second.stderr)
+    assert.equal(second.stderr, '')
+    assert.deepEqual(feedbackFiles(), [])
   })
 })
 
