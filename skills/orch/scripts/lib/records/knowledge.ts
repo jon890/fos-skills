@@ -29,6 +29,7 @@ import {
   type Kind,
   keepFacts,
   kindOf,
+  MERGEABLE,
   OPEN,
   parse,
   parseReplySummary,
@@ -111,7 +112,7 @@ export function addCandidate(repo: string, input: AddInput): AddResult {
     const approvals = Object.values(state.days).some((day) => day.pending) ? readApprovals(repo) : { seq: 0, entries: [] }
     const started = reservedCandidates(state, nightDate(new Date()), new Map(candidates.map((c) => [c.id, c.status ?? ''])), approvals)
     const decision = decideAdd(
-      candidates.map((c) => (started.has(c.id) ? { ...c, status: '보냄' } : c)),
+      candidates.map((c) => (c.status !== null && MERGEABLE.has(c.status) && started.has(c.id) ? { ...c, status: '보냄' } : c)),
       { layer: input.layer, topic: input.topic, kind: input.kind, repoDoc: input.repoDoc, fix: input.fix },
     )
     if (decision.action === 'dropped') {

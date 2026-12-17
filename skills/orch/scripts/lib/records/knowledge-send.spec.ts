@@ -172,6 +172,18 @@ describe('보내기', () => {
     assert.equal(readKnowledgeState(repo).days['2026-12-12'].applied, true)
   })
 
+  test('전송 재시도를 기다리다가 뺀 주제에는 새 후보를 만들지 않는다', async () => {
+    const topic = '다시 적지 않기로 한 주제'
+    const id = add(topic)
+    bundle()
+    const { deps: ports } = deps({ number: null, error: '수신 불가' })
+    assert.equal((await send(ports)).code, 1)
+    assert.equal(setStatus(repo, id, '뺌', '추가 제출을 막는다').ok, true)
+    const next = addCandidate(repo, { layer: 'team', topic, fact: '같은 주제의 새 사실', source: '실측 2026-12-12 가상 기록', kind: '새 사실', from: '코디네이터' })
+    assert.deepEqual(next, { action: 'dropped', id, reason: '추가 제출을 막는다' })
+    assert.match(status(id), /^뺌:/)
+  })
+
   test('옛 전송에 실패 회신이 와 다시 열린 후보는 재호출해도 상태를 보존한다', async () => {
     const id = add('다시 확인할 후보')
     bundle()
