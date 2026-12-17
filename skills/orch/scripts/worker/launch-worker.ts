@@ -847,7 +847,8 @@ export function selectionReject(specPath: string, passthru: string[], repo: stri
     return null
   }
   const verdict = selectionVerdict(text, repo, { launch: true, retry, continuation })
-  if (verdict.length) return `${verdict.join('; ')}. 형식: ${SELECTION_FORMAT}`
+  const yaml = readSpecFrontmatter(text).format === 'frontmatter'
+  if (verdict.length) return `${verdict.join('; ')}. 형식: ${yaml ? '프론트매터의 worker' : SELECTION_FORMAT}`
   const [selection] = selectionsOf(text)
   const mismatched: string[] = []
   for (const [name, want] of [
@@ -859,7 +860,7 @@ export function selectionReject(specPath: string, passthru: string[], repo: stri
     if (given !== want) mismatched.push(`${name} ${given ?? '(없음)'}, 지시서 ${want}`)
   }
   if (mismatched.length === 0) return null
-  return `지시서 ${selection.no}번 줄의 \`worker 선택:\` 과 띄우는 값이 다르다: ${mismatched.join('; ')}. 지시서를 고치거나 그 값으로 띄운다`
+  return `지시서 ${selection.no}번 줄의 ${yaml ? '프론트매터의 `worker`' : '`worker 선택:`'} 값과 띄우는 값이 다르다: ${mismatched.join('; ')}. 지시서를 고치거나 그 값으로 띄운다`
 }
 
 const accountField = (account: string | null): { account?: string } => (account ? { account } : {})

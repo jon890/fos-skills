@@ -67,7 +67,7 @@ test('화면 구성 설계와 화면 판정에는 각각 지정된 모델을 쓴
   assert.match(selectionVerdict(text.replace('ui-design', 'visual'), repo).join(), /후보 밖/)
 })
 
-test('DECISION8: 같은 선택을 YAML 프론트매터와 옛 줄 형식으로 적으면 같은 판정이 나온다', () => {
+test('같은 후보 밖 선택도 YAML 과 옛 줄 형식에 맞는 이유 칸을 안내한다', () => {
   const yaml = (agent: string, model: string, effort: string, row: string) =>
     [
       '---',
@@ -100,7 +100,9 @@ test('DECISION8: 같은 선택을 YAML 프론트매터와 옛 줄 형식으로 �
     const fromYaml = selectionVerdict(yaml('grok', 'grok-4.7', 'high', row), repo)
     const fromLine = selectionVerdict(grok(row), repo)
     assert.equal(fromYaml.length === 0, expectOk, fromYaml.join())
-    assert.deepEqual(fromYaml, fromLine)
+    assert.match(fromYaml.join(), /worker\.outside: "<이유>"/)
+    assert.doesNotMatch(fromYaml.join(), /worker 선택:|후보 밖:/)
+    assert.match(fromLine.join(), /worker 선택:.*후보 밖: <이유>/)
   }
 })
 

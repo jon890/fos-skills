@@ -135,6 +135,28 @@ function spec(name: string, text: string): string {
   return write(join(specs, `${name}.md`), `${text}\n# ${name}\n${SELECTED}\n${branchesOf(text).length ? '' : BRANCH}\n${NO_LOOP}\n`)
 }
 
+test('화면 비교 시안을 새로 만들 때는 시안 행이나 예외 이유가 필요하다', () => {
+  const title = '# 화면 개선 준비'
+  const body = `${title}\n## 배경\n앞에서는 시안을 작성했다.\n## 할 일\n1. 비교 시안 \`compare.html\`을 만든다.\n`
+  const yaml = `---\nversion: 1\nkind: work\nbranch: feat/mockup\ncommon: spec-common.md\npaths: [src/ui/panel.ts]\nworker:\n  agent: codex\n  model: gpt-6.2-sol\n  effort: medium\n  row: impl-explore\n  reason: 비교 화면 준비\nboard: {none: 테스트}\nloop: {none: 테스트}\npermissions: []\n---\n${body}`
+  const filename = join(specs, 'mockup.md')
+  const blocked = lint([write(filename, yaml)])
+  assert.equal(blocked.code, 1, blocked.stdout)
+  assert.match(blocked.stdout, /선택:.*ui-design.*worker\.outside/)
+  assert.doesNotMatch(blocked.stdout, /후보 밖:/)
+  for (const allowed of [
+    yaml.replace('  reason:', '  outside: 사용자가 같은 모델로 비교를 요청했다.\n  reason:'),
+    yaml.replace('agent: codex', 'agent: claude').replace('model: gpt-6.2-sol', 'model: claude-opus-5-5').replace('effort: medium', 'effort: high').replace('row: impl-explore', 'row: ui-design'),
+    yaml.replace('비교 시안 `compare.html`을 만든다.', '기존 시안을 보고 문구를 고친다.\n```md\n새 mockup을 만든다.\n```'),
+  ]) {
+    const result = lint([write(filename, allowed)])
+    assert.equal(result.code, 0, result.stdout)
+  }
+  const legacy = `${BRANCH}\n${SELECTED}\n${body.replace('## 할 일', NO_LOOP)}`
+  assert.match(lint([write(filename, legacy)]).stdout, /ui-design.*worker 선택:.*후보 밖: <이유>/)
+  assert.equal(lint([write(filename, legacy.replace(SELECTED, `${SELECTED} 후보 밖: 같은 모델로 비교한다.`))]).code, 0)
+})
+
 test('실행 지시서는 백틱으로 감싼 브랜치 줄이 하나 있어야 한다', () => {
   for (const [head, problem] of [
     ['', /브랜치:.*줄이 없다/],
