@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { fakeRun } from '../../../../../modules/testkit/fake-run.ts'
 import { tempDir } from '../../../../../modules/testkit/temp.ts'
-import { checkReadiness, defaultThreadsCmd } from './merge-readiness.ts'
+import { checkReadiness, defaultThreadsCmd, quotaStillActive } from './merge-readiness.ts'
 import type { PrTarget } from './merge-readiness.ts'
 import { withGitHub } from '../github/port.ts'
 import { emptyMemoryState, MemoryGitHub } from '../../../tests/fixtures/github-memory-model.ts'
@@ -15,6 +15,26 @@ import { diffNameStatusArgs, GITHUB_PR_FILES_MAX, parseDiffNameStatus } from './
 
 const HEAD = 'a'.repeat(40)
 process.env.ORCH_GH_CACHE = '0'
+
+test('날짜 없는 해제 시각이 기록 당일에 남아 있으면 리뷰 한도를 이어받는다', () => {
+  assert.equal(quotaStillActive('5pm (Asia/Seoul)', '2026-12-13T07:00:00Z', Date.parse('2026-12-13T07:59:59Z')), true)
+})
+
+test('연말 자정이 지나면 날짜 없는 해제 시각을 새해 첫날로 잡는다', () => {
+  assert.equal(quotaStillActive('12:15am (Asia/Seoul)', '2026-12-31T14:55:00Z', Date.parse('2026-12-31T15:14:59Z')), true)
+})
+
+test('날짜 없는 해제 시각에 도달했거나 지나면 리뷰 한도를 이어받지 않는다', () => {
+  const recorded = '2026-12-13T07:00:00Z'
+  assert.equal(quotaStillActive('5pm (Asia/Seoul)', recorded, Date.parse('2026-12-13T08:00:00Z')), false)
+  assert.equal(quotaStillActive('5pm (Asia/Seoul)', recorded, Date.parse('2026-12-13T08:01:00Z')), false)
+})
+
+test('월과 일이 있는 해제 시각은 해당 날짜까지 리뷰 한도를 이어받는다', () => {
+  const recorded = '2026-12-13T08:23:56Z'
+  assert.equal(quotaStillActive('Dec 17, 5pm (Asia/Seoul)', recorded, Date.parse('2026-12-17T07:59:59Z')), true)
+  assert.equal(quotaStillActive('Dec 17, 5pm (Asia/Seoul)', recorded, Date.parse('2026-12-17T08:00:00Z')), false)
+})
 
 function target(repo: string, over: Partial<PrTarget> = {}): PrTarget {
   return { repo, number: 7, head: HEAD, base: 'main', branch: 'feat/x', host: 'github.com', slug: 'o/r', draft: false, ...over }

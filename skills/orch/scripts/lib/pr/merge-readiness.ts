@@ -301,25 +301,34 @@ export function readReviewQuota(cwd: string, host: string, slug: string, rows: r
   return readReviewQuotaDetail(cwd, host, slug, rows).names
 }
 
-// 로그의 월·일과 시각은 로그에 나온 시간대로 비교한다. 연말을 건너는 초기화 시각의 연도는 상태가 기록된 시각에서 구한다.
-function quotaStillActive(reset: string, recorded: string, now: number): boolean {
+// 기록 시각을 로그의 시간대로 바꿔 날짜와 연도를 구한다.
+export function quotaStillActive(reset: string, recorded: string, now: number): boolean {
   const stamp = Date.parse(recorded)
-  const match = /^([a-z]{3}) (\d{1,2}),? (\d{1,2})(?::(\d{2}))?\s*([ap]m) \(([A-Za-z_+/-]+)\)$/iu.exec(reset)
+  const match = /^(?:([a-z]{3}) (\d{1,2}),? )?(\d{1,2})(?::(\d{2}))?\s*([ap]m) \(([A-Za-z_+/-]+)\)$/iu.exec(reset)
   if (!match || !Number.isFinite(stamp) || stamp > now) return false
   const [, monthName, dayText, hourText, minuteText, meridiem, timeZone] = match
-  const month = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(monthName.toLowerCase())
-  const day = Number(dayText),
-    hour = Number(hourText),
+  const hour = Number(hourText),
     minute = Number(minuteText ?? 0)
-  if (month < 0 || day < 1 || day > 31 || hour < 1 || hour > 12 || minute > 59) return false
+  if (hour < 1 || hour > 12 || minute > 59) return false
   try {
     const time = new Intl.DateTimeFormat('sv-SE', { timeZone, dateStyle: 'short', timeStyle: 'medium' })
     const local = (ms: number) => Date.parse(`${time.format(ms).replace(' ', 'T')}Z`)
     const from = local(stamp)
-    const year = new Date(from).getUTCFullYear()
+    const date = new Date(from)
+    const year = date.getUTCFullYear()
     const resetHour = (hour % 12) + (meridiem.toLowerCase() === 'pm' ? 12 : 0)
+    if (monthName === undefined) {
+      const month = date.getUTCMonth()
+      const day = date.getUTCDate()
+      const today = Date.UTC(year, month, day, resetHour, minute)
+      const until = today < from ? Date.UTC(year, month, day + 1, resetHour, minute) : today
+      return until > from && local(now) < until
+    }
+    const month = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(monthName.toLowerCase())
+    const day = Number(dayText)
+    if (month < 0 || day < 1 || day > 31) return false
     let until = Date.UTC(year, month, day, resetHour, minute)
-    if (until < from && month === 0 && new Date(from).getUTCMonth() === 11) until = Date.UTC(year + 1, month, day, resetHour, minute)
+    if (until < from && month === 0 && date.getUTCMonth() === 11) until = Date.UTC(year + 1, month, day, resetHour, minute)
     return new Date(until).getUTCDate() === day && until > from && until - from <= 7 * 24 * 60 * 60 * 1000 && local(now) < until
   } catch {
     return false
