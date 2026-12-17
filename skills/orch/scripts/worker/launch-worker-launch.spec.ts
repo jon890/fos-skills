@@ -1079,10 +1079,10 @@ describe('Orca 의 워크트리 인식', () => {
     assert.match(r.stdout, /LAUNCHED ctx_1/)
   })
 
-  test('에이전트 선택이 Task 생성 전에 거절되면 같은 최초 배정으로 다시 시작한다', async () => {
+  test('잘못된 인자로 Task 생성 전에 거절되면 같은 최초 배정으로 다시 시작한다', async () => {
     gitCommand(['init', '-q', '-b', 'feat/x', worktree])
     gitCommand(['-C', worktree, 'commit', '-q', '--allow-empty', '-m', 'init'])
-    state({ start_error_obj: { code: 'agent_not_found', message: '설정에 에이전트 없음' } })
+    state({ start_error_obj: { code: 'invalid_argument', message: '지원하지 않는 인자' } })
     const refused = await launch(['--worktree', worktree, '--', ...CLAUDE])
     assert.equal(refused.code, 1, both(refused))
     const file = join(worktree, '.orch/state/work-assignments.json')
@@ -1097,15 +1097,26 @@ describe('Orca 의 워크트리 인식', () => {
     assert.equal(after.first_dispatch, 'ctx_1')
   })
 
-  test('오류 메시지에만 에이전트 오류 이름이 있으면 시작 여부를 미확인으로 남긴다', async () => {
+  test('오류 메시지에만 워크트리 선택 오류 이름이 있으면 배정은 해제하고 자동 재시도는 하지 않는다', async () => {
     gitCommand(['init', '-q', '-b', 'feat/x', worktree])
     gitCommand(['-C', worktree, 'commit', '-q', '--allow-empty', '-m', 'init'])
-    state({ start_error_obj: { code: 'transport_error', message: 'agent_not_found 수신 전 연결이 끊겼다' } })
+    state({ start_error_obj: { code: 'unexpected_error_code', message: 'selector_not_found 문자열을 포함한 새 오류' } })
+    const result = await launch(['--worktree', worktree, '--', ...CLAUDE])
+    assert.equal(result.code, 1, both(result))
+    const [saved] = JSON.parse(readFileSync(join(worktree, '.orch/state/work-assignments.json'), 'utf8'))
+    assert.equal(saved.pending, undefined)
+    assert.equal(saved.first_started_at, undefined)
+    assert.equal(lines('orca orchestration worker-start').length, 1)
+  })
+
+  test('실패 응답에 생성된 Task 가 있으면 최초 배정을 확인 대기로 남긴다', async () => {
+    gitCommand(['init', '-q', '-b', 'feat/x', worktree])
+    gitCommand(['-C', worktree, 'commit', '-q', '--allow-empty', '-m', 'init'])
+    state({ start_fail_receipt: { error: { code: 'invalid_argument' }, task: { id: 'task_started' } } })
     const result = await launch(['--worktree', worktree, '--', ...CLAUDE])
     assert.equal(result.code, 1, both(result))
     const [saved] = JSON.parse(readFileSync(join(worktree, '.orch/state/work-assignments.json'), 'utf8'))
     assert.ok(saved.pending)
-    assert.equal(saved.first_started_at, undefined)
   })
 
   test('selector_not_found 가 두 번이면 실패하고 다른 오류는 다시 부르지 않는다', async () => {
