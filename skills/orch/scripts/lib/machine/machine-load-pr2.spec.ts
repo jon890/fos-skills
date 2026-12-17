@@ -84,6 +84,23 @@ test('동시 요청 중 하나만 늘리고 2분 전 빈 자리는 이어받는�
   after.finish()
 })
 
+test('Orca 가 시작을 확실히 거절하면 자리를 돌려주고 직전 성공의 증원 간격만 적용한다', async () => {
+  const previous = await take()
+  previous.starting()
+  previous.identify('old')
+  previous.finish()
+  now += 120_000
+  const existing = [row('old')]
+  const refused = await take(check(existing))
+  refused.starting()
+  now += 1
+  assert.match(((await check(existing)) as { reason: string }).reason, /2분/)
+  refused.cancel()
+  refused.finish()
+  const next = await take(check(existing))
+  next.finish()
+})
+
 test('Orca 가 살아 있다고 확인한 로컬 에이전트의 상태를 우선한다', async () => {
   writeFileSync(process.env.ORCH_MACHINE_CONFIG!, JSON.stringify({ capacity: { worker_max: 1 } }))
   const aliveAfterDone = { ...row('idle', 'succeeded', 'completed'), projection: { liveness: { verdict: 'live' } } }

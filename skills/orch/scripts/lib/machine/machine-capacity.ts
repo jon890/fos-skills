@@ -286,11 +286,12 @@ const WORKER_START_MS = 120_000
 const LAUNCH_LOCK_RETRY_MS = 2000
 
 type WorkerAllowance = { count: number; raisedAt: number }
-type WorkerStart = { pid: number; identity: string; at: number; growth: boolean; startedAt: number | null; dispatch: string | null; replaces?: string }
+type WorkerStart = { pid: number; identity: string; at: number; growth: boolean; growthCount?: number; startedAt: number | null; dispatch: string | null; replaces?: string }
 
 export type WorkerLease = {
   starting: () => void
   identify: (dispatch: string) => void
+  cancel: () => void
   finish: () => void
 }
 
@@ -320,7 +321,15 @@ function growWait(sec: number): string {
 }
 
 export async function reserveWorker(
-  deps: { observe?: typeof observe; workers?: typeof allWorkers; now?: () => number; reuseTerminal?: string; replaceTerminal?: string; turn?: { repo: string; registeredAt: number } } = {},
+  deps: {
+    observe?: typeof observe
+    workers?: typeof allWorkers
+    now?: () => number
+    reuseTerminal?: string
+    replaceTerminal?: string
+    turn?: { repo: string; registeredAt: number }
+    probe?: boolean
+  } = {},
 ): Promise<{ lease: WorkerLease | null; replacing?: true } | { reason: string; cause: WaitCause; retryAt?: number }> {
   const workers = deps.workers ?? allWorkers
   const clock = deps.now ?? Date.now
@@ -360,7 +369,8 @@ export async function reserveWorker(
     const listed = new Set(rows.map((row) => row.dispatchId))
     const allowanceFile = join(dir, 'allowance.json')
     const saved = readJson<WorkerAllowance>(allowanceFile)
-    const allowance = saved && Number.isSafeInteger(saved.count) && Number.isFinite(saved.raisedAt) && saved.raisedAt <= now ? saved : { count: 0, raisedAt: 0 }
+    let committed = saved && Number.isSafeInteger(saved.count) && Number.isFinite(saved.raisedAt) && saved.raisedAt <= now ? saved : { count: 0, raisedAt: 0 }
+    let provisional = committed
     let pending = 0
     const replacing = new Set<string>()
     for (const name of readdirSync(dir).filter((name) => name.startsWith('start-') && name.endsWith('.json'))) {
@@ -372,16 +382,20 @@ export async function reserveWorker(
       }
       const visible = start.dispatch !== null && listed.has(start.dispatch)
       const running = typeof start.identity === 'string' && identity(start.pid) === start.identity
-      // 증원 간격은 예약을 잡은 시각부터 센다. 시작했으면 시작 시각이 더 늦다. 준비 중인 증원이 다른 모든 증원을 끝까지 막지 않게 한다
+      // 준비 중에는 예약의 시각만 본다. 확정 거절로 예약을 지우면 이 시각도 사라진다.
       const raisedAt = start.startedAt ?? start.at
-      if (start.growth && raisedAt <= now) allowance.raisedAt = Math.max(allowance.raisedAt, raisedAt)
+      const growth = start.growth && raisedAt <= now ? { raisedAt, count: start.growthCount ?? committed.count } : null
       if (!visible && (running || now - Math.max(start.startedAt ?? 0, start.at) < WORKER_START_MS)) {
+        if (growth && raisedAt >= provisional.raisedAt) provisional = growth
         // 옛 에이전트가 살아 있는 동안 같은 자리를 두 번 세지 않는다. 옛 터미널이 닫히면 예약이 자리를 지킨다.
         if (!start.replaces || !terminals.has(start.replaces)) pending++
         if (start.replaces) replacing.add(start.replaces)
       } else {
-        // 시각을 옮긴 뒤에 예약을 지워 재시도해도 2분 간격이 남는다.
-        writeWorkerState(allowanceFile, allowance)
+        // worker-start 까지 간 예약은 시각을 옮긴 뒤에 지운다. 끊긴 실행의 시작 여부는 모를 수 있다.
+        if (growth && start.startedAt !== null && raisedAt >= committed.raisedAt) {
+          committed = growth
+          writeWorkerState(allowanceFile, committed)
+        }
         rmSync(file, { force: true })
       }
     }
@@ -394,11 +408,13 @@ export async function reserveWorker(
     // Orca 목록을 읽는 동안 더 먼저 등록한 요청이 생겼을 수 있다.
     const earlier = !replacement && deps.turn ? earlierWaiter(deps.turn, now) : null
     if (earlier) return { reason: describeWaiter(earlier), cause: 'turn' }
+    const allowance = committed.raisedAt >= provisional.raisedAt ? committed : provisional
     const growAt = allowance.raisedAt + growSec * 1000
     const cooling = allowance.raisedAt > 0 && now < growAt
     if (!replacement && cooling && occupied >= allowance.count) {
       return { reason: `맥 전체 worker 수를 늘린 뒤 ${growWait(growSec)} 기다린다`, cause: 'cooling', retryAt: growAt }
     }
+    if (deps.probe) return { lease: null }
     const file = join(dir, `start-${randomUUID()}.json`)
     const owner = identity(process.pid)
     if (!owner) throw new Error('띄우기 프로세스를 확인하지 못했다')
@@ -407,12 +423,13 @@ export async function reserveWorker(
       identity: owner,
       at: now,
       growth: !replacement && !cooling,
+      growthCount: occupied + 1,
       startedAt: null,
       dispatch: null,
       ...(replacement ? { replaces: replacement } : {}),
     }
-    if (start.growth) writeWorkerState(allowanceFile, { count: occupied + 1, raisedAt: now })
     writeWorkerState(file, start)
+    let canceled = false
     return {
       ...(replacement ? { replacing: true as const } : {}),
       lease: {
@@ -429,7 +446,12 @@ export async function reserveWorker(
             process.stderr.write(`worker 시작 식별자를 기록하지 못했다: ${(e as Error).message}\n`)
           }
         },
+        cancel() {
+          rmSync(file, { force: true })
+          canceled = true
+        },
         finish() {
+          if (canceled) return
           try {
             if (start.startedAt === null) rmSync(file, { force: true })
             else if (!start.dispatch) writeWorkerState(file, { ...start, at: clock(), pid: 0 })

@@ -61,7 +61,7 @@ import { mainCheckout } from '../lib/git.ts'
 import { readLaunch, recordLaunch } from '../lib/launch/launched.ts'
 import { launchLimits } from '../lib/accounts/launch-limits.ts'
 import { recordAccountSwitch } from '../lib/usage/account-switches.ts'
-import { admitLaunch } from '../lib/launch/launch-queue.ts'
+import { admitLaunch, REPLAY_FROM, REPLAY_ID } from '../lib/launch/launch-queue.ts'
 import type { WorkerLease } from '../lib/machine/machine-capacity.ts'
 import { relinkBoard } from '../lib/board/board-relink.ts'
 import { orca, orcaJson } from '../lib/orca.ts'
@@ -331,6 +331,7 @@ async function waitAgent(handle: string, agent: Agent, until: number): Promise<{
 }
 
 async function resume(dispatchId: string, runFlag: string | undefined, repo: string, timeoutMs: number, admission: { lease?: WorkerLease }, args: string[]): Promise<number> {
+  const replayFrom = process.env[REPLAY_ID] ? process.env[REPLAY_FROM] : undefined
   const target = judge(dispatchId, runFlag, repo)
   if (target.agent === 'codex') {
     const checked = checkLaunchSettings({ agent: target.agent, model: target.model, effort: target.effort })
@@ -345,6 +346,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     spec: readLaunch(repo, dispatchId)?.spec ?? null,
     args,
     cwd: process.cwd(),
+    run: target.run,
     worktree: target.worktree,
     ...(target.kind === 'limited' && target.oldTerminal ? { replaceTerminal: target.oldTerminal } : {}),
   }).catch((error: unknown) => {
@@ -438,7 +440,21 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   }
   const taskStatus = text(objectOr((Array.isArray(tasks.data.tasks) ? tasks.data.tasks : []).find((t) => objectOr(t).id === target.task)).status)
   const retry = taskStatus === 'failed' || taskStatus === 'blocked' ? ['--retry-of', dispatchId] : []
-  const startArgs = ['orchestration', 'worker-start', '--task', target.task, ...retry, '--terminal', fresh, '--worktree', `path:${target.worktree}`, '--run', target.run, '--json']
+  const startArgs = [
+    'orchestration',
+    'worker-start',
+    '--task',
+    target.task,
+    ...retry,
+    '--terminal',
+    fresh,
+    '--worktree',
+    `path:${target.worktree}`,
+    '--run',
+    target.run,
+    ...(replayFrom ? ['--from', replayFrom] : []),
+    '--json',
+  ]
   const linkNext = [...recovery, ...retry, '--', '--terminal', fresh].map(shQuote).join(' ')
   const linked = orca(startArgs)
   let receipt: Json = {}
@@ -450,6 +466,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   const result = objectOr(receipt.result)
   const newDispatch = text(objectOr(result.dispatch).id) || text(result.dispatchId) || text(objectOr(result.worker).dispatchId)
   if (newDispatch) admission.lease?.identify(newDispatch)
+  else if (replayFrom && receipt.ok === false && objectOr(receipt.error).code === 'consumer_fenced') admission.lease?.cancel()
   if (linked.code !== 0 || receipt.ok !== true || !newDispatch) {
     // receipt 의 잔여 자원과 request id 를 자르지 않는다(adopt-sessions, launch-worker 와 같다)
     const detail = `${linked.stdout} ${linked.stderr}`.trim().replace(/\s+/g, ' ')
