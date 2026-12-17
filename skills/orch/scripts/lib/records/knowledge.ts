@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, sep } from 'node:path'
 import { withFileLock } from '../../../../../modules/file-lock.ts'
+import { bundleKeyFromCard, parseBundleKey } from '../../core/knowledge-bundle-key.ts'
 import { applyCancel, latest } from '../../core/approvals.ts'
 import { ConfigError } from '../../core/config.ts'
 import { DEFAULT_KNOWLEDGE_SEARCH_TIMEOUT_SEC, DEFAULT_KNOWLEDGE_STALE_DAYS } from '../../core/config-keys.ts'
@@ -121,7 +122,11 @@ export function addCandidate(repo: string, input: AddInput): AddResult {
   const fact: Fact = { date, fact: input.fact, source: input.source, from: input.from }
   return underLock(repo, (dir) => {
     const { candidates } = scan(dir)
-    const decision = decideAdd(candidates, { layer: input.layer, topic: input.topic, kind: input.kind, repoDoc: input.repoDoc, fix: input.fix })
+    const started = reservedCandidates(readKnowledgeState(repo), nightDate(new Date()), new Map(candidates.map((c) => [c.id, c])))
+    const decision = decideAdd(
+      candidates.map((c) => (started.has(c.id) ? { ...c, status: '보냄' } : c)),
+      { layer: input.layer, topic: input.topic, kind: input.kind, repoDoc: input.repoDoc, fix: input.fix },
+    )
     if (decision.action === 'dropped') {
       const value = decision.target.values['상태'] ?? '뺌'
       return { action: 'dropped', id: decision.target.id, reason: value.replace(/^뺌\s*[:：]?\s*/, '') || '이유 없음' }
@@ -364,7 +369,7 @@ export function syncReplies(repo: string, opts: { now?: Date; to: string | null;
 
 // publicDocs 는 공개 지식 문서 읽기(knowledge.public_remote 의 기본 브랜치 고정 커밋). 테스트는 가짜를 넣는다
 export type BundleDeps = { search?: SearchRun; contextDir?: ContextDir; query?: ReplyQuery; searchBudgetMs?: number; publicDocs?: (repo: string, remote: string) => PublicRead }
-export type BundleOptions = { now?: Date; rebuild?: boolean; out?: (line: string) => void; warn?: (line: string) => void; deps?: BundleDeps }
+export type BundleOptions = { mode?: 'morning' | 'explicit'; now?: Date; rebuild?: boolean; out?: (line: string) => void; warn?: (line: string) => void; deps?: BundleDeps }
 
 // hits 는 검색에 걸린 쪽과 마지막 확인 날짜다. 오래된 쪽 판정(PR 3)이 읽는다
 type Overlap = { text: string; kind: 'new' | 'hit' | 'unknown' | 'off'; hits?: SearchHit[] }
@@ -463,24 +468,35 @@ function renderBundle(input: {
 
 // 지난 날짜의 열린 knowledge-* 카드를 닫는다. 그 카드의 후보는 아직 후보라 오늘 묶음에 들어 있다
 function closePastCards(repo: string, today: string): void {
-  const open = readApprovals(repo).entries.filter((e) => e.state === 'open' && /^knowledge-\d{4}-\d{2}-\d{2}$/.test(e.id) && e.id !== bundleCardId(today))
-  if (!open.length) return
+  const past = (id: string) => {
+    const key = bundleKeyFromCard(id)
+    return key !== null && parseBundleKey(key)!.date < today
+  }
+  if (!readApprovals(repo).entries.some((entry) => entry.state === 'open' && past(entry.id))) return
   updateApprovals(repo, (file, now) => {
     let next = file
-    for (const e of open) {
-      const done = applyCancel(next, e.id, 'replaced', now)
+    for (const entry of file.entries) {
+      if (entry.state !== 'open' || !past(entry.id)) continue
+      const done = applyCancel(next, entry.id, 'replaced', now)
       if ('file' in done) next = done.file
     }
     return { file: next, result: null }
   })
 }
 
-function hasCard(repo: string, date: string): boolean {
-  try {
-    return latest(readApprovals(repo), bundleCardId(date)) !== null
-  } catch {
-    return false
+function started(day: KnowledgeDay): boolean {
+  return day.approved !== null || day.delivery !== null
+}
+
+function reservedCandidates(state: KnowledgeState, today: string, byId: Map<string, Candidate>): Set<string> {
+  const reserved = new Set<string>()
+  for (const [key, day] of Object.entries(state.days)) {
+    if (!started(day)) continue
+    for (const id of Object.keys(day.candidates)) {
+      if (parseBundleKey(key)!.date === today || !day.delivery?.number || (!day.returned?.includes(id) && byId.get(id)?.status === '후보')) reserved.add(id)
+    }
   }
+  return reserved
 }
 
 function dayBefore(date: string, days: number): string {
@@ -578,28 +594,24 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
   const settings = knowledgeSettings(repo, warn)
 
   // 1. 보낸 결과 읽기
-  const synced = syncReplies(repo, { now, to: settings.repo, query: deps.query })
+  const explicit = opts.mode === 'explicit'
+  const synced: SyncResult = explicit ? { lines: [], mismatched: 0, waiting: new Map() } : syncReplies(repo, { now, to: settings.repo, query: deps.query })
   for (const line of synced.lines) out(line)
 
-  // 2. 오늘 항목과 카드
-  const existing = readKnowledgeState(repo).days[date]
-  if (opts.rebuild && existing?.approved) {
-    out(`KNOWLEDGE-REBUILD-REFUSED ${date}`)
-    warn('승인을 받아 보내기를 시작한 묶음은 다시 만들지 않는다. 그 뒤 생긴 후보는 다음 아침 묶음에 들어간다')
-    return 1
-  }
-  if (existing && !opts.rebuild && hasCard(repo, date)) {
+  const before = readKnowledgeState(repo)
+  const existing = before.days[date]
+  if (!explicit && !opts.rebuild && existing && (started(existing) || latest(readApprovals(repo), bundleCardId(date)))) {
     out(`KNOWLEDGE-BUNDLED ${date}`)
     return 0
   }
 
-  // 3. 고르기. 공개 지식 원격이 있으면 머지된 공개 문서도 읽는다(잠금 밖). 오래된 공개 문서는 오늘 후보가 없어도 묶음을 만든다
   const first = scan(knowledgeDir(repo))
-  const picked = first.candidates.filter((c) => c.status === '후보' && kindOf(c) !== null)
-  const remote = publicSettings(repo, warn).remote
+  const reserved = reservedCandidates(before, date, new Map(first.candidates.map((c) => [c.id, c])))
+  const picked = first.candidates.filter((c) => c.status === '후보' && kindOf(c) !== null && !reserved.has(c.id))
+  const remote = picked.length || !explicit ? publicSettings(repo, warn).remote : null
   const publicRead = remote === null ? null : (deps.publicDocs ?? defaultPublicDocs)(repo, remote)
-  const stalePublic = publicRead?.ok ? publicRead.files.some((f) => f.verified !== null && isStale(date, f.verified, settings.staleDays)) : false
-  if (!picked.length && !stalePublic) return 0
+  const stalePublic = !explicit && publicRead?.ok ? publicRead.files.some((f) => f.verified !== null && isStale(date, f.verified, settings.staleDays)) : false
+  if (!picked.length && !stalePublic && !opts.rebuild) return 0
 
   // 4. 겹침 검색(잠금 밖). 공개 층 후보는 공개 문서와 대조한다
   const isPublicCandidate = (c: Candidate) => publicRead !== null && (c.values['층'] ?? '').trim() === PUBLIC_LAYER
@@ -612,10 +624,26 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
   const result = underLock(repo, (dir) => {
     const all = scan(dir).candidates
     const byId = new Map(all.map((c) => [c.id, c]))
-    const still = picked.map((c) => byId.get(c.id)).filter((c): c is Candidate => !!c && c.status === '후보')
+    const state = readKnowledgeState(repo)
+    const approvals = readApprovals(repo)
+    const days = Object.entries(state.days)
+      .filter(([key]) => parseBundleKey(key)!.date === date)
+      .sort(([a], [b]) => parseBundleKey(b)!.sequence - parseBundleKey(a)!.sequence)
+    const pending = explicit ? days.find(([, day]) => !started(day)) : state.days[date] && !started(state.days[date]) ? ([date, state.days[date]] as const) : undefined
+    if (!explicit && state.days[date] && started(state.days[date])) return opts.rebuild ? 'refused' : 'bundled'
+    if (opts.rebuild && !pending && days.length) return 'refused'
+    const sequence = days.length ? parseBundleKey(days[0][0])!.sequence + 1 : 1
+    if (!Number.isSafeInteger(sequence)) throw new Error('묶음 순번의 한도를 넘었다')
+    const key = pending?.[0] ?? (sequence === 1 ? date : `${date}-${sequence}`)
+    const card = latest(approvals, bundleCardId(key))
+    if (card?.state === 'approved' || card?.state === 'used') return explicit ? null : 'bundled'
+    if (!explicit && !opts.rebuild && card) return 'bundled'
+    const blocked = reservedCandidates(state, date, byId)
+    const still = all.filter((c) => c.status === '후보' && kindOf(c) !== null && !blocked.has(c.id))
     // 오래된 공개 문서의 다시 확인 고침. 다른 층 후보와 한 묶음이 되면 보낼 수 없으므로(MIXED_LAYERS) 그런 날은 만들지 않는다
     const mixed = still.some((c) => (c.values['층'] ?? '').trim() !== PUBLIC_LAYER)
-    const publicFixes = publicRead !== null && !mixed ? makePublicStaleFixes(dir, all, publicRead, { today: date, written: localDate(now), staleDays: settings.staleDays, layers: allowedLayers }) : []
+    const publicFixes =
+      !explicit && publicRead !== null && !mixed ? makePublicStaleFixes(dir, all, publicRead, { today: date, written: localDate(now), staleDays: settings.staleDays, layers: allowedLayers }) : []
     for (const c of publicFixes) {
       all.push(c)
       byId.set(c.id, c)
@@ -625,7 +653,6 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
       overlaps.set(c.id, { text: `${page} 확인 ${verified ?? '날짜 모름'}`, kind: 'hit' })
     }
     if (!still.length) return null
-    if (readKnowledgeState(repo).days[date]?.approved) return 'refused' as const
     // 오래된 쪽 고침 후보(PR 3). 만든 후보도 오늘 묶음에 들어간다
     const stale = makeStaleFixes(dir, all, overlaps, { today: date, written: localDate(now), staleDays: settings.staleDays, layers: allowedLayers })
     for (const c of stale.made) {
@@ -637,14 +664,13 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
       const overlap = overlaps.get(c.id)
       if (overlap && overlap.kind !== 'off') save(join(dir, `${c.id}.md`), withField(c.lines, c, '겹침', overlap.text).join('\n'))
     }
-    const state = readKnowledgeState(repo)
-    state.days[date] = { candidates: Object.fromEntries(still.map((c) => [c.id, factBlocks(c).length])), approved: null, delivery: null, run: null }
+    state.days[key] = { candidates: Object.fromEntries(still.map((c) => [c.id, factBlocks(c).length])), approved: null, delivery: null, run: null }
     const cutoff = dayBefore(date, DAY_KEEP)
     for (const [d, day] of Object.entries(state.days)) {
-      if (d >= cutoff) continue
+      if (parseBundleKey(d)!.date >= cutoff) continue
       const number = day.delivery?.number
       const waiting = !!number && Object.keys(day.candidates).some((id) => requestNumberOf(byId.get(id)?.values['상태'] ?? '') === number)
-      if (!waiting) delete state.days[d]
+      if (!waiting && !(started(day) && !number)) delete state.days[d]
     }
     writeState(repo, state)
     const waiting = all.filter((c) => c.status === '보냄')
@@ -674,18 +700,22 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
     const publicUnknown = publicRead?.ok ? publicRead.files.filter((f) => f.verified === null).length : 0
     const unknownDates = stale.unknown + publicUnknown
     const counts = unknownDates > 0 ? `${summary} 날짜 모름 ${unknownDates}` : summary
-    const file = join(previewDir(repo, date), 'bundle.md')
+    const file = join(previewDir(repo, key), 'bundle.md')
     mkdirSync(dirname(file), { recursive: true })
-    save(file, renderBundle({ date, settings, picked: still, overlaps, byId, waiting, waitingState: synced.waiting, summary: counts }))
-    return { file, summary }
+    save(file, renderBundle({ date: key, settings, picked: still, overlaps, byId, waiting, waitingState: synced.waiting, summary: counts }))
+    return { key, file, summary }
   })
   if (result === null) return 0
+  if (result === 'bundled') {
+    out(`KNOWLEDGE-BUNDLED ${date}`)
+    return 0
+  }
   if (result === 'refused') {
     out(`KNOWLEDGE-REBUILD-REFUSED ${date}`)
     return 1
   }
   closePastCards(repo, date)
-  out(`KNOWLEDGE-BUNDLE ${date} ${result.file} ${result.summary}${settings.repo === null ? ` ${NO_CONFIG_LINE}` : ''}`)
+  out(`KNOWLEDGE-BUNDLE ${result.key} ${result.file} ${result.summary}${settings.repo === null ? ` ${NO_CONFIG_LINE}` : ''}`)
   return 0
 }
 

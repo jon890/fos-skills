@@ -29,6 +29,7 @@ export type KnowledgeDay = {
   delivery: { id: string; number: number | null } | null
   run: string | null
   public?: PublicDay
+  returned?: string[]
 }
 export type KnowledgeState = { syncedOn: string | null; days: Record<string, KnowledgeDay> }
 
@@ -60,6 +61,7 @@ export function readKnowledgeState(repo: string): KnowledgeState {
       const d = value.delivery
       const delivery = isObject(d) && typeof d.id === 'string' ? { id: d.id, number: typeof d.number === 'number' ? d.number : null } : null
       state.days[date] = { candidates, approved, delivery, run: typeof value.run === 'string' ? value.run : null }
+      if (Array.isArray(value.returned)) state.days[date].returned = value.returned.filter((id): id is string => typeof id === 'string')
       const pub = publicDayOf(value.public)
       if (pub) state.days[date].public = pub
     }
@@ -123,6 +125,6 @@ export function bundleDue(repo: string, now: Date = new Date()): boolean {
   }
   const today = nightDate(now)
   const open = list.some((s) => s === '후보')
-  if (open && (!state.days[today] || !cardExists(repo, `knowledge-${today}`))) return true
+  if (open && (!state.days[today] || (!state.days[today].approved && !state.days[today].delivery && !cardExists(repo, `knowledge-${today}`)))) return true
   return state.syncedOn !== today && list.some((s) => /^보냄\s*[:：]\s*R\d+/.test(s))
 }

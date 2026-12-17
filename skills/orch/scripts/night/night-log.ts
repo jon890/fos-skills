@@ -243,7 +243,7 @@ export function morning(repo: string, opts: MorningOptions): number {
   const code = nightStep(repo, opts, now, out, trash, previews)
   if (opts.knowledge !== false) {
     try {
-      bundleStep(repo, { now, out, deps: opts.knowledge ?? {} })
+      bundleStep(repo, { mode: 'morning', now, out, deps: opts.knowledge ?? {} })
     } catch (e) {
       out(`KNOWLEDGE-FAIL ${(e as Error).message.replace(/\s+/g, ' ')}`)
     }

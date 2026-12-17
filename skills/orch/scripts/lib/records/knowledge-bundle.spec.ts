@@ -260,6 +260,25 @@ describe('하루 한 번', () => {
     assert.ok(late.lines[0].startsWith('KNOWLEDGE-BUNDLE 2026-12-12 '), late.lines.join('\n'))
   })
 
+  test('보내기 시작한 묶음은 제외하고 명시 호출끼리는 같은 추가 키를 사용한다', () => {
+    const first = add('team', '아침 후보')
+    bundle()
+    const state = readKnowledgeState(repo)
+    state.days['2026-12-12'].approved = { card: 'knowledge-2026-12-12', version: 1 }
+    writeFileSync(join(repo, '.orch/state/knowledge.json'), JSON.stringify(state))
+    const second = add('team', '나중 후보')
+    assert.deepEqual(bundle().lines, ['KNOWLEDGE-BUNDLED 2026-12-12'])
+    for (let i = 0; i < 2; i++) {
+      const lines: string[] = []
+      assert.equal(bundleStep(repo, { now: NOW, mode: 'explicit', out: (line) => lines.push(line) }), 0)
+      assert.match(lines[0], /^KNOWLEDGE-BUNDLE 2026-12-12-2 /)
+    }
+    const days = readKnowledgeState(repo).days
+    assert.deepEqual(Object.keys(days), ['2026-12-12', '2026-12-12-2'])
+    assert.deepEqual(Object.keys(days['2026-12-12'].candidates), [first])
+    assert.deepEqual(Object.keys(days['2026-12-12-2'].candidates), [second])
+  })
+
   test('--rebuild 는 카드가 있어도 지금 후보로 다시 만들지만 승인을 받은 뒤에는 거절하고 전송 기록을 그대로 둔다', () => {
     add('team', '배포 절차')
     bundle()
