@@ -101,47 +101,34 @@
 | `orch knowledge add --layer L --topic T --fact F [--source S] [--fix 쪽 경로 \| --repo-doc 경로]` | `KNOWLEDGE-ADDED <id> <상태>`, `KNOWLEDGE-MERGED <id> <상태>` 와 0. 문서에 같은 사실이 있으면 표준 오류에 `KNOWLEDGE-DOCUMENT-MATCH "<문서 경로>"`. `KNOWLEDGE-DROPPED <id> <이유>`, `KNOWLEDGE-SECRET <칸> <꼴>`, `KNOWLEDGE-LAYER <값> <허용 목록>` 과 1. 빠진 칸, 금지 글자는 2 |
 | `orch knowledge list [--open]` | `<id>\t<종류>\t<층>\t<상태 칸>\t<주제>` 와 0 |
 | `orch knowledge set --id ID --status 뺌\|넘김 --note 글` | `KNOWLEDGE-SET <id> <상태 칸>` 와 0. 표에 없는 전이는 1 |
-| `orch knowledge bundle [--rebuild]` | 아침 처리와 같은 묶음 단계를 혼자 돌린다. `--rebuild` 는 오늘 묶음을 지금의 후보로 다시 만든다 |
-| `orch knowledge send --card ID (--version V \| --chat) [--direct]` | `KNOWLEDGE-SENT R<번호> <후보 수>`, `KNOWLEDGE-ALREADY-SENT R<번호>`, `KNOWLEDGE-DIRECT <본문 파일>`, `KNOWLEDGE-SELF <본문 파일>`, `KNOWLEDGE-NO-MAIN <저장소>`, `KNOWLEDGE-NO-CONFIG <설정 명령>` 과 0. `KNOWLEDGE-SEND-FAIL <이유>`, `APPROVAL-REJECT <이유>` 와 1 |
+| `orch knowledge bundle [--rebuild]` | 같은 날 추가 묶음을 준비하거나 아직 보내기 전인 카드를 갱신한다. `--rebuild` 는 보내기 전의 묶음을 다시 고른다 |
+| `orch knowledge send --card ID (--version V \| --chat --version V) [--direct]` | `KNOWLEDGE-SENT R<번호> <후보 수>`, `KNOWLEDGE-ALREADY-SENT R<번호>`, `KNOWLEDGE-DIRECT <본문 파일>`, `KNOWLEDGE-SELF <본문 파일>`, `KNOWLEDGE-NO-MAIN <저장소>`, `KNOWLEDGE-NO-CONFIG <설정 명령>` 과 0. `KNOWLEDGE-SEND-FAIL <이유>`, `APPROVAL-REJECT <이유>` 와 1 |
 
 worker 의 끝 보고 꼴과 적는 기준은 공통 지시서 틀이, 출력 줄의 뜻과 코디네이터 절차는 `references/knowledge-candidates.md` 가 소유한다.
 
 ### 묶음 단계와 진행 표시
 
-```json
-{ "syncedOn": "2026-12-12", "days": { "2026-12-12": {
-  "candidates": { "2026-12-11-3f9a0c1d": 2, "2026-12-12-a01b22cd": 1 },
-  "approved": null, "delivery": null, "run": null } } }
-```
+묶음 키, 확인본, 승인과 전송 상태는 [추가 지식 묶음 설계](../knowledge-bundle-twice/design.md#인터페이스와-데이터)와 [데이터 형식](../../data-schema.md#진행-표시)을 따른다.
 
-`candidates` 는 묶은 후보 id 와 그때의 사실 줄 수다. `approved` 는 승인을 확인한 카드 `{ card, version | "chat" }`, `delivery` 는 전송 ID 와 요청 번호, `run` 은 처음 보낸 Run 이다. 전송 ID 와 `run` 은 요청을 보내기 전에 적고, 요청 번호는 받은 뒤 적는다.
-
-묶음 단계의 차례는 이렇다. 아침 처리에서는 밤사이 기록 단계와 그 잠금이 끝난 뒤 돈다.
-
-1. `syncReplies`: `보냄: R<번호>` 후보의 회신을 읽어 상태를 바꾼다.
-2. 오늘 날짜 항목이 있고 승인 파일(`state/approvals.json`)에 카드 `knowledge-<날짜>` 가 있으면 `KNOWLEDGE-BUNDLED <날짜>` 만 내고 끝낸다. 항목은 있는데 카드가 없으면(본문을 만든 뒤 끊겼거나 코디네이터가 아직 올리지 않았다) 3단계부터 지금 후보로 다시 골라 본문을 다시 쓰고 `KNOWLEDGE-BUNDLE` 을 한 번 더 낸다. 카드를 올리기 전이라 사용자가 본 것이 없으므로, 그 사이 생긴 후보도 함께 보인다. `--rebuild` 는 이 단계를 건너뛰고 3단계부터 다시 고른다. 다만 오늘 항목에 `approved` 가 이미 있으면(승인을 받아 보내기를 시작했다) 다시 만들지 않고 `KNOWLEDGE-REBUILD-REFUSED <날짜>` 와 종료 코드 1 로 끝난다. 그 뒤 생긴 후보는 다음 아침 묶음에 들어간다. 날짜 항목 하나가 전송 기록 하나만 갖게 해, 회신을 기다리는 전송 정보가 덮이지 않게 하려는 것이다.
-3. 묶을 후보를 고른다: 상태가 `후보` 인 모든 파일. `보냄` 후보는 "회신 기다림" 절에 요청 번호, 보낸 날, 요청 상태와 함께 보이고 다시 보내지 않는다. `보류` 는 개수로만 센다.
-4. 설정이 있으면 잠금 밖에서 `새 사실` 과 `기존 쪽 고침` 후보마다 겹침 검색을 하고, 오래된 쪽을 고침 후보로 만든다(PR 3).
-5. 넘길 후보(`새 사실`, `기존 쪽 고침`)도 `저장소 문서` 후보도 없으면 아무것도 쓰거나 내지 않는다. 보류와 회신 기다림만 있는 날도 같다.
-6. 잠금 안에서 진행 표시에 오늘 항목을 쓰고, 묶음 본문 `previews/knowledge-<날짜>/bundle.md` 를 쓴다. 지난 날짜의 열린 `knowledge-*` 카드는 `cancelled`(이유 `replaced`)로 닫는다. 그 카드의 후보는 아직 `후보` 라 오늘 묶음에 들어 있다. 그 뒤 `KNOWLEDGE-BUNDLE <날짜> <본문 경로> 층별 <층>=<수>… 새 쪽 <수> 겹침 <수> 확인 못 함 <수> 고침 <수> 보류 <수> 저장소 문서 <수> 회신 기다림 <수> 회신 꼴 다름 <수>` 를 낸다.
-
-묶음 본문의 절은 새 사실(층별), 기존 쪽 고침, 이 저장소 문서 고침, 회신 기다림, 개수 줄이다. 후보마다 id, 주제, 사실 줄, 겹침 표시가 보인다. 설정이 없으면 첫 줄이 설정 없음 안내다.
-코디네이터는 `KNOWLEDGE-BUNDLE` 을 보면 본문을 content-preview(GitHub 미리보기)로 HTML 로 만들고 `orch board approval add knowledge-<날짜> --kind post --preview <HTML>` 로 카드를 올린 뒤 채팅에 요약해 보고한다. 카드의 `then` 은 "빼지 않은 후보를 맥락 문서 저장소로 보낸다" 다. 다시 올릴 때(`--rebuild` 뒤)는 `--keep-open` 없이 같은 id 로 올려 열린 카드를 바꾼다.
+- 아침 처리는 밤사이 기록의 잠금을 놓은 뒤 `syncReplies` 를 부르고 그날 첫 카드만 준비한다. 카드 등록 전 끊겼으면 같은 키로 다시 준비한다. 이미 등록했거나 보내기 시작한 날은 `KNOWLEDGE-BUNDLED <날짜>` 로 끝난다.
+- `orch knowledge bundle` 은 아직 보내기 시작하지 않은 키를 재사용한다. 등록한 미리보기와 후보 범위가 같으면 카드를 유지한다. 오늘 전송을 시작한 후보와 다른 날의 전송 재시도 또는 회신 대기 후보는 제외한다.
+- 후보의 겹침 검색은 잠금 밖에서 한다. `보류` 는 개수로 세고, 묶을 후보가 있으면 본문을 만든다. 아침 처리에서는 오래된 공개 문서에서 고침 후보를 만들 수 있다.
+- 묶음 후보와 사실 줄 수를 지식 잠금 안에서 고정하고 `KNOWLEDGE-BUNDLE <묶음 키> <본문 경로> <개수>` 를 낸다. 지난 날짜의 열린 카드는 이유 `replaced` 로 닫는다. 코디네이터는 [운영 절차](../../../skills/orch/references/knowledge-candidates.md#아침-묶음)에 따라 HTML을 만들고 카드를 올린다.
 
 `bundleDue` 는 파일만 읽어 참을 낸다: 오늘 날짜 항목이 없고 상태가 `후보` 인 파일이 하나 이상이거나, 오늘 항목은 있는데 승인 파일에 그 카드가 없거나, 상태가 `보냄: R<번호>` 인 파일이 있고 진행 표시의 `syncedOn` 이 오늘이 아닐 때다. 보류만 있는 날은 거짓이다.
 `syncReplies` 는 돈 날짜를 진행 표시의 `syncedOn` 에 적는다. 넘길 새 후보가 없고 보낸 후보만 있는 날에도 아침 처리가 돌아 회신을 읽기 위해서다. 회신만 읽고 묶을 것이 없으면 5단계에서 끝나고, 상태가 바뀐 후보는 `KNOWLEDGE-REPLY <id> <상태 칸>` 줄로 알린다. 완료됐는데 회신 꼴이 다른 요청은 묶을 후보가 없어도 `KNOWLEDGE-REPLY-MISMATCH R<번호> <후보 수>` 를 낸다. 코디네이터는 이 줄을 보면 요청 결과를 사용자에게 보이고 후보마다 넘김이나 뺌을 확인받아 `set` 으로 적는다. 이 줄은 `syncedOn` 이 바뀌는 날마다 한 번 나오므로 처리할 때까지 다음 아침에도 다시 나온다.
 
 ### 보내기
 
-`send` 의 차례는 이렇다. 모두 같은 잠금 안에서 진행 표시와 후보를 읽고 쓴다.
+`send` 의 차례는 이렇다. 진행 표시와 후보는 지식 잠금 안에서 읽고 쓴다. 승인 신호 조회와 요청 전송은 잠금 밖에서 한다.
 
 1. 설정이 없으면 `KNOWLEDGE-NO-CONFIG`. 카드 id 의 날짜 항목이 없으면 1.
 2. 항목에 `approved` 가 이미 이 카드로 있으면 카드 확인을 건너뛴다(앞 실행이 승인을 받고 보내기에서 끊겼다). `delivery` 에 요청 번호가 있으면 `KNOWLEDGE-ALREADY-SENT` 로 끝낸다.
 3. 받는 메인을 찾는다(`findReceivingMain`). 없고 `--direct` 가 없으면 `KNOWLEDGE-NO-MAIN <저장소>` 와 `--direct` 안내를 내고 카드를 쓰지 않고 끝낸다. 받는 메인의 Run 이 지금 Run 이거나 앞선 전송 시도에 적힌 송신 Run 이면 묶어 둔 사실만 `self.md` 에 쓰고 `KNOWLEDGE-SELF <파일>` 를 낸다. 카드, 진행 표시, 후보 상태는 그대로다. `set` 으로 처리 결과를 적을 때 본문에 없던 사실을 새 후보로 떼어 낸다.
-4. 카드를 확인한다. `--version` 이면 `approval check` 와 같은 함수를 부른다(통과하면 카드가 `used` 가 된다). `--chat` 이면 사용자가 채팅으로 승인한 경우라 카드를 `cancelled`(이유 `chat`)로 닫는다(`references/replying.md` 의 채팅 승인 규칙). 통과하면 바로 `approved` 와 전송 ID, 지금 Run 을 `run` 에 적는다. 앞 실행이 이미 `run` 을 적었으면 그 값을 그대로 쓴다. 받는 저장소는 원본 저장소, 송신 Run, 전송 ID 가 모두 같을 때만 같은 요청으로 보므로(`references/requests.md` 의 연동 절), 다른 Run 에서 다시 보내도 처음 Run 으로 보내야 중복이 생기지 않는다.
+4. 승인할 카드 버전과 HTML 해시에 해당하는 후보 범위를 찾는다. 보드 승인은 확인하기 전에 복구 정보를 적고, `approval check` 가 카드를 `used` 로 바꾼 직후 끊기면 같은 버전의 사용 기록으로 이어 간다. 채팅 승인은 `--chat --version V` 로 확인한 버전을 고정한 뒤 열린 카드를 닫는다. 확인본 연결이 없는 옛 첫 카드는 저장된 범위를 쓴다. 전송은 최초 목적지, 송신 Run, 전송 ID를 재사용한다.
 5. 보낼 후보를 고른다: 항목의 후보 가운데 지금 상태가 `후보` 이고 `저장소 문서` 가 아닌 것. 사실 줄은 항목에 적은 수까지만 넣는다. 그보다 많으면 넘는 줄을 새 `후보` 파일로 떼어 내 다음 묶음에 남긴다.
-6. `previews/knowledge-<날짜>/send.md` 를 쓴다. `--direct` 면 후보를 `보냄: 직접 <날짜>` 로 바꾸고 `KNOWLEDGE-DIRECT <파일>` 로 끝낸다. 코디네이터는 그 저장소 워크트리에서 그 저장소의 스킬로 처리하고 후보마다 `set` 으로 결과를 적는다.
-7. 전송 ID `knowledge-<날짜>-<승인 버전 또는 chat>` 와 적어 둔 `run` 으로 요청을 보낸다(`orch request send --delivery-id` 와 같은 함수, 제목 `지식 묶음 <날짜>`). 응답에 요청 번호가 있으면 성공이든 `REQUEST-SEND-UNCONFIRMED` 든 Orca 알림 거절(`REQUEST-SEND-FAIL`)이든 받는 저장소에 기록이 남은 것이다(`references/requests.md` 의 연동 절). 이때는 `delivery` 에 번호를 적고 후보를 `보냄: R<번호> <날짜>` 로 바꾼다. 받는 쪽 루프가 기록된 요청을 다시 전달하고, 회신은 `syncReplies` 가 읽는다. 요청 번호 없이 실패했을 때만(대상 저장소를 못 찾음, 사용법 오류, 기록 전 거절) 후보 상태를 그대로 두고 `KNOWLEDGE-SEND-FAIL` 을 낸다. `approved` 와 `run` 이 남아 있으므로 같은 명령을 다시 부르면 카드를 다시 누르지 않고 같은 전송 ID 로 다시 보낸다. 받는 저장소는 같은 전송 ID 에 기존 번호를 돌려주므로 두 번 생기지 않는다.
+6. `previews/knowledge-<묶음 키>/send.md` 를 쓴다. `--direct` 면 후보를 `보냄: 직접 <날짜>` 로 바꾸고 `KNOWLEDGE-DIRECT <파일>` 로 끝낸다. 코디네이터는 그 저장소 워크트리에서 그 저장소의 스킬로 처리하고 후보마다 `set` 으로 결과를 적는다.
+7. 전송 ID `knowledge-<묶음 키>-<승인 버전 또는 chat>` 와 적어 둔 `run` 으로 요청을 보낸다(`orch request send --delivery-id` 와 같은 함수, 제목 `지식 묶음 <날짜>`). 응답에 요청 번호가 있으면 성공이든 `REQUEST-SEND-UNCONFIRMED` 든 Orca 알림 거절(`REQUEST-SEND-FAIL`)이든 받는 저장소에 기록이 남은 것이다(`references/requests.md` 의 연동 절). 이때는 `delivery` 에 번호를 적고 후보를 `보냄: R<번호> <날짜>` 로 바꾼다. 받는 쪽 루프가 기록된 요청을 다시 전달하고, 회신은 `syncReplies` 가 읽는다. 요청 번호 없이 실패했을 때만(대상 저장소를 못 찾음, 사용법 오류, 기록 전 거절) 후보 상태를 그대로 두고 `KNOWLEDGE-SEND-FAIL` 을 낸다. `approved` 와 `run` 이 남아 있으므로 같은 명령을 다시 부르면 카드를 다시 누르지 않고 같은 전송 ID 로 다시 보낸다. 받는 저장소는 같은 전송 ID 에 기존 번호를 돌려주므로 두 번 생기지 않는다.
 
 ### 보내는 본문
 
@@ -173,7 +160,7 @@ worker 의 끝 보고 꼴과 적는 기준은 공통 지시서 틀이, 출력 �
 
 층이 `공개` 인 후보의 보내기, 받는 쪽 처리, 회신 꼴의 원본은 [공개 지식 저장소 설계](../knowledge-public-repo/design.md) 다. 이 기능의 흐름에 더하는 것은 아래뿐이다.
 
-- 보낼 후보가 모두 공개 층이면 첫 승인 때 후보와 사실을 진행 표시의 `public` 에 고정하고, 전송 ID `knowledge-public-<날짜>-<버전>` 과 버전 있는 데이터 블록으로 보낸다. 다른 층과 섞인 묶음은 보내지 않는다.
+- 보낼 후보가 모두 공개 층이면 첫 승인 때 후보와 사실을 진행 표시의 `public` 에 고정하고, 전송 ID `knowledge-public-<묶음 키>-<버전>` 과 버전 있는 데이터 블록으로 보낸다. 다른 층과 섞인 묶음은 보내지 않는다.
 - 회신은 처음 고른 목적지에서 읽고, 공개 요청만 `<후보 id>\t미반영\t<이유>` 줄을 `뺌: 미반영: <이유>` 로 읽는다. 공개 층은 뺀 주제를 다시 적으면 새 후보가 된다.
 - `knowledge.public_remote` 가 있으면 공개 층 후보의 겹침은 원격 기본 브랜치 고정 커밋의 공개 문서와 대조한다. 오래된 공개 문서는 오늘 후보가 없어도 고침 후보가 되고, 같은 확인 날짜로 만든 고침을 뺐으면 다시 만들지 않는다(`publicFixBlocked`).
 
@@ -212,8 +199,8 @@ worker 의 끝 보고 꼴과 적는 기준은 공통 지시서 틀이, 출력 �
 
 - 후보 파일과 `state/knowledge.json` 을 고치는 모든 길(`add`, `set`, 묶음 단계, `syncReplies`, `send`)은 `<orch>/knowledge/.lock` 하나(`modules/file-lock.ts` 의 `withFileLock`) 안에서 읽고 판정하고 쓴다. 쓰기는 임시 파일 뒤 `rename` 이다. 여러 worker 가 같은 주제를 함께 적어도 사실 줄이 차례로 더해지고, `send` 의 상태 쓰기가 합친 사실을 덮지 않는다.
 - 겹침 검색과 요청 보내기, 회신 조회처럼 오래 걸리는 일은 잠금 밖에서 한다. 잠금 밖에서 얻은 결과를 쓸 때는 잠금 안에서 후보 상태를 다시 읽고, 그 사이 상태가 바뀐 후보는 건너뛴다.
-- 묶음 단계는 진행 표시와 본문을 쓴 뒤 줄을 낸다. 카드 올리기 전에 끊기면 다음 실행이 "항목은 있는데 카드가 없다" 를 보고 같은 후보로 본문과 줄을 다시 낸다. 카드를 올린 뒤에는 `KNOWLEDGE-BUNDLED` 만 나오므로 같은 날 같은 묶음이 두 번 가지 않는다.
-- 날짜 항목은 날짜 기한(30일)으로만 지운다. 같은 날 후보가 모두 닫혀도 항목이 남아 있어 그날 다시 돈 아침 처리가 두 번째 묶음을 만들지 않는다.
+- 묶음 단계는 진행 표시와 본문을 쓴 뒤 줄을 낸다. 카드 올리기 전에 끊기면 다음 실행이 "항목은 있는데 카드가 없다" 를 보고 같은 후보로 본문과 줄을 다시 낸다. 아침에는 이미 올린 첫 카드를 유지하고, 명시 호출에는 최신 확인본으로 승인 대기 카드를 갱신할 수 있다.
+- 지식 진행 표시의 보관 기한은 [데이터 형식](../../data-schema.md#진행-표시)을 따른다. 같은 날 후보가 모두 닫혀도 항목이 남아 있어 그날 다시 돈 아침 처리가 두 번째 묶음을 만들지 않는다.
 - `send` 는 승인을 확인한 직후 `approved` 를 적고, 전송 ID 를 날짜와 승인 버전에서 정한다. 카드가 `used` 가 된 뒤 보내기가 실패해도 다시 부르면 카드를 다시 누르지 않고 같은 ID 로 보내며, 받는 쪽이 같은 번호를 돌려준다.
 - 설정 확인과 받는 메인 확인은 카드 확인보다 앞이라, 보낼 수 없는 경우에 카드를 쓰지 않는다.
 - 배포 순서: PR 1 은 혼자 동작한다(후보가 쌓이기만 한다). PR 2 는 폴더 역할 PR 3(밤사이 기록)이 머지된 뒤 시작한다. PR 3 은 PR 2 의 겹침 검색 결과를 더 쓴다.

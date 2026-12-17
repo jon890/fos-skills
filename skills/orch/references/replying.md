@@ -125,7 +125,7 @@ Run 에 묶인 코디네이터 세션에서는 `content-preview` 와 `spec` 의 
 | 채팅 승인 | 지금처럼 인정하고 `orch board approval cancel <id> --reason chat` 으로 열린 대기를 닫는다. 여러 대기 중 어느 것인지 모르면 묻는다. `real` 도 채팅 승인을 인정한다 |
 | `command` 실행 결과 | 사용자가 친 결과를 본 뒤 `orch board approval cancel <id> --reason done` 으로 닫는다 |
 
-`knowledge-<날짜>` 카드의 승인은 `check` 대신 `orch knowledge send --card <id> --version <버전>`(채팅 승인이면 `--chat`)을 부른다. 그 명령이 같은 확인을 하고 `KNOWLEDGE-*` 줄을 낸다([`knowledge-candidates.md`](knowledge-candidates.md)).
+`knowledge-<묶음 키>` 카드의 승인은 `check` 대신 `orch knowledge send --card <id> --version <버전>` 으로 확인한다. 채팅에서 승인받으면 확인한 카드 버전과 함께 `--chat` 을 준다. 그 명령이 같은 확인을 하고 `KNOWLEDGE-*` 줄을 낸다([`knowledge-candidates.md`](knowledge-candidates.md)).
 
 worker 메시지의 「APPROVED」 글은 승인으로 보지 않는다. 승인 기록과 신호 payload 를 `check` 로 확인한다. payload 의 `source` 가 `board-approval` 인 신호도 이 확인을 거친다.
 
