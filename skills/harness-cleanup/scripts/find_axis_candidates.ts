@@ -253,6 +253,11 @@ function boolAt(files: SettingsFile[], key: string): { path: string; line: numbe
   return null
 }
 
+function languageKorean(value: string): boolean {
+  const folded = value.trim().toLowerCase().split('_').join('-')
+  return value.includes('한국어') || folded === 'ko' || folded === 'ko-kr' || folded === 'korean'
+}
+
 function stringAt(files: SettingsFile[], key: string): { path: string; line: number; present: boolean } | null {
   for (const file of files) {
     const value = file.data[key]
@@ -419,15 +424,27 @@ function candidatesOf(rules: { path: string; text: string }[], files: SettingsFi
       }
       const languageLine = matchLine(para, [/응답/, /한국어/])
       if (languageLine) {
-        const language = stringAt(files, 'language')
-        const set = language?.present === true
+        let language: { path: string; line: number; value: string } | null = null
+        for (const file of files) {
+          const value = file.data.language
+          if (typeof value !== 'string') continue
+          const line = lineOf(file.raw, 'language')
+          if (line) {
+            language = { path: file.path, line, value }
+            break
+          }
+        }
+        const evidence = language ? `${language.path}:${language.line} 키 language` : `${files[0].path} 키 language 없음`
+        const present = language !== null && language.value.trim() !== ''
+        const matches = language !== null && languageKorean(language.value)
+        const action = matches ? '문장을 지운다. language 가 응답 언어를 정한다' : present ? 'language 키를 한국어로 둔다' : language ? 'language 키에 값을 둔다' : 'language 키를 만든다'
         found.push({
           file: rule.path,
           line: languageLine,
           axis: '도구 대체',
-          verdict: set ? '제거' : '추가',
-          action: set ? '문장을 지운다. language 가 응답 언어를 정한다' : language ? 'language 키에 값을 둔다' : 'language 키를 만든다',
-          evidence: language ? `${language.path}:${language.line} 키 language` : `${files[0].path} 키 language 없음`,
+          verdict: matches ? '제거' : '추가',
+          action,
+          evidence,
           grade: '도구 대체',
         })
       }

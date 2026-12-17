@@ -196,7 +196,7 @@ node "$SKILL_DIR/scripts/find_axis_candidates.ts" --rules "$RULES" --settings "$
 예: 자동 메모리를 끄라는 문장. `autoMemoryEnabled` 가 false 이면 제거 후보다. 키가 없으면 그 키를 false 로 만드는 안이다.
 예: 자동 메모리를 켜라는 문장. `autoMemoryEnabled` 가 true 이면 제거 후보다. false 이거나 없으면 true 로 두는 안이다.
 끄거나 켜라는 말이 없거나 둘 다 있으면 보류한다.
-예: 응답을 한국어로 쓰라는 문장. `language` 키가 있으면 제거 후보다.
+예: 응답을 한국어로 쓰라는 문장. `language` 값이 한국어일 때만 제거 후보다. 다른 값이면 그 키를 한국어로 두는 안이다.
 예: 비밀값 파일 출력을 막는 문장. `PreToolUse` 훅의 파일 이름에 그 단서가 있으면 제거 후보다. 없으면 훅을 만드는 안이다.
 예: sync 스크립트 실행을 막는 문장. 같은 방식으로 훅을 본다.
 

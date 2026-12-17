@@ -112,12 +112,21 @@ describe('설정 키', () => {
     assert.equal(done.stdout.includes('true 로'), false)
   })
 
-  test('응답 언어 키가 있으면 문장을 지우고 값은 출력하지 않는다', () => {
-    const settings = '{\n  "language": "ko-KR-SECRET"\n}\n'
+  test('응답 언어 키가 한국어이면 문장을 지우고 값은 출력하지 않는다', () => {
+    const settings = '{\n  "language": "ko-KR"\n}\n'
     const { done } = run({ 'rules.md': '응답은 한국어로 쓴다.\n', 'settings.json': settings }, ['--rules', 'rules.md', '--settings', 'settings.json'])
     assert.equal(done.code, 1)
     assert.match(done.stdout, /판정: 제거\n안: 문장을 지운다\. language 가 응답 언어를 정한다\n근거: settings.json:2 키 language/)
-    assert.equal(done.stdout.includes('ko-KR-SECRET'), false)
+    assert.equal(done.stdout.includes('ko-KR'), false)
+  })
+
+  test('응답 언어 키가 한국어가 아니면 문장을 지우지 않고 값도 출력하지 않는다', () => {
+    const settings = '{\n  "language": "English"\n}\n'
+    const { done } = run({ 'rules.md': '응답은 한국어로 쓴다.\n', 'settings.json': settings }, ['--rules', 'rules.md', '--settings', 'settings.json'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout.includes('문장을 지운다. language 가 응답 언어를 정한다'), false)
+    assert.equal(done.stdout.includes('English'), false)
+    assert.match(done.stdout, /판정: 추가\n안: language 키를 한국어로 둔다\n근거: settings.json:2 키 language/)
   })
 
   test('응답 언어 키가 없으면 키를 만들라고 한다', () => {
