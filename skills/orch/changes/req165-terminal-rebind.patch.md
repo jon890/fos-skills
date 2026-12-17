@@ -1,0 +1,3 @@
+- resume 뒤 셸의 `ORCA_TERMINAL_HANDLE` 이 낡았으면 이 저장소의 터미널이 하나일 때 그 핸들로 고쳐요.
+- `no_active_sender_terminal` 이나 `consumer_fenced` 이면 그 핸들로 한 번만 다시 시도하고, 빈 코디네이터 자리나 죽은 옛 핸들만 `run-use` 로 묶어요.
+- 상주 루프의 띄우기 대기가 거절되면 루프를 다시 묶는 명령을 알려요.

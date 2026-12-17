@@ -4,7 +4,9 @@
 //                  (머신 설정 capacity.grow_interval_sec)을 기다린 뒤 맥 상태를 다시 보고 다음 건을 띄운다. 맥이 닫히거나, 다시 대기로 끝나거나
 //                  BATCH_MS 가 지나면 새로 띄우기를 멈춘다. 잠금 경쟁과 증원 간격은 기한 안에서 남은 시간을 기다렸다가 다시 시도한다.
 //                  띄운 실행은 모두 끝날 때까지 기다려 결과를 알린다.
-// 시작 명의        요청의 Run 에 묶인 코디네이터를 조회한다. 확인하지 못하면 자리를 예약하지 않고 용량만 파악해 LAUNCH-WAIT-READY 를 알린다.
+// 시작 명의        요청의 Run 에 묶인 코디네이터를 조회한다. 조회가 낡은 핸들로 거절되고 이 저장소의 살아 있는 터미널이 하나면 그 핸들로 한 번 더 조회한다.
+//                  그래도 확인하지 못하면 자리를 예약하지 않고 용량만 파악해 LAUNCH-WAIT-READY 를 알린다.
+// 거절된 시작      그 코디네이터로 띄우기가 거절되면 LAUNCH-WAIT-READY 에 run-use 와 루프를 다시 띄우는 명령을 적는다. 루프는 스스로 run-use 하지 않는다.
 // 시도 기록        맥이 닫혀 시도하지 못해도 맨 앞 항목의 lastTry 를 고쳐 맥 공용 차례 등록부(lib/machine/launch-turn.ts)에 이 저장소가 차례를 기다림을 알린다.
 // 인계 중인 기능    그 기능에 끝나지 않은 맥 사이 인계 기록(준비 표시 포함)이 있으면 띄우지 않고 LAUNCH-WAIT-HANDOFF 로 끝낸다(lib/distribution/handoff-hold.ts).
 // 30분 알림        LAUNCH-WAIT-LONG 둘째 줄에 막는 것(이 저장소의 앞 요청이나 마지막으로 뜨지 못한 이유)을 적는다.
@@ -51,6 +53,7 @@ import { DIGEST_KINDS } from '../../lib/coordinator/notice-digest.ts'
 import { coveredRepos, findMain, runCoordinators } from '../../lib/coordinator/main-coordinator.ts'
 import { deliverNotice, notifyRun } from '../../lib/coordinator/run-notice.ts'
 import { shQuote } from '../../lib/py.ts'
+import { replacementHandle, senderRejectedText } from '../../lib/terminal-rebind.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { log, oneLine } from './shared.ts'
 
@@ -249,8 +252,13 @@ function manualCommand(row: LaunchWait, target: string): string {
   return `cd ${shQuote(row.cwd)} && ${command}`
 }
 
-function coordinatorFor(run: string): string | undefined {
-  const coordinators = runCoordinators(3_000)
+export function coordinatorFor(run: string): string | undefined {
+  const read = (from?: string) => runCoordinators(3_000, from)
+  let coordinators = read()
+  if (typeof coordinators === 'string' && senderRejectedText(coordinators)) {
+    const handle = replacementHandle(process.cwd())
+    if (handle) coordinators = read(handle)
+  }
   return typeof coordinators === 'string' ? undefined : coordinators.get(run)
 }
 
@@ -328,15 +336,21 @@ export async function retryLaunchWaits(
     await sendOutcome(row)
   }
   // 한 건의 실행 결과를 기록한다. queued 는 다시 대기로 끝남, failed 는 자리를 쓰지 않고 실패함이다
-  const finish = async (row: LaunchWait, result: RunResult, target: string): Promise<Attempt> => {
+  const finish = async (row: LaunchWait, result: RunResult, target: string, from: string): Promise<Attempt> => {
     if (result.code === 0 && result.stdout.split('\n').some((line) => line.startsWith(`LAUNCH-QUEUED ${row.id} `))) return 'queued'
     const current = launchWaits(repo).find((entry) => entry.id === row.id)
     if (!current || launchClaimActive(current)) return 'started'
     if (result.stderr.split('\n').includes(START_FENCED)) {
       const retryHint = row.command === 'resume' ? '출력의 NEXT 명령을 쓴다.' : `남은 워크트리가 있으면 출력의 이어 띄우기 명령을 쓴다.\n${manualCommand(row, target)}`
+      const rebind = [
+        `Run ${target} 의 코디네이터 터미널로 띄우기가 거절됐다. 그 터미널에서 Run 을 다시 묶고 루프를 다시 띄운다.`,
+        ...(from ? [`orca orchestration run-use --id ${shQuote(target)} --from ${shQuote(from)}`] : []),
+        `orch loop start --repo ${shQuote(repo)} --run ${shQuote(target)}`,
+        retryHint,
+      ].join('\n')
       await settle(row, {
         kind: 'LAUNCH-WAIT-READY',
-        text: `Run ${target} 의 코디네이터 터미널로 띄우기가 거절됐다. 해당 Run 에서 직접 띄운다. ${retryHint}\n\n${failureText(result)}`,
+        text: `${rebind}\n\n${failureText(result)}`,
       })
       return 'failed'
     }
@@ -358,7 +372,7 @@ export async function retryLaunchWaits(
   const launch = async (row: LaunchWait, target: string, from: string, running: Map<string, Promise<Attempt>>): Promise<Attempt> => {
     let done: Attempt | null = null
     const task = (deps.replay ?? replay)(row, target, from)
-      .then((result) => finish(row, result, target))
+      .then((result) => finish(row, result, target, from))
       .then((attempt) => {
         done = attempt
         return attempt

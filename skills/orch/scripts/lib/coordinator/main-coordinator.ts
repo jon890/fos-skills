@@ -39,13 +39,14 @@ export type MainResult = MainVerdict | { kind: 'unknown'; error: string }
 
 const PAGE_LIMIT = '100'
 
-export function runCoordinators(timeoutMs?: number): Map<string, string> | string {
+// from 이 있으면 그 터미널 명의로 읽는다. 호출자가 핸들을 정한 것이라 여기서 다시 고르지 않는다.
+export function runCoordinators(timeoutMs?: number, from?: string): Map<string, string> | string {
   const found = new Map<string, string>()
   const seen = new Set<string>()
   let cursor: string | null = null
   for (;;) {
     const got: { ok: true; data: Json } | { ok: false; error: string } = orcaJson<Json>(
-      ['orchestration', 'run-list', '--limit', PAGE_LIMIT, ...(cursor ? ['--cursor', cursor] : [])],
+      ['orchestration', 'run-list', ...(from ? ['--from', from] : []), '--limit', PAGE_LIMIT, ...(cursor ? ['--cursor', cursor] : [])],
       timeoutMs === undefined ? undefined : { timeoutMs },
     )
     if (!got.ok) return got.error
