@@ -21,6 +21,26 @@ const SAMPLES = {
       good: [null, {}, { design: [] }, { design: [{ agent: 'codex', model: 'gpt-6.3-astra' }] }],
       bad: [[], { design: 'codex' }, { design: [{ agent: 'codex' }] }, { design: [{ agent: 'codex', model: 'gpt-6.3-astra', effort: 3 }] }],
     },
+    pins: {
+      good: [{}, { 'ui-design': { agent: ' codex ', model: ' gpt-6.3-astra ', effort: ' high ' } }],
+      bad: [
+        null,
+        [],
+        '',
+        { '': { agent: 'codex', model: 'gpt-6.3-astra', effort: 'high' } },
+        { 'no-such-row': { agent: 'codex', model: 'gpt-6.3-astra', effort: 'high' } },
+        { 'ui-design': null },
+        { 'ui-design': {} },
+        { 'ui-design': { agent: ' ', model: 'gpt-6.3-astra', effort: 'high' } },
+        { 'ui-design': { agent: 'codex', model: '', effort: 'high' } },
+        { 'ui-design': { agent: 'codex', model: 'gpt-6.3-astra' } },
+        { 'ui-design': { agent: 'codex', model: 'gpt-6.3-astra', effort: '' } },
+        { 'ui-design': { agent: 'codex', model: 'gpt-6.3-astra', effort: null } },
+        { 'ui-design': { agent: 'gemini', model: 'gpt-6.3-astra', effort: 'high' } },
+        { 'ui-design': { agent: 'codex', model: 'gpt-6.3-astra', effort: 'maxx' } },
+        { 'ui-design': { agent: 'codex', model: 'gpt-6.3-astra', effort: 'high', extra: 1 } },
+      ],
+    },
   },
 }
 

@@ -249,6 +249,45 @@ describe('선택 정책과 영구 이력', () => {
     )
   })
 
+  test('고정한 조합은 도전자를 뽑지 않고, 그 모델의 사용 한도가 바닥이면 한도 표의 같은 등급으로 띄운다', async (t) => {
+    gitRepo(worktree)
+    writeFileSync(spec, ['# 설계 작업', '허락: push', 'worker 선택: `codex` `gpt-6.3-astra` effort `high`. 행: design. 이유: 테스트.', '담당: `src/a.ts`', '## 할 일', '1. 한 가지 일', ''].join('\n'))
+    const orchDir = join(worktree, '.orch')
+    mkdirSync(orchDir, { recursive: true })
+    writeFileSync(
+      join(orchDir, 'config.json'),
+      JSON.stringify({
+        routing: {
+          pins: { design: { agent: 'codex', model: 'gpt-6.3-astra', effort: 'high' } },
+          challengers: {
+            design: [
+              { agent: 'codex', model: 'gpt-6.3-astra', effort: 'medium' },
+              { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' },
+            ],
+          },
+        },
+      }),
+    )
+    t.mock.method(Math, 'random', () => 0)
+    env.ORCH_SYSTEM_CODEX_HOME = join(tmp, 'codex-home')
+    codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 100)
+    state({
+      next_ids: ['ctx_pin'],
+      dispatches: { ctx_pin: shown('input_accepted') },
+      accounts: { codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } }, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0) },
+    })
+    const result = await launch(['--worktree', worktree, '--dirty-ack', '임시 설정'], false)
+    assert.equal(result.code, 0, both(result))
+    assert.match(lines('orca orchestration worker-start')[0], /--agent claude --model fable --effort high/)
+    const line = result.stdout.split('\n').find((row) => row.startsWith('LAUNCH-EFFECTIVE '))
+    const override = line ? JSON.parse(line.slice('LAUNCH-EFFECTIVE '.length)).candidateOverride : undefined
+    assert.match(override?.reason, /^한도: gpt-6\.3-astra /)
+    const [assignment] = JSON.parse(readFileSync(join(orchDir, 'state/work-assignments.json'), 'utf8'))
+    assert.equal(assignment.allocation.kind, 'default')
+    assert.equal(assignment.allocation.reason, 'explicit_selection')
+    assert.deepEqual(assignment.allocation.selected, { agent: 'codex', model: 'gpt-6.3-astra', effort: 'high' })
+  })
+
   test('활성 후보가 있어도 직접 지정한 요청은 지시서 조합을 최초 배정으로 남긴다', async (t) => {
     gitRepo(worktree)
     select('codex', 'gpt-6.2-sol', 'medium')

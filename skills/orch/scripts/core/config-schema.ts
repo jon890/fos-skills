@@ -305,6 +305,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
   feedback: fromKeys('feedback', FEEDBACK, { reviewer: leaf(isFeedbackReviewer, 'feedback.reviewer 는 영문이나 숫자로 시작하고 영문, 숫자, 밑줄, 점, 콜론, 하이픈만 쓰는 문자열이어야 한다') }),
   routing: fromKeys('routing', ROUTING, {
     challengers: null,
+    pins: null,
     review_author: nonEmptyText,
     review_pattern: capturePattern('routing.review_pattern', 5, 'js'),
     size_pattern: capturePattern('routing.size_pattern', 1, 'js'),
