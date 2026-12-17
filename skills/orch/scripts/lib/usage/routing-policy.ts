@@ -26,8 +26,8 @@
 // 단가 파일을 읽지 못하면 이전 스냅샷을 유지한다. 파일은 읽었는데 단가 절이 없으면 빈 단가로 계산한다.
 // 시작 이력은 추천 스냅샷과 같이 저장소마다 ORCH_DIR 을 가른다. 홈이 아닌 저장소는 그 값을 지운 뒤 읽는다.
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { withFileLock } from '../../../../../modules/file-lock.ts'
 import { collectRoutingCohorts, type CohortCandidate, type RoutingCohorts, type Worker } from '../../core/routing-candidates.ts'
 import { canonicalEffort, canonicalModel, compareGeneration, FAMILY_IDS, parseModel, sameCandidate } from '../../core/model-names.ts'
@@ -38,57 +38,19 @@ import { launchLimits, SYSTEM_ACCOUNT } from '../accounts/launch-limits.ts'
 import { readSelectionTable } from '../accounts/limit-table.ts'
 import { selectedCodexAccount } from '../accounts/worker-account.ts'
 import { launchHistory } from '../launch/launch-history.ts'
-import { machineDir } from '../machine/machine.ts'
+import { readRoutingSnapshot, routingSnapshotPath } from './routing-snapshot.ts'
+import type { PolicyCandidate, DefaultChange, StoredCandidate, StoredRow, Snapshot } from './routing-snapshot.ts'
+import { assignRatios, compareCandidate, type RatioRow } from './routing-allocation.ts'
 import { modelPolicies } from '../spec/selection.ts'
 import { listRepos, recommendationSnapshot, withRepoEnv } from './dashboard-data.ts'
 import { loadModelPrices } from './model-prices.ts'
 import { WATCH_MS } from '../../loop/model-watch.ts'
 import { log, oneLine } from '../../loop/steps/shared.ts'
 
-export type PolicyCandidate = { agent: string; model: string; effort: string | null }
-
-export type RankedShare = PolicyCandidate & { rank: number | null }
-
-export type RatioRow = { status: 'ready'; shares: Array<RankedShare & { ratio: number }> } | { status: 'withheld' }
-
-export type DefaultChange = { from: PolicyCandidate; to: PolicyCandidate; at: number; reason: string }
+export type { PolicyCandidate, DefaultChange, StoredCandidate, StoredRow, Snapshot } from './routing-snapshot.ts'
+export { assignRatios, type RankedShare, type RatioRow } from './routing-allocation.ts'
 
 const SOLE_FIRST_REASON = '품질 기준을 통과한 단독 1위'
-
-const ranked = (rank: number | null): rank is number => rank !== null && Number.isInteger(rank) && rank >= 1
-
-// 에이전트, 모델, effort 오름차순. effort 가 없으면 같은 모델의 다른 effort 뒤에 둔다.
-function compareCandidate(a: PolicyCandidate, b: PolicyCandidate): number {
-  if (a.agent !== b.agent) return a.agent < b.agent ? -1 : 1
-  if (a.model !== b.model) return a.model < b.model ? -1 : 1
-  if (a.effort === b.effort) return 0
-  if (a.effort === null) return 1
-  if (b.effort === null) return -1
-  return a.effort < b.effort ? -1 : 1
-}
-
-// 허용 후보의 순위만으로 배정 비율을 만든다. 저장된 값을 합으로 나누지 않고, 마지막 후보에 나머지를 몰지 않는다.
-export function assignRatios(candidates: RankedShare[], unrankedReceiver: PolicyCandidate | null): RatioRow {
-  if (candidates.length === 0) return { status: 'withheld' }
-  const shares = [...candidates].sort(compareCandidate)
-  const explore = 0.1 / shares.length
-  const weighted = shares.filter((candidate): candidate is RankedShare & { rank: number } => ranked(candidate.rank))
-  if (weighted.length === 0) {
-    if (!unrankedReceiver || !shares.some((candidate) => sameCandidate(candidate, unrankedReceiver))) return { status: 'withheld' }
-    return {
-      status: 'ready',
-      shares: shares.map((candidate) => ({ ...candidate, ratio: explore + (sameCandidate(candidate, unrankedReceiver) ? 0.9 : 0) })),
-    }
-  }
-  const weightSum = weighted.reduce((sum, candidate) => sum + 1 / candidate.rank, 0)
-  return {
-    status: 'ready',
-    shares: shares.map((candidate) => ({
-      ...candidate,
-      ratio: explore + (ranked(candidate.rank) ? (0.9 * (1 / candidate.rank)) / weightSum : 0),
-    })),
-  }
-}
 
 // 품질 기준을 통과한 단독 1위만 기본 후보를 바꾼다. 공동 1위는 호출자가 soleFirst 에 null 을 넘긴다.
 export function nextDefault(current: PolicyCandidate, soleFirst: PolicyCandidate | null, at: number): { default: PolicyCandidate; changed: DefaultChange | null } {
@@ -213,36 +175,6 @@ export function buildCatalog(input: {
   return { status: 'ready', catalog: dedupe([...claude, ...codexCandidates(input.codex.models), ...grok]) }
 }
 
-export type StoredCandidate = {
-  agent: string
-  model: string
-  effort: string | null
-  ratio: number | null
-  rank: number | null
-  verdict: string | null
-  issues: ReturnType<typeof rankRoutingCohorts>['candidates'][number]['issues']
-  weighted_cost: number | null
-  by_size: CohortCandidate['by_size']
-}
-
-export type StoredRow = {
-  id: string
-  calculated_at: number | null
-  held_reason: string | null
-  size_weights: RoutingCohorts['size_weights'] | null
-  period: RoutingCohorts['period'] | null
-  candidates: StoredCandidate[] | null
-  distribution: 'ready' | 'withheld'
-  default_candidate: PolicyCandidate | null
-  previous_default: PolicyCandidate | null
-  changed_at: number | null
-  change_reason: string | null
-  history: DefaultChange[] | null
-  policy_version: string | null
-}
-
-export type Snapshot = { recalculated_at: number; account_id: string | null; catalog: PolicyCandidate[]; rows: StoredRow[] }
-
 type Ranked = ReturnType<typeof rankRoutingCohorts>
 
 export type RefreshInput = {
@@ -269,24 +201,6 @@ function pricesOf(input: RefreshInput, writeLog: (line: string) => void): Prices
   if (loaded.ok) return loaded.prices
   writeLog('ROUTING-POLICY-FAIL 단가표를 읽지 못했다')
   return null
-}
-
-function isCandidate(value: unknown): value is PolicyCandidate {
-  if (!value || typeof value !== 'object') return false
-  const row = value as PolicyCandidate
-  return typeof row.agent === 'string' && typeof row.model === 'string' && (row.effort === null || typeof row.effort === 'string')
-}
-
-function readSnapshot(file: string): Snapshot | null {
-  try {
-    const raw = JSON.parse(readFileSync(file, 'utf8')) as unknown
-    if (!raw || typeof raw !== 'object') return null
-    const body = raw as Snapshot
-    if (typeof body.recalculated_at !== 'number' || !Array.isArray(body.catalog) || !Array.isArray(body.rows)) return null
-    return { ...body, catalog: body.catalog.filter(isCandidate) }
-  } catch {
-    return null
-  }
 }
 
 function writeSnapshot(file: string, snapshot: Snapshot): void {
@@ -317,6 +231,11 @@ function allowedFor(rowId: string, table: string, catalog: PolicyCandidate[]): P
 function tableFirst(table: string, rowId: string, models: CodexModel[]): PolicyCandidate | null {
   const worker = modelPolicies(table).get(rowId)?.workers[0]
   if (!worker?.agent || !worker.model) return null
+  return normalizePolicyCandidate(worker, models)
+}
+
+export function normalizePolicyCandidate(worker: Worker, models: CodexModel[]): PolicyCandidate | null {
+  if (!worker.agent || !worker.model) return null
   const effort = canonicalEffort(worker.effort)
   if (worker.agent === 'claude') {
     const parsed = parseModel(worker.model)
@@ -492,11 +411,11 @@ function readStarts(input: RefreshInput): StartRow[] | null {
 // 루프가 모델 감지 다음에 인자 없이 부른다. 실패는 로그한 뒤 삼키고 파일을 덮지 않는다.
 export function refreshRoutingPolicy(input: RefreshInput = {}): void {
   const now = input.now ?? Date.now()
-  const file = input.file ?? join(machineDir(), 'routing-policy.json')
+  const file = input.file ?? routingSnapshotPath()
   const writeLog = input.log ?? log
   try {
     withFileLock(file, () => {
-      const previous = readSnapshot(file)
+      const previous = readRoutingSnapshot(file)
       if (previous && now - previous.recalculated_at < WATCH_MS) return
       const resetCodex = input.resetCodex ?? forgetCodexModels
       resetCodex()
