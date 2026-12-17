@@ -30,6 +30,20 @@ const contractFiles = {
 }
 const inspectContract = (command: string, files: Record<string, string> = contractFiles, rel = 'contracts/api.yaml') => inspect('### 1. 계약 수정', command, [[rel, '수정']], { files })
 
+test('수정 문서의 한국어 전체 검사만 경고하고 변경 줄 검사와 신규 문서 전체 검사는 허용한다', () => {
+  const entries: [string, string][] = [
+    ['docs/edit.md', '수정'],
+    ['docs/new.md', '신규'],
+  ]
+  const checker = 'node "$KOREAN_CHECK_DIR/scripts/check.ts"'
+  const run = (command: string) => inspect('### 1. 문서 편집', `pytest\n${command}`, entries).warnings.filter((line) => line.includes('korean-check 가'))
+  const warnings = run(`cd docs && ${checker} edit.md new.md`)
+  assert.equal(warnings.length, 1)
+  assert.ok(warnings[0].includes('--diff "$BASE" -- edit.md'))
+  assert.deepEqual(run(`${checker} --diff "$BASE" -- docs/edit.md\n${checker} docs/new.md`), [])
+  assert.deepEqual(run('node scripts/check.ts docs/edit.md'), [])
+})
+
 test('계약 경로에 대응하는 검증 명령은 같은 phase 의 셸 블록에 있어야 한다', () => {
   for (const command of ['scripts/verify.sh contracts', 'scripts/verify.sh backend', './scripts/verify.sh contracts']) {
     const r = inspectContract(command)

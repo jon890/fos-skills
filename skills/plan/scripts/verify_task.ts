@@ -41,7 +41,7 @@
 //
 // 기본 검사는 구현 전 파일 상태를 대조한다. --audit 는 구현 후 문서 검사라
 // 신규/수정/삭제 파일의 현재 존재 조건을 대조하지 않는다.
-// --staged 는 git index 와 phase 변경 파일 목록을 대조한다. 값은 저장소 루트 기준 phase 파일 경로이고,
+// --staged 는 git index 와 phase 변경 파일 목록을 대조한다. 값은 phase 파일의 절대경로 또는 저장소 루트 기준 상대경로이고,
 // 그 경로에 파일이 없으면 --tasks-dir 기준 경로로 다시 찾는다. phase 번호만으로는 찾지 않는다.
 // 같은 계획 폴더 바로 아래 index.json, phase-*.md, verification-plan.md, remote-verification.md 는 계획 메타데이터로 분리한다.
 // 메타데이터만 staged 되어 있으면 구현 파일 누락을 검사하지 않는다. 구현 변경은 현재 index 만 대조한다.
@@ -64,7 +64,7 @@ import { capture, isExpected, isMain, readTextFile, spawnSync, ValueError, write
 import { type Spec, parseCli, UsageError } from './cli.ts'
 import { run as checkFeature } from './check_feature.ts'
 import * as overlayValues from './overlay_values.ts'
-import { type Estimate, type Kind as SizeKind, excludedByDefault, fileLines, lineLimitFinding } from './pr_size.ts'
+import { type Estimate, type Kind as SizeKind, excludedByDefault, fileLines, lineLimitFinding, topFileContributors } from './pr_size.ts'
 import { resolveTargets, subprojects } from './overlay_paths.ts'
 import {
   fnmatchcase,
@@ -1281,6 +1281,7 @@ export function checkEstimatedSize(path: string, entries: Set<string>, repo: str
     const deletedNames = names(onlyDeleted),
       addedNames = names(onlyAdded)
     const coreLines = new Map<string, number>()
+    const totalLines = new Map<string, number>()
     const byKind: Record<SizeKind, number> = { production: 0, tests: 0, docs: 0 }
     let total = 0,
       count = 0,
@@ -1303,6 +1304,7 @@ export function checkEstimatedSize(path: string, entries: Set<string>, repo: str
       }
       if (action.includes('신규') || (!action.includes('수정') && !action.includes('삭제'))) added++
       total += lines
+      totalLines.set(rel, lines)
       // 파일째 지우는 운영 코드는 저장소의 운영 코드 상한이 세지 않는다. 테스트와 문서의 삭제는 그 분류에 센다
       if (kind === 'production' && onlyDeleted(action)) {
         removed += lines
@@ -1333,7 +1335,7 @@ export function checkEstimatedSize(path: string, entries: Set<string>, repo: str
       .filter(Boolean)
       .join(', ')
     warnings.push(
-      `${path} — PR 크기 추정${grade ? ` ${grade}등급` : ''}: 운영 코드 ${core}줄, 테스트 ${byKind.tests}줄, 문서 ${byKind.docs}줄, 전체 ${total}줄, ${count}개 파일${notes ? ` (${notes})` : ''}.${grade === 'D' && unknown === 0 ? ' PR 나눔 검토' : ''}`,
+      `${path} — PR 크기 추정${grade ? ` ${grade}등급` : ''}: 운영 코드 ${core}줄, 테스트 ${byKind.tests}줄, 문서 ${byKind.docs}줄, 전체 ${total}줄, ${count}개 파일${notes ? ` (${notes})` : ''}.${topFileContributors(totalLines)}${grade === 'D' && unknown === 0 ? ' PR 나눔 검토' : ''}`,
     )
     const seen = new Set<string>()
     const byPhase = phases.map(([phase, rels]): [string, number] => {
@@ -1345,7 +1347,7 @@ export function checkEstimatedSize(path: string, entries: Set<string>, repo: str
       }
       return [pathStem(phase), sum]
     })
-    return { core, unknown, phases: byPhase }
+    return { core, unknown, phases: byPhase, coreFiles: coreLines }
   } catch {
     warnings.push(`${configPath} — PR 크기 설정을 읽지 못해 줄 수를 추정하지 못했다`)
     return null
@@ -1715,6 +1717,7 @@ export function checkPhasePrompt(
   checkPythonTestNames(path, commands, cwds, entries, out)
   checkRemoteCommands(path, commands, warnings)
   checkContractCommands(path, commands, cwds, entries, repo, out)
+  checkKoreanCommands(path, commands, cwds, entries, repo, warnings)
   checkIntegrationFilters(path, commands, entries, repo, warnings)
 
   const runs = (part: string) => {
@@ -1816,6 +1819,22 @@ export function checkPhasePrompt(
     if (command.some((arg) => (arg.startsWith('./') ? arg.slice(2) : arg).startsWith('scripts/')))
       warnings.push(`${path} — 저장소 스크립트의 테스트 범위와 실패 종료 코드는 직접 확인한다: ${command.join(' ')}`)
   }
+}
+
+function checkKoreanCommands(path: string, commands: Command[], cwds: string[], entries: Entry[], repo: string, warnings: string[]): void {
+  const modified = entries.filter(([, action]) => action === '수정').map(([rel]) => rel)
+  if (!modified.length) return
+  commands.forEach((command, i) => {
+    const [runner, script, ...args] = unwrap(command)
+    if (!runner || pathName(runner) !== 'node' || !script || !/(?:korean-check\/scripts|\$\{?KOREAN_CHECK_DIR\}?(?:\/scripts)?)\/check\.ts$/.test(script)) return
+    if (args[0]?.startsWith('-')) return
+    for (const arg of args) {
+      if (!/\.mdx?$/i.test(arg)) continue
+      const target = posixNormpath(pjoin(repo, cwds[i], arg))
+      if (!modified.some((rel) => matches(target, pjoin(repo, rel)))) continue
+      warnings.push(`${path} — korean-check 가 수정 문서 전체를 검사한다: ${arg}. --diff "$BASE" -- ${arg} 로 바뀐 줄을 검사한다`)
+    }
+  })
 }
 
 // 경로와 명령의 대응만 오버레이에서 읽는다. 명령은 실행하지 않는다.
@@ -2213,16 +2232,16 @@ options:
   --require-verification
                         새 기능 계획의 인수 검증 계획을 요구한다
   --audit               구현 후 문서 검사. 구현 전 파일 상태는 대조하지 않는다
-  --staged PHASE        phase 변경 파일 목록과 git index 대조. PHASE 는 저장소 루트 기준
-                        phase 파일 경로 (예: tasks/plan3-cancel/phase-01.md). 없으면
-                        --tasks-dir 기준으로 찾는다
+  --staged PHASE        phase 변경 파일 목록과 git index 대조. PHASE 는 절대경로 또는
+                        저장소 루트 기준 상대경로 (예: tasks/plan3-cancel/phase-01.md).
+                        상대경로로 찾지 못하면 --tasks-dir 기준으로 찾는다
   --tasks-dir TASKS_DIR
                         계획서 디렉터리. 저장소 루트 기준 (기본값 tasks)
 `
 
-const STAGED_EXAMPLE = '--staged 는 저장소 루트 기준 phase 파일 경로를 받는다 (예: --staged tasks/plan3-cancel/phase-01.md, 기능 폴더면 --staged docs/features/cancel/tasks/plan3-cancel/phase-01.md)'
+const STAGED_EXAMPLE = '--staged 는 phase 파일의 절대경로 또는 저장소 루트 기준 상대경로를 받는다 (예: --staged tasks/plan3-cancel/phase-01.md, 저장소 밖이면 --staged /path/to/plan/phase-01.md)'
 
-// --staged 값은 현재 폴더(저장소 루트) 기준 경로다. 없으면 --tasks-dir 기준으로 한 번 더 찾는다
+// --staged 는 절대경로를 그대로 읽고, 상대경로는 저장소 루트와 --tasks-dir 순서로 찾는다
 export function stagedPath(repo: string, value: string, tasksDir: string): string {
   const direct = pyPath(value)
   if (isFile(pjoin(repo, direct))) return direct

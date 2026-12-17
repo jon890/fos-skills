@@ -66,7 +66,8 @@ phase 커밋 전에는 다음 검사로 해당 phase 의 staged 파일을 대조
 node "$PLAN_SKILL_DIR/scripts/verify_task.ts" --staged "$PHASE_FILE"
 ```
 
-`$PHASE_FILE` 은 저장소 루트 기준 phase 파일 경로다(예: `docs/features/cancel/tasks/plan3-cancel/phase-01.md`). phase 번호만으로는 찾지 않는다.
+`$PHASE_FILE` 에는 phase 파일의 절대경로나 저장소 루트 기준 상대경로(예: `docs/features/cancel/tasks/plan3-cancel/phase-01.md`)를 준다.
+저장소 밖에 둔 계획은 절대경로로 검사한다. phase 번호만으로는 찾지 않는다.
 
 이번 커밋에서 `docs/features/*/{spec,design}.md` 를 고쳤으면 커밋 전에 기능별로 `node "$PLAN_SKILL_DIR/scripts/check_feature.ts" "$SPEC" --design "$DESIGN" --base "$BASE"` 를 실행한다.
 `$BASE` 는 PR 의 기준 브랜치(보통 `origin/main`)다. 기준 브랜치에 이미 있던 행의 형식 위반은 경고로만 나오고, 이번에 더하거나 고친 행의 위반은 실패한다.
