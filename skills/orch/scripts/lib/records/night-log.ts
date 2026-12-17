@@ -11,8 +11,8 @@
 // 진행 표시: { notifiedOn, loopNotifiedOn, pendingSummary, records }.
 //   notifiedOn      훅이 깨진 기록만 남았다고 마지막으로 알린 날짜(nightDate)
 //   loopNotifiedOn  상주 루프가 NIGHT-LOG 를 마지막으로 보낸 날짜
-//   pendingSummary  올리기 시작한 요약 묶음 { dates, card }. 카드보다 먼저 적고, 묶음의 기록에 카드 id 를 적은 뒤 지운다
-//   records         기록 날짜마다 { summary: 요약 카드 id 또는 null, asks: { <항목 해시>: <질문 카드 id> } }
+//   pendingSummary  보고를 시작한 요약 묶음 { dates, id }. 파일을 만들기 전에 적고, 요약을 기록한 뒤 지운다
+//   records         기록 날짜마다 { summary: 요약 id 또는 null, asks: { <항목 해시>: <결정 항목 또는 옛 질문 카드 id> } }
 //   같은 이름 옆 .lock(withFileLock)을 잡고 임시 파일을 쓴 뒤 이름을 바꾼다. 훅과 루프 단계는 알린 날짜 칸만 바꾼다.
 //   진행 표시는 사람 없는 원격 인스턴스에서는 쓰지 않는다(instance-distribution 설계 DECISION29).
 import { createHash } from 'node:crypto'
@@ -130,15 +130,15 @@ export function hash12(text: string): string {
   return createHash('sha256').update(text).digest('hex').slice(0, 12)
 }
 
-export function summaryCardId(dates: readonly string[]): string {
-  return `night-summary-${hash12([...dates].sort().join(','))}`
+export function summaryId(dates: readonly string[]): string {
+  return `summary-${hash12([...dates].sort().join(','))}`
 }
 
 export function askKey(item: Item): string {
   return hash12(itemLine(item))
 }
 
-export function askCardId(date: string, item: Item): string {
+export function legacyAskCardId(date: string, item: Item): string {
   return `night-ask-${date}-${askKey(item)}`
 }
 
@@ -191,7 +191,7 @@ export type RecordProgress = { summary: string | null; asks: Record<string, stri
 export type Progress = {
   notifiedOn: string | null
   loopNotifiedOn: string | null
-  pendingSummary: { dates: string[]; card: string } | null
+  pendingSummary: { dates: string[]; id: string } | null
   records: Record<string, RecordProgress>
 }
 
@@ -207,7 +207,7 @@ function text(value: unknown): string | null {
   return typeof value === 'string' && value ? value : null
 }
 
-// 진행 표시를 읽는다. 파일이 없으면 빈 표시다. JSON 이 깨졌으면 예외를 던진다(같은 카드를 두 번 올리지 않으려고 추측하지 않는다)
+// 진행 표시를 읽는다. 파일이 없으면 빈 표시다. JSON 이 깨졌으면 예외를 던진다(같은 질문을 두 번 올리지 않으려고 추측하지 않는다)
 export function readProgress(repo: string): Progress {
   const file = progressFile(repo)
   let source: string
@@ -228,8 +228,10 @@ export function readProgress(repo: string): Progress {
   progress.notifiedOn = text(body.notifiedOn)
   progress.loopNotifiedOn = text(body.loopNotifiedOn)
   const pending = body.pendingSummary
-  if (isObject(pending) && Array.isArray(pending.dates) && text(pending.card)) {
-    progress.pendingSummary = { dates: pending.dates.filter((d): d is string => typeof d === 'string' && DATE_RE.test(d)), card: String(pending.card) }
+  if (isObject(pending) && Array.isArray(pending.dates)) {
+    // 옛 카드 id 에서 같은 보고서 이름을 복원한다.
+    const id = text(pending.id) ?? text(pending.card)?.replace(/^night-/, '')
+    if (id && /^summary-[0-9a-f]{12}$/.test(id)) progress.pendingSummary = { dates: pending.dates.filter((d): d is string => typeof d === 'string' && DATE_RE.test(d)), id }
   }
   if (isObject(body.records)) {
     for (const [date, value] of Object.entries(body.records)) {

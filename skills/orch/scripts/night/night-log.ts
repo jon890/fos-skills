@@ -6,18 +6,16 @@
 //   orch night add --section decided|handled|ask --text <한 줄>   오늘 기록(nightDate)에 한국 시각을 붙여 덧붙인다
 //   orch night check                                             모든 기록의 꼴을 검사한다
 //   orch night morning                                           처리할 기록을 날짜 순으로 처리한다. 메인 코디네이터만 부른다(guardWrite)
-//   공통 [--repo DIR] [--run <Run>]. morning 의 카드는 --run 에 올린다(orch 실행기가 지금 Run 을 붙인다).
+//   공통 [--repo DIR] [--run <Run>]. morning 은 기존 호출과 같이 --run 을 받는다. 메인 여부는 실제 호출 세션에서 확인한다.
 //
 // 사람 없는 원격 인스턴스(machine.unattended)는 밤사이 기록을 쓰지 않는다(instance-distribution 설계 DECISION29).
 //   add 는 NIGHT-UNATTENDED 를 내며 1 로 끝나고, check 와 morning 은 NIGHT-UNATTENDED 만 내고 0 으로 끝난다.
 //
 // morning 차례(설계 「아침 처리와 진행 표시」). 진행 표시 잠금 안에서 한다:
 //   1. 처리할 기록을 날짜 순으로 읽는다. 깨진 기록은 NIGHT-BROKEN 을 내고 옮기지 않는다
-//   2. 요약을 보내지 않은 기록을 묶어 미리보기 하나와 카드 night-summary-<해시>(keepOpen)를 올린다. 묶음은 카드보다 먼저 pendingSummary 에 적고,
-//      다시 실행했을 때 pendingSummary 가 있으면 새 기록을 섞지 않고 그 묶음부터 끝낸다. 기록마다 카드 id 를 적은 뒤 NIGHT-REPORT 와 본문을 낸다.
-//      그 뒤 남은 새 기록은 별도 묶음이다. 이 실행 전에 이미 보낸 기록은 NIGHT-REPORTED 만 낸다
-//   3. 물을 것은 항목마다 미리보기와 카드 night-ask-<날짜>-<해시>(keepOpen)를 올리고 진행 표시에 적은 뒤 NIGHT-ASK 를 낸다. 이미 올린 항목은 NIGHT-ASKED
-//   4. 요약과 물을 것이 모두 올라간 기록을 <휴지통>/night-log/ 로 옮기고 진행 표시에서 그 날짜를 지운 뒤 NIGHT-DONE 을 낸다
+//   2. 아직 보고하지 않은 기록을 묶어 HTML 보고서와 NIGHT-REPORT 를 낸다. 끊겨도 pendingSummary 의 같은 묶음부터 처리한다
+//   3. 물을 것은 보드의 결정 필요 항목으로 저장하고 NIGHT-ASK 를 낸다. 이미 같은 질문이 있거나 옛 승인 카드로 올렸으면 NIGHT-ASKED 를 낸다
+//   4. 요약과 질문 처리가 끝난 기록을 <휴지통>/night-log/ 로 옮기고 진행 표시에서 그 날짜를 지운 뒤 NIGHT-DONE 을 낸다
 //   5. 진행 표시 잠금을 놓은 뒤 지식 묶음 단계(lib/records/knowledge.ts 의 bundleStep)를 부르고 KNOWLEDGE-* 줄을 낸다.
 //      묶음 단계가 실패해도 밤사이 기록 처리의 종료 코드는 바꾸지 않고 KNOWLEDGE-FAIL <이유> 를 낸다(references/knowledge-candidates.md)
 //   미리보기는 <orch>/previews/night-log-<오늘 nightDate>/ 에 둔다. 이미 있는 미리보기 파일은 다시 쓰지 않는다.
@@ -26,10 +24,10 @@
 //   NIGHT-ADDED <날짜> <절> <경로>
 //   NIGHT-OK <날짜>                         check 가 읽은 기록
 //   NIGHT-BROKEN <경로> <이유>              꼴이 깨졌거나 읽지 못한 기록. 옮기지 않는다
-//   NIGHT-REPORT <미리보기 경로>            코디네이터가 보고서를 연다. 다음 줄부터 두 칸 들여 쓴 요약 본문도 낸다
+//   NIGHT-REPORT <보고서 경로>            코디네이터가 보고서를 연다. 다음 줄부터 두 칸 들여 쓴 요약 본문도 낸다
 //   NIGHT-REPORTED <날짜>                   요약을 이미 보낸 기록
-//   NIGHT-ASK <카드 id> <글>                새로 올린 질문 카드. 코디네이터가 결정 블록으로 묻는다
-//   NIGHT-ASKED <카드 id>                   이미 올린 질문 카드
+//   NIGHT-ASK <보드 항목 id> <글>           새 결정 필요 항목. 아침 시작의 결정 목록에서 묻는다
+//   NIGHT-ASKED <id>                         기존 결정 필요 항목 또는 옛 질문 카드
 //   NIGHT-DONE <날짜> <옮긴 경로>
 //   NIGHT-NONE                              처리할 기록이 없다
 //   NIGHT-UNATTENDED <안내>
@@ -42,17 +40,19 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { applyAdd, type AddInput } from '../core/approvals.ts'
+import { parseStepMark } from '../../../../extensions/work-board/hooks/step-marks.js'
+import { decisionEntries, flatten } from '../core/decisions.ts'
 import { type BundleDeps, bundleStep } from '../lib/records/knowledge.ts'
-import { previewSha, updateApprovals } from '../lib/board/approvals.ts'
+import { readApprovals } from '../lib/board/approvals.ts'
+import { boardPath, writeBoard } from '../lib/board/board-file.ts'
 import { unattended } from '../lib/machine/machine-config.ts'
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import {
-  askCardId,
   askKey,
   dueRecords,
   emptyRecord,
   itemLine,
+  legacyAskCardId,
   listRecords,
   nightDate,
   nightTime,
@@ -62,7 +62,7 @@ import {
   renderRecord,
   SECTION_ORDER,
   SECTIONS,
-  summaryCardId,
+  summaryId,
   withProgress,
   type NightRecord,
   type Section,
@@ -73,8 +73,6 @@ import { cleanupTrashDir, moveToTrash } from '../lib/spec/spec.ts'
 const USAGE = ['사용법: orch night add --section decided|handled|ask --text <한 줄>', '        orch night check', '        orch night morning'].join('\n')
 
 export const UNATTENDED_NOTICE = 'NIGHT-UNATTENDED 사람 없는 인스턴스는 밤사이 기록을 쓰지 않는다. 물을 것은 orch relay ask 로 맥에 전한다'
-const SUMMARY_THEN = '읽음 표시만 한다'
-const ASK_THEN = '고른 답으로 미뤄 둔 일을 이어 간다'
 
 const REPORT_DIR = new URL('../../../report/', import.meta.url)
 const TITLE = '밤사이 기록 요약'
@@ -114,19 +112,18 @@ export function addEntry(repo: string, section: Section, text: string, now = new
 }
 
 export type MorningOptions = {
-  run: string
   now?: Date
   // 휴지통 폴더. 없으면 cleanupTrashDir()/night-log 다
   trash?: string
   out?: (line: string) => void
-  // 테스트가 카드 추가 직후 끊김을 넣는 자리
-  afterCard?: (id: string) => void
+  // 테스트가 보고서나 결정 항목 저장 직후 끊김을 넣는 자리
+  afterWrite?: (kind: 'report' | 'decision') => void
   // 지식 묶음 단계의 대역. false 면 부르지 않는다
   knowledge?: BundleDeps | false
 }
 
 function summaryBody(records: NightRecord[]): string {
-  const out = ['# 밤사이 기록 요약', '', '이 카드는 읽음 표시만 한다. 아침에 물을 것은 항목마다 따로 카드로 올렸다.', '']
+  const out = [`# ${TITLE}`, '']
   for (const record of records) {
     out.push(`## ${record.date}`, '')
     for (const section of SECTION_ORDER) {
@@ -139,46 +136,20 @@ function summaryBody(records: NightRecord[]): string {
   return out.join('\n')
 }
 
-function askBody(date: string, line: string): string {
-  return [`# 아침에 물을 것 (${date} ${line.slice(0, 5)})`, '', line.slice(6), '', `밤사이 기록 ${date} 의 항목이다. 고른 답으로 미뤄 둔 일을 이어 간다.`, ''].join('\n')
-}
-
-function short(text: string, max = 40): string {
-  return text.length > max ? `${text.slice(0, max)}…` : text
-}
-
-function writePreview(file: string, body: string): void {
-  if (!existsSync(file)) writeAtomic(file, body)
-}
-
-function addCard(repo: string, id: string, title: string, preview: string, run: string, then: string): string {
-  const sha = previewSha(preview)
-  if (!sha) throw new Error(`미리보기 파일을 읽지 못했다: ${preview}`)
-  const input: AddInput = {
-    id,
-    title,
-    kind: 'spec',
-    run,
-    terminal: process.env.ORCA_TERMINAL_HANDLE || null,
-    preview: { path: preview, sha256: sha },
-    item: null,
-    step: null,
-    then,
-    real: null,
-    command: null,
-    links: [],
-    keepOpen: true,
-  }
-  const added = updateApprovals(
-    repo,
-    (file, now) => {
-      const result = applyAdd(file, input, now)
-      return { file: result.file, result }
-    },
-    { recoverBroken: true },
-  )
-  if ('error' in added) throw new Error(`카드를 올리지 못했다: ${id}`)
-  return added.entry.preview?.path ?? preview
+function addDecision(repo: string, id: string, question: string): { id: string; added: boolean } {
+  const text = flatten(question)
+  const title = text.length > 40 ? `${text.slice(0, 40)}…` : text
+  const result = writeBoard(boardPath(repo), ({ items }) => {
+    // 저장 잠금 아래서 같은 질문을 찾는다. 항목 id 도 확인해 이미 끝낸 질문을 다시 열지 않는다.
+    const sameId = items.find((item) => item.id === id)
+    if (sameId) return { refuse: { kind: 'exists', message: sameId.id } }
+    const sameQuestion = decisionEntries([], items, []).find(({ item }) => item && (item.text === text || parseStepMark(item.text)?.body === text))?.item
+    if (sameQuestion) return { refuse: { kind: 'exists', message: sameQuestion.id } }
+    return [{ kind: 'set', id, status: 'decide', fields: { title: `아침에 물을 것: ${title}` }, next: [`1. ${question}`], createOnly: true }]
+  })
+  if (result.result.ok) return { id, added: true }
+  if (result.result.refusal.kind === 'exists') return { id: result.result.refusal.message, added: false }
+  throw new Error(`결정 항목을 올리지 못했다: ${id}: ${result.stderr.trim()}`)
 }
 
 function escapeText(text: string): string {
@@ -250,17 +221,17 @@ function writeSummaryReport(file: string, records: NightRecord[]): void {
   }
 }
 
-function summaryPreview(base: string, records: NightRecord[], body: string): { path: string; then: string } {
+function summaryReport(base: string, records: NightRecord[], body: string): string {
   const html = `${base}.html`
   try {
     if (!existsSync(html)) writeSummaryReport(html, records)
-    if (!previewSha(html)) throw new Error('HTML 미리보기를 읽지 못했다')
-    return { path: html, then: SUMMARY_THEN }
+    readFileSync(html)
+    return html
   } catch (error) {
     const reason = `HTML 보고서를 만들지 못했다 (${String((error as Error).message).replace(/\s+/g, ' ')}).`
     const path = `${base}.md`
-    writePreview(path, body.replace('\n\n', `\n\n${reason}\n\n`))
-    return { path, then: `${SUMMARY_THEN}. ${reason}` }
+    if (!existsSync(path)) writeAtomic(path, body.replace('\n\n', `\n\n${reason}\n\n`))
+    return path
   }
 }
 
@@ -297,9 +268,9 @@ function nightStep(repo: string, opts: MorningOptions, now: Date, out: (line: st
 
     // 2. 요약 묶음
     for (;;) {
-      let batch: { dates: string[]; card: string }
+      let batch: { dates: string[]; id: string }
       if (progress.pendingSummary) {
-        batch = { dates: progress.pendingSummary.dates.filter((d) => byDate.has(d)), card: progress.pendingSummary.card }
+        batch = { dates: progress.pendingSummary.dates.filter((d) => byDate.has(d)), id: progress.pendingSummary.id }
         if (!batch.dates.length) {
           progress.pendingSummary = null
           io.write(progress)
@@ -308,45 +279,43 @@ function nightStep(repo: string, opts: MorningOptions, now: Date, out: (line: st
       } else {
         const dates = due.ok.filter((r) => !progress.records[r.date]?.summary).map((r) => r.date)
         if (!dates.length) break
-        batch = { dates, card: summaryCardId(dates) }
+        batch = { dates, id: summaryId(dates) }
         progress.pendingSummary = batch
         io.write(progress)
       }
       const records = batch.dates.map((d) => byDate.get(d)!)
       const body = summaryBody(records)
-      const base = join(previews, `summary-${batch.card.slice('night-summary-'.length)}`)
-      const preview = summaryPreview(base, records, body)
-      const cardPreview = addCard(repo, batch.card, `밤사이 기록 요약 ${batch.dates.join(', ')}`, preview.path, opts.run, preview.then)
-      opts.afterCard?.(batch.card)
-      for (const date of batch.dates) progress.records[date] = { summary: batch.card, asks: progress.records[date]?.asks ?? {} }
+      const report = summaryReport(join(previews, batch.id), records, body)
+      opts.afterWrite?.('report')
+      for (const date of batch.dates) progress.records[date] = { summary: batch.id, asks: progress.records[date]?.asks ?? {} }
       progress.pendingSummary = null
       io.write(progress)
-      out(`NIGHT-REPORT ${cardPreview}`)
+      out(`NIGHT-REPORT ${report}`)
       for (const line of body.split('\n')) out(line ? `  ${line}` : '')
     }
     for (const date of reportedBefore) out(`NIGHT-REPORTED ${date}`)
 
-    // 3. 물을 것
+    // 3. 물을 것. 옛 카드는 진행 표시를 쓰기 직전에 끊긴 경우에도 찾는다.
+    let legacyCards: Set<string> | undefined
     for (const record of due.ok) {
       const state = (progress.records[record.date] ??= { summary: null, asks: {} })
       for (const item of record.ask) {
         const key = askKey(item)
-        const card = askCardId(record.date, item)
         if (state.asks[key]) {
           out(`NIGHT-ASKED ${state.asks[key]}`)
           continue
         }
-        const preview = join(previews, `ask-${record.date}-${key}.md`)
-        writePreview(preview, askBody(record.date, itemLine(item)))
-        addCard(repo, card, `아침에 물을 것: ${short(item.text)}`, preview, opts.run, ASK_THEN)
-        opts.afterCard?.(card)
-        state.asks[key] = card
+        legacyCards ??= new Set(readApprovals(repo).entries.map(({ id }) => id))
+        const oldId = legacyAskCardId(record.date, item)
+        const decision = legacyCards.has(oldId) ? { id: oldId, added: false } : addDecision(repo, `night-decide-${record.date}-${key}`, item.text)
+        if (decision.added) opts.afterWrite?.('decision')
+        state.asks[key] = decision.id
         io.write(progress)
-        out(`NIGHT-ASK ${card} ${item.text}`)
+        out(decision.added ? `NIGHT-ASK ${decision.id} ${item.text}` : `NIGHT-ASKED ${decision.id}`)
       }
     }
 
-    // 4. 다 올린 기록 옮기기
+    // 4. 다 처리한 기록 옮기기
     for (const record of due.ok) {
       const state = progress.records[record.date]
       if (!state?.summary || !record.ask.every((item) => state.asks[askKey(item)])) continue
@@ -416,7 +385,7 @@ export function main(argv: string[]): number {
       }
       const guard = guardWrite(repo, 'night morning', values['not-main'])
       if (guard.code !== 0) return guard.code
-      return morning(repo, { run })
+      return morning(repo, {})
     }
     throw new Usage(`모르는 동사다: ${verb ?? '(없음)'}`)
   } catch (e) {
