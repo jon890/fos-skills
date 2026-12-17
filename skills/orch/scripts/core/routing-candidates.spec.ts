@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { collectRoutingCohorts, mergeMinutes, severeOf, type CandidateRecord } from './routing-candidates.ts'
+import { collectCandidateObservations, collectRoutingCohorts, mergeMinutes, severeOf, type CandidateRecord } from './routing-candidates.ts'
 import { rankRoutingCohorts } from './routing-score.ts'
 import type { Prices } from './task-cost.ts'
 
@@ -62,6 +62,16 @@ const qualify = (bucket: string): Partial<CandidateRecord> => ({
   follow_up: { state: 'complete', prs: [] },
 })
 const collect = (records: CandidateRecord[], assignments = [assignment(1, 'small')]) => collectRoutingCohorts(records, assignments, table, row, { now: NOW, prices, factor: 4 })
+
+test('작업 화면은 넘겨받은 기간의 관측도 집계하고 추천은 같은 실측에서 최근 4주만 쓴다', () => {
+  const recent = pr({ ...qualify('small'), ci_failures: 0 })
+  const older = pr({ ...qualify('medium'), merged_at: '2026-09-01T00:00:00Z', ci_failures: 2 })
+  const [selected] = collectCandidateObservations([recent, older], [], { prices, factor: 4 })
+  const [recommended] = collect([recent, older]).candidates
+  assert.deepEqual(selected.by_size.small, recommended.by_size.small)
+  assert.equal(selected.by_size.medium.ci_failures_per_pr.value, 2)
+  assert.equal(recommended.by_size.medium.ci_failures_per_pr.observed, 0)
+})
 
 test('서로 다른 저장소의 최초 시작을 한 번씩 세고 같은 4주 창에서 종료 PR과 입력 크기를 찾는다', () => {
   const from = new Date(NOW - 28 * 86400_000).toISOString()

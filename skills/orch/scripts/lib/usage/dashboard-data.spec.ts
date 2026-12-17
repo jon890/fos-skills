@@ -15,6 +15,7 @@ import {
   reasonOf,
   reposJson,
   snapshot,
+  taskCardsJson,
   taskLogJson,
   tasksJson,
   weekStart,
@@ -25,6 +26,7 @@ import { claudeProjectName } from './tokens-claude.ts'
 import { createSessionFileReader } from './session-files.ts'
 import type { RoutingRecord } from './routing-log.ts'
 import type { Prices } from '../../core/task-cost.ts'
+import { fixtureReason, writeTaskCardFixtures } from '../../../tests/helpers/dashboard-task-card-fixture.ts'
 
 const KEYS = ['HOME', 'ORCH_DIR', 'ORCH_DASHBOARD_REPOS', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'ORCA_CLAUDE_PROFILES', 'ORCA_CODEX_ACCOUNTS', 'GROK_HOME', 'GIT_CEILING_DIRECTORIES']
 let dir: string, a: string, b: string, empty: string, saved: Record<string, string | undefined>
@@ -339,6 +341,110 @@ test('작업 줄을 펼치면 처리 로그가 시각순이고 진행 중인 작
   )
   const live = taskLogJson(s, b, 'live1')!
   assert.equal(live.steps[0].kind, 'launch')
+})
+
+test('저장소와 종료 기간과 작업 종류를 함께 고르고 지난 기간에도 진행 중인 작업을 보여 준다', () => {
+  const { a, b } = writeTaskCardFixtures(dir, NOW)
+  process.env.ORCH_DASHBOARD_REPOS = [a, b].join('\n')
+  const context = ctx()
+  const s = snapshot(context)
+  const design = taskCardsJson(s, context, 'all', 'this-week', 'design', 0)
+  const opusCard = design.cards.find((c) => c.worker.model === 'claude-opus-5-5')!
+  assert.equal(opusCard.name, 'Opus 5.5 medium')
+  assert.deepEqual(
+    opusCard.tasks.map((r) => r.key),
+    ['1', '2', '3', '4', '5', '6'],
+  )
+  assert.equal(opusCard.tasks.find((r) => r.key === '3')?.input_size, null)
+  assert.equal(opusCard.cohorts[0].by_size.small.cost_per_pr.observed, 5)
+  assert.equal(opusCard.cohorts[0].by_size.small.ci_failures_per_pr.observed, 4)
+  assert.ok(opusCard.cohorts[0].insufficient_metrics.small.includes('ci_failures_per_pr'))
+  assert.ok(!opusCard.cohorts[0].insufficient_metrics.small.includes('cost_per_pr'))
+  assert.deepEqual(design.scope.rows, ['design', 'impl-explore'])
+  assert.deepEqual(
+    design.active.map((t) => [t.key, t.model_name]),
+    [['live-design', 'Codex sol medium']],
+  )
+  assert.deepEqual(design.active[0].cost, { value: null, reason: '읽는 중' })
+  assert.equal(design.cards.find((c) => c.worker.model === 'gpt-6.1-sol')?.name, 'Codex sol 6.1 medium')
+  assert.equal(design.cards.find((c) => c.worker.effort === 'low')?.name, 'Codex sol low')
+  assert.deepEqual(
+    taskCardsJson(s, context, b, 'last-week', 'impl-explore', 0).active.map((t) => t.key),
+    ['live-explore'],
+  )
+  const last = taskCardsJson(s, context, 'all', 'last-week', 'impl-explore', 0)
+  assert.deepEqual(
+    last.cards.flatMap((c) => c.tasks.map((t) => t.key)),
+    ['11'],
+  )
+  assert.equal(
+    taskCardsJson(s, context, b, 'this-week', 'all', 0)
+      .cards.flatMap((c) => c.tasks)
+      .find((t) => t.key === '10')?.row,
+    null,
+  )
+  const empty = taskCardsJson(s, context, a, 'this-week', 'old-row', 0)
+  assert.equal(empty.scope.row, 'old-row')
+  assert.deepEqual(empty.cards, [])
+  assert.deepEqual(empty.active, [])
+})
+
+test('0달러와 6달러를 평균에 넣고 일부 토큰이 빠진 PR은 비용을 미기록으로 표시한다', () => {
+  const recent = new Date(NOW - 60_000).toISOString()
+  const second = { dispatch: 'retry', at: recent, effective: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'low' }, opened_pr: false, tokens: M(500_000) }
+  const first = { dispatch: 'open', at: recent, effective: opus, opened_pr: true, tokens: M(1_000_000) }
+  const quality = { input_size: { bucket: 'small' }, ci_failures: 0, follow_up: { state: 'observing', prs: [] } }
+  write(a, 'routing-log.jsonl', [
+    record('test/alpha', 1, recent, quality, [{ ...first, tokens: M(0) }]),
+    record('test/alpha', 2, recent, quality, [first, second]),
+    record('test/alpha', 3, recent, quality, [{ ...first, tokens: null }, second]),
+    record('test/alpha', 4, recent, quality, [{ ...second, opened_pr: true, tokens: M(1_000_000) }]),
+  ])
+  const context = ctx()
+  context.prices = new Map([...context.prices, ['gpt-6.2-sol', { input: 2 }]])
+  const s = snapshot(context)
+  const result = taskCardsJson(s, context, a, 'this-week', 'impl-planned', 0)
+  const card = result.cards.find((c) => c.worker.model === opus.model)!
+  assert.deepEqual([card.done_count, card.cost_observed, card.cost_missing, card.average_cost.value, card.insufficient], [3, 2, 1, 3, true])
+  assert.deepEqual(
+    card.tasks.map((t) => t.cost.value),
+    [0, 6, null],
+  )
+  assert.equal(card.cohorts[0].by_size.small.cost_per_pr.value, 2.5)
+  assert.equal(card.cohorts[0].by_size.small.ci_failures_per_pr.value, 0)
+  assert.deepEqual(card.cohorts[0].by_size.small.follow_up_ratio.reasons, { '관찰 중': 3 })
+  const retry = result.cards.find((c) => c.worker.model === 'gpt-6.2-sol')!
+  assert.deepEqual(
+    retry.tasks.map((t) => t.key),
+    ['4'],
+  )
+  assert.equal(retry.cohorts[0].by_size.small.cost_per_pr.value, 3)
+})
+
+test('작업 상세에서 입력과 결과 크기, 실행별 비용, 제공자 관계와 기존 로그를 함께 보여 준다', () => {
+  const { a } = writeTaskCardFixtures(dir, NOW)
+  process.env.ORCH_DASHBOARD_REPOS = a
+  const context = ctx()
+  const s = snapshot(context)
+  const log = taskLogJson(s, a, '1', context)!
+  assert.equal(log.steps.at(-1)?.kind, 'merged')
+  assert.equal(log.input_size?.bucket, 'small')
+  assert.equal(log.size?.bucket, 'large')
+  assert.equal(log.executions?.[0].reason, fixtureReason)
+  assert.deepEqual(
+    log.reviews?.map((r) => r.relation),
+    ['same', 'different', 'unknown'],
+  )
+  assert.ok(log.exclusions?.includes('재수정 관찰 중'))
+  assert.ok(taskLogJson(s, a, '3', context)?.exclusions?.includes('재수정 조회 불가'))
+  const live = taskLogJson(s, a, 'live-design', context, 0)!
+  assert.equal(live.status, 'active')
+  assert.equal(live.steps[0].kind, 'launch')
+  assert.deepEqual(
+    live.executions?.map((r) => r.worker.model),
+    ['claude-opus-5-5', 'gpt-6.2-sol'],
+  )
+  assert.equal(live.size, undefined)
 })
 
 test('토큰 절약 진단은 패턴마다 해당 작업과 더 든 비용을 내고 저장소마다 코디네이터 몫 비율을 낸다', () => {

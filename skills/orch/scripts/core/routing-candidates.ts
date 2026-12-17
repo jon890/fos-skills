@@ -184,17 +184,31 @@ function cohort(observations: Observation[]): Cohort {
   }
 }
 
-function costsOf(pr: CandidateRecord, opener: Dispatch, { prices, factor }: Opts): Array<{ dispatch: Dispatch; cost: Value }> {
+export function executionCosts(pr: CandidateRecord, { prices, factor }: Pick<Opts, 'prices' | 'factor'>): Array<{ dispatch: Dispatch; cost: Value }> {
+  const opener = openerOf(pr)
   const each = pr.dispatches.map((dispatch) => ({ dispatch, cost: tokenCost(dispatch.tokens, workerOf(dispatch).model, prices) }))
   // 실행별 판독 이전의 PR 합산 토큰은 연 후보에 귀속한다.
-  if (pr.dispatches.every((d) => !Object.hasOwn(d, 'tokens')) && pr.tokens_reader == null && pr.tokens_source !== 'stale' && pr.tokens_source !== 'unavailable') {
+  if (opener && usesAggregate(pr)) {
     const aggregate = recordCost(pr, factor, prices)
-    return [{ dispatch: opener, cost: aggregate }, ...each.filter(({ dispatch }) => !sameCandidate(workerOf(dispatch), workerOf(opener)))]
-  }
-  if (each.some(({ cost }) => cost.value === null && cost.reason === NO_TOKENS)) {
-    return each.map(({ dispatch }) => ({ dispatch, cost: missing(NO_TOKENS) }))
+    return each.map((part) => (part.dispatch === opener ? { dispatch: opener, cost: aggregate } : part))
   }
   return each
+}
+
+const usesAggregate = (pr: CandidateRecord) => pr.dispatches.every((d) => !Object.hasOwn(d, 'tokens')) && pr.tokens_reader == null && pr.tokens_source !== 'stale' && pr.tokens_source !== 'unavailable'
+
+export function totalExecutionCost(pr: CandidateRecord, parts: ReturnType<typeof executionCosts>): Value {
+  if (usesAggregate(pr)) return parts.find(({ dispatch }) => dispatch === openerOf(pr))?.cost ?? missing(NO_TOKENS)
+  return parts.find(({ cost }) => cost.value === null)?.cost ?? { value: sum(parts.map(({ cost }) => cost.value ?? 0)) }
+}
+
+function costsOf(pr: CandidateRecord, opener: Dispatch, opts: Pick<Opts, 'prices' | 'factor'>) {
+  const parts = executionCosts(pr, opts)
+  if (usesAggregate(pr)) return parts.filter(({ dispatch }) => dispatch === opener || !sameCandidate(workerOf(dispatch), workerOf(opener)))
+  if (parts.some(({ cost }) => cost.value === null && cost.reason === NO_TOKENS)) {
+    return parts.map(({ dispatch }) => ({ dispatch, cost: missing(NO_TOKENS) }))
+  }
+  return parts
 }
 
 export function collectRoutingCohorts(records: CandidateRecord[], assignments: Assignment[], eligible: Worker[], row: string, opts: Opts): RoutingCohorts {
@@ -209,6 +223,20 @@ export function collectRoutingCohorts(records: CandidateRecord[], assignments: A
     sizes[bucket]++
   }
 
+  return {
+    row,
+    period,
+    size_weights: works.size ? bySize((bucket) => sizes[bucket] / works.size) : null,
+    candidates: collectCandidateObservations(records, eligible, opts, (pr) => pr.task_row === row && within(endOf(pr))),
+  }
+}
+
+export function collectCandidateObservations(
+  records: CandidateRecord[],
+  eligible: Worker[],
+  opts: Pick<Opts, 'prices' | 'factor'>,
+  include: (record: CandidateRecord) => boolean = () => true,
+): CohortCandidate[] {
   const prs = new Map<string, CandidateRecord>()
   for (const pr of records) {
     const key = JSON.stringify([pr.repo, pr.pr])
@@ -226,7 +254,7 @@ export function collectRoutingCohorts(records: CandidateRecord[], assignments: A
   }
   for (const worker of eligible) entryFor(worker, true)
   for (const pr of prs.values()) {
-    if (pr.task_row !== row || !within(endOf(pr))) continue
+    if (!include(pr)) continue
     const opener = openerOf(pr)
     if (!opener) continue
     const openedBy = entryFor(workerOf(opener))
@@ -243,33 +271,28 @@ export function collectRoutingCohorts(records: CandidateRecord[], assignments: A
     }
   }
 
-  return {
-    row,
-    period,
-    size_weights: works.size ? bySize((bucket) => sizes[bucket] / works.size) : null,
-    candidates: workers.map(({ worker, eligible, observations }) => {
-      const group = (key: (r: CandidateRecord) => string | null | undefined) => {
-        const groups = new Map<string, Observation[]>()
-        for (const observation of observations) {
-          const id = key(observation.pr)
-          if (!id) continue
-          let members = groups.get(id)
-          if (!members) {
-            members = []
-            groups.set(id, members)
-          }
-          members.push(observation)
+  return workers.map(({ worker, eligible, observations }) => {
+    const group = (key: (r: CandidateRecord) => string | null | undefined) => {
+      const groups = new Map<string, Observation[]>()
+      for (const observation of observations) {
+        const id = key(observation.pr)
+        if (!id) continue
+        let members = groups.get(id)
+        if (!members) {
+          members = []
+          groups.set(id, members)
         }
-        return Object.fromEntries([...groups].map(([id, members]) => [id, cohort(members)]))
+        members.push(observation)
       }
-      return {
-        ...worker,
-        eligible,
-        ...cohort(observations),
-        by_size: bySize((bucket) => cohort(observations.filter(({ pr }) => pr.input_size?.bucket === bucket))),
-        by_repo: group((r) => r.repo),
-        by_result_size: group((r) => r.size?.bucket),
-      }
-    }),
-  }
+      return Object.fromEntries([...groups].map(([id, members]) => [id, cohort(members)]))
+    }
+    return {
+      ...worker,
+      eligible,
+      ...cohort(observations),
+      by_size: bySize((bucket) => cohort(observations.filter(({ pr }) => pr.input_size?.bucket === bucket))),
+      by_repo: group((r) => r.repo),
+      by_result_size: group((r) => r.size?.bucket),
+    }
+  })
 }

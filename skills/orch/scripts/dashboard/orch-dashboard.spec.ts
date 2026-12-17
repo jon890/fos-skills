@@ -4,7 +4,8 @@
 // 진입점(bin/orch.ts)이 `orch dashboard` 를 이 스크립트로 푸는지 함수로 본다.
 // GitHub 조회(gh)는 lib/github/gh-port.ts 의 withGhExecAsync 로 바꿔 넣은 가짜가 답하고 부른 인자를 적는다. 시계는 Date.now 모의로 옮긴다.
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, request } from 'node:http'
 import { networkInterfaces, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,6 +20,7 @@ import type { InProcessResult } from '../../tests/helpers/in-process.ts'
 import { withGhExecAsync } from '../lib/github/gh-port.ts'
 import type { GhExecAsync } from '../lib/github/gh-port.ts'
 import { claudeProjectName } from '../lib/usage/tokens-claude.ts'
+import { writeTaskCardFixtures } from '../../tests/helpers/dashboard-task-card-fixture.ts'
 import { main } from './orch-dashboard.ts'
 
 let dir: string
@@ -55,10 +57,10 @@ function freePort(): Promise<number> {
 }
 
 // ready 는 서버가 포트를 열고 주소 줄을 낸 뒤 풀린다. done 은 서버가 끝난 뒤의 종료 코드와 출력이다
-function start(port: number, gh: GhExecAsync = failingGh, now = Date.now): { ready: Promise<void>; stop: () => void; done: Promise<InProcessResult> } {
+function start(port: number, gh: GhExecAsync = failingGh, now = Date.now, repos = [join(dir, 'repo')]): { ready: Promise<void>; stop: () => void; done: Promise<InProcessResult> } {
   const env = {
     HOME: join(dir, 'home'),
-    ORCH_DASHBOARD_REPOS: join(dir, 'repo'),
+    ORCH_DASHBOARD_REPOS: repos.join('\n'),
     ORCA_CLAUDE_PROFILES: join(dir, 'p'),
     ORCA_CODEX_ACCOUNTS: join(dir, 'c'),
     GROK_HOME: join(dir, 'g'),
@@ -340,8 +342,15 @@ class Element {
   children: Array<Element | string> = []
   options: Element[] = []
   className = ''
-  addEventListener() {}
-  setAttribute() {}
+  events = new Map<string, (event?: unknown) => void>()
+  attributes = new Map<string, string>()
+  textContent = ''
+  addEventListener(name: string, callback: (event?: unknown) => void) {
+    this.events.set(name, callback)
+  }
+  setAttribute(name: string, value: string) {
+    this.attributes.set(name, value)
+  }
   append(child: Element | string) {
     this.children.push(child)
   }
@@ -357,28 +366,117 @@ class Element {
     this.tag = tag
   }
   get text(): string {
-    return this.children.map((child) => (typeof child === 'string' ? child : child.text)).join('')
+    return this.textContent + this.children.map((child) => (typeof child === 'string' ? child : child.text)).join('')
   }
   find(tag: string): Element[] {
     return [...(this.tag === tag ? [this] : []), ...this.children.flatMap((child) => (typeof child === 'string' ? [] : child.find(tag)))]
   }
 }
 
-async function renderCandidates(page: string, response: { status: number; body: string }) {
+async function renderPage(page: string, response: { status: number; body: string }, search = '?tab=candidates&row=impl-planned', onFetch?: (url: string) => void) {
   const script = page.match(/<script>([\s\S]+)<\/script>/)?.[1]
   assert.ok(script)
   const nodes = new Map(['#main', '#stamp', '#repo', '#period'].map((key) => [key, new Element('div')]))
   await runInNewContext(script.replace(/^init\(\).+$/m, 'render()'), {
-    location: { search: '?tab=candidates&row=impl-planned' },
+    location: { search },
     AbortController,
     URLSearchParams,
     clearTimeout,
     Node: Element,
     document: { createElement: (tag: string) => new Element(tag), querySelector: (id: string) => nodes.get(id), querySelectorAll: () => [] },
-    fetch: async () => ({ ok: response.status === 200, json: async () => JSON.parse(response.body), headers: new Headers() }),
+    fetch: async (url: string) => {
+      onFetch?.(url)
+      return { ok: response.status === 200, json: async () => JSON.parse(response.body), headers: new Headers() }
+    },
   })
   return nodes.get('#main')!
 }
+
+test('작업 카드 API는 선택한 PR 제목만 채우고 같은 로그 키와 옛 작업 목록 계약을 유지한다', async () => {
+  const now = Date.parse('2026-12-17T00:00:00Z')
+  const { a, b } = writeTaskCardFixtures(dir, now)
+  const stateContents = () =>
+    [a, b].map((repo) => {
+      const state = join(repo, '.orch', 'state')
+      return readdirSync(state, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => [
+          entry.name,
+          createHash('sha256')
+            .update(readFileSync(join(entry.parentPath, entry.name)))
+            .digest('hex'),
+        ])
+    })
+  const before = stateContents()
+  const queries: string[] = []
+  const gh: GhExecAsync = async (_file, args) => {
+    ghCalls.push(args)
+    if (args[0] === 'repo') return '{"url":"https://git.example.test/example/repo"}'
+    const query = args.find((arg) => arg.startsWith('query=')) ?? ''
+    queries.push(query)
+    const match = /(p\d+):pullRequest\(number:12\)/.exec(query)
+    return JSON.stringify({ data: { repository: match ? { [match[1]]: { number: 12, title: '캐시에 채운 제목' } } : {} } })
+  }
+  const port = await freePort()
+  const server = start(port, gh, () => now, [a, b])
+  await server.ready
+  const url = '/api/tasks/cards?period=this-week&row=impl-explore&repo=' + encodeURIComponent(a)
+  assert.equal((await call(port, url, { method: 'HEAD' })).reading, false)
+  assert.equal((await call(port, url, { method: 'POST' })).status, 405)
+  assert.deepEqual(ghCalls, [])
+  const first = await call(port, url)
+  assert.equal(first.reading, true)
+  const findTask = (response: { body: string }) =>
+    JSON.parse(response.body)
+      .cards.flatMap((c: any) => c.tasks)
+      .find((t: any) => t.key === '12')
+  assert.match(findTask(first).title, /^work\/12-/)
+  const refreshed = await waitForTasks(port, url)
+  assert.equal(findTask(refreshed).title, '캐시에 채운 제목')
+  assert.equal(findTask(refreshed).pr, 12)
+  assert.equal(queries.length, 1)
+  assert.doesNotMatch(queries[0], /headRefName|number:1\)/)
+  const detail = await call(port, `/api/tasks/log?${new URLSearchParams({ repo: a, key: findTask(refreshed).key })}`)
+  assert.equal(JSON.parse(detail.body).steps.at(-1).kind, 'merged')
+  const old = await call(port, '/api/tasks?period=all')
+  assert.ok(Array.isArray(JSON.parse(old.body)))
+  await waitForTasks(port, '/api/tasks?period=all')
+  assert.deepEqual(stateContents(), before)
+})
+
+test('화면은 추천과 작업의 행을 따로 전달하고 더 보기와 접기로 종료 작업을 찾는다', async () => {
+  const now = Date.parse('2026-12-17T00:00:00Z')
+  const { a, b } = writeTaskCardFixtures(dir, now)
+  const port = await freePort()
+  const server = start(port, failingGh, () => now, [a, b])
+  await server.ready
+  const page = await call(port, '/')
+  const response = await waitForTasks(port, '/api/tasks/cards?row=design')
+  const urls: string[] = []
+  const render = async (tab: string, actual: typeof response) => renderPage(page.body, actual, `?tab=${tab}&row=impl-planned&taskRow=design`, (url) => urls.push(url))
+  const main = await render('tasks', response)
+  const opus = main.find('article').find((article) => article.text.includes('Opus 5.5 medium'))!
+  const more = opus.find('button').find((button) => button.className === 'task-more')!
+  assert.equal(opus.find('li').length, 4)
+  more.events.get('click')!()
+  assert.equal(opus.find('li').length, 6)
+  assert.equal(more.textContent, '접기')
+  more.events.get('click')!()
+  assert.equal(opus.find('li').length, 4)
+  assert.match(main.text, /진행 중인 예제 작업/)
+  const recommendation = await call(port, '/api/candidates?row=impl-planned')
+  await render('candidates', recommendation)
+  assert.deepEqual(
+    urls.map((url) => {
+      const parsed = new URL(url, 'http://127.0.0.1')
+      return [parsed.pathname, parsed.searchParams.get('row')]
+    }),
+    [
+      ['/api/tasks/cards', 'design'],
+      ['/api/candidates', 'impl-planned'],
+    ],
+  )
+})
 
 test('CLI와 HTTP가 같은 공동 1위와 근거를 내고 추천 탭이 값과 누락 사유를 표에 그린다', async () => {
   const port = await freePort()
@@ -425,7 +523,7 @@ test('CLI와 HTTP가 같은 공동 1위와 근거를 내고 추천 탭이 값과
   const filtered = await call(port, `/api/candidates?row=${row}&repo=other&period=last-week`)
   assert.equal(filtered.body, api.body)
   const page = (await call(port, '/')).body
-  const rendered = await renderCandidates(page, api)
+  const rendered = await renderPage(page, api)
   assert.equal(rendered.find('span').filter((e) => e.className === 'pill live' && e.text === '추천').length, 2)
   const cells = rendered.find('td').map((item) => item.text)
   assert.ok(cells.includes('0.00 · 관측 5건'))
@@ -438,11 +536,11 @@ test('CLI와 HTTP가 같은 공동 1위와 근거를 내고 추천 탭이 값과
   serverTime += 31_000
   const held = await call(port, `/api/candidates?row=${row}`)
   assert.equal(held.status, 200)
-  assert.match((await renderCandidates(page, held)).text, /판단 보류 · 크기 비중 없음/)
+  assert.match((await renderPage(page, held)).text, /판단 보류 · 크기 비중 없음/)
   writeFileSync(join(state, 'work-assignments.json'), '{}')
   serverTime += 31_000
   const failed = await call(port, `/api/candidates?row=${row}`)
   assert.equal(failed.status, 500)
-  assert.match((await renderCandidates(page, failed)).text, /최초 배정 기록 형식 오류/)
+  assert.match((await renderPage(page, failed)).text, /최초 배정 기록 형식 오류/)
   assert.equal((await call(port, '/api/overview')).status, 200)
 })

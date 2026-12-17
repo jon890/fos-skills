@@ -1,11 +1,11 @@
 import { apiTarget } from '../github/gh.ts'
 import { github } from '../github/port.ts'
-import type { tasksJson } from './dashboard-data.ts'
 
 type Pull = { number: number; title: string }
 type Lookup = number | string
 type CacheEntry = { until: number; pull: Pull | null }
 type Target = NonNullable<ReturnType<typeof apiTarget>>
+type TitleTarget = { repo: string; branch: string; pr: number | null; pr_title: string | null; title: string; status: string }
 const BATCH_SIZE = 40
 const ACTIVE_TTL_MS = 30_000
 const FAILED_TTL_MS = 5 * 60_000
@@ -36,17 +36,22 @@ export function createPrTitleReader() {
   const repos = new Map<string, { cache: Map<Lookup, CacheEntry>; pending: Set<Lookup>; target?: { until: number; value: Promise<Target | null> } }>()
   const workers = Array.from({ length: 4 }, () => Promise.resolve())
   let nextWorker = 0
-  return (groups: ReturnType<typeof tasksJson>): boolean => {
+  return (tasks: TitleTarget[]): boolean => {
     let reading = false
-    for (const group of groups) {
-      const done = group.done.filter((task) => task.pr && !task.pr_title)
-      const active = group.active.filter((task) => task.branch)
-      const keys = new Set<Lookup>([...done.map((task) => task.pr!), ...active.map((task) => task.branch)])
-      if (!keys.size) continue
-      let state = repos.get(group.repo)
+    const byRepo = new Map<string, Array<{ key: Lookup; task: TitleTarget }>>()
+    for (const task of tasks) {
+      const key = task.status === '진행 중' ? task.branch : task.pr_title ? null : task.pr
+      if (!key) continue
+      const targets = byRepo.get(task.repo) ?? []
+      targets.push({ key, task })
+      byRepo.set(task.repo, targets)
+    }
+    for (const [repo, targets] of byRepo) {
+      const keys = new Set(targets.map(({ key }) => key))
+      let state = repos.get(repo)
       if (!state) {
         state = { cache: new Map(), pending: new Set() }
-        repos.set(group.repo, state)
+        repos.set(repo, state)
       }
       const { cache, pending } = state
       const now = Date.now()
@@ -59,12 +64,13 @@ export function createPrTitleReader() {
         const job = workers[worker]
           .then(async () => {
             if (!repoState.target || Date.now() >= repoState.target.until) {
-              const entry = { until: Infinity, value: repositoryTarget(group.repo) }
+              const entry = { until: Infinity, value: repositoryTarget(repo).catch(() => null) }
               repoState.target = entry
               entry.until = Date.now() + ((await entry.value) ? FAILED_TTL_MS : ACTIVE_TTL_MS)
             }
-            return fetchBatch(group.repo, await repoState.target.value, batch)
+            return fetchBatch(repo, await repoState.target.value, batch)
           })
+          .catch(() => batch.map(() => null))
           .then((pulls) => {
             const at = Date.now()
             batch.forEach((key, index) => {
@@ -78,8 +84,8 @@ export function createPrTitleReader() {
         for (const key of batch) pending.add(key)
       }
       if ([...keys].some((key) => pending.has(key))) reading = true
-      for (const task of [...done, ...active]) {
-        const hit = cache.get(task.pr ?? task.branch)
+      for (const { key, task } of targets) {
+        const hit = cache.get(key)
         if (hit?.pull && hit.until > now) {
           task.title = task.pr_title = hit.pull.title
           task.pr = hit.pull.number

@@ -26,17 +26,50 @@
   th { font-size: 12px; color: var(--mute); font-weight: 500; background: #fafbfc; }
   td.n { text-align: right; font-variant-numeric: tabular-nums; }
   tr.click { cursor: pointer; } tr.click:hover { background: #f2f6ff; }
-  tr.total td { font-weight: 600; background: #fafbfc; }
-  tr.coord td { background: #fbf8f2; }
   .log { background: #fbfcfe; } .log ol { margin: 6px 0; padding-left: 20px; } .log li { margin: 2px 0; }
   h2 { font-size: 15px; margin: 22px 0 8px; } h2 .s { color: var(--mute); font-weight: 400; font-size: 12px; margin-left: 8px; }
   .note { color: var(--mute); font-size: 12px; margin: 6px 0 14px; }
   .tok { font-size: 12px; color: var(--mute); white-space: nowrap; }
-  .task-title { min-width: min(15rem, 45vw); font-size: 15px; font-weight: 600; word-break: keep-all; overflow-wrap: anywhere; }
   .task-meta { font-size: 12px; color: var(--mute); overflow-wrap: anywhere; }
   .pill { display: inline-block; white-space: nowrap; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: #eef2f7; }
   .pill.live { background: #e5f4ea; color: #1d6b39; }
-  .reason { max-width: 240px; margin-top: 2px; }
+  header { flex-wrap: wrap; }
+  #repo, #period, .work-filters select { max-width: min(260px, 60vw); }
+  .work-filters { margin-bottom: 16px; }
+  .model-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: 14px; }
+  @media (max-width: 1150px) { .model-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 720px) { .model-cards { grid-template-columns: minmax(0, 1fr); } }
+  .model-card { min-width: 0; overflow-wrap: anywhere; }
+  .model-card h2 { margin: 0 0 8px; font-size: 16px; }
+  .model-card h3 { font-size: 13px; margin: 14px 0 4px; }
+  .model-summary { display: flex; justify-content: space-between; align-items: end; gap: 8px; }
+  .model-cost { font-size: 25px; color: #184a99; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .model-summary .note { margin: 0; }
+  .model-count { text-align: right; white-space: nowrap; }
+  .model-metrics { margin: 12px 0; border-block: 1px solid var(--line); padding: 8px 0; }
+  .model-metrics summary, .metric-set summary { cursor: pointer; font-weight: 600; }
+  .metric-set { margin: 4px 0 4px 12px; }
+  .metric-list { margin: 4px 0; }
+  .metric-list div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 8px; }
+  .metric-list dd { margin: 0; }
+  .metric-list small { display: block; color: var(--mute); }
+  .recent-tasks { list-style: none; margin: 0; padding: 0; }
+  .recent-tasks li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+  .task-open, .task-more { border: 0; background: none; color: #2357a3; cursor: pointer; font: inherit; text-align: left; padding: 0; }
+  .task-open { width: 100%; display: block; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+  .task-more { margin-top: 8px; }
+  .task-number { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .active-tasks { table-layout: fixed; }
+  .active-tasks :is(th, td) { overflow-wrap: anywhere; }
+  .active-tasks th:nth-child(1) { width: 40%; }
+  .active-tasks th:nth-child(4), .active-tasks th:nth-child(5) { width: 8rem; }
+  #task-detail { width: min(850px, calc(100% - 32px)); max-height: 88vh; padding: 20px; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); overflow-wrap: anywhere; }
+  #task-detail::backdrop { background: rgb(20 31 48 / 38%); }
+  .detail-head { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
+  .detail-head h2 { margin: 0; font-size: 18px; }
+  .detail-close { flex: none; font: inherit; }
+  .detail-body ul, .detail-body ol { padding-inline-start: 22px; }
+  .detail-body .task-number { margin-inline-start: 8px; }
 </style>
 </head>
 <body>
@@ -55,6 +88,7 @@
   <button data-tab="diagnosis">토큰 절약 진단</button>
 </nav>
 <main id="main"></main>
+<dialog id="task-detail" aria-labelledby="detail-title"></dialog>
 <script>
 'use strict'
 const $ = (s) => document.querySelector(s)
@@ -167,40 +201,137 @@ function candidates(c) {
   ]
 }
 
-function taskLine(t, cols) {
-  const meta = [t.branch, t.pr ? `#${t.pr}` : null].filter(Boolean).join(' · ')
-  const tr = el('tr', { class: 'click', 'data-task': JSON.stringify([t.repo, t.key]) },
-    el('td', {}, el('div', { class: 'task-title' }, t.title), meta ? el('div', { class: 'task-meta' }, meta) : null),
-    el('td', {}, t.repo_name),
-    el('td', {}, t.models.join(' → '), t.reason ? el('div', { class: 'tok reason' }, `1등이 아닌 이유: ${t.reason}`) : null),
-    el('td', {}, el('span', { class: t.status === '진행 중' ? 'pill live' : 'pill' }, t.status)),
-    el('td', { class: 'n' }, show(t.minutes, mins)),
-    el('td', {}, tokens(t.tokens)),
-    el('td', { class: 'n' }, show(t.cost, usd)))
-  tr.addEventListener('click', async () => {
-    if (tr.nextSibling && tr.nextSibling.classList && tr.nextSibling.classList.contains('log')) { tr.nextSibling.remove(); return }
-    const cell = el('td', { colspan: String(cols) }, '읽는 중')
-    tr.after(el('tr', { class: 'log' }, cell))
-    try {
-      const { data: log } = await get(`/api/tasks/log?repo=${encodeURIComponent(t.repo)}&key=${encodeURIComponent(t.key)}`)
-      cell.replaceChildren(log.steps.length ? el('ol', {}, log.steps.map(s => el('li', {}, `${new Date(s.at).toLocaleString('ko-KR')} `, s.text))) : el('span', { class: 'why' }, '기록 없음'))
-    } catch (e) { cell.replaceChildren(el('span', { class: 'why' }, e.message)) }
-  })
-  return tr
+const WORK_METRICS = {
+  cost_per_pr: ['머지당 비용', usd],
+  merge_minutes_median: ['머지 시간 중앙값', mins],
+  ci_failures_per_pr: ['PR당 CI 실패', ratio],
+  redispatch_ratio: ['재실행', pct],
+  follow_up_ratio: ['재수정', pct],
+  human_questions_per_pr: ['PR당 사용자 질문', ratio],
+  severe_per_pr: ['PR당 심각 지적', ratio],
+}
+const SIZE_LABEL = { small: '작음', medium: '중간', large: '큼' }
+const SIZE_OF = (size) => SIZE_LABEL[size] || '미기록'
+const ROW_LABEL = { design: '설계', 'impl-planned': '계획된 구현', 'impl-explore': '탐색 구현' }
+const rowName = (row) => row ? ROW_LABEL[row] ?? row : '작업 종류 미기록'
+const fullWorker = (w) => [w.agent, w.model, w.effort].filter(Boolean).join(' ') || '모델 기록 없음'
+const workKey = (task) => JSON.stringify([task.repo, task.key])
+
+function sizeMetrics(cohort, insufficient) {
+  return el('dl', { class: 'metric-list' }, Object.entries(WORK_METRICS).map(([key, [label, format]]) => {
+    const metric = cohort[key]
+    const reasons = Object.entries(metric.reasons).map(([reason, count]) => `${reason === '기록 없음' ? '미기록' : reason} ${count}건`).join(', ')
+    return el('div', {}, el('dt', {}, label), el('dd', {},
+      metric.value === null ? reasons || '미기록' : format(metric.value),
+      el('small', {}, `관측 ${metric.observed}건${insufficient.includes(key) ? ' · 표본 부족' : ''}`,
+        key === 'cost_per_pr' ? ` · 비용 확인 머지 ${cohort.cost_merged}건` : '',
+        metric.value !== null && reasons ? ` · ${reasons}` : '')))
+  }))
 }
 
-function tasks(groups) {
-  const head = ['작업', '저장소', '모델', '상태', '걸린 시간', '토큰 구성', 'API 환산 비용']
-  return groups.map(g => {
-    const rows = [...g.active, ...g.done].map(t => taskLine(t, head.length))
-    const c = g.coordinator
-    rows.push(el('tr', { class: 'coord' }, el('td', {}, '코디네이터'), el('td', {}, g.name), el('td', {}, '-'), el('td', {}, c.status ? el('span', { class: 'why' }, c.status) : `${c.turns}턴`),
-      el('td', {}, '-'), el('td', {}, tokens(c.tokens)), el('td', { class: 'n' }, show(c.cost, usd))))
-    rows.push(el('tr', { class: 'total' }, el('td', {}, `합계 PR ${g.total.prs}건`), el('td', {}, ''), el('td', {}, ''), el('td', {}, ''),
-      el('td', { class: 'n' }, show(g.total.merge_minutes_median, mins)), el('td', {}, el('div', {}, 'PR 작업 ', tokens(g.total.tokens)), el('div', {}, '코디네이터 ', tokens(g.total.coordinator_tokens))),
-      el('td', { class: 'n' }, el('div', {}, 'PR ', show(g.total.cost, usd)), el('div', {}, '코디네이터 ', show(g.total.coordinator_cost, usd)))))
-    return [el('h2', {}, g.name, el('span', { class: 's' }, g.status ? g.status : `진행 중 ${g.active.length}건, 끝난 작업 ${g.done.length}건${g.corrupt ? `, 손상 줄 ${g.corrupt}개` : ''}`)), table(head, rows)]
-  })
+const expandedCards = new Set()
+let openTask
+let detailRequest
+let detailTrigger
+function taskButton(task) {
+  return el('button', {
+    type: 'button', class: 'task-open', title: task.title, 'data-task': workKey(task),
+    onclick: (event) => showTask(task, event.currentTarget),
+  }, task.title)
+}
+function renderDetail(log) {
+  const relation = { same: '같은 제공자', different: '다른 제공자', unknown: '관계 미상' }
+  const status = { merged: '머지', closed: '닫힘', active: '진행 중' }
+  const ended = log.status !== 'active'
+  return [
+    el('p', { class: 'note' }, status[log.status],
+      ended ? ` · 입력 크기 ${SIZE_OF(log.input_size?.bucket)} · 결과 PR 크기 ${SIZE_OF(log.size?.bucket)}` : '',
+      log.size ? ` (${log.size.lines}줄, ${log.size.files}개 파일)` : ''),
+    log.cost ? el('p', {}, '작업 전체 비용 ', show(log.cost, usd)) : null,
+    log.reason ? el('p', {}, '추천 모델과 다른 이유 ', log.reason) : null,
+    el('h3', {}, '모델별 실행'),
+    el('ul', {}, log.executions.map(run => el('li', {}, fullWorker(run.worker),
+      el('span', { class: 'task-number' }, show(run.cost, usd)), run.reason ? el('div', {}, run.reason) : null))),
+    ended ? el('h3', {}, '리뷰 출처') : null,
+    ended ? (log.reviews.length ? el('ul', {}, log.reviews.map(r => el('li', {}, `${r.source} · ${r.provider ?? '제공자 미상'} · ${relation[r.relation]}`))) : el('p', { class: 'note' }, '리뷰 기록 없음')) : null,
+    log.exclusions?.length ? el('p', { class: 'note' }, `집계에서 빠진 항목 · ${log.exclusions.join(', ')}`) : null,
+    el('h3', {}, '처리 로그'),
+    log.steps.length ? el('ol', {}, log.steps.map(step => el('li', {}, new Date(step.at).toLocaleString('ko-KR'), ' ', step.text))) : el('p', { class: 'note' }, '기록 없음'),
+  ]
+}
+async function showTask(task, trigger) {
+  const dialog = $('#task-detail')
+  const alreadyOpen = dialog.open
+  detailRequest?.abort()
+  const controller = new AbortController()
+  detailRequest = controller
+  openTask = task
+  if (trigger) detailTrigger = trigger
+  const body = alreadyOpen ? dialog.querySelector('.detail-body') : el('div', { class: 'detail-body' }, '읽는 중')
+  if (alreadyOpen) {
+    $('#detail-title').textContent = task.title
+    dialog.querySelector('.task-meta').textContent = taskMeta(task)
+  } else {
+    dialog.replaceChildren(el('div', { class: 'detail-head' }, el('h2', { id: 'detail-title' }, task.title),
+      el('button', { class: 'detail-close', type: 'button', onclick: () => dialog.close() }, '닫기')),
+      el('div', { class: 'task-meta' }, taskMeta(task)), body)
+    dialog.showModal()
+  }
+  try {
+    const { data } = await get(`/api/tasks/log?${new URLSearchParams({ repo: task.repo, key: task.key })}`, controller.signal)
+    if (!controller.signal.aborted) body.replaceChildren(...renderDetail(data).filter(Boolean))
+  } catch (e) {
+    if (!controller.signal.aborted) body.replaceChildren(el('p', { class: 'why' }, e.message))
+  }
+}
+
+const taskMeta = (task) => [task.repo_name, task.branch, task.pr ? `#${task.pr}` : null].filter(Boolean).join(' · ')
+function modelCard(model) {
+  const list = el('ul', { class: 'recent-tasks' })
+  const more = el('button', { class: 'task-more', type: 'button', onclick: () => {
+    if (!expandedCards.delete(model.key)) expandedCards.add(model.key)
+    fill()
+  } })
+  function fill() {
+    const expanded = expandedCards.has(model.key)
+    more.textContent = expanded ? '접기' : `더 보기 (${model.tasks.length - 4}건)`
+    more.setAttribute('aria-expanded', String(expanded))
+    list.replaceChildren(...model.tasks.slice(0, expanded ? undefined : 4).map(task => el('li', {},
+      el('div', {}, taskButton(task), el('div', { class: 'task-meta' }, `${task.repo_name} · ${rowName(task.row)} · ${task.input_size ? SIZE_OF(task.input_size) : '크기 미기록'} · ${task.status}`)),
+      el('span', { class: 'task-number' }, show(task.cost, usd)))))
+  }
+  fill()
+  return el('article', { class: 'card model-card' },
+    el('h2', { title: fullWorker(model.worker) }, model.name),
+    el('div', { class: 'model-summary' },
+      el('div', {}, el('div', { class: 'note' }, '작업 하나 평균 비용'), el('div', { class: 'model-cost' }, model.average_cost.value === null ? '미기록' : usd(model.average_cost.value)),
+        el('div', { class: 'note' }, `비용 확인 ${model.cost_observed}건 · 미기록 ${model.cost_missing}건`, model.insufficient ? ' · 표본 부족' : '')),
+      el('div', { class: 'model-count' }, el('div', {}, `종료 ${model.done_count}건`), el('div', {}, `진행 중 ${model.active_count}건`))),
+    model.cohorts.length ? el('details', { class: 'model-metrics' },
+      el('summary', {}, '입력 크기별 실측'),
+      model.cohorts.map(({ row, by_size, insufficient_metrics }) => el('section', {}, el('h3', {}, rowName(row)),
+        Object.entries(by_size).map(([size, cohort]) => el('details', { class: 'metric-set' },
+          el('summary', {}, `${SIZE_OF(size)} · 종료 ${cohort.prs}건`), sizeMetrics(cohort, insufficient_metrics[size])))))) : null,
+    model.tasks.length ? el('h3', {}, '최근 종료 작업') : null,
+    list, model.tasks.length > 4 ? more : null)
+}
+
+function tasks({ scope, cards, active, corrupt }) {
+  const choices = ['', ...new Set([...scope.rows, ...(scope.row ? [scope.row] : [])])]
+  const rowSelect = el('select', { id: 'task-row', onchange: (event) => navigate({ taskRow: event.target.value }) },
+    choices.map(id => el('option', { value: id }, id ? rowName(id) : '전체')))
+  rowSelect.value = scope.row ?? ''
+  const activeTable = table(['작업', '현재 모델', '작업 종류', '경과 시간', 'API 환산 비용'], active.map(task =>
+    el('tr', {}, el('td', {}, taskButton(task), el('div', { class: 'task-meta' }, taskMeta(task))),
+      el('td', { title: fullWorker(task.worker) }, task.model_name), el('td', {}, rowName(task.row)),
+      el('td', { class: 'n task-number' }, show(task.minutes, mins)), el('td', { class: 'n task-number' }, show(task.cost, usd)))))
+  activeTable.className = 'active-tasks'
+  return [
+    el('div', { class: 'work-filters' }, el('label', {}, '작업 종류 ', rowSelect)),
+    corrupt.length ? el('p', { class: 'note' }, corrupt.map(r => `${r.name} · 손상 줄 ${r.count}개`).join(', ')) : null,
+    cards.length ? el('div', { class: 'model-cards' }, cards.map(modelCard)) : el('p', { class: 'note' }, '선택한 범위에 작업이 없어요.'),
+    el('h2', {}, '진행 중인 작업'), active.length ? activeTable : el('p', { class: 'note' }, '진행 중인 작업이 없어요.'),
+  ]
 }
 
 function diagnosis(d) {
@@ -225,7 +356,7 @@ function locationState() {
   const params = new URLSearchParams(location.search)
   const tab = params.get('tab')
   const selection = (id, fallback) => Array.from($(id).options).some(o => o.value === params.get(id.slice(1))) ? params.get(id.slice(1)) : fallback
-  return { tab: Object.hasOwn(TABS, tab) ? tab : 'overview', repo: selection('#repo', 'all'), period: selection('#period', 'this-week'), row: params.get('row') || '' }
+  return { tab: Object.hasOwn(TABS, tab) ? tab : 'overview', repo: selection('#repo', 'all'), period: selection('#period', 'this-week'), row: params.get('row') || '', taskRow: params.get('taskRow') || '' }
 }
 function navigate(change) {
   const current = locationState()
@@ -233,32 +364,42 @@ function navigate(change) {
   const next = { ...current, ...change }
   const search = new URLSearchParams(next)
   if (!next.row) search.delete('row')
+  if (!next.taskRow) search.delete('taskRow')
   history.pushState(null, '', `/?${search}`)
   render()
 }
 async function render() {
-  const { tab, repo, period, row } = locationState()
+  const { tab, repo, period, row, taskRow } = locationState()
   $('#repo').value = repo
   $('#period').value = period
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab))
   const main = $('#main')
   const stamp = $('#stamp')
+  expandedCards.clear()
+  detailRequest?.abort()
+  openTask = undefined
+  detailTrigger = undefined
+  if ($('#task-detail')?.open) $('#task-detail').close()
   main.replaceChildren(el('p', { class: 'note' }, '읽는 중'))
   stamp.textContent = ''
   request?.abort()
   clearTimeout(refresh)
   const controller = new AbortController()
   request = controller
-  const url = `/api/${tab}?${new URLSearchParams({ repo, period, row })}`
+  const path = tab === 'tasks' ? 'tasks/cards' : tab
+  const url = `/api/${path}?${new URLSearchParams({ repo, period, row: tab === 'tasks' ? taskRow : row })}`
   async function load(retry = false) {
     try {
       const { data, readAt, reading } = await get(url, controller.signal)
       if (controller.signal.aborted) return
-      const logs = new Map(Array.from(main.querySelectorAll('[data-task] + .log'), log => [log.previousElementSibling.dataset.task, log]))
-      main.replaceChildren(...TABS[tab](data).flat())
-      for (const task of main.querySelectorAll('[data-task]')) {
-        const log = logs.get(task.dataset.task)
-        if (log) task.after(log)
+      main.replaceChildren(...TABS[tab](data).flat().filter(Boolean))
+      if (tab === 'tasks' && openTask && $('#task-detail').open) {
+        const key = workKey(openTask)
+        const task = [...data.active, ...data.cards.flatMap(card => card.tasks)].find(task => workKey(task) === key)
+        if (task) {
+          detailTrigger = Array.from(main.querySelectorAll('[data-task]')).find(button => button.dataset.task === key)
+          void showTask(task)
+        } else $('#task-detail').close()
       }
       if (readAt) stamp.textContent = `읽은 시각 ${new Date(readAt).toLocaleTimeString('ko-KR')}`
       if (reading) refresh = setTimeout(() => load(true), 1500)
@@ -279,6 +420,13 @@ async function init() {
   sel.addEventListener('change', () => navigate({ repo: sel.value }))
   $('#period').addEventListener('change', (e) => navigate({ period: e.target.value }))
   for (const b of document.querySelectorAll('nav button')) b.addEventListener('click', () => navigate({ tab: b.dataset.tab }))
+  $('#task-detail').addEventListener('close', () => {
+    if ($('#task-detail').open) return
+    detailRequest?.abort()
+    openTask = undefined
+    detailTrigger?.focus()
+    detailTrigger = undefined
+  })
   addEventListener('popstate', render)
   render()
 }
