@@ -1,0 +1,381 @@
+// git worktree 의 대상 경로와, 그 저장소가 Orca 자리를 쓰는지 판정한다.
+// block-worktree-path.ts 와 worktree-create.ts 가 이 파일을 같이 쓴다. hooks 맨 위의 .ts 는 hooks.json 등록 대상이라 여기 둔다.
+//
+// 자리:
+//     허용 자리는 <주 checkout>/worktrees/<저장소 이름>/ 아래다.
+//     주 checkout 은 `git rev-parse --path-format=absolute --git-common-dir` 가 `/.git` 으로 끝날 때만 dirname 이다.
+//     bare 처럼 그 꼴이 아니면 저장소를 못 찾은 것으로 본다. lib/git.ts 의 mainCheckout 은 bare 에서 폴더를 돌려주므로 쓰지 않는다.
+//
+// orch 저장소:
+//     주 checkout 에 `.orch` 디렉터리가 있으면 orch 저장소다.
+//     없더라도 ORCH_DIR 이 그 저장소 안(루트 자신은 아님)을 가리키면 orch 저장소다. 상대 경로는 주 checkout 기준이다.
+//     저장소 밖 절대 경로는 증거가 아니다. 워커 환경의 ORCH_DIR 가 다른 저장소까지 orch 로 만들면 안 된다.
+//     `~` 와 `~/` 만 풀고, `~사용자` 는 풀지 않는다.
+//
+// 경로 판정은 judge 가 맡는다. 저장소를 못 찾거나 orch 저장소가 아니면 거부하지 않는다(null).
+// 값을 알 수 없는 `$변수` 가 대상에 남으면, 그 세그먼트의 저장소가 orch 일 때만 거부하고 뒤 세그먼트는 보지 않는다.
+
+import { statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
+import { git } from '../../scripts/lib/git.ts'
+import { shSplit } from '../../scripts/lib/py.ts'
+
+const SEPARATORS = [';', '\n', '&&', '||', '|']
+const OPTIONS_WITH_VALUE = new Set(['-b', '-B', '--reason'])
+const WRAPPERS = new Set(['sudo', 'env', 'command'])
+const SUDO_WITH_VALUE = new Set([
+  '-u',
+  '--user',
+  '-g',
+  '--group',
+  '-h',
+  '--host',
+  '-p',
+  '--prompt',
+  '-C',
+  '--close-from',
+  '-D',
+  '--chdir',
+  '-R',
+  '--chroot',
+  '-T',
+  '--command-timeout',
+  '-U',
+  '--other-user',
+  '-r',
+  '--role',
+  '-t',
+  '--type',
+])
+const ENV_WITH_VALUE = new Set(['-u', '--unset', '-C', '--chdir', '-S', '--split-string'])
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
+const VARIABLE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+function expandUser(value: string): string {
+  if (value === '~') return homedir()
+  return value.startsWith('~/') ? join(homedir(), value.slice(2)) : value
+}
+
+// 절대 경로인 둘째 인자는 첫째를 버린다. node 의 path.join 은 그렇게 하지 않는다.
+function pyJoin(base: string, extra: string): string {
+  return extra.startsWith('/') ? extra : join(base, extra)
+}
+
+function resolvePath(base: string, extra: string): string {
+  return normalize(pyJoin(base, expandUser(extra)))
+}
+
+function expand(text: string, assigned: Map<string, string>): { text: string; missing: string[] } {
+  const missing: string[] = []
+  const expanded = text.replace(VARIABLE, (full, braced: string | undefined, plain: string | undefined) => {
+    const name = braced || plain || ''
+    if (assigned.has(name)) return assigned.get(name) ?? ''
+    if (Object.hasOwn(process.env, name)) return process.env[name] ?? ''
+    missing.push(name)
+    return full
+  })
+  return { text: expanded, missing }
+}
+
+type PendingDoc = { delimiter: string; stripTabs: boolean }
+
+// `<<<` 는 한 줄 문자열이라 여기서 나누지 않는다. 구분자 줄은 탭을 뺀 줄 전체와 같아야 한다.
+function readHeredocOp(command: string, start: number): { delimiter: string; stripTabs: boolean; end: number } | null {
+  if (!command.startsWith('<<', start) || command.startsWith('<<<', start)) return null
+  let index = start + 2
+  const stripTabs = command[index] === '-'
+  if (stripTabs) index += 1
+  while (command[index] === ' ' || command[index] === '\t') index += 1
+  if (index >= command.length || command[index] === '\n') return null
+  let delimiter = ''
+  const quote = command[index]
+  if (quote === "'" || quote === '"') {
+    const close = command.indexOf(quote, index + 1)
+    delimiter = command.slice(index + 1, close < 0 ? command.length : close)
+    index = close < 0 ? command.length : close + 1
+  } else {
+    while (index < command.length && !' \t\n;|&<>'.includes(command[index])) {
+      if (command[index] === '\\' && index + 1 < command.length && command[index + 1] !== '\n') {
+        delimiter += command[index + 1]
+        index += 2
+        continue
+      }
+      delimiter += command[index]
+      index += 1
+    }
+  }
+  if (!delimiter) return null
+  return { delimiter, stripTabs, end: index }
+}
+
+// 따옴표 밖에서 낱말 처음의 # 만 주석이다. foo#bar 의 # 는 그 낱말에 남는다.
+function startsComment(command: string, index: number): boolean {
+  if (command[index] !== '#') return false
+  if (index === 0) return true
+  return ' \t\n;|&()<>'.includes(command[index - 1])
+}
+
+function consumeHeredocBodies(command: string, start: number, pending: PendingDoc[]): number {
+  let index = start
+  for (const doc of pending) {
+    while (index < command.length) {
+      const nl = command.indexOf('\n', index)
+      const lineEnd = nl < 0 ? command.length : nl
+      const raw = command.slice(index, lineEnd)
+      const line = doc.stripTabs ? raw.replace(/^\t+/, '') : raw
+      index = nl < 0 ? command.length : nl + 1
+      if (line === doc.delimiter) break
+    }
+  }
+  return index
+}
+
+function splitSegments(command: string): string[] {
+  const segments: string[] = []
+  const pending: PendingDoc[] = []
+  let current = ''
+  let quote = ''
+  let i = 0
+  while (i < command.length) {
+    const char = command[i]
+    if (quote) {
+      if (char === '\\' && quote === '"' && i + 1 < command.length) {
+        // 큰따옴표 안의 \<줄바꿈> 도 지운다. 경로가 두 줄로 나뉘어 있어도 한 인자로 본다.
+        if (command[i + 1] === '\n') {
+          i += 2
+          continue
+        }
+        current += command.slice(i, i + 2)
+        i += 2
+        continue
+      }
+      if (char === quote) quote = ''
+      current += char
+      i += 1
+      continue
+    }
+    if (char === '\\' && command[i + 1] === '\n') {
+      i += 2
+      continue
+    }
+    if (char === '\\' && i + 1 < command.length) {
+      current += command.slice(i, i + 2)
+      i += 2
+      continue
+    }
+    if (char === "'" || char === '"') {
+      quote = char
+      current += char
+      i += 1
+      continue
+    }
+    if (char === '<' && command.startsWith('<<', i) && !command.startsWith('<<<', i)) {
+      const doc = readHeredocOp(command, i)
+      if (doc) {
+        current += command.slice(i, doc.end)
+        pending.push({ delimiter: doc.delimiter, stripTabs: doc.stripTabs })
+        i = doc.end
+        continue
+      }
+    }
+    if (startsComment(command, i)) {
+      const nl = command.indexOf('\n', i)
+      i = nl < 0 ? command.length : nl
+      continue
+    }
+    if (char === '\n' && pending.length > 0) {
+      i = consumeHeredocBodies(command, i + 1, pending)
+      pending.length = 0
+      segments.push(current)
+      current = ''
+      continue
+    }
+    const separator = SEPARATORS.find((item) => command.startsWith(item, i))
+    if (separator) {
+      segments.push(current)
+      current = ''
+      i += separator.length
+      continue
+    }
+    current += char
+    i += 1
+  }
+  segments.push(current)
+  return segments
+}
+
+function gitOk(directory: string, args: string[]): string | null {
+  try {
+    const done = git(directory, args, { timeoutMs: 5_000 })
+    if (done.code !== 0) return null
+    return done.stdout.trim() || null
+  } catch {
+    return null
+  }
+}
+
+function mainRepoRoot(directory: string): string | null {
+  const common = gitOk(directory, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+  if (!common?.endsWith('/.git')) return null
+  return dirname(common)
+}
+
+// WorktreeCreate 가 쓸 루트다. common dir 가 `/.git` 이 아니면 show-toplevel 로 넘어간다.
+export function createRoot(directory: string): string | null {
+  const common = gitOk(directory, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+  if (common === null) return null
+  if (common.endsWith('/.git')) return dirname(common)
+  return gitOk(directory, ['rev-parse', '--show-toplevel'])
+}
+
+export function repoUsesOrch(root: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (isDirectory(join(root, '.orch'))) return true
+  const configured = env.ORCH_DIR
+  if (!configured) return false
+  const abs = isAbsolute(expandUser(configured)) ? expandUser(configured) : resolve(root, expandUser(configured))
+  const rel = relative(root, abs)
+  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return false
+  return true
+}
+
+function optionTakesValue(wrapper: string, name: string): boolean {
+  if (wrapper === 'sudo') return SUDO_WITH_VALUE.has(name)
+  if (wrapper === 'env') return ENV_WITH_VALUE.has(name)
+  return false
+}
+
+// sudo, env, command 만 벗긴다. echo 의 인자로 적힌 git 은 실행 명령이 아니다.
+// command 의 -v 와 -V 는 명령을 실행하지 않으므로 그 세그먼트는 보지 않는다.
+function skipWrapperArgs(wrapper: string, tokens: string[]): string[] {
+  let index = 0
+  while (index < tokens.length) {
+    const token = tokens[index]
+    if (token === '--') return tokens.slice(index + 1)
+    if ((wrapper === 'sudo' || wrapper === 'env') && ASSIGNMENT.test(token)) {
+      index += 1
+      continue
+    }
+    if (!token.startsWith('-')) return tokens.slice(index)
+    if (wrapper === 'command' && /[vV]/.test(token)) return []
+    const name = token.includes('=') ? token.slice(0, token.indexOf('=')) : token
+    index += optionTakesValue(wrapper, name) && !token.includes('=') ? 2 : 1
+  }
+  return tokens.slice(index)
+}
+
+function executedCommand(tokens: string[]): string[] {
+  let rest = tokens
+  while (rest.length > 0 && WRAPPERS.has(rest[0])) {
+    rest = skipWrapperArgs(rest[0], rest.slice(1))
+  }
+  return rest
+}
+
+function worktreeTarget(tokens: string[]): { sub: string; gitDir: string | null; target: string } | null {
+  const command = executedCommand(tokens)
+  if (command[0] !== 'git') return null
+  let rest = command.slice(1)
+  let gitDir: string | null = null
+  while (rest.length > 0 && rest[0].startsWith('-')) {
+    if (rest[0] === '-C' && rest.length > 1) {
+      gitDir = rest[1]
+      rest = rest.slice(2)
+    } else if (rest[0] === '-c' && rest.length > 1) {
+      rest = rest.slice(2)
+    } else {
+      rest = rest.slice(1)
+    }
+  }
+  if (rest.length < 2 || rest[0] !== 'worktree' || (rest[1] !== 'add' && rest[1] !== 'move')) return null
+  const sub = rest[1]
+  const positional: string[] = []
+  let skip = false
+  for (const arg of rest.slice(2)) {
+    if (skip) {
+      skip = false
+      continue
+    }
+    if (OPTIONS_WITH_VALUE.has(arg)) {
+      skip = true
+      continue
+    }
+    if (arg.startsWith('-')) continue
+    positional.push(arg)
+  }
+  if (sub === 'add' && positional.length > 0) return { sub, gitDir, target: positional[0] }
+  if (sub === 'move' && positional.length >= 2) return { sub, gitDir, target: positional[1] }
+  return null
+}
+
+function outsideReason(root: string, sub: string, targetAbs: string): string {
+  const allowed = join(root, 'worktrees', basename(root)) + sep
+  const leaf = basename(targetAbs) || '<이름>'
+  return (
+    `워크트리 자리 밖입니다: ${targetAbs}\n` +
+    `워크트리는 ${allowed}<이름> 에만 둡니다. ` +
+    `\`orca worktree create --repo path:${root} --name ${leaf}\` 로 만들거나 ` +
+    `\`git worktree ${sub} ... ${allowed}${leaf}\` 로 경로를 고쳐 다시 실행하세요.`
+  )
+}
+
+// 자리 밖이거나 풀 수 없는 변수가 있으면 거절 사유를 낸다. 통과면 null.
+export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  let base = cwd
+  const assigned = new Map<string, string>()
+  for (const segment of splitSegments(command)) {
+    let tokens: string[]
+    try {
+      tokens = shSplit(segment)
+    } catch {
+      continue
+    }
+    while (tokens.length > 0 && ASSIGNMENT.test(tokens[0])) {
+      const raw = tokens.shift() ?? ''
+      const eq = raw.indexOf('=')
+      assigned.set(raw.slice(0, eq), expand(raw.slice(eq + 1), assigned).text)
+    }
+    const unresolved = new Set<string>()
+    const expanded: string[] = []
+    for (const token of tokens) {
+      const part = expand(token, assigned)
+      expanded.push(part.text)
+      for (const name of part.missing) unresolved.add(name)
+    }
+    tokens = expanded
+    if (tokens.length === 0) continue
+    if (tokens[0] === 'cd' && tokens.length > 1) {
+      base = resolvePath(base, tokens[1])
+      continue
+    }
+    const found = worktreeTarget(tokens)
+    if (!found) continue
+    const runDir = found.gitDir ? resolvePath(base, found.gitDir) : base
+    const root = mainRepoRoot(runDir)
+    if (!root || !repoUsesOrch(root, env)) continue
+    if (unresolved.size > 0 && found.target.includes('$')) {
+      const names = [...unresolved]
+        .sort()
+        .map((name) => `$${name}`)
+        .join(', ')
+      return (
+        `워크트리 경로에 값을 알 수 없는 변수가 있습니다: ${found.target} (${names})\n` +
+        '이 점검은 같은 명령 안에서 대입한 변수와 환경 변수만 풉니다. ' +
+        '변수 대신 경로를 그대로 적어 다시 실행하세요.'
+      )
+    }
+    const allowed = join(root, 'worktrees', basename(root)) + sep
+    const targetAbs = resolvePath(runDir, found.target)
+    if (`${targetAbs}${sep}`.startsWith(allowed)) continue
+    return outsideReason(root, found.sub, targetAbs)
+  }
+  return null
+}
