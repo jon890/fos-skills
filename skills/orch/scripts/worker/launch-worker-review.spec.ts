@@ -31,7 +31,7 @@ import {
 import type { Launch } from '../../tests/helpers/launch-worker-world.ts'
 import { MemoryGitHub } from '../../tests/fixtures/github-memory-model.ts'
 import { withGitHub } from '../lib/github/port.ts'
-import { reviewChallenger } from './launch-worker.ts'
+import { reviewImplementer } from './launch-worker.ts'
 
 useLaunchWorld()
 
@@ -78,13 +78,13 @@ describe('리뷰 worker 준비', () => {
     return launch(['--repo', proj, '--name', 'review-pr-5', '--', ...CLAUDE])
   }
 
-  test('리뷰 도전자는 구현 제공자를 확인하고 리뷰 행에서 허용하는 다른 제공자로 제한한다', () => {
+  test('리뷰 추첨에서 실제 구현 제공자를 빼고 남은 표 후보에 순위가 없어도 배정한다', async () => {
     const gh = new MemoryGitHub()
     gh.state.prs[5] = { headRefName: 'feat/impl', url: 'https://github.com/o/r/pull/5' }
     const codex = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }
     const sonnet = { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'high' }
-    const eligible = (row: string) => withGitHub(gh, () => withWorldGit(() => reviewChallenger(proj, 5, row)))
-    assert.equal(eligible('review')(codex), false)
+    const findImplementer = () => withGitHub(gh, () => withWorldGit(() => reviewImplementer(proj, 5)))
+    assert.equal(findImplementer(), null)
     recordHistory(proj, {
       dispatch: 'ctx_impl',
       task: 'task_impl',
@@ -100,9 +100,36 @@ describe('리뷰 worker 준비', () => {
       row: 'impl-explore',
       retry_of: null,
     })
-    assert.equal(eligible('review')(codex), true)
-    assert.equal(eligible('review')(sonnet), false)
-    assert.equal(eligible('security-review')(codex), false)
+    assert.equal(findImplementer(), 'claude')
+    reviewSpec(5)
+    appendFileSync(spec, 'worker 선택: `codex` `gpt-6.2-sol` effort `medium`. 행: review. 이유: 다른 제공자.\n담당: `src/a.ts`\n## 할 일\n1. 검토한다\n')
+    env.GITHUB_MEMORY = join(tmp, 'memory.json')
+    writeFileSync(env.GITHUB_MEMORY, JSON.stringify({ state: { prs: gh.state.prs } }))
+    mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
+    writeFileSync(
+      join(env.ORCH_MACHINE_DIR!, 'routing-policy.json'),
+      JSON.stringify({
+        recalculated_at: 1,
+        catalog: [sonnet, codex],
+        rows: [
+          {
+            id: 'review',
+            default_candidate: sonnet,
+            distribution: 'ready',
+            policy_version: 'review',
+            candidates: [
+              { ...sonnet, rank: 1, ratio: 0.95 },
+              { ...codex, rank: null, ratio: 0.05 },
+            ],
+          },
+        ],
+      }),
+    )
+    const result = await launch(['--repo', proj, '--name', 'review-pr-5'], false)
+    assert.equal(result.code, 0, both(result))
+    const [work] = JSON.parse(readFileSync(join(proj, '.orch/state/work-assignments.json'), 'utf8'))
+    assert.equal(work.allocation.reason, 'filtered')
+    assert.deepEqual(work.allocation.shares, [{ ...codex, ratio: 1 }])
   })
 
   test('리뷰 PR 줄이 있으면 워크트리를 PR head 에 detached 로 두고 공유 저장소에 pr-N 브랜치를 만들지 않는다', async () => {

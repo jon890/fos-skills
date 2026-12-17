@@ -7,10 +7,12 @@ import type { CandidateOverride } from '../launch/launched.ts'
 import { outsideFences } from './common-rules.ts'
 import { readSpecFrontmatter } from './spec-frontmatter.ts'
 import { ROUTING } from '../../core/config-keys.ts'
-import { sameFamily, sameWorker } from '../../core/model-names.ts'
+import { sameCandidate, sameFamily, sameWorker } from '../../core/model-names.ts'
 import { readSelectionTable } from '../accounts/limit-table.ts'
 import { loadConfig } from '../config.ts'
 import { LINE_BREAK } from '../../core/text.ts'
+import { isPolicyCandidate, readRoutingSnapshot } from '../usage/routing-snapshot.ts'
+import type { StoredRow } from '../usage/routing-snapshot.ts'
 
 type ModelPolicy = { workers: Candidate[] }
 
@@ -110,7 +112,7 @@ function asksForMockup(body: string): boolean {
 }
 
 // 저장소 routing.pins 의 그 행. 설정이 없거나 깨졌거나 꼴이 틀리면 고정이 없는 것으로 본다.
-function routingPin(repo: string, row: string) {
+export function routingPin(repo: string, row: string) {
   let raw: unknown
   try {
     raw = loadConfig(repo).routing?.pins
@@ -131,7 +133,11 @@ export function matchesRoutingPin(text: string, repo: string): boolean {
   return !!pin && sameWorker(selection, pin)
 }
 
-export function selectionVerdict(text: string, repo: string, options: { launch?: boolean; table?: string; retry?: boolean; continuation?: boolean } = {}): string[] {
+export function computedDefault(repo: string, row: string, policy = readRoutingSnapshot()?.rows.find((entry) => entry.id === row)) {
+  return !routingPin(repo, row) && isPolicyCandidate(policy?.default_candidate) ? policy.default_candidate : null
+}
+
+export function selectionVerdict(text: string, repo: string, options: { launch?: boolean; table?: string; retry?: boolean; continuation?: boolean; policyRow?: StoredRow | null } = {}): string[] {
   const choices = selectionsOf(text)
   if (!choices.length) return ['`worker 선택:` 줄이 없다']
   const selection = choices[0]
@@ -169,8 +175,12 @@ export function selectionVerdict(text: string, repo: string, options: { launch?:
       if (asksForMockup(body)) errors.push('화면 시안을 만드는 일은 `ui-design` 행을 고른다. 다른 행을 쓸 이유가 있으면 ' + outside)
     }
     if (!policy.workers.length) errors.push(`행 ${selection.row} 의 worker 를 읽지 못했다`)
-    else if (!policy.workers.some((w) => sameWorker(selection, w)) && !selection.outsideReason && !matchesRoutingPin(text, repo)) {
-      errors.push(`행 ${selection.row} 의 worker: ${policy.workers.map(describe).join(' / ')}. 다른 worker 면 ${outside}`)
+    else {
+      const current = options.policyRow === null ? null : computedDefault(repo, selection.row!, options.policyRow)
+      const allowed = current ? [...policy.workers, current] : policy.workers
+      if (!policy.workers.some((w) => sameWorker(selection, w)) && !(current && sameCandidate(selection, current)) && !selection.outsideReason && !matchesRoutingPin(text, repo)) {
+        errors.push(`행 ${selection.row} 의 worker: ${allowed.map(describe).join(' / ')}. 다른 worker 면 ${outside}`)
+      }
     }
   }
   return errors

@@ -17,10 +17,7 @@ const SAMPLES = {
   ...SHARED_SAMPLES,
   routing: {
     ...SHARED_SAMPLES.routing,
-    challengers: {
-      good: [null, {}, { design: [] }, { design: [{ agent: 'codex', model: 'gpt-6.3-astra' }] }],
-      bad: [[], { design: 'codex' }, { design: [{ agent: 'codex' }] }, { design: [{ agent: 'codex', model: 'gpt-6.3-astra', effort: 3 }] }],
-    },
+    challengers: { good: [null, [], { design: true }], bad: [] },
     pins: {
       good: [{}, { 'ui-design': { agent: ' codex ', model: ' gpt-6.3-astra ', effort: ' high ' } }],
       bad: [
@@ -84,7 +81,7 @@ describe('키 목록 대조', () => {
 })
 
 describe('키별 표본', () => {
-  const legacyKeys = ['routing.usage_boost', 'queue.skipped_is_missing', 'queue.hold_check', 'pipeline.ready_slots', 'worker.prefer_provider']
+  const legacyKeys = ['routing.usage_boost', 'routing.challengers', 'queue.skipped_is_missing', 'queue.hold_check', 'pipeline.ready_slots', 'worker.prefer_provider']
   for (const [section, keys] of Object.entries(SAMPLES)) {
     for (const [key, sample] of Object.entries(keys)) {
       test(`${section}.${key}`, () => {

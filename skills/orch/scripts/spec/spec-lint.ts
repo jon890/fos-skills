@@ -93,7 +93,7 @@
 //                 Codex worker 는 ssh 가 권한 거부로 막혀 코디네이터가 대신 조회해야 했다. claude 로 고르라고 알린다.
 //                 --active 로만 넘긴 지시서는 보지 않는다. 막을 발견이며 launch-worker 의 --lint-ack 으로 넘기지 못한다
 //     추천        고른 후보가 공통 순위의 공동 1등에 들지 않으면 추천 후보와 선택 이유를 안내한다.
-//                 orch routing recommend 를 5초 안에 실행해 등록 저장소의 최근 4주 추천을 읽는다. 같은 행은 한 번 조회한다.
+//                 머신 스냅샷의 행별 공동 1등을 읽는다.
 //                 --recommended 의 단일 후보(JSON 의 {agent, model, effort})나 none 을 받으면 다시 계산하지 않는다.
 //                 launch-worker 는 미리 계산한 공동 1등을 전달한다. 조회 실패, 시간 초과, 원격 띄우기와 --active 에서는 안내를 생략한다.
 //                 경고이며 띄우기나 종료 코드에 영향을 주지 않는다.
@@ -198,8 +198,8 @@
 //
 // 모듈로 부르기: lintSpecs 가 발견 목록(Finding: 종류, 막는지, 파일, 줄, 글)을 돌려준다. CLI 는 그 목록을 renderFinding 과
 // lintSummary 로 위 꼴대로 그리기만 한다. launch-worker 는 글을 다시 읽지 않고 이 목록의 종류로 거부를 정한다.
-// 「추천」 의 1등 조회는 recommend 인자로 받는다. liveRecommend 는 실시간 추천을 시간 제한 안에서 조회하고,
-// fixedRecommend 는 정해 둔 값(--recommended, launch-worker 가 미리 계산한 1등, 테스트)을 돌려준다.
+// 「추천」 의 1등 조회는 recommend 인자로 받는다. liveRecommend 는 머신 스냅샷을 읽고,
+// fixedRecommend 는 정해 둔 값(--recommended, launch-worker 가 읽은 1등, 테스트)을 돌려준다.
 
 import { confirmProblem, splitLines } from '../lib/spec/spec-confirm.ts'
 import { duplicateRuleHeads } from './sync-common.ts'
@@ -246,11 +246,10 @@ import {
   selectionsOf,
 } from '../lib/spec/spec.ts'
 import { bundleRoot } from '../lib/bundle.ts'
-import { modelPolicies, riskyGrokChoice, selectionVerdict } from '../lib/spec/selection.ts'
+import { computedDefault, modelPolicies, riskyGrokChoice, routingPin, selectionVerdict } from '../lib/spec/selection.ts'
 import { readSelectionTable } from '../lib/accounts/limit-table.ts'
-import { topFor } from '../lib/usage/dashboard-data.ts'
 import { canonicalEffort, canonicalModel, sameCandidate } from '../core/model-names.ts'
-import { routingChallengers } from '../lib/usage/routing-challengers.ts'
+import { readRoutingSnapshot, snapshotTop } from '../lib/usage/routing-snapshot.ts'
 import { workerName } from '../core/routing-score.ts'
 import type { Worker } from '../core/routing-candidates.ts'
 import { short } from '../lib/output.ts'
@@ -999,14 +998,9 @@ function bodyPathWarnings(repo: Repo, line: string): string[] {
 
 export type Recommend = (repo: string, row: string) => Worker[]
 
-// 조회를 5초로 제한하고 같은 저장소와 행의 결과를 재사용한다.
 export function liveRecommend(): Recommend {
-  const tops = new Map<string, Worker[]>()
-  return (repo, row) => {
-    const key = `${repo}\t${row}`
-    if (!tops.has(key)) tops.set(key, topFor(repo, row))
-    return tops.get(key)!
-  }
+  const snapshot = readRoutingSnapshot()
+  return (_, row) => snapshotTop(snapshot?.rows.find((entry) => entry.id === row))
 }
 
 export function fixedRecommend(top: Worker[] | Worker | null): Recommend {
@@ -1017,6 +1011,7 @@ function recommendWarnings(spec: Spec, repo: string, recommend: Recommend): Draf
   const [selection] = selectionsOf(spec.text)
   if (!selection?.row || !selection.agent || !selection.model) return []
   const row = selection.row
+  if (routingPin(repo, row)) return []
   const tops = recommend(repo, row)
   if (!tops.length || tops.some((worker) => sameCandidate(selection, worker))) return []
   let table: string
@@ -1025,7 +1020,8 @@ function recommendWarnings(spec: Spec, repo: string, recommend: Recommend): Draf
   } catch {
     return []
   }
-  const allowed = [...(modelPolicies(table).get(row)?.workers ?? []), ...routingChallengers(row)]
+  const current = computedDefault(repo, row)
+  const allowed = [...(modelPolicies(table).get(row)?.workers ?? []), ...(current ? [current] : [])]
   const suggested = tops.filter((top) => allowed.some((worker) => sameCandidate(worker, top)))
   if (!suggested.length) return []
   const names = suggested.map((worker) => `\`${workerName(worker)}\``).join(', ')

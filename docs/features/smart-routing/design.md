@@ -26,7 +26,7 @@ PR 1 은 기록을 보강하고 비용 계산을 만든다. PR 2 는 그 계산�
 | REQ16 | `orch routing recommend --row <행>` 이 PR 2 의 후보 값에 PR 3 의 점수와 판정을 붙여 한 줄씩 낸다 |
 | REQ17 | 점수 계산(`core/routing-score.ts`)이 품질 하한을 넘은 후보만 DECISION21 의 합으로 줄 세운다 |
 | REQ18 | 같은 계산이 순위를 받지 못한 후보에 DECISION17 의 판정 하나를 붙여 함께 낸다 |
-| REQ19 | `spec-lint` 의 선택 검사가 같은 점수 계산을 불러, 고른 후보가 한도가 남은 1등이 아니면 경고 한 줄을 낸다 |
+| REQ19 | `spec-lint` 의 선택 검사가 하루 스냅샷을 읽어 고른 후보가 공동 1위에 없으면 경고 한 줄을 낸다 |
 | REQ20 | 띄울 때 지시서의 `worker.reason` 과 그때의 1등 후보를 띄우기 이력에 남기고, 실측 기록이 dispatch 마다 옮긴다 |
 | REQ21 | 코디네이터 세션 판독(`lib/coordinator-tokens.ts`)이 저장소 주 checkout 에서 돈 에이전트 세션 가운데 Orca orchestration 명령을 쓴 세션의 턴 토큰을 기간별로 더한다 |
 
@@ -137,7 +137,7 @@ DECISION38 의 세션을 아래처럼 찾는다(2026-12-11 이 맥 실측).
 | 1 | `dispatches[].accounts` | 이어 띄우기로 계정이 바뀐 시각 목록 `[{at, account}]`. 바뀌지 않았으면 빈 목록 |
 | 2 | `events` | `{ready_at, questions: [{at, answered_at}], ci: [{at, conclusion}]}`. 읽지 못한 묶음은 `null` |
 | 2 | `minutes_waiting_user_to_end` | 첫 띄우기부터 머지나 닫힘까지 질문이 답을 기다린 시간. 겹친 구간은 한 번만 센다 |
-| 3 | `dispatches[].reason`, `dispatches[].recommended` | 지시서의 `worker.reason`, 띄울 때 한도가 남은 1등 후보 `{agent, model, effort}` 또는 `null` |
+| 3 | `dispatches[].reason`, `dispatches[].recommended` | 지시서의 `worker.reason`, 띄울 때 하루 스냅샷의 첫 공동 1위 후보 `{agent, model, effort}` 또는 `null` |
 
 머지까지 걸린 시간(DECISION37)은 기록에 따로 두지 않고 읽을 때 계산한다. 끝난 시각에서 첫 dispatch 의 `at` 을 빼고 `minutes_waiting_user_to_end` 를 뺀다. 이 칸이 없는 옛 기록은 `minutes_waiting_user` 를 빼고, 그것도 없으면 빼지 않는다. 새 기록에서 이 칸이 `null` 이면(답이 없는 질문) 그 PR 의 시간은 "기록 없음" 이고 시간 중앙값에서 빠진다.
 

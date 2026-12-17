@@ -12,7 +12,7 @@ import { autoStepNumberOf, boardIdOf, prRowOf, selectionsOf } from '../spec/spec
 import { git } from '../git.ts'
 import { launchHistory, recordHistory, type DocumentVersion, type HistoricalDocument, type LaunchHistory } from './launch-history.ts'
 import { launchesAt, readLaunch } from './launched.ts'
-import type { RoutingAllocation } from '../usage/routing-challengers.ts'
+import type { RoutingAllocation } from '../usage/routing-allocation.ts'
 
 export const INPUT_SIZE_VERSION = 1
 export type SizeBucket = 'small' | 'medium' | 'large'

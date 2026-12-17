@@ -43,7 +43,7 @@ test('모든 키에 설명과 기본값이 있고, 하위 키 설명은 아는 �
 
 test('옛 설정은 활성 키 목록과 참고 파일에서 빠진다', () => {
   const active = new Set(activeKeys().map(({ section, key }) => `${section}.${key}`))
-  for (const legacy of ['queue.skipped_is_missing', 'pipeline.ready_slots', 'pipeline.enabled', 'routing.usage_boost', 'heavy.slots']) assert.ok(!active.has(legacy), legacy)
+  for (const legacy of ['queue.skipped_is_missing', 'pipeline.ready_slots', 'pipeline.enabled', 'routing.usage_boost', 'routing.challengers', 'heavy.slots']) assert.ok(!active.has(legacy), legacy)
   for (const kept of ['queue.method', 'board.steps', 'heavy.weights', 'pipeline.tick_sec']) assert.ok(active.has(kept), kept)
 })
 

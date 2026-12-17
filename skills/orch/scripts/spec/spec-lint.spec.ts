@@ -1,7 +1,7 @@
 // spec-lint.ts 를 저장소와 지시서 파일로 본다. 프로세스를 띄우지 않는다.
 //   main 과 lintSpecs 를 같은 프로세스에서 부른다. 제품 코드가 부르는 git 은 메모리 가짜(modules/testkit/git-memory.ts)가 답한다.
 //     저장소 파일은 디스크에 쓰고 색인과 커밋, 참조는 가짜에 둔다. 다른 명령은 거절하고 기록해, 몰래 띄우지 않았는지 본다.
-//   추천 1등은 기본적으로 고정값을 쓰고 실시간 조회도 임시 저장소에서 확인한다.
+//   추천 1등은 고정값(없음)으로 둔다. 실제 조회는 머신 스냅샷 표본으로 검증한다.
 //   짧은 출력(ORCH_OUTPUT=short)은 in-process.ts 의 inProcess 로 진입 신호를 다시 읽혀 본다.
 //   진입점(bin/orch.ts)이 `orch spec lint` 를 spec-lint.ts 로 푸는지 함수로 본다.
 
@@ -2197,43 +2197,40 @@ test('추천: 같은 계열에서 한 세대 이전 모델을 고르면 이유�
   assert.match(r.stdout, /1등은 `codex gpt-6\.2-sol medium`.*고른 `codex gpt-6\.1-sol medium`/)
 })
 
-test('추천: 최근 4주 기록에서 더 빠른 행 후보 밖 모델이 있어도 행 안의 1등을 권한다', async () => {
-  const root = join(tmp, 'records')
-  const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString()
-  const sol = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }
-  const tokens = { input: 1_000_000, output: 0, cache_read: 0, cache_write: 0 }
-  const sonnet = { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' }
-  const record = (pr: number, worker: typeof sol, hours: number) => ({
-    version: 1,
-    recorded_at: ago(pr),
-    repo: 'test/a',
-    pr,
-    branch: `f/${pr}`,
-    outcome: 'merged',
-    merged_at: ago(pr),
-    closed_at: null,
-    task_row: 'impl-planned',
-    tokens_reader: 2,
-    input_size: { bucket: 'small' },
-    ci_failures: 0,
-    redispatched: false,
-    human_questions: 0,
-    follow_up: { state: 'complete', prs: [] },
-    tokens_source: 'session',
-    tokens,
-    minutes_waiting_user_to_end: 0,
-    dispatches: [{ dispatch: `d${pr}`, at: ago(pr + hours), agent: worker.agent, effective: worker, opened_pr: true, tokens }],
-  })
-  const rows = [1, 2, 3, 4, 5, 6].flatMap((pr) => [record(pr, sol, 2), record(pr + 6, sonnet, 1)])
-  write(join(root, '.orch', 'state', 'routing-log.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n')
+test('추천: 매일 저장된 순위를 사용하고 바뀐 기본 후보만 지시서에서 허용한다', () => {
+  const machine = join(tmp, 'recommend-machine')
+  const defaultWorker = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high' }
+  const outside = { agent: 'claude', model: 'claude-opus-5-5', effort: 'high' }
+  const extra = { ORCH_MACHINE_DIR: machine }
   write(
-    join(root, '.orch', 'state', 'work-assignments.json'),
-    JSON.stringify([{ work_id: 'started', task_row: 'impl-planned', first_started_at: ago(1), input_size: { bucket: 'small' }, tasks: [], dispatches: [] }]),
+    join(machine, 'routing-policy.json'),
+    JSON.stringify({
+      recalculated_at: Date.now(),
+      catalog: [defaultWorker, outside],
+      rows: [
+        {
+          id: 'impl-planned',
+          default_candidate: defaultWorker,
+          candidates: [
+            { ...defaultWorker, rank: 1, ratio: 0.95 },
+            { ...outside, rank: null, ratio: 0.05 },
+          ],
+        },
+      ],
+    }),
   )
   const file = spec('recommend-live', '보드 항목 없음: 테스트')
-  const r = runInProcess(['--repo', repo, file], { ORCH_DASHBOARD_REPOS: root, ORCH_MACHINE_DIR: join(tmp, 'empty-machine') }, liveRecommend())
+  const lookup = withEnv(extra, liveRecommend)
+  const original = readFileSync(file, 'utf8')
+  const r = runInProcess(['--repo', repo, file], extra, lookup)
   assert.equal(r.code, 0, r.stdout + r.stderr)
-  assert.match(r.stdout, /추천: 행 impl-planned 의 1등은 `codex gpt-6\.2-sol medium`/)
+  assert.match(r.stdout, /추천: 행 impl-planned 의 1등은 `codex gpt-6\.2-sol high`/)
+  write(file, original.replace('gpt-6.1-sol', 'gpt-6.2-sol').replace('effort `medium`', 'effort `high`'))
+  const allowed = runInProcess(['--repo', repo, file], extra, lookup)
+  assert.equal(allowed.code, 0, allowed.stdout + allowed.stderr)
+  assert.doesNotMatch(allowed.stdout, /추천:/)
+  write(file, readFileSync(file, 'utf8').replace('`codex` `gpt-6.2-sol`', '`claude` `claude-opus-5-5`'))
+  assert.match(runInProcess(['--repo', repo, file], extra, lookup).stdout, /후보 밖/)
 })
 
 test('추천: --recommended 를 읽지 못하면 사용법 오류로 끝내지 않고 추천 검사만 건너뛴다', () => {
@@ -2279,18 +2276,16 @@ describe('발견 목록(lintSpecs)', () => {
 
 describe('공동 1등 읽기', () => {
   const first = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }
-  const challenger = { ...first, effort: 'high' }
-
-  test('공동 1등이면 안내를 생략하고 다른 선택에는 승인 후보를 포함한 공동 1등을 알린다', () => {
+  const second = { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'high' }
+  test('표에서 허용한 공동 1등 가운데 하나를 고르면 안내를 생략한다', () => {
     const file = spec('recommend-joint', '보드 항목 없음: 테스트')
-    const old = readFileSync(file, 'utf8')
-    const lookup = fixedRecommend([first, challenger])
+    const old = readFileSync(file, 'utf8').replace('impl-planned', 'review')
+    write(file, old)
+    const lookup = fixedRecommend([first, second])
     const prior = runInProcess(['--repo', repo, file], undefined, lookup)
     assert.equal(prior.code, 0, prior.stdout + prior.stderr)
-    assert.match(prior.stdout, /공동 1등.*gpt-6\.2-sol medium.*gpt-6\.2-sol high/)
+    assert.match(prior.stdout, /공동 1등.*gpt-6\.2-sol medium.*claude-sonnet-5-5 high/)
     write(file, old.replace('gpt-6.1-sol', 'gpt-6.2-sol'))
-    assert.doesNotMatch(runInProcess(['--repo', repo, file], undefined, lookup).stdout, /추천:/)
-    write(file, readFileSync(file, 'utf8').replace('effort `medium`', 'effort `high`') + ' 후보 밖: 직접 선택.\n')
     assert.doesNotMatch(runInProcess(['--repo', repo, file], undefined, lookup).stdout, /추천:/)
   })
 })

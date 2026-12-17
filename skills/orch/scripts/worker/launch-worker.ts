@@ -76,7 +76,7 @@
 //        「보드」 발견은 --lint-ack 이 있어도 5 로 멈춘다. 넘기면 워크트리 이름으로 따로 항목이 생겨, 지시서 머리의 `보드 항목 id:`, `보드 항목: 새로`, `보드 항목 없음: <이유>` 가운데 하나로 고친다
 //        저장소 설정 worker.require_frontmatter 를 켠 뒤 처음 띄우는 줄 형식 지시서(spec-lint 의 「전환」 막을 발견)도 --lint-ack 으로 넘기지 못하고 5 다
 //        「원격」 발견도 --lint-ack 으로 넘기지 못하고 5 로 멈춘다.
-//        spec-lint 에 앞서 그 행의 공동 1등을 계산해 검사에 넘긴다. 원격 띄우기는 추천 안내를 생략한다.
+//        spec-lint 에 앞서 스냅샷에서 그 행의 공동 1등을 읽어 검사에 넘긴다. 원격 띄우기는 추천 안내를 생략한다.
 //        표시 순서의 첫 공동 1등과 worker.reason 을 띄우기 이력의 recommended, reason 에 남긴다(smart-routing REQ20).
 //        spec-lint 는 같은 프로세스에서 모듈로 부르고(spec/spec-lint.ts 의 lintSpecs) 발견 목록의 종류로 거부를 정한다. 출력 글을 다시 읽지 않는다.
 //        테스트는 main 의 네 번째 인자로 검사 함수를 바꿔 넣는다
@@ -221,7 +221,7 @@ import { closeTerminal, orca, orcaBin, repoRegistered, repoVisibility, repoVisib
 import { idleShellVerdict, orcaTerminals, type Holder, type ShellTerminal } from '../lib/cleanup/idle-shells.ts'
 import { holdersOf, REAL_HOST } from '../cleanup/steps/processes.ts'
 import { writeReviewLaunch } from '../lib/review/review-launch.ts'
-import { implementerOf } from '../lib/review/review-spec.ts'
+import { implementerOf, reviewerFor } from '../lib/review/review-spec.ts'
 import { github, jsonResult } from '../lib/github/port.ts'
 import { pathOf, requireMigrated } from '../lib/paths.ts'
 import { pidFileAlive } from '../lib/process.ts'
@@ -239,13 +239,17 @@ import { checkWorkerOrch } from '../lib/launch/worker-path.ts'
 import { reviewPrOfSpec, verifyTargetOfSpec } from '../lib/review/review.ts'
 import { assignedWorkId, claimAssignment, rememberAssignmentReceipt, settleAssignment, workAssignments, type AssignmentClaim } from '../lib/launch/work-assignment.ts'
 import { latestTerminal, launchHistory, recordHistory, specCounts } from '../lib/launch/launch-history.ts'
-import { candidateOverrideOf, matchesRoutingPin, modelPolicies, pinnedSelection, riskyWord, selectionVerdict } from '../lib/spec/selection.ts'
+import { candidateOverrideOf, modelPolicies, pinnedSelection, riskyWord, routingPin, selectionVerdict } from '../lib/spec/selection.ts'
 import { limitRowOf, readSelectionTable } from '../lib/accounts/limit-table.ts'
 import { launchLimits, type LimitReading } from '../lib/accounts/launch-limits.ts'
-import { topFor } from '../lib/usage/dashboard-data.ts'
+import { isPolicyCandidate, readRoutingSnapshot, snapshotTop } from '../lib/usage/routing-snapshot.ts'
+import type { PolicyCandidate } from '../lib/usage/routing-snapshot.ts'
+import { normalizePolicyCandidate } from '../lib/usage/routing-policy.ts'
+import type { StoredRow as RoutingPolicyRow } from '../lib/usage/routing-snapshot.ts'
+import { canonicalEffort, sameCandidate as samePolicyCandidate, sameWorker } from '../core/model-names.ts'
 import type { Worker } from '../core/routing-candidates.ts'
 import { recordLimitCycles } from '../lib/usage/limit-cycles.ts'
-import { challengerPolicy, type RoutingAllocation } from '../lib/usage/routing-challengers.ts'
+import { allocateRouting, type RoutingAllocation } from '../lib/usage/routing-allocation.ts'
 import { admitLaunch, deferLaunch, REPLAY_FROM, REPLAY_ID, REPLAY_RUN, START_CALL, START_FENCED, type LaunchRequest } from '../lib/launch/launch-queue.ts'
 import { resolveRepoArg } from '../lib/coordinator/main-coordinator.ts'
 import type { WorkerLease } from '../lib/machine/machine-capacity.ts'
@@ -799,20 +803,6 @@ function lintGate(a: Args, continuation: boolean, lint: SpecLint, allowFinishWai
   return { stop: null, acked: a.lintAck, deferFinish: false }
 }
 
-// 띄울 때의 1등(smart-routing REQ19, REQ20). 판정에서 이미 읽은 제공자의 한도만 다시 쓰고 새로 읽지 않는다.
-// 한도 판독은 동기로 오래 걸릴 수 있어(Orca 조회, Grok 사용량 조회) 판정에서 읽지 않은 제공자는 "한도 모름" 이다.
-// 조회 실패나 5초 초과는 공동 1등이 없는 경우와 같이 추천 안내를 생략한다.
-function launchTop(specPath: string, repo: string): Worker[] {
-  let text: string
-  try {
-    text = readFileSync(specPath, 'utf8')
-  } catch {
-    return []
-  }
-  const row = selectionsOf(text)[0]?.row
-  return row ? topFor(repo, row) : []
-}
-
 // 지시서의 worker.reason. 줄 형식 옛 지시서는 이유를 읽지 않고 null 이다(smart-routing 설계 「다른 기능의 규칙 변경」)
 function workerReason(text: string): string | null {
   const spec = readSpecFrontmatter(text)
@@ -839,14 +829,14 @@ export function fillSelectionDefaults(specPath: string, passthru: string[]): str
 
 // 지시서의 worker 선택 줄과 WORKER_ARGS 를 대조한다. 머리 주석의 「0」. 어긋나면 거부 문구, 맞으면 null 이다.
 // 지시서를 읽지 못하면 null 이다. 그 실패는 다음 단계의 spec-line 이 사용법 오류로 알린다.
-export function selectionReject(specPath: string, passthru: string[], repo: string, retry: boolean, continuation: boolean): string | null {
+export function selectionReject(specPath: string, passthru: string[], repo: string, retry: boolean, continuation: boolean, policyRow?: RoutingPolicyRow | null): string | null {
   let text: string
   try {
     text = readFileSync(specPath, 'utf8')
   } catch {
     return null
   }
-  const verdict = selectionVerdict(text, repo, { launch: true, retry, continuation })
+  const verdict = selectionVerdict(text, repo, { launch: true, retry, continuation, policyRow })
   const yaml = readSpecFrontmatter(text).format === 'frontmatter'
   if (verdict.length) return `${verdict.join('; ')}. 형식: ${yaml ? '프론트매터의 worker' : SELECTION_FORMAT}`
   const [selection] = selectionsOf(text)
@@ -893,34 +883,42 @@ function effectiveOf(output: string): Effective | null {
   }
 }
 
-export function reviewChallenger(repo: string, pr: number | null, row: string | null): (worker: Worker) => boolean {
-  if (pr === null) return () => false
+export function reviewImplementer(repo: string, pr: number | null): string | null {
+  if (pr === null) return null
   try {
     const view = jsonResult<{ headRefName: string }>(github().pulls.viewJson(pr, 'headRefName,url', { cwd: repo, repoFromCwd: true, timeoutMs: 10_000 }))
-    if (!view.ok || typeof view.data?.headRefName !== 'string') return () => false
+    if (!view.ok || typeof view.data?.headRefName !== 'string') return null
     const history = launchHistory(repo)
     const implementer = implementerOf(history, view.data.headRefName).found
     const execution = history.find((entry) => entry.dispatch === implementer?.dispatch)?.effective
-    if (!implementer || (execution?.model_unverified && !execution.agent)) return () => false
-    const allowed = modelPolicies(readSelectionTable()).get(row ?? '')?.workers ?? []
-    return (worker) => worker.agent !== implementer.agent && allowed.some((candidate) => sameCandidate(worker, { ...candidate, effort: candidate.effort === '기본' ? null : candidate.effort }))
+    if (!implementer || (execution?.model_unverified && !execution.agent)) return null
+    return implementer.agent
   } catch {
-    return () => false
+    return null
   }
 }
 
 // 원래 지시서는 그대로 두고 시작 인자 사본에서 후보를 비교한다. 최종 후보가 정해지면 인자를 바꾼다.
-export function decideSettings(specPath: string, passthru: string[], repo: string, opts: { retry: boolean; continuation: boolean; selected?: Candidate }): Decided {
+export function decideSettings(
+  specPath: string,
+  passthru: string[],
+  repo: string,
+  opts: { retry: boolean; continuation: boolean; selected?: Candidate; policyRow?: RoutingPolicyRow | null },
+): Decided {
   const warnings: string[] = []
   const notices: string[] = []
   const remote = remoteSelectorOf(passthru) !== null
   const result: Decided = { reject: null, warnings, notices, limitOverride: null, generation: null, accountsChanged: () => false, limitReadings: () => [], accountOf: () => null }
+  const routing = loadConfig(repo).routing ?? {}
+  for (const key of ['usage_boost', 'challengers']) {
+    if (Object.hasOwn(routing, key)) warnings.push(`routing.${key} 는 없어졌다. 저장소 설정에서 이 키를 지운다`)
+  }
   if (passthru.includes('--terminal')) return result
   function reject(text: string, code: number): Decided {
     return { ...result, reject: { text, code } }
   }
 
-  const rejected = selectionReject(specPath, passthru, repo, opts.retry, opts.continuation)
+  const rejected = selectionReject(specPath, passthru, repo, opts.retry, opts.continuation, opts.policyRow)
   if (rejected) return reject(rejected, 1)
   let text: string
   try {
@@ -931,9 +929,6 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
   const [selection] = selectionsOf(text)
   const requested = opts.selected ?? candidateOf(passthru)
   if (!selection) return result
-  if (Object.hasOwn(loadConfig(repo).routing ?? {}, 'usage_boost')) {
-    warnings.push('routing.usage_boost 는 없어졌다. 저장소 설정에서 이 키를 지운다')
-  }
   if (Object.hasOwn(loadConfig(repo).worker ?? {}, 'prefer_provider')) {
     warnings.push('worker.prefer_provider 는 없어졌다. 지시서의 worker 선택으로 띄운다. 저장소 설정에서 이 키를 지운다')
   }
@@ -1595,7 +1590,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
         .at(-1) ??
       null)
     : null
-  const priorSelection = terminalLaunch ?? retryLaunch
+  const priorSelection = terminalLaunch ?? retryLaunch ?? (a.continuedFrom ? readLaunch(retryRepo, a.continuedFrom) : null)
   const sameSpec = !!priorSelection && (!priorSelection.spec || realPath(priorSelection.spec) === realPath(a.spec))
   const sameSettings =
     !!priorSelection &&
@@ -1619,31 +1614,55 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   const selection = selectionsOf(requestText)[0]
   const requested = candidateOf(originalArgs)
   const pinned = pinnedSelection(requestText)
-  // routing.pins 와 같은 조합은 도전자 추첨만 건너뛴다. outside(pinned) 와 달리 세대 변경과 한도 대체는 그대로다.
-  const pinHeld = matchesRoutingPin(requestText, retryRepo)
+  const rowId = selection?.row ?? ''
+  const pin = routingPin(retryRepo, rowId)
+  const remoteSelector = remoteSelectorOf(passthru)
+  const local = remoteSelector
+    ? remoteSelector.option === '--environment' && remoteSelector.args[1] === 'local'
+    : !process.env.ORCA_PAIRING_CODE && (!process.env.ORCA_ENVIRONMENT || process.env.ORCA_ENVIRONMENT === 'local')
+  const routingSnapshot = local ? readRoutingSnapshot() : null
+  const policyRow = routingSnapshot?.rows.find((row) => row.id === rowId)
+  const table = readSelectionTable()
+  const tableCandidates = modelPolicies(table).get(rowId)?.workers ?? []
+  const current = policyRow?.default_candidate
+  const automaticChoice = tableCandidates.some((worker) => selection && sameWorker(selection, worker)) || (!pin && isPolicyCandidate(current) && samePolicyCandidate(requested, current))
   const continuing = !!(a.task || a.continuedFrom || reusedTerminal)
   const previous = a.continuedFrom || retryDispatch || (sameSpec ? terminalLaunch?.dispatch : null) || null
-  const baselineReason = reusedTerminal ? 'terminal_reused' : continuing ? 'continuation' : explicitSelection || pinned || pinHeld ? 'explicit_selection' : undefined
-  const policy = challengerPolicy(selection?.row ?? '', loadConfig(retryRepo).routing?.challengers, requested)
+  const direct = explicitSelection || pinned || !!pin || !automaticChoice
+  const baselineReason = continuing ? 'input_unverified' : direct ? 'explicit_selection' : !local || remoteSelector ? 'remote_account' : undefined
+  const mayDraw = !baselineReason && !!policyRow?.policy_version && Array.isArray(policyRow.candidates)
+
+  let firstRequested: Candidate | undefined
   const selectedFor = (allocation: RoutingAllocation | undefined) => {
-    if (!allocation || reusedTerminal || pinned || pinHeld) return undefined
-    if (explicitSelection && (!continuing || !sameCandidate(requested, allocation.default))) return undefined
+    if (!allocation || reusedTerminal) return undefined
+    if (!continuing && (direct || !local || remoteSelector)) return undefined
+    // 가중 배정의 default는 당시 행의 기본 후보라 최초 요청과 다를 수 있다.
+    const original = allocation.kind === 'weighted' ? (firstRequested ?? allocation.selected) : allocation.default
+    if (continuing && explicitSelection && !sameCandidate(requested, original)) return undefined
     return allocation.selected
   }
   let saved: RoutingAllocation | undefined
   try {
     const key = continuing ? assignedWorkId(retryRepo, previous, a.task || null) : undefined
-    saved = workAssignments(retryRepo).find((row) =>
+    const work = workAssignments(retryRepo).find((row) =>
       continuing ? row.work_id === key : row.allocation && !sameCandidate(row.allocation.selected, requested) && resolve(realPath(retryRepo), row.spec) === realPath(a.spec),
-    )?.allocation
+    )
+    saved = work?.allocation
+    if (continuing && explicitSelection && saved?.kind === 'weighted' && work?.first_dispatch) {
+      const first =
+        priorSelection?.dispatch === work.first_dispatch
+          ? priorSelection
+          : (launchHistory(retryRepo).find((entry) => entry.dispatch === work.first_dispatch) ?? readLaunch(retryRepo, work.first_dispatch))
+      firstRequested = first?.effective?.requested
+    }
   } catch {
     // 실행할 때 최초 배정 기록의 오류를 알리고 기본 선택을 쓴다.
   }
   const savedSelection = selectedFor(saved)
-  const deferDecision = !a.preflight && ((!baselineReason && policy.candidates.length > 0) || (!!savedSelection && !sameCandidate(savedSelection, requested)))
+  const deferDecision = !a.preflight && (mayDraw || (!!savedSelection && !sameCandidate(savedSelection, requested)))
   const decide = (selected?: Candidate) => {
     passthru.splice(0, passthru.length, ...originalArgs)
-    return decideSettings(a.spec, passthru, retryRepo, { retry: !!a.task, continuation, selected })
+    return decideSettings(a.spec, passthru, retryRepo, { retry: !!a.task, continuation, selected, policyRow: policyRow ?? null })
   }
   const firstDecision = deferDecision ? null : decide(a.preflight ? selectedFor(saved) : undefined)
   let decided = firstDecision
@@ -1659,16 +1678,12 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   // 이미 거부할 상황이면 계정 전환 때문에 이전 한도를 읽은 것인지 바로 확인한다.
   if (decided?.reject && !decided.accountsChanged()) return reportDecision(decided)!
   if (deferDecision && !reusedTerminal) {
-    const rejected = selectionReject(a.spec, originalArgs, retryRepo, !!a.task, continuation)
+    const rejected = selectionReject(a.spec, originalArgs, retryRepo, !!a.task, continuation, policyRow ?? null)
     if (rejected) {
       err(`거부: ${rejected}`)
       return 1
     }
   }
-  const remoteSelector = remoteSelectorOf(passthru)
-  const local = remoteSelector
-    ? remoteSelector.option === '--environment' && remoteSelector.args[1] === 'local'
-    : !process.env.ORCA_PAIRING_CODE && (!process.env.ORCA_ENVIRONMENT || process.env.ORCA_ENVIRONMENT === 'local')
   const projectDirs = a.worktree ? [retryRepo, a.worktree.replace(/^path:/, '')] : [retryRepo]
   if (decided && !decided.reject && !launchEnvironmentReady(passthru, remoteSelector, projectDirs)) {
     reportDecision(decided)
@@ -1676,7 +1691,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   }
   if (passthru.includes('--terminal')) {
     const text = readFileSync(a.spec, 'utf8')
-    const rejected = selectionVerdict(text, retryRepo, { launch: true, retry: true, continuation })
+    const rejected = selectionVerdict(text, retryRepo, { launch: true, retry: true, continuation, policyRow: policyRow ?? null })
     if (rejected.length) throw new Stop(rejected.join('; '), 1)
   }
   if (!requireMigrated(a.repo || a.worktree.replace(/^path:/, ''), 'launch-worker', null)) return 2
@@ -1693,8 +1708,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     return 1
   }
 
-  // 띄울 때의 1등(머리 주석의 「1-1」). 원격 띄우기는 계산하지 않는다
-  const recommendations = local ? launchTop(a.spec, retryRepo) : []
+  const recommendations = pin ? [] : snapshotTop(policyRow)
   const recommended = recommendations[0] ?? null
   const gate = lintGate(a, continuation, lint, local && !a.preflight, recommendations)
   if (gate.stop !== null) return gate.stop
@@ -1856,9 +1870,19 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   let started = false
   try {
     if (branch && (!reusedTerminal || previous)) {
-      const reviewRow = reviewPr !== null || selection?.row === 'review' || selection?.row === 'security-review'
-      const reviewEligible = !baselineReason && policy.candidates.length && reviewRow ? reviewChallenger(repo, reviewPr, selection?.row ?? null) : null
+      const reviewRow = reviewPr !== null || rowId === 'review' || rowId === 'security-review'
+      const implementer = mayDraw && reviewRow ? reviewImplementer(repo, reviewPr) : null
       const risky = riskyWord(specText)
+      const eligible = (worker: PolicyCandidate) => !(risky && worker.agent === 'grok') && (!reviewRow || (implementer !== null && worker.agent !== implementer))
+      const fallback = (): PolicyCandidate | null => {
+        const worker = reviewRow && implementer ? reviewerFor(implementer, table) : tableCandidates.find((candidate) => candidate.agent !== 'grok')
+        if (!worker) return null
+        if (worker.agent === 'codex') {
+          // 카탈로그는 같은 계열과 effort에서 실행 가능한 최신 Codex 조합을 하나만 담는다.
+          return routingSnapshot?.catalog.find((candidate) => sameWorker({ ...worker, effort: canonicalEffort(worker.effort) }, candidate)) ?? null
+        }
+        return normalizePolicyCandidate(worker, [])
+      }
       try {
         const claimed = await claimAssignment(
           repo,
@@ -1873,9 +1897,13 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
             at: new Date().toISOString(),
           },
           (input) =>
-            policy.select({
-              reason: baselineReason ?? (!input.bucket ? 'input_unverified' : undefined),
-              eligible: (worker) => !(risky && worker.agent === 'grok') && (!reviewEligible || reviewEligible(worker)),
+            allocateRouting({
+              requested,
+              snapshot: routingSnapshot,
+              row: policyRow,
+              skip: baselineReason ?? (!input.bucket ? 'input_unverified' : undefined),
+              eligible,
+              fallback,
               random,
             }),
         )
@@ -2077,7 +2105,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       if (result.code === 0 && (candidateOverride || generation || (selected && !sameCandidate(selected, requested)))) {
         const effective = effectiveOf(result.stdout)
         out(
-          `LAUNCH-EFFECTIVE ${JSON.stringify({ ...(limitOverride && allocation?.kind !== 'challenger' ? candidateOf(passthru) : {}), ...effective, ...(candidateOverride ? { candidateOverride } : {}), ...(generation ? { generation } : {}) })}`,
+          `LAUNCH-EFFECTIVE ${JSON.stringify({ ...(limitOverride && allocation?.kind !== 'challenger' && allocation?.kind !== 'weighted' ? candidateOf(passthru) : {}), ...effective, ...(candidateOverride ? { candidateOverride } : {}), ...(generation ? { generation } : {}) })}`,
         )
       } else if (short() && result.code === 0) out(`LAUNCH-EFFECTIVE ${jget(result.stdout, 'launch.effective') || '-'}`)
       // 실패한 시작의 receipt(failedStage, 남은 자원, request id)는 다시 불러 볼 수 없다. 다시 부르면 Task 가 하나 더 생긴다.

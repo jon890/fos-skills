@@ -188,42 +188,20 @@ describe('spec-lint 검사', () => {
     lintWith(code === 1 ? [blocking('겹침', '담당 경로가 겹친다', 3)] : [], code === 2)
   }
 
-  test('계정 한도로 다른 모델이 실행돼도 공동 1등을 검사에 넘기고 첫 후보를 이력에 기록한다', async () => {
+  test('한도 대체 전 스냅샷의 공동 1위를 검사에 넘기고 첫 후보를 이력에 기록한다', async () => {
     fakeLint(0)
-    const records = join(tmp, 'records')
-    const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString()
     const codex = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }
     const challenger = { ...codex, effort: 'high' }
-    const tokens = { input: 1_000_000, output: 0, cache_read: 0, cache_write: 0 }
-    mkdirSync(join(records, '.orch', 'state'), { recursive: true })
-    const record = (pr: number, worker: typeof codex, hours: number) => ({
-      version: 1,
-      recorded_at: ago(pr),
-      repo: 'test/a',
-      pr,
-      branch: `f/${pr}`,
-      outcome: 'merged',
-      merged_at: ago(pr),
-      closed_at: null,
-      task_row: 'impl-planned',
-      input_size: { bucket: 'small' },
-      ci_failures: 0,
-      redispatched: false,
-      human_questions: 0,
-      follow_up: { state: 'complete', prs: [] },
-      tokens_reader: 2,
-      tokens_source: 'session',
-      tokens,
-      minutes_waiting_user_to_end: 0,
-      dispatches: [{ dispatch: `d${pr}`, at: ago(pr + hours), agent: 'codex', effective: worker, opened_pr: true, tokens }],
-    })
-    const rows = [1, 2, 3, 4, 5, 6].flatMap((pr) => [record(pr, codex, 2), record(pr + 6, challenger, 2)])
-    writeFileSync(join(records, '.orch', 'state', 'routing-log.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n')
+    const catalog = [challenger, codex]
+    mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
     writeFileSync(
-      join(records, '.orch', 'state', 'work-assignments.json'),
-      JSON.stringify([{ work_id: 'started', task_row: 'impl-planned', first_started_at: ago(1), input_size: { bucket: 'small' }, tasks: [], dispatches: [] }]),
+      join(env.ORCH_MACHINE_DIR!, 'routing-policy.json'),
+      JSON.stringify({
+        recalculated_at: 1,
+        catalog,
+        rows: [{ id: 'impl-planned', candidates: catalog.map((worker) => ({ ...worker, rank: 1, ratio: 0.5 })) }],
+      }),
     )
-    env.ORCH_DASHBOARD_REPOS = records
     writeFileSync(spec, '# 일\n허락: push\nworker 선택: `codex` `gpt-6.2-sol` effort `medium`. 행: impl-planned. 이유: 계획 반영.\n')
     env.ORCH_SYSTEM_CODEX_HOME = join(tmp, 'codex-home')
     codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 100)
