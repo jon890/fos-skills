@@ -142,6 +142,11 @@ function splitSegments(command: string): string[] {
     const char = command[i]
     if (quote) {
       if (char === '\\' && quote === '"' && i + 1 < command.length) {
+        // 큰따옴표 안의 \<줄바꿈> 도 지운다. 경로가 두 줄로 나뉘어 있어도 한 인자로 본다.
+        if (command[i + 1] === '\n') {
+          i += 2
+          continue
+        }
         current += command.slice(i, i + 2)
         i += 2
         continue
@@ -149,6 +154,10 @@ function splitSegments(command: string): string[] {
       if (char === quote) quote = ''
       current += char
       i += 1
+      continue
+    }
+    if (char === '\\' && command[i + 1] === '\n') {
+      i += 2
       continue
     }
     if (char === '\\' && i + 1 < command.length) {

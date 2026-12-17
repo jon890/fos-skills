@@ -144,6 +144,15 @@ describe('block-worktree-path', () => {
     }
   })
 
+  test('역슬래시로 이은 다음 줄의 경로를 자리와 비교한다', async () => {
+    const repo = makeRepo(true)
+    const allowed = slot(repo)
+    const outside = join(repo, 'outside')
+    assert.equal(await outcome({ cwd: repo, tool_input: { command: `git worktree add \\\n${allowed}` } }, repo), null)
+    const output = await outcome({ cwd: repo, tool_input: { command: `git worktree add \\\n${outside}` } }, repo)
+    assert.equal(denied(output), true)
+  })
+
   test('here-document 다음의 git worktree 는 자리 밖이면 거부한다', async () => {
     const repo = makeRepo(true)
     for (const command of ["cat <<'EOF'\nbody\nEOF\ngit worktree add outside", "cat <<'EOF'; git worktree add outside\nbody\nEOF"]) {
