@@ -17,7 +17,7 @@ const judge = (rows: Partial<BotReviewData>) => judgeTrustedBotReviews(HEAD, { r
 test('일반 댓글 ID 는 차단 배지 하나가 든 봇 댓글에만 적용한다', () => {
   const first = { id: 'IC_first', author: BOT, body: '![P2 Badge] 지적', createdAt: REVIEWED_AT }
   const multi = { ...first, id: 'IC_multi', body: '![P1 Badge] 첫 지적\n![P2 Badge] 둘째 지적' }
-  const data = { comments: [receipt(HEAD), first], reviews: [], reviewThreads: [], commits: [OLD, HEAD] }
+  const data = { comments: [receipt(HEAD, REVIEWED_AT, 'Reviewed the latest diff.'), first], reviews: [], reviewThreads: [], commits: [OLD, HEAD] }
   assert.equal(judgeTrustedBotReviews(HEAD, data, trustedBots!).ok, false)
   const { allowed, missing } = declinedFindingIds(data, trustedBots!, [first.id])
   assert.deepEqual(missing, [])
@@ -432,7 +432,8 @@ test('막는 지적이 오는 곳마다 같은 커밋의 뒤 영수증으로는 
     '변경 요청': { reviews: [{ author: BOT, state: 'CHANGES_REQUESTED', submittedAt: REVIEWED_AT, body: '', commit: null }] },
   }
   for (const [name, rows] of Object.entries(unknown)) {
-    assert.equal(judge({ ...rows, comments: [...(rows.comments ?? []), fixed] }).ok, false, name)
+    const judged = judge({ ...rows, comments: [...(rows.comments ?? []), fixed] })
+    assert.equal(judged.ok, name === '이슈 댓글 배지', name)
   }
   // P3 이하 배지는 막지 않는다
   assert.ok(judge({ comments: [{ author: BOT, createdAt: REVIEWED_AT, body: `${receipt(OLD).body}\n![P3 Badge] 제목` }] }).ok)
@@ -486,7 +487,24 @@ test('일반 댓글 blob 링크의 이전 커밋 지적(PR 1314, 1312)은 뒤 �
     { reviews: [], reviewThreads: [], comments: [{ author: BOT, createdAt: REVIEWED_AT, body: two }, receipt(HEAD_1314, REREVIEWED_AT)], commits: [FINDING_1314, HEAD_1314] },
     trustedBots!,
   )
-  assert.equal(unknown.ok, false)
+  // SHA 가 둘이면 커밋을 모른다. 새 지적이 없다는 지금 HEAD 영수증이면 그 일반 댓글은 막지 않는다
+  assert.equal(unknown.ok, true)
+})
+
+test('커밋 표식 없는 이전 일반 댓글은 새 지적이 없다는 현재 HEAD 영수증으로만 닫힌다', () => {
+  const finding = {
+    author: BOT,
+    createdAt: REVIEWED_AT,
+    body: '**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  자동 복구할 Run을 현재 저장소의 등록으로 제한하세요**',
+  }
+  const head = HEAD_1312
+  const rows = { reviews: [], reviewThreads: [], commits: [FINDING_1312, head] }
+  const closed = judgeTrustedBotReviews(head, { ...rows, comments: [finding, receipt(head, REREVIEWED_AT, "Didn't find any major issues. You're on a roll.")] }, trustedBots!)
+  assert.equal(closed.ok, true)
+  const quiet = judgeTrustedBotReviews(head, { ...rows, comments: [finding, receipt(head, REREVIEWED_AT, 'Reviewed the latest diff.')] }, trustedBots!)
+  assert.equal(quiet.ok, false)
+  const earlier = judgeTrustedBotReviews(head, { ...rows, comments: [finding, receipt(FINDING_1312, REREVIEWED_AT)] }, trustedBots!)
+  assert.equal(earlier.ok, false)
 })
 
 test('커밋을 모르는 지적과 blob 로 묶인 이전 지적은 미해결 스레드 없이 현재 HEAD 리뷰가 진행 중이면 그 결과를 기다린다', () => {
@@ -509,8 +527,7 @@ test('커밋을 모르는 지적과 blob 로 묶인 이전 지적은 미해결 �
     { reviews: [], reviewThreads: [], comments: [{ author: BOT, createdAt: REVIEWED_AT, body: '![P2 Badge] 제목' }, receipt(head, REREVIEWED_AT)], commits: [FINDING_1314, head] },
     trustedBots!,
   )
-  assert.equal(finished.ok, false)
-  assert.equal(finished.ok === false && finished.pending, undefined)
+  assert.equal(finished.ok, true)
   const onHead = judgeTrustedBotReviews(
     head,
     { reviews: [], reviewThreads: [], comments: [findingComment(head, 'skills/orch/scripts/worker/launch-worker.ts'), runningState(head)], commits: [FINDING_1314, head] },
