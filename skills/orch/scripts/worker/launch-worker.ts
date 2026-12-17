@@ -239,7 +239,7 @@ import { checkWorkerOrch } from '../lib/launch/worker-path.ts'
 import { reviewPrOfSpec, verifyTargetOfSpec } from '../lib/review/review.ts'
 import { assignedWorkId, claimAssignment, rememberAssignmentReceipt, settleAssignment, workAssignments, type AssignmentClaim } from '../lib/launch/work-assignment.ts'
 import { latestTerminal, launchHistory, recordHistory, specCounts } from '../lib/launch/launch-history.ts'
-import { candidateOverrideOf, modelPolicies, pinnedSelection, riskyWord, selectionVerdict } from '../lib/spec/selection.ts'
+import { candidateOverrideOf, matchesRoutingPin, modelPolicies, pinnedSelection, riskyWord, selectionVerdict } from '../lib/spec/selection.ts'
 import { limitRowOf, readSelectionTable } from '../lib/accounts/limit-table.ts'
 import { launchLimits, type LimitReading } from '../lib/accounts/launch-limits.ts'
 import { topFor } from '../lib/usage/dashboard-data.ts'
@@ -1619,12 +1619,14 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   const selection = selectionsOf(requestText)[0]
   const requested = candidateOf(originalArgs)
   const pinned = pinnedSelection(requestText)
+  // routing.pins 와 같은 조합은 도전자 추첨만 건너뛴다. outside(pinned) 와 달리 세대 변경과 한도 대체는 그대로다.
+  const pinHeld = matchesRoutingPin(requestText, retryRepo)
   const continuing = !!(a.task || a.continuedFrom || reusedTerminal)
   const previous = a.continuedFrom || retryDispatch || (sameSpec ? terminalLaunch?.dispatch : null) || null
-  const baselineReason = reusedTerminal ? 'terminal_reused' : continuing ? 'continuation' : explicitSelection || pinned ? 'explicit_selection' : undefined
+  const baselineReason = reusedTerminal ? 'terminal_reused' : continuing ? 'continuation' : explicitSelection || pinned || pinHeld ? 'explicit_selection' : undefined
   const policy = challengerPolicy(selection?.row ?? '', loadConfig(retryRepo).routing?.challengers, requested)
   const selectedFor = (allocation: RoutingAllocation | undefined) => {
-    if (!allocation || reusedTerminal || pinned) return undefined
+    if (!allocation || reusedTerminal || pinned || pinHeld) return undefined
     if (explicitSelection && (!continuing || !sameCandidate(requested, allocation.default))) return undefined
     return allocation.selected
   }

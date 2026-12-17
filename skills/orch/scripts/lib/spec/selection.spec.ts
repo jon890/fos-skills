@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach } from 'node:test'
 import { test } from '../../../tests/helpers/repo-path-test.ts'
-import { candidateOverrideOf, modelPolicies, modelRowIds, riskyGrokChoice, selectionVerdict } from './selection.ts'
+import { ROUTING_ROW_IDS } from '../../core/config-keys.ts'
+import { candidateOverrideOf, matchesRoutingPin, modelPolicies, modelRowIds, riskyGrokChoice, selectionVerdict } from './selection.ts'
 import { readLaunch, recordLaunch } from '../launch/launched.ts'
 
 let repo: string
@@ -59,6 +60,87 @@ test('리뷰는 제공자별 후보를 두고 나머지 행은 기본 후보가 
     assert.deepEqual(selectionVerdict(`${grok(row)} 후보 밖: 사용자 지정.`, repo), [], row)
     assert.equal(candidateOverrideOf(`${grok(row)} 후보 밖: 사용자 지정.`)?.agent, 'grok')
   }
+})
+
+const choose = (agent: string, model: string, effort: string, row: string) => `worker 선택: \`${agent}\` \`${model}\` effort \`${effort}\`. 행: ${row}. 이유: 테스트.`
+
+function writePins(pins: unknown): void {
+  mkdirSync(join(repo, '.orch'), { recursive: true })
+  writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ routing: { pins } }))
+}
+
+test('routing.pins 가 아는 행 id 는 모델 표의 행 id 와 순서가 같다', () => {
+  assert.deepEqual([...ROUTING_ROW_IDS], modelRowIds(source))
+})
+
+test('고정한 조합은 outside 없이 통과하고 표 후보와 다른 행의 조합은 그대로 outside 가 필요하다', () => {
+  writePins({ 'ui-design': { agent: ' codex ', model: ' gpt-6.3-astra ', effort: ' high ' } })
+  const pinned = choose('codex', 'gpt-6.3-astra', 'high', 'ui-design')
+  const yaml = [
+    '---',
+    'version: 1',
+    'kind: work',
+    'branch: feat/x',
+    'common: .orch/specs/spec-common.md',
+    'paths:',
+    '  - skills/orch/x.ts',
+    'worker:',
+    '  agent: codex',
+    '  model: gpt-6.3-astra',
+    '  effort: high',
+    '  row: ui-design',
+    '  reason: 화면을 설계한다',
+    'board:',
+    '  id: x',
+    'loop:',
+    '  spec: docs/features/x/spec.md',
+    '  stages: implementation 1/1',
+    'permissions: [push]',
+    '---',
+    '# 제목',
+    '',
+  ].join('\n')
+  assert.deepEqual(selectionVerdict(pinned, repo), [])
+  assert.equal(matchesRoutingPin(pinned, repo), true)
+  assert.deepEqual(selectionVerdict(yaml, repo), [])
+  assert.equal(matchesRoutingPin(yaml, repo), true)
+  assert.deepEqual(selectionVerdict(choose('claude', 'claude-opus-5-5', 'high', 'ui-design'), repo), [])
+  assert.equal(matchesRoutingPin(choose('claude', 'claude-opus-5-5', 'high', 'ui-design'), repo), false)
+  assert.deepEqual(selectionVerdict(choose('codex', 'gpt-6.2-astra', 'high', 'ui-design'), repo), [])
+  for (const text of [
+    choose('grok', 'grok-4.7', 'high', 'ui-design'),
+    choose('codex', 'gpt-6.3-astra', 'medium', 'ui-design'),
+    choose('codex', 'gpt-6.2-sol', 'high', 'ui-design'),
+    choose('codex', 'gpt-6.3-astra', 'high', 'design'),
+  ]) {
+    assert.match(selectionVerdict(text, repo).join('\n'), /후보 밖/, text)
+    assert.equal(matchesRoutingPin(text, repo), false, text)
+  }
+})
+
+test('고정 설정이 없거나 깨졌거나 꼴이 틀리면 고정이 없는 것과 같이 outside 를 요구한다', () => {
+  const pinned = choose('codex', 'gpt-6.3-astra', 'high', 'ui-design')
+  assert.match(selectionVerdict(pinned, repo).join('\n'), /후보 밖/)
+  mkdirSync(join(repo, '.orch'), { recursive: true })
+  writeFileSync(join(repo, '.orch', 'config.json'), '{')
+  assert.match(selectionVerdict(pinned, repo).join('\n'), /후보 밖/)
+  writePins(null)
+  assert.match(selectionVerdict(pinned, repo).join('\n'), /후보 밖/)
+  writePins({ 'no-such-row': { agent: 'codex', model: 'gpt-6.3-astra', effort: 'high' } })
+  assert.match(selectionVerdict(pinned, repo).join('\n'), /후보 밖/)
+  writePins({})
+  assert.match(selectionVerdict(pinned, repo).join('\n'), /후보 밖/)
+  assert.equal(matchesRoutingPin(pinned, repo), false)
+})
+
+test('시안에 맞는 행에 고정한 모델은 허용하고 다른 행에 고정한 모델은 행 검사도 받는다', () => {
+  const pin = { agent: 'codex', model: 'gpt-6.3-astra', effort: 'high' }
+  writePins({ 'ui-design': pin, 'impl-explore': pin })
+  const mockup = (row: string) => `# 화면 시안을 만든다\n${choose(pin.agent, pin.model, pin.effort, row)}\n`
+  assert.deepEqual(selectionVerdict(mockup('ui-design'), repo), [])
+  const findings = selectionVerdict(mockup('impl-explore'), repo)
+  assert.equal(findings.length, 1)
+  assert.match(findings[0], /화면 시안.*ui-design/)
 })
 
 test('화면 구성 설계와 화면 판정에는 각각 지정된 모델을 쓴다', () => {
