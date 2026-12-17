@@ -20,18 +20,34 @@
 // 묶음마다 읽기에 실패하면 그 묶음만 `확인 실패: <이유>` 한 줄이고 failed 가 true 다. 보드 파일을 읽지 못하면 보드 대기와 외부 대기가 함께 실패한다.
 // 예외: 지식 점검 묶음은 읽기에 실패해도 failed 를 세우지 않는다. 건수 줄 자리에 `확인 실패: <이유>` 를 두고 안내 두 줄은 그대로 낸다.
 // 지식 점검은 보고 전 대화 점검을 돕는 안내라, 이 묶음 때문에 세션 마무리의 종료 코드가 바뀌지 않게 하려는 것이다.
+//
+// 오늘 끝낸 일(doneTodaySection)은 REPORT_TITLES 에 넣지 않는다. session-wrapup.ts 가 [다른 Run의 남은 일] 뒤에 찍는다.
+// 지식 점검이 열린 PR 바로 다음이라는 기존 차례를 유지하고, 이 묶음의 읽기 실패가 종료 코드를 바꾸지 않게 하려는 것이다.
+// 오늘은 nightDate(한국 시간 06시 경계) 하루다. 지식 점검이 함께 보는 이 머신의 날짜는 쓰지 않는다. GitHub 를 부르지 않는다.
+//     보드     status 가 done 이고 stepAt 이 오늘인 항목의 id 와 제목. 파일 순서. stepAt 이 없거나 시각이 아니면 뺀다
+//     PR       queue/finish-<번호>.out 의 수정 시각이 오늘인 번호와, 그 번호가 merged-pr 이나 pr 에 있는 첫 항목의 제목.
+//              finish 파일이 하나도 없고 오늘 끝난 항목의 merged-pr 이 번호 하나뿐이면 그 번호를 넣는다.
+//              더 오래된 finish 파일이 있으면 그 번호는 다른 날 머지된 것이라 넣지 않는다
+//     요청     받은 요청에서 완료나 실패 이력의 마지막 시각이 오늘인 것. 줄은 `REQ<번호> 「제목」`. 거절은 넣지 않는다.
+//              닫는 이력이 없고 현재 상태가 완료나 실패이며 updated_at 이 오늘이면 그 시각을 쓴다
+//     차례는 보드, PR 번호 오름차순, 요청 번호 오름차순. 읽기 실패는 항목 뒤에 `확인 실패:` 줄을 더하고 failed 는 false 다.
 
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { PR_FIELDS, PR_LIMIT } from '../../../../extensions/work-board/bin/github.ts'
 import { mergeVerdict, parsePullRequests, sortPullRequests } from '../../../../extensions/work-board/hooks/register.js'
 import { externalWaitReasons } from '../../../../extensions/work-board/hooks/wait-reasons.js'
 import { isBoardPriority } from '../../../../modules/work-board/priority.ts'
 import { readBoardOrEmpty } from '../../../../modules/work-board/store.ts'
+import { prNumbers } from '../core/board-pr-stages.ts'
 import { boardPath } from '../lib/board/board-file.ts'
 import { approvalsFile } from '../lib/board/approvals.ts'
 import { boardApprovalReader } from '../lib/board-queries/board-approval-view.ts'
+import { readRequest, requestsDir, type RequestRecord } from '../lib/coordinator/requests.ts'
 import { github, jsonResult } from '../lib/github/port.ts'
+import { pathOf } from '../lib/paths.ts'
 import { feedbackRepos, pendingFeedback, type FeedbackRepo } from '../lib/records/feedback-loop.ts'
+import { nightDate } from '../lib/records/night-log.ts'
 import { KNOWLEDGE_CRITERIA, SOURCE_EXAMPLE, UNMOVED_PREFIX } from '../core/knowledge-harvest.ts'
 import { todayKnowledge, unmovedKnowledgeFilesOf } from '../lib/records/knowledge-harvest.ts'
 
@@ -145,4 +161,143 @@ function knowledgeSection(repo: string, deps: ReportDeps): ReportSection {
 // 묶음을 REPORT_TITLES 차례로 돌려준다. 예외를 던지지 않고 실패는 묶음 안에 담는다
 export async function readReport(repo: string, deps: ReportDeps = {}): Promise<ReportSection[]> {
   return [...boardSections(repo), await approvalSection(repo), feedbackSection(repo, deps), prSection(repo), knowledgeSection(repo, deps)]
+}
+
+export const DONE_TODAY_TITLE = '오늘 끝낸 일'
+const FINISH_OUT = /^finish-(\d+)\.out$/
+
+type DoneItem = Item & { stepAt?: unknown; pr?: unknown; 'merged-pr'?: unknown }
+type FinishFile = { number: number; mtime: Date }
+
+// 한국 시간 06시 경계의 오늘인지. 시각이 아니면 아니다
+function onNight(value: unknown, today: string): boolean {
+  const at = value instanceof Date ? value : typeof value === 'string' && value.trim() !== '' ? new Date(value) : null
+  return at !== null && !Number.isNaN(at.getTime()) && nightDate(at) === today
+}
+
+function doneLines(items: DoneItem[], today: string): string[] {
+  return items.filter((item) => item.status === 'done' && onNight(item.stepAt, today)).map((item) => oneLine(`${String(item.id ?? '-')} ${String(item.title || item.id || '')}`))
+}
+
+function titleOf(items: DoneItem[], number: number): string {
+  const text = String(number)
+  const item = items.find((one) => prNumbers(one['merged-pr']).has(text) || prNumbers(one.pr).has(text))
+  return item ? oneLine(String(item.title || item.id || '')) : ''
+}
+
+// 오늘 끝난 항목의 merged-pr 이 번호 하나뿐일 때의 그 번호. 아니면 null
+function soleMerged(item: DoneItem): number | null {
+  if (item.status !== 'done') return null
+  const numbers = [...prNumbers(item['merged-pr'])]
+  if (numbers.length !== 1) return null
+  const number = Number(numbers[0])
+  return Number.isSafeInteger(number) ? number : null
+}
+
+function mergedLines(items: DoneItem[], files: FinishFile[], today: string): string[] {
+  const anyAge = new Set(files.map((file) => file.number))
+  const chosen = new Map<number, string>()
+  for (const file of files) {
+    if (!onNight(file.mtime, today) || chosen.has(file.number)) continue
+    chosen.set(file.number, titleOf(items, file.number))
+  }
+  for (const item of items) {
+    if (!onNight(item.stepAt, today)) continue
+    const number = soleMerged(item)
+    if (number === null || anyAge.has(number) || chosen.has(number)) continue
+    chosen.set(number, oneLine(String(item.title || item.id || '')))
+  }
+  return [...chosen.entries()].sort((a, b) => a[0] - b[0]).map(([number, title]) => (title ? `#${number} ${title}` : `#${number}`))
+}
+
+// 머지 큐가 머지 직후 남긴 finish 출력. 폴더가 없으면 빈 목록이고, 읽지 못하면 error 다
+function readFinish(repo: string): { files: FinishFile[]; error: string | null } {
+  const dir = pathOf('queue', repo)
+  let names: string[]
+  try {
+    if (!existsSync(dir)) return { files: [], error: null }
+    if (!lstatSync(dir).isDirectory()) return { files: [], error: '머지 큐 폴더가 폴더가 아니다' }
+    names = readdirSync(dir)
+  } catch (error) {
+    return { files: [], error: message(error) }
+  }
+  const files: FinishFile[] = []
+  const problems: string[] = []
+  for (const name of names) {
+    const found = FINISH_OUT.exec(name)
+    if (!found) continue
+    try {
+      const stat = lstatSync(join(dir, name))
+      if (!stat.isFile()) continue
+      files.push({ number: Number(found[1]), mtime: stat.mtime })
+    } catch (error) {
+      problems.push(`${name}: ${message(error)}`)
+    }
+  }
+  return { files, error: problems.length > 0 ? problems.join(', ') : null }
+}
+
+// 완료나 실패로 닫힌 마지막 시각. 닫는 이력이 없으면 현재 상태가 완료나 실패일 때의 updated_at
+function closedAt(record: RequestRecord): string | null {
+  const history = Array.isArray(record.history) ? record.history : []
+  let last: string | null = null
+  for (const entry of history) {
+    if (!entry || (entry.state !== 'done' && entry.state !== 'failed') || typeof entry.at !== 'string') continue
+    last = entry.at
+  }
+  if (last) return last
+  if (record.state !== 'done' && record.state !== 'failed') return null
+  return typeof record.updated_at === 'string' ? record.updated_at : null
+}
+
+function requestLine(record: RequestRecord, today: string): string | null {
+  const at = closedAt(record)
+  if (at === null || !onNight(at, today)) return null
+  return oneLine(`REQ${record.number} 「${record.title}」`)
+}
+
+function readClosed(repo: string, today: string): { lines: string[]; error: string | null } {
+  const dir = requestsDir(repo)
+  let names: string[]
+  try {
+    if (!existsSync(dir)) return { lines: [], error: null }
+    if (!lstatSync(dir).isDirectory()) return { lines: [], error: '요청 기록 폴더가 폴더가 아니다' }
+    names = readdirSync(dir)
+  } catch (error) {
+    return { lines: [], error: message(error) }
+  }
+  const rows: { number: number; line: string }[] = []
+  for (const name of names) {
+    const found = /^R(\d+)\.json$/.exec(name)
+    if (!found) continue
+    const record = readRequest(repo, Number(found[1]))
+    if (!record || !Number.isSafeInteger(record.number)) continue
+    const line = requestLine(record, today)
+    if (line) rows.push({ number: record.number, line })
+  }
+  rows.sort((a, b) => a.number - b.number)
+  return { lines: rows.map((row) => row.line), error: null }
+}
+
+// 오늘 끝낸 일. 예외를 던지지 않고, failed 는 늘 false 다(머리 주석)
+export function doneTodaySection(repo: string, deps: ReportDeps = {}): ReportSection {
+  try {
+    const today = nightDate(deps.now ?? new Date())
+    const errors: string[] = []
+    let items: DoneItem[] = []
+    try {
+      items = readBoardOrEmpty(boardPath(repo)).items as DoneItem[]
+    } catch (error) {
+      errors.push(`보드를 읽지 못했다: ${message(error)}`)
+    }
+    const finish = readFinish(repo)
+    if (finish.error) errors.push(`머지 큐 로그를 읽지 못했다: ${finish.error}`)
+    const requests = readClosed(repo, today)
+    if (requests.error) errors.push(`요청 기록을 읽지 못했다: ${requests.error}`)
+    const lines = [...doneLines(items, today), ...mergedLines(items, finish.files, today), ...requests.lines]
+    for (const reason of errors) lines.push(`확인 실패: ${oneLine(reason)}`)
+    return { title: DONE_TODAY_TITLE, items: lines, failed: false }
+  } catch (error) {
+    return { title: DONE_TODAY_TITLE, items: [`확인 실패: ${message(error)}`], failed: false }
+  }
 }
