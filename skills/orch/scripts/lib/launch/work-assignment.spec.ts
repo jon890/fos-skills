@@ -6,6 +6,7 @@ import { test } from '../../../tests/helpers/lock-test.ts'
 import { withRepoPathGit } from '../../../tests/helpers/repo-path-test.ts'
 import { assignedWorkId, claimAssignment, hashDocument, inputBucket, measureInput, recoverAssignment, restoreFirstInput, settleAssignment, workAssignments } from './work-assignment.ts'
 import { launch } from '../../../tests/fixtures/routing-fakes.ts'
+import { challengerPolicy } from '../usage/routing-challengers.ts'
 
 function sample(files: string[], todos = 1, extra = ''): string {
   return [
@@ -73,22 +74,39 @@ test('동시 요청은 한 번만 시작하고 실패와 복구, 재시도에도
   await withRepoPathGit(async () => {
     const at = '2026-12-16T00:00:00Z'
     const request = { spec: join(repo, 'spec.md'), text: sample(['src/a.ts']), worktree: repo, branch: 'feat/a', task: null, previous: null, at }
-    const claims = await Promise.all([claimAssignment(repo, request), claimAssignment(repo, request)])
+    const baseline = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }
+    const challenger = { ...baseline, effort: 'high' }
+    const allocation = challengerPolicy('impl-planned', { 'impl-planned': [challenger] }, baseline).select({ random: () => 0 })
+    let picks = 0
+    const allocate = () => {
+      picks++
+      return allocation
+    }
+    const claims = await Promise.all([claimAssignment(repo, request, allocate), claimAssignment(repo, request, allocate)])
     const accepted = claims.find((claim) => claim && claim !== 'pending')
     assert.ok(accepted && accepted !== 'pending')
     assert.equal(claims.filter((claim) => claim === 'pending').length, 1)
+    assert.equal(picks, 1)
+    assert.deepEqual(workAssignments(repo)[0].allocation, allocation)
+    await settleAssignment(repo, accepted, { task: null, dispatch: null, startedAt: null })
+    const rejected = await claimAssignment(repo, request, () => assert.fail('거절 뒤 새로 뽑지 않아야 한다'))
+    assert.ok(rejected && rejected !== 'pending')
+    assert.deepEqual(rejected.allocation, allocation)
     assert.equal(workAssignments(repo)[0].first_started_at, undefined)
-    await settleAssignment(repo, accepted, { task: 'task_a', dispatch: 'ctx_failed', startedAt: null })
+    await settleAssignment(repo, rejected, { task: 'task_a', dispatch: 'ctx_failed', startedAt: null })
     assert.equal(workAssignments(repo)[0].first_started_at, undefined)
     const retried = await claimAssignment(repo, { ...request, task: 'task_a', previous: 'ctx_failed', text: sample(['a.ts'], 6) })
     assert.ok(retried && retried !== 'pending')
     assert.equal(retried.work_id, accepted.work_id)
+    assert.deepEqual(retried.allocation, allocation)
     assert.equal(await recoverAssignment(repo, { ...request, task: 'task_other', dispatch: 'ctx_other', at }), undefined)
     const key = await recoverAssignment(repo, { ...request, task: 'task_a', dispatch: 'ctx_started', at })
     assert.equal(key, accepted.work_id)
     assert.equal(assignedWorkId(repo, null, 'task_a'), key)
     assert.equal(workAssignments(repo)[0].first_started_at, at)
     assert.equal(workAssignments(repo)[0].input_size.bucket, 'small')
+    assert.equal(await claimAssignment(repo, { ...request, at: '2026-12-17T00:00:00Z' }, allocate), 'pending')
+    assert.equal(picks, 1)
     const next = await claimAssignment(repo, { ...request, spec: join(repo, 'another.md') })
     assert.ok(next && next !== 'pending' && next.work_id !== key)
   })

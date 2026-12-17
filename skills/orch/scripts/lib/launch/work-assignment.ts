@@ -12,6 +12,7 @@ import { autoStepNumberOf, boardIdOf, prRowOf, selectionsOf } from '../spec/spec
 import { git } from '../git.ts'
 import { launchHistory, recordHistory, type DocumentVersion, type HistoricalDocument, type LaunchHistory } from './launch-history.ts'
 import { launchesAt, readLaunch } from './launched.ts'
+import type { RoutingAllocation } from '../usage/routing-challengers.ts'
 
 export const INPUT_SIZE_VERSION = 1
 export type SizeBucket = 'small' | 'medium' | 'large'
@@ -150,6 +151,7 @@ export type WorkAssignment = {
   spec: string
   board: { item: string; step: number | null; pr_row: number | null } | null
   input_size: InputSize
+  allocation?: RoutingAllocation
   tasks: string[]
   dispatches: string[]
   failed_dispatches?: string[]
@@ -198,8 +200,8 @@ export function assignedWorkId(repo: string, dispatch: string | null, task: stri
 }
 
 type Request = { spec: string; text: string; worktree: string; branch: string; task: string | null; previous: string | null; at: string; boardItem?: string | null }
-export type AssignmentClaim = { work_id: string; token: string }
-export async function claimAssignment(repo: string, request: Request): Promise<AssignmentClaim | 'pending' | undefined> {
+export type AssignmentClaim = { work_id: string; token: string; allocation?: RoutingAllocation }
+export async function claimAssignment(repo: string, request: Request, allocate?: (input: InputSize) => RoutingAllocation): Promise<AssignmentClaim | 'pending' | undefined> {
   const { text, branch, at, task, previous } = request
   const spec = relative(realPath(repo), realPath(request.spec))
   const item = boardIdOf(text)?.id ?? request.boardItem
@@ -209,7 +211,16 @@ export async function claimAssignment(repo: string, request: Request): Promise<A
   return update(repo, (rows) => {
     const priorKey = continuation ? assignedWorkId(repo, previous, task) : undefined
     const row = continuation ? rows.find((entry) => entry.work_id === priorKey) : rows.find(same)
-    if (row?.pending || (!continuation && row?.last_settled_at && at <= row.last_settled_at)) return 'pending'
+    if (row?.pending || (!continuation && (row?.first_started_at || row?.dispatches.some((id) => !row.failed_dispatches?.includes(id))))) return 'pending'
+    const history = launchHistory(repo)
+    const priorLaunches = launchesAt(repo, request.worktree)
+    const earlierStart = [...history, ...priorLaunches].some(
+      (old) =>
+        old.branch === branch &&
+        !!old.spec &&
+        relative(realPath(repo), realPath(old.spec)) === spec &&
+        !rows.some((record) => record.work_id === old.work_id || record.dispatches.includes(old.dispatch)),
+    )
     const target: WorkAssignment = row ?? {
       work_id: randomUUID(),
       first_requested_at: at,
@@ -219,21 +230,21 @@ export async function claimAssignment(repo: string, request: Request): Promise<A
       board,
       tasks: [],
       dispatches: [],
-      input_size:
-        continuation || launchHistory(repo).some((old) => old.branch === branch && !!old.spec && relative(realPath(repo), realPath(old.spec)) === spec)
-          ? unmeasured('first_dispatch_unverified')
-          : measureInput(request.worktree, spec, text),
+      input_size: continuation || earlierStart ? unmeasured('first_dispatch_unverified') : measureInput(request.worktree, spec, text),
     }
-    if (!row) rows.push(target)
+    if (!row) {
+      if (allocate) target.allocation = allocate(target.input_size)
+      rows.push(target)
+    }
     const token = randomUUID()
     target.pending = {
       token,
       worktree: realPath(request.worktree),
       at,
       task,
-      prior_dispatches: [...new Set([...launchesAt(repo, request.worktree), ...launchHistory(repo).filter((row) => realPath(row.worktree) === realPath(request.worktree))].map((row) => row.dispatch))],
+      prior_dispatches: [...new Set([...priorLaunches, ...history.filter((row) => realPath(row.worktree) === realPath(request.worktree))].map((row) => row.dispatch))],
     }
-    return { work_id: target.work_id, token }
+    return { work_id: target.work_id, token, ...(target.allocation ? { allocation: target.allocation } : {}) }
   })
 }
 

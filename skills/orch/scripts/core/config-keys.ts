@@ -162,6 +162,29 @@ export const reviewSourceList: Form<ReviewSourceConfig[]> = (raw) => {
   return ok(raw.map((item) => ({ ...item }) as ReviewSourceConfig))
 }
 
+type ChallengerConfig = { agent: string; model: string; effort: string | null }
+
+const challengerRows: Form<Record<string, ChallengerConfig[]>> = (raw) => {
+  if (!isObject(raw)) return fail('작업 종류에서 후보 목록으로 가는 객체여야 한다')
+  const rows = new Map<string, ChallengerConfig[]>()
+  for (const [row, values] of Object.entries(raw)) {
+    if (!row.trim() || !Array.isArray(values)) return fail('작업 종류마다 후보 목록을 넣어야 한다', row)
+    const candidates: ChallengerConfig[] = []
+    for (const value of values) {
+      if (!isObject(value) || Object.keys(value).some((key) => !['agent', 'model', 'effort'].includes(key))) {
+        return fail('후보에 agent, model, 선택 effort를 넣어야 한다', row)
+      }
+      const agent = trimmedText(value.agent)
+      const model = trimmedText(value.model)
+      const effort = value.effort == null ? ok(null) : trimmedText(value.effort)
+      if (!agent.ok || !model.ok || !effort.ok) return fail('agent, model과 지정한 effort는 비지 않은 문자열이어야 한다', row)
+      candidates.push({ agent: agent.value, model: model.value, effort: effort.value === '기본' ? null : effort.value })
+    }
+    rows.set(row, candidates)
+  }
+  return ok(Object.fromEntries(rows))
+}
+
 // 비지 않은 문자열이나 그 목록을 glue 로 이어 파이썬 정규식으로 컴파일한다. 값은 컴파일한 정규식이다
 export function regexpSourceList(glue: string): Form<RegExp> {
   return (raw) => {
@@ -311,6 +334,7 @@ export const KNOWLEDGE = {
 
 // 읽는 곳: lib/usage/routing-log.ts 의 reviewSources. 옛 키 셋은 참인 값만 String() 으로 읽고, review_sources 는 null 이면 빈 목록이다
 export const ROUTING = {
+  challengers: optional(challengerRows, '신규 작업을 기본 후보로 시작한다', '작업 종류별로 활성화할 승인 도전자 목록', { nullIsAbsent: true, nullNote: '생략과 같다' }),
   review_author: optional(anything, '첫 리뷰와 크기 등급을 기록하지 않는다', '첫 자동 리뷰를 남기는 GitHub 계정'),
   review_pattern: computedBy(anything, 'P1~P5 머리의 Markdown 표를 읽는 내장 정규식', '첫 자동 리뷰 본문에서 P1~P5 지적 수를 읽는 JS 정규식'),
   size_pattern: optional(anything, '등급을 읽지 않는다', '리뷰 본문에서 크기 등급을 읽는 JS 정규식'),

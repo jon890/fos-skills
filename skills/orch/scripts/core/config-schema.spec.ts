@@ -10,8 +10,19 @@ import { CONFIG_KEYS } from './config-keys.ts'
 import type { Section } from './config.ts'
 import { KEYS, PAIRS, RESTART_KEYS, TIMER_MAX_SEC, knownPath, problems } from './config-schema.ts'
 import type { Problem } from './config-schema.ts'
-import { SAMPLES } from '../../tests/fixtures/config-samples.ts'
+import { SAMPLES as SHARED_SAMPLES } from '../../tests/fixtures/config-samples.ts'
 import { BOT_SETTING } from '../../tests/fixtures/codex-review.ts'
+
+const SAMPLES = {
+  ...SHARED_SAMPLES,
+  routing: {
+    ...SHARED_SAMPLES.routing,
+    challengers: {
+      good: [null, {}, { design: [] }, { design: [{ agent: 'codex', model: 'gpt-6.3-astra' }] }],
+      bad: [[], { design: 'codex' }, { design: [{ agent: 'codex' }] }, { design: [{ agent: 'codex', model: 'gpt-6.3-astra', effort: 3 }] }],
+    },
+  },
+}
 
 // 절마다 키 정의 표(core/config-keys.ts)의 키. 검사표의 키가 이 목록과 같아야 한다
 const READER_KEYS = Object.fromEntries(SECTIONS.map((name) => [name, Object.keys(CONFIG_KEYS[name])])) as Record<Section, readonly string[]>
