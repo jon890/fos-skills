@@ -211,7 +211,14 @@ function costsOf(pr: CandidateRecord, opener: Dispatch, opts: Pick<Opts, 'prices
   return parts
 }
 
-export function collectRoutingCohorts(records: CandidateRecord[], assignments: Assignment[], eligible: Worker[], row: string, opts: Opts): RoutingCohorts {
+export function collectRoutingCohorts(
+  records: CandidateRecord[],
+  assignments: Assignment[],
+  eligible: Worker[],
+  row: string,
+  opts: Opts,
+  bind: (worker: Worker) => Worker = (worker) => worker,
+): RoutingCohorts {
   const period = { from: opts.now - WINDOW_MS, until: opts.now }
   const within = (at: number) => at > period.from && at <= period.until
   const works = new Set<string>()
@@ -227,7 +234,7 @@ export function collectRoutingCohorts(records: CandidateRecord[], assignments: A
     row,
     period,
     size_weights: works.size ? bySize((bucket) => sizes[bucket] / works.size) : null,
-    candidates: collectCandidateObservations(records, eligible, opts, (pr) => pr.task_row === row && within(endOf(pr))),
+    candidates: collectCandidateObservations(records, eligible, opts, (pr) => pr.task_row === row && within(endOf(pr)), bind),
   }
 }
 
@@ -236,6 +243,7 @@ export function collectCandidateObservations(
   eligible: Worker[],
   opts: Pick<Opts, 'prices' | 'factor'>,
   include: (record: CandidateRecord) => boolean = () => true,
+  bind: (worker: Worker) => Worker = (worker) => worker,
 ): CohortCandidate[] {
   const prs = new Map<string, CandidateRecord>()
   for (const pr of records) {
@@ -252,15 +260,15 @@ export function collectCandidateObservations(
     workers.push(entry)
     return entry
   }
-  for (const worker of eligible) entryFor(worker, true)
+  for (const worker of eligible) entryFor(bind(worker), true)
   for (const pr of prs.values()) {
     if (!include(pr)) continue
     const opener = openerOf(pr)
     if (!opener) continue
-    const openedBy = entryFor(workerOf(opener))
+    const openedBy = entryFor(bind(workerOf(opener)))
     const byWorker = new Map<typeof openedBy, Value[]>()
     for (const { dispatch, cost } of costsOf(pr, opener, opts)) {
-      const entry = entryFor(workerOf(dispatch))
+      const entry = entryFor(bind(workerOf(dispatch)))
       const costs = byWorker.get(entry) ?? []
       costs.push(cost)
       byWorker.set(entry, costs)
