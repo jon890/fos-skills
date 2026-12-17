@@ -43,6 +43,11 @@ export type CandidateRecord = {
   tokens_source?: string | null
   tokens_reader?: number | null
   size?: { bucket?: string | null } | null
+  input_size?: { bucket?: string | null } | null
+  redispatched?: boolean | null
+  human_questions?: number | null
+  follow_up?: { state: 'observing' | 'complete' | 'unavailable'; prs: number[] } | null
+  review_observations?: Array<{ counts: Record<string, number>; relation: 'same' | 'different' | 'unknown' }> | null
   ci_failures?: number | null
   first_review?: Record<string, number> | null
   minutes_waiting_user?: number | null
@@ -195,4 +200,190 @@ export function candidateValues(records: CandidateRecord[], table: Worker[], row
     }
     return { ...w, ...summarize(own, ownCosts, ownMissing), by_size: group((r) => r.size?.bucket ?? null), by_repo: group((r) => r.repo) }
   })
+}
+
+export const SIZE_BUCKETS = ['small', 'medium', 'large'] as const
+export type SizeBucket = (typeof SIZE_BUCKETS)[number]
+type BySize<T> = Record<SizeBucket, T>
+export type Assignment = { work_id: string; first_started_at?: string; task_row: string | null; input_size?: { bucket?: string | null } | null }
+export type Metric = { value: number | null; observed: number; missing: number; reasons: Record<string, number> }
+export type Cohort = {
+  prs: number
+  merged: number
+  cost_merged: number
+  cost_per_pr: Metric
+  merge_minutes_median: Metric
+  ci_failures_per_pr: Metric
+  redispatch_ratio: Metric
+  follow_up_ratio: Metric
+  human_questions_per_pr: Metric
+  severe_per_pr: Metric
+  review_observations: { by_relation: Record<string, number>; counts: Record<string, number> }
+}
+export type CohortCandidate = Worker &
+  Cohort & {
+    eligible: boolean
+    by_size: BySize<Cohort>
+    by_repo: Record<string, Cohort>
+    by_result_size: Record<string, Cohort>
+  }
+export type RoutingCohorts = {
+  row: string
+  period: { from: number; until: number }
+  size_weights: BySize<number> | null
+  candidates: CohortCandidate[]
+}
+
+const bySize = <T>(value: (bucket: SizeBucket) => T): BySize<T> => ({ small: value('small'), medium: value('medium'), large: value('large') })
+const isBucket = (bucket: unknown): bucket is SizeBucket => SIZE_BUCKETS.some((size) => size === bucket)
+const missing = (reason = NO_RECORD): Value => ({ value: null, reason })
+const numeric = (value: number | null | undefined): Value => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? { value } : missing())
+const sum = (values: number[]) => values.reduce((total, value) => total + value, 0)
+
+function measure(samples: Value[], aggregate: (values: number[]) => number | null): Metric {
+  const observed: number[] = []
+  const reasons: Record<string, number> = {}
+  let absent = 0
+  for (const sample of samples) {
+    if (sample.value !== null) observed.push(sample.value)
+    else {
+      absent++
+      reasons[sample.reason] = (reasons[sample.reason] ?? 0) + 1
+    }
+  }
+  return { value: observed.length ? aggregate(observed) : null, observed: observed.length, missing: absent, reasons }
+}
+
+const average = (values: number[]) => sum(values) / values.length
+type Observation = { pr: CandidateRecord; opened: boolean; cost: Value }
+
+function cohort(observations: Observation[]): Cohort {
+  const opened = observations.filter((o) => o.opened).map((o) => o.pr)
+  const merged = opened.filter((r) => r.outcome === 'merged')
+  const costMerged = observations.filter((o) => o.opened && o.pr.outcome === 'merged' && o.cost.value !== null).length
+  const byRelation: Record<string, number> = {}
+  const counts: Record<string, number> = {}
+  for (const pr of opened) {
+    for (const review of pr.review_observations ?? []) {
+      byRelation[review.relation] = (byRelation[review.relation] ?? 0) + 1
+      for (const [level, count] of Object.entries(review.counts)) counts[level] = (counts[level] ?? 0) + count
+    }
+  }
+  return {
+    prs: opened.length,
+    merged: merged.length,
+    cost_merged: costMerged,
+    cost_per_pr: measure(
+      observations.map((o) => o.cost),
+      (xs) => (costMerged ? sum(xs) / costMerged : null),
+    ),
+    merge_minutes_median: measure(merged.map(mergeMinutes), median),
+    ci_failures_per_pr: measure(
+      opened.map((r) => numeric(r.ci_failures)),
+      average,
+    ),
+    redispatch_ratio: measure(
+      opened.map((r) => (typeof r.redispatched === 'boolean' ? { value: Number(r.redispatched) } : missing())),
+      average,
+    ),
+    follow_up_ratio: measure(
+      merged.map((r) => {
+        if (r.follow_up?.state === 'complete') return { value: Number(r.follow_up.prs.length > 0) }
+        if (r.follow_up?.state === 'observing') return missing('관찰 중')
+        return missing(r.follow_up?.state === 'unavailable' ? '조회 불가' : NO_RECORD)
+      }),
+      average,
+    ),
+    human_questions_per_pr: measure(
+      opened.map((r) => numeric(r.human_questions)),
+      average,
+    ),
+    severe_per_pr: measure(
+      opened.map((r) => numeric(severeOf(r.first_review))),
+      average,
+    ),
+    review_observations: { by_relation: byRelation, counts },
+  }
+}
+
+function costsOf(pr: CandidateRecord, opener: Dispatch, { prices, factor }: Opts): Array<{ dispatch: Dispatch; cost: Value }> {
+  const each = pr.dispatches.map((dispatch) => ({ dispatch, cost: tokenCost(dispatch.tokens, workerOf(dispatch).model, prices) }))
+  const allAbsent = each.every(({ cost }) => cost.value === null && cost.reason === NO_TOKENS)
+  // 실행별 판독 이전의 PR 합산 토큰은 연 후보에 귀속한다.
+  if (allAbsent && pr.dispatches.every((d) => !Object.hasOwn(d, 'tokens')) && pr.tokens_reader == null && pr.tokens_source !== 'stale' && pr.tokens_source !== 'unavailable') {
+    return [{ dispatch: opener, cost: recordCost(pr, factor, prices) }]
+  }
+  if (each.some(({ cost }) => cost.value === null && cost.reason === NO_TOKENS)) {
+    return each.map(({ dispatch }) => ({ dispatch, cost: missing(NO_TOKENS) }))
+  }
+  return each
+}
+
+export function collectRoutingCohorts(records: CandidateRecord[], assignments: Assignment[], eligible: Worker[], row: string, opts: Opts): RoutingCohorts {
+  const period = { from: opts.now - WINDOW_MS, until: opts.now }
+  const within = (at: number) => at > period.from && at <= period.until
+  const works = new Set<string>()
+  const sizes = bySize(() => 0)
+  for (const assignment of assignments) {
+    const bucket = assignment.input_size?.bucket
+    if (assignment.task_row !== row || !isBucket(bucket) || !within(ms(assignment.first_started_at)) || works.has(assignment.work_id)) continue
+    works.add(assignment.work_id)
+    sizes[bucket]++
+  }
+
+  const prs = new Map<string, CandidateRecord>()
+  for (const pr of records) {
+    const key = JSON.stringify([pr.repo, pr.pr])
+    const previous = prs.get(key)
+    if (!previous || (previous.outcome !== 'merged' && pr.outcome === 'merged')) prs.set(key, pr)
+  }
+
+  const workers: Array<{ worker: Worker; eligible: boolean; observations: Observation[] }> = []
+  const entryFor = (worker: Worker, eligible = false) => {
+    const found = workers.find((entry) => sameCandidate(entry.worker, worker))
+    if (found) return found
+    const entry = { worker: { ...worker, model: canonicalModel(worker.model), effort: canonicalEffort(worker.effort) }, eligible, observations: [] as Observation[] }
+    workers.push(entry)
+    return entry
+  }
+  for (const worker of eligible) entryFor(worker, true)
+  for (const pr of prs.values()) {
+    if (pr.task_row !== row || !within(endOf(pr))) continue
+    const opener = openerOf(pr)
+    if (!opener) continue
+    const openedBy = entryFor(workerOf(opener))
+    const byWorker = new Map<typeof openedBy, Value[]>()
+    for (const { dispatch, cost } of costsOf(pr, opener, opts)) {
+      const entry = entryFor(workerOf(dispatch))
+      const costs = byWorker.get(entry) ?? []
+      costs.push(cost)
+      byWorker.set(entry, costs)
+    }
+    for (const [entry, costs] of byWorker) {
+      const cost = costs.find((part) => part.value === null) ?? { value: sum(costs.map((part) => part.value ?? 0)) }
+      entry.observations.push({ pr, opened: entry === openedBy, cost })
+    }
+  }
+
+  return {
+    row,
+    period,
+    size_weights: works.size ? bySize((bucket) => sizes[bucket] / works.size) : null,
+    candidates: workers.map(({ worker, eligible, observations }) => {
+      const group = (key: (r: CandidateRecord) => string | null | undefined) =>
+        Object.fromEntries(
+          Object.entries(Object.groupBy(observations, ({ pr }) => key(pr) ?? ''))
+            .filter(([k]) => k)
+            .map(([k, rows]) => [k, cohort(rows ?? [])]),
+        )
+      return {
+        ...worker,
+        eligible,
+        ...cohort(observations),
+        by_size: bySize((bucket) => cohort(observations.filter(({ pr }) => pr.input_size?.bucket === bucket))),
+        by_repo: group((r) => r.repo),
+        by_result_size: group((r) => r.size?.bucket),
+      }
+    }),
+  }
 }

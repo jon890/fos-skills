@@ -1,7 +1,8 @@
 // 모델 표 행 하나의 후보별 실측 값(smart-routing 스펙 REQ11). 점수와 순위는 PR 3 이 붙인다.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { candidateValues, mergeMinutes, severeOf, type CandidateRecord } from './routing-candidates.ts'
+import { collectRoutingCohorts, candidateValues, mergeMinutes, severeOf, type CandidateRecord } from './routing-candidates.ts'
+import { rankRoutingCohorts } from './routing-score.ts'
 import type { Prices } from './task-cost.ts'
 
 const NOW = Date.parse('2026-12-12T00:00:00Z')
@@ -126,4 +127,122 @@ test('같은 계열의 다른 세대는 별도 후보고 단가 없는 조각은
   const oldCandidate = got.find((c) => c.model === 'gpt-6-sol')!
   assert.equal(oldCandidate.in_table, false)
   assert.deepEqual(oldCandidate.cost_per_pr, { value: null, reason: '단가 없음', missing: 1 })
+})
+
+const row = 'impl-planned'
+const assignment = (id: number, bucket: string, first_started_at: string | undefined = new Date(NOW).toISOString()) => ({
+  work_id: String(id),
+  input_size: { bucket },
+  task_row: row,
+  first_started_at,
+})
+const qualify = (bucket: string): Partial<CandidateRecord> => ({
+  input_size: { bucket },
+  redispatched: false,
+  human_questions: 0,
+  follow_up: { state: 'complete', prs: [] },
+})
+const collect = (records: CandidateRecord[], assignments = [assignment(1, 'small')]) => collectRoutingCohorts(records, assignments, table, row, { now: NOW, prices, factor: 4 })
+
+test('서로 다른 저장소의 최초 시작을 한 번씩 세고 같은 4주 창에서 종료 PR과 입력 크기를 찾는다', () => {
+  const from = new Date(NOW - 28 * 86400_000).toISOString()
+  const weights = [
+    ...Array.from({ length: 6 }, (_, n) => assignment(n, 'small')),
+    ...Array.from({ length: 3 }, (_, n) => assignment(6 + n, 'medium')),
+    assignment(9, 'large'),
+    assignment(0, 'small'),
+    assignment(10, 'large', from),
+    { ...assignment(11, 'large'), first_started_at: undefined },
+    { ...assignment(12, 'large'), task_row: 'design' },
+    assignment(13, 'unknown'),
+    assignment(14, 'large', new Date(NOW + 1).toISOString()),
+  ]
+  const merged = pr({ ...qualify('small'), merged_at: new Date(NOW).toISOString() })
+  const records = [
+    { ...merged, outcome: 'closed' as const, merged_at: null, closed_at: merged.merged_at },
+    merged,
+    { ...merged, repo: 'test/b', input_size: { bucket: 'medium' } },
+    pr(),
+    pr({ ...qualify('large'), merged_at: from }),
+    pr({ ...qualify('large'), task_row: 'design' }),
+  ]
+  const got = collect(records, weights)
+  assert.deepEqual(got.size_weights, { small: 0.6, medium: 0.3, large: 0.1 })
+  const [candidate] = got.candidates
+  assert.equal(candidate.prs, 3)
+  assert.equal(candidate.by_size.small.prs, 1)
+  assert.equal(candidate.by_size.medium.prs, 1)
+  assert.equal(candidate.by_size.large.prs, 0)
+  assert.equal(candidate.by_result_size.small.prs, 3)
+  assert.equal(candidate.by_repo['test/b'].prs, 1)
+})
+
+test('닫힌 PR과 재실행의 비용을 합치고 PR을 연 후보의 머지만 분모에 넣는다', () => {
+  const a = (usd: number) => ({ dispatch: String(usd), at: '2026-12-10T08:00:00Z', effective: opus, tokens: M(usd * 200_000) })
+  const split = pr(qualify('small'), [{ ...a(2), opened_pr: true }, a(3), { ...a(2), effective: sol }])
+  const closed = pr({ ...qualify('small'), outcome: 'closed', merged_at: null, closed_at: split.merged_at }, [a(1)])
+  const got = collect([split, closed, ...Array.from({ length: 3 }, () => pr(qualify('small'), [a(2)]))])
+  const [own, helper] = got.candidates.map((c) => c.by_size.small)
+  assert.deepEqual(own.cost_per_pr, { value: 3, observed: 5, missing: 0, reasons: {} })
+  assert.equal(own.cost_merged, 4)
+  assert.equal(own.follow_up_ratio.observed, 4)
+  assert.equal(helper.prs, 0)
+  assert.equal(helper.cost_per_pr.observed, 1)
+  assert.equal(helper.cost_per_pr.value, null)
+  assert.equal(got.candidates[1].by_repo[split.repo].cost_per_pr.observed, 1)
+})
+
+test('일부 실행의 토큰과 일부 단가가 빠진 비용을 제외하고 옛 합산 토큰만 보정한다', () => {
+  const at = '2026-12-10T08:00:00Z'
+  const dispatch = { dispatch: 'a', at, effective: sol }
+  const old = pr({ ...qualify('small'), tokens_reader: undefined, tokens_source: 'session', tokens: M(4_000_000) }, [dispatch])
+  const absent = pr({ ...qualify('small'), tokens: M(100_000_000) }, [dispatch])
+  const half = pr(qualify('small'), [{ ...dispatch, tokens: M(50_000_000) }, { ...dispatch, effective: opus, tokens: M(0) }, dispatch])
+  const unknownRate = pr(qualify('small'), [
+    { ...dispatch, tokens: M(0) },
+    { ...dispatch, effective: { ...sol, model: 'unknown' }, tokens: M(1) },
+  ])
+  const got = collect([old, absent, half, unknownRate]).candidates
+  assert.deepEqual(got[1].cost_per_pr, { value: 1, observed: 2, missing: 2, reasons: { '토큰 기록 없음': 2 } })
+  assert.deepEqual(got[2].cost_per_pr.reasons, { '단가 없음': 1 })
+  assert.equal(got[0].cost_per_pr.observed, 0)
+})
+
+test('품질 지표마다 관측된 0, 미기록, 관찰 중, 조회 불가를 구별한다', () => {
+  const got = collect([
+    pr({ ...qualify('small'), first_review: { P0: 7 }, review_observations: [{ counts: { P0: 7 }, relation: 'same' }] }),
+    pr({ ...qualify('small'), ci_failures: null, follow_up: { state: 'observing', prs: [8] } }),
+    pr({ ...qualify('small'), human_questions: null, follow_up: { state: 'unavailable', prs: [] } }),
+    pr({ ...qualify('small'), redispatched: null, follow_up: { state: 'complete', prs: [9, 10] } }),
+  ]).candidates[0].by_size.small
+  assert.deepEqual(got.ci_failures_per_pr, { value: 0, observed: 3, missing: 1, reasons: { '기록 없음': 1 } })
+  assert.equal(got.human_questions_per_pr.observed, 3)
+  assert.equal(got.redispatch_ratio.observed, 3)
+  assert.deepEqual(got.follow_up_ratio, { value: 0.5, observed: 2, missing: 2, reasons: { '관찰 중': 1, '조회 불가': 1 } })
+  assert.deepEqual(got.review_observations, { counts: { P0: 7 }, by_relation: { same: 1 } })
+})
+
+test('후보별 실제 작업 구성이 달라도 같은 크기 비중으로 3달러와 4달러를 계산한다', () => {
+  const sizes = ['small', 'medium', 'large']
+  const weights = [6, 3, 1].flatMap((count, i) => Array.from({ length: count }, (_, n) => assignment(i * 10 + n, sizes[i])))
+  const records = sizes.flatMap((size, i) =>
+    [opus, sol].flatMap((effective, w) =>
+      Array.from({ length: 5 + (w === i ? 4 : 0) }, () =>
+        pr(qualify(size), [
+          {
+            dispatch: 'priced',
+            effective,
+            at: '2026-12-10T08:00:00Z',
+            tokens: M(([1, 4, 12][i] + w) * (w ? 500_000 : 200_000)),
+          },
+        ]),
+      ),
+    ),
+  )
+  const ranked = rankRoutingCohorts(collect(records, weights))
+  assert.deepEqual(
+    ranked.candidates.map((c) => c.weighted_cost),
+    [3, 4],
+  )
+  assert.equal(ranked.recommendations[0].model, opus.model)
 })
