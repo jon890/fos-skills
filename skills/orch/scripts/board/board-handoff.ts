@@ -1,5 +1,5 @@
 // 보드 항목의 기능을 등록한 상대 맥으로 넘기고(송신), 받은편지함의 인계 요청과 회신을 처리한다(--sync).
-// 설계: docs/features/multi-mac/design.md 「인터페이스와 데이터」, 「실패와 일관성」. 안내: references/multi-mac.md 「맡음과 인계」.
+// 설계: docs/features/multi-mac/design.md 「인터페이스와 데이터」, 「실패와 일관성」. 안내: references/instance-distribution.md 「맡음과 인계」.
 // 기록과 메시지 꼴은 lib/distribution/handoff-records.ts, 맡음 판정은 lib/distribution/claims.ts 가 소유한다.
 //
 // 사용법:
@@ -144,7 +144,7 @@ export type { Env }
 
 function registeredPeers(repo: string): Peer[] {
   const config = loadRepoConfig(repoConfigPath(repo))
-  if (!config.ok) throw new Refused(`${config.error}. 상대 등록은 skills/orch/references/multi-mac.md 「설정」 을 따른다`)
+  if (!config.ok) throw new Refused(`${config.error}. 상대 등록은 skills/orch/references/instance-distribution.md 「설정」 을 따른다`)
   return config.value.peers
 }
 
