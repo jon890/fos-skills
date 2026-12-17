@@ -22,6 +22,7 @@
 //     policy_version     행 id, calculated_at, 후보 키와 비율과 순위, 기본 후보를 SHA-256 한 hex. 유지한 행은 이전 해시다.
 // 쓰기는 routing-policy.json.lock 을 잡은 뒤 파일을 다시 읽고, 임시 파일에 쓴 다음 rename 한다.
 // 재계산 시각부터 24시간이 지나기 전에는 단가, Codex 목록, 시작 기록, 순위 스냅샷을 읽지 않는다.
+// 그 시각이 지나면 Codex 목록 캐시와 계정 홈 캐시를 비운 뒤 목록을 다시 읽는다.
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -30,7 +31,7 @@ import { collectRoutingCohorts, type CohortCandidate, type RoutingCohorts, type 
 import { canonicalEffort, canonicalModel, compareGeneration, FAMILY_IDS, parseModel, sameCandidate } from '../../core/model-names.ts'
 import { rankRoutingCohorts } from '../../core/routing-score.ts'
 import type { Prices } from '../../core/task-cost.ts'
-import { chooseGeneration, isCurrent, readCodexModels, type CodexList, type CodexModel } from '../accounts/model-generation.ts'
+import { chooseGeneration, forgetCodexModels, isCurrent, readCodexModels, type CodexList, type CodexModel } from '../accounts/model-generation.ts'
 import { launchLimits, SYSTEM_ACCOUNT } from '../accounts/launch-limits.ts'
 import { readSelectionTable } from '../accounts/limit-table.ts'
 import { selectedCodexAccount } from '../accounts/worker-account.ts'
@@ -254,6 +255,8 @@ export type RefreshInput = {
   selectedAccount?: (agent: 'claude' | 'grok') => string | null
   rank?: (rowId: string, input: RoutingCohorts) => Ranked
   log?: (line: string) => void
+  // 테스트가 목록 캐시 비우기를 센다. 없으면 forgetCodexModels 라 프로세스 캐시와 계정 홈을 비운다.
+  resetCodex?: () => void
 }
 
 function isCandidate(value: unknown): value is PolicyCandidate {
@@ -476,6 +479,8 @@ export function refreshRoutingPolicy(input: RefreshInput = {}): void {
     withFileLock(file, () => {
       const previous = readSnapshot(file)
       if (previous && now - previous.recalculated_at < WATCH_MS) return
+      const resetCodex = input.resetCodex ?? forgetCodexModels
+      resetCodex()
       const codex = (input.codexList ?? readCodexModels)()
       if (codex.failure !== null || codex.models === null) {
         writeLog('ROUTING-POLICY-FAIL Codex 목록을 읽지 못했다')

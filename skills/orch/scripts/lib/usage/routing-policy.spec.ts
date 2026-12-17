@@ -165,14 +165,20 @@ function runPolicy(opts: {
   snapshotThrow?: boolean
 }) {
   const file = opts.file ?? join(tempDir('routing-policy-'), 'routing-policy.json')
-  const calls = { codex: 0, prices: 0, starts: 0, snapshot: 0, table: 0, account: 0, selected: 0 }
+  const calls = { codex: 0, prices: 0, starts: 0, snapshot: 0, table: 0, account: 0, selected: 0, reset: 0 }
+  const order: string[] = []
   const lines: string[] = []
   refreshRoutingPolicy({
     now: opts.now ?? NOW,
     file,
     log: (line) => lines.push(line),
+    resetCodex: () => {
+      calls.reset++
+      order.push('reset')
+    },
     codexList: () => {
       calls.codex++
+      order.push('list')
       if (opts.codexFailure !== undefined) return { models: null, failure: opts.codexFailure }
       return { models: opts.models ?? [listed('gpt-6.3-sol', ['medium'])], failure: null }
     },
@@ -210,7 +216,7 @@ function runPolicy(opts: {
     },
   })
   const snap = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Saved) : null
-  return { file, calls, lines, snap }
+  return { file, calls, lines, snap, order }
 }
 
 test('Claude 관측의 다른 세대는 정식 id 후보에 비용을 붙이고 Codex 관측은 같은 slug 에만 붙는다', () => {
@@ -320,6 +326,7 @@ test('Claude 시작 기록의 다른 세대는 정식 id 로 더해지고 계열
 test('Codex 목록을 읽지 못하면 기존 파일을 유지하고 파일이 없으면 만들지 않으며 다른 읽기를 하지 않는다', () => {
   const missing = runPolicy({ codexFailure: '목록 실패' })
   assert.equal(missing.snap, null)
+  assert.deepEqual(missing.order, ['reset', 'list'])
   assert.equal(missing.calls.prices, 0)
   assert.equal(missing.calls.starts, 0)
   assert.equal(missing.calls.snapshot, 0)
@@ -475,8 +482,21 @@ test('재계산 시각부터 24시간이 지나기 전에는 단가와 목록과
   assert.equal(readFileSync(inside.file, 'utf8'), text)
   const due = runPolicy({ file: first.file, now: NOW + WATCH_MS, accountId: 'acct-c' })
   assert.equal(due.calls.codex, 1)
+  assert.equal(due.calls.reset, 1)
+  assert.equal(inside.calls.reset, 0)
   assert.equal(due.snap?.account_id, 'acct-c')
   assert.equal(due.snap?.recalculated_at, NOW + WATCH_MS)
+})
+
+test('재계산 시점이 되면 Codex 목록 캐시를 비운 뒤에 목록을 읽는다', () => {
+  const first = runPolicy({})
+  assert.deepEqual(first.order, ['reset', 'list'])
+  const inside = runPolicy({ file: first.file, now: NOW + WATCH_MS - 1 })
+  assert.deepEqual(inside.order, [])
+  const due = runPolicy({ file: first.file, now: NOW + WATCH_MS })
+  assert.deepEqual(due.order, ['reset', 'list'])
+  assert.equal(due.calls.reset, 1)
+  assert.equal(due.calls.codex, 1)
 })
 
 test('네 후보의 저장 비율은 0.625, 0.325, 0.025, 0.025 이고 단독 1위는 기본 후보와 이력을 바꾼다', () => {
