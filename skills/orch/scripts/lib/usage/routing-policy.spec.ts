@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { tempDir } from '../../../../../modules/testkit/temp.ts'
 import { collectCandidateObservations, type CandidateRecord, type RoutingCohorts } from '../../core/routing-candidates.ts'
 import type { Prices } from '../../core/task-cost.ts'
 import { WATCH_MS } from '../../loop/model-watch.ts'
+import { loadModelPrices } from './model-prices.ts'
 import { assignRatios, buildCatalog, claudeMembership, nextDefault, refreshRoutingPolicy, type PolicyCandidate, type RankedShare, type StartRow } from './routing-policy.ts'
 
 const close = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) <= 1e-10, `${actual} 와 ${expected} 의 차가 1e-10 보다 크다`)
@@ -163,6 +164,7 @@ function runPolicy(opts: {
   pricesThrow?: boolean
   tableThrow?: boolean
   snapshotThrow?: boolean
+  priceFile?: string
 }) {
   const file = opts.file ?? join(tempDir('routing-policy-'), 'routing-policy.json')
   const calls = { codex: 0, prices: 0, starts: 0, snapshot: 0, table: 0, account: 0, selected: 0, reset: 0 }
@@ -187,11 +189,15 @@ function runPolicy(opts: {
       if (opts.tableThrow) throw new Error('모델 표를 읽지 못했다')
       return opts.table ?? selectionTable(['| `work` | 구현 | `claude` `claude-opus-5-5` `high` / `claude` `claude-haiku-5-5` `high` | 기준 |'])
     },
-    prices: () => {
-      calls.prices++
-      if (opts.pricesThrow) throw new Error('단가를 읽지 못했다')
-      return new Map() as Prices
-    },
+    ...(opts.priceFile
+      ? { priceFile: opts.priceFile }
+      : {
+          prices: () => {
+            calls.prices++
+            if (opts.pricesThrow) throw new Error('단가를 읽지 못했다')
+            return new Map() as Prices
+          },
+        }),
     starts: () => {
       calls.starts++
       if (opts.startsThrow) throw new Error('시작 기록을 읽지 못했다')
@@ -348,6 +354,34 @@ test('단가, 모델 표, 순위 스냅샷을 읽지 못하면 파일을 만들�
     assert.equal(got.snap, null, key)
     assert.match(got.lines.join('\n'), /ROUTING-POLICY-FAIL/, key)
   }
+})
+
+test('단가 파일이 없으면 읽기 실패로 보고 이전 스냅샷을 유지한다', () => {
+  const first = runPolicy({})
+  assert.ok(first.snap)
+  const text = readFileSync(first.file, 'utf8')
+  const missing = join(tempDir('routing-policy-'), 'missing-prices.md')
+  const loaded = loadModelPrices(missing)
+  assert.equal(loaded.ok, false)
+  const again = runPolicy({ file: first.file, now: NOW + WATCH_MS, priceFile: missing })
+  assert.equal(readFileSync(again.file, 'utf8'), text)
+  assert.equal(again.calls.snapshot, 0)
+  assert.equal(again.calls.prices, 0)
+  assert.equal(again.lines[0], 'ROUTING-POLICY-FAIL 단가표를 읽지 못했다')
+})
+
+test('단가 절이 없는 파일은 읽기 실패가 아니어서 빈 단가로 스냅샷을 쓴다', () => {
+  const dir = tempDir('routing-policy-')
+  const priceFile = join(dir, 'prices.md')
+  writeFileSync(priceFile, '# 제목\n')
+  const loaded = loadModelPrices(priceFile)
+  assert.equal(loaded.ok, true)
+  if (!loaded.ok) return
+  assert.equal(loaded.prices.size, 0)
+  const got = runPolicy({ file: join(dir, 'routing-policy.json'), priceFile })
+  assert.equal(got.snap?.recalculated_at, NOW)
+  assert.equal(got.calls.snapshot, 1)
+  assert.deepEqual(got.lines, [])
 })
 
 test('시작 기록을 읽지 못하면 이전 Claude 를 유지하고 Grok 시드와 이전 Grok 을 남기며 Codex 는 갱신한다', () => {

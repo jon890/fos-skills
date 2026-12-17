@@ -23,6 +23,7 @@
 // 쓰기는 routing-policy.json.lock 을 잡은 뒤 파일을 다시 읽고, 임시 파일에 쓴 다음 rename 한다.
 // 재계산 시각부터 24시간이 지나기 전에는 단가, Codex 목록, 시작 기록, 순위 스냅샷을 읽지 않는다.
 // 그 시각이 지나면 Codex 목록 캐시와 계정 홈 캐시를 비운 뒤 목록을 다시 읽는다.
+// 단가 파일을 읽지 못하면 이전 스냅샷을 유지한다. 파일은 읽었는데 단가 절이 없으면 빈 단가로 계산한다.
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -39,7 +40,7 @@ import { launchHistory } from '../launch/launch-history.ts'
 import { machineDir } from '../machine/machine.ts'
 import { modelPolicies } from '../spec/selection.ts'
 import { listRepos, recommendationSnapshot } from './dashboard-data.ts'
-import { readModelPrices } from './model-prices.ts'
+import { loadModelPrices } from './model-prices.ts'
 import { WATCH_MS } from '../../loop/model-watch.ts'
 import { log, oneLine } from '../../loop/steps/shared.ts'
 
@@ -257,6 +258,16 @@ export type RefreshInput = {
   log?: (line: string) => void
   // 테스트가 목록 캐시 비우기를 센다. 없으면 forgetCodexModels 라 프로세스 캐시와 계정 홈을 비운다.
   resetCodex?: () => void
+  // 테스트가 단가 파일 경로를 정한다. prices 가 있으면 그 함수를 쓰고 이 경로는 보지 않는다.
+  priceFile?: string
+}
+
+function pricesOf(input: RefreshInput, writeLog: (line: string) => void): Prices | null {
+  if (input.prices) return input.prices()
+  const loaded = loadModelPrices(input.priceFile)
+  if (loaded.ok) return loaded.prices
+  writeLog('ROUTING-POLICY-FAIL 단가표를 읽지 못했다')
+  return null
 }
 
 function isCandidate(value: unknown): value is PolicyCandidate {
@@ -487,7 +498,8 @@ export function refreshRoutingPolicy(input: RefreshInput = {}): void {
         return
       }
       const table = (input.table ?? readSelectionTable)()
-      const prices = (input.prices ?? readModelPrices)()
+      const prices = pricesOf(input, writeLog)
+      if (!prices) return
       const snap = (input.snapshot ?? ((at, price, text) => recommendationSnapshot({ now: at, prices: price, home: null, table: text })))(now, prices, table)
       const catalog = buildCatalog({
         table,
