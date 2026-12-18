@@ -99,6 +99,9 @@
   - 다른 worker 와 같은 공간을 쓰면 탭이 섞이고 공간 한도가 찬다.
   - 끝나면 실패해도 같은 이름으로 `browser-driver reset` 을 불러 탭과 공간을 함께 닫는다.
   - `BROWSER_EGO_SPACE` 없이 부른 reset 은 browser-driver 가 거절한다.
+- 작업에서 compose 파일을 만들거나 고치면 서비스 `labels`, 빌드 `labels`, 이름 있는 볼륨 `labels` 에 `orch.dispatch=${ORCH_DISPATCH_ID:-}` 를 넣어 함께 커밋한다. <!-- orch-rule: docker-labels -->
+  - docker 래퍼가 worker 워크트리의 `docker compose` 에 `ORCH_DISPATCH_ID` 를 넘겨, 머지 뒤 정리가 그 작업의 컨테이너, 이미지, 볼륨을 회수한다. 변수가 없으면 빈 값이 되어 경고 없이 돌고 어느 정리도 지우지 않는다.
+  - `orch.created` 는 compose 파일에 넣지 않는다. 라벨 줄이 빠진 compose 로 빌드한 이미지는 정리 출력의 `라벨 없어 남김` 줄로 보인다.
 - 도구의 긴 출력은 필요한 줄만 골라 받는다. <!-- orch-rule: tool-output -->
   - 하네스가 출력을 워크트리 밖 파일에 저장하면 같은 명령의 출력 범위를 줄여 다시 실행한다. 그 파일을 직접 읽지 않는다.
   - 화면이나 출력을 파일로 남길 때는 워크트리 안에서 Git 이 무시하는 폴더(예: `.orch/scratch/`)에 둔다.

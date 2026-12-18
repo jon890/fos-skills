@@ -1,0 +1,119 @@
+#!/usr/bin/env node
+// fos-skills docker wrapper
+// PATH 의 `docker` 앞에 두는 래퍼다. `orch doctor install-cli` 가 이 파일을 `~/.local/bin/docker` 로 복사한다.
+// 위 둘째 줄의 표지(fos-skills docker wrapper)로 install-cli 가 덮어도 되는 사본인지, 이 래퍼가 PATH 에서 자기 사본을 건너뛸지 가린다. 지우지 않는다.
+//
+// 하는 일:
+//     1. PATH 에서 진짜 docker 를 찾는다. 이 파일과 같은 실경로이거나 표지가 있는 docker(다른 사본)는 건너뛴다. 없으면 127 이다
+//     2. 인자에 run, create, build, buildx, volume, compose 가운데 하나도 없으면 진짜 docker 를 그대로 실행한다
+//     3. 있으면 번들의 진입점 skills/orch/bin/docker.ts 에 진짜 docker 경로와 인자를 넘긴다. 라벨을 붙일지는 진입점이 정한다
+//        (../scripts/lib/launch/docker-wrapper.ts). 진입점은 이 파일 옆의 docker.ts(번들 안일 때)를, 없으면 옆 `orch` 실행기의
+//        quietEntry 가 고른 번들(설치 기록, bin/orch 머리 주석)의 것을 쓴다. 찾지 못하면 2 처럼 그대로 실행한다
+// 표준 출력에는 아무것도 쓰지 않는다. SIGINT 와 SIGQUIT 는 전하지 않고 기다리며(터미널이 프로세스 묶음 전체에 보낸다), SIGTERM 과 SIGHUP 은 자식에게 전한다.
+// 종료 코드는 자식의 것이고, 신호로 끝나면 128 + 신호 번호다.
+//
+// 타입 문법이 없는 ESM 이고 Node 내장 모듈만 쓴다. 확장자 없는 파일이라 node 가 타입을 지우지 않는다.
+// export 와 import 문이 있어 ~/.local/bin 처럼 package.json 이 없는 자리에서도 node 가 ESM 으로 읽는다.
+// 테스트는 이 파일을 import 해 판단 함수(realDocker, entryOf, commandFor)를 부른다. 직접 실행할 때만 main 이 돈다.
+import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import { createRequire } from 'node:module'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const MARK = 'fos-skills docker wrapper'
+const WORDS = new Set(['run', 'create', 'build', 'buildx', 'volume', 'compose'])
+
+function realOf(p) {
+  try {
+    return fs.realpathSync(p)
+  } catch (e) {
+    return null
+  }
+}
+
+function isWrapper(file) {
+  try {
+    const fd = fs.openSync(file, 'r')
+    try {
+      const head = Buffer.alloc(400)
+      const n = fs.readSync(fd, head, 0, head.length, 0)
+      return head.subarray(0, n).toString('utf8').includes(MARK)
+    } finally {
+      fs.closeSync(fd)
+    }
+  } catch (e) {
+    return false
+  }
+}
+
+// 머리 주석 1. 찾지 못하면 null
+export function realDocker(self, pathValue) {
+  for (const dir of (pathValue || '').split(path.delimiter)) {
+    if (!dir) continue
+    const candidate = path.join(dir, 'docker')
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK)
+      if (!fs.statSync(candidate).isFile()) continue
+    } catch (e) {
+      continue
+    }
+    if (realOf(candidate) === self || isWrapper(candidate)) continue
+    return candidate
+  }
+  return null
+}
+
+// 머리 주석 3 의 진입점. 찾지 못하면 null
+export function entryOf(self) {
+  const local = path.join(path.dirname(self), 'docker.ts')
+  if (fs.existsSync(local)) return local
+  try {
+    const launcher = createRequire(self)(path.join(path.dirname(self), 'orch'))
+    const orchEntry = launcher && typeof launcher.quietEntry === 'function' ? launcher.quietEntry() : null
+    const entry = orchEntry ? path.join(path.dirname(orchEntry), 'docker.ts') : null
+    return entry && fs.existsSync(entry) ? entry : null
+  } catch (e) {
+    return null
+  }
+}
+
+function run(file, args) {
+  const ignore = () => {}
+  process.on('SIGINT', ignore)
+  process.on('SIGQUIT', ignore)
+  const child = spawn(file, args, { stdio: 'inherit' })
+  for (const signal of ['SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal))
+  child.on('error', (e) => {
+    process.stderr.write(`docker 래퍼: ${file} 를 실행하지 못했다: ${e.message}\n`)
+    process.exitCode = 127
+  })
+  child.on('close', (code, signal) => {
+    process.exitCode = code !== null ? code : 128 + (signal ? os.constants.signals[signal] || 0 : 0)
+    process.off('SIGINT', ignore)
+    process.off('SIGQUIT', ignore)
+  })
+}
+
+// 실행할 명령. 진짜 docker 를 찾지 못하면 null
+export function commandFor(self, argv, pathValue) {
+  const real = realDocker(self, pathValue)
+  if (!real) return null
+  const entry = argv.some((arg) => WORDS.has(arg)) ? entryOf(self) : null
+  return entry ? [process.execPath, '--disable-warning=ExperimentalWarning', entry, real, ...argv] : [real, ...argv]
+}
+
+function main(argv) {
+  const self = realOf(process.argv[1]) || path.resolve(process.argv[1])
+  const command = commandFor(self, argv, process.env.PATH)
+  if (!command) {
+    process.stderr.write('docker 래퍼: PATH 에서 진짜 docker 를 찾지 못했다\n')
+    process.exitCode = 127
+    return
+  }
+  run(command[0], command.slice(1))
+}
+
+const here = fileURLToPath(import.meta.url)
+if (process.argv[1] && realOf(process.argv[1]) === realOf(here)) main(process.argv.slice(2))
