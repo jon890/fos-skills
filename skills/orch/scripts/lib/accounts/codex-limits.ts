@@ -23,7 +23,7 @@ type CandidateFile = { file: string; modified: number }
 
 class ScanLimit extends Error {}
 
-function rolloutFiles(root: string, since: number, checkBudget: () => void): CandidateFile[] {
+function rolloutFiles(root: string, checkBudget: () => void): CandidateFile[] {
   const files: CandidateFile[] = []
   function visit(dir: string, depth: number): void {
     checkBudget()
@@ -33,8 +33,7 @@ function rolloutFiles(root: string, since: number, checkBudget: () => void): Can
       if (depth < 3 && entry.isDirectory() && (depth === 0 ? /^\d{4}$/ : /^\d{2}$/).test(entry.name)) {
         visit(file, depth + 1)
       } else if (depth === 3 && entry.isFile() && /^rollout-.*\.jsonl$/.test(entry.name)) {
-        const { mtimeMs } = statSync(file)
-        if (mtimeMs >= since) files.push({ file, modified: mtimeMs })
+        files.push({ file, modified: statSync(file).mtimeMs })
       }
     }
   }
@@ -165,7 +164,9 @@ export function readCodexLimits(
   // 지금 읽는 파일의 수정 시각. 최근에 고친 파일부터 읽으므로 남은 파일에는 이보다 늦은 관측이 없다
   let reading = Infinity
   try {
-    for (const { file, modified } of rolloutFiles(join(home, 'sessions'), now - WEEK_MS, () => budget.check())) {
+    for (const { file, modified } of rolloutFiles(join(home, 'sessions'), () => budget.check())) {
+      // 사용률 창은 7일이면 모두 초기화된다. 크레딧 소진은 저절로 풀리지 않으므로, 소진인지 정상인지 정하는 가장 늦은 관측을 찾을 때까지 더 읽는다
+      if (modified < now - WEEK_MS && [...found.values()].some((window) => !window.model && window.at >= modified)) break
       reading = modified
       readFirstTurn(lines(file, budget), creatorId, found, now)
     }
@@ -179,7 +180,7 @@ export function readCodexLimits(
   // 소진 뒤의 기록에 공통 한도 창이 보이면 크레딧이 다시 찬 것이다
   const seen = [...found.values()]
   const usableAt = Math.max(clearedAt ?? -Infinity, ...seen.filter((window) => window.id !== DEPLETED && !window.model).map((window) => window.at))
-  const current = seen.filter((window) => window.id !== DEPLETED || window.at > usableAt)
+  const current = seen.filter((window) => (window.id === DEPLETED ? window.at > usableAt : window.at >= now - WEEK_MS))
   return (model) => {
     const windows = current
       .filter((window) => (window.model ? model === window.model : commonModel(model)))

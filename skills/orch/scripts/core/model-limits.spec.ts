@@ -254,3 +254,18 @@ test('탐색 상한에 닿았고 남은 파일에 더 늦은 기록이 있을 �
   assert.deepEqual(read.windows, [])
   assert.match(read.unknown ?? '', /탐색 한도/)
 })
+
+test('크레딧 소진 뒤 8일 동안 새 기록이 없어도 소진을 유지하고, 그 사이 정상 창이 보인 계정은 풀린 것으로 본다', (t) => {
+  const DAY = 24 * 60 * 60_000
+  const aged = (root: string, name: string, limits: unknown, days: number) => {
+    const file = rollout(root, name, [session(), started, token(time(-days * DAY), limits)])
+    utimesSync(file, new Date(now - days * DAY), new Date(now - days * DAY))
+  }
+  const root = tempDir('codex-aged-', t)
+  aged(root, 'depleted', CREDITS_DEPLETED, 8)
+  assert.equal(exhaustedWindows(readCodexLimits(root, CREATOR, now)('gpt-6.2-sol').windows, now).length, 1)
+  aged(root, 'refilled', { limit_id: 'codex', primary: window(3, future) }, 7.5)
+  const refilled = readCodexLimits(root, CREATOR, now)('gpt-6.2-sol')
+  assert.deepEqual(refilled.windows, [], '7일이 지난 사용률 창은 한도 자료로 쓰지 않는다')
+  assert.ok(refilled.unknown)
+})
