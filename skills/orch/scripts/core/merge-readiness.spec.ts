@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { blocksMerge, blocksReady, CONDITIONS, judgeReadiness, matchBoardItems, reviewQuotaHit, reviewQuotaReset } from './merge-readiness.ts'
+import { blocksMerge, blocksReady, botQuotaLogins, CONDITIONS, judgeReadiness, matchBoardItems, reviewQuotaHit, reviewQuotaReset } from './merge-readiness.ts'
 import { waitText } from '../../../../extensions/work-board/hooks/register.js'
 import type { FactValues, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from './merge-readiness.ts'
 
@@ -507,6 +507,42 @@ test('한도 이름이 끼어 있는 실제 로그 문구와 굽은 따옴표도
   assert.ok(reviewQuotaHit('You\u2019ve hit your 5-hour limit'))
   assert.ok(reviewQuotaHit("you've hit your limit"))
   assert.ok(!reviewQuotaHit('You have hit the target'))
+})
+
+test("리뷰 봇 댓글의 'reached your ... usage limits' 문구도 한도로 본다", () => {
+  assert.ok(reviewQuotaHit('You have reached your Codex usage limits for code reviews. You can see your limits in the Codex usage dashboard.'))
+  assert.ok(reviewQuotaHit('you have reached your usage limit'))
+  assert.ok(!reviewQuotaHit('We reached your target'))
+})
+
+test('믿는 봇의 마지막 글이 한도 문구일 때만 그 봇을 한도로 본다', () => {
+  const bot = { __typename: 'Bot', login: 'codex-bot' }
+  const quota = { author: bot, body: 'You have reached your Codex usage limits for code reviews', createdAt: '2026-12-18T09:38:00Z' }
+  const receipt = { author: bot, body: "<!-- r --> Didn't find any major issues", submittedAt: '2026-12-18T09:00:00Z' }
+  const bots = [{ login: 'codex-bot' }]
+  assert.deepEqual(botQuotaLogins({ comments: [quota], reviews: [receipt] }, bots), ['codex-bot'])
+  // 한도 뒤에 다시 리뷰했으면 마지막 글이 한도가 아니다
+  const later = { ...receipt, submittedAt: '2026-12-18T10:00:00Z' }
+  assert.deepEqual(botQuotaLogins({ comments: [quota], reviews: [later] }, bots), [])
+  // 사람이나 다른 봇의 글은 보지 않는다
+  const human = { ...quota, author: { __typename: 'User', login: 'codex-bot' } }
+  assert.deepEqual(botQuotaLogins({ comments: [human], reviews: [] }, bots), [])
+})
+
+test('믿는 봇이 한도 문구를 남겼으면 영수증 대신 코디네이터 확인 댓글을 기다리고, 확인되면 통과한다', () => {
+  const review = { checks: [], trustedBots: [{ login: 'codex-bot', receiptMarker: '<!-- r -->' }] }
+  const p = { ...policy, review } as ReadinessPolicy
+  const base = { reviewRollup: { ok: true as const, value: [], head: HEAD }, receipts: { ok: true as const, value: { rejected: '현재 HEAD 를 확인한 봇 영수증이 없다', quota: ['codex-bot'] } } }
+  const ask = { ...full, requireQuotaConfirmation: true }
+  assert.deepEqual(judgeReadiness(snap(base), p, ask).need, ['reviewQuotaConfirmed'])
+  const waiting = judgeReadiness(snap({ ...base, reviewQuotaConfirmed: { ok: true, value: false } }), p, ask)
+  assert.deepEqual(
+    waiting.reasons.map((r) => r.code),
+    ['review-quota-unconfirmed'],
+  )
+  const confirmed = judgeReadiness(snap({ ...base, reviewQuotaConfirmed: { ok: true, value: true } }), p, ask)
+  assert.deepEqual(confirmed.reasons, [])
+  assert.deepEqual(confirmed.notes, ['자동 리뷰 한도, 코디네이터 리뷰로 대신: 봇 codex-bot'])
 })
 
 test('초기화 시각은 한도 문구가 든 줄에서만 읽는다', () => {

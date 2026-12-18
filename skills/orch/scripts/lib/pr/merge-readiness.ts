@@ -20,7 +20,7 @@ import { withoutFollowUpTurn } from '../../core/follow-up-turn.ts'
 import { integrationRules } from '../../core/integration-evidence.ts'
 import { isObject } from '../../core/json.ts'
 import { blockSkippedRequiredOf, requiredRulesOf } from '../../core/queue-settings.ts'
-import { acceptedCandidates, judgeReadiness, missingReviewChecks, prIssueOf, reviewQuotaCandidates, reviewQuotaHit, reviewQuotaReset } from '../../core/merge-readiness.ts'
+import { acceptedCandidates, botQuotaLogins, judgeReadiness, missingReviewChecks, prIssueOf, reviewQuotaCandidates, reviewQuotaHit, reviewQuotaReset } from '../../core/merge-readiness.ts'
 import type { DeclinedBotDecision, Fact, FactName, Facts, Reason, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from '../../core/merge-readiness.ts'
 import { payloadOf, recipientOf, senderOf, threadOf } from '../../core/message-fields.ts'
 import { dispatchOf } from '../../core/questions.ts'
@@ -558,7 +558,9 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
       canConfirm: repoWriter(c.target.repo, target),
     })
     if (judged.ok && judged.receipts.some((note) => note.capConfirmed)) notes.push(reviewCapAckLine(target.number, `코디네이터 확인 댓글(${c.target.head.slice(0, 8)})`))
-    const value = judged.ok ? { receipts: judged.receipts } : { rejected: judged.wait }
+    const quota = botQuotaLogins(snapshot.data, bots)
+    const judgedValue = judged.ok ? { receipts: judged.receipts } : { rejected: judged.wait }
+    const value = quota.length > 0 ? { ...judgedValue, quota } : judgedValue
     return { ok: true, value: notes.length > 0 ? { ...value, notes } : value }
   },
   body(c) {
