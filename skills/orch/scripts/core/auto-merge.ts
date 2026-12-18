@@ -14,7 +14,7 @@
 //                                    앞 커밋의 영수증도 인정한다(스펙 DECISION15, lib/review/review-bot.ts 의 judgeTrustedBotReviews).
 //                                    P0·P1·P2 지적을 고친 커밋은 재리뷰를 받는다. 문서만 바꾼 PR 과 loop none PR 에서
 //                                    배지를 읽지 못한 줄 댓글은 스레드 해결만 요구한다(lib/review/review-once.ts).
-//                                    영수증이 가리키는 서로 다른 커밋(앞 영수증에 재리뷰할 지적이 없던 것은 빼고)이 max_rounds(기본 2, 첫 리뷰 포함)를 넘으면 마지막 회차의
+//                                    영수증이 가리키는 서로 다른 커밋(앞 영수증에 재리뷰할 지적이 없던 것은 빼고)이 max_rounds(기본 5, 첫 리뷰 포함)를 넘으면 마지막 회차의
 //                                    지적 여부와 관계없이 사람 판단 필요로 막는다. 상한과 같고 마지막 회차에 새 지적이 있으면
 //                                    사람 판단 필요로 막는다. 상한과 같고 새 지적이 없으면 앞 커밋의 영수증을 인정한다.
 //                                    그때는 재요청하지 않는다(lib/review/review-bot.ts 의 reviewRounds).
@@ -56,7 +56,7 @@ import type { Config } from './config.ts'
 
 export type TrustedReviewBot = { login: string; receiptMarker: string; reviewedCommit: RegExp; requestComment?: string }
 // trustedBots 와 checks 가운데 하나 이상이 있다. 둘 다 없으면 autoMergeConfig 의 review 는 null 이다.
-// review 가 null 이 아니면 maxRounds 가 있다. 설정을 빼면 기본 2 다
+// review 가 null 이 아니면 maxRounds 가 있다. 설정을 빼면 기본 5 다
 // onCap 은 상한과 같은 회차에 새 지적이 있을 때 누가 넘길지다. 없으면 human(사람 판단, --review-cap-ack)이다
 export type ReviewConfig = {
   checks: string[]
