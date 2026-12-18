@@ -246,6 +246,14 @@ test('PR 줄 수 상한은 JS 상수를 읽고, 읽지 못하면 경고하고 �
   assert.ok(!broken.violations.some((line) => line.includes('PR 줄 수 상한')), broken.stdout)
 })
 
+test('JSON 중첩 키는 그 객체의 키만 읽고 프로토타입 키는 없는 키로 본다', () => {
+  const repo = new Repo()
+  repo.file('limits.json', '{"grades":{"B":{"files":15}},"constructor":{"files":1}}\n')
+  assert.equal(number(repo.root, '`limits.json#grades.B.files`'), 15)
+  assert.equal(number(repo.root, '`limits.json#constructor.files`'), 1)
+  assert.throws(() => number(repo.root, '`limits.json#toString`'), /limits\.json 에 toString 가 없다/)
+})
+
 test('JS·TS 상수는 export, 타입 표기, 숫자 구분자를 받고 다른 상수와 섞지 않는다', () => {
   const repo = new Repo()
   repo.file('a.ts', 'const MAX_LINES_OLD = 1\nexport const MAX_LINES: number = 1_500 // 상한\n')

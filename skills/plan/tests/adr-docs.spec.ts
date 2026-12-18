@@ -6,10 +6,19 @@ import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
-import { anchorsOf, hasEntry, idPattern, joinedTitle, parseAdrName, renderIndex, slugify } from '../scripts/adr-docs.ts'
+import { anchorsOf, expandDirGlob, hasEntry, idPattern, joinedTitle, parseAdrName, renderIndex, slugify } from '../scripts/adr-docs.ts'
 import { type Command, git, memoryCommand, run as runCommand, SCRIPTS_DIR, tempDir } from './helpers.ts'
 
 const SCRIPT = [process.execPath, join(SCRIPTS_DIR, 'adr-docs.ts')]
+
+test('glob 의 별표는 폴더 이름 한 조각을 맞추고 마침표는 글자 그대로다', () => {
+  const root = tempDir('adr-glob-')
+  mkdirSync(join(root, 'docs', 'a.b'), { recursive: true })
+  mkdirSync(join(root, 'docs', 'axb'), { recursive: true })
+  mkdirSync(join(root, 'docs', '.hidden'), { recursive: true })
+  assert.deepEqual(expandDirGlob(root, 'docs/a.*'), ['docs/a.b'])
+  assert.deepEqual(expandDirGlob(root, 'docs/*'), ['docs/a.b', 'docs/axb'])
+})
 
 function repo(files: Record<string, string>) {
   const root = tempDir('adr-docs-')

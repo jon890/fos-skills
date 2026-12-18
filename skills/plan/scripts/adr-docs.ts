@@ -542,6 +542,26 @@ function isFile(path: string) {
   }
 }
 
+// `*` 는 그 경로 조각 안의 임의 글자다. `.` `+` 같은 글자는 메타가 아니라 그대로 비교한다.
+function matchGlobSegment(name: string, pattern: string): boolean {
+  const pieces = pattern.split('*')
+  if (pieces.length === 1) return name === pattern
+  const head = pieces[0]
+  const tail = pieces[pieces.length - 1]
+  if (!name.startsWith(head) || !name.endsWith(tail)) return false
+  const end = name.length - tail.length
+  let from = head.length
+  if (from > end) return false
+  for (let i = 1; i < pieces.length - 1; i++) {
+    const piece = pieces[i]
+    if (piece === '') continue
+    const at = name.indexOf(piece, from)
+    if (at < 0 || at + piece.length > end) return false
+    from = at + piece.length
+  }
+  return true
+}
+
 // `*` 한 층만 맞추는 glob 을 폴더 목록으로 푼다.
 export function expandDirGlob(root: string, glob: string): string[] {
   const parts = glob.split('/').filter((p) => p && p !== '.')
@@ -553,14 +573,13 @@ export function expandDirGlob(root: string, glob: string): string[] {
         next.push(base ? `${base}/${part}` : part)
         continue
       }
-      const re = new RegExp(`^${part.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*')}$`)
       let names: string[] = []
       try {
         names = readdirSync(join(root, base)).sort()
       } catch {
         continue
       }
-      for (const name of names) if (re.test(name) && !name.startsWith('.')) next.push(base ? `${base}/${name}` : name)
+      for (const name of names) if (matchGlobSegment(name, part) && !name.startsWith('.')) next.push(base ? `${base}/${name}` : name)
     }
     current = next
   }
@@ -825,8 +844,9 @@ function commonDepth(a: string, b: string) {
 function checkUnlinked(repo: Repo, path: string, lines: string[], pattern: string): Violation[] {
   if (inPlanDir(path)) return []
   const out: Violation[] = []
-  const heading = new RegExp(String.raw`^ {0,3}#{1,6}\s+(?:${pattern})\s*:`)
-  const find = new RegExp(pattern, 'g')
+  // pattern 은 idPattern 이 ADR 종류에 따라 고른 고정 식이다. 문서 글자가 식에 들어가지 않는다.
+  const heading = new RegExp(String.raw`^ {0,3}#{1,6}\s+(?:${pattern})\s*:`) // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
+  const find = new RegExp(pattern, 'g') // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
   const docDir = posix.dirname(path)
   // 닫힌 파일 맨 위 YAML 만 제외한다. 본문 구분선과 닫히지 않은 머리말은 숨기지 않는다.
   const raw = read(repo, path)
