@@ -155,7 +155,7 @@ fos-skills 에서 프로세스를 띄우는 테스트를 한 묶음씩 옮길 �
   `spec-line` 이 이 줄을 `--spec` 의 첫 지시 줄에 붙인다
   원격 서버 명령(ssh)이나 auto mode 가 막을 수 있는 대량 삭제를 포함하면, 허락 줄에 「명령과 대상을 ask 로 코디네이터에게 보내고 worker 는 직접 실행하지 않는다」를 적는다. 이 허락은 코디네이터가 실행할 범위를 정하며 worker 의 실행 권한으로 옮기지 않는다. 공통 지시서의 `coordinator-commands` 규칙도 따른다.
 - 작업 행의 후보 가운데 하나를 프론트매터의 `worker` 칸에 적는다. 모든 개별 지시서에 필수다.
-  칸은 `agent`, `model`, `effort`, `row`, `reason` 이고, 행과 다른 worker 면 `outside` 에 후보 밖 이유를 적는다. 사용 한도 표로 바꾸는 경우도 같다.
+  칸은 `agent`, `model`, `effort`, `row`, `reason` 이고, 행과 다른 worker 면 `outside` 에 후보 밖 이유를 적는다. 사용 한도 사정은 적지 않는다. 띄우기가 한도 표로 바꾸고 이유를 남긴다.
   기본 effort 는 `기본` 이라고 적는다.
   예: `worker:` 아래에 `agent: codex`, `model: gpt-6.2-sol`, `effort: medium`, `row: impl-planned`, `reason: 계획서가 수정 위치와 검증 명령을 정했다.` 를 적는다.
   옛 형식(프론트매터가 없는 지시서)은 본문의 `worker 선택: ...` 줄로 적고, `launch-worker` 와 `spec-lint` 가 그 줄을 아직 읽는다. 새 지시서에 그 줄을 쓰면 `spec-lint` 가 옛 실행 줄로 거절한다. 옛 지시서는 `orch spec migrate` 로 옮긴다.

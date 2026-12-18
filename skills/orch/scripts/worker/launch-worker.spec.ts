@@ -9,7 +9,7 @@ import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
 import { launchHistory as launchHistoryImpl, recordHistory as recordHistoryImpl } from '../lib/launch/launch-history.ts'
 import { readLaunch as readLaunchImpl } from '../lib/launch/launched.ts'
 import { claudeProjectName } from '../lib/usage/tokens-claude.ts'
-import { claudeProfile, codexUsage, CREATOR } from '../../tests/fixtures/usage-limits.ts'
+import { claudeProfile, codexUsage, CREATOR, rollout, session, token, turn } from '../../tests/fixtures/usage-limits.ts'
 import {
   CLAUDE,
   CODEX,
@@ -32,6 +32,8 @@ import {
   withWorldGit,
 } from '../../tests/helpers/launch-worker-world.ts'
 import type { Launch } from '../../tests/helpers/launch-worker-world.ts'
+import { callIn } from '../../tests/helpers/queue-world.ts'
+import { main as limitClear } from './limit-clear.ts'
 
 useLaunchWorld()
 
@@ -470,7 +472,7 @@ describe('시작 전 모델 한도', () => {
     writeFileSync(spec, PLANNED)
     const r = await launch(['--worktree', worktree, '--', ...SOL], false)
     assert.equal(r.code, 0, both(r))
-    assert.match(started(), /--agent claude --model opus/)
+    assert.match(started(), /--agent grok --model grok-4\.7/)
     assert.match(override(r)?.reason, /^한도: gpt-6\.2-sol /)
     const next = await launch(['--repo', worktree, '--task', 'task_1', '--preflight', '--', ...SOL], false)
     assert.equal(next.code, 0, both(next))
@@ -605,7 +607,7 @@ describe('시작 전 모델 한도', () => {
   })
 
   test('REQ9: Grok 으로 대체하지 않으면 결제 낱말이 있어도 한도 경고를 내지 않는다', async () => {
-    grok(10)
+    grok(100)
     const { account } = codex(100)
     state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0) } })
     writeFileSync(spec, CODEX_SMALL)
@@ -613,7 +615,6 @@ describe('시작 전 모델 한도', () => {
     assert.equal(r.code, 0, both(r))
     assert.match(started(), /--agent claude/)
     assert.doesNotMatch(r.stderr, /한도 때문에 Grok/)
-    assert.deepEqual(lines('grok usage --json'), [])
   })
 
   test('다른 제공자에 여유가 더 많아도 지시서의 모델을 유지한다', async () => {
@@ -739,12 +740,12 @@ describe('시작 전 모델 한도', () => {
       if (short) env.ORCH_OUTPUT = 'short'
       const r = await launch(['--worktree', worktree, '--', ...SOL], false)
       assert.equal(r.code, 0, both(r))
-      assert.match(started(), /--agent claude --model opus --effort medium/)
+      assert.match(started(), /--agent grok --model grok-4\.7 --effort high/)
       const expected = {
         row: 'impl-explore',
-        agent: 'claude',
-        model: 'opus',
-        effort: 'medium',
+        agent: 'grok',
+        model: 'grok-4.7',
+        effort: 'high',
         from: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium', outsideReason: '사용자 지정' },
         reason: `한도: gpt-6.2-sol 주간 100%, ${reset}`,
       }
@@ -784,6 +785,73 @@ describe('시작 전 모델 한도', () => {
     assert.match(override(r)?.reason ?? '', /^한도: gpt-6\.2-sol /)
     assert.match(r.stdout, /^USAGE-UNKNOWN grok /m)
   })
+
+  // 크레딧이 소진된 Codex 계정. 실제 기록처럼 두 창이 모두 비어 있다
+  function codexCredits() {
+    env.ORCH_SYSTEM_CODEX_HOME = join(tmp, 'codex-home')
+    rollout(env.ORCH_SYSTEM_CODEX_HOME, 'credits', [
+      session(),
+      turn('task_started'),
+      token(new Date(Date.now() - 1000).toISOString(), { limit_id: 'premium', limit_name: null, primary: null, secondary: null, rate_limit_reached_type: 'workspace_member_credits_depleted' }),
+    ])
+    return { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } }
+  }
+
+  test('Codex 크레딧이 소진되면 Claude 보다 Grok 을 먼저 고르고, 푸는 방법과 대체 이유를 보여 준다', async () => {
+    grok(10)
+    state({ ...once, accounts: { codex: codexCredits(), claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0) } })
+    writeFileSync(spec, PLANNED)
+    const r = await launch(['--worktree', worktree], false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(started(), /--agent grok --model grok-4\.7 --effort high/)
+    assert.equal(override(r)?.reason, '한도: gpt-6.2-sol 크레딧 소진, 풀리는 시각 모름')
+    assert.equal(r.stdout.match(/^USAGE-DEPLETED codex .*limit-clear codex/gm)?.length, 1)
+  })
+
+  test('limit-clear codex 를 부른 뒤에는 앞서 본 크레딧 소진을 풀고 Codex 로 띄운다', async () => {
+    grok(10)
+    state({ ...once, accounts: { codex: codexCredits(), claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0) } })
+    writeFileSync(spec, PLANNED)
+    const cleared = await callIn(async () => limitClear(['codex', '--run', 'run_1']), env)
+    assert.equal(cleared.code, 0, cleared.stderr)
+    const r = await launch(['--worktree', worktree], false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(started(), /--agent codex --model gpt-6\.2-sol --effort medium/)
+    assert.doesNotMatch(r.stdout, /USAGE-DEPLETED/)
+  })
+
+  test('두 제공자가 함께 소진이면 세 번째로 간다: Codex 에서 시작하면 Grok 을 건너뛰고 Claude 로 띄우며 이유를 둘 다 남긴다', async () => {
+    grok(100)
+    state({ ...once, accounts: { codex: codexCredits(), claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0) } })
+    writeFileSync(spec, PLANNED)
+    const r = await launch(['--worktree', worktree], false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(started(), /--agent claude --model opus --effort medium/)
+    assert.match(override(r)?.reason ?? '', /^한도: gpt-6\.2-sol 크레딧 소진, 풀리는 시각 모름; 한도: grok-4\.7 주간 100%, /)
+  })
+
+  test('두 제공자가 함께 소진이면 세 번째로 간다: Grok 에서 시작하고 행 후보가 Codex 하나여도 Claude 로 띄운다', async () => {
+    grok(100)
+    state({ ...once, accounts: { codex: codexCredits(), claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0) } })
+    writeFileSync(spec, GROK_SMALL.replace('small-fix', 'impl-planned'))
+    const r = await launch(['--worktree', worktree], false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(started(), /--agent claude --model opus --effort medium/)
+  })
+
+  for (const [claudeUsed, agent] of [
+    [0, 'claude'],
+    [100, 'grok'],
+  ] as const) {
+    test(`spec 단계 지시서는 Claude 를 먼저 보고 Grok 을 마지막에 본다: Claude 사용률 ${claudeUsed} 이면 ${agent}`, async () => {
+      grok(10)
+      state({ ...once, accounts: { codex: codexCredits(), claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, claudeUsed) } })
+      writeFileSync(spec, `${PLANNED.replace('impl-explore', 'design')}\n기능 단계: spec\n`)
+      const r = await launch(['--worktree', worktree], false)
+      assert.equal(r.code, 0, both(r))
+      assert.match(started(), new RegExp(`--agent ${agent} `))
+    })
+  }
 
   test('한도 미확인과 옛 설정을 한 번씩 알리고 원래 모델로 띄운다', async () => {
     writeFileSync(spec, PLANNED)
@@ -841,7 +909,7 @@ describe('시작 전 모델 한도', () => {
     state({ ...once, accounts: { codex: account } })
     const r = await launch(['--repo', worktree, '--task', 'task_1', '--', ...SOL], false)
     assert.equal(r.code, 0, both(r))
-    assert.match(started(), /--task task_1 .*--agent claude --model opus --effort medium/)
+    assert.match(started(), /--task task_1 .*--agent grok --model grok-4\.7 --effort high/)
     assert.match(readLaunch(worktree, 'ctx_1')?.effective?.candidateOverride?.reason ?? '', /^한도:/)
     resetLog()
     state(once)

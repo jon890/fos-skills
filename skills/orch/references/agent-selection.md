@@ -1,7 +1,7 @@
 # 2. 에이전트 고르기
 
 **일의 내용으로 행을 고르고, 그 행의 후보와 이유를 지시서에 적는다. `launch-worker` 는 이 조합을 기준으로 띄운다.**
-에이전트·모델·effort 가운데 하나라도 행의 후보와 다르면 `worker` 칸의 `outside` 에 이유를 적는다. 사용자가 지정하거나 사용 한도 표로 바꾸는 경우도 같다.
+에이전트·모델·effort 가운데 하나라도 행의 후보와 다르면 `worker` 칸의 `outside` 에 이유를 적는다. 사용자가 지정한 경우도 같다. 사용 한도는 적지 않는다. 띄우기가 [한도 표](#사용-한도에-걸렸을-때)로 바꾸고 이유를 남긴다.
 줄의 형식은 [`spec-writing.md`](spec-writing.md) 의 「넣을 것」 이 소유한다. 명령 예시는 고른 값을 `$AGENT`, `$MODEL`, `$EFFORT` 변수로 받는다.
 선택 근거와 실측은 [evidence.md](../../../docs/features/orch-routing/evidence.md), 사용자 결정은 [worker 모델 선택 스펙](../../../docs/features/worker-model-choice/spec.md) 에 둔다.
 
@@ -56,43 +56,49 @@ plan 의 critic 하위 에이전트와 worker 가 직접 하는 verify 검토는
 
 ### 사용 한도에 걸렸을 때
 
-먼저 같은 worker 를 이어 갈 수 있는지 본다. 차례는 아래와 같다.
+**한도 때문에 사용자에게 묻지 않는다. 다음 제공자로 띄우고 결과만 알린다(사용자 결정 2026-12-18).** 기본 순서는 Codex, Grok, Claude 다.
+지시서와 오버레이에는 한도 사정을 적지 않는다. 지시서에는 일에 맞는 행의 후보를 적고, 소진된 제공자를 건너뛰는 일은 띄우기가 맡는다.
 
-1. 사용자에게 한도에 걸린 계정을 다른 계정으로 바꿔 달라고 요청한다.
-2. 바꾼 뒤 `orch worker resume --dispatch <id>` 를 부른다. 같은 워크트리에서 앞 세션을 `claude --resume` / `codex resume` 으로 열어 같은 Task 에 연결한다. 단계와 실패 대응은 [`launch.md`](launch.md) 의 「한도나 재부팅으로 멈춘 worker 이어 가기」 를 따른다.
-3. `RESUME-FAIL` 이 나면 먼저 출력의 `NEXT` 를 따른다. 바꿀 계정이 없거나 `NEXT` 로도 이어 가지 못하면 아래 표대로 제공자나 모델을 바꾼다. 지시서에 재개 절을 쓴 뒤 `orch worker relaunch` 로 같은 워크트리에서 다시 띄운다([`launch.md`](launch.md) 「다른 모델로 다시 띄우기」).
+실행 중인 worker 가 한도에 걸리면(`WORKER-LIMITED`) 아래 차례로 넘긴다.
 
-Claude 는 `projects` 를 공유하는 프로필끼리면 계정을 바꿔도 앞 세션이 이어진다. Codex 는 계정마다 세션 기록이 따로라 같은 계정(재부팅, 한도가 풀린 뒤)에서만 이어진다. 계정을 바꾼 Codex worker 의 resume 은 `RESUME-FAIL find` 로 끝난다.
+1. 남은 커밋과 변경을 보고 지시서에 재개 절을 쓴다.
+2. `orch worker relaunch --dispatch <id>` 를 부른다. 방금 걸린 제공자를 건너뛰고 아래 표의 다음 제공자로 같은 워크트리에서 띄운다([`launch.md`](launch.md) 「다른 모델로 다시 띄우기」).
+3. 무엇으로 바꿔 띄웠는지 사용자에게 한 줄로 알린다.
+4. `USAGE-LIMIT` 과 함께 거부되면 쓸 제공자가 없는 것이다. 이때만 제공자마다 풀리는 시각을 사용자에게 알린다.
 
-루프는 한 시간마다 `LIMIT-CHECK <제공자>`를 DIGEST 로 모으며, 받으면 한도 해제를 확인해 새 작업부터 모델 표의 후보로 돌아오고 `orch worker limit-clear`로 알림을 끝낸다. 종료 조건과 처리 순서는 [사용 한도 확인 알림](replying.md#사용-한도-확인-알림)을 따른다.
+사용자가 스스로 계정을 바꿨거나 한도가 풀렸으면 `orch worker resume --dispatch <id>` 로 앞 세션을 이어 갈 수 있다. Claude 는 `projects` 를 공유하는 프로필끼리면 계정을 바꿔도 이어지고, Codex 는 계정마다 세션 기록이 따로라 같은 계정에서만 이어진다.
 
-코디네이터가 3번에서 모델을 직접 고를 때는 같은 등급 대응이나 한 단계 아래 후보를 쓴다. 시작 전 자동 대체는 같은 등급 대응 칸을 순서대로 읽는다. 한도 표는 모델 표의 행 후보와 별도로 적용한다.
+루프는 한 시간마다 `LIMIT-CHECK <제공자>`를 DIGEST 로 모으며, 받으면 한도 해제를 확인해 `orch worker limit-clear <제공자>`로 알림을 끝낸다. 종료 조건과 처리 순서는 [사용 한도 확인 알림](replying.md#사용-한도-확인-알림)을 따른다.
+
+시작 전 자동 대체는 같은 등급 대응 칸을 순서대로 읽는다. 한 단계 아래 칸은 코디네이터가 모델을 직접 고를 때만 쓴다.
 
 | 걸린 모델 | 같은 등급 대응 | 한 단계 아래 |
 | --- | --- | --- |
-| Claude Opus 5.5 | `gpt-6.2-sol` `high`, `gpt-6.2-sol` `medium` | Claude Sonnet 5.5 |
-| `gpt-6.2-sol` `high` | Claude Opus 5.5 | `gpt-6.2-sol` `medium` |
-| `gpt-6.2-sol` `medium` | Claude Opus 5.5 `medium`, `grok` `grok-4.7` `high` | Claude Sonnet 5.5 |
-| Claude Sonnet 5.5 | `gpt-6.2-sol`, `gpt-6.1-terra` | Claude Haiku 5.5 |
-| `gpt-6.2-sol` `low` | Claude Sonnet 5.5, `grok` `grok-4.7` `high` | `gpt-6-luna` |
-| `gpt-6.2-sol` | Claude Sonnet 5.5 | `gpt-6-luna` |
-| Claude Fable 5.2 | Claude Opus 5.5 `medium`, `gpt-6.3-astra` `medium`, `gpt-6.2-sol` `medium` | Claude Sonnet 5.5 |
-| `gpt-6.3-astra` | Claude Fable 5.2 | Claude Opus 5.5 |
+| Claude Opus 5.5 | `gpt-6.2-sol` `high`, `gpt-6.2-sol` `medium`, `grok` `grok-4.7` `high` | Claude Sonnet 5.5 |
+| `gpt-6.2-sol` `high` | `grok` `grok-4.7` `high`, Claude Opus 5.5 | `gpt-6.2-sol` `medium` |
+| `gpt-6.2-sol` `medium` | `grok` `grok-4.7` `high`, Claude Opus 5.5 `medium` | Claude Sonnet 5.5 |
+| Claude Sonnet 5.5 | `gpt-6.2-sol`, `gpt-6.1-terra`, `grok` `grok-4.7` `high` | Claude Haiku 5.5 |
+| `gpt-6.2-sol` `low` | `grok` `grok-4.7` `high`, Claude Sonnet 5.5 | `gpt-6-luna` |
+| `gpt-6.2-sol` | `grok` `grok-4.7` `high`, Claude Sonnet 5.5 | `gpt-6-luna` |
+| Claude Fable 5.2 | `gpt-6.3-astra` `medium`, `gpt-6.2-sol` `medium`, `grok` `grok-4.7` `high`, Claude Opus 5.5 `medium` | Claude Sonnet 5.5 |
+| `gpt-6.3-astra` | `grok` `grok-4.7` `high`, Claude Fable 5.2 | Claude Opus 5.5 |
 | Claude Haiku 5.5 | `gpt-6-luna`, `grok` `grok-4.7` `high` | 없음. 한도가 풀릴 때까지 기다린다 |
-| `gpt-6-luna` | Claude Haiku 5.5 | 없음. 한도가 풀릴 때까지 기다린다 |
+| `gpt-6-luna` | `grok` `grok-4.7` `high`, Claude Haiku 5.5 | 없음. 한도가 풀릴 때까지 기다린다 |
 
-이미 떠 있는 worker 를 다른 모델로 다시 띄울 때 코디네이터가 직접 고른 값은 지시서의 `worker` 칸에 반영하고 `outside` 에 `한도 <제공자>` 를 적는다. 칸과 띄우는 값이 다르면 시작 전에 거부한다.
+`orch worker relaunch` 에 조합을 직접 줄 때만 그 값을 지시서의 `worker` 칸에 반영하고 `outside` 에 이유를 적는다. 칸과 띄우는 값이 다르면 시작 전에 거부한다.
 
-새로 띄울 때는 지시서와 대조하고 세대를 정한 뒤, Orca 에서 지금 고른 계정의 한도를 본다. 한도가 풀리는 시각이 남아 있을 때, 사용률이 100% 이상이거나 걸림 표시가 있으면 위 표의 같은 등급 대응을 순서대로 본다. 후보 칸에 effort 가 없으면 처음 요청한 effort 를 쓴다. 쓸 후보가 없으면 워크트리와 Task 를 만들기 전에 모델과 한도별로 풀리는 시각을 알리고 가장 이른 시각도 보여 준다.
+새로 띄울 때는 지시서와 대조하고 세대를 정한 뒤, Orca 에서 지금 고른 계정의 한도를 본다. 한도가 풀리는 시각이 남아 있을 때, 사용률이 100% 이상이거나 걸림 표시가 있으면 위 표의 같은 등급 대응을 순서대로 본다. 본 후보도 소진이면 그 후보의 대응까지 이어서 보아 세 제공자를 모두 확인한다. 후보 칸에 effort 가 없으면 앞 후보의 effort 를 쓴다. 쓸 후보가 없으면 워크트리와 Task 를 만들기 전에 모델과 한도별로 풀리는 시각을 알리고 가장 이른 시각도 보여 준다.
 
 Grok 과 다른 모델은 서로 대체한다. 행 후보로 바꿀 때 effort 는 그 후보 칸의 값이다.
 
-- Grok 이 바닥나면 지시서 행의 후보를 표 순서로 본다. 예를 들어 `small-fix` 는 `gpt-6.2-sol` `low` 를 본다.
-- Codex 나 Claude 가 바닥나면 위 표의 같은 등급 대응을 순서대로 본다. Sol low, Sol medium, Haiku 의 대응 칸에서는 Grok 을 마지막에 본다.
+- Grok 이 바닥나면 지시서 행의 후보를 표 순서로 본다. 예를 들어 `small-fix` 는 `gpt-6.2-sol` `low` 를 보고, Codex 도 바닥나면 그 줄의 Claude 를 본다.
+- Codex 나 Claude 가 바닥나면 위 표의 같은 등급 대응을 순서대로 본다.
+- 기능 단계에 `spec` 이 있는 지시서는 Claude 를 먼저 보고 Grok 을 마지막에 본다. spec 단계에 Grok 을 고르지 않는다는 결정(2026-12-17)을 한도 대체에서도 지킨다.
+- Codex 크레딧 소진처럼 풀리는 시각을 모르는 소진도 소진으로 본다. 이때 `USAGE-DEPLETED codex` 한 줄이 나온다. 그 뒤의 새 Codex 세션에 정상 한도가 보이거나 `orch worker limit-clear codex` 를 부르면 풀린다.
 - 결제나 잠금 낱말이 있는 지시서도 한도 때문이면 Grok 으로 대체한다. 이때 경고 한 줄을 내고, 대체 사실은 `candidateOverride` 기록에 남는다.
 
 - Claude 는 선택 프로필의 상태 줄 사용량 캐시를, Codex 는 선택 계정의 세션 기록을 읽는다. Grok 은 `grok usage --json` 을 먼저 시도하고 한도가 없으면 로컬 로그인으로 [결제 API](../../../docs/data-schema.md#grok-요금제-한도)를 조회한다. 실행 파일은 `GROK_BIN`, PATH 의 `grok`, Orca 가 설치한 `agent-runtimes/grok` 순서로 찾는다. 계정을 확인할 수 없거나 모델에 적용할 값이 없으면 `USAGE-UNKNOWN <제공자> <이유>` 한 줄을 내고 그 후보를 이용한다.
-- 바꿔 띄울 때는 `LAUNCH-EFFECTIVE` 와 실행 이력의 `candidateOverride` 에 처음 선택, 실제 실행 설정, 한도 사유를 남긴다. 한도로 바뀐 리뷰 제공자가 구현 제공자와 같으면 리뷰 요약에 `같은 제공자 리뷰(한도)` 를 붙인다.
+- 바꿔 띄울 때는 `LAUNCH-EFFECTIVE` 와 실행 이력의 `candidateOverride` 에 처음 선택, 실제 실행 설정, 건너뛴 모델마다의 한도 사유를 남긴다. 한도로 바뀐 리뷰 제공자가 구현 제공자와 같으면 리뷰 요약에 `같은 제공자 리뷰(한도)` 를 붙인다.
 - 직접 고른 모델과 새로 띄우는 `--task` 재시도, `orch worker relaunch` 도 확인한다. `--terminal` 이어 쓰기와 `orch worker resume` 은 같은 세션을 이어 쓴다.
 - `routing.usage_boost`나 `routing.challengers`가 설정에 남아 있으면 지우라고 안내한다.
 

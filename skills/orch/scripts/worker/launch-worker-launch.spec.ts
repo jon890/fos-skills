@@ -14,6 +14,7 @@ import {
   CLAUDE,
   CODEX,
   both,
+  command,
   env,
   gitCommand,
   gitRepo,
@@ -127,6 +128,10 @@ describe('선택 정책과 영구 이력', () => {
     const draw = t.mock.method(Math, 'random', () => 0)
     env.ORCH_SYSTEM_CODEX_HOME = join(tmp, 'codex-home')
     codexUsage(env.ORCH_SYSTEM_CODEX_HOME!, 100)
+    // Grok 도 소진시켜 마지막 후보인 Claude 로 대체되는 실행을 본다
+    env.GROK_BIN = linkBin(tmp, 'fake-grok', '')
+    const grokReset = new Date(Date.now() + 3_600_000).toISOString()
+    command('fake-grok', () => ({ code: 0, stdout: JSON.stringify({ status: 'ok', period: 'weekly', usedPercent: 100, resetsAt: grokReset }), stderr: '', timedOut: false }))
     const accounts = {
       codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } },
       claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0),
@@ -294,7 +299,7 @@ describe('선택 정책과 영구 이력', () => {
     assert.equal(result.code, 0, both(result))
     assert.equal(draw.mock.callCount(), 0)
     assert.equal(result.stderr.match(/routing\.challengers 는 없어졌다/g)?.length, 1)
-    assert.match(lines('orca orchestration worker-start')[0], /--agent claude --model fable --effort high/)
+    assert.match(lines('orca orchestration worker-start')[0], /--agent grok --model grok-4\.7 --effort high/)
     const line = result.stdout.split('\n').find((row) => row.startsWith('LAUNCH-EFFECTIVE '))
     const override = line ? JSON.parse(line.slice('LAUNCH-EFFECTIVE '.length)).candidateOverride : undefined
     assert.match(override?.reason, /^한도: gpt-6\.3-astra /)
