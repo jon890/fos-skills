@@ -488,6 +488,29 @@ describe('board-sync 마일스톤 항목', () => {
     assert.match(r.result.stdout, /끝나지 않은 wait 단계 2/)
   })
 
+  test('이미 반영한 머지에서 다시 연 수동 단계는 끝내지 않고 항목을 닫지 않는다', async () => {
+    config({ finish: { task_pattern: '^\\[(PROJ-[0-9]+)\\]' } })
+    states['7'] = 'MERGED'
+    states['info:7'] = { title: '[PROJ-1] 작업', headRefName: 'feat/a' }
+    const details = [step('1. PR', true), step('2. 수동 확인', false), step('3. 머지', true)]
+    const r = await sync([{ id: 'a', status: 'doing', pr: 7, 'merged-pr': 7, stages: 'pr=1,merge=3', details }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, 'doing')
+    assert.deepEqual(r.board.a.details, details)
+  })
+
+  test('확인 대기가 남은 채 다시 연 수동 단계는 다음 동기화가 끝내지 않는다', async () => {
+    config({ finish: { task_pattern: '^\\[(PROJ-[0-9]+)\\]' } })
+    states['7'] = 'MERGED'
+    states['info:7'] = { title: '[PROJ-1] 작업', headRefName: 'feat/a' }
+    const details = [step('1. PR', true), step('2. [wait: 기획 확인] 확인', false), step('3. 수동 확인', false), step('4. 머지', true)]
+    const r = await sync([{ id: 'a', status: 'doing', pr: 7, 'merged-pr': 7, stages: 'pr=1,merge=4', details }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.notEqual(r.board.a.status, 'done')
+    assert.equal(r.board.a.details[2].done, false)
+    assert.equal(r.board.a.details[1].done, false)
+  })
+
   test('wait 단계를 끝내면 이미 반영한 머지의 항목을 done 으로 바꾼다', async () => {
     config({ finish: { task_pattern: '^\\[(PROJ-[0-9]+)\\]' } })
     states['7'] = 'MERGED'

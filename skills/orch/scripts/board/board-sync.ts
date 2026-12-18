@@ -36,7 +36,7 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 //     - 단계를 모두 끝낸 doing 항목: 마일스톤 항목이 아니고, 열린 PR 이 없고(pr 칸이 비었거나 CLOSED), worktree 칸의 워크트리와
 //       branch 칸의 브랜치 워크트리가 git 목록에 없고, 남은 일 줄이 없고, 단계(steps)가 하나 이상이며 모두 끝났으면 done 으로 바꾼다.
 //       마일스톤 항목은 이미 반영한 PR 이 있고 배포를 기다리지 않으며, 열린 PR, 다른 저장소 PR, 남은 일 줄, 작업 중 worker 가 없을 때
-//       이미 끝난 가장 늦은 사건으로 다시 보아 남은 단계가 없을 때만 다음 틱에 done 으로 바꾼다. 끝나지 않은 [wait] 가 있으면 바꾸지 않는다.
+//       이미 끝난 가장 늦은 사건으로 다시 보아 남은 단계가 없을 때만 다음 틱에 done 으로 바꾼다. 열린 단계는 이 경로에서 다시 끝내지 않는다. 끝나지 않은 [wait] 가 있으면 바꾸지 않는다.
 //       머지 뒤 남은 단계를 코디네이터가 직접 끝낸 항목이 doing 으로 남아 사용자가 물었다(2026-11-03). 워크트리 목록을 읽지 못하면
 //       worktree 칸이 빈 항목만 본다. 살아 있는 worker 는 워크트리가 있으므로 워크트리로 가린다
 //     - 사람 차례만 남은 doing 항목: 열린 단계가 하나 이상이고 모두 사람 차례이며, 살아 있는 worker 와 열린 PR 이 없으면 wait 로 바꾼다.
@@ -1034,7 +1034,8 @@ export function main(argv: string[]): number {
           ) {
             const reachedKind = (['release', 'deploy', 'merge'] as const).find((kind) => own[kind] !== undefined && steps.some((step) => step.number === own[kind] && step.done)) ?? 'merge'
             const got = advanceOps(id, steps, own, reachedKind, { last: true, doneAfter, kinds, releaseWait })
-            if (got.done) {
+            // 이미 반영한 머지다. 다시 연 수동 단계를 끝내지 않고, 닫을 단계가 없을 때만 항목을 닫는다
+            if (got.done && got.ops.every((op) => op.kind !== 'step')) {
               after.push(...got.ops)
               finish = true
             }
