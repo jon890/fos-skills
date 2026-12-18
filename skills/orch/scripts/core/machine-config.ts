@@ -9,6 +9,8 @@
 //   distribute.instances, distribute.wait_min  기다리는 기능을 넘길 인스턴스와 대기 시간. 검사와 기본값은 core/distribute.ts 가 소유한다
 //   machine.unattended   사람 없는 원격 인스턴스인지(참, 거짓, 기본 거짓). 참이면 capacity.worker_max 의 기본값이 DEFAULT_UNATTENDED_WORKER_MAX 이고,
 //                        코디네이터는 references/unattended.md 를 따른다. 설계: docs/features/instance-distribution/design.md 의 "원격 인스턴스 코디네이터(PR3)"
+//   machine.session_keep_days  orch 워크트리 대화 기록을 지우기 전 보관 일수(양의 안전한 정수, 기본 DEFAULT_SESSION_KEEP_DAYS). JSON false 면 지우지 않는다. 0 은 거절한다
+//   machine.disk_free_gb  홈 폴더 여유 알림 기준(GB, 1024^3, 0 이상의 유한한 수, 기본 DEFAULT_DISK_FREE_GB). 0 이면 여유가 음수가 될 수 없어 알림이 나가지 않는다. 음수와 JSON false 는 거절한다
 //
 // machineProblems 는 파일 전체의 문제를 `<경로>: <이유>` 글로 모은다. 던지지 않는다.
 // 읽는 쪽은 절마다 따로 본다(machineSectionProblems). 한 절의 문제가 다른 절을 읽지 못하게 만들지 않는다.
@@ -22,7 +24,9 @@ export const DEFAULT_SLOT_MAX = 4
 export const DEFAULT_WORKER_MAX = 10
 // 사람이 없는 인스턴스의 worker 안전 상한 기본값(스펙 instance-distribution DECISION19)
 export const DEFAULT_UNATTENDED_WORKER_MAX = 3
-export const MACHINE_KEYS: readonly string[] = ['unattended']
+export const MACHINE_KEYS: readonly string[] = ['unattended', 'session_keep_days', 'disk_free_gb']
+export const DEFAULT_SESSION_KEEP_DAYS = 14
+export const DEFAULT_DISK_FREE_GB = 50
 export const DEFAULT_OPEN_CPU = 30
 export const DEFAULT_CLOSE_CPU = 15
 export const DEFAULT_GROW_INTERVAL_SEC = 120
@@ -71,13 +75,28 @@ export function machineSectionProblems(raw: unknown, section: string): string[] 
     for (const [key, value] of Object.entries(body)) {
       if (!KEYS[section].includes(key)) found.push(`${section}.${key}: 모르는 키다. ${KEYS[section].join(', ')} 중 하나다`)
       else if (section === 'machine') {
-        if (typeof value !== 'boolean') found.push(`${section}.${key}: true 나 false 여야 한다`)
+        const problem = machineKeyProblem(key, value)
+        if (problem) found.push(problem)
       } else if (section === 'capacity' && PERCENT_KEYS.includes(key)) {
         if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100) found.push(`${section}.${key}: 0 이상 100 이하의 수여야 한다`)
       } else if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) found.push(`${section}.${key}: 양의 정수여야 한다`)
     }
   }
   return found
+}
+
+// machine 절의 키 하나. 통과면 null. unattended 만 boolean 이고, 나머지 두 키는 서로 다른 끔 값을 받는다
+function machineKeyProblem(key: string, value: unknown): string | null {
+  if (key === 'unattended') return typeof value === 'boolean' ? null : 'machine.unattended: true 나 false 여야 한다'
+  if (key === 'session_keep_days') {
+    const keep = value === false || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 1)
+    return keep ? null : 'machine.session_keep_days: 양의 정수이거나 false 여야 한다'
+  }
+  if (key === 'disk_free_gb') {
+    const free = typeof value === 'number' && Number.isFinite(value) && value >= 0
+    return free ? null : 'machine.disk_free_gb: 0 이상의 수여야 한다'
+  }
+  return null
 }
 
 // 열림 기준과 닫힘 기준의 짝 규칙. 한쪽만 적혀 있으면 다른 쪽은 기본값으로 비교한다.
