@@ -3,6 +3,14 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.6.12 (2026-12-18)
+
+- 미리보기 HTML이 불러오는 스타일과 스크립트를 버전으로 고정하고 integrity 를 붙여요.
+
+## 0.6.11 (2026-12-18)
+
+- 개인 문체 파일은 ~/.config/ai-context/personal/work-writing-persona.md 를 먼저 읽고, 없으면 예전 ~/.claude/references/work-writing-persona.md 를 읽어요.
+
 ## 0.6.10 (2026-12-18)
 
 - 업무 미리보기 프레임이 창 폭을 따르고 1600px 을 넘지 않아요.

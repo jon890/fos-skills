@@ -1,1 +1,0 @@
-- 개인 문체 파일은 ~/.config/ai-context/personal/work-writing-persona.md 를 먼저 읽고, 없으면 예전 ~/.claude/references/work-writing-persona.md 를 읽어요.
