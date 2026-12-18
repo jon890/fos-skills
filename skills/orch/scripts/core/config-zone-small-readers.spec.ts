@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { after, before } from 'node:test'
 import { test } from '../../tests/helpers/repo-path-test.ts'
 import { fileURLToPath } from 'node:url'
+import { autoMergeConfig } from './auto-merge.ts'
 import { CONFIG_KEYS } from './config-keys.ts'
 import { docOf } from './config-schema.ts'
 import type { Section } from './config.ts'
@@ -163,6 +164,17 @@ test('지금 거절하던 값은 한 꼴의 설정 오류다', async () => {
   assert.throws(() => reviewSources({ review_sources: {} }), { message: '설정 파일의 routing.review_sources 는 목록이어야 한다: {}' })
   assert.throws(() => reviewSources({ typo: 1 }), { message: '설정 파일의 routing.typo 는 모르는 키다: 1' })
   assert.throws(() => readonlyTools(repoWith({ worker: { typo: 1 } })), { message: '설정 파일의 worker.typo 는 모르는 키다: 1' })
+})
+
+test('독립 리뷰 설정은 생략하면 값이 없고 bool 만 받으며, 켜고 꺼도 머지 전 검사의 리뷰 조건은 그대로다', () => {
+  const read = (review: Config) => readKeys({ review }, 'review', ['independent']).independent
+  assert.equal(read({}), undefined)
+  assert.equal(read({ independent: true }), true)
+  assert.equal(read({ independent: false }), false)
+  assert.throws(() => read({ independent: 'on' }), { message: '설정 파일의 review.independent 는 true 나 false 여야 한다: "on"' })
+  for (const queue of [{}, { auto_review: { review_checks: ['claude-review'] } }]) {
+    for (const independent of [true, false]) assert.deepEqual(autoMergeConfig({ queue, review: { independent } }), autoMergeConfig({ queue }))
+  }
 })
 
 test('같은 절의 읽지 않는 키가 틀려도 읽는 키는 지나간다', () => {

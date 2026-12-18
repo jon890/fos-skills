@@ -9,13 +9,21 @@ const WINDOW_LABELS = new Map([
   [10080, '주간'],
 ])
 const END_TURN = new Set(['task_started', 'task_complete', 'turn_aborted'])
+// 작업 공간의 크레딧이나 지출 한도가 바닥난 표시. 사용률 창이 함께 오지 않아 풀리는 시각을 모른다(크레딧 소진은 2026-12-18 실측)
+const DEPLETED_LABELS = new Map([
+  ['workspace_member_credits_depleted', '크레딧'],
+  ['workspace_owner_credits_depleted', '크레딧'],
+  ['workspace_member_usage_limit_reached', '지출 한도'],
+  ['workspace_owner_usage_limit_reached', '지출 한도'],
+])
+const DEPLETED = 'depleted'
 
 type Observation = LimitWindow & { id: string; model: string | null; minutes: number; at: number }
 type CandidateFile = { file: string; modified: number }
 
 class ScanLimit extends Error {}
 
-function rolloutFiles(root: string, since: number, checkBudget: () => void): CandidateFile[] {
+function rolloutFiles(root: string, checkBudget: () => void): CandidateFile[] {
   const files: CandidateFile[] = []
   function visit(dir: string, depth: number): void {
     checkBudget()
@@ -25,8 +33,7 @@ function rolloutFiles(root: string, since: number, checkBudget: () => void): Can
       if (depth < 3 && entry.isDirectory() && (depth === 0 ? /^\d{4}$/ : /^\d{2}$/).test(entry.name)) {
         visit(file, depth + 1)
       } else if (depth === 3 && entry.isFile() && /^rollout-.*\.jsonl$/.test(entry.name)) {
-        const { mtimeMs } = statSync(file)
-        if (mtimeMs >= since) files.push({ file, modified: mtimeMs })
+        files.push({ file, modified: statSync(file).mtimeMs })
       }
     }
   }
@@ -81,7 +88,17 @@ function observationTarget(limits: Record<string, unknown>): { id: string; model
   return null
 }
 
+// 창 없이 바닥 표시만 온 기록을 소진으로 옮긴다. limit_id 는 `premium` 처럼 평소와 다른 값으로 온다.
+// credits.has_credits 는 정상 기록에서도 false 라 근거로 쓰지 않는다. 모델 이름이 붙은 한도는 계정 전체의 소진이 아니다
+function depletion(limits: Record<string, unknown>, at: number): Observation | null {
+  const label = typeof limits.rate_limit_reached_type === 'string' ? DEPLETED_LABELS.get(limits.rate_limit_reached_type) : undefined
+  if (!label || limits.limit_name != null || limits.primary != null || limits.secondary != null) return null
+  return { id: DEPLETED, model: null, minutes: 0, label, used: null, resetsAt: null, reached: true, at }
+}
+
 function observations(limits: Record<string, unknown>, at: number): Observation[] {
+  const depleted = depletion(limits, at)
+  if (depleted) return [depleted]
   const target = observationTarget(limits)
   if (!target) return []
   const slots = [limits.primary, limits.secondary].filter((slot) => slot != null)
@@ -128,7 +145,14 @@ function readFirstTurn(source: Iterable<string>, creatorId: string, found: Map<s
 
 const commonModel = (model: string) => /^gpt-\d+(?:\.\d+)*(?:-(?:sol|astra|terra|luna|codex|max|mini|nano|pro))?$/.test(model)
 
-export function readCodexLimits(home: string, creatorId: string, now: number, limits = { milliseconds: 3000, bytes: 64 * 1024 * 1024 }): (model: string) => LimitEvidence {
+// clearedAt 은 `orch worker limit-clear codex` 를 부른 시각이다. 그 시각까지의 크레딧 소진은 풀린 것으로 본다
+export function readCodexLimits(
+  home: string,
+  creatorId: string,
+  now: number,
+  limits = { milliseconds: 3000, bytes: 64 * 1024 * 1024 },
+  clearedAt: number | null = null,
+): (model: string) => LimitEvidence {
   const deadline = performance.now() + limits.milliseconds
   const budget = {
     left: limits.bytes,
@@ -137,17 +161,28 @@ export function readCodexLimits(home: string, creatorId: string, now: number, li
     },
   }
   const found = new Map<string, Observation>()
+  // 지금 읽는 파일의 수정 시각. 최근에 고친 파일부터 읽으므로 남은 파일에는 이보다 늦은 관측이 없다
+  let reading = Infinity
   try {
-    for (const { file } of rolloutFiles(join(home, 'sessions'), now - WEEK_MS, () => budget.check())) {
+    for (const { file, modified } of rolloutFiles(join(home, 'sessions'), () => budget.check())) {
+      // 사용률 창은 7일이면 모두 초기화된다. 크레딧 소진은 저절로 풀리지 않으므로, 소진인지 정상인지 정하는 가장 늦은 관측을 찾을 때까지 더 읽는다
+      if (modified < now - WEEK_MS && [...found.values()].some((window) => !window.model && window.at >= modified)) break
+      reading = modified
       readFirstTurn(lines(file, budget), creatorId, found, now)
     }
     budget.check()
   } catch (error) {
-    const unknown = error instanceof ScanLimit ? '세션 기록 탐색 한도 초과' : '세션 기록을 읽지 못했다'
-    return () => ({ windows: [], unknown })
+    if (!(error instanceof ScanLimit)) return () => ({ windows: [], unknown: '세션 기록을 읽지 못했다' })
+    // 상한에 닿아도 남은 파일이 뒤집을 수 없는 관측은 쓴다. 기록이 많은 계정에서 소진을 통째로 놓치지 않게 한다
+    for (const [key, window] of found) if (window.at < reading) found.delete(key)
+    if (found.size === 0) return () => ({ windows: [], unknown: '세션 기록 탐색 한도 초과' })
   }
+  // 소진 뒤의 기록에 공통 한도 창이 보이면 크레딧이 다시 찬 것이다
+  const seen = [...found.values()]
+  const usableAt = Math.max(clearedAt ?? -Infinity, ...seen.filter((window) => window.id !== DEPLETED && !window.model).map((window) => window.at))
+  const current = seen.filter((window) => (window.id === DEPLETED ? window.at > usableAt : window.at >= now - WEEK_MS))
   return (model) => {
-    const windows = [...found.values()]
+    const windows = current
       .filter((window) => (window.model ? model === window.model : commonModel(model)))
       .map(({ label, used, resetsAt, reached, id }) => ({ label, used, resetsAt, reached, limit: id }))
     return windows.length ? { windows } : { windows, unknown: '이 계정과 모델에 적용할 한도 창이 없다' }

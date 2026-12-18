@@ -32,6 +32,7 @@
 //     --no-pr      PR 없는 작업으로 기록해 완료 근거 경고를 생략한다
 //     --preflight      --task 와 함께 준다. 차례 0~1-1(선택, 모델, Claude 프로필, orch PATH, `허락:` 줄, orch 폴더 이전, worker.commit_check 설정, spec-lint)만 하고
 //                      통과하면 `PREFLIGHT-OK` 와 0, 걸리면 같은 거부와 종료 코드로 끝난다. 번호 예약, 워크트리 확인, before-launch 는 하지 않는다.
+//     --limited-provider  실행 중 한도에 걸린 제공자(claude, codex, grok. 여럿이면 쉼표로 잇는다). 이번 띄우기에서 소진으로 보고 다음 제공자로 간다. relaunch-worker 가 준다
 //     --watch          띄운 뒤 worker-show 의 단계를 볼 초. 기본 90. 0 이면 보지 않는다
 //     WORKER_ARGS      worker-start 에 그대로 넘긴다(--agent, --model, --effort, --terminal 같은 것). 생략하면 지시서의 `worker 선택:` 값이다.
 //                      --terminal 은 --agent, --model, --effort 와 함께 쓰지 못한다
@@ -43,7 +44,10 @@
 //     0-0. 지시서의 조합 그대로 세대를 정한다(교대 없음, worker-model-choice 스펙 REQ1). 사용 한도가 소진됐으면 한도 표의 같은 등급 대응으로 바꾼다.
 //        옛 저장소 설정 worker.prefer_provider 가 남아 있으면 띄우기를 막지 않고 지우라는 경고 한 줄을 낸다. 제공자는 바꾸지 않는다.
 //        Grok 은 `grok usage --json` 의 요금제 한도를 읽는다(lib/accounts/grok-limits.ts). 읽지 못하면 `USAGE-UNKNOWN grok <이유>` 한 줄을 내고 그대로 띄운다.
-//        Grok 이 소진되면 지시서 행의 후보를, Codex 나 Claude 가 소진되면 한도 표에 적힌 대응을 순서대로 본다.
+//        Grok 이 소진되면 지시서 행의 후보를, Codex 나 Claude 가 소진되면 한도 표에 적힌 대응을 순서대로 본다. 본 후보도 소진이면 그 후보의 대응까지 이어서 본다.
+//        지시서가 spec 단계를 맡으면 Grok 은 다른 후보를 모두 본 뒤에만 고른다(사용자 결정 2026-12-17).
+//        --limited-provider 는 relaunch-worker 가 실행 중 한도에 걸린 제공자를 넘기는 값이다. 한도 기록에 아직 보이지 않아도 이번 띄우기에서 소진으로 본다.
+//        풀리는 시각을 모르는 소진(Codex 크레딧)이면 `USAGE-DEPLETED <제공자> <푸는 방법>` 한 줄을 낸다.
 //        행 후보로 바꿀 때 effort 는 그 후보 칸의 값이다. 한도로 Grok 이 정해졌는데 지시서 본문에 결제나 잠금 낱말이 있으면 경고 한 줄을 낸다(멈추지 않는다).
 //        모든 후보가 소진됐으면 워크트리와 Task 를 만들기 전에 초기화 시각을 안내하고 멈춘다. 자료가 없으면 USAGE-UNKNOWN 을 내고 이용을 허용한다.
 //        직접 고른 모델(후보 밖:)에도 한도 검사를 한다. 세대 고정 규칙은 원래 모델에만 적용한다.
@@ -254,7 +258,7 @@ import { admitLaunch, deferLaunch, REPLAY_FROM, REPLAY_ID, REPLAY_RUN, START_CAL
 import { resolveRepoArg } from '../lib/coordinator/main-coordinator.ts'
 import type { WorkerLease } from '../lib/machine/machine-capacity.ts'
 import { releaseRelaunch } from '../lib/launch/relaunch-hold.ts'
-import { chooseWithinLimits, refusalLines } from '../core/model-limits.ts'
+import { chooseWithinLimits, exhaustedWindows, refusalLines } from '../core/model-limits.ts'
 import { keepHookTrust, pendingSummary, type HookTrust } from '../lib/accounts/codex-hook-trust.ts'
 import type { Candidate } from '../lib/spec/spec.ts'
 import { reservedLine, reserveRequestsOf, withReservedBlock } from '../lib/spec/spec-reserve.ts'
@@ -282,7 +286,7 @@ import { prRowsOf } from '../../../../modules/work-board/pr-rows.ts'
 const USAGE = [
   '사용법: launch-worker.ts --spec FILE (--repo DIR --name NAME | --worktree DIR | --repo DIR --task ID)',
   '            [--task ID [--retry-of DISPATCH] [--preflight]] [--base BRANCH] [--resume-remote] [--run ID] [--watch SEC] [--lint-ack REASON] [--dirty-ack REASON]',
-  '            [--origin returned|stopped --continued-from DISPATCH] -- WORKER_ARGS...',
+  '            [--origin returned|stopped --continued-from DISPATCH] [--limited-provider claude,codex,grok] -- WORKER_ARGS...',
 ].join('\n')
 // worker-start 는 에이전트가 뜰 때까지, make-worktree 는 fetch 와 worktree add 가 끝날 때까지 기다린다. 기본 60초로는 모자랄 수 있다
 const LONG_MS = 600_000
@@ -903,7 +907,7 @@ export function decideSettings(
   specPath: string,
   passthru: string[],
   repo: string,
-  opts: { retry: boolean; continuation: boolean; selected?: Candidate; policyRow?: RoutingPolicyRow | null },
+  opts: { retry: boolean; continuation: boolean; selected?: Candidate; policyRow?: RoutingPolicyRow | null; limitedProviders?: readonly string[] },
 ): Decided {
   const warnings: string[] = []
   const notices: string[] = []
@@ -955,7 +959,8 @@ export function decideSettings(
     initial = { ...requested, generation: null }
   } else initial = prepare(requested)
 
-  // 한도 대체 후보(worker-model-choice 스펙 REQ9). 행 후보는 모델 표의 순서와 그 칸의 effort 를 쓴다
+  // 한도 대체 후보(worker-model-choice 스펙 REQ9). 행 후보는 모델 표의 순서와 그 칸의 effort 를 쓴다.
+  // 후보를 낼 때마다 그 후보의 대응도 줄에 세워, 앞 후보가 모두 소진이면 다음 제공자까지 이어서 본다. 같은 조합은 한 번만 낸다
   function* alternatives(): Generator<Prepared> {
     let table: string
     try {
@@ -964,14 +969,24 @@ export function decideSettings(
       return
     }
     const row = modelPolicies(table).get(selection.row ?? '')?.workers ?? []
-    const fromRow = (worker: Candidate) => prepare({ ...worker, effort: worker.effort === '기본' ? null : worker.effort })
-    if (initial.agent === 'grok') {
-      for (const worker of row) if (worker.agent !== 'grok') yield fromRow(worker)
-      return
+    const next = (from: Candidate): Candidate[] =>
+      from.agent === 'grok'
+        ? row.filter((worker) => worker.agent !== 'grok').map((worker) => ({ ...worker, effort: worker.effort === '기본' ? null : worker.effort }))
+        : (limitRowOf(table, from)?.same ?? []).map((entry) => ({ ...entry, effort: entry.effort ?? from.effort }))
+    const grokLast = featureStagesOf(text)?.some((stage) => stage.name === 'spec') === true
+    const seen: Candidate[] = [initial]
+    const queue: Candidate[] = [initial]
+    const late: Prepared[] = []
+    for (let from = queue.shift(); from; from = queue.shift()) {
+      for (const candidate of next(from).map(prepare)) {
+        if (seen.some((known) => sameCandidate(known, candidate))) continue
+        seen.push(candidate)
+        queue.push(candidate)
+        if (grokLast && candidate.agent === 'grok') late.push(candidate)
+        else yield candidate
+      }
     }
-    for (const entry of limitRowOf(table, initial)?.same ?? []) {
-      yield prepare({ ...entry, effort: entry.effort ?? requested.effort })
-    }
+    yield* late
   }
   // Codex 는 신뢰를 기다리는 hook 이 있으면 시작 화면에서 멈춘다. 믿을 출처의 hook 은 먼저 신뢰로 기록하고(lib/accounts/codex-hook-trust.ts 의 keepHookTrust),
   // 그래도 남으면 codex 후보를 빼고 같은 등급의 다른 제공자로 띄운다
@@ -1005,12 +1020,26 @@ export function decideSettings(
     warnings.push(`Codex 계정 홈의 hook 이 신뢰를 기다려(${pendingText}) 같은 등급 ${start.agent} ${start.model ?? ''} 로 바꿨다. ${advice}`.replace(/ {2,}/g, ' '))
   }
   const unknown = new Set<string>()
+  const depleted = new Set<string>()
   const choice = chooseWithinLimits(
     start,
     rest,
     ({ agent, model }) => {
       if ((agent !== 'codex' && agent !== 'claude' && agent !== 'grok') || !model) return { windows: [] }
       const evidence = usage.read(agent, model)
+      if (!depleted.has(agent) && evidence.windows.some((window) => window.resetsAt === null)) {
+        notices.push(`USAGE-DEPLETED ${agent} 풀리는 시각을 모른다. 다시 채웠으면 ${orchWord()} worker limit-clear ${agent} 로 푼다. 정상 한도가 적힌 새 기록이 생겨도 풀린다`)
+        depleted.add(agent)
+      }
+      // 실행 중 한도에 걸린 제공자다. 한도 기록이 시각까지 알면 그 값을 쓰고, 모르면 이번 띄우기에서만 소진으로 본다
+      if (opts.limitedProviders?.includes(agent)) {
+        if (exhaustedWindows(evidence.windows, now).length) return evidence
+        if (!depleted.has(agent)) {
+          notices.push(`USAGE-DEPLETED ${agent} 이 Run 의 worker 가 실행 중 한도에 걸렸다. 풀렸으면 ${orchWord()} worker limit-clear ${agent} 로 푼다`)
+          depleted.add(agent)
+        }
+        return { windows: [{ label: '실행 중 한도', used: null, resetsAt: null, reached: true }] }
+      }
       if (evidence.unknown && !unknown.has(agent)) {
         notices.push(`USAGE-UNKNOWN ${agent} ${evidence.unknown}`)
         unknown.add(agent)
@@ -1117,6 +1146,7 @@ type Args = {
   dirtyAck: string | null
   resumeRemote: boolean
   preflight: boolean
+  limitedProviders: string[]
   passthru: string[]
 }
 
@@ -1201,6 +1231,7 @@ function parse(argv: string[]): Args | 'help' {
     'dirty-ack': { type: 'string' },
     'resume-remote': { type: 'boolean', default: false },
     preflight: { type: 'boolean', default: false },
+    'limited-provider': { type: 'string' },
     help: { type: 'boolean', short: 'h' },
   } as const
   let values
@@ -1222,6 +1253,8 @@ function parse(argv: string[]): Args | 'help' {
   if (!values.task && values['retry-of']) throw usage('--task 와 --retry-of 를 함께 준다')
   if (!!values.origin !== !!values['continued-from'] || (values.origin && !['returned', 'stopped'].includes(values.origin as string)))
     throw usage('--origin(returned 나 stopped)과 --continued-from 을 함께 준다')
+  const limitedProviders = values['limited-provider'] === undefined ? [] : (values['limited-provider'] as string).split(',')
+  if (limitedProviders.some((provider) => !['claude', 'codex', 'grok'].includes(provider))) throw usage('--limited-provider 는 claude, codex, grok 를 쉼표로 이은 값이다')
   if (values.preflight && !values.task) throw usage('--preflight 는 --task 와 함께 준다')
   if (values.task && (values.worktree || values.name)) throw usage('다시 띄우기의 워크트리는 이력에서 읽는다. --worktree 와 --name 을 빼고 --spec 에 원래 지시서의 절대경로를 준다')
   if (!values.task && values.worktree && (values.repo || values.name || resumeRemote)) throw usage('--worktree 와 --repo/--name/--resume-remote 은 함께 쓰지 않는다')
@@ -1244,6 +1277,7 @@ function parse(argv: string[]): Args | 'help' {
     dirtyAck,
     resumeRemote,
     preflight: values.preflight as boolean,
+    limitedProviders,
     passthru,
   }
 }
@@ -1662,7 +1696,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   const deferDecision = !a.preflight && (mayDraw || (!!savedSelection && !sameCandidate(savedSelection, requested)))
   const decide = (selected?: Candidate) => {
     passthru.splice(0, passthru.length, ...originalArgs)
-    return decideSettings(a.spec, passthru, retryRepo, { retry: !!a.task, continuation, selected, policyRow: policyRow ?? null })
+    return decideSettings(a.spec, passthru, retryRepo, { retry: !!a.task, continuation, selected, policyRow: policyRow ?? null, limitedProviders: a.limitedProviders })
   }
   const firstDecision = deferDecision ? null : decide(a.preflight ? selectedFor(saved) : undefined)
   let decided = firstDecision

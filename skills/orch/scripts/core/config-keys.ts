@@ -286,9 +286,15 @@ export const PLUGIN = {
   auto_update: valued(bool, true, '상주 루프가 fos-skills 새 버전을 확인하고 이 머신의 설치본을 갱신할지'),
 } as const satisfies SectionKeys
 
-// 읽는 곳: worker/launch-worker.ts 의 prepareReview
+// 읽는 곳: prepare 는 worker/launch-worker.ts 의 prepareReview.
+// independent 는 코드가 읽지 않는다. worker 가 `orch config get` 으로 읽고 references/independent-review.md 대로 정한다. 머지 전 검사의 판정에는 쓰지 않는다
 export const REVIEW = {
   prepare: optional(text('bash 명령 문자열이어야 한다'), '준비하지 않는다', '리뷰 worker 의 워크트리에서 한 번 돌릴 생성물 준비 명령'),
+  independent: computedBy(
+    bool,
+    'queue.auto_review 에 review_checks 나 trusted_bots 가 없으면 켜짐, 있으면 꺼짐',
+    'worker 가 준비됨을 보내기 전에 작업 맥락을 모르는 하위 에이전트로 독립 리뷰를 돌릴지',
+  ),
 } as const satisfies SectionKeys
 
 // 표 밖 읽기: doctor/orch-doctor.ts 가 원본 값을 isFeedbackReviewer 로만 보고, 틀리면 맡기지 않은 것으로 센다

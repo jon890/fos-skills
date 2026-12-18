@@ -3,6 +3,7 @@
 
 import assert from 'node:assert/strict'
 import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
+import { main as limitClear } from './limit-clear.ts'
 import { callIn } from '../../tests/helpers/queue-world.ts'
 import { launchInProcess } from '../../tests/helpers/launch-worker-inproc.ts'
 import { launchRunner } from '../../tests/fixtures/launch-worker-run.ts'
@@ -433,7 +434,7 @@ describe('띄우기 전 확인', () => {
       const r = await relaunch([], ['--agent', 'codex', '--model', 'gpt-6.2-sol', '--effort', 'medium'])
       assert.equal(r.code, 0, r.out)
       const started = orcaCalls().find((line) => line.includes('worker-start')) ?? ''
-      assert.match(started, used === 100 ? /--agent claude --model opus/ : /--agent codex --model gpt-6\.2-sol/)
+      assert.match(started, used === 100 ? /--agent grok --model grok-4\.7/ : /--agent codex --model gpt-6\.2-sol/)
       assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { opus: 'claude' })
       const effective = readLaunch(repo, 'ctx_new')?.effective
       assert.equal(effective?.alternation, undefined)
@@ -502,6 +503,93 @@ describe('띄우기 전 확인', () => {
     const override = readLaunch(repo, 'ctx_new')?.effective?.candidateOverride
     assert.equal(override?.agent, 'grok')
     assert.equal(override?.effort, 'high')
+  })
+
+  // 두 번째 턴부터 걸린 한도는 한도 기록에 보이지 않는다. 이 테스트들의 Codex 사용률은 0 이다
+  function codexLooksFine(claudeUsed = 0) {
+    writeSpec('codex', 'gpt-6.2-sol', 'medium')
+    env.ORCH_SYSTEM_CODEX_HOME = join(tmp, 'codex-home')
+    codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 0)
+    return { codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } }, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, claudeUsed) }
+  }
+  const startedLine = () => orcaCalls().find((line) => line.includes('worker-start')) ?? ''
+
+  test('조합을 주지 않으면 방금 한도에 걸린 Codex 를 건너뛰고 다음 제공자 Grok 으로 띄우며 지시서를 고치지 않는다', async () => {
+    state({ accounts: codexLooksFine() })
+    const before = readFileSync(spec, 'utf8')
+    const r = await relaunch([], [])
+    assert.equal(r.code, 0, r.out)
+    assert.match(startedLine(), /--agent grok --model grok-4\.7 --effort high/)
+    assert.equal(readLaunch(repo, 'ctx_new')?.effective?.candidateOverride?.reason, '한도: gpt-6.2-sol 실행 중 한도 소진, 풀리는 시각 모름')
+    assert.equal(readFileSync(spec, 'utf8'), before)
+  })
+
+  test('조합을 주지 않고 Grok 도 소진이면 세 번째 제공자 Claude 로 띄운다', async () => {
+    exhaustGrok()
+    state({ accounts: codexLooksFine() })
+    const r = await relaunch([], [])
+    assert.equal(r.code, 0, r.out)
+    assert.match(startedLine(), /--agent claude --model opus --effort medium/)
+  })
+
+  test('쓸 제공자가 하나도 없으면 옛 worker 를 건드리지 않고 사용자에게 알리라고 안내한다', async () => {
+    exhaustGrok()
+    state({ accounts: codexLooksFine(100) })
+    const r = await relaunch([], [])
+    assert.equal(r.code, 3, r.out)
+    assert.match(r.stdout, /^RELAUNCH-REFUSED 사용 한도가 남은 제공자가 없다\. .*사용자에게 알린다/m)
+    assert.match(r.stdout, /^USAGE-LIMIT 한도: gpt-6\.2-sol 실행 중 한도 소진/m)
+    assert.deepEqual(touched(orcaCalls()), [])
+  })
+
+  test('Codex 뒤에 Grok 까지 실행 중에 걸리면 한도 기록이 정상으로 보여도 Codex 로 되돌아가지 않고 Claude 로 띄운다', async () => {
+    const accounts = codexLooksFine()
+    state({ accounts })
+    const first = await relaunch([], [])
+    assert.equal(first.code, 0, first.out)
+    assert.match(startedLine(), /--agent grok /)
+    rmSync(log)
+    state({
+      accounts,
+      latest: 'ctx_new',
+      terminals: [{ handle: 'term_old', worktreePath: wt }],
+      dispatches: { ctx_new: { runId: 'run_1', taskId: 'task_1', status: 'running', terminal: 'term_old' } },
+      next_ids: ['ctx_third'],
+    })
+    // 앞 띄우기의 간격 제한에 걸려 대기열로 가지 않게 한다
+    rmSync(join(env.ORCH_MACHINE_DIR!, 'worker-launch'), { recursive: true, force: true })
+    const second = await inRelaunch(() => main(['--dispatch', 'ctx_new', '--run', 'run_1'], execute))
+    assert.equal(second.code, 0, second.stdout + second.stderr)
+    assert.match(second.stdout, /^RELAUNCHED ctx_new ctx_third$/m)
+    assert.match(startedLine(), /--agent claude --model opus --effort medium/)
+  })
+
+  test('limit-clear 로 푼 제공자는 다음 다시 띄우기에서 다시 후보가 된다', async () => {
+    const accounts = codexLooksFine()
+    mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
+    const file = join(env.ORCH_MACHINE_DIR!, 'worker-limited.json')
+    const at = Date.now()
+    const check = (provider: string) => [JSON.stringify(['run_1', provider]), { run: 'run_1', provider, at }]
+    writeFileSync(file, JSON.stringify({ at, checks: Object.fromEntries([check('codex'), check('grok')]) }))
+    await callIn(async () => limitClear(['grok', '--run', 'run_1']), env)
+    state({ accounts })
+    const r = await relaunch([], [])
+    assert.equal(r.code, 0, r.out)
+    assert.match(startedLine(), /--agent grok /)
+  })
+
+  test('조합을 직접 주면 한도에 걸렸던 제공자라도 건너뛰지 않는다', async () => {
+    state({ accounts: codexLooksFine() })
+    const r = await relaunch([], ['--agent', 'codex', '--model', 'gpt-6.2-sol', '--effort', 'medium'])
+    assert.equal(r.code, 0, r.out)
+    assert.match(startedLine(), /--agent codex --model gpt-6\.2-sol/)
+  })
+
+  test('띄우기에 실패하면 NEXT 가 한도에 걸렸다는 사실을 이어 준다', async () => {
+    writeSpec('codex', 'gpt-6.2-sol', 'medium')
+    const failed = await relaunch([], [], { ...env, LAUNCH_WORKER: join(binDir, 'fake-launcher.ts'), FAKE_LAUNCH_OUT: '', FAKE_LAUNCH_CODE: '1' })
+    assert.match(failed.stdout, /^RELAUNCH-FAIL launch .*NEXT .*worker relaunch --dispatch ctx_old --limited$/m)
+    assert.match(readFileSync(log, 'utf8'), /^launcher .*--limited-provider codex/m)
   })
 
   test('사전 검사 뒤 계정이 바뀌고 대체 후보까지 소진됐으면 새 실행을 멈추고 재시도 경로를 남긴다', async () => {
@@ -792,8 +880,9 @@ describe('사용법', () => {
     assert.match(done.stdout + done.stderr, /--dispatch/)
   })
 
-  test('새 worker 인자가 없거나 relaunch 가 정하는 옵션을 주면 사용법 오류다', async () => {
-    assert.equal((await relaunch([], [])).code, 2)
+  test('에이전트나 모델 가운데 하나만 주거나 relaunch 가 정하는 옵션을 주면 사용법 오류다', async () => {
+    assert.equal((await relaunch([], ['--agent', 'claude'])).code, 2)
+    assert.equal((await relaunch([], ['--effort', 'high'])).code, 2)
     assert.equal((await relaunch([], ['--agent', 'claude', '--model', 'm', '--terminal', 't'])).code, 2)
     assert.deepEqual(orcaCalls(), [])
   })

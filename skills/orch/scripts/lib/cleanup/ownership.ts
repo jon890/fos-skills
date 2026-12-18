@@ -16,6 +16,7 @@
 //
 // 범위 읽기: `run-list` 를 끝까지 따라 Run 마다 `worker-list --run` 을 읽는다. 먼저 Run 목록을 읽어야
 // 호출 터미널의 바인딩 유무와 관계없이 끝난 Run 의 머신 캐시를 쓸 수 있다(worker-run-cache.ts).
+// 캐시가 맞아도 최근 dispatch 하나와 행 수를 확인한다. 저장 뒤에 생긴 행이 있으면 그 Run 을 새로 읽는다.
 // run-list 를 읽을 수 없는 옛 Orca 에서는 scope.source 가 all 인 완전한 목록만 대신 쓴다.
 // 범위 없는 worker-list 는 호출 터미널이나 작업 디렉터리에 묶인 Run 만 줄 수 있다(lib/orca.ts).
 //
@@ -32,7 +33,7 @@ import { isObject } from '../../core/json.ts'
 import { realPath, inside } from '../fs.ts'
 import { orcaBin, withFull } from '../orca.ts'
 import { runAsync } from '../proc.ts'
-import { WorkerRunCache, type RunInfo } from '../worker/worker-run-cache.ts'
+import { WorkerRunCache, decideProbe, probeFromList, type RunInfo } from '../worker/worker-run-cache.ts'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 
 // Run 마다 읽을 때 동시에 띄우는 orca 수. Run 251개 실측: 8 이면 30초, 16 이면 18초
@@ -158,11 +159,37 @@ export async function allWorkers(onRuns?: (runs: RunInfo[]) => void, known: Read
   const live = new Set(terminals.map((t) => (isObject(t) ? t.handle : undefined)))
   const cache = new WorkerRunCache()
   return readRuns(ids, async (run) => {
-    const remembered = known.get(run.id) ?? cache.read(run, live)
-    const workers = remembered ?? (await runWorkers(run.id))
-    if (remembered === null) cache.remember(run, workers)
+    const seeded = known.get(run.id)
+    if (seeded) return seeded
+    const cached = cache.read(run, live)
+    if (cached) {
+      const reused = await reuseCached(run, cached)
+      if (reused) {
+        if (reused !== cached) cache.remember(run, reused)
+        return reused
+      }
+    }
+    const workers = await runWorkers(run.id)
+    cache.remember(run, workers)
     return workers
   })
+}
+
+// 저장분과 최근 dispatch, 행 수가 같으면 그 목록을 그대로 쓴다. 응답이 전체면 그 쪽을 쓴다.
+// 확인에 실패하거나 빠진 행이 있을 수 있으면 null 이라 호출자가 그 Run 을 새로 읽는다.
+async function reuseCached(run: RunInfo, cached: WorkerRow[]): Promise<WorkerRow[] | null> {
+  let probe: ReturnType<typeof probeFromList>
+  try {
+    probe = probeFromList(await query(['orchestration', 'worker-list', '--run', run.id, '--limit', '1']), 1)
+  } catch (error) {
+    if (!(error instanceof LookupError)) throw error
+    return null
+  }
+  if (!probe) return null
+  const decision = decideProbe(cached, probe)
+  if (decision.use === 'cache') return cached
+  if (decision.use === 'page') return decision.rows
+  return null
 }
 
 async function readRuns(ids: RunInfo[], read: (run: RunInfo) => Promise<WorkerRow[]>): Promise<WorkerRow[]> {

@@ -126,6 +126,13 @@ export function limitedDispatches(run: string, now: number): Set<string> {
   return found
 }
 
+// 이 Run 에서 한도 기록이 살아 있는 제공자. 다시 띄우기가 앞서 걸린 제공자로 되돌아가지 않는 데 쓴다. 풀리는 조건은 limitedDispatches 와 같다.
+export function limitedProviders(run: string, now: number): string[] {
+  return Object.values(readLimited()?.checks ?? {})
+    .filter((check) => check.run === run && now - check.at < LIMIT_CHECK_TTL_MS)
+    .map((check) => check.provider)
+}
+
 // 해제를 확인한 코디네이터가 자기 Run의 제공자 알림만 끝낸다. at는 기존 자동 진행 기준이라 보존한다.
 export function clearLimitCheck(run: string, provider: string): void {
   const file = fileOf()

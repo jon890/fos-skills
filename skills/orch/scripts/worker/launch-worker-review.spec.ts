@@ -13,6 +13,7 @@ import {
   CLAUDE,
   CODEX,
   both,
+  command,
   env,
   gitCommand,
   launch,
@@ -154,6 +155,10 @@ describe('리뷰 worker 준비', () => {
     env.ORCH_SYSTEM_CODEX_HOME = join(tmp, 'codex-home')
     const accounts = { codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } } }
     codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 100)
+    // Grok 도 소진시켜 구현과 같은 제공자인 Claude 로 대체되게 한다
+    env.GROK_BIN = linkBin(tmp, 'fake-grok', '')
+    const grokReset = new Date(Date.now() + 3_600_000).toISOString()
+    command('fake-grok', () => ({ code: 0, stdout: JSON.stringify({ status: 'ok', period: 'weekly', usedPercent: 100, resetsAt: grokReset }), stderr: '', timedOut: false }))
     recordHistory(proj, {
       dispatch: 'ctx_impl',
       task: 'task_impl',

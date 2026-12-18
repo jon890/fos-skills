@@ -121,11 +121,9 @@ function resumeCommand(dispatch: string): string {
   return `${orchWord()} worker resume --dispatch ${shQuote(dispatch)}`
 }
 
-// resume 은 claude, codex 세션만 잇는다(resume-worker.ts). Grok 같은 다른 제공자의 한도 worker 는 제공자나 모델을 바꿔 relaunch 로 이어받는다.
-// 대체 모델은 references/agent-selection.md 「사용 한도에 걸렸을 때」 에서 코디네이터가 고른다
-function limitedCommand(dispatch: string, agent: string | null): string {
-  if (agent === null || agent === 'claude' || agent === 'codex') return resumeCommand(dispatch)
-  return `${orchWord()} worker relaunch --dispatch ${shQuote(dispatch)} -- --agent <에이전트> --model <모델> --effort <effort>`
+// 한도 worker 는 relaunch 로 다음 제공자에 넘긴다(사용자 결정 2026-12-18). 대체 모델은 launch 가 한도 표에서 고른다
+function limitedCommand(dispatch: string): string {
+  return `${orchWord()} worker relaunch --dispatch ${shQuote(dispatch)}`
 }
 
 function openTerminals(terminals: Json[]): Set<unknown> {
@@ -154,7 +152,7 @@ function limitedWorkers(workers: WorkerRow[], paths: Map<string, string>, termin
       worktree,
       branch,
       ...who,
-      commands: [limitedCommand(row.dispatchId, who.agent)],
+      commands: [limitedCommand(row.dispatchId)],
     })
   }
   return found
