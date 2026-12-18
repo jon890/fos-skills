@@ -2,11 +2,13 @@
 
 「수신자와 문체」 단계에서 참조 파일이 없을 때, 만들지 정하려면 읽는다.
 
-본인 명의로 나가는 글의 문체를 고정하고 싶으면 `~/.claude/references/work-writing-persona.md` 를 만든다.
+본인 명의로 나가는 글의 문체를 고정하고 싶으면 `~/.config/ai-context/personal/work-writing-persona.md` 를 만든다.
 
 ## 두는 자리
 
-`~/.claude/references/` 에 둔다. 스킬 안에 두면 심링크를 다시 걸 때 꼬이고,
+`~/.config/ai-context/personal/` 에 둔다. 개인 맥락 폴더라 여러 도구가 함께 읽는다.
+옛 자리 `~/.claude/references/work-writing-persona.md` 에 이미 파일이 있으면 그대로 두고 읽는다.
+스킬 안에 두면 심링크를 다시 걸 때 꼬이고,
 `~/.claude/rules/` 는 하네스가 전역 지침으로 무조건 읽어 글을 쓰지 않는 세션에도 전문이 로드된다.
 
 ## 무엇을 적나

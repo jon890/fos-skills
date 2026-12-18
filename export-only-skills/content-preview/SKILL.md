@@ -51,9 +51,9 @@ mkdir -p "$PREVIEW_DIR"
 
 **누가 읽는지 먼저 정한다.** 읽는 사람이 문체와 분량 구간을 정한다.
 
-본인 명의로 나가는 글이면 `~/.claude/references/work-writing-persona.md` 를 **본문을 쓰기 전에** 읽는다.
-개인이 만들어 두는 파일이라 없으면 이 단계를 건너뛴다.
-만드는 방법은 `references/persona.md` 가 소유한다.
+본인 명의로 나가는 글이면 `~/.config/ai-context/personal/work-writing-persona.md` 를 **본문을 쓰기 전에** 읽는다.
+없으면 옛 자리 `~/.claude/references/work-writing-persona.md` 를 읽는다. 둘 다 없으면 이 단계를 건너뛴다.
+개인이 만들어 두는 파일이다. 만드는 방법은 `references/persona.md` 가 소유한다.
 
 ### 2. 본문 작성
 
