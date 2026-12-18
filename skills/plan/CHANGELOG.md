@@ -1,5 +1,9 @@
 # CHANGELOG: plan
 
+## 0.23.7 (2026-12-18)
+
+- 계획 검토는 critic 에이전트 타입만 부르고, 역할 본문은 implementation 내부 파일을 가리키지 않아요.
+
 ## 0.23.6 (2026-12-18)
 
 - 계획 검토를 fos-skills:critic 타입으로 맡겨요.

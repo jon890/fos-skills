@@ -1,5 +1,9 @@
 # CHANGELOG: verify
 
+## 0.3.7 (2026-12-18)
+
+- 코드 검토와 문서 정합성은 에이전트 타입을 부르고, 없을 때는 에이전트 본문을 넘기게 해요.
+
 ## 0.3.6 (2026-12-18)
 
 - 코드 검토는 fos-skills:code-reviewer 로, 문서 검토는 fos-skills:verifier 로 맡겨요.
