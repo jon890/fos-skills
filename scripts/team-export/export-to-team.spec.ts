@@ -747,6 +747,45 @@ describe('export-to-team 의 링크 옮기기', () => {
     )
   })
 
+  test('검토 에이전트 본문을 부르는 스킬의 review-agents 로 넣고 링크를 그 자리에서 푼다', (t) => {
+    const e = setup(t)
+    nestSources(e)
+    const body = '검토 본문이다.\n' + '[계획](../skills/plan/references/task-create.md#phase)\n' + '[실행](../skills/implementation/references/executor-routing.md)\n'
+    for (const name of ['critic', 'code-reviewer', 'verifier']) {
+      write(join(e.repo, 'agents', `${name}.md`), `---\nname: ${name}\ndescription: 검토\ntools: Read, Grep, Glob, Bash\ndisallowedTools: Write, Edit\n---\n\n${body}`)
+    }
+    publishSource(e)
+    apply(e)
+    const planCopy = read(join(e.team, 'skills/plan/references/review-agents/critic.md'))
+    const implCopy = read(join(e.team, 'skills/implementation/references/review-agents/critic.md'))
+    const specCopy = read(join(e.team, 'skills/spec/references/review-agents/critic.md'))
+    assert.match(planCopy, /^---\nname: critic\n/)
+    assert.match(planCopy, /검토 본문이다/)
+    assert.match(planCopy, /\[계획\]\(\.\.\/task-create\.md#phase\)/)
+    assert.match(planCopy, /\[실행\]\(\.\.\/\.\.\/\.\.\/implementation\/references\/executor-routing\.md\)/)
+    assert.match(implCopy, /\[계획\]\(\.\.\/\.\.\/\.\.\/plan\/references\/task-create\.md#phase\)/)
+    assert.match(implCopy, /\[실행\]\(\.\.\/executor-routing\.md\)/)
+    assert.match(specCopy, /\[계획\]\(\.\.\/\.\.\/\.\.\/plan\/references\/task-create\.md#phase\)/)
+    assert.ok(existsSync(join(e.team, 'skills/verify/references/review-agents/code-reviewer.md')))
+    assert.ok(existsSync(join(e.team, 'skills/verify/references/review-agents/verifier.md')))
+    assert.ok(!existsSync(join(e.team, 'skills/verify/references/review-agents/critic.md')))
+    assert.ok(!existsSync(join(e.team, 'skills/technical-design/references/review-agents/code-reviewer.md')))
+    assert.ok(existsSync(join(e.team, 'skills/technical-design/references/review-agents/critic.md')))
+    assert.ok(!existsSync(join(e.team, 'skills/content-preview/references/review-agents')))
+    assert.ok(!existsSync(join(e.team, 'skills/docs-audit/references/review-agents')))
+    assert.equal(run(e).code, 0)
+  })
+
+  test('에이전트 디렉터리가 있는데 필요한 본문이 없으면 2 다', (t) => {
+    const e = setup(t)
+    nestSources(e)
+    write(join(e.repo, 'agents/critic.md'), '---\nname: critic\n---\n\n검토 본문이다.\n')
+    publishSource(e)
+    const done = run(e, '--apply')
+    assert.equal(done.code, 2, done.stdout + done.stderr)
+    assert.match(done.stderr, /검토 에이전트 본문이 없다: agents\/code-reviewer\.md/)
+  })
+
   test('어긋남 줄은 경로 조각 순서로 낸다', (t) => {
     const e = setup(t)
     write(join(e.repo, e.skill, 'a-c.md'), 'x\n')

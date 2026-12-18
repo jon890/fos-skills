@@ -24,7 +24,7 @@ metadata:
 | 2 | 코드 대조 | phase 에 인용할 식별자, 호출 경계, 스키마를 실제 정의에서 읽었다. 재사용할 모듈의 부수 효과를 범위 안이나 밖에 적었다 | |
 | 3 | PR 범위 | 이번 PR 의 요구사항 ID 와 `pr_scope` 가 정해졌고, 뒤 PR 은 `deferred` 에 목표와 선행 조건만 있다 | [`plan-size.md`](references/plan-size.md) |
 | 4 | task 작성 | 양식으로 index·phase·인수 검증 계획을 썼고, 필요한 책임 문서 변경을 반영했다. 도메인 규칙 변경이 있으면 도메인 문서·출력 계약 수정과 규칙별 확인 사례가 작업에 들어 있다([문서 소유권의 「단계별 책임」](../spec/references/document-ownership.md#단계별-책임)) | [`task-create.md`](references/task-create.md) |
-| 5 | 검사와 critic | 새 기능은 `--require-verification` 검사와 critic 의 인수 검증 계획 검토를 통과했다 | [critic 계약](../implementation/references/role-critic.md) |
+| 5 | 검사와 critic | 새 기능은 `--require-verification` 검사와 critic 의 인수 검증 계획 검토를 통과했다 | [위임 계약](../implementation/references/team-spawn.md) |
 | 6 | 인계 | 스펙 경로, plan 경로, 요구사항 ID 와 검사 결과를 넘겼다 | |
 
 어느 단계에서든 새 사용자 결정이 나오면 spec, 주요 구조 결정이 비었으면 technical-design 으로 돌려보내고 멈춘다. 영향받는 결정이 해결되면 1부터 이어서 한다.
@@ -87,7 +87,7 @@ verification_plan 은 index.json 의 부모 기준 상대경로이고, spec/desi
 node "$SKILL_DIR/scripts/verify_task.ts" "$PLAN" --tasks-dir "$TASKS_DIR" --require-verification
 ```
 
-통과하면 [critic 계약](../implementation/references/role-critic.md)으로 계획을 검토한다.
+통과하면 critic 으로 계획을 검토한다.
 에이전트 타입은 이 스킬을 제공한 플러그인 이름에 `:critic` 을 붙인 값이다. 그 에이전트가 없으면 [팀원 위임 계약](../implementation/references/team-spawn.md)의 대체 경로를 쓴다. 타입 표는 그 계약이 소유한다.
 그 계약의 독립 검토자에게 스펙과 설계와 plan 을 함께 준다.
 critic 은 개발 테스트와 인수 검증 사례를 구분하고 필수 사례가 빠지지 않았는지 확인한다.

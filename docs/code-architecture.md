@@ -25,7 +25,7 @@
 | 경로 | 책임 |
 | --- | --- |
 | `.claude-plugin/`, `.codex-plugin/` | 저장소 루트를 배포하는 하네스별 매니페스트 |
-| `agents/` | Claude Code 검토 에이전트. 도구 제한과 역할 계약 파일의 위치를 적는다 |
+| `agents/` | Claude Code 검토 에이전트. 도구 제한과 목표, 판정, 회신 형식을 파일 본문에 둔다. 타입이 없으면 머리말을 뺀 본문을 일반 하위 에이전트에 넘긴다 |
 | `skills/<이름>/` | 설치 스킬과 그 스킬의 references, templates, scripts, hooks, tests |
 | `export-only-skills/<이름>/` | 팀 내보내기 원본. 플러그인 스킬로도 등록한다 |
 | `extensions/work-board/` | 보드 확장 기능과 그 전용 훅, 명령, 테스트 |
@@ -75,7 +75,7 @@
 | `scripts/repo-checks/runtime-policy.json` | TypeScript 이행 상태의 원본 | `scripts/repo-checks/runtime-policy.ts` |
 | `scripts/repo-checks/plugin-manifest.spec.ts` | 스킬 원본 디렉터리와 `skills` 배열이 일치하는지, `version` 이 X.Y.Z 이고 마켓플레이스와 Codex 매니페스트에는 없는지 확인한다 | 사람, 구현 검증 |
 | `scripts/repo-checks/test-plugin-install.ts` | 격리된 `CLAUDE_CONFIG_DIR` 에 설치해 스킬 인식과 캐시 안의 경로 참조를 확인한다 | 사람, 구현 검증 |
-| `scripts/team-export/export-to-team.ts` | 공용 스킬을 팀 저장소로 내보낸다. 플러그인 배포와 무관하게 그대로 동작한다. 인자는 스크립트 머리 주석이 소유한다 | 사람, `githooks/post-commit` |
+| `scripts/team-export/export-to-team.ts` | 공용 스킬을 팀 저장소로 내보낸다. 검토 에이전트 본문은 그 에이전트를 부르는 스킬의 `references/review-agents/<이름>.md` 로 함께 넣는다. 플러그인 설치는 저장소 루트 `agents/` 를 읽고, 팀 사본은 스킬 안의 사본을 읽는다. 플러그인 배포와 무관하게 그대로 동작한다. 인자는 스크립트 머리 주석이 소유한다 | 사람, `githooks/post-commit` |
 | `scripts/team-export/export-lists.ts` | `export-to-team.ts` 의 내보내는 목록을 그 파일의 글에서 읽는다 | `githooks/post-commit.ts`, `scripts/team-export/exported-imports.spec.ts` |
 
 ## 스킬 사이의 경로 참조

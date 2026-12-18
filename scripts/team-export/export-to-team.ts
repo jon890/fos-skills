@@ -22,6 +22,7 @@ import { pyDecode, pyPathCompare, pySplitLines } from '../../modules/kit/py.ts'
 import { isDir, SKILL_ROOTS } from '../lib/skill_paths.ts'
 import { isMainModule } from '../lib/is-main.ts'
 import { ancestor, changes, commit, entries, equal, excluded, EXPORT_RECORD, ExportError, fileContent, git, gitResult, MAIN, readBlobs, teamReader, type Snapshot } from './team-skill-content.ts'
+import { forbiddenPatterns, textViolations } from './neutral-wording.ts'
 import { checkSource, reportTeamChanges, reviewPoint } from './team-skill-records.ts'
 import { applyExport, validateTeamRoot } from './team-skill-worktree.ts'
 
@@ -29,6 +30,15 @@ import { applyExport, validateTeamRoot } from './team-skill-worktree.ts'
 // export-lists.ts 와 post-commit 훅이 이 선언을 한 줄로 읽는다.
 // oxfmt-ignore
 export const SHARED_SKILLS = ['content-preview', 'spec', 'technical-design', 'plan', 'implementation', 'verify', 'docs-consolidate', 'docs-audit', 'review-fix', 'korean-check', 'presentation', 'browser']
+
+// 검토를 맡기는 스킬과, 그 스킬이 읽는 에이전트 파일. 팀 저장소에는 플러그인 루트 agents/ 가 없어 스킬 안에 본문 사본을 넣는다.
+const REVIEW_BY_SKILL: Record<string, readonly string[]> = {
+  spec: ['critic'],
+  'technical-design': ['critic'],
+  plan: ['critic'],
+  implementation: ['critic', 'code-reviewer', 'verifier'],
+  verify: ['code-reviewer', 'verifier'],
+}
 const REPO_DIR = join(import.meta.dirname, '..', '..')
 const SELF = 'scripts/team-export/export-to-team.ts'
 
@@ -113,6 +123,42 @@ function walkFiles(base: string, side: 'source' | 'team'): string[] {
   return found.sort(pyPathCompare)
 }
 
+function readAgentFile(repo: string, tree: Map<string, { mode: string; oid: string }> | undefined, sourcePath: string): Buffer {
+  if (tree) {
+    const entry = tree.get(sourcePath)
+    if (!entry) throw new ExportError(`검토 에이전트 본문이 없다: ${sourcePath}`)
+    if (!['100644', '100755'].includes(entry.mode)) throw new ExportError(`원본 스킬에 일반 파일이 아닌 경로가 있다: ${sourcePath}`)
+    return readBlobs(repo, [entry]).get(entry.oid)!
+  }
+  const path = join(repo, sourcePath)
+  const info = lstatSync(path, { throwIfNoEntry: false })
+  if (!info) throw new ExportError(`검토 에이전트 본문이 없다: ${sourcePath}`)
+  if (!info.isFile()) throw new ExportError(`원본 스킬에 일반 파일이 아닌 경로가 있다: ${sourcePath}`)
+  return readFileSync(path)
+}
+
+// agents/ 가 없는 옛 커밋은 건너뛴다. 있으면 스냅샷에 든 스킬이 요구하는 본문이 빠졌을 때 멈춘다.
+function attachReviewAgents(repo: string, tree: Map<string, { mode: string; oid: string }> | undefined, pairs: Pair[], files: Snapshot): void {
+  const skills = new Set([...files.keys()].map((key) => key.slice(0, key.indexOf('/'))))
+  const needed = [...skills].filter((name) => REVIEW_BY_SKILL[name])
+  if (needed.length === 0) return
+  const present = tree ? [...tree.keys()].some((path) => path.startsWith('agents/')) : isDir(join(repo, 'agents'))
+  if (!present) return
+  const patterns = forbiddenPatterns(repo, [...SHARED_SKILLS])
+  for (const skill of needed) {
+    for (const name of REVIEW_BY_SKILL[skill]) {
+      const sourcePath = `agents/${name}.md`
+      const raw = readAgentFile(repo, tree, sourcePath)
+      const dest = `skills/${skill}/references/review-agents`
+      const body = rendered([...pairs, ['agents', dest]], sourcePath, `${name}.md`, raw)
+      const violations = textViolations(sourcePath, body, patterns)
+      if (violations.length > 0) throw new ExportError(`검토 에이전트 본문에 팀 저장소로 보내면 안 되는 이름이 있다: ${violations[0]}`)
+      const key = `${skill}/references/review-agents/${name}.md`
+      files.set(key, fileContent(key, body, false))
+    }
+  }
+}
+
 function sourceSnapshot(repo: string, sha?: string, skill?: string): Snapshot {
   const tree = sha ? entries(repo, sha, []) : undefined
   const paths = tree ? [...tree.keys()] : []
@@ -157,6 +203,7 @@ function sourceSnapshot(repo: string, sha?: string, skill?: string): Snapshot {
       }
     }
   }
+  attachReviewAgents(repo, tree, pairs, files)
   return files
 }
 
