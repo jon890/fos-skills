@@ -1,0 +1,1 @@
+- 믿는 리뷰 봇의 마지막 글이 사용 한도 문구(예: 'You have reached your Codex usage limits for code reviews')면 리뷰 체크의 한도처럼 코디네이터 확인 댓글로 머지 전 검사를 넘겨요.

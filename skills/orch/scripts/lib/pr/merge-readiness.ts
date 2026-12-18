@@ -20,7 +20,7 @@ import { withoutFollowUpTurn } from '../../core/follow-up-turn.ts'
 import { integrationRules } from '../../core/integration-evidence.ts'
 import { isObject } from '../../core/json.ts'
 import { blockSkippedRequiredOf, requiredRulesOf } from '../../core/queue-settings.ts'
-import { acceptedCandidates, judgeReadiness, missingReviewChecks, prIssueOf, reviewQuotaCandidates, reviewQuotaHit, reviewQuotaReset } from '../../core/merge-readiness.ts'
+import { acceptedCandidates, botQuotaLogins, judgeReadiness, missingReviewChecks, prIssueOf, reviewQuotaCandidates, reviewQuotaHit, reviewQuotaReset } from '../../core/merge-readiness.ts'
 import type { DeclinedBotDecision, Fact, FactName, Facts, Reason, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from '../../core/merge-readiness.ts'
 import { payloadOf, recipientOf, senderOf, threadOf } from '../../core/message-fields.ts'
 import { dispatchOf } from '../../core/questions.ts'
@@ -558,7 +558,25 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
       canConfirm: repoWriter(c.target.repo, target),
     })
     if (judged.ok && judged.receipts.some((note) => note.capConfirmed)) notes.push(reviewCapAckLine(target.number, `코디네이터 확인 댓글(${c.target.head.slice(0, 8)})`))
-    const value = judged.ok ? { receipts: judged.receipts } : { rejected: judged.wait }
+    // 지금 HEAD 영수증으로 통과하면 한도를 보지 않는다. 한도가 아닌 다른 봇이 거절하거나 아직 영수증이 없으면 그 봇을 기다린다.
+    // 한도 봇 자신의 거절 이유는 지우지 않고 코디네이터가 diff 와 함께 볼 알림으로 남긴다
+    let quota = judged.ok && judged.receipts.length > 0 ? [] : botQuotaLogins(snapshot.data, bots, c.target.head)
+    if (quota.length > 0) {
+      const others = bots.filter((bot) => !quota.includes(bot.login))
+      const rest =
+        others.length > 0
+          ? judgeTrustedBotReviews(c.target.head, snapshot.data, others, allowed, maxRounds, Boolean(ack), {
+              onCap: c.policy.review?.onCap,
+              pr: target.number,
+              canConfirm: repoWriter(c.target.repo, target),
+            })
+          : null
+      // 다른 봇이 거절했거나 아직 영수증을 남기지 않았으면 그 봇을 기다린다
+      if (rest && !(rest.ok && rest.receipts.length > 0)) quota = []
+      else if (!judged.ok) notes.push(`리뷰 봇 한도 전 판정(코디네이터가 diff 와 함께 확인): ${judged.wait}`)
+    }
+    const judgedValue = judged.ok ? { receipts: judged.receipts } : { rejected: judged.wait }
+    const value = quota.length > 0 ? { ...judgedValue, quota } : judgedValue
     return { ok: true, value: notes.length > 0 ? { ...value, notes } : value }
   },
   body(c) {

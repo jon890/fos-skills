@@ -51,7 +51,8 @@ export type Facts = {
   // 지금 HEAD 를 검토한 쓰기 권한 계정의 확인 댓글이 있는가
   reviewQuotaConfirmed: boolean
   // 믿는 봇의 영수증 목록이나 봇이 거절한 이유
-  receipts: ({ receipts: ReviewNote[] } | { rejected: string }) & { notes?: string[] }
+  // quota 는 마지막 글이 한도 문구인 믿는 봇(botQuotaLogins)이다
+  receipts: ({ receipts: ReviewNote[] } | { rejected: string }) & { notes?: string[]; quota?: string[] }
   // PR 본문(통합 테스트 기록과 비공개 낱말 검사)
   body: string
   // 통합 테스트 규칙과 필수 체크 규칙(when.paths)을 볼 바뀐 파일(옛 경로 포함)
@@ -176,8 +177,56 @@ export const REVIEW_QUOTA_PHRASES: readonly (string | RegExp)[] = [
   'weekly limit reached',
   '5-hour limit reached',
   /you(?:'ve| have) hit your (?:[a-z0-9-]+ )?limit/,
+  // 리뷰 봇 댓글 「You have reached your Codex usage limits for code reviews」 처럼 제공자 이름이 사이에 끼는 꼴
+  /reached your (?:[a-z0-9-]+ ){0,3}usage limits?/,
   'credit balance is too low',
 ]
+
+type QuotaActor = { __typename: string; login: string } | null
+type QuotaTimelineItem = { __typename: string; id?: string; commit?: { oid: string }; afterCommit?: { oid: string } | null }
+type QuotaNodes = {
+  comments: { id?: string; author: QuotaActor; body: string; createdAt: string }[]
+  reviews: { author: QuotaActor; body: string; submittedAt: string | null }[]
+  timelineItems?: QuotaTimelineItem[]
+}
+type QuotaBot = { login: string; receiptMarker?: string; requestComment?: string }
+
+function quotaTimelineCommit(item: QuotaTimelineItem): string | undefined {
+  if (item.__typename === 'PullRequestCommit') return item.commit?.oid
+  if (item.__typename === 'HeadRefForcePushedEvent') return item.afterCommit?.oid
+  return undefined
+}
+
+// 리뷰 요청 댓글인가. orch 가 단 요청(머리 줄 표지)이나 설정의 request_comment 로 시작하는 사람 댓글이다
+function reviewRequest(body: string, bot: QuotaBot): boolean {
+  const [command, ...lines] = body.trim().split(/\r?\n/)
+  return lines.some((line) => line.startsWith('<!-- orch-bot-review-request:')) || (bot.requestComment !== undefined && command.trim() === bot.requestComment)
+}
+
+// 믿는 봇이 지금 HEAD 에 한도 댓글만 남겼으면 그 봇 login 이다. 리뷰 체크의 한도(reviewQuota)와 같이 코디네이터 확인으로 대신한다.
+// 아래를 모두 채울 때만 한도로 본다(봇 login 비교는 lib/review/review-bot.ts 의 fromBot 과 같다).
+//   - 그 봇의 마지막 글(댓글과 리뷰)이 영수증 표지 없는 댓글이고 한도 문구(REVIEW_QUOTA_PHRASES)를 담았다. 지적을 쓴 리뷰가 문구를 인용해도 한도로 보지 않는다
+//   - 그 댓글이 PR 타임라인에서 지금 HEAD 커밋 뒤에 있다. 타임라인에서 HEAD 를 찾지 못하면 한도로 보지 않는다
+//   - 그 댓글 뒤에 다시 단 리뷰 요청 댓글이 없다. 있으면 그 요청의 결과를 기다린다
+export function botQuotaLogins(data: QuotaNodes, bots: readonly QuotaBot[], head: string): string[] {
+  const timeline = data.timelineItems ?? []
+  const headAt = timeline.findLastIndex((item) => quotaTimelineCommit(item) === head)
+  if (headAt < 0) return []
+  const sinceHead = new Set(timeline.slice(headAt + 1).flatMap((item) => (item.__typename === 'IssueComment' && item.id ? [item.id] : [])))
+  return bots.flatMap((bot) => {
+    const mine = (author: QuotaActor) => author?.__typename === 'Bot' && author.login.toLowerCase() === bot.login
+    const posts = [
+      ...data.comments.filter((comment) => mine(comment.author)).map((comment) => ({ at: comment.createdAt, body: comment.body, id: comment.id, review: false })),
+      ...data.reviews.filter((review) => mine(review.author) && review.submittedAt).map((review) => ({ at: review.submittedAt as string, body: review.body, id: undefined, review: true })),
+    ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+    const last = posts.at(-1)
+    if (!last || last.review || !last.id || !sinceHead.has(last.id)) return []
+    if (bot.receiptMarker && last.body.split(/\r?\n/).some((line) => line.trim() === bot.receiptMarker)) return []
+    if (!reviewQuotaHit(last.body)) return []
+    const requestedAfter = data.comments.some((comment) => comment.author?.__typename !== 'Bot' && Date.parse(comment.createdAt) > Date.parse(last.at) && reviewRequest(comment.body, bot))
+    return requestedAfter ? [] : [bot.login]
+  })
+}
 
 // 굽은 따옴표(’)를 곧은 따옴표로 바꾸고 소문자로 맞춘다
 function quotaText(text: string): string {
@@ -381,9 +430,11 @@ export const CONDITIONS: readonly Condition[] = [
             if (reviewQuotaCandidates(ctx.facts, ctx.policy).length > 0) names.push('reviewQuota')
             if (names.some((name) => ctx.facts[name] === undefined)) return names
             const got = value(ctx, 'receipts')
-            if (got && ('rejected' in got || got.receipts.length > 0)) return names
-            if (quotaReviewChecks(ctx).length === 0 && missingReviewChecks(ctx.facts, ctx.policy).length > 0) names.push('inheritedReviewQuota')
-            if (ctx.ask.requireQuotaConfirmation && quotaReviewChecks(ctx).length > 0) names.push('reviewQuotaConfirmed')
+            const botQuota = got?.quota ?? []
+            if (got && 'receipts' in got && got.receipts.length > 0) return names
+            if (got && botQuota.length === 0 && 'rejected' in got) return names
+            if (quotaReviewChecks(ctx).length === 0 && botQuota.length === 0 && missingReviewChecks(ctx.facts, ctx.policy).length > 0) names.push('inheritedReviewQuota')
+            if (ctx.ask.requireQuotaConfirmation && (quotaReviewChecks(ctx).length > 0 || botQuota.length > 0)) names.push('reviewQuotaConfirmed')
             return names
           }),
     tolerates: ['reviewQuota', 'inheritedReviewQuota', 'reviewQuotaConfirmed'],
@@ -391,13 +442,14 @@ export const CONDITIONS: readonly Condition[] = [
       const review = ctx.policy.review as ReviewConfig
       const got = value(ctx, 'receipts')
       const notes = got?.notes
-      if (got && 'rejected' in got) return { reasons: [reason(this, 'review-wait', got.rejected, 'review', got.rejected)], notes }
+      const botQuota = (got?.quota ?? []).map((login) => `봇 ${login}`)
+      if (got && 'rejected' in got && botQuota.length === 0) return { reasons: [reason(this, 'review-wait', got.rejected, 'review', got.rejected)], notes }
       const passedChecks = reviewPassed(ctx)
-      const judged = judgeReview({ receipts: got?.receipts ?? [], passedChecks }, review)
+      const judged = judgeReview({ receipts: got && 'receipts' in got ? got.receipts : [], passedChecks }, review)
       if (judged.ok) return { basis: judged.basis.join('; '), notes }
       // 리뷰 체크가 리뷰 계정의 사용 한도로 실패했으면 코디네이터가 diff 를 읽는 것으로 대신한다.
       // 사람 지시 없이 머지를 거는 루프(ask.auto)는 리뷰 없이 머지하지 않도록 막는다
-      const quota = quotaReviewChecks(ctx)
+      const quota = [...quotaReviewChecks(ctx), ...botQuota]
       if (quota.length > 0) {
         const quotaNotes = [...(notes ?? []), ...quota.map(reviewQuotaNote)]
         if (ctx.ask.auto === undefined) {
@@ -407,7 +459,12 @@ export const CONDITIONS: readonly Condition[] = [
           }
           return { basis: `review-quota ${quota.join(', ')}`, notes: quotaNotes }
         }
-        const text = `리뷰 체크(${quota.join(', ')})가 리뷰 계정의 사용 한도로 실패했다. 코디네이터가 diff 를 읽고 머지한다`
+        const checks = quotaReviewChecks(ctx)
+        const parts = [
+          ...(checks.length > 0 ? [`리뷰 체크(${checks.join(', ')})가 리뷰 계정의 사용 한도로 실패했다`] : []),
+          ...(botQuota.length > 0 ? [`리뷰 봇(${(got?.quota ?? []).join(', ')})이 사용 한도로 리뷰하지 못했다`] : []),
+        ]
+        const text = `${parts.join('. ')}. 코디네이터가 diff 를 읽고 머지한다`
         return { reasons: [reason(this, 'review-quota', text, 'review', text)], notes }
       }
       const sources = [...(review.trustedBots ? ['현재 HEAD 를 확인한 봇 영수증'] : []), ...(review.checks.length > 0 ? [`리뷰 체크(${review.checks.join(', ')}) 성공`] : [])]
