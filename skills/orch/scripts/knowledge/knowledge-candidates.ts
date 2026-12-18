@@ -4,7 +4,7 @@
 // 근거는 docs/features/knowledge-candidates/design.md 의 「명령」 이다. 묶음과 보내기, 회신 읽기도 lib/records/knowledge.ts 가 한다.
 //
 // 사용법:
-//     knowledge-candidates.ts add --layer 층 --topic 주제 --fact 사실 [--source 출처] [--repo-doc 경로 | --fix 쪽 경로] [--repo DIR]
+//     knowledge-candidates.ts add --criteria-checked --layer 층 --topic 주제 --fact 사실 [--source 출처] [--repo-doc 경로 | --fix 쪽 경로] [--repo DIR]
 //     knowledge-candidates.ts list [--open] [--repo DIR]
 //     knowledge-candidates.ts set --id ID --status 뺌|넘김 --note 글 [--repo DIR]
 //     knowledge-candidates.ts bundle [--rebuild] [--repo DIR]
@@ -15,7 +15,9 @@
 //     knowledge-candidates.ts public --bundle 묶음 (--version V --confirm 근거 [--by 역할] | --exclude 후보 id --reason 이유 | --edit 경로 --file 본문 파일) [--repo DIR]
 //
 //     add    같은 후보(층, 주제, 종류, 원본 문서나 고칠 쪽이 같은 것)가 보류나 후보면 사실 줄을 더하고, 뺌이면 적지 않고,
-//            없거나 보냄, 넘김뿐이면 새 파일을 만든다. 출처가 비면 보류로 둔다. --repo-doc 은 이 저장소 문서가 원본인 사실이다.
+//            없거나 보냄, 넘김뿐이면 새 파일을 만든다. 출처가 비면 보류로 둔다. --criteria-checked 가 없으면 저장하지 않는다.
+//            사실이 날짜(12/17, 2026-12-17)나 조사에서, 실측 으로 시작하면 저장하지 않는다.
+//            --repo-doc 은 이 저장소 문서가 원본인 사실이다.
 //            사실 전체와 대소문자, 공백까지 같은 문자열을 찾는다. 추적 중인 저장소 Markdown, Claude 설치 기록의 캐시 번들과
 //            Codex 캐시의 스킬 Markdown 을 각각 1초까지 보고, 검색에 실패한 위치는 건너뛴다.
 //            --fix 는 맥락 문서 저장소의 틀린 쪽(<층>/<층 안의 파일>)을 고칠 사실이다. 종류가 기존 쪽 고침이 된다. 둘은 함께 주지 않는다
@@ -45,6 +47,8 @@
 //     KNOWLEDGE-SECRET <칸> <꼴>               비밀값이나 이메일 꼴이 있다. 적지 않았다. 값은 내지 않는다
 //     KNOWLEDGE-LAYER <값> <허용 목록>          설정 knowledge.layers 밖의 층이다. 적지 않았다
 //     KNOWLEDGE-MISSING <칸>                   층, 주제, 사실 가운데 빈 칸이 있다
+//     KNOWLEDGE-UNCHECKED                      --criteria-checked 가 없다. 저장하지 않았다(2)
+//     KNOWLEDGE-REFUSED <날짜|조사에서|실측>    사실이 그 말로 시작한다. 저장하지 않았다(1)
 //     KNOWLEDGE-SET <id> <상태 칸>             set 이 바꿨다
 //     KNOWLEDGE-CRITERIA <slug>                같은 뺀 이유로 스킬 개선 후보를 새로 만들었다. stderr. 파일이 이미 있으면 내지 않는다
 //     KNOWLEDGE-BUNDLE <날짜> <본문 경로> <개수>  묶음을 만들었다. 코디네이터가 content-preview 로 카드를 올린다
@@ -64,9 +68,10 @@
 //
 // 종료 코드:
 //     0  했다
-//     1  하지 않았다. 뺀 후보, 비밀값, 층 밖의 값, 후보가 없다, 바꿀 수 없는 상태다, 승인 뒤 다시 묶기, 보내기 실패, 메인이 아니다,
-//        moved 의 폴더 밖 파일이나 없는 후보 id, 깨진 옮김 기록
-//     2  사용법 오류. 빠진 칸, 줄바꿈이나 사실 줄 구분자 " | " 가 든 입력, moved 의 빠진 --file 이나 --id 와 --none 을 함께 주거나 둘 다 빠짐
+//     1  하지 않았다. 뺀 후보, 비밀값, 층 밖의 값, 날짜나 조사에서, 실측 으로 시작하는 사실, 후보가 없다, 바꿀 수 없는 상태다,
+//        승인 뒤 다시 묶기, 보내기 실패, 메인이 아니다, moved 의 폴더 밖 파일이나 없는 후보 id, 깨진 옮김 기록
+//     2  사용법 오류. 빠진 칸, --criteria-checked 없음, 줄바꿈이나 사실 줄 구분자 " | " 가 든 입력,
+//        moved 의 빠진 --file 이나 --id 와 --none 을 함께 주거나 둘 다 빠짐
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
@@ -75,7 +80,6 @@ import { homedir } from 'node:os'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { KNOWLEDGE_CRITERIA } from '../core/knowledge-harvest.ts'
 import { findSecret } from '../core/knowledge-secrets.ts'
 import { textProblem } from '../core/knowledge.ts'
 import { expandArgs } from '../lib/args.ts'
@@ -87,8 +91,10 @@ import { confirmDraft, type ConfirmInput } from '../lib/records/knowledge-public
 import { searchPublic } from '../lib/records/knowledge-public-search.ts'
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 
+const CRITERIA_RULES = ['몇 달 뒤에도 맞는다. 날짜가 붙은 조사 결과, 실측 수치, 지금 상태는 아니다.', '소스코드, 설정, 저장소 문서, 그 서비스의 위키로 알 수 없다.']
+
 const USAGE = [
-  '사용법: orch knowledge add --layer 층 --topic 주제 --fact 사실 [--source 출처] [--repo-doc 경로 | --fix 쪽 경로] [--repo DIR]',
+  '사용법: orch knowledge add --criteria-checked --layer 층 --topic 주제 --fact 사실 [--source 출처] [--repo-doc 경로 | --fix 쪽 경로] [--repo DIR]',
   '        orch knowledge list [--open] [--repo DIR]',
   '        orch knowledge set --id ID --status 뺌|넘김 --note 글 [--repo DIR]',
   '        orch knowledge bundle [--rebuild] [--repo DIR]',
@@ -97,7 +103,10 @@ const USAGE = [
   '        orch knowledge harvest [--repo DIR]',
   '        orch knowledge search --topic 주제 [--repo DIR]',
   '        orch knowledge public --bundle 묶음 (--version V --confirm 확인 근거 [--by 역할] | --exclude 후보 id --reason 이유 | --edit 공개 문서 경로 --file 본문 파일) [--repo DIR]',
-  `--fact 에는 ${KNOWLEDGE_CRITERIA}을 하나 적고, --source 에는 링크, 메일 제목, 날짜가 적힌 담당자 확인을 적는다.`,
+  '--criteria-checked 는 아래 두 조건을 확인했다는 표시다. 없으면 저장하지 않는다.',
+  ...CRITERIA_RULES.map((rule) => `- ${rule}`),
+  '--source 에는 링크, 메일 제목, 날짜가 적힌 담당자 확인을 적는다.',
+  '사실은 12/17, 2026-12-17 같은 날짜나 조사에서, 실측 으로 시작하면 저장하지 않는다.',
   '출처가 비면 보류로 남고 넘기지 않는다. 비밀값과 이메일 주소는 적지 않는다. 사람 이름 대신 역할을 쓴다.',
   '이 저장소 문서가 원본인 사실은 --repo-doc 에 그 문서 경로를 준다. 맥락 문서의 틀린 쪽은 --fix 에 그 쪽 경로를 주고 --fact 에 맞는 사실을 적는다.',
   '후보는 주 checkout 의 orch 루트에 쌓인다.',
@@ -105,6 +114,7 @@ const USAGE = [
 ].join('\n')
 
 const OPTIONS = {
+  'criteria-checked': { type: 'boolean' },
   layer: { type: 'string' },
   topic: { type: 'string' },
   fact: { type: 'string' },
@@ -135,6 +145,7 @@ const OPTIONS = {
 } as const
 
 type Values = {
+  'criteria-checked'?: boolean
   layer?: string
   topic?: string
   fact?: string
@@ -239,6 +250,14 @@ function matchingDocuments(repo: string, fact: string): string[] {
   return paths
 }
 
+// 사실 앞이 한 번의 조사 결과면 지식 후보가 아니다. 가운데에 있는 날짜와 실측은 보지 않는다.
+function factRefusal(fact: string): string | null {
+  if (/^(?:\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2})(?!\d)/.test(fact)) return '날짜'
+  if (fact.startsWith('조사에서')) return '조사에서'
+  if (fact.startsWith('실측')) return '실측'
+  return null
+}
+
 function add(repo: string, values: Values): number {
   const required: Array<[string, string | undefined]> = [
     ['층', values.layer],
@@ -254,6 +273,10 @@ function add(repo: string, values: Values): number {
   const layer = (values.layer as string).trim()
   const topic = (values.topic as string).trim()
   const fact = (values.fact as string).trim()
+  if (values['criteria-checked'] !== true) {
+    out('KNOWLEDGE-UNCHECKED')
+    throw new Usage('--criteria-checked 가 없다. 위 두 조건을 확인한 뒤에 붙인다')
+  }
   const source = (values.source ?? '').trim()
   const repoDoc = values['repo-doc']?.trim()
   if (repoDoc !== undefined && repoDoc === '') throw new Usage('--repo-doc 에는 원본 문서 경로를 준다')
@@ -269,6 +292,12 @@ function add(repo: string, values: Values): number {
     ['고칠 쪽', fix],
   ]
   checked(fields)
+  const refusal = factRefusal(fact)
+  if (refusal) {
+    out(`KNOWLEDGE-REFUSED ${refusal}`)
+    warn('사실은 날짜로 시작하거나 조사에서, 실측으로 시작하면 저장하지 않는다. 한 번의 조사 결과와 실측은 지식 후보가 아니다')
+    return 1
+  }
   const secret = secretIn(fields)
   if (secret) {
     out(`KNOWLEDGE-SECRET ${secret[0]} ${secret[1]}`)

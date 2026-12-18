@@ -101,7 +101,7 @@ const USAGE = [
   '        orch-request.ts receiver --to <받는 저장소 경로 또는 이름> --repo <보낸 저장소> [--json]',
   '        orch-request.ts (accept | hold | reject | done | fail) --id <번호> [--reason <이유>] --repo <받는 저장소> [--run <답한 Run>]',
   '        orch-request.ts (done | fail) ... (--knowledge <후보 id>[,<후보 id>] | --no-knowledge <이유>)',
-  `        ${KNOWLEDGE_CRITERIA}을 지식 후보로 적는다.`,
+  `        ${KNOWLEDGE_CRITERIA}을 orch knowledge add --criteria-checked 로 적는다.`,
   '        orch-request.ts list [--open] --repo <받는 저장소>',
 ].join('\n')
 

@@ -98,7 +98,7 @@
 
 | 명령 | 출력 줄과 종료 코드 |
 | --- | --- |
-| `orch knowledge add --layer L --topic T --fact F [--source S] [--fix 쪽 경로 \| --repo-doc 경로]` | `KNOWLEDGE-ADDED <id> <상태>`, `KNOWLEDGE-MERGED <id> <상태>` 와 0. 문서에 같은 사실이 있으면 표준 오류에 `KNOWLEDGE-DOCUMENT-MATCH "<문서 경로>"`. `KNOWLEDGE-DROPPED <id> <이유>`, `KNOWLEDGE-SECRET <칸> <꼴>`, `KNOWLEDGE-LAYER <값> <허용 목록>` 과 1. 빠진 칸, 금지 글자는 2 |
+| `orch knowledge add --criteria-checked --layer L --topic T --fact F [--source S] [--fix 쪽 경로 \| --repo-doc 경로]` | `KNOWLEDGE-ADDED <id> <상태>`, `KNOWLEDGE-MERGED <id> <상태>` 와 0. 문서에 같은 사실이 있으면 표준 오류에 `KNOWLEDGE-DOCUMENT-MATCH "<문서 경로>"`. `KNOWLEDGE-DROPPED <id> <이유>`, `KNOWLEDGE-SECRET <칸> <꼴>`, `KNOWLEDGE-LAYER <값> <허용 목록>`, `KNOWLEDGE-REFUSED <날짜\|조사에서\|실측>` 과 1. `KNOWLEDGE-UNCHECKED` 와 빠진 칸, 금지 글자는 2. `--criteria-checked` 는 적는 기준 두 조건을 확인했다는 표시다 |
 | `orch knowledge list [--open]` | `<id>\t<종류>\t<층>\t<상태 칸>\t<주제>` 와 0 |
 | `orch knowledge set --id ID --status 뺌\|넘김 --note 글` | `KNOWLEDGE-SET <id> <상태 칸>` 와 0. 표에 없는 전이는 1 |
 | `orch knowledge bundle [--rebuild]` | 같은 날 추가 묶음을 준비하거나 아직 보내기 전인 카드를 갱신한다. `--rebuild` 는 보내기 전의 묶음을 다시 고른다 |

@@ -51,7 +51,13 @@ function knowledgeLines(repo: string, hint: CompactHint): string[] {
   } catch (error) {
     files = [`- ${UNMOVED_PREFIX}확인 실패: ${oneLine(error instanceof Error ? error.message : String(error))}`]
   }
-  return [KNOWLEDGE_HEADING, `- 압축 전 대화에서 ${KNOWLEDGE_CRITERIA}을 놓쳤으면 orch knowledge add 로 적는다`, `- 압축 전 대화 기록: ${transcript}`, `- 출처 꼴 예: ${SOURCE_EXAMPLE}`, ...files]
+  return [
+    KNOWLEDGE_HEADING,
+    `- 압축 전 대화에서 ${KNOWLEDGE_CRITERIA}을 놓쳤으면 orch knowledge add --criteria-checked 로 적는다`,
+    `- 압축 전 대화 기록: ${transcript}`,
+    `- 출처 꼴 예: ${SOURCE_EXAMPLE}`,
+    ...files,
+  ]
 }
 
 function coordinatorRun(handle: string): string | null {

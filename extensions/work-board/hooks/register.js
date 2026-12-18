@@ -1880,7 +1880,7 @@ export const NIGHT_PROMPT = [
 export const WRAPUP_PROMPT = [
   '이 세션을 끝내자.',
   '1. 보드를 연 이 저장소에서 orch session wrapup 을 불러 줘. 처음에는 --force 를 붙이지 마.',
-  '2. 보고 전에 이 대화에서 적지 않은 지식이 있는지 점검해 orch knowledge add 로 적거나, 적을 것이 없다고 보고에 적어 줘.',
+  '2. 보고 전에 이 대화에서 적지 않은 지식이 있는지 점검해 orch knowledge add --criteria-checked 로 적거나, 적을 것이 없다고 보고에 적어 줘.',
   '3. 바로 orch knowledge bundle 을 불러 줘. KNOWLEDGE-BUNDLE 줄이 있을 때만 지식 후보 절차(references/knowledge-candidates.md)에 따라 HTML 미리보기를 만들고 승인 카드를 올리거나 갱신해 줘. 사용자가 승인한 뒤에만 보내 줘.',
   '4. 묶을 후보가 없거나 보류만 있거나 내용이 같으면 카드 안내 없이 넘어가 줘. 준비나 등록이 실패하면 이유를 따로 보고하고, 마무리 명령의 루프 상태와 종료 코드는 그대로 써 줘.',
   '5. 출력에 나온 묶음을 빠짐없이, 나온 차례대로 대화에 짧게 한 번만 보고해 줘. 없음인 묶음은 한 줄로 모아 줘.',

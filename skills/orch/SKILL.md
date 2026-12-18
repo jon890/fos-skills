@@ -188,5 +188,5 @@ CI 를 직접 기다릴 때는 `orch queue gate "$PR" --wait` 로 필수 체크�
 - **코디네이터가 겪은 스킬 개선 후보, 공부 후보, 지식 후보도 겪은 자리에서 적는다.** 대화에만 두면 압축될 때 사라진다.
   개선 후보는 `orch feedback add` 로 적고 형식은 [`references/feedback-review.md`](references/feedback-review.md) 의 「후보 파일」 이 소유한다.
   사용자 질문이나 결정에서 일반 기술 개념이 판단을 바꿨으면 [`references/study-candidates.md`](references/study-candidates.md) 의 네 기준을 채울 때만 적는다.
-  팀이나 환경에서만 맞는 절차와 사실은 `orch knowledge add` 로 출처와 함께 적는다. 기준은 [`references/knowledge-candidates.md`](references/knowledge-candidates.md) 가 소유한다
+  팀이나 환경에서만 맞는 절차와 사실은 `orch knowledge add --criteria-checked` 로 출처와 함께 적는다. 기준은 [`references/knowledge-candidates.md`](references/knowledge-candidates.md) 가 소유한다
   공개 도구의 설정 위치처럼 공개 지식 문서가 있을 법한 주제를 시작할 때는 `orch knowledge search --topic <주제>` 로 머지된 문서를 먼저 읽는다
