@@ -132,6 +132,34 @@ test('잠금을 못 잡으면 알림을 보내지 않는다', () => {
   assert.deepEqual(lines, ['DISK-NOTICE-SKIP lock'])
 })
 
+test('머신 폴더가 파일이면 잠금 실패로 알림을 건너뛰고 예외를 던지지 않는다', () => {
+  const sent: string[] = []
+  const lines: string[] = []
+  const io: DiskNoticeIo = {
+    thresholdGb: () => 50,
+    lock: () => {
+      const error = new Error('not a directory') as NodeJS.ErrnoException
+      error.code = 'ENOTDIR'
+      throw error
+    },
+    freeBytes: () => 0,
+    nowMs: () => NOW,
+    readNotice: () => null,
+    writeNotice: () => {
+      throw new Error('쓰면 안 된다')
+    },
+    primary: 'run-1',
+    repo: 'repo-a',
+    sendNotice: () => {
+      sent.push('sent')
+    },
+    log: (line) => lines.push(line),
+  }
+  runDiskNotice(io)
+  assert.deepEqual(sent, [])
+  assert.deepEqual(lines, ['DISK-NOTICE-SKIP lock'])
+})
+
 test('디스크를 읽지 못하면 알림을 보내지 않고 읽기 실패를 남긴다', () => {
   const { sent, writes, lines, deps } = scene({
     freeBytes: () => {

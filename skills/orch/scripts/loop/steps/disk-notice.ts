@@ -126,7 +126,8 @@ export function runDiskNotice(io: DiskNoticeIo): StepResult {
       })
     })
   } catch (error) {
-    if (error instanceof LockTimeout) {
+    // 머신 폴더가 파일이면 잠금 파일이 ENOTDIR 로 실패한다. 그 틱의 다른 단계는 계속한다.
+    if (error instanceof LockTimeout || (error as NodeJS.ErrnoException).code === 'ENOTDIR') {
       io.log('DISK-NOTICE-SKIP lock')
       return {}
     }

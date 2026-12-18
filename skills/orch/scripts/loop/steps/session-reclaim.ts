@@ -6,13 +6,13 @@
 // 지운 개수와 바이트가 있을 때만 `SESSION-RECLAIM 지움 N개 M바이트` 를 남긴다. 실패는 `SESSION-RECLAIM-FAIL` 한 줄이고 state.errors 에 넣지 않는다.
 // 기록 폴더가 없어 realpath 가 실패하면 로그 없이 돌아간다.
 
-import { spawnSync } from 'node:child_process'
 import { realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { ConfigError } from '../../core/config.ts'
 import { machineDir } from '../../lib/machine/machine.ts'
 import { sessionKeepDays } from '../../lib/machine/machine-config.ts'
+import { gitExec } from '../../../../../modules/kit/git-exec.ts'
 import { LockTimeout, withFileLock } from '../../../../../modules/file-lock.ts'
 import { processItem, type Remover } from '../../../../machine-cleanup/scripts/delete_sessions.ts'
 import { claudeProjectsDir, findOrphanSessions, type Orphan } from '../../../../machine-cleanup/scripts/lib/session_survey.ts'
@@ -163,12 +163,9 @@ function existsDir(path: string): boolean {
 }
 
 function gitCommon(dir: string): string | null {
-  const done = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
-    cwd: dir,
-    encoding: 'utf8',
-    timeout: 5000,
-  })
-  if (done.status !== 0 || typeof done.stdout !== 'string') return null
+  // 틱 테스트는 gitExec 만 허용한다. 실패하면 그 기록은 지우지 않는다.
+  const done = gitExec(['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: dir })
+  if (done.code !== 0) return null
   return done.stdout.trim() || null
 }
 
