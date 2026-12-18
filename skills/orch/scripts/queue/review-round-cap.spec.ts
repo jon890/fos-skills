@@ -243,7 +243,8 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     assert.equal(judgeTrustedBotReviews(C4, autoRuns, trusted).ok, true)
 
     const fixedRun = data({ comments: [comment(C1, 1), comment(C2, 2)], reviewThreads: [findingAtLevel(2)] })
-    assert.deepEqual([reviewRounds(fixedRun, trusted).rounds, reviewRounds(fixedRun, trusted).capped], [2, true])
+    assert.deepEqual([reviewRounds(fixedRun, trusted).rounds, reviewRounds(fixedRun, trusted).capped], [2, false])
+    assert.equal(reviewRounds(fixedRun, trusted, 2).capped, true)
   })
 
   test('마지막 커밋의 해결한 지적을 반영하지 않기로 하면 마지막 회차의 새 지적이 아니다', () => {
@@ -367,7 +368,7 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     assert.equal(posts().length, 0)
   })
 
-  test('max_rounds 를 바꾸면 상한이 바뀌고, 적지 않으면 기본 상한은 첫 리뷰 포함 2회이며, 잘못된 값과 상한만 있는 설정은 거절하거나 리뷰 없음이다', () => {
+  test('max_rounds 를 바꾸면 상한이 바뀌고, 적지 않으면 기본 상한은 첫 리뷰 포함 5회이며, 잘못된 값과 상한만 있는 설정은 거절하거나 리뷰 없음이다', () => {
     const rows = data({ comments: [comment(C1, 1), comment(C2, 2)], reviewThreads: fixedP1(C1) })
     assert.equal(reviewRounds(rows, bots(2), 2).capped, true)
     assert.equal(reviewRounds(rows, bots(), 4).capped, false)
@@ -375,9 +376,9 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
       assert.throws(() => autoMergeConfig({ queue: { auto_review: { max_rounds: value } } }), ConfigError)
     }
     assert.equal(autoMergeConfig({ queue: { auto_review: { max_rounds: 4 } } }).review, null)
-    assert.equal(autoMergeConfig({ queue: { auto_review: { review_checks: ['claude-review'] } } }).review?.maxRounds, 2)
-    assert.equal(DEFAULT_REVIEW_MAX_ROUNDS, 2)
-    assert.equal(reviewRounds(rows, bots()).capped, true)
+    assert.equal(autoMergeConfig({ queue: { auto_review: { review_checks: ['claude-review'] } } }).review?.maxRounds, 5)
+    assert.equal(DEFAULT_REVIEW_MAX_ROUNDS, 5)
+    assert.equal(reviewRounds(rows, bots()).capped, false)
   })
 
   test('짧은 출력은 REVIEW-CAP, REVIEW-CAP-EXCEEDED, REVIEW-CAP-ACK 를 남기고 시각 붙은 진행 줄은 버린다', async () => {

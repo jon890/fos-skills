@@ -939,6 +939,8 @@ describe('orch queue gate', () => {
       test('고치기 전 영수증으로 상한에 닿으면 코디네이터 판단을 바로 요청한다', async (t) => {
         const c = setup(t)
         trusted(c, true)
+        // 이 시나리오는 상한 2회를 본다. 설정을 빼면 기본 5회라 영수증 둘로는 상한에 닿지 않는다.
+        writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { trusted_bots: [{ ...BOT_SETTING, request_comment: '@example review' }], max_rounds: 2 } } }))
         c.env.ORCH_OUTPUT = 'short'
         const intermediate = 'c'.repeat(40)
         const thread = { ...finding(1, before), replies: { nodes: [{ author: { __typename: 'User', login: 'me' }, pullRequestReview: { commit: { oid: HEAD } } }] } }
@@ -1018,8 +1020,8 @@ describe('orch queue gate', () => {
         assert.equal(r.code, 1, both(r))
         assert.match(r.stdout, /^REVIEW-WAIT 1 /m)
         assert.match(r.stdout, /^GATE-FAIL 1$/m)
-        // 기본 상한은 첫 리뷰 포함 2회다. 재리뷰(2회차)에 새 P1 이 오면 상한 회차라 사람 판단 필요로 막는다
-        assert.match(gateReason(r), /사람 판단 필요: 리뷰 2\/2회차의 마지막 영수증에 새 지적이 있다/)
+        // 기본 상한은 첫 리뷰 포함 5회다. 재리뷰 2회차의 새 P1 은 상한 전이라 재리뷰가 필요한 지적 때문에 막는다
+        assert.match(gateReason(r), /재리뷰가 필요한 지적\(P0·P1·P2\)을 남겼다/)
       })
 
       test('지적 뒤 새 커밋이 없으면 기다리지 않고 곧바로 GATE-FAIL 이다', async (t) => {
