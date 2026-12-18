@@ -40,7 +40,8 @@ const st = JSON.parse(fs.readFileSync(file, 'utf8'))
 const argv = process.argv.slice(2)
 st.calls.push(argv.join(' '))
 fs.writeFileSync(file, JSON.stringify(st))
-if (argv[0] === 'ps') console.log(st.containers.map((c) => c.Id).join('\\n'))
+if (argv[0] === 'info') console.log('daemon-1')
+else if (argv[0] === 'ps') console.log(st.containers.map((c) => c.Id).join('\\n'))
 else if (argv[0] === 'container' && argv[1] === 'inspect') console.log(JSON.stringify(st.containers))
 `,
   )
@@ -81,7 +82,7 @@ describe('Docker 자원', () => {
     writeFileSync(dockerState, JSON.stringify(st))
     const machine = join(fx.tmp, 'machine')
     mkdirSync(join(machine, 'docker-created'), { recursive: true })
-    const index = { dispatch: 'done-1', repo: realpathSync(fx.repo), worktree: join(fx.tmp, 'gone-worktree'), resources: { containers: [], images: [], volumes: [] } }
+    const index = { dispatch: 'done-1', repo: realpathSync(fx.repo), worktree: join(fx.tmp, 'gone-worktree'), daemon: 'daemon-1', resources: { containers: [], images: [], volumes: [] } }
     writeFileSync(join(machine, 'docker-created', 'done-1.json'), JSON.stringify(index))
     fx.env.ORCH_MACHINE_CONFIG = join(machine, 'config.json')
     const out = await runSweep(['--apply'])

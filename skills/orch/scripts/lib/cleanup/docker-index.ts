@@ -3,7 +3,9 @@
 // 위치: <머신 설정 폴더>/docker-created/<dispatch>.json. 머신 설정 폴더는 lib/machine/machine-config.ts 의 machineConfigPath 의 폴더다
 // (기본 ~/.config/orch). 저장소 state 는 cleanup.state_days 로 옮겨지고 ~/.cache/orch 는 지워져도 되는 값만 두는 곳이라,
 // Docker 가 오래 꺼져 있어도 회수 근거가 남도록 이 자리에 둔다(docs/features/resource-reclaim/design.md 「생성 인덱스」).
-// 내용: { dispatch, repo, worktree, resources: { containers, images, volumes } }. repo 와 worktree 는 실경로다.
+// 내용: { dispatch, repo, worktree, daemon, resources: { containers, images, volumes } }. repo 와 worktree 는 실경로다.
+// daemon 은 자원을 만든 Docker 데몬의 ID(`docker info` 의 ID)다. 정리는 지금 데몬과 같은 인덱스만 회수한다. 다른 데몬에 없는 자원을
+// 이미 지운 것으로 보고 회수 근거를 잃지 않게 하려는 것이다. 한 인덱스에는 한 데몬의 자원만 둔다.
 // containers 와 images 는 전체 ID, volumes 는 볼륨 이름이다. 같은 값은 한 번만 둔다. 형식은 docs/data-schema.md 의 「사용자 설정 파일」 절 아래 표가 소유한다.
 //
 // 쓰기는 파일 옆 잠금(modules/file-lock.ts 의 withFileLock) 안에서 다시 읽고, 임시 파일에 쓴 뒤 같은 폴더에서 이름을 바꾼다.
@@ -13,7 +15,7 @@
 //     indexDir        인덱스 폴더
 //     readIndex       dispatch 의 인덱스. 없거나 형식이 다르면 null
 //     allIndexes      폴더의 인덱스 전부. 읽지 못한 파일은 건너뛴다
-//     addToIndex      자원을 더한다. 파일이 없으면 만든다
+//     addToIndex      자원을 더한다. 파일이 없으면 만든다. 이미 있는 인덱스의 데몬이 다르면 던진다
 //     updateIndex     잠금 안에서 인덱스를 고친다. 고친 결과가 null 이면 파일을 지운다
 
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -23,7 +25,7 @@ import { isObject } from '../../core/json.ts'
 import { machineConfigPath } from '../machine/machine-config.ts'
 
 export type DockerResources = { containers: string[]; images: string[]; volumes: string[] }
-export type DockerIndex = { dispatch: string; repo: string; worktree: string; resources: DockerResources }
+export type DockerIndex = { dispatch: string; repo: string; worktree: string; daemon: string; resources: DockerResources }
 
 const KINDS = ['containers', 'images', 'volumes'] as const
 
@@ -49,11 +51,13 @@ function parse(text: string, dispatch: string): DockerIndex | null {
     return null
   }
   if (!isObject(data) || data.dispatch !== dispatch || typeof data.repo !== 'string' || typeof data.worktree !== 'string') return null
+  if (typeof data.daemon !== 'string' || !data.daemon) return null
   const resources = isObject(data.resources) ? data.resources : {}
   return {
     dispatch,
     repo: data.repo,
     worktree: data.worktree,
+    daemon: data.daemon,
     resources: { containers: strings(resources.containers), images: strings(resources.images), volumes: strings(resources.volumes) },
   }
 }
@@ -107,12 +111,13 @@ export function updateIndex(dispatch: string, change: (current: DockerIndex | nu
   })
 }
 
-export function addToIndex(owner: { dispatch: string; repo: string; worktree: string }, add: Partial<DockerResources>): DockerIndex {
+export function addToIndex(owner: { dispatch: string; repo: string; worktree: string; daemon: string }, add: Partial<DockerResources>): DockerIndex {
   const next = updateIndex(owner.dispatch, (current) => {
     const base = current ?? { ...owner, resources: { containers: [], images: [], volumes: [] } }
+    if (base.daemon !== owner.daemon) throw new Error(`dispatch ${owner.dispatch} 의 인덱스는 다른 Docker 데몬의 것이다`)
     const resources = { ...base.resources }
     for (const kind of KINDS) resources[kind] = [...new Set([...resources[kind], ...(add[kind] ?? [])])]
-    return { dispatch: owner.dispatch, repo: base.repo || owner.repo, worktree: base.worktree || owner.worktree, resources }
+    return { dispatch: owner.dispatch, repo: base.repo || owner.repo, worktree: base.worktree || owner.worktree, daemon: base.daemon, resources }
   })
   return next as DockerIndex
 }

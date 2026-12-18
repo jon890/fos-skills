@@ -20,12 +20,15 @@
 // compose 는 컨테이너, 이미지, 볼륨을 모두 본다. 목록을 읽지 못하거나 인덱스를 쓰지 못하면 stderr 에 `docker 래퍼: ...` 한 줄만 내고
 // docker 의 종료 코드를 그대로 돌려준다. 표준 출력은 바꾸지 않는다.
 //
+// 인덱스에는 데몬 ID(`docker info` 의 ID, 같은 전역 옵션으로 읽는다)를 함께 적는다. ID 를 읽지 못하거나 이 dispatch 의 인덱스가
+// 다른 데몬의 것이면 라벨 없이 그대로 실행한다. 정리가 회수할 수 없는 데몬의 자원에 회수 표시를 남기지 않는다.
+//
 // 진짜 docker 는 표준 입출력을 물려받는다. SIGINT 와 SIGQUIT 는 터미널이 프로세스 묶음 전체에 보내므로 전하지 않고(compose 가 두 번 받으면 강제 종료한다)
 // 기다린다. SIGTERM 과 SIGHUP 은 docker 에 전한다. 종료 코드는 docker 의 것이고, 신호로 끝나면 128 + 신호 번호다.
 
 import { spawn } from 'node:child_process'
 import { constants } from 'node:os'
-import { addToIndex } from '../cleanup/docker-index.ts'
+import { addToIndex, readIndex } from '../cleanup/docker-index.ts'
 import type { DockerResources } from '../cleanup/docker-index.ts'
 import { isObject } from '../../core/json.ts'
 import { inside, realPath } from '../fs.ts'
@@ -197,6 +200,8 @@ export type WrapperDeps = {
   // 진짜 docker 를 출력을 받아 부른다. 전역 옵션은 부르는 쪽이 앞에 붙인다
   capture: (file: string, args: string[]) => RunResult
   record: typeof addToIndex
+  // 이 dispatch 의 인덱스가 적은 데몬 ID. 인덱스가 없으면 null 이다
+  indexedDaemon: (dispatch: string) => string | null
   warn: (line: string) => void
 }
 
@@ -207,6 +212,7 @@ const defaultDeps = (): WrapperDeps => ({
   exec: execDocker,
   capture: (file, args) => run([file, ...args], { timeoutMs: 30_000 }),
   record: addToIndex,
+  indexedDaemon: (dispatch) => readIndex(dispatch)?.daemon ?? null,
   warn: (line) => process.stderr.write(`docker 래퍼: ${line}\n`),
 })
 
@@ -230,6 +236,17 @@ export async function main(argv: string[], given: Partial<WrapperDeps> = {}): Pr
   if (!command || !owner) return deps.exec(real, args, deps.env)
   const globals = args.slice(0, command.globals)
   const docker: Runner = (rest) => deps.capture(real, [...globals, ...rest])
+  let daemon: string | null = null
+  try {
+    const info = docker(['info', '--format', '{{.ID}}'])
+    const known = deps.indexedDaemon(owner.dispatch)
+    const id = info.code === 0 ? info.stdout.trim() : ''
+    if (id && (known === null || known === id)) daemon = id
+  } catch {
+    daemon = null
+  }
+  if (!daemon) return deps.exec(real, args, deps.env)
+  const creator = { ...owner, daemon }
   const labelled = [...args.slice(0, command.at), ...labelArgs(command.kind, owner.dispatch), ...args.slice(command.at)]
   const env = command.kind === 'compose' ? { ...deps.env, [DISPATCH_ENV]: owner.dispatch } : deps.env
   let before: DockerResources | null = null
@@ -244,10 +261,10 @@ export async function main(argv: string[], given: Partial<WrapperDeps> = {}): Pr
     const after = snapshot(docker, command.kind, owner.dispatch)
     if (!before || !after) {
       deps.warn(`dispatch ${owner.dispatch} 의 자원 목록을 읽지 못해 생성 인덱스에 적지 않았다. 컨테이너는 라벨로 회수된다`)
-      deps.record(owner, {})
+      deps.record(creator, {})
       return code
     }
-    deps.record(owner, added(before, after))
+    deps.record(creator, added(before, after))
   } catch (e) {
     deps.warn(`생성 인덱스를 쓰지 못했다: ${(e as Error)?.message ?? String(e)}`)
   }

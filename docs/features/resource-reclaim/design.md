@@ -163,6 +163,7 @@ doctor 에 새 검사는 두지 않는다.
 | `dispatch` | dispatch id |
 | `repo` | 주 checkout 의 실제 경로 |
 | `worktree` | 워크트리의 실제 경로 |
+| `daemon` | 자원을 만든 Docker 데몬의 ID(`docker info` 의 `ID`) |
 | `resources.containers` | 컨테이너 ID |
 | `resources.images` | 이미지 ID |
 | `resources.volumes` | 볼륨 이름 |
@@ -170,6 +171,11 @@ doctor 에 새 검사는 두지 않는다.
 한 저장소의 정리는 `repo` 가 그 주 checkout 인 인덱스만 본다.
 다른 저장소의 자원은 그 저장소의 정리가 회수한다.
 다른 머신의 Docker 와 기록은 보지 않는다.
+지금 데몬의 ID 가 인덱스의 `daemon` 과 같을 때만 회수한다(코디네이터 결정 2026-12-18).
+다르거나 ID 를 읽지 못하면 그 dispatch 를 건너뛰고 파일을 그대로 둔다.
+`docker --context` 로 다른 데몬에 만든 자원을 이미 지운 것으로 보고 회수 근거를 잃지 않게 하기 위해서다.
+인덱스 하나에는 데몬 하나의 자원만 적는다.
+래퍼는 ID 를 읽지 못하거나 그 dispatch 의 인덱스가 다른 데몬의 것이면 라벨 없이 그대로 실행한다.
 
 ### 삭제 규칙
 

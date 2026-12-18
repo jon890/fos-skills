@@ -26,12 +26,14 @@
 // Docker 를 실행하지 못하거나 데몬이 응답하지 않으면 `Docker 정리 건너뜀: <이유>` 한 줄만 내고 돌아온다. 예외를 던지지 않는다.
 // 이때 생성 인덱스는 그대로 두어 다음 정리가 다시 회수한다. apply 일 때 지웠거나 이미 없는 자원만 인덱스에서 빼고,
 // 남길 것이 없고 워크트리도 없으면 인덱스 파일을 지운다.
+// 생성 인덱스는 지금 Docker 데몬(`docker info` 의 ID)이 만든 것만 회수한다. 데몬이 다르거나 ID 를 읽지 못하면 그 dispatch 를 건너뛰고 인덱스를 그대로 둔다.
 // 출력 줄은 아래다. dry-run(apply false)이면 `삭제` 대신 `지울 것` 이다.
 //   Docker 컨테이너 삭제 <이름> (<id 12자>): <근거>       Docker 컨테이너 남김 <이름> (<id 12자>): <이유>
 //   Docker 네트워크 삭제 <이름>: <근거>                    Docker 네트워크 남김 <이름>: <이유>
 //   Docker 이미지 삭제 <저장소>:<태그>: <근거>             Docker 이미지 남김 <저장소>:<태그>: <이유>        (규칙)
 //   Docker 이미지 삭제 <저장소>:<태그> (<id 12자>): <근거>  Docker 이미지 남김 <저장소>:<태그> (<id 12자>): <이유> (라벨)
 //   Docker 볼륨 삭제 <이름>: <근거>                        Docker 볼륨 남김 <이름>: <이유>
+//   Docker 인덱스 남김 <dispatch>: <이유>
 //   라벨 없어 남김 <저장소>:<태그> (<id 12자>) <크기>
 //   Docker 회수 요약: 컨테이너 <개수> <크기>, 이미지 <개수> <크기>, 볼륨 <개수> <크기>. VM 디스크 파일은 줄지 않는다
 // 남김 줄은 규칙이나 워크트리, 라벨에 귀속된 것에만 낸다. 귀속되지 않은 자원은 줄을 내지 않는다.
@@ -410,6 +412,12 @@ function inspectRows(runner: Runner, args: string[], what: string): Record<strin
   return Array.isArray(rows) ? rows.filter(isObject) : []
 }
 
+// 지금 Docker 데몬의 ID. 읽지 못하면 null 이다
+export function daemonId(runner: Runner): string | null {
+  const result = runner(['info', '--format', '{{.ID}}'])
+  return result.code === 0 ? result.stdout.trim() || null : null
+}
+
 // 이미지 ID 마다 라벨, 크기, 이름, RepoDigests. 없는 이미지는 결과에 없다
 function inspectImages(runner: Runner, ids: string[]): Map<string, ImageInfo> {
   const out = new Map<string, ImageInfo>()
@@ -506,13 +514,19 @@ export function dockerCleanup(opts: CleanupOptions): void {
   const runner = opts.runner ?? defaultRunner
   const worktrees = opts.worktrees ?? []
   const rules = opts.rules ?? { containers: [], images: [] }
-  const reclaim = opts.reclaim ?? []
+  let reclaim = opts.reclaim ?? []
   const gone = opts.gone ?? ((path: string) => !existsSync(path))
   if (!worktrees.length && !rules.containers.length && !rules.images.length && !reclaim.length) return
   const verb = opts.apply ? '삭제' : '지울 것'
   try {
     const containers = readContainers(runner, opts.log)
     if (containers === null) return
+    const daemon = reclaim.length ? daemonId(runner) : null
+    reclaim = reclaim.filter((r) => {
+      if (!r.index || r.index.daemon === daemon) return true
+      opts.log(`Docker 인덱스 남김 ${r.dispatch}: ${daemon ? '다른 Docker 데몬에서 만든 자원의 기록이다' : '지금 Docker 데몬의 ID 를 읽지 못했다'}`)
+      return false
+    })
     // 인덱스가 가리키는 워크트리는 그 경로가 없을 때만 compose 작업 폴더 귀속에 넣는다
     const trees = [...new Set([...worktrees, ...reclaim.filter((r) => r.index && gone(r.worktree)).map((r) => r.worktree)])]
     const owned = [...worktreeContainers(containers, trees)]
@@ -556,7 +570,7 @@ export function dockerCleanup(opts: CleanupOptions): void {
     removeNetworks(runner, projects, opts)
     const left = containers.filter((c) => !removedIds.has(c.id))
     const usedBy = owned.filter((v) => removedIds.has(v.container.id)).map((v) => v.container.image)
-    if (reclaim.length || usedBy.length) reclaimLabeled(runner, opts, reclaim, left, usedBy, tally, gone)
+    if (reclaim.length || usedBy.length) reclaimLabeled(runner, opts, reclaim, daemon, left, usedBy, tally, gone)
     if (tally.containers.length || tally.images.length || tally.volumes.length) {
       const head = opts.apply ? 'Docker 회수 요약:' : 'Docker 회수 요약(지울 것):'
       opts.log(
@@ -587,7 +601,7 @@ export function dockerCleanup(opts: CleanupOptions): void {
 }
 
 // 라벨 회수의 이미지, 볼륨, 「라벨 없어 남김」 과 인덱스 갱신. left 는 이번에 지우지 않은 컨테이너, usedBy 는 이번에 지운 귀속 컨테이너가 쓰던 이미지 ID 다
-function reclaimLabeled(runner: Runner, opts: CleanupOptions, reclaim: Reclaim[], left: Container[], usedBy: string[], tally: Tally, gone: (path: string) => boolean): void {
+function reclaimLabeled(runner: Runner, opts: CleanupOptions, reclaim: Reclaim[], daemon: string | null, left: Container[], usedBy: string[], tally: Tally, gone: (path: string) => boolean): void {
   const verb = opts.apply ? '삭제' : '지울 것'
   const indexed = reclaim.flatMap((r) => r.index?.resources.images ?? [])
   const images = inspectImages(runner, [...new Set([...indexed, ...usedBy])])
@@ -666,10 +680,13 @@ function reclaimLabeled(runner: Runner, opts: CleanupOptions, reclaim: Reclaim[]
   for (const r of reclaim) {
     const removed = drop.get(r.dispatch) ?? new Set()
     const kept = keepVolumes.get(r.dispatch) ?? new Set()
-    if (!r.index && !kept.size) continue
+    // 인덱스를 새로 만들려면 어느 데몬의 자원인지 알아야 한다
+    if (!r.index && (!kept.size || !daemon)) continue
     try {
       update(r.dispatch, (current) => {
-        const base = current ?? { dispatch: r.dispatch, repo: r.repo, worktree: r.worktree, resources: { containers: [], images: [], volumes: [] } }
+        const base = current ?? { dispatch: r.dispatch, repo: r.repo, worktree: r.worktree, daemon: daemon ?? '', resources: { containers: [], images: [], volumes: [] } }
+        // 회수하는 사이 다른 데몬의 인덱스로 바뀌었으면 건드리지 않는다
+        if (base.daemon !== daemon) return base
         const keep = (list: string[]) => list.filter((x) => !removed.has(x))
         const resources = {
           containers: keep(base.resources.containers),
@@ -689,7 +706,7 @@ function reclaimLabeled(runner: Runner, opts: CleanupOptions, reclaim: Reclaim[]
 // cleanup-sweep 과 remove-worktree 가 같은 규칙을 쓴다. 남김 줄의 이유에 든 「삭제 실패」 는 남김으로 본다
 export function dockerShortLine(line: string): string | null | undefined {
   const text = line.trim()
-  let m = /^Docker (?:네트워크|컨테이너|이미지|볼륨) 남김 (\S+?)(?: \([0-9a-f]{12}\))?:? (.*)$/.exec(text)
+  let m = /^Docker (?:네트워크|컨테이너|이미지|볼륨|인덱스) 남김 (\S+?)(?: \([0-9a-f]{12}\))?:? (.*)$/.exec(text)
   if (m) return `KEPT docker:${m[1]} ${m[2]}`
   m = /^Docker (?:네트워크|컨테이너|이미지|볼륨) 삭제 (\S+?)(?: \([0-9a-f]{12}\))?:(?: |$)/.exec(text)
   if (m) return `REMOVED docker:${m[1]}`

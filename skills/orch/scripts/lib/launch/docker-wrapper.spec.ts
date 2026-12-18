@@ -34,7 +34,16 @@ const ok = (stdout = ''): RunResult => ({ code: 0, stdout, stderr: '', timedOut:
 
 // 진짜 docker 실행과 조회를 흉내 낸다. exec 가 불리면 state 에 자원이 생긴다
 function fakes(
-  opts: { code?: number; create?: Partial<DockerResources>; listFails?: boolean; cwd?: string; launches?: { dispatch: string; worktree: string }[]; rows?: Record<string, unknown>[] } = {},
+  opts: {
+    code?: number
+    create?: Partial<DockerResources>
+    listFails?: boolean
+    cwd?: string
+    launches?: { dispatch: string; worktree: string }[]
+    rows?: Record<string, unknown>[]
+    daemon?: string
+    indexedDaemon?: string
+  } = {},
 ) {
   const state: DockerResources = { containers: ['old-c'], images: ['old-i'], volumes: [] }
   const execs: { file: string; args: string[]; env: NodeJS.ProcessEnv }[] = []
@@ -50,7 +59,9 @@ function fakes(
       for (const kind of ['containers', 'images', 'volumes'] as const) state[kind].push(...(opts.create?.[kind] ?? []))
       return opts.code ?? 0
     },
+    indexedDaemon: () => opts.indexedDaemon ?? null,
     capture: (_file, args) => {
+      if (args.includes('info')) return opts.daemon === '' ? { code: 1, stdout: '', stderr: 'Cannot connect', timedOut: false } : ok(`${opts.daemon ?? 'daemon-1'}\n`)
       captures.push(args)
       if (opts.listFails) return { code: 1, stdout: '', stderr: 'Cannot connect', timedOut: false }
       const kind = args.includes('ps') ? 'containers' : args.includes('image') ? 'images' : 'volumes'
@@ -191,7 +202,7 @@ describe('main', () => {
     assert.deepEqual(f.execs[0].args, ['--context', 'c', 'run', '--label', 'orch.dispatch=d1', '--label', 'orch.created=d1', '-d', 'img'])
     // 목록 조회도 같은 전역 옵션으로 부른다
     assert.deepEqual(f.captures[0], ['--context', 'c', 'ps', '-aq', '--no-trunc', '--filter', 'label=orch.created=d1'])
-    assert.deepEqual(f.recorded, [{ owner: { dispatch: 'd1', repo: '/repo', worktree: WT }, add: { containers: ['new-c'], images: [], volumes: [] } }])
+    assert.deepEqual(f.recorded, [{ owner: { dispatch: 'd1', repo: '/repo', worktree: WT, daemon: 'daemon-1' }, add: { containers: ['new-c'], images: [], volumes: [] } }])
   })
 
   test('REQ1: build 와 volume create 는 orch.dispatch 만 넣고 새 이미지와 볼륨을 적는다', async () => {
@@ -211,6 +222,15 @@ describe('main', () => {
     assert.deepEqual(f.execs[0].args, ['compose', 'up', '-d', '--build'])
     assert.equal(f.execs[0].env.ORCH_DISPATCH_ID, 'd1')
     assert.deepEqual(f.recorded[0].add, { containers: ['svc'], images: ['built'], volumes: ['pg'] })
+  })
+
+  test('데몬 ID 를 읽지 못하거나 인덱스가 다른 데몬의 것이면 라벨 없이 그대로 실행한다', async () => {
+    for (const opts of [{ daemon: '' }, { daemon: 'daemon-2', indexedDaemon: 'daemon-1' }]) {
+      const f = fakes(opts)
+      await main(['/d', '--context', 'remote', 'build', '.'], f.deps)
+      assert.deepEqual(f.execs[0].args, ['--context', 'remote', 'build', '.'])
+      assert.deepEqual(f.recorded, [])
+    }
   })
 
   test('docker 가 실패하면 그 종료 코드를 돌려주고 인덱스에 적지 않는다', async () => {

@@ -21,6 +21,7 @@ import type { DockerIndex, DockerResources } from './docker-index.ts'
 import type { RunResult } from '../proc.ts'
 
 const WT = '/repo/worktrees/feat-a'
+const DAEMON = 'daemon-1'
 
 function box(id: string, name: string, extra: Partial<Container> = {}): Container {
   return { id, name, running: true, image: `sha256:img-${id}`, labels: {}, ...extra }
@@ -38,7 +39,7 @@ const fail = (stderr: string, code = 1): RunResult => ({ code, stdout: '', stder
 
 type Info = { id: string; tags?: string[]; labels?: Record<string, string>; size?: number; digests?: string[]; identity?: unknown }
 type Vol = { name: string; labels: Record<string, string>; size?: string }
-type State = { containers: Container[]; images?: Image[]; networks?: { id: string; name: string; project: string }[]; infos?: Info[]; volumes?: Vol[]; sizes?: Record<string, number> }
+type State = { containers: Container[]; images?: Image[]; networks?: { id: string; name: string; project: string }[]; infos?: Info[]; volumes?: Vol[]; sizes?: Record<string, number>; daemon?: string }
 
 // docker 를 부르지 않고 상태 객체로 답하는 runner. 부른 인자를 calls 에 남긴다
 function fakeDocker(state: State) {
@@ -47,6 +48,7 @@ function fakeDocker(state: State) {
   const runner: Runner = (args) => {
     calls.push(args)
     const [cmd, sub] = args
+    if (cmd === 'info') return ok(state.daemon ?? DAEMON)
     if (cmd === 'ps') return ok(state.containers.map((c) => c.id).join('\n'))
     if (cmd === 'container' && sub === 'inspect') {
       const rows = state.containers
@@ -121,7 +123,7 @@ const GONE = '/repo/worktrees/gone'
 
 // 끝난 dispatch 의 회수 대상. resources 를 주면 생성 인덱스가 있다
 function reclaimOf(dispatch: string, resources?: Partial<DockerResources>, worktree = `${GONE}-${dispatch}`): Reclaim {
-  const index: DockerIndex | null = resources ? { dispatch, repo: '/repo', worktree, resources: { containers: [], images: [], volumes: [], ...resources } } : null
+  const index: DockerIndex | null = resources ? { dispatch, repo: '/repo', worktree, daemon: DAEMON, resources: { containers: [], images: [], volumes: [], ...resources } } : null
   return { dispatch, repo: '/repo', worktree, index }
 }
 
@@ -517,6 +519,23 @@ describe('라벨 회수', () => {
     assert.deepEqual(index.store.get('d1')?.resources, { containers: [], images: ['sha256:i1'], volumes: [] })
   })
 
+  test('REQ8: 다른 Docker 데몬에서 만든 기록은 자원이 안 보여도 인덱스를 지우지 않고, 그 데몬으로 돌아오면 회수한다', () => {
+    const d1 = reclaimOf('d1', { images: ['sha256:i1'] })
+    const index = fakeIndex([d1])
+    for (const daemon of ['daemon-2', '']) {
+      const other = fakeDocker({ containers: [], daemon })
+      const { lines, log } = collect()
+      dockerCleanup({ apply: true, log, runner: other.runner, reclaim: [d1], updateIndex: index.update, gone: () => true })
+      assert.match(lines.join('\n'), /^Docker 인덱스 남김 d1: /)
+      assert.ok(!other.calls.some((c) => c.includes('rm')))
+      assert.deepEqual(index.store.get('d1'), d1.index)
+    }
+    const { runner, calls } = fakeDocker({ containers: [], infos: [{ id: 'sha256:i1', tags: ['app:d1'], labels: { 'orch.dispatch': 'd1' } }] })
+    dockerCleanup({ apply: true, log: () => {}, runner, reclaim: [d1], updateIndex: index.update, gone: () => true })
+    assert.ok(calls.some((c) => c.join(' ') === 'image rm -f sha256:i1'))
+    assert.equal(index.store.get('d1'), null)
+  })
+
   test('REQ2: 빈 값 라벨 자원은 어느 dispatch 의 회수에도 걸리지 않는다', () => {
     const state: State = {
       containers: [box('e1', 'empty', { labels: { 'orch.dispatch': '', 'orch.created': '' }, running: false })],
@@ -545,7 +564,7 @@ describe('라벨 회수', () => {
 })
 
 describe('회수 대상 고르기', () => {
-  const index = (dispatch: string, repo: string, worktree: string): DockerIndex => ({ dispatch, repo, worktree, resources: { containers: [], images: [], volumes: [] } })
+  const index = (dispatch: string, repo: string, worktree: string): DockerIndex => ({ dispatch, repo, worktree, daemon: DAEMON, resources: { containers: [], images: [], volumes: [] } })
 
   test('같은 저장소의 인덱스와 띄우기 기록을 모으고, worktree 를 주면 그 워크트리 것만 낸다', () => {
     const got = reclaimCandidates('/repo', {

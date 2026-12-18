@@ -19,7 +19,7 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true })
 })
 
-const owner = { dispatch: 'd1', repo: '/repo', worktree: '/repo/worktrees/a' }
+const owner = { dispatch: 'd1', repo: '/repo', worktree: '/repo/worktrees/a', daemon: 'daemon-1' }
 
 describe('생성 인덱스', () => {
   test('REQ8: 머신 설정 파일의 폴더 아래 docker-created 에 dispatch 마다 파일 하나를 둔다', () => {
@@ -50,6 +50,12 @@ describe('생성 인덱스', () => {
       allIndexes().map((i) => i.dispatch),
       ['d1'],
     )
+  })
+
+  test('다른 데몬의 자원은 같은 인덱스에 섞지 않고 앞 기록을 지킨다', () => {
+    addToIndex(owner, { images: ['i1'] })
+    assert.throws(() => addToIndex({ ...owner, daemon: 'daemon-2' }, { images: ['i2'] }), /다른 Docker 데몬/)
+    assert.deepEqual(readIndex('d1')?.resources.images, ['i1'])
   })
 
   test('파일 이름으로 쓸 수 없는 dispatch id 는 거절한다', () => {
