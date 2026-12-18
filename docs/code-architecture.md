@@ -75,7 +75,7 @@
 | `scripts/repo-checks/runtime-policy.json` | TypeScript 이행 상태의 원본 | `scripts/repo-checks/runtime-policy.ts` |
 | `scripts/repo-checks/plugin-manifest.spec.ts` | 스킬 원본 디렉터리와 `skills` 배열이 일치하는지, `version` 이 X.Y.Z 이고 마켓플레이스와 Codex 매니페스트에는 없는지 확인한다 | 사람, 구현 검증 |
 | `scripts/repo-checks/test-plugin-install.ts` | 격리된 `CLAUDE_CONFIG_DIR` 에 설치해 스킬 인식과 캐시 안의 경로 참조를 확인한다 | 사람, 구현 검증 |
-| `scripts/team-export/export-to-team.ts` | 공용 스킬을 팀 저장소로 내보낸다. 플러그인 배포와 무관하게 그대로 동작한다. 인자는 스크립트 머리 주석이 소유한다 | 사람, `githooks/post-commit` |
+| `scripts/team-export/export-to-team.ts` | 공용 스킬을 팀 저장소로 내보낸다. 검토 에이전트 본문은 그 에이전트를 부르는 스킬의 `references/review-agents/<이름>.md` 로 함께 넣는다. 플러그인 설치는 저장소 루트 `agents/` 를 읽고, 팀 사본은 스킬 안의 사본을 읽는다. 플러그인 배포와 무관하게 그대로 동작한다. 인자는 스크립트 머리 주석이 소유한다 | 사람, `githooks/post-commit` |
 | `scripts/team-export/export-lists.ts` | `export-to-team.ts` 의 내보내는 목록을 그 파일의 글에서 읽는다 | `githooks/post-commit.ts`, `scripts/team-export/exported-imports.spec.ts` |
 
 ## 스킬 사이의 경로 참조
