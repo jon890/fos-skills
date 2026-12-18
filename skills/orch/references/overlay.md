@@ -250,7 +250,7 @@ orch 의 파일은 주 checkout 의 `.orch/` 아래에 둔다. 워크트리에�
 | `feedback/` | worker 가 쌓은 스킬 개선 후보. 다시 보는 법은 [`feedback-review.md`](feedback-review.md) |
 | `study/` | 일하다 생긴 공부 후보. 후보마다 `<slug>.md` 하나다. 모으고 글 쓰기로 넘기는 법은 [`study-candidates.md`](study-candidates.md) |
 | `knowledge/` | 맥락 문서 저장소로 넘길 지식 후보. 후보마다 `<적은 날>-<해시>.md` 하나다. 명령이 지우지 않는다. 적는 법은 [`knowledge-candidates.md`](knowledge-candidates.md) |
-| `previews/` | 사용자가 볼 미리보기(승인 카드, content-preview 본문, `/report` 보고서). 지우는 때는 아래 「작업 산출물의 자리와 지우는 때」 |
+| `previews/` | 사용자가 볼 미리보기(승인 카드, content-preview 본문, `/report` 보고서). 코디네이터 보고의 슬러그는 [`user-report.md`](user-report.md) 가 정한다. 지우는 때는 아래 「작업 산출물의 자리와 지우는 때」 |
 | `night-log/` | 밤사이 기록. 날짜마다 `<YYYY-MM-DD>.md` 하나다. 쓰는 법과 아침 처리는 [`night-log.md`](night-log.md) |
 
 ### 작업 산출물의 자리와 지우는 때
