@@ -558,10 +558,10 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
       canConfirm: repoWriter(c.target.repo, target),
     })
     if (judged.ok && judged.receipts.some((note) => note.capConfirmed)) notes.push(reviewCapAckLine(target.number, `코디네이터 확인 댓글(${c.target.head.slice(0, 8)})`))
-    // 지금 HEAD 영수증으로 통과하면 한도를 보지 않는다. 한도가 아닌 다른 봇이 거절하면 그 거절을 그대로 둔다.
+    // 지금 HEAD 영수증으로 통과하면 한도를 보지 않는다. 한도가 아닌 다른 봇이 거절하거나 아직 영수증이 없으면 그 봇을 기다린다.
     // 한도 봇 자신의 거절 이유는 지우지 않고 코디네이터가 diff 와 함께 볼 알림으로 남긴다
-    let quota = judged.ok ? [] : botQuotaLogins(snapshot.data, bots, c.target.head)
-    if (!judged.ok && quota.length > 0) {
+    let quota = judged.ok && judged.receipts.length > 0 ? [] : botQuotaLogins(snapshot.data, bots, c.target.head)
+    if (quota.length > 0) {
       const others = bots.filter((bot) => !quota.includes(bot.login))
       const rest =
         others.length > 0
@@ -571,8 +571,9 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
               canConfirm: repoWriter(c.target.repo, target),
             })
           : null
-      if (rest && !rest.ok) quota = []
-      else notes.push(`리뷰 봇 한도 전 판정(코디네이터가 diff 와 함께 확인): ${judged.wait}`)
+      // 다른 봇이 거절했거나 아직 영수증을 남기지 않았으면 그 봇을 기다린다
+      if (rest && !(rest.ok && rest.receipts.length > 0)) quota = []
+      else if (!judged.ok) notes.push(`리뷰 봇 한도 전 판정(코디네이터가 diff 와 함께 확인): ${judged.wait}`)
     }
     const judgedValue = judged.ok ? { receipts: judged.receipts } : { rejected: judged.wait }
     const value = quota.length > 0 ? { ...judgedValue, quota } : judgedValue
