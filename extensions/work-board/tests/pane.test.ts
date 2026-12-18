@@ -929,6 +929,101 @@ test('완료 항목은 작업 중 줄만 그리고 끝난 줄과 끊김 줄은 �
   await ui.unmount()
 })
 
+// 실시간 조회가 끝난 뒤에 칸을 본다.
+// worker 목록을 읽기 전에는 「worker 없음」 에 경과 시간을 붙이지 않는다. 경과 시간이 보이면 목록 결과가 반영된 뒤다.
+// 질문은 살아 있는 worker 가 없으면 걸러져, 빈 목록의 신호로 쓸 수 없다.
+const liveResult = (argv, workers) => ({
+  exitCode: 0,
+  stderr: '',
+  stdout: JSON.stringify({
+    result: argv.includes('run-current')
+      ? { run: { id: 'r' } }
+      : argv.includes('check')
+        ? { messages: [{ id: 'q', type: 'question', run_id: 'r', to_handle: 'run:r', from_handle: 'dispatch:d', body: '검사 범위를 정해 주세요' }] }
+        : argv.includes('inbox')
+          ? { messages: [] }
+          : argv.includes('worker-list')
+            ? { workers }
+            : { messages: [] },
+  }),
+})
+
+test('일하는 worker 가 없으면 worker 칸과 빈 안내를 그리지 않는다', async ($, on) => {
+  const board = JSON.stringify({
+    updatedAt: '2026-10-22T10:00:00+09:00',
+    items: [
+      {
+        id: 'a',
+        title: '맡은 worker 없는 항목',
+        status: 'doing',
+        worktree: 'idle-wt',
+        stepAt: '2026-10-22T08:00:00+09:00',
+        details: [{ text: '1. 구현', done: false }],
+      },
+    ],
+  })
+  await start($, on, (argv) => liveResult(argv, []), board)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  let idle
+  for (let i = 0; i < 50 && !idle; i++) idle = await ui.find({ type: 'Text', text: /⚙ worker 없음 · .+ \(idle-wt\)/ })
+  expect(idle).toBeTruthy()
+  expect(await ui.find({ type: 'Box', key: 'live-workers' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /일하는 worker 가 없어요/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('모든 worker 가 항목에 붙으면 worker 칸과 붙은 안내를 그리지 않는다', async ($, on) => {
+  await start(
+    $,
+    on,
+    (argv) => liveResult(argv, [{ dispatchId: 'd1', dispatchStatus: 'dispatched', workerState: 'ready', resource: { worktreeId: 'repo::attached' } }]),
+    WORKER_BOARD([{ id: 'a', title: '붙은 항목', status: 'doing', worktree: 'attached', details: [{ text: '1. 구현', done: false }] }]),
+  )
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /⚙ worker attached/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Box', key: 'live-workers' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /모든 worker 가 항목에 붙어 있어요/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('항목에 붙지 않은 worker 만 항목에 안 붙은 worker N 칸에 그린다', async ($, on) => {
+  await start(
+    $,
+    on,
+    (argv) =>
+      liveResult(argv, [
+        { dispatchId: 'd1', dispatchStatus: 'dispatched', workerState: 'ready', resource: { worktreeId: 'repo::attached' } },
+        { dispatchId: 'd2', dispatchStatus: 'dispatched', workerState: 'busy', resource: { worktreeId: 'repo::loose-wt' } },
+      ]),
+    WORKER_BOARD([{ id: 'a', title: '붙은 항목', status: 'doing', worktree: 'attached', details: [{ text: '1. 구현', done: false }] }]),
+  )
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const box = (await ui.find({ type: 'Box', key: 'live-workers' })) as Drawn
+  expect(textOf(box.children[0] as Drawn)).toBe('항목에 안 붙은 worker  1')
+  expect(textOf(box)).toContain('▶ loose-wt  busy')
+  expect(textOf(box)).not.toContain('attached')
+  expect(await ui.find({ type: 'Text', text: /⚙ worker attached/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('worker 목록을 읽지 못하면 오류 칸을 그대로 보이고 빈 안내는 없다', async ($, on) => {
+  await start(
+    $,
+    on,
+    (argv) => {
+      if (argv.includes('run-current')) return { exitCode: 0, stderr: '', stdout: JSON.stringify({ result: { run: { id: 'r' } } }) }
+      if (argv.includes('worker-list')) return { exitCode: 1, stderr: 'offline', stdout: '' }
+      return { exitCode: 1, stdout: '', stderr: '없음' }
+    },
+    JSON.stringify({ updatedAt: '2026-10-22T10:00:00+09:00', items: [] }),
+  )
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /^worker  -$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /읽지 못했어요: offline/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /일하는 worker 가 없어요|모든 worker 가 항목에 붙어 있어요/ })).toBeUndefined()
+  await ui.unmount()
+})
+
 test('workers 칸이 없는 옛 항목은 지금 그림과 같고 worker 가 없으면 「worker 없음」 을 그린다', async ($, on) => {
   await start(
     $,
