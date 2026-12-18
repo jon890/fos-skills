@@ -256,10 +256,14 @@ Docker 회수 요약: 컨테이너 <개수> <크기>, 이미지 <개수> <크기
 `findOrphanSessions` 는 작업 폴더가 사라진 기록을 모두 준다.
 그 다음 orch 워크트리만 남긴다.
 사라진 경로의 살아 있는 조상에서 `git rev-parse --path-format=absolute --git-common-dir` 가 `/.git` 으로 끝나는 주 checkout 을 찾는다.
-그 루트 기준 상대 경로가 `worktrees/` 로 시작하면 orch 워크트리다.
-`skills/orch/hooks/lib/worktree-path.ts` 의 `mainRepoRoot` 와 같은 조건이다.
+그 루트 기준 상대 경로가 `worktrees/` 로 시작한다.
+그 루트에 `.orch` 디렉터리가 있거나, `ORCH_DIR` 이 그 루트 안을 가리킨다.
+경로와 저장소 조건이 둘 다 맞을 때만 orch 워크트리다.
+`skills/orch/hooks/lib/worktree-path.ts` 의 `mainRepoRoot`, `repoUsesOrch` 와 같은 조건이다.
 루프는 hook 파일을 import 하지 않고 같은 조건을 자기 모듈에 둔다.
-개인 프로젝트와 임시 폴더 기록은 상대 경로가 `worktrees/` 로 시작하지 않아 남는다.
+주 checkout 을 찾지 못하거나 저장소가 orch 를 쓰는지 확인하지 못하면 지우지 않는다.
+orch 를 쓰지 않는 Git 저장소는 `worktrees/` 아래 경로여도 승인 경로에 남는다.
+개인 프로젝트와 임시 폴더 기록도 승인 경로에 남는다.
 `launch-history.jsonl` 은 보존 기한 밖이라 삭제 근거로 쓰지 않는다.
 
 나이는 `processItem` 이 이미 쓰는 방식이다.
@@ -374,7 +378,7 @@ Docker 와 파일 시스템, 시각, 알림 전송은 인자로 넣는다.
 | REQ7 | 요약 줄에 개수와 크기가 있다. apply 가 아니면 삭제 함수가 호출되지 않고 줄은 `지울 것` 이다. 짧은 출력에도 요약과 `라벨 없어 남김`이 남는다 |
 | REQ8 | Docker 실패 뒤 같은 인덱스로 다시 회수하면 삭제 호출이 나간다. 워크트리 경로가 있으면 호출되지 않는다. `docker` 규칙이 비어 있어도 인덱스 회수는 호출된다 |
 | REQ9 | runner 가 데몬 연결 실패를 주면 건너뜀 한 줄이고 예외가 아니다 |
-| REQ10 | 보관 기간, 다시 생긴 작업 폴더, 조사 뒤 바뀐 mtime, `worktrees/` 가 아닌 경로, 작업 폴더가 있는 기록은 `processItem` 이 유지다 |
+| REQ10 | 보관 기간, 다시 생긴 작업 폴더, 조사 뒤 바뀐 mtime, `worktrees/` 가 아닌 경로, 작업 폴더가 있는 기록은 `processItem` 이 유지다. orch 를 쓰지 않는 저장소와, 주 checkout 을 확인하지 못한 기록은 삭제 함수를 부르지 않는다 |
 | REQ11 | 설정이 없으면 14, `false` 면 삭제 함수를 부르지 않는다. 키는 머신 설정 경로에서만 읽는다 |
 | REQ12 | 삭제가 있으면 로그 줄에 개수와 크기가 있다 |
 | REQ13 | 기준 아래의 첫 호출만 알림 함수를 부른다. 24시간 안의 두 번째 저장소 호출은 부르지 않는다. 기준 위에서는 부르지 않는다 |
