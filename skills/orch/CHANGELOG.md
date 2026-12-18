@@ -1,5 +1,11 @@
 # CHANGELOG: orch
 
+## 0.147.0 (2026-12-18)
+
+- worker 워크트리에서 만든 Docker 컨테이너, 이미지, 볼륨에 dispatch 라벨이 붙고, 머지 뒤 정리가 끝난 작업의 라벨 자원을 회수해요. 정리 출력에 지운 개수와 크기, 라벨 없이 빌드된 이미지(`라벨 없어 남김`)가 나와요.
+- `orch doctor install-cli` 가 `~/.local/bin/docker` 에 docker 래퍼도 깔아요. orch 워크트리 밖의 docker 명령은 바꾸지 않아요.
+- 호환성: 라벨이 붙은 이름 있는 볼륨은 이제 정리가 지워요. 라벨 없는 볼륨은 지금처럼 남아요. compose 파일에는 공통 지시서 틀의 `docker-labels` 안내대로 `orch.dispatch=${ORCH_DISPATCH_ID:-}` 라벨 줄을 넣어요.
+
 ## 0.146.0 (2026-12-18)
 
 - `queue.auto_review.max_rounds` 기본값을 첫 리뷰 포함 2회에서 5회로 올려요. 상한에 닿으면 코디네이터에게 넘기는 동작은 바뀌지 않아요.
