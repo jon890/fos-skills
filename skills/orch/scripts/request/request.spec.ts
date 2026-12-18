@@ -1420,7 +1420,7 @@ test('옛 요청을 지식 점검 없이 done, fail 로 닫으면 종료 코드 
     const r = await request([...args, '--id', 'R1', '--repo', receiver])
     assert.equal(r.code, 4, r.lines.join('\n') + r.stderr)
     assert.equal(r.lines[0], 'REQUEST-KNOWLEDGE-REQUIRED R1')
-    assert.match(r.lines[1], /코드, 문서, 업무, 위키를 읽어도 알 수 없고 몇 달 뒤에도 맞는 사실/u)
+    assert.match(r.lines[1], /몇 달 뒤에도 맞고, 소스코드와 설정과 저장소 문서와 그 서비스의 위키로 알 수 없는 사실/u)
     assert.match(r.lines[1], /--knowledge <후보 id> 나 --no-knowledge "<이유>"/)
   }
   const json = await machine(['done', 'R1', '--repo', receiver, '--json'])

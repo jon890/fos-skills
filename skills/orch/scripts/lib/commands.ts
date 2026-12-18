@@ -526,7 +526,7 @@ const ROWS: Row[] = [
     prepend: ['add'],
     context: ['repo'],
     legacy: null,
-    usage: 'orch knowledge add --layer <층> --topic <주제> --fact <사실> [--source <출처>] [--repo-doc <경로> | --fix <쪽 경로>]',
+    usage: 'orch knowledge add --criteria-checked --layer <층> --topic <주제> --fact <사실> [--source <출처>] [--repo-doc <경로> | --fix <쪽 경로>]',
   },
   { group: 'knowledge', verb: 'list', script: 'knowledge/knowledge-candidates.ts', prepend: ['list'], context: ['repo'], legacy: null, usage: 'orch knowledge list [--open]' },
   {

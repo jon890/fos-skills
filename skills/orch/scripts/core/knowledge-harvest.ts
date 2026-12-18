@@ -14,7 +14,7 @@ import { type Candidate, compareIds, type Fact, factBlocks, NO_SOURCE, SEPARATOR
 
 export type HarvestLine = { id: string; line: string }
 
-export const KNOWLEDGE_CRITERIA = '코드, 문서, 업무, 위키를 읽어도 알 수 없고 몇 달 뒤에도 맞는 사실'
+export const KNOWLEDGE_CRITERIA = '몇 달 뒤에도 맞고, 소스코드와 설정과 저장소 문서와 그 서비스의 위키로 알 수 없는 사실'
 export const SOURCE_EXAMPLE = '실측 YYYY-MM-DD <무엇을>, 사용자 확인 YYYY-MM-DD'
 export const SECTION_TITLE = '지식 후보:'
 export const NONE_RECORDED = '지식 후보 기록 없음'

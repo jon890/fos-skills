@@ -51,7 +51,7 @@ async function run(args: string[], at = repo, runner = knowledgeRunner) {
 }
 
 async function add(layer: string, topic: string, fact: string, ...more: string[]) {
-  return await run(['add', '--layer', layer, '--topic', topic, '--fact', fact, ...more])
+  return await run(['add', '--criteria-checked', '--layer', layer, '--topic', topic, '--fact', fact, ...more])
 }
 
 function files(): string[] {
@@ -122,7 +122,7 @@ describe('적기', () => {
       seen.push(dir)
       return { ...noMatch, code: 0, stdout: `${match}\0` }
     }
-    const r = await run(['add', '--layer', 'team', '--topic', '배포 확인', '--fact', fact, '--source', '변경 요청 메일'], repo, runner)
+    const r = await run(['add', '--criteria-checked', '--layer', 'team', '--topic', '배포 확인', '--fact', fact, '--source', '변경 요청 메일'], repo, runner)
     assert.equal(r.code, 0, r.stderr)
     assert.deepEqual(seen, [...paths.keys()])
     assert.deepEqual(
@@ -134,7 +134,7 @@ describe('적기', () => {
 
   test('문서 검색에 실패하거나 시간이 지나면 후보를 그대로 저장한다', async () => {
     const runner: InProcessOptions['runner'] = (argv, opts, refuse) => (argv[0] === 'git' && argv[3] === 'grep' ? { ...noMatch, code: 124, timedOut: true } : repoRunner(argv, opts, refuse))
-    const r = await run(['add', '--layer', 'team', '--topic', '배포 확인', '--fact', '확인 절차', '--source', '변경 요청 메일'], repo, runner)
+    const r = await run(['add', '--criteria-checked', '--layer', 'team', '--topic', '배포 확인', '--fact', '확인 절차', '--source', '변경 요청 메일'], repo, runner)
     assert.equal(r.code, 0, r.stderr)
     assert.equal(r.stderr, '')
     assert.equal(files()[0], `${idOf(r.stdout)}.md`)
@@ -177,6 +177,46 @@ describe('적기', () => {
     assert.match(mail.stdout, /^KNOWLEDGE-SECRET 출처 email$/m)
     assert.doesNotMatch(mail.stdout + mail.stderr, /ops@example\.com/)
     assert.deepEqual(files(), [])
+  })
+})
+
+describe('적는 기준', () => {
+  test('두 조건을 확인했다는 표시가 없으면 저장하지 않고 두 조건을 보여 준 뒤 종료 코드 2로 끝난다', async () => {
+    const r = await run(['add', '--layer', 'team', '--topic', '배포 서버 DNS 변경', '--fact', '운영 담당에게 요청해야 바뀐다', '--source', '변경 요청 메일'])
+    assert.equal(r.code, 2)
+    assert.match(r.stdout, /^KNOWLEDGE-UNCHECKED$/m)
+    assert.match(r.stderr, /몇 달 뒤에도 맞는다/)
+    assert.match(r.stderr, /소스코드, 설정, 저장소 문서, 그 서비스의 위키로 알 수 없다/)
+    assert.deepEqual(files(), [])
+  })
+
+  test('몇 달 뒤에도 맞는 절차를 확인 표시와 함께 적으면 후보로 저장한다', async () => {
+    const r = await add('team', '배포 서버 DNS 변경', '운영 담당에게 요청해야 바뀐다', '--source', '변경 요청 메일')
+    assert.equal(r.code, 0, r.stderr)
+    assert.match(r.stdout, /^KNOWLEDGE-ADDED \S+ 후보$/m)
+    assert.equal(files().length, 1)
+  })
+
+  test('사실이 날짜나 조사에서, 실측으로 시작하면 저장하지 않는다', async () => {
+    const cases = [
+      ['12/17 읽기 조사에서 조회가 거절됐다', '날짜'],
+      ['2026-12-17 조회가 거절됐다', '날짜'],
+      ['조사에서 조회가 거절됐다', '조사에서'],
+      ['실측 조회가 거절됐다', '실측'],
+    ] as const
+    for (const [fact, reason] of cases) {
+      const r = await add('team', '조회 결과', fact, '--source', '사용자 확인')
+      assert.equal(r.code, 1, fact)
+      assert.match(r.stdout, new RegExp(`^KNOWLEDGE-REFUSED ${reason}$`, 'm'), fact)
+    }
+    assert.deepEqual(files(), [])
+  })
+
+  test('사실 중간에 날짜나 실측이 있어도 그 말로 시작하지 않으면 저장한다', async () => {
+    const r = await add('team', '배포 확인', '운영 담당 확인은 2026-12-17 절차와 같고 실측 수치는 적지 않는다', '--source', '변경 요청 메일')
+    assert.equal(r.code, 0, r.stderr)
+    assert.match(r.stdout, /KNOWLEDGE-ADDED/)
+    assert.equal(files().length, 1)
   })
 })
 
@@ -267,7 +307,7 @@ describe('적는 자리', () => {
   test('워크트리에서 적은 후보와 주 checkout 에서 적은 후보가 같은 폴더에 같은 꼴로 남고 적은 곳만 다르다', async () => {
     const tree = join(sandbox, 'wt-feature')
     linkedWorktree(repo, tree)
-    const fromWorker = await run(['add', '--layer', 'team', '--topic', '워크트리 주제', '--fact', 'worker 가 적었다', '--source', 's'], tree)
+    const fromWorker = await run(['add', '--criteria-checked', '--layer', 'team', '--topic', '워크트리 주제', '--fact', 'worker 가 적었다', '--source', 's'], tree)
     assert.equal(fromWorker.code, 0, fromWorker.stderr)
     const fromMain = await add('team', '주 checkout 주제', '코디네이터가 적었다', '--source', 's')
     assert.equal(fromMain.code, 0, fromMain.stderr)
@@ -396,8 +436,8 @@ describe('진입점', () => {
       return r.started.map((s) => [s.script, s.args])
     }
     const script = 'knowledge/knowledge-candidates.ts'
-    assert.deepEqual(routed(await throughEntry((start) => orch(['knowledge', 'add', '--layer', 'team', '--topic', '주제', '--fact', '사실'], start), repo)), [
-      [script, ['add', '--layer', 'team', '--topic', '주제', '--fact', '사실']],
+    assert.deepEqual(routed(await throughEntry((start) => orch(['knowledge', 'add', '--criteria-checked', '--layer', 'team', '--topic', '주제', '--fact', '사실'], start), repo)), [
+      [script, ['add', '--criteria-checked', '--layer', 'team', '--topic', '주제', '--fact', '사실']],
     ])
     assert.deepEqual(routed(await throughEntry((start) => orch(['knowledge', 'list', '--open'], start), repo)), [[script, ['list', '--open']]])
     assert.deepEqual(routed(await throughEntry((start) => orch(['knowledge', 'harvest'], start), repo)), [[script, ['harvest']]])

@@ -1,0 +1,1 @@
+- 세션 끝내기 요청문이 지식을 적을 때 `orch knowledge add --criteria-checked`를 쓰게 해요.

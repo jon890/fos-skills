@@ -234,7 +234,7 @@ describe('세션 마무리 보고 묶음', () => {
 
 const KNOWLEDGE_TAIL = [
   '출처 꼴 예: 실측 YYYY-MM-DD <무엇을>, 사용자 확인 YYYY-MM-DD',
-  '대화에서 코드, 문서, 업무, 위키를 읽어도 알 수 없고 몇 달 뒤에도 맞는 사실을 놓쳤으면 orch knowledge add 로 적는다',
+  '대화에서 몇 달 뒤에도 맞고, 소스코드와 설정과 저장소 문서와 그 서비스의 위키로 알 수 없는 사실을 놓쳤으면 orch knowledge add --criteria-checked 로 적는다',
 ]
 
 // 이 저장소의 지식 후보 폴더에 후보 파일 하나를 쓴다
