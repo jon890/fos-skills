@@ -34,7 +34,7 @@ orch 명령은 정한 시점에 저장소의 `<orch 루트>/hooks/<이벤트>.ts
 `decision-pending` 은 기본 핸들러(`scripts/handlers/decision-pending.ts`)가 있는 이벤트다. 새 사용자 결정을 현재 코디네이터에게 「정할 것 묻기」 로 넣고, 재시도는 [`waiting.md`](waiting.md) 의 「새 사용자 결정을 놓치지 않기」 가 소유한다. 저장소에 `.orch/hooks/decision-pending.ts` 를 두면 기본 핸들러를 대체한다. 입력 필드는 `events.ts` 머리 주석이 소유한다. 이 핸들러는 묻기를 요청할 뿐 사용자의 답을 대신 정하지 않고, 전달했을 때만 0 으로 끝난다.
 사용자 결정은 `decision-pending` 만 코디네이터를 깨우고, `worker-question` 은 기술 질문과 일반 escalation 만 맡는다.
 
-동시에 도는 worker 가 상한에 닿았으면 새 worker 를 띄우지 않는 `before-launch` 핸들러다. `.orch/hooks/before-launch.ts` 에 둔다.
+동시에 도는 worker 가 상한에 이르렀으면 새 worker 를 띄우지 않는 `before-launch` 핸들러다. `.orch/hooks/before-launch.ts` 에 둔다.
 
 ```ts
 import { execFileSync } from 'node:child_process'
@@ -63,7 +63,7 @@ const isLive = (w: Worker) =>
     w.resource?.releaseState !== 'released')
 const live = workers.filter(isLive)
 if (live.length >= LIMIT) {
-  console.log(`동시 worker ${live.length}개가 상한 ${LIMIT}개에 닿아 ${input.branch} 를 띄우지 않는다`)
+  console.log(`동시 worker ${live.length}개가 상한 ${LIMIT}개에 이르러 ${input.branch} 를 띄우지 않는다`)
   process.exit(10)
 }
 ```
@@ -79,7 +79,7 @@ if (live.length >= LIMIT) {
 판정 기준과 틱 수는 `scripts/loop/steps/stalls.ts` 머리 주석의 「멈춤 확인」 이 소유한다.
 
 - **횟수는 `pipeline.stall_error_retries` 다.** 기본 3이고 0 이면 끈다. `orch config set pipeline.stall_error_retries 5 --json` 으로 바꾼다.
-- **상한에 닿았거나 `error` 가 아닌 멈춤이면 코디네이터에게 `WORKER-STALLED` 로 알린다.** 보내기가 실패해도 알린다.
+- **상한에 이르렀거나 `error` 가 아닌 멈춤이면 코디네이터에게 `WORKER-STALLED` 로 알린다.** 보내기가 실패해도 알린다.
 - **횟수는 멈춤마다 센다.** 같은 상태가 이어지는 동안 `since` 가 그대로이고, 작업 중 화면을 거쳐 다시 멈추면 `since` 가 바뀐다. 기록은 `<orch 루트>/state/stall-retries.json` 에 dispatch 별로 둔다.
 - **지시는 `orch worker send` 로 보낸다.** Orca 가 worker 를 깨운다.
 - **다시 보낸 worker 의 화면이 그대로면 같은 화면이 기준 틱 수만큼 더 이어질 때 다시 보낸다.** 상한까지 같다.

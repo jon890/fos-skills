@@ -288,7 +288,7 @@ orch config unset <경로>...
 | 요구사항 | 경계 | 확인 |
 | --- | --- | --- |
 | REQ6 | 의존 설치 | PR1 의 플러그인을 임시 `CLAUDE_CONFIG_DIR` 에 로컬 마켓플레이스로 설치해 캐시에 `node_modules/zod` 가 생기고 `orch doctor` 가 `CLI-DEPS-MISSING` 없이 도는지 본다. `node_modules` 를 지운 체크아웃에서 `orch doctor` 가 `CLI-DEPS-MISSING` 을 내고, `orch loop status` 가 그대로 도는지 본다 |
-| REQ6 | 저장소 검사 | `node scripts/runtime-policy.ts` 가 루트 밖 `package.json` 과 허용 목록 밖의 bare import 를 막는다. core 경계 검사가 통과하고, 루프와 worker 명령에서 따라간 import 가 `core/config-schema.ts` 에 닿지 않는다 |
+| REQ6 | 저장소 검사 | `node scripts/runtime-policy.ts` 가 루트 밖 `package.json` 과 허용 목록 밖의 bare import 를 막는다. core 경계 검사가 통과하고, 루프와 worker 명령에서 따라간 import 가 `core/config-schema.ts` 에 이르지 않는다 |
 | REQ6 | core 단위 테스트 | 절마다 `KEYS` 의 키와 키 정의 표(`CONFIG_KEYS`)의 키가 같다. 키마다 맞는 값과 틀린 값 표본이 하나 이상 있고, 표본이 없는 키가 있으면 실패한다 |
 | REQ6 | 대조 테스트 | 검사표와 읽는 쪽은 키 정의 표의 같은 값 꼴을 돌리므로 받는 값이 어긋나지 않는다. 읽는 쪽이 표 밖에서 따로 거절하는 곳(머지 큐 옵션 판정 `queue/steps/options.ts`)만 같은 표본을 그 함수에 넣어 본다(`config-schema-readers.spec.ts`). 글자로 적은 finish 시간 키는 마무리 명령을 끝까지 돌려 본다 |
 | REQ6 | 동작 보존 | 옮긴 다섯 함수의 기존 테스트가 고치지 않고 통과한다. 글자 `"30"` 인 `finish.merge_timeout` 으로 마무리 옵션 풀이가 지금처럼 돈다 |

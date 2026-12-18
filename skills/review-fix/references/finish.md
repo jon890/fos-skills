@@ -43,7 +43,7 @@ node "$SKILL_DIR/scripts/review_threads.ts" rounds "$OWNER" "$REPO" "$PR"
 
 한 리뷰어가 서로 다른 커밋에 남긴 리뷰가 한 라운드이고, 첫 리뷰를 뺀 수가 재리뷰 횟수다.
 리뷰어는 PR 작성자가 아닌 마지막 리뷰의 작성자이고, 다르면 `--reviewer` 로 준다.
-`queue.auto_review.max_rounds` 를 쓰는 저장소에서는 그 상한이 이 횟수보다 앞선다. 상한에 닿으면 코디네이터에게 넘기고, worker 가 스스로 정하지 않는다.
+`queue.auto_review.max_rounds` 를 쓰는 저장소에서는 그 상한이 이 횟수보다 앞선다. 상한에 이르면 코디네이터에게 넘기고, worker 가 스스로 정하지 않는다.
 
 - 출력이 `"ask":false` 면 그대로 고치고 재리뷰를 받는다.
 - `"ask":true` 는 재리뷰가 상한(기본 4번, 첫 리뷰 포함 5회)을 넘었는데 마지막 라운드에 미해결 P1, P2 가 남았다는 뜻이다. 고치지 않고 코디네이터에게 묻는다.

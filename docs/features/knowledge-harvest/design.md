@@ -30,7 +30,7 @@
 | [지식 후보 명령](../../../skills/orch/scripts/knowledge/knowledge-candidates.ts), [명령 표](../../../skills/orch/scripts/lib/commands.ts) | 새 동사 `moved` 와 `harvest` 를 받고 명령 표의 knowledge 묶음에 등록한다 |
 | [from-workers 정리 판정](../../../skills/orch/scripts/lib/cleanup/folder-retention.ts) | 지식 모듈을 부르지 않는다. 판정 인자(host)에 지킬 이름 목록을 받아 그 이름을 남긴다. 부르는 쪽(정기 정리와 `orch cleanup handoff`)이 옮기지 않은 파일이 있으면 `knowledge` 를 넘긴다 |
 
-의존 방향은 요청, 보고, 훅, 정리 호출자가 `lib/records/knowledge-harvest.ts` 를 부르는 한 방향이다. 순환은 모듈 단위로 생긴다. `lib/records/knowledge.ts` 는 묶음 보내기 때문에 `request/orch-request.ts` 와 `lib/coordinator/requests.ts` 를 import 하고, 요청 명령은 정리 모듈(`lib/cleanup/legacy-handoff.ts`, `folder-retention.ts`)까지 닿는다. 그래서 아래를 지킨다. 정적 import 순환 테스트(`tests/structure/core-boundary.spec.ts`)가 type import 까지 센다.
+의존 방향은 요청, 보고, 훅, 정리 호출자가 `lib/records/knowledge-harvest.ts` 를 부르는 한 방향이다. 순환은 모듈 단위로 생긴다. `lib/records/knowledge.ts` 는 묶음 보내기 때문에 `request/orch-request.ts` 와 `lib/coordinator/requests.ts` 를 import 하고, 요청 명령은 정리 모듈(`lib/cleanup/legacy-handoff.ts`, `folder-retention.ts`)까지 이른다. 그래서 아래를 지킨다. 정적 import 순환 테스트(`tests/structure/core-boundary.spec.ts`)가 type import 까지 센다.
 
 - `lib/records/knowledge-harvest.ts` 와 `lib/records/knowledge-read.ts` 는 `lib/records/knowledge.ts`, `request/`, `lib/coordinator/requests.ts`, `lib/cleanup/` 을 import 하지 않는다.
 - 지식 묶음 요청 판정과 전송 ID 만들기는 순수 모듈 `core/knowledge-harvest.ts` 에 둔다. 묶음 보내기도 같은 함수로 전송 ID 를 만든다.
@@ -179,7 +179,7 @@ orch request fail <n> --reason <이유> [기존 옵션] [--knowledge ... | --no-
 | DECISION8 | 압축 전 기록 위치를 남기는 자리 | `state/compact/<session_id>.json` 에 경로와 압축 때 크기를 남기고 7일 지난 기록은 쓸 때 지운다 | 작성자 | 직후 훅은 같은 세션 id 를 받는다. 크기를 남겨야 압축 전 부분의 끝을 안다 |
 | DECISION9 | 옮김 기록과 표시 명령 | `state/knowledge-harvest.json` 에 상대경로별 지문을 두고 `orch knowledge moved` 로 표시한다. 후보와 같은 잠금을 쓴다 | 작성자 | 진행 기록은 이미 `state/knowledge.json` 처럼 `state/` 에 둔다. 후보 폴더는 후보 파일만 두는 자리로 남긴다. 지식 명령 묶음에 두어야 코디네이터가 한 곳에서 찾는다 |
 | DECISION10 | `from-workers/knowledge/` 정리 | 옮기지 않은 파일이 있는 동안 정리가 폴더를 옮기지 않는다. 정리 판정은 지킬 이름을 인자로 받는다 | 작성자 | 지금 규칙은 이 폴더를 이름 꼴 밖으로 보고 기한 뒤 옮겨, 거두기 전에 파일이 사라진다. 모두 옮긴 뒤에는 지금 규칙을 따라 쌓이지 않는다 |
-| DECISION11 | 순환 import 를 막는 배치 | 후보 폴더 읽기를 새 `lib/records/knowledge-read.ts` 로 옮기고, 새 모듈은 요청과 정리 모듈에 닿는 모듈을 import 하지 않는다 | 작성자 | `lib/records/knowledge.ts` 는 요청 명령을 거쳐 정리 판정까지 닿아, 요청과 정리가 그 모듈을 부르면 순환이 생긴다. 구조 테스트가 막는다 |
+| DECISION11 | 순환 import 를 막는 배치 | 후보 폴더 읽기를 새 `lib/records/knowledge-read.ts` 로 옮기고, 새 모듈은 요청과 정리 모듈에 이르는 모듈을 import 하지 않는다 | 작성자 | `lib/records/knowledge.ts` 는 요청 명령을 거쳐 정리 판정까지 닿아, 요청과 정리가 그 모듈을 부르면 순환이 생긴다. 구조 테스트가 막는다 |
 | DECISION12 | 근거 없는 결과의 배포 값 | PR 근거가 없는 닫기에서 결과를 만들면 배포를 `unknown` 으로 쓴다 | 작성자 | 근거 없이 `not_required` 를 쓰면 orch 밖에서 머지한 일에도 배포가 필요 없었다고 보낸 쪽이 읽는다 |
 
 별도 ADR 은 두지 않는다. 요청 소유 모델과 지식 후보 흐름은 기존 설계를 따르고, 이 설계는 그 위에 검사 자리와 기록 파일만 더한다.

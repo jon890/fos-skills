@@ -19,7 +19,7 @@ gh 응답 캐시와 호출 예산의 기본값은 [`skills/orch/references/gh-ca
 
 | 대상 | 사실 | 근거 |
 | --- | --- | --- |
-| 운영 처리의 자리 | 응답 캐시와 호출 기록(`budgetGh`), 열린 PR 목록 묶기(`openPrSelection`), 이번 틱에 닿지 못하면 건너뛰기(`ghTickOffline`), 머지 전 검사의 연결 실패와 한도 예외(`GhOffline`, `GhRateLimit`), 호스트 고르기(`networkHost`), `GH` 실행 파일 바꾸기(`ghBin`)가 모두 `gh(args, opts)` 한 함수 아래에서 인자를 보고 동작한다 | `lib/gh.ts:98-140`, `lib/gh-budget.ts`, `lib/gh-tick.ts`, `lib/gh-open-prs.ts` |
+| 운영 처리의 자리 | 응답 캐시와 호출 기록(`budgetGh`), 열린 PR 목록 묶기(`openPrSelection`), 이번 틱에 이르지 못하면 건너뛰기(`ghTickOffline`), 머지 전 검사의 연결 실패와 한도 예외(`GhOffline`, `GhRateLimit`), 호스트 고르기(`networkHost`), `GH` 실행 파일 바꾸기(`ghBin`)가 모두 `gh(args, opts)` 한 함수 아래에서 인자를 보고 동작한다 | `lib/gh.ts:98-140`, `lib/gh-budget.ts`, `lib/gh-tick.ts`, `lib/gh-open-prs.ts` |
 | 캐시 열쇠 | 캐시 열쇠는 실행 파일, 저장소, origin, 인증 환경 변수와 gh 인자 전체다. 인자가 한 글자만 달라도 다른 항목이 되고, 열린 PR 묶기는 `pr list` 의 정해진 옵션 꼴만 알아본다 | `lib/gh.ts:122`, `lib/gh-open-prs.ts:11` |
 | 호출부 | `lib/gh.ts` 를 import 하는 파일이 65개다. 하위 명령은 `pr view`, `pr list`, `pr merge`, `pr edit`, `issue create`, `issue close`, `api`(REST, graphql), `run list`, `run view`, `run download`, `project item-add`, `repo view` 다 | `git grep "lib/gh.ts"`, 아래 "옮길 파일" |
 | 주입 자리 | 머지 전 검사(`queue/gate.ts`)와 머지 큐는 `main(argv, runner)` 로 실행기를 받아 `withRun` 으로 감싼다. 지금 테스트는 이 자리에 `FAKE_GH` 원본을 같은 프로세스에서 평가하는 함수 가짜(`statefulRun`)를 넣고, 가짜는 `--jq` 를 진짜 `jq` 로 평가한다 | `tests/fixtures/merge-queue-run.ts:20`, `merge-queue-fakes.ts:38` |
@@ -150,7 +150,7 @@ interface Issues {             // 스펙 DECISION7
 - **사실의 꼴**: `PrFacts` 는 지금 `--json` 으로 읽는 칸(`state`, `headRefOid`, `headRefName`, `baseRefName`, `mergeable`, `mergeCommit`, `isDraft`, `body`, `createdAt`, `files`, `statusCheckRollup`, `author`, `url`, `title`, `isCrossRepository`, `mergeStateStatus`)을 그대로 타입으로 둔다. `statusCheckRollup` 은 지금처럼 원본 행을 넘기고, 해석은 `core/checks.ts` 가 계속 한다. 해석 규칙을 포트로 옮기지 않으려는 것이다.
 - **gh 인자는 옮기기 전과 같다**: 같은 사실을 호출부마다 다른 `--jq` 로 읽던 곳(`--jq .mergeable` 과 `--jq .`)은 gh 구현이 메서드 옵션으로 옛 인자를 그대로 만든다. 캐시 열쇠와 열린 PR 묶기가 인자 꼴에 기대므로(위 실측), 인자를 하나로 합치는 정리는 이 기능에서 하지 않는다.
 - **메서드 하나는 gh 호출 하나다**: 메서드 하나가 옮기기 전 호출부 한 곳의 gh 호출 수와 같은 수를 부른다. 끝 페이지까지 읽는 `--paginate` 와 `--allow-escape-sequences` 를 모르는 gh 의 다시 부르기(`readJobLog`)처럼 지금 한 함수가 여러 번 부르던 것은 그 함수 하나가 메서드 하나다. 호출부가 다시 시도하던 곳(머지 큐의 `field` 반복, `mergeable` 의 UNKNOWN 다시 읽기)은 호출부에 그대로 남는다. 포트가 재시도를 숨기면 호출 수와 대기 시간이 바뀐다.
-- **실패 값**: `kind` 는 `exit`(0 이 아닌 종료), `timeout`(시간 초과), `skipped`(이번 틱에 닿지 못해 건너뜀), `parse`(JSON 이 아님)다. `code` 와 `stderr` 는 gh 결과 그대로이고 `command` 는 `gh <인자>` 다. 지금 호출부가 만들던 오류 글(`ghJson` 의 "종료 코드 N 로 끝났다", `ruleChecks` 의 경로가 든 글)은 호출부가 이 값으로 같은 글을 만든다. 스펙 DECISION8 이 실패 글까지 같게 하라고 정해서다.
+- **실패 값**: `kind` 는 `exit`(0 이 아닌 종료), `timeout`(시간 초과), `skipped`(이번 틱에 이르지 못해 건너뜀), `parse`(JSON 이 아님)다. `code` 와 `stderr` 는 gh 결과 그대로이고 `command` 는 `gh <인자>` 다. 지금 호출부가 만들던 오류 글(`ghJson` 의 "종료 코드 N 로 끝났다", `ruleChecks` 의 경로가 든 글)은 호출부가 이 값으로 같은 글을 만든다. 스펙 DECISION8 이 실패 글까지 같게 하라고 정해서다.
 - **판단이 실패 글을 읽는 곳**: 지금 stderr 를 정규식으로 읽어 판단하는 곳(`rulesPlanLimited` 의 "Upgrade to GitHub Pro", 업데이트 브랜치 거절 글, `unknown flag`)은 gh 구현 안으로 옮겨 값(`planLimited`)으로 돌려주거나, 호출부가 `failure.stderr` 로 지금처럼 읽는다. 메모리 모델은 같은 stderr 를 실패로 꾸며 그 갈래를 재현한다.
 - **리뷰 스레드 수**: gh 구현은 지금처럼 `--threads-cmd`(없으면 review-fix 의 `review_threads.ts`)를 `runAsync` 와 `bash -c` 로 띄우고, 같은 환경 변수(`PR`, `BRANCH`, `OWNER`, `REPO`, `GH_HOST`, `ORCH_GH_CACHE=0`)를 준다. 그 결과로 한도 예외를 던지는 일(`throwOnGhRateLimit`)도 gh 구현이 맡는다. review-fix 스킬의 명령은 사람도 쓰는 CLI 라 이 기능에서 고치지 않는다. 메모리 모델은 PR 의 미해결 스레드 수를 바로 돌려준다.
 - **저장소 사실**: 판단에 쓰는 네 가지만 넣는다(스펙 DECISION11). `info` 는 지금 `repo view --json visibility`, `repo view --json url`, `api repos/<slug>` 세 꼴이 있어 gh 구현이 호출부의 옛 꼴을 `shape` 로 고른다. 공개 여부를 머신 폴더에 기억하는 `repoVisibility`(`lib/private-words.ts`)는 그대로이고, 읽을 함수로 포트 메서드를 넘긴다. 분배가 상대 인스턴스로 보내도 되는지 정할 때 읽는 공개 여부(`lib/multi-mac-policy.ts` 의 `quickVisibility`)도 판단에 쓰므로, 분배(`lib/distribute.ts`)는 판정 맥락의 `visibility` 에 포트 값을 넘긴다(PR4). 훅처럼 맥락 없이 부르는 `quickVisibility` 의 직접 호출은 남는다.
@@ -164,7 +164,7 @@ interface Issues {             // 스펙 DECISION7
   - `run`, `runAsync`(상주 루프의 board-sync, 정리): 테스트 실행기가 orch 스크립트 경로를 보고 그 `main` 을 같은 `withGitHub` 안에서 부른다. 지금 `statefulRun` 이 실행 파일 이름을 보고 함수 가짜로 돌리는 것과 같은 자리다(PR3).
   - `runInherit` 와 직접 `spawn`(`queue/merge-with-finish.ts` 의 머지 큐와 마무리 띄우기): 이 두 함수를 바꿔 넣을 자리(`withLaunch`)를 두고 테스트가 같은 방식으로 `main` 을 부른다(PR2).
   - 떼어 낸 `spawn`(`loop/steps/auto-merge.ts`, `loop/steps/bot-prs.ts` 의 `launchDetached`): 루프 테스트는 띄운다는 사실과 인자만 본다. 띄운 머지 큐의 동작은 머지 큐 테스트가 맡는다(PR3).
-  - 실제로 프로세스를 띄우는 계약 테스트는 GitHub 에 닿지 않는 사례(사용법, 종료 코드, 인자 오류)로 한정한다. 그래서 gh 실행 파일이 필요 없다.
+  - 실제로 프로세스를 띄우는 계약 테스트는 GitHub 에 연결되지 않는 사례(사용법, 종료 코드, 인자 오류)로 한정한다. 그래서 gh 실행 파일이 필요 없다.
 
 ### 메모리 모델 (PR1)
 
@@ -197,7 +197,7 @@ interface Issues {             // 스펙 DECISION7
 
 - 녹화는 `skills/orch/tests/fixtures/github-recorded/<시나리오>.json` 에 `{ args, opts, code, stdout, stderr, timedOut, skipped }` 차례로 둔다. `opts` 는 `gh()` 에 넘긴 옵션 그대로다. 응답은 실제 GitHub 에서 받은 것이다.
 - 녹화를 만드는 스크립트는 `--record` 를 명시할 때만 실제 gh 를 부른다(고정 입력 기록의 `--record` 와 같은 관례). 공개 저장소에서 받고, 로그인 이름과 주소를 정해진 값으로 바꾸고, 비공개 낱말 검사를 지나야 저장한다.
-- `ghCall` 자리에서 받으므로 `ghDirect` 의 git 호출(`mainCheckout`, `remote get-url`)과 캐시 폴더에 닿지 않는다. `gh()` 자체의 동작은 위 운영 처리 테스트가 본다.
+- `ghCall` 자리에서 받으므로 `ghDirect` 의 git 호출(`mainCheckout`, `remote get-url`)과 캐시 폴더에 이르지 않는다. `gh()` 자체의 동작은 위 운영 처리 테스트가 본다.
 - gh 의 출력 꼴이 바뀌어 녹화를 다시 받으면 계약 테스트의 두 결과가 같은지가 메모리 모델을 고칠지 알려 준다.
 
 ### 호출 수 비교
@@ -212,7 +212,7 @@ interface Issues {             // 스펙 DECISION7
 | gh 인자와 응답 읽기 | 계약 테스트와 gh 구현 테스트(녹화). `lib-gh.spec.ts` 가 보던 `checkSnapshot`, `currentUser`, `ruleChecks`, `updateBranch` 사례는 PR1 에서 gh 구현 테스트로 옮기고, `gh()` 와 `ghJson()` 사례만 남긴다 |
 | 출력 글자, 종료 코드, 상태 파일 | 고정 입력 기록 |
 | 운영 처리 | `gh()` 를 직접 보는 테스트. 대기 판단(한도에 걸리면 GATE-PENDING 과 초기화 시각)은 메모리 모델로 옮기고 한도 문구 해석 사례는 남긴다 |
-| 프로세스로서의 계약 | 실제로 띄우는 테스트는 GitHub 에 닿지 않는 사례(사용법, 종료 코드, 인자 오류)만 남긴다 |
+| 프로세스로서의 계약 | 실제로 띄우는 테스트는 GitHub 에 연결되지 않는 사례(사용법, 종료 코드, 인자 오류)만 남긴다 |
 | 범위 밖 명령(CI 로그 보기, 테스트 시간 모으기, 설정 근거) | 지금처럼 `fakeBin` 이나 지역 가짜를 쓴다. 이 테스트의 지역 상수 `FAKE_GH` 는 그대로다 |
 
 ## 옮길 파일
