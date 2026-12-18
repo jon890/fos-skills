@@ -1,5 +1,9 @@
 # CHANGELOG: orch
 
+## 0.150.1 (2026-12-18)
+
+- 믿는 리뷰 봇의 마지막 글이 사용 한도 문구(예: 'You have reached your Codex usage limits for code reviews')면 리뷰 체크의 한도처럼 코디네이터 확인 댓글로 머지 전 검사를 넘겨요.
+
 ## 0.150.0 (2026-12-18)
 
 - Codex 크레딧 소진처럼 풀리는 시각을 모르는 한도도 소진으로 보고 다음 제공자로 띄워요. 정상 한도가 다시 보이거나 `orch worker limit-clear codex` 를 부르면 풀려요.
