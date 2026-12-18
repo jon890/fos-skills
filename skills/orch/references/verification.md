@@ -23,10 +23,10 @@ orch worker check "$WORKTREE" --spec "$SPEC_FILE"
 
 `queue.auto_review` 에 `review_checks` 나 `trusted_bots` 가 있으면 완료 검증은 현재 HEAD 의 그 리뷰 결과와 리뷰 스레드가 해결됐는지로 한다. 리뷰 worker 를 띄우지 않는다.
 
-리뷰 워크플로가 있는데 `queue.auto_review` 가 비어 있으면 `orch doctor --repo` 의 `REVIEW-CI-UNSET` 안내로 설정을 먼저 채운다. 그 저장소에서도 리뷰 worker 를 띄우지 않는다.
+리뷰 워크플로가 있는데 `queue.auto_review` 가 비어 있으면 `orch doctor --repo` 의 `REVIEW-CI-UNSET` 안내로 설정을 먼저 채운다. 채우기 전에는 리뷰 봇이 없는 저장소로 보고 아래를 따른다.
 
 리뷰 봇이 없거나 `review.independent` 를 켠 저장소에서는 worker 가 준비됨 전에 [독립 리뷰](independent-review.md)를 돌리고 결과를 PR 본문에 적는다.
-그 절이 있으면 리뷰 worker 를 띄우지 않는다. 마지막으로 리뷰한 커밋과 준비됨의 head 를 대조하고, 다르면 그 사이 push 가 재리뷰가 필요 없는 것뿐인지 본다.
+그 절에 리뷰한 커밋과 결과가 있으면 리뷰 worker 를 띄우지 않는다. 돌리지 못한 이유만 있으면 리뷰를 받지 않은 PR 이다. 마지막으로 리뷰한 커밋과 준비됨의 head 를 대조하고, 다르면 그 사이 push 가 재리뷰가 필요 없는 것뿐인지 본다.
 다른 제공자의 시각이 필요한 PR 이면 지시서에 적어 두고 그 PR 에만 리뷰 worker 를 함께 띄운다.
 
 리뷰 봇이 없는 저장소에서 독립 리뷰를 껐거나 worker 가 돌리지 못했다고 알리면 코디네이터가 리뷰한다. 먼저 코디네이터 세션 안의 검토(Claude Code 의 code-review)로 충분한지 보고, 부족할 때만 `orch spec review <PR>` 로 리뷰 worker 지시서를 만든다.
