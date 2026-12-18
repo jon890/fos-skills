@@ -128,7 +128,7 @@ receipt 의 `blockedReason` 이 `agent-trust-workspace` 이면 실패가 아니�
 - `worker-start` 응답의 `launch.effective`(기본 출력의 `LAUNCH-EFFECTIVE` 줄)에서 그 띄우기에 쓴 에이전트, 모델, effort를 확인한다. 기본 출력의 `LAUNCHED <dispatch> <터미널> <워크트리>` 에서 터미널을 읽는다
   - 지시서의 조합 그대로 뜬다. 옛 띄우기 기록의 `alternation` 은 없어진 교대가 남긴 것이다.
   - Grok 은 띄우기 전에 요금제 한도를 읽는다. 읽지 못하면 `USAGE-UNKNOWN grok <이유>` 가 함께 나온다.
-  - `LAUNCH-EFFECTIVE` 의 `candidateOverride.reason` 이 `한도: ` 로 시작하면 한도 대응 표의 모델이나, Grok 이 소진됐을 때 작업 행의 후보로 바꿔 띄운 것이다. `from` 에 처음 요청한 값이 남는다. `USAGE-UNKNOWN <제공자> <이유>` 가 나오면 그 제공자의 한도를 확인하지 못한 것이다. [시작 전 한도 검사](agent-selection.md#사용-한도에-걸렸을-때)
+  - `LAUNCH-EFFECTIVE` 의 `candidateOverride.reason` 이 `한도: ` 로 시작하면 한도 대응 표의 모델이나, Grok 이 소진됐을 때 작업 행의 후보로 바꿔 띄운 것이다. 건너뛴 모델이 여럿이면 이유를 `; ` 로 나눠 모두 적는다. `from` 에 처음 요청한 값이 남는다. `USAGE-DEPLETED <제공자> <푸는 방법>` 은 크레딧 소진처럼 풀리는 시각을 모르는 소진이다. `USAGE-UNKNOWN <제공자> <이유>` 가 나오면 그 제공자의 한도를 확인하지 못한 것이다. [시작 전 한도 검사](agent-selection.md#사용-한도에-걸렸을-때)
   - `LAUNCH-EFFECTIVE` 에 `generation` 이 있으면 같은 계열의 다른 세대로 띄운 것이다. Codex 는 새 세대로 올렸거나(`같은 계열 새 세대`) 이 계정이 받지 못해 그 띄우기만 옛 세대로 내렸고, Claude 는 계열 이름(`fable`)으로 넘겨 최신으로 띄웠다. 고른 모델과 세대가 달라도 정상이다([`agent-selection.md`](agent-selection.md) 「새 모델과 새 세대」)
 - `git -C "$REPO" status --short` 에 `worktrees/` 가 없다
 - 출력에 `COMMIT-CHECK-SKIP` 이나 `COMMIT-CHECK-FAIL` 이 없다. 있으면 아래 「한국어 커밋 검사」 를 따른다
@@ -305,14 +305,14 @@ orch worker adopt --apply "$TERMINAL"
 목록의 `SESSION <터미널> <화면 상태> <브랜치> specs=<지시서 후보>` 줄에서 지시서 후보를 확인한다(세션의 전체 기록은 `--full`). 후보가 없거나 여럿이면 `--spec` 으로 해당 브랜치의 지시서를 고른다. 사람의 셸과 작업·권한·초안 대기 화면은 자동으로 이어 붙이지 않는다. 원래 허락 범위와 막힌 결정을 먼저 확인한다.
 기본 실행은 다시 띄울 worker 도 낸다. 명령은 안내만 하고 부르지 않는다.
 
-- `LIMITED <터미널>`: 살아 있는 dispatch 인데 화면이 사용 한도 안내에서 멈췄다(문구는 `scripts/lib/worker/sessions.ts` 의 `LIMIT_LINE` 이 소유한다). 계정을 바꾼 뒤 이전 계정의 worker 가 이렇게 남는다. heartbeat 는 계속 와 대기로는 알 수 없다. 아래 줄의 `orch worker resume` 을 부른다(아래 「한도나 재부팅으로 멈춘 worker 이어 가기」)
+- `LIMITED <터미널>`: 살아 있는 dispatch 인데 화면이 사용 한도 안내에서 멈췄다(문구는 `scripts/lib/worker/sessions.ts` 의 `LIMIT_LINE` 이 소유한다). heartbeat 는 계속 와 대기로는 알 수 없다. 아래 줄의 `orch worker relaunch` 로 다음 제공자에 넘긴다(아래 「다른 모델로 다시 띄우기」). 사용자가 이미 계정을 바꿨으면 `orch worker resume` 으로 앞 세션을 이어 가도 된다
 - `RESTART`: Task 가 `ready` 인데 가장 최근 dispatch 가 `failed` 이고 그 터미널이 열려 있지 않다. 아래 줄의 `orch worker resume` 을 부른다
 
 명령이 `ADOPT-MANUAL` 을 내면 CLI 에 재연결 기능이 없는 것이다. 출력된 임시 이어받기 지시서를 검토하고, 사용자가 교체를 고른 뒤 같은 워크트리에 새 worker 를 띄운다. `ADOPT-ERROR` 면 잔여 자원과 실패 단계를 확인하고 자동으로 다시 띄우지 않는다.
 
 ## 한도나 재부팅으로 멈춘 worker 이어 가기
 
-사용 한도나 재부팅으로 멈춘 worker 는 새 worker 를 띄우기 전에 같은 세션을 이어 간다.
+재부팅으로 멈춘 worker 는 새 worker 를 띄우기 전에 같은 세션을 이어 간다. 사용 한도로 멈춘 worker 는 묻지 않고 아래 「다른 모델로 다시 띄우기」 로 넘기고, 사용자가 스스로 계정을 바꿨거나 한도가 풀렸을 때만 이 절을 쓴다.
 `orch worker resume` 은 같은 워크트리에 새 터미널을 열고 앞 세션을 `claude --resume` / `codex resume` 으로 다시 열어 같은 Task 에 연결한다.
 새 worker 는 앞 대화를 그대로 이어 가므로 재개 절을 쓰지 않는다. 지시서의 `worker` 칸도 바꾸지 않는다.
 
@@ -321,7 +321,7 @@ orch worker resume --dispatch "$DISPATCH_ID"
 ```
 
 - 대상은 `orch worker adopt` 의 `LIMITED`, `RESTART` 줄과, 앞 실행이 정리한 뒤 실패해 `abandoned` 로 남은 그 Task 의 마지막 dispatch 다. 터미널이 열린 `failed`, `abandoned` dispatch 와 정상 작업 중인 worker 는 거부한다.
-- 한도라면 먼저 사용자에게 계정 전환을 요청하고, 바꾼 뒤 부른다. Claude 는 `projects` 를 공유하는 프로필끼리면 계정을 바꿔도 이어지고, Codex 는 같은 계정에서만 이어진다([`agent-selection.md`](agent-selection.md) 「사용 한도에 걸렸을 때」).
+- 한도 때문에 계정 전환을 사용자에게 요청하지 않는다. 이미 바꾼 계정이면 Claude 는 `projects` 를 공유하는 프로필끼리면 계정을 바꿔도 이어지고, Codex 는 같은 계정에서만 이어진다([`agent-selection.md`](agent-selection.md) 「사용 한도에 걸렸을 때」).
 - 명령은 세션을 찾은 뒤에야 옛 dispatch 를 abandon 하고 옛 터미널을 닫는다. 기록을 찾지 못하면 옛 worker 를 건드리지 않고 끝난다.
 - 찾기와 에이전트 준비의 시한이 기본 100초이고, 그 뒤 같은 Task 에 연결하는 호출이 붙는다. 대개 2분 안에 끝나지만 넘길 수 있으니 Bash 도구의 `timeout` 을 300000 으로 주고 전경으로 부른다. 중간에 끊겨도 잠금이 같은 세션의 두 번째 실행을 막는다.
 - 출력 줄과 단계별 종료 코드, `NEXT` 의 원본은 `scripts/worker/resume-worker.ts` 머리 주석이다. `RESUME-FAIL` 이 나면 같은 출력의 `NEXT` 를 따른다.
@@ -331,15 +331,16 @@ orch worker resume --dispatch "$DISPATCH_ID"
 
 ## 다른 모델로 다시 띄우기
 
-사용 한도로 멈춘 worker 를 같은 워크트리와 지시서로 다른 제공자나 모델에 넘길 때는 `orch worker relaunch` 를 쓴다. 같은 제공자로 이어 갈 수 있으면 위 `orch worker resume` 이 먼저다.
+사용 한도로 멈춘 worker 를 같은 워크트리와 지시서로 다른 제공자나 모델에 넘길 때는 `orch worker relaunch` 를 쓴다. 사용자에게 먼저 묻지 않고, 띄운 뒤 결과만 알린다.
 
-지시서의 `worker` 칸에 적은 조합으로 띄우고, 띄우기 전에 그 제공자의 사용 한도를 확인한다.
+지시서의 `worker` 칸에 적은 조합에서 시작해 방금 걸린 제공자, 이 Run 에서 앞서 걸린 제공자, 한도가 바닥난 제공자를 건너뛰고 띄운다. 앞서 걸린 제공자는 `orch worker limit-clear <제공자>` 를 부르거나 24시간이 지나면 다시 후보가 된다. 지시서의 `worker` 칸은 고치지 않는다.
 
 1. 아래 「끊긴 worker 다시 띄우기」 의 2, 3 처럼 남은 커밋과 변경을 보고 지시서에 재개 절을 쓴다
-2. `orch worker relaunch --dispatch "$DISPATCH_ID" -- --agent "$AGENT" --model "$MODEL" --effort "$EFFORT"` 를 부른다. 커밋 안 된 변경을 새 worker 가 이어받으면 `--dirty-ack <이유>` 를 준다. 살아 있는 worker 의 화면이 사용 한도 안내가 아니면 멈추므로, 일부러 바꾸는 것이면 `--working-ack <이유>` 를 준다
-3. `RELAUNCH-FIX <지시서>:<줄 번호> <고칠 줄>` 이 나오면 고칠 줄이 가리키는 값을 고친다. 새 지시서는 프론트매터의 `worker.agent`, `worker.model`, `worker.effort` 를 고치고, 행의 후보가 아니면 `worker.outside` 에 이유를 적는다. 옛 지시서는 `worker 선택:` 줄을 그대로 고치고(행의 후보가 아니면 `후보 밖: <이유>` 도) 같은 명령을 다시 부른다
+2. `orch worker relaunch --dispatch "$DISPATCH_ID"` 를 부른다. 조합을 직접 고를 때만 뒤에 `-- --agent "$AGENT" --model "$MODEL" --effort "$EFFORT"` 를 붙인다. 직접 고르면 걸린 제공자를 건너뛰지 않는다. 커밋 안 된 변경을 새 worker 가 이어받으면 `--dirty-ack <이유>` 를 준다. 살아 있는 worker 의 화면이 사용 한도 안내가 아니면 멈추므로, 일부러 바꾸는 것이면 `--working-ack <이유>` 를 준다
+3. 조합을 직접 줬을 때 `RELAUNCH-FIX <지시서>:<줄 번호> <고칠 줄>` 이 나오면 고칠 줄이 가리키는 값을 고친다. 새 지시서는 프론트매터의 `worker.agent`, `worker.model`, `worker.effort` 를 고치고, 행의 후보가 아니면 `worker.outside` 에 이유를 적는다. 옛 지시서는 `worker 선택:` 줄을 그대로 고치고(행의 후보가 아니면 `후보 밖: <이유>` 도) 같은 명령을 다시 부른다
 
 명령은 옛 dispatch 가 이 Run 이 띄운 것인지 확인하고 `orch worker launch` 의 띄우기 전 검사(spec-lint, 허락 줄, 프로필)를 미리 돌린 뒤 옛 dispatch 를 abandon 하고 옛 터미널을 닫고, Task 상태에 맞춰 `--retry-of` 를 붙여 같은 Task 를 띄운다. 그동안 cleanup 이 그 워크트리와 지시서를 지우지 않게 보존 표시를 둔다.
+`USAGE-LIMIT` 과 함께 `RELAUNCH-REFUSED` 가 나오면 쓸 제공자가 없는 것이다. 이때만 풀리는 시각을 사용자에게 알린다.
 `RELAUNCH-FAIL` 이 나면 출력의 `NEXT` 를 따른다. 대개 같은 명령이고, 이미 abandon 된 dispatch 를 받아 이어서 띄운다. 출력 줄과 종료 코드, 차례의 원본은 `scripts/worker/relaunch-worker.ts` 맨 위 설명이다.
 `worker-release` 를 먼저 하지 않는다. release 뒤 cleanup 이 PR 없이 끝난 워크트리로 보고 워크트리와 지시서를 지운 일이 있다.
 

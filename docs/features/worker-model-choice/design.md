@@ -42,7 +42,7 @@
 
 - 행의 후보는 `agent`, `model`, `effort` 조합을 표의 순서대로 읽는다. 행 후보 판정에는 기존 Claude와 Codex 계열 비교를 쓰고 Grok은 모델 ID로 비교한다. `기본`은 선택 값으로 읽고 실행에는 `--effort`를 생략한다. [지시서 형식의 전환 규칙](../spec-frontmatter/design.md#실패와-일관성)은 그대로 적용한다.
 - 결제와 잠금 탐지는 [스펙의 낱말 목록](spec.md#결정)을 쓴다. 프론트매터의 `body`와 시작 줄 번호, 옛 지시서의 본문을 공용 판독기에서 가져와 코드 블록을 제외한다. 한국어는 조사나 합성어가 붙어도 찾고, 영어는 대소문자를 무시하며 낱말 경계에서 찾는다. 직접 선택 경고는 lint에서, 한도 대체 경고는 최종 조합이 정해진 뒤 launch에서 한 줄씩 낸다.
-- 첫 PR은 Grok을 평가할 때 `USAGE-UNKNOWN grok 한도 조회를 아직 지원하지 않는다`를 기존 판정 출력으로 한 번 알린다. Claude와 Codex의 기존 같은 등급 한도 대체는 계속 실행한다. 둘째 PR에서 처음 조합이 Grok이면 원래 작업 행의 Codex와 Claude 후보를 표 순서로 검사한다. 처음 조합이 Codex나 Claude면 한도 표 순서로 확인한다. Sol의 low와 medium, Haiku의 대응 칸에는 Grok이 마지막에 있다. 행 후보를 쓸 때는 그 후보의 effort를 쓴다. 기존 한도 표에서 대응 effort가 비어 있으면 현재 방식대로 요청 effort를 쓴다.
+- 첫 PR은 Grok을 평가할 때 `USAGE-UNKNOWN grok 한도 조회를 아직 지원하지 않는다`를 기존 판정 출력으로 한 번 알린다. Claude와 Codex의 기존 같은 등급 한도 대체는 계속 실행한다. 둘째 PR에서 처음 조합이 Grok이면 원래 작업 행의 Codex와 Claude 후보를 표 순서로 검사한다. 처음 조합이 Codex나 Claude면 한도 표 순서로 확인한다. 대응 칸의 순서는 Codex, Grok, Claude다(사용자 결정 2026-12-18). 행 후보를 쓸 때는 그 후보의 effort를 쓴다. 기존 한도 표에서 대응 effort가 비어 있으면 현재 방식대로 요청 effort를 쓴다.
 - 한도 때문에 바뀐 조합은 기존 `candidateOverride`에 기록한다. `from`은 지시서 선택이고 최상위 실행 값은 실제 선택이다. 결제와 잠금 경고가 함께 난 실행도 이 기록으로 대체 모델과 한도 이유를 확인할 수 있다. 리뷰가 한도 대체로 구현과 같은 제공자로 실행되면 [기존 리뷰 표식](../exhausted-model-avoid/design.md#선택과-기록)을 붙인다.
 
 ### Grok 요금제 한도 조회

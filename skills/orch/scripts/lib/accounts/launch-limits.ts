@@ -3,6 +3,7 @@ import type { LimitEvidence } from '../../core/model-limits.ts'
 import { readClaudeLimits } from './claude-limits.ts'
 import { readCodexLimits } from './codex-limits.ts'
 import { readGrokLimits } from './grok-limits.ts'
+import { limitClearedAt } from '../worker/limit-cleared.ts'
 import { selectedClaudeAccount, selectedCodexAccount, type ClaudeAccount, type CodexAccount, type Provider } from './worker-account.ts'
 
 type Accounts = { claude?: ClaudeAccount | null; codex?: CodexAccount }
@@ -37,7 +38,7 @@ export function launchLimits(remote: boolean, now: number) {
       return account ? readClaudeLimits(account) : unknown('Orca 의 선택 프로필을 확인하지 못했다')
     }
     const { home, creatorId } = codexAccount()
-    return home && creatorId ? readCodexLimits(home, creatorId, now) : unknown('Orca 의 선택 계정과 기록의 귀속을 확인하지 못했다')
+    return home && creatorId ? readCodexLimits(home, creatorId, now, undefined, limitClearedAt('codex')) : unknown('Orca 의 선택 계정과 기록의 귀속을 확인하지 못했다')
   }
 
   const readings: LimitReading[] = []
