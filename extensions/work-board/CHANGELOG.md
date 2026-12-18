@@ -3,6 +3,11 @@
 work-board 는 스킬이 아닌 mod 이므로 이 파일에서 변경 이력을 시작한다.
 버전 등급과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 「버전과 변경 이력」 을 따른다.
 
+## 0.23.0 (2026-12-18)
+
+- 보드의 worker 칸은 항목에 붙지 않은 worker 가 있을 때만 "항목에 안 붙은 worker N"으로 보여요.
+- 일하는 worker 가 없거나 모두 항목에 붙은 안내는 보이지 않아요. 목록을 읽지 못하면 오류는 그대로 보여요.
+
 ## 0.22.2 (2026-12-18)
 
 - 세션 끝내기 요청문이 지식을 적을 때 `orch knowledge add --criteria-checked`를 쓰게 해요.

@@ -109,6 +109,29 @@ test('믿는 봇을 설정하면 봇 이름을 보여 주며 코디네이터가 
   assert.equal(existsSync(file()), true)
 })
 
+test('review_checks 만 있으면 리뷰 지시서를 만들지 않고 리뷰 CI 체크 이름을 보여 준다', async () => {
+  mkdirSync(join(repo, '.orch'), { recursive: true })
+  writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { review_checks: ['claude-review'] } } }))
+  const waiting = await make('262', '--force')
+  assert.equal(waiting.code, 0, waiting.stdout + waiting.stderr)
+  assert.equal(waiting.stdout, 'REVIEW-SPEC-CI-WAIT #262 리뷰 CI 대기 (claude-review)')
+  assert.equal(existsSync(file()), false)
+  assert.equal(ghCalls(), '')
+  const explicit = await make('262', '--review-worker', '--impl-agent', 'claude')
+  assert.equal(explicit.code, 0, explicit.stdout + explicit.stderr)
+  assert.equal(existsSync(file()), true)
+})
+
+test('믿는 봇과 review_checks 가 함께 있으면 봇 대기와 리뷰 CI 대기를 두 줄로 보여 주고 지시서를 만들지 않는다', async () => {
+  mkdirSync(join(repo, '.orch'), { recursive: true })
+  writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { review_checks: ['claude-review'], trusted_bots: [BOT_SETTING] } } }))
+  const waiting = await make('262')
+  assert.equal(waiting.code, 0, waiting.stdout + waiting.stderr)
+  assert.equal(waiting.stdout, 'REVIEW-SPEC-BOT-WAIT #262 봇 리뷰 대기 (chatgpt-codex-connector)\nREVIEW-SPEC-CI-WAIT #262 리뷰 CI 대기 (claude-review)')
+  assert.equal(existsSync(file()), false)
+  assert.equal(ghCalls(), '')
+})
+
 test('구현 worker 가 Claude 면 Codex 리뷰 지시서를 PR 번호·제목·브랜치로 만든다', async () => {
   recordHistory(repo, row('d1', 'fix/precommit', 'claude', '2026-11-10T00:00:00Z'))
   const r = await make('262')

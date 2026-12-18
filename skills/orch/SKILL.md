@@ -7,7 +7,7 @@ description: |
   다른 저장소의 일은 worker 를 직접 띄우지 않고 그 저장소 메인 세션에 `orch request send` 로 요청한다.
   orca 명령 문법과 lifecycle 은 Orca 의 `orchestration` 스킬이 소유한다.
 metadata:
-  version: "0.144.0"
+  version: "0.144.1"
 ---
 
 # orch
@@ -28,7 +28,7 @@ metadata:
 | 현재 저장소 안의 독립적이고 큰 작업(구현부터 PR, 머지까지) | 이 스킬로 worker 를 띄운다 |
 | 현재 세션이 연 저장소가 아닌 곳의 파일을 고치고 커밋, 푸시해야 한다 | 그 저장소 메인 세션에 `orch request send` 로 요청한다(아래 원칙) |
 | 다른 저장소 조회, 로그 확인, 이미 있는 스크립트 실행, 결과만 받으면 되는 짧은 조사와 리뷰 | 현재 세션에서 직접 하거나 하위 에이전트를 쓴다 |
-| 다른 제공자의 리뷰(예: Claude 가 만든 PR 의 Codex 리뷰), 인수 조건의 독립 검증 | 리뷰 worker 나 검증 worker 를 띄운다. 지시서 틀은 [리뷰](templates/spec-review.md)와 [검증](templates/spec-verify.md)이다 |
+| 다른 제공자의 리뷰(예: Claude 가 만든 PR 의 Codex 리뷰), 인수 조건의 독립 검증 | 리뷰 worker 를 띄울지는 [완료 검증](references/verification.md) 의 「리뷰는 설정한 결과로 본다」 가 정한다. 검증 worker 는 띄운다. 지시서 틀은 [리뷰](templates/spec-review.md)와 [검증](templates/spec-verify.md)이다 |
 | 사용자가 감독 없이 작업을 통째로 넘기라고 했다 | `orca-cli` 로 handoff 한다 |
 
 ## 용어
