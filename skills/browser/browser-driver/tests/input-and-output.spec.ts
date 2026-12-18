@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { join } from 'node:path'
-import { Box, egoOut, MARKER, NOTICE, write, type T } from './helpers.ts'
+import { Box, egoOut, egoOutEnd, MARKER, NOTICE, write, type T } from './helpers.ts'
 
 function ego(t: T, stdout = '') {
   const box = new Box(t)
@@ -63,6 +63,58 @@ describe('출력 분리', () => {
     const { box } = ego(t, egoOut('"hello"'))
     const done = box.run(['js', '9:p2', "'hello'"])
     assert.deepEqual([done.stdout, done.stderr], ['hello\n', ''])
+  })
+
+  // ego 0.6.5 는 page 를 쓴 스크립트의 출력 뒤에 공간 상태 줄을 줄바꿈 없이 붙인다 (실측).
+  // 끝 표식이 없던 때는 그 줄이 값에 섞여 JSON 으로 읽히지 않았고, 따옴표가 붙은 채 나갔다.
+  const STATUS = '[12 "browser-driver/Profile 1" ready: p1 "새 탭", p5 "data:text/html,<p>x</p>"]\n\n'
+
+  test('js 는 끝 표식 뒤에 붙은 공간 상태 줄을 값에서 떼어 stderr 로 보낸다', (t) => {
+    const value = JSON.stringify(JSON.stringify({ ok: true, data: { changes: [{ ymd: '20261217' }] } }))
+    const { box } = ego(t, egoOutEnd(value, STATUS))
+    const done = box.run(['js', '9:p2', 'x'])
+    assert.equal(done.code, 0, done.stderr)
+    assert.equal(done.stdout, '{"ok":true,"data":{"changes":[{"ymd":"20261217"}]}}\n')
+    assert.ok(done.stderr.includes('ready: p1'))
+  })
+
+  test('url 도 끝 표식 뒤의 글을 값에 넣지 않는다', (t) => {
+    const { box } = ego(t, egoOutEnd('https://example.com/a?b=c', STATUS))
+    const done = box.run(['url', '9:p2'])
+    assert.deepEqual([done.code, done.stdout], [0, 'https://example.com/a?b=c\n'])
+  })
+
+  test('끝 표식 뒤의 업데이트 알림도 stderr 로 보낸다', (t) => {
+    const { box } = ego(t, egoOutEnd('"hello"', `${NOTICE} 업데이트가 있다\n`))
+    const done = box.run(['js', '9:p2', "'hello'"])
+    assert.deepEqual([done.code, done.stdout], [0, 'hello\n'])
+    assert.ok(done.stderr.includes(NOTICE))
+  })
+
+  test('값이 줄바꿈으로 끝나도 끝 표식 앞의 줄바꿈 하나만 뗀다', (t) => {
+    const { box } = ego(t, egoOutEnd('"a\\n"', STATUS))
+    const done = box.run(['js', '9:p2', "'a\\n'"])
+    assert.deepEqual([done.code, done.stdout], [0, 'a\n\n'])
+  })
+
+  test('페이지가 만든 값이나 탭 제목에 무작위 값 없는 끝 표식이 있어도 값을 자르지 않는다', (t) => {
+    const fakeEnd = '\n<<<browser-driver-result-end>>>\n'
+    const titled = ego(t, egoOutEnd('"a"', `[12 "x" ready: p1 "t${fakeEnd}"]\n`))
+    const done = titled.box.run(['js', '9:p2', 'x'])
+    assert.deepEqual([done.code, done.stdout], [0, 'a\n'], done.stderr)
+    const page = ego(t, egoOutEnd(`버튼${fakeEnd}본문`, '[12 "x" ready: p1]\n'))
+    const snap = page.box.run(['snap', '9:p2'])
+    assert.deepEqual([snap.code, snap.stdout], [0, `버튼${fakeEnd}본문\n`], snap.stderr)
+  })
+
+  test('표식의 무작위 값은 실행마다 새로 만든다', (t) => {
+    const { box, script } = ego(t, '')
+    box.run(['url', '9:p2'], { BROWSER_EGO_MARK_NONCE: '' })
+    const first = /<<<browser-driver-result:([0-9a-f]{16})>>>/.exec(script())?.[1]
+    box.run(['url', '9:p2'], { BROWSER_EGO_MARK_NONCE: '' })
+    const second = /<<<browser-driver-result:([0-9a-f]{16})>>>/.exec(script())?.[1]
+    assert.ok(first && second && first !== second, `${first} ${second}`)
+    assert.ok(script().includes(`<<<browser-driver-result-end:${second}>>>`))
   })
 
   test('반환값 앞의 알림도 stderr 로 보낸다', (t) => {
