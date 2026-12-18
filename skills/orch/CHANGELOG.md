@@ -1,5 +1,9 @@
 # CHANGELOG: orch
 
+## 0.144.1 (2026-12-18)
+
+- `review_checks`나 믿는 봇이 있으면 `orch spec review <PR>`는 지시서 없이 리뷰 CI나 봇 이름을 보여 주고, 리뷰 워크플로만 있으면 `orch doctor --repo`가 고칠 명령을 알려요.
+
 ## 0.144.0 (2026-12-18)
 
 - `orch knowledge add`는 몇 달 뒤에도 맞고, 소스코드와 설정과 문서와 위키로 알 수 없는 사실만 `--criteria-checked`와 함께 저장해요.

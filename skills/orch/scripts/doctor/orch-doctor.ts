@@ -47,6 +47,9 @@
 //     JSON 이 깨졌으면 경로가 config.json 이다. 종류는 모르는 절·키·이름, 틀린 값, 짝 규칙 위반, 5.2.0 에서 지운 옛 칸이다.
 //     queue.auto_review 의 옛 문구 판정 키(pass, block, require, feature_head, fixed_after_block, fallback)는 INVALID-CONFIG 가 아니라 키마다
 //     LEGACY-REVIEW-KEY 경고다. 읽지 않으므로 지우라고 알린다. 종료 코드를 바꾸지 않는다.
+//     queue.auto_review 가 리뷰를 정하지 않는데 .github/workflows 에 리뷰 워크플로가 있으면 REVIEW-CI-UNSET 경고다.
+//     워크플로와 체크 이름은 orch init 이 쓰는 readWorkflow 와 같다. 그 모듈은 실행 중에 불러온다. 고칠 명령으로 orch init 이나 review_checks 를 두는 config set 을 보인다.
+//     종료 코드를 바꾸지 않는다.
 //     draft 로 CI 를 미루던 설정 키, 이벤트 핸들러, 오버레이와 공통 지시서 사본(specs/spec-common.md)의 `orch queue ready` 안내는 DRAFT-CI-RETIRED 로 알린다. 종료 코드를 바꾸지 않는다.
 //     HOLD-CHECK-RETIRED 는 옛 queue.hold_check 와 삭제 명령을 알린다. 종료 코드를 바꾸지 않는다.
 //     같은 두 파일에서 틀이 은퇴시킨 다른 문구는 RETIRED-TEXT <파일>:<줄> <종류> 로 알린다. 종류는 옛 orch() 셸 함수 정의(orch-function),
@@ -212,6 +215,7 @@
 //     INTEGRATION-MODULE-NOT-FOUND <설정 경로> <모듈>  해당 규칙의 paths 에 맞는 추적 파일이 없는 모듈이다. 종료 코드에는 영향이 없다
 //     CLI-DEPS-MISSING <이유>                    설정 검사표가 쓰는 의존(zod)을 불러오지 못했다. 설정 검사만 건너뛴다. 플러그인을 다시 설치하거나 플러그인 폴더에서 npm ci 를 돈다. 종료 코드에는 영향이 없다
 //     LEGACY-REVIEW-KEY queue.auto_review.<키> ...  읽지 않는 옛 리뷰 문구 판정 키다. 지우는 명령을 붙인다. 종료 코드에는 영향이 없다
+//     REVIEW-CI-UNSET <워크플로 파일>             리뷰 워크플로가 있는데 queue.auto_review 가 비어 있다. 고칠 명령을 붙인다. 종료 코드에는 영향이 없다
 //     DRAFT-CI-RETIRED <자리>                    읽지 않는 옛 draft CI 설정이다. 파일 줄이면 다음 줄에 고칠 것이 온다. 종료 코드에는 영향이 없다
 //     RETIRED-TEXT <파일>:<줄> <종류>             오버레이나 공통 지시서 사본에 틀이 은퇴시킨 문구가 남았다(위 「저장소 판정」). 다음 줄에 고칠 것이 온다
 //     HANDOFF-RETIRED <파일>:<줄>                 오버레이나 공통 지시서 사본이 worker 반환 자리로 옛 handoff/ 를 적었다. 다음 줄에 고칠 것이 온다
@@ -255,7 +259,7 @@
 // 짧은 출력(진입점의 orch doctor, lib/output.ts): 판정 줄과 그 뒤 들여 쓴 고칠 줄(고칠 명령, 새 꼴, 명령)만 낸다. `  안내:` 줄은 --full 이다.
 //
 // 종료 코드:
-//     0  STALE, MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, LEGACY-REVIEW-KEY, DRAFT-CI-RETIRED, RETIRED-TEXT, HANDOFF-RETIRED, PRIVATE-WORDS-MISSING, DISTRIBUTE-CONFIG, DISTRIBUTE-INSTANCE-SKIPPED, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, QUEUE-STUCK, BOARD-FEATURE-MISSING, STUDY-OPEN, NIGHT-LOG, NIGHT-BROKEN, ORCA-SHAPE, CODEX-OUTDATED, CODEX-HOOK-TRUST-ARG-MISSING, HOOK-*(HOOK-FAIL 포함), CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER 줄은 있을 수 있다)
+//     0  STALE, MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, LEGACY-REVIEW-KEY, REVIEW-CI-UNSET, DRAFT-CI-RETIRED, RETIRED-TEXT, HANDOFF-RETIRED, PRIVATE-WORDS-MISSING, DISTRIBUTE-CONFIG, DISTRIBUTE-INSTANCE-SKIPPED, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, QUEUE-STUCK, BOARD-FEATURE-MISSING, STUDY-OPEN, NIGHT-LOG, NIGHT-BROKEN, ORCA-SHAPE, CODEX-OUTDATED, CODEX-HOOK-TRUST-ARG-MISSING, HOOK-*(HOOK-FAIL 포함), CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER 줄은 있을 수 있다)
 //     1  STALE, MISSING, UNANSWERED 나 INVALID-CONFIG 가 있다
 //     2  사용법 오류
 //
@@ -280,7 +284,7 @@ import { machineProblems } from '../core/machine-config.ts'
 import { machineConfigPath, unattended } from '../lib/machine/machine-config.ts'
 import { bundleDue } from '../lib/records/knowledge-due.ts'
 import { dueRecords, nightDir } from '../lib/records/night-log.ts'
-import { LEGACY_REVIEW_KEYS } from '../core/auto-merge.ts'
+import { autoMergeConfig, LEGACY_REVIEW_KEYS } from '../core/auto-merge.ts'
 import { remoteSettings } from '../core/remote.ts'
 import { sshHostname } from '../slot/remote-run.ts'
 import { integrationNeeds, integrationRules } from '../core/integration-evidence.ts'
@@ -518,7 +522,7 @@ async function loadSchema(): Promise<{ schema: Schema | null; problem: string | 
   }
 }
 
-function checkRepo(repo: string, schema: Schema | null, read: ReturnType<typeof readConfigFile>): string[] {
+async function checkRepo(repo: string, schema: Schema | null, read: ReturnType<typeof readConfigFile>): Promise<string[]> {
   const lines = unknownHandlers(repo).map((file) => (RETIRED_DRAFT_CI_EVENTS.includes(basename(file, '.ts')) ? `DRAFT-CI-RETIRED ${file}` : `UNKNOWN-HOOK ${file}`))
   if (schema) {
     // 깨진 JSON, 모르는 절과 키, 틀린 값, 짝 규칙 위반, 옛 칸이 모두 INVALID-CONFIG 다(종료 코드 1). 검사표를 못 불러왔으면 건너뛴다
@@ -551,6 +555,7 @@ function checkRepo(repo: string, schema: Schema | null, read: ReturnType<typeof 
   }
   lines.push(...missingAdrReservation(repo, config))
   lines.push(...legacyReviewKeys(config))
+  if (!read.error) lines.push(...(await reviewCiUnset(repo, config)))
   lines.push(...remoteLines(repo, config))
   if (Object.hasOwn(config.queue ?? {}, 'hold_check')) lines.push(`HOLD-CHECK-RETIRED queue.hold_check 고칠 명령: ${orchWord()} config unset queue.hold_check`)
   if (Object.hasOwn(config.queue ?? {}, 'skipped_is_missing')) lines.push('DRAFT-CI-RETIRED queue.skipped_is_missing')
@@ -743,6 +748,42 @@ function legacyReviewKeys(config: Config): string[] {
       (key) =>
         `LEGACY-REVIEW-KEY queue.auto_review.${key} 는 읽지 않는다. 리뷰 댓글 문구로 판정하지 않는다(trusted_bots 나 review_checks 를 쓴다). 고칠 명령: ${orchWord()} config unset queue.auto_review.${key}`,
     )
+}
+
+// 머리 주석의 REVIEW-CI-UNSET. 리뷰를 정하지 않은 설정에 리뷰 워크플로가 있으면 한 줄로 알린다. 종료 코드에는 영향이 없다.
+// 감지와 체크 이름은 orch init 의 readWorkflow 와 같다. 명령은 그 모듈을 실행 중에만 읽는다.
+// 설정이 깨져 autoMergeConfig 가 거부하면 경고를 내지 않는다(INVALID-CONFIG 가 알린다).
+async function reviewCiUnset(repo: string, config: Config): Promise<string[]> {
+  try {
+    if (autoMergeConfig(config).review !== null) return []
+  } catch {
+    return []
+  }
+  let evidence: typeof import('../lib/setup/init-evidence.ts')
+  try {
+    evidence = await import('../lib/setup/init-evidence.ts')
+  } catch {
+    // 근거 모듈을 못 읽으면 이 경고만 건너뛴다. 나머지 doctor 검사는 그대로 돈다
+    return []
+  }
+  const { readWorkflow, trackedFiles } = evidence
+  const flows = trackedFiles(repo)
+    .filter((file) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(file))
+    .flatMap((file) => {
+      let text = ''
+      try {
+        text = readFileSync(join(repo, file), 'utf8')
+      } catch {
+        // init 과 같이 읽지 못한 파일은 빈 글로 본다
+      }
+      const { flow } = readWorkflow(file, text)
+      return flow.review ? [flow] : []
+    })
+  if (flows.length === 0) return []
+  const checks = [...new Set(flows.flatMap((flow) => flow.jobs))]
+  const set = checks.length > 0 ? `${orchWord()} config set queue.auto_review --json ${shQuote(JSON.stringify({ review_checks: checks }))}` : null
+  const fix = set ? `${orchWord()} init 또는 ${set}` : `${orchWord()} init`
+  return [`REVIEW-CI-UNSET ${flows.map((flow) => flow.file).join(', ')} 리뷰 워크플로가 있는데 queue.auto_review 가 비어 있다. 고칠 명령: ${fix}`]
 }
 
 function missingIntegrationModules(repo: string, config: Config): string[] {
@@ -1434,7 +1475,7 @@ async function executeMain(argv: string[]): Promise<number> {
   const config = readConfigFile(repo)
   const repoLines = [
     ...(schemaProblem ? [`CLI-DEPS-MISSING ${schemaProblem}`] : []),
-    ...checkRepo(repo, schema, config),
+    ...(await checkRepo(repo, schema, config)),
     ...shellSshAgentLines(),
     ...worktreeSshAgentLines(repo, values.apply),
     ...mainDoctorLines(repo),
