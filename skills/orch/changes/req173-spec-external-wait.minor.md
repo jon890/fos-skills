@@ -1,0 +1,2 @@
+- 끝나지 않은 wait 단계가 있으면 머지 반영과 `orch board set <항목> done` 이 항목을 done 으로 바꾸지 않아요.
+- 호환성: 끝나지 않은 wait 단계가 남은 항목은 `orch board set <항목> done --reason "<이유>"` 로만 완료해요. 이유는 done-reason 칸에 남아요.

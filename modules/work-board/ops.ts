@@ -833,6 +833,7 @@ export function itemObject(item: Item) {
     'issue',
     'claim',
     'handoff',
+    'done-reason',
     'feature-final-pr',
     'feature-final-report',
     'createdAt',

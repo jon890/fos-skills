@@ -21,6 +21,7 @@ export const FIELDS = [
   'issue',
   'claim',
   'handoff',
+  'done-reason',
 ] as const
 export const GET_FIELDS = ['status', ...FIELDS, 'priority', 'step'] as const
 

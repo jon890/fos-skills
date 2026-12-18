@@ -321,6 +321,18 @@ describe('board-sync 마지막 PR 판정', () => {
     assert.match(r.result.stdout, /a 마지막 PR 판정: 마지막\(업무 PROJ-1, 남은 PR 없음, 남은 지시서 없음\)/)
   })
 
+  test('끝나지 않은 wait 단계가 있으면 마지막 PR 이어도 항목을 done 으로 바꾸지 않는다', async () => {
+    rules()
+    states['7'] = 'MERGED'
+    states['info:7'] = { title: '[PROJ-1] 마무리', headRefName: 'feat/b' }
+    const r = await sync([{ id: 'a', status: 'doing', pr: '#7', details: ['1. PR #7', '2. [wait: 기획 확인] 기획 확인'] }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, 'doing')
+    assert.equal(r.board.a.pr, undefined)
+    assert.equal(r.board.a['merged-pr'], 7)
+    assert.deepEqual(r.board.a.details, [step('1. PR #7', true), step('2. [wait: 기획 확인] 기획 확인', false)])
+  })
+
   test('같은 업무의 열린 PR 이나 지시서가 남으면 그 PR 단계만 끝내고 남은 일을 적는다', async () => {
     rules()
     writeFileSync(join(tmp, 'specs', 'spec-c.md'), '# c\n업무: PROJ-1\n브랜치: `feat/c`\n')
@@ -461,6 +473,29 @@ describe('board-sync 마일스톤 항목', () => {
     const again = await run(['--board', board, '--repo', tmp])
     assert.equal(again.code, 0, again.stderr)
     assert.match(again.stdout, /바뀐 항목 없음/)
+  })
+
+  test('done 지점 앞의 wait 단계가 남아 있으면 머지해도 항목을 done 으로 바꾸지 않는다', async () => {
+    config({ finish: { task_pattern: '^\\[(PROJ-[0-9]+)\\]' } })
+    states['7'] = 'MERGED'
+    states['info:7'] = { title: '[PROJ-1] 작업', headRefName: 'feat/a' }
+    const details = [step('1. PR', true), step('2. [wait: 기획 확인] 확인', false), step('3. 머지', false)]
+    const r = await sync([{ id: 'a', status: 'doing', pr: 7, stages: 'pr=1,merge=3', details }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, 'wait')
+    assert.equal(r.board.a['merged-pr'], 7)
+    assert.deepEqual(r.board.a.details, [step('1. PR', true), step('2. [wait: 기획 확인] 확인', false), step('3. 머지', true)])
+    assert.match(r.result.stdout, /끝나지 않은 wait 단계 2/)
+  })
+
+  test('wait 단계를 끝내면 이미 반영한 머지의 항목을 done 으로 바꾼다', async () => {
+    config({ finish: { task_pattern: '^\\[(PROJ-[0-9]+)\\]' } })
+    states['7'] = 'MERGED'
+    states['info:7'] = { title: '[PROJ-1] 작업', headRefName: 'feat/a' }
+    const details = [step('1. PR', true), step('2. [wait: 기획 확인] 확인', true), step('3. 머지', true)]
+    const r = await sync([{ id: 'a', status: 'doing', pr: 7, 'merged-pr': 7, stages: 'pr=1,merge=3', details }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, 'done')
   })
 
   test('마지막 PR 을 판정하지 못해도 모든 단계와 작업이 끝났으면 done 으로 바꾼다', async () => {

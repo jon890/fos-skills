@@ -5,10 +5,10 @@ import { loopCaller } from '../lib/coordinator/main-guard-context.ts'
 import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, supersededOnWorktree, type Revival } from '../core/board-workers.ts'
 // --worker-ends 는 루프 내부용이다. 끝난 worker 의 dispatch 와 done|lost 객체를 받아 작업 중 줄을 끝낸다.
 // --worker-steps 도 루프 내부용이다. 성공한 worker_done 의 dispatch 와 { steps: 끝낸 단계 번호 목록|null, noPr: PR 없는 지시서인지 } 객체를 받는다.
-//     그 dispatch 의 구현·후속 줄이 있는 항목에서 적힌 번호의 단계를 끝낸다. 사건 단계(stages 와 줄 stages 의 번호, 줄 앞 [merge] 표시, 줄 끝 (#N merge) 꼬리표)는 사건이 끝내므로 건드리지 않는다.
+//     그 dispatch 의 구현·후속 줄이 있는 항목에서 적힌 번호의 단계를 끝낸다. 사건 단계(stages 와 줄 stages 의 번호, 줄 앞 [merge] 표시, 줄 끝 (#N merge) 꼬리표)와 [wait] 단계는 보고로 끝내지 않는다. [wait] 는 확인이 와야 끝난다.
 //     번호는 지시서 「할 일」 번호이고, 담당 줄의 todo-steps(띄울 때 남긴 「할 일 번호=단계 번호」 짝)로 단계 번호로 옮긴다. 짝이 없는 줄의 번호는 끝내지 않는다.
 //     PR 없는 일의 번호 없는 보고는 그 줄의 todo-steps 가 가리키는 단계만 끝낸다. 짝이 없으면 일반 단계를 끝내지 않는다.
-//     보고 받기(worker_done) 한 줄은 담당 worker 가 끝나면 그 줄만 끝낸다. 남은 단계가 있으면 항목은 doing 으로 둔다. 열린 단계가 없을 때만 done 으로 바꾼다.
+//     보고 받기(worker_done) 한 줄은 담당 worker 가 끝나면 그 줄만 끝낸다. 남은 단계가 있으면 항목은 doing 으로 둔다. 열린 단계가 없을 때만 done 으로 바꾼다. 끝나지 않은 [wait] 가 있으면 done 으로 바꾸지 않는다.
 //     보고는 그 항목의 가장 최근 구현·후속 줄(지금 담당자)의 것만 받는다. 다시 연 항목에서 앞 담당자의 옛 보고가 새 단계를 끝내지 않게 한다.
 //     리뷰·검증 항목과 기능 항목(기능 단계 줄은 feature-advance 가 맡는다)과 done 항목은 보지 않는다
 // --worker-revivals 도 루프 내부용이다. 끊김으로 적힌 줄의 dispatch 와 working|done 객체를 받아 줄을 되살린다(끊김 표시는 한 번 본 순간 상태로 굳지 않는다).
@@ -35,6 +35,8 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 //     - done 으로 바꿀 때는 남은 일 줄을 지운다
 //     - 단계를 모두 끝낸 doing 항목: 마일스톤 항목이 아니고, 열린 PR 이 없고(pr 칸이 비었거나 CLOSED), worktree 칸의 워크트리와
 //       branch 칸의 브랜치 워크트리가 git 목록에 없고, 남은 일 줄이 없고, 단계(steps)가 하나 이상이며 모두 끝났으면 done 으로 바꾼다.
+//       마일스톤 항목은 이미 반영한 PR 이 있고 배포를 기다리지 않으며, 열린 PR, 다른 저장소 PR, 남은 일 줄, 작업 중 worker 가 없을 때
+//       이미 끝난 가장 늦은 사건으로 다시 보아 남은 단계가 없을 때만 다음 틱에 done 으로 바꾼다. 끝나지 않은 [wait] 가 있으면 바꾸지 않는다.
 //       머지 뒤 남은 단계를 코디네이터가 직접 끝낸 항목이 doing 으로 남아 사용자가 물었다(2026-11-03). 워크트리 목록을 읽지 못하면
 //       worktree 칸이 빈 항목만 본다. 살아 있는 worker 는 워크트리가 있으므로 워크트리로 가린다
 //     - 사람 차례만 남은 doing 항목: 열린 단계가 하나 이상이고 모두 사람 차례이며, 살아 있는 worker 와 열린 PR 이 없으면 wait 로 바꾼다.
@@ -67,7 +69,9 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 //       중간 PR 은 pr 칸을 비우고 merged-pr 에 쌓고 남은 일 줄을 둔다
 //     - 항목에 끝나지 않은 [deploy] 단계가 있고 config.json 에 finish.deploy_workflow 와 deploy_branch 가 있으면, 머지 커밋이 든 배포 실행이
 //       성공했는지 틱마다 한 번 본다(core/deploy.ts). 성공이면 [deploy] 단계까지 끝낸다. 배포 실행 목록은 틱마다 한 번만 읽는다
-//     - 마지막 PR 이 done 지점(board.done_after, 기본 merge)에 닿으면 done 으로 바꾸고 worktree 칸을 비운다
+//     - 마지막 PR 이 done 지점(board.done_after, 기본 merge)에 닿으면 done 으로 바꾸고 worktree 칸을 비운다.
+//       [wait] 단계는 번호가 그 지점 앞이어도 끝내지 않고, 남아 있으면 done 으로 바꾸지 않는다.
+//       조건 전체가 그 PR 머지인 wait 만 함께 끝낸다(lib/board/board-ops.ts 의 mergeWaitStep)
 //     - [release] 단계는 이 스크립트가 끝내지 않는다. board-release.ts 가 끝낸다
 //     - config.json 의 board 절이 틀리면 stderr 에 한 줄 남기고 마일스톤 항목의 머지 반영을 건너뛴다
 //
@@ -92,7 +96,7 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 //     --open-prs    루프가 이미 읽은 열린 PR JSON 목록(number, headRefName, title). isDraft 가 없으면 연결할 때 pr view 로 확인한다. 목록이 없으면 직접 조회한다
 //     --completed-items 루프 내부용. worker_done 을 받은 dispatch 가 맡은 리뷰·검증 보드 항목 id JSON 목록. 그 항목만 끝낸다.
 //     --completed-reviews 루프 내부용. 지시서에 보드 항목 id 가 없는 dispatch 의 worker_done 을 받은 리뷰 PR 번호 JSON 목록. id 가 정확히 review-pr-N 인 항목만 끝낸다.
-//                   리뷰·검증 항목(그 id 의 가장 최근 지시서에 `리뷰 PR: #N` 이 있거나, 지시서를 못 읽으면 id 가 review-pr-N, verify-pr-N 꼴, 뒤에 -r2 같은 꼬리가 붙어도 된다)은 worker_done 을 받았거나 대상 PR 이 MERGED 면 남은 단계를 끝내고 done 으로 바꾼다.
+//                   리뷰·검증 항목(그 id 의 가장 최근 지시서에 `리뷰 PR: #N` 이 있거나, 지시서를 못 읽으면 id 가 review-pr-N, verify-pr-N 꼴, 뒤에 -r2 같은 꼬리가 붙어도 된다)은 worker_done 을 받았거나 대상 PR 이 MERGED 면 남은 단계를 끝내고 done 으로 바꾼다. 끝나지 않은 [wait] 는 끝내지 않고, 그 단계가 남으면 항목을 done 으로 바꾸지 않는다.
 //     --dry-run     보드를 고치지 않고 바뀔 항목과 부를 보드 명령만 낸다. 단계 목록은 읽는다
 //     옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts)
 //
@@ -136,7 +140,7 @@ import { git, mainCheckout } from '../lib/git.ts'
 import { deliveryRequestItems } from '../lib/coordinator/requests.ts'
 import { closeUnjudged, hasActiveWorker, judgeLastPr, rulesFrom } from '../lib/pr/last-pr.ts'
 import { boardSettings, eventKinds, eventNumbers, hasPrGroup, prStages, stagesOf } from '../lib/board/milestones.ts'
-import { advanceOps, autoExtendable, autoFlag, foldLostOps, mergePrSteps, mergedOps, opArgs, prMergeOps, rewriteFirst, withAutoOps } from '../lib/board/board-ops.ts'
+import { advanceOps, autoExtendable, autoFlag, foldLostOps, mergePrSteps, mergeWaitStep, mergedOps, opArgs, prMergeOps, rewriteFirst, withAutoOps } from '../lib/board/board-ops.ts'
 import type { BoardSettings } from '../lib/board/milestones.ts'
 import { pidFileAlive } from '../lib/process.ts'
 import type { LastPrRules, LastPrVerdict } from '../lib/pr/last-pr.ts'
@@ -755,8 +759,12 @@ export function main(argv: string[]): number {
     const featureReporter = workerRows.find((row) => row.dispatch && row['feature-report'] === 'pending' && (row.status === 'done' || workerEnds[row.dispatch] === 'done'))
     if (reviewDone) {
       const steps = itemSteps(item)
-      after.push(...steps.filter((one) => !one.done).map((one) => stepOp(id, one.number)), closeOp(id))
-      finish = true
+      const waits = steps.filter((one) => !one.done && parseStepMark(one.text)?.mark === 'wait')
+      after.push(...steps.filter((one) => !one.done && !waits.includes(one)).map((one) => stepOp(id, one.number)))
+      if (waits.length === 0) {
+        after.push(closeOp(id))
+        finish = true
+      } else out(`board-sync: ${id} 는 끝나지 않은 wait 단계 ${waits.map((step) => step.number).join(', ')} 가 남아 done 으로 바꾸지 않는다`)
     } else if (review) {
       // 리뷰 브랜치에는 구현 PR 을 연결하지 않는다. 리뷰 완료 보고나 대상 PR 머지로만 끝낸다.
     } else if (featureReporter && !SKIP_STATUS.has(String(item.status))) {
@@ -779,7 +787,9 @@ export function main(argv: string[]): number {
       // 줄만 끝낸 뒤 단계 쓰기에 실패했어도 다음 틱에서 보고 단계를 끝낼 수 있다.
       if (reporter && (reporter.status === 'done' || (reporter.dispatch && workerEnds[reporter.dispatch] === 'done'))) {
         after.push(stepOp(id, reportStep.number))
-        if (reportSteps.every((one) => one.done || one === reportStep)) {
+        const waits = reportSteps.filter((one) => !one.done && one.number !== reportStep.number && parseStepMark(one.text)?.mark === 'wait')
+        if (waits.length > 0) out(`board-sync: ${id} 는 끝나지 않은 wait 단계 ${waits.map((step) => step.number).join(', ')} 가 남아 done 으로 바꾸지 않는다`)
+        else if (reportSteps.every((one) => one.done || one.number === reportStep.number)) {
           after.push(closeOp(id))
           finish = true
         }
@@ -821,7 +831,9 @@ export function main(argv: string[]): number {
       }
       // 번호 없는 보고는 짝의 단계 번호만 끝낸다. 짝이 없으면 여기서 끝내는 단계가 없다.
       const owned = numberless ? new Set(pairs.values()) : new Set<number>()
-      const closing = steps.filter((step) => !step.done && !eventStep(step) && !scheduled.has(step.number) && (owned.has(step.number) || explicit.has(step.number)))
+      const closing = steps.filter(
+        (step) => !step.done && !eventStep(step) && !scheduled.has(step.number) && parseStepMark(step.text)?.mark !== 'wait' && (owned.has(step.number) || explicit.has(step.number)),
+      )
       after.push(...closing.map((one) => stepOp(id, one.number)))
       if (unknown.length > 0) out(`board-sync: ${id} 에 worker_done 이 적은 할 일 ${unknown.join(',')} 의 단계가 없어 건너뛴다(PR 없는 지시서로 만든 단계만 옮긴다)`)
       if (noPr && !finish && steps.length > 0 && steps.every((step) => step.done || scheduled.has(step.number) || closing.includes(step))) {
@@ -1006,11 +1018,26 @@ export function main(argv: string[]): number {
         if (!merged) {
           // 열린 PR 의 [pr] 단계만 끝냈다
         } else if (settings !== null && reflectedNow.has(num)) {
-          // 이미 반영한 마지막 PR 이다. 배포만 기다린다
+          // 이미 반영한 PR 이다. 배포가 남았으면 배포만 보고, 아니면 단계가 모두 끝났을 때만 항목을 닫는다.
+          // 머지 틱에 시각 wait 를 먼저 닫아도 advanceSteps 는 원본 단계를 보므로, 그 틱에는 항목을 닫지 않고 다음 틱에 닫는다.
+          const releaseWait = (step: BoardStep) => mergeWaitStep(step, num)
           if (deployPending() && q.deploymentFor(num, deploy as { workflow: string; branch: string }) === 'success') {
-            const got = advanceOps(id, steps, own, 'deploy', { last: foreignPending.length === 0, doneAfter, kinds })
+            const got = advanceOps(id, steps, own, 'deploy', { last: foreignPending.length === 0, doneAfter, kinds, releaseWait })
             after.push(...got.ops)
             finish = got.done
+          } else if (
+            !deployPending() &&
+            openNumbers.length === 0 &&
+            foreignPending.length === 0 &&
+            !details.some((detail) => textOf(detail).startsWith(NOTE)) &&
+            !workerAlive(item, rows, workerEnds, gone, liveBranches, branch)
+          ) {
+            const reachedKind = (['release', 'deploy', 'merge'] as const).find((kind) => own[kind] !== undefined && steps.some((step) => step.number === own[kind] && step.done)) ?? 'merge'
+            const got = advanceOps(id, steps, own, reachedKind, { last: true, doneAfter, kinds, releaseWait })
+            if (got.done) {
+              after.push(...got.ops)
+              finish = true
+            }
           }
         } else if (settings !== null) {
           // 같은 칸에 다른 열린(또는 머지됐지만 아직 반영하지 않은) PR 이 남았으면 마지막 PR 이 아니다. 판정 함수와 배포를 보지 않고 자기 묶음만 끝낸다.
@@ -1037,6 +1064,10 @@ export function main(argv: string[]): number {
               const reached = deployPending() && q.deploymentFor(num, deploy as { workflow: string; branch: string }) === 'success' ? 'deploy' : 'merge'
               const note = verdict?.last === false ? noteLine(verdict.prs, verdict.specs) : null
               const got = mergedOps({ ...item, details }, steps, own, num, reached, { last, doneAfter, note, kinds })
+              if (last && !got.done) {
+                const waits = steps.filter((step) => !step.done && parseStepMark(step.text)?.mark === 'wait' && !mergeWaitStep(step, num))
+                if (waits.length > 0) out(`board-sync: ${id} 는 끝나지 않은 wait 단계 ${waits.map((step) => step.number).join(', ')} 가 남아 done 으로 바꾸지 않는다`)
+              }
               if (verdict?.last === null) {
                 const activeWorker = q.activeWorker(rows)
                 const hasRemainingWork = details.some((detail) => textOf(detail).startsWith(NOTE))

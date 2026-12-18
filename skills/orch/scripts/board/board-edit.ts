@@ -1,5 +1,5 @@
 // 보드 상태와 단계 명령. 검사와 저장은 board.ts 에 맡기고 결과 JSON 을 짧게 보인다.
-// 사용법: orch board set <항목> [<상태>] [--title <제목>] [--task <주소>] [--task-ref <번호>] [--priority N|none] [--feature <폴더>] | step <항목> <번호> done|undo|text "<글>"|auto|ask|plain|wait ["<조건>"]
+// 사용법: orch board set <항목> [<상태>] [--title <제목>] [--task <주소>] [--task-ref <번호>] [--priority N|none] [--feature <폴더>] [--reason "<이유>"] | step <항목> <번호> done|undo|text "<글>"|auto|ask|plain|wait ["<조건>"]
 //         orch board add-step <항목> "<글>" | show <항목>
 //         orch board clear-done <항목> | clear-done --all (끝난 단계를 지우고 남은 단계를 1번부터 다시 매긴다. 번호를 쓰는 기록은 아래 clearDone 이 맞춘다)
 // 공통: --repo DIR, --board FILE. text/add-step: --on "<PR> <사건>".
@@ -8,6 +8,7 @@
 // 경고(stderr)는 board.ts 가 낸다: 단계 줄이 progress 의 전체 값을 넘으면 progress 를 지우고, 글에 #번호 와 머지 낱말이 있는데 --on 이 없으면 알린다.
 // doing 으로 바뀌고 다음 단계가 [auto] 또는 기능 단계이면 worker 를 띄울지 stderr 에 한 줄 안내한다.
 // add-step 의 글이 기능 단계를 적으려 한 것 같은데 단계로 읽히지 않으면(core/feature-stages.ts 의 unreadFeatureStageLine) 저장은 하고 STEP-FORM-WARN <항목> <번호>: <안내> 를 stderr 에 낸다.
+// --reason 은 상태를 done 으로 바꿀 때만 쓴다. 끝나지 않은 wait 단계가 있으면 이유 없이 거절하고, 이유를 주면 done-reason 칸에 남긴다.
 // 짧은 출력: BOARD-SET, BOARD-STEP, BOARD-STEP-ADD 한 줄. show 는 BOARD 머리와 미완료 단계.
 // clear-done 은 고친 항목마다 BOARD-CLEAR <항목> <지운 수> 0/<남은 수>, 없으면 BOARD-NONE. 건너뛴 이유는 stderr 다.
 // undo 는 마지막 자동 반영(board.ts 의 「자동 반영 기록」)을 되돌리고 BOARD-UNDO <항목> <종류> PR #<N> 을, 거절하면 BOARD-UNDO-REFUSED <항목>: <이유> 와 종료 코드 1 을 낸다.
@@ -32,7 +33,7 @@ import { taskAdapter } from '../lib/board/task-adapters.ts'
 import { normalizeRef } from '../core/task-adapters.ts'
 import { FEATURE_STAGE_FORM, featureStageOfLine, unreadFeatureStageLine } from '../core/feature-stages.ts'
 import { expandArgs } from '../lib/args.ts'
-import { GET_FIELDS, itemTitle, readBoard } from '../lib/board/board.ts'
+import { GET_FIELDS, itemSteps, itemTitle, readBoard } from '../lib/board/board.ts'
 import { STATUSES, type BoardOp, type Fields, type GetField } from '../../../../modules/work-board/ops.ts'
 import { fieldOf, itemObject, itemView, readBoardOrEmpty } from '../../../../modules/work-board/store.ts'
 import { createBoardIssue, featureRepoOf, noteBeforeBoardCreate, noteDeleting } from '../lib/board/issues.ts'
@@ -49,9 +50,10 @@ import { foldLostOps } from '../lib/board/board-ops.ts'
 import { readonlyTools } from '../lib/advance/step-checks.ts'
 
 const USAGE = `사용법:
-  orch board set <항목> [<상태>] [--title <제목>] [--task <주소>] [--task-ref <번호>] [--priority N|none] [--feature <폴더>]
+  orch board set <항목> [<상태>] [--title <제목>] [--task <주소>] [--task-ref <번호>] [--priority N|none] [--feature <폴더>] [--reason "<이유>"]
     (--title 은 없는 항목을 만든다. 새 항목은 wait 로 만들고 add-step 으로 단계를 더한 뒤 doing 으로 바꾼다)
     (--feature '' 는 기능 폴더 칸을 지운다)
+    (--reason 은 상태를 done 으로 바꿀 때만 쓴다. 끝나지 않은 wait 단계가 있으면 이유 없이 거절한다)
   orch board step <항목> <번호> done|undo
   orch board step <항목> <번호> text "<글>" [--on "<PR> <pr|merge|deploy|release>"]
     (예: orch board step 작업 2 text "변경 내용 확인". 글에 번호를 생략하면 2. 를 붙인다)
@@ -122,6 +124,7 @@ const OPTIONS = {
   done: { type: 'boolean' },
   force: { type: 'boolean' },
   all: { type: 'boolean' },
+  reason: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
 } as const
 
@@ -268,6 +271,7 @@ export async function main(argv: string[]): Promise<number> {
   const usage = (fix = '인자가 이 동작의 사용법과 맞지 않는다') => rejectArgs(verb, fix)
   const hasFieldEdit = [values.task, values['task-ref'], values.priority, values.title, values.feature].some((value) => value !== undefined)
   if (hasFieldEdit && verb !== 'set') return usage()
+  if (values.reason !== undefined && verb !== 'set') return usage()
   if ([values.command, values.expect, values.pr, values.clear].some((value) => value !== undefined) && verb !== 'check') return usage()
   if ((values.done || values.force) && verb !== 'del') return usage()
   const rowEdit = [values.progress, values.wait, values.assign, values.drop, values.detach, values.move]
@@ -305,6 +309,8 @@ export async function main(argv: string[]): Promise<number> {
     call = { read: 'get', id, field: third as GetField, number: third === 'step' ? Number(action) : undefined }
   else if (verb === 'list' && args.length === 1) call = { read: 'items', statuses: values.status }
   else if (verb === 'set' && [2, 3].includes(args.length) && values.on === undefined && (third !== undefined || hasFieldEdit)) {
+    if (values.reason !== undefined && third !== 'done') return usage('--reason 은 상태를 done 으로 바꿀 때만 쓴다')
+    if (typeof values.reason === 'string' && !values.reason.trim()) return usage('--reason 에는 비지 않은 이유를 준다')
     const fields: Fields = {}
     if (values.title !== undefined) {
       if (!values.title.trim()) {
@@ -440,6 +446,20 @@ export async function main(argv: string[]): Promise<number> {
     } catch (e) {
       process.stderr.write(`경고: 이슈 기록에 지우는 항목의 상태를 남기지 못했다: ${(e as Error).message}\n`)
     }
+  }
+  if (verb === 'set' && third === 'done' && 'op' in call && call.op.kind === 'set') {
+    let waits: { number: number; text: string }[] = []
+    try {
+      const found = readBoard(file).find((row) => String(row.id) === id)
+      if (found) waits = itemSteps(found).filter((step) => !step.done && parseStepMark(step.text)?.mark === 'wait')
+    } catch {
+      waits = []
+    }
+    if (waits.length > 0 && values.reason === undefined) {
+      process.stderr.write(`끝나지 않은 wait 단계가 남아 done 으로 바꾸지 않는다: ${waits.map((step) => `${step.number}. ${step.text}`).join(', ')}. 넘기려면 --reason "<이유>"\n`)
+      return 1
+    }
+    if (values.reason !== undefined) call.op.fields = { ...call.op.fields, 'done-reason': values.reason.trim() }
   }
   let newItem = false
   if (verb === 'set' && values.title !== undefined && !values.board) {

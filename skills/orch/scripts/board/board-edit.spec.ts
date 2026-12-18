@@ -217,6 +217,38 @@ test('항목이 가리키는 저장소에 있는 폴더만 기록하고 틀린 �
   await refused(['show', 'x', '--feature', folder], /사용법/, 2)
 })
 
+test('끝나지 않은 wait 단계가 있으면 set done 을 거절하고, 이유를 주면 done-reason 에 남긴다', async () => {
+  save([
+    item({
+      details: [
+        { text: '1. 구현', done: true },
+        { text: '2. [wait: 기획 확인] 기획 확인', done: false },
+      ],
+    }),
+  ])
+  await refused(['set', 'x', 'done'], /끝나지 않은 wait 단계/)
+  await refused(['set', 'x', 'doing', '--reason', '이유'], /--reason 은 상태를 done 으로 바꿀 때만/, 2)
+  await refused(['set', 'x', 'done', '--reason', ''], /비지 않은 이유/, 2)
+  await ok(['set', 'x', 'done', '--reason', '기획 확인 없이 닫음'], 'BOARD-SET x done')
+  const saved = JSON.parse(readFileSync(file, 'utf8')).items[0]
+  assert.equal(saved.status, 'done')
+  assert.equal(saved['done-reason'], '기획 확인 없이 닫음')
+  assert.equal(saved.details[1].done, false)
+})
+
+test('끝난 wait 단계와 wait 가 아닌 남은 단계는 set done 을 막지 않는다', async () => {
+  save([
+    item({
+      details: [
+        { text: '1. [wait: 기획 확인] 기획 확인', done: true },
+        { text: '2. 리뷰', done: false },
+      ],
+    }),
+  ])
+  await ok(['set', 'x', 'done'], 'BOARD-SET x done')
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].status, 'done')
+})
+
 test('보드 저장소로 바로 쓰는 고침은 board.ts 가 거절하던 잘못된 입력을 사용법 오류 2 로 막고 보드를 고치지 않는다', async () => {
   save([item()])
   const bad = [
