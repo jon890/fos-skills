@@ -7,7 +7,7 @@
 // 작업 폴더: 현재 폴더의 실경로가 띄우기 기록(lib/launch/launched.ts, ORCH_DIR 을 따른다)의 worktree 이거나 그 아래이고,
 // 그 기록들 가운데 살아 있는(lib/worker/worker-state.ts 의 isLive) dispatch 가 꼭 하나일 때만 그 dispatch 로 본다.
 // 살아 있는지는 후보 dispatch 마다 `orca orchestration worker-show` 로 읽은 행으로 본다. 모든 Run 을 읽는 목록은 수 초가 걸려 docker 를 늦춘다.
-// 없거나 둘 이상이거나 조회가 실패하면 인자와 환경 변수를 바꾸지 않고 진짜 docker 를 실행한다.
+// 없거나 둘 이상이거나 후보 하나라도 조회가 실패하면 인자와 환경 변수를 바꾸지 않고 진짜 docker 를 실행한다.
 //
 // 바꾸는 명령(전역 옵션 뒤 첫 하위 명령):
 //     run, create        --label orch.dispatch=<id> --label orch.created=<id> 를 하위 명령 바로 뒤에 더한다
@@ -108,10 +108,13 @@ export async function findOwner(cwd: string, lookup: Lookup = defaultLookup): Pr
   const repo = lookup.mainRepo(here)
   const matches = lookup.launches(repo).filter((launch) => inside(here, realPath(launch.worktree)))
   if (!matches.length) return null
-  const owners = [...new Set(matches.map((launch) => launch.dispatch))].filter((dispatch) => {
+  const owners: string[] = []
+  for (const dispatch of new Set(matches.map((launch) => launch.dispatch))) {
     const row = lookup.worker(dispatch)
-    return row !== null && String(row.dispatchId ?? '') === dispatch && isLive(row)
-  })
+    // 조회하지 못한 후보도 일하는 중일 수 있다. 남은 하나를 주인으로 보면 다른 작업의 자원에 이 작업의 삭제용 라벨이 붙는다
+    if (row === null || String(row.dispatchId ?? '') !== dispatch) return null
+    if (isLive(row)) owners.push(dispatch)
+  }
   if (owners.length !== 1) return null
   const launch = matches.find((l) => l.dispatch === owners[0])!
   return { dispatch: owners[0], repo: realPath(repo), worktree: realPath(launch.worktree) }

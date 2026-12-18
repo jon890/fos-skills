@@ -132,6 +132,16 @@ describe('findOwner', () => {
     )
   })
 
+  test('REQ1: 후보 하나라도 조회하지 못하거나 응답의 dispatch 가 다르면 남은 하나를 주인으로 보지 않는다', async () => {
+    const both = [
+      { dispatch: 'd1', worktree: WT },
+      { dispatch: 'd2', worktree: WT },
+    ]
+    assert.equal(await findOwner(WT, lookup(both, [live('d2')])), null)
+    const wrong: Lookup = { mainRepo: () => '/repo', launches: () => both, worker: (dispatch) => (dispatch === 'd1' ? live('other') : live(dispatch)) }
+    assert.equal(await findOwner(WT, wrong), null)
+  })
+
   test('worker-show 응답을 isLive 가 읽는 행으로 바꾼다', () => {
     const row = rowOfShown({ dispatch: { id: 'd1', status: 'dispatched' }, worker: { state: 'ready' }, terminal: { state: 'active' }, terminalResource: { releaseState: 'not_requested' } })
     assert.deepEqual(row, { dispatchId: 'd1', dispatchStatus: 'dispatched', workerState: 'ready', terminalState: 'active', resource: { releaseState: 'not_requested' } })
