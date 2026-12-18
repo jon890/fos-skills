@@ -2518,30 +2518,29 @@ export function register(on) {
             ]),
           ]
 
-    // worker: 이 세션이 묶인 run 에서 일하는 worker 중 어느 항목에도 붙지 않은 것
+    // 항목에 붙지 않은 worker 만 칸으로 보인다. 없거나 모두 붙으면 칸을 그리지 않는다.
+    // 이 worker 는 항목 아래에 나오지 않는다. 목록을 읽지 못한 오류는 그대로 보인다.
     const loose = unmappedWorkers(items, live.workers)
-    const looseRows = (loose || []).map((worker) => ({ status: 'working', dispatch: worker.id, worktree: worker.worktree }))
+    const looseList = Array.isArray(loose) ? loose : []
+    const looseRows = looseList.map((worker) => ({ status: 'working', dispatch: worker.id, worktree: worker.worktree }))
     const looseActivity = boardActivity(looseRows, [], activityInput).workers
-    const mapped = Array.isArray(live.workers) && Array.isArray(loose) ? live.workers.length - loose.length : 0
     const workerView =
-      (live.workers === null || (mapped > 0 && loose && loose.length === 0)) && !live.errors.workers
+      !live.errors.workers && looseList.length === 0
         ? []
         : [
             box(
               'live-workers',
               'yellow',
-              (mapped > 0 ? '항목에 안 붙은 worker  ' : 'worker  ') + (loose ? loose.length : '-'),
+              live.errors.workers ? 'worker  ' + (looseList.length || '-') : '항목에 안 붙은 worker  ' + looseList.length,
               live.errors.workers
                 ? [dim('we', '읽지 못했어요: ' + live.errors.workers)]
-                : loose.length === 0
-                  ? [dim('w0', mapped > 0 ? '모든 worker 가 항목에 붙어 있어요' : '일하는 worker 가 없어요')]
-                  : loose.map((worker, index) =>
-                      workerActivityLine(
-                        'w-' + worker.id,
-                        Text({ key: 'w-' + worker.id, wrap: 'wrap', children: ['▶ ' + workerLine(worker, live.prs), ...noteTexts(worker)] }),
-                        looseActivity.get(looseRows[index]),
-                      ),
+                : looseList.map((worker, index) =>
+                    workerActivityLine(
+                      'w-' + worker.id,
+                      Text({ key: 'w-' + worker.id, wrap: 'wrap', children: ['▶ ' + workerLine(worker, live.prs), ...noteTexts(worker)] }),
+                      looseActivity.get(looseRows[index]),
                     ),
+                  ),
             ),
           ]
 

@@ -19,6 +19,14 @@ orch worker check "$WORKTREE" --spec "$SPEC_FILE"
 - 리뷰 지적이나 요구 문구를 옮긴 작업이면 diff 를 지적 원문과 한 줄씩 대조한다. 지적에 없는 조건이 생기거나 일부가 빠진 곳을 찾는다.
 - worker 가 「승인받았다」 고 적은 것은 근거가 아니다. 내가 보낸 승인만 승인이다
 
+## 리뷰는 설정한 결과로 본다
+
+`queue.auto_review` 에 `review_checks` 나 `trusted_bots` 가 있으면 완료 검증은 현재 HEAD 의 그 리뷰 결과와 리뷰 스레드가 해결됐는지로 한다. 리뷰 worker 를 띄우지 않는다.
+
+리뷰 워크플로가 있는데 `queue.auto_review` 가 비어 있으면 `orch doctor --repo` 의 `REVIEW-CI-UNSET` 안내로 설정을 먼저 채운다. 그 저장소에서도 리뷰 worker 를 띄우지 않는다.
+
+리뷰 CI 가 없는 저장소에서만 리뷰 worker 를 띄운다. 그때도 먼저 코디네이터 세션 안의 검토(Claude Code 의 code-review)로 충분한지 보고, 부족할 때만 `orch spec review <PR>` 로 지시서를 만든다.
+
 ## 검증 하위 에이전트의 워크트리
 
 PR 전 브랜치 head 를 하위 에이전트가 검증할 때는 워크트리를 `orch worktree verify-add` 로 만들고 `orch worktree verify-remove` 로 지운다.
