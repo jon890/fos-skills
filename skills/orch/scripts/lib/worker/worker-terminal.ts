@@ -1,7 +1,7 @@
 // worker-list 를 페이지 끝까지 읽고 scope 가 all 이 아니면 모든 Run 을 읽는다.
 // hook 은 active 뒤 기억과 terminal show 를 거쳐 LIVE_STATES 를 읽는다. approval 은 released 도 읽으며 지름길을 쓰지 않는다.
 // Run 별 조회는 상태로 고르지 않는다. runAsync 와 기한을 쓰며 실패하면 판정 불가로 돌려준다.
-import { WorkerRunCache, type RunInfo } from './worker-run-cache.ts'
+import { WorkerRunCache, decideProbe, probeFromList, type RunInfo } from './worker-run-cache.ts'
 import { orcaBin, withFull } from '../orca.ts'
 import { runAsync, type RunResult } from '../proc.ts'
 export const ACTIVE_STATE = 'active'
@@ -131,6 +131,21 @@ class Scanner {
     return runs.sort((a, b) => String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? '')))
   }
 
+  // 저장한 목록의 최근 dispatch 와 행 수가 그대로면 그 Run 은 다시 읽지 않는다.
+  // 확인에 실패하거나 빠진 행이 있을 수 있으면 false 라 호출자가 전체를 읽는다.
+  async cacheFresh(run: RunInfo, wanted: ReadonlySet<unknown>): Promise<boolean> {
+    const rows = this.cache.read(run, wanted)
+    if (!rows) return false
+    try {
+      const result = await this.orcaResult(['orchestration', 'worker-list', '--run', run.id, '--limit', '1'])
+      const probe = probeFromList(result, 1)
+      return probe !== null && decideProbe(rows, probe).use === 'cache'
+    } catch (error) {
+      if (error instanceof QueryError && error.timeout) throw error
+      return false
+    }
+  }
+
   // Run 마다 worker-list --run 을 동시 RUN_CONCURRENCY 개까지 부른다. 대상을 모두 찾거나 하나라도 실패하면 바로 돌아온다.
   scanRuns(ids: RunInfo[], wanted: Set<string>, found: Map<string, WorkerHit>): Promise<void> {
     this.runTotal = ids.length
@@ -140,27 +155,42 @@ class Scanner {
       let running = 0
       let settled = false
       const allFound = () => [...wanted].every((h) => found.has(h))
-      const launch = () => {
+      const finish = () => {
         if (settled) return
         if (allFound() || (next >= ids.length && running === 0)) {
           settled = true
           resolve()
-          return
         }
-        while (running < RUN_CONCURRENCY && next < ids.length) {
+      }
+      const launch = () => {
+        if (settled) return
+        while (running < RUN_CONCURRENCY && next < ids.length && !allFound()) {
           const run = ids[next++]
-          if (cache.read(run, wanted) !== null) {
-            this.runsRead++
-            continue
-          }
           running++
-          const rows: Record<string, unknown>[] = []
-          this.scanWorkers(['--run', run.id], wanted, found, () => settled || allFound(), rows).then(
-            () => {
-              running--
-              this.runsRead++
-              if (!settled && !allFound()) cache.remember(run, rows)
-              launch()
+          void this.cacheFresh(run, wanted).then(
+            (fresh) => {
+              if (settled) return
+              if (fresh) {
+                running--
+                this.runsRead++
+                launch()
+                return
+              }
+              const rows: Record<string, unknown>[] = []
+              void this.scanWorkers(['--run', run.id], wanted, found, () => settled || allFound(), rows).then(
+                () => {
+                  if (settled) return
+                  running--
+                  this.runsRead++
+                  if (!allFound()) cache.remember(run, rows)
+                  launch()
+                },
+                (err: unknown) => {
+                  if (settled) return
+                  settled = true
+                  reject(err)
+                },
+              )
             },
             (err: unknown) => {
               if (settled) return
@@ -169,10 +199,7 @@ class Scanner {
             },
           )
         }
-        if (next >= ids.length && running === 0) {
-          settled = true
-          resolve()
-        }
+        finish()
       }
       launch()
     })

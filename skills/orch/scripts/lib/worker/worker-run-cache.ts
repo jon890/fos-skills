@@ -2,12 +2,17 @@
 // run-list 에 완료 상태가 없어 worker-list 의 모든 dispatch 가 completed/failed/abandoned/canceled 이고,
 // working/ready 행이 없으며 updated_at 이 10분 이상 지난 Run 만 저장한다. 갱신 시각이 없으면 저장하지 않는다.
 // run-list 의 updated_at 이 바뀌면 무효다. 같은 시각이어도 현재 살아 있는 터미널 handle 이 행에 있으면 다시 읽는다.
-// 따라서 끝난 Run 의 터미널을 사용자가 넘겨받아도 옛 소유 상태로 닫거나 입력을 허락하지 않는다.
+// Orca 는 새 dispatch 를 만들어도 Run 의 updated_at 을 바꾸지 않는다. 저장분을 쓰기 전에
+// worker-list --limit 1 로 최근 dispatch 와 page.total 을 본다. worker-list 는 새 dispatch 를 먼저 준다.
+// 개수가 같고 그 dispatch 가 저장분에 있을 때만 캐시를 쓴다. 아니면 그 Run 을 새로 읽는다.
+// 따라서 끝난 Run 의 터미널을 사용자가 넘겨받아도 옛 소유 상태로 닫거나 입력을 허락하지 않고,
+// 저장 뒤에 맡은 살아 있는 작업이 목록에서 빠지지 않는다.
 // hook 은 보내려는 handle 을 살아 있는 handle 로 넘긴다. 캐시가 없거나 손상됐으면 정상 조회로 돌아간다.
 
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { isObject } from '../../core/json.ts'
 import { machineDir } from '../machine/machine.ts'
 import { orcaBin } from '../orca.ts'
 
@@ -21,6 +26,67 @@ function settled(rows: Row[]): boolean {
 
 function handles(row: Row): unknown[] {
   return [row.agentTerminalHandle, (row.resource as Row | undefined)?.terminalHandle]
+}
+
+export type WorkerProbe = { workers: readonly Row[]; complete: boolean; total: number | null }
+export type ProbeDecision = { use: 'cache' } | { use: 'page'; rows: Row[] } | { use: 'reread' }
+
+function dispatchIdOf(row: Row): string | null {
+  return typeof row.dispatchId === 'string' && row.dispatchId !== '' ? row.dispatchId : null
+}
+
+// worker-list --run --limit 1 응답. scope 가 flag 가 아니거나 형식이 아니면 null 이다.
+// 한 행만 받았는데 다음 쪽이 없다고 적히지 않았으면 전체를 받은 것으로 보지 않는다.
+export function probeFromList(result: Record<string, unknown>, limit: number): WorkerProbe | null {
+  if (!isObject(result.scope) || result.scope.source !== 'flag' || !Array.isArray(result.workers)) return null
+  const workers: Row[] = []
+  for (const row of result.workers) {
+    if (!isObject(row)) return null
+    workers.push(row)
+  }
+  const page = isObject(result.page) ? result.page : {}
+  const next = page.nextCursor
+  const hasMore = page.hasMore
+  const total = typeof page.total === 'number' && Number.isInteger(page.total) && page.total >= 0 ? page.total : null
+  const noNext = typeof next !== 'string' || next === ''
+  const complete = noNext && hasMore !== true && (hasMore === false || (total !== null && total === workers.length) || workers.length < limit)
+  return { workers, complete, total }
+}
+
+function sameDispatchSet(cached: readonly Row[], workers: readonly Row[]): boolean {
+  const known = new Set<string>()
+  for (const row of cached) {
+    const id = dispatchIdOf(row)
+    if (id === null) return false
+    known.add(id)
+  }
+  const seen = new Set<string>()
+  for (const row of workers) {
+    const id = dispatchIdOf(row)
+    if (id === null) return false
+    seen.add(id)
+  }
+  if (known.size !== seen.size || known.size !== cached.length || seen.size !== workers.length) return false
+  for (const id of seen) if (!known.has(id)) return false
+  return true
+}
+
+// 최근 dispatch 와 행 수가 저장분과 같으면 cache. 응답이 그 Run 의 전체면 page. 아니면 다시 읽는다.
+export function decideProbe(cached: readonly Row[], probe: WorkerProbe): ProbeDecision {
+  if (probe.total !== null && probe.complete && probe.total !== probe.workers.length) return { use: 'reread' }
+  const head = probe.workers[0]
+  const headId = head ? dispatchIdOf(head) : null
+  const headKnown = headId !== null && cached.some((row) => dispatchIdOf(row) === headId)
+  if (probe.total !== null) {
+    const sameSize = probe.total === cached.length
+    const empty = probe.total === 0 && probe.workers.length === 0 && cached.length === 0
+    if (sameSize && (headKnown || empty)) return { use: 'cache' }
+    if (probe.complete) return { use: 'page', rows: [...probe.workers] }
+    return { use: 'reread' }
+  }
+  if (!probe.complete) return headKnown ? { use: 'cache' } : { use: 'reread' }
+  if (sameDispatchSet(cached, probe.workers)) return { use: 'cache' }
+  return { use: 'page', rows: [...probe.workers] }
 }
 
 export class WorkerRunCache {
