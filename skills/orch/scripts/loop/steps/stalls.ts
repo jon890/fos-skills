@@ -6,9 +6,9 @@
 //     저장소에 worker-stalled 핸들러가 있으면 그것이 다시 시도시킬지와 횟수를 정한다(references/hooks.md, ADR-013). 핸들러가 없으면 코어 기본이 돈다:
 //     state=error 멈춤마다 pipeline.stall_error_retries(기본 3, 0 이면 끈다)번까지 `orch worker send` 로 「계속 진행해」 를 보낸다(lib/worker/stall-retry.ts).
 //     상한에 닿았거나 error 가 아닌 멈춤이면 코디네이터에게 알린다.
-//     사용 한도 화면은 stall_ticks 와 무관하게 dispatch 마다 WORKER-LIMITED 알림을 한 번 쓰고 state/limit-stops.jsonl 에 한 줄 남긴다. 터미널 worker 는 사용자에게 계정 전환을 요청한 뒤
-//     `orch worker resume --dispatch <id>` 를 부르고, 바꿀 계정이 없거나 resume 이 실패하면 agent-selection.md 의 한도 복구로 가라고 안내한다.
-//     구조화 worker 는 resume 대상이 아니라 agent-selection.md 의 한도 복구만 안내한다. 루프는 입력하지 않는다.
+//     사용 한도 화면은 stall_ticks 와 무관하게 dispatch 마다 WORKER-LIMITED 알림을 한 번 쓰고 state/limit-stops.jsonl 에 한 줄 남긴다. 알림은 사용자에게 묻지 말고
+//     `orch worker relaunch --dispatch <id>` 로 다음 제공자에 넘긴 뒤 결과만 알리라고 안내한다(사용자 결정 2026-12-18). 쓸 제공자가 없을 때만 사용자에게 알린다.
+//     터미널 worker 와 구조화 worker 의 안내가 같다. 루프는 입력하지 않는다.
 //     멈춤은 error(모델 오류로 멈춘 화면)와 idle(입력란이 빈 화면)이다. pipeline.stall_ticks 가 상태마다 기준 틱 수를 정하고, 0 이면 보지 않는다.
 //     interrupted(사람이 Esc 로 끊은 화면)는 멈춤이 아니다. 사람이 일부러 멈춘 작업을 핸들러가 다시 돌리지 않게 한다.
 //     기본은 error 2, idle 0 이다. idle 은 백그라운드 에이전트를 기다리는 정상 화면과 구분되지 않아 기본으로 끈다.
@@ -126,13 +126,9 @@ async function watchStalls(
       // 사용 한도는 설정과 관계없이 dispatch 생애에 한 번 알린다. 회복한 화면에서도 기록을 유지한다.
       let limitedNotified = previous[dispatch]?.limitedNotified === true
       if (limited && !limitedNotified) {
-        // 터미널 worker 는 계정을 바꾼 뒤 resume 으로 같은 세션을 잇는다. 구조화 worker 는 터미널이 없고, Grok 같은 다른 제공자는 resume 이 받지 않아 resume 대상이 아니다
         const projection = isObject(row.projection) ? row.projection : {}
         const provider = isObject(projection.provider) && typeof projection.provider.id === 'string' ? projection.provider.id.trim() : ''
-        const resumable = !isStructured(terminal, row.startOptions) && (!provider || provider === 'claude' || provider === 'codex')
-        const text = !resumable
-          ? `사용 한도 ${dispatch} ${terminal}: references/agent-selection.md 의 「사용 한도에 걸렸을 때」에 따라 제공자나 모델을 바꿔 이어받는다`
-          : `사용 한도 ${dispatch} ${terminal}: 사용자에게 계정 전환을 요청하고, 바꾼 뒤 ${orchWord()} worker resume --dispatch ${shQuote(dispatch)}. resume 이 실패하면 출력의 NEXT 를 먼저 따르고, 바꿀 계정이 없거나 그래도 안 되면 references/agent-selection.md 의 「사용 한도에 걸렸을 때」`
+        const text = `사용 한도 ${dispatch} ${terminal}: 사용자에게 묻지 않고 지시서에 재개 절을 쓴 뒤 ${orchWord()} worker relaunch --dispatch ${shQuote(dispatch)} 로 다음 제공자에 넘기고 결과만 알린다. 쓸 제공자가 없다고 거부할 때만 사용자에게 알린다. 절차는 references/agent-selection.md 의 「사용 한도에 걸렸을 때」`
         try {
           sendNotice('WORKER-LIMITED', null, text, run)
           limitedNotified = true

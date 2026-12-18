@@ -253,7 +253,7 @@ test('살아 있는 dispatch 의 화면이 사용 한도 안내면 LIMITED 와 �
   const out = r.stdout.split('\n')
   const at = out.indexOf(`LIMITED term_live dispatch=ctx_live task=task_live run=run_a branch=feat/old`)
   assert.ok(at >= 0, r.stdout)
-  assert.equal(out[at + 1], `  ${orchWord(PATH)} worker resume --dispatch ctx_live`)
+  assert.equal(out[at + 1], `  ${orchWord(PATH)} worker relaunch --dispatch ctx_live`)
   assert.ok(!out[at + 2]?.startsWith('  '), '들여 쓴 명령 줄은 하나다')
   // 한도 안내가 없거나 작업 중이면 내지 않는다
   for (const tail of [
@@ -294,7 +294,7 @@ test('Grok worker 가 주간 한도 화면에서 멈추면 resume 대신 제공�
   const out = r.stdout.split('\n')
   const at = out.indexOf(`LIMITED term_live dispatch=ctx_live task=task_live run=run_a branch=feat/old`)
   assert.ok(at >= 0, r.stdout)
-  assert.equal(out[at + 1], `  ${orchWord(PATH)} worker relaunch --dispatch ctx_live -- --agent <에이전트> --model <모델> --effort <effort>`)
+  assert.equal(out[at + 1], `  ${orchWord(PATH)} worker relaunch --dispatch ctx_live`)
 })
 test('Task 가 ready 이고 마지막 dispatch 가 failed 면 RESTART 와 --retry-of 없는 명령을 낸다', async () => {
   const failed = {

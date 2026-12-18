@@ -1,0 +1,3 @@
+- Codex 크레딧 소진처럼 풀리는 시각을 모르는 한도도 소진으로 보고 다음 제공자로 띄워요. 정상 한도가 다시 보이거나 `orch worker limit-clear codex` 를 부르면 풀려요.
+- 한도가 바닥나면 Codex, Grok, Claude 순으로 이어서 보고, 건너뛴 모델마다 이유를 `LAUNCH-EFFECTIVE` 에 남겨요.
+- 실행 중에 한도에 걸리면 계정 전환을 묻지 않아요. `orch worker relaunch --dispatch <id>` 만 부르면 다음 제공자로 다시 띄워요.

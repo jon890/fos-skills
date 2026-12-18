@@ -1,9 +1,12 @@
 // 사용 한도에 걸린 worker 를 같은 워크트리와 지시서로 다른 에이전트나 모델로 다시 띄운다.
-// 사용법: relaunch-worker.ts --dispatch ID --run ID [--repo DIR] [--dirty-ack REASON] [--working-ack REASON] [--lint-ack REASON] [--watch SEC] [--not-main REASON] -- WORKER_ARGS...
-//         (진입점: orch worker relaunch --dispatch <id> -- <worker 인자>)
+// 사용법: relaunch-worker.ts --dispatch ID --run ID [--repo DIR] [--limited] [--dirty-ack REASON] [--working-ack REASON] [--lint-ack REASON] [--watch SEC] [--not-main REASON] [-- WORKER_ARGS...]
+//         (진입점: orch worker relaunch --dispatch <id> [-- <worker 인자>])
 //
-// 같은 제공자로 앞 세션을 이어 갈 수 있으면 `orch worker resume` 을 먼저 쓴다(references/agent-selection.md 「사용 한도에 걸렸을 때」).
-// 이 명령은 제공자나 모델을 바꿔 새 worker 로 이어받을 때다. 새 worker 는 앞 대화를 모르므로 지시서의 재개 절은 코디네이터가 쓴다.
+// 한도에 걸리면 사용자에게 묻지 않고 이 명령을 먼저 쓴다(사용자 결정 2026-12-18, references/agent-selection.md 「사용 한도에 걸렸을 때」).
+// 새 worker 는 앞 대화를 모르므로 지시서의 재개 절은 코디네이터가 쓴다.
+// WORKER_ARGS 에 --agent, --model, --effort 가 없으면 지시서의 조합에서 시작하고, 옛 worker 가 한도에 걸렸으면 그 제공자를 건너뛰어 다음 제공자로 띄운다
+// (launch-worker 의 --limited-provider). 지시서는 고치지 않는다. 조합을 직접 주면 그 조합으로 띄우고 제공자를 건너뛰지 않는다.
+//     --limited  옛 worker 가 한도에 걸렸다고 알린다. 화면이나 루프의 한도 기록으로 확인한 것과 같게 본다. 실패 뒤의 NEXT 가 이 값을 이어 준다
 //
 // 차례. 1~6 은 아무것도 바꾸지 않는다. 하나라도 걸리면 옛 worker 를 건드리지 않고 멈춘다.
 //     잠금: 1 에서 저장소를 안 뒤 dispatch 하나에 실행 하나만 돌게 잠근다(lib/launch/relaunch-hold.ts 의 lockRelaunch). 다른 실행이 살아 있으면 RELAUNCH-REFUSED 다
@@ -63,17 +66,20 @@ import { limitedScreen, structuredScreen, isStructured } from '../lib/worker/ses
 import { screenLines } from '../core/screen.ts'
 import { selectionsOf } from '../lib/spec/spec.ts'
 import { readSpecFrontmatter, specDiagnostics } from '../lib/spec/spec-frontmatter.ts'
-import { leftTerminals, selectionReject, uncommitted } from './launch-worker.ts'
+import { fillSelectionDefaults, leftTerminals, selectionReject, uncommitted } from './launch-worker.ts'
+import { limitedDispatches } from '../lib/worker/worker-limited.ts'
 
 type Json = Record<string, unknown>
 
-const USAGE = '사용법: relaunch-worker.ts --dispatch ID --run ID [--repo DIR] [--dirty-ack REASON] [--working-ack REASON] [--lint-ack REASON] [--watch SEC] [--not-main REASON] -- WORKER_ARGS...'
+const USAGE =
+  '사용법: relaunch-worker.ts --dispatch ID --run ID [--repo DIR] [--limited] [--dirty-ack REASON] [--working-ack REASON] [--lint-ack REASON] [--watch SEC] [--not-main REASON] [-- WORKER_ARGS...]'
 // 자식 launch-worker 는 워크트리 대기, worker-start, --watch 를 모두 기다린다. --watch 초에 이만큼 더 준다
 const LAUNCH_MS = 900_000
 const SHOWN = 50
 const SCREEN_SHOWN = 8
 const SHELL_WAIT_MS = 2000
 const SHELL_POLL_MS = 500
+const LIMIT_PROVIDERS = new Set(['claude', 'codex', 'grok'])
 const TASK_STARTABLE = new Set(['ready', 'failed', 'blocked'])
 
 class Refused extends Error {
@@ -122,6 +128,8 @@ type Target = {
   spec: string
   shown: Json
   previous: { agent: string | null; model: string | null; effort: string | null; spec: string | null }
+  // 옛 worker 를 실제로 띄운 제공자
+  provider: string | null
 }
 
 // 차례 1~4. 막으면 Refused 를 던진다
@@ -168,11 +176,14 @@ function target(dispatch: string, run: string, repoArg: string | null): Target {
     spec,
     shown,
     previous: { agent: requested.agent ?? null, model: requested.model ?? null, effort: requested.effort ?? null, spec: recorded.spec ?? null },
+    provider: recorded.effective?.agent ?? recorded.agent ?? null,
   }
 }
 
 // 차례 5. 고칠 줄을 내고 멈춰야 하면 Refused 대신 RELAUNCH-FIX 줄 목록을 돌려준다. 다른 선택 문제는 Refused 다
-function selectionCheck(t: Target, passthru: string[]): string[] {
+function selectionCheck(t: Target, given: string[]): string[] {
+  const passthru = [...given]
+  fillSelectionDefaults(t.spec, passthru)
   const agent = passValue(passthru, '--agent')
   const model = passValue(passthru, '--model')
   const effort = passValue(passthru, '--effort')
@@ -201,21 +212,34 @@ function selectionCheck(t: Target, passthru: string[]): string[] {
   ]
 }
 
-// 차례 4-1. 살아 있는 dispatch 가 사용 한도 화면에서 멈춰 있는지. 아니면 Refused(--working-ack 이 있으면 통과)
-function limitCheck(t: Target, workingAck: string | null): void {
-  if (!LIVE_DISPATCH.has(t.status) || workingAck !== null) return
+const SELECTION_OPTIONS = ['--agent', '--model', '--effort']
+const choosesWorker = (passthru: string[]) => SELECTION_OPTIONS.some((name) => passthru.includes(name))
+
+// 루프가 이 dispatch 의 한도를 기록했는지(lib/worker/worker-limited.ts). 읽지 못하면 기록이 없는 것으로 본다
+function limitRecorded(t: Target): boolean {
+  try {
+    return limitedDispatches(t.run, Date.now()).has(t.dispatch)
+  } catch {
+    return false
+  }
+}
+
+// 차례 4-1. 옛 worker 가 한도에 걸렸는지 돌려준다. 살아 있는 dispatch 가 사용 한도 화면에서 멈춰 있지 않으면 Refused(--working-ack 이 있으면 통과)
+function limitCheck(t: Target, workingAck: string | null): boolean {
+  if (!LIVE_DISPATCH.has(t.status) || workingAck !== null) return limitRecorded(t)
   const ack = '일부러 바꾸는 것이면 --working-ack <이유> 를 준다'
   const startOptions = objectOr(t.shown.worker).startOptions
   if (t.terminal && isStructured(t.terminal, startOptions)) {
     const seen = structuredScreen(t.shown)
     if (!seen.limited) throw new Refused(`살아 있는 구조화 worker 가 사용 한도로 멈추지 않았다(정상 작업 중일 수 있다). ${ack}`, seen.lines.slice(-SCREEN_SHOWN))
-    return
+    return true
   }
   if (!t.terminal) throw new Refused(`살아 있는 dispatch 의 터미널을 몰라 사용 한도 화면인지 볼 수 없다. ${ack}`)
   const read = orcaJson<Json>(['terminal', 'read', '--terminal', t.terminal, '--screen', '--limit', '40'])
   if (!read.ok) throw new Refused(`옛 터미널 ${t.terminal} 의 화면을 읽지 못해 사용 한도인지 볼 수 없다: ${read.error}. ${ack}`)
   const lines = screenLines(read.data)
   if (!limitedScreen(lines)) throw new Refused(`살아 있는 dispatch 가 사용 한도 화면에서 멈춰 있지 않다(정상 작업 중일 수 있다). ${ack}`, lines.filter((l) => l.trim()).slice(-SCREEN_SHOWN))
+  return true
 }
 
 // 차례 8 의 빈 셸 닫기. before 는 옛 터미널을 닫기 전 목록의 handle 이다. 닫지 못한 handle 을 돌려준다
@@ -257,6 +281,7 @@ type Args = {
   dispatch: string
   run: string
   repo: string | null
+  limited: boolean
   dirtyAck: string | null
   workingAck: string | null
   lintAck: string | null
@@ -273,6 +298,7 @@ function parse(argv: string[]): Args | 'help' | string {
     dispatch: { type: 'string' },
     run: { type: 'string' },
     repo: { type: 'string' },
+    limited: { type: 'boolean', default: false },
     'dirty-ack': { type: 'string' },
     'working-ack': { type: 'string' },
     'lint-ack': { type: 'string' },
@@ -289,7 +315,8 @@ function parse(argv: string[]): Args | 'help' | string {
   if (!values.dispatch) return '--dispatch 가 필요하다'
   if (!/^[\w.-]+$/.test(values.dispatch) || values.dispatch.startsWith('.')) return `dispatch id 형식이 아니다: ${values.dispatch}`
   if (!values.run) return '--run 이 필요하다. 코디네이터 터미널에서 orch worker relaunch 로 부른다'
-  if (!passValue(passthru, '--agent') || !passValue(passthru, '--model')) return '-- 뒤에 새 worker 의 --agent 와 --model 을 준다'
+  if (choosesWorker(passthru) && (!passValue(passthru, '--agent') || !passValue(passthru, '--model')))
+    return '조합을 직접 고르면 -- 뒤에 --agent 와 --model 을 함께 준다. 모두 빼면 다음 제공자로 띄운다'
   for (const name of ['--terminal', '--task', '--retry-of', '--worktree', '--spec']) {
     if (passthru.includes(name)) return `${name} 는 relaunch 가 정한다. -- 뒤에 주지 않는다`
   }
@@ -300,6 +327,7 @@ function parse(argv: string[]): Args | 'help' | string {
     dispatch: values.dispatch,
     run: values.run,
     repo: values.repo ?? null,
+    limited: values.limited,
     dirtyAck: ack('dirty-ack'),
     workingAck: ack('working-ack'),
     lintAck: ack('lint-ack'),
@@ -313,12 +341,13 @@ function parse(argv: string[]): Args | 'help' | string {
 function again(a: Args): string {
   const parts = [orchWord(), 'worker', 'relaunch', '--dispatch', a.dispatch]
   if (a.repo) parts.push('--repo', a.repo)
+  if (a.limited && !choosesWorker(a.passthru)) parts.push('--limited')
   if (a.dirtyAck) parts.push('--dirty-ack', a.dirtyAck)
   if (a.workingAck) parts.push('--working-ack', a.workingAck)
   if (a.lintAck) parts.push('--lint-ack', a.lintAck)
   if (a.watch !== null) parts.push('--watch', a.watch)
   if (a.notMain !== undefined) parts.push('--not-main', a.notMain)
-  return [...parts.map((p, i) => (i === 0 ? p : shQuote(p))), '--', ...a.passthru.map(shQuote)].join(' ')
+  return [...parts.map((p, i) => (i === 0 ? p : shQuote(p))), ...(a.passthru.length ? ['--', ...a.passthru.map(shQuote)] : [])].join(' ')
 }
 
 export async function main(argv: string[], execute: typeof runAsync = runAsync): Promise<number> {
@@ -357,6 +386,7 @@ function refused(e: unknown): number {
 function childArgs(a: Args, t: Target, retry: boolean): string[] {
   const args = ['--spec', t.spec, '--repo', t.repo, '--task', t.task, ...(retry ? ['--retry-of', t.dispatch] : []), '--run', t.run]
   if (a.lintAck) args.push('--lint-ack', a.lintAck)
+  if (a.limited && t.provider && LIMIT_PROVIDERS.has(t.provider) && !choosesWorker(a.passthru)) args.push('--limited-provider', t.provider)
   if (a.notMain !== undefined) args.push('--not-main', a.notMain)
   return args
 }
@@ -366,12 +396,13 @@ function relay(result: { stdout: string; stderr: string }): void {
   if (result.stderr) process.stderr.write(result.stderr.endsWith('\n') ? result.stderr : `${result.stderr}\n`)
 }
 
-async function relaunch(a: Args, t: Target, execute: typeof runAsync): Promise<number> {
+async function relaunch(given: Args, t: Target, execute: typeof runAsync): Promise<number> {
+  let a = given
   const launcher = process.env.LAUNCH_WORKER || scriptPath('launch-worker')
   const env = shortEnv()
   try {
     out(`RELAUNCH-TARGET ${t.dispatch} task=${t.task} status=${t.status} worktree=${t.worktree} spec=${t.spec}`)
-    limitCheck(t, a.workingAck)
+    a = { ...a, limited: limitCheck(t, a.workingAck) || a.limited }
     if (a.workingAck !== null && LIVE_DISPATCH.has(t.status)) out(`working-ack: ${a.workingAck}`)
     const fix = selectionCheck(t, a.passthru)
     if (fix.length) {
@@ -398,8 +429,9 @@ async function relaunch(a: Args, t: Target, execute: typeof runAsync): Promise<n
     })
     if (pre.code !== 0 || !/^PREFLIGHT-OK$/m.test(pre.stdout)) {
       relay(pre)
-      const modelRefusal = /^(?:거부:|REFUSED) (MODEL-(?:UNAVAILABLE|OUTDATED).*|EFFORT-UNAVAILABLE.*|같은 등급에서 사용 한도가 남은 모델이 없다)$/m.exec(pre.stdout + '\n' + pre.stderr)
+      const modelRefusal = /^(?:거부:|REFUSED) (MODEL-(?:UNAVAILABLE|OUTDATED).*|EFFORT-UNAVAILABLE.*)$/m.exec(pre.stdout + '\n' + pre.stderr)
       if (modelRefusal) throw new Refused(modelRefusal[1])
+      if (/^USAGE-LIMIT /m.test(pre.stdout)) throw new Refused('사용 한도가 남은 제공자가 없다. 위 한도와 풀리는 시각을 사용자에게 알린다')
       throw new Refused(`launch-worker 의 띄우기 전 검사가 종료 코드 ${pre.code} 로 멈췄다. 위 거부를 고친 뒤 같은 명령을 다시 부른다`)
     }
   } catch (e) {
