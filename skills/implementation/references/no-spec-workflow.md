@@ -9,21 +9,21 @@
 - 코드가 `docs/` 에 적힌 결정과 어긋나지 않아야 한다.
 - 남기는 코드와 문서가 계획서를 번호로 가리키지 않아야 한다. 계획 수명은 [공통 규칙](../../plan/references/plan-lifecycle.md)을 따른다.
 
-team-lead 가 아래 팀원을 부른다. 각자의 판정 기준은 자기 문서가 소유한다.
+team-lead 가 아래 팀원을 부른다. 검토 팀원의 판정 기준은 에이전트 파일이 가지고, executor 는 `references/role-executor.md` 가 가진다.
 
 | 팀원 | 시점 | 검사 대상 | 판정 | 기준 |
 | --- | --- | --- | --- | --- |
-| **critic** | 구현 전 한 번 | plan 의 모든 phase | `APPROVE` / `REVISE` | `references/role-critic.md` |
+| **critic** | 구현 전 한 번 | plan 의 모든 phase | `APPROVE` / `REVISE` | `agents/critic.md` |
 | **executor** | phase 마다 | 배정받은 phase 하나 | 완료 보고 | `references/role-executor.md` |
-| **code-reviewer** | 모든 phase 뒤 한 번 | 누적 diff 와 `tasks/` | `PASS` / `FIX_NEEDED` | `references/role-code-reviewer.md` |
-| **docs-verifier** | 모든 phase 뒤 한 번 | 누적 diff 와 `docs/` | `PASS` / `UPDATE_NEEDED` / `VIOLATION` | `references/role-docs-verifier.md` |
+| **code-reviewer** | 모든 phase 뒤 한 번 | 누적 diff 와 `tasks/` | `PASS` / `FIX_NEEDED` | `agents/code-reviewer.md` |
+| **docs-verifier** | 모든 phase 뒤 한 번 | 누적 diff 와 `docs/` | `PASS` / `UPDATE_NEEDED` / `VIOLATION` | `agents/verifier.md` |
 
 **team-lead 는 조율, phase 단위 커밋, 검토 결과의 분류, PR 생성을 한다.**
 하위 에이전트가 있으면 구현과 검토를 규모와 무관하게 팀원에게 맡긴다. 없으면 [team-spawn 의 대응표](team-spawn.md)를 따른다.
 
 검토 팀원의 에이전트 타입은 [위임 계약](team-spawn.md)의 검토 에이전트 타입 절을 따른다.
 오버레이가 다른 타입을 적었으면 그 타입을 쓴다.
-역할 계약 문서가 판정과 회신 형식을 소유한다. 에이전트 정의가 그 문서를 대신하지 않는다.
+검토 팀원의 판정과 회신 형식은 에이전트 파일 본문이 가진다. executor 는 [executor 계약](role-executor.md)을 따른다.
 
 ## 레포 설정
 
@@ -50,9 +50,9 @@ team-lead 가 아래 팀원을 부른다. 각자의 판정 기준은 자기 문�
 | --- | --- | --- | --- |
 | 1 | 재실행 확인 | `plan_precheck.ts` 종료 코드 0, 또는 발견 사항에 대한 사용자 확정 | `scripts/plan_precheck.ts` |
 | 2 | 작업 공간 준비 | 작업 공간이 plan 브랜치 위에 있고, main 워킹 디렉터리와 분리됐고, 팀원에게 줄 절대경로가 있다 | 오버레이 |
-| 3 | 계획 검토 | critic 이 `APPROVE` 와 phase 별 실행 형태를 함께 회신했다 | `references/role-critic.md` |
+| 3 | 계획 검토 | critic 이 `APPROVE` 와 phase 별 실행 형태를 함께 회신했다 | `agents/critic.md` |
 | 4 | phase 구현 | 모든 phase 가 커밋됐다. executor 는 리뷰 판정까지 남겨 둔다 | `references/role-executor.md`, `references/executor-routing.md` |
-| 5 | 코드 리뷰와 문서 정합성 검토 | code-reviewer 와 docs-verifier 가 둘 다 `PASS` 다 | `references/role-code-reviewer.md`, `references/role-docs-verifier.md` |
+| 5 | 코드 리뷰와 문서 정합성 검토 | code-reviewer 와 docs-verifier 가 둘 다 `PASS` 다 | `agents/code-reviewer.md`, `agents/verifier.md` |
 | 6 | 통합 검증과 PR | 기준 브랜치가 반영된 상태에서 통합 검증이 통과했고, `PR 전` 원격 검증의 결과와 나머지 원격 검증 목록이 PR 본문에 있고, 계획 수명 규칙에 맞춘 PR 이 있고, `pr_mergeable.ts` 가 0 으로 끝났고, 팀원이 남지 않았다 | `references/step-finish.md` |
 
 task 없이 리뷰만 도는 경로는 아래 「task 없이 리뷰부터 도는 경로」 의 표를 따른다.
@@ -241,7 +241,7 @@ PR 이 둘 이상이거나 세션 재시작, 계정 전환을 넘길 수 있는 
 | 단계 | 이름 | 통과 조건 | reference |
 | --- | --- | --- | --- |
 | 1 | 작업 공간 확인 | 위 2단계의 요구를 채운 작업 공간에 구현이 커밋돼 있다 | 오버레이 |
-| 2 | 코드 리뷰와 문서 정합성 검토 | code-reviewer 와 docs-verifier 가 둘 다 `PASS` 다 | `references/role-code-reviewer.md`, `references/role-docs-verifier.md` |
+| 2 | 코드 리뷰와 문서 정합성 검토 | code-reviewer 와 docs-verifier 가 둘 다 `PASS` 다 | `agents/code-reviewer.md`, `agents/verifier.md` |
 | 3 | 통합 검증과 PR | 위 6단계의 통과 조건에서 계획서 삭제 커밋을 뺀 것을 채웠다 | `references/step-finish.md` |
 
 - 재실행 확인, 계획 검토, phase 구현(위 1, 3, 4단계)은 돌지 않는다. 계획서가 없어 `plan_precheck.ts` 와 `verify_task.ts` 가 볼 것이 없다.

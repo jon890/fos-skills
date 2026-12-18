@@ -16,7 +16,7 @@ metadata:
 | --- | --- | --- | --- |
 | 1 | 입력 확인 | 입력 커밋과 실제 HEAD 가 같고 미커밋 변경이 없다. 이번 PR 의 `requirements` 를 적었다 | |
 | 2 | 검증 계획 대조 | index 의 verification_plan 이 스펙·설계·이번 PR 범위와 대조됐고 누락 사례는 보완됐다 | [`verification-plan.md`](../plan/templates/verification-plan.md) |
-| 3 | 독립 검토 | 구현자가 아닌 검토자의 코드·문서 검토 결과가 있다(코드 리뷰를 PR 자동 리뷰에 맡겼으면 그렇게 적었다) | [`role-code-reviewer.md`](../implementation/references/role-code-reviewer.md), [`role-docs-verifier.md`](../implementation/references/role-docs-verifier.md) |
+| 3 | 독립 검토 | 구현자가 아닌 검토자의 코드·문서 검토 결과가 있다(코드 리뷰를 PR 자동 리뷰에 맡겼으면 그렇게 적었다) | [위임 계약](../implementation/references/team-spawn.md) |
 | 4 | 실행 검증 | 요구사항마다 정한 경계에서 테스트 방법을 실행했다. 탐색 QA 를 골랐다면 경로별 결과가 있다 | [탐색 QA](references/exploratory-qa.md) (선택) |
 | 5 | 증거 기록 | 요구사항별로 기대값, 실제값, 명령·환경·검증 커밋이 기록됐다 | [`verification-result.md`](templates/verification-result.md) |
 | 6 | 반환 판정 | 완료를 막는 결함마다 돌려보낼 단계가 정해졌다 | |
@@ -39,11 +39,10 @@ metadata:
    필수 사례 누락·개발 테스트만으로 관측하지 못하는 효과·실행 환경·선행 조건을 확인한다.
    기존 요구사항을 확인하는 누락 사례는 검증 계획에 보완하고 영향받는 계획 검토를 갱신한다. 기대 동작이 불분명하면 spec/technical-design 으로 반환한다.
    구현자의 검증 목록을 그대로 통과 기준으로 삼지 않는다. 기존 계획에 표가 없으면 구현 전에 받은 인수 조건에서 같은 형식의 검증 계획을 먼저 복원한다.
-3. [위임 계약](../implementation/references/team-spawn.md)에 따라 구현자가 아닌 검토자에게
-   [코드 검토](../implementation/references/role-code-reviewer.md)와 [문서 정합성](../implementation/references/role-docs-verifier.md)을 맡긴다.
+3. [위임 계약](../implementation/references/team-spawn.md)에 따라 구현자가 아닌 검토자에게 코드 검토와 문서 정합성을 맡긴다.
    코드 검토 타입은 이 스킬을 제공한 플러그인 이름에 `:code-reviewer` 를 붙인 값이고, 문서 정합성 타입은 같은 방식으로 `:verifier` 를 붙인 값이다. 그 에이전트가 없으면 위임 계약의 대체 경로를 쓴다.
    스펙·설계와 plan 을 함께 넘기고 구현자의 정당화나 예상 판정은 주지 않는다.
-   **별도로 띄운 검증 worker 처럼 구현과 다른 세션에서 verify 를 돌리면 그 세션이 독립 검토자다.** 하위 에이전트를 띄우지 않고 두 역할 계약대로 직접 검토한다. 보고의 코드와 문서 검토 칸에는 "검증 세션이 직접 검토" 로 적는다.
+   **별도로 띄운 검증 worker 처럼 구현과 다른 세션에서 verify 를 돌리면 그 세션이 독립 검토자다.** 하위 에이전트를 띄우지 않고, 두 에이전트 파일에서 머리말을 뺀 본문대로 직접 검토한다. 파일은 위임 계약의 대체 경로와 같은 순서로 찾는다. 보고의 코드와 문서 검토 칸에는 "검증 세션이 직접 검토" 로 적는다.
    **오버레이가 코드 리뷰를 PR 자동 리뷰에 맡긴다고 정하면**(예: `코드 리뷰: PR 자동 리뷰` 한 줄) 코드 검토자를 띄우지 않고 문서 정합성만 맡긴다. 같은 diff 를 두 번 리뷰하지 않으려는 것이다.
    이때 코드 리뷰 결과는 PR 자동 리뷰의 판정이 대신하고, verify 보고의 「코드·문서 검토」 에 「코드: PR 자동 리뷰에 맡김」 으로 적는다.
    실행 인수 검증과 문서 검토를 마치면 `완료: PR 전 인수 검증 | 독립 코드 리뷰 대기` 로 docs-consolidate 에 넘길 수 있다.

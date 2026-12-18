@@ -25,7 +25,7 @@
 | 경로 | 책임 |
 | --- | --- |
 | `.claude-plugin/`, `.codex-plugin/` | 저장소 루트를 배포하는 하네스별 매니페스트 |
-| `agents/` | Claude Code 검토 에이전트. 도구 제한과 역할 계약 파일의 위치를 적는다 |
+| `agents/` | Claude Code 검토 에이전트. 도구 제한과 목표, 판정, 회신 형식을 파일 본문에 둔다. 타입이 없으면 머리말을 뺀 본문을 일반 하위 에이전트에 넘긴다 |
 | `skills/<이름>/` | 설치 스킬과 그 스킬의 references, templates, scripts, hooks, tests |
 | `export-only-skills/<이름>/` | 팀 내보내기 원본. 플러그인 스킬로도 등록한다 |
 | `extensions/work-board/` | 보드 확장 기능과 그 전용 훅, 명령, 테스트 |

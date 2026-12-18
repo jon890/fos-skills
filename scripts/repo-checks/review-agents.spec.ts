@@ -1,7 +1,7 @@
 // 읽기 전용 검토 에이전트가 매니페스트에 등록되고, 검토를 맡기는 스킬이 그 타입을 적는지 본다.
 
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 
@@ -10,12 +10,7 @@ const PLUGIN = join(ROOT, '.claude-plugin/plugin.json')
 const CODEX = join(ROOT, '.codex-plugin/plugin.json')
 
 const AGENTS = ['./agents/code-reviewer.md', './agents/critic.md', './agents/verifier.md']
-
-const CONTRACTS: Record<string, string> = {
-  critic: 'skills/implementation/references/role-critic.md',
-  'code-reviewer': 'skills/implementation/references/role-code-reviewer.md',
-  verifier: 'skills/implementation/references/role-docs-verifier.md',
-}
+const ROLE_FILES = ['role-critic.md', 'role-code-reviewer.md', 'role-docs-verifier.md']
 
 function read(path: string): string {
   return readFileSync(join(ROOT, path), 'utf8')
@@ -36,8 +31,15 @@ describe('읽기 전용 검토 에이전트', () => {
       assert.match(text, new RegExp(`^name: ${name}$`, 'm'), rel)
       assert.match(text, /^tools: Read, Grep, Glob, Bash$/m, rel)
       assert.match(text, /^disallowedTools: Write, Edit$/m, rel)
-      assert.match(text, new RegExp(CONTRACTS[name].replaceAll('.', '\\.')), rel)
-      assert.equal(text.includes('## 회신 형식'), false, rel)
+      assert.equal(text.includes('## 회신 형식'), true, rel)
+      for (const roleFile of ROLE_FILES) assert.equal(text.includes(roleFile), false, `${rel} ${roleFile}`)
+    }
+  })
+
+  test('검토 역할 본문은 에이전트 파일에만 있고 executor 계약은 남는다', () => {
+    assert.equal(existsSync(join(ROOT, 'skills/implementation/references/role-executor.md')), true)
+    for (const name of ROLE_FILES) {
+      assert.equal(existsSync(join(ROOT, 'skills/implementation/references', name)), false, name)
     }
   })
 
@@ -76,5 +78,10 @@ describe('읽기 전용 검토 에이전트', () => {
     assert.match(workflow, /`:verifier`/)
     assert.equal(workflow.includes('역할에 맞는 것'), false)
     assert.match(read('skills/implementation/SKILL.md'), /oh-my-claudecode:executor/)
+    const refs = [...files, 'skills/verify/SKILL.md', 'skills/plan/references/monorepo.md', 'skills/implementation/references/team-spawn.md']
+    for (const rel of refs) {
+      const text = read(rel)
+      for (const name of ROLE_FILES) assert.equal(text.includes(name), false, `${rel} ${name}`)
+    }
   })
 })
