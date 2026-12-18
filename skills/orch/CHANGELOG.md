@@ -1,5 +1,11 @@
 # CHANGELOG: orch
 
+## 0.145.0 (2026-12-18)
+
+- 끝나지 않은 wait 단계가 있으면 머지 반영과 `orch board set <항목> done` 이 항목을 done 으로 바꾸지 않아요.
+- 이미 반영한 머지는 다시 연 수동 단계를 끝내지 않고, 남은 단계가 없을 때만 항목을 완료해요.
+- 호환성: 끝나지 않은 wait 단계가 남은 항목은 `orch board set <항목> done --reason "<이유>"` 로만 완료해요. 이유는 done-reason 칸에 남아요.
+
 ## 0.144.1 (2026-12-18)
 
 - `review_checks`나 믿는 봇이 있으면 `orch spec review <PR>`는 지시서 없이 리뷰 CI나 봇 이름을 보여 주고, 리뷰 워크플로만 있으면 `orch doctor --repo`가 고칠 명령을 알려요.
