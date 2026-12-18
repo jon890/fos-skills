@@ -18,6 +18,7 @@ import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
 import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
 import { evalNodeBin, isNodeBin } from '../../../../modules/testkit/inproc-bin.ts'
 import { cleanupDoctorTemp } from '../../tests/fixtures/doctor-temp-cleanup.ts'
+import { BOT_SETTING } from '../../tests/fixtures/codex-review.ts'
 import { FAKE_CODEX_HOOKS_BODY } from '../../tests/fixtures/fake-codex-hooks.ts'
 import { memoryCalls, withMemorySpec, writeMemorySpec } from '../../tests/fixtures/github-spec.ts'
 import type { MemoryCall } from '../../tests/fixtures/github-spec.ts'
@@ -1013,6 +1014,58 @@ describe('저장소 판정', () => {
     const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.equal(r.stdout, 'OK-SCRIPTS 0\n')
+  })
+
+  const reviewYaml = 'name: review\njobs:\n  claude-review:\n    runs-on: x\n    steps:\n      - uses: anthropics/claude-code-action@v1\n'
+
+  function trackWorkflow(name: string, body: string): void {
+    git('-C', tmp, 'init', '-q')
+    const rel = `.github/workflows/${name}`
+    write(join(tmp, rel), body)
+    git('-C', tmp, 'add', rel)
+  }
+
+  function reviewCiLines(stdout: string): string[] {
+    return stdout.split('\n').filter((line) => line.startsWith('REVIEW-CI-UNSET'))
+  }
+
+  test('리뷰 워크플로가 있는데 queue.auto_review 가 비어 있으면 REVIEW-CI-UNSET 한 줄과 고칠 명령을 내고 종료 코드는 0 이다', async () => {
+    trackWorkflow('claude-review.yml', reviewYaml)
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.deepEqual(reviewCiLines(r.stdout), [
+      `REVIEW-CI-UNSET .github/workflows/claude-review.yml 리뷰 워크플로가 있는데 queue.auto_review 가 비어 있다. 고칠 명령: ${WORD} init 또는 ${WORD} config set queue.auto_review --json '{"review_checks":["claude-review"]}'`,
+    ])
+  })
+
+  test('같은 리뷰 워크플로에 review_checks 가 있으면 REVIEW-CI-UNSET 을 내지 않는다', async () => {
+    trackWorkflow('claude-review.yml', reviewYaml)
+    write(join(tmp, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { review_checks: ['claude-review'] } } }))
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.deepEqual(reviewCiLines(r.stdout), [])
+  })
+
+  test('리뷰가 아닌 워크플로만 있으면 REVIEW-CI-UNSET 을 내지 않는다', async () => {
+    trackWorkflow('ci.yml', 'name: ci\njobs:\n  test:\n    runs-on: x\n    steps:\n      - run: echo ok\n')
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.deepEqual(reviewCiLines(r.stdout), [])
+  })
+
+  test('믿는 봇만 있어도 리뷰 워크플로가 있으면 REVIEW-CI-UNSET 을 내지 않는다', async () => {
+    trackWorkflow('claude-review.yml', reviewYaml)
+    write(join(tmp, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { trusted_bots: [BOT_SETTING] } } }))
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.deepEqual(reviewCiLines(r.stdout), [])
+  })
+
+  test('리뷰 워크플로에 체크 이름이 없으면 고칠 명령은 orch init 만 보여 준다', async () => {
+    trackWorkflow('pr-review.yml', 'name: ci\non: push\n')
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.deepEqual(reviewCiLines(r.stdout), [`REVIEW-CI-UNSET .github/workflows/pr-review.yml 리뷰 워크플로가 있는데 queue.auto_review 가 비어 있다. 고칠 명령: ${WORD} init`])
   })
 
   test('지운 inbox 절이 남아 있으면 INVALID-CONFIG 로 config unset inbox 를 안내하고 종료 코드 1 이다', async () => {

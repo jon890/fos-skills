@@ -246,9 +246,9 @@ orch spec lint --check-overlay "$SPECS_DIR"/spec-a.md "$SPECS_DIR"/spec-b.md
 시작 명령이 그 커밋에 검증 워크트리를 둔다. SHA를 생략한 PR 전 검증은 대상 브랜치 끝을 확인한다. 옛 지시서는 `worker 역할: 검증`과 `리뷰 PR:` 또는 `보드 항목 id:`, `검증 대상:` 줄을 읽는다.
 끝난 검증 워크트리와 그것을 만든 `verify/<이름>` 브랜치는 `cleanup-sweep` 이 지운다(`scripts/cleanup/steps/worktrees.ts` 파일 맨 위 설명의 「검증 워크트리」).
 
-남의 PR 을 읽고 리뷰만 쓰는 worker 의 지시서는 `orch spec review <PR>` 으로 만든다. 이 명령이 [`../templates/spec-review.md`](../templates/spec-review.md) 를 채워 지시서 폴더의 `spec-review-pr-<N>.md` 에 쓴다.
+남의 PR 을 읽고 리뷰만 쓰는 worker 를 띄울지는 [완료 검증](verification.md) 의 「리뷰는 설정한 결과로 본다」 가 정한다. 지시서가 필요할 때 `orch spec review <PR>` 으로 만든다. 이 명령이 [`../templates/spec-review.md`](../templates/spec-review.md) 를 채워 지시서 폴더의 `spec-review-pr-<N>.md` 에 쓴다.
 
-믿는 리뷰 봇을 설정한 저장소에서는 `REVIEW-SPEC-BOT-WAIT` 줄에 봇 이름을 보여 주고 끝난다. 코디네이터가 별도 리뷰 worker 를 맡기려면 `--review-worker` 를 붙인다.
+믿는 리뷰 봇을 설정한 저장소에서는 `REVIEW-SPEC-BOT-WAIT` 줄에 봇 이름을 보여 주고 끝난다. `review_checks` 가 있으면 `REVIEW-SPEC-CI-WAIT` 줄에 체크 이름을 보여 주고 끝난다. 둘 다 있으면 두 줄을 낸 뒤 지시서를 만들지 않는다. 코디네이터가 별도 리뷰 worker 를 맡기려면 `--review-worker` 를 붙인다.
 명령이 제목과 YAML의 `pr`, `branch`, `worker`를 채운다. `board: {}`는 대상 PR의 보드 항목에 연결한다는 뜻이다. 구현 worker 는 영구 이력에서 브랜치가 PR head 인 가장 늦은 행으로 찾고, 실제 제공자와 반대쪽의 [리뷰 행 조합](agent-selection.md#리뷰-제공자)을 고른다.
 이력에 구현 worker 가 없으면(직접 띄운 PR) `--impl-agent claude|codex` 로 알려 준다. 있는 파일은 `--force` 없이 덮지 않는다. 같은 PR 을 다시 리뷰하면 `--out` 으로 `spec-review-pr-<N>-<꼬리>.md` 처럼 이름을 달리한다. 이 꼴이면 `브랜치:` 줄도 `review/pr-<N>-<꼬리>` 로 채운다. 같은 이름의 브랜치가 이미 로컬이나 원격 추적에 있으면 만들지 않고 다른 꼬리를 안내한다(`--force` 는 같은 브랜치를 다시 쓰는 용도라 보지 않는다).
 **「배경」 첫 줄과 「특히 볼 것」 절의 `{{채울 것: …}}` 두 곳은 코디네이터가 채운다.** 남아 있으면 `spec-lint` 가 `채움` 경고를 낸다.
