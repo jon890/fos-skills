@@ -236,6 +236,37 @@ describe('dooray-preview 정규식 경계', () => {
   })
 })
 
+function frameMaxWidth(html: string, mode: string): string {
+  const block = html.match(new RegExp(`body\\[data-mode="${mode}"\\] \\.dooray-frame\\s*\\{([^}]*)\\}`))
+  assert.ok(block, `${mode} 프레임 폭 규칙이 없다`)
+  const width = block[1].match(/max-width:\s*([^;]+);/)
+  assert.ok(width, `${mode} 프레임에 max-width 가 없다`)
+  return width[1].trim()
+}
+
+describe('dooray-preview 프레임 폭', () => {
+  test('업무 모드 프레임은 창 폭을 따르고 1600px 을 넘지 않는다', () => {
+    const done = generate(COMMAND, ['--title', 't', '--md-file', '-'], { input: 'x' })
+    assert.equal(done.code, 0, done.stderr)
+    assert.match(done.html, /<body data-mode="task">/)
+    assert.equal(frameMaxWidth(done.html, 'task'), 'min(1600px, calc(100vw - 48px))')
+  })
+
+  test('댓글 모드 프레임은 화면 폭을 확인하기 전까지 860px 을 유지한다', () => {
+    const done = generate(COMMAND, ['--mode', 'comment', '--title', 't', '--md-file', '-'], { input: 'x' })
+    assert.equal(done.code, 0, done.stderr)
+    assert.match(done.html, /<body data-mode="comment">/)
+    assert.equal(frameMaxWidth(done.html, 'comment'), '860px')
+  })
+
+  test('메신저 모드 프레임은 화면 폭을 확인하기 전까지 860px 을 유지한다', () => {
+    const done = messenger('x')
+    assert.equal(done.code, 0, done.stderr)
+    assert.match(done.html, /<body data-mode="messenger">/)
+    assert.equal(frameMaxWidth(done.html, 'messenger'), '860px')
+  })
+})
+
 describe('dooray-preview task, comment', () => {
   const lookupJson = JSON.stringify({
     project: { code: 'example' },
