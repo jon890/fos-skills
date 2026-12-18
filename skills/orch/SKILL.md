@@ -90,7 +90,7 @@ orch doctor
 ## 1. 사실 확인과 결정
 
 - 언제 들어오나: 사용자에게 요청, 스펙 경로, 열린 PR 을 받았을 때.
-- 무엇을 하나: 코드와 운영 상태로 요청의 전제를 확인하고, 사용자가 정할 것은 배경과 권장안을 붙여 묻는다. 기능 루프를 쓸지 정한다.
+- 무엇을 하나: 코드와 운영 상태로 요청의 전제를 확인하고, 사용자가 정할 것은 [`references/user-report.md`](references/user-report.md) 의 「결정 질문」 대로 묻는다. 기능 루프를 쓸지 정한다.
 - 무엇이 되면 끝나나: 사용자 결정에 답을 받았고, 지시서의 루프 선택이 정해졌다.
 
 새 동작, 새 계약, 여러 PR 로 나뉘는 기능이면 기능 루프를 쓰고, 버그 수정, 정리, 설정, 측정 같은 작은 일은 쓰지 않는다.
@@ -165,7 +165,9 @@ CI 를 직접 기다릴 때는 `orch queue gate "$PR" --wait` 로 필수 체크�
 ## 원칙
 
 - **사용자가 정할 질문은 코디네이터가 대신 답하지 않는다.** 권장안을 붙여 사용자에게 올리고 고른 답을 worker 에게 보낸다.
-  형식과 검사 규칙은 저장소의 `../../docs/data-schema.md` 「사용자 결정 질문 형식」 이 소유한다
+  형식과 검사 규칙은 저장소의 `../../docs/data-schema.md` 「사용자 결정 질문 형식」 이 소유한다.
+  배경 칸의 길이는 [`references/user-report.md`](references/user-report.md) 의 「결정 질문」 이 정한다
+- **사용자에게 보이는 보고와 결정 질문의 배경은 [`references/user-report.md`](references/user-report.md) 를 따른다.**
 - **다른 저장소의 일은 그 저장소의 메인 세션에만 지시한다(사용자 결정 2026-11-21).** 내가 worker 를 띄우거나 그 일을 내 보드에 올리지 않는다.
   `orch request send --to <저장소>` 로 요청하면 받은 메인 세션이 worker 에게 맡긴다. 한 메인이 여러 저장소를 맡는 설정과 `REQUEST-NO-MAIN` 뒤에 할 일은 [`references/requests.md`](references/requests.md) 가 소유한다.
   Run 없는 세션에서 보내는 법과 답 확인은 [`references/requests.md`](references/requests.md) 가 소유한다
