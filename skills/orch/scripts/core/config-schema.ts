@@ -301,7 +301,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
   // 두 키가 함께 있는지는 짝 규칙이 본다
   contracts: fromKeys('contracts', CONTRACTS, { merge_command: null, paths: null }),
   board: fromKeys('board', BOARD, { task: null, steps: null, done_after: null, task_line: null, auto_advance: null, wait_events: FREE }),
-  review: fromKeys('review', REVIEW, { prepare: text }),
+  review: fromKeys('review', REVIEW, { prepare: text, independent: null }),
   feedback: fromKeys('feedback', FEEDBACK, { reviewer: leaf(isFeedbackReviewer, 'feedback.reviewer 는 영문이나 숫자로 시작하고 영문, 숫자, 밑줄, 점, 콜론, 하이픈만 쓰는 문자열이어야 한다') }),
   routing: fromKeys('routing', ROUTING, {
     challengers: null,

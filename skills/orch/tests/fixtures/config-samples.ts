@@ -96,7 +96,7 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
     auto_advance: flag,
     wait_events: { good: [{}, { 'dev-eval': { command: 'node x.ts' } }, { a1: { command: 'true', timeout_sec: 600 } }], bad: ['x', [], { Bad: { command: 'x' } }, { a: { command: '' } }, { a: { command: 'x', timeout_sec: 0 } }, { a: { command: 'x', timeout_sec: 601 } }, { a: { command: 'x', other: 1 } }] },
   },
-  review: { prepare: { good: ['', 'make prepare'], bad: [1, null, ['x']] } },
+  review: { prepare: { good: ['', 'make prepare'], bad: [1, null, ['x']] }, independent: { good: [true, false], bad: ['true', 1, null] } },
   test_times: {
     workflow: { good: ['ci.yml', null], bad: [1, true] },
     branch: { good: ['main'], bad: [1] },
