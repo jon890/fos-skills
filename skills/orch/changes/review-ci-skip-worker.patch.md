@@ -1,1 +1,0 @@
-- `review_checks`나 믿는 봇이 있으면 `orch spec review <PR>`는 지시서 없이 리뷰 CI나 봇 이름을 보여 주고, 리뷰 워크플로만 있으면 `orch doctor --repo`가 고칠 명령을 알려요.
