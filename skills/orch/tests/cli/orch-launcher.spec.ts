@@ -20,6 +20,7 @@ import { throughEntry } from '../helpers/entry-start.ts'
 import { inProcess } from '../helpers/in-process.ts'
 
 const LAUNCHER = fileURLToPath(new URL('../../../../bin/orch', import.meta.url))
+const WRAPPER = fileURLToPath(new URL('../../bin/docker', import.meta.url))
 const OVERLAY = fileURLToPath(new URL('../../references/overlay.md', import.meta.url))
 const requireLauncher = createRequire(import.meta.url)
 
@@ -330,15 +331,20 @@ describe('install-cli', () => {
 
   test('새로 깔고, 같으면 그대로 두고, 표지 있는 옛 사본은 갱신한다', async () => {
     const target = join(tmp, 'bin', 'orch')
+    const docker = join(tmp, 'bin', 'docker')
     const first = await install(target)
     assert.equal(first.code, 0, first.stderr)
-    assert.equal(first.stdout.trim(), `CLI-INSTALLED ${target}`)
+    assert.equal(first.stdout, `CLI-INSTALLED ${target}\nDOCKER-INSTALLED ${docker}\n`)
     assert.equal(statSync(target).mode & 0o777, 0o755)
     assert.equal(readFileSync(target, 'utf8'), readFileSync(LAUNCHER, 'utf8'))
-    assert.equal((await install(target)).stdout.trim(), `CLI-CURRENT ${target}`)
+    assert.equal(statSync(docker).mode & 0o777, 0o755)
+    assert.equal(readFileSync(docker, 'utf8'), readFileSync(WRAPPER, 'utf8'))
+    assert.equal((await install(target)).stdout, `CLI-CURRENT ${target}\nDOCKER-CURRENT ${docker}\n`)
     writeFileSync(target, '#!/usr/bin/env node\n// fos-skills orch launcher\n// old\n')
-    assert.equal((await install(target)).stdout.trim(), `CLI-UPDATED ${target}`)
+    writeFileSync(docker, '#!/usr/bin/env node\n// fos-skills docker wrapper\n// old\n')
+    assert.equal((await install(target)).stdout, `CLI-UPDATED ${target}\nDOCKER-UPDATED ${docker}\n`)
     assert.equal(readFileSync(target, 'utf8'), readFileSync(LAUNCHER, 'utf8'))
+    assert.equal(readFileSync(docker, 'utf8'), readFileSync(WRAPPER, 'utf8'))
   })
 
   test('심볼릭 링크는 표지가 있어도 따라가 덮지 않고 CLI-CONFLICT 와 1 이다', async () => {
@@ -362,6 +368,18 @@ describe('install-cli', () => {
     assert.equal(r.code, 1)
     assert.equal(r.stdout.trim(), `CLI-CONFLICT ${target}`)
     assert.equal(existsSync(join(tmp, 'nowhere', 'orch')), false)
+  })
+
+  test('표지 없는 docker(진짜 docker 일 수 있다)는 덮지 않고 DOCKER-CONFLICT 를 내며 orch 설치의 종료 코드는 0 이다', async () => {
+    const target = join(tmp, 'bin', 'orch')
+    const docker = join(tmp, 'bin', 'docker')
+    mkdirSync(dirname(docker), { recursive: true })
+    writeFileSync(docker, '#!/bin/sh\necho real docker\n')
+    const r = await install(target)
+    assert.equal(r.code, 0)
+    assert.equal(r.stdout, `CLI-INSTALLED ${target}\nDOCKER-CONFLICT ${docker}\n`)
+    assert.match(r.stderr, /래퍼가 아닌 docker 다\. 덮지 않는다/)
+    assert.equal(readFileSync(docker, 'utf8'), '#!/bin/sh\necho real docker\n')
   })
 
   test('표지 없는 다른 orch 는 덮지 않고 CLI-CONFLICT 와 1 이다', async () => {

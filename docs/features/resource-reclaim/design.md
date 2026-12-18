@@ -17,7 +17,7 @@ ADR 은 만들지 않는다.
 | REQ3 | 워크트리를 지울 때와, 그 뒤의 정리마다 그 dispatch 의 라벨이 확인된 컨테이너, 이미지, 볼륨만 지운다. 다른 dispatch 의 라벨은 조건이 맞지 않아 남는다 |
 | REQ4 | 이미지 라벨은 자식 컨테이너와 그 위에 빌드한 이미지에 복사된다. 삭제는 생성 인덱스에 있는 ID 만 대상으로 하고, 컨테이너는 래퍼가 붙인 `orch.created` 또는 compose 작업 폴더가 워크트리일 때만 지운다 |
 | REQ5 | 남은 컨테이너가 하나라도 쓰는 이미지와 볼륨은 라벨과 실행 여부와 관계없이 남긴다. 정리 출력에 남긴 이유 줄을 낸다 |
-| REQ6 | 라벨이 없는 자원은 지우지 않는다. 지운 워크트리의 컨테이너가 쓰던 이미지 가운데 `RepoDigests` 가 비어 있는 것만 `라벨 없어 남김` 으로 이름과 크기를 낸다 |
+| REQ6 | 라벨이 없는 자원은 지우지 않는다. 지운 워크트리의 컨테이너가 쓰던 이미지 가운데 이 머신에서 빌드한 것만 `라벨 없어 남김` 으로 이름과 크기를 낸다. 빌드 여부는 inspect 의 `Identity` 로 본다 |
 | REQ7 | 종류별 개수와 크기, VM 디스크 파일은 줄지 않는다는 안내를 한 줄로 낸다. dry-run 은 지금처럼 `지울 것` 이고 자원은 그대로 둔다 |
 | REQ8 | 생성 인덱스는 저장소 상태 보존 기한 밖에 둔다. 정리가 돌 때마다 끝난 dispatch 의 인덱스를 다시 보고, 아직 일하는 dispatch 와 워크트리가 남은 dispatch 는 건너뛴다 |
 | REQ9 | Docker 를 실행하지 못하거나 데몬이 응답하지 않으면 지금처럼 `Docker 정리 건너뜀` 한 줄만 내고 예외 없이 돌아온다. 워크트리와 브랜치 정리는 계속한다 |
@@ -43,8 +43,9 @@ Docker 회수는 `skills/orch/scripts/lib/cleanup/docker.ts` 가 맡는다.
 저장소 설정의 `docker.containers` 와 `docker.images` 규칙은 그대로 둔다.
 
 라벨을 붙이는 래퍼는 `~/.local/bin/docker` 다.
-원본은 플러그인 루트 `bin/docker` 이고, `bin/orch` 와 같이 타입 문법이 없는 실행기다.
-설치 기록의 번들 진입점으로 인자를 넘긴다.
+원본은 `skills/orch/bin/docker` 이고, `bin/orch` 와 같이 타입 문법이 없는 실행기다.
+플러그인 루트 `bin/` 에 두지 않는다. [ADR-004](../../adr/004-no-plugin-bin.md) 가 그 폴더에 `orch` 하나만 두고, 그 폴더는 이 플러그인을 켠 모든 Claude 세션의 PATH 에 들어가기 때문이다(코디네이터 결정 2026-12-18).
+설치 기록의 번들 진입점으로 인자를 넘긴다. 사본은 옆의 `~/.local/bin/orch` 사본이 고른 번들의 `skills/orch/bin/docker.ts` 를 부른다.
 `orch doctor install-cli` 가 이 파일을 `~/.local/bin/docker` 로 복사한다.
 둘째 줄에 `fos-skills docker wrapper` 를 적는다.
 그 줄이 없는 파일이 이미 있으면 덮지 않고 이유 줄을 낸다.
@@ -113,6 +114,7 @@ id 문자는 `[\w.-]+` 라 파일 이름으로 쓸 수 있다.
 같은 워크트리에 살아 있는 dispatch 가 하나일 때만 그 id 를 쓴다.
 없거나 둘 이상이면 라벨을 붙이지 않고 진짜 `docker` 를 실행한다.
 살아 있는지는 `skills/orch/scripts/lib/worker/worker-state.ts` 의 `isLive` 다.
+래퍼는 후보 dispatch 마다 `orca orchestration worker-show` 로 행을 읽어 판정한다. 모든 Run 의 worker 목록은 읽는 데 수 초가 걸려 docker 명령을 늦춘다.
 
 ### 래퍼가 바꾸는 명령
 
@@ -244,7 +246,9 @@ Docker 회수 요약: 컨테이너 <개수> <크기>, 이미지 <개수> <크기
 이미지 크기는 inspect 의 `Size`, 컨테이너 기록 크기는 `docker inspect -s` 의 `SizeRw`, 볼륨 크기는 `docker system df -v` 의 `UsageData.Size` 다.
 `라벨 없어 남김` 은 이번에 지운 워크트리 컨테이너가 쓰던 이미지로 한정한다.
 머신에 있는 라벨 없는 이미지를 모두 나열하지 않는다.
-`RepoDigests` 가 비어 있지 않으면 받아 온 이미지로 보고 그 줄을 내지 않는다.
+이 머신에서 빌드했는지는 inspect 의 `Identity` 로 본다. `Identity.Build` 가 있으면 빌드한 것이고, `Identity.Pull` 이 있으면 받아 온 이미지라 그 줄을 내지 않는다.
+`Identity` 칸이 없는 옛 Docker 에서만 `RepoDigests` 가 비었는지로 본다. containerd 이미지 저장소는 직접 빌드한 이미지에도 `RepoDigests` 를 채운다.
+이 판정은 알림 줄에만 쓰고 삭제 판단에는 쓰지 않는다.
 
 ### 대화 기록
 
@@ -381,7 +385,7 @@ Docker 와 파일 시스템, 시각, 알림 전송은 인자로 넣는다.
 | REQ3 | dispatch 둘의 인덱스를 주고 한쪽만 회수하면 다른 쪽 ID 는 삭제 호출에 없다. 회수가 지울 실행 중 컨테이너는 워크트리 삭제를 막지 않고, 라벨 없는 마운트는 막는다 |
 | REQ4 | 인덱스에 없는 자식 이미지 ID 와, `orch.created` 없는 바깥 컨테이너는 삭제 호출에 없다 |
 | REQ5 | 남은 컨테이너의 이미지와 볼륨은 삭제 호출에 없고 남김 줄이 있다 |
-| REQ6 | `RepoDigests` 가 빈 라벨 없는 이미지는 남고 `라벨 없어 남김` 줄이 있다. digest 가 있으면 그 줄이 없다 |
+| REQ6 | 이 머신에서 빌드한 라벨 없는 이미지는 남고 `라벨 없어 남김` 줄이 있다. 받아 온 이미지는 그 줄이 없다. `Identity` 가 있으면 그것으로, 없으면 `RepoDigests` 로 나눈다 |
 | REQ7 | 요약 줄에 개수와 크기가 있다. apply 가 아니면 삭제 함수가 호출되지 않고 줄은 `지울 것` 이다. 짧은 출력에도 요약과 `라벨 없어 남김`이 남는다 |
 | REQ8 | Docker 실패 뒤 같은 인덱스로 다시 회수하면 삭제 호출이 나간다. 워크트리 경로가 있으면 호출되지 않는다. `docker` 규칙이 비어 있어도 인덱스 회수는 호출된다 |
 | REQ9 | runner 가 데몬 연결 실패를 주면 건너뜀 한 줄이고 예외가 아니다 |
@@ -405,11 +409,11 @@ worker 셸의 PATH 에 래퍼가 실제로 보이는지는 구현 PR 의 확인 
 | --- | --- | --- | --- | --- |
 | DECISION1 | 라벨 키와 환경 변수 | `orch.dispatch`, 컨테이너 전용 `orch.created`, 환경 변수 `ORCH_DISPATCH_ID` | 작성자 | 이미지 라벨은 자식에게 복사된다. 컨테이너에만 붙는 키로 사람이 밖에서 띄운 컨테이너를 구분한다. 빈 값은 삭제하지 않는다 |
 | DECISION2 | 생성 인덱스 위치 | 머신 설정 디렉터리의 `docker-created/<dispatch>.json` | 작성자 | 저장소 `launched-workers` 는 `cleanup.state_days` 로 옮겨져 Docker 가 오래 꺼지면 REQ8 의 이미지 근거가 사라진다. 캐시 폴더는 지워져도 되는 값만 둔다 |
-| DECISION3 | 래퍼 위치와 해석 실패 | `~/.local/bin/docker`. 인자 경계를 모르면 라벨 없이 통과 | 작성자 | `install-cli` 와 같은 폴더와 `~/.zshenv` 안내를 쓴다. 잘못된 라벨은 회수 대상이 되고, 빠뜨린 자원은 삭제되지 않는다 |
+| DECISION3 | 래퍼 위치와 해석 실패 | `~/.local/bin/docker`. 원본은 `skills/orch/bin/docker`. 인자 경계를 모르면 라벨 없이 통과 | 코디네이터 대리 2026-12-18 | `install-cli` 와 같은 폴더와 `~/.zshenv` 안내를 쓴다. 원본 위치는 구현 중 코디네이터가 정했다. 원본을 플러그인 루트 `bin/` 에 두면 ADR-004 를 바꿔야 하고 모든 Claude 세션의 docker 가 래퍼를 거친다. 잘못된 라벨은 회수 대상이 되고, 빠뜨린 자원은 삭제되지 않는다 |
 | DECISION4 | 이미지와 볼륨의 삭제 근거 | 이미지는 인덱스 ID 와 비어 있지 않은 라벨이 둘 다 있을 때만 지운다. 볼륨은 비어 있지 않은 라벨이면 지운다 | 작성자 | 이미지는 라벨이 복사되고 볼륨은 복사되지 않는다. 인덱스만 믿으면 조회 실패 자원을 지우고, 라벨만 믿으면 자식 이미지를 지운다 |
 | DECISION5 | 끝난 dispatch | 워크트리가 없고 `isLive` 가 아니면 회수한다. judge 는 보지 않는다 | 작성자 | 정리 도구가 이미 `worker-state.ts` 로 일함과 끝남을 나눈다. 워크트리를 남기는 끊김은 디렉터리가 있어 회수되지 않는다 |
 | DECISION6 | 루프 단계 자리 | 대화 기록은 느린 틱, 디스크 알림은 빠른 틱. 삭제는 머신 잠금 하나 | 작성자 | 기록 폴더 탐색은 질문 확인을 늦춘다. 디스크 측정은 가볍다. 기록 폴더와 디스크는 머신에 하나다 |
-| DECISION7 | 로컬 빌드와 디스크 값 | 로컬 빌드는 `RepoDigests` 가 빈 이미지다. 디스크는 홈 `statfs` 의 `bavail` 이다 | 작성자 | Docker 는 레지스트리에 연결된 이미지에만 `RepoDigests` 를 채운다. machine-cleanup 의 `isConfigured` 는 그 값이 설정 ref 와 같은지만 보고, 빈 값을 로컬 빌드로 나누지 않는다. 보고서의 고정 경로는 이번 범위 밖이다 |
+| DECISION7 | 로컬 빌드와 디스크 값 | 로컬 빌드는 inspect 의 `Identity.Build` 가 있는 이미지다. `Identity` 칸이 없는 옛 Docker 에서는 `RepoDigests` 가 빈 이미지다. 디스크는 홈 `statfs` 의 `bavail` 이다 | 코디네이터 대리 2026-12-18 | 구현 중 실측으로 바꿨다. Docker 29 의 containerd 이미지 저장소는 직접 빌드한 이미지에도 `RepoDigests` 를 채워, 빈 값으로는 로컬 빌드를 찾지 못한다. Docker 28 이후의 `Identity` 는 받아 온 것(`Pull`)과 빌드한 것(`Build`)을 나눈다. machine-cleanup 의 `isConfigured` 는 그 값이 설정 ref 와 같은지만 보고, 빈 값을 로컬 빌드로 나누지 않는다. 보고서의 고정 경로는 이번 범위 밖이다 |
 | DECISION8 | 모듈을 나누지 않음 | 정리 모듈과 루프 단계에 둔다. ADR 은 만들지 않는다 | 작성자 | 분리 신호 가운데 수명만 다르고, 그 차이는 인덱스 디렉터리로 해결된다. 제품 정책은 스펙 결정 표가 기준이라 ADR 로 복사하지 않는다 |
 
 ## PR 나눔
