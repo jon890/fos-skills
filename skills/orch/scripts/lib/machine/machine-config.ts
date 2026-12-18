@@ -4,7 +4,9 @@
 //
 // loadMachineConfig 는 파일이 없으면 {} 이고, 깨졌거나 검사에 걸리면 ConfigError 를 던진다. `orch config --machine` 이 쓴다.
 // 값을 읽는 쪽은 loadMachineSection 으로 자기 절만 검사한다. distribute 절이 틀려도 capacity 를 읽는 쪽(workerMax 등)은 그대로 돈다.
-// machine.unattended 는 unattended() 로 읽는다.
+// machine.unattended 는 unattended() 로 읽는다. 절이 틀리면 그 절만 쓰지 않아 거짓이다.
+// machine.session_keep_days 는 sessionKeepDays() 로, machine.disk_free_gb 는 diskFreeGb() 로 읽는다.
+// 그 두 키는 절이 틀리면 ConfigError 를 그대로 던진다. unattended() 의 거짓 폴백을 따르지 않는다.
 
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -13,7 +15,9 @@ import { ConfigError } from '../../core/config.ts'
 import { machineDistribute, type MachineDistribute } from '../../core/distribute.ts'
 import {
   capacityPairProblem,
+  DEFAULT_DISK_FREE_GB,
   DEFAULT_GROW_INTERVAL_SEC,
+  DEFAULT_SESSION_KEEP_DAYS,
   DEFAULT_SLOT_MAX,
   DEFAULT_UNATTENDED_WORKER_MAX,
   DEFAULT_WORKER_MAX,
@@ -67,6 +71,20 @@ export function slotMax(): number {
 }
 
 // 이 머신이 사람 없는 원격 인스턴스인지. machine 절이 틀리면 그 절만 쓰지 않아 거짓이다(doctor 가 INVALID-CONFIG 로 알린다)
+// 대화 기록 보관 일수. 키가 없으면 기본 일수다. JSON false 면 지우지 않는다. 절이 틀리면 ConfigError 를 던진다
+export function sessionKeepDays(): number | false {
+  const body = loadMachineSection('machine')
+  if (!isObject(body) || !Object.hasOwn(body, 'session_keep_days')) return DEFAULT_SESSION_KEEP_DAYS
+  return body.session_keep_days as number | false
+}
+
+// 홈 폴더 여유 알림 기준(GB). 키가 없으면 기본 GB 다. 0 이면 알림이 나가지 않는다. 절이 틀리면 ConfigError 를 던진다
+export function diskFreeGb(): number {
+  const body = loadMachineSection('machine')
+  if (!isObject(body) || !Object.hasOwn(body, 'disk_free_gb')) return DEFAULT_DISK_FREE_GB
+  return body.disk_free_gb as number
+}
+
 export function unattended(): boolean {
   try {
     const body = loadMachineSection('machine')

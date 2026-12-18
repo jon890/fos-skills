@@ -13,7 +13,7 @@ import { withInprocReference } from '../../../tests/helpers/reference-inproc.ts'
 import { repoGit } from '../../../tests/helpers/repo-git.ts'
 import type { RunOptions, RunResult, Runner } from '../proc.ts'
 import { machineProblems } from '../../core/machine-config.ts'
-import { distributeSettings, loadMachineConfig, unattended, workerMax } from './machine-config.ts'
+import { diskFreeGb, distributeSettings, loadMachineConfig, sessionKeepDays, unattended, workerMax } from './machine-config.ts'
 
 let dir: string, repo: string, file: string, env: Record<string, string | undefined>
 beforeEach(() => {
@@ -167,7 +167,69 @@ test('사람 없는 인스턴스로 적은 머신은 worker 상한 기본값이 
   writeFileSync(file, JSON.stringify({ machine: { unattended: 'yes' }, capacity: { worker_max: 6 } }))
   assert.equal(unattended(), false, 'machine 절이 틀리면 그 절만 쓰지 않는다')
   assert.equal(workerMax(), 6, 'machine 절이 틀려도 capacity 는 그대로 읽는다')
-  assert.deepEqual(machineProblems({ machine: { unattended: 'yes', other: 1 } }), ['machine.unattended: true 나 false 여야 한다', 'machine.other: 모르는 키다. unattended 중 하나다'])
+  assert.deepEqual(machineProblems({ machine: { unattended: 'yes', other: 1 } }), [
+    'machine.unattended: true 나 false 여야 한다',
+    'machine.other: 모르는 키다. unattended, session_keep_days, disk_free_gb 중 하나다',
+  ])
+})
+
+function useMachineFile(t: { after: (fn: () => void) => void }) {
+  const saved = process.env.ORCH_MACHINE_CONFIG
+  process.env.ORCH_MACHINE_CONFIG = file
+  t.after(() => {
+    if (saved === undefined) delete process.env.ORCH_MACHINE_CONFIG
+    else process.env.ORCH_MACHINE_CONFIG = saved
+  })
+}
+
+test('설정 파일이 없으면 보관 일수는 14일이고 디스크 기준은 50GB 다', (t) => {
+  useMachineFile(t)
+  assert.equal(sessionKeepDays(), 14)
+  assert.equal(diskFreeGb(), 50)
+})
+
+test('보관을 끄면 false 를 돌려주고, 디스크 기준 0 은 그대로 읽는다', (t) => {
+  useMachineFile(t)
+  mkdirSync(join(dir, 'conf'), { recursive: true })
+  writeFileSync(file, JSON.stringify({ machine: { session_keep_days: false, disk_free_gb: 0 } }))
+  assert.equal(sessionKeepDays(), false)
+  assert.equal(diskFreeGb(), 0)
+})
+
+test('보관 일수 0 과 true, 디스크 기준 음수와 false 는 거절하고 허용 값은 문제를 내지 않는다', () => {
+  assert.deepEqual(machineProblems({ machine: { session_keep_days: 0 } }), ['machine.session_keep_days: 양의 정수이거나 false 여야 한다'])
+  assert.deepEqual(machineProblems({ machine: { session_keep_days: true } }), ['machine.session_keep_days: 양의 정수이거나 false 여야 한다'])
+  assert.deepEqual(machineProblems({ machine: { disk_free_gb: -1 } }), ['machine.disk_free_gb: 0 이상의 수여야 한다'])
+  assert.deepEqual(machineProblems({ machine: { disk_free_gb: false } }), ['machine.disk_free_gb: 0 이상의 수여야 한다'])
+  assert.deepEqual(machineProblems({ machine: { session_keep_days: 14 } }), [])
+  assert.deepEqual(machineProblems({ machine: { session_keep_days: false } }), [])
+  assert.deepEqual(machineProblems({ machine: { disk_free_gb: 0 } }), [])
+  assert.deepEqual(machineProblems({ machine: { disk_free_gb: 50.5 } }), [])
+})
+
+test('보관 일수는 수와 false 로 저장하고 0 은 거절한다', async () => {
+  const days = await run(['set', 'machine.session_keep_days', '14', '--machine'])
+  assert.equal(days.status, 0, days.stderr)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).machine.session_keep_days, 14)
+  const off = await run(['set', 'machine.session_keep_days', 'false', '--machine'])
+  assert.equal(off.status, 0, off.stderr)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).machine.session_keep_days, false)
+  const zero = await run(['set', 'machine.session_keep_days', '0', '--machine'])
+  assert.equal(zero.status, 1)
+  assert.match(zero.stderr, /양의 정수이거나 false/)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).machine.session_keep_days, false)
+})
+
+test('디스크 기준의 소수는 --json 으로만 저장하고 음수는 거절한다', async () => {
+  const plain = await run(['set', 'machine.disk_free_gb', '50.5', '--machine'])
+  assert.equal(plain.status, 1, plain.stderr)
+  assert.equal(existsSync(file), false)
+  const json = await run(['set', 'machine.disk_free_gb', '50.5', '--json', '--machine'])
+  assert.equal(json.status, 0, json.stderr)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).machine.disk_free_gb, 50.5)
+  const negative = await run(['set', 'machine.disk_free_gb', '-1', '--machine'])
+  assert.equal(negative.status, 1)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).machine.disk_free_gb, 50.5)
 })
 
 test('--machine set 은 machine.unattended 를 참, 거짓으로 받고 다른 값은 거절한다', async () => {

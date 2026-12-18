@@ -1,0 +1,3 @@
+- 상주 루프의 느린 틱이 보관 기간이 지난 orch 워크트리 대화 기록을 지워요.
+- 빠른 틱은 홈 폴더 여유가 machine.disk_free_gb 아래이고 마지막 알림 후 24시간이 지났으면 주 Run 에 DISK-LOW 를 바로 보내요.
+- 보관 일수는 machine.session_keep_days(없으면 14, false 면 끔)이고 디스크 기준은 machine.disk_free_gb(없으면 50, 0 이면 끔)예요.
