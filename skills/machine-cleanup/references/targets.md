@@ -229,6 +229,8 @@ node "$SKILL_DIR/scripts/delete_sessions.ts" "$ORPHANS" --older-than-days "$DAYS
 node "$SKILL_DIR/scripts/delete_sessions.ts" "$ORPHANS" --older-than-days "$DAYS" --apply
 ```
 
+보관 기간이 지난 orch 워크트리 기록은 상주 루프가 `processItem` 으로 지운다. 워크트리 루트가 남은 기록, orch 를 쓰지 않는 저장소의 기록, 주 checkout 이나 워크트리 루트를 확인하지 못한 기록은 이 승인 경로에 남긴다.
+
 ## 플러그인 캐시
 
 | 대상 | 등급 | 정리 |
