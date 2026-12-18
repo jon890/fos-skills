@@ -2,6 +2,8 @@
 // 마지막 전송 후 24시간이 지났으면 주 Run 에 DISK-LOW 를 바로 보낸다. DIGEST 로 모으지 않는다.
 // 기준 0 이면 알림이 나가지 않는다. 전송에 성공한 뒤에만 disk-notice.json 의 sent_at 을 쓴다.
 // 주 Run 이 없거나, 디스크를 못 읽거나, 잠금을 못 잡거나, 전송이 실패하면 시각을 바꾸지 않는다.
+// 잠금이나 시각 파일의 입출력 실패는 로그만 남기고 그 틱의 다음 단계는 계속한다.
+// 알림을 보낸 뒤 시각을 쓰지 못하면 다음 틱이 다시 보낸다.
 // 기준 위로 올라도 시각은 지우지 않는다. macOS 가 나중에 비울 수 있다고 표시하는 공간은 더하지 않는다.
 
 import { readFileSync, renameSync, statfsSync, writeFileSync } from 'node:fs'
@@ -17,6 +19,13 @@ import { log, oneLine } from './shared.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const GIB = 1024 ** 3
+// withFileLock 이 EEXIST 와 ENOENT 가 아닌 오류는 그대로 던진다. 디스크가 가득 차면 ENOSPC 다.
+const DISK_IO_CODES = new Set(['ENOSPC', 'ENOTDIR', 'EACCES', 'EPERM', 'EROFS', 'EIO', 'ENOENT', 'ENFILE', 'EMFILE'])
+
+function isDiskIoError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code
+  return typeof code === 'string' && DISK_IO_CODES.has(code)
+}
 
 type NoticeFile = { sent_at?: number }
 
@@ -96,7 +105,13 @@ export function notifyDiskLow(deps: DiskNoticeDeps): { sent: boolean } {
     deps.log(`DISK-NOTICE-FAIL ${oneLine(error)}`)
     return { sent: false }
   }
-  deps.writeNotice(deps.nowMs)
+  try {
+    deps.writeNotice(deps.nowMs)
+  } catch (error) {
+    // 알림은 이미 갔다. 시각이 없으면 다음 틱이 다시 보내고, 이 틱의 다음 단계는 계속한다.
+    deps.log(`DISK-NOTICE-FAIL write ${oneLine(error)}`)
+    return { sent: true }
+  }
   return { sent: true }
 }
 
@@ -126,8 +141,8 @@ export function runDiskNotice(io: DiskNoticeIo): StepResult {
       })
     })
   } catch (error) {
-    // 머신 폴더가 파일이면 잠금 파일이 ENOTDIR 로 실패한다. 그 틱의 다른 단계는 계속한다.
-    if (error instanceof LockTimeout || (error as NodeJS.ErrnoException).code === 'ENOTDIR') {
+    // 잠금을 못 잡거나 잠금 파일 입출력이 실패하면 알림만 건너뛴다. 그 틱의 다른 단계는 계속한다.
+    if (error instanceof LockTimeout || isDiskIoError(error)) {
       io.log('DISK-NOTICE-SKIP lock')
       return {}
     }

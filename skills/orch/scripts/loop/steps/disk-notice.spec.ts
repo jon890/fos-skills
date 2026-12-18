@@ -132,6 +132,67 @@ test('잠금을 못 잡으면 알림을 보내지 않는다', () => {
   assert.deepEqual(lines, ['DISK-NOTICE-SKIP lock'])
 })
 
+test('디스크가 가득 차 잠금 파일을 만들지 못하면 알림을 건너뛰고 예외를 던지지 않는다', () => {
+  const sent: string[] = []
+  const lines: string[] = []
+  const io: DiskNoticeIo = {
+    thresholdGb: () => 50,
+    lock: () => {
+      const error = new Error('no space') as NodeJS.ErrnoException
+      error.code = 'ENOSPC'
+      throw error
+    },
+    freeBytes: () => 0,
+    nowMs: () => NOW,
+    readNotice: () => null,
+    writeNotice: () => {
+      throw new Error('쓰면 안 된다')
+    },
+    primary: 'run-1',
+    repo: 'repo-a',
+    sendNotice: () => {
+      sent.push('sent')
+    },
+    log: (line) => lines.push(line),
+  }
+  runDiskNotice(io)
+  assert.deepEqual(sent, [])
+  assert.deepEqual(lines, ['DISK-NOTICE-SKIP lock'])
+})
+
+test('잠금이 파일 오류가 아닌 예외면 그대로 다시 던진다', () => {
+  const io: DiskNoticeIo = {
+    thresholdGb: () => 50,
+    lock: () => {
+      throw new Error('잠금 버그')
+    },
+    freeBytes: () => 0,
+    nowMs: () => NOW,
+    readNotice: () => null,
+    writeNotice: () => {},
+    primary: 'run-1',
+    repo: 'repo-a',
+    sendNotice: () => {},
+    log: () => {},
+  }
+  assert.throws(() => runDiskNotice(io), /잠금 버그/)
+})
+
+test('알림을 보낸 뒤 시각을 쓰지 못하면 실패 로그만 남기고 예외를 던지지 않는다', () => {
+  const { sent, writes, lines, deps } = scene({
+    writeNotice: () => {
+      const error = new Error('no space') as NodeJS.ErrnoException
+      error.code = 'ENOSPC'
+      throw error
+    },
+  })
+  const result = notifyDiskLow(deps)
+  assert.equal(result.sent, true)
+  assert.equal(sent.length, 1)
+  assert.deepEqual(writes, [])
+  assert.match(lines[0], /DISK-NOTICE-FAIL write/)
+})
+
 test('머신 폴더가 파일이면 잠금 실패로 알림을 건너뛰고 예외를 던지지 않는다', () => {
   const sent: string[] = []
   const lines: string[] = []
