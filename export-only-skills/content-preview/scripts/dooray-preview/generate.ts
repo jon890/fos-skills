@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Dooray 본문 미리보기 HTML 생성기.
 //
-// Dooray 업무·댓글은 TOAST UI Editor 로 렌더링하므로, 같은 viewer CSS/JS (uicdn.toast.com)
-// 를 쓰는 템플릿에 markdown 을 흘려 넣으면 실제 등록 화면과 거의 동일한 미리보기가 된다.
+// Dooray 업무·댓글은 TOAST UI Editor 로 렌더링하므로, 같은 viewer CSS/JS 를
+// 버전으로 고정한 템플릿에 markdown 을 흘려 넣으면 실제 등록 화면과 거의 동일한 미리보기가 된다.
 //
 // 업무·댓글·메신저는 --mode 로 고른다. 메신저는 확인된 멘션, 인라인 코드, HTTPS 주소와 링크만 렌더한다.
 //
