@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe } from 'node:test'
 import { fakeCommand, fakeCommandRules, test } from '../../../tests/helpers/command-test.ts'
 import type { FakeBin, FakeRule } from '../../../tests/fixtures/fake-bin.ts'
 import { allWorkers, blocker, cached, rowHandles, workerSnapshot } from './ownership.ts'
-import { WorkerRunCache } from '../worker/worker-run-cache.ts'
+import { WorkerRunCache, decideProbe } from '../worker/worker-run-cache.ts'
 import type { WorkerRow } from './ownership.ts'
 
 const KEPT = '사용자 보유 터미널'
@@ -267,6 +267,7 @@ describe('실행 단위 스냅샷과 끝난 Run 캐시', () => {
   const old = '2000-01-01T00:00:00Z'
   const finished = (handle: string, run = 'run_a'): WorkerRow => ({
     ...row(handle, 'owned', run),
+    dispatchId: `ctx_${handle}`,
     dispatchStatus: 'completed',
     workerState: 'succeeded',
   })
@@ -319,10 +320,49 @@ describe('실행 단위 스냅샷과 끝난 Run 캐시', () => {
     orca.setRules(rules([]))
     await allWorkers()
     await allWorkers()
-    assert.equal(calls('--run').length, 1)
+    assert.deepEqual(
+      calls('--run').map((call) => call.argv[call.argv.indexOf('--limit') + 1]),
+      ['100', '1'],
+      '둘째 조회는 최근 dispatch 만 확인한다',
+    )
     orca.setRules(rules([{ handle: 't', worktreePath: wt }], 'user_owned'))
     assert.equal(await blocker(wt), KEPT)
-    assert.equal(calls('--run').length, 2)
+    assert.deepEqual(
+      calls('--run').map((call) => call.argv[call.argv.indexOf('--limit') + 1]),
+      ['100', '1', '100'],
+    )
+  })
+
+  test('저장 뒤에 같은 갱신 시각으로 생긴 살아 있는 작업을 전체 목록에 넣는다', async () => {
+    const done = { ...finished('old'), dispatchId: 'ctx_old' }
+    const live = { ...finished('live'), dispatchId: 'ctx_new', dispatchStatus: 'dispatched', workerState: 'ready' }
+    const rules = (workers: WorkerRow[]): FakeRule[] => [
+      { args: ['terminal', 'list'], stdout: ok({ terminals: [] }) },
+      { args: ['run-list'], stdout: ok({ runs: [{ id: 'run_a', updated_at: old }] }) },
+      {
+        args: ['worker-list', '--run', 'run_a'],
+        stdout: ok({ scope: { source: 'flag' }, workers, page: { nextCursor: null, hasMore: false, total: workers.length } }),
+      },
+    ]
+    orca.setRules(rules([done]))
+    assert.deepEqual(await allWorkers(), [done])
+    orca.setRules(rules([live, done]))
+    assert.deepEqual(await allWorkers(), [live, done])
+    assert.deepEqual(
+      calls('--run').map((call) => call.argv[call.argv.indexOf('--limit') + 1]),
+      ['100', '1'],
+      '전체가 한 응답이면 최근 dispatch 확인만으로 새 작업을 넣는다',
+    )
+  })
+
+  test('최근 dispatch 와 행 수가 같으면 저장한 목록을 쓰고, 행 수가 늘면 다시 읽는다', () => {
+    const cached = [{ dispatchId: 'ctx_old' }, { dispatchId: 'ctx_older' }]
+    assert.deepEqual(decideProbe(cached, { workers: [{ dispatchId: 'ctx_old' }], complete: false, total: 2 }), { use: 'cache' })
+    assert.deepEqual(decideProbe(cached, { workers: [{ dispatchId: 'ctx_new' }], complete: false, total: 3 }), { use: 'reread' })
+    const page = [{ dispatchId: 'ctx_new' }, { dispatchId: 'ctx_old' }]
+    assert.deepEqual(decideProbe([{ dispatchId: 'ctx_old' }], { workers: page, complete: true, total: 2 }), { use: 'page', rows: page })
+    assert.deepEqual(decideProbe(cached, { workers: [{ dispatchId: 'ctx_old' }], complete: false, total: null }), { use: 'cache' })
+    assert.deepEqual(decideProbe(cached, { workers: [{ dispatchId: 'ctx_new' }], complete: false, total: null }), { use: 'reread' })
   })
 
   test('삭제 직전에는 해당 경로와 새로 생기거나 갱신된 Run 만 다시 읽어 넘겨받기를 찾는다', async () => {

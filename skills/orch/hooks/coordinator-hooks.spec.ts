@@ -756,7 +756,7 @@ describe('block-worker-terminal-send', () => {
           ],
         }),
       },
-      { args: ['worker-list', '--run', 'run_old'], code: 1 },
+      { args: ['worker-list', '--run', 'run_old'], stdout: workerList([{ handle: 'term_closed', dispatch: 'ctx_closed' }], 'flag') },
       { args: ['worker-list', '--run', 'run_target'], stdout: workerList([{ handle: 'term_taken', dispatch: 'ctx_taken' }], 'flag') },
       { args: ['worker-list'], stdout: workerList([], 'bound') },
     ])
@@ -766,11 +766,11 @@ describe('block-worker-terminal-send', () => {
       process.env.ORCA = fake.path
       process.env.ORCH_MACHINE_DIR = env.ORCH_MACHINE_DIR
       const cache = new WorkerRunCache()
-      for (const [id, handle] of [
-        ['run_old', 'term_closed'],
-        ['run_target', 'term_taken'],
+      for (const [id, handle, dispatchId] of [
+        ['run_old', 'term_closed', 'ctx_closed'],
+        ['run_target', 'term_taken', 'ctx_taken'],
       ])
-        cache.remember({ id, updated_at: old }, [{ agentTerminalHandle: handle, dispatchStatus: 'completed', workerState: 'succeeded' }])
+        cache.remember({ id, updated_at: old }, [{ agentTerminalHandle: handle, dispatchId, dispatchStatus: 'completed', workerState: 'succeeded' }])
     } finally {
       for (const [key, value] of Object.entries(previous)) {
         if (value === undefined) delete process.env[key]
@@ -780,15 +780,41 @@ describe('block-worker-terminal-send', () => {
     const v = await verdict(HOOK, 'orca terminal send --terminal term_taken --text resume', env)
     assert.equal(v.decision, 'deny')
     assert.match(v.reason, /worker 터미널\(term_taken\)/)
-    assert.ok(!argvs(fake).some((a) => a.includes('--run run_old')))
-    assert.ok(argvs(fake).some((a) => a.includes('--run run_target')))
+    const oldCalls = argvs(fake).filter((line) => line.includes('--run run_old'))
+    assert.ok(oldCalls.length > 0 && oldCalls.every((line) => line.includes('--limit 1') && !line.includes('--limit 100')))
+    assert.ok(argvs(fake).some((line) => line.includes('--run run_target') && line.includes('--limit 100')))
     const before = argvs(fake).length
     assert.equal(await decide(HOOK, 'orca terminal send --terminal term_unrelated --text x', env), 'pass')
-    assert.ok(
-      !argvs(fake)
-        .slice(before)
-        .some((a) => a.includes('--run ')),
-    )
+    const later = argvs(fake)
+      .slice(before)
+      .filter((line) => line.includes('--run '))
+    assert.ok(later.length > 0 && later.every((line) => line.includes('--limit 1') && !line.includes('--limit 100')))
+  })
+
+  test('저장한 뒤 생긴 dispatch 의 터미널은 캐시로 건너뛰지 않고 거부한다', async () => {
+    const old = '2000-01-01T00:00:00Z'
+    const fake = fakeOrca([
+      { args: ['terminal', 'show'], stdout: terminalShow('claude') },
+      { args: ['run-list'], stdout: envelope({ runs: [{ id: 'run_old', updated_at: old }] }) },
+      { args: ['worker-list', '--run', 'run_old'], stdout: workerList([{ handle: 'term_new', dispatch: 'ctx_new' }], 'flag') },
+      { args: ['worker-list'], stdout: workerList([], 'bound') },
+    ])
+    const env = sendEnv(fake.path)
+    const previous = { ORCA: process.env.ORCA, ORCH_MACHINE_DIR: process.env.ORCH_MACHINE_DIR }
+    try {
+      process.env.ORCA = fake.path
+      process.env.ORCH_MACHINE_DIR = env.ORCH_MACHINE_DIR
+      new WorkerRunCache().remember({ id: 'run_old', updated_at: old }, [{ agentTerminalHandle: 'term_closed', dispatchId: 'ctx_old', dispatchStatus: 'completed', workerState: 'succeeded' }])
+    } finally {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+    const v = await verdict(HOOK, 'orca terminal send --terminal term_new --text resume', env)
+    assert.equal(v.decision, 'deny')
+    assert.match(v.reason, /worker 터미널\(term_new\)/)
+    assert.ok(argvs(fake).some((line) => line.includes('--run run_old') && line.includes('--limit 100')))
   })
 
   test('resource 에만 남은 터미널 handle 도 worker 로 판정한다', async () => {
