@@ -36,12 +36,12 @@ orch night morning
 
 | 줄 | 할 일 |
 | --- | --- |
-| `NIGHT-REPORT <보고서 경로>` 와 들여 쓴 본문 | 보고서를 열고 채팅에 경로와 요약을 알린다. HTML을 만들지 못하면 같은 줄이 가리키는 마크다운에서 이유와 요약을 본다 |
+| `NIGHT-REPORT <보고서 경로>` 와 들여 쓴 본문 | 보고서 경로를 연다. 채팅에 무엇을 남길지는 [`user-report.md`](user-report.md) 의 「아침 요약」 이 정한다 |
 | `NIGHT-REPORTED <날짜>` | 앞 실행에서 이미 보고했다. 다시 보고하지 않는다 |
 | `NIGHT-ASK <보드 항목 id> <글>` | 보드의 결정 필요 항목에 새 질문이 들어갔다. 오늘 시작의 결정 목록에서 함께 묻고, 답을 받아 미뤄 둔 일을 이어 갈 때 해당 단계를 끝낸다 |
 | `NIGHT-ASKED <id>` | 보드 항목을 이미 올렸다. `night-ask-`로 시작하는 옛 승인 카드의 경우 기존 카드의 미답 질문을 결정 목록에 함께 모은다. 채팅에서 답을 받으면 `orch board approval cancel <id> --reason chat`으로 닫는다 |
 | `NIGHT-DONE <날짜> <경로>` | 그 기록을 휴지통으로 옮겼다. 할 일 없음 |
-| `NIGHT-BROKEN <경로> <이유>` | 그 기록은 옮기지 않았다. 경로와 이유를 사용자에게 알리고, 고칠지 물은 뒤 고쳤으면 `orch night morning` 을 다시 돌린다 |
+| `NIGHT-BROKEN <경로> <이유>` | 그 기록은 옮기지 않았다. 알림 형식은 [`user-report.md`](user-report.md) 를 따르고, 고칠지 물은 뒤 고쳤으면 `orch night morning` 을 다시 돌린다 |
 | `NIGHT-NONE` | 처리할 기록이 없다 |
 | `KNOWLEDGE-*` | 지식 묶음 단계의 줄이다. [`knowledge-candidates.md`](knowledge-candidates.md) 의 아침 묶음 절대로 처리한다 |
 

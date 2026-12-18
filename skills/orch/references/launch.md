@@ -134,6 +134,7 @@ receipt 의 `blockedReason` 이 `agent-trust-workspace` 이면 실패가 아니�
 - 출력에 `COMMIT-CHECK-SKIP` 이나 `COMMIT-CHECK-FAIL` 이 없다. 있으면 아래 「한국어 커밋 검사」 를 따른다
 
 **사용자에게 띄웠다고 보고할 때, 「할 일」 첫 줄이 `루프 없이: <이유>` 인 worker 는 그 이유를 한 줄로 함께 적는다.** 예: 「`orch-log-typo` 를 루프 없이 띄웠다. 이유: 로그 오타만 고치는 버그 수정이다.」
+이 한 줄은 [`user-report.md`](user-report.md) 가 채팅에 그대로 남기는 예외다.
 루프를 건너뛸지는 코디네이터가 정하고 스크립트는 이유가 타당한지 보지 않는다. 사용자가 보고에서 보고 바로잡게 하려는 것이다([`feature-loop.md`](feature-loop.md) 의 「루프를 쓸지 정한다」).
 
 `make-worktree` 가 만드는 경로와 `externalWorktreeVisibility` 가 `hide` 일 때의 거부는 `make-worktree.ts` 머리 주석이 소유한다. `hide` 일 때 사용자가 고를 조치는 둘이다. 스크립트는 Orca 설정을 바꾸지 않는다.
