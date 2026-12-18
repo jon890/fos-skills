@@ -240,22 +240,47 @@ function loadTermsOrComplain(rules: string): string[] {
   return terms
 }
 
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const LATIN_WORD = /[A-Za-z-]/
+const HANGUL = /[가-힣]/
+
+// 금지어를 글자 그대로 찾는다. 정규식으로 컴파일하지 않는다.
+// 앞쪽 일치가 경계에 걸리지 않으면 다음 일치를 본다.
+function findTerm(line: string, term: string, accept: (index: number) => boolean): RegExpExecArray | null {
+  if (term === '') return null
+  let from = 0
+  while (from <= line.length) {
+    const index = line.indexOf(term, from)
+    if (index < 0) return null
+    if (accept(index)) {
+      const match = [term] as RegExpExecArray
+      match.index = index
+      match.input = line
+      return match
+    }
+    from = index + 1
+  }
+  return null
+}
 
 // 금지어마다 줄에서 찾는 방법을 정한다. 찾는 함수는 일치한 결과나 null 을 돌려준다.
 //
 // 영문 용어는 단어 경계로 찾는다. 부분 문자열로 찾으면 다른 낱말 안에서도 걸린다.
 // 한국어는 조사가 붙어 「게이트를」 처럼 쓰이므로 부분 문자열로 찾는다.
 // prefixes 로 시작하는 금지어는 앞 글자가 한글이 아닐 때만 찾는다.
-// 일치 문자열(`[0]`)이 금지어 자신이 되도록 경계는 lookaround 로 쓴다.
+// 일치 문자열(`[0]`)은 금지어 자신이다. 경계에 걸린 글자는 일치에 넣지 않는다.
 export function buildMatchers(terms: string[], prefixes: readonly string[] = WORD_START_PREFIXES): Matcher[] {
   return terms.map((term) => {
-    let source: string
-    if (ENGLISH_TERM.test(term)) source = `(?<![A-Za-z-])${escapeRegExp(term)}(?![A-Za-z-])`
-    else if (prefixes.some((prefix) => term.startsWith(prefix))) source = `(?<![가-힣])${escapeRegExp(term)}`
-    else source = escapeRegExp(term)
-    const pattern = new RegExp(source)
-    return [term, (line: string) => pattern.exec(line)]
+    const prefixed = prefixes.some((prefix) => term.startsWith(prefix))
+    const accept = (line: string, index: number): boolean => {
+      if (ENGLISH_TERM.test(term)) {
+        const before = index > 0 ? line[index - 1] : ''
+        const after = line[index + term.length] ?? ''
+        return !LATIN_WORD.test(before) && !LATIN_WORD.test(after)
+      }
+      if (prefixed) return index === 0 || !HANGUL.test(line[index - 1])
+      return true
+    }
+    return [term, (line: string) => findTerm(line, term, (index) => accept(line, index))]
   })
 }
 
