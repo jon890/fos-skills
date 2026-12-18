@@ -6,7 +6,7 @@
 //     --out          만들 파일. 기본은 <지시서 폴더>/spec-review-pr-<N>.md. 같은 PR 을 다시 리뷰하면 `-<꼬리>` 를 붙인다(lib/review/review.ts 의 이름 규칙).
 //                    파일 이름이 spec-review-pr-<N>-<꼬리>.md 꼴이면 branch 값이 review/pr-<N>-<꼬리> 가 된다. 아니면 review/pr-<N> 이다
 //     --impl-agent   구현 worker 의 제공자. 영구 이력에서 구현 worker 를 못 찾을 때(직접 띄운 PR, 이력 도입 전)만 준다
-//     --review-worker 믿는 봇을 설정한 저장소에서도 리뷰 worker 지시서를 만든다
+//     --review-worker 믿는 봇이나 리뷰 CI(review_checks)가 있어도 리뷰 worker 지시서를 만든다
 //     --force        있는 파일을 덮어쓴다. 코디네이터가 채운 「배경」 을 잃으므로 기본은 거부한다. 같은 리뷰 브랜치를 다시 쓰는 용도라 브랜치 중복도 보지 않는다
 //
 // 채우는 것(lib/review/review-spec.ts 가 소유): PR 번호, 제목, `리뷰 PR:`·`브랜치: review/pr-<N>[-<꼬리>]` 줄, 공통 지시서 경로,
@@ -22,6 +22,7 @@
 //     REVIEW-SPEC-WARN <이유>                         만들었지만 알릴 것(PR 이 열려 있지 않다, 구현 이력의 제공자가 둘 이상이다)
 //     REVIEW-SPEC-EXISTS <파일>                       이미 있어 만들지 않았다. 종료 코드 1
 //     REVIEW-SPEC-BOT-WAIT #<PR> 봇 리뷰 대기 (<봇>)  봇이 리뷰한다. 지시서 없이 종료 코드 0
+//     REVIEW-SPEC-CI-WAIT #<PR> 리뷰 CI 대기 (<체크>) 리뷰 CI 가 리뷰한다. 지시서 없이 종료 코드 0. 봇과 체크가 함께 있으면 두 줄을 낸다
 //     REVIEW-SPEC-FAIL <이유>                         PR 을 읽지 못했거나 구현 worker 를 모르거나 틀이 맞지 않거나 같은 이름의 리뷰 브랜치가 이미 있다. 종료 코드 1
 // 사용법 오류는 2 다.
 
@@ -97,9 +98,11 @@ export function main(argv: string[]): number {
   const repo = mainCheckout(resolve(values.repo ?? process.cwd()))
   if (!values['review-worker']) {
     try {
-      const bots = autoMergeConfig(loadConfig(repo)).review?.trustedBots
-      if (bots) {
-        process.stdout.write(`REVIEW-SPEC-BOT-WAIT #${number} 봇 리뷰 대기 (${bots.map((bot) => bot.login).join(', ')})\n`)
+      // 믿는 봇이나 리뷰 CI 가 있으면 그 결과를 기다린다. 지시서와 GitHub 조회는 하지 않는다
+      const review = autoMergeConfig(loadConfig(repo)).review
+      if (review && (review.checks.length > 0 || review.trustedBots)) {
+        if (review.trustedBots) process.stdout.write(`REVIEW-SPEC-BOT-WAIT #${number} 봇 리뷰 대기 (${review.trustedBots.map((bot) => bot.login).join(', ')})\n`)
+        if (review.checks.length > 0) process.stdout.write(`REVIEW-SPEC-CI-WAIT #${number} 리뷰 CI 대기 (${review.checks.join(', ')})\n`)
         return 0
       }
     } catch (e) {
