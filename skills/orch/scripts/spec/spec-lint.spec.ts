@@ -1092,6 +1092,14 @@ describe('지시서 검사', () => {
     assert.ok(!rules.has('review-subagents') && !rules.has('wait-subagent'))
   })
 
+  test('틀의 독립 리뷰 규칙은 켜는 설정, 기본값의 근거, 절차 문서를 적고 하위 에이전트 규칙이 그 리뷰를 허용한다', () => {
+    const rules = ruleBodies(readFileSync(TEMPLATE, 'utf8'))
+    const rule = rules.get('independent-review')?.body
+    assert.ok(rule, 'independent-review 줄이 있다')
+    for (const text of ['review.independent', 'review_checks', 'trusted_bots', 'skills/orch/references/independent-review.md']) assert.ok(rule.includes(text), text)
+    assert.match(rules.get('subagent-parallel-only')?.body ?? '', /준비됨 전의 독립 리뷰/)
+  })
+
   test('옛 review-subagents, wait-subagent 표지가 남은 공통 지시서는 은퇴 안내를 받는다', () => {
     const template = readFileSync(TEMPLATE, 'utf8')
     const a = spec('spec-a', '담당: `src/a/**`')

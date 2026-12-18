@@ -244,7 +244,7 @@ ask 질문에 세션 임시 폴더 경로가 있으면 worker ask 가 종료 코
 ## PR 준비를 보고한다
 
 PR 을 열거나 고쳐 push 한 턴에서 `orch queue gate <PR> --wait --no-review-request` 로 CI 와 봇 리뷰를 기다린다. 봇 리뷰 요청은 코디네이터에게 묻지 않고, 상주 루프가 요청할 때까지 같은 명령으로 기다린다. 종료 코드 3(`GATE-PENDING`)이면 같은 명령을 전경으로 다시 실행한다. 기다리는 한도(`--review-timeout`)를 넘겨도 리뷰 요청 댓글이 없으면 그때만 `orch worker ask` 로 알린다. 직접 `gh run watch` 를 쓰는 검사는 간격을 60초 이상으로 준다.
-리뷰 지적 처리를 마치고 `GATE-OK` 이면 `orch worker report --ready <PR>` 로 준비됨과 현재 head 를 보낸다. `HOLD` 줄이 함께 나오면 보류와 조회 실패 이유를 `--body` 로 덧붙인다.
+독립 리뷰를 돌리는 저장소면 준비됨 전에 [독립 리뷰](independent-review.md)를 마친다. 리뷰 지적 처리를 마치고 `GATE-OK` 이면 `orch worker report --ready <PR>` 로 준비됨과 현재 head 를 보낸다. `HOLD` 줄이 함께 나오면 보류와 조회 실패 이유를 `--body` 로 덧붙인다.
 이 명령은 `merge_ready` 메일로 코디네이터를 깨운다. 응답이 `PASSIVE` 와 종료 코드 4 면 같은 준비 줄을 `orch worker ask` 로 보낸다. 머지는 보류와 조회 실패가 해소된 뒤에 한다.
 `GATE-FAIL` 이면 출력된 조건을 해결하고 다시 검사한다. 독립 리뷰 대기만 남아 코디네이터에게 리뷰를 요청했다면 대기 이유를 적어 준비를 알릴 수 있다. 새 커밋을 올렸으면 새 head 로 다시 보고한다.
 머지 없이 닫혔으면 ask 로 알린다. 머지된 뒤 지시서의 완료 기준을 다시 읽고 다른 PR 의 머지나 머지 뒤 확인을 포함해 남은 일이 없으면 `worker_done` 을 보낸다.
@@ -256,6 +256,7 @@ PR 을 열거나 고쳐 push 한 턴에서 `orch queue gate <PR> --wait --no-rev
 믿는 리뷰 봇을 설정하지 않은 저장소에서 자동 리뷰 workflow(예: `.github/workflows/claude-code-review.yml`)를 바꾸면 Ready 뒤 자동 리뷰를 기다리지 않고 코디네이터에게 독립 리뷰를 요청한다.
 기본 브랜치와 workflow 가 다르면 보안 검증으로 자동 리뷰가 건너뛰어질 수 있으므로, 코디네이터가 별도 리뷰 경로를 마련한다.
 독립 리뷰에는 PR URL 과 head SHA, 변경 파일과 검증 결과를 넘긴다. 지적은 PR 을 만든 worker 가 `review-fix` 로 반영한다.
+worker 가 준비됨 전의 [독립 리뷰](independent-review.md)를 직접 돌린 PR 은 코디네이터에게 요청하지 않는다.
 리뷰 workflow 를 바꾸지 않은 PR 은 기존 자동 리뷰 절차를 따른다.
 
 자동 머지는 리뷰 댓글의 문구로 통과를 정하지 않는다. 봇 영수증이나 리뷰 체크 success 만 독립 리뷰로 본다([`overlay.md`](overlay.md) 의 「자동 머지 리뷰 조건」).

@@ -51,6 +51,12 @@
 - 믿는 봇이 없는 저장소에서 자동 리뷰 workflow 를 바꾸면 Ready 뒤 자동 리뷰를 기다리지 않고 코디네이터에게 독립 리뷰를 요청한다. <!-- orch-rule: review-workflow -->
   - 리뷰와 검증 요청은 `orch worker report --body` 로 보낸다. status 는 코디네이터에게 가지 않는다.
   - 결과는 `review-fix` 로 반영한다.
+  - 아래 독립 리뷰를 직접 돌린 PR 은 요청하지 않는다.
+- 준비됨을 보내기 전에 작업 맥락을 모르는 새 하위 에이전트로 독립 리뷰를 돌린다. 돌릴지와 방법은 `skills/orch/references/independent-review.md` 를 따른다. <!-- orch-rule: independent-review -->
+  - `orch config get review.independent` 가 `true` 면 돌리고 `false` 면 돌리지 않는다. 값이 없으면 `queue.auto_review` 에 `review_checks` 와 `trusted_bots` 가 모두 없을 때만 돌린다.
+  - 기능 루프 PR 도 돌린다. verify 의 리뷰로 대신하지 않는다.
+  - 지적의 반영과 재리뷰는 아래 `review-once` 규칙과 같다. 리뷰한 커밋, 리뷰어, 지적과 처리를 PR 본문의 독립 리뷰 절에 적는다.
+  - 돌리지 못하면 이유를 준비됨의 `--body` 에 적는다.
 - PR 리뷰는 `review-fix` 로 반영하고, 그 스킬의 `skills/review-fix/references/finish.md` 에 있는 재리뷰 절에 따라 요청과 결과 확인을 마친다. <!-- orch-rule: review-once -->
   - 리뷰 지적은 회차와 등급에 관계없이 모두 검토하고, 가능한 범위에서 이 PR 에 반영한다(사용자 결정 2026-12-18). 근거 회신으로 스레드를 닫는 것은 지적의 사실이 틀렸거나, 그 지적이 이미 정한 다른 결정과 부딪칠 때뿐이다. 다음 작업으로 미룬다는 회신으로 스레드를 닫지 않는다. 기준은 `skills/review-fix/references/severity.md` 가 정한다.
   - P1 이나 P2 를 고쳐 push 하면 새 HEAD 에서 재리뷰를 받는다. 재리뷰에서 P1, P2 가 또 나오면 고치고 다시 받는다. 문서만 바꾼 PR(바뀐 파일이 모두 Markdown)과 loop none 작은 고침 PR 도 같다. P3 이하만 고쳐 push 한 경우에는 재리뷰를 다시 요청하지 않는다.
@@ -225,7 +231,7 @@
 - verify, docs 검토는 worker 가 하위 에이전트 없이 직접 한다. <!-- orch-rule: review-in-worker -->
   - 검증 worker 는 구현 worker 와 다른 세션이라 그 자체로 독립 검토자다.
   - 다른 제공자의 시각이 필요하면 코디네이터가 리뷰 worker 를 따로 띄운다.
-- 하위 에이전트는 서로 독립된 여러 작업을 동시에 돌릴 때와, plan 의 critic 처럼 스킬이 다른 에이전트의 검토를 정한 때만 쓴다. <!-- orch-rule: subagent-parallel-only -->
+- 하위 에이전트는 서로 독립된 여러 작업을 동시에 돌릴 때와, plan 의 critic 이나 준비됨 전의 독립 리뷰처럼 스킬이 다른 에이전트의 검토를 정한 때만 쓴다. <!-- orch-rule: subagent-parallel-only -->
   - 이때는 이 규칙이 dispatch 머리말의 하위 에이전트 금지보다 앞선다.
   - 하위 에이전트에게는 쓰기 범위를 나눠 주거나 읽기 전용으로 두고, orca 호출을 금지한다.
   - Claude worker 는 하위 에이전트가 실행 중이면 턴을 끝내고, Codex worker 는 결과를 받은 뒤 턴을 끝낸다(`skills/orch/references/launch.md`).
