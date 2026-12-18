@@ -515,18 +515,35 @@ test("리뷰 봇 댓글의 'reached your ... usage limits' 문구도 한도로 �
   assert.ok(!reviewQuotaHit('We reached your target'))
 })
 
-test('믿는 봇의 마지막 글이 한도 문구일 때만 그 봇을 한도로 본다', () => {
-  const bot = { __typename: 'Bot', login: 'codex-bot' }
-  const quota = { author: bot, body: 'You have reached your Codex usage limits for code reviews', createdAt: '2026-12-18T09:38:00Z' }
-  const receipt = { author: bot, body: "<!-- r --> Didn't find any major issues", submittedAt: '2026-12-18T09:00:00Z' }
-  const bots = [{ login: 'codex-bot' }]
-  assert.deepEqual(botQuotaLogins({ comments: [quota], reviews: [receipt] }, bots), ['codex-bot'])
-  // 한도 뒤에 다시 리뷰했으면 마지막 글이 한도가 아니다
-  const later = { ...receipt, submittedAt: '2026-12-18T10:00:00Z' }
-  assert.deepEqual(botQuotaLogins({ comments: [quota], reviews: [later] }, bots), [])
-  // 사람이나 다른 봇의 글은 보지 않는다
+test('믿는 봇이 지금 HEAD 뒤에 남긴 마지막 글이 한도 댓글일 때만 그 봇을 한도로 본다', () => {
+  const bot = { __typename: 'Bot', login: 'Codex-Bot' }
+  const bots = [{ login: 'codex-bot', receiptMarker: '<!-- r -->', requestComment: '@codex review' }]
+  const quota = { id: 'q', author: bot, body: 'You have reached your Codex usage limits for code reviews', createdAt: '2026-12-18T09:38:00Z' }
+  const timeline = [
+    { __typename: 'PullRequestCommit', commit: { oid: HEAD } },
+    { __typename: 'IssueComment', id: 'q' },
+  ]
+  const old = { author: bot, body: '<!-- r --> ok', submittedAt: '2026-12-18T09:00:00Z' }
+  // 작성자 login 의 대소문자는 가리지 않는다(fromBot 과 같다)
+  assert.deepEqual(botQuotaLogins({ comments: [quota], reviews: [old], timelineItems: timeline }, bots, HEAD), ['codex-bot'])
+  // 한도 뒤에 봇이 다시 리뷰했으면 마지막 글이 한도가 아니다
+  const later = { ...old, submittedAt: '2026-12-18T10:00:00Z' }
+  assert.deepEqual(botQuotaLogins({ comments: [quota], reviews: [later], timelineItems: timeline }, bots, HEAD), [])
+  // 한도 뒤에 다시 리뷰를 요청했으면 그 결과를 기다린다
+  const request = { id: 'r', author: { __typename: 'User', login: 'me' }, body: '@codex review', createdAt: '2026-12-18T09:50:00Z' }
+  assert.deepEqual(botQuotaLogins({ comments: [quota, request], reviews: [], timelineItems: timeline }, bots, HEAD), [])
+  // 한도 댓글이 지금 HEAD 보다 앞이면(그 뒤 새 커밋을 push 했으면) 보지 않는다
+  const pushed = [
+    { __typename: 'IssueComment', id: 'q' },
+    { __typename: 'PullRequestCommit', commit: { oid: HEAD } },
+  ]
+  assert.deepEqual(botQuotaLogins({ comments: [quota], reviews: [], timelineItems: pushed }, bots, HEAD), [])
+  // 영수증 표지가 있는 글이 한도 문구를 인용해도 한도로 보지 않는다
+  const quoted = { ...quota, body: '<!-- r -->\nreached your usage limits 문구를 인식하도록 고쳤다' }
+  assert.deepEqual(botQuotaLogins({ comments: [quoted], reviews: [], timelineItems: timeline }, bots, HEAD), [])
+  // 사람 계정의 글은 보지 않는다
   const human = { ...quota, author: { __typename: 'User', login: 'codex-bot' } }
-  assert.deepEqual(botQuotaLogins({ comments: [human], reviews: [] }, bots), [])
+  assert.deepEqual(botQuotaLogins({ comments: [human], reviews: [], timelineItems: timeline }, bots, HEAD), [])
 })
 
 test('믿는 봇이 한도 문구를 남겼으면 영수증 대신 코디네이터 확인 댓글을 기다리고, 확인되면 통과한다', () => {
@@ -543,6 +560,23 @@ test('믿는 봇이 한도 문구를 남겼으면 영수증 대신 코디네이�
   const confirmed = judgeReadiness(snap({ ...base, reviewQuotaConfirmed: { ok: true, value: true } }), p, ask)
   assert.deepEqual(confirmed.reasons, [])
   assert.deepEqual(confirmed.notes, ['자동 리뷰 한도, 코디네이터 리뷰로 대신: 봇 codex-bot'])
+})
+
+test('루프의 자동 머지는 봇 한도를 리뷰 체크 실패와 다른 문구로 막는다', () => {
+  const review = { checks: [], trustedBots: [{ login: 'codex-bot', receiptMarker: '<!-- r -->' }] }
+  const s = snap({ reviewRollup: { ok: true, value: [], head: HEAD }, receipts: { ok: true, value: { rejected: '영수증 없음', quota: ['codex-bot'] } } })
+  const judged = judgeReadiness(s, { ...loopPolicy, review } as ReadinessPolicy, { ...loop, stopAtFirst: false })
+  assert.deepEqual(
+    judged.reasons.map((r) => [r.code, r.text]),
+    [['review-quota', '리뷰 봇(codex-bot)이 사용 한도로 리뷰하지 못했다. 코디네이터가 diff 를 읽고 머지한다']],
+  )
+})
+
+test('지금 HEAD 영수증이 있으면 봇 한도가 있어도 확인 댓글을 읽지 않고 통과한다', () => {
+  const review = { checks: [], trustedBots: [{ login: 'codex-bot', receiptMarker: '<!-- r -->' }] }
+  const s = snap({ reviewRollup: { ok: true, value: [], head: HEAD }, receipts: { ok: true, value: { receipts: [{ bot: 'codex-bot', commit: HEAD }], quota: ['codex-bot'] } } } as never)
+  const judged = judgeReadiness(s, { ...policy, review } as ReadinessPolicy, { ...full, requireQuotaConfirmation: true })
+  assert.ok(!judged.need.includes('reviewQuotaConfirmed'))
 })
 
 test('초기화 시각은 한도 문구가 든 줄에서만 읽는다', () => {
