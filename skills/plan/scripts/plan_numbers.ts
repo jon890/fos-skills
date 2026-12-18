@@ -85,13 +85,23 @@ function directoryNumber(name: string, prefix: string): number | null {
   return pyInt(found[1])
 }
 
-// `{접두사}plan{숫자}` 는 마지막 `/` 뒤에서, `plan/{접두사}{숫자}` 는 이름 전체에서 본다.
+// `{접두사}plan{숫자}` 는 `/` 오른쪽 조각 중 끝에서 처음 맞는 하나만 보고, `plan/{접두사}{숫자}` 는 이름 전체에서 본다.
+// 예전 식의 `(?:.*/)?` 가 오른쪽부터 하나를 잡던 것과 같다. 맞는 조각을 모두 세면 같은 이름에서 번호가 둘로 늘어난다.
 function branchNumbersFromPrefix(head: string, prefix: string): number[] {
   const numbers: number[] = []
-  const slash = head.lastIndexOf('/')
-  const tail = slash >= 0 ? head.slice(slash + 1) : head
-  const fromTail = numberAfter(`${prefix}plan`, tail)
-  if (fromTail !== null) numbers.push(fromTail)
+  const marker = `${prefix}plan`
+  let end = head.length
+  while (end >= 0) {
+    const slash = head.lastIndexOf('/', end - 1)
+    const suffix = slash < 0 ? head : head.slice(slash + 1)
+    const found = numberAfter(marker, suffix)
+    if (found !== null) {
+      numbers.push(found)
+      break
+    }
+    if (slash < 0) break
+    end = slash
+  }
   const fromPlan = numberAfter(`plan/${prefix}`, head)
   if (fromPlan !== null) numbers.push(fromPlan)
   return numbers
