@@ -1432,6 +1432,18 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     assert.doesNotMatch(r.stdout, /BOARD-UNMATCHED/)
   })
 
+  test('--board-id 여도 끝나지 않은 wait 단계가 있으면 항목을 done 으로 바꾸지 않는다', async (t) => {
+    const c = setup(t)
+    const file = join(c.tmp, 'board.json')
+    writeFileSync(file, JSON.stringify({ items: [{ id: 'a', status: 'doing', details: ['1. 머지 (#78 merge)', '2. [wait: 기획 확인] 기획 확인'] }] }))
+    const r = await c.finish(['--board', file, '--board-id', 'a'])
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stdout, /FINISH-DONE/)
+    assert.match(r.stdout, /끝나지 않은 wait 단계/)
+    assert.doesNotMatch(r.stdout, /FINISH-FAIL/)
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].status, 'doing')
+  })
+
   test('pr 칸이 빈 항목을 브랜치로 찾아 마지막 PR 이면 done 으로 바꾼다', async (t) => {
     const c = setup(t)
     const bin = board(c, [

@@ -199,6 +199,43 @@ describe('사건마다 끝낼 단계', () => {
     })
   })
 
+  test('done 지점 앞의 wait 단계는 끝내지 않고 항목을 done 으로 바꾸지 않는다', () => {
+    const rows = [
+      { number: 1, done: true, text: '1. 단계' },
+      { number: 2, done: false, text: '2. [wait: 기획 확인] 확인' },
+      { number: 3, done: false, text: '3. 단계' },
+    ]
+    const got = advanceCommands('a', rows, { pr: 1, merge: 3 }, 'merge', { last: true, doneAfter: null })
+    assert.deepEqual(got, { cmds: [['step', 'a', '3']], done: false })
+  })
+
+  test('확인 대기만 남으면 같은 구간의 수동 단계는 끝내고 항목은 done 으로 바꾸지 않는다', () => {
+    const rows = [
+      { number: 1, done: true, text: '1. 단계' },
+      { number: 2, done: false, text: '2. [wait: 기획 확인] 확인' },
+      { number: 3, done: false, text: '3. 수동 확인' },
+      { number: 4, done: false, text: '4. 단계' },
+    ]
+    const got = advanceCommands('a', rows, { pr: 1, merge: 4 }, 'merge', { last: true, doneAfter: null })
+    assert.deepEqual(got, {
+      cmds: [
+        ['step', 'a', '3'],
+        ['step', 'a', '4'],
+      ],
+      done: false,
+    })
+  })
+
+  test('done 지점 뒤에 남은 wait 단계가 있으면 항목을 done 으로 바꾸지 않는다', () => {
+    const rows = [
+      { number: 1, done: true, text: '1. 단계' },
+      { number: 2, done: false, text: '2. 단계' },
+      { number: 3, done: false, text: '3. [wait: 기획 확인] 확인' },
+    ]
+    const got = advanceCommands('a', rows, { pr: 1, merge: 2 }, 'merge', { last: true, doneAfter: null })
+    assert.deepEqual(got, { cmds: [['step', 'a', '2']], done: false })
+  })
+
   test('done 지점 뒤에 끝나지 않은 수동 단계가 남으면 사건 단계만 끝내고 done 으로 가지 않는다', () => {
     const got = advanceCommands('a', steps([1, true], [2, false], [3, false]), { pr: 1, merge: 2 }, 'merge', { last: true, doneAfter: null })
     assert.deepEqual(got, { cmds: [['step', 'a', '2']], done: false })
@@ -256,6 +293,34 @@ describe('사건마다 끝낼 단계', () => {
       ['set', 'a', '--merged-pr', '8'],
     ])
     assert.equal(got.done, true)
+  })
+
+  test('조건 전체가 이번 PR 머지인 wait 는 머지 반영이 함께 끝낸다', () => {
+    const rows = [
+      { number: 1, done: true, text: '1. 단계' },
+      { number: 2, done: false, text: '2. [wait: PR #7 머지] 머지 대기' },
+      { number: 3, done: false, text: '3. 단계' },
+    ]
+    const item = { id: 'a', details: rows.map((row) => ({ text: row.text, done: row.done })) }
+    const got = mergedCommands(item, rows, { pr: 1, merge: 3 }, '7', 'merge', { last: true, doneAfter: null, note: null })
+    assert.equal(got.done, true)
+    assert.ok(got.cmds.some((cmd) => cmd[0] === 'step' && cmd[2] === '2'))
+    assert.ok(got.cmds.some((cmd) => cmd[0] === 'set' && cmd.includes('done')))
+  })
+
+  test('조건이 이번 PR 머지가 아닌 wait 는 머지 반영이 끝내지 않는다', () => {
+    const rows = [
+      { number: 1, done: true, text: '1. 단계' },
+      { number: 2, done: false, text: '2. [wait: 기획 확인] 확인' },
+      { number: 3, done: false, text: '3. 단계' },
+    ]
+    const item = { id: 'a', details: rows.map((row) => ({ text: row.text, done: row.done })) }
+    const got = mergedCommands(item, rows, { pr: 1, merge: 3 }, '7', 'merge', { last: true, doneAfter: null, note: null })
+    assert.equal(got.done, false)
+    assert.deepEqual(
+      got.cmds.filter((cmd) => cmd[0] === 'step'),
+      [['step', 'a', '3']],
+    )
   })
 })
 

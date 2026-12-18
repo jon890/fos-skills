@@ -87,7 +87,7 @@ id 없는 지시서가 붙을 항목을 찾지 못하면 띄우기 전에 막는
 **`board.json` 은 직접 고치지 않는다.** 상태와 단계는 아래 명령으로 고친다. 새 항목을 만들거나 제목·PR·담당 워크트리 같은 칸을 고칠 때는 `board.ts set`, 번호 없는 줄을 끝낼 때는 `board.ts mark`, 항목을 지울 때는 아래 `orch board del` 을 쓴다.
 
 ```text
-orch board set <항목> <decide|doing|wait|done> [--title "<제목>"]
+orch board set <항목> <decide|doing|wait|done> [--title "<제목>"] [--reason "<이유>"]
 orch board set <항목> --priority <양의 정수|none>
 orch board set <항목> --feature "<폴더>"
 orch board set <항목> --feature ''
@@ -123,7 +123,7 @@ orch board clear-done --all
 
 `get`, `list`, `show` 는 잠금을 잡지 않는다. `--json` 은 저장된 칸과 계산된 `progress`, `lines` 를 담은 항목 객체를 내며 `show` 는 `unmatched` 도 낸다. `get` 은 `{"id", "field", "value"}` 를 내고 빈 값은 `null` 이다. 거절하면 stdout 은 비고 이유는 stderr 에 나온다.
 
-`set` 은 있는 항목의 상태와 제목을 고치며 `doing` 에는 진행률이 있어야 한다. `--title` 을 주면 없는 항목을 그 상태로 만든다. 단계가 없는 새 항목은 진행률이 없어 `wait` 로 만들고 `add-step` 뒤 `doing` 으로 바꾼다. 없는 항목에 `add-step` 하거나 새 항목을 상태 없이·`doing` 으로 만들려다 거절되면 만드는 명령을 stderr 로 알린다. `step` 은 보이는 줄 앞 번호로 고른다. 같은 번호가 둘이거나 없으면 거절한다. `text` 는 글에 번호를 생략하면 선택한 단계 번호를 붙인다. 다른 번호로 시작하거나 사건 꼬리표나 자동 진행 표시(`[auto]`, `[ask]`, `[wait]`, `[wait: 조건]`)를 지우면 거절한다. 새 글에 표시를 다시 적으면 그 표시를 쓰고, 표시를 지우려면 `plain` 을 쓴다. 완료 표시를 쓰지 않으면 끝냄 상태는 유지된다. `undo` 는 항목 상태를 바꾸지 않고, `decide` 의 마지막 줄을 끝내면 항목도 `done` 이 된다.
+`set` 은 있는 항목의 상태와 제목을 고치며 `doing` 에는 진행률이 있어야 한다. 끝나지 않은 `[wait]` 단계가 남은 항목을 `done` 으로 바꾸려면 `--reason "<이유>"` 가 필요하다. 이유 없이 부르면 남은 단계를 stderr 에 보이고 종료 코드 1 로 거절하며 보드는 그대로다. 이유를 주면 `done-reason` 칸에 남긴다. wait 단계가 없어도 이유를 주면 같은 칸에 남긴다. `--reason` 은 `done` 이 아닌 상태와 함께 쓰면 사용법 오류다. `--title` 을 주면 없는 항목을 그 상태로 만든다. 단계가 없는 새 항목은 진행률이 없어 `wait` 로 만들고 `add-step` 뒤 `doing` 으로 바꾼다. 없는 항목에 `add-step` 하거나 새 항목을 상태 없이·`doing` 으로 만들려다 거절되면 만드는 명령을 stderr 로 알린다. `step` 은 보이는 줄 앞 번호로 고른다. 같은 번호가 둘이거나 없으면 거절한다. `text` 는 글에 번호를 생략하면 선택한 단계 번호를 붙인다. 다른 번호로 시작하거나 사건 꼬리표나 자동 진행 표시(`[auto]`, `[ask]`, `[wait]`, `[wait: 조건]`)를 지우면 거절한다. 새 글에 표시를 다시 적으면 그 표시를 쓰고, 표시를 지우려면 `plain` 을 쓴다. 완료 표시를 쓰지 않으면 끝냄 상태는 유지된다. `undo` 는 항목 상태를 바꾸지 않고, `decide` 의 마지막 줄을 끝내면 항목도 `done` 이 된다.
 
 `auto`, `ask`, `wait`, `plain` 은 그 줄 번호 뒤의 자동 진행 표시(`[auto]`, `[ask]`, `[wait]`, `[wait: <조건>]`)만 바꾸고 `plain` 은 지운다. 나머지 글, 끝냄 상태, 줄 끝 사건 꼬리표는 그대로다. 조건은 `wait` 에만 줄 수 있고 `]` 와 줄바꿈은 안 된다. 줄 앞 `[merge]` 같은 사건 표시가 있는 줄과 `stages` 필드가 가리키는 번호의 줄은 사건이 끝내는 단계라 거절한다. 출력은 `BOARD-STEP <항목> <번호> <동작>` 한 줄이고 `wait` 의 조건 글은 넣지 않는다. `-` 로 시작하는 조건은 옵션으로 읽혀 사용법 오류가 난다.
 
@@ -233,8 +233,9 @@ orch board clear-done --all
 **done 으로 바꾸는 때는 `board.done_after` 가 정한다.** 값은 `merge`, `deploy`, `release` 이고 기본은 `merge` 다.
 마지막 PR 이 그 사건 단계에 닿으면 그 번호까지의 남은 단계를 끝내고 done 으로 바꾼다. 항목에 그 사건 단계가 없으면 항목에 있는 가장 늦은 사건 단계에서 바꾼다.
 그 뒤 번호에 끝나지 않은 수동 단계(꼬리표 없는 줄, 다음 PR 같은 것)가 남았으면 done 으로 바꾸지 않고 사건 단계만 끝낸다. 그 뒤에 남아도 되는 것은 나중 사건이 끝낼 사건 단계뿐이다.
+`[wait]` 단계는 번호가 그 지점 앞이어도 끝내지 않는다. 그 단계가 열려 있으면 항목을 done 으로 바꾸지 않는다. 조건 전체가 그 PR 머지인 wait 만 함께 끝난다. 확인만 남았으면 같은 구간의 다른 단계는 끝내고 항목은 done 으로 바꾸지 않는다. 사람 차례만 남으면 아래 사람 차례 규칙이 상태를 wait 로 바꾼다.
 
-**worker 보고로 단계 끝내기.** 성공한 `worker_done` 의 제목이나 본문에 `steps=2,3` 이 있으면 루프가 지시서 「할 일」 2, 3 번으로 만든 단계를 끝낸다. 짝은 PR 없는 지시서로 단계를 만들 때 worker 줄의 `todo-steps` 에 남긴다. PR 있는 일은 할 일과 보드 단계가 다른 일이라 `steps=` 로 끝내지 않는다. 보고는 그 항목을 지금 맡은 worker 의 것만 받는다. 사건 단계(`stages` 와 줄 `stages` 의 번호, 줄 앞 사건 표시, 줄 끝 사건 꼬리표)는 사건이 끝내므로 건드리지 않는다. 번호 없는 `worker_done` 은 그 worker 줄의 `todo-steps` 가 가리키는 단계만 끝낸다. 짝이 없으면 일반 단계를 끝내지 않고, `보고 받기(worker_done)` 한 줄만 담당 worker 의 완료로 끝낸다. 남은 단계가 있으면 항목은 doing 으로 둔다. 열린 단계가 없을 때만 done 으로 바꾼다. 리뷰·검증 항목과 기능 항목은 대상이 아니다. 규칙은 `board-sync.ts` 머리 주석의 `--worker-steps` 가 소유한다.
+**worker 보고로 단계 끝내기.** 성공한 `worker_done` 의 제목이나 본문에 `steps=2,3` 이 있으면 루프가 지시서 「할 일」 2, 3 번으로 만든 단계를 끝낸다. 짝은 PR 없는 지시서로 단계를 만들 때 worker 줄의 `todo-steps` 에 남긴다. PR 있는 일은 할 일과 보드 단계가 다른 일이라 `steps=` 로 끝내지 않는다. 보고는 그 항목을 지금 맡은 worker 의 것만 받는다. 사건 단계(`stages` 와 줄 `stages` 의 번호, 줄 앞 사건 표시, 줄 끝 사건 꼬리표)와 `[wait]` 단계는 보고로 끝내지 않는다. 번호 없는 `worker_done` 은 그 worker 줄의 `todo-steps` 가 가리키는 단계만 끝낸다. 짝이 없으면 일반 단계를 끝내지 않고, `보고 받기(worker_done)` 한 줄만 담당 worker 의 완료로 끝낸다. 남은 단계가 있으면 항목은 doing 으로 둔다. 열린 단계가 없을 때만 done 으로 바꾼다. 리뷰·검증 항목과 기능 항목은 대상이 아니다. 규칙은 `board-sync.ts` 머리 주석의 `--worker-steps` 가 소유한다.
 
 **`board-release.ts` 를 언제 부를지는 저장소가 정한다.** 릴리스 PR 을 머지한 뒤 오버레이의 절차나 `after-deploy` 같은 이벤트 핸들러에서 부른다.
 `--release <PR>` 은 그 PR 의 머지 커밋이 품은 PR 을 `pr` 필드에 둔 항목을, `--pr <N>` 은 그 번호가 `pr` 이나 `merged-pr` 필드에 든 항목을 끝낸다. `--dry-run` 은 보드를 고치지 않는다.
@@ -297,13 +298,13 @@ orch board check <항목> <번호> --clear
 
 `[auto]` 줄에는 `(스펙: <경로>)`, `(계획: <경로>)`, `(앞 사건: #N merge)` 중 하나 이상의 근거를 적는다. 여러 근거는 모두 맞아야 한다. 절대경로는 그 자리, 상대경로는 저장소 기본 checkout 기준이다. 근거 괄호 안의 PR 번호는 그 줄을 끝내지 않는다. 줄 끝 사건 꼬리표 `(#N merge)` 는 그 사건에 그 줄을 끝내므로 앞 사건 근거 대신 쓰지 않는다.
 
-줄 끝 꼬리표가 하나라도 있는 항목은 꼬리표 줄만 스크립트가 끝내고 항목 상태는 코디네이터가 바꾼다. 직접 쓴 항목에서는 PR 이 끝낼 줄마다 꼬리표를 붙인다. 마일스톤 항목(`stages` 필드가 있다)에는 꼬리표를 붙이지 않고, 표시 줄은 done 지점(`board.done_after`) 뒤 번호에 둔다. 앞 번호의 수동 줄은 마지막 PR 이 done 지점에 닿을 때 함께 끝난다. `--board-id` 로 항목을 정한 마무리는 남은 줄과 상관없이 항목을 닫는다.
+줄 끝 꼬리표가 하나라도 있는 항목은 꼬리표 줄만 스크립트가 끝내고 항목 상태는 코디네이터가 바꾼다. 직접 쓴 항목에서는 PR 이 끝낼 줄마다 꼬리표를 붙인다. 마일스톤 항목(`stages` 필드가 있다)에는 꼬리표를 붙이지 않고, 표시 줄은 done 지점(`board.done_after`) 뒤 번호에 둔다. 앞 번호의 수동 줄은 마지막 PR 이 done 지점에 닿을 때 함께 끝난다. `[wait]` 줄은 번호가 앞이어도 끝내지 않고, 열려 있으면 항목을 done 으로 바꾸지 않는다. `--board-id` 로 항목을 정한 마무리는 남은 줄과 상관없이 항목을 닫지만, 끝나지 않은 `[wait]` 가 있으면 닫지 않고 알린다.
 
 `[Auto]`, `[maybe]` 처럼 꼴이 다른 표시는 표시 없는 줄로 읽는다. 옛 줄은 한꺼번에 고치지 않고 단계를 새로 쓰거나 고칠 때 표시를 붙인다. 루프는 doing·wait 항목의 첫 미완료 `[auto]`·`[ask]` 단계에 `STEP-READY` 를 바로 보낸다. worktree·branch 가 비어 있어도 본다. `[auto]` 는 worker 와 열린 PR 이 없음을 확인한 틱에만 알리고 `[ask]` 는 그 조건 없이 알린다. 같은 글은 루프를 다시 띄워도 다시 알리지 않으며 줄 끝 사건 꼬리표만 붙인 것은 글 변경으로 보지 않는다.
 
 `[wait]` 는 멈춤 알림을 보내지 않는다. `[wait: YYYY-MM-DD HH:MM]` 은 머신 로컬 시각이 지나면 첫 미완료 여부와 관계없이 그 줄만 끝낸다. 그 동작만으로는 항목 상태를 바꾸지 않는다. 남은 열린 표시 없는 줄이나 `[auto]` 가 있으면 사람 차례 규칙이 같은 틱에 doing 으로 바꿀 수 있다.
 
-일반 항목에서 PR 머지는 근거 괄호 밖에 그 PR 번호가 적힌 단계를 끝낸다. `[wait]` 단계는 조건 전체가 `PR #N 머지` 또는 `#N merge` 처럼 그 PR 의 머지를 가리킬 때 끝낸다. `--event` 로 단 `(#N merge)` 꼬리표는 지정한 PR 의 머지를 따른다. 다른 조건을 기다리는 단계는 본문에 그 PR 번호가 있어도 열어 둔다. 잘못된 날짜와 자동으로 판정하지 않는 글 조건은 사람이 끝낸다.
+일반 항목에서 PR 머지는 근거 괄호 밖에 그 PR 번호가 적힌 단계를 끝낸다. `[wait]` 단계는 조건 전체가 `PR #N 머지` 또는 `#N merge` 처럼 그 PR 의 머지를 가리킬 때 끝낸다. 마일스톤 항목도 같다. 그 조건이 아닌 `[wait]` 는 done 지점 앞 번호여도 자동으로 끝내지 않고, 남아 있으면 항목을 done 으로 바꾸지 않는다. `--event` 로 단 `(#N merge)` 꼬리표는 지정한 PR 의 머지를 따른다. 다른 조건을 기다리는 단계는 본문에 그 PR 번호가 있어도 열어 둔다. 잘못된 날짜와 자동으로 판정하지 않는 글 조건은 사람이 끝낸다.
 
 사람 차례만 남은 doing 항목은 상태를 wait 로 바꾼다. 열린 단계가 하나 이상이고 모두 사람 차례이며, 살아 있는 worker 와 열린 PR 이 없을 때다. 사람 차례는 `[ask]` 와, 시각도 사건도 아닌 `[wait]` 다. `board.auto_advance` 가 false 이면 `[ask]` 는 표시 없는 줄이라 사람 차례가 아니다. `[wait: 사용자]`, 조건 없는 `[wait]`, 잘못된 날짜, 다른 저장소의 회신을 적는 글 조건이 여기 든다. `[wait: YYYY-MM-DD HH:MM]` 과 `[wait: 사건 <이름>]` 은 루프가 끝내므로 사람 차례가 아니다. 이번 틱에 닫히는 줄은 열린 단계에서 뺀다. pr 칸의 PR 을 모두 보고, 하나라도 열려 있으면 열린 PR 로 본다. 하나라도 상태를 읽지 못하면 상태를 바꾸지 않는다. wait 항목은 표시 없는 단계나 `[auto]` 가 열려 있거나, 살아 있는 worker 나 열린 PR 이 생기면 doing 으로 되돌린다. 첫 열린 단계가 사람 차례이고 살아 있는 worker 가 없으면, 열린 PR 이 모두 draft 이거나 뒤에 표시 없는 줄이나 `[auto]` 가 있어도 wait 를 유지하고, draft 가 아닌 열린 PR 이 있으면 doing 으로 되돌린다. 단계도 진행률도 없으면 doing 으로 바꾸지 않는다. 꼬리표가 있는 항목과 decide 항목은 이 규칙으로 상태를 바꾸지 않는다. 사건 단계만 열린 wait 항목은 doing 으로 올리지 않는다.
 
@@ -324,7 +325,7 @@ orch board check <항목> <번호> --clear
 | 틱마다 | `orch-loop.ts` → `board-sync.ts` | 항목의 `pr` 필드를 연결할 때 PR 제목의 번호(`finish.task_pattern`)를 업무 칸(`task`, `task-ref`)이 둘 다 빌 때만 넣고, 마일스톤 항목의 PR 이 열려 있으면 `[pr]` 단계를 끝내고, 없어진 워크트리 이름을 비우고, 결정 항목이 바뀌면 REMINDER 를 한 번 기록한다. 판정은 `board-sync.ts` 머리 주석이 소유한다 |
 | 틱마다 | `board-sync.ts` | 사람 차례만 남은 doing 항목을 wait 로 바꾸고, 일이나 worker 나 열린 PR 이 생긴 wait 항목을 doing 으로 되돌린다. 판정은 `board-sync.ts` 머리 주석이 소유한다 |
 | 틱마다 | `orch-loop.ts` → `board-sync.ts` | 끊김(lost)으로 적힌 worker 줄도 그 틱에 읽은 Orca 행으로 다시 본다. 같은 dispatch 가 열려 있고 끝으로 보이지 않으면 작업 중으로, 성공으로 끝났으면 done 으로 고쳐 쓴다. 같은 Task 와 워크트리에 더 새 dispatch(`orch worker resume` 이 연 것)가 있으면 그 dispatch 의 상태를 따른다. 띄운 직후 잠깐의 상태(`liveness_exited` 등)로 줄이 끊김으로 굳지 않게 하려는 것이다. 줄의 PR 이 머지된 뒤(항목의 `merged-pr` 에 있거나 done 항목의 `pr` 칸에 있다) 완료 보고 없이 `process_exited` 로 failed 가 된 줄은 남은 일이 없어 done 으로 고친다. 같은 Task 가 다른 워크트리에서 더 새 dispatch 를 띄웠거나, 같은 워크트리에 더 늦게 적힌 다른 dispatch 의 줄이 있으면 옛 줄은 done 으로 고친다. 워크트리가 정리돼 없어졌고 줄의 브랜치와 PR 번호로 열린 PR 이 없는 줄도 done 이다(열린 PR 목록을 읽지 못한 틱은 이 기준을 보지 않는다). 보고 받기(worker_done) 단계가 열린 항목의 줄과 기능 단계 보고를 기다리는 줄(`feature-report: pending`), 리뷰와 검증 줄, dispatch 가 없는 줄은 접지 않는다. 접으면 보고나 리뷰를 받은 것으로 단계와 항목이 끝난다. 그 밖에 다시 띄울 일이 남았을 수 있는 줄(워크트리가 남았거나 열린 PR 이 있는 줄)은 끊김으로 남는다. 코디네이터가 확인해 다시 띄울 일이 없으면 `orch board worker-dismiss` 로 접는다. 보드를 직접 고치지 않는다. 판정은 `core/board-workers.ts` 의 `workerRevivals`, `exitedAfterMerge`, `supersededOnWorktree`, `hasOpenPr` 가 낸다. `orch worker resume` 과 Run 옮기기는 띄운 새 dispatch 로 보드 줄을 바꾼다(`lib/board/board-relink.ts`) |
-| PR 머지 뒤 | `board-sync.ts` | 그 PR 의 마무리(`finish-pr.ts`)가 돌고 있으면 그 항목은 마무리에 맡긴다. 아니면 마지막 PR 인지 판정한다([`cleanup.md`](cleanup.md) 의 「마지막 PR 판정」). gh 조회 실패로 판정하지 못하면 다음 틱에 다시 판정한다. 마일스톤 항목은 `[merge]` 단계까지(배포가 이미 성공했으면 `[deploy]` 까지) 끝내고, 마지막 PR 이 done 지점에 닿았고 그 뒤에 끝나지 않은 수동 단계가 없으면 done 으로 바꾼다. 마지막 PR 을 판정하지 못한 경우에는 단계가 하나 이상이고 모두 끝났으며 열린 PR, 작업 중 worker, 남은 일 줄이 없을 때만 done 으로 바꾼다(`lib/pr/last-pr.ts` 의 `closeUnjudged`. 머지 뒤 마무리 `finish-pr.ts` 도 같은 조건을 쓴다). 보드 줄이 working 이어도 `worker-show` 로 본 dispatch 가 이미 끝났으면(`FINISHED_DISPATCH` 의 completed, failed, canceled. abandoned 는 에이전트가 아직 돌 수 있어 작업 중으로 센다) 작업 중으로 세지 않는다. 루프가 다른 Run 에 묶여 그 Run 의 `worker_done` 을 보드에 반영하지 못해도 끝난 리뷰 worker 줄이 항목을 열어 두지 않게 하려는 것이다. 조회가 실패하거나 알 수 없는 상태이거나 비어 있으면 작업 중으로 센다(`hasActiveWorker`). 중간 PR 은 `pr` 필드를 비워 `merged-pr` 에 쌓고 `남은 일:` 줄을 둔다. 옛 항목의 규칙은 `board-sync.ts` 머리 주석이 소유한다 |
+| PR 머지 뒤 | `board-sync.ts` | 그 PR 의 마무리(`finish-pr.ts`)가 돌고 있으면 그 항목은 마무리에 맡긴다. 아니면 마지막 PR 인지 판정한다([`cleanup.md`](cleanup.md) 의 「마지막 PR 판정」). gh 조회 실패로 판정하지 못하면 다음 틱에 다시 판정한다. 마일스톤 항목은 `[merge]` 단계까지(배포가 이미 성공했으면 `[deploy]` 까지) 끝내고, 마지막 PR 이 done 지점에 닿았고 그 뒤에 끝나지 않은 수동 단계와 `[wait]` 단계가 없으면 done 으로 바꾼다. 이미 반영한 PR 은 배포 대기가 아니고 열린 PR, 다른 저장소 PR, 남은 일 줄, 작업 중 worker 가 없으며 단계가 모두 끝났을 때 다음 틱에 항목을 닫는다. 마지막 PR 을 판정하지 못한 경우에는 단계가 하나 이상이고 모두 끝났으며 열린 PR, 작업 중 worker, 남은 일 줄이 없을 때만 done 으로 바꾼다(`lib/pr/last-pr.ts` 의 `closeUnjudged`. 머지 뒤 마무리 `finish-pr.ts` 도 같은 조건을 쓴다). 보드 줄이 working 이어도 `worker-show` 로 본 dispatch 가 이미 끝났으면(`FINISHED_DISPATCH` 의 completed, failed, canceled. abandoned 는 에이전트가 아직 돌 수 있어 작업 중으로 센다) 작업 중으로 세지 않는다. 루프가 다른 Run 에 묶여 그 Run 의 `worker_done` 을 보드에 반영하지 못해도 끝난 리뷰 worker 줄이 항목을 열어 두지 않게 하려는 것이다. 조회가 실패하거나 알 수 없는 상태이거나 비어 있으면 작업 중으로 센다(`hasActiveWorker`). 중간 PR 은 `pr` 필드를 비워 `merged-pr` 에 쌓고 `남은 일:` 줄을 둔다. 옛 항목의 규칙은 `board-sync.ts` 머리 주석이 소유한다 |
 | 배포 성공 뒤 | `board-sync.ts`, `finish-pr.ts` | 마일스톤 항목의 `[deploy]` 단계를 끝내고, 마지막 PR 이 done 지점에 닿았으면 done 으로 바꾼다. `finish-pr.ts` 는 마지막 PR 인지 판정하지 못하면 중간 PR 로 보되, 위 「판정하지 못한 경우」 조건을 모두 만족하면 마지막 PR 로 보고 done 으로 바꾼다. 마무리가 종료를 실제로 확인한 worker(같은 dispatch, 줄의 PR 이 비었거나 이 PR. 종료 확인은 `FINISHED_DISPATCH` 상태일 때만이고 abandoned 나 모르는 상태는 확인하지 못한 것이다)의 구현·후속 줄은 작업 중으로 세지 않고, 그 밖의 working 줄은 `worker-show` 로 실제 dispatch 상태를 확인해 끝난 것만 뺀다. 알리지 못했거나 시간 안에 끝나지 않았거나 `--run` 이 없으면 종료를 확인한 줄은 없고, 살아 있거나 조회하지 못한 줄은 작업 중으로 센다. 단계가 없는 항목은 닫지 않는다. `merged-pr` 의 PR 은 다시 판정하지 않는다 |
 | 배포 뒤 할 일 목록의 항목 | `orch followup done` | 목록에 이미 있는 항목에 붙은 「배포 뒤 확인」 단계나 별도 `followup-<PR>` 항목을 끝낸다. 마무리는 PR 본문으로 새 항목을 만들지 않는다([마무리 절차](cleanup.md#배포-뒤-할-일)). |
 | 릴리스 뒤 | `board-release.ts` | 저장소가 부른다. 릴리스에 든 PR 의 항목에서 `[release]` 단계까지 끝내고, done 지점에 닿았으면 done 으로 바꾼다 |
@@ -352,7 +353,7 @@ orch board check <항목> <번호> --clear
 
 ## 못 맞춘 머지와 남은 수동 단계
 
-옛 단계 항목은 마지막 PR 이어도 그 PR 번호(`#N`)가 적힌 줄만 끝낸다. 근거 괄호 `(앞 사건: #N merge)` 안의 번호는 세지 않는다. 남은 단계가 없으면 done, 있으면 doing 이고 PR 은 `merged-pr` 에 옮긴다. 중간 PR 은 남은 단계가 없어도 doing 이다. `PR!`(`--complete`)도 같은 규칙이며, `--board-id` 로 항목을 직접 정한 마무리만 done 을 강제한다. 마일스톤 항목의 기존 완료 규칙은 그대로다.
+옛 단계 항목은 마지막 PR 이어도 그 PR 번호(`#N`)가 적힌 줄만 끝낸다. 근거 괄호 `(앞 사건: #N merge)` 안의 번호는 세지 않는다. 남은 단계가 없으면 done, 있으면 doing 이고 PR 은 `merged-pr` 에 옮긴다. 중간 PR 은 남은 단계가 없어도 doing 이다. `PR!`(`--complete`)도 같은 규칙이며, `--board-id` 로 항목을 직접 정한 마무리는 남은 줄과 상관없이 done 으로 바꾸지만 끝나지 않은 `[wait]` 가 있으면 닫지 않고 알린다. 마일스톤 항목은 위 done 지점 규칙을 따른다.
 
 머지를 가리키는 줄이 하나도 없고 끝나지 않은 단계가 남으면 `BOARD-UNMATCHED <항목> PR #<번호>` 를 기록한다. 마일스톤에서는 이미 끝난 머지 단계도 참조로 센다. 머지 꼬리표 `(#N merge)` 가 있고 그 단계가 모두 끝났으면, 꼬리표가 가리키지 않는 후속 PR 의 머지는 `merged-pr` 에만 쌓는다. 배포나 수동 단계가 남아 있어도 알림은 보내지 않는다. 끝나지 않은 머지 꼬리표가 있는데 PR 이 맞지 않으면 알린다. `orch board show` 는 풀리지 않은 기록을 함께 보인다. 기록은 보드 형식을 바꾸지 않고 orch 루트의 `state/board-unmatched.json` 에 둔다.
 

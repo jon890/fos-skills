@@ -11,6 +11,14 @@ import type { StageKind, Stages } from '../../core/board-pr-stages.ts'
 import type { LinkPlan } from '../../core/feature-link.ts'
 import { parseStepMark } from '../../../../../extensions/work-board/hooks/step-marks.js'
 
+// 조건 전체가 그 PR 의 머지인 wait 단계. `PR #N 머지`, `#N merge` 만 맞는다
+export function mergeWaitStep(step: BoardStep, pr: string): boolean {
+  const mark = parseStepMark(step.text)
+  if (mark?.mark !== 'wait') return false
+  const merge = /^(?:PR\s+)?#([1-9]\d*)\s+(?:머지|merge)$/i.exec(mark.condition ?? '')
+  return merge?.[1] === pr
+}
+
 // 일반 단계는 근거 괄호 밖의 번호를 본다. wait 단계는 조건 전체가 그 PR 머지를 가리켜야 한다.
 // 줄 끝 사건 꼬리표는 호출자가 별도로 처리한다.
 export function mergePrSteps(steps: BoardStep[], pr: string): number[] {
@@ -20,8 +28,7 @@ export function mergePrSteps(steps: BoardStep[], pr: string): number[] {
       if (step.done) return false
       const mark = parseStepMark(step.text)
       if (mark?.mark !== 'wait') return numbered.has(step.number)
-      const merge = /^(?:PR\s+)?#([1-9]\d*)\s+(?:머지|merge)$/i.exec(mark.condition ?? '')
-      return merge?.[1] === pr
+      return mergeWaitStep(step, pr)
     })
     .map((step) => step.number)
 }
@@ -80,7 +87,8 @@ export function sameLinesPlan(id: string, rev: string, ops: BoardOp[], prRev?: s
 
 // 사건 하나로 끝낼 동작(core/milestones.ts 의 advanceSteps). done 이면 단계를 끝낸 뒤 done 으로 바꾸고 worktree 칸을 비운다
 export function advanceOps(id: string, steps: BoardStep[], stages: Stages, reached: StageKind, opts: Parameters<typeof advanceSteps>[3]): { ops: BoardOp[]; done: boolean } {
-  const plan = advanceSteps(steps, stages, reached, opts)
+  // 확인 대기([wait]) 판정은 단계 표시 파서가 있는 이쪽이 맡는다. core 는 호출자가 알린 줄만 남긴다
+  const plan = advanceSteps(steps, stages, reached, { ...opts, holdWait: (step) => parseStepMark(step.text)?.mark === 'wait' })
   const ops: BoardOp[] = plan.steps.map((number) => ({ kind: 'step', id, number: String(number) }))
   if (plan.done) ops.push({ kind: 'set', id, status: 'done', fields: { worktree: '' } })
   return { ops, done: plan.done }
@@ -104,7 +112,12 @@ export function mergedOps(
   const details = (Array.isArray(item.details) ? item.details : []) as BoardDetail[]
   const next = withNote(details, opts.last ? null : opts.note)
   const same = next.length === details.length && next.every((d, i) => detailText(d) === detailText(details[i]))
-  const advanced = advanceOps(id, steps, stages, reached, { last: opts.last, doneAfter: opts.doneAfter, kinds: opts.kinds })
+  const advanced = advanceOps(id, steps, stages, reached, {
+    last: opts.last,
+    doneAfter: opts.doneAfter,
+    kinds: opts.kinds,
+    releaseWait: (step) => mergeWaitStep(step, pr),
+  })
   const merged = mergedList(item['merged-pr'], pr)
   return {
     ops: [

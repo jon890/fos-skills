@@ -72,7 +72,7 @@
 //     근거 줄의 예: `마지막 PR 판정: 중간(업무 PROJ-12, 남은 PR #31 #33, 남은 지시서 spec-b.md)`
 //
 // 보드 항목:
-//     --board-id 를 주면 판정과 상관없이 그 항목을 done 으로 바꾼다.
+//     --board-id 를 주면 판정과 상관없이 그 항목을 done 으로 바꾼다. 끝나지 않은 wait 단계가 있으면 닫지 않고 알리며, 그 경우는 실패가 아니다.
 //     없으면 보드 파일(lib/board/board.ts 의 findBoardItems)에서 pr 칸에 이 PR 이 든 항목을 찾고, 없으면 pr 칸이 빈 항목 가운데
 //     branch 가 PR 브랜치이거나 worktree 가 그 브랜치의 워크트리 이름(정리 전에 읽는다)인 항목을 찾는다.
 //     브랜치로 찾을 때 done 항목과 merged-pr 에 이미 이 PR 이 든 항목은 뺀다.
@@ -93,7 +93,7 @@
 //     FINISH-DONE 직전에 받은 요청의 항목인지 확인한다(lib/coordinator/requests.ts 의 requestOfItem). 항목을 닫았으면 요청을 done 으로 바꾸고
 //     답 대상에 완료를 보낸다(lib/coordinator/requests.ts 의 answerRequest). REQUEST-DONE <번호> to=<Run> 을 낸다.
 //     미판정 PR 의 자동 완료 이유에는 머지한 PR 번호와 제목(제목이 없으면 머지 커밋)을 적는다.
-//     항목이 열려 있거나 미판정 PR 에서 --board-id 로 닫기를 강제하면 REQUEST-OPEN <번호> 줄을 낸다.
+//     항목이 열려 있거나, 끝나지 않은 wait 단계 때문에 닫지 못했거나, 미판정 PR 에서 --board-id 로 닫기를 강제하면 REQUEST-OPEN <번호> 줄을 낸다.
 //     이미 끝난 요청은 건드리지 않는다. 보내지 못하면 REQUEST-DONE-FAIL <번호> <이유> 를 내고 기록에 pending_done 을 남긴다.
 //     루프의 steps/requests.ts 가 다음 틱에 다시 보낸다. 마무리는 그대로 FINISH-DONE 이다
 //     자동 완료는 지식 점검으로 막지 않는다(고를 후보가 없으면 결과 요약에 「지식 후보 기록 없음」). 사람에게 직접 닫으라고 안내하는 줄에는
@@ -769,7 +769,13 @@ function linkRowPr(args: Args, repo: string, item: string, worktree: string): bo
   return board(args, repo, [{ kind: 'worker-link', id: item, worktree, pr: args.pr }]) === true
 }
 
-function setBoardDone(args: Args, repo: string, item: string): boolean {
+function setBoardDone(args: Args, repo: string, item: string): boolean | 'held' {
+  const got = boardRow(args, repo, item)
+  const waits = got?.steps.filter((step) => !step.done && parseStepMark(step.text)?.mark === 'wait') ?? []
+  if (waits.length > 0) {
+    log(`보드 ${item} 는 끝나지 않은 wait 단계가 남아 done 으로 바꾸지 않는다: ${waits.map((step) => `${step.number}. ${step.text}`).join(', ')}`)
+    return 'held'
+  }
   return board(args, repo, [{ kind: 'set', id: item, status: 'done', fields: { worktree: '', pr: '' }, next: [''] }], true) === true
 }
 
@@ -1096,10 +1102,11 @@ async function finish(args: Args, repo: string): Promise<number> {
     } else if (alreadyReflected) {
       closed = mode.allowClose && candidate?.status === 'done'
     } else if (item?.by === 'id' && !managed) {
-      if (setBoardDone(args, repo, item.id)) {
+      const marked = setBoardDone(args, repo, item.id)
+      if (marked === true) {
         closed = true
         log(`보드 ${item.id} done`)
-      } else problems.push(`보드 ${item.id} 를 done 으로 바꾸지 못했다`)
+      } else if (marked !== 'held') problems.push(`보드 ${item.id} 를 done 으로 바꾸지 못했다`)
     } else if (item && tagged) {
       const got = boardRow(args, repo, item.id)
       if (got) {
