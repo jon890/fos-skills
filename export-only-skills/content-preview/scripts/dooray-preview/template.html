@@ -12,13 +12,23 @@
     font-family: "Apple SD Gothic Neo", "Noto Sans KR", -apple-system, sans-serif;
   }
   .dooray-frame {
-    max-width: 860px;
     margin: 32px auto;
     background: #fff;
     border: 1px solid #e0e2e5;
     border-radius: 8px;
     box-shadow: 0 1px 3px rgba(0,0,0,.06);
     overflow: hidden;
+  }
+  /* 업무 본문은 창을 따라 넓어진다. 1600px 은 큰 화면의 상한이다. */
+  body[data-mode="task"] .dooray-frame {
+    max-width: min(1600px, calc(100vw - 48px));
+  }
+  /* 댓글과 메신저는 실제 화면 폭을 확인하지 못해 기존 값을 둔다. */
+  body[data-mode="comment"] .dooray-frame {
+    max-width: 860px;
+  }
+  body[data-mode="messenger"] .dooray-frame {
+    max-width: 860px;
   }
   .dooray-head {
     padding: 24px 32px 16px;
