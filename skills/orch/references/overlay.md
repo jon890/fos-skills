@@ -151,6 +151,7 @@ orch config unset contracts.merge_command contracts.paths
 | `docker` | `containers` | 정리가 지울 컨테이너 규칙의 목록. 규칙은 `label`(`키` 나 `키=값`)과 `name`(이름 전체에 맞출 정규식) 가운데 하나 이상을 둔 객체이고, 둘 다 두면 둘 다 맞아야 한다. `name` 에 이름 붙은 묶음 `pid` 가 있으면 그 프로세스가 없을 때만, 없으면 멈춘 컨테이너만 지운다. `cleanup-sweep.ts` 가 읽는다. 언제 무엇을 지우는지는 [`cleanup.md`](cleanup.md) 의 「Docker 자원 반납」 이 소유한다 |
 | `docker` | `images` | 정리가 지울 이미지 규칙의 목록. 규칙은 `repository`(저장소 이름 전체에 맞출 정규식)와 `keep`(저장소 이름마다 남길 최근 태그 수, 0 이상의 정수, 기본 1)이다. 컨테이너가 쓰는 이미지는 남긴다 |
 | `review` | `prepare` | 리뷰 worker 를 띄울 때 PR head 의 워크트리에서 한 번 돌리는 생성물 준비 명령(bash 문자열). 쓰는 법은 [`spec-writing.md`](spec-writing.md) 의 「리뷰 worker 지시서」 가 소유한다 |
+| `review` | `independent` | worker 가 준비됨 전에 작업 맥락을 모르는 하위 에이전트로 리뷰를 돌릴지(true, false). 생략하면 `queue.auto_review` 에 `review_checks` 나 `trusted_bots` 가 없을 때만 돌린다. `orch config set review.independent true --json` 으로 켠다. 머지 조건은 바뀌지 않는다. 절차는 [`independent-review.md`](independent-review.md) 가 소유한다 |
 | `worker` | `commit_check` | worker 워크트리에 커밋 검사 훅(한국어 검사, 공개 저장소의 비공개 낱말 검사)을 걸지(bool, 기본 true). false 면 그 저장소의 worker 에는 걸지 않는다. 동작은 [`launch.md`](launch.md) 의 「한국어 커밋 검사」 가 소유한다 |
 | `worker` | `readonly_tools` | worker 가 직접 쓸 수 있는 읽기 전용 도구 이름 목록. 영문, 숫자, 밑줄, 점, 하이픈을 쓰고 첫 글자는 영문, 숫자, 밑줄 중 하나다. 기본은 빈 목록이다. `ssh`, 셸, 파일 전송 도구처럼 쓰기도 가능한 범용 도구는 등록하지 않는다. 사용 기준은 [`launch.md`](launch.md#worker-가-직접-쓰는-조회-도구)를 따른다 |
 | `worker` | `require_frontmatter` | 처음 띄우는 지시서에 YAML 프론트매터를 요구할지(bool, 기본 false). 켜면 띄운 기록이 없는 줄 형식 지시서의 시작을 막는다. 켜는 시점과 확인 방법은 [`spec-writing.md`](spec-writing.md) 의 「새 작업에 YAML 을 요구한다」 가 소유한다 |
