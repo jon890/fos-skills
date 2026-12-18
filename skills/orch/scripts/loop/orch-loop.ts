@@ -119,6 +119,7 @@
 //     9. 충돌 처리. steps/conflicts.ts. 끝난 dispatch 에 이어 쓰면 65분까지 걸려 마지막에 둔다. 밀리는 것은 다음 틱뿐이다
 //     9-1. 최신화. steps/refresh.ts. 충돌 처리가 받은 base 와 PR HEAD 를 쓰므로 그 뒤에 둔다
 //     10. 자리 보유 확인. steps/heavy-slot.ts
+//     10-1. 디스크 알림. steps/disk-notice.ts
 //     11. 미답변 질문 확인. steps/unanswered.ts
 //     12. 모아 보내기와 완료 보고·끊긴 worker 확인. steps/reports.ts
 //     13. 답 없는 요청 알림. steps/requests.ts
@@ -136,6 +137,7 @@
 //     빠른 틱(--fast)은 위 「틱」 에서 3 의 보드 동기화, 3-1, 3-2, 3-3, 4, 4-1 을 빼고 돈다. 머지, CI, 메시지 확인, 사용자 결정 알림이 tick_sec 마다 돈다.
 //     사용자 결정 알림은 질문 확인이 읽은 미답변 질문을 쓰므로 빠른 틱에 남긴다.
 //     느린 틱(--slow)은 질문 확인 대신 Run 마다 완료 보고만 읽은 뒤(steps/questions.ts 의 loadCompletions) 2, 3 의 보드 동기화, 3-1, 3-2, 3-3, 4, 4-1 만 돈다.
+//     10-1 디스크 알림은 빠른 틱만 돌고 느린 틱은 돌지 않는다.
 //     느린 틱의 정리는 worker 목록을 읽지 못해도 오류로 알리지 않는다. 같은 Orca 장애를 빠른 틱의 질문 확인이 알린다.
 //     결과 줄에는 tick_at, errors, open_prs 만 담고 부모는 errors 만 합친다. 보드 동기화와 정리가 한 틱에 몇 분씩 걸려
 //     빠른 단계를 그만큼 늦추던 것을 막는다. slow_sec 이 없거나 --once 면 지금처럼 한 틱에 모두 돈다
@@ -195,6 +197,7 @@ import { syncIssueStep } from './steps/issues.ts'
 import { checkWaitEventLines } from './steps/wait-events.ts'
 import { notifyPendingDecisions } from './steps/decisions.ts'
 import { checkHeavySlot } from './steps/heavy-slot.ts'
+import { notifyDiskLowStep } from './steps/disk-notice.ts'
 import { notifyMerged } from './steps/merged.ts'
 import { checkMovement } from './steps/movement.ts'
 import { openNumbers, readOpenPrs } from './steps/prs.ts'
@@ -306,6 +309,7 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
         if (!ghTickOffline()) collect(state, await step('settleConflicts', () => settleConflicts(ctx, state)))
         if (!ghTickOffline()) collect(state, await step('refreshPrs', () => refreshPrs(ctx, state)))
         collect(state, await step('checkHeavySlot', () => checkHeavySlot(ctx, state)))
+        collect(state, await step('notifyDiskLowStep', () => notifyDiskLowStep(ctx, state)))
         collect(state, await step('checkUnanswered', () => checkUnanswered(ctx, state)))
         collect(state, await step('checkReports', () => checkReports(ctx, state)))
         collect(state, await step('notifyUnacked', () => notifyUnacked(ctx, state)))

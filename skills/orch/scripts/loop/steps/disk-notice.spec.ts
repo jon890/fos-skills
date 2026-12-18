@@ -1,0 +1,192 @@
+// 디스크 알림은 주입한 여유, 시각, 전송, 잠금으로 본다. 루프 프로세스는 띄우지 않는다.
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, test } from 'node:test'
+import { ConfigError } from '../../core/config.ts'
+import { DIGEST_KINDS } from '../../lib/coordinator/notice-digest.ts'
+import { LockTimeout } from '../../../../../modules/file-lock.ts'
+import { notifyDiskLow, readDiskNotice, runDiskNotice, type DiskNoticeDeps, type DiskNoticeIo } from './disk-notice.ts'
+
+const DAY_MS = 24 * 60 * 60 * 1000
+const GIB = 1024 ** 3
+const NOW = 1_800_000_000_000
+const TEXT = '홈 폴더 디스크 여유가 10GB로 기준 50GB 아래다. machine-cleanup 을 돌린다.'
+
+const roots: string[] = []
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+})
+
+type Sent = { kind: string; pr: null; text: string; run: string; repo: string }
+
+function scene(over: Partial<DiskNoticeDeps> = {}) {
+  const sent: Sent[] = []
+  const writes: number[] = []
+  const lines: string[] = []
+  const deps: DiskNoticeDeps = {
+    freeBytes: () => 10 * GIB,
+    thresholdGb: 50,
+    nowMs: NOW,
+    readNotice: () => null,
+    writeNotice: (sentAt) => writes.push(sentAt),
+    primary: 'run-1',
+    repo: 'repo-a',
+    sendNotice: (kind, pr, text, run, repo) => sent.push({ kind, pr, text, run, repo }),
+    log: (line) => lines.push(line),
+    ...over,
+  }
+  return { sent, writes, lines, deps }
+}
+
+test('기준 아래의 첫 호출은 주 Run 에 DISK-LOW 를 보내고 시각을 남긴다', () => {
+  const { sent, writes, deps } = scene()
+  const result = notifyDiskLow(deps)
+  assert.equal(result.sent, true)
+  assert.deepEqual(sent, [{ kind: 'DISK-LOW', pr: null, text: TEXT, run: 'run-1', repo: 'repo-a' }])
+  assert.deepEqual(writes, [NOW])
+})
+
+test('마지막 알림 후 24시간이 지나기 전에는 저장소가 달라도 다시 보내지 않는다', () => {
+  const { sent, writes, deps } = scene({
+    readNotice: () => ({ sent_at: NOW - DAY_MS + 1 }),
+    repo: 'repo-b',
+  })
+  const result = notifyDiskLow(deps)
+  assert.equal(result.sent, false)
+  assert.deepEqual(sent, [])
+  assert.deepEqual(writes, [])
+})
+
+test('마지막 알림 후 딱 24시간이 지났으면 다시 보내고 시각을 갱신한다', () => {
+  const { sent, writes, deps } = scene({
+    readNotice: () => ({ sent_at: NOW - DAY_MS }),
+  })
+  const result = notifyDiskLow(deps)
+  assert.equal(result.sent, true)
+  assert.equal(sent.length, 1)
+  assert.deepEqual(writes, [NOW])
+})
+
+test('여유가 기준 이상이면 알림도 시각 기록도 하지 않는다', () => {
+  const { sent, writes, deps } = scene({ freeBytes: () => 50 * GIB })
+  const result = notifyDiskLow(deps)
+  assert.equal(result.sent, false)
+  assert.deepEqual(sent, [])
+  assert.deepEqual(writes, [])
+})
+
+test('기준이 0 이면 여유가 0 이어도 알림을 보내지 않는다', () => {
+  const { sent, writes, deps } = scene({ thresholdGb: 0, freeBytes: () => 0 })
+  const result = notifyDiskLow(deps)
+  assert.equal(result.sent, false)
+  assert.deepEqual(sent, [])
+  assert.deepEqual(writes, [])
+})
+
+test('주 Run 이 없으면 시각을 남기지 않고 건너뜀을 로그에 남긴다', () => {
+  const { sent, writes, lines, deps } = scene({ primary: null })
+  const result = notifyDiskLow(deps)
+  assert.equal(result.sent, false)
+  assert.deepEqual(sent, [])
+  assert.deepEqual(writes, [])
+  assert.deepEqual(lines, ['DISK-NOTICE-SKIP no-run'])
+})
+
+test('전송이 실패하면 시각을 남기지 않고 실패 로그만 남긴다', () => {
+  const { writes, lines, deps } = scene({
+    sendNotice: () => {
+      throw new Error('전송 실패')
+    },
+  })
+  const result = notifyDiskLow(deps)
+  assert.equal(result.sent, false)
+  assert.deepEqual(writes, [])
+  assert.match(lines[0], /DISK-NOTICE-FAIL/)
+})
+
+test('잠금을 못 잡으면 알림을 보내지 않는다', () => {
+  const sent: string[] = []
+  const lines: string[] = []
+  const io: DiskNoticeIo = {
+    thresholdGb: () => 50,
+    lock: () => {
+      throw new LockTimeout('busy')
+    },
+    freeBytes: () => 0,
+    nowMs: () => NOW,
+    readNotice: () => null,
+    writeNotice: () => {
+      throw new Error('쓰면 안 된다')
+    },
+    primary: 'run-1',
+    repo: 'repo-a',
+    sendNotice: () => {
+      sent.push('sent')
+    },
+    log: (line) => lines.push(line),
+  }
+  runDiskNotice(io)
+  assert.deepEqual(sent, [])
+  assert.deepEqual(lines, ['DISK-NOTICE-SKIP lock'])
+})
+
+test('디스크를 읽지 못하면 알림을 보내지 않고 읽기 실패를 남긴다', () => {
+  const { sent, writes, lines, deps } = scene({
+    freeBytes: () => {
+      throw new Error('statfs 실패')
+    },
+  })
+  const result = notifyDiskLow(deps)
+  assert.equal(result.sent, false)
+  assert.deepEqual(sent, [])
+  assert.deepEqual(writes, [])
+  assert.match(lines[0], /DISK-NOTICE-SKIP statfs/)
+})
+
+test('머신 설정 절이 틀리면 알림을 보내지 않고 설정 건너뜀을 남긴다', () => {
+  const sent: string[] = []
+  const lines: string[] = []
+  const io: DiskNoticeIo = {
+    thresholdGb: () => {
+      throw new ConfigError('절이 틀렸다')
+    },
+    lock: () => {
+      throw new Error('잠그면 안 된다')
+    },
+    freeBytes: () => 0,
+    nowMs: () => NOW,
+    readNotice: () => null,
+    writeNotice: () => {
+      throw new Error('쓰면 안 된다')
+    },
+    primary: 'run-1',
+    repo: 'repo-a',
+    sendNotice: () => {
+      sent.push('sent')
+    },
+    log: (line) => lines.push(line),
+  }
+  runDiskNotice(io)
+  assert.deepEqual(sent, [])
+  assert.match(lines[0], /DISK-NOTICE-SKIP config/)
+})
+
+test('DISK-LOW 는 모아 보내는 종류가 아니다', () => {
+  assert.equal(DIGEST_KINDS.has('DISK-LOW'), false)
+})
+
+test('없는 파일과 깨진 JSON 은 시각이 없는 것으로 보아 알림을 보낸다', () => {
+  const root = mkdtempSync(join(tmpdir(), 'disk-notice-'))
+  roots.push(root)
+  const missing = join(root, 'disk-notice.json')
+  const broken = join(root, 'broken.json')
+  writeFileSync(broken, '{')
+  assert.equal(readDiskNotice(missing), null)
+  assert.equal(readDiskNotice(broken), null)
+  const { sent, deps } = scene({ readNotice: () => readDiskNotice(broken) })
+  const result = notifyDiskLow(deps)
+  assert.equal(result.sent, true)
+  assert.equal(sent.length, 1)
+})
