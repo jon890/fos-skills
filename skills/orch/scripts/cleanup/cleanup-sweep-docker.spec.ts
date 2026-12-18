@@ -2,7 +2,7 @@
 // 가짜 실행 파일, 상태와 공통 도우미는 fixtures/cleanup-sweep.ts 가 소유한다. 여기서는 docker 만 상태를 가진 가짜로 바꾼다.
 
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, test } from 'node:test'
 import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
@@ -73,6 +73,23 @@ describe('Docker 자원', () => {
   test('docker 절이 없으면 docker 를 부르지 않는다', async () => {
     await runSweep(['--apply'])
     assert.deepEqual(dockerCalls(), [])
+  })
+
+  test('REQ8: docker 절이 없어도 워크트리가 사라진 끝난 dispatch 의 라벨 컨테이너를 회수한다', async () => {
+    const st = JSON.parse(readFileSync(dockerState, 'utf8'))
+    st.containers.push({ Id: 'labeled', Name: '/job', Image: 'sha256:m', State: { Running: false }, Config: { Labels: { 'orch.dispatch': 'done-1', 'orch.created': 'done-1' } } })
+    writeFileSync(dockerState, JSON.stringify(st))
+    const machine = join(fx.tmp, 'machine')
+    mkdirSync(join(machine, 'docker-created'), { recursive: true })
+    const index = { dispatch: 'done-1', repo: realpathSync(fx.repo), worktree: join(fx.tmp, 'gone-worktree'), resources: { containers: [], images: [], volumes: [] } }
+    writeFileSync(join(machine, 'docker-created', 'done-1.json'), JSON.stringify(index))
+    fx.env.ORCH_MACHINE_CONFIG = join(machine, 'config.json')
+    const out = await runSweep(['--apply'])
+    has(out, 'Docker 컨테이너 삭제 job (labeled)')
+    assert.deepEqual(
+      dockerCalls().filter((c) => c.startsWith('rm')),
+      ['rm -f -v labeled'],
+    )
   })
 
   test('docker 절이 틀리면 다른 정리는 하고 2 로 끝난다', async () => {

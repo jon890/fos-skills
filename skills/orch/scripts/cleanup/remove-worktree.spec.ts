@@ -640,6 +640,28 @@ describe('Docker 자원', () => {
     assert.ok(!calls.some((c) => c.startsWith('rm') && c.includes('other')), calls.join('\n'))
   })
 
+  test('REQ3: 워크트리를 지운 뒤 그 워크트리를 쓰던 끝난 dispatch 의 라벨 컨테이너만 회수한다', async () => {
+    const labeled = (id: string, dispatch: string) => ({
+      Id: id,
+      Name: `/${id}`,
+      Image: 'sha256:x',
+      State: { Running: false },
+      Config: { Labels: { 'orch.dispatch': dispatch, 'orch.created': dispatch } },
+    })
+    const machine = join(tmp, 'machine')
+    mkdirSync(join(machine, 'docker-created'), { recursive: true })
+    const index = { dispatch: 'done-9', repo: realpathSync(repo), worktree: realpathSync(wt), resources: { containers: [], images: [], volumes: [] } }
+    writeFileSync(join(machine, 'docker-created', 'done-9.json'), JSON.stringify(index))
+    const r = await removeWorktree({ docker: { containers: [labeled('mine-job', 'done-9'), labeled('other-job', 'other-dispatch')] } }, [], {
+      env: { ORCH_MACHINE_CONFIG: join(machine, 'config.json') },
+    })
+    assert.equal(r.code, 0, r.out)
+    has(r.out, 'Docker 컨테이너 삭제 mine-job (mine-job): docker 래퍼가 dispatch done-9 에서 만들었다')
+    const calls = dockerCalls()
+    assert.ok(calls.includes('rm -f -v mine-job'), calls.join('\n'))
+    assert.ok(!calls.some((c) => c.startsWith('rm') && c.includes('other-job')), calls.join('\n'))
+  })
+
   test('Docker 데몬이 꺼져 있으면 경고 한 줄을 내고 0 이다', async () => {
     const r = await removeWorktree({ dockerDown: true })
     assert.equal(r.code, 0, r.out)

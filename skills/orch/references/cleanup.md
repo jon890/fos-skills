@@ -416,7 +416,7 @@ orch followup done "$PR" --note "$NOTE"
 워크트리가 없는 기록은 Orca 가 그 dispatch 를 목록에서 잊었어도 옮긴다. 재개와 후속 보내기는 Orca 가 아는 dispatch 에만 쓰고, 리뷰와 다시 띄우기는 영구 이력(`launch-history.jsonl`)에서 찾는다. PR 이나 dispatch 의 상태를 확인하지 못했을 때도 남긴다. 실패한 마무리 로그와 중간에 멈춘 마무리 로그는 설정을 줄여도 최소 1시간 동안 남긴다. 자동 머지의 종료 알림이 읽을 로그, 워크트리가 남아 있어 마무리 여부를 확인하는 데 필요한 표시, UTC 기준 당일 GitHub 조회 로그도 남긴다.
 
 실측 기록(`routing-log.jsonl`, `launch-history.jsonl`), 보드, 배포 뒤 할 일 목록, 요청 기록과 위 표에 없는 파일은 보존 기한 정리 대상에서 제외한다. 실측 기록은 배정 통계와 다시 띄우기가 처음부터 읽어 줄을 자르지 않는다. GitHub 응답 캐시(`state/gh/cache`)는 쓰기 호출마다 통째로 비워져 정리하지 않는다. `loop.log` 는 1 MiB 를 넘으면 다음 줄을 쓰기 전에 `loop.log.1` 로 옮긴다. 새로 돌릴 때 이전 `loop.log.1` 을 교체한다.
-작업이 띄운 Docker 컨테이너와 쌓은 이미지도 반납한다. 무엇을 지우고 남기는지는 아래 「Docker 자원 반납」 이 소유한다.
+작업이 띄운 Docker 컨테이너, 쌓은 이미지와 만든 볼륨도 반납한다. 무엇을 지우고 남기는지는 아래 「Docker 자원 반납」 이 소유한다.
 상세 규칙은 `scripts/cleanup/steps/` 의 해당 단계 파일 맨 위 설명을 따른다.
 
 **코디네이터가 worker 에게 맡긴 작업은 그 PR 이 머지되면 그 자리에서 정리한다.** 작업을 맡긴 저장소가 코디네이터의 저장소가 아니어도 같다.
@@ -424,7 +424,7 @@ orch followup done "$PR" --note "$NOTE"
 절차는 아래 「다른 저장소에 맡긴 PR 을 직접 머지했을 때」 가 소유한다.
 **다른 Run 에서 작업 중인 워크트리는 남긴다.** 이 Run 의 worker 행이 없어도 orch 띄우기 기록이 있으면 모든 Run 에서 그 경로나 dispatch 를 쓰는 worker 가 있는지 확인한다.
 PR 이 MERGED 이거나 브랜치가 `origin/<기준>` 에 들어갔고, 미커밋 변경이 없으면 정리 후보로 본다.
-터미널, 프로세스, 실행 중인 Docker 컨테이너 가운데 경로를 쓰는 것이 있으면 남긴다.
+터미널, 프로세스, 실행 중인 Docker 컨테이너 가운데 경로를 쓰는 것이 있으면 남긴다. 워크트리를 지운 뒤 라벨 회수가 지울 컨테이너는 이 이유에서 뺀다(아래 「Docker 자원 반납」).
 사람이 직접 만든 것처럼 띄우기 기록이 없는 워크트리와 조회에 실패한 워크트리는 남긴다.
 워크트리 없는 worker 검사용 브랜치는 띄우기 기록의 브랜치 이름에 `-clean` 을 붙인 이름이고, 원격·워크트리 없이 모든 변경의 patch 가 기준 브랜치에 들어간 경우에만 후보로 지운다. 조건과 실행 순서는 `scripts/cleanup/steps/`의 해당 단계 설명을 따른다. 지시서 폴더 같은 정리 인자는 설정 `queue.sweep_args` 에 두는 것이 기본이다. Run 은 `--run` 으로 준 값이 자동으로 정리에 넘어간다.
 
@@ -526,25 +526,37 @@ squash 머지된 PR 이면 `--merged-head "$PR_HEAD"` 를 더한다. `cleanup-sw
 
 ### Docker 자원 반납
 
-**작업이 띄운 컨테이너와 쌓은 이미지도 정리가 반납한다.** 검사 스크립트의 trap 은 셸이 신호로 죽으면 돌지 않아, 끊긴 worker 의 컨테이너가 남는다.
+**작업이 띄운 컨테이너, 쌓은 이미지, 만든 볼륨도 정리가 반납한다.** 검사 스크립트의 trap 은 셸이 신호로 죽으면 돌지 않아, 끊긴 worker 의 컨테이너가 남는다.
 **귀속을 확인한 것만 지운다.** 같은 PC 에 다른 프로젝트의 Testcontainers, compose 컨테이너와 볼륨이 함께 있다.
-판정과 출력 줄은 `scripts/lib/cleanup/docker.ts` 머리 주석이 소유한다.
+판정과 출력 줄은 `scripts/lib/cleanup/docker.ts` 머리 주석이 소유한다. 설계 근거는 [자원 회수 설계](../../../docs/features/resource-reclaim/design.md) 다.
+
+**worker 가 만든 자원에는 dispatch 라벨이 붙는다.** `orch doctor install-cli` 가 docker 래퍼(`skills/orch/bin/docker`)를 `~/.local/bin/docker` 로 복사한다.
+래퍼는 orch 워크트리 안에서 부른 `docker run`, `create`, `build`, `buildx build`, `volume create` 에 라벨 `orch.dispatch=<dispatch id>` 를 붙인다.
+`run` 과 `create` 에는 컨테이너 전용 라벨 `orch.created` 도 붙인다. 만든 ID 는 생성 인덱스(`~/.config/orch/docker-created/<dispatch>.json`)에 적는다.
+`docker compose` 는 인자를 바꾸지 않고 환경 변수 `ORCH_DISPATCH_ID` 만 넘긴다. compose 파일의 라벨 줄은 공통 지시서 틀(`templates/spec-common.md` 의 `docker-labels`)이 안내한다.
+워크트리 밖과 dispatch 를 하나로 정하지 못한 명령은 그대로 실행한다. 동작은 `scripts/lib/launch/docker-wrapper.ts` 머리 주석이 소유한다.
 
 | 언제 | 지우는 것 | 근거 |
 | --- | --- | --- |
 | `remove-worktree.ts` 가 워크트리를 지운 직후 | `com.docker.compose.project.working_dir` 가 그 워크트리이거나 그 아래인 컨테이너 | compose 가 붙인 표식 |
 | 같은 때 | 위 컨테이너의 compose 프로젝트 네트워크. 그 프로젝트의 컨테이너가 모두 그 워크트리 것일 때만 | 같은 프로젝트 이름을 다른 체크아웃이 쓰면 남긴다 |
+| 같은 때, 그리고 `cleanup-sweep.ts` 의 저장소마다(상주 루프의 틱마다) | 끝난 dispatch 의 라벨 자원. 컨테이너는 `orch.created` 가 그 dispatch 이거나 인덱스에 ID 가 있는 것, 이미지는 인덱스에 ID 가 있고 라벨이 같은 것, 볼륨은 라벨이 같은 것. 남은 컨테이너가 쓰는 이미지와 볼륨은 남긴다 | 래퍼가 붙인 라벨과 생성 인덱스. 끝난 dispatch 는 워크트리가 없고 살아 있지 않은 것이다 |
 | `cleanup-sweep.ts` 의 저장소마다(상주 루프의 틱마다) | `config.json` 의 `docker.containers` 규칙에 맞는 컨테이너 가운데, 이름의 PID 가 없는 것. 이름에 PID 가 없는 규칙은 멈춘 것만 | 저장소가 선언한 표식과 이름 |
 | 같은 때 | `docker.images` 규칙에 맞는 이미지 태그 가운데 저장소 이름마다 최근 `keep` 개와 컨테이너가 쓰는 것을 뺀 나머지 | 저장소가 선언한 이미지 이름 |
 
-컨테이너는 `docker rm -f -v` 로 지운다. 익명 볼륨만 함께 지워지고 이름 있는 볼륨은 남는다.
-지운 것과 남긴 것(규칙에 맞았지만 PID 가 살아 있다, 최근 `keep` 개 안이다 같은 까닭)을 한 줄씩 낸다. `cleanup-sweep.ts` 는 `--apply` 가 없으면 지울 것만 낸다.
+컨테이너는 `docker rm -f -v` 로 지운다. 실행 중이면 멈추고 지운다. 익명 볼륨만 함께 지워진다.
+라벨 회수는 `docker` 절이 없는 저장소에서도 매번 돈다. Docker 가 꺼져 있었거나 삭제가 실패한 자원은 인덱스에 남아 다음 정리가 다시 회수한다.
+워크트리가 남은 dispatch(끊긴 worker 처럼 남긴 워크트리)와 아직 일하는 dispatch 의 자원은 지우지 않는다.
+지운 것과 남긴 것(규칙에 맞았지만 PID 가 살아 있다, 최근 `keep` 개 안이다, 남은 컨테이너가 쓴다 같은 까닭)을 한 줄씩 낸다. `cleanup-sweep.ts` 는 `--apply` 가 없으면 지울 것만 낸다.
+워크트리나 라벨로 지운 자원이 있으면 `Docker 회수 요약:` 줄에 종류별 개수와 크기를 낸다. 지워도 Docker VM 디스크 파일은 줄지 않는다. 그 공간 회수는 `machine-cleanup` 이 맡는다.
+지운 워크트리 컨테이너가 쓰던 이미지 가운데 이 머신에서 빌드했는데 라벨이 없는 것은 `라벨 없어 남김 <이름> (<id>) <크기>` 로 낸다. compose 파일에 라벨 줄이 빠진 저장소를 찾는 줄이다.
 Docker 실행 파일이나 데몬 소켓이 없거나 데몬 연결이 거부되면 컨테이너 0개로 보고 정리를 계속한다. 이유는 `Docker 정리 건너뜀: <이유>`(기본 출력은 `KEPT docker <이유>`)로 낸다.
 다른 Run 이 띄운 워크트리를 정리할 때 컨테이너 목록이나 상세 정보를 읽지 못하면 해당 경로를 남기고 이유를 낸다.
 
 **아래는 orch 가 지우지 않는다.** 귀속을 알 수 없거나 운영 데이터일 수 있다.
 
-- 이름 있는 볼륨. compose 가 만든 데이터 볼륨도 여기 든다
+- 라벨 없는 이름 있는 볼륨. compose 가 만든 데이터 볼륨과 `docker run -v <이름>:<경로>` 로 저절로 생긴 볼륨도 여기 든다
+- 라벨 없는 이미지와 컨테이너, 빈 값 라벨이 붙은 자원, 받아 온(pull) 이미지, 이미지에서 라벨만 물려받은 바깥 컨테이너와 자식 이미지
 - build cache, `docker system prune`, 귀속 없는 dangling 이미지와 볼륨. `machine-cleanup` 스킬이 맡는다
 - 규칙에 맞지 않는 컨테이너와 이미지. 줄도 내지 않는다
 

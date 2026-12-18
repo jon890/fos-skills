@@ -28,6 +28,8 @@
 // 하나라도 아니면 지우지 않고 `브랜치 남김 <브랜치>: <이유>` 를 낸다. 다른 워크트리가 그 브랜치에 있으면 git 이 거절해 남는다.
 // 워크트리를 지웠으면 브랜치를 남겨도 종료 코드는 0 이다. 환경 변수 GH 로 gh 실행 파일을 바꾼다.
 // 워크트리를 지운 뒤 그 경로에 귀속된 Docker 컨테이너와 compose 네트워크를 지운다(lib/cleanup/docker.ts, 판정은 cleanup.md 의 「Docker 자원 반납」).
+// 같은 때 그 워크트리를 쓰던 끝난 dispatch 의 라벨 자원(컨테이너, 이미지, 볼륨)도 회수한다. 모든 Run 의 worker 목록을 읽지 못하면
+// 라벨 회수만 건너뛰고 `Docker 정리 건너뜀: <이유>` 를 낸다. 회수하지 못한 자원은 다음 cleanup sweep 이 다시 회수한다.
 // Docker 를 쓸 수 없으면 `Docker 정리 건너뜀: <이유>` 한 줄만 내고 종료 코드는 그대로 0 이다. 환경 변수 DOCKER 로 docker 실행 파일을 바꾼다.
 // 환경 변수 ORCA 로 orca 실행 파일을 바꾼다. PATH 의 lsof, ps, sleep 을 부르고 git 2.31 이상이 필요하다.
 //
@@ -40,7 +42,8 @@ import { dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { orchWord } from '../lib/commands.ts'
-import { dockerCleanup, dockerShortLine } from '../lib/cleanup/docker.ts'
+import { dockerCleanup, dockerShortLine, finishedReclaims, reclaimCandidates } from '../lib/cleanup/docker.ts'
+import type { Reclaim } from '../lib/cleanup/docker.ts'
 import { realPath } from '../lib/fs.ts'
 import { git as gitIn } from '../lib/git.ts'
 import { github } from '../lib/github/port.ts'
@@ -84,7 +87,7 @@ const SHORT_RULES: Rule[] = [
   [/^거부: ([^\n]*)/, (m) => `REFUSED ${m[1]}`],
   [/^유휴 셸 터미널 닫음 (\S+)/, (m) => `CLOSED ${m[1]}`],
   [/^유휴 셸 터미널 닫기 실패 (\S+)/, (m) => `FAILED terminal:${m[1]}`],
-  [/^Docker /, (m) => dockerShortLine(m.input) ?? null],
+  [/^(?:Docker |라벨 없어 남김 )/, (m) => dockerShortLine(m.input) ?? null],
 ]
 
 function out(line: string): void {
@@ -367,11 +370,24 @@ async function executeMain(argv: string[]): Promise<number> {
   }
   // 워크트리는 이미 지웠다. Docker 정리가 무엇으로 실패해도 종료 코드를 바꾸지 않는다
   try {
-    dockerCleanup({ worktrees: [...new Set([target, resolve(positionals[0])])], apply: true, log: out })
+    dockerCleanup({ worktrees: [...new Set([target, resolve(positionals[0])])], apply: true, log: out, reclaim: await reclaimAt(repo, target) })
   } catch (e) {
     out(`Docker 정리 건너뜀: ${(e as Error)?.message ?? String(e)}`)
   }
   return 0
+}
+
+// 머리 주석의 라벨 회수 대상. 후보가 없으면 worker 목록을 읽지 않는다
+async function reclaimAt(repo: string, target: string): Promise<Reclaim[]> {
+  const candidates = reclaimCandidates(repo, { worktree: target })
+  if (!candidates.length) return []
+  try {
+    return finishedReclaims(candidates, await allWorkers())
+  } catch (e) {
+    if (!(e instanceof LookupError)) throw e
+    out(`Docker 정리 건너뜀: worker 목록을 읽지 못해 라벨 회수를 하지 않는다 (${e.message})`)
+    return []
+  }
 }
 
 export function reportError(e: unknown): void {

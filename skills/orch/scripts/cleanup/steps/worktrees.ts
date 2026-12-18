@@ -278,9 +278,10 @@ import { heldDispatch, isFinished, isLive, judge, readScreens, screenHandles } f
 import type { Held } from '../../lib/worker/worker-state.ts'
 import { isObject } from '../../core/json.ts'
 import { liveReviewPrs, liveVerify, originBranch, reviewPrOf, reviewPrOfBranch, verifyOriginKept, verifySpecOf } from '../../lib/review/review.ts'
-import { blocker as ownershipBlocker, rowHandles, workerWorktree } from '../../lib/cleanup/ownership.ts'
+import { blocker as ownershipBlocker, LookupError, rowHandles, workerWorktree } from '../../lib/cleanup/ownership.ts'
 import { realPath } from '../../lib/fs.ts'
-import { dockerWorktreeBlocker } from '../../lib/cleanup/docker.ts'
+import { dockerWorktreeBlocker, finishedReclaims, reclaimCandidates } from '../../lib/cleanup/docker.ts'
+import type { Reclaim } from '../../lib/cleanup/docker.ts'
 import { cwdHolders } from '../../lib/process.ts'
 import { launchWaits } from '../../lib/launch/launch-queue.ts'
 import { relaunchHoldAt } from '../../lib/launch/relaunch-hold.ts'
@@ -820,7 +821,18 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
       const reason = `그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`
       return keep(reason, `건너뜀 ${path}: ${reason}`)
     }
-    const reason = dockerWorktreeBlocker(target, log)
+    // 워크트리를 지운 뒤 라벨 회수가 지울 컨테이너는 막는 이유에서 뺀다(lib/cleanup/docker.ts 의 dockerWorktreeBlocker).
+    // worker 목록을 읽지 못하면 빼지 않아 지금처럼 막는다
+    let own: Reclaim[] = []
+    const candidates = reclaimCandidates(repo, { worktree: target })
+    if (candidates.length) {
+      try {
+        own = finishedReclaims(candidates, await args.allWorkers(), () => true)
+      } catch (e) {
+        if (!(e instanceof LookupError)) throw e
+      }
+    }
+    const reason = dockerWorktreeBlocker(target, log, own)
     if (reason) return keep(reason, `남김 ${path}: ${reason}`)
   }
   const alive = new Set(terminals.map((t) => t.handle ?? null))

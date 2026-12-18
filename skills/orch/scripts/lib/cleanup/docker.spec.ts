@@ -1,8 +1,23 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { ConfigError } from '../config.ts'
-import { dockerCleanup, dockerRules, ruleContainers, ruleImages, worktreeContainers } from './docker.ts'
-import type { Container, Image, Runner } from './docker.ts'
+import {
+  dockerCleanup,
+  dockerRules,
+  dockerShortLine,
+  dockerWorktreeBlocker,
+  finishedReclaims,
+  formatSize,
+  labeledContainers,
+  parseSize,
+  reclaimCandidates,
+  ruleContainers,
+  ruleImages,
+  sizeText,
+  worktreeContainers,
+} from './docker.ts'
+import type { Container, Image, Reclaim, Runner } from './docker.ts'
+import type { DockerIndex, DockerResources } from './docker-index.ts'
 import type { RunResult } from '../proc.ts'
 
 const WT = '/repo/worktrees/feat-a'
@@ -21,15 +36,30 @@ function compose(id: string, project: string, dir: string, extra: Partial<Contai
 const ok = (stdout = ''): RunResult => ({ code: 0, stdout, stderr: '', timedOut: false })
 const fail = (stderr: string, code = 1): RunResult => ({ code, stdout: '', stderr, timedOut: false })
 
+type Info = { id: string; tags?: string[]; labels?: Record<string, string>; size?: number; digests?: string[]; identity?: unknown }
+type Vol = { name: string; labels: Record<string, string>; size?: string }
+type State = { containers: Container[]; images?: Image[]; networks?: { id: string; name: string; project: string }[]; infos?: Info[]; volumes?: Vol[]; sizes?: Record<string, number> }
+
 // docker 를 부르지 않고 상태 객체로 답하는 runner. 부른 인자를 calls 에 남긴다
-function fakeDocker(state: { containers: Container[]; images?: Image[]; networks?: { id: string; name: string; project: string }[] }) {
+function fakeDocker(state: State) {
   const calls: string[][] = []
+  const missing = (kind: string, ids: string[]) => ids.map((id) => `Error response from daemon: No such ${kind}: ${id}`).join('\n')
   const runner: Runner = (args) => {
     calls.push(args)
     const [cmd, sub] = args
     if (cmd === 'ps') return ok(state.containers.map((c) => c.id).join('\n'))
     if (cmd === 'container' && sub === 'inspect') {
-      const rows = state.containers.filter((c) => args.includes(c.id)).map((c) => ({ Id: c.id, Name: `/${c.name}`, Image: c.image, State: { Running: c.running }, Config: { Labels: c.labels } }))
+      const rows = state.containers
+        .filter((c) => args.includes(c.id))
+        .map((c) => ({
+          Id: c.id,
+          Name: `/${c.name}`,
+          Image: c.image,
+          State: { Running: c.running },
+          Config: { Labels: c.labels },
+          Mounts: (c.volumes ?? []).map((name) => ({ Type: 'volume', Name: name })),
+          ...(args.includes('--size') && state.sizes?.[c.id] !== undefined ? { SizeRw: state.sizes[c.id] } : {}),
+        }))
       return ok(JSON.stringify(rows))
     }
     if (cmd === 'rm') {
@@ -48,11 +78,62 @@ function fakeDocker(state: { containers: Container[]; images?: Image[]; networks
     }
     if (cmd === 'network' && sub === 'rm') return ok()
     if (cmd === 'image' && sub === 'ls') return ok((state.images ?? []).map((i) => `${i.repository}\t${i.tag}\t${i.id}`).join('\n'))
-    if (cmd === 'image' && sub === 'inspect') return ok((state.images ?? []).map((i) => `${i.id}\t${i.created}`).join('\n'))
-    if (cmd === 'image' && sub === 'rm') return ok()
+    if (cmd === 'image' && sub === 'inspect' && args.includes('--format')) return ok((state.images ?? []).map((i) => `${i.id}\t${i.created}`).join('\n'))
+    if (cmd === 'image' && sub === 'inspect') {
+      const ids = args.slice(2)
+      const found = (state.infos ?? []).filter((i) => ids.includes(i.id))
+      const rows = found.map((i) => ({
+        Id: i.id,
+        RepoTags: i.tags ?? [],
+        RepoDigests: i.digests ?? [],
+        Size: i.size,
+        Config: { Labels: i.labels ?? null },
+        ...(i.identity ? { Identity: i.identity } : {}),
+      }))
+      const absent = ids.filter((id) => !found.some((i) => i.id === id))
+      return { code: absent.length ? 1 : 0, stdout: JSON.stringify(rows), stderr: missing('image', absent), timedOut: false }
+    }
+    if (cmd === 'image' && sub === 'rm') {
+      state.infos = (state.infos ?? []).filter((i) => i.id !== args.at(-1))
+      return ok()
+    }
+    if (cmd === 'volume' && sub === 'ls') {
+      const key = args[args.indexOf('--filter') + 1].replace(/^label=/, '')
+      return ok(
+        (state.volumes ?? [])
+          .filter((v) => Object.hasOwn(v.labels, key))
+          .map((v) => v.name)
+          .join('\n'),
+      )
+    }
+    if (cmd === 'volume' && sub === 'inspect') return ok(JSON.stringify((state.volumes ?? []).filter((v) => args.includes(v.name)).map((v) => ({ Name: v.name, Labels: v.labels }))))
+    if (cmd === 'volume' && sub === 'rm') {
+      state.volumes = (state.volumes ?? []).filter((v) => v.name !== args.at(-1))
+      return ok()
+    }
+    if (cmd === 'system' && sub === 'df') return ok(JSON.stringify((state.volumes ?? []).map((v) => ({ Name: v.name, Size: v.size ?? 'N/A' }))))
     return fail(`모르는 호출 ${args.join(' ')}`)
   }
   return { runner, calls }
+}
+
+const GONE = '/repo/worktrees/gone'
+
+// 끝난 dispatch 의 회수 대상. resources 를 주면 생성 인덱스가 있다
+function reclaimOf(dispatch: string, resources?: Partial<DockerResources>, worktree = `${GONE}-${dispatch}`): Reclaim {
+  const index: DockerIndex | null = resources ? { dispatch, repo: '/repo', worktree, resources: { containers: [], images: [], volumes: [], ...resources } } : null
+  return { dispatch, repo: '/repo', worktree, index }
+}
+
+// 메모리에 두는 생성 인덱스. 회수가 고친 결과를 store 에 남긴다
+function fakeIndex(initial: Reclaim[]) {
+  const store = new Map<string, DockerIndex | null>(initial.map((r) => [r.dispatch, r.index]))
+  const update = (dispatch: string, change: (current: DockerIndex | null) => DockerIndex | null) => {
+    const next = change(store.get(dispatch) ?? null)
+    store.set(dispatch, next)
+    return next
+  }
+  return { store, update }
 }
 
 function collect(): { lines: string[]; log: (line: string) => void } {
@@ -210,9 +291,13 @@ describe('dockerCleanup', () => {
     assert.ok(calls.some((c) => c.join(' ') === 'rm -f -v a'))
     assert.ok(!calls.some((c) => c[0] === 'rm' && c.includes('d')))
     assert.ok(calls.some((c) => c.join(' ') === 'network rm n1'))
-    // 볼륨 명령은 부르지 않는다
+    // 라벨 회수가 없으면 볼륨 명령은 부르지 않는다
     assert.ok(!calls.some((c) => c[0] === 'volume'))
-    assert.deepEqual(lines, [`Docker 컨테이너 삭제 feat-a-a (a): compose working_dir 이 지운 워크트리 ${WT} 아래다`, 'Docker 네트워크 삭제 feat-a_default: compose 프로젝트 feat-a'])
+    assert.deepEqual(lines, [
+      `Docker 컨테이너 삭제 feat-a-a (a): compose working_dir 이 지운 워크트리 ${WT} 아래다`,
+      'Docker 네트워크 삭제 feat-a_default: compose 프로젝트 feat-a',
+      'Docker 회수 요약: 컨테이너 1 크기를 알 수 없음, 이미지 0 0B, 볼륨 0 0B. VM 디스크 파일은 줄지 않는다',
+    ])
   })
 
   test('같은 프로젝트 이름을 다른 체크아웃이 쓰면 네트워크를 남긴다', () => {
@@ -270,7 +355,7 @@ describe('dockerCleanup', () => {
   test('docker 가 없거나 데몬이 꺼져 있으면 경고 한 줄로 넘어간다', () => {
     for (const result of [fail('spawn docker ENOENT', 127), fail('Cannot connect to the Docker daemon at unix:///var/run/docker.sock')]) {
       const { lines, log } = collect()
-      dockerCleanup({ worktrees: [WT], apply: true, log, runner: () => result })
+      dockerCleanup({ worktrees: [WT], apply: true, log, runner: () => result, reclaim: [reclaimOf('d1', { images: ['sha256:i1'] })], updateIndex: () => assert.fail('인덱스를 고치면 안 된다') })
       assert.equal(lines.length, 1)
       assert.match(lines[0], /^Docker 정리 건너뜀: /)
     }
@@ -280,5 +365,268 @@ describe('dockerCleanup', () => {
     const { runner, calls } = fakeDocker({ containers: [] })
     dockerCleanup({ apply: true, log: () => {}, runner })
     assert.deepEqual(calls, [])
+  })
+})
+
+describe('라벨 회수', () => {
+  const created = (d: string) => ({ 'orch.dispatch': d, 'orch.created': d })
+
+  test('REQ3: 회수할 dispatch 의 라벨 자원만 지우고 다른 dispatch 의 자원은 남긴다', () => {
+    const state: State = {
+      containers: [box('c1', 'job-d1', { labels: created('d1'), running: false, image: 'sha256:base' }), box('c2', 'job-d2', { labels: created('d2'), image: 'sha256:base' })],
+      infos: [
+        { id: 'sha256:i1', tags: ['app:d1'], labels: { 'orch.dispatch': 'd1' }, size: 2_000_000_000 },
+        { id: 'sha256:i2', tags: ['app:d2'], labels: { 'orch.dispatch': 'd2' }, size: 1_000 },
+        { id: 'sha256:base', tags: ['node:24'], digests: ['node@sha256:x'] },
+      ],
+      volumes: [
+        { name: 'v1', labels: { 'orch.dispatch': 'd1' }, size: '1.5MB' },
+        { name: 'v2', labels: { 'orch.dispatch': 'd2' }, size: '1kB' },
+      ],
+      sizes: { c1: 500 },
+    }
+    const { runner, calls } = fakeDocker(state)
+    const d1 = reclaimOf('d1', { containers: ['c1'], images: ['sha256:i1'], volumes: ['v1'] })
+    const index = fakeIndex([d1])
+    const { lines, log } = collect()
+    dockerCleanup({ apply: true, log, runner, reclaim: [d1], updateIndex: index.update, gone: () => true })
+    const removed = calls.filter((c) => c.includes('rm')).map((c) => c.join(' '))
+    assert.deepEqual(removed, ['rm -f -v c1', 'image rm -f sha256:i1', 'volume rm v1'])
+    assert.deepEqual(lines, [
+      'Docker 컨테이너 삭제 job-d1 (c1): docker 래퍼가 dispatch d1 에서 만들었다',
+      'Docker 이미지 삭제 app:d1 (i1): dispatch d1 의 생성 인덱스와 라벨이 있다',
+      'Docker 볼륨 삭제 v1: 라벨 orch.dispatch=d1 가 붙었다',
+      'Docker 회수 요약: 컨테이너 1 500B, 이미지 1 2.0GB, 볼륨 1 1.5MB. VM 디스크 파일은 줄지 않는다',
+    ])
+    // 모두 지웠고 워크트리도 없으니 인덱스 파일을 지운다
+    assert.equal(index.store.get('d1'), null)
+  })
+
+  test('REQ4: 이미지에서 라벨을 물려받은 바깥 컨테이너와 인덱스에 없는 자식 이미지는 지우지 않는다', () => {
+    const state: State = {
+      // 사람이 워크트리 밖에서 dispatch 이미지로 띄운 컨테이너. orch.dispatch 만 복사돼 있다
+      containers: [box('h1', 'human', { labels: { 'orch.dispatch': 'd1' }, image: 'sha256:other' })],
+      infos: [
+        { id: 'sha256:i1', tags: ['app:d1'], labels: { 'orch.dispatch': 'd1' } },
+        { id: 'sha256:child', tags: ['mine:latest'], labels: { 'orch.dispatch': 'd1' } },
+      ],
+    }
+    const { runner, calls } = fakeDocker(state)
+    const d1 = reclaimOf('d1', { images: ['sha256:i1'] })
+    dockerCleanup({ apply: true, log: () => {}, runner, reclaim: [d1], updateIndex: fakeIndex([d1]).update, gone: () => true })
+    assert.ok(!calls.some((c) => c[0] === 'rm'), '바깥 컨테이너를 지웠다')
+    assert.ok(calls.some((c) => c.join(' ') === 'image rm -f sha256:i1'))
+    assert.ok(!calls.some((c) => c.includes('sha256:child') && c.includes('rm')), '인덱스에 없는 자식 이미지를 지웠다')
+  })
+
+  test('REQ5: 남은 컨테이너가 쓰는 이미지와 마운트한 볼륨은 남기고 이유를 내며 인덱스에 남긴다', () => {
+    const state: State = {
+      containers: [box('k1', 'keeper', { labels: {}, running: false, image: 'sha256:i1', volumes: ['v1'] })],
+      infos: [{ id: 'sha256:i1', tags: ['app:d1'], labels: { 'orch.dispatch': 'd1' } }],
+      volumes: [{ name: 'v1', labels: { 'orch.dispatch': 'd1' } }],
+    }
+    const { runner, calls } = fakeDocker(state)
+    const d1 = reclaimOf('d1', { images: ['sha256:i1'] })
+    const index = fakeIndex([d1])
+    const { lines, log } = collect()
+    dockerCleanup({ apply: true, log, runner, reclaim: [d1], updateIndex: index.update, gone: () => true })
+    assert.ok(!calls.some((c) => c.includes('rm')))
+    assert.deepEqual(lines, ['Docker 이미지 남김 app:d1 (i1): 컨테이너 keeper 이 쓴다', 'Docker 볼륨 남김 v1: 컨테이너 keeper 이 마운트한다'])
+    assert.deepEqual(index.store.get('d1')?.resources, { containers: [], images: ['sha256:i1'], volumes: ['v1'] })
+  })
+
+  test('REQ6: 지운 워크트리 컨테이너가 쓰던 로컬 빌드 이미지에 라벨이 없으면 남기고 라벨 없어 남김을 낸다. 받아 온 이미지는 내지 않는다', () => {
+    const state: State = {
+      containers: [compose('a', 'feat-a', WT, { image: 'sha256:local' }), compose('b', 'feat-a', WT, { image: 'sha256:pulled' })],
+      infos: [
+        { id: 'sha256:local', tags: ['feat-a-api:latest'], size: 1_234_000 },
+        { id: 'sha256:pulled', tags: ['postgres:16'], digests: ['postgres@sha256:y'], size: 9 },
+      ],
+    }
+    const { runner, calls } = fakeDocker(state)
+    const { lines, log } = collect()
+    dockerCleanup({ worktrees: [WT], apply: true, log, runner })
+    assert.ok(!calls.some((c) => c[0] === 'image' && c[1] === 'rm'))
+    assert.ok(lines.includes('라벨 없어 남김 feat-a-api:latest (local) 1.2MB'))
+    assert.ok(!lines.some((line) => line.includes('postgres')))
+  })
+
+  test('REQ6: containerd 저장소처럼 빌드 이미지에도 RepoDigests 가 있으면 Identity 로 빌드와 받아 옴을 구분한다', () => {
+    const state: State = {
+      containers: [compose('a', 'feat-a', WT, { image: 'sha256:built' }), compose('b', 'feat-a', WT, { image: 'sha256:pulled' })],
+      infos: [
+        { id: 'sha256:built', tags: ['feat-a-api:1'], digests: ['feat-a-api@sha256:built'], identity: { Build: [{ Ref: 'r1' }] }, size: 5 },
+        { id: 'sha256:pulled', tags: ['postgres:16'], digests: ['postgres@sha256:pulled'], identity: { Pull: [{ Repository: 'docker.io/library/postgres' }] }, size: 9 },
+      ],
+    }
+    const { runner } = fakeDocker(state)
+    const { lines, log } = collect()
+    const { calls } = { calls: [] as string[][] }
+    const counted: Runner = (args) => {
+      calls.push(args)
+      return runner(args)
+    }
+    dockerCleanup({ worktrees: [WT], apply: true, log, runner: counted })
+    assert.ok(lines.includes('라벨 없어 남김 feat-a-api:1 (built) 5B'), lines.join('\n'))
+    // 알림 줄이다. 빌드 여부 판정은 삭제에 쓰지 않는다
+    assert.ok(!calls.some((c) => c[0] === 'image' && c[1] === 'rm'), calls.map((c) => c.join(' ')).join('\n'))
+    assert.ok(!lines.some((line) => line.includes('postgres')))
+  })
+
+  test('REQ7: dry-run 은 지우지 않고 지울 것과 요약을 내며 인덱스를 고치지 않는다', () => {
+    const state: State = {
+      containers: [box('c1', 'job', { labels: created('d1'), running: false })],
+      infos: [{ id: 'sha256:i1', tags: ['app:d1'], labels: { 'orch.dispatch': 'd1' }, size: 10 }],
+      volumes: [{ name: 'v1', labels: { 'orch.dispatch': 'd1' } }],
+    }
+    const { runner, calls } = fakeDocker(state)
+    const d1 = reclaimOf('d1', { images: ['sha256:i1'] })
+    const { lines, log } = collect()
+    dockerCleanup({ apply: false, log, runner, reclaim: [d1], updateIndex: () => assert.fail('dry-run 이 인덱스를 고쳤다'), gone: () => true })
+    assert.ok(!calls.some((c) => c.includes('rm')))
+    assert.deepEqual(lines, [
+      'Docker 컨테이너 지울 것 job (c1): docker 래퍼가 dispatch d1 에서 만들었다',
+      'Docker 이미지 지울 것 app:d1 (i1): dispatch d1 의 생성 인덱스와 라벨이 있다',
+      'Docker 볼륨 지울 것 v1: 라벨 orch.dispatch=d1 가 붙었다',
+      'Docker 회수 요약(지울 것): 컨테이너 1 크기를 알 수 없음, 이미지 1 10B, 볼륨 1 크기를 알 수 없음. VM 디스크 파일은 줄지 않는다',
+    ])
+  })
+
+  test('REQ8: Docker 가 꺼져 회수하지 못한 인덱스는 그대로 두고 다음 정리가 같은 인덱스로 지운다', () => {
+    const d1 = reclaimOf('d1', { images: ['sha256:i1'] })
+    const index = fakeIndex([d1])
+    const { lines, log } = collect()
+    dockerCleanup({ apply: true, log, runner: () => fail('Cannot connect to the Docker daemon at unix:///nowhere/docker.sock'), reclaim: [d1], updateIndex: index.update, gone: () => true })
+    assert.match(lines[0], /^Docker 정리 건너뜀: /)
+    assert.deepEqual(index.store.get('d1'), d1.index)
+    const { runner, calls } = fakeDocker({ containers: [], infos: [{ id: 'sha256:i1', tags: ['app:d1'], labels: { 'orch.dispatch': 'd1' } }] })
+    dockerCleanup({ apply: true, log: () => {}, runner, reclaim: [d1], updateIndex: index.update, gone: () => true })
+    assert.ok(calls.some((c) => c.join(' ') === 'image rm -f sha256:i1'))
+    assert.equal(index.store.get('d1'), null)
+  })
+
+  test('REQ8: 이미지 삭제가 실패하면 인덱스에 남기고, 이미 없는 자원은 인덱스에서 뺀다', () => {
+    const state: State = { containers: [], infos: [{ id: 'sha256:i1', tags: ['app:d1'], labels: { 'orch.dispatch': 'd1' } }] }
+    const { runner } = fakeDocker(state)
+    const failing: Runner = (args) => (args[0] === 'image' && args[1] === 'rm' ? fail('Error response from daemon: conflict: image has dependent child images') : runner(args))
+    const d1 = reclaimOf('d1', { containers: ['gone-c'], images: ['sha256:i1', 'sha256:gone'], volumes: ['gone-v'] })
+    const index = fakeIndex([d1])
+    const { lines, log } = collect()
+    dockerCleanup({ apply: true, log, runner: failing, reclaim: [d1], updateIndex: index.update, gone: () => true })
+    assert.match(lines[0], /^Docker 이미지 남김 app:d1 \(i1\): 삭제 실패/)
+    assert.deepEqual(index.store.get('d1')?.resources, { containers: [], images: ['sha256:i1'], volumes: [] })
+  })
+
+  test('REQ2: 빈 값 라벨 자원은 어느 dispatch 의 회수에도 걸리지 않는다', () => {
+    const state: State = {
+      containers: [box('e1', 'empty', { labels: { 'orch.dispatch': '', 'orch.created': '' }, running: false })],
+      volumes: [{ name: 'ev', labels: { 'orch.dispatch': '' } }],
+    }
+    const { runner, calls } = fakeDocker(state)
+    const d1 = reclaimOf('d1', { containers: ['e1'] })
+    dockerCleanup({ apply: true, log: () => {}, runner, reclaim: [d1, reclaimOf('')], updateIndex: fakeIndex([d1]).update, gone: () => true })
+    assert.ok(!calls.some((c) => c.includes('rm')))
+  })
+
+  test('REQ14: 회수는 빌드 캐시, 전역 prune 을 부르지 않는다', () => {
+    const state: State = { containers: [box('c1', 'job', { labels: created('d1'), running: false })], volumes: [{ name: 'v1', labels: { 'orch.dispatch': 'd1' } }] }
+    const { runner, calls } = fakeDocker(state)
+    dockerCleanup({ worktrees: [WT], apply: true, log: () => {}, runner, reclaim: [reclaimOf('d1')], updateIndex: fakeIndex([]).update, gone: () => true })
+    assert.ok(!calls.some((c) => c.includes('prune') || c[0] === 'builder' || c.includes('buildx')))
+  })
+
+  test('인덱스 없는 dispatch 의 볼륨을 남기면 인덱스를 만들어 다음 정리가 다시 본다', () => {
+    const state: State = { containers: [box('k', 'keeper', { image: 'x', volumes: ['v1'] })], volumes: [{ name: 'v1', labels: { 'orch.dispatch': 'd1' } }] }
+    const { runner } = fakeDocker(state)
+    const index = fakeIndex([])
+    dockerCleanup({ apply: true, log: () => {}, runner, reclaim: [reclaimOf('d1')], updateIndex: index.update, gone: () => true })
+    assert.deepEqual(index.store.get('d1')?.resources.volumes, ['v1'])
+  })
+})
+
+describe('회수 대상 고르기', () => {
+  const index = (dispatch: string, repo: string, worktree: string): DockerIndex => ({ dispatch, repo, worktree, resources: { containers: [], images: [], volumes: [] } })
+
+  test('같은 저장소의 인덱스와 띄우기 기록을 모으고, worktree 를 주면 그 워크트리 것만 낸다', () => {
+    const got = reclaimCandidates('/repo', {
+      indexes: [index('d1', '/repo', '/repo/worktrees/a'), index('d9', '/other', '/other/worktrees/z')],
+      launches: [
+        { dispatch: 'd1', worktree: '/repo/worktrees/old' },
+        { dispatch: 'd2', worktree: '/repo/worktrees/b' },
+      ],
+    })
+    assert.deepEqual(
+      got.map((r) => [r.dispatch, r.worktree, r.index !== null]),
+      [
+        ['d1', '/repo/worktrees/a', true],
+        ['d2', '/repo/worktrees/b', false],
+      ],
+    )
+    const only = reclaimCandidates('/repo', { worktree: '/repo/worktrees/b', indexes: [], launches: [{ dispatch: 'd2', worktree: '/repo/worktrees/b' }] })
+    assert.deepEqual(
+      only.map((r) => r.dispatch),
+      ['d2'],
+    )
+  })
+
+  test('REQ8: 살아 있는 dispatch 와 워크트리가 남은 dispatch 는 회수하지 않는다', () => {
+    const all = [reclaimOf('live'), reclaimOf('kept', undefined, '/repo/worktrees/kept'), reclaimOf('done')]
+    const workers = [
+      { dispatchId: 'live', dispatchStatus: 'dispatched', workerState: 'working' },
+      { dispatchId: 'done', dispatchStatus: 'completed', workerState: 'done' },
+    ]
+    const got = finishedReclaims(all, workers, (path) => path !== '/repo/worktrees/kept')
+    assert.deepEqual(
+      got.map((r) => r.dispatch),
+      ['done'],
+    )
+  })
+})
+
+describe('워크트리를 막는 컨테이너', () => {
+  const holder = (labels: Record<string, string>) => box('r1', 'runner', { labels: { 'com.docker.compose.project.working_dir': WT, ...labels } })
+
+  test('REQ3: 회수가 지울 실행 중 라벨 컨테이너는 워크트리 삭제를 막지 않고, 라벨 없는 컨테이너는 막는다', () => {
+    const own = [reclaimOf('d1', undefined, WT)]
+    assert.equal(
+      dockerWorktreeBlocker(WT, () => {}, own, fakeDocker({ containers: [holder({ 'orch.dispatch': 'd1', 'orch.created': 'd1' })] }).runner),
+      null,
+    )
+    assert.match(dockerWorktreeBlocker(WT, () => {}, own, fakeDocker({ containers: [holder({})] }).runner) ?? '', /runner 가 경로를 쓴다/)
+    // 이미지에서 복사된 orch.dispatch 만 있으면 지우지 않으므로 막는다
+    assert.match(dockerWorktreeBlocker(WT, () => {}, own, fakeDocker({ containers: [holder({ 'orch.dispatch': 'd1' })] }).runner) ?? '', /runner 가 경로를 쓴다/)
+  })
+
+  test('labeledContainers 는 orch.created 나 인덱스에 든 ID 만 고른다', () => {
+    const containers = [box('a', 'a', { labels: { 'orch.created': 'd1' } }), box('b', 'b', { labels: { 'orch.dispatch': 'd1' } }), box('c', 'c', { labels: { 'orch.dispatch': 'd1' } })]
+    const got = labeledContainers(containers, [reclaimOf('d1', { containers: ['c'] })])
+    assert.deepEqual(
+      got.map((v) => v.container.id),
+      ['a', 'c'],
+    )
+  })
+})
+
+describe('짧은 출력과 크기', () => {
+  test('라벨 회수 줄을 판정 줄로 바꾸고 요약은 그대로 둔다', () => {
+    assert.equal(dockerShortLine('Docker 컨테이너 삭제 job (0123456789ab): 근거'), 'REMOVED docker:job')
+    assert.equal(dockerShortLine('Docker 이미지 지울 것 app:d1 (0123456789ab): 근거'), 'WOULD-REMOVE docker:app:d1')
+    assert.equal(dockerShortLine('Docker 이미지 삭제 runner-test:b: 규칙'), 'REMOVED docker:runner-test:b')
+    assert.equal(dockerShortLine('Docker 볼륨 남김 v1: 컨테이너 k 이 마운트한다'), 'KEPT docker:v1 컨테이너 k 이 마운트한다')
+    assert.equal(dockerShortLine('Docker 이미지 남김 app:d1 (0123456789ab): 컨테이너 k 이 쓴다'), 'KEPT docker:app:d1 컨테이너 k 이 쓴다')
+    assert.equal(dockerShortLine('라벨 없어 남김 api:latest (0123456789ab) 1.2MB'), 'KEPT docker:api:latest 라벨 없어 남김 1.2MB')
+    const summary = 'Docker 회수 요약: 컨테이너 1 0B, 이미지 0 0B, 볼륨 0 0B. VM 디스크 파일은 줄지 않는다'
+    assert.equal(dockerShortLine(summary), summary)
+  })
+
+  test('크기를 Docker 의 10진 단위로 읽고 쓰며 모르는 크기를 밝힌다', () => {
+    assert.equal(parseSize('4.553kB'), 4553)
+    assert.equal(parseSize('1.2GB'), 1_200_000_000)
+    assert.equal(parseSize('N/A'), null)
+    assert.equal(formatSize(999), '999B')
+    assert.equal(formatSize(1_500_000), '1.5MB')
+    assert.equal(sizeText([1000, null]), '1.0kB(일부 크기를 알 수 없음)')
+    assert.equal(sizeText([null]), '크기를 알 수 없음')
+    assert.equal(sizeText([]), '0B')
   })
 })
