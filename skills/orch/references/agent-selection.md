@@ -62,7 +62,7 @@ plan 의 critic 하위 에이전트와 worker 가 직접 하는 verify 검토는
 실행 중인 worker 가 한도에 걸리면(`WORKER-LIMITED`) 아래 차례로 넘긴다.
 
 1. 남은 커밋과 변경을 보고 지시서에 재개 절을 쓴다.
-2. `orch worker relaunch --dispatch <id>` 를 부른다. 방금 걸린 제공자를 건너뛰고 아래 표의 다음 제공자로 같은 워크트리에서 띄운다([`launch.md`](launch.md) 「다른 모델로 다시 띄우기」).
+2. `orch worker relaunch --dispatch <id>` 를 부른다. 방금 걸린 제공자와 이 Run 에서 앞서 걸린 제공자를 건너뛰고 아래 표의 다음 제공자로 같은 워크트리에서 띄운다([`launch.md`](launch.md) 「다른 모델로 다시 띄우기」).
 3. 무엇으로 바꿔 띄웠는지 사용자에게 한 줄로 알린다.
 4. `USAGE-LIMIT` 과 함께 거부되면 쓸 제공자가 없는 것이다. 이때만 제공자마다 풀리는 시각을 사용자에게 알린다.
 

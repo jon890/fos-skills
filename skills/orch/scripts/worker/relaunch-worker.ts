@@ -4,8 +4,8 @@
 //
 // 한도에 걸리면 사용자에게 묻지 않고 이 명령을 먼저 쓴다(사용자 결정 2026-12-18, references/agent-selection.md 「사용 한도에 걸렸을 때」).
 // 새 worker 는 앞 대화를 모르므로 지시서의 재개 절은 코디네이터가 쓴다.
-// WORKER_ARGS 에 --agent, --model, --effort 가 없으면 지시서의 조합에서 시작하고, 옛 worker 가 한도에 걸렸으면 그 제공자를 건너뛰어 다음 제공자로 띄운다
-// (launch-worker 의 --limited-provider). 지시서는 고치지 않는다. 조합을 직접 주면 그 조합으로 띄우고 제공자를 건너뛰지 않는다.
+// WORKER_ARGS 에 --agent, --model, --effort 가 없으면 지시서의 조합에서 시작하고, 옛 worker 가 걸린 제공자와 이 Run 에서 앞서 걸린 제공자를 건너뛰어 다음 제공자로 띄운다
+// (launch-worker 의 --limited-provider). 앞서 걸린 제공자는 머신 한도 기록(lib/worker/worker-limited.ts)이고 limit-clear 나 24시간 만료로 풀린다. 지시서는 고치지 않는다. 조합을 직접 주면 그 조합으로 띄우고 제공자를 건너뛰지 않는다.
 //     --limited  옛 worker 가 한도에 걸렸다고 알린다. 화면이나 루프의 한도 기록으로 확인한 것과 같게 본다. 실패 뒤의 NEXT 가 이 값을 이어 준다
 //
 // 차례. 1~6 은 아무것도 바꾸지 않는다. 하나라도 걸리면 옛 worker 를 건드리지 않고 멈춘다.
@@ -22,6 +22,7 @@
 //        에이전트, 모델, effort 가 다르면 `RELAUNCH-FIX <지시서>:<줄 번호>` 와 고칠 줄을 내고 멈춘다. 지시서는 고치지 않는다
 //     6-1. launch-worker --preflight 를 불러 모델 세대·한도·effort, 실행 환경, 지시서를 미리 검사한다.
 //        걸리면 자식의 출력을 그대로 내고 RELAUNCH-REFUSED 다. before-launch 이벤트의 거부는 9 의 자식에서만 난다
+//     6-2. 옛 worker 가 한도에 걸렸는데 루프가 아직 적지 않았으면 머신 한도 기록에 적는다. 다음 다시 띄우기가 이 제공자로 되돌아가지 않는다
 //     7. 보존 표시(lib/launch/relaunch-hold.ts)를 쓴다. 다시 띄우는 동안 cleanup 이 그 워크트리와 지시서를 지우지 않는다
 //     8. 옛 dispatch 가 살아 있으면 worker-abandon 한다. 오류가 나면 worker-show 로 다시 읽어 아직 살아 있을 때만 표시를 지운다
 //        (끝났거나 읽지 못하면 표시를 남긴다). 옛 터미널이 목록에 있으면(꺼진 것도) 닫는다.
@@ -67,7 +68,7 @@ import { screenLines } from '../core/screen.ts'
 import { selectionsOf } from '../lib/spec/spec.ts'
 import { readSpecFrontmatter, specDiagnostics } from '../lib/spec/spec-frontmatter.ts'
 import { fillSelectionDefaults, leftTerminals, selectionReject, uncommitted } from './launch-worker.ts'
-import { limitedDispatches } from '../lib/worker/worker-limited.ts'
+import { limitedDispatches, limitedProviders, recordWorkerLimited } from '../lib/worker/worker-limited.ts'
 
 type Json = Record<string, unknown>
 
@@ -382,11 +383,33 @@ function refused(e: unknown): number {
   return 3
 }
 
+// 건너뛸 제공자. 옛 worker 가 걸린 제공자와 이 Run 에서 앞서 걸린 제공자다. 기록을 읽지 못하면 옛 worker 의 제공자만 본다
+function exhaustedProviders(a: Args, t: Target): string[] {
+  let earlier: string[] = []
+  try {
+    earlier = limitedProviders(t.run, Date.now())
+  } catch {
+    /* 기록을 읽지 못해도 다시 띄우기는 막지 않는다 */
+  }
+  return [...new Set([...(a.limited && t.provider ? [t.provider] : []), ...earlier])].filter((provider) => LIMIT_PROVIDERS.has(provider))
+}
+
+// 차례 6-2
+function recordLimit(a: Args, t: Target): void {
+  if (!a.limited || !t.provider || limitRecorded(t)) return
+  try {
+    recordWorkerLimited(Date.now(), { run: t.run, provider: t.provider, dispatch: t.dispatch })
+  } catch (e) {
+    process.stderr.write(`경고: 한도 기록을 쓰지 못했다: ${(e as Error).message}\n`)
+  }
+}
+
 // 띄우는 자식 launch-worker 의 공통 인자
 function childArgs(a: Args, t: Target, retry: boolean): string[] {
   const args = ['--spec', t.spec, '--repo', t.repo, '--task', t.task, ...(retry ? ['--retry-of', t.dispatch] : []), '--run', t.run]
   if (a.lintAck) args.push('--lint-ack', a.lintAck)
-  if (a.limited && t.provider && LIMIT_PROVIDERS.has(t.provider) && !choosesWorker(a.passthru)) args.push('--limited-provider', t.provider)
+  const skipped = choosesWorker(a.passthru) ? [] : exhaustedProviders(a, t)
+  if (skipped.length) args.push('--limited-provider', skipped.join(','))
   if (a.notMain !== undefined) args.push('--not-main', a.notMain)
   return args
 }
@@ -442,6 +465,7 @@ async function relaunch(given: Args, t: Target, execute: typeof runAsync): Promi
   if (guard.code !== 0) return guard.code
 
   const next = again(a)
+  recordLimit(a, t)
   try {
     holdRelaunch(t.repo, { dispatch: t.dispatch, worktree: t.worktree, spec: t.spec })
   } catch (e) {

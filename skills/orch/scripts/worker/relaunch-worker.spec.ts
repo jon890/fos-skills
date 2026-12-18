@@ -3,6 +3,7 @@
 
 import assert from 'node:assert/strict'
 import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
+import { main as limitClear } from './limit-clear.ts'
 import { callIn } from '../../tests/helpers/queue-world.ts'
 import { launchInProcess } from '../../tests/helpers/launch-worker-inproc.ts'
 import { launchRunner } from '../../tests/fixtures/launch-worker-run.ts'
@@ -539,6 +540,42 @@ describe('띄우기 전 확인', () => {
     assert.match(r.stdout, /^RELAUNCH-REFUSED 사용 한도가 남은 제공자가 없다\. .*사용자에게 알린다/m)
     assert.match(r.stdout, /^USAGE-LIMIT 한도: gpt-6\.2-sol 실행 중 한도 소진/m)
     assert.deepEqual(touched(orcaCalls()), [])
+  })
+
+  test('Codex 뒤에 Grok 까지 실행 중에 걸리면 한도 기록이 정상으로 보여도 Codex 로 되돌아가지 않고 Claude 로 띄운다', async () => {
+    const accounts = codexLooksFine()
+    state({ accounts })
+    const first = await relaunch([], [])
+    assert.equal(first.code, 0, first.out)
+    assert.match(startedLine(), /--agent grok /)
+    rmSync(log)
+    state({
+      accounts,
+      latest: 'ctx_new',
+      terminals: [{ handle: 'term_old', worktreePath: wt }],
+      dispatches: { ctx_new: { runId: 'run_1', taskId: 'task_1', status: 'running', terminal: 'term_old' } },
+      next_ids: ['ctx_third'],
+    })
+    // 앞 띄우기의 간격 제한에 걸려 대기열로 가지 않게 한다
+    rmSync(join(env.ORCH_MACHINE_DIR!, 'worker-launch'), { recursive: true, force: true })
+    const second = await inRelaunch(() => main(['--dispatch', 'ctx_new', '--run', 'run_1'], execute))
+    assert.equal(second.code, 0, second.stdout + second.stderr)
+    assert.match(second.stdout, /^RELAUNCHED ctx_new ctx_third$/m)
+    assert.match(startedLine(), /--agent claude --model opus --effort medium/)
+  })
+
+  test('limit-clear 로 푼 제공자는 다음 다시 띄우기에서 다시 후보가 된다', async () => {
+    const accounts = codexLooksFine()
+    mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
+    const file = join(env.ORCH_MACHINE_DIR!, 'worker-limited.json')
+    const at = Date.now()
+    const check = (provider: string) => [JSON.stringify(['run_1', provider]), { run: 'run_1', provider, at }]
+    writeFileSync(file, JSON.stringify({ at, checks: Object.fromEntries([check('codex'), check('grok')]) }))
+    await callIn(async () => limitClear(['grok', '--run', 'run_1']), env)
+    state({ accounts })
+    const r = await relaunch([], [])
+    assert.equal(r.code, 0, r.out)
+    assert.match(startedLine(), /--agent grok /)
   })
 
   test('조합을 직접 주면 한도에 걸렸던 제공자라도 건너뛰지 않는다', async () => {
