@@ -1,16 +1,23 @@
 // 계정과 파일을 읽는 쪽에서 모델에 적용할 창만 넘긴다.
 // limit 은 제공자의 한도 id 다(Codex 의 limit_id, 기본 한도는 `codex`). 모르는 제공자는 비운다. 한도 주기 기록(lib/usage/limit-cycles.ts)이 창을 가르는 데 쓴다
-export type LimitWindow = { label: string; used: number | null; resetsAt: number; reached?: boolean; limit?: string }
+// resetsAt 이 null 이면 풀리는 시각을 모르는 소진이다(크레딧 소진). reached 가 true 일 때만 소진이고, 읽는 쪽이 풀린 것을 확인하면 창을 빼서 넘긴다
+export type LimitWindow = { label: string; used: number | null; resetsAt: number | null; reached?: boolean; limit?: string }
 export type LimitEvidence = { windows: LimitWindow[]; unknown?: string }
 
 export function exhaustedWindows(windows: readonly LimitWindow[], now: number): LimitWindow[] {
-  return windows.filter((w) => w.resetsAt > now && (w.reached || (w.used !== null && w.used >= 100)))
+  return windows.filter((w) => (w.resetsAt === null ? w.reached === true : w.resetsAt > now && (w.reached || (w.used !== null && w.used >= 100))))
 }
 
 export type BlockedModel = { model: string; windows: LimitWindow[] }
 
 export function limitReason(model: string, window: LimitWindow): string {
+  if (window.resetsAt === null) return `한도: ${model} ${window.label} 소진, 풀리는 시각 모름`
   return `한도: ${model} ${window.label} 100%, ${new Date(window.resetsAt).toISOString()}`
+}
+
+// 가장 늦게 풀리는 창. 풀리는 시각을 모르는 창이 있으면 그 창이다
+function latestWindow(windows: LimitWindow[]): LimitWindow {
+  return windows.reduce((a, b) => ((b.resetsAt ?? Infinity) > (a.resetsAt ?? Infinity) ? b : a))
 }
 
 export function chooseWithinLimits<T extends { model: string | null }>(
@@ -29,16 +36,17 @@ export function chooseWithinLimits<T extends { model: string | null }>(
   }
   if (!isBlocked(initial)) return { chosen: initial, reason: null }
   for (const candidate of alternatives()) {
-    if (!isBlocked(candidate)) {
-      const latest = blocked[0].windows.reduce((a, b) => (b.resetsAt > a.resetsAt ? b : a))
-      return { chosen: candidate, reason: limitReason(blocked[0].model, latest) }
-    }
+    // 건너뛴 모델이 여럿이면 모두 적는다. 처음 모델의 이유가 맨 앞이다
+    if (!isBlocked(candidate)) return { chosen: candidate, reason: blocked.map((entry) => limitReason(entry.model, latestWindow(entry.windows))).join('; ') }
   }
   return { blocked }
 }
 
 export function refusalLines(blocked: BlockedModel[]): string[] {
   const windows = blocked.flatMap((entry) => entry.windows.map((window) => ({ model: entry.model, window })))
-  const earliest = Math.min(...windows.map((entry) => entry.window.resetsAt))
-  return [...windows.map(({ model, window }) => `USAGE-LIMIT ${limitReason(model, window)}`), `USAGE-RESET 가장 먼저 풀리는 시각 ${new Date(earliest).toISOString()}`]
+  const known = windows.flatMap((entry) => (entry.window.resetsAt === null ? [] : [entry.window.resetsAt]))
+  return [
+    ...windows.map(({ model, window }) => `USAGE-LIMIT ${limitReason(model, window)}`),
+    known.length ? `USAGE-RESET 가장 먼저 풀리는 시각 ${new Date(Math.min(...known)).toISOString()}` : 'USAGE-RESET 풀리는 시각을 모른다',
+  ]
 }

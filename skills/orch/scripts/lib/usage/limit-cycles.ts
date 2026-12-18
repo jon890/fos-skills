@@ -38,7 +38,7 @@ export function mergeReadings(cycles: LimitCycles, readings: LimitReading[]): Li
   for (const reading of readings) {
     if (!reading.account) continue
     for (const window of reading.windows) {
-      if (window.used === null || !Number.isFinite(window.used) || !Number.isFinite(window.resetsAt)) continue
+      if (window.used === null || !Number.isFinite(window.used) || window.resetsAt === null || !Number.isFinite(window.resetsAt)) continue
       const limit = limitId(window)
       const key = cycleKey(reading.provider, reading.account, limit, window.resetsAt)
       const at = new Date(reading.at).toISOString()
