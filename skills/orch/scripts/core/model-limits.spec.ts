@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { withRun } from '../lib/proc.ts'
@@ -232,4 +232,25 @@ test('limit-clear 시각까지의 크레딧 소진은 풀고, 그 뒤에 다시 
   const exhausted = (clearedAt: number) => exhaustedWindows(readCodexLimits(root, CREATOR, now, undefined, clearedAt)('gpt-6.2-sol').windows, now).length
   assert.equal(exhausted(now - 6000), 1)
   assert.equal(exhausted(now - 1000), 0)
+})
+
+// 파일은 최근에 고친 것부터 읽는다. 큰 옛 기록에서 바이트 상한에 닿게 한다
+function scanLimited(root: string, recent: unknown, recentDelta: number, oldDelta: number) {
+  const first = rollout(root, 'recent', [session(), started, token(time(recentDelta), recent)])
+  const old = rollout(root, 'old', [session(), { type: 'event_msg', payload: { type: 'noise', text: 'x'.repeat(50_000) } }, started])
+  utimesSync(first, new Date(now), new Date(now))
+  utimesSync(old, new Date(now + oldDelta), new Date(now + oldDelta))
+  return readCodexLimits(root, CREATOR, now, { milliseconds: 3000, bytes: 20_000 })('gpt-6.2-sol')
+}
+
+test('기록이 많아 탐색 상한에 닿아도 남은 파일보다 늦은 크레딧 소진은 소진으로 본다', (t) => {
+  const read = scanLimited(tempDir('codex-scan-newer-', t), CREDITS_DEPLETED, -1000, -60_000)
+  assert.equal(exhaustedWindows(read.windows, now).length, 1)
+  assert.equal(read.unknown, undefined)
+})
+
+test('탐색 상한에 닿았고 남은 파일에 더 늦은 기록이 있을 수 있으면 소진을 확정하지 않는다', (t) => {
+  const read = scanLimited(tempDir('codex-scan-older-', t), CREDITS_DEPLETED, -60_000, -1000)
+  assert.deepEqual(read.windows, [])
+  assert.match(read.unknown ?? '', /탐색 한도/)
 })

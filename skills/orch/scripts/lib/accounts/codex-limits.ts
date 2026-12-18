@@ -162,14 +162,19 @@ export function readCodexLimits(
     },
   }
   const found = new Map<string, Observation>()
+  // 지금 읽는 파일의 수정 시각. 최근에 고친 파일부터 읽으므로 남은 파일에는 이보다 늦은 관측이 없다
+  let reading = Infinity
   try {
-    for (const { file } of rolloutFiles(join(home, 'sessions'), now - WEEK_MS, () => budget.check())) {
+    for (const { file, modified } of rolloutFiles(join(home, 'sessions'), now - WEEK_MS, () => budget.check())) {
+      reading = modified
       readFirstTurn(lines(file, budget), creatorId, found, now)
     }
     budget.check()
   } catch (error) {
-    const unknown = error instanceof ScanLimit ? '세션 기록 탐색 한도 초과' : '세션 기록을 읽지 못했다'
-    return () => ({ windows: [], unknown })
+    if (!(error instanceof ScanLimit)) return () => ({ windows: [], unknown: '세션 기록을 읽지 못했다' })
+    // 상한에 닿아도 남은 파일이 뒤집을 수 없는 관측은 쓴다. 기록이 많은 계정에서 소진을 통째로 놓치지 않게 한다
+    for (const [key, window] of found) if (window.at < reading) found.delete(key)
+    if (found.size === 0) return () => ({ windows: [], unknown: '세션 기록 탐색 한도 초과' })
   }
   // 소진 뒤의 기록에 공통 한도 창이 보이면 크레딧이 다시 찬 것이다
   const seen = [...found.values()]
