@@ -739,7 +739,7 @@ export const BOARD = {
   steps: shown(optional(boardSteps, '', '띄울 때 만드는 보드 마일스톤 단계. 지시서의 ## 보드 단계 절이 앞선다'), DEFAULT_STEP_LINES),
   // 생략하면 판정 함수가 null 을 돌려주고 부르는 쪽이 DEFAULT_DONE_AFTER 를 쓴다
   done_after: shown(
-    optional(oneOf(DONE_KINDS, `${DONE_KINDS.join(', ')} 중 하나여야 한다`), '', '마지막 PR 이 이 사건 단계에 닿으면 보드 항목을 done 으로 바꾼다. merge, deploy, release'),
+    optional(oneOf(DONE_KINDS, `${DONE_KINDS.join(', ')} 중 하나여야 한다`), '', '마지막 PR 이 이 사건 단계에 이르면 보드 항목을 done 으로 바꾼다. merge, deploy, release'),
     DEFAULT_DONE_AFTER,
   ),
   task_line: computedBy(taskLine, '"두레이 업무: <프로젝트>/<번호>" 줄을 읽는 내장 정규식', '지시서에서 업무 번호(?<number>)와 제목(?<title>)을 읽는 정규식'),

@@ -121,7 +121,7 @@ orch 의 층 규칙([ADR-028](../../adr/028-orch-core-layer.md))을 그대로 �
 - 표시는 번호 바로 뒤에 한 번만 온다. 줄 끝 사건 꼬리표 `(#N 사건)` 은 지금처럼 그 줄을 끝낸다.
 - 근거는 줄 어디에든 괄호로 적는다. 여러 개를 적으면 모두 맞아야 한다.
 - **꼬리표 줄이 하나라도 있는 항목은 지금 규칙대로 꼬리표 줄만 스크립트가 끝낸다.** 그 항목의 PR 연결, 머지 반영, `merged-pr` 기록, done 으로 바꾸기를 보드 동기화와 마무리가 하지 않는다(`board-sync.ts` 의 꼬리표 갈래, `finish-pr.ts` 의 `taggedBoardItem`). 그래서 직접 쓴 항목에서는 PR 이 끝낼 줄마다 꼬리표를 붙이고 항목 상태는 코디네이터가 바꾼다. 띄우기가 만든 마일스톤 항목(`stages` 필드가 있다)에는 꼬리표를 붙이지 않는다. 붙이면 `stages` 의 단계가 저절로 끝나지 않는다. 이 제약을 `board.md` 「자동 진행 표시」 에 적는다.
-- 마일스톤 항목에서는 표시 줄을 done 지점(`board.done_after`) 뒤 번호에 둔다. 앞 번호의 수동 줄은 마지막 PR 이 done 지점에 닿을 때 함께 끝난다(`core/milestones.ts` 의 `advanceCommands`). 이 규칙은 바꾸지 않고 `board.md` 에 적는다.
+- 마일스톤 항목에서는 표시 줄을 done 지점(`board.done_after`) 뒤 번호에 둔다. 앞 번호의 수동 줄은 마지막 PR 이 done 지점에 이를 때 함께 끝난다(`core/milestones.ts` 의 `advanceCommands`). 이 규칙은 바꾸지 않고 `board.md` 에 적는다.
 
 ### 단계 글을 비교할 때
 

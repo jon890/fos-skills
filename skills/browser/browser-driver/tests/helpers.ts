@@ -234,6 +234,8 @@ export class Box {
       BROWSER_CONFIG: this.config,
       LANG: 'en_US.UTF-8',
       PYTHONIOENCODING: 'utf-8',
+      // ego 스크립트의 반환값 표식에 붙는 무작위 값을 고정한다. 기록한 스크립트와 가짜 출력이 같은 표식을 쓴다
+      BROWSER_EGO_MARK_NONCE: 'test',
     }
   }
 
@@ -276,9 +278,12 @@ export class Box {
 }
 
 // ego 가 stdout 에 쓰는 반환값 표식과 업데이트 알림 표식
-export const MARKER = '<<<browser-driver-result>>>'
+export const MARKER = '<<<browser-driver-result:test>>>'
 export const NOTICE = '[ego-browser:notice]'
 export const egoOut = (value: string): string => `\n${MARKER}\n${value}`
+// 지금 스크립트가 내는 형식. 반환값 끝을 표식으로 막는다
+export const END_MARKER = '<<<browser-driver-result-end:test>>>'
+export const egoOutEnd = (value: string, after = ''): string => `\n${MARKER}\n${value}\n${END_MARKER}\n${after}`
 
 // ── 기록한 출력과 비교 ──
 // fixtures/<파일> 은 {키: 출력} JSON 이다. 옛 구현이 낸 글자를 그대로 적어 두고 구현이 바뀌어도 같은 글자가 나오는지 본다.

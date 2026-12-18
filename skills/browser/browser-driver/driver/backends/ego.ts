@@ -7,6 +7,7 @@ import { JsonDecodeError, PyFloat, dumpJson, isDigit, loadJson, parsePyInt, pyFl
 import { jsValue, run } from '../shell.ts'
 import { Backend } from './base.ts'
 import { runtimeEnv } from '../runtime.ts'
+import { randomBytes } from 'node:crypto'
 
 // TaskSpace 이름의 앞부분. 뒤에 프로필 id 를 붙여 `browser-driver/Profile 2` 로 쓴다.
 // 여러 번 open 해도 같은 프로필의 호출은 한 공간에 모이고, 프로필이 다르면 공간도 갈린다.
@@ -34,7 +35,14 @@ const DEFAULT_PURPOSE = 'default'
 const BLANK_URLS = ['about:blank', 'chrome://new-tab-page/']
 
 // 반환값을 다른 출력과 나누는 표식. ego 는 업데이트 알림 같은 줄을 같은 stdout 에 섞는다.
-const MARKER = '<<<browser-driver-result>>>'
+// 반환값이 끝난 자리도 표식으로 막는다. ego 0.6.5 는 page 를 쓴 스크립트의 출력 뒤에 공간 상태 줄
+// (`[12 "browser-driver/Default" ready: p1 "새 탭"]`)을 줄바꿈 없이 붙인다 (실측).
+// 반환값과 상태 줄의 탭 제목은 웹 페이지가 정하므로, 페이지가 흉내 내지 못하게 실행마다 무작위 값을 붙인다.
+// BROWSER_EGO_MARK_NONCE 는 테스트가 스크립트를 글자까지 비교하려고 값을 고정할 때만 쓴다.
+const markers = (): { start: string; end: string } => {
+  const nonce = runtimeEnv().BROWSER_EGO_MARK_NONCE || randomBytes(8).toString('hex')
+  return { start: `<<<browser-driver-result:${nonce}>>>`, end: `<<<browser-driver-result-end:${nonce}>>>` }
+}
 
 // ego 가 업데이트를 알리려고 stdout 끝에 줄바꿈 없이 붙이는 표식 (실측).
 // 반환값에 섞이면 소비자가 결과를 못 읽으므로 떼어 stderr 로 보낸다.
@@ -145,7 +153,13 @@ export class EgoBackend extends Backend {
   // ego 는 브라우저 서비스에 붙지 못할 때 종료 코드 0 으로 끝내므로 (실측)
   // 종료 코드만 보면 값을 내지 않는 명령의 실패가 드러나지 않는다.
   private run(body: string, waitTimeout: bigint = READY_TIMEOUT_DEFAULT): string {
-    const script = `const __mark = ${jd(MARKER)};\n` + 'const __out = (v) => process.stdout.write(' + "'\\n' + __mark + '\\n' + (v === undefined || v === null ? '' : String(v)));\n" + body
+    const { start: MARKER, end: END_MARKER } = markers()
+    const script =
+      `const __mark = ${jd(MARKER)};\n` +
+      `const __end = ${jd(END_MARKER)};\n` +
+      'const __out = (v) => process.stdout.write(' +
+      "'\\n' + __mark + '\\n' + (v === undefined || v === null ? '' : String(v)) + '\\n' + __end + '\\n');\n" +
+      body
     let out: string
     try {
       // 내부 API 가 응답하지 않아도 실행한 ego 만 제한 시간에 종료한다.
@@ -178,6 +192,14 @@ export class EgoBackend extends Backend {
     const at = out.lastIndexOf(sep)
     const head = at < 0 ? '' : out.slice(0, at)
     let result = at < 0 ? out : out.slice(at + sep.length)
+    // 끝 표식 뒤에 ego 가 붙인 글(공간 상태 줄, 업데이트 알림)은 반환값이 아니다. stderr 로 보낸다.
+    // 끝 표식이 없으면 예전처럼 표식 뒤 전체를 반환값으로 읽는다.
+    let tail = ''
+    const end = result.lastIndexOf(`\n${END_MARKER}`)
+    if (end >= 0) {
+      tail = pyStrip(result.slice(end + END_MARKER.length + 1))
+      result = result.slice(0, end)
+    }
     // 알림은 반환값 뒤에 줄바꿈 없이 붙는다. 구분하지 않으면 grep -v 로 알림을 빼는 호출이
     // 결과까지 잃는다. 반환값 앞에 붙은 알림도 함께 stderr 로 보낸다.
     const notices: string[] = []
@@ -185,6 +207,7 @@ export class EgoBackend extends Backend {
       if (part.includes(NOTICE)) notices.push(pyStrip(part.slice(part.indexOf(NOTICE))))
     }
     if (result.includes(NOTICE)) result = result.slice(0, result.indexOf(NOTICE))
+    if (tail) notices.push(tail)
     if (notices.length) eprint(notices.join('\n'))
     return result
   }

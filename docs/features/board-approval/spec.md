@@ -13,7 +13,7 @@
 
 | 대상 | 사실 | 근거 |
 | --- | --- | --- |
-| 보드 창이 보내는 길 | 창의 버튼은 입력란에 요청문을 채우기만 하고 사람이 Enter 로 보낸다. 훅이 직접 보내는 `prompt.submit` 과 `command.run` 의 글은 코디네이터 모델에 닿지 않는다 | `extensions/work-board/references/behavior.md` 「훅이 직접 보내지 않는 이유」, `hooks/register.js` 의 `fillPrompt` |
+| 보드 창이 보내는 길 | 창의 버튼은 입력란에 요청문을 채우기만 하고 사람이 Enter 로 보낸다. 훅이 직접 보내는 `prompt.submit` 과 `command.run` 의 글은 코디네이터 모델에 이르지 않는다 | `extensions/work-board/references/behavior.md` 「훅이 직접 보내지 않는 이유」, `hooks/register.js` 의 `fillPrompt` |
 | 창이 에이전트 없이 하는 일 | 알림 넘기기(`x`)는 창이 `inbox.ts dismiss` 를 직접 불러 에이전트를 거치지 않는다 | `behavior.md` 「넘기기」 |
 | 누른 사람 구분 | 창의 훅 이벤트는 `origin.kind` 를 갖는다. 입력란 제출은 `composer`·`bridge`, 창 포커스는 `person` 이다 | `hooks/register.js` 의 `onPromptSubmit`, `onPaneFocus` |
 | 창의 글칸 | Claude Code 창은 터미널에서도 글칸(`Input`, `label`, `placeholder`, `submitLabel`, `rows`)을 그릴 수 있다 | Claude Code 2.1.322 실행 파일의 창 부품 목록(2026-11-10) |

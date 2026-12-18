@@ -12,14 +12,14 @@
 
 | ID | 해결 방법 |
 | --- | --- |
-| REQ1 | 새 조회 함수 `lib/board-events.ts` 의 `unreflectedEvents` 가 진행 중이거나 대기 중인 항목에 닿은 미반영 사건을 모은다. 압축 훅 `hooks/compact-board-context.ts` 가 이 절을 복원 목록 맨 앞에 둔다. 되돌린 PR(항목의 `auto-undone`), 판정할 파일 없음으로 넘긴 PR, 반영을 마친 사건은 함수가 빼고, 알리고 붙이지 않은 PR 은 무시 기록이 생길 때까지 남긴다 |
+| REQ1 | 새 조회 함수 `lib/board-events.ts` 의 `unreflectedEvents` 가 진행 중이거나 대기 중인 항목에 관련된 미반영 사건을 모은다. 압축 훅 `hooks/compact-board-context.ts` 가 이 절을 복원 목록 맨 앞에 둔다. 되돌린 PR(항목의 `auto-undone`), 판정할 파일 없음으로 넘긴 PR, 반영을 마친 사건은 함수가 빼고, 알리고 붙이지 않은 PR 은 무시 기록이 생길 때까지 남긴다 |
 | REQ2 | 사건 셋을 같은 함수가 판정한다. 머지는 머지된 이 저장소 PR 을 가리키는 열린 단계(PR 번호가 적힌 단계, 사건 꼬리표, worker 줄의 `feature-steps`)가 남은 것과 PR 2 의 연결 기록(대기 중이거나 알린 PR)이다. worker 보고는 성공한 `worker_done` 을 받은 dispatch 의 worker 줄이 `working` 이거나, PR 없는 일에서 그 줄이 맡은 단계가 열린 것이다. 배포는 배포 뒤 할 일 목록에서 배포를 확인한 PR 의 보드 단계가 열렸거나, 열린 `[deploy]` 단계의 PR 이 배포 성공인 것이다. 줄마다 항목 id, 사건, 고칠 명령 한 줄을 쓴다 |
 | REQ3 | 사건마다 시각(머지 시각, 보고 시각, 배포 실행 시각)을 두고 최근 것부터 정렬한다. 보이는 줄 수는 훅의 기존 `LIST_LIMIT` 이고, 넘치면 `N개 더, orch board events` 를 끝 줄로 둔다 |
 | REQ4 | 사건 절은 훅이 따로 띄우는 자식 프로세스(`--collect-events`)가 기존 수집(`--collect`)과 동시에 계산한다. 사건 쪽 시간 예산이 끝나면 그 절만 빠진다. 함수는 보드와 상태 파일을 읽기만 한다 |
 | REQ5 | 새 스크립트 `board/board-follow.ts` 가 루프 보드 단계(`loop/steps/board.ts`)에서 board-sync 다음에 돈다. 틱마다 기준 브랜치를 fetch 한 뒤 새 머지 커밋을 로컬 git 으로 찾고, 새 커밋이 있을 때만 `gh pr list --state merged` 한 번으로 PR 번호와 본문을 받는다. 순수 함수 `core/feature-link.ts` 가 최종 변경 파일, 커밋마다 바꾼 파일, 본문 `기능:` 줄 순서로 기능 폴더를 찾는다 |
 | REQ6 | 같은 순수 함수가 바꾼 파일로 단계를 정하고, 그 항목의 첫 미완료 기능 단계와 같을 때만 계획(끝낼 줄, 더할 줄, 상태)을 낸다. 다음 줄과 차수는 기존 `featureMergePlan` 의 `nextFeatureStage` 를 그대로 쓴다. 쓰기는 기존 `feature-advance <id> --pr N` 한 번이다 |
 | REQ7 | 판정이 갈리거나, 단계가 다르거나, 같은 기능 폴더 항목이 둘 이상이면 연결하지 않고 연결 기록에 `held` 로 적고 한 번 알린다. 그 항목의 첫 미완료 기능 단계가 바뀌면 다시 판정한다. 새 명령 `orch board ignore <항목> <PR>` 이 기록을 `ignored` 로 바꿔 다시 판정하지 않고 목록에서도 뺀다 |
-| REQ8 | 기능 폴더에 닿았지만 판정할 파일이 없으면 연결 기록에 `skipped` 로만 적는다. 알림도 목록 표시도 없다 |
+| REQ8 | 기능 폴더에 관련됐지만 판정할 파일이 없으면 연결 기록에 `skipped` 로만 적는다. 알림도 목록 표시도 없다 |
 | REQ9 | 누가 썼든 새 되돌리기 기록이 생기면 루프 보드 단계가 `BOARD-AUTO <id> <종류> PR #<N> <끝낸 단계> -> <더한 단계>, 되돌리기: orch board undo <id>` 를 주 Run 에 한 번 보낸다. 알림을 기록에서 만들어 board-sync, finish-pr, board-follow, 확인 실행의 반영이 같은 알림을 받는다. 다음 단계 알림(`STEP-READY`)은 지금 경로 그대로다 |
 | REQ10 | board.ts 가 자동 반영 쓰기에 붙은 `--auto <종류>:<PR>` 를 받아 같은 저장 안에서 항목에 되돌리기 기록(`auto-undo`)을 남긴다. 새 명령 `board.ts undo <id>` 와 진입점 `orch board undo <항목>` 이 기록과 지금 값을 비교해 한 번의 저장으로 되돌리고, 머지 반영과 연결이면 PR 을 `auto-undone` 에 더한다. board-sync, finish-pr, board-follow, `feature-advance` 는 `merged-pr` 와 `auto-undone` 을 합쳐 "이미 반영한 PR" 로 보므로 되돌린 PR 을 다시 반영하지 않는다 |
 | REQ11 | 보드 항목에 새 칸 `checks` 를 두고 새 명령 `orch board check <항목> <번호> --command <명령> --expect <글> --pr <N>` 이 붙인다(orch 진입점의 `--run` 은 Run 문맥 이름이라 `--command` 로 받아 board.ts 의 `--run` 으로 넘긴다). 보드 창과 `orch board list`, `show` 가 그 단계 옆에 확인 표시를 보인다 |

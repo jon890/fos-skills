@@ -8,7 +8,7 @@
 | --- | --- |
 | REQ1 | zod 없는 **설정 키 정의 표**(`core/config-keys.ts`)에 키마다 값 꼴, null 처리, 기본값, 설명을 둔다. 옮긴 절의 아는 키 목록과 검사표 항목은 이 표에서 만든다. 표와 검사표의 키 집합이 다르면 타입 검사와 테스트가 실패한다 |
 | REQ2 | 명령은 **설정 타입 구역**(`core/config-zone.ts`)의 `readKeys` 로 자기가 읽는 키만 받는다. 생략한 키에는 표의 기본값이 채워진다. 기본값 상수는 표 한 곳에 두고 읽는 코드는 표에서 가져온다 |
-| REQ3 | 표와 타입 구역은 zod 와 검사표를 불러오지 않는다. 검사표(`core/config-schema.ts`)는 표를 불러오지만 반대 방향은 없다. 루프와 worker 명령이 검사표에 닿지 않는지 정적 테스트로, zod 를 찾지 못하는 환경에서 루프가 도는지 실행 테스트로 본다 |
+| REQ3 | 표와 타입 구역은 zod 와 검사표를 불러오지 않는다. 검사표(`core/config-schema.ts`)는 표를 불러오지만 반대 방향은 없다. 루프와 worker 명령이 검사표에 이르지 않는지 정적 테스트로, zod 를 찾지 못하는 환경에서 루프가 도는지 실행 테스트로 본다 |
 | REQ4 | 타입 구역은 부른 키의 값만 표의 값 꼴로 판정하고, 틀리면 한 꼴의 메시지로 `ConfigError` 를 던진다. 명령은 지금처럼 종료 코드 2 로 바꾼다 |
 | REQ5 | `orch config show --all` 은 지금처럼 검사표의 `activeKeys` 를 읽는다. 옮긴 절의 설명, 기본값, null 설명은 표에서 온다. 읽는 코드가 표의 기본값을 쓰는지는 실제 읽는 함수를 빈 설정으로 불러 대조한다 |
 | REQ6 | 절 묶음마다 PR 을 나누고, 옮기지 않은 절은 지금 코드(`section`, `*_KEYS`)로 계속 읽는다. 설정 파일 꼴과 키 이름은 그대로라 기존 파일이 고침 없이 읽힌다 |
@@ -154,7 +154,7 @@ pipeline: fromKeys(PIPELINE, {
 | --- | --- | --- |
 | REQ1 | 표와 검사표 | 옮긴 절마다 `Object.keys(표)` 와 검사표 키가 같은지, `PIPELINE_KEYS` 가 표에서 왔는지 본다. 타입 검사가 검사 누락을 막는다 |
 | REQ2 | 읽는 함수 | 빈 설정으로 `context`, `movementSettings`, `refreshSettings`, `watchAuthors` 를 불러 표의 기본값과 같은지 본다. `stall_ticks` 처럼 하위 기본값이 있는 키도 본다(지금 `config-defaults.spec.ts` 의 방식) |
-| REQ3 | import 그래프와 실행 | `loop/orch-loop.ts`, `worker/launch-worker.ts`, `lib/config.ts` 에서 따라간 import 가 `config-schema.ts` 에 닿지 않고, `import type` 이 아닌 정적 `zod` import 가 없는지 본다. `lib/spec/spec-frontmatter.ts` 의 `import type` 과 실행 중 불러오기는 지금 허용 목록대로 둔다. 실행 테스트는 zod 해석을 실패시키는 loader 를 걸고 `orch-loop --foreground --once` 를 돌려 설정을 읽고 끝나는지 본다 |
+| REQ3 | import 그래프와 실행 | `loop/orch-loop.ts`, `worker/launch-worker.ts`, `lib/config.ts` 에서 따라간 import 가 `config-schema.ts` 에 이르지 않고, `import type` 이 아닌 정적 `zod` import 가 없는지 본다. `lib/spec/spec-frontmatter.ts` 의 `import type` 과 실행 중 불러오기는 지금 허용 목록대로 둔다. 실행 테스트는 zod 해석을 실패시키는 loader 를 걸고 `orch-loop --foreground --once` 를 돌려 설정을 읽고 끝나는지 본다 |
 | REQ4 | `readKeys` 와 읽는 함수 | 읽는 키의 틀린 값은 한 꼴의 `ConfigError`, 같은 절의 읽지 않는 키의 틀린 값은 통과, 모르는 키는 한 꼴로 멈추는지 본다. 옮긴 키마다 null 을 넣어 옮기기 전과 같은 결과인지 본다. `orch-loop --foreground --once` 를 틀린 설정으로 돌려 종료 코드 2 를 본다 |
 | REQ5 | `show --all` | REQ2 행의 실제 읽는 함수 대조가 기본값을 본다. 기존 `config-show-all.spec.ts` 출력 테스트가 설명, 기본값, null 설명이 그대로인지 본다. 옮긴 절에서 `knownPath` 결과가 옮기기 전과 같은지 본다 |
 | REQ6 | 기존 테스트 | PR 마다 `node scripts/run-tests.ts --changed` 와 CI 전체 테스트가 통과한다. `orch doctor` 가 옮긴 절에 새 안내를 내지 않는지 기존 doctor 테스트가 본다 |
@@ -196,7 +196,7 @@ pipeline: fromKeys(PIPELINE, {
 - 2 는 plugin, hooks, adr, contracts, migrations, review, routing, feedback, worker, issues, distribute, knowledge, docker, test_times 처럼 한두 곳에서만 읽는 절이다. 커지면 둘로 나눈다. `hooks.timeouts` 처럼 하위 경로를 `orch config set` 으로 고치는 키는 `knownPath` 결과를 옮기기 전과 대조한다.
 - 3 은 `slot/` 이 읽는 heavy 와 remote 다. 값 판정(`compileHeavy`, `remoteSettings`)이 이미 core 에 있다.
 - 4 는 finish 와 cleanup 의 명령 옵션 표(`FINISH_KEYS`, `cleanup/handoff-cleanup.ts` 의 `OPTIONS`)와 설정 키가 짝이라, 옵션 표를 키 정의 표에서 만들지 plan 이 정한다. 이 절들은 `nullNote` 를 많이 쓰므로 `show --all` 출력 대조가 핵심이다.
-- 5 는 읽는 곳이 가장 많고 머지 동작에 닿는다. 명령 옵션(`queue/steps/options.ts`)과 설정 기본값(`lib/queue/queue-defaults.ts`)이 합쳐지는 판정을 값 꼴로 옮길 수 있는지 plan 이 먼저 확인한다. 옮기지 못하면 그 절의 표본 테스트 행은 남는다.
+- 5 는 읽는 곳이 가장 많고 머지 동작에 관련된다. 명령 옵션(`queue/steps/options.ts`)과 설정 기본값(`lib/queue/queue-defaults.ts`)이 합쳐지는 판정을 값 꼴로 옮길 수 있는지 plan 이 먼저 확인한다. 옮기지 못하면 그 절의 표본 테스트 행은 남는다.
 - 6 의 진입 조건은 위 "표본 테스트를 지우는 조건" 과 "다른 도구가 읽는 키 목록" 이다. `section` 을 타입 구역 안으로 숨기고, `check-drift.ts` 가 표를 읽게 바꾼 뒤 `*_KEYS` 를 정리하고, 표 밖 거절이 남지 않은 표본 테스트 행을 지운다. 이때 [설정 명령 설계](../orch-config-cli/design.md)의 "읽는 쪽과 어긋나지 않는지는 표본 테스트가 본다" 는 설명을 표에서 만든 검사로 고친다. 같은 문서의 "검사표는 orch-config 와 doctor 만 부른다" 는 지금 코드(`core/init.ts`, `lib/setup/config-reference.ts`, `lib/setup/init-apply.ts` 도 부른다)와 이미 다르므로 함께 바로잡는다.
 
 각 PR 의 확인은 위 "검증 전략" 의 해당 행과 그 절을 읽는 기존 테스트다. 다른 기능의 규칙은 바뀌지 않는다. 사람이 읽는 문서 표 두 곳(`skills/orch/references/overlay.md`, `docs/data-schema.md`)은 스펙 DECISION11 대로 고치지 않는다.
