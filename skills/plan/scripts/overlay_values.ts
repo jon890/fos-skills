@@ -61,8 +61,11 @@ export function number(root: string, value: string): number {
     throw new ValueError(`${rel} 을 읽지 못했다: ${error.message}`)
   }
   for (const key of keys.split('.')) {
-    if (typeof data !== 'object' || data === null || Array.isArray(data) || !(key in data)) throw new ValueError(`${rel} 에 ${keys} 가 없다`)
-    data = (data as Record<string, unknown>)[key]
+    if (typeof data !== 'object' || data === null || Array.isArray(data)) throw new ValueError(`${rel} 에 ${keys} 가 없다`)
+    const record = data as Record<string, unknown>
+    // `in` 은 프로토타입 키도 참으로 본다. 설정 값은 그 객체의 키만 읽는다.
+    if (!Object.hasOwn(record, key)) throw new ValueError(`${rel} 에 ${keys} 가 없다`)
+    data = record[key]
   }
   if (typeof data === 'boolean' || typeof data !== 'number' || !Number.isInteger(data)) throw new ValueError(`${rel} 의 ${keys} 가 정수가 아니다: ${pyRepr(data)}`)
   return data
@@ -78,7 +81,8 @@ function constant(root: string, rel: string, name: string): number {
     if (!isExpected(error)) throw error
     throw new ValueError(`${rel} 을 읽지 못했다: ${error.message}`)
   }
-  const found = new RegExp(`^\\s*(?:export\\s+)?const\\s+${escapeRegExp(name)}\\s*(?::\\s*number\\s*)?=\\s*(\\d[\\d_]*)\\s*;?\\s*(?://.*)?$`, 'm').exec(text)
+  // 이름은 위에서 식별자 문자만 통과하고 escapeRegExp 로 넣는다. 식의 나머지는 고정이다.
+  const found = new RegExp(`^\\s*(?:export\\s+)?const\\s+${escapeRegExp(name)}\\s*(?::\\s*number\\s*)?=\\s*(\\d[\\d_]*)\\s*;?\\s*(?://.*)?$`, 'm').exec(text) // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
   if (!found) throw new ValueError(`${rel} 에 정수 상수 ${name} 이 없다`)
   return pyInt(found[1].replaceAll('_', ''))
 }

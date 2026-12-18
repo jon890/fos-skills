@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { planNumbers } from '../scripts/plan_numbers.ts'
 import { baseEnv, type Command, git, memoryCommand, PLAN_NUMBER, run, tempDir, write } from './helpers.ts'
 
 function setup() {
@@ -157,6 +158,52 @@ test('gh 가 실패하면 번호 앞에 알린다', () => {
   const lines = out.trimEnd().split('\n')
   assert.deepEqual([code, lines.at(-1)], [0, '다음 번호: 2'])
   assert.ok(lines.at(-2)!.includes('PR 이력을 보지 못했다'))
+})
+
+test('계획 번호 뒤의 슬래시도 오른쪽 번호로 읽는다', () => {
+  const input = {
+    tasksDir: 'tasks',
+    prefix: '',
+    nameRegex: null,
+    allowEmpty: true,
+    log: '',
+    mainTree: '',
+    mainRef: 'main',
+  }
+  const nested = planNumbers({ ...input, heads: 'feature/plan42-login/fix\n' })
+  assert.equal(nested.code, 0, nested.stderr)
+  assert.match(nested.stdout, /다음 번호: 43/)
+  const prefixed = planNumbers({ ...input, prefix: 'a.', heads: 'feature/a.plan3-y/extra\n' })
+  assert.equal(prefixed.code, 0, prefixed.stderr)
+  assert.match(prefixed.stdout, /다음 번호: 4/)
+  const rightmost = planNumbers({ ...input, heads: 'feature/plan99-a/plan4-b\n' })
+  assert.equal(rightmost.code, 0, rightmost.stderr)
+  assert.match(rightmost.stdout, /다음 번호: 5/)
+  assert.doesNotMatch(rightmost.stdout, /plan99/)
+  const both = planNumbers({ ...input, heads: 'plan/3-feature/plan42-login\n' })
+  assert.equal(both.code, 0, both.stderr)
+  assert.match(both.stdout, /plan3\s+PR 브랜치/)
+  assert.match(both.stdout, /plan42\s+PR 브랜치/)
+  assert.match(both.stdout, /다음 번호: 43/)
+})
+
+test('접두사의 마침표는 글자 그대로 맞추고 아무 글자나 대신하지 않는다', () => {
+  const input = {
+    tasksDir: 'tasks',
+    prefix: 'a.',
+    nameRegex: null,
+    allowEmpty: true,
+    log: '',
+    mainRef: 'main',
+    heads: 'feature/a.plan3-y\nplan/a.4-z\n',
+  }
+  const matched = planNumbers({ ...input, mainTree: 'tasks/a.plan2-x\n' })
+  assert.equal(matched.code, 0, matched.stderr)
+  assert.match(matched.stdout, /다음 번호: 5/)
+  const literal = planNumbers({ ...input, mainTree: 'tasks/aplan2-x\n', heads: '' })
+  assert.equal(literal.code, 0, literal.stderr)
+  assert.match(literal.stdout, /쓰인 번호가 없다/)
+  assert.match(literal.stdout, /다음 번호: 1/)
 })
 
 test('잘못된 접두사는 2 로 거부한다', () => {

@@ -23,6 +23,13 @@ describe('buildMatchers', () => {
     assert.ok(search('x a.b(c y'))
     assert.equal(search('x aXb(c y'), null)
   })
+  test('영문 금지어는 낱말 안에서 건너뛰고 뒤쪽 경계에서 찾는다', () => {
+    const [[, search]] = buildMatchers(['plan'])
+    assert.equal(search('preplan post'), null)
+    const match = search('preplan plan')
+    assert.equal(match?.[0], 'plan')
+    assert.ok(match && match.index > 'preplan'.length)
+  })
 })
 
 describe('loadAdvice', () => {

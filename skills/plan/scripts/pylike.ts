@@ -53,13 +53,15 @@ export function pyre(re: RegExp): RegExp {
     else if (ch === ']' && inClass) inClass = false
     out += ch
   }
-  return new RegExp(out, re.flags)
+  // 이미 컴파일된 식의 \s 와 \S 만 Python 공백으로 바꿔 다시 컴파일한다. 패턴 문자열을 새로 받지 않는다.
+  return new RegExp(out, re.flags) // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
 }
 
 // new RegExp 처럼 쓰되 \s, \S 를 Python 의 뜻으로 읽는다
 export class PyRegExp extends RegExp {
   constructor(source: string, flags?: string) {
-    super(pyre(new RegExp(source, flags)).source, flags)
+    // 호출부가 넘긴 식의 \s 만 바꾼다. 바깥 이름은 호출부가 escapeRegExp 로 넣고, 나머지 식은 이 저장소가 적은 고정 식이다.
+    super(pyre(new RegExp(source, flags)).source, flags) // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
   }
 }
 
@@ -238,7 +240,8 @@ function translate(source: string): string {
 export function fnmatchcase(name: string, pattern: string): boolean {
   let re = FNMATCH_CACHE.get(pattern)
   if (!re) {
-    re = new RegExp(translate(pattern), 'su')
+    // fnmatch 의 `*`, `?`, `[]` 만 메타로 바꾸고 나머지 글자는 escapeRegExp 로 이스케이프한 뒤 컴파일한다.
+    re = new RegExp(translate(pattern), 'su') // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
     FNMATCH_CACHE.set(pattern, re)
   }
   return re.test(name)

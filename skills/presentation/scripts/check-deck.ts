@@ -163,7 +163,8 @@ export function main(argv: string[], opts: { skill?: string; env?: NodeJS.Proces
 
   const scripts = [...src.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1])
   if (scripts.length !== 1) {
-    bad.push(`<script> 블록이 ${scripts.length}개다. 1개여야 한다`)
+    // script 글자는 오류 문에 적는 태그 이름이다. 개수는 이 검사가 센 숫자이고 HTML 로 넣지 않는다.
+    bad.push(`<script> 블록이 ${scripts.length}개다. 1개여야 한다`) // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag
   } else {
     const dir = mkdtempSync(join(tmpdir(), 'check-deck-'))
     try {

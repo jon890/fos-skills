@@ -30,7 +30,18 @@ export function writeOutput(out: string, text: string): void {
   }
 }
 
-// Python 의 html.escape(text, quote=True)
+// Python 의 html.escape(text, quote=True) 와 같은 치환이다.
+// 한 글자씩 한 번에 바꾼다. 바꾼 결과에 `&` 가 있어도 다시 치환하지 않는다.
+const HTML_ESCAPE: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#x27;',
+}
+
 export function escapeHtml(text: string): string {
-  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#x27;')
+  let out = ''
+  for (const ch of text) out += HTML_ESCAPE[ch] ?? ch
+  return out
 }

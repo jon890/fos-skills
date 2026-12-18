@@ -12,7 +12,7 @@
 // 종료 코드: 0 성공, 2 인자 오류 또는 tasks 이력의 이름을 하나도 해석하지 못함.
 
 import { pyInt, pyLen, pySplitLines, pyStrCompare, pyStrip } from './kit/py.ts'
-import { escapeRegExp, stripChars } from './pylike.ts'
+import { stripChars } from './pylike.ts'
 
 const PR_WARNING = 'PR 이력을 보지 못했다 (gh 미설치 또는 인증 실패). squash 머지 후 브랜치를 지운 번호는 빠졌을 수 있다.'
 const STATUS_LINE = /^([A-Z])\p{Nd}*\t(.+)$/u
@@ -65,9 +65,46 @@ function mainNames(lines: string[], tasksDir: string): Set<string> {
   return new Set(lines.filter((line) => pyStrip(line)).map((line) => stripChars(line.startsWith(prefix) ? line.slice(prefix.length) : line, '/')))
 }
 
-function headPatterns(prefix: string): RegExp[] {
-  const escaped = escapeRegExp(prefix)
-  return [new RegExp(`^(?:.*/)?${escaped}plan(\\p{Nd}+)(?:-.*)?$`, 'u'), new RegExp(`^plan/${escaped}(\\p{Nd}+)(?:-.*)?$`, 'u')]
+const LEADING_DIGITS = /^(\p{Nd}+)(.*)$/u
+
+// marker 다음이 숫자이고, 그 뒤는 끝이거나 `-` 로 시작할 때만 번호를 낸다.
+function numberAfter(marker: string, text: string): number | null {
+  if (!text.startsWith(marker)) return null
+  const found = LEADING_DIGITS.exec(text.slice(marker.length))
+  if (!found) return null
+  if (found[2] !== '' && !found[2].startsWith('-')) return null
+  return pyInt(found[1])
+}
+
+// 디렉터리 이름은 `{접두사}plan{숫자}-` 로 시작한다. 숫자 뒤의 `-` 는 빠지면 안 된다.
+function directoryNumber(name: string, prefix: string): number | null {
+  const marker = `${prefix}plan`
+  if (!name.startsWith(marker)) return null
+  const found = LEADING_DIGITS.exec(name.slice(marker.length))
+  if (!found || !found[2].startsWith('-')) return null
+  return pyInt(found[1])
+}
+
+// `{접두사}plan{숫자}` 는 `/` 오른쪽 조각 중 끝에서 처음 맞는 하나만 보고, `plan/{접두사}{숫자}` 는 이름 전체에서 본다.
+// 예전 식의 `(?:.*/)?` 가 오른쪽부터 하나를 잡던 것과 같다. 맞는 조각을 모두 세면 같은 이름에서 번호가 둘로 늘어난다.
+function branchNumbersFromPrefix(head: string, prefix: string): number[] {
+  const numbers: number[] = []
+  const marker = `${prefix}plan`
+  let end = head.length
+  while (end >= 0) {
+    const slash = head.lastIndexOf('/', end - 1)
+    const suffix = slash < 0 ? head : head.slice(slash + 1)
+    const found = numberAfter(marker, suffix)
+    if (found !== null) {
+      numbers.push(found)
+      break
+    }
+    if (slash < 0) break
+    end = slash
+  }
+  const fromPlan = numberAfter(`plan/${prefix}`, head)
+  if (fromPlan !== null) numbers.push(fromPlan)
+  return numbers
 }
 
 // PR head 브랜치 이름에서 번호를 읽는다.
@@ -76,10 +113,7 @@ function branchNumbers(heads: string[], nameRegex: RegExp | null, prefix: string
   const numbers = new Set<number>()
   for (const head of heads) {
     if (nameRegex === null) {
-      for (const pattern of headPatterns(prefix)) {
-        const found = pattern.exec(head)
-        if (found) numbers.add(pyInt(found[1]))
-      }
+      for (const number of branchNumbersFromPrefix(head, prefix)) numbers.add(number)
       continue
     }
     const pieces = head.split('/')
@@ -115,19 +149,21 @@ export type Output = { code: number; stdout: string; stderr: string }
 const fail = (message: string): Output => ({ code: 2, stdout: '', stderr: `plan_numbers: error: ${message}\n` })
 
 export function planNumbers(input: Input): Output {
-  let regex: RegExp
+  let regex: RegExp | null = null
   if (input.nameRegex !== null) {
     if (input.prefix) return fail('--name-regex 와 --prefix 는 함께 쓰지 않는다. 접두사는 정규식에 넣는다')
     try {
-      regex = new RegExp(input.nameRegex, 'y')
+      // 이 명령을 실행하는 사람이 넘긴 이름 형식이다. 웹 요청으로 들어오지 않는다.
+      regex = new RegExp(input.nameRegex, 'y') // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
     } catch (error) {
       return fail(`--name-regex 가 정규식이 아니다: ${(error as Error).message}`)
     }
-    if (new RegExp(`${input.nameRegex}|`).exec('')!.length - 1 !== 1) return fail("--name-regex 에는 번호를 잡는 캡처 그룹이 하나여야 한다. 예: 'area-(\\d{3})-'")
-  } else {
-    regex = new RegExp(`${escapeRegExp(input.prefix)}plan(\\p{Nd}+)-`, 'uy')
+    // 캡처 그룹이 하나인지 빈 문자열로 센다. 형식 문자열은 위와 같은 입력이다.
+    const counter = new RegExp(`${input.nameRegex}|`) // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
+    if (counter.exec('')!.length - 1 !== 1) return fail("--name-regex 에는 번호를 잡는 캡처 그룹이 하나여야 한다. 예: 'area-(\\d{3})-'")
   }
   const numberOf = (name: string): number | null => {
+    if (regex === null) return directoryNumber(name, input.prefix)
     const found = matchAtStart(regex, name)
     return found && /^\p{Nd}+$/u.test(found[1] ?? '') ? pyInt(found[1]) : null
   }

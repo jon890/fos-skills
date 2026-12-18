@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
+import { escapeHtml } from '../scripts/preview_output.ts'
 import { generate } from './generator.ts'
 import { SCRIPTS_DIR, tempDir } from './helpers.ts'
 
@@ -16,6 +17,12 @@ const GENERATORS: Record<string, string[]> = {
 // ──
 
 const STALE = 'STALE-PREVIEW'
+
+test('HTML 특수 문자를 한 글자씩 이스케이프하고 결과를 다시 바꾸지 않는다', () => {
+  assert.equal(escapeHtml(`a<b>&"c"'`), 'a&lt;b&gt;&amp;&quot;c&quot;&#x27;')
+  assert.equal(escapeHtml('&lt;'), '&amp;lt;')
+  assert.equal(escapeHtml('<scr<script>ipt>'), '&lt;scr&lt;script&gt;ipt&gt;')
+})
 
 describe('preview_output', () => {
   for (const [name, command] of Object.entries(GENERATORS)) {
