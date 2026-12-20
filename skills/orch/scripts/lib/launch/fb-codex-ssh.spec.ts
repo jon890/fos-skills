@@ -12,6 +12,8 @@ import { workerPathWithOrch } from '../../../tests/fixtures/worker-orch.ts'
 import { inProcess } from '../../../tests/helpers/in-process.ts'
 import { main as launchWorker } from '../../worker/launch-worker.ts'
 import { withRun, type RunOptions, type RunResult, type Runner } from '../proc.ts'
+import { ownMark } from '../spec/common-document.ts'
+import { fileHash } from '../../worker/launch-worker.ts'
 import { configureShellSshAgent } from './ssh-agent.ts'
 
 const key = 'orch.sshAgentSocket'
@@ -72,12 +74,23 @@ for (const { agent, socket, environment, applies } of [
     const spec = join(root, 'spec.md')
     const orca = join(root, 'orca')
     writeFileSync(spec, `# 테스트\n\n허락: 읽기 전용 작업이다.\nworker 선택: \`${agent}\` \`m\` effort \`기본\`. 행: impl-planned. 이유: 테스트. 후보 밖: 가짜 모델.\n`)
+    writeFileSync(join(root, 'spec-common.md'), `${ownMark()}\n`)
     let started: string[] | null = null
+    let probe = ''
     // orca 가짜. 빈 터미널과 Run 목록, 이 워크트리를 알고, worker-start 의 인자를 남긴다
     const answerOrca = (args: string[]): RunResult => {
       const [group, action, ...rest] = args
       const result: Record<string, unknown> = {}
       if (group === 'terminal' && action === 'list') result.terminals = []
+      // 원격 확인 터미널에는 같은 파일이 있는 것으로 답한다
+      if (group === 'terminal' && action === 'create') {
+        probe = args[args.indexOf('--command') + 1]
+        result.terminal = { handle: 'term_probe' }
+      }
+      if (group === 'terminal' && action === 'read') {
+        const hashes = [...probe.matchAll(/sha256sum ('[^']+'|\S+)/g)].map((m) => fileHash(m[1].replaceAll("'", '')))
+        result.terminal = { tail: ['__ORCH_PROBE__ orch=/r/orch node=/r/node', `__ORCH_HASH__ ${hashes.join(',')}`] }
+      }
       if (group === 'worktree' && action === 'list') result.worktrees = [{ path: worktree }]
       if (group === 'orchestration' && action === 'run-list') result.runs = []
       if (group === 'orchestration' && action === 'worker-start') {

@@ -360,7 +360,7 @@ describe('spec-lint 검사', () => {
     const common = join(tmp, 'spec-common.md')
     const elsewhere = join(tmp, 'sub', 'spec-far.md')
     mkdirSync(join(tmp, 'sub'))
-    for (const file of [other, common, elsewhere]) writeFileSync(file, '# 다른 일\n')
+    for (const file of [other, elsewhere]) writeFileSync(file, '# 다른 일\n')
     state({
       next_ids: ['ctx_1'],
       dispatches: { ctx_1: shown('input_accepted') },

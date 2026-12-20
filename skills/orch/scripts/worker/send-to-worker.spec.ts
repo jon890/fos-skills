@@ -23,6 +23,7 @@ import { repoGit } from '../../tests/helpers/repo-git.ts'
 import { withGitExec } from '../../../../modules/kit/git-exec.ts'
 import { withHookExec } from '../lib/coordinator/events.ts'
 import type { HookExec } from '../lib/coordinator/events.ts'
+import { ownMark } from '../lib/spec/common-document.ts'
 import { cliMain, sendToWorker, withInherit } from './send-to-worker.ts'
 // 다시 띄우라는 안내 줄이 가리키는 명령. 실행 규칙의 꼴이다
 const LAUNCH_HINT = `node --disable-warning=ExperimentalWarning ${fileURLToPath(new URL('./launch-worker.ts', import.meta.url))}`
@@ -128,6 +129,9 @@ after(() => rmSync(binDir, { recursive: true, force: true }))
 
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'send-to-worker-')))
+  // 후속 지시서 옆의 정리한 공통 지시서와 칸이 없는 틀
+  writeFileSync(join(tmp, 'spec-common.md'), `${ownMark()}\n- 저장소 고유 규칙\n`)
+  writeFileSync(join(tmp, 'template.md'), '- 공통 규칙이다. <!-- orch-rule: verify -->\n')
   stateFile = join(tmp, 'state.json')
   log = join(tmp, 'log.txt')
   launch = join(tmp, 'launch.sh')
@@ -138,6 +142,7 @@ beforeEach(() => {
     HOME: tmp,
     ORCA: join(binDir, 'orca'),
     FAKE_STATE: stateFile,
+    SPEC_TEMPLATE: join(tmp, 'template.md'),
     FAKE_LOG: log,
     ORCH_DIR: join(tmp, 'orch'),
     LAUNCH_WORKER: launch,
@@ -893,19 +898,26 @@ describe('Orca 후속 일과 기록', () => {
     assert.equal((await send('--spec', join(tmp, 'next.md'), '--origin', 'other')).code, 2)
   })
 
-  test('Claude 후속 지시서도 워크트리에 복사하고 원본 경로를 남긴다', async () => {
-    follow()
-    const st = readState()
-    st.dispatches.ctx_1.worker.worktreeId = `repo::${tmp}`
-    st.dispatches.ctx_1.worker.startOptions = { launch: { effective: { agent: 'claude', model: 'claude-sonnet', effort: 'medium' } } }
-    state(st)
-    const spec = join(tmp, 'next.md')
-    const r = await send('--spec', spec)
-    assert.equal(r.code, 0, both(r))
-    const sent = lines('orca orchestration send')[0]
-    assert.match(sent, /지시서 .*\/\.orch\/worker-specs\/[^ ]+\.md 를 끝까지 읽고/)
-    assert.ok(sent.includes(`원본 지시서 경로(정리용): ${spec}`), sent)
-  })
+  for (const agent of ['claude', 'codex', 'grok'])
+    test(`${agent} 후속 지시서는 저장소가 정리되지 않았어도 처음 받은 공통 지시서를 가리키고 원본 경로를 남긴다`, async () => {
+      follow()
+      const st = readState()
+      st.dispatches.ctx_1.worker.worktreeId = `repo::${tmp}`
+      st.dispatches.ctx_1.worker.startOptions = { launch: { effective: { agent, model: 'm', effort: 'medium' } } }
+      state(st)
+      const common = join(tmp, '.orch', 'worker-specs', 'spec-common.md')
+      mkdirSync(dirname(common), { recursive: true })
+      writeFileSync(common, '처음 받은 문서')
+      writeFileSync(join(tmp, 'spec-common.md'), '정리하지 않은 사본')
+      const spec = join(tmp, 'next.md')
+      const r = await send('--spec', spec)
+      assert.equal(r.code, 0, both(r))
+      const sent = lines('orca orchestration send')[0]
+      assert.match(sent, /지시서 .*\/\.orch\/worker-specs\/[^ ]+\.md 를 끝까지 읽고/)
+      assert.ok(sent.includes(`공통 지시서는 ${common} 이다`), sent)
+      assert.ok(sent.includes(`원본 지시서 경로(정리용): ${spec}`), sent)
+      assert.equal(readFileSync(common, 'utf8'), '처음 받은 문서')
+    })
 
   for (const delivery of ['follow_up', 'reopened']) {
     test(`${delivery} 는 새 터미널과 Task 를 기록하고 launch 를 부르지 않는다`, async () => {
@@ -1218,6 +1230,16 @@ describe('agent_unconfigured 뒤 다시 띄우기', () => {
     const r = await send('--body', 'x', '--spec', join(tmp, 'next.md'), '--agent', 'claude', '--model', 'new-model', '--effort', 'low')
     assert.equal(r.code, 0, both(r))
     assert.ok(lines('launch').at(-1)?.includes('--agent claude --model new-model --effort low'), logText())
+  })
+
+  test('정리하지 않은 저장소라 새로 띄우지 못하면 기존 터미널을 닫지 않는다', async () => {
+    restartSetup()
+    writeFileSync(join(tmp, 'spec-common.md'), '정리하지 않은 사본')
+    const r = await send('--body', 'x', '--spec', join(tmp, 'next.md'))
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stdout, /기존 터미널 term_w 을 그대로 둔다.*orch spec common-migrate/)
+    assert.deepEqual(lines('orca terminal close'), [])
+    assert.equal(lines('launch').length, 1)
   })
 
   test('활성 dispatch 가 붙은 터미널은 닫지 않는다', async () => {

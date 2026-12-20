@@ -16,6 +16,7 @@ import { inProcess } from '../../tests/helpers/in-process.ts'
 import { withGitExec } from '../../../../modules/kit/git-exec.ts'
 import { repoGit } from '../../tests/helpers/repo-git.ts'
 import type { RunOptions, Runner } from '../lib/proc.ts'
+import { ownMark } from '../lib/spec/common-document.ts'
 import { main as continueMain } from './continue-worker.ts'
 import { continueNote, STOP_LIMIT, stoppedNote } from '../lib/worker/continue-worker.ts'
 import { recordLaunch } from '../lib/launch/launched.ts'
@@ -32,6 +33,7 @@ function setup(
   options: { status?: string; stage?: Stage; prs?: unknown[]; merged?: unknown[]; spec?: string; completion?: 'none'; sendFail?: boolean; branch?: false; at?: string; showRun?: string } = {},
 ) {
   const spec = join(repo, 'spec-x.md')
+  writeFileSync(join(repo, 'spec-common.md'), `${ownMark()}\n`)
   if (options.at) {
     process.env.ORCH_DIR = join(repo, '.orch')
     recordHistory(repo, { dispatch: 'd1', terminal: 'worker', worktree: repo, run: 'R', spec, branch: 'feat/x', at: options.at, title: null, row: null, retry_of: null })
@@ -105,7 +107,7 @@ test('열린 PR 이 있고 dispatch 가 끝났으면 지시서와 이유를 후�
   const [message] = sent()
   assert.deepEqual([message.kind, message.to, message.subject, message.run], ['send', 'dispatch:d1', '작업', 'R'])
   assert.ok(message.body.includes(join(repo, 'spec-x.md')), message.body)
-  assert.ok(message.body.endsWith(continueNote(7)), message.body)
+  assert.ok(message.body.includes(continueNote(7)), message.body)
   assert.deepEqual(
     followed().map((row) => [row.dispatch, row.origin]),
     [['d2', 'returned']],
@@ -156,7 +158,7 @@ test('PR 을 열기 전에 끝난 dispatch 는 남은 할 일을 후속 지시�
   const r = await run('--dispatch', 'd1')
   assert.equal(r.code, 0, r.stdout + r.stderr)
   assert.equal(r.stdout, `CONTINUED d1 d2 task2 pr=- tries=1/${STOP_LIMIT}`)
-  assert.ok(sent()[0].body.endsWith(stoppedNote(null)), sent()[0].body)
+  assert.ok(sent()[0].body.includes(stoppedNote(null)), sent()[0].body)
   assert.deepEqual(
     followed().map((row) => [row.dispatch, row.origin]),
     [['d2', 'stopped']],

@@ -19,9 +19,12 @@ import { withRun, type RunOptions, type RunResult } from '../../scripts/lib/proc
 import { withGitExec } from '../../../../modules/kit/git-exec.ts'
 import { withProbe } from '../../scripts/lib/distribution/multi-mac-policy.ts'
 import { sshConfigFake } from '../fixtures/multi-mac.ts'
+import { fileHash } from '../../scripts/worker/launch-worker.ts'
+import { ownMark } from '../../scripts/lib/spec/common-document.ts'
 import { FAKE_LINT_ENV, fakeLintValue } from '../fixtures/fake-spec-lint.ts'
 
 let git: MemoryGit
+let probedFiles: string[] = []
 
 export function useGit(memory: MemoryGit): void {
   git = memory
@@ -238,6 +241,10 @@ export function useLaunchWorld(): void {
     log = join(tmp, 'log.txt')
     spec = join(tmp, 'spec.md')
     writeFileSync(spec, '# 일\n\n허락: push 와 draft PR 생성은 사용자가 허락했다.\n')
+    // 공통 지시서를 정리한 저장소를 기본으로 둔다. 칸이 없는 작은 틀이라 값이 빠졌다는 경고가 다른 출력에 섞이지 않는다
+    writeFileSync(join(tmp, 'spec-common.md'), `${ownMark()}\n- 저장소 고유 규칙\n`)
+    writeFileSync(join(tmp, 'template.md'), '- 공통 규칙이다. <!-- orch-rule: verify -->\n')
+    probedFiles = []
     worktree = join(tmp, 'wt')
     mkdirSync(worktree)
     // --repo 는 작업 트리 루트여야 한다(lib/coordinator/main-coordinator.ts 의 resolveRepoArg). 하위 폴더는 GIT_CEILING_DIRECTORIES 가 이 저장소를 보지 않게 막는다
@@ -263,6 +270,7 @@ export function useLaunchWorld(): void {
       ORCH_MACHINE_DIR: join(tmp, 'machine'),
       ORCH_MACHINE_CONFIG: join(tmp, 'machine.json'),
       ORCH_CAPACITY_FORCE: 'open',
+      SPEC_TEMPLATE: join(tmp, 'template.md'),
       FAKE_STATE: stateFile,
       FAKE_LOG: log,
       MAKE_WORKTREE: make,
@@ -290,6 +298,8 @@ export function useLaunchWorld(): void {
     bins = {
       git: (argv, opts) => gitCommand(argv.slice(1), opts),
       orca: (argv, opts) => {
+        // 원격 확인 터미널. 명령이 묻는 두 파일의 해시를 이 컴퓨터의 파일로 답한다. state.remote_hash 는 원격 파일이 다르거나 없는 경우다
+        if (argv[1] === 'terminal' && argv[2] === 'create') probedFiles = [...(argv[argv.indexOf('--command') + 1] ?? '').matchAll(/sha256sum ('[^']+'|\S+)/g)].map((m) => m[1].replaceAll("'", ''))
         if (argv[1] === 'terminal' && argv[2] === 'read' && argv.includes('term_probe')) {
           const state = JSON.parse(readFileSync(stateFile, 'utf8'))
           if (state.read_delay && opts.timeoutMs && state.read_delay * 1000 > opts.timeoutMs) {
@@ -303,7 +313,17 @@ export function useLaunchWorld(): void {
             return { ...result(124), timedOut: true }
           }
         }
-        return evaluate(argv, opts)
+        const done = evaluate(argv, opts)
+        if (argv[1] !== 'terminal' || argv[2] !== 'read' || probedFiles.length === 0) return done
+        const { remote_hash } = JSON.parse(readFileSync(stateFile, 'utf8'))
+        try {
+          const shown = JSON.parse(done.stdout)
+          if (Array.isArray(shown.result?.terminal?.tail))
+            shown.result.terminal.tail.push(`__ORCH_HASH__ ${remote_hash ?? probedFiles.map((file) => (existsSync(file) ? fileHash(file) : '')).join(',')}`)
+          return { ...done, stdout: JSON.stringify(shown) }
+        } catch {
+          return done
+        }
       },
       codex: evaluate,
       'no-codex': () => result(127, '', `spawnSync ${env.CODEX_BIN} ENOENT`),

@@ -917,41 +917,41 @@ describe('worker 셸의 orch 판정', () => {
     })
   }
 
-  test('원격 확인 터미널을 열지 못하면 막지 않고 경고 한 줄만 낸다', async () => {
+  test('원격 확인 터미널을 열지 못하면 문서를 확인하지 못해 띄우지 않는다', async () => {
     withoutOrchOnPath(false)
     state({ next_ids: ['ctx_1'], create_fails: true, dispatches: { ctx_1: shown('input_accepted') } })
     const r = await launch(['--worktree', worktree, '--', ...CODEX, '--on', 'macbook'])
-    assert.equal(r.code, 0, both(r))
-    assert.match(r.stderr, /^경고: 원격 PATH 에서 orch 를 찾는지 확인하지 못해 그대로 띄운다\. 확인 터미널을 열지 못했다/m)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /^거부: 원격 환경.*확인하지 못했다\. 확인 터미널을 열지 못했다/m)
     assert.equal(lines('orca terminal close').length, 0)
   })
 
-  test('원격 확인 터미널의 결과를 시간 안에 읽지 못하면 경고만 내고 띄우며 터미널을 닫는다', async () => {
+  test('원격 확인 터미널의 결과를 시간 안에 읽지 못하면 띄우지 않고 터미널을 닫는다', async () => {
     withoutOrchOnPath(false)
     env.LAUNCH_PROBE_WAIT = '0'
     state({ next_ids: ['ctx_1'], screen: ['% '], dispatches: { ctx_1: shown('input_accepted') } })
     const r = await launch(['--worktree', worktree, '--', ...CODEX, '--on', 'macbook'])
-    assert.equal(r.code, 0, both(r))
+    assert.equal(r.code, 1, both(r))
     assert.match(r.stderr, /0초 안에 확인 터미널의 결과를 읽지 못했다/)
     assert.equal(lines('orca terminal close').length, 1)
   })
 
-  test('원격 터미널 읽기가 멎어도 대기 한도 안에서 끝내고 경고만 내며 터미널을 닫는다', async () => {
+  test('원격 터미널 읽기가 멎어도 대기 한도 안에서 끝내고 띄우지 않으며 터미널을 닫는다', async () => {
     withoutOrchOnPath(false)
     env.LAUNCH_PROBE_WAIT = '1'
     state({ next_ids: ['ctx_1'], screen: probeScreen('/r/orch', '/r/node'), read_delay: 6, dispatches: { ctx_1: shown('input_accepted') } })
     const r = await launch(['--worktree', worktree, '--', ...CODEX, '--on', 'macbook'])
-    assert.equal(r.code, 0, both(r))
+    assert.equal(r.code, 1, both(r))
     assert.match(r.stderr, /1초 안에 확인 터미널의 결과를 읽지 못했다/)
     assert.equal(lines('orca terminal close').length, 1)
   })
 
-  test('원격 환경이어도 claude worker 는 확인하지 않는다', async () => {
+  test('원격 환경의 claude worker 는 문서만 확인하고 PATH 에 orch 가 없어도 띄운다', async () => {
     withoutOrchOnPath(false)
-    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    state({ next_ids: ['ctx_1'], screen: probeScreen('', ''), dispatches: { ctx_1: shown('input_accepted') } })
     const r = await launch(['--worktree', worktree, '--', ...CLAUDE, '--on', 'macbook'])
     assert.equal(r.code, 0, both(r))
-    assert.equal(lines('orca terminal create').length, 0)
+    assert.equal(lines('orca terminal create').length, 1)
   })
 
   test('--terminal 로 이어 쓰는 터미널은 이미 떠 있어 보지 않는다', async () => {

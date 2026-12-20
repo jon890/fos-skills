@@ -14,6 +14,7 @@ import { inProcess } from '../../tests/helpers/in-process.ts'
 import { repoGit } from '../../tests/helpers/repo-git.ts'
 import { sendOrcaRun, type FakeDispatch, type SendOrcaRun } from '../../tests/helpers/send-orca-fake.ts'
 import type { RunOptions, Runner } from '../lib/proc.ts'
+import { ownMark } from '../lib/spec/common-document.ts'
 import { main as pauseMain } from './pause-worker.ts'
 import { main as sendMain } from './send-to-worker.ts'
 
@@ -123,6 +124,7 @@ test('멈춘 worker 가 끝난 뒤 후속 지시로 이어진 새 dispatch 는 �
   await run('pause', '--dispatch', 'd1', '--reason', '이유')
   worker({ status: 'completed', receipt: { delivery: 'follow_up', dispatchId: 'd2', taskId: 'task2' } })
   const spec = join(repo, 'spec-x.md')
+  writeFileSync(join(repo, 'spec-common.md'), `${ownMark()}\n`)
   writeFileSync(spec, '# 작업\n\n브랜치: `feat/x`\n허락: PR 생성까지 허락했다.\nworker 선택: `claude` `claude-sonnet-5-5` effort `high`. 행: impl-planned. 이유: 이어 간다.\n')
   const followed = await call(sendMain, ['--dispatch', 'd1', '--spec', spec])
   assert.equal(followed.code, 0, followed.stdout + followed.stderr)
