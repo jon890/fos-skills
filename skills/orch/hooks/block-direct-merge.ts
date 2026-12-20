@@ -8,7 +8,8 @@
 // 판정:
 //     실행되는 명령이 gh 이고 하위 명령이 pr merge 면 본다. if, do, 괄호, env 로 감싼 것도 본다(shell-text.ts 의 commandWords).
 //     머지하지 않는 `--help` 와 `--disable-auto` 는 통과한다. `--auto` 도 큐를 건너뛰므로 거부한다.
-//     실행 폴더는 앞선 cd 를 따라간다. 그 폴더의 저장소가 orch 저장소가 아니면 통과한다(판별은 lib/worktree-path.ts 의 repoUsesOrch).
+//     실행 폴더는 앞선 cd 를 따라간다. 괄호 안이나 파이프, `&` 에 물린 cd 는 바깥 폴더를 바꾸지 않는다.
+//     그 폴더의 저장소가 orch 저장소가 아니면 통과한다(판별은 lib/worktree-path.ts 의 repoUsesOrch).
 //     -R/--repo 나 PR URL 이 origin 과 다른 저장소를 가리키면 통과한다. 이 저장소의 머지 큐로 머지할 수 없는 PR 이다.
 //     cd 나 --repo 의 값에 변수가 있어 대상을 모르면 세션 폴더의 저장소로 본다.
 //
@@ -22,6 +23,7 @@ import { createRoot, repoUsesOrch, resolvePath } from './lib/worktree-path.ts'
 import { commandWords, directRun, hookInvocation, mask, pieces, stripHeredocs } from './shell-text.ts'
 
 const PULL_URL = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/\d+/
+const PIPE = new Set<string | null | undefined>(['|', '|&'])
 const NOT_MERGING = new Set(['--help', '-h', '--disable-auto'])
 
 const REASON =
@@ -72,18 +74,25 @@ function cdTarget(args: string[]): string | undefined {
 export function mergesDirectly(command: string, cwd: string): boolean {
   const text = stripHeredocs(command)
   const masked = mask(text)
+  const parts = pieces(masked)
+  // 열린 괄호마다 들어가기 전의 폴더를 쌓아 두고, 닫힐 때 되돌린다
+  const outer: string[] = []
   let dir = cwd
-  for (const { start, end } of pieces(masked)) {
+  for (const [index, { join, start, end }] of parts.entries()) {
+    const shape = masked.slice(start, end)
+    for (const _ of shape.matchAll(/\(/g)) outer.push(dir)
     // 가린 글에서 주석은 공백이다. 조각 끝의 주석을 떼어 주석 속 --help 를 옵션으로 읽지 않는다
-    const words = commandWords(text.slice(start, start + masked.slice(start, end).trimEnd().length))
+    const words = commandWords(text.slice(start, start + shape.trimEnd().length))
     if (words[0] === 'cd') {
       const target = cdTarget(words.slice(1))
-      dir = !target || target === '-' || /[$`]/.test(target) ? cwd : resolvePath(dir, target)
-      continue
+      // 파이프나 `&` 에 물린 cd 는 subshell 에서 돌아 뒤 명령의 폴더를 바꾸지 않는다
+      const next = parts[index + 1]?.join
+      if (!PIPE.has(join) && !PIPE.has(next) && next !== '&') dir = !target || target === '-' || /[$`]/.test(target) ? cwd : resolvePath(dir, target)
+    } else if (/(?:^|\/)gh$/.test(words[0] ?? '')) {
+      const call = mergeCall(words.slice(1))
+      if (call && bypassesQueue(dir, call.named)) return true
     }
-    if (!/(?:^|\/)gh$/.test(words[0] ?? '')) continue
-    const call = mergeCall(words.slice(1))
-    if (call && bypassesQueue(dir, call.named)) return true
+    for (const _ of shape.matchAll(/\)/g)) dir = outer.pop() ?? dir
   }
   return false
 }

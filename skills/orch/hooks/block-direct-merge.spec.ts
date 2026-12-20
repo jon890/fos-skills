@@ -120,6 +120,22 @@ describe('block-direct-merge', () => {
     }
   })
 
+  test('괄호 안이나 파이프, & 에 물린 cd 는 바깥 명령의 폴더를 바꾸지 않는다', async (t) => {
+    const orch = makeRepo(t)
+    const plain = makeRepo(t, false)
+    for (const command of [
+      `(cd ${plain} && pwd); gh pr merge 12`,
+      `(cd ${plain}); gh pr merge 12`,
+      `((cd ${plain}; pwd); pwd); gh pr merge 12`,
+      `top=$(cd ${plain} && pwd); gh pr merge 12`,
+      `cd ${plain} | cat; gh pr merge 12`,
+      `cd ${plain} & gh pr merge 12`,
+      `(cd ${plain}; (cd ${orch}; gh pr merge 12))`,
+    ])
+      assert.equal((await verdict(command, orch)).decision, 'deny', command)
+    for (const command of [`(cd ${plain} && gh pr merge 12)`, `(cd ${plain}; (cd ${orch}; pwd); gh pr merge 12)`]) assert.equal((await verdict(command, orch)).decision, 'pass', command)
+  })
+
   test('orch 저장소에 연결된 워크트리에서도 거부한다', async (t) => {
     const repo = makeRepo(t)
     const worktree = join(repo, 'worktrees', 'app', 'fix')
