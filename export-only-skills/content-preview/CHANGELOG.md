@@ -3,6 +3,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.6.13 (2026-12-21)
+
+- 메신저 미리보기가 "member" 제목 없는 멘션 링크를 실패로 막고 미리보기를 만들지 않아요.
+
 ## 0.6.12 (2026-12-18)
 
 - 미리보기 HTML이 불러오는 스타일과 스크립트를 버전으로 고정하고 integrity 를 붙여요.
