@@ -126,6 +126,7 @@ describe('스크립트 폴더', () => {
       'session/report.ts': 'session-wrapup 이 정리 뒤에 읽는 보고 묶음 모듈이다. 직접 실행하지 않는다',
       'loop/lifecycle.ts': 'orch-loop 가 부르는 루프의 시작·멈춤·잠금과 틱 자식을 띄우는 부모다. 직접 실행하지 않는다',
       'config/config-reference.ts': '진입점과 루프가 참고 파일이 낡았을 때 띄우는 생성기다. 직접 실행하지 않는다',
+      'slot/docker-gate.ts': 'docker-slot 이 빌드 자리를 잡은 뒤 heavy-slot 을 거쳐 부르는 여유 확인이다. 코디네이터가 직접 부르지 않는다',
       'slot/remote-run.ts': 'heavy-slot 이 원격 대상 검사를 원격 호스트로 보낼 때 쓰는 모듈이다. 직접 실행하지 않는다',
       'worker/resume-exec.ts': 'worker/resume-worker.ts 가 연 새 터미널의 셸이 부르는 실행기다. 코디네이터가 직접 부르지 않는다',
       'knowledge/verify-public-merge.ts': '보호된 공개 지식 검사기가 신뢰한 checkout 에서 부르는 머지 검사 진입점이다. 코디네이터가 직접 부르지 않는다',

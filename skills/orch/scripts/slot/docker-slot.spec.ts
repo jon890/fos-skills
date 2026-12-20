@@ -1,0 +1,154 @@
+// docker-slot.ts 와 docker-gate.ts 의 main 을 함수로 부른다. 프로세스를 띄우지 않는다.
+//   ps, docker, sleep 은 lib/proc.ts 의 run 을 가로챈 가짜 실행기가 답한다. 대기열 자체(차례, 신호, 자리 반납)는 heavy-slot.spec.ts 가 본다.
+
+import assert from 'node:assert/strict'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, test } from 'node:test'
+import { main as orch } from '../../bin/orch.ts'
+import { throughEntry } from '../../tests/helpers/entry-start.ts'
+import { inProcess } from '../../tests/helpers/in-process.ts'
+import type { RunResult } from '../lib/proc.ts'
+import { isBuild, main as dockerGate } from './docker-gate.ts'
+import type { GateSettings } from './docker-gate.ts'
+import { main as dockerSlot } from './docker-slot.ts'
+
+const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: '', timedOut: false })
+const fail = (stderr: string): RunResult => ({ code: 125, stdout: '', stderr, timedOut: false })
+const GIB_KB = 1024 * 1024
+const room = (diskGb: number, memGb: number) =>
+  ok(
+    `Filesystem           1024-blocks    Used Available Capacity Mounted on\noverlay              102624184  68256636  ${diskGb * GIB_KB}  70% /\nMemTotal:       16342464 kB\nMemAvailable:    ${memGb * GIB_KB} kB\n`,
+  )
+
+// rooms 와 ps 는 차례로 낼 답이다. 마지막 값은 계속 낸다
+async function gate({ rooms = [room(30, 8)], ps = [''], settings = {} }: { rooms?: RunResult[]; ps?: string[]; settings?: Partial<GateSettings> } = {}) {
+  const probes: string[][] = []
+  let sleeps = 0
+  const next = <T>(queue: T[]): T => (queue.length > 1 ? (queue.shift() as T) : queue[0])
+  const result = await inProcess(() => dockerGate(JSON.stringify({ minDiskGb: 20, minMemGb: 2, waitSec: 60, globals: [], ...settings })), {
+    runner: (argv, _opts, refuse) => {
+      if (argv[0] === 'ps') return ok(next(ps))
+      if (argv[0] === 'docker') {
+        probes.push(argv)
+        return next(rooms)
+      }
+      if (argv[0] === 'sleep') {
+        sleeps += 1
+        return ok('')
+      }
+      return refuse(argv)
+    },
+  })
+  return { ...result, probes, sleeps }
+}
+
+describe('docker-gate: 빌드를 시작하기 전에 공유 Docker VM 의 여유를 확인한다', () => {
+  test('디스크와 메모리가 기준 이상이면 기다리지 않고 통과한다', async () => {
+    const r = await gate({ rooms: [room(20, 2)] })
+    assert.deepEqual([r.code, r.sleeps], [0, 0], r.stderr)
+    assert.match(r.stderr, /통과\. 디스크 여유 20\.0GB, 메모리 여유 2\.0GB/)
+  })
+
+  test('디스크가 모자라면 기다렸다가 여유가 생긴 뒤 통과한다', async () => {
+    const r = await gate({ rooms: [room(4, 8), room(25, 8)] })
+    assert.deepEqual([r.code, r.sleeps], [0, 1], r.stderr)
+    assert.match(r.stderr, /기다린다\. Docker VM 의 여유가 모자라다\. 디스크 여유 4\.0GB/)
+  })
+
+  test('메모리가 끝까지 모자라면 124 로 끝나 빌드를 시작하지 않고 필요한 값을 알린다', async () => {
+    const r = await gate({ rooms: [room(30, 3)], settings: { minMemGb: 6 } })
+    assert.deepEqual([r.code, r.sleeps], [124, 2], r.stderr)
+    assert.match(r.stderr, /빌드하지 않는다.*메모리 여유 3\.0GB\(필요: 디스크 20GB, 메모리 6GB\)/)
+  })
+
+  test('디스크가 가득 차 확인용 컨테이너도 만들지 못하면 여유 0 으로 보고 기다린다', async () => {
+    const r = await gate({ rooms: [fail('docker: failed to extract layer: no space left on device'), room(30, 8)] })
+    assert.deepEqual([r.code, r.sleeps], [0, 1], r.stderr)
+    assert.match(r.stderr, /디스크 여유 0\.0GB, 메모리 여유 모름/)
+  })
+
+  test('데몬에 연결하지 못하면 여유를 짐작하지 않고 이유를 내며 실패한다', async () => {
+    const r = await gate({ rooms: [fail('Cannot connect to the Docker daemon')] })
+    assert.equal(r.code, 1)
+    assert.match(r.stderr, /여유를 읽지 못했다.*Cannot connect to the Docker daemon/)
+  })
+
+  test('대기열을 거치지 않은 다른 빌드가 돌면 끝날 때까지 기다리고, 그 명령줄은 출력하지 않는다', async () => {
+    const r = await gate({ ps: ['  77 /usr/local/bin/docker build --build-arg TOKEN=secret .\n', ''] })
+    assert.deepEqual([r.code, r.sleeps], [0, 1], r.stderr)
+    assert.match(r.stderr, /다른 이미지 빌드가 돌고 있다\(pid 77\)/)
+    assert.doesNotMatch(r.stderr, /secret/)
+  })
+
+  test('빌드할 데몬을 고른 docker 전역 옵션으로 여유를 잰다', async () => {
+    const r = await gate({ settings: { globals: ['--context', 'colima-other'] } })
+    assert.deepEqual(r.probes[0].slice(0, 5), ['docker', '--context', 'colima-other', 'run', '--rm'])
+  })
+
+  test('실제로 이미지를 빌드하는 프로세스만 빌드로 본다', () => {
+    for (const line of [
+      'docker build .',
+      '/opt/homebrew/bin/docker --context c buildx build -t x .',
+      '/x/cli-plugins/docker-buildx buildx build .',
+      'docker buildx bake',
+      'docker-compose up --build',
+      '/x/docker-compose compose -f a.yml build api',
+    ]) {
+      assert.equal(isBuild(line), true, line)
+    }
+    for (const line of ['docker run build', 'docker compose up -d', 'zsh -c docker build .', 'node docker-slot.ts -- docker build .', 'docker-buildx docker-cli-plugin-metadata', '']) {
+      assert.equal(isBuild(line), false, line)
+    }
+  })
+})
+
+describe('orch slot docker: 이미지 빌드를 머신 전체에서 하나씩 돌린다', () => {
+  async function slot(args: string[], env: Record<string, string | undefined> = {}) {
+    const slots: { argv: string[]; env: NodeJS.ProcessEnv }[] = []
+    const execs: string[][] = []
+    const result = await inProcess(
+      () =>
+        dockerSlot(args, {
+          slot: async (argv) => {
+            slots.push({ argv, env: { ...process.env } })
+            return 7
+          },
+          exec: (argv) => {
+            execs.push(argv)
+            return 0
+          },
+        }),
+      { env: { ORCH_MACHINE_DIR: '/machine', ORCH_DOCKER_SLOT_HELD: undefined, HEAVY_SLOT_HELD: undefined, ...env } },
+    )
+    return { ...result, slots, execs }
+  }
+
+  test('모든 저장소가 함께 쓰는 자리 하나짜리 대기열에 세우고 명령의 종료 코드를 그대로 낸다', async () => {
+    const r = await slot(['--min-disk', '40', '--min-mem=6', '--', 'docker', '--context', 'c', 'build', '.'], { HEAVY_SLOT_HELD: '123' })
+    assert.equal(r.code, 7, r.stderr)
+    assert.deepEqual(r.slots[0].argv, ['--exclusive', '--slot-dir', '/machine/docker-build-slot', '--slots', '1', '--', 'docker', '--context', 'c', 'build', '.'])
+    assert.deepEqual(JSON.parse(r.slots[0].env.ORCH_DOCKER_GATE ?? ''), { minDiskGb: 40, minMemGb: 6, waitSec: 1800, globals: ['--context', 'c'] })
+    assert.equal(r.slots[0].env.MEM_GATE, join(import.meta.dirname, 'docker-gate.ts'))
+    // 무거운 검사 안에서 불려도 빌드 자리를 건너뛰지 않는다
+    assert.equal(r.slots[0].env.HEAVY_SLOT_HELD, undefined)
+  })
+
+  test('이미 빌드 자리를 쥔 명령 안에서 다시 부르면 자기 자리를 기다리지 않고 바로 실행한다', async () => {
+    const r = await slot(['--', 'docker', 'build', '.'], { ORCH_DOCKER_SLOT_HELD: '1' })
+    assert.deepEqual([r.execs, r.slots], [[['docker', 'build', '.']], []])
+  })
+
+  test('명령이 없거나 기준값이 틀리면 대기열에 서지 않고 2 로 끝난다', async () => {
+    for (const args of [[], ['--'], ['docker', 'build', '.'], ['--min-disk', 'many', '--', 'x'], ['--min-mem']]) {
+      const r = await slot(args)
+      assert.deepEqual([r.code, r.slots], [2, []], args.join(' '))
+    }
+  })
+
+  test('진입점은 orch slot docker 의 인자를 slot/docker-slot.ts 에 그대로 넘긴다', async () => {
+    const r = await throughEntry((start) => orch(['slot', 'docker', '--min-mem', '6', '--', 'docker', 'build', '.'], start), tmpdir())
+    assert.equal(r.started[0]?.script, 'slot/docker-slot.ts')
+    assert.deepEqual(r.started[0]?.args, ['--min-mem', '6', '--', 'docker', 'build', '.'])
+  })
+})

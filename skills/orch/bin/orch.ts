@@ -28,7 +28,7 @@
 // 작업 폴더와 run-current 만으로 채운 짧은 출력(기본)은 그 줄을 내지 않는다.
 // 짧은 출력: 새 꼴과 옛 꼴 모두 자식 환경에 ORCH_OUTPUT=short 를 넣어 판정 줄만 내게 한다(../scripts/lib/output.ts).
 // 첫 `--` 앞의 `--full` 은 떼고 ORCH_OUTPUT=full 을 넣어 지금 출력을 낸다(대기는 이 값으로 NEXT_WAIT 에 --full 을 잇는다).
-// 진입점은 스크립트의 옵션 표를 몰라 옵션 값으로 준 `--full`(`--body --full`)도 뗀다. 그런 값은 `--body=--full` 꼴로 준다. 감싼 명령(명령 표의 passthrough: slot heavy, slot mem)은 신호를 넣지 않고
+// 진입점은 스크립트의 옵션 표를 몰라 옵션 값으로 준 `--full`(`--body --full`)도 뗀다. 그런 값은 `--body=--full` 꼴로 준다. 감싼 명령(명령 표의 passthrough: slot heavy, slot mem, slot docker)은 신호를 넣지 않고
 // `--full` 도 떼지 않는다. 부모 환경의 ORCH_OUTPUT 은 먼저 지운다.
 //
 // 테스트는 main 을 함수로 부른다(test-speed 스펙 DECISION20). 둘째 인자 start 가 스크립트 자식을 띄우는 자리를 대신해

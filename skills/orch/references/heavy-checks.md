@@ -58,6 +58,22 @@ orch config set heavy.weights '{"gradlew": 2}' --json
 
 로컬 대기열에 들어가기 전에 `gradle` 과 `gradlew` 직접 호출은 같은 작업 폴더와 환경에서 `java -version` 을 실행한다. `env JAVA_HOME=… ./gradlew` 처럼 앞에 준 환경 변수도 적용한다. `JAVA_HOME` 이 비어 있으면 PATH 에서 Java 를 찾는다. Java 를 실행할 수 없으면 대기열에 등록하지 않고 끝낸다. 데몬과 빌드 도구가 요구하는 Java 버전은 Gradle 이 검사한다.
 
+## 큰 이미지 빌드
+
+여러 저장소의 worker 는 Docker VM 하나를 함께 쓴다. CUDA 이미지처럼 큰 빌드가 겹치면 VM 디스크가 차거나 컴파일이 메모리 부족으로 죽으므로(종료 코드 137) `orch slot docker` 로 감싼다.
+
+```bash
+orch slot docker -- docker build -t "$IMAGE" .
+orch slot docker --min-disk 40 --min-mem 6 -- ./bin/build-image.sh
+```
+
+- 자리는 이 머신에 하나라 먼저 온 빌드가 끝나야 다음 빌드가 시작한다. 위의 무거운 검사 자리와는 따로 센다.
+- 차례가 오면 대기열 밖에서 도는 다른 빌드가 있는지와 VM 의 디스크, 메모리 여유를 확인한다. 기본 기준은 디스크 20GB, 메모리 2GB 다. 빌드가 쓸 크기를 알면 `--min-disk` 와 `--min-mem` 으로 올린다.
+- 모자라면 최대 30분(`--wait` 초) 기다리고, 그래도 모자라면 빌드를 시작하지 않고 남은 여유와 필요한 여유를 내며 124 로 끝난다. 자기 작업이 만든 이미지만 지우고 다시 부른다. 다른 작업의 이미지는 지우지 않고 코디네이터에게 알린다.
+- 빌드를 시작한 뒤의 사용량은 막지 않는다. 컴파일 작업 수는 빌드 인자로 줄인다.
+
+확인 방법은 `docker-gate.ts`, 옵션과 종료 코드는 `docker-slot.ts` 머리 주석이 소유한다.
+
 ## 실행 등급과 남은 검사
 
 대기열이 돌리는 검사는 macOS 의 utility 등급으로 돈다. worker 셸은 이미 이 등급이라, 사람이 터미널에서 부른 검사도 같은 등급으로 맞춘다.

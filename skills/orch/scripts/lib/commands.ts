@@ -626,6 +626,7 @@ const ROWS: Row[] = [
   // slot
   { group: 'slot', verb: 'heavy', script: 'slot/heavy-slot.ts', passthrough: true, legacy: { name: 'heavy-slot', flags: [] }, usage: 'orch slot heavy -- <명령>' },
   { group: 'slot', verb: 'mem', script: 'slot/mem-gate.ts', passthrough: true, legacy: { name: 'mem-gate', flags: [] }, usage: 'orch slot mem -- <명령>' },
+  { group: 'slot', verb: 'docker', script: 'slot/docker-slot.ts', passthrough: true, usage: 'orch slot docker [--min-disk <GB>] [--min-mem <GB>] [--wait <초>] -- <이미지 빌드 명령>' },
 ]
 
 export const COMMANDS: Command[] = ROWS.map((r) => ({
