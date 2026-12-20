@@ -3,6 +3,8 @@
 //
 // 확인하는 것:
 //     다른 빌드  `ps` 에서 실행 파일이 docker, docker-buildx, docker-compose 이고 이미지를 빌드하는 프로세스. 대기열을 거치지 않은 빌드를 찾는다.
+//                `compose up --build` 는 빌드가 끝난 뒤에도 서비스와 함께 남아 세지 않고, 빌드하는 동안만 도는 자식 `docker-buildx bake` 로 찾는다(Compose 2.39 에서 확인).
+//                bake 를 쓰지 않는 옛 Compose 의 `up --build` 는 찾지 못하고 여유 확인만 남는다
 //                어느 데몬의 빌드인지는 알 수 없어 다른 데몬의 빌드도 기다린다. 명령줄에는 빌드 인자의 비밀값이 있을 수 있어 pid 만 낸다
 //     여유       작은 컨테이너(PROBE_IMAGE) 안에서 읽은 `df /` 의 Available 과 /proc/meminfo 의 MemAvailable.
 //                컨테이너의 루트는 데몬의 데이터 디스크 위에 있고 /proc/meminfo 는 VM 전체 값이라, 런타임(Colima, Docker Desktop 등)과 관계없이 읽힌다.
@@ -21,6 +23,15 @@ export type Room = { diskGb: number; memGb: number | null }
 const PROBE_IMAGE = 'alpine'
 const POLL_SEC = 30
 const GIB_KB = 1024 * 1024
+// 값을 따로 받는 docker compose 전역 옵션
+const COMPOSE_VALUE_OPTIONS = new Set(['-f', '--file', '-p', '--project-name', '--profile', '--env-file', '--project-directory', '--ansi', '--parallel', '--progress'])
+
+// compose 뒤 인자에서 전역 옵션을 건너뛴 첫 하위 명령
+function composeVerb(args: string[]): string | undefined {
+  let i = 0
+  while (args[i]?.startsWith('-')) i += COMPOSE_VALUE_OPTIONS.has(args[i]) ? 2 : 1
+  return args[i]
+}
 
 // 프로세스의 명령줄이 이미지 빌드인지. 셸이나 node 가 감싼 명령줄(차례를 기다리는 docker-slot 등)은 실행 파일 이름이 달라 빠진다
 export function isBuild(commandLine: string): boolean {
@@ -31,8 +42,9 @@ export function isBuild(commandLine: string): boolean {
   if (plugin === null && name !== 'docker') return false
   const args = plugin !== null && rest[0] !== plugin ? [plugin, ...rest] : rest
   if (args[0] === 'buildx' && args[1] === 'bake') return true
-  const kind = parseCommand(args)?.kind
-  return kind === 'build' || kind === 'buildx' || (kind === 'compose' && (args.includes('build') || args.includes('--build')))
+  const command = parseCommand(args)
+  if (command?.kind === 'compose') return composeVerb(args.slice(command.at)) === 'build'
+  return command?.kind === 'build' || command?.kind === 'buildx'
 }
 
 // 돌고 있는 빌드 하나의 pid. 없으면 null 이다

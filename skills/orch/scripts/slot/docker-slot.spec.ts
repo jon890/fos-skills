@@ -86,18 +86,35 @@ describe('docker-gate: 빌드를 시작하기 전에 공유 Docker VM 의 여유
     assert.deepEqual(r.probes[0].slice(0, 5), ['docker', '--context', 'colima-other', 'run', '--rm'])
   })
 
+  test('compose up --build 로 띄운 서비스가 계속 돌아도 빌드가 끝났으면 기다리지 않는다', async () => {
+    const up = '  70 docker compose up --build\n  71 /x/cli-plugins/docker-compose compose up --build\n'
+    const r = await gate({ ps: [`${up}  72 /x/cli-plugins/docker-buildx bake --file - --progress rawjson\n`, up] })
+    assert.deepEqual([r.code, r.sleeps], [0, 1], r.stderr)
+    assert.match(r.stderr, /다른 이미지 빌드가 돌고 있다\(pid 72\)/)
+  })
+
   test('실제로 이미지를 빌드하는 프로세스만 빌드로 본다', () => {
     for (const line of [
       'docker build .',
       '/opt/homebrew/bin/docker --context c buildx build -t x .',
       '/x/cli-plugins/docker-buildx buildx build .',
       'docker buildx bake',
-      'docker-compose up --build',
+      '/x/cli-plugins/docker-buildx bake --file - --progress rawjson',
+      'docker --context c compose --project-name p build',
       '/x/docker-compose compose -f a.yml build api',
     ]) {
       assert.equal(isBuild(line), true, line)
     }
-    for (const line of ['docker run build', 'docker compose up -d', 'zsh -c docker build .', 'node docker-slot.ts -- docker build .', 'docker-buildx docker-cli-plugin-metadata', '']) {
+    for (const line of [
+      'docker run build',
+      'docker compose up -d',
+      'docker-compose up --build',
+      'docker compose logs build',
+      'zsh -c docker build .',
+      'node docker-slot.ts -- docker build .',
+      'docker-buildx docker-cli-plugin-metadata',
+      '',
+    ]) {
       assert.equal(isBuild(line), false, line)
     }
   })
