@@ -10,7 +10,7 @@
 //     --force        있는 파일을 덮어쓴다. 코디네이터가 채운 「배경」 을 잃으므로 기본은 거부한다. 같은 리뷰 브랜치를 다시 쓰는 용도라 브랜치 중복도 보지 않는다
 //
 // 채우는 것(lib/review/review-spec.ts 가 소유): PR 번호, 제목, `리뷰 PR:`·`브랜치: review/pr-<N>[-<꼬리>]` 줄, 공통 지시서 경로,
-//     구현 worker 의 제공자와 다른 제공자의 `worker 선택:` 줄. 구현 worker 는 영구 이력에서 브랜치가 PR head 인 가장 늦은 행이다.
+//     구현 worker 의 제공자와 다른 제공자이고 구현 모델과 같은 등급 이상인 `worker 선택:` 줄. 구현 worker 는 영구 이력에서 브랜치가 PR head 인 가장 늦은 행이다.
 //     「범위」 절은 첫 리뷰면 PR 전체 diff, 파일 이름에 꼬리가 있는 재리뷰면 앞 지적의 반영 여부와 그 뒤 바뀐 줄이다. 전체 재리뷰는 코디네이터가 그 절을 고쳐 고른다.
 // 남기는 것: 「배경」 의 첫 줄과 「특히 볼 것」 절의 `{{채울 것: …}}` 자리표시 둘. 코디네이터가 채운다. 남아 있으면 spec-lint 가 `채움` 경고를 낸다.
 // 만든 지시서는 `orch spec lint` 가 막지 않는다(리뷰 지시서라 루프 검사를 하지 않고, review 행의 정해진 worker 를 쓴다).
@@ -19,11 +19,11 @@
 //     REVIEW-SPEC <파일>                              만들었다. 종료 코드 0
 //     REVIEW-SPEC-WORKER impl=<구현> review=<리뷰>    고른 제공자와 모델
 //     REVIEW-SPEC-FILL <설명>; <설명>                  코디네이터가 채울 자리표시(만든 파일에 남아 있다)
-//     REVIEW-SPEC-WARN <이유>                         만들었지만 알릴 것(PR 이 열려 있지 않다, 구현 이력의 제공자가 둘 이상이다)
+//     REVIEW-SPEC-WARN <이유>                         만들었지만 알릴 것(PR 이 열려 있지 않다, 구현 이력의 제공자가 둘 이상이다, 구현 모델의 등급을 모른다)
 //     REVIEW-SPEC-EXISTS <파일>                       이미 있어 만들지 않았다. 종료 코드 1
 //     REVIEW-SPEC-BOT-WAIT #<PR> 봇 리뷰 대기 (<봇>)  봇이 리뷰한다. 지시서 없이 종료 코드 0
 //     REVIEW-SPEC-CI-WAIT #<PR> 리뷰 CI 대기 (<체크>) 리뷰 CI 가 리뷰한다. 지시서 없이 종료 코드 0. 봇과 체크가 함께 있으면 두 줄을 낸다
-//     REVIEW-SPEC-FAIL <이유>                         PR 을 읽지 못했거나 구현 worker 를 모르거나 틀이 맞지 않거나 같은 이름의 리뷰 브랜치가 이미 있다. 종료 코드 1
+//     REVIEW-SPEC-FAIL <이유>                         PR 을 읽지 못했거나 구현 worker 를 모르거나 구현 모델 이상인 리뷰 후보가 없거나 틀이 맞지 않거나 같은 이름의 리뷰 브랜치가 이미 있다. 종료 코드 1
 // 사용법 오류는 2 다.
 
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
@@ -39,7 +39,8 @@ import { git, mainCheckout } from '../lib/git.ts'
 import { launchHistory } from '../lib/launch/launch-history.ts'
 import { oneLine } from '../lib/output.ts'
 import { pathOf } from '../lib/paths.ts'
-import { fillReviewSpec, implementerOf, isRereviewFile, reviewBranchFor, reviewerFor, unfilled } from '../lib/review/review-spec.ts'
+import { readSelectionTable } from '../lib/accounts/limit-table.ts'
+import { fillReviewSpec, implementerOf, implementersOf, isRereviewFile, reviewBranchFor, reviewerFor, reviewFloorOf, unfilled } from '../lib/review/review-spec.ts'
 
 const USAGE = '사용법: orch spec review <PR> [--repo DIR] [--specs-dir DIR] [--out FILE] [--impl-agent claude|codex|grok] [--review-worker] [--force]'
 
@@ -114,11 +115,19 @@ export function main(argv: string[]): number {
   const pr = viewed.value as View
   if (typeof pr?.number !== 'number' || !pr.headRefName) return fail(`PR #${number} 의 응답에 번호나 브랜치가 없다`)
 
-  const history = implementerOf(launchHistory(repo), pr.headRefName)
+  const launches = launchHistory(repo)
+  const history = implementerOf(launches, pr.headRefName)
   const agent = values['impl-agent'] ?? history.found?.agent
   if (!agent) return fail(`구현 worker 를 이력에서 찾지 못했다(브랜치 ${pr.headRefName}). --impl-agent claude|codex|grok 로 구현한 제공자를 알려 준다`)
-  const reviewer = reviewerFor(agent)
-  if (!reviewer) return fail(`구현 worker 의 제공자 ${agent} 는 다른 제공자를 정할 수 없다. 지시서를 직접 쓴다`)
+  const table = readSelectionTable()
+  const floor = reviewFloorOf(implementersOf(launches, pr.headRefName), table)
+  const reviewer = reviewerFor(agent, table, floor)
+  if (!reviewer)
+    return fail(
+      floor
+        ? `구현 모델 ${floor.worker.model} 과 같은 등급 이상인 다른 제공자의 리뷰 후보가 없다. agent-selection.md 의 모델 등급 표를 확인한다`
+        : `구현 worker 의 제공자 ${agent} 는 다른 제공자를 정할 수 없다. 지시서를 직접 쓴다`,
+    )
   const implementer = values['impl-agent'] && values['impl-agent'] !== history.found?.agent ? { agent: values['impl-agent'], model: null, effort: null, dispatch: '-' } : history.found!
 
   const specsDir = resolve(values['specs-dir'] ?? pathOf('specs', repo))
@@ -142,6 +151,8 @@ export function main(argv: string[]): number {
   process.stdout.write(`REVIEW-SPEC ${file}\n`)
   process.stdout.write(`REVIEW-SPEC-WORKER impl=${implementer.agent}${implementer.model ? `/${implementer.model}` : ''} review=${reviewer.agent}/${reviewer.model}/${reviewer.effort}\n`)
   process.stdout.write(`REVIEW-SPEC-FILL ${unfilled(text).join('; ')}\n`)
+  if (!floor) process.stdout.write(`REVIEW-SPEC-WARN 구현 모델의 등급을 몰라 리뷰 모델을 맞추지 못했다. 구현 모델보다 낮지 않은지 확인한다\n`)
+  else if (floor.worker.model !== implementer.model) process.stdout.write(`REVIEW-SPEC-WARN 같은 브랜치를 만든 가장 높은 모델 ${floor.worker.model} 의 등급에 맞춰 골랐다\n`)
   if (pr.state !== 'OPEN') process.stdout.write(`REVIEW-SPEC-WARN PR #${pr.number} 의 상태가 ${pr.state} 다\n`)
   if (!values['impl-agent'] && history.agents.length > 1)
     process.stdout.write(`REVIEW-SPEC-WARN 구현 이력의 제공자가 둘 이상이다(${history.agents.join(', ')}). 가장 늦은 ${agent} 를 기준으로 골랐다\n`)

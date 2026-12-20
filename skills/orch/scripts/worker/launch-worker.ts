@@ -2,7 +2,7 @@
 //
 // 사용법:
 //     launch-worker.ts --spec FILE (--repo DIR --name NAME | --worktree DIR | --repo DIR --task ID)
-//         [--task ID [--retry-of DISPATCH] [--preflight]] [--base BRANCH] [--resume-remote] [--run ID] [--watch SEC] [--lint-ack REASON] [--dirty-ack REASON] -- WORKER_ARGS...
+//         [--task ID [--retry-of DISPATCH] [--preflight]] [--base BRANCH] [--resume-remote] [--run ID] [--watch SEC] [--lint-ack REASON] [--dirty-ack REASON] [--grade-ack REASON] -- WORKER_ARGS...
 //
 //     --spec           지시서. spec-line 으로 첫 지시 줄을 만든다. `허락:` 줄이 없으면 거부한다.
 //                      `worker 선택:` 줄(형식은 lib/spec/spec.ts 의 selectionsOf)이 없거나 빠진 요소가 있거나, 그 줄의 에이전트, 모델, effort 가
@@ -28,6 +28,7 @@
 //                      --terminal 로 이어 쓰면 그 에이전트가 하던 변경이라 보지 않는다. 리뷰 worker(`리뷰 PR:` 줄)는 차례 2-1 이 따로 본다
 //     --dirty-ack      커밋 안 된 변경이 이어 할 일의 것이라 그대로 띄우는 이유. 빈 값은 사용법 오류다.
 //                      이유는 `dirty-ack: <이유>` 줄로 출력한다. 끊긴 worker 를 이어 띄울 때 쓴다(references/launch.md 「끊긴 worker 다시 띄우기」)
+//     --grade-ack      리뷰 모델이 구현 모델보다 낮지만 의도한 것이라 그대로 띄우는 이유. 빈 값은 사용법 오류다. 이유는 `grade-ack: <이유>` 줄로 출력한다(0-0-0)
 //     --run            worker-start 와 다시 띄우기에 줄 Run. 없으면 코디네이터에 묶인 Run 이다
 //     --no-pr      PR 없는 작업으로 기록해 완료 근거 경고를 생략한다
 //     --preflight      --task 와 함께 준다. 차례 0~1-1(선택, 모델, Claude 프로필, orch PATH, `허락:` 줄, orch 폴더 이전, worker.commit_check 설정, spec-lint)만 하고
@@ -41,6 +42,10 @@
 //     0. 선택 인자가 모두 없으면 fillSelectionDefaults 가 지시서 값을 넣는다. 넣은 값은 직접 준 값과 같게 이어하기 판단과 기록을 거친다.
 //        selectionVerdict 로 지시서의 행별 worker 와 후보 밖 이유를 검사한다. 새 지시서의 비교 칸과 experiment 줄은 거절한다.
 //        새 실행은 agent/model/effort 도 대조한다. 지시서와 다른 조합은 같은 행의 후보라도 거부한다. 같은 지시서·설정의 이어하기는 옛 형식을 허용한다.
+//     0-0-0. `리뷰 PR:` 이 있는 지시서는 리뷰 모델이 구현 모델보다 낮은 등급이면 거부한다(사용자 결정 2026-12-18). 구현 모델은 그 PR 브랜치의 띄우기 이력에 남은
+//        실제 실행 설정이고, 등급은 references/agent-selection.md 「모델 등급」 표다. 같은 브랜치를 여러 모델이 만들었으면 가장 높은 등급과 대조한다.
+//        추첨과 한도 대체도 낮은 후보를 뺀다. 남는 후보가 없으면 띄우지 않는다. --grade-ack 이 있으면 대조하지 않는다.
+//        PR 이나 구현 모델의 등급을 알 수 없으면 경고하고 띄운다(직접 연 PR, 이력 도입 전). --terminal 은 모델을 바꾸지 못해 보지 않는다.
 //     0-0. 지시서의 조합 그대로 세대를 정한다(교대 없음, worker-model-choice 스펙 REQ1). 사용 한도가 소진됐으면 한도 표의 같은 등급 대응으로 바꾼다.
 //        옛 저장소 설정 worker.prefer_provider 가 남아 있으면 띄우기를 막지 않고 지우라는 경고 한 줄을 낸다. 제공자는 바꾸지 않는다.
 //        Grok 은 `grok usage --json` 의 요금제 한도를 읽는다(lib/accounts/grok-limits.ts). 읽지 못하면 `USAGE-UNKNOWN grok <이유>` 한 줄을 내고 그대로 띄운다.
@@ -225,7 +230,7 @@ import { closeTerminal, orca, orcaBin, repoRegistered, repoVisibility, repoVisib
 import { idleShellVerdict, orcaTerminals, type Holder, type ShellTerminal } from '../lib/cleanup/idle-shells.ts'
 import { holdersOf, REAL_HOST } from '../cleanup/steps/processes.ts'
 import { writeReviewLaunch } from '../lib/review/review-launch.ts'
-import { implementerOf, reviewerFor } from '../lib/review/review-spec.ts'
+import { belowReviewFloor, implementerOf, implementersOf, reviewerFor, reviewFloorOf, type ReviewFloor } from '../lib/review/review-spec.ts'
 import { github, jsonResult } from '../lib/github/port.ts'
 import { pathOf, requireMigrated } from '../lib/paths.ts'
 import { pidFileAlive } from '../lib/process.ts'
@@ -285,7 +290,7 @@ import { prRowsOf } from '../../../../modules/work-board/pr-rows.ts'
 
 const USAGE = [
   '사용법: launch-worker.ts --spec FILE (--repo DIR --name NAME | --worktree DIR | --repo DIR --task ID)',
-  '            [--task ID [--retry-of DISPATCH] [--preflight]] [--base BRANCH] [--resume-remote] [--run ID] [--watch SEC] [--lint-ack REASON] [--dirty-ack REASON]',
+  '            [--task ID [--retry-of DISPATCH] [--preflight]] [--base BRANCH] [--resume-remote] [--run ID] [--watch SEC] [--lint-ack REASON] [--dirty-ack REASON] [--grade-ack REASON]',
   '            [--origin returned|stopped --continued-from DISPATCH] [--limited-provider claude,codex,grok] -- WORKER_ARGS...',
 ].join('\n')
 // worker-start 는 에이전트가 뜰 때까지, make-worktree 는 fetch 와 worktree add 가 끝날 때까지 기다린다. 기본 60초로는 모자랄 수 있다
@@ -305,7 +310,7 @@ class Stop extends Error {
 // 짧은 출력(진입점의 orch worker launch)의 줄 규칙. 거부 이유는 첫 줄만 판정 줄로 남긴다. ack 줄은 띄운 근거라 그대로다
 const SHORT_RULES: Rule[] = [
   [/^거부: ([^\n]*)/, (m) => `REFUSED ${m[1]}`],
-  [/^((?:lint|dirty)-ack: .*)$/, (m) => m[1]],
+  [/^((?:lint|dirty|grade)-ack: .*)$/, (m) => m[1]],
 ]
 
 function out(line: string): void {
@@ -887,18 +892,20 @@ function effectiveOf(output: string): Effective | null {
   }
 }
 
-export function reviewImplementer(repo: string, pr: number | null): string | null {
-  if (pr === null) return null
+// 리뷰 PR 의 구현 제공자와 리뷰 모델이 지켜야 할 등급. 모르는 값은 null 이다
+export function reviewTarget(repo: string, pr: number, table: string): { agent: string | null; floor: ReviewFloor | null } {
+  const unknown = { agent: null, floor: null }
   try {
     const view = jsonResult<{ headRefName: string }>(github().pulls.viewJson(pr, 'headRefName,url', { cwd: repo, repoFromCwd: true, timeoutMs: 10_000 }))
-    if (!view.ok || typeof view.data?.headRefName !== 'string') return null
+    if (!view.ok || typeof view.data?.headRefName !== 'string') return unknown
     const history = launchHistory(repo)
+    const floor = reviewFloorOf(implementersOf(history, view.data.headRefName), table)
     const implementer = implementerOf(history, view.data.headRefName).found
     const execution = history.find((entry) => entry.dispatch === implementer?.dispatch)?.effective
-    if (!implementer || (execution?.model_unverified && !execution.agent)) return null
-    return implementer.agent
+    if (!implementer || (execution?.model_unverified && !execution.agent)) return { agent: null, floor }
+    return { agent: implementer.agent, floor }
   } catch {
-    return null
+    return unknown
   }
 }
 
@@ -907,7 +914,14 @@ export function decideSettings(
   specPath: string,
   passthru: string[],
   repo: string,
-  opts: { retry: boolean; continuation: boolean; selected?: Candidate; policyRow?: RoutingPolicyRow | null; limitedProviders?: readonly string[] },
+  opts: {
+    retry: boolean
+    continuation: boolean
+    selected?: Candidate
+    policyRow?: RoutingPolicyRow | null
+    limitedProviders?: readonly string[]
+    belowFloor?: (candidate: Candidate) => string | null
+  },
 ): Decided {
   const warnings: string[] = []
   const notices: string[] = []
@@ -933,6 +947,8 @@ export function decideSettings(
   const [selection] = selectionsOf(text)
   const requested = opts.selected ?? candidateOf(passthru)
   if (!selection) return result
+  const low = opts.belowFloor?.(requested)
+  if (low) return reject(low, 1)
   if (Object.hasOwn(loadConfig(repo).worker ?? {}, 'prefer_provider')) {
     warnings.push('worker.prefer_provider 는 없어졌다. 지시서의 worker 선택으로 띄운다. 저장소 설정에서 이 키를 지운다')
   }
@@ -1003,7 +1019,7 @@ export function decideSettings(
   }
   let start = initial
   let rest: () => Iterable<Prepared> = function* () {
-    for (const c of alternatives()) if (!hooksPending(c)) yield c
+    for (const c of alternatives()) if (!opts.belowFloor?.(c) && !hooksPending(c)) yield c
   }
   let hookReason: string | null = null
   if (hooksPending(initial)) {
@@ -1051,14 +1067,13 @@ export function decideSettings(
   if ('blocked' in choice) {
     notices.push(...refusalLines(choice.blocked))
     const grokChecked = choice.blocked.some((entry) => entry.model.startsWith('grok'))
-    return reject(
+    const none =
       initial.agent === 'grok'
         ? `Grok 과 행 ${selection.row} 의 다른 후보 모두 사용 한도가 남지 않았다`
         : grokChecked
           ? '같은 등급과 행의 Grok 후보에서 사용 한도가 남은 모델이 없다'
-          : '같은 등급에서 사용 한도가 남은 모델이 없다',
-      1,
-    )
+          : '같은 등급에서 사용 한도가 남은 모델이 없다'
+    return reject(opts.belowFloor ? `${none}. 구현 모델보다 낮은 리뷰 모델로는 바꾸지 않는다` : none, 1)
   }
   const { chosen, reason } = choice
   const { agent, model, effort, generation } = chosen
@@ -1144,6 +1159,7 @@ type Args = {
   watch: number
   lintAck: string | null
   dirtyAck: string | null
+  gradeAck: string | null
   resumeRemote: boolean
   preflight: boolean
   limitedProviders: string[]
@@ -1229,6 +1245,7 @@ function parse(argv: string[]): Args | 'help' {
     watch: { type: 'string', default: '90' },
     'lint-ack': { type: 'string' },
     'dirty-ack': { type: 'string' },
+    'grade-ack': { type: 'string' },
     'resume-remote': { type: 'boolean', default: false },
     preflight: { type: 'boolean', default: false },
     'limited-provider': { type: 'string' },
@@ -1236,7 +1253,7 @@ function parse(argv: string[]): Args | 'help' {
   } as const
   let values
   try {
-    values = parseArgs({ args: expandArgs(argv.slice(0, split), options, ['lint-ack', 'dirty-ack']), options }).values
+    values = parseArgs({ args: expandArgs(argv.slice(0, split), options, ['lint-ack', 'dirty-ack', 'grade-ack']), options }).values
   } catch (e) {
     throw new Stop(`${USAGE}\nlaunch-worker: ${(e as Error).message}`, 2)
   }
@@ -1249,6 +1266,8 @@ function parse(argv: string[]): Args | 'help' {
   if (lintAck === '') throw usage('--lint-ack 에는 넘기는 이유를 적는다')
   const dirtyAck = values['dirty-ack'] === undefined ? null : (values['dirty-ack'] as string).trim()
   if (dirtyAck === '') throw usage('--dirty-ack 에는 그대로 띄우는 이유를 적는다')
+  const gradeAck = values['grade-ack'] === undefined ? null : (values['grade-ack'] as string).trim()
+  if (gradeAck === '') throw usage('--grade-ack 에는 낮은 리뷰 모델로 띄우는 이유를 적는다')
   const resumeRemote = values['resume-remote'] as boolean
   if (!values.task && values['retry-of']) throw usage('--task 와 --retry-of 를 함께 준다')
   if (!!values.origin !== !!values['continued-from'] || (values.origin && !['returned', 'stopped'].includes(values.origin as string)))
@@ -1275,6 +1294,7 @@ function parse(argv: string[]): Args | 'help' {
     watch: Number(watch),
     lintAck,
     dirtyAck,
+    gradeAck,
     resumeRemote,
     preflight: values.preflight as boolean,
     limitedProviders,
@@ -1666,6 +1686,19 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   const baselineReason = continuing ? 'input_unverified' : direct ? 'explicit_selection' : !local || remoteSelector ? 'remote_account' : undefined
   const mayDraw = !baselineReason && !!policyRow?.policy_version && Array.isArray(policyRow.candidates)
 
+  // 머리 주석의 「0-0-0」
+  const guardedPr = reusedTerminal ? null : reviewPrOfSpec(requestText)
+  const review = guardedPr === null ? null : reviewTarget(retryRepo, guardedPr, table)
+  if (review && !review.floor) err(`경고: 리뷰 PR #${guardedPr} 의 구현 모델 등급을 확인하지 못해 리뷰 모델이 낮은지 대조하지 않는다`)
+  const gradeProblem = (candidate: Candidate): string | null => {
+    const low = review?.floor ? belowReviewFloor(candidate, review.floor, table) : null
+    if (!low) return null
+    const better = reviewerFor(review!.agent ?? review!.floor!.worker.agent, table, review!.floor, rowId === 'security-review' ? rowId : 'review')
+    return `${low}.${better ? ` 지시서의 worker 를 ${better.agent} ${better.model} effort ${better.effort} 로 고친다.` : ''} 일부러 낮추는 것이면 --grade-ack "<이유>" 를 준다`
+  }
+  if (a.gradeAck !== null && gradeProblem(requested)) out(`grade-ack: ${a.gradeAck}`)
+  const belowFloor = review?.floor && a.gradeAck === null ? gradeProblem : undefined
+
   let firstRequested: Candidate | undefined
   const selectedFor = (allocation: RoutingAllocation | undefined) => {
     if (!allocation || reusedTerminal) return undefined
@@ -1673,6 +1706,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     // 가중 배정의 default는 당시 행의 기본 후보라 최초 요청과 다를 수 있다.
     const original = allocation.kind === 'weighted' ? (firstRequested ?? allocation.selected) : allocation.default
     if (continuing && explicitSelection && !sameCandidate(requested, original)) return undefined
+    // 앞 배정 뒤 더 높은 모델이 구현을 이어받았으면 그 배정 대신 지시서의 조합을 쓴다
+    if (belowFloor?.(allocation.selected)) return undefined
     return allocation.selected
   }
   let saved: RoutingAllocation | undefined
@@ -1696,7 +1731,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   const deferDecision = !a.preflight && (mayDraw || (!!savedSelection && !sameCandidate(savedSelection, requested)))
   const decide = (selected?: Candidate) => {
     passthru.splice(0, passthru.length, ...originalArgs)
-    return decideSettings(a.spec, passthru, retryRepo, { retry: !!a.task, continuation, selected, policyRow: policyRow ?? null, limitedProviders: a.limitedProviders })
+    return decideSettings(a.spec, passthru, retryRepo, { retry: !!a.task, continuation, selected, policyRow: policyRow ?? null, limitedProviders: a.limitedProviders, belowFloor })
   }
   const firstDecision = deferDecision ? null : decide(a.preflight ? selectedFor(saved) : undefined)
   let decided = firstDecision
@@ -1712,7 +1747,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   // 이미 거부할 상황이면 계정 전환 때문에 이전 한도를 읽은 것인지 바로 확인한다.
   if (decided?.reject && !decided.accountsChanged()) return reportDecision(decided)!
   if (deferDecision && !reusedTerminal) {
-    const rejected = selectionReject(a.spec, originalArgs, retryRepo, !!a.task, continuation, policyRow ?? null)
+    const rejected = selectionReject(a.spec, originalArgs, retryRepo, !!a.task, continuation, policyRow ?? null) ?? belowFloor?.(requested)
     if (rejected) {
       err(`거부: ${rejected}`)
       return 1
@@ -1905,11 +1940,14 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   try {
     if (branch && (!reusedTerminal || previous)) {
       const reviewRow = reviewPr !== null || rowId === 'review' || rowId === 'security-review'
-      const implementer = mayDraw && reviewRow ? reviewImplementer(repo, reviewPr) : null
+      const implementer = mayDraw && reviewRow ? (review?.agent ?? null) : null
+      const security = rowId === 'security-review'
       const risky = riskyWord(specText)
-      const eligible = (worker: PolicyCandidate) => !(risky && worker.agent === 'grok') && (!reviewRow || (implementer !== null && worker.agent !== implementer))
+      const eligible = (worker: PolicyCandidate) =>
+        !(risky && worker.agent === 'grok') && (!reviewRow || (implementer !== null && (security ? worker.agent === 'claude' : worker.agent !== implementer) && !belowFloor?.(worker)))
       const fallback = (): PolicyCandidate | null => {
-        const worker = reviewRow && implementer ? reviewerFor(implementer, table) : tableCandidates.find((candidate) => candidate.agent !== 'grok')
+        const worker =
+          reviewRow && implementer ? reviewerFor(implementer, table, belowFloor ? review!.floor : null, security ? rowId : 'review') : tableCandidates.find((candidate) => candidate.agent !== 'grok')
         if (!worker) return null
         if (worker.agent === 'codex') {
           // 카탈로그는 같은 계열과 effort에서 실행 가능한 최신 Codex 조합을 하나만 담는다.

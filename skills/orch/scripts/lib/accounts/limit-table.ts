@@ -4,10 +4,10 @@ import { join } from 'node:path'
 import { bundleRoot } from '../bundle.ts'
 import { sameFamily } from './model-generation.ts'
 
-type Entry = { agent: string; model: string; effort: string | null }
+export type Entry = { agent: string; model: string; effort: string | null }
 
 // 「사용 한도에 걸렸을 때」 표의 칸 하나. `gpt-6.1-sol` `medium` 이나 Claude Opus 5.5 `medium` 꼴이다
-function entryOf(text: string): Entry | null {
+export function entryOf(text: string): Entry | null {
   const grok = /^`grok` `(grok-[^`]+)` `([a-z]+)`$/.exec(text.trim())
   if (grok) return { agent: 'grok', model: grok[1], effort: grok[2] }
   const claude = /^Claude ([A-Za-z]+) (\d+(?:\.\d+)*)(?:\s+`([a-z]+)`)?$/.exec(text.trim())
@@ -15,6 +15,15 @@ function entryOf(text: string): Entry | null {
   const codex = /^`([^`]+)`(?:\s+`([a-z]+)`)?$/.exec(text.trim())
   if (codex) return { agent: 'codex', model: codex[1], effort: codex[2] ?? null }
   return null
+}
+
+const EFFORT = '기본|low|medium|high|xhigh|max|ultra'
+const CANDIDATE = new RegExp(`^\`(claude|codex|grok)\` \`([a-z][a-z0-9.-]*)\` \`(${EFFORT})\`$`)
+
+// 후보 칸을 적힌 순서대로 읽는다. `에이전트` `모델` `effort` 조합을 ` / ` 로 나눈 꼴이고, 하나라도 틀리면 빈 목록이다
+export function candidatesOf(cell: string): { agent: string; model: string; effort: string }[] {
+  const parsed = cell.split(/\s+\/\s+/).map((piece) => CANDIDATE.exec(piece.trim()))
+  return parsed.every((m) => m) ? parsed.map((m) => ({ agent: m![1], model: m![2], effort: m![3] })) : []
 }
 
 export type LimitRow = { from: Entry; same: Entry[]; cell: string }

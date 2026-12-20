@@ -46,6 +46,15 @@ test('REQ2: 모델 표의 행마다 적힌 후보 조합을 표 순서대로 읽
   )
 })
 
+test('리뷰 행은 등급 표로 올린 후보를 이유만으로 받고, 보안 리뷰는 그 가운데 Claude 만 받는다', () => {
+  const choose = (row: string, agent: string, model: string, effort: string) =>
+    selectionVerdict(`worker 선택: \`${agent}\` \`${model}\` effort \`${effort}\`. 행: ${row}. 이유: 구현 모델에 맞췄다.`, repo)
+  for (const row of ['review', 'security-review']) assert.deepEqual(choose(row, 'claude', 'claude-opus-5-5', 'high'), [], row)
+  assert.deepEqual(choose('review', 'codex', 'gpt-6.2-sol', 'high'), [])
+  assert.match(choose('security-review', 'codex', 'gpt-6.2-sol', 'high').join(), /후보 밖/)
+  assert.match(choose('impl-planned', 'codex', 'gpt-6.3-astra', 'medium').join(), /후보 밖/)
+})
+
 const grok = (row: string) => `worker 선택: \`grok\` \`grok-4.7\` effort \`high\`. 행: ${row}. 이유: 작은 일이다.`
 
 test('리뷰는 제공자별 후보를 두고 나머지 행은 기본 후보가 하나씩이다', () => {

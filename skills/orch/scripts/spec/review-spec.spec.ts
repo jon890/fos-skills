@@ -20,7 +20,8 @@ import { BOT_SETTING } from '../../tests/fixtures/codex-review.ts'
 import { withGitHub } from '../lib/github/port.ts'
 import { recordHistory as record, type LaunchHistory } from '../lib/launch/launch-history.ts'
 import { withRun, type RunOptions, type RunResult } from '../lib/proc.ts'
-import { fillReviewSpec, implementerOf, reviewBranchFor, reviewerFor, unfilled } from '../lib/review/review-spec.ts'
+import { readSelectionTable } from '../lib/accounts/limit-table.ts'
+import { fillReviewSpec, implementerOf, reviewBranchFor, reviewerFor, reviewFloorOf, unfilled } from '../lib/review/review-spec.ts'
 import { reviewPrOfSpec } from '../lib/review/review.ts'
 import { branchesOf, selectionsOf } from '../lib/spec/spec.ts'
 import { readSpecFrontmatter } from '../lib/spec/spec-frontmatter.ts'
@@ -189,15 +190,15 @@ test('REQ6: 리뷰는 지시서나 차례의 제공자 대신 실제 구현 제�
   )
   const r = await make('262')
   assert.equal(r.code, 0, r.stdout + r.stderr)
-  assert.match(r.stdout, /impl=claude\/claude-opus-5-5 review=codex\/gpt-6\.2-sol\/medium/)
+  assert.match(r.stdout, /impl=claude\/claude-opus-5-5 review=codex\/gpt-6\.2-sol\/high/)
 })
-test('REQ7: Grok 이 만든 PR 은 review 행 후보 가운데 Grok 이 아닌 첫 후보로 리뷰 지시서를 만들고 lint 가 막지 않는다', async () => {
+test('REQ7: Grok 이 만든 PR 은 같은 등급 이상의 Grok 이 아닌 첫 후보로 리뷰 지시서를 만들고 lint 가 막지 않는다', async () => {
   recordHistory(repo, row('d1', 'fix/precommit', 'grok', '2026-11-10T00:00:00Z', { model: 'grok-4.7', effort: 'high' }))
   const r = await make('262')
   assert.equal(r.code, 0, r.stdout + r.stderr)
-  assert.match(r.stdout, /impl=grok\/grok-4\.7 review=claude\/claude-sonnet-5-5\/high/)
+  assert.match(r.stdout, /impl=grok\/grok-4\.7 review=claude\/claude-opus-5-5\/high/)
   const [choice] = selectionsOf(readFileSync(file(), 'utf8'))
-  assert.deepEqual([choice.agent, choice.model, choice.effort, choice.row], ['claude', 'claude-sonnet-5-5', 'high', 'review'])
+  assert.deepEqual([choice.agent, choice.model, choice.effort, choice.row], ['claude', 'claude-opus-5-5', 'high', 'review'])
   const checked = await lint(file())
   assert.equal(checked.status, 0, checked.stdout + checked.stderr)
 })
@@ -210,6 +211,50 @@ test('REQ7: 리뷰 자동 생성은 표의 후보를 쓰고 어느 제공자가 
   const given = await make('262', '--impl-agent', 'grok')
   assert.equal(given.code, 0, given.stdout + given.stderr)
   assert.match(given.stdout, /impl=grok review=claude\//)
+})
+test('구현 모델마다 다른 제공자의 같은 등급 이상인 리뷰 모델을 고르고 만든 지시서는 lint 를 통과한다', async () => {
+  const cases = [
+    ['claude', 'claude-opus-5-5', 'high', 'codex', 'gpt-6.2-sol', 'high'],
+    ['claude', 'claude-fable-5-2', 'medium', 'codex', 'gpt-6.3-astra', 'medium'],
+    ['codex', 'gpt-6.3-astra', 'medium', 'claude', 'claude-fable-5-2', 'medium'],
+    ['codex', 'gpt-6.2-sol', 'high', 'claude', 'claude-opus-5-5', 'high'],
+    ['codex', 'gpt-6.2-sol', 'medium', 'claude', 'claude-sonnet-5-5', 'high'],
+    ['claude', 'claude-haiku-5-5', null, 'codex', 'gpt-6.2-sol', 'medium'],
+  ] as const
+  for (const [index, [agent, model, effort, ...expected]] of cases.entries()) {
+    recordHistory(repo, row(`d${index}`, `feat/${index}`, agent, '2026-12-18T00:00:00Z', { model, effort }))
+    memory = { state: { prs: { 262: { ...VIEW, headRefName: `feat/${index}` } } } }
+    const r = await make('262', '--force')
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    const [choice] = selectionsOf(readFileSync(file(), 'utf8'))
+    assert.deepEqual([choice.agent, choice.model, choice.effort], expected, model)
+    const checked = await lint(file())
+    assert.equal(checked.status, 0, checked.stdout + checked.stderr)
+  }
+})
+test('높은 모델이 만든 뒤 낮은 모델이 고친 PR 은 높은 모델의 등급에 맞춰 고르고 알린다', async () => {
+  recordHistory(repo, row('d1', 'fix/precommit', 'claude', '2026-12-18T00:00:00Z', { model: 'claude-opus-5-5', effort: 'high' }))
+  recordHistory(repo, row('d2', 'fix/precommit', 'claude', '2026-12-18T01:00:00Z', { model: 'claude-haiku-5-5', effort: null }))
+  const r = await make('262')
+  assert.equal(r.code, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /review=codex\/gpt-6\.2-sol\/high/)
+  assert.match(r.stdout, /^REVIEW-SPEC-WARN 같은 브랜치를 만든 가장 높은 모델 claude-opus-5-5 의 등급에 맞춰 골랐다$/m)
+})
+test('구현 모델을 모르면 review 행의 후보로 만들고 등급을 확인하라고 알린다', async () => {
+  const r = await make('262', '--impl-agent', 'codex')
+  assert.equal(r.code, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /review=claude\/claude-sonnet-5-5\/high/)
+  assert.match(r.stdout, /^REVIEW-SPEC-WARN 구현 모델의 등급을 몰라/m)
+})
+test('같은 등급 이상의 후보가 없으면 고르지 않고, 보안 리뷰는 구현 제공자와 같아도 Claude 에서 고른다', () => {
+  const table = readSelectionTable()
+  const floorOf = (agent: string, model: string, effort: string | null) => reviewFloorOf([{ agent, model, effort, dispatch: 'd' }], table)!
+  const noAstra = table.replace(' / `codex` `gpt-6.3-astra` `medium` |', ' |')
+  assert.equal(reviewerFor('claude', noAstra, floorOf('claude', 'claude-fable-5-2', 'medium')), null)
+  const security = (agent: string, model: string, effort: string | null) => reviewerFor(agent, table, floorOf(agent, model, effort), 'security-review')
+  assert.equal(security('claude', 'claude-sonnet-5-5', 'high')?.model, 'claude-sonnet-5-5')
+  assert.equal(security('claude', 'claude-opus-5-5', 'high')?.model, 'claude-opus-5-5')
+  assert.equal(security('codex', 'gpt-6.3-astra', 'medium')?.model, 'claude-fable-5-2')
 })
 test('만든 지시서는 spec-lint 가 막지 않고 남은 자리표시는 채움 경고로 알린다', async () => {
   recordHistory(repo, row('d1', 'fix/precommit', 'claude', '2026-11-10T00:00:00Z'))
