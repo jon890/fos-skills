@@ -24,8 +24,8 @@
 | `impl-hard` | 여러 모듈에 걸친 큰 구조 정리처럼 정말 어려운 구현 | `codex` `gpt-6.3-astra` `medium` | 사용자 결정(2026-12-16) |
 | `visual` | 화면이나 이미지를 보고 판정, 브라우저나 앱 조작 | `claude` `claude-sonnet-5-5` `low` | 실측 없음. 기존 1순위 유지 |
 | `ui-design` | 화면과 보고서의 UI 시안, 화면 구성 설계 | `claude` `claude-opus-5-5` `high` | 머지율과 비용으로 디자인 품질을 재기 어려워 사용자 결정(2026-12-16) |
-| `review` | 리뷰와 검증 | `claude` `claude-sonnet-5-5` `high` / `codex` `gpt-6.2-sol` `medium` | 구현한 쪽과 다른 제공자를 고른다 |
-| `security-review` | 공격 경로를 재현하는 보안 리뷰 | `claude` `claude-sonnet-5-5` `high` | Claude 만 고른다 |
+| `review` | 리뷰와 검증 | `claude` `claude-sonnet-5-5` `high` / `codex` `gpt-6.2-sol` `medium` | 구현한 쪽과 다른 제공자를 고르고, 구현 모델보다 낮으면 [등급 표](#모델-등급)에서 올린다 |
+| `security-review` | 공격 경로를 재현하는 보안 리뷰 | `claude` `claude-sonnet-5-5` `high` | Claude 만 고르고, 구현 모델보다 낮으면 [등급 표](#모델-등급)의 Claude 로 올린다 |
 
 - `spec-lint`와 `launch-worker`는 제목이나 할 일에서 화면 시안 제작을 직접 요청하면 `ui-design` 행을 요구한다. 기존 시안을 보고 판정하거나 배경에서 언급하는 일은 이 검사에 걸리지 않는다.
 - 다른 행, 에이전트, 모델, effort 를 쓸 이유가 있으면 프론트매터에 `worker.outside: "<이유>"` 를 적는다. 옛 형식은 `worker 선택:` 줄에 `후보 밖: <이유>` 를 적는다.
@@ -49,10 +49,27 @@
 
 ### 리뷰 제공자
 
-리뷰 worker 는 결과를 만든 worker 와 다른 제공자 하나로 정한다. 문서 일의 리뷰도 같다. 보안 리뷰는 늘 표의 Sonnet 이다.
-`orch spec review <PR>` 가 PR 브랜치의 구현 이력으로 제공자를 찾는다. 구현이 Codex 면 Claude, Claude 면 Codex 후보로 채우고, Grok 이면 review 행의 첫 후보로 채운다.
-일반 선택 검사는 review 행의 후보 가운데 하나인지 확인한다.
+리뷰 worker 는 결과를 만든 worker 와 다른 제공자 하나로 정한다. 문서 일의 리뷰도 같다. 보안 리뷰는 구현 제공자와 관계없이 Claude 로 한다.
+**리뷰 모델은 구현 모델과 같은 등급 이상이다(사용자 결정 2026-12-18).** 등급은 [모델 등급](#모델-등급) 표가 정하고, 다른 제공자를 먼저 고르는 규칙은 그 안에서 지킨다.
+`orch spec review <PR>` 가 PR 브랜치의 구현 이력으로 제공자를 찾는다. 구현이 Codex 면 Claude, Claude 면 Codex 후보로 채우고, Grok 이면 Grok 이 아닌 첫 후보로 채운다. review 행의 후보가 구현 모델보다 낮으면 등급 표의 리뷰 후보로 올린다.
+일반 선택 검사는 review 행이나 등급 표의 리뷰 후보인지 확인한다. 등급 표의 후보에는 `outside` 이유가 필요 없다.
+`orch worker launch` 는 리뷰 PR 이 있는 지시서의 모델이 구현 모델보다 낮으면 거절하고 고칠 조합을 알린다. 일부러 낮출 때만 `--grade-ack "<이유>"` 를 준다. 한도 대체와 `orch worker relaunch` 도 낮은 후보를 건너뛰고, 남는 후보가 없으면 띄우지 않는다.
+구현 모델은 PR 브랜치의 띄우기 이력에 남은 실제 실행 설정이다. 여러 모델이 이어서 만들었으면 가장 높은 등급에 맞춘다. 이력이 없으면 대조하지 못했다는 경고를 내므로 코디네이터가 직접 확인한다.
 plan 의 critic 과 준비됨 전의 [독립 리뷰](independent-review.md) 하위 에이전트, worker 가 직접 하는 verify 검토는 worker 와 같은 제공자로 돈다. 다른 제공자의 리뷰는 코디네이터가 지시서에 적은 PR 과, 독립 리뷰가 없어 [완료 검증](verification.md#리뷰는-설정한-결과로-본다)이 리뷰 worker 를 정한 PR 에만 따로 띄운다.
+
+### 모델 등급
+
+리뷰 모델이 구현 모델보다 낮은지 이 표로 정한다. 숫자가 클수록 높고, `scripts/lib/accounts/model-grade.ts` 가 이 표를 읽는다.
+effort 를 적은 모델은 그 effort 이상일 때 그 등급이다. 같은 계열의 새 세대는 같은 등급으로 본다. 새 계열을 다른 표에 넣을 때 이 표에도 넣는다.
+
+| 등급 | 모델 | 리뷰 후보 |
+| --- | --- | --- |
+| 4 | Claude Fable 5.2, `gpt-6.3-astra` | `claude` `claude-fable-5-2` `medium` / `codex` `gpt-6.3-astra` `medium` |
+| 3 | Claude Opus 5.5, `gpt-6.2-sol` `high`, `grok` `grok-4.7` `high` | `claude` `claude-opus-5-5` `high` / `codex` `gpt-6.2-sol` `high` |
+| 2 | Claude Sonnet 5.5, `gpt-6.2-sol`, `gpt-6.1-terra` | `claude` `claude-sonnet-5-5` `high` / `codex` `gpt-6.2-sol` `medium` |
+| 1 | Claude Haiku 5.5, `gpt-6-luna` | 2등급의 후보를 쓴다 |
+
+아래 한도 표의 같은 등급 대응은 한도에 걸렸을 때 볼 순서라 이 표보다 낮은 모델도 들어 있다. 리뷰를 바꿔 띄울 때는 그 순서에서 구현 모델보다 낮은 것을 뺀다.
 
 ### 사용 한도에 걸렸을 때
 

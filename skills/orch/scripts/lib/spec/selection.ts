@@ -8,16 +8,14 @@ import { outsideFences } from './common-rules.ts'
 import { readSpecFrontmatter } from './spec-frontmatter.ts'
 import { ROUTING } from '../../core/config-keys.ts'
 import { sameCandidate, sameFamily, sameWorker } from '../../core/model-names.ts'
-import { readSelectionTable } from '../accounts/limit-table.ts'
+import { candidatesOf, readSelectionTable } from '../accounts/limit-table.ts'
+import { gradeReviewers } from '../accounts/model-grade.ts'
 import { loadConfig } from '../config.ts'
 import { LINE_BREAK } from '../../core/text.ts'
 import { isPolicyCandidate, readRoutingSnapshot } from '../usage/routing-snapshot.ts'
 import type { StoredRow } from '../usage/routing-snapshot.ts'
 
 type ModelPolicy = { workers: Candidate[] }
-
-const EFFORT = '기본|low|medium|high|xhigh|max|ultra'
-const CANDIDATE = new RegExp(`^\`(claude|codex|grok)\` \`([a-z][a-z0-9.-]*)\` \`(${EFFORT})\`$`)
 
 // 행의 후보 칸을 표 순서대로 읽는다. 조합 하나라도 꼴이 틀리면 그 행은 후보를 읽지 못한 것(빈 목록)이다
 export function modelPolicies(table: string): Map<string, ModelPolicy> {
@@ -34,9 +32,7 @@ export function modelPolicies(table: string): Map<string, ModelPolicy> {
       .map((cell) => cell.trim())
     const id = /^`([a-z][a-z0-9-]*)`$/.exec(cells[0] ?? '')?.[1]
     if (!id) continue
-    const parsed = cells.length === 4 ? cells[2].split(/\s+\/\s+/).map((piece) => CANDIDATE.exec(piece.trim())) : []
-    const workers = parsed.length && parsed.every((m) => m) ? parsed.map((m) => ({ agent: m![1], model: m![2], effort: m![3] })) : []
-    policies.set(id, { workers })
+    policies.set(id, { workers: cells.length === 4 ? candidatesOf(cells[2]) : [] })
   }
   return policies
 }
@@ -48,8 +44,8 @@ export function modelRowIds(table: string): string[] {
   return [...modelRows(table).keys()]
 }
 
-function readModelPolicies(file?: string): Map<string, ModelPolicy> {
-  return modelPolicies(readSelectionTable(file))
+function readModelPolicies(): Map<string, ModelPolicy> {
+  return modelPolicies(readSelectionTable())
 }
 
 // Grok 을 고른 지시서의 결제와 잠금 낱말(스펙 DECISION17). 코드 블록 밖 본문에서 첫 낱말의 파일 줄 번호와 낱말이다. Grok 이 아니거나 없으면 null 이다.
@@ -88,6 +84,13 @@ export function candidateOverrideOf(text: string): CandidateOverride | null {
     reason: selection.outsideReason,
     ...(expected && expected.effort !== selection.effort ? { effortLimit: expected.effort } : {}),
   }
+}
+
+// 리뷰 행에서 고를 수 있는 조합. 행의 후보가 먼저이고 등급 표의 리뷰 후보가 낮은 등급부터 뒤따른다. 보안 리뷰는 Claude 만이다. 리뷰 행이 아니면 빈 목록이다
+export function reviewCandidates(table: string, row: string): Candidate[] {
+  if (row !== 'review' && row !== 'security-review') return []
+  const all = [...(modelPolicies(table).get(row)?.workers ?? []), ...gradeReviewers(table)]
+  return row === 'security-review' ? all.filter((worker) => worker.agent === 'claude') : all
 }
 
 function describe(worker: Candidate): string {
@@ -156,8 +159,10 @@ export function selectionVerdict(text: string, repo: string, options: { launch?:
     else if (spec.format === 'legacy' && visible.some((line) => /^\s*(?:[-*]\s+)?(?:\*\*)?experiment\s*:/.test(line))) errors.push('새 지시서에는 `experiment:` 줄을 쓰지 않는다')
   }
   let rows: Map<string, ModelPolicy>
+  let table: string
   try {
-    rows = readModelPolicies(options.table)
+    table = readSelectionTable(options.table)
+    rows = modelPolicies(table)
   } catch {
     return [...errors, '모델 표를 읽지 못했다']
   }
@@ -177,8 +182,10 @@ export function selectionVerdict(text: string, repo: string, options: { launch?:
     if (!policy.workers.length) errors.push(`행 ${selection.row} 의 worker 를 읽지 못했다`)
     else {
       const current = options.policyRow === null ? null : computedDefault(repo, selection.row!, options.policyRow)
-      const allowed = current ? [...policy.workers, current] : policy.workers
-      if (!policy.workers.some((w) => sameWorker(selection, w)) && !(current && sameCandidate(selection, current)) && !selection.outsideReason && !matchesRoutingPin(text, repo)) {
+      // 리뷰는 구현 모델의 등급에 맞춰 올려 고른 조합도 받는다. 구현보다 낮은지는 launch 가 실행 이력으로 본다
+      const accepted = [...policy.workers, ...reviewCandidates(table, selection.row!).filter((w) => !policy.workers.some((p) => sameWorker(p, w)))]
+      const allowed = current ? [...accepted, current] : accepted
+      if (!accepted.some((w) => sameWorker(selection, w)) && !(current && sameCandidate(selection, current)) && !selection.outsideReason && !matchesRoutingPin(text, repo)) {
         errors.push(`행 ${selection.row} 의 worker: ${allowed.map(describe).join(' / ')}. 다른 worker 면 ${outside}`)
       }
     }
