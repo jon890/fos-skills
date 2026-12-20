@@ -99,17 +99,34 @@ export function unrenderedWarning(names: string[]): string {
   )
 }
 
-// 사람 멘션 링크 중 "member" 제목이 없어 메신저에서 깨지는 꼴을 찾는다. 코드 안의 예시는 뺀다.
-// 제목이 없거나 다른 제목이면 멘션으로 렌더되지 않는다. 제목 없는 꼴로 보낸 메시지가 실제로 깨졌다(2026-12-17).
-export function brokenMentions(md: string): string[] {
+// 사람 멘션 링크 중 제목이 없는 꼴을 찾는다. 코드 안의 예시는 뺀다.
+// 제목 없는 꼴로 보낸 메시지가 실제로 깨졌다(2026-12-17). 제목이 있는데 확인된 꼴이 아닌 링크는 unverifiedMentions 가 맡는다.
+const MENTION_TITLE = new RegExp(`${PY_SPACE}"[^"\\n]*"${PY_SPACE}*\\)$`, 'u')
+const memberLinks = (md: string) => {
   const text = md.replace(CODE_FENCE_ALL, '').replace(INLINE_CODE_ALL, '')
   return [...text.matchAll(ANY_LINK_ALL)].map((match) => match[0]).filter((token) => MEMBER_URL.test(token) && !MENTION_FULL.test(token))
 }
 
+export function brokenMentions(md: string): string[] {
+  return memberLinks(md).filter((token) => !MENTION_TITLE.test(token))
+}
+
+// 제목은 있지만 "member" 제목에 "@" 표시 글인 확인된 꼴이 아닌 링크다. 메신저에서 어떻게 보이는지 확인되지 않았다.
+export function unverifiedMentions(md: string): string[] {
+  return memberLinks(md).filter((token) => MENTION_TITLE.test(token))
+}
+
 export function brokenMentionError(tokens: string[]): string {
   return (
-    `오류: Dooray 메신저의 멘션 링크에 "member" 제목이 없어 멘션으로 렌더되지 않고 깨집니다: ${tokens.join(' ')}\n` +
+    `오류: Dooray 메신저의 멘션 링크에 제목이 없어 멘션으로 렌더되지 않고 깨집니다: ${tokens.join(' ')}\n` +
     '`[@이름](dooray://<tenant>/members/<id> "member")` 꼴로 제목을 붙여 다시 쓰세요. 미리보기를 만들지 않습니다.\n'
+  )
+}
+
+export function unverifiedMentionWarning(tokens: string[]): string {
+  return (
+    `경고: Dooray 메신저에서 이 멘션 링크가 어떻게 보이는지 확인되지 않았습니다: ${tokens.join(' ')}. ` +
+    '확인된 꼴은 표시 글이 "@" 로 시작하고 제목이 "member" 인 링크입니다. 제목이 다르거나 표시 글에 "@" 가 없으면 멘션으로 렌더되지 않을 수 있습니다.'
   )
 }
 
@@ -221,6 +238,8 @@ export function main(argv: string[]): number {
   let warnings: string[] = []
   if (mode === 'messenger') {
     if (UNSUPPORTED_LINK.test(md)) warnings.push(LINK_WARNING)
+    const unverified = unverifiedMentions(md)
+    if (unverified.length) warnings.push(unverifiedMentionWarning(unverified))
     const names = unrenderedFormats(md)
     if (names.length) warnings.push(unrenderedWarning(names))
     for (const message of warnings) write(2, `${message}\n`)
