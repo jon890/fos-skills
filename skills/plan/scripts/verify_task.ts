@@ -30,6 +30,7 @@
 // `claude plugin test [dir]` 은 dir 아래의 `*.test.ts`, `*.test.tsx` 를 모두 실행하는 테스트 명령으로 본다.
 // 코드 변경에 테스트 파일이나 검증 스크립트 작업이 없으면 위반이다. phase 에 `**테스트 예외**: <사유>` 줄이 있으면 경고로 낮춘다.
 // 완료 표시는 요구하지 않는다. 계획의 수명은 references/plan-lifecycle.md 가 정한다.
+// set -e 가 없는 검증 블록에서 마지막 줄이 정리 명령(rm, git clean, docker rm 등)이거나 반복문이 있으면 블록의 종료 코드가 앞 검증의 실패를 덮으므로 경고한다.
 // 계획에 적힌 명령은 실행하지 않는다.
 //
 // 사용법:
@@ -1023,6 +1024,31 @@ function checkRemoteVerification(path: string, out: string[], warnings: string[]
 }
 
 const stripBackticks = (text: string) => text.replace(/^`+|`+$/g, '')
+// 검증 블록의 종료 코드는 마지막 명령이 정한다. set -e 가 없으면 아래 둘은 앞 검증이 실패해도 블록이 0 으로 끝난다.
+// - 마지막 줄이 정리 명령(rm, git clean, docker rm 등)이다. 같은 줄에서 `&&` 로 앞 명령에 이은 정리는 앞이 실패하면 돌지 않아 괜찮다.
+// - 반복문(for, while, until)이 있다. 반복문의 종료 코드는 마지막 반복의 것이다.
+// 실행 결과를 보지 않는 경고다. 정리는 `trap '...' EXIT` 로 두면 종료 코드를 바꾸지 않는다.
+const ERREXIT = /(?<![^\n])[ \t]*set[ \t]+(?:-[A-Za-z]*e[A-Za-z]*|-o[ \t]+errexit)(?:[ \t;\n]|$)/
+const LOOP_LINE = /^(?:for|while|until)(?:[ \t]|$)/
+const CLEANUP =
+  /^(?:sudo[ \t]+)?(?:(?:rm|rmdir|unlink|kill|killall|pkill)|git[ \t]+clean|docker(?:-compose)?(?:[ \t]+compose)?[ \t]+(?:rm|rmi|stop|kill|down|prune)|docker[ \t]+(?:container|image|volume|system)[ \t]+(?:rm|prune))(?:[ \t]|$)/
+const NOT_A_CHECK = /^(?:set|trap|cd|export|mkdir|cp|mv|source|\.|echo|printf)(?:[ \t]|$)/
+
+export function exitCodeMasking(path: string, body: string): string[] {
+  if (ERREXIT.test(body)) return []
+  const lines = pySplitLines(body.replaceAll('\\\n', ' '))
+    .map((line) => pyStrip(line))
+    .filter((line) => line && !line.startsWith('#'))
+  const out: string[] = []
+  const loop = lines.find((line) => LOOP_LINE.test(line))
+  if (loop) out.push(`${path} — set -e 없이 반복문을 쓰면 마지막 반복의 종료 코드만 남아 앞 반복의 실패가 묻힌다. 블록 첫 줄에 set -euo pipefail 을 둔다: ${loop}`)
+  const last = lines.at(-1)
+  const checkedBefore = lines.slice(0, -1).some((line) => !NOT_A_CHECK.test(line) && !CLEANUP.test(line))
+  if (last && checkedBefore && last.split(/;|\|\|/).some((segment) => CLEANUP.test(pyStrip(segment)))) {
+    out.push(`${path} — set -e 없이 마지막 줄이 정리 명령이라 앞 검증이 실패해도 블록의 종료 코드가 0 이 된다. 블록 첫 줄에 set -euo pipefail 을 두고 정리는 trap '...' EXIT 로 둔다: ${last}`)
+  }
+  return out
+}
 
 // Python 테스트 파일의 이름이 모듈 이름이 될 수 없으면 true 다. `test-foo.py` 가 그 예다
 export const pythonModuleNameProblem = (rel: string) => rel.endsWith('.py') && !isGlob(rel) && isTest(rel) && !/^[\p{L}_][\p{L}\p{N}_]*$/u.test(pathStem(rel))
@@ -1729,6 +1755,7 @@ export function checkPhasePrompt(
   for (const { language, body } of codeBlocks(validation)) {
     if (!SHELL.has(language)) continue
     const pipefail = pyre(/set\s+-[A-Za-z]*o\s+pipefail/).test(body)
+    warnings.push(...exitCodeMasking(path, body))
     for (const line of pySplitLines(body)) {
       if (pyre(/\|\|\s*(?:true|:|exit\s+0)(?:\s|;|$)/).test(line) && runs(line.split('||')[0])) out.push(`${path} — 테스트 실패를 무시하는 명령: ${pyStrip(line)}`)
       const pipes = line.split(/(?<!\|)\|(?!\|)/)

@@ -633,6 +633,31 @@ test('exit 0 으로 숨기기와 pipefail 없는 tee', () => {
   assert.ok(!has(inspect('### 1. `tests/test_app.py`', 'set -euo pipefail\npytest | tee out.log', entries).warnings, 'pipefail'))
 })
 
+test('set -e 없이 마지막 줄이 정리 명령이면 앞 검증 실패가 묻힌다고 경고한다', () => {
+  const entries: Entry[] = [['tests/test_app.py', '신규']]
+  const warn = (command: string) => inspect('### 1. `tests/test_app.py`', command, entries).warnings.filter((line) => line.includes('종료 코드'))
+  const masked = warn('pytest\ngrep -q ok out.txt\nrm -rf out')
+  assert.equal(masked.length, 1, masked.join('\n'))
+  assert.ok(masked[0].includes('set -euo pipefail') && masked[0].includes('trap'))
+  assert.equal(warn('pytest; rm -rf out').length, 0, '한 줄뿐인 블록은 앞 줄 검증이 없어 묻히지 않는다')
+  assert.equal(warn('pytest\nrm -rf out || true').length, 1)
+  // set -e 가 있거나, 정리를 trap 으로 두거나, && 로 앞 명령에 이으면 종료 코드가 가려지지 않는다
+  assert.equal(warn('set -euo pipefail\npytest\nrm -rf out').length, 0)
+  assert.equal(warn("trap 'rm -rf out' EXIT\npytest\ngrep -q ok out.txt").length, 0)
+  assert.equal(warn('pytest\ngrep -q ok out.txt && rm -rf out').length, 0)
+  assert.equal(warn('pytest\nrm -rf out && true').length, 1, '정리가 줄의 첫 명령이면 앞 줄의 실패를 덮는다')
+})
+
+test('set -e 없이 반복문으로 환경마다 검사하면 마지막 반복의 종료 코드만 남는다고 경고한다', () => {
+  const entries: Entry[] = [['tests/test_app.py', '신규']]
+  const warn = (command: string) => inspect('### 1. `tests/test_app.py`', command, entries).warnings.filter((line) => line.includes('종료 코드'))
+  assert.equal(warn('pytest\nfor env in dev stg; do grep -q ok "$env.txt"; done').length, 1)
+  assert.equal(warn('pytest\nwhile read env; do grep -q ok "$env.txt"; done < envs.txt').length, 1)
+  assert.equal(warn('set -e\npytest\nfor env in dev stg; do grep -q ok "$env.txt"; done').length, 0)
+  assert.equal(warn('set -o errexit\npytest\nfor env in dev stg; do grep -q ok "$env.txt"; done').length, 0)
+  assert.equal(warn('pytest\ngrep -q ok out.txt').length, 0)
+})
+
 test('셸 블록의 BSD sed \\b 도 산문과 같이 본다', () => {
   const work = "### 1. 작업\n```bash\nsed -i '' 's/\\bfoo/bar/' a.txt\n```\n```python\nsed = r'sed x \\b'\n```"
   const r = inspect(work, 'pytest', [])
