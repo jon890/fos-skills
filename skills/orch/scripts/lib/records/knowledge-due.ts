@@ -1,5 +1,6 @@
 // 아침 처리에 지식 묶음 단계가 할 일이 있는지 파일만 읽어 판정한다(bundleDue). 훅, 루프 단계, doctor 가 부른다.
 // Orca, 보드, 요청 모듈을 import 하지 않는다. 훅은 파일만 읽는다는 폴더 역할 설계의 제약을 지킨다.
+// 승인 파일의 위치만 lib/board/approvals.ts 의 approvalsFile 로 구한다. finish.board 가 다른 루트를 가리키면 그 루트의 파일이다. 읽기만 하고 Orca 를 부르지 않는다.
 // 근거는 docs/features/knowledge-candidates/design.md 「묶음 단계와 진행 표시」 다.
 //
 // 진행 표시 <orch 루트>/state/knowledge.json 의 꼴:
@@ -19,6 +20,7 @@ import { kindOf, parse } from '../../core/knowledge.ts'
 import { candidatesHash, type PayloadCandidate } from '../../core/knowledge-public.ts'
 import { nightDate } from './night-log.ts'
 import { pathOf } from '../paths.ts'
+import { approvalsFile } from '../board/approvals.ts'
 
 // 공개 전송의 첫 승인 고정본(docs/features/knowledge-public-repo/design.md 의 「수신과 최종 승인」). 받는 쪽이 요청 본문과 이 고정본을 대조한다.
 // destination 은 처음 보낼 때 고른 목적지다. 회신도 이 목적지에서 읽는다
@@ -172,7 +174,7 @@ function statuses(repo: string): Map<string, string> {
 
 function approvalFile(repo: string): ApprovalFile {
   try {
-    return parseFile(readFileSync(join(pathOf('state', repo), 'approvals.json'), 'utf8'))
+    return parseFile(readFileSync(approvalsFile(repo), 'utf8'))
   } catch {
     return { seq: 0, entries: [] }
   }

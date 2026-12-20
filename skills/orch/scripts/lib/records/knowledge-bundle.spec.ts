@@ -227,6 +227,19 @@ describe('하루 한 번', () => {
     assert.deepEqual(bundle().lines, ['KNOWLEDGE-BUNDLED 2026-12-12'])
   })
 
+  test('finish.board 가 다른 루트의 보드를 가리키면 그 루트에 올린 카드로 할 일 판정을 끝낸다', () => {
+    const boardRoot = join(sandbox, 'board-root')
+    mkdirSync(join(boardRoot, '.git'), { recursive: true })
+    mkdirSync(join(repo, '.orch'), { recursive: true })
+    writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ finish: { board: join(boardRoot, '.orch/board.json') } }))
+    add('team', '배포 절차')
+    assert.equal(bundle().lines.filter((l) => l.startsWith('KNOWLEDGE-BUNDLE ')).length, 1)
+    assert.equal(bundleDue(repo, NOW), true)
+    addCard('knowledge-2026-12-12')
+    assert.equal(existsSync(join(boardRoot, '.orch/state/approvals.json')), true)
+    assert.equal(bundleDue(repo, NOW), false)
+  })
+
   test('후보가 모두 닫힌 날 다시 돌아도 두 번째 묶음을 만들지 않는다', () => {
     const id = add('team', '배포 절차')
     bundle()
