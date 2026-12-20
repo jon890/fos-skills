@@ -17,6 +17,7 @@
 //     add    같은 후보(층, 주제, 종류, 원본 문서나 고칠 쪽이 같은 것)가 보류나 후보면 사실 줄을 더하고, 뺌이면 적지 않고,
 //            없거나 보냄, 넘김뿐이면 새 파일을 만든다. 출처가 비면 보류로 둔다. --criteria-checked 가 없으면 저장하지 않는다.
 //            사실이 날짜(12/17, 2026-12-17)나 조사에서, 실측 으로 시작하면 저장하지 않는다.
+//            출처가 실측으로 시작하고 주제가 설정이나 명령이면, 또는 사실이 오류 코드나 HTTP 상태 코드이면 저장은 하고 표준 오류에 KNOWLEDGE-SUSPECT 로 알린다.
 //            --repo-doc 은 이 저장소 문서가 원본인 사실이다.
 //            사실 전체와 대소문자, 공백까지 같은 문자열을 찾는다. 추적 중인 저장소 Markdown, Claude 설치 기록의 캐시 번들과
 //            Codex 캐시의 스킬 Markdown 을 각각 1초까지 보고, 검색에 실패한 위치는 건너뛴다.
@@ -43,6 +44,7 @@
 //     KNOWLEDGE-ADDED <id> <상태>              새 파일을 만들었다
 //     KNOWLEDGE-MERGED <id> <상태>             같은 후보에 사실 줄을 더했다
 //     KNOWLEDGE-DOCUMENT-MATCH <문서 경로>  이미 문서에 같은 사실이 있다. stderr 에 알리고 저장은 했다고 보고한다
+//     KNOWLEDGE-SUSPECT <설정명령|오류코드>    기준 밖일 가능성이 크다. stderr 에 알리고 저장은 했다. 코디네이터가 묶음에서 확인한다
 //     KNOWLEDGE-DROPPED <id> <이유>            이미 뺀 후보와 같다. 적지 않았다
 //     KNOWLEDGE-SECRET <칸> <꼴>               비밀값이나 이메일 꼴이 있다. 적지 않았다. 값은 내지 않는다
 //     KNOWLEDGE-LAYER <값> <허용 목록>          설정 knowledge.layers 밖의 층이다. 적지 않았다
@@ -107,6 +109,8 @@ const USAGE = [
   ...CRITERIA_RULES.map((rule) => `- ${rule}`),
   '--source 에는 링크, 메일 제목, 날짜가 적힌 담당자 확인을 적는다.',
   '사실은 12/17, 2026-12-17 같은 날짜나 조사에서, 실측 으로 시작하면 저장하지 않는다.',
+  '이 업무를 하려면 알아야 하는 핵심 사실만 적는다. 설정과 소스코드로 알 수 있는 것, 공개 도구의 사용법과 오류, 한 번의 장애 대응이나 일회성 조치는 적지 않는다.',
+  '출처가 실측이고 주제가 설정이나 명령이거나, 사실이 오류 코드나 HTTP 상태 코드이면 저장하되 KNOWLEDGE-SUSPECT 로 알린다.',
   '출처가 비면 보류로 남고 넘기지 않는다. 비밀값과 이메일 주소는 적지 않는다. 사람 이름 대신 역할을 쓴다.',
   '이 저장소 문서가 원본인 사실은 --repo-doc 에 그 문서 경로를 준다. 맥락 문서의 틀린 쪽은 --fix 에 그 쪽 경로를 주고 --fact 에 맞는 사실을 적는다.',
   '후보는 주 checkout 의 orch 루트에 쌓인다.',
@@ -258,6 +262,19 @@ function factRefusal(fact: string): string | null {
   return null
 }
 
+const SETTING_TOPIC = /설정|config|명령|옵션|사용법/i
+const ERROR_CODE = /(?:HTTP\s*[45]\d{2})|(?:오류|에러|error|status)\s*(?:코드|code)|(?:^|[\s(])[45]\d{2}(?=$|[\s).,])/i
+const ERROR_WORD = /오류|에러|한도|거절|실패|응답|error|HTTP/i
+
+// 업무 지식이 아니라 설정, 도구 사용법, 오류 확인일 가능성이 큰 후보를 알린다. 저장은 막지 않는다.
+function suspectKinds(topic: string, fact: string, source: string): string[] {
+  const kinds: string[] = []
+  if (source.startsWith('실측') && SETTING_TOPIC.test(topic)) kinds.push('설정명령')
+  const text = `${topic} ${fact}`
+  if (ERROR_CODE.test(text) && ERROR_WORD.test(text)) kinds.push('오류코드')
+  return kinds
+}
+
 function add(repo: string, values: Values): number {
   const required: Array<[string, string | undefined]> = [
     ['층', values.layer],
@@ -326,6 +343,14 @@ function add(repo: string, values: Values): number {
   }
   out(`KNOWLEDGE-${result.action === 'added' ? 'ADDED' : 'MERGED'} ${result.id} ${result.status}`)
   for (const file of matchingDocuments(repo, fact)) process.stderr.write(`KNOWLEDGE-DOCUMENT-MATCH ${JSON.stringify(file)}\n`)
+  for (const kind of suspectKinds(topic, fact, source)) {
+    process.stderr.write(`KNOWLEDGE-SUSPECT ${kind}\n`)
+    warn(
+      kind === '설정명령'
+        ? '실측으로 확인한 설정이나 명령은 업무 판단에 쓰는 지식이 아닐 수 있다. 설정과 소스코드로 알 수 있으면 후보에서 뺀다'
+        : '오류 코드나 상태 코드는 그 도구의 스킬 개선 후보일 수 있다. 업무 판단에 쓰는 사실인지 확인한다',
+    )
+  }
   if (result.status === '보류') warn('출처가 없어 보류로 남겼다. 출처를 찾으면 같은 층과 주제로 --source 를 주어 다시 적는다')
   return 0
 }
