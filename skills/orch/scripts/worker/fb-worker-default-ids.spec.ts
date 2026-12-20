@@ -110,9 +110,7 @@ describe('worker report 가 빠진 값을 채운다', () => {
   test('준 값은 그대로 두고 빠진 것만 채운다', async () => {
     record('ctx_1', 'task_1')
     record('ctx_2', 'task_2')
-    // 같은 초에 쓰면 Linux 에서 수정 시각이 같아져 디렉터리 순서가 최신이 된다. ctx_2 를 더 나중으로 둔다.
-    const later = new Date(Date.now() + 60_000)
-    utimesSync(join(tmp, 'orch', 'state', 'launched-workers', 'ctx_2.json'), later, later)
+    // 같은 초에 쓰면 Linux 에서 수정 시각이 같아진다. 같으면 dispatch id 가 큰 ctx_2 가 최신이라 시각을 밀지 않아도 된다.
     const r = await report(['--from', TERM, '--dispatch-id', 'ctx_2'])
     assert.equal(r.status, 0, r.stderr)
     assert.match(r.sent, /\[--task-id\]\[task_2\]\[--dispatch-id\]\[ctx_2\]/)
