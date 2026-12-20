@@ -1034,20 +1034,47 @@ const CLEANUP =
   /^(?:sudo[ \t]+)?(?:(?:rm|rmdir|unlink|kill|killall|pkill)|git[ \t]+clean|docker(?:-compose)?(?:[ \t]+compose)?[ \t]+(?:rm|rmi|stop|kill|down|prune)|docker[ \t]+(?:container|image|volume|system)[ \t]+(?:rm|prune))(?:[ \t]|$)/
 const NOT_A_CHECK = /^(?:set|trap|cd|export|mkdir|cp|mv|source|\.|echo|printf|true|:)(?:[ \t]|$)/
 
+const isCheckCommand = (line: string) => line !== '' && !line.startsWith('#') && !NOT_A_CHECK.test(line) && !CLEANUP.test(line)
+
+// 반복문 시작 줄에서 짝이 되는 done 까지의 명령 중 검증이 있는지 본다. 한 줄로 쓴 반복문도 같다
+function loopHasCheck(lines: string[], start: number): boolean {
+  let depth = 0
+  const commands: string[] = []
+  for (let i = start; i < lines.length; i++) {
+    for (const piece of lines[i].split(/;|&&|\|\|/)) {
+      let command = pyStrip(piece)
+      if (LOOP_LINE.test(command)) {
+        depth++
+        continue
+      }
+      command = pyStrip(command.replace(/^do(?:[ \t]|$)/, ''))
+      if (/^done(?:[ \t]|$)/.test(command)) {
+        depth--
+        continue
+      }
+      if (/^(?:then|else|fi|elif)(?:[ \t]|$)/.test(command)) continue
+      commands.push(command)
+    }
+    if (depth <= 0) break
+  }
+  return commands.some(isCheckCommand)
+}
+
 export function exitCodeMasking(path: string, body: string): string[] {
   if (ERREXIT.test(body)) return []
   const lines = pySplitLines(body.replaceAll('\\\n', ' '))
     .map((line) => pyStrip(line))
     .filter((line) => line && !line.startsWith('#'))
   const out: string[] = []
-  const loop = lines.find((line) => LOOP_LINE.test(line))
+  // 준비 명령(mkdir, cp 등)만 담은 반복문은 실패가 묻혀도 잃을 검증이 없으므로 경고하지 않는다
+  const loop = lines.find((line, i) => LOOP_LINE.test(line) && loopHasCheck(lines, i))
   if (loop) out.push(`${path} — set -e 없이 반복문을 쓰면 마지막 반복의 종료 코드만 남아 앞 반복의 실패가 묻힌다. 블록 첫 줄에 set -euo pipefail 을 둔다: ${loop}`)
   const last = lines.at(-1)
   if (last) {
     // 마지막 줄의 마지막 명령이 종료 코드를 정한다. `검증 && 정리` 는 그 줄의 검증 실패를 지키지만, 앞 줄의 검증과 `;` 나 `||` 앞의 검증 실패는 덮는다
     const segments = last.split(/;|\|\|/).map((segment) => pyStrip(segment))
     const hasCleanup = (segment: string) => segment.split('&&').some((part) => CLEANUP.test(pyStrip(part)))
-    const isCheck = (line: string) => line !== '' && !line.startsWith('#') && !NOT_A_CHECK.test(line) && !CLEANUP.test(line)
+    const isCheck = isCheckCommand
     const cleanupAt = segments.findLastIndex(hasCleanup)
     // 마지막 정리 뒤에 검증이 이어지면 블록의 종료 코드는 그 검증이 정한다
     if (cleanupAt >= 0 && segments.slice(cleanupAt + 1).some(isCheck)) return out

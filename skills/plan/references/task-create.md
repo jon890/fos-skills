@@ -223,7 +223,7 @@ implementation 은 이 목록을 verify 에 인계한다. 다음 단계를 정�
   신규 문서는 `node "$KOREAN_CHECK_DIR/scripts/check.ts" FILE` 로 전체를 검사한다. `$KOREAN_CHECK_DIR` 은 설치된 korean-check 스킬 경로다.
 - 테스트 파일을 직접 지정하는 명령은 작업 항목에 선언한 테스트를 포함한다. `scripts/` 바로 아래의 `test-` 접두사 도구는 테스트 파일로 세지 않는다.
 - 테스트 출력을 `tee` 로 넘기면 `set -o pipefail` 을 함께 적는다.
-- 여러 줄 검증 블록은 첫 줄에 `set -euo pipefail` 을 둔다. 쉘 블록의 종료 코드는 마지막 명령이 정하므로, 마지막 줄에 `rm -rf` 같은 정리를 두거나 `for` 로 환경마다 검사하면 앞 검증이 실패해도 블록이 0 으로 끝난다.
+- 여러 줄 검증 블록은 첫 줄에 `set -euo pipefail` 을 둔다. 쉘 블록의 종료 코드는 마지막 명령이 정하므로, 마지막 줄에 `rm -rf` 같은 정리를 두거나 `for` 로 환경마다 검사하면(준비 명령만 담은 반복문은 제외) 앞 검증이 실패해도 블록이 0 으로 끝난다.
   정리는 `trap 'rm -rf "$TMP"' EXIT` 로 둔다. 검사기가 `set -e` 없는 블록의 이 두 형태를 경고한다.
 - 보조 파일(fixture, helper, `conftest.py`)만 바꾸는 phase 도 그 파일을 쓰는 테스트를 실행하는 명령을 적는다.
 - 저장소의 `scripts/check-*`, `scripts/verify.*`, `scripts/test-*` 를 검증에 쓰면
