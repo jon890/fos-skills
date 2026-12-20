@@ -8,6 +8,8 @@
 //                    위치가 그대로라 가린 글에서 찾은 자리로 원문의 값을 읽을 수 있다
 //     pieces         가린 글을 `&&`, `||`, `;`, `|`, `&`, 줄바꿈으로 나눈 { join, start, end } 목록.
 //                    join 은 앞 연결자이고 첫 조각은 null 이다. 연산자 뒤 줄바꿈은 이어 쓰기라 나누지 않는다
+//     commandWords   조각 하나의 원문을 따옴표를 푼 낱말로 나누고, 앞의 대입과 셸 제어문(`if`, `do`, `(` 등), `env` 같은 감싸는 명령을 뺀다.
+//                    첫 낱말이 실제로 실행되는 명령이다. 변수와 명령 치환은 풀지 않고 글자 그대로 둔다
 //     hookCommand    stdin 의 hook JSON 에서 Bash 명령을 읽는다. 읽지 못한 입력이나 Bash 가 아닌 도구는 null 이다.
 //                    command 가 문자열이 아니면 빈 문자열이다. hook 은 null 이면 통과시킨다. 테스트는 text 로 입력을 넘긴다
 //     directRun      hook 파일을 node 로 바로 띄웠는가. 테스트가 import 할 때는 false 라 main 을 부르지 않는다
@@ -62,6 +64,24 @@ export function pieces(masked: string): Piece[] {
   }
   out.push({ join, start, end: masked.length })
   return out
+}
+
+const PREFIXES = new Set(['(', ')', '{', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', '!', 'time', 'env', 'command', 'exec'])
+
+export function commandWords(piece: string): string[] {
+  const words = (piece.match(/[()]|(?:[^\s()"'\\]|\\.|"(?:\\.|[^"\\])*"|'[^']*')+/g) ?? []).map((word) =>
+    word.replace(/'([^']*)'|"((?:\\.|[^"\\])*)"/g, (_, single, double) => single ?? double).replace(/\\(.)/g, '$1'),
+  )
+  while (words.length) {
+    if (/^[A-Za-z_]\w*=/.test(words[0])) {
+      words.shift()
+      continue
+    }
+    if (!PREFIXES.has(words[0])) break
+    words.shift()
+    while (words[0]?.startsWith('-')) words.shift()
+  }
+  return words
 }
 
 export function hookCommand(text?: string): string | null {

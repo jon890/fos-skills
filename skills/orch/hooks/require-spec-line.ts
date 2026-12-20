@@ -20,7 +20,7 @@
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
 // hooks.json 은 이 파일을 PATH 의 `node` 로 부른다. node 를 찾지 못하면 Claude Code 는 오류를 보이고 막지 않는다.
 
-import { directRun, hookCommand, mask, pieces, stripHeredocs } from './shell-text.ts'
+import { commandWords, directRun, hookCommand, mask, pieces, stripHeredocs } from './shell-text.ts'
 
 const WORKER_START = /\borchestration\s+worker-start\b/
 const SPEC_FLAG = /--spec(?:\s+|=)/g
@@ -57,22 +57,7 @@ function rawRetry(command: string): boolean {
   const masked = mask(text)
   return pieces(masked).some(({ start, end }) => {
     if (!masked.slice(start, end).trim()) return false
-    // 명령과 옵션의 리터럴 인용은 풀되 shell 확장이나 eval 은 실행하지 않는다.
-    const words = (text.slice(start, end).match(/[()]|(?:[^\s()"'\\]|\\.|"(?:\\.|[^"\\])*"|'[^']*')+/g) ?? []).map((word) =>
-      word.replace(/'([^']*)'|"((?:\\.|[^"\\])*)"/g, (_, single, double) => single ?? double).replace(/\\(.)/g, '$1'),
-    )
-    while (words.length) {
-      if (/^[A-Za-z_]\w*=/.test(words[0])) {
-        words.shift()
-        continue
-      }
-      if (['(', ')', 'if', 'then', 'elif', 'else', '!', 'time', 'env', 'command', 'exec'].includes(words[0])) {
-        words.shift()
-        while (words[0]?.startsWith('-')) words.shift()
-        continue
-      }
-      break
-    }
+    const words = commandWords(text.slice(start, end))
     const executable = words[0] ?? ''
     const orca = /(?:^|\/)orca(?:-dev|-ide)?$/.test(executable) || /^\$\{?ORCA(?:_CLI_COMMAND)?\}?$/.test(executable)
     const args = words.slice(1)
