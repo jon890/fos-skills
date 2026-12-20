@@ -114,7 +114,7 @@ function fillLine(line: string, values: SlotValues): string {
 }
 
 // 내용이 남지 않은 제목을 뺀다. 바꿔 쓴 항목만 있던 절이 빈 제목으로 남지 않게 하려는 것이다
-function withoutEmptyHeadings(lines: string[]): string[] {
+export function withoutEmptyHeadings(lines: string[]): string[] {
   const visible = outsideFences(lines)
   const depth = (index: number) => /^(#{1,6})\s/.exec(visible[index])?.[1].length ?? 0
   return lines.filter((_, index) => {

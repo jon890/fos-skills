@@ -301,7 +301,7 @@ export async function main(argv: string[], start: EntryStart = run, hopTo: Entry
     }
     const note = context.contextNote(filled, !stripped.full)
     if (note) err(note)
-    await refreshReference(dir, commands.beforeDashes(filled.args))
+    if (!resolved.command.readOnly(filled.args)) await refreshReference(dir, commands.beforeDashes(filled.args))
     const env = context.contextEnv(filled.sources)
     if (env) childEnv.ORCH_CONTEXT = env
     if (!resolved.command.passthrough) childEnv.ORCH_OUTPUT = stripped.full ? 'full' : 'short'

@@ -13,6 +13,7 @@ import { bundleRoot } from '../lib/bundle.ts'
 import { atomicWrite } from '../lib/fs.ts'
 import { CONDITIONAL_RULES, outsideFences, retiredRuleHint, ruleBodies, ruleIssues, ruleMarks, sameBody, type RuleBody } from '../lib/spec/common-rules.ts'
 import { pathOf, requireMigrated } from '../lib/paths.ts'
+import { VERIFY_COMMAND, verifyCandidates, verifyCommandOf } from './common-migrate.ts'
 import { withFileLock } from '../../../../modules/file-lock.ts'
 
 // 표지를 붙이기 전 틀의 항목(5de00c3f 이전). 지시서 YAML 전환(docs/features/spec-frontmatter/spec.md 의 REQ6)에서 새 형식 안내로 바뀐 항목이다.
@@ -95,6 +96,8 @@ function ruleHeadRows(text: string): Map<string, number[]> {
   return heads
 }
 
+export { verifyCandidates, verifyCommandOf }
+
 export function duplicateRuleHeads(text: string): { no: number; message: string }[] {
   return [...ruleHeadRows(text).entries()].filter(([, rows]) => rows.length > 1).map(([head, rows]) => ({ no: rows[0], message: `같은 머리 줄의 항목이 둘 이상 있다: ${rows.join(', ')}줄 (${head})` }))
 }
@@ -162,30 +165,12 @@ export function untaggedDrift(copy: string, template: string): string[] {
   ]
 }
 
-// 검증 줄(틀의 verify 표지 항목)의 명령. `검증 명령(` 바로 뒤의 백틱 묶음이다. 옛 사본은 다른 문장 뒤에 이어 쓰거나 백틱을 두 겹 쓰기도 한다.
-const VERIFY_COMMAND = /검증 명령\((`+)(.+?)(?<!`)\1(?!`)/
-
-// 검증 줄의 명령. 없으면 null 이다
-export function verifyCommandOf(line: string): string | null {
-  return VERIFY_COMMAND.exec(line)?.[2].trim() ?? null
-}
-
 // 검증 줄의 명령만 바꾼 줄. 명령 자리가 없으면 null 이다
 export function withVerifyCommand(line: string, command: string): string | null {
   const match = VERIFY_COMMAND.exec(line)
   if (!match) return null
   const ticks = command.includes('`') ? '``' : '`'
   return line.slice(0, match.index) + `검증 명령(${ticks}${command}${ticks}` + line.slice(match.index + match[0].length)
-}
-
-// 표지 없는 최상위 목록 줄 가운데 검증 명령이 든 줄의 줄 번호(0부터). 다른 표지 항목의 범위와 코드 예시는 제외한다.
-// sync-common 의 이행과 orch init --apply 가 같은 규칙으로 기존 검증 줄을 찾는다.
-export function verifyCandidates(text: string): number[] {
-  const lines = text.split(/\r\n|[\n\r\u2028\u2029]/)
-  const spans = [...ruleBodies(text).values()]
-  return outsideFences(lines).flatMap((line, index) =>
-    /^(?:[-*]|\d+\.)\s+/.test(line) && verifyCommandOf(line) !== null && !/<!--\s*orch-rule:/.test(line) && !spans.some((span) => index >= span.head && index < span.end) ? [index] : [],
-  )
 }
 
 export function syncCommon(copy: string, template: string, repo: string): { text: string; output: string[]; manual: boolean } {
