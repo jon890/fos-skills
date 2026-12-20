@@ -10,6 +10,7 @@
 | --- | --- | --- |
 | Dooray 메신저의 업무·위키 `dooray://` 마크다운 링크 | 링크로 렌더되지 않는다 | `https://<tenant>.dooray.com/...` 주소를 그대로 붙인다. `--mode messenger` 로 미리보고, 경고를 오류로 다룰 때는 `--strict` 를 준다 |
 | Dooray 메신저의 굵게, 제목, 표, 목록, 코드 블록 | 기호가 그대로 보인다 | 대신 쓸 형식과 확인 범위는 [`messenger-rendering.md`](messenger-rendering.md) 가 소유한다. `--mode messenger` 가 경고한다 |
+| Dooray 메신저의 `"member"` 제목 없는 멘션 링크 | 멘션으로 렌더되지 않고 깨진다 | `[@이름](dooray://<tenant>/members/<id> "member")` 꼴로 쓴다. `--mode messenger` 가 이 꼴을 실패로 막는다 |
 | 표 칸 안의 긴 글 | 칸이 옆으로 길어져 읽기 어렵다 | Dooray 업무와 위키, GitHub 에서는 `<br>` 로 줄을 나눈다. [표 칸 안의 줄바꿈](../../korean-check/references/writing-structure.md#표-칸-안의-줄바꿈) 기준을 따른다 |
 | 범위 표기의 `~` | 같은 단락의 물결표가 취소선으로 해석될 수 있음 | `부터`, `까지`, `-` 또는 `\~` 사용 |
 | quoted heredoc 안의 불필요한 escape | 역슬래시가 본문에 그대로 남음 | 본문 파일을 만들고 `--body-file`로 전달 |
