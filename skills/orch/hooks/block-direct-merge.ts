@@ -63,6 +63,12 @@ function bypassesQueue(dir: string, named: string | null): boolean {
   return origin.code === 0 && slugOf(origin.stdout) === named
 }
 
+// cd 의 옵션(-L, -P, -e, -@)과 `--` 를 건너뛴 첫 인자. `cd -` 의 `-` 는 옵션이 아니다
+function cdTarget(args: string[]): string | undefined {
+  const at = args.findIndex((word) => !/^-[LPe@]+$/.test(word))
+  return args[at] === '--' ? args[at + 1] : args[at]
+}
+
 export function mergesDirectly(command: string, cwd: string): boolean {
   const text = stripHeredocs(command)
   const masked = mask(text)
@@ -71,7 +77,7 @@ export function mergesDirectly(command: string, cwd: string): boolean {
     // 가린 글에서 주석은 공백이다. 조각 끝의 주석을 떼어 주석 속 --help 를 옵션으로 읽지 않는다
     const words = commandWords(text.slice(start, start + masked.slice(start, end).trimEnd().length))
     if (words[0] === 'cd') {
-      const target = words[1]
+      const target = cdTarget(words.slice(1))
       dir = !target || target === '-' || /[$`]/.test(target) ? cwd : resolvePath(dir, target)
       continue
     }

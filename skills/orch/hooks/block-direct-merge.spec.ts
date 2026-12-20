@@ -110,6 +110,16 @@ describe('block-direct-merge', () => {
     assert.equal((await verdict('cd "$REPO" && gh pr merge 12', plain)).decision, 'pass')
   })
 
+  test('cd 의 옵션과 -- 는 폴더로 읽지 않는다', async (t) => {
+    const orch = makeRepo(t)
+    const plain = makeRepo(t, false)
+    for (const cd of ['cd --', 'cd -P', 'cd -L --', 'cd -Pe']) {
+      assert.equal((await verdict(`${cd} ${orch} && gh pr merge 12`, orch)).decision, 'deny', cd)
+      assert.equal((await verdict(`${cd} ${orch} && gh pr merge 12`, plain)).decision, 'deny', cd)
+      assert.equal((await verdict(`${cd} ${plain} && gh pr merge 12`, orch)).decision, 'pass', cd)
+    }
+  })
+
   test('orch 저장소에 연결된 워크트리에서도 거부한다', async (t) => {
     const repo = makeRepo(t)
     const worktree = join(repo, 'worktrees', 'app', 'fix')
