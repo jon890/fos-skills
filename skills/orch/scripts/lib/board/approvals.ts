@@ -19,6 +19,10 @@ export const WORKER_LOOKUP_MS = 33_267
 export function approvalsFile(repo: string): string {
   return join(pathOf('state', approvalRoot(repo)), 'approvals.json')
 }
+// 승인 파일이 저장소 자신의 루트가 아니라 finish.board 가 가리키는 다른 루트에 있는지. 그러면 같은 보드를 쓰는 다른 저장소의 카드가 함께 들어 있다
+export function approvalsShared(repo: string): boolean {
+  return approvalsFile(repo) !== join(pathOf('state', repo), 'approvals.json')
+}
 function readAt(file: string): ApprovalFile {
   let source: string
   try {

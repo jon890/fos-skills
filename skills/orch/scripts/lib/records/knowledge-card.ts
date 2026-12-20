@@ -3,15 +3,13 @@
 // 겹치지 않게 knowledge-<저장소 구분 8자>-<묶음 키> 다. 묶음 키, 전송 ID, 미리보기 폴더, 진행 표시의 날짜 키는 바꾸지 않는다(받는 저장소와의 계약).
 // 카드 id 에서 묶음 키를 꺼내는 일은 core/knowledge-bundle-key.ts 의 bundleKeyFromCard 가 두 꼴 모두 읽는다.
 import { createHash } from 'node:crypto'
-import { join } from 'node:path'
 import { bundleKeyFromCard } from '../../core/knowledge-bundle-key.ts'
-import { approvalsFile } from '../board/approvals.ts'
+import { approvalsShared } from '../board/approvals.ts'
 import { mainCheckout } from '../git.ts'
-import { pathOf } from '../paths.ts'
 
 // 승인 파일이 저장소 자신의 루트에 있으면 null, 다른 루트에 있으면 저장소 구분 8자
 export function cardTag(repo: string): string | null {
-  if (approvalsFile(repo) === join(pathOf('state', repo), 'approvals.json')) return null
+  if (!approvalsShared(repo)) return null
   return createHash('sha256').update(mainCheckout(repo)).digest('hex').slice(0, 8)
 }
 

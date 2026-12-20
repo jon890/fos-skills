@@ -98,7 +98,7 @@ import { migrateLegacyHandoff, pruneMoves } from '../lib/cleanup/legacy-handoff.
 import { harvestKeep } from '../lib/records/knowledge-harvest.ts'
 import type { ExpiredCard } from '../lib/cleanup/folder-retention.ts'
 import type { Approval } from '../core/approvals.ts'
-import { readApprovals } from '../lib/board/approvals.ts'
+import { approvalsShared, readApprovals } from '../lib/board/approvals.ts'
 import { lookupOf } from './steps/prs.ts'
 import { queuedSpecPaths, unsuccessfulSpecPaths } from './steps/specs.ts'
 import { lsofOpenedBy, queueLogCandidates } from '../lib/queue/queue-logs.ts'
@@ -543,7 +543,12 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
       // 보드 파일이 없으면 지킬 항목이 없다. 있는데 읽지 못하면 미리보기를 모두 남긴다(만료 카드는 닫는다)
       const previewStatuses = isFile(board) ? statuses : new Map<unknown, unknown>()
       if (previewStatuses === null) err('미리보기는 남긴다: 보드를 읽지 못했다')
-      const result = previewCandidates(previews, entries, previewStatuses, previewKeep, { now: now * 1000, graceMs: PREVIEW_GRACE_MS, folderDays: args.folderDays })
+      const result = previewCandidates(previews, entries, previewStatuses, previewKeep, {
+        now: now * 1000,
+        graceMs: PREVIEW_GRACE_MS,
+        folderDays: args.folderDays,
+        sharedApprovals: approvalsShared(repo),
+      })
       for (const { rel, id } of result.live) err(`남긴다 ${join(basename(previews), rel)}: 보드 항목 ${id} 가 아직 끝나지 않았다`)
       found.push(...result.candidates.map(({ path }) => path))
       expired = result.expired
