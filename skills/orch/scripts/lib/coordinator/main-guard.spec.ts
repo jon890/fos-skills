@@ -3,7 +3,7 @@
 // 이 프로세스에서 불러 진입점이 고른 스크립트의 main 까지 돈다(tests/helpers/entry-start.ts 의 startScript).
 // 자식 프로세스로 우회를 넘기는 체인은 같은 프로세스 경계(withInProcessChild)로 부른다. 다른 pid 의 영수증 확인은 "자식 우회는 비밀값" 테스트가 본다.
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { after, beforeEach } from 'node:test'
@@ -503,6 +503,9 @@ it('깨진 최신 main_guard 표지가 같은 워크트리의 옛 소유 예외�
   launch('old')
   const file = join(pathOf('state', repo), 'launched-workers', 'newer.json')
   writeFileSync(file, JSON.stringify({ dispatch: 'newer', worktree: repo, run: 'other', main_guard: { version: 1 } }))
+  // 같은 초에 쓰면 수정 시각이 같아 dispatch id 순이 되므로, newer 가 더 최신임을 시각으로 못 박는다
+  const later = new Date(Date.now() + 3_600_000)
+  utimesSync(file, later, later)
   assert.equal(readLaunch(repo, 'newer')?.invalid_main_guard, true)
   assert.equal(guardWrite(repo, 'cleanup worktree', undefined, { worktree: repo }).code, 1)
   assert.equal(guardWrite(repo, 'worker send', undefined, { dispatch: 'newer' }).code, 1)
