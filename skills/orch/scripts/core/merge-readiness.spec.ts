@@ -532,6 +532,26 @@ test('믿는 봇이 지금 HEAD 뒤에 남긴 마지막 글이 한도 댓글일 
   // 한도 뒤에 다시 리뷰를 요청했으면 그 결과를 기다린다
   const request = { id: 'r', author: { __typename: 'User', login: 'me' }, body: '@codex review', createdAt: '2026-12-18T09:50:00Z' }
   assert.deepEqual(botQuotaLogins({ comments: [quota, request], reviews: [], timelineItems: timeline }, bots, HEAD), [])
+  // 한도 뒤에 그 봇을 리뷰어로 다시 지정했으면 요청 댓글처럼 그 결과를 기다린다
+  const assigned = [...timeline, { __typename: 'ReviewRequestedEvent', requestedReviewer: { __typename: 'Bot', login: 'Codex-Bot' } }]
+  assert.deepEqual(botQuotaLogins({ comments: [quota], reviews: [], timelineItems: assigned }, bots, HEAD), [])
+  // 지정했다가 해제했으면 요청이 남지 않아 한도 그대로다
+  const removed = [...assigned, { __typename: 'ReviewRequestRemovedEvent', requestedReviewer: { __typename: 'Bot', login: 'codex-bot' } }]
+  assert.deepEqual(botQuotaLogins({ comments: [quota], reviews: [], timelineItems: removed }, bots, HEAD), ['codex-bot'])
+  // 한도 댓글보다 앞선 지정은 그 한도의 재요청이 아니다
+  const before = [
+    { __typename: 'PullRequestCommit', commit: { oid: HEAD } },
+    { __typename: 'ReviewRequestedEvent', requestedReviewer: { __typename: 'Bot', login: 'codex-bot' } },
+    ...timeline.slice(1),
+  ]
+  assert.deepEqual(botQuotaLogins({ comments: [quota], reviews: [], timelineItems: before }, bots, HEAD), ['codex-bot'])
+  // 다른 봇이나 사람을 지정한 것은 이 봇의 재요청이 아니다
+  const others = [
+    ...timeline,
+    { __typename: 'ReviewRequestedEvent', requestedReviewer: { __typename: 'Bot', login: 'other-bot' } },
+    { __typename: 'ReviewRequestedEvent', requestedReviewer: { __typename: 'User' } },
+  ]
+  assert.deepEqual(botQuotaLogins({ comments: [quota], reviews: [], timelineItems: others }, bots, HEAD), ['codex-bot'])
   // 한도 댓글이 지금 HEAD 보다 앞이면(그 뒤 새 커밋을 push 했으면) 보지 않는다
   const pushed = [
     { __typename: 'IssueComment', id: 'q' },

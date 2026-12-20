@@ -20,6 +20,8 @@ import { integrationCandidates, integrationNeeds, integrationProblems } from './
 import type { IntegrationRule } from './integration-evidence.ts'
 import { reviewCheckPassed } from './review-checks.ts'
 import { prIssueProblems } from './issue-text.ts'
+import { botReviewAssigned, timelineCommit } from './review-timeline.ts'
+import type { TimelineItem } from './review-timeline.ts'
 
 // 조건의 종류. 호출부는 이 값으로 only, skip 을 고르고 머지 큐는 이유의 종류로 보류 방식을 고른다
 export type ConditionKind = 'draft' | 'ci' | 'attempted' | 'threads' | 'conflict' | 'review' | 'evidence' | 'migration' | 'private' | 'plan' | 'issue' | 'public'
@@ -183,19 +185,12 @@ export const REVIEW_QUOTA_PHRASES: readonly (string | RegExp)[] = [
 ]
 
 type QuotaActor = { __typename: string; login: string } | null
-type QuotaTimelineItem = { __typename: string; id?: string; commit?: { oid: string }; afterCommit?: { oid: string } | null }
 type QuotaNodes = {
   comments: { id?: string; author: QuotaActor; body: string; createdAt: string }[]
   reviews: { author: QuotaActor; body: string; submittedAt: string | null }[]
-  timelineItems?: QuotaTimelineItem[]
+  timelineItems?: TimelineItem[]
 }
 type QuotaBot = { login: string; receiptMarker?: string; requestComment?: string }
-
-function quotaTimelineCommit(item: QuotaTimelineItem): string | undefined {
-  if (item.__typename === 'PullRequestCommit') return item.commit?.oid
-  if (item.__typename === 'HeadRefForcePushedEvent') return item.afterCommit?.oid
-  return undefined
-}
 
 // 리뷰 요청 댓글인가. orch 가 단 요청(머리 줄 표지)이나 설정의 request_comment 로 시작하는 사람 댓글이다
 function reviewRequest(body: string, bot: QuotaBot): boolean {
@@ -207,10 +202,10 @@ function reviewRequest(body: string, bot: QuotaBot): boolean {
 // 아래를 모두 채울 때만 한도로 본다(봇 login 비교는 lib/review/review-bot.ts 의 fromBot 과 같다).
 //   - 그 봇의 마지막 글(댓글과 리뷰)이 영수증 표지 없는 댓글이고 한도 문구(REVIEW_QUOTA_PHRASES)를 담았다. 지적을 쓴 리뷰가 문구를 인용해도 한도로 보지 않는다
 //   - 그 댓글이 PR 타임라인에서 지금 HEAD 커밋 뒤에 있다. 타임라인에서 HEAD 를 찾지 못하면 한도로 보지 않는다
-//   - 그 댓글 뒤에 다시 단 리뷰 요청 댓글이 없다. 있으면 그 요청의 결과를 기다린다
+//   - 그 댓글 뒤에 다시 요청하지 않았다. 리뷰 요청 댓글을 달았거나 타임라인에서 그 봇을 리뷰어로 다시 지정했으면 그 요청의 결과를 기다린다
 export function botQuotaLogins(data: QuotaNodes, bots: readonly QuotaBot[], head: string): string[] {
   const timeline = data.timelineItems ?? []
-  const headAt = timeline.findLastIndex((item) => quotaTimelineCommit(item) === head)
+  const headAt = timeline.findLastIndex((item) => timelineCommit(item) === head)
   if (headAt < 0) return []
   const sinceHead = new Set(timeline.slice(headAt + 1).flatMap((item) => (item.__typename === 'IssueComment' && item.id ? [item.id] : [])))
   return bots.flatMap((bot) => {
@@ -224,7 +219,10 @@ export function botQuotaLogins(data: QuotaNodes, bots: readonly QuotaBot[], head
     if (bot.receiptMarker && last.body.split(/\r?\n/).some((line) => line.trim() === bot.receiptMarker)) return []
     if (!reviewQuotaHit(last.body)) return []
     const requestedAfter = data.comments.some((comment) => comment.author?.__typename !== 'Bot' && Date.parse(comment.createdAt) > Date.parse(last.at) && reviewRequest(comment.body, bot))
-    return requestedAfter ? [] : [bot.login]
+    // 리뷰어 지정은 댓글이 아니라 타임라인 사건이라 한도 댓글의 타임라인 자리 뒤에서 찾는다
+    const quotaAt = timeline.findLastIndex((item) => item.__typename === 'IssueComment' && item.id === last.id)
+    const assignedAfter = botReviewAssigned(timeline.slice(quotaAt + 1), bot.login)
+    return requestedAfter || assignedAfter ? [] : [bot.login]
   })
 }
 
