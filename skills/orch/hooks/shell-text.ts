@@ -68,6 +68,12 @@ export function pieces(masked: string): Piece[] {
 
 const PREFIXES = new Set(['(', ')', '{', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', '!', 'time', 'env', 'command', 'exec'])
 
+// 감싸는 명령의 옵션 가운데 다음 낱말을 값으로 받는 것. 값을 실행 명령으로 읽지 않게 함께 뺀다
+const PREFIX_VALUE_FLAGS: Record<string, readonly string[]> = {
+  env: ['-u', '--unset', '-C', '--chdir', '-S', '--split-string'],
+  exec: ['-a'],
+}
+
 export function commandWords(piece: string): string[] {
   const words = (piece.match(/[()]|(?:[^\s()"'\\]|\\.|"(?:\\.|[^"\\])*"|'[^']*')+/g) ?? []).map((word) =>
     word.replace(/'([^']*)'|"((?:\\.|[^"\\])*)"/g, (_, single, double) => single ?? double).replace(/\\(.)/g, '$1'),
@@ -78,8 +84,8 @@ export function commandWords(piece: string): string[] {
       continue
     }
     if (!PREFIXES.has(words[0])) break
-    words.shift()
-    while (words[0]?.startsWith('-')) words.shift()
+    const valued = PREFIX_VALUE_FLAGS[words.shift() ?? ''] ?? []
+    while (words[0]?.startsWith('-')) words.splice(0, valued.includes(words[0]) ? 2 : 1)
   }
   return words
 }
