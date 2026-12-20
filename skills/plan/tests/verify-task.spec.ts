@@ -647,7 +647,8 @@ test('set -e 없이 마지막 줄이 정리 명령이면 앞 검증 실패가 �
   // set -e 가 있거나, 정리를 trap 으로 두거나, && 로 앞 명령에 이으면 종료 코드가 가려지지 않는다
   assert.equal(warn('set -euo pipefail\npytest\nrm -rf out').length, 0)
   assert.equal(warn("trap 'rm -rf out' EXIT\npytest\ngrep -q ok out.txt").length, 0)
-  assert.equal(warn('pytest\ngrep -q ok out.txt && rm -rf out').length, 0)
+  assert.equal(warn('pytest && rm -rf out').length, 0, '같은 줄에서 && 로 이은 정리는 그 줄의 검증 실패를 지킨다')
+  assert.equal(warn('pytest\ngrep -q ok out.txt && rm -rf out').length, 1, '앞 줄 pytest 의 실패는 && 뒤의 정리가 덮는다')
   assert.equal(warn('pytest\nrm -rf out && true').length, 1, '정리가 줄의 첫 명령이면 앞 줄의 실패를 덮는다')
 })
 

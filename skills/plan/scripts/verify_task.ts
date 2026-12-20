@@ -1044,10 +1044,11 @@ export function exitCodeMasking(path: string, body: string): string[] {
   if (loop) out.push(`${path} — set -e 없이 반복문을 쓰면 마지막 반복의 종료 코드만 남아 앞 반복의 실패가 묻힌다. 블록 첫 줄에 set -euo pipefail 을 둔다: ${loop}`)
   const last = lines.at(-1)
   if (last) {
-    // 마지막 줄을 `;` 와 `||` 로 나눈 조각 중 처음 나온 정리 명령 앞에 검증이 있으면(앞 줄이든 같은 줄이든) 종료 코드가 덮인다
+    // 마지막 줄의 마지막 명령이 종료 코드를 정한다. `검증 && 정리` 는 그 줄의 검증 실패를 지키지만, 앞 줄의 검증과 `;` 나 `||` 앞의 검증 실패는 덮는다
     const segments = last.split(/;|\|\|/).map((segment) => pyStrip(segment))
-    const cleanupAt = segments.findIndex((segment) => CLEANUP.test(segment))
+    const hasCleanup = (segment: string) => segment.split('&&').some((part) => CLEANUP.test(pyStrip(part)))
     const isCheck = (line: string) => !NOT_A_CHECK.test(line) && !CLEANUP.test(line)
+    const cleanupAt = segments.findIndex(hasCleanup)
     if (cleanupAt >= 0 && (lines.slice(0, -1).some(isCheck) || segments.slice(0, cleanupAt).some(isCheck))) {
       out.push(`${path} — set -e 없이 마지막 줄이 정리 명령이라 앞 검증이 실패해도 블록의 종료 코드가 0 이 된다. 블록 첫 줄에 set -euo pipefail 을 두고 정리는 trap '...' EXIT 로 둔다: ${last}`)
     }
