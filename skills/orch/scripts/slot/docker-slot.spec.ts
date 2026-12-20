@@ -99,6 +99,7 @@ describe('docker-gate: 빌드를 시작하기 전에 공유 Docker VM 의 여유
       '/opt/homebrew/bin/docker --context c buildx build -t x .',
       '/x/cli-plugins/docker-buildx buildx build .',
       'docker buildx bake',
+      'docker --context c buildx --builder b bake',
       '/x/cli-plugins/docker-buildx bake --file - --progress rawjson',
       'docker --context c compose --project-name p build',
       '/x/docker-compose compose -f a.yml build api',
@@ -149,6 +150,17 @@ describe('orch slot docker: 이미지 빌드를 머신 전체에서 하나씩 �
     assert.equal(r.slots[0].env.MEM_GATE, join(import.meta.dirname, 'docker-gate.ts'))
     // 무거운 검사 안에서 불려도 빌드 자리를 건너뛰지 않는다
     assert.equal(r.slots[0].env.HEAVY_SLOT_HELD, undefined)
+  })
+
+  test('bake 처럼 라벨을 붙이지 않는 빌드 명령도 지정한 데몬의 여유를 확인한다', async () => {
+    const r = await slot(['--', 'docker', '--context', 'other', 'buildx', 'bake'])
+    assert.deepEqual(JSON.parse(r.slots[0].env.ORCH_DOCKER_GATE ?? '').globals, ['--context', 'other'])
+  })
+
+  test('모르는 docker 전역 옵션이 있으면 다른 데몬을 확인하지 않고 2 로 끝난다', async () => {
+    const r = await slot(['--', 'docker', '--weird', 'other', 'build', '.'])
+    assert.deepEqual([r.code, r.slots], [2, []])
+    assert.match(r.stderr, /모르는 docker 전역 옵션/)
   })
 
   test('이미 빌드 자리를 쥔 명령 안에서 다시 부르면 자기 자리를 기다리지 않고 바로 실행한다', async () => {

@@ -14,7 +14,7 @@
 // 종료: 0 통과, 124 시간 초과, 1 설정이나 VM 을 읽지 못함. 0 이 아니면 heavy-slot 이 빌드를 시작하지 않는다
 
 import { basename } from 'node:path'
-import { parseCommand } from '../lib/launch/docker-wrapper.ts'
+import { globalCount } from '../lib/launch/docker-wrapper.ts'
 import { NO_LIMIT_MS, run } from '../lib/proc.ts'
 
 export type GateSettings = { minDiskGb: number; minMemGb: number; waitSec: number; globals: string[] }
@@ -26,11 +26,13 @@ const GIB_KB = 1024 * 1024
 // 값을 따로 받는 docker compose 전역 옵션
 const COMPOSE_VALUE_OPTIONS = new Set(['-f', '--file', '-p', '--project-name', '--profile', '--env-file', '--project-directory', '--ansi', '--parallel', '--progress'])
 
-// compose 뒤 인자에서 전역 옵션을 건너뛴 첫 하위 명령
-function composeVerb(args: string[]): string | undefined {
+const BUILDX_VALUE_OPTIONS = new Set(['--builder'])
+
+// 플러그인 이름 뒤 인자에서 옵션을 건너뛴 첫 하위 명령
+function verb(args: string[], valueOptions: Set<string>): string {
   let i = 0
-  while (args[i]?.startsWith('-')) i += COMPOSE_VALUE_OPTIONS.has(args[i]) ? 2 : 1
-  return args[i]
+  while (args[i]?.startsWith('-')) i += valueOptions.has(args[i]) ? 2 : 1
+  return args[i] ?? ''
 }
 
 // 프로세스의 명령줄이 이미지 빌드인지. 셸이나 node 가 감싼 명령줄(차례를 기다리는 docker-slot 등)은 실행 파일 이름이 달라 빠진다
@@ -41,10 +43,12 @@ export function isBuild(commandLine: string): boolean {
   const plugin = name === 'docker-buildx' ? 'buildx' : name === 'docker-compose' ? 'compose' : null
   if (plugin === null && name !== 'docker') return false
   const args = plugin !== null && rest[0] !== plugin ? [plugin, ...rest] : rest
-  if (args[0] === 'buildx' && args[1] === 'bake') return true
-  const command = parseCommand(args)
-  if (command?.kind === 'compose') return composeVerb(args.slice(command.at)) === 'build'
-  return command?.kind === 'build' || command?.kind === 'buildx'
+  const count = globalCount(args)
+  if (count === null) return false
+  const [sub, ...tail] = args.slice(count)
+  if (sub === 'buildx') return ['build', 'b', 'bake'].includes(verb(tail, BUILDX_VALUE_OPTIONS))
+  if (sub === 'compose') return verb(tail, COMPOSE_VALUE_OPTIONS) === 'build'
+  return sub === 'build'
 }
 
 // 돌고 있는 빌드 하나의 pid. 없으면 null 이다

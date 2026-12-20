@@ -17,7 +17,7 @@
 // 종료: 명령의 종료 코드, 2 인자 오류, 124 여유나 다른 빌드를 기다리다 시간 초과, 1 VM 을 읽지 못함. 그 밖은 heavy-slot.ts 머리 주석과 같다
 
 import { basename, join } from 'node:path'
-import { parseCommand } from '../lib/launch/docker-wrapper.ts'
+import { globalCount } from '../lib/launch/docker-wrapper.ts'
 import { machineDir } from '../lib/machine/machine.ts'
 import { execCommand } from '../lib/proc.ts'
 import type { GateSettings } from './docker-gate.ts'
@@ -41,7 +41,12 @@ export function parse(argv: string[]): { settings: GateSettings; command: string
   }
   const command = argv.slice(i + 1)
   if (command.length === 0) throw new Usage('-- 뒤에 명령이 필요하다')
-  if (basename(command[0]) === 'docker') settings.globals = command.slice(1, 1 + (parseCommand(command.slice(1))?.globals ?? 0))
+  if (basename(command[0]) === 'docker') {
+    const count = globalCount(command.slice(1))
+    // 옵션을 빼고 확인하면 빌드할 곳과 다른 데몬의 여유를 볼 수 있다
+    if (count === null) throw new Usage('모르는 docker 전역 옵션이 있어 어느 데몬에서 빌드할지 알 수 없다')
+    settings.globals = command.slice(1, 1 + count)
+  }
   return { settings, command }
 }
 
