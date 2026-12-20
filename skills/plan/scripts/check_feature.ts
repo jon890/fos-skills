@@ -49,7 +49,7 @@
 //
 // 옵션은 argparse 처럼 긴 옵션의 고유한 접두(--dra)와 `--옵션=값` 을 받는다. 모르는 옵션은 사용법 오류(2)다.
 
-import { isAbsolutePath, pyre, isRelativeTo, lstripPy, pathParent, posixJoin, pyPath, pyResolve } from './pylike.ts'
+import { isAbsolutePath, pyre, PyRegExp, isRelativeTo, lstripPy, pathParent, posixJoin, pyPath, pyResolve } from './pylike.ts'
 import { existsSync, statSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { capture, isExpected, isMain, readTextFile as readText, ValueError, write } from './io.ts'
@@ -549,6 +549,11 @@ function lineScope(root: string, base: string, doc: Doc, demoted: string[]): Lin
   return { changed, demoted, baseText }
 }
 
+// 인수 검증 계획과 remote-verification.md 가 같이 쓰는 허용 값이다. 양식(templates/verification-plan.md)의 주석이 이 값을 옮겨 적고, 테스트가 둘을 대조한다
+export const VERIFICATION_TIMINGS = ['PR 전', 'PR 뒤']
+export const PREREQUISITE_STARTS = ['없음', 'push', '머지', '배포']
+const PREREQUISITE_START = new PyRegExp(`^(?:${PREREQUISITE_STARTS.join('|')})(?:\\s|$|[(:])`)
+
 // worker 가 할 수 없는 실행 환경을 가리키는 낱말이다. 실행 환경 칸에 있으면 담당은 코디네이터여야 한다.
 // 원본은 templates/verification-plan.md 의 주석이다. 둘을 함께 고친다
 const WORKER_IMPOSSIBLE = ['Orca', 'worker 띄우', 'worker 를 띄', 'worker 를 시작', '워커 띄', '코디네이터 세션']
@@ -597,8 +602,8 @@ export function checkVerification(text: string, assigned: Set<string>): string[]
     const actualEnvironment = workerEnvironment(environment).toLowerCase()
     const blocked = WORKER_IMPOSSIBLE.find((word) => actualEnvironment.includes(word.toLowerCase()))
     if (owner === 'worker' && blocked) problems.push(`${rid}: 실행 환경에 \`${blocked}\` 가 있어 worker 가 할 수 없는 검증이다. 실행 담당을 코디네이터로 적는다`)
-    if (timing !== 'PR 전' && timing !== 'PR 뒤') problems.push(`${rid}: 인수 검증 시점은 PR 전 또는 PR 뒤다`)
-    if (!pyre(/^(없음|push|머지|배포)(?:\s|$|[(:])/).test(prerequisite)) problems.push(`${rid}: 선행 조건은 없음, push, 머지, 배포 중 하나로 시작한다`)
+    if (!VERIFICATION_TIMINGS.includes(timing)) problems.push(`${rid}: 인수 검증 시점은 ${VERIFICATION_TIMINGS.join(' 또는 ')}다`)
+    if (!PREREQUISITE_START.test(prerequisite)) problems.push(`${rid}: 선행 조건은 ${PREREQUISITE_STARTS.join(', ')} 중 하나로 시작한다`)
     if (timing === 'PR 전' && (prerequisite.startsWith('머지') || prerequisite.startsWith('배포'))) problems.push(`${rid}: 머지·배포가 필요한 검증은 PR 뒤다`)
   }
   const uncovered = [...assigned].filter((id) => !covered.has(id))

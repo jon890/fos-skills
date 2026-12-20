@@ -63,7 +63,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { posix } from 'node:path'
 import { capture, isExpected, isMain, readTextFile, spawnSync, ValueError, write } from './io.ts'
 import { type Spec, parseCli, UsageError } from './cli.ts'
-import { run as checkFeature } from './check_feature.ts'
+import { run as checkFeature, PREREQUISITE_STARTS, VERIFICATION_TIMINGS } from './check_feature.ts'
 import * as overlayValues from './overlay_values.ts'
 import { type Estimate, type Kind as SizeKind, excludedByDefault, fileLines, lineLimitFinding, topFileContributors } from './pr_size.ts'
 import { resolveTargets, subprojects } from './overlay_paths.ts'
@@ -958,8 +958,9 @@ function checkRemoteCommands(path: string, commands: Command[], warnings: string
 
 const REMOTE_VERIFICATION_FILE = 'remote-verification.md'
 const REMOTE_COLUMNS = ['선행 조건', '시점', '실행 위치', '명령', '기대값']
-const REMOTE_PREREQUISITES = ['없음', 'push', '머지', '배포']
-const REMOTE_TIMINGS = ['PR 전', 'PR 뒤']
+// 허용 값은 인수 검증 계획과 같은 원본(check_feature.ts)에서 읽는다
+const REMOTE_PREREQUISITES = PREREQUISITE_STARTS
+const REMOTE_TIMINGS = VERIFICATION_TIMINGS
 
 // 첫 마크다운 표의 [줄 번호, 칸 목록] 을 머리 행부터 낸다. 구분 행은 뺀다
 function tableRows(text: string): [number, string[]][] {
@@ -1023,7 +1024,6 @@ function checkRemoteVerification(path: string, out: string[], warnings: string[]
   }
 }
 
-const stripBackticks = (text: string) => text.replace(/^`+|`+$/g, '')
 // 검증 블록의 종료 코드는 마지막 명령이 정한다. set -e 가 없으면 아래 둘은 앞 검증이 실패해도 블록이 0 으로 끝난다.
 // - 마지막 줄이 정리 명령(rm, git clean, docker rm 등)이다. 같은 줄에서 `&&` 로 앞 명령에 이은 정리는 앞이 실패하면 돌지 않아 괜찮다.
 // - 반복문(for, while, until)이 있다. 반복문의 종료 코드는 마지막 반복의 것이다.
@@ -1049,6 +1049,8 @@ export function exitCodeMasking(path: string, body: string): string[] {
   }
   return out
 }
+
+const stripBackticks = (text: string) => text.replace(/^`+|`+$/g, '')
 
 // Python 테스트 파일의 이름이 모듈 이름이 될 수 없으면 true 다. `test-foo.py` 가 그 예다
 export const pythonModuleNameProblem = (rel: string) => rel.endsWith('.py') && !isGlob(rel) && isTest(rel) && !/^[\p{L}_][\p{L}\p{N}_]*$/u.test(pathStem(rel))
@@ -1754,8 +1756,8 @@ export function checkPhasePrompt(
 
   for (const { language, body } of codeBlocks(validation)) {
     if (!SHELL.has(language)) continue
-    const pipefail = pyre(/set\s+-[A-Za-z]*o\s+pipefail/).test(body)
     warnings.push(...exitCodeMasking(path, body))
+    const pipefail = pyre(/set\s+-[A-Za-z]*o\s+pipefail/).test(body)
     for (const line of pySplitLines(body)) {
       if (pyre(/\|\|\s*(?:true|:|exit\s+0)(?:\s|;|$)/).test(line) && runs(line.split('||')[0])) out.push(`${path} — 테스트 실패를 무시하는 명령: ${pyStrip(line)}`)
       const pipes = line.split(/(?<!\|)\|(?!\|)/)
