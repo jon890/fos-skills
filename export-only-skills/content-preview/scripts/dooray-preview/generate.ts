@@ -29,7 +29,7 @@
 // task 와 comment 는 그 모드의 업무 링크 검사도 하고, messenger 는 본문 표기만 본다. 검사를 끄는 옵션은 없다.
 // 종료 코드:
 //   0  성공
-//   1  표기 검사 위반, 본문 오류, 업무 링크 오류, 또는 messenger 의 --strict 경고.
+//   1  표기 검사 위반, 본문 오류, 업무 링크 오류, messenger 의 "member" 제목 없는 멘션, 또는 messenger 의 --strict 경고.
 //      표기 검사에 걸리면 걸린 줄을 stderr 에 내고 HTML 을 만들지 않는다
 //   2  사용법 오류, 또는 표기 검사기가 돌지 못함. 검사기가 돌지 못하면 stderr 에 이유를 알리고 HTML 을 만들지 않는다
 //
@@ -67,6 +67,8 @@ const MENTION_FULL = new RegExp(`^(?:${MENTION})$`, 'u')
 const INLINE_CODE_FULL = new RegExp(`^(?:${INLINE_CODE})$`, 'u')
 const HTTPS_LINK_FULL = new RegExp(`^(?:${HTTPS_LINK})$`, 'u')
 const INLINE_CODE_ALL = new RegExp(INLINE_CODE, 'gu')
+const ANY_LINK_ALL = /\[[^\]\n]*\]\([^\n)]*\)/gu
+const MEMBER_URL = new RegExp(`dooray://[^${SP})>]*/members/`, 'iu')
 
 // 메신저가 기호 그대로 보이는 형식이다. 사용자 실측(2026-11-02), references/messenger-rendering.md 가 소유한다.
 const CODE_FENCE_SOURCE = `${LINE_START}[ \\t]*(\`{3,}|~{3,})[^\\n]*\\n.*?${LINE_START}[ \\t]*\\1[ \\t]*${LINE_END}|${LINE_START}[ \\t]*(?:\`{3,}|~{3,})`
@@ -94,6 +96,20 @@ export function unrenderedWarning(names: string[]): string {
     `경고: Dooray 메신저는 ${names.join(', ')} 형식을 렌더하지 않아 기호가 그대로 보입니다. ` +
     '항목은 "1." 같은 평문 번호와 빈 줄로 나누고, 표는 "항목: 값" 처럼 한 줄씩 쓰세요. ' +
     '강조와 제목은 평문으로, 코드는 인라인 코드로 쓰세요.'
+  )
+}
+
+// 사람 멘션 링크 중 "member" 제목이 없어 메신저에서 깨지는 꼴을 찾는다. 코드 안의 예시는 뺀다.
+// 제목이 없거나 다른 제목이면 멘션으로 렌더되지 않는다. 제목 없는 꼴로 보낸 메시지가 실제로 깨졌다(2026-12-17).
+export function brokenMentions(md: string): string[] {
+  const text = md.replace(CODE_FENCE_ALL, '').replace(INLINE_CODE_ALL, '')
+  return [...text.matchAll(ANY_LINK_ALL)].map((match) => match[0]).filter((token) => MEMBER_URL.test(token) && !MENTION_FULL.test(token))
+}
+
+export function brokenMentionError(tokens: string[]): string {
+  return (
+    `오류: Dooray 메신저의 멘션 링크에 "member" 제목이 없어 멘션으로 렌더되지 않고 깨집니다: ${tokens.join(' ')}\n` +
+    '`[@이름](dooray://<tenant>/members/<id> "member")` 꼴로 제목을 붙여 다시 쓰세요. 미리보기를 만들지 않습니다.\n'
   )
 }
 
@@ -193,6 +209,14 @@ export function main(argv: string[]): number {
   const styleMode = mode === 'comment' || mode === 'messenger' ? mode : 'task'
   const gated = gatePreviewBody(md, styleMode)
   if (gated.code !== 0) return gated.code
+
+  if (mode === 'messenger') {
+    const broken = brokenMentions(md)
+    if (broken.length) {
+      write(2, brokenMentionError(broken))
+      return 1
+    }
+  }
 
   let warnings: string[] = []
   if (mode === 'messenger') {

@@ -130,14 +130,50 @@ describe('dooray-preview 메신저', () => {
   }
 
   const member = 'dooray://example/members/example'
-  for (const body of [member, `[@example](<${member}>)`, `[@example]( ${member})`]) {
-    test(`멤버 주소 꼴은 경고하지 않는다: ${body}`, () => {
-      const done = messenger(body, true)
-      assert.equal(done.code, 0)
-      assert.equal(done.stderr, '')
-      assert.equal(parsePreview(done.html).alerts, 0)
-    })
+  test('링크 문법이 아닌 멤버 주소는 경고하지 않는다', () => {
+    const done = messenger(member, true)
+    assert.equal(done.code, 0)
+    assert.equal(done.stderr, '')
+    assert.equal(parsePreview(done.html).alerts, 0)
+  })
+
+  for (const body of [
+    `[@example](${member})`,
+    `[@example](<${member}>)`,
+    `[@example]( ${member})`,
+    `[@example](${member} "other")`,
+    `[@example](${member} "Member")`,
+    `앞 글 [@a](dooray://x/members/a "member") 뒤 [@b](dooray://x/members/b)`,
+    `[@example](DOORAY://example/MEMBERS/example)`,
+  ]) {
+    for (const strict of [false, true]) {
+      test(`member 제목 없는 멘션 링크는 실패로 막고 HTML 을 만들지 않는다 (strict=${strict}): ${body}`, () => {
+        const done = messenger(body, strict)
+        assert.equal(done.code, 1)
+        assert.equal(done.html, '')
+        assert.ok(done.stderr.includes('"member" 제목이 없어'))
+      })
+    }
   }
+
+  test('인라인 코드 안의 제목 없는 멘션 예시는 막지 않고 경고도 없다', () => {
+    const done = messenger('`[@example](dooray://example/members/example)`', true)
+    assert.equal(done.code, 0)
+    assert.equal(done.stderr, '')
+  })
+
+  test('코드 블록 안의 제목 없는 멘션 예시는 멘션 오류로 막지 않는다', () => {
+    const done = messenger('```\n[@example](dooray://example/members/example)\n```')
+    assert.equal(done.code, 0)
+    assert.ok(!done.stderr.includes('"member" 제목이 없어'))
+  })
+
+  test('task 와 comment 모드는 제목 없는 멘션을 막지 않는다', () => {
+    for (const mode of ['task', 'comment']) {
+      const done = generate(COMMAND, ['--mode', mode, '--title', 'example', '--md-file', '-'], { input: `[@example](${member})` })
+      assert.ok(!done.stderr.includes('"member" 제목이 없어'))
+    }
+  })
 
   test('HTML 은 글자로 두고 주소 속성은 이스케이프한다', () => {
     const done = messenger('<img src=x onerror=alert(1)> </script>\nhttps://example.com/?a=1&b=2')
