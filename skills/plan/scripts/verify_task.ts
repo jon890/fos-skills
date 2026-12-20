@@ -1037,8 +1037,9 @@ const NOT_A_CHECK = /^(?:set|trap|cd|export|mkdir|cp|mv|source|\.|echo|printf|tr
 const isCheckCommand = (line: string) => line !== '' && !line.startsWith('#') && !NOT_A_CHECK.test(line) && !CLEANUP.test(line)
 
 // 반복문 시작 줄에서 짝이 되는 done 까지의 명령 중 검증이 있는지 본다. 한 줄로 쓴 반복문도 같다
-function loopHasCheck(lines: string[], start: number): boolean {
+function loopScan(lines: string[], start: number): { hasCheck: boolean; end: number } {
   let depth = 0
+  let end = start
   const commands: string[] = []
   for (let i = start; i < lines.length; i++) {
     for (const piece of lines[i].split(/;|&&|\|\|/)) {
@@ -1055,9 +1056,10 @@ function loopHasCheck(lines: string[], start: number): boolean {
       if (/^(?:then|else|fi|elif)(?:[ \t]|$)/.test(command)) continue
       commands.push(command)
     }
+    end = i
     if (depth <= 0) break
   }
-  return commands.some(isCheckCommand)
+  return { hasCheck: commands.some(isCheckCommand), end }
 }
 
 export function exitCodeMasking(path: string, body: string): string[] {
@@ -1066,8 +1068,12 @@ export function exitCodeMasking(path: string, body: string): string[] {
     .map((line) => pyStrip(line))
     .filter((line) => line && !line.startsWith('#'))
   const out: string[] = []
-  // 준비 명령(mkdir, cp 등)만 담은 반복문은 실패가 묻혀도 잃을 검증이 없으므로 경고하지 않는다
-  const loop = lines.find((line, i) => LOOP_LINE.test(line) && loopHasCheck(lines, i))
+  // 준비 명령(mkdir, cp 등)만 담은 반복문은 실패가 묻혀도 잃을 검증이 없다. 다만 앞 검증이 있고 반복문이 블록의 끝이면 반복문의 종료 코드가 그 검증의 실패를 덮는다
+  const loop = lines.find((line, i) => {
+    if (!LOOP_LINE.test(line)) return false
+    const scan = loopScan(lines, i)
+    return scan.hasCheck || (lines.slice(0, i).some(isCheckCommand) && !lines.slice(scan.end + 1).some(isCheckCommand))
+  })
   if (loop) out.push(`${path} — set -e 없이 반복문을 쓰면 마지막 반복의 종료 코드만 남아 앞 반복의 실패가 묻힌다. 블록 첫 줄에 set -euo pipefail 을 둔다: ${loop}`)
   const last = lines.at(-1)
   if (last) {

@@ -671,6 +671,7 @@ test('준비 명령만 담은 반복문 뒤에 검증이 오면 반복문 경고
   const warn = (command: string) => inspect('### 1. `tests/test_app.py`', command, entries).warnings.filter((line) => line.includes('반복문'))
   assert.equal(warn('for d in a b; do mkdir -p "$d"; done\npytest').length, 0, '한 줄 반복문')
   assert.equal(warn('for d in a b; do\n  mkdir -p "$d"\ndone\npytest').length, 0, '여러 줄 반복문')
+  assert.equal(warn('pytest\nfor d in a b; do mkdir -p "$d"; done').length, 1, '검증 뒤에 오는 준비 반복문은 앞 검증의 실패를 덮는다')
   assert.equal(warn('for d in a b; do grep -q ok "$d.txt"; done\npytest').length, 1, '검증을 담은 한 줄 반복문은 뒤에 pytest 가 와도 경고한다')
   assert.equal(warn('for d in a b; do\n  grep -q ok "$d.txt"\ndone\npytest').length, 1, '검증을 담은 여러 줄 반복문도 같다')
 })
