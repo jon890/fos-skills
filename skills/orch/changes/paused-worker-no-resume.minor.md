@@ -1,3 +1,0 @@
-- `orch worker pause --dispatch <id> --reason <이유>` 로 worker 를 일시 중지하고 `orch worker unpause` 로 풀어요. 다른 메시지를 보내도 풀리지 않아요.
-- 일시 중지한 worker 에게는 상주 루프가 다음 단계를 이어서 하라거나 계속 진행하라고 보내지 않고, 일찍 온 완료 보고도 되돌리지 않아요.
-- `orch status` 가 일시 중지한 worker 와 이유를 `PAUSED` 줄로 보여 줘요.
