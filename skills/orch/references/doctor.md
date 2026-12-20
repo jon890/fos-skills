@@ -25,6 +25,7 @@
 | `UNKNOWN-HOOK` | 작업 디렉터리 저장소의 핸들러 경고다. 진행을 막지 않는다 |
 | `INVALID-CONFIG <경로> <이유>` | `config.json` 의 그 경로에 고칠 곳이 있다. 이유별 조치는 [`hooks.md`](hooks.md) 의 줄 표가 소유한다 |
 | `REVIEW-CI-UNSET` | `.github/workflows` 에 리뷰 워크플로가 있는데 `queue.auto_review` 가 비어 있다. 진행을 막지 않는다. 출력의 `orch init` 이나 `orch config set queue.auto_review` 로 `review_checks` 를 두고, [완료 검증](verification.md) 의 「리뷰는 설정한 결과로 본다」 를 따른다 |
+| `NO-CI-REPO` | 추적하는 `.github/workflows` 워크플로가 없고 `queue.allow_no_checks` 와 `queue.required` 가 모두 비어 있다. 머지 큐가 `PR 에 CI 체크가 하나도 없다` 로 멈추고 worker 는 CI 통과를 확인할 수 없다. 진행을 막지 않는다. 원격 CI 가 없는 저장소면 출력의 `orch config set queue.allow_no_checks true --json` 으로 켜고, 지시서의 완료 기준과 worker 검증을 로컬 검증으로 쓴다. 외부 CI 를 쓰는 저장소는 `queue.required` 에 체크 이름을 둔다 |
 | `ADR-RESERVE-MISSING` | ADR 색인이나 번호 붙은 `docs/adr` 파일이 있는데 번호 예약 폴더 설정이 없다. 다음 줄의 명령은 오버레이의 ADR 폴더와 저장소에서 찾은 `docs/adr` 폴더를 모두 `adr.dirs` 에 넣는다. 키가 이미 있으면 `-2` 부터 비는 번호를 붙여 폴더를 빼지 않는다. 찾은 폴더가 없으면 `{"docs":"docs/adr"}` 만 권한다. 진행을 막지 않는다 |
 | `FRAGMENT-STALE`, `FRAGMENT-INVALID` | [저장소 공통 지침 조각](shared-fragments.md)을 따른다. 새 조각을 도입할 때도 같다 |
 | `OLD-CALL`, `DIRECT-PATH` | 그 저장소의 오버레이, 공통 지시서, 핸들러가 옛 꼴로 orch 를 부른다. 진행을 막지 않으니 다음 줄의 새 꼴로 그 저장소 worker 에게 고치게 한다 |

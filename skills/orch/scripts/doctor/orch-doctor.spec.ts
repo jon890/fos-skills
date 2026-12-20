@@ -1068,6 +1068,56 @@ describe('저장소 판정', () => {
     assert.deepEqual(reviewCiLines(r.stdout), [`REVIEW-CI-UNSET .github/workflows/pr-review.yml 리뷰 워크플로가 있는데 queue.auto_review 가 비어 있다. 고칠 명령: ${WORD} init`])
   })
 
+  function noCiLines(stdout: string): string[] {
+    return stdout.split('\n').filter((line) => line.startsWith('NO-CI-REPO'))
+  }
+
+  function trackFile(rel: string, body: string): void {
+    git('-C', tmp, 'init', '-q')
+    write(join(tmp, rel), body)
+    git('-C', tmp, 'add', rel)
+  }
+
+  test('추적하는 워크플로가 없고 allow_no_checks 가 꺼져 있으면 NO-CI-REPO 한 줄과 고칠 명령, 로컬 검증 안내를 내고 종료 코드는 0 이다', async () => {
+    trackFile('README.md', '# x\n')
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    const lines = noCiLines(r.stdout)
+    assert.equal(lines.length, 1, r.stdout)
+    assert.match(lines[0], new RegExp(`고칠 명령: ${WORD} config set queue\\.allow_no_checks true --json\\.`))
+    assert.match(lines[0], /완료 기준과 worker 검증은 로컬 검증/)
+  })
+
+  test('추적하는 워크플로가 하나라도 있으면 NO-CI-REPO 를 내지 않는다', async () => {
+    trackWorkflow('ci.yml', 'name: ci\njobs:\n  test:\n    runs-on: x\n    steps:\n      - run: echo ok\n')
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.deepEqual(noCiLines(r.stdout), [])
+  })
+
+  test('allow_no_checks 를 켠 저장소는 NO-CI-REPO 를 내지 않는다', async () => {
+    trackFile('README.md', '# x\n')
+    write(join(tmp, '.orch', 'config.json'), JSON.stringify({ queue: { allow_no_checks: true } }))
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.deepEqual(noCiLines(r.stdout), [])
+  })
+
+  test('queue.required 로 외부 CI 의 체크 이름을 둔 저장소는 NO-CI-REPO 를 내지 않는다', async () => {
+    trackFile('README.md', '# x\n')
+    write(join(tmp, '.orch', 'config.json'), JSON.stringify({ queue: { required: ['jenkins/build'] } }))
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.deepEqual(noCiLines(r.stdout), [])
+  })
+
+  test('추적하는 파일이 없는 저장소(첫 커밋 전)는 NO-CI-REPO 를 판정하지 않는다', async () => {
+    git('-C', tmp, 'init', '-q')
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.deepEqual(noCiLines(r.stdout), [])
+  })
+
   test('지운 inbox 절이 남아 있으면 INVALID-CONFIG 로 config unset inbox 를 안내하고 종료 코드 1 이다', async () => {
     write(join(tmp, '.orch', 'config.json'), JSON.stringify({ inbox: { enabled: false } }))
     const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
