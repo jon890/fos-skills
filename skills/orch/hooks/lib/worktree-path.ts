@@ -1,5 +1,5 @@
 // git worktree 의 대상 경로와, 그 저장소가 Orca 자리를 쓰는지 판정한다.
-// block-worktree-path.ts 와 worktree-create.ts 가 이 파일을 같이 쓴다. hooks 맨 위의 .ts 는 hooks.json 등록 대상이라 여기 둔다.
+// block-worktree-path.ts, worktree-create.ts, block-direct-merge.ts 가 이 파일을 같이 쓴다. hooks 맨 위의 .ts 는 hooks.json 등록 대상이라 여기 둔다.
 //
 // 자리:
 //     허용 자리는 <주 checkout>/worktrees/<저장소 이름>/ 아래다.
@@ -70,7 +70,7 @@ function pyJoin(base: string, extra: string): string {
   return extra.startsWith('/') ? extra : join(base, extra)
 }
 
-function resolvePath(base: string, extra: string): string {
+export function resolvePath(base: string, extra: string): string {
   return normalize(pyJoin(base, expandUser(extra)))
 }
 
@@ -229,7 +229,7 @@ function mainRepoRoot(directory: string): string | null {
   return dirname(common)
 }
 
-// WorktreeCreate 가 쓸 루트다. common dir 가 `/.git` 이 아니면 show-toplevel 로 넘어간다.
+// WorktreeCreate 와 직접 머지 검사가 쓸 루트다. common dir 가 `/.git` 이 아니면 show-toplevel 로 넘어간다.
 export function createRoot(directory: string): string | null {
   const common = gitOk(directory, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
   if (common === null) return null

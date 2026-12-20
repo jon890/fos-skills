@@ -11,6 +11,7 @@
 메인이 있는 저장소의 쓰기 명령은 그 메인 Run 이 맡는다. 다른 Run 은 요청을 보내거나, 이유를 적은 `--not-main` 옵션으로 우회하고 기록과 알림을 남긴다. 기존 worker 를 마치는 예외와 막혔을 때 할 일은 [메인 코디네이터와 요청](references/requests.md)을 따른다.
 
 머지는 코디네이터만 한다. worker 의 워크트리에는 `gh pr merge` 를 막는 권한 규칙이 들어간다.
+코디네이터도 머지 큐로만 머지한다. Claude 세션에서 `gh pr merge` 를 직접 부르면 훅이 막고 `orch queue merge` 를 안내한다.
 worker 의 워크트리에는 한국어 문서의 금지어를 커밋 전에 막는 git 훅도 걸린다. Claude 와 Codex worker 가 같은 검사를 받는다.
 Claude worker 에게는 지시서와 지시서가 가리킨 로컬 참조 파일을 워크트리 안에 복사해 넘긴다. 작업 폴더 밖을 읽는 확인 창이 worker 를 멈추지 않는다.
 Codex worker 는 띄우거나 재개하기 전에 지금 계정이 지시서의 모델과 effort 를 쓸 수 있는지 확인한다. 시작 직후 실패하는 일을 줄인다.

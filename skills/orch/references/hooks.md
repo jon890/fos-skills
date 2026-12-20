@@ -154,6 +154,11 @@ Claude Code 와 Codex 에서 셸로 `worker_done` 을 보낼 때, 맡은 PR 이 
 
 Codex 매니페스트에는 이 검사만 등록한다. Codex 설치본을 갱신한 뒤 `orch doctor trust-hooks` 로 각 홈에 신뢰를 기록한다. 배경과 실측 결과는 [ADR-007](../../../docs/adr/007-codex-manifest-without-hooks.md)에 있다.
 
+## 직접 머지 검사
+
+`hooks/block-direct-merge.ts` 는 Claude 의 Bash 에서 orch 저장소의 PR 을 `gh pr merge` 로 머지하는 호출을 거부하고 `orch queue merge` 를 안내한다. 직접 머지하면 CI 와 리뷰 검사, 머지 뒤 마무리를 건너뛰기 때문이다.
+`.orch` 가 없는 저장소와 다른 저장소의 PR 은 통과한다. 판정과 막지 못하는 호출은 그 파일 머리 주석이 소유한다. Codex 세션에는 적용되지 않는다.
+
 ## 워크트리 자리
 
 플러그인 훅은 Orca 를 쓰지 않는 저장소에서도 켜진다. 주 checkout 에 `.orch` 디렉터리가 있거나, `ORCH_DIR` 이 그 저장소 안을 가리킬 때만 Orca 자리로 동작한다. 저장소 밖의 `ORCH_DIR` 은 그 저장소를 orch 저장소로 보지 않는다.

@@ -1,0 +1,95 @@
+// PreToolUse(Bash) hook: orch 저장소의 PR 을 `gh pr merge` 로 직접 머지하는 호출을 거부하고 `orch queue merge` 를 안내한다.
+//
+// 직접 머지는 머지 큐의 검사(CI, 리뷰 스레드, 보류)와 마무리를 건너뛴다.
+// 코디네이터가 작은 고침 PR 의 CI 를 셸 반복문으로 기다리다, 횟수가 다 차 CI 가 진행 중인데도 다음 줄의 `gh pr merge` 가 돈 일이 있었다(2026-12-18).
+// worker 의 워크트리는 권한 규칙(scripts/worker/worktree-deny.ts)이 먼저 막는다. 이 hook 은 그 규칙이 없는 코디네이터 세션까지 막는다.
+// 머지 큐는 스크립트 안에서 gh 를 부르므로 이 hook 을 거치지 않는다.
+//
+// 판정:
+//     실행되는 명령이 gh 이고 하위 명령이 pr merge 면 본다. if, do, 괄호, env 로 감싼 것도 본다(shell-text.ts 의 commandWords).
+//     머지하지 않는 `--help` 와 `--disable-auto` 는 통과한다. `--auto` 도 큐를 건너뛰므로 거부한다.
+//     실행 폴더는 앞선 cd 를 따라간다. 그 폴더의 저장소가 orch 저장소가 아니면 통과한다(판별은 lib/worktree-path.ts 의 repoUsesOrch).
+//     -R/--repo 나 PR URL 이 origin 과 다른 저장소를 가리키면 통과한다. 이 저장소의 머지 큐로 머지할 수 없는 PR 이다.
+//     cd 나 --repo 의 값에 변수가 있어 대상을 모르면 세션 폴더의 저장소로 본다.
+//
+// 오탐을 피하는 기준: 따옴표 안, heredoc 본문, 주석에 든 `gh pr merge` 는 명령이 아니라 보지 않는다.
+// 막지 못하는 것: 스크립트 파일 안의 호출, 따옴표 안의 명령 치환, xargs 나 timeout 으로 감싼 호출, `gh api` 의 머지 경로.
+//
+// 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
+
+import { git } from '../scripts/lib/git.ts'
+import { createRoot, repoUsesOrch, resolvePath } from './lib/worktree-path.ts'
+import { commandWords, directRun, hookInvocation, mask, pieces, stripHeredocs } from './shell-text.ts'
+
+const PULL_URL = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/\d+/
+const NOT_MERGING = new Set(['--help', '-h', '--disable-auto'])
+
+const REASON =
+  'orch: 이 저장소의 PR 은 `gh pr merge` 로 직접 머지하지 않는다. CI 와 리뷰 검사, 머지 뒤 마무리를 건너뛴다. ' +
+  '코디네이터는 `orch queue merge <PR 번호>` 를 Bash 도구의 run_in_background 로 건다. 다른 폴더의 저장소면 `--repo <경로>` 를 붙인다. CI 는 머지 큐가 기다린다. ' +
+  'worker 는 머지하지 않고 `orch worker report --ready <PR 번호>` 로 알린다. ' +
+  '머지 큐가 머지하지 않으면 그 이유를 풀고, 그래도 직접 머지해야 하면 사용자에게 맡긴다.'
+
+// 원격 주소나 [HOST/]OWNER/REPO 의 끝 두 조각. GitHub 은 대소문자를 구분하지 않는다
+function slugOf(value: string): string | null {
+  return /([^/:]+\/[^/]+?)(?:\.git)?\/?$/.exec(value.trim())?.[1].toLowerCase() ?? null
+}
+
+type MergeCall = { named: string | null }
+
+// gh 뒤의 낱말이 PR 을 머지하는 호출이면 명령에 적힌 저장소의 slug 를 낸다. 적지 않았거나 변수라 모르면 named 가 null 이다
+function mergeCall(args: string[]): MergeCall | null {
+  const positionals: string[] = []
+  let repo: string | undefined
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i]
+    const attached = /^(?:--repo=|-R=?)(.+)$/.exec(word)
+    if (attached) repo = attached[1]
+    else if (word === '--repo' || word === '-R') repo = args[++i]
+    else if (NOT_MERGING.has(word)) return null
+    else if (!word.startsWith('-')) positionals.push(word)
+  }
+  if (positionals[0] !== 'pr' || positionals[1] !== 'merge') return null
+  const pull = positionals.map((word) => PULL_URL.exec(word)).find(Boolean)
+  if (pull) return { named: pull[1].toLowerCase() }
+  return { named: repo && !/[$`]/.test(repo) ? slugOf(repo) : null }
+}
+
+function bypassesQueue(dir: string, named: string | null): boolean {
+  const root = createRoot(dir)
+  if (!root || !repoUsesOrch(root)) return false
+  if (named === null) return true
+  const origin = git(root, ['remote', 'get-url', 'origin'], { timeoutMs: 3_000 })
+  return origin.code === 0 && slugOf(origin.stdout) === named
+}
+
+export function mergesDirectly(command: string, cwd: string): boolean {
+  const text = stripHeredocs(command)
+  const masked = mask(text)
+  let dir = cwd
+  for (const { start, end } of pieces(masked)) {
+    // 가린 글에서 주석은 공백이다. 조각 끝의 주석을 떼어 주석 속 --help 를 옵션으로 읽지 않는다
+    const words = commandWords(text.slice(start, start + masked.slice(start, end).trimEnd().length))
+    if (words[0] === 'cd') {
+      const target = words[1]
+      dir = !target || target === '-' || /[$`]/.test(target) ? cwd : resolvePath(dir, target)
+      continue
+    }
+    if (!/(?:^|\/)gh$/.test(words[0] ?? '')) continue
+    const call = mergeCall(words.slice(1))
+    if (call && bypassesQueue(dir, call.named)) return true
+  }
+  return false
+}
+
+// 훅 입력을 읽어 막을 때만 거절 JSON 을 낸다. 늘 0 이다. 테스트는 readInput 으로 입력을 넘겨 이 프로세스에서 부른다
+export function main(readInput?: () => string): number {
+  const invocation = hookInvocation(readInput?.())
+  if (invocation && mergesDirectly(invocation.command, invocation.cwd)) {
+    const decision = { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: REASON }
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + '\n')
+  }
+  return 0
+}
+
+if (directRun(import.meta)) main()
