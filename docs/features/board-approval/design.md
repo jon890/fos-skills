@@ -74,7 +74,7 @@ orch board approval add/list/cancel/check → board/board-approval.ts → lib/ap
 
 ### 저장 꼴
 
-위치는 `<orch 루트>/state/approvals.json` 이다. 저장소마다 하나이고, 그 저장소의 모든 Run 이 함께 쓴다(스펙 DECISION23). `docs/data-schema.md` 「orch 루트에 더하는 파일」 에 행을 더한다.
+위치는 `<orch 루트>/state/approvals.json` 이다. 저장소마다 하나이고, 그 저장소의 모든 Run 이 함께 쓴다(스펙 DECISION23). `finish.board` 가 `<루트>/.orch/board.json` 꼴의 다른 루트 보드를 가리키는 저장소는 그 루트의 `state/approvals.json` 을 쓴다. 보드창이 보드가 있는 루트의 승인 파일을 읽으므로, 카드가 같은 루트에 있어야 창에 보이고 `knowledge send` 가 같은 카드를 찾는다(`lib/board/board-file.ts` 의 `approvalRoot`). 설정이 없거나 보드 위치가 그 꼴이 아니면 저장소 자신의 루트를 쓴다. `docs/data-schema.md` 「orch 루트에 더하는 파일」 에 행을 더한다.
 
 거절 버튼을 쓰기 전에 같은 승인 파일을 읽는 보드 창, 코디네이터와 루프를 함께 갱신한다. 이전 번들은 새 `declined` 상태를 읽지 못한다.
 
@@ -246,7 +246,7 @@ Orca 밖 창에서 누른 승인은 `press.terminal` 이 null 이고 보낸 쪽�
 | 줄 읽기(`board.ts view`) | 보드 명령 설계는 승인 대기의 `--item`, `--step` 이 `view` 의 줄을 읽을 수 있다고 적었다. 이 설계는 보드를 읽지 않는다(DECISION10) | 승인 대기가 보드 줄을 확인하기로 바뀌면 `view` 를 쓴다 |
 | 명령 표 | 보드 명령이 `board` 묶음에 한 낱말 동작(`set`, `step`, `add-step`, `show`)을 더하고 두 낱말 동작 풀이를 바꾸지 않는다 | 두 낱말 풀이가 바뀌면 `approval <동작>` 행을 그 꼴로 옮긴다. `approval` 이라는 동작 이름을 보드 명령이 쓰면 이름을 맞춘다 |
 | 출력과 종료 코드 | `BOARD-*` 처럼 한 줄 머리말, 0 반영, 1 거절, 2 사용법 오류, `--full` 로 자세히 | 보드 명령이 다른 꼴(예: stderr 이유의 머리말)을 정하면 `APPROVAL-*` 도 같게 바꾼다 |
-| 저장 파일 찾기 | 승인 파일은 orch 루트의 `state/` 아래라 `finish.board` 와 관계없다. 주 checkout 은 `lib/git.ts` 의 `mainCheckout` 으로 같다 | 보드 명령이 orch 루트 찾기를 바꾸면 `pathOf` 를 그대로 따른다 |
+| 저장 파일 찾기 | 승인 파일은 orch 루트의 `state/` 아래다. `finish.board` 가 다른 루트의 보드를 가리키면 그 루트를 쓴다(`approvalRoot`). 주 checkout 은 `lib/git.ts` 의 `mainCheckout` 으로 같다 | 보드 명령이 orch 루트 찾기를 바꾸면 `pathOf` 를 그대로 따른다 |
 | 미리 읽은 값 저장 거절 | `check` 와 `press` 가 잠금 밖에서 읽은 뒤 잠금 안에서 다시 대조한다. 보드 명령의 거절 방식(항목 줄 비교)과 같은 생각이고 코드는 따로다 | 보드 명령이 공용 「다시 읽고 대조」 함수를 내면 그것을 쓴다 |
 | `step` 의 `ask` 표시와 `STEP-READY ask` | REQ12 의 코디네이터 규칙은 자동 진행 구현(`board-auto-advance`)이 보내는 `STEP-READY ask` 를 받는다. 승인 대기는 보드 줄의 `[ask]` 표시를 바꾸지 않는다 | 자동 진행 설계가 `STEP-READY` 본문 꼴(항목 id, 표시, 단계 글)을 바꾸면 규칙 문서의 id 짓기(`step-<항목>-<번호>`)를 그 꼴에 맞춘다 |
 
