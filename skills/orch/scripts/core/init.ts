@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto'
 import { REMOVED_CONFIG_KEYS, SECTIONS } from './config.ts'
 import type { Section } from './config.ts'
 import { distinctPaths } from './config-edit.ts'
+import { COMMON_VALUES } from './config-keys.ts'
 import { KEYS, PAIRS, problems } from './config-schema.ts'
 import type { Problem } from './config-schema.ts'
 import { isObject, jsonEqual } from './json.ts'
@@ -33,7 +34,8 @@ export type Evidence = {
   workflows: Workflow[]
   // 검증 명령 후보. 추적 파일에서 읽은 문자열이고 실행하지 않는다
   commands: Source[]
-  spec: { exists: boolean; command: string | null; where: 'marked' | 'legacy' | 'none' | 'many' }
+  // 저장소의 공통 지시서 파일 상태, 설정(worker.common)의 검증 명령, 포맷 명령을 정했는지
+  spec: { state: 'own' | 'absent' | 'copy'; command: string | null; format: boolean }
   state: { config: string; spec: string }
 }
 
@@ -137,12 +139,7 @@ function verifyItem(ev: Evidence): Item {
   const candidates = ev.commands
   const current = ev.spec.command
   const status: Status = candidates.length === 1 ? 'ready' : candidates.length === 0 ? 'hold' : 'choose'
-  const where =
-    ev.spec.where === 'many'
-      ? ' 공통 지시서에 검증 줄 후보가 여럿이라 적용 전에 하나만 남긴다.'
-      : ev.spec.exists && ev.spec.where === 'none'
-        ? ' 공통 지시서에 검증 줄이 없어 적용하지 못한다. 검증 줄 하나를 둔다.'
-        : ''
+  const where = ev.spec.state === 'copy' ? ' 옛 공통 지시서 사본이 남아 있다. orch spec common-migrate 로 정리해야 worker 를 새로 띄운다.' : ''
   const note =
     status === 'hold'
       ? '저장소에서 검증 명령 후보를 찾지 못했다. 명령을 직접 입력하거나 현재 값을 유지한다'
@@ -178,6 +175,13 @@ function suggestions(ev: Evidence, raw: unknown): Suggestion[] {
       text: `리뷰 워크플로가 있다. 그 체크의 success 를 리뷰로 인정하려면 queue.auto_review.review_checks 에 둔다. 봇 영수증을 믿게 하는 trusted_bots 는 사용자에게 따로 확인받아 changes 에 적는다`,
       evidence: flows.map((flow) => flow.file),
       ...(change ? { change } : {}),
+    })
+  }
+  if (!ev.spec.format) {
+    out.push({
+      topic: '공통 지시서 값',
+      text: '포맷 명령(format_command)을 정하지 않았다. 확인 파일의 spec_values 에 명령을 적고, 없으면 false 로 둔다. 비어 있으면 worker 를 처음 띄울 때 막힌다',
+      evidence: ['config.json 의 worker.common'],
     })
   }
   const steps = body(raw, 'board').steps
@@ -245,7 +249,8 @@ export type Confirm = {
   state: { config: string; spec: string }
   required: Record<ItemKey, ConfirmItem>
   changes: Change[]
-  spec_values?: Record<string, string>
+  // 공통 지시서의 값. 이름은 worker.common 의 키이고 false 는 해당 없음이다
+  spec_values?: Record<string, string | false>
 }
 
 // 초안. choice 는 비워 두고, 사용자가 확인한 뒤 코디네이터가 채운다. 제안의 기타 변경은 changes 에 넣지 않는다
@@ -268,12 +273,6 @@ export function confirmDraft(proposal: Proposal): Confirm {
 
 export type Plan = {
   changes: Change[]
-  base: string | null
-  verify: string | null
-  formatCommand: string | null
-  // 확인 파일에 적힌 기준 브랜치의 지금 값. 새 공통 지시서를 채울 때 고른 값이 없으면 쓴다
-  baseCurrent: unknown
-  specValues: Record<string, string>
   skipped: string[]
   notes: string[]
 }
@@ -283,14 +282,13 @@ const CHOICES: ReadonlyArray<Exclude<Choice, null>> = ['proposed', 'input', 'kee
 // 확인 파일을 읽어 적용할 계획을 만든다. 형식 오류는 errors 에 모은다
 export function planOf(input: unknown, where: { repo: string; orchRoot: string }): { plan: Plan; errors: string[] } {
   const errors: string[] = []
-  const plan: Plan = { changes: [], base: null, verify: null, formatCommand: null, baseCurrent: null, specValues: {}, skipped: [], notes: [] }
+  const plan: Plan = { changes: [], skipped: [], notes: [] }
   if (!isObject(input)) return { plan, errors: ['확인 파일의 최상위는 객체여야 한다'] }
   if (input.format !== CONFIRM_FORMAT) errors.push(`format 은 ${CONFIRM_FORMAT} 이어야 한다`)
   if (input.repo !== where.repo) errors.push(`확인 파일의 저장소(${String(input.repo)})가 지금 저장소(${where.repo})와 다르다`)
   if (input.orch_root !== where.orchRoot) errors.push(`확인 파일의 orch 루트(${String(input.orch_root)})가 지금 루트(${where.orchRoot})와 다르다`)
   if (!isObject(input.state) || typeof input.state.config !== 'string' || typeof input.state.spec !== 'string') errors.push('state 에 config 와 spec 지문이 있어야 한다')
   const required = isObject(input.required) ? input.required : {}
-  if (isObject(required.base_branch)) plan.baseCurrent = required.base_branch.current ?? null
   const titles: Record<ItemKey, string> = { base_branch: '기준 브랜치', required_checks: '필수 CI 체크', verify_command: '검증 명령' }
   for (const key of Object.keys(titles) as ItemKey[]) {
     const item = required[key]
@@ -323,7 +321,6 @@ export function planOf(input: unknown, where: { repo: string; orchRoot: string }
         errors.push('required.base_branch.value 는 브랜치 이름이어야 한다')
         continue
       }
-      plan.base = value
       if (!(current === undefined && value === item.fallback) && value !== current) plan.changes.push({ op: 'set', path: 'finish.base_branch', value })
       if (item.fallback !== value) plan.notes.push(`worker 워크트리는 origin/HEAD(${String(item.fallback)}) 에서 만든다. git remote set-head origin ${value} 로 맞춘다`)
     } else if (key === 'required_checks') {
@@ -342,7 +339,7 @@ export function planOf(input: unknown, where: { repo: string; orchRoot: string }
         errors.push('required.verify_command.value 는 백틱 없는 한 줄 명령이어야 한다(공통 지시서에서 백틱으로 감싼다)')
         continue
       }
-      plan.verify = value.trim()
+      if (value.trim() !== current) plan.changes.push({ op: 'set', path: 'worker.common.verify_command', value: value.trim() })
     }
   }
   const changes = Array.isArray(input.changes) ? input.changes : input.changes === undefined ? [] : null
@@ -360,19 +357,19 @@ export function planOf(input: unknown, where: { repo: string; orchRoot: string }
     }
     plan.changes.push(change.op === 'set' ? { op: 'set', path: change.path, value: change.value } : { op: 'unset', path: change.path })
   }
+  if (input.spec_values !== undefined) {
+    const names = Object.keys(COMMON_VALUES).filter((name) => name !== 'verify_command')
+    if (
+      !isObject(input.spec_values) ||
+      !Object.entries(input.spec_values).every(([name, v]) => names.includes(name) && (v === false || (typeof v === 'string' && v.trim() !== '' && !/[\r\n]/.test(v))))
+    )
+      errors.push(`spec_values 는 ${names.join(', ')} 에서 한 줄 문자열이나 false 로 가는 객체여야 한다`)
+    else for (const [name, value] of Object.entries(input.spec_values)) plan.changes.push({ op: 'set', path: `worker.common.${name}`, value })
+  }
   try {
     distinctPaths(plan.changes.map((change) => change.path.split('.')))
   } catch (e) {
     errors.push((e as Error).message)
-  }
-  if (input.spec_values !== undefined) {
-    if (!isObject(input.spec_values) || !Object.values(input.spec_values).every((v) => typeof v === 'string' && !/[\r\n]/.test(v)))
-      errors.push('spec_values 는 이름에서 한 줄 문자열로 가는 객체여야 한다')
-    else {
-      const { FORMAT_CMD, ...rest } = input.spec_values as Record<string, string>
-      plan.specValues = rest
-      plan.formatCommand = FORMAT_CMD?.trim() || null
-    }
   }
   return { plan, errors }
 }
@@ -413,7 +410,7 @@ export function renderProposal(proposal: Proposal): string {
     lines.push('', '## 설정 문제', '')
     if (proposal.configError) lines.push(`- config.json 을 읽지 못했다: ${proposal.configError}. 파일을 고치기 전에는 설정 변경을 적용하지 않는다`)
     for (const p of proposal.problems) lines.push(`- ${p.path}: ${p.reason}`)
-    if (proposal.problems.length > 0) lines.push('오류가 있는 동안 config.json 에는 위 경로를 고치거나 지우는 변경만 적용한다. 공통 지시서 변경은 따로 적용된다.')
+    if (proposal.problems.length > 0) lines.push('오류가 있는 동안 config.json 에는 위 경로를 고치거나 지우는 변경만 적용한다.')
   }
   lines.push(
     '',

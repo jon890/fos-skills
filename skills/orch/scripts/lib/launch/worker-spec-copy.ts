@@ -3,7 +3,8 @@
 import { createHash } from 'node:crypto'
 import { copyFileSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
-import { orchDir } from '../paths.ts'
+import { ensure, orchDir } from '../paths.ts'
+import { ownMark } from '../spec/common-document.ts'
 import { readSpecFrontmatter, updateSpecFrontmatter } from '../spec/spec-frontmatter.ts'
 
 const TEXT_EXTENSIONS = new Set(['.md', '.txt', '.json', '.yaml', '.yml', '.ts', '.tsx', '.js', '.py', '.sh'])
@@ -24,6 +25,19 @@ function fileAt(file: string): boolean {
     return statSync(file).isFile()
   } catch {
     return false
+  }
+}
+
+// 처음 쓰는 저장소의 파일을 정리 표시만 넣어 만든다. 뒤에 스킬이 새 값을 추가해도 정리한 저장소로 보여 막히지 않는다. 이미 있으면 그대로 둔다
+export function writeOwnFile(repo: string, file: string): boolean {
+  ensure('specs', repo)
+  mkdirSync(dirname(file), { recursive: true })
+  try {
+    writeFileSync(file, `${ownMark()}\n`, { flag: 'wx' })
+    return true
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false
+    throw e
   }
 }
 

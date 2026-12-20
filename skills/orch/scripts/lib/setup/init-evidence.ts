@@ -8,13 +8,16 @@ import { fingerprint } from '../../core/init.ts'
 import type { ChecksLookup, Evidence, Source, Workflow } from '../../core/init.ts'
 import { isObject } from '../../core/json.ts'
 import { readConfigFile } from '../config.ts'
+import type { Config } from '../config.ts'
 import { ghBin, parseNames, RULES_JQ, rulesPlanLimited } from '../github/gh.ts'
 import { defaultBase, git, mainCheckout } from '../git.ts'
 import { parseRemote, repoIdentity } from '../distribution/multi-mac-policy.ts'
 import { orchDir, pathOf } from '../paths.ts'
 import { run } from '../proc.ts'
-import { ruleBodies } from '../spec/common-rules.ts'
-import { verifyCandidates, verifyCommandOf } from '../../spec/sync-common.ts'
+import { commonFile, commonState, readMaybe, trackedFiles } from '../spec/common-document.ts'
+
+// doctor 는 이 모듈을 늦게 불러 추적 파일을 읽는다
+export { trackedFiles }
 
 const GUIDES = ['CONTRIBUTING.md', 'docs/contributing.md', 'docs/CONTRIBUTING.md', '.github/CONTRIBUTING.md']
 const SCRIPT_NAMES = ['test', 'check', 'verify', 'build']
@@ -26,11 +29,6 @@ function readText(top: string, file: string): string | null {
   } catch {
     return null
   }
-}
-
-export function trackedFiles(top: string): string[] {
-  const done = git(top, ['ls-files', '-z'])
-  return done.code === 0 ? done.stdout.split('\0').filter((f) => f) : []
 }
 
 function within(dir: string, command: string): string {
@@ -168,23 +166,10 @@ export function readRuleChecks(top: string, host: string, slug: string, base: st
   return { kind: 'failed', error: `gh api ${path} 가 종료 코드 ${done.code} 로 끝났다: ${(done.stderr || done.stdout).trim().split('\n')[0]}` }
 }
 
-function specOf(file: string): { text: string | null; spec: Evidence['spec'] } {
-  let text: string | null = null
-  try {
-    text = readFileSync(file, 'utf8')
-  } catch {
-    return { text: null, spec: { exists: false, command: null, where: 'none' } }
-  }
-  const lines = text.split(/\r\n|[\n\r\u2028\u2029]/)
-  const marked = ruleBodies(text).get('verify')
-  if (marked) return { text, spec: { exists: true, command: verifyCommandOf(lines[marked.head]), where: 'marked' } }
-  const rows = verifyCandidates(text)
-  if (rows.length === 1) return { text, spec: { exists: true, command: verifyCommandOf(lines[rows[0]]), where: 'legacy' } }
-  return { text, spec: { exists: true, command: null, where: rows.length === 0 ? 'none' : 'many' } }
-}
-
+// 저장소 파일의 자리. 설정에 오류가 있어도 제안을 내야 해서 검사 없이 읽은 값으로 정한다
 export function specCommonPath(repo: string): string {
-  return join(pathOf('specs', repo), 'spec-common.md')
+  const raw = readConfigFile(repo).value
+  return commonFile(repo, (isObject(raw) && isObject(raw.finish) ? { finish: raw.finish } : {}) as Config)
 }
 
 // 두 파일의 지금 지문. 제안과 적용이 같은 규칙으로 잰다
@@ -228,6 +213,8 @@ export function gatherEvidence(dir: string): Evidence {
     const host = typeof finish.gh_host === 'string' && finish.gh_host ? finish.gh_host : parsed.host.includes('.') ? parsed.host : repoIdentity(top) ? 'github.com' : parsed.host
     checks = readRuleChecks(top, host, parsed.repo, base)
   }
-  const { spec } = specOf(specCommonPath(repo))
+  const worker = isObject(config.raw) && isObject(config.raw.worker) ? config.raw.worker : {}
+  const common = isObject(worker.common) ? worker.common : {}
+  const spec = { state: commonState(readMaybe(specCommonPath(repo))), command: typeof common.verify_command === 'string' ? common.verify_command : null, format: common.format_command !== undefined }
   return { workdir: top, repo, orchRoot: orchDir(repo), config, originBase, checks, workflows, commands, spec, state: stateOf(repo) }
 }

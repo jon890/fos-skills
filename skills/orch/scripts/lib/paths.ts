@@ -76,7 +76,7 @@ export const LEGACY_MOVES: ReadonlyArray<readonly [string, string]> = [
 
 const DEFAULT_BYPASS = '설정 파일을 --config 로 직접 준다'
 
-function expandUser(value: string): string {
+export function expandUser(value: string): string {
   if (value === '~') return homedir()
   return value.startsWith('~/') ? join(homedir(), value.slice(2)) : value
 }

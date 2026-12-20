@@ -38,7 +38,7 @@ import {
   withoutEmptyHeadings,
   type MissingValue,
 } from '../lib/spec/common-document.ts'
-import { CONDITIONAL_RULES, nameIssues, outsideFences, RULE_NAMES, ruleBodies, ruleMarks, splitRuleLines, topItems, type TopItem } from '../lib/spec/common-rules.ts'
+import { CONDITIONAL_RULES, nameIssues, outsideFences, RULE_NAMES, ruleMarks, splitRuleLines, topItems, type TopItem } from '../lib/spec/common-rules.ts'
 import { withFileLock } from '../../../../modules/file-lock.ts'
 
 const USAGE = '사용법: orch spec common-migrate [--repo DIR] [--apply --confirm <지문>]'
@@ -46,19 +46,10 @@ const USAGE = '사용법: orch spec common-migrate [--repo DIR] [--apply --confi
 // ---- 검증 줄 ----------------------------------------------------------------------------------------------------
 
 // 검증 줄의 명령. `검증 명령(` 바로 뒤의 백틱 묶음이다. 옛 사본은 다른 문장 뒤에 이어 쓰거나 백틱을 두 겹 쓰기도 한다
-export const VERIFY_COMMAND = /검증 명령\((`+)(.+?)(?<!`)\1(?!`)/
+const VERIFY_COMMAND = /검증 명령\((`+)(.+?)(?<!`)\1(?!`)/
 
-export function verifyCommandOf(line: string): string | null {
+function verifyCommandOf(line: string): string | null {
   return VERIFY_COMMAND.exec(line)?.[2].trim() ?? null
-}
-
-// 표지 없는 최상위 목록 줄 가운데 검증 명령이 든 줄의 줄 번호(0부터). 다른 표지 항목의 범위와 코드 예시는 제외한다
-export function verifyCandidates(text: string): number[] {
-  const lines = splitRuleLines(text)
-  const spans = [...ruleBodies(text).values()]
-  return outsideFences(lines).flatMap((line, index) =>
-    /^(?:[-*]|\d+\.)\s+/.test(line) && verifyCommandOf(line) !== null && !/<!--\s*orch-rule:/.test(line) && !spans.some((span) => index >= span.head && index < span.end) ? [index] : [],
-  )
 }
 
 // ---- 문장 비교 --------------------------------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 // 파일을 쓰지 않는다. 띄우기, 정리(common-migrate), 검사(common-check), lint 가 같은 함수를 부른다.
 // 설계: docs/features/common-rules-from-skill/design.md 의 「저장소 값」, 「저장소 파일」, 「합치기」.
 import { existsSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { COMMON_VALUES } from '../../core/config-keys.ts'
 import type { CommonValueName, CommonValues } from '../../core/config-keys.ts'
 import { readKeys } from '../../core/config-zone.ts'
@@ -10,9 +10,10 @@ import { bundleRoot } from '../bundle.ts'
 import { ConfigError, loadConfig } from '../config.ts'
 import type { Config } from '../config.ts'
 import { defaultBase, git, mainCheckout } from '../git.ts'
-import { pathOf } from '../paths.ts'
+import { expandUser, pathOf } from '../paths.ts'
 import { shQuote } from '../py.ts'
 import { CONDITIONAL_RULES, nameIssues, outsideFences, splitRuleLines, topItems } from './common-rules.ts'
+import { readSpecFrontmatter } from './spec-frontmatter.ts'
 
 export const COMMON_FILE = 'spec-common.md'
 const OWN_MARK = /^\uFEFF?<!--\s*orch-common:\s*own\b/
@@ -24,6 +25,17 @@ const SLOT = /\{\{([A-Z_]+)\}\}/g
 export function commonFile(repo: string, config?: Config): string {
   const dir = (config ?? loadConfig(repo)).finish?.specs_dir
   return join(typeof dir === 'string' && dir ? resolve(mainCheckout(repo), dir) : pathOf('specs', repo), COMMON_FILE)
+}
+
+// 지시서가 가리키는 공통 지시서. 옛 형식은 지시서와 같은 폴더의 파일이다. 상대 경로는 저장소 루트, 지시서 폴더 순으로 찾는다
+export function commonRefOf(spec: string, repo: string): string {
+  const dir = dirname(resolve(spec))
+  const document = readSpecFrontmatter(readFileSync(spec, 'utf8'))
+  if (document.format !== 'frontmatter') return join(dir, COMMON_FILE)
+  const ref = expandUser(document.meta.common)
+  if (isAbsolute(ref)) return ref
+  const candidates = [join(mainCheckout(repo), ref), join(dir, ref)]
+  return candidates.find((file) => existsSync(file)) ?? candidates[0]
 }
 
 // 정리 표시. 바꾸는 날 저장소 파일의 경로를 받은 채 돌던 worker 가 다시 열면 이 줄을 따라간다

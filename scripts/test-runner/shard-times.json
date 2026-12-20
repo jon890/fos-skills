@@ -493,8 +493,6 @@
     "skills/orch/scripts/spec/spec-lint-new-command.spec.ts": 0.2,
     "skills/orch/scripts/spec/spec-lint.spec.ts": 7.7,
     "skills/orch/scripts/spec/spec-migrate.spec.ts": 1.4,
-    "skills/orch/scripts/spec/sync-common-verify.spec.ts": 0.3,
-    "skills/orch/scripts/spec/sync-common.spec.ts": 1.9,
     "skills/orch/scripts/status/orch-status.spec.ts": 7.2,
     "skills/orch/scripts/study/study-candidates.spec.ts": 3.2,
     "skills/orch/scripts/test-times/test-times-lib.spec.ts": 1.3,

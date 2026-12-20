@@ -5,10 +5,9 @@
 // 판정은 core/init.ts, 근거는 lib/setup/init-evidence.ts, 쓰기는 lib/setup/init-apply.ts 가 맡는다. 확인 파일 형식은 skills/orch/references/onboarding.md 다.
 // 종료 코드: 0 제안이나 적용 성공, 1 적용하지 않았거나 일부를 거절했다(이유를 INIT- 줄로 낸다), 2 사용법이나 파일 오류.
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { isAbsolute, join, resolve } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { bundleRoot } from '../lib/bundle.ts'
 import { inside, realPath } from '../lib/fs.ts'
 import { requireMigrated } from '../lib/paths.ts'
 import { LockTimeout } from '../../../../modules/file-lock.ts'
@@ -85,16 +84,11 @@ export async function main(argv: string[]): Promise<number> {
     return 2
   }
   const apply = await import('../lib/setup/init-apply.ts')
-  const template = readFileSync(process.env.SPEC_TEMPLATE || join(bundleRoot(), 'templates', 'spec-common.md'), 'utf8')
   let result: ReturnType<typeof apply.applyPlan>
   try {
     result = apply.applyPlan(ev.repo, plan, {
       state: (input as { state: { config: string; spec: string } }).state,
       specFile: evidence.specCommonPath(ev.repo),
-      template,
-      tracked: evidence.trackedFiles(ev.workdir),
-      // 기준 브랜치를 유지하거나 고르지 않았으면 설정의 값, 없으면 origin/HEAD 로 새 지시서를 채운다
-      fallbackBase: typeof plan.baseCurrent === 'string' && plan.baseCurrent ? plan.baseCurrent : ev.originBase,
     })
   } catch (e) {
     if (!(e instanceof LockTimeout)) throw e
