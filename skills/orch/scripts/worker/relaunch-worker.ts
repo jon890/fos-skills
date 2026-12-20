@@ -1,5 +1,5 @@
 // 사용 한도에 걸린 worker 를 같은 워크트리와 지시서로 다른 에이전트나 모델로 다시 띄운다.
-// 사용법: relaunch-worker.ts --dispatch ID --run ID [--repo DIR] [--limited] [--dirty-ack REASON] [--working-ack REASON] [--lint-ack REASON] [--watch SEC] [--not-main REASON] [-- WORKER_ARGS...]
+// 사용법: relaunch-worker.ts --dispatch ID --run ID [--repo DIR] [--limited] [--dirty-ack REASON] [--working-ack REASON] [--lint-ack REASON] [--grade-ack REASON] [--watch SEC] [--not-main REASON] [-- WORKER_ARGS...]
 //         (진입점: orch worker relaunch --dispatch <id> [-- <worker 인자>])
 //
 // 한도에 걸리면 사용자에게 묻지 않고 이 명령을 먼저 쓴다(사용자 결정 2026-12-18, references/agent-selection.md 「사용 한도에 걸렸을 때」).
@@ -73,7 +73,7 @@ import { limitedDispatches, limitedProviders, recordWorkerLimited } from '../lib
 type Json = Record<string, unknown>
 
 const USAGE =
-  '사용법: relaunch-worker.ts --dispatch ID --run ID [--repo DIR] [--limited] [--dirty-ack REASON] [--working-ack REASON] [--lint-ack REASON] [--watch SEC] [--not-main REASON] [-- WORKER_ARGS...]'
+  '사용법: relaunch-worker.ts --dispatch ID --run ID [--repo DIR] [--limited] [--dirty-ack REASON] [--working-ack REASON] [--lint-ack REASON] [--grade-ack REASON] [--watch SEC] [--not-main REASON] [-- WORKER_ARGS...]'
 // 자식 launch-worker 는 워크트리 대기, worker-start, --watch 를 모두 기다린다. --watch 초에 이만큼 더 준다
 const LAUNCH_MS = 900_000
 const SHOWN = 50
@@ -286,6 +286,7 @@ type Args = {
   dirtyAck: string | null
   workingAck: string | null
   lintAck: string | null
+  gradeAck: string | null
   watch: string | null
   notMain?: string
   passthru: string[]
@@ -303,12 +304,13 @@ function parse(argv: string[]): Args | 'help' | string {
     'dirty-ack': { type: 'string' },
     'working-ack': { type: 'string' },
     'lint-ack': { type: 'string' },
+    'grade-ack': { type: 'string' },
     watch: { type: 'string' },
     help: { type: 'boolean', short: 'h' },
   } as const
   let values
   try {
-    values = parseArgs({ args: expandArgs(argv.slice(0, split), options, ['dirty-ack', 'working-ack', 'lint-ack']), options }).values
+    values = parseArgs({ args: expandArgs(argv.slice(0, split), options, ['dirty-ack', 'working-ack', 'lint-ack', 'grade-ack']), options }).values
   } catch (e) {
     return (e as Error).message
   }
@@ -321,8 +323,8 @@ function parse(argv: string[]): Args | 'help' | string {
   for (const name of ['--terminal', '--task', '--retry-of', '--worktree', '--spec']) {
     if (passthru.includes(name)) return `${name} 는 relaunch 가 정한다. -- 뒤에 주지 않는다`
   }
-  const ack = (name: 'dirty-ack' | 'working-ack' | 'lint-ack') => (values[name] === undefined ? null : String(values[name]).trim())
-  if (ack('dirty-ack') === '' || ack('working-ack') === '' || ack('lint-ack') === '') return '--dirty-ack, --working-ack, --lint-ack 에는 이유를 적는다'
+  const ack = (name: 'dirty-ack' | 'working-ack' | 'lint-ack' | 'grade-ack') => (values[name] === undefined ? null : String(values[name]).trim())
+  if (ack('dirty-ack') === '' || ack('working-ack') === '' || ack('lint-ack') === '' || ack('grade-ack') === '') return '--dirty-ack, --working-ack, --lint-ack, --grade-ack 에는 이유를 적는다'
   if (values.watch !== undefined && !/^\d+$/.test(values.watch)) return '--watch 는 초 단위 정수다'
   return {
     dispatch: values.dispatch,
@@ -332,6 +334,7 @@ function parse(argv: string[]): Args | 'help' | string {
     dirtyAck: ack('dirty-ack'),
     workingAck: ack('working-ack'),
     lintAck: ack('lint-ack'),
+    gradeAck: ack('grade-ack'),
     watch: values.watch ?? null,
     notMain: values['not-main'],
     passthru,
@@ -346,6 +349,7 @@ function again(a: Args): string {
   if (a.dirtyAck) parts.push('--dirty-ack', a.dirtyAck)
   if (a.workingAck) parts.push('--working-ack', a.workingAck)
   if (a.lintAck) parts.push('--lint-ack', a.lintAck)
+  if (a.gradeAck) parts.push('--grade-ack', a.gradeAck)
   if (a.watch !== null) parts.push('--watch', a.watch)
   if (a.notMain !== undefined) parts.push('--not-main', a.notMain)
   return [...parts.map((p, i) => (i === 0 ? p : shQuote(p))), ...(a.passthru.length ? ['--', ...a.passthru.map(shQuote)] : [])].join(' ')
@@ -408,6 +412,7 @@ function recordLimit(a: Args, t: Target): void {
 function childArgs(a: Args, t: Target, retry: boolean): string[] {
   const args = ['--spec', t.spec, '--repo', t.repo, '--task', t.task, ...(retry ? ['--retry-of', t.dispatch] : []), '--run', t.run]
   if (a.lintAck) args.push('--lint-ack', a.lintAck)
+  if (a.gradeAck) args.push('--grade-ack', a.gradeAck)
   const skipped = choosesWorker(a.passthru) ? [] : exhaustedProviders(a, t)
   if (skipped.length) args.push('--limited-provider', skipped.join(','))
   if (a.notMain !== undefined) args.push('--not-main', a.notMain)

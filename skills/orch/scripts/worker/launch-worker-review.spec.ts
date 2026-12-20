@@ -32,7 +32,8 @@ import {
 import type { Launch } from '../../tests/helpers/launch-worker-world.ts'
 import { MemoryGitHub } from '../../tests/fixtures/github-memory-model.ts'
 import { withGitHub } from '../lib/github/port.ts'
-import { reviewImplementer } from './launch-worker.ts'
+import { readSelectionTable } from '../lib/accounts/limit-table.ts'
+import { reviewTarget } from './launch-worker.ts'
 
 useLaunchWorld()
 
@@ -84,7 +85,7 @@ describe('리뷰 worker 준비', () => {
     gh.state.prs[5] = { headRefName: 'feat/impl', url: 'https://github.com/o/r/pull/5' }
     const codex = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }
     const sonnet = { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'high' }
-    const findImplementer = () => withGitHub(gh, () => withWorldGit(() => reviewImplementer(proj, 5)))
+    const findImplementer = () => withGitHub(gh, () => withWorldGit(() => reviewTarget(proj, 5, readSelectionTable()).agent))
     assert.equal(findImplementer(), null)
     recordHistory(proj, {
       dispatch: 'ctx_impl',
@@ -147,8 +148,8 @@ describe('리뷰 worker 준비', () => {
 
   test('한도로 같아진 리뷰 제공자를 표시하고 같은 Task 의 다음 선택으로 갱신한다', async () => {
     reviewSpec(5)
-    const args = ['--agent', 'codex', '--model', 'gpt-6.2-sol', '--effort', 'medium']
-    writeFileSync(spec, readFileSync(spec, 'utf8') + 'worker 선택: `codex` `gpt-6.2-sol` effort `medium`. 행: review. 이유: 다른 제공자.\n')
+    const args = ['--agent', 'codex', '--model', 'gpt-6.2-sol', '--effort', 'high']
+    writeFileSync(spec, readFileSync(spec, 'utf8') + 'worker 선택: `codex` `gpt-6.2-sol` effort `high`. 행: review. 이유: 다른 제공자.\n')
     // 리뷰 PR 조회는 GitHub 포트의 메모리 모델이 답한다(fixtures/launch-worker-run.ts 의 GITHUB_MEMORY)
     env.GITHUB_MEMORY = join(tmp, 'memory.json')
     writeFileSync(env.GITHUB_MEMORY, JSON.stringify({ state: { prs: { 5: { headRefName: 'feat/impl', url: 'https://github.com/o/r/pull/5' } } } }))
@@ -186,6 +187,81 @@ describe('리뷰 worker 준비', () => {
     const retried = await launch(['--repo', proj, '--task', 'task_1', '--', ...args], false)
     assert.equal(retried.code, 0, both(retried))
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).sameProviderDueToLimit, false)
+  })
+
+  // 구현 worker 의 이력과 리뷰 지시서를 두고 한도가 남은 계정에서 리뷰를 띄운다
+  function implementedBy(agent: string, model: string, effort: string | null, dispatch = 'ctx_impl', at = '2026-12-18T00:00:00.000Z'): void {
+    env.GITHUB_MEMORY = join(tmp, 'memory.json')
+    writeFileSync(env.GITHUB_MEMORY, JSON.stringify({ state: { prs: { 5: { headRefName: 'feat/impl', url: 'https://github.com/o/r/pull/5' } } } }))
+    recordHistory(proj, { dispatch, task: 'task_impl', run: null, terminal: null, at, branch: 'feat/impl', worktree, spec, title: '구현', agent, model, effort, row: 'impl-explore', retry_of: null })
+  }
+  function chooseReviewer(agent: string, model: string, effort: string, row = 'review'): string[] {
+    reviewSpec(5)
+    appendFileSync(spec, `worker 선택: \`${agent}\` \`${model}\` effort \`${effort}\`. 행: ${row}. 이유: 리뷰.\n`)
+    return ['--agent', agent, '--model', model, '--effort', effort]
+  }
+  const reviewLaunch = (args: string[], ...options: string[]) => launch(['--repo', proj, '--name', 'review-pr-5', ...options, '--', ...args], false)
+
+  test('리뷰 모델이 구현 모델보다 낮으면 워크트리를 만들기 전에 거절하고 고칠 조합을 알린다', async () => {
+    implementedBy('claude', 'claude-opus-5-5', 'high')
+    const low = await reviewLaunch(chooseReviewer('codex', 'gpt-6.2-sol', 'medium'))
+    assert.equal(low.code, 1, both(low))
+    assert.match(
+      low.stderr,
+      /거부: 리뷰 모델 codex gpt-6\.2-sol effort medium\(2등급\)가 구현 모델 claude claude-opus-5-5 effort high\(3등급\)보다 낮다\. 지시서의 worker 를 codex gpt-6\.2-sol effort high 로 고친다/,
+    )
+    assert.equal(existsSync(reviewWt), false)
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
+    const same = await reviewLaunch(chooseReviewer('codex', 'gpt-6.2-sol', 'high'))
+    assert.equal(same.code, 0, both(same))
+  })
+
+  test('보안 리뷰도 구현 모델보다 낮으면 거절하고 같은 등급 이상의 Claude 를 알린다', async () => {
+    implementedBy('claude', 'claude-opus-5-5', 'high')
+    const low = await reviewLaunch(chooseReviewer('claude', 'claude-sonnet-5-5', 'high', 'security-review'))
+    assert.equal(low.code, 1, both(low))
+    assert.match(low.stderr, /지시서의 worker 를 claude claude-opus-5-5 effort high 로 고친다/)
+    const same = await reviewLaunch(chooseReviewer('claude', 'claude-opus-5-5', 'high', 'security-review'))
+    assert.equal(same.code, 0, both(same))
+  })
+
+  test('높은 모델의 구현을 낮은 모델이 이어 고쳤어도 높은 모델과 대조한다', async () => {
+    implementedBy('codex', 'gpt-6.3-astra', 'medium')
+    implementedBy('codex', 'gpt-6.2-sol', 'low', 'ctx_fix', '2026-12-18T01:00:00.000Z')
+    const low = await reviewLaunch(chooseReviewer('claude', 'claude-sonnet-5-5', 'high'))
+    assert.equal(low.code, 1, both(low))
+    assert.match(low.stderr, /구현 모델 codex gpt-6\.3-astra effort medium\(4등급\)보다 낮다\. 지시서의 worker 를 claude claude-fable-5-2 effort medium 로 고친다/)
+  })
+
+  test('--grade-ack 은 이유를 출력하고 낮은 리뷰 모델로 띄우며, 빈 이유는 사용법 오류다', async () => {
+    implementedBy('claude', 'claude-opus-5-5', 'high')
+    const args = chooseReviewer('codex', 'gpt-6.2-sol', 'medium')
+    const empty = await reviewLaunch(args, '--grade-ack', ' ')
+    assert.equal(empty.code, 2, both(empty))
+    const acked = await reviewLaunch(args, '--grade-ack', '문구만 바꾼 PR')
+    assert.equal(acked.code, 0, both(acked))
+    assert.match(acked.stdout, /^grade-ack: 문구만 바꾼 PR$/m)
+  })
+
+  test('구현 모델을 이력에서 찾지 못하면 경고하고 띄운다', async () => {
+    implementedBy('claude', 'claude-opus-5-5', 'high')
+    writeFileSync(env.GITHUB_MEMORY!, JSON.stringify({ state: { prs: { 5: { headRefName: 'feat/direct', url: 'https://github.com/o/r/pull/5' } } } }))
+    const r = await reviewLaunch(chooseReviewer('codex', 'gpt-6.2-sol', 'medium'))
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stderr, /경고: 리뷰 PR #5 의 구현 모델 등급을 확인하지 못해/)
+  })
+
+  test('한도 때문에 리뷰 모델을 바꿀 때 구현 모델보다 낮은 후보를 건너뛰고, 남는 후보가 없으면 띄우지 않는다', async () => {
+    // Astra 의 대응은 Grok, Fable 순이다. Grok 은 Fable 구현보다 낮아 건너뛴다
+    implementedBy('claude', 'claude-fable-5-2', 'medium')
+    const args = chooseReviewer('codex', 'gpt-6.3-astra', 'medium')
+    const none = await reviewLaunch(args, '--limited-provider', 'codex,claude')
+    assert.equal(none.code, 1, both(none))
+    assert.match(none.stderr, /구현 모델보다 낮은 리뷰 모델로는 바꾸지 않는다/)
+    assert.equal(existsSync(reviewWt), false)
+    const raised = await reviewLaunch(args, '--limited-provider', 'codex')
+    assert.equal(raised.code, 0, both(raised))
+    assert.match(lines('orca orchestration worker-start').join('\n'), /--agent claude --model fable|--agent claude --model claude-fable-5-2/)
   })
 
   // PR 전 검증 지시서(lib/review/review.ts 의 「PR 전 검증」)의 검증 대상 줄. 구현 브랜치 feat/impl 의 끝은 prHead 다
