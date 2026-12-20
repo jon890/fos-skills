@@ -21,6 +21,9 @@
 //     launchesAt     그 워크트리를 가리키는 기록 전부. 폴더가 없으면 빈 목록
 //     latestTaskLaunch  같은 Task 의 가장 최근 기록. 영구 이력 도입 전 ready Task 의 호환에 쓴다
 //     allLaunches    저장소의 기록 전부. 최신순
+//
+// 최신순은 파일 수정 시각이 큰 쪽이 앞이다. Linux 는 같은 초에 쓴 파일의 수정 시각이 같을 수 있어, 같으면 dispatch id 가 큰 쪽을 앞에 둔다.
+// 동점 키가 없으면 디렉터리 읽기 순서가 순서를 정해 실행마다 최신이 달라진다.
 
 import type { Generation } from '../accounts/model-generation.ts'
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -81,6 +84,11 @@ export type Launch = {
 }
 
 const DIR = 'launched-workers'
+
+// 최신순 비교. 수정 시각이 큰 쪽이 앞이고, 같으면 dispatch id 가 큰 쪽이 앞이다(디렉터리 순서에 기대지 않는다).
+function newerFirst(a: { at: number; name: string }, b: { at: number; name: string }): number {
+  return b.at - a.at || (a.name < b.name ? 1 : a.name > b.name ? -1 : 0)
+}
 
 // 읽기와 지우기는 폴더를 만들지 않는다. create 일 때만 state 폴더를 만들고 git 이 무시하게 한다
 function fileOf(repo: string, dispatch: string, create = false): string | null {
@@ -218,9 +226,9 @@ export function latestTaskLaunch(repo: string, task: string): Launch | null {
     return (
       readdirSync(dir)
         .filter((name) => name.endsWith('.json'))
-        .map((name) => ({ launch: readLaunch(repo, name.slice(0, -5)), at: statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
+        .map((name) => ({ name, launch: readLaunch(repo, name.slice(0, -5)), at: statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
         .filter((row) => row.launch?.task === task)
-        .sort((a, b) => b.at - a.at)[0]?.launch ?? null
+        .sort(newerFirst)[0]?.launch ?? null
     )
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
@@ -240,7 +248,7 @@ export function allLaunches(repo: string): Launch[] {
   }
   return names
     .filter((name) => name.endsWith('.json'))
-    .map((name) => ({ launch: readLaunch(repo, name.slice(0, -5)), at: statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
-    .sort((a, b) => b.at - a.at)
+    .map((name) => ({ name, launch: readLaunch(repo, name.slice(0, -5)), at: statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
+    .sort(newerFirst)
     .flatMap((row) => (row.launch ? [row.launch] : []))
 }

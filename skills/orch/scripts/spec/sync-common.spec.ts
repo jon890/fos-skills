@@ -71,7 +71,21 @@ test('keep 항목과 채운 자리표시자는 보존한다', () => {
   const result = syncCommon(copy, template, repo)
   assert.equal(result.text, copy)
   assert.equal(result.manual, false)
-  assert.deepEqual(result.output, ['SYNC-KEEP custom'])
+  assert.deepEqual(result.output, ['SYNC-KEEP custom: 본문이 틀과 다르다. 틀의 새 문장을 따르려면 keep 을 지우고 다시 동기화한다'])
+})
+
+test('keep 항목의 본문이 틀과 같으면 이름만 낸다', () => {
+  const template = rule('custom', '같은 규칙') + rule('verify', '검증 {{COMMAND}}')
+  const copy = rule('custom', '같은 규칙', true) + rule('verify', '검증 node check.ts', true)
+  assert.deepEqual(syncCommon(copy, template, repo).output, ['SYNC-KEEP custom', 'SYNC-KEEP verify'])
+})
+
+test('keep 항목은 본문이 틀과 달라도 사본을 바꾸지 않고 종료 코드도 수동 확인으로 올리지 않는다', () => {
+  const copy = rule('custom', '옛 재리뷰 문장', true)
+  const result = syncCommon(copy, rule('custom', '새 재리뷰 문장'), repo)
+  assert.equal(result.text, copy)
+  assert.equal(result.manual, false)
+  assert.match(result.output[0], /^SYNC-KEEP custom: 본문이 틀과 다르다/)
 })
 
 test('자리표시자가 있는 낡은 항목과 빠진 항목은 수동 확인으로 남겨 저장소 값을 잃지 않는다', () => {
