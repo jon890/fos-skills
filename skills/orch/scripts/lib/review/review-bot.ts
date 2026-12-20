@@ -3,7 +3,7 @@ import { DEFAULT_REVIEW_MAX_ROUNDS } from '../../core/auto-merge.ts'
 import type { ReviewCapHandling, ReviewNote, TrustedReviewBot } from '../../core/auto-merge.ts'
 import { github } from '../github/port.ts'
 import { firstReviewOnly, type FirstReviewOnly } from './review-once.ts'
-import { timelineCommit } from '../github/review-pages.ts'
+import { botReviewAssigned, timelineCommit } from '../../core/review-timeline.ts'
 import type { Actor, Comment, ReviewNodes, ReviewTimelineItem, Thread } from '../github/review-pages.ts'
 
 export type { Actor, ReviewTimelineItem }
@@ -176,8 +176,7 @@ export function botReviewRequested(head: string, data: BotReviewData, bot: Trust
   const timeline = data.timelineItems ?? []
   const headAt = timeline.findLastIndex((item) => timelineCommit(item) === head)
   const sinceHead = headAt < 0 ? [] : timeline.slice(headAt + 1)
-  const assignment = sinceHead.findLast((item) => (item.__typename === 'ReviewRequestedEvent' || item.__typename === 'ReviewRequestRemovedEvent') && fromBot(item.requestedReviewer ?? null, bot))
-  if (assignment?.__typename === 'ReviewRequestedEvent') return true
+  if (botReviewAssigned(sinceHead, bot.login)) return true
 
   if (!bot.requestComment) return false
   const commentIds = new Set(sinceHead.filter((item) => item.__typename === 'IssueComment').map((item) => item.id))

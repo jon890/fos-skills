@@ -3,6 +3,7 @@
 // gh 구현(gh-port.ts)은 gh api graphql 로, 메모리 모델(tests/fixtures/github-memory-model.ts)은 저장한 노드로 쪽을 준다.
 
 import { isObject } from '../../core/json.ts'
+import { timelineCommit } from '../../core/review-timeline.ts'
 
 // 봇 리뷰 판정(lib/review/review-bot.ts)이 읽는 GraphQL 노드의 꼴
 export type Actor = { __typename: string; login: string } | null
@@ -46,12 +47,6 @@ export type ReviewPageFetch = (request: ReviewPageRequest) => Record<string, unk
 
 // branch 와 files 는 첫 리뷰 한 번으로 끝내는 PR 인지 정하는 데 쓴다(lib/review/review-once.ts)
 export type ReviewPages = { ok: true; data: ReviewNodes; open: boolean; branch?: string; files?: PrFiles } | { ok: false; wait: string }
-
-export function timelineCommit(item: ReviewTimelineItem): string | undefined {
-  if (item.__typename === 'PullRequestCommit') return item.commit?.oid
-  if (item.__typename === 'HeadRefForcePushedEvent') return item.afterCommit?.oid
-  return undefined
-}
 
 export function readReviewPages(fetchPage: ReviewPageFetch, head: string): ReviewPages {
   const rows: Record<Connection, unknown[]> = { comments: [], reviews: [], reviewThreads: [], timelineItems: [] }
