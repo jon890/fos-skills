@@ -8,7 +8,8 @@
 // 판정:
 //     실행되는 명령이 gh 이고 하위 명령이 pr merge 면 본다. if, do, 괄호, env 로 감싼 것도 본다(shell-text.ts 의 commandWords).
 //     머지하지 않는 `--help` 와 `--disable-auto` 는 통과한다. `--auto` 도 큐를 건너뛰므로 거부한다.
-//     실행 폴더는 앞선 cd 를 따라간다. 괄호 안이나 파이프, `&` 에 물린 cd 는 바깥 폴더를 바꾸지 않는다.
+//     실행 폴더는 앞선 cd 를 따라간다. 괄호 안이나 파이프에 물린 cd 는 바깥 폴더를 바꾸지 않는다.
+//     cd 는 돌지 않거나 실패할 수 있다. `cd X && ...` 로 이어진 동안만 X 로 보고, 그 밖에는 원래 폴더도 함께 본다.
 //     그 폴더의 저장소가 orch 저장소가 아니면 통과한다(판별은 lib/worktree-path.ts 의 repoUsesOrch).
 //     -R/--repo 나 PR URL 이 origin 과 다른 저장소를 가리키면 통과한다. 이 저장소의 머지 큐로 머지할 수 없는 PR 이다.
 //     cd 나 --repo 의 값에 변수가 있어 대상을 모르면 세션 폴더의 저장소로 본다.
@@ -32,6 +33,7 @@ const REASON =
   'orch: 이 저장소의 PR 은 `gh pr merge` 로 직접 머지하지 않는다. CI 와 리뷰 검사, 머지 뒤 마무리를 건너뛴다. ' +
   '코디네이터는 `orch queue merge <PR 번호>` 를 Bash 도구의 run_in_background 로 건다. 다른 폴더의 저장소면 `--repo <경로>` 를 붙인다. CI 는 머지 큐가 기다린다. ' +
   'worker 는 머지하지 않고 `orch worker report --ready <PR 번호>` 로 알린다. ' +
+  '`.orch` 가 없는 다른 저장소의 PR 이면 변수 없이 `cd <경로> && gh pr merge ...` 나 `--repo <owner/repo>` 로 적는다. ' +
   '머지 큐가 머지하지 않으면 그 이유를 풀고, 그래도 직접 머지해야 하면 사용자에게 맡긴다.'
 
 // 원격 주소나 [HOST/]OWNER/REPO 의 끝 두 조각. GitHub 은 대소문자를 구분하지 않는다
@@ -78,24 +80,34 @@ export function mergesDirectly(command: string, cwd: string): boolean {
   const text = stripHeredocs(command)
   const masked = mask(text)
   const parts = pieces(masked)
-  // 열린 괄호마다 들어가기 전의 폴더를 쌓아 두고, 닫힐 때 되돌린다
-  const outer: string[] = []
-  let dir = cwd
+  // now 는 지금 명령이 돌 수 있는 폴더, before 는 이어 온 `&&` 가운데 하나가 실패했을 때 남아 있을 폴더다
+  let now = new Set([cwd])
+  let before = new Set<string>()
+  // 열린 괄호마다 들어가기 전의 상태를 쌓아 두고, 닫힐 때 되돌린다
+  const outer: [Set<string>, Set<string>][] = []
   for (const [index, { join, start, end }] of parts.entries()) {
+    if (join !== '&&' && !PIPE.has(join)) {
+      now = new Set([...now, ...before])
+      before = new Set()
+    }
     const shape = masked.slice(start, end)
-    for (const _ of shape.matchAll(/\(/g)) outer.push(dir)
+    for (const _ of shape.matchAll(/\(/g)) outer.push([now, before])
     // 가린 글에서 주석은 공백이다. 조각 끝의 주석을 떼어 주석 속 --help 를 옵션으로 읽지 않는다
     const words = commandWords(text.slice(start, start + shape.trimEnd().length))
     if (words[0] === 'cd') {
       const target = cdTarget(words.slice(1))
-      // 파이프나 `&` 에 물린 cd 는 subshell 에서 돌아 뒤 명령의 폴더를 바꾸지 않는다
-      const next = parts[index + 1]?.join
-      if (!PIPE.has(join) && !PIPE.has(next) && next !== '&') dir = !target || target === '-' || /[$`]/.test(target) ? cwd : resolvePath(dir, target)
+      const moved = [...now].map((dir) => (!target || target === '-' || /[$`]/.test(target) ? cwd : resolvePath(dir, target)))
+      // 파이프에 물린 cd 는 subshell 에서 돌아 뒤 명령의 폴더를 바꾸지 않는다
+      if (!PIPE.has(join) && !PIPE.has(parts[index + 1]?.join)) {
+        // `a || cd X` 는 cd 없이도 성공해 이어진 `&&` 뒤가 원래 폴더에서 돌 수 있다
+        before = new Set([...before, ...now])
+        now = new Set(join === '||' ? [...now, ...moved] : moved)
+      }
     } else if (/(?:^|\/)gh$/.test(words[0] ?? '')) {
       const call = mergeCall(words.slice(1))
-      if (call && bypassesQueue(dir, call.named)) return true
+      if (call && [...now].some((dir) => bypassesQueue(dir, call.named))) return true
     }
-    for (const _ of shape.matchAll(/\)/g)) dir = outer.pop() ?? dir
+    for (const _ of shape.matchAll(/\)/g)) [now, before] = outer.pop() ?? [now, before]
   }
   return false
 }

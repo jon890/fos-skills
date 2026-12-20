@@ -473,6 +473,7 @@ Claude 세션에서는 `hooks/block-direct-merge.ts` 가 이 저장소의 `gh pr
 ### 다른 저장소에 맡긴 PR 을 직접 머지했을 때
 
 그 저장소의 주 checkout 에 `.orch` 가 있으면 직접 머지하지 않고 `orch queue merge --repo "$OTHER_REPO" "$PR"` 로 건다. 아래는 `.orch` 가 없는 저장소의 절차다.
+Claude 세션에서는 머지 명령을 변수 없이 `cd <경로> && gh pr merge ...` 나 `--repo <owner/repo>` 로 적는다. 대상 저장소를 알 수 없는 꼴은 훅이 막는다.
 `orch queue merge` 의 마무리는 머지 큐를 건 저장소만 정리한다. 다른 저장소에 맡긴 PR 을 코디네이터가 `gh pr merge` 로 머지했으면 바로 이어서 정리한다.
 값을 채운다: `$OTHER_REPO` 는 그 저장소의 주 checkout, `$RUN_ID` 는 worker 를 띄운 Run, `$PR` 은 PR 번호, `$WORKER_TERM` 은 그 worker 의 터미널 handle(`worker-show`), `$WORKTREE` 는 그 워크트리 경로다.
 먼저 `orch cleanup sweep` 으로 정리한다. worker 를 띄운 Run 이 지금 코디네이터 터미널의 Run 과 다를 수 있어 `--run` 은 명시한다. 터미널 소유 확인, 끝난 dispatch 반납, 워크트리와 로컬, 원격 브랜치 삭제를 한 번에 한다.

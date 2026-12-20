@@ -148,7 +148,23 @@ describe('block-direct-merge', () => {
       `(cd ${plain}; (cd ${orch}; gh pr merge 12))`,
     ])
       assert.equal((await verdict(command, orch)).decision, 'deny', command)
-    for (const command of [`(cd ${plain} && gh pr merge 12)`, `(cd ${plain}; (cd ${orch}; pwd); gh pr merge 12)`]) assert.equal((await verdict(command, orch)).decision, 'pass', command)
+    for (const command of [`(cd ${plain} && gh pr merge 12)`, `(cd ${plain} && (cd ${orch}; pwd) && gh pr merge 12)`]) assert.equal((await verdict(command, orch)).decision, 'pass', command)
+  })
+
+  test('cd 가 돌지 않거나 실패할 수 있으면 원래 폴더도 함께 본다', async (t) => {
+    const orch = makeRepo(t)
+    const plain = makeRepo(t, false)
+    for (const command of [
+      `false && cd ${plain}; gh pr merge 12`,
+      'cd /missing || gh pr merge 12',
+      `cd ${plain}; gh pr merge 12`,
+      `cd ${plain} && make; gh pr merge 12`,
+      `true || cd ${plain} && gh pr merge 12`,
+      `cd ${plain} || cd /missing && gh pr merge 12`,
+    ])
+      assert.equal((await verdict(command, orch)).decision, 'deny', command)
+    for (const command of [`cd ${plain} && make | cat && gh pr merge 12`, `false && cd ${plain} && gh pr merge 12`]) assert.equal((await verdict(command, orch)).decision, 'pass', command)
+    assert.match((await verdict(`cd ${plain}; gh pr merge 12`, orch)).reason, /cd <경로> && gh pr merge/)
   })
 
   test('orch 저장소에 연결된 워크트리에서도 거부한다', async (t) => {
