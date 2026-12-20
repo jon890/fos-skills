@@ -194,7 +194,7 @@ fos-skills 에서 프로세스를 띄우는 테스트를 한 묶음씩 옮길 �
 
 루프를 쓰는 지시서의 머리에 그 PR 이 맡은 단계를 적는다. 예를 들어 설계 PR 은 `기능 단계: technical-design`, 구현 PR 은 `기능 단계: implementation 2/3 verify` 로 적는다.
 
-PR 줄이 있는 기능 항목의 구현 지시서는 YAML에 `board: {id: feature-a, pr_row: 2}`처럼 설계의 "PR 나눔" 표 번호를 적는다. 옛 형식은 머리의 `PR 줄: 2`를 읽는다. 번호를 생략하면 브랜치 이름의 `-prN`, 설계 PR 나눔 번호(`implementation N/M` 의 N) 순으로 고르고, 근거가 없으면 줄에 붙이지 않고 알린다. 없는 번호와 이미 머지된 줄은 `spec-lint`가 막는다([board.md 의 PR 줄](board.md#pr-줄)).
+PR 줄이 있는 기능 항목의 구현 지시서는 YAML에 `board: {id: feature-a, pr_row: 2}`처럼 설계의 "PR 나눔" 표 번호를 적는다. 옛 형식은 머리의 `PR 줄: 2`를 읽는다. 번호를 생략하면 브랜치 이름의 `-prN`, 설계 PR 나눔 번호(`implementation N/M` 의 N) 순으로 고르고, 근거가 없으면 줄에 붙이지 않고 알린다. PR 줄이 둘 이상이면 차수를 생략한 `implementation` 은 근거가 아니므로, 구현 worker 를 동시에 띄울 때는 지시서마다 `pr_row` 를 적는다. 없는 번호와 이미 머지된 줄은 `spec-lint`가 막는다([board.md 의 PR 줄](board.md#pr-줄)).
 
 단계는 [기능 루프](feature-loop.md) 순서대로 이어 쓴다. 구현 차수를 생략하면 `1/1` 이다. 구현 차수가 남아 있을 때 `docs-consolidate` 를 넣으면 띄우기 전에 멈춘다.
 

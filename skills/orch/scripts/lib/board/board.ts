@@ -11,7 +11,7 @@ import type { TaskAdapter } from '../../core/task-adapters.ts'
 import { taskAdapter } from './task-adapters.ts'
 import { INTERIM, prNumbers, NOTE, detailText, detailLines, WORKER_REPORT_STEP } from '../../core/board.ts'
 import { linesRev } from '../../../../../modules/work-board/item.ts'
-import { hasPrRows } from '../../../../../modules/work-board/pr-rows.ts'
+import { hasPrRows, prRowsOf } from '../../../../../modules/work-board/pr-rows.ts'
 import { find, normalizeItem, stepsOf, type BoardOp, type Fields, type Item } from '../../../../../modules/work-board/ops.ts'
 import { itemObject, readBoard as readStoreBoard } from '../../../../../modules/work-board/store.ts'
 import type { BoardItem, BoardDetail, BoardStep } from '../../core/board.ts'
@@ -19,7 +19,7 @@ import { parseEventTag } from '../../../../../extensions/work-board/hooks/event-
 import { existsSync, readFileSync } from 'node:fs'
 import { basename } from 'node:path'
 import { mainCheckout } from '../git.ts'
-import { featureStageText } from '../../core/feature-stages.ts'
+import { featureStageText, type FeatureStage } from '../../core/feature-stages.ts'
 import { boardSettings, DEFAULT_STEPS, DEFAULT_TASK_LINE, milestoneLines, specSteps, stagesOf, stagesText } from './milestones.ts'
 import type { MilestoneStep } from './milestones.ts'
 import { rawSection } from '../../core/config-zone.ts'
@@ -27,7 +27,7 @@ import { rulesFrom } from '../pr/last-pr.ts'
 import { loadConfig } from '../config.ts'
 import { boardPath, writeBoard } from './board-file.ts'
 import { findBoardItem, hasTask, type BoardQuery } from '../../core/board-find.ts'
-import { boardIdOf, boardNewOf, boardNoneOf, branchesOf, featureFolderOf, featureSpecOf, featureStagesOf, prRowOf, workerRoleOf, interimOf } from '../spec/spec.ts'
+import { boardIdOf, boardNewOf, boardNoneOf, branchesOf, featureFolderOf, featureSpecOf, featureStageLine, featureStagesOf, prRowOf, workerRoleOf, interimOf } from '../spec/spec.ts'
 import { readSpecFrontmatter, specDiagnostics } from '../spec/spec-frontmatter.ts'
 import { noPrInstruction } from '../spec/completion.ts'
 import { boardWorkerRows } from '../../core/board-workers.ts'
@@ -301,6 +301,10 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
   const reportOnly = noPrInstruction(text)
   const featureStages = !reviewRole && featureSpecOf(text) !== null ? featureStagesOf(text) : null
   const prRow = prRowOf(text)
+  // 차수를 생략한 implementation 은 파서가 1/1 로 채운다. PR 줄이 둘 이상이면 그 1 은 줄을 고를 근거가 아니라 차수 없이 넘긴다.
+  // 채운 값을 넘기면 동시에 띄운 구현 worker 가 모두 1번 줄에 붙는다. 줄이 하나면 1/1 이 그 줄이라 그대로 둔다
+  const partUnknown = prRowsOf(item).length > 1 && !/(?:^|\s)implementation\s+\d+\/\d/.test(featureStageLine(text)?.text ?? '')
+  const stageText = (stage: FeatureStage) => `기능 ${partUnknown && stage.name === 'implementation' ? stage.name : featureStageText(stage)}`
   if (featureStages) {
     const root = mainCheckout(repo)
     const feature = featureFolderOf(text, root)
@@ -314,7 +318,7 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
         ...(dispatch ? { dispatch } : {}),
         ...(reportOnly ? { featureReport: true } : {}),
         ...(item ? keepArgs(item) : {}),
-        ...(featureStages.length ? { featureStages: featureStages.map((stage) => `기능 ${featureStageText(stage)}`) } : {}),
+        ...(featureStages.length ? { featureStages: featureStages.map(stageText) } : {}),
         // 지시서의 `PR 줄:` 번호. 없으면 보드 명령이 브랜치 이름의 -prN, 설계 PR 나눔 번호 순으로 고르고, 근거가 없으면 붙이지 않는다
         ...(prRow !== null && hasPrRows(item) ? { prRow: String(prRow) } : {}),
       },

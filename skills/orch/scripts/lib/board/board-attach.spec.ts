@@ -530,6 +530,36 @@ test('줄을 고를 근거가 없는 기능 단계 worker 는 PR 줄에 붙이�
   )
 })
 
+// 2026-12-18 에 두 구현 worker 를 stages: implementation 으로 함께 띄우자 생략한 차수가 1 로 읽혀 둘 다 1번 줄에 걸렸다
+test('차수를 생략한 구현 worker 둘을 동시에 띄우면 둘 다 1번 줄에 붙이지 않고, 줄 번호를 적으면 각자 다른 줄에 붙는다', () => {
+  const both = (first: string, second: string) => {
+    board(base({ pr: undefined, workers: [], feature: 'docs/features/a', 'feature-repo': repo, details: [], 'pr-rows': [prRow('r1', 1, 'Docker 회수'), prRow('r2', 2, '대화 기록 회수')] }))
+    const spec = (row: string) => `보드 항목 id: a\n기능 단계: implementation\n${row}## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md)`
+    const got = [launch(spec(first), 'docker', 'feat/reclaim-docker', 'd1'), launch(spec(second), 'loop', 'feat/reclaim-loop', 'd2')]
+    return { got: got.map((one) => one?.prRow?.number), rows: items()[0].workers.map((one: Record<string, unknown>) => [one.worktree, one['pr-row']]) }
+  }
+  assert.deepEqual(both('', ''), {
+    got: [undefined, undefined],
+    rows: [
+      ['docker', undefined],
+      ['loop', undefined],
+    ],
+  })
+  assert.deepEqual(both('PR 줄: 1\n', 'PR 줄: 2\n'), {
+    got: [1, 2],
+    rows: [
+      ['docker', 'r1'],
+      ['loop', 'r2'],
+    ],
+  })
+})
+
+test('PR 줄이 하나뿐인 기능은 구현 차수를 생략해도 그 줄에 붙는다', () => {
+  board(base({ pr: undefined, feature: 'docs/features/a', 'feature-repo': repo, details: [], 'pr-rows': [prRow('r1', 1, '저장')] }))
+  const got = launch('보드 항목 id: a\n기능 단계: implementation verify\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md)')
+  assert.deepEqual(got?.prRow, { number: 1, name: '저장' })
+})
+
 test('지시서의 PR 줄 번호가 있으면 그 줄에 붙고, 없는 번호면 보드 줄을 쓰지 않고 이유를 알린다', () => {
   rowsBoard()
   const got = launch('보드 항목 id: a\n기능 단계: implementation 2/2\nPR 줄: 2\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md)')
