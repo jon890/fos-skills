@@ -5,6 +5,7 @@
 // questions_by_run(Run 마다의 미답변 질문), shows(dispatch 마다의 worker-show 결과)로 답하고 받은 인자를 orca-calls.jsonl 에 적는다. terminal send 에는 턴이 시작됐다고 답한다.
 
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
@@ -158,6 +159,15 @@ function write(file: string, text: string): void {
 // 코어 다시 진행시키기를 기본값(3번)으로 켠다
 function coreRetryOn(config: Json = {}): void {
   write(orchFile('config.json'), JSON.stringify({ pipeline: config }))
+}
+
+function pauseFile(dispatch: string): string {
+  return join(tmp, 'machine', 'worker-pauses', `${createHash('sha256').update(dispatch).digest('hex')}.json`)
+}
+
+// orch worker pause 가 남기는 표시(lib/worker/pause.ts)
+function pause(dispatch: string, run = 'A'): void {
+  write(pauseFile(dispatch), JSON.stringify({ dispatch, run, reason: '취약점 대응에만 집중', at: new Date().toISOString() }))
 }
 
 function orchFile(...parts: string[]): string {
@@ -435,6 +445,21 @@ describe('error 멈춤', () => {
     assert.equal(stalledEvents('A').length, 1)
   })
 
+  test('일시 중지한 worker 가 오류로 멈추면 「계속 진행해」 를 보내지 않고 코디네이터에게 한 번 알린다', async () => {
+    coreRetryOn()
+    pause('d1')
+    orca({ workers_by_run: { A: [worker('d1', 'tA'), worker('d2', 'tB')] }, screens: { tA: CODEX_ERROR(), tB: CODEX_ERROR() } })
+    for (let i = 0; i < 4; i++) await tick()
+    assert.deepEqual(
+      sends().map((argv) => argv[argv.indexOf('--to') + 1]),
+      ['dispatch:d2', 'dispatch:d2'],
+    )
+    assert.deepEqual(
+      stalledEvents('A').map((row) => row.text),
+      ['d1 error 2틱 tA'],
+    )
+  })
+
   test('pipeline.stall_error_retries 가 횟수 상한이다', async () => {
     coreRetryOn({ stall_error_retries: 1 })
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CODEX_ERROR() } })
@@ -649,6 +674,18 @@ describe('idle 멈춤', () => {
     )
   })
 
+  test('일시 중지한 worker 의 빈 입력란은 멈춤으로 세지 않는다', async () => {
+    write(orchFile('config.json'), JSON.stringify({ pipeline: { stall_ticks: { idle: 2 } } }))
+    pause('d1')
+    orca({ workers_by_run: { A: [worker('d1', 'tA'), worker('d2', 'tB')] }, screens: { tA: CLAUDE_IDLE, tB: CLAUDE_IDLE } })
+    await tick()
+    await tick()
+    assert.deepEqual(
+      stalledEvents('A').map((row) => row.text),
+      ['d2 idle 2틱 tB'],
+    )
+  })
+
   test('질문을 읽지 못한 틱은 idle 을 세지도 지우지도 않는다', async () => {
     write(orchFile('config.json'), JSON.stringify({ pipeline: { stall_ticks: { idle: 2 } } }))
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CLAUDE_IDLE } })
@@ -830,6 +867,40 @@ describe('움직임 확인', () => {
     await tick()
     assert.deepEqual(idleNudges(), [])
     assert.deepEqual(idleEvents('A'), [])
+  })
+
+  test('일시 중지한 worker 는 오래 움직이지 않아도 재촉하거나 알리지 않고, 표시를 지우면 다시 재촉한다', async () => {
+    const idle = { workers_by_run: { A: [moving('d1', 'tA', worktree('wt-a', 45))] }, screens: { tA: CLAUDE_WORKING }, run_current: { run: null } }
+    orca(idle)
+    pause('d1')
+    sameScreenSince('d1', CLAUDE_WORKING, 40)
+    await tick()
+    await tick()
+    assert.deepEqual(idleNudges(), [])
+    assert.deepEqual(idleEvents('A'), [])
+    assert.ok(existsSync(pauseFile('d1')), '살아 있는 worker 의 표시를 루프가 지웠다')
+    rmSync(pauseFile('d1'))
+    await tick()
+    assert.equal(idleNudges().length, 1)
+  })
+
+  test('일시 중지한 worker 의 프로세스가 끝났으면 지금처럼 알린다', async () => {
+    pause('d1')
+    orca({ workers_by_run: { A: [moving('d1', 'tA', worktree('wt-a', 1), { projection: { liveness: { verdict: 'exited' } } })] }, screens: { tA: CLAUDE_WORKING } })
+    await tick()
+    assert.deepEqual(idleEvents('A'), ['d1 exited N분 wt-a tA'])
+  })
+
+  test('일시 중지한 dispatch 가 끝나면 표시를 지우고, 같은 워크트리의 새 dispatch 는 물려받지 않아 재촉한다', async () => {
+    const path = worktree('wt-a', 45)
+    pause('d1')
+    pause('other', 'B')
+    orca({ workers_by_run: { A: [{ ...moving('d1', 'tA', path), dispatchStatus: 'completed' }, moving('d2', 'tA', path)] }, screens: { tA: CLAUDE_WORKING } })
+    sameScreenSince('d2', CLAUDE_WORKING, 40)
+    await tick()
+    assert.equal(existsSync(pauseFile('d1')), false, '끝난 dispatch 의 표시가 남았다')
+    assert.ok(existsSync(pauseFile('other')), '이 틱이 읽지 않은 Run 의 표시를 지웠다')
+    assert.equal(idleNudges().length, 1)
   })
 
   test('움직인 뒤 다시 멈추면 재촉을 다시 보내고 바로 알리지 않는다', async () => {

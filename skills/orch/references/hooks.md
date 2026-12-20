@@ -80,6 +80,7 @@ if (live.length >= LIMIT) {
 
 - **횟수는 `pipeline.stall_error_retries` 다.** 기본 3이고 0 이면 끈다. `orch config set pipeline.stall_error_retries 5 --json` 으로 바꾼다.
 - **상한에 이르렀거나 `error` 가 아닌 멈춤이면 코디네이터에게 `WORKER-STALLED` 로 알린다.** 보내기가 실패해도 알린다.
+- **`orch worker pause` 로 일시 중지한 worker 에게는 보내지 않고 바로 `WORKER-STALLED` 로 알린다.**
 - **횟수는 멈춤마다 센다.** 같은 상태가 이어지는 동안 `since` 가 그대로이고, 작업 중 화면을 거쳐 다시 멈추면 `since` 가 바뀐다. 기록은 `<orch 루트>/state/stall-retries.json` 에 dispatch 별로 둔다.
 - **지시는 `orch worker send` 로 보낸다.** Orca 가 worker 를 깨운다.
 - **다시 보낸 worker 의 화면이 그대로면 같은 화면이 기준 틱 수만큼 더 이어질 때 다시 보낸다.** 상한까지 같다.

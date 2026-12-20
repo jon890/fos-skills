@@ -5,7 +5,7 @@
 //     lastError 가 있으면 error 멈춤이고, 한도 문구면 사용 한도다. 움직임 확인에 넘길 화면은 없다. worker-show 를 읽지 못하면 화면을 읽지 못한 것과 같다.
 //     저장소에 worker-stalled 핸들러가 있으면 그것이 다시 시도시킬지와 횟수를 정한다(references/hooks.md, ADR-013). 핸들러가 없으면 코어 기본이 돈다:
 //     state=error 멈춤마다 pipeline.stall_error_retries(기본 3, 0 이면 끈다)번까지 `orch worker send` 로 「계속 진행해」 를 보낸다(lib/worker/stall-retry.ts).
-//     상한에 닿았거나 error 가 아닌 멈춤이면 코디네이터에게 알린다.
+//     상한에 닿았거나 error 가 아닌 멈춤이면 코디네이터에게 알린다. 일시 중지한 worker(lib/worker/pause.ts)에게도 보내지 않고 코디네이터에게 알린다.
 //     사용 한도 화면은 stall_ticks 와 무관하게 dispatch 마다 WORKER-LIMITED 알림을 한 번 쓰고 state/limit-stops.jsonl 에 한 줄 남긴다. 알림은 사용자에게 묻지 말고
 //     `orch worker relaunch --dispatch <id>` 로 다음 제공자에 넘긴 뒤 결과만 알리라고 안내한다(사용자 결정 2026-12-18). 쓸 제공자가 없을 때만 사용자에게 알린다.
 //     터미널 worker 와 구조화 worker 의 안내가 같다. 루프는 입력하지 않는다.
@@ -13,6 +13,7 @@
 //     interrupted(사람이 Esc 로 끊은 화면)는 멈춤이 아니다. 사람이 일부러 멈춘 작업을 핸들러가 다시 돌리지 않게 한다.
 //     기본은 error 2, idle 0 이다. idle 은 백그라운드 에이전트를 기다리는 정상 화면과 구분되지 않아 기본으로 끈다.
 //     idle 을 켜도 그 dispatch(또는 그 터미널)가 보낸 미답변 질문(질문 확인의 poll 이 본 question, escalation)이 있으면 세지 않는다.
+//     일시 중지한 worker 의 idle 은 세지 않는다.
 //     화면에 백그라운드 작업 표시(core/screen.ts 의 backgroundWork)가 있는 idle 도 세지 않는다. 그 작업이 끝나면 하네스가 worker 를 깨운다.
 //     그 Run 의 질문을 읽지 못한 틱은 질문을 기다리는지 모르므로 idle 항목을 세지도 지우지도 않는다.
 //     멈춤 항목(loop.json 의 stalls[<dispatch>]): run, terminal, state, hash(core/screen.ts 의 stallHash), errors(그 멈춤에서 본 가장 많은
@@ -48,6 +49,7 @@ import { ensure } from '../../lib/paths.ts'
 import { run as runCommand } from '../../lib/proc.ts'
 import { shQuote } from '../../lib/py.ts'
 import { sendNotice } from '../../lib/coordinator/run-notice.ts'
+import { readPause } from '../../lib/worker/pause.ts'
 import { retryStalled } from '../../lib/worker/stall-retry.ts'
 import { backgroundWork, readScreen, screenLines, screenTail, stallHash } from '../../core/screen.ts'
 import { isStructured, limitedScreen, structuredScreen } from '../../lib/worker/sessions.ts'
@@ -166,6 +168,7 @@ async function watchStalls(
       const limit = ctx.stallTicks[state]
       if (limit === 0) continue
       if (state === 'idle') {
+        if (readPause(dispatch)) continue
         const asked = waiting.get(run) ?? null
         // 질문을 읽지 못했으면 질문을 기다리는지 모른다. 세지도 지우지도 않는다
         if (asked === null) {
@@ -205,6 +208,8 @@ async function watchStalls(
 
 // 핸들러가 없을 때의 코어 기본(lib/worker/stall-retry.ts). 다시 진행시켰으면 true 다. 보내지 못하면 알림으로 넘긴다
 function coreRetry(ctx: Context, dispatch: string, entry: Stall, runId: string): boolean {
+  // 일시 중지한 worker 를 「계속 진행해」 로 다시 움직이지 않는다. 오류는 코디네이터가 본다
+  if (readPause(dispatch)) return false
   try {
     return retryStalled(ctx.repo, { dispatch, state: entry.state, since: entry.since }, ctx.stallErrorRetries, (id, body) => {
       const done = runCommand([process.execPath, '--disable-warning=ExperimentalWarning', ORCH_BIN, 'worker', 'send', '--dispatch', id, '--body', body])
