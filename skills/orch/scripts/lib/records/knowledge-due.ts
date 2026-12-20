@@ -21,6 +21,7 @@ import { candidatesHash, type PayloadCandidate } from '../../core/knowledge-publ
 import { nightDate } from './night-log.ts'
 import { pathOf } from '../paths.ts'
 import { approvalsFile } from '../board/approvals.ts'
+import { bundleCardId } from './knowledge-card.ts'
 
 // 공개 전송의 첫 승인 고정본(docs/features/knowledge-public-repo/design.md 의 「수신과 최종 승인」). 받는 쪽이 요청 본문과 이 고정본을 대조한다.
 // destination 은 처음 보낼 때 고른 목적지다. 회신도 이 목적지에서 읽는다
@@ -138,10 +139,10 @@ export function usedBundleBinding(day: KnowledgeDay, card: Approval | null): Bun
   return pending && card?.state === 'used' && pending.version === card.version && pending.binding.sha256 === card.preview?.sha256 ? pending.binding : null
 }
 
-export function reservedCandidates(state: KnowledgeState, today: string, statuses: ReadonlyMap<string, string>, approvals: ApprovalFile): Set<string> {
+export function reservedCandidates(repo: string, state: KnowledgeState, today: string, statuses: ReadonlyMap<string, string>, approvals: ApprovalFile): Set<string> {
   const reserved = new Set<string>()
   for (const [key, day] of Object.entries(state.days)) {
-    const candidates = started(day) ? day.candidates : usedBundleBinding(day, latest(approvals, `knowledge-${key}`))?.snapshot.candidates
+    const candidates = started(day) ? day.candidates : usedBundleBinding(day, latest(approvals, bundleCardId(repo, key)))?.snapshot.candidates
     if (!candidates) continue
     for (const id of Object.keys(candidates)) {
       if (parseBundleKey(key)!.date === today || (!day.delivery?.number && !day.applied) || (day.applied === false && !day.returned?.includes(id) && statuses.get(id) === '후보')) reserved.add(id)
@@ -195,8 +196,8 @@ export function bundleDue(repo: string, now: Date = new Date()): boolean {
   }
   const today = nightDate(now)
   const approvals = approvalFile(repo)
-  const reserved = reservedCandidates(state, today, list, approvals)
+  const reserved = reservedCandidates(repo, state, today, list, approvals)
   const open = [...list].some(([id, status]) => status === '후보' && !reserved.has(id))
-  if (open && (!state.days[today] || (!state.days[today].approved && !state.days[today].delivery && !latest(approvals, `knowledge-${today}`)))) return true
+  if (open && (!state.days[today] || (!state.days[today].approved && !state.days[today].delivery && !latest(approvals, bundleCardId(repo, today))))) return true
   return state.syncedOn !== today && [...list.values()].some((s) => /^보냄\s*[:：]\s*R\d+/.test(s))
 }

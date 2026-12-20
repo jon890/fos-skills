@@ -117,6 +117,10 @@ test('finish.board 가 다른 루트의 보드를 가리키면 승인 카드를 
       JSON.parse(readFileSync(boardFile, 'utf8')).entries.map((e: { id: string }) => e.id),
       ['demo'],
     )
+    // 보드 루트를 쓰는 저장소의 지식 카드 id 에는 저장소 구분이 붙는다. 옛 꼴로 올리면 올바른 id 를 알리고 사용법 오류로 끝난다
+    const plainKnowledge = await f.run(['add', 'knowledge-2026-12-12', '--title', '제목', '--kind', 'post', '--preview', f.preview, '--run', 'R'], here)
+    assert.equal(plainKnowledge.code, 2)
+    assert.match(plainKnowledge.err, /이 저장소의 지식 카드 id 는 knowledge-[0-9a-f]{8}-2026-12-12 다/)
     const listed = await f.run(['list'], here)
     assert.match(listed.out, /APPROVAL demo post/)
     // 보드 루트에서 같은 카드를 보고 거둔다(보드창이 읽는 파일과 같다)

@@ -19,6 +19,7 @@ import { parseArgs } from 'node:util'
 import { applyAdd, applyCancel, applyUsed, checkVerdict, formatLine, latest, stateReason, validateAdd } from '../core/approvals.ts'
 import type { AddInput, ApprovalKind, CheckFacts, CheckReason } from '../core/approvals.ts'
 import { bundleKeyFromCard } from '../core/knowledge-bundle-key.ts'
+import { bundleCardId, ownCardKey } from '../lib/records/knowledge-card.ts'
 import { sha256 } from '../core/knowledge-public.ts'
 import { readKnowledgeState } from '../lib/records/knowledge-due.ts'
 import { saveCardPreview, underLock, writeState } from '../lib/records/knowledge-state.ts'
@@ -257,6 +258,10 @@ async function run(argv: string[]): Promise<number> {
         { recoverBroken: true, onBroken: (path) => err(`깨진 승인 파일을 옮겼다: ${path}`) },
       )
     const key = bundleKeyFromCard(id)
+    if (key && ownCardKey(repo, id) === null) {
+      err(`이 저장소의 지식 카드 id 는 ${bundleCardId(repo, key)} 다: ${id}`)
+      return 2
+    }
     const added = key ? underLock(repo, () => add(key)) : add(null)
     if ('error' in added) {
       err(added.error === 'kind' ? kindRefusal(added.openKind, input.kind) : '제목이나 미리보기 내용이 다른 승인 대기가 열려 있다. 다른 항목에 올리거나 --replace 를 준다')
