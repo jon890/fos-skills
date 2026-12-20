@@ -79,6 +79,7 @@
 | `status` | `orch status` | (새로) | 사람용 요약. 루프 상태, 멈춘 worker 와 단계, 보드 항목 수를 읽기만 한다(DECISION12) |
 | `session` | `orch session wrapup [--force]` | (새로) | 세션 마무리. 정리, 남은 일 확인, 부른 세션 Run 의 루프 종료를 한다. `--repo` 만 문맥에서 읽는다([세션 마무리](../coordinator-session-wrapup/spec.md)) |
 | `slot` | `orch slot heavy -- <명령>`, `orch slot mem -- <명령>` | `heavy-slot`, `mem-gate` | 없음 |
+| | `orch slot docker [--min-disk <GB>] [--min-mem <GB>] [--wait <초>] -- <이미지 빌드 명령>` | (새로) | 이미지 빌드를 머신 전체에서 하나씩, Docker VM 에 여유가 있을 때만 시작한다. 감싼 명령의 출력은 그대로 낸다 |
 | `ci` | `orch ci log [<PR> \| <job 주소>] [--job <번호>] [--rerun]` | (새로) | 실패 job 로그를 실행이 끝나기 전에도 받는다. 저장소 문맥을 쓰지 않는다([orch-ci-log](../orch-ci-log/spec.md)) |
 | `pr` | `orch pr reply --pr <N> <회신 map> [--resolve --fix-commit <SHA>] [--dry-run]` | (새로) | worker 가 자기 PR 의 리뷰 스레드에 회신하고 해결한다. 안에서 review-fix 의 `reply-batch` 를 부른다. 워크트리 권한 설정이 허용한다 |
 

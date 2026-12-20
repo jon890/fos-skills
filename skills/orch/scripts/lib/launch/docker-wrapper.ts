@@ -51,7 +51,8 @@ export type Command = { kind: Kind; globals: number; at: number }
 const VALUE_OPTIONS = new Set(['--config', '-c', '--context', '-H', '--host', '-l', '--log-level', '--tlscacert', '--tlscert', '--tlskey'])
 const FLAG_OPTIONS = new Set(['-D', '--debug', '--tls', '--tlsverify'])
 
-export function parseCommand(argv: string[]): Command | null {
+// 하위 명령 앞에 있는 전역 옵션 인자 수. 모르는 전역 옵션이 있으면 null 이다
+export function globalCount(argv: string[]): number | null {
   let i = 0
   while (i < argv.length && argv[i].startsWith('-')) {
     const arg = argv[i]
@@ -61,6 +62,12 @@ export function parseCommand(argv: string[]): Command | null {
     else if (VALUE_OPTIONS.has(arg)) i += 2
     else return null
   }
+  return i
+}
+
+export function parseCommand(argv: string[]): Command | null {
+  const i = globalCount(argv)
+  if (i === null) return null
   const sub = argv[i]
   if (sub === 'run' || sub === 'create' || sub === 'build' || sub === 'compose') return { kind: sub, globals: i, at: i + 1 }
   if (sub === 'buildx' && argv[i + 1] === 'build') return { kind: 'buildx', globals: i, at: i + 2 }
