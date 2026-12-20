@@ -32,7 +32,7 @@
 | 경로 | 막는 호출 |
 | --- | --- |
 | PreToolUse 훅 `hooks/block-cross-mac.ts` | Claude 의 Bash 명령에 직접 쓴 orca 와 원격 셸 호출 |
-| orca 래퍼 `scripts/lib/multi-mac/orca` | 하위 스크립트와 orch 내부가 PATH 로 부르는 orca. 세션 시작 훅 `hooks/multi-mac-env.ts` 가 모든 인스턴스의 Bash PATH 맨 앞에 두고, 세션 작업 디렉터리를 `ORCH_SESSION_CWD` 로 적는다. 세션을 띄운 폴더는 보드 창 비교에 쓰도록 `ORCH_SESSION_ROOT` 로 따로 적고, 래퍼는 이 값을 보지 않는다. 래퍼는 세션 디렉터리와 지금 디렉터리의 저장소를 모두 판정한다 |
+| orca 래퍼 `scripts/lib/multi-mac/orca` | 하위 스크립트와 orch 내부가 PATH 로 부르는 orca. 세션 시작 훅 `hooks/multi-mac-env.ts` 가 모든 인스턴스의 Bash PATH 맨 앞에 두고, 세션 작업 디렉터리를 `ORCH_SESSION_CWD` 로 적는다. 세션을 띄운 폴더는 보드 창 비교에 쓰도록 `ORCH_SESSION_ROOT` 로 따로 적고, 래퍼는 이 값을 보지 않는다. 래퍼는 세션 디렉터리와 지금 디렉터리의 저장소를 모두 판정한다. 플러그인을 갱신한 뒤에도 세션 PATH 는 옛 버전의 이 파일을 가리키므로, 캐시 안의 파일이면 설치 기록이 고른 현재 번들의 `orca-wrapper.ts` 를 실행한다(현재 번들을 못 고르면 자기 폴더 것) |
 
 사용자 셸, 진짜 orca 를 절대경로로 부르는 하위 프로세스, 다른 에이전트는 이 경로 밖이라 운영 규칙으로 지킨다.
 

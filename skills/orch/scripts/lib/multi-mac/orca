@@ -1,12 +1,34 @@
 #!/usr/bin/env -S node --disable-warning=ExperimentalWarning
 // 두 맥 경계의 orca 래퍼다. SessionStart 훅(hooks/multi-mac-env.ts)이 이 폴더를 Bash 의 PATH 맨 앞에 둔다.
 // 판정과 진짜 orca 찾기는 orca-wrapper.ts 머리 주석이 소유한다.
+// 플러그인을 갱신하고 다시 읽은 뒤에도 세션 환경(PATH)은 옛 버전의 이 파일을 가리킨다. 캐시 안의 번들이면 설치 기록이 고른 현재 번들의
+// orca-wrapper.ts 를 실행해, 옛 번들의 코드가 돌며 호출마다 STALE-BUNDLE 경고를 내지 않게 한다(lib/approval-cmd/approval 과 같은 방식).
+// 현재 번들을 고르지 못하거나 그 번들에 래퍼가 없으면 자기 폴더의 orca-wrapper.ts 를 쓴다.
 // 확장자가 없어 node 는 타입 문법을 지우지 않는다. 그래서 타입 문법 없이 import() 로 orca-wrapper.ts 를 부른다.
-const { realpathSync } = process.getBuiltinModule('node:fs')
-const { dirname, join } = process.getBuiltinModule('node:path')
+const { existsSync, realpathSync } = process.getBuiltinModule('node:fs')
+const { homedir } = process.getBuiltinModule('node:os')
+const { dirname, join, resolve } = process.getBuiltinModule('node:path')
 const { pathToFileURL } = process.getBuiltinModule('node:url')
 
-import(pathToFileURL(join(dirname(realpathSync(process.argv[1])), 'orca-wrapper.ts')).href).then(
+async function loadWrapper() {
+  const directory = dirname(realpathSync(process.argv[1]))
+  const own = resolve(directory, '../../../../..')
+  if (/[\\/]plugins[\\/]cache[\\/]/.test(own)) {
+    try {
+      const { selectBundle, scriptsDirOf } = await import(pathToFileURL(join(directory, '../install-record.ts')).href)
+      const selected = selectBundle(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), own)
+      if (!('error' in selected)) {
+        const current = join(scriptsDirOf(selected.bundle), 'lib/multi-mac/orca-wrapper.ts')
+        if (existsSync(current)) return await import(pathToFileURL(current).href)
+      }
+    } catch {
+      // 현재 번들을 읽지 못하면 자기 폴더의 래퍼로 넘어간다
+    }
+  }
+  return import(pathToFileURL(join(directory, 'orca-wrapper.ts')).href)
+}
+
+loadWrapper().then(
   (wrapper) => {
     process.exitCode = wrapper.main(process.argv.slice(2))
   },
