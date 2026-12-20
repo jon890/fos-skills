@@ -1047,7 +1047,7 @@ export function exitCodeMasking(path: string, body: string): string[] {
     // 마지막 줄의 마지막 명령이 종료 코드를 정한다. `검증 && 정리` 는 그 줄의 검증 실패를 지키지만, 앞 줄의 검증과 `;` 나 `||` 앞의 검증 실패는 덮는다
     const segments = last.split(/;|\|\|/).map((segment) => pyStrip(segment))
     const hasCleanup = (segment: string) => segment.split('&&').some((part) => CLEANUP.test(pyStrip(part)))
-    const isCheck = (line: string) => !NOT_A_CHECK.test(line) && !CLEANUP.test(line)
+    const isCheck = (line: string) => line !== '' && !line.startsWith('#') && !NOT_A_CHECK.test(line) && !CLEANUP.test(line)
     const cleanupAt = segments.findLastIndex(hasCleanup)
     // 마지막 정리 뒤에 검증이 이어지면 블록의 종료 코드는 그 검증이 정한다
     if (cleanupAt >= 0 && segments.slice(cleanupAt + 1).some(isCheck)) return out
