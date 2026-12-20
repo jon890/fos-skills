@@ -166,6 +166,8 @@
 //        붙인 worker 는 `BOARD-ATTACH <항목> <역할>` 한 줄을 낸다. PR 줄에 붙었으면 `BOARD-PR-ROW <항목> PR<번호> <이름>` 도 낸다.
 //        보드가 있으면 지시서의 항목 id, 제목과 마일스톤 단계(lib/board/milestones.ts)로 doing 항목을 갱신한다. 실패는 stderr 로 알리고 LAUNCHED 는 유지한다.
 //        설정이 보드를 가리키는데 파일이 없으면 그 사실을 알린다.
+//        지시서의 항목 id 를 붙일 보드가 대상 저장소에 없으면 `BOARD-MISS <항목 또는 -> <파일>`, 이 세션의 /board 창이 다른 보드를 보면
+//        `BOARD-OTHER <파일>` 한 줄을 stderr 에 낸다(lib/board/board-window.ts). LAUNCHED 와 종료 코드는 유지한다.
 //        핸들러의 실패와 이벤트 실행기의 예외(설정 파일 오류, state 폴더를 쓰지 못함 같은 것)가 모두 그렇다.
 //        stderr 에 `worker-launched 를 내지 못했다: <이유>` 를 남긴다. worker 가 이미 떠 있어 코디네이터는 LAUNCHED 를 믿고 다음 단계로 가야 한다
 //     새로 만든 워크트리는 띄우지 못하고 멈춰도 남긴다. 지시서의 브랜치 이름을 다시 쓸 때 사람이 판단할 근거라서다.
@@ -207,6 +209,7 @@ import { fixedRecommend, lintSpecs, renderFinding, UsageError as LintUsageError,
 import { prNumbers } from '../core/board-pr-stages.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
 import { boardPath, staleBoardSetting } from '../lib/board/board-file.ts'
+import { launchBoardNotice } from '../lib/board/board-window.ts'
 import { startCheck, syncClaim } from '../lib/distribution/claims.ts'
 import { featureStageText } from '../core/feature-stages.ts'
 import { issueLine } from '../core/issue-text.ts'
@@ -2391,6 +2394,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       if (attached?.attached) out(`BOARD-ATTACH ${attached.item} ${attached.role}`)
       // worker 가 붙은 PR 줄. 지시서가 번호를 정하지 않았을 때 어느 줄을 골랐는지 보인다
       if (attached?.prRow) out(`BOARD-PR-ROW ${attached.item} ${attached.prRow.number === null ? '' : `PR${attached.prRow.number} `}${attached.prRow.name}`)
+      const notice = launchBoardNotice(repo, text)
+      if (notice) err(notice)
       // worker 시작 전에 준비한 이슈를 보드 칸에 적는다. 실패하면 다음 루프 틱이 같은 일을 한다
       if (attached && preparedIssue.key) {
         try {

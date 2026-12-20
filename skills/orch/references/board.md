@@ -4,8 +4,11 @@ work-board 형식의 `board.json` 으로 worker 와 PR 현황을 보여 주는 �
 보드 파일의 기본 위치는 [work-board README](../../../extensions/work-board/README.md#보드에-항목-적기)에 있다. 공유 보드처럼 다른 위치를 쓰려면 코디네이터가 `orch config set finish.board ../shared/.orch/board.json`처럼 경로를 지정한다.
 
 orch 는 명령줄의 보드 파일, `finish.board`, 기본 위치 순서로 고른다. 설정의 상대경로는 주 checkout 기준이고, `finish.board` 가 빈 문자열이면 기본 위치를 쓴다. 설정이 깨졌거나 보드 값이 문자열이 아니면 한 줄 설명과 종료 코드 2 를 내고 기본 보드로 바꾸지 않는다. 루프에서는 `WATCH-ERROR` 로 알리고 뒤 단계와 다음 틱을 계속 실행한다.
+`/board` 창은 Claude 를 띄운 폴더의 보드를 보고, 명령은 부른 폴더나 `--repo` 의 보드에 쓴다. 둘이 다르면 `orch board set` 같은 쓰기와 worker 띄우기가 `BOARD-OTHER <쓴 파일>` 로 창이 보는 파일을 알린다. `--board` 로 파일을 직접 고른 쓰기와, 띄운 폴더를 모르는 셸에서는 알리지 않는다.
+지시서의 항목 id 를 붙일 보드 파일이 대상 저장소에 없으면 띄우기가 `BOARD-MISS <항목> <없는 파일>` 로 알린다. 항목 id 가 없어도 창이 보는 다른 보드가 있으면 `BOARD-MISS -` 로 알린다. worker 는 떠 있으므로 다시 띄우지 않는다.
+두 줄 모두 코디네이터가 안내된 `orch config set finish.board <파일> --repo <저장소>` 로 같은 보드를 쓰게 하면 사라진다. 이미 적은 항목은 옮겨지지 않는다.
 기존 `orch board sync`, `release` 의 `--board` 상대경로는 명령을 부른 폴더 기준이다. 정리 명령은 `cleanup.board` 를 먼저 쓴다.
-보기와 지우기는 `orch board list`, `orch board del` 을 쓴다. 보드 창과 `board.ts set`, `board.ts mark` 는 orch 설정을 읽지 않으므로 다른 위치를 쓰면 직접 명령에 `--file` 로 같은 파일을 준다.
+보기와 지우기는 `orch board list`, `orch board del` 을 쓴다. 보드 창은 orch 와 같은 순서로 보드를 고른다. `board.ts set`, `board.ts mark` 는 orch 설정을 읽지 않으므로 다른 위치를 쓰면 `--file` 로 같은 파일을 준다.
 
 orch 는 보드를 보드 저장소(`modules/work-board/store.ts`)로 읽고 쓴다. 한 항목의 변경은 한 잠금 안에서 함께 저장되거나 함께 저장되지 않는다.
 동기화는 잠금 안에서 읽은 보드로 그 항목을 다시 판정해 저장한다. 그래서 읽은 뒤 바뀐 글이나 완료 값을 덮어쓰지 않는다.

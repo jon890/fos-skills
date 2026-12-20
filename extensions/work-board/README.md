@@ -126,7 +126,7 @@ worker 줄 끝의 빨간 글은 손이 필요하다는 뜻이에요. 「멈춤 4
 
 ## 보드에 항목 적기
 
-보드 파일은 저장소 Git 루트의 `.orch/board.json`이에요. Git 밖에서 Claude를 띄우면 홈의 `~/.orch/board.json`을 보여요. 세션 중 다른 폴더로 `cd`해도 시작 위치를 기준으로 보드를 골라요. orch 설정에 `finish.board`가 있으면 그 파일을 읽어요. orch가 worker를 띄우거나 PR을 머지할 때 항목과 단계를 자동으로 고쳐요.
+보드 파일은 저장소 Git 루트의 `.orch/board.json`이에요. Git 밖에서 Claude를 띄우면 홈의 `~/.orch/board.json`을 보여요. 세션 중 다른 폴더로 `cd`해도 시작 위치를 기준으로 보드를 골라요. `orch board set` 같은 명령이 창과 다른 보드에 쓰면 `BOARD-OTHER` 줄로 알려요. orch 설정에 `finish.board`가 있으면 그 파일을 읽어요. orch가 worker를 띄우거나 PR을 머지할 때 항목과 단계를 자동으로 고쳐요.
 
 옛 위치(`.omc/handoffs/board.json`, `.omc/board.json`)의 보드는 읽지 않아요. 새 파일이 없고 옛 파일만 남았으면 창과 `orch doctor`가 옮길 경로를 알려요. 보드를 쓰는 세션을 멈춘 뒤 그 경로로 직접 옮겨요.
 보기와 지우기, 상태와 단계는 `orch board` 로 처리해요. `board.json` 은 직접 고치지 않아요. 새 항목을 만들거나 제목·PR 같은 칸을 고칠 때는 플러그인의 `extensions/work-board/bin/board.ts` 를 써요.

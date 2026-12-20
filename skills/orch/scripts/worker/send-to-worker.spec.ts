@@ -1042,6 +1042,18 @@ describe('Orca 후속 일과 기록', () => {
     assert.deepEqual(lines('orca orchestration send'), [])
   })
 
+  test('후속 지시서의 항목 id 를 붙일 보드가 없으면 전달은 두고 BOARD-MISS 로 알린다', async () => {
+    follow()
+    const st = readState()
+    st.dispatches.ctx_1.worker.worktreeId = `repo::${tmp}`
+    state(st)
+    const spec = join(tmp, 'next.md')
+    writeFileSync(spec, readFileSync(spec, 'utf8') + '보드 항목 id: next\n')
+    const r = await send('--spec', spec)
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stderr, /^BOARD-MISS next \S+board\.json: /m)
+  })
+
   for (const broken of ['', 'board', 'hook']) {
     test(`후속 일도 보드와 worker-launched 를 갱신하며 실패가 전달을 취소하지 않는다: ${broken || '정상'}`, async () => {
       follow()
