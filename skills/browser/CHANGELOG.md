@@ -2,6 +2,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.7.2 (2026-12-20)
+
+- `config-path` 도움말에 경로를 정하지 못하면 빈 줄을 낸다고 적어요.
+
 ## 0.7.1 (2026-12-18)
 
 - ego 가 반환값 뒤에 붙이는 공간 상태 줄을 값에서 떼어 표준 오류로 보내요.
