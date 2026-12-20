@@ -25,8 +25,8 @@ test('공통 지시서가 없으면 틀을 채워 만들고 확인받지 않은 
   assert.equal(done.status, 0, done.stdout + done.stderr)
   const text = spec(repo.dir)!
   assert.ok(text.includes('- 검증 명령(`npm test`)을 실제로 실행한다. <!-- orch-rule: verify -->'))
-  assert.ok(text.includes(`대상 저장소는 ${repo.dir} 이고`))
-  assert.ok(text.includes('`origin/main` 최신 위에'))
+  assert.ok(text.includes(`대상 저장소는 ${repo.dir} 다.`))
+  assert.ok(text.includes('시작점은 `origin/main` 최신이다'))
   assert.ok(text.includes('`README.md`, `CLAUDE.md` 를 읽는다'))
   assert.ok(text.includes('서버 원격 접속은 하지 않는다'), '원격 접속 권한을 주는 문장을 만들지 않는다')
   assert.doesNotMatch(text, /\{\{[A-Z_]+\}\}/, '자리표시자가 남지 않는다')
@@ -183,8 +183,8 @@ test('기준 브랜치를 유지하면 새 공통 지시서에 설정의 브랜�
   })
   assert.equal((await initScript(repo, ['--apply', file])).status, 0)
   const text = spec(repo.dir)!
-  assert.ok(text.includes('`origin/develop` 최신 위에'))
-  assert.ok(text.includes('base 는 develop 이고'))
+  assert.ok(text.includes('시작점은 `origin/develop` 최신이다'))
+  assert.ok(text.includes('base 는 develop 다'))
 })
 
 test('CRLF 와 유니코드 줄 구분자가 든 지시서에서도 verify 줄만 바꾸고 줄바꿈을 지킨다', async () => {

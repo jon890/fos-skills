@@ -162,6 +162,10 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
     apply: flag,
   },
   worker: {
+    common: {
+      good: [null, {}, { verify_command: 'npm test', format_command: false, read_first: null }],
+      bad: ['x', [], { verify_command: 'false' }, { verify_command: '' }, { verify_command: true }, { verify_command: 'a\nb' }, { no_such: 'x' }],
+    },
     commit_check: { good: [true, false], bad: ['false', 0, null] },
     readonly_tools: { good: [[], ['service-inspect', 'logs_read', 'status.v2']], bad: ['service-inspect', [''], ['  '], ['ssh host'], ['--flag'], ['bin/tool'], [1], null] },
     prefer_provider: { good: ['claude', 'codex', 'grok', 0, null], bad: [] },

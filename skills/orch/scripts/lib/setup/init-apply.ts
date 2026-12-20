@@ -17,6 +17,8 @@ import { knownPath, PAIRS, problems } from '../../core/config-schema.ts'
 import { fingerprint } from '../../core/init.ts'
 import type { Change, Plan } from '../../core/init.ts'
 import { isObject } from '../../core/json.ts'
+import type { CommonValueName } from '../../core/config-keys.ts'
+import { valueDefaults } from '../spec/common-document.ts'
 import { ruleBodies, sameBody } from '../spec/common-rules.ts'
 import { readConfigFile, updateConfig } from '../config.ts'
 import { atomicWrite } from '../fs.ts'
@@ -26,21 +28,19 @@ import { withFileLock } from '../../../../../modules/file-lock.ts'
 
 export type ApplyResult = { stale: boolean; lines: string[]; failed: boolean }
 
-const READ_FIRST_FILES = ['README.md', 'AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md', 'docs/contributing.md']
-
 // 새 공통 지시서의 칸. 확인 파일의 spec_values 가 앞선다. 명령 칸은 확인받은 값만 쓴다
 export function specValues(plan: Plan, ctx: { repo: string; base: string; verify: string; tracked: string[] }): Record<string, string | null> {
-  const guides = READ_FIRST_FILES.filter((file) => ctx.tracked.includes(file)).map((file) => `\`${file}\``)
+  const defaults = valueDefaults(ctx.tracked) as Record<CommonValueName, string>
   return {
     REPO: ctx.repo,
     BASE: ctx.base,
     VERIFY_CMD: ctx.verify,
-    READ_FIRST: guides.length ? guides.join(', ') : '저장소의 안내 문서',
-    COMMIT_FORMAT: '저장소 `git log` 관례의',
+    READ_FIRST: defaults.read_first,
+    COMMIT_FORMAT: defaults.commit_format,
     FORMAT_CMD: plan.formatCommand,
-    PR_FORMAT: '저장소의 PR 템플릿(없으면 배경, 변경, 확인, 남은 범위 절을 두는 본문)',
-    DESIGN_DIR: 'docs/features/<기능>/',
-    REMOTE_ACCESS_RULE: '서버 원격 접속은 하지 않는다. 필요하면 `orch worker ask` 로 코디네이터에게 맡긴다.',
+    PR_FORMAT: defaults.pr_format,
+    DESIGN_DIR: defaults.design_dir,
+    REMOTE_ACCESS_RULE: defaults.remote_access,
     ...plan.specValues,
   }
 }

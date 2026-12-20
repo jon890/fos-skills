@@ -302,9 +302,49 @@ export const FEEDBACK = {
   reviewer: optional(anything, '판정자를 정하지 않는다', '스킬 개선 후보의 판정을 맡는 이름'),
 } as const satisfies SectionKeys
 
-// 읽는 곳: commit_check 는 worker/launch-worker.ts, readonly_tools 는 lib/advance/step-checks.ts, require_frontmatter 는 spec/spec-lint.ts.
+// 공통 지시서의 값 이름과 틀의 칸(docs/features/common-rules-from-skill/design.md 의 「저장소 값」). 기본값은 lib/spec/common-document.ts 가 채운다
+export const COMMON_VALUES = {
+  verify_command: 'VERIFY_CMD',
+  format_command: 'FORMAT_CMD',
+  read_first: 'READ_FIRST',
+  commit_format: 'COMMIT_FORMAT',
+  pr_format: 'PR_FORMAT',
+  design_dir: 'DESIGN_DIR',
+  remote_access: 'REMOTE_ACCESS_RULE',
+} as const
+export type CommonValueName = keyof typeof COMMON_VALUES
+export type CommonValues = Partial<Record<CommonValueName, string | false>>
+
+// 한 줄 문자열이나 false("해당 없음")다. null 은 생략과 같다. 문자열 "false" 는 --json 을 빠뜨린 값이라 거절한다
+const commonValues: Form<CommonValues> = (raw) => {
+  if (!isObject(raw)) return fail('값 이름에서 한 줄 문자열이나 false 로 가는 객체여야 한다')
+  const out: CommonValues = {}
+  for (const [name, value] of Object.entries(raw)) {
+    if (!Object.hasOwn(COMMON_VALUES, name)) return fail(`모르는 이름이다. ${Object.keys(COMMON_VALUES).join(', ')} 중 하나다`, name)
+    if (value === null) continue
+    if (value === 'false') return fail('해당 없음은 문자열이 아니라 false 다. orch config set 에 --json 을 붙인다', name)
+    if (value !== false && (typeof value !== 'string' || value.trim() === '' || /[\r\n\u2028\u2029]/.test(value))) return fail('비지 않은 한 줄 문자열이나 false 여야 한다', name)
+    out[name as CommonValueName] = value === false ? false : value.trim()
+  }
+  return ok(out)
+}
+
+// 읽는 곳: common 은 lib/spec/common-document.ts, commit_check 는 worker/launch-worker.ts, readonly_tools 는 lib/advance/step-checks.ts, require_frontmatter 는 spec/spec-lint.ts.
 // readonly_tools 와 require_frontmatter 는 틀린 값을 설정 오류로 막지 않는다
 export const WORKER = {
+  common: valued(commonValues, {} as CommonValues, '공통 지시서에 채우는 이 저장소의 값. 값마다 한 줄 문자열이나 false(해당 없음)다', {
+    nullIsAbsent: true,
+    nullNote: '생략과 같다',
+    fields: {
+      verify_command: { text: '검증 명령', default: { kind: 'none', note: '빠진 값으로 알린다' } },
+      format_command: { text: '포맷 명령', default: { kind: 'none', note: '빠진 값으로 알린다' } },
+      read_first: { text: '먼저 읽을 문서', default: { kind: 'computed', note: '저장소가 추적하는 안내 문서' } },
+      commit_format: { text: '커밋 제목 형식', default: { kind: 'computed', note: '저장소 git log 관례' } },
+      pr_format: { text: 'PR 제목과 본문 형식', default: { kind: 'computed', note: '저장소의 PR 템플릿' } },
+      design_dir: { text: '설계 문서 폴더', default: { kind: 'computed', note: 'docs/features/<기능>/' } },
+      remote_access: { text: '서버 접속 규칙 한 문장', default: { kind: 'computed', note: '서버에 접속하지 않고 코디네이터에게 맡긴다' } },
+    },
+  }),
   commit_check: valued(bool, true, 'worker 워크트리에 커밋 검사 훅(한국어, 비공개 낱말)을 걸지'),
   readonly_tools: valued(stringItems, [] as string[], 'worker 가 읽기 전용 호출만 직접 할 수 있는 도구 이름 목록'),
   // 교대를 없애며 읽지 않는 옛 키다. 값이 남아 있으면 launch-worker 의 decideSettings 가 지우라고 한 줄 알린다(worker-model-choice 스펙 REQ6)

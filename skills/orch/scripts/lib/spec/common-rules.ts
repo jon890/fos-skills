@@ -40,6 +40,161 @@ export function ruleIssues(text: string): { no: number; message: string }[] {
   return issues
 }
 
+// 이름 표. 틀(templates/spec-common.md)의 Git 이력에 한 번이라도 있던 이름은 아래 둘 중 한 곳에 있다.
+// 규칙을 없애면 이름을 RETIRED_RULES 로 옮긴다. 지우기만 하면 그 이름을 적은 저장소가 모르는 이름으로 막힌다.
+export const RULE_NAMES: readonly string[] = [
+  'assigned-worktree',
+  'branch-push',
+  'read-first',
+  'dependencies',
+  'no-early-base-merge',
+  'no-board-edit',
+  'spec-scope',
+  'commit-format',
+  'commit-attribution',
+  'git-safety',
+  'docs-with-code',
+  'migration',
+  'verify',
+  'heavy-queue',
+  'wait-for-checks',
+  'integration-evidence',
+  'pr-permission',
+  'draft-ready',
+  'pr-attribution',
+  'trusted-review-bot',
+  'review-workflow',
+  'independent-review',
+  'review-once',
+  'own-until-merged',
+  'base-conflict',
+  'status-only',
+  'status-not-escalation',
+  'coordinator-commands',
+  'no-delegated-delete',
+  'permission-denied',
+  'no-config-edit',
+  'secrets',
+  'shared-db-migration',
+  'remote-access',
+  'own-processes',
+  'file-edit-tool',
+  'no-timeout-command',
+  'subagent-no-orca',
+  'browser-space',
+  'docker-labels',
+  'docker-build-slot',
+  'tool-output',
+  'handoff-path',
+  'run-to-completion',
+  'technical-decisions',
+  'no-reconfirm',
+  'ask-only',
+  'worker-ask',
+  'provider-limit-fallback',
+  'launch-effective-pr-body',
+  'finish-verify',
+  'finish-push',
+  'pr-body-path',
+  'post-blocked',
+  'ready-status',
+  'finish-own',
+  'done-after-merged',
+  'remaining-prs',
+  'wait-in-turn',
+  'worker-done-once',
+  'feature-loop',
+  'spec-interview',
+  'implementation-no-pr',
+  'skill-confirm-steps',
+  'feature-stage-section',
+  'board-item',
+  'loop-with-spec',
+  'loop-none',
+  'feature-evidence',
+  'implementation-only',
+  'design-docs',
+  'plan-per-pr',
+  'design-pr-no-plan',
+  'next-plan-path',
+  'resumable-plan',
+  'plan-overlay',
+  'phase-naming',
+  'review-in-worker',
+  'subagent-parallel-only',
+  'subagent-unnamed',
+  'feedback-add',
+  'skill-feedback',
+  'no-skill-edit',
+  'study-candidates',
+  'knowledge-candidates',
+]
+
+export const RETIRED_RULES: Readonly<Record<string, string>> = {
+  adr: 'migration 의 번호 예약 규칙에 합쳤다',
+  'review-subagents': '검토는 worker 가 직접 한다(review-in-worker)',
+  'wait-subagent': '검토는 worker 가 직접 한다(review-in-worker)',
+  'study-add': 'study-candidates 로 이름을 바꿨다',
+  'verify-provider-limit': 'provider-limit-fallback 으로 이름을 바꿨다',
+}
+
+const LINE_BREAK = /\r\n|[\n\r\u2028\u2029]/
+export const splitRuleLines = (text: string): string[] => text.split(LINE_BREAK)
+
+// 최상위 목록 항목. 들여쓴 줄과 그 사이 빈 줄까지 한 항목이고 끝의 빈 줄은 뺀다. 줄 번호는 0부터이고 end 는 다음 줄이다
+export type TopItem = { head: number; end: number; lines: string[]; name: string | null }
+const TOP_ITEM = /^(?:[-*+]|\d+[.)])\s+/
+export function topItems(text: string): TopItem[] {
+  const lines = splitRuleLines(text)
+  const visible = outsideFences(lines)
+  const items: TopItem[] = []
+  for (let head = 0; head < lines.length; head++) {
+    if (!TOP_ITEM.test(visible[head])) continue
+    let end = head + 1
+    let fence = false
+    while (end < lines.length) {
+      const line = lines[end]
+      // 들여쓴 코드 블록 안에서는 들여쓰지 않은 줄도 항목의 내용이다
+      if (!fence && line.trim() !== '' && !/^\s/.test(line)) break
+      if (FENCE.test(line)) fence = !fence
+      end++
+    }
+    while (lines[end - 1].trim() === '') end--
+    items.push({ head, end, lines: lines.slice(head, end), name: ruleMarks(visible[head])[0]?.name ?? null })
+    head = end - 1
+  }
+  return items
+}
+
+// 저장소 파일에 적은 이름의 문제. errors 가 있으면 띄우지 않는다. 없앤 이름은 경고다. misplaced 는 하위 줄에만 이름이 있는 항목이다
+export type NameIssue = { no: number; message: string }
+export function nameIssues(text: string): { errors: NameIssue[]; warnings: NameIssue[]; misplaced: TopItem[] } {
+  const items = topItems(text)
+  const marks = ruleMarks(text)
+  const errors: NameIssue[] = marks.filter((mark) => mark.error).map((mark) => ({ no: mark.no, message: mark.error! }))
+  const warnings: NameIssue[] = []
+  const misplaced: TopItem[] = []
+  for (const name of new Set(marks.map((mark) => mark.name))) {
+    const rows = marks.filter((mark) => mark.name === name)
+    if (rows.length > 1) errors.push({ no: rows[0].no, message: `같은 규칙 이름 ${name} 이 둘 이상 있다: ${rows.map((mark) => mark.no).join(', ')}줄` })
+    if (Object.hasOwn(RETIRED_RULES, name)) warnings.push({ no: rows[0].no, message: `${name} 은 스킬이 없앤 규칙 이름이다. ${RETIRED_RULES[name]}. 문장은 저장소 규칙으로 남긴다` })
+    else if (!RULE_NAMES.includes(name)) errors.push({ no: rows[0].no, message: `공통 규칙에 없는 이름이다: ${name}` })
+  }
+  for (const mark of marks) {
+    const item = items.find((row) => mark.no - 1 >= row.head && mark.no - 1 < row.end)
+    if (!item) errors.push({ no: mark.no, message: `규칙 이름 ${mark.name} 이 최상위 목록 항목에 있지 않다. 바꿔 쓸 항목의 첫 줄에 적는다` })
+    else if (mark.no - 1 !== item.head && item.name === null) {
+      if (!misplaced.includes(item)) misplaced.push(item)
+      errors.push({ no: mark.no, message: `규칙 이름 ${mark.name} 이 하위 줄에만 있다. 항목의 첫 줄(${item.head + 1}줄)로 옮긴다` })
+    }
+  }
+  for (const item of items) {
+    const own = marks.filter((mark) => mark.no - 1 >= item.head && mark.no - 1 < item.end)
+    if (item.name !== null && own.length > 1) errors.push({ no: item.head + 1, message: `한 항목에 규칙 이름이 둘 이상 있다: ${own.map((mark) => mark.name).join(', ')}` })
+  }
+  return { errors: errors.sort((a, b) => a.no - b.no), warnings, misplaced }
+}
+
 // 머리 주석의 「공통」 의 조건부 표지. 조건이 거짓인 저장소에서는 그 표지가 빠져도 알리지 않는다
 export const CONDITIONAL_RULES: Record<string, (repoRoot: string) => boolean> = {
   migration: (repoRoot) => configured(repoRoot, 'migrations', ['dirs', 'watch']) || configured(repoRoot, 'adr', ['dirs']),

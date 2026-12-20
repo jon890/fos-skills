@@ -487,27 +487,6 @@ function frontmatterTemplate(): string {
   return ['### PR과 리뷰', '', pick('pr-permission'), '', '## 끝내기', '', pick('pr-body-path'), ''].join('\n')
 }
 
-test('옛 틀 그대로인 PR 생성 허락과 PR 본문 위치 항목은 새 형식 안내로 바꾸고 채운 자리표시자 값을 지킨다', () => {
-  const template = frontmatterTemplate()
-  const copy = OLD_PR_ITEMS.replace('  - 저장소가 더한 하위 규칙.\n', '')
-  assert.deepEqual(frontmatterPending(copy, template), ['pr-permission', 'pr-body-path'], '옛 사본은 두 항목이 전환 전이다')
-  const result = syncCommon(copy, template, repo)
-  assert.equal(result.manual, false, result.output.join('\n'))
-  assert.match(result.text, /^- \*\*PR 생성은 지시서가 허락한 경우에만 한다\.\*\* .*<!-- orch-rule: pr-permission -->$/m)
-  assert.match(result.text, /^ {2}- base 는 main 이고/m, '자리표시자를 채운 사본 줄을 지킨다')
-  assert.match(result.text, /^ {2}- 제목과 본문은 저장소 PR 양식 을 따른다\.$/m)
-  assert.match(
-    result.text,
-    /^3\. PR 본문은 시작 메시지가 안내한 위치에 쓴다\..*<!-- orch-rule: pr-body-path -->\n {3}- PR 생성이 허락됐으면 그 파일로 PR을 연다\.$/m,
-    '틀에 새로 생긴 하위 줄을 틀 순서대로 더한다',
-  )
-  assert.doesNotMatch(result.text, /허락 줄이 PR 을 허락했으면/)
-  assert.match(result.text, /`from-workers\/pending\/<워크트리 이름>\/`/, '틀이 바꾼 반환 자리 줄은 새 틀 줄로 바꾼다')
-  assert.doesNotMatch(result.text, /handoff\/pending/, '옛 반환 자리 줄을 남기지 않는다')
-  assert.deepEqual(frontmatterPending(result.text, template), [], '바꾼 뒤에는 전환을 마친 사본이다')
-  assert.equal(syncCommon(result.text, template, repo).text, result.text, '다시 돌려도 바뀌지 않는다')
-})
-
 test('저장소가 하위 줄을 더하거나 지운 옛 항목은 바꾸지 않고 keep 을 안내하는 수동 확인으로 남긴다', () => {
   const template = frontmatterTemplate()
   const added = syncCommon(OLD_PR_ITEMS, template, repo)
@@ -524,19 +503,4 @@ test('저장소가 하위 줄을 더하거나 지운 옛 항목은 바꾸지 않
 
   const kept = removed.replace('- **PR 생성은 지시서의 `허락:` 줄이 허락한 경우에만 한다.**', '- **PR 생성은 지시서의 `허락:` 줄이 허락한 경우에만 한다.** <!-- orch-rule: pr-permission keep -->')
   assert.deepEqual(frontmatterPending(syncCommon(kept, template, repo).text, template), [], 'keep 을 붙이면 저장소 문장을 지킨 채 전환을 마친다')
-})
-
-test('sync-common 의 마지막 줄은 새 형식 안내의 전환 상태이고 적용한 뒤에는 ready 다', async () => {
-  const file = join(repo, '.orch', 'specs', 'spec-common.md')
-  const templateFile = join(repo, 'template.md')
-  writeFileSync(file, OLD_PR_ITEMS.replace('  - 저장소가 더한 하위 규칙.\n', ''))
-  writeFileSync(templateFile, frontmatterTemplate())
-  const sync = (...args: string[]) => syncThroughEntry(templateFile, ...args)
-  const preview = await sync()
-  assert.equal(preview.status, 0, preview.stderr)
-  assert.match(preview.stdout, /SYNC-PREVIEW .*\nSYNC-FRONTMATTER pending: pr-permission, pr-body-path\n$/)
-  const applied = await sync('--apply')
-  assert.equal(applied.status, 0, applied.stderr)
-  assert.match(applied.stdout, /SYNC-APPLIED .*\nSYNC-FRONTMATTER ready\n$/)
-  assert.match((await sync()).stdout, /SYNC-UNCHANGED .*\nSYNC-FRONTMATTER ready\n$/)
 })
