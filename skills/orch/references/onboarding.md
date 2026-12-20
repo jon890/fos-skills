@@ -27,12 +27,14 @@
 - 고른 값이 orch 의 기본 동작(origin/HEAD, GitHub 규칙의 필수 체크)과 같으면 설정에 쓰지 않는다. 기준 브랜치가 origin/HEAD 와 다르면 `finish.base_branch` 에 쓰고, worker 워크트리도 그 브랜치에서 만들도록 `git remote set-head origin <브랜치>` 를 안내한다.
 - 검증 명령이 모듈마다 다르면 고른 모듈의 명령만, 둘 이상이면 `&&` 로 이은 한 줄을 입력받는다.
 - `changes` 는 `{ "op": "set", "path": "절.키", "value": 값 }` 이나 `{ "op": "unset", "path": "절.키" }` 목록이다. 제안의 "확인받으면 changes 에 넣는다" 와 정리 후보에서 고른 것만 넣는다.
-- `spec_values` 는 새 공통 지시서의 틀 칸(`READ_FIRST`, `COMMIT_FORMAT`, `PR_FORMAT`, `DESIGN_DIR`, `REMOTE_ACCESS_RULE`, `FORMAT_CMD`)을 사용자가 정한 값으로 채운다. `FORMAT_CMD` 는 명령이라 확인받은 값만 넣고, 없으면 그 줄을 빼고 만든다.
+- `spec_values` 는 공통 지시서에 채울 나머지 값(`format_command`, `read_first`, `commit_format`, `pr_format`, `design_dir`, `remote_access`)이다. 값은 한 줄 문자열이나 `false`(해당 없음)다. `format_command` 는 기본값이 없으니 확인받은 명령을 넣고, 포맷 명령이 없는 저장소면 `false` 로 둔다. 나머지는 기본값과 다를 때만 적는다.
 
 ## 적용 결과
 
-- 공통 지시서가 없으면 틀을 채워 만든다. 있으면 `verify` 표지 항목의 명령만 바꾸고 다른 줄은 그대로 둔다. 표지가 없으면 검증 줄 후보가 하나일 때만 바꾸며 표지를 붙이고, 없거나 여럿이면 `INIT-MANUAL` 로 고칠 곳을 알린다.
-- 설정에 오류(모르는 키, 잘못된 타입)가 있으면 그 경로를 고치거나 지우는 변경만 적용하고, 공통 지시서 변경은 따로 적용한다. 지운 옛 키(`queue.before` 같은 것)는 지우지 않고 `orch doctor migrate-hooks --apply` 로 옮긴다.
+- 검증 명령과 `spec_values` 는 설정 `worker.common` 에 쓴다. 저장소의 공통 지시서 파일은 고유 규칙만 갖는다.
+- 그 파일이 없고 값이 모두 있으면 정리 표시만 든 파일을 만든다. 값이 빠졌으면 만들지 않고 `INIT-MISSING` 으로 이름과 채우는 방법을 알린다. 채우기 전에는 worker 를 새로 띄우지 못한다. 다른 설정 변경은 적용한다.
+- 이미 있는 파일은 바꾸지 않는다. 옛 사본이면 `INIT-MANUAL` 로 [정리 절차](overlay.md#공통-지시서-사본-정리)를 안내한다.
+- 설정에 오류(모르는 키, 잘못된 타입)가 있으면 그 경로를 고치거나 지우는 변경만 적용한다. 지운 옛 키(`queue.before` 같은 것)는 지우지 않고 `orch doctor migrate-hooks --apply` 로 옮긴다.
 - 파일은 하나씩 바꾼다. 일부가 거절되면 고친 뒤 `orch init` 부터 다시 한다. 이미 적용한 변경은 새 제안에 다시 나오지 않는다.
 
 ## 적용한 검증 명령이 실패할 때
