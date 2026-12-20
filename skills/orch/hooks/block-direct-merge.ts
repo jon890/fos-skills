@@ -6,25 +6,26 @@
 // 머지 큐는 스크립트 안에서 gh 를 부르므로 이 hook 을 거치지 않는다.
 //
 // 판정:
-//     실행되는 명령이 gh 이고 하위 명령이 pr merge 면 본다. if, do, 괄호, env 로 감싼 것도 본다(shell-text.ts 의 commandWords).
+//     실행되는 명령이 gh 이고 하위 명령이 pr merge 면 본다. if, do, 괄호, env 로 감싼 것도 본다(shell-text.ts 의 commandCall).
 //     머지하지 않는 `--help` 와 `--disable-auto` 는 통과한다. `--auto` 도 큐를 건너뛰므로 거부한다.
 //     실행 폴더는 앞선 cd 를 따라간다. 괄호 안이나 파이프에 물린 cd 는 바깥 폴더를 바꾸지 않는다.
 //     cd 는 돌지 않거나 실패할 수 있다. `cd X && ...` 로 이어진 동안만 X 로 보고, 그 밖에는 원래 폴더도 함께 본다.
+//     `env -C <폴더>`(`--chdir`)는 그 명령 하나의 실행 폴더만 바꾼다.
 //     그 폴더의 저장소가 orch 저장소가 아니면 통과한다(판별은 lib/worktree-path.ts 의 repoUsesOrch).
 //     -R/--repo 나 PR URL 이 origin 과 다른 저장소를 가리키면 통과한다. 이 저장소의 머지 큐로 머지할 수 없는 PR 이다.
-//     cd 나 --repo 의 값에 변수가 있어 대상을 모르면 세션 폴더의 저장소로 본다.
+//     cd, `env -C`, --repo 의 값에 변수가 있어 대상을 모르면 세션 폴더의 저장소로 본다.
 //
 // 오탐을 피하는 기준: 따옴표 안, heredoc 본문, 주석에 든 `gh pr merge` 는 명령이 아니라 보지 않는다.
 // 이 hook 은 무심코 부르는 직접 머지를 막는 장치이고 보안 경계가 아니다. 셸의 모든 꼴을 따라가지 않는다.
 // 판정하지 못하는 것:
 //     스크립트 파일 안의 호출, 따옴표 안의 명령 치환, 명령 치환이 든 리다이렉션 대상, xargs, timeout, `env -S` 로 감싼 호출, `gh api` 의 머지 경로.
-//     `env -C <폴더>` 와 pushd 로 바꾼 폴더. 바꾸기 전 폴더의 저장소로 판정한다.
+//     pushd 로 바꾼 폴더. 바꾸기 전 폴더의 저장소로 판정한다.
 //
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
 
 import { git } from '../scripts/lib/git.ts'
 import { createRoot, repoUsesOrch, resolvePath } from './lib/worktree-path.ts'
-import { commandWords, directRun, hookInvocation, mask, pieces, stripHeredocs, stripRedirects } from './shell-text.ts'
+import { commandCall, directRun, hookInvocation, mask, pieces, stripHeredocs, stripRedirects } from './shell-text.ts'
 
 const PULL_URL = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/\d+/
 const PIPE = new Set<string | null | undefined>(['|', '|&'])
@@ -83,6 +84,8 @@ export function mergesDirectly(command: string, cwd: string): boolean {
   const text = stripRedirects(stripHeredocs(command))
   const masked = mask(text)
   const parts = pieces(masked)
+  // 변수처럼 대상을 모르면 세션 폴더로 본다
+  const move = (dir: string, target: string | undefined) => (!target || target === '-' || /[$`]/.test(target) ? cwd : resolvePath(dir, target))
   // now 는 지금 명령이 돌 수 있는 폴더, before 는 이어 온 `&&` 가운데 하나가 실패했을 때 남아 있을 폴더다
   let now = new Set([cwd])
   let before = new Set<string>()
@@ -96,10 +99,10 @@ export function mergesDirectly(command: string, cwd: string): boolean {
     const shape = masked.slice(start, end)
     for (const _ of shape.matchAll(/\(/g)) outer.push([now, before])
     // 가린 글에서 주석은 공백이다. 조각 끝의 주석을 떼어 주석 속 --help 를 옵션으로 읽지 않는다
-    const words = commandWords(text.slice(start, start + shape.trimEnd().length))
+    const { words, chdirs } = commandCall(text.slice(start, start + shape.trimEnd().length))
     if (words[0] === 'cd') {
       const target = cdTarget(words.slice(1))
-      const moved = [...now].map((dir) => (!target || target === '-' || /[$`]/.test(target) ? cwd : resolvePath(dir, target)))
+      const moved = [...now].map((dir) => move(dir, target))
       // 파이프에 물린 cd 는 subshell 에서 돌아 뒤 명령의 폴더를 바꾸지 않는다
       if (!PIPE.has(join) && !PIPE.has(parts[index + 1]?.join)) {
         // `a || cd X` 는 cd 없이도 성공해 이어진 `&&` 뒤가 원래 폴더에서 돌 수 있다
@@ -108,7 +111,7 @@ export function mergesDirectly(command: string, cwd: string): boolean {
       }
     } else if (/(?:^|\/)gh$/.test(words[0] ?? '')) {
       const call = mergeCall(words.slice(1))
-      if (call && [...now].some((dir) => bypassesQueue(dir, call.named))) return true
+      if (call && [...now].some((dir) => bypassesQueue(chdirs.reduce(move, dir), call.named))) return true
     }
     for (const _ of shape.matchAll(/\)/g)) [now, before] = outer.pop() ?? [now, before]
   }

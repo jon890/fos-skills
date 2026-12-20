@@ -65,7 +65,7 @@ describe('block-direct-merge', () => {
       '{ gh pr merge 12; }',
       'GH_HOST=github.test /opt/homebrew/bin/gh pr merge 12',
       'env -u GH_DEBUG gh pr merge 12',
-      'env --unset GH_DEBUG -C /tmp A=1 gh pr merge 12',
+      'env --unset GH_DEBUG -C . A=1 gh pr merge 12',
       'env --unset=GH_DEBUG gh pr merge 12',
       'exec -a merge gh pr merge 12',
       'gh pr -R team/app merge 12',
@@ -191,6 +191,21 @@ describe('block-direct-merge', () => {
       assert.equal((await verdict(command, orch)).decision, 'deny', command)
     for (const command of [`cd ${plain} && make | cat && gh pr merge 12`, `false && cd ${plain} && gh pr merge 12`]) assert.equal((await verdict(command, orch)).decision, 'pass', command)
     assert.match((await verdict(`cd ${plain}; gh pr merge 12`, orch)).reason, /cd <경로> && gh pr merge/)
+  })
+
+  test('env -C 로 감싼 머지는 그 폴더의 저장소로 정하고 뒤 명령에는 적용하지 않는다', async (t) => {
+    const orch = makeRepo(t)
+    const plain = makeRepo(t, false)
+    mkdirSync(join(orch, 'sub'))
+    for (const flag of ['-C ', '-C', '--chdir ', '--chdir=']) {
+      assert.equal((await verdict(`env ${flag}${orch} gh pr merge 12`, plain)).decision, 'deny', flag)
+      assert.equal((await verdict(`env -u GH_DEBUG ${flag}${plain} A=1 gh pr merge 12`, orch)).decision, 'pass', flag)
+      assert.equal((await verdict(`env ${flag}"$REPO" gh pr merge 12`, orch)).decision, 'deny', flag)
+      assert.equal((await verdict(`env ${flag}"$REPO" gh pr merge 12`, plain)).decision, 'pass', flag)
+    }
+    assert.equal((await verdict(`env -C ${plain} make && gh pr merge 12`, orch)).decision, 'deny')
+    assert.equal((await verdict(`env -C ${orch} make && gh pr merge 12`, plain)).decision, 'pass')
+    assert.equal((await verdict(`cd ${orch} && env -C sub gh pr merge 12`, plain)).decision, 'deny')
   })
 
   test('orch 저장소에 연결된 워크트리에서도 거부한다', async (t) => {

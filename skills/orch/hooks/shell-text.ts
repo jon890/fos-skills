@@ -12,6 +12,7 @@
 //                    join 은 앞 연결자이고 첫 조각은 null 이다. 연산자 뒤 줄바꿈은 이어 쓰기라 나누지 않는다
 //     commandWords   조각 하나의 원문을 따옴표를 푼 낱말로 나누고, 앞의 대입과 셸 제어문(`if`, `do`, `(` 등), `env` 같은 감싸는 명령을 뺀다.
 //                    첫 낱말이 실제로 실행되는 명령이다. 변수와 명령 치환은 풀지 않고 글자 그대로 둔다
+//     commandCall    commandWords 의 낱말과, 그 명령을 감싼 `env -C <폴더>`(`--chdir`)의 폴더를 바깥쪽부터 낸다
 //     hookCommand    stdin 의 hook JSON 에서 Bash 명령을 읽는다. 읽지 못한 입력이나 Bash 가 아닌 도구는 null 이다.
 //                    command 가 문자열이 아니면 빈 문자열이다. hook 은 null 이면 통과시킨다. 테스트는 text 로 입력을 넘긴다
 //     directRun      hook 파일을 node 로 바로 띄웠는가. 테스트가 import 할 때는 false 라 main 을 부르지 않는다
@@ -83,7 +84,8 @@ const PREFIX_VALUE_FLAGS: Record<string, readonly string[]> = {
   exec: ['-a'],
 }
 
-export function commandWords(piece: string): string[] {
+export function commandCall(piece: string): { words: string[]; chdirs: string[] } {
+  const chdirs: string[] = []
   const words = (piece.match(/[()]|(?:[^\s()"'\\]|\\.|"(?:\\.|[^"\\])*"|'[^']*')+/g) ?? []).map((word) =>
     word.replace(/'([^']*)'|"((?:\\.|[^"\\])*)"/g, (_, single, double) => single ?? double).replace(/\\(.)/g, '$1'),
   )
@@ -93,10 +95,20 @@ export function commandWords(piece: string): string[] {
       continue
     }
     if (!PREFIXES.has(words[0])) break
-    const valued = PREFIX_VALUE_FLAGS[words.shift() ?? ''] ?? []
-    while (words[0]?.startsWith('-')) words.splice(0, valued.includes(words[0]) ? 2 : 1)
+    const prefix = words.shift() ?? ''
+    const valued = PREFIX_VALUE_FLAGS[prefix] ?? []
+    while (words[0]?.startsWith('-')) {
+      const [flag, value] = words.splice(0, valued.includes(words[0]) ? 2 : 1)
+      if (prefix !== 'env') continue
+      const chdir = flag === '-C' || flag === '--chdir' ? value : /^(?:--chdir=|-C)(.+)$/.exec(flag)?.[1]
+      if (chdir) chdirs.push(chdir)
+    }
   }
-  return words
+  return { words, chdirs }
+}
+
+export function commandWords(piece: string): string[] {
+  return commandCall(piece).words
 }
 
 export function hookCommand(text?: string): string | null {
