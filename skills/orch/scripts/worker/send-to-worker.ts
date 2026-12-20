@@ -62,6 +62,7 @@ import type { Effective } from '../lib/launch/launched.ts'
 import { assignedWorkId } from '../lib/launch/work-assignment.ts'
 import { recordHistory } from '../lib/launch/launch-history.ts'
 import { artifactBoardId, registerBoard } from '../lib/board/board.ts'
+import { launchBoardNotice } from '../lib/board/board-window.ts'
 import { fire } from '../lib/coordinator/events.ts'
 import { defaultBase, mainCheckout } from '../lib/git.ts'
 import { recipientOf, senderOf, threadOf } from '../core/message-fields.ts'
@@ -531,6 +532,8 @@ async function recordFollowUp(a: Args, prior: Described, run: string, receipt: J
   }
   try {
     registerBoard(repo, a.spec!, prior.worktree, '', launch.branch || '', dispatch)
+    const notice = launchBoardNotice(repo, spec.text)
+    if (notice) err(notice)
   } catch (e) {
     err(`send-to-worker: 보드를 갱신하지 못했다: ${(e as Error).message}`)
   }

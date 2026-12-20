@@ -8,6 +8,7 @@
 // 경고(stderr)는 board.ts 가 낸다: 단계 줄이 progress 의 전체 값을 넘으면 progress 를 지우고, 글에 #번호 와 머지 낱말이 있는데 --on 이 없으면 알린다.
 // doing 으로 바뀌고 다음 단계가 [auto] 또는 기능 단계이면 worker 를 띄울지 stderr 에 한 줄 안내한다.
 // add-step 의 글이 기능 단계를 적으려 한 것 같은데 단계로 읽히지 않으면(core/feature-stages.ts 의 unreadFeatureStageLine) 저장은 하고 STEP-FORM-WARN <항목> <번호>: <안내> 를 stderr 에 낸다.
+// 쓴 보드가 이 세션의 /board 창이 보는 파일과 다르면 BOARD-OTHER 한 줄을 stderr 에 낸다(lib/board/board-window.ts). 쓰기와 종료 코드는 그대로다.
 // --reason 은 상태를 done 으로 바꿀 때만 쓴다. 끝나지 않은 wait 단계가 있으면 이유 없이 거절하고, 이유를 주면 done-reason 칸에 남긴다.
 // 짧은 출력: BOARD-SET, BOARD-STEP, BOARD-STEP-ADD 한 줄. show 는 BOARD 머리와 미완료 단계.
 // clear-done 은 고친 항목마다 BOARD-CLEAR <항목> <지운 수> 0/<남은 수>, 없으면 BOARD-NONE. 건너뛴 이유는 stderr 다.
@@ -38,6 +39,7 @@ import { STATUSES, type BoardOp, type Fields, type GetField } from '../../../../
 import { fieldOf, itemObject, itemView, readBoardOrEmpty } from '../../../../modules/work-board/store.ts'
 import { createBoardIssue, featureRepoOf, noteBeforeBoardCreate, noteDeleting } from '../lib/board/issues.ts'
 import { boardPath, writeBoard } from '../lib/board/board-file.ts'
+import { otherBoardNotice } from '../lib/board/board-window.ts'
 import { mainCheckout } from '../lib/git.ts'
 import { fullAsked } from '../lib/output.ts'
 import { readApprovals } from '../lib/board/approvals.ts'
@@ -167,6 +169,12 @@ function featureFields(repo: string, board: string, id: string, folder: string):
     if (!['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e
   }
   throw new Error(`--feature 에는 기능 저장소 안에 있는 폴더를 준다: ${folder}`)
+}
+
+// 쓴 보드를 이 세션의 /board 창이 보지 않으면 알린다. --board 로 파일을 직접 고른 쓰기는 뜻한 것이라 알리지 않는다
+function noteOtherBoard(repo: string, file: string, explicit: string | undefined): void {
+  const notice = explicit ? null : otherBoardNotice(repo, file)
+  if (notice) process.stderr.write(`${notice}\n`)
 }
 
 // 연결 기록(lib/board/board-follow-state.ts)의 그 PR 을 ignored 로 둔다. 아직 본 적 없는 PR 이면 미리 적어 나중에도 붙이지 않는다. 보드는 쓰지 않는다
@@ -301,7 +309,9 @@ export async function main(argv: string[]): Promise<number> {
     }
     const mainGuard = guardWrite(boardRepo(repo, file), 'board worker-dismiss', values['not-main'])
     if (mainGuard.code !== 0) return mainGuard.code
-    return dismissLost(file, id, third.trim())
+    const dismissed = dismissLost(file, id, third.trim())
+    if (dismissed === 0) noteOtherBoard(repo, file, values.board)
+    return dismissed
   }
   if (verb === 'del' && args.length === 2 && !values.done) call = { op: values.force ? { kind: 'del', id, exact: true } : { kind: 'del-done', id } }
   else if (verb === 'del' && args.length === 1 && values.done && !values.force) call = { op: { kind: 'del-done', all: true } }
@@ -470,6 +480,7 @@ export async function main(argv: string[]): Promise<number> {
     }
   }
   const result = 'op' in call ? writeBoard(file, [call.op]) : readCall(file, call)
+  if ('op' in call && result.code === 0) noteOtherBoard(repo, file, values.board)
   if (newItem && result.code === 0) {
     try {
       for (const line of await createBoardIssue(repo, id)) process.stderr.write(line + '\n')

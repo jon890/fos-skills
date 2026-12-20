@@ -384,6 +384,15 @@ test('설정에 보드가 없고 파일도 없으면 알리지 않는다', async
   assert.doesNotMatch(r.stderr, /보드/)
 })
 
+test('지시서가 항목 id 를 적었는데 대상 저장소에 보드가 없으면 LAUNCHED 는 두고 BOARD-MISS 로 알린다', async () => {
+  writeFileSync(spec, readFileSync(spec, 'utf8') + '보드 항목 id: pg-batch\n')
+  state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+  const r = await launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
+  assert.equal(r.code, 0, both(r))
+  assert.match(r.stdout, /^LAUNCHED ctx_1 /m)
+  assert.match(r.stderr, /^BOARD-MISS pg-batch \S+board\.json: /m)
+})
+
 test('항목 id 가 없으면 --name 을 쓰고 단계가 없으면 기본 단계를 둔다', async () => {
   env.HOME = tmp
   const file = join(tmp, '.orch', 'board.json')

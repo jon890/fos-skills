@@ -58,6 +58,25 @@ test('워크트리 기본은 주 checkout, 명시 repo 는 그 작업 트리, �
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].status, 'wait')
   assert.equal(JSON.parse(readFileSync(join(repo, 'chosen.json'), 'utf8')).items[0].status, 'decide')
 })
+test('이 세션의 보드 창이 다른 저장소를 보면 쓰기 뒤 BOARD-OTHER 로 알리고, 읽기와 --board 로 고른 쓰기는 알리지 않는다', async (t) => {
+  const start = join(repo, 'start')
+  mkdirSync(join(start, '.git'), { recursive: true })
+  const keys: Record<string, string> = { ORCH_SESSION_ROOT: start, ORCH_SESSION_ROOT_ID: 's1', CLAUDE_CODE_SESSION_ID: 's1' }
+  const before = Object.keys(keys).map((key) => [key, process.env[key]] as const)
+  Object.assign(process.env, keys)
+  t.after(() => {
+    for (const [key, value] of before) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  save([item()])
+  const written = await ok(['set', 'x', 'wait'], 'BOARD-SET x wait')
+  assert.ok(written.err.includes(`BOARD-OTHER ${file}: 이 세션의 /board 창은 ${join(start, '.orch/board.json')} 를 봐서`), written.err)
+  assert.doesNotMatch((await orch(['list'])).err, /BOARD-OTHER/)
+  assert.doesNotMatch((await orch(['set', 'none', 'wait'])).err, /BOARD-OTHER/)
+  assert.doesNotMatch((await ok(['set', 'x', 'doing', '--board', file], 'BOARD-SET x doing')).err, /BOARD-OTHER/)
+})
 test('깨진 설정은 기본 보드를 쓰지 않고 명시 보드는 설정보다 앞선다', async () => {
   save([item()])
   config(42)
