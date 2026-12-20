@@ -642,6 +642,8 @@ test('set -e 없이 마지막 줄이 정리 명령이면 앞 검증 실패가 �
   assert.equal(warn('pytest; rm -rf out').length, 1, '같은 줄에서 ; 로 이은 정리도 앞 검증의 실패를 덮는다')
   assert.equal(warn('pytest || rm -rf out').length, 1)
   assert.equal(warn('rm -rf out').length, 0, '정리만 있는 블록은 덮을 검증이 없다')
+  assert.equal(warn('rm -rf out; pytest; rm -rf out').length, 1, '앞의 정리 말고 마지막 정리 앞의 검증을 본다')
+  assert.equal(warn('pytest; rm -rf out; grep -q ok x').length, 0, '마지막 정리 뒤에 검증이 이어지면 그 검증이 종료 코드를 정한다')
   assert.equal(warn('mkdir out; rm -rf out').length, 0, '검증이 아닌 준비 명령만 앞에 있으면 경고하지 않는다')
   assert.equal(warn('pytest\nrm -rf out || true').length, 1)
   // set -e 가 있거나, 정리를 trap 으로 두거나, && 로 앞 명령에 이으면 종료 코드가 가려지지 않는다

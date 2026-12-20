@@ -1032,7 +1032,7 @@ const ERREXIT = /(?<![^\n])[ \t]*set[ \t]+(?:-[A-Za-z]*e[A-Za-z]*|-o[ \t]+errexi
 const LOOP_LINE = /^(?:for|while|until)(?:[ \t]|$)/
 const CLEANUP =
   /^(?:sudo[ \t]+)?(?:(?:rm|rmdir|unlink|kill|killall|pkill)|git[ \t]+clean|docker(?:-compose)?(?:[ \t]+compose)?[ \t]+(?:rm|rmi|stop|kill|down|prune)|docker[ \t]+(?:container|image|volume|system)[ \t]+(?:rm|prune))(?:[ \t]|$)/
-const NOT_A_CHECK = /^(?:set|trap|cd|export|mkdir|cp|mv|source|\.|echo|printf)(?:[ \t]|$)/
+const NOT_A_CHECK = /^(?:set|trap|cd|export|mkdir|cp|mv|source|\.|echo|printf|true|:)(?:[ \t]|$)/
 
 export function exitCodeMasking(path: string, body: string): string[] {
   if (ERREXIT.test(body)) return []
@@ -1048,7 +1048,9 @@ export function exitCodeMasking(path: string, body: string): string[] {
     const segments = last.split(/;|\|\|/).map((segment) => pyStrip(segment))
     const hasCleanup = (segment: string) => segment.split('&&').some((part) => CLEANUP.test(pyStrip(part)))
     const isCheck = (line: string) => !NOT_A_CHECK.test(line) && !CLEANUP.test(line)
-    const cleanupAt = segments.findIndex(hasCleanup)
+    const cleanupAt = segments.findLastIndex(hasCleanup)
+    // 마지막 정리 뒤에 검증이 이어지면 블록의 종료 코드는 그 검증이 정한다
+    if (cleanupAt >= 0 && segments.slice(cleanupAt + 1).some(isCheck)) return out
     if (cleanupAt >= 0 && (lines.slice(0, -1).some(isCheck) || segments.slice(0, cleanupAt).some(isCheck))) {
       out.push(`${path} — set -e 없이 마지막 줄이 정리 명령이라 앞 검증이 실패해도 블록의 종료 코드가 0 이 된다. 블록 첫 줄에 set -euo pipefail 을 두고 정리는 trap '...' EXIT 로 둔다: ${last}`)
     }
