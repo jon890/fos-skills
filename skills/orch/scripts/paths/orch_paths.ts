@@ -5,7 +5,9 @@
 //     orch_paths.ts [--repo DIR] check
 //     NAME 은 lib/paths.ts 의 NAMES(overlay, config, specs, queue, state, heavy-slot, hooks, hooks-state, bin)나
 //     root, board, tmp 다. 절대경로 한 줄을 낸다. --repo 의 기본은 현재 디렉터리다.
-//     tmp 는 호출할 때마다 임시 폴더를 하나 만든다. 필요한 동안 그 경로를 재사용한다.
+//     tmp 는 터미널마다 임시 폴더 하나를 낸다. ORCA_TERMINAL_HANDLE 이 있으면 같은 터미널의 호출은 늘 같은 폴더를 받고,
+//     없으면 호출할 때마다 새 폴더를 만든다. 폴더는 만든 사용자만 쓴다(0700). 같은 이름을 다른 사용자가 먼저 만들었거나
+//     심볼릭 링크이면 그 폴더를 쓰지 않고 새 폴더를 만든다.
 //     board 는 lib/board/board-file.ts 의 boardPath 가 고른 보드 위치다.
 //     --ensure  폴더를 만들고 git 이 루트를 무시하게 한다. 파일 이름이면 그 부모 폴더를 만든다.
 //               옛 구조가 남아 있으면 만들지 않고 종료 코드 2 다. 빈 새 폴더에서 조용히 시작하지 않게 한다
@@ -14,7 +16,8 @@
 //
 // 종료 코드: 0 냈다, 2 사용법 오류이거나 옛 구조가 남아 있다(check, --ensure)
 
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { lstatSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -31,6 +34,20 @@ const OPTIONS = {
   ensure: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 } as const
+
+// 터미널 핸들로 정한 폴더를 만들거나 다시 쓴다. 안전하지 않으면 null 이다
+function terminalTmp(base: string, handle: string): string | null {
+  const uid = process.getuid?.() ?? 0
+  const dir = join(base, `orch-t-${createHash('sha256').update(`${uid}:${handle}`).digest('hex').slice(0, 12)}`)
+  try {
+    mkdirSync(dir, { mode: 0o700 })
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+  }
+  const st = lstatSync(dir)
+  const owned = process.getuid === undefined || st.uid === uid
+  return st.isDirectory() && owned && (st.mode & 0o077) === 0 ? dir : null
+}
 
 export function main(argv: string[]): number {
   let values: { repo?: string; ensure?: boolean; help?: boolean }
@@ -53,7 +70,10 @@ export function main(argv: string[]): number {
   const name = positionals[0]
   if (name === 'tmp') {
     try {
-      process.stdout.write(`${mkdtempSync(join(resolve(tmpdir()), 'orch-'))}\n`)
+      const base = resolve(tmpdir())
+      const handle = process.env.ORCA_TERMINAL_HANDLE?.trim()
+      const stable = handle ? terminalTmp(base, handle) : null
+      process.stdout.write(`${stable ?? mkdtempSync(join(base, 'orch-'))}\n`)
       return 0
     } catch (e) {
       process.stderr.write(`orch_paths: 임시 폴더를 만들지 못했다. ${(e as Error).message}\n`)

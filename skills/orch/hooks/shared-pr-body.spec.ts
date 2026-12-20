@@ -2,7 +2,7 @@
 // 훅과 orch_paths 의 main 은 이 프로세스에서 부르고(tests/helpers/in-process.ts) stdin 대신 입력 글을 넘긴다.
 // 진입점이 `orch paths tmp` 를 orch_paths 로 넘기는지는 진입점 main 을 함수로 불러 본다(tests/helpers/entry-start.ts).
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -23,20 +23,48 @@ test('진입점은 orch paths tmp 를 orch_paths 스크립트로 넘긴다', asy
   )
 })
 
-test('orch paths tmp 는 호출마다 다른 폴더를 만든다', async (t) => {
+const tmpAt = async (root: string, env: Record<string, string>) => {
+  const r = await inProcess(() => orchPaths(['tmp']), { cwd: root, env: { TMPDIR: root, ...env } })
+  assert.equal(r.code, 0, r.stderr)
+  assert.deepEqual(r.spawned, [])
+  const directory = r.stdout.trim()
+  assert.equal(dirname(directory), root)
+  assert.ok(statSync(directory).isDirectory())
+  assert.equal(statSync(directory).mode & 0o077, 0)
+  return directory
+}
+
+test('orch paths tmp 는 터미널 핸들이 없으면 호출마다 다른 폴더를 만든다', async (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'orch-test-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
-  const create = async () => {
-    const r = await inProcess(() => orchPaths(['tmp']), { cwd: root, env: { TMPDIR: root } })
-    assert.equal(r.code, 0, r.stderr)
-    assert.deepEqual(r.spawned, [])
-    const directory = r.stdout.trim()
-    assert.equal(dirname(directory), root)
-    assert.ok(statSync(directory).isDirectory())
-    assert.equal(statSync(directory).mode & 0o077, 0)
-    return directory
-  }
-  assert.notEqual(await create(), await create())
+  const env = { ORCA_TERMINAL_HANDLE: '' }
+  assert.notEqual(await tmpAt(root, env), await tmpAt(root, env))
+})
+
+test('orch paths tmp 는 같은 터미널에서 부르면 늘 같은 폴더를 돌려주고 터미널이 다르면 다른 폴더를 준다', async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'orch-test-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const first = await tmpAt(root, { ORCA_TERMINAL_HANDLE: 'term_a' })
+  writeFileSync(join(first, 'pr-body-x.md'), '본문')
+  const again = await tmpAt(root, { ORCA_TERMINAL_HANDLE: 'term_a' })
+  assert.equal(again, first)
+  assert.equal(readFileSync(join(again, 'pr-body-x.md'), 'utf8'), '본문')
+  assert.notEqual(await tmpAt(root, { ORCA_TERMINAL_HANDLE: 'term_b' }), first)
+})
+
+test('orch paths tmp 는 같은 이름을 심볼릭 링크나 느슨한 권한으로 먼저 만들어 둔 곳을 쓰지 않고 새 폴더를 만든다', async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'orch-test-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const env = { ORCA_TERMINAL_HANDLE: 'term_a' }
+  const stable = await tmpAt(root, env)
+  chmodSync(stable, 0o755)
+  const loose = await tmpAt(root, env)
+  assert.notEqual(loose, stable)
+  rmSync(stable, { recursive: true })
+  symlinkSync(root, stable)
+  const linked = await tmpAt(root, env)
+  assert.notEqual(linked, stable)
+  assert.notEqual(linked, root)
 })
 
 test('Bash 훅은 공유 임시 폴더 바로 아래의 PR 본문만 막는다', async () => {

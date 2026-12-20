@@ -114,7 +114,7 @@
 - 코디네이터가 읽을 파일만 `orch paths root` 아래 `from-workers/pending/<워크트리 이름>/` 에 두고 절대경로를 전한다. PR 번호가 나오면 `from-workers/pr-<PR 번호>/` 에 둔다. <!-- orch-rule: handoff-path -->
   - 대신 게시할 본문, ask 로 확인받을 본문이 여기 해당한다.
   - 코디네이터가 준 입력은 지시서 옆 `specs/<지시서 이름>/` 에서 읽고, 그 자리에 쓰지 않는다.
-  - PR 본문과 커밋 메시지 초안은 `orch paths tmp` 로 만든 고유 임시 폴더에 쓰고, 출력된 경로를 작업 중에 재사용한다.
+  - PR 본문과 커밋 메시지 초안은 `orch paths tmp` 로 만든 고유 임시 폴더에 쓴다. 같은 터미널에서는 다시 불러도 같은 폴더가 나오지만, 핸들이 없는 환경에 대비해 출력된 경로를 작업 중에 재사용한다.
   - 자리와 정리는 `skills/orch/references/replying.md` 를 따른다.
 
 ## 판단이 필요할 때
