@@ -30,6 +30,7 @@
 // `claude plugin test [dir]` 은 dir 아래의 `*.test.ts`, `*.test.tsx` 를 모두 실행하는 테스트 명령으로 본다.
 // 코드 변경에 테스트 파일이나 검증 스크립트 작업이 없으면 위반이다. phase 에 `**테스트 예외**: <사유>` 줄이 있으면 경고로 낮춘다.
 // 완료 표시는 요구하지 않는다. 계획의 수명은 references/plan-lifecycle.md 가 정한다.
+// set -e 가 없는 검증 블록에서 마지막 줄이 정리 명령(rm, git clean, docker rm 등)이거나 반복문이 있으면 블록의 종료 코드가 앞 검증의 실패를 덮으므로 경고한다.
 // 계획에 적힌 명령은 실행하지 않는다.
 //
 // 사용법:
@@ -62,7 +63,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { posix } from 'node:path'
 import { capture, isExpected, isMain, readTextFile, spawnSync, ValueError, write } from './io.ts'
 import { type Spec, parseCli, UsageError } from './cli.ts'
-import { run as checkFeature } from './check_feature.ts'
+import { run as checkFeature, PREREQUISITE_STARTS, VERIFICATION_TIMINGS } from './check_feature.ts'
 import * as overlayValues from './overlay_values.ts'
 import { type Estimate, type Kind as SizeKind, excludedByDefault, fileLines, lineLimitFinding, topFileContributors } from './pr_size.ts'
 import { resolveTargets, subprojects } from './overlay_paths.ts'
@@ -957,8 +958,9 @@ function checkRemoteCommands(path: string, commands: Command[], warnings: string
 
 const REMOTE_VERIFICATION_FILE = 'remote-verification.md'
 const REMOTE_COLUMNS = ['선행 조건', '시점', '실행 위치', '명령', '기대값']
-const REMOTE_PREREQUISITES = ['없음', 'push', '머지', '배포']
-const REMOTE_TIMINGS = ['PR 전', 'PR 뒤']
+// 허용 값은 인수 검증 계획과 같은 원본(check_feature.ts)에서 읽는다
+const REMOTE_PREREQUISITES = PREREQUISITE_STARTS
+const REMOTE_TIMINGS = VERIFICATION_TIMINGS
 
 // 첫 마크다운 표의 [줄 번호, 칸 목록] 을 머리 행부터 낸다. 구분 행은 뺀다
 function tableRows(text: string): [number, string[]][] {
@@ -1020,6 +1022,40 @@ function checkRemoteVerification(path: string, out: string[], warnings: string[]
     if (!REMOTE_TIMINGS.includes(timing)) out.push(`${path}:${n} — 시점은 ${REMOTE_TIMINGS.join(' 또는 ')} 이다: ${timing}`)
     else if (timing === 'PR 전' && ['머지', '배포'].includes(prerequisite.split(pyre(/\s+/))[0])) out.push(`${path}:${n} — 머지나 배포가 선행 조건인 검증은 PR 전에 돌릴 수 없다`)
   }
+}
+
+// 검증 블록의 종료 코드는 마지막 명령이 정한다. set -e 가 없으면 아래 둘은 앞 검증이 실패해도 블록이 0 으로 끝난다.
+// - 마지막 줄이 정리 명령(rm, git clean, docker rm 등)이다. 같은 줄에서 `&&` 로 앞 명령에 이은 정리는 앞이 실패하면 돌지 않아 괜찮다.
+// - 반복문(for, while, until)이 있다. 반복문의 종료 코드는 마지막 반복의 것이다.
+// 실행 결과를 보지 않는 경고다. 정리는 `trap '...' EXIT` 로 두면 종료 코드를 바꾸지 않는다.
+const ERREXIT = /(?<![^\n])[ \t]*set[ \t]+(?:-[A-Za-z]*e[A-Za-z]*|-o[ \t]+errexit)(?:[ \t;\n]|$)/
+const LOOP_LINE = /^(?:for|while|until)(?:[ \t]|$)/
+const CLEANUP =
+  /^(?:sudo[ \t]+)?(?:(?:rm|rmdir|unlink|kill|killall|pkill)|git[ \t]+clean|docker(?:-compose)?(?:[ \t]+compose)?[ \t]+(?:rm|rmi|stop|kill|down|prune)|docker[ \t]+(?:container|image|volume|system)[ \t]+(?:rm|prune))(?:[ \t]|$)/
+const NOT_A_CHECK = /^(?:set|trap|cd|export|mkdir|cp|mv|source|\.|echo|printf|true|:)(?:[ \t]|$)/
+
+export function exitCodeMasking(path: string, body: string): string[] {
+  if (ERREXIT.test(body)) return []
+  const lines = pySplitLines(body.replaceAll('\\\n', ' '))
+    .map((line) => pyStrip(line))
+    .filter((line) => line && !line.startsWith('#'))
+  const out: string[] = []
+  const loop = lines.find((line) => LOOP_LINE.test(line))
+  if (loop) out.push(`${path} — set -e 없이 반복문을 쓰면 마지막 반복의 종료 코드만 남아 앞 반복의 실패가 묻힌다. 블록 첫 줄에 set -euo pipefail 을 둔다: ${loop}`)
+  const last = lines.at(-1)
+  if (last) {
+    // 마지막 줄의 마지막 명령이 종료 코드를 정한다. `검증 && 정리` 는 그 줄의 검증 실패를 지키지만, 앞 줄의 검증과 `;` 나 `||` 앞의 검증 실패는 덮는다
+    const segments = last.split(/;|\|\|/).map((segment) => pyStrip(segment))
+    const hasCleanup = (segment: string) => segment.split('&&').some((part) => CLEANUP.test(pyStrip(part)))
+    const isCheck = (line: string) => line !== '' && !line.startsWith('#') && !NOT_A_CHECK.test(line) && !CLEANUP.test(line)
+    const cleanupAt = segments.findLastIndex(hasCleanup)
+    // 마지막 정리 뒤에 검증이 이어지면 블록의 종료 코드는 그 검증이 정한다
+    if (cleanupAt >= 0 && segments.slice(cleanupAt + 1).some(isCheck)) return out
+    if (cleanupAt >= 0 && (lines.slice(0, -1).some(isCheck) || segments.slice(0, cleanupAt).some(isCheck))) {
+      out.push(`${path} — set -e 없이 마지막 줄이 정리 명령이라 앞 검증이 실패해도 블록의 종료 코드가 0 이 된다. 블록 첫 줄에 set -euo pipefail 을 두고 정리는 trap '...' EXIT 로 둔다: ${last}`)
+    }
+  }
+  return out
 }
 
 const stripBackticks = (text: string) => text.replace(/^`+|`+$/g, '')
@@ -1728,6 +1764,7 @@ export function checkPhasePrompt(
 
   for (const { language, body } of codeBlocks(validation)) {
     if (!SHELL.has(language)) continue
+    warnings.push(...exitCodeMasking(path, body))
     const pipefail = pyre(/set\s+-[A-Za-z]*o\s+pipefail/).test(body)
     for (const line of pySplitLines(body)) {
       if (pyre(/\|\|\s*(?:true|:|exit\s+0)(?:\s|;|$)/).test(line) && runs(line.split('||')[0])) out.push(`${path} — 테스트 실패를 무시하는 명령: ${pyStrip(line)}`)

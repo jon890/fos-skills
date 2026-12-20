@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { PREREQUISITE_STARTS, VERIFICATION_TIMINGS } from '../scripts/check_feature.ts'
 import { DESIGN, FEATURE, Repo, SKILL_DIR, type Result, UNCONFIRMED, VALID, VALID_REQ } from './fixtures.ts'
 // check_feature.ts 가 통과일 때 표준 출력에 내는 결과 요약 줄
 const PASSED = 'check_feature: 통과(종료 코드 0)\n'
@@ -565,6 +566,27 @@ test('worker 가 할 수 없는 실행 환경의 검증은 담당이 코디네�
     const text = VERIFICATION.replace('격리된 API·DB 테스트 환경 | worker', `${word} 환경 | worker`)
     assert.equal(checkVerification(verificationRepo(text), withVerification()).code, 1, word)
   }
+})
+
+test('양식 주석이 선행 조건과 시점의 허용 값을 검사기의 값 그대로 적는다', () => {
+  // 양식 주석을 읽은 작성자가 검사기만 아는 값을 짐작하지 않게 한다
+  for (const value of [...PREREQUISITE_STARTS, ...VERIFICATION_TIMINGS]) assert.ok(SAMPLE.includes(`\`${value}\``), value)
+  // 같은 값이 실제로 통과하고, 목록 밖의 값은 허용 값을 알려 주며 막힌다
+  for (const prerequisite of PREREQUISITE_STARTS) {
+    const timing = prerequisite === '없음' || prerequisite === 'push' ? 'PR 전' : 'PR 뒤'
+    const text = VERIFICATION.replace('| worker | 없음 | PR 전 |\n| R2', `| worker | ${prerequisite} | ${timing} |\n| R2`)
+    assert.equal(checkVerification(verificationRepo(text), withVerification()).code, 0, prerequisite)
+  }
+  const wrong = checkVerification(verificationRepo(VERIFICATION.replace('| worker | 없음 | PR 전 |\n| R2', '| worker | 나중에 | 머지 뒤 |\n| R2')), withVerification())
+  assert.equal(wrong.code, 1)
+  assert.ok(
+    lines(wrong).some((line) => line.includes(`시점은 ${VERIFICATION_TIMINGS.join(' 또는 ')}다`)),
+    wrong.stdout,
+  )
+  assert.ok(
+    lines(wrong).some((line) => line.includes(`선행 조건은 ${PREREQUISITE_STARTS.join(', ')} 중 하나로 시작한다`)),
+    wrong.stdout,
+  )
 })
 
 test('가짜 Orca 와 문서 예시는 실제 실행 환경이 아니며 같은 칸의 실제 Orca 는 막는다', () => {
