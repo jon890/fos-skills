@@ -20,6 +20,8 @@ import { main } from './orch-followup.ts'
 
 // 살아 있는 것으로 답할 가짜 마무리의 pid
 const RUNNING = 4242
+// 끝난 항목은 DONE_KEEP_DAYS 가 지나면 지워지므로, 고정 날짜를 쓰면 그날이 지난 뒤 테스트가 깨진다. 한 시간 전으로 둔다
+const HOUR_AGO = new Date(Date.now() - 60 * 60 * 1000).toISOString()
 
 type Ctx = { repo: string; finish: string; launches: string[][]; run: (args: string[]) => Promise<{ code: number; stdout: string; stderr: string }> }
 
@@ -44,14 +46,14 @@ function setup(t: TestContext): Ctx {
     text: `smoke ${pr}`,
     merge_commit: 'a'.repeat(40),
     deploy: 'success',
-    added_at: '2026-11-20T00:00:00Z',
+    added_at: HOUR_AGO,
     notified_at: null,
     done_at: null,
     note: null,
     ...extra,
   })
   mkdirSync(join(repo, '.orch', 'state'), { recursive: true })
-  writeFileSync(join(repo, '.orch', 'state', 'followups.json'), JSON.stringify({ items: [item(787), item(789, { done_at: '2026-11-20T01:00:00Z' })] }))
+  writeFileSync(join(repo, '.orch', 'state', 'followups.json'), JSON.stringify({ items: [item(787), item(789, { done_at: HOUR_AGO })] }))
   return {
     repo,
     finish,
