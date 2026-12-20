@@ -114,6 +114,31 @@ test('누른 지 3일이 지난 승인됨과 고쳐 달라 카드는 닫힌 카�
   )
 })
 
+test('승인 파일을 다른 저장소와 함께 쓰면 이 저장소 previews 밖의 미리보기를 가진 카드는 이 저장소의 보존 기간으로 닫지 않는다', () => {
+  const mine = file('item-mine/body.md', 0)
+  const otherRoot = mkdtempSync(join(tmpdir(), 'folder-retention-other-'))
+  try {
+    const theirs = join(otherRoot, 'previews/item-theirs/body.md')
+    mkdirSync(dirname(theirs), { recursive: true })
+    writeFileSync(theirs, 'x')
+    // 이 저장소는 보존 기간 3일, 다른 저장소는 더 길어 누른 지 4일 된 카드가 거기서는 아직 유효할 수 있다
+    const entries = [card('item-mine', 'approved', mine, { pressedDays: 4 }), card('item-theirs', 'approved', theirs, { pressedDays: 4 })]
+    const shared = previewCandidates(dir, entries, new Map(), new Set(), { ...host, sharedApprovals: true })
+    assert.deepEqual(
+      shared.expired.map(({ entry }) => entry.id),
+      ['item-mine'],
+    )
+    // 승인 파일이 저장소 자신의 루트에 있으면 지금처럼 이 저장소가 모두 판정한다
+    const own = previewCandidates(dir, entries, new Map(), new Set(), host)
+    assert.deepEqual(
+      own.expired.map(({ entry }) => entry.id),
+      ['item-mine', 'item-theirs'],
+    )
+  } finally {
+    rmSync(otherRoot, { recursive: true, force: true })
+  }
+})
+
 test('2026-12-11 꼴: 승인된 카드 하나만 가리키고 기한이 지난 폴더와 끝난 보드 항목의 폴더를 옮긴다', () => {
   const pinned = file('item-1208/body.md', 4)
   file('item-finished/deck.html', 4)

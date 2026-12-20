@@ -31,10 +31,6 @@ export function writeState(repo: string, state: KnowledgeState): void {
   save(file, `${JSON.stringify(state, null, 2)}\n`)
 }
 
-export function bundleCardId(date: string): string {
-  return `knowledge-${date}`
-}
-
 export function previewDir(repo: string, date: string): string {
   return join(pathOf('previews', repo), `knowledge-${date}`)
 }

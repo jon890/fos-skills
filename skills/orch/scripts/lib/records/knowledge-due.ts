@@ -1,5 +1,6 @@
 // 아침 처리에 지식 묶음 단계가 할 일이 있는지 파일만 읽어 판정한다(bundleDue). 훅, 루프 단계, doctor 가 부른다.
 // Orca, 보드, 요청 모듈을 import 하지 않는다. 훅은 파일만 읽는다는 폴더 역할 설계의 제약을 지킨다.
+// 승인 파일의 위치만 lib/board/approvals.ts 의 approvalsFile 로 구한다. finish.board 가 다른 루트를 가리키면 그 루트의 파일이다. 읽기만 하고 Orca 를 부르지 않는다.
 // 근거는 docs/features/knowledge-candidates/design.md 「묶음 단계와 진행 표시」 다.
 //
 // 진행 표시 <orch 루트>/state/knowledge.json 의 꼴:
@@ -19,6 +20,8 @@ import { kindOf, parse } from '../../core/knowledge.ts'
 import { candidatesHash, type PayloadCandidate } from '../../core/knowledge-public.ts'
 import { nightDate } from './night-log.ts'
 import { pathOf } from '../paths.ts'
+import { approvalsFile } from '../board/approvals.ts'
+import { bundleCardId } from './knowledge-card.ts'
 
 // 공개 전송의 첫 승인 고정본(docs/features/knowledge-public-repo/design.md 의 「수신과 최종 승인」). 받는 쪽이 요청 본문과 이 고정본을 대조한다.
 // destination 은 처음 보낼 때 고른 목적지다. 회신도 이 목적지에서 읽는다
@@ -136,10 +139,10 @@ export function usedBundleBinding(day: KnowledgeDay, card: Approval | null): Bun
   return pending && card?.state === 'used' && pending.version === card.version && pending.binding.sha256 === card.preview?.sha256 ? pending.binding : null
 }
 
-export function reservedCandidates(state: KnowledgeState, today: string, statuses: ReadonlyMap<string, string>, approvals: ApprovalFile): Set<string> {
+export function reservedCandidates(repo: string, state: KnowledgeState, today: string, statuses: ReadonlyMap<string, string>, approvals: ApprovalFile): Set<string> {
   const reserved = new Set<string>()
   for (const [key, day] of Object.entries(state.days)) {
-    const candidates = started(day) ? day.candidates : usedBundleBinding(day, latest(approvals, `knowledge-${key}`))?.snapshot.candidates
+    const candidates = started(day) ? day.candidates : usedBundleBinding(day, latest(approvals, bundleCardId(repo, key)))?.snapshot.candidates
     if (!candidates) continue
     for (const id of Object.keys(candidates)) {
       if (parseBundleKey(key)!.date === today || (!day.delivery?.number && !day.applied) || (day.applied === false && !day.returned?.includes(id) && statuses.get(id) === '후보')) reserved.add(id)
@@ -172,7 +175,7 @@ function statuses(repo: string): Map<string, string> {
 
 function approvalFile(repo: string): ApprovalFile {
   try {
-    return parseFile(readFileSync(join(pathOf('state', repo), 'approvals.json'), 'utf8'))
+    return parseFile(readFileSync(approvalsFile(repo), 'utf8'))
   } catch {
     return { seq: 0, entries: [] }
   }
@@ -193,8 +196,8 @@ export function bundleDue(repo: string, now: Date = new Date()): boolean {
   }
   const today = nightDate(now)
   const approvals = approvalFile(repo)
-  const reserved = reservedCandidates(state, today, list, approvals)
+  const reserved = reservedCandidates(repo, state, today, list, approvals)
   const open = [...list].some(([id, status]) => status === '후보' && !reserved.has(id))
-  if (open && (!state.days[today] || (!state.days[today].approved && !state.days[today].delivery && !latest(approvals, `knowledge-${today}`)))) return true
+  if (open && (!state.days[today] || (!state.days[today].approved && !state.days[today].delivery && !latest(approvals, bundleCardId(repo, today))))) return true
   return state.syncedOn !== today && [...list.values()].some((s) => /^보냄\s*[:：]\s*R\d+/.test(s))
 }

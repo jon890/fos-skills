@@ -550,7 +550,7 @@ const ROWS: Row[] = [
     context: ['repo', 'run'],
     runFrom: 'run-current',
     legacy: null,
-    usage: 'orch knowledge send --card knowledge-<날짜> (--version <버전> | --chat) [--direct]',
+    usage: 'orch knowledge send --card <카드 id> (--version <버전> | --chat) [--direct]',
   },
   {
     group: 'knowledge',

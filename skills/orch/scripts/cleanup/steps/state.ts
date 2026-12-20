@@ -19,7 +19,7 @@ import {
   reasonText,
 } from '../../lib/cleanup/folder-retention.ts'
 import type { RetentionCandidate } from '../../lib/cleanup/folder-retention.ts'
-import { readApprovals } from '../../lib/board/approvals.ts'
+import { approvalsShared, readApprovals } from '../../lib/board/approvals.ts'
 import { boardPath } from '../../lib/board/board-file.ts'
 import { readLaunch } from '../../lib/launch/launched.ts'
 import { readBoard } from '../../lib/board/board.ts'
@@ -253,7 +253,7 @@ function sweepPreviews(ctx: StepContext, now: number, folderDays: number): void 
     log(`미리보기는 남긴다: .keep 을 읽지 못했다 (${(e as Error).message})`)
     return
   }
-  const found = previewCandidates(dir, entries, statuses, keep, { now, graceMs: PREVIEW_GRACE_MS, folderDays })
+  const found = previewCandidates(dir, entries, statuses, keep, { now, graceMs: PREVIEW_GRACE_MS, folderDays, sharedApprovals: approvalsShared(repo) })
   if (!statuses && directory(realPath(dir))) log(`미리보기는 남긴다: 보드를 읽지 못했다 (${board.error})`)
   for (const { path, id, status } of found.live) log(`미리보기를 남긴다 ${path}: 보드 항목 ${id} 가 아직 끝나지 않았다(${String(status ?? '상태 없음')})`)
   const failed = new Set(trashRetained(ctx, found.candidates, '미리보기', '미리보기를', 'previews', folderDays).map(({ rel }) => rel))

@@ -6,6 +6,7 @@
 // post 종류는 content-preview 생성기가 head 에 넣는 표지(CONTENT_PREVIEW_MARK)가 없는 미리보기를 종료 코드 1 로 거절하고 같은 설치본의 생성기 절대 경로로 만드는 명령을 stderr 한 줄로 안내한다(lib/board/preview-generators.ts).
 // add 는 옛 <orch>/handoff/ 안의 미리보기를 옮긴 곳을 알리며 2 로 거절한다(lib/cleanup/legacy-handoff.ts).
 // add 는 .orch/previews 밖의 미리보기를 본문과 함께 복사해 복사본을 기록하고 stderr 에 알린다(lib/board/approvals.ts 의 keepPreview).
+// 카드는 finish.board 가 가리키는 루트(<루트>/.orch/board.json 꼴)의 state/approvals.json 에 저장한다. 보드창이 그 파일을 읽는다(lib/board/board-file.ts 의 approvalRoot).
 // 종료 코드: 0 반영·통과, 1 거절·조회/저장 실패, 2 사용법 오류. 승인·고쳐 달라를 쓰는 명령은 없다.
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
@@ -18,6 +19,7 @@ import { parseArgs } from 'node:util'
 import { applyAdd, applyCancel, applyUsed, checkVerdict, formatLine, latest, stateReason, validateAdd } from '../core/approvals.ts'
 import type { AddInput, ApprovalKind, CheckFacts, CheckReason } from '../core/approvals.ts'
 import { bundleKeyFromCard } from '../core/knowledge-bundle-key.ts'
+import { bundleCardId, ownCardKey } from '../lib/records/knowledge-card.ts'
 import { sha256 } from '../core/knowledge-public.ts'
 import { readKnowledgeState } from '../lib/records/knowledge-due.ts'
 import { saveCardPreview, underLock, writeState } from '../lib/records/knowledge-state.ts'
@@ -256,6 +258,10 @@ async function run(argv: string[]): Promise<number> {
         { recoverBroken: true, onBroken: (path) => err(`깨진 승인 파일을 옮겼다: ${path}`) },
       )
     const key = bundleKeyFromCard(id)
+    if (key && ownCardKey(repo, id) === null) {
+      err(`이 저장소의 지식 카드 id 는 ${bundleCardId(repo, key)} 다: ${id}`)
+      return 2
+    }
     const added = key ? underLock(repo, () => add(key)) : add(null)
     if ('error' in added) {
       err(added.error === 'kind' ? kindRefusal(added.openKind, input.kind) : '제목이나 미리보기 내용이 다른 승인 대기가 열려 있다. 다른 항목에 올리거나 --replace 를 준다')

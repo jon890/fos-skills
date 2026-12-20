@@ -55,6 +55,8 @@ export type PreviewHost = {
   graceMs: number
   // 카드가 지키지 않는 미리보기를 이만큼(일) 바뀌지 않으면 옮긴다. 누른 카드도 이만큼 지나면 닫힌 카드로 본다(cleanup.folder_days)
   folderDays: number
+  // 승인 파일이 다른 루트에 있어 다른 저장소의 카드가 섞여 있다. 이 저장소 previews 밖을 가리키는 카드는 누구 것인지 몰라 닫지 않는다
+  sharedApprovals?: boolean
 }
 // 만료 카드와 그 카드가 가리키는 previews/ 바로 아래 이름
 export type ExpiredCard = { entry: Approval; names: string[] }
@@ -238,7 +240,8 @@ export function previewCandidates(dir: string, entries: readonly Approval[], sta
     const names = entry.preview ? previewNames(dir, entry.preview.path) : new Map<string, boolean>()
     const hold = holdOf(entry, host)
     // 미리보기가 없는 카드(command)는 미리보기 정리와 상관없어 닫지 않는다
-    if (entry.preview && pressExpired(entry, host.now, host.folderDays)) expired.push({ entry, names: [...names.keys()] })
+    // 공유 승인 파일에서는 이 저장소 previews 안의 미리보기를 가진 카드만 이 저장소의 보존 기간으로 닫는다
+    if (entry.preview && pressExpired(entry, host.now, host.folderDays) && (names.size > 0 || !host.sharedApprovals)) expired.push({ entry, names: [...names.keys()] })
     for (const [name, nested] of names) {
       if (hold === 'hold') held.add(name)
       else if (nested) closed.add(name)
@@ -261,6 +264,7 @@ export function previewCandidates(dir: string, entries: readonly Approval[], sta
   return result
 }
 
+// 승인 파일을 다른 저장소와 함께 쓰면(host.sharedApprovals) previewCandidates 는 이 저장소 previews 안의 미리보기를 가진 카드만 만료 대상으로 낸다.
 // 누른 뒤 기한이 지난 카드를 닫고 카드마다 `APPROVAL-EXPIRED <카드 id> <Run> <제목>` 줄을 낸다(두 미리보기 정리가 함께 쓴다).
 // failed 는 옮기지 못한 previews/ 바로 아래 이름이다. 그 이름을 가리키는 카드는 닫지 않는다. 파일이 그대로라 다음 정리가 다시 시도한다.
 // apply 가 아니면 카드를 바꾸지 않고 줄만 낸다. 잠금 안에서 다시 판정하므로 그 사이 확인을 통과한 카드는 닫지 않는다

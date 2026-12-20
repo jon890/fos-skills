@@ -10,12 +10,18 @@ import { payloadOf, recipientOf, senderOf, subjectOf } from '../../core/message-
 import { orcaJson } from '../orca.ts'
 import { inside, realPath } from '../fs.ts'
 import { makeParent, pathOf } from '../paths.ts'
+import { approvalRoot } from './board-file.ts'
 import { APPROVAL_STATES, lookupWorkerTerminals } from '../worker/worker-terminal.ts'
 
 // 2026-11-10 실제 bound Run: 11089, 10019, 9270ms. 최댓값의 3배와 30초 중 큰 값.
 export const WORKER_LOOKUP_MS = 33_267
+// finish.board 를 설정한 저장소는 보드가 있는 루트의 승인 파일을 쓴다(보드창이 그 파일을 읽는다). 카드를 올리는 add·check·cancel 과 지식 게시(knowledge send)가 같은 파일을 본다
 export function approvalsFile(repo: string): string {
-  return join(pathOf('state', repo), 'approvals.json')
+  return join(pathOf('state', approvalRoot(repo)), 'approvals.json')
+}
+// 승인 파일이 저장소 자신의 루트가 아니라 finish.board 가 가리키는 다른 루트에 있는지. 그러면 같은 보드를 쓰는 다른 저장소의 카드가 함께 들어 있다
+export function approvalsShared(repo: string): boolean {
+  return approvalsFile(repo) !== join(pathOf('state', repo), 'approvals.json')
 }
 function readAt(file: string): ApprovalFile {
   let source: string

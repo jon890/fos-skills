@@ -68,13 +68,13 @@ function fixture() {
   const file = join(root, '.orch/state/approvals.json')
   const read = () => JSON.parse(readFileSync(file, 'utf8')) as ApprovalFile
   const write = (value: ApprovalFile) => writeFileSync(file, JSON.stringify(value))
-  async function call(action: () => Promise<number>, extra: Record<string, string>) {
+  async function call(action: () => Promise<number>, extra: Record<string, string | undefined>) {
     const result = await inProcess(action, { cwd: root, env: { ...env, ...extra }, runner })
     assert.deepEqual(result.spawned, [])
     return { code: result.code, out: result.stdout.trim(), err: result.stderr.trim() }
   }
   // board-approval.ts 의 main 을 부른다
-  const run = (args: string[], extra: Record<string, string> = {}) => call(() => approval([...args, '--repo', root]), extra)
+  const run = (args: string[], extra: Record<string, string | undefined> = {}) => call(() => approval([...args, '--repo', root]), extra)
   // 진입점(bin/orch.ts)의 main 으로 `orch <args>` 를 부른다. 진입점이 고른 스크립트의 main 을 이 프로세스에서 부른다
   // 진입점 호출은 한 줄에 둔다. check-subcommand-tests.ts 가 한 줄 화살표 도우미를 부르는 곳의 인자를 따라가 하위 명령 확인으로 센다
   const orch = (args: string[]) => call(() => entry([...args, '--repo', root], startScript), {})
@@ -92,6 +92,46 @@ function fixture() {
   }
   return { root, preview, env, file, fake, read, write, run, orch, add, approve, clean: () => rmSync(root, { recursive: true, force: true }) }
 }
+test('finish.board 가 다른 루트의 보드를 가리키면 승인 카드를 그 루트의 승인 파일에 올리고 거두고 조회한다', async () => {
+  const f = fixture()
+  const board = realpathSync(mkdtempSync(join(tmpdir(), 'approval-board-')))
+  try {
+    mkdirSync(join(board, '.git'))
+    const stray = join(f.root, '.orch/state/approvals.json')
+    const boardFile = join(board, '.orch/state/approvals.json')
+    const setBoard = (path: string) => writeFileSync(join(f.root, '.orch/config.json'), JSON.stringify({ finish: { board: path } }))
+    // ORCH_DIR 을 지워 저장소 기본 루트(<주 checkout>/.orch)로 찾게 한다
+    const here = { ORCH_DIR: undefined }
+    // 보드 위치가 <루트>/.orch/board.json 꼴이 아니면 어느 루트인지 알 수 없어 저장소 자신의 승인 파일을 쓴다
+    setBoard(join(board, 'custom/board.json'))
+    assert.match((await f.add('plain', 'post', [])).out, /^APPROVAL-ADD plain post 1/)
+    assert.equal(existsSync(stray), true)
+    assert.equal(existsSync(boardFile), false)
+    rmSync(stray)
+    setBoard(join(board, '.orch/board.json'))
+    const add = await f.run(['add', 'demo', '--title', '제목', '--kind', 'post', '--preview', f.preview, '--run', 'R'], here)
+    assert.equal(add.code, 0, add.err)
+    assert.match(add.out, /^APPROVAL-ADD demo post 1/)
+    assert.equal(existsSync(stray), false, '저장소 쪽 승인 파일에는 카드가 생기지 않는다')
+    assert.deepEqual(
+      JSON.parse(readFileSync(boardFile, 'utf8')).entries.map((e: { id: string }) => e.id),
+      ['demo'],
+    )
+    // 보드 루트를 쓰는 저장소의 지식 카드 id 에는 저장소 구분이 붙는다. 옛 꼴로 올리면 올바른 id 를 알리고 사용법 오류로 끝난다
+    const plainKnowledge = await f.run(['add', 'knowledge-2026-12-12', '--title', '제목', '--kind', 'post', '--preview', f.preview, '--run', 'R'], here)
+    assert.equal(plainKnowledge.code, 2)
+    assert.match(plainKnowledge.err, /이 저장소의 지식 카드 id 는 knowledge-[0-9a-f]{8}-2026-12-12 다/)
+    const listed = await f.run(['list'], here)
+    assert.match(listed.out, /APPROVAL demo post/)
+    // 보드 루트에서 같은 카드를 보고 거둔다(보드창이 읽는 파일과 같다)
+    const cancelled = await f.run(['cancel', 'demo'], here)
+    assert.equal(cancelled.out, 'APPROVAL-CANCEL demo')
+    assert.equal(JSON.parse(readFileSync(boardFile, 'utf8')).entries[0].state, 'cancelled')
+  } finally {
+    rmSync(board, { recursive: true, force: true })
+    f.clean()
+  }
+})
 test('지식 카드의 최신 확인본만 등록하고 같은 버전을 유지한다', async () => {
   const f = fixture()
   try {

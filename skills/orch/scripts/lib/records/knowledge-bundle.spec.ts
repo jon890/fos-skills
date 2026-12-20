@@ -17,6 +17,7 @@ import { applyAdd, latest } from '../../core/approvals.ts'
 import { readApprovals, updateApprovals } from '../board/approvals.ts'
 import { addCandidate, bundleStep, type BundleDeps, setStatus } from './knowledge.ts'
 import { bundleDue, readKnowledgeState } from './knowledge-due.ts'
+import { bundleCardId } from './knowledge-card.ts'
 import { docPath, parseDoc, renderDoc } from '../../core/knowledge-public.ts'
 import type { PublicFile, PublicRead } from './knowledge-public-read.ts'
 
@@ -87,8 +88,8 @@ function bundle(deps: BundleDeps = {}, more: { rebuild?: boolean; now?: Date } =
   return { code, lines }
 }
 
-function addCard(id: string) {
-  updateApprovals(repo, (file, now) => ({
+function addCard(id: string, at = repo) {
+  updateApprovals(at, (file, now) => ({
     file: applyAdd(file, { id, title: id, kind: 'post', run: 'r1', terminal: null, preview: null, item: null, step: null, then: '보낸다', real: null, command: null, links: [] }, now).file as never,
     result: null,
   }))
@@ -225,6 +226,56 @@ describe('하루 한 번', () => {
     addCard('knowledge-2026-12-12')
     assert.equal(bundleDue(repo, NOW), false)
     assert.deepEqual(bundle().lines, ['KNOWLEDGE-BUNDLED 2026-12-12'])
+  })
+
+  test('finish.board 가 다른 루트의 보드를 가리키면 그 루트에 올린 카드로 할 일 판정을 끝내고 카드 id 에 저장소 구분이 붙는다', () => {
+    const boardRoot = join(sandbox, 'board-root')
+    mkdirSync(join(boardRoot, '.git'), { recursive: true })
+    mkdirSync(join(repo, '.orch'), { recursive: true })
+    writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ finish: { board: join(boardRoot, '.orch/board.json') } }))
+    add('team', '배포 절차')
+    const line = bundle().lines.find((l) => l.startsWith('KNOWLEDGE-BUNDLE '))!
+    const card = bundleCardId(repo, '2026-12-12')
+    assert.match(card, /^knowledge-[0-9a-f]{8}-2026-12-12$/)
+    assert.ok(line.endsWith(` 카드 ${card}`), line)
+    assert.equal(bundleDue(repo, NOW), true)
+    addCard(card)
+    assert.equal(existsSync(join(boardRoot, '.orch/state/approvals.json')), true)
+    assert.equal(bundleDue(repo, NOW), false)
+    assert.deepEqual(bundle().lines, ['KNOWLEDGE-BUNDLED 2026-12-12'])
+  })
+
+  test('같은 보드를 쓰는 저장소 둘이 같은 날 각자 묶음을 만들면 서로 다른 카드로 올라가 각자 자기 카드만 본다', () => {
+    const boardRoot = join(sandbox, 'board-root')
+    const other = join(sandbox, 'repo-b')
+    mkdirSync(join(boardRoot, '.git'), { recursive: true })
+    mkdirSync(join(other, '.git'), { recursive: true })
+    for (const dir of [repo, other]) {
+      mkdirSync(join(dir, '.orch'), { recursive: true })
+      writeFileSync(join(dir, '.orch', 'config.json'), JSON.stringify({ finish: { board: join(boardRoot, '.orch/board.json') } }))
+    }
+    add('team', '배포 절차')
+    addCandidate(other, { layer: 'team', topic: '로그 위치', fact: '로그 위치 사실', source: '실측 2026-12-12, 가짜 명령', kind: '새 사실', from: '코디네이터', date: '2026-12-11' })
+    const cardA = bundleCardId(repo, '2026-12-12')
+    const cardB = bundleCardId(other, '2026-12-12')
+    assert.notEqual(cardA, cardB)
+    assert.equal(bundleStep(other, { now: NOW, out: () => {}, warn: () => {}, deps: {} }), 0)
+    addCard(cardB, other)
+    // 상대 저장소의 카드가 같은 승인 파일에 있어도 이 저장소는 자기 묶음을 만들고 카드를 올린다
+    assert.equal(bundleDue(repo, NOW), true)
+    assert.ok(bundle().lines.some((l) => l.startsWith('KNOWLEDGE-BUNDLE ')))
+    addCard(cardA)
+    assert.equal(bundleDue(repo, NOW), false)
+    assert.equal(bundleDue(other, NOW), false)
+    const ids = JSON.parse(readFileSync(join(boardRoot, '.orch/state/approvals.json'), 'utf8')).entries.map((e: { id: string }) => e.id)
+    assert.deepEqual(ids.sort(), [cardA, cardB].sort())
+  })
+
+  test('승인 파일이 저장소 자신의 루트에 있으면 카드 id 는 knowledge-<묶음 키> 그대로고 KNOWLEDGE-BUNDLE 줄에 카드 id 를 덧붙이지 않는다', () => {
+    add('team', '배포 절차')
+    assert.equal(bundleCardId(repo, '2026-12-12'), 'knowledge-2026-12-12')
+    const line = bundle().lines.find((l) => l.startsWith('KNOWLEDGE-BUNDLE '))!
+    assert.doesNotMatch(line, / 카드 /)
   })
 
   test('후보가 모두 닫힌 날 다시 돌아도 두 번째 묶음을 만들지 않는다', () => {

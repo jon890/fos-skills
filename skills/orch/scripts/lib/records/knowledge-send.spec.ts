@@ -12,6 +12,7 @@ import { main as orch } from '../../../bin/orch.ts'
 import { freshReference, throughEntry } from '../../../tests/helpers/entry-start.ts'
 import { addCandidate, bundleStep, type Deliver, type ReplyQuery, sendBundle, type SendDeps, setStatus } from './knowledge.ts'
 import { nightDate } from './night-log.ts'
+import { bundleCardId } from './knowledge-card.ts'
 import { writeState } from './knowledge-state.ts'
 import { bundleDue, readKnowledgeState } from './knowledge-due.ts'
 import { inProcess } from '../../../tests/helpers/in-process.ts'
@@ -19,6 +20,7 @@ import type { InProcessOptions } from '../../../tests/helpers/in-process.ts'
 import { repoRunner } from '../../../tests/helpers/repo-git.ts'
 import { main as knowledgeCandidates } from '../../knowledge/knowledge-candidates.ts'
 import { callCaptured } from '../coordinator/captured-call.ts'
+import { applyAdd, emptyFile } from '../../core/approvals.ts'
 
 const NOW = new Date('2026-12-12T01:00:00Z')
 const CARD = 'knowledge-2026-12-12'
@@ -124,10 +126,10 @@ function deps(over: Partial<SendDeps> & { number?: number | null; error?: string
   }
 }
 
-async function send(d: SendDeps, more: { version?: number; chat?: boolean; direct?: boolean; run?: string } = {}) {
+async function send(d: SendDeps, more: { version?: number; chat?: boolean; direct?: boolean; run?: string; card?: string } = {}) {
   const lines: string[] = []
   const code = await sendBundle(repo, {
-    card: CARD,
+    card: more.card ?? CARD,
     version: more.chat ? undefined : (more.version ?? 3),
     chat: more.chat,
     direct: more.direct,
@@ -446,6 +448,28 @@ describe('기본 함수로 부르기', () => {
     delete d.checkCard
     assert.deepEqual(await send(d), { code: 1, lines: [`APPROVAL-REJECT ${CARD} 기록 없음`] })
     assert.equal(calls.delivers.length, 0)
+    assert.equal(status(a), '후보')
+  })
+
+  test('finish.board 가 다른 루트의 보드를 가리키면 그 루트의 승인 카드로 확인하고 저장소 쪽 파일은 보지 않는다', async () => {
+    const a = add('배포 절차')
+    bundle()
+    // 사용자가 보드창이 보는 루트에서 누른 카드는 그 루트의 state/approvals.json 에만 있다
+    const boardRoot = join(sandbox, 'board-root')
+    mkdirSync(join(boardRoot, '.git'), { recursive: true })
+    mkdirSync(join(boardRoot, '.orch/state'), { recursive: true })
+    const { deps: d } = deps()
+    delete d.checkCard
+    // 설정이 없으면 저장소 쪽 파일만 보고 카드 id 도 옛 꼴이다
+    assert.deepEqual(await send(d), { code: 1, lines: [`APPROVAL-REJECT ${CARD} 기록 없음`] })
+    writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ knowledge: { repo: join(sandbox, 'missing-docs') }, finish: { board: join(boardRoot, '.orch/board.json') } }))
+    const own = bundleCardId(repo, '2026-12-12')
+    assert.match(own, /^knowledge-[0-9a-f]{8}-2026-12-12$/)
+    const card = { id: own, title: own, kind: 'post', run: 'r1', terminal: null, preview: null, item: null, step: null, then: '보낸다', real: null, command: null, links: [] } as const
+    writeFileSync(join(boardRoot, '.orch/state/approvals.json'), JSON.stringify(applyAdd(emptyFile(), card, NOW).file))
+    // 보드 루트를 쓰는 저장소의 카드 id 는 저장소 구분이 붙은 꼴이다. 옛 꼴로 부르면 사용법 오류로 끝난다
+    assert.equal((await send(d)).code, 2)
+    assert.deepEqual(await send(d, { card: own }), { code: 1, lines: [`APPROVAL-REJECT ${own} 아직 누르지 않음`] })
     assert.equal(status(a), '후보')
   })
 

@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { bundleKeyFromCard, parseBundleKey } from '../../core/knowledge-bundle-key.ts'
+import { bundleCardId, ownCardKey } from './knowledge-card.ts'
 import { applyCancel, latest, stateReason } from '../../core/approvals.ts'
 import { ConfigError } from '../../core/config.ts'
 import { DEFAULT_KNOWLEDGE_SEARCH_TIMEOUT_SEC, DEFAULT_KNOWLEDGE_STALE_DAYS } from '../../core/config-keys.ts'
@@ -65,10 +66,11 @@ import { findSecret } from '../../core/knowledge-secrets.ts'
 import { knowledgeDeliveryId } from '../../core/knowledge-harvest.ts'
 import { candidatesHash, matchesTopic, PAYLOAD_KIND, PAYLOAD_VERSION, type PayloadCandidate, payloadBody, PUBLIC_LAYER, publicDeliveryId, sha256 } from '../../core/knowledge-public.ts'
 import { publicCacheDir, type PublicRead, readPublicDocs } from './knowledge-public-read.ts'
-import { bundleCardId, previewDir, save, saveSnapshot, underLock, writeState } from './knowledge-state.ts'
+import { previewDir, save, saveSnapshot, underLock, writeState } from './knowledge-state.ts'
 import { knowledgeDir, scan } from './knowledge-read.ts'
 
-export { bundleCardId, previewDir, stateFile } from './knowledge-state.ts'
+export { previewDir, stateFile } from './knowledge-state.ts'
+export { bundleCardId } from './knowledge-card.ts'
 export { knowledgeDir, scan, type Scan } from './knowledge-read.ts'
 
 export function isOpen(candidate: Candidate): boolean {
@@ -121,7 +123,7 @@ export function addCandidate(repo: string, input: AddInput): AddResult {
     const { candidates } = scan(dir)
     const state = readKnowledgeState(repo)
     const approvals = Object.values(state.days).some((day) => day.pending) ? readApprovals(repo) : { seq: 0, entries: [] }
-    const started = reservedCandidates(state, nightDate(clockNow()), new Map(candidates.map((c) => [c.id, c.status ?? ''])), approvals)
+    const started = reservedCandidates(repo, state, nightDate(clockNow()), new Map(candidates.map((c) => [c.id, c.status ?? ''])), approvals)
     const decision = decideAdd(
       candidates.map((c) => (c.status !== null && MERGEABLE.has(c.status) && started.has(c.id) ? { ...c, status: '보냄' } : c)),
       { layer: input.layer, topic: input.topic, kind: input.kind, repoDoc: input.repoDoc, fix: input.fix },
@@ -496,7 +498,7 @@ function renderBundle(input: {
 // 지난 날짜의 열린 knowledge-* 카드를 닫는다. 그 카드의 후보는 아직 후보라 오늘 묶음에 들어 있다
 function closePastCards(repo: string, today: string): void {
   const past = (id: string) => {
-    const key = bundleKeyFromCard(id)
+    const key = ownCardKey(repo, id)
     return key !== null && parseBundleKey(key)!.date < today
   }
   if (!readApprovals(repo).entries.some((entry) => entry.state === 'open' && past(entry.id))) return
@@ -612,13 +614,13 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
 
   const before = readKnowledgeState(repo)
   const existing = before.days[date]
-  if (!explicit && !opts.rebuild && existing && (started(existing) || latest(readApprovals(repo), bundleCardId(date)))) {
+  if (!explicit && !opts.rebuild && existing && (started(existing) || latest(readApprovals(repo), bundleCardId(repo, date)))) {
     out(`KNOWLEDGE-BUNDLED ${date}`)
     return 0
   }
 
   const first = scan(knowledgeDir(repo))
-  const reserved = reservedCandidates(before, date, new Map(first.candidates.map((c) => [c.id, c.status ?? ''])), readApprovals(repo))
+  const reserved = reservedCandidates(repo, before, date, new Map(first.candidates.map((c) => [c.id, c.status ?? ''])), readApprovals(repo))
   const picked = first.candidates.filter((c) => c.status === '후보' && kindOf(c) !== null && !reserved.has(c.id))
   const remote = picked.length || !explicit ? publicSettings(repo, warn).remote : null
   const publicRead = remote === null ? null : (deps.publicDocs ?? defaultPublicDocs)(repo, remote)
@@ -641,17 +643,17 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
     const days = Object.entries(state.days)
       .filter(([key]) => parseBundleKey(key)!.date === date)
       .sort(([a], [b]) => parseBundleKey(b)!.sequence - parseBundleKey(a)!.sequence)
-    const sending = (key: string, day: KnowledgeDay) => started(day) || usedBundleBinding(day, latest(approvals, bundleCardId(key))) !== null
+    const sending = (key: string, day: KnowledgeDay) => started(day) || usedBundleBinding(day, latest(approvals, bundleCardId(repo, key))) !== null
     const pending = explicit ? days.find(([key, day]) => !sending(key, day)) : state.days[date] && !sending(date, state.days[date]) ? ([date, state.days[date]] as const) : undefined
     if (!explicit && state.days[date] && sending(date, state.days[date])) return opts.rebuild ? 'refused' : 'bundled'
     if (opts.rebuild && !pending && days.length) return 'refused'
     const sequence = days.length ? parseBundleKey(days[0][0])!.sequence + 1 : 1
     if (!Number.isSafeInteger(sequence)) throw new Error('묶음 순번의 한도를 넘었다')
     const key = pending?.[0] ?? (sequence === 1 ? date : `${date}-${sequence}`)
-    const card = latest(approvals, bundleCardId(key))
+    const card = latest(approvals, bundleCardId(repo, key))
     if (stateReason(card) === null || card?.state === 'used') return explicit ? null : 'bundled'
     if (!explicit && !opts.rebuild && card) return 'bundled'
-    const blocked = reservedCandidates(state, date, new Map(all.map((c) => [c.id, c.status ?? ''])), approvals)
+    const blocked = reservedCandidates(repo, state, date, new Map(all.map((c) => [c.id, c.status ?? ''])), approvals)
     const still = all.filter((c) => c.status === '후보' && kindOf(c) !== null && !blocked.has(c.id))
     // 오래된 공개 문서의 다시 확인 고침. 다른 층 후보와 한 묶음이 되면 보낼 수 없으므로(MIXED_LAYERS) 그런 날은 만들지 않는다
     const mixed = still.some((c) => (c.values['층'] ?? '').trim() !== PUBLIC_LAYER)
@@ -751,7 +753,9 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
     return 1
   }
   closePastCards(repo, date)
-  out(`KNOWLEDGE-BUNDLE ${result.key} ${result.file} ${result.summary}${settings.repo === null ? ` ${NO_CONFIG_LINE}` : ''}`)
+  // 카드 id 가 knowledge-<묶음 키> 와 다른 저장소(승인 파일이 다른 루트에 있다)는 줄 끝에 그 id 를 알린다
+  const cardId = bundleCardId(repo, result.key)
+  out(`KNOWLEDGE-BUNDLE ${result.key} ${result.file} ${result.summary}${settings.repo === null ? ` ${NO_CONFIG_LINE}` : ''}${cardId === `knowledge-${result.key}` ? '' : ` 카드 ${cardId}`}`)
   return 0
 }
 
@@ -1000,6 +1004,10 @@ export async function sendBundle(repo: string, opts: SendOptions): Promise<numbe
   }
   if (!key) {
     warn(`카드 id 는 knowledge-<묶음 키> 다: ${opts.card}`)
+    return 2
+  }
+  if (ownCardKey(repo, opts.card) === null) {
+    warn(`이 저장소의 카드 id 는 ${bundleCardId(repo, key)} 다: ${opts.card}`)
     return 2
   }
   const settings = knowledgeSettings(repo, warn)

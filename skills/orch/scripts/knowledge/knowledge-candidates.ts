@@ -27,7 +27,7 @@
 //            뺌의 이유가 이미 뺀 후보와 같으면 스킬 개선 후보를 하나 만든다. 같은 이유 비교는 references/knowledge-candidates.md 가 소유한다
 //     bundle 아침 처리(orch night morning)와 같은 묶음 단계를 혼자 돌린다. 보낸 결과를 먼저 읽고, 오늘(06시 경계) 묶음 본문을
 //            previews/knowledge-<날짜>/bundle.md 에 쓴다. --rebuild 는 오늘 묶음을 지금 후보로 다시 만든다. 메인 코디네이터만 부른다
-//     send   승인된 묶음 카드 knowledge-<날짜> 를 확인하고 빼지 않은 후보를 맥락 문서 저장소 메인에 요청 하나로 보낸다.
+//     send   승인된 묶음 카드(KNOWLEDGE-BUNDLE 줄의 카드 id, 기본 knowledge-<날짜>)를 확인하고 빼지 않은 후보를 맥락 문서 저장소 메인에 요청 하나로 보낸다.
 //            --chat 은 채팅 승인이라 카드를 닫고 보낸다. --direct 는 받는 메인 없이 보낼 본문만 만든다. 메인 코디네이터만 부른다
 //     moved  <orch 루트>/from-workers/knowledge/ 의 지식 파일 하나를 후보로 옮겼다고(--id) 또는 옮길 것이 없다고(--none) 적는다.
 //            파일은 고치지 않고, 지금 내용의 지문을 state/knowledge-harvest.json 에 적는다. 내용이 바뀌면 다시 옮기지 않은 파일이 된다.
@@ -100,7 +100,7 @@ const USAGE = [
   '        orch knowledge list [--open] [--repo DIR]',
   '        orch knowledge set --id ID --status 뺌|넘김 --note 글 [--repo DIR]',
   '        orch knowledge bundle [--rebuild] [--repo DIR]',
-  '        orch knowledge send --card knowledge-<묶음 키> (--version V | --chat --version V) [--direct] [--repo DIR]',
+  '        orch knowledge send --card <카드 id> (--version V | --chat --version V) [--direct] [--repo DIR]',
   '        orch knowledge moved --file <from-workers/knowledge 아래 파일> (--id 후보 id[,...] | --none 이유) [--repo DIR]',
   '        orch knowledge harvest [--repo DIR]',
   '        orch knowledge search --topic 주제 [--repo DIR]',
@@ -396,7 +396,7 @@ function bundle(repo: string, values: Values): number {
 
 async function send(repo: string, values: Values): Promise<number> {
   const card = values.card?.trim()
-  if (!card) throw new Usage('--card 에 knowledge-<날짜> 카드 id 를 준다')
+  if (!card) throw new Usage('--card 에 지식 묶음 카드 id 를 준다')
   if (values.chat !== true && values.version === undefined) throw new Usage('--version 또는 --chat --version 을 준다')
   const version = values.version === undefined ? undefined : Number(values.version)
   if (version !== undefined && (!/^\d+$/.test(values.version ?? '') || !Number.isSafeInteger(version) || version < 1)) throw new Usage('--version 은 양의 정수다')
