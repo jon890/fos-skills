@@ -74,7 +74,7 @@ orch board approval add/list/cancel/check → board/board-approval.ts → lib/ap
 
 ### 저장 꼴
 
-위치는 `<orch 루트>/state/approvals.json` 이다. 저장소마다 하나이고, 그 저장소의 모든 Run 이 함께 쓴다(스펙 DECISION23). `finish.board` 가 `<루트>/.orch/board.json` 꼴의 다른 루트 보드를 가리키는 저장소는 그 루트의 `state/approvals.json` 을 쓴다. 보드창이 보드가 있는 루트의 승인 파일을 읽으므로, 카드가 같은 루트에 있어야 창에 보이고 `knowledge send` 가 같은 카드를 찾는다(`lib/board/board-file.ts` 의 `approvalRoot`). 설정이 없거나 보드 위치가 그 꼴이 아니면 저장소 자신의 루트를 쓴다. 알려진 한계: 같은 보드를 가리키는 저장소 둘이 같은 날 지식 묶음을 만들면 카드 ID(`knowledge-<날짜>`)가 승인 파일 안에서 겹친다. 카드 ID 에 저장소 구분을 넣는 변경은 묶음 키 문법과 미리보기 폴더까지 바꾸는 계약 변경이라 이 문서의 결정으로 남기지 않았다. `docs/data-schema.md` 「orch 루트에 더하는 파일」 에 행을 더한다.
+위치는 `<orch 루트>/state/approvals.json` 이다. 저장소마다 하나이고, 그 저장소의 모든 Run 이 함께 쓴다(스펙 DECISION23). `finish.board` 가 `<루트>/.orch/board.json` 꼴의 다른 루트 보드를 가리키는 저장소는 그 루트의 `state/approvals.json` 을 쓴다. 보드창이 보드가 있는 루트의 승인 파일을 읽으므로, 카드가 같은 루트에 있어야 창에 보이고 `knowledge send` 가 같은 카드를 찾는다(`lib/board/board-file.ts` 의 `approvalRoot`). 설정이 없거나 보드 위치가 그 꼴이 아니면 저장소 자신의 루트를 쓴다. 같은 보드를 가리키는 저장소 둘이 같은 날 지식 묶음을 만들면 카드 ID(`knowledge-<날짜>`)가 승인 파일 안에서 겹치므로 승인 파일이 저장소 자신의 루트가 아닌 곳에 있는 저장소의 지식 카드 id 는 `knowledge-<저장소 구분 8자>-<묶음 키>` 다(`lib/records/knowledge-card.ts`). 묶음 키, 전송 ID, 미리보기 폴더, 진행 표시의 날짜 키는 그대로다. `docs/data-schema.md` 「orch 루트에 더하는 파일」 에 행을 더한다.
 
 거절 버튼을 쓰기 전에 같은 승인 파일을 읽는 보드 창, 코디네이터와 루프를 함께 갱신한다. 이전 번들은 새 `declined` 상태를 읽지 못한다.
 

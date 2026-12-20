@@ -128,7 +128,7 @@ orch knowledge set --id <id> --status 넘김 --note "<PR 주소>"
 
 | 줄 | 할 일 |
 | --- | --- |
-| `KNOWLEDGE-BUNDLE <묶음 키> <본문 경로> <개수>` | 본문을 `content-preview` 의 GitHub 미리보기로 HTML 로 만들고 `orch board approval add knowledge-<묶음 키> --kind post --preview <HTML> --title "지식 묶음 <묶음 키>" --then "빼지 않은 후보를 맥락 문서 저장소로 보낸다"` 로 카드를 올린다. 채팅에는 개수를 줄여 보고한다 |
+| `KNOWLEDGE-BUNDLE <묶음 키> <본문 경로> <개수> [카드 <카드 id>]` | 본문을 `content-preview` 의 GitHub 미리보기로 HTML 로 만들고 `orch board approval add <카드 id> --kind post --preview <HTML> --title "지식 묶음 <묶음 키>" --then "빼지 않은 후보를 맥락 문서 저장소로 보낸다"` 로 카드를 올린다. 채팅에는 개수를 줄여 보고한다 |
 | `KNOWLEDGE-BUNDLED <날짜>` | 오늘 카드가 이미 올라갔다. 다시 보고하지 않는다 |
 | `KNOWLEDGE-REPLY <id> <상태 칸>` | 받는 쪽 회신으로 그 후보가 넘김이나 뺌이 됐다. 한 줄로 보고한다 |
 | `KNOWLEDGE-REPLY-MISMATCH R<번호> <수>` | 요청은 끝났는데 후보별 회신 줄이 없다. `orch request get` 으로 결과를 사용자에게 보이고, 후보마다 넘김이나 뺌을 확인받아 `set` 으로 적는다. 적을 때까지 날마다 다시 나온다 |
@@ -156,9 +156,11 @@ orch knowledge set --id <id> --status 넘김 --note "<PR 주소>"
 사용자는 카드의 "고쳐 달라" 메모나 채팅으로 뺄 후보를 말한다. 코디네이터는 후보마다 `set --status 뺌` 으로 빼고 `orch knowledge bundle --rebuild` 뒤 같은 카드 id 로 다시 올린다.
 카드가 승인되면 `board approval check` 대신 이 명령을 부른다. 명령이 카드를 확인하고, 승인 전에는 아무것도 보내지 않는다.
 
+카드 id 는 기본이 `knowledge-<묶음 키>` 다. 승인 파일이 저장소 자신의 루트가 아닌 곳(`finish.board` 가 다른 루트의 보드를 가리킨다)에 있으면 그 루트를 함께 쓰는 저장소끼리 겹치지 않게 `knowledge-<저장소 구분 8자>-<묶음 키>` 이고, `KNOWLEDGE-BUNDLE` 줄 끝의 `카드 <카드 id>` 가 그 id 다. 묶음 키, 전송 ID, 미리보기 폴더는 두 경우 모두 같다. 옛 꼴로 부르면 올바른 id 를 알리고 종료 코드 2 로 끝난다.
+
 ```bash
-orch knowledge send --card knowledge-<묶음 키> --version <받은 버전>
-orch knowledge send --card knowledge-<묶음 키> --chat --version <채팅에서 확인한 카드 버전>
+orch knowledge send --card <카드 id> --version <받은 버전>
+orch knowledge send --card <카드 id> --chat --version <채팅에서 확인한 카드 버전>
 ```
 
 | 줄 | 할 일 |
