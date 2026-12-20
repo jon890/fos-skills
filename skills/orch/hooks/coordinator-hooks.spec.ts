@@ -954,6 +954,7 @@ describe('require-spec-line', () => {
       '"orca" orchestration worker-start "--task=task_x"',
       'command orca orchestration worker-start --task task_x',
       'env A=x orca orchestration worker-start --task task_x',
+      'env -u A orca orchestration worker-start --task task_x',
     ])
       assert.equal(await decide(HOOK, command), 'deny', command)
     assert.equal(await decide(HOOK, 'echo orca orchestration worker-start --task task_x'), 'pass')
