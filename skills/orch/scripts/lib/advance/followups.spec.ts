@@ -31,7 +31,8 @@ function test(name: string, body: (t: TestContext) => unknown): void {
   )
 }
 
-const AT = '2026-11-20T01:00:00.000Z'
+// 끝난 항목은 DONE_KEEP_DAYS 가 지나면 지워지므로, 고정 날짜를 쓰면 그날이 지난 뒤 테스트가 깨진다. 한 시간 전으로 둔다
+const AT = new Date(Date.now() - 60 * 60 * 1000).toISOString()
 
 function repo(t: TestContext): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'followups-')))
