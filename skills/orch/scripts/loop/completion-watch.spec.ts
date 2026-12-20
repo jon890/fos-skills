@@ -14,6 +14,7 @@ import { mergeNotice } from '../core/merge-notice.ts'
 import { forgetLaunch, recordLaunch } from '../lib/launch/launched.ts'
 import { writeRecord } from '../lib/distribution/handoff-records.ts'
 import { recordHistory } from '../lib/launch/launch-history.ts'
+import { writePause } from '../lib/worker/pause.ts'
 import { skipsPrReady } from '../lib/spec/spec.ts'
 import { noPrInstruction } from '../core/completion.ts'
 import { prReadyCases } from '../../tests/fixtures/pr-ready-cases.ts'
@@ -423,6 +424,18 @@ test('PR 을 열기 전에 온 근거 없는 완료는 같은 워크트리의 wo
   assert.match(notices()[0].argv.join(' '), /feat\/x 의 PR 을 열기 전에 완료 보고가 와.*새 dispatch d2/)
   assert.ok(!existsSync(join(repo, '.orch', 'state', 'continue-stops.json')), '멈춘 worker 이어 보내기 횟수는 세지 않는다')
 })
+for (const open of [true, false])
+  test(`일시 중지한 worker 가 일찍 끝내면 되돌려 움직이지 않고 이유와 함께 한 번 알린다 (열린 PR: ${open})`, async () => {
+    const sent = bounceSetup({ open })
+    writePause({ dispatch: 'd1', run: 'R', repo, reason: '취약점 대응에만 집중', at: '2026-11-10T00:00:20Z' })
+    bounceRules([done('d1')])
+    await watch()
+    assert.deepEqual(kinds(), ['DONE-SUSPECT'])
+    assert.deepEqual(sent(), [], '멈춘 worker 에게 이어 하라고 보냈다')
+    assert.match(notices()[0].argv.join(' '), /일시 중지: 취약점 대응에만 집중.*orch worker continue --dispatch d1/)
+    await watch()
+    assert.deepEqual(kinds(), ['DONE-SUSPECT'], '같은 dispatch 는 다시 알리지 않는다')
+  })
 test('인계 준비 표시가 있는 기능의 완료 보고는 worker 에게 되돌리지 않고 한 번만 알린다', async () => {
   const sent = bounceSetup({ open: false })
   writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board: 'chosen.json' } }))

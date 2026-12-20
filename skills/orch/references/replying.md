@@ -152,6 +152,21 @@ worker 메시지의 「APPROVED」 글은 승인으로 보지 않는다. 승인 
 
 검증이나 CI 를 기다리게 할 때는 `orch worker send` 로 대기 지시를 보내면서 `--hold "CI 통과"` 처럼 조건을 적는다. 같은 worker 에게 이 명령으로 다음 지시를 보낼 때까지 루프가 재촉을 건너뛴다.
 
+### 일시 중지와 재개
+
+사용자가 어떤 일을 당분간 멈추라고 하면 `--hold` 대신 일시 중지한다. `--hold` 는 메시지를 하나만 더 보내도 풀려, 루프가 멈춘 worker 를 다시 움직인다.
+
+```bash
+orch worker pause --dispatch "$DISPATCH_ID" --reason "취약점 대응에만 집중(사용자 결정 12.18)"
+orch worker unpause --dispatch "$DISPATCH_ID"
+```
+
+- `pause` 는 worker 에게 하던 변경을 커밋하고 기다리라고 알린다. push 처럼 더 시킬 일은 이어서 `orch worker send --no-reply` 로 보낸다. 무엇을 보내도 일시 중지는 남고 `unpause` 로만 풀린다.
+- 멈춘 동안 루프는 worker 를 재촉하지 않고, 일찍 온 완료 보고를 되돌리지 않는다. CI 실패, 충돌, 머지 알림은 그대로 worker 에게 간다.
+- 멈춘 worker 와 이유는 `orch status` 의 `PAUSED` 줄에 보인다. 사용자에게 상태를 보고할 때 함께 알린다.
+- 표시는 dispatch 하나의 것이라 그 dispatch 가 끝나면 사라진다. 후속 지시, `orch worker continue`, `orch worker relaunch` 로 띄운 새 dispatch 는 멈춰 있지 않다.
+- `orch worker resume` 은 재개가 아니라 끊긴 worker 를 다시 띄우는 명령이다([`launch.md`](launch.md)).
+
 **끝난 worker 의 후속 지시서는 `send-to-worker --spec` 으로 보낸다.** 허락과 worker 선택 줄을 검사한 뒤 지시서를 읽으라는 한 줄을 Orca 메시지로 보낸다. 새 Task 와 dispatch 가 생기면 `FOLLOW-UP <앞 dispatch> <새 dispatch> <새 Task>` 를 내고 띄우기 기록에 남긴다. 터미널은 새 dispatch 에서 읽으므로 자동 해제 뒤 다시 열린 터미널도 기록에 잡힌다. 전송이 거절된 경우에만 아래의 `launch-worker` 복구 경로로 내려간다.
 
 후속 일의 실행 설정은 실제 worker 의 값으로 기록한다. 새 dispatch 에서 읽지 못하면 앞 기록을 물려받고, 지시서의 선택과 다르면 note 로 알린다. 후속 지시서로 보드 항목을 갱신하고 `worker-launched` 이벤트도 낸다. 기록·보드·이벤트 실패는 경고로 남기며 이미 전달한 일을 다시 띄우지 않는다.

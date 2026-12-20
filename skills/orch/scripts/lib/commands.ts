@@ -215,6 +215,9 @@ const ROWS: Row[] = [
     legacy: { name: 'adopt-sessions', flags: [] },
     usage: 'orch worker adopt [--apply <터미널>]',
   },
+  // 푸는 동작은 unpause 다. resume 은 끊긴 worker 를 다시 띄우는 아래 명령이고 인자도 같다
+  { group: 'worker', verb: 'pause', script: 'worker/pause-worker.ts', prepend: ['pause'], usage: 'orch worker pause --dispatch <id> --reason <이유>' },
+  { group: 'worker', verb: 'unpause', script: 'worker/pause-worker.ts', prepend: ['unpause'], usage: 'orch worker unpause --dispatch <id>' },
   // Run 은 옛 dispatch 의 runId 를 쓴다. 문맥이 지금 Run 을 채우면 다른 Run 의 worker 를 엉뚱한 Run 으로 잇는다
   { group: 'worker', verb: 'resume', script: 'worker/resume-worker.ts', context: ['repo'], usage: 'orch worker resume --dispatch <id>' },
   { group: 'worker', verb: 'wait-list', script: 'worker/launch-wait.ts', prepend: ['list'], context: ['repo'], usage: 'orch worker wait-list [--json]' },

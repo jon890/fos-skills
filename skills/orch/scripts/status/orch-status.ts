@@ -28,6 +28,7 @@
 //     SKIP-BOARD <이유>                               보드를 읽지 못했다
 //     DISTRIBUTE <넘김 인스턴스 id 수/상한, …>         이 맥이 다른 인스턴스로 넘겨 두고 끝나지 않은 기능이 있을 때만 낸다. 기능 목록은 orch distribute status
 //     SKIP-STAGES <이유>                              멈춘 단계를 판정하지 못했다
+//     PAUSED <dispatch> <움직임 뒤 지난 분 또는 -> <워크트리 이름 또는 -> <Run> <이유>   일시 중지한 worker(탭으로 나눈다. lib/worker/pause.ts). STALLED idle 로는 내지 않는다
 //     STALLED …, STAGE …                              멈춘 worker 와 worker 없이 멈춘 보드 단계. 꼴은 stalled-workers 와 같다(lib/advance/movement.ts 의 workerLine, stageLine)
 //
 // 짧은 출력과 --full 이 같다. 설명 줄이 없다.
@@ -35,6 +36,7 @@
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
 import { existsSync } from 'node:fs'
+import { basename } from 'node:path'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { orchWord } from '../lib/commands.ts'
@@ -55,6 +57,7 @@ import { readRebindRun, RUN_LOOKUP_NOTICE, runRebindCommand } from '../lib/coord
 import { listRequests, openRequests } from '../lib/coordinator/requests.ts'
 import { collectStages, collectWorkers, movementSettings, screenMarks, stageLine, workerLine } from '../lib/advance/movement.ts'
 import { boardPath } from '../lib/board/board-file.ts'
+import { pauseReason, readPause } from '../lib/worker/pause.ts'
 import { workerRows } from '../lib/worker/workers.ts'
 import { ownWorktree } from '../lib/worker/worktree-scope.ts'
 import { oldWorkerReports } from '../loop/takeover.ts'
@@ -152,7 +155,7 @@ export function main(argv: string[]): number {
     const got = workerRows(run)
     return got.ok ? { ok: true as const, rows: got.rows.filter((row) => ownWorktree(repo, row)) } : got
   }
-  const workers = collectWorkers({ runs, rowsOf, settings, now, screens: screenMarks(repo) })
+  const workers = collectWorkers({ runs, rowsOf, settings, now, screens: screenMarks(repo), waiting: (_run, row) => pauseReason(String(row.dispatchId)) })
   for (const run of runs) {
     const reason = workers.errors.get(run)
     if (reason !== undefined) {
@@ -183,7 +186,11 @@ export function main(argv: string[]): number {
   } catch {
     /* 장부나 머신 설정을 읽지 못했다 */
   }
-  for (const v of workers.verdicts) if (v.reason) out(workerLine(v))
+  for (const v of workers.verdicts) {
+    const pause = readPause(v.dispatch)
+    if (pause) out(['PAUSED', v.dispatch, v.idleMin ?? '-', v.worktree ? basename(v.worktree) : '-', v.run, pause.reason].join('\t'))
+    if (v.reason) out(workerLine(v))
+  }
   try {
     for (const s of collectStages(repo, workers.live, settings, now)) out(stageLine(s))
   } catch (e) {

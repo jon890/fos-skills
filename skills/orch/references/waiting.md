@@ -55,6 +55,11 @@ UNANSWERED 는 600초 넘게 남은 기술 질문 id 묶음이다. 같은 묶음
 경보에 답하면 답이 worker 를 깨우고, 한도에 다시 걸린 worker 가 새 경보를 내기 때문이다. 뺀 경보는 `loop.log` 에 `LIMIT-SKIP <id> dispatch=<id> until=<시각>` 으로 한 번 남는다.
 경보 payload 의 `resetsAt` 이 지나거나 `orch worker limit-clear <제공자>` 로 기록을 지우면 다시 질문으로 센다. `resetsAt` 을 모르면 `until=limit-clear` 이고 기록이 24시간 뒤 만료될 때까지 뺀다. 따로 닫는 명령은 없다.
 
+### 일시 중지한 worker
+
+`orch worker pause` 로 멈춘 worker 에게는 「다음 단계를 이어서 하라」 와 「계속 진행해」 를 보내지 않고, 오래 움직이지 않아도 `WORKER-IDLE` 로 알리지 않는다. 프로세스가 끝난 것(exited), 모델 오류(`WORKER-STALLED`), 사용 한도(`WORKER-LIMITED`)는 그대로 알린다.
+멈춘 worker 가 머지 전에 `worker_done` 을 보내면 되돌리지 않고 DONE-SUSPECT 에 일시 중지 이유를 적는다. 멈추고 푸는 절차는 [`replying.md` 「일시 중지와 재개」](replying.md#일시-중지와-재개)를 따른다.
+
 ### 바로 보내는 알림과 모아 보내는 알림
 
 `STEP-READY` 는 그 틱에 바로 보낸다. 받으면 [`replying.md` 「다음 단계 이어 가기」](replying.md#다음-단계-이어-가기)를 따른다. 코디네이터가 무언가 해야 하는 알림만 그 틱에 바로 보낸다. 안내성이거나 다음 틱에 풀리는 알림은 `loop.log` 에 남기고 Run 메시지는 모아 DIGEST 하나로 보낸다. 원본은 `scripts/lib/coordinator/notice-digest.ts` 이다.

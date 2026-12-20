@@ -1,0 +1,132 @@
+// 살아 있는 worker 를 일시 중지하고 푼다. 표시의 뜻과 루프가 하지 않는 일은 lib/worker/pause.ts 머리 주석이 소유한다.
+//
+// 사용법: pause-worker.ts pause --dispatch ID --reason TEXT     (진입점: orch worker pause --dispatch <id> --reason <이유>)
+//         pause-worker.ts unpause --dispatch ID                 (진입점: orch worker unpause --dispatch <id>)
+//
+//     --reason    왜 멈추는지. 비면 거절한다. orch status 의 PAUSED 줄과 worker 가 받는 메시지에 그대로 보인다
+//
+// 푸는 명령이 resume 이 아닌 까닭: `orch worker resume --dispatch <id>` 는 한도나 재부팅으로 끊긴 worker 를 새 터미널로 다시 띄우는 명령이고 인자도 같다.
+//
+// pause 는 표시를 먼저 쓰고 worker 에게 멈추라고 보낸다. 그 사이에 루프가 다시 움직이지 않게 한다. 보내지 못하면 앞 상태로 되돌린다.
+// unpause 는 worker 에게 이어 하라고 보낸 뒤에 표시를 지운다. 보내지 못하면 표시를 남긴다.
+// 메시지는 send-to-worker 함수로 보낸다(--no-reply. 미답변 질문의 답으로 쓰이지 않게 한다). Run 은 그 dispatch 의 Run 이다. 메인 가드도 그 함수가 본다.
+// 이미 멈춘 worker 에게 pause 를 다시 부르면 이유를 바꾸고 다시 알린다.
+//
+// 출력 줄:
+//     PAUSED <dispatch> <이유>             종료 코드 0
+//     UNPAUSED <dispatch>                  종료 코드 0
+//     PAUSE-SKIP <dispatch> <이유>         끝난 dispatch 다. 종료 코드 3
+//     UNPAUSE-SKIP <dispatch> <이유>       표시가 없거나 끝난 dispatch 다(남은 표시는 지운다). 종료 코드 3
+//     PAUSE-FAIL, UNPAUSE-FAIL <dispatch> <이유>   조회나 전송이 실패했다. 종료 코드 1
+// 사용법 오류는 2 다.
+
+import { parseArgs } from 'node:util'
+import { objectOr } from '../core/json.ts'
+import { LIVE_DISPATCH } from '../core/workers.ts'
+import { expandArgs } from '../lib/args.ts'
+import { dispatchRepo, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
+import { mainCheckout } from '../lib/git.ts'
+import { readLaunch } from '../lib/launch/launched.ts'
+import { orcaJson } from '../lib/orca.ts'
+import { oneLine } from '../lib/output.ts'
+import { clearPause, readPause, writePause } from '../lib/worker/pause.ts'
+import { sendToWorker } from './send-to-worker.ts'
+
+const USAGE = '사용법: orch worker pause --dispatch <id> --reason <이유>\n        orch worker unpause --dispatch <id>'
+const SEND_MS = 60_000
+
+const pauseBody = (reason: string) =>
+  [
+    `일시 중지한다. 이유: ${reason}`,
+    '지금 하던 변경은 잃지 않게 커밋하고 멈춘다. 새 작업을 시작하거나 PR 을 열지 않는다. 완료 기준을 채우지 않은 채 worker_done 을 보내지 않는다.',
+    '「일시 중지를 푼다」 는 메시지가 올 때까지 기다린다. 그 사이에 오는 CI, 충돌, 머지 알림은 재개 지시가 아니다.',
+  ].join('\n')
+const UNPAUSE_BODY = '일시 중지를 푼다. 지시서의 남은 일을 이어서 한다.\n멈춘 사이에 온 CI, 충돌, 머지 알림이 있으면 그것부터 처리한다.'
+
+const out = (line: string) => process.stdout.write(`${line}\n`)
+function usage(message: string): number {
+  process.stderr.write(`${USAGE}\npause-worker: ${message}\n`)
+  return 2
+}
+
+// 보냈으면 null, 아니면 실패 이유
+async function tell(dispatch: string, body: string, notMain: string | undefined): Promise<string | null> {
+  const sent = await sendToWorker(['--dispatch', dispatch, '--no-reply', '--body', body, ...(notMain === undefined ? [] : ['--not-main', notMain])], { timeoutMs: SEND_MS, short: true })
+  if (sent.code === 0) return null
+  if (sent.timedOut) return '시간 안에 보내지 못했다. 메시지가 갔을 수 있으니 worker 화면을 확인한다'
+  return `worker send 가 ${sent.code} 로 끝났다: ${oneLine(sent.stderr || sent.stdout)}`
+}
+
+export async function main([command, ...argv]: string[]): Promise<number> {
+  const options = { ...MAIN_GUARD_OPTIONS, dispatch: { type: 'string' }, reason: { type: 'string' }, help: { type: 'boolean', short: 'h' } } as const
+  let values
+  try {
+    values = parseArgs({ args: expandArgs(argv, options, ['dispatch', 'reason']), options, allowPositionals: false }).values
+  } catch (e) {
+    return usage((e as Error).message)
+  }
+  if (values.help) {
+    out(USAGE)
+    return 0
+  }
+  if (command !== 'pause' && command !== 'unpause') return usage('pause 나 unpause 를 준다')
+  const { dispatch } = values
+  if (!dispatch) return usage('--dispatch 가 필요하다')
+  const reason = (values.reason ?? '').replace(/\s+/g, ' ').trim()
+  if (command === 'pause' && !reason) return usage('--reason 에 왜 멈추는지 적는다')
+  if (command === 'unpause' && values.reason !== undefined) return usage('unpause 에는 --reason 을 주지 않는다')
+
+  const word = command.toUpperCase()
+  const before = readPause(dispatch)
+  if (command === 'unpause' && !before) {
+    out(`${word}-SKIP ${dispatch} 일시 중지 표시가 없다`)
+    return 3
+  }
+  const got = orcaJson<{ dispatch?: { id?: string; runId?: string; status?: string } }>(['orchestration', 'worker-show', '--dispatch', dispatch])
+  if (!got.ok) {
+    out(`${word}-FAIL ${dispatch} ${oneLine(got.error)}`)
+    return 1
+  }
+  const shown = objectOr(objectOr(got.data).dispatch)
+  if (!LIVE_DISPATCH.has(String(shown.status))) {
+    clearPause(dispatch)
+    out(`${word}-SKIP ${dispatch} 끝난 dispatch 다(${shown.status ?? '-'})`)
+    return 3
+  }
+
+  if (command === 'pause') {
+    const here = mainCheckout(process.cwd())
+    const repo = readLaunch(here, dispatch) ? here : (dispatchRepo(here, dispatch, got) ?? '')
+    writePause({ dispatch, run: String(shown.runId ?? ''), repo, reason, at: new Date().toISOString() })
+    const failed = await tell(dispatch, pauseBody(reason), values['not-main'])
+    if (failed !== null) {
+      if (before) writePause(before)
+      else clearPause(dispatch)
+      out(`PAUSE-FAIL ${dispatch} ${failed}`)
+      return 1
+    }
+    out(`PAUSED ${dispatch} ${reason}`)
+    return 0
+  }
+  const failed = await tell(dispatch, UNPAUSE_BODY, values['not-main'])
+  if (failed !== null) {
+    out(`UNPAUSE-FAIL ${dispatch} ${failed}`)
+    return 1
+  }
+  clearPause(dispatch)
+  out(`UNPAUSED ${dispatch}`)
+  return 0
+}
+
+// 직접 실행할 때만 돈다. 테스트는 main 을 import 해 부른다
+if (import.meta.main) {
+  main(process.argv.slice(2)).then(
+    (code) => {
+      process.exitCode = code
+    },
+    (e: unknown) => {
+      process.stderr.write(`pause-worker: ${(e as Error)?.stack ?? String(e)}\n`)
+      process.exitCode = 1
+    },
+  )
+}
