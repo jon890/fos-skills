@@ -146,7 +146,7 @@ Dooray 업무와 댓글·메신저, GitHub issue 와 PR 본문은 실제 렌더�
 인자는 각 생성기의 `--help` 가 소유한다.
 Dooray 의 `--mode comment` 는 댓글과 진행 기록, 주간보고에, GitHub 의 `--type pr` 은 PR 본문과 리뷰 응답에 쓴다.
 
-메신저 본문을 쓰기 전과 미리볼 때 [`references/messenger-rendering.md`](references/messenger-rendering.md) 의 확인 범위를 읽는다. 굵게, 제목, 표, 목록, 코드 블록은 기호가 그대로 보인다.
+메신저 본문을 쓰기 전과 미리볼 때 [`references/messenger-rendering.md`](references/messenger-rendering.md) 의 확인 범위를 읽는다. 굵게, 제목, 표, 목록, 코드 블록은 기호가 그대로 보인다. 멘션 링크는 `"member"` 제목이 없으면 깨지므로 `--mode messenger` 가 실패로 막는다.
 
 `$AUTHOR` 는 Dooray 에 표시되는 작성자 이름이다. OS 계정명(`$USER`)과 다를 수 있다.
 
