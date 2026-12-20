@@ -101,6 +101,21 @@ describe('block-direct-merge', () => {
     assert.equal((await verdict('gh pr merge 12 -R team/app', repo, { origin: 'https://github.test/team/app' })).decision, 'deny')
   })
 
+  test('커밋 본문 같은 옵션 값은 머지할 PR 이나 옵션으로 읽지 않는다', async (t) => {
+    const repo = makeRepo(t)
+    const other = 'https://github.test/other/app/pull/34'
+    for (const command of [
+      `gh pr merge 12 --squash --body ${other}`,
+      `gh pr merge --body ${other} 12`,
+      `gh pr merge 12 -sb ${other}`,
+      `gh pr merge 12 --subject=${other}`,
+      'gh pr merge 12 -t --help',
+      'gh pr merge 12 -dR team/app',
+    ])
+      assert.equal((await verdict(command, repo)).decision, 'deny', command)
+    assert.equal((await verdict(`gh pr merge --body 본문 ${other}`, repo)).decision, 'pass')
+  })
+
   test('앞선 cd 를 따라가 그 폴더의 저장소로 정하고, 대상을 모르면 세션 폴더로 본다', async (t) => {
     const orch = makeRepo(t)
     const plain = makeRepo(t, false)

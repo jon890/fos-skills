@@ -24,6 +24,8 @@ import { commandWords, directRun, hookInvocation, mask, pieces, stripHeredocs } 
 
 const PULL_URL = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/\d+/
 const PIPE = new Set<string | null | undefined>(['|', '|&'])
+// 다음 낱말을 값으로 받는 gh pr merge 의 옵션. 짧은 옵션은 `-sb` 처럼 값 없는 옵션 뒤에 묶일 수 있다
+const VALUE_FLAG = /^(?:--(?:body|body-file|subject|author-email|match-head-commit)|-[dmrs]*[bFtA])$/
 const NOT_MERGING = new Set(['--help', '-h', '--disable-auto'])
 
 const REASON =
@@ -45,14 +47,15 @@ function mergeCall(args: string[]): MergeCall | null {
   let repo: string | undefined
   for (let i = 0; i < args.length; i++) {
     const word = args[i]
-    const attached = /^(?:--repo=|-R=?)(.+)$/.exec(word)
+    const attached = /^(?:--repo=|-[dmrs]*R=?)(.+)$/.exec(word)
     if (attached) repo = attached[1]
-    else if (word === '--repo' || word === '-R') repo = args[++i]
+    else if (/^(?:--repo|-[dmrs]*R)$/.test(word)) repo = args[++i]
+    else if (VALUE_FLAG.test(word)) i++
     else if (NOT_MERGING.has(word)) return null
     else if (!word.startsWith('-')) positionals.push(word)
   }
   if (positionals[0] !== 'pr' || positionals[1] !== 'merge') return null
-  const pull = positionals.map((word) => PULL_URL.exec(word)).find(Boolean)
+  const pull = PULL_URL.exec(positionals[2] ?? '')
   if (pull) return { named: pull[1].toLowerCase() }
   return { named: repo && !/[$`]/.test(repo) ? slugOf(repo) : null }
 }
