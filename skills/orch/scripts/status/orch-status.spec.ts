@@ -16,6 +16,7 @@ import { inProcess } from '../../tests/helpers/in-process.ts'
 import { repoGit, repoRunner, repoTop } from '../../tests/helpers/repo-git.ts'
 import { withGitTop } from '../../../../modules/work-board/path.ts'
 import type { RunOptions, Runner } from '../lib/proc.ts'
+import { createHash } from 'node:crypto'
 import { main } from './orch-status.ts'
 
 // 확장자 없는 실행 파일이라 타입 문법을 쓰지 않는다
@@ -262,6 +263,19 @@ describe('orch status', () => {
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.ok(r.lines.includes('RUN r1 workers=2 stalled=1'), r.stdout)
     assert.ok(!r.stdout.includes('d9'), r.stdout)
+  })
+
+  test('일시 중지한 worker 는 멈춤으로 세지 않고 이유와 함께 PAUSED 로 보인다', async () => {
+    scene()
+    const marks = join(tmp, 'machine', 'worker-pauses')
+    mkdirSync(marks, { recursive: true })
+    const mark = { dispatch: 'd1', run: 'r1', reason: '취약점 대응에만 집중', at: '2026-12-18T00:00:00Z' }
+    writeFileSync(join(marks, `${createHash('sha256').update('d1').digest('hex')}.json`), JSON.stringify(mark))
+    const r = await status()
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.ok(r.lines.includes('RUN r1 workers=2 stalled=0'), r.stdout)
+    assert.ok(r.lines.includes('PAUSED\td1\t45\twt-old\tr1\t취약점 대응에만 집중'), r.stdout)
+    assert.ok(!r.stdout.includes('STALLED'), r.stdout)
   })
 
   test('--run 을 주면 그 Run 만 본다', async () => {
