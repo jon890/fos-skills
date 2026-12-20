@@ -24,8 +24,10 @@ import { parseArgs } from 'node:util'
 import { objectOr } from '../core/json.ts'
 import { LIVE_DISPATCH } from '../core/workers.ts'
 import { expandArgs } from '../lib/args.ts'
-import { MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
-import { orcaJsonOrThrow } from '../lib/orca.ts'
+import { dispatchRepo, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
+import { mainCheckout } from '../lib/git.ts'
+import { readLaunch } from '../lib/launch/launched.ts'
+import { orcaJson } from '../lib/orca.ts'
 import { oneLine } from '../lib/output.ts'
 import { clearPause, readPause, writePause } from '../lib/worker/pause.ts'
 import { sendToWorker } from './send-to-worker.ts'
@@ -80,13 +82,12 @@ export async function main([command, ...argv]: string[]): Promise<number> {
     out(`${word}-SKIP ${dispatch} 일시 중지 표시가 없다`)
     return 3
   }
-  let shown: Record<string, unknown>
-  try {
-    shown = objectOr(objectOr(orcaJsonOrThrow(['orchestration', 'worker-show', '--dispatch', dispatch])).dispatch)
-  } catch (e) {
-    out(`${word}-FAIL ${dispatch} ${oneLine((e as Error).message)}`)
+  const got = orcaJson<{ dispatch?: { id?: string; runId?: string; status?: string } }>(['orchestration', 'worker-show', '--dispatch', dispatch])
+  if (!got.ok) {
+    out(`${word}-FAIL ${dispatch} ${oneLine(got.error)}`)
     return 1
   }
+  const shown = objectOr(objectOr(got.data).dispatch)
   if (!LIVE_DISPATCH.has(String(shown.status))) {
     clearPause(dispatch)
     out(`${word}-SKIP ${dispatch} 끝난 dispatch 다(${shown.status ?? '-'})`)
@@ -94,7 +95,9 @@ export async function main([command, ...argv]: string[]): Promise<number> {
   }
 
   if (command === 'pause') {
-    writePause({ dispatch, run: String(shown.runId ?? ''), reason, at: new Date().toISOString() })
+    const here = mainCheckout(process.cwd())
+    const repo = readLaunch(here, dispatch) ? here : (dispatchRepo(here, dispatch, got) ?? '')
+    writePause({ dispatch, run: String(shown.runId ?? ''), repo, reason, at: new Date().toISOString() })
     const failed = await tell(dispatch, pauseBody(reason), values['not-main'])
     if (failed !== null) {
       if (before) writePause(before)

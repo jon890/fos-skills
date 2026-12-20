@@ -2,7 +2,7 @@
 // 메시지는 진짜 send-to-worker 함수가 보내고, 그 Orca 호출은 send-orca-fake 가 받는다. 프로세스를 띄우지 않는다.
 // 루프가 표시를 보고 멈추는 일은 loop/orch-loop-stall.spec.ts 와 loop/completion-watch.spec.ts, 상태 출력은 status/orch-status.spec.ts 가 본다.
 import assert from 'node:assert/strict'
-import { readdirSync, writeFileSync } from 'node:fs'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach } from 'node:test'
 import { test } from '../../tests/helpers/repo-path-test.ts'
@@ -55,6 +55,8 @@ test('일시 중지하면 이유를 worker 에게 알리고, 다른 메시지를
   assert.deepEqual([message.kind, message.to, message.run], ['send', 'dispatch:d1', 'R'])
   assert.match(message.body, /^일시 중지한다\. 이유: 취약점 대응에만 집중\n/)
   assert.equal(marks().length, 1)
+  const { dispatch, run: owner, repo: marked } = JSON.parse(readFileSync(join(repo, 'machine', 'worker-pauses', marks()[0]), 'utf8'))
+  assert.deepEqual([dispatch, owner, marked], ['d1', 'R', repo], '표시를 지울 저장소를 적는다')
 
   const more = await call(sendMain, ['--dispatch', 'd1', '--no-reply', '--body', '일시 중지 확인했다'])
   assert.equal(more.code, 0, more.stdout + more.stderr)

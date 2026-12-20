@@ -427,7 +427,7 @@ test('PR 을 열기 전에 온 근거 없는 완료는 같은 워크트리의 wo
 for (const open of [true, false])
   test(`일시 중지한 worker 가 일찍 끝내면 되돌려 움직이지 않고 이유와 함께 한 번 알린다 (열린 PR: ${open})`, async () => {
     const sent = bounceSetup({ open })
-    writePause({ dispatch: 'd1', run: 'R', reason: '취약점 대응에만 집중', at: '2026-11-10T00:00:20Z' })
+    writePause({ dispatch: 'd1', run: 'R', repo, reason: '취약점 대응에만 집중', at: '2026-11-10T00:00:20Z' })
     bounceRules([done('d1')])
     await watch()
     assert.deepEqual(kinds(), ['DONE-SUSPECT'])

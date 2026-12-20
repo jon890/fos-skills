@@ -166,8 +166,8 @@ function pauseFile(dispatch: string): string {
 }
 
 // orch worker pause 가 남기는 표시(lib/worker/pause.ts)
-function pause(dispatch: string, run = 'A'): void {
-  write(pauseFile(dispatch), JSON.stringify({ dispatch, run, reason: '취약점 대응에만 집중', at: new Date().toISOString() }))
+function pause(dispatch: string, run = 'A', owner = repo): void {
+  write(pauseFile(dispatch), JSON.stringify({ dispatch, run, repo: owner, reason: '취약점 대응에만 집중', at: new Date().toISOString() }))
 }
 
 function orchFile(...parts: string[]): string {
@@ -895,10 +895,14 @@ describe('움직임 확인', () => {
     const path = worktree('wt-a', 45)
     pause('d1')
     pause('other', 'B')
+    pause('foreign', 'A', join(tmp, 'other-repo'))
     orca({ workers_by_run: { A: [{ ...moving('d1', 'tA', path), dispatchStatus: 'completed' }, moving('d2', 'tA', path)] }, screens: { tA: CLAUDE_WORKING } })
     sameScreenSince('d2', CLAUDE_WORKING, 40)
     await tick()
+    assert.ok(existsSync(pauseFile('d1')), '이 틱이 완료 보고를 읽은 뒤에 끝났을 수 있는 dispatch 의 표시를 바로 지웠다')
+    await tick()
     assert.equal(existsSync(pauseFile('d1')), false, '끝난 dispatch 의 표시가 남았다')
+    assert.ok(existsSync(pauseFile('foreign')), '같은 Run 의 다른 저장소 worker 표시를 지웠다')
     assert.ok(existsSync(pauseFile('other')), '이 틱이 읽지 않은 Run 의 표시를 지웠다')
     assert.equal(idleNudges().length, 1)
   })
