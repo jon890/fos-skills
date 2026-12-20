@@ -220,6 +220,44 @@ describe('적는 기준', () => {
   })
 })
 
+describe('기준 밖 의심', () => {
+  test('사용법 안내가 핵심 사실만 적고 설정, 도구 사용법, 일회성 조치는 적지 않는다고 알린다', async () => {
+    const r = await run(['add', '--layer', 'team', '--topic', '배포', '--fact', '운영 담당에게 요청한다'])
+    assert.equal(r.code, 2)
+    assert.match(r.stderr, /핵심 사실만 적는다/)
+    assert.match(r.stderr, /한 번의 장애 대응이나 일회성 조치는 적지 않는다/)
+  })
+
+  test('출처가 실측이고 주제가 설정이나 명령이면 저장하되 표준 오류에 KNOWLEDGE-SUSPECT 설정명령을 낸다', async () => {
+    const r = await add('team', '로컬 개발 설정 값', '개발 환경은 포트 8080 을 쓴다', '--source', '실측 2026-12-18')
+    assert.equal(r.code, 0, r.stderr)
+    assert.match(r.stdout, /^KNOWLEDGE-ADDED \S+ 후보$/m)
+    assert.match(r.stderr, /^KNOWLEDGE-SUSPECT 설정명령$/m)
+    assert.equal(files().length, 1)
+  })
+
+  test('주제가 설정이어도 출처가 실측이 아니면 경고하지 않는다', async () => {
+    const r = await add('team', '배포 설정 변경 요청', '운영 담당에게 요청해야 바뀐다', '--source', '변경 요청 메일')
+    assert.equal(r.code, 0, r.stderr)
+    assert.doesNotMatch(r.stderr, /KNOWLEDGE-SUSPECT/)
+  })
+
+  test('사실이 오류 코드나 HTTP 상태 코드이면 저장하되 KNOWLEDGE-SUSPECT 오류코드를 낸다', async () => {
+    for (const fact of ['호출하면 403 오류가 난다', 'HTTP 429 응답이 오면 한도 초과다', '오류 코드 E1021 은 인증 만료다']) {
+      const r = await add('team', `도구 호출 ${fact.length}`, fact, '--source', '담당자 확인 2026-12-17')
+      assert.equal(r.code, 0, r.stderr)
+      assert.match(r.stderr, /^KNOWLEDGE-SUSPECT 오류코드$/m, fact)
+    }
+    assert.equal(files().length, 3)
+  })
+
+  test('숫자가 들어 있어도 오류 낱말이 없거나 상태 코드 꼴이 아니면 경고하지 않는다', async () => {
+    const r = await add('team', '배포 승인', '배포 건수가 500건을 넘으면 운영 담당 승인이 필요하다', '--source', '변경 요청 메일')
+    assert.equal(r.code, 0, r.stderr)
+    assert.doesNotMatch(r.stderr, /KNOWLEDGE-SUSPECT/)
+  })
+})
+
 describe('층 설정', () => {
   test('설정에 대상 층이 있으면 그 가운데 하나만 저장한다', async () => {
     mkdirSync(join(repo, '.orch'), { recursive: true })
