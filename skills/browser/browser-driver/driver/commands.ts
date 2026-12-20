@@ -99,7 +99,7 @@ export const COMMANDS: Command[] = [
 export const META_COMMANDS: Command[] = [
   { name: 'driver', args: [], summary: '지금 고른 백엔드 이름을 낸다' },
   { name: 'doctor', args: [], summary: '백엔드 감지 결과와 준비 상태를 판정해 낸다' },
-  { name: 'config-path', args: [], summary: '설정 파일 경로를 한 줄로 낸다. 파일이 없어도 경로를 낸다' },
+  { name: 'config-path', args: [], summary: '설정 파일 경로를 한 줄로 낸다. 파일이 없어도 경로를 내고, 정하지 못하면 빈 줄이다' },
   { name: 'help', args: [], summary: '이 도움말을 낸다' },
   { name: 'install', args: ['[--dst <dir>]'], summary: '~/.claude/scripts/ 에 심볼릭 링크를 만든다' },
 ]
