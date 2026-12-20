@@ -1,7 +1,7 @@
 // 공통 지시서의 표지 항목을 설치된 틀에 맞춘다. 기본은 항목별 diff, --apply 만 파일을 쓴다.
 // 사용법: orch spec sync-common [--repo DIR] [--specs-dir DIR] [--apply]
 // 틀과 첫 줄이 같은 표지 없는 항목은 갱신하고(검증 줄은 표지만 붙인다), 나머지 항목과 keep 표지는 보존한다. 자리표시자 값이 있는 낡은 항목은 추측하지 않고 수동 확인으로 남긴다.
-// 출력: SYNC-ADD/UPDATE 뒤 항목 diff, SYNC-KEEP, SYNC-MANUAL, 정보 줄 SYNC-UNTAGGED-MISSING 과 SYNC-COPY-ONLY, SYNC-PREVIEW/APPLIED/UNCHANGED.
+// 출력: SYNC-ADD/UPDATE 뒤 항목 diff, SYNC-KEEP(본문이 틀과 다르면 그 사실을 같은 줄에 덧붙인다), SYNC-MANUAL, 정보 줄 SYNC-UNTAGGED-MISSING 과 SYNC-COPY-ONLY, SYNC-PREVIEW/APPLIED/UNCHANGED.
 //   마지막 줄 SYNC-FRONTMATTER 는 새 형식 지시서 안내(FRONTMATTER_RULES)의 전환 상태다. ready 면 그 저장소의 사본은 전환을 마쳤고, pending 뒤에 남은 표지를 적는다.
 // 종료 코드: 0 성공(미리보기 포함), 1 수동 확인 필요(안전한 항목은 적용), 2 인자 또는 파일 오류.
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
@@ -331,7 +331,8 @@ function syncUniqueCommon(copy: string, template: string, repo: string, blockedH
     }
     if (!mine && Object.hasOwn(CONDITIONAL_RULES, name) && !CONDITIONAL_RULES[name](repo)) continue
     if (mine?.keep) {
-      output.push(`SYNC-KEEP ${name}`)
+      // keep 은 저장소가 일부러 바꾼 문장을 지킨다. 틀이 그 뒤에 바뀌어도 사본이 옛 문장에 남는 것을 알아채도록 본문이 다를 때만 한 줄 덧붙인다
+      output.push(sameBody(want.body, mine.body) ? `SYNC-KEEP ${name}` : `SYNC-KEEP ${name}: 본문이 틀과 다르다. 틀의 새 문장을 따르려면 keep 을 지우고 다시 동기화한다`)
       continue
     }
     if (mine && !legacy && sameBody(want.body, mine.body)) continue

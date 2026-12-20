@@ -53,7 +53,7 @@ test('문장을 덧붙인 옛 검증 줄은 keep 표지로 저장소 문장을 �
   const result = syncCommon(copy, template, repo)
   assert.ok(result.text.includes(`${line} <!-- orch-rule: verify keep -->\n`))
   assert.match(result.output[0], /keep 으로 저장소 문장을 지킨다/)
-  assert.deepEqual(syncCommon(result.text, template, repo).output, ['SYNC-KEEP verify'])
+  assert.match(syncCommon(result.text, template, repo).output.join('\n'), /^SYNC-KEEP verify: 본문이 틀과 다르다/)
 })
 
 test('검증 줄 후보가 없거나 여럿이면 사본을 바꾸지 않고 수동 확인으로 남긴다', () => {
