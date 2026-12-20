@@ -120,6 +120,28 @@ describe('block-direct-merge', () => {
     assert.equal((await verdict(`gh pr merge --body 본문 ${other}`, repo)).decision, 'pass')
   })
 
+  test('리다이렉션의 연산자와 대상 파일은 인자로 읽지 않는다', async (t) => {
+    const repo = makeRepo(t)
+    const plain = makeRepo(t, false)
+    for (const command of [
+      'gh >merge.log pr merge 12',
+      'gh > merge.log pr merge 12',
+      'gh 2>&1 pr merge 12',
+      'gh &>merge.log pr merge 12',
+      'gh pr 2>>"merge log" merge 12',
+      'gh pr merge 12 > --help',
+      'gh pr merge 12 >--help 2>&1',
+      'gh pr merge 12 &> --help',
+      'gh pr merge 12 < /dev/null | tail -3',
+      '>merge.log gh pr merge 12',
+      `cd >/dev/null ${repo} && gh pr merge 12`,
+    ])
+      assert.equal((await verdict(command, repo)).decision, 'deny', command)
+    for (const command of ['gh pr merge --help > merge.log', 'gh pr view 12 > merge', `cd ${plain} >/dev/null 2>&1 && gh pr merge 12`])
+      assert.equal((await verdict(command, repo)).decision, 'pass', command)
+    assert.equal((await verdict("gh pr merge 12 --body 'a > b' --repo other/app", repo)).decision, 'pass')
+  })
+
   test('앞선 cd 를 따라가 그 폴더의 저장소로 정하고, 대상을 모르면 세션 폴더로 본다', async (t) => {
     const orch = makeRepo(t)
     const plain = makeRepo(t, false)

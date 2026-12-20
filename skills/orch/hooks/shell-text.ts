@@ -4,6 +4,8 @@
 // 그런 글자로 거부하면 정상 호출이 막힌다(2026-10-21 heredoc 본문의 `check --wait` 와 `&` 로 거부된 일이 있었다).
 //
 //     stripHeredocs  heredoc 본문과 끝 표지 줄을 지운다. 여는 줄은 남긴다
+//     stripRedirects 리다이렉션의 연산자와 대상을 같은 길이의 공백으로 바꾼다. 대상 파일 이름을 인자로 읽지 않을 때 쓴다.
+//                    따옴표 안은 그대로 둔다. 대상에 든 명령 치환은 공백으로 바꾸지 못한다
 //     mask           따옴표 안, 주석, 리다이렉션(`2>&1`, `&>`)을 같은 길이의 다른 글자로 바꾼다.
 //                    위치가 그대로라 가린 글에서 찾은 자리로 원문의 값을 읽을 수 있다
 //     pieces         가린 글을 `&&`, `||`, `;`, `|`, `&`, 줄바꿈으로 나눈 { join, start, end } 목록.
@@ -26,6 +28,9 @@ const REDIRECT = /\d*>&\d*-?|&>>?|<&\d*-?/g
 const CONTINUED = /(&&|\|\||\|)([ \t]*\n)+/g
 const OPERATOR = /&&|\|\||\|&|;|\n|\||&/g
 
+// 앞의 세 갈래는 따옴표와 이스케이프라 그대로 둔다. 숫자는 낱말 전체가 숫자일 때만 파일 기술자다
+const REDIRECTION = /'[^']*'|"(?:\\.|[^"\\])*"|\\.|(?:&>>?|(?:(?<![^\s;&|()])\d+)?(?:<<<|<<-?|<>|<&|<|>>|>\||>&|>))[ \t]*(?:[^\s;&|()<>'"\\]|\\.|'[^']*'|"(?:\\.|[^"\\])*")*/g
+
 export type Piece = { join: string | null; start: number; end: number }
 
 export function stripHeredocs(command: string): string {
@@ -41,6 +46,10 @@ export function stripHeredocs(command: string): string {
     if (m) end = m[2]
   }
   return out.join('\n')
+}
+
+export function stripRedirects(text: string): string {
+  return text.replace(REDIRECTION, (found) => (/^['"\\]/.test(found) ? found : ' '.repeat(found.length)))
 }
 
 export function mask(text: string): string {

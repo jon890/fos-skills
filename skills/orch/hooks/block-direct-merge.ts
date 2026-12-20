@@ -15,13 +15,13 @@
 //     cd 나 --repo 의 값에 변수가 있어 대상을 모르면 세션 폴더의 저장소로 본다.
 //
 // 오탐을 피하는 기준: 따옴표 안, heredoc 본문, 주석에 든 `gh pr merge` 는 명령이 아니라 보지 않는다.
-// 막지 못하는 것: 스크립트 파일 안의 호출, 따옴표 안의 명령 치환, xargs, timeout, `env -S` 로 감싼 호출, `gh api` 의 머지 경로.
+// 막지 못하는 것: 스크립트 파일 안의 호출, 따옴표 안의 명령 치환, 명령 치환이 든 리다이렉션 대상, xargs, timeout, `env -S` 로 감싼 호출, `gh api` 의 머지 경로.
 //
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
 
 import { git } from '../scripts/lib/git.ts'
 import { createRoot, repoUsesOrch, resolvePath } from './lib/worktree-path.ts'
-import { commandWords, directRun, hookInvocation, mask, pieces, stripHeredocs } from './shell-text.ts'
+import { commandWords, directRun, hookInvocation, mask, pieces, stripHeredocs, stripRedirects } from './shell-text.ts'
 
 const PULL_URL = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/\d+/
 const PIPE = new Set<string | null | undefined>(['|', '|&'])
@@ -77,7 +77,7 @@ function cdTarget(args: string[]): string | undefined {
 }
 
 export function mergesDirectly(command: string, cwd: string): boolean {
-  const text = stripHeredocs(command)
+  const text = stripRedirects(stripHeredocs(command))
   const masked = mask(text)
   const parts = pieces(masked)
   // now 는 지금 명령이 돌 수 있는 폴더, before 는 이어 온 `&&` 가운데 하나가 실패했을 때 남아 있을 폴더다
