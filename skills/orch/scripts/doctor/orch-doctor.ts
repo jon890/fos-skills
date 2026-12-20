@@ -50,6 +50,11 @@
 //     queue.auto_review 가 리뷰를 정하지 않는데 .github/workflows 에 리뷰 워크플로가 있으면 REVIEW-CI-UNSET 경고다.
 //     워크플로와 체크 이름은 orch init 이 쓰는 readWorkflow 와 같다. 그 모듈은 실행 중에 불러온다. 고칠 명령으로 orch init 이나 review_checks 를 두는 config set 을 보인다.
 //     종료 코드를 바꾸지 않는다.
+//     NO-CI-REPO 는 git 이 추적하는 .github/workflows 의 워크플로가 하나도 없고 queue.allow_no_checks 가 꺼져 있고 queue.required 도 비었을 때 낸다.
+//     머지 큐가 PR 에 CI 체크가 하나도 없다고 멈추기 전에, worker 가 CI 통과를 확인할 수 없는 저장소임을 알린다. 고칠 명령은 queue.allow_no_checks 를 켜는 config set 이다.
+//     같은 줄에 지시서의 완료 기준과 worker 의 검증을 로컬 검증으로 쓰라는 안내를 붙인다. GitHub 규칙이나 외부 CI 의 체크는 조회하지 않으므로(오프라인에서도 돈다)
+//     외부 CI 를 쓰는 저장소는 queue.required 에 체크 이름을 두면 이 경고가 사라진다. 추적하는 파일이 없는 저장소(git 저장소가 아니거나 첫 커밋 전)는 판정하지 않는다.
+//     설정이 깨져 읽지 못하면 내지 않는다(INVALID-CONFIG 가 알린다). 종료 코드를 바꾸지 않는다.
 //     draft 로 CI 를 미루던 설정 키, 이벤트 핸들러, 오버레이와 공통 지시서 사본(specs/spec-common.md)의 `orch queue ready` 안내는 DRAFT-CI-RETIRED 로 알린다. 종료 코드를 바꾸지 않는다.
 //     HOLD-CHECK-RETIRED 는 옛 queue.hold_check 와 삭제 명령을 알린다. 종료 코드를 바꾸지 않는다.
 //     같은 두 파일에서 틀이 은퇴시킨 다른 문구는 RETIRED-TEXT <파일>:<줄> <종류> 로 알린다. 종류는 옛 orch() 셸 함수 정의(orch-function),
@@ -556,6 +561,7 @@ async function checkRepo(repo: string, schema: Schema | null, read: ReturnType<t
   lines.push(...missingAdrReservation(repo, config))
   lines.push(...legacyReviewKeys(config))
   if (!read.error) lines.push(...(await reviewCiUnset(repo, config)))
+  if (!read.error) lines.push(...(await noCiRepo(repo, config)))
   lines.push(...remoteLines(repo, config))
   if (Object.hasOwn(config.queue ?? {}, 'hold_check')) lines.push(`HOLD-CHECK-RETIRED queue.hold_check 고칠 명령: ${orchWord()} config unset queue.hold_check`)
   if (Object.hasOwn(config.queue ?? {}, 'skipped_is_missing')) lines.push('DRAFT-CI-RETIRED queue.skipped_is_missing')
@@ -784,6 +790,28 @@ async function reviewCiUnset(repo: string, config: Config): Promise<string[]> {
   const set = checks.length > 0 ? `${orchWord()} config set queue.auto_review --json ${shQuote(JSON.stringify({ review_checks: checks }))}` : null
   const fix = set ? `${orchWord()} init 또는 ${set}` : `${orchWord()} init`
   return [`REVIEW-CI-UNSET ${flows.map((flow) => flow.file).join(', ')} 리뷰 워크플로가 있는데 queue.auto_review 가 비어 있다. 고칠 명령: ${fix}`]
+}
+
+// 머리 주석의 NO-CI-REPO. 워크플로가 없고 queue.allow_no_checks 가 꺼진 저장소를 머지 큐가 멈추기 전에 알린다. 종료 코드에는 영향이 없다.
+// 추적 파일 목록과 워크플로 경로 규칙은 orch init 의 근거 모듈과 같다. 그 모듈을 못 읽으면 이 경고만 건너뛴다.
+// queue.required 를 둔 저장소는 외부 CI 의 체크 이름을 알고 있으므로 CI 가 없다고 보지 않는다.
+async function noCiRepo(repo: string, config: Config): Promise<string[]> {
+  const queue = isObject(config.queue) ? (config.queue as Record<string, unknown>) : {}
+  if (queue.allow_no_checks === true) return []
+  const required = queue.required
+  if (typeof required === 'string' ? required !== '' : Array.isArray(required) && required.length > 0) return []
+  let evidence: typeof import('../lib/setup/init-evidence.ts')
+  try {
+    evidence = await import('../lib/setup/init-evidence.ts')
+  } catch {
+    return []
+  }
+  const files = evidence.trackedFiles(repo)
+  if (files.length === 0 || files.some((file) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(file))) return []
+  const set = `${orchWord()} config set queue.allow_no_checks true --json`
+  return [
+    `NO-CI-REPO .github/workflows 에 워크플로가 없고 queue.allow_no_checks 가 꺼져 있다. 머지 큐가 "PR 에 CI 체크가 하나도 없다" 로 멈추고 worker 는 CI 통과를 확인할 수 없다. 원격 CI 가 없는 저장소면 고칠 명령: ${set}. 지시서의 완료 기준과 worker 검증은 로컬 검증으로 쓴다. 외부 CI 를 쓰면 queue.required 에 체크 이름을 둔다`,
+  ]
 }
 
 function missingIntegrationModules(repo: string, config: Config): string[] {
