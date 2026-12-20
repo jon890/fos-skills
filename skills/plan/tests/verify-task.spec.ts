@@ -639,7 +639,10 @@ test('set -e 없이 마지막 줄이 정리 명령이면 앞 검증 실패가 �
   const masked = warn('pytest\ngrep -q ok out.txt\nrm -rf out')
   assert.equal(masked.length, 1, masked.join('\n'))
   assert.ok(masked[0].includes('set -euo pipefail') && masked[0].includes('trap'))
-  assert.equal(warn('pytest; rm -rf out').length, 0, '한 줄뿐인 블록은 앞 줄 검증이 없어 묻히지 않는다')
+  assert.equal(warn('pytest; rm -rf out').length, 1, '같은 줄에서 ; 로 이은 정리도 앞 검증의 실패를 덮는다')
+  assert.equal(warn('pytest || rm -rf out').length, 1)
+  assert.equal(warn('rm -rf out').length, 0, '정리만 있는 블록은 덮을 검증이 없다')
+  assert.equal(warn('mkdir out; rm -rf out').length, 0, '검증이 아닌 준비 명령만 앞에 있으면 경고하지 않는다')
   assert.equal(warn('pytest\nrm -rf out || true').length, 1)
   // set -e 가 있거나, 정리를 trap 으로 두거나, && 로 앞 명령에 이으면 종료 코드가 가려지지 않는다
   assert.equal(warn('set -euo pipefail\npytest\nrm -rf out').length, 0)
