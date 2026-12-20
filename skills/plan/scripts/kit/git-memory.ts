@@ -308,6 +308,8 @@ export class MemoryGit {
     return rules.some((rule) => {
       const dirOnly = rule.endsWith('/')
       const body = (dirOnly ? rule.slice(0, -1) : rule).replace(/^\//, '')
+      // 패턴의 `*` 이외 글자는 모두 이스케이프하고 `*` 만 `[^/]*` 로 바꾼 식이라 규칙 글자가 정규식 문법으로 읽히지 않는다.
+      // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
       const pattern = new RegExp(
         `^${body
           .split('*')
@@ -1211,6 +1213,8 @@ export class MemoryGit {
       }
     }
     const hidden = this.reachable(repo, exclude)
+    // git log --grep 은 정규식을 받는 옵션이라 호출자가 준 정규식을 그대로 쓰는 것이 본래 동작이다.
+    // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
     const matches = (message: string) => grep === null || (fixed ? message.includes(grep) : new RegExp(grep).test(message))
     const inScope = (path: string) => scopes!.some((scope) => pathspecMatch(scope, path))
     const touches = (sha: string) => {
@@ -2288,6 +2292,8 @@ const COMMANDS: Record<string, Handler> = {
 function pathspecMatch(spec: string, path: string): boolean {
   if (spec === '') return true
   if (!/[*?[]/.test(spec)) return path === spec || path.startsWith(`${spec}/`)
+  // 정규식 특수문자를 이스케이프하고 `*` 와 `?` 만 바꾼 식이라 pathspec 글자가 정규식 문법으로 읽히지 않는다.
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
   return new RegExp(
     `^${spec
       .replace(/[.+^${}()|\\]/g, '\\$&')
