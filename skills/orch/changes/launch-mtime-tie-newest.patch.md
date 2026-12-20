@@ -1,1 +1,0 @@
-- 띄운 기록의 수정 시각이 같으면 dispatch id 가 큰 기록을 최신으로 본다. Linux 에서 같은 초에 쓴 기록 때문에 `worker report` 가 옛 dispatch 를 최신으로 보던 일을 막는다

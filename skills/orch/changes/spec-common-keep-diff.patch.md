@@ -1,1 +1,0 @@
-- `orch spec sync-common` 이 keep 항목의 본문이 틀과 다르면 `SYNC-KEEP` 줄에 그 사실을 덧붙인다. 틀이 바뀐 뒤에도 사본이 옛 문장에 남는 것을 알아챌 수 있다
