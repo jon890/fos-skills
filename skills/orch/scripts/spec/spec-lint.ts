@@ -31,12 +31,13 @@
 //     코디네이터 소유: `docs/adr/**`, `CHANGELOG.md`   어느 지시서도 담당으로 가질 수 없는 경로
 //     소유: `src/net/**` spec-net                       그 경로는 이름이 그 값인 지시서만 담당으로 가질 수 있다
 //     금지 문구: `rm -rf`, `pkill`                      지시서가 요구하면 안 되는 명령. 기본 목록에 더한다
+//     추가 전용 폴더: `.changelog/fragments/`           PR 마다 새 파일만 더하는 폴더. 겹침과 경로 경고에서 뺀다. `changes` 폴더는 적지 않아도 뺀다
 //
 // glob 은 Python 의 fnmatch 규칙이다. `*` 는 `/` 도 넘는다. 옮기기 전 spec-lint.py 와 판정이 같게 하려는 것이다.
 //
 // 검사 (발견마다 `<파일>:<줄>: <종류>: <내용>` 한 줄):
 //     겹침        두 지시서의 담당 경로가 같은 파일을 가리킨다. 둘 다 glob 이면 패턴끼리도 대조한다.
-//                 변경 조각 폴더(`*/changes`, 끝의 `/`, `/*`, `/**`)는 겹침으로 보지 않는다. 조각은 PR 마다 다른 파일이다.
+//                 변경 조각 폴더(`*/changes`, 끝의 `/`, `/*`, `/**`)와 오버레이의 `추가 전용 폴더` 는 겹침으로 보지 않는다. 조각은 PR 마다 다른 파일이다.
 //                 같은 조각 파일 경로를 두 지시서가 적으면 지금처럼 겹침이다. 폴더가 아닌 더 넓은 glob 과 조각 파일도 겹침이다
 //     코디네이터  담당 경로가 코디네이터 소유 경로와 겹친다
 //     소유        담당 경로가 다른 지시서 소유로 정한 경로와 겹친다
@@ -65,7 +66,7 @@
 //                 지시서가 저장소와 이력 어디에도 없는 측정 도구 폴더를 재사용하라고 적어 worker 가 찾다가 새로 만들었다(후보 spec-path-exists-lint).
 //                 새로 만들 파일일 수 있어 경고이고 종료 코드에 넣지 않는다.
 //                 담당 경로(`담당:` 줄, 프론트매터 `paths`)는 glob 을 저장소 파일 목록으로 풀어 맞는 파일이 없으면 같은 경고를 낸다.
-//                 담당의 절대경로와 홈 경로는 디스크에서 보고, 변경 조각 폴더와 --active 지시서는 보지 않는다.
+//                 담당의 절대경로와 홈 경로는 디스크에서 보고, 변경 조각 폴더와 추가 전용 폴더와 --active 지시서는 보지 않는다.
 //                 설계 문서의 예상 경로를 담당에 옮겨 worker 가 실제 위치를 다시 찾아야 했다(후보 spec-owned-path-missing)
 //     계획 경로   지시서가 가리키는 tasks/<계획>/ 의 phase 문서에서 변경 파일 표를 읽어 paths 나 담당에 없는 경로를 경고한다.
 //                 신규 파일도 경로 글자와 담당 glob 으로 대조한다. 계획 폴더나 index.json 을 가리키면 그 폴더 바로 아래 phase 를 본다.
@@ -643,22 +644,28 @@ function overlap(repo: Repo, a: string, b: string): boolean {
   return false
 }
 
-// 담당에 적은 변경 조각 폴더. 끝의 / 와 /* 와 /** 를 벗기면 changes 로 끝난다.
-// 조각 파일(`changes/foo.patch.md`)과 폴더보다 넓은 glob(`skills/orch/**`)은 여기 들지 않는다.
-function changesDirClaim(pattern: string): boolean {
-  const bare = pattern
+// 끝의 / 와 /* 와 /** 를 벗긴 폴더 경로
+function bareFolder(pattern: string): string {
+  return pattern
     .trim()
     .replace(/\/+$/, '')
     .replace(/\/\*\*$/, '')
     .replace(/\/\*$/, '')
-  return /(?:^|\/)changes$/.test(bare)
 }
 
-function readOverlay(path: string | null): { coordinator: string[]; owners: [string, string][]; forbidden: string[] } {
+// 담당에 적은 변경 조각 폴더. 끝의 / 와 /* 와 /** 를 벗기면 changes 로 끝나거나 오버레이의 추가 전용 폴더와 같다.
+// 조각 파일(`changes/foo.patch.md`)과 폴더보다 넓은 glob(`skills/orch/**`)은 여기 들지 않는다.
+function changesDirClaim(pattern: string, appendOnly: readonly string[] = []): boolean {
+  const bare = bareFolder(pattern)
+  return /(?:^|\/)changes$/.test(bare) || appendOnly.includes(bare)
+}
+
+function readOverlay(path: string | null): { coordinator: string[]; owners: [string, string][]; forbidden: string[]; appendOnly: string[] } {
   const coordinator: string[] = []
   const owners: [string, string][] = []
   const forbidden = [...DEFAULT_FORBIDDEN]
-  if (!path || !isFile(path)) return { coordinator, owners, forbidden }
+  const appendOnly: string[] = []
+  if (!path || !isFile(path)) return { coordinator, owners, forbidden, appendOnly }
   let inSection = false
   for (const line of splitLines(readFileSync(path, 'utf8'))) {
     if (line.startsWith('## ')) {
@@ -674,9 +681,15 @@ function readOverlay(path: string | null): { coordinator: string[]; owners: [str
       if (owner) for (const glob of ticks(rest)) owners.push([glob, owner])
     } else if ((rest = field(line, '금지 문구')) !== null) {
       forbidden.push(...ticks(rest))
+    } else if ((rest = field(line, '추가 전용 폴더')) !== null) {
+      appendOnly.push(
+        ...ticks(rest)
+          .map(bareFolder)
+          .filter((folder) => folder),
+      )
     }
   }
-  return { coordinator, owners, forbidden }
+  return { coordinator, owners, forbidden, appendOnly }
 }
 
 // 제목 경고의 본문. 고르는 순서는 lib/board/board.ts 의 specTitle 이 소유한다
@@ -1274,7 +1287,7 @@ function launchedBefore(root: string, path: string, warnings: Draft[]): boolean 
 }
 
 function lint(repo: Repo, specs: string[], overlay: string | null, active: string[], source: LoopSource, worktree: string, recommend: Recommend): { errors: Draft[]; warnings: Draft[] } {
-  const { coordinator, owners, forbidden } = readOverlay(overlay)
+  const { coordinator, owners, forbidden, appendOnly } = readOverlay(overlay)
   const errors: Draft[] = []
   const warnings: Draft[] = []
   // 같은 지시서를 두 번 넘기면 한 번만 본다. 자기 자신과 겹친다고 하지 않게 한다
@@ -1290,7 +1303,7 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
         for (const [gb] of b.owned) {
           // 조각 폴더는 PR 마다 다른 파일이라 폴더끼리, 폴더와 다른 경로를 겹침으로 보지 않는다.
           // 같은 조각 파일 경로와, 폴더가 아닌 glob 과 조각 파일은 overlap 이 그대로 본다.
-          if (changesDirClaim(ga) || changesDirClaim(gb)) continue
+          if (changesDirClaim(ga, appendOnly) || changesDirClaim(gb, appendOnly)) continue
           if (overlap(repo, ga, gb)) {
             const blocking = targets.has(a.path) || targets.has(b.path)
             const kind = blocking ? '겹침' : '겹침 경고'
@@ -1406,7 +1419,7 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
     }
     for (const [glob, no] of spec.owned) {
       // 조각 폴더는 릴리스 뒤 비어 있을 수 있어 보지 않는다
-      if (targets.has(spec.path) && !changesDirClaim(glob) && !repo.owns(glob)) {
+      if (targets.has(spec.path) && !changesDirClaim(glob, appendOnly) && !repo.owns(glob)) {
         warnings.push(draft(spec.name, no, '경로', `담당 \`${glob}\` 에 맞는 파일이 저장소에 없다(새 파일이면 무시)`))
       }
       const folder = targets.has(spec.path) ? scriptFolderOutsideRule(glob) : null

@@ -489,6 +489,29 @@ describe('지시서 검사', () => {
     assert.equal(broadAndFolder.code, 0, broadAndFolder.stdout)
   })
 
+  test('오버레이의 추가 전용 폴더는 겹침과 경로 경고에서 빠지고 같은 파일 경로는 겹침이다', () => {
+    const over = overlay('- 추가 전용 폴더: `.changelog/fragments/`\n')
+    const folderA = spec('spec-frag-a', '담당: `.changelog/fragments/`\n')
+    const folderB = spec('spec-frag-b', '담당: `.changelog/fragments/**`\n')
+    const passed = lint([folderA, folderB], over)
+    assert.equal(passed.code, 0, passed.stdout)
+    assert.doesNotMatch(passed.stdout, /겹침|경로:/)
+
+    const without = lint([folderA, folderB])
+    assert.equal(without.code, 1, without.stdout)
+    assert.match(without.stdout, /겹침: `\.changelog\/fragments\/`/)
+
+    const sameA = spec('spec-frag-same-a', '담당: `.changelog/fragments/same.md`\n')
+    const sameB = spec('spec-frag-same-b', '담당: `.changelog/fragments/same.md`\n')
+    const same = lint([sameA, sameB], over)
+    assert.equal(same.code, 1, same.stdout)
+    assert.match(same.stdout, /겹침: `\.changelog\/fragments\/same\.md`/)
+
+    const broad = spec('spec-frag-broad', '담당: `.changelog/**`\n')
+    const broadAndFolder = lint([broad, folderA], over)
+    assert.equal(broadAndFolder.code, 0, broadAndFolder.stdout)
+  })
+
   test('코디네이터 소유 경로를 잡는다', () => {
     const a = spec('spec-adr', '담당: `docs/adr/001.md`\n')
     const r = lint([a], overlay('- 코디네이터 소유: `docs/adr/**`\n'))
