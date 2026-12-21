@@ -140,6 +140,10 @@ test('저장소가 바꿔 쓴 규칙에만 쓰이던 값은 빠진 값으로 세
   assert.deepEqual(done.missing, [])
 })
 
+test('백틱으로 시작하는 값은 서식이 있는 글로 보고 다시 감싸지 않는다', () => {
+  assert.ok(build(null, { ...VALUES, VERIFY_CMD: '`CLAUDE.md` 의 검사와 `npm test`' }).text.includes('검증 명령(`CLAUDE.md` 의 검사와 `npm test`)'))
+})
+
 test('백틱이 든 명령은 두 겹 백틱으로 감싼다', () => {
   assert.ok(build(null, { ...VALUES, VERIFY_CMD: 'echo `date`' }).text.includes('검증 명령(`` echo `date` ``)'))
 })

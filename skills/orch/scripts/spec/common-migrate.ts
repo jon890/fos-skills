@@ -43,15 +43,6 @@ import { withFileLock } from '../../../../modules/file-lock.ts'
 
 const USAGE = '사용법: orch spec common-migrate [--repo DIR] [--apply --confirm <지문>]'
 
-// ---- 검증 줄 ----------------------------------------------------------------------------------------------------
-
-// 검증 줄의 명령. `검증 명령(` 바로 뒤의 백틱 묶음이다. 옛 사본은 다른 문장 뒤에 이어 쓰거나 백틱을 두 겹 쓰기도 한다
-const VERIFY_COMMAND = /검증 명령\((`+)(.+?)(?<!`)\1(?!`)/
-
-function verifyCommandOf(line: string): string | null {
-  return VERIFY_COMMAND.exec(line)?.[2].trim() ?? null
-}
-
 // ---- 문장 비교 --------------------------------------------------------------------------------------------------
 
 const SLOT = /\{\{([A-Z_]+)\}\}/g
@@ -63,7 +54,7 @@ const sentence = (line: string): string =>
     .replace(/^(?:[-*+]|\d+[.)])\s+/, '')
     .trim()
 
-type Pattern = { expression: RegExp; slots: string[]; size: number }
+type Pattern = { expression: RegExp; slots: { name: string; quoted: boolean }[]; size: number }
 type Known = { exact: Set<string>; patterns: Pattern[] }
 
 function knownSentences(template: string): Known {
@@ -73,7 +64,7 @@ function knownSentences(template: string): Known {
   for (const text of new Set([...splitRuleLines(template), ...history.lines].map(sentence))) {
     if (!text) continue
     exact.add(text)
-    const slots = [...text.matchAll(SLOT)].map((match) => match[1])
+    const slots = [...text.matchAll(SLOT)].map((match) => ({ name: match[1], quoted: text[match.index - 1] === '`' && text[match.index + match[0].length] === '`' }))
     const parts = text.split(/\{\{[A-Z_]+\}\}/)
     const size = parts.join('').trim().length
     // 칸만 있는 줄은 어떤 문장과도 맞아 비교에 쓰지 않는다
@@ -83,12 +74,20 @@ function knownSentences(template: string): Known {
   return { exact, patterns: patterns.sort((a, b) => b.size - a.size) }
 }
 
+// 백틱으로 감싼 칸에 채워져 있던 글. 명령 하나면 그대로, 설명이 섞여 백틱이 여러 번 나오면 바깥 백틱까지 붙인 글이다.
+// 합칠 때 백틱으로 시작하는 값은 다시 감싸지 않아 사본과 같은 글이 된다. 첫 백틱까지만 읽으면 뒤의 설명을 잃는다
+function quotedValue(value: string): string {
+  const padded = /^` (.+) `$/.exec(value)
+  if (padded) return padded[1]
+  return value.includes('`') && !value.startsWith('`') ? `\`${value}\`` : value
+}
+
 // 틀의 문장이면 그 줄에 채워져 있던 값, 아니면 null 이다
 function matchKnown(line: string, known: Known): Record<string, string> | null {
   const text = sentence(line)
   for (const { expression, slots } of known.patterns) {
     const found = expression.exec(text)
-    if (found) return Object.fromEntries(slots.map((slot, index) => [slot, found[index + 1].trim()]))
+    if (found) return Object.fromEntries(slots.map(({ name, quoted }, index) => [name, quoted ? quotedValue(found[index + 1].trim()) : found[index + 1].trim()]))
   }
   return known.exact.has(text) ? {} : null
 }
@@ -174,8 +173,7 @@ export function planMigration(repo: string, opts: { template?: string } = {}): M
   const put = (slot: string, value: string) => {
     if (value && !/\{\{[A-Z_]+\}\}/.test(value)) found.set(slot, (found.get(slot) ?? new Set()).add(value))
   }
-  for (const index of drop) for (const [slot, value] of Object.entries(matchKnown(lines[index], known) ?? {})) if (slot !== 'VERIFY_CMD') put(slot, value)
-  for (const line of outsideFences(lines)) if (/^(?:[-*]|\d+\.)\s+/.test(line)) put('VERIFY_CMD', verifyCommandOf(line) ?? '')
+  for (const index of drop) for (const [slot, value] of Object.entries(matchKnown(lines[index], known) ?? {})) put(slot, value)
   // 칸만 있는 틀의 줄(서버 접속 규칙)은 바로 앞 틀 항목에 맞는 사본 항목의 다음 항목에서만 찾는다
   const templateItems = topItems(template)
   const at = templateItems.findIndex((item) => /^\{\{REMOTE_ACCESS_RULE\}\}$/.test(sentence(item.lines[0])))

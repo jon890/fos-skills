@@ -158,6 +158,30 @@ test('사본에 채운 값을 읽어 설정으로 옮기고 기본값과 같은 
   assert.ok(!plan.added.some((row) => row.text.includes('orch-rule: verify ')))
 })
 
+for (const [label, inside] of [
+  ['명령 하나', '`npm run check`'],
+  ['명령 뒤에 설명과 다른 명령', '`./gradlew test`, 프런트를 바꿨으면 `cd frontend && npm run lint`'],
+  ['문서와 명령', '``AGENTS.md` 의 명령 전부와 `pnpm check:pii``'],
+  ['두 겹 백틱 명령', '`` echo `date` ``'],
+] as const)
+  test(`검증 줄의 괄호 안이 ${label}이어도 글을 잃지 않고 값으로 옮긴다`, () => {
+    const plan = copyWorld((text) => text.replace('`npm run check`', inside)).plan()
+    assert.deepEqual(plan.blocked, [])
+    assert.ok(!plan.changed.some((row) => row.text.includes('orch-rule: verify ')))
+    // 합친 문서의 글이 사본의 글과 같다. 바깥 백틱이 두 겹이던 문서 이름만 한 겹이 된다
+    const line = plan.text.split('\n').find((row) => row.includes('orch-rule: verify '))!
+    assert.ok(line.includes(`검증 명령(${inside.replace(/^``(?! )|(?<! )``$/g, '`')})`), line)
+  })
+
+test('keep 이 붙은 검증 줄은 그대로 남기고 그 줄에서 값을 뽑지 않는다', () => {
+  const line = '- 검증 명령(`CLAUDE.md` 가 적은 검사)을 실제로 실행한다. <!-- orch-rule: verify keep -->'
+  const plan = copyWorld((text) => text.replace(/- 검증 명령.*/, line)).plan()
+  assert.deepEqual(plan.blocked, [])
+  assert.equal(plan.values.verify_command, undefined)
+  assert.ok(texts(plan.keep).includes(line))
+  assert.ok(plan.text.includes('검증 명령(`CLAUDE.md` 가 적은 검사)'))
+})
+
 for (const [label, edit, want] of [
   ['서버 접속 규칙의 자리를 찾지 못하면', (text: string) => text.replace('- 서버는 읽기만 한다.\n', ''), /값 remote_access: 사본에서 값의 자리를 찾지 못했다/],
   ['값의 후보가 여럿이면', (text: string) => `${text}- 설계와 근거 문서는 \`other/\` 에 둔다.\n`, /값 design_dir: 사본에 후보가 여럿이다\(docs\/rfc\/ \/ other\/\)/],

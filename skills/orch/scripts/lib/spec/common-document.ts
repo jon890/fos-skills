@@ -117,11 +117,14 @@ export function slotValues(repo: string, config: Config, common: CommonValues = 
 
 export type Composed = { text: string; missing: MissingValue[]; warnings: string[]; errors: string[] }
 
-// 값에 백틱이 있으면 백틱 한 겹으로 감싼 칸을 두 겹으로 바꾼다
+// 백틱으로 감싼 칸에서 백틱으로 시작하는 값은 이미 서식이 있는 글이라 감싸지 않고, 중간에 백틱이 있는 명령은 두 겹으로 감싼다
 function fillLine(line: string, values: SlotValues): string {
   const text = (name: string) => values[name] as string
   return line
-    .replace(/`\{\{([A-Z_]+)\}\}`/g, (all, name: string) => (Object.hasOwn(values, name) && text(name).includes('`') ? `\`\` ${text(name)} \`\`` : all))
+    .replace(/`\{\{([A-Z_]+)\}\}`/g, (all, name: string) => {
+      if (!Object.hasOwn(values, name) || !text(name).includes('`')) return all
+      return text(name).startsWith('`') ? text(name) : `\`\` ${text(name)} \`\``
+    })
     .replace(SLOT, (all, name: string) => (Object.hasOwn(values, name) ? text(name) : all))
 }
 
