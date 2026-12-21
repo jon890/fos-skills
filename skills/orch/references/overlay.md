@@ -242,11 +242,11 @@ orch 의 파일은 주 checkout 의 `.orch/` 아래에 둔다. 워크트리에�
 | 경로 | 담는 것 |
 | --- | --- |
 | `overlay.md` | 이 문서가 다루는 저장소 규칙 |
-| `config.json` | 위 「마무리 설정 파일」 |
+| `config.json` | 위의 마무리 설정 파일 |
 | `specs/` | 지시서와 저장소 고유 규칙을 적은 `spec-common.md`, 지시서에 딸린 코디네이터 입력(`specs/<지시서 이름>/`). 지우는 때는 아래 「작업 산출물의 자리와 지우는 때」 |
 | `from-workers/` | worker 가 코디네이터에게 돌려주는 파일. 지우는 때는 아래 「작업 산출물의 자리와 지우는 때」 |
 | `queue/` | 머지 큐와 마무리(`finish-<PR>.out`, `.pid`) 출력 |
-| `state/` | 상주 루프와 충돌 알림이 기억하는 것. 생존·완료·끊김·미답변 기록과 무거운 검사 대기열, 정리한 공통 지시서의 원본(`state/common-rules/`)이 있다. 알림은 Orca Run 메일함이 소유한다([`data-schema.md`](../../../docs/data-schema.md)) |
+| `state/` | 상주 루프와 충돌 알림이 기억하는 것. 생존, 완료, 끊김, 미답변 기록과 무거운 검사 대기열, 정리한 공통 지시서의 원본(`state/common-rules/`)이 있다. 알림은 Orca Run 메일함이 소유한다([`data-schema.md`](../../../docs/data-schema.md)) |
 | `hooks/` | 이벤트 핸들러 `<이벤트>.ts`. 쓰는 법은 [`hooks.md`](hooks.md) |
 | `bin/` | 저장소 포장 스크립트 |
 | `feedback/` | worker 가 쌓은 스킬 개선 후보. 다시 보는 법은 [`feedback-review.md`](feedback-review.md) |
