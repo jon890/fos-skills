@@ -92,6 +92,13 @@ test('질문 본문에 인용한 gate 명령은 작업으로 세지 않아 질�
   assert.equal(await fixture(t).stop([PUSH, GATE, 'orch worker ask --question "orch queue gate 42 --wait 가 계속 3 인데 어떻게 할까요?"']), null)
 })
 
+test('세션 ID 로 폴링해 받은 종료 코드 3 도 원래 호출에 연결해 뒤의 준비 보고를 세지 않는다', async (t) => {
+  const running = JSON.stringify({ type: 'response_item', payload: { type: 'function_call_output', call_id: 'c1', output: 'Process running with session ID 77' } })
+  const poll = JSON.stringify({ type: 'response_item', payload: { type: 'function_call', name: 'write_stdin', call_id: 'c2', arguments: JSON.stringify({ session_id: 77, chars: '' }) } })
+  const result = await fixture(t).stop([PUSH], { raw: [call(`${GATE} && ${READY}`).replace('"payload":{', '"payload":{"call_id":"c1",'), running, poll, done('c2', 3)] })
+  assert.equal(result.decision, 'block')
+})
+
 test('준비됨을 보낸 뒤 머지를 기다리며 끝내는 것은 통과시킨다', async (t) => {
   assert.equal(await fixture(t).stop([PUSH, GATE, READY]), null)
 })

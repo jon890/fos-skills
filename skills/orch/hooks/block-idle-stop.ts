@@ -28,6 +28,9 @@ type Executed = { text: string; failed: boolean }
 function executedCommands(tail: string): Executed[] {
   const calls: { id: string | null; text: string }[] = []
   const exits = new Map<string, number>()
+  // 오래 걸리는 명령은 첫 결과가 세션 ID 만 알리고, 종료 코드는 write_stdin 으로 폴링한 호출의 결과에 온다. 그 호출을 원래 호출에 잇는다
+  const sessionOwner = new Map<string, string>()
+  const pollOwner = new Map<string, string>()
   for (const line of tail.split('\n')) {
     let record: unknown
     try {
@@ -38,8 +41,13 @@ function executedCommands(tail: string): Executed[] {
     const body = bodyOf(record)
     if (!body) continue
     if (body.type === 'function_call_output' || body.type === 'local_shell_call_output') {
+      if (typeof body.call_id !== 'string') continue
+      const owner = pollOwner.get(body.call_id) ?? body.call_id
+      const text = typeof body.output === 'string' ? body.output : JSON.stringify(body.output ?? '')
+      const session = /session[ _]?id"?[: ]+(\d+)/i.exec(text)?.[1]
+      if (session && !sessionOwner.has(session)) sessionOwner.set(session, owner)
       const code = exitCodeOf(body.output)
-      if (typeof body.call_id === 'string' && code !== null) exits.set(body.call_id, code)
+      if (code !== null) exits.set(owner, code)
       continue
     }
     if (body.type !== 'function_call' && body.type !== 'local_shell_call') continue
@@ -52,6 +60,12 @@ function executedCommands(tail: string): Executed[] {
       }
     }
     if (typeof args !== 'object' || args === null) continue
+    const polled = (args as { session_id?: unknown }).session_id
+    if (polled !== undefined && typeof body.call_id === 'string') {
+      const owner = sessionOwner.get(String(polled))
+      if (owner) pollOwner.set(body.call_id, owner)
+      continue
+    }
     const { cmd, command } = args as { cmd?: unknown; command?: unknown }
     const text = [cmd, command].find((value) => typeof value === 'string' || Array.isArray(value))
     const id = typeof body.call_id === 'string' ? body.call_id : null
