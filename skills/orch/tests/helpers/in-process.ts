@@ -72,7 +72,8 @@ function done(rest: unknown[]): void {
 async function once(action: () => Promise<number> | number, opts: InProcessOptions): Promise<InProcessResult> {
   const savedEnv = { ...process.env }
   const savedCwd = process.cwd()
-  const savedNow = Date.now
+  const savedDate = Date
+  const savedNow = savedDate.now
   const realExit = process.exit
   const out = process.stdout.write
   const err = process.stderr.write
@@ -99,7 +100,18 @@ async function once(action: () => Promise<number> | number, opts: InProcessOptio
     else process.env[key] = value
   }
   if (opts.cwd) process.chdir(opts.cwd)
-  if (opts.now !== undefined) Date.now = () => opts.now as number
+  const now = opts.now
+  if (now !== undefined) {
+    const dateNow = () => now
+    globalThis.Date = new Proxy(savedDate, {
+      construct(target, args, newTarget) {
+        return Reflect.construct(target, args.length === 0 ? [now] : args, newTarget)
+      },
+      get(target, key, receiver) {
+        return key === 'now' ? dateNow : Reflect.get(target, key, receiver)
+      },
+    })
+  }
   if (!opts.passOutput) {
     process.stdout.write = ((data: string | Uint8Array, ...rest: unknown[]) => {
       if (testReport(data)) return out.call(process.stdout, data, ...(rest as []))
@@ -132,6 +144,7 @@ async function once(action: () => Promise<number> | number, opts: InProcessOptio
     process.exit = realExit
     process.stdout.write = out
     process.stderr.write = err
+    globalThis.Date = savedDate
     Date.now = savedNow
     for (const key of Object.keys(process.env)) if (!(key in savedEnv)) delete process.env[key]
     Object.assign(process.env, savedEnv)

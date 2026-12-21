@@ -12,6 +12,40 @@ import { inProcess } from './in-process.ts'
 // 제품 코드처럼 child_process 를 직접 부르는 자리다. 이 파일의 호출은 감싸기가 막는다
 const { execFile, spawnSync } = process.getBuiltinModule('node:child_process')
 
+test('시계를 고정하면 Date.now 와 인자 없는 생성자가 같은 시각을 반환한다', async () => {
+  const originalDate = Date
+  const now = Date.UTC(2026, 11, 17)
+  const result = await inProcess(
+    () => {
+      assert.equal(Date.now(), now)
+      const date = new Date()
+      assert.equal(date.getTime(), now)
+      assert.ok(date instanceof Date)
+      assert.ok(date instanceof originalDate)
+      assert.equal(new Date(0).getTime(), 0)
+      assert.equal(new Date(undefined as unknown as number).getTime(), NaN)
+      assert.equal(Date.UTC(2026, 11, 17), now)
+      assert.equal(Date.parse('2026-12-17T00:00:00Z'), now)
+      return 0
+    },
+    { now },
+  )
+  assert.equal(result.code, 0, result.stderr)
+  assert.equal(Date, originalDate)
+})
+
+test('시계를 고정한 호출이 예외로 끝나도 원래 Date 를 복원한다', async () => {
+  const originalDate = Date
+  const result = await inProcess(
+    () => {
+      throw new Error('시계 복원 확인')
+    },
+    { now: 0 },
+  )
+  assert.equal(result.code, 1)
+  assert.equal(Date, originalDate)
+})
+
 test('같은 프로세스 호출 안에서 child_process 를 직접 부르면 띄우지 않고 inProcess 가 실패한다', async () => {
   await assert.rejects(
     inProcess(() => {

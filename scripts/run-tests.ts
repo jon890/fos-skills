@@ -432,7 +432,9 @@ async function nodePhase(r: Runner, files: string[], concurrency: number, testHo
     '--test-reporter-destination=stderr',
     ...files,
   ]
-  const cacheEnv = compileCacheEnv(r.cwd, process.env)
+  const top = process.env.NODE_COMPILE_CACHE ? undefined : spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: r.cwd, encoding: 'utf8' })
+  const root = top?.status === 0 ? top.stdout.trim() : r.cwd
+  const cacheEnv = compileCacheEnv(root, process.env)
   if (cacheEnv.NODE_COMPILE_CACHE) trimCompileCache(cacheEnv.NODE_COMPILE_CACHE)
   const env = nodeTestEnv(childEnv(cacheEnv), testHome, files)
   env.RUN_TESTS_PROCESS_REPORT = report
