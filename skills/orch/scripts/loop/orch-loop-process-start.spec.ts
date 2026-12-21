@@ -18,6 +18,23 @@ import { tmp, repo, orca, alive, legacyRun, orchFile, write, config, loop, jsonl
 useLoopHarness()
 
 describe('--start, --status, --stop', () => {
+  test('연 세션 기록 잠금을 얻지 못해도 이미 시작한 루프의 종료 코드는 같다', async (t) => {
+    config({ pipeline: { tick_sec: 3600 } })
+    const env = { ORCA_TERMINAL_HANDLE: 't_r1', FAKE_ORCA_CALLER: 'r1' }
+    const started = await loop(['--run', 'r1', '--start'], env)
+    assert.equal(started.code, 0, started.stdout + started.stderr)
+    const file = orchFile('state', 'main-open.json')
+    const opened = { terminal: 't_r1', agent: 'codex', model: null, opened_at: new Date().toISOString(), agent_seen: true }
+    write(file, JSON.stringify(opened))
+    write(orchFile('state', 'main-open.lock', 'owner'), `${process.pid} other-run`)
+    let now = Date.now()
+    t.mock.method(Date, 'now', () => (now += 5_001))
+    const running = await loop(['--run', 'r1', '--start'], env)
+    assert.equal(running.code, 4, running.stdout + running.stderr)
+    assert.match(running.stdout, /^MAIN-OPEN-CLEANUP .*잠금을/m)
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), opened)
+  })
+
   test('연 세션에서 루프를 시작하거나 다시 시작하면 그 세션의 열기 기록을 지운다', async () => {
     config({ pipeline: { tick_sec: 3600 } })
     const file = orchFile('state', 'main-open.json')

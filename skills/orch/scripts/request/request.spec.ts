@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { Worker } from 'node:worker_threads'
 import { withGitExec } from '../../../../modules/kit/git-exec.ts'
 import { evalNodeBin } from '../../../../modules/testkit/inproc-bin.ts'
 import { main as orch } from '../../bin/orch.ts'
@@ -47,8 +48,8 @@ if (argv[1] === 'run-current') {
 else if (argv[1] === 'run-list') {
   // run_list_ok 가 있으면 그 횟수만 답하고 그 뒤로는 실패한다. 쓰기 제한의 메인 조회는 통과시키고 답 대상 조회만 실패시킬 때 쓴다
   const count = fs.existsSync(process.env.FAKE_DIR + '/run-list.count') ? Number(fs.readFileSync(process.env.FAKE_DIR + '/run-list.count', 'utf8')) : 0
-  if (st.run_list_ok !== undefined) fs.writeFileSync(process.env.FAKE_DIR + '/run-list.count', String(count + 1))
-  if (st.run_list_ok !== undefined && count >= st.run_list_ok) { say({ ok: false, error: { code: 'runtime_unavailable', message: 'offline' } }); process.exitCode = 1 }
+  if (st.run_list_alternates || st.run_list_ok !== undefined) fs.writeFileSync(process.env.FAKE_DIR + '/run-list.count', String(count + 1))
+  if ((st.run_list_alternates && count % 2 === 0) || (st.run_list_ok !== undefined && count >= st.run_list_ok)) { say({ ok: false, error: { code: 'runtime_unavailable', message: 'offline' } }); process.exitCode = 1 }
   else say({ ok: true, result: { runs: st.runs || [] } })
 }
 else if (argv[0] === 'terminal' && argv[1] === 'list') say({ ok: true, result: { terminals: st.terminals || [] } })
@@ -983,6 +984,148 @@ test('연동 전송에는 열기 옵션을 함께 줄 수 없다', async () => {
   assert.match(linked.value.reason, /메인 열기 옵션/)
   assert.deepEqual(launches(), [])
 })
+
+test('막 연 터미널이 목록에 늦게 나타나도 같은 세션을 기다리고 다시 열지 않는다', async () => {
+  orca(openingScene())
+  assert.equal((await requestWithClock(fastClock())).code, 1)
+  orca(openingScene('claude', { handle: 'tOther', connected: true }))
+  const result = await requestWithClock(
+    fastClock(() => orca(openingScene('claude', { handle: 'tB', connected: true, agentIdentity: 'claude' }))),
+    approved,
+  )
+  assert.equal(result.code, 0, result.lines.join('\n'))
+  assert.match(result.lines[0], /^MAIN-OPEN-WAIT tB /)
+  assert.equal(launches().length, 1)
+})
+
+test('열기 응답을 잃은 뒤 살아 있는 메인을 찾으면 남은 기록을 정리한다', async () => {
+  orca({ ...openingScene(), launch: 'unknown-envelope' })
+  assert.equal((await requestWithClock(fastClock())).code, 1)
+  assert.equal(JSON.parse(readFileSync(openedFile(), 'utf8')).terminal, null)
+  orca(openingScene('claude', { handle: 'tB', connected: true, agentIdentity: 'claude' }))
+  assert.equal((await requestWithClock(fastClock(), [])).code, 0)
+  assert.ok(!existsSync(openedFile()))
+})
+
+test('메인 확인이 시간 초과하면 마지막으로 확인한 에이전트와 등록 단계를 구분한다', async () => {
+  const shell = { handle: 'tB', agentIdentity: 'claude', connected: true }
+  orca({ ...openingScene('claude', shell), runs: [] })
+  const agent = await requestWithClock(fastClock())
+  assert.equal(agent.code, 1)
+  assert.match(agent.lines[1], /^MAIN-OPEN-TIMEOUT tB step=agent$/)
+
+  const count = join(tmp, 'run-list.count')
+  const registered = await requestWithClock(
+    fastClock((elapsed) => {
+      if (elapsed !== 5_000) return
+      writeFileSync(count, '0')
+      orca({ ...openingScene('claude', shell), run_list_alternates: true })
+    }),
+    [],
+  )
+  assert.equal(registered.code, 1, registered.lines.join('\n'))
+  assert.match(registered.lines[1], /^MAIN-OPEN-TIMEOUT tB step=registered$/)
+  assert.equal(sends().length, 0)
+})
+
+// 두 스레드는 독립된 명령 실행과 시계를 가진다. Orca 와 git 만 바꾸고 실제 잠금, 요청 기록, 보드를 쓴다.
+const REQUEST_THREAD = `
+  import { existsSync, renameSync, writeFileSync } from 'node:fs'
+  import { join } from 'node:path'
+  import { parentPort, workerData } from 'node:worker_threads'
+  import { main } from ${JSON.stringify(new URL('./orch-request.ts', import.meta.url).href)}
+  import { withRun, run } from ${JSON.stringify(new URL('../lib/proc.ts', import.meta.url).href)}
+  import { withPidTable } from ${JSON.stringify(new URL('../lib/process.ts', import.meta.url).href)}
+  import { withGitExec } from ${JSON.stringify(new URL('../../../../modules/kit/git-exec.ts', import.meta.url).href)}
+  import { repoGit } from ${JSON.stringify(new URL('../../tests/helpers/repo-git.ts', import.meta.url).href)}
+  import { evalNodeBin } from ${JSON.stringify(new URL('../../../../modules/testkit/inproc-bin.ts', import.meta.url).href)}
+  const { sender, receiver, first, options, coordination } = workerData
+  const stages = new Int32Array(coordination)
+  const fake = process.env.ORCA
+  const targetLock = join(receiver, '.orch/state/main-open.lock')
+  const lockOwner = join(targetLock, 'owner')
+  const unexpected = (argv) => { throw new Error('가짜 명령이 없다: ' + argv.join(' ')) }
+  const runner = (argv, opts) => {
+    if (argv[0] !== fake) return repoGit(unexpected)(argv, opts)
+    const verb = argv.slice(1, 3).join(' ')
+    if (verb === 'agent launch' && first) {
+      if (!existsSync(lockOwner)) throw new Error('열기 전에 실제 잠금을 잡아야 한다')
+      Atomics.store(stages, 0, 1)
+      Atomics.notify(stages, 0)
+      if (Atomics.wait(stages, 1, 0, 10_000) === 'timed-out') throw new Error('두 번째 전송이 쥔 잠금을 확인해야 한다')
+      if (!existsSync(lockOwner)) throw new Error('열기가 끝나기까지 잠금을 유지해야 한다')
+    }
+    const done = evalNodeBin(argv, { cwd: opts.cwd, env: opts.env, input: opts.input })
+    if (verb === 'agent launch' && first && done.code === 0) {
+      const state = join(process.env.FAKE_DIR, 'orca.json')
+      writeFileSync(state + '.next', JSON.stringify({
+        runs: [{ id: 'rB', coordinator_handle: 'tB' }], terminals: [{ handle: 'tB', connected: true, agentIdentity: 'claude' }]
+      }))
+      renameSync(state + '.next', state)
+    }
+    return done
+  }
+  let now = Date.now()
+  const timing = { now: () => now, sleep: (ms) => { now += ms }}
+  if (!first && Atomics.wait(stages, 0, 0, 10_000) === 'timed-out') throw new Error('첫 전송이 세션을 열기 시작해야 한다')
+  const git = (args, opts) => run(['git', ...args], opts)
+  const pids = { signal: (pid, sig) => {
+    process.kill(pid, sig)
+    if (!first && pid === process.pid && sig === 0 && existsSync(lockOwner)) {
+      Atomics.store(stages, 1, 1)
+      Atomics.notify(stages, 1)
+    }
+  }}
+  const code = withPidTable(pids, () => withGitExec(git, () => withRun(runner, () =>
+    main(['send', '--to', receiver, '--repo', sender, '--run', 'rA', '--title', first ? '첫 전송' : '둘째 전송', '--body', '원래 본문', ...options], timing))))
+  parentPort.postMessage(code)
+`
+
+function threadedSend(first: boolean, options: string[], coordination: SharedArrayBuffer): Promise<{ code: number; out: string }> {
+  const threadEnv = Object.fromEntries(Object.entries({ ...process.env, ...env }).filter((entry): entry is [string, string] => entry[1] !== undefined))
+  const thread = new Worker(new URL('data:text/javascript,' + encodeURIComponent(REQUEST_THREAD)), {
+    workerData: { sender, receiver, first, options, coordination },
+    env: threadEnv,
+    stdout: true,
+  })
+  return new Promise((resolve, reject) => {
+    let out = ''
+    let code: number
+    thread.stdout.on('data', (data) => (out += data))
+    thread.once('message', (status: number) => (code = status))
+    thread.once('error', reject)
+    thread.once('exit', (status) => (status === 0 && code !== undefined ? resolve({ code, out }) : reject(new Error(`전송 스레드 종료 코드 ${status}: ${out}`))))
+  })
+}
+
+for (const [name, secondOptions, unknown, confirmUnknown] of [
+  ['동시에 승인한 두 전송이 같은 잠금을 다투면 한 세션에 요청을 각각 보낸다', [...approved, '--agent', 'claude'], false],
+  ['열기 도중 승인을 주지 않은 전송도 같은 세션에 이어 보내고 다시 묻지 않는다', [], false],
+  ['첫 열기 응답이 끊기면 잠금을 기다리던 예전 승인으로 두 번째 세션을 열지 않는다', [...approved, '--agent', 'claude'], true],
+  ['같은 결과 불명 시도를 확인한 승인 두 건이 겹쳐도 새 세션을 한 번만 연다', [...approved, '--agent', 'claude'], false, true],
+] as const) {
+  test(name, async () => {
+    orca({ ...openingScene(), ...(unknown ? { launch: 'unknown-envelope' } : {}) })
+    const at = new Date().toISOString()
+    if (confirmUnknown) writeFileSync(openedFile(), JSON.stringify({ terminal: null, agent: 'claude', model: null, opened_at: at, agent_seen: false }))
+    const confirmed = confirmUnknown ? ['--after-unknown', at] : []
+    const shared = new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT)
+    const [first, second] = await Promise.all([threadedSend(true, [...approved, '--agent', 'claude', ...confirmed], shared), threadedSend(false, [...secondOptions, ...confirmed], shared)])
+    assert.equal(launches().length, 1)
+    assert.deepEqual([first.code, second.code], unknown ? [1, 1] : [0, 0], first.out + second.out)
+    if (unknown) {
+      assert.match(second.out, /MAIN-OPEN-UNKNOWN/)
+      assert.match(second.out, /--after-unknown /)
+      assert.equal(sends().length, 0)
+      assert.equal(JSON.parse(readFileSync(openedFile(), 'utf8')).terminal, null)
+    } else {
+      assert.doesNotMatch(second.out, /MAIN-OPEN-ASK/)
+      assert.deepEqual([record(receiver, 'R1').title, record(receiver, 'R2').title].sort(), ['둘째 전송', '첫 전송'])
+      assert.equal(sends().length, 2)
+    }
+    assert.ok(!existsSync(join(receiver, '.orch/state/main-open.lock')))
+  })
+}
 
 test('맡은 메인이 연동 요청의 범위 변경에 답함', async () => {
   rmSync(join(receiver, '.orch/state/loop-runs'), { recursive: true, force: true })

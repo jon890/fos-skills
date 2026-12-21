@@ -67,6 +67,7 @@
 //     실패 이유에는 출력의 원인 줄을 더하고, 숫자 묶음을 제외한 같은 원인이 연속 세 번째 틱이면 바로 한 번 알린다.
 //
 // 메인(ADR-035): --start 는 명의 확인 뒤, --run 이 아직 등록되지 않았으면 lib/coordinator/main-coordinator.ts 의 findMain 으로 메인을 판정한다.
+// --start 가 0, 4, 6 으로 끝나면 지금 터미널의 main-open.json 기록을 지운다. 잠금을 얻지 못해도 종료 코드는 유지한다.
 //     메인이 다른 Run 이면 등록하지 않고 MAIN-EXISTS 와 6, --take-over 만 있으면 TAKEOVER-CONFIRM 과 6 이다.
 //     메인이 없거나(등록이 있었는데 살아 있는 Run 이 없다) --take-over --confirmed 면 takeover.ts 가 넘겨받는다. 판정하지 못하면 MAIN-UNKNOWN 과 1.
 //     이미 등록된 Run 과 등록이 없던 루프는 지금 흐름이다.

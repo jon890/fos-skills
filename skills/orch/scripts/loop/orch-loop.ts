@@ -49,6 +49,7 @@
 //                    Run 등록을 모르는 옛 루프(loop.json 에 runs 가 없다)면 등록하지 않고 LOOP-RUNNING 과 4 이고, Run 이 다르면
 //                    `안내: …` 한 줄을 더 낸다. 그 루프를 띄운 세션이 --stop 뒤 새 orch 로 다시 띄워야 한다.
 //                    짧은 출력(진입점의 orch loop …, lib/output.ts)은 `안내:` 줄을 내지 않고, 옛 루프 안내만 `LOOP-LEGACY <pid> run=<그 루프의 Run>` 으로 낸다
+//                    0, 4, 6 으로 끝날 때 이 터미널이 연 세션으로 기록돼 있으면 그 기록을 지운다. 정리 실패는 종료 코드를 바꾸지 않는다.
 //     --stop         --run 을 주면 그 Run 의 등록만 지운다. 다른 Run 이 남으면 루프를 멈추지 않고
 //                    LOOP-LEFT <pid> run=<Run id> runs=<남은 Run 목록> 와 0, 등록돼 있지 않았으면 LOOP-NOT-REGISTERED run=<Run id> 와 0.
 //                    옛 루프가 다른 Run 의 것이면 멈추지 않고 LOOP-NOT-REGISTERED 와 안내 줄, 0 이다.

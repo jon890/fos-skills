@@ -46,6 +46,7 @@ const clock: OpenMainClock = {
 const LOCK_WAIT = { waitMs: 90_000 }
 const MAIN_WAIT_MS = 300_000
 const POLL_MS = 5_000
+const PROBE_TIMEOUT_MS = 15_000
 const START_PROMPT = [
   '이 저장소의 메인 코디네이터를 맡고 orch 스킬을 읽는다.',
   'orca orchestration run-current 로 이 세션의 Run 을 확인한다. 세션 시작 훅이 이전 Run 에 묶었으면 그 Run 을 쓰고, 비었으면 orca orchestration run-create 로 만든다.',
@@ -114,13 +115,14 @@ function writeRecord(file: string, record: OpenRecord): void {
 }
 
 // 기록된 터미널만 정리한다. 시작한 루프나 이미 찾은 메인의 성공에는 정리 오류를 전파하지 않는다.
-export function clearOpenedMain(repo: string, terminal: string, warn: (line: string) => void): void {
+export function clearOpenedMain(repo: string, terminal: string, warn: (line: string) => void, mainFound = false): void {
   try {
     const file = recordFile(repo)
     const record = readRecord(file)
     if (!record || (record.terminal !== null && record.terminal !== terminal)) return
     withOwnerLock(openLock(repo), () => {
-      if (readRecord(file)?.terminal === terminal) rmSync(file)
+      const current = readRecord(file)
+      if (current?.terminal === terminal || (mainFound && current?.terminal === null && current.opened_at === record.opened_at)) rmSync(file)
     })
   } catch (error) {
     warn(`MAIN-OPEN-CLEANUP ${(error as Error).message}`)
@@ -150,12 +152,14 @@ function fail(reason: string): Stop {
   return { code: 1, lines: [`MAIN-OPEN-FAIL ${reason.replace(/\s+/g, ' ').trim()}`] }
 }
 
-function observe(record: OpenRecord | null, options: OpenMainOptions): Choice | null {
+function observe(record: OpenRecord | null, options: OpenMainOptions, now: number): Choice | null {
   if (!record?.terminal) return null
   const terminals = terminalFacts()
   if (typeof terminals === 'string') return fail(terminals)
   const fact = terminals.get(record.terminal)
-  if (!fact?.connected || (record.agent_seen && !fact.agent)) return null
+  // 시작 직후에는 Orca 목록에 늦게 나타날 수 있다. 정상 시작 대기 동안 같은 세션을 이어 기다린다.
+  const starting = !fact && !record.agent_seen && now - Date.parse(record.opened_at) < MAIN_WAIT_MS
+  if (!starting && (!fact?.connected || (record.agent_seen && !fact.agent))) return null
   if ((options.agent !== undefined && options.agent !== record.agent) || (options.model !== undefined && options.model !== record.model)) {
     return { other: true, lines: [`MAIN-OPEN-OTHER ${record.terminal} agent=${record.agent}`, '남은 세션을 닫은 뒤 다시 보낸다.'] }
   }
@@ -195,7 +199,7 @@ function waitForMain(input: Input, record: OpenRecord & { terminal: string }, ti
   let seen = record.agent_seen
   while (timing.now() < deadline) {
     const next = Math.min(timing.now() + POLL_MS, deadline)
-    const budget = Math.min(next - timing.now(), runDeadlineLeft() ?? Infinity)
+    const budget = Math.min(PROBE_TIMEOUT_MS, deadline - timing.now(), runDeadlineLeft() ?? Infinity)
     if (budget <= 0) break
     try {
       const result = withRunDeadline(performance.now() + budget, () => {
@@ -263,7 +267,7 @@ export function ensureMain(input: Input, timing: OpenMainClock = clock): FoundMa
       if (checked.main.kind === 'unknown') return fail(checked.main.error)
       const current = readRecord(file)
       if (current?.terminal === null && !locked) return withOwnerLock(openLock(repo), () => choose(true), LOCK_WAIT)
-      const existing = observe(current, options)
+      const existing = observe(current, options, timing.now())
       if (existing) return existing
       const registered = repoRegistered(repo)
       if (registered === null) return fail(`${repo} 의 Orca 등록 여부를 읽지 못했다`)

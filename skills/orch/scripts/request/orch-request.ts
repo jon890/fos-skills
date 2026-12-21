@@ -433,7 +433,7 @@ function send(values: Values, timing?: OpenMainClock): number {
     target = received
   }
   const { main, via } = target
-  if (main.terminal !== 'loop') clearOpenedMain(toRepo, main.terminal, (line) => process.stderr.write(line + '\n'))
+  if (main.terminal !== 'loop') clearOpenedMain(toRepo, main.terminal, (line) => process.stderr.write(line + '\n'), true)
   if (main.run === fromRun) {
     out(`REQUEST-SELF ${main.run} ${toRepo}`)
     return 3
