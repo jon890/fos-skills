@@ -88,6 +88,10 @@ test('gate 가 종료 코드 3 으로 끝나 뒤의 준비 보고가 실행되�
   assert.equal(result.decision, 'block')
 })
 
+test('질문 본문에 인용한 gate 명령은 작업으로 세지 않아 질문 뒤 대기를 통과시킨다', async (t) => {
+  assert.equal(await fixture(t).stop([PUSH, GATE, 'orch worker ask --question "orch queue gate 42 --wait 가 계속 3 인데 어떻게 할까요?"']), null)
+})
+
 test('준비됨을 보낸 뒤 머지를 기다리며 끝내는 것은 통과시킨다', async (t) => {
   assert.equal(await fixture(t).stop([PUSH, GATE, READY]), null)
 })

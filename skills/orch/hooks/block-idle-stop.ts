@@ -14,7 +14,7 @@ import { github } from '../scripts/lib/github/port.ts'
 import { readLaunch } from '../scripts/lib/launch/launched.ts'
 import { assignsMergeToHuman, branchesOf } from '../scripts/lib/spec/spec.ts'
 import { activeWorkers } from '../scripts/lib/worker/worker-terminal.ts'
-import { directRun } from './shell-text.ts'
+import { directRun, mask } from './shell-text.ts'
 
 const TAIL_BYTES = 256 * 1024
 const WORK = /orch\s+queue\s+gate|orch\s+ci\s+log|git\s+push|gh\s+pr\s+create|orch\s+pr\s+reply/
@@ -79,12 +79,14 @@ function exitCodeOf(output: unknown): number | null {
 
 // 도구 호출을 줄바꿈으로 이어 붙인 글에서 패턴이 마지막으로 나온 자리다. 한 호출 안의 `gate && report` 도 앞뒤가 갈린다.
 // skipFailed 를 주면 실패한 호출은 건너뛴다. 실패한 호출 안의 준비 보고는 실행되지 않았을 수 있어 세지 않는다
-function lastIndex(commands: Executed[], pattern: RegExp, options: { skipFailed?: boolean } = {}): number {
+function lastIndex(commands: Executed[], pattern: RegExp, options: { skipFailed?: boolean; unquoted?: boolean } = {}): number {
   let found = -1
   let offset = 0
   for (const { text, failed } of commands) {
     if (!(options.skipFailed && failed)) {
-      for (const match of text.matchAll(new RegExp(pattern.source, 'g'))) found = offset + match.index
+      // 따옴표 안(질문과 보고 본문에 인용된 명령)은 같은 길이의 다른 글자로 가려 작업으로 세지 않는다
+      const searched = options.unquoted ? mask(text) : text
+      for (const match of searched.matchAll(new RegExp(pattern.source, 'g'))) found = offset + match.index
     }
     offset += text.length + 1
   }
@@ -138,7 +140,7 @@ async function blockReason(input: Record<string, unknown>): Promise<string | nul
   const transcript = typeof input.transcript_path === 'string' ? tailOf(input.transcript_path) : null
   if (transcript === null) return null
   const commands = executedCommands(transcript)
-  const work = lastIndex(commands, WORK)
+  const work = lastIndex(commands, WORK, { unquoted: true })
   if (work < 0 || work < lastIndex(commands, WAITING, { skipFailed: true })) return null
   return `PR #${pr.number} 이 열려 있고 검사나 리뷰를 기다리는 중이다. 턴을 끝내지 말고 이 턴에서 \`orch queue gate ${pr.number} --wait\` 를 전경으로 실행한다. 종료 코드 3(GATE-PENDING)이면 같은 명령을 다시 실행한다. 통과하면 \`orch worker report --ready ${pr.number}\` 로 준비됨을 보낸다. 코디네이터나 사용자의 답이 필요하면 \`orch worker ask\` 로 묻고 끝낸다.`
 }
