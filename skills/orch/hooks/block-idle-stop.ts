@@ -4,7 +4,7 @@
 // 되돌리는 조건(모두 만족):
 //   - 이 터미널이 살아 있는 worker 이고 띄우기 기록의 지시서가 PR 을 맡겼다(머지를 사람에게 맡기거나 PR 을 열지 않는 일은 통과)
 //   - worker 의 브랜치에 열린 PR 이 있다
-//   - 대화 기록 끝부분에서 마지막 일(push, `orch queue gate`, `orch ci log`, PR 생성, 리뷰 회신)이 마지막 질문(ask)과 준비됨 보고보다 뒤다
+//   - 대화 기록 끝부분에서 실행한 도구 호출 가운데 마지막 일(push, `orch queue gate`, `orch ci log`, PR 생성, 리뷰 회신)이 마지막 질문(ask)과 준비됨 보고보다 뒤다
 // 통과하는 경우: 질문이나 준비됨 보고를 보내고 기다리는 중, stop_hook_active(앞 거부로 이미 한 번 이어 갔다), 그 밖에 상태를 확인하지 못한 모든 경우(fail-open).
 // 한 번만 되돌린다. 두 번째 종료는 막지 않아 worker 가 영영 못 끝내지 않는다.
 // 사람이 맡은 차례를 기다리는 대기는 지시서가 머지를 사람에게 맡긴 경우로만 알아본다.
@@ -17,12 +17,51 @@ import { activeWorkers } from '../scripts/lib/worker/worker-terminal.ts'
 import { directRun } from './shell-text.ts'
 
 const TAIL_BYTES = 256 * 1024
-const WORK = /orch\s+queue\s+gate|orch\s+ci\s+log|git\s+push|gh\s+pr\s+create|orch\s+pr\s+reply/g
-const WAITING = /orch\s+worker\s+ask|orchestration\s+ask|--type[= ]\\*["']?(?:question|escalation|ask)|worker\s+report\s+--ready/g
+const WORK = /orch\s+queue\s+gate|orch\s+ci\s+log|git\s+push|gh\s+pr\s+create|orch\s+pr\s+reply/
+const WAITING = /orch\s+worker\s+ask|orchestration\s+ask|--type[= ]+["']?(?:question|escalation|ask)|worker\s+report\s+--ready/
 
-function lastIndex(text: string, pattern: RegExp): number {
+// 대화 기록(JSONL)에서 실제로 실행한 도구 호출의 명령만 순서대로 낸다. 어시스턴트 설명과 도구 출력에 든 명령 글자는 세지 않는다.
+// 꼬리만 읽어 첫 줄이 잘렸거나 알 수 없는 줄은 건너뛴다
+function executedCommands(tail: string): string[] {
+  const commands: string[] = []
+  for (const line of tail.split('\n')) {
+    let record: unknown
+    try {
+      record = JSON.parse(line)
+    } catch {
+      continue
+    }
+    const call = callOf(record)
+    if (!call) continue
+    let args: unknown = call.arguments ?? call.action
+    if (typeof args === 'string') {
+      try {
+        args = JSON.parse(args)
+      } catch {
+        continue
+      }
+    }
+    if (typeof args !== 'object' || args === null) continue
+    const { cmd, command } = args as { cmd?: unknown; command?: unknown }
+    const text = [cmd, command].find((value) => typeof value === 'string' || Array.isArray(value))
+    if (typeof text === 'string') commands.push(text)
+    else if (Array.isArray(text)) commands.push(text.filter((word) => typeof word === 'string').join(' '))
+  }
+  return commands
+}
+
+function callOf(record: unknown): { arguments?: unknown; action?: unknown } | null {
+  if (typeof record !== 'object' || record === null) return null
+  const row = record as { type?: unknown; payload?: unknown; arguments?: unknown; action?: unknown }
+  const body = typeof row.payload === 'object' && row.payload !== null ? (row.payload as typeof row) : row
+  return body.type === 'function_call' || body.type === 'local_shell_call' ? body : null
+}
+
+function lastIndex(commands: string[], pattern: RegExp): number {
   let found = -1
-  for (const match of text.matchAll(pattern)) found = match.index
+  commands.forEach((command, index) => {
+    if (new RegExp(pattern.source).test(command)) found = index
+  })
   return found
 }
 
@@ -72,8 +111,9 @@ async function blockReason(input: Record<string, unknown>): Promise<string | nul
   if (!pr) return null
   const transcript = typeof input.transcript_path === 'string' ? tailOf(input.transcript_path) : null
   if (transcript === null) return null
-  const work = lastIndex(transcript, WORK)
-  if (work < 0 || work < lastIndex(transcript, WAITING)) return null
+  const commands = executedCommands(transcript)
+  const work = lastIndex(commands, WORK)
+  if (work < 0 || work < lastIndex(commands, WAITING)) return null
   return `PR #${pr.number} 이 열려 있고 검사나 리뷰를 기다리는 중이다. 턴을 끝내지 말고 이 턴에서 \`orch queue gate ${pr.number} --wait\` 를 전경으로 실행한다. 종료 코드 3(GATE-PENDING)이면 같은 명령을 다시 실행한다. 통과하면 \`orch worker report --ready ${pr.number}\` 로 준비됨을 보낸다. 코디네이터나 사용자의 답이 필요하면 \`orch worker ask\` 로 묻고 끝낸다.`
 }
 

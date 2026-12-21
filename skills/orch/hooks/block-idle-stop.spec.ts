@@ -21,6 +21,10 @@ const GATE = 'orch queue gate 42 --wait'
 const ASK = 'orch worker ask --decision --question "범위를 넓혀도 되는가"'
 const READY = 'orch worker report --ready 42'
 
+// Codex rollout 의 도구 호출 줄과 어시스턴트 메시지 줄
+const call = (command: string) => JSON.stringify({ type: 'response_item', payload: { type: 'function_call', name: 'exec_command', arguments: JSON.stringify({ cmd: command }) } })
+const say = (text: string) => JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] } })
+
 function fixture(t: TestContext, options: { instruction?: string; state?: string; ghFailure?: boolean } = {}) {
   const cwd = mkdtempSync(join(tmpdir(), 'block-idle-stop-'))
   t.after(() => rmSync(cwd, { force: true, recursive: true }))
@@ -31,9 +35,10 @@ function fixture(t: TestContext, options: { instruction?: string; state?: string
   writeFileSync(join(launches, `${dispatch}.json`), JSON.stringify({ dispatch, task: 'task_test', terminal: handle, branch, spec, worktree: cwd }))
   const orca = fakeBin(cwd, 'orca', [{ args: ['worker-list'], stdout: JSON.stringify({ result: { workers: [{ agentTerminalHandle: handle, dispatchId: dispatch }], scope: { source: 'all' } } }) }])
   async function stop(commands: string[], extra: Record<string, unknown> = {}) {
+    const { say: _ignored, ...rest } = extra
     const transcript = join(cwd, 'rollout.jsonl')
-    writeFileSync(transcript, commands.map((command) => JSON.stringify({ type: 'function_call', arguments: { cmd: command } })).join('\n'))
-    const payload = { hook_event_name: 'Stop', cwd, session_id: 's', turn_id: 't', transcript_path: transcript, stop_hook_active: false, last_assistant_message: 'CI 를 기다립니다', ...extra }
+    writeFileSync(transcript, [...commands.map(call), ...(extra.say ? [say(String(extra.say))] : [])].join('\n'))
+    const payload = { hook_event_name: 'Stop', cwd, session_id: 's', turn_id: 't', transcript_path: transcript, stop_hook_active: false, last_assistant_message: 'CI 를 기다립니다', ...rest }
     const model = memoryOf({
       state: { prs: { 42: { state: options.state ?? 'OPEN', headRefName: branch, isCrossRepository: false } } },
       failures: options.ghFailure ? { 'pulls.list': [{ kind: 'exit', code: 1 }] } : {},
@@ -62,6 +67,11 @@ test('push 뒤 아직 gate 를 돌리지 않고 끝내려 해도 되돌린다', 
 
 test('질문(ask)을 보낸 뒤 답을 기다리며 끝내는 것은 통과시킨다', async (t) => {
   assert.equal(await fixture(t).stop([PUSH, GATE, ASK]), null)
+})
+
+test('마지막 메시지가 준비 보고 명령을 설명만 한 것은 보낸 것으로 세지 않고 되돌린다', async (t) => {
+  const result = await fixture(t).stop([PUSH, GATE], { say: 'CI 를 기다립니다. 끝나면 orch worker report --ready 42 로 보고하겠습니다.' })
+  assert.equal(result.decision, 'block')
 })
 
 test('준비됨을 보낸 뒤 머지를 기다리며 끝내는 것은 통과시킨다', async (t) => {
