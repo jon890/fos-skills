@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type TestContext } from 'node:test'
 import { test } from '../../../tests/helpers/repo-path-test.ts'
@@ -11,7 +11,7 @@ import { botReviewRequested, type BotReviewData } from '../../lib/review/review-
 import { requestBotReview } from '../../lib/review/review-request.ts'
 import { context, initialState, stepContext, type StepState } from './context.ts'
 import { nextRecheck, RECHECK_MAX_MS, recheckDue, requestMissingBotReviews } from './review-request.ts'
-import type { OwnPr } from './shared.ts'
+import { setLogFile, type OwnPr } from './shared.ts'
 import { BOT, BOT_SETTING, receipt } from '../../../tests/fixtures/codex-review.ts'
 import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
 import { ReviewGitHub } from '../../../tests/fixtures/review-memory.ts'
@@ -504,4 +504,85 @@ test('요청 댓글을 설정한 봇이 없으면 그 까닭으로 건너뛰고 
   const result = github.run(() => requestBotReview(repo, PR, HEAD, [{ ...autoMergeConfig({ queue: { auto_review: { trusted_bots: [BOT_SETTING] } } }).review!.trustedBots![0] }], 'loop'))
   assert.deepEqual(result, { kind: 'skip', reason: '요청 댓글(request_comment)을 설정한 믿는 봇이 없다' })
   assert.equal(github.posts().length, 0)
+})
+
+const QUOTA_TEXT = 'You have reached your Codex usage limits for code reviews. You can see your limits in the Codex usage dashboard.'
+const quotaComment = (createdAt: string, id = 'quota', body = QUOTA_TEXT) => ({ id, author: BOT, createdAt, body })
+const quotaTimeline = (...ids: string[]) => ({
+  timelineItems: { nodes: [{ __typename: 'PullRequestCommit', commit: { oid: HEAD } }, ...ids.map((id) => ({ __typename: 'IssueComment', id }))], pageInfo: { hasPreviousPage: false } },
+})
+
+function captureLog(t: TestContext) {
+  const dir = tempDir('quota-log-', t)
+  const file = join(dir, 'loop.log')
+  const previous = setLogFile(file)
+  t.after(() => setLogFile(previous))
+  return () => {
+    try {
+      return readFileSync(file, 'utf8')
+        .split('\n')
+        .filter((line) => line.includes('REVIEW-QUOTA'))
+    } catch {
+      return []
+    }
+  }
+}
+
+test('봇이 사용 한도 댓글을 남기면 기본 간격 동안 재요청하지 않고 한 번만 알린다', (t) => {
+  const { tick, snapshot, posts } = setup(t)
+  const quotaLines = captureLog(t)
+  snapshot(HEAD, [quotaComment('2026-01-01T00:01:00Z')], quotaTimeline('quota'))
+  tick(0)
+  tick(180_000)
+  tick(180_000 + 30 * 60_000)
+  tick(180_000 + 59 * 60_000)
+  assert.equal(posts().length, 0)
+  assert.equal(quotaLines().length, 1)
+})
+
+test('멈춘 시간이 지나면 한도 댓글 뒤로 한 번 다시 요청하고 또 한도여도 다시 알리지 않는다', (t) => {
+  const { tick, snapshot, posts } = setup(t)
+  const quotaLines = captureLog(t)
+  snapshot(HEAD, [quotaComment('2026-01-01T00:01:00Z')], quotaTimeline('quota'))
+  tick(0)
+  tick(180_000)
+  const resumeAt = 180_000 + 60 * 60_000
+  tick(resumeAt)
+  assert.equal(posts().length, 1)
+  assert.match(posts()[0].argv.at(-1) ?? '', /orch-bot-review-resume:2026-01-01T00:01:00Z/)
+  // 요청 뒤에도 봇이 다시 한도 댓글을 남겼다
+  const again = quotaComment('2026-01-01T02:00:00Z', 'quota2')
+  snapshot(HEAD, [quotaComment('2026-01-01T00:01:00Z'), { ...requestMarker, createdAt: '2026-01-01T01:00:00Z', id: 'req' }, again], quotaTimeline('quota', 'req', 'quota2'))
+  tick(resumeAt + 3 * 60_000)
+  tick(resumeAt + 3 * 60_000 + 60 * 60_000)
+  assert.equal(posts().length, 2)
+  assert.equal(quotaLines().length, 1)
+})
+
+test('한도 댓글 뒤 봇이 정상 리뷰 영수증을 달면 한도로 보지 않고 다시 읽지 않는다', (t) => {
+  const { tick, snapshot, posts } = setup(t)
+  const quotaLines = captureLog(t)
+  snapshot(HEAD, [quotaComment('2026-01-01T00:01:00Z')], quotaTimeline('quota'))
+  tick(0)
+  tick(180_000)
+  assert.equal(quotaLines().length, 1)
+  snapshot(HEAD, [quotaComment('2026-01-01T00:01:00Z'), receipt(HEAD)], quotaTimeline('quota'))
+  tick(180_000 + 60 * 60_000)
+  assert.equal(posts().length, 0)
+})
+
+test('한도 댓글에 해제 시각이 있으면 그 시각 전에는 재요청하지 않고 지나면 다시 요청한다', (t) => {
+  const { tick, snapshot, posts } = setup(t)
+  const quotaLines = captureLog(t)
+  const base = Date.parse('2026-01-01T00:10:00Z')
+  snapshot(HEAD, [quotaComment('2026-01-01T00:01:00Z', 'quota', `${QUOTA_TEXT} resets 6am (UTC)`)], quotaTimeline('quota'))
+  tick(base)
+  tick(base + 180_000)
+  assert.match(quotaLines()[0] ?? '', /해제 6am \(UTC\)/)
+  tick(base + 180_000 + 30 * 60_000)
+  tick(base + 5 * 3_600_000)
+  assert.equal(posts().length, 0)
+  tick(base + 6 * 3_600_000)
+  assert.equal(posts().length, 1)
+  assert.equal(quotaLines().length, 1)
 })
