@@ -51,6 +51,7 @@ import {
 import { previewSha, readApprovals, updateApprovals } from '../board/approvals.ts'
 import { type BundleBinding, type KnowledgeDay, type KnowledgeState, readKnowledgeState, reservedCandidates, started, usedBundleBinding } from './knowledge-due.ts'
 import { findReceivingMain, resolveReceiver, type MainResult } from '../coordinator/main-coordinator.ts'
+import { clearOpenedMain, ensureMain, type OpenMainClock, type OpenMainOptions } from '../coordinator/open-main.ts'
 import { nightDate } from './night-log.ts'
 import type { RunResult } from '../proc.ts'
 import { orchRequest } from '../../request/orch-request.ts'
@@ -762,16 +763,27 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
 // ── 보내기 ──
 
 export type CardVerdict = { ok: true } | { ok: false; reason: string }
-export type CardCheck = (card: string, version: number) => CardVerdict | Promise<CardVerdict>
+export type CardCheck = (card: string, version: number, peek?: true) => CardVerdict | Promise<CardVerdict>
 export type Deliver = (q: { to: string; repo: string; run: string; title: string; bodyFile: string; deliveryId: string }) => { number: number | null; error: string | null }
 export type MainCheck = (dir: string) => MainResult
-export type SendDeps = { checkCard?: CardCheck; deliver?: Deliver; findMain?: MainCheck; contextDir?: ContextDir; cancelCard?: (card: string) => void }
-export type SendOptions = { card: string; version?: number; chat?: boolean; direct?: boolean; run: string; now?: Date; out?: (line: string) => void; warn?: (line: string) => void; deps?: SendDeps }
+export type SendDeps = { checkCard?: CardCheck; deliver?: Deliver; findMain?: MainCheck; contextDir?: ContextDir; cancelCard?: (card: string) => void; openMainClock?: OpenMainClock }
+export type SendOptions = {
+  card: string
+  version?: number
+  chat?: boolean
+  direct?: boolean
+  run: string
+  openMain?: OpenMainOptions
+  now?: Date
+  out?: (line: string) => void
+  warn?: (line: string) => void
+  deps?: SendDeps
+}
 
 const checkCardDefault =
   (repo: string): CardCheck =>
-  async (card, version) => {
-    const done = asChild(await boardApproval(['check', card, '--version', String(version), '--repo', repo], { timeoutMs: 120_000 }))
+  async (card, version, peek) => {
+    const done = asChild(await boardApproval(['check', card, '--version', String(version), '--repo', repo, ...(peek ? ['--peek'] : [])], { timeoutMs: 120_000 }))
     if (done.status === 0 && /APPROVAL-OK/.test(done.stdout ?? '')) return { ok: true }
     const text = `${done.stdout ?? ''}\n${done.stderr ?? ''}`
     const line = text.split('\n').find((l) => l.includes('APPROVAL-REJECT')) ?? text.trim().split('\n').pop() ?? `종료 코드 ${done.status}`
@@ -1045,16 +1057,62 @@ export async function sendBundle(repo: string, opts: SendOptions): Promise<numbe
       out(`KNOWLEDGE-SEND-FAIL 맥락 문서 저장소를 찾지 못했다(${dir.error})`)
       return 1
     }
-    const main = (deps.findMain ?? findMainDefault(repo))(dir)
-    if (main.kind === 'none') {
-      out(`KNOWLEDGE-NO-MAIN ${dir}`)
-      warn('받는 메인 세션이 없다. 그 저장소 메인을 열고 다시 보내거나, --direct 로 보낼 본문만 만들어 그 저장소 워크트리에서 처리한다')
-      return 0
-    }
-    if (main.kind === 'unknown') {
-      out(`KNOWLEDGE-SEND-FAIL 받는 메인을 판정하지 못했다(${main.error})`)
+    const initial = (deps.findMain ?? findMainDefault(repo))(dir)
+    if (initial.kind === 'unknown') {
+      out(`KNOWLEDGE-SEND-FAIL 받는 메인을 판정하지 못했다(${initial.error})`)
       return 1
     }
+    let main: Extract<MainResult, { kind: 'main' }>
+    if (initial.kind === 'main') {
+      main = initial
+    } else {
+      const fromRepo = mainCheckout(repo)
+      const toRepo = mainCheckout(dir)
+      if (toRepo === fromRepo) {
+        out(`KNOWLEDGE-NO-MAIN ${dir}`)
+        warn('받는 메인 세션이 없다. 그 저장소 메인을 열고 다시 보내거나, --direct 로 보낼 본문만 만들어 그 저장소 워크트리에서 처리한다')
+        return 0
+      }
+      if (!opts.chat && opts.version === undefined) {
+        warn('--version 이나 --chat 을 준다')
+        return 2
+      }
+      if (typeof scope === 'string') return reject(scope)
+      if (!before.approved && !opts.chat && !scope?.used) {
+        const checked = await (deps.checkCard ?? checkCardDefault(repo))(opts.card, opts.version!, true)
+        if (!checked.ok) return reject(checked.reason)
+      }
+      const received = ensureMain(
+        {
+          repo: toRepo,
+          fromRepo,
+          title: `지식 묶음 ${key}`,
+          kind: '지식 묶음',
+          args: [
+            'knowledge',
+            'send',
+            '--repo',
+            fromRepo,
+            '--run',
+            opts.run,
+            '--card',
+            opts.card,
+            ...(opts.version === undefined ? [] : ['--version', String(opts.version)]),
+            ...(opts.chat ? ['--chat'] : []),
+          ],
+          options: opts.openMain ?? {},
+          out,
+        },
+        deps.openMainClock,
+      )
+      if (!('main' in received)) {
+        if (received.noMain) out(`KNOWLEDGE-NO-MAIN ${dir}`)
+        for (const line of received.lines) out(line)
+        return received.other ? 1 : (received.code ?? 0)
+      }
+      main = received.main
+    }
+    if (main.terminal !== 'loop') clearOpenedMain(dir, main.terminal, warn)
     if (mode !== 'public' && (main.run === opts.run || main.run === before.run)) return prepareSelfBody(repo, key, out)
   }
   if (!before.approved && !opts.chat && opts.version === undefined) {

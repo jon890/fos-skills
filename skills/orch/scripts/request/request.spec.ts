@@ -26,6 +26,8 @@ import { noticeOutcome } from '../lib/coordinator/notice-transport.ts'
 import { requestDisplayName } from '../../../../extensions/work-board/hooks/request-tag.js'
 import { noticeSubject, registerDelivery, requestName } from '../lib/coordinator/requests.ts'
 import { run } from '../lib/proc.ts'
+import { recordLaunch } from '../lib/launch/launched.ts'
+import type { OpenMainClock } from '../lib/coordinator/open-main.ts'
 import type { RunOptions, RunResult, Runner } from '../lib/proc.ts'
 import { main as requestMain } from './orch-request.ts'
 import { render as renderKnowledge } from '../core/knowledge.ts'
@@ -62,6 +64,16 @@ else if (argv[1] === 'send') {
 else if (argv[0] === 'repo' && argv[1] === 'list') {
   if (st.repo_list_fail) { say({ ok: false, error: { code: 'runtime_unavailable', message: 'offline' } }); process.exitCode = 1 }
   else say({ ok: true, result: { repos: st.repos || [] } })
+} else if (argv[0] === 'repo' && argv[1] === 'show') {
+  if (st.unregistered || !fs.existsSync(argv[3].slice(5) + '/.git')) {
+    say({ ok: false, error: { code: 'repo_not_found' } }); process.exitCode = 1
+  } else say({ ok: true, result: { repo: {} } })
+} else if (argv[0] === 'agent' && argv[1] === 'launch') {
+  fs.appendFileSync(process.env.FAKE_DIR + '/launches.jsonl', JSON.stringify(argv) + '\\n')
+  if (st.launch === 'rejected') { say({ ok: false, error: { code: 'refused', message: '열기 거절' } }); process.exitCode = 1 }
+  else if (st.launch === 'unknown') { process.stderr.write('응답 끊김'); process.exitCode = 1 }
+  else if (st.launch === 'unknown-envelope') { say({ ok: false, error: { code: 'agent_session_operation_unknown', message: 'Orca 응답 끊김' } }); process.exitCode = 1 }
+  else say({ ok: true, result: { outcome: { kind: 'terminal', handle: 'tB' } } })
 } else { say({ ok: false, error: { code: 'unknown', message: argv.join(' ') } }); process.exitCode = 1 }
 `
 
@@ -106,6 +118,7 @@ beforeEach(() => {
     ORCH_CONTEXT: undefined,
     ORCH_ENTRY_HOP: undefined,
     ORCA_TERMINAL_HANDLE: undefined,
+    ORCA_AGENT_PANE: undefined,
   }
   sender = join(tmp, 'sender')
   receiver = join(tmp, 'receiver')
@@ -148,8 +161,8 @@ async function call(action: () => Promise<number> | number, cwd?: string) {
   return result
 }
 
-async function request(args: string[], cwd?: string): Promise<{ code: number; lines: string[]; stderr: string }> {
-  const done = await call(() => requestMain(args), cwd)
+async function request(args: string[], cwd?: string, timing?: OpenMainClock): Promise<{ code: number; lines: string[]; stderr: string }> {
+  const done = await call(() => requestMain(args, timing), cwd)
   return { code: done.code, lines: done.stdout.split('\n').filter(Boolean), stderr: done.stderr }
 }
 
@@ -766,16 +779,209 @@ test('옛 요청은 기록에 있는 req-<n> 항목으로 답한다', async () =
   )
 })
 
-test('맡는 메인이 없으면 직접 띄우기 안내가 없음', async () => {
+test('맡는 메인이 없으면 받는 저장소와 제목과 에이전트를 보여 주고 사용자에게 묻는다', async () => {
   orca({ runs: [{ id: 'rB', coordinator_handle: 'tB' }], terminals: [{ handle: 'tB', connected: true }] })
   const r = await send()
   assert.equal(r.code, 3)
   assert.equal(r.lines[0], `REQUEST-NO-MAIN ${receiver}`)
-  assert.ok(!r.lines.some((line) => /worker launch/.test(line)), r.lines.join('\n'))
-  assert.match(r.lines.slice(1).join('\n'), /메인 세션을 열거나/)
-  assert.match(r.lines.slice(1).join('\n'), /pipeline\.main_repos/)
+  assert.equal(r.lines[1], `MAIN-OPEN-ASK repo=${receiver} kind=요청 agent=? 「로그인 고침」`)
+  assert.ok(r.lines[2].startsWith('MAIN-OPEN-WITH '))
+  assert.match(r.lines[2], /--open-main '' --agent ''$/)
+  assert.deepEqual(launches(), [])
   assert.equal(sends().length, 0)
   assert.equal(existsSync(join(receiver, '.orch/state/requests/R1.json')), false)
+  assert.ok(!existsSync(openedFile()))
+  assert.deepEqual(board(receiver), [])
+  assert.equal((await send(['--open-main', ' '])).code, 2)
+  assert.equal((await send(['--open-main', '열어 주세요'])).code, 2)
+  assert.equal((await cli(['list', '--open'])).status, 0)
+})
+
+function launches(): string[][] {
+  const file = join(tmp, 'launches.jsonl')
+  return existsSync(file)
+    ? readFileSync(file, 'utf8')
+        .trim()
+        .split('\n')
+        .map((row) => JSON.parse(row))
+    : []
+}
+
+function openedFile(): string {
+  return join(receiver, '.orch/state/main-open.json')
+}
+
+function openingScene(agentIdentity: string | null = 'claude', target: Json = { handle: 'tB', connected: true }): Json {
+  env.ORCA_AGENT_PANE = 'tab:leaf'
+  env.ORCA_TERMINAL_HANDLE = 'tA'
+  return {
+    terminals: [{ handle: 'tA', tabId: 'tab', leafId: 'leaf', agentIdentity, connected: true }, target],
+    runs: [{ id: 'rB', coordinator_handle: 'tB' }],
+  }
+}
+
+function fastClock(afterSleep?: (elapsed: number) => void): OpenMainClock {
+  let elapsed = 0
+  return {
+    now: () => Date.parse('2026-12-21T03:00:00Z') + elapsed,
+    sleep: (ms) => {
+      elapsed += ms
+      afterSleep?.(elapsed)
+    },
+  }
+}
+
+const approved = ['--open-main', '열어 주세요']
+
+function requestWithClock(timing: OpenMainClock, options = approved, body = '첫 줄\n둘째 줄의 작은따옴표 \'와 큰따옴표 "'): ReturnType<typeof request> {
+  return request(['send', '--to', receiver, '--repo', sender, '--run', 'rA', '--title', '원래 제목', '--body', body, ...options], sender, timing)
+}
+
+test('승인한 명령 한 번에서 원래 제목과 여러 줄 본문으로 요청을 보낸다', async () => {
+  orca(openingScene())
+  const waiting = fastClock((elapsed) => {
+    if (elapsed === 5_000) orca(openingScene('claude', { handle: 'tB', agentIdentity: 'claude', connected: true }))
+  })
+  const result = await requestWithClock(waiting)
+  assert.equal(result.code, 0, result.lines.join('\n'))
+  assert.match(result.lines[0], /^MAIN-OPEN-WAIT tB agent=claude$/)
+  assert.equal(record(receiver, 'R1').title, '원래 제목')
+  assert.equal(record(receiver, 'R1').body, '첫 줄\n둘째 줄의 작은따옴표 \'와 큰따옴표 "')
+  assert.equal(sends().length, 1)
+  assert.equal(launches().length, 1)
+  const launch = launches()[0]
+  assert.deepEqual(launch.slice(0, 8), ['agent', 'launch', '--agent', 'claude', '--worktree', `path:${receiver}`, '--surface', 'terminal'])
+  const prompt = launch[launch.indexOf('--prompt') + 1]
+  for (const word of ['orch 스킬', 'run-current', 'run-create', 'loop start', 'MAIN-EXISTS', '이어받은 worker']) assert.ok(prompt.includes(word))
+  assert.doesNotMatch(prompt, /원래 제목|첫 줄/)
+  assert.ok(!existsSync(openedFile()))
+})
+
+test('사용자가 승인하기 전에 메인이 생기면 알림을 번호 없이 보내고 세션은 열지 않는다', async () => {
+  orca(openingScene('codex'))
+  const asked = await requestWithClock(fastClock(), ['--notice'])
+  assert.match(asked.lines[1], /kind=알림 agent=codex/)
+  orca(openingScene('codex', { handle: 'tB', agentIdentity: 'claude', connected: true }))
+  const sent = await requestWithClock(fastClock(), [...approved, '--notice'])
+  assert.match(sent.lines[0], /^REQUEST-NOTICE-SENT /)
+  assert.equal(sent.code, 0)
+  assert.deepEqual(launches(), [])
+  assert.equal(sends().length, 1)
+  assert.ok(!existsSync(join(receiver, '.orch/state/requests')))
+})
+
+test('등록되지 않은 저장소와 worker 는 승인 옵션을 줘도 세션을 열지 않는다', async () => {
+  orca({ ...openingScene(), unregistered: true })
+  const unregistered = await requestWithClock(fastClock(), approved)
+  assert.equal(unregistered.code, 3)
+  assert.equal(unregistered.lines[1], `MAIN-OPEN-UNREGISTERED ${receiver}`)
+  orca(openingScene())
+  await call(() => {
+    recordLaunch(sender, { dispatch: 'ctx_worker', worktree: sender, run: 'rA', terminal: 'tA' })
+    return 0
+  }, sender)
+  const worker = await requestWithClock(fastClock(), approved)
+  assert.equal(worker.code, 3)
+  assert.match(worker.lines[1], /코디네이터에게 알린다/)
+  assert.ok(![...worker.lines, ...unregistered.lines].some((line) => line.startsWith('MAIN-OPEN-ASK ')))
+  assert.deepEqual(launches(), [])
+  assert.ok(!existsSync(openedFile()))
+})
+
+test('다른 에이전트와 모델로 승인해 열고 살아 있는 세션을 다음 전송이 이어 기다린다', async () => {
+  orca(openingScene())
+  const failed = await requestWithClock(fastClock(), [...approved, '--agent', 'codex', '--model', '선택 모델'])
+  assert.equal(failed.code, 1)
+  assert.match(failed.lines[1], /^MAIN-OPEN-TIMEOUT tB step=opened$/)
+  assert.doesNotMatch(failed.lines.join('\n'), /--open-main|MAIN-OPEN-ASK/)
+  assert.equal(launches().length, 1)
+  assert.deepEqual(launches()[0].slice(2, 6), ['--agent', 'codex', '--model', '선택 모델'])
+  assert.equal(JSON.parse(readFileSync(openedFile(), 'utf8')).agent_seen, false)
+  assert.deepEqual(board(receiver), [])
+  assert.equal(sends().length, 0)
+  const mismatch = await requestWithClock(fastClock(), [...approved, '--agent', 'claude'])
+  assert.equal(mismatch.code, 3)
+  assert.equal(mismatch.lines[0], 'MAIN-OPEN-OTHER tB agent=codex')
+  const sent = await requestWithClock(
+    fastClock(() => orca(openingScene('claude', { handle: 'tB', agentIdentity: 'codex', connected: true }))),
+    [],
+  )
+  assert.equal(sent.code, 0)
+  assert.match(sent.lines[0], /^MAIN-OPEN-WAIT /)
+  assert.equal(launches().length, 1)
+  assert.equal(sends().length, 1)
+})
+
+test('Orca 가 열기 결과를 모른다고 알리면 해당 탭을 확인한 승인으로만 다시 연다', async () => {
+  orca({ ...openingScene(), launch: 'unknown-envelope' })
+  const missing = await requestWithClock(fastClock())
+  assert.equal(missing.code, 1)
+  assert.match(missing.lines[0], /^MAIN-OPEN-UNKNOWN .*응답 끊김/)
+  const { opened_at } = JSON.parse(readFileSync(openedFile(), 'utf8'))
+  assert.equal(JSON.parse(readFileSync(openedFile(), 'utf8')).terminal, null)
+  const old = await requestWithClock(fastClock())
+  assert.equal(old.code, 1)
+  assert.match(old.lines[0], /^MAIN-OPEN-UNKNOWN /)
+  assert.ok(old.lines.join('\n').includes(`--after-unknown ${opened_at}`))
+  assert.equal(launches().length, 1)
+  assert.equal(sends().length, 0)
+  orca(openingScene())
+  const retry = await requestWithClock(
+    fastClock(() => orca(openingScene('claude', { handle: 'tB', agentIdentity: 'claude', connected: true }))),
+    [...approved, '--after-unknown', opened_at],
+  )
+  assert.equal(retry.code, 0)
+  assert.equal(launches().length, 2)
+  assert.equal(sends().length, 1)
+})
+
+test('열기가 거절되면 연 세션 기록을 지우고 요청을 보내지 않는다', async () => {
+  orca({ ...openingScene(), launch: 'rejected' })
+  const denied = await requestWithClock(fastClock())
+  assert.equal(denied.code, 1)
+  assert.match(denied.lines[0], /^MAIN-OPEN-FAIL .*열기 거절/)
+  assert.ok(!existsSync(openedFile()))
+  assert.equal(sends().length, 0)
+  assert.deepEqual(board(receiver), [])
+})
+
+test('기다리며 에이전트를 확인한 뒤 에이전트가 끝나거나 탭이 사라지면 다시 묻는다', async () => {
+  const shell = { handle: 'tB', agentIdentity: 'claude', connected: true }
+  orca({ ...openingScene('claude', shell), runs: [{ id: 'other', coordinator_handle: 'tB' }] })
+  const stopped = await requestWithClock(fastClock())
+  assert.equal(stopped.code, 1)
+  assert.match(stopped.lines[1], /^MAIN-OPEN-TIMEOUT tB step=run$/)
+  assert.equal(JSON.parse(readFileSync(openedFile(), 'utf8')).agent_seen, true)
+  for (const remaining of [
+    { handle: 'tB', connected: true },
+    { handle: 'tGone', connected: true },
+  ]) {
+    orca(openingScene('claude', remaining))
+    const asked = await requestWithClock(fastClock(), [])
+    assert.equal(asked.code, 3)
+    assert.match(asked.lines[1], /^MAIN-OPEN-ASK .*agent=claude/)
+  }
+  assert.equal(launches().length, 1)
+  assert.equal(sends().length, 0)
+})
+
+test('세션 기록이 깨지면 새로 열지 않고 확인할 파일을 알린다', async () => {
+  orca(openingScene('codex'))
+  writeFileSync(openedFile(), '{"terminal":')
+  const stopped = await requestWithClock(fastClock())
+  assert.equal(stopped.code, 1)
+  assert.equal(stopped.lines[0], `MAIN-OPEN-UNKNOWN 연 세션 기록을 확인한다 ${openedFile()}`)
+  assert.equal(readFileSync(openedFile(), 'utf8'), '{"terminal":')
+  assert.deepEqual(launches(), [])
+  assert.equal(sends().length, 0)
+})
+
+test('연동 전송에는 열기 옵션을 함께 줄 수 없다', async () => {
+  orca(openingScene('codex'))
+  const linked = await machine([...sendArgs(), ...approved])
+  assert.equal(linked.code, 2)
+  assert.match(linked.value.reason, /메인 열기 옵션/)
+  assert.deepEqual(launches(), [])
 })
 
 test('맡은 메인이 연동 요청의 범위 변경에 답함', async () => {

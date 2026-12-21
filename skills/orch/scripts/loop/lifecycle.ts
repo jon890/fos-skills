@@ -134,6 +134,7 @@ import { sendNotice } from '../lib/coordinator/run-notice.ts'
 import { waiterPids } from '../lib/coordinator/waiters.ts'
 import { orchWord } from '../lib/commands.ts'
 import { findMain, otherLoopRepo } from '../lib/coordinator/main-coordinator.ts'
+import { clearOpenedMain } from '../lib/coordinator/open-main.ts'
 import { callerRun, readRebindRun, RUN_LOOKUP_NOTICE, runRebindCommand, runRebindTarget } from '../lib/coordinator/main-guard.ts'
 import type { Caller } from '../lib/coordinator/main-guard.ts'
 import { shQuote } from '../lib/py.ts'
@@ -709,9 +710,10 @@ export async function start(ctx: Context, entrypoint: string, options: StartOpti
     logUnbound(ctx.repo, unbound)
     return 5
   }
-  const gate = await mainGate(ctx, entrypoint, options)
-  if (gate !== null) return gate
-  return launch(ctx, entrypoint, true, rejoin)
+  const code = (await mainGate(ctx, entrypoint, options)) ?? (await launch(ctx, entrypoint, true, rejoin))
+  const terminal = process.env.ORCA_TERMINAL_HANDLE
+  if (terminal && (code === 0 || code === 4 || code === 6)) clearOpenedMain(ctx.repo, terminal, log)
+  return code
 }
 
 // 루프가 맡은 Run 이 있고 메인이 없는데 이 터미널이 묶이지 않았으면 묶을 Run(--run, 없으면 주 Run)을 낸다.

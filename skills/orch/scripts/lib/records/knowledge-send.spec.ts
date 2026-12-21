@@ -4,13 +4,13 @@
 // 테스트 본문은 in-process.ts 의 inProcess 안에서 돌아, 그 밖의 명령을 띄우려 하면 실패로 알린다.
 
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test as nodeTest } from 'node:test'
 import { main as orch } from '../../../bin/orch.ts'
 import { freshReference, throughEntry } from '../../../tests/helpers/entry-start.ts'
-import { addCandidate, bundleStep, type Deliver, type ReplyQuery, sendBundle, type SendDeps, setStatus } from './knowledge.ts'
+import { addCandidate, bundleStep, type Deliver, type ReplyQuery, sendBundle, type SendDeps, type SendOptions, setStatus } from './knowledge.ts'
 import { nightDate } from './night-log.ts'
 import { bundleCardId } from './knowledge-card.ts'
 import { writeState } from './knowledge-state.ts'
@@ -31,14 +31,26 @@ const savedOrchDir = process.env.ORCH_DIR
 
 // orca repo list 의 답. null 이면 orca 호출을 거절로 남긴다
 let orcaRepos: unknown[] | null = null
+let mainOpens: string[][]
+let mainReady: boolean
+const envelope = (result: object) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: '', timedOut: false })
 const runner: InProcessOptions['runner'] = (argv, opts, refuse) => {
-  if (argv[0] === 'orca' && argv[1] === 'repo' && argv[2] === 'list' && orcaRepos) return { code: 0, stdout: JSON.stringify({ ok: true, result: { repos: orcaRepos } }), stderr: '', timedOut: false }
+  if (argv[0] === 'orca' && orcaRepos) {
+    if (argv[1] === 'repo' && argv[2] === 'list') return envelope({ repos: orcaRepos })
+    if (argv[1] === 'repo' && argv[2] === 'show') return envelope({ repo: {} })
+    if (argv[1] === 'terminal' && argv[2] === 'list') return envelope({ terminals: [{ handle: 'target', connected: true, agentIdentity: mainReady ? 'codex' : null }] })
+    if (argv[1] === 'orchestration' && argv[2] === 'run-list') return envelope({ runs: [{ id: 'main-new', coordinator_handle: 'target' }] })
+    if (argv[1] === 'agent' && argv[2] === 'launch') {
+      mainOpens.push(argv)
+      return envelope({ outcome: { kind: 'terminal', handle: 'target' } })
+    }
+  }
   return repoRunner(argv, opts, refuse)
 }
 // captured-call.ts 는 처음 부를 때 stdout 가로채기를 한 번 설치한다. inProcess 는 호출이 끝나면 stdout.write 를 호출 전 값으로 되돌리므로,
 // inProcess 안에서 처음 설치되면 끝날 때 가로채기가 빠져 다음 기본 함수의 출력이 비어 보인다. 테스트 전에 한 번 설치해 둔다
 callCaptured(() => 0, { timeoutMs: 1_000 })
-const ENV = { ORCH_DIR: undefined, ORCA: undefined, ORCA_TERMINAL_HANDLE: undefined }
+const ENV = { ORCH_DIR: undefined, ORCA: undefined, ORCA_TERMINAL_HANDLE: undefined, ORCA_AGENT_PANE: undefined }
 
 // 테스트 본문을 같은 프로세스 실행 안에서 돌린다. 저장소 위치를 묻는 git 과 orca 저장소 목록 말고는 띄우려 하면 실패한다
 async function inRepo(body: () => void | Promise<void>): Promise<void> {
@@ -63,6 +75,8 @@ async function inRepo(body: () => void | Promise<void>): Promise<void> {
 const test = (name: string, body: () => void | Promise<void>) => nodeTest(name, () => inRepo(body))
 
 beforeEach(() => {
+  mainOpens = []
+  mainReady = false
   sandbox = realpathSync(mkdtempSync(join(tmpdir(), 'knowledge-send-')))
   repo = join(sandbox, 'repo')
   context = join(sandbox, 'context-docs')
@@ -122,17 +136,19 @@ function deps(over: Partial<SendDeps> & { number?: number | null; error?: string
       checkCard: over.checkCard ?? (() => (calls.checks++, { ok: true })),
       cancelCard: (card) => calls.cancels.push(card),
       deliver: over.deliver ?? ((q) => (calls.delivers.push(q), { number: over.number === undefined ? 12 : over.number, error: over.error ?? null })),
+      openMainClock: over.openMainClock,
     },
   }
 }
 
-async function send(d: SendDeps, more: { version?: number; chat?: boolean; direct?: boolean; run?: string; card?: string } = {}) {
+async function send(d: SendDeps, more: Partial<Pick<SendOptions, 'version' | 'chat' | 'direct' | 'run' | 'card' | 'openMain'>> = {}) {
   const lines: string[] = []
   const code = await sendBundle(repo, {
     card: more.card ?? CARD,
     version: more.chat ? undefined : (more.version ?? 3),
     chat: more.chat,
     direct: more.direct,
+    openMain: more.openMain,
     run: more.run ?? 'run-a',
     out: (l) => lines.push(l),
     warn: () => {},
@@ -143,15 +159,29 @@ async function send(d: SendDeps, more: { version?: number; chat?: boolean; direc
 
 // 진입점 확인은 파일 앞쪽에 둔다(check-subcommand-tests.ts 가 테스트 파일의 호출을 센다)
 describe('진입점', () => {
-  nodeTest('orch knowledge send 는 knowledge-candidates.ts 에 같은 인자로 넘긴다', async () => {
+  nodeTest('orch knowledge send 가 열기 승인과 선택한 에이전트와 모델을 지식 명령에 전달한다', async () => {
     // 저장소에 .orch 가 있어 진입점이 설정 참고 파일 생성기를 띄우지 않게 지금 번들의 참고 파일을 둔다
     freshReference(join(repo, '.orch'))
-    const r = await throughEntry((start) => orch(['knowledge', 'send', '--card', 'knowledge-2026-12-12', '--version', '1', '--run', 'r1'], start), repo)
+    const args = ['send', '--card', CARD, '--version', '1', '--run', 'r1', '--open-main', '열어 주세요', '--agent', 'codex', '--model', '선택 모델']
+    const r = await throughEntry((start) => orch(['knowledge', ...args], start), repo)
     assert.equal(r.code, 0, r.stderr)
     assert.deepEqual(
       r.started.map((s) => [s.script, s.args]),
-      [['knowledge/knowledge-candidates.ts', ['send', '--card', 'knowledge-2026-12-12', '--version', '1', '--run', 'r1']]],
+      [['knowledge/knowledge-candidates.ts', args]],
     )
+  })
+
+  nodeTest('지식 명령은 빈 열기 답과 직접 전송에 붙은 열기 옵션을 거절한다', async () => {
+    const args = ['send', '--repo', repo, '--card', CARD, '--version', '1', '--run', 'r1']
+    for (const [flags, message] of [
+      [['--open-main', ''], /사용자 답/],
+      [['--direct', '--open-main', '열어 주세요'], /대화 중에 보내는 send/],
+    ] as const) {
+      const result = await inProcess(() => knowledgeCandidates([...args, ...flags]), { runner, env: ENV })
+      assert.equal(result.code, 2, result.stderr)
+      assert.match(result.stderr, message)
+      assert.deepEqual(result.spawned, [])
+    }
   })
 })
 
@@ -238,15 +268,70 @@ describe('보내기', () => {
     assert.equal(readKnowledgeState(repo).days['2026-12-12'].approved, null)
   })
 
-  test('받는 메인이 없으면 카드를 확인하지 않고 KNOWLEDGE-NO-MAIN 과 0 으로 끝난다', async () => {
+  test('받는 메인이 없으면 거절된 묶음에 열기 질문을 표시하지 않는다', async () => {
     add('배포 절차')
     bundle()
-    const { deps: d, calls } = deps({ findMain: () => ({ kind: 'none', stale: [] }) })
-    const { code, lines } = await send(d)
-    assert.equal(code, 0)
-    assert.deepEqual(lines, [`KNOWLEDGE-NO-MAIN ${context}`])
-    assert.equal(calls.checks, 0)
-    assert.equal(calls.delivers.length, 0)
+    for (const reason of ['아직 누르지 않음', '미리보기가 바뀜', 'worker 가 보냄']) {
+      const { deps: d, calls } = deps({
+        findMain: () => ({ kind: 'none', stale: [] }),
+        checkCard: (_, __, peek) => {
+          assert.equal(peek, true)
+          return { ok: false, reason }
+        },
+      })
+      assert.deepEqual(await send(d), { code: 1, lines: [`APPROVAL-REJECT ${reason}`] })
+      assert.deepEqual(calls.delivers, [])
+    }
+    assert.deepEqual(mainOpens, [])
+    assert.ok(!existsSync(join(context, '.orch/state/main-open.json')))
+  })
+
+  test('승인된 지식 묶음은 승인 상태를 지킨 채 열기를 묻고 메인이 된 뒤에만 사용한다', async () => {
+    add('배포 절차')
+    bundle()
+    orcaRepos = []
+    try {
+      const checks: string[] = []
+      const stateBefore = readKnowledgeState(repo)
+      let now = +NOW
+      const { deps: d, calls } = deps({
+        findMain: () => ({ kind: 'none', stale: [] }),
+        checkCard: (_, __, peek) => {
+          checks.push(peek ? '미리 확인' : '사용')
+          return { ok: true }
+        },
+        openMainClock: {
+          now: () => now,
+          sleep: (ms) => {
+            now += ms
+            assert.deepEqual(checks, ['미리 확인', '미리 확인'])
+            assert.deepEqual(readKnowledgeState(repo), stateBefore)
+            const folder = join(context, '.orch/state/loop-runs')
+            mkdirSync(folder, { recursive: true })
+            writeFileSync(join(folder, 'main-new.json'), JSON.stringify({ run: 'main-new', registered_at: NOW.toISOString(), coordinator_terminal: 'target' }))
+            mainReady = true
+          },
+        },
+      })
+      const asked = await send(d)
+      assert.equal(asked.code, 0)
+      assert.equal(asked.lines[0], `KNOWLEDGE-NO-MAIN ${context}`)
+      assert.match(asked.lines[1], /kind=지식 묶음 agent=\? 「지식 묶음 2026-12-12」/)
+      assert.match(asked.lines[2], /^MAIN-OPEN-WITH .*knowledge send .*--version 3/)
+      assert.deepEqual(checks, ['미리 확인'])
+      assert.deepEqual(mainOpens, [])
+      assert.deepEqual(calls.delivers, [])
+      assert.ok(!existsSync(join(context, '.orch')))
+      assert.deepEqual(readKnowledgeState(repo), stateBefore)
+      const sent = await send(d, { openMain: { 'open-main': '열어 주세요', agent: 'codex' } })
+      assert.deepEqual(sent, { code: 0, lines: ['MAIN-OPEN-WAIT target agent=codex', 'KNOWLEDGE-SENT R12 1'] })
+      assert.deepEqual(checks, ['미리 확인', '미리 확인', '사용'])
+      assert.equal(mainOpens.length, 1)
+      assert.equal(calls.delivers.length, 1)
+      assert.ok(!existsSync(join(context, '.orch/state/main-open.json')))
+    } finally {
+      orcaRepos = null
+    }
   })
 
   test('받는 메인이 보내는 Run 이면 카드와 후보를 그대로 두고 직접 처리 본문만 만든다', async () => {

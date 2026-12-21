@@ -188,13 +188,17 @@ function paneTerminals(rows: Record<string, unknown>[], pane?: string): Record<s
   return rows.filter((r) => typeof r.tabId === 'string' && typeof r.leafId === 'string' && `${r.tabId}:${r.leafId}` === pane)
 }
 
-export function agentPaneTerminal(): { handle: string; worktreePath: string | null } | null {
+export function agentPaneTerminal(): { handle: string; worktreePath: string | null; agentIdentity: string | null } | null {
   const pane = process.env.ORCA_AGENT_PANE
   if (!pane) return null
   const rows = paneTerminals(connectedTerminals() ?? [], pane)
   if (rows.length !== 1) return null
   const row = rows[0]
-  return { handle: String(row.handle), worktreePath: typeof row.worktreePath === 'string' ? row.worktreePath : null }
+  return {
+    handle: String(row.handle),
+    worktreePath: typeof row.worktreePath === 'string' ? row.worktreePath : null,
+    agentIdentity: typeof row.agentIdentity === 'string' ? row.agentIdentity : null,
+  }
 }
 
 // 터미널을 하나로 못 고를 때 안내만 한다. 하나면 orca() 가 핸들을 고치고 한 번 다시 보낸다.
@@ -224,12 +228,12 @@ function brief(text: string): string {
 // --json 을 붙여 부르고 응답 봉투의 result 를 data 로 낸다. 봉투 전체가 아니다.
 // 시간 초과여도 온전한 ok: true 와 result 가 있으면 성공이다. 그 밖의 비정상 종료는 실패이며,
 // 시간 초과 실패에는 재조회 판단용 timedOut 을 붙인다. 종료 코드 124 만으로 시간 초과를 추측하지 않는다.
-// rejected 는 시간 초과가 아닌데 파싱한 봉투가 ok: false 인 경우다. 종료 코드만 있거나 출력이 깨지면 붙이지 않는다.
+// rejected 는 Orca 가 동작을 거절한 경우다. 시간 초과, 깨진 응답, 열기 결과를 모른다는 봉투는 거절로 보지 않는다.
 export function orcaJson<T>(args: string[], opts?: RunOptions): { ok: true; data: T } | { ok: false; error: string; timedOut?: boolean; rejected?: boolean } {
   const command = `orca ${args.join(' ')}`
   const { done, envelope, parsed } = readEnvelope(args, opts)
   const envelopeObject = parsed && isObject(envelope) ? envelope : null
-  const rejected = !done.timedOut && envelopeObject?.ok === false
+  const rejected = !done.timedOut && envelopeObject?.ok === false && objectOr(envelopeObject.error).code !== 'agent_session_operation_unknown'
   const completed = done.timedOut && envelopeObject?.ok === true && 'result' in envelopeObject
   if (done.code !== 0 && !completed) {
     const stderr = done.stderr
@@ -244,7 +248,8 @@ export function orcaJson<T>(args: string[], opts?: RunOptions): { ok: true; data
     return { ok: false, error: `${command} 의 응답이 봉투 객체가 아니다` }
   }
   const body = envelope as { ok?: unknown; result?: unknown; error?: unknown }
-  if (body.ok === false) return { ok: false, rejected: true, error: `${command} 가 실패를 알렸다: ${brief([JSON.stringify(body.error ?? null), done.stderr].filter(Boolean).join(' '))}` }
+  if (body.ok === false)
+    return { ok: false, ...(rejected ? { rejected: true } : {}), error: `${command} 가 실패를 알렸다: ${brief([JSON.stringify(body.error ?? null), done.stderr].filter(Boolean).join(' '))}` }
   if (!('result' in body)) return { ok: false, error: `${command} 의 응답에 result 가 없다` }
   return { ok: true, data: body.result as T }
 }
