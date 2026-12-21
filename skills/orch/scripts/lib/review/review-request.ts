@@ -117,10 +117,13 @@ export function requestBotReview(
       if (quotaComment) {
         const capped = reviewRounds(data, bots, maxRounds)
         if (capped.capped) return { kind: 'capped', rounds: capped.rounds, limit: capped.limit, judgment: reviewJudgment(capped) !== null }
-        const body = [bot.requestComment, '', marker, `${REVIEW_RESUME_PREFIX}${quotaComment.createdAt} -->`].join('\n')
+        const resumeLine = `${REVIEW_RESUME_PREFIX}${quotaComment.createdAt} -->`
+        // 댓글 조회가 늦어도 같은 한도 댓글에는 재개 요청을 한 번만 올린다
+        if (local[0] === head && local.includes(resumeLine)) return { kind: 'already', reason: '한도 해제 뒤 이미 다시 요청했다' }
+        const body = [bot.requestComment, '', marker, resumeLine].join('\n')
         const done = github().pulls.comment(target, target.number, body, { cwd: repo })
         if (!done.ok) return { kind: 'failed', reason: `리뷰 요청 댓글 등록 실패: ${oneLine(done.failure.stderr || done.failure.stdout)}` }
-        writeFileSync(`${file}.tmp`, head)
+        writeFileSync(`${file}.tmp`, `${head}\n${resumeLine}`)
         renameSync(`${file}.tmp`, file)
         return { kind: 'posted' }
       }

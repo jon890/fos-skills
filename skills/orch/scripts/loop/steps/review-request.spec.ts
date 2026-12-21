@@ -598,6 +598,8 @@ test('루프 밖 요청도 한도 댓글의 멈춘 시간 안에는 요청하지
   assert.equal(posts().length, 0)
   snapshot(HEAD, [quotaComment('2026-01-01T00:01:00Z')], quotaTimeline('quota'))
   assert.equal(gateRequest().kind, 'posted')
+  // 조회에 요청 댓글이 아직 보이지 않아도 같은 한도 댓글에는 한 번만 요청한다
+  assert.equal(gateRequest().kind, 'already')
   assert.equal(posts().length, 1)
 })
 
