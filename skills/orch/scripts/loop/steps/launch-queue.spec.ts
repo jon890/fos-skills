@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { dirname, basename, join } from 'node:path'
 import { afterEach, beforeEach } from 'node:test'
 import { test } from '../../../tests/helpers/lock-test.ts'
 import { MemoryGit } from '../../../../../modules/testkit/git-memory.ts'
+import { ownMark } from '../../lib/spec/common-document.ts'
 import { writeRecord } from '../../lib/distribution/handoff-records.ts'
 import { admitLaunch, deferLaunch, dropLaunchWait, dropLaunchWaitsOfItem, editLaunchWaits, launchWaits, REPLAY_ID, WAIT_NOTICE_MS, type LaunchRequest } from '../../lib/launch/launch-queue.ts'
 import { reserveWorker } from '../../lib/machine/machine-capacity.ts'
@@ -231,6 +232,7 @@ async function checkQueuedLaunch(loopOwnsRepo: boolean, customRoot?: 'absolute' 
     assert.equal(done.code, 0, done.stderr)
   }
   const spec = join(root, 'start.md')
+  writeFileSync(join(dirname(spec), 'spec-common.md'), `${ownMark()}\n`)
   // 루프가 다시 띄우는 launch-worker 는 진짜 지시서 검사를 쓴다. 그 검사를 통과하는 지시서다
   writeFileSync(
     spec,

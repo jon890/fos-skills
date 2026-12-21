@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from '
 import { dirname, join } from 'node:path'
 import { tempDir } from '../../../../modules/testkit/temp.ts'
 import { fakeRun } from '../../../../modules/testkit/fake-run.ts'
+import { ownMark } from '../lib/spec/common-document.ts'
 import { withRun, withRunAsync } from '../lib/proc.ts'
 import type { RunOptions, RunResult } from '../lib/proc.ts'
 import { linkedWorktree, repoGit } from '../../tests/helpers/repo-git.ts'
@@ -86,6 +87,7 @@ beforeEach((t) => {
   process.env.GH = 'gh'
   gh = new MemoryGitHub()
   mkdirSync(join(repo, '.orch', 'state', 'done-seen'), { recursive: true })
+  writeFileSync(join(repo, 'spec-common.md'), `${ownMark()}\n`)
   writeFileSync(join(repo, '.orch', 'state', 'done-seen', 'R.json'), JSON.stringify({ ids: ['old'], last: '2026-11-10T00:00:00Z', suspects: [], events: [] }))
 })
 afterEach(() => {
