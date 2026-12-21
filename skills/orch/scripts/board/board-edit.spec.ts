@@ -184,6 +184,16 @@ test('set 으로 우선순위를 정하거나 지우고 show 와 list 에서 읽
   assert.ok(!('priority' in JSON.parse((await orch(['show', 'x', '--json'])).out)))
 })
 
+test('list 는 파일에서 뒤에 있는 진행 중 항목을 대기보다 먼저, 우선순위순으로 보인다', async () => {
+  save([item({ id: 'w1', status: 'wait' }), item({ id: 'd2', status: 'doing', priority: 5 }), item({ id: 'd1', status: 'doing', priority: 1 })])
+  const ids = (out: string) => [...out.matchAll(/^BOARD (\S+) /gm)].map((row) => row[1])
+  assert.deepEqual(ids((await orch(['list'])).out), ['d1', 'd2', 'w1'])
+  assert.deepEqual(
+    JSON.parse((await orch(['list', '--json'])).out).map((row: { id: string }) => row.id),
+    ['d1', 'd2', 'w1'],
+  )
+})
+
 test('기능 폴더와 저장소를 함께 적고 폴더를 바꾸거나 지울 수 있다', async () => {
   const folder = 'docs/features/a'
   const other = 'docs/features/b'
