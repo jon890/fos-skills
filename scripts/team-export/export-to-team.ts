@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 공용 스킬을 팀 저장소로 내보낸다. 원본 저장소도 팀 저장소도 커밋하지 않는다.
+// 공용 스킬을 팀 저장소로 내보낸다. 갱신 모드의 팀 main 병합만 로컬 커밋을 만들 수 있다.
 //
 // node scripts/team-export/export-to-team.ts                           작업 트리의 파일 차이 (읽기 전용)
 // node scripts/team-export/export-to-team.ts --source-ref <커밋>        해당 원본 커밋과 팀 작업 트리의 파일 차이
@@ -8,8 +8,9 @@
 //   팀 기준이 main 의 첫 부모 이력에 없으면 스킬 내용이 같은 편입 머지부터 본다.
 //   그런 머지가 없거나 내용이 다르면 종료 코드 2 로 안내하고, 최신 커밋의 변경처럼 출력하지 않는다.
 // node scripts/team-export/export-to-team.ts --apply                    승인된 원본 main을 깨끗한 팀 워크트리에 적용
+// node scripts/team-export/export-to-team.ts --update-branch <브랜치>   체크아웃한 팀 PR 브랜치에 팀 main을 합치고 다시 적용
 //
-// --apply 에 --source-ref 를 주면 원본 main에 머지된 그 커밋을 쓴다. 기본값은 origin/main이다.
+// --apply 와 --update-branch 에 --source-ref 를 주면 원본 main에 머지된 그 커밋을 쓴다. 기본값은 origin/main이다.
 // --team-changes 에 --cached 를 주면 가져오기와 PR 조회 없이 로컬 origin/main을 읽는다. 커밋 훅에서 쓴다.
 // TEAM_SKILLS_DIR 은 팀 워크트리의 루트다 (기본 ~/projects/AiSdtSkill).
 //
@@ -322,21 +323,27 @@ export function main(argv: string[], repo = REPO_DIR, env = process.env): number
   let cached = false
   let sourceRef = ''
   let firstReviewFile = ''
+  let updateBranch = ''
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === '--apply') apply = true
     else if (arg === '--team-changes') report = true
     else if (arg === '--cached') cached = true
-    else if (arg === '--source-ref' || arg === '--first-review') {
+    else if (arg === '--update-branch') {
+      const value = argv[++i]
+      if (!value || value.startsWith('-')) throw new ExportError('--update-branch 뒤에 체크아웃한 팀 PR 브랜치 이름을 준다')
+      updateBranch = value
+    } else if (arg === '--source-ref' || arg === '--first-review') {
       const value = argv[++i]
       if (!value || value.startsWith('-')) throw new ExportError(`${arg} 뒤에 ${arg === '--source-ref' ? '커밋이나 브랜치를' : 'JSON 파일 경로를'} 준다`)
       if (arg === '--source-ref') sourceRef = value
       else firstReviewFile = value
     } else throw new ExportError(`알 수 없는 인자: ${arg}`)
   }
-  if (Number(apply) + Number(report) + Number(Boolean(firstReviewFile)) > 1 || (cached && !report) || (sourceRef && (firstReviewFile || report))) {
+  if ([apply, report, firstReviewFile, updateBranch].filter(Boolean).length > 1 || (cached && !report) || (sourceRef && (firstReviewFile || report))) {
     throw new ExportError('조회와 적용 방식을 하나만 고른다. --cached는 --team-changes에서 쓴다')
   }
+  apply ||= Boolean(updateBranch)
 
   const sourceSha = sourceRef ? commit(repo, sourceRef) : undefined
   const teamDir = posix.normalize(env.TEAM_SKILLS_DIR || join(homedir(), 'projects/AiSdtSkill')).replace(/(.)\/$/, '$1')
@@ -375,10 +382,11 @@ export function main(argv: string[], repo = REPO_DIR, env = process.env): number
     if (entry) after.set(path, entry)
     else after.delete(path)
   }
-  const changed = applyExport(team, teamMain, selectedSource, before, after)
-  if (changed.length) {
+  const update = updateBranch ? { branch: updateBranch, readTeam } : undefined
+  const { changed, recordChanged, previous } = applyExport(team, teamMain, selectedSource, before, after, update)
+  if (changed.length || recordChanged) {
     console.log(`원본: ${selectedSource}\n팀 저장소에 내보냈다:`)
-    console.log(driftLines(before.files, after).join('\n'))
+    if (changed.length) console.log(driftLines(previous.files, after).join('\n'))
     console.log(`\n${teamDir} 에서 스킬 변경과 ${EXPORT_RECORD}을 함께 커밋한다.`)
   } else console.log('팀 저장소의 사본이 원본과 같다.')
   return 0

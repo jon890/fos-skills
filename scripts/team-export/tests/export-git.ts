@@ -109,6 +109,13 @@ export class ExportGit {
         ),
       )
     }
+    if (args[0] === '-c' && args[1] === 'rerere.enabled=false' && args[2] === 'merge') {
+      const target = args.at(-1)!
+      const checked = this.#run(cwd, ['merge-tree', '--write-tree', '--name-only', '--no-messages', 'HEAD', target])
+      if (checked.code !== 0) return result(checked.code, checked.stdout, checked.stderr)
+      this.git(cwd, ['merge', target])
+      return result(0)
+    }
     if (args[0] === '--no-optional-locks' && args[1] === 'status') {
       const limit = args.indexOf('--')
       const paths = limit < 0 ? [] : args.slice(limit + 1)
