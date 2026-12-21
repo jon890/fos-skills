@@ -77,7 +77,7 @@ describe('플러그인 매니페스트', () => {
     assert.ok(!('version' in codex))
   })
 
-  test('Codex 매니페스트에는 셸의 완료 보고를 검사하는 훅만 등록한다', () => {
+  test('Codex 매니페스트에는 셸의 완료 보고 검사와 기다리는 중 턴 종료 검사 훅만 등록한다', () => {
     const codex = load(CODEX_PLUGIN)
     assert.equal(codex.hooks, './skills/orch/hooks/codex-hooks.json')
     assert.deepEqual(load(join(ROOT, codex.hooks)), {
@@ -94,9 +94,21 @@ describe('플러그인 매니페스트', () => {
             ],
           },
         ],
+        Stop: [
+          {
+            hooks: [
+              {
+                type: 'command',
+                command: 'node --disable-warning=ExperimentalWarning "${PLUGIN_ROOT}/skills/orch/hooks/block-idle-stop.ts"',
+                timeout: 30,
+              },
+            ],
+          },
+        ],
       },
     })
     accessSync(join(ROOT, 'skills/orch/hooks/block-worker-done.ts'))
+    accessSync(join(ROOT, 'skills/orch/hooks/block-idle-stop.ts'))
   })
 
   test('Codex 가 기본으로 읽는 루트 hooks/hooks.json 이 없다', () => {

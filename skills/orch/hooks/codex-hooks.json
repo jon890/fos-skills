@@ -11,6 +11,17 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --disable-warning=ExperimentalWarning \"${PLUGIN_ROOT}/skills/orch/hooks/block-idle-stop.ts\"",
+            "timeout": 30
+          }
+        ]
+      }
     ]
   }
 }
