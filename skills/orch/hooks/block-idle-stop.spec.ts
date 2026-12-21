@@ -74,6 +74,10 @@ test('마지막 메시지가 준비 보고 명령을 설명만 한 것은 보낸
   assert.equal(result.decision, 'block')
 })
 
+test('gate 와 준비 보고를 한 호출로 이어 실행했으면 준비 보고가 뒤라 통과시킨다', async (t) => {
+  assert.equal(await fixture(t).stop([PUSH, `${GATE} && ${READY}`]), null)
+})
+
 test('준비됨을 보낸 뒤 머지를 기다리며 끝내는 것은 통과시킨다', async (t) => {
   assert.equal(await fixture(t).stop([PUSH, GATE, READY]), null)
 })

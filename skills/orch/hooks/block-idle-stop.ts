@@ -57,11 +57,10 @@ function callOf(record: unknown): { arguments?: unknown; action?: unknown } | nu
   return body.type === 'function_call' || body.type === 'local_shell_call' ? body : null
 }
 
+// 도구 호출을 줄바꿈으로 이어 붙인 글에서 마지막으로 나온 자리다. 한 호출 안의 `gate && report` 도 앞뒤가 갈린다
 function lastIndex(commands: string[], pattern: RegExp): number {
   let found = -1
-  commands.forEach((command, index) => {
-    if (new RegExp(pattern.source).test(command)) found = index
-  })
+  for (const match of commands.join('\n').matchAll(new RegExp(pattern.source, 'g'))) found = match.index
   return found
 }
 
