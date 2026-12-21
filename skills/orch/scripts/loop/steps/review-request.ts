@@ -11,8 +11,8 @@ import { DEFAULT_REVIEW_MAX_ROUNDS, DEFAULT_REVIEW_REQUEST_AFTER_SEC } from '../
 import { reviewCapLine } from '../../lib/review/review-bot.ts'
 import { withOwnerLock } from '../../lib/owner-lock.ts'
 import { makeParent, pathOf } from '../../lib/paths.ts'
-import { quotaStillActive } from '../../lib/pr/merge-readiness.ts'
-import { requestBotReview } from '../../lib/review/review-request.ts'
+import { requestBotReview, quotaPaused, quotaResetKnown, QUOTA_DEFAULT_PAUSE_MS } from '../../lib/review/review-request.ts'
+import { sendNotice } from '../../lib/coordinator/run-notice.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { log, oneLine, type OwnPr } from './shared.ts'
@@ -23,23 +23,24 @@ import { log, oneLine, type OwnPr } from './shared.ts'
 // quotaNotified 는 HEAD 가 바뀌어도 이어 가고, 정상 영수증을 본 때 지운다
 export type Observation = { head: string; since: number; next?: number; last?: 'receipt' | 'requested' | 'quota'; quota?: { at: string; reset: string | null }; quotaNotified?: true }
 
-// 한도 중 다시 읽는 간격. 해제 시각을 읽을 수 있으면 30분, 없으면 기본 간격으로 한 시간이다
+// 해제 시각을 읽을 수 있을 때 한도 중 다시 확인하는 간격
 export const QUOTA_POLL_MS = 30 * 60_000
-export const QUOTA_DEFAULT_PAUSE_MS = 60 * 60_000
 
 export function reviewQuotaLine(pr: string | number, login: string, reset: string | null): string {
   return `REVIEW-QUOTA #${pr} ${login} 사용 한도라 재요청을 멈춘다${reset ? `, 해제 ${reset}` : ''}`
 }
 
-// 한도 댓글에 해제 시각이 있고 아직 안 지났으면 true 다. 시각을 읽지 못하면 false 라 기본 간격 뒤 다시 요청한다
-function quotaActive(record: Observation, now: number): boolean {
-  const quota = record.quota
-  return Boolean(quota?.reset) && quotaStillActive(quota?.reset as string, quota?.at as string, now)
-}
-
-// 해제 시각을 읽을 수 있는가. 한도 댓글 시각을 지금으로 놓고 본다
-function resetKnown(at: string, reset: string | null): boolean {
-  return reset !== null && quotaStillActive(reset, at, Date.parse(at))
+// 주 Run 에 쓰고 같은 줄을 로그에 쓴다. 쓰지 못하면 false 다
+function notifyQuota(ctx: StepContext, pr: number, login: string, reset: string | null): boolean {
+  const text = reviewQuotaLine(pr, login, reset)
+  log(text)
+  try {
+    sendNotice('REVIEW-QUOTA', pr, text, ctx.primary, ctx.repo)
+    return true
+  } catch (e) {
+    log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
+    return false
+  }
 }
 
 const keepNotified = (record: Observation | undefined): { quotaNotified?: true } => (record?.quotaNotified ? { quotaNotified: true } : {})
@@ -111,17 +112,18 @@ export function requestMissingBotReviews(ctx: StepContext, state: StepState, now
         }
         // 실패하면 기록을 남기지 않는다. 처음 본 틱이었다면 다음 틱도 처음 본 틱이라, 필수 CI 가 끝난 상태면 바로 다시 요청한다.
         const observed: Observation = headChanged ? { head: pr.head, since: now, ...keepNotified(previous) } : previous
-        // 한도 해제 시각 전에는 GitHub 을 읽지 않고 다음 간격으로 미룬다
-        if (!headChanged && previous.last === 'quota' && quotaActive(previous, now)) {
+        // 한도 댓글이 정한 멈춘 시간 안에는 GitHub 을 읽지 않고 다음 확인으로 미룬다
+        const stillPaused = !headChanged && previous.last === 'quota' && previous.quota !== undefined && quotaPaused(previous.quota.at, previous.quota.reset, now)
+        if (stillPaused) {
           records[pr.number] = { ...previous, since: now, next: now + QUOTA_POLL_MS }
           continue
         }
-        const resume = !headChanged && previous.last === 'quota'
-        const result = requestBotReview(ctx.repo, pr, pr.head, bots, 'loop', review.maxRounds ?? DEFAULT_REVIEW_MAX_ROUNDS, { quotaResume: resume })
+        const result = requestBotReview(ctx.repo, pr, pr.head, bots, 'loop', review.maxRounds ?? DEFAULT_REVIEW_MAX_ROUNDS, { now })
         if (result.kind === 'quota') {
-          const poll = resetKnown(result.at, result.reset) ? QUOTA_POLL_MS : QUOTA_DEFAULT_PAUSE_MS
-          records[pr.number] = { head: pr.head, since: now, next: now + poll, last: 'quota', quota: { at: result.at, reset: result.reset }, quotaNotified: true }
-          if (!observed.quotaNotified) log(reviewQuotaLine(pr.number, result.login, result.reset))
+          const next = quotaResetKnown(result.at, result.reset) ? now + QUOTA_POLL_MS : Math.max(now + delay, Date.parse(result.at) + QUOTA_DEFAULT_PAUSE_MS)
+          // 알림이 나가야 알렸다고 적는다. 못 보내면 다음 확인에서 다시 시도한다
+          const notified = observed.quotaNotified === true || notifyQuota(ctx, pr.number, result.login, result.reset)
+          records[pr.number] = { head: pr.head, since: now, next, last: 'quota', quota: { at: result.at, reset: result.reset }, ...(notified ? { quotaNotified: true as const } : {}) }
           continue
         }
         if (result.kind === 'failed' || result.kind === 'exhausted') {

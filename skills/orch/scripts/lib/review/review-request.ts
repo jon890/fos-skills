@@ -4,6 +4,7 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DEFAULT_REVIEW_MAX_ROUNDS, type TrustedReviewBot } from '../../core/auto-merge.ts'
 import { botQuotaLogins, reviewQuotaReset } from '../../core/merge-readiness.ts'
+import { quotaStillActive } from '../pr/merge-readiness.ts'
 import { github } from '../github/port.ts'
 import { oneLine } from '../output.ts'
 import { withOwnerLock } from '../owner-lock.ts'
@@ -40,7 +41,23 @@ type RequestResult =
 
 export const REVIEW_RESUME_PREFIX = '<!-- orch-bot-review-resume:'
 
-// quotaResume 은 멈춘 시간이 지나 한도 댓글 뒤로 처음 다시 요청할 때만 켠다. 한도 댓글이 아직 마지막 글이어도 요청을 올린다
+// 한도 댓글에 해제 시각이 없을 때 요청을 멈추는 기본 간격
+export const QUOTA_DEFAULT_PAUSE_MS = 60 * 60_000
+
+// 한도 댓글에 적힌 해제 시각을 읽을 수 있는가. 댓글 시각을 지금으로 놓고 본다
+export function quotaResetKnown(at: string, reset: string | null): boolean {
+  return reset !== null && quotaStillActive(reset, at, Date.parse(at))
+}
+
+// 한도 댓글 뒤로 요청을 멈춰야 하는가. 해제 시각을 읽을 수 있으면 그 시각까지, 없으면 댓글에서 기본 간격까지다.
+// 멈춘 시간이 지났는데 한도 댓글이 아직 마지막 글이면 다시 요청해도 된다(루프와 머지 전 검사가 같은 판정을 쓴다)
+export function quotaPaused(at: string, reset: string | null, now: number): boolean {
+  const stamp = Date.parse(at)
+  if (!Number.isFinite(stamp) || now <= stamp) return true
+  return quotaResetKnown(at, reset) ? quotaStillActive(reset as string, at, now) : now < stamp + QUOTA_DEFAULT_PAUSE_MS
+}
+
+// options.now 는 판정에 쓸 시각(밀리초)이다. 없으면 지금이다
 export function requestBotReview(
   repo: string,
   target: ReviewTarget,
@@ -48,7 +65,7 @@ export function requestBotReview(
   bots: readonly TrustedReviewBot[],
   source: 'loop' | 'gate',
   maxRounds = DEFAULT_REVIEW_MAX_ROUNDS,
-  options: { quotaResume?: boolean } = {},
+  options: { now?: number } = {},
 ): RequestResult {
   const bot = bots.find((candidate) => candidate.requestComment)
   if (!bot) return { kind: 'skip', reason: '요청 댓글(request_comment)을 설정한 믿는 봇이 없다' }
@@ -86,12 +103,13 @@ export function requestBotReview(
             .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
             .at(-1)
         : undefined
-      if (quotaComment && !options.quotaResume) {
+      const quotaReset = quotaComment ? reviewQuotaReset(quotaComment.body) : null
+      if (quotaComment && quotaPaused(quotaComment.createdAt, quotaReset, options.now ?? Date.now())) {
         return {
           kind: 'quota',
           login: bot.login,
           at: quotaComment.createdAt,
-          reset: reviewQuotaReset(quotaComment.body),
+          reset: quotaReset,
           reason: `${bot.login} 봇이 사용 한도라 리뷰하지 못한다. 한도가 풀릴 때까지 요청을 멈춘다`,
         }
       }
