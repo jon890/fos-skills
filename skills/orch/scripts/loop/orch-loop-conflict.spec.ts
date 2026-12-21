@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { notifiedKey } from '../lib/pr/conflicts.ts'
 import { loopStatus } from '../lib/coordinator/loop.ts'
+import { ownMark } from '../lib/spec/common-document.ts'
 import { prsState, withMemorySpec, writeMemorySpec } from '../../tests/fixtures/github-spec.ts'
 import { queuedNotices } from '../../tests/fixtures/queued-notices.ts'
 import { REPO_CONFIG } from '../../tests/fixtures/multi-mac.ts'
@@ -191,7 +192,11 @@ function setupConflict(status: string): string {
   // 충돌 지시서의 worker 값은 띄우기 기록에서 온다(lib/pr/conflicts.ts 머리 주석의 「후속 지시서 이름」)
   write(orchFile('state', 'launched-workers', 'd1.json'), JSON.stringify({ dispatch: 'd1', worktree: feat.path, agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }))
   // 끝난 dispatch 의 후속 지시는 새 dispatch 와 Task 영수증을 받는다
-  if (status === 'completed') send({ receipt: { delivery: 'follow_up', dispatchId: 'd2', taskId: 'task_d2' } })
+  if (status === 'completed') {
+    write(join(feat.path, '.orch', 'worker-specs', 'spec-common.md'), '- 처음 받은 공통 규칙\n')
+    write(orchFile('specs', 'spec-common.md'), `${ownMark()}\n`)
+    send({ receipt: { delivery: 'follow_up', dispatchId: 'd2', taskId: 'task_d2' } })
+  }
   return feat.path
 }
 
