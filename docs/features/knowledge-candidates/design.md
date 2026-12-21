@@ -18,7 +18,7 @@
 | REQ7 | `add --repo-doc <경로>` 로 적은 후보는 종류가 `저장소 문서` 다. 묶음의 별도 절 "이 저장소 문서 고침" 에만 보이고 보내는 본문에서 빠진다. 사용자가 고르면 코디네이터가 이 저장소의 문서 PR 로 처리하고 `orch knowledge set --status 넘김 --note <PR 주소>` 로 닫는다 |
 | REQ8 | 아침 처리가 밤사이 기록 단계 뒤에 `orch knowledge bundle` 과 같은 묶음 단계를 부른다. 단계는 묶음 날짜마다 한 번 묶음 본문을 만들고 `KNOWLEDGE-BUNDLE <날짜> <본문 경로> <요약>` 을 낸다. 넘길 후보도 고침 후보도 없으면 아무것도 내지 않는다. 묶음에는 적은 날짜와 상관없이 정하지 않은 후보가 모두 들어간다. 그날 카드까지 올라간 뒤 다시 돌면 `KNOWLEDGE-BUNDLED <날짜>` 만 낸다 |
 | REQ9 | 코디네이터가 묶음 본문을 content-preview 로 HTML 로 만들어 카드 `knowledge-<날짜>` 를 `--kind post` 로 하나 올린다. 승인 파일이 저장소 자신의 루트가 아닌 곳에 있으면 카드 id 에 저장소 구분 8자가 붙는다(`board-approval/design.md` 의 저장 꼴 절). 뺄 후보는 카드의 "고쳐 달라" 메모나 채팅으로 받아 `set --status 뺌` 으로 빼고 `bundle --rebuild` 뒤 같은 id 로 다시 올린다. 승인되면 `orch knowledge send --card <id> --version <버전>`(채팅 승인이면 `--chat`)을 부른다. 이 명령만 맥락 저장소로 보내고, 카드 확인을 통과하기 전에는 아무것도 보내지 않는다 |
-| REQ10 | `send` 는 맥락 저장소 메인에 전송 ID 를 단 요청 하나를 보내고 보낸 후보를 `보냄: R<번호> <날짜>` 로 바꾼다. 아침 처리의 묶음 단계는 먼저 `syncReplies` 로 요청의 결과를 읽어 `넘김: <PR>` 이나 `뺌: <이유>` 로 바꾼다. 받는 메인이 없으면 `send --direct` 가 보낼 본문만 만들고 후보를 `보냄: 직접 <날짜>` 로 바꾸며, 코디네이터가 그 저장소 워크트리에서 처리한 뒤 `set` 으로 결과를 적는다. 요청 번호 없이 보내기가 실패하면 후보 상태를 바꾸지 않고 `KNOWLEDGE-SEND-FAIL <이유>` 를 낸다. 번호가 남은 실패는 `보냄` 으로 두고 회신을 기다린다 |
+| REQ10 | `send` 는 맥락 저장소 메인에 전송 ID 를 단 요청 하나를 보내고 보낸 후보를 `보냄: R<번호> <날짜>` 로 바꾼다. 아침 처리의 묶음 단계는 먼저 `syncReplies` 로 요청의 결과를 읽어 `넘김: <PR>` 이나 `뺌: <이유>` 로 바꾼다. 받을 메인이 없는 다른 저장소에는 묶음 승인을 확인한 뒤 [메인 열기](../no-main-open/design.md) 절차로 이어 보낸다. `send --direct` 는 보낼 본문만 만들고 후보를 `보냄: 직접 <날짜>` 로 바꾸며, 코디네이터가 그 저장소 워크트리에서 처리한 뒤 `set` 으로 결과를 적는다. 요청 번호 없이 보내기가 실패하면 후보 상태를 바꾸지 않고 `KNOWLEDGE-SEND-FAIL <이유>` 를 낸다. 번호가 남은 실패는 `보냄` 으로 두고 회신을 기다린다 |
 | REQ11 | 고침 후보는 두 길로 생긴다. 에이전트가 `add --fix <쪽 경로>` 로 적거나, 묶음을 만들 때 겹침 검색 출력의 마지막 확인 날짜가 `knowledge.stale_days`(기본 365일)보다 오래면 묶음 단계가 종류 `기존 쪽 고침` 후보를 만든다. 묶음의 "기존 쪽 고침" 절에 쪽 경로와 고칠 이유가 보인다 |
 | REQ12 | 설정 `knowledge.repo` 가 없으면 `add` 와 묶음 단계는 그대로 돈다. 묶음 본문 첫 줄과 `KNOWLEDGE-BUNDLE` 줄에 `맥락 문서 저장소 설정이 없다` 와 설정 명령을 붙이고 겹침 검색은 하지 않는다. `send` 는 `KNOWLEDGE-NO-CONFIG` 와 설정 방법을 내고 종료 코드 0 으로 끝나며 카드와 상태를 바꾸지 않는다 |
 
@@ -102,7 +102,7 @@
 | `orch knowledge list [--open]` | `<id>\t<종류>\t<층>\t<상태 칸>\t<주제>` 와 0 |
 | `orch knowledge set --id ID --status 뺌\|넘김 --note 글` | `KNOWLEDGE-SET <id> <상태 칸>` 와 0. 표에 없는 전이는 1 |
 | `orch knowledge bundle [--rebuild]` | 같은 날 추가 묶음을 준비하거나 아직 보내기 전인 카드를 갱신한다. `--rebuild` 는 보내기 전의 묶음을 다시 고른다 |
-| `orch knowledge send --card ID (--version V \| --chat --version V) [--direct]` | `KNOWLEDGE-SENT R<번호> <후보 수>`, `KNOWLEDGE-ALREADY-SENT R<번호>`, `KNOWLEDGE-DIRECT <본문 파일>`, `KNOWLEDGE-SELF <본문 파일>`, `KNOWLEDGE-NO-MAIN <저장소>`, `KNOWLEDGE-NO-CONFIG <설정 명령>` 과 0. `KNOWLEDGE-SEND-FAIL <이유>`, `APPROVAL-REJECT <이유>` 와 1 |
+| `orch knowledge send --card ID (--version V \| --chat --version V) [--direct]` | `KNOWLEDGE-SENT R<번호> <후보 수>`, `KNOWLEDGE-ALREADY-SENT R<번호>`, `KNOWLEDGE-DIRECT <본문 파일>`, `KNOWLEDGE-SELF <본문 파일>`, `KNOWLEDGE-NO-MAIN <저장소>`, `KNOWLEDGE-NO-CONFIG <설정 명령>` 과 0. `MAIN-OPEN-ASK` 와 `MAIN-OPEN-WITH` 는 `KNOWLEDGE-NO-MAIN` 뒤에 나온다. `--open-main <사용자 답>` 으로 이어 보내며 세션 열기 실패는 1 이다. `KNOWLEDGE-SEND-FAIL <이유>`, `APPROVAL-REJECT <이유>` 와 1 |
 
 worker 의 끝 보고 꼴과 적는 기준은 공통 지시서 틀이, 출력 줄의 뜻과 코디네이터 절차는 `references/knowledge-candidates.md` 가 소유한다.
 
@@ -124,7 +124,7 @@ worker 의 끝 보고 꼴과 적는 기준은 공통 지시서 틀이, 출력 �
 
 1. 설정이 없으면 `KNOWLEDGE-NO-CONFIG`. 카드 id 의 날짜 묶음 키가 없으면 1.
 2. 항목에 `approved` 가 이미 이 카드로 있으면 카드 확인을 건너뛴다(앞 실행이 승인을 받고 보내기에서 끊겼다). `delivery` 에 요청 번호가 있으면 `KNOWLEDGE-ALREADY-SENT` 로 끝낸다.
-3. 받는 메인을 찾는다(`findReceivingMain`). 없고 `--direct` 가 없으면 `KNOWLEDGE-NO-MAIN <저장소>` 와 `--direct` 안내를 내고 카드를 쓰지 않고 끝낸다. 받는 메인의 Run 이 지금 Run 이거나 앞선 전송 시도에 적힌 송신 Run 이면 묶어 둔 사실만 `self.md` 에 쓰고 `KNOWLEDGE-SELF <파일>` 를 낸다. 카드, 진행 표시, 후보 상태는 그대로다. `set` 으로 처리 결과를 적을 때 본문에 없던 사실을 새 후보로 떼어 낸다.
+3. 받는 메인을 찾는다(`findReceivingMain`). 다른 저장소에 받을 메인이 없으면 먼저 4번의 버전과 확인본을 대조한다. 보드 승인은 `board approval check --peek` 로 사용하지 않고 확인한다. 승인된 묶음으로 메인 열기 질문을 내고, 사용자가 열기를 승인하면 메인이 될 때까지 기다린다. 메인이 생긴 뒤 4번에서 승인을 다시 확인해 사용한다. 받는 메인의 Run 이 지금 Run 이거나 앞선 전송 시도에 적힌 송신 Run 이면 묶어 둔 사실만 `self.md` 에 쓰고 `KNOWLEDGE-SELF <파일>` 를 낸다. 카드, 진행 표시, 후보 상태는 그대로다. `set` 으로 처리 결과를 적을 때 본문에 없던 사실을 새 후보로 떼어 낸다.
 4. 승인할 카드 버전과 HTML 해시에 해당하는 후보 범위를 찾는다. 보드 승인은 확인하기 전에 복구 정보를 적고, `approval check` 가 카드를 `used` 로 바꾼 직후 끊기면 같은 버전의 사용 기록으로 이어 간다. 채팅 승인은 `--chat --version V` 로 확인한 버전을 고정한 뒤 열린 카드를 닫는다. 확인본 연결이 없는 옛 첫 카드는 저장된 범위를 쓴다. 전송은 최초 목적지, 송신 Run, 전송 ID를 재사용한다.
 5. 보낼 후보를 고른다: 항목의 후보 가운데 지금 상태가 `후보` 이고 `저장소 문서` 가 아닌 것. 사실 줄은 항목에 적은 수까지만 넣는다. 그보다 많으면 넘는 줄을 새 `후보` 파일로 떼어 내 다음 묶음에 남긴다.
 6. `previews/knowledge-<묶음 키>/send.md` 를 쓴다. `--direct` 면 후보를 `보냄: 직접 <날짜>` 로 바꾸고 `KNOWLEDGE-DIRECT <파일>` 로 끝낸다. 코디네이터는 그 저장소 워크트리에서 그 저장소의 스킬로 처리하고 후보마다 `set` 으로 결과를 적는다.

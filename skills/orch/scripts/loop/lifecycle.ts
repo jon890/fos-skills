@@ -67,6 +67,7 @@
 //     실패 이유에는 출력의 원인 줄을 더하고, 숫자 묶음을 제외한 같은 원인이 연속 세 번째 틱이면 바로 한 번 알린다.
 //
 // 메인(ADR-035): --start 는 명의 확인 뒤, --run 이 아직 등록되지 않았으면 lib/coordinator/main-coordinator.ts 의 findMain 으로 메인을 판정한다.
+// --start 가 0, 4, 6 으로 끝나면 지금 터미널의 main-open.json 기록을 지운다. 잠금을 얻지 못해도 종료 코드는 유지한다.
 //     메인이 다른 Run 이면 등록하지 않고 MAIN-EXISTS 와 6, --take-over 만 있으면 TAKEOVER-CONFIRM 과 6 이다.
 //     메인이 없거나(등록이 있었는데 살아 있는 Run 이 없다) --take-over --confirmed 면 takeover.ts 가 넘겨받는다. 판정하지 못하면 MAIN-UNKNOWN 과 1.
 //     이미 등록된 Run 과 등록이 없던 루프는 지금 흐름이다.
@@ -134,6 +135,7 @@ import { sendNotice } from '../lib/coordinator/run-notice.ts'
 import { waiterPids } from '../lib/coordinator/waiters.ts'
 import { orchWord } from '../lib/commands.ts'
 import { findMain, otherLoopRepo } from '../lib/coordinator/main-coordinator.ts'
+import { clearOpenedMain } from '../lib/coordinator/open-main.ts'
 import { callerRun, readRebindRun, RUN_LOOKUP_NOTICE, runRebindCommand, runRebindTarget } from '../lib/coordinator/main-guard.ts'
 import type { Caller } from '../lib/coordinator/main-guard.ts'
 import { shQuote } from '../lib/py.ts'
@@ -709,9 +711,10 @@ export async function start(ctx: Context, entrypoint: string, options: StartOpti
     logUnbound(ctx.repo, unbound)
     return 5
   }
-  const gate = await mainGate(ctx, entrypoint, options)
-  if (gate !== null) return gate
-  return launch(ctx, entrypoint, true, rejoin)
+  const code = (await mainGate(ctx, entrypoint, options)) ?? (await launch(ctx, entrypoint, true, rejoin))
+  const terminal = process.env.ORCA_TERMINAL_HANDLE
+  if (terminal && (code === 0 || code === 4 || code === 6)) clearOpenedMain(ctx.repo, terminal, log)
+  return code
 }
 
 // 루프가 맡은 Run 이 있고 메인이 없는데 이 터미널이 묶이지 않았으면 묶을 Run(--run, 없으면 주 Run)을 낸다.

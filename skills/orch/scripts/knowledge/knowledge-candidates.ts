@@ -9,6 +9,7 @@
 //     knowledge-candidates.ts set --id ID --status 뺌|넘김 --note 글 [--repo DIR]
 //     knowledge-candidates.ts bundle [--rebuild] [--repo DIR]
 //     knowledge-candidates.ts send --card ID (--version V | --chat --version V) [--direct] --run RUN [--repo DIR]
+//     knowledge-candidates.ts send ... --open-main <사용자 답> [--agent claude|codex] [--model 이름] [--after-unknown <안내 시각>]
 //     knowledge-candidates.ts moved --file 경로 (--id ID[,ID...] | --none 이유) [--repo DIR]
 //     knowledge-candidates.ts harvest [--repo DIR]
 //     knowledge-candidates.ts search --topic 주제 [--repo DIR]
@@ -61,6 +62,7 @@
 //     KNOWLEDGE-REPLY-UNKNOWN R<번호> <이유>    회신을 조회하지 못했다
 //     KNOWLEDGE-SENT R<번호> <후보 수>, KNOWLEDGE-ALREADY-SENT R<번호>, KNOWLEDGE-DIRECT <본문 파일>, KNOWLEDGE-SELF <본문 파일>,
 //     KNOWLEDGE-NO-MAIN <저장소>, KNOWLEDGE-NO-CONFIG <설정 명령>(0), KNOWLEDGE-SEND-FAIL <이유>, APPROVAL-REJECT <이유>(1)
+//     받는 메인이 없으면 묶음 승인을 먼저 확인한다. MAIN-OPEN-ASK/WITH 는 열기 확인(0), MAIN-OPEN-FAIL/UNKNOWN/TIMEOUT/OTHER 는 열기 실패(1)다.
 //     KNOWLEDGE-MOVED <상대경로> <지문 앞 8자>  moved 가 옮김을 적었다
 //     KNOWLEDGE-MOVE-REFUSED <이유>            폴더 밖이거나 없는 파일, 없는 후보 id, 깨진 옮김 기록이라 적지 않았다(1)
 //     KNOWLEDGE-FILE <절대경로>                harvest 가 찾은 옮기지 않은 지식 파일
@@ -92,6 +94,7 @@ import { orchDir } from '../lib/paths.ts'
 import { confirmDraft, type ConfirmInput } from '../lib/records/knowledge-public-review.ts'
 import { searchPublic } from '../lib/records/knowledge-public-search.ts'
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
+import { OPEN_MAIN_OPTIONS, openMainUsage, type OpenMainOptions } from '../lib/coordinator/open-main.ts'
 
 const CRITERIA_RULES = ['몇 달 뒤에도 맞는다. 날짜가 붙은 조사 결과, 실측 수치, 지금 상태는 아니다.', '소스코드, 설정, 저장소 문서, 그 서비스의 위키로 알 수 없다.']
 
@@ -101,6 +104,7 @@ const USAGE = [
   '        orch knowledge set --id ID --status 뺌|넘김 --note 글 [--repo DIR]',
   '        orch knowledge bundle [--rebuild] [--repo DIR]',
   '        orch knowledge send --card <카드 id> (--version V | --chat --version V) [--direct] [--repo DIR]',
+  '        orch knowledge send ... --open-main <사용자 답> [--agent claude|codex] [--model 이름] [--after-unknown <안내 시각>]',
   '        orch knowledge moved --file <from-workers/knowledge 아래 파일> (--id 후보 id[,...] | --none 이유) [--repo DIR]',
   '        orch knowledge harvest [--repo DIR]',
   '        orch knowledge search --topic 주제 [--repo DIR]',
@@ -145,10 +149,11 @@ const OPTIONS = {
   reason: { type: 'string' },
   edit: { type: 'string' },
   ...MAIN_GUARD_OPTIONS,
+  ...OPEN_MAIN_OPTIONS,
   help: { type: 'boolean', short: 'h' },
 } as const
 
-type Values = {
+type Values = OpenMainOptions & {
   'criteria-checked'?: boolean
   layer?: string
   topic?: string
@@ -407,7 +412,7 @@ async function send(repo: string, values: Values): Promise<number> {
   }
   const guard = guardWrite(repo, 'knowledge send', values['not-main'])
   if (guard.code !== 0) return guard.code
-  const code = await sendBundle(repo, { card, version, chat: values.chat === true, direct: values.direct === true, run, warn })
+  const code = await sendBundle(repo, { card, version, chat: values.chat === true, direct: values.direct === true, run, openMain: values, notMain: values['not-main'], warn })
   if (code === 2) throw new Usage('카드 id 나 승인 인자를 확인한다')
   return code
 }
@@ -490,7 +495,11 @@ function publicDraft(repo: string, values: Values): number {
 export async function main(argv: string[]): Promise<number> {
   let parsed
   try {
-    parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ['layer', 'topic', 'fact', 'source', 'repo-doc', 'fix', 'note', 'none', 'confirm', 'reason']), options: OPTIONS, allowPositionals: true })
+    parsed = parseArgs({
+      args: expandArgs(argv, OPTIONS, ['layer', 'topic', 'fact', 'source', 'repo-doc', 'fix', 'note', 'none', 'confirm', 'reason', 'open-main']),
+      options: OPTIONS,
+      allowPositionals: true,
+    })
   } catch (e) {
     process.stderr.write(`${USAGE}\nknowledge: ${(e as Error).message}\n`)
     return 2
@@ -507,6 +516,8 @@ export async function main(argv: string[]): Promise<number> {
   }
   const repo = values.repo ?? process.cwd()
   try {
+    const opening = openMainUsage(values, command === 'send' && values.direct !== true)
+    if (opening) throw new Usage(opening)
     if (command === 'add') return add(repo, values)
     if (command === 'list') return list(repo, values)
     if (command === 'bundle') return bundle(repo, values)
