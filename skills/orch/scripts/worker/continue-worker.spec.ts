@@ -4,7 +4,8 @@
 // git 은 저장소 밖으로 답한다(임시 폴더에 .git 이 없다). 그 밖의 명령(거절된 다시 띄우기의 launch-worker)은 in-process.ts 가 거절로 남긴다.
 // 진입점(bin/orch.ts)이 `orch worker continue` 를 continue-worker.ts 로 푸는지 함수로 본다.
 import assert from 'node:assert/strict'
-import { writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach } from 'node:test'
 import { test } from '../../tests/helpers/repo-path-test.ts'
@@ -24,6 +25,7 @@ import { bodyOf, sendOrcaRun, type SendOrcaRun } from '../../tests/helpers/send-
 
 let repo: string, bins: ReturnType<typeof fakeRun>, send: SendOrcaRun, env: Record<string, string | undefined>
 const saved = { ...process.env }
+const inheritedHome = homedir()
 const result = (value: unknown) => JSON.stringify({ ok: true, result: value })
 const PR = [{ number: 7, title: '제목', url: 'https://x/7', headRefName: 'feat/x' }]
 
@@ -95,6 +97,18 @@ beforeEach((t) => {
 afterEach(() => {
   for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
   Object.assign(process.env, saved)
+})
+
+test('Git 저장소 밖에서 후속 지시를 보내면 테스트 전용 홈 보드에만 작업을 등록한다', async () => {
+  assert.notEqual(homedir(), inheritedHome)
+  const dir = join(homedir(), '.orch')
+  mkdirSync(dir)
+  const file = join(dir, 'board.json')
+  writeFileSync(file, '{"items":[]}')
+  setup()
+  const result = await run('--dispatch', 'd1')
+  assert.equal(result.code, 0, result.stdout + result.stderr)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].workers[0].dispatch, 'd2')
 })
 
 test('열린 PR 이 있고 dispatch 가 끝났으면 지시서와 이유를 후속 지시로 보내고 CONTINUED 를 낸다', async () => {
