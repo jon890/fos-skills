@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DEFAULT_REVIEW_MAX_ROUNDS, type TrustedReviewBot } from '../../core/auto-merge.ts'
+import { botQuotaLogins, reviewQuotaReset } from '../../core/merge-readiness.ts'
+import { quotaStillActive } from '../pr/merge-readiness.ts'
 import { github } from '../github/port.ts'
 import { oneLine } from '../output.ts'
 import { withOwnerLock } from '../owner-lock.ts'
@@ -33,8 +35,38 @@ type RequestResult =
   | { kind: 'skip'; reason: string; receipt?: true }
   | { kind: 'failed' | 'exhausted'; reason: string }
   | { kind: 'capped'; rounds: number; limit: number; judgment: boolean }
+  // 봇이 지금 HEAD 에 사용 한도 댓글만 남겼다. at 은 그 댓글의 시각, reset 은 댓글에 적힌 해제 시각(없으면 null)이다.
+  // 루프는 그 시각이나 기본 간격까지 요청을 멈춘다
+  | { kind: 'quota'; login: string; at: string; reset: string | null; reason: string }
 
-export function requestBotReview(repo: string, target: ReviewTarget, head: string, bots: readonly TrustedReviewBot[], source: 'loop' | 'gate', maxRounds = DEFAULT_REVIEW_MAX_ROUNDS): RequestResult {
+export const REVIEW_RESUME_PREFIX = '<!-- orch-bot-review-resume:'
+
+// 한도 댓글에 해제 시각이 없을 때 요청을 멈추는 기본 간격
+export const QUOTA_DEFAULT_PAUSE_MS = 60 * 60_000
+
+// 한도 댓글에 적힌 해제 시각을 읽을 수 있는가. 댓글 시각을 지금으로 놓고 본다
+export function quotaResetKnown(at: string, reset: string | null): boolean {
+  return reset !== null && quotaStillActive(reset, at, Date.parse(at))
+}
+
+// 한도 댓글 뒤로 요청을 멈춰야 하는가. 해제 시각을 읽을 수 있으면 그 시각까지, 없으면 댓글에서 기본 간격까지다.
+// 멈춘 시간이 지났는데 한도 댓글이 아직 마지막 글이면 다시 요청해도 된다(루프와 머지 전 검사가 같은 판정을 쓴다)
+export function quotaPaused(at: string, reset: string | null, now: number): boolean {
+  const stamp = Date.parse(at)
+  if (!Number.isFinite(stamp) || now <= stamp) return true
+  return quotaResetKnown(at, reset) ? quotaStillActive(reset as string, at, now) : now < stamp + QUOTA_DEFAULT_PAUSE_MS
+}
+
+// options.now 는 판정에 쓸 시각(밀리초)이다. 없으면 지금이다
+export function requestBotReview(
+  repo: string,
+  target: ReviewTarget,
+  head: string,
+  bots: readonly TrustedReviewBot[],
+  source: 'loop' | 'gate',
+  maxRounds = DEFAULT_REVIEW_MAX_ROUNDS,
+  options: { now?: number } = {},
+): RequestResult {
   const bot = bots.find((candidate) => candidate.requestComment)
   if (!bot) return { kind: 'skip', reason: '요청 댓글(request_comment)을 설정한 믿는 봇이 없다' }
   const key = createHash('sha256').update(`${target.host}/${target.slug}/${target.number}`).digest('hex')
@@ -64,7 +96,37 @@ export function requestBotReview(repo: string, target: ReviewTarget, head: strin
       const requested = local[0] === head || requests.length > 0
       const judged = judgeTrustedBotReviews(head, data, bots, undefined, maxRounds)
       if (bots.some((candidate) => hasCurrentBotReceipt(head, data, candidate))) return { kind: 'skip', reason: `지금 HEAD ${head.slice(0, 8)} 의 봇 영수증이 이미 있다`, receipt: true }
-      if (requested && (!failure || retry === retryLine || markers.includes(baselineLine))) return { kind: 'already', reason: `지금 HEAD ${head.slice(0, 8)} 에 이미 요청했다` }
+      // 한도 댓글이 마지막 글이면 재요청은 같은 한도 댓글만 부른다. 멈추는 시간과 알림은 부른 쪽이 정한다
+      const quotaComment = botQuotaLogins(data, [bot], head).includes(bot.login)
+        ? data.comments
+            .filter((comment) => comment.author?.__typename === 'Bot' && comment.author.login.toLowerCase() === bot.login)
+            .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+            .at(-1)
+        : undefined
+      const quotaReset = quotaComment ? reviewQuotaReset(quotaComment.body) : null
+      if (quotaComment && quotaPaused(quotaComment.createdAt, quotaReset, options.now ?? Date.now())) {
+        return {
+          kind: 'quota',
+          login: bot.login,
+          at: quotaComment.createdAt,
+          reset: quotaReset,
+          reason: `${bot.login} 봇이 사용 한도라 리뷰하지 못한다. 한도가 풀릴 때까지 요청을 멈춘다`,
+        }
+      }
+      if (requested && !quotaComment && (!failure || retry === retryLine || markers.includes(baselineLine))) return { kind: 'already', reason: `지금 HEAD ${head.slice(0, 8)} 에 이미 요청했다` }
+      if (quotaComment) {
+        const capped = reviewRounds(data, bots, maxRounds)
+        if (capped.capped) return { kind: 'capped', rounds: capped.rounds, limit: capped.limit, judgment: reviewJudgment(capped) !== null }
+        const resumeLine = `${REVIEW_RESUME_PREFIX}${quotaComment.createdAt} -->`
+        // 댓글 조회가 늦어도 같은 한도 댓글에는 재개 요청을 한 번만 올린다
+        if (local[0] === head && local.includes(resumeLine)) return { kind: 'already', reason: '한도 해제 뒤 이미 다시 요청했다' }
+        const body = [bot.requestComment, '', marker, resumeLine].join('\n')
+        const done = github().pulls.comment(target, target.number, body, { cwd: repo })
+        if (!done.ok) return { kind: 'failed', reason: `리뷰 요청 댓글 등록 실패: ${oneLine(done.failure.stderr || done.failure.stdout)}` }
+        writeFileSync(`${file}.tmp`, `${head}\n${resumeLine}`)
+        renameSync(`${file}.tmp`, file)
+        return { kind: 'posted' }
+      }
       const started = (candidate: TrustedReviewBot) => (source === 'gate' && !requested ? botReviewStarted(head, data, candidate, maxRounds) : botReviewRunning(head, data, candidate))
       if (bots.some(started)) return { kind: 'skip', reason: '봇이 지금 HEAD 를 리뷰하고 있다' }
       if (retry) {
