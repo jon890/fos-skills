@@ -115,7 +115,9 @@ export function requestMissingBotReviews(ctx: StepContext, state: StepState, now
         // 한도 댓글이 정한 멈춘 시간 안에는 GitHub 을 읽지 않고 다음 확인으로 미룬다
         const stillPaused = !headChanged && previous.last === 'quota' && previous.quota !== undefined && quotaPaused(previous.quota.at, previous.quota.reset, now)
         if (stillPaused) {
-          records[pr.number] = { ...previous, since: now, next: now + QUOTA_POLL_MS }
+          // 알림이 나가지 못했으면 멈춘 동안에도 다시 보낸다
+          const retried = previous.quotaNotified === true || notifyQuota(ctx, pr.number, bots.find((bot) => bot.requestComment)?.login ?? '', previous.quota?.reset ?? null)
+          records[pr.number] = { ...previous, since: now, next: now + QUOTA_POLL_MS, ...(retried ? { quotaNotified: true as const } : {}) }
           continue
         }
         const result = requestBotReview(ctx.repo, pr, pr.head, bots, 'loop', review.maxRounds ?? DEFAULT_REVIEW_MAX_ROUNDS, { now })

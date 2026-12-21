@@ -600,3 +600,15 @@ test('루프 밖 요청도 한도 댓글의 멈춘 시간 안에는 요청하지
   assert.equal(gateRequest().kind, 'posted')
   assert.equal(posts().length, 1)
 })
+
+test('리뷰 회차 상한에 닿은 PR 은 한도 대기가 끝나도 재요청하지 않고 상한으로 알린다', (t) => {
+  const { snapshot, posts, github, repo } = setup(t, { queue: { auto_review: { ...REVIEW, max_rounds: 1 } } })
+  const cappedBots = autoMergeConfig({ queue: { auto_review: { ...REVIEW, max_rounds: 1 } } }).review?.trustedBots ?? []
+  snapshot(HEAD, [{ ...receipt(NEXT), createdAt: '2025-12-31T00:00:00Z' }, quotaComment('2026-01-01T00:01:00Z')], {
+    ...quotaTimeline('quota'),
+    commits: { nodes: [NEXT, HEAD].map((oid) => ({ commit: { oid } })) },
+  })
+  const result = github.run(() => requestBotReview(repo, PR, HEAD, cappedBots, 'loop', 1))
+  assert.equal(result.kind, 'capped')
+  assert.equal(posts().length, 0)
+})

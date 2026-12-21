@@ -115,6 +115,8 @@ export function requestBotReview(
       }
       if (requested && !quotaComment && (!failure || retry === retryLine || markers.includes(baselineLine))) return { kind: 'already', reason: `지금 HEAD ${head.slice(0, 8)} 에 이미 요청했다` }
       if (quotaComment) {
+        const capped = reviewRounds(data, bots, maxRounds)
+        if (capped.capped) return { kind: 'capped', rounds: capped.rounds, limit: capped.limit, judgment: reviewJudgment(capped) !== null }
         const body = [bot.requestComment, '', marker, `${REVIEW_RESUME_PREFIX}${quotaComment.createdAt} -->`].join('\n')
         const done = github().pulls.comment(target, target.number, body, { cwd: repo })
         if (!done.ok) return { kind: 'failed', reason: `리뷰 요청 댓글 등록 실패: ${oneLine(done.failure.stderr || done.failure.stdout)}` }
