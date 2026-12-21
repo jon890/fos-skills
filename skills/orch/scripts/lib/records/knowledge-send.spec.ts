@@ -141,7 +141,7 @@ function deps(over: Partial<SendDeps> & { number?: number | null; error?: string
   }
 }
 
-async function send(d: SendDeps, more: Partial<Pick<SendOptions, 'version' | 'chat' | 'direct' | 'run' | 'card' | 'openMain'>> = {}) {
+async function send(d: SendDeps, more: Partial<Pick<SendOptions, 'version' | 'chat' | 'direct' | 'run' | 'card' | 'openMain' | 'notMain'>> = {}) {
   const lines: string[] = []
   const code = await sendBundle(repo, {
     card: more.card ?? CARD,
@@ -149,6 +149,7 @@ async function send(d: SendDeps, more: Partial<Pick<SendOptions, 'version' | 'ch
     chat: more.chat,
     direct: more.direct,
     openMain: more.openMain,
+    notMain: more.notMain,
     run: more.run ?? 'run-a',
     out: (l) => lines.push(l),
     warn: () => {},
@@ -313,11 +314,12 @@ describe('보내기', () => {
           },
         },
       })
-      const asked = await send(d)
+      const asked = await send(d, { notMain: "담당자의 '전송' 요청" })
       assert.equal(asked.code, 0)
       assert.equal(asked.lines[0], `KNOWLEDGE-NO-MAIN ${context}`)
       assert.match(asked.lines[1], /kind=지식 묶음 agent=\? 「지식 묶음 2026-12-12」/)
       assert.match(asked.lines[2], /^MAIN-OPEN-WITH .*knowledge send .*--version 3/)
+      assert.match(asked.lines[2], /--not-main '담당자의 '"'"'전송'"'"' 요청'/)
       assert.deepEqual(checks, ['미리 확인'])
       assert.deepEqual(mainOpens, [])
       assert.deepEqual(calls.delivers, [])

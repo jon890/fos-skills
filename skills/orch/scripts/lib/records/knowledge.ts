@@ -774,6 +774,7 @@ export type SendOptions = {
   direct?: boolean
   run: string
   openMain?: OpenMainOptions
+  notMain?: string
   now?: Date
   out?: (line: string) => void
   warn?: (line: string) => void
@@ -1099,6 +1100,7 @@ export async function sendBundle(repo: string, opts: SendOptions): Promise<numbe
             opts.card,
             ...(opts.version === undefined ? [] : ['--version', String(opts.version)]),
             ...(opts.chat ? ['--chat'] : []),
+            ...(opts.notMain === undefined ? [] : ['--not-main', opts.notMain]),
           ],
           options: opts.openMain ?? {},
           out,
@@ -1112,7 +1114,7 @@ export async function sendBundle(repo: string, opts: SendOptions): Promise<numbe
       }
       main = received.main
     }
-    if (main.terminal !== 'loop') clearOpenedMain(dir, main.terminal, warn)
+    if (main.terminal !== 'loop') clearOpenedMain(dir, main.terminal, warn, true)
     if (mode !== 'public' && (main.run === opts.run || main.run === before.run)) return prepareSelfBody(repo, key, out)
   }
   if (!before.approved && !opts.chat && opts.version === undefined) {

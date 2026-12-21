@@ -412,7 +412,7 @@ async function send(repo: string, values: Values): Promise<number> {
   }
   const guard = guardWrite(repo, 'knowledge send', values['not-main'])
   if (guard.code !== 0) return guard.code
-  const code = await sendBundle(repo, { card, version, chat: values.chat === true, direct: values.direct === true, run, openMain: values, warn })
+  const code = await sendBundle(repo, { card, version, chat: values.chat === true, direct: values.direct === true, run, openMain: values, notMain: values['not-main'], warn })
   if (code === 2) throw new Usage('카드 id 나 승인 인자를 확인한다')
   return code
 }
