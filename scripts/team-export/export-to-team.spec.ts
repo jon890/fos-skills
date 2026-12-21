@@ -669,6 +669,123 @@ describe('export-to-team 의 변경 이력 조각', () => {
   })
 })
 
+describe('export-to-team 의 팀 PR 브랜치 갱신', () => {
+  const branch = 'export/refresh'
+
+  function commitTeam(e: Env): string {
+    git(e.team, ['add', '-A'])
+    git(e.team, ['commit', '-m', 'export'])
+    return git(e.team, ['rev-parse', 'HEAD'])
+  }
+
+  test('최신 팀 main을 합치고 팀 변경 이력 조각을 남기면서 같은 브랜치에 다시 내보낸다', (t) => {
+    const e = setup(t)
+    git(e.team, ['checkout', '-b', branch])
+    apply(e)
+    const skill = join(e.team, 'skills', e.skill)
+    const fragment = join(skill, 'changes', 'refresh.patch.md')
+    write(fragment, '- 팀 배포 기록\n')
+    write(join(skill, 'stale.md'), '옛 내보내기\n')
+    const oldHead = commitTeam(e)
+    git(e.team, ['checkout', 'main'])
+    write(join(e.team, 'README.md'), '팀 main의 최신 변경\n')
+    const main = publishTeam(e)
+    git(e.team, ['checkout', branch])
+    write(join(e.repo, e.skill, 'NOTE.md'), '리뷰 반영\n')
+    const sourceCommit = publishSource(e)
+
+    assert.match(run(e, '--apply').stderr, /HEAD를 최신 팀 main과 맞춘다/)
+    const done = run(e, '--update-branch', branch, '--source-ref', sourceCommit)
+    assert.equal(done.code, 0, done.stderr)
+    assert.equal(git(e.team, ['branch', '--show-current']), branch)
+    assert.equal(git(e.team, ['rev-parse', 'HEAD^1']), oldHead)
+    assert.equal(git(e.team, ['rev-parse', 'HEAD^2']), main)
+    assert.equal(read(join(e.team, 'README.md')), '팀 main의 최신 변경\n')
+    assert.equal(read(fragment), '- 팀 배포 기록\n')
+    assert.equal(read(join(skill, 'NOTE.md')), '리뷰 반영\n')
+    assert.ok(!existsSync(join(skill, 'stale.md')))
+    const record = JSON.parse(read(join(e.team, EXPORT_RECORD)))
+    assert.equal(record.sourceCommit, sourceCommit)
+    assert.equal(record.teamBase, main)
+    assert.equal(record.beforeHash, hashSnapshot(new Map()))
+  })
+
+  test('팀 main과 병합이 충돌하면 내보내기와 갱신 기록 쓰기를 멈춘다', (t) => {
+    const e = setup(t)
+    const file = join(e.team, 'README.md')
+    write(file, '공통 내용\n')
+    publishTeam(e)
+    git(e.team, ['checkout', '-b', branch])
+    apply(e)
+    write(file, 'PR의 변경\n')
+    const oldHead = commitTeam(e)
+    const oldRecord = read(join(e.team, EXPORT_RECORD))
+    git(e.team, ['checkout', 'main'])
+    write(file, 'main의 변경\n')
+    publishTeam(e)
+    git(e.team, ['checkout', branch])
+    write(join(e.repo, e.skill, 'NOTE.md'), '아직 내보내지 않을 변경\n')
+    publishSource(e)
+
+    const done = run(e, '--update-branch', branch)
+    assert.equal(done.code, 2, done.stderr)
+    assert.match(done.stderr, /최신 팀 main 병합에 실패해 내보내기를 멈췄다/)
+    assert.match(done.stderr, /README\.md/)
+    assert.equal(git(e.team, ['rev-parse', 'HEAD']), oldHead)
+    assert.equal(read(join(e.team, EXPORT_RECORD)), oldRecord)
+    assert.equal(read(join(e.team, 'skills', e.skill, 'NOTE.md')), 'committed\n')
+  })
+
+  test('갱신할 브랜치가 다르거나 작업 파일이 깨끗하지 않으면 병합 전에 멈춘다', (t) => {
+    const e = setup(t)
+    const oldHead = git(e.team, ['rev-parse', 'HEAD'])
+    assert.match(run(e, '--update-branch', branch).stderr, /지정한 팀 PR 브랜치를 체크아웃/)
+    assert.match(run(e, '--update-branch', 'main').stderr, /지정한 팀 PR 브랜치를 체크아웃/)
+    git(e.team, ['checkout', '-b', branch])
+    write(join(e.team, 'local.txt'), '작성 중\n')
+    assert.match(run(e, '--update-branch', branch).stderr, /변경이 없고 모든 파일을 체크아웃/)
+    assert.equal(git(e.team, ['rev-parse', 'HEAD']), oldHead)
+    assert.equal(read(join(e.team, 'local.txt')), '작성 중\n')
+    assert.ok(!existsSync(join(e.team, EXPORT_RECORD)))
+  })
+
+  test('원본을 팀 main과 같은 내용으로 돌리면 이전 내보내기와 갱신 기록도 거둔다', (t) => {
+    const e = setup(t)
+    apply(e)
+    rmSync(join(e.team, EXPORT_RECORD))
+    publishTeam(e)
+    acknowledge(e)
+    const original = git(e.repo, ['rev-parse', 'HEAD'])
+    git(e.team, ['checkout', '-b', branch])
+    write(join(e.repo, e.skill, 'NOTE.md'), '되돌릴 변경\n')
+    publishSource(e)
+    apply(e)
+    commitTeam(e)
+
+    const done = run(e, '--update-branch', branch, '--source-ref', original)
+    assert.equal(done.code, 0, done.stderr)
+    assert.equal(read(join(e.team, 'skills', e.skill, 'NOTE.md')), 'committed\n')
+    assert.ok(!existsSync(join(e.team, EXPORT_RECORD)))
+  })
+
+  test('공용 파일이 이미 최신이어도 팀 main이 바뀌면 갱신 기록의 기준을 맞춘다', (t) => {
+    const e = setup(t)
+    git(e.team, ['checkout', '-b', branch])
+    apply(e)
+    commitTeam(e)
+    git(e.team, ['checkout', 'main'])
+    write(join(e.team, 'README.md'), '팀 main의 최신 변경\n')
+    const main = publishTeam(e)
+    git(e.team, ['checkout', branch])
+
+    const done = run(e, '--update-branch', branch)
+    assert.equal(done.code, 0, done.stderr)
+    assert.match(done.stdout, /함께 커밋한다/)
+    assert.equal(git(e.team, ['status', '--porcelain']), `M ${EXPORT_RECORD}`)
+    assert.equal(JSON.parse(read(join(e.team, EXPORT_RECORD))).teamBase, main)
+  })
+})
+
 describe('export-to-team 의 링크 옮기기', () => {
   test('두 원본 루트 사이의 상대 링크를 팀 배치로 옮긴다', (t) => {
     const e = setup(t)
