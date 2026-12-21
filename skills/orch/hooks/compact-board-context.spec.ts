@@ -181,11 +181,32 @@ test('코디네이터에게 남은 단계와 대기 조건, PR, worker, 미답�
 
 test('보드 항목이 길면 일부를 생략하고 전체 목록 명령을 표시한다', async (t) => {
   const f = fixture(t)
-  writeFileSync(f.boardFile, JSON.stringify({ items: Array.from({ length: 50 }, (_, i) => ({ id: `item-${i}`, status: 'doing' })) }))
+  writeFileSync(f.boardFile, JSON.stringify({ items: Array.from({ length: 50 }, (_, i) => ({ id: `item-${i}`, status: 'wait' })) }))
   const context: string = JSON.parse(await f.invoke()).hookSpecificOutput.additionalContext
   const shown = [...context.matchAll(/^- item-\d+ /gm)].length
   assert.ok(shown > 0 && shown < 50)
   assert.ok(context.includes(`${50 - shown}개 더, \`orch board list\``))
+})
+
+test('압축 뒤 목록은 진행 중 항목을 모두 보이고 대기는 남는 자리에만 보인다', async (t) => {
+  const f = fixture(t)
+  const waits = Array.from({ length: 5 }, (_, i) => ({ id: `wait-${i}`, status: 'wait' }))
+  const doings = Array.from({ length: 8 }, (_, i) => ({ id: `doing-${i}`, status: 'doing' }))
+  writeFileSync(f.boardFile, JSON.stringify({ items: [...waits, ...doings] }))
+  const context: string = JSON.parse(await f.invoke()).hookSpecificOutput.additionalContext
+  assert.equal([...context.matchAll(/^- doing-\d+ /gm)].length, 8)
+  assert.equal([...context.matchAll(/^- wait-\d+ /gm)].length, 0)
+  assert.ok(context.includes('5개 더'))
+})
+
+test('압축 뒤 목록에서 진행 중이 6개보다 적으면 남는 자리를 대기가 채우고 진행 중이 앞선다', async (t) => {
+  const f = fixture(t)
+  const waits = Array.from({ length: 5 }, (_, i) => ({ id: `wait-${i}`, status: 'wait' }))
+  writeFileSync(f.boardFile, JSON.stringify({ items: [...waits, { id: 'doing-0', status: 'doing' }, { id: 'doing-1', status: 'doing' }] }))
+  const context: string = JSON.parse(await f.invoke()).hookSpecificOutput.additionalContext
+  const order = [...context.matchAll(/^- ((?:doing|wait)-\d+) /gm)].map((m) => m[1])
+  assert.deepEqual(order, ['doing-0', 'doing-1', 'wait-0', 'wait-1', 'wait-2', 'wait-3'])
+  assert.ok(context.includes('1개 더'))
 })
 
 test('현재 Run 응답에 터미널이 없으면 Run 상세에서 코디네이터를 확인한다', async (t) => {
