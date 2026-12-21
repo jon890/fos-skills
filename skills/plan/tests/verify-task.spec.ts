@@ -666,6 +666,16 @@ test('set -e 없이 반복문으로 환경마다 검사하면 마지막 반복�
   assert.equal(warn('pytest\ngrep -q ok out.txt').length, 0)
 })
 
+test('준비 명령만 담은 반복문 뒤에 검증이 오면 반복문 경고를 내지 않는다', () => {
+  const entries: Entry[] = [['tests/test_app.py', '신규']]
+  const warn = (command: string) => inspect('### 1. `tests/test_app.py`', command, entries).warnings.filter((line) => line.includes('반복문'))
+  assert.equal(warn('for d in a b; do mkdir -p "$d"; done\npytest').length, 0, '한 줄 반복문')
+  assert.equal(warn('for d in a b; do\n  mkdir -p "$d"\ndone\npytest').length, 0, '여러 줄 반복문')
+  assert.equal(warn('pytest\nfor d in a b; do mkdir -p "$d"; done').length, 1, '검증 뒤에 오는 준비 반복문은 앞 검증의 실패를 덮는다')
+  assert.equal(warn('for d in a b; do grep -q ok "$d.txt"; done\npytest').length, 1, '검증을 담은 한 줄 반복문은 뒤에 pytest 가 와도 경고한다')
+  assert.equal(warn('for d in a b; do\n  grep -q ok "$d.txt"\ndone\npytest').length, 1, '검증을 담은 여러 줄 반복문도 같다')
+})
+
 test('셸 블록의 BSD sed \\b 도 산문과 같이 본다', () => {
   const work = "### 1. 작업\n```bash\nsed -i '' 's/\\bfoo/bar/' a.txt\n```\n```python\nsed = r'sed x \\b'\n```"
   const r = inspect(work, 'pytest', [])
