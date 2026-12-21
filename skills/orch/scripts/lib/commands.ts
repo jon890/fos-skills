@@ -604,7 +604,7 @@ const ROWS: Row[] = [
     script: 'spec/common-migrate.ts',
     context: ['repo'],
     readOnly: (args) => !hasFlag(args, 'apply'),
-    usage: 'orch spec common-migrate [--apply --confirm <지문>]',
+    usage: 'orch spec common-migrate [--repo DIR] [--file FILE] [--apply --confirm <지문>]',
   },
   {
     group: 'spec',

@@ -12,7 +12,7 @@ import { inProcess } from '../../tests/helpers/in-process.ts'
 import { withInprocReference } from '../../tests/helpers/reference-inproc.ts'
 import { withRun } from '../lib/proc.ts'
 import { isOwn, keptOriginal, readCommonDocument } from '../lib/spec/common-document.ts'
-import { applyMigration, main, planMigration } from './common-migrate.ts'
+import { applyMigration, main, planMigration, type Writes } from './common-migrate.ts'
 
 const made: string[] = []
 afterEach(() => {
@@ -44,7 +44,7 @@ function world(copy: string, config: Record<string, unknown> = FULL, specs = '.o
     git,
     on,
     plan: () => on(() => planMigration(dir)),
-    apply: (confirm: string, writes?: Parameters<typeof applyMigration>[2]) => on(() => applyMigration(dir, confirm, writes)),
+    apply: (confirm: string, writes?: Writes) => on(() => applyMigration(dir, confirm, { writes })),
     text: () => readFileSync(file, 'utf8'),
     config: () => JSON.parse(readFileSync(configFile, 'utf8')),
   }
@@ -291,4 +291,43 @@ test('--confirm 만 주거나 모르는 인자를 주면 사용법 오류다', a
     assert.equal(done.code, 2)
     assert.match(done.stderr, /사용법/)
   }
+})
+
+test('지시서가 가리킨 별도 사본은 그 파일의 지문으로만 정리하고 기본 사본을 그대로 둔다', async () => {
+  const w = world('- 저장소 고유 규칙\n')
+  const original = w.text()
+  const relative = 'my specs/worker-common.md'
+  const file = join(w.dir, relative)
+  mkdirSync(dirname(file))
+  writeFileSync(file, original)
+  const before = w.on(() => readCommonDocument(w.dir, { file }))
+  assert.match(before.errors.join('\n'), /--file '[^']+\/my specs\/worker-common\.md'/)
+
+  const preview = await command(w, ['--file', relative])
+  assert.equal(preview.code, 0, preview.out)
+  assert.equal(readFileSync(file, 'utf8'), original)
+  assert.match(preview.out, /--file '[^']+\/my specs\/worker-common\.md' --apply --confirm /)
+  const [, fingerprint] = /^MIGRATE-FINGERPRINT (\S+)$/m.exec(preview.out)!
+  const stale = await command(w, ['--apply', '--confirm', fingerprint])
+  assert.equal(stale.code, 1, stale.out)
+  assert.match(stale.out, /MIGRATE-STALE/)
+
+  const done = await command(w, ['--file', relative, '--apply', '--confirm', fingerprint])
+  assert.equal(done.code, 0, done.out)
+  assert.equal(w.text(), original)
+  const after = w.on(() => readCommonDocument(w.dir, { file }))
+  assert.deepEqual(after.errors, [])
+  assert.match(after.text, /저장소 고유 규칙/)
+  const [, from, to] = /^ {2}cp ('[^']+'|\S+) ('[^']+'|\S+)$/m.exec(done.out)!
+  assert.equal(to, `'${file}'`)
+  assert.equal(readFileSync(from.replaceAll("'", ''), 'utf8'), original)
+})
+
+test('지정한 공통 지시서가 없으면 기본 사본으로 바꾸지 않고 멈춘다', async () => {
+  const w = copyWorld()
+  const before = snapshot(w.dir)
+  const done = await command(w, ['--file', 'missing.md'])
+  assert.equal(done.code, 2, done.out)
+  assert.match(done.out, /공통 지시서 파일이 없다: .*missing\.md/)
+  assert.deepEqual(snapshot(w.dir), before)
 })

@@ -218,7 +218,7 @@ export function readCommonDocument(repo: string, opts: { file?: string; template
   const raw = readMaybe(file)
   const state = commonState(raw)
   if (state === 'copy') {
-    return failed(state, file, [`정리하지 않은 공통 지시서 사본이다: ${file}. orch spec common-migrate --repo ${shQuote(mainCheckout(repo))} 로 미리보기를 보고 정리한다`])
+    return failed(state, file, [`정리하지 않은 공통 지시서 사본이다: ${file}. orch spec common-migrate --repo ${shQuote(mainCheckout(repo))} --file ${shQuote(file)} 로 미리보기를 보고 정리한다`])
   }
   const done = compose({ template: opts.template ?? commonTemplate(), own: raw, values, repo })
   // 처음 쓰는 저장소는 값이 모두 있어야 한다. 정리를 마친 저장소의 빠진 값은 경고다

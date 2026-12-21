@@ -1,5 +1,6 @@
 // 저장소에 복사해 둔 옛 공통 지시서를 저장소 고유 규칙만 든 파일로 정리한다. 기본은 미리보기이고 아무것도 쓰지 않는다.
-// 사용법: orch spec common-migrate [--repo DIR] [--apply --confirm <지문>]
+// 사용법: orch spec common-migrate [--repo DIR] [--file FILE] [--apply --confirm <지문>]
+// --file 은 지시서의 common 이 별도 위치를 가리킬 때 그 공통 지시서를 정리한다. 상대 경로는 현재 폴더 기준이다.
 //   미리보기가 낸 지문을 --confirm 으로 줘야 적용한다. 지문은 사본, 설정, 틀의 내용으로 만들어 그 사이 하나라도 바뀌면 맞지 않는다.
 // 분류(설계의 「정리 명령」 표): keep 이 붙은 규칙, 스킬이 없앤 규칙 가운데 문장이 다른 것, 모르는 줄이 하나라도 있는 항목은 남긴다.
 //   이름이 붙은 지금 규칙은 문장이 달라도 지우고(최신 문장을 쓴다) 지워질 문장을 MIGRATE-CHANGED 로 보인다.
@@ -41,7 +42,7 @@ import {
 import { CONDITIONAL_RULES, nameIssues, outsideFences, RULE_NAMES, ruleMarks, splitRuleLines, topItems, type TopItem } from '../lib/spec/common-rules.ts'
 import { withFileLock } from '../../../../modules/file-lock.ts'
 
-const USAGE = '사용법: orch spec common-migrate [--repo DIR] [--apply --confirm <지문>]'
+const USAGE = '사용법: orch spec common-migrate [--repo DIR] [--file FILE] [--apply --confirm <지문>]'
 
 // ---- 문장 비교 --------------------------------------------------------------------------------------------------
 
@@ -149,17 +150,18 @@ function classify(copy: string, known: Known): { drop: Set<number>; items: TopIt
   return { drop, items }
 }
 
-export function planMigration(repo: string, opts: { template?: string } = {}): MigrationPlan {
+export function planMigration(repo: string, opts: { file?: string; template?: string } = {}): MigrationPlan {
   const main = mainCheckout(repo)
   const config = loadConfig(main)
-  const file = commonFile(main, config)
+  const file = opts.file ?? commonFile(main, config)
   const template = opts.template ?? commonTemplate()
   const raw = readMaybe(file)
+  if (opts.file && raw === null) throw new Error(`공통 지시서 파일이 없다: ${file}`)
   const state = commonState(raw)
   const configured = readKeys(config, 'worker', ['common']).common
   const base: MigrationPlan = { file, state, remove: [], changed: [], keep: [], values: {}, added: [], missing: [], blocked: [], warnings: [], text: '', own: '', fingerprint: '' }
   if (state !== 'copy') {
-    const done = readCommonDocument(main, { template })
+    const done = readCommonDocument(main, { file, template })
     return { ...base, text: done.text, missing: done.missing, blocked: done.errors, warnings: done.warnings }
   }
 
@@ -265,7 +267,7 @@ export function planMigration(repo: string, opts: { template?: string } = {}): M
     text: composed.text,
     own,
     fingerprint: createHash('sha256')
-      .update(JSON.stringify([copy, readMaybe(pathOf('config', main)), template]))
+      .update(JSON.stringify([realpathSync(file), copy, readMaybe(pathOf('config', main)), template]))
       .digest('hex')
       .slice(0, 16),
   }
@@ -301,22 +303,24 @@ function writeConfig(file: string, values: CommonValues): void {
 export type Writes = { config: typeof writeConfig; file: typeof atomicWrite }
 
 // 지문이 맞고 막는 이유가 없을 때만 쓴다. 쓰지 않았으면 backup 이 null 이다. writes 는 테스트가 중간 실패를 만드는 자리다
-export function applyMigration(repo: string, confirm: string, writes: Writes = { config: writeConfig, file: atomicWrite }): { plan: MigrationPlan; backup: string | null; stale: boolean } {
+export function applyMigration(repo: string, confirm: string, opts: { file?: string; writes?: Writes } = {}): { plan: MigrationPlan; backup: string | null; stale: boolean } {
   const main = mainCheckout(repo)
-  const first = planMigration(main)
+  const writes = opts.writes ?? { config: writeConfig, file: atomicWrite }
+  const first = planMigration(main, opts)
   if (first.state !== 'copy') return { plan: first, backup: null, stale: false }
+  const lockedFile = realpathSync(first.file)
   const config = ensure('config', main)
   return withFileLock(config, () =>
-    withFileLock(realpathSync(first.file), () => {
-      const plan = planMigration(main)
-      if (plan.fingerprint !== confirm) return { plan, backup: null, stale: true }
+    withFileLock(lockedFile, () => {
+      const plan = planMigration(main, opts)
+      if (plan.fingerprint !== confirm || realpathSync(plan.file) !== lockedFile) return { plan, backup: null, stale: true }
       if (plan.state !== 'copy' || plan.blocked.length) return { plan, backup: null, stale: false }
       const dir = join(ensure('state', main), 'common-rules')
       mkdirSync(dir, { recursive: true })
       const backup = join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}-spec-common.md`)
-      writeFileSync(backup, readFileSync(plan.file), { flag: 'wx' })
+      writeFileSync(backup, readFileSync(lockedFile), { flag: 'wx' })
       if (Object.keys(plan.values).length) writes.config(config, plan.values)
-      writes.file(realpathSync(plan.file), `${ownMark(backup)}\n${plan.own}`)
+      writes.file(lockedFile, `${ownMark(backup)}\n${plan.own}`)
       return { plan, backup, stale: false }
     }),
   )
@@ -340,7 +344,7 @@ function print(plan: MigrationPlan): void {
 export function main(argv: string[]): number {
   let values
   try {
-    const options = { repo: { type: 'string' }, apply: { type: 'boolean' }, confirm: { type: 'string' }, help: { type: 'boolean', short: 'h' } } as const
+    const options = { repo: { type: 'string' }, file: { type: 'string' }, apply: { type: 'boolean' }, confirm: { type: 'string' }, help: { type: 'boolean', short: 'h' } } as const
     values = parseArgs({ args: expandArgs(argv, options), options }).values
     if (values.confirm !== undefined && !values.apply) throw new Error('--confirm 은 --apply 와 함께 쓴다')
   } catch (e) {
@@ -354,7 +358,9 @@ export function main(argv: string[]): number {
   const repo = mainCheckout(resolve(values.repo ?? process.cwd()))
   if (!requireMigrated(repo, 'common-migrate', null)) return 2
   try {
-    const result = values.apply ? applyMigration(repo, values.confirm ?? '') : { plan: planMigration(repo), backup: null, stale: false }
+    const file = values.file === undefined ? undefined : resolve(values.file)
+    const opts = { file }
+    const result = values.apply ? applyMigration(repo, values.confirm ?? '', opts) : { plan: planMigration(repo, opts), backup: null, stale: false }
     const { plan, backup } = result
     const at = `--repo ${shQuote(repo)}`
     print(plan)
@@ -373,7 +379,7 @@ export function main(argv: string[]): number {
     console.log(`MIGRATE-FINGERPRINT ${plan.fingerprint}`)
     if (result.stale) console.log(`MIGRATE-STALE 지문이 없거나 맞지 않아 아무것도 쓰지 않았다. 위 새 미리보기를 확인한다`)
     if (plan.blocked.length) console.log('위 MIGRATE-BLOCKED 를 풀어야 적용할 수 있다')
-    else console.log(`남길 줄을 확인했으면 적용한다: orch spec common-migrate ${at} --apply --confirm ${plan.fingerprint}`)
+    else console.log(`남길 줄을 확인했으면 적용한다: orch spec common-migrate ${at}${file ? ` --file ${shQuote(file)}` : ''} --apply --confirm ${plan.fingerprint}`)
     console.log(`MIGRATE-PREVIEW ${plan.file}`)
     return result.stale || plan.blocked.length ? 1 : 0
   } catch (e) {

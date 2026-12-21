@@ -303,6 +303,7 @@ ORCH=$(node -e 'const fs=require("node:fs"),os=require("node:os"),p=require("nod
 2. 스킬을 올린 뒤 `orch loop status` 로 상주 루프가 새 번들로 도는지 확인한다.
 3. `orch spec common-check` 로 정리할 저장소의 목록을 받는다. `COMMON-OK` 가 아닌 곳이 하나라도 있으면 1, 등록 목록을 읽지 못하면 2 로 끝난다.
 4. 저장소마다 `orch spec common-migrate --repo <저장소>` 로 미리보기를 본다.
+   - 지시서가 별도 위치의 공통 지시서를 사용하면 띄우기 오류에 나온 `--file <공통 지시서>` 를 미리보기와 적용에 함께 준다.
    - `MIGRATE-KEEP` 은 저장소 파일에 남길 줄, `MIGRATE-CHANGED` 는 저장소가 고쳤지만 최신 공통 규칙으로 바뀌어 지워질 줄이다. 지키려면 사본의 이름 표시에 `keep` 을 붙이고 다시 본다.
    - 공통 규칙으로 옮긴 일반 규칙(대기열, 검사 기다리기, stash 와 강제 push)이 다른 문장으로 남아 있으면 적용 전에 사본에서 지우거나 이름을 붙인다.
    - `MIGRATE-BLOCKED` 가 있으면 안내한 명령으로 값을 정하거나 사본을 고친다.
