@@ -42,12 +42,18 @@ const inheritedHome = process.env.HOME
 export function test(name: string, body: (context: TestContext) => unknown): Promise<void> {
   return nodeTest(name, async (context) => {
     const home = process.env.HOME
-    if (!home || home === inheritedHome) process.env.HOME = tempDir('repo-home-', context)
+    const isolate = !home || home === inheritedHome
+    if (isolate) process.env.HOME = tempDir('repo-home-')
     try {
       await withRepoPathGit(() => withRepoGitTop(() => body(context)))
     } finally {
-      if (home === undefined) delete process.env.HOME
-      else process.env.HOME = home
+      // 본문이 등록한 환경 복원 훅이 임시 홈을 다시 넣을 수 있어 그 뒤에 복원한다.
+      if (isolate) {
+        context.after(() => {
+          if (home === undefined) delete process.env.HOME
+          else process.env.HOME = home
+        })
+      }
     }
   })
 }
