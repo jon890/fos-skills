@@ -23,6 +23,7 @@ const READY = 'orch worker report --ready 42'
 
 // Codex rollout 의 도구 호출 줄과 어시스턴트 메시지 줄
 const call = (command: string) => JSON.stringify({ type: 'response_item', payload: { type: 'function_call', name: 'exec_command', arguments: JSON.stringify({ cmd: command }) } })
+const done = (callId: string, code: number) => JSON.stringify({ type: 'response_item', payload: { type: 'function_call_output', call_id: callId, output: `Process exited with code ${code}` } })
 const say = (text: string) => JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] } })
 
 function fixture(t: TestContext, options: { instruction?: string; state?: string; ghFailure?: boolean } = {}) {
@@ -35,9 +36,9 @@ function fixture(t: TestContext, options: { instruction?: string; state?: string
   writeFileSync(join(launches, `${dispatch}.json`), JSON.stringify({ dispatch, task: 'task_test', terminal: handle, branch, spec, worktree: cwd }))
   const orca = fakeBin(cwd, 'orca', [{ args: ['worker-list'], stdout: JSON.stringify({ result: { workers: [{ agentTerminalHandle: handle, dispatchId: dispatch }], scope: { source: 'all' } } }) }])
   async function stop(commands: string[], extra: Record<string, unknown> = {}) {
-    const { say: _ignored, ...rest } = extra
+    const { say: _ignored, raw: _raw, ...rest } = extra
     const transcript = join(cwd, 'rollout.jsonl')
-    writeFileSync(transcript, [...commands.map(call), ...(extra.say ? [say(String(extra.say))] : [])].join('\n'))
+    writeFileSync(transcript, [...commands.map(call), ...((extra.raw as string[]) ?? []), ...(extra.say ? [say(String(extra.say))] : [])].join('\n'))
     const payload = { hook_event_name: 'Stop', cwd, session_id: 's', turn_id: 't', transcript_path: transcript, stop_hook_active: false, last_assistant_message: 'CI 를 기다립니다', ...rest }
     const model = memoryOf({
       state: { prs: { 42: { state: options.state ?? 'OPEN', headRefName: branch, isCrossRepository: false } } },
@@ -76,6 +77,15 @@ test('마지막 메시지가 준비 보고 명령을 설명만 한 것은 보낸
 
 test('gate 와 준비 보고를 한 호출로 이어 실행했으면 준비 보고가 뒤라 통과시킨다', async (t) => {
   assert.equal(await fixture(t).stop([PUSH, `${GATE} && ${READY}`]), null)
+})
+
+test('준비 보고의 옵션 순서가 달라도 보낸 것으로 센다', async (t) => {
+  assert.equal(await fixture(t).stop([PUSH, GATE, 'orch worker report --from term_test --ready 42']), null)
+})
+
+test('gate 가 종료 코드 3 으로 끝나 뒤의 준비 보고가 실행되지 않은 호출은 되돌린다', async (t) => {
+  const result = await fixture(t).stop([PUSH], { raw: [call(`${GATE} && ${READY}`).replace('"payload":{', '"payload":{"call_id":"c1",'), done('c1', 3)] })
+  assert.equal(result.decision, 'block')
 })
 
 test('준비됨을 보낸 뒤 머지를 기다리며 끝내는 것은 통과시킨다', async (t) => {

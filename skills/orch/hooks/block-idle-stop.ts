@@ -18,12 +18,16 @@ import { directRun } from './shell-text.ts'
 
 const TAIL_BYTES = 256 * 1024
 const WORK = /orch\s+queue\s+gate|orch\s+ci\s+log|git\s+push|gh\s+pr\s+create|orch\s+pr\s+reply/
-const WAITING = /orch\s+worker\s+ask|orchestration\s+ask|--type[= ]+["']?(?:question|escalation|ask)|worker\s+report\s+--ready/
+const WAITING = /orch\s+worker\s+ask|orchestration\s+ask|--type[= ]+["']?(?:question|escalation|ask)|worker\s+report\b[^\n&;|]*--ready\b/
 
-// 대화 기록(JSONL)에서 실제로 실행한 도구 호출의 명령만 순서대로 낸다. 어시스턴트 설명과 도구 출력에 든 명령 글자는 세지 않는다.
+type Executed = { text: string; failed: boolean }
+
+// 대화 기록(JSONL)에서 실제로 실행한 도구 호출의 명령을 순서대로 낸다. 어시스턴트 설명과 도구 출력에 든 명령 글자는 세지 않는다.
+// 호출의 결과(function_call_output)가 0 이 아닌 종료 코드를 알리면 failed 다. `gate && report` 에서 gate 가 3 으로 끝나면 report 는 실행되지 않았다.
 // 꼬리만 읽어 첫 줄이 잘렸거나 알 수 없는 줄은 건너뛴다
-function executedCommands(tail: string): string[] {
-  const commands: string[] = []
+function executedCommands(tail: string): Executed[] {
+  const calls: { id: string | null; text: string }[] = []
+  const exits = new Map<string, number>()
   for (const line of tail.split('\n')) {
     let record: unknown
     try {
@@ -31,9 +35,15 @@ function executedCommands(tail: string): string[] {
     } catch {
       continue
     }
-    const call = callOf(record)
-    if (!call) continue
-    let args: unknown = call.arguments ?? call.action
+    const body = bodyOf(record)
+    if (!body) continue
+    if (body.type === 'function_call_output' || body.type === 'local_shell_call_output') {
+      const code = exitCodeOf(body.output)
+      if (typeof body.call_id === 'string' && code !== null) exits.set(body.call_id, code)
+      continue
+    }
+    if (body.type !== 'function_call' && body.type !== 'local_shell_call') continue
+    let args: unknown = body.arguments ?? body.action
     if (typeof args === 'string') {
       try {
         args = JSON.parse(args)
@@ -44,23 +54,40 @@ function executedCommands(tail: string): string[] {
     if (typeof args !== 'object' || args === null) continue
     const { cmd, command } = args as { cmd?: unknown; command?: unknown }
     const text = [cmd, command].find((value) => typeof value === 'string' || Array.isArray(value))
-    if (typeof text === 'string') commands.push(text)
-    else if (Array.isArray(text)) commands.push(text.filter((word) => typeof word === 'string').join(' '))
+    const id = typeof body.call_id === 'string' ? body.call_id : null
+    if (typeof text === 'string') calls.push({ id, text })
+    else if (Array.isArray(text)) calls.push({ id, text: text.filter((word) => typeof word === 'string').join(' ') })
   }
-  return commands
+  return calls.map(({ id, text }) => ({ text, failed: id !== null && (exits.get(id) ?? 0) !== 0 }))
 }
 
-function callOf(record: unknown): { arguments?: unknown; action?: unknown } | null {
+type Body = { type?: unknown; payload?: unknown; arguments?: unknown; action?: unknown; call_id?: unknown; output?: unknown }
+
+function bodyOf(record: unknown): Body | null {
   if (typeof record !== 'object' || record === null) return null
-  const row = record as { type?: unknown; payload?: unknown; arguments?: unknown; action?: unknown }
-  const body = typeof row.payload === 'object' && row.payload !== null ? (row.payload as typeof row) : row
-  return body.type === 'function_call' || body.type === 'local_shell_call' ? body : null
+  const row = record as Body
+  return typeof row.payload === 'object' && row.payload !== null ? (row.payload as Body) : row
 }
 
-// 도구 호출을 줄바꿈으로 이어 붙인 글에서 마지막으로 나온 자리다. 한 호출 안의 `gate && report` 도 앞뒤가 갈린다
-function lastIndex(commands: string[], pattern: RegExp): number {
+// Codex 의 명령 결과는 글(`Process exited with code 3`)이거나 {output, metadata: {exit_code}} 를 글로 만든 JSON 이다
+function exitCodeOf(output: unknown): number | null {
+  const text = typeof output === 'string' ? output : JSON.stringify(output ?? '')
+  const found = /exit(?:ed)?(?: with)? code[": ]*(\d+)|"exit_code":\s*(\d+)/i.exec(text)
+  const code = found ? Number(found[1] ?? found[2]) : NaN
+  return Number.isSafeInteger(code) ? code : null
+}
+
+// 도구 호출을 줄바꿈으로 이어 붙인 글에서 패턴이 마지막으로 나온 자리다. 한 호출 안의 `gate && report` 도 앞뒤가 갈린다.
+// skipFailed 를 주면 실패한 호출은 건너뛴다. 실패한 호출 안의 준비 보고는 실행되지 않았을 수 있어 세지 않는다
+function lastIndex(commands: Executed[], pattern: RegExp, options: { skipFailed?: boolean } = {}): number {
   let found = -1
-  for (const match of commands.join('\n').matchAll(new RegExp(pattern.source, 'g'))) found = match.index
+  let offset = 0
+  for (const { text, failed } of commands) {
+    if (!(options.skipFailed && failed)) {
+      for (const match of text.matchAll(new RegExp(pattern.source, 'g'))) found = offset + match.index
+    }
+    offset += text.length + 1
+  }
   return found
 }
 
@@ -112,7 +139,7 @@ async function blockReason(input: Record<string, unknown>): Promise<string | nul
   if (transcript === null) return null
   const commands = executedCommands(transcript)
   const work = lastIndex(commands, WORK)
-  if (work < 0 || work < lastIndex(commands, WAITING)) return null
+  if (work < 0 || work < lastIndex(commands, WAITING, { skipFailed: true })) return null
   return `PR #${pr.number} 이 열려 있고 검사나 리뷰를 기다리는 중이다. 턴을 끝내지 말고 이 턴에서 \`orch queue gate ${pr.number} --wait\` 를 전경으로 실행한다. 종료 코드 3(GATE-PENDING)이면 같은 명령을 다시 실행한다. 통과하면 \`orch worker report --ready ${pr.number}\` 로 준비됨을 보낸다. 코디네이터나 사용자의 답이 필요하면 \`orch worker ask\` 로 묻고 끝낸다.`
 }
 
