@@ -1,6 +1,7 @@
 // 경로를 확인하는 테스트는 임시 폴더의 .git 표지를 읽는 대역을 쓴다.
 // 테스트가 직접 준 withRun 은 그대로 우선하고, 그 밖의 명령은 기존 실행 함수로 보낸다.
 import { test as nodeTest, type TestContext } from 'node:test'
+import { tempDir } from '../../../../modules/testkit/temp.ts'
 import { withGitTop } from '../../../../modules/work-board/path.ts'
 import { currentRunner, withRun } from '../../scripts/lib/proc.ts'
 import { repoGit, repoTop } from './repo-git.ts'
@@ -34,8 +35,19 @@ export function withRepoGitTop<T>(body: () => T): T {
   return withGitTop((cwd) => repoTop(cwd) ?? '', body)
 }
 
+// .git 없는 임시 폴더에서는 ORCH_DIR 과 무관하게 홈 보드를 쓴다.
+// beforeEach 에서 홈을 따로 준비한 테스트는 그 폴더를 그대로 쓴다.
+const inheritedHome = process.env.HOME
+
 export function test(name: string, body: (context: TestContext) => unknown): Promise<void> {
   return nodeTest(name, async (context) => {
-    await withRepoPathGit(() => withRepoGitTop(() => body(context)))
+    const home = process.env.HOME
+    if (!home || home === inheritedHome) process.env.HOME = tempDir('repo-home-', context)
+    try {
+      await withRepoPathGit(() => withRepoGitTop(() => body(context)))
+    } finally {
+      if (home === undefined) delete process.env.HOME
+      else process.env.HOME = home
+    }
   })
 }
