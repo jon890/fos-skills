@@ -166,6 +166,48 @@ test("심볼릭 링크를 통해 다른 파일을 반영하지 않는다", async
   assert.ok(lstatSync(file).isSymbolicLink())
 })
 
+test("추적하는 다른 Markdown 의 표지도 sync 와 doctor 가 찾고, 코드 블록 안의 예시 문서는 고치지 않는다", async (t) => {
+  const root = tempDir("fragments-", t)
+  const repo = join(root, "repo")
+  mem = new MemoryGit()
+  mem.run(["init", "-q", repo])
+  mkdirSync(join(repo, "docs"))
+  const file = join(repo, "docs", "code-review.md")
+  const example = join(repo, "docs", "spec.md")
+  const untracked = join(repo, "docs", "scratch.md")
+  const original = `# 코드 리뷰\n\n${block("code-review", "옛 규칙\n")}`
+  const examples = `# 설계\n\n\`\`\`md\n${block("code-review", "")}\`\`\`\n\n    ${begin("code-review")}\n`
+  writeFileSync(file, original)
+  writeFileSync(example, examples)
+  writeFileSync(untracked, original)
+  mem.run(["-C", repo, "add", "docs/code-review.md", "docs/spec.md"])
+
+  assert.equal(doctorLines(repo)[0], `FRAGMENT-STALE code-review ${realpathSync(file)}:3`)
+  const applied = await run(repo, ["--apply"])
+  assert.equal(applied.code, 0, applied.stderr)
+  assert.match(applied.stdout, /FRAGMENT-APPLIED code-review .*code-review\.md:3/)
+  assert.doesNotMatch(applied.stdout, /spec\.md/)
+  assert.equal(readFileSync(file, "utf8"), original.replace("옛 규칙\n", review))
+  assert.equal(readFileSync(example, "utf8"), examples)
+  assert.equal(readFileSync(untracked, "utf8"), original)
+})
+
+test("다른 Markdown 의 표지가 깨졌으면 그 파일을 알리고 어느 파일도 고치지 않는다", async (t) => {
+  const root = tempDir("fragments-", t)
+  mem = new MemoryGit()
+  mem.run(["init", "-q", root])
+  const agents = join(root, "AGENTS.md")
+  const other = join(root, "guide.md")
+  const stale = block("code-review", "옛 규칙\n")
+  writeFileSync(agents, stale)
+  writeFileSync(other, `${begin("open")}\n`)
+  mem.run(["-C", root, "add", "AGENTS.md", "guide.md"])
+  const failed = await run(root, ["--apply"])
+  assert.equal(failed.code, 2)
+  assert.match(failed.stderr, /FRAGMENT-INVALID .*guide\.md /)
+  assert.equal(readFileSync(agents, "utf8"), stale)
+})
+
 test("진입점은 orch fragments sync 와 doctor 를 fragments/sync.ts 와 doctor/orch-doctor.ts 로 넘긴다", async (t) => {
   const root = tempDir("fragments-", t)
   const synced = await throughEntry((start) => orch(["fragments", "sync", "--repo", root, "--apply"], start), root)

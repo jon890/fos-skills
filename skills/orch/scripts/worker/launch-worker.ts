@@ -42,6 +42,10 @@
 //     0. 선택 인자가 모두 없으면 fillSelectionDefaults 가 지시서 값을 넣는다. 넣은 값은 직접 준 값과 같게 이어하기 판단과 기록을 거친다.
 //        selectionVerdict 로 지시서의 행별 worker 와 후보 밖 이유를 검사한다. 새 지시서의 비교 칸과 experiment 줄은 거절한다.
 //        새 실행은 agent/model/effort 도 대조한다. 지시서와 다른 조합은 같은 행의 후보라도 거부한다. 같은 지시서·설정의 이어하기는 옛 형식을 허용한다.
+//        이어 띄울 때 저장한 최초 배정과 지시서(또는 인자)의 조합이 다르면 지시서를 따른다. 최초 요청과 같으면 최초 배정을 그대로 쓰고, 추첨 배정은 다시 추첨하지 않는다.
+//        최초 요청은 배정에 requested 로 함께 저장한다. 그 칸이 없는 옛 추첨 배정은 추첨 결과가 아니라 첫 실행 기록의 요청값이다. 시작하지 못한 배정도 추첨이 아니면 같은 규칙을 새 띄우기에 적용한다.
+//        요청과 배정이 어긋나면 LAUNCH-EFFECTIVE 와 실행 이력의 selection_changes 에 이유를 남긴다: spec_changed(지시서를 고쳐 배정을 버림),
+//        explicit_selection(인자로 고름), assignment_skipped(원격이나 고정 설정처럼 지시서 변경 없이 배정을 쓰지 않음), review_floor(리뷰 등급에 못 미쳐 버림), weighted_assignment(추첨 배정이 지시서와 다른 조합으로 띄움).
 //     0-0-0. `리뷰 PR:` 이 있는 지시서는 리뷰 모델이 구현 모델보다 낮은 등급이면 거부한다(사용자 결정 2026-12-18). 구현 모델은 그 PR 브랜치의 띄우기 이력에 남은
 //        실제 실행 설정이고, 등급은 references/agent-selection.md 「모델 등급」 표다. 같은 브랜치를 여러 모델이 만들었으면 가장 높은 등급과 대조한다.
 //        추첨과 한도 대체도 낮은 후보를 뺀다. 남는 후보가 없으면 띄우지 않는다. --grade-ack 이 있으면 대조하지 않는다.
@@ -882,6 +886,9 @@ export function selectionReject(specPath: string, passthru: string[], repo: stri
 }
 
 const accountField = (account: string | null): { account?: string } => (account ? { account } : {})
+
+// 저장한 최초 배정. requested 는 그 배정을 만들 때의 요청 조합이다
+type RequestedAllocation = RoutingAllocation & { requested?: Candidate }
 
 export type Decided = {
   reject: { text: string; code: number } | null
@@ -1727,12 +1734,17 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   const belowFloor = review?.floor && a.gradeAck === null ? gradeProblem : undefined
 
   let firstRequested: Candidate | undefined
+  // 배정에 함께 저장한 최초 요청이 있으면 그것이 기준이다. 이 칸이 없는 옛 배정만 기본 후보나 첫 실행 기록에서 읽는다.
+  // 가중 배정의 default는 당시 행의 기본 후보라 최초 요청과 다를 수 있다
+  const differsFromFirst = (allocation: RequestedAllocation) => {
+    const known = allocation.requested ?? (allocation.kind === "weighted" ? (firstRequested ?? (continuing && explicitSelection ? allocation.selected : undefined)) : allocation.default)
+    return !!known && !sameCandidate(requested, known)
+  }
   const selectedFor = (allocation: RoutingAllocation | undefined) => {
     if (!allocation || reusedTerminal) return undefined
     if (!continuing && (direct || !local || remoteSelector)) return undefined
-    // 가중 배정의 default는 당시 행의 기본 후보라 최초 요청과 다를 수 있다.
-    const original = allocation.kind === "weighted" ? (firstRequested ?? allocation.selected) : allocation.default
-    if (continuing && explicitSelection && !sameCandidate(requested, original)) return undefined
+    // 최초 요청과 지시서(또는 인자)의 조합이 다르면 배정을 쓰지 않는다(머리 주석의 「0-0」). 최초 요청을 알 수 없으면 추첨 결과를 지킨다
+    if (differsFromFirst(allocation)) return undefined
     // 앞 배정 뒤 더 높은 모델이 구현을 이어받았으면 그 배정 대신 지시서의 조합을 쓴다
     if (belowFloor?.(allocation.selected)) return undefined
     return allocation.selected
@@ -1744,12 +1756,12 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       continuing ? row.work_id === key : row.allocation && !sameCandidate(row.allocation.selected, requested) && resolve(realPath(retryRepo), row.spec) === realPath(a.spec),
     )
     saved = work?.allocation
-    if (continuing && explicitSelection && saved?.kind === "weighted" && work?.first_dispatch) {
-      const first =
-        priorSelection?.dispatch === work.first_dispatch
-          ? priorSelection
-          : (launchHistory(retryRepo).find((entry) => entry.dispatch === work.first_dispatch) ?? readLaunch(retryRepo, work.first_dispatch))
-      firstRequested = first?.effective?.requested
+    // 시작에 실패한 실행만 있으면 first_dispatch 가 없어 가장 앞 dispatch 를 본다
+    const firstDispatch = work?.first_dispatch ?? work?.dispatches[0]
+    if (saved?.kind === "weighted" && firstDispatch) {
+      const first = priorSelection?.dispatch === firstDispatch ? priorSelection : (launchHistory(retryRepo).find((entry) => entry.dispatch === firstDispatch) ?? readLaunch(retryRepo, firstDispatch))
+      // requested 칸은 요청과 다르게 띄운 기록에만 있다. 칸이 없으면 추첨 결과가 곧 최초 요청이다
+      if (first?.effective) firstRequested = first.effective.requested ?? saved.selected
     }
   } catch {
     // 실행할 때 최초 배정 기록의 오류를 알리고 기본 선택을 쓴다.
@@ -2005,8 +2017,9 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
             boardItem: preparedIssue.item,
             at: new Date().toISOString(),
           },
-          (input) =>
-            allocateRouting({
+          (input) => ({
+            requested,
+            ...allocateRouting({
               requested,
               snapshot: routingSnapshot,
               row: policyRow,
@@ -2015,6 +2028,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
               fallback,
               random,
             }),
+          }),
         )
         if (claimed === "pending") {
           alreadyClaimed = true
@@ -2046,7 +2060,11 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     const candidateOverride = limitOverride ?? candidateOverrideOf(specText)
     const selectionChanges = [
       ...(reusedTerminal && allocation ? ["terminal_reused"] : []),
-      ...(!reusedTerminal && allocation && !selected && !sameCandidate(requested, allocation.selected) ? ["explicit_selection"] : []),
+      // 요청한 조합이 저장한 배정과 달라 요청을 따른 이유와, 배정이 요청을 바꾼 이유
+      ...(!reusedTerminal && allocation && !selected && !sameCandidate(requested, allocation.selected)
+        ? [belowFloor?.(allocation.selected) ? "review_floor" : explicitSelection ? "explicit_selection" : differsFromFirst(allocation) ? "spec_changed" : "assignment_skipped"]
+        : []),
+      ...(selected && !sameCandidate(selected, requested) ? ["weighted_assignment"] : []),
       ...(limitOverride ? [limitOverride.reason] : []),
       ...(generation && generation.from !== generation.to ? [generation.reason] : []),
     ]
@@ -2230,10 +2248,10 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       }
       out(result.stdout + result.stderr)
       // 짧은 출력은 worker-start JSON 을 내지 않는다. 코디네이터가 고른 값과 대조하는 launch.effective 만 판정 줄로 남긴다(references/launch.md 「띄운 직후 확인」)
-      if (result.code === 0 && (candidateOverride || generation || (selected && !sameCandidate(selected, requested)))) {
+      if (result.code === 0 && (candidateOverride || generation || selectionChanges.length)) {
         const effective = effectiveOf(result.stdout)
         out(
-          `LAUNCH-EFFECTIVE ${JSON.stringify({ ...(limitOverride && allocation?.kind !== "challenger" && allocation?.kind !== "weighted" ? candidateOf(passthru) : {}), ...effective, ...(candidateOverride ? { candidateOverride } : {}), ...(generation ? { generation } : {}) })}`,
+          `LAUNCH-EFFECTIVE ${JSON.stringify({ ...(limitOverride && allocation?.kind !== "challenger" && allocation?.kind !== "weighted" ? candidateOf(passthru) : {}), ...effective, ...(candidateOverride ? { candidateOverride } : {}), ...(generation ? { generation } : {}), ...(selectionChanges.length ? { selection_changes: selectionChanges } : {}) })}`,
         )
       } else if (short() && result.code === 0) out(`LAUNCH-EFFECTIVE ${jget(result.stdout, "launch.effective") || "-"}`)
       // 실패한 시작의 receipt(failedStage, 남은 자원, request id)는 다시 불러 볼 수 없다. 다시 부르면 Task 가 하나 더 생긴다.

@@ -26,7 +26,7 @@ node scripts/run-tests.ts skills/orch/scripts/board/board-edit.spec.ts
 
 Gradle 과 Playwright 는 CI 가 JUnit XML 을 artifact 로 올리면 `orch test-times top` 으로 볼 수 있다.
 orch 설정 `test_times` 절에 `workflow`(CI workflow 파일 이름), `artifact`(artifact 이름 glob, 기본 `test-times-*`), `format: junit` 을 둔다.
-`workflow` 가 없으면 기록 단계가 꺼지고, artifact 이름이 기본값과 다르면 기록을 찾지 못한다. 키의 뜻은 fos-skills 저장소 `docs/data-schema.md` 의 설정 표가 갖는다.
+`workflow` 가 없으면 기록 단계가 꺼지고, artifact 이름이 기본값과 다르면 기록을 찾지 못한다. 키의 뜻은 `orch config show --all test_times` 가 보인다.
 CI 가 올리지 않으면 그 저장소 메인 세션에 요청한다.
 
 ## 기록이 없을 때 직접 재기

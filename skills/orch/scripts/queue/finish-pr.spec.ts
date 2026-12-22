@@ -2159,7 +2159,7 @@ describe("짧은 출력", () => {
     Object.assign(c.state.pr, { state: "CLOSED", merge: null })
     const r = await c.finish(["--run", "run_1"], { ORCH_OUTPUT: "short" })
     assert.equal(r.code, 1, both(r))
-    assert.equal(r.stdout.trim(), "FINISH-FAIL PR 77 가 머지 없이 닫혔다")
+    assert.equal(r.stdout.trim(), "FINISH-FAIL PR 77 가 머지 없이 닫혔다. 다음: PR 을 다시 열지, 일을 접을지 사용자에게 묻는다")
   })
 
   test("끝까지 가면 LAST-PR 과 FINISH-DONE 이고 시각 붙은 진행 줄이 없다", async (t) => {

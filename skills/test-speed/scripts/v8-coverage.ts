@@ -29,6 +29,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import * as nodeModule from "node:module"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { isMain } from "../../../modules/kit/is-main.ts"
 
 export type Options = { dir: string; repo: string | null; depth: number; include: RegExp | null; shallow: number; json: string | null }
 export type Range = { startOffset: number; endOffset: number; count: number }
@@ -297,4 +298,4 @@ function main(argv: string[]): number {
   return 0
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main(process.argv.slice(2))
+if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))

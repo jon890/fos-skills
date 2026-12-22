@@ -100,16 +100,16 @@ describe("원격 인스턴스의 질문을 맥에서 답한다", () => {
   test("그 항목의 첫 질문은 보드 단계를 기다림으로 바꾸고, 답을 받으면 원래 표시로 되돌린다", async () => {
     const w = await relayWorld()
     ok(await board(w.b, "step-add", "issue-7", "구현"))
-    ok(await board(w.b, "step-mark", "issue-7", "1", "auto"))
+    ok(await board(w.b, "step-mark", "issue-7", "2", "auto"))
     const id = idOf((await ask(w)).stdout)
     const marked = JSON.parse((await board(w.b, "steps", "issue-7")).stdout) as Array<{ text: string }>
-    assert.match(marked[0].text, /\[wait: 맥에 질문을 전하고 답을 기다린다\]/)
+    assert.match(marked[1].text, /\[wait: 맥에 질문을 전하고 답을 기다린다\]/)
     ok(await syncA(w))
     ok(await relay(w.a, "answer", id, "--answer", "1시간"))
     ok(await syncB(w))
     const restored = JSON.parse((await board(w.b, "steps", "issue-7")).stdout) as Array<{ text: string }>
-    assert.doesNotMatch(restored[0].text, /wait:/)
-    assert.match(restored[0].text, /\[auto\]/)
+    assert.doesNotMatch(restored[1].text, /wait:/)
+    assert.match(restored[1].text, /\[auto\]/)
   })
 })
 

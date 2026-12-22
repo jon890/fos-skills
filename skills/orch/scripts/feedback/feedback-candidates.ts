@@ -7,24 +7,13 @@ import { basename, join, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
+import { usageError } from "../lib/help/format.ts"
+import { FEEDBACK_HELP, feedbackNext, recordHelp } from "../lib/help/records.ts"
 import { ensure, pathOf } from "../lib/paths.ts"
 import { isOpen, parse, parseLegacy, render, scan, targetOf, TARGETS, validStatus, type Field } from "../lib/records/feedback.ts"
 import { collectFeedback, notifyFeedback } from "../lib/records/feedback-loop.ts"
 import { oneLine, validSlug } from "../lib/records/study.ts"
 
-const USAGE = [
-  '사용법: orch feedback add --slug 이름 --title 제목 --target "core 스킬 | 이 저장소" --skill 스킬 --file 스킬파일 --situation 상황 --problem 문제 --want 바라는기능 --evidence 근거 --significance 유의미한이유 --nontrivial 단순함정이아닌이유 --structural 구조로막는방법 [--repo DIR]',
-  "        orch feedback list [--open] [--repo DIR]",
-  '        orch feedback set --slug 이름 --status "후보 | 채택 #PR | 기각(이유) | 보류(이유)" [--target "core 스킬 | 이 저장소"] [--repo DIR]',
-  "        orch feedback migrate [--apply] [--trash DIR] [--repo DIR]",
-  "        orch feedback collect",
-  "          각 후보 줄의 마지막 두 칸은 slug 와 후보 파일의 절대경로다.",
-  "        orch feedback notify [--trash DIR]",
-  "후보 파일은 add 와 set 으로만 기록하고 고친다. 파일에 직접 글을 덧붙이지 않는다.",
-  '--slug 는 영문 소문자, 숫자, 하이픈으로 짓는다. 다른 저장소에서도 생기면 --target 은 "core 스킬", 이 저장소에 한정되면 "이 저장소" 다.',
-  "실제 시간이나 실패가 줄고, 단순 함정이 아니며, 스크립트·검사기·구조로 막을 수 있을 때만 후보로 올린다. 세 이유를 각각 적는다.",
-  "후보는 주 checkout 의 orch 루트 아래 feedback/ 에 쌓인다. 1 은 중복 또는 처리 실패, 2 는 빠진 인자나 사용법 오류다.",
-].join("\n")
 const OPTIONS = {
   ...Object.fromEntries(
     ["slug", "title", "target", "skill", "file", "situation", "problem", "want", "evidence", "significance", "nontrivial", "structural", "status", "repo", "trash"].map((key) => [
@@ -64,7 +53,7 @@ export function main(argv: string[]): number {
     }
     const { values, positionals } = parsed
     if (values.help) {
-      process.stdout.write(`${USAGE}\n`)
+      process.stdout.write(`${recordHelp(FEEDBACK_HELP, "feedback", positionals[0])}\n`)
       return 0
     }
     const [command, ...rest] = positionals
@@ -97,10 +86,10 @@ export function main(argv: string[]): number {
               `${row.repo.name}\t${targetOf(row.candidate)}\t${row.candidate.values.상태}\t${row.candidate.title}${row.version ? `\t${row.version}` : ""}${row.detail ? `\t${row.detail}` : ""}\t${row.candidate.slug}\t${resolve(row.candidate.file)}\n`,
             )
         }
-        for (const error of collected.errors) process.stdout.write(`READ-FAIL ${error}\n`)
+        for (const error of collected.errors) process.stdout.write(`${feedbackNext(`READ-FAIL ${error}`)}\n`)
       } else {
         for (const line of notifyFeedback(collected, trash)) process.stdout.write(`${line}\n`)
-        for (const error of collected.errors) process.stdout.write(`READ-FAIL ${error}\n`)
+        for (const error of collected.errors) process.stdout.write(`${feedbackNext(`READ-FAIL ${error}`)}\n`)
       }
       return 0
     }
@@ -142,7 +131,14 @@ export function main(argv: string[]): number {
         const candidate = found.candidates.find((c) => c.slug === slug)
         if (!candidate) throw new Refused(`${slug} 후보가 없다. feedback list 로 이름을 본다`)
         const temp = `${file}.tmp-${process.pid}`
-        writeFileSync(temp, render(candidate.title, { ...candidate.values, ...(target === undefined ? {} : { 대상: target }), 상태: status }))
+        writeFileSync(
+          temp,
+          render(candidate.title, {
+            ...candidate.values,
+            ...(target === undefined ? {} : { 대상: target }),
+            상태: status,
+          }),
+        )
         renameSync(temp, file)
         process.stdout.write(`SET ${slug} ${status}\n`)
       }
@@ -161,7 +157,7 @@ export function main(argv: string[]): number {
       const refused = parsed.filter((plan) => plan.candidates.some((candidate) => !parse(candidate.text)))
       for (const plan of refused) {
         const bad = plan.candidates.filter((candidate) => !parse(candidate.text)).map((candidate) => candidate.file)
-        process.stderr.write(`REFUSED ${plan.file} 옮긴 후보를 다시 읽지 못해 원본을 남긴다: ${bad.join(", ")}\n`)
+        process.stderr.write(`${feedbackNext(`REFUSED ${plan.file} 옮긴 후보를 다시 읽지 못해 원본을 남긴다: ${bad.join(", ")}`)}\n`)
       }
       const plans = parsed.filter((plan) => !refused.includes(plan))
       // 쓰기 전에 모두 확인하고 기존 후보와 휴지통 파일을 덮어쓰지 않는다.
@@ -201,19 +197,20 @@ export function main(argv: string[]): number {
         for (const candidate of plan.candidates) process.stdout.write(`${values.apply ? "MIGRATED" : "PREVIEW"} ${plan.file} -> ${candidate.file}\n${candidate.text}`)
         if (values.apply) process.stdout.write(`TRASHED ${plan.file} ${plan.dest}\n`)
       }
-      process.stdout.write(`${values.apply ? "APPLIED" : "DRY-RUN"} ${plans.length} files ${plans.reduce((n, p) => n + p.candidates.length, 0)} candidates\n`)
+      process.stdout.write(`${feedbackNext(`${values.apply ? "APPLIED" : "DRY-RUN"} ${plans.length} files ${plans.reduce((n, p) => n + p.candidates.length, 0)} candidates`)}\n`)
       if (refused.length) return 1
     }
     return 0
   } catch (error) {
-    return failure(error)
+    return failure(error, argv[0])
   }
 }
 
 // 실패를 종료 코드와 안내 줄로 바꾼다. 같은 이름을 동시에 적어 wx 쓰기가 EEXIST 로 지면 스택 없이 안내하고 1 이다
-export function failure(error: unknown): number {
+export function failure(error: unknown, verb?: string): number {
   if (error instanceof Usage) {
-    process.stderr.write(`${USAGE}\n${error.message}\n`)
+    const doc = FEEDBACK_HELP[`feedback ${verb}`]
+    process.stderr.write(`${doc ? usageError(doc, error.message) : `${recordHelp(FEEDBACK_HELP, "feedback", undefined)}\n${error.message}`}\n`)
     return 2
   }
   if ((error as NodeJS.ErrnoException).code === "EEXIST") {
@@ -221,7 +218,7 @@ export function failure(error: unknown): number {
     return 1
   }
   if (error instanceof Refused) {
-    process.stderr.write(`${error.message}\n`)
+    process.stderr.write(`${feedbackNext(error.message)}\n`)
     return 1
   }
   process.stderr.write(`feedback: ${(error as Error).message}\n`)

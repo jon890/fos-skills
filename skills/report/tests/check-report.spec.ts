@@ -11,7 +11,7 @@ import { pathToFileURL } from "node:url"
 import { runInProcess } from "../../../export-only-skills/korean-check/tests/inproc.ts"
 import { tempDir } from "../../../modules/testkit/temp.ts"
 import { extractText, main, TEMPLATE_SAMPLES } from "../scripts/check-report.ts"
-import { useIo } from "../scripts/io.ts"
+import { useIo } from "../../../modules/kit/io.ts"
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
 const SKILL = join(import.meta.dirname, "..")
@@ -478,11 +478,12 @@ describe("--korean", () => {
 
   test("korean-check 를 찾지 못하면 2", async (t) => {
     const s = setup(t)
-    const scripts = join(s.dir, "lonely", "report", "scripts")
-    mkdirSync(scripts, { recursive: true })
+    const root = join(s.dir, "lonely")
+    const scripts = join(root, "skills", "report", "scripts")
     cpSync(join(SKILL, "scripts"), scripts, { recursive: true })
+    cpSync(join(SKILL, "..", "..", "modules", "kit"), join(root, "modules", "kit"), { recursive: true })
     // 옮긴 사본의 main 을 부른다. 사본은 자기 자리에서 korean-check 를 찾는다
-    const copy = { ...(await import(pathToFileURL(join(scripts, SCRIPT_NAME)).href)), ...(await import(pathToFileURL(join(scripts, "io.ts")).href)) } as Command
+    const copy = { ...(await import(pathToFileURL(join(scripts, SCRIPT_NAME)).href)), ...(await import(pathToFileURL(join(root, "modules", "kit", "io.ts")).href)) } as Command
     const done = runReport(["--korean", s.write(OK_BODY)], { HOME: join(s.dir, "home") }, copy)
     assert.equal(done.code, 2, done.stdout + done.stderr)
     assert.equal(done.stderr, "check-report: korean-check 를 찾지 못했다. KOREAN_CHECK 로 그 스킬 경로를 준다\n")

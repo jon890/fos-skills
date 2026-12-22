@@ -1,17 +1,27 @@
 // 도움말이 다시 늘거나 옵션을 빠뜨리지 않는지 본다. 도움말 원본은 scripts/lib/help/ 다.
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
+import { fileURLToPath } from "node:url"
 import { OPTIONS as HANDOFF_OPTIONS } from "../../scripts/cleanup/handoff-cleanup.ts"
 import { OPTIONS as WORKTREE_OPTIONS } from "../../scripts/cleanup/remove-worktree.ts"
 import { SWEEP_OPTIONS } from "../../scripts/cleanup/steps/cli.ts"
+import { FINISH_OPTIONS } from "../../scripts/core/finish-options.ts"
+import { QUEUE_VALUE_OPTIONS } from "../../scripts/core/queue-options.ts"
 import { COMMANDS } from "../../scripts/lib/commands.ts"
 import { renderHelp, usageLine } from "../../scripts/lib/help/format.ts"
 import type { HelpDoc } from "../../scripts/lib/help/format.ts"
 import { HELP, UNMIGRATED_GROUPS } from "../../scripts/lib/help/index.ts"
 
 const LIMIT = 1000
-// 상한을 넘겨야 하는 명령과 이유. 지금은 없다
-const EXCEPTIONS: Record<string, { limit: number; reason: string }> = {}
+// 상한을 넘겨야 하는 명령과 이유
+const EXCEPTIONS: Record<string, { limit: number; reason: string }> = {
+  "queue run": {
+    limit: 2000,
+    reason: "머지 큐 옵션이 서른 개가 넘고 queue merge 와 queue gate 도 이 목록을 가리킨다",
+  },
+}
 // 옮기지 않은 묶음의 처음 목록이다. 여기에 더하지 않는다. 새 묶음은 lib/help 에 글을 둔다
 const FIRST_UNMIGRATED = [
   "wait",
@@ -45,7 +55,137 @@ const FIRST_UNMIGRATED = [
   "slot",
 ]
 // parseArgs 옵션 표에서 도움말이 빼도 되는 것
-const SCRIPT_OPTIONS: Record<string, object> = { "cleanup sweep": SWEEP_OPTIONS, "cleanup worktree": WORKTREE_OPTIONS, "cleanup handoff": HANDOFF_OPTIONS }
+const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), "../../scripts")
+
+// 옵션 표를 내보내지 않는 스크립트는 파서 원문에서 읽는다. 새 옵션을 파서에 더하면 도움말 검사가 함께 걸린다
+function source(file: string): string {
+  return readFileSync(join(SCRIPTS, file), "utf8")
+}
+const matched = (file: string, pattern: RegExp) => [...source(file).matchAll(pattern)].map((m) => m[1])
+// parseArgs 의 `이름: { type:` 항목. help 는 검사에서 빠진다
+const parsed = (file: string) => [...matched(file, /"?\b([a-z][a-z-]*)"?: \{ type:/g), ...(source(file).includes("...MAIN_GUARD_OPTIONS") ? ["not-main"] : [])]
+const flags = (options: string[]) => Object.fromEntries(options.map((name) => [name.replace(/^--/, ""), true]))
+// --repo 는 머지 큐 옵션이라 queue run 도움말이 설명한다
+const MERGE_OWN = matched("queue/merge-with-finish.ts", /(?:name|arg) === "(--[a-z-]+)"/g).filter((name) => name !== "--repo")
+const RUN_OWN = [...QUEUE_VALUE_OPTIONS, "--declined-bot", ...matched("queue/steps/options.ts", /arg === "(--[a-z-]+)"/g).filter((name) => !["--help", "--max-wait", "--wait"].includes(name))]
+
+// board-edit 는 동작들이 옵션 표 하나를 함께 쓴다. 동작마다 받는 것을 적고, 아래 테스트가 합이 파서의 표와 같은지 본다
+const EDIT = ["repo", "board", "not-main"]
+const BOARD_EDIT: Record<string, string[]> = {
+  set: ["title", "reason", "priority", "feature", "task", "task-ref", ...EDIT],
+  step: ["on", ...EDIT],
+  "add-step": ["on", ...EDIT],
+  show: ["json", ...EDIT],
+  del: ["force", "done", ...EDIT],
+  "clear-done": ["all", ...EDIT],
+  undo: EDIT,
+  "worker-dismiss": EDIT,
+  "pr-row": ["row-id", "progress", "wait", "assign", "detach", "move", "merged", "drop", ...EDIT],
+  ignore: EDIT,
+  check: ["command", "expect", "pr", "clear", ...EDIT],
+  get: ["json", ...EDIT],
+  list: ["status", "json", ...EDIT],
+}
+const APPROVAL: Record<string, string[]> = {
+  add: ["title", "kind", "preview", "item", "step", "then", "link", "target", "change", "rollback", "command", "keep-open", "replace", "replace-kind", "run", "repo", "full", "not-main"],
+  list: ["full", "repo"],
+  cancel: ["reason", "repo", "not-main"],
+  check: ["version", "peek", "repo", "not-main"],
+  "decline-check": ["version", "message-id", "finish", "step-text", "close-item", "item-fingerprint", "repo"],
+}
+// 상주 루프만 넘기는 옵션은 board sync 도움말에 적지 않는다
+const SYNC_INTERNAL = ["worker-ends", "worker-revivals", "worker-steps", "open-prs", "completed-reviews", "completed-items"]
+const BOARD_OPTIONS: Record<string, object> = {
+  ...Object.fromEntries(Object.entries(BOARD_EDIT).map(([verb, names]) => [`board ${verb}`, flags(names)])),
+  ...Object.fromEntries(Object.entries(APPROVAL).map(([verb, names]) => [`board approval ${verb}`, flags(names)])),
+  "board claim": flags(parsed("board/board-claim.ts")),
+  "board unclaim": flags(parsed("board/board-claim.ts").filter((name) => name !== "check")),
+  "board issue": flags(parsed("board/board-issue.ts")),
+  "board handoff": flags(parsed("board/board-handoff.ts")),
+  "board sync": flags(parsed("board/board-sync.ts").filter((name) => !SYNC_INTERNAL.includes(name))),
+  "board release": flags(parsed("board/board-release.ts")),
+  "board follow": flags(parsed("board/board-follow.ts")),
+  "board events": flags(parsed("board/board-events.ts")),
+  "board auto-check": flags(parsed("board/auto-check.ts")),
+}
+
+// 동작마다 받는 옵션. 아래 테스트가 합이 파서의 표와 같은지 본다
+const OPEN_MAIN = ["open-main", "agent", "model", "after-unknown"]
+const KNOWLEDGE: Record<string, string[]> = {
+  add: ["criteria-checked", "layer", "topic", "fact", "source", "repo-doc", "fix", "repo"],
+  list: ["open", "repo"],
+  set: ["id", "status", "note", "repo"],
+  bundle: ["rebuild", "repo", "not-main"],
+  send: ["card", "version", "chat", "direct", "run", "repo", "not-main", ...OPEN_MAIN],
+  moved: ["file", "id", "none", "repo"],
+  harvest: ["repo"],
+  search: ["topic", "repo"],
+  public: ["bundle", "version", "confirm", "by", "exclude", "reason", "edit", "file", "repo"],
+}
+const STUDY: Record<string, string[]> = {
+  list: ["open", "today", "date", "repo"],
+  add: ["slug", "topic", "question", "origin", "ref", "memo", "repo"],
+  set: ["slug", "status", "note", "repo"],
+  migrate: ["slug", "trash", "repo"],
+}
+const FEEDBACK: Record<string, string[]> = {
+  list: ["open", "repo"],
+  add: ["slug", "title", "target", "skill", "file", "situation", "problem", "want", "evidence", "significance", "nontrivial", "structural", "repo"],
+  set: ["slug", "status", "target", "repo"],
+  migrate: ["apply", "trash", "repo"],
+  collect: ["trash"],
+  notify: ["trash"],
+}
+const NIGHT: Record<string, string[]> = {
+  add: ["section", "text", "repo", "run"],
+  check: ["repo", "run"],
+  morning: ["repo", "run", "not-main"],
+}
+const FOLLOWUP: Record<string, string[]> = {
+  list: ["all", "repo"],
+  done: ["note", "no-finish", "run", "repo", "not-main"],
+}
+const groupFlags = (group: string, table: Record<string, string[]>) => Object.fromEntries(Object.entries(table).map(([verb, names]) => [`${group} ${verb}`, flags(names)]))
+
+const SCRIPT_OPTIONS: Record<string, object> = {
+  ...groupFlags("knowledge", KNOWLEDGE),
+  ...groupFlags("study", STUDY),
+  ...groupFlags("feedback", FEEDBACK),
+  ...groupFlags("night", NIGHT),
+  ...groupFlags("followup", FOLLOWUP),
+  ...BOARD_OPTIONS,
+  "cleanup sweep": SWEEP_OPTIONS,
+  "cleanup worktree": WORKTREE_OPTIONS,
+  "cleanup handoff": HANDOFF_OPTIONS,
+  "queue merge": flags(MERGE_OWN),
+  "queue run": flags(RUN_OWN),
+  "queue finish": flags([...Object.keys(FINISH_OPTIONS), "not-main"]),
+  // gate 는 머지 큐 옵션을 다 받지만 쓰는 것만 적는다
+  "queue gate": flags([
+    "wait",
+    "max-wait",
+    "no-review-request",
+    "review-timeout",
+    "repo",
+    "required",
+    "required-check",
+    "allow-fail",
+    "allow-fail-check",
+    "threads-cmd",
+    "declined-bot",
+    "review-cap-ack",
+  ]),
+  "queue review-request": flags(parsed("queue/review-request.ts")),
+  "queue stop": flags(parsed("queue/queue-stop.ts")),
+  "queue conflicts": flags(parsed("queue/notify-conflicts.ts")),
+  "queue overlap": flags(parsed("queue/overlap_units.ts")),
+  "queue reserve": flags(parsed("queue/reserve-migration.ts").filter((name) => name !== "prune")),
+  "queue reserve prune": flags(["repo", "not-main"]),
+  "config show": flags(["all", "repo", "machine"]),
+  "config get": flags(["repo", "machine"]),
+  "config set": flags(["json", "repo", "machine"]),
+  "config unset": flags(["repo", "machine"]),
+}
 
 export function overLimit(doc: HelpDoc, limit: number): string | null {
   const length = [...renderHelp(doc)].length
@@ -54,12 +194,19 @@ export function overLimit(doc: HelpDoc, limit: number): string | null {
 
 // 사용법 줄의 옵션과 스크립트가 받는 옵션 가운데 옵션 설명에 없는 것
 export function missingOptions(doc: HelpDoc, accepted: string[]): string[] {
-  const listed = new Set(doc.options.map(([name]) => name))
+  // `--a, --b` 처럼 한 줄에 여럿을 적을 수 있다
+  const listed = new Set(doc.options.flatMap(([name]) => name.split(/[\s,]+/)))
   const used = usageLine(doc).match(/--[a-z][a-z-]*/g) ?? []
   return [...new Set([...used, ...accepted])].filter((name) => !listed.has(name)).sort()
 }
 
-const sample: HelpDoc = { command: "orch x y", purpose: "용도", args: "[--a]", options: [["--a", "뜻"]], exit: "0" }
+const sample: HelpDoc = {
+  command: "orch x y",
+  purpose: "용도",
+  args: "[--a]",
+  options: [["--a", "뜻"]],
+  exit: "0",
+}
 
 describe("명령 도움말", () => {
   test("한 명령의 도움말은 상한이나 이유를 적은 예외 상한을 넘지 않는다", () => {
@@ -75,6 +222,35 @@ describe("명령 도움말", () => {
         .map((key) => `--${key}`)
       assert.ok(accepted.length > 0, `${name}: SCRIPT_OPTIONS 에 옵션 표를 더한다`)
       assert.deepEqual(missingOptions(doc, accepted), [], `${name} 도움말에 옵션 설명이 빠졌다`)
+    }
+  })
+
+  test("board-edit 와 board-approval 의 동작별 옵션 목록은 파서가 받는 옵션을 빠뜨리지 않는다", () => {
+    for (const [file, table] of [
+      ["board/board-edit.ts", BOARD_EDIT],
+      ["board/board-approval.ts", APPROVAL],
+    ] as const) {
+      const union = new Set(Object.values(table).flat())
+      assert.deepEqual(
+        parsed(file).filter((name) => name !== "help" && !union.has(name)),
+        [],
+        `${file}: 새 옵션을 동작별 목록과 도움말에 더한다`,
+      )
+    }
+  })
+
+  test("knowledge 와 night, followup 의 동작별 옵션 목록은 파서가 받는 옵션을 빠뜨리지 않는다", () => {
+    for (const [file, table] of [
+      ["knowledge/knowledge-candidates.ts", KNOWLEDGE],
+      ["night/night-log.ts", NIGHT],
+      ["followup/orch-followup.ts", FOLLOWUP],
+    ] as const) {
+      const union = new Set(Object.values(table).flat())
+      assert.deepEqual(
+        parsed(file).filter((name) => name !== "help" && !union.has(name)),
+        [],
+        `${file}: 새 옵션을 동작별 목록과 도움말에 더한다`,
+      )
     }
   })
 

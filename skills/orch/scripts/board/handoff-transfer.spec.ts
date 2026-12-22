@@ -2,13 +2,30 @@
 // 준비 도구는 handoff-world.ts 에 있다. 분배 확장, 주소 변경, 되돌리기는 handoff-*.spec.ts 의 다른 파일이 본다.
 
 import assert from "node:assert/strict"
-import { readFileSync, rmSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { writeBoard } from "../lib/board/board-file.ts"
+import { boardSteps } from "../lib/board/board.ts"
+import { pathOf } from "../lib/paths.ts"
+import { mergedOps } from "../lib/board/board-ops.ts"
+import { stagesOf } from "../core/milestones.ts"
 import { describe, test } from "node:test"
 import { parseMarker } from "../lib/distribution/claims.ts"
-import { formatAddress, formatMessage, formatReturnFailed, parseAddress, parseMessage, parseReturnFailed, readRecords, remoteSender, summaryProblem } from "../lib/distribution/handoff-records.ts"
+import {
+  formatAddress,
+  formatMessage,
+  formatReturnFailed,
+  lockFile,
+  parseAddress,
+  parseMessage,
+  parseReturnFailed,
+  readRecords,
+  remoteSender,
+  summaryProblem,
+} from "../lib/distribution/handoff-records.ts"
+import { setRepoCoordinator } from "../lib/distribution/multi-mac-policy.ts"
 import { claimMarker, ISSUE, KEY } from "../../tests/helpers/claims-data.ts"
-import { A, B, SUMMARY, world, handoff, send, syncB, syncA, items, issue, box, ok, holder, gitIn } from "../../tests/helpers/handoff-world.ts"
+import { A, B, SUMMARY, asMac, world, handoff, send, syncB, syncA, items, issue, box, ok, holder, gitIn } from "../../tests/helpers/handoff-world.ts"
 
 describe("맥 사이 인계", () => {
   test("보내기, 받기, 회신, 원본 정리가 이어지고 다시 돌려도 바뀌지 않는다", async () => {
@@ -181,6 +198,78 @@ describe("맥 사이 인계", () => {
     const done = await syncB(w)
     ok(done)
     assert.match(String(done.stdout), /HANDOFF-SKIP msg_1 보낸 쪽\(term_stranger on DEVICE-A\)이 이 저장소에 등록한 상대 코디네이터가 아니다/)
+    assert.equal(items(w.b).length, 0)
+  })
+
+  test("단계 없는 인계를 받으면 기본 단계를 넣어, 작업 중으로 바꾸고 머지까지 마무리할 수 있다", async () => {
+    const w = world()
+    ok(await send(w))
+    ok(await syncB(w))
+    const got = items(w.b).find((row) => row.id === "issue-7")!
+    assert.equal(got.stages, "merge=1")
+    assert.deepEqual(
+      got.details.filter((line: { text: string }) => /^\d+\./.test(line.text)),
+      [{ text: "1. PR 머지", done: false }],
+    )
+    await asMac(w, w.b, () => {
+      assert.equal(writeBoard(w.b.board, [{ kind: "set", id: "issue-7", status: "doing", fields: { pr: "9" } }]).code, 0, "doing 항목에 진행률이 있다")
+      const item = items(w.b)[0]
+      const merged = mergedOps(item, boardSteps("issue-7", w.b.board)!, stagesOf(item)!, "9", "merge", { last: true, doneAfter: null, note: null })
+      assert.equal(merged.done, true)
+      assert.equal(writeBoard(w.b.board, merged.ops).code, 0)
+    })
+    assert.equal(items(w.b)[0].status, "done")
+  })
+
+  test("받는 저장소에 board.steps 가 있으면 그 단계를 넣는다", async () => {
+    const w = world()
+    const config = await asMac(w, w.b, () => pathOf("config", w.b.repo))
+    mkdirSync(dirname(config), { recursive: true })
+    writeFileSync(config, JSON.stringify({ board: { steps: ["[pr] PR", "[merge] 머지"] } }))
+    ok(await send(w))
+    ok(await syncB(w))
+    assert.equal(items(w.b)[0].stages, "pr=1,merge=2")
+  })
+
+  test("상대 등록이 틀려 거절한 인계는 읽은 것으로 적지 않고, 알림은 한 번만 내며, 설정을 고치고 다시 --sync 하면 한 번 처리한다", async () => {
+    const w = world()
+    ok(await send(w))
+    const mail = JSON.parse(readFileSync(w.box, "utf8"))
+    mail.messages[0].from_handle = `term_new on ${A.device}`
+    writeFileSync(w.box, JSON.stringify(mail))
+    assert.match(String((await syncB(w)).stdout), /HANDOFF-SKIP msg_1 /)
+    const again = await syncB(w)
+    ok(again)
+    assert.doesNotMatch(String(again.stdout), /HANDOFF-SKIP/, "설정이 그대로면 알림을 되풀이하지 않는다")
+    assert.match(String(again.stdout), /^HANDOFF-SYNC 0$/m)
+    await asMac(w, w.b, () => assert.ok(setRepoCoordinator(w.b.repo, A.id, "term_new")))
+    const fixed = await syncB(w)
+    ok(fixed)
+    assert.match(String(fixed.stdout), /^HANDOFF-RECEIVED issue-7 /m)
+    assert.equal(items(w.b).length, 1)
+    assert.match(String((await syncB(w)).stdout), /^HANDOFF-SYNC 0$/m, "받은 뒤에는 다시 처리하지 않는다")
+  })
+
+  test("보류했던 메시지가 설정을 고친 뒤 다른 이유로 끝 거절되면 그 이유를 알린다", async () => {
+    const w = world()
+    ok(await send(w))
+    const mail = JSON.parse(readFileSync(w.box, "utf8"))
+    mail.messages[0].from_handle = `term_new on ${A.device}`
+    mail.messages[0].body = mail.messages[0].body.replace(ISSUE, "https://github.com/other/repo/issues/7")
+    writeFileSync(w.box, JSON.stringify(mail))
+    assert.match(String((await syncB(w)).stdout), /HANDOFF-SKIP msg_1 보낸 쪽/)
+    await asMac(w, w.b, () => assert.ok(setRepoCoordinator(w.b.repo, A.id, "term_new")))
+    assert.match(String((await syncB(w)).stdout), /HANDOFF-SKIP msg_1 이슈 저장소\(other\/repo\)/)
+  })
+
+  test("옛 seen.json 에 적힌 메시지는 그대로 읽은 것으로 본다", async () => {
+    const w = world()
+    ok(await send(w))
+    const dir = await asMac(w, w.b, () => dirname(lockFile(w.b.repo)))
+    writeFileSync(join(dir, "seen.json"), JSON.stringify(["msg_1"]) + "\n")
+    const done = await syncB(w)
+    ok(done)
+    assert.match(String(done.stdout), /^HANDOFF-SYNC 0$/m)
     assert.equal(items(w.b).length, 0)
   })
 

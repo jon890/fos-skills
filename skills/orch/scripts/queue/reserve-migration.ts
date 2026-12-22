@@ -133,6 +133,8 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
+import { renderHelp, usageLine } from "../lib/help/format.ts"
+import { addNext, RESERVE, RESERVE_NEXT, RESERVE_PRUNE } from "../lib/help/queue.ts"
 import { autoMergeConfig, compareVersion, migrationOf, watchedDirs } from "../lib/pr/auto-merge.ts"
 import type { Migration } from "../lib/pr/auto-merge.ts"
 import { ConfigError, loadConfig } from "../lib/config.ts"
@@ -146,19 +148,8 @@ import { completePullFiles } from "../lib/pr/pr-files.ts"
 import { adrDirs, adrOf, addedPaths, choose, lockFile, migrationName, ownReservation, prune, readReservations, ReserveRejected, writeReservations } from "../lib/pr/reservations.ts"
 import type { Reservation, ReservationStore, ReserveKind } from "../lib/pr/reservations.ts"
 
-const USAGE = [
-  "사용법: orch queue reserve --module M --name TEXT [--kind sql|java|adr] [--date YYYY-MM-DD] [--repo DIR] [--dir DIR] [--branch B] [--base B] [--again [<옛 번호>] [--rename]]",
-  "        orch queue reserve prune [--repo DIR]",
-  "지시서의 orch-reserved 경로가 있으면 그 경로를 쓰고, 없으면 자기 워크트리에서 예약한다.",
-  "--module 은 설정의 migrations.dirs(sql, 기본), migrations.watch(java), adr.dirs(adr) 에서 고른다.",
-  "--name 은 영문 설명이다. Java 는 폴더의 파일명 형식(snake_case 또는 PascalCase)을 따른다. 후보 폴더가 여럿이면 --dir 로 고른다.",
-  "--date 는 --kind adr 이고 폴더가 ADR-YYYYMMDD-<설명>.md 일 때만 쓴다. 없으면 예약한 날의 로컬 날짜다. 같은 날의 같은 설명은 다음 날로 밀지 않고 사용법 오류다.",
-  "0 RESERVED 면 그 경로를 쓴다. reused 는 같은 번호다. renewed 면 기존 파일과 번호를 인용한 곳을 함께 고친다. 설명만 바꾼 --again 은 예약이 하나이고 번호가 유효하면 번호를 유지한다.",
-  "--again 의 RESERVED 줄 끝 same 은 옛 번호 그대로, new <옛 번호> 는 번호가 바뀌어 파일 이름과 번호를 인용한 곳을 고쳐야 한다는 뜻이다.",
-  "이 브랜치의 같은 모듈 예약이 여럿이면 --again <옛 번호> 로 바꿀 예약을 고른다. 없으면 2 로 후보 번호를 보인다.",
-  "1 조회 실패 또는 4 잠금 오류면 한 번 다시 부른다. 다시 실패하거나 2 사용법 오류면 출력과 함께 ask 한다.",
-  "RESERVED 줄이 없으면 파일을 만들지 않는다. 기준 브랜치를 합친 뒤 확인과 --again 사용은 references/spec-writing.md 를 본다.",
-].join("\n")
+// 사용법 오류에도 결과 줄의 뜻과 실패 처리가 보이게 도움말을 함께 낸다. 공통 지시서의 번호 예약 항목이 여기에 기댄다
+const USAGE = `${renderHelp(RESERVE)}\n${usageLine(RESERVE_PRUNE)}`
 const LOCK_WAIT_MS = 10_000
 // 브랜치가 없어도 예약을 남기는 예약 뒤 유예(머리 주석의 「정리 판정」). worker 를 띄워 브랜치를 만들기까지 하루를 넘기지 않는다고 본다
 const GONE_GRACE_MS = 86_400_000
@@ -212,7 +203,7 @@ function oneLine(text: string): string {
 }
 
 function say(line: string): void {
-  process.stdout.write(`${line}\n`)
+  process.stdout.write(`${addNext(line, RESERVE_NEXT)}\n`)
 }
 
 function lookupFail(reason: string): number {
@@ -578,7 +569,7 @@ async function lookup(argv: string[]): Promise<number> {
     return 2
   }
   if (parsed.values.help) {
-    say(USAGE)
+    say(renderHelp(parsed.values.prune ? RESERVE_PRUNE : RESERVE))
     return 0
   }
   const repo = mainCheckout(resolve(parsed.repo))

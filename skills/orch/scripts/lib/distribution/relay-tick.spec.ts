@@ -26,7 +26,7 @@ describe("질문 전달의 다시 보내기", () => {
       unreachable.some((k) => k.startsWith(`RELAY-UNREACHABLE ${id} issue-7 `)),
       unreachable.join("\n"),
     )
-    assert.match((JSON.parse((await board(w.b, "steps", "issue-7")).stdout) as Array<{ text: string }>)[0].text, /\[wait: 맥이 응답하지 않아 답을 기다린다\]/)
+    assert.match((JSON.parse((await board(w.b, "steps", "issue-7")).stdout) as Array<{ text: string }>)[1].text, /\[wait: 맥이 응답하지 않아 답을 기다린다\]/)
     assert.deepEqual(
       kinds(await relayTick(w.b, "run_b", 120)).filter((k) => k.startsWith("RELAY-UNREACHABLE")),
       [],
@@ -35,7 +35,7 @@ describe("질문 전달의 다시 보내기", () => {
     // 늦게라도 맥이 받으면 기다림 표시를 질문 대기로 되돌린다
     ok(await syncA(w))
     ok(await syncB(w))
-    assert.match((JSON.parse((await board(w.b, "steps", "issue-7")).stdout) as Array<{ text: string }>)[0].text, /\[wait: 맥에 질문을 전하고 답을 기다린다\]/)
+    assert.match((JSON.parse((await board(w.b, "steps", "issue-7")).stdout) as Array<{ text: string }>)[1].text, /\[wait: 맥에 질문을 전하고 답을 기다린다\]/)
     assert.equal(relays(w.b)[0].unreachableAt, undefined)
   })
 
@@ -64,9 +64,9 @@ describe("질문 전달의 다시 보내기", () => {
     const first = idOf((await ask(w)).stdout)
     const second = idOf((await ask(w, DECISION.replace("캐시 만료 시간", "캐시 크기"))).stdout)
     ok(await relay(w.b, "close", first, "--answer", "1일"))
-    assert.match((JSON.parse((await board(w.b, "steps", "issue-7")).stdout) as Array<{ text: string }>)[0].text, /\[wait: 맥에 질문을 전하고 답을 기다린다\]/, "열린 질문이 남아 기다린다")
+    assert.match((JSON.parse((await board(w.b, "steps", "issue-7")).stdout) as Array<{ text: string }>)[1].text, /\[wait: 맥에 질문을 전하고 답을 기다린다\]/, "열린 질문이 남아 기다린다")
     ok(await relay(w.b, "close", second, "--answer", "작게"))
-    assert.doesNotMatch((JSON.parse((await board(w.b, "steps", "issue-7")).stdout) as Array<{ text: string }>)[0].text, /wait:/)
+    assert.doesNotMatch((JSON.parse((await board(w.b, "steps", "issue-7")).stdout) as Array<{ text: string }>)[1].text, /wait:/)
   })
 
   test("보내지 못한 질문은 다음 틱에 바로 다시 보낸다", async () => {

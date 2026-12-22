@@ -10,7 +10,7 @@
 // 1 은 내지 않는다. 발견을 출력하면서 0 으로 끝나므로 출력으로 판정한다.
 
 import { isMain, readTextReplace, write } from "./io.ts"
-import { pyHead, pyInt, pySplitLines, pyStrCompare, pyStrip } from "./kit/py.ts"
+import { pyHead, pyInt, pySplitLines, pyStrCompare, pyStrip } from "../../../modules/kit/py.ts"
 import { isRelativeTo, pyPath, pyResolve, pyre, relativeTo } from "./pylike.ts"
 import { iterTargets, resolveScope, takeScope, ValueError } from "./target_files.ts"
 

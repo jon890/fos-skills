@@ -12,7 +12,7 @@
 import { statSync } from "node:fs"
 import { homedir } from "node:os"
 import { iterTextLinesReplace, spawn } from "./io.ts"
-import { pyHead, pyPathCompare } from "./kit/py.ts"
+import { pyHead, pyPathCompare } from "../../../modules/kit/py.ts"
 import { exists, isDir, pathName, pathParent, pathParts, pathStem, pjoin, pyRepr, pyre, walk } from "./pylike.ts"
 
 export const MESSAGE_TYPES = ["user", "assistant"]

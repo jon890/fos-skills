@@ -1,15 +1,12 @@
 import assert from "node:assert/strict"
-import { appendFileSync, readFileSync, utimesSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
-import { pathToFileURL } from "node:url"
-import { withRun } from "../lib/proc.ts"
+import { appendFileSync, utimesSync } from "node:fs"
 import { test } from "node:test"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
 import { chooseWithinLimits, exhaustedWindows, refusalLines } from "./model-limits.ts"
-import { readClaudeIdentity, readClaudeLimits } from "../lib/accounts/claude-limits.ts"
+import { readClaudeLimits } from "../lib/accounts/claude-limits.ts"
 import { readCodexLimits } from "../lib/accounts/codex-limits.ts"
-import { parseAccountList } from "../lib/accounts/worker-account.ts"
-import { claudeProfile, CREDENTIAL_ID, CREATOR, rollout, session, token, turn, window } from "../../tests/fixtures/usage-limits.ts"
+import { parseAccountList, selectedClaudeAccount, selectedCodexAccount } from "../lib/accounts/worker-account.ts"
+import { claudeRateLimits, CREATOR, rollout, session, token, turn, window } from "../../tests/fixtures/usage-limits.ts"
 
 const now = Date.now()
 const future = Math.ceil(now / 1000) + 3600
@@ -70,58 +67,111 @@ test("Orca host 선택의 null 과 필드 누락을 구분한다", () => {
   assert.equal(parseAccountList({ activeAccountId: 7 }, "claude"), null)
 })
 
-test("Claude 공유 캐시의 계정 귀속, 오래된 성공 값과 모델별 창을 확인한다", (t) => {
-  const root = tempDir("claude-limits-", t)
-  const {
-    accounts: [{ home, id }],
-  } = claudeProfile(root, 20, {
-    fiveHourPercent: 100,
-    fiveHourResetsAt: time(-10_000),
-    sonnetWeeklyPercent: 100,
-    sonnetWeeklyResetsAt: time(480_000),
-    scopedWeeklyBuckets: [
-      { id: "fable", percent: 100, resetsAt: time(490_000), isActive: false },
-      { id: "opus", percent: 30, resetsAt: time(500_000), isActive: true },
-      { id: "unknown", percent: 100, resetsAt: time(500_000) },
-    ],
-  })
-  const file = join(home, "plugins", "oh-my-claudecode", ".usage-cache-anthropic.json")
-  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), error: true }))
-  const account = { id, home, configDir: home }
-  const read = readClaudeLimits(account, () => CREDENTIAL_ID)
+const CLAUDE = { id: "host-profile", home: "/nonexistent", configDir: "/nonexistent" }
+const claudeWindow = (usedPercent: number, resetsAt = now + 3600_000) => ({ usedPercent, resetsAt })
+const limitsOf = (overrides: Record<string, unknown> = {}, id: string | null = CLAUDE.id) => claudeRateLimits(id, 20, { updatedAt: now, ...overrides })
+
+test("Claude 는 OMC 파일 없이 Orca 한도에서 걸림과 여유를 읽고 모델별 창을 가른다", () => {
+  const read = readClaudeLimits(CLAUDE, { claude: limitsOf({ session: claudeWindow(30), fableWeekly: claudeWindow(100) }) }, now)
   assert.deepEqual(
-    exhaustedWindows(read("claude-sonnet-5-5").windows, now).map((w) => w.label),
-    ["Sonnet 주간"],
+    read("claude-sonnet-5-5").windows.map((w) => [w.label, w.used]),
+    [
+      ["주간", 20],
+      ["5시간", 30],
+    ],
   )
+  assert.equal(read("claude-sonnet-5-5").unknown, undefined)
+  assert.deepEqual(exhaustedWindows(read("claude-sonnet-5-5").windows, now), [])
   assert.deepEqual(
     exhaustedWindows(read("fable").windows, now).map((w) => w.label),
     ["fable 주간"],
   )
-  assert.deepEqual(exhaustedWindows(read("opus").windows, now), [])
-  assert.ok(readClaudeLimits(account, () => "b".repeat(64))("fable").unknown)
-  const module = join(root, "fake-omc", "dist", "hud", "usage-api.js")
-  assert.match(readFileSync(module, "utf8"), /CLAUDE_CONFIG_DIR/)
-  withRun(
-    (argv, opts) => {
-      assert.equal(argv[0], process.execPath)
-      assert.equal(argv.at(-1), pathToFileURL(module).href)
-      assert.equal(opts?.env?.CLAUDE_CONFIG_DIR, home + "/")
-      return { code: 0, stdout: CREDENTIAL_ID, stderr: "", timedOut: false }
-    },
-    () => assert.equal(readClaudeIdentity({ ...account, configDir: home + "/" }), CREDENTIAL_ID),
+  const session = readClaudeLimits(CLAUDE, { claude: limitsOf({ session: claudeWindow(100) }) }, now)
+  assert.deepEqual(
+    exhaustedWindows(session("opus").windows, now).map((w) => w.label),
+    ["5시간"],
   )
+})
+
+test("Claude 는 띄울 계정이 활성 계정과 다르면 그 쉬는 계정의 값을 쓴다", () => {
+  const rateLimits = {
+    claude: limitsOf({ weekly: claudeWindow(100) }, "other-profile"),
+    inactiveClaudeAccounts: [{ accountId: CLAUDE.id, rateLimits: limitsOf({ usageMetadata: {} }) }],
+  }
+  assert.deepEqual(
+    readClaudeLimits(CLAUDE, rateLimits, now)("opus").windows.map((w) => w.used),
+    [20],
+  )
+  // 시스템 기본 계정은 id 가 null 인 활성 값만 받는다
+  const system = { ...CLAUDE, id: null }
+  assert.equal(readClaudeLimits(system, { claude: limitsOf({}, null) }, now)("opus").unknown, undefined)
+  assert.ok(readClaudeLimits(system, rateLimits, now)("opus").unknown)
+})
+
+test("Claude 한도를 믿을 수 없으면 여유로 읽지 않고 모름으로 남긴다", () => {
+  const cases: [string, unknown][] = [
+    ["명령 실패로 한도가 없음", null],
+    ["다른 계정의 값", { claude: limitsOf({}, "other-profile") }],
+    ["읽기 오류 상태", { claude: limitsOf({ status: "error" }) }],
+    ["30분보다 오래된 값", { claude: limitsOf({ updatedAt: now - 31 * 60_000 }) }],
+    ["갱신 시각 없음", { claude: limitsOf({ updatedAt: null }) }],
+    ["초기화 시각이 지난 값", { claude: limitsOf({ weekly: claudeWindow(100, now - 1) }) }],
+  ]
+  for (const [name, rateLimits] of cases) {
+    const evidence = readClaudeLimits(CLAUDE, rateLimits, now)("opus")
+    assert.ok(evidence.unknown, name)
+    assert.deepEqual(evidence.windows, [], name)
+  }
+  // 주간 창이 없으면 다른 창의 소진은 살리되 여유가 있다고 읽지 않는다
+  const partial = readClaudeLimits(CLAUDE, { claude: limitsOf({ weekly: null, session: claudeWindow(100) }) }, now)("opus")
+  assert.ok(partial.unknown)
+  assert.equal(exhaustedWindows(partial.windows, now).length, 1)
+})
+
+test("Claude 의 오래됐거나 읽기 오류인 값은 초기화 전의 100% 창만 다 쓴 것으로 남긴다", () => {
+  const old = { updatedAt: now - 31 * 60_000 }
+  const cases: [string, Record<string, unknown>, number][] = [
+    ["오래된 100%", { ...old, weekly: claudeWindow(100) }, 1],
+    ["오류 상태의 100%", { status: "error", weekly: claudeWindow(100) }, 1],
+    ["오래된 99%", { ...old, weekly: claudeWindow(99) }, 0],
+    ["초기화가 지난 100%", { ...old, weekly: claudeWindow(100, now - 1) }, 0],
+  ]
+  for (const [name, overrides, count] of cases) {
+    const evidence = readClaudeLimits(CLAUDE, { claude: limitsOf(overrides) }, now)("opus")
+    assert.ok(evidence.unknown, name)
+    assert.equal(evidence.windows.length, count, name)
+    // 모름 이유가 함께 있어도 다 쓴 창이 있으면 그 모델을 피한다
+    const choice = chooseWithinLimits(
+      { model: "opus" },
+      () => [{ model: "other" }],
+      ({ model }) => (model === "opus" ? evidence : { windows: [] }),
+      now,
+    )
+    assert.ok("chosen" in choice)
+    assert.equal(choice.chosen.model, count ? "other" : "opus", name)
+  }
+})
+
+test("Claude 는 셸에 별도 인증 환경이 있으면 계정 한도를 쓰지 않는다", () => {
   const key = "CLAUDE_CODE_OAUTH_TOKEN"
   const original = process.env[key]
   process.env[key] = "fake-override"
   try {
-    withRun(
-      () => assert.fail("인증 환경을 덮은 상태에서 조회했다"),
-      () => assert.equal(readClaudeIdentity(account), null),
-    )
+    assert.ok(readClaudeLimits(CLAUDE, { claude: limitsOf() }, now)("opus").unknown)
   } finally {
     if (original === undefined) delete process.env[key]
     else process.env[key] = original
   }
+})
+
+test("계정 목록에 한 제공자가 없거나 오류여도 다른 제공자의 선택은 그대로다", () => {
+  const codex = { activeAccountId: null, systemDefault: {} }
+  for (const data of [{ codex }, { codex, claude: { activeAccountId: 7 } }, { codex, rateLimits: null }]) {
+    assert.equal(selectedCodexAccount(data).failure, null)
+    assert.equal(selectedClaudeAccount("/nonexistent", data), null)
+  }
+  assert.ok(selectedCodexAccount({ claude: { activeAccountId: null } }).failure)
+  assert.ok(selectedCodexAccount(null).failure)
 })
 
 test("Codex 는 선택 계정의 첫 턴에서 창 길이별 최신 값만 읽는다", (t) => {

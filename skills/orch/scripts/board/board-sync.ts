@@ -120,6 +120,8 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 
 import { reviewPrOfItem, reviewPrsByItem, reviewOriginsByItem, isReviewItem } from "../lib/review/review.ts"
 import { loadNotified, saveNotified, staleKey, textRev } from "../lib/board/board-stale.ts"
+import { withNext } from "../lib/help/next.ts"
+import { boardHelp } from "../lib/help/board.ts"
 import { prTaskRef } from "../lib/board/board.ts"
 import { eventReferences, recordUnmatched, unmatchedRecords, pruneUnmatched } from "../lib/board/board-unmatched.ts"
 import { boardOwnership, readBoard } from "../lib/board/board.ts"
@@ -200,7 +202,7 @@ function err(line: string): void {
 // 기능 단계를 확인하지 못한 항목은 이번 틱에 고치지 않고 건너뛴다. 다른 항목은 계속 반영한다.
 // 경고 줄은 루프 로그에만 남는다(loop/steps/board.ts 의 relay). 원인은 고치지 않고 featurePlanProblem 의 꼬리표로 알린다
 function skipLine(id: string, item: BoardItem, steps: BoardStep[], source: string | { report: string }, problem?: string): string {
-  return `BOARD-SYNC-SKIP ${id} ${problem ?? featurePlanProblem(item, steps, source) ?? "unknown: 기능 단계를 확인하지 못했다"}`
+  return withNext(`BOARD-SYNC-SKIP ${id} ${problem ?? featurePlanProblem(item, steps, source) ?? "unknown: 기능 단계를 확인하지 못했다"}`, `orch board show ${id} --full 로 단계 줄을 확인해 고친다`)
 }
 
 // 판정의 출력 줄. out 은 설명과 판정 줄(짧은 출력에서는 판정 줄만), brief 는 짧은 출력에서만 내는 줄이다
@@ -433,7 +435,7 @@ export function main(argv: string[]): number {
   }
   const values = parsed.values
   if (values.help) {
-    out(USAGE)
+    out(boardHelp("sync", []))
     return 0
   }
   let board: string
@@ -978,7 +980,8 @@ export function main(argv: string[]): number {
       } else if (merged && !hold && hasFeaturePr(item, num) && (stageHold = mergeStageHold({ ...item, id }, itemSteps(item), num, () => q.prFiles(num))) !== null) {
         // 머리 주석의 「걸린 단계만 반영」. 단계는 그대로 두고 머지만 기록해 다음 틱에 다시 판정하지 않는다
         const where = stageHold.steps.join(",")
-        if (stageHold.kind === "closed") out(`BOARD ${id} merge-not-advanced PR #${num} 걸린 단계 ${where} 가 이미 끝나 다음 단계로 넘기지 않는다`)
+        if (stageHold.kind === "closed")
+          out(withNext(`BOARD ${id} merge-not-advanced PR #${num} 걸린 단계 ${where} 가 이미 끝나 다음 단계로 넘기지 않는다`, `orch board show ${id} 로 다음 단계를 확인하고 빠졌으면 add-step 한다`))
         else
           out(
             `BOARD-SYNC-SKIP ${id} stage-mismatch: PR #${num} 은 기능 spec 을 새로 만든 PR 인데 worker 줄이 단계 ${where}(${stageHold.owned.join(",") || "-"})를 가리킨다. 그 단계를 끝내지 않고 머지만 기록한다. 이 PR 로 끝난 단계면 orch board step ${id} <번호> done 으로 끝낸다`,
@@ -995,7 +998,7 @@ export function main(argv: string[]): number {
           return skip()
         }
         if (plan.featureUnknown) {
-          const notice = `BOARD ${id} feature-unknown`
+          const notice = withNext(`BOARD ${id} feature-unknown`, `orch board set ${id} --feature <폴더> 로 채운다`)
           if (short()) brief(notice)
           else out(notice)
         }
@@ -1163,7 +1166,7 @@ export function main(argv: string[]): number {
         out(
           `board-sync: ${id} 갱신 필요: ${number} 번 단계가 머지된 PR #${pr} 를 가리키지만 끝나지 않았다. 자동으로 끝내지 않는다. 일이 끝났으면 orch board step ${id} ${number} done 으로 끝내고, 앞으로 자동으로 끝내려면 orch board step ${id} ${number} text "<줄 전체>" --on "${pr} merge" 로 사건을 붙인다`,
         )
-        brief(`BOARD ${id} update-needed ${number} PR #${pr}`)
+        brief(withNext(`BOARD ${id} update-needed ${number} PR #${pr}`, `일이 끝났으면 orch board step ${id} ${number} done, 아니면 그대로 둔다`))
       }
       if (JSON.stringify(seen) !== JSON.stringify(next)) staleNotice = next
     }

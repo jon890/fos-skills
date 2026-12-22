@@ -3,33 +3,11 @@
 // 자식 프로세스와 표준 입력은 host 를 거친다. 테스트가 host 의 함수를 가짜로 바꿔 프로세스를 띄우지 않고 명령의 main 을 부른다.
 
 import { spawnSync } from "node:child_process"
-import { readFileSync, realpathSync, writeSync } from "node:fs"
-import { fileURLToPath } from "node:url"
+import { readFileSync } from "node:fs"
 import { normalizeNewlines, pyDecode } from "./kit/py.ts"
 
-export function write(fd: 1 | 2, text: string): void {
-  let buf = Buffer.from(text)
-  while (buf.length) {
-    try {
-      buf = buf.subarray(writeSync(fd, buf))
-    } catch (error) {
-      // 파이프가 가득 찼다. 비워질 때까지 다시 쓴다
-      if ((error as NodeJS.ErrnoException).code !== "EAGAIN") throw error
-    }
-  }
-}
-
-// import.meta.main 은 Node 24.2 부터 있다. 24.0·24.1 에서 아무것도 하지 않고 0 으로 끝나지 않게 경로로도 본다.
-// 심볼릭 링크로 불리면 argv[1] 은 링크 경로이고 import.meta.url 은 실체 경로라 둘 다 실체로 바꿔 비교한다
-export function isMain(url: string, flag: boolean | undefined): boolean {
-  if (flag) return true
-  if (process.argv[1] === undefined) return false
-  try {
-    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(url))
-  } catch {
-    return false
-  }
-}
+export { writeFd as write } from "./kit/io.ts"
+export { isMain } from "./kit/is-main.ts"
 
 export type Stdio = "inherit" | "ignore" | "pipe"
 // pipe 로 받은 쪽만 내용이 있다. inherit 와 ignore 는 빈 Buffer 다

@@ -13,7 +13,7 @@
 
 import { readdirSync } from "node:fs"
 import { isMain, ljust, readTextReplace, rjust, spawn, write } from "./io.ts"
-import { pyPathCompare, pySplitLines } from "./kit/py.ts"
+import { pyPathCompare, pySplitLines } from "../../../modules/kit/py.ts"
 import { isDir, isRelativeTo, isSymlink, pjoin, pyPath, pyResolve, relativeTo, exists } from "./pylike.ts"
 import { countScripts, iterTargets, resolveScope, takeScope, ValueError } from "./target_files.ts"
 

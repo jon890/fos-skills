@@ -42,7 +42,7 @@
 
 import { globSync, readFileSync } from "node:fs"
 import { join, posix, resolve } from "node:path"
-import { isMainModule } from "../lib/is-main.ts"
+import { isMain } from "../../modules/kit/is-main.ts"
 import { discover } from "../run-tests.ts"
 import { findSpawning, listSources } from "./check-no-process-tests.ts"
 import { scanLiterals } from "./scan-literals.ts"
@@ -69,8 +69,8 @@ export type Coverage = { counts: Map<string, string[]>; calls: Map<string, strin
 const SPAWN = /\b(?:spawn|spawnSync|execFile|execFileSync|fork|execSync|runProcess|runGroup|runInherit|scriptCommand)\s*\(|(?<![.\w$])(?:exec|run|runAsync)\s*\(/
 // 리터럴 바로 앞이 이 꼴이면 import 경로다
 const IMPORT_PATH = /(?:\bfrom\s*|\bimport\s*\(\s*|(?:^|\n)\s*import\s+)$/
-// 스스로 실행되는 파일. shebang, isMainModule, import.meta.main, 맨 앞에서 부르는 main()
-const ENTRY_FILE = /^#!|\bisMainModule\(|import\.meta\.main\b|^(?:process\.exitCode\s*=\s*)?(?:await\s+)?main\(/m
+// 스스로 실행되는 파일. shebang, isMain, import.meta.main, 맨 앞에서 부르는 main()
+const ENTRY_FILE = /^#!|\bisMain\(|import\.meta\.main\b|^(?:process\.exitCode\s*=\s*)?(?:await\s+)?main\(/m
 const ORCH_ENTRY = /(?:^|\/)bin\/orch(?:\.ts)?$/
 // 함수로 import 할 수 있는 진입점 모듈. 플러그인 루트의 실행기 bin/orch 는 CommonJS 실행 파일이라 뺀다
 const ENTRY_MODULE = /(?:^|\/)bin\/orch\.ts$/
@@ -480,4 +480,4 @@ export async function main(argv: string[], out: Output = STDIO): Promise<number>
   return zero.length > 0 ? 1 : 0
 }
 
-if (isMainModule(import.meta.url, import.meta.main)) process.exitCode = await main(process.argv.slice(2))
+if (isMain(import.meta.url, import.meta.main)) process.exitCode = await main(process.argv.slice(2))

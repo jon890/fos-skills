@@ -3,10 +3,12 @@
 // 출력(write)과 자식 실행(spawn)은 withSeams 로 바꿔 끼울 수 있다. 테스트가 명령의 main 을 프로세스 없이 부를 때 쓴다.
 
 import { spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from "node:child_process"
-import { accessSync, closeSync, constants as fsConstants, openSync, readFileSync, readSync, realpathSync, statSync, writeSync } from "node:fs"
-import { constants } from "node:os"
-import { fileURLToPath } from "node:url"
-import { normalizeNewlines } from "./kit/py.ts"
+import { accessSync, closeSync, constants as fsConstants, openSync, readFileSync, readSync, statSync } from "node:fs"
+import { returncode, writeFd } from "../../../modules/kit/io.ts"
+import { normalizeNewlines } from "../../../modules/kit/py.ts"
+
+export { returncode } from "../../../modules/kit/io.ts"
+export { isMain } from "../../../modules/kit/is-main.ts"
 
 // 자식 실행 함수. spawnSync 와 인자, 결과의 꼴이 같다
 export type Spawn = (command: string, args: string[], options: SpawnSyncOptions) => SpawnSyncReturns<Buffer | string>
@@ -33,30 +35,6 @@ export function spawn(command: string, args: string[], options: SpawnSyncOptions
 
 export function write(fd: 1 | 2, text: string): void {
   seams.write(fd, text)
-}
-
-function writeFd(fd: 1 | 2, text: string): void {
-  let buf = Buffer.from(text)
-  while (buf.length) {
-    try {
-      buf = buf.subarray(writeSync(fd, buf))
-    } catch (error) {
-      // 파이프가 가득 찼다. 비워질 때까지 다시 쓴다
-      if ((error as NodeJS.ErrnoException).code !== "EAGAIN") throw error
-    }
-  }
-}
-
-// import.meta.main 은 Node 24.2 부터 있다. 24.0·24.1 에서 아무것도 하지 않고 0 으로 끝나지 않게 경로로도 본다.
-// 심볼릭 링크로 불리면 argv[1] 은 링크 경로이고 import.meta.url 은 실체 경로라 둘 다 실체로 바꿔 비교한다
-export function isMain(url: string, flag: boolean | undefined): boolean {
-  if (flag) return true
-  if (process.argv[1] === undefined) return false
-  try {
-    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(url))
-  } catch {
-    return false
-  }
 }
 
 // Path.read_text(encoding="utf-8", errors="replace"). 줄바꿈을 \n 으로 바꾸고 잘못된 바이트는 U+FFFD 로 바꾼다. BOM 은 지우지 않는다
@@ -101,12 +79,6 @@ export function* iterTextLinesReplace(path: string, chunkSize = 64 * 1024): Gene
 // bytes.decode("utf-8", errors="replace")
 export function decodeReplace(bytes: Uint8Array): string {
   return new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes)
-}
-
-// Popen.returncode. 신호로 끝나면 신호 번호의 음수다
-export function returncode(done: { status: number | null; signal: NodeJS.Signals | null }): number {
-  if (done.status !== null) return done.status
-  return done.signal ? -(constants.signals[done.signal] ?? 1) : 1
 }
 
 export type Captured = { code: number; stdout: string; stderr: string; missing: boolean }

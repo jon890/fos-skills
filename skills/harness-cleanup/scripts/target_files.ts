@@ -5,7 +5,7 @@ import { realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { readTextReplace, spawn, write } from "./io.ts"
 import { exists, isDir, isFile, isRelativeTo, pathName, pathParents, pathParent, pathParts, pathSuffix, pjoin, pyPath, pyResolve, relativeTo, walk } from "./pylike.ts"
-import { pyStrCompare } from "./kit/py.ts"
+import { pyStrCompare } from "../../../modules/kit/py.ts"
 
 export const SKIP_PARTS = new Set([".git", ".omx", ".venv", "node_modules", "applications", "cache", "data", "logs", "private", "reports", "sources", "tasks", "worktrees"])
 

@@ -214,7 +214,7 @@ flowchart TD
 ## orch 이벤트
 
 이 절은 orch 개편 뒤의 흐름이다([ADR-009](adr/009-orch-event-handlers.md)).
-상주 루프의 자동 머지(`queue.auto_merge`)와 뒤처진 PR 최신화(`pipeline.refresh_slots`)는 구현했다. 문서 PR 바로 머지, `after-queue` 묶기, `ci-missing` 은 아직 내는 코드가 없다. [data-schema.md](data-schema.md) 의 "config.json 에 더하는 절" 이 그 키를 "읽는 코드가 없다" 로 적는다.
+상주 루프의 자동 머지(`queue.auto_merge`)와 뒤처진 PR 최신화(`pipeline.refresh_slots`)는 구현했다. 문서 PR 바로 머지, `after-queue` 묶기, `ci-missing` 은 아직 내는 코드가 없다. `skills/orch/scripts/core/config-keys.ts` 가 그 키를 "읽는 코드가 없다" 로 적는다.
 이 문서의 그 부분은 설계이고, 지금 동작은 `skills/orch/SKILL.md` 와 `skills/orch/references/` 가 소유한다.
 핸들러의 입력과 종료 코드는 [data-schema.md](data-schema.md) 의 "orch 이벤트 핸들러 입력", 코어와 핸들러의 경계는 [code-architecture.md](code-architecture.md) 의 "orch 코어와 핸들러" 가 소유한다.
 
@@ -373,7 +373,7 @@ flowchart TD
 ### 상주 루프의 자동 머지
 
 `queue.auto_merge` 가 true 이면 틱이 CI 감시 뒤, 충돌 처리 앞에 한 번 돈다. 대상 조건, 순서, 알림 text 는 `loop/steps/auto-merge.ts` 머리 주석의 "자동 머지" 가,
-PR 하나가 준비됐는지의 조건과 대기 문구는 `skills/orch/scripts/core/merge-readiness.ts` 의 조건 표가 소유한다([ADR-037](adr/037-orch-merge-readiness.md)). 체크는 CI 감시의 기록이 아니라 그 틱의 롤업으로 판단한다. 설정 키는 [data-schema.md](data-schema.md) 의 "config.json 에 더하는 절" 이다.
+PR 하나가 준비됐는지의 조건과 대기 문구는 `skills/orch/scripts/core/merge-readiness.ts` 의 조건 표가 소유한다([ADR-037](adr/037-orch-merge-readiness.md)). 체크는 CI 감시의 기록이 아니라 그 틱의 롤업으로 판단한다. 설정 키의 뜻은 `orch config show --all <절.키>` 가 보인다.
 
 ```mermaid
 flowchart TD

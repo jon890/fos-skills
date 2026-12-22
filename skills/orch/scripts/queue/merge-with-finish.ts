@@ -100,7 +100,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { spawn } from "node:child_process"
 import type { ChildProcess } from "node:child_process"
 import { setTimeout as sleep } from "node:timers/promises"
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync } from "node:fs"
+import { closeSync, existsSync, mkdtempSync, openSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { extname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -120,6 +120,9 @@ import { NO_LIMIT_MS, runInherit, scriptCommand, signalCode, stopChildren } from
 import { alive, pidFileAlive, signal as sendSignal } from "../lib/process.ts"
 import { queueDefaults } from "../lib/queue/queue-defaults.ts"
 import { QUEUE_VALUE_OPTIONS } from "../core/queue-options.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { withNext } from "../lib/help/next.ts"
+import { addNext, MERGE, MERGE_NEXT } from "../lib/help/queue.ts"
 import { emit, shortEnv } from "../lib/output.ts"
 import type { Rule } from "../lib/output.ts"
 import { scriptPath } from "../lib/commands.ts"
@@ -127,6 +130,7 @@ import { joinDir, joinFile, JOIN_DIR_ENV, readJoin, writeJoin } from "./steps/jo
 import { DECLINED_BOT_OPTION } from "./steps/options.ts"
 
 const SCRIPT = fileURLToPath(import.meta.url)
+const USAGE_NEXT = "`orch queue merge --help` 로 옵션을 확인한다"
 const PR_SPEC = /^(\d+)([!~]?)(:.*)?$/s
 
 class Usage extends Error {}
@@ -154,16 +158,7 @@ const SHORT_RULES: Rule[] = [
 ]
 
 function out(line: string): void {
-  emit(line, SHORT_RULES)
-}
-
-function usageText(): string {
-  const lines: string[] = []
-  for (const line of readFileSync(SCRIPT, "utf8").split("\n")) {
-    if (!line.startsWith("//")) break
-    lines.push(line.replace(/^\/\/ ?/, ""))
-  }
-  return lines.join("\n")
+  emit(addNext(line, MERGE_NEXT), SHORT_RULES)
 }
 
 // `번호[!|~][:머지 전 명령]` 을 (번호, 표시, 머지 큐에 넘길 인자) 로 나눈다. PR 인자가 아니면 null 이다
@@ -360,7 +355,7 @@ async function startFinish(wrapper: Wrapper, pr: PrArg, started: StartedFinish[]
   const script = process.env.FINISH_PR || scriptPath("finish-pr")
   // 인터프리터는 없는 스크립트도 띄운 뒤 실패로 끝나, 띄우기 결과만으로는 알 수 없다
   if (!isFile(script)) {
-    process.stderr.write(`merge-with-finish: 마무리를 띄우지 못했다: PR ${pr.number}: 마무리 스크립트가 없다: ${script}\n`)
+    process.stderr.write(`merge-with-finish: 마무리를 띄우지 못했다: PR ${pr.number}: 마무리 스크립트가 없다: ${script}. 다음: 플러그인 설치를 확인하고 같은 명령을 다시 건다\n`)
     return false
   }
   const args = [pr.number, "--repo", repo, "--pid-file", pidFile]
@@ -379,7 +374,7 @@ async function startFinish(wrapper: Wrapper, pr: PrArg, started: StartedFinish[]
     closeSync(fd)
   }
   if (typeof launched === "string") {
-    process.stderr.write(`merge-with-finish: 마무리를 띄우지 못했다: PR ${pr.number}: ${launched}\n`)
+    process.stderr.write(`merge-with-finish: 마무리를 띄우지 못했다: PR ${pr.number}: ${launched}. 다음: 원인을 고친 뒤 같은 명령을 다시 건다\n`)
     return false
   }
   started.push({ child: launched })
@@ -468,7 +463,7 @@ async function joinQueue(wrapper: Wrapper, pr: PrArg): Promise<number> {
 // 테스트는 withLaunch 로 머지 큐 실행과 마무리 띄우기를 바꿔 같은 프로세스에서 부른다
 export async function main(argv: string[]): Promise<number> {
   if (argv[0] === "--help" || argv[0] === "-h") {
-    out(usageText())
+    out(renderHelp(MERGE))
     return 0
   }
   let parsed: ReturnType<typeof splitArgs>
@@ -476,18 +471,18 @@ export async function main(argv: string[]): Promise<number> {
     parsed = splitArgs(argv)
   } catch (e) {
     if (!(e instanceof Usage)) throw e
-    process.stderr.write(`merge-with-finish: ${e.message}\n`)
+    process.stderr.write(`merge-with-finish: ${withNext(e.message, USAGE_NEXT)}\n`)
     return 2
   }
   const { wrapper, prs } = parsed
   if (prs.length === 0) {
-    out(usageText())
+    out(renderHelp(MERGE))
     return 2
   }
   // 큐와 마무리 로그 폴더를 만들기 전에 본다. 없는 경로면 설정 없이 돌고 폴더를 엉뚱한 곳에 만든다
   const repoProblem = repoArgProblem(wrapper.repo)
   if (repoProblem) {
-    process.stderr.write(`merge-with-finish: ${repoProblem}\n`)
+    process.stderr.write(`merge-with-finish: ${withNext(repoProblem, USAGE_NEXT)}\n`)
     return 2
   }
   if (!wrapper.finishConfig && !requireMigrated(wrapper.repo, "merge-with-finish", "설정 파일을 --finish-config 로 직접 준다")) return 2
@@ -507,7 +502,7 @@ export async function main(argv: string[]): Promise<number> {
     if (runForFinish) wrapper.finishArg.push("--run", runForFinish)
   } catch (e) {
     if (!(e instanceof Usage) && !(e instanceof ConfigError)) throw e
-    process.stderr.write(`merge-with-finish: ${e.message}\n`)
+    process.stderr.write(`merge-with-finish: ${withNext(e.message, "설정이나 옵션을 고친 뒤 같은 명령을 다시 건다")}\n`)
     return 2
   }
   const mainGuard = guardWrite(wrapper.repo, "queue merge", wrapper.notMain, { prs: prs.map((pr) => pr.number) })

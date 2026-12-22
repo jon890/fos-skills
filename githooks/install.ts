@@ -19,7 +19,7 @@ import { spawnSync } from "node:child_process"
 import { mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { isDir, isFile } from "../scripts/lib/skill_paths.ts"
-import { isMainModule } from "../scripts/lib/is-main.ts"
+import { isMain } from "../modules/kit/is-main.ts"
 
 const HERE = join(import.meta.dirname, "..")
 
@@ -75,6 +75,4 @@ export function main(cwd = HERE, run: typeof spawnSync = spawnSync): number {
   return 0
 }
 
-// import.meta.main 은 Node 24.2 부터 있다. 24.0·24.1 에서 아무것도 하지 않고 0 으로 끝나지 않게 경로로도 본다
-const isMain = isMainModule(import.meta.url, import.meta.main)
-if (isMain) process.exitCode = main()
+if (isMain(import.meta.url, import.meta.main)) process.exitCode = main()

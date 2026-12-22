@@ -17,6 +17,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
+import { isMain } from "../../../../modules/kit/is-main.ts"
 
 export type Drift = { doc: string; line: number; message: string }
 
@@ -163,50 +164,7 @@ export function checkEvents(flow: string, events: Map<string, boolean>): Omit<Dr
   return out
 }
 
-// 5. docs/data-schema.md 「config.json 에 더하는 절」 과 키 정의 표(core/config-keys.ts 의 CONFIG_KEYS)의 절별 키
-// finish, cleanup 과 queue 의 나머지 키는 skills/orch/references/overlay.md 「마무리 설정 파일」 이 소유해 이 표에서 뺀다
-export function checkConfig(schema: string, keys: Map<string, readonly string[]>): Omit<Drift, "doc">[] {
-  const table = sectionTable(schema, "config.json 에 더하는 절")
-  if (!table) return [{ line: 1, message: "「config.json 에 더하는 절」 절이 없다" }]
-  const out: Omit<Drift, "doc">[] = []
-  const seen = new Set<string>()
-  for (const row of table.rows) {
-    const section = codes(row.cells[0] ?? "")[0]
-    if (!section) continue
-    const known = keys.get(section)
-    if (!known) {
-      out.push({ line: row.line, message: `절 ${section} 가 키 정의 표에 없다` })
-      continue
-    }
-    for (const key of codes(row.cells[1] ?? "")) {
-      seen.add(`${section}.${key}`)
-      if (!known.includes(key)) out.push({ line: row.line, message: `키 ${section}.${key} 가 키 정의 표에 없다` })
-    }
-  }
-  for (const [section, known] of keys) for (const key of known) if (!seen.has(`${section}.${key}`)) out.push({ line: table.headingLine, message: `표에 ${section}.${key} 가 없다(키 정의 표에 있다)` })
-  return out
-}
-
-// data-schema 표가 갖는 절별 키. finish, cleanup 은 다른 문서가 갖는다.
-// 절별 키는 키 정의 표(CONFIG_KEYS)에서 읽고, queue 는 머지 큐 옵션으로 바꾸지 않는 키(QUEUE_SCHEMA_KEYS)만 표에 적는다.
-// 표에 없는 절은 조용히 건너뛰지 않고 실행을 실패시킨다
-export type SchemaSource = { SECTIONS: readonly string[]; CONFIG_KEYS: Record<string, object>; QUEUE_SCHEMA_KEYS: readonly string[] }
-export function schemaKeys(source: SchemaSource): Map<string, readonly string[]> {
-  const keys = new Map<string, readonly string[]>()
-  for (const s of source.SECTIONS) {
-    if (s === "finish" || s === "cleanup") continue
-    if (s === "queue") {
-      keys.set(s, source.QUEUE_SCHEMA_KEYS)
-      continue
-    }
-    const table = source.CONFIG_KEYS[s]
-    if (!table) throw new Error(`절 ${s} 가 키 정의 표(core/config-keys.ts 의 CONFIG_KEYS)에 없다`)
-    keys.set(s, Object.keys(table))
-  }
-  return keys
-}
-
-// 6. 문서가 백틱으로 적은 이 저장소의 경로가 있는지
+// 5. 문서가 백틱으로 적은 이 저장소의 경로가 있는지
 // 스킬 README 의 상대 경로는 루트나 그 스킬 폴더 기준이다(pathBases).
 // 전역 문서(루트 README, docs/)는 어느 스킬인지 문맥으로 정하는 경로(`scripts/lib/x.ts`)를 쓰므로 루트와 모든 스킬 폴더 가운데 한 곳에 있으면 있는 것으로 본다.
 // `.claude/`, `.orch/` 는 다른 저장소나 각자의 PC 에 있는 자리를 가리키는 일이 많아 보지 않는다
@@ -306,10 +264,6 @@ export async function collect(root: string): Promise<Drift[]> {
   add("extensions/work-board/README.md", checkBoardHotkeys(read("extensions/work-board/README.md"), boardHotkeys(read("extensions/work-board/hooks/register.js"))))
   add("docs/flow.md", checkEvents(read("docs/flow.md"), eventSpecs(read("skills/orch/scripts/lib/coordinator/events.ts"))))
 
-  const config = await import(pathToFileURL(join(root, "skills/orch/scripts/core/config.ts")).href)
-  const keyTable = await import(pathToFileURL(join(root, "skills/orch/scripts/core/config-keys.ts")).href)
-  add("docs/data-schema.md", checkConfig(read("docs/data-schema.md"), schemaKeys({ SECTIONS: config.SECTIONS, CONFIG_KEYS: keyTable.CONFIG_KEYS, QUEUE_SCHEMA_KEYS: config.QUEUE_SCHEMA_KEYS })))
-
   const commands = await import(pathToFileURL(join(root, "skills/orch/scripts/lib/commands.ts")).href)
   const table: CommandTable = { groups: commands.GROUPS, resolve: commands.resolveNew }
   const components = componentDirs(root)
@@ -357,6 +311,6 @@ export async function main(
   return drifts.length ? 1 : 0
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url, import.meta.main)) {
   process.exitCode = await main(process.argv.slice(2))
 }

@@ -64,7 +64,7 @@ const BUNDLE = join(import.meta.dirname, "..", "..", "..", "..", "..")
 const CHECKER = join(BUNDLE, "export-only-skills", "korean-check")
 const DISPATCH = join(BUNDLE, "skills", "orch", "githooks", "dispatch.mjs")
 const PLAN_SCRIPTS = join(BUNDLE, "skills", "plan", "scripts")
-const PLAN_FILES = ["plan_folders.ts", "io.ts", "overlay_paths.ts", "overlay_values.ts", "cli.ts", "pylike.ts", "kit/py.ts"]
+const PLAN_FILES = ["plan_folders.ts", "io.ts", "overlay_paths.ts", "overlay_values.ts", "cli.ts", "pylike.ts", "kit/io.ts", "kit/is-main.ts", "kit/py.ts"]
 const PRIVATE_WORDS = join(import.meta.dirname, "..", "private-words.ts")
 
 // 이 함수가 둔 값의 꼴인가. 연결된 워크트리의 git 관리 폴더(<공통 git 폴더>/worktrees/<id>) 아래의 훅 폴더다

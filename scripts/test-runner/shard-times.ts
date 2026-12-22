@@ -13,7 +13,7 @@ import { spawnSync } from "node:child_process"
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { isMainModule } from "../lib/is-main.ts"
+import { isMain } from "../../modules/kit/is-main.ts"
 import { TEST_FILE } from "./test-select.ts"
 
 export const SHARD_TIMES = "scripts/test-runner/shard-times.json"
@@ -144,4 +144,4 @@ function main(argv: string[]): number {
   }
 }
 
-if (isMainModule(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))
+if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))

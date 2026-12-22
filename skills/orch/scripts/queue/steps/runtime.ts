@@ -2,6 +2,7 @@
 
 import { statSync } from "node:fs"
 import type { FireResult } from "../../lib/coordinator/events.ts"
+import { addNext, mergeNext } from "../../lib/help/queue.ts"
 import type { Rule } from "../../lib/output.ts"
 import { emit } from "../../lib/output.ts"
 import type { RunResult } from "../../lib/proc.ts"
@@ -34,8 +35,13 @@ export function now(): string {
   const d = new Date()
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`
 }
+// 보류에서 멈추는 큐면 STOP 줄의 `다음:` 이 뒤 PR 까지 다시 걸라고 말한다
+let stopsOnHold = false
+export function stopOnHold(value: boolean): void {
+  stopsOnHold = value
+}
 export function out(line: string): void {
-  emit(line, SHORT_RULES)
+  emit(addNext(line, mergeNext(stopsOnHold)), SHORT_RULES)
 }
 export function log(message: string): void {
   out(`${now()} ${message}`)

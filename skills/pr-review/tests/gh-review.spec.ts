@@ -11,7 +11,7 @@ import { main as hostMain } from "../scripts/gh-host.ts"
 import { main as listMain } from "../scripts/gh-review-list.ts"
 import { main as postMain } from "../scripts/gh-review-post.ts"
 import { main as renderMain } from "../scripts/render-comments.ts"
-import { useIo } from "../scripts/io.ts"
+import { useIo } from "../../../modules/kit/io.ts"
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
 const COMMANDS = {

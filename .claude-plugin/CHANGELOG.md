@@ -3,6 +3,50 @@
 버전은 `plugin.json`의 `version`과 같다. main에 머지될 때 GitHub Actions가 버전을 올리고 한 줄을 더한다.
 자동 올림 등급과 직접 번호를 정하는 경우는 [버전과 변경 이력](../docs/contributing.md#버전과-변경-이력)을 따른다.
 
+## 0.592.0 (2026-12-23)
+
+- orch 0.167.0 (#1398)
+
+## 0.591.0 (2026-12-23)
+
+- orch 0.166.0 (#1397)
+
+## 0.590.0 (2026-12-22)
+
+- orch 0.165.0, test-speed 0.4.3 (#1396)
+
+## 0.589.0 (2026-12-22)
+
+- docs-audit 0.10.2, pr-review 0.3.6, refactor 0.1.1, review-fix 0.10.3, test-speed 0.4.2 (#1387)
+
+## 0.588.0 (2026-12-22)
+
+- orch 0.164.7 (#1394)
+
+## 0.587.0 (2026-12-22)
+
+- orch 0.164.6 (#1395)
+
+## 0.586.0 (2026-12-22)
+
+- orch 0.164.2, orch 0.164.3, orch 0.164.4, orch 0.164.5 (#1393)
+
+## 0.585.0 (2026-12-22)
+
+- browser 0.7.4, docs-audit 0.10.1, harness-cleanup 0.9.1, implementation 0.11.1, machine-cleanup 0.7.3, orch 0.164.1, plan 0.24.5, pr-review 0.3.5, presentation 0.3.7, report 0.6.1, review-fix 0.10.2, test-speed 0.4.1, content-preview 0.6.15, korean-check 0.9.1 (#1388)
+
+## 0.584.0 (2026-12-22)
+
+- orch 0.164.0 (#1391)
+
+## 0.583.0 (2026-12-22)
+
+- orch 0.163.3 (#1390)
+
+## 0.582.0 (2026-12-22)
+
+- orch 0.163.2 (#1389)
+
 ## 0.581.0 (2026-12-22)
 
 - implementation 0.11.0, orch 0.163.1, spec 0.8.0, technical-design 0.5.0 (#1385)

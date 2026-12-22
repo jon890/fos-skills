@@ -4,14 +4,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
-import { fileURLToPath } from "node:url"
 import { ConfigError, RemovedConfigError, readConfigFile, updateConfig, REMOVED_CONFIG_KEYS, loadConfig, QUEUE_LOOP_KEYS, QUEUE_GATE_KEYS } from "./config.ts"
 import { CONFIG_KEYS } from "../core/config-keys.ts"
 import { rawSection } from "../core/config-zone.ts"
 import { QUEUE_FLAGS, QUEUE_GROUPS, QUEUE_NAMED, QUEUE_REPEATED, QUEUE_VALUES } from "../core/queue-options.ts"
 import { QUEUE_READINESS_KEYS } from "../core/config.ts"
 
-const OVERLAY = fileURLToPath(new URL("../../references/overlay.md", import.meta.url))
 const saved = { ORCH_DIR: process.env.ORCH_DIR, GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES }
 
 let tmp: string
@@ -184,22 +182,6 @@ describe("queue 절의 키", () => {
   const QUEUE_KEYS = Object.entries(CONFIG_KEYS.queue)
     .filter(([, def]) => !("status" in def && def.status === "legacy"))
     .map(([key]) => key)
-  test("overlay.md 「마무리 설정 파일」 표의 queue 행 둘째 열의 키 집합과 같다", () => {
-    const text = readFileSync(OVERLAY, "utf8")
-    const start = text.indexOf("## 마무리 설정 파일")
-    assert.ok(start >= 0, "overlay.md 에 「마무리 설정 파일」 절이 없다")
-    const body = text.slice(start + 1)
-    const end = body.search(/^## /m)
-    const documented = new Set<string>()
-    for (const line of (end >= 0 ? body.slice(0, end) : body).split("\n")) {
-      const cells = line.split(/(?<!\\)\|/).map((cell) => cell.trim())
-      if (cells[1] !== "`queue`") continue
-      for (const match of cells[2].matchAll(/`([a-z_]+)`/g)) documented.add(match[1])
-    }
-    assert.ok(documented.size > 0, "queue 행을 찾지 못했다")
-    assert.deepEqual([...QUEUE_KEYS].sort(), [...documented].sort())
-  })
-
   test("merge-with-finish 가 머지 큐 옵션으로 바꾸는 표들의 키를 합치면 QUEUE_KEYS 에서 루프와 머지 전 검사 전용 키, 공통 CI 설정과 옛 키를 뺀 집합과 같고 표끼리 겹치지 않는다", () => {
     const tables = [QUEUE_VALUES, QUEUE_FLAGS, QUEUE_REPEATED, QUEUE_GROUPS, QUEUE_NAMED].map((table) => Object.keys(table))
     const union = tables.flat()

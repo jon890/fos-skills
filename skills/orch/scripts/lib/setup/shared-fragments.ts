@@ -1,4 +1,5 @@
-// 동기화와 doctor 가 같은 검사기로 루트 AGENTS.md 의 표지와 번들의 원본을 읽는다.
+// 동기화와 doctor 가 같은 검사기로 루트 AGENTS.md 와 추적하는 Markdown 의 표지, 번들의 원본을 읽는다.
+// 코드 블록 안의 표지 예시는 건너뛴다. AGENTS.md 가 아닌 심볼릭 링크는 링크가 가리키는 파일에서 보므로 건너뛴다.
 // 공통 worker 지시서는 항목별 예외를 해석하고, 여기서는 표지로 정한 문서 범위를 통째로 비교한다.
 // AGENTS.md 가 심볼릭 링크면 링크를 따라 표지 개수만 센다. 표지가 없으면 줄을 내지 않고 파일을 쓰지 않는다.
 // 표지가 있거나 표지가 깨졌으면 일반 파일이 아니라는 오류로 두고, 링크가 가리키는 파일은 그대로 둔다.
@@ -120,6 +121,23 @@ export function worktreeRoot(dir: string): string | null {
   return result.code === 0 ? result.stdout.replace(/\r?\n$/, "") : null
 }
 
+// 검사할 파일. AGENTS.md 가 첫 번째이고, 나머지는 표지 글자가 든 추적 Markdown 이다. 목록을 읽지 못하면 AGENTS.md 만 본다
+export function fragmentFiles(root: string): string[] {
+  const agents = join(root, "AGENTS.md")
+  const listed = git(root, ["ls-files", "-z"])
+  if (listed.code !== 0) return [agents]
+  const others = listed.stdout.split("\0").filter((path) => {
+    if (path === "AGENTS.md" || !path.endsWith(".md")) return false
+    const file = join(root, path)
+    try {
+      return lstatSync(file).isFile() && readFileSync(file, "utf8").includes("orch-fragment")
+    } catch {
+      return false
+    }
+  })
+  return [agents, ...others.map((path) => join(root, path))]
+}
+
 export function fragmentLocation(file: string, fragment: Fragment): string {
   return `${fragment.name} ${file}:${fragment.line}`
 }
@@ -131,14 +149,15 @@ export function fragmentError(file: string, error: unknown): string {
 export function fragmentDoctorLines(dir: string): string[] {
   const root = worktreeRoot(dir)
   if (!root) return []
-  const file = join(root, "AGENTS.md")
-  try {
-    const { text, edits } = inspectFragments(file)
-    if (text !== null) updatedText(text, edits)
-    return edits.flatMap((edit) =>
-      edit.before === edit.after ? [`FRAGMENT-OK ${fragmentLocation(file, edit)}`] : [`FRAGMENT-STALE ${fragmentLocation(file, edit)}`, `  ${orchWord()} fragments sync --repo ${shQuote(root)}`],
-    )
-  } catch (error) {
-    return [fragmentError(file, error)]
-  }
+  return fragmentFiles(root).flatMap((file) => {
+    try {
+      const { text, edits } = inspectFragments(file)
+      if (text !== null) updatedText(text, edits)
+      return edits.flatMap((edit) =>
+        edit.before === edit.after ? [`FRAGMENT-OK ${fragmentLocation(file, edit)}`] : [`FRAGMENT-STALE ${fragmentLocation(file, edit)}`, `  ${orchWord()} fragments sync --repo ${shQuote(root)}`],
+      )
+    } catch (error) {
+      return [fragmentError(file, error)]
+    }
+  })
 }

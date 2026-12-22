@@ -3,9 +3,10 @@ import { randomUUID } from "node:crypto"
 import { accessSync, constants, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
+import { spawnSync, write } from "../../../modules/kit/io.ts"
+import { isMain } from "../../../modules/kit/is-main.ts"
 import { check, parseHtml } from "./check-report.ts"
 import { classDefNames, dropClassPathStroke } from "./hand-drawn.ts"
-import { isMain, spawnSync, write } from "./io.ts"
 
 const MERMAID_CLI = "@mermaid-js/mermaid-cli@12.2.0"
 function findBlocks(html: string) {

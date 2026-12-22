@@ -1,6 +1,6 @@
 // presentation 의 check-deck 명령 경계 테스트. 덱 HTML 을 임시 폴더에 쓰고 stdout 줄, stderr, 종료 코드를 본다.
 // 명령은 스킬 폴더 자리로 저장소 루트와 korean-check, browser-driver 를 찾으므로 임시 root 의 스킬 폴더를 main 에 주고, 가짜 드라이버를 둔다.
-// 프로세스를 띄우지 않는다. main 을 직접 부르고 io.ts 의 useIo 로 출력과 자식 실행을 바꿔 끼운다.
+// 프로세스를 띄우지 않는다. main 을 직접 부르고 kit/io.ts 의 useIo 로 출력과 자식 실행을 바꿔 끼운다.
 // korean-check 검사기는 그 모듈의 main 을 같은 프로세스에서 부르고, `node --check` 는 vm 의 문법 검사로, 드라이버는 테스트가 정한 응답으로 대신한다.
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
 
@@ -12,7 +12,7 @@ import { after, describe, test } from "node:test"
 import { pathToFileURL } from "node:url"
 import { Script } from "node:vm"
 import { DECK_BANNED, main } from "../scripts/check-deck.ts"
-import { useIo } from "../scripts/io.ts"
+import { useIo } from "../scripts/kit/io.ts"
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
 const SKILL = join(import.meta.dirname, "..")

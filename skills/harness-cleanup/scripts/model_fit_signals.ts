@@ -18,7 +18,7 @@
 
 import { readdirSync } from "node:fs"
 import { isMain, readTextReplace, write } from "./io.ts"
-import { pyLen, pyPathCompare, pyStrip } from "./kit/py.ts"
+import { pyLen, pyPathCompare, pyStrip } from "../../../modules/kit/py.ts"
 import { isDir, isFile, pathName, pjoin, pyPath, pyRepr, pyre, walk } from "./pylike.ts"
 
 const SIGNALS: Record<string, RegExp> = {

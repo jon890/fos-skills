@@ -69,6 +69,10 @@ function done(rest: unknown[]): void {
   if (callback) queueMicrotask(callback)
 }
 
+// 띄우기 코드의 대기 기본값(20~60초)은 실제 터미널과 세션 기록을 기다리는 값이다. 가짜는 그 결과를 내지 않을 수 있어 테스트가 끝까지 기다리게 된다.
+// 테스트가 opts.env 나 process.env 로 주지 않은 값만 채운다. 대기 동작을 보는 테스트는 자기 값을 주고, 제품 기본값을 보는 테스트는 opts.env 에 undefined 를 준다
+const TEST_WAITS = { LAUNCH_MODEL_WAIT: "0", LAUNCH_PROBE_WAIT: "0", LAUNCH_WT_WAIT: "0" }
+
 async function once(action: () => Promise<number> | number, opts: InProcessOptions): Promise<InProcessResult> {
   const savedEnv = { ...process.env }
   const savedCwd = process.cwd()
@@ -99,6 +103,7 @@ async function once(action: () => Promise<number> | number, opts: InProcessOptio
     if (value === undefined) delete process.env[key]
     else process.env[key] = value
   }
+  for (const [key, value] of Object.entries(TEST_WAITS)) if (!Object.hasOwn(opts.env ?? {}, key)) process.env[key] ??= value
   if (opts.cwd) process.chdir(opts.cwd)
   const now = opts.now
   if (now !== undefined) {

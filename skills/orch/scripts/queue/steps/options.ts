@@ -1,24 +1,14 @@
 // 머지 큐 옵션과 사용법 검사.
 
-import { readFileSync } from "node:fs"
 import { groupMap, parseSharedGroup } from "../../core/overlap.ts"
 import { QUEUE_VALUE_OPTIONS } from "../../core/queue-options.ts"
-import type { Options, StepContext } from "./model.ts"
+import type { Options } from "./model.ts"
 import { Usage } from "./model.ts"
 import { isDigits, splitNames } from "./runtime.ts"
 
 export const DECLINED_BOT_OPTION = "--declined-bot"
 const DECLINED_BOT_VALUE = /^([1-9][0-9]*):([A-Za-z0-9_+=/-]+):(run_[A-Za-z0-9]+):(msg_[A-Za-z0-9]+)$/
 
-// 머리 주석이 사용법을 소유한다. 사용법 오류에 메시지가 없으면(인자 없음, -h) 그것을 찍는다
-export function usageText(stepContext: StepContext): string {
-  const lines: string[] = []
-  for (const line of readFileSync(stepContext.script, "utf8").split("\n")) {
-    if (!line.startsWith("//")) break
-    lines.push(line.replace(/^\/\/ ?/, ""))
-  }
-  return lines.join("\n")
-}
 export function parseArgs(argv: string[], command: "merge" | "gate" = "merge"): Options {
   const o: Options = {
     repo: ".",

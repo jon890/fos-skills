@@ -9,6 +9,7 @@
 //   5. 승인   승인 소비 전에 예정 게시 버전과 해시를 적고 카드를 쓴다. 재시작하면 소비 기록과 미리보기 해시로 같은 작업만 잇는다
 // 원격 호출(git, GitHub, 카드)은 잠금 밖에서 하고, 결과는 처리 기록 잠금 안에서 rev 를 대조해 쓴다.
 
+import { splitNext } from "../help/next.ts"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { latest, stateReason } from "../../core/approvals.ts"
@@ -274,7 +275,13 @@ function defaultPorts(repo: string, main: string): ReviewPorts {
     consume: async (id, version) => {
       const done = await boardApproval(["check", id, "--version", String(version), "--repo", repo], { timeoutMs: 120_000 })
       if (done.code === 0 && /APPROVAL-OK/.test(done.stdout)) return { ok: true }
-      return { ok: false, reason: (done.stdout + done.stderr).replace(/^[\s\S]*APPROVAL-REJECT\s*/, "").trim() || `종료 코드 ${done.code}` }
+      return {
+        ok: false,
+        reason:
+          splitNext((done.stdout + done.stderr).trim())
+            .head.replace(/^[\s\S]*APPROVAL-REJECT\s*/, "")
+            .trim() || `종료 코드 ${done.code}`,
+      }
     },
     answer: (number, action, reason) => {
       const done = answerRequest(repo, number, action, reason, main, new Date().toISOString(), { knowledge: { mode: "auto" } })

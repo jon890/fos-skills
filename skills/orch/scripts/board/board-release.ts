@@ -30,6 +30,7 @@ import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/ma
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { parseArgs } from "node:util"
+import { boardHelp } from "../lib/help/board.ts"
 import { expandArgs } from "../lib/args.ts"
 import { taggedBoardSteps, boardSteps, prNumbers, linesRev } from "../lib/board/board.ts"
 import { mergedOps, opArgs, rewriteFirst, sameLinesPlan } from "../lib/board/board-ops.ts"
@@ -42,6 +43,7 @@ import { boardSettings, eventKinds, stagesOf } from "../lib/board/milestones.ts"
 import { boardPath, writeBoard } from "../lib/board/board-file.ts"
 import { parseEventTag } from "../../../../extensions/work-board/hooks/event-tags.js"
 import { emit, short } from "../lib/output.ts"
+import { withNext } from "../lib/help/next.ts"
 
 const USAGE = "사용법: board-release.ts (--release PR | --pr N [--pr N ...]) [--repo DIR] [--board PATH] [--dry-run]"
 const SKIP_STATUS = new Set(["done"])
@@ -110,7 +112,7 @@ export function main(argv: string[]): number {
     return 2
   }
   if (values.help) {
-    out(USAGE)
+    out(boardHelp("release", []))
     return 0
   }
   const given = values.pr ?? []
@@ -270,7 +272,7 @@ export function main(argv: string[]): number {
     if (!done.result.ok && done.result.refusal.kind === "retry-later") {
       stale = true
       err(`board-release: ${id} 의 줄이 바뀌어 다시 실행해야 한다`)
-      brief(`BOARD ${id} stale`)
+      brief(withNext(`BOARD ${id} stale`, "`orch board release` 를 같은 옵션으로 다시 부른다"))
       continue
     }
     if (done.code !== 0) {

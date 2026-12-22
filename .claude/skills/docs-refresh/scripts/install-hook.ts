@@ -16,6 +16,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { isMain } from "../../../../modules/kit/is-main.ts"
 
 const SOURCE = join(dirname(fileURLToPath(import.meta.url)), "../hooks/session-resume.ts")
 
@@ -33,7 +34,7 @@ export function install(orchDir: string, source = SOURCE): { code: number; line:
   return { code: 0, line: `INSTALLED ${target}` }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url, import.meta.main)) {
   const args = process.argv.slice(2)
   const i = args.indexOf("--orch-dir")
   if (i < 0 || !args[i + 1] || args.length !== 2) {

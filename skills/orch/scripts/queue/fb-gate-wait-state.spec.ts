@@ -134,7 +134,7 @@ test("충돌이면 CI 조회 전에 충돌 파일을 알린다", async (t) => {
   for (const branch of ["main", "feat"]) git(dir, ["push", "origin", branch])
   const result = await gate({ "1": { mergeable: "CONFLICTING", headRefOid: head } })
   assert.equal(result.code, 1, result.stderr)
-  assert.match(result.stdout, /^GATE-FAIL 1\n  .*충돌 파일: conflicting\.txt$/m)
+  assert.match(result.stdout, /^GATE-FAIL 1\n  .*충돌 파일: conflicting\.txt\. 다음: 기준 브랜치를 merge 해/m)
   assert.ok(!called(result.calls, "checks.rollup"), "충돌인데 CI 상태를 읽었다")
 })
 

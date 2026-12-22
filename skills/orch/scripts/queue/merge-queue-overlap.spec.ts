@@ -227,7 +227,7 @@ describe("merge_queue 겹침", () => {
     const c = setup(t)
     c.branches({ "a.txt": `${FIVE}feat\n`, "b.txt": "feat\n" }, { "a.txt": `main\n${FIVE}`, "b.txt": "main\n" })
     const r = await c.runQueue(["--stop-on-overlap"])
-    has(`\n${r.stdout}`, "\nSTOP 1 겹침: a.txt b.txt\n")
+    has(`\n${r.stdout}`, "\nSTOP 1 겹침: a.txt b.txt. 다음: 이유를 고친 뒤 그 PR 만 다시 건다\n")
   })
 
   test("verify-merged 핸들러가 있으면 겹침 기록 줄은 끝 공백이 없다", async (t) => {

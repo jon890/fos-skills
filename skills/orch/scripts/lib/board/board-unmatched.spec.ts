@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import type { TestContext } from "node:test"
-import { notifyUnmatched, recordUnmatched, unmatchedRecords, pruneUnmatched } from "./board-unmatched.ts"
+import { notifyUnmatched, recordUnmatched, unmatchedLine, unmatchedRecords, pruneUnmatched } from "./board-unmatched.ts"
 import { syncBoard } from "../../loop/steps/board.ts"
 import type { StepContext, StepState } from "../../loop/steps/context.ts"
 import type { RunOptions, RunResult } from "../proc.ts"
@@ -27,7 +27,7 @@ function fixture(t: { after(fn: () => void): void }): string {
 
 test("재기록·재시작 뒤 중복 전송을 막고 실패·Run 없음 뒤에는 다시 보낸다", (t) => {
   const repo = fixture(t)
-  assert.equal(recordUnmatched(repo, { id: "a" }, pending, "70"), "BOARD-UNMATCHED a PR #70")
+  assert.equal(recordUnmatched(repo, { id: "a" }, pending, "70"), unmatchedLine("a", "70"))
   let attempts = 0
   const success = () => {
     attempts++
@@ -63,14 +63,14 @@ test("다른 PR 의 머지 꼬리표가 아직 열려 있으면 못 맞춘 머�
     { number: 1, done: true, text: "1. 첫 머지 (#69 merge)" },
     { number: 2, done: false, text: "2. 둘째 머지 (#71 merge)" },
   ]
-  assert.equal(recordUnmatched(repo, { id: "a" }, steps, "70"), "BOARD-UNMATCHED a PR #70")
+  assert.equal(recordUnmatched(repo, { id: "a" }, steps, "70"), unmatchedLine("a", "70"))
   assert.equal(recordUnmatched(repo, { id: "a" }, steps, "71"), null)
 })
 
 test("머지 꼬리표가 없으면 배포 꼬리표만 끝나도 못 맞춘 머지를 알린다", (t) => {
   const repo = fixture(t)
   const steps = [...pending, { number: 2, done: true, text: "2. 배포 (#69 deploy)" }]
-  assert.equal(recordUnmatched(repo, { id: "a" }, steps, "70"), "BOARD-UNMATCHED a PR #70")
+  assert.equal(recordUnmatched(repo, { id: "a" }, steps, "70"), unmatchedLine("a", "70"))
 })
 
 test("사라진 항목·끝난 단계·해당 PR 의 끝난 꼬리표만 기록을 지운다", (t) => {
@@ -204,7 +204,7 @@ test("루프 보드 단계는 다음 틱에 주 Run 으로 한 번 보내고 새
   const sent = world.calls.filter((call) => call.script === orca).map((call) => call.args)
   assert.equal(sent.length, 1)
   assert.equal(sent[0][sent[0].indexOf("--to") + 1], "run:primary-run")
-  assert.equal(sent[0][sent[0].indexOf("--body") + 1], "BOARD-UNMATCHED a PR #70")
+  assert.equal(sent[0][sent[0].indexOf("--body") + 1], unmatchedLine("a", "70"))
   assert.ok(unmatchedRecords(repo).a["70"].notified)
 })
 

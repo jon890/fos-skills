@@ -1,0 +1,199 @@
+// study, feedback, night, followup 묶음의 도움말과 `다음:` 규칙. 동작은 각 스크립트의 머리 주석이 설명한다.
+// `다음:` 은 명령이 화면에 내는 자리에서만 붙인다. lib 가 돌려주는 줄은 그대로다.
+import type { HelpDoc } from "./format.ts"
+import { renderHelp, usageLine } from "./format.ts"
+import { nextAction, withNext } from "./next.ts"
+import type { NextRule } from "./next.ts"
+
+const REPO: [string, string] = ["--repo", "대상 저장소(기본 작업 폴더). 후보는 주 checkout 의 orch 루트에 쌓인다"]
+const AT: [string, string] = ["--repo", "대상 저장소(기본 작업 폴더)"]
+const NOT_MAIN: [string, string] = ["--not-main", "이유. 메인이 아닌 Run 에서 우회해 바꾼다"]
+const EXIT = "0 성공, 1 거절, 2 사용법 오류"
+
+export const STUDY_HELP: Record<string, HelpDoc> = {
+  "study list": {
+    command: "orch study list",
+    purpose: "공부 후보를 `slug 적은날 상태 주제`(탭 구분)로 낸다.",
+    args: "[--open] [--today | --date YYYY-MM-DD] [--repo DIR]",
+    options: [["--open", "후보와 리뷰함만"], ["--today", "오늘 적은 것만"], ["--date", "그날 적은 것만"], REPO],
+    exit: EXIT,
+  },
+  "study add": {
+    command: "orch study add",
+    purpose: [
+      "공부 후보를 적는다. 판단을 바꾼 일반 기술 개념이 아래 넷을 모두 채울 때만 적고, 사용자에게 적을지 묻지 않는다.",
+      "1. 이 저장소, 회사, 도구 설정을 몰라도 뜻이 통한다",
+      "2. 트레이드오프가 이번 선택을 정했다(사실 조회, 도구 사용법, 설정 실수, 내부 절차는 아니다)",
+      "3. 공식 문서나 널리 알려진 글로 더 볼 거리가 있다",
+      "4. 한두 문장 정의로 끝나지 않는다",
+      "어느 칸에도 회사 이름, 서비스 이름, 내부 식별자, 대상자 정보를 적지 않는다. 공개 글의 재료다. 팀에서만 맞는 사실은 orch knowledge add 다.",
+    ].join("\n"),
+    args: "--slug SLUG --topic 주제 --question 질문 --origin 생긴곳 [--ref 참고] [--memo 메모] [--repo DIR]",
+    options: [
+      ["--slug", "영문 소문자, 숫자, 하이픈. 주제를 줄인 이름"],
+      ["--topic", "일반 개념의 이름"],
+      ["--question", "내린 판단을 일반 질문으로 바꾼 것"],
+      ["--origin", "어떤 일에서 나왔는지 한 줄. 내부 맥락은 뺀다"],
+      ["--ref", "근거 문서나 글의 이름"],
+      ["--memo", "본문. 네 기준과 실제 선택을 어떻게 바꿨는지 한 줄"],
+      REPO,
+    ],
+    exit: "0 적음, 1 같은 후보가 있다(뺀 것 포함), 2 사용법 오류",
+  },
+  "study set": {
+    command: "orch study set",
+    purpose: "상태를 바꾼다. 리뷰함은 사용자가 공부하겠다고 골랐을 때, 뺌은 사용자가 빼라고 했을 때, 글 씀은 글을 실제로 썼을 때다. 후보에서 리뷰함이나 뺌, 리뷰함에서 글 씀이나 뺌으로만 바뀐다.",
+    args: "--slug SLUG --status 리뷰함|뺌|'글 씀' --note 메모 [--repo DIR]",
+    options: [["--slug", "list 의 첫 칸"], ["--status", "리뷰함, 뺌, 글 씀"], ["--note", "이유나 글 경로"], REPO],
+    exit: EXIT,
+  },
+  "study migrate": {
+    command: "orch study migrate",
+    purpose:
+      "옛 표 파일 study/candidates.md 를 후보 파일로 한 번 옮긴다. 모든 줄에 --slug 를 주어야 하고 하나라도 못 옮기면 아무것도 만들지 않는다. 표 앞의 저장소 규칙 글은 옮기지 않아 오버레이에 옮겨 적는다.",
+    args: "--slug N=SLUG [--slug N=SLUG ...] [--trash DIR] [--repo DIR]",
+    options: [["--slug", "<표의 번호>=<slug>"], ["--trash", "옛 파일을 옮길 폴더(기본 ~/.Trash/orch-study-<오늘>)"], REPO],
+    exit: EXIT,
+  },
+}
+
+export const FEEDBACK_HELP: Record<string, HelpDoc> = {
+  "feedback list": {
+    command: "orch feedback list",
+    purpose: "개선 후보를 `slug 상태 제목`(탭 구분)으로 낸다.",
+    args: "[--open] [--repo DIR]",
+    options: [["--open", "후보와 보류만"], REPO],
+    exit: EXIT,
+  },
+  "feedback add": {
+    command: "orch feedback add",
+    purpose:
+      "스킬 개선 후보를 적는다. 유의미하고(실제 시간이나 실패가 준다), 단순 함정이 아니며, 스크립트, 검사기, 구조로 막을 수 있을 때만 적고 세 이유를 각각 쓴다. 후보 파일은 add 와 set 으로만 고친다. 설명을 바꾸려면 앞 후보를 기각하고 새 이름으로 적는다.",
+    args: '--slug 이름 --title 제목 --target "core 스킬 | 이 저장소" --skill 스킬 --file 스킬파일 --situation 상황 --problem 문제 --want 바라는기능 --evidence 근거 --significance 이유 --nontrivial 이유 --structural 방법 [--repo DIR]',
+    options: [
+      ["--slug", "영문 소문자, 숫자, 하이픈"],
+      ["--title", "무엇이 안 됐는지 쉬운 말로"],
+      ["--target", "다른 저장소에서도 생기면 core 스킬, 아니면 이 저장소"],
+      ["--skill, --file", "스킬 이름과 파일"],
+      ["--situation", "어떤 일을 하다가"],
+      ["--problem", "무엇이 잘못됐고 무엇을 잃었는지"],
+      ["--want", "core 가 해 주면 되는 것"],
+      ["--evidence", "세션, 로그, 파일과 줄"],
+      ["--significance", "유의미한 이유"],
+      ["--nontrivial", "단순 함정이 아닌 이유"],
+      ["--structural", "구조로 막는 방법"],
+      REPO,
+    ],
+    exit: "0 적음, 1 같은 이름이 있다, 2 사용법 오류",
+  },
+  "feedback set": {
+    command: "orch feedback set",
+    purpose:
+      "상태를 바꾼다. 채택은 세 기준을 채우고 사용자가 고른 개선의 PR 이 열린 뒤, 기각은 기준에 못 미치거나 이미 고쳐졌을 때다. 추정뿐이면 `보류(이유와 다시 볼 조건)` 로 둔다. 중복은 `기각(중복: [저장소/]이름)` 이다.",
+    args: '--slug 이름 --status "후보 | 채택 #PR | 기각(이유) | 보류(이유)" [--target "core 스킬 | 이 저장소"] [--repo DIR]',
+    options: [["--slug", "list 의 첫 칸"], ["--status", "새 상태"], ["--target", "몫을 바꿀 때"], REPO],
+    exit: EXIT,
+  },
+  "feedback migrate": {
+    command: "orch feedback migrate",
+    purpose: "옛 메모를 후보 파일로 옮긴다. 기본은 미리보기다. 옛 제목이 문제를 드러내는지 보고 --apply 한다.",
+    args: "[--apply] [--trash DIR] [--repo DIR]",
+    options: [["--apply", "옮기고 원본을 휴지통으로"], ["--trash", "휴지통(기본 ~/.Trash/orch-feedback)"], REPO],
+    exit: "0 성공, 1 남긴 원본이 있다, 2 사용법 오류",
+  },
+  "feedback collect": {
+    command: "orch feedback collect",
+    purpose: "Orca 에 등록한 저장소의 후보를 모아 본다. 파일은 바꾸지 않는다. 후보 줄의 마지막 두 칸은 slug 와 파일 절대경로다.",
+    args: "[--trash DIR]",
+    options: [["--trash", "휴지통(기본 ~/.Trash/orch-feedback)"]],
+    exit: EXIT,
+  },
+  "feedback notify": {
+    command: "orch feedback notify",
+    purpose: "반영(머지 뒤 버전이 오른 것)과 기각 결과를 원래 저장소에 알리고 후보 파일을 휴지통으로 옮긴다. fos-skills 에서 판정, 머지한 뒤 부른다.",
+    args: "[--trash DIR]",
+    options: [["--trash", "휴지통(기본 ~/.Trash/orch-feedback)"]],
+    exit: EXIT,
+  },
+}
+
+export const NIGHT_HELP: Record<string, HelpDoc> = {
+  "night add": {
+    command: "orch night add",
+    purpose:
+      "밤사이 기록에 한 줄을 남긴다. 시각과 상관없이 사용자 대신 정했거나(decided), 루프 알림이나 worker 막힘을 처리했거나(handled), 답을 받을 수 없어 묻기를 미룬(ask) 그 자리에서 적는다. 파일은 직접 고치지 않는다. 사람 없는 원격 인스턴스는 거절하며 `orch relay ask` 로 묻는다.",
+    args: "--section decided|handled|ask --text <한 줄> [--repo DIR]",
+    options: [["--section", "decided, handled, ask"], ["--text", "한 줄. decided 는 무엇을 왜, ask 는 질문, 배경, 권장안"], AT, ["--run", "받지만 쓰지 않는다"]],
+    exit: "0 적음, 1 거절, 2 사용법 오류",
+  },
+  "night check": {
+    command: "orch night check",
+    purpose: "모든 밤사이 기록의 꼴을 검사한다.",
+    args: "[--repo DIR]",
+    options: [AT, ["--run", "받지만 쓰지 않는다"]],
+    exit: "0 성공, 1 깨진 기록이 있다, 2 사용법 오류",
+  },
+  "night morning": {
+    command: "orch night morning",
+    purpose:
+      "지난 밤사이 기록을 보고서와 결정 필요 항목으로 바꾸고 지식 묶음을 준비한다. 처리하지 않은 기록 안내나 NIGHT-LOG 알림이 오면 다른 일보다 먼저 돌린다. 끊기면 다시 돌려 이어 간다. 메인 코디네이터만 부른다.",
+    args: "[--repo DIR] [--run RUN]",
+    options: [AT, ["--run", "지금 Run(기본 코디네이터 Run)"], NOT_MAIN],
+    exit: "0 성공, 1 거절, 2 사용법 오류",
+  },
+}
+
+export const FOLLOWUP_HELP: Record<string, HelpDoc> = {
+  "followup list": {
+    command: "orch followup list",
+    purpose: "끝나지 않은 배포 뒤 할 일을 낸다.",
+    args: "[--all] [--repo DIR]",
+    options: [["--all", "끝난 항목도"], AT],
+    exit: "0 성공, 2 사용법이나 설정 오류",
+  },
+  "followup done": {
+    command: "orch followup done",
+    purpose: "배포 환경에서 확인을 마친 뒤 부른다. 항목을 끝내고 그 PR 의 마무리(지시서 정리, 업무 완료, 보드)를 백그라운드로 다시 띄운다.",
+    args: "<PR> [--note 글] [--no-finish] [--run RUN] [--repo DIR]",
+    options: [["--note", "확인한 내용"], ["--no-finish", "마무리를 다시 띄우지 않는다"], ["--run", "마무리에 넘길 Run(기본 처음 값)"], AT, NOT_MAIN],
+    exit: "0 성공, 1 없는 항목이나 띄우기 실패, 2 사용법이나 설정 오류",
+  },
+}
+
+// 동작의 도움말. 동작을 모르면 동작마다 사용법 한 줄을 낸다
+export function recordHelp(docs: Record<string, HelpDoc>, group: string, verb: string | undefined): string {
+  const doc = verb ? docs[`${group} ${verb}`] : undefined
+  return doc ? renderHelp(doc) : Object.values(docs).map(usageLine).join("\n")
+}
+
+const STUDY_RULES: NextRule[] = [
+  [/^(?:같은 후보가|파일이) 이미 있다/, "그 파일의 본문에 새 근거를 더한다. 상태가 뺌이면 다시 적지 않는다"],
+  [/^옮기지 않았다/, "겹친 번호의 --slug 를 바꿔 다시 실행한다"],
+]
+
+const FEEDBACK_RULES: NextRule[] = [
+  [/^파일이 이미 있다/, "orch feedback list 로 보고 같은 문제면 다시 적지 않는다. 다른 문제면 다른 --slug 를 준다"],
+  [/^REFUSED /, "원본의 꼴을 고친 뒤 같은 명령을 다시 실행한다"],
+  [/^DRY-RUN [1-9]/, "위 미리보기를 확인하고 --apply 를 붙인다"],
+  [/^READ-FAIL /, "fos-skills 저장소에서 git fetch origin 뒤 다시 부른다"],
+]
+
+const NIGHT_RULES: NextRule[] = [
+  [/^NIGHT-BROKEN /, "그 파일을 고칠지 사용자에게 묻고, 고쳤으면 같은 명령을 다시 돌린다"],
+  [/^NIGHT-REPORT /, "보고서를 열고 채팅에는 references/user-report.md 의 아침 요약대로만 남긴다"],
+  [/^NIGHT-ASK (\S+)/, (m) => `오늘 결정 목록에서 함께 묻고, 답을 받아 미룬 일을 이어 갈 때 orch board step ${m[1]} 1 done`],
+  [/^NIGHT-ASKED (night-ask-\S+)/, (m) => `옛 승인 카드다. 미답 질문을 결정 목록에 함께 모으고, 채팅에서 답받으면 orch board approval cancel ${m[1]} --reason chat`],
+]
+
+const FOLLOWUP_RULES: NextRule[] = [
+  [/^FOLLOWUP #(\d+) (?:알림 보냄|배포 확인(?! 전\()) /, (m) => `배포 환경에서 확인한 뒤 orch followup done ${m[1]}`],
+  [/^FOLLOWUP-MISSING /, "orch followup list --all 로 PR 번호를 확인한다"],
+  [/^FOLLOWUP-BOARD-FAIL /, "그 보드 항목의 상태를 orch board 로 직접 고친다"],
+  [/^FINISH-START-FAIL (\d+)/, (m) => `이유를 고친 뒤 orch followup done ${m[1]} 를 다시 부른다`],
+]
+
+const apply = (rules: NextRule[]) => (line: string) => withNext(line, nextAction(line, rules))
+export const studyNext = apply(STUDY_RULES)
+export const feedbackNext = apply(FEEDBACK_RULES)
+export const nightNext = apply(NIGHT_RULES)
+export const followupNext = apply(FOLLOWUP_RULES)
