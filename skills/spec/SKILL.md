@@ -84,7 +84,7 @@ node "$KOREAN_CHECK/scripts/check.ts" --diff "$BASE"
 | --- | --- |
 | dispatch 로 일을 받은 worker | [코디네이터를 거친다](references/interview.md#직접-묻지-못할-때) |
 | 그 밖에 `AI_SDT_APPROVAL_CMD` 가 있다 | `content-preview` 의 `references/external-approval.md` 에 따라 `--kind spec` 으로 승인 대기를 올린다 |
-| 둘 다 아니다 | 채팅 |
+| 둘 다 아니다 | 환경변수가 없으면 지금처럼 채팅으로 확인받는다 |
 
 고칠 점이 나오면 고치고 다시 보인다. 확인을 받으면 스펙 제목 아래 `확인: YYYY-MM-DD` 줄을 적고 `--draft` 없이 검사한다.
 
