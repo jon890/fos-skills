@@ -266,7 +266,8 @@ export async function main(argv: string[], start: EntryStart = run, hopTo: Entry
       err(retiredMessage(commands.form(retired), retired.retired.doc, retired.retired.guidance))
       return 2
     }
-    const asked = commands.helpRequest(argv)
+    // `--full` 이 앞에 와도 도움말 요청이다
+    const asked = commands.helpRequest([first, ...stripFull(rest).args])
     if (asked) {
       const { command, user } = asked
       const help = (await import(pathToFileURL(join(OWN_SCRIPTS, "lib", "help", "index.ts")).href)) as Help

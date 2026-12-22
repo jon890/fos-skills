@@ -20,6 +20,11 @@ describe("다음 할 일 안내", () => {
     assert.equal(nextAction("REMOVED /tmp/wt", CLEANUP_NEXT), null)
   })
 
+  test("원격에 없는 커밋 수에 단위가 없어도 안내하고 열린 PR 때문에 남긴 줄에는 붙이지 않는다", () => {
+    assert.match(nextAction("브랜치 남김 feat/a: 원격에 없는 커밋 3", CLEANUP_NEXT) ?? "", /push/)
+    assert.equal(nextAction("브랜치 남김 feat/a: PR 이 열려 있다", CLEANUP_NEXT), null)
+  })
+
   test("커밋 안 된 변경으로 거부한 줄은 상태 확인과 처리를 알려 준다", () => {
     assert.match(nextAction("거부: /tmp/wt 에 커밋 안 된 변경 또는 상태 조회 실패", CLEANUP_NEXT) ?? "", /status/)
   })

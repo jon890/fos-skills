@@ -35,6 +35,13 @@ describe("명령 도움말 진입", () => {
     }
   })
 
+  test("--full 이 --help 앞에 와도 도움말을 낸다", async () => {
+    const r = await help(["cleanup", "sweep", "--full", "--help"])
+    assert.equal(r.code, 0, r.stderr)
+    assert.ok(r.stdout.includes("사용법: orch cleanup sweep"), r.stdout)
+    assert.deepEqual(r.started, [])
+  })
+
   test("위치 인자가 필수인 명령도 -h 를 --help 로 바꿔 스크립트에 넘긴다", async () => {
     const r = await help(["worker", "screen", "-h"])
     assert.equal(r.code, 0, r.stderr)

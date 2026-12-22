@@ -2,22 +2,22 @@
 import type { HelpDoc } from "./format.ts"
 import type { NextRule } from "./next.ts"
 
-const NOT_MAIN: [string, string] = ["--not-main", "이유. 메인이 아닌 Run 에서 실제로 바꿀 때 우회한다"]
+const NOT_MAIN: [string, string] = ["--not-main", "이유. 메인이 아닌 Run 에서 우회해 바꾼다"]
 
 export const SWEEP: HelpDoc = {
   command: "orch cleanup sweep",
-  purpose: "끝난 워크트리, 브랜치, 터미널, 지시서, Docker 자원과 기한이 지난 파일을 정리한다. 기본은 dry-run 이다.",
+  purpose: "끝난 워크트리, 브랜치(원격 포함), 터미널, 지시서, from-workers, Docker 자원, 옛 파일을 정리한다. 기본 dry-run.",
   args: "[--apply] [--repo DIR]... [--run RUN] [--base BRANCH] [--specs-dir DIR] [--kill-holders] [--close-own-taken-over] [--remove-kept DIR]... [--remote-branches] [--agent-glob GLOB] [--trash DIR] [--wait SEC] [--poll-interval SEC] [--not-main 이유]",
   options: [
     ["--apply", "실제로 정리한다"],
-    ["--repo", "저장소 주 checkout(기본: 작업 폴더)"],
-    ["--run", "worker 를 찾을 Run(기본: 코디네이터의 Run). 없으면 release 를 건너뛴다"],
-    ["--base", "기준 브랜치(기본: origin/HEAD, 없으면 main)"],
-    ["--specs-dir", "지시서 폴더. 없으면 지시서를 두고 간다"],
+    ["--repo", "주 checkout(기본 작업 폴더)"],
+    ["--run", "worker 를 찾을 Run(기본 코디네이터 Run). 없으면 release 생략"],
+    ["--base", "기준 브랜치(기본 origin/HEAD, main)"],
+    ["--specs-dir", "지시서 폴더. 없으면 둔다"],
     ["--kill-holders", "워크트리를 쥔 남은 프로세스를 끈다"],
-    ["--close-own-taken-over", "--run 필요. 사용자 보유로 남은 내 worker 터미널도 닫는다"],
-    ["--remove-kept", "끊긴 worker 때문에 남긴 그 워크트리도 정리한다"],
-    ["--remote-branches", "로컬 브랜치 없는 내 PR 의 원격 브랜치도 지운다"],
+    ["--close-own-taken-over", "--run 필요. 사용자가 안 쓴다고 확인한 내 worker 터미널도 닫는다"],
+    ["--remove-kept", "끊긴 worker 를 다시 안 띄울 워크트리만. 다른 대상도 정리한다"],
+    ["--remote-branches", "로컬 브랜치 없는 내 PR 의 원격도 지운다"],
     ["--agent-glob", "하위 에이전트 워크트리 이름(기본 agent-*)"],
     ["--trash", "휴지통(기본 ~/.Trash/orch-cleanup-<날짜>)"],
     ["--wait", "프로세스가 빠지기를 기다리는 초(기본 5)"],
@@ -47,7 +47,7 @@ export const HANDOFF: HelpDoc = {
   options: [
     ["--apply", "실제로 옮긴다"],
     ["--repo", "대상 저장소(기본: 작업 폴더)"],
-    ["--run", "그 Run 의 지시서, PR 본문, 미리보기만 옮긴다(코디네이터 터미널에서는 자동). 없으면 from-workers, 큐 로그, 폴더도 본다"],
+    ["--run", "그 Run 의 지시서, PR 본문, 미리보기만 옮긴다(코디네이터 터미널에서는 자동). 없으면 from-workers, 큐 로그, 폴더도 본다. from-workers 는 cleanup sweep 도 옮긴다"],
     ["--config", "옵션 값 JSON(기본 <orch>/config.json 의 cleanup 절)"],
     ["--orch-dir", "orch 작업 폴더(기본 .orch)"],
     ["--previews", "미리보기 폴더(기본 <orch>/previews)"],
@@ -68,12 +68,11 @@ export const CLEANUP_NEXT: NextRule[] = [
   [/끊긴 worker|끊김인지|다시 띄우|다음 실행/, ""],
   [/커밋 안 된 변경/, "`git -C <워크트리> status` 로 보고 커밋해 push 하거나 버린 뒤 다시 실행한다"],
   [/머지된 커밋 \S+ 와 같지도/, "그 PR 의 head SHA(headRefOid) 를 --merged-head 에 주거나 남은 커밋을 push 한다"],
-  [/원격에 없는 커밋 \d+ ?개/, "남길 커밋은 push 한다. squash 머지된 PR 이면 --merged-head <PR head SHA> 를 준다"],
-  [/사용자 보유 터미널/, "다 쓴 터미널이면 닫고 다시 실행한다. 내 worker 것이면 `orch cleanup sweep --run <Run> --close-own-taken-over --apply`"],
+  [/원격에 없는 커밋 \d+/, "남길 커밋은 push 한다. squash 머지된 PR 이면 --merged-head <PR head SHA> 를 준다"],
+  [/사용자 보유 터미널/, "사용자에게 그 터미널을 다 썼는지 묻는다. 안 쓰는 것이 확인된 때만 닫고 다시 실행한다(내 worker 것이면 `orch cleanup sweep --run <Run> --close-own-taken-over --apply`)"],
   [/(?:^|\s)(?:FAILED terminal:|.*닫기 실패)/, "`orca terminal close --terminal <터미널>` 로 닫는다"],
   [/FAILED dispatch:|release 실패/, "`orca orchestration worker-release --dispatch <id>` 를 부른다"],
   [/원격 브랜치 삭제 실패|FAILED remote:/, "`git push origin --delete <브랜치>` 로 지운다"],
-  [/PR 이 열려 있다/, "PR 을 머지하거나 닫은 뒤 `orch cleanup sweep --apply` 를 돈다"],
   [/옛 검증 워크트리/, "쓰는 곳이 없는지 확인하고 `git worktree remove <경로>` 로 지운다"],
   [/워크트리 자리에 남은 폴더다/, "내용을 확인하고 필요 없으면 직접 지운다"],
   [/조회 실패|읽지 못/, "Orca 와 GitHub 조회가 되는지 확인하고 다시 실행한다"],

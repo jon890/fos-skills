@@ -695,7 +695,7 @@ export async function main(argv: string[]): Promise<number> {
     out(`휴지통 폴더: ${shownTrash}`)
   } else if (found.targets.length > 0) {
     // stdout 은 판정 줄만 내므로 안내는 stderr 다
-    err("다음: 후보를 확인하고 같은 명령에 --apply 를 붙이면 휴지통 폴더로 옮긴다\n")
+    err("다음: 후보를 확인하고 같은 명령에 --apply 를 붙이면 휴지통 폴더로 옮긴다")
   }
   return 0
 }
