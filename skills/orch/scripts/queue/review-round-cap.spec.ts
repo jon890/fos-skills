@@ -519,11 +519,11 @@ describe("리뷰 회차 상한", { concurrency: 1 }, () => {
   test("인자 없이 부르면 사용법 오류이고 도움말은 0 이다", (t) => {
     const { out, err } = speak(t)
     assert.equal(main([]), 2)
-    assert.match(err.join("\n"), /usage: orch queue review-request/)
+    assert.match(err.join("\n"), /사용법: orch queue review-request/)
     out.length = 0
     err.length = 0
     assert.equal(main(["--help"]), 0)
-    assert.deepEqual(out, ["usage: orch queue review-request <PR> [--repo DIR]"])
+    assert.match(out.join("\n"), /사용법: orch queue review-request PR \[--repo DIR\]/)
   })
 
   test("상한의 새 지적은 REVIEW-CAP 과 사람 판단 필요로 끝내고 요청하지 않는다", (t) => {
@@ -555,7 +555,7 @@ describe("리뷰 회차 상한", { concurrency: 1 }, () => {
       fake.run(() => main(["12", "--repo", repo])),
       0,
     )
-    assert.deepEqual(out, ["리뷰 1/4회차라 요청할 수 있지만 request_comment 가 없다"])
+    assert.deepEqual(out, ["리뷰 1/4회차라 요청할 수 있지만 request_comment 가 없다. 다음: 코디네이터가 queue.auto_review 의 request_comment 를 설정한다"])
   })
 
   test("믿는 리뷰 봇이 없으면 요청하지 않고, 이 PR 에 리뷰한 봇과 코디네이터가 넣을 설정 명령을 알리며 2 로 끝난다", (t) => {
@@ -570,7 +570,7 @@ describe("리뷰 회차 상한", { concurrency: 1 }, () => {
       fake.run(() => main(["12", "--repo", repo])),
       2,
     )
-    assert.equal(err[0], "믿는 리뷰 봇이 없다: queue.auto_review.trusted_bots 가 비어 있어 요청할 봇을 모른다")
+    assert.equal(err[0], "믿는 리뷰 봇이 없다: queue.auto_review.trusted_bots 가 비어 있어 요청할 봇을 모른다. 다음: 아래 안내대로 코디네이터가 설정한다")
     assert.equal(err[1], "이 PR 에 리뷰나 댓글을 남긴 봇: chatgpt-codex-connector[bot], other-reviewer[bot]")
     assert.match(err[2], /^코디네이터가 넣을 설정: orch config set queue\.auto_review '\{"trusted_bots":\[\{"login":"chatgpt-codex-connector\[bot\]"/)
     assert.match(err[3], /^other-reviewer\[bot\] 는 넣을 값을 모른다/)

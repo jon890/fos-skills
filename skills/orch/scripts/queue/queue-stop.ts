@@ -41,11 +41,13 @@ import { queueLockOwner } from "../lib/queue/queue-lock.ts"
 import { isQueueCommand, processes, repoQueues } from "../lib/queue/queue-process.ts"
 import { readTurns } from "../lib/queue/queue-turn.ts"
 import { run } from "../lib/proc.ts"
+import { renderHelp, usageLine } from "../lib/help/format.ts"
+import { addNext, STOP, STOP_NEXT } from "../lib/help/queue.ts"
 
-const USAGE = "usage: orch queue stop [--pid PID] [--wait SEC] [--repo DIR] [--not-main REASON]"
+const USAGE = usageLine(STOP)
 
 function say(line: string): void {
-  process.stdout.write(`${line}\n`)
+  process.stdout.write(`${addNext(line, STOP_NEXT)}\n`)
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -92,7 +94,7 @@ export async function main(argv: string[]): Promise<number> {
     return 2
   }
   if (values.help) {
-    say(USAGE)
+    say(renderHelp(STOP))
     return 0
   }
   if (values.pid !== undefined && !/^[1-9]\d*$/.test(values.pid)) {

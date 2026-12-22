@@ -153,7 +153,7 @@ import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts
 import { gitBin } from "../lib/git.ts"
 import { mergeNotice } from "../core/merge-notice.ts"
 import { recordRouting } from "../lib/usage/routing-log.ts"
-import { existsSync, readFileSync, realpathSync, unlinkSync } from "node:fs"
+import { existsSync, realpathSync, unlinkSync } from "node:fs"
 import { basename, dirname, isAbsolute, join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
@@ -181,6 +181,9 @@ import type { StageKind, Stages } from "../lib/board/milestones.ts"
 import { closeUnjudged, dispatchFinished, hasActiveWorker, judgeLastPr, numberPattern, specFiles } from "../lib/pr/last-pr.ts"
 import { ConfigError, loadConfig } from "../lib/config.ts"
 import { eventTimeoutSec, fire, handlerFile } from "../lib/coordinator/events.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { nextAction, withNext } from "../lib/help/next.ts"
+import { addNext, FINISH, FINISH_NEXT, FINISH_RETRY } from "../lib/help/queue.ts"
 import { FINISH_OPTIONS } from "../core/finish-options.ts"
 import { readKeys } from "../core/config-zone.ts"
 import type { Config } from "../core/config.ts"
@@ -211,7 +214,6 @@ import type { Rule } from "../lib/output.ts"
 import { orchWord, scriptPath } from "../lib/commands.ts"
 import { sendToWorker } from "../worker/send-to-worker.ts"
 
-const SCRIPT = fileURLToPath(import.meta.url)
 const CLEANUP_TRIES = 5
 const KEPT_ON_PURPOSE = /끊긴 worker |끊김인지 확인하지 못한 /
 // 옛 명령의 자식 실행 시간 제한(초). 정리 스크립트만 600초였다
@@ -275,25 +277,20 @@ function now(): string {
 
 function log(line: string): void {
   lastLog = line
-  out(`${now()} ${line}`)
+  out(`${now()} ${addNext(line, FINISH_NEXT)}`)
 }
 
 function fail(reason?: string): number {
-  if (reason) log(reason)
+  // 이유 줄에 맞는 할 일이 없으면 다시 실행하라고 붙인다
+  const next = (line: string) => withNext(line, nextAction(line, FINISH_NEXT) ?? FINISH_RETRY)
+  if (reason) {
+    lastLog = reason
+    out(`${now()} ${next(reason)}`)
+  }
   // 짧은 출력은 진행 줄을 버리므로 이유를 판정 줄에 붙인다(설계 DECISION21)
-  const why = oneLine(reason || lastLog)
+  const why = oneLine(next(lastLog))
   out(short() && why ? `FINISH-FAIL ${why}` : "FINISH-FAIL")
   return 1
-}
-
-// 머리 주석이 사용법을 소유한다. -h 와 --help 가 그것을 찍는다
-function usageText(): string {
-  const lines: string[] = []
-  for (const line of readFileSync(SCRIPT, "utf8").split("\n")) {
-    if (!line.startsWith("//")) break
-    lines.push(line.replace(/^\/\/ ?/, ""))
-  }
-  return lines.join("\n")
 }
 
 function git(repo: string, args: string[]): { code: number; stdout: string } {
@@ -1263,11 +1260,11 @@ async function executeMain(argv: string[]): Promise<number> {
     args = parse(argv)
   } catch (e) {
     if (!(e instanceof Usage) && !(e instanceof ConfigError)) throw e
-    process.stderr.write(`finish-pr: ${e.message}\n`)
+    process.stderr.write(`finish-pr: ${withNext(e.message, "`orch queue finish --help` 로 옵션을 확인한다")}\n`)
     return 2
   }
   if (args === null) {
-    out(usageText())
+    out(renderHelp(FINISH))
     return 0
   }
   const mainGuard = guardWrite(args.repo, "queue finish", args.notMain, { prs: [args.pr] })
@@ -1280,7 +1277,7 @@ async function executeMain(argv: string[]): Promise<number> {
     if (handlerFile("after-deploy", args.repo)) eventTimeoutSec("after-deploy", args.repo)
   } catch (e) {
     if (!(e instanceof ConfigError)) throw e
-    process.stderr.write(`finish-pr: ${e.message}\n`)
+    process.stderr.write(`finish-pr: ${withNext(e.message, "`orch queue finish --help` 로 옵션을 확인한다")}\n`)
     return 2
   }
   if (args.ghHost) process.env.GH_HOST = args.ghHost

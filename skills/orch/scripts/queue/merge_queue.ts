@@ -254,6 +254,9 @@ import { existsSync, realpathSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 import { ConfigError } from "../lib/config.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { MERGE_NEXT, RUN } from "../lib/help/queue.ts"
+import { nextAction, withNext } from "../lib/help/next.ts"
 import { repoArgProblem } from "../lib/git.ts"
 import { claimPrs, refusal, releaseClaim } from "../lib/queue/pr-claim.ts"
 import type { Claim } from "../lib/queue/pr-claim.ts"
@@ -263,7 +266,7 @@ import { afterQueue, stopOnConfig, sweep } from "./steps/finish.ts"
 import { closeJoins, JOIN_DIR_ENV } from "./steps/join.ts"
 import type { StepContext } from "./steps/model.ts"
 import { StepState, Usage } from "./steps/model.ts"
-import { parseArgs, sweepRun, usageText } from "./steps/options.ts"
+import { parseArgs, sweepRun } from "./steps/options.ts"
 import { endTurn, turn } from "./steps/pr.ts"
 import { out } from "./steps/runtime.ts"
 import { selectQueue } from "./steps/select.ts"
@@ -404,8 +407,8 @@ async function claimedMain(argv: string[]): Promise<number> {
       return 2
     }
     if (!(e instanceof Usage)) throw e
-    if (e.message) process.stderr.write(`${e.message}\n`)
-    else out(usageText(stepContext))
+    if (e.message) process.stderr.write(`${withNext(e.message, nextAction(e.message, MERGE_NEXT) ?? "`orch queue run --help` 로 옵션을 확인한다")}\n`)
+    else out(renderHelp(RUN))
     return !e.message && argv.some((a) => a === "--help" || a === "-h") ? 0 : 2
   }
   try {

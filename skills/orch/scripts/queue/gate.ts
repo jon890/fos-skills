@@ -101,6 +101,8 @@ import { RunDeadline, withRun, withRunDeadline } from "../lib/proc.ts"
 import { queuePollSeconds } from "../lib/github/gh-budget.ts"
 import { queueDefaults } from "../lib/queue/queue-defaults.ts"
 import { QUEUE_VALUE_OPTIONS } from "../core/queue-options.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { GATE, gateNext } from "../lib/help/queue.ts"
 import { autoReviewHint } from "../lib/review/review-request.ts"
 import { activeReviewRuns } from "../lib/review/review-runs.ts"
 import { recordGateWait } from "../lib/queue/gate-activity.ts"
@@ -110,7 +112,7 @@ import { WAIT_NOTE_SEC, waitChecks } from "./steps/checks.ts"
 import { gateConflict, gateReasons, loadPr } from "./steps/gate.ts"
 import type { GateReason, GateWait, StepContext } from "./steps/model.ts"
 import { CheckPending, CheckStop, HeadChanged, Stop, StepState, Usage } from "./steps/model.ts"
-import { DECLINED_BOT_OPTION, parseArgs, usageText } from "./steps/options.ts"
+import { DECLINED_BOT_OPTION, parseArgs } from "./steps/options.ts"
 import { followedBaseMerge, gatePr } from "./steps/pr.ts"
 import { log, nap, slowedPoll, stop } from "./steps/runtime.ts"
 import { readQueueEnv } from "./steps/setup.ts"
@@ -379,7 +381,7 @@ export function main(argv: string[], runner?: typeof run): Promise<number> {
 async function mainImpl(argv: string[]): Promise<number> {
   const stepContext: StepContext = { script: SCRIPT, here: dirname(SCRIPT), sleepScale: 1 }
   if (argv[0] === "--help" || argv[0] === "-h") {
-    print([usageText(stepContext)])
+    print([renderHelp(GATE)])
     return 0
   }
   const { args, requestReview } = gateArgs(argv)
@@ -418,7 +420,7 @@ async function mainImpl(argv: string[]): Promise<number> {
       return 2
     }
     if (!(e instanceof Usage)) throw e
-    process.stderr.write(`${e.message}\n${usageText(stepContext)}\n`)
+    process.stderr.write(`${e.message}\n${renderHelp(GATE)}\n`)
     return 2
   }
   try {
@@ -436,7 +438,7 @@ async function mainImpl(argv: string[]): Promise<number> {
       print([`GATE-MERGED ${merged}`])
       return 0
     }
-    print(gateLines(n, reasons, notes, pending))
+    print(gateNext(gateLines(n, reasons, notes, pending)))
     if (pending) return 3
     return reasons.some((r) => r.stage === "ready") ? 1 : 0
   } catch (e) {

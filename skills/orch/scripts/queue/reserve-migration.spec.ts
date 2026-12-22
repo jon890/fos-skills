@@ -414,7 +414,7 @@ describe("예약", () => {
     write(lock, String(process.pid))
     const done = await reserve(["--module", "api", "--name", "add index", "--branch", "feat-a"], { env: { RESERVE_LOCK_WAIT_MS: "0" } })
     assert.equal(done.status, 4, done.stdout + done.stderr)
-    assert.equal(done.stdout, `LOCK-TIMEOUT ${lock}\n`)
+    assert.equal(done.stdout, `LOCK-TIMEOUT ${lock}. 다음: 다른 예약이 끝난 뒤 같은 명령을 다시 실행한다\n`)
     assert.equal(readFileSync(lock, "utf8"), String(process.pid), "남의 잠금을 지웠다")
     assert.equal(existsSync(stateFile("migration-reservations.json")), false)
   })
@@ -665,7 +665,7 @@ describe("실패", () => {
     github({ open })
     const done = await reserve(["--module", "api", "--name", "add index", "--branch", "feat-a"])
     assert.equal(done.status, 1, done.stdout + done.stderr)
-    assert.equal(done.stdout, "LOOKUP-FAIL 열린 PR 이 200 개 이상이라 목록이 잘렸을 수 있다\n")
+    assert.equal(done.stdout, "LOOKUP-FAIL 열린 PR 이 200 개 이상이라 목록이 잘렸을 수 있다. 다음: gh 와 `git fetch origin` 이 되는지 확인하고 다시 실행한다\n")
     assert.equal(existsSync(stateFile("migration-reservations.json")), false)
   })
 

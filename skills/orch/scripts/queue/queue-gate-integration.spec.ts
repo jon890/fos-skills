@@ -1,6 +1,7 @@
 // queue.integration_tests 규칙이 있으면 `orch queue gate` 와 머지 큐가 바뀐 모듈의 통합 테스트 기록을 같은 이유로 확인하는지 본다.
 // GitHub 메모리 모델이 PR 본문과 바뀐 파일(REST pulls/<n>/files)을 흉내 낸다. 두 실행기는 테스트 프로세스 안에서 부른다(tests/helpers/queue-world.ts).
 
+import { splitNext } from "../lib/help/next.ts"
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -119,7 +120,7 @@ function gateReason(r: Done): string {
   return r.stdout
     .split("\n")
     .filter((line) => line.startsWith("  "))
-    .map((line) => line.trim())
+    .map((line) => splitNext(line.trim()).head)
     .join("; ")
 }
 
