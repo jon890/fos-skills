@@ -44,8 +44,8 @@ export function readClaudeLimits(account: ClaudeAccount, rateLimits: unknown, no
   if (AUTH_ENV.some((key) => process.env[key])) return unknown("별도 인증 환경 변수가 있어 새 worker 의 계정을 확인할 수 없다")
   const limits = accountLimits(rateLimits, account.id)
   if (!limits) return unknown("Orca 의 한도가 이 계정의 값인지 확인하지 못했다")
-  if (limits.status !== "ok") return unknown("Orca 가 이 계정의 한도를 읽지 못한 상태다")
-  if (typeof limits.updatedAt !== "number" || !(now - limits.updatedAt <= STALE_MS)) return unknown("Orca 의 한도 값이 30분보다 오래됐거나 갱신 시각이 없다")
+  const fresh = typeof limits.updatedAt === "number" && now - limits.updatedAt <= STALE_MS
+  const stale = limits.status !== "ok" ? "Orca 가 이 계정의 한도를 읽지 못한 상태다" : fresh ? null : "Orca 의 한도 값이 30분보다 오래됐거나 갱신 시각이 없다"
   let weekly = false
   const buckets = WINDOWS.flatMap(({ key, label, model }): Bucket[] => {
     const raw = limits[key]
@@ -53,12 +53,15 @@ export function readClaudeLimits(account: ClaudeAccount, rateLimits: unknown, no
     const { usedPercent: used, resetsAt } = raw
     // 초기화 시각이 지난 값은 지난 주기의 사용률이다
     if (typeof used !== "number" || !Number.isFinite(used) || used < 0 || typeof resetsAt !== "number" || !Number.isFinite(resetsAt) || resetsAt <= now) return []
+    // 한 주기 안에서 사용률은 줄지 않는다. 믿기 어려운 값이어도 다 쓴 창은 남긴다
+    if (stale && used < 100) return []
     if (key === "weekly") weekly = true
     return [{ label, used, resetsAt, model }]
   })
   return (model) => {
     const family = parseModel(model)?.family
     const windows = buckets.filter((window) => !window.model || window.model === model || window.model === family)
+    if (stale) return { windows, unknown: stale }
     // 전체 주간 창이 없으면 남은 창이 비어 있어도 여유가 있다고 볼 수 없다
     return weekly ? { windows } : { windows, unknown: "Orca 가 지금 주기의 주간 한도를 주지 않았다" }
   }

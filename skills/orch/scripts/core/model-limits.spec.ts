@@ -128,6 +128,30 @@ test("Claude 한도를 믿을 수 없으면 여유로 읽지 않고 모름으로
   assert.equal(exhaustedWindows(partial.windows, now).length, 1)
 })
 
+test("Claude 의 오래됐거나 읽기 오류인 값은 초기화 전의 100% 창만 다 쓴 것으로 남긴다", () => {
+  const old = { updatedAt: now - 31 * 60_000 }
+  const cases: [string, Record<string, unknown>, number][] = [
+    ["오래된 100%", { ...old, weekly: claudeWindow(100) }, 1],
+    ["오류 상태의 100%", { status: "error", weekly: claudeWindow(100) }, 1],
+    ["오래된 99%", { ...old, weekly: claudeWindow(99) }, 0],
+    ["초기화가 지난 100%", { ...old, weekly: claudeWindow(100, now - 1) }, 0],
+  ]
+  for (const [name, overrides, count] of cases) {
+    const evidence = readClaudeLimits(CLAUDE, { claude: limitsOf(overrides) }, now)("opus")
+    assert.ok(evidence.unknown, name)
+    assert.equal(evidence.windows.length, count, name)
+    // 모름 이유가 함께 있어도 다 쓴 창이 있으면 그 모델을 피한다
+    const choice = chooseWithinLimits(
+      { model: "opus" },
+      () => [{ model: "other" }],
+      ({ model }) => (model === "opus" ? evidence : { windows: [] }),
+      now,
+    )
+    assert.ok("chosen" in choice)
+    assert.equal(choice.chosen.model, count ? "other" : "opus", name)
+  }
+})
+
 test("Claude 는 셸에 별도 인증 환경이 있으면 계정 한도를 쓰지 않는다", () => {
   const key = "CLAUDE_CODE_OAUTH_TOKEN"
   const original = process.env[key]
