@@ -19,7 +19,7 @@ import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { lastJson, memoryLoopRepo, must, tickCall } from "../../tests/helpers/loop-tick.ts"
 import type { HookExec } from "../lib/coordinator/events.ts"
 import type { RunResult } from "../lib/proc.ts"
-import { CODEX_APPROVAL, CODEX_LIMIT_REQUEST } from "../../tests/fixtures/worker-screens.ts"
+import { CLAUDE_LIMIT_QUOTED, CODEX_APPROVAL, CODEX_LIMIT_REQUEST, CODEX_RECOVERED } from "../../tests/fixtures/worker-screens.ts"
 import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
 
 const SCRIPT = fileURLToPath(new URL("./orch-loop.ts", import.meta.url))
@@ -893,6 +893,22 @@ describe("움직임 확인", () => {
     await tick()
     assert.equal(idleNudges().length, 1)
   })
+
+  for (const [label, screen] of [
+    ["한도에서 회복해 새 답변을 낸 뒤", CODEX_RECOVERED],
+    ["답변에 한도 문구를 인용한 뒤", CLAUDE_LIMIT_QUOTED],
+  ]) {
+    test(`${label} 멈춘 worker 는 WORKER-LIMITED 로 알리지 않고 재촉한다`, async () => {
+      orca({ workers_by_run: { A: [moving("d1", "tA", worktree("wt-a", 45))] }, screens: { tA: screen } })
+      sameScreenSince("d1", screen, 40)
+      await tick()
+      assert.equal(idleNudges().length, 1)
+      assert.deepEqual(
+        runEvents("A").filter((row) => row.kind === "WORKER-LIMITED"),
+        [],
+      )
+    })
+  }
 
   test("명령 승인 창에서 멈춘 worker 는 재촉하지 않고 다음 틱에 WORKER-IDLE 로 코디네이터에게 한 번 알린다", async () => {
     orca({ workers_by_run: { A: [moving("d1", "tA", worktree("wt-a", 45))] }, screens: { tA: CODEX_APPROVAL } })
