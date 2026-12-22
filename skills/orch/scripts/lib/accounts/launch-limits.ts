@@ -1,10 +1,10 @@
-import { jsonEqual } from "../../core/json.ts"
+import { isObject, jsonEqual } from "../../core/json.ts"
 import type { LimitEvidence } from "../../core/model-limits.ts"
 import { readClaudeLimits } from "./claude-limits.ts"
 import { readCodexLimits } from "./codex-limits.ts"
 import { readGrokLimits } from "./grok-limits.ts"
 import { limitClearedAt } from "../worker/limit-cleared.ts"
-import { selectedClaudeAccount, selectedCodexAccount, type ClaudeAccount, type CodexAccount, type Provider } from "./worker-account.ts"
+import { readAccountList, selectedClaudeAccount, selectedCodexAccount, type ClaudeAccount, type CodexAccount, type Provider } from "./worker-account.ts"
 
 type Accounts = { claude?: ClaudeAccount | null; codex?: CodexAccount }
 // 시스템 기본 계정의 id. null 은 계정을 모르는 것만 뜻한다(smart-routing 설계 「계정 기록」)
@@ -17,10 +17,22 @@ export type LimitProvider = Provider | "grok"
 export function launchLimits(remote: boolean, now: number) {
   const accounts: Accounts = {}
   const readers = new Map<LimitProvider, (model: string) => LimitEvidence>()
+  let listed: { data: unknown } | undefined
+  // 한 번 띄울 때 계정 선택과 한도 판정이 같은 응답을 읽는다
+  function accountList(): unknown {
+    return (listed ??= { data: readAccountList() }).data
+  }
   function codexAccount(): CodexAccount {
-    return (accounts.codex ??= selectedCodexAccount())
+    return (accounts.codex ??= selectedCodexAccount(accountList()))
   }
   function claudeAccount(): ClaudeAccount | null {
+    if (!Object.hasOwn(accounts, "claude")) accounts.claude = selectedClaudeAccount(undefined, accountList())
+    return accounts.claude ?? null
+  }
+  // 한도를 읽기 전에 계정만 묻는 곳(이어 띄우기, 라우팅 표)은 한도를 다시 읽게 하지 않는다
+  function selectedOnly(provider: Provider): ClaudeAccount | CodexAccount | null {
+    if (listed) return provider === "claude" ? claudeAccount() : codexAccount()
+    if (provider === "codex") return (accounts.codex ??= selectedCodexAccount())
     if (!Object.hasOwn(accounts, "claude")) accounts.claude = selectedClaudeAccount()
     return accounts.claude ?? null
   }
@@ -35,7 +47,8 @@ export function launchLimits(remote: boolean, now: number) {
     }
     if (provider === "claude") {
       const account = claudeAccount()
-      return account ? readClaudeLimits(account) : unknown("Orca 의 선택 프로필을 확인하지 못했다")
+      const data = accountList()
+      return account ? readClaudeLimits(account, isObject(data) ? data.rateLimits : null, now) : unknown("Orca 의 선택 프로필을 확인하지 못했다")
     }
     const { home, creatorId } = codexAccount()
     return home && creatorId ? readCodexLimits(home, creatorId, now, undefined, limitClearedAt("codex")) : unknown("Orca 의 선택 계정과 기록의 귀속을 확인하지 못했다")
@@ -46,10 +59,10 @@ export function launchLimits(remote: boolean, now: number) {
     if (remote) return null
     if (provider === "grok") return SYSTEM_ACCOUNT
     if (provider === "claude") {
-      const got = claudeAccount()
+      const got = selectedOnly("claude") as ClaudeAccount | null
       return got ? (got.id ?? SYSTEM_ACCOUNT) : null
     }
-    const got = codexAccount()
+    const got = selectedOnly("codex") as CodexAccount
     return got.home ? (got.id ?? SYSTEM_ACCOUNT) : null
   }
 
@@ -75,6 +88,7 @@ export function launchLimits(remote: boolean, now: number) {
     },
     changed(): boolean {
       if (remote) return false
+      // 띄우기 직전에는 계정이 바뀌었는지 계정만 새로 읽어 확인한다
       const claudeChanged = Object.hasOwn(accounts, "claude") && !jsonEqual(accounts.claude, selectedClaudeAccount())
       const codexChanged = accounts.codex !== undefined && !jsonEqual(accounts.codex, selectedCodexAccount())
       return claudeChanged || codexChanged

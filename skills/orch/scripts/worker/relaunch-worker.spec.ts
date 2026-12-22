@@ -47,7 +47,7 @@ function opt(name) {
   return at >= 0 ? args[at + 1] : null
 }
 const is = (a, b) => args[0] === a && args[1] === b
-if (is('account', 'list') && state.accounts?.[opt('--agent')]) out(state.accounts[opt('--agent')])
+if (is('account', 'list') && state.accounts) out(state.accounts[opt('--agent')] ?? { ...state.accounts, rateLimits: { claude: state.accounts.claude?.rateLimits } })
 if (is('worktree', 'list')) out({ worktrees: [{ path: state.worktree }] })
 if (is('orchestration', 'run-list')) out({ runs: [] })
 if (is('orchestration', 'worker-list')) out({ workers: [] })

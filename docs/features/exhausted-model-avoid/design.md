@@ -36,22 +36,9 @@
 - Codex 는 [`workerCodexHome`](../../../skills/orch/scripts/lib/model-generation.ts)의 계정 조회와 홈 계산을 재사용한다. 관리 계정은 `<orca>/codex-accounts/<id>/home`(`ORCA_CODEX_ACCOUNTS` 가 있으면 그 폴더 아래의 `<id>/home`), 기본 계정은 `ORCH_SYSTEM_CODEX_HOME` 또는 `~/.codex` 다. 모델 검사와 한도 읽기에 같은 실행의 계정 조회 결과를 넘긴다. 호출한 셸의 `CODEX_HOME` 과 `CLAUDE_CONFIG_DIR` 는 그 셸을 띄운 시점의 계정일 수 있다.
 - 원격 배치 또는 사용 계정을 확인할 수 없는 실행 환경에서는 `USAGE-UNKNOWN` 을 내고 기존 선택을 진행한다. 로컬 Orca 의 `account list` 는 원격 환경 인자를 거부하므로 원격 worker 의 계정을 판정하는 데 쓸 수 없다.
 
-### Claude 상태 줄 캐시
+### Claude 의 Orca 한도
 
-선택한 홈의 `plugins/oh-my-claudecode/.usage-cache-anthropic.json` 을 읽는다. 현 머신에서는 관리 프로필의 `plugins` 가 링크이고 기본 홈과 같은 파일에 연결된다. 계정 전환으로 캐시가 다른 계정 값으로 바뀔 수 있으므로 홈 경로만으로 귀속을 확정하지 않는다.
-
-`credentialIdentity` 가 새 worker 에서 사용할 인증의 해시와 일치하는 캐시만 사용한다. Claude 플러그인 설치 기록에서 찾은 oh-my-claudecode 의 `getUsageCredentialIdentity()` 를 별도 프로세스에서 부른다. 캐시를 쓸 때와 같은 기본 인자로 인증 환경 변수를 포함한다. Orca 가 새 worker 에 주는 `CLAUDE_CONFIG_DIR` 문자열을 그대로 전달한다. Keychain 서비스 이름 계산에 원문을 쓰므로 말단 슬래시나 `~` 표기를 바꾸지 않는다. 기본 계정에서 Orca 가 그 변수를 주지 않으면 조회 프로세스에서도 비운다.
-
-`ANTHROPIC_BASE_URL`, `CLAUDE_CODE_OAUTH_TOKEN` 등 해시에 영향을 주는 환경은 Orca 의 새 실행과 일치한다고 확인할 수 있는 값만 사용한다. 계정의 저장된 인증을 쓰고 관련 변수가 없다는 것을 확인했으면 조회 프로세스에서도 해당 변수를 비운다. 새 실행의 환경을 확인할 수 없거나 모듈·시간 상한·해시 비교에서 실패하면 `USAGE-UNKNOWN claude` 로 그대로 진행한다. 공유 캐시에는 마지막으로 쓴 계정 값만 남으므로 계정을 전환한 직후에는 해시가 다를 수 있다. orch 가 받는 것은 비교용 해시다. 한도 값은 캐시에서만 읽는다. 선택 계정의 해시 일치는 [인수 검증의 실환경 읽기](verification.md#실환경-읽기)에서 확인했다. [oh-my-claudecode 캐시 및 인증 식별 구현](https://github.com/Yeachan-Heo/oh-my-claudecode/blob/v5.8.6/src/hud/usage-api.ts)
-
-| 대상 | 캐시의 `data` 필드 |
-| --- | --- |
-| Claude 공통 주간 | `weeklyPercent`, `weeklyResetsAt` |
-| Claude 공통 5시간 | `fiveHourPercent`, `fiveHourResetsAt` |
-| Sonnet 또는 Opus 계열 주간 | `sonnetWeeklyPercent`와 `sonnetWeeklyResetsAt`, 또는 `opusWeeklyPercent`와 `opusWeeklyResetsAt` |
-| 다른 모델의 주간 | `scopedWeeklyBuckets[]` 의 `id`, `label`, `percent`, `resetsAt`, `isActive` |
-
-공통 창과 해당 모델의 창을 모두 본다. 모델별 묶음은 명시된 모델 ID 또는 확인된 계열 이름에 대응시킨다. 실제 캐시에서 본 `fable` 은 Fable 에만 건다. `isActive` 는 캐시가 여러 묶음 중 현재 적용되는 것을 표시하는 값이다. `false` 도 해당 모델의 사용률은 유효하며, `true` 자체를 소진 표시로 해석하지 않는다. 빠진 선택 필드는 다른 유효한 창의 판정을 막지 않는다. `lastSuccessAt` 은 관측 시각, 초기화 값은 ISO 시각이다. 캐시가 오류 상태라도 같은 계정에 귀속된 마지막 성공 데이터가 함께 있으면 그 유효한 창을 사용한다. [oh-my-claudecode 한도 필드](https://github.com/Yeachan-Heo/oh-my-claudecode/blob/v5.8.6/src/hud/types.ts)
+`orca account list` 의 `result.rateLimits` 에서 새 worker 가 쓸 계정의 값만 읽는다. 확인하지 못한 값은 `USAGE-UNKNOWN claude` 로 두고, 오래됐거나 읽기 오류인 값은 초기화 전의 100% 창만 쓴다. Sonnet 과 Opus 전용 주간 창은 Orca 가 주지 않는다. 자세한 판정은 [`claude-limits.ts`](../../../skills/orch/scripts/lib/accounts/claude-limits.ts)가 정한다.
 
 ### Codex 세션 기록
 
@@ -97,16 +84,16 @@
 | 검증 경계 | 확인할 결과 |
 | --- | --- |
 | 값만 넘기는 단위 테스트 | 99.9%는 소진으로 계산하지 않는다. 100%, 걸림 표시, 리셋 직전·동일 시각·직후, 오래된 유효 관측, 여러 창, 알 수 없는 필드, 시간 없는 크레딧을 확인한다 |
-| 한도 파일과 계정 선택을 바꿔 끼운 테스트 | 선택 계정 전환, 시스템 홈, 공유 경로, Claude 설정 경로의 원문 전달, 인증 환경 누락과 해시 불일치의 미확인 처리, 모델별 주간 묶음, 기본 계정의 구형 기록과 그 기록을 다른 계정으로 재개한 턴, 계정 ID 누락, 다른 계정의 최신 기록, 두 창의 슬롯 교체, 뒤늦게 끝난 옛 세션·파싱 도중 끊긴 줄·탐색 상한을 재현한다 |
+| 한도 파일과 계정 선택을 바꿔 끼운 테스트 | 선택 계정 전환, 시스템 홈, 공유 경로, Claude 설정 경로의 원문 전달, 별도 인증 환경과 계정 불일치의 미확인 처리, 모델별 주간 묶음, 기본 계정의 구형 기록과 그 기록을 다른 계정으로 재개한 턴, 계정 ID 누락, 다른 계정의 최신 기록, 두 창의 슬롯 교체, 뒤늦게 끝난 옛 세션·파싱 도중 끊긴 줄·탐색 상한을 재현한다 |
 | 가짜 Orca 를 붙인 명령 테스트 | 정상 행·직접 선택·동일 등급·비어 있는 칸·없는 줄을 재현한다. 직접 선택이 다시 바뀌면 최초 선택 사유와 한도 사유를 모두 확인한다. 거부 때 worktree 와 worker-start 호출이 없는지, 선택 때 출력과 영구 기록이 같은지, 경고가 명령마다 한 번인지 확인한다 |
 | relaunch 와 리뷰 검증 | preflight 가 거부되면 옛 worker 를 abandon 하지 않는다. 재시도는 새 계정과 한도를 읽고 resume 과 `--terminal` 은 읽지 않는다. 최초 실행과 같은 Task 재시도에서 리뷰의 실제 제공자가 한도로 구현 제공자와 같아진 경우에만 PR 리뷰 본문에 표시한다 |
-| 실환경 인수 검증 | 지금 선택한 계정의 실제 사용량 캐시와 세션 기록을 읽기 전용으로 확인한다. 계정 전환과 소진은 고정 입력으로 재현한다 |
+| 실환경 인수 검증 | 지금 선택한 계정의 실제 Orca 한도와 세션 기록을 읽기 전용으로 확인한다. 계정 전환과 소진은 고정 입력으로 재현한다 |
 
 ## 결정
 
 | ID | 결정 | 답 | 누가 | 근거 |
 | --- | --- | --- | --- | --- |
 | DECISION19 | 코드 배치 | 제공자별 읽기는 기존 `lib/`, 한도 판정은 `core/`, 새 실행 전 검사는 `decideSettings` 에 둔다 | 작성자 | 작업 하나의 실행 경로에 모여 있다. 현재 ADR 의 책임 경계를 적용한다 |
-| DECISION20 | 공유 경로의 계정 확인 | Claude 캐시의 해시와 Codex 세션의 계정 범위를 확인한다 | 작성자 | 두 제공자 모두 현 머신에서 경로를 공유한다. 계정을 바꿨을 때 혼선이 생기면 스펙의 미확인 처리로 진행한다 |
+| DECISION20 | 공유 경로의 계정 확인 | Claude 한도를 읽은 계정과 Codex 세션의 계정 범위를 확인한다 | 작성자 | 두 제공자 모두 현 머신에서 경로를 공유한다. 계정을 바꿨을 때 혼선이 생기면 스펙의 미확인 처리로 진행한다 |
 
 제품 동작의 원본은 [확인된 스펙](spec.md)이다. 다음 plan 에서는 같은 계정의 실환경 검증과 저장소 계약 문서 갱신을 구현 PR 범위에 넣는다.
