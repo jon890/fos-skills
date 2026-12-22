@@ -3,6 +3,7 @@
 import { REPLY_MAP_FORMAT, replyMapExamples } from "../../../../review-fix/scripts/review-map-help.ts"
 import type { HelpDoc } from "./format.ts"
 import { nextAction, withNext } from "./next.ts"
+import { NAMES } from "../paths.ts"
 import type { NextRule } from "./next.ts"
 
 const REPO: [string, string] = ["--repo", "대상 저장소(기본 작업 폴더)"]
@@ -176,8 +177,7 @@ export const FRAGMENTS_SYNC: HelpDoc = {
 
 export const PATHS: HelpDoc = {
   command: "orch paths",
-  purpose:
-    "orch 작업 폴더의 절대경로 한 줄을 낸다. 이름: root, board, tmp, overlay, config, specs, queue, state, heavy-slot, hooks, hooks-state, bin. tmp 는 터미널마다 같은 임시 폴더다. check 는 옛 구조가 남았는지 본다.",
+  purpose: `orch 작업 폴더의 절대경로 한 줄을 낸다. 이름: root, board, tmp, ${Object.keys(NAMES).join(", ")}. tmp 는 터미널마다 같은 임시 폴더다. check 는 옛 구조가 남았는지 본다.`,
   args: "<이름> [--repo DIR] [--ensure]",
   options: [REPO, ["--ensure", "폴더를 만들고 git 이 루트를 무시하게 한다"]],
   exit: "0 냈다, 2 사용법 오류이거나 옛 구조가 남았다",
@@ -193,10 +193,10 @@ export const STATUS: HelpDoc = {
 
 export const SESSION_WRAPUP: HelpDoc = {
   command: "orch session wrapup",
-  purpose: "세션 마무리. 끝난 워크트리와 브랜치를 정리(--apply 로)하고, 부른 Run 에 남은 일이 없으면 상주 루프를 끄고, 보고 묶음을 낸다.",
+  purpose: "세션 마무리. 끝난 워크트리와 브랜치를 정리하고, 부른 Run 에 남은 일이 없으면 상주 루프를 끄고, 보고 묶음을 낸다.",
   args: "[--repo DIR] [--force]",
   options: [REPO, ["--force", "남은 일이 있어도 루프를 끈다. worker 와 큐는 멈추지 않는다"]],
-  exit: "0 루프를 껐거나 없다, 1 일부 실패, 2 사용법 오류, 3 남은 일이 있어 끄지 않았다, 4 Run 에 묶이지 않았다",
+  exit: "0 루프를 껐거나 없거나 다른 Run 때문에 남겨 뒀다, 1 일부 실패, 2 사용법 오류, 3 남은 일이 있어 끄지 않았다, 4 Run 에 묶이지 않았다",
 }
 
 export const CI_LOG: HelpDoc = {
@@ -209,7 +209,7 @@ export const CI_LOG: HelpDoc = {
     ["--rerun", "실패 job 을 다시 돌린다"],
     ["--max-wait", "--rerun 이 기다리는 한도(기본 540초). 넘으면 WAITING 과 NEXT 를 내고 3"],
   ],
-  exit: "0 보였거나 다시 돌렸다, 1 조회나 재실행 실패 또는 거절, 2 사용법 오류, 3 아직 진행 중",
+  exit: "0 보였거나 다시 돌렸다, 1 조회나 재실행 실패 또는 거절, 2 사용법 오류, 3 실패가 없음(NO-FAILED), 아직 진행 중, --rerun 대기 한도 초과",
 }
 
 export const PR_REPLY: HelpDoc = {
@@ -258,10 +258,11 @@ export const SLOT_HEAVY: HelpDoc = {
 
 export const SLOT_MEM: HelpDoc = {
   command: "orch slot mem",
-  purpose: "메모리에 여유가 생길 때까지 기다린 뒤 명령을 돈다. slot heavy 가 자동으로 부르므로 따로 부를 일은 드물다. 기준은 EASY_FREE_PCT, MIN_FREE_PCT, MAX_SWAP_MB, MAX_WAIT, POLL 환경 변수다.",
+  purpose:
+    "메모리에 여유가 생길 때까지 기다린 뒤 명령을 돈다. slot heavy 가 자동으로 부르므로 따로 부를 일은 드물다. 기준 환경 변수(기본값): EASY_FREE_PCT(37), MIN_FREE_PCT(35), MAX_SWAP_MB(10240), MAX_WAIT(3600초), POLL(30초).",
   args: "-- <명령>",
   options: [],
-  exit: "명령의 종료 코드, 1 시간 초과나 조회 실패",
+  exit: "명령의 종료 코드, 1 시간 초과나 조회 실패, 126 명령 실행 불가, 127 명령 없음",
 }
 
 export const SLOT_DOCKER: HelpDoc = {

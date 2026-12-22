@@ -29,8 +29,10 @@ export function main(args: string[]): number {
     console.log(`QUESTION-CLOSED ${id}`)
     return 0
   } catch (error) {
-    console.error(`question close: ${(error as Error).message}. 다음: orch question close --help 로 옵션을 확인한다`)
-    return error instanceof TypeError ? 2 : 1
+    const usage = error instanceof TypeError
+    const action = usage ? "orch question close --help 로 옵션을 확인한다" : "저장 오류를 고친 뒤 다시 부른다"
+    console.error(`question close: ${(error as Error).message}. 다음: ${action}`)
+    return usage ? 2 : 1
   }
 }
 if (import.meta.main) process.exitCode = main(process.argv.slice(2))

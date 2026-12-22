@@ -7,6 +7,7 @@ import { main } from "../../bin/orch.ts"
 import { inProcess } from "../helpers/in-process.ts"
 import { helpRequest } from "../../scripts/lib/commands.ts"
 import { HELP, renderHelp } from "../../scripts/lib/help/index.ts"
+import { NAMES } from "../../scripts/lib/paths.ts"
 
 const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), "../../scripts")
 
@@ -70,6 +71,11 @@ describe("명령 도움말 진입", () => {
       assert.equal(r.stdout, `${renderHelp(doc)}\n`, name)
       assert.deepEqual(r.started, [], name)
     }
+  })
+
+  test("paths 도움말은 받는 이름을 빠짐없이 적는다", () => {
+    const text = renderHelp(HELP.paths)
+    for (const name of Object.keys(NAMES)) assert.ok(text.includes(name), `${name} 이 도움말에 없다`)
   })
 
   test("slot 의 `--` 뒤 --help 는 감싼 명령의 것이라 orch 도움말 요청으로 보지 않는다", () => {
