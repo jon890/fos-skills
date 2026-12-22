@@ -8,7 +8,8 @@ const REPO: [string, string] = ["--repo", "대상 저장소(기본 작업 폴더
 
 export const MERGE: HelpDoc = {
   command: "orch queue merge",
-  purpose: "PR 을 순서대로 머지하고 PR 마다 머지 뒤 마무리(queue finish)를 함께 건다. 오래 걸려 run_in_background 로 건다. 명령줄에 없는 큐 옵션은 설정 queue 절에서 채운다.",
+  purpose:
+    "PR 을 순서대로 머지하고 PR 마다 머지 뒤 마무리(queue finish)를 함께 건다. 오래 걸려 run_in_background 로 건다. 명령줄에 없는 큐 옵션은 설정 queue 절에서 채운다. 빠진 PR 만 다시 걸어도 마무리는 겹쳐 돌지 않는다.",
   args: "[옵션] PR[!|~][:머지 전 명령]...",
   options: [
     ["PR! PR~", "판정 없이 마지막 PR, 중간 PR 로 본다. 없으면 마무리가 판정한다"],
@@ -23,7 +24,7 @@ export const MERGE: HelpDoc = {
     NOT_MAIN,
     ["(그 밖)", "`orch queue run` 의 옵션을 모두 받는다"],
   ],
-  exit: "0 모두 머지, 1 보류, 충돌, 실행권 확인 실패, 마무리 띄우기 실패, 2 사용법 오류, 3 머지 뒤 핸들러 실패, 4 다른 큐가 맡음, 130, 143 신호",
+  exit: "0 모두 머지, 1 보류, 충돌, 실행권 확인 실패, 마무리 띄우기 실패, 2 사용법 오류, 3 머지 뒤 핸들러 실패, 4 다른 큐가 맡음(다시 걸지 않는다), 130, 143 신호",
 }
 
 export const RUN: HelpDoc = {
