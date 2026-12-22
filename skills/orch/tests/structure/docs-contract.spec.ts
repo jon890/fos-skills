@@ -13,6 +13,7 @@ import { openPrSnapshotArgs } from "../../scripts/lib/github/gh-open-prs.ts"
 import { COMMANDS } from "../../scripts/lib/commands.ts"
 import { ADVANCE_REASONS } from "../../scripts/core/auto-advance.ts"
 import { DIGEST_KINDS } from "../../scripts/lib/coordinator/notice-digest.ts"
+import { check } from "../../../../export-only-skills/korean-check/scripts/check-readability.ts"
 
 const ORCH = fileURLToPath(new URL("../..", import.meta.url))
 const read = (...parts: string[]) => readFileSync(join(ORCH, ...parts), "utf8")
@@ -157,6 +158,11 @@ test("gh-call-budget.md 의 TTL 표는 gh-budget.ts 의 기본 TTL 과 같다", 
       else process.env[key] = value
     }
   }
+})
+
+test("모델 비교 기록 틀은 그대로 복사해도 한국어 검사에 실패하지 않는다", () => {
+  const failures = check(join(ORCH, "templates", "model-compare-record.md")).filter((found) => !found.warn)
+  assert.deepEqual(failures, [])
 })
 
 test("모델 비교 절차, 두 틀, evidence 비교 절은 서로 가리키고 결정값을 담는다", () => {
