@@ -220,7 +220,7 @@ describe("리뷰 worker 준비", () => {
     implementedBy("claude", "claude-opus-5-5", "high")
     const low = await reviewLaunch(chooseReviewer("claude", "claude-sonnet-5-5", "high", "security-review"))
     assert.equal(low.code, 1, both(low))
-    assert.match(low.stderr, /지시서의 worker 를 claude claude-opus-5-5 effort high 로 고친다/)
+    assert.match(low.stderr, /지시서의 worker 를 claude claude-opus-5-6 effort high 로 고친다/)
     const same = await reviewLaunch(chooseReviewer("claude", "claude-opus-5-5", "high", "security-review"))
     assert.equal(same.code, 0, both(same))
   })
@@ -230,7 +230,7 @@ describe("리뷰 worker 준비", () => {
     implementedBy("codex", "gpt-6.2-sol", "low", "ctx_fix", "2026-12-18T01:00:00.000Z")
     const low = await reviewLaunch(chooseReviewer("claude", "claude-sonnet-5-5", "high"))
     assert.equal(low.code, 1, both(low))
-    assert.match(low.stderr, /구현 모델 codex gpt-6\.3-astra effort medium\(4등급\)보다 낮다\. 지시서의 worker 를 claude claude-fable-5-2 effort medium 로 고친다/)
+    assert.match(low.stderr, /구현 모델 codex gpt-6\.3-astra effort medium\(4등급\)보다 낮다\. 지시서의 worker 를 claude claude-opus-5-6 effort high 로 고친다/)
   })
 
   test("--grade-ack 은 이유를 출력하고 낮은 리뷰 모델로 띄우며, 빈 이유는 사용법 오류다", async () => {

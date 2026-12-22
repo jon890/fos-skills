@@ -251,9 +251,9 @@ function withoutOrchOnPath(copy: boolean): Record<string, string> {
 }
 
 // Codex 로 끊긴 worker. Claude 는 --plugin-dir 로 플러그인 bin/ 이 PATH 에 들어가 이 확인을 받지 않는다
-function codexTarget(): void {
+function codexTarget(model = "gpt-6-luna"): void {
   setState((s) => {
-    s.worker.startOptions.launch.effective = { agent: "codex", model: "gpt-6-luna", effort: "medium" }
+    s.worker.startOptions.launch.effective = { agent: "codex", model, effort: "medium" }
     s.terminals[0].agentIdentity = "codex"
     s.newIdentity = "codex"
     s.newScreen = ["› "]
@@ -281,12 +281,12 @@ test("Codex 모델이 선택 목록에 없으면 기존 dispatch 와 터미널�
 })
 
 test("Codex effort 가 목록에 없으면 재개 전에 거부한다", async () => {
-  codexTarget()
-  const fake = fakeModels('{"models":[{"slug":"gpt-6-luna","visibility":"list","supported_reasoning_levels":[{"effort":"low"}]}]}')
+  codexTarget("gpt-6-sol")
+  const fake = fakeModels('{"models":[{"slug":"gpt-6-sol","visibility":"list","supported_reasoning_levels":[{"effort":"low"}]}]}')
   const r = await run(undefined, { CODEX_BIN: fake })
   assert.equal(r.status, 4, r.stdout + r.stderr)
-  assert.match(r.stdout, /EFFORT-UNAVAILABLE gpt-6-luna medium/)
-  assert.match(r.stdout, /Claude Haiku 5.5/)
+  assert.match(r.stdout, /EFFORT-UNAVAILABLE gpt-6-sol medium/)
+  assert.match(r.stdout, /Claude Opus 5.6/)
   assert.deepEqual(writes(), [])
 })
 
