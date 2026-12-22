@@ -6,7 +6,7 @@ description: |
   요구사항 확정과 동작 변경은 spec, 구조와 책임의 설계 확정은 technical-design,
   작업 분해와 구현 계획은 plan, 코드 수정은 implementation, 실제 동작 검증은 verify가 맡는다.
 metadata:
-  version: "0.1.0"
+  version: "0.1.1"
 ---
 # refactor
 
