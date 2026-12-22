@@ -233,7 +233,7 @@ describe("옵션", () => {
     const done = r.run("run_checks", ["-h"])
     assert.equal(done.code, 0)
     assert.ok(done.stdout.startsWith("usage: run_checks."), done.stdout)
-    assert.ok(done.stdout.includes("harness-cleanup 2단계의 정적 검사를 모두 따로 돌리고"))
+    assert.ok(done.stdout.includes("harness-cleanup 의 정적 검사를 모두 따로 돌리고"))
     assert.equal(r.run("run_checks", ["--help"]).code, 0)
     assert.equal(r.run("run_checks", ["--he"]).code, 0)
   })

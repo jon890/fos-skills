@@ -94,7 +94,7 @@ export function sessionId(path: string, record?: Message | null): string {
   return pathStem(path)
 }
 
-// 판정표에 적는 세션 표기. 앞 8자만 쓴다
+// 보고에 적는 세션 표기. 앞 8자만 쓴다
 export const shortId = (sid: string): string => pyHead(sid, 8)
 
 export const redact = (text: string): string => text.replace(SECRET, "[가림]")

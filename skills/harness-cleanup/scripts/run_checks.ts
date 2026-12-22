@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// harness-cleanup 2단계의 정적 검사를 모두 따로 돌리고 스크립트별 종료 코드와 판정을 표로 낸다.
+// harness-cleanup 의 정적 검사를 모두 따로 돌리고 스크립트별 종료 코드와 판정을 표로 낸다.
 //
 // 파이프 뒤 `echo $?` 로 돌리면 종료 코드가 뒤 명령의 것이 되어 통과로 잘못 읽는다.
 // 이 스크립트는 각 검사를 하위 프로세스로 따로 돌려 종료 코드를 그대로 읽는다.
@@ -35,7 +35,7 @@ import { type Spec, parseCli, UsageError } from "./cli.ts"
 
 const HERE = import.meta.dirname
 
-const DESCRIPTION = `harness-cleanup 2단계의 정적 검사를 모두 따로 돌리고 스크립트별 종료 코드와 판정을 표로 낸다.
+const DESCRIPTION = `harness-cleanup 의 정적 검사를 모두 따로 돌리고 스크립트별 종료 코드와 판정을 표로 낸다.
 
 파이프 뒤 \`echo $?\` 로 돌리면 종료 코드가 뒤 명령의 것이 되어 통과로 잘못 읽는다.
 이 스크립트는 각 검사를 하위 프로세스로 따로 돌려 종료 코드를 그대로 읽는다.
