@@ -28,6 +28,7 @@
 //     cached         성공한 결과를 maxAge 초 동안 되풀이한다. 실패 뒤에는 다음 호출이 다시 조회한다
 //     rowHandles     한 행이 가리키는 터미널 handle
 //     blocker        안전하면 빈 문자열, 남길 때는 이유
+//     sessionBase    이 세션의 기준 폴더(ORCH_SESSION_CWD)가 그 워크트리이거나 그 안이면 남길 이유, 아니면 빈 문자열
 
 import { isObject } from "../../core/json.ts"
 import { realPath, inside } from "../fs.ts"
@@ -332,6 +333,14 @@ export function cached<T>(fn: () => Promise<T>, maxAge: number = MAX_AGE): () =>
 // 그 행이 가리키는 터미널 handle. resource 와 agent 의 handle 이 다르면 둘 다다.
 export function rowHandles(row: WorkerRow): Set<unknown> {
   return new Set([resourceOf(row).terminalHandle, row.agentTerminalHandle].filter(given))
+}
+
+// 두 맥 경계(lib/multi-mac/orca-wrapper.ts)가 저장소를 확인하는 폴더라, 지우면 이 세션이 상대 맥에 보내지 못한다.
+// 상주 루프(ORCH_SWEEP_CACHE 가 있다)는 띄운 세션의 옛 값을 물려받고 다른 세션의 값은 모른다. 옛 값 때문에 끝난 워크트리를
+// 계속 남기지 않도록 루프에서는 보지 않는다. 그렇게 지워진 뒤의 확인은 경계 검사가 맡는다.
+export function sessionBase(worktree: string, env: NodeJS.ProcessEnv = process.env): string {
+  if (!env.ORCH_SESSION_CWD || env.ORCH_SWEEP_CACHE) return ""
+  return inside(realPath(env.ORCH_SESSION_CWD), realPath(worktree)) ? "이 세션의 기준 폴더라 지우지 않는다" : ""
 }
 
 // 안전하면 빈 문자열, 사용자 보유 또는 조회 실패면 남길 이유를 돌려준다.

@@ -14,6 +14,7 @@
 // `유휴 셸 터미널을 닫지 않는다: <이유>` 다. 그 경로에 Orca 터미널이 없으면 아무 줄도 내지 않는다.
 // 출력 줄: 경로가 디렉터리가 아니면 `없음: <경로>`, 거부하면 `거부: <이유>`, 사용자 보유 터미널이나 소유 상태 조회 실패면
 // `남김: <이유> (<경로>)` 다. 소유 판정은 lib/cleanup/ownership.ts 의 blocker 다.
+// 이 세션의 기준 폴더(ORCH_SESSION_CWD)이거나 그 폴더를 품은 워크트리도 `남김:` 이다(lib/cleanup/ownership.ts 의 sessionBase).
 // --delete-branch: 워크트리가 브랜치에 있으면 열린 PR 이 없음을 확인한 뒤 브랜치를 지운다.
 // PR 이 열려 있거나 조회에 실패하면 브랜치를 남긴다. detached 면(리뷰 worker 가 PR head 에서 리뷰한 경우)
 // 그 워크트리를 만든 브랜치(lib/review/review.ts 의 originBranch)를 아래를 모두 채울 때만 지운다. 판정은 워크트리를 지운 뒤에 한다.
@@ -48,7 +49,7 @@ import { realPath } from "../lib/fs.ts"
 import { git as gitIn } from "../lib/git.ts"
 import { github } from "../lib/github/port.ts"
 import { closeTerminal, holderRows, idleShellVerdict, orcaTerminals } from "../lib/cleanup/idle-shells.ts"
-import { LookupError, allWorkers, blocker, rowHandles } from "../lib/cleanup/ownership.ts"
+import { LookupError, allWorkers, blocker, rowHandles, sessionBase } from "../lib/cleanup/ownership.ts"
 import { LIVE_DISPATCH } from "../lib/worker/workers.ts"
 import { liveReviews, liveVerify, originBranch, reviewKeepReason, reviewPrOfBranch, reviewPrState, verifyOriginKept, verifySpecAt } from "../lib/review/review.ts"
 import { allLiveSpecPaths } from "../lib/spec/spec.ts"
@@ -292,6 +293,11 @@ async function executeMain(argv: string[]): Promise<number> {
   const repo = dirname(common.stdout.trim())
   const mainGuard = guardWrite(repo, "cleanup worktree", values["not-main"], { worktree: target })
   if (mainGuard.code !== 0) return mainGuard.code
+  const base = sessionBase(target)
+  if (base) {
+    out(`남김: ${base} (${target})`)
+    return 1
+  }
   const branch = git(target, ["branch", "--show-current"]).stdout.trim()
   // detached 워크트리를 만든 브랜치. reflog 는 워크트리를 지우면 사라지므로 먼저 읽는다
   const origin = values["delete-branch"] && !branch ? originBranch(target) : null

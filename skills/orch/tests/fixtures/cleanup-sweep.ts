@@ -217,6 +217,8 @@ beforeEach(() => {
   // orch 루트와 hook 대기 시간도 테스트가 정한다
   delete fx.env.ORCA_TERMINAL_HANDLE
   delete fx.env.ORCH_DIR
+  delete fx.env.ORCH_SESSION_CWD
+  delete fx.env.ORCH_SWEEP_CACHE
   delete fx.env.ORCH_HOOK_WAIT
   delete fx.env.GIT_DIR
   fx.prs = {}

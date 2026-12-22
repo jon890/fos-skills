@@ -106,6 +106,8 @@ beforeEach(() => {
   // Orca 터미널 안에서 돌려도 이 변수가 가짜 orca 로 새지 않게 한다. 대기 시간은 테스트가 직접 정한다
   delete env.ORCA_TERMINAL_HANDLE
   delete env.ORCH_HOOK_WAIT
+  delete env.ORCH_SESSION_CWD
+  delete env.ORCH_SWEEP_CACHE
   delete env.GIT_DIR
   repo = join(tmp, "repo")
   const origin = `${repo}-origin.git`
@@ -203,6 +205,32 @@ function has(text: string, part: string): void {
 function lacks(text: string, part: string): void {
   assert.ok(!text.includes(part), `출력에 「${part}」 가 있으면 안 된다:\n${text}`)
 }
+
+describe("이 세션의 기준 폴더", () => {
+  test("기준 폴더인 워크트리와 기준 폴더를 품은 워크트리는 지우지 않고 이유와 할 일을 알린다", async () => {
+    const inner = join(wt, "packages", "api")
+    mkdirSync(inner, { recursive: true })
+    for (const base of [wt, inner]) {
+      const r = await removeWorktree({}, [], { env: { ORCH_SESSION_CWD: base } })
+      assert.equal(r.code, 1, r.out)
+      has(r.out, "남김: 이 세션의 기준 폴더")
+      has(r.out, "다음: ")
+      assert.equal(existsSync(wt), true)
+    }
+  })
+
+  test("기준 폴더가 다른 곳이거나 이름만 앞부분이 같은 폴더면 지운다", async () => {
+    const r = await removeWorktree({}, [], { env: { ORCH_SESSION_CWD: `${wt}-other` } })
+    assert.equal(r.code, 0, r.out)
+    assert.equal(existsSync(wt), false)
+  })
+
+  test("상주 루프가 물려받은 기준 폴더 값은 지금 세션의 값이 아닐 수 있어 보지 않는다", async () => {
+    const r = await removeWorktree({}, [], { env: { ORCH_SESSION_CWD: wt, ORCH_SWEEP_CACHE: join(tmp, "sweep-cache") } })
+    assert.equal(r.code, 0, r.out)
+    assert.equal(existsSync(wt), false)
+  })
+})
 
 describe("작업 디렉터리를 쥔 프로세스 대기", () => {
   test("OMC session-end hook 이 끝나기를 기다려 지운다", async () => {

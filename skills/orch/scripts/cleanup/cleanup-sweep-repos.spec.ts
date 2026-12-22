@@ -179,6 +179,23 @@ describe("저장소 밖 detached 워크트리", () => {
     has(out, `건너뜀 detached ${localPath}: HEAD 가 원격에 없다`)
   })
 
+  test("이 세션의 기준 폴더인 워크트리는 브랜치가 머지됐거나 detached 여도 남기고, 루프가 물려받은 값은 보지 않는다", async () => {
+    const free = detached("d-session")
+    const merged = worktree("feat-session")
+    squashMerge("feat-session", merged)
+    for (const base of [free, merged]) {
+      fx.env.ORCH_SESSION_CWD = base
+      const dry = await runSweep()
+      has(dry, `남김 ${base}: 이 세션의 기준 폴더`)
+    }
+    const out = await runSweep(["--apply"])
+    exists(merged, out)
+    gone(free, out)
+    fx.env.ORCH_SWEEP_CACHE = join(fx.tmp, "sweep-cache")
+    mkdirSync(fx.env.ORCH_SWEEP_CACHE, { recursive: true })
+    gone(merged, await runSweep(["--apply"]))
+  })
+
   test("저장소 안의 detached 워크트리는 그대로 둔다", async () => {
     const path = join(fx.repo, "worktrees", "repo", "tmp-check")
     git("-C", fx.repo, "worktree", "add", "-q", "--detach", path, "origin/main")
