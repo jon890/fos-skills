@@ -1,5 +1,5 @@
-// 기본은 대상 워크트리 루트의 AGENTS.md 미리보기다. --apply 는 워크트리별 잠금 안에서
-// 파일을 다시 읽고 모든 조각을 검증한 뒤, 차이가 있을 때만 원자적으로 교체한다.
+// 기본은 대상 워크트리의 AGENTS.md 와 표지가 든 추적 Markdown 미리보기다. --apply 는 워크트리별 잠금 안에서
+// 파일을 다시 읽고 모든 파일의 모든 조각을 검증한 뒤, 차이가 있는 파일만 원자적으로 교체한다.
 import { realpathSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -8,7 +8,7 @@ import { expandArgs } from "../lib/args.ts"
 import { atomicWrite } from "../lib/fs.ts"
 import { git } from "../lib/git.ts"
 import { withOwnerLock } from "../lib/owner-lock.ts"
-import { fragmentError, fragmentLocation, inspectFragments, updatedText, worktreeRoot } from "../lib/setup/shared-fragments.ts"
+import { fragmentError, fragmentFiles, fragmentLocation, inspectFragments, updatedText, worktreeRoot } from "../lib/setup/shared-fragments.ts"
 
 const USAGE = "사용법: orch fragments sync [--repo DIR] [--apply]"
 
@@ -21,17 +21,34 @@ function diffLines(text: string, prefix: string): string[] {
     : []
 }
 
-function sync(file: string, apply: boolean): string[] {
-  const { text, edits } = inspectFragments(file)
-  if (text === null || edits.length === 0) return [`FRAGMENT-SKIP ${file} 등록한 조각이 없다`]
-  const updated = updatedText(text, edits)
-  if (apply && text !== updated) atomicWrite(file, updated)
-  return edits.flatMap((edit) => {
-    const location = fragmentLocation(file, edit)
-    if (edit.before === edit.after) return [`FRAGMENT-OK ${location}`]
-    if (apply) return [`FRAGMENT-APPLIED ${location}`]
-    return [`FRAGMENT-PREVIEW ${location}`, ...diffLines(edit.before, "-"), ...diffLines(edit.after, "+")]
+// 검증에 걸린 파일을 오류에 적을 수 있게 파일을 함께 던진다
+class FileError extends Error {
+  file: string
+  constructor(file: string, error: unknown) {
+    super((error as Error).message)
+    this.file = file
+  }
+}
+
+function sync(root: string, apply: boolean): string[] {
+  const checked = fragmentFiles(root).map((file) => {
+    try {
+      const { text, edits } = inspectFragments(file)
+      return { file, text, edits, updated: text === null ? null : updatedText(text, edits) }
+    } catch (error) {
+      throw new FileError(file, error)
+    }
   })
+  if (checked.every((found) => found.edits.length === 0)) return [`FRAGMENT-SKIP ${join(root, "AGENTS.md")} 등록한 조각이 없다`]
+  if (apply) for (const { file, text, updated } of checked) if (updated !== null && text !== updated) atomicWrite(file, updated)
+  return checked.flatMap(({ file, edits }) =>
+    edits.flatMap((edit) => {
+      const location = fragmentLocation(file, edit)
+      if (edit.before === edit.after) return [`FRAGMENT-OK ${location}`]
+      if (apply) return [`FRAGMENT-APPLIED ${location}`]
+      return [`FRAGMENT-PREVIEW ${location}`, ...diffLines(edit.before, "-"), ...diffLines(edit.after, "+")]
+    }),
+  )
 }
 
 export function main(argv: string[]): number {
@@ -51,14 +68,14 @@ export function main(argv: string[]): number {
       const gitDir = git(root, ["rev-parse", "--absolute-git-dir"])
       if (gitDir.code !== 0) throw new Error("워크트리의 Git 관리 폴더를 찾을 수 없다")
       const lock = join(gitDir.stdout.replace(/\r?\n$/, ""), "orch-fragments.lock")
-      lines = withOwnerLock(lock, () => sync(file, true))
+      lines = withOwnerLock(lock, () => sync(root, true))
     } else {
-      lines = sync(file, false)
+      lines = sync(root, false)
     }
     console.log(lines.join("\n"))
     return 0
   } catch (error) {
-    console.error(fragmentError(file, error))
+    console.error(fragmentError(error instanceof FileError ? error.file : file, error))
     return 2
   }
 }
