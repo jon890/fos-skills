@@ -52,7 +52,7 @@ orch request send --to <저장소 경로 또는 이름> --title "<제목>" --bod
 
 `--to` 가 있는 경로면 그 경로를 쓴다. 경로가 아니거나 없으면 이름이다. 보낸 저장소 주 체크아웃의 부모 아래 같은 이름 폴더와, Orca 에 등록된 같은 이름의 경로를 찾는다. 그 폴더 자신이 git 작업 트리 루트일 때만 후보로 센다. 다른 저장소 안의 일반 폴더는 바깥 저장소로 풀지 않는다. 실경로가 하나면 그 경로로 보내고, 없거나 둘 이상이면 보내지 않고 후보와 함께 종료 코드 2 로 끝난다. 슬래시가 있는 없는 경로도 마지막 폴더 이름으로 찾으므로, 지운 경로나 잘못 쓴 경로는 그 이름의 다른 저장소로 갈 수 있다.
 
-Run 없는 세션(홈 폴더 세션처럼 Run 에 묶이지 않은 세션)도 `--run` 없이 그대로 보낸다. 답 알림을 받을 Run 이 없으므로 `REQUEST-SENT` 줄 뒤에 안내가 나오고, 답은 받는 저장소의 요청 목록에서 확인한다: `orch request list --repo <받는 저장소>` 로 상태를, `orch request get --repo <받는 저장소> --id <번호> --json` 으로 본문, 상태, 이유를 본다. 이 조회는 Run 에 묶이지 않은 세션도 쓸 수 있다. 30분 답 없음 알림(`REQUEST-NO-ACK`)도 이 세션에는 가지 않는다. 답 알림을 받으려면 Run 을 만들고 `orch loop start --run <만든 Run>` 으로 이 저장소 루프에 묶은 뒤 `--run <만든 Run>` 을 붙여 보낸다. 연동 전송(`--json`)은 송신 Run 이 필요하다.
+Run 없는 세션(홈 폴더 세션처럼 Run 에 묶이지 않은 세션)도 `--run` 없이 그대로 보낸다. 답 알림을 받을 Run 이 없으므로 `REQUEST-SENT` 줄 뒤에 안내가 나오고, 답은 받는 저장소의 요청 목록에서 확인한다: `orch request list --repo <받는 저장소>` 로 상태를, `orch request get --repo <받는 저장소> --id <번호> --json` 으로 본문, 상태, 이유를 본다. 이 조회는 Run 에 묶이지 않은 세션도 쓸 수 있다. 30분 답 없음 알림(`REQUEST-NO-ACK`)도 이 세션에는 가지 않는다. 답 알림을 받으려면 Run 을 만들고 `orch loop start --run <만든 Run>` 으로 이 저장소 루프에 묶은 뒤 `--run <만든 Run>` 을 붙여 보낸다.
 
 `REQUEST-SENT R<n> …` 이면 보냈다. 보내기, 답, `list` 의 출력 줄 끝에는 사람이 읽는 이름 `REQ<n> 「<제목>」` 이 붙는다. `REQUEST-SEND-UNCONFIRMED R<n>` 이면 알림이 시간 초과됐거나 영수증에 메시지 id 가 없다. 기록은 `delivery_state` pending 으로 남고 받는 저장소 루프가 다음 틱에 다시 확인한다. 보드는 확인된 뒤에 만든다. Orca 가 거절하면 `REQUEST-SEND-FAIL` 이고 그 기록은 지운다. 번호는 다시 쓰지 않는다. 종료 코드는 둘 다 1 이다. 번호 인자는 `46` 과 `R46` 을 같게 받는다. 줄 머리의 `R<n>` 과 기록 파일 `state/requests/R<n>.json`, 보드 id `req-<저장소>-<n>` 은 그대로다. 두 저장소가 같은 보드 파일을 쓸 때는 받는 쪽 항목 하나가 생긴다. 다른 보드를 쓰면 보낸 쪽에도 기다리는 항목이 생긴다. `BOARD-FAIL` 이면 보드 쓰기가 막혔다. 요청 메시지는 이미 갔다.
 
@@ -87,14 +87,14 @@ orch config set pipeline.main_repos '["../web", "../api"]' --json
 ## 연동에서 보내고 조회하기
 
 ```bash
-orch request send --to <대상> --repo <원본> --run <송신 Run> --title <제목> --body-file <파일> --delivery-id <ID> --json
-orch request get --to <대상> --repo <원본> --run <최초 송신 Run> (--id <번호> | --delivery-id <ID>) [--after-version <버전>] --json
+orch request send --to <대상> --repo <원본> [--run <송신 Run>] --title <제목> --body-file <파일> --delivery-id <ID> --json
+orch request get --to <대상> --repo <원본> [--run <최초 송신 Run>] (--id <번호> | --delivery-id <ID>) [--after-version <버전>] --json
 orch request get --repo <대상> --id <번호> --json
 ```
 
-승인한 전송마다 ID를 보존한다. 받는 저장소 안에서 원본 저장소, 송신 Run, ID가 같은 전송은 기존 번호를 돌려준다. 저장소 경로는 주 체크아웃으로 맞춘다. 제목은 공백을 한 칸으로 모으고, 본문은 줄바꿈을 통일하고 양끝 공백을 뺀다. 비교한 제목이나 본문이 다르면 `REQUEST-DELIVERY-CONFLICT`를 돌려준다. 이미 기록한 전송은 대상 메인이 바뀌거나 종료돼도 같은 번호로 찾을 수 있다.
+승인한 전송마다 ID를 보존한다. 받는 저장소 안에서 원본 저장소, 송신 Run, ID가 같은 전송은 동시에 보내도 기존 번호를 돌려준다. `--run`을 생략하면 호출한 셸의 Run과 상관없이 `from.run`을 null로 기록한다. 보낸 저장소와 받는 저장소가 같으면 보드 항목 하나를 만든다. 받는 메인의 Run을 명시해 보내면 `REQUEST-SELF`를 받는다. 저장소 경로는 주 체크아웃으로 맞춘다. 제목은 공백을 한 칸으로 모으고, 본문은 줄바꿈을 통일하고 양끝 공백을 뺀다. 비교한 제목이나 본문이 다르면 `REQUEST-DELIVERY-CONFLICT`를 돌려준다. 이미 기록한 전송은 대상 메인이 바뀌거나 종료돼도 같은 번호로 찾을 수 있다.
 
-송신 쪽 조회는 최초의 원본 저장소와 Run이 모두 일치해야 한다. 받는 메인은 `title`, 최초 `body`, 계획에 반영한 `applied_scope_version`을 함께 받는다. 송신 Run이 끝난 뒤에도 송신 쪽 조회가 가능하다. 세션 시작은 `REQUEST-NO-MAIN`에만 이어서 시도한다.
+송신 쪽 조회와 범위 제안은 최초 전송의 원본 저장소와 Run을 그대로 쓴다. 최초 전송에서 `--run`을 생략했다면 조회와 제안에서도 생략한다. 요청 번호로 조회할 때도 이 규칙을 적용한다. Run 없이 보낸 요청은 답 알림 없이 상태와 범위 변경 결과를 기록하므로 송신 쪽 조회로 확인한다. 받는 메인은 `title`, 최초 `body`, 계획에 반영한 `applied_scope_version`을 함께 받는다. 송신 Run이 끝난 뒤에도 송신 쪽 조회가 가능하다. 세션 시작은 `REQUEST-NO-MAIN`에만 이어서 시도한다.
 
 | 응답 | 뜻 |
 | --- | --- |
@@ -113,7 +113,7 @@ orch request get --repo <대상> --id <번호> --json
 
 ## 승인한 범위 변경 전달하기
 
-- 송신 쪽은 `orch request propose-scope <번호> --to <대상> --repo <원본> --run <최초 Run> --proposal-id <ID> --scope-version <버전> --body-file <파일> --json`으로 사용자가 승인한 새 범위 전체를 보낸다. 같은 ID, 버전, 본문이면 같은 제안이 돌아온다.
+- 송신 쪽은 `orch request propose-scope <번호> --to <대상> --repo <원본> [--run <최초 Run>] --proposal-id <ID> --scope-version <버전> --body-file <파일> --json`으로 사용자가 승인한 새 범위 전체를 보낸다. 같은 ID, 버전, 본문이면 같은 제안이 돌아온다.
 - 받는 메인은 `orch request answer-scope <번호> --repo <대상> --proposal-id <ID> --decision <accept|reject> --reason <이유> --json`으로 답한다. 수락하면 현재 본문과 버전이 바뀌고 같은 버전의 다른 대기 제안은 이유와 함께 반려된다.
 - 받는 메인은 계획과 남은 단계에 새 범위를 적용한 뒤 `orch request mark-scope-applied <번호> --repo <대상> --scope-version <버전>`을 부른다. 그 전까지 완료와 보드 닫기를 보류한다. 세 범위 명령 모두 전체 JSON 응답을 돌려준다.
 

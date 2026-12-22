@@ -280,7 +280,7 @@ function deliveryRecords(repo: string): RequestRecord[] {
     })
 }
 
-type DeliveryKey = { repo: string; run: string; id: string }
+type DeliveryKey = { repo: string; run: string | null; id: string }
 
 function findDelivery(records: RequestRecord[], repo: string, delivery: DeliveryKey): RequestRecord | null {
   return records.find((r) => r.repo === repo && r.from.repo === delivery.repo && r.from.run === delivery.run && r.delivery_id === delivery.id) ?? null
@@ -409,7 +409,7 @@ type RequestBoardItem = { workers?: unknown; status?: string; lines?: { text: st
 
 function receiverBoardHead(record: RequestRecord): string {
   if (record.delivery_id === undefined) return `보낸 곳: ${repoName(record.from.repo)} ${runLabel(record)}`
-  return `보낸 곳: ${record.from.repo} Run ${record.from.run} → ${record.repo}`
+  return `보낸 곳: ${record.from.repo} ${runLabel(record)} → ${record.repo}`
 }
 
 function hasDetail(item: RequestBoardItem, text: string): boolean {
@@ -667,7 +667,7 @@ function answerDelivery(record: RequestRecord, next: RequestState, reason: strin
         pending_done: null,
         delivery_state: "delivered",
         history: [...record.history, event],
-        pending_replies: [...(record.pending_replies ?? []), event],
+        pending_replies: record.from.run === null ? [] : [...(record.pending_replies ?? []), event],
         // 공개 지식 요청은 보드 카드를 두지 않는다
         board: isPublicDelivery(record.delivery_id) ? { ...record.board, pending: [] } : { ...record.board, pending: record.board.from ? ["to", "from"] : ["to"] },
         ...(result ? { result } : {}),
@@ -812,7 +812,7 @@ export function openRequest(record: RequestRecord, notify: () => RequestSendResu
   })
 }
 
-type DeliveryInput = Pick<RequestRecord, "repo" | "title" | "body"> & { from: RequestRecord["from"] & { run: string }; deliveryId: string }
+type DeliveryInput = Pick<RequestRecord, "repo" | "title" | "body" | "from"> & { deliveryId: string }
 
 // seq.json 잠금에서 식별자 조회부터 원본 기록까지 끝낸다. 외부 반영은 번호 잠금을 놓은 뒤 요청 잠금에서 한다.
 // lock 은 잠금 대기의 덮어쓰기다. 테스트가 기다리는 사이(pause)에 다른 전송을 넣는 자리다
@@ -910,7 +910,7 @@ export function retryDelivery(repo: string, number: number, main: string | null)
 }
 
 type ScopeAction =
-  | { kind: "propose"; id: string; scopeVersion: number; body: string; senderRepo: string; senderRun: string }
+  | { kind: "propose"; id: string; scopeVersion: number; body: string; senderRepo: string; senderRun: string | null }
   | { kind: "answer"; id: string; decision: "accepted" | "rejected"; reason: string }
   | { kind: "apply"; scopeVersion: number }
 
@@ -964,7 +964,7 @@ export function changeRequestScope(repo: string, number: number, action: ScopeAc
       return refused("REQUEST-FINISHING", "요청 완료가 진행 중이다. 끝난 뒤 상태를 다시 조회한다")
     }
     const side: ScopeNotice = action.kind === "propose" ? "to" : "from"
-    const changes: Partial<RequestRecord> = { pending_scope_notices: [...new Set([...(record.pending_scope_notices ?? []), side])] }
+    const changes: Partial<RequestRecord> = side === "from" && record.from.run === null ? {} : { pending_scope_notices: [...new Set([...(record.pending_scope_notices ?? []), side])] }
     if (action.kind === "propose") {
       changes.scope_proposals = [...proposals, { proposal_id: action.id, scope_version: current, body: action.body, decision: "pending", reason: null }]
     } else {

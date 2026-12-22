@@ -25,7 +25,9 @@ import { withInprocReference } from "../../tests/helpers/reference-inproc.ts"
 import { repoGit } from "../../tests/helpers/repo-git.ts"
 import { noticeOutcome } from "../lib/coordinator/notice-transport.ts"
 import { requestDisplayName } from "../../../../extensions/work-board/hooks/request-tag.js"
-import { noticeSubject, registerDelivery, requestName } from "../lib/coordinator/requests.ts"
+import { finishDeliveryRequest, noticeSubject, readRequestStrict, recordRequestPr, registerDelivery, requestName } from "../lib/coordinator/requests.ts"
+import { context, initialState, stepContext } from "../loop/steps/context.ts"
+import { notifyUnacked } from "../loop/steps/requests.ts"
 import { run } from "../lib/proc.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 import type { OpenMainClock } from "../lib/coordinator/open-main.ts"
@@ -207,6 +209,10 @@ function sendArgs(extra: string[] = []) {
 
 const getArgs = (extra: string[] = []) => ["get", "--to", receiver, "--repo", sender, "--run", "rA", "--json", ...extra]
 
+function withoutRun(args: string[]): string[] {
+  return args.filter((arg, i) => arg !== "--run" && args[i - 1] !== "--run")
+}
+
 const receiverArgs = () => ["receiver", "--to", `${receiver}/.`, "--repo", `${sender}/.`]
 
 test("받는 메인 조회는 경로 끝의 점을 정규화하고 파일과 보드와 Orca 상태를 그대로 둔다", async () => {
@@ -312,10 +318,10 @@ test("동시에 같은 전송을 요청하면 번호, 알림, 보드 항목이 �
   assert.equal(existsSync(join(receiver, ".orch/state/requests/R2.json")), false)
 })
 
-test("번호 잠금을 기다리는 사이 같은 전송이 등록을 끝내면 새 번호를 만들지 않고 그 기록을 돌려준다", async () => {
+test("Run 없이 번호 잠금을 기다리는 사이 같은 전송이 등록되면 기존 번호를 돌려준다", async () => {
   // 등록 함수가 묻는 저장소 위치도 이 파일의 실행기가 답한다
   const done = await call(() => {
-    const input = { repo: receiver, title: "로그인 고침", body: "로그인 오류를 고쳐 달라", deliveryId: "approved-1", from: { repo: sender, run: "rA", terminal: null } }
+    const input = { repo: receiver, title: "로그인 고침", body: "로그인 오류를 고쳐 달라", deliveryId: "approved-1", from: { repo: sender, run: null, terminal: null } }
     const lock = join(receiver, ".orch/state/requests/seq.json.lock")
     mkdirSync(dirname(lock), { recursive: true })
     // 다른 전송이 잠금을 쥐고 있다. 기다리는 사이 그 전송이 잠금을 놓고 같은 전송을 등록한다
@@ -341,6 +347,110 @@ test("번호 잠금을 기다리는 사이 같은 전송이 등록을 끝내면 
     return 0
   })
   assert.equal(done.code, 0, done.stderr)
+})
+
+test("현재 셸의 Run 과 상관없이 Run 없는 전송은 같은 번호를 쓰고 명시한 Run 과 구분한다", async () => {
+  env.ORCA_TERMINAL_HANDLE = "tA"
+  const args = withoutRun(sendArgs())
+  const first = await machine(args)
+  assert.equal(first.code, 0, first.stderr)
+  assert.equal(first.value.id, "R1")
+  assert.equal(record(receiver, "R1").from.run, null)
+  env.ORCA_TERMINAL_HANDLE = undefined
+  assert.deepEqual((await machine(args)).value, first.value)
+
+  const withRun = await machine(sendArgs())
+  assert.equal(withRun.value.id, "R2")
+  for (const [selector, id] of [
+    ["--id", "R1"],
+    ["--delivery-id", "approved-1"],
+  ]) {
+    assert.deepEqual((await machine(withoutRun(getArgs([selector, id])))).value, first.value)
+  }
+  for (const mismatch of [getArgs(["--id", "R1"]), withoutRun(getArgs(["--id", "R2"])), getArgs(["--delivery-id", "approved-1", "--run", "other"])]) {
+    const found = await machine(mismatch)
+    assert.equal(found.code, 3)
+    assert.equal(found.value.code, "REQUEST-UNKNOWN")
+  }
+  assert.equal(sends().length, 2)
+})
+
+test("같은 저장소에 Run 없이 요청하면 보드 항목 하나를 만들고 메인 Run 을 명시하면 거부한다", async () => {
+  const refused = await machine(sendArgs(["--repo", receiver, "--run", "rB"]))
+  assert.equal(refused.code, 3)
+  assert.equal(refused.value.code, "REQUEST-SELF")
+  const sent = await machine(withoutRun(sendArgs(["--repo", receiver])))
+  assert.equal(sent.code, 0, sent.stderr)
+  assert.deepEqual(sent.value.board, { to: "req-receiver-1", from: null, pending: [] })
+  assert.equal(board(receiver).length, 1)
+  assert.doesNotMatch(JSON.stringify([board(receiver), sends()]), /Run null/)
+})
+
+test("Run 없는 연동 요청은 루프에서 전송을 복구하고 범위 변경과 완료는 조회로 알려 준다", async () => {
+  const tick = () =>
+    call(async () => {
+      const ctx = stepContext(context(receiver, "rB", undefined), 1)
+      assert.deepEqual((await notifyUnacked(ctx, initialState())).errors, {})
+      return 0
+    }, receiver)
+  const runs = { runs: [{ id: "rB", coordinator_handle: "tB" }], terminals: [{ handle: "tB", agentIdentity: "claude", connected: true }] }
+  orca({ ...runs, send_fails: true })
+  const sent = await machine(withoutRun(sendArgs()))
+  assert.equal(sent.value.code, "REQUEST-SEND-FAIL")
+  assert.equal(sent.value.id, "R1")
+  const stale = record(receiver, "R1")
+  stale.created_at = "2020-01-01T00:00:00.000Z"
+  writeFileSync(join(receiver, ".orch/state/requests/R1.json"), JSON.stringify(stale))
+  orca(runs)
+  const delivery = await tick()
+  assert.doesNotMatch(delivery.stdout + delivery.stderr, /REQUEST-NO-ACK|NOTICE-FAIL/)
+  assert.equal(record(receiver, "R1").delivery_state, "delivered")
+  assert.equal(sends().length, 1)
+
+  const accepted = await cli(["accept", "R1", "--repo", receiver])
+  assert.equal(accepted.status, 0)
+  assert.equal(accepted.stdout.trim(), "REQUEST-ACCEPTED R1 to=- REQ1 「로그인 고침」")
+  assert.equal(accepted.stderr, "")
+  const proposal = ["propose-scope", "R1", "--to", receiver, "--repo", sender, "--proposal-id", "a", "--scope-version", "1", "--body-file", join(tmp, "body.md"), "--json"]
+  assert.equal((await machine([...proposal, "--run", "rA"])).value.code, "REQUEST-UNKNOWN")
+  assert.equal((await machine(proposal)).value.scope_proposals[0].decision, "pending")
+  assert.equal((await machine(["answer-scope", "R1", "--repo", receiver, "--proposal-id", "a", "--decision", "accept", "--reason", "검토 결과", "--json"])).value.scope_version, 2)
+  await tick()
+  assert.deepEqual(record(receiver, "R1").pending_scope_notices, [])
+  assert.equal(sends().length, 2)
+  assert.equal((await machine(["mark-scope-applied", "R1", "--repo", receiver, "--scope-version", "2"])).code, 0)
+
+  const file = join(tmp, "result.json")
+  writeFileSync(file, JSON.stringify({ merged_prs: [], deployment: "not_required", summary: "로그인 수정" }))
+  const done = await machine(["done", "R1", "--repo", receiver, "--scope-version", "2", "--result-file", file, "--no-knowledge", "점검했다", "--json"])
+  assert.equal(done.value.state, "done")
+  assert.equal(done.stderr, "")
+  assert.deepEqual((await machine(withoutRun(getArgs(["--id", "R1"])))).value, done.value)
+  assert.deepEqual(record(receiver, "R1").pending_replies, [])
+  assert.equal(board(receiver)[0].status, "done")
+  assert.equal(board(sender)[0].status, "done")
+  assert.equal(sends().length, 2)
+})
+
+test("Run 없는 요청은 마지막 PR 마무리에서 결과와 보드를 기록하고 답 알림을 쌓지 않는다", async () => {
+  assert.equal((await machine(withoutRun(sendArgs()))).code, 0)
+  const url = "https://github.com/example/receiver/pull/1"
+  const finished = await call(() => {
+    const snapshot = readRequestStrict(receiver, 1)!
+    recordRequestPr(snapshot, { url, merge_commit: "a".repeat(40), deployment: "not_required", deploy_commit: null })
+    const done = finishDeliveryRequest(snapshot, "PR 머지", "rB", () => true)
+    assert.ok(done?.ok)
+    assert.equal(done.target, null)
+    assert.equal(done.skipped, undefined)
+    return 0
+  }, receiver)
+  assert.equal(finished.code, 0, finished.stderr)
+  const result = (await machine(withoutRun(getArgs(["--id", "R1"])))).value
+  assert.equal(result.state, "done")
+  assert.deepEqual(result.result.merged_prs, [url])
+  assert.deepEqual(record(receiver, "R1").pending_replies, [])
+  assert.equal(board(receiver)[0].status, "done")
+  assert.equal(sends().length, 1)
 })
 
 test("알림 실패는 번호를 반환하고 보드 실패는 성공 응답의 pending 에 남긴다", async () => {
@@ -373,9 +483,9 @@ test("없는 메인, 메인 조회 실패, 잘못된 인자와 손상된 기록�
   const broken = await machine(sendArgs())
   assert.equal(broken.code, 1)
   assert.equal(broken.value.code, "REQUEST-MAIN-UNKNOWN")
-  const noRun = await machine(sendArgs().filter((arg, i, args) => arg !== "--run" && args[i - 1] !== "--run"))
-  assert.equal(noRun.code, 2)
-  assert.equal(noRun.value.code, "REQUEST-USAGE")
+  const blankRun = await machine(sendArgs(["--run", " "]))
+  assert.equal(blankRun.code, 2)
+  assert.equal(blankRun.value.code, "REQUEST-USAGE")
   assert.equal((await machine(getArgs(["--id", "R1", "--delivery-id", "x"]))).code, 2)
   assert.equal((await machine(getArgs(["--id", "R1", "--after-version", "-1"]))).code, 2)
   const unknown = await machine(getArgs(["--id", "R1"]))

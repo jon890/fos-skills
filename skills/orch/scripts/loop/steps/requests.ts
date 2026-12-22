@@ -56,6 +56,7 @@ function sweepRepo(ctx: StepContext, repo: string, now: number, mine?: (toRun: s
       continue
     }
     if (record.delivery_state === "pending") continue
+    if (record.delivery_id !== undefined && record.from.run === null) continue
     if (!ackOverdue(record.state, record.created_at, record.ack_notice_at, now, ctx.requestAckSec)) continue
     const target = replyRunOf(record)
     if (target === null) {

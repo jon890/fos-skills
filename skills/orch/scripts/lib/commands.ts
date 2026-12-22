@@ -53,7 +53,7 @@ export function hasFlag(args: string[], name: string): boolean {
   return beforeDashes(args).some((a) => a === `--${name}` || a.startsWith(`--${name}=`))
 }
 
-// 연동 호출의 원본 저장소와 Run 은 호출자가 명시한다. 본문에 들어간 옵션 모양의 값은 건너뛴다.
+// 연동 호출의 원본 저장소와 선택 사항인 Run 은 호출자가 준 값만 쓴다. 본문에 들어간 옵션 모양의 값은 건너뛴다.
 export function hasRequestJsonArgs(args: string[]): boolean {
   const tokens = beforeDashes(args)
   for (let i = 0; i < tokens.length; i++) {
@@ -462,7 +462,7 @@ const ROWS: Row[] = [
     runFrom: "run-current",
     legacy: null,
     skip: (a) => (hasRequestJsonArgs(a) ? ["repo", "run"] : []),
-    usage: "orch request send --to <경로 또는 이름> --title <제목> (--body <글> | --body-file <파일>) [--notice | --delivery-id <ID> --repo <원본> --run <Run> --json]",
+    usage: "orch request send --to <경로 또는 이름> --title <제목> (--body <글> | --body-file <파일>) [--notice | --delivery-id <ID> --repo <원본> [--run <Run>] --json]",
   },
   { group: "request", verb: "receiver", script: "request/orch-request.ts", prepend: ["receiver"], usage: "orch request receiver --to <경로 또는 이름> --repo <원본> [--json]" },
   {
@@ -470,10 +470,10 @@ const ROWS: Row[] = [
     verb: "get",
     script: "request/orch-request.ts",
     prepend: ["get"],
-    usage: "orch request get --repo <저장소> --id <번호> --json | orch request get --to <대상> --repo <원본> --run <Run> (--id <번호> | --delivery-id <ID>) [--after-version <버전>] --json",
+    usage: "orch request get --repo <저장소> --id <번호> --json | orch request get --to <대상> --repo <원본> [--run <Run>] (--id <번호> | --delivery-id <ID>) [--after-version <버전>] --json",
   },
   ...[
-    ["propose-scope", "--to <대상> --repo <원본> --run <Run> --proposal-id <ID> --scope-version <버전> --body-file <파일> --json"],
+    ["propose-scope", "--to <대상> --repo <원본> [--run <Run>] --proposal-id <ID> --scope-version <버전> --body-file <파일> --json"],
     ["answer-scope", "--repo <대상> --proposal-id <ID> --decision <accept|reject> --reason <이유> [--run <Run>] --json"],
     ["mark-scope-applied", "--repo <대상> --scope-version <버전>"],
   ].map(([verb, flags]): Row => ({
