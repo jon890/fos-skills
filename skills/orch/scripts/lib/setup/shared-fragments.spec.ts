@@ -72,7 +72,7 @@ test("워크트리에서만 미리보고 적용하며 doctor 는 같은 워크�
 
   const preview = await run(cwd)
   assert.equal(preview.code, 0, preview.stderr)
-  assert.match(preview.stdout, /FRAGMENT-PREVIEW code-review .*AGENTS\.md:3\n-옛 규칙\n\+/)
+  assert.match(preview.stdout, /FRAGMENT-PREVIEW code-review .*AGENTS\.md:3\. 다음: [^\n]*\n-옛 규칙\n\+/)
   assert.equal(readFileSync(file, "utf8"), original)
   const stale = doctorLines(cwd)
   assert.equal(stale[0], `FRAGMENT-STALE code-review ${file}:3`)

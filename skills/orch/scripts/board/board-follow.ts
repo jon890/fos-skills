@@ -26,6 +26,7 @@ import { existsSync, realpathSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
+import { boardHelp } from "../lib/help/board.ts"
 import { linesRev } from "../../../../modules/work-board/item.ts"
 import { designNewer, designTable } from "../lib/board/design-table.ts"
 import { hasPrRows } from "../../../../modules/work-board/pr-rows.ts"
@@ -611,7 +612,7 @@ export function main(argv: string[]): number {
     return 2
   }
   if (values.help) {
-    console.log(USAGE)
+    console.log(boardHelp("follow", []))
     return 0
   }
   const repo = resolve(values.repo ?? ".")

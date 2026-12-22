@@ -30,6 +30,7 @@ import type { PrFacts } from "../lib/github/port.ts"
 import { spawnFailure, type RunOptions, type RunResult, type Runner } from "../lib/proc.ts"
 import { sshCommandFor } from "../lib/launch/ssh-agent.ts"
 import { main, reportError } from "./orch-doctor.ts"
+import { splitNext } from "../lib/help/next.ts"
 
 const LAUNCHER = fileURLToPath(new URL("../../../../bin/orch", import.meta.url))
 // 안내 줄의 앞 낱말. beforeEach 가 표지 있는 실행기를 PATH 에 두므로 orch 다(lib/commands.ts 의 orchWord)
@@ -168,7 +169,7 @@ function write(file: string, text: string): void {
 }
 
 // doctor 의 main 을 이 프로세스에서 부른다. 환경은 실제 자식처럼 callEnv 만 남기고, main 이 던진 오류는 진입점처럼 reportError 로 바꾼다
-async function doctor(args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): Promise<{ code: number | null; stdout: string; stderr: string }> {
+async function doctorRaw(args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): Promise<{ code: number | null; stdout: string; stderr: string }> {
   const callEnv: Record<string, string | undefined> = { ...env, ORCH_FEEDBACK_TRASH: join(tmp, "feedback-trash"), ...opts.env }
   for (const key of Object.keys(process.env)) if (!(key in callEnv)) callEnv[key] = undefined
   const done = await inProcess(
@@ -186,6 +187,18 @@ async function doctor(args: string[], opts: { cwd?: string; env?: NodeJS.Process
   )
   assert.deepEqual(done.spawned, [], `doctor 가 테스트 밖 명령을 띄우려 했다\n${done.stderr}`)
   return { code: done.code, stdout: done.stdout, stderr: done.stderr }
+}
+
+// stdout 은 `다음:` 안내를 뗀 앞부분이다. 판정 낱말과 자리가 전과 같은지 본다. 안내까지 볼 때는 doctorRaw 를 쓴다
+async function doctor(args: string[], opts: Parameters<typeof doctorRaw>[1] = {}): ReturnType<typeof doctorRaw> {
+  const got = await doctorRaw(args, opts)
+  return {
+    ...got,
+    stdout: got.stdout
+      .split("\n")
+      .map((line) => splitNext(line).head)
+      .join("\n"),
+  }
 }
 
 before(() => {

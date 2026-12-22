@@ -18,6 +18,7 @@ import { withGitTop } from "../../../../modules/work-board/path.ts"
 import type { RunOptions, Runner } from "../lib/proc.ts"
 import { createHash } from "node:crypto"
 import { main } from "./orch-status.ts"
+import { splitNext } from "../lib/help/next.ts"
 
 // 확장자 없는 실행 파일이라 타입 문법을 쓰지 않는다
 const FAKE_ORCA = `#!/usr/bin/env node
@@ -123,7 +124,16 @@ async function status(args: string[] = [], extra: Record<string, string | undefi
       ),
     { env: { ...env, ...extra }, cwd: tmp, runner },
   )
-  return { code: done.code, lines: done.stdout.split("\n").filter(Boolean), stdout: done.stdout, stderr: done.stderr }
+  // lines 는 `다음:` 안내를 뗀 앞부분이다. 판정 낱말과 자리가 전과 같은지 본다
+  return {
+    code: done.code,
+    lines: done.stdout
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => splitNext(line).head),
+    stdout: done.stdout,
+    stderr: done.stderr,
+  }
 }
 
 // 저장소 안 파일의 경로와 수정 시각. 읽기만 하는지 본다

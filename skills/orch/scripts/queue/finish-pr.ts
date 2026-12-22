@@ -1093,7 +1093,7 @@ async function finish(args: Args, repo: string): Promise<number> {
         problems.push(`보드 ${item.id} 에 PR ${args.pr} 를 반영하지 못했다. 다시 실행해 현재 단계를 읽는다`)
         return false
       }
-      if (advance.featureUnknown) out(`BOARD ${item.id} feature-unknown`)
+      if (advance.featureUnknown) out(withNext(`BOARD ${item.id} feature-unknown`, `orch board set ${item.id} --feature <폴더> 로 채운다`))
       closed = advance.status === "done"
       log(`보드 ${item.id} ${advance.status}`)
     } else if (alreadyReflected) {

@@ -17,7 +17,10 @@ import { HELP, UNMIGRATED_GROUPS } from "../../scripts/lib/help/index.ts"
 const LIMIT = 1000
 // 상한을 넘겨야 하는 명령과 이유
 const EXCEPTIONS: Record<string, { limit: number; reason: string }> = {
-  "queue run": { limit: 2000, reason: "머지 큐 옵션이 서른 개가 넘고 queue merge 와 queue gate 도 이 목록을 가리킨다" },
+  "queue run": {
+    limit: 2000,
+    reason: "머지 큐 옵션이 서른 개가 넘고 queue merge 와 queue gate 도 이 목록을 가리킨다",
+  },
 }
 // 옮기지 않은 묶음의 처음 목록이다. 여기에 더하지 않는다. 새 묶음은 lib/help 에 글을 둔다
 const FIRST_UNMIGRATED = [
@@ -66,7 +69,132 @@ const flags = (options: string[]) => Object.fromEntries(options.map((name) => [n
 const MERGE_OWN = matched("queue/merge-with-finish.ts", /(?:name|arg) === "(--[a-z-]+)"/g).filter((name) => name !== "--repo")
 const RUN_OWN = [...QUEUE_VALUE_OPTIONS, "--declined-bot", ...matched("queue/steps/options.ts", /arg === "(--[a-z-]+)"/g).filter((name) => !["--help", "--max-wait", "--wait"].includes(name))]
 
+// board-edit 는 동작들이 옵션 표 하나를 함께 쓴다. 동작마다 받는 것을 적고, 아래 테스트가 합이 파서의 표와 같은지 본다
+const EDIT = ["repo", "board", "not-main"]
+const BOARD_EDIT: Record<string, string[]> = {
+  set: ["title", "reason", "priority", "feature", "task", "task-ref", ...EDIT],
+  step: ["on", ...EDIT],
+  "add-step": ["on", ...EDIT],
+  show: ["json", ...EDIT],
+  del: ["force", "done", ...EDIT],
+  "clear-done": ["all", ...EDIT],
+  undo: EDIT,
+  "worker-dismiss": EDIT,
+  "pr-row": ["row-id", "progress", "wait", "assign", "detach", "move", "merged", "drop", ...EDIT],
+  ignore: EDIT,
+  check: ["command", "expect", "pr", "clear", ...EDIT],
+  get: ["json", ...EDIT],
+  list: ["status", "json", ...EDIT],
+}
+const APPROVAL: Record<string, string[]> = {
+  add: ["title", "kind", "preview", "item", "step", "then", "link", "target", "change", "rollback", "command", "keep-open", "replace", "replace-kind", "run", "repo", "full", "not-main"],
+  list: ["full", "repo"],
+  cancel: ["reason", "repo", "not-main"],
+  check: ["version", "peek", "repo", "not-main"],
+  "decline-check": ["version", "message-id", "finish", "step-text", "close-item", "item-fingerprint", "repo"],
+}
+// 상주 루프만 넘기는 옵션은 board sync 도움말에 적지 않는다
+const SYNC_INTERNAL = ["worker-ends", "worker-revivals", "worker-steps", "open-prs", "completed-reviews", "completed-items"]
+const BOARD_OPTIONS: Record<string, object> = {
+  ...Object.fromEntries(Object.entries(BOARD_EDIT).map(([verb, names]) => [`board ${verb}`, flags(names)])),
+  ...Object.fromEntries(Object.entries(APPROVAL).map(([verb, names]) => [`board approval ${verb}`, flags(names)])),
+  "board claim": flags(parsed("board/board-claim.ts")),
+  "board unclaim": flags(parsed("board/board-claim.ts").filter((name) => name !== "check")),
+  "board issue": flags(parsed("board/board-issue.ts")),
+  "board handoff": flags(parsed("board/board-handoff.ts")),
+  "board sync": flags(parsed("board/board-sync.ts").filter((name) => !SYNC_INTERNAL.includes(name))),
+  "board release": flags(parsed("board/board-release.ts")),
+  "board follow": flags(parsed("board/board-follow.ts")),
+  "board events": flags(parsed("board/board-events.ts")),
+  "board auto-check": flags(parsed("board/auto-check.ts")),
+}
+
+// 여러 동작이 옵션 표 하나를 함께 쓰는 스크립트. 동작마다 받는 것을 적고 아래 테스트가 합이 파서의 표와 같은지 본다
+const RELAY_COMMON = ["repo", "board", "run"]
+const SHARED: Record<string, Record<string, string[]>> = {
+  "relay/orch-relay.ts": {
+    "relay ask": ["kind", "question", "question-file", "dispatch", "message", "revise", "fallback", ...RELAY_COMMON],
+    "relay close": ["by", "answer", "answer-file", ...RELAY_COMMON],
+    "relay answer": ["answer", "answer-file", "followup", "via", ...RELAY_COMMON],
+    "relay show": ["delivered", ...RELAY_COMMON],
+    "relay status": RELAY_COMMON,
+  },
+  "test-times/orch-test-times.ts": {
+    "test-times record": ["probe", "source", "summary", "machine", "run-id", "sha", "at", "format", "repo"],
+    "test-times top": ["limit", "repo"],
+    "test-times check": ["repo"],
+  },
+  "worktree/verify-worktree.ts": { "worktree verify-add": ["name", "sha", "repo"], "worktree verify-remove": ["name", "repo"] },
+}
+// 위치 인자를 진입점이 바꿔 넘기는 옵션. 사람이 직접 쓰지 않아 도움말에 적지 않는다
+const POSITIONAL = ["item", "id"]
+// 동작마다 받는 옵션. 아래 테스트가 합이 파서의 표와 같은지 본다
+const OPEN_MAIN = ["open-main", "agent", "model", "after-unknown"]
+const KNOWLEDGE: Record<string, string[]> = {
+  add: ["criteria-checked", "layer", "topic", "fact", "source", "repo-doc", "fix", "repo"],
+  list: ["open", "repo"],
+  set: ["id", "status", "note", "repo"],
+  bundle: ["rebuild", "repo", "not-main"],
+  send: ["card", "version", "chat", "direct", "run", "repo", "not-main", ...OPEN_MAIN],
+  moved: ["file", "id", "none", "repo"],
+  harvest: ["repo"],
+  search: ["topic", "repo"],
+  public: ["bundle", "version", "confirm", "by", "exclude", "reason", "edit", "file", "repo"],
+}
+const STUDY: Record<string, string[]> = {
+  list: ["open", "today", "date", "repo"],
+  add: ["slug", "topic", "question", "origin", "ref", "memo", "repo"],
+  set: ["slug", "status", "note", "repo"],
+  migrate: ["slug", "trash", "repo"],
+}
+const FEEDBACK: Record<string, string[]> = {
+  list: ["open", "repo"],
+  add: ["slug", "title", "target", "skill", "file", "situation", "problem", "want", "evidence", "significance", "nontrivial", "structural", "repo"],
+  set: ["slug", "status", "target", "repo"],
+  migrate: ["apply", "trash", "repo"],
+  collect: ["trash"],
+  notify: ["trash"],
+}
+const NIGHT: Record<string, string[]> = {
+  add: ["section", "text", "repo", "run"],
+  check: ["repo", "run"],
+  morning: ["repo", "run", "not-main"],
+}
+const FOLLOWUP: Record<string, string[]> = {
+  list: ["all", "repo"],
+  done: ["note", "no-finish", "run", "repo", "not-main"],
+}
+const groupFlags = (group: string, table: Record<string, string[]>) => Object.fromEntries(Object.entries(table).map(([verb, names]) => [`${group} ${verb}`, flags(names)]))
+
 const SCRIPT_OPTIONS: Record<string, object> = {
+  ...groupFlags("knowledge", KNOWLEDGE),
+  ...groupFlags("study", STUDY),
+  ...groupFlags("feedback", FEEDBACK),
+  ...groupFlags("night", NIGHT),
+  ...groupFlags("followup", FOLLOWUP),
+  ...BOARD_OPTIONS,
+  ...Object.fromEntries(Object.values(SHARED).flatMap((table) => Object.entries(table).map(([name, names]) => [name, flags(names)]))),
+  doctor: flags(parsed("doctor/orch-doctor.ts")),
+  "doctor migrate-hooks": flags(parsed("doctor/migrate-hooks.ts")),
+  "doctor gh-usage": flags(["repo"]),
+  "doctor install-cli": flags(parsed("doctor/install-cli.ts")),
+  "doctor trust-hooks": flags(parsed("doctor/trust-hooks.ts")),
+  "question close": flags(parsed("question/close-question.ts").filter((name) => !POSITIONAL.includes(name))),
+  init: flags(parsed("init/orch-init.ts")),
+  "routing report": flags(parsed("routing/routing-report.ts")),
+  "routing tasks": flags(parsed("routing/routing-tasks.ts")),
+  "routing recommend": flags(parsed("routing/routing-recommend.ts")),
+  dashboard: flags(["port"]),
+  "distribute status": flags(parsed("distribute/distribute-status.ts")),
+  "fragments sync": flags(parsed("fragments/sync.ts")),
+  paths: flags(parsed("paths/orch_paths.ts")),
+  status: flags(parsed("status/orch-status.ts")),
+  "session wrapup": flags(parsed("session/session-wrapup.ts")),
+  "ci log": flags(parsed("ci/ci-log.ts")),
+  "pr reply": flags(parsed("pr/pr-reply.ts")),
+  "slot heavy": flags(["exclusive", "slot-dir", "slots"]),
+  "slot mem": {},
+  "slot docker": flags(["min-disk", "min-mem", "wait"]),
   "cleanup sweep": SWEEP_OPTIONS,
   "cleanup worktree": WORKTREE_OPTIONS,
   "cleanup handoff": HANDOFF_OPTIONS,
@@ -94,6 +222,10 @@ const SCRIPT_OPTIONS: Record<string, object> = {
   "queue overlap": flags(parsed("queue/overlap_units.ts")),
   "queue reserve": flags(parsed("queue/reserve-migration.ts").filter((name) => name !== "prune")),
   "queue reserve prune": flags(["repo", "not-main"]),
+  "config show": flags(["all", "repo", "machine"]),
+  "config get": flags(["repo", "machine"]),
+  "config set": flags(["json", "repo", "machine"]),
+  "config unset": flags(["repo", "machine"]),
 }
 
 export function overLimit(doc: HelpDoc, limit: number): string | null {
@@ -109,7 +241,13 @@ export function missingOptions(doc: HelpDoc, accepted: string[]): string[] {
   return [...new Set([...used, ...accepted])].filter((name) => !listed.has(name)).sort()
 }
 
-const sample: HelpDoc = { command: "orch x y", purpose: "용도", args: "[--a]", options: [["--a", "뜻"]], exit: "0" }
+const sample: HelpDoc = {
+  command: "orch x y",
+  purpose: "용도",
+  args: "[--a]",
+  options: [["--a", "뜻"]],
+  exit: "0",
+}
 
 describe("명령 도움말", () => {
   test("한 명령의 도움말은 상한이나 이유를 적은 예외 상한을 넘지 않는다", () => {
@@ -123,8 +261,48 @@ describe("명령 도움말", () => {
       const accepted = Object.keys(SCRIPT_OPTIONS[name] ?? {})
         .filter((key) => key !== "help")
         .map((key) => `--${key}`)
-      assert.ok(accepted.length > 0, `${name}: SCRIPT_OPTIONS 에 옵션 표를 더한다`)
+      assert.ok(SCRIPT_OPTIONS[name], `${name}: SCRIPT_OPTIONS 에 옵션 표를 더한다`)
       assert.deepEqual(missingOptions(doc, accepted), [], `${name} 도움말에 옵션 설명이 빠졌다`)
+    }
+  })
+
+  test("board-edit 와 board-approval 의 동작별 옵션 목록은 파서가 받는 옵션을 빠뜨리지 않는다", () => {
+    for (const [file, table] of [
+      ["board/board-edit.ts", BOARD_EDIT],
+      ["board/board-approval.ts", APPROVAL],
+    ] as const) {
+      const union = new Set(Object.values(table).flat())
+      assert.deepEqual(
+        parsed(file).filter((name) => name !== "help" && !union.has(name)),
+        [],
+        `${file}: 새 옵션을 동작별 목록과 도움말에 더한다`,
+      )
+    }
+  })
+
+  test("relay, test-times, worktree 의 동작별 옵션 목록은 파서가 받는 옵션을 빠뜨리지 않는다", () => {
+    for (const [file, table] of Object.entries(SHARED)) {
+      const union = new Set(Object.values(table).flat())
+      assert.deepEqual(
+        parsed(file).filter((name) => name !== "help" && !POSITIONAL.includes(name) && !union.has(name)),
+        [],
+        `${file}: 새 옵션을 동작별 목록과 도움말에 더한다`,
+      )
+    }
+  })
+
+  test("knowledge 와 night, followup 의 동작별 옵션 목록은 파서가 받는 옵션을 빠뜨리지 않는다", () => {
+    for (const [file, table] of [
+      ["knowledge/knowledge-candidates.ts", KNOWLEDGE],
+      ["night/night-log.ts", NIGHT],
+      ["followup/orch-followup.ts", FOLLOWUP],
+    ] as const) {
+      const union = new Set(Object.values(table).flat())
+      assert.deepEqual(
+        parsed(file).filter((name) => name !== "help" && !union.has(name)),
+        [],
+        `${file}: 새 옵션을 동작별 목록과 도움말에 더한다`,
+      )
     }
   })
 

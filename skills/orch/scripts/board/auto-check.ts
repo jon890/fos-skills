@@ -4,6 +4,7 @@
 // 종료 코드: 0 통과, 1 거절이나 읽기 실패, 2 사용법·설정 오류. 보드와 상태는 쓰지 않는다.
 import { existsSync, realpathSync } from "node:fs"
 import { parseArgs } from "node:util"
+import { boardHelp } from "../lib/help/board.ts"
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { expandArgs } from "../lib/args.ts"
@@ -24,7 +25,7 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     return 2
   }
   if (args.values.help) {
-    emit(USAGE)
+    emit(boardHelp("auto-check", []))
     return 0
   }
   if (args.positionals.length !== 1) {

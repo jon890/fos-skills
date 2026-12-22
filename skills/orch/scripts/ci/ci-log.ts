@@ -56,6 +56,8 @@ import { cleanLog, parseTarget, pickLines, splitChecks } from "../core/ci-log.ts
 import type { FailedJob, Split } from "../core/ci-log.ts"
 import { currentChecks, FAILED_CONCLUSIONS } from "../core/checks.ts"
 import { findSecret } from "../core/knowledge-secrets.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { CI_LOG, CI_NEXT, next } from "../lib/help/tools.ts"
 
 const OPTIONS = {
   job: { type: "string" },
@@ -77,14 +79,15 @@ type RerunScope = { dispatch: string; branch?: string; pr?: number }
 type External = Split["external"][number]
 type CheckRunOutput = { name: string; details_url: string | null; conclusion: string | null; output?: { summary?: string; text?: string } | null }
 
-const out = (line: string) => process.stdout.write(line + "\n")
-const err = (line: string) => process.stderr.write(line + "\n")
+const out = (line: string) => process.stdout.write(next(line, CI_NEXT) + "\n")
+const err = (line: string) => process.stderr.write(next(line, CI_NEXT) + "\n")
 // 오류 글의 마지막 비지 않은 줄. gh 는 원인(HTTP 상태, GraphQL 오류)을 끝 줄에 낸다
 const lastLine = (text: string) => text.trim().split("\n").at(-1)?.trim() || "원인 없음"
 
 function usage(reason: string): number {
   err(`ci-log: ${reason}`)
   err(`사용법: ${USAGE}`)
+  err("다음: orch ci log --help 로 옵션을 확인한다")
   return 2
 }
 
@@ -177,7 +180,7 @@ export function main(argv: string[]): number {
   }
   const { values, positionals } = parsed
   if (values.help) {
-    out(`사용법: ${USAGE}`)
+    process.stdout.write(`${renderHelp(CI_LOG)}\n`)
     return 0
   }
   if (positionals.length > 1) return usage("위치 인자는 하나다")

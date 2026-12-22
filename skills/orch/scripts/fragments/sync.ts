@@ -9,8 +9,8 @@ import { atomicWrite } from "../lib/fs.ts"
 import { git } from "../lib/git.ts"
 import { withOwnerLock } from "../lib/owner-lock.ts"
 import { fragmentError, fragmentFiles, fragmentLocation, inspectFragments, updatedText, worktreeRoot } from "../lib/setup/shared-fragments.ts"
-
-const USAGE = "사용법: orch fragments sync [--repo DIR] [--apply]"
+import { renderHelp } from "../lib/help/format.ts"
+import { FRAGMENT_NEXT, FRAGMENTS_SYNC, next } from "../lib/help/tools.ts"
 
 function diffLines(text: string, prefix: string): string[] {
   return text
@@ -57,7 +57,7 @@ export function main(argv: string[]): number {
     const options = { repo: { type: "string" }, apply: { type: "boolean" }, help: { type: "boolean", short: "h" } } as const
     const { values } = parseArgs({ args: expandArgs(argv, options), options })
     if (values.help) {
-      console.log(USAGE)
+      console.log(renderHelp(FRAGMENTS_SYNC))
       return 0
     }
     const root = worktreeRoot(values.repo ?? process.cwd())
@@ -72,10 +72,10 @@ export function main(argv: string[]): number {
     } else {
       lines = sync(root, false)
     }
-    console.log(lines.join("\n"))
+    console.log(lines.map((line) => (/^[-+]/.test(line) ? line : next(line, FRAGMENT_NEXT))).join("\n"))
     return 0
   } catch (error) {
-    console.error(fragmentError(error instanceof FileError ? error.file : file, error))
+    console.error(next(fragmentError(error instanceof FileError ? error.file : file, error), FRAGMENT_NEXT))
     return 2
   }
 }

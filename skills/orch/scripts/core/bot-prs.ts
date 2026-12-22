@@ -2,7 +2,7 @@
 //
 // 함수는 gh, git, 파일 시스템을 부르지 않는다. 입력은 부르는 쪽이 이미 읽은 값(PR 행, 큐 로그 본문)이다.
 //
-//   - botPrRules   queue.bot_prs 를 읽는다. 키 뜻은 docs/data-schema.md 「config.json 에 더하는 절」 이 소유한다. 틀리면 ConfigError 다
+//   - botPrRules   queue.bot_prs 를 읽는다. 키 뜻은 `orch config show --all queue.bot_prs` 가 보인다. 틀리면 ConfigError 다
 //   - matchesRule  작성자와 브랜치가 규칙 하나에 맞는지. 작성자는 앞의 `app/` 와 뒤의 `[bot]` 을 떼고 비교한다.
 //                  gh pr list 는 GitHub App 작성자를 `app/<이름>` 으로, REST 는 `<이름>[bot]` 으로 내기 때문이다
 //   - dueBotPrs    규칙에 맞고 draft 가 아니며 after_min 분 넘게 열린 PR. 열린 시각(createdAt)을 읽지 못한 PR 은 넣지 않는다

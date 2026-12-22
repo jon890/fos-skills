@@ -220,6 +220,14 @@ describe("gh-review-post", () => {
     return s.run(COMMANDS.post, args, extra)
   }
 
+  test("가장 높은 P0 등급도 등록할 수 있다", (t) => {
+    const s = setup(t)
+    const body = s.write("body.md", "🔴 **P0 긴급**\n본문 낱말A\n")
+    const done = post(s, ["--edit", "o/r", "5", "9", body, "낱말A"], { DRY_RUN: "1" })
+    assert.equal(done.code, 0, done.stderr)
+    assert.match(done.stdout, /첫 줄 {3}: 🔴 \*\*P0 긴급\*\*/)
+  })
+
   test("DRY_RUN 은 검증만 하고 모드별 머리 줄을 낸다", (t) => {
     const s = setup(t)
     const body = s.write("body.md", REVIEW)

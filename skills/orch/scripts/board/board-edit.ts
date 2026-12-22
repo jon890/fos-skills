@@ -34,7 +34,8 @@ import { taskAdapter } from "../lib/board/task-adapters.ts"
 import { normalizeRef } from "../core/task-adapters.ts"
 import { FEATURE_STAGE_FORM, featureStageOfLine, unreadFeatureStageLine } from "../core/feature-stages.ts"
 import { expandArgs } from "../lib/args.ts"
-import { GET_FIELDS, itemSteps, itemTitle, readBoard } from "../lib/board/board.ts"
+import { GET_FIELDS, itemSteps, itemTitle, prNumbers, readBoard, taggedItemSteps } from "../lib/board/board.ts"
+import { mergePrSteps } from "../lib/board/board-ops.ts"
 import { STATUSES, type BoardOp, type Fields, type GetField } from "../../../../modules/work-board/ops.ts"
 import { sortBoardItems } from "../../../../modules/work-board/priority.ts"
 import { fieldOf, itemObject, itemView, readBoardOrEmpty, type Item } from "../../../../modules/work-board/store.ts"
@@ -51,53 +52,14 @@ import { checkCommand } from "../core/step-check.ts"
 import { endCountsAsReport, boardWorkerRows } from "../core/board-workers.ts"
 import { foldLostOps } from "../lib/board/board-ops.ts"
 import { readonlyTools } from "../lib/advance/step-checks.ts"
-
-const USAGE = `사용법:
-  orch board set <항목> [<상태>] [--title <제목>] [--task <주소>] [--task-ref <번호>] [--priority N|none] [--feature <폴더>] [--reason "<이유>"]
-    (--title 은 없는 항목을 만든다. 새 항목은 wait 로 만들고 add-step 으로 단계를 더한 뒤 doing 으로 바꾼다)
-    (--feature '' 는 기능 폴더 칸을 지운다)
-    (--reason 은 상태를 done 으로 바꿀 때만 쓴다. 끝나지 않은 wait 단계가 있으면 이유 없이 거절한다)
-  orch board step <항목> <번호> done|undo
-  orch board step <항목> <번호> text "<글>" [--on "<PR> <pr|merge|deploy|release>"]
-    (예: orch board step 작업 2 text "변경 내용 확인". 글에 번호를 생략하면 2. 를 붙인다)
-  orch board step <항목> <번호> auto|ask|plain
-  orch board step <항목> <번호> wait ["<조건>"]
-  orch board add-step <항목> "<글>" [--on "<PR> <pr|merge|deploy|release>"]
-  orch board show <항목> [--json]
-  orch board get <항목> <칸> [--json] (칸: ${GET_FIELDS.filter((field) => field !== "step").join(" ")})
-  orch board get <항목> step <번호> [--json]
-  orch board list [--status <상태>[,<상태>…]] [--json]
-  orch board del <항목> [--force]
-  orch board del --done
-  orch board clear-done <항목>
-  orch board clear-done --all
-  orch board undo <항목> (루프가 마지막으로 자동 반영한 것을 되돌린다. 반영 뒤 그 줄이나 칸이 바뀌었으면 거절한다)
-  orch board worker-dismiss <항목> <워크트리 또는 dispatch> (다시 띄울 일이 없는 끊김 worker 줄을 끝남으로 접는다. 끊김이 아닌 줄은 거절한다)
-  orch board pr-row <항목> <번호> [--progress "<문구>"] [--wait "<문구>"] [--assign <워크트리>] (PR 줄의 진행 문구와 기다림을 고치고 worker 를 그 줄에 배정한다. 빈 글은 지운다)
-  orch board pr-row <항목> --row-id <줄 id> … (표에서 빠져 번호가 없는 줄)
-  orch board pr-row <항목> --row-id <줄 id> --drop (표에서 빠진 줄을 치운다. 그 줄의 PR 을 머지 없이 닫은 뒤에 쓴다)
-  orch board pr-row <항목> <번호> --detach <PR> (잘못 붙은 PR 을 그 줄에서 뗀다. 머지됨 줄에도 쓴다)
-  orch board pr-row <항목> <번호> --move <PR> [--merged] (PR 을 걸린 줄에서 떼어 이 줄에 건다. 어느 줄에도 없던 머지 PR 도 머지로 건다. 머지 반영을 놓쳐 항목에 머지로 적히지 않은 PR 은 --merged 로 머지로 건다)
-  orch board ignore <항목> <PR> (다른 세션 PR 연결이 그 PR 을 그 항목에 붙이지 않고 알림과 사건 목록에서도 뺀다)
-  orch board check <항목> <번호> --command "<명령>" --expect "<기대 출력>" --pr <N> (루프가 PR 배포 뒤 명령을 돌려 통과하면 단계를 끝낸다)
-  orch board check <항목> <번호> --clear (붙인 확인을 뗀다)
-  공통: [--repo <폴더>] [--board <파일>] [--full]
-  - 로 시작하는 글은 그대로 받지 않는다. "10. - 하위 항목"처럼 단계 번호를 앞에 붙인다.`
+import { boardHelp, boardUsage, DISMISS_NEXT, EDIT_VERBS, UNDO_NEXT } from "../lib/help/board.ts"
+import { withNext } from "../lib/help/next.ts"
 
 const DASH_FIX = '- 로 시작하는 글은 그대로 받지 않는다. "10. - 하위 항목"처럼 단계 번호를 앞에 붙인다.'
 
-// 인자 오류는 그 동작의 사용법 줄과 고칠 점만 낸다. --help 는 USAGE 전체를 그대로 낸다
-function usageLines(verb: string | undefined): string[] {
-  if (!verb) return []
-  const prefix = `orch board ${verb} `
-  return USAGE.split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith(prefix))
-}
-
+// 인자 오류는 그 동작의 사용법 줄과 고칠 점만 낸다. 도움말 원본은 lib/help/board.ts 다
 function rejectArgs(verb: string | undefined, fix: string): number {
-  const lines = usageLines(verb)
-  process.stderr.write(`사용법:\n${lines.length ? lines.join("\n") : "orch board <동작> [인자]"}\n${fix}\n`)
+  process.stderr.write(`사용법:\n${boardUsage(verb) || "orch board <동작> [인자]"}\n${fix}\n`)
   return 2
 }
 const OPTIONS = {
@@ -229,7 +191,7 @@ function readCall(file: string, call: Exclude<BoardCall, { op: BoardOp }>): { co
 // 끊김 줄 하나를 끝남으로 접는다. 동작 순서는 board-sync.ts 의 끊김 줄 정리와 같은 foldLostOps 다
 function dismissLost(file: string, id: string, target: string): number {
   const refuse = (reason: string): number => {
-    console.log(`BOARD-DISMISS-REFUSED ${id}: ${reason}`)
+    console.log(withNext(`BOARD-DISMISS-REFUSED ${id}: ${reason}`, DISMISS_NEXT))
     return 1
   }
   let items: Record<string, unknown>[]
@@ -272,7 +234,7 @@ export async function main(argv: string[]): Promise<number> {
   }
   const { positionals: args, values } = parsed
   if (values.help) {
-    console.log(USAGE)
+    console.log(boardHelp(args[0], EDIT_VERBS))
     return 0
   }
   const [verb, id, third, action, text] = args
@@ -506,7 +468,7 @@ export async function main(argv: string[]): Promise<number> {
   }
   if (verb === "undo") {
     if (result.code !== 0) {
-      console.log(`BOARD-UNDO-REFUSED ${id}: ${result.stderr.trim().split("\n").at(-1) ?? ""}`)
+      console.log(withNext(`BOARD-UNDO-REFUSED ${id}: ${result.stderr.trim().split("\n").at(-1) ?? ""}`, UNDO_NEXT))
       return 1
     }
     const { undone } = JSON.parse(result.stdout) as { undone: { id: string; kind: string; pr: string } }
@@ -514,6 +476,7 @@ export async function main(argv: string[]): Promise<number> {
     return 0
   }
   process.stderr.write(verb === "set" ? dropFlagAdvice(result.stderr) : result.stderr)
+  if (result.code === 0 && (verb === "add-step" || (verb === "step" && action === "text"))) noteAutoEnd(file, id, (JSON.parse(result.stdout) as View).number!)
   if (result.code !== 0) {
     const hint = createHint(verb, id, values.title, result.stderr)
     if (hint) process.stderr.write(`${hint}\n`)
@@ -589,6 +552,30 @@ export async function main(argv: string[]): Promise<number> {
     }
   }
   return 0
+}
+
+// 사건 꼬리표도 stages 도 없는 항목은 글에 적은 #N 의 PR 이 머지되면 그 단계가 저절로 끝난다(board-sync.ts). 적은 사람이 모르고 지나가지 않게 그 자리에서 알린다.
+// 판정은 mergePrSteps 그대로이고 여기서는 알리기만 한다. 이미 머지된 PR 은 저절로 끝나지 않으므로 뺀다
+function noteAutoEnd(file: string, id: string, number: number): void {
+  let item: Record<string, unknown> | undefined
+  try {
+    item = readBoard(file).find((row) => String(row.id) === id) as Record<string, unknown> | undefined
+  } catch {
+    return
+  }
+  if (!item || (typeof item.stages === "string" && item.stages.trim()) || taggedItemSteps(item).length > 0) return
+  const steps = itemSteps(item)
+  const step = steps.find((one) => one.number === number)
+  if (!step) return
+  const merged = prNumbers(item["merged-pr"])
+  // wait 단계는 조건 전체가 그 PR 머지라고 적은 것이 뜻한 것이라 알리지 않는다
+  if (parseStepMark(step.text)?.mark === "wait") return
+  const ending = [...new Set([...step.text.matchAll(/#([1-9]\d*)(?!\d)/g)].map((found) => found[1]))].filter((pr) => !merged.has(pr) && mergePrSteps([step], pr).length > 0)
+  if (ending.length === 0) return
+  const prs = ending.map((pr) => `#${pr}`).join(", ")
+  process.stderr.write(
+    `${withNext(`${id} 의 ${number} 번 단계는 이 항목의 PR 이 ${prs} 이면 그 머지로 저절로 끝난다`, `머지 뒤에도 할 일이 남으면 번호를 "${ending.map((pr) => `(앞 사건: #${pr} merge)`).join(" ")}" 로 옮겨 적는다`)}\n`,
+  )
 }
 
 // board.ts 의 doing 거절은 board.ts 를 직접 부를 때 쓰는 --next, --progress 를 권한다. orch board set 은 두 인자를 받지 않으므로

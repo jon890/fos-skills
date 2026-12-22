@@ -121,6 +121,8 @@ import { machineDir, machineSlotDir } from "../lib/machine/machine.ts"
 import { remoteTarget } from "../core/remote.ts"
 import type { Remote, Target } from "../core/remote.ts"
 import { loadRemote, record, recordBase, remoteArgv, runRemote, sshHostname } from "./remote-run.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { next, SLOT_HEAVY, SLOT_NEXT } from "../lib/help/tools.ts"
 
 const USAGE = "사용법: heavy-slot.ts [--exclusive] [--slot-dir DIR] [--slots N] -- 명령..."
 const OPTION_NAMES = ["exclusive", "slot-dir", "slots", "help"]
@@ -959,7 +961,7 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
     }
     if (busy !== null) {
       if (busyMs >= idleLimit * 1000) {
-        process.stdout.write(`heavy-slot: wait_idle 대기가 ${idleLimit}초를 넘었다: ${busy}\n`)
+        process.stdout.write(`${next(`heavy-slot: wait_idle 대기가 ${idleLimit}초를 넘었다: ${busy}`, SLOT_NEXT)}\n`)
         return 124
       }
       process.stderr.write(`heavy-slot: waiting for idle: ${busy}\n`)
@@ -1057,11 +1059,11 @@ export async function main(argv: string[], given: Partial<SlotDeps> = {}): Promi
     args = parse(argv)
   } catch (e) {
     if (!(e instanceof Usage)) throw e
-    process.stderr.write(`${USAGE}\nheavy-slot: error: ${e.message}\n`)
+    process.stderr.write(`${USAGE}\nheavy-slot: error: ${e.message}\n다음: orch slot heavy --help 로 옵션을 확인한다\n`)
     return 2
   }
   if (args === "help") {
-    process.stdout.write(`${USAGE}\n`)
+    process.stdout.write(`${renderHelp(SLOT_HEAVY)}\n`)
     return 0
   }
   if (process.platform === "darwin") process.env.TMPDIR = `${realPath(process.env.TMPDIR || "/tmp")}/`

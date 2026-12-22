@@ -20,6 +20,8 @@ import { expandArgs } from "../lib/args.ts"
 import { real, realPath } from "../lib/fs.ts"
 import { git, mainCheckout, repoArgProblem } from "../lib/git.ts"
 import { dropVerifyRecord, readVerifyRecord, sessionId, verifyName, verifyPath, writeVerifyRecord } from "../lib/cleanup/verify-records.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { next, VERIFY_ADD, VERIFY_REMOVE, WORKTREE_NEXT } from "../lib/help/tools.ts"
 
 const USAGE = `사용: orch worktree verify-add --name <이름> --sha <커밋> [--repo DIR]
       orch worktree verify-remove --name <이름> [--repo DIR]`
@@ -49,7 +51,7 @@ function add(repo: string, name: string, sha: string | undefined): number {
   const full = commit.stdout.trim()
   const made = git(repo, ["worktree", "add", "--detach", path, full])
   if (made.code !== 0) {
-    process.stderr.write(`verify-worktree: 워크트리를 만들지 못했다: ${made.stderr.trim()}\n`)
+    process.stderr.write(`${next(`verify-worktree: 워크트리를 만들지 못했다: ${made.stderr.trim()}`, WORKTREE_NEXT)}\n`)
     return 1
   }
   try {
@@ -78,7 +80,7 @@ function remove(repo: string, name: string): number {
     return 0
   }
   if (!record || record.path !== realPath(path)) {
-    console.log(`VERIFY-WORKTREE-UNRECORDED ${path}`)
+    console.log(next(`VERIFY-WORKTREE-UNRECORDED ${path}`, WORKTREE_NEXT))
     process.stderr.write(`verify-worktree: verify-add 의 기록이 없는 워크트리라 지우지 않는다. worker 나 다른 하위 에이전트가 쓰는 것일 수 있다\n`)
     return 1
   }
@@ -90,7 +92,7 @@ function remove(repo: string, name: string): number {
   }
   const done = git(repo, ["worktree", "remove", "--force", path])
   if (done.code !== 0) {
-    process.stderr.write(`verify-worktree: 워크트리를 지우지 못했다: ${done.stderr.trim()}\n`)
+    process.stderr.write(`${next(`verify-worktree: 워크트리를 지우지 못했다: ${done.stderr.trim()}`, WORKTREE_NEXT)}\n`)
     return 1
   }
   dropVerifyRecord(repo, name)
@@ -103,12 +105,13 @@ export function main(argv: string[]): number {
   try {
     parsed = parseArgs({ args: expandArgs(argv, OPTIONS), options: OPTIONS, allowPositionals: true })
   } catch (e) {
-    process.stderr.write(`verify-worktree: ${(e as Error).message}\n${USAGE}\n`)
+    process.stderr.write(`verify-worktree: ${(e as Error).message}\n${USAGE}\n다음: orch worktree verify-add --help 로 옵션을 확인한다\n`)
     return 2
   }
   const { values, positionals } = parsed
   if (values.help) {
-    console.log(USAGE)
+    const doc = { add: VERIFY_ADD, remove: VERIFY_REMOVE }[positionals[0] ?? ""]
+    console.log(doc ? renderHelp(doc) : USAGE)
     return 0
   }
   const repoArg = values.repo ?? "."
@@ -129,7 +132,7 @@ export function main(argv: string[]): number {
     throw new Usage(`모르는 동작: ${verb ?? "(없음)"}`)
   } catch (e) {
     if (!(e instanceof Usage)) throw e
-    process.stderr.write(`verify-worktree: ${e.message}\n${USAGE}\n`)
+    process.stderr.write(`verify-worktree: ${e.message}\n${USAGE}\n다음: orch worktree verify-add --help 로 옵션을 확인한다\n`)
     return 2
   }
 }

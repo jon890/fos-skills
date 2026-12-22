@@ -51,7 +51,6 @@ import { gitBin, mainCheckout } from "../lib/git.ts"
 import { isObject } from "../core/json.ts"
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, isAbsolute, join, relative } from "node:path"
-import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { isFile, realPath } from "../lib/fs.ts"
@@ -60,8 +59,9 @@ import { run } from "../lib/proc.ts"
 import { pyRegExp, shSplit } from "../lib/py.ts"
 import { emit } from "../lib/output.ts"
 import type { Rule as ShortRule } from "../lib/output.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { MIGRATE_HOOKS } from "../lib/help/doctor.ts"
 
-const SCRIPT = fileURLToPath(import.meta.url)
 // pgrep -f 의 확장 정규식이다. 옮긴 명령은 ps 의 명령줄이 `node … <이름>.ts` 이고, merge-queue.sh 는 남은 옛 경로다
 const BUSY = "(merge-queue|merge_queue|merge-with-finish|finish-pr)\\.(sh|py|ts)"
 // finish-pr.ts 의 NUMBER_OK 와 같다. 만든 after-deploy.ts 에 그대로 적는다
@@ -449,17 +449,6 @@ function migrateHooks(repo: string, apply: boolean): number {
   return problems.length > 0 ? 1 : 0
 }
 
-// 머리 주석이 사용법을 소유한다. -h 와 --help 가 그것을 찍는다
-// 머리 주석이 사용법을 소유한다. -h 와 --help 가 그것을 찍는다
-function usageText(): string {
-  const lines: string[] = []
-  for (const line of readFileSync(SCRIPT, "utf8").split("\n")) {
-    if (!line.startsWith("//")) break
-    lines.push(line.replace(/^\/\/ ?/, ""))
-  }
-  return lines.join("\n")
-}
-
 export function main(argv: string[]): number {
   const options = {
     repo: { type: "string", default: "." },
@@ -475,7 +464,7 @@ export function main(argv: string[]): number {
     return 2
   }
   if (values.help) {
-    process.stdout.write(`${usageText()}\n`)
+    process.stdout.write(`${renderHelp(MIGRATE_HOOKS)}\n`)
     return 0
   }
   try {

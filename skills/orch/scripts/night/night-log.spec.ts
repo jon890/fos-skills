@@ -164,7 +164,7 @@ describe("기록 꼴과 add", () => {
     writeFileSync(file, `# 밤사이 기록 ${date}\n\n## 대신 정한 결정\n\n아무 글\n`)
     const r = await run(["add", "--section", "handled", "--text", "막힘을 풀었다"])
     assert.equal(r.code, 1)
-    assert.match(r.stdout, /^NIGHT-BROKEN .+ 5번 줄: "- HH:MM <글>" 한 줄 항목이 아니다\n$/)
+    assert.match(r.stdout, /^NIGHT-BROKEN .+ 5번 줄: "- HH:MM <글>" 한 줄 항목이 아니다\. 다음: .+\n$/)
     assert.equal(readFileSync(file, "utf8"), `# 밤사이 기록 ${date}\n\n## 대신 정한 결정\n\n아무 글\n`)
     assert.equal((await run(["check"])).code, 1)
   })
@@ -428,6 +428,15 @@ describe("아침 처리", () => {
     const lines = runMorning(MORNING)
     assert.equal(lines[0], "NIGHT-NONE")
     assert.match(lines[1] ?? "", /^KNOWLEDGE-BUNDLE 2026-12-12 \S+bundle\.md 층별 team=1 /)
+  })
+
+  test("orch night morning 이 내는 지식 묶음 줄에도 카드를 올리는 다음 할 일이 붙는다", async () => {
+    mkdirSync(join(repo, ".orch"), { recursive: true })
+    writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify({ knowledge: { repo: "context" } }))
+    inRepo(() => addCandidate(repo, { layer: "team", topic: "배포 절차", fact: "사실", source: "담당자 확인 2026-12-12", kind: "새 사실", from: "코디네이터" }))
+    const r = await run(["morning", "--run", "R"])
+    assert.equal(r.code, 0, r.stderr)
+    assert.match(r.stdout, /^KNOWLEDGE-BUNDLE .+ 다음: .+orch board approval add /m)
   })
 
   test("오늘 날짜의 기록만 있으면 처리할 것이 없다", async () => {

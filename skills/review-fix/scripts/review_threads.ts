@@ -31,9 +31,9 @@
 //      내 pending 리뷰에 이번 답글이 아닌 초안 댓글이 있다(확인 뒤 --with-pending)
 //
 // `rounds` 는 한 리뷰어가 서로 다른 커밋에 남긴 리뷰를 라운드 하나로 센다. 첫 리뷰를 뺀 수가 재리뷰 횟수다.
-// 재리뷰가 --limit(기본 4. 첫 리뷰 포함 5회)을 넘었는데 마지막 라운드에 미해결 P1, P2 가 있으면 `"ask":true` 를 낸다.
+// 재리뷰가 --limit(기본 4. 첫 리뷰 포함 5회)을 넘었는데 마지막 라운드에 미해결 P0, P1, P2 가 있으면 `"ask":true` 를 낸다.
 // PR #833 에서 재리뷰마다 타당한 새 지적이 나와 여섯 번을 돌았다. 지적이 타당하면 worker 가 스스로 멈출 근거가 없어 횟수로 묻게 한다.
-// 등급은 스레드 첫 댓글의 첫 줄에서 `P1`, `P2` 낱말(봇 배지와 사람 표기 모두)을 찾아 정한다.
+// 등급은 스레드 첫 댓글의 첫 줄에서 `P0`, `P1`, `P2` 낱말(봇 배지와 사람 표기 모두)을 찾아 정한다.
 //
 // 머지 전 확인은 `list --count` 로 한다. 출력에서 `"resolved":false` 를 grep 해 세지 않는다.
 // 한 줄 JSON 은 여백이 없어 `"resolved": false` 패턴이 늘 0 으로 나온다 (실측).
@@ -397,10 +397,10 @@ export type RoundDecision = {
   ask: boolean
 }
 
-// 첫 줄에 P1 이나 P2 낱말이 있으면 높은 등급이다. `P10` 과 `MP2` 는 아니다
+// 첫 줄에 P0, P1, P2 낱말이 있으면 높은 등급이다. `P10` 과 `MP2` 는 아니다
 export function isHighSeverity(body: string): boolean {
   const firstLine = body.split("\n").find((line) => line.trim()) ?? ""
-  return /(?<![A-Za-z0-9])P[12](?![0-9])/.test(firstLine)
+  return /(?<![A-Za-z0-9])P[0-2](?![0-9])/.test(firstLine)
 }
 
 // 리뷰어를 주지 않으면 PR 작성자가 아닌 마지막 리뷰의 작성자를 쓴다.

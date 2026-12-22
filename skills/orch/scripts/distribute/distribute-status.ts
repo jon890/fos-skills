@@ -11,6 +11,8 @@
 
 import { parseArgs } from "node:util"
 import { distributeStatus } from "../lib/distribution/distribute.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { DISTRIBUTE_STATUS } from "../lib/help/tools.ts"
 
 const USAGE = "사용법: distribute-status.ts [--json]"
 
@@ -19,14 +21,14 @@ export function main(argv: string[]): number {
   try {
     values = parseArgs({ args: argv, options: { json: { type: "boolean" }, help: { type: "boolean", short: "h" } } }).values
   } catch (e) {
-    process.stderr.write(`${(e as Error).message}\n${USAGE}\n`)
+    process.stderr.write(`${(e as Error).message}\n${USAGE}\n다음: orch distribute status --help 로 옵션을 확인한다\n`)
     return 2
   }
   const out = (line: string) => {
     process.stdout.write(line + "\n")
   }
   if (values.help) {
-    out(USAGE)
+    out(renderHelp(DISTRIBUTE_STATUS))
     return 0
   }
   const status = distributeStatus()
@@ -34,7 +36,7 @@ export function main(argv: string[]): number {
     out(JSON.stringify(status))
     return 0
   }
-  if (status.problem) out(`DISTRIBUTE-CONFIG ${status.problem}`)
+  if (status.problem) out(`DISTRIBUTE-CONFIG ${status.problem}. 다음: 머신 설정의 distribute 절을 고친다`)
   if (status.instances.length === 0) out("DISTRIBUTE-NONE")
   for (const instance of status.instances) {
     out(`DISTRIBUTE ${instance.id} ${instance.open}/${instance.max ?? "?"}`)

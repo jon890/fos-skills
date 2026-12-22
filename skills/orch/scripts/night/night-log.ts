@@ -42,6 +42,9 @@ import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
 import { decisionEntries, flatten } from "../core/decisions.ts"
+import { usageError } from "../lib/help/format.ts"
+import { knowledgeNext } from "../lib/help/knowledge.ts"
+import { NIGHT_HELP, nightNext, recordHelp } from "../lib/help/records.ts"
 import { type BundleDeps, bundleStep } from "../lib/records/knowledge.ts"
 import { readApprovals } from "../lib/board/approvals.ts"
 import { boardPath, writeBoard } from "../lib/board/board-file.ts"
@@ -69,8 +72,6 @@ import {
 } from "../lib/records/night-log.ts"
 import { pathOf } from "../lib/paths.ts"
 import { cleanupTrashDir, moveToTrash } from "../lib/spec/spec.ts"
-
-const USAGE = ["사용법: orch night add --section decided|handled|ask --text <한 줄>", "        orch night check", "        orch night morning"].join("\n")
 
 export const UNATTENDED_NOTICE = "NIGHT-UNATTENDED 사람 없는 인스턴스는 밤사이 기록을 쓰지 않는다. 물을 것은 orch relay ask 로 맥에 전한다"
 
@@ -145,7 +146,16 @@ function addDecision(repo: string, id: string, question: string): { id: string; 
     if (sameId) return { refuse: { kind: "exists", message: sameId.id } }
     const sameQuestion = decisionEntries([], items, []).find(({ item }) => item && (item.text === text || parseStepMark(item.text)?.body === text))?.item
     if (sameQuestion) return { refuse: { kind: "exists", message: sameQuestion.id } }
-    return [{ kind: "set", id, status: "decide", fields: { title: `아침에 물을 것: ${title}` }, next: [`1. ${question}`], createOnly: true }]
+    return [
+      {
+        kind: "set",
+        id,
+        status: "decide",
+        fields: { title: `아침에 물을 것: ${title}` },
+        next: [`1. ${question}`],
+        createOnly: true,
+      },
+    ]
   })
   if (result.result.ok) return { id, added: true }
   if (result.result.refusal.kind === "exists") return { id: result.result.refusal.message, added: false }
@@ -199,7 +209,11 @@ const reportChecks = new AsyncLocalStorage<ReportCheck>()
 export function withReportCheck<T>(check: ReportCheck, action: () => T): T {
   return reportChecks.run(check, action)
 }
-const spawnReportCheck: ReportCheck = (checker, draft) => spawnSync(process.execPath, [checker, draft], { encoding: "utf8", timeout: 5000 })
+const spawnReportCheck: ReportCheck = (checker, draft) =>
+  spawnSync(process.execPath, [checker, draft], {
+    encoding: "utf8",
+    timeout: 5000,
+  })
 
 function writeSummaryReport(file: string, records: NightRecord[]): void {
   const body = renderSummaryReport(records)
@@ -243,7 +257,12 @@ export function morning(repo: string, opts: MorningOptions): number {
   const code = nightStep(repo, opts, now, out, trash, previews)
   if (opts.knowledge !== false) {
     try {
-      bundleStep(repo, { mode: "morning", now, out, deps: opts.knowledge ?? {} })
+      bundleStep(repo, {
+        mode: "morning",
+        now,
+        out,
+        deps: opts.knowledge ?? {},
+      })
     } catch (e) {
       out(`KNOWLEDGE-FAIL ${(e as Error).message.replace(/\s+/g, " ")}`)
     }
@@ -270,7 +289,10 @@ function nightStep(repo: string, opts: MorningOptions, now: Date, out: (line: st
     for (;;) {
       let batch: { dates: string[]; id: string }
       if (progress.pendingSummary) {
-        batch = { dates: progress.pendingSummary.dates.filter((d) => byDate.has(d)), id: progress.pendingSummary.id }
+        batch = {
+          dates: progress.pendingSummary.dates.filter((d) => byDate.has(d)),
+          id: progress.pendingSummary.id,
+        }
         if (!batch.dates.length) {
           progress.pendingSummary = null
           io.write(progress)
@@ -287,7 +309,11 @@ function nightStep(repo: string, opts: MorningOptions, now: Date, out: (line: st
       const body = summaryBody(records)
       const report = summaryReport(join(previews, batch.id), records, body)
       opts.afterWrite?.("report")
-      for (const date of batch.dates) progress.records[date] = { summary: batch.id, asks: progress.records[date]?.asks ?? {} }
+      for (const date of batch.dates)
+        progress.records[date] = {
+          summary: batch.id,
+          asks: progress.records[date]?.asks ?? {},
+        }
       progress.pendingSummary = null
       io.write(progress)
       out(`NIGHT-REPORT ${report}`)
@@ -298,7 +324,10 @@ function nightStep(repo: string, opts: MorningOptions, now: Date, out: (line: st
     // 3. 물을 것. 옛 카드는 진행 표시를 쓰기 직전에 끊긴 경우에도 찾는다.
     let legacyCards: Set<string> | undefined
     for (const record of due.ok) {
-      const state = (progress.records[record.date] ??= { summary: null, asks: {} })
+      const state = (progress.records[record.date] ??= {
+        summary: null,
+        asks: {},
+      })
       for (const item of record.ask) {
         const key = askKey(item)
         if (state.asks[key]) {
@@ -340,17 +369,28 @@ export function check(repo: string, out: (line: string) => void = (line) => cons
   return broken ? 1 : 0
 }
 
+// 아침 처리는 지식 묶음 단계의 줄도 함께 낸다
+const print = (line: string) => console.log(nightNext(knowledgeNext(line)))
+function usageProblem(verb: string | undefined, problem: string): string {
+  const doc = NIGHT_HELP[`night ${verb}`]
+  return doc ? usageError(doc, problem) : `${problem}\n${recordHelp(NIGHT_HELP, "night", undefined)}`
+}
+
 export function main(argv: string[]): number {
   let parsed
   try {
-    parsed = parseArgs({ args: argv, allowPositionals: true, options: OPTIONS })
+    parsed = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: OPTIONS,
+    })
   } catch (e) {
-    console.error(`${(e as Error).message}\n${USAGE}`)
+    console.error(usageProblem(argv[0], (e as Error).message))
     return 2
   }
   const { values, positionals } = parsed
   if (values.help) {
-    console.log(USAGE)
+    console.log(recordHelp(NIGHT_HELP, "night", positionals[0]))
     return 0
   }
   const [verb, ...rest] = positionals
@@ -368,7 +408,7 @@ export function main(argv: string[]): number {
         return 1
       }
       const result = addEntry(repo, section, text)
-      console.log(result.line)
+      print(result.line)
       return result.code
     }
     if (verb === "check" || verb === "morning") {
@@ -377,7 +417,7 @@ export function main(argv: string[]): number {
         console.log(UNATTENDED_NOTICE)
         return 0
       }
-      if (verb === "check") return check(repo)
+      if (verb === "check") return check(repo, print)
       const run = values.run?.trim()
       if (!run) {
         console.error("지금 Run 을 찾지 못했다. --run 을 준다")
@@ -385,12 +425,12 @@ export function main(argv: string[]): number {
       }
       const guard = guardWrite(repo, "night morning", values["not-main"])
       if (guard.code !== 0) return guard.code
-      return morning(repo, {})
+      return morning(repo, { out: print })
     }
     throw new Usage(`모르는 동사다: ${verb ?? "(없음)"}`)
   } catch (e) {
     if (e instanceof Usage) {
-      console.error(`${e.message}\n${USAGE}`)
+      console.error(usageProblem(verb, e.message))
       return 2
     }
     throw e

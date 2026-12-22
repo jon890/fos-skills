@@ -17,6 +17,8 @@ import { pathOf } from "../lib/paths.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { real } from "../lib/fs.ts"
 import { join } from "node:path"
+import { renderHelp } from "../lib/help/format.ts"
+import { ROUTING_REPORT } from "../lib/help/tools.ts"
 
 const USAGE = "orch routing report [--repo DIR]... [--since YYYY-MM-DD] [--by-size | --compare] [--json | --full]"
 const options = {
@@ -92,11 +94,11 @@ function report(argv: string[]): number {
     if (args.since && (!/^\d{4}-\d{2}-\d{2}$/.test(args.since) || !Number.isFinite(Date.parse(args.since)) || new Date(args.since).toISOString().slice(0, 10) !== args.since))
       throw new Error("--since 는 YYYY-MM-DD 날짜다")
   } catch (e) {
-    process.stderr.write(`${USAGE}\n${(e as Error).message}\n`)
+    process.stderr.write(`${USAGE}\n${(e as Error).message}\n다음: orch routing report --help 로 옵션을 확인한다\n`)
     return 2
   }
   if (args.help) {
-    process.stdout.write(`${USAGE}\n`)
+    process.stdout.write(`${renderHelp(ROUTING_REPORT)}\n`)
     return 0
   }
   const records = new Map<string, RoutingRecord>()
@@ -169,7 +171,7 @@ export function main(argv: string[] = process.argv.slice(2)): number {
   try {
     return report(argv)
   } catch (e) {
-    process.stderr.write(`ROUTING-REPORT-FAIL ${(e as Error).message}\n`)
+    process.stderr.write(`ROUTING-REPORT-FAIL ${(e as Error).message}. 다음: 메시지가 가리키는 파일을 확인하고 다시 부른다\n`)
     return 1
   }
 }

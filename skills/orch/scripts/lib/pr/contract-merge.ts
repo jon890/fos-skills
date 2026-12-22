@@ -2,7 +2,7 @@
 // 부르는 쪽: lib/pr/conflicts.ts 의 resolveConflict(상주 루프의 충돌 처리와 notify-conflicts), queue/steps/update.ts(머지 차례의 update-branch 앞).
 // 두 경로가 같은 판정과 같은 절차를 쓰게 하려고 여기 둔다. 근거는 ai-analysis PR 충돌 조사(계약 YAML 충돌 123회 중 118회가 info 안).
 //
-// 설정: config.json 의 contracts 절(docs/data-schema.md 「config.json 에 더하는 절」).
+// 설정: config.json 의 contracts 절(`orch config show --all contracts`).
 //   merge_command  bash 명령 문자열. 합치기가 충돌로 멈춘 임시 워크트리에서 돈다(MERGE_HEAD 가 base). 풀 수 있는 파일은 풀고 git add 한다.
 //                  풀지 못한 파일이 있으면 0 이 아닌 코드로 끝내거나 그 파일을 unmerged 로 남긴다
 //   paths          계약 파일 정규식 문자열이나 그 목록(Python 정규식. 목록은 `|` 로 잇는다)

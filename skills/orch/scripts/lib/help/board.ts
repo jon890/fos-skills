@@ -1,0 +1,372 @@
+// board 묶음의 도움말과 `다음:` 규칙. 동작과 판정은 각 스크립트의 머리 주석이 설명한다.
+// board-edit, board-approval, board-claim 처럼 한 스크립트가 동작 여럿을 받으면 boardUsage 가 그 목록을 낸다.
+import { GET_FIELDS } from "../../../../../modules/work-board/item.ts"
+import { renderHelp, usageLine } from "./format.ts"
+import type { HelpDoc } from "./format.ts"
+
+const REPO: [string, string] = ["--repo", "대상 저장소(기본 주 checkout 의 보드)"]
+const BOARD: [string, string] = ["--board", "보드 파일"]
+const FULL: [string, string] = ["--full", "모든 줄과 세부 줄도 낸다"]
+const NOT_MAIN: [string, string] = ["--not-main", "이유. 메인이 아닌 Run 에서 우회해 바꾼다"]
+const COMMON: [string, string][] = [REPO, BOARD, FULL, NOT_MAIN]
+const EXIT = "0 성공, 1 거절, 2 사용법이나 설정 오류"
+
+export const SET: HelpDoc = {
+  command: "orch board set",
+  purpose:
+    "항목의 상태, 제목, 칸을 고친다. 새 항목은 --title 을 주어 wait 로 만들고 add-step 뒤 doing 으로 바꾼다(doing 은 단계가 있어야 한다). 열린 [wait] 단계가 있으면 done 은 --reason 이 필요하다.",
+  args: "<항목> [decide|doing|wait|done] [--title 제목] [--reason 이유] [--priority N|none] [--feature 폴더] [--task 주소] [--task-ref 번호] [옵션]",
+  options: [
+    ["--title", "제목. 없는 항목은 만든다"],
+    ["--reason", "done 으로 바꾸는 이유"],
+    ["--priority", "양의 정수, none 은 지움"],
+    ["--feature", "기능 폴더(저장소 안). '' 는 지움"],
+    ["--task, --task-ref", "업무 주소, 번호. 빈 값은 지움"],
+    ...COMMON,
+  ],
+  exit: EXIT,
+}
+
+export const STEP: HelpDoc = {
+  command: "orch board step",
+  purpose:
+    "번호가 붙은 단계를 고친다. auto, ask, wait, plain 은 번호 뒤 자동 진행 표시만 바꾼다. [auto] 묻지 않고 worker 를 띄운다, [ask] 사용자에게 묻는다, [wait] 기다린다(외부 일정은 `누구/무엇` 40자 안, 사람이 끝낸다. `YYYY-MM-DD HH:MM`, `PR #N 머지`, 설정 board.wait_events 에 등록한 이름의 `사건 <이름>` 은 저절로 끝난다). 사건 단계([pr] PR 열림, [merge] 머지, [deploy] 배포, [release] 릴리스, 줄 끝 `(#N merge)`)는 그 사건이 끝낸다.",
+  args: '<항목> <번호> done|undo | text "<글>" [--on "<PR> <사건>"] | auto|ask|plain | wait ["<조건>"]',
+  options: [["--on", "text 와만. 줄 끝에 (#PR 사건)을 단다. 사건은 pr, merge, deploy, release"], ...COMMON],
+  exit: EXIT,
+}
+
+export const ADD_STEP: HelpDoc = {
+  command: "orch board add-step",
+  purpose:
+    "단계를 더한다. 사용자 마일스톤만 80자 안으로 적는다(구현 세부는 넣지 않는다). 표시: [auto] 묻지 않고 worker 를 띄움, [ask] 사용자에게 물음, [wait] 기다림(외부 일정은 `[wait: 누구/무엇]`. `사건 <이름>` 은 설정에 등록한 사건에만 쓴다). 줄 끝 `(#N merge)` 나 --on 은 그 사건이 끝낸다. 표시 없는 줄은 코디네이터가 끝낸다. 단, stages 와 사건 꼬리표가 없는 항목은 글에 적은 #N PR 이 머지되면 저절로 끝난다. 단계 정의의 [pr], [merge], [deploy], [release] 줄은 그 사건이 끝낸다.",
+  args: '<항목> "<글>" [--on "<PR> <사건>"]',
+  options: [["--on", "줄 끝에 (#PR 사건)을 단다. 사건은 pr, merge, deploy, release"], ...COMMON],
+  exit: EXIT,
+}
+
+export const SHOW: HelpDoc = {
+  command: "orch board show",
+  purpose: "항목의 상태, 진행률, 미완료 단계, 풀리지 않은 머지 기록을 낸다. --full 은 끝난 단계(✓)와 참고 줄도 낸다.",
+  args: "<항목> [--json] [옵션]",
+  options: [["--json", "저장된 칸과 계산된 progress, lines, unmatched 를 JSON 으로"], REPO, BOARD, FULL, NOT_MAIN],
+  exit: EXIT,
+}
+
+export const DEL: HelpDoc = {
+  command: "orch board del",
+  purpose: "done 항목을 지운다. 묻지 않으므로 먼저 `orch board list --status done` 으로 본다. 지우기 전 파일은 <보드>.bak 에 한 세대 남는다.",
+  args: "<항목> [--force] | --done [옵션]",
+  options: [["--force", "done 이 아니어도 지운다. 진행 중이면 동기화가 다시 만들 수 있다"], ["--done", "끝난 항목 전부"], ...COMMON],
+  exit: EXIT,
+}
+
+export const CLEAR_DONE: HelpDoc = {
+  command: "orch board clear-done",
+  purpose:
+    "끝난 단계 줄을 지우고 남은 단계를 1번부터 다시 매긴다. done 항목, 번호가 겹친 항목, PR 줄이 있는 기능 항목, 열린 단계 승인이 있는 항목은 고치지 않는다. 지우기 전 파일은 <보드>.bak 에 남는다.",
+  args: "<항목> | --all [옵션]",
+  options: [["--all", "done 이 아닌 모든 항목"], ...COMMON],
+  exit: EXIT,
+}
+
+export const UNDO: HelpDoc = {
+  command: "orch board undo",
+  purpose: "루프가 마지막으로 자동 반영한 것(머지, 연결, 확인 통과)을 한 번에 되돌린다. 반영 뒤 그 줄이나 칸이 바뀌었으면 거절한다. 되돌린 PR 은 다시 반영하지 않는다.",
+  args: "<항목> [옵션]",
+  options: COMMON,
+  exit: EXIT,
+}
+
+export const WORKER_DISMISS: HelpDoc = {
+  command: "orch board worker-dismiss",
+  purpose:
+    "다시 띄울 일이 없다고 확인한 끊김(lost) worker 줄을 끝남으로 접는다. 끊김이 아닌 줄, dispatch 없는 줄, 접으면 보고로 세어지는 줄(보고 받기 단계, 기능 단계 보고, 리뷰와 검증 줄)은 BOARD-DISMISS-REFUSED 다.",
+  args: "<항목> <워크트리 또는 dispatch> [옵션]",
+  options: COMMON,
+  exit: EXIT,
+}
+
+export const PR_ROW: HelpDoc = {
+  command: "orch board pr-row",
+  purpose: "기능 항목의 PR 줄(설계의 PR 나눔 표에서 생긴다)에 진행 문구, 기다림, worker 배정, 걸린 PR 을 고친다. 일반 단계 줄에 적지 않는다. 진행의 자동 상태는 루프가 쓴다.",
+  args: "<항목> <번호>|--row-id <줄 id> [--progress 문구] [--wait 문구] [--assign 워크트리] | --detach PR | --move PR [--merged] | --drop [옵션]",
+  options: [
+    ["--row-id", "번호 없는 줄. id 는 `show --json`"],
+    ["--progress, --wait", "진행 문구, 기다림. 빈 글은 지운다"],
+    ["--assign", "worker 워크트리를 이 줄에 배정한다"],
+    ["--detach", "PR 을 이 줄에서 뗀다(머지됨 줄도)"],
+    ["--move", "PR 을 걸린 줄에서 떼어 이 줄에 건다"],
+    ["--merged", "--move 와만. 머지를 놓친 PR 을 머지로 건다"],
+    ["--drop", "--row-id 와만. 표에서 빠진 줄을 치운다. PR 을 머지 없이 닫은 뒤에"],
+    ...COMMON,
+  ],
+  exit: EXIT,
+}
+
+export const IGNORE: HelpDoc = {
+  command: "orch board ignore",
+  purpose: "다른 세션 PR 연결이 그 PR 을 그 항목에 붙이지 않게 하고 알림과 사건 목록에서 뺀다. 보드는 쓰지 않는다.",
+  args: "<항목> <PR> [옵션]",
+  options: COMMON,
+  exit: EXIT,
+}
+
+export const CHECK: HelpDoc = {
+  command: "orch board check",
+  purpose:
+    "PR 배포(배포 설정이 없으면 머지) 뒤 루프가 셸 없이 명령을 돌려, 종료 코드 0 이고 stdout 에 기대 글이 있으면 그 단계를 끝낸다. 실패하면 30분 동안 다시 돈다. 허용하는 명령은 worker.readonly_tools 와 gh 조회다.",
+  args: '<항목> <번호> --command "<명령>" --expect "<기대 출력>" --pr <N> | --clear [옵션]',
+  options: [["--command", "루프가 돌릴 명령"], ["--expect", "stdout 에 있어야 하는 글"], ["--pr", "기다릴 PR 번호"], ["--clear", "붙인 확인을 뗀다"], ...COMMON],
+  exit: EXIT,
+}
+
+export const GET: HelpDoc = {
+  command: "orch board get",
+  purpose: `칸 하나의 값만 낸다. \`b=$(orch board get <항목> branch)\` 로 담는다. 칸: ${GET_FIELDS.filter((field) => field !== "step").join(" ")}, step <번호>. 값이 없으면 stdout 이 비고 종료 코드 4 다(set -e 셸은 \`|| true\`).`,
+  args: "<항목> <칸>|step <번호> [--json] [옵션]",
+  options: [["--json", "{id, field, value} 로. 빈 값은 null"], ...COMMON],
+  exit: "0 성공, 1 거절, 2 사용법 오류, 4 값 없음",
+}
+
+export const LIST: HelpDoc = {
+  command: "orch board list",
+  purpose: "항목마다 `BOARD <항목> <상태> <끝낸>/<전체> <제목>` 을 낸다. 없으면 BOARD-NONE.",
+  args: "[--status 상태[,상태]] [--json] [옵션]",
+  options: [["--status", "decide, doing, wait, done. 여럿은 쉼표"], ["--json", "JSON 배열"], ...COMMON],
+  exit: EXIT,
+}
+
+const APPROVAL_ADD_OPTIONS: [string, string][] = [
+  ["--title, --kind", "필수"],
+  ["--preview", "command 외 필수. post 는 content-preview 가 만든 HTML"],
+  ["--item, --step", "step 종류 필수"],
+  ["--target, --change, --rollback", "real 종류 필수"],
+  ["--command", "command 종류 필수"],
+  ["--then, --link", "승인 뒤 할 일, https 링크(여러 번)"],
+  ["--keep-open", "열린 대기를 그대로 둔다"],
+  ["--replace, --replace-kind", "제목이나 미리보기가, 종류가 다른 열린 대기를 바꾼다"],
+  ["--run", "Run(기본 지금 Run)"],
+  ["--repo", "대상 저장소(기본 작업 폴더)"],
+  ["--full", "approval list 의 끝난 기록 표시. add 에는 영향 없다"],
+  NOT_MAIN,
+]
+export const APPROVAL_ADD: HelpDoc = {
+  command: "orch board approval add",
+  purpose:
+    "사용자 승인 대기를 올린다. 외부에 보이는 글, 새 단계, real 작업, 직접 실행할 명령이 대상이다. 같은 일은 같은 id 를 쓴다. worker 는 올리지 못한다. 출력: APPROVAL-ADD <id> <kind> <version> [replaced|kept].",
+  args: "<id> --title 제목 --kind post|spec|step|real|command [옵션]",
+  options: APPROVAL_ADD_OPTIONS,
+  exit: EXIT,
+}
+
+export const APPROVAL_LIST: HelpDoc = {
+  command: "orch board approval list",
+  purpose: "열린 승인 대기를 낸다. 끝난 기록은 --full.",
+  args: "[--full] [옵션]",
+  options: [
+    ["--full", "끝난 기록과 거절 이력까지"],
+    ["--repo", "대상 저장소(기본 작업 폴더)"],
+  ],
+  exit: EXIT,
+}
+
+export const APPROVAL_CANCEL: HelpDoc = {
+  command: "orch board approval cancel",
+  purpose: "열린 승인 대기를 거둔다. 채팅에서 승인받았으면 --reason chat 을 준다.",
+  args: "<id> [--reason 이유] [옵션]",
+  options: [["--reason", "거두는 이유"], ["--repo", "대상 저장소(기본 작업 폴더)"], NOT_MAIN],
+  exit: EXIT,
+}
+
+export const APPROVAL_CHECK: HelpDoc = {
+  command: "orch board approval check",
+  purpose: "신호를 받은 뒤 실행 직전에 승인, 미리보기, 버전을 확인한다. APPROVAL-OK 는 승인을 한 번 쓴다. APPROVAL-REJECT 면 실행하지 않는다.",
+  args: "<id> [--version 버전] [--peek] [옵션]",
+  options: [["--version", "받은 신호의 버전"], ["--peek", "판정만 하고 승인을 쓰지 않는다"], ["--repo", "대상 저장소(기본 작업 폴더)"], NOT_MAIN],
+  exit: "0 APPROVAL-OK, 1 거절이나 조회 실패, 2 사용법 오류",
+}
+
+export const APPROVAL_DECLINE: HelpDoc = {
+  command: "orch board approval decline-check",
+  purpose:
+    "사용자가 게시를 거절한 카드를 마무리한다. 먼저 --finish 없이 부르면 JSON 의 connection(항목, 단계)을 보고, 그 값으로 --finish 를 다시 부른다. 그 게시만 남은 요청은 --close-item. 단계 연결이 없으면 --step-text 를 빼고 --close-item 과 --item-fingerprint. JSON 칸: id version item step title then links handled connection. 항목을 못 찾으면 connection 은 null, 단계가 하나로 안 정해지면 stepText, stepDone 이 null.",
+  args: "<id> --version 버전 --message-id ID [--finish [--step-text 단계] [--close-item] [--item-fingerprint 지문]] [옵션]",
+  options: [
+    ["--version", "받은 신호의 버전"],
+    ["--message-id", "거절 메시지 봉투 ID"],
+    ["--finish", "게시 대기를 마무리한다"],
+    ["--step-text", "끝낼 단계 원문(connection.stepText)"],
+    ["--close-item", "항목까지 닫는다"],
+    ["--item-fingerprint", "connection.itemFingerprint"],
+    ["--repo", "대상 저장소(기본 작업 폴더)"],
+  ],
+  exit: "0 성공(JSON 한 줄), 1 거절이나 저장 실패, 2 인자나 옵션 조합 오류",
+}
+
+export const CLAIM: HelpDoc = {
+  command: "orch board claim",
+  purpose: "항목의 GitHub 이슈를 이 맥이 맡는다고 댓글로 알린다. 다른 쪽이 맡았으면 CLAIM-REFUSED.",
+  args: "<항목> [--check] [옵션]",
+  options: [["--check", "댓글 없이 판정만 해 보드 표시를 맞춘다"], ["--repo", "대상 저장소"], BOARD, NOT_MAIN],
+  exit: EXIT,
+}
+
+export const UNCLAIM: HelpDoc = {
+  command: "orch board unclaim",
+  purpose: "이 맥이 맡은 이슈를 놓는다(댓글을 달고 담당자에서 뺀다). 넘기는 중이면 놓지 않는다.",
+  args: "<항목> [옵션]",
+  options: [["--repo", "대상 저장소"], BOARD, NOT_MAIN],
+  exit: EXIT,
+}
+
+export const ISSUE: HelpDoc = {
+  command: "orch board issue",
+  purpose:
+    "기능 항목의 GitHub 이슈를 만들고 맡거나, 이미 연결했으면 Project 추가를 다시 시도한다. done 이나 decide 항목에는 새로 만들지 않는다. 기능 폴더가 없으면 `orch board set <항목> --feature <폴더>` 로 채운다.",
+  args: "<항목> [--attach 번호|주소] [옵션]",
+  options: [["--attach", "이미 있는 이슈를 붙인다"], ["--repo", "대상 저장소"], NOT_MAIN],
+  exit: "0 성공, 1 거절, 건너뜀, GitHub 나 보드 오류, 2 사용법 오류",
+}
+
+export const HANDOFF: HelpDoc = {
+  command: "orch board handoff",
+  purpose:
+    "이 맥이 맡은 기능을 등록한 상대 인스턴스로 넘기거나 인계를 처리한다. 넘기려면 이슈를 맡았고 worker 가 없고 워크트리가 깨끗하며 브랜치를 push 해야 한다. 흔한 순서는 --on, 받은 요청은 --sync 다.",
+  args: "<항목> --on 환경 --summary 글 | <항목> --on 환경 --prepare | <항목> --prepare --cancel | --sync [--relay-only] --run Run | <항목> --return [--run Run] | --pull 번호 [옵션]",
+  options: [
+    ["--on", "넘길 상대 환경"],
+    ["--summary", "받는 쪽에 전할 본문"],
+    ["--sync", "Run 받은편지함의 인계 요청, 회신, 질문 전달을 처리한다"],
+    ["--relay-only", "--sync 와만. 질문 전달만(GitHub 접속 없음)"],
+    ["--prepare", "넘기기 전 준비 표시. 루프가 되살리지 않는다. 뒤에 --summary 로 이어 보낸다"],
+    ["--cancel", "준비 표시를 지운다"],
+    ["--return", "받은 기능을 wip 커밋과 push 로 원래 맥에 되돌린다"],
+    ["--pull", "원격에 넘긴 기능을 가져오라고 요청한다(인계 번호)"],
+    ["--run", "코디네이터 Run"],
+    ["--repo", "대상 저장소"],
+    BOARD,
+    NOT_MAIN,
+  ],
+  exit: "0 성공(--sync 는 기다리는 일이 있어도 0), 1 보내지 못했거나 거절, 2 사용법 오류",
+}
+
+export const SYNC: HelpDoc = {
+  command: "orch board sync",
+  purpose: "PR 상태를 읽어 보드의 단계와 항목 상태를 한 번 맞춘다. 상주 루프가 틱마다 부르므로 손으로 부를 일은 드물다.",
+  args: "[--dry-run] [옵션]",
+  options: [["--dry-run", "바뀔 것만 낸다"], ["--repo", "대상 저장소"], BOARD, FULL, NOT_MAIN],
+  exit: "0 반영했다(건너뛴 항목이 있어도), 1 보드를 읽지 못했거나 명령 실패, 2 사용법 오류",
+}
+
+export const RELEASE: HelpDoc = {
+  command: "orch board release",
+  purpose: "릴리스에 든 PR 의 보드 항목에서 [release] 단계를 끝낸다. 릴리스를 머지한 뒤 저장소 절차가 부른다.",
+  args: "(--release PR | --pr N [--pr N ...]) [--dry-run] [옵션]",
+  options: [
+    ["--release", "릴리스 PR. 그 머지 커밋에 든 항목의 PR 을 찾는다"],
+    ["--pr", "릴리스에 든 PR 번호(여러 번)"],
+    ["--dry-run", "바뀔 것만 낸다"],
+    ["--repo", "대상 저장소(기본 작업 폴더)"],
+    BOARD,
+    FULL,
+    NOT_MAIN,
+  ],
+  exit: "0 반영했거나 대상 없음, 1 보드나 gh 실패, 2 사용법이나 설정 오류",
+}
+
+export const FOLLOW: HelpDoc = {
+  command: "orch board follow",
+  purpose: "다른 세션이나 사람이 머지한 PR 을 기능 폴더로 찾아 보드 항목에 붙인다. 루프가 부른다. 못 붙이면 BOARD-LINK-HOLD 를 낸다.",
+  args: "[--dry-run] [--since 커밋] [옵션]",
+  options: [["--dry-run", "판정 줄만 내고 쓰지 않는다"], ["--since", "지난 머지를 이 커밋부터 다시 본다"], ["--run", "Run"], ["--repo", "대상 저장소"], BOARD, NOT_MAIN],
+  exit: "0 성공(fetch 나 gh 실패는 BOARD-FOLLOW-SKIP), 1 보드나 기록 실패, 2 사용법 오류",
+}
+
+export const EVENTS: HelpDoc = {
+  command: "orch board events",
+  purpose: "보드에 아직 반영 안 된 머지, worker 보고, 배포 사건과 고칠 명령을 낸다. 읽기만 한다.",
+  args: "[--json] [옵션]",
+  options: [["--json", "JSON 으로"], ["--repo", "대상 저장소"], BOARD, ["--run", "worker 보고를 읽을 Run(기본 지금 Run)"]],
+  exit: "0 성공, 1 읽기 실패, 2 사용법 오류",
+}
+
+export const AUTO_CHECK: HelpDoc = {
+  command: "orch board auto-check",
+  purpose: "[auto] 단계의 worker 를 띄우기 직전에 설정, 첫 미완료 표시, worker 와 열린 PR, 띄운 기록, 근거를 확인한다. AUTO-OK 면 안내한 board 프론트매터로 띄운다.",
+  args: "<항목> [옵션]",
+  options: [["--repo", "대상 저장소"], ["--run", "Run"], BOARD],
+  exit: "0 AUTO-OK, 1 AUTO-REJECT 나 읽기 실패, 2 사용법이나 설정 오류",
+}
+
+export const BOARD_HELP: Record<string, HelpDoc> = {
+  "board set": SET,
+  "board step": STEP,
+  "board add-step": ADD_STEP,
+  "board show": SHOW,
+  "board del": DEL,
+  "board clear-done": CLEAR_DONE,
+  "board undo": UNDO,
+  "board worker-dismiss": WORKER_DISMISS,
+  "board pr-row": PR_ROW,
+  "board ignore": IGNORE,
+  "board check": CHECK,
+  "board get": GET,
+  "board list": LIST,
+  "board approval add": APPROVAL_ADD,
+  "board approval list": APPROVAL_LIST,
+  "board approval cancel": APPROVAL_CANCEL,
+  "board approval check": APPROVAL_CHECK,
+  "board approval decline-check": APPROVAL_DECLINE,
+  "board claim": CLAIM,
+  "board unclaim": UNCLAIM,
+  "board issue": ISSUE,
+  "board handoff": HANDOFF,
+  "board sync": SYNC,
+  "board release": RELEASE,
+  "board follow": FOLLOW,
+  "board events": EVENTS,
+  "board auto-check": AUTO_CHECK,
+}
+
+// board-edit.ts 가 받는 동작
+export const EDIT_VERBS = ["set", "step", "add-step", "show", "get", "list", "del", "clear-done", "undo", "worker-dismiss", "pr-row", "ignore", "check"]
+
+// 동작을 고르면 그 도움말, 아니면 그 동작들의 사용법 줄 목록
+export function boardHelp(verb: string | undefined, verbs: string[]): string {
+  const doc = verb ? BOARD_HELP[`board ${verb}`] : undefined
+  if (doc) return renderHelp(doc)
+  return verbs.map((name) => usageLine(BOARD_HELP[`board ${name}`])).join("\n")
+}
+
+// 사용법 오류에 붙일 줄. 동작을 모르면 빈 문자열이다
+export function boardUsage(verb: string | undefined): string {
+  const doc = verb ? BOARD_HELP[`board ${verb}`] : undefined
+  return doc ? `${doc.command} ${doc.args}` : ""
+}
+
+// 승인 거절 이유별 할 일
+export const APPROVAL_REJECT_NEXT: Record<string, (id: string) => string> = {
+  "기록 없음": (id) => `id 를 확인하고 없으면 orch board approval add ${id} 로 올린다`,
+  "아직 누르지 않음": () => "사용자가 누른 신호를 기다린다. 실행하지 않는다",
+  "이미 사용함": () => "이미 실행했는지 확인한다. 다시 해야 하면 새로 올린다",
+  "고쳐 달라": (id) => `요청대로 고쳐 같은 id(${id})로 --replace 해 다시 올린다`,
+  "보내지 않음": (id) => `게시하지 않는다. 마무리는 orch board approval decline-check ${id} --help`,
+  취소됨: () => "실행하지 않는다. 아직 필요하면 새로 올린다",
+  "미리보기가 바뀜": (id) => `미리보기를 확인하고 orch board approval add ${id} --replace 로 다시 올린다`,
+  "버전이 다름": () => "신호의 버전을 확인하고 새 버전의 승인을 기다린다",
+  "worker 가 보냄": () => "실행하지 않고 사용자에게 다시 확인받는다",
+  "신호를 읽지 못함": () => "잠시 뒤 다시 확인한다. 계속 실패하면 실행하지 않고 사용자에게 알린다",
+}
+
+export const unmatchedNext = (id: string, pr: string): string =>
+  `이 머지로 끝날 단계가 있으면 orch board step ${id} <번호> text "<줄 전체>" --on "${pr} merge", 없으면 orch board add-step ${id} "<PR 이 한 일>" --on "${pr} merge". stages 가 있는 항목은 --on 없이 남은 단계를 확인해 done 으로 끝낸다`
+
+export const idleNext = (id: string, step: string): string => {
+  const number = /^(\d+)[.)]/.exec(step)?.[1] ?? "<번호>"
+  return `worker 를 띄운다. 이미 PR 이 있으면 상태를 본다. 사건 단계가 아니고 사람 몫이면 orch board step ${id} ${number} ask 나 wait "<조건>"`
+}
+
+export const DISMISS_NEXT = "orch board show <항목> --json 으로 줄과 단계를 보고, 끝낼 일이면 단계나 항목을 먼저 고친다"
+export const UNDO_NEXT = "orch board show <항목> 로 지금 줄을 확인하고 orch board step, set 으로 직접 고친다"
+export const CLAIM_NEXT = "다른 쪽이 맡았으면 그쪽이 놓을 때까지 손대지 않는다. 조회 실패면 orch board claim <항목> --check 로 다시 본다"
