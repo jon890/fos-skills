@@ -25,7 +25,7 @@ metadata:
 | --- | --- | --- | --- |
 | 1 | 리뷰 수집 | PR 번호와 대상 하위 프로젝트가 정해졌고 소스별 리뷰를 모았다 | |
 | 2 | 작업 트리 정렬 | 현재 브랜치가 PR head 브랜치이고 base 와 conflict 가 없다 | conflict 일 때만 [`conflict-resolution.md`](references/conflict-resolution.md) |
-| 3 | 분류 | 모든 지적에 등급이 붙었고 처리 범위를 사용자가 확정했다 | [`severity.md`](references/severity.md) |
+| 3 | 분류 | 모든 지적에 등급이 붙었고, 물을 지적이 있으면 사용자가 답했다 | [`severity.md`](references/severity.md) |
 | 4 | 수정 | 처리하기로 한 지적이 반영되고 지적마다 커밋이 나뉘어 남았다 | |
 | 5 | 검증 | 그 저장소의 검증 명령이 통과했고 `adr-docs.ts check` 종료 코드가 0 이다 | |
 | 6 | 커밋과 push | 지적과 커밋 해시의 대응 표가 있고 PR head 브랜치에 push 됐고 conflict 가 없다 | |
@@ -95,12 +95,13 @@ gh pr view "$PR" --json baseRefName,mergeable,mergeStateStatus
 등급 표기가 없어도 수정을 요구하는 댓글은 지적으로 센다. formal review, 인라인 댓글, 일반 코멘트를 모두 본다.
 여러 지적이 같은 원인을 가리키면 하나씩 고치기 전에 그 설계를 함께 본다.
 
-분류 결과를 사용자에게 먼저 보여 준다.
+분류 결과를 사용자에게 보여 주고 바로 수정으로 넘어간다. 모든 지적을 반영하는 것이 기본이라 처리 범위를 따로 묻지 않는다(사용자 결정 2026-12-22).
+지적의 뜻이 모호하거나 반영하지 않고 닫으려는 지적이 있을 때만, 그 지적을 모아 묻고 답을 받은 뒤 수정한다.
 
 ```
 ## 리뷰 분석 결과: PR #<N>
 
-🔴 P1 / 🟠 P2 필수 (<건수>)
+🔴 P0, P1 / 🟠 P2 필수 (<건수>)
   1. <파일>: <요약> [소범위 | 대범위]
 🟡 P3 권장 (<건수>)
   1. <파일>: <요약> [소범위 | 대범위]
@@ -211,7 +212,7 @@ node "$SKILL_DIR/scripts/review_threads.ts" reply-batch --repo "$OWNER/$REPO" --
 ## 8. 마무리
 
 수정한 스레드와 근거를 회신한 스레드는 회신 단계의 `--resolve` 로만 닫는다. 아래 `resolve` 는 수정 커밋이 올라갔는지 확인하지 않는다.
-회신 없이 중복처럼 코드 변경 없이 처리한 스레드만 `resolve` 로 닫는다.
+중복 지적과 이미 반영돼 있던 지적만 회신 없이 `resolve` 로 닫는다. 기준은 `finish.md` 가 정한다.
 
 ```bash
 IDS=""     # 닫을 THREAD_ID 를 공백이나 줄로 이은 값
