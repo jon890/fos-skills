@@ -7,8 +7,8 @@
 
 | 대상 | 등급 | 처리 | 이유 |
 | --- | --- | --- | --- |
-| 스왑 | 해당 없음 | 직접 지우지 않는다 | 상주 메모리를 줄이면 줄고, 재부팅하면 스왑 파일이 비워진다. 오래 켜 둔 머신이면 재부팅을 마지막 단계로 권한다 |
-| `/private/var/folders` 임시 파일 | 해당 없음 | 재부팅 때 정리된다 | 직접 지우지 않는다 |
+| 스왑 | 해당 없음 | 직접 지우지 않는다 | 오래 켜 둔 머신이면 재부팅을 마지막 단계로 권한다 |
+| `/private/var/folders` 임시 파일 | 해당 없음 | 직접 지우지 않는다 | 재부팅 때 정리된다 |
 | 보안 에이전트(Broadcom 시스템 확장 등) | 유지 | 건드리지 않는다 | CPU 를 써도 보안 정책이 소유한다 |
 
 `sudo` 가 없을 수 있다. `sudo -n true` 로 먼저 보고, 없으면 시스템 영역 정리는 사용자 몫으로 넘긴다.
@@ -28,7 +28,7 @@
 | --- | --- | --- |
 | 실행 중인 앱의 캐시(IntelliJ, Chrome, 브라우저 앱) | 유지 | 인덱스가 깨지거나 앱이 비정상 동작한다. 앱을 닫은 뒤에만 지운다 |
 | 설치본이 없는 이전 버전 디렉터리(`JetBrains/DataGrip2025.3` 등) | 안전 | 실행 중인 앱이 쓰지 않는다 |
-| `*.ShipIt`, `*-updater` | 대기 표시가 없을 때만 안전, 있으면 유지 | 업데이트 설치 파일 캐시다. `survey_system.ts` 의 「업데이트 캐시」 절이 디렉터리마다 크기와 대기 표시(`pending`, `update.zip`, `update-info.json`)를 보인다. 표시가 있으면 아직 설치하지 않은 업데이트라 지우면 그 업데이트가 사라진다. 앱이 업데이트를 설치한 뒤에 지운다 |
+| `*.ShipIt`, `*-updater` | 대기 표시가 없을 때만 안전, 있으면 유지 | 「업데이트 캐시」 절에 대기 표시(`pending`, `update.zip`, `update-info.json`)가 있으면 아직 설치하지 않은 업데이트라 지우면 그 업데이트가 사라진다. 앱이 업데이트를 설치한 뒤에 지운다 |
 | `~/Library/Application Support/Claude/vm_bundles` | 확인 필요 | Claude 데스크톱 Cowork VM 이미지다. 앱 본체가 꺼져 있을 때만 지운다. `chrome-native-host` 와 `crashpad_handler` 만 떠 있으면 본체는 꺼진 것이다. 다시 쓰면 앱이 받는다 |
 | `~/.codex/.tmp/marketplaces/.staging/marketplace-upgrade-*` | 하루 지난 것은 안전 | codex 플러그인 업그레이드 임시 사본이다. `~/.codex/.tmp` 전체를 임시 파일로 보지 않는다 |
 
@@ -44,7 +44,7 @@
 | mise 가 지울 수 있다고 본 버전 | 확인 필요 | 사용자가 고른 도구만. 절에서 `실행중` 표시가 붙은 버전은 남긴다 | `mise prune` 은 사용자가 고르지 않은 도구까지 지우므로 돌리지 않는다. 실행 중인 프로세스가 쓰는 버전을 지우면 그 프로세스가 깨진다 |
 | 오래된 `~/.cache` 하위 디렉터리 | 확인 필요 | 절의 「프로세스 없음」 이고 마지막 수정이 사용자가 정한 기준보다 오래됐을 때만 | 프로세스 확인은 명령줄에 그 경로가 있는지만 보므로 열린 파일은 못 잡는다 |
 
-변수가 비면 `${VAR:?}` 형식은 셸이 오류로 멈춰 `rm -rf /` 가 되지 않는다. Claude Code 의 삭제 안전 검사도 이 형식은 막지 않는다.
+`rm -rf` 의 변수는 `${VAR:?}` 형식으로 쓴다. 변수가 비면 셸이 오류로 멈춘다.
 
 ```bash
 rm -rf "${RELEASE:?}"
@@ -59,12 +59,9 @@ rm -rf "${DIR:?}"
 | --- | --- | --- |
 | `~/.Trash` | 확인 필요 | 승인 질문에 「로컬 스냅샷과 휴지통」 절의 크기와 맨 위 항목 수를 적고, 승인 뒤 조사 때 남긴 목록의 항목만 `delete_trash.ts` 로 지운다(아래 명령). 되돌릴 수 없고 사용자가 안의 내용을 모를 수 있다. 절이 orch 사본 폴더(`orch-cleanup-*`, `orch-feedback`, `orch-study-*`)를 보이면 폴더마다 크기와 마지막 수정 시각을 함께 적고, 지우면 정리한 지시서와 개선 후보 원본을 되살릴 수 없다고 알린다 |
 
-`$TRASH` 는 `survey_system.ts --trash-json-out "$TRASH"` 가 쓴 목록 파일이다. 사용자가 승인한 것은 조사 때 본 항목이라, 승인 뒤에 휴지통에 들어온 항목은 지우지 않는다(`find ~/.Trash ... -exec rm` 으로 통째로 비우면 조사 14개, 지울 때 17개처럼 본 적 없는 항목까지 지운다).
-`delete_trash.ts` 는 지우기 직전에 항목마다 기준 폴더가 이 맥의 `~/.Trash` 바로 아래인지, 항목이 아직 있는지, 수정 시각이 조사 때와 같은지 다시 확인하고 하나라도 다르면 남긴다. 목록에 없어 건드리지 않은 항목은 개수를 보인다.
-기본은 dry-run 이고 `--apply` 일 때만 지운다. 실패가 있으면 종료 코드가 1 이다.
+`$TRASH` 는 `survey_system.ts --trash-json-out "$TRASH"` 가 쓴 목록 파일이다. `find ~/.Trash ... -exec rm` 으로 통째로 비우지 않는다. 승인 뒤에 들어온, 사용자가 본 적 없는 항목까지 지운다.
 
 ```bash
-node "$SKILL_DIR/scripts/survey_system.ts" --trash-json-out "$TRASH"
 node "$SKILL_DIR/scripts/delete_trash.ts" "$TRASH"             # dry-run
 node "$SKILL_DIR/scripts/delete_trash.ts" "$TRASH" --apply
 ```
@@ -89,10 +86,7 @@ node "$SKILL_DIR/scripts/delete_trash.ts" "$TRASH" --apply
 
 ## Node 컴파일 캐시
 
-fos-skills 의 테스트 실행기(`scripts/run-tests.ts`)가 `NODE_COMPILE_CACHE` 로 켜는 Node 컴파일 캐시다.
-Node 는 항목 이름을 파일의 절대 경로로 만들고 항목을 지우지 않는다. 그래서 머신에 한 폴더를 두면 워크트리 경로와 테스트 임시 폴더마다 항목이 쌓였다(2026-12-13 실측: 한 폴더에 5.7GB, 파일 73만 개).
-지금 실행기는 checkout 마다 `<checkout>/node_modules/.cache/node-compile-cache` 에 두고, 항목 수가 상한을 넘으면 실행을 시작할 때 비운다.
-`survey_system.ts` 의 도구 캐시 절은 옛 자리의 크기를 보인다.
+fos-skills 의 테스트 실행기(`scripts/run-tests.ts`)가 켜는 Node 컴파일 캐시다. 지금 실행기는 checkout 마다 따로 두고, `survey_system.ts` 의 도구 캐시 절은 더는 쓰지 않는 옛 자리의 크기를 보인다.
 
 | 대상 | 등급 | 이유 |
 | --- | --- | --- |
@@ -129,43 +123,35 @@ rm -rf "${DIR:?}"
 
 ## Docker
 
-런타임이 하나가 아닐 수 있다. 런타임마다 다른 값(소켓, context, VM 디스크 파일, 켜는 명령, 회수 방법)은 `references/runtimes.md` 의 표가 소유한다. 이 절은 런타임과 무관한 정리 절차만 적는다.
-`$RUNTIME` 은 승인한 런타임의 id 이고 `survey_docker.ts` 출력의 `## 런타임 ...` 에 보인다. 삭제 명령은 스크립트가 그 런타임의 context 를 지정해 보내므로 사용자의 현재 context 는 바뀌지 않는다.
-이 맥 밖의 엔진(ssh·tcp)은 정리하지 않는다. `delete_volumes.ts` 와 `docker_cleanup.ts` 는 그런 엔드포인트면 dry-run 도 --apply 도 종료 코드 5 로 거부한다.
+런타임마다 다른 값과 디스크 회수 방법은 `references/runtimes.md` 가 정한다. `$RUNTIME` 은 승인한 런타임의 id 이고 `survey_docker.ts` 출력의 `## 런타임 ...` 에 보인다.
+이 맥 밖의 엔진(ssh, tcp)은 정리하지 않는다. `delete_volumes.ts` 와 `docker_cleanup.ts` 도 종료 코드 5 로 거부한다.
+둘 다 dry-run 으로 먼저 보인 뒤 승인한 것만 `--apply` 로 지운다. 지운 뒤에는 SKILL.md 5단계대로 VM 디스크를 회수해야 호스트 디스크가 늘어난다.
 
-- **prune 해도 호스트 디스크는 바로 늘지 않을 수 있다.** VM 디스크 파일이 그대로면 `scripts/runtime_reclaim.ts` 로 회수해야 반영된다. 런타임마다 회수 방법이 다르고, 어떤 런타임은 디스크 파일을 스스로 줄이므로 `runtime_reclaim.ts` 는 전후 크기만 보고한다(`references/runtimes.md`).
-  **volume 을 지운 직후 이어서 돌리면 회수가 덜 될 수 있다.** 재시도와 시간 상한, 종료 코드는 `runtimes.md` 의 `fstrim` 절이 소유한다.
+### 익명 volume
 
-```bash
-node "$SKILL_DIR/scripts/runtime_reclaim.ts" "$RUNTIMES" --runtime "$RUNTIME"
-```
-- **익명 volume(이름이 64자리 hex)은 대개 컨테이너를 지울 때 남은 테스트 DB 데이터다.** `scripts/docker_volumes.ts` 가 dangling 인 것을 골라 생성 시각과 크기를 붙이고, 후보 합계를 낸다.
-  **`docker volume prune` 을 쓰지 않는다.** 정리 도중 다른 세션이 시작한 테스트의 volume 까지 지울 수 있다.
-  기본 등급은 확인 필요다. `--peek all` 로 후보의 최상위 항목을 열어 내용 종류를 붙이고 등급을 정한다. `postgres`(`PG_VERSION`)와 `mysql`(`ibdata1`, `#innodb_redo`, `mysql`, `auto.cnf`) 같은 테스트 DB 데이터는 안전에 가깝다.
-  `other` 는 에이전트 홈(`SOUL.md`, `auth.json`)이나 SQLite 파일(`gersang.db`)일 수 있어 테스트 DB 와 따로 묻는다.
-  조사 때 열어 본 volume 만 `delete_volumes.ts` 로 지운다. 이름마다 `docker volume rm` 을 따로 부르고, 열지 않은 volume 과 최근 volume 은 건드리지 않는다. 기본 `--kind` 는 `postgres`, `mysql` 이고 `other` 는 승인 뒤 `--kind other` 로만 지운다.
-  스크립트는 기준 시간(기본 24시간) 안에 생긴 volume 을 후보에서 빼 "최근" 으로 따로 보이고, ryuk 가 떠 있으면 경고한다. 경고가 나면 다른 세션이 테스트 중이니 지우기 전에 사용자에게 알린다.
-  `survey_docker.ts` 가 런타임마다 `volumes-<런타임 id 조각>-<해시>.json` 을 쓰고 `volume 조사 파일:` 경로로 알린다. `delete_volumes.ts` 는 그 파일에 적힌 context 의 엔진에만 지우므로, 조사한 런타임과 지우는 런타임이 어긋나지 않는다.
+이름이 64자리 hex 인 익명 volume 은 대개 컨테이너를 지울 때 남은 테스트 DB 데이터다. 기본 등급은 확인 필요다.
 
-`$VOLUMES` 는 승인한 런타임의 `volume 조사 파일:` 경로다.
+- **`docker volume prune` 을 쓰지 않는다.** 정리 도중 다른 세션이 시작한 테스트의 volume 까지 지울 수 있다.
+- `postgres`, `mysql` 로 분류된 테스트 DB 데이터는 안전에 가깝다. `other` 는 에이전트 홈(`SOUL.md`, `auth.json`)이나 SQLite 파일일 수 있어 테스트 DB 와 따로 묻고, 승인 뒤 `--kind other` 로만 지운다.
+- 조사 때 열어 본 volume 만 지운다. 열지 않은 volume 과 최근 24시간 안에 생긴 volume 은 스크립트가 남긴다.
+- ryuk 경고가 나면 다른 세션이 테스트 중이다. 사용자에게 알리고, 테스트가 끝난 뒤 다시 조사한다. 그동안 `--apply` 는 종료 코드 3 으로 거부된다.
+
+`$VOLUMES` 는 `survey_docker.ts` 가 그 런타임에 낸 `volume 조사 파일:` 경로다.
 
 ```bash
-node "$SKILL_DIR/scripts/survey_docker.ts" "$RUNTIMES" --out-dir "$DOCKER_DIR"
 node "$SKILL_DIR/scripts/delete_volumes.ts" "$VOLUMES"                    # dry-run
 node "$SKILL_DIR/scripts/delete_volumes.ts" "$VOLUMES" --apply            # 테스트 DB
 node "$SKILL_DIR/scripts/delete_volumes.ts" "$VOLUMES" --apply --kind other   # 따로 승인받은 other
 ```
-- 이미지는 `scripts/docker_images.ts` 가 사용 중, 미사용, 최근 생성으로 나눈다(`survey_docker.ts` 가 런타임마다 돌린다).
-- `survey_docker.ts` 는 런타임마다 이미지 조사 결과도 `images-<런타임 id 조각>-<해시>.json` 에 쓰고 `이미지 조사 파일:` 경로로 알린다.
-  승인받은 분류(대개 `미사용`)를 통째로 지울 때는 이 파일과 분류를 `docker_cleanup.ts rmi` 에 넘긴다. 두 분류를 함께 승인받았으면 `--class` 를 거듭 준다. 사용자에게 보인 목록과 지우는 목록이 한 번의 조사에서 나온다. 출력의 `rmi=` 값을 옮겨 적지 않는다.
-  파일의 context 가 `--runtime` 의 context 와 다르면 입력 오류로 거부한다. `사용 중` 분류는 받지 않는다.
-- 분류 가운데 일부만 승인받았으면 그 이미지 줄 끝의 `rmi=` 값을 REF 로 넘긴다. `docker rmi` 는 이미지마다 따로 불린다. 옵션은 위치 인자 앞에 둔다. 값을 고르는 규칙은 `docker_images.ts` 머리 주석이 소유한다.
-- 둘 다 dry-run 으로 먼저 보인 뒤 승인한 것만 `--apply` 로 지운다.
+
+### 이미지와 빌드 캐시
+
 - 오래됐거나 같은 이미지의 이전 버전, `<none>` 태그는 안전에 가깝다. 최근 하루 안에 만든 로컬 테스트 이미지는 확인 필요다.
-- 승인 질문에 이미지 확보량을 적을 때는 "최대" 로 적고 약속하지 않는다. 지우는 이미지가 남는 이미지와 레이어를 공유하면 실제 확보량이 훨씬 작다. 같은 이미지에 태그가 둘이면 dry-run 합계는 이미지 id 로 한 번만 센다. 호스트 디스크의 실제 확보는 `runtime_reclaim.ts` 뒤에 잰다.
+- 승인 질문에 이미지 확보량을 적을 때는 "최대" 로 적고 약속하지 않는다. 남는 이미지와 레이어를 공유하면 실제 확보량이 훨씬 작다.
+- 분류(대개 `미사용`)를 통째로 승인받았으면 이미지 조사 파일과 분류를 넘긴다. 조사 출력의 `rmi=` 값을 옮겨 적지 않는다. 분류 가운데 일부만 승인받았을 때만 그 이미지의 `rmi=` 값을 `$REF` 로 넘긴다.
 - 확인용으로 받은 이미지(`alpine` 등)는 끝나고 지운다.
 
-`$IMAGES` 는 승인한 런타임의 `이미지 조사 파일:` 경로이고, `$REF` 는 일부만 지울 때 그 이미지의 `rmi=` 값이다.
+`$IMAGES` 는 `survey_docker.ts` 가 그 런타임에 낸 `이미지 조사 파일:` 경로다. 옵션은 위치 인자 앞에 둔다.
 
 ```bash
 node "$SKILL_DIR/scripts/docker_cleanup.ts" --runtime "$RUNTIME" --images-json "$IMAGES" --class 미사용 "$RUNTIMES" rmi            # dry-run
@@ -175,15 +161,12 @@ node "$SKILL_DIR/scripts/docker_cleanup.ts" --runtime "$RUNTIME" --apply "$RUNTI
 node "$SKILL_DIR/scripts/docker_cleanup.ts" --runtime "$RUNTIME" --apply "$RUNTIMES" builder-prune
 ```
 
-- `builder-prune` 은 빌드 캐시가 크면 오래 걸린다(38.7GB 에서 300초를 넘긴 실측이 있다). 시간 제한에 걸리면 스크립트가 `docker system df` 로 남은 빌드 캐시를 다시 읽어, 0B 면 성공으로 보인다. 시간 제한 값은 스크립트 머리 주석이 소유한다.
+`builder-prune` 은 빌드 캐시가 크면 5분을 넘기므로 백그라운드로 돌린다.
 
 ## Gradle
 
 `survey_gradle.ts` 가 "삭제 후보" 로 낸 버전만 `~/.gradle/wrapper/dists`, `~/.gradle/caches`, `~/.gradle/daemon` 에서 지운다. 안전 등급이다.
-사용처도 데몬도 없는 버전이므로 지워도 wrapper 가 필요할 때 다시 받는다.
-버전 이름을 읽지 못한 `dists` 폴더는 후보에 올리지 않는다.
-스크립트가 후보 경로를 한 줄에 하나씩 보이고 끝에 「승인 뒤 돌릴 명령」 으로 `rm -rf` 한 줄을 낸다. 사용자가 승인한 뒤 그 줄을 그대로 돌린다.
-glob 반복문으로 바꿔 쓰지 않는다. 사용자가 승인한 목록과 실행 명령이 같아야 한다.
+사용자가 승인한 뒤 출력 끝의 「승인 뒤 돌릴 명령」 줄을 그대로 돌린다. glob 반복문으로 바꿔 쓰지 않는다. 사용자가 승인한 목록과 실행 명령이 같아야 한다.
 
 ## 프로젝트 산출물
 
@@ -219,17 +202,13 @@ find "$LOG_DIR" -type d -empty -delete
 
 `survey_sessions.ts` 의 「워크트리가 사라진 대화 기록」 절이 3일, 7일, 14일, 30일 넘은 묶음마다 개수와 크기를 보인다. 기준 일수는 사용자가 정한다.
 승인 질문에 묶음별 개수와 크기를 그대로 보이고, `harness-cleanup` 감사 자료가 준다는 점을 적는다.
-orch worker 워크트리가 머지 뒤 지워지면서 남은 기록이라 30일 기준 대화 기록 절보다 훨씬 많이 잡힌다.
-`delete_sessions.ts` 는 나이를 조사 JSON 의 `created`(조사 시각)로 계산한다. 삭제 시점의 시각으로 다시 재면, 조사 때 기준에 안 든 폴더가 그사이 나이를 먹어 승인받은 개수보다 많이 지워진다. 지우기 직전에 경로가 기록 폴더 바로 아래인지, `cwd` 가 여전히 없는지, 가장 늦은 수정 시각이 조사 때와 같은지 다시 확인하고 하나라도 다르면 남긴다.
-기본은 dry-run 이고 `--apply` 일 때만 지운다. 실패가 있으면 종료 코드가 1 이다. `cwd` 를 읽지 못한 폴더는 후보에 넣지 않는다.
 
 ```bash
-node "$SKILL_DIR/scripts/survey_sessions.ts" --json-out "$ORPHANS"
 node "$SKILL_DIR/scripts/delete_sessions.ts" "$ORPHANS" --older-than-days "$DAYS"           # dry-run
 node "$SKILL_DIR/scripts/delete_sessions.ts" "$ORPHANS" --older-than-days "$DAYS" --apply
 ```
 
-보관 기간이 지난 orch 워크트리 기록은 상주 루프가 `processItem` 으로 지운다. 워크트리 루트가 남은 기록, orch 를 쓰지 않는 저장소의 기록, 주 checkout 이나 워크트리 루트를 확인하지 못한 기록은 이 승인 경로에 남긴다.
+보관 기간이 지난 orch 워크트리 기록은 orch 상주 루프가 지운다. 워크트리 루트가 남은 기록, orch 를 쓰지 않는 저장소의 기록, 주 checkout 이나 워크트리 루트를 확인하지 못한 기록은 이 승인 경로에 남긴다.
 
 ## 플러그인 캐시
 
@@ -240,15 +219,11 @@ node "$SKILL_DIR/scripts/delete_sessions.ts" "$ORPHANS" --older-than-days "$DAYS
 
 ## 플러그인 캐시 명령
 
-`$PLUGINS` 는 `survey_plugin_cache.ts --json-out` 이 쓴 후보 목록 파일이다.
-조사는 플러그인마다 버전 폴더 수와 크기, 설치 기록이 가리키는 버전, 실행 중 프로세스가 쓰는 버전과 PID 수를 보인다. Orca 프로필의 캐시는 같은 곳을 가리키는 링크라 실제 경로 기준으로 한 번만 센다. 무엇을 「쓰는 버전」 으로 치는지는 `scripts/lib/plugin_cache.ts` 머리 주석이 소유한다.
 승인 질문에는 플러그인별 후보 개수와 크기, 남기는 버전(설치 기록과 실행 중)을 근거로 적는다. 설치 기록이 없어 버전 폴더가 모두 후보인 플러그인은 조사 출력이 따로 표시하니 그 이름을 적는다.
-`delete_plugin_cache.ts` 는 지우기 직전에 설치 기록과 프로세스 목록을 다시 읽는다. 조사 뒤 그 버전을 쓰는 프로세스가 생겼거나, 폴더가 다시 만들어졌거나, 경로가 캐시의 `<마켓>/<플러그인>/<버전>` 이 아니면 남긴다.
-설치 기록이나 프로세스 목록을 읽지 못하면 조사와 삭제 모두 종료 코드 1 로 멈추고 아무것도 지우지 않는다. 기본은 dry-run 이고 `--apply` 일 때만 지운다.
-orch 상주 루프의 플러그인 자동 갱신도 갱신에 성공한 설정 폴더에서 fos-skills 의 옛 버전 폴더를 같은 판정으로 승인 없이 바로 지운다(`delete_plugin_cache.ts` 의 `pruneOldVersions`). 승인 없이 지우므로 갱신 전에 뜬 Claude 세션이 읽고 있을 수 있는 버전도 남긴다. 세션은 명령줄에 캐시 경로가 없어 위 판정으로는 보이지 않는다. 그래서 버전마다 설치 기록에서 처음 빠진 것을 본 시각을 남기고(`retiredFile`), 그 시각이 가장 오래된 세션의 시작보다 앞선 버전만 지운다. 사용자 범위와 프로젝트 범위가 다른 버전을 가리켜도 버전마다 따로 본다. 갱신 직전 설치 기록이 가리키던 폴더(`installedBefore`)는 옛 시각을 버려, 빠졌다가 다시 설치한 버전도 이번 갱신 시각부터 센다. 임시 폴더와 다른 플러그인은 건드리지 않으므로 이 조사에는 그 나머지가 후보로 남는다.
+설치 기록이나 프로세스 목록을 읽지 못하면 조사와 삭제 모두 종료 코드 1 로 멈추고 아무것도 지우지 않는다.
+fos-skills 의 옛 버전 폴더는 orch 상주 루프의 자동 갱신이 따로 지우므로, 이 조사에는 그 나머지가 후보로 남는다.
 
 ```bash
-node "$SKILL_DIR/scripts/survey_plugin_cache.ts" --json-out "$PLUGINS"
 node "$SKILL_DIR/scripts/delete_plugin_cache.ts" "$PLUGINS"             # dry-run
 node "$SKILL_DIR/scripts/delete_plugin_cache.ts" "$PLUGINS" --apply
 ```
