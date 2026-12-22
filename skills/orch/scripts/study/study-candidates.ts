@@ -40,6 +40,8 @@ import { basename, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
+import { usageError } from "../lib/help/format.ts"
+import { recordHelp, STUDY_HELP, studyNext } from "../lib/help/records.ts"
 import { ensure, pathOf } from "../lib/paths.ts"
 import {
   type Candidate,
@@ -59,16 +61,6 @@ import {
   validSlug,
   withField,
 } from "../lib/records/study.ts"
-
-const USAGE = [
-  "사용법: orch study list [--open] [--today | --date YYYY-MM-DD] [--repo DIR]",
-  "        orch study add --slug SLUG --topic 주제 --question 질문 --origin 생긴곳 [--ref 참고] [--memo 메모] [--repo DIR]",
-  "        orch study set --slug SLUG --status 상태 --note 메모 [--repo DIR]",
-  "        orch study migrate --slug N=SLUG [--slug N=SLUG ...] [--trash DIR] [--repo DIR]",
-  "--slug 는 영문 소문자, 숫자, 하이픈으로 짓는다. 내부 이름과 식별자는 일반 개념과 질문으로 바꿔 적는다.",
-  "--memo 에는 저장소 밖에서도 통하고 실제 선택을 바꿨으며, 더 읽을 자료가 있고 한두 문장 설명으로 끝나지 않는다는 근거를 적는다.",
-  "후보는 주 checkout 의 orch 루트에 쌓인다. 중복으로 1 이면 기존 후보를 쓰고, 2 면 빠진 인자나 사용법을 확인한다.",
-].join("\n")
 
 const OPTIONS = {
   open: { type: "boolean" },
@@ -104,6 +96,14 @@ type Values = {
 
 class Usage extends Error {}
 class Refused extends Error {}
+
+const help = (verb: string | undefined) => recordHelp(STUDY_HELP, "study", verb)
+function usageProblem(verb: string | undefined, problem: string): string {
+  const doc = STUDY_HELP[`study ${verb}`]
+  // add 는 거절할 때도 적는 기준을 보여야 해서 도움말 전체를 낸다
+  if (!doc || verb === "add") return `${help(verb === "add" ? verb : undefined)}\nstudy-candidates: ${problem}`
+  return usageError(doc, `study-candidates: ${problem}`)
+}
 
 function save(file: string, text: string): void {
   const tmp = `${file}.tmp-${process.pid}`
@@ -216,7 +216,19 @@ function migrate(dir: string, values: Values): void {
     else if (twin) problems.push(`${row.index} 번이 앞 줄과 slug 나 주제가 겹친다: ${twin.slug}`)
     else if (existsSync(file)) problems.push(`${row.index} 번의 파일이 이미 있다: ${file}`)
     if (statusOf(state) === null) process.stderr.write(`study-candidates: ${row.index} 번의 상태를 모른다. 그대로 옮긴다: ${state}\n`)
-    planned.push({ file, slug, topic, text: render({ 주제: topic, 질문: question, "생긴 곳": origin, 참고: ref, 상태: state, "적은 날": localDate(added) }) })
+    planned.push({
+      file,
+      slug,
+      topic,
+      text: render({
+        주제: topic,
+        질문: question,
+        "생긴 곳": origin,
+        참고: ref,
+        상태: state,
+        "적은 날": localDate(added),
+      }),
+    })
   }
   if (problems.length > 0) throw new Refused(`옮기지 않았다.\n${problems.join("\n")}`)
   for (const p of planned) save(p.file, p.text)
@@ -232,20 +244,24 @@ function migrate(dir: string, values: Values): void {
 export function main(argv: string[]): number {
   let parsed
   try {
-    parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ["topic", "question", "origin", "ref", "memo", "note"]), options: OPTIONS, allowPositionals: true })
+    parsed = parseArgs({
+      args: expandArgs(argv, OPTIONS, ["topic", "question", "origin", "ref", "memo", "note"]),
+      options: OPTIONS,
+      allowPositionals: true,
+    })
   } catch (e) {
-    process.stderr.write(`${USAGE}\nstudy-candidates: ${(e as Error).message}\n`)
+    process.stderr.write(`${usageProblem(argv[0], (e as Error).message)}\n`)
     return 2
   }
   const { positionals } = parsed
   const values = parsed.values as Values & { repo?: string; help?: boolean }
   if (values.help) {
-    process.stdout.write(`${USAGE}\n`)
+    process.stdout.write(`${help(positionals[0])}\n`)
     return 0
   }
   const [command, ...rest] = positionals
   if (!["list", "add", "set", "migrate"].includes(command ?? "") || rest.length > 0) {
-    process.stderr.write(`${USAGE}\nstudy-candidates: 명령은 list, add, set, migrate 가운데 하나다\n`)
+    process.stderr.write(`${help(undefined)}\nstudy-candidates: 명령은 list, add, set, migrate 가운데 하나다\n`)
     return 2
   }
   const repo = values.repo ?? process.cwd()
@@ -258,11 +274,11 @@ export function main(argv: string[]): number {
     else migrate(dir, values)
   } catch (e) {
     if (e instanceof Usage) {
-      process.stderr.write(`${USAGE}\nstudy-candidates: ${e.message}\n`)
+      process.stderr.write(`${usageProblem(command, e.message)}\n`)
       return 2
     }
     if (e instanceof Refused) {
-      process.stderr.write(`study-candidates: ${e.message}\n`)
+      process.stderr.write(`study-candidates: ${studyNext(e.message)}\n`)
       return 1
     }
     throw e

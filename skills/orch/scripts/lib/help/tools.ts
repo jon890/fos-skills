@@ -334,5 +334,9 @@ export const SLOT_NEXT: NextRule[] = [
 
 // 규칙에 맞는 줄에 `다음:` 을 붙인다. 들여 쓴 줄은 그대로 둔다
 export function next(line: string, rules: NextRule[]): string {
-  return /^\s/.test(line) ? line : withNext(line, nextAction(line, rules))
+  if (/^\s/.test(line)) return line
+  const action = nextAction(line, rules)
+  // 판정 낱말 하나뿐인 줄과 주소로 끝나는 줄에는 마침표를 붙이지 않는다. 낱말이나 주소가 달라진다
+  if (action !== null && (!/\s/.test(line) || /https?:\/\/\S+$/.test(line))) return `${line} 다음: ${action}`
+  return withNext(line, action)
 }
