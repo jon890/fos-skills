@@ -106,7 +106,7 @@ export function run(script: string, args: string[], opts: { cwd: string; input?:
     }
     throw new Error(`테스트가 정하지 않은 실행: ${command} ${argv.join(" ")}`)
   }
-  const previous = useIo({ write: (fd, text) => void (out[fd] += text), stdin: () => opts.input ?? "", spawnSync: spawn as never })
+  const previous = useIo({ write: (fd, text) => void (out[fd] += text), stdin: () => Buffer.from(opts.input ?? ""), spawnSync: spawn as never })
   const savedCwd = process.cwd()
   process.chdir(opts.cwd)
   try {

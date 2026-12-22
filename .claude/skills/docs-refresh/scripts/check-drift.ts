@@ -17,6 +17,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
+import { isMain } from "../../../../modules/kit/is-main.ts"
 
 export type Drift = { doc: string; line: number; message: string }
 
@@ -357,6 +358,6 @@ export async function main(
   return drifts.length ? 1 : 0
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url, import.meta.main)) {
   process.exitCode = await main(process.argv.slice(2))
 }

@@ -24,7 +24,7 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { isMain, write } from "./io.ts"
 import { type Spec, parseCli, UsageError } from "./cli.ts"
-import { pyHead, pyJson, pyLen, pyStrip } from "./kit/py.ts"
+import { pyHead, pyJson, pyLen, pyStrip } from "../../../modules/kit/py.ts"
 import { defaultProjectsDir, findSessionFiles, insideGitWorktree, iterMessages, redact } from "./session_log.ts"
 import { isDir, isFile, parsePyInt, pathParent, pyPath, pyRepr } from "./pylike.ts"
 

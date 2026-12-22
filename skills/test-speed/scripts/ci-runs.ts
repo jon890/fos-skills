@@ -14,8 +14,7 @@
 // 출력: 표준 출력에 Markdown 표. 종료 코드: 0 성공, 1 gh 호출 실패, 2 사용법 오류
 
 import { spawnSync } from "node:child_process"
-import { resolve } from "node:path"
-import { fileURLToPath } from "node:url"
+import { isMain } from "../../../modules/kit/is-main.ts"
 
 export type Options = { repo: string | null; jobs: boolean; ids: string[] }
 export type RunJson = { id: number; name: string; conclusion: string | null; run_started_at: string; run_attempt?: number }
@@ -116,4 +115,4 @@ function main(argv: string[]): number {
   return 0
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main(process.argv.slice(2))
+if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))

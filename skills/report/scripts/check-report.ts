@@ -34,13 +34,13 @@
 //
 // 종료 코드: 0 통과, 1 위반, 2 검사기가 돌지 못함 (인자가 틀렸거나 파일이 없음, --korean 에서 korean-check 를 못 찾음)
 
-import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
+import { spawnSync, write } from "../../../modules/kit/io.ts"
+import { isMain } from "../../../modules/kit/is-main.ts"
+import { PY_SPACE, pyReadText } from "../../../modules/kit/py.ts"
 import { HTML5 } from "./entities.ts"
-import { spawnSync, write } from "./io.ts"
-import { PY_SPACE, pyReadText } from "./kit/py.ts"
 
 const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"])
 // 태그별로 불러오는 자원을 가리키는 속성
@@ -596,14 +596,4 @@ export function main(argv: string[]): number {
   return 0
 }
 
-// 심볼릭 링크로 불리면 argv[1] 은 링크 경로이고 import.meta.url 은 실체 경로라 둘 다 실체로 바꿔 비교한다
-function entryIsThisFile(): boolean {
-  if (process.argv[1] === undefined) return false
-  try {
-    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
-  } catch {
-    return false
-  }
-}
-const isMain = import.meta.main || entryIsThisFile()
-if (isMain) process.exitCode = main(process.argv.slice(2))
+if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))

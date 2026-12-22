@@ -29,7 +29,7 @@
 //
 
 import { capture, isMain, write } from "./io.ts"
-import { PY_SPACE, pySplitLines, pyStrip } from "./kit/py.ts"
+import { PY_SPACE, pySplitLines, pyStrip } from "../../../modules/kit/py.ts"
 import { parsePyInt, pjoin, pyPath } from "./pylike.ts"
 import { type Spec, parseCli, UsageError } from "./cli.ts"
 

@@ -19,7 +19,7 @@
 ### 검사기 하나의 자리
 
 - 원본은 plan 번들의 `scripts/adr-docs.ts` 한 파일이다. plan 이 이미 `check_adr_layout.py`, `run_doc_checks.py` 를 갖고, spec·technical-design·docs-audit 가 `$PLAN_SKILL_DIR` 로 plan 번들을 부른다(`skills/spec/SKILL.md` 4단계, `skills/docs-audit/SKILL.md` 1단계). review-fix 도 같은 방식으로 부른다.
-- 스킬은 자기 폴더 밖을 import 하지 않는다([node-runtime 설계 「스킬은 자기 폴더 안만 import 한다」](../node-runtime/design.md#스킬은-자기-폴더-안만-import-한다)). 다른 스킬은 이 검사기를 자식 프로세스로 부른다. 검사기는 Node 내장 모듈만 import 한다.
+- 내보내는 스킬은 자기 폴더 밖을 import 하지 않고, 나머지 스킬도 다른 스킬의 파일은 import 하지 않는다([node-runtime 설계 「따로 놓이는 스킬은 자기 폴더 안만 import 한다」](../node-runtime/design.md#따로-놓이는-스킬은-자기-폴더-안만-import-한다)). 다른 스킬은 이 검사기를 자식 프로세스로 부른다. 검사기는 Node 내장 모듈만 import 한다.
 - 오버레이는 읽지 않는다. 값은 인자로 받고, 부르는 스킬이 오버레이에서 읽어 넘긴다. 「ADR 폴더」 의 원본은 **루트** plan 오버레이 한 곳이다. 검사기가 저장소 전체를 보므로 하위 프로젝트 오버레이에 나눠 적지 않는다(DECISION8). docs-audit 1단계의 ADR 디렉터리도 이 값을 읽는다. 「오버레이가 지정하는 경로 값」 표([monorepo.md](../../../skills/plan/references/monorepo.md#오버레이가-지정하는-경로-값))가 이미 `ADR 대체 배치` 를 `--flat` 인자로 넘기는 방식이다. 오버레이 탐색(`overlay_paths.py`)을 TypeScript 로 옮기는 일은 node-runtime 영역 7 이 맡는다.
 
 ### 검사 항목

@@ -21,8 +21,8 @@
 //
 // 종료 코드: 0 호스트를 냈다, 1 origin 주소에서 호스트를 읽지 못했다, 그 밖에는 git remote get-url 이 낸 코드(origin 이 없으면 2)
 
-import { spawnSync, write } from "./io.ts"
-import { isMainModule } from "./is-main.ts"
+import { spawnSync, write } from "../../../modules/kit/io.ts"
+import { isMain } from "../../../modules/kit/is-main.ts"
 
 export class HostError extends Error {
   code: number
@@ -59,5 +59,4 @@ export function main(): number {
   }
 }
 
-const isMain = isMainModule(import.meta.url, import.meta.main)
-if (isMain) process.exitCode = main()
+if (isMain(import.meta.url, import.meta.main)) process.exitCode = main()

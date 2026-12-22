@@ -15,7 +15,7 @@ import { PY_SPACE, normalizeNewlines, pyHead, pyInt, pyLen, pyReadText, pySplitL
 import { checkLines, isFailure } from "../../export-only-skills/korean-check/scripts/check-readability.ts"
 import { checkChanges } from "./skill_changes.ts"
 import { isFile, skillDirs, sortedChildren, sourcePath } from "../lib/skill_paths.ts"
-import { isMainModule } from "../lib/is-main.ts"
+import { isMain } from "../../modules/kit/is-main.ts"
 
 const ROOT = join(import.meta.dirname, "..", "..")
 export const README_SECTIONS = ["이럴 때 쓴다", "사용 예시", "받는 것", "함께 쓰는 스킬"]
@@ -148,6 +148,4 @@ export function main(argv: string[], root: string = ROOT): number {
   return problems.length > 0 ? 1 : 0
 }
 
-// import.meta.main 은 Node 24.2 부터 있다. 24.0·24.1 에서 아무것도 하지 않고 0 으로 끝나지 않게 경로로도 본다
-const isMain = isMainModule(import.meta.url, import.meta.main)
-if (isMain) process.exitCode = main(process.argv.slice(2))
+if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))

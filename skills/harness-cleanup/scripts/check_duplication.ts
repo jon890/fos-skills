@@ -9,7 +9,7 @@
 // 종료 코드: 0 중복 없음, 1 중복 있음, 2 범위 인자 오류이거나 대상 파일이 0.
 
 import { isMain, readTextReplace, write } from "./io.ts"
-import { PY_SPACE, pyHead, pyLen, pySplitLines, pyStrip } from "./kit/py.ts"
+import { PY_SPACE, pyHead, pyLen, pySplitLines, pyStrip } from "../../../modules/kit/py.ts"
 import { isRelativeTo, parsePyInt, pyPath, pyResolve, relativeTo } from "./pylike.ts"
 import { iterTargets, resolveScope, takeScope, ValueError } from "./target_files.ts"
 

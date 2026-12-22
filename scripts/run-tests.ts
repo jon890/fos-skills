@@ -107,7 +107,7 @@ import { availableParallelism, homedir, loadavg, tmpdir } from "node:os"
 import { basename, dirname, join, normalize, resolve } from "node:path"
 import { createInterface } from "node:readline"
 import { fileURLToPath } from "node:url"
-import { isMainModule } from "./lib/is-main.ts"
+import { isMain } from "../modules/kit/is-main.ts"
 import { spawnSync } from "./lib/spawn.ts"
 import { loadShardTimes, splitByTime, type Times } from "./test-runner/shard-times.ts"
 import { headline, needsHeavy, selectInRepo, TEST_FILE, type Selection } from "./test-runner/test-select.ts"
@@ -988,7 +988,7 @@ export async function main(argv: string[], { cwd = process.cwd(), launch = spawn
   return run(opts, cwd, launch)
 }
 
-if (isMainModule(import.meta.url, import.meta.main)) {
+if (isMain(import.meta.url, import.meta.main)) {
   main(process.argv.slice(2)).then(
     (code) => process.exit(code),
     (error) => {

@@ -18,7 +18,7 @@
 
 import { lstatSync, readdirSync, readlinkSync, statSync } from "node:fs"
 import { dirname } from "node:path"
-import { PY_SPACE, pyInt } from "./kit/py.ts"
+import { PY_SPACE, pyInt } from "../../../modules/kit/py.ts"
 
 export const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 

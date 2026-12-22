@@ -11,6 +11,7 @@ import { readFileSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { isMain } from "../../../../../modules/kit/is-main.ts"
 import { CONFIG_FILE, judgeOrca, judgeShell, loadMachinePolicy, loadRepoConfig, machinePolicyFile, orcaCall, repoConfigFile, repoIdentity, type ConfigFile } from "../distribution/multi-mac-policy.ts"
 import { agentOf, realOrca } from "./orca-wrapper.ts"
 import { readListedWords } from "../private-words.ts"
@@ -154,7 +155,7 @@ export function checkReport(repoDir: string, env: NodeJS.ProcessEnv = process.en
   return { code: lines.every((l) => l.ok) ? 0 : 1, text: lines.map((l) => `${l.ok ? "OK" : "FAIL"} ${l.name}: ${l.detail}\n`).join("") }
 }
 
-if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith("multi-mac-check.ts")) {
+if (isMain(import.meta.url, import.meta.main)) {
   const at = process.argv.indexOf("--repo")
   const repoDir = resolve(at > 0 && process.argv[at + 1] ? process.argv[at + 1] : process.cwd())
   const { code, text } = checkReport(repoDir)

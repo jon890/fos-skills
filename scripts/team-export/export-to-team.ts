@@ -21,7 +21,7 @@ import { homedir } from "node:os"
 import { join, posix } from "node:path"
 import { pyDecode, pyPathCompare, pySplitLines } from "../../modules/kit/py.ts"
 import { isDir, SKILL_ROOTS } from "../lib/skill_paths.ts"
-import { isMainModule } from "../lib/is-main.ts"
+import { isMain } from "../../modules/kit/is-main.ts"
 import { ancestor, changes, commit, entries, equal, excluded, EXPORT_RECORD, ExportError, fileContent, git, gitResult, MAIN, readBlobs, teamReader, type Snapshot } from "./team-skill-content.ts"
 import { forbiddenPatterns, textViolations } from "./neutral-wording.ts"
 import { checkSource, reportTeamChanges, reviewPoint } from "./team-skill-records.ts"
@@ -412,5 +412,4 @@ export function run(argv: string[], repo = REPO_DIR, env = process.env): number 
   }
 }
 
-// import.meta.main 은 Node 24.2 부터 있다. 24.0·24.1 에서 경로로도 본다.
-if (isMainModule(import.meta.url, import.meta.main)) process.exitCode = run(process.argv.slice(2))
+if (isMain(import.meta.url, import.meta.main)) process.exitCode = run(process.argv.slice(2))

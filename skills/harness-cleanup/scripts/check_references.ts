@@ -48,7 +48,7 @@
 import { readdirSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { isMain, readTextReplace, spawn, write } from "./io.ts"
-import { PY_SPACE, pySplitLines, pyStrip } from "./kit/py.ts"
+import { PY_SPACE, pySplitLines, pyStrip } from "../../../modules/kit/py.ts"
 import { exists, isDir, isFile, isRelativeTo, isSymlink, pathName, pathParent, pathParents, pjoin, pyPath, pyResolve, pyre, relativeTo, walk, WORD } from "./pylike.ts"
 import { iterTargets, resolveScope, takeScope, ValueError } from "./target_files.ts"
 

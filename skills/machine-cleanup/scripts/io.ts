@@ -9,11 +9,13 @@
 //   clock   흐른 시간을 재는 초 단위 시계(clock). sleep 과 함께 바꾸면 기다림 없이 시간 초과를 확인한다
 
 import { spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from "node:child_process"
-import { accessSync, closeSync, constants as fsConstants, openSync, readFileSync, readSync, realpathSync, statSync, writeSync } from "node:fs"
-import { constants } from "node:os"
-import { fileURLToPath } from "node:url"
+import { accessSync, closeSync, constants as fsConstants, openSync, readFileSync, readSync, statSync } from "node:fs"
+import { returncode, writeFd } from "./kit/io.ts"
 import { normalizeNewlines, PY_SPACE as PY_SPACE_CLASS } from "./kit/py.ts"
 import { osErrorMessage, pyRepr } from "./pylike.ts"
+
+export { returncode } from "./kit/io.ts"
+export { isMain } from "./kit/is-main.ts"
 
 export type Spawn = (command: string, args: string[], options: SpawnSyncOptions) => SpawnSyncReturns<Buffer>
 export type Host = { spawn: Spawn; output: ((fd: 1 | 2, text: string) => void) | null; stdin: () => Buffer; sleep: (seconds: number) => void; clock: () => number }
@@ -45,27 +47,7 @@ export function spawnProcess(command: string, args: string[], options: SpawnSync
 
 export function write(fd: 1 | 2, text: string): void {
   if (host.output) return host.output(fd, text)
-  let buf = Buffer.from(text)
-  while (buf.length) {
-    try {
-      buf = buf.subarray(writeSync(fd, buf))
-    } catch (error) {
-      // 파이프가 가득 찼다. 비워질 때까지 다시 쓴다
-      if ((error as NodeJS.ErrnoException).code !== "EAGAIN") throw error
-    }
-  }
-}
-
-// import.meta.main 은 Node 24.2 부터 있다. 24.0·24.1 에서 아무것도 하지 않고 0 으로 끝나지 않게 경로로도 본다.
-// 심볼릭 링크로 불리면 argv[1] 은 링크 경로이고 import.meta.url 은 실체 경로라 둘 다 실체로 바꿔 비교한다
-export function isMain(url: string, flag: boolean | undefined): boolean {
-  if (flag) return true
-  if (process.argv[1] === undefined) return false
-  try {
-    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(url))
-  } catch {
-    return false
-  }
+  writeFd(fd, text)
 }
 
 // open(path, encoding="utf-8").read(). 줄바꿈을 \n 으로 바꾸고 잘못된 바이트는 던진다(UnicodeDecodeError 는 ValueError 다)
@@ -100,12 +82,6 @@ export function readFirstLines(path: string, maxLines: number): string[] {
   } finally {
     closeSync(fd)
   }
-}
-
-// Popen.returncode. 신호로 끝나면 신호 번호의 음수다
-export function returncode(done: { status: number | null; signal: NodeJS.Signals | null }): number {
-  if (done.status !== null) return done.status
-  return done.signal ? -(constants.signals[done.signal] ?? 1) : 1
 }
 
 const DEFAULT_PATH = "/usr/bin:/bin"

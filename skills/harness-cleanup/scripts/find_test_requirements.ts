@@ -34,7 +34,7 @@
 
 import { resolveScope, ValueError } from "./target_files.ts"
 import { isMain, spawn, write } from "./io.ts"
-import { pyHead, pyReadText, pySplitLines, pyStrCompare, pyStrip } from "./kit/py.ts"
+import { pyHead, pyReadText, pySplitLines, pyStrCompare, pyStrip } from "../../../modules/kit/py.ts"
 import { isDir, isFile, isRelativeTo, pathName, pathParent, pathParts, pathStem, pathSuffix, pjoin, pyPath, pyResolve, pyre, relativeTo, walk } from "./pylike.ts"
 
 const USAGE = `지우거나 이름을 바꾸려는 문자열을 저장소의 테스트가 요구하는지 찾는다.
