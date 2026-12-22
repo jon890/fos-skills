@@ -159,7 +159,7 @@ Codex worker 가 열린 PR 의 검사나 리뷰를 기다린다며 턴을 끝내
 대화 기록 끝에서 마지막 일(push, gate, CI 로그, 리뷰 회신)이 마지막 질문(ask)과 준비됨 보고보다 뒤일 때만 되돌린다. 질문이나 준비됨 뒤의 대기, 머지를 사람에게 맡긴 지시서, PR 없는 일은 통과한다.
 두 번째 종료(`stop_hook_active`)와 상태를 확인하지 못한 경우도 통과시켜 worker 가 영영 못 끝내는 일이 없게 한다. Claude worker 는 하위 에이전트를 기다리며 턴을 끝내는 것이 정상이라 이 훅을 등록하지 않는다.
 
-Codex 매니페스트에는 완료 보고 검사와 이 Stop 검사만 등록한다. Codex 설치본을 갱신한 뒤 `orch doctor trust-hooks` 로 각 홈에 신뢰를 기록한다. 배경과 실측 결과는 [ADR-007](../../../docs/adr/007-codex-manifest-without-hooks.md)에 있다.
+Codex 매니페스트에는 완료 보고 검사와 이 Stop 검사만 등록한다. 상주 루프는 Codex 플러그인 캐시에서 변경을 감지한 홈의 훅 신뢰를 다음 틱에서 다시 확인한다. 실패하면 루프 로그에 남긴다. 직접 확인할 때는 `orch doctor trust-hooks`를 쓴다. 배경과 실측 결과는 [ADR-007](../../../docs/adr/007-codex-manifest-without-hooks.md)에 있다.
 
 ## 직접 머지 검사
 
