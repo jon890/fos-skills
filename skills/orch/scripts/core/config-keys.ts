@@ -2,7 +2,7 @@
 //
 // 이 표가 원본이고 나머지는 여기서 만든다.
 //   - 명령은 core/config-zone.ts 의 readKeys 로 자기가 읽는 키만 받는다. 생략한 키에는 이 표의 기본값이 채워진다
-//   - 절의 아는 키 목록은 Object.keys(표) 다. 키 순서는 `orch config show --all` 의 행 순서다. docs-refresh 의 check-drift.ts 도 이 표를 읽는다
+//   - 절의 아는 키 목록은 Object.keys(표) 다. 키 순서는 `orch config show --all` 의 행 순서다
 //   - 검사표(core/config-schema.ts)는 fromKeys 로 이 표의 꼴을 먼저 돌리고 값 범위 같은 엄격한 zod 검사만 더한다
 // 키를 더할 때는 이 표와 검사표의 fromKeys 두 번째 인자(엄격한 검사가 없으면 null 한 줄)만 고친다.
 //

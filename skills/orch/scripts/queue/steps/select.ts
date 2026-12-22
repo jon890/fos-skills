@@ -164,11 +164,12 @@ export function hold(stepContext: StepContext, state: StepState, n: string, reas
 // 차례 선택과 보류 재판정을 끝내고, 마무리할 방법을 진입 파일에 돌려준다.
 export async function selectQueue(stepContext: StepContext, state: StepState): Promise<SelectionResult> {
   const o = state.o
-  stopOnHold(!o.continueOnHold)
   // 앞지르기로 이미 처리한 자리
   const handled = new Set<number>()
   for (const [i, item] of o.items.entries()) {
     if (handled.has(i)) continue
+    // 마지막 PR 에서 멈추면 남는 PR 이 없어 뒤 PR 안내를 붙이지 않는다
+    stopOnHold(!o.continueOnHold && i < o.items.length - 1)
     const n = item.split(":")[0]
     state.remaining = left(stepContext, state, i, handled)
     state.pr = null

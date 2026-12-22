@@ -364,3 +364,8 @@ test("키 하나를 고르면 그 키의 타입과 조건까지 보이고 모르
   assert.equal(paired.status, 1)
   assert.match(paired.stderr, /둘 다 있거나.*\n다음: `orch config show --all contracts\.merge_command`/)
 })
+
+test("거절 뒤의 다음: 은 모르는 절과 지운 키에도 다시 거절되지 않는 안내를 낸다", async () => {
+  assert.match((await run(["set", "foo.bar", "1"])).stderr, /다음: `orch config show --all` 로/)
+  assert.match((await run(["get", "finish.complete_cmd"])).stderr, /migrate-hooks/)
+})

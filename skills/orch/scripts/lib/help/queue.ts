@@ -202,7 +202,11 @@ export function mergeNext(stopsOnHold: boolean): NextRule[] {
   if (!stopsOnHold) return MERGE_NEXT
   return MERGE_NEXT.map(([pattern, action]): NextRule => {
     if (!pattern.source.startsWith("^STOP")) return [pattern, action]
-    return [pattern, (m) => [(typeof action === "string" ? action : action(m)).replaceAll("그 PR 만", "그 PR 을"), REST].filter(Boolean).join(". ")]
+    return [
+      pattern,
+      (m) =>
+        [(typeof action === "string" ? action : action(m)).replaceAll("그 PR 만", "그 PR 을").replace(/`orch queue merge (\d+)`/, "`orch queue merge $1 <남은 PR>`"), REST].filter(Boolean).join(". "),
+    ]
   })
 }
 

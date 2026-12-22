@@ -187,6 +187,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
         const names = paths[0]
         if (schema.knownPath(names) === "unknown") throw new ConfigError(`모르는 키: ${names.join(".")}. 다음: ${configNext(names.join("."), false)}`)
         const value = getAt(raw, names)
+        if (value === undefined && schema.knownPath(names) === "removed") throw removed()
         if (value === undefined) throw new ConfigError(`설정 파일에 없다: ${names.join(".")}. 다음: ${configNext(names.join("."), true)}(없으면 기본값을 쓴다)`)
         console.log(JSON.stringify(value))
       }

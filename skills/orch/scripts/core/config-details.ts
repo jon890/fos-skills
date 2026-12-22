@@ -21,7 +21,7 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
   "queue.unit_prefix": "타입: 비지 않은 문자열",
   "queue.unit_groups": `타입: [["web","bff"]] 처럼 이름이 둘 이상인 목록의 비지 않은 목록. 쉼표가 든 이름과 중복 단위는 안 된다. ${OVERLAP}`,
   "queue.update_docs_on_overlap": "true 면 docs_glob 이 있어야 한다",
-  "queue.require_up_to_date": BOOL,
+  "queue.require_up_to_date": `${BOOL}. 켜면 머지 큐가 뒤처진 PR 에 base 를 합치고 CI 를 다시 기다린 뒤 머지한다`,
   "queue.sweep_args": "명령줄에 --sweep-arg 가 있으면 쓰지 않는다",
   "queue.poll_min_sec": "타입: 1 이상 타이머 상한 이하의 정수. poll_max_sec 이하. 생략한 쪽은 기본값과 비교한다",
   "queue.poll_max_sec": "타입: 1 이상 타이머 상한 이하의 정수. poll_min_sec 이상",
@@ -32,7 +32,7 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
     '타입: [{"when":{"label"?: 문자열,"paths"?: glob 이나 그 목록},"require": 체크 이름이나 그 목록}]. when 에는 하나 이상 두고 둘 다 두면 둘 다 맞아야 한다. paths 는 바뀐 파일(옛 경로 포함)에 맞추고 glob 은 **, *, ? 를 쓴다',
   "queue.auto_merge": "queue.auto_review 에 review_checks 도 trusted_bots 도 없으면 루프는 어떤 PR 도 걸지 않는다. pipeline.enabled 와 무관하다",
   "queue.auto_review":
-    "review_checks 의 체크가 지금 HEAD 에서 success 이거나 trusted_bots 의 봇이 지금 HEAD 를 확인한 영수증을 남기면 독립 리뷰로 본다. 리뷰 댓글의 문구로는 정하지 않는다. review_checks 의 체크는 리뷰 지적이 있으면 실패하는 workflow 여야 하고 필수 체크로도 둔다. 전제와 봇 설정 예시는 skills/orch/references/overlay.md 의 「자동 머지 리뷰 조건」, 「믿는 리뷰 봇의 영수증」",
+    "review_checks 의 체크가 지금 HEAD 에서 success 이거나 trusted_bots 의 봇이 지금 HEAD 를 확인한 영수증을 남기면 독립 리뷰로 본다. 리뷰 댓글의 문구로는 정하지 않는다. review_checks 의 체크는 리뷰 지적이 있으면 실패하는 workflow 여야 하고 필수 체크로도 둔다. trusted_bots 항목: login(GitHub 봇 계정, [bot] 은 있어도 없어도 된다), receipt_marker(리뷰 영수증임을 알리는 고정 문구, 한 줄 전체 일치), reviewed_commit(첫 캡처 그룹이 리뷰한 커밋인 JS 정규식), request_comment(선택, 리뷰를 요청할 때 다는 댓글). 설정 예시는 skills/orch/references/overlay.md 의 「믿는 리뷰 봇의 영수증」",
   "queue.bot_prs":
     "타입: [{author, head, after_min}] 비지 않은 목록. author 는 앞의 app/ 와 뒤의 [bot] 을 떼고 비교하고 head 는 * 만 아무 글자로 읽는다. after_min 기본 60(분). queue.auto_review 가 없으면 넣지 않고 오류로 알린다. queue.auto_merge 와 따로 돈다",
   "queue.integration_tests":

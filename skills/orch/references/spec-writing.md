@@ -19,7 +19,7 @@
 
 | 저장소가 정하는 것 | 자리 |
 | --- | --- |
-| 값(검증 명령, 포맷 명령 같은 것) | 설정 `worker.common`. 이름과 기본값은 [설정 표](overlay.md#마무리-설정-파일)가 소유한다 |
+| 값(검증 명령, 포맷 명령 같은 것) | 설정 `worker.common`. 이름과 기본값은 `orch config show --all worker.common` 이 보인다 |
 | 고유 규칙 | 지시서 폴더의 `spec-common.md`. 첫 줄에 `orch-common: own` 정리 표시가 있다 |
 
 개별 지시서는 `common` 에 저장소 파일의 절대 경로를 적는다. 상대 경로면 `spec-lint` 가 `공통 참조` 경고를 낸다. 띄울 때 합친 문서의 경로로 바뀐다.

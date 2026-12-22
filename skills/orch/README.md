@@ -124,7 +124,7 @@ PR 생성은 사용자가 미리 허락한 경우에만 worker 에게 맡기고,
 
 `.orch/overlay.md` 에는 검증 명령(`./gradlew :<모듈>:build` 와 통합 테스트), 마이그레이션 파일을 고치지 않는 규칙, CI runner 장애 대응처럼 설정 값으로 적을 수 없는 절차를 둔다.
 `.orch/hooks/after-deploy.ts` 는 dev 배포가 끝나면 업무 상태를 바꾸고 태그를 단다.
-키 전체는 [`references/overlay.md`](references/overlay.md) 가 소유한다.
+키 전체와 뜻은 `orch config show --all` 이 보인다.
 
 이렇게 설정하면 worker 를 띄운 뒤에는 코디네이터에게 알릴 일이 있을 때만 대화가 이어진다.
 
