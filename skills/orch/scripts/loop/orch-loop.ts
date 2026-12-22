@@ -165,76 +165,76 @@
 //     6  --start 가 메인이 있어 등록하지 않았다(MAIN-EXISTS, TAKEOVER-CONFIRM)
 //     128 + 신호 번호  --foreground 나 --tick 이 신호를 받았다. --tick 의 부모가 사라지면 129(SIGHUP). --repo 폴더가 사라지면 143(SIGTERM)
 
-import { existsSync, realpathSync } from 'node:fs'
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { ConfigError } from '../lib/config.ts'
-import { ghNetworkObservations, ghTickOffline, withGhTick, withGhTickChild } from '../lib/github/gh-tick.ts'
-import { reportNetworkChanges } from '../lib/coordinator/notice-digest.ts'
-import { withLoopCaller } from '../lib/coordinator/main-guard-context.ts'
-import { withGhCaller } from '../lib/github/gh-caller.ts'
-import { mainCheckout } from '../lib/git.ts'
-import { DEFAULT_ALIVE_SEC } from '../lib/coordinator/loop.ts'
-import { withRun } from '../lib/proc.ts'
-import type { RunOptions, RunResult } from '../lib/proc.ts'
-import { setNoticeOwner } from '../lib/coordinator/run-notice.ts'
-import { aliveSec, foreground, handleSignals, start, status, stop, Usage, watchParent } from './lifecycle.ts'
-import type { TickRunner } from './lifecycle.ts'
-import { runAutoMerge } from './steps/auto-merge.ts'
-import { runBotPrs } from './steps/bot-prs.ts'
-import { watchExternalPrs } from './steps/external-prs.ts'
-import { syncBoard } from './steps/board.ts'
-import { checkCi } from './steps/ci.ts'
-import { sweepRuns } from './steps/cleanup.ts'
-import { reclaimSessions } from './steps/session-reclaim.ts'
-import { settleConflicts } from './steps/conflicts.ts'
-import { context, initialState, stepContext } from './steps/context.ts'
-import type { Context, StepResult, StepState, TickResult } from './steps/context.ts'
-import { fillTaskLinks } from './steps/task-links.ts'
-import { distributeStep } from './steps/distribute.ts'
-import { syncIssueStep } from './steps/issues.ts'
-import { checkWaitEventLines } from './steps/wait-events.ts'
-import { notifyPendingDecisions } from './steps/decisions.ts'
-import { checkHeavySlot } from './steps/heavy-slot.ts'
-import { notifyDiskLowStep } from './steps/disk-notice.ts'
-import { notifyMerged } from './steps/merged.ts'
-import { checkMovement } from './steps/movement.ts'
-import { openNumbers, readOpenPrs } from './steps/prs.ts'
-import { checkQuestions, loadCompletions } from './steps/questions.ts'
-import { relayQueueTurns } from './steps/queue-turns.ts'
-import { refreshPrs } from './steps/refresh.ts'
-import { requestMissingBotReviews } from './steps/review-request.ts'
-import { checkReports } from './steps/reports.ts'
-import { iso, log, oneLine } from './steps/shared.ts'
-import { notifyStepReady } from './steps/step-ready.ts'
-import { syncPrRows } from './steps/pr-rows.ts'
-import { runStepChecks } from './steps/step-checks.ts'
-import { checkStalls } from './steps/stalls.ts'
-import { checkLaunchQueue } from './steps/launch-queue.ts'
-import { fireTick } from './steps/tick-event.ts'
-import { checkUnanswered } from './steps/unanswered.ts'
-import { notifyUnacked } from './steps/requests.ts'
-import { notifyOldWorkers } from './takeover.ts'
-import { notifyFollowups } from './steps/followups.ts'
-import { notifyNightLog } from './steps/night-log.ts'
-import { recordTestTimes } from './steps/test-times.ts'
-import { recordCycles } from './steps/limit-cycles.ts'
+import { existsSync, realpathSync } from "node:fs"
+import { resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { ConfigError } from "../lib/config.ts"
+import { ghNetworkObservations, ghTickOffline, withGhTick, withGhTickChild } from "../lib/github/gh-tick.ts"
+import { reportNetworkChanges } from "../lib/coordinator/notice-digest.ts"
+import { withLoopCaller } from "../lib/coordinator/main-guard-context.ts"
+import { withGhCaller } from "../lib/github/gh-caller.ts"
+import { mainCheckout } from "../lib/git.ts"
+import { DEFAULT_ALIVE_SEC } from "../lib/coordinator/loop.ts"
+import { withRun } from "../lib/proc.ts"
+import type { RunOptions, RunResult } from "../lib/proc.ts"
+import { setNoticeOwner } from "../lib/coordinator/run-notice.ts"
+import { aliveSec, foreground, handleSignals, start, status, stop, Usage, watchParent } from "./lifecycle.ts"
+import type { TickRunner } from "./lifecycle.ts"
+import { runAutoMerge } from "./steps/auto-merge.ts"
+import { runBotPrs } from "./steps/bot-prs.ts"
+import { watchExternalPrs } from "./steps/external-prs.ts"
+import { syncBoard } from "./steps/board.ts"
+import { checkCi } from "./steps/ci.ts"
+import { sweepRuns } from "./steps/cleanup.ts"
+import { reclaimSessions } from "./steps/session-reclaim.ts"
+import { settleConflicts } from "./steps/conflicts.ts"
+import { context, initialState, stepContext } from "./steps/context.ts"
+import type { Context, StepResult, StepState, TickResult } from "./steps/context.ts"
+import { fillTaskLinks } from "./steps/task-links.ts"
+import { distributeStep } from "./steps/distribute.ts"
+import { syncIssueStep } from "./steps/issues.ts"
+import { checkWaitEventLines } from "./steps/wait-events.ts"
+import { notifyPendingDecisions } from "./steps/decisions.ts"
+import { checkHeavySlot } from "./steps/heavy-slot.ts"
+import { notifyDiskLowStep } from "./steps/disk-notice.ts"
+import { notifyMerged } from "./steps/merged.ts"
+import { checkMovement } from "./steps/movement.ts"
+import { openNumbers, readOpenPrs } from "./steps/prs.ts"
+import { checkQuestions, loadCompletions } from "./steps/questions.ts"
+import { relayQueueTurns } from "./steps/queue-turns.ts"
+import { refreshPrs } from "./steps/refresh.ts"
+import { requestMissingBotReviews } from "./steps/review-request.ts"
+import { checkReports } from "./steps/reports.ts"
+import { iso, log, oneLine } from "./steps/shared.ts"
+import { notifyStepReady } from "./steps/step-ready.ts"
+import { syncPrRows } from "./steps/pr-rows.ts"
+import { runStepChecks } from "./steps/step-checks.ts"
+import { checkStalls } from "./steps/stalls.ts"
+import { checkLaunchQueue } from "./steps/launch-queue.ts"
+import { fireTick } from "./steps/tick-event.ts"
+import { checkUnanswered } from "./steps/unanswered.ts"
+import { notifyUnacked } from "./steps/requests.ts"
+import { notifyOldWorkers } from "./takeover.ts"
+import { notifyFollowups } from "./steps/followups.ts"
+import { notifyNightLog } from "./steps/night-log.ts"
+import { recordTestTimes } from "./steps/test-times.ts"
+import { recordCycles } from "./steps/limit-cycles.ts"
 
 const USAGE = [
-  '사용법: orch-loop.ts --repo DIR [--run ID] [--specs-dir DIR] (--start [--take-over [--confirmed TEXT]] | --stop [--all] [--force] | --status | --foreground) [--once]',
-  '        orch-loop.ts --repo DIR [--run ID] [--specs-dir DIR] --tick --tick-number N [--fast | --slow]',
-].join('\n')
+  "사용법: orch-loop.ts --repo DIR [--run ID] [--specs-dir DIR] (--start [--take-over [--confirmed TEXT]] | --stop [--all] [--force] | --status | --foreground) [--once]",
+  "        orch-loop.ts --repo DIR [--run ID] [--specs-dir DIR] --tick --tick-number N [--fast | --slow]",
+].join("\n")
 
 const SELF = fileURLToPath(import.meta.url)
 
-const MODES = ['start', 'stop', 'status', 'foreground', 'tick'] as const
+const MODES = ["start", "stop", "status", "foreground", "tick"] as const
 
 type Mode = (typeof MODES)[number]
 
 // 틱의 종류. all 은 모든 단계, fast 와 slow 는 머리 주석의 「느린 단계」 다
-export type TickKind = 'all' | 'fast' | 'slow'
+export type TickKind = "all" | "fast" | "slow"
 
 // 틱 하나. 머리 주석의 「틱」 순서대로 단계를 부르고 결과를 합쳐 결과 줄을 낸다. kind 가 fast 나 slow 면 「느린 단계」 대로 일부만 돈다
 async function tick(config: Context, n: number, kind: TickKind): Promise<number> {
@@ -248,34 +248,34 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
   // gh 호출 기록의 caller 칸에 단계 이름을 남긴다(lib/github/gh-caller.ts). 단계 밖의 호출은 `loop` 이다
   const step = <T>(name: string, action: () => T): T => withGhCaller(`loop ${name}`, action)
   return withGhTick(() =>
-    withGhCaller('loop', () =>
+    withGhCaller("loop", () =>
       withLoopCaller(ctx.repo, ctx.primary ?? ctx.run, async () => {
         const state = initialState()
-        const fast = kind !== 'slow'
+        const fast = kind !== "slow"
         if (fast) {
-          collect(state, await step('checkQuestions', () => checkQuestions(ctx, state)))
+          collect(state, await step("checkQuestions", () => checkQuestions(ctx, state)))
           if (ctx.primary) {
             try {
               const errors = notifyOldWorkers(ctx.repo, ctx.primary)
               for (const error of errors) log(error)
-              if (errors.length || typeof ctx.previous?.takeover === 'string') state.errors.takeover = errors.join(' | ') || null
+              if (errors.length || typeof ctx.previous?.takeover === "string") state.errors.takeover = errors.join(" | ") || null
             } catch (e) {
               state.errors.takeover = (e as Error).message
               log(`OLD-RUN-READ-FAIL ${ctx.primary} ${state.errors.takeover}`)
             }
           }
         } else loadCompletions(ctx)
-        collect(state, await step('readOpenPrs', () => readOpenPrs(ctx, state)))
-        const slow = kind !== 'fast'
-        if (slow) collect(state, await step('syncBoard', () => withGhTickChild(() => syncBoard(ctx, state))))
+        collect(state, await step("readOpenPrs", () => readOpenPrs(ctx, state)))
+        const slow = kind !== "fast"
+        if (slow) collect(state, await step("syncBoard", () => withGhTickChild(() => syncBoard(ctx, state))))
         // 결정 알림은 질문 확인이 읽은 미답변 질문(state.pending)을 쓰므로 질문 확인이 도는 틱에 함께 돈다
-        if (fast) collect(state, await step('notifyPendingDecisions', () => notifyPendingDecisions(ctx, state)))
+        if (fast) collect(state, await step("notifyPendingDecisions", () => notifyPendingDecisions(ctx, state)))
         if (slow) {
-          collect(state, await step('checkWaitEventLines', () => checkWaitEventLines(ctx, state)))
-          collect(state, await step('fillTaskLinks', () => fillTaskLinks(ctx, state)))
-          collect(state, await step('syncIssueStep', () => withGhTickChild(() => syncIssueStep(ctx, state))))
-          collect(state, await step('sweepRuns', () => withGhTickChild(() => sweepRuns(ctx, state))))
-          collect(state, await step('reclaimSessions', () => reclaimSessions(ctx, state)))
+          collect(state, await step("checkWaitEventLines", () => checkWaitEventLines(ctx, state)))
+          collect(state, await step("fillTaskLinks", () => fillTaskLinks(ctx, state)))
+          collect(state, await step("syncIssueStep", () => withGhTickChild(() => syncIssueStep(ctx, state))))
+          collect(state, await step("sweepRuns", () => withGhTickChild(() => sweepRuns(ctx, state))))
+          collect(state, await step("reclaimSessions", () => reclaimSessions(ctx, state)))
         }
         const reportNetwork = () => {
           if (ghTickOffline()) log(`LOOP-GH-OFFLINE ${kind} ${n}`)
@@ -293,33 +293,33 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
           return 0
         }
         // 이미 읽은 PR 과 설정으로 CI 를 판정할 수 있다. 필요한 gh 조회만 실행기에서 막는다.
-        collect(state, await step('checkCi', () => checkCi(ctx, state)))
-        if (!ghTickOffline()) collect(state, await step('notifyMerged', () => notifyMerged(ctx, state)))
-        if (!ghTickOffline()) collect(state, await step('requestMissingBotReviews', () => requestMissingBotReviews(ctx, state)))
-        collect(state, await step('checkStalls', () => checkStalls(ctx, state)))
-        collect(state, await step('checkMovement', () => checkMovement(ctx, state)))
-        collect(state, await step('runStepChecks', () => runStepChecks(ctx, state)))
+        collect(state, await step("checkCi", () => checkCi(ctx, state)))
+        if (!ghTickOffline()) collect(state, await step("notifyMerged", () => notifyMerged(ctx, state)))
+        if (!ghTickOffline()) collect(state, await step("requestMissingBotReviews", () => requestMissingBotReviews(ctx, state)))
+        collect(state, await step("checkStalls", () => checkStalls(ctx, state)))
+        collect(state, await step("checkMovement", () => checkMovement(ctx, state)))
+        collect(state, await step("runStepChecks", () => runStepChecks(ctx, state)))
         // PR 줄의 자동 상태는 CI 감시가 읽은 필수 체크 이름을 쓰고, 차례 알림이 그 결과를 본다
-        if (!ghTickOffline()) collect(state, await step('syncPrRows', () => syncPrRows(ctx, state)))
-        collect(state, await step('notifyStepReady', () => notifyStepReady(ctx, state)))
-        collect(state, await step('fireTick', () => fireTick(ctx, state)))
-        if (!ghTickOffline()) collect(state, await step('runAutoMerge', () => runAutoMerge(ctx, state)))
-        if (!ghTickOffline()) collect(state, await step('runBotPrs', () => runBotPrs(ctx, state)))
-        if (!ghTickOffline()) collect(state, await step('watchExternalPrs', () => watchExternalPrs(ctx, state)))
-        collect(state, await step('relayQueueTurns', () => relayQueueTurns(ctx, state)))
-        if (!ghTickOffline()) collect(state, await step('settleConflicts', () => settleConflicts(ctx, state)))
-        if (!ghTickOffline()) collect(state, await step('refreshPrs', () => refreshPrs(ctx, state)))
-        collect(state, await step('checkHeavySlot', () => checkHeavySlot(ctx, state)))
-        collect(state, await step('notifyDiskLowStep', () => notifyDiskLowStep(ctx, state)))
-        collect(state, await step('checkUnanswered', () => checkUnanswered(ctx, state)))
-        collect(state, await step('checkReports', () => checkReports(ctx, state)))
-        collect(state, await step('notifyUnacked', () => notifyUnacked(ctx, state)))
-        collect(state, await step('notifyFollowups', () => notifyFollowups(ctx, state)))
-        collect(state, await step('notifyNightLog', () => notifyNightLog(ctx, state)))
-        collect(state, await step('checkLaunchQueue', () => checkLaunchQueue(ctx, state)))
-        collect(state, await step('distributeStep', () => distributeStep(ctx, state)))
-        collect(state, await step('recordTestTimes', () => recordTestTimes(ctx, state)))
-        collect(state, await step('recordCycles', () => recordCycles(ctx, state)))
+        if (!ghTickOffline()) collect(state, await step("syncPrRows", () => syncPrRows(ctx, state)))
+        collect(state, await step("notifyStepReady", () => notifyStepReady(ctx, state)))
+        collect(state, await step("fireTick", () => fireTick(ctx, state)))
+        if (!ghTickOffline()) collect(state, await step("runAutoMerge", () => runAutoMerge(ctx, state)))
+        if (!ghTickOffline()) collect(state, await step("runBotPrs", () => runBotPrs(ctx, state)))
+        if (!ghTickOffline()) collect(state, await step("watchExternalPrs", () => watchExternalPrs(ctx, state)))
+        collect(state, await step("relayQueueTurns", () => relayQueueTurns(ctx, state)))
+        if (!ghTickOffline()) collect(state, await step("settleConflicts", () => settleConflicts(ctx, state)))
+        if (!ghTickOffline()) collect(state, await step("refreshPrs", () => refreshPrs(ctx, state)))
+        collect(state, await step("checkHeavySlot", () => checkHeavySlot(ctx, state)))
+        collect(state, await step("notifyDiskLowStep", () => notifyDiskLowStep(ctx, state)))
+        collect(state, await step("checkUnanswered", () => checkUnanswered(ctx, state)))
+        collect(state, await step("checkReports", () => checkReports(ctx, state)))
+        collect(state, await step("notifyUnacked", () => notifyUnacked(ctx, state)))
+        collect(state, await step("notifyFollowups", () => notifyFollowups(ctx, state)))
+        collect(state, await step("notifyNightLog", () => notifyNightLog(ctx, state)))
+        collect(state, await step("checkLaunchQueue", () => checkLaunchQueue(ctx, state)))
+        collect(state, await step("distributeStep", () => distributeStep(ctx, state)))
+        collect(state, await step("recordTestTimes", () => recordTestTimes(ctx, state)))
+        collect(state, await step("recordCycles", () => recordCycles(ctx, state)))
         const { errors, ci, stalls } = state
         const result: TickResult = { tick_at: iso(), errors, open_prs: openNumbers(state.prs), ...(ci ? { ci } : {}), ...(stalls ? { stalls } : {}) }
         reportNetwork()
@@ -350,23 +350,23 @@ async function executeMain(argv: string[], entrypoint: string, tickRunner?: Tick
   let interval = DEFAULT_ALIVE_SEC
   try {
     const options = {
-      repo: { type: 'string' },
-      run: { type: 'string' },
-      'specs-dir': { type: 'string' },
-      start: { type: 'boolean', default: false },
-      stop: { type: 'boolean', default: false },
-      all: { type: 'boolean', default: false },
-      force: { type: 'boolean', default: false },
-      'take-over': { type: 'boolean', default: false },
-      confirmed: { type: 'string' },
-      status: { type: 'boolean', default: false },
-      foreground: { type: 'boolean', default: false },
-      once: { type: 'boolean', default: false },
-      tick: { type: 'boolean', default: false },
-      'tick-number': { type: 'string' },
-      fast: { type: 'boolean', default: false },
-      slow: { type: 'boolean', default: false },
-      help: { type: 'boolean', short: 'h' },
+      repo: { type: "string" },
+      run: { type: "string" },
+      "specs-dir": { type: "string" },
+      start: { type: "boolean", default: false },
+      stop: { type: "boolean", default: false },
+      all: { type: "boolean", default: false },
+      force: { type: "boolean", default: false },
+      "take-over": { type: "boolean", default: false },
+      confirmed: { type: "string" },
+      status: { type: "boolean", default: false },
+      foreground: { type: "boolean", default: false },
+      once: { type: "boolean", default: false },
+      tick: { type: "boolean", default: false },
+      "tick-number": { type: "string" },
+      fast: { type: "boolean", default: false },
+      slow: { type: "boolean", default: false },
+      help: { type: "boolean", short: "h" },
     } as const
     values = parseArgs({ args: expandArgs(argv, options), options }).values
     if (values.help) {
@@ -374,30 +374,30 @@ async function executeMain(argv: string[], entrypoint: string, tickRunner?: Tick
       return 0
     }
     const chosen = MODES.filter((name) => values[name])
-    if (chosen.length !== 1) throw new Usage('--start, --stop, --status, --foreground, --tick 가운데 하나만 준다')
+    if (chosen.length !== 1) throw new Usage("--start, --stop, --status, --foreground, --tick 가운데 하나만 준다")
     mode = chosen[0]
-    if (!values.repo) throw new Usage('--repo 가 필요하다')
-    if (values.once && mode !== 'foreground') throw new Usage('--once 는 --foreground 와 함께 준다')
-    if (values.all && (mode !== 'stop' || values.run)) throw new Usage('--all 은 --run 없이 --stop 과 함께 준다')
-    if (values.force && mode !== 'stop') throw new Usage('--force 는 --stop 과 함께 준다')
-    if (values['take-over'] && mode !== 'start') throw new Usage('--take-over 는 --start 와 함께 준다')
-    if (values.confirmed !== undefined && !values['take-over']) throw new Usage('--confirmed 는 --take-over 와 함께 준다')
-    if (values.confirmed !== undefined && !values.confirmed.trim()) throw new Usage('--confirmed 에 사용자 답을 준다')
-    if ((mode === 'tick') !== (values['tick-number'] !== undefined)) throw new Usage('--tick 과 --tick-number 는 함께 준다')
-    if ((values.fast || values.slow) && mode !== 'tick') throw new Usage('--fast 와 --slow 는 --tick 과 함께 준다')
-    if (values.fast && values.slow) throw new Usage('--fast 와 --slow 는 함께 줄 수 없다')
-    if (mode === 'tick') {
-      const raw = values['tick-number'] as string
+    if (!values.repo) throw new Usage("--repo 가 필요하다")
+    if (values.once && mode !== "foreground") throw new Usage("--once 는 --foreground 와 함께 준다")
+    if (values.all && (mode !== "stop" || values.run)) throw new Usage("--all 은 --run 없이 --stop 과 함께 준다")
+    if (values.force && mode !== "stop") throw new Usage("--force 는 --stop 과 함께 준다")
+    if (values["take-over"] && mode !== "start") throw new Usage("--take-over 는 --start 와 함께 준다")
+    if (values.confirmed !== undefined && !values["take-over"]) throw new Usage("--confirmed 는 --take-over 와 함께 준다")
+    if (values.confirmed !== undefined && !values.confirmed.trim()) throw new Usage("--confirmed 에 사용자 답을 준다")
+    if ((mode === "tick") !== (values["tick-number"] !== undefined)) throw new Usage("--tick 과 --tick-number 는 함께 준다")
+    if ((values.fast || values.slow) && mode !== "tick") throw new Usage("--fast 와 --slow 는 --tick 과 함께 준다")
+    if (values.fast && values.slow) throw new Usage("--fast 와 --slow 는 함께 줄 수 없다")
+    if (mode === "tick") {
+      const raw = values["tick-number"] as string
       if (!/^\d+$/.test(raw) || Number(raw) < 1) throw new Usage(`--tick-number 는 1 이상의 정수다: ${raw}`)
       tickNumber = Number(raw)
     }
-    if (mode === 'foreground') interval = aliveSec()
+    if (mode === "foreground") interval = aliveSec()
   } catch (e) {
     process.stderr.write(`${USAGE}\norch-loop: ${(e as Error).message}\n`)
     return 2
   }
   const repo = mainCheckout(resolve(values.repo as string))
-  if (mode === 'stop') {
+  if (mode === "stop") {
     let run = (values.run as string | undefined) || null
     if (!run && !values.all) {
       try {
@@ -410,22 +410,22 @@ async function executeMain(argv: string[], entrypoint: string, tickRunner?: Tick
     }
     return stop(repo, run, values.all as boolean, values.force as boolean)
   }
-  if (mode === 'status') return status(repo)
+  if (mode === "status") return status(repo)
 
   let ctx: Context
   try {
-    ctx = context(repo, values.run, values['specs-dir'])
+    ctx = context(repo, values.run, values["specs-dir"])
   } catch (e) {
     if (!(e instanceof ConfigError)) throw e
     process.stderr.write(`orch-loop: ${e.message}\n`)
     return 2
   }
   setNoticeOwner(ctx.repo)
-  if (mode === 'start') return start(ctx, entrypoint, { takeOver: values['take-over'] as boolean, confirmed: (values.confirmed as string | undefined)?.trim() ?? null })
+  if (mode === "start") return start(ctx, entrypoint, { takeOver: values["take-over"] as boolean, confirmed: (values.confirmed as string | undefined)?.trim() ?? null })
   handleSignals()
-  if (mode === 'tick') {
+  if (mode === "tick") {
     watchParent()
-    return tick(ctx, tickNumber, values.slow ? 'slow' : values.fast ? 'fast' : 'all')
+    return tick(ctx, tickNumber, values.slow ? "slow" : values.fast ? "fast" : "all")
   }
   return foreground(ctx, values.once as boolean, interval, entrypoint, tickRunner)
 }

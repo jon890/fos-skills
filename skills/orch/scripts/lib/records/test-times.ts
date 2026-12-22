@@ -25,10 +25,10 @@
 // 틱(testTimesTick): 설정에 test_times.workflow 가 없으면 아무것도 하지 않는다. 30분에 한 번만 CI 를 조회하고 판단한다.
 //   주간 알림은 마지막으로 보낸 지 7일이 지났고 CI 기록이 있으면 상위 10개와 마지막 로컬 전체 실행 한 줄을 TEST-TIMES-WEEKLY 로 보낸다
 
-import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { withFileLock } from '../../../../../modules/file-lock.ts'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { withFileLock } from "../../../../../modules/file-lock.ts"
 import {
   allShards,
   BOARD_ITEM_ID,
@@ -46,28 +46,28 @@ import {
   testTimesSettings,
   topFiles,
   weeklyText,
-} from '../../core/test-times.ts'
-import type { Judgement, Machine, Shard, TestTimesSettings, TimesRecord } from '../../core/test-times.ts'
-import { boardPath, writeBoard } from '../board/board-file.ts'
-import type { BoardOp } from '../../../../../modules/work-board/ops.ts'
-import { readBoard } from '../board/board.ts'
-import { loadConfig } from '../config.ts'
-import { gh, ghJson } from '../github/gh.ts'
-import { git } from '../git.ts'
-import { makeParent, pathOf } from '../paths.ts'
+} from "../../core/test-times.ts"
+import type { Judgement, Machine, Shard, TestTimesSettings, TimesRecord } from "../../core/test-times.ts"
+import { boardPath, writeBoard } from "../board/board-file.ts"
+import type { BoardOp } from "../../../../../modules/work-board/ops.ts"
+import { readBoard } from "../board/board.ts"
+import { loadConfig } from "../config.ts"
+import { gh, ghJson } from "../github/gh.ts"
+import { git } from "../git.ts"
+import { makeParent, pathOf } from "../paths.ts"
 
 export const POLL_MS = 30 * 60 * 1000
 export const WEEK_MS = 7 * DAY_MS
 export const RUNS_PER_POLL = 3
 
-const recordsFile = (repo: string) => join(pathOf('state', repo), 'test-times.jsonl')
-const skippedFile = (repo: string) => join(pathOf('state', repo), 'test-times-skipped.json')
-const notifiedFile = (repo: string) => join(pathOf('state', repo), 'test-times-notified.json')
+const recordsFile = (repo: string) => join(pathOf("state", repo), "test-times.jsonl")
+const skippedFile = (repo: string) => join(pathOf("state", repo), "test-times-skipped.json")
+const notifiedFile = (repo: string) => join(pathOf("state", repo), "test-times-notified.json")
 
 function readJson(file: string): Record<string, unknown> {
   try {
-    const data: unknown = JSON.parse(readFileSync(file, 'utf8'))
-    return data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : {}
+    const data: unknown = JSON.parse(readFileSync(file, "utf8"))
+    return data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : {}
   } catch {
     return {}
   }
@@ -80,14 +80,14 @@ function writeAtomic(file: string, text: string): void {
 
 function parseLines(text: string): TimesRecord[] {
   return text
-    .split('\n')
+    .split("\n")
     .map((line) => (line.trim() ? parseRecord(line) : null))
     .filter((r): r is TimesRecord => r !== null)
 }
 
 export function readRecords(repo: string): TimesRecord[] {
   try {
-    return parseLines(readFileSync(recordsFile(repo), 'utf8'))
+    return parseLines(readFileSync(recordsFile(repo), "utf8"))
   } catch {
     return []
   }
@@ -100,16 +100,16 @@ export function appendRecord(repo: string, record: TimesRecord, now = Date.now()
   return withFileLock(file, () => {
     let records: TimesRecord[] = []
     try {
-      records = parseLines(readFileSync(file, 'utf8'))
+      records = parseLines(readFileSync(file, "utf8"))
     } catch {
       /* 처음 쓴다 */
     }
     records = prune(records, now)
-    const index = record.source === 'ci' && record.run !== null ? records.findIndex((r) => r.source === 'ci' && r.run === record.run) : -1
+    const index = record.source === "ci" && record.run !== null ? records.findIndex((r) => r.source === "ci" && r.run === record.run) : -1
     const added = index === -1 || (refresh && Date.parse(record.at) > Date.parse(records[index].at))
     if (index === -1) records.push(record)
     else if (added) records[index] = record
-    writeAtomic(file, records.map((r) => JSON.stringify(r)).join('\n') + (records.length ? '\n' : ''))
+    writeAtomic(file, records.map((r) => JSON.stringify(r)).join("\n") + (records.length ? "\n" : ""))
     return added
   })
 }
@@ -121,9 +121,9 @@ function readSkipped(repo: string, now: number): Record<string, Skipped> {
   const skipped: Record<string, Skipped> = {}
   for (const [id, value] of Object.entries(raw)) {
     // 예전 형식은 skipped job 때문에 빠졌는지 알 수 없어 다시 확인한다
-    if (!value || typeof value !== 'object') continue
+    if (!value || typeof value !== "object") continue
     const { updatedAt, reason } = value as Partial<Skipped>
-    if (typeof updatedAt === 'string' && typeof reason === 'string' && Date.parse(updatedAt) >= now - KEEP_DAYS * DAY_MS) {
+    if (typeof updatedAt === "string" && typeof reason === "string" && Date.parse(updatedAt) >= now - KEEP_DAYS * DAY_MS) {
       skipped[id] = { updatedAt, reason }
     }
   }
@@ -135,7 +135,7 @@ function markSkipped(repo: string, run: string, entry: Skipped, now: number): vo
   makeParent(file, repo)
   withFileLock(file, () => {
     const skipped = readSkipped(repo, now)
-    if (Date.parse(skipped[run]?.updatedAt ?? '') > Date.parse(entry.updatedAt)) return
+    if (Date.parse(skipped[run]?.updatedAt ?? "") > Date.parse(entry.updatedAt)) return
     skipped[run] = entry
     writeAtomic(file, JSON.stringify(skipped))
   })
@@ -154,9 +154,9 @@ function writeNotified(repo: string, patch: Notified): void {
 }
 
 export function defaultBranch(repo: string): string {
-  const head = git(repo, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])
-  const name = head.code === 0 ? head.stdout.trim().replace(/^origin\//, '') : ''
-  return name || 'main'
+  const head = git(repo, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
+  const name = head.code === 0 ? head.stdout.trim().replace(/^origin\//, "") : ""
+  return name || "main"
 }
 
 function filesUnder(dir: string, match: (name: string) => boolean): string[] {
@@ -170,10 +170,10 @@ function filesUnder(dir: string, match: (name: string) => boolean): string[] {
 }
 
 // 결과 파일을 형식대로 shard 로 읽는다
-export function readShards(paths: string[], format: TestTimesSettings['format']): Shard[] {
+export function readShards(paths: string[], format: TestTimesSettings["format"]): Shard[] {
   return paths.map((file) => {
-    const text = readFileSync(file, 'utf8')
-    return format === 'junit' ? parseJunit(text) : parseRunTestsSummary(text)
+    const text = readFileSync(file, "utf8")
+    return format === "junit" ? parseJunit(text) : parseRunTestsSummary(text)
   })
 }
 
@@ -181,7 +181,7 @@ type RunRow = { databaseId: number; headSha: string; conclusion: string; updated
 type Job = { name?: string; conclusion?: string }
 export type Collected = { recorded: string[]; skipped: string[]; error: string | null; emptyReason?: string }
 
-const BROKEN_JOB = new Set(['cancelled', 'timed_out'])
+const BROKEN_JOB = new Set(["cancelled", "timed_out"])
 
 function latestArtifacts(dir: string): string[] {
   const newest = new Map<string, { name: string; attempt: number }>()
@@ -200,15 +200,15 @@ export function collectCi(repo: string, s: TestTimesSettings, now = Date.now()):
   const branch = s.branch ?? defaultBranch(repo)
   const cutoff = now - KEEP_DAYS * DAY_MS
   const rows: RunRow[] = []
-  for (const event of ['push', 'schedule']) {
+  for (const event of ["push", "schedule"]) {
     const list = ghJson<RunRow[]>(
-      ['run', 'list', '--workflow', s.workflow as string, '--branch', branch, '--event', event, '--status', 'completed', '--limit', '10', '--json', 'databaseId,headSha,conclusion,updatedAt'],
+      ["run", "list", "--workflow", s.workflow as string, "--branch", branch, "--event", event, "--status", "completed", "--limit", "10", "--json", "databaseId,headSha,conclusion,updatedAt"],
       { cwd: repo },
     )
     if (list.ok) rows.push(...list.data.filter((row) => Date.parse(row.updatedAt) >= cutoff))
     else got.error = list.error
   }
-  const records = readRecords(repo).filter((r) => r.source === 'ci')
+  const records = readRecords(repo).filter((r) => r.source === "ci")
   const recordedAt = new Map(records.map((r) => [r.run, Date.parse(r.at)]))
   const skipped = readSkipped(repo, now)
   // 한 번 조회에서 내려받는 실행 수를 줄여 빠른 틱을 오래 막지 않는다. 남은 실행은 다음 조회가 받는다
@@ -232,65 +232,65 @@ export function collectCi(repo: string, s: TestTimesSettings, now = Date.now()):
       skip(`실행이 ${row.conclusion} 상태로 끝났다`)
       continue
     }
-    const view = ghJson<{ jobs?: Job[] }>(['run', 'view', id, '--json', 'jobs'], { cwd: repo })
+    const view = ghJson<{ jobs?: Job[] }>(["run", "view", id, "--json", "jobs"], { cwd: repo })
     if (!view.ok) {
       got.error = view.error
       continue
     }
-    const broken = (view.data.jobs ?? []).find((job) => BROKEN_JOB.has(job.conclusion ?? ''))
+    const broken = (view.data.jobs ?? []).find((job) => BROKEN_JOB.has(job.conclusion ?? ""))
     if (broken) {
-      skip(`${broken.name ?? 'job'}이 ${broken.conclusion} 상태로 끝났다`)
+      skip(`${broken.name ?? "job"}이 ${broken.conclusion} 상태로 끝났다`)
       continue
     }
-    const dir = mkdtempSync(join(tmpdir(), 'test-times-'))
+    const dir = mkdtempSync(join(tmpdir(), "test-times-"))
     try {
-      const down = gh(['run', 'download', id, '--pattern', s.artifact, '--dir', dir], { cwd: repo, cache: false })
+      const down = gh(["run", "download", id, "--pattern", s.artifact, "--dir", dir], { cwd: repo, cache: false })
       if (down.code !== 0) {
         if (/no (valid )?artifacts?|no artifact matches/i.test(`${down.stderr}\n${down.stdout}`)) skip(`${s.artifact}에 맞는 artifact가 없다`)
         else got.error = `gh run download ${id} 가 종료 코드 ${down.code} 로 끝났다: ${(down.stderr || down.stdout).trim()}`
         continue
       }
-      const match = s.format === 'junit' ? (name: string) => name.endsWith('.xml') : (name: string) => name === 'summary.txt'
+      const match = s.format === "junit" ? (name: string) => name.endsWith(".xml") : (name: string) => name === "summary.txt"
       // gh run download --pattern 은 하나만 받아도 artifact 이름별로 디렉터리를 만든다
       const files = latestArtifacts(dir).flatMap((artifact) => filesUnder(artifact, match))
       const shards = readShards(files, s.format)
       if (!allShards(shards)) {
-        skip(files.length ? '끝 줄이 없거나 빠진 shard가 있다' : `artifact에 ${s.format} 결과 파일이 없다`)
+        skip(files.length ? "끝 줄이 없거나 빠진 shard가 있다" : `artifact에 ${s.format} 결과 파일이 없다`)
         continue
       }
-      if (appendRecord(repo, mergeShards(shards, { source: 'ci', run: id, sha: row.headSha || null, at: row.updatedAt }), now, true)) got.recorded.push(id)
+      if (appendRecord(repo, mergeShards(shards, { source: "ci", run: id, sha: row.headSha || null, at: row.updatedAt }), now, true)) got.recorded.push(id)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
   }
   if (records.length === 0 && got.recorded.length === 0) {
     const reasons = rows.flatMap((row) => skipped[String(row.databaseId)]?.reason ?? [])
-    got.emptyReason = got.error ?? ([...new Set(reasons)].join(' / ') || `${branch} 브랜치에 보존 기간 안에 완료된 push·schedule 실행이 없다`)
+    got.emptyReason = got.error ?? ([...new Set(reasons)].join(" / ") || `${branch} 브랜치에 보존 기간 안에 완료된 push·schedule 실행이 없다`)
   }
   return got
 }
 
-export type BoardAction = 'created' | 'updated' | 'reopened' | 'kept' | 'none' | 'no-board'
+export type BoardAction = "created" | "updated" | "reopened" | "kept" | "none" | "no-board"
 // closedAt 은 보드에서 본 done 항목의 닫은 시각이다. 항목이 지워진 뒤에도 그 시각 뒤 기록으로만 판단하려고 기억한다
 export type BoardResult = { action: BoardAction; count: number; error: string | null; closedAt?: string | null }
 
 function detailTexts(item: Record<string, unknown>): string[] {
   const details = Array.isArray(item.details) ? item.details : []
-  return details.map((line) => (typeof line === 'string' ? line : line && typeof line === 'object' ? String((line as { text?: unknown }).text ?? '') : '')).filter(Boolean)
+  return details.map((line) => (typeof line === "string" ? line : line && typeof line === "object" ? String((line as { text?: unknown }).text ?? "") : "")).filter(Boolean)
 }
 
 // 머리 주석의 「보드 반영」
 export function applyBoard(repo: string, j: Judgement, records: TimesRecord[], s: TestTimesSettings, now = Date.now(), lastClosed: number | null = null): BoardResult {
-  if (isEmpty(j)) return { action: 'none', count: 0, error: null }
+  if (isEmpty(j)) return { action: "none", count: 0, error: null }
   let file: string
   try {
     file = boardPath(repo)
   } catch (e) {
-    return { action: 'none', count: 0, error: `보드 경로를 정하지 못했다: ${(e as Error).message}` }
+    return { action: "none", count: 0, error: `보드 경로를 정하지 못했다: ${(e as Error).message}` }
   }
-  if (!existsSync(file)) return { action: 'no-board', count: 0, error: null }
+  if (!existsSync(file)) return { action: "no-board", count: 0, error: null }
   const set = (lines: string[], extra: { status?: string; title?: string } = {}): BoardOp => ({
-    kind: 'set',
+    kind: "set",
     id: BOARD_ITEM_ID,
     ...(extra.status ? { status: extra.status } : {}),
     fields: extra.title ? { title: extra.title } : {},
@@ -298,30 +298,30 @@ export function applyBoard(repo: string, j: Judgement, records: TimesRecord[], s
   })
   const write = (op: BoardOp, action: BoardAction, count: number): BoardResult => {
     const done = writeBoard(file, [op])
-    return done.code === 0 ? { action, count, error: null } : { action: 'none', count: 0, error: `보드 ${BOARD_ITEM_ID}: ${done.stderr.replace(/\s+/g, ' ').trim()}` }
+    return done.code === 0 ? { action, count, error: null } : { action: "none", count: 0, error: `보드 ${BOARD_ITEM_ID}: ${done.stderr.replace(/\s+/g, " ").trim()}` }
   }
   const item = readBoard(file).find((entry) => entry.id === BOARD_ITEM_ID)
   if (!item) {
     // 닫은 항목을 보드에서 지웠으면 기억한 닫은 시각 뒤 기록으로만 판단한다. 닫기 전 기록으로 바로 다시 만들지 않는다
     const fresh = lastClosed === null ? j : judge(records, s, now, lastClosed)
-    if (isEmpty(fresh)) return { action: 'kept', count: 0, error: null }
-    return { ...write(set(boardLines(fresh, s), { status: 'wait', title: BOARD_TITLE }), 'created', fresh.files.length), closedAt: null }
+    if (isEmpty(fresh)) return { action: "kept", count: 0, error: null }
+    return { ...write(set(boardLines(fresh, s), { status: "wait", title: BOARD_TITLE }), "created", fresh.files.length), closedAt: null }
   }
-  if (item.status === 'wait') {
+  if (item.status === "wait") {
     const lines = boardLines(j, s)
-    if (JSON.stringify(detailTexts(item)) === JSON.stringify(lines)) return { action: 'kept', count: j.files.length, error: null }
-    return write(set(lines), 'updated', j.files.length)
+    if (JSON.stringify(detailTexts(item)) === JSON.stringify(lines)) return { action: "kept", count: j.files.length, error: null }
+    return write(set(lines), "updated", j.files.length)
   }
-  if (item.status !== 'done') return { action: 'kept', count: j.files.length, error: null }
-  const closedText = String(item.stepAt ?? item.updatedAt ?? '')
+  if (item.status !== "done") return { action: "kept", count: j.files.length, error: null }
+  const closedText = String(item.stepAt ?? item.updatedAt ?? "")
   const closed = Date.parse(closedText)
   const closedAt = Number.isNaN(closed) ? null : new Date(closed).toISOString()
   const again = judge(records, s, now, Number.isNaN(closed) ? null : closed)
-  if (isEmpty(again)) return { action: 'kept', count: 0, error: null, closedAt }
-  return { ...write(set(boardLines(again, s), { status: 'wait' }), 'reopened', again.files.length), closedAt: null }
+  if (isEmpty(again)) return { action: "kept", count: 0, error: null, closedAt }
+  return { ...write(set(boardLines(again, s), { status: "wait" }), "reopened", again.files.length), closedAt: null }
 }
 
-export type Notify = (kind: 'TEST-TIMES-SLOW' | 'TEST-TIMES-WEEKLY', text: string) => void
+export type Notify = (kind: "TEST-TIMES-SLOW" | "TEST-TIMES-WEEKLY", text: string) => void
 export type TickOutcome = { ran: boolean; collected: Collected | null; board: BoardResult | null; weekly: boolean; errors: string[] }
 
 // 머리 주석의 「틱」. force 면 30분 간격을 보지 않는다
@@ -343,17 +343,17 @@ export function testTimesTick(repo: string, notify: Notify, now = Date.now(), fo
   if (out.board.closedAt !== undefined && out.board.closedAt !== (state.closed_at ?? null)) writeNotified(repo, { closed_at: out.board.closedAt })
   // 만들거나 다시 연 알림은 보내기 전에 남겨, 보내지 못하면 다음 조회가 다시 보낸다
   let pending = state.slow_pending ?? null
-  if (out.board.action === 'created' || out.board.action === 'reopened') {
+  if (out.board.action === "created" || out.board.action === "reopened") {
     pending = out.board.count ? `${out.board.count}개, 항목 ${BOARD_ITEM_ID}` : `전체 시간, 항목 ${BOARD_ITEM_ID}`
     writeNotified(repo, { slow_pending: pending })
   }
   if (pending) {
-    notify('TEST-TIMES-SLOW', pending)
+    notify("TEST-TIMES-SLOW", pending)
     writeNotified(repo, { slow_pending: null })
   }
   const top = topFiles(records, s)
   if (top.length && (!state.weekly_at || now - Date.parse(state.weekly_at) >= WEEK_MS)) {
-    notify('TEST-TIMES-WEEKLY', weeklyText(top, records))
+    notify("TEST-TIMES-WEEKLY", weeklyText(top, records))
     writeNotified(repo, { weekly_at: new Date(now).toISOString() })
     out.weekly = true
   }
@@ -361,10 +361,10 @@ export function testTimesTick(repo: string, notify: Notify, now = Date.now(), fo
 }
 
 // 로컬 전체 실행의 기록. 실행기가 끝에 부른다(설계 「기록 줄」)
-export function recordLocal(repo: string, summary: string, machine: Machine, now = Date.now()): 'recorded' | 'incomplete' {
-  const shard = parseRunTestsSummary(readFileSync(summary, 'utf8'))
-  if (!shard.complete) return 'incomplete'
-  const sha = git(repo, ['rev-parse', 'HEAD'])
-  appendRecord(repo, mergeShards([shard], { source: 'local', run: null, sha: sha.code === 0 ? sha.stdout.trim() : null, at: new Date(now).toISOString(), machine }), now)
-  return 'recorded'
+export function recordLocal(repo: string, summary: string, machine: Machine, now = Date.now()): "recorded" | "incomplete" {
+  const shard = parseRunTestsSummary(readFileSync(summary, "utf8"))
+  if (!shard.complete) return "incomplete"
+  const sha = git(repo, ["rev-parse", "HEAD"])
+  appendRecord(repo, mergeShards([shard], { source: "local", run: null, sha: sha.code === 0 ? sha.stdout.trim() : null, at: new Date(now).toISOString(), machine }), now)
+  return "recorded"
 }

@@ -9,8 +9,8 @@
 type Json = Record<string, unknown>
 
 function first(...values: unknown[]): string {
-  for (const value of values) if (typeof value === 'string' && value) return value
-  return ''
+  for (const value of values) if (typeof value === "string" && value) return value
+  return ""
 }
 
 export function senderOf(message: Json): string {
@@ -30,12 +30,12 @@ export function subjectOf(message: Json): string {
 }
 export function payloadOf(message: Json): Json {
   let value = message.payload
-  if (typeof value === 'string') {
+  if (typeof value === "string") {
     try {
       value = JSON.parse(value)
     } catch {
       return {}
     }
   }
-  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Json) : {}
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Json) : {}
 }

@@ -22,11 +22,11 @@
 // JSON map 은 본문 파일이 없어 그 스크립트로 따로 검사할 수 없기 때문이다.
 // 걸리면 종료 코드 3 으로 멈추고, 의도한 참조라고 사용자가 확인하면 `--allow-refs` 로 넘긴다.
 
-import { readFileSync, realpathSync, statSync } from 'node:fs'
-import { dirname, isAbsolute, join } from 'node:path'
-import { findings } from './check_reply_body.ts'
-import { write } from './io.ts'
-import { normalizeNewlines, pyDecode, pySplitLines, pyStrip } from './kit/py.ts'
+import { readFileSync, realpathSync, statSync } from "node:fs"
+import { dirname, isAbsolute, join } from "node:path"
+import { findings } from "./check_reply_body.ts"
+import { write } from "./io.ts"
+import { normalizeNewlines, pyDecode, pySplitLines, pyStrip } from "./kit/py.ts"
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
@@ -109,29 +109,29 @@ function readBody(path: string, label: string): string {
 // 하나라도 틀리면 아무것도 달지 않도록 `MapError` 를 던진다.
 export function parseMap(text: string, base: string): Entry[] {
   const entries: Entry[] = []
-  if (pyStrip(text).startsWith('{')) {
+  if (pyStrip(text).startsWith("{")) {
     let data: unknown
     try {
       data = JSON.parse(text)
     } catch (error) {
       throw new MapError(`JSON 을 읽지 못했다: ${(error as Error).message}`)
     }
-    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new MapError('JSON 은 {"THREAD_ID": "본문"} 객체여야 한다')
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new MapError('JSON 은 {"THREAD_ID": "본문"} 객체여야 한다')
     for (const [tid, body] of Object.entries(data as Record<string, unknown>)) {
-      if (!pyStrip(tid) || typeof body !== 'string' || !pyStrip(body)) throw new MapError(`스레드 ${tid}: 본문은 비지 않은 문자열이어야 한다`)
+      if (!pyStrip(tid) || typeof body !== "string" || !pyStrip(body)) throw new MapError(`스레드 ${tid}: 본문은 비지 않은 문자열이어야 한다`)
       entries.push({ tid: pyStrip(tid), body })
     }
   } else {
     pySplitLines(text).forEach((line, index) => {
       const label = `줄 ${index + 1}`
-      if (!pyStrip(line) || pyStrip(line).startsWith('#')) return
-      const parts = line.split('\t')
+      if (!pyStrip(line) || pyStrip(line).startsWith("#")) return
+      const parts = line.split("\t")
       if (parts.length !== 2 || !pyStrip(parts[0]) || !pyStrip(parts[1])) throw new MapError(`${label}: \`THREAD_ID<탭>본문파일\` 꼴이 아니다: ${line}`)
       const file = pyStrip(parts[1])
       entries.push({ tid: pyStrip(parts[0]), body: readBody(isAbsolute(file) ? file : join(base, file), label) })
     })
   }
-  if (entries.length === 0) throw new MapError('달 답글이 없다')
+  if (entries.length === 0) throw new MapError("달 답글이 없다")
   const seen = new Set<string>()
   for (const { tid } of entries) {
     if (seen.has(tid)) throw new MapError(`스레드 ${tid} 가 두 번 나온다`)
@@ -151,7 +151,7 @@ export function checkBodies(entries: Entry[]): string[] {
 
 // map 파일이나 `-`(표준 입력)을 읽어 푼다
 export function loadMap(source: string, stdin: () => string): Entry[] {
-  if (source === '-') return parseMap(stdin(), process.cwd())
+  if (source === "-") return parseMap(stdin(), process.cwd())
   let bytes: Uint8Array
   try {
     bytes = readFileSync(source)
@@ -167,8 +167,8 @@ class Failed extends Error {}
 class BadInput extends Error {}
 
 function call(gh: Gh, query: string, vars: Record<string, string>): Json {
-  const args = ['api', 'graphql', '-f', `query=${query}`]
-  for (const [key, value] of Object.entries(vars)) args.push('-f', `${key}=${value}`)
+  const args = ["api", "graphql", "-f", `query=${query}`]
+  for (const [key, value] of Object.entries(vars)) args.push("-f", `${key}=${value}`)
   const [code, out, err] = gh(args)
   if (code !== 0) throw new Failed(pyStrip(err) || pyStrip(out) || `gh 종료 코드 ${code}`)
   try {
@@ -185,18 +185,18 @@ function matchingReplies(gh: Gh, entry: Entry, firstPage: Json): { posted: boole
   let page = firstPage
   const seen = new Set<string>()
   while (true) {
-    if (!Array.isArray(page?.nodes) || typeof page.pageInfo?.hasPreviousPage !== 'boolean') {
+    if (!Array.isArray(page?.nodes) || typeof page.pageInfo?.hasPreviousPage !== "boolean") {
       throw new Failed(`스레드 ${entry.tid} 의 댓글 페이지를 읽지 못했다`)
     }
     for (const comment of page.nodes) {
-      if (!comment?.viewerDidAuthor || pyStrip(comment.body ?? '') !== body) continue
-      if (comment.state === 'PENDING') pending = true
+      if (!comment?.viewerDidAuthor || pyStrip(comment.body ?? "") !== body) continue
+      if (comment.state === "PENDING") pending = true
       else posted = true
     }
     if (!page.pageInfo.hasPreviousPage) return { posted, pending }
 
     const before = page.pageInfo.startCursor
-    if (typeof before !== 'string' || !before || seen.has(before)) {
+    if (typeof before !== "string" || !before || seen.has(before)) {
       throw new Failed(`스레드 ${entry.tid} 의 이전 댓글 페이지를 찾지 못했다`)
     }
     seen.add(before)
@@ -207,9 +207,9 @@ function matchingReplies(gh: Gh, entry: Entry, firstPage: Json): { posted: boole
 type Plan = { prId: string; prNumber: number; repo: string; todo: Entry[]; skipped: string[]; skippedPending: number; unresolved: string[] }
 
 function plan(gh: Gh, entries: Entry[], opts: Options): Plan {
-  let prId = ''
+  let prId = ""
   let prNumber = 0
-  let prRepo = ''
+  let prRepo = ""
   const todo: Entry[] = []
   const skipped: string[] = []
   const unresolved: string[] = []
@@ -217,8 +217,8 @@ function plan(gh: Gh, entries: Entry[], opts: Options): Plan {
   for (const entry of entries) {
     const node = call(gh, THREAD_QUERY, { id: entry.tid }).node
     if (!node || !node.pullRequest) throw new BadInput(`리뷰 스레드가 아니거나 찾을 수 없다: ${entry.tid}`)
-    const url = URL.parse(node.pullRequest.url ?? '')
-    const repo = url?.pathname.split('/').slice(1, 3).join('/').toLowerCase()
+    const url = URL.parse(node.pullRequest.url ?? "")
+    const repo = url?.pathname.split("/").slice(1, 3).join("/").toLowerCase()
     if (!repo || url?.host.toLowerCase() !== opts.host.toLowerCase() || (opts.repo && repo !== opts.repo.toLowerCase())) {
       throw new BadInput(`스레드 ${entry.tid} 는 지정한 호스트 또는 저장소의 PR 에 속하지 않는다`)
     }
@@ -244,12 +244,12 @@ function plan(gh: Gh, entries: Entry[], opts: Options): Plan {
 
 // PR 과 커밋을 같은 호스트의 API 로 대조한다. 로컬에 없는 원격 커밋도 확인한다.
 function checkFixCommit(gh: Gh, p: Plan, fixCommit: string): void {
-  const [headCode, headOut] = gh(['api', `repos/${p.repo}/pulls/${p.prNumber}`, '--jq', '.head.sha'])
+  const [headCode, headOut] = gh(["api", `repos/${p.repo}/pulls/${p.prNumber}`, "--jq", ".head.sha"])
   const head = headOut.trim()
   if (headCode === 0 && COMMIT_SHA.test(head)) {
     if (head.toLowerCase() === fixCommit) return
-    const [code, status] = gh(['api', `repos/${p.repo}/compare/${fixCommit}...${head}`, '--jq', '.status'])
-    if (code === 0 && ['ahead', 'identical'].includes(status.trim())) return
+    const [code, status] = gh(["api", `repos/${p.repo}/compare/${fixCommit}...${head}`, "--jq", ".status"])
+    if (code === 0 && ["ahead", "identical"].includes(status.trim())) return
   }
   throw new Failed(`수정 커밋 ${fixCommit} 이 PR #${p.prNumber} 의 원격 head 에 포함됐는지 확인하지 못했다. push 한 뒤 PR head 를 확인한다. 스레드는 닫지 않았다`)
 }
@@ -257,7 +257,7 @@ function checkFixCommit(gh: Gh, p: Plan, fixCommit: string): void {
 function findPending(gh: Gh, prId: string): { id: string; comments: number; hasBody: boolean } | null {
   const reviews = call(gh, PENDING_QUERY, { pr: prId }).node?.reviews?.nodes ?? []
   const mine = reviews.find((r: Json) => r.viewerDidAuthor)
-  return mine ? { id: mine.id, comments: mine.comments?.totalCount ?? 0, hasBody: Boolean(pyStrip(mine.body ?? '')) } : null
+  return mine ? { id: mine.id, comments: mine.comments?.totalCount ?? 0, hasBody: Boolean(pyStrip(mine.body ?? "")) } : null
 }
 
 // 답글을 리뷰 하나로 단다. 종료 코드: 0 성공, 1 GitHub 호출 실패, 2 스레드 입력 오류, 3 사용자 확인이 필요해 멈췄다
@@ -271,24 +271,24 @@ export function replyAsReview(gh: Gh, entries: Entry[], opts: Options): number {
     const submit = p.todo.length > 0 || p.skippedPending > 0
     const resolveIds = opts.fixCommit || opts.noFix ? p.unresolved : []
     if (opts.fixCommit && resolveIds.length) checkFixCommit(gh, p, opts.fixCommit)
-    const mark = opts.dryRun ? '할 일: ' : ''
+    const mark = opts.dryRun ? "할 일: " : ""
 
     const drafts: string[] = []
-    if (pending?.hasBody) drafts.push('총평 본문')
+    if (pending?.hasBody) drafts.push("총평 본문")
     if (others > 0) drafts.push(`다른 초안 댓글 ${others}건`)
-    const draftSummary = drafts.join(', ')
+    const draftSummary = drafts.join(", ")
     if (pending && submit && drafts.length && !opts.withPending) {
       write(2, `멈춤: 내 pending 리뷰(${pending.id})에 이번 답글과 함께 공개될 내용이 있다 (${draftSummary}). 리뷰를 내면 함께 공개된다.\n`)
-      write(2, '사용자에게 확인받고, 함께 내도 되면 --with-pending 을 붙여 다시 돌린다. 아무것도 달지 않았다\n')
+      write(2, "사용자에게 확인받고, 함께 내도 되면 --with-pending 을 붙여 다시 돌린다. 아무것도 달지 않았다\n")
       return 3
     }
-    if (submit) write(1, `${mark}PR #${p.prNumber} 리뷰: ${pending ? `내 pending 리뷰를 이어 쓴다(${pending.id})` : '새 pending 리뷰를 만든다'}\n`)
+    if (submit) write(1, `${mark}PR #${p.prNumber} 리뷰: ${pending ? `내 pending 리뷰를 이어 쓴다(${pending.id})` : "새 pending 리뷰를 만든다"}\n`)
     if (submit && drafts.length) write(2, `알림: 내 pending 리뷰에서 다음 내용이 함께 나간다 (${draftSummary})\n`)
     for (const tid of p.skipped) write(1, `[${tid}] 같은 답글이 이미 있어 건너뛴다\n`)
 
     if (opts.dryRun) {
       for (const { tid } of p.todo) write(1, `${mark}[${tid}] 답글을 단다\n`)
-      write(1, submit ? `${mark}리뷰를 COMMENT 로 한 번 낸다\n` : '새로 달 답글이 없어 리뷰를 내지 않는다\n')
+      write(1, submit ? `${mark}리뷰를 COMMENT 로 한 번 낸다\n` : "새로 달 답글이 없어 리뷰를 내지 않는다\n")
       for (const tid of resolveIds) write(1, `${mark}[${tid}] resolve 한다\n`)
       return 0
     }
@@ -297,18 +297,18 @@ export function replyAsReview(gh: Gh, entries: Entry[], opts: Options): number {
       let reviewId = pending?.id
       if (!reviewId) {
         reviewId = call(gh, ADD_REVIEW, { pr: p.prId }).addPullRequestReview?.pullRequestReview?.id
-        if (!reviewId) throw new Failed('pending 리뷰를 만들지 못했다')
+        if (!reviewId) throw new Failed("pending 리뷰를 만들지 못했다")
         created = reviewId
       }
       for (const entry of p.todo) {
         const url = call(gh, ADD_REPLY, { review: reviewId, threadId: entry.tid, body: entry.body }).addPullRequestReviewThreadReply?.comment?.url
-        write(1, `[${entry.tid}] 답글을 붙였다 ${url ?? ''}\n`.replace(' \n', '\n'))
+        write(1, `[${entry.tid}] 답글을 붙였다 ${url ?? ""}\n`.replace(" \n", "\n"))
       }
       const url = call(gh, SUBMIT_REVIEW, { review: reviewId }).submitPullRequestReview?.pullRequestReview?.url
       created = null
       write(1, `리뷰를 냈다: ${url ?? reviewId}\n`)
     } else {
-      write(1, '새로 달 답글이 없어 리뷰를 내지 않는다\n')
+      write(1, "새로 달 답글이 없어 리뷰를 내지 않는다\n")
     }
 
     // 회신을 내는 동안 PR head 가 바뀔 수 있어 닫기 직전에 다시 확인한다.
@@ -324,7 +324,7 @@ export function replyAsReview(gh: Gh, entries: Entry[], opts: Options): number {
         failed = 1
       }
     }
-    if (failed) write(2, `${submit ? '답글은 모두 나갔다. ' : ''}같은 명령을 다시 돌리면 단 답글은 건너뛰고 남은 스레드만 resolve 한다\n`)
+    if (failed) write(2, `${submit ? "답글은 모두 나갔다. " : ""}같은 명령을 다시 돌리면 단 답글은 건너뛰고 남은 스레드만 resolve 한다\n`)
     return failed
   } catch (error) {
     if (error instanceof BadInput) {
@@ -336,13 +336,13 @@ export function replyAsReview(gh: Gh, entries: Entry[], opts: Options): number {
     if (created) {
       try {
         call(gh, DELETE_REVIEW, { review: created })
-        write(2, '이번에 만든 pending 리뷰를 지웠다. 같은 명령을 다시 돌리면 처음부터 단다\n')
+        write(2, "이번에 만든 pending 리뷰를 지웠다. 같은 명령을 다시 돌리면 처음부터 단다\n")
       } catch (cleanup) {
         if (!(cleanup instanceof Failed)) throw cleanup
         write(2, `pending 리뷰(${created})를 지우지 못했다: ${cleanup.message}. 같은 명령을 다시 돌리면 그 리뷰에 이어서 단다\n`)
       }
     } else {
-      write(2, '같은 명령을 다시 돌리면 이미 붙은 답글은 건너뛰고 이어서 단다\n')
+      write(2, "같은 명령을 다시 돌리면 이미 붙은 답글은 건너뛰고 이어서 단다\n")
     }
     return 1
   }

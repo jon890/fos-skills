@@ -1,7 +1,7 @@
 // 저장소 스크립트가 자식 프로세스를 띄우는 자리. child_process.spawnSync 와 같다.
 // 테스트는 useSpawn 으로 가짜 실행을 끼워 프로세스 없이 명령의 main 을 부른다. 끼우지 않으면 실제 프로세스를 띄운다.
 
-import * as childProcess from 'node:child_process'
+import * as childProcess from "node:child_process"
 
 let fake: typeof childProcess.spawnSync | undefined
 

@@ -8,36 +8,36 @@
 // 종료 코드: 0 커밋한다, 1 검사에 걸리거나 스테이징된 내용을 읽지 못해 막는다
 // 설치: node githooks/install.ts
 
-import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { checkFragment } from '../scripts/release/skill_changes.ts'
-import { SKILL_ROOTS } from '../scripts/lib/skill_paths.ts'
-import { EXPORT_LIST, exportedList, exportedRel, forbiddenPatterns, textViolations } from '../scripts/team-export/neutral-wording.ts'
+import { spawnSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { basename, dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { checkFragment } from "../scripts/release/skill_changes.ts"
+import { SKILL_ROOTS } from "../scripts/lib/skill_paths.ts"
+import { EXPORT_LIST, exportedList, exportedRel, forbiddenPatterns, textViolations } from "../scripts/team-export/neutral-wording.ts"
 
 const CHANGE_FRAGMENT = /(?:^|\/)[^/]+\/changes\/[^/]+\.md$/
 const FORMAT_SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/
-const OXLINT_VERSION = '1.97.0'
-const OXLINT_CONFIG = fileURLToPath(new URL('../.oxlintrc.json', import.meta.url))
-const OXFMT_VERSION = '0.82.0'
-const OXFMT_CONFIG = '.oxfmtrc.json'
+const OXLINT_VERSION = "1.97.0"
+const OXLINT_CONFIG = fileURLToPath(new URL("../.oxlintrc.json", import.meta.url))
+const OXFMT_VERSION = "0.82.0"
+const OXFMT_CONFIG = ".oxfmtrc.json"
 
 function checkFragments(fragments: string[], run: typeof spawnSync): number {
   const problems: string[] = []
   for (const path of fragments) {
-    const blob = run('git', ['show', `:${path}`], { encoding: 'utf8' })
+    const blob = run("git", ["show", `:${path}`], { encoding: "utf8" })
     if (blob.error || blob.status !== 0) {
-      problems.push(`${path}: 스테이징된 내용을 읽지 못했다${blob.stderr?.trim() ? ` (${blob.stderr.trim()})` : ''}`)
+      problems.push(`${path}: 스테이징된 내용을 읽지 못했다${blob.stderr?.trim() ? ` (${blob.stderr.trim()})` : ""}`)
       continue
     }
     problems.push(...checkFragment(basename(path), blob.stdout).map((problem) => `${path}: ${problem}`))
   }
 
   if (problems.length === 0) return 0
-  process.stderr.write(`${problems.join('\n')}\n`)
-  process.stderr.write('변경 조각 형식이 맞지 않아 커밋하지 않았다. 조각을 고쳐 스테이징한 뒤 다시 커밋한다.\n')
+  process.stderr.write(`${problems.join("\n")}\n`)
+  process.stderr.write("변경 조각 형식이 맞지 않아 커밋하지 않았다. 조각을 고쳐 스테이징한 뒤 다시 커밋한다.\n")
   return 1
 }
 
@@ -45,13 +45,13 @@ type Probe = { error?: Error; status: number | null; stdout: string; stderr: str
 type Runner = { command: string; args: string[] }
 
 type Tool = { command: string; name: string; version: string }
-const OXLINT: Tool = { command: 'oxlint', name: 'Oxlint', version: OXLINT_VERSION }
-const OXFMT: Tool = { command: 'oxfmt', name: 'Oxfmt', version: OXFMT_VERSION }
+const OXLINT: Tool = { command: "oxlint", name: "Oxlint", version: OXLINT_VERSION }
+const OXFMT: Tool = { command: "oxfmt", name: "Oxfmt", version: OXFMT_VERSION }
 
 // 전역 도구의 `--version` 결과로 실행할 명령을 고른다. 지정 버전이면 전역을, 없거나 다른 버전이면 CI 와 같은 고정 버전 npx 를 쓴다
 function pinnedRunner(tool: Tool, probe: Probe): Runner | { error: string } {
-  const missing = (probe.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
-  if (missing || (probe.status === 0 && probe.stdout.trim() !== `Version: ${tool.version}`)) return { command: 'npx', args: ['-y', `${tool.command}@${tool.version}`] }
+  const missing = (probe.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT"
+  if (missing || (probe.status === 0 && probe.stdout.trim() !== `Version: ${tool.version}`)) return { command: "npx", args: ["-y", `${tool.command}@${tool.version}`] }
   if (probe.error || probe.status !== 0) return { error: `pre-commit: ${tool.name} 실행에 실패했다. ${probe.error?.message ?? probe.stderr.trim()}` }
   return { command: tool.command, args: [] }
 }
@@ -66,8 +66,8 @@ export function oxfmtRunner(probe: Probe): Runner | { error: string } {
 
 // 고른 명령으로 도구를 돌린다. npx 도 없으면 설치 방법을 한 줄로 안내하고 통과한다. 반환은 막을지 여부다
 function runPinned(tool: Tool, runner: Runner, args: string[], cwd: string, run: typeof spawnSync): boolean {
-  const result = run(runner.command, [...runner.args, ...args], { cwd, stdio: 'inherit' })
-  if (runner.command === 'npx' && (result.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
+  const result = run(runner.command, [...runner.args, ...args], { cwd, stdio: "inherit" })
+  if (runner.command === "npx" && (result.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
     process.stderr.write(`pre-commit: ${tool.name} ${tool.version} 설치 방법 npm install -g ${tool.command}@${tool.version}\n`)
     return false
   }
@@ -85,7 +85,7 @@ export function neutralFindings(root: string, staged: string[], read: (path: str
   if (listText === null) return { findings: [], unreadable: [] }
   let list: { shared: string[]; folders: string[] }
   try {
-    list = exportedList(root, listText.toString('utf8'))
+    list = exportedList(root, listText.toString("utf8"))
   } catch (e) {
     return { findings: [], unreadable: [], skipped: (e as Error).message }
   }
@@ -103,45 +103,45 @@ export function neutralFindings(root: string, staged: string[], read: (path: str
 
 function checkNeutral(staged: string[], run: typeof spawnSync): number {
   const read = (path: string): Buffer | null => {
-    const blob = run('git', ['show', `:${path}`], { maxBuffer: 64 * 1024 * 1024 })
+    const blob = run("git", ["show", `:${path}`], { maxBuffer: 64 * 1024 * 1024 })
     return blob.error || blob.status !== 0 ? null : blob.stdout
   }
   const { findings, unreadable, skipped } = neutralFindings(process.cwd(), staged, read)
   if (skipped) process.stderr.write(`pre-commit: 내보내는 스킬의 개인 도구 이름을 검사하지 못했다. ${skipped}\n`)
   for (const path of unreadable) process.stderr.write(`pre-commit: ${path}의 스테이징된 내용을 읽지 못했다.\n`)
   if (findings.length > 0) {
-    process.stderr.write(`${findings.join('\n')}\n`)
-    process.stderr.write('팀 저장소로 내보내는 스킬 파일에 이 저장소의 개인 도구 이름이 있어 커밋하지 않았다. 일반 이름으로 고쳐 스테이징한 뒤 다시 커밋한다.\n')
+    process.stderr.write(`${findings.join("\n")}\n`)
+    process.stderr.write("팀 저장소로 내보내는 스킬 파일에 이 저장소의 개인 도구 이름이 있어 커밋하지 않았다. 일반 이름으로 고쳐 스테이징한 뒤 다시 커밋한다.\n")
   }
   return findings.length > 0 || unreadable.length > 0 ? 1 : 0
 }
 
 function checkSources(files: string[], run: typeof spawnSync): number {
   if (files.length === 0) return 0
-  const typescript = files.filter((file) => file.endsWith('.ts'))
-  const lint = typescript.length ? oxlintRunner(run('oxlint', ['--version'], { encoding: 'utf8' })) : null
-  if (lint && 'error' in lint) {
+  const typescript = files.filter((file) => file.endsWith(".ts"))
+  const lint = typescript.length ? oxlintRunner(run("oxlint", ["--version"], { encoding: "utf8" })) : null
+  if (lint && "error" in lint) {
     process.stderr.write(`${lint.error}\n`)
     return 1
   }
   // 훅을 공유하는 워크트리에서는 커밋할 브랜치의 설정을 쓴다.
-  const config = run('git', ['ls-files', '-z', '--', OXFMT_CONFIG], { encoding: 'utf8' })
+  const config = run("git", ["ls-files", "-z", "--", OXFMT_CONFIG], { encoding: "utf8" })
   if (config.error || config.status !== 0) {
     process.stderr.write(`pre-commit: 포맷 설정을 확인하지 못했다. ${config.error?.message ?? config.stderr.trim()}\n`)
     return 1
   }
-  const format = config.stdout ? oxfmtRunner(run('oxfmt', ['--version'], { encoding: 'utf8' })) : null
-  if (format && 'error' in format) {
+  const format = config.stdout ? oxfmtRunner(run("oxfmt", ["--version"], { encoding: "utf8" })) : null
+  if (format && "error" in format) {
     process.stderr.write(`${format.error}\n`)
     return 1
   }
   if (!lint && !format) return 0
 
-  const snapshot = mkdtempSync(join(tmpdir(), 'pre-commit-code-'))
+  const snapshot = mkdtempSync(join(tmpdir(), "pre-commit-code-"))
   try {
     const snapshotFiles = format ? [OXFMT_CONFIG, ...files] : typescript
     for (const file of snapshotFiles) {
-      const blob = run('git', ['show', `:${file}`], { maxBuffer: 64 * 1024 * 1024 })
+      const blob = run("git", ["show", `:${file}`], { maxBuffer: 64 * 1024 * 1024 })
       if (blob.error || blob.status !== 0) {
         process.stderr.write(`pre-commit: ${file}의 스테이징된 내용을 읽지 못했다. ${blob.error?.message ?? blob.stderr.toString().trim()}\n`)
         return 1
@@ -150,9 +150,9 @@ function checkSources(files: string[], run: typeof spawnSync): number {
       mkdirSync(dirname(copy), { recursive: true })
       writeFileSync(copy, blob.stdout)
     }
-    if (lint && runPinned(OXLINT, lint, ['--config', OXLINT_CONFIG, '--deny-warnings', '--', ...typescript], snapshot, run)) return 1
+    if (lint && runPinned(OXLINT, lint, ["--config", OXLINT_CONFIG, "--deny-warnings", "--", ...typescript], snapshot, run)) return 1
     const paths = files.map((file) => `./${file}`)
-    if (format && runPinned(OXFMT, format, ['--config', OXFMT_CONFIG, '--check', '--no-error-on-unmatched-pattern', '--', ...paths], snapshot, run)) return 1
+    if (format && runPinned(OXFMT, format, ["--config", OXFMT_CONFIG, "--check", "--no-error-on-unmatched-pattern", "--", ...paths], snapshot, run)) return 1
     return 0
   } finally {
     rmSync(snapshot, { recursive: true, force: true })
@@ -161,13 +161,13 @@ function checkSources(files: string[], run: typeof spawnSync): number {
 
 export function main(_argv: string[] = [], run: typeof spawnSync = spawnSync): number {
   // --no-renames 와 -z 를 함께 써서 변경마다 메타데이터와 경로를 하나씩 받는다.
-  const staged = run('git', ['diff', '--cached', '--raw', '--no-renames', '--diff-filter=AMT', '-z'], { encoding: 'utf8' })
+  const staged = run("git", ["diff", "--cached", "--raw", "--no-renames", "--diff-filter=AMT", "-z"], { encoding: "utf8" })
   if (staged.error || staged.status !== 0) {
-    process.stderr.write(`pre-commit: 스테이징된 파일을 읽지 못했다. ${staged.stderr?.trim() ?? staged.error?.message ?? ''}\n`)
+    process.stderr.write(`pre-commit: 스테이징된 파일을 읽지 못했다. ${staged.stderr?.trim() ?? staged.error?.message ?? ""}\n`)
     return 1
   }
 
-  const entries = staged.stdout.split('\0')
+  const entries = staged.stdout.split("\0")
   const fragments: string[] = []
   const sources: string[] = []
   const files: string[] = []

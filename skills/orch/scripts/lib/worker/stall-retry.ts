@@ -4,21 +4,21 @@
 // 횟수는 <orch 루트>/state/stall-retries.json 의 { <dispatch>: { since, tries } } 에 둔다. since 가 같으면 같은 멈춤이라 이어 세고, 바뀌면 처음부터 센다.
 // 쓰는 도중에 끝나도 앞 내용이 남게 임시 파일에 쓰고 이름을 바꾼다.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { isObject } from '../../core/json.ts'
-import { NAMES, orchDir } from '../paths.ts'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { isObject } from "../../core/json.ts"
+import { NAMES, orchDir } from "../paths.ts"
 
 // 기본값은 키 정의 표(core/config-keys.ts)가 갖는다
-export { DEFAULT_STALL_ERROR_RETRIES } from '../../core/config-keys.ts'
-export const RETRY_BODY = '계속 진행해'
+export { DEFAULT_STALL_ERROR_RETRIES } from "../../core/config-keys.ts"
+export const RETRY_BODY = "계속 진행해"
 
 type Tries = Record<string, { since: string; tries: number }>
 
 function readTries(file: string): Tries {
   if (!existsSync(file)) return {}
   try {
-    const data: unknown = JSON.parse(readFileSync(file, 'utf8'))
+    const data: unknown = JSON.parse(readFileSync(file, "utf8"))
     return isObject(data) ? (data as Tries) : {}
   } catch {
     // 깨진 기록은 처음부터 센다
@@ -28,9 +28,9 @@ function readTries(file: string): Tries {
 
 // 보낼 차례면 횟수를 올려 쓰고 true 다. send 가 던지면 올린 횟수는 그대로 둔다(같은 멈춤을 무한히 다시 시도하지 않는다)
 export function retryStalled(repo: string, stall: { dispatch: string; state: string; since: string }, limit: number, send: (dispatch: string, body: string) => void): boolean {
-  if (stall.state !== 'error' || limit <= 0) return false
+  if (stall.state !== "error" || limit <= 0) return false
   const dir = join(orchDir(repo), NAMES.state)
-  const file = join(dir, 'stall-retries.json')
+  const file = join(dir, "stall-retries.json")
   const all = readTries(file)
   const before = all[stall.dispatch]
   const tries = before?.since === stall.since && Number.isInteger(before.tries) ? before.tries : 0

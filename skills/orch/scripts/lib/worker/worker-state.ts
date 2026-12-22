@@ -64,17 +64,17 @@
 //     정리 도구는 PR 이 머지되지 않은 그 워크트리를 치우더라도 지시서는 남긴다. 다시 띄울 때 같은 지시서를 쓴다.
 //     예전에는 띄우기 실패만 남겨 worker-stop 으로 멈춘 worker 의 지시서가 사라졌다(2026-12-04 ctx_bfacb742816e)
 
-import { objectOr } from '../../core/json.ts'
-import { orcaJson } from '../orca.ts'
-import { readScreen, screenLines } from '../../core/screen.ts'
-import type { ScreenState } from '../../core/screen.ts'
+import { objectOr } from "../../core/json.ts"
+import { orcaJson } from "../orca.ts"
+import { readScreen, screenLines } from "../../core/screen.ts"
+import type { ScreenState } from "../../core/screen.ts"
 
 type Row = Record<string, unknown>
 
-export type WorkerState = 'working' | 'done' | 'taken_over' | 'unknown'
+export type WorkerState = "working" | "done" | "taken_over" | "unknown"
 export type Verdict = { state: WorkerState; reason: string }
 // PR 이 없으면 'none', 조회가 실패했으면 'error' 다
-export type PrFact = { state: string; number?: unknown } | 'none' | 'error'
+export type PrFact = { state: string; number?: unknown } | "none" | "error"
 export type Facts = {
   rows: Row[]
   // 보지 않았으면 undefined 다. PR 이 필요한 판정(8 부터)은 unknown 이 된다
@@ -85,15 +85,15 @@ export type Facts = {
   own?: ReadonlySet<unknown>
 }
 
-export const LIVE_WORKER = new Set(['working', 'ready'])
-export const LIVE_DISPATCH = new Set(['pending', 'dispatched', 'running'])
-export const LOST_WORKER = new Set(['abandoned', 'failed', 'stopped'])
-export const FINISHED_DISPATCH = new Set(['completed', 'failed', 'canceled'])
-export const FINISHED_WORKER = new Set(['succeeded', 'fenced'])
-const AGENT_BUSY = new Set<ScreenState>(['working', 'permission'])
+export const LIVE_WORKER = new Set(["working", "ready"])
+export const LIVE_DISPATCH = new Set(["pending", "dispatched", "running"])
+export const LOST_WORKER = new Set(["abandoned", "failed", "stopped"])
+export const FINISHED_DISPATCH = new Set(["completed", "failed", "canceled"])
+export const FINISHED_WORKER = new Set(["succeeded", "fenced"])
+const AGENT_BUSY = new Set<ScreenState>(["working", "permission"])
 
 function given(value: unknown): boolean {
-  return value !== undefined && value !== null && value !== ''
+  return value !== undefined && value !== null && value !== ""
 }
 
 function handlesOf(row: Row): unknown[] {
@@ -101,35 +101,35 @@ function handlesOf(row: Row): unknown[] {
 }
 
 function released(row: Row): boolean {
-  return row.terminalState === 'released' || objectOr(row.resource).releaseState === 'released'
+  return row.terminalState === "released" || objectOr(row.resource).releaseState === "released"
 }
 
 export function isLive(row: Row): boolean {
-  const worker = String(row.workerState ?? '')
+  const worker = String(row.workerState ?? "")
   if (LIVE_WORKER.has(worker)) return true
-  return LIVE_DISPATCH.has(String(row.dispatchStatus ?? '')) && !LOST_WORKER.has(worker) && !released(row)
+  return LIVE_DISPATCH.has(String(row.dispatchStatus ?? "")) && !LOST_WORKER.has(worker) && !released(row)
 }
 
 export function isFinished(row: Row): boolean {
   if (isLive(row)) return false
-  return FINISHED_DISPATCH.has(String(row.dispatchStatus ?? '')) || FINISHED_WORKER.has(String(row.workerState ?? '')) || released(row)
+  return FINISHED_DISPATCH.has(String(row.dispatchStatus ?? "")) || FINISHED_WORKER.has(String(row.workerState ?? "")) || released(row)
 }
 
 function takenOver(row: Row, own: ReadonlySet<unknown>): boolean {
-  return objectOr(row.resource).ownershipState === 'user_owned' && !handlesOf(row).some((h) => own.has(h))
+  return objectOr(row.resource).ownershipState === "user_owned" && !handlesOf(row).some((h) => own.has(h))
 }
 
 function id(row: Row): string {
-  return String(row.dispatchId ?? '?')
+  return String(row.dispatchId ?? "?")
 }
 
 function ids(rows: Row[]): string {
-  return rows.map(id).join(', ')
+  return rows.map(id).join(", ")
 }
 
 function mark(row: Row): string {
   const resource = objectOr(row.resource)
-  return String(resource.retainedReason ?? resource.ownershipState ?? '')
+  return String(resource.retainedReason ?? resource.ownershipState ?? "")
 }
 
 // 그 행의 터미널 가운데 화면이 busy 인 handle. 없으면 undefined 다
@@ -139,7 +139,7 @@ function busyHandle(row: Row, screens: ReadonlyMap<unknown, ScreenState>): unkno
 
 function screenOf(row: Row, screens: ReadonlyMap<unknown, ScreenState>): string {
   const seen = handlesOf(row).filter((h) => screens.has(h))
-  return seen.length ? seen.map((h) => `${String(h)} ${screens.get(h)}`).join(', ') : '못 읽음'
+  return seen.length ? seen.map((h) => `${String(h)} ${screens.get(h)}`).join(", ") : "못 읽음"
 }
 
 // 머리 주석의 「판정」.
@@ -147,60 +147,60 @@ export function judge(facts: Facts): Verdict {
   const { rows, pr, ahead } = facts
   const screens = facts.screens ?? new Map<unknown, ScreenState>()
   const own = facts.own ?? new Set<unknown>()
-  if (rows.length === 0) return { state: 'unknown', reason: '그 경로의 dispatch 를 모른다' }
+  if (rows.length === 0) return { state: "unknown", reason: "그 경로의 dispatch 를 모른다" }
 
   const live = rows.filter(isLive)
   const plain = live.filter((row) => !takenOver(row, own))
-  if (plain.length) return { state: 'working', reason: `살아 있는 dispatch ${ids(plain)}` }
+  if (plain.length) return { state: "working", reason: `살아 있는 dispatch ${ids(plain)}` }
   for (const row of live) {
     const busy = busyHandle(row, screens)
     if (busy !== undefined) {
-      return { state: 'working', reason: `${mark(row)} 표시지만 화면이 작업 중이다(${id(row)}, ${String(busy)})` }
+      return { state: "working", reason: `${mark(row)} 표시지만 화면이 작업 중이다(${id(row)}, ${String(busy)})` }
     }
   }
   if (live.length) {
-    return { state: 'taken_over', reason: `사용자가 넘겨받은 터미널(${live.map((row) => `${id(row)} ${mark(row)}, 화면 ${screenOf(row, screens)}`).join('; ')})` }
+    return { state: "taken_over", reason: `사용자가 넘겨받은 터미널(${live.map((row) => `${id(row)} ${mark(row)}, 화면 ${screenOf(row, screens)}`).join("; ")})` }
   }
 
   const seen = rows.filter((row) => handlesOf(row).some((h) => screens.has(h)))
   const taken = seen.filter((row) => takenOver(row, own))
-  if (taken.length) return { state: 'taken_over', reason: `끝난 dispatch 의 터미널을 사용자가 넘겨받았다(${taken.map((row) => `${id(row)} ${mark(row)}`).join(', ')})` }
+  if (taken.length) return { state: "taken_over", reason: `끝난 dispatch 의 터미널을 사용자가 넘겨받았다(${taken.map((row) => `${id(row)} ${mark(row)}`).join(", ")})` }
   for (const row of seen) {
     const busy = busyHandle(row, screens)
-    if (busy !== undefined) return { state: 'working', reason: `dispatch ${id(row)} 가 ${String(row.dispatchStatus ?? row.workerState)} 지만 화면이 작업 중이다(${String(busy)})` }
+    if (busy !== undefined) return { state: "working", reason: `dispatch ${id(row)} 가 ${String(row.dispatchStatus ?? row.workerState)} 지만 화면이 작업 중이다(${String(busy)})` }
   }
   const open = rows.filter((row) => !isFinished(row))
-  if (open.length) return { state: 'unknown', reason: `끝나지 않은 dispatch ${ids(open)}` }
+  if (open.length) return { state: "unknown", reason: `끝나지 않은 dispatch ${ids(open)}` }
 
   const done = `끝난 dispatch ${ids(rows)}`
-  if (pr === undefined) return { state: 'unknown', reason: `${done}, PR 을 보지 않았다` }
-  if (pr === 'error') return { state: 'unknown', reason: `${done}, PR 조회 실패` }
-  if (pr !== 'none') {
-    const number = given(pr.number) ? ` #${String(pr.number)}` : ''
-    if (pr.state === 'MERGED') return { state: 'done', reason: `${done}, PR${number} MERGED` }
-    if (pr.state === 'OPEN') return { state: 'working', reason: `${done}, PR${number} 이 열려 있어 worker 가 머지까지 맡는다` }
-    return { state: 'unknown', reason: `${done}, PR${number} 이 머지 없이 ${pr.state}` }
+  if (pr === undefined) return { state: "unknown", reason: `${done}, PR 을 보지 않았다` }
+  if (pr === "error") return { state: "unknown", reason: `${done}, PR 조회 실패` }
+  if (pr !== "none") {
+    const number = given(pr.number) ? ` #${String(pr.number)}` : ""
+    if (pr.state === "MERGED") return { state: "done", reason: `${done}, PR${number} MERGED` }
+    if (pr.state === "OPEN") return { state: "working", reason: `${done}, PR${number} 이 열려 있어 worker 가 머지까지 맡는다` }
+    return { state: "unknown", reason: `${done}, PR${number} 이 머지 없이 ${pr.state}` }
   }
-  if (ahead === undefined) return { state: 'unknown', reason: `${done}, PR 없음, 앞선 커밋을 세지 않았다` }
-  if (ahead === null) return { state: 'unknown', reason: `${done}, PR 없음, base 보다 앞선 커밋을 세지 못했다` }
-  if (ahead === 0) return { state: 'done', reason: `${done}, PR 없음, base 보다 앞선 커밋 0 개` }
-  return { state: 'unknown', reason: `${done}, PR 없음, base 보다 앞선 커밋 ${ahead} 개` }
+  if (ahead === undefined) return { state: "unknown", reason: `${done}, PR 없음, 앞선 커밋을 세지 않았다` }
+  if (ahead === null) return { state: "unknown", reason: `${done}, PR 없음, base 보다 앞선 커밋을 세지 못했다` }
+  if (ahead === 0) return { state: "done", reason: `${done}, PR 없음, base 보다 앞선 커밋 0 개` }
+  return { state: "unknown", reason: `${done}, PR 없음, base 보다 앞선 커밋 ${ahead} 개` }
 }
 
-export type FailedKind = 'lost' | 'error' | 'unknown'
-export type Held = { kind: 'lost' | 'unknown'; dispatch: string; detail: string; row: Row }
+export type FailedKind = "lost" | "error" | "unknown"
+export type Held = { kind: "lost" | "unknown"; dispatch: string; detail: string; row: Row }
 
-export const EXITED_DETAIL = 'process_exited'
-export const LOST_DETAILS = new Set(['terminal_missing', EXITED_DETAIL])
-export const ERROR_DETAILS = new Set(['settled', 'process_stopped', 'abandoned', 'agent_readiness', 'dispatch_input'])
-export const START_FAILURE_DETAILS = new Set(['agent_readiness', 'dispatch_input'])
+export const EXITED_DETAIL = "process_exited"
+export const LOST_DETAILS = new Set(["terminal_missing", EXITED_DETAIL])
+export const ERROR_DETAILS = new Set(["settled", "process_stopped", "abandoned", "agent_readiness", "dispatch_input"])
+export const START_FAILURE_DETAILS = new Set(["agent_readiness", "dispatch_input"])
 
 // 머리 주석의 「failed 의 이유」. failed 가 아니면 null 이다
 export function failedKind(row: Row): FailedKind | null {
-  if (row.dispatchStatus !== 'failed') return null
+  if (row.dispatchStatus !== "failed") return null
   const detail = objectOr(objectOr(row.projection).stage).detail
-  if (typeof detail === 'string' && LOST_DETAILS.has(detail)) return 'lost'
-  return typeof detail === 'string' && ERROR_DETAILS.has(detail) ? 'error' : 'unknown'
+  if (typeof detail === "string" && LOST_DETAILS.has(detail)) return "lost"
+  return typeof detail === "string" && ERROR_DETAILS.has(detail) ? "error" : "unknown"
 }
 
 // 머리 주석의 「failed 의 이유」 의 heldDispatch. rows 는 한 경로의 worker 행이고 worker-list 순서 그대로다
@@ -217,7 +217,7 @@ export function heldDispatch(rows: Row[], options: { merged?: boolean } = {}): H
   return null
 }
 
-const UNSUCCESSFUL_DISPATCH = new Set(['failed', 'canceled'])
+const UNSUCCESSFUL_DISPATCH = new Set(["failed", "canceled"])
 
 // 머리 주석의 unsuccessfulEnd. 각 Run 의 가장 최근 행 가운데 성공으로 끝나지 않은 첫 행의 dispatch 와 이유다. 없으면 null 이다.
 // why 는 사람이 읽을 이유다(띄우기 실패, 멈춤, 그 밖)
@@ -226,11 +226,11 @@ export function unsuccessfulEnd(rows: Row[]): { dispatch: string; detail: string
   for (const row of rows) {
     if (seen.has(row.runId)) continue
     seen.add(row.runId)
-    const status = String(row.dispatchStatus ?? '')
+    const status = String(row.dispatchStatus ?? "")
     if (!UNSUCCESSFUL_DISPATCH.has(status)) continue
     const stage = objectOr(objectOr(row.projection).stage).detail
-    const detail = typeof stage === 'string' && stage ? stage : `${status}/${String(row.workerState ?? '?')}`
-    const why = START_FAILURE_DETAILS.has(detail) ? '띄우기에 실패했다' : detail === 'process_stopped' ? '멈췄다' : '성공으로 끝나지 않았다'
+    const detail = typeof stage === "string" && stage ? stage : `${status}/${String(row.workerState ?? "?")}`
+    const why = START_FAILURE_DETAILS.has(detail) ? "띄우기에 실패했다" : detail === "process_stopped" ? "멈췄다" : "성공으로 끝나지 않았다"
     return { dispatch: id(row), detail, why }
   }
   return null
@@ -238,11 +238,11 @@ export function unsuccessfulEnd(rows: Row[]): { dispatch: string; detail: string
 
 function heldRow(row: Row): Held | null {
   const detail = objectOr(objectOr(row.projection).stage).detail
-  const shown = given(detail) ? String(detail) : '없음'
+  const shown = given(detail) ? String(detail) : "없음"
   const kind = failedKind(row)
-  if (kind === 'lost' || kind === 'unknown') return { kind, dispatch: id(row), detail: shown, row }
+  if (kind === "lost" || kind === "unknown") return { kind, dispatch: id(row), detail: shown, row }
   // 살아 있지도 끝나지도 않은 행(dispatched 인데 workerState 가 abandoned 같은 것)은 복구가 닫기 전의 끊김일 수 있다
-  if (kind === null && !isLive(row) && !isFinished(row)) return { kind: 'unknown', dispatch: id(row), detail: `${String(row.dispatchStatus ?? '?')}/${String(row.workerState ?? '?')}`, row }
+  if (kind === null && !isLive(row) && !isFinished(row)) return { kind: "unknown", dispatch: id(row), detail: `${String(row.dispatchStatus ?? "?")}/${String(row.workerState ?? "?")}`, row }
   return null
 }
 
@@ -250,9 +250,9 @@ function heldRow(row: Row): Held | null {
 export function heldSince(row: Row): number | null {
   const resource = objectOr(row.resource)
   for (const value of [resource.releaseCompletedAt, resource.releaseRequestedAt]) {
-    if (typeof value !== 'string' || !value) continue
+    if (typeof value !== "string" || !value) continue
     // Orca 는 sqlite 꼴 `YYYY-MM-DD HH:MM:SS`(UTC)로 적는다
-    const at = Date.parse(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(value) ? `${value.replace(' ', 'T')}Z` : value)
+    const at = Date.parse(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(value) ? `${value.replace(" ", "T")}Z` : value)
     if (Number.isFinite(at)) return at
   }
   return null
@@ -276,8 +276,8 @@ export function screenHandles(rows: Row[], own: ReadonlySet<unknown> = new Set()
 export function readScreens(handles: unknown[]): Map<unknown, ScreenState> {
   const screens = new Map<unknown, ScreenState>()
   for (const handle of handles) {
-    if (typeof handle !== 'string' || !handle) continue
-    const read = orcaJson<Row>(['terminal', 'read', '--terminal', handle, '--screen'])
+    if (typeof handle !== "string" || !handle) continue
+    const read = orcaJson<Row>(["terminal", "read", "--terminal", handle, "--screen"])
     if (read.ok) screens.set(handle, readScreen(screenLines(objectOr(read.data))).state)
   }
   return screens

@@ -10,53 +10,53 @@
 // 종료 코드, 등록과 반납)을 본다.
 // 진입점(bin/orch.ts)이 `orch slot heavy -- <명령>` 을 slot/heavy-slot.ts 로 푸는지 함수로 본다.
 
-import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
-import { afterEach, beforeEach, describe, test } from 'node:test'
-import { classify, compileHeavy, findWatched, launchArgv, main as heavySlot, overrideNow, progressMinute, Queue, QOS_ARGS, waitProgressLine, weightOf } from './heavy-slot.ts'
-import type { Heavy, SlotDeps } from './heavy-slot.ts'
-import { DEFAULT_HOLD_MAX_SEC, holdMaxSec, overHeld } from '../lib/machine/heavy-hold.ts'
-import type { RunOptions, RunResult, Runner } from '../lib/proc.ts'
-import { main as orch } from '../../bin/orch.ts'
-import { throughEntry } from '../../tests/helpers/entry-start.ts'
-import { children, guardedCommand, memoryLock, signals } from '../../tests/helpers/heavy-slot-world.ts'
-import type { Decide, Spawned } from '../../tests/helpers/heavy-slot-world.ts'
-import { inProcess } from '../../tests/helpers/in-process.ts'
-import type { InProcessResult } from '../../tests/helpers/in-process.ts'
-import { linkedWorktree, repoGit } from '../../tests/helpers/repo-git.ts'
+import assert from "node:assert/strict"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { basename, join } from "node:path"
+import { afterEach, beforeEach, describe, test } from "node:test"
+import { classify, compileHeavy, findWatched, launchArgv, main as heavySlot, overrideNow, progressMinute, Queue, QOS_ARGS, waitProgressLine, weightOf } from "./heavy-slot.ts"
+import type { Heavy, SlotDeps } from "./heavy-slot.ts"
+import { DEFAULT_HOLD_MAX_SEC, holdMaxSec, overHeld } from "../lib/machine/heavy-hold.ts"
+import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
+import { main as orch } from "../../bin/orch.ts"
+import { throughEntry } from "../../tests/helpers/entry-start.ts"
+import { children, guardedCommand, memoryLock, signals } from "../../tests/helpers/heavy-slot-world.ts"
+import type { Decide, Spawned } from "../../tests/helpers/heavy-slot-world.ts"
+import { inProcess } from "../../tests/helpers/in-process.ts"
+import type { InProcessResult } from "../../tests/helpers/in-process.ts"
+import { linkedWorktree, repoGit } from "../../tests/helpers/repo-git.ts"
 
 const NODE = process.execPath
 const CLEAR = [
-  'HEAVY_SLOT_DIR',
-  'HEAVY_SLOT_HELD',
-  'HEAVY_SLOTS',
-  'HEAVY_EXCLUSIVE',
-  'HEAVY_LOCAL',
-  'HEAVY_POLL',
-  'HEAVY_IDLE_WAIT',
-  'HEAVY_STATE_WAIT',
-  'HEAVY_PROGRESS_SEC',
-  'HEAVY_RAISE_SEC',
-  'MEM_GATE',
-  'ORCH_DIR',
-  'ORCH_MACHINE_DIR',
-  'ORCH_MACHINE_CONFIG',
-  'ORCH_CAPACITY_FORCE',
+  "HEAVY_SLOT_DIR",
+  "HEAVY_SLOT_HELD",
+  "HEAVY_SLOTS",
+  "HEAVY_EXCLUSIVE",
+  "HEAVY_LOCAL",
+  "HEAVY_POLL",
+  "HEAVY_IDLE_WAIT",
+  "HEAVY_STATE_WAIT",
+  "HEAVY_PROGRESS_SEC",
+  "HEAVY_RAISE_SEC",
+  "MEM_GATE",
+  "ORCH_DIR",
+  "ORCH_MACHINE_DIR",
+  "ORCH_MACHINE_CONFIG",
+  "ORCH_CAPACITY_FORCE",
 ]
 
 // 한 저장소의 명령 이름 대신 같은 꼴의 일반 명령으로 만든 분류 설정이다
 const SAMPLE = {
-  exclusive: ['local-ci', 'playwright', 'browser'],
-  normal: ['scenario', 'baseline'],
+  exclusive: ["local-ci", "playwright", "browser"],
+  normal: ["scenario", "baseline"],
   light: [
-    '^(pnpm( -s)?( exec)? )?(tsc|oxlint|oxfmt)\\b',
-    '^pnpm( -s)? (type-check|lint|format(:changed)?)\\b',
-    '^pnpm( -s)? (test|vitest)( run)? (?!-)\\S+',
-    '^(pnpm( -s)? exec |npx )?vitest( run)? (?!-)\\S+',
-    '^node (--check|-c) ',
-    '^(echo|cd|git|ls|cat|true|test|\\[)(\\s|$)',
+    "^(pnpm( -s)?( exec)? )?(tsc|oxlint|oxfmt)\\b",
+    "^pnpm( -s)? (type-check|lint|format(:changed)?)\\b",
+    "^pnpm( -s)? (test|vitest)( run)? (?!-)\\S+",
+    "^(pnpm( -s)? exec |npx )?vitest( run)? (?!-)\\S+",
+    "^node (--check|-c) ",
+    "^(echo|cd|git|ls|cat|true|test|\\[)(\\s|$)",
   ],
 }
 
@@ -65,21 +65,21 @@ let slots: string
 let gate: string
 let mem: ReturnType<typeof memoryLock>
 
-const ok = (stdout = ''): RunResult => ({ code: 0, stdout, stderr: '', timedOut: false })
+const ok = (stdout = ""): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false })
 
 // 머신 폴더와 머신 설정은 늘 임시 폴더를 쓴다. 실제 ~/.cache/orch 와 ~/.config/orch 를 건드리지 않는다.
 // 신호로 멈춘 heavy-slot 은 TERM 을 무시한 자손을 끄려고 KILL 유예가 지난 뒤 KILL 을 보낸다. 테스트는 유예를 짧게 줄인다
 function baseEnv(extra: Record<string, string> = {}): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = Object.fromEntries(CLEAR.map((key) => [key, undefined]))
-  return { ...env, ORCH_MACHINE_DIR: join(tmp, 'machine'), ORCH_MACHINE_CONFIG: join(tmp, 'machine-config.json'), ORCH_KILL_GRACE_SEC: '0.05', ...extra }
+  return { ...env, ORCH_MACHINE_DIR: join(tmp, "machine"), ORCH_MACHINE_CONFIG: join(tmp, "machine-config.json"), ORCH_KILL_GRACE_SEC: "0.05", ...extra }
 }
 
 function machineSlots(): string {
-  return join(tmp, 'machine', 'heavy-slot')
+  return join(tmp, "machine", "heavy-slot")
 }
 
 function machineConfig(capacity: Record<string, number>): void {
-  writeFileSync(join(tmp, 'machine-config.json'), JSON.stringify({ capacity }))
+  writeFileSync(join(tmp, "machine-config.json"), JSON.stringify({ capacity }))
 }
 
 function slotEnv(extra: Record<string, string> = {}): Record<string, string | undefined> {
@@ -121,14 +121,14 @@ function launch(args: string[], opts: { env: Record<string, string | undefined>;
   const sig = signals()
   const calls: string[][] = []
   const execs: string[][] = []
-  let live = ''
-  const git = repoGit((argv) => ({ code: 127, stdout: '', stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}\n`, timedOut: false }))
+  let live = ""
+  const git = repoGit((argv) => ({ code: 127, stdout: "", stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}\n`, timedOut: false }))
   const runner = (argv: string[], runOpts: RunOptions, refuse: Runner): RunResult => {
     calls.push(argv)
-    if (argv[0] === 'ps') return opts.ps ? opts.ps() : ok(`${process.pid} 1 node heavy-slot.ts\n`)
-    if (basename(argv[0]) === 'java') return { code: opts.java ? opts.java(argv, runOpts) : 0, stdout: '', stderr: '', timedOut: false }
-    if (argv[0] === 'git' && argv.includes('symbolic-ref') && opts.branch) return ok(`${opts.branch}\n`)
-    if (argv[0] === 'git') return git(argv, runOpts)
+    if (argv[0] === "ps") return opts.ps ? opts.ps() : ok(`${process.pid} 1 node heavy-slot.ts\n`)
+    if (basename(argv[0]) === "java") return { code: opts.java ? opts.java(argv, runOpts) : 0, stdout: "", stderr: "", timedOut: false }
+    if (argv[0] === "git" && argv.includes("symbolic-ref") && opts.branch) return ok(`${opts.branch}\n`)
+    if (argv[0] === "git") return git(argv, runOpts)
     return refuse(argv)
   }
   const deps: Partial<SlotDeps> = {
@@ -148,7 +148,7 @@ function launch(args: string[], opts: { env: Record<string, string | undefined>;
       // inProcess 가 받는 표준 오류를 테스트도 도중에 읽게 한 벌 더 남긴다
       const write = process.stderr.write
       process.stderr.write = ((data: string | Uint8Array, ...rest: unknown[]) => {
-        live += typeof data === 'string' ? data : Buffer.from(data).toString()
+        live += typeof data === "string" ? data : Buffer.from(data).toString()
         return write.call(process.stderr, data, ...(rest as []))
       }) as typeof write
       try {
@@ -177,7 +177,7 @@ function slot(args: string[], opts: { env: Record<string, string | undefined>; c
 }
 
 function entries(dir = slots): string[] {
-  return existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith('.json')) : []
+  return existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith(".json")) : []
 }
 
 async function until(check: () => boolean, what: string, ms = 5_000): Promise<void> {
@@ -189,20 +189,20 @@ async function until(check: () => boolean, what: string, ms = 5_000): Promise<vo
 }
 
 function config(dir: string, heavy: Record<string, unknown>): void {
-  mkdirSync(join(dir, '.orch'), { recursive: true })
-  writeFileSync(join(dir, '.orch/config.json'), JSON.stringify({ heavy }))
+  mkdirSync(join(dir, ".orch"), { recursive: true })
+  writeFileSync(join(dir, ".orch/config.json"), JSON.stringify({ heavy }))
 }
 
 // 명령이 뜰 때까지 기다렸다가 그 명령을 돌려준다
 async function running(started: Started): Promise<Spawned> {
-  await until(() => started.command() !== undefined, '명령 시작')
+  await until(() => started.command() !== undefined, "명령 시작")
   return started.command() as Spawned
 }
 
 beforeEach(() => {
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'heavy-slot-')))
-  slots = join(tmp, 'slots')
-  gate = join(tmp, 'gate.sh')
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), "heavy-slot-")))
+  slots = join(tmp, "slots")
+  gate = join(tmp, "gate.sh")
   mem = memoryLock()
 })
 
@@ -210,7 +210,7 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true })
 })
 
-describe('Queue', () => {
+describe("Queue", () => {
   // [pid, ticket, held, exclusive]
   function rows(...list: [number, number, boolean, boolean][]): void {
     mkdirSync(slots, { recursive: true })
@@ -225,32 +225,32 @@ describe('Queue', () => {
     return queue(3, { pid, alive: () => true }).claim()
   }
 
-  test('먼저 등록한 것이 먼저이고 등록 시각은 pid 보다 앞선다', async () => {
+  test("먼저 등록한 것이 먼저이고 등록 시각은 pid 보다 앞선다", async () => {
     rows([100, 5, false, false], [20, 1, false, false], [30, 2, false, false], [40, 3, false, false])
     assert.equal(await claim(100), false)
     assert.equal(await claim(20), true)
   })
 
-  test('자리를 쥔 것은 기다리는 줄에 세지 않는다', async () => {
+  test("자리를 쥔 것은 기다리는 줄에 세지 않는다", async () => {
     rows([10, 1, true, false], [100, 2, false, false])
     assert.equal(await claim(100), true)
   })
 
-  test('앞에 기다리는 exclusive 가 있으면 normal 은 들어가지 못한다', async () => {
+  test("앞에 기다리는 exclusive 가 있으면 normal 은 들어가지 못한다", async () => {
     rows([10, 1, false, true], [100, 2, false, false])
     assert.equal(await claim(100), false)
     assert.equal(await claim(10), true)
     assert.equal(await claim(100), false)
   })
 
-  test('exclusive 는 모든 자리가 빌 때 들어간다', async () => {
+  test("exclusive 는 모든 자리가 빌 때 들어간다", async () => {
     rows([10, 1, true, false], [100, 2, false, true])
     assert.equal(await claim(100), false)
-    unlinkSync(join(slots, '10.json'))
+    unlinkSync(join(slots, "10.json"))
     assert.equal(await claim(100), true)
   })
 
-  test('끝난 pid 의 등록은 회수한다', async () => {
+  test("끝난 pid 의 등록은 회수한다", async () => {
     rows([10, 1, true, true])
     const q = queue(3, { alive: (pid) => pid === process.pid })
     await q.register(false)
@@ -259,40 +259,40 @@ describe('Queue', () => {
     assert.deepEqual(entries(), [])
   })
 
-  test('끝난 pid 가 쓰다 만 등록도 회수한다', async () => {
+  test("끝난 pid 가 쓰다 만 등록도 회수한다", async () => {
     mkdirSync(slots, { recursive: true })
-    writeFileSync(join(slots, '10.json'), '{')
+    writeFileSync(join(slots, "10.json"), "{")
     const q = queue(3, { alive: (pid) => pid === process.pid })
     await q.register(false)
-    assert.equal(existsSync(join(slots, '10.json')), false)
+    assert.equal(existsSync(join(slots, "10.json")), false)
     assert.equal(await q.claim(), true)
     await q.cleanup()
   })
 
-  test('등록 시각이 같으면 pid 가 작은 것이 먼저다', async () => {
+  test("등록 시각이 같으면 pid 가 작은 것이 먼저다", async () => {
     rows([100, 1, false, true], [200, 1, false, false])
     assert.equal(await claim(200), false)
     assert.equal(await claim(100), true)
   })
 
-  test('자기 등록이 없으면 자리를 잡지 않고 실패한다', async () => {
+  test("자기 등록이 없으면 자리를 잡지 않고 실패한다", async () => {
     mkdirSync(slots, { recursive: true })
     await assert.rejects(queue(3).claim(), /queue entry is missing/)
   })
 
-  test('명령의 따옴표가 등록을 깨거나 기다리는 등록을 숨기지 않고, 명령은 인자를 그대로 받는다', async () => {
+  test("명령의 따옴표가 등록을 깨거나 기다리는 등록을 숨기지 않고, 명령은 인자를 그대로 받는다", async () => {
     // 앞에 기다리는 exclusive 등록. alive 가 늘 참이라 회수되지 않는다
     const other = 999_001
     rows([other, 1, false, true])
     const quoted = [`a'b`, 'c"d', `'; echo injected; '`, '"$(touch x)"', '\\"']
-    const command = [NODE, '-e', 'process.exit(0)', ...quoted]
-    const run = launch(['--', ...command], { env: slotEnv({ HEAVY_POLL: '0.02' }) })
-    await until(() => run.stderr().includes('heavy-slot: waiting'), '앞의 exclusive 를 기다림')
+    const command = [NODE, "-e", "process.exit(0)", ...quoted]
+    const run = launch(["--", ...command], { env: slotEnv({ HEAVY_POLL: "0.02" }) })
+    await until(() => run.stderr().includes("heavy-slot: waiting"), "앞의 exclusive 를 기다림")
     const own = entries().filter((name) => name !== `${other}.json`)
-    assert.deepEqual(own, [`${process.pid}.json`], `등록이 하나가 아니다: ${entries().join(', ')}`)
-    const row = JSON.parse(readFileSync(join(slots, own[0]), 'utf8')) as { held: boolean; exclusive: boolean }
+    assert.deepEqual(own, [`${process.pid}.json`], `등록이 하나가 아니다: ${entries().join(", ")}`)
+    const row = JSON.parse(readFileSync(join(slots, own[0]), "utf8")) as { held: boolean; exclusive: boolean }
     assert.deepEqual([row.held, row.exclusive], [false, false])
-    assert.equal(run.command(), undefined, '앞에 exclusive 가 기다리는데 명령을 실행했다')
+    assert.equal(run.command(), undefined, "앞에 exclusive 가 기다리는데 명령을 실행했다")
     unlinkSync(join(slots, `${other}.json`))
     const r = await run.done
     assert.equal(r.code, 0, r.stderr)
@@ -301,72 +301,72 @@ describe('Queue', () => {
     assert.deepEqual(entries(), [])
   })
 
-  test('자리를 잡으면 등록에 잡은 시각과 명령줄을 적고, 기다리는 등록에는 적지 않는다', async () => {
+  test("자리를 잡으면 등록에 잡은 시각과 명령줄을 적고, 기다리는 등록에는 적지 않는다", async () => {
     rows([10, 1, true, true])
-    const waiting = queue(3, { alive: () => true, command: 'pnpm test', now: () => 5_000 })
+    const waiting = queue(3, { alive: () => true, command: "pnpm test", now: () => 5_000 })
     await waiting.register(false)
     assert.equal(await waiting.claim(), false)
-    const before = JSON.parse(readFileSync(waiting.entry, 'utf8')) as Record<string, unknown>
+    const before = JSON.parse(readFileSync(waiting.entry, "utf8")) as Record<string, unknown>
     assert.deepEqual([before.held_at, before.command], [undefined, undefined])
-    unlinkSync(join(slots, '10.json'))
+    unlinkSync(join(slots, "10.json"))
     assert.equal(await waiting.claim(), true)
-    const after = JSON.parse(readFileSync(waiting.entry, 'utf8')) as Record<string, unknown>
-    assert.deepEqual([after.held, after.held_at, after.command], [true, 5_000, 'pnpm test'])
+    const after = JSON.parse(readFileSync(waiting.entry, "utf8")) as Record<string, unknown>
+    assert.deepEqual([after.held, after.held_at, after.command], [true, 5_000, "pnpm test"])
     await waiting.cleanup()
   })
 
-  test('다른 HEAVY_SLOTS 로 쓰는 대기열에는 등록하지 않는다', async () => {
+  test("다른 HEAVY_SLOTS 로 쓰는 대기열에는 등록하지 않는다", async () => {
     rows([10, 1, false, false])
     await assert.rejects(queue(2, { alive: () => true }).register(false), /different HEAVY_SLOTS/)
-    assert.deepEqual(entries(), ['10.json'])
+    assert.deepEqual(entries(), ["10.json"])
   })
 })
 
-describe('분류', () => {
+describe("분류", () => {
   const heavy: Heavy = compileHeavy(SAMPLE)
   const none: Heavy = compileHeavy({})
 
   for (const [argv, expected] of [
-    [['pnpm', 'type-check'], 'light'],
-    [['bash', '-c', 'cd /x && pnpm exec tsc -p tsconfig.json && pnpm exec oxlint src'], 'light'],
-    [['pnpm', 'test', 'tests/unit/a.test.cjs'], 'light'],
-    [['pnpm', 'test'], 'normal'],
-    [['pnpm', 'build'], 'normal'],
-    [['pnpm', 'lint', '&&', 'pnpm', 'build'], 'normal'],
-    [['bash', 'scripts/local-ci.sh'], 'exclusive'],
-    [['node', 'tools/browser-check.ts'], 'exclusive'],
-    [['pnpm', 'exec', 'vitest', 'run', 'tests/scenario-region.test.cjs'], 'normal'],
+    [["pnpm", "type-check"], "light"],
+    [["bash", "-c", "cd /x && pnpm exec tsc -p tsconfig.json && pnpm exec oxlint src"], "light"],
+    [["pnpm", "test", "tests/unit/a.test.cjs"], "light"],
+    [["pnpm", "test"], "normal"],
+    [["pnpm", "build"], "normal"],
+    [["pnpm", "lint", "&&", "pnpm", "build"], "normal"],
+    [["bash", "scripts/local-ci.sh"], "exclusive"],
+    [["node", "tools/browser-check.ts"], "exclusive"],
+    [["pnpm", "exec", "vitest", "run", "tests/scenario-region.test.cjs"], "normal"],
   ] as const) {
-    test(`${argv.join(' ')} 는 ${expected} 다`, () => {
+    test(`${argv.join(" ")} 는 ${expected} 다`, () => {
       assert.equal(classify([...argv], heavy), expected)
     })
   }
 
-  test('exclusive 와 light 에 함께 맞으면 exclusive 다', () => {
-    assert.equal(classify(['echo', 'browser'], heavy), 'exclusive')
+  test("exclusive 와 light 에 함께 맞으면 exclusive 다", () => {
+    assert.equal(classify(["echo", "browser"], heavy), "exclusive")
   })
 
-  test('heavy 설정이 없으면 pnpm type-check 도 normal 이다', () => {
-    assert.equal(classify(['pnpm', 'type-check'], none), 'normal')
+  test("heavy 설정이 없으면 pnpm type-check 도 normal 이다", () => {
+    assert.equal(classify(["pnpm", "type-check"], none), "normal")
   })
 
-  test('조각을 나눈 뒤 time 과 괄호를 떼고 본다', () => {
-    assert.equal(classify(['bash', '-c', '(time pnpm type-check) | cat'], heavy), 'light')
-    assert.equal(classify(['/usr/bin/time', '-l', 'git', 'status'], heavy), 'light')
+  test("조각을 나눈 뒤 time 과 괄호를 떼고 본다", () => {
+    assert.equal(classify(["bash", "-c", "(time pnpm type-check) | cat"], heavy), "light")
+    assert.equal(classify(["/usr/bin/time", "-l", "git", "status"], heavy), "light")
   })
 
-  test('조각이 없는 명령은 light 가 아니다', () => {
-    assert.equal(classify(['bash', '-c', ' ; '], heavy), 'normal')
+  test("조각이 없는 명령은 light 가 아니다", () => {
+    assert.equal(classify(["bash", "-c", " ; "], heavy), "normal")
   })
 })
 
-describe('설정', () => {
-  test('고정 방식의 자리 수는 명령 옵션, 환경 변수, 기본값 순이고 저장소 heavy.slots 는 쓰지 않는다', async () => {
+describe("설정", () => {
+  test("고정 방식의 자리 수는 명령 옵션, 환경 변수, 기본값 순이고 저장소 heavy.slots 는 쓰지 않는다", async () => {
     const cases: { count: number; settings: Record<string, unknown>; env: Record<string, string>; args: string[] }[] = [
       { count: 3, settings: {}, env: {}, args: [] },
       { count: 3, settings: { slots: 2 }, env: {}, args: [] },
-      { count: 4, settings: { slots: 2 }, env: { HEAVY_SLOTS: '4' }, args: [] },
-      { count: 5, settings: { slots: 2 }, env: { HEAVY_SLOTS: '4' }, args: ['--slots', '5'] },
+      { count: 4, settings: { slots: 2 }, env: { HEAVY_SLOTS: "4" }, args: [] },
+      { count: 5, settings: { slots: 2 }, env: { HEAVY_SLOTS: "4" }, args: ["--slots", "5"] },
     ]
     for (const { count, settings, env, args } of cases) {
       config(tmp, settings)
@@ -374,7 +374,7 @@ describe('설정', () => {
       const existing = new Queue(slots, count, { pid: 999_002, alive: () => true, lock: mem.lock })
       await existing.register(false)
       try {
-        const result = await slot([...args, '--', 'true'], { env: slotEnv(env) })
+        const result = await slot([...args, "--", "true"], { env: slotEnv(env) })
         assert.equal(result.code, 0, `${count}: ${result.stderr}`)
         assert.equal(result.stderr, `heavy-slot: 맥 공용 대기열이 아닌 ${slots} 를 쓴다\n`)
       } finally {
@@ -383,39 +383,39 @@ describe('설정', () => {
     }
   })
 
-  test('저장소의 자리 수가 잘못되면 등록하기 전에 2 로 끝난다', async () => {
+  test("저장소의 자리 수가 잘못되면 등록하기 전에 2 로 끝난다", async () => {
     config(tmp, { slots: 0 })
-    const result = await slot(['--', 'true'], { env: slotEnv() })
+    const result = await slot(["--", "true"], { env: slotEnv() })
     assert.equal(result.code, 2, result.stderr)
     assert.match(result.stderr, /heavy\.slots/)
     assert.deepEqual(entries(), [])
   })
 
-  test('heavy.light 에 맞는 명령은 대기열과 메모리 대기를 거치지 않고 이 프로세스를 명령으로 바꾼다', async () => {
+  test("heavy.light 에 맞는 명령은 대기열과 메모리 대기를 거치지 않고 이 프로세스를 명령으로 바꾼다", async () => {
     config(tmp, SAMPLE)
-    const r = await slot(['--', 'true'], { env: slotEnv() })
+    const r = await slot(["--", "true"], { env: slotEnv() })
     assert.equal(r.code, 0, r.stderr)
-    assert.deepEqual(r.started.execs, [['true']])
-    assert.deepEqual(r.started.spawned, [], '가벼운 명령인데 메모리 대기를 거쳤다')
-    assert.equal(existsSync(slots), false, '가벼운 명령인데 대기열 폴더를 만들었다')
+    assert.deepEqual(r.started.execs, [["true"]])
+    assert.deepEqual(r.started.spawned, [], "가벼운 명령인데 메모리 대기를 거쳤다")
+    assert.equal(existsSync(slots), false, "가벼운 명령인데 대기열 폴더를 만들었다")
   })
 
-  test('heavy 설정이 없으면 같은 명령도 자리를 쓰고 메모리 대기를 거친다', async () => {
-    const r = await slot(['--', 'true'], { env: slotEnv() })
+  test("heavy 설정이 없으면 같은 명령도 자리를 쓰고 메모리 대기를 거친다", async () => {
+    const r = await slot(["--", "true"], { env: slotEnv() })
     assert.equal(r.code, 0, r.stderr)
     assert.deepEqual(
       r.started.spawned.map((call) => isGate(call)),
       [true, false],
-      '메모리 대기 뒤에 명령을 띄운다',
+      "메모리 대기 뒤에 명령을 띄운다",
     )
-    assert.deepEqual(guardedCommand(r.started.spawned[0]), ['bash', gate])
+    assert.deepEqual(guardedCommand(r.started.spawned[0]), ["bash", gate])
     assert.deepEqual(r.started.execs, [])
     assert.deepEqual(entries(), [])
   })
 
-  test('heavy.light 의 정규식이 틀리면 등록하지 않고 2 로 끝난다', async () => {
-    config(tmp, { light: ['('] })
-    const r = await slot(['--', 'true'], { env: slotEnv() })
+  test("heavy.light 의 정규식이 틀리면 등록하지 않고 2 로 끝난다", async () => {
+    config(tmp, { light: ["("] })
+    const r = await slot(["--", "true"], { env: slotEnv() })
     assert.equal(r.code, 2, r.stderr)
     assert.match(r.stderr, /^heavy-slot: 설정 파일의 heavy\.light\[0\] 는 정규식으로 읽혀야 한다\(.+\): "\("$/m)
     assert.deepEqual(entries(), [])
@@ -423,101 +423,101 @@ describe('설정', () => {
 
   // 직접 실행할 때 main 이 던진 예외를 1 과 `heavy-slot: <이유>` 줄로 바꾸는 것은 heavy-slot.ts 맨 아래 블록이다
   for (const [name, value] of [
-    ['HEAVY_POLL', 'soon'],
-    ['HEAVY_IDLE_WAIT', '-1'],
+    ["HEAVY_POLL", "soon"],
+    ["HEAVY_IDLE_WAIT", "-1"],
   ] as const) {
     test(`${name}=${value} 처럼 0 이상의 초가 아니면 등록하지 않고 실패한다`, async () => {
-      const r = await slot(['--', 'true'], { env: slotEnv({ [name]: value }) })
+      const r = await slot(["--", "true"], { env: slotEnv({ [name]: value }) })
       assert.equal(r.code, 1, r.stderr)
       assert.ok(r.stderr.includes(`${name} 는 0 이상의 초여야 한다: ${value}`), r.stderr)
-      assert.deepEqual(r.started.spawned, [], '틀린 값인데 메모리 대기를 거쳤다')
+      assert.deepEqual(r.started.spawned, [], "틀린 값인데 메모리 대기를 거쳤다")
       assert.deepEqual(entries(), [])
     })
   }
 
-  test('heavy.light 에 맞는 명령의 없음과 실행 불가는 프로세스 교체가 정한다', async () => {
-    config(tmp, { light: ['light-'] })
-    const missing = join(tmp, 'light-missing')
-    const r = await slot(['--', missing], { env: slotEnv(), execCode: (argv) => (argv[0] === missing ? 127 : 126) })
+  test("heavy.light 에 맞는 명령의 없음과 실행 불가는 프로세스 교체가 정한다", async () => {
+    config(tmp, { light: ["light-"] })
+    const missing = join(tmp, "light-missing")
+    const r = await slot(["--", missing], { env: slotEnv(), execCode: (argv) => (argv[0] === missing ? 127 : 126) })
     assert.equal(r.code, 127, r.stderr)
-    assert.equal(existsSync(slots), false, '가벼운 명령인데 대기열 폴더를 만들었다')
+    assert.equal(existsSync(slots), false, "가벼운 명령인데 대기열 폴더를 만들었다")
   })
 
-  test('heavy 의 값이 문자열 목록이 아니면 2 다', async () => {
-    config(tmp, { wait_idle: 'image-build' })
-    const r = await slot(['--exclusive', '--', 'true'], { env: slotEnv() })
+  test("heavy 의 값이 문자열 목록이 아니면 2 다", async () => {
+    config(tmp, { wait_idle: "image-build" })
+    const r = await slot(["--exclusive", "--", "true"], { env: slotEnv() })
     assert.equal(r.code, 2, r.stderr)
     assert.match(r.stderr, /heavy\.wait_idle 는 정규식 문자열 목록이어야 한다/)
     assert.deepEqual(entries(), [])
   })
 })
 
-describe('명령 수명', () => {
-  test('Gradle 의 JAVA_HOME 이 잘못되면 자리가 찼어도 기다리지 않고 실패한다', async () => {
+describe("명령 수명", () => {
+  test("Gradle 의 JAVA_HOME 이 잘못되면 자리가 찼어도 기다리지 않고 실패한다", async () => {
     const holder = new Queue(slots, 1, { pid: 999_003, alive: () => true, lock: mem.lock })
     await holder.register(false)
     assert.equal(await holder.claim(), true)
     try {
       // 없는 java 는 run 이 127 로 답한다
-      const r = await slot(['--slots', '1', '--', './gradlew', 'test'], { env: slotEnv({ JAVA_HOME: './missing-jdk' }), java: () => 127 })
+      const r = await slot(["--slots", "1", "--", "./gradlew", "test"], { env: slotEnv({ JAVA_HOME: "./missing-jdk" }), java: () => 127 })
       assert.equal(r.code, 127, r.stderr)
       assert.match(r.stderr, /Gradle 을 시작할 Java 를 실행하지 못했다/)
       assert.deepEqual(
-        r.started.calls.filter((argv) => basename(argv[0]) === 'java'),
-        [['./missing-jdk/bin/java', '-version']],
+        r.started.calls.filter((argv) => basename(argv[0]) === "java"),
+        [["./missing-jdk/bin/java", "-version"]],
       )
-      assert.deepEqual(entries(), ['999003.json'])
+      assert.deepEqual(entries(), ["999003.json"])
       assert.deepEqual(r.started.spawned, [])
     } finally {
       await holder.cleanup()
     }
   })
 
-  test('Gradle 실행과 사전 확인에 같은 작업 폴더와 env 의 JAVA_HOME 을 쓴다', async () => {
-    const cwd = join(tmp, 'project')
-    mkdirSync(join(cwd, 'jdk home', 'bin'), { recursive: true })
-    writeFileSync(join(cwd, 'gradlew'), '#!/bin/sh\n', { mode: 0o755 })
+  test("Gradle 실행과 사전 확인에 같은 작업 폴더와 env 의 JAVA_HOME 을 쓴다", async () => {
+    const cwd = join(tmp, "project")
+    mkdirSync(join(cwd, "jdk home", "bin"), { recursive: true })
+    writeFileSync(join(cwd, "gradlew"), "#!/bin/sh\n", { mode: 0o755 })
     const order: string[] = []
     const seen: { cwd?: string; javaHome?: string }[] = []
-    const command = ['/usr/bin/env', 'JAVA_HOME=./jdk home', './gradlew', 'test']
-    const r = await slot(['--', ...command], {
+    const command = ["/usr/bin/env", "JAVA_HOME=./jdk home", "./gradlew", "test"]
+    const r = await slot(["--", ...command], {
       cwd,
-      env: slotEnv({ JAVA_HOME: '/missing-parent-jdk' }),
+      env: slotEnv({ JAVA_HOME: "/missing-parent-jdk" }),
       java: (argv, opts) => {
-        order.push('java')
+        order.push("java")
         seen.push({ cwd: opts.cwd, javaHome: opts.env?.JAVA_HOME })
-        assert.deepEqual(argv, ['./jdk home/bin/java', '-version'])
+        assert.deepEqual(argv, ["./jdk home/bin/java", "-version"])
         return 0
       },
       decide: (call) => {
-        order.push(isGate(call) ? 'gate' : 'command')
+        order.push(isGate(call) ? "gate" : "command")
         return 0
       },
     })
     assert.equal(r.code, 0, r.stderr)
-    assert.deepEqual(order, ['java', 'gate', 'command'])
-    assert.deepEqual(seen, [{ cwd, javaHome: './jdk home' }])
+    assert.deepEqual(order, ["java", "gate", "command"])
+    assert.deepEqual(seen, [{ cwd, javaHome: "./jdk home" }])
     const launched = r.started.command() as Spawned
     assert.deepEqual(guardedCommand(launched).slice(-command.length), command)
-    assert.equal(launched.options.env?.JAVA_HOME, '/missing-parent-jdk', '명령은 env 명령이 JAVA_HOME 을 바꾼다')
+    assert.equal(launched.options.env?.JAVA_HOME, "/missing-parent-jdk", "명령은 env 명령이 JAVA_HOME 을 바꾼다")
   })
 
-  test('메모리 대기의 실패와 명령의 종료 코드를 내고 자리를 반납한다', async () => {
-    const cmd = ['--exclusive', '--', NODE, '-e', 'process.exit(7)']
+  test("메모리 대기의 실패와 명령의 종료 코드를 내고 자리를 반납한다", async () => {
+    const cmd = ["--exclusive", "--", NODE, "-e", "process.exit(7)"]
     const failed = await slot(cmd, { env: slotEnv(), decide: (call) => (isGate(call) ? 9 : 7) })
     assert.equal(failed.code, 9)
-    assert.equal(failed.started.command(), undefined, '메모리 대기가 실패했는데 명령을 띄웠다')
+    assert.equal(failed.started.command(), undefined, "메모리 대기가 실패했는데 명령을 띄웠다")
     assert.equal((await slot(cmd, { env: slotEnv(), decide: (call) => (isGate(call) ? 0 : 7) })).code, 7)
     assert.deepEqual(entries(), [])
   })
 
-  test('없는 명령은 띄우지 않고 127, 실행할 수 없으면 126 이며 자리를 반납한다', async () => {
-    const missing = await slot(['--exclusive', '--', join(tmp, 'missing')], { env: slotEnv() })
+  test("없는 명령은 띄우지 않고 127, 실행할 수 없으면 126 이며 자리를 반납한다", async () => {
+    const missing = await slot(["--exclusive", "--", join(tmp, "missing")], { env: slotEnv() })
     assert.equal(missing.code, 127, missing.stderr)
     assert.match(missing.stderr, /heavy-slot: command not found: /)
-    const noExec = join(tmp, 'no-exec')
-    writeFileSync(noExec, '#!/bin/sh\nexit 0\n', { mode: 0o644 })
-    const denied = await slot(['--exclusive', '--', noExec], { env: slotEnv() })
+    const noExec = join(tmp, "no-exec")
+    writeFileSync(noExec, "#!/bin/sh\nexit 0\n", { mode: 0o644 })
+    const denied = await slot(["--exclusive", "--", noExec], { env: slotEnv() })
     assert.equal(denied.code, 126, denied.stderr)
     assert.ok(denied.stderr.includes(`heavy-slot: command is not executable: ${noExec}`), denied.stderr)
     assert.equal(missing.started.command(), undefined)
@@ -525,24 +525,24 @@ describe('명령 수명', () => {
     assert.deepEqual(entries(), [])
   })
 
-  test('중첩 호출은 대기열과 메모리 대기를 거치지 않고 이 프로세스를 명령으로 바꾼다', async () => {
-    const r = await slot(['--', NODE, '-e', 'process.exit(7)'], { env: baseEnv({ HEAVY_SLOT_HELD: 'parent', MEM_GATE: '/missing' }), execCode: () => 7 })
+  test("중첩 호출은 대기열과 메모리 대기를 거치지 않고 이 프로세스를 명령으로 바꾼다", async () => {
+    const r = await slot(["--", NODE, "-e", "process.exit(7)"], { env: baseEnv({ HEAVY_SLOT_HELD: "parent", MEM_GATE: "/missing" }), execCode: () => 7 })
     assert.equal(r.code, 7, r.stderr)
-    assert.deepEqual(r.started.execs, [[NODE, '-e', 'process.exit(7)']])
+    assert.deepEqual(r.started.execs, [[NODE, "-e", "process.exit(7)"]])
     assert.deepEqual(r.started.spawned, [])
   })
 
-  test('명령에는 HEAVY_SLOT_HELD 로 자기 pid 를 물려 안쪽 heavy-slot 이 대기열을 건너뛰게 한다', async () => {
-    const r = await slot(['--exclusive', '--', 'true'], { env: slotEnv() })
+  test("명령에는 HEAVY_SLOT_HELD 로 자기 pid 를 물려 안쪽 heavy-slot 이 대기열을 건너뛰게 한다", async () => {
+    const r = await slot(["--exclusive", "--", "true"], { env: slotEnv() })
     assert.equal(r.code, 0, r.stderr)
     assert.equal((r.started.command() as Spawned).options.env?.HEAVY_SLOT_HELD, String(process.pid))
   })
 
-  test('명령은 신호를 받으면 그룹에 TERM 을 보내고 명령이 끝난 뒤에 자리를 반납한다', async () => {
-    const run = launch(['--exclusive', '--', 'true'], { env: slotEnv(), decide: (call) => (isGate(call) ? 0 : 'hold') })
+  test("명령은 신호를 받으면 그룹에 TERM 을 보내고 명령이 끝난 뒤에 자리를 반납한다", async () => {
+    const run = launch(["--exclusive", "--", "true"], { env: slotEnv(), decide: (call) => (isGate(call) ? 0 : "hold") })
     const command = await running(run)
-    assert.deepEqual(entries(), [`${process.pid}.json`], '명령이 도는 동안 자리를 쥔다')
-    run.signal('SIGTERM')
+    assert.deepEqual(entries(), [`${process.pid}.json`], "명령이 도는 동안 자리를 쥔다")
+    run.signal("SIGTERM")
     const r = await run.done
     assert.equal(r.code, 143, r.stderr)
     assert.deepEqual(run.sent, [`SIGTERM ${command.pid}`])
@@ -550,26 +550,26 @@ describe('명령 수명', () => {
   })
 })
 
-describe('신호', () => {
-  test('명령을 돌리는 중에 SIGINT 를 받으면 명령을 끝내고 130 으로 끝난다', async () => {
-    const run = launch(['--exclusive', '--', 'true'], { env: slotEnv(), decide: (call) => (isGate(call) ? 0 : 'hold') })
+describe("신호", () => {
+  test("명령을 돌리는 중에 SIGINT 를 받으면 명령을 끝내고 130 으로 끝난다", async () => {
+    const run = launch(["--exclusive", "--", "true"], { env: slotEnv(), decide: (call) => (isGate(call) ? 0 : "hold") })
     const command = await running(run)
-    run.signal('SIGINT')
+    run.signal("SIGINT")
     const r = await run.done
     assert.equal(r.code, 130, r.stderr)
     assert.deepEqual(run.sent, [`SIGTERM ${command.pid}`])
     assert.deepEqual(entries(), [])
   })
 
-  test('ps 가 신호로 죽고 heavy-slot 도 TERM 을 받았으면 1 이 아니라 143 이다', async () => {
-    config(tmp, { wait_idle: ['anything'] })
+  test("ps 가 신호로 죽고 heavy-slot 도 TERM 을 받았으면 1 이 아니라 143 이다", async () => {
+    config(tmp, { wait_idle: ["anything"] })
     let run: Started | undefined = undefined
     // 터미널의 신호가 그룹 전체에 간 것처럼, ps 를 기다리는 동안 heavy-slot 에도 TERM 이 오고 ps 는 TERM 으로 죽는다
-    run = launch(['--', NODE, '-e', ''], {
+    run = launch(["--", NODE, "-e", ""], {
       env: slotEnv(),
       ps: () => {
-        run?.signal('SIGTERM')
-        return { code: 143, stdout: '', stderr: '', timedOut: false }
+        run?.signal("SIGTERM")
+        return { code: 143, stdout: "", stderr: "", timedOut: false }
       },
     })
     const r = await run.done
@@ -577,13 +577,13 @@ describe('신호', () => {
     assert.deepEqual(entries(), [])
   })
 
-  test('queue.lock 을 다른 쪽이 쥐면 등록을 기다리고, 놓으면 명령을 실행한다', async () => {
+  test("queue.lock 을 다른 쪽이 쥐면 등록을 기다리고, 놓으면 명령을 실행한다", async () => {
     mkdirSync(slots, { recursive: true })
-    const lockFile = join(realpathSync(slots), 'queue.lock')
+    const lockFile = join(realpathSync(slots), "queue.lock")
     const release = mem.hold(lockFile)
-    const run = launch(['--exclusive', '--', 'true'], { env: slotEnv() })
-    await until(() => mem.waiters(lockFile) === 1, '잠금 기다림')
-    assert.deepEqual(entries(), [], '잠금을 잡지 않고 등록했다')
+    const run = launch(["--exclusive", "--", "true"], { env: slotEnv() })
+    await until(() => mem.waiters(lockFile) === 1, "잠금 기다림")
+    assert.deepEqual(entries(), [], "잠금을 잡지 않고 등록했다")
     assert.deepEqual(run.spawned, [])
     release()
     const r = await run.done
@@ -592,39 +592,39 @@ describe('신호', () => {
     assert.deepEqual(entries(), [])
   })
 
-  test('queue.lock 을 다른 쪽이 쥔 동안 SIGTERM 을 받으면 기다림을 멈추고 143 으로 끝난다', async () => {
+  test("queue.lock 을 다른 쪽이 쥔 동안 SIGTERM 을 받으면 기다림을 멈추고 143 으로 끝난다", async () => {
     mkdirSync(slots, { recursive: true })
-    const lockFile = join(realpathSync(slots), 'queue.lock')
+    const lockFile = join(realpathSync(slots), "queue.lock")
     const release = mem.hold(lockFile)
-    const run = launch(['--exclusive', '--', 'true'], { env: slotEnv() })
-    await until(() => mem.waiters(lockFile) === 1, '잠금 기다림')
-    run.signal('SIGTERM')
+    const run = launch(["--exclusive", "--", "true"], { env: slotEnv() })
+    await until(() => mem.waiters(lockFile) === 1, "잠금 기다림")
+    run.signal("SIGTERM")
     const r = await run.done
     assert.equal(r.code, 143, r.stderr)
-    assert.equal(mem.waiters(lockFile), 0, '잠금 기다림이 남았다')
+    assert.equal(mem.waiters(lockFile), 0, "잠금 기다림이 남았다")
     assert.deepEqual(run.spawned, [])
     assert.deepEqual(entries(), [])
     release()
   })
 })
 
-describe('wait_idle', () => {
+describe("wait_idle", () => {
   // 이 프로세스(heavy-slot)와 그 밖의 프로세스 줄. [pid, ppid, 명령줄]
-  const table = (...rows: [number, number, string][]) => ok(rows.map(([pid, ppid, command]) => `${pid} ${ppid} ${command}`).join('\n') + '\n')
-  const MARK = 'idle-image-build'
+  const table = (...rows: [number, number, string][]) => ok(rows.map(([pid, ppid, command]) => `${pid} ${ppid} ${command}`).join("\n") + "\n")
+  const MARK = "idle-image-build"
 
-  test('맞는 프로세스가 끝날 때까지 자리를 잡지 않고, 끝나면 명령을 실행한다', async () => {
+  test("맞는 프로세스가 끝날 때까지 자리를 잡지 않고, 끝나면 명령을 실행한다", async () => {
     config(tmp, { wait_idle: [MARK] })
     let busy = true
-    const run = launch(['--', 'true'], {
-      env: slotEnv({ HEAVY_POLL: '0.02' }),
-      ps: () => (busy ? table([process.pid, 1, 'node heavy-slot.ts'], [4242, 1, `docker build ${MARK}`]) : table([process.pid, 1, 'node heavy-slot.ts'])),
+    const run = launch(["--", "true"], {
+      env: slotEnv({ HEAVY_POLL: "0.02" }),
+      ps: () => (busy ? table([process.pid, 1, "node heavy-slot.ts"], [4242, 1, `docker build ${MARK}`]) : table([process.pid, 1, "node heavy-slot.ts"])),
     })
-    await until(() => run.stderr().includes('waiting for idle'), 'wait_idle 대기')
+    await until(() => run.stderr().includes("waiting for idle"), "wait_idle 대기")
     assert.equal(entries().length, 1)
-    const row = JSON.parse(readFileSync(join(slots, entries()[0]), 'utf8')) as { held: boolean }
-    assert.equal(row.held, false, '무거운 프로세스가 도는데 자리를 잡았다')
-    assert.deepEqual(run.spawned, [], '무거운 프로세스가 도는데 명령을 실행했다')
+    const row = JSON.parse(readFileSync(join(slots, entries()[0]), "utf8")) as { held: boolean }
+    assert.equal(row.held, false, "무거운 프로세스가 도는데 자리를 잡았다")
+    assert.deepEqual(run.spawned, [], "무거운 프로세스가 도는데 명령을 실행했다")
     busy = false
     const r = await run.done
     assert.equal(r.code, 0, r.stderr)
@@ -633,116 +633,116 @@ describe('wait_idle', () => {
     assert.deepEqual(entries(), [])
   })
 
-  test('자기 명령줄이 wait_idle 에 맞아도 기다리지 않는다', async () => {
+  test("자기 명령줄이 wait_idle 에 맞아도 기다리지 않는다", async () => {
     config(tmp, { wait_idle: [MARK] })
-    const r = await slot(['--', NODE, '-e', '', MARK], {
-      env: slotEnv({ HEAVY_POLL: '0.02', HEAVY_IDLE_WAIT: '1' }),
+    const r = await slot(["--", NODE, "-e", "", MARK], {
+      env: slotEnv({ HEAVY_POLL: "0.02", HEAVY_IDLE_WAIT: "1" }),
       ps: () => table([process.pid, 1, `node heavy-slot.ts -- node -e '' ${MARK}`]),
     })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.doesNotMatch(r.stderr, /waiting for idle/)
   })
 
-  test('다른 heavy-slot 이 자리를 쥐고 돌리는 명령은 기다리지 않는다', async () => {
+  test("다른 heavy-slot 이 자리를 쥐고 돌리는 명령은 기다리지 않는다", async () => {
     config(tmp, { wait_idle: [MARK] })
     // 다른 heavy-slot(5000)이 등록돼 있고, 그 자식(5001)이 맞는 명령을 돌린다
     const holder = new Queue(slots, 3, { pid: 5000, alive: () => true, lock: mem.lock })
     await holder.register(false)
     assert.equal(await holder.claim(), true)
-    const r = await slot(['--', NODE, '-e', ''], {
-      env: slotEnv({ HEAVY_POLL: '0.02', HEAVY_IDLE_WAIT: '1' }),
-      ps: () => table([process.pid, 1, 'node heavy-slot.ts'], [5000, 1, 'node heavy-slot.ts -- sh'], [5001, 5000, `perl -e guard ${MARK}`]),
+    const r = await slot(["--", NODE, "-e", ""], {
+      env: slotEnv({ HEAVY_POLL: "0.02", HEAVY_IDLE_WAIT: "1" }),
+      ps: () => table([process.pid, 1, "node heavy-slot.ts"], [5000, 1, "node heavy-slot.ts -- sh"], [5001, 5000, `perl -e guard ${MARK}`]),
     })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.doesNotMatch(r.stderr, /waiting for idle/)
     await holder.cleanup()
   })
 
-  test('등록된 heavy-slot 의 조상만 명령줄이 맞아도 기다리지 않는다', async () => {
+  test("등록된 heavy-slot 의 조상만 명령줄이 맞아도 기다리지 않는다", async () => {
     config(tmp, { wait_idle: [MARK] })
     // 표지는 상위 프로세스(4999, heavy-slot 을 띄운 node)의 명령줄에만 있다
     const holder = new Queue(slots, 3, { pid: 5000, alive: () => true, lock: mem.lock })
     await holder.register(false)
     assert.equal(await holder.claim(), true)
-    const r = await slot(['--', NODE, '-e', ''], {
-      env: slotEnv({ HEAVY_POLL: '0.02', HEAVY_IDLE_WAIT: '1' }),
-      ps: () => table([process.pid, 1, 'node heavy-slot.ts'], [4999, 1, `node -e spawn ${MARK}`], [5000, 4999, 'node heavy-slot.ts -- sh'], [5001, 5000, 'perl -e guard']),
+    const r = await slot(["--", NODE, "-e", ""], {
+      env: slotEnv({ HEAVY_POLL: "0.02", HEAVY_IDLE_WAIT: "1" }),
+      ps: () => table([process.pid, 1, "node heavy-slot.ts"], [4999, 1, `node -e spawn ${MARK}`], [5000, 4999, "node heavy-slot.ts -- sh"], [5001, 5000, "perl -e guard"]),
     })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.doesNotMatch(r.stderr, /waiting for idle/)
     await holder.cleanup()
   })
 
-  test('등록되지 않은 프로세스는 조상이 같아도 기다린다', async () => {
+  test("등록되지 않은 프로세스는 조상이 같아도 기다린다", async () => {
     config(tmp, { wait_idle: [MARK] })
     // 맞는 프로세스(6001)가 이 heavy-slot 과 같은 부모(6000)를 가져도 자기의 조상이나 자손이 아니면 기다린다
-    const r = await slot(['--', NODE, '-e', ''], {
-      env: slotEnv({ HEAVY_POLL: '0.02', HEAVY_IDLE_WAIT: '0.05' }),
-      ps: () => table([6000, 1, 'zsh'], [process.pid, 6000, 'node heavy-slot.ts'], [6001, 6000, `docker build ${MARK}`]),
+    const r = await slot(["--", NODE, "-e", ""], {
+      env: slotEnv({ HEAVY_POLL: "0.02", HEAVY_IDLE_WAIT: "0.05" }),
+      ps: () => table([6000, 1, "zsh"], [process.pid, 6000, "node heavy-slot.ts"], [6001, 6000, `docker build ${MARK}`]),
     })
     assert.equal(r.code, 124, r.stdout + r.stderr)
   })
 
-  test('HEAVY_IDLE_WAIT 를 넘으면 대기 초과 줄을 내고 등록을 지운 뒤 124 로 끝난다', async () => {
+  test("HEAVY_IDLE_WAIT 를 넘으면 대기 초과 줄을 내고 등록을 지운 뒤 124 로 끝난다", async () => {
     config(tmp, { wait_idle: [MARK] })
     // 초 자리는 원문(` 0.10`)이 아니라 읽은 값이다
-    const r = await slot(['--', NODE, '-e', ''], {
-      env: slotEnv({ HEAVY_POLL: '0.02', HEAVY_IDLE_WAIT: ' 0.10' }),
-      ps: () => table([process.pid, 1, 'node heavy-slot.ts'], [4242, 1, `docker build ${MARK}`]),
+    const r = await slot(["--", NODE, "-e", ""], {
+      env: slotEnv({ HEAVY_POLL: "0.02", HEAVY_IDLE_WAIT: " 0.10" }),
+      ps: () => table([process.pid, 1, "node heavy-slot.ts"], [4242, 1, `docker build ${MARK}`]),
     })
     assert.equal(r.code, 124, r.stdout + r.stderr)
-    assert.match(r.stdout, new RegExp(`^heavy-slot: wait_idle 대기가 0.1초를 넘었다: docker build ${MARK}$`, 'm'))
+    assert.match(r.stdout, new RegExp(`^heavy-slot: wait_idle 대기가 0.1초를 넘었다: docker build ${MARK}$`, "m"))
     assert.deepEqual(r.started.spawned, [])
     assert.deepEqual(entries(), [])
   })
 
-  test('ps 를 읽지 못하면 등록을 지우고 실패한다', async () => {
-    config(tmp, { wait_idle: ['anything'] })
-    const r = await slot(['--', NODE, '-e', ''], { env: slotEnv(), ps: () => ({ code: 3, stdout: '', stderr: 'broken\n', timedOut: false }) })
+  test("ps 를 읽지 못하면 등록을 지우고 실패한다", async () => {
+    config(tmp, { wait_idle: ["anything"] })
+    const r = await slot(["--", NODE, "-e", ""], { env: slotEnv(), ps: () => ({ code: 3, stdout: "", stderr: "broken\n", timedOut: false }) })
     assert.equal(r.code, 1, r.stdout + r.stderr)
     assert.match(r.stderr, /프로세스 목록을 읽지 못했다\(ps 종료 코드 3\): broken/)
     assert.deepEqual(entries(), [])
   })
 })
 
-describe('기본 대기열 폴더', () => {
+describe("기본 대기열 폴더", () => {
   let repo: string
   let child: string
 
   function runSlot(extra: Record<string, string> = {}, cwd = child) {
-    return slot(['--exclusive', '--', NODE, '-e', ''], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: 'open', ...extra }), cwd })
+    return slot(["--exclusive", "--", NODE, "-e", ""], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "open", ...extra }), cwd })
   }
 
   beforeEach(() => {
-    repo = join(tmp, 'repo')
-    child = join(tmp, 'child')
-    mkdirSync(join(repo, '.git'), { recursive: true })
+    repo = join(tmp, "repo")
+    child = join(tmp, "child")
+    mkdirSync(join(repo, ".git"), { recursive: true })
     linkedWorktree(repo, child)
   })
 
-  test('기본은 맥 공용 폴더를 쓰고 저장소에는 아무것도 만들지 않는다', async () => {
+  test("기본은 맥 공용 폴더를 쓰고 저장소에는 아무것도 만들지 않는다", async () => {
     const r = await runSlot()
     assert.equal(r.code, 0, r.stderr)
     assert.ok(existsSync(machineSlots()))
-    assert.deepEqual(readdirSync(repo), ['.git'])
-    assert.deepEqual(readdirSync(child), ['.git'])
+    assert.deepEqual(readdirSync(repo), [".git"])
+    assert.deepEqual(readdirSync(child), [".git"])
   })
 
-  test('같은 워크트리의 하위 폴더에서는 기다리고 다른 워크트리에서는 자리를 잡는다', async () => {
-    const subdir = join(child, 'subdir')
+  test("같은 워크트리의 하위 폴더에서는 기다리고 다른 워크트리에서는 자리를 잡는다", async () => {
+    const subdir = join(child, "subdir")
     mkdirSync(subdir)
     const holder = new Queue(slots, 3, { pid: 999_004, alive: () => true, worktree: realpathSync(child), lock: mem.lock })
     await holder.register(false)
     assert.equal(await holder.claim(), true)
-    const env = slotEnv({ HEAVY_SLOTS: '3', HEAVY_POLL: '0.02' })
-    const args = ['--', NODE, '-e', '']
+    const env = slotEnv({ HEAVY_SLOTS: "3", HEAVY_POLL: "0.02" })
+    const args = ["--", NODE, "-e", ""]
     const other = await slot(args, { env, cwd: repo })
     assert.equal(other.code, 0, other.stderr)
     const waiting = launch(args, { env, cwd: subdir })
     try {
-      await until(() => waiting.stderr().includes('heavy-slot: waiting'), '같은 워크트리의 자리 대기')
-      const row = JSON.parse(readFileSync(join(slots, `${process.pid}.json`), 'utf8')) as { worktree: string }
-      assert.equal(row.worktree, realpathSync(child), '하위 폴더도 워크트리 루트로 센다')
+      await until(() => waiting.stderr().includes("heavy-slot: waiting"), "같은 워크트리의 자리 대기")
+      const row = JSON.parse(readFileSync(join(slots, `${process.pid}.json`), "utf8")) as { worktree: string }
+      assert.equal(row.worktree, realpathSync(child), "하위 폴더도 워크트리 루트로 센다")
       assert.equal(waiting.command(), undefined)
     } finally {
       await holder.cleanup()
@@ -751,57 +751,57 @@ describe('기본 대기열 폴더', () => {
     assert.equal(done.code, 0, done.stderr)
   })
 
-  test('ORCH_DIR 는 기본 대기열 폴더를 바꾸지 않는다', async () => {
-    const r = await runSlot({ ORCH_DIR: 'custom-orch' })
+  test("ORCH_DIR 는 기본 대기열 폴더를 바꾸지 않는다", async () => {
+    const r = await runSlot({ ORCH_DIR: "custom-orch" })
     assert.equal(r.code, 0, r.stderr)
     assert.ok(existsSync(machineSlots()))
     assert.doesNotMatch(r.stderr, /맥 공용 대기열이 아닌/)
-    assert.equal(existsSync(join(repo, 'custom-orch')), false)
+    assert.equal(existsSync(join(repo, "custom-orch")), false)
   })
 
-  test('명시한 slot 폴더가 ORCH_DIR 보다 앞선다', async () => {
-    const shared = join(tmp, 'shared')
-    const r = await runSlot({ ORCH_DIR: 'unused', HEAVY_SLOT_DIR: shared })
+  test("명시한 slot 폴더가 ORCH_DIR 보다 앞선다", async () => {
+    const shared = join(tmp, "shared")
+    const r = await runSlot({ ORCH_DIR: "unused", HEAVY_SLOT_DIR: shared })
     assert.equal(r.code, 0, r.stderr)
     assert.match(r.stderr, new RegExp(`맥 공용 대기열이 아닌 ${shared} 를 쓴다`))
-    assert.equal(existsSync(join(repo, 'unused')), false)
+    assert.equal(existsSync(join(repo, "unused")), false)
   })
 })
 
-describe('맥 상태 방식의 자리 잡기', () => {
+describe("맥 상태 방식의 자리 잡기", () => {
   const T = 1_800_000_000_000
   let now = T
   const clock = () => now
   // 살아 있는 pid 하나를 쓰고 alive 를 주입해 가짜 pid 들이 살아 있게 한다
   function queue(pid: number, weight = 1, opts: { worktree?: string; slotMax?: number } = {}): Queue {
-    return new Queue(slots, 0, { pid, alive: () => true, now: clock, mode: 'machine', weight, slotMax: opts.slotMax ?? 4, raiseMs: 120_000, worktree: opts.worktree, lock: mem.lock })
+    return new Queue(slots, 0, { pid, alive: () => true, now: clock, mode: "machine", weight, slotMax: opts.slotMax ?? 4, raiseMs: 120_000, worktree: opts.worktree, lock: mem.lock })
   }
   function allowance(): { capacity: number; raisedAt: number } {
-    const file = join(slots, 'allowance.state')
-    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { capacity: 0, raisedAt: 0 }
+    const file = join(slots, "allowance.state")
+    return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : { capacity: 0, raisedAt: 0 }
   }
   beforeEach(() => {
     now = T
   })
 
-  test('닫힘이면 잡지 않고 busy 이며 허용량을 잡힌 무게 합으로 낮춘다', async () => {
+  test("닫힘이면 잡지 않고 busy 이며 허용량을 잡힌 무게 합으로 낮춘다", async () => {
     const a = queue(101)
     await a.register(false)
-    assert.deepEqual(await a.claimMachine(false), { ok: false, why: 'busy', head: true, stateOnly: true })
+    assert.deepEqual(await a.claimMachine(false), { ok: false, why: "busy", head: true, stateOnly: true })
     assert.equal(allowance().capacity, 0)
   })
 
-  test('닫힘이면서 안전 상한에도 막혔으면 stateOnly 가 거짓이라 넘기기 시간에 넣지 않는다', async () => {
+  test("닫힘이면서 안전 상한에도 막혔으면 stateOnly 가 거짓이라 넘기기 시간에 넣지 않는다", async () => {
     const holder = queue(100, 1, { slotMax: 1 })
     const next = queue(101, 1, { slotMax: 1 })
     await holder.register(false)
     await next.register(false)
     assert.equal((await holder.claimMachine(true)).ok, true)
     now = T + 600_000
-    assert.deepEqual(await next.claimMachine(false), { ok: false, why: 'busy', head: true, stateOnly: false })
+    assert.deepEqual(await next.claimMachine(false), { ok: false, why: "busy", head: true, stateOnly: false })
   })
 
-  test('열림이면 맨 앞이 허용량을 늘려 잡고, 2분 안에는 더 늘리지 않으며, 지나면 늘린다', async () => {
+  test("열림이면 맨 앞이 허용량을 늘려 잡고, 2분 안에는 더 늘리지 않으며, 지나면 늘린다", async () => {
     const a = queue(101)
     const b = queue(102)
     await a.register(false)
@@ -809,24 +809,24 @@ describe('맥 상태 방식의 자리 잡기', () => {
     assert.deepEqual(await a.claimMachine(true), { ok: true, head: true })
     assert.deepEqual(allowance(), { capacity: 1, raisedAt: T })
     now = T + 60_000
-    assert.deepEqual(await b.claimMachine(true), { ok: false, why: 'queue', head: true })
+    assert.deepEqual(await b.claimMachine(true), { ok: false, why: "queue", head: true })
     now = T + 120_000
     assert.deepEqual(await b.claimMachine(true), { ok: true, head: true })
     assert.equal(allowance().capacity, 2)
   })
 
-  test('반납된 자리를 이어받는 것은 2분을 기다리지 않는다', async () => {
+  test("반납된 자리를 이어받는 것은 2분을 기다리지 않는다", async () => {
     const a = queue(101)
     const b = queue(102)
     await a.register(false)
     await b.register(false)
     assert.equal((await a.claimMachine(true)).ok, true)
     await a.cleanup()
-    assert.equal(allowance().capacity, 1, '기다리는 b 가 있어 허용량을 그대로 둔다')
+    assert.equal(allowance().capacity, 1, "기다리는 b 가 있어 허용량을 그대로 둔다")
     assert.equal((await b.claimMachine(true)).ok, true)
   })
 
-  test('기다림 없이 반납한 자리는 2분 동안 남아 다음 검사가 기다리지 않고, 지나면 줄어든다', async () => {
+  test("기다림 없이 반납한 자리는 2분 동안 남아 다음 검사가 기다리지 않고, 지나면 줄어든다", async () => {
     const a = queue(101)
     await a.register(false)
     assert.equal((await a.claimMachine(true)).ok, true)
@@ -835,54 +835,54 @@ describe('맥 상태 방식의 자리 잡기', () => {
     now = T + 30_000
     const b = queue(102)
     await b.register(false)
-    assert.deepEqual(await b.claimMachine(true), { ok: true, head: true }, '이어받기는 2분을 기다리지 않는다')
+    assert.deepEqual(await b.claimMachine(true), { ok: true, head: true }, "이어받기는 2분을 기다리지 않는다")
     await b.cleanup()
     now = T + 30_000 + 120_000
     const c = queue(103)
     const d = queue(104)
     await c.register(false)
     await d.register(false)
-    assert.equal((await c.claimMachine(true)).ok, true, '기한이 지나도 raisedAt 에서 2분이 지나 늘릴 수 있다')
-    assert.deepEqual(await d.claimMachine(true), { ok: false, why: 'queue', head: true }, '남겨 둔 자리는 하나뿐이다')
+    assert.equal((await c.claimMachine(true)).ok, true, "기한이 지나도 raisedAt 에서 2분이 지나 늘릴 수 있다")
+    assert.deepEqual(await d.claimMachine(true), { ok: false, why: "queue", head: true }, "남겨 둔 자리는 하나뿐이다")
   })
 
-  test('같은 워크트리 규칙으로만 막힌 앞 검사는 뒤 검사의 늘리기를 막지 않는다', async () => {
-    const holder = queue(100, 1, { worktree: '/w/a' })
+  test("같은 워크트리 규칙으로만 막힌 앞 검사는 뒤 검사의 늘리기를 막지 않는다", async () => {
+    const holder = queue(100, 1, { worktree: "/w/a" })
     await holder.register(false)
     assert.equal((await holder.claimMachine(true)).ok, true)
-    const same = queue(101, 1, { worktree: '/w/a' })
-    const other = queue(102, 1, { worktree: '/w/b' })
+    const same = queue(101, 1, { worktree: "/w/a" })
+    const other = queue(102, 1, { worktree: "/w/b" })
     await same.register(false)
     await other.register(false)
     now = T + 120_000
-    assert.deepEqual(await same.claimMachine(true), { ok: false, why: 'queue', head: true })
+    assert.deepEqual(await same.claimMachine(true), { ok: false, why: "queue", head: true })
     assert.deepEqual(await other.claimMachine(true), { ok: true, head: true })
   })
 
-  test('30분 넘기기는 닫힌 까닭이 cpu 일 때만 쓴다', () => {
-    assert.equal(overrideNow(true, 'cpu'), true)
-    assert.equal(overrideNow(true, 'memory'), false)
-    assert.equal(overrideNow(false, 'cpu'), false)
+  test("30분 넘기기는 닫힌 까닭이 cpu 일 때만 쓴다", () => {
+    assert.equal(overrideNow(true, "cpu"), true)
+    assert.equal(overrideNow(true, "memory"), false)
+    assert.equal(overrideNow(false, "cpu"), false)
   })
 
-  test('1분이 지나기 전에는 진행 줄을 내지 않고, 같은 분은 한 번만 고른다', () => {
+  test("1분이 지나기 전에는 진행 줄을 내지 않고, 같은 분은 한 번만 고른다", () => {
     assert.equal(progressMinute(59_000, 0, 60_000), null)
     assert.equal(progressMinute(60_000, 0, 60_000), 1)
     assert.equal(progressMinute(90_000, 1, 60_000), null)
     assert.equal(progressMinute(120_000, 1, 60_000), 2)
-    assert.equal(progressMinute(180_000, 0, 60_000), 3, '폴이 늦으면 지난 분을 몰아서 내지 않고 지금 분만 고른다')
+    assert.equal(progressMinute(180_000, 0, 60_000), 3, "폴이 늦으면 지난 분을 몰아서 내지 않고 지금 분만 고른다")
     assert.equal(progressMinute(10_000, 0, 0), null)
   })
 
-  test('진행 줄에 기다린 분, 앞에 있는 개수, 이유를 적는다', () => {
-    assert.equal(waitProgressLine(2, 1, '맥이 바쁘다(CPU 여유 5%, 메모리 free 50%)'), 'heavy-slot: 2분째 차례를 기다린다(앞 1개, 맥이 바쁘다(CPU 여유 5%, 메모리 free 50%))')
+  test("진행 줄에 기다린 분, 앞에 있는 개수, 이유를 적는다", () => {
+    assert.equal(waitProgressLine(2, 1, "맥이 바쁘다(CPU 여유 5%, 메모리 free 50%)"), "heavy-slot: 2분째 차례를 기다린다(앞 1개, 맥이 바쁘다(CPU 여유 5%, 메모리 free 50%))")
   })
 
-  test('자리를 못 잡으면 진행 줄에 쓸 앞 개수와 이유를 남긴다', async () => {
+  test("자리를 못 잡으면 진행 줄에 쓸 앞 개수와 이유를 남긴다", async () => {
     const closed = queue(101)
     await closed.register(false)
     assert.equal((await closed.claimMachine(false)).ok, false)
-    assert.deepEqual([closed.waitAhead, closed.waitReason], [0, '맥이 바쁘다'])
+    assert.deepEqual([closed.waitAhead, closed.waitReason], [0, "맥이 바쁘다"])
     await closed.cleanup()
 
     const holder = queue(201, 1, { slotMax: 1 })
@@ -892,27 +892,27 @@ describe('맥 상태 방식의 자리 잡기', () => {
     await next.register(false)
     now = T + 600_000
     assert.equal((await next.claimMachine(true)).ok, false)
-    assert.deepEqual([next.waitAhead, next.waitReason], [0, '자리 한도'])
+    assert.deepEqual([next.waitAhead, next.waitReason], [0, "자리 한도"])
 
     const third = queue(203)
     await third.register(false)
     assert.equal((await third.claimMachine(true)).ok, false)
-    assert.deepEqual([third.waitAhead, third.waitReason], [1, '앞선 검사'])
+    assert.deepEqual([third.waitAhead, third.waitReason], [1, "앞선 검사"])
   })
 
-  test('같은 워크트리에 막히면 진행 줄의 이유는 같은 워크트리다', async () => {
-    const tree = queue(301, 1, { worktree: '/repo' })
-    const same = queue(302, 1, { worktree: '/repo' })
+  test("같은 워크트리에 막히면 진행 줄의 이유는 같은 워크트리다", async () => {
+    const tree = queue(301, 1, { worktree: "/repo" })
+    const same = queue(302, 1, { worktree: "/repo" })
     await tree.register(false)
     assert.equal((await tree.claimMachine(true)).ok, true)
     await same.register(false)
     now = T + 600_000
     assert.equal((await same.claimMachine(true)).ok, false)
-    assert.equal(same.waitReason, '같은 워크트리')
+    assert.equal(same.waitReason, "같은 워크트리")
     assert.equal(same.waitAhead, 0)
   })
 
-  test('앞에 기다리는 무거운 검사를 뒤의 가벼운 검사가 앞지르지 않는다', async () => {
+  test("앞에 기다리는 무거운 검사를 뒤의 가벼운 검사가 앞지르지 않는다", async () => {
     const holder = queue(100)
     await holder.register(false)
     assert.equal((await holder.claimMachine(true)).ok, true)
@@ -922,20 +922,20 @@ describe('맥 상태 방식의 자리 잡기', () => {
     await heavy.register(false)
     await light.register(false)
     now = T + 130_000
-    assert.deepEqual(await light.claimMachine(true), { ok: false, why: 'queue', head: false }, '뒤는 허용량을 늘리지 못한다')
+    assert.deepEqual(await light.claimMachine(true), { ok: false, why: "queue", head: false }, "뒤는 허용량을 늘리지 못한다")
     now = T + 240_000
     assert.deepEqual(await heavy.claimMachine(true), { ok: true, head: true })
     assert.equal(allowance().capacity, 4)
   })
 
-  test('안전 상한을 넘지 않고, exclusive 는 혼자 돈다', async () => {
+  test("안전 상한을 넘지 않고, exclusive 는 혼자 돈다", async () => {
     const a = queue(101, 1, { slotMax: 1 })
     const b = queue(102, 1, { slotMax: 1 })
     await a.register(false)
     await b.register(false)
     assert.equal((await a.claimMachine(true)).ok, true)
     now = T + 600_000
-    assert.deepEqual(await b.claimMachine(true), { ok: false, why: 'queue', head: true })
+    assert.deepEqual(await b.claimMachine(true), { ok: false, why: "queue", head: true })
     await a.cleanup()
     await b.cleanup()
     const c = queue(103)
@@ -944,82 +944,82 @@ describe('맥 상태 방식의 자리 잡기', () => {
     await d.register(false)
     now = T + 900_000
     assert.equal((await c.claimMachine(true)).ok, true)
-    assert.deepEqual(await d.claimMachine(true), { ok: false, why: 'queue', head: true })
+    assert.deepEqual(await d.claimMachine(true), { ok: false, why: "queue", head: true })
   })
 
-  test('override 면 닫힘이어도 잡는다', async () => {
+  test("override 면 닫힘이어도 잡는다", async () => {
     const a = queue(101)
     await a.register(false)
     assert.equal((await a.claimMachine(false, true)).ok, true)
   })
 
-  test('weightOf 는 맞는 무게 가운데 가장 큰 값이고 안전 상한으로 줄이며 경고한다', () => {
+  test("weightOf 는 맞는 무게 가운데 가장 큰 값이고 안전 상한으로 줄이며 경고한다", () => {
     const heavy = compileHeavy({ weights: { gradlew: 2, playwright: 3 } })
-    assert.deepEqual(weightOf(['sh', '-c', './gradlew test && playwright test'], heavy, 4), { weight: 3 })
-    assert.deepEqual(weightOf(['true'], heavy, 4), { weight: 1 })
-    const capped = weightOf(['playwright'], heavy, 2)
+    assert.deepEqual(weightOf(["sh", "-c", "./gradlew test && playwright test"], heavy, 4), { weight: 3 })
+    assert.deepEqual(weightOf(["true"], heavy, 4), { weight: 1 })
+    const capped = weightOf(["playwright"], heavy, 2)
     assert.equal(capped.weight, 2)
-    assert.match(capped.warning ?? '', /무게 3 가 안전 상한 2 보다 커서 2 로 센다/)
-    assert.throws(() => compileHeavy({ weights: ['gradlew'] }), /heavy\.weights 는 정규식에서 양의 정수로 가는 객체/)
+    assert.match(capped.warning ?? "", /무게 3 가 안전 상한 2 보다 커서 2 로 센다/)
+    assert.throws(() => compileHeavy({ weights: ["gradlew"] }), /heavy\.weights 는 정규식에서 양의 정수로 가는 객체/)
     assert.throws(() => compileHeavy({ weights: { gradlew: 0 } }), /양의 안전한 정수/)
   })
 })
 
-describe('맥 상태 방식의 실행', () => {
+describe("맥 상태 방식의 실행", () => {
   function gitRepo(name: string): string {
     const dir = join(tmp, name)
-    mkdirSync(join(dir, '.git'), { recursive: true })
+    mkdirSync(join(dir, ".git"), { recursive: true })
     return dir
   }
 
-  test('맥에서 돈 실행 한 번은 그 저장소의 local-checks.jsonl 에 실행 시간과 종료 코드 한 줄을 남기고 중첩 실행은 남기지 않는다', async () => {
+  test("맥에서 돈 실행 한 번은 그 저장소의 local-checks.jsonl 에 실행 시간과 종료 코드 한 줄을 남기고 중첩 실행은 남기지 않는다", async () => {
     machineConfig({ slot_max: 1 })
-    const repo = gitRepo('checks')
+    const repo = gitRepo("checks")
     // orch 를 쓰는 저장소만 기록한다. state 폴더가 없으면 만들지 않는다(기본 대기열 폴더 테스트)
-    mkdirSync(join(repo, '.orch', 'state'), { recursive: true })
-    const env = baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: 'open', HEAVY_POLL: '0.02', HEAVY_RAISE_SEC: '0' })
-    const done = await slot(['--', 'sh', '-c', 'exit 3'], { env, cwd: repo, branch: 'main', decide: (call) => (isGate(call) ? 0 : 3) })
+    mkdirSync(join(repo, ".orch", "state"), { recursive: true })
+    const env = baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "open", HEAVY_POLL: "0.02", HEAVY_RAISE_SEC: "0" })
+    const done = await slot(["--", "sh", "-c", "exit 3"], { env, cwd: repo, branch: "main", decide: (call) => (isGate(call) ? 0 : 3) })
     assert.equal(done.code, 3, done.stderr)
-    const file = join(repo, '.orch', 'state', 'local-checks.jsonl')
-    const rows = readFileSync(file, 'utf8')
+    const file = join(repo, ".orch", "state", "local-checks.jsonl")
+    const rows = readFileSync(file, "utf8")
       .trim()
-      .split('\n')
+      .split("\n")
       .map((line) => JSON.parse(line))
     assert.equal(rows.length, 1)
     assert.equal(rows[0].code, 3)
-    assert.equal(rows[0].branch, 'main')
+    assert.equal(rows[0].branch, "main")
     assert.equal(rows[0].worktree, realpathSync(repo))
     assert.ok(rows[0].ran_sec >= 0 && rows[0].waited_sec >= 0)
-    const nested = await slot(['--', 'sh', '-c', 'exit 0'], { env: baseEnv({ MEM_GATE: gate, HEAVY_SLOT_HELD: 'parent' }), cwd: repo, branch: 'main' })
+    const nested = await slot(["--", "sh", "-c", "exit 0"], { env: baseEnv({ MEM_GATE: gate, HEAVY_SLOT_HELD: "parent" }), cwd: repo, branch: "main" })
     assert.equal(nested.code, 0, nested.stderr)
-    assert.equal(readFileSync(file, 'utf8').trim().split('\n').length, 1)
+    assert.equal(readFileSync(file, "utf8").trim().split("\n").length, 1)
   })
 
-  test('CPU 로 닫혀 차례를 기다리는 동안 간격마다 앞 개수와 이유를 다시 알린다', async () => {
-    const run = launch(['--', 'true'], {
-      env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: 'cpu', HEAVY_POLL: '0.01', HEAVY_PROGRESS_SEC: '0.05', HEAVY_STATE_WAIT: '30' }),
+  test("CPU 로 닫혀 차례를 기다리는 동안 간격마다 앞 개수와 이유를 다시 알린다", async () => {
+    const run = launch(["--", "true"], {
+      env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "cpu", HEAVY_POLL: "0.01", HEAVY_PROGRESS_SEC: "0.05", HEAVY_STATE_WAIT: "30" }),
     })
     const line = (minute: number) => `${minute}분째 차례를 기다린다(앞 0개, 맥이 바쁘다(CPU 여유 5%, 메모리 free 50%))`
-    await until(() => run.stderr().includes(line(1)), '1분째 진행 줄')
-    await until(() => run.stderr().includes(line(2)), '2분째 진행 줄')
-    run.signal('SIGTERM')
+    await until(() => run.stderr().includes(line(1)), "1분째 진행 줄")
+    await until(() => run.stderr().includes(line(2)), "2분째 진행 줄")
+    run.signal("SIGTERM")
     const done = await run.done
     assert.equal(done.code, 143)
-    assert.equal(done.stderr.split('\n').filter((row) => row.includes(line(1))).length, 1)
+    assert.equal(done.stderr.split("\n").filter((row) => row.includes(line(1))).length, 1)
     assert.match(done.stderr, /heavy-slot: 맥이 바쁘다\(CPU 여유 5%, 메모리 free 50%\)/)
     assert.deepEqual(run.spawned, [])
   })
 
-  test('안전 상한이 찬 맥 공용 대기열에서는 다른 저장소의 검사도 자리 한도라고 알리며 기다리고, 반납되면 돈다', async () => {
+  test("안전 상한이 찬 맥 공용 대기열에서는 다른 저장소의 검사도 자리 한도라고 알리며 기다리고, 반납되면 돈다", async () => {
     machineConfig({ slot_max: 1 })
-    const holder = new Queue(machineSlots(), 0, { pid: 999_005, alive: () => true, mode: 'machine', weight: 1, slotMax: 1, worktree: gitRepo('a'), lock: mem.lock })
+    const holder = new Queue(machineSlots(), 0, { pid: 999_005, alive: () => true, mode: "machine", weight: 1, slotMax: 1, worktree: gitRepo("a"), lock: mem.lock })
     await holder.register(false)
     assert.equal((await holder.claimMachine(true)).ok, true)
-    const run = launch(['--', 'true'], {
-      env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: 'open', HEAVY_POLL: '0.01', HEAVY_PROGRESS_SEC: '0.05', HEAVY_RAISE_SEC: '600' }),
-      cwd: gitRepo('queued'),
+    const run = launch(["--", "true"], {
+      env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "open", HEAVY_POLL: "0.01", HEAVY_PROGRESS_SEC: "0.05", HEAVY_RAISE_SEC: "600" }),
+      cwd: gitRepo("queued"),
     })
-    await until(() => run.stderr().includes('1분째 차례를 기다린다(앞 0개, 자리 한도)'), '자리 한도 진행 줄')
+    await until(() => run.stderr().includes("1분째 차례를 기다린다(앞 0개, 자리 한도)"), "자리 한도 진행 줄")
     assert.match(run.stderr(), /heavy-slot: waiting/)
     assert.deepEqual(run.spawned, [])
     await holder.cleanup()
@@ -1028,112 +1028,112 @@ describe('맥 상태 방식의 실행', () => {
     assert.notEqual(run.command(), undefined)
   })
 
-  test('CPU 로 닫혔으면 넘기기 시간 뒤 돌고, 메모리로 닫혔으면 넘기지 않는다', async () => {
-    const cpu = await slot(['--', 'true'], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: 'cpu', HEAVY_POLL: '0.02', HEAVY_STATE_WAIT: '0.1' }) })
+  test("CPU 로 닫혔으면 넘기기 시간 뒤 돌고, 메모리로 닫혔으면 넘기지 않는다", async () => {
+    const cpu = await slot(["--", "true"], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "cpu", HEAVY_POLL: "0.02", HEAVY_STATE_WAIT: "0.1" }) })
     assert.equal(cpu.code, 0, cpu.stderr)
     assert.match(cpu.stderr, /heavy-slot: 맥이 바쁘다\(CPU 여유 5%, 메모리 free 50%\)/)
     assert.match(cpu.stderr, /맥 상태 대기가 0분을 넘어 CPU 기준을 넘긴다/)
-    const mem = launch(['--', 'true'], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: 'memory', HEAVY_POLL: '0.02', HEAVY_STATE_WAIT: '0.1' }) })
+    const mem = launch(["--", "true"], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "memory", HEAVY_POLL: "0.02", HEAVY_STATE_WAIT: "0.1" }) })
     await new Promise((resolve) => setTimeout(resolve, 300))
-    assert.deepEqual(mem.spawned, [], '메모리로 닫힌 동안은 기다린다')
-    mem.signal('SIGTERM')
+    assert.deepEqual(mem.spawned, [], "메모리로 닫힌 동안은 기다린다")
+    mem.signal("SIGTERM")
     const done = await mem.done
     assert.equal(done.code, 143)
     assert.doesNotMatch(done.stderr, /CPU 기준을 넘긴다/)
     assert.deepEqual(entries(machineSlots()), [])
   })
 
-  test('맥 공용 폴더에서 준 자리 수는 경고하고 쓰지 않는다', async () => {
-    const r = await slot(['--', 'true'], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: 'open', HEAVY_SLOTS: '2' }) })
+  test("맥 공용 폴더에서 준 자리 수는 경고하고 쓰지 않는다", async () => {
+    const r = await slot(["--", "true"], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "open", HEAVY_SLOTS: "2" }) })
     assert.equal(r.code, 0, r.stderr)
     assert.match(r.stderr, /맥 공용 대기열은 자리 수를 맥 상태와 안전 상한으로 정한다\. HEAVY_SLOTS 값 2 은 쓰지 않는다/)
   })
 
-  test('heavy.weights 에 맞는 명령은 등록에 무게를 적는다', async () => {
+  test("heavy.weights 에 맞는 명령은 등록에 무게를 적는다", async () => {
     config(tmp, { weights: { sleep: 2 } })
-    const env = baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: 'open' })
-    const run = launch(['--', 'sleep', '1'], { env, decide: (call) => (isGate(call) ? 0 : 'hold') })
+    const env = baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "open" })
+    const run = launch(["--", "sleep", "1"], { env, decide: (call) => (isGate(call) ? 0 : "hold") })
     const command = await running(run)
-    const row = JSON.parse(readFileSync(join(machineSlots(), entries(machineSlots())[0]), 'utf8'))
+    const row = JSON.parse(readFileSync(join(machineSlots(), entries(machineSlots())[0]), "utf8"))
     assert.equal(row.weight, 2)
     command.child.finish(0)
     const r = await run.done
     assert.equal(r.code, 0, r.stderr)
     config(tmp, { weights: { sleep: 0 } })
-    const bad = await slot(['--', 'true'], { env })
+    const bad = await slot(["--", "true"], { env })
     assert.equal(bad.code, 2)
   })
 })
 
-describe('낮은 등급과 부른 쪽 감시', () => {
-  test('launchArgv 는 darwin 이고 taskpolicy 가 있을 때만 앞에 붙인다', () => {
-    assert.deepEqual(launchArgv(['make'], 'darwin', '/usr/sbin/taskpolicy'), ['/usr/sbin/taskpolicy', ...QOS_ARGS, 'make'])
-    assert.deepEqual(QOS_ARGS, ['-c', 'utility'])
-    assert.deepEqual(launchArgv(['make'], 'linux', '/usr/sbin/taskpolicy'), ['make'])
-    assert.deepEqual(launchArgv(['make'], 'darwin', null), ['make'])
+describe("낮은 등급과 부른 쪽 감시", () => {
+  test("launchArgv 는 darwin 이고 taskpolicy 가 있을 때만 앞에 붙인다", () => {
+    assert.deepEqual(launchArgv(["make"], "darwin", "/usr/sbin/taskpolicy"), ["/usr/sbin/taskpolicy", ...QOS_ARGS, "make"])
+    assert.deepEqual(QOS_ARGS, ["-c", "utility"])
+    assert.deepEqual(launchArgv(["make"], "linux", "/usr/sbin/taskpolicy"), ["make"])
+    assert.deepEqual(launchArgv(["make"], "darwin", null), ["make"])
   })
 
-  test('launchArgv 는 linux 이고 nice 가 있으면 nice -n 10 을 앞에 붙인다', () => {
-    assert.deepEqual(launchArgv(['make'], 'linux', null, '/usr/bin/nice'), ['/usr/bin/nice', '-n', '10', 'make'])
-    assert.deepEqual(launchArgv(['make'], 'linux', null, null), ['make'], 'nice 가 없으면 그대로 돌린다')
-    assert.deepEqual(launchArgv(['make'], 'darwin', '/usr/sbin/taskpolicy', '/usr/bin/nice'), ['/usr/sbin/taskpolicy', ...QOS_ARGS, 'make'], 'macOS 는 지금처럼 taskpolicy 다')
+  test("launchArgv 는 linux 이고 nice 가 있으면 nice -n 10 을 앞에 붙인다", () => {
+    assert.deepEqual(launchArgv(["make"], "linux", null, "/usr/bin/nice"), ["/usr/bin/nice", "-n", "10", "make"])
+    assert.deepEqual(launchArgv(["make"], "linux", null, null), ["make"], "nice 가 없으면 그대로 돌린다")
+    assert.deepEqual(launchArgv(["make"], "darwin", "/usr/sbin/taskpolicy", "/usr/bin/nice"), ["/usr/sbin/taskpolicy", ...QOS_ARGS, "make"], "macOS 는 지금처럼 taskpolicy 다")
   })
 
-  test('findWatched 는 가장 가까운 에이전트 조상, 없으면 orch 진입점의 부모를 고른다', () => {
+  test("findWatched 는 가장 가까운 에이전트 조상, 없으면 orch 진입점의 부모를 고른다", () => {
     const rows = (agent: string) => [
-      { pid: 10, ppid: 9, command: 'node heavy-slot.ts -- make' },
-      { pid: 9, ppid: 8, command: 'node /x/skills/orch/bin/orch.ts slot heavy -- make' },
-      { pid: 8, ppid: 7, command: '/bin/zsh -c orch slot heavy -- make' },
+      { pid: 10, ppid: 9, command: "node heavy-slot.ts -- make" },
+      { pid: 9, ppid: 8, command: "node /x/skills/orch/bin/orch.ts slot heavy -- make" },
+      { pid: 8, ppid: 7, command: "/bin/zsh -c orch slot heavy -- make" },
       { pid: 7, ppid: 1, command: agent },
     ]
-    assert.deepEqual(findWatched(rows('claude --plugin-dir x'), 10), { pid: 7, label: 'claude' })
-    assert.deepEqual(findWatched(rows('/usr/local/bin/codex exec'), 10), { pid: 7, label: 'codex' })
-    assert.deepEqual(findWatched(rows('node /opt/lib/node_modules/@anthropic-ai/claude-code/cli.js'), 10), { pid: 7, label: 'claude' })
-    assert.deepEqual(findWatched(rows('node --max-old-space-size=4096 /opt/lib/node_modules/@anthropic-ai/claude-code/cli.js'), 10), { pid: 7, label: 'claude' })
-    assert.deepEqual(findWatched(rows('/sbin/launchd-child'), 10), { pid: 8, label: 'orch 를 부른 프로세스' })
-    assert.equal(findWatched([{ pid: 10, ppid: 1, command: 'node heavy-slot.ts' }], 10), null)
+    assert.deepEqual(findWatched(rows("claude --plugin-dir x"), 10), { pid: 7, label: "claude" })
+    assert.deepEqual(findWatched(rows("/usr/local/bin/codex exec"), 10), { pid: 7, label: "codex" })
+    assert.deepEqual(findWatched(rows("node /opt/lib/node_modules/@anthropic-ai/claude-code/cli.js"), 10), { pid: 7, label: "claude" })
+    assert.deepEqual(findWatched(rows("node --max-old-space-size=4096 /opt/lib/node_modules/@anthropic-ai/claude-code/cli.js"), 10), { pid: 7, label: "claude" })
+    assert.deepEqual(findWatched(rows("/sbin/launchd-child"), 10), { pid: 8, label: "orch 를 부른 프로세스" })
+    assert.equal(findWatched([{ pid: 10, ppid: 1, command: "node heavy-slot.ts" }], 10), null)
   })
 
-  test('명령은 새 세션의 지킴이 아래에서 fd 3 파이프를 쥐고 띄워, heavy-slot 이 KILL 로 죽어도 지킴이가 명령을 끝낼 수 있게 한다', async () => {
-    const r = await slot(['--exclusive', '--', 'true'], { env: slotEnv({ ORCH_KILL_GRACE_SEC: '3' }) })
+  test("명령은 새 세션의 지킴이 아래에서 fd 3 파이프를 쥐고 띄워, heavy-slot 이 KILL 로 죽어도 지킴이가 명령을 끝낼 수 있게 한다", async () => {
+    const r = await slot(["--exclusive", "--", "true"], { env: slotEnv({ ORCH_KILL_GRACE_SEC: "3" }) })
     assert.equal(r.code, 0, r.stderr)
     const command = r.started.command() as Spawned
-    assert.equal(command.command, 'perl')
-    assert.equal(command.args[0], '-e')
+    assert.equal(command.command, "perl")
+    assert.equal(command.args[0], "-e")
     assert.match(command.args[1], /open\(my \$w, "<&=", 3\)/)
-    assert.equal(command.args[2], '3', '지킴이의 KILL 유예는 ORCH_KILL_GRACE_SEC 다')
-    assert.equal(guardedCommand(command).at(-1), 'true')
+    assert.equal(command.args[2], "3", "지킴이의 KILL 유예는 ORCH_KILL_GRACE_SEC 다")
+    assert.equal(guardedCommand(command).at(-1), "true")
     assert.equal(command.options.detached, true)
-    assert.deepEqual(command.options.stdio, ['inherit', 'inherit', 'inherit', 'pipe'])
+    assert.deepEqual(command.options.stdio, ["inherit", "inherit", "inherit", "pipe"])
   })
 
-  test('TERM 을 무시하는 명령도 유예 뒤 그룹에 KILL 을 보낸다', async () => {
-    const run = launch(['--exclusive', '--', 'true'], { env: slotEnv({ ORCH_KILL_GRACE_SEC: '0.05' }), decide: (call) => (isGate(call) ? 0 : 'ignore-term') })
+  test("TERM 을 무시하는 명령도 유예 뒤 그룹에 KILL 을 보낸다", async () => {
+    const run = launch(["--exclusive", "--", "true"], { env: slotEnv({ ORCH_KILL_GRACE_SEC: "0.05" }), decide: (call) => (isGate(call) ? 0 : "ignore-term") })
     const command = await running(run)
-    run.signal('SIGTERM')
+    run.signal("SIGTERM")
     const r = await run.done
     assert.equal(r.code, 143, r.stderr)
     assert.deepEqual(run.sent, [`SIGTERM ${command.pid}`, `SIGKILL ${command.pid}`])
     assert.deepEqual(entries(), [])
   })
 
-  test('HUP 을 받으면 명령을 끝내고 129 로 끝나며 등록을 지운다', async () => {
-    const run = launch(['--exclusive', '--', 'true'], { env: slotEnv(), decide: (call) => (isGate(call) ? 0 : 'hold') })
+  test("HUP 을 받으면 명령을 끝내고 129 로 끝나며 등록을 지운다", async () => {
+    const run = launch(["--exclusive", "--", "true"], { env: slotEnv(), decide: (call) => (isGate(call) ? 0 : "hold") })
     const command = await running(run)
-    run.signal('SIGHUP')
+    run.signal("SIGHUP")
     const done = await run.done
     assert.equal(done.code, 129, done.stderr)
     assert.deepEqual(run.sent, [`SIGTERM ${command.pid}`])
     assert.deepEqual(entries(), [])
   })
 
-  test('부른 에이전트가 사라지면 명령을 끝내고 129 로 끝난다', async () => {
+  test("부른 에이전트가 사라지면 명령을 끝내고 129 로 끝난다", async () => {
     // 이 heavy-slot 의 부모가 명령줄 첫 낱말이 claude 인 에이전트(7777)다
     let agentAlive = true
-    const run = launch(['--exclusive', '--', 'true'], {
-      env: slotEnv({ HEAVY_POLL: '0.02' }),
+    const run = launch(["--exclusive", "--", "true"], {
+      env: slotEnv({ HEAVY_POLL: "0.02" }),
       ps: () => ok(`${process.pid} 7777 node heavy-slot.ts\n7777 1 claude --plugin-dir x\n`),
-      decide: (call) => (isGate(call) ? 0 : 'hold'),
+      decide: (call) => (isGate(call) ? 0 : "hold"),
       deps: { alive: (pid) => (pid === 7777 ? agentAlive : true) },
     })
     const command = await running(run)
@@ -1146,19 +1146,19 @@ describe('낮은 등급과 부른 쪽 감시', () => {
   })
 })
 
-describe('진입점', () => {
-  test('진입점은 orch slot heavy -- <명령> 을 slot/heavy-slot.ts 에 인자 그대로 넘긴다', async () => {
-    const r = await throughEntry((start) => orch(['slot', 'heavy', '--', 'pnpm', 'test', '--full'], start), tmp)
-    assert.equal(r.started[0]?.script, 'slot/heavy-slot.ts')
+describe("진입점", () => {
+  test("진입점은 orch slot heavy -- <명령> 을 slot/heavy-slot.ts 에 인자 그대로 넘긴다", async () => {
+    const r = await throughEntry((start) => orch(["slot", "heavy", "--", "pnpm", "test", "--full"], start), tmp)
+    assert.equal(r.started[0]?.script, "slot/heavy-slot.ts")
     // 감싼 명령은 --full 을 떼지 않고 그대로 넘긴다
-    assert.deepEqual(r.started[0]?.args, ['--', 'pnpm', 'test', '--full'])
+    assert.deepEqual(r.started[0]?.args, ["--", "pnpm", "test", "--full"])
   })
 })
 
-describe('자리 보유 상한', () => {
+describe("자리 보유 상한", () => {
   let dir: string
   beforeEach(() => {
-    dir = realpathSync(mkdtempSync(join(tmpdir(), 'heavy-hold-')))
+    dir = realpathSync(mkdtempSync(join(tmpdir(), "heavy-hold-")))
   })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -1166,53 +1166,53 @@ describe('자리 보유 상한', () => {
     writeFileSync(join(dir, `${pid}.json`), JSON.stringify({ pid, ticket: 1, exclusive: false, slots: 3, ...row }))
   }
 
-  test('상한을 넘겨 자리를 쥔 살아 있는 등록만 오래 쥔 차례로 낸다', () => {
+  test("상한을 넘겨 자리를 쥔 살아 있는 등록만 오래 쥔 차례로 낸다", () => {
     const now = 10_000_000
-    entry(11, { held: true, held_at: now - 3_600_000, command: 'pnpm build' })
-    entry(12, { held: true, held_at: now - 7_200_000, command: 'pnpm ci' })
+    entry(11, { held: true, held_at: now - 3_600_000, command: "pnpm build" })
+    entry(12, { held: true, held_at: now - 7_200_000, command: "pnpm ci" })
     // 상한 안, 기다리는 중, 잡은 시각이 없는 옛 등록, 죽은 pid, 깨진 파일은 내지 않는다
-    entry(13, { held: true, held_at: now - 60_000, command: 'short' })
+    entry(13, { held: true, held_at: now - 60_000, command: "short" })
     entry(14, { held: false })
     entry(15, { held: true })
-    entry(16, { held: true, held_at: now - 7_200_000, command: 'dead' })
-    writeFileSync(join(dir, '17.json'), '{')
-    writeFileSync(join(dir, 'queue.lock'), '')
+    entry(16, { held: true, held_at: now - 7_200_000, command: "dead" })
+    writeFileSync(join(dir, "17.json"), "{")
+    writeFileSync(join(dir, "queue.lock"), "")
     const found = overHeld(dir, 1800, now, (pid) => pid !== 16)
     assert.deepEqual(found, [
-      { pid: 12, heldAt: now - 7_200_000, command: 'pnpm ci' },
-      { pid: 11, heldAt: now - 3_600_000, command: 'pnpm build' },
+      { pid: 12, heldAt: now - 7_200_000, command: "pnpm ci" },
+      { pid: 11, heldAt: now - 3_600_000, command: "pnpm build" },
     ])
   })
 
-  test('상한과 같은 시간만 쥐었으면 넘긴 것이 아니고, 폴더가 없으면 빈 목록이다', () => {
-    entry(11, { held: true, held_at: 0, command: 'x' })
+  test("상한과 같은 시간만 쥐었으면 넘긴 것이 아니고, 폴더가 없으면 빈 목록이다", () => {
+    entry(11, { held: true, held_at: 0, command: "x" })
     assert.deepEqual(
       overHeld(dir, 1800, 1_800_000, () => true),
       [],
     )
     assert.deepEqual(
-      overHeld(join(dir, 'missing'), 1800, 1_800_000, () => true),
+      overHeld(join(dir, "missing"), 1800, 1_800_000, () => true),
       [],
     )
   })
 
-  test('worktrees 를 주면 그 워크트리의 등록만 낸다', () => {
+  test("worktrees 를 주면 그 워크트리의 등록만 낸다", () => {
     const now = 10_000_000
-    writeFileSync(join(dir, '101.json'), JSON.stringify({ pid: 101, held: true, held_at: 0, command: 'a', worktree: '/repo/a' }))
-    writeFileSync(join(dir, '102.json'), JSON.stringify({ pid: 102, held: true, held_at: 0, command: 'b', worktree: '/other/b' }))
-    const got = overHeld(dir, 60, now, () => true, new Set(['/repo/a']))
+    writeFileSync(join(dir, "101.json"), JSON.stringify({ pid: 101, held: true, held_at: 0, command: "a", worktree: "/repo/a" }))
+    writeFileSync(join(dir, "102.json"), JSON.stringify({ pid: 102, held: true, held_at: 0, command: "b", worktree: "/other/b" }))
+    const got = overHeld(dir, 60, now, () => true, new Set(["/repo/a"]))
     assert.deepEqual(
       got.map((h) => h.pid),
       [101],
     )
   })
 
-  test('HEAVY_HOLD_MAX 가 양수가 아니면 기본 30분이다', () => {
+  test("HEAVY_HOLD_MAX 가 양수가 아니면 기본 30분이다", () => {
     const saved = process.env.HEAVY_HOLD_MAX
     try {
-      process.env.HEAVY_HOLD_MAX = '600'
+      process.env.HEAVY_HOLD_MAX = "600"
       assert.equal(holdMaxSec(), 600)
-      for (const bad of ['0', '-5', 'abc', '']) {
+      for (const bad of ["0", "-5", "abc", ""]) {
         process.env.HEAVY_HOLD_MAX = bad
         assert.equal(holdMaxSec(), DEFAULT_HOLD_MAX_SEC)
       }

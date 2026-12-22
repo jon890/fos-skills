@@ -9,21 +9,21 @@
 // 파일마다 크기, 수정 시각, 읽은 위치를 기억해 늘어난 끝만 읽는다. 같은 크기로 다시 쓰거나 줄이면 처음부터 읽는다.
 // 읽기 시간 상한(deadline)을 넘기면 그때까지 읽은 위치를 남기고 "읽는 중" 을 낸다. 다음 부름이 이어 읽는다.
 // worker 판독기(lib/tokens-*.ts)는 바꾸지 않고 내보낸 홈과 경로 함수만 쓴다. 설계 표의 판독기별 coordinatorTurns 를 여기 모은 이유는 파일별 읽기 상태가 필요해서다.
-import { closeSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import type { Tokens } from '../../core/task-cost.ts'
-import { claudeHomes, claudeProjectName, claudeSessionFiles } from './tokens-claude.ts'
-import { codexHomes } from './tokens-codex.ts'
-import { grokSessionDirs, grokTurns } from './tokens-grok.ts'
-import { createSessionFileReader } from './session-files.ts'
+import { closeSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs"
+import { join, resolve } from "node:path"
+import type { Tokens } from "../../core/task-cost.ts"
+import { claudeHomes, claudeProjectName, claudeSessionFiles } from "./tokens-claude.ts"
+import { codexHomes } from "./tokens-codex.ts"
+import { grokSessionDirs, grokTurns } from "./tokens-grok.ts"
+import { createSessionFileReader } from "./session-files.ts"
 
-export const NO_RECORD = '기록 없음'
-export const READING = '읽는 중'
+export const NO_RECORD = "기록 없음"
+export const READING = "읽는 중"
 export type Turn = { at: number; model: string | null; tokens: Tokens }
 export type CoordinatorTurns = { turns: Turn[]; sessions: number } | { reason: typeof NO_RECORD | typeof READING }
 
-const MARK = 'orca orchestration'
-const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
+const MARK = "orca orchestration"
+const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0)
 const names = (dir: string): string[] => {
   try {
     return readdirSync(dir)
@@ -59,7 +59,7 @@ function readTail(file: string, tail: Tail, reset: () => void, each: (line: stri
   }
   Object.assign(tail, { size, mtime: mtimeMs, inode: ino, exhausted: false })
   if (size <= tail.offset) return true
-  const fd = openSync(file, 'r')
+  const fd = openSync(file, "r")
   try {
     const buf = Buffer.alloc(Math.min(CHUNK, size - tail.offset))
     while (tail.offset < size) {
@@ -74,7 +74,7 @@ function readTail(file: string, tail: Tail, reset: () => void, each: (line: stri
       }
       const base = tail.offset
       let at = 0
-      for (const line of buf.subarray(0, end).toString('utf8').split('\n')) {
+      for (const line of buf.subarray(0, end).toString("utf8").split("\n")) {
         at += Buffer.byteLength(line) + 1
         if (each(line) === false) {
           tail.offset = base + at
@@ -97,7 +97,7 @@ const parse = (line: string): any => {
     return null
   }
 }
-const callsMark = (v: unknown): boolean => JSON.stringify(v ?? '').includes(MARK)
+const callsMark = (v: unknown): boolean => JSON.stringify(v ?? "").includes(MARK)
 
 type ClaudeFile = Tail & { coordinator: boolean; turns: Map<string, Turn> }
 // cwd 는 session_meta 의 실제 경로(아직 못 읽었으면 undefined). 다른 저장소의 rollout 은 첫 줄 뒤에서 멈추고, 그 저장소를 물을 때 이어 읽는다
@@ -140,15 +140,15 @@ export function createCoordinatorReader() {
       (line) => {
         if (!line.includes('"assistant"')) return
         const row = parse(line)
-        if (row?.type !== 'assistant') return
+        if (row?.type !== "assistant") return
         const content = row.message?.content
-        if (!f.coordinator && Array.isArray(content) && content.some((c: any) => c?.type === 'tool_use' && callsMark(c.input))) f.coordinator = true
+        if (!f.coordinator && Array.isArray(content) && content.some((c: any) => c?.type === "tool_use" && callsMark(c.input))) f.coordinator = true
         const usage = row.message?.usage
         const at = Date.parse(row.timestamp)
-        if (!usage || typeof row.message.id !== 'string' || !Number.isFinite(at)) return
+        if (!usage || typeof row.message.id !== "string" || !Number.isFinite(at)) return
         f!.turns.set(row.message.id, {
           at,
-          model: typeof row.message.model === 'string' ? row.message.model : null,
+          model: typeof row.message.model === "string" ? row.message.model : null,
           tokens: {
             input: num(usage.input_tokens),
             output: num(usage.output_tokens),
@@ -168,17 +168,17 @@ export function createCoordinatorReader() {
     const seen = new Set<string>()
     for (const home of claudeHomes())
       for (const project of projects) {
-        const dir = join(home, 'projects', project)
+        const dir = join(home, "projects", project)
         const files = claudeSessionFiles(dir)
           .map(realOf)
           .filter((f) => !seen.has(f))
         files.forEach((f) => seen.add(f))
         // 부모 판정을 먼저 정하려고 본문 파일을 하위 에이전트 파일보다 먼저 읽는다
-        const bodies = files.filter((f) => !f.includes('/subagents/'))
-        for (const file of [...bodies, ...files.filter((f) => f.includes('/subagents/'))]) {
+        const bodies = files.filter((f) => !f.includes("/subagents/"))
+        for (const file of [...bodies, ...files.filter((f) => f.includes("/subagents/"))]) {
           if (Date.now() > deadline) return null
           const f = claudeFile(file)
-          const parent = file.includes('/subagents/') ? claude.get(`${file.slice(0, file.indexOf('/subagents/'))}.jsonl`) : f
+          const parent = file.includes("/subagents/") ? claude.get(`${file.slice(0, file.indexOf("/subagents/"))}.jsonl`) : f
           if (!parent?.coordinator) continue
           if (f === parent) sessions++
           for (const [id, turn] of f.turns) turns.set(id, turn)
@@ -190,7 +190,7 @@ export function createCoordinatorReader() {
   function rollouts(dir: string, depth = 0): string[] {
     if (depth === 3)
       return names(dir)
-        .filter((n) => n.startsWith('rollout-') && n.endsWith('.jsonl'))
+        .filter((n) => n.startsWith("rollout-") && n.endsWith(".jsonl"))
         .map((n) => join(dir, n))
     return names(dir)
       .filter((n) => /^\d+$/.test(n))
@@ -214,13 +214,13 @@ export function createCoordinatorReader() {
         const row = parse(line)
         if (!row) return
         if (c.cwd === undefined) {
-          const cwd = row.type === 'session_meta' ? row.payload?.cwd : null
-          c.cwd = typeof cwd === 'string' ? realOf(cwd) : null
+          const cwd = row.type === "session_meta" ? row.payload?.cwd : null
+          c.cwd = typeof cwd === "string" ? realOf(cwd) : null
           // 다른 곳의 rollout 은 여기서 멈춘다
           return c.cwd !== null && checkouts.has(c.cwd) ? undefined : false
         }
-        if (row.type === 'turn_context' && typeof row.payload?.model === 'string') c.model = row.payload.model
-        if (!c.coordinator && row.type === 'response_item' && /call/.test(String(row.payload?.type)) && callsMark(row.payload)) c.coordinator = true
+        if (row.type === "turn_context" && typeof row.payload?.model === "string") c.model = row.payload.model
+        if (!c.coordinator && row.type === "response_item" && /call/.test(String(row.payload?.type)) && callsMark(row.payload)) c.coordinator = true
         const total = row.payload?.info?.total_token_usage
         const at = Date.parse(row.timestamp)
         if (!total || !Number.isFinite(at)) return
@@ -242,7 +242,7 @@ export function createCoordinatorReader() {
       const seen = new Set<string>()
       const files: string[] = []
       for (const home of codexHomes())
-        for (const file of rollouts(join(home, 'sessions'))) {
+        for (const file of rollouts(join(home, "sessions"))) {
           const real = realOf(file)
           if (!seen.has(real)) {
             seen.add(real)
@@ -280,7 +280,7 @@ export function createCoordinatorReader() {
       }
       const gd = g
       const exists = readTail(
-        join(real, 'chat_history.jsonl'),
+        join(real, "chat_history.jsonl"),
         g.history,
         () => {
           gd.coordinator = false

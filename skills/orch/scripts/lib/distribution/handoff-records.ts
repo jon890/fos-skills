@@ -26,22 +26,22 @@
 //   가져오기 요청으로 돈 `--return` 이 진행 중 커밋이나 push 를 하지 못했을 때 원래 맥에 실패했다는 사실만 보낸다. 같은 이유는 한 번만 보낸다. reason 은 RETURN_REASONS 의 낱말이고 사용자 글을 넣지 않는다.
 //   로컬 send 의 --from 도 같은 문자열을 그대로 받으므로 이 확인은 위조를 막지 못한다. 요청은 claimIssue 가 이 맥으로 넘긴 댓글을, 회신은 finishSend 가 받는 맥의 맡음을 이슈에서 다시 확인한다.
 
-import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { pathOf } from '../paths.ts'
-import { matchedEntry, readPrivateWords } from '../private-words.ts'
+import { randomUUID } from "node:crypto"
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { pathOf } from "../paths.ts"
+import { matchedEntry, readPrivateWords } from "../private-words.ts"
 
 export type Peer = { id: string; environment: string; coordinator: string }
-export type SendState = 'preparing' | 'recorded' | 'sent' | 'done'
-export type ReceiveState = 'registered' | 'claimed' | 'replied'
+export type SendState = "preparing" | "recorded" | "sent" | "done"
+export type ReceiveState = "registered" | "claimed" | "replied"
 export type HandoffRecord = {
   version: 1
   id: string
-  role: 'send' | 'receive'
+  role: "send" | "receive"
   state: SendState | ReceiveState
   issue: string
-  issueSource?: 'task'
+  issueSource?: "task"
   item: string
   peer: Peer
   branch: string
@@ -67,7 +67,7 @@ export type HandoffRecord = {
   updatedAt: string
 }
 
-export const NO_BRANCH = '-'
+export const NO_BRANCH = "-"
 
 // 기록을 처음 만든 시각(ms). 옛 기록은 updatedAt 으로 읽는다
 export function recordedAtOf(record: HandoffRecord): number {
@@ -78,10 +78,10 @@ export const SUMMARY_MAX = 500
 
 // 다른 맥에서 온 메시지의 보낸 쪽을 터미널 handle 과 장치 이름으로 나눈다. 로컬 메시지 꼴이면 null 이다
 export function remoteSender(fromHandle: string | undefined): { terminal: string; device: string } | null {
-  const found = /^(\S+) on (\S.*)$/.exec(fromHandle ?? '')
+  const found = /^(\S+) on (\S.*)$/.exec(fromHandle ?? "")
   return found ? { terminal: found[1], device: found[2].trim() } : null
 }
-export const SUBJECT = { request: '[orch 인계]', reply: '[orch 인계 회신]' } as const
+export const SUBJECT = { request: "[orch 인계]", reply: "[orch 인계 회신]" } as const
 export type MessageKind = keyof typeof SUBJECT
 // 인계 메시지의 PR 줄 하나. 저장소 경로는 넣지 않는다
 export type HandoffPrLink = { number: number; pr: number; merged: boolean }
@@ -89,7 +89,7 @@ export type HandoffMessage = {
   kind: MessageKind
   id: string
   issue: string
-  issueSource?: 'task'
+  issueSource?: "task"
   branch: string
   commit: string
   from: string
@@ -100,14 +100,14 @@ export type HandoffMessage = {
 }
 
 function encodeField(value: unknown): string {
-  return Buffer.from(JSON.stringify(value), 'utf8').toString('base64url')
+  return Buffer.from(JSON.stringify(value), "utf8").toString("base64url")
 }
 
 // 칸이 있는데 문자열 배열이 아니면 null. 빈 배열은 칸을 생략한 것과 같이 빈 배열로 돌려준다
 function decodeSpecs(encoded: string): string[] | null {
   try {
-    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as unknown
-    if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === 'string')) return null
+    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as unknown
+    if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === "string")) return null
     return parsed as string[]
   } catch {
     return null
@@ -117,15 +117,15 @@ function decodeSpecs(encoded: string): string[] | null {
 // 칸이 있는데 { number, pr, merged } 목록이 아니면 null. 빈 배열은 칸을 생략한 것과 같이 빈 배열로 돌려준다
 function decodeRows(encoded: string): HandoffPrLink[] | null {
   try {
-    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as unknown
+    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as unknown
     if (!Array.isArray(parsed)) return null
     const rows: HandoffPrLink[] = []
     for (const item of parsed) {
-      if (item === null || typeof item !== 'object') return null
+      if (item === null || typeof item !== "object") return null
       const row = item as Record<string, unknown>
       if (!Number.isInteger(row.number) || (row.number as number) < 1) return null
       if (!Number.isInteger(row.pr) || (row.pr as number) < 1) return null
-      if (typeof row.merged !== 'boolean') return null
+      if (typeof row.merged !== "boolean") return null
       rows.push({ number: row.number as number, pr: row.pr as number, merged: row.merged })
     }
     return rows
@@ -138,7 +138,7 @@ function decodeRows(encoded: string): HandoffPrLink[] | null {
 function replaceFile(target: string, text: string): void {
   const temporary = `${target}.${randomUUID()}.tmp`
   try {
-    writeFileSync(temporary, text, { flag: 'wx' })
+    writeFileSync(temporary, text, { flag: "wx" })
     renameSync(temporary, target)
   } finally {
     rmSync(temporary, { force: true })
@@ -146,17 +146,17 @@ function replaceFile(target: string, text: string): void {
 }
 
 export function handoffDir(repo: string): string {
-  return join(pathOf('state', repo), 'handoffs')
+  return join(pathOf("state", repo), "handoffs")
 }
 
 export function lockFile(repo: string): string {
   const dir = handoffDir(repo)
   mkdirSync(dir, { recursive: true })
-  return join(dir, '.lock')
+  return join(dir, ".lock")
 }
 
 export function newHandoffId(now = new Date()): string {
-  const stamp = now.toISOString().replace(/[-:T]/g, '').slice(0, 14)
+  const stamp = now.toISOString().replace(/[-:T]/g, "").slice(0, 14)
   return `ho-${stamp}-${Math.random().toString(36).slice(2, 6)}`
 }
 
@@ -166,45 +166,45 @@ export function readRecords(repo: string): HandoffRecord[] {
   const dir = handoffDir(repo)
   if (!existsSync(dir)) return []
   return readdirSync(dir)
-    .filter((name) => ID.test(name.replace(/\.json$/, '')) && name.endsWith('.json'))
-    .map((name) => JSON.parse(readFileSync(join(dir, name), 'utf8')) as HandoffRecord)
+    .filter((name) => ID.test(name.replace(/\.json$/, "")) && name.endsWith(".json"))
+    .map((name) => JSON.parse(readFileSync(join(dir, name), "utf8")) as HandoffRecord)
 }
 
 export function readRecord(repo: string, id: string): HandoffRecord | null {
   if (!ID.test(id)) return null
   const file = join(handoffDir(repo), `${id}.json`)
-  return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as HandoffRecord) : null
+  return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as HandoffRecord) : null
 }
 
 export function writeRecord(repo: string, record: HandoffRecord): void {
   mkdirSync(handoffDir(repo), { recursive: true })
   record.updatedAt = new Date().toISOString()
   record.recordedAt ??= record.updatedAt
-  replaceFile(join(handoffDir(repo), `${record.id}.json`), JSON.stringify(record, null, 1) + '\n')
+  replaceFile(join(handoffDir(repo), `${record.id}.json`), JSON.stringify(record, null, 1) + "\n")
 }
 
 // 이 메시지 id 들을 이미 처리했다(인계와 맞지 않아 건너뛴 메시지도 다시 알리지 않으려고 둔다)
 export function readSeen(repo: string): Set<string> {
-  const file = join(handoffDir(repo), 'seen.json')
-  return new Set(existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as string[]) : [])
+  const file = join(handoffDir(repo), "seen.json")
+  return new Set(existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as string[]) : [])
 }
 
 export function writeSeen(repo: string, seen: Set<string>): void {
   mkdirSync(handoffDir(repo), { recursive: true })
-  replaceFile(join(handoffDir(repo), 'seen.json'), JSON.stringify([...seen].slice(-1000)) + '\n')
+  replaceFile(join(handoffDir(repo), "seen.json"), JSON.stringify([...seen].slice(-1000)) + "\n")
 }
 
-export const finished = (record: HandoffRecord): boolean => (record.role === 'send' ? record.state === 'done' : record.state === 'replied')
+export const finished = (record: HandoffRecord): boolean => (record.role === "send" ? record.state === "done" : record.state === "replied")
 
 // worker 시작을 막는 이 항목의 끝나지 않은 인계 번호
 export function activeHandoff(repo: string, item: string, issue?: unknown): string | null {
-  const found = readRecords(repo).find((r) => !finished(r) && (r.item === item || (typeof issue === 'string' && issue !== '' && r.issue === issue)))
+  const found = readRecords(repo).find((r) => !finished(r) && (r.item === item || (typeof issue === "string" && issue !== "" && r.issue === issue)))
   return found?.id ?? null
 }
 
 // 같은 이슈로 보내는 중인 인계. 재시도는 이 기록의 번호와 본문을 그대로 쓴다. 준비 표시(preparing)는 이슈가 아직 없을 수 있어 항목으로도 찾는다
 export function activeSend(repo: string, issue: string, item?: string): HandoffRecord | null {
-  return readRecords(repo).find((r) => r.role === 'send' && r.state !== 'done' && ((issue !== '' && r.issue === issue) || (r.state === 'preparing' && item !== undefined && r.item === item))) ?? null
+  return readRecords(repo).find((r) => r.role === "send" && r.state !== "done" && ((issue !== "" && r.issue === issue) || (r.state === "preparing" && item !== undefined && r.item === item))) ?? null
 }
 
 export function removeRecord(repo: string, id: string): void {
@@ -214,38 +214,38 @@ export function removeRecord(repo: string, id: string): void {
 // 요약 검사. 한 문단 최대 500자, 코드와 파일 경로와 비공개 낱말이 없어야 한다. 문제가 없으면 null
 export function summaryProblem(summary: string, words = readPrivateWords()): string | null {
   const text = summary.trim()
-  if (!text) return '인계 요약이 비었다'
+  if (!text) return "인계 요약이 비었다"
   if ([...text].length > SUMMARY_MAX) return `인계 요약은 ${SUMMARY_MAX}자 이하다(지금 ${[...text].length}자)`
-  if (/\n\s*\n/.test(text)) return '인계 요약은 한 문단이다'
-  if (/`|```/.test(text)) return '인계 요약에 코드를 넣지 않는다'
-  if (/(^|[\s(])(~\/|\.{1,2}\/|\/(?:Users|home|tmp|var|private|opt|etc)\/)/.test(text)) return '인계 요약에 파일 경로를 넣지 않는다. 자료는 GitHub 이슈와 브랜치에서 본다'
-  if (/^---$/m.test(text)) return '인계 요약에 --- 줄을 넣지 않는다'
-  if (matchedEntry(text, words) !== null) return '인계 요약에 비공개 낱말이 있다. 회사 자료는 보내지 않는다'
+  if (/\n\s*\n/.test(text)) return "인계 요약은 한 문단이다"
+  if (/`|```/.test(text)) return "인계 요약에 코드를 넣지 않는다"
+  if (/(^|[\s(])(~\/|\.{1,2}\/|\/(?:Users|home|tmp|var|private|opt|etc)\/)/.test(text)) return "인계 요약에 파일 경로를 넣지 않는다. 자료는 GitHub 이슈와 브랜치에서 본다"
+  if (/^---$/m.test(text)) return "인계 요약에 --- 줄을 넣지 않는다"
+  if (matchedEntry(text, words) !== null) return "인계 요약에 비공개 낱말이 있다. 회사 자료는 보내지 않는다"
   return null
 }
 
 export function formatMessage(m: HandoffMessage): { subject: string; body: string } {
-  const head = ['orch-handoff v1', `kind: ${m.kind}`, `id: ${m.id}`, `issue: ${m.issue}`, `branch: ${m.branch || NO_BRANCH}`, `commit: ${m.commit || NO_BRANCH}`, `from: ${m.from}`, `to: ${m.to}`]
-  if (m.issueSource === 'task') head.push('issue_source: task')
+  const head = ["orch-handoff v1", `kind: ${m.kind}`, `id: ${m.id}`, `issue: ${m.issue}`, `branch: ${m.branch || NO_BRANCH}`, `commit: ${m.commit || NO_BRANCH}`, `from: ${m.from}`, `to: ${m.to}`]
+  if (m.issueSource === "task") head.push("issue_source: task")
   if (m.specs && m.specs.length > 0) head.push(`specs: ${encodeField(m.specs)}`)
   if (m.rows && m.rows.length > 0) head.push(`pr_rows: ${encodeField(m.rows)}`)
-  return { subject: `${SUBJECT[m.kind]} ${m.id}`, body: [...head, '---', m.summary].join('\n') }
+  return { subject: `${SUBJECT[m.kind]} ${m.id}`, body: [...head, "---", m.summary].join("\n") }
 }
 
 export function parseMessage(subject: string, body: string): HandoffMessage | null {
   const m = /^\[orch 인계( 회신)?\] (ho-\S+)$/.exec(subject.trim())
   if (!m) return null
-  const [head, ...rest] = body.split('\n---\n')
-  const lines = head.split('\n')
-  if (lines[0] !== 'orch-handoff v1') return null
+  const [head, ...rest] = body.split("\n---\n")
+  const lines = head.split("\n")
+  if (lines[0] !== "orch-handoff v1") return null
   const fields: Record<string, string> = {}
   for (const line of lines.slice(1)) {
     const kv = /^(\w+): (.*)$/.exec(line)
     if (kv) fields[kv[1]] = kv[2].trim()
   }
-  const kind = m[1] ? 'reply' : 'request'
+  const kind = m[1] ? "reply" : "request"
   if (fields.kind !== kind || fields.id !== m[2] || !ID.test(m[2])) return null
-  for (const key of ['issue', 'branch', 'commit', 'from', 'to']) if (!fields[key]) return null
+  for (const key of ["issue", "branch", "commit", "from", "to"]) if (!fields[key]) return null
   // 브랜치 없는 인계는 branch 와 commit 이 함께 `-` 다. 읽은 값은 빈 문자열로 둔다
   const branchless = fields.branch === NO_BRANCH && fields.commit === NO_BRANCH
   if (!branchless && !/^[0-9a-f]{40}$/.test(fields.commit)) return null
@@ -265,12 +265,12 @@ export function parseMessage(subject: string, body: string): HandoffMessage | nu
     kind,
     id: m[2],
     issue: fields.issue,
-    branch: branchless ? '' : fields.branch,
-    commit: branchless ? '' : fields.commit,
+    branch: branchless ? "" : fields.branch,
+    commit: branchless ? "" : fields.commit,
     from: fields.from,
     to: fields.to,
-    summary: rest.join('\n---\n'),
-    ...(fields.issue_source === 'task' ? { issueSource: 'task' as const } : {}),
+    summary: rest.join("\n---\n"),
+    ...(fields.issue_source === "task" ? { issueSource: "task" as const } : {}),
     ...(specs ? { specs } : {}),
     ...(rows ? { rows } : {}),
   }
@@ -278,12 +278,12 @@ export function parseMessage(subject: string, body: string): HandoffMessage | nu
 
 // ---- 주소 변경과 되돌림 실패 메시지 ----
 
-export const ADDRESS_SUBJECT = '[orch 주소 변경]'
+export const ADDRESS_SUBJECT = "[orch 주소 변경]"
 export type AddressMessage = { from: string; to: string; coordinator: string }
 const TERMINAL = /^term_[\w-]+$/
 
 function fieldsOf(body: string, first: string): Record<string, string> | null {
-  const lines = body.split('\n')
+  const lines = body.split("\n")
   if (lines[0] !== first) return null
   const fields: Record<string, string> = {}
   for (const line of lines.slice(1)) {
@@ -294,23 +294,23 @@ function fieldsOf(body: string, first: string): Record<string, string> | null {
 }
 
 export function formatAddress(m: AddressMessage): { subject: string; body: string } {
-  return { subject: `${ADDRESS_SUBJECT} ${m.from}`, body: ['orch-address v1', `from: ${m.from}`, `to: ${m.to}`, `coordinator: ${m.coordinator}`].join('\n') }
+  return { subject: `${ADDRESS_SUBJECT} ${m.from}`, body: ["orch-address v1", `from: ${m.from}`, `to: ${m.to}`, `coordinator: ${m.coordinator}`].join("\n") }
 }
 
 export function parseAddress(subject: string, body: string): AddressMessage | null {
   if (!subject.trim().startsWith(`${ADDRESS_SUBJECT} `)) return null
-  const fields = fieldsOf(body, 'orch-address v1')
-  if (!fields || !fields.from || !fields.to || !TERMINAL.test(fields.coordinator ?? '')) return null
+  const fields = fieldsOf(body, "orch-address v1")
+  if (!fields || !fields.from || !fields.to || !TERMINAL.test(fields.coordinator ?? "")) return null
   if (subject.trim() !== `${ADDRESS_SUBJECT} ${fields.from}`) return null
   return { from: fields.from, to: fields.to, coordinator: fields.coordinator }
 }
 
-export const RETURN_FAILED_SUBJECT = '[orch 되돌림 실패]'
+export const RETURN_FAILED_SUBJECT = "[orch 되돌림 실패]"
 export const RETURN_REASONS = {
-  'no-word-list': '비공개 낱말 목록이 없어 push 하지 않았다',
-  'private-words': '진행 중 변경이 비공개 낱말 검사에 걸려 push 하지 않았다',
-  commit: '진행 중 커밋을 만들지 못했다',
-  push: '진행 중 커밋을 push 하지 못했다',
+  "no-word-list": "비공개 낱말 목록이 없어 push 하지 않았다",
+  "private-words": "진행 중 변경이 비공개 낱말 검사에 걸려 push 하지 않았다",
+  commit: "진행 중 커밋을 만들지 못했다",
+  push: "진행 중 커밋을 push 하지 못했다",
 } as const
 // 인계와 질문 전달 명령이 다루는 저장소 문맥. peer 는 지금 다루는 상대이고, devices 는 환경과 장치로 알아보는 상대(머신 정책 match: "environment")의 id 와 장치 이름이다
 export type Env = { repo: string; board: string; peers: Peer[]; peer: Peer; selfId: string; devices: Map<string, string[]> }
@@ -319,13 +319,13 @@ export type ReturnReason = keyof typeof RETURN_REASONS
 export type ReturnFailedMessage = { id: string; from: string; to: string; reason: ReturnReason }
 
 export function formatReturnFailed(m: ReturnFailedMessage): { subject: string; body: string } {
-  return { subject: `${RETURN_FAILED_SUBJECT} ${m.id}`, body: ['orch-return v1', `id: ${m.id}`, `from: ${m.from}`, `to: ${m.to}`, `reason: ${m.reason}`].join('\n') }
+  return { subject: `${RETURN_FAILED_SUBJECT} ${m.id}`, body: ["orch-return v1", `id: ${m.id}`, `from: ${m.from}`, `to: ${m.to}`, `reason: ${m.reason}`].join("\n") }
 }
 
 export function parseReturnFailed(subject: string, body: string): ReturnFailedMessage | null {
   if (!subject.trim().startsWith(`${RETURN_FAILED_SUBJECT} `)) return null
-  const fields = fieldsOf(body, 'orch-return v1')
-  if (!fields || !ID.test(fields.id ?? '') || subject.trim() !== `${RETURN_FAILED_SUBJECT} ${fields.id}` || !fields.from || !fields.to) return null
-  if (!Object.hasOwn(RETURN_REASONS, fields.reason ?? '')) return null
+  const fields = fieldsOf(body, "orch-return v1")
+  if (!fields || !ID.test(fields.id ?? "") || subject.trim() !== `${RETURN_FAILED_SUBJECT} ${fields.id}` || !fields.from || !fields.to) return null
+  if (!Object.hasOwn(RETURN_REASONS, fields.reason ?? "")) return null
   return { id: fields.id, from: fields.from, to: fields.to, reason: fields.reason as ReturnReason }
 }

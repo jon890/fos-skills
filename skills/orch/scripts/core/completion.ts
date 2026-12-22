@@ -21,16 +21,16 @@
 //   failure_report  worker_done --outcome failed 같은 실패 보고다. PR 준비를 요구하지 않는다
 //   suspicious      근거가 없다. type 을 suspicious_worker_done 으로, 원래 type 을 originalType 으로 둔다
 
-import { objectOr } from './json.ts'
-import { jsonEqual } from './json.ts'
-import { senderOf } from './message-fields.ts'
+import { objectOr } from "./json.ts"
+import { jsonEqual } from "./json.ts"
+import { senderOf } from "./message-fields.ts"
 
 type Json = Record<string, unknown>
 
 // 줄 경계는 \n 만이다. 옛 명령(Python re.M)의 ^ 와 $ 는 \n 에서만 줄을 나눴다. JS 의 m 플래그는 \r 과 \u2028 에서도 나눠
 // `준비됨 #1, head <SHA>\r\n` 처럼 옛 명령이 근거로 보지 않던 줄을 근거로 보게 된다
 // 준비 근거와 결과 근거로 읽는 보고 종류
-export const REPORT_TYPES = new Set(['status', 'question', 'merge_ready'])
+export const REPORT_TYPES = new Set(["status", "question", "merge_ready"])
 
 export function isReport(message: Json): boolean {
   return REPORT_TYPES.has(String(message.type))
@@ -47,10 +47,10 @@ const REVIEW_VERDICT = /(?<=^|\n)[ \t]*(?:[-*][ \t]+)?(?:\*\*)?판정(?:\*\*)?[ 
 
 // 첫 status 가 `판정:` 줄이면 리뷰 worker 의 결과다(옛 wait-important 와 같은 기준이다)
 function startsWithReviewVerdict(message: Json): boolean {
-  return REVIEW_VERDICT.test(`${String(message.subject || '')}\n${String(message.body || '')}`)
+  return REVIEW_VERDICT.test(`${String(message.subject || "")}\n${String(message.body || "")}`)
 }
 
-export type ClassifyOptions = { isReview?: (dispatch: string) => boolean; isNoPr?: (dispatch: string) => boolean | 'unreadable' }
+export type ClassifyOptions = { isReview?: (dispatch: string) => boolean; isNoPr?: (dispatch: string) => boolean | "unreadable" }
 
 // 허락 줄이 이 dispatch 의 PR 을 정했는지. 'pr' 은 PR 을 연다, 'no-pr' 은 열지 않는다, 'unknown' 은 허락 줄이 없거나 PR 을 정하지 않았다.
 // 허락 줄을 문장(., !, ? 뒤 공백)으로 나눠 본다.
@@ -59,7 +59,7 @@ export type ClassifyOptions = { isReview?: (dispatch: string) => boolean; isNoPr
 //   PR 바로 앞이 `다른 <낱말>` 이면(`다른 저장소의 PR 은 열지 않는다`, `다른 저장소는 PR 없음`) 다른 곳의 PR 이라 세지 않는다.
 // PR 없음 문장이 하나라도 있으면 'no-pr' 이다. `PR 생성을 허락했다. 스펙만으로 PR 을 열지 않는다` 는 이번 dispatch 가 PR 을 열지 않는다는 뜻이다.
 // 허락 줄 밖에서는 독립된 `커밋·PR 없음` 줄만 'no-pr' 근거다. 완료 기준의 표현과 배경, 코드 블록, 인용은 근거로 쓰지 않는다.
-export type PrDecision = 'pr' | 'no-pr' | 'unknown'
+export type PrDecision = "pr" | "no-pr" | "unknown"
 
 const PERMISSION_LINE = /^\s*(?:[-*]\s+)?(?:\*\*)?허락\s*:/
 const NO_PR_LINE = /^\s*(?:(?:[-*]|\d+[.)])\s+)?(?:\*\*)?커밋\s*[·ㆍ・]\s*PR\s*없음[.]?(?:\*\*)?\s*$/i
@@ -74,39 +74,39 @@ const ELSEWHERE = /다른\s*[^\s.]+\s*$/
 // 괄호와 낫표 안은 이유와 인용이라 보지 않는다(`허락했다(「…하지 말고…」)` 의 부정 표현을 세지 않는다)
 function sentences(line: string): string[] {
   return line
-    .replace(PERMISSION_LINE, '')
-    .replace(/\([^()]*\)|「[^「」]*」/g, '')
+    .replace(PERMISSION_LINE, "")
+    .replace(/\([^()]*\)|「[^「」]*」/g, "")
     .split(/(?<=[.!?。])\s+/)
 }
 
 function hereMatches(sentence: string, pattern: RegExp): string[] {
-  return [...sentence.matchAll(pattern)].filter((m) => !ELSEWHERE.test(sentence.slice(0, m.index).replace(/(?:의|는|은|에서는|에서|에는)\s*$/, ''))).map((m) => sentence.slice(m.index))
+  return [...sentence.matchAll(pattern)].filter((m) => !ELSEWHERE.test(sentence.slice(0, m.index).replace(/(?:의|는|은|에서는|에서|에는)\s*$/, ""))).map((m) => sentence.slice(m.index))
 }
 
 function sentenceDecision(sentence: string): PrDecision {
-  if (hereMatches(sentence, NO_PR_PHRASE).length > 0) return 'no-pr'
+  if (hereMatches(sentence, NO_PR_PHRASE).length > 0) return "no-pr"
   const creates = hereMatches(sentence, PR_CREATE)
-  if (creates.length === 0) return 'unknown'
+  if (creates.length === 0) return "unknown"
   // 부정 표현은 `PR 생성` 을 받는 서술어 절에서만 본다.
   // `PR 생성까지 허락한다, 머지는 하지 않는다` 와 `PR 생성은 허락하되 머지는 하지 않는다` 는 PR 을 연다
-  return creates.some((rest) => NEGATED.test(rest.split(CLAUSE_END)[0])) ? 'no-pr' : 'pr'
+  return creates.some((rest) => NEGATED.test(rest.split(CLAUSE_END)[0])) ? "no-pr" : "pr"
 }
 
 // 허락 줄 한 줄의 결정. 허락 줄이 아니면 null
 export function permissionDecision(line: string): PrDecision | null {
   if (!PERMISSION_LINE.test(line)) return null
   const found = sentences(line).map(sentenceDecision)
-  return found.includes('no-pr') ? 'no-pr' : found.includes('pr') ? 'pr' : 'unknown'
+  return found.includes("no-pr") ? "no-pr" : found.includes("pr") ? "pr" : "unknown"
 }
 
 function visibleLines(text: string): string[] {
   let inFence = false
-  return text.split('\n').map((line) => {
+  return text.split("\n").map((line) => {
     if (/^\s*```/.test(line)) {
       inFence = !inFence
-      return ''
+      return ""
     }
-    return inFence || /^\s*>/.test(line) ? '' : line
+    return inFence || /^\s*>/.test(line) ? "" : line
   })
 }
 
@@ -119,16 +119,16 @@ export function prDecisionOf(text: string): { decision: PrDecision; line: number
     const decision = permissionDecision(line)
     if (decision === null) continue
     first ??= index + 1
-    if (decision === 'no-pr') return { decision, line: index + 1 }
-    if (decision === 'pr') allow ??= index + 1
+    if (decision === "no-pr") return { decision, line: index + 1 }
+    if (decision === "pr") allow ??= index + 1
   }
   const standalone = visible.findIndex((line) => NO_PR_LINE.test(line))
-  if (standalone >= 0) return { decision: 'no-pr', line: standalone + 1 }
-  return allow !== null ? { decision: 'pr', line: allow } : { decision: 'unknown', line: first }
+  if (standalone >= 0) return { decision: "no-pr", line: standalone + 1 }
+  return allow !== null ? { decision: "pr", line: allow } : { decision: "unknown", line: first }
 }
 
 export function noPrInstruction(text: string): boolean {
-  return prDecisionOf(text).decision === 'no-pr'
+  return prDecisionOf(text).decision === "no-pr"
 }
 
 // worker_done 의 끝낸 단계 번호. 제목·본문의 `steps=2,3` 이나 payload 의 steps(숫자 목록이나 같은 꼴 글)를 읽는다.
@@ -137,23 +137,23 @@ export function doneSteps(message: Json): number[] | null {
   const data = payload(message)
   const given = data.steps
   if (Array.isArray(given) && given.length > 0 && given.every((n) => Number.isInteger(n) && (n as number) > 0)) return [...new Set(given as number[])]
-  const text = `${typeof given === 'string' ? `steps=${given}` : ''}\n${String(message.subject || '')}\n${String(message.body || '')}`
+  const text = `${typeof given === "string" ? `steps=${given}` : ""}\n${String(message.subject || "")}\n${String(message.body || "")}`
   const match = /(?<![\w-])steps\s*=\s*(\d+(?:\s*,\s*\d+)*)(?![\d,])/i.exec(text)
   if (!match) return null
   const numbers = match[1]
-    .split(',')
+    .split(",")
     .map((n) => Number(n.trim()))
     .filter((n) => n > 0)
   return numbers.length > 0 ? [...new Set(numbers)] : null
 }
 
 function startsWithCompletion(message: Json): boolean {
-  return `${String(message.subject || '')}\n${String(message.body || '')}`.startsWith('완료:')
+  return `${String(message.subject || "")}\n${String(message.body || "")}`.startsWith("완료:")
 }
 
 // 메시지의 제목과 본문에 리뷰 결과 줄이 있는지
 export function hasVerdict(message: Json): boolean {
-  return VERDICT.test(`${String(message.subject || '')}\n${String(message.body || '')}`)
+  return VERDICT.test(`${String(message.subject || "")}\n${String(message.body || "")}`)
 }
 
 // ISO 시각을 epoch ms 로 읽는다. 시간대가 없으면 UTC 로 본다. orca 는 UTC 로 낸다.
@@ -161,27 +161,27 @@ export function hasVerdict(message: Json): boolean {
 // 정밀도는 ms 다. 옛 명령(datetime)은 µs 까지 보아, 1ms 안에서만 다른 두 시각을 옛 명령은 앞뒤로, 여기서는 같다고 본다.
 // orca 의 시각은 JS 의 toISOString 이라 ms 까지만 있어 실제로는 갈리지 않는다. Date 가 ms 까지만 담아 맞추지 않았다.
 export function isoTime(value: unknown): number | null {
-  if (typeof value !== 'string') return null
+  if (typeof value !== "string") return null
   const m = ISO.exec(value.trim())
   if (!m) return null
   const [, date, time, fraction, zone] = m
-  const clock = time ? (time.length === 5 ? `${time}:00` : time) : '00:00:00'
-  const millis = fraction ? fraction.slice(0, 4).padEnd(4, '0') : ''
-  const offset = !zone || zone.toUpperCase() === 'Z' ? 'Z' : zone.includes(':') ? zone : `${zone.slice(0, 3)}:${zone.slice(3)}`
+  const clock = time ? (time.length === 5 ? `${time}:00` : time) : "00:00:00"
+  const millis = fraction ? fraction.slice(0, 4).padEnd(4, "0") : ""
+  const offset = !zone || zone.toUpperCase() === "Z" ? "Z" : zone.includes(":") ? zone : `${zone.slice(0, 3)}:${zone.slice(3)}`
   const ms = Date.parse(`${date}T${clock}${millis}${offset}`)
   return Number.isNaN(ms) ? null : ms
 }
 
 // 메시지의 제목과 본문에서 준비 상태 줄을 읽는다. 없으면 null. head 는 소문자다
 export function readyOf(message: Json): { pr: number; head: string } | null {
-  const match = READY.exec(`${String(message.subject || '')}\n${String(message.body || '')}`)
+  const match = READY.exec(`${String(message.subject || "")}\n${String(message.body || "")}`)
   return match ? { pr: Number(match[1]), head: match[2].toLowerCase() } : null
 }
 
 // payload 는 객체이거나 JSON 문자열이다. 읽지 못하면 빈 객체.
 export function payload(message: Json): Json {
   let value = message.payload || {}
-  if (typeof value === 'string') {
+  if (typeof value === "string") {
     try {
       value = JSON.parse(value)
     } catch {
@@ -195,7 +195,7 @@ export function payload(message: Json): Json {
 export function context(message: Json): [unknown, unknown] {
   const data = payload(message)
   const pick = (snake: string, camel: string) => message[snake] || message[camel] || data[camel] || data[snake] || null
-  return [pick('task_id', 'taskId'), pick('dispatch_id', 'dispatchId')]
+  return [pick("task_id", "taskId"), pick("dispatch_id", "dispatchId")]
 }
 
 function sender(message: Json): unknown {
@@ -212,7 +212,7 @@ function earlier(candidate: Json, item: Json, batch: Json[], equal: (a: unknown,
     if (times[0] === null || times[1] === null) return false
     if (times[0] !== times[1]) return times[0] < times[1]
     // created_at 은 초 단위라 status 와 worker_done 을 같은 초에 보내면 같다. Orca 가 매기는 순번(sequence)으로 가린다.
-    return typeof candidate.sequence === 'number' && typeof item.sequence === 'number' && candidate.sequence < item.sequence
+    return typeof candidate.sequence === "number" && typeof item.sequence === "number" && candidate.sequence < item.sequence
   }
   // 옛 명령과 같이 값으로 비교한다. 같은 메시지가 이력과 묶음에 따로 담겨 와도 같은 것으로 본다
   return batch.some((message) => equal(message, candidate))
@@ -236,17 +236,17 @@ export function classify(messages: Json[], history: Json[] = [], options: Classi
     const item: Json = { ...message }
     // wait-important 출력에는 이미 이력과 대조한 결과가 있다. 파일 분류 때 잃지 않는다
     const verified = objectOr(item.completionVerification, null) ?? {}
-    if (item.type === 'worker_done' && verified.status !== 'ready' && verified.status !== 'failure_report') {
+    if (item.type === "worker_done" && verified.status !== "ready" && verified.status !== "failure_report") {
       const outcome = item.outcome || payload(item).outcome
-      if (outcome === 'failed') {
-        item.completionVerification = { status: 'failure_report' }
+      if (outcome === "failed") {
+        item.completionVerification = { status: "failure_report" }
       } else {
         const [task, dispatch] = context(item)
         let ready: Json | null = null
         let selected: Json | null = null
         const noPr = dispatch ? options.isNoPr?.(String(dispatch)) : false
         if (task && dispatch && startsWithCompletion(item) && noPr === true) {
-          ready = { status: 'ready', kind: 'no-pr' }
+          ready = { status: "ready", kind: "no-pr" }
         }
         for (const candidate of ready ? [] : previous) {
           if (!isReport(candidate) || !task || !dispatch) continue
@@ -269,7 +269,7 @@ export function classify(messages: Json[], history: Json[] = [], options: Classi
             }
           }
           selected = candidate
-          ready = { status: 'ready', ...found, statusMessageId: candidate.id ?? null }
+          ready = { status: "ready", ...found, statusMessageId: candidate.id ?? null }
         }
         if (!ready && task && dispatch) {
           const from = sender(item)
@@ -295,15 +295,15 @@ export function classify(messages: Json[], history: Json[] = [], options: Classi
             const [time, bestTime] = [isoTime(candidate.created_at || candidate.createdAt), isoTime(best.created_at || best.createdAt)]
             return time !== null && bestTime !== null && time > bestTime ? candidate : best
           }, null)
-          if (latest) ready = { status: 'ready', kind: 'review', statusMessageId: latest.id ?? null }
+          if (latest) ready = { status: "ready", kind: "review", statusMessageId: latest.id ?? null }
         }
         item.completionVerification = ready ?? {
-          status: 'suspicious',
-          reason: `같은 Task의 앞선 PR 준비 상태가 없다${noPr === 'unreadable' ? ' (지시서를 읽지 못했다)' : ''}`,
+          status: "suspicious",
+          reason: `같은 Task의 앞선 PR 준비 상태가 없다${noPr === "unreadable" ? " (지시서를 읽지 못했다)" : ""}`,
         }
         if (!ready) {
-          item.originalType = 'worker_done'
-          item.type = 'suspicious_worker_done'
+          item.originalType = "worker_done"
+          item.type = "suspicious_worker_done"
         }
       }
     }

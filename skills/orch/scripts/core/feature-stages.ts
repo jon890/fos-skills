@@ -1,14 +1,14 @@
-import { prNumbers, type BoardItem, type BoardStep } from './board-details.ts'
-import { boardWorkerRows } from './board-workers.ts'
+import { prNumbers, type BoardItem, type BoardStep } from "./board-details.ts"
+import { boardWorkerRows } from "./board-workers.ts"
 
-export const ORDER = ['spec', 'technical-design', 'plan', 'implementation', 'verify', 'docs-consolidate'] as const
+export const ORDER = ["spec", "technical-design", "plan", "implementation", "verify", "docs-consolidate"] as const
 type StageName = (typeof ORDER)[number]
 export type FeatureStage = { name: StageName; part?: number; total?: number }
 
 // plan 은 고를 수 있는 단계다. 설계 다음에 plan 을 거치지 않고 implementation 으로 가도 된다.
 // 계획만 만드는 plan 단계는 머지할 변경이 없어 PR 없이 끝난다(references/feature-loop.md 「worker 와 PR」).
 // 지시서 검사(spec-lint 의 「단계」), 보드의 시작 단계 대조(core/board-find.ts), 띄우기의 보드 줄(worker-add)이 이 판정을 같이 쓴다
-export const PRLESS_STAGES: ReadonlySet<StageName> = new Set(['plan'])
+export const PRLESS_STAGES: ReadonlySet<StageName> = new Set(["plan"])
 
 // stages 가 모두 PR 없이 끝나는 단계인가. 그 지시서는 PR 을 열지 않고 완료 보고로 끝낸다
 export function prlessStages(stages: FeatureStage[]): boolean {
@@ -17,18 +17,18 @@ export function prlessStages(stages: FeatureStage[]): boolean {
 
 // prev 다음에 name 이 올 수 있는가. 바로 다음 단계이거나, 설계 다음에 plan 을 건너뛴 implementation 이다
 function follows(prev: StageName, name: StageName): boolean {
-  return ORDER.indexOf(name) === ORDER.indexOf(prev) + 1 || (prev === 'technical-design' && name === 'implementation')
+  return ORDER.indexOf(name) === ORDER.indexOf(prev) + 1 || (prev === "technical-design" && name === "implementation")
 }
 
 // 두 단계가 같은 단계인가. implementation 은 차수(part)까지 같아야 하고 전체 수(total)는 보지 않는다.
 // 코디네이터가 미리 적은 `기능 implementation 1/6` 줄과 지시서의 `implementation 1/1` 은 같은 첫 구현 PR 이다
 export function sameFeatureStage(a: FeatureStage, b: FeatureStage): boolean {
-  return a.name === b.name && (a.name !== 'implementation' || a.part === b.part)
+  return a.name === b.name && (a.name !== "implementation" || a.part === b.part)
 }
 
 export function parseFeatureStages(text: string): FeatureStage[] | null {
   const result = parseFeatureStagesWithError(text)
-  return 'stages' in result ? result.stages : null
+  return "stages" in result ? result.stages : null
 }
 
 export function parseFeatureStagesWithError(text: string): { stages: FeatureStage[] } | { invalidToken: string } {
@@ -38,33 +38,33 @@ export function parseFeatureStagesWithError(text: string): { stages: FeatureStag
     const name = tokens[i] as StageName
     const index = ORDER.indexOf(name)
     if (index < 0 || (stages.length && !follows(stages.at(-1)!.name, name))) return { invalidToken: name }
-    if (name !== 'implementation') {
+    if (name !== "implementation") {
       stages.push({ name })
       continue
     }
-    const fraction = /^([1-9]\d*)\/([1-9]\d*)$/.exec(tokens[i + 1] ?? '')
+    const fraction = /^([1-9]\d*)\/([1-9]\d*)$/.exec(tokens[i + 1] ?? "")
     const part = fraction ? Number(fraction[1]) : 1
     const total = fraction ? Number(fraction[2]) : 1
     if (!Number.isSafeInteger(total) || !Number.isSafeInteger(part) || part > total) return { invalidToken: tokens[i + 1] }
     if (fraction) i++
     stages.push({ name, part, total })
   }
-  const impl = stages.find((stage) => stage.name === 'implementation')
-  if (impl && impl.part! < impl.total! && stages.at(-1)?.name === 'docs-consolidate') return { invalidToken: 'docs-consolidate' }
+  const impl = stages.find((stage) => stage.name === "implementation")
+  if (impl && impl.part! < impl.total! && stages.at(-1)?.name === "docs-consolidate") return { invalidToken: "docs-consolidate" }
   return { stages }
 }
 
 export function featureStageText(stage: FeatureStage): string {
-  return stage.name === 'implementation' ? `implementation ${stage.part}/${stage.total}` : stage.name
+  return stage.name === "implementation" ? `implementation ${stage.part}/${stage.total}` : stage.name
 }
 
 export function nextFeatureStage(covered: FeatureStage[]): FeatureStage | null {
-  const impl = covered.find((stage) => stage.name === 'implementation')
+  const impl = covered.find((stage) => stage.name === "implementation")
   if (impl && impl.part! < impl.total!) return { ...impl, part: impl.part! + 1 }
   const last = covered.at(-1)
   // 설계 다음은 implementation 이다. plan 은 코디네이터가 고를 때만 띄운다
-  const name = last && (last.name === 'technical-design' ? 'implementation' : ORDER[ORDER.indexOf(last.name) + 1])
-  return name === 'implementation' ? { name, part: 1, total: 1 } : name ? { name } : null
+  const name = last && (last.name === "technical-design" ? "implementation" : ORDER[ORDER.indexOf(last.name) + 1])
+  return name === "implementation" ? { name, part: 1, total: 1 } : name ? { name } : null
 }
 
 const STEP_PREFIX = /^\s*\d+[.)]?\s+(?:\[(?:auto|ask|wait(?::\s*[^\s\]\r\n][^\]\r\n]*)?)\](?=\s|$)\s*)?/
@@ -74,7 +74,7 @@ const STAGE_TAIL = /[:(（]/
 
 // 보드 단계 줄에서 본문의 설명(STAGE_TAIL) 앞까지. 단계 번호와 진행 표시를 보존한다.
 export function featureStageLineHead(text: string): string {
-  const prefix = STEP_PREFIX.exec(text)?.[0] ?? ''
+  const prefix = STEP_PREFIX.exec(text)?.[0] ?? ""
   return (prefix + text.slice(prefix.length).split(STAGE_TAIL, 1)[0]).trimEnd()
 }
 
@@ -95,7 +95,7 @@ export function unreadFeatureStageLine(text: string): boolean {
 }
 
 // 기능 단계 줄의 꼴. 오류와 경고의 안내에 쓴다
-export const FEATURE_STAGE_FORM = '`<번호>. 기능 <단계> [N/M]` 뒤에 `: 설명` 이나 `(설명)` 을 붙이는 꼴'
+export const FEATURE_STAGE_FORM = "`<번호>. 기능 <단계> [N/M]` 뒤에 `: 설명` 이나 `(설명)` 을 붙이는 꼴"
 
 // 열린 기능 단계 줄 가운데 next 단계를 이미 맡은 줄. implementation 은 차수가 같거나 뒤인 줄이다(1/4 가 열려 있으면 1/1 을 더하지 않는다).
 // 머지 반영이 다음 단계 줄을 더하기 전(advanceLines)과 보드의 feature-advance 가 같은 판정을 쓴다
@@ -103,29 +103,29 @@ export function openFeatureStageLine<T extends { text: string; done: boolean }>(
   return steps.find((step) => {
     if (step.done) return false
     const stage = featureStageOfLine(step.text)
-    return stage?.name === next.name && (next.name !== 'implementation' || stage.part! >= next.part!)
+    return stage?.name === next.name && (next.name !== "implementation" || stage.part! >= next.part!)
   })
 }
 
 export function isFeatureItem(item: Record<string, unknown>): boolean {
   return (
-    Boolean(item.feature || item['feature-final-pr'] || item['feature-final-report']) ||
+    Boolean(item.feature || item["feature-final-pr"] || item["feature-final-report"]) ||
     [item.details, item.next].some((lines) =>
-      (Array.isArray(lines) ? lines : String(lines ?? '').split('\n')).some((line) =>
-        featureStageOfLine(String(typeof line === 'string' ? line : (line?.text ?? '')).replace(/^\s*(?:✓|\[[xX ]\]|▶|◇)\s*/, '')),
+      (Array.isArray(lines) ? lines : String(lines ?? "").split("\n")).some((line) =>
+        featureStageOfLine(String(typeof line === "string" ? line : (line?.text ?? "")).replace(/^\s*(?:✓|\[[xX ]\]|▶|◇)\s*/, "")),
       ),
     )
   )
 }
 
 export function finalFeatureStageFinished(item: Record<string, unknown>, steps: BoardStep[]): boolean {
-  const merged = prNumbers(item['merged-pr'])
-  if (item['feature-final-report'] || merged.has(String(item['feature-final-pr']))) return true
+  const merged = prNumbers(item["merged-pr"])
+  if (item["feature-final-report"] || merged.has(String(item["feature-final-pr"]))) return true
   return steps.some(
     (step) =>
       step.done &&
-      featureStageOfLine(step.text)?.name === 'docs-consolidate' &&
-      boardWorkerRows(item).some((row) => merged.has(String(row.pr)) && row['feature-steps']?.split(',').includes(String(step.number))),
+      featureStageOfLine(step.text)?.name === "docs-consolidate" &&
+      boardWorkerRows(item).some((row) => merged.has(String(row.pr)) && row["feature-steps"]?.split(",").includes(String(step.number))),
   )
 }
 
@@ -133,10 +133,10 @@ export function finalFeatureStageFinished(item: Record<string, unknown>, steps: 
 function featureOwner(item: BoardItem, steps: BoardStep[], source: string | { report: string }) {
   const row = boardWorkerRows(item).find(
     (worker) =>
-      worker['feature-steps'] && (typeof source === 'string' ? !worker['feature-report'] && String(worker.pr) === source : worker.dispatch === source.report && worker['feature-report'] === 'pending'),
+      worker["feature-steps"] && (typeof source === "string" ? !worker["feature-report"] && String(worker.pr) === source : worker.dispatch === source.report && worker["feature-report"] === "pending"),
   )
   if (!row) return null
-  const owned = new Set(row['feature-steps']!.split(',').map(Number))
+  const owned = new Set(row["feature-steps"]!.split(",").map(Number))
   const byNumber = new Map(steps.map((step) => [step.number, step]))
   const covered = [...owned].flatMap((number) => {
     const step = byNumber.get(number)
@@ -153,13 +153,13 @@ function featureOwner(item: BoardItem, steps: BoardStep[], source: string | { re
 // 꼬리표는 not-feature(기능 항목이 아님), already-reflected(이미 반영한 PR), worker-row-missing(맡은 worker 줄 없음),
 // stage-count(줄이 맡은 단계 번호와 기능 단계 줄의 수가 다름)다
 export function featurePlanProblem(item: BoardItem, steps: BoardStep[], source: string | { report: string }): string | null {
-  const what = typeof source === 'string' ? `PR #${source}` : `보고 ${source.report}`
-  if (!isFeatureItem(item)) return 'not-feature: 기능 항목이 아니다'
-  if (typeof source === 'string' && prNumbers(item['merged-pr']).has(source)) return `already-reflected: ${what} 는 이미 반영했다`
+  const what = typeof source === "string" ? `PR #${source}` : `보고 ${source.report}`
+  if (!isFeatureItem(item)) return "not-feature: 기능 항목이 아니다"
+  if (typeof source === "string" && prNumbers(item["merged-pr"]).has(source)) return `already-reflected: ${what} 는 이미 반영했다`
   const owner = featureOwner(item, steps, source)
   if (!owner) return `worker-row-missing: ${what} 를 맡은 기능 단계 worker 줄이 없다`
   if (owner.stages.length !== owner.owned.size) {
-    return `stage-count: ${what} 의 worker 줄이 맡은 단계 ${[...owner.owned].join(',')} 중 기능 단계 줄은 ${owner.stages.length} 개다`
+    return `stage-count: ${what} 의 worker 줄이 맡은 단계 ${[...owner.owned].join(",")} 중 기능 단계 줄은 ${owner.stages.length} 개다`
   }
   return null
 }
@@ -171,14 +171,14 @@ export function advanceLines(steps: BoardStep[], covered: BoardStep[], stages: F
   const owned = new Set(covered.map((step) => step.number))
   const next = nextFeatureStage(stages)
   const add = next ? `[ask] 기능 ${featureStageText(next)}` : null
-  const status: 'doing' | 'done' = next || steps.some((step) => !step.done && !owned.has(step.number)) ? 'doing' : 'done'
+  const status: "doing" | "done" = next || steps.some((step) => !step.done && !owned.has(step.number)) ? "doing" : "done"
   return {
     done: covered.filter((step) => !step.done).map((step) => step.number),
     status,
     lastStage: !next,
     add:
       add &&
-      !steps.some((step) => step.text.replace(/^\s*\d+[.)]?\s+/, '') === add) &&
+      !steps.some((step) => step.text.replace(/^\s*\d+[.)]?\s+/, "") === add) &&
       !openFeatureStageLine(
         steps.filter((step) => !owned.has(step.number)),
         next!,
@@ -198,41 +198,41 @@ export function implementationHold(
   steps: BoardStep[],
   source: string | { report: string },
   laterPr: () => boolean = () => false,
-): { steps: number[]; reason: 'other-rows' | 'later-pr' } | null {
+): { steps: number[]; reason: "other-rows" | "later-pr" } | null {
   const owner = featureOwner(item, steps, source)
   if (!owner) return null
   const finals = owner.covered.filter((step) => {
     const stage = featureStageOfLine(step.text)
-    return !step.done && stage?.name === 'implementation' && stage.part === stage.total
+    return !step.done && stage?.name === "implementation" && stage.part === stage.total
   })
   if (finals.length === 0) return null
   const numbers = finals.map((step) => String(step.number))
   // 같은 줄이 함께 맡은 구현 뒤 단계(verify, docs-consolidate)도 닫지 않는다. 남은 구현을 검증하지 않고 기능이 끝나지 않게 한다
-  const after = ORDER.indexOf('implementation')
-  const held = owner.covered.filter((step) => !step.done && ORDER.indexOf(featureStageOfLine(step.text)?.name ?? 'spec') >= after)
-  const merged = prNumbers(item['merged-pr'])
+  const after = ORDER.indexOf("implementation")
+  const held = owner.covered.filter((step) => !step.done && ORDER.indexOf(featureStageOfLine(step.text)?.name ?? "spec") >= after)
+  const merged = prNumbers(item["merged-pr"])
   const waiting = boardWorkerRows(item).some(
     (row) =>
       row !== owner.row &&
-      !row['feature-report'] &&
-      Boolean(row['feature-steps']?.split(',').some((number) => numbers.includes(number))) &&
-      (row.pr ? String(row.pr) !== source && !merged.has(String(row.pr)) : row.status === 'working'),
+      !row["feature-report"] &&
+      Boolean(row["feature-steps"]?.split(",").some((number) => numbers.includes(number))) &&
+      (row.pr ? String(row.pr) !== source && !merged.has(String(row.pr)) : row.status === "working"),
   )
-  if (waiting) return { steps: held.map((step) => step.number), reason: 'other-rows' }
-  return laterPr() ? { steps: held.map((step) => step.number), reason: 'later-pr' } : null
+  if (waiting) return { steps: held.map((step) => step.number), reason: "other-rows" }
+  return laterPr() ? { steps: held.map((step) => step.number), reason: "later-pr" } : null
 }
 
 export function featureMergePlan(item: BoardItem, steps: BoardStep[], source: string | { report: string }, files: string[]) {
   const owner = featureOwner(item, steps, source)
   if (!owner || owner.stages.length !== owner.owned.size) return null
   const { covered, stages } = owner
-  const discover = typeof source === 'string' && !item.feature && stages.some((stage) => stage.name === 'spec')
+  const discover = typeof source === "string" && !item.feature && stages.some((stage) => stage.name === "spec")
   const specs = [...new Set(files.filter((file) => /^docs\/features\/[^/]+\/spec\.md$/.test(file)))]
   return {
     ...advanceLines(steps, covered, stages),
     // 설계 단계를 끝내는 머지인가. PR 나눔 표를 읽을지 정한다(lib/board/feature-advance.ts)
-    design: stages.some((stage) => stage.name === 'technical-design'),
-    feature: discover && specs.length === 1 ? specs[0].slice(0, -'/spec.md'.length) : null,
+    design: stages.some((stage) => stage.name === "technical-design"),
+    feature: discover && specs.length === 1 ? specs[0].slice(0, -"/spec.md".length) : null,
     featureUnknown: discover && specs.length !== 1,
   }
 }

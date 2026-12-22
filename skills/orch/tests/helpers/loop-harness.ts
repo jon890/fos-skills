@@ -16,29 +16,29 @@
 // GitHub 는 GITHUB_MEMORY 명세의 메모리 모델이 답한다(fixtures/github-spec.ts).
 // 프로세스 수명, 신호, 시간 한도처럼 프로세스 경계에서만 보이는 동작은 이 하네스로 보지 않는다. 시작과 멈춤의 판단은 loop-host.ts 의 가짜 프로세스 표로 본다.
 
-import assert from 'node:assert/strict'
-import { AsyncLocalStorage } from 'node:async_hooks'
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
-import { afterEach, beforeEach } from 'node:test'
-import { mkdtempSync } from 'node:fs'
-import { withHookExec } from '../../scripts/lib/coordinator/events.ts'
-import type { HookExec } from '../../scripts/lib/coordinator/events.ts'
-import type { RunOptions, RunResult, Runner } from '../../scripts/lib/proc.ts'
-import { evalNodeBin, isNodeBin } from '../../../../modules/testkit/inproc-bin.ts'
-import { fakeBin } from '../fixtures/fake-bin.ts'
-import type { FakeBin } from '../fixtures/fake-bin.ts'
-import { memoryCalls, withMemorySpec, writeMemorySpec } from '../fixtures/github-spec.ts'
-import type { MemoryCall } from '../fixtures/github-spec.ts'
-import type { MemorySpec } from '../fixtures/github-spec.ts'
-import { inprocAsyncRunner } from '../fixtures/orch-script-inproc.ts'
-import { inProcessTick, LOOP_SCRIPT, loopCall } from './loop-inproc.ts'
-import { main } from '../../scripts/loop/orch-loop.ts'
-import type { TickRunner } from '../../scripts/loop/lifecycle.ts'
-import { repoGit } from './repo-git.ts'
-import { LoopWorld } from './loop-host.ts'
-import type { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
+import assert from "node:assert/strict"
+import { AsyncLocalStorage } from "node:async_hooks"
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { basename, dirname, join } from "node:path"
+import { afterEach, beforeEach } from "node:test"
+import { mkdtempSync } from "node:fs"
+import { withHookExec } from "../../scripts/lib/coordinator/events.ts"
+import type { HookExec } from "../../scripts/lib/coordinator/events.ts"
+import type { RunOptions, RunResult, Runner } from "../../scripts/lib/proc.ts"
+import { evalNodeBin, isNodeBin } from "../../../../modules/testkit/inproc-bin.ts"
+import { fakeBin } from "../fixtures/fake-bin.ts"
+import type { FakeBin } from "../fixtures/fake-bin.ts"
+import { memoryCalls, withMemorySpec, writeMemorySpec } from "../fixtures/github-spec.ts"
+import type { MemoryCall } from "../fixtures/github-spec.ts"
+import type { MemorySpec } from "../fixtures/github-spec.ts"
+import { inprocAsyncRunner } from "../fixtures/orch-script-inproc.ts"
+import { inProcessTick, LOOP_SCRIPT, loopCall } from "./loop-inproc.ts"
+import { main } from "../../scripts/loop/orch-loop.ts"
+import type { TickRunner } from "../../scripts/loop/lifecycle.ts"
+import { repoGit } from "./repo-git.ts"
+import { LoopWorld } from "./loop-host.ts"
+import type { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 
 export type Json = Record<string, unknown>
 export type Result = { code: number | null; stdout: string; stderr: string; spawned: string[][] }
@@ -72,36 +72,36 @@ export function useRepo(dir: string): void {
   repo = dir
 }
 
-const done = (code: number, stdout = '', stderr = ''): RunResult => ({ code, stdout, stderr, timedOut: false })
+const done = (code: number, stdout = "", stderr = ""): RunResult => ({ code, stdout, stderr, timedOut: false })
 
 export function useLoopHarness(): void {
   beforeEach(() => {
-    tmp = realpathSync(mkdtempSync(join(tmpdir(), 'orch-loop-')))
-    repo = join(tmp, 'repo')
-    mkdirSync(join(tmp, 'received'), { recursive: true })
+    tmp = realpathSync(mkdtempSync(join(tmpdir(), "orch-loop-")))
+    repo = join(tmp, "repo")
+    mkdirSync(join(tmp, "received"), { recursive: true })
     mkdirSync(repo)
-    gh = fakeBin(tmp, 'gh', [])
-    memorySpec = join(tmp, 'github-memory.json')
-    memoryLog = join(tmp, 'github-calls.jsonl')
+    gh = fakeBin(tmp, "gh", [])
+    memorySpec = join(tmp, "github-memory.json")
+    memoryLog = join(tmp, "github-calls.jsonl")
     scripts.clear()
     memoryGit = null
     env = {
       HOME: repo,
-      ORCA: join(tmp, 'bin', 'orca'),
+      ORCA: join(tmp, "bin", "orca"),
       GH: gh.path,
       GITHUB_MEMORY: memorySpec,
       GITHUB_MEMORY_CALLS: memoryLog,
-      CLEANUP_SWEEP: script('sweep', fakeScript('sweep')),
-      BOARD_SYNC: script('board', fakeScript('board')),
+      CLEANUP_SWEEP: script("sweep", fakeScript("sweep")),
+      BOARD_SYNC: script("board", fakeScript("board")),
       FAKE_DIR: tmp,
-      RECEIVED_DIR: join(tmp, 'received'),
+      RECEIVED_DIR: join(tmp, "received"),
       GIT_CEILING_DIRECTORIES: tmp,
-      ORCH_MACHINE_DIR: join(tmp, 'machine'),
-      CODEX_BIN: join(tmp, 'no-codex'),
-      ORCH_PLUGIN_UPDATE_HOME: join(tmp, 'claude'),
-      ORCA_CLAUDE_PROFILES: join(tmp, 'profiles'),
-      ORCH_PLUGIN_UPDATE_STATE_DIR: join(tmp, 'plugin-update-state'),
-      ORCH_GH_CACHE: '0',
+      ORCH_MACHINE_DIR: join(tmp, "machine"),
+      CODEX_BIN: join(tmp, "no-codex"),
+      ORCH_PLUGIN_UPDATE_HOME: join(tmp, "claude"),
+      ORCA_CLAUDE_PROFILES: join(tmp, "profiles"),
+      ORCH_PLUGIN_UPDATE_STATE_DIR: join(tmp, "plugin-update-state"),
+      ORCH_GH_CACHE: "0",
     }
     world = new LoopWorld()
     orca({})
@@ -115,25 +115,25 @@ export function useLoopHarness(): void {
 
 // 보조 스크립트를 등록하고 그 경로를 낸다. 루프가 `node <경로> ...` 로 부르면 fn 이 답한다
 export function script(name: string, fn: Script): string {
-  const file = join(tmp, 'bin', `${name}.ts`)
+  const file = join(tmp, "bin", `${name}.ts`)
   mkdirSync(dirname(file), { recursive: true })
-  if (!existsSync(file)) writeFileSync(file, '// loop-harness.ts 의 script() 가 같은 프로세스에서 답한다\n')
+  if (!existsSync(file)) writeFileSync(file, "// loop-harness.ts 의 script() 가 같은 프로세스에서 답한다\n")
   scripts.set(file, fn)
   return file
 }
 
 // 정리와 보드 동기화 가짜. 받은 인자를 <이름>.jsonl 에 적고, <이름>.json 의 stdout 을 덧붙여 code 로 끝난다.
 // 정리 가짜는 루프가 넘긴 worker 목록(ORCH_SWEEP_CACHE 의 known-workers.json)과 그 폴더 경로를 남긴다
-function fakeScript(name: 'sweep' | 'board'): Script {
+function fakeScript(name: "sweep" | "board"): Script {
   return (args, ctx) => {
-    appendFileSync(join(tmp, `${name}.jsonl`), JSON.stringify(args) + '\n')
+    appendFileSync(join(tmp, `${name}.jsonl`), JSON.stringify(args) + "\n")
     const cache = ctx.env.ORCH_SWEEP_CACHE
-    if (name === 'sweep' && cache) {
-      copyFileSync(join(cache, 'known-workers.json'), join(tmp, 'sweep-workers.json'))
-      writeFileSync(join(tmp, 'sweep-cache.txt'), cache)
+    if (name === "sweep" && cache) {
+      copyFileSync(join(cache, "known-workers.json"), join(tmp, "sweep-workers.json"))
+      writeFileSync(join(tmp, "sweep-cache.txt"), cache)
     }
-    const st = existsSync(join(tmp, `${name}.json`)) ? (JSON.parse(readFileSync(join(tmp, `${name}.json`), 'utf8')) as Json) : {}
-    return { code: typeof st.code === 'number' ? st.code : 0, stdout: `${name} 돌았다\n${typeof st.stdout === 'string' ? `${st.stdout}\n` : ''}` }
+    const st = existsSync(join(tmp, `${name}.json`)) ? (JSON.parse(readFileSync(join(tmp, `${name}.json`), "utf8")) as Json) : {}
+    return { code: typeof st.code === "number" ? st.code : 0, stdout: `${name} 돌았다\n${typeof st.stdout === "string" ? `${st.stdout}\n` : ""}` }
   }
 }
 
@@ -142,53 +142,53 @@ function fakeScript(name: 'sweep' | 'board'): Script {
 // bound 가 있으면 그 Run 에 묶인 호출자처럼 run-current 에 그 Run 을 내고, 다른 Run 의 check 를 consumer_fenced 로 거부한다.
 // 호출 환경의 FAKE_ORCA_CALLER 가 있으면 run-current 는 그 Run(빈 값이면 묶이지 않음)이다
 export function fakeOrcaCall(argv: string[], callEnv: NodeJS.ProcessEnv): RunResult {
-  appendFileSync(join(tmp, 'orca-calls.jsonl'), JSON.stringify(argv) + '\n')
-  const st = JSON.parse(readFileSync(join(tmp, 'orca.json'), 'utf8')) as any
-  const out = (value: unknown, code = 0) => done(code, JSON.stringify(value) + '\n')
+  appendFileSync(join(tmp, "orca-calls.jsonl"), JSON.stringify(argv) + "\n")
+  const st = JSON.parse(readFileSync(join(tmp, "orca.json"), "utf8")) as any
+  const out = (value: unknown, code = 0) => done(code, JSON.stringify(value) + "\n")
   const reply = (result: unknown) => out({ ok: true, result })
   const flag = (name: string) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : null)
-  if (st.fail) return done(1, '', 'offline\n')
+  if (st.fail) return done(1, "", "offline\n")
   const sub = argv[1]
-  if (sub === 'send') return st.send_fail || (st.send_fail_runs || []).includes(flag('--to')) ? done(1) : reply({ message: { id: 'notice' } })
-  const run = flag('--run')
+  if (sub === "send") return st.send_fail || (st.send_fail_runs || []).includes(flag("--to")) ? done(1) : reply({ message: { id: "notice" } })
+  const run = flag("--run")
   const byRun = st.by_run && run ? st.by_run[run] || [] : null
-  if (st.bound && sub === 'check' && run && run !== st.bound) return out({ ok: false, error: { code: 'consumer_fenced', message: `This caller is bound to Run ${st.bound}, not Run ${run}` } }, 1)
-  if (st.unbound_fenced && sub === 'check' && run) return out({ ok: false, error: { code: 'consumer_fenced', message: `This caller is not bound; consumer_fenced for bound to Run ${run}` } }, 1)
-  if (sub === 'run-current') {
-    if (st.fail_run_current) return done(1, '', 'caller offline\n')
+  if (st.bound && sub === "check" && run && run !== st.bound) return out({ ok: false, error: { code: "consumer_fenced", message: `This caller is bound to Run ${st.bound}, not Run ${run}` } }, 1)
+  if (st.unbound_fenced && sub === "check" && run) return out({ ok: false, error: { code: "consumer_fenced", message: `This caller is not bound; consumer_fenced for bound to Run ${run}` } }, 1)
+  if (sub === "run-current") {
+    if (st.fail_run_current) return done(1, "", "caller offline\n")
     // slow_run_current 초만큼 이 프로세스를 멈춘 뒤 답한다. 실제 조회처럼 그동안 다른 일은 돌지 않는다
     if (st.slow_run_current) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, st.slow_run_current * 1000)
     const caller = callEnv.FAKE_ORCA_CALLER
     return reply({ run: caller !== undefined ? (caller ? { id: caller } : null) : st.bound ? { id: st.bound } : null })
   }
-  if (sub === 'check' && st.question_fail && !argv.includes('--all')) return done(1, '', 'questions offline\n')
-  if (sub === 'check' && argv.includes('--all') && argv.some((a) => a.split(',').includes('status'))) return reply({ messages: st.statuses || [] })
-  if (sub === 'check' && argv.includes('--all')) return reply({ messages: byRun || st.messages || [] })
-  if (sub === 'task-list') return reply({ tasks: st.tasks || [] })
-  if (sub === 'worker-list') return reply({ workers: st.workers || [], page: {} })
-  if (sub === 'worker-show') {
-    const row = (st.workers || []).find((w: Json) => w.dispatchId === flag('--dispatch'))
-    return reply(row ? { dispatch: { id: row.dispatchId, status: row.dispatchStatus, runId: st.bound || 'r' }, worker: { agentTerminalHandle: row.agentTerminalHandle } } : {})
+  if (sub === "check" && st.question_fail && !argv.includes("--all")) return done(1, "", "questions offline\n")
+  if (sub === "check" && argv.includes("--all") && argv.some((a) => a.split(",").includes("status"))) return reply({ messages: st.statuses || [] })
+  if (sub === "check" && argv.includes("--all")) return reply({ messages: byRun || st.messages || [] })
+  if (sub === "task-list") return reply({ tasks: st.tasks || [] })
+  if (sub === "worker-list") return reply({ workers: st.workers || [], page: {} })
+  if (sub === "worker-show") {
+    const row = (st.workers || []).find((w: Json) => w.dispatchId === flag("--dispatch"))
+    return reply(row ? { dispatch: { id: row.dispatchId, status: row.dispatchStatus, runId: st.bound || "r" }, worker: { agentTerminalHandle: row.agentTerminalHandle } } : {})
   }
-  if (sub === 'reply') return reply({ message: { id: 'replied' } })
-  if (sub === 'check') return reply({ messages: [] })
-  if (sub === 'inbox') return reply({ messages: (st.inbox || {})[flag('--terminal')!] || [] })
-  if (sub === 'run-list') return reply({ runs: st.runs || [] })
-  if (sub === 'run-show') {
-    const id = flag('--id')
-    if ((st.missing_runs || []).includes(id)) return out({ ok: false, error: { code: 'run_not_found', message: 'not found' } }, 1)
+  if (sub === "reply") return reply({ message: { id: "replied" } })
+  if (sub === "check") return reply({ messages: [] })
+  if (sub === "inbox") return reply({ messages: (st.inbox || {})[flag("--terminal")!] || [] })
+  if (sub === "run-list") return reply({ runs: st.runs || [] })
+  if (sub === "run-show") {
+    const id = flag("--id")
+    if ((st.missing_runs || []).includes(id)) return out({ ok: false, error: { code: "run_not_found", message: "not found" } }, 1)
     return reply({ run: (st.run_details || st.runs || []).find((row: Json) => row.id === id) })
   }
-  if (argv[0] === 'repo' && sub === 'list') return reply({ repos: st.repos || [] })
-  if (argv[0] === 'terminal' && sub === 'list') return reply({ terminals: st.terminals || [] })
+  if (argv[0] === "repo" && sub === "list") return reply({ repos: st.repos || [] })
+  if (argv[0] === "terminal" && sub === "list") return reply({ terminals: st.terminals || [] })
   return reply({})
 }
 
 // 핸들러 가짜. 핸들러 파일 이름(<이벤트>.ts)으로 이벤트를 알고, 받은 stdin 을 received/<이벤트>.jsonl 에 적는다
 const hookExec: HookExec = async (argv, opts) => {
-  const event = basename(argv.at(-1) ?? '').replace(/\.ts$/, '')
-  appendFileSync(join(tmp, 'received', `${event}.jsonl`), opts.input + '\n')
-  return { code: Number(opts.env[`HOOK_CODE_${event.replaceAll('-', '_')}`] || '0'), stdout: '', stderr: '' }
+  const event = basename(argv.at(-1) ?? "").replace(/\.ts$/, "")
+  appendFileSync(join(tmp, "received", `${event}.jsonl`), opts.input + "\n")
+  return { code: Number(opts.env[`HOOK_CODE_${event.replaceAll("-", "_")}`] || "0"), stdout: "", stderr: "" }
 }
 
 // 환경을 이 호출 동안 덮는다. 보조 스크립트는 자식이었다면 루프의 환경 위에 run 옵션의 env 를 받았다
@@ -208,8 +208,8 @@ function withEnv<T>(overlay: Record<string, string | undefined> | undefined, act
 
 // node <등록한 스크립트> 꼴이면 [함수, 뒤 인자] 다
 function scriptOf(argv: string[]): [Script, string[]] | null {
-  if (argv[0] !== process.execPath && argv[0] !== 'node') return null
-  const at = argv.findIndex((a, i) => i > 0 && !a.startsWith('-'))
+  if (argv[0] !== process.execPath && argv[0] !== "node") return null
+  const at = argv.findIndex((a, i) => i > 0 && !a.startsWith("-"))
   const fn = at > 0 ? scripts.get(argv[at]) : undefined
   return fn ? [fn, argv.slice(at + 1)] : null
 }
@@ -220,23 +220,23 @@ const sessionEnv = new AsyncLocalStorage<NodeJS.ProcessEnv>()
 function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
   const callEnv: NodeJS.ProcessEnv = { ...process.env, ...opts.env, ...sessionEnv.getStore() }
   if (argv[0] === callEnv.ORCA) return fakeOrcaCall(argv.slice(1), callEnv)
-  if (argv[0] === callEnv.GH) return evalNodeBin(argv, { cwd: opts.cwd, env: callEnv, input: typeof opts.input === 'string' ? opts.input : undefined })
-  if (basename(argv[0]) === 'git')
-    return memoryGit ? memoryGit.run(gitArgs(argv.slice(1)), { cwd: opts.cwd, env: callEnv, input: typeof opts.input === 'string' ? opts.input : undefined }) : repoGit(refuse)(argv, opts)
-  if (argv[0] === 'ps' || argv[0] === callEnv.PS) return world.ps(argv.slice(1))
+  if (argv[0] === callEnv.GH) return evalNodeBin(argv, { cwd: opts.cwd, env: callEnv, input: typeof opts.input === "string" ? opts.input : undefined })
+  if (basename(argv[0]) === "git")
+    return memoryGit ? memoryGit.run(gitArgs(argv.slice(1)), { cwd: opts.cwd, env: callEnv, input: typeof opts.input === "string" ? opts.input : undefined }) : repoGit(refuse)(argv, opts)
+  if (argv[0] === "ps" || argv[0] === callEnv.PS) return world.ps(argv.slice(1))
   const found = scriptOf(argv)
   if (found) {
     const out = withEnv(opts.env, () => found[0](found[1], { cwd: opts.cwd, env: callEnv }))
-    if (out instanceof Promise) throw new Error(`동기 자리(run)에서 부른 스크립트는 Promise 를 낼 수 없다: ${argv.join(' ')}`)
+    if (out instanceof Promise) throw new Error(`동기 자리(run)에서 부른 스크립트는 Promise 를 낼 수 없다: ${argv.join(" ")}`)
     return { ...done(0), ...out }
   }
-  if ((argv[0] === process.execPath || argv[0] === 'node') && argv.some((a) => a.endsWith('/config/config-reference.ts'))) return done(0)
-  if (isNodeBin(argv[0])) return evalNodeBin(argv, { cwd: opts.cwd, env: callEnv, input: typeof opts.input === 'string' ? opts.input : undefined })
+  if ((argv[0] === process.execPath || argv[0] === "node") && argv.some((a) => a.endsWith("/config/config-reference.ts"))) return done(0)
+  if (isNodeBin(argv[0])) return evalNodeBin(argv, { cwd: opts.cwd, env: callEnv, input: typeof opts.input === "string" ? opts.input : undefined })
   return refuse(argv, opts)
 }
 
 // loopCall 의 env 는 지금 환경 위에 덮는다. 테스트 환경이 갖지 않는 루프 관련 키는 지운다
-const DROPPED = ['ORCA_PANE_KEY', 'ORCA_TERMINAL_HANDLE', 'ORCH_DIR', 'ORCH_LOOP_ALIVE_SEC', 'NODE_OPTIONS', 'ORCH_REAL_ORCA', 'GH_REPO', 'ORCH_LOOP_BOUND', 'ORCH_LOOP_KEEP_RUNS']
+const DROPPED = ["ORCA_PANE_KEY", "ORCA_TERMINAL_HANDLE", "ORCH_DIR", "ORCH_LOOP_ALIVE_SEC", "NODE_OPTIONS", "ORCH_REAL_ORCA", "GH_REPO", "ORCH_LOOP_BOUND", "ORCH_LOOP_KEEP_RUNS"]
 
 // runAsync 자리. 등록한 스크립트는 그 함수가 끝날 때까지 기다리고, orch 스크립트는 같은 프로세스에서 main 을 부르고, 나머지는 runner 로 간다
 async function asyncRunner(argv: string[], opts: RunOptions, sync: Runner): Promise<RunResult> {
@@ -253,7 +253,7 @@ export async function loop(args: string[], extra: NodeJS.ProcessEnv = {}, tick: 
   const callEnv: Record<string, string | undefined> = Object.fromEntries(DROPPED.map((key) => [key, undefined]))
   Object.assign(callEnv, env, extra)
   const r = await withMemorySpec({ ...process.env, ...callEnv }, () =>
-    withHookExec(hookExec, () => world.host(() => loopCall(['--repo', repo, ...args], { env: callEnv, cwd: tmp, runner, asyncRunner, tick, passOutput: false }))),
+    withHookExec(hookExec, () => world.host(() => loopCall(["--repo", repo, ...args], { env: callEnv, cwd: tmp, runner, asyncRunner, tick, passOutput: false }))),
   )
   return { code: r.code, stdout: r.stdout, stderr: r.stderr, spawned: r.spawned }
 }
@@ -264,7 +264,7 @@ export async function loop(args: string[], extra: NodeJS.ProcessEnv = {}, tick: 
 export async function sessions(body: (session: (args: string[], extra?: NodeJS.ProcessEnv) => Promise<number>) => Promise<void>): Promise<Result> {
   const callEnv: Record<string, string | undefined> = Object.fromEntries(DROPPED.map((key) => [key, undefined]))
   Object.assign(callEnv, env)
-  const session = (args: string[], extra: NodeJS.ProcessEnv = {}) => sessionEnv.run(extra, () => main(['--repo', repo, ...args], undefined, LOOP_SCRIPT, inProcessTick))
+  const session = (args: string[], extra: NodeJS.ProcessEnv = {}) => sessionEnv.run(extra, () => main(["--repo", repo, ...args], undefined, LOOP_SCRIPT, inProcessTick))
   const r = await withMemorySpec({ ...process.env, ...callEnv }, () =>
     withHookExec(hookExec, () =>
       world.host(() =>
@@ -281,38 +281,38 @@ export async function sessions(body: (session: (args: string[], extra?: NodeJS.P
   return { code: r.code, stdout: r.stdout, stderr: r.stderr, spawned: r.spawned }
 }
 
-export async function once(extra: NodeJS.ProcessEnv = {}, args: string[] = ['--run', 'r']): Promise<Result> {
-  const r = await loop([...args, '--foreground', '--once'], extra)
+export async function once(extra: NodeJS.ProcessEnv = {}, args: string[] = ["--run", "r"]): Promise<Result> {
+  const r = await loop([...args, "--foreground", "--once"], extra)
   assert.equal(r.code, 0, r.stdout + r.stderr)
   return r
 }
 
 export function orca(state: Json): void {
-  writeFileSync(join(tmp, 'orca.json'), JSON.stringify(state))
+  writeFileSync(join(tmp, "orca.json"), JSON.stringify(state))
 }
 
 // Run 마다 코디네이터 터미널을 두고 에이전트가 실행 중인 것으로 보이게 한다(메인 판정, ADR-035)
 export function alive(...runs: string[]): Json {
-  return { runs: runs.map((id) => ({ id, coordinator_handle: `t_${id}` })), terminals: runs.map((id) => ({ handle: `t_${id}`, agentIdentity: 'claude', connected: true })) }
+  return { runs: runs.map((id) => ({ id, coordinator_handle: `t_${id}` })), terminals: runs.map((id) => ({ handle: `t_${id}`, agentIdentity: "claude", connected: true })) }
 }
 
 // 배포 전부터 등록돼 있던 Run(스펙 DECISION24). 새 등록은 메인이 막으므로 파일로 둔다
 export function legacyRun(run: string, at = new Date().toISOString()): void {
-  write(orchFile('state', 'loop-runs', `${run}.json`), JSON.stringify({ run, specs_dir: null, registered_at: at }))
+  write(orchFile("state", "loop-runs", `${run}.json`), JSON.stringify({ run, specs_dir: null, registered_at: at }))
 }
 
-export function fake(name: 'sweep' | 'board', state: Json): void {
+export function fake(name: "sweep" | "board", state: Json): void {
   writeFileSync(join(tmp, `${name}.json`), JSON.stringify(state))
 }
 
-export const MINE = { number: 1, author: { login: 'me' }, url: 'https://github.com/o/r/pull/1' }
-export const THEIRS = { number: 2, author: { login: 'other' }, url: 'https://github.com/o/r/pull/2' }
+export const MINE = { number: 1, author: { login: "me" }, url: "https://github.com/o/r/pull/1" }
+export const THEIRS = { number: 2, author: { login: "other" }, url: "https://github.com/o/r/pull/2" }
 
 // 모든 pr list 가 rows 로 답한다(code 가 0 이 아니면 그 종료 코드로 실패한다). 현재 사용자는 me 다
 export function prs(rows: Json[], code = 0): void {
   github({
-    state: { user: 'me' },
-    lists: [code ? { query: {}, failure: { kind: 'exit', code, stderr: 'gh offline\n' } } : { query: {}, rows }],
+    state: { user: "me" },
+    lists: [code ? { query: {}, failure: { kind: "exit", code, stderr: "gh offline\n" } } : { query: {}, rows }],
   })
 }
 
@@ -326,7 +326,7 @@ export function portCalls(method?: string): MemoryCall[] {
 }
 
 export function orchFile(...parts: string[]): string {
-  return join(repo, '.orch', ...parts)
+  return join(repo, ".orch", ...parts)
 }
 
 export function write(file: string, text: string): void {
@@ -335,29 +335,29 @@ export function write(file: string, text: string): void {
 }
 
 export function config(value: Json): void {
-  write(orchFile('config.json'), JSON.stringify(value))
+  write(orchFile("config.json"), JSON.stringify(value))
 }
 
 // 저장소 핸들러 파일을 둔다. 내용은 실행하지 않고 hookExec 가 답한다
 export function hook(event: string): void {
-  write(orchFile('hooks', `${event}.ts`), '// loop-harness.ts 의 hookExec 가 같은 프로세스에서 답한다\n')
+  write(orchFile("hooks", `${event}.ts`), "// loop-harness.ts 의 hookExec 가 같은 프로세스에서 답한다\n")
 }
 
 export function board(): void {
-  write(join(repo, '.orch', 'board.json'), '{"items": []}\n')
+  write(join(repo, ".orch", "board.json"), '{"items": []}\n')
 }
 
 export function jsonl(file: string): Json[] {
   return existsSync(file)
-    ? readFileSync(file, 'utf8')
-        .split('\n')
+    ? readFileSync(file, "utf8")
+        .split("\n")
         .filter((line) => line.trim())
         .map((line) => JSON.parse(line) as Json)
     : []
 }
 
 export function orcaCalls(): string[][] {
-  return jsonl(join(tmp, 'orca-calls.jsonl')) as unknown as string[][]
+  return jsonl(join(tmp, "orca-calls.jsonl")) as unknown as string[][]
 }
 
 // 알림 파일 전부. Orca 로 보낸 알림과 모아 보내려고 쌓아 둔 알림을 합친다
@@ -367,39 +367,39 @@ export function events(): Json[] {
 
 export function sentEvents(): Json[] {
   return orcaCalls().flatMap((args) =>
-    args[1] === 'send' && args.includes('--payload') ? [{ ...(JSON.parse(args[args.indexOf('--payload') + 1]) as Json), text: args[args.indexOf('--body') + 1] }] : [],
+    args[1] === "send" && args.includes("--payload") ? [{ ...(JSON.parse(args[args.indexOf("--payload") + 1]) as Json), text: args[args.indexOf("--body") + 1] }] : [],
   )
 }
 
 export function queuedEvents(): Json[] {
-  const dir = orchFile('state', 'notice-digest')
+  const dir = orchFile("state", "notice-digest")
   return existsSync(dir)
     ? readdirSync(dir)
-        .filter((name) => name.endsWith('.json') && !name.startsWith('__'))
-        .flatMap((name) => (JSON.parse(readFileSync(join(dir, name), 'utf8')).items as Json[]).map((item) => ({ kind: item.kind, text: item.text })))
+        .filter((name) => name.endsWith(".json") && !name.startsWith("__"))
+        .flatMap((name) => (JSON.parse(readFileSync(join(dir, name), "utf8")).items as Json[]).map((item) => ({ kind: item.kind, text: item.text })))
     : []
 }
 
 export function received(event: string): Json[] {
-  return jsonl(join(tmp, 'received', `${event}.jsonl`))
+  return jsonl(join(tmp, "received", `${event}.jsonl`))
 }
 
-export function argsOf(name: 'sweep' | 'board'): string[][] {
+export function argsOf(name: "sweep" | "board"): string[][] {
   return jsonl(join(tmp, `${name}.jsonl`)) as unknown as string[][]
 }
 
 export function loopState(): Json | null {
   try {
-    return JSON.parse(readFileSync(orchFile('state', 'loop.json'), 'utf8')) as Json
+    return JSON.parse(readFileSync(orchFile("state", "loop.json"), "utf8")) as Json
   } catch {
     return null
   }
 }
 
 export function logText(): string {
-  return existsSync(orchFile('state', 'loop.log')) ? readFileSync(orchFile('state', 'loop.log'), 'utf8') : ''
+  return existsSync(orchFile("state", "loop.log")) ? readFileSync(orchFile("state", "loop.log"), "utf8") : ""
 }
 
-export function question(id = 'q', created = '2026-01-01T00:00:00Z'): Json {
-  return { id, type: 'question', run_id: 'r', to_handle: 'run:r', from_handle: 'dispatch:d', thread_id: id, body: '질문', created_at: created }
+export function question(id = "q", created = "2026-01-01T00:00:00Z"): Json {
+  return { id, type: "question", run_id: "r", to_handle: "run:r", from_handle: "dispatch:d", thread_id: id, body: "질문", created_at: created }
 }

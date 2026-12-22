@@ -32,10 +32,10 @@
 // 종료 코드: 0 (검사를 마침), 2 (인자 오류, 빈 문자열 포함)
 //
 
-import { resolveScope, ValueError } from './target_files.ts'
-import { isMain, spawn, write } from './io.ts'
-import { pyHead, pyReadText, pySplitLines, pyStrCompare, pyStrip } from './kit/py.ts'
-import { isDir, isFile, isRelativeTo, pathName, pathParent, pathParts, pathStem, pathSuffix, pjoin, pyPath, pyResolve, pyre, relativeTo, walk } from './pylike.ts'
+import { resolveScope, ValueError } from "./target_files.ts"
+import { isMain, spawn, write } from "./io.ts"
+import { pyHead, pyReadText, pySplitLines, pyStrCompare, pyStrip } from "./kit/py.ts"
+import { isDir, isFile, isRelativeTo, pathName, pathParent, pathParts, pathStem, pathSuffix, pjoin, pyPath, pyResolve, pyre, relativeTo, walk } from "./pylike.ts"
 
 const USAGE = `지우거나 이름을 바꾸려는 문자열을 저장소의 테스트가 요구하는지 찾는다.
 
@@ -65,35 +65,35 @@ Usage: node find_test_requirements.ts <repo-root> <문자열> [<문자열> ...] 
 종료 코드: 0 (검사를 마침), 2 (인자 오류, 빈 문자열 포함)
 `
 
-const TEST_SKIP = new Set(['.git', 'node_modules', '.venv', 'worktrees', '__pycache__'])
-const BUILD_SKIP = new Set(['build', 'dist', 'out', 'target', 'coverage', '.next'])
-const TEST_DIRS = new Set(['tests', 'test', '__tests__'])
-const WRAPPERS = ['"', "'", '`', '「」', '『』']
+const TEST_SKIP = new Set([".git", "node_modules", ".venv", "worktrees", "__pycache__"])
+const BUILD_SKIP = new Set(["build", "dist", "out", "target", "coverage", ".next"])
+const TEST_DIRS = new Set(["tests", "test", "__tests__"])
+const WRAPPERS = ['"', "'", "`", "「」", "『』"]
 const TITLE_MARK = pyre(/^#+\s+/u)
 
 function isTestFile(path: string, root: string): boolean {
   const parts = pathParts(relativeTo(path, root))
   const name = pathName(path)
   return (
-    (parts[0] === '.github' && parts[1] === 'workflows' && ['.yml', '.yaml'].includes(pathSuffix(path))) ||
-    (parts[0] === 'scripts' && name.startsWith('validate')) ||
+    (parts[0] === ".github" && parts[1] === "workflows" && [".yml", ".yaml"].includes(pathSuffix(path))) ||
+    (parts[0] === "scripts" && name.startsWith("validate")) ||
     parts.slice(0, -1).some((part) => TEST_DIRS.has(part)) ||
-    name.startsWith('test_') ||
-    name.includes('.test.') ||
-    pathStem(path).endsWith('_test')
+    name.startsWith("test_") ||
+    name.includes(".test.") ||
+    pathStem(path).endsWith("_test")
   )
 }
 
 // git 저장소면 추적 파일과 무시되지 않은 새 파일. 저장소가 아니면 null
 function gitCandidates(root: string): string[] | null {
-  const done = spawn('git', ['ls-files', '-co', '--exclude-standard', '-z'], { cwd: root })
+  const done = spawn("git", ["ls-files", "-co", "--exclude-standard", "-z"], { cwd: root })
   if (done.error) {
-    if ((done.error as NodeJS.ErrnoException).code !== 'ENOENT') throw done.error
-    write(2, '경고: git 실행 파일을 찾을 수 없어 디렉터리를 순회해 테스트를 찾는다.\n')
+    if ((done.error as NodeJS.ErrnoException).code !== "ENOENT") throw done.error
+    write(2, "경고: git 실행 파일을 찾을 수 없어 디렉터리를 순회해 테스트를 찾는다.\n")
     return null
   }
   if (done.status !== 0) return null
-  const names = new TextDecoder('utf-8', { ignoreBOM: true }).decode(done.stdout).split('\0')
+  const names = new TextDecoder("utf-8", { ignoreBOM: true }).decode(done.stdout).split("\0")
   return [...new Set(names)]
     .sort(pyStrCompare)
     .filter((name) => name)
@@ -119,7 +119,7 @@ function testFiles(root: string): string[] {
   })
 }
 
-const strippedForm = (needle: string): string => needle.replace(TITLE_MARK, '')
+const strippedForm = (needle: string): string => needle.replace(TITLE_MARK, "")
 
 // 줄이 「테스트가 요구」 에 드는가. 인자 그대로, 감싼 S, 줄 전체가 S
 function requires(needle: string, line: string): boolean {
@@ -144,7 +144,7 @@ const JOIN_GAP = /^[\s,+/().\\A-Za-z0-9_$]*$/u
 const MAX_JOIN_GAP = 60
 
 function quotesToken(text: string, token: string): boolean {
-  return ['"', "'", '`'].some((quote) => text.includes(`${quote}${token}${quote}`))
+  return ['"', "'", "`"].some((quote) => text.includes(`${quote}${token}${quote}`))
 }
 
 function readsByName(text: string, name: string): boolean {
@@ -180,26 +180,26 @@ function stringLiterals(text: string): { value: string; start: number; end: numb
 
 // `+` 는 문자열을 그대로 붙이고, join 의 쉼표는 경로 구분자로 붙인다
 function assemble(pieces: { value: string; gapBefore: string | null }[]): string {
-  let acc = pieces[0]?.value ?? ''
+  let acc = pieces[0]?.value ?? ""
   for (const piece of pieces.slice(1)) {
-    const gap = piece.gapBefore ?? ''
-    if (gap.includes('+') && !gap.includes(',')) acc += piece.value
+    const gap = piece.gapBefore ?? ""
+    if (gap.includes("+") && !gap.includes(",")) acc += piece.value
     else {
-      const left = acc.endsWith('/') ? acc.slice(0, -1) : acc
-      const right = piece.value.startsWith('/') ? piece.value.slice(1) : piece.value
-      acc = right === '' ? left : `${left}/${right}`
+      const left = acc.endsWith("/") ? acc.slice(0, -1) : acc
+      const right = piece.value.startsWith("/") ? piece.value.slice(1) : piece.value
+      acc = right === "" ? left : `${left}/${right}`
     }
   }
   return acc
 }
 
 function hasPathSequence(text: string, target: string): boolean {
-  const want = target.split('/').filter(Boolean)
+  const want = target.split("/").filter(Boolean)
   if (!want.length) return false
   const flat = text
-    .replaceAll('\\', '/')
-    .split('/')
-    .filter((seg) => seg !== '' && seg !== '.')
+    .replaceAll("\\", "/")
+    .split("/")
+    .filter((seg) => seg !== "" && seg !== ".")
   for (let i = 0; i + want.length <= flat.length; i++) {
     if (want.every((seg, j) => flat[i + j] === seg)) return true
   }
@@ -208,7 +208,7 @@ function hasPathSequence(text: string, target: string): boolean {
 
 // 따옴표 조각을 이어 만든 경로. 변수만 있는 경로는 여기서 걸리지 않는다
 function readsByPath(text: string, relPath: string): boolean {
-  if (!READ_CALL.test(text) || !relPath || relPath === '.') return false
+  if (!READ_CALL.test(text) || !relPath || relPath === ".") return false
   if (containsPath(text, relPath)) return true
   const literals = stringLiterals(text)
   let group: { value: string; gapBefore: string | null }[] = []
@@ -227,14 +227,14 @@ function readsByPath(text: string, relPath: string): boolean {
 }
 
 export function main(args: string[]): number {
-  const loose = args.includes('--loose')
+  const loose = args.includes("--loose")
   const argv: string[] = []
   const documents: string[] = []
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--loose') continue
-    if (args[i] === '--document') {
-      if (!args[i + 1] || args[i + 1].startsWith('--')) {
-        write(2, '--document 에 경로가 없다\n')
+    if (args[i] === "--loose") continue
+    if (args[i] === "--document") {
+      if (!args[i + 1] || args[i + 1].startsWith("--")) {
+        write(2, "--document 에 경로가 없다\n")
         return 2
       }
       documents.push(args[++i])
@@ -247,7 +247,7 @@ export function main(args: string[]): number {
   const root = pyResolve(pyPath(argv[0]))
   const needles = argv.slice(1)
   if (needles.some((needle) => !needle)) {
-    write(2, '빈 문자열은 찾을 수 없다\n')
+    write(2, "빈 문자열은 찾을 수 없다\n")
     return 2
   }
   if (!isDir(root)) {
@@ -261,8 +261,8 @@ export function main(args: string[]): number {
       const target = resolveScope(root, document)!
       if (!isFile(target)) throw new ValueError(`대상 문서가 파일이 아니다: ${document}`)
       let skill = pathParent(target)
-      while (!isFile(pjoin(skill, 'SKILL.md')) && skill !== root) skill = pathParent(skill)
-      documentScopes.push([target, isFile(pjoin(skill, 'SKILL.md')) ? skill : null])
+      while (!isFile(pjoin(skill, "SKILL.md")) && skill !== root) skill = pathParent(skill)
+      documentScopes.push([target, isFile(pjoin(skill, "SKILL.md")) ? skill : null])
     }
   } catch (error) {
     if (!(error instanceof ValueError)) throw error
@@ -291,7 +291,7 @@ export function main(args: string[]): number {
     }
     out += `\n"${needle}"\n`
     for (const [rel, i, text] of hits) out += `  테스트가 요구: ${rel}:${i}  ${text}\n`
-    if (!hits.length) out += '  없음\n'
+    if (!hits.length) out += "  없음\n"
     if (overlaps.length) {
       if (loose) {
         for (const [rel, i, text] of overlaps) out += `  낱말만 겹침: ${rel}:${i}  ${text}\n`
@@ -304,7 +304,7 @@ export function main(args: string[]): number {
     out += `\n문서를 읽는 테스트 후보: ${relativeTo(document, root)}\n`
     const relDocument = relativeTo(document, root)
     const readers = contents.filter(([rel, lines]) => {
-      const text = lines.join('\n')
+      const text = lines.join("\n")
       const path = pjoin(root, rel)
       if (skill !== null && isRelativeTo(path, skill)) {
         const parts = pathParts(relativeTo(path, skill))
@@ -315,11 +315,11 @@ export function main(args: string[]): number {
       return readsByPath(text, relDocument)
     })
     for (const [rel] of readers) out += `  단언 확인: ${rel}\n`
-    if (!readers.length) out += '  후보 없음\n'
+    if (!readers.length) out += "  후보 없음\n"
     if (skill === null) {
-      out += '  구절이나 상수로 만든 단언을 읽는다. 후보 검색은 파일 이름과 readFileSync 표기를 기준으로 한다.\n'
+      out += "  구절이나 상수로 만든 단언을 읽는다. 후보 검색은 파일 이름과 readFileSync 표기를 기준으로 한다.\n"
     } else {
-      out += '  구절이나 상수로 만든 단언을 읽는다. 같은 스킬은 파일 이름과 readFileSync 를 보고, 다른 스킬은 저장소 기준 경로를 이어 만든 읽기도 본다. 변수만으로 만든 경로는 찾지 못한다.\n'
+      out += "  구절이나 상수로 만든 단언을 읽는다. 같은 스킬은 파일 이름과 readFileSync 를 보고, 다른 스킬은 저장소 기준 경로를 이어 만든 읽기도 본다. 변수만으로 만든 경로는 찾지 못한다.\n"
     }
   }
   write(1, out)

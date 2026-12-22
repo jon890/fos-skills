@@ -15,35 +15,35 @@
 //     doing 에서 worker 와 띄우기 대기열 없이 30분이 지나면 주 Run 에 IDLE-ITEM <항목> <다음 단계> 를 바로 보낸다. [wait], [ask] 는 건너뛴다.
 //     보드를 읽지 못했거나 movement.json 을 쓰지 못하면 errors 의 movement 에 이유를 둔다(errors.ts 머리 주석의 「오류 줄 억제」).
 
-import { readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { basename, isAbsolute, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { allowNoChecksOf } from '../../core/queue-settings.ts'
-import { loadConfig } from '../../lib/config.ts'
-import { real } from '../../lib/fs.ts'
-import { ciState, requiredNames } from '../../lib/github/gh.ts'
-import { mainCheckout } from '../../lib/git.ts'
-import { collectBoardMovement, collectWorkers, idleItemNotices, idleNotices, livenessOf, markScreen, readRecords, stageNotices, tailHash, workerHold } from '../../lib/advance/movement.ts'
-import type { IdleRecord, ScreenMark } from '../../lib/advance/movement.ts'
-import { makeParent, orchDir, pathOf } from '../../lib/paths.ts'
-import { run as runCommand } from '../../lib/proc.ts'
-import { inFlight, readRefresh, refreshFile } from '../../lib/queue/refresh.ts'
-import { sendNotice } from '../../lib/coordinator/run-notice.ts'
-import { backgroundWork } from '../../core/screen.ts'
-import { liveSteps } from '../../lib/advance/step-ready.ts'
-import { pauseReason } from '../../lib/worker/pause.ts'
-import { worktreePaths } from '../../lib/worker/workers.ts'
-import type { Context, StepContext, StepResult, StepState } from './context.ts'
-import { reporter } from './errors.ts'
-import { openPrs } from './prs.ts'
-import { log, oneLine, rowsOf } from './shared.ts'
-import type { CiEntry, Lookup, OwnPr, Prs, Waiting } from './shared.ts'
+import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import { basename, isAbsolute, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { allowNoChecksOf } from "../../core/queue-settings.ts"
+import { loadConfig } from "../../lib/config.ts"
+import { real } from "../../lib/fs.ts"
+import { ciState, requiredNames } from "../../lib/github/gh.ts"
+import { mainCheckout } from "../../lib/git.ts"
+import { collectBoardMovement, collectWorkers, idleItemNotices, idleNotices, livenessOf, markScreen, readRecords, stageNotices, tailHash, workerHold } from "../../lib/advance/movement.ts"
+import type { IdleRecord, ScreenMark } from "../../lib/advance/movement.ts"
+import { makeParent, orchDir, pathOf } from "../../lib/paths.ts"
+import { run as runCommand } from "../../lib/proc.ts"
+import { inFlight, readRefresh, refreshFile } from "../../lib/queue/refresh.ts"
+import { sendNotice } from "../../lib/coordinator/run-notice.ts"
+import { backgroundWork } from "../../core/screen.ts"
+import { liveSteps } from "../../lib/advance/step-ready.ts"
+import { pauseReason } from "../../lib/worker/pause.ts"
+import { worktreePaths } from "../../lib/worker/workers.ts"
+import type { Context, StepContext, StepResult, StepState } from "./context.ts"
+import { reporter } from "./errors.ts"
+import { openPrs } from "./prs.ts"
+import { log, oneLine, rowsOf } from "./shared.ts"
+import type { CiEntry, Lookup, OwnPr, Prs, Waiting } from "./shared.ts"
 
-const ORCH_BIN = fileURLToPath(new URL('../../../bin/orch.ts', import.meta.url))
-const IDLE_NUDGE = '지시서의 다음 단계를 이어서 하고, 막혔으면 orch worker ask 로 묻는다'
+const ORCH_BIN = fileURLToPath(new URL("../../../bin/orch.ts", import.meta.url))
+const IDLE_NUDGE = "지시서의 다음 단계를 이어서 하고, 막혔으면 orch worker ask 로 묻는다"
 
 function nudgeIdle(dispatch: string): void {
-  const done = runCommand([process.execPath, '--disable-warning=ExperimentalWarning', ORCH_BIN, 'worker', 'send', '--dispatch', dispatch, '--no-reply', '--body', IDLE_NUDGE])
+  const done = runCommand([process.execPath, "--disable-warning=ExperimentalWarning", ORCH_BIN, "worker", "send", "--dispatch", dispatch, "--no-reply", "--body", IDLE_NUDGE])
   if (done.code !== 0) throw new Error(`worker send 가 ${done.code} 로 끝났다: ${oneLine(done.stderr || done.stdout)}`)
 }
 
@@ -52,7 +52,7 @@ function keepPrevious(records: Record<string, IdleRecord>, previous: Record<stri
   else delete records[dispatch]
 }
 
-function mergeWaits(paths: Map<string, string>, prs: Prs, now: number, refresh: ReturnType<typeof readRefresh>, stateOf: (pr: OwnPr) => CiEntry['state'] | null): (worktree: string) => boolean {
+function mergeWaits(paths: Map<string, string>, prs: Prs, now: number, refresh: ReturnType<typeof readRefresh>, stateOf: (pr: OwnPr) => CiEntry["state"] | null): (worktree: string) => boolean {
   const openByWorktree = new Map<string, OwnPr[]>()
   if (prs.ok) {
     for (const pr of prs.mine) {
@@ -68,7 +68,7 @@ function mergeWaits(paths: Map<string, string>, prs: Prs, now: number, refresh: 
     (openByWorktree.get(worktree) ?? []).some((pr) => {
       const state = stateOf(pr)
       const record = refresh[String(pr.number)]
-      return state === 'passed' || (!pr.draft && record?.action === 'update' && record.value === 'updated' && pr.head !== record.from && inFlight(record, pr.head, state, now))
+      return state === "passed" || (!pr.draft && record?.action === "update" && record.value === "updated" && pr.head !== record.from && inFlight(record, pr.head, state, now))
     })
 }
 
@@ -76,9 +76,9 @@ function foreignMergeWaits(repo: string, localOrchDir: string, now: number): (wo
   const paths = worktreePaths(repo)
   if (paths.size === 0) return () => false
   // 절대경로 ORCH_DIR 을 물려받아도 다른 저장소에서 이 루프의 설정이나 PR 번호 기록을 읽지 않는다.
-  const override = real(orchDir(repo)) === localOrchDir ? '' : undefined
-  const config = loadConfig(repo, { file: pathOf('config', repo, override) })
-  const states = new Map<number, CiEntry['state'] | null>()
+  const override = real(orchDir(repo)) === localOrchDir ? "" : undefined
+  const config = loadConfig(repo, { file: pathOf("config", repo, override) })
+  const states = new Map<number, CiEntry["state"] | null>()
   return mergeWaits(paths, openPrs(repo, config), now, readRefresh(refreshFile(repo, override)), (pr) => {
     if (!states.has(pr.number)) {
       try {
@@ -104,10 +104,10 @@ function watchMovement(
 ): string | null {
   const settings = ctx.movement
   if (settings.idleMin === 0 && !settings.exited) return null
-  const file = join(pathOf('state', ctx.repo), 'movement.json')
+  const file = join(pathOf("state", ctx.repo), "movement.json")
   let parsed: unknown = null
   try {
-    parsed = JSON.parse(readFileSync(file, 'utf8'))
+    parsed = JSON.parse(readFileSync(file, "utf8"))
   } catch {
     // 없거나 깨졌으면 빈 기록이다
   }
@@ -131,8 +131,8 @@ function watchMovement(
   const waitingOf = (run: string, row: Record<string, unknown>, worktree: string | null, wouldBeIdle: boolean): string | null => {
     const asked = waiting.get(run)
     // 질문을 읽지 못한 Run 은 질문을 기다리는지 모른다. 모르는 것을 멈춤으로 알리지 않는다
-    if (!asked) return '질문을 읽지 못했다'
-    if (asked.dispatches.has(String(row.dispatchId)) || asked.terminals.has(String(row.agentTerminalHandle ?? ''))) return '질문의 답을 기다린다'
+    if (!asked) return "질문을 읽지 못했다"
+    if (asked.dispatches.has(String(row.dispatchId)) || asked.terminals.has(String(row.agentTerminalHandle ?? ""))) return "질문의 답을 기다린다"
     if (!wouldBeIdle) return null
     const hold = pauseReason(String(row.dispatchId)) ?? workerHold(String(row.dispatchId))
     if (hold) return hold
@@ -146,7 +146,7 @@ function watchMovement(
         waits.set(target, () => false)
       }
     }
-    return waits.get(target)?.(path) ? '머지를 기다린다' : null
+    return waits.get(target)?.(path) ? "머지를 기다린다" : null
   }
   const runs = lookup.runs.map((entry) => entry.run).filter((run): run is string => Boolean(run))
   const workers = collectWorkers({ runs, rowsOf: (run) => rowsOf(run, lookup), settings, now, screens, waiting: waitingOf })
@@ -161,7 +161,7 @@ function watchMovement(
       keepPrevious(idle.records, previous.workers, v.dispatch)
       continue
     }
-    const text = `${v.dispatch} ${v.reason} ${v.idleMin ?? '-'}분 ${v.worktree ? basename(v.worktree) : '-'} ${v.terminal || '-'}`
+    const text = `${v.dispatch} ${v.reason} ${v.idleMin ?? "-"}분 ${v.worktree ? basename(v.worktree) : "-"} ${v.terminal || "-"}`
     log(`WORKER-NUDGE ${text}`)
     try {
       nudgeIdle(v.dispatch)
@@ -171,10 +171,10 @@ function watchMovement(
     }
   }
   for (const v of idle.fire) {
-    const text = `${v.dispatch} ${v.reason} ${v.idleMin ?? '-'}분 ${v.worktree ? basename(v.worktree) : '-'} ${v.terminal || '-'}`
+    const text = `${v.dispatch} ${v.reason} ${v.idleMin ?? "-"}분 ${v.worktree ? basename(v.worktree) : "-"} ${v.terminal || "-"}`
     log(`WORKER-IDLE ${text}`)
     try {
-      sendNotice('WORKER-IDLE', null, text, v.run)
+      sendNotice("WORKER-IDLE", null, text, v.run)
     } catch (e) {
       keepPrevious(idle.records, previous.workers, v.dispatch)
       log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
@@ -191,16 +191,16 @@ function watchMovement(
       const known = rows.every((got) => got.ok && got.shapeOk !== false)
       const workerRows = rows.flatMap((got) => (got.ok ? got.rows : []))
       const { dispatches } = liveSteps(workerRows)
-      const idleLive = primary && known ? liveSteps(workerRows.filter((row) => livenessOf(row) !== 'exited')) : undefined
+      const idleLive = primary && known ? liveSteps(workerRows.filter((row) => livenessOf(row) !== "exited")) : undefined
       const openPrs = prs.ok && known && prs.mine.every((pr) => pr.branch.trim()) ? prs.mine.map((pr) => ({ number: String(pr.number), branch: pr.branch })) : null
       const current = collectBoardMovement(ctx.repo, workers.live, settings, now, { openPrs, dispatches, branches: lookup.paths, idleLive })
       const found = stageNotices(previous.stages, current.stages, now, settings.idleMin)
       stages = found.records
       for (const stage of found.fire) {
-        const text = `${stage.id} ${stage.worktree ?? stage.branch ?? '-'} ${stage.minutes}분 ${stage.step}`
+        const text = `${stage.id} ${stage.worktree ?? stage.branch ?? "-"} ${stage.minutes}분 ${stage.step}`
         log(`STAGE-STALLED ${text}`)
         try {
-          sendNotice('STAGE-STALLED', null, text, primary, ctx.repo)
+          sendNotice("STAGE-STALLED", null, text, primary, ctx.repo)
         } catch (e) {
           found.records[stage.id].fired = false
           log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
@@ -214,7 +214,7 @@ function watchMovement(
           const text = `${item.id} ${item.step}`
           log(`IDLE-ITEM ${text}`)
           try {
-            sendNotice('IDLE-ITEM', null, text, primary, ctx.repo)
+            sendNotice("IDLE-ITEM", null, text, primary, ctx.repo)
           } catch (e) {
             idleItems[item.id].fired = false
             log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
@@ -231,7 +231,7 @@ function watchMovement(
     writeFileSync(`${file}.tmp`, `${JSON.stringify(records)}\n`)
     renameSync(`${file}.tmp`, file)
   } catch (e) {
-    error = [error, `${file} 에 쓰지 못했다: ${oneLine(e)}`].filter(Boolean).join('; ')
+    error = [error, `${file} 에 쓰지 못했다: ${oneLine(e)}`].filter(Boolean).join("; ")
   }
   return error
 }
@@ -242,9 +242,9 @@ export async function checkMovement(ctx: StepContext, state: StepState): Promise
   const { report, errors } = reporter(ctx)
   // 6-1. 움직임 확인. 멈춤 확인이 읽은 화면과 워크트리, 커밋, 보드로 오래 움직이지 않은 worker 와 worker 없이 멈춘 단계를 알린다
   try {
-    report('movement', watchMovement(ctx, lookup, tails, waiting, prs, ci, primary))
+    report("movement", watchMovement(ctx, lookup, tails, waiting, prs, ci, primary))
   } catch (e) {
-    report('movement', `움직임 확인을 하지 못했다: ${oneLine(e)}`)
+    report("movement", `움직임 확인을 하지 못했다: ${oneLine(e)}`)
   }
   return { errors }
 }

@@ -17,14 +17,14 @@
 //   그 밖에 node:child_process 를 직접 부르면 호출 안에서 예외를 던지고, 호출이 끝난 뒤 inProcess 도 예외로 끝나 테스트가 실패한다.
 //   호출 동안 child_process 의 실행 함수를 감싸 둔다. 감싸기는 이 호출의 비동기 흐름에만 걸리고, runner 와 asyncRunner 안은 풀어 둔다
 
-import { AsyncLocalStorage } from 'node:async_hooks'
-import { guardChildProcesses } from '../../../../scripts/test-runner/child-process-guard.ts'
+import { AsyncLocalStorage } from "node:async_hooks"
+import { guardChildProcesses } from "../../../../scripts/test-runner/child-process-guard.ts"
 
-import { GIT_EXEC_KEY, withGitExec } from '../../../../modules/kit/git-exec.ts'
-import type { GitExec } from '../../../../modules/kit/git-exec.ts'
-import { resetEntry } from '../fixtures/entry-reset.ts'
-import { withRun, withRunAsync } from '../../scripts/lib/proc.ts'
-import type { RunOptions, RunResult, Runner } from '../../scripts/lib/proc.ts'
+import { GIT_EXEC_KEY, withGitExec } from "../../../../modules/kit/git-exec.ts"
+import type { GitExec } from "../../../../modules/kit/git-exec.ts"
+import { resetEntry } from "../fixtures/entry-reset.ts"
+import { withRun, withRunAsync } from "../../scripts/lib/proc.ts"
+import type { RunOptions, RunResult, Runner } from "../../scripts/lib/proc.ts"
 
 export type InProcessResult = { code: number; stdout: string; stderr: string; spawned: string[][] }
 export type InProcessOptions = {
@@ -40,7 +40,7 @@ export type InProcessOptions = {
   passOutput?: boolean
 }
 
-const exited = Symbol('in-process-exit')
+const exited = Symbol("in-process-exit")
 let queue: Promise<unknown> = Promise.resolve()
 
 // 호출 동안 lib/proc 밖에서 띄우려 한 실행이다. 호출의 비동기 흐름에서만 값이 있다
@@ -50,22 +50,22 @@ guardChildProcesses((name, argv) => {
   const direct = directs.getStore()
   if (!direct) return
   direct.push(argv)
-  throw new Error(`같은 프로세스 실행은 lib/proc 밖에서 프로세스를 띄우지 않는다(${name}): ${argv.join(' ')}`)
+  throw new Error(`같은 프로세스 실행은 lib/proc 밖에서 프로세스를 띄우지 않는다(${name}): ${argv.join(" ")}`)
 })
 
-const text = (data: string | Uint8Array) => (typeof data === 'string' ? data : Buffer.from(data).toString())
+const text = (data: string | Uint8Array) => (typeof data === "string" ? data : Buffer.from(data).toString())
 
 // node --test 가 파일을 자식으로 돌릴 때(NODE_TEST_CONTEXT=child-v8) 실행기가 stdout 으로 보내는 결과 보고 묶음이다.
 // 머리 2바이트(ff 0f), 길이 4바이트, v8 직렬화 머리(ff 0f) 꼴이다. 호출 동안 가로채면 보고가 사라지고 호출의 출력에 섞이므로 그대로 흘려보낸다.
 // 호출이 환경 변수를 비울 수 있어 모듈을 읽을 때 한 번 본다
-const TEST_CHILD = process.env.NODE_TEST_CONTEXT === 'child-v8'
+const TEST_CHILD = process.env.NODE_TEST_CONTEXT === "child-v8"
 export function testReport(data: string | Uint8Array): boolean {
-  return TEST_CHILD && typeof data !== 'string' && data.length > 8 && data[0] === 0xff && data[1] === 0x0f && data[6] === 0xff && data[7] === 0x0f
+  return TEST_CHILD && typeof data !== "string" && data.length > 8 && data[0] === 0xff && data[1] === 0x0f && data[6] === 0xff && data[7] === 0x0f
 }
 
 // write(data, cb) 꼴의 콜백을 부른다
 function done(rest: unknown[]): void {
-  const callback = rest.find((value) => typeof value === 'function') as (() => void) | undefined
+  const callback = rest.find((value) => typeof value === "function") as (() => void) | undefined
   if (callback) queueMicrotask(callback)
 }
 
@@ -78,12 +78,12 @@ async function once(action: () => Promise<number> | number, opts: InProcessOptio
   const out = process.stdout.write
   const err = process.stderr.write
   const spawned: string[][] = []
-  let stdout = ''
-  let stderr = ''
+  let stdout = ""
+  let stderr = ""
   let code: number | null = null
   const refuse: Runner = (argv) => {
     spawned.push(argv)
-    return { code: 127, stdout: '', stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}\n`, timedOut: false }
+    return { code: 127, stdout: "", stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}\n`, timedOut: false }
   }
   const direct: string[][] = []
   // 테스트가 준 가짜는 감싸기 밖에서 돈다. 가짜가 고정 입력을 만들려고 실제 실행을 써도 막지 않는다
@@ -92,7 +92,7 @@ async function once(action: () => Promise<number> | number, opts: InProcessOptio
   const gitAnswer: GitExec | undefined = gitExecs?.getStore()
     ? undefined
     : (args, gitOpts) => {
-        const done = runner(['git', ...args], { cwd: gitOpts.cwd, env: gitOpts.env, input: gitOpts.input, maxBuffer: gitOpts.maxBuffer })
+        const done = runner(["git", ...args], { cwd: gitOpts.cwd, env: gitOpts.env, input: gitOpts.input, maxBuffer: gitOpts.maxBuffer })
         return { code: done.code, stdout: done.stdout, stderr: done.stderr }
       }
   for (const [key, value] of Object.entries(opts.env ?? {})) {
@@ -108,7 +108,7 @@ async function once(action: () => Promise<number> | number, opts: InProcessOptio
         return Reflect.construct(target, args.length === 0 ? [now] : args, newTarget)
       },
       get(target, key, receiver) {
-        return key === 'now' ? dateNow : Reflect.get(target, key, receiver)
+        return key === "now" ? dateNow : Reflect.get(target, key, receiver)
       },
     })
   }
@@ -151,7 +151,7 @@ async function once(action: () => Promise<number> | number, opts: InProcessOptio
     try {
       process.chdir(savedCwd)
     } catch {
-      process.chdir('/')
+      process.chdir("/")
     }
     // 진입 신호를 되돌린 환경으로 다시 읽는다. 이 호출의 ORCH_OUTPUT 이 뒤의 테스트에 남지 않게 한다
     resetEntry()
@@ -160,7 +160,7 @@ async function once(action: () => Promise<number> | number, opts: InProcessOptio
   process.exitCode = undefined
   // 제품 코드가 예외를 삼켜도 테스트가 알게 한다
   if (direct.length) {
-    const lines = direct.map((argv) => `  ${argv.join(' ')}`).join('\n')
+    const lines = direct.map((argv) => `  ${argv.join(" ")}`).join("\n")
     throw new Error(`같은 프로세스 실행 중 lib/proc 밖에서 프로세스를 띄우려 했다. lib/proc 의 run 이나 modules/kit/git-exec.ts 의 gitExec 로 부르게 고친다\n${lines}`)
   }
   return { code, stdout, stderr, spawned }

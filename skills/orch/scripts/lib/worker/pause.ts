@@ -14,27 +14,27 @@
 //   - 다른 저장소의 루프는 같은 Run 을 봐도 지우지 않는다. 먼저 지우면 repo 의 루프가 일찍 온 완료 보고를 worker 에게 되돌려 멈춘 일이 다시 움직인다.
 //   - 끝난 것을 처음 본 틱은 ended 만 적고 다음 틱에 지운다. 완료 보고를 worker 목록보다 먼저 읽어, 그 사이에 끝난 dispatch 의 보고는 다음 틱이 처리한다.
 
-import { createHash, randomUUID } from 'node:crypto'
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { objectOr } from '../../core/json.ts'
-import { openRows } from '../../core/movement.ts'
-import type { Json } from '../../core/movement.ts'
-import { real } from '../fs.ts'
-import { mainCheckout } from '../git.ts'
-import { machineDir } from '../machine/machine.ts'
+import { createHash, randomUUID } from "node:crypto"
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { objectOr } from "../../core/json.ts"
+import { openRows } from "../../core/movement.ts"
+import type { Json } from "../../core/movement.ts"
+import { real } from "../fs.ts"
+import { mainCheckout } from "../git.ts"
+import { machineDir } from "../machine/machine.ts"
 
 export type Pause = { dispatch: string; run: string; repo: string; reason: string; at: string; ended?: true }
 
-const pauseDir = (): string => join(machineDir(), 'worker-pauses')
-const pauseFile = (dispatch: string): string => join(pauseDir(), `${createHash('sha256').update(dispatch).digest('hex')}.json`)
+const pauseDir = (): string => join(machineDir(), "worker-pauses")
+const pauseFile = (dispatch: string): string => join(pauseDir(), `${createHash("sha256").update(dispatch).digest("hex")}.json`)
 
 // 없거나 깨진 파일은 표시가 없는 것으로 본다
 function readFile(file: string): Pause | null {
   try {
-    const { dispatch, run, repo, reason, at, ended } = objectOr(JSON.parse(readFileSync(file, 'utf8')))
-    if (typeof dispatch !== 'string' || typeof reason !== 'string' || !reason) return null
-    return { dispatch, run: String(run ?? ''), repo: String(repo ?? ''), reason, at: String(at ?? ''), ...(ended === true ? { ended } : {}) }
+    const { dispatch, run, repo, reason, at, ended } = objectOr(JSON.parse(readFileSync(file, "utf8")))
+    if (typeof dispatch !== "string" || typeof reason !== "string" || !reason) return null
+    return { dispatch, run: String(run ?? ""), repo: String(repo ?? ""), reason, at: String(at ?? ""), ...(ended === true ? { ended } : {}) }
   } catch {
     return null
   }
@@ -70,7 +70,7 @@ export function clearPause(dispatch: string): void {
 export function dropEndedPauses(repo: string, run: string, rows: Json[]): void {
   let names: string[]
   try {
-    names = readdirSync(pauseDir()).filter((name) => name.endsWith('.json'))
+    names = readdirSync(pauseDir()).filter((name) => name.endsWith(".json"))
   } catch {
     return
   }

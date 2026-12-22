@@ -40,13 +40,13 @@
 // 종료 코드: 0 확인이 0 개인 하위 명령이 없다, 1 있다, 2 사용법 오류나 테스트 목록, 하위 명령 목록을 읽지 못했거나 비었다.
 //           PROCESS-ONLY 는 종료 코드를 바꾸지 않는다
 
-import { globSync, readFileSync } from 'node:fs'
-import { join, posix, resolve } from 'node:path'
-import { isMainModule } from '../lib/is-main.ts'
-import { discover } from '../run-tests.ts'
-import { findSpawning, listSources } from './check-no-process-tests.ts'
-import { scanLiterals } from './scan-literals.ts'
-import type { Literal } from './scan-literals.ts'
+import { globSync, readFileSync } from "node:fs"
+import { join, posix, resolve } from "node:path"
+import { isMainModule } from "../lib/is-main.ts"
+import { discover } from "../run-tests.ts"
+import { findSpawning, listSources } from "./check-no-process-tests.ts"
+import { scanLiterals } from "./scan-literals.ts"
+import type { Literal } from "./scan-literals.ts"
 
 export { scanLiterals }
 
@@ -86,11 +86,11 @@ function scriptOf(text: string, scripts: Set<string>, base: string | null = null
     const near = posix.normalize(posix.join(base, text))
     if (scripts.has(near)) return near
   }
-  const clean = text.replace(/^(?:\.\.?\/)+/, '')
+  const clean = text.replace(/^(?:\.\.?\/)+/, "")
   if (scripts.has(clean)) return clean
-  const at = clean.lastIndexOf('scripts/')
+  const at = clean.lastIndexOf("scripts/")
   if (at >= 0) {
-    const rest = clean.slice(at + 'scripts/'.length)
+    const rest = clean.slice(at + "scripts/".length)
     if (scripts.has(rest)) return rest
   }
   return null
@@ -102,15 +102,15 @@ function commandAt(words: string[], i: number, rows: Row[]): Row | null {
   if (head === undefined) return null
   const group = rows.filter((r) => r.group === head)
   if (group.length > 0) {
-    const verbs = group.filter((r) => r.verb !== null).sort((a, b) => (b.verb as string).split(' ').length - (a.verb as string).split(' ').length)
-    for (const r of verbs) if ((r.verb as string).split(' ').every((w, k) => words[i + 1 + k] === w)) return r
+    const verbs = group.filter((r) => r.verb !== null).sort((a, b) => (b.verb as string).split(" ").length - (a.verb as string).split(" ").length)
+    for (const r of verbs) if ((r.verb as string).split(" ").every((w, k) => words[i + 1 + k] === w)) return r
     return group.find((r) => r.verb === null) ?? null
   }
-  const bare = head.replace(/\.(?:ts|py)$/, '')
+  const bare = head.replace(/\.(?:ts|py)$/, "")
   const legacy = rows.filter((r) => r.legacy?.name === bare)
   if (legacy.length === 0) return null
   const rest = words.slice(i + 1)
-  const hits = legacy.filter((r) => (r.legacy as { flags: string[] }).flags.every((f) => (f.startsWith('--') ? rest.includes(f) : rest[0] === f)))
+  const hits = legacy.filter((r) => (r.legacy as { flags: string[] }).flags.every((f) => (f.startsWith("--") ? rest.includes(f) : rest[0] === f)))
   return hits.sort((a, b) => (b.legacy as { flags: string[] }).flags.length - (a.legacy as { flags: string[] }).flags.length)[0] ?? null
 }
 
@@ -121,7 +121,7 @@ const PATH_CALL = /\b(?:join|resolve|fileURLToPath|pathToFileURL|URL)\s*\($/
 const HELPER_DEF = /\bfunction\s+(\w+)\s*\(|(?:\b(?:const|let)\s+(\w+)\s*=|\b(\w+)\s*:)\s*(?:async\s+)?(?:function\b|\([^()]*\)\s*(?::[^=\n]+)?=>|\w+\s*=>)/g
 const MAX_DEPTH = 3
 
-type Target = { kind: 'script'; script: string } | { kind: 'entry' }
+type Target = { kind: "script"; script: string } | { kind: "entry" }
 
 // 소스 한 파일의 리터럴 위치와 괄호 짝을 들고 다니며 인자를 따라간다
 class Source {
@@ -138,8 +138,8 @@ class Source {
       // function 은 반환 타입에 `{` 가 들 수 있어 줄 끝의 `{` 를 본문으로 본다
       const rest = text.slice(at)
       const lineBrace = /\{[ \t]*(?:\/\/[^\n]*)?\n/.exec(rest)
-      const brace = m[1] !== undefined ? (lineBrace ? at + lineBrace.index : text.indexOf('{', at)) : /^\s*\{/.test(rest) ? text.indexOf('{', at) : -1
-      const end = brace >= 0 ? this.close(brace + 1) : text.indexOf('\n', at) < 0 ? text.length : text.indexOf('\n', at)
+      const brace = m[1] !== undefined ? (lineBrace ? at + lineBrace.index : text.indexOf("{", at)) : /^\s*\{/.test(rest) ? text.indexOf("{", at) : -1
+      const end = brace >= 0 ? this.close(brace + 1) : text.indexOf("\n", at) < 0 ? text.length : text.indexOf("\n", at)
       this.helpers.push({ name, start: m.index as number, end, head: text.slice(m.index as number, brace >= 0 ? brace : at) })
     }
   }
@@ -158,8 +158,8 @@ class Source {
         continue
       }
       const c = this.text[j]
-      if (c === '(' || c === '[' || c === '{') depth++
-      else if (c === ')' || c === ']' || c === '}') {
+      if (c === "(" || c === "[" || c === "{") depth++
+      else if (c === ")" || c === "]" || c === "}") {
         if (depth === 0) return j
         depth--
       }
@@ -177,8 +177,8 @@ class Source {
         continue
       }
       const c = this.text[j]
-      if (c === ')' || c === ']' || c === '}') depth++
-      else if (c === '(' || c === '[' || c === '{') {
+      if (c === ")" || c === "]" || c === "}") depth++
+      else if (c === "(" || c === "[" || c === "{") {
         if (depth === 0) return j
         depth--
       }
@@ -198,7 +198,7 @@ class Source {
     const inside = this.lits.filter((lit) => lit.start >= at && lit.end <= end)
     const values = inside.map((lit) => lit.value)
     // `...args` 나 인자 이름만 넘기면 도우미를 부르는 곳의 인자가 그 자리에 이어진다
-    const dots = this.text.indexOf('...', at)
+    const dots = this.text.indexOf("...", at)
     const spreadAt = dots >= 0 && dots < end ? inside.filter((lit) => lit.start < dots).length : values.length
     // 인자를 변수나 배열을 만드는 함수로 넘긴 자리. 리터럴이 있으면 함수 호출(`proposal('x')`)만 본다
     const segment = this.text.slice(at, end)
@@ -224,7 +224,7 @@ class Source {
     const before = values.slice(0, spreadAt)
     const after = values.slice(spreadAt)
     const lists: string[][] = []
-    for (const call of this.text.matchAll(new RegExp(`\\b${helper.name}\\s*\\(`, 'g'))) {
+    for (const call of this.text.matchAll(new RegExp(`\\b${helper.name}\\s*\\(`, "g"))) {
       const at = (call.index as number) + call[0].length
       if (helper.start <= (call.index as number) && (call.index as number) < helper.end) continue
       for (const rest of this.argLists(at, depth + 1)) lists.push([...before, ...rest, ...after])
@@ -236,7 +236,7 @@ class Source {
   bound(name: string): string[][] {
     // 같은 이름이 다른 범위에 여럿 있으면 모두 본다
     const out: string[][] = []
-    for (const def of this.text.matchAll(new RegExp(`\\b(?:const|let)\\s+${name}\\s*=\\s*(?:\\([^()]*\\)\\s*=>\\s*)?\\[`, 'g'))) {
+    for (const def of this.text.matchAll(new RegExp(`\\b(?:const|let)\\s+${name}\\s*=\\s*(?:\\([^()]*\\)\\s*=>\\s*)?\\[`, "g"))) {
       const at = (def.index as number) + def[0].length
       const end = this.close(at)
       const values = this.lits.filter((lit) => lit.start >= at && lit.end <= end).map((lit) => lit.value)
@@ -247,17 +247,17 @@ class Source {
 
   // 대상이 쓰인 자리. 경로 리터럴이 `const X = …` 줄에 있으면 X 가 쓰인 자리이고, 아니면 리터럴 끝이다
   usages(lit: { start: number; end: number }): number[] {
-    const lineStart = this.text.lastIndexOf('\n', lit.start) + 1
+    const lineStart = this.text.lastIndexOf("\n", lit.start) + 1
     // 오른쪽이 경로 리터럴이나 경로를 만드는 호출로 시작할 때만 경로를 담은 변수다. `const r = cli('x.ts')` 의 r 은 호출 결과다
     const bound = /\b(?:const|let|var)\s+(\w+)\s*=(?:\s|(?:new\s+)?(?:fileURLToPath|join|resolve|pathToFileURL|URL)\s*\(|[\w.]+\s*,)*$/.exec(this.text.slice(lineStart, lit.start))
     if (!bound) return [lit.end]
     const name = bound[1]
     const out: number[] = []
-    for (const m of this.text.matchAll(new RegExp(`\\b${name}\\b`, 'g'))) {
+    for (const m of this.text.matchAll(new RegExp(`\\b${name}\\b`, "g"))) {
       const at = m.index as number
       if (at >= lineStart && at < lit.end) continue
       const before = this.text.slice(Math.max(0, at - 1), at)
-      if (before === '.' || this.inLiteral(at)) continue
+      if (before === "." || this.inLiteral(at)) continue
       out.push(at + name.length)
     }
     return out
@@ -266,17 +266,17 @@ class Source {
 
 // 대상 하나가 받은 인자 목록으로 행을 고른다
 function matchRows(target: Target, args: string[], rows: Row[]): Row[] {
-  if (target.kind === 'entry') {
+  if (target.kind === "entry") {
     const row = commandAt(args, 0, rows)
     return row ? [row] : []
   }
   const same = rows.filter((r) => r.script === target.script)
-  const word = args.find((v) => !v.startsWith('-'))
+  const word = args.find((v) => !v.startsWith("-"))
   const bare = same.filter((r) => r.prepend.length === 0)
   return same.filter((r) => {
     if (r.prepend.length > 0) {
       const head = r.prepend[0]
-      return head.startsWith('-') ? args.includes(head) : word === head
+      return head.startsWith("-") ? args.includes(head) : word === head
     }
     // 앞 인자 없는 행이 여럿이면(같은 스크립트를 위치 인자 옵션으로만 나눈다) 그 옵션이 있어야 한다
     if (bare.length > 1 && r.positional) return args.includes(r.positional.flag)
@@ -294,7 +294,7 @@ export function scanTest(source: string, rows: Row[], scripts: Set<string>, base
   const tabled = new Set(rows.map((r) => r.script))
   const active = rows.filter((r) => !r.retired)
   const hit = (target: Target, lists: string[][]) => {
-    if (target.kind === 'script' && !tabled.has(target.script)) {
+    if (target.kind === "script" && !tabled.has(target.script)) {
       unmapped.add(target.script)
       return
     }
@@ -307,10 +307,10 @@ export function scanTest(source: string, rows: Row[], scripts: Set<string>, base
     if (words.length > 1) {
       // 셸 명령 문자열: 경로 낱말 뒤 낱말들이 인자다
       for (let k = 0; k < words.length; k++) {
-        const w = words[k].replace(/^["']|["']$/g, '')
+        const w = words[k].replace(/^["']|["']$/g, "")
         const s = scriptOf(w, scripts, base)
-        if (ORCH_ENTRY.test(w)) hit({ kind: 'entry' }, [words.slice(k + 1)])
-        else if (s) hit({ kind: 'script', script: s }, [words.slice(k + 1)])
+        if (ORCH_ENTRY.test(w)) hit({ kind: "entry" }, [words.slice(k + 1)])
+        else if (s) hit({ kind: "script", script: s }, [words.slice(k + 1)])
       }
       continue
     }
@@ -319,10 +319,10 @@ export function scanTest(source: string, rows: Row[], scripts: Set<string>, base
     let target: Target | null = null
     let last = a
     for (;;) {
-      if (ORCH_ENTRY.test(joined)) target = { kind: 'entry' }
+      if (ORCH_ENTRY.test(joined)) target = { kind: "entry" }
       else {
         const s = scriptOf(joined, scripts, base)
-        if (s) target = { kind: 'script', script: s }
+        if (s) target = { kind: "script", script: s }
       }
       if (target) last = b
       const next = lits[b + 1]
@@ -342,14 +342,14 @@ function entryBindings(text: string): { fns: string[]; spaces: string[] } {
   const fns: string[] = []
   const spaces: string[] = []
   const names = (list: string) => {
-    for (const part of list.split(',')) {
+    for (const part of list.split(",")) {
       const m = /^\s*(?:type\s+)?(\w+)(?:\s*(?:as|:)\s*(\w+))?\s*$/.exec(part)
       if (m && !/^\s*type\s/.test(part)) fns.push(m[2] ?? m[1])
     }
   }
   const from = `(['"])([^'"\\n]+)\\2`
   // import 기본, { 이름 }, * as 모듈 from '경로'
-  for (const m of text.matchAll(new RegExp(`(?:^|\\n)\\s*import\\s+(?!type\\s)([^'";]*?)\\s+from\\s*${from}`, 'g'))) {
+  for (const m of text.matchAll(new RegExp(`(?:^|\\n)\\s*import\\s+(?!type\\s)([^'";]*?)\\s+from\\s*${from}`, "g"))) {
     if (!ENTRY_MODULE.test(m[3])) continue
     const clause = m[1]
     const space = /\*\s*as\s+(\w+)/.exec(clause)
@@ -360,9 +360,9 @@ function entryBindings(text: string): { fns: string[]; spaces: string[] } {
     if (def) fns.push(def[1])
   }
   // const { 이름 } = await import('경로'), const 모듈 = await import('경로')
-  for (const m of text.matchAll(new RegExp(`\\b(?:const|let)\\s+(\\{[^}]*\\}|\\w+)\\s*=\\s*(?:await\\s+)?import\\s*\\(\\s*${from}`, 'g'))) {
+  for (const m of text.matchAll(new RegExp(`\\b(?:const|let)\\s+(\\{[^}]*\\}|\\w+)\\s*=\\s*(?:await\\s+)?import\\s*\\(\\s*${from}`, "g"))) {
     if (!ENTRY_MODULE.test(m[3])) continue
-    if (m[1].startsWith('{')) names(m[1].slice(1, -1))
+    if (m[1].startsWith("{")) names(m[1].slice(1, -1))
     else spaces.push(m[1])
   }
   return { fns, spaces }
@@ -375,17 +375,17 @@ export function scanCalls(source: string, rows: Row[]): Set<Row> {
   if (fns.length === 0 && spaces.length === 0) return found
   const src = new Source(source)
   const active = rows.filter((r) => !r.retired)
-  const callee = [...fns.map((f) => `(?<![.\\w])${f}`), ...spaces.map((m) => `(?<![.\\w])${m}\\s*\\.\\s*\\w+`)].join('|')
-  for (const call of source.matchAll(new RegExp(`(?:${callee})\\s*\\(`, 'g'))) {
+  const callee = [...fns.map((f) => `(?<![.\\w])${f}`), ...spaces.map((m) => `(?<![.\\w])${m}\\s*\\.\\s*\\w+`)].join("|")
+  for (const call of source.matchAll(new RegExp(`(?:${callee})\\s*\\(`, "g"))) {
     const at = (call.index as number) + call[0].length
     // import 문 안의 이름은 호출이 아니다
-    if (/\bimport\b[^\n]*$/.test(source.slice(source.lastIndexOf('\n', call.index as number) + 1, call.index as number))) continue
-    for (const args of src.argLists(at)) for (const r of matchRows({ kind: 'entry' }, args, active)) found.add(r)
+    if (/\bimport\b[^\n]*$/.test(source.slice(source.lastIndexOf("\n", call.index as number) + 1, call.index as number))) continue
+    for (const args of src.argLists(at)) for (const r of matchRows({ kind: "entry" }, args, active)) found.add(r)
   }
   return found
 }
 
-const ORCH_SCRIPTS = 'skills/orch/scripts/'
+const ORCH_SCRIPTS = "skills/orch/scripts/"
 
 // 저장소 상대 경로의 테스트가 orch scripts 폴더 안에 있으면 그 폴더(scripts 폴더 기준), 아니면 null
 export function scriptsBase(path: string): string | null {
@@ -427,7 +427,7 @@ export function render(coverage: Coverage): { lines: string[]; zero: string[]; p
   const lines = [
     ...zero.map((form) => `ZERO ${form}`),
     ...processOnly.map((form) => `PROCESS-ONLY ${form}`),
-    ...[...coverage.unmapped].map(([script, tests]) => `UNMAPPED ${script} <- ${tests.join(', ')}`),
+    ...[...coverage.unmapped].map(([script, tests]) => `UNMAPPED ${script} <- ${tests.join(", ")}`),
     `결과: 하위 명령 ${forms.length}개 가운데 확인이 0개인 것 ${zero.length}개, 자식 프로세스 확인만 있는 것 ${processOnly.length}개, 명령 표에 없는 스크립트 ${coverage.unmapped.size}개`,
   ]
   return { lines, zero, processOnly }
@@ -438,13 +438,13 @@ export type Output = { stdout: (text: string) => void; stderr: (text: string) =>
 const STDIO: Output = { stdout: (text) => void process.stdout.write(text), stderr: (text) => void process.stderr.write(text) }
 
 export async function main(argv: string[], out: Output = STDIO): Promise<number> {
-  let repo = join(import.meta.dirname, '..', '..')
+  let repo = join(import.meta.dirname, "..", "..")
   let json = false
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--json') json = true
-    else if (argv[i] === '--repo' && argv[i + 1] !== undefined) repo = resolve(argv[++i])
+    if (argv[i] === "--json") json = true
+    else if (argv[i] === "--repo" && argv[i + 1] !== undefined) repo = resolve(argv[++i])
     else {
-      out.stderr('사용: node scripts/test-runner/check-subcommand-tests.ts [--repo DIR] [--json]\n')
+      out.stderr("사용: node scripts/test-runner/check-subcommand-tests.ts [--repo DIR] [--json]\n")
       return 2
     }
   }
@@ -458,17 +458,17 @@ export async function main(argv: string[], out: Output = STDIO): Promise<number>
     out.stderr(`테스트 목록이 비었다(git 이 추적하는 *.spec.ts 가 없다). git 저장소의 전체 복사본인지 본다: ${repo}\n`)
     return 2
   }
-  const { COMMANDS } = await import(join(repo, 'skills/orch/scripts/lib/commands.ts'))
+  const { COMMANDS } = await import(join(repo, "skills/orch/scripts/lib/commands.ts"))
   const rows = COMMANDS as Row[]
   if (!Array.isArray(rows) || rows.length === 0) {
     out.stderr(`하위 명령 목록이 비었다(skills/orch/scripts/lib/commands.ts 의 COMMANDS): ${repo}\n`)
     return 2
   }
-  const scriptsDir = join(repo, 'skills/orch/scripts')
+  const scriptsDir = join(repo, "skills/orch/scripts")
   // 띄울 수 있는 스크립트만 본다. 명령 표의 스크립트와 스스로 실행되는 진입 파일이다. 모듈 경로는 자식 프로세스의 -e 코드가 import 하는 것이라 뺀다
-  const entries = globSync('**/*.ts', { cwd: scriptsDir }).filter((f) => ENTRY_FILE.test(readFileSync(join(scriptsDir, f), 'utf8')))
+  const entries = globSync("**/*.ts", { cwd: scriptsDir }).filter((f) => ENTRY_FILE.test(readFileSync(join(scriptsDir, f), "utf8")))
   const scripts = new Set([...rows.map((r) => r.script), ...entries])
-  const files = targets.node.map((path) => ({ path, source: readFileSync(join(repo, path), 'utf8') }))
+  const files = targets.node.map((path) => ({ path, source: readFileSync(join(repo, path), "utf8") }))
   const spawning = new Set(findSpawning(listSources(repo)).keys())
   const coverage = countCoverage(files, rows, scripts, spawning)
   const { lines, zero, processOnly } = render(coverage)
@@ -476,7 +476,7 @@ export async function main(argv: string[], out: Output = STDIO): Promise<number>
     const commands = [...coverage.counts].map(([command, processes]) => ({ command, calls: coverage.calls.get(command) ?? [], processes }))
     const unmapped = [...coverage.unmapped].map(([script, tests]) => ({ script, tests }))
     out.stdout(`${JSON.stringify({ commands, zero, processOnly, unmapped }, null, 2)}\n`)
-  } else out.stdout(`${lines.join('\n')}\n`)
+  } else out.stdout(`${lines.join("\n")}\n`)
   return zero.length > 0 ? 1 : 0
 }
 

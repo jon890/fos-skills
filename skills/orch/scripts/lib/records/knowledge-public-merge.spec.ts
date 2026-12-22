@@ -1,10 +1,10 @@
 // 공개 지식 머지 검사(lib/records/knowledge-public-merge.ts)를 가짜 git 으로 본다. 프로세스를 띄우지 않는다.
-import assert from 'node:assert/strict'
-import { test as nodeTest } from 'node:test'
-import { docPath, renderDoc } from '../../core/knowledge-public.ts'
-import { withRun } from '../proc.ts'
-import { PublicGit } from '../../../tests/helpers/public-git.ts'
-import { checkPublicMerge, mergeProblem, parseNameStatus } from './knowledge-public-merge.ts'
+import assert from "node:assert/strict"
+import { test as nodeTest } from "node:test"
+import { docPath, renderDoc } from "../../core/knowledge-public.ts"
+import { withRun } from "../proc.ts"
+import { PublicGit } from "../../../tests/helpers/public-git.ts"
+import { checkPublicMerge, mergeProblem, parseNameStatus } from "./knowledge-public-merge.ts"
 
 let fake: PublicGit
 const test = (name: string, body: () => void) =>
@@ -13,103 +13,103 @@ const test = (name: string, body: () => void) =>
     withRun(fake.runner, body)
   })
 
-const LINK = 'https://example.com/docs 공식 문서'
-const good = (topic: string, context = `${topic} 설정은 Settings 에 있다`) => fake.doc(renderDoc({ topic, verified: '2026-12-16', context: [context], evidence: [LINK] }))
-const A = docPath('codex-리뷰')
-const B = docPath('배포-알림')
+const LINK = "https://example.com/docs 공식 문서"
+const good = (topic: string, context = `${topic} 설정은 Settings 에 있다`) => fake.doc(renderDoc({ topic, verified: "2026-12-16", context: [context], evidence: [LINK] }))
+const A = docPath("codex-리뷰")
+const B = docPath("배포-알림")
 
-test('-z 이름 변경 출력에서 옛 경로와 새 경로를 함께 읽고, 꼴이 다르면 null 이다', () => {
-  assert.deepEqual(parseNameStatus('R100\0a.md\0b.md\0M\0c.md\0D\0d.md\0'), [
-    { status: 'R', from: 'a.md', to: 'b.md' },
-    { status: 'M', from: null, to: 'c.md' },
-    { status: 'D', from: 'd.md', to: null },
+test("-z 이름 변경 출력에서 옛 경로와 새 경로를 함께 읽고, 꼴이 다르면 null 이다", () => {
+  assert.deepEqual(parseNameStatus("R100\0a.md\0b.md\0M\0c.md\0D\0d.md\0"), [
+    { status: "R", from: "a.md", to: "b.md" },
+    { status: "M", from: null, to: "c.md" },
+    { status: "D", from: "d.md", to: null },
   ])
-  assert.equal(parseNameStatus('R100\0a.md\0'), null)
-  assert.equal(parseNameStatus('??\0x\0'), null)
+  assert.equal(parseNameStatus("R100\0a.md\0"), null)
+  assert.equal(parseNameStatus("??\0x\0"), null)
 })
 
-test('공개 경로를 건드리지 않은 PR 은 none 이고 기존 머지 경로를 쓴다', () => {
-  const base = fake.commit({ [A]: good('Codex 리뷰') })
-  const head = fake.commit({ [A]: good('Codex 리뷰'), 'README.md': fake.doc('x') }, [base], 'docs: readme')
-  assert.equal(checkPublicMerge('/r', base, head).verdict, 'none')
+test("공개 경로를 건드리지 않은 PR 은 none 이고 기존 머지 경로를 쓴다", () => {
+  const base = fake.commit({ [A]: good("Codex 리뷰") })
+  const head = fake.commit({ [A]: good("Codex 리뷰"), "README.md": fake.doc("x") }, [base], "docs: readme")
+  assert.equal(checkPublicMerge("/r", base, head).verdict, "none")
 })
 
-test('공개 문서를 바르게 더한 PR 은 합친 트리와 경로를 결과에 넣어 통과한다', () => {
+test("공개 문서를 바르게 더한 PR 은 합친 트리와 경로를 결과에 넣어 통과한다", () => {
   const base = fake.commit({})
-  const head = fake.commit({ [A]: good('Codex 리뷰') }, [base], 'docs: 공개')
-  const got = checkPublicMerge('/r', base, head)
-  assert.equal(got.verdict, 'pass')
-  assert.deepEqual(got.verdict === 'pass' && got.paths, [A])
+  const head = fake.commit({ [A]: good("Codex 리뷰") }, [base], "docs: 공개")
+  const got = checkPublicMerge("/r", base, head)
+  assert.equal(got.verdict, "pass")
+  assert.deepEqual(got.verdict === "pass" && got.paths, [A])
   assert.equal(mergeProblem(got), null)
 })
 
-test('공개 경로 밖 파일을 공개 경로로 옮기면 더한 문서로 보고 꼴과 규칙을 검사한다', () => {
-  const base = fake.commit({ 'notes/x.md': fake.doc('# 사내 메모\n내부 주소 10.1.2.3\n') })
-  const head = fake.commit({ [A]: fake.doc('# 사내 메모\n내부 주소 10.1.2.3\n') }, [base], 'docs: 옮김')
-  const got = checkPublicMerge('/r', base, head)
-  assert.equal(got.verdict, 'blocked')
+test("공개 경로 밖 파일을 공개 경로로 옮기면 더한 문서로 보고 꼴과 규칙을 검사한다", () => {
+  const base = fake.commit({ "notes/x.md": fake.doc("# 사내 메모\n내부 주소 10.1.2.3\n") })
+  const head = fake.commit({ [A]: fake.doc("# 사내 메모\n내부 주소 10.1.2.3\n") }, [base], "docs: 옮김")
+  const got = checkPublicMerge("/r", base, head)
+  assert.equal(got.verdict, "blocked")
   assert.match(mergeProblem(got)!, new RegExp(`${A} 문서 꼴`))
 })
 
-test('정해진 칸 밖의 절에 비밀값을 넣은 공개 문서는 합친 결과에서 문서 꼴로 막는다', () => {
+test("정해진 칸 밖의 절에 비밀값을 넣은 공개 문서는 합친 결과에서 문서 꼴로 막는다", () => {
   const base = fake.commit({})
-  const text = renderDoc({ topic: 'Codex 리뷰', verified: '2026-12-16', context: ['Codex 리뷰 설정은 Settings 에 있다'], evidence: [LINK] })
-  const head = fake.commit({ [A]: fake.doc(`${text}\n## 메모\n\npassword: synthetic-only\n`) }, [base], 'docs: 공개')
-  const got = checkPublicMerge('/r', base, head)
-  assert.equal(got.verdict, 'blocked')
+  const text = renderDoc({ topic: "Codex 리뷰", verified: "2026-12-16", context: ["Codex 리뷰 설정은 Settings 에 있다"], evidence: [LINK] })
+  const head = fake.commit({ [A]: fake.doc(`${text}\n## 메모\n\npassword: synthetic-only\n`) }, [base], "docs: 공개")
+  const got = checkPublicMerge("/r", base, head)
+  assert.equal(got.verdict, "blocked")
   assert.match(mergeProblem(got)!, new RegExp(`${A} 문서 꼴`))
-  assert.doesNotMatch(mergeProblem(got)!, /synthetic-only/, '사유에 값을 담지 않는다')
+  assert.doesNotMatch(mergeProblem(got)!, /synthetic-only/, "사유에 값을 담지 않는다")
 })
 
-test('공개 문서를 지우거나 공개 경로 밖으로 옮기는 것은 공개 내용을 늘리지 않아 통과한다', () => {
-  const base = fake.commit({ [A]: good('Codex 리뷰'), [B]: good('배포 알림') })
-  const head = fake.commit({ 'archive/a.md': good('Codex 리뷰') }, [base], 'docs: 정리')
-  const got = checkPublicMerge('/r', base, head)
-  assert.equal(got.verdict, 'pass')
-  assert.deepEqual(got.verdict === 'pass' && got.paths, [])
+test("공개 문서를 지우거나 공개 경로 밖으로 옮기는 것은 공개 내용을 늘리지 않아 통과한다", () => {
+  const base = fake.commit({ [A]: good("Codex 리뷰"), [B]: good("배포 알림") })
+  const head = fake.commit({ "archive/a.md": good("Codex 리뷰") }, [base], "docs: 정리")
+  const got = checkPublicMerge("/r", base, head)
+  assert.equal(got.verdict, "pass")
+  assert.deepEqual(got.verdict === "pass" && got.paths, [])
 })
 
-test('하위 폴더, 잘못된 파일 이름, 심볼릭 링크는 공개 경로에 둘 수 없다', () => {
+test("하위 폴더, 잘못된 파일 이름, 심볼릭 링크는 공개 경로에 둘 수 없다", () => {
   const base = fake.commit({})
-  const head = fake.commit({ 'docs/knowledge/public/sub/a.md': good('a'), 'docs/knowledge/public/README.txt': fake.doc('x'), [B]: fake.doc('../../secret', '120000') }, [base], 'docs: 꼴')
-  const got = checkPublicMerge('/r', base, head)
-  assert.equal(got.verdict, 'blocked')
-  const reasons = got.verdict === 'blocked' ? got.reasons : []
-  assert.ok(reasons.includes('docs/knowledge/public/sub/a.md 파일 이름이나 위치'))
-  assert.ok(reasons.includes('docs/knowledge/public/README.txt 파일 이름이나 위치'))
+  const head = fake.commit({ "docs/knowledge/public/sub/a.md": good("a"), "docs/knowledge/public/README.txt": fake.doc("x"), [B]: fake.doc("../../secret", "120000") }, [base], "docs: 꼴")
+  const got = checkPublicMerge("/r", base, head)
+  assert.equal(got.verdict, "blocked")
+  const reasons = got.verdict === "blocked" ? got.reasons : []
+  assert.ok(reasons.includes("docs/knowledge/public/sub/a.md 파일 이름이나 위치"))
+  assert.ok(reasons.includes("docs/knowledge/public/README.txt 파일 이름이나 위치"))
   assert.ok(reasons.includes(`${B} 일반 파일이 아니다`))
 })
 
-test('head 는 그대로이고 base 만 움직였을 때 합친 내용에서만 생기는 위반을 막는다', () => {
-  const root = fake.commit({ [A]: good('Codex 리뷰') })
+test("head 는 그대로이고 base 만 움직였을 때 합친 내용에서만 생기는 위반을 막는다", () => {
+  const root = fake.commit({ [A]: good("Codex 리뷰") })
   // PR 은 근거 줄만 고쳤다. 그 사이 base 는 같은 문서의 작업 맥락에 사내 주소를 넣었다(다른 경로로 들어온 위반)
-  const prDoc = renderDoc({ topic: 'Codex 리뷰', verified: '2026-12-16', context: ['Codex 리뷰 설정은 Settings 에 있다'], evidence: [LINK, 'https://example.com/more 추가 문서'] })
-  const head = fake.commit({ [A]: fake.doc(prDoc) }, [root], 'docs: 근거')
-  assert.equal(checkPublicMerge('/r', root, head).verdict, 'pass')
-  const moved = fake.commit({ [A]: good('Codex 리뷰'), [B]: good('배포 알림', '배포 서버는 10.0.0.8 이다') }, [root], 'docs: 다른 경로')
+  const prDoc = renderDoc({ topic: "Codex 리뷰", verified: "2026-12-16", context: ["Codex 리뷰 설정은 Settings 에 있다"], evidence: [LINK, "https://example.com/more 추가 문서"] })
+  const head = fake.commit({ [A]: fake.doc(prDoc) }, [root], "docs: 근거")
+  assert.equal(checkPublicMerge("/r", root, head).verdict, "pass")
+  const moved = fake.commit({ [A]: good("Codex 리뷰"), [B]: good("배포 알림", "배포 서버는 10.0.0.8 이다") }, [root], "docs: 다른 경로")
   // B 는 PR 이 바꾼 파일이 아니라 이 PR 의 검사 대상이 아니다. PR 이 바꾼 A 의 합친 내용만 본다
-  assert.equal(checkPublicMerge('/r', moved, head).verdict, 'pass')
-  const conflicting = fake.commit({ [A]: good('Codex 리뷰', '새 설정 화면은 http://10.0.0.9/admin 이다') }, [root], 'docs: 겹침')
-  const got = checkPublicMerge('/r', conflicting, head)
-  assert.deepEqual([got.verdict, mergeProblem(got)], ['unknown', '공개 지식 검사 불가: 최신 기준 브랜치와 합치면 충돌한다'])
+  assert.equal(checkPublicMerge("/r", moved, head).verdict, "pass")
+  const conflicting = fake.commit({ [A]: good("Codex 리뷰", "새 설정 화면은 http://10.0.0.9/admin 이다") }, [root], "docs: 겹침")
+  const got = checkPublicMerge("/r", conflicting, head)
+  assert.deepEqual([got.verdict, mergeProblem(got)], ["unknown", "공개 지식 검사 불가: 최신 기준 브랜치와 합치면 충돌한다"])
 })
 
-test('합친 결과의 공개 문서가 자동 규칙에 걸리면 위반 사유만 돌려주고 값은 넣지 않는다', () => {
+test("합친 결과의 공개 문서가 자동 규칙에 걸리면 위반 사유만 돌려주고 값은 넣지 않는다", () => {
   const base = fake.commit({})
-  const head = fake.commit({ [A]: good('Codex 리뷰', '관리 화면은 10.20.30.40 이다') }, [base], 'docs: 공개')
-  const got = checkPublicMerge('/r', base, head)
-  assert.equal(got.verdict, 'blocked')
+  const head = fake.commit({ [A]: good("Codex 리뷰", "관리 화면은 10.20.30.40 이다") }, [base], "docs: 공개")
+  const got = checkPublicMerge("/r", base, head)
+  assert.equal(got.verdict, "blocked")
   assert.doesNotMatch(mergeProblem(got)!, /10\.20\.30\.40/)
 })
 
-test('변경 목록이나 합친 트리를 계산하지 못하면 검사 불가로 머지를 보류한다', () => {
+test("변경 목록이나 합친 트리를 계산하지 못하면 검사 불가로 머지를 보류한다", () => {
   const base = fake.commit({})
-  const head = fake.commit({ [A]: good('Codex 리뷰') }, [base], 'docs: 공개')
-  fake.fail.add('diff')
-  assert.equal(checkPublicMerge('/r', base, head).verdict, 'unknown')
+  const head = fake.commit({ [A]: good("Codex 리뷰") }, [base], "docs: 공개")
+  fake.fail.add("diff")
+  assert.equal(checkPublicMerge("/r", base, head).verdict, "unknown")
   fake.fail.clear()
-  fake.fail.add('merge-tree')
-  const got = checkPublicMerge('/r', base, head)
-  assert.equal(got.verdict, 'unknown')
+  fake.fail.add("merge-tree")
+  const got = checkPublicMerge("/r", base, head)
+  assert.equal(got.verdict, "unknown")
   assert.match(mergeProblem(got)!, /합친 트리를 계산하지 못했다/)
 })

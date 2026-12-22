@@ -37,7 +37,7 @@ export function chooseWithinLimits<T extends { model: string | null }>(
   if (!isBlocked(initial)) return { chosen: initial, reason: null }
   for (const candidate of alternatives()) {
     // 건너뛴 모델이 여럿이면 모두 적는다. 처음 모델의 이유가 맨 앞이다
-    if (!isBlocked(candidate)) return { chosen: candidate, reason: blocked.map((entry) => limitReason(entry.model, latestWindow(entry.windows))).join('; ') }
+    if (!isBlocked(candidate)) return { chosen: candidate, reason: blocked.map((entry) => limitReason(entry.model, latestWindow(entry.windows))).join("; ") }
   }
   return { blocked }
 }
@@ -47,6 +47,6 @@ export function refusalLines(blocked: BlockedModel[]): string[] {
   const known = windows.flatMap((entry) => (entry.window.resetsAt === null ? [] : [entry.window.resetsAt]))
   return [
     ...windows.map(({ model, window }) => `USAGE-LIMIT ${limitReason(model, window)}`),
-    known.length ? `USAGE-RESET 가장 먼저 풀리는 시각 ${new Date(Math.min(...known)).toISOString()}` : 'USAGE-RESET 풀리는 시각을 모른다',
+    known.length ? `USAGE-RESET 가장 먼저 풀리는 시각 ${new Date(Math.min(...known)).toISOString()}` : "USAGE-RESET 풀리는 시각을 모른다",
   ]
 }

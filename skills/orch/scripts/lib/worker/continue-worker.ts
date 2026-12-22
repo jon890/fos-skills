@@ -35,26 +35,26 @@
 //     같은 브랜치의 PR 없는 단계는 한 번만 되돌린다. 루프가 되돌린 브랜치를 excludeBranches 로 넘기고, 두 번째는 수동 명령을 이유에 적어 건너뛴다.
 //     continue-stops.json 의 횟수는 세지 않는다. 그 기록은 멈춘 worker 이어 보내기의 몫이다.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { isObject } from '../../core/json.ts'
-import { NAMES, orchDir } from '../paths.ts'
-import { failureText, github } from '../github/port.ts'
-import { launchHistory } from '../launch/launch-history.ts'
-import { readLaunch } from '../launch/launched.ts'
-import type { Launch } from '../launch/launched.ts'
-import { orcaJson } from '../orca.ts'
-import { reviewPrOfSpec } from '../review/review.ts'
-import { branchesOf } from '../spec/spec.ts'
-import { LIVE_DISPATCH } from './workers.ts'
-import { sendToWorker } from '../../worker/send-to-worker.ts'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { isObject } from "../../core/json.ts"
+import { NAMES, orchDir } from "../paths.ts"
+import { failureText, github } from "../github/port.ts"
+import { launchHistory } from "../launch/launch-history.ts"
+import { readLaunch } from "../launch/launched.ts"
+import type { Launch } from "../launch/launched.ts"
+import { orcaJson } from "../orca.ts"
+import { reviewPrOfSpec } from "../review/review.ts"
+import { branchesOf } from "../spec/spec.ts"
+import { LIVE_DISPATCH } from "./workers.ts"
+import { sendToWorker } from "../../worker/send-to-worker.ts"
 
 export type OpenPr = { number: number; title: string; url: string; branch: string }
 export type Target = { dispatch: string; run: string | null; spec: string; branch: string; pr: OpenPr | null }
 export type Continued =
-  | { kind: 'ok'; target: Target; dispatch: string; task: string; line: string; tries?: number }
-  | { kind: 'skip'; reason: string }
-  | { kind: 'fail'; reason: string; target?: Target }
+  | { kind: "ok"; target: Target; dispatch: string; task: string; line: string; tries?: number }
+  | { kind: "skip"; reason: string }
+  | { kind: "fail"; reason: string; target?: Target }
 
 // 보내기를 기다리는 한도. send-to-worker 는 새 터미널을 띄우므로 조회보다 오래 걸린다
 const SEND_MS = 180_000
@@ -68,7 +68,7 @@ type Json = Record<string, unknown>
 function readSpec(path: string | null | undefined): string | null {
   if (!path) return null
   try {
-    return readFileSync(path, 'utf8')
+    return readFileSync(path, "utf8")
   } catch {
     return null
   }
@@ -86,26 +86,26 @@ function launchOf(repo: string, dispatch: string): Launch | null {
 // 이어 맡길 곳(지시서, 브랜치). 알아내지 못하면 이유를 낸다
 export function specOf(repo: string, dispatch: string): { spec: string; text: string; branch: string; run: string | null } | string {
   const launch = launchOf(repo, dispatch)
-  if (!launch) return '띄우기 기록과 이력에 이 dispatch 가 없다'
-  if (launch.completion === 'none') return 'PR 없는 작업으로 띄운 dispatch 다'
-  if (!launch.spec) return '지시서 경로를 모른다'
+  if (!launch) return "띄우기 기록과 이력에 이 dispatch 가 없다"
+  if (launch.completion === "none") return "PR 없는 작업으로 띄운 dispatch 다"
+  if (!launch.spec) return "지시서 경로를 모른다"
   const text = readSpec(launch.spec)
   if (text === null) return `지시서를 읽지 못했다: ${launch.spec}`
-  if (reviewPrOfSpec(text) !== null) return '리뷰 worker 다. 리뷰 worker 는 PR 을 열지 않는다'
+  if (reviewPrOfSpec(text) !== null) return "리뷰 worker 다. 리뷰 worker 는 PR 을 열지 않는다"
   const branch = launch.branch || branchesOf(text)[0]
-  if (!branch) return '브랜치를 모른다'
+  if (!branch) return "브랜치를 모른다"
   return { spec: launch.spec, text, branch, run: launch.run ?? null }
 }
 
 // 브랜치의 열린 PR. 조회가 실패하면 error, 없으면 null
 export function openPrOf(repo: string, branch: string): { ok: true; pr: OpenPr | null } | { ok: false; error: string } {
-  const listed = github().pulls.list({ state: 'open', head: branch, fields: 'number,title,url,headRefName', limit: 5, order: 'head-first' }, { cwd: repo })
+  const listed = github().pulls.list({ state: "open", head: branch, fields: "number,title,url,headRefName", limit: 5, order: "head-first" }, { cwd: repo })
   if (!listed.ok) return { ok: false, error: failureText(listed.failure) }
   const got = { data: listed.value as Json[] }
-  if (!Array.isArray(got.data)) return { ok: false, error: 'gh pr list 의 출력이 목록이 아니다' }
-  const row = got.data.find((item) => item && typeof item.number === 'number' && item.headRefName === branch)
+  if (!Array.isArray(got.data)) return { ok: false, error: "gh pr list 의 출력이 목록이 아니다" }
+  const row = got.data.find((item) => item && typeof item.number === "number" && item.headRefName === branch)
   if (!row) return { ok: true, pr: null }
-  return { ok: true, pr: { number: row.number as number, title: String(row.title ?? ''), url: String(row.url ?? ''), branch } }
+  return { ok: true, pr: { number: row.number as number, title: String(row.title ?? ""), url: String(row.url ?? ""), branch } }
 }
 
 // worker 에게 되돌려 보내는 글. 지시서의 후속 지시 줄 뒤에 붙는다
@@ -113,26 +113,26 @@ export function continueNote(pr: number): string {
   return (
     `PR #${pr} 이 아직 열려 있다. 앞서 보낸 worker_done 은 취소한다. 머지될 때까지 이 worker 가 맡는다. ` +
     `CI 실패, 충돌, 리뷰 스레드를 직접 처리한다. 고쳐 push 한 뒤 머지 전 검사가 통과하면 orch worker report --ready ${pr} 로 알린다. ` +
-    'PR 이 MERGED 인 것을 확인한 뒤에만 worker_done 을 다시 보낸다.'
+    "PR 이 MERGED 인 것을 확인한 뒤에만 worker_done 을 다시 보낸다."
   )
 }
 
 // PR 을 열기 전에 worker_done 을 보낸 worker 에게 보내는 글. 할 일을 첫머리에 둔다
 export function earlyNote(): string {
   return (
-    '앞서 보낸 worker_done 은 취소한다. 아직 PR 이 없어 지시서의 완료 기준을 채우지 않았다. ' +
-    '이 턴에서 바로 지시서의 남은 할 일을 이어 한다. 계획이나 「이어 가겠다」 만 쓰고 턴을 끝내지 않는다. ' +
-    'PR 을 열고 머지될 때까지 맡으며, 지시서의 완료 기준을 채운 뒤에만 worker_done 을 보낸다. ' +
-    '판단이 필요하면 ask 로 묻고, 의도한 대기는 orca orchestration task-update --note 로 기록한다. 끝낼 수 없으면 worker_done --outcome failed 로 이유를 알린다.'
+    "앞서 보낸 worker_done 은 취소한다. 아직 PR 이 없어 지시서의 완료 기준을 채우지 않았다. " +
+    "이 턴에서 바로 지시서의 남은 할 일을 이어 한다. 계획이나 「이어 가겠다」 만 쓰고 턴을 끝내지 않는다. " +
+    "PR 을 열고 머지될 때까지 맡으며, 지시서의 완료 기준을 채운 뒤에만 worker_done 을 보낸다. " +
+    "판단이 필요하면 ask 로 묻고, 의도한 대기는 orca orchestration task-update --note 로 기록한다. 끝낼 수 없으면 worker_done --outcome failed 로 이유를 알린다."
   )
 }
 
 // 보고 없이 턴을 끝낸 worker 에게 보내는 글. 할 일을 첫머리에 둔다
 export function stoppedNote(pr: number | null): string {
-  const head = '앞 턴이 보고 없이 끝났다. 이 턴에서 바로 지시서의 남은 할 일을 이어 한다. 계획이나 「이어 가겠다」 만 쓰고 턴을 끝내지 않는다. '
+  const head = "앞 턴이 보고 없이 끝났다. 이 턴에서 바로 지시서의 남은 할 일을 이어 한다. 계획이나 「이어 가겠다」 만 쓰고 턴을 끝내지 않는다. "
   const tail =
     pr === null
-      ? '아직 PR 이 없다. 구현과 검증을 마쳐 PR 을 열고 지시서의 완료 조건을 채운 뒤 worker_done 을 보낸다.'
+      ? "아직 PR 이 없다. 구현과 검증을 마쳐 PR 을 열고 지시서의 완료 조건을 채운 뒤 worker_done 을 보낸다."
       : `PR #${pr} 이 열려 있다. 머지될 때까지 맡고, PR 이 MERGED 인 것을 확인한 뒤에만 worker_done 을 보낸다.`
   return `${head}${tail} 판단이 필요하면 ask 로 묻고, 의도한 대기는 orca orchestration task-update --note 로 기록한다.`
 }
@@ -148,11 +148,11 @@ function launchedSince(repo: string, spec: string, branch: string): number | nul
 
 // 브랜치에 since 뒤 MERGED PR 이 있는지. since 가 null 이면 머지된 PR 이 하나라도 있는지다. 조회가 실패하면 error
 function mergedPrOf(repo: string, branch: string, since: number | null): { ok: true; merged: boolean } | { ok: false; error: string } {
-  const listed = github().pulls.list({ state: 'merged', head: branch, fields: 'number,headRefName,mergedAt', limit: 5, order: 'head-first' }, { cwd: repo, prHistory: false })
+  const listed = github().pulls.list({ state: "merged", head: branch, fields: "number,headRefName,mergedAt", limit: 5, order: "head-first" }, { cwd: repo, prHistory: false })
   if (!listed.ok) return { ok: false, error: failureText(listed.failure) }
   const got = { data: listed.value as Json[] }
-  if (!Array.isArray(got.data)) return { ok: false, error: 'gh pr list 의 출력이 목록이 아니다' }
-  return { ok: true, merged: got.data.some((item) => item && typeof item.number === 'number' && item.headRefName === branch && (since === null || Date.parse(String(item.mergedAt ?? '')) >= since)) }
+  if (!Array.isArray(got.data)) return { ok: false, error: "gh pr list 의 출력이 목록이 아니다" }
+  return { ok: true, merged: got.data.some((item) => item && typeof item.number === "number" && item.headRefName === branch && (since === null || Date.parse(String(item.mergedAt ?? "")) >= since)) }
 }
 
 // 이어 맡길 대상인지 본다. 대상이 아니면 이유를 낸다. noPr 이면 아직 PR 을 열지 않은 브랜치도 대상이다(pr null)
@@ -166,7 +166,7 @@ export function continueTarget(
   excludeBranches: readonly string[] = [],
 ): { target: Target } | { skip: string } | { error: string } {
   const spec = specOf(repo, dispatch)
-  if (typeof spec === 'string') return { skip: spec }
+  if (typeof spec === "string") return { skip: spec }
   const open = openPrOf(repo, spec.branch)
   if (!open.ok) return { error: open.error }
   if (!open.pr && noPr) {
@@ -186,24 +186,24 @@ export function continueTarget(
 
 // dispatch 상태와, 턴을 끝내고 입력을 기다리는지(projection.stage.activity 가 done 이고 백그라운드 대기가 없다)
 function dispatchStatus(dispatch: string): { ok: true; status: string; turnEnded: boolean } | { ok: false; error: string } {
-  const shown = orcaJson<Json>(['orchestration', 'worker-show', '--dispatch', dispatch])
+  const shown = orcaJson<Json>(["orchestration", "worker-show", "--dispatch", dispatch])
   if (!shown.ok) return shown
   const info = shown.data?.dispatch
-  const status = info && typeof info === 'object' ? String((info as Json).status ?? '') : ''
+  const status = info && typeof info === "object" ? String((info as Json).status ?? "") : ""
   const projection = shown.data?.projection
   const stage = isObject(projection) && isObject(projection.stage) ? projection.stage : {}
-  return { ok: true, status, turnEnded: stage.activity === 'done' && !stage.backgroundWait }
+  return { ok: true, status, turnEnded: stage.activity === "done" && !stage.backgroundWait }
 }
 
 type Stops = Record<string, number>
-const stopsFile = (repo: string): string => join(orchDir(repo), NAMES.state, 'continue-stops.json')
-const stopKey = (target: Target): string => `${target.branch}#${target.pr ? `pr${target.pr.number}` : 'nopr'}`
+const stopsFile = (repo: string): string => join(orchDir(repo), NAMES.state, "continue-stops.json")
+const stopKey = (target: Target): string => `${target.branch}#${target.pr ? `pr${target.pr.number}` : "nopr"}`
 
 function readStops(repo: string): Stops {
   const file = stopsFile(repo)
   if (!existsSync(file)) return {}
   try {
-    const data: unknown = JSON.parse(readFileSync(file, 'utf8'))
+    const data: unknown = JSON.parse(readFileSync(file, "utf8"))
     return isObject(data) ? (data as Stops) : {}
   } catch {
     // 깨진 기록은 처음부터 센다
@@ -234,32 +234,32 @@ export async function continueWorker(
   const stopped = options.stopped === true
   const early = options.early === true && !stopped
   const found = continueTarget(repo, dispatch, options.knownPr ?? null, options.exclude ?? [], stopped || early, options.excludeBranches ?? [])
-  if ('skip' in found) return { kind: 'skip', reason: found.skip }
-  if ('error' in found) return { kind: 'fail', reason: `PR 상태를 읽지 못했다: ${found.error}` }
+  if ("skip" in found) return { kind: "skip", reason: found.skip }
+  if ("error" in found) return { kind: "fail", reason: `PR 상태를 읽지 못했다: ${found.error}` }
   const target = found.target
   const status = dispatchStatus(dispatch)
-  if (!status.ok) return { kind: 'fail', reason: `dispatch 상태를 읽지 못했다: ${status.error}`, target }
+  if (!status.ok) return { kind: "fail", reason: `dispatch 상태를 읽지 못했다: ${status.error}`, target }
   const live = LIVE_DISPATCH.has(status.status)
-  if (live && !(stopped && status.turnEnded)) return { kind: 'skip', reason: `${dispatch} 는 아직 살아 있다(${status.status}). 끝난 뒤에 다시 한다` }
+  if (live && !(stopped && status.turnEnded)) return { kind: "skip", reason: `${dispatch} 는 아직 살아 있다(${status.status}). 끝난 뒤에 다시 한다` }
   // 상한을 세는 길: 멈춘 채 살아 있는 dispatch 와 PR 없는 브랜치. 머지 전 worker_done 을 되돌리는 길은 루프의 exclude 가 막는다
   const counted = live || (stopped && target.pr === null)
   const key = stopKey(target)
   const before = counted ? (readStops(repo)[key] ?? 0) : 0
   if (counted && before >= STOP_LIMIT) {
-    return { kind: 'skip', reason: `${target.branch} 에 이미 ${before}번 이어 보냈다(상한 ${STOP_LIMIT}). 화면과 지시서를 코디네이터가 직접 본다` }
+    return { kind: "skip", reason: `${target.branch} 에 이미 ${before}번 이어 보냈다(상한 ${STOP_LIMIT}). 화면과 지시서를 코디네이터가 직접 본다` }
   }
   const run = options.run ?? target.run
   const note = counted ? stoppedNote(target.pr?.number ?? null) : target.pr ? continueNote(target.pr.number) : earlyNote()
   const args = live
-    ? ['--dispatch', dispatch, '--no-reply', '--body', note, ...(run ? ['--run', run] : [])]
-    : ['--dispatch', dispatch, '--spec', target.spec, '--note', note, '--origin', counted ? 'stopped' : 'returned', ...(run ? ['--run', run] : [])]
-  if (options.notMain !== undefined) args.push('--not-main', options.notMain)
+    ? ["--dispatch", dispatch, "--no-reply", "--body", note, ...(run ? ["--run", run] : [])]
+    : ["--dispatch", dispatch, "--spec", target.spec, "--note", note, "--origin", counted ? "stopped" : "returned", ...(run ? ["--run", run] : [])]
+  if (options.notMain !== undefined) args.push("--not-main", options.notMain)
   const sent = await sendToWorker(args, { timeoutMs: SEND_MS })
   const shown = `${sent.stdout}${sent.stderr}`.trim()
   const tries = counted && sent.code === 0 ? countStop(repo, key) : undefined
   const follow = FOLLOW_UP.exec(sent.stdout)
-  if (sent.code === 0 && follow) return { kind: 'ok', target, dispatch: follow[2], task: follow[3], line: follow[0], tries }
+  if (sent.code === 0 && follow) return { kind: "ok", target, dispatch: follow[2], task: follow[3], line: follow[0], tries }
   // delivered(새 Task 없이 전달)와 살아 있는 dispatch 에 보낸 SENT 도 코드 0 이다. 새 dispatch 는 없거나 모른다
-  if (sent.code === 0) return { kind: 'ok', target, dispatch, task: '', line: shown.split('\n').at(-1) ?? '', tries }
-  return { kind: 'fail', reason: `send-to-worker 가 종료 코드 ${sent.code} 로 끝났다: ${shown.split('\n').at(-1) ?? ''}`, target }
+  if (sent.code === 0) return { kind: "ok", target, dispatch, task: "", line: shown.split("\n").at(-1) ?? "", tries }
+  return { kind: "fail", reason: `send-to-worker 가 종료 코드 ${sent.code} 로 끝났다: ${shown.split("\n").at(-1) ?? ""}`, target }
 }

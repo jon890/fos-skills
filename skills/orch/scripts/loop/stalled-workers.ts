@@ -24,18 +24,18 @@
 // 종료 코드: 0 멈춘 것이 없다, 3 멈춘 worker 나 단계가 있다, 1 worker 목록이나 보드를 하나라도 읽지 못했다(멈춘 것이 있어도 1),
 //           2 사용법이나 설정 오류
 
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { ConfigError, loadConfig } from '../lib/config.ts'
-import { rawSection } from '../core/config-zone.ts'
-import { real } from '../lib/fs.ts'
-import { registeredRuns } from '../lib/coordinator/loop.ts'
-import { collectStages, collectWorkers, movementSettings, screenMarks, stageLine, workerLine } from '../lib/advance/movement.ts'
-import type { StageVerdict, WorkerVerdict } from '../lib/advance/movement.ts'
-import { short } from '../lib/output.ts'
-import { workerRows } from '../lib/worker/workers.ts'
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { ConfigError, loadConfig } from "../lib/config.ts"
+import { rawSection } from "../core/config-zone.ts"
+import { real } from "../lib/fs.ts"
+import { registeredRuns } from "../lib/coordinator/loop.ts"
+import { collectStages, collectWorkers, movementSettings, screenMarks, stageLine, workerLine } from "../lib/advance/movement.ts"
+import type { StageVerdict, WorkerVerdict } from "../lib/advance/movement.ts"
+import { short } from "../lib/output.ts"
+import { workerRows } from "../lib/worker/workers.ts"
 
-const USAGE = '사용법: stalled-workers.ts --repo DIR [--run ID]... [--idle-min N] [--json]'
+const USAGE = "사용법: stalled-workers.ts --repo DIR [--run ID]... [--idle-min N] [--json]"
 
 class Usage extends Error {}
 
@@ -43,22 +43,22 @@ function runsOf(repo: string, given: string[]): string[] {
   if (given.length > 0) return [...new Set(given)]
   const registered = registeredRuns(repo).map((entry) => entry.run)
   if (registered.length > 0) return registered
-  const run = rawSection(loadConfig(repo), 'finish').run
-  if (typeof run === 'string' && run) return [run]
-  throw new Usage('--run 이 필요하다. 루프에 등록된 Run 도 finish.run 도 없다')
+  const run = rawSection(loadConfig(repo), "finish").run
+  if (typeof run === "string" && run) return [run]
+  throw new Usage("--run 이 필요하다. 루프에 등록된 Run 도 finish.run 도 없다")
 }
 
 export function main(argv: string[]): number {
   const options = {
-    repo: { type: 'string' },
-    run: { type: 'string', multiple: true },
-    'idle-min': { type: 'string' },
-    json: { type: 'boolean', default: false },
-    help: { type: 'boolean', short: 'h' },
+    repo: { type: "string" },
+    run: { type: "string", multiple: true },
+    "idle-min": { type: "string" },
+    json: { type: "boolean", default: false },
+    help: { type: "boolean", short: "h" },
   } as const
   let values
   try {
-    ;({ values } = parseArgs({ args: expandArgs(argv, options, ['repo', 'run', 'idle-min']), options, allowPositionals: false }))
+    ;({ values } = parseArgs({ args: expandArgs(argv, options, ["repo", "run", "idle-min"]), options, allowPositionals: false }))
   } catch (e) {
     process.stderr.write(`${USAGE}\nstalled-workers: ${(e as Error).message}\n`)
     return 2
@@ -76,9 +76,9 @@ export function main(argv: string[]): number {
   let settings
   try {
     settings = movementSettings(repo)
-    if (values['idle-min'] !== undefined) {
-      const n = Number(values['idle-min'])
-      if (!values['idle-min'].trim() || !Number.isFinite(n) || n < 0) throw new Usage('--idle-min 은 0 이상의 수다')
+    if (values["idle-min"] !== undefined) {
+      const n = Number(values["idle-min"])
+      if (!values["idle-min"].trim() || !Number.isFinite(n) || n < 0) throw new Usage("--idle-min 은 0 이상의 수다")
       settings = { ...settings, idleMin: n }
     }
     runs = runsOf(repo, values.run ?? [])

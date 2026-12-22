@@ -3,12 +3,12 @@
 // ps 와 lsof 출력 해석, 대화 기록 폴더 크기, 워크트리가 사라진 Claude 기록 찾기를 둔다.
 // 어느 기록 폴더를 볼지는 부르는 쪽이 정한다. 맥 전용 경로는 survey_sessions.ts 가 갖는다.
 
-import { lstatSync, readdirSync } from 'node:fs'
-import { readFirstLines } from '../io.ts'
-import { pyHead, pySplitLines, pyStrCompare } from '../kit/py.ts'
-import { basename, exists, expanduser, isDir, isSymlink, loadJson, mtimeSeconds, osJoin, parsePyFloat, parsePyInt, pyFixed, pyResolve, pyRound, pyTime, splitWhitespace, walk } from '../pylike.ts'
+import { lstatSync, readdirSync } from "node:fs"
+import { readFirstLines } from "../io.ts"
+import { pyHead, pySplitLines, pyStrCompare } from "../kit/py.ts"
+import { basename, exists, expanduser, isDir, isSymlink, loadJson, mtimeSeconds, osJoin, parsePyFloat, parsePyInt, pyFixed, pyResolve, pyRound, pyTime, splitWhitespace, walk } from "../pylike.ts"
 
-const AGENT_NAMES = ['claude', 'codex']
+const AGENT_NAMES = ["claude", "codex"]
 const HELPER_PREFIX_LEN = 150
 export const HELPER_MIN_COUNT = 10
 const CWD_SCAN_LINES = 50
@@ -21,14 +21,14 @@ export type PsRow = { pid: number; ppid: number; hours: number; tty: string; rss
 export function parseEtime(text: string): number {
   let rest = text.trim()
   let days = 0
-  if (rest.includes('-')) {
-    const at = rest.indexOf('-')
+  if (rest.includes("-")) {
+    const at = rest.indexOf("-")
     days = parsePyInt(rest.slice(0, at))
     rest = rest.slice(at + 1)
   }
-  const parts = rest.split(':').map(parsePyInt)
+  const parts = rest.split(":").map(parsePyInt)
   while (parts.length < 3) parts.unshift(0)
-  if (parts.length !== 3) throw new Error('too many values to unpack')
+  if (parts.length !== 3) throw new Error("too many values to unpack")
   const [hours, minutes, seconds] = parts
   return days * 24 + hours + minutes / 60 + seconds / 3600
 }
@@ -91,8 +91,8 @@ export function parseLsofCwd(output: string): Map<number, string> {
   const result = new Map<number, string>()
   let pid: number | null = null
   for (const line of pySplitLines(output)) {
-    if (line.startsWith('p')) pid = parsePyInt(line.slice(1))
-    else if (line.startsWith('n') && pid !== null) result.set(pid, line.slice(1))
+    if (line.startsWith("p")) pid = parsePyInt(line.slice(1))
+    else if (line.startsWith("n") && pid !== null) result.set(pid, line.slice(1))
   }
   return result
 }
@@ -119,18 +119,18 @@ export function dirSizes(base: string, ageDays: number): [number, number] {
 
 // `*` 가 폴더 이름 하나를 뜻하는 경로 패턴의 glob.glob. 점으로 시작하는 이름은 `*` 에 들지 않고 결과는 이름순이다
 function globStar(pattern: string): string[] {
-  let found = [pattern.startsWith('/') ? '/' : '']
-  for (const part of pattern.split('/').filter((p) => p !== '')) {
+  let found = [pattern.startsWith("/") ? "/" : ""]
+  for (const part of pattern.split("/").filter((p) => p !== "")) {
     const next: string[] = []
     for (const base of found) {
-      if (part.includes('*')) {
+      if (part.includes("*")) {
         let names: string[]
         try {
-          names = readdirSync(base || '.')
+          names = readdirSync(base || ".")
         } catch {
           continue
         }
-        for (const name of names) if (!name.startsWith('.')) next.push(osJoin(base, name))
+        for (const name of names) if (!name.startsWith(".")) next.push(osJoin(base, name))
       } else next.push(osJoin(base, part))
     }
     found = next
@@ -142,7 +142,7 @@ export function expandLogDirs(patterns: string[]): string[] {
   const out: string[] = []
   for (const pattern of patterns) {
     const expanded = expanduser(pattern)
-    if (expanded.includes('*')) out.push(...globStar(expanded))
+    if (expanded.includes("*")) out.push(...globStar(expanded))
     else if (isDir(expanded)) out.push(expanded)
   }
   return out
@@ -164,7 +164,7 @@ export function groupByRealpath(dirs: string[]): { dir: string; links: string[] 
 
 // Claude 대화 기록 폴더. CLAUDE_CONFIG_DIR 이 있으면 그 아래 projects 다
 export function claudeProjectsDir(environ: Record<string, string | undefined> = process.env): string {
-  return osJoin(expanduser(environ.CLAUDE_CONFIG_DIR || '~/.claude'), 'projects')
+  return osJoin(expanduser(environ.CLAUDE_CONFIG_DIR || "~/.claude"), "projects")
 }
 
 // 폴더의 `.jsonl` 을 이름순으로 열어 앞 maxLines 줄에서 처음 나온 `cwd` 값을 돌려준다. 못 읽으면 null
@@ -172,7 +172,7 @@ export function readCwd(folder: string, maxLines = CWD_SCAN_LINES): string | nul
   let names: string[]
   try {
     names = readdirSync(folder)
-      .filter((n) => n.endsWith('.jsonl'))
+      .filter((n) => n.endsWith(".jsonl"))
       .sort(pyStrCompare)
   } catch {
     return null
@@ -191,8 +191,8 @@ export function readCwd(folder: string, maxLines = CWD_SCAN_LINES): string | nul
       } catch {
         continue
       }
-      const cwd = obj !== null && typeof obj === 'object' && !Array.isArray(obj) ? (obj as Record<string, unknown>).cwd : undefined
-      if (typeof cwd === 'string' && cwd) return cwd
+      const cwd = obj !== null && typeof obj === "object" && !Array.isArray(obj) ? (obj as Record<string, unknown>).cwd : undefined
+      if (typeof cwd === "string" && cwd) return cwd
     }
   }
   return null
@@ -252,9 +252,9 @@ export function orphanBuckets(orphans: { newest_mtime: number; size_bytes: numbe
 }
 
 export function human(num: number): string {
-  for (const unit of ['B', 'KB', 'MB', 'GB']) {
-    if (num < 1024 || unit === 'GB') return `${pyFixed(num, 1)}${unit}`
+  for (const unit of ["B", "KB", "MB", "GB"]) {
+    if (num < 1024 || unit === "GB") return `${pyFixed(num, 1)}${unit}`
     num /= 1024
   }
-  return ''
+  return ""
 }

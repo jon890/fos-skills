@@ -8,12 +8,12 @@
 // 머지가 확인된 시각은 <orch 루트>/state/merged-at/<PR 번호> 에 같은 꼴로 한 번만 남긴다. finish-pr.ts 가 머지를 확인한 직후 만들고, 이미 있으면 다시 쓰지 않는다.
 // 세션 마무리의 오늘 끝낸 일이 이 시각으로 고른다. 확인 전 로그의 수정 시각은 쓰지 않는다. 오래된 파일은 cleanup/steps/state.ts 가 수정 시각으로 휴지통에 옮긴다.
 
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { ensure, pathOf } from '../paths.ts'
+import { existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { ensure, pathOf } from "../paths.ts"
 
-const DIR = 'finish-started'
-const MERGED_DIR = 'merged-at'
+const DIR = "finish-started"
+const MERGED_DIR = "merged-at"
 
 function valid(pr: string | number): boolean {
   return /^\d+$/.test(String(pr))
@@ -22,24 +22,24 @@ function valid(pr: string | number): boolean {
 // 실패하면 던진다
 export function markFinishStarted(repo: string, pr: string | number): void {
   if (!valid(pr)) throw new Error(`PR 번호가 아니다: ${pr}`)
-  const dir = join(ensure('state', repo), DIR)
+  const dir = join(ensure("state", repo), DIR)
   mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, String(pr)), `${new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')}\n`)
+  writeFileSync(join(dir, String(pr)), `${new Date().toISOString().replace(/\.\d{3}Z$/, "Z")}\n`)
 }
 
 export function finishStarted(repo: string, pr: string | number): boolean {
-  return valid(pr) && existsSync(join(pathOf('state', repo), DIR, String(pr)))
+  return valid(pr) && existsSync(join(pathOf("state", repo), DIR, String(pr)))
 }
 
 // 머지가 확인된 시각을 한 번만 남긴다. 이미 있으면 다시 쓰지 않는다. 실패하면 던진다
 export function markMergedAt(repo: string, pr: string | number, at = new Date()): void {
   if (!valid(pr)) throw new Error(`PR 번호가 아니다: ${pr}`)
-  const dir = join(ensure('state', repo), MERGED_DIR)
+  const dir = join(ensure("state", repo), MERGED_DIR)
   mkdirSync(dir, { recursive: true })
   try {
-    writeFileSync(join(dir, String(pr)), `${at.toISOString().replace(/\.\d{3}Z$/, 'Z')}\n`, { flag: 'wx' })
+    writeFileSync(join(dir, String(pr)), `${at.toISOString().replace(/\.\d{3}Z$/, "Z")}\n`, { flag: "wx" })
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return
     throw error
   }
 }

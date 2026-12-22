@@ -2,11 +2,11 @@
 // 출력은 자식 프로세스와 같은 fd 에 쓰므로 순서가 바뀌지 않게 동기로 쓴다.
 // 출력(write)과 자식 실행(spawn)은 withSeams 로 바꿔 끼울 수 있다. 테스트가 명령의 main 을 프로세스 없이 부를 때 쓴다.
 
-import { spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from 'node:child_process'
-import { accessSync, closeSync, constants as fsConstants, openSync, readFileSync, readSync, realpathSync, statSync, writeSync } from 'node:fs'
-import { constants } from 'node:os'
-import { fileURLToPath } from 'node:url'
-import { normalizeNewlines } from './kit/py.ts'
+import { spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from "node:child_process"
+import { accessSync, closeSync, constants as fsConstants, openSync, readFileSync, readSync, realpathSync, statSync, writeSync } from "node:fs"
+import { constants } from "node:os"
+import { fileURLToPath } from "node:url"
+import { normalizeNewlines } from "./kit/py.ts"
 
 // 자식 실행 함수. spawnSync 와 인자, 결과의 꼴이 같다
 export type Spawn = (command: string, args: string[], options: SpawnSyncOptions) => SpawnSyncReturns<Buffer | string>
@@ -42,7 +42,7 @@ function writeFd(fd: 1 | 2, text: string): void {
       buf = buf.subarray(writeSync(fd, buf))
     } catch (error) {
       // 파이프가 가득 찼다. 비워질 때까지 다시 쓴다
-      if ((error as NodeJS.ErrnoException).code !== 'EAGAIN') throw error
+      if ((error as NodeJS.ErrnoException).code !== "EAGAIN") throw error
     }
   }
 }
@@ -61,16 +61,16 @@ export function isMain(url: string, flag: boolean | undefined): boolean {
 
 // Path.read_text(encoding="utf-8", errors="replace"). 줄바꿈을 \n 으로 바꾸고 잘못된 바이트는 U+FFFD 로 바꾼다. BOM 은 지우지 않는다
 export function readTextReplace(path: string): string {
-  return normalizeNewlines(new TextDecoder('utf-8', { ignoreBOM: true }).decode(readFileSync(path)))
+  return normalizeNewlines(new TextDecoder("utf-8", { ignoreBOM: true }).decode(readFileSync(path)))
 }
 
 // 같은 UTF-8 대체 규칙으로 파일을 조금씩 읽는다. 줄 끝은 빼고, 마지막 개행 없는 줄도 낸다.
 // 청크 사이 UTF-8 문자와 CRLF 를 이어 처리한다. 중간에 반복을 끝내도 파일을 닫는다.
 export function* iterTextLinesReplace(path: string, chunkSize = 64 * 1024): Generator<string> {
-  if (!Number.isSafeInteger(chunkSize) || chunkSize <= 0) throw new RangeError('chunkSize must be a positive integer')
+  if (!Number.isSafeInteger(chunkSize) || chunkSize <= 0) throw new RangeError("chunkSize must be a positive integer")
   const buffer = Buffer.alloc(chunkSize)
-  const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
-  const fd = openSync(path, 'r')
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: true })
+  const fd = openSync(path, "r")
   const fragments: string[] = []
   let afterCR = false
   try {
@@ -78,12 +78,12 @@ export function* iterTextLinesReplace(path: string, chunkSize = 64 * 1024): Gene
       const size = readSync(fd, buffer, 0, buffer.length, null)
       let text = decoder.decode(buffer.subarray(0, size), { stream: size !== 0 })
       if (text) {
-        if (afterCR && text.startsWith('\n')) text = text.slice(1)
-        afterCR = text.endsWith('\r')
+        if (afterCR && text.startsWith("\n")) text = text.slice(1)
+        afterCR = text.endsWith("\r")
         let start = 0
         for (const match of text.matchAll(/\r\n|\r|\n/g)) {
           fragments.push(text.slice(start, match.index))
-          const line = fragments.join('')
+          const line = fragments.join("")
           fragments.length = 0
           yield line
           start = match.index + match[0].length
@@ -92,7 +92,7 @@ export function* iterTextLinesReplace(path: string, chunkSize = 64 * 1024): Gene
       }
       if (size === 0) break
     }
-    if (fragments.length) yield fragments.join('')
+    if (fragments.length) yield fragments.join("")
   } finally {
     closeSync(fd)
   }
@@ -100,7 +100,7 @@ export function* iterTextLinesReplace(path: string, chunkSize = 64 * 1024): Gene
 
 // bytes.decode("utf-8", errors="replace")
 export function decodeReplace(bytes: Uint8Array): string {
-  return new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes)
+  return new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes)
 }
 
 // Popen.returncode. 신호로 끝나면 신호 번호의 음수다
@@ -114,23 +114,23 @@ export type Captured = { code: number; stdout: string; stderr: string; missing: 
 // subprocess.run(capture_output=True, text=True). 줄바꿈을 \n 으로 바꿔 읽는다. 실행 파일이 없으면 missing 이다.
 // 출력이 UTF-8 이 아니면 옛 명령처럼 던진다
 export function capture(argv: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): Captured {
-  const done = spawn(argv[0], argv.slice(1), { cwd: opts.cwd, env: opts.env, stdio: ['inherit', 'pipe', 'pipe'], maxBuffer: 1 << 30 })
+  const done = spawn(argv[0], argv.slice(1), { cwd: opts.cwd, env: opts.env, stdio: ["inherit", "pipe", "pipe"], maxBuffer: 1 << 30 })
   if (done.error) {
-    if ((done.error as NodeJS.ErrnoException).code === 'ENOENT') return { code: 127, stdout: '', stderr: '', missing: true }
+    if ((done.error as NodeJS.ErrnoException).code === "ENOENT") return { code: 127, stdout: "", stderr: "", missing: true }
     throw done.error
   }
-  const strict = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+  const strict = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
   return { code: returncode(done), stdout: normalizeNewlines(strict.decode(done.stdout)), stderr: normalizeNewlines(strict.decode(done.stderr)), missing: false }
 }
 
-const DEFAULT_PATH = '/usr/bin:/bin'
+const DEFAULT_PATH = "/usr/bin:/bin"
 
 // shutil.which. PATH 가 비어 있으면 못 찾고, 없으면 기본 경로를 쓴다
 export function which(name: string): string | null {
   const path = process.env.PATH ?? DEFAULT_PATH
   if (!path) return null
-  for (const dir of path.split(':')) {
-    const candidate = `${dir || '.'}/${name}`
+  for (const dir of path.split(":")) {
+    const candidate = `${dir || "."}/${name}`
     try {
       if (!statSync(candidate).isDirectory()) {
         accessSync(candidate, fsConstants.X_OK)
@@ -146,10 +146,10 @@ export function which(name: string): string | null {
 // 폭을 코드 포인트 수로 센 str.ljust, rjust
 export function ljust(text: string, width: number): string {
   const n = [...text].length
-  return n >= width ? text : text + ' '.repeat(width - n)
+  return n >= width ? text : text + " ".repeat(width - n)
 }
 
 export function rjust(text: string, width: number): string {
   const n = [...text].length
-  return n >= width ? text : ' '.repeat(width - n) + text
+  return n >= width ? text : " ".repeat(width - n) + text
 }

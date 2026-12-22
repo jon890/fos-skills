@@ -1,24 +1,24 @@
 // bin/github.ts 가 창의 표시용 gh 조회를 orch 와 같은 캐시로 돌리는지 main 을 불러 본다. 프로세스를 띄우지 않는다.
 // gh 와 git 은 proc.ts 의 withRun 으로 넣은 가짜가 답하고, 캐시는 실제 gh()(lib/github/gh-call.ts)가 임시 폴더에 쓴다.
 // 여러 프로세스가 동시에 같은 조회를 시작할 때 한 번만 실행하는 잠금은 gh-budget.spec.ts 의 「동시에 시작한 두 프로세스」 가 본다
-import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { test, type TestContext } from 'node:test'
-import { gh } from '../../../skills/orch/scripts/lib/github/gh.ts'
-import { withRun, type RunResult } from '../../../skills/orch/scripts/lib/proc.ts'
-import { main, PR_ARGS } from '../bin/github.ts'
-import { withEnv } from './tool-io.ts'
+import assert from "node:assert/strict"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { test, type TestContext } from "node:test"
+import { gh } from "../../../skills/orch/scripts/lib/github/gh.ts"
+import { withRun, type RunResult } from "../../../skills/orch/scripts/lib/proc.ts"
+import { main, PR_ARGS } from "../bin/github.ts"
+import { withEnv } from "./tool-io.ts"
 
 type Rule = { code?: number; stdout?: string; stderr?: string }
 const PR_LIST = { stdout: '[{"number":7,"title":"same"}]' }
-const REPO_URL = { stdout: 'https://example.invalid/o/r\n' }
+const REPO_URL = { stdout: "https://example.invalid/o/r\n" }
 
 // gh 가 읽는 환경 변수. 이 맥의 값이 새지 않게 부르는 동안 모두 정한다
 const GH_ENV = {
-  GH: 'gh',
-  ORCH_GH_CACHE: '1',
+  GH: "gh",
+  ORCH_GH_CACHE: "1",
   ORCH_GH_CACHE_TTL_SECONDS: undefined,
   GH_HOST: undefined,
   GH_REPO: undefined,
@@ -31,23 +31,23 @@ const GH_ENV = {
 }
 
 function fixture(t: TestContext) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'board-gh-')))
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "board-gh-")))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   // 주 checkout 의 .git 폴더. 가짜 git 이 이 폴더를 공통 git 폴더로 답해 워크트리도 같은 주 checkout 을 가리킨다
-  mkdirSync(join(dir, '.git'))
+  mkdirSync(join(dir, ".git"))
   const calls: string[][] = []
-  let rule: (argv: string[]) => Rule = (argv) => (argv[1] === 'pr' ? PR_LIST : REPO_URL)
+  let rule: (argv: string[]) => Rule = (argv) => (argv[1] === "pr" ? PR_LIST : REPO_URL)
   const runner = (argv: string[]): RunResult => {
-    const answer = (r: Rule): RunResult => ({ code: r.code ?? 0, stdout: r.stdout ?? '', stderr: r.stderr ?? '', timedOut: false })
-    if (argv[0] === 'gh') {
+    const answer = (r: Rule): RunResult => ({ code: r.code ?? 0, stdout: r.stdout ?? "", stderr: r.stderr ?? "", timedOut: false })
+    if (argv[0] === "gh") {
       calls.push(argv)
       return answer(rule(argv))
     }
-    if (argv[0] !== 'git') return answer({ code: 1, stderr: `가짜가 모르는 명령: ${argv[0]}` })
-    const sub = argv.slice(3).join(' ')
-    if (sub === 'rev-parse --path-format=absolute --git-common-dir') return answer({ stdout: `${join(dir, '.git')}\n` })
-    if (sub === 'remote get-url origin') return answer({ stdout: 'https://example.invalid/o/r.git\n' })
-    return answer({ code: 128, stderr: 'fatal: 가짜 git' })
+    if (argv[0] !== "git") return answer({ code: 1, stderr: `가짜가 모르는 명령: ${argv[0]}` })
+    const sub = argv.slice(3).join(" ")
+    if (sub === "rev-parse --path-format=absolute --git-common-dir") return answer({ stdout: `${join(dir, ".git")}\n` })
+    if (sub === "remote get-url origin") return answer({ stdout: "https://example.invalid/o/r.git\n" })
+    return answer({ code: 128, stderr: "fatal: 가짜 git" })
   }
   const worktree = (name: string) => {
     const wt = join(dir, name)
@@ -55,12 +55,12 @@ function fixture(t: TestContext) {
     return wt
   }
   const run = (query: string, extra: Record<string, string | undefined> = {}, cwd = dir) => {
-    let stdout = '',
-      stderr = ''
-    const env = { ...GH_ENV, ORCH_DIR: join(dir, '.orch'), ...extra }
+    let stdout = "",
+      stderr = ""
+    const env = { ...GH_ENV, ORCH_DIR: join(dir, ".orch"), ...extra }
     const code = withEnv(env, () =>
       withRun(runner, () =>
-        main(query === '' ? [] : [query], {
+        main(query === "" ? [] : [query], {
           cwd,
           env: process.env,
           gh,
@@ -86,23 +86,23 @@ function fixture(t: TestContext) {
   }
 }
 
-test('같은 저장소의 세션과 워크트리가 orch 캐시를 나누고, 일반 orch 조회도 같은 결과를 읽는다', (t) => {
+test("같은 저장소의 세션과 워크트리가 orch 캐시를 나누고, 일반 orch 조회도 같은 결과를 읽는다", (t) => {
   const f = fixture(t)
-  const wt = f.worktree('worktree')
-  const [one, two, three] = [f.run('prs'), f.run('prs'), f.run('prs', {}, wt)]
+  const wt = f.worktree("worktree")
+  const [one, two, three] = [f.run("prs"), f.run("prs"), f.run("prs", {}, wt)]
   assert.equal(one.code, 0, one.stderr)
   assert.deepEqual(one, two)
   assert.deepEqual(two, three)
   assert.equal(f.calls.length, 1)
-  const ordinary = withEnv({ ...GH_ENV, ORCH_DIR: join(f.dir, '.orch') }, () =>
+  const ordinary = withEnv({ ...GH_ENV, ORCH_DIR: join(f.dir, ".orch") }, () =>
     withRun(
       (argv) => {
-        if (argv[0] === 'gh') f.calls.push(argv)
-        return argv[0] === 'git' && argv.slice(3).join(' ') === 'remote get-url origin'
-          ? { code: 0, stdout: 'https://example.invalid/o/r.git\n', stderr: '', timedOut: false }
-          : argv[0] === 'git'
-            ? { code: 0, stdout: `${join(f.dir, '.git')}\n`, stderr: '', timedOut: false }
-            : { code: 0, stdout: '[]', stderr: '', timedOut: false }
+        if (argv[0] === "gh") f.calls.push(argv)
+        return argv[0] === "git" && argv.slice(3).join(" ") === "remote get-url origin"
+          ? { code: 0, stdout: "https://example.invalid/o/r.git\n", stderr: "", timedOut: false }
+          : argv[0] === "git"
+            ? { code: 0, stdout: `${join(f.dir, ".git")}\n`, stderr: "", timedOut: false }
+            : { code: 0, stdout: "[]", stderr: "", timedOut: false }
       },
       () => gh(PR_ARGS, { cwd: f.dir }),
     ),
@@ -110,79 +110,79 @@ test('같은 저장소의 세션과 워크트리가 orch 캐시를 나누고, �
   assert.equal(ordinary.code, 0, ordinary.stderr)
   assert.equal(ordinary.stdout, one.stdout)
   assert.equal(f.calls.length, 1)
-  const cache = join(f.dir, '.orch/state/gh/cache')
-  const entry = JSON.parse(readFileSync(join(cache, readdirSync(cache)[0]), 'utf8'))
-  assert.ok(entry.expires - Date.now() > 290_000, '5분 응답을 공유한다')
+  const cache = join(f.dir, ".orch/state/gh/cache")
+  const entry = JSON.parse(readFileSync(join(cache, readdirSync(cache)[0]), "utf8"))
+  assert.ok(entry.expires - Date.now() > 290_000, "5분 응답을 공유한다")
 })
 
-test('TTL 만료, 다른 호스트와 인증 설정은 캐시 적중으로 잘못 가리지 않는다', (t) => {
+test("TTL 만료, 다른 호스트와 인증 설정은 캐시 적중으로 잘못 가리지 않는다", (t) => {
   const f = fixture(t)
-  f.run('prs')
-  f.run('prs', { GH_HOST: 'other.invalid' })
-  f.run('prs', { GH_CONFIG_DIR: join(f.dir, 'other-config') })
+  f.run("prs")
+  f.run("prs", { GH_HOST: "other.invalid" })
+  f.run("prs", { GH_CONFIG_DIR: join(f.dir, "other-config") })
   assert.equal(f.calls.length, 3)
-  const cache = join(f.dir, '.orch/state/gh/cache')
+  const cache = join(f.dir, ".orch/state/gh/cache")
   for (const file of readdirSync(cache)) {
     const target = join(cache, file)
-    const entry = JSON.parse(readFileSync(target, 'utf8'))
+    const entry = JSON.parse(readFileSync(target, "utf8"))
     writeFileSync(target, JSON.stringify({ ...entry, expires: 0 }))
   }
-  f.run('prs')
+  f.run("prs")
   assert.equal(f.calls.length, 4)
 })
 
-test('실패 응답과 명시적으로 끈 캐시는 매번 실행하고, URL 은 같은 캐시로 공유한다', (t) => {
+test("실패 응답과 명시적으로 끈 캐시는 매번 실행하고, URL 은 같은 캐시로 공유한다", (t) => {
   const f = fixture(t)
-  const [a, b] = [f.run('url'), f.run('url')]
+  const [a, b] = [f.run("url"), f.run("url")]
   assert.equal(a.code, 0)
   assert.equal(a.stdout, b.stdout)
   assert.equal(f.calls.length, 1)
-  f.setRule(() => ({ code: 1, stderr: 'offline\n' }))
-  const failed = f.run('prs')
-  assert.deepEqual([failed.code, failed.stdout, failed.stderr], [1, '', 'offline\n'])
-  assert.equal(f.run('prs').code, 1)
+  f.setRule(() => ({ code: 1, stderr: "offline\n" }))
+  const failed = f.run("prs")
+  assert.deepEqual([failed.code, failed.stdout, failed.stderr], [1, "", "offline\n"])
+  assert.equal(f.run("prs").code, 1)
   assert.equal(f.calls.length, 3)
-  f.setRule(() => ({ stdout: '[]' }))
-  f.run('prs', { ORCH_GH_CACHE: '0' })
-  f.run('prs', { ORCH_GH_CACHE: '0' })
+  f.setRule(() => ({ stdout: "[]" }))
+  f.run("prs", { ORCH_GH_CACHE: "0" })
+  f.run("prs", { ORCH_GH_CACHE: "0" })
   assert.equal(f.calls.length, 5)
 })
 
-test('쓰기 명령과 잘못된 인자를 받으면 gh 를 실행하지 않는다', (t) => {
+test("쓰기 명령과 잘못된 인자를 받으면 gh 를 실행하지 않는다", (t) => {
   const f = fixture(t)
-  for (const query of ['merge', 'constructor', 'toString', '']) {
+  for (const query of ["merge", "constructor", "toString", ""]) {
     const done = f.run(query)
-    assert.deepEqual([done.code, done.stderr], [2, '사용법: github.ts prs|url\n'], query)
+    assert.deepEqual([done.code, done.stderr], [2, "사용법: github.ts prs|url\n"], query)
   }
   assert.equal(f.calls.length, 0)
 })
 
-test('orch 없는 저장소는 외부 사용자 캐시를 세션과 워크트리가 공유하고 .orch 를 만들지 않는다', (t) => {
+test("orch 없는 저장소는 외부 사용자 캐시를 세션과 워크트리가 공유하고 .orch 를 만들지 않는다", (t) => {
   const f = fixture(t)
-  const cache = mkdtempSync(join(tmpdir(), 'board-user-cache-'))
+  const cache = mkdtempSync(join(tmpdir(), "board-user-cache-"))
   t.after(() => rmSync(cache, { recursive: true, force: true }))
-  const wt = f.worktree('worktree')
+  const wt = f.worktree("worktree")
   const env = { ORCH_DIR: undefined, XDG_CACHE_HOME: cache }
-  const [one, two, three] = [f.run('prs', env), f.run('prs', env), f.run('prs', env, wt)]
+  const [one, two, three] = [f.run("prs", env), f.run("prs", env), f.run("prs", env, wt)]
   assert.equal(one.code, 0, one.stderr)
   assert.deepEqual(one, two)
   assert.deepEqual(two, three)
   assert.equal(f.calls.length, 1)
-  assert.equal(existsSync(join(f.dir, '.orch')), false)
-  assert.equal(existsSync(join(wt, '.orch')), false)
-  const folders = readdirSync(join(cache, 'fos-skills', 'work-board'))
+  assert.equal(existsSync(join(f.dir, ".orch")), false)
+  assert.equal(existsSync(join(wt, ".orch")), false)
+  const folders = readdirSync(join(cache, "fos-skills", "work-board"))
   assert.equal(folders.length, 1)
   assert.match(folders[0], /^[a-f0-9]{64}$/)
-  assert.ok(existsSync(join(cache, 'fos-skills', 'work-board', folders[0], 'state', 'gh', 'cache')))
+  assert.ok(existsSync(join(cache, "fos-skills", "work-board", folders[0], "state", "gh", "cache")))
 })
 
-test('기존 .orch 가 있으면 ORCH_DIR 없이도 기존 orch 캐시 경로를 쓴다', (t) => {
+test("기존 .orch 가 있으면 ORCH_DIR 없이도 기존 orch 캐시 경로를 쓴다", (t) => {
   const f = fixture(t)
-  mkdirSync(join(f.dir, '.orch'))
-  const first = f.run('prs', { ORCH_DIR: undefined })
-  const second = f.run('prs', { ORCH_DIR: undefined })
+  mkdirSync(join(f.dir, ".orch"))
+  const first = f.run("prs", { ORCH_DIR: undefined })
+  const second = f.run("prs", { ORCH_DIR: undefined })
   assert.equal(first.code, 0, first.stderr)
   assert.deepEqual(first, second)
   assert.equal(f.calls.length, 1)
-  assert.ok(existsSync(join(f.dir, '.orch', 'state', 'gh', 'cache')))
+  assert.ok(existsSync(join(f.dir, ".orch", "state", "gh", "cache")))
 })

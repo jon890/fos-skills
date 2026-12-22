@@ -20,7 +20,7 @@
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
 // hooks.json 은 이 파일을 PATH 의 `node` 로 부른다. node 를 찾지 못하면 Claude Code 는 오류를 보이고 막지 않는다.
 
-import { commandWords, directRun, hookCommand, mask, pieces, stripHeredocs } from './shell-text.ts'
+import { commandWords, directRun, hookCommand, mask, pieces, stripHeredocs } from "./shell-text.ts"
 
 const WORKER_START = /\borchestration\s+worker-start\b/
 const SPEC_FLAG = /--spec(?:\s+|=)/g
@@ -29,8 +29,8 @@ const SPEC_VALUE = /'([^']*)'|"((?:\\[^\n]|[^"\\])*)"|([^\s'"]+)/y
 const SPEC_LINE = /^지시서 \/\S.*?\.md 를 끝까지 읽고 수행한다\..*못 읽으면 escalation 으로 알린다\.$/s
 
 const REASON =
-  'orch: `worker-start --spec` 에는 `spec-line` 이 만든 한 줄만 준다. ' +
-  '본문을 직접 넣으면 잘리거나 `허락:` 줄이 빠진다. ' +
+  "orch: `worker-start --spec` 에는 `spec-line` 이 만든 한 줄만 준다. " +
+  "본문을 직접 넣으면 잘리거나 `허락:` 줄이 빠진다. " +
   '`orch worker launch` 로 띄우거나, `--spec "$(orch spec line "$SPEC" --require-permission)"` 로 넘긴다.'
 
 type SpecValue = { single?: string; double?: string; bare?: string }
@@ -58,18 +58,18 @@ function rawRetry(command: string): boolean {
   return pieces(masked).some(({ start, end }) => {
     if (!masked.slice(start, end).trim()) return false
     const words = commandWords(text.slice(start, end))
-    const executable = words[0] ?? ''
+    const executable = words[0] ?? ""
     const orca = /(?:^|\/)orca(?:-dev|-ide)?$/.test(executable) || /^\$\{?ORCA(?:_CLI_COMMAND)?\}?$/.test(executable)
     const args = words.slice(1)
-    while (args[0]?.startsWith('-')) args.shift()
-    return orca && args[0] === 'orchestration' && args[1] === 'worker-start' && args.slice(2).some((word) => word === '--task' || word.startsWith('--task='))
+    while (args[0]?.startsWith("-")) args.shift()
+    return orca && args[0] === "orchestration" && args[1] === "worker-start" && args.slice(2).some((word) => word === "--task" || word.startsWith("--task="))
   })
 }
 
 function rawSpec(command: string): boolean {
   for (const { single, double, bare } of specValues(command)) {
-    const value = single ?? double ?? bare ?? ''
-    if (single === undefined && value.includes('$')) continue
+    const value = single ?? double ?? bare ?? ""
+    if (single === undefined && value.includes("$")) continue
     if (!SPEC_LINE.test(value.trim())) return true
   }
   return false
@@ -80,13 +80,13 @@ export function main(readInput?: () => string): number {
   const command = hookCommand(readInput?.())
   if (command !== null && (rawSpec(command) || rawRetry(command))) {
     const decision = {
-      hookEventName: 'PreToolUse',
-      permissionDecision: 'deny',
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
       permissionDecisionReason: rawRetry(command)
-        ? 'orch: 다시 띄우기는 선택 검사와 이력 기록을 거치는 `orch worker launch --spec FILE --repo DIR --task ID [--retry-of ID] -- ...` 를 쓴다. failed·blocked Task 만 --retry-of 를 주고 ready Task 는 생략한다.'
+        ? "orch: 다시 띄우기는 선택 검사와 이력 기록을 거치는 `orch worker launch --spec FILE --repo DIR --task ID [--retry-of ID] -- ...` 를 쓴다. failed·blocked Task 만 --retry-of 를 주고 ready Task 는 생략한다."
         : REASON,
     }
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + '\n')
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + "\n")
   }
   return 0
 }

@@ -29,45 +29,45 @@
 //
 // 머지 큐는 이 명령을 프로세스로 띄우지 않고 overlapVerdict 를 부른다. 판정과 오류 문구는 명령과 같다.
 
-import { existsSync, realpathSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { git } from '../lib/git.ts'
-import { groupMap, judge, parseSharedGroup, splitGlobs, verdictText } from '../core/overlap.ts'
-import type { SharedGroup, Verdict } from '../core/overlap.ts'
-import { pyRegExp } from '../lib/py.ts'
-import { short } from '../lib/output.ts'
+import { existsSync, realpathSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { git } from "../lib/git.ts"
+import { groupMap, judge, parseSharedGroup, splitGlobs, verdictText } from "../core/overlap.ts"
+import type { SharedGroup, Verdict } from "../core/overlap.ts"
+import { pyRegExp } from "../lib/py.ts"
+import { short } from "../lib/output.ts"
 
 const USAGE = [
-  '사용법: overlap_units.ts --base REF --head REF [--shared-paths 정규식] [--shared-group 이름=정규식 ...] [--unit-prefix 접두]',
-  '                         [--unit-group a,b ...] [--docs-glob G1,G2] [--repo DIR]',
-].join('\n')
+  "사용법: overlap_units.ts --base REF --head REF [--shared-paths 정규식] [--shared-group 이름=정규식 ...] [--unit-prefix 접두]",
+  "                         [--unit-group a,b ...] [--docs-glob G1,G2] [--repo DIR]",
+].join("\n")
 
 function gitLines(repo: string, args: string[]): string[] {
   const done = git(repo, args)
-  if (done.code !== 0) throw new Error(`git ${args.join(' ')}: ${done.stderr.trim() || `종료 코드 ${done.code}`}`)
-  return done.stdout.split('\n').filter((line) => line)
+  if (done.code !== 0) throw new Error(`git ${args.join(" ")}: ${done.stderr.trim() || `종료 코드 ${done.code}`}`)
+  return done.stdout.split("\n").filter((line) => line)
 }
 
 // merge-base 이후 양쪽에서 바뀐 파일. 이름 바꾸기는 옛 경로와 새 경로를 따로 센다.
 function changedFiles(repo: string, base: string, head: string): [string[], string[]] {
-  const mb = gitLines(repo, ['merge-base', base, head])[0]
+  const mb = gitLines(repo, ["merge-base", base, head])[0]
   if (!mb) throw new Error(`git merge-base ${base} ${head} 가 커밋을 내지 않았다`)
-  return [gitLines(repo, ['diff', '--name-only', '--no-renames', mb, head]), gitLines(repo, ['diff', '--name-only', '--no-renames', mb, base])]
+  return [gitLines(repo, ["diff", "--name-only", "--no-renames", mb, head]), gitLines(repo, ["diff", "--name-only", "--no-renames", mb, base])]
 }
 
 export function main(argv: string[]): number {
   const options = {
-    base: { type: 'string' },
-    head: { type: 'string' },
-    'shared-paths': { type: 'string', default: '' },
-    'shared-group': { type: 'string', multiple: true, default: [] as string[] },
-    'unit-prefix': { type: 'string', default: 'modules/' },
-    'unit-group': { type: 'string', multiple: true, default: [] as string[] },
-    'docs-glob': { type: 'string', default: '' },
-    repo: { type: 'string', default: '.' },
-    help: { type: 'boolean', short: 'h' },
+    base: { type: "string" },
+    head: { type: "string" },
+    "shared-paths": { type: "string", default: "" },
+    "shared-group": { type: "string", multiple: true, default: [] as string[] },
+    "unit-prefix": { type: "string", default: "modules/" },
+    "unit-group": { type: "string", multiple: true, default: [] as string[] },
+    "docs-glob": { type: "string", default: "" },
+    repo: { type: "string", default: "." },
+    help: { type: "boolean", short: "h" },
   } as const
   let values
   try {
@@ -87,20 +87,20 @@ export function main(argv: string[]): number {
   const result = overlapVerdict({
     base: values.base,
     head: values.head,
-    sharedPaths: values['shared-paths'],
-    sharedGroups: values['shared-group'],
-    unitPrefix: values['unit-prefix'],
-    unitGroups: values['unit-group'],
-    docsGlob: values['docs-glob'],
+    sharedPaths: values["shared-paths"],
+    sharedGroups: values["shared-group"],
+    unitPrefix: values["unit-prefix"],
+    unitGroups: values["unit-group"],
+    docsGlob: values["docs-glob"],
     repo: values.repo,
   })
-  if ('error' in result) {
+  if ("error" in result) {
     process.stderr.write(`오류: ${result.error}\n`)
     return 2
   }
   const verdict = result.verdict
   // 짧은 출력(진입점의 orch queue overlap)은 판정 낱말이다. 사람이 읽는 출력은 머지 큐의 판정 줄과 같은 글이다
-  const shown = short() ? (verdict.update ? `UPDATE-NEEDED ${verdict.reason}` : 'MERGE-NOW') : verdictText(verdict)
+  const shown = short() ? (verdict.update ? `UPDATE-NEEDED ${verdict.reason}` : "MERGE-NOW") : verdictText(verdict)
   process.stdout.write(`${shown}\n`)
   return verdict.update ? 1 : 0
 }
@@ -119,7 +119,7 @@ export type OverlapInput = {
 
 // 명령이 판정하는 일을 함수로 한다. 판정하지 못하면(git 실패, 잘못된 정규식, 잘못된 묶음) error 에 명령이 `오류: ` 뒤에 쓰는 글을 준다
 export function overlapVerdict(input: OverlapInput): { verdict: Verdict } | { error: string } {
-  const sharedPaths = input.sharedPaths ?? ''
+  const sharedPaths = input.sharedPaths ?? ""
   let groups: string[][]
   let sharedGroups: SharedGroup[]
   let files: [string[], string[]]
@@ -128,7 +128,7 @@ export function overlapVerdict(input: OverlapInput): { verdict: Verdict } | { er
     sharedGroups = (input.sharedGroups ?? []).map(parseSharedGroup)
     groups = (input.unitGroups ?? []).map(splitGlobs)
     groupMap(groups)
-    files = changedFiles(input.repo ?? '.', input.base, input.head)
+    files = changedFiles(input.repo ?? ".", input.base, input.head)
   } catch (e) {
     return { error: (e as Error).message }
   }
@@ -136,8 +136,8 @@ export function overlapVerdict(input: OverlapInput): { verdict: Verdict } | { er
     verdict: judge(files[0], files[1], {
       sharedPaths,
       sharedGroups,
-      unitPrefix: input.unitPrefix ?? 'modules/',
-      docsGlobs: splitGlobs(input.docsGlob ?? ''),
+      unitPrefix: input.unitPrefix ?? "modules/",
+      docsGlobs: splitGlobs(input.docsGlob ?? ""),
       groups,
     }),
   }

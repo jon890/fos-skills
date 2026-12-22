@@ -9,15 +9,15 @@
 //     - 지식 후보 기록 없음                  자동으로 닫았고 고를 후보가 없을 때
 // 뺀 후보(`상태: 뺌`)는 어디에도 고르지 않는다(스펙 DECISION10).
 
-import { deliveryBundleKey } from './knowledge-bundle-key.ts'
-import { type Candidate, compareIds, type Fact, factBlocks, NO_SOURCE, SEPARATOR } from './knowledge.ts'
+import { deliveryBundleKey } from "./knowledge-bundle-key.ts"
+import { type Candidate, compareIds, type Fact, factBlocks, NO_SOURCE, SEPARATOR } from "./knowledge.ts"
 
 export type HarvestLine = { id: string; line: string }
 
-export const KNOWLEDGE_CRITERIA = '몇 달 뒤에도 맞고, 소스코드와 설정과 저장소 문서와 그 서비스의 위키로 알 수 없는 사실'
-export const SOURCE_EXAMPLE = '실측 YYYY-MM-DD <무엇을>, 사용자 확인 YYYY-MM-DD'
-export const SECTION_TITLE = '지식 후보:'
-export const NONE_RECORDED = '지식 후보 기록 없음'
+export const KNOWLEDGE_CRITERIA = "몇 달 뒤에도 맞고, 소스코드와 설정과 저장소 문서와 그 서비스의 위키로 알 수 없는 사실"
+export const SOURCE_EXAMPLE = "실측 YYYY-MM-DD <무엇을>, 사용자 확인 YYYY-MM-DD"
+export const SECTION_TITLE = "지식 후보:"
+export const NONE_RECORDED = "지식 후보 기록 없음"
 
 // factLine 의 반대. 꼴이 맞지 않으면 null 이다
 export function parseFactLine(line: string): Fact | null {
@@ -26,9 +26,9 @@ export function parseFactLine(line: string): Fact | null {
   const parts = m[2].split(SEPARATOR)
   if (parts.length !== 3) return null
   const [fact, source, from] = parts
-  if (!source.startsWith('출처: ') || !from.startsWith('적은 곳: ')) return null
-  const sourceValue = source.slice('출처: '.length).trim()
-  return { date: m[1], fact: fact.trim(), source: sourceValue === NO_SOURCE ? '' : sourceValue, from: from.slice('적은 곳: '.length).trim() }
+  if (!source.startsWith("출처: ") || !from.startsWith("적은 곳: ")) return null
+  const sourceValue = source.slice("출처: ".length).trim()
+  return { date: m[1], fact: fact.trim(), source: sourceValue === NO_SOURCE ? "" : sourceValue, from: from.slice("적은 곳: ".length).trim() }
 }
 
 function facts(candidate: Candidate): Fact[] {
@@ -39,8 +39,8 @@ function facts(candidate: Candidate): Fact[] {
 }
 
 export function sectionLine(candidate: Candidate, fact: string): string {
-  const line = `${candidate.values['주제'] ?? ''}: ${fact} (${candidate.id})`
-  return candidate.status === '보류' ? `${line} (출처 없음)` : line
+  const line = `${candidate.values["주제"] ?? ""}: ${fact} (${candidate.id})`
+  return candidate.status === "보류" ? `${line} (출처 없음)` : line
 }
 
 // 보드 worker 줄 하나의 이름과 기간(적은 날 문자열, 양 끝 포함)
@@ -50,7 +50,7 @@ export type WorkerSpan = { worktree: string; from: string; to: string }
 export function workerCandidateLines(candidates: readonly Candidate[], workers: readonly WorkerSpan[]): HarvestLine[] {
   const out: HarvestLine[] = []
   for (const candidate of candidates) {
-    if (candidate.status === '뺌') continue
+    if (candidate.status === "뺌") continue
     const hit = facts(candidate)
       .filter((fact) => workers.some((w) => fact.from === `worker ${w.worktree}` && fact.date >= w.from && fact.date <= w.to))
       .at(-1)
@@ -61,12 +61,12 @@ export function workerCandidateLines(candidates: readonly Candidate[], workers: 
 
 // 코디네이터가 --knowledge 로 고른 후보의 줄. 뺀 후보거나 사실 줄이 없으면 null 이다
 export function chosenLine(candidate: Candidate): string | null {
-  if (candidate.status === '뺌') return null
+  if (candidate.status === "뺌") return null
   const last = facts(candidate).at(-1)
   return last ? sectionLine(candidate, last.fact) : null
 }
 
-export type SectionInput = { mode: 'person' | 'auto'; worker: readonly HarvestLine[]; chosen: readonly HarvestLine[]; none: string | null }
+export type SectionInput = { mode: "person" | "auto"; worker: readonly HarvestLine[]; chosen: readonly HarvestLine[]; none: string | null }
 export type SectionResult = { required: true } | { required: false; lines: string[]; warning?: string }
 
 // 절의 줄. id 로 한 번만 쓰고 worker 후보를 먼저, 코디네이터가 고른 후보를 뒤에 둔다
@@ -80,14 +80,14 @@ export function closingSection(input: SectionInput): SectionResult {
   }
   const none = input.none?.trim() || null
   if (lines.length > 0) return none !== null ? { required: false, lines, warning: `후보 줄이 있어 없음 이유를 쓰지 않았다: ${none}` } : { required: false, lines }
-  if (input.mode === 'auto') return { required: false, lines: [NONE_RECORDED] }
+  if (input.mode === "auto") return { required: false, lines: [NONE_RECORDED] }
   return none !== null ? { required: false, lines: [`지식 후보 없음: ${none}`] } : { required: true }
 }
 
 // 기존 요약 뒤 빈 줄과 절. 요약이 없으면 절만이다
 export function withSection(summary: string | null, lines: readonly string[]): string {
-  const section = [SECTION_TITLE, ...lines.map((line) => `- ${line}`)].join('\n')
-  return summary !== null && summary.trim() !== '' ? `${summary.replace(/\s+$/, '')}\n\n${section}` : section
+  const section = [SECTION_TITLE, ...lines.map((line) => `- ${line}`)].join("\n")
+  return summary !== null && summary.trim() !== "" ? `${summary.replace(/\s+$/, "")}\n\n${section}` : section
 }
 
 // 사실 줄의 적은 날이 dates 가운데 하나인 후보. 상태와 적은 쪽을 가리지 않는다(스펙 DECISION11)
@@ -95,16 +95,16 @@ export function todayCandidates(candidates: readonly Candidate[], dates: readonl
   return candidates
     .filter((candidate) => facts(candidate).some((fact) => dates.includes(fact.date)))
     .sort((a, b) => compareIds(a.id, b.id))
-    .map((candidate) => ({ id: candidate.id, topic: candidate.values['주제'] ?? '', status: candidate.status ?? '모름' }))
+    .map((candidate) => ({ id: candidate.id, topic: candidate.values["주제"] ?? "", status: candidate.status ?? "모름" }))
 }
 
 // 지식 묶음 요청의 전송 ID. 채팅 승인이면 버전이 chat 이다
-export function knowledgeDeliveryId(date: string, version: number | 'chat'): string {
+export function knowledgeDeliveryId(date: string, version: number | "chat"): string {
   return `knowledge-${date}-${version}`
 }
 
 export function isKnowledgeDelivery(id: string | null | undefined): boolean {
-  return deliveryBundleKey(id, 'knowledge-') !== null
+  return deliveryBundleKey(id, "knowledge-") !== null
 }
 
 // from-workers/knowledge/ 지식 파일의 옮김 기록(<orch 루트>/state/knowledge-harvest.json). 키는 knowledge/ 기준 상대경로다.
@@ -112,25 +112,25 @@ export function isKnowledgeDelivery(id: string | null | undefined): boolean {
 export type HarvestEntry = { sha256: string; at: string; ids: string[]; none: string | null }
 export type HarvestRecord = { version: 1; files: Record<string, HarvestEntry> }
 
-export const UNMOVED_PREFIX = '옮기지 않은 지식 파일: '
+export const UNMOVED_PREFIX = "옮기지 않은 지식 파일: "
 
 export function emptyHarvestRecord(): HarvestRecord {
   return { version: 1, files: {} }
 }
 
 function isEntry(value: unknown): value is HarvestEntry {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
   const v = value as Record<string, unknown>
-  return typeof v.sha256 === 'string' && typeof v.at === 'string' && Array.isArray(v.ids) && v.ids.every((id) => typeof id === 'string') && (v.none === null || typeof v.none === 'string')
+  return typeof v.sha256 === "string" && typeof v.at === "string" && Array.isArray(v.ids) && v.ids.every((id) => typeof id === "string") && (v.none === null || typeof v.none === "string")
 }
 
 // 옮김 기록 글을 읽는다. JSON 이 깨졌거나 꼴이 다르면 던진다
 export function parseHarvestRecord(text: string): HarvestRecord {
   const data = JSON.parse(text) as unknown
-  if (typeof data !== 'object' || data === null || Array.isArray(data)) throw new Error('옮김 기록이 객체가 아니다')
+  if (typeof data !== "object" || data === null || Array.isArray(data)) throw new Error("옮김 기록이 객체가 아니다")
   const { version, files } = data as { version?: unknown; files?: unknown }
   if (version !== 1) throw new Error(`옮김 기록의 version 이 1 이 아니다: ${String(version)}`)
-  if (typeof files !== 'object' || files === null || Array.isArray(files)) throw new Error('옮김 기록의 files 가 객체가 아니다')
+  if (typeof files !== "object" || files === null || Array.isArray(files)) throw new Error("옮김 기록의 files 가 객체가 아니다")
   for (const [rel, entry] of Object.entries(files)) if (!isEntry(entry)) throw new Error(`옮김 기록의 항목 꼴이 다르다: ${rel}`)
   return { version: 1, files: files as Record<string, HarvestEntry> }
 }
@@ -145,5 +145,5 @@ export function unmovedFiles(files: readonly { rel: string; sha256: string }[], 
 
 // 압축 기록 파일 이름에 쓸 수 있는 세션 id. 경로 밖에 쓰지 않게 영문, 숫자, -, _ 만 받는다
 export function validSessionId(value: unknown): value is string {
-  return typeof value === 'string' && /^[A-Za-z0-9_-]+$/.test(value)
+  return typeof value === "string" && /^[A-Za-z0-9_-]+$/.test(value)
 }

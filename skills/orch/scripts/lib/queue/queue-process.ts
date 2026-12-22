@@ -8,15 +8,15 @@
 //     2. 그 pid 의 차례 기록(lib/queue/queue-turn.ts)이 저장소의 state/queue-turn/ 에 있다. --repo 없이 저장소 폴더에서 직접 건 머지 큐를 잡는다.
 //   둘 다 아니면 다른 저장소의 큐로 본다. --repo 없이 건 래퍼(merge-with-finish)가 자식 머지 큐를 띄우기 전 잠깐은 놓칠 수 있다.
 //   그 사이 루프가 큐를 걸어도 머지 큐의 잠금(state/merge-queue.lock)이 앞 큐를 기다리게 하고, 같은 PR 은 실행권(lib/queue/pr-claim.ts 의 QUEUE-DUP)이 막는다.
-import { existsSync } from 'node:fs'
-import { isAbsolute } from 'node:path'
-import { mainCheckout } from '../git.ts'
-import { run } from '../proc.ts'
-import { readTurns } from './queue-turn.ts'
+import { existsSync } from "node:fs"
+import { isAbsolute } from "node:path"
+import { mainCheckout } from "../git.ts"
+import { run } from "../proc.ts"
+import { readTurns } from "./queue-turn.ts"
 
 export type Proc = { pid: number; command: string }
 
-const QUEUE_NAMES = ['merge_queue.', 'merge-queue.sh', 'merge-with-finish.']
+const QUEUE_NAMES = ["merge_queue.", "merge-queue.sh", "merge-with-finish."]
 const TEST_FILE = /\.(test|spec)\.[cm]?[jt]s(\s|$)/
 
 export function isTestCommand(command: string): boolean {
@@ -30,13 +30,13 @@ export function isQueueCommand(command: string): boolean {
 // 명령줄의 --repo 값의 주 checkout. 없거나 상대경로이거나 있는 폴더를 찾지 못하면 null 이다
 export function repoArgOf(command: string): string | null {
   const words = command.split(/\s+/).filter(Boolean)
-  const at = words.findIndex((word) => word === '--repo' || word.startsWith('--repo='))
+  const at = words.findIndex((word) => word === "--repo" || word.startsWith("--repo="))
   if (at < 0) return null
-  const rest = words[at] === '--repo' ? words.slice(at + 1) : [words[at].slice('--repo='.length), ...words.slice(at + 1)]
+  const rest = words[at] === "--repo" ? words.slice(at + 1) : [words[at].slice("--repo=".length), ...words.slice(at + 1)]
   if (rest.length === 0 || !isAbsolute(rest[0])) return null
-  let candidate = ''
+  let candidate = ""
   for (const word of rest) {
-    if (candidate && word.startsWith('--')) break
+    if (candidate && word.startsWith("--")) break
     candidate = candidate ? `${candidate} ${word}` : word
     if (existsSync(candidate)) return mainCheckout(candidate)
   }
@@ -53,9 +53,9 @@ export function repoQueues(list: Proc[], repo: string): Proc[] {
 }
 
 export function processes(): Proc[] | null {
-  const done = run([process.env.PS || 'ps', '-Ao', 'pid=,command='], { env: { LC_ALL: 'C' } })
+  const done = run([process.env.PS || "ps", "-Ao", "pid=,command="], { env: { LC_ALL: "C" } })
   if (done.code !== 0) return null
-  return done.stdout.split('\n').flatMap((line) => {
+  return done.stdout.split("\n").flatMap((line) => {
     const found = /^\s*(\d+)\s+(.*)$/.exec(line)
     return found ? [{ pid: Number(found[1]), command: found[2] }] : []
   })

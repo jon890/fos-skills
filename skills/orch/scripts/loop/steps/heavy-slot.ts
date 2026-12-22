@@ -8,24 +8,24 @@
 //     저장소의 옛 폴더(lib/paths.ts 의 heavy-slot) 둘이다. 맥 공용 폴더는 여러 저장소가 함께 쓰므로
 //     등록의 worktree 가 이 저장소의 워크트리(git worktree list)인 것만 알린다. 다른 저장소 검사는 그 저장소 루프가 알린다
 
-import { holdMaxSec, overHeld } from '../../lib/machine/heavy-hold.ts'
-import { pathOf } from '../../lib/paths.ts'
-import { git } from '../../lib/git.ts'
-import { real } from '../../lib/fs.ts'
-import { machineSlotDir } from '../../lib/machine/machine.ts'
-import type { StepContext, StepResult, StepState } from './context.ts'
-import { reporter } from './errors.ts'
-import { log, oneLine } from './shared.ts'
+import { holdMaxSec, overHeld } from "../../lib/machine/heavy-hold.ts"
+import { pathOf } from "../../lib/paths.ts"
+import { git } from "../../lib/git.ts"
+import { real } from "../../lib/fs.ts"
+import { machineSlotDir } from "../../lib/machine/machine.ts"
+import type { StepContext, StepResult, StepState } from "./context.ts"
+import { reporter } from "./errors.ts"
+import { log, oneLine } from "./shared.ts"
 
 // 이 저장소의 워크트리 실경로. 읽지 못하면 빈 집합이라 맥 공용 폴더의 등록은 알리지 않는다
 function repoWorktrees(repo: string): Set<string> {
-  const done = git(repo, ['worktree', 'list', '--porcelain'])
+  const done = git(repo, ["worktree", "list", "--porcelain"])
   const found = new Set<string>()
   if (done.code !== 0) return found
-  for (const line of done.stdout.split('\n')) {
-    if (!line.startsWith('worktree ')) continue
+  for (const line of done.stdout.split("\n")) {
+    if (!line.startsWith("worktree ")) continue
     try {
-      found.add(real(line.slice('worktree '.length)))
+      found.add(real(line.slice("worktree ".length)))
     } catch {
       // 지워진 워크트리
     }
@@ -41,10 +41,10 @@ export async function checkHeavySlot(ctx: StepContext, _state: StepState): Promi
     const now = Date.now()
     const held = process.env.HEAVY_SLOT_DIR
       ? overHeld(process.env.HEAVY_SLOT_DIR, maxSec, now)
-      : [...overHeld(machineSlotDir(), maxSec, now, undefined, repoWorktrees(ctx.repo)), ...overHeld(pathOf('heavy-slot', ctx.repo), maxSec, now)]
+      : [...overHeld(machineSlotDir(), maxSec, now, undefined, repoWorktrees(ctx.repo)), ...overHeld(pathOf("heavy-slot", ctx.repo), maxSec, now)]
     const minutes = (ms: number) => Math.floor(ms / 60_000)
-    const text = `${held.map((h) => `pid ${h.pid} ${minutes(Date.now() - h.heldAt)}분 ${h.command}`.trim()).join('; ')} (상한 ${minutes(maxSec * 1000)}분)`
-    report('heavy-slot', held.length > 0 ? held.map((h) => `${h.pid}@${h.heldAt}`).join(',') : null, { kind: 'HEAVY-SLOT-HELD', text })
+    const text = `${held.map((h) => `pid ${h.pid} ${minutes(Date.now() - h.heldAt)}분 ${h.command}`.trim()).join("; ")} (상한 ${minutes(maxSec * 1000)}분)`
+    report("heavy-slot", held.length > 0 ? held.map((h) => `${h.pid}@${h.heldAt}`).join(",") : null, { kind: "HEAVY-SLOT-HELD", text })
   } catch (e) {
     log(`orch-loop: 무거운 검사 자리를 읽지 못했다: ${oneLine(e)}`)
   }

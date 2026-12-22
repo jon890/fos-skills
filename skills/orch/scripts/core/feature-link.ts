@@ -9,28 +9,28 @@
 //   implementation(커밋에서 만든 계획 폴더가 최종 변경에 없다, 최종 변경에 계획 파일 삭제가 있다, 본문 줄로만 찾았다).
 //   구현 근거가 있으면 설계 문서나 스펙을 함께 고쳐도 implementation 하나다. 스펙과 설계를 함께 바꾼 PR 만 둘로 갈린다.
 // 판정: 단계가 없으면 skip, 둘 이상이면 hold ambiguous, 첫 미완료 기능 단계와 이름이 다르면 hold stage-mismatch, 같으면 link 다.
-import { advanceLines, featureStageOfLine, type FeatureStage } from './feature-stages.ts'
-import type { BoardStep } from './board.ts'
+import { advanceLines, featureStageOfLine, type FeatureStage } from "./feature-stages.ts"
+import type { BoardStep } from "./board.ts"
 
 export type FileChange = { status: string; path: string }
 // spec.md 의 새 쪽 내용과 바뀐 줄 번호(1부터). 부르는 쪽이 `git diff -U0` 와 `git show` 로 만든다
 // removedLines 는 이전 문서(oldText)에서 지우거나 바꾼 줄 번호다. 지우기만 한 변경은 새 쪽 줄이 없어 이것으로만 보인다
 export type SpecChange = { added: boolean; changedLines: number[]; text: string; oldText?: string; removedLines?: number[] }
 export type LinkInput = { finalFiles: FileChange[]; commitFiles: FileChange[]; body: string; specs?: Record<string, SpecChange> }
-export type StageName = FeatureStage['name']
-export type LinkPlan = { done: number[]; add: string | null; status: 'doing' | 'done'; lastStage: boolean }
-export type HoldReason = 'ambiguous' | 'stage-mismatch' | 'many-items' | 'refused'
+export type StageName = FeatureStage["name"]
+export type LinkPlan = { done: number[]; add: string | null; status: "doing" | "done"; lastStage: boolean }
+export type HoldReason = "ambiguous" | "stage-mismatch" | "many-items" | "refused"
 export type LinkVerdict =
-  | { kind: 'link'; stage: StageName; plan: LinkPlan }
+  | { kind: "link"; stage: StageName; plan: LinkPlan }
   // PR 줄이 있는 항목의 PR 나눔을 고친 설계 머지. 단계 줄은 그대로 두고 표만 다시 맞춘다
-  | { kind: 'redesign' }
-  | { kind: 'hold'; reason: HoldReason; stages: StageName[]; current: string | null }
-  | { kind: 'skip' }
+  | { kind: "redesign" }
+  | { kind: "hold"; reason: HoldReason; stages: StageName[]; current: string | null }
+  | { kind: "skip" }
 
-const FEATURES = 'docs/features/'
+const FEATURES = "docs/features/"
 const PLAN_FILE = /^(docs\/features\/.+)\/tasks\/([^/]+)\//
 
-export const normalizeFolder = (folder: string): string => folder.trim().replace(/\/+$/, '')
+export const normalizeFolder = (folder: string): string => folder.trim().replace(/\/+$/, "")
 const under = (path: string, folder: string) => path.startsWith(`${folder}/`)
 const planOf = (path: string, folder: string): string | null => {
   const match = PLAN_FILE.exec(path)
@@ -39,11 +39,11 @@ const planOf = (path: string, folder: string): string | null => {
 
 // 본문의 `기능: docs/features/<기능>/` 줄이 가리키는 폴더(끝 슬래시 없이)
 export function bodyFolders(body: string): string[] {
-  return [...new Set([...String(body ?? '').matchAll(/^기능:\s*(docs\/features\/\S+?)\/?\s*$/gm)].map((match) => normalizeFolder(match[1])))]
+  return [...new Set([...String(body ?? "").matchAll(/^기능:\s*(docs\/features\/\S+?)\/?\s*$/gm)].map((match) => normalizeFolder(match[1])))]
 }
 
 // PR 이 닿은 기능 폴더. known 은 보드 기능 항목이 가리키는 폴더 목록이다. source 는 어느 근거로 찾았는지다
-export function featureFolders(input: LinkInput, known: string[]): { folders: string[]; source: 'files' | 'body' | null } {
+export function featureFolders(input: LinkInput, known: string[]): { folders: string[]; source: "files" | "body" | null } {
   const folders = [...new Set(known.map(normalizeFolder).filter(Boolean))]
   const fromFiles = input.finalFiles.some((file) => file.path.startsWith(FEATURES)) || input.commitFiles.some((file) => PLAN_FILE.test(file.path))
   const named = new Set(bodyFolders(input.body))
@@ -52,54 +52,54 @@ export function featureFolders(input: LinkInput, known: string[]): { folders: st
     const touched = folders.filter((folder) => input.finalFiles.some((file) => under(file.path, folder)) || input.commitFiles.some((file) => planOf(file.path, folder) !== null))
     // 커밋을 합친 구현 PR 이 기능 폴더 문서도 고쳤으면 파일로 찾은 폴더에 본문 줄의 폴더를 더한다. 단계는 linkStages 가 본문 줄로 정한다
     const all = [...new Set([...touched, ...byBody])]
-    return { folders: all, source: all.length ? 'files' : null }
+    return { folders: all, source: all.length ? "files" : null }
   }
-  return { folders: byBody, source: byBody.length ? 'body' : null }
+  return { folders: byBody, source: byBody.length ? "body" : null }
 }
 
 // `## 기술 설계` 절의 줄 번호 범위(제목 줄 포함, 다음 `## ` 제목 앞까지)
 function designSection(text: string): [number, number] | null {
-  const lines = text.split('\n')
+  const lines = text.split("\n")
   const start = lines.findIndex((line) => /^##\s+기술 설계\s*$/.test(line))
   if (start < 0) return null
   const rest = lines.slice(start + 1).findIndex((line) => /^#{1,2}\s/.test(line))
   return [start + 1, rest < 0 ? lines.length : start + 1 + rest]
 }
 
-const confirmLines = (text: string): number[] => text.split('\n').flatMap((line, index) => (line.startsWith('확인:') ? [index + 1] : []))
+const confirmLines = (text: string): number[] => text.split("\n").flatMap((line, index) => (line.startsWith("확인:") ? [index + 1] : []))
 
 // 폴더 하나에 대해 PR 이 끝낸 기능 단계 목록(겹치지 않게, 순서대로)
-export function linkStages(input: LinkInput, folder: string, source: 'files' | 'body'): StageName[] {
+export function linkStages(input: LinkInput, folder: string, source: "files" | "body"): StageName[] {
   const found = new Set<StageName>()
   // 본문 줄은 구현 PR 만 쓰므로 파일로도 찾았더라도 implementation 근거다(스펙 DECISION42)
-  if (source === 'body' || bodyFolders(input.body).includes(folder)) return ['implementation']
+  if (source === "body" || bodyFolders(input.body).includes(folder)) return ["implementation"]
   const final = input.finalFiles.filter((file) => under(file.path, folder))
   const specPath = `${folder}/spec.md`
   const spec = input.specs?.[specPath]
   const specFinal = final.find((file) => file.path === specPath)
-  if (specFinal?.status.startsWith('A') || spec?.added) found.add('spec')
+  if (specFinal?.status.startsWith("A") || spec?.added) found.add("spec")
   if (spec && !spec.added) {
     const changed = new Set(spec.changedLines)
-    if (confirmLines(spec.text).some((line) => changed.has(line))) found.add('spec')
+    if (confirmLines(spec.text).some((line) => changed.has(line))) found.add("spec")
     const section = designSection(spec.text)
     // 지운 줄은 이전 문서의 절 위치로 본다. 새 문서와 비교하면 기술 설계 절 바로 뒤의 다른 절을 지운 것도 절 안으로 보인다
     const oldSection = spec.oldText !== undefined ? designSection(spec.oldText) : null
     const removed = Boolean(oldSection) && (spec.removedLines ?? []).some((line) => line >= oldSection![0] && line <= oldSection![1])
-    if (removed || (section && spec.changedLines.some((line) => line >= section[0] && line <= section[1]))) found.add('technical-design')
+    if (removed || (section && spec.changedLines.some((line) => line >= section[0] && line <= section[1]))) found.add("technical-design")
   }
-  if (final.some((file) => !file.status.startsWith('D') && [`${folder}/design.md`, `${folder}/technical-design.md`].includes(file.path))) found.add('technical-design')
+  if (final.some((file) => !file.status.startsWith("D") && [`${folder}/design.md`, `${folder}/technical-design.md`].includes(file.path))) found.add("technical-design")
   const finalPlans = new Set(final.flatMap((file) => planOf(file.path, folder) ?? []))
   const createdThenRemoved = input.commitFiles.some(
     (file) =>
-      file.status.startsWith('A') &&
+      file.status.startsWith("A") &&
       (() => {
         const plan = planOf(file.path, folder)
         return plan !== null && !finalPlans.has(plan)
       })(),
   )
   // 구현 근거가 있으면 함께 고친 설계 문서와 스펙은 구현 뒤 문서 맞추기로 보고 implementation 하나로 정한다(스펙 DECISION42)
-  if (createdThenRemoved || final.some((file) => file.status.startsWith('D') && planOf(file.path, folder) !== null)) return ['implementation']
-  return (['spec', 'technical-design', 'implementation'] as StageName[]).filter((stage) => found.has(stage))
+  if (createdThenRemoved || final.some((file) => file.status.startsWith("D") && planOf(file.path, folder) !== null)) return ["implementation"]
+  return (["spec", "technical-design", "implementation"] as StageName[]).filter((stage) => found.has(stage))
 }
 
 // 첫 미완료 기능 단계 줄. 기능 단계 줄이 아닌 열린 줄은 건너뛴다
@@ -112,22 +112,22 @@ export function firstOpenFeatureStep(steps: BoardStep[]): { step: BoardStep; sta
   return null
 }
 
-export const stageLabel = (stage: FeatureStage | null | undefined): string | null => (stage ? (stage.name === 'implementation' ? `implementation ${stage.part}/${stage.total}` : stage.name) : null)
+export const stageLabel = (stage: FeatureStage | null | undefined): string | null => (stage ? (stage.name === "implementation" ? `implementation ${stage.part}/${stage.total}` : stage.name) : null)
 
 // hasRows 는 항목에 PR 줄이 있는가다. 그런 항목은 설계 단계 줄이 끝난 뒤에도 설계 문서만 고친 머지를 재설계로 받는다
 export function linkVerdict(stages: StageName[], steps: BoardStep[], hasRows = false): LinkVerdict {
-  if (!stages.length) return { kind: 'skip' }
+  if (!stages.length) return { kind: "skip" }
   const first = firstOpenFeatureStep(steps)
   const current = stageLabel(first?.stage)
-  if (stages.length > 1) return { kind: 'hold', reason: 'ambiguous', stages, current }
-  if (hasRows && stages[0] === 'technical-design' && first?.stage.name !== 'technical-design') return { kind: 'redesign' }
-  if (!first || first.stage.name !== stages[0]) return { kind: 'hold', reason: 'stage-mismatch', stages, current }
-  return { kind: 'link', stage: stages[0], plan: advanceLines(steps, [first.step], [first.stage]) }
+  if (stages.length > 1) return { kind: "hold", reason: "ambiguous", stages, current }
+  if (hasRows && stages[0] === "technical-design" && first?.stage.name !== "technical-design") return { kind: "redesign" }
+  if (!first || first.stage.name !== stages[0]) return { kind: "hold", reason: "stage-mismatch", stages, current }
+  return { kind: "link", stage: stages[0], plan: advanceLines(steps, [first.step], [first.stage]) }
 }
 
 export const holdText: Record<HoldReason, string> = {
-  ambiguous: '바꾼 파일로 정한 단계가 둘 이상이다',
-  'stage-mismatch': '바꾼 파일로 정한 단계가 첫 미완료 기능 단계와 다르다',
-  'many-items': '같은 기능 폴더를 가리키는 항목이 둘 이상이다',
-  refused: '보드 명령이 연결을 거절했다',
+  ambiguous: "바꾼 파일로 정한 단계가 둘 이상이다",
+  "stage-mismatch": "바꾼 파일로 정한 단계가 첫 미완료 기능 단계와 다르다",
+  "many-items": "같은 기능 폴더를 가리키는 항목이 둘 이상이다",
+  refused: "보드 명령이 연결을 거절했다",
 }

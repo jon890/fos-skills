@@ -1,16 +1,16 @@
-import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, beforeEach, describe, test } from 'node:test'
-import { withRun } from '../proc.ts'
-import type { RunResult } from '../proc.ts'
-import { repoGit } from '../../../tests/helpers/repo-git.ts'
-import { finishStarted, markFinishStarted, markMergedAt } from './finish-marks.ts'
+import assert from "node:assert/strict"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, beforeEach, describe, test } from "node:test"
+import { withRun } from "../proc.ts"
+import type { RunResult } from "../proc.ts"
+import { repoGit } from "../../../tests/helpers/repo-git.ts"
+import { finishStarted, markFinishStarted, markMergedAt } from "./finish-marks.ts"
 
 // 프로세스를 띄우지 않는다. 저장소는 `.git` 폴더 하나이고, orch 루트를 무시 목록에 넣는 git 은 tests/helpers/repo-git.ts 의 가짜가 답한다
 const refuse = (argv: string[]): RunResult => {
-  throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}`)
+  throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`)
 }
 const gitTest = (name: string, body: () => void) => test(name, () => withRun(repoGit(refuse), body))
 
@@ -18,8 +18,8 @@ let repo: string
 const saved = process.env.ORCH_DIR
 
 beforeEach(() => {
-  repo = realpathSync(mkdtempSync(join(tmpdir(), 'finish-marks-')))
-  mkdirSync(join(repo, '.git'))
+  repo = realpathSync(mkdtempSync(join(tmpdir(), "finish-marks-")))
+  mkdirSync(join(repo, ".git"))
   delete process.env.ORCH_DIR
 })
 afterEach(() => {
@@ -28,27 +28,27 @@ afterEach(() => {
   rmSync(repo, { recursive: true, force: true })
 })
 
-describe('finish-marks', () => {
-  gitTest('남긴 PR 만 마무리가 돈 것으로 본다', () => {
+describe("finish-marks", () => {
+  gitTest("남긴 PR 만 마무리가 돈 것으로 본다", () => {
     assert.equal(finishStarted(repo, 12), false)
-    markFinishStarted(repo, '12')
+    markFinishStarted(repo, "12")
     assert.equal(finishStarted(repo, 12), true)
-    assert.equal(finishStarted(repo, '13'), false)
-    const file = join(repo, '.orch', 'state', 'finish-started', '12')
+    assert.equal(finishStarted(repo, "13"), false)
+    const file = join(repo, ".orch", "state", "finish-started", "12")
     assert.ok(existsSync(file))
-    assert.match(readFileSync(file, 'utf8'), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\n$/)
+    assert.match(readFileSync(file, "utf8"), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\n$/)
   })
 
-  gitTest('PR 번호가 아니면 남기지 않고 본 적 없는 것으로 본다', () => {
-    assert.throws(() => markFinishStarted(repo, '../x'), /PR 번호가 아니다/)
-    assert.equal(finishStarted(repo, '../x'), false)
+  gitTest("PR 번호가 아니면 남기지 않고 본 적 없는 것으로 본다", () => {
+    assert.throws(() => markFinishStarted(repo, "../x"), /PR 번호가 아니다/)
+    assert.equal(finishStarted(repo, "../x"), false)
   })
 
-  gitTest('머지 시각은 처음 한 번만 남기고 나중에 다시 쓰지 않는다', () => {
-    markMergedAt(repo, 16, new Date('2026-12-16T06:00:00Z'))
-    markMergedAt(repo, '16', new Date('2026-12-17T06:00:00Z'))
-    const file = join(repo, '.orch', 'state', 'merged-at', '16')
-    assert.equal(readFileSync(file, 'utf8'), '2026-12-16T06:00:00Z\n')
-    assert.throws(() => markMergedAt(repo, '../x'), /PR 번호가 아니다/)
+  gitTest("머지 시각은 처음 한 번만 남기고 나중에 다시 쓰지 않는다", () => {
+    markMergedAt(repo, 16, new Date("2026-12-16T06:00:00Z"))
+    markMergedAt(repo, "16", new Date("2026-12-17T06:00:00Z"))
+    const file = join(repo, ".orch", "state", "merged-at", "16")
+    assert.equal(readFileSync(file, "utf8"), "2026-12-16T06:00:00Z\n")
+    assert.throws(() => markMergedAt(repo, "../x"), /PR 번호가 아니다/)
   })
 })

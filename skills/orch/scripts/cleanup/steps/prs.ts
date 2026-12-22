@@ -25,18 +25,18 @@
 //     읽지 못하면(null 이거나 ConfigError) 그 저장소에서 원격 브랜치 정리와 CLOSED PR 의 터미널 정리를 하지 않고
 //     stderr 에 이유를 내고 종료 코드를 2 로 둔다. 누가 내 PR 인지 모른 채 지우거나 닫지 않는다.
 //
-import { BY_PR, git, lines, truthy } from './shared.ts'
-import { ConfigError } from '../../lib/config.ts'
-import type { Log, Owners, Pr } from './shared.ts'
-import { PrLookup, cachedMerged, rememberMerged } from '../../lib/pr/pr-lookup.ts'
-import { apiTarget, isOwnPr, ownAuthors } from '../../lib/github/gh.ts'
-import { github, jsonResult } from '../../lib/github/port.ts'
-import { isObject } from '../../core/json.ts'
+import { BY_PR, git, lines, truthy } from "./shared.ts"
+import { ConfigError } from "../../lib/config.ts"
+import type { Log, Owners, Pr } from "./shared.ts"
+import { PrLookup, cachedMerged, rememberMerged } from "../../lib/pr/pr-lookup.ts"
+import { apiTarget, isOwnPr, ownAuthors } from "../../lib/github/gh.ts"
+import { github, jsonResult } from "../../lib/github/port.ts"
+import { isObject } from "../../core/json.ts"
 
 const MAX_VARIANTS = 4
 
 // title, isDraft, url 은 before-cleanup 의 pr 입력용이다. author 는 그 입력과 CLOSED PR 의 내 PR 판정에 쓴다
-const PR_FIELDS = 'number,state,headRefOid,headRefName,isCrossRepository,title,author,isDraft,url,body'
+const PR_FIELDS = "number,state,headRefOid,headRefName,isCrossRepository,title,author,isDraft,url,body"
 
 // 저장소마다 PR 조회를 묶는다(lib/pr/pr-lookup.ts). 한 실행 안에서 같은 저장소는 같은 것을 쓴다
 const lookups = new Map<string, PrLookup>()
@@ -63,13 +63,13 @@ export function prList(repo: string, head: string): { ok: boolean; prs: Pr[] } {
 
 // 로컬 브랜치 `<user>/<접두>-<주제>` 에 대응할 법한 PR head 이름. `<접두>/<주제>` 가 대표적이다.
 function nameVariants(branch: string): string[] {
-  const slash = branch.indexOf('/')
+  const slash = branch.indexOf("/")
   const rest = slash >= 0 ? branch.slice(slash + 1) : branch
   const names = rest !== branch ? [rest] : []
   let pos = -1
   const more = MAX_VARIANTS - names.length
   for (let i = 0; i < more; i++) {
-    pos = rest.indexOf('-', pos + 1)
+    pos = rest.indexOf("-", pos + 1)
     if (pos <= 0) break
     names.push(`${rest.slice(0, pos)}/${rest.slice(pos + 1)}`)
   }
@@ -79,12 +79,12 @@ function nameVariants(branch: string): string[] {
 // [PR head 이름, 이름이 확실한지]. upstream, branch.<b>.merge, 로컬 이름이 확실하고 변형은 확인이 필요하다.
 export function prCandidates(repo: string, branch: string): [string, boolean][] {
   const names: [string, boolean][] = []
-  const remote = git(repo, 'config', '--get', `branch.${branch}.remote`).out
-  const upstream = git(repo, 'for-each-ref', '--format=%(upstream)', `refs/heads/${branch}`).out
-  const prefix = `refs/remotes/${remote || 'origin'}/`
+  const remote = git(repo, "config", "--get", `branch.${branch}.remote`).out
+  const upstream = git(repo, "for-each-ref", "--format=%(upstream)", `refs/heads/${branch}`).out
+  const prefix = `refs/remotes/${remote || "origin"}/`
   if (upstream.startsWith(prefix)) names.push([upstream.slice(prefix.length), true])
-  const merge = git(repo, 'config', '--get', `branch.${branch}.merge`).out
-  if (merge.startsWith('refs/heads/')) names.push([merge.slice('refs/heads/'.length), true])
+  const merge = git(repo, "config", "--get", `branch.${branch}.merge`).out
+  if (merge.startsWith("refs/heads/")) names.push([merge.slice("refs/heads/".length), true])
   names.push([branch, true])
   for (const name of nameVariants(branch)) names.push([name, false])
   const seen = new Set<string>()
@@ -98,19 +98,19 @@ export function prCandidates(repo: string, branch: string): [string, boolean][] 
 // PR HEAD 가 로컬에 없으면 `refs/pull/<번호>/head` 로 받아 온다. 머지 큐의 update-branch 로 앞서 간 HEAD 가 그런 경우다.
 function ensureCommit(repo: string, pr: Pr): void {
   const head = pr.headRefOid
-  if (!truthy(head) || git(repo, 'cat-file', '-e', `${String(head)}^{commit}`).code === 0) return
-  git(repo, 'fetch', '-q', 'origin', `refs/pull/${pr.number}/head`)
+  if (!truthy(head) || git(repo, "cat-file", "-e", `${String(head)}^{commit}`).code === 0) return
+  git(repo, "fetch", "-q", "origin", `refs/pull/${pr.number}/head`)
 }
 
 // `gh pr view --json commits` 가 돌려주는 PR 의 커밋 해시 집합. 조회가 실패하거나 모양이 다르면 null 이다.
 // update-branch 로 합친 머지 커밋도 목록에 든다. gh 는 커밋을 앞쪽 100 개까지만 준다.
 function prCommitOids(repo: string, pr: Pr): Set<string> | null {
-  const done = github().pulls.viewJson(String(pr.number), 'commits', { cwd: repo })
+  const done = github().pulls.viewJson(String(pr.number), "commits", { cwd: repo })
   if (!done.ok) return null
   const data: unknown = done.value
   if (!isObject(data) || !Array.isArray(data.commits)) return null
   const oids = new Set<string>()
-  for (const commit of data.commits) if (isObject(commit) && typeof commit.oid === 'string') oids.add(commit.oid)
+  for (const commit of data.commits) if (isObject(commit) && typeof commit.oid === "string") oids.add(commit.oid)
   return oids
 }
 
@@ -124,18 +124,18 @@ function prCommitOids(repo: string, pr: Pr): Set<string> | null {
 function belongsTo(repo: string, ref: string, base: string, pr: Pr): boolean {
   const head = pr.headRefOid
   if (!truthy(head)) return false
-  const tip = git(repo, 'rev-parse', '--verify', '-q', `${ref}^{commit}`)
+  const tip = git(repo, "rev-parse", "--verify", "-q", `${ref}^{commit}`)
   if (tip.code !== 0) return false
   if (tip.out === head) return true
-  const count = git(repo, 'rev-list', '--count', `origin/${base}..${ref}`)
+  const count = git(repo, "rev-list", "--count", `origin/${base}..${ref}`)
   if (count.code !== 0) return false
-  if (count.out === '' || count.out === '0') return (prCommitOids(repo, pr) ?? new Set()).has(tip.out)
-  return git(repo, 'merge-base', '--is-ancestor', ref, String(head)).code === 0
+  if (count.out === "" || count.out === "0") return (prCommitOids(repo, pr) ?? new Set()).has(tip.out)
+  return git(repo, "merge-base", "--is-ancestor", ref, String(head)).code === 0
 }
 
 export function branchTip(repo: string, branch: string): string {
-  const tip = git(repo, 'rev-parse', '--verify', '-q', `refs/heads/${branch}^{commit}`)
-  return tip.code === 0 ? tip.out : ''
+  const tip = git(repo, "rev-parse", "--verify", "-q", `refs/heads/${branch}^{commit}`)
+  return tip.code === 0 ? tip.out : ""
 }
 
 // 그 브랜치의 PR. 조회 실패가 있었는지(failed), 이름만 같은 PR 이 있었는지(foreign)도 낸다.
@@ -156,7 +156,7 @@ function findPr(repo: string, branch: string, base: string): { pr: Pr | null; fa
       if (truthy(pr.isCrossRepository)) continue
       ensureCommit(repo, pr)
       if (belongsTo(repo, `refs/heads/${branch}`, base, pr)) {
-        if (pr.state === 'MERGED') rememberMerged(repo, branch, tip, pr)
+        if (pr.state === "MERGED") rememberMerged(repo, branch, tip, pr)
         return { pr, failed, foreign }
       }
       foreign = true
@@ -181,43 +181,43 @@ type Merged = { ok: boolean; mergedHead: string | null; why: string; pr: Pr | nu
 
 export function merged(repo: string, branch: string, base: string, orphan = false): Merged {
   const { pr, failed, foreign } = findPr(repo, branch, base)
-  if (pr && pr.state === 'MERGED') {
+  if (pr && pr.state === "MERGED") {
     return { ok: true, mergedHead: truthy(pr.headRefOid) ? String(pr.headRefOid) : null, why: BY_PR, pr }
   }
-  const state = pr ? pr.state : failed ? '조회 실패' : foreign ? '이름만 같은 PR(이 브랜치의 커밋이 아니다)' : '없음'
+  const state = pr ? pr.state : failed ? "조회 실패" : foreign ? "이름만 같은 PR(이 브랜치의 커밋이 아니다)" : "없음"
   if (orphan) {
-    if (pr?.state !== 'OPEN' && (pr || !failed) && git(repo, 'merge-base', '--is-ancestor', `refs/heads/${branch}`, `refs/remotes/origin/${base}`).code === 0) {
+    if (pr?.state !== "OPEN" && (pr || !failed) && git(repo, "merge-base", "--is-ancestor", `refs/heads/${branch}`, `refs/remotes/origin/${base}`).code === 0) {
       return { ok: true, mergedHead: null, why: `origin/${base} 에 머지됨`, pr }
     }
     return { ok: false, mergedHead: null, why: `PR ${state}, origin/${base} 에 머지됐는지 확인하지 못했다`, pr }
   }
-  const track = git(repo, 'for-each-ref', '--format=%(upstream:track)', `refs/heads/${branch}`).out
-  if (track !== '[gone]') return { ok: false, mergedHead: null, why: `PR ${state}, upstream 이 남아 있다`, pr, noPr: !pr && !failed }
-  const cherry = git(repo, 'cherry', `origin/${base}`, branch)
-  if (cherry.code !== 0) return { ok: false, mergedHead: null, why: 'git cherry 실패', pr }
-  const plus = lines(cherry.out).filter((line) => line.startsWith('+')).length
+  const track = git(repo, "for-each-ref", "--format=%(upstream:track)", `refs/heads/${branch}`).out
+  if (track !== "[gone]") return { ok: false, mergedHead: null, why: `PR ${state}, upstream 이 남아 있다`, pr, noPr: !pr && !failed }
+  const cherry = git(repo, "cherry", `origin/${base}`, branch)
+  if (cherry.code !== 0) return { ok: false, mergedHead: null, why: "git cherry 실패", pr }
+  const plus = lines(cherry.out).filter((line) => line.startsWith("+")).length
   if (plus) return { ok: false, mergedHead: null, why: `upstream gone 이지만 base 에 없는 커밋 ${plus} 개`, pr }
-  return { ok: true, mergedHead: null, why: 'upstream gone, base 에 없는 커밋 0 개', pr }
+  return { ok: true, mergedHead: null, why: "upstream gone, base 에 없는 커밋 0 개", pr }
 }
 
 // 원격에도 머지된 PR HEAD 에도 없는 커밋 수. cherry 로 판정했으면 이미 base 에 있으므로 0 이다. 확인하지 못하면 -1 이다.
 export function unpushed(repo: string, ref: string, mergedHead: string | null, byCherry: boolean): number {
   if (byCherry) return 0
-  const args = ['rev-list', ref, '--not', '--remotes']
-  if (mergedHead && git(repo, 'cat-file', '-e', `${mergedHead}^{commit}`).code === 0) args.push(mergedHead)
+  const args = ["rev-list", ref, "--not", "--remotes"]
+  if (mergedHead && git(repo, "cat-file", "-e", `${mergedHead}^{commit}`).code === 0) args.push(mergedHead)
   const done = git(repo, ...args)
   return done.code === 0 ? lines(done.out).length : -1
 }
 
 export function protectedReason(repo: string, branch: string, base: string): string | null {
-  if (branch === base || branch.startsWith('release/')) return '기준 브랜치나 release 브랜치'
+  if (branch === base || branch.startsWith("release/")) return "기준 브랜치나 release 브랜치"
   // 열린 PR 의 base 목록을 저장소마다 한 번 읽는다. 읽지 못했거나 잘렸으면 이 이름만 따로 묻는다
   const bases = lookupOf(repo).openBases()
-  if (bases) return bases.has(branch) ? '다른 열린 PR 의 base 이거나 조회 실패' : null
-  const done = github().pulls.list({ state: 'open', base: branch, fields: 'number', jq: 'length' }, { cwd: repo, cache: false })
+  if (bases) return bases.has(branch) ? "다른 열린 PR 의 base 이거나 조회 실패" : null
+  const done = github().pulls.list({ state: "open", base: branch, fields: "number", jq: "length" }, { cwd: repo, cache: false })
   // 옛 판정 그대로: 0 이 아닌 종료나 빈 줄도 0 도 아닌 출력이면 막는다. 빈 출력은 해석 실패로 오지만 막지 않는다
-  const out = done.ok ? String(done.value) : done.failure.kind === 'parse' ? done.failure.stdout.trim() : null
-  if (out === null || (out !== '' && out !== '0')) return '다른 열린 PR 의 base 이거나 조회 실패'
+  const out = done.ok ? String(done.value) : done.failure.kind === "parse" ? done.failure.stdout.trim() : null
+  if (out === null || (out !== "" && out !== "0")) return "다른 열린 PR 의 base 이거나 조회 실패"
   return null
 }
 
@@ -229,7 +229,7 @@ export function remotePlan(repo: string, branch: string, pr: Pr | null): RemoteP
     .filter(([, exact]) => exact)
     .map(([name]) => name)
   if (pr && !truthy(pr.isCrossRepository) && truthy(pr.headRefName)) names.unshift(String(pr.headRefName))
-  const expect = pr && pr.state === 'MERGED' ? (truthy(pr.headRefOid) ? String(pr.headRefOid) : null) : git(repo, 'rev-parse', `refs/heads/${branch}`).out
+  const expect = pr && pr.state === "MERGED" ? (truthy(pr.headRefOid) ? String(pr.headRefOid) : null) : git(repo, "rev-parse", `refs/heads/${branch}`).out
   return { names: [...new Set(names)], expect }
 }
 
@@ -240,7 +240,7 @@ export function deleteRemote(repo: string, plan: RemotePlan, base: string, apply
       log(`  원격 브랜치 남김 ${name}: ${reason}`)
       continue
     }
-    const listed = git(repo, 'ls-remote', '--heads', 'origin', `refs/heads/${name}`)
+    const listed = git(repo, "ls-remote", "--heads", "origin", `refs/heads/${name}`)
     if (listed.code !== 0) {
       log(`  원격 브랜치 확인 실패 ${name}`)
       continue
@@ -255,7 +255,7 @@ export function deleteRemote(repo: string, plan: RemotePlan, base: string, apply
       continue
     }
     if (apply) {
-      const done = git(repo, 'push', '-q', 'origin', '--delete', name)
+      const done = git(repo, "push", "-q", "origin", "--delete", name)
       log(done.code === 0 ? `  원격 브랜치 삭제 ${name}` : `  원격 브랜치 삭제 실패 ${name}: ${done.err}`)
     } else {
       log(`  원격 브랜치를 지울 것 ${name}`)
@@ -272,8 +272,8 @@ export function ownersOf(repo: string, onFail: (why: string) => void): Owners {
     if (read) return found
     read = true
     try {
-      const view = jsonResult<unknown>(github().repos.info(null, 'url', { cwd: repo }))
-      const url = view.ok && isObject(view.data) && typeof view.data.url === 'string' ? view.data.url : ''
+      const view = jsonResult<unknown>(github().repos.info(null, "url", { cwd: repo }))
+      const url = view.ok && isObject(view.data) && typeof view.data.url === "string" ? view.data.url : ""
       const host = apiTarget(url)?.host
       if (!view.ok) onFail(view.error)
       else if (!host) onFail(`gh repo view 의 URL 을 읽지 못했다: ${JSON.stringify(url)}`)
@@ -291,10 +291,10 @@ export function ownersOf(repo: string, onFail: (why: string) => void): Owners {
 
 // 작성자를 읽지 못한 PR 은 내 PR 로 보지 않는다
 export function ownPr(pr: Pr, authors: string[]): boolean {
-  const login = isObject(pr.author) && typeof pr.author.login === 'string' ? pr.author.login : ''
-  return login !== '' && isOwnPr({ author: { login } }, authors)
+  const login = isObject(pr.author) && typeof pr.author.login === "string" ? pr.author.login : ""
+  return login !== "" && isOwnPr({ author: { login } }, authors)
 }
 
 export function hasCommit(repo: string, oid: string): boolean {
-  return git(repo, 'cat-file', '-e', `${oid}^{commit}`).code === 0
+  return git(repo, "cat-file", "-e", `${oid}^{commit}`).code === 0
 }

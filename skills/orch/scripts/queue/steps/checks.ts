@@ -12,23 +12,23 @@ import {
   requiredFor,
   rollupMissesCompletedRun,
   supersedeCancelled,
-} from '../../core/checks.ts'
-import { autoMergeConfig } from '../../core/auto-merge.ts'
-import { reviewCheckName } from '../../core/merge-readiness.ts'
-import { loadConfig } from '../../lib/config.ts'
-import { queuePollSeconds } from '../../lib/github/gh-budget.ts'
-import { readHeadRuns, ruleChecks } from '../../lib/github/gh.ts'
-import { github } from '../../lib/github/port.ts'
-import { readReviewQuota, ruleRequiredChecks } from '../../lib/pr/merge-readiness.ts'
-import { blockSkippedRequiredOf, requiredRulesOf } from '../../core/queue-settings.ts'
-import { run } from '../../lib/proc.ts'
-import type { StepContext } from './model.ts'
-import { CheckPending, CheckStop, Deferred, NotReady, RUNNING_SINCE_JQ, SETTLED_JQ, SETTLED_SEC } from './model.ts'
-import type { StepState } from './model.ts'
-import { joinable, pendingJoins } from './join.ts'
-import { prFiles } from './overlap.ts'
-import { checkRows } from './pr.ts'
-import { chomp, log, nap, slowedPoll, stop } from './runtime.ts'
+} from "../../core/checks.ts"
+import { autoMergeConfig } from "../../core/auto-merge.ts"
+import { reviewCheckName } from "../../core/merge-readiness.ts"
+import { loadConfig } from "../../lib/config.ts"
+import { queuePollSeconds } from "../../lib/github/gh-budget.ts"
+import { readHeadRuns, ruleChecks } from "../../lib/github/gh.ts"
+import { github } from "../../lib/github/port.ts"
+import { readReviewQuota, ruleRequiredChecks } from "../../lib/pr/merge-readiness.ts"
+import { blockSkippedRequiredOf, requiredRulesOf } from "../../core/queue-settings.ts"
+import { run } from "../../lib/proc.ts"
+import type { StepContext } from "./model.ts"
+import { CheckPending, CheckStop, Deferred, NotReady, RUNNING_SINCE_JQ, SETTLED_JQ, SETTLED_SEC } from "./model.ts"
+import type { StepState } from "./model.ts"
+import { joinable, pendingJoins } from "./join.ts"
+import { prFiles } from "./overlap.ts"
+import { checkRows } from "./pr.ts"
+import { chomp, log, nap, slowedPoll, stop } from "./runtime.ts"
 
 export function requiredChecks(state: StepState): string[] {
   const o = state.o
@@ -143,9 +143,9 @@ export function sortedCheckNames<T extends string | null>(names: readonly T[]): 
 
 async function checkTime(stepContext: StepContext, state: StepState, jq: string): Promise<string> {
   const rows = await checkRows(stepContext, state)
-  if (rows === null) return ''
-  const filtered = run(['jq', '-r', jq], { input: JSON.stringify({ statusCheckRollup: rows }) })
-  return filtered.code === 0 ? chomp(filtered.stdout) : ''
+  if (rows === null) return ""
+  const filtered = run(["jq", "-r", jq], { input: JSON.stringify({ statusCheckRollup: rows }) })
+  return filtered.code === 0 ? chomp(filtered.stdout) : ""
 }
 
 // --ci-expected-sec 에서 지금 도는 체크 가운데 가장 먼저 시작한 것의 경과를 뺀 초. 옵션이 없거나 시작 시각을 모르면 null 이다
@@ -169,7 +169,7 @@ export async function settledSec(stepContext: StepContext, state: StepState): Pr
 // 바꾼 파일을 읽지 못하면 미루지 않는다
 function deferForJoins(stepContext: StepContext, state: StepState): void {
   const p = state.p
-  if (state.mode === 'quick' || !joinable(state) || p.beforeHead !== null || p.hookMergedHead === p.ph) return
+  if (state.mode === "quick" || !joinable(state) || p.beforeHead !== null || p.hookMergedHead === p.ph) return
   if (pendingJoins(state).length === 0) return
   const files = prFiles(stepContext, state)
   if (files !== null) throw new Deferred(p.n, files, true)
@@ -182,7 +182,7 @@ function failedLine(state: StepState, checks: Judged | null, count: number): str
 
 type Judged = Awaited<ReturnType<typeof queueChecks>>
 
-const RERUN_NOTE = '단계 없이 취소된 필수 체크를 다시 돌렸다. 새 결과를 기다린다'
+const RERUN_NOTE = "단계 없이 취소된 필수 체크를 다시 돌렸다. 새 결과를 기다린다"
 
 type RunInfo = { status?: unknown; run_attempt?: unknown }
 type JobInfo = { steps?: unknown }
@@ -204,13 +204,13 @@ function rerunCancelled(state: StepState, checks: Judged | null): boolean {
   const read = { cwd: state.o.repo, cache: false as const }
   const runs = new Set<number>()
   for (const check of failed) {
-    if (check.conclusion !== 'CANCELLED' || (required.length > 0 && !required.includes(check.name))) return false
+    if (check.conclusion !== "CANCELLED" || (required.length > 0 && !required.includes(check.name))) return false
     const ids = actionsIds(check.url)
     if (!ids || ids.job === null) return false
     const run = github().checks.run(ref, ids.run, read)
     if (!run.ok) return false
     const info = run.value as RunInfo | null
-    if (info?.status !== 'completed') continue
+    if (info?.status !== "completed") continue
     if (info.run_attempt !== 1) return false
     const job = github().checks.job(ref, ids.job, read)
     const steps = job.ok ? (job.value as JobInfo | null)?.steps : undefined
@@ -232,31 +232,31 @@ function rerunCancelled(state: StepState, checks: Judged | null): boolean {
 export const WAIT_NOTE_SEC = 60
 
 // 체크가 하나도 없을 때 머지 큐가 기다리지 않고 멈추는 이유. 머지 전 검사(--wait 없이)의 `PR 에 CI 체크가 하나도 없다` 와 같은 판정이다
-const NO_CHECKS = 'PR 에 CI 체크가 하나도 없다.'
-const NO_CHECKS_HINT = ' CI 가 없는 저장소면 queue.allow_no_checks 를 켠다'
-const NO_CHECKS_STOP_HINT = NO_CHECKS_HINT + '. 방금 push 해 CI 가 아직 붙지 않았으면 체크가 나타난 뒤 다시 건다'
+const NO_CHECKS = "PR 에 CI 체크가 하나도 없다."
+const NO_CHECKS_HINT = " CI 가 없는 저장소면 queue.allow_no_checks 를 켠다"
+const NO_CHECKS_STOP_HINT = NO_CHECKS_HINT + ". 방금 push 해 CI 가 아직 붙지 않았으면 체크가 나타난 뒤 다시 건다"
 export const NO_CHECKS_STOP = NO_CHECKS + NO_CHECKS_STOP_HINT
 
 const STUCK_QUEUE_MINUTES = 5
 
 // 빈 롤업 때문에 멈출 때만 실행 목록을 읽는다. 대기 중인 매 조회에는 호출하지 않는다.
-function missingCheckStop(state: StepState, none: boolean, reason: string, fallback = ''): CheckStop {
+function missingCheckStop(state: StepState, none: boolean, reason: string, fallback = ""): CheckStop {
   const p = state.p
   if (!none) return new CheckStop(p.n, reason + fallback)
   const runs = readHeadRuns(state.o.repo, p.apiHost, `${p.owner}/${p.repo}`, p.ph)
   const now = Date.now()
   const causes = (runs ?? []).flatMap((run) => {
-    if (run.conclusion === 'startup_failure') return [`Actions 실행 ${run.id} 시작 실패(startup_failure)`]
-    const minutes = Math.floor((now - Date.parse(run.updatedAt ?? '')) / 60_000)
-    if (run.status === 'queued' && minutes >= STUCK_QUEUE_MINUTES) return [`Actions 실행 ${run.id} 이 ${minutes}분째 대기 중(queued)`]
+    if (run.conclusion === "startup_failure") return [`Actions 실행 ${run.id} 시작 실패(startup_failure)`]
+    const minutes = Math.floor((now - Date.parse(run.updatedAt ?? "")) / 60_000)
+    if (run.status === "queued" && minutes >= STUCK_QUEUE_MINUTES) return [`Actions 실행 ${run.id} 이 ${minutes}분째 대기 중(queued)`]
     return []
   })
-  return new CheckStop(p.n, causes.length > 0 ? `${reason} ${causes.join(', ')}. GitHub Actions 에서 실행 상태를 확인하고 다시 실행하거나 새 커밋으로 CI 를 시작한다` : reason + fallback)
+  return new CheckStop(p.n, causes.length > 0 ? `${reason} ${causes.join(", ")}. GitHub Actions 에서 실행 상태를 확인하고 다시 실행하거나 새 커밋으로 CI 를 시작한다` : reason + fallback)
 }
 
 function waitNote(n: string, waited: number, pending: number, missing: readonly string[], none: boolean): string {
   const minutes = Math.floor(waited / 60)
-  const what = pending > 0 ? `진행 중인 체크 ${pending}개가 끝나기를` : missing.length > 0 ? `필수 체크(${missing.join(', ')})가 나타나기를` : none ? '첫 CI 체크가 나타나기를' : '체크 결과를'
+  const what = pending > 0 ? `진행 중인 체크 ${pending}개가 끝나기를` : missing.length > 0 ? `필수 체크(${missing.join(", ")})가 나타나기를` : none ? "첫 CI 체크가 나타나기를" : "체크 결과를"
   return `CHECK-WAIT ${n} ${minutes}분째 ${what} 기다린다`
 }
 
@@ -266,13 +266,13 @@ function waitNote(n: string, waited: number, pending: number, missing: readonly 
 // before-merge 의 합치기 요청으로 합친 HEAD 는 필수 체크 이름이 없어도 생겨, 부르는 쪽(update.ts 의 bringUpToDate)이 끈다
 export async function waitChecks(stepContext: StepContext, state: StepState, opts: { noChecksStop?: boolean } = {}): Promise<void> {
   const n = state.p.n
-  if (state.mode === 'quick') {
+  if (state.mode === "quick") {
     // 앞지르기는 기다리지 않는다. 지금 모두 통과했고 끝난 지 SETTLED_SEC 가 지났을 때만 이어 간다
     const f = (await queueChecks(stepContext, state, true))?.failed.length
     const pending = (await queueChecks(stepContext, state))?.pending
     const checks = await queueChecks(stepContext, state)
     const missing = checks?.missing.length
-    if (f !== 0 || pending !== 0 || checks?.state !== 'passed') throw new NotReady(`체크가 끝나지 않았거나 실패했다(fails=${f ?? '?'} pending=${pending ?? '?'} missing=${missing ?? '?'})`)
+    if (f !== 0 || pending !== 0 || checks?.state !== "passed") throw new NotReady(`체크가 끝나지 않았거나 실패했다(fails=${f ?? "?"} pending=${pending ?? "?"} missing=${missing ?? "?"})`)
     if ((await settledSec(stepContext, state)) < SETTLED_SEC) throw new NotReady(`체크가 끝난 지 ${SETTLED_SEC}초가 지나지 않았다`)
     return
   }
@@ -299,7 +299,7 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
     const pending = (await queueChecks(stepContext, state))?.pending
     const checks = await queueChecks(stepContext, state)
     if (pending === undefined || checks === null) stop(`${n} 체크 조회 실패`)
-    if (pending === 0 && checks.state === 'passed') break
+    if (pending === 0 && checks.state === "passed") break
     if (checkpoint) checkpoint.settle = 0
     const waitingForFirst = checks.none && checks.missing.length === 0
     const progress = waitNote(n, waited, pending, checks.missing, waitingForFirst)
@@ -312,19 +312,19 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
     }
     if (waited >= limit) {
       if (waitingForFirst) throw missingCheckStop(state, true, `체크 대기 ${timeout}분 초과(CI 체크가 하나도 없다)`)
-      const names = (await queueChecks(stepContext, state))?.missing.join(',') ?? ''
+      const names = (await queueChecks(stepContext, state))?.missing.join(",") ?? ""
       throw missingCheckStop(state, checks.none, `체크 대기 ${timeout}분 초과(진행 중 ${pending}, 나타나지 않은 필수 체크 ${names})`)
     }
     if (pending !== 0) idle = 0
     if (missingLimit > 0 && idle >= missingLimit) {
-      const names = (await queueChecks(stepContext, state))?.missing.join(', ') ?? ''
+      const names = (await queueChecks(stepContext, state))?.missing.join(", ") ?? ""
       const rows = await checkRows(stepContext, state)
       const seen = JSON.stringify(sortedCheckNames((rows ?? []).map(checkName)))
       throw missingCheckStop(
         state,
         checks.none,
         `진행 중인 체크가 없는데 필수 체크가 ${state.o.missingTimeout}분째 나타나지 않는다(나타나지 않은 필수 체크 ${names}). ` + `PR 에 붙은 체크: ${seen}.`,
-        ' 필수 체크 이름이 틀렸을 수 있다(쉼표가 든 이름은 --required-check 로 준다)',
+        " 필수 체크 이름이 틀렸을 수 있다(쉼표가 든 이름은 --required-check 로 준다)",
       )
     }
     if (stepContext.waitLeft?.() === 0) throw new CheckPending(progress)
@@ -360,7 +360,7 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
   const settle = state.rechecking ? Math.min(60, Math.max(0, timeout * 60 - state.recheckWaited)) : 60
   if (state.rechecking && settle < 60) throw new CheckStop(n, `체크 대기 ${timeout}분 초과(체크 안정화 대기 포함)`)
   const seconds = Math.min(settle - (checkpoint?.settle ?? 0), stepContext.waitLeft?.() ?? Infinity)
-  if (state.o.wait) stepContext.checkProgress = '체크가 통과했다. 새 체크가 붙는지 다시 확인한다'
+  if (state.o.wait) stepContext.checkProgress = "체크가 통과했다. 새 체크가 붙는지 다시 확인한다"
   await nap(stepContext, seconds)
   if (checkpoint) checkpoint.settle += seconds
   if (state.rechecking) state.recheckWaited += settle
@@ -372,12 +372,12 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
     throw new CheckStop(n, failedLine(state, checks, checks.failed.length))
   }
   if (checkpoint && checkpoint.settle < settle && checks) {
-    throw new CheckPending(pending === 0 && checks.state === 'passed' ? '체크가 통과했다. 새 체크가 붙는지 다시 확인한다' : waitNote(n, waited, pending ?? 0, checks.missing, checks.none))
+    throw new CheckPending(pending === 0 && checks.state === "passed" ? "체크가 통과했다. 새 체크가 붙는지 다시 확인한다" : waitNote(n, waited, pending ?? 0, checks.missing, checks.none))
   }
-  if (checks?.none && missing === 0 && checks.state === 'pending') {
-    throw missingCheckStop(state, true, 'PR 에 CI 체크가 하나도 없다')
+  if (checks?.none && missing === 0 && checks.state === "pending") {
+    throw missingCheckStop(state, true, "PR 에 CI 체크가 하나도 없다")
   }
   if (!(pending === 0 && missing === 0)) {
-    throw new CheckStop(n, `새로 붙은 체크가 아직 돈다(진행 중 ${pending ?? '?'}, 미등장 ${missing ?? '?'}). 다시 돌린다`)
+    throw new CheckStop(n, `새로 붙은 체크가 아직 돈다(진행 중 ${pending ?? "?"}, 미등장 ${missing ?? "?"}). 다시 돌린다`)
   }
 }

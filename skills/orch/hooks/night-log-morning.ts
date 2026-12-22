@@ -9,23 +9,23 @@
 // 지식 묶음: 처리할 기록이 없어도 지식 묶음 단계가 할 일이 있으면(lib/records/knowledge-due.ts 의 bundleDue) 같은 단위로 orch night morning 을 안내한다.
 // 아무것도 하지 않는 때: cwd 가 주 checkout 이 아니다(worker 는 워크트리에서 돈다), 사람 없는 원격 인스턴스다(machine.unattended),
 //   처리할 기록도 지식 묶음 할 일도 없다. 어떤 실패도 세션 시작과 입력을 막지 않는다.
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, utimesSync } from 'node:fs'
-import { join } from 'node:path'
-import { git, mainCheckout } from '../scripts/lib/git.ts'
-import { real } from '../scripts/lib/fs.ts'
-import { unattended } from '../scripts/lib/machine/machine-config.ts'
-import { bundleDue } from '../scripts/lib/records/knowledge-due.ts'
-import { dueRecords, nightDate, nightDir, withProgress } from '../scripts/lib/records/night-log.ts'
-import { pathOf } from '../scripts/lib/paths.ts'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, utimesSync } from "node:fs"
+import { join } from "node:path"
+import { git, mainCheckout } from "../scripts/lib/git.ts"
+import { real } from "../scripts/lib/fs.ts"
+import { unattended } from "../scripts/lib/machine/machine-config.ts"
+import { bundleDue } from "../scripts/lib/records/knowledge-due.ts"
+import { dueRecords, nightDate, nightDir, withProgress } from "../scripts/lib/records/night-log.ts"
+import { pathOf } from "../scripts/lib/paths.ts"
 
 type Input = { hook_event_name?: unknown; cwd?: unknown; session_id?: unknown }
 
-export const MORNING_NOTICE = '처리하지 않은 밤사이 기록이 있다. orch night morning 을 먼저 돌리고 skills/orch/references/night-log.md 대로 보고한다'
-export const KNOWLEDGE_NOTICE = '아침 지식 묶음 할 일이 있다. orch night morning 을 먼저 돌리고 skills/orch/references/knowledge-candidates.md 대로 보고한다'
+export const MORNING_NOTICE = "처리하지 않은 밤사이 기록이 있다. orch night morning 을 먼저 돌리고 skills/orch/references/night-log.md 대로 보고한다"
+export const KNOWLEDGE_NOTICE = "아침 지식 묶음 할 일이 있다. orch night morning 을 먼저 돌리고 skills/orch/references/knowledge-candidates.md 대로 보고한다"
 
 // 주 checkout 이면 그 경로, 워크트리나 git 밖이면 null
 function mainRepo(cwd: string): string | null {
-  const top = git(cwd, ['rev-parse', '--show-toplevel'])
+  const top = git(cwd, ["rev-parse", "--show-toplevel"])
   if (top.code !== 0) return null
   const main = mainCheckout(cwd)
   return real(top.stdout.trim()) === real(main) ? main : null
@@ -33,7 +33,7 @@ function mainRepo(cwd: string): string | null {
 
 function sessionMarker(repo: string, session: string): string | null {
   if (!/^[A-Za-z0-9._-]+$/.test(session)) return null
-  return join(pathOf('state', repo), 'night-log-hook', session)
+  return join(pathOf("state", repo), "night-log-hook", session)
 }
 
 // 이 세션이 오늘(nightDate) 이미 입력 안내를 받았는지 보고, 아니면 표시를 남긴다
@@ -45,16 +45,16 @@ function firstPromptToday(repo: string, session: string, now: Date): boolean {
   } catch {
     /* 없으면 처음이다 */
   }
-  mkdirSync(join(marker, '..'), { recursive: true })
-  closeSync(openSync(marker, 'a'))
+  mkdirSync(join(marker, ".."), { recursive: true })
+  closeSync(openSync(marker, "a"))
   utimesSync(marker, now, now)
   return true
 }
 
 export function nightNotice(input: Input, now = new Date()): string | null {
   const event = input.hook_event_name
-  if (event !== 'SessionStart' && event !== 'UserPromptSubmit') return null
-  const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd()
+  if (event !== "SessionStart" && event !== "UserPromptSubmit") return null
+  const cwd = typeof input.cwd === "string" && input.cwd ? input.cwd : process.cwd()
   const repo = mainRepo(cwd)
   if (!repo || unattended()) return null
   const due = existsSync(nightDir(repo)) ? dueRecords(repo, now) : { ok: [], broken: [] }
@@ -77,26 +77,26 @@ export function nightNotice(input: Input, now = new Date()): string | null {
     return brokenNotice(due.broken)
   }
   // 세션 시작은 늘 알리고 그 세션의 표시도 남겨, 같은 날 그 세션의 첫 입력에 안내가 겹치지 않게 한다
-  const session = typeof input.session_id === 'string' ? input.session_id : ''
+  const session = typeof input.session_id === "string" ? input.session_id : ""
   const first = session ? firstPromptToday(repo, session, now) : true
-  if (event === 'UserPromptSubmit' && !first) return null
-  const dates = due.ok.map((r) => r.date).join(', ')
-  return [...(due.ok.length ? [`${MORNING_NOTICE}. 처리할 기록 날짜: ${dates}`] : []), ...(knowledge ? [KNOWLEDGE_NOTICE] : []), ...(due.broken.length ? [brokenNotice(due.broken)] : [])].join('\n')
+  if (event === "UserPromptSubmit" && !first) return null
+  const dates = due.ok.map((r) => r.date).join(", ")
+  return [...(due.ok.length ? [`${MORNING_NOTICE}. 처리할 기록 날짜: ${dates}`] : []), ...(knowledge ? [KNOWLEDGE_NOTICE] : []), ...(due.broken.length ? [brokenNotice(due.broken)] : [])].join("\n")
 }
 
 function brokenNotice(broken: Array<{ path: string; reason: string }>): string {
-  return ['읽지 못한 밤사이 기록이 있다. 고친 뒤 orch night morning 을 돌린다', ...broken.map((b) => `  ${b.path} ${b.reason}`)].join('\n')
+  return ["읽지 못한 밤사이 기록이 있다. 고친 뒤 orch night morning 을 돌린다", ...broken.map((b) => `  ${b.path} ${b.reason}`)].join("\n")
 }
 
 // 훅이 stdout 에 낼 줄. 알릴 것이 없으면 빈 문자열이다
 export function hookOutput(input: Input, now = new Date()): string {
   const line = nightNotice(input, now)
-  return line ? JSON.stringify({ hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: line } }) + '\n' : ''
+  return line ? JSON.stringify({ hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: line } }) + "\n" : ""
 }
 
 if (import.meta.main) {
   try {
-    process.stdout.write(hookOutput(JSON.parse(readFileSync(0, 'utf8')) as Input))
+    process.stdout.write(hookOutput(JSON.parse(readFileSync(0, "utf8")) as Input))
   } catch {
     // 세션 시작과 입력을 막지 않는다
   }

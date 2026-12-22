@@ -31,10 +31,10 @@
 //
 // browser-driver(browser_driver.ts)는 node shebang 이 있는 실행 파일이라 그대로 부른다.
 
-import { accessSync, constants, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
-import { isMain, spawnSync, write } from './io.ts'
-import { pyStr } from './kit/py.ts'
+import { accessSync, constants, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { basename, dirname, join, resolve } from "node:path"
+import { isMain, spawnSync, write } from "./io.ts"
+import { pyStr } from "./kit/py.ts"
 
 const isFile = (path: string) => {
   try {
@@ -53,7 +53,7 @@ const isExecutable = (path: string) => {
 }
 
 // $(...) 처럼 끝의 줄바꿈을 모두 지운다
-const stripNewlines = (text: string) => text.replace(/\n+$/, '')
+const stripNewlines = (text: string) => text.replace(/\n+$/, "")
 
 // 셸의 논리 현재 디렉터리. PWD 가 지금 디렉터리를 가리킬 때만 쓴다(셸이 시작할 때 하는 확인과 같다)
 function logicalCwd(): string {
@@ -75,8 +75,8 @@ function findBundledDriver(): string | null {
   let dir = realpathSync(import.meta.dirname)
   for (let i = 0; i < 5; i++) {
     dir = dirname(dir)
-    if (dir === '/') return null
-    for (const cand of [join(dir, 'bin', 'browser-driver'), join(dir, 'skills', 'browser', 'browser-driver', 'browser_driver.ts')]) {
+    if (dir === "/") return null
+    for (const cand of [join(dir, "bin", "browser-driver"), join(dir, "skills", "browser", "browser-driver", "browser_driver.ts")]) {
       if (isExecutable(cand)) return cand
     }
   }
@@ -87,8 +87,8 @@ type Out = { code: number; out: string }
 
 // 실행 파일을 직접 부른다. stderr 는 버리고 stdout 은 $(...) 처럼 끝의 줄바꿈을 지워 낸다. 띄우지 못하면 126 이다
 function call(argv0: string, args: string[], env: NodeJS.ProcessEnv = process.env): Out {
-  const done = spawnSync(argv0, args, { env, stdio: ['inherit', 'pipe', 'ignore'], encoding: 'utf8' })
-  if (done.error) return { code: 126, out: '' }
+  const done = spawnSync(argv0, args, { env, stdio: ["inherit", "pipe", "ignore"], encoding: "utf8" })
+  if (done.error) return { code: 126, out: "" }
   return { code: done.status ?? 128, out: stripNewlines(done.stdout) }
 }
 
@@ -99,22 +99,22 @@ function call(argv0: string, args: string[], env: NodeJS.ProcessEnv = process.en
 // config-path 를 모르는 옛 드라이버는 실패하므로 옛 위치로 내려간다.
 // 값이 문자열, 숫자, 불리언이 아니면 없는 것으로 본다.
 function previewDriverFromConfig(driver: string): string {
-  let cfg = process.env.BROWSER_CONFIG ?? ''
+  let cfg = process.env.BROWSER_CONFIG ?? ""
   if (!cfg && driver) {
-    const asked = call(driver, ['config-path'])
-    cfg = asked.code === 0 ? asked.out : ''
-    if (cfg.includes('\n')) cfg = ''
+    const asked = call(driver, ["config-path"])
+    cfg = asked.code === 0 ? asked.out : ""
+    if (cfg.includes("\n")) cfg = ""
   }
-  if (!cfg) cfg = `${process.env.HOME ?? ''}/.claude/browser.config.json`
-  if (!isFile(cfg)) return ''
+  if (!cfg) cfg = `${process.env.HOME ?? ""}/.claude/browser.config.json`
+  if (!isFile(cfg)) return ""
   try {
-    const parsed = JSON.parse(readFileSync(cfg, 'utf8'))
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return ''
+    const parsed = JSON.parse(readFileSync(cfg, "utf8"))
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return ""
     const value = parsed.previewDriver
-    if (!value || !['string', 'number', 'boolean'].includes(typeof value)) return ''
-    return stripNewlines(typeof value === 'string' ? value : pyStr(value))
+    if (!value || !["string", "number", "boolean"].includes(typeof value)) return ""
+    return stripNewlines(typeof value === "string" ? value : pyStr(value))
   } catch {
-    return ''
+    return ""
   }
 }
 
@@ -165,19 +165,19 @@ return "notfound"
 
 // osascript 에 스크립트를 stdin 으로 준다. 돌지 못하면 빈 글자다
 function osascript(script: string): string {
-  const done = spawnSync('osascript', [], { input: script, stdio: ['pipe', 'pipe', 'ignore'], encoding: 'utf8' })
-  return done.error ? '' : stripNewlines(done.stdout ?? '')
+  const done = spawnSync("osascript", [], { input: script, stdio: ["pipe", "pipe", "ignore"], encoding: "utf8" })
+  return done.error ? "" : stripNewlines(done.stdout ?? "")
 }
 
 // previewDriver 에 이 값을 두면 시스템 기본 브라우저로 띄운다. browser-driver 의 백엔드 이름과 겹치지 않는다
-const SYSTEM_BROWSER = 'system'
+const SYSTEM_BROWSER = "system"
 
-const MISSING = new Set(['ENOENT', 'EACCES', 'ENOTDIR'])
+const MISSING = new Set(["ENOENT", "EACCES", "ENOTDIR"])
 
 export function main(argv: string[]): number {
   const file = argv[0]
   if (!file) {
-    write(2, '미리보기 HTML 경로가 필요하다\n')
+    write(2, "미리보기 HTML 경로가 필요하다\n")
     return 1
   }
   if (!isFile(file)) {
@@ -201,8 +201,8 @@ export function main(argv: string[]): number {
   // 경로를 지정하는 변수는 BROWSER_DRIVER_PATH 다. BROWSER_DRIVER 를 쓰지 않는 이유는
   // 드라이버 자신이 그 이름을 백엔드 이름으로 읽기 때문이다. 한 이름에 두 뜻을 두면
   // BROWSER_DRIVER=ego 를 셸에 둔 사람이 여기서는 실행 파일 경로로 해석되는 값을 주게 된다.
-  let driver = ''
-  for (const cand of [process.env.BROWSER_DRIVER_PATH ?? '', findBundledDriver() ?? '', `${process.env.HOME ?? ''}/.claude/scripts/browser-driver`]) {
+  let driver = ""
+  for (const cand of [process.env.BROWSER_DRIVER_PATH ?? "", findBundledDriver() ?? "", `${process.env.HOME ?? ""}/.claude/scripts/browser-driver`]) {
     if (cand && isExecutable(cand)) {
       driver = cand
       break
@@ -214,9 +214,9 @@ export function main(argv: string[]): number {
   // 갱신은 성공하는데 사용자 화면은 바뀌지 않는다.
   let want: string
   if (process.env.ORCA_WORKTREE) {
-    want = process.env.ORCA_WORKTREE.replace(/^path:/, '')
+    want = process.env.ORCA_WORKTREE.replace(/^path:/, "")
   } else {
-    const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { stdio: ['inherit', 'pipe', 'ignore'], encoding: 'utf8' })
+    const top = spawnSync("git", ["rev-parse", "--show-toplevel"], { stdio: ["inherit", "pipe", "ignore"], encoding: "utf8" })
     want = !top.error && top.status === 0 ? stripNewlines(top.stdout) : logicalCwd()
   }
 
@@ -225,7 +225,7 @@ export function main(argv: string[]): number {
   // 둘 다 없으면 값을 주지 않아 드라이버의 자동 감지에 맡긴다.
   // 값이 SYSTEM_BROWSER 면 드라이버를 거치지 않고 아래의 기본 브라우저 경로로 바로 간다(위 6번).
   const preview = process.env.PREVIEW_BROWSER_DRIVER || previewDriverFromConfig(driver)
-  if (preview === SYSTEM_BROWSER) driver = ''
+  if (preview === SYSTEM_BROWSER) driver = ""
 
   // 드라이버를 부르는 단일 창구. 정해진 값이 있으면 매번 그 백엔드로 부른다.
   // 직접 드라이버를 부르면 그 호출만 다른 백엔드로 돌아 탭이 갈린다.
@@ -234,27 +234,27 @@ export function main(argv: string[]): number {
   if (driver && isExecutable(driver)) {
     const idfile = `${abs}.tabid`
     if (isFile(idfile)) {
-      let page = stripNewlines(readFileSync(idfile, 'utf8'))
+      let page = stripNewlines(readFileSync(idfile, "utf8"))
       // 탭이 닫혔으면 url 조회가 실패한다. 그때는 아래에서 새로 연다.
-      if (page && drv('url', page).code === 0) {
+      if (page && drv("url", page).code === 0) {
         // 살아 있어도 사용자가 보는 곳의 탭이 아닐 수 있다. 조사하느라 다른 저장소로 cd 한 채
         // 만든 탭이 그대로 남으면, 갱신은 성공하는데 사용자 화면은 바뀌지 않는다 (실측).
         // 드라이버가 worktree 명령을 모르면 대조를 건너뛴다.
-        if (drv('worktree', page).code !== 0) write(2, '이 백엔드는 worktree 를 다루지 않아 탭 위치를 대조하지 못한다.\n')
-        const have = drv('worktree', page)
-        if (have.code === 0 && have.out !== '' && have.out !== want) {
+        if (drv("worktree", page).code !== 0) write(2, "이 백엔드는 worktree 를 다루지 않아 탭 위치를 대조하지 못한다.\n")
+        const have = drv("worktree", page)
+        if (have.code === 0 && have.out !== "" && have.out !== want) {
           write(2, `기존 탭이 다른 워크트리에 있다: ${have.out}. 새로 연다.\n`)
-          page = ''
+          page = ""
         }
-        if (page && drv('nav', page, fileUrl).code === 0) {
+        if (page && drv("nav", page, fileUrl).code === 0) {
           write(1, `갱신: 기존 탭 (${page})\n`)
           return 0
         }
-        if (page) write(2, '기존 탭을 찾았으나 갱신하지 못했다. 새로 연다.\n')
+        if (page) write(2, "기존 탭을 찾았으나 갱신하지 못했다. 새로 연다.\n")
       }
     }
-    const opened = drv('open', fileUrl)
-    let page = opened.code === 0 ? opened.out : ''
+    const opened = drv("open", fileUrl)
+    let page = opened.code === 0 ? opened.out : ""
     if (page) {
       // 쓰기에 실패해도 탭은 이미 열렸다. 조용히 죽지 않게 알리고 계속한다
       try {
@@ -264,47 +264,47 @@ export function main(argv: string[]): number {
       }
       write(1, `새로 열었다: ${abs}\n`)
       // 어느 워크트리에 열렸는지 함께 알린다. 사용자가 탭을 찾지 못하는 상황을 바로 드러낸다
-      if (drv('worktree', page).code !== 0) {
-        write(2, '이 백엔드는 worktree 를 다루지 않아 탭 위치를 대조하지 못한다.\n')
-        write(2, '사람이 볼 화면이면 설정 파일의 previewDriver 나 PREVIEW_BROWSER_DRIVER 로 정한다.\n')
+      if (drv("worktree", page).code !== 0) {
+        write(2, "이 백엔드는 worktree 를 다루지 않아 탭 위치를 대조하지 못한다.\n")
+        write(2, "사람이 볼 화면이면 설정 파일의 previewDriver 나 PREVIEW_BROWSER_DRIVER 로 정한다.\n")
       }
-      const where = drv('worktree', page)
-      if (where.code === 0 && where.out !== '') {
+      const where = drv("worktree", page)
+      if (where.code === 0 && where.out !== "") {
         write(1, `탭 위치: ${where.out}\n`)
         if (where.out !== want) {
           // 여기서 성공으로 끝내면 사용자는 보이지 않는 탭을 찾다가 미리보기가 열리지 않았다고 판단한다
           write(2, `이 탭은 사용자가 보는 워크트리(${want})가 아니다. 기본 브라우저로 다시 띄운다.\n`)
           // 남겨 두면 다음 실행이 다시 집어 갈 수 있고, 사용자가 찾지 못하는 탭만 쌓인다
-          drv('close', page)
+          drv("close", page)
           rmSync(idfile, { force: true })
-          page = ''
+          page = ""
         }
       }
       if (page) return 0
     }
     // 여기까지 왔으면 드라이버가 실패한 것이다. 조용히 넘어가지 않고 알린 뒤 기본 브라우저로 간다
-    write(2, `browser-driver(${preview || '자동 감지'}) 로 열지 못했다. 기본 브라우저로 내려간다.\n`)
+    write(2, `browser-driver(${preview || "자동 감지"}) 로 열지 못했다. 기본 브라우저로 내려간다.\n`)
   }
 
-  const uname = spawnSync('uname', ['-s'], { stdio: ['inherit', 'pipe', 'ignore'], encoding: 'utf8' })
-  const system = uname.error ? '' : stripNewlines(uname.stdout)
+  const uname = spawnSync("uname", ["-s"], { stdio: ["inherit", "pipe", "ignore"], encoding: "utf8" })
+  const system = uname.error ? "" : stripNewlines(uname.stdout)
 
   // macOS 에서만 기존 탭을 찾아 갱신할 수 있다. 다른 환경은 새로 여는 것으로 내려간다.
-  if (system === 'Darwin') {
-    for (const app of ['Google Chrome', 'Microsoft Edge', 'Brave Browser']) {
-      if (osascript(chromiumScript(app, fileUrl)) === 'reloaded') {
+  if (system === "Darwin") {
+    for (const app of ["Google Chrome", "Microsoft Edge", "Brave Browser"]) {
+      if (osascript(chromiumScript(app, fileUrl)) === "reloaded") {
         write(1, `갱신: ${app} 의 기존 탭\n`)
         return 0
       }
     }
 
     // Safari 는 탭을 앞으로 가져오는 방식이 달라 따로 처리한다.
-    if (osascript(safariScript(fileUrl)) === 'reloaded') {
-      write(1, '갱신: Safari 의 기존 탭\n')
+    if (osascript(safariScript(fileUrl)) === "reloaded") {
+      write(1, "갱신: Safari 의 기존 탭\n")
       return 0
     }
 
-    const opened = spawnSync('open', [abs], { stdio: 'inherit' })
+    const opened = spawnSync("open", [abs], { stdio: "inherit" })
     if (!opened.error && opened.status === 0) {
       write(1, `새로 열었다: ${abs}\n`)
       return 0
@@ -313,11 +313,11 @@ export function main(argv: string[]): number {
     return 2
   }
 
-  const xdg = spawnSync('xdg-open', [abs], { stdio: 'ignore' })
-  if (!xdg.error || !MISSING.has((xdg.error as NodeJS.ErrnoException).code ?? '')) {
+  const xdg = spawnSync("xdg-open", [abs], { stdio: "ignore" })
+  if (!xdg.error || !MISSING.has((xdg.error as NodeJS.ErrnoException).code ?? "")) {
     if (!xdg.error && xdg.status === 0) {
       write(1, `새로 열었다: ${abs}\n`)
-      write(1, '이 환경은 기존 탭 갱신을 지원하지 않는다. 재생성하면 탭이 하나 더 열린다.\n')
+      write(1, "이 환경은 기존 탭 갱신을 지원하지 않는다. 재생성하면 탭이 하나 더 열린다.\n")
       return 0
     }
     write(2, `xdg-open 으로 열지 못했다: ${abs}\n`)

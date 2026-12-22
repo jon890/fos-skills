@@ -1,27 +1,27 @@
 // 상주 루프와 충돌 알림 명령을 함수로 부른다. Git과 GitHub는 메모리 모델로, Orca와 핸들러는 함수로 응답한다.
 
-import assert from 'node:assert/strict'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, describe, test } from 'node:test'
-import { setTimeout as sleep } from 'node:timers/promises'
-import { notifiedKey } from '../lib/pr/conflicts.ts'
-import { loopStatus } from '../lib/coordinator/loop.ts'
-import { ownMark } from '../lib/spec/common-document.ts'
-import { prsState, withMemorySpec, writeMemorySpec } from '../../tests/fixtures/github-spec.ts'
-import { queuedNotices } from '../../tests/fixtures/queued-notices.ts'
-import { REPO_CONFIG } from '../../tests/fixtures/multi-mac.ts'
-import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
-import { memoryLoopRepo, must, tickCall } from '../../tests/helpers/loop-tick.ts'
-import { conflictGit } from '../../tests/helpers/conflict-git.ts'
-import { inProcessTick } from '../../tests/helpers/loop-inproc.ts'
-import { callIn } from '../../tests/helpers/queue-world.ts'
-import { runBody } from '../../tests/fixtures/node-body.ts'
-import { main as notifyConflicts } from '../queue/notify-conflicts.ts'
-import type { TickRunner } from './lifecycle.ts'
-import type { RunResult, Runner } from '../lib/proc.ts'
-import { withoutFollowUpTurn } from '../core/follow-up-turn.ts'
+import assert from "node:assert/strict"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { afterEach, beforeEach, describe, test } from "node:test"
+import { setTimeout as sleep } from "node:timers/promises"
+import { notifiedKey } from "../lib/pr/conflicts.ts"
+import { loopStatus } from "../lib/coordinator/loop.ts"
+import { ownMark } from "../lib/spec/common-document.ts"
+import { prsState, withMemorySpec, writeMemorySpec } from "../../tests/fixtures/github-spec.ts"
+import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
+import { REPO_CONFIG } from "../../tests/fixtures/multi-mac.ts"
+import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
+import { memoryLoopRepo, must, tickCall } from "../../tests/helpers/loop-tick.ts"
+import { conflictGit } from "../../tests/helpers/conflict-git.ts"
+import { inProcessTick } from "../../tests/helpers/loop-inproc.ts"
+import { callIn } from "../../tests/helpers/queue-world.ts"
+import { runBody } from "../../tests/fixtures/node-body.ts"
+import { main as notifyConflicts } from "../queue/notify-conflicts.ts"
+import type { TickRunner } from "./lifecycle.ts"
+import type { RunResult, Runner } from "../lib/proc.ts"
+import { withoutFollowUpTurn } from "../core/follow-up-turn.ts"
 
 // 질문 조회와 worker-list 에 답하는 가짜 orca. orca.json 의 workers 를 내고, workers_fail 이면 worker-list 만 실패한다.
 // worker 에게 보내는 일은 진짜 send-to-worker 함수가 한다. 그 함수가 부르는 명령은 send.json 으로 움직인다.
@@ -74,8 +74,8 @@ function git(cwd: string, ...args: string[]): string {
 
 function commit(cwd: string, files: Record<string, string>, message: string): void {
   for (const [name, body] of Object.entries(files)) writeFileSync(join(cwd, name), body)
-  git(cwd, 'add', '-A')
-  git(cwd, 'commit', '-q', '-m', message)
+  git(cwd, "add", "-A")
+  git(cwd, "commit", "-q", "-m", message)
 }
 
 function write(file: string, text: string): void {
@@ -84,26 +84,26 @@ function write(file: string, text: string): void {
 }
 
 function orchFile(...parts: string[]): string {
-  return join(repo, '.orch', ...parts)
+  return join(repo, ".orch", ...parts)
 }
 
 beforeEach(() => {
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'orch-loop-conflict-')))
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), "orch-loop-conflict-")))
   env = {
     ...process.env,
-    ORCA: join(tmp, 'orca'),
-    GH: join(tmp, 'gh'),
-    GITHUB_MEMORY: join(tmp, 'github-memory.json'),
-    GITHUB_MEMORY_CALLS: join(tmp, 'github-calls.jsonl'),
+    ORCA: join(tmp, "orca"),
+    GH: join(tmp, "gh"),
+    GITHUB_MEMORY: join(tmp, "github-memory.json"),
+    GITHUB_MEMORY_CALLS: join(tmp, "github-calls.jsonl"),
     // 루프 부모의 모델 감지가 실제 codex 를 부르지 않게 한다
-    CODEX_BIN: join(tmp, 'no-codex'),
-    CLEANUP_SWEEP: join(tmp, 'sweep.ts'),
-    LAUNCH_WORKER: join(tmp, 'launch.ts'),
+    CODEX_BIN: join(tmp, "no-codex"),
+    CLEANUP_SWEEP: join(tmp, "sweep.ts"),
+    LAUNCH_WORKER: join(tmp, "launch.ts"),
     FAKE_DIR: tmp,
-    ORCH_MACHINE_DIR: join(tmp, 'machine'),
-    ORCH_PLUGIN_UPDATE_HOME: join(tmp, 'claude'),
-    ORCA_CLAUDE_PROFILES: join(tmp, 'profiles'),
-    ORCH_PLUGIN_UPDATE_STATE_DIR: join(tmp, 'plugin-update-state'),
+    ORCH_MACHINE_DIR: join(tmp, "machine"),
+    ORCH_PLUGIN_UPDATE_HOME: join(tmp, "claude"),
+    ORCA_CLAUDE_PROFILES: join(tmp, "profiles"),
+    ORCH_PLUGIN_UPDATE_STATE_DIR: join(tmp, "plugin-update-state"),
   }
   delete env.ORCH_DIR
   delete env.ORCH_LOOP_ALIVE_SEC
@@ -111,13 +111,13 @@ beforeEach(() => {
   delete env.ORCA_TERMINAL_HANDLE
   delete env.NODE_OPTIONS
   delete env.GH_HOST
-  writeFileSync(join(tmp, 'orca.json'), '{}')
-  repo = join(tmp, 'repo')
+  writeFileSync(join(tmp, "orca.json"), "{}")
+  repo = join(tmp, "repo")
   memoryGit = new MemoryGit()
-  memoryLoopRepo(memoryGit, repo, { 'a.txt': '1\n2\n3\n', 'b.txt': 'b\n' })
-  runGit = conflictGit(memoryGit, join(tmp, 'merge-index'))
-  write(orchFile('config.json'), JSON.stringify({ queue: { required: ['test'] } }))
-  write(orchFile('hooks', 'pr-conflict.ts'), '')
+  memoryLoopRepo(memoryGit, repo, { "a.txt": "1\n2\n3\n", "b.txt": "b\n" })
+  runGit = conflictGit(memoryGit, join(tmp, "merge-index"))
+  write(orchFile("config.json"), JSON.stringify({ queue: { required: ["test"] } }))
+  write(orchFile("hooks", "pr-conflict.ts"), "")
 })
 
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
@@ -125,17 +125,17 @@ afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 // origin/main 위에 브랜치를 만들어 워크트리에 커밋하고 push 한다
 function branch(name: string, files: Record<string, string>): { path: string; head: string } {
   const path = join(tmp, name)
-  git(repo, 'worktree', 'add', '-q', '-b', name, path, 'origin/main')
+  git(repo, "worktree", "add", "-q", "-b", name, path, "origin/main")
   commit(path, files, name)
-  git(path, 'push', '-q', 'origin', name)
-  return { path, head: git(path, 'rev-parse', 'HEAD') }
+  git(path, "push", "-q", "origin", name)
+  return { path, head: git(path, "rev-parse", "HEAD") }
 }
 
 function advanceMain(files: Record<string, string>): void {
-  git(repo, 'checkout', '-q', 'main')
-  git(repo, 'pull', '-q', 'origin', 'main')
-  commit(repo, files, 'main')
-  git(repo, 'push', '-q', 'origin', 'main')
+  git(repo, "checkout", "-q", "main")
+  git(repo, "pull", "-q", "origin", "main")
+  commit(repo, files, "main")
+  git(repo, "push", "-q", "origin", "main")
 }
 
 // 열린 내 PR 목록. 루프의 열린 PR 조회(CI 감시 필드)와 충돌 찾기의 필드를 함께 둔다
@@ -147,12 +147,12 @@ function prs(...rows: [number, string, string][]): void {
     headRefOid: head,
     isCrossRepository: false,
     isDraft: false,
-    author: { login: 'me' },
+    author: { login: "me" },
     url: `https://github.com/o/r/pull/${number}`,
-    baseRefName: 'main',
+    baseRefName: "main",
     statusCheckRollup: [],
   }))
-  writeMemorySpec(env.GITHUB_MEMORY!, { state: { user: 'me', prs: prsState(list) }, lists: [{ query: {}, rows: list }] })
+  writeMemorySpec(env.GITHUB_MEMORY!, { state: { user: "me", prs: prsState(list) }, lists: [{ query: {}, rows: list }] })
 }
 
 function workers(rows: { id: string; status: string; path: string }[], extra: Json = {}): void {
@@ -163,56 +163,56 @@ function workers(rows: { id: string; status: string; path: string }[], extra: Js
     agentTerminalHandle: `term_${row.id}`,
     resource: { worktreeId: `repo::${row.path}` },
   }))
-  writeFileSync(join(tmp, 'orca.json'), JSON.stringify({ workers: list, ...extra }))
+  writeFileSync(join(tmp, "orca.json"), JSON.stringify({ workers: list, ...extra }))
 }
 
 // send-to-worker 가 낼 결과를 가짜 Orca 와 launch-worker 로 만든다.
 //   relaunch  끝난 dispatch 의 후속 지시가 거절돼 다시 띄운 launch-worker 의 stdout 과 종료 코드(send-to-worker 는 0 이 아니면 1)
 //   ended     worker-list 를 읽은 뒤 dispatch 가 끝나 터미널도 없다(send-to-worker 3)
 function send(value: { relaunch?: { stdout: string; code: number }; ended?: boolean; receipt?: Json }): void {
-  const current = existsSync(join(tmp, 'send.json')) ? (JSON.parse(readFileSync(join(tmp, 'send.json'), 'utf8')) as Json) : {}
+  const current = existsSync(join(tmp, "send.json")) ? (JSON.parse(readFileSync(join(tmp, "send.json"), "utf8")) as Json) : {}
   writeFileSync(
-    join(tmp, 'send.json'),
+    join(tmp, "send.json"),
     JSON.stringify({
       ...current,
       ...(value.relaunch ? { reject: true } : {}),
-      ...(value.ended ? { show: 'completed' } : {}),
+      ...(value.ended ? { show: "completed" } : {}),
       ...(value.receipt ? { receipt: value.receipt } : {}),
     }),
   )
-  if (value.relaunch) writeFileSync(join(tmp, 'launch.json'), JSON.stringify(value.relaunch))
+  if (value.relaunch) writeFileSync(join(tmp, "launch.json"), JSON.stringify(value.relaunch))
 }
 
 // feat(PR 7)이 base 와 a.txt 에서 충돌한다. 그 워크트리의 dispatch d1 의 상태는 status 다
 function setupConflict(status: string): string {
-  const feat = branch('feat', { 'a.txt': '1\nfeat\n3\n' })
-  advanceMain({ 'a.txt': '1\nmain\n3\n' })
-  prs([7, 'feat', feat.head])
-  workers([{ id: 'd1', status, path: feat.path }])
+  const feat = branch("feat", { "a.txt": "1\nfeat\n3\n" })
+  advanceMain({ "a.txt": "1\nmain\n3\n" })
+  prs([7, "feat", feat.head])
+  workers([{ id: "d1", status, path: feat.path }])
   // 충돌 지시서의 worker 값은 띄우기 기록에서 온다(lib/pr/conflicts.ts 머리 주석의 「후속 지시서 이름」)
-  write(orchFile('state', 'launched-workers', 'd1.json'), JSON.stringify({ dispatch: 'd1', worktree: feat.path, agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }))
+  write(orchFile("state", "launched-workers", "d1.json"), JSON.stringify({ dispatch: "d1", worktree: feat.path, agent: "claude", model: "claude-opus-5-5", effort: "medium" }))
   // 끝난 dispatch 의 후속 지시는 새 dispatch 와 Task 영수증을 받는다
-  if (status === 'completed') {
-    write(join(feat.path, '.orch', 'worker-specs', 'spec-common.md'), '- 처음 받은 공통 규칙\n')
-    write(orchFile('specs', 'spec-common.md'), `${ownMark()}\n`)
-    send({ receipt: { delivery: 'follow_up', dispatchId: 'd2', taskId: 'task_d2' } })
+  if (status === "completed") {
+    write(join(feat.path, ".orch", "worker-specs", "spec-common.md"), "- 처음 받은 공통 규칙\n")
+    write(orchFile("specs", "spec-common.md"), `${ownMark()}\n`)
+    send({ receipt: { delivery: "follow_up", dispatchId: "d2", taskId: "task_d2" } })
   }
   return feat.path
 }
 
-const result = (code: number, stdout = '', stderr = ''): RunResult => ({ code, stdout, stderr, timedOut: false })
+const result = (code: number, stdout = "", stderr = ""): RunResult => ({ code, stdout, stderr, timedOut: false })
 
 function orca(args: string[]): RunResult {
   return runBody(FAKE_ORCA, [env.ORCA!, ...args], { env })
 }
 
 function hook(input: string): { code: number; stdout: string; stderr: string } {
-  appendFileSync(join(tmp, 'pr-conflict.jsonl'), JSON.stringify(JSON.parse(input)) + '\n')
-  return { code: 0, stdout: '', stderr: '' }
+  appendFileSync(join(tmp, "pr-conflict.jsonl"), JSON.stringify(JSON.parse(input)) + "\n")
+  return { code: 0, stdout: "", stderr: "" }
 }
 
 async function loop(args: string[], extra: NodeJS.ProcessEnv = {}, tick?: TickRunner) {
-  const done = await tickCall(memoryGit, ['--repo', repo, '--run', 'r', ...args], {
+  const done = await tickCall(memoryGit, ["--repo", repo, "--run", "r", ...args], {
     env: { ...env, ...extra },
     cwd: tmp,
     orca,
@@ -221,11 +221,11 @@ async function loop(args: string[], extra: NodeJS.ProcessEnv = {}, tick?: TickRu
     gitRunner: runGit,
     extra: (argv) => {
       if (argv.includes(env.LAUNCH_WORKER!)) {
-        const file = join(tmp, 'launch.json')
-        const launch = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { code: number; stdout: string }) : { code: 1, stdout: '' }
+        const file = join(tmp, "launch.json")
+        const launch = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { code: number; stdout: string }) : { code: 1, stdout: "" }
         return result(launch.code, launch.stdout && `${launch.stdout}\n`)
       }
-      if (argv[0] === env.CODEX_BIN) return result(127, '', 'codex 없음\n')
+      if (argv[0] === env.CODEX_BIN) return result(127, "", "codex 없음\n")
     },
   })
   assert.deepEqual(done.spawned, [], done.stdout + done.stderr)
@@ -233,14 +233,14 @@ async function loop(args: string[], extra: NodeJS.ProcessEnv = {}, tick?: TickRu
 }
 
 async function once(): Promise<void> {
-  const r = await loop(['--foreground', '--once'])
+  const r = await loop(["--foreground", "--once"])
   assert.equal(r.code, 0, r.stdout + r.stderr)
 }
 
 function jsonl(file: string): Json[] {
   return existsSync(file)
-    ? readFileSync(file, 'utf8')
-        .split('\n')
+    ? readFileSync(file, "utf8")
+        .split("\n")
         .filter((line) => line.trim())
         .map((line) => JSON.parse(line) as Json)
     : []
@@ -248,71 +248,71 @@ function jsonl(file: string): Json[] {
 
 // 알림 파일 전부. Run 이 없는 루프의 파일과 Run 마다의 파일(state/loop-events/<Run>.jsonl)을 합친다
 function events(): Json[] {
-  const sent = jsonl(join(tmp, 'orca-calls.jsonl')).flatMap((args: any) => {
-    if (args[1] !== 'send' || !args.includes('--payload')) return []
-    return [{ ...JSON.parse(args[args.indexOf('--payload') + 1]), text: args[args.indexOf('--body') + 1] }]
+  const sent = jsonl(join(tmp, "orca-calls.jsonl")).flatMap((args: any) => {
+    if (args[1] !== "send" || !args.includes("--payload")) return []
+    return [{ ...JSON.parse(args[args.indexOf("--payload") + 1]), text: args[args.indexOf("--body") + 1] }]
   })
   return [...sent, ...queuedNotices(orchFile())]
 }
 
 // dispatch 에 보낸 것. 거절된 시도도 든다. 본문 끝에 send-to-worker 가 붙인 후속 턴 줄은 뗀다
 function sends(): { to: string; subject: string; body: string; run: string }[] {
-  return (jsonl(join(tmp, 'send.jsonl')) as { to: string; subject: string; body: string; run: string }[]).map((row) => ({ ...row, body: withoutFollowUpTurn(row.body) }))
+  return (jsonl(join(tmp, "send.jsonl")) as { to: string; subject: string; body: string; run: string }[]).map((row) => ({ ...row, body: withoutFollowUpTurn(row.body) }))
 }
 
 function hookInputs(): Json[] {
-  return jsonl(join(tmp, 'pr-conflict.jsonl'))
+  return jsonl(join(tmp, "pr-conflict.jsonl"))
 }
 
 function record(): Record<string, string> {
-  const file = orchFile('state', 'notify-conflicts.json')
-  return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>) : {}
+  const file = orchFile("state", "notify-conflicts.json")
+  return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, string>) : {}
 }
 
 function baseSha(): string {
-  return git(repo, 'rev-parse', 'origin/main')
+  return git(repo, "rev-parse", "origin/main")
 }
 
 // 알린 기록에서 PR 7 의 지금 HEAD 와 a.txt 충돌의 키
 function featKey(): string {
-  return notifiedKey(7, git(repo, 'rev-parse', 'origin/feat'), ['a.txt'])
+  return notifiedKey(7, git(repo, "rev-parse", "origin/feat"), ["a.txt"])
 }
 
 function loopState(): Json | null {
   try {
-    return JSON.parse(readFileSync(orchFile('state', 'loop.json'), 'utf8')) as Json
+    return JSON.parse(readFileSync(orchFile("state", "loop.json"), "utf8")) as Json
   } catch {
     return null
   }
 }
 
 function conflictErrors(): Json[] {
-  return events().filter((line) => line.kind === 'WATCH-ERROR' && String(line.text).startsWith('conflicts: '))
+  return events().filter((line) => line.kind === "WATCH-ERROR" && String(line.text).startsWith("conflicts: "))
 }
 
-describe('살아 있는 dispatch', () => {
-  test('충돌한 PR 의 살아 있는 dispatch 에 본문을 보내고 notified 로 기록한다', async () => {
-    setupConflict('running')
+describe("살아 있는 dispatch", () => {
+  test("충돌한 PR 의 살아 있는 dispatch 에 본문을 보내고 notified 로 기록한다", async () => {
+    setupConflict("running")
     await once()
     const calls = sends()
     assert.equal(calls.length, 1, JSON.stringify(calls))
     const [sent] = calls
-    assert.deepEqual([sent.to, sent.run], ['dispatch:d1', 'r'])
+    assert.deepEqual([sent.to, sent.run], ["dispatch:d1", "r"])
     assert.ok(sent.body.startsWith(`PR #7 이 base main(${baseSha().slice(0, 8)}) 와 충돌한다. 충돌 파일: a.txt.`), sent.body)
     const [input] = hookInputs()
-    assert.equal(input.action, 'notified')
+    assert.equal(input.action, "notified")
     assert.equal(input.base_head, baseSha())
-    assert.deepEqual(input.files, ['a.txt'])
-    assert.equal((input.worker as Json).dispatch, 'd1')
-    assert.deepEqual(record(), { [featKey()]: 'd1' })
+    assert.deepEqual(input.files, ["a.txt"])
+    assert.equal((input.worker as Json).dispatch, "d1")
+    assert.deepEqual(record(), { [featKey()]: "d1" })
     assert.deepEqual(events(), [])
   })
 
-  test('같은 (PR, PR HEAD, 충돌 파일) 은 다음 틱도 notify-conflicts 도 다시 보내지 않는다', async () => {
-    setupConflict('running')
+  test("같은 (PR, PR HEAD, 충돌 파일) 은 다음 틱도 notify-conflicts 도 다시 보내지 않는다", async () => {
+    setupConflict("running")
     await once()
     await once()
-    const r = await callIn(() => withMemorySpec(env, () => notifyConflicts(['--repo', repo, '--base', 'main', '--run', 'r'])), env, {
+    const r = await callIn(() => withMemorySpec(env, () => notifyConflicts(["--repo", repo, "--base", "main", "--run", "r"])), env, {
       git: (argv, opts) => runGit(argv, opts),
       orca: (argv) => orca(argv.slice(1)),
     })
@@ -323,59 +323,59 @@ describe('살아 있는 dispatch', () => {
   })
 })
 
-describe('끝난 dispatch', () => {
-  test('후속 지시서를 써서 --spec 으로 보내고 resumed 로 기록한다', async () => {
-    const path = setupConflict('completed')
+describe("끝난 dispatch", () => {
+  test("후속 지시서를 써서 --spec 으로 보내고 resumed 로 기록한다", async () => {
+    const path = setupConflict("completed")
     await once()
-    const spec = orchFile('specs', 'spec-conflict-7.md')
+    const spec = orchFile("specs", "spec-conflict-7.md")
     assert.deepEqual(
-      readdirSync(orchFile('specs')).filter((file) => file.startsWith('spec-conflict-')),
-      ['spec-conflict-7.md'],
+      readdirSync(orchFile("specs")).filter((file) => file.startsWith("spec-conflict-")),
+      ["spec-conflict-7.md"],
     )
-    const text = readFileSync(spec, 'utf8')
+    const text = readFileSync(spec, "utf8")
     assert.match(text, /^중간 과정: PR #7$/m)
     assert.match(text, /^- a\.txt$/m)
     // 끝난 dispatch 에는 후속 지시서를 가리키는 한 줄을 보낸다
     assert.deepEqual(
       sends().map((sent) => [sent.to, sent.run, sent.body.includes(spec)]),
-      [['dispatch:d1', 'r', true]],
+      [["dispatch:d1", "r", true]],
     )
     const [input] = hookInputs()
-    assert.equal(input.action, 'resumed')
-    assert.deepEqual(input.worker, { task: 'task_d1', dispatch: 'd1', terminal: 'term_d1', worktree: path, spec })
-    assert.deepEqual(record(), { [featKey()]: 'd1' })
+    assert.equal(input.action, "resumed")
+    assert.deepEqual(input.worker, { task: "task_d1", dispatch: "d1", terminal: "term_d1", worktree: path, spec })
+    assert.deepEqual(record(), { [featKey()]: "d1" })
   })
 
-  test('send-to-worker 가 1 이어도 stdout 에 LAUNCHED 가 있으면 resumed 로 기록한다', async () => {
-    setupConflict('completed')
-    send({ relaunch: { code: 1, stdout: 'LAUNCHED d2' } })
+  test("send-to-worker 가 1 이어도 stdout 에 LAUNCHED 가 있으면 resumed 로 기록한다", async () => {
+    setupConflict("completed")
+    send({ relaunch: { code: 1, stdout: "LAUNCHED d2" } })
     await once()
-    assert.equal(hookInputs()[0]?.action, 'resumed', JSON.stringify(hookInputs()))
-    assert.deepEqual(record(), { [featKey()]: 'd1' })
+    assert.equal(hookInputs()[0]?.action, "resumed", JSON.stringify(hookInputs()))
+    assert.deepEqual(record(), { [featKey()]: "d1" })
     await once()
     assert.equal(sends().length, 1)
   })
 
-  test('시작 확인 시간 초과는 기록해 다음 틱에 다시 보내지 않는다', async () => {
-    setupConflict('completed')
-    send({ relaunch: { code: 1, stdout: 'STALLED-START d2 worktree_creating watch=90s,no-signs-of-life' } })
+  test("시작 확인 시간 초과는 기록해 다음 틱에 다시 보내지 않는다", async () => {
+    setupConflict("completed")
+    send({ relaunch: { code: 1, stdout: "STALLED-START d2 worktree_creating watch=90s,no-signs-of-life" } })
     await once()
-    assert.equal(hookInputs()[0]?.action, 'stalled')
+    assert.equal(hookInputs()[0]?.action, "stalled")
     assert.deepEqual(
       events()
-        .filter((e) => e.kind === 'CONFLICT-STALLED')
+        .filter((e) => e.kind === "CONFLICT-STALLED")
         .map((e) => ({ pr: e.pr, text: e.text })),
-      [{ pr: 7, text: 'd2 worktree_creating watch=90s,no-signs-of-life 사용자 판단 필요' }],
+      [{ pr: 7, text: "d2 worktree_creating watch=90s,no-signs-of-life 사용자 판단 필요" }],
     )
-    assert.deepEqual(record(), { [featKey()]: 'd1' })
+    assert.deepEqual(record(), { [featKey()]: "d1" })
     await once()
     assert.equal(sends().length, 1)
-    assert.equal(events().filter((e) => e.kind === 'CONFLICT-STALLED').length, 1)
+    assert.equal(events().filter((e) => e.kind === "CONFLICT-STALLED").length, 1)
   })
 
-  test('send-to-worker 가 1 이고 LAUNCHED 줄이 없으면 기록하지 않아 다음 틱이 다시 보낸다', async () => {
-    setupConflict('completed')
-    send({ relaunch: { code: 1, stdout: '' } })
+  test("send-to-worker 가 1 이고 LAUNCHED 줄이 없으면 기록하지 않아 다음 틱이 다시 보낸다", async () => {
+    setupConflict("completed")
+    send({ relaunch: { code: 1, stdout: "" } })
     await once()
     assert.deepEqual(record(), {})
     assert.deepEqual(hookInputs(), [])
@@ -384,12 +384,12 @@ describe('끝난 dispatch', () => {
   })
 })
 
-describe('이어 쓰지 못함', () => {
-  test('원격 인스턴스 설정이 있으면 띄운 기록이 없는 PR 의 충돌은 로그에만 남긴다', async () => {
-    const worktree = setupConflict('running')
-    git(repo, 'worktree', 'remove', '--force', worktree)
-    write(orchFile('peer-boundary.json'), JSON.stringify(REPO_CONFIG))
-    const r = await loop(['--foreground', '--once'])
+describe("이어 쓰지 못함", () => {
+  test("원격 인스턴스 설정이 있으면 띄운 기록이 없는 PR 의 충돌은 로그에만 남긴다", async () => {
+    const worktree = setupConflict("running")
+    git(repo, "worktree", "remove", "--force", worktree)
+    write(orchFile("peer-boundary.json"), JSON.stringify(REPO_CONFIG))
+    const r = await loop(["--foreground", "--once"])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /PEER-PR-SKIP #7 feat /)
     assert.deepEqual(events(), [])
@@ -397,102 +397,102 @@ describe('이어 쓰지 못함', () => {
     assert.deepEqual(record(), {})
   })
 
-  test('현재 인스턴스에서 띄웠던 PR 은 워크트리가 없어도 충돌을 알린다', async () => {
-    const worktree = setupConflict('running')
-    git(repo, 'worktree', 'remove', '--force', worktree)
-    write(orchFile('peer-boundary.json'), JSON.stringify(REPO_CONFIG))
+  test("현재 인스턴스에서 띄웠던 PR 은 워크트리가 없어도 충돌을 알린다", async () => {
+    const worktree = setupConflict("running")
+    git(repo, "worktree", "remove", "--force", worktree)
+    write(orchFile("peer-boundary.json"), JSON.stringify(REPO_CONFIG))
     write(
-      orchFile('state', 'launch-history.jsonl'),
+      orchFile("state", "launch-history.jsonl"),
       JSON.stringify({
-        dispatch: 'd1',
+        dispatch: "d1",
         at: new Date().toISOString(),
-        branch: 'feat',
+        branch: "feat",
         worktree,
-      }) + '\n',
+      }) + "\n",
     )
     await once()
     assert.deepEqual(
       events().map((row) => [row.kind, row.pr]),
-      [['CONFLICT-ORPHAN', 7]],
+      [["CONFLICT-ORPHAN", 7]],
     )
-    assert.deepEqual(record(), { [featKey()]: 'orphan' })
+    assert.deepEqual(record(), { [featKey()]: "orphan" })
   })
 
-  test('send-to-worker 가 3 이면 CONFLICT-ORPHAN 한 줄을 쓰고 orphan 으로 기록한다', async () => {
-    setupConflict('running')
+  test("send-to-worker 가 3 이면 CONFLICT-ORPHAN 한 줄을 쓰고 orphan 으로 기록한다", async () => {
+    setupConflict("running")
     send({ ended: true })
     await once()
     const lines = events()
     assert.equal(lines.length, 1, JSON.stringify(lines))
-    assert.equal(lines[0].kind, 'CONFLICT-ORPHAN')
+    assert.equal(lines[0].kind, "CONFLICT-ORPHAN")
     assert.equal(lines[0].pr, 7)
     assert.match(String(lines[0].text), /^d1 에 보낼 수 없다\(send-to-worker 종료 코드 3\)/)
-    assert.equal(hookInputs()[0]?.action, 'orphan')
-    assert.deepEqual(record(), { [featKey()]: 'orphan' })
+    assert.equal(hookInputs()[0]?.action, "orphan")
+    assert.deepEqual(record(), { [featKey()]: "orphan" })
   })
 
-  test('워크트리가 없으면 보내지 않고 CONFLICT-ORPHAN 이다', async () => {
-    const path = setupConflict('running')
-    git(repo, 'worktree', 'remove', '--force', path)
+  test("워크트리가 없으면 보내지 않고 CONFLICT-ORPHAN 이다", async () => {
+    const path = setupConflict("running")
+    git(repo, "worktree", "remove", "--force", path)
     await once()
     assert.deepEqual(sends(), [])
     assert.deepEqual(
       events().map((line) => [line.kind, line.pr, line.text]),
-      [['CONFLICT-ORPHAN', 7, '워크트리 없음. 새 worker 는 띄우지 않는다']],
+      [["CONFLICT-ORPHAN", 7, "워크트리 없음. 새 worker 는 띄우지 않는다"]],
     )
     const [input] = hookInputs()
-    assert.equal(input.action, 'orphan')
+    assert.equal(input.action, "orphan")
     assert.equal(input.worker, null)
-    assert.deepEqual(record(), { [featKey()]: 'orphan' })
+    assert.deepEqual(record(), { [featKey()]: "orphan" })
   })
 
-  test('worker-list 가 실패하면 기록도 pr-conflict 도 없고 WATCH-ERROR conflicts 한 줄이다', async () => {
-    const path = setupConflict('running')
-    workers([{ id: 'd1', status: 'running', path }], { workers_fail: true })
+  test("worker-list 가 실패하면 기록도 pr-conflict 도 없고 WATCH-ERROR conflicts 한 줄이다", async () => {
+    const path = setupConflict("running")
+    workers([{ id: "d1", status: "running", path }], { workers_fail: true })
     await once()
     assert.deepEqual(record(), {})
     assert.deepEqual(hookInputs(), [])
     assert.deepEqual(sends(), [])
     // 멈춤 확인도 같은 worker 목록을 읽지 못해 stalls 를 따로 알린다. 여기서는 충돌 처리만 본다
-    const lines = events().filter((line) => String(line.text).startsWith('conflicts: '))
+    const lines = events().filter((line) => String(line.text).startsWith("conflicts: "))
     assert.equal(lines.length, 1, JSON.stringify(lines))
-    assert.equal(lines[0].kind, 'WATCH-ERROR')
+    assert.equal(lines[0].kind, "WATCH-ERROR")
     assert.match(String(lines[0].text), /^conflicts: worker 목록을 읽지 못했다: .*worker-list offline/)
   })
 })
 
-describe('send-to-worker 의 사용법 오류', () => {
-  test('그 틱의 다음 충돌 PR 을 보내지 않고 WATCH-ERROR conflicts 한 줄이며, 틱 자식은 결과 줄과 0 이고 루프는 다음 틱을 돈다', async () => {
-    const one = branch('feat', { 'a.txt': '1\nfeat\n3\n' })
-    const two = branch('feat2', { 'a.txt': '1\nfeat2\n3\n' })
-    advanceMain({ 'a.txt': '1\nmain\n3\n' })
-    prs([7, 'feat', one.head], [9, 'feat2', two.head])
+describe("send-to-worker 의 사용법 오류", () => {
+  test("그 틱의 다음 충돌 PR 을 보내지 않고 WATCH-ERROR conflicts 한 줄이며, 틱 자식은 결과 줄과 0 이고 루프는 다음 틱을 돈다", async () => {
+    const one = branch("feat", { "a.txt": "1\nfeat\n3\n" })
+    const two = branch("feat2", { "a.txt": "1\nfeat2\n3\n" })
+    advanceMain({ "a.txt": "1\nmain\n3\n" })
+    prs([7, "feat", one.head], [9, "feat2", two.head])
     // 끝난 dispatch 의 후속 지시서에 모델 표에 없는 행이 들어가 send-to-worker 가 지시서 오류(2)로 끝난다
     workers([
-      { id: 'd7', status: 'completed', path: one.path },
-      { id: 'd9', status: 'completed', path: two.path },
+      { id: "d7", status: "completed", path: one.path },
+      { id: "d9", status: "completed", path: two.path },
     ])
     for (const [id, path] of [
-      ['d7', one.path],
-      ['d9', two.path],
+      ["d7", one.path],
+      ["d9", two.path],
     ]) {
       write(
-        orchFile('state', 'launched-workers', `${id}.json`),
+        orchFile("state", "launched-workers", `${id}.json`),
         JSON.stringify({
           dispatch: id,
           worktree: path,
-          agent: 'claude',
-          model: 'claude-opus-5-5',
-          effort: 'medium',
-          effective: { candidateOverride: { row: 'no-such-row', reason: '테스트용으로 없는 행' } },
+          agent: "claude",
+          model: "claude-opus-5-5",
+          effort: "medium",
+          effective: { candidateOverride: { row: "no-such-row", reason: "테스트용으로 없는 행" } },
         }),
       )
     }
-    write(orchFile('config.json'), JSON.stringify({ queue: { required: ['test'] }, pipeline: { tick_sec: 0.2 } }))
+    write(orchFile("config.json"), JSON.stringify({ queue: { required: ["test"] }, pipeline: { tick_sec: 0.2 } }))
     let ticks = 0
-    const rLoop = await loop(['--foreground'], {}, async (args, opts) => {
+    const rLoop = await loop(["--foreground"], {}, async (args, opts) => {
       const done = await inProcessTick(args, opts)
-      if (++ticks === 2) rmSync(orchFile('state', 'loop-runs', 'r.json'), { force: true })
+      if (++ticks === 2) rmSync(orchFile("state", "loop-runs", "r.json"), { force: true })
       return done
     })
     assert.equal(rLoop.code, 0, rLoop.stdout + rLoop.stderr)
@@ -500,32 +500,32 @@ describe('send-to-worker 의 사용법 오류', () => {
     assert.deepEqual(sends(), [])
     assert.ok(Number(loopState()?.ticks ?? 0) >= 2)
     assert.deepEqual(
-      readdirSync(orchFile('specs')).filter((file) => file.startsWith('spec-conflict-')),
-      ['spec-conflict-7.md'],
+      readdirSync(orchFile("specs")).filter((file) => file.startsWith("spec-conflict-")),
+      ["spec-conflict-7.md"],
     )
-    assert.equal((loopState()?.errors as Json | undefined)?.['conflicts@r'], 'send-to-worker 사용법 오류')
+    assert.equal((loopState()?.errors as Json | undefined)?.["conflicts@r"], "send-to-worker 사용법 오류")
     assert.deepEqual(
       conflictErrors().map((line) => line.text),
-      ['conflicts: send-to-worker 사용법 오류'],
+      ["conflicts: send-to-worker 사용법 오류"],
     )
     assert.deepEqual(record(), {})
     // 틱 자식 하나만 돌려도 결과 줄을 내고 0 으로 끝난다
-    const r = await loop(['--tick', '--tick-number', '3'])
+    const r = await loop(["--tick", "--tick-number", "3"])
     assert.equal(r.code, 0, r.stdout + r.stderr)
-    const last = JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '') as Json
-    assert.equal((last.errors as Json)['conflicts@r'], 'send-to-worker 사용법 오류')
-    assert.equal(conflictErrors().length, 2, '세 번째 실패 틱은 모음 알림 외에 바로 알림을 하나 보낸다')
-    const fourth = await loop(['--tick', '--tick-number', '4'])
+    const last = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "") as Json
+    assert.equal((last.errors as Json)["conflicts@r"], "send-to-worker 사용법 오류")
+    assert.equal(conflictErrors().length, 2, "세 번째 실패 틱은 모음 알림 외에 바로 알림을 하나 보낸다")
+    const fourth = await loop(["--tick", "--tick-number", "4"])
     assert.equal(fourth.code, 0, fourth.stdout + fourth.stderr)
-    assert.equal(conflictErrors().length, 2, '네 번째 실패 틱은 다시 알리지 않는다')
+    assert.equal(conflictErrors().length, 2, "네 번째 실패 틱은 다시 알리지 않는다")
   })
 })
 
-describe('생존 타이머', () => {
-  test('충돌 처리를 맡긴 틱을 기다리는 동안 alive_at 이 바뀌고 루프는 살아 있다', async () => {
-    setupConflict('running')
+describe("생존 타이머", () => {
+  test("충돌 처리를 맡긴 틱을 기다리는 동안 alive_at 이 바뀌고 루프는 살아 있다", async () => {
+    setupConflict("running")
     const during: { aliveAt: unknown; alive: boolean }[] = []
-    const done = await loop(['--foreground', '--once'], { ORCH_LOOP_ALIVE_SEC: '0.01' }, async (args, opts) => {
+    const done = await loop(["--foreground", "--once"], { ORCH_LOOP_ALIVE_SEC: "0.01" }, async (args, opts) => {
       const deadline = Date.now() + 2_000
       while (new Set(during.map((sample) => sample.aliveAt)).size < 2 && Date.now() < deadline) {
         const state = loopState()
@@ -540,6 +540,6 @@ describe('생존 타이머', () => {
       during.every((sample) => sample.alive),
       JSON.stringify(during),
     )
-    assert.equal(hookInputs()[0]?.action, 'notified')
+    assert.equal(hookInputs()[0]?.action, "notified")
   })
 })

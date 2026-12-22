@@ -24,40 +24,40 @@
 //   base 는 그때의 base SHA, from 은 그때의 PR HEAD, value 는 결과(update 는 updated 나 failed, worker 는 dispatch id 나 orphan)다.
 //   같은 (PR, base SHA) 에는 다시 걸지 않는다. 파일이 없거나 깨졌으면 빈 기록이다. 쓰기는 옆 파일에 쓰고 rename 한다
 
-import { isRecord } from '../../core/refresh.ts'
-import type { ForkFiles, RefreshRecord } from '../../core/refresh.ts'
-import { readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { git } from '../git.ts'
-import { makeParent, pathOf } from '../paths.ts'
+import { isRecord } from "../../core/refresh.ts"
+import type { ForkFiles, RefreshRecord } from "../../core/refresh.ts"
+import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { git } from "../git.ts"
+import { makeParent, pathOf } from "../paths.ts"
 
 export function forkFiles(repo: string, base: string, head: string): { ok: true; files: ForkFiles } | { ok: false; error: string } {
   const lines = (args: string[]): string[] | null => {
     const done = git(repo, args)
-    return done.code === 0 ? done.stdout.split('\n').filter((line) => line) : null
+    return done.code === 0 ? done.stdout.split("\n").filter((line) => line) : null
   }
-  const ancestor = git(repo, ['merge-base', '--is-ancestor', base, head])
+  const ancestor = git(repo, ["merge-base", "--is-ancestor", base, head])
   if (ancestor.code !== 0 && ancestor.code !== 1) return { ok: false, error: `git merge-base --is-ancestor ${base} ${head}: ${ancestor.stderr.trim() || `종료 코드 ${ancestor.code}`}` }
-  const mb = lines(['merge-base', base, head])?.[0]
+  const mb = lines(["merge-base", base, head])?.[0]
   if (!mb) return { ok: false, error: `git merge-base ${base} ${head} 가 커밋을 내지 않았다` }
-  const pr = lines(['diff', '--name-only', '--no-renames', mb, head])
-  const theirs = lines(['diff', '--name-only', '--no-renames', mb, base])
+  const pr = lines(["diff", "--name-only", "--no-renames", mb, head])
+  const theirs = lines(["diff", "--name-only", "--no-renames", mb, base])
   if (pr === null || theirs === null) return { ok: false, error: `git diff ${mb.slice(0, 8)} 를 읽지 못했다` }
   return { ok: true, files: { behind: ancestor.code === 1, pr, base: theirs } }
 }
 
 export function refreshFile(repo: string, override?: string): string {
-  return join(pathOf('state', repo, override), 'refresh.json')
+  return join(pathOf("state", repo, override), "refresh.json")
 }
 
 export function readRefresh(file: string): Record<string, RefreshRecord> {
   let raw: unknown
   try {
-    raw = JSON.parse(readFileSync(file, 'utf8'))
+    raw = JSON.parse(readFileSync(file, "utf8"))
   } catch {
     return {}
   }
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return {}
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {}
   return Object.fromEntries(Object.entries(raw).filter(([key, value]) => /^\d+$/.test(key) && isRecord(value))) as Record<string, RefreshRecord>
 }
 
@@ -69,9 +69,9 @@ export function writeRefresh(file: string, repo: string, records: Record<string,
       .map((key) => [key, records[key]]),
   )
   const temporary = `${file}.tmp`
-  writeFileSync(temporary, `${JSON.stringify(sorted, null, 2)}\n`, 'utf8')
+  writeFileSync(temporary, `${JSON.stringify(sorted, null, 2)}\n`, "utf8")
   renameSync(temporary, file)
 }
 
-export { refreshSettings, verdict, aheadInQueue, isRecord, LANDING_MS, IN_FLIGHT_MS, inFlight } from '../../core/refresh.ts'
-export type { RefreshSettings, ForkFiles, Verdict, RefreshRecord } from '../../core/refresh.ts'
+export { refreshSettings, verdict, aheadInQueue, isRecord, LANDING_MS, IN_FLIGHT_MS, inFlight } from "../../core/refresh.ts"
+export type { RefreshSettings, ForkFiles, Verdict, RefreshRecord } from "../../core/refresh.ts"

@@ -1,22 +1,22 @@
 #!/usr/bin/env node
-import { randomUUID } from 'node:crypto'
-import { accessSync, constants, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { delimiter, join } from 'node:path'
-import { check, parseHtml } from './check-report.ts'
-import { classDefNames, dropClassPathStroke } from './hand-drawn.ts'
-import { isMain, spawnSync, write } from './io.ts'
+import { randomUUID } from "node:crypto"
+import { accessSync, constants, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { delimiter, join } from "node:path"
+import { check, parseHtml } from "./check-report.ts"
+import { classDefNames, dropClassPathStroke } from "./hand-drawn.ts"
+import { isMain, spawnSync, write } from "./io.ts"
 
-const MERMAID_CLI = '@mermaid-js/mermaid-cli@12.2.0'
+const MERMAID_CLI = "@mermaid-js/mermaid-cli@12.2.0"
 function findBlocks(html: string) {
   const blocks: { start: number; end: number; line: number; source: string }[] = []
-  let pre: { start: number; line: number; source: string; state: 'before' | 'inside' | 'after' } | undefined
+  let pre: { start: number; line: number; source: string; state: "before" | "inside" | "after" } | undefined
   parseHtml(html, {
     start(tag, attrs, line, offset) {
-      if (tag === 'pre') {
-        pre = { start: offset, line, source: '', state: 'before' }
-      } else if (pre?.state === 'before' && tag === 'code' && attrs.some(([name, value]) => name === 'class' && value?.split(/\s+/).includes('language-mermaid'))) {
-        pre.state = 'inside'
+      if (tag === "pre") {
+        pre = { start: offset, line, source: "", state: "before" }
+      } else if (pre?.state === "before" && tag === "code" && attrs.some(([name, value]) => name === "class" && value?.split(/\s+/).includes("language-mermaid"))) {
+        pre.state = "inside"
       } else {
         pre = undefined
       }
@@ -26,17 +26,17 @@ function findBlocks(html: string) {
     },
     end(tag, _line, offset) {
       if (!pre) return
-      if (tag === 'code' && pre.state === 'inside') {
-        pre.state = 'after'
+      if (tag === "code" && pre.state === "inside") {
+        pre.state = "after"
         return
       }
-      if (tag === 'pre' && pre.state === 'after') {
+      if (tag === "pre" && pre.state === "after") {
         blocks.push({ start: pre.start, end: offset, line: pre.line, source: pre.source.trim() })
       }
       pre = undefined
     },
     data(text) {
-      if (pre?.state === 'inside') pre.source += text
+      if (pre?.state === "inside") pre.source += text
       else if (text.trim()) pre = undefined
     },
   })
@@ -48,11 +48,11 @@ function findChrome(): string | undefined {
   const candidates = override
     ? [override]
     : [
-        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-        ...(process.env.PATH ?? '')
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        ...(process.env.PATH ?? "")
           .split(delimiter)
           .filter(Boolean)
-          .flatMap((dir) => ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'].map((name) => join(dir, name))),
+          .flatMap((dir) => ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"].map((name) => join(dir, name))),
       ]
   return candidates.find((candidate) => {
     try {
@@ -65,43 +65,43 @@ function findChrome(): string | undefined {
 }
 
 function render(source: string, dir: string): string {
-  const input = join(dir, 'diagram.mmd')
-  const output = join(dir, 'diagram.svg')
+  const input = join(dir, "diagram.mmd")
+  const output = join(dir, "diagram.svg")
   const svgId = `report-mermaid-${randomUUID()}`
   writeFileSync(input, source)
   rmSync(output, { force: true })
   const result = spawnSync(
-    'npx',
+    "npx",
     [
-      '--yes',
+      "--yes",
       MERMAID_CLI,
-      '--input',
+      "--input",
       input,
-      '--output',
+      "--output",
       output,
-      '--configFile',
-      join(dir, 'mermaid.json'),
-      '--puppeteerConfigFile',
-      join(dir, 'puppeteer.json'),
-      '--svgId',
+      "--configFile",
+      join(dir, "mermaid.json"),
+      "--puppeteerConfigFile",
+      join(dir, "puppeteer.json"),
+      "--svgId",
       svgId,
-      '--backgroundColor',
-      'transparent',
-      '--no-font-embed',
-      '--quiet',
+      "--backgroundColor",
+      "transparent",
+      "--no-font-embed",
+      "--quiet",
     ],
     {
-      encoding: 'utf8',
-      env: { ...process.env, PUPPETEER_SKIP_DOWNLOAD: 'true' },
+      encoding: "utf8",
+      env: { ...process.env, PUPPETEER_SKIP_DOWNLOAD: "true" },
       timeout: 120_000,
     },
   )
   if (result.error) throw result.error
   if (result.status !== 0) throw new Error(result.stderr.trim() || `mermaid-cli 종료 코드 ${result.status}`)
-  const svg = readFileSync(output, 'utf8').trim()
-  if (!/^<svg[\s>][\s\S]*<\/svg>$/.test(svg)) throw new Error('SVG 출력이 없다')
-  const problems = check('report.html', `<html><body>${svg}</body></html>`)
-  if (problems.length) throw new Error(problems.map(([, , message]) => message).join('\n'))
+  const svg = readFileSync(output, "utf8").trim()
+  if (!/^<svg[\s>][\s\S]*<\/svg>$/.test(svg)) throw new Error("SVG 출력이 없다")
+  const problems = check("report.html", `<html><body>${svg}</body></html>`)
+  if (problems.length) throw new Error(problems.map(([, , message]) => message).join("\n"))
   return dropClassPathStroke(scopeSvgIds(svg, svgId), classDefNames(source))
 }
 
@@ -113,7 +113,7 @@ function scopeSvgIds(svg: string, svgId: string): string {
   const ids = new Map<string, string>()
   for (const match of svg.matchAll(tag)) {
     for (const [, name, value] of match[0].matchAll(attribute)) {
-      if (name === 'id' && value !== svgId && !value.startsWith(`${svgId}-`)) {
+      if (name === "id" && value !== svgId && !value.startsWith(`${svgId}-`)) {
         ids.set(value, `${svgId}-${value}`)
       }
     }
@@ -121,11 +121,11 @@ function scopeSvgIds(svg: string, svgId: string): string {
   if (ids.size === 0) return svg
   const scoped = svg.replace(tag, (markup) =>
     markup.replace(attribute, (attr, name: string, value: string) => {
-      if (name === 'id') return ` id="${ids.get(value) ?? value}"`
-      if (name === 'aria-labelledby' || name === 'aria-describedby') {
+      if (name === "id") return ` id="${ids.get(value) ?? value}"`
+      if (name === "aria-labelledby" || name === "aria-describedby") {
         return ` ${name}="${value.replace(/\S+/g, (id) => ids.get(id) ?? id)}"`
       }
-      if ((name === 'href' || name === 'xlink:href') && value.startsWith('#')) {
+      if ((name === "href" || name === "xlink:href") && value.startsWith("#")) {
         return ` ${name}="#${ids.get(value.slice(1)) ?? value.slice(1)}"`
       }
       return attr
@@ -135,19 +135,19 @@ function scopeSvgIds(svg: string, svgId: string): string {
 }
 
 function renderFile(file: string): number {
-  const html = readFileSync(file, 'utf8')
+  const html = readFileSync(file, "utf8")
   const blocks = findBlocks(html)
   if (blocks.length === 0) return 0
   const chrome = findChrome()
   if (!chrome) {
-    write(2, '설치된 Chrome 을 찾지 못해 Mermaid 코드 블록을 그대로 두었다. REPORT_CHROME_PATH 로 실행 파일을 지정할 수 있다.\n')
+    write(2, "설치된 Chrome 을 찾지 못해 Mermaid 코드 블록을 그대로 두었다. REPORT_CHROME_PATH 로 실행 파일을 지정할 수 있다.\n")
     return 1
   }
 
-  const dir = mkdtempSync(join(tmpdir(), 'report-mermaid-'))
+  const dir = mkdtempSync(join(tmpdir(), "report-mermaid-"))
   try {
-    writeFileSync(join(dir, 'puppeteer.json'), JSON.stringify({ executablePath: chrome }))
-    writeFileSync(join(dir, 'mermaid.json'), JSON.stringify({ look: 'handDrawn', htmlLabels: false }))
+    writeFileSync(join(dir, "puppeteer.json"), JSON.stringify({ executablePath: chrome }))
+    writeFileSync(join(dir, "mermaid.json"), JSON.stringify({ look: "handDrawn", htmlLabels: false }))
     const parts: string[] = []
     let offset = 0
     let failed = false
@@ -164,7 +164,7 @@ function renderFile(file: string): number {
         write(2, `${file}:${block.line}: Mermaid 렌더링에 실패해 코드 블록을 그대로 두었다. ${String(error)}\n`)
       }
     }
-    if (offset > 0) writeFileSync(file, parts.join('') + html.slice(offset))
+    if (offset > 0) writeFileSync(file, parts.join("") + html.slice(offset))
     return failed ? 1 : 0
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -174,7 +174,7 @@ function renderFile(file: string): number {
 // 명령 본체. argv 는 명령 이름 뒤의 인자다. 종료 코드 0 모두 바꿨거나 블록이 없다, 1 바꾸지 못한 블록이 있다, 2 인자나 파일 오류
 export function main(argv: string[]): number {
   try {
-    if (argv.length !== 1) throw new Error('사용법: render-mermaid.ts 보고서.html')
+    if (argv.length !== 1) throw new Error("사용법: render-mermaid.ts 보고서.html")
     return renderFile(argv[0])
   } catch (error) {
     write(2, `${String(error)}\n`)

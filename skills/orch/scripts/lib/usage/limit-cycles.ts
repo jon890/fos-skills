@@ -8,25 +8,25 @@
 // 쓰기는 파일 잠금(modules/file-lock.ts) 안에서 읽고 고쳐 rename 한다. 같은 열쇠는 큰 값만 남기므로 쓰는 순서가 결과를 바꾸지 않는다.
 // 부르는 곳: 띄우기(worker/launch-worker.ts)가 한도를 읽은 뒤, 상주 루프의 loop/steps/limit-cycles.ts(30분마다).
 // 쓰기 실패는 부르는 쪽이 LIMIT-CYCLES-FAIL 한 줄로 남기고 원래 동작을 계속한다.
-import { readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { withFileLock } from '../../../../../modules/file-lock.ts'
-import type { LimitReading } from '../accounts/launch-limits.ts'
-import { ensure, pathOf } from '../paths.ts'
+import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { withFileLock } from "../../../../../modules/file-lock.ts"
+import type { LimitReading } from "../accounts/launch-limits.ts"
+import { ensure, pathOf } from "../paths.ts"
 
 export type LimitCycle = { provider: string; account: string; limit: string; label: string; max_used: number; first_at: string; last_at: string; resets_at: string }
 export type LimitCycles = Record<string, LimitCycle>
-const FILE = 'limit-cycles.json'
+const FILE = "limit-cycles.json"
 const HOUR = 3600_000
 
 export const limitId = (window: { label: string; limit?: string }): string => (window.limit ? `${window.limit} ${window.label}` : window.label)
 export const roundedReset = (resetsAt: number): number => Math.round(resetsAt / HOUR) * HOUR
-export const cycleKey = (provider: string, account: string, limit: string, resetsAt: number): string => [provider, account, limit, new Date(roundedReset(resetsAt)).toISOString()].join('\t')
+export const cycleKey = (provider: string, account: string, limit: string, resetsAt: number): string => [provider, account, limit, new Date(roundedReset(resetsAt)).toISOString()].join("\t")
 
 export function readLimitCycles(repo: string): LimitCycles {
   try {
-    const data = JSON.parse(readFileSync(join(pathOf('state', repo), FILE), 'utf8'))
-    return data && typeof data === 'object' && !Array.isArray(data) ? data : {}
+    const data = JSON.parse(readFileSync(join(pathOf("state", repo), FILE), "utf8"))
+    return data && typeof data === "object" && !Array.isArray(data) ? data : {}
   } catch {
     return {}
   }
@@ -62,7 +62,7 @@ export function mergeReadings(cycles: LimitCycles, readings: LimitReading[]): Li
 
 export function recordLimitCycles(repo: string, readings: LimitReading[]): void {
   if (!readings.some((r) => r.account && r.windows.some((w) => w.used !== null))) return
-  const file = join(ensure('state', repo), FILE)
+  const file = join(ensure("state", repo), FILE)
   withFileLock(file, () => {
     const next = mergeReadings(readLimitCycles(repo), readings)
     const temp = `${file}.${process.pid}.tmp`
@@ -90,9 +90,9 @@ export function combineCycles(all: LimitCycles[]): LimitCycles {
 }
 
 export function isAccountCycle(c: { provider: string; limit: string; label: string }): boolean {
-  if (c.provider === 'claude') return c.limit === '주간'
-  if (c.provider === 'codex') return c.limit === 'codex 주간'
-  if (c.provider === 'grok') return c.label === '주간' || c.label === '월간'
+  if (c.provider === "claude") return c.limit === "주간"
+  if (c.provider === "codex") return c.limit === "codex 주간"
+  if (c.provider === "grok") return c.label === "주간" || c.label === "월간"
   return false
 }
 

@@ -3,8 +3,8 @@
 // 심볼릭 링크나 /var → /private/var 경로로 불리면 argv[1] 은 링크 경로이고 import.meta.url 은 실체 경로라
 // 둘 다 realpathSync 로 실체로 바꿔 비교한다. realpathSync 가 던지면 false 다.
 
-import { realpathSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { realpathSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 
 export function isMainModule(url: string, flag: boolean | undefined): boolean {
   if (flag) return true

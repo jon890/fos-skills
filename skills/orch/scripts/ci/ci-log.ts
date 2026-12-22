@@ -38,32 +38,32 @@
 //
 // 환경 변수: GH(gh 실행 파일), ORCH_CI_LOG_POLL_MS(--rerun 의 조회 간격, 기본 15000. 테스트가 줄인다)
 
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
-import { readJobLog } from '../lib/github/action-job-log.ts'
-import { expandArgs } from '../lib/args.ts'
-import { apiTarget, gh, ghJson, requiredNames } from '../lib/github/gh.ts'
-import { git, mainCheckout } from '../lib/git.ts'
-import { NO_LIMIT_MS } from '../lib/proc.ts'
-import { shQuote } from '../lib/py.ts'
-import { readLaunch } from '../lib/launch/launched.ts'
-import { orcaJson } from '../lib/orca.ts'
-import { allows, readSpecFrontmatter, specDiagnostics } from '../lib/spec/spec-frontmatter.ts'
-import { cleanLog, parseTarget, pickLines, splitChecks } from '../core/ci-log.ts'
-import type { FailedJob } from '../core/ci-log.ts'
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+import { readJobLog } from "../lib/github/action-job-log.ts"
+import { expandArgs } from "../lib/args.ts"
+import { apiTarget, gh, ghJson, requiredNames } from "../lib/github/gh.ts"
+import { git, mainCheckout } from "../lib/git.ts"
+import { NO_LIMIT_MS } from "../lib/proc.ts"
+import { shQuote } from "../lib/py.ts"
+import { readLaunch } from "../lib/launch/launched.ts"
+import { orcaJson } from "../lib/orca.ts"
+import { allows, readSpecFrontmatter, specDiagnostics } from "../lib/spec/spec-frontmatter.ts"
+import { cleanLog, parseTarget, pickLines, splitChecks } from "../core/ci-log.ts"
+import type { FailedJob } from "../core/ci-log.ts"
 
 const OPTIONS = {
-  job: { type: 'string' },
-  rerun: { type: 'boolean' },
-  'max-wait': { type: 'string' },
-  help: { type: 'boolean' },
+  job: { type: "string" },
+  rerun: { type: "boolean" },
+  "max-wait": { type: "string" },
+  help: { type: "boolean" },
 } as const
 
-const USAGE = 'orch ci log [<PR> | <job 주소>] [--job <job 번호>] [--rerun [--max-wait <초>]]'
-const REFUSED = '지시서에서 ci-rerun 허락을 확인하지 못했다. orch worker ask 로 코디네이터에게 요청한다'
+const USAGE = "orch ci log [<PR> | <job 주소>] [--job <job 번호>] [--rerun [--max-wait <초>]]"
+const REFUSED = "지시서에서 ci-rerun 허락을 확인하지 못했다. orch worker ask 로 코디네이터에게 요청한다"
 const DEFAULT_MAX_WAIT_SEC = 540
 const DEFAULT_POLL_MS = 15_000
 
@@ -73,10 +73,10 @@ type Pr = { number: number; url: string; headRefOid: string; baseRefName: string
 type Where = { host: string; slug: string }
 type RerunScope = { dispatch: string; branch?: string; pr?: number }
 
-const out = (line: string) => process.stdout.write(line + '\n')
-const err = (line: string) => process.stderr.write(line + '\n')
+const out = (line: string) => process.stdout.write(line + "\n")
+const err = (line: string) => process.stderr.write(line + "\n")
 // 오류 글의 마지막 비지 않은 줄. gh 는 원인(HTTP 상태, GraphQL 오류)을 끝 줄에 낸다
-const lastLine = (text: string) => text.trim().split('\n').at(-1)?.trim() || '원인 없음'
+const lastLine = (text: string) => text.trim().split("\n").at(-1)?.trim() || "원인 없음"
 
 function usage(reason: string): number {
   err(`ci-log: ${reason}`)
@@ -85,7 +85,7 @@ function usage(reason: string): number {
 }
 
 function api<T>(where: Where, path: string, cwd: string) {
-  return ghJson<T>(['api', '--hostname', where.host, `repos/${where.slug}/${path}`], { cwd, cache: false })
+  return ghJson<T>(["api", "--hostname", where.host, `repos/${where.slug}/${path}`], { cwd, cache: false })
 }
 
 function sleep(ms: number): void {
@@ -97,21 +97,21 @@ function workerRerunScope(repo: string, worktree: string): RerunScope | null {
   const terminal = process.env.ORCA_TERMINAL_HANDLE?.trim()
   if (!terminal) return null
   try {
-    const active = orcaJson<{ dispatchId?: string }>(['orchestration', 'check', '--terminal', terminal, '--peek'], { timeoutMs: 15_000 })
-    if (!active.ok || typeof active.data?.dispatchId !== 'string') return null
+    const active = orcaJson<{ dispatchId?: string }>(["orchestration", "check", "--terminal", terminal, "--peek"], { timeoutMs: 15_000 })
+    if (!active.ok || typeof active.data?.dispatchId !== "string") return null
     const launch = readLaunch(repo, active.data.dispatchId)
     if (!launch?.spec || launch.worktree !== worktree || launch.terminal !== terminal) return null
-    const spec = readSpecFrontmatter(readFileSync(launch.spec, 'utf8'))
-    if (spec.format === 'invalid') {
+    const spec = readSpecFrontmatter(readFileSync(launch.spec, "utf8"))
+    if (spec.format === "invalid") {
       for (const diagnostic of specDiagnostics(spec, launch.spec)) err(diagnostic)
       return null
     }
-    if (spec.format !== 'frontmatter' || !allows(spec.meta, 'ci-rerun')) return null
-    if (spec.meta.kind === 'review' || spec.meta.kind === 'verify') {
+    if (spec.format !== "frontmatter" || !allows(spec.meta, "ci-rerun")) return null
+    if (spec.meta.kind === "review" || spec.meta.kind === "verify") {
       return spec.meta.pr === undefined ? null : { dispatch: launch.dispatch, pr: spec.meta.pr }
     }
     const branch = spec.meta.branch
-    const current = git(worktree, ['branch', '--show-current'])
+    const current = git(worktree, ["branch", "--show-current"])
     if (!branch || launch.branch !== branch || current.code !== 0 || current.stdout.trim() !== branch) return null
     return { dispatch: launch.dispatch, branch, pr: spec.meta.pr }
   } catch {
@@ -121,8 +121,8 @@ function workerRerunScope(repo: string, worktree: string): RerunScope | null {
 
 // 전체 로그 자리. 작업 폴더의 .orch/scratch/ci-log 가 Git 이 무시하는 곳이면 거기, 아니면 시스템 임시 폴더다(설계 DECISION4)
 function logDir(top: string): string {
-  const local = join(top, '.orch', 'scratch', 'ci-log')
-  return git(top, ['check-ignore', '-q', join(local, 'x.log')]).code === 0 ? local : join(tmpdir(), 'orch-ci-log')
+  const local = join(top, ".orch", "scratch", "ci-log")
+  return git(top, ["check-ignore", "-q", join(local, "x.log")]).code === 0 ? local : join(tmpdir(), "orch-ci-log")
 }
 
 export function main(argv: string[]): number {
@@ -139,15 +139,15 @@ export function main(argv: string[]): number {
     out(`사용법: ${USAGE}`)
     return 0
   }
-  if (positionals.length > 1) return usage('위치 인자는 하나다')
-  const maxWait = values['max-wait'] === undefined ? DEFAULT_MAX_WAIT_SEC : Number(values['max-wait'])
-  if (!Number.isFinite(maxWait) || maxWait < 0) return usage(`--max-wait 는 0 이상의 초다: ${values['max-wait']}`)
-  if (values['max-wait'] !== undefined && !values.rerun) return usage('--max-wait 는 --rerun 과 함께 쓴다')
+  if (positionals.length > 1) return usage("위치 인자는 하나다")
+  const maxWait = values["max-wait"] === undefined ? DEFAULT_MAX_WAIT_SEC : Number(values["max-wait"])
+  if (!Number.isFinite(maxWait) || maxWait < 0) return usage(`--max-wait 는 0 이상의 초다: ${values["max-wait"]}`)
+  if (values["max-wait"] !== undefined && !values.rerun) return usage("--max-wait 는 --rerun 과 함께 쓴다")
   const target = parseTarget(positionals[0], values.job)
-  if (typeof target === 'string') return usage(target)
+  if (typeof target === "string") return usage(target)
 
-  const shown = git(process.cwd(), ['rev-parse', '--show-toplevel'])
-  if (shown.code !== 0 || !shown.stdout.trim()) return usage('git 저장소 안에서 부른다')
+  const shown = git(process.cwd(), ["rev-parse", "--show-toplevel"])
+  if (shown.code !== 0 || !shown.stdout.trim()) return usage("git 저장소 안에서 부른다")
   const top = realpathSync(shown.stdout.trim())
   const main = mainCheckout(top)
   const workerWrite = values.rerun && top !== main
@@ -172,34 +172,34 @@ export function main(argv: string[]): number {
   let label: string
   let required: string[] | null = null
   const attempts = new Map<string, number>()
-  if (scope || target.kind === 'branch' || target.kind === 'pr') {
-    const fields = 'number,url,headRefOid,baseRefName,statusCheckRollup' + (scope ? ',headRefName,isCrossRepository' : '')
-    const number = target.kind === 'pr' ? target.number : scope?.pr?.toString()
+  if (scope || target.kind === "branch" || target.kind === "pr") {
+    const fields = "number,url,headRefOid,baseRefName,statusCheckRollup" + (scope ? ",headRefName,isCrossRepository" : "")
+    const number = target.kind === "pr" ? target.number : scope?.pr?.toString()
     if (scope?.pr && number && Number(number) !== scope.pr) {
       out(`REFUSED 지시서에 연결된 PR #${scope.pr} 의 CI 작업만 다시 돌릴 수 있다`)
       return 1
     }
-    const pr = ghJson<Pr>(['pr', 'view', ...(number ? [number] : []), '--json', fields], { cwd: top, cache: false, repoFromCwd: true })
+    const pr = ghJson<Pr>(["pr", "view", ...(number ? [number] : []), "--json", fields], { cwd: top, cache: false, repoFromCwd: true })
     if (!pr.ok) {
-      fail('PR 조회', pr.error)
+      fail("PR 조회", pr.error)
       return 1
     }
     if (scope && ((scope.branch !== undefined && pr.data.headRefName !== scope.branch) || pr.data.isCrossRepository !== false || (number && pr.data.number !== Number(number)))) {
-      out('REFUSED 이 워크트리의 작업 PR 을 확인하지 못했다')
+      out("REFUSED 이 워크트리의 작업 PR 을 확인하지 못했다")
       return 1
     }
     const at = apiTarget(pr.data.url)
     if (!at) {
-      fail('PR 조회', `PR 주소를 읽지 못했다: ${pr.data.url}`)
+      fail("PR 조회", `PR 주소를 읽지 못했다: ${pr.data.url}`)
       return 1
     }
     where = at
     label = `#${pr.data.number}`
     ;({ failedJobs: jobs, external, pending } = splitChecks(pr.data.statusCheckRollup, pr.data.headRefOid, where.host, where.slug))
-    if (target.kind === 'job' || target.kind === 'job-id') {
-      jobs = jobs.filter(({ job, run }) => job === target.job && (target.kind === 'job-id' || (target.host === where.host && target.slug === where.slug && target.run === run)))
+    if (target.kind === "job" || target.kind === "job-id") {
+      jobs = jobs.filter(({ job, run }) => job === target.job && (target.kind === "job-id" || (target.host === where.host && target.slug === where.slug && target.run === run)))
       if (!jobs.length) {
-        out('REFUSED 이 작업 PR 의 실패 job 을 가리키는지 확인한다')
+        out("REFUSED 이 작업 PR 의 실패 job 을 가리키는지 확인한다")
         return 1
       }
       label = `job ${target.job}`
@@ -213,37 +213,37 @@ export function main(argv: string[]): number {
       /* 필수 여부를 모르면 표시만 뺀다 */
     }
   } else {
-    if (target.kind === 'job') where = { host: target.host, slug: target.slug }
+    if (target.kind === "job") where = { host: target.host, slug: target.slug }
     else {
-      const repo = ghJson<{ url: string }>(['repo', 'view', '--json', 'url'], { cwd: top, cache: false, repoFromCwd: true })
+      const repo = ghJson<{ url: string }>(["repo", "view", "--json", "url"], { cwd: top, cache: false, repoFromCwd: true })
       const at = repo.ok ? apiTarget(repo.data.url) : null
       if (!at) {
-        fail('저장소 조회', repo.ok ? `저장소 주소를 읽지 못했다: ${repo.data.url}` : repo.error)
+        fail("저장소 조회", repo.ok ? `저장소 주소를 읽지 못했다: ${repo.data.url}` : repo.error)
         return 1
       }
       where = at
     }
     const job = api<Job>(where, `actions/jobs/${target.job}`, top)
     if (!job.ok) {
-      fail('job 조회', job.error)
+      fail("job 조회", job.error)
       return 1
     }
     label = `job ${job.data.id}`
     attempts.set(String(job.data.id), job.data.run_attempt ?? 1)
-    if (job.data.status !== 'completed') pending = [job.data.name]
-    else if (['failure', 'cancelled', 'timed_out', 'startup_failure', 'action_required'].includes(job.data.conclusion ?? '')) {
-      jobs = [{ name: job.data.name, conclusion: (job.data.conclusion ?? '').toUpperCase(), url: job.data.html_url, run: String(job.data.run_id), job: String(job.data.id) }]
+    if (job.data.status !== "completed") pending = [job.data.name]
+    else if (["failure", "cancelled", "timed_out", "startup_failure", "action_required"].includes(job.data.conclusion ?? "")) {
+      jobs = [{ name: job.data.name, conclusion: (job.data.conclusion ?? "").toUpperCase(), url: job.data.html_url, run: String(job.data.run_id), job: String(job.data.id) }]
     }
   }
 
   // 실패 job 마다 로그를 받아 고른 줄을 보인다
-  const dir = jobs.length > 0 ? logDir(top) : ''
+  const dir = jobs.length > 0 ? logDir(top) : ""
   for (const job of jobs) {
-    const optional = required && !required.includes(job.name) ? ' (필수 아님)' : ''
+    const optional = required && !required.includes(job.name) ? " (필수 아님)" : ""
     out(`JOB ${job.name} ${job.conclusion} ${job.url}${optional}`)
     const got = readJobLog(top, where.host, where.slug, job.job)
     if (got.code !== 0) {
-      fail('로그 받기', got.stderr || got.stdout)
+      fail("로그 받기", got.stderr || got.stdout)
       continue
     }
     const clean = cleanLog(got.stdout)
@@ -256,7 +256,7 @@ export function main(argv: string[]): number {
       writeFileSync(file, clean)
       out(`LOG ${file}`)
     } catch (e) {
-      fail('로그 저장', (e as Error).message)
+      fail("로그 저장", (e as Error).message)
     }
   }
   for (const row of external) out(`EXTERNAL ${row.name} ${row.url}`)
@@ -281,7 +281,7 @@ export function main(argv: string[]): number {
         if (one === undefined) {
           const job = api<Job>(where, `actions/jobs/${failedJob.job}`, top)
           if (!job.ok) {
-            fail('job 조회', job.error)
+            fail("job 조회", job.error)
             readAll = false
             break
           }
@@ -292,7 +292,7 @@ export function main(argv: string[]): number {
       if (!readAll) continue
       const info = api<Run>(where, `actions/runs/${run}`, top)
       if (!info.ok) {
-        fail('실행 조회', info.error)
+        fail("실행 조회", info.error)
         continue
       }
       if (attempt < (info.data.run_attempt ?? 1)) {
@@ -324,7 +324,7 @@ export function main(argv: string[]): number {
           left.delete(run)
           continue
         }
-        if (info.data.status !== 'completed') continue
+        if (info.data.status !== "completed") continue
         left.delete(run)
         if (scope) {
           const current = workerRerunScope(main, top)
@@ -333,23 +333,23 @@ export function main(argv: string[]): number {
             return 1
           }
         }
-        const path = target.kind === 'job' || target.kind === 'job-id' ? `actions/jobs/${entry.jobs[0].job}/rerun` : `actions/runs/${run}/rerun-failed-jobs`
-        const posted = gh(['api', '-X', 'POST', '--hostname', where.host, `repos/${where.slug}/${path}`], { cwd: top, cache: false, timeoutMs: NO_LIMIT_MS })
+        const path = target.kind === "job" || target.kind === "job-id" ? `actions/jobs/${entry.jobs[0].job}/rerun` : `actions/runs/${run}/rerun-failed-jobs`
+        const posted = gh(["api", "-X", "POST", "--hostname", where.host, `repos/${where.slug}/${path}`], { cwd: top, cache: false, timeoutMs: NO_LIMIT_MS })
         if (posted.code !== 0) {
-          fail('다시 돌리기', posted.stderr || posted.stdout)
+          fail("다시 돌리기", posted.stderr || posted.stdout)
           continue
         }
-        out(`RERUN ${entry.url} ${entry.jobs.map((job) => job.name).join(',')}`)
+        out(`RERUN ${entry.url} ${entry.jobs.map((job) => job.name).join(",")}`)
       }
     }
     for (const [run, error] of lastError) {
-      fail('실행 조회', error)
+      fail("실행 조회", error)
       left.delete(run)
     }
     if (left.size > 0) {
       waiting = true
       for (const entry of left.values()) out(`WAITING ${entry.url}`)
-      out(`NEXT ${['orch', 'ci', 'log', ...argv].map((word) => (/^[\w./:=-][\w./:#=-]*$/u.test(word) ? word : shQuote(word))).join(' ')}`)
+      out(`NEXT ${["orch", "ci", "log", ...argv].map((word) => (/^[\w./:=-][\w./:#=-]*$/u.test(word) ? word : shQuote(word))).join(" ")}`)
     }
   }
   return failed ? 1 : waiting ? 3 : 0

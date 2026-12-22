@@ -18,26 +18,26 @@
 // 심링크로 불려도 실체 옆의 driver 폴더를 찾는다(Node 가 모듈 경로를 실체로 푼다).
 // main 을 내보내고 직접 실행일 때만 스스로 돈다.
 
-import { readFileSync } from 'node:fs'
-import { cmdDoctor, cmdInstall } from './driver/admin.ts'
-import { parseDropFileArgs, parseJsArgs, parsePointerArgs, parseResetArgs, parseShotArgs, parseUploadArgs } from './driver/args.ts'
-import type { Backend } from './driver/backends/base.ts'
-import { backendByName, loadBackend, resolveBackendName, unknownBackendMessage } from './driver/backends/index.ts'
-import { COMMAND_MAP, COMMANDS, META_COMMANDS, renderHelp, required, usage } from './driver/commands.ts'
-import { configPath, configResolution } from './driver/config.ts'
-import { DriverError, EXIT_FAIL, EXIT_USAGE, UsageError } from './driver/errors.ts'
-import { eprint, isMain, print } from './driver/io.ts'
-import { PyFloat, dumpJson, normalizeNewlines, osErrorMessage, pyDecode, pyFloatStr, pyPath } from './driver/pylike.ts'
-import { withRuntime, type Runtime } from './driver/runtime.ts'
+import { readFileSync } from "node:fs"
+import { cmdDoctor, cmdInstall } from "./driver/admin.ts"
+import { parseDropFileArgs, parseJsArgs, parsePointerArgs, parseResetArgs, parseShotArgs, parseUploadArgs } from "./driver/args.ts"
+import type { Backend } from "./driver/backends/base.ts"
+import { backendByName, loadBackend, resolveBackendName, unknownBackendMessage } from "./driver/backends/index.ts"
+import { COMMAND_MAP, COMMANDS, META_COMMANDS, renderHelp, required, usage } from "./driver/commands.ts"
+import { configPath, configResolution } from "./driver/config.ts"
+import { DriverError, EXIT_FAIL, EXIT_USAGE, UsageError } from "./driver/errors.ts"
+import { eprint, isMain, print } from "./driver/io.ts"
+import { PyFloat, dumpJson, normalizeNewlines, osErrorMessage, pyDecode, pyFloatStr, pyPath } from "./driver/pylike.ts"
+import { withRuntime, type Runtime } from "./driver/runtime.ts"
 
 // 포인터 명령이 받는 좌표 쌍의 수와 --button 허용 여부
 const POINTER_SHAPES: Record<string, [number, boolean]> = { click: [1, true], drag: [2, true], hover: [1, false] }
 
 // 옵션을 떼어 위치 인자로 정규화한다. 백엔드는 옵션 문법을 알 필요가 없다
 function normalizeArgs(cmd: string, args: string[], backend: Backend): any[] {
-  if (cmd === 'js' || cmd === 'jsfile') {
+  if (cmd === "js" || cmd === "jsfile") {
     const parsed: any[] = parseJsArgs(args)
-    if (cmd === 'jsfile') {
+    if (cmd === "jsfile") {
       const path = pyPath(parsed[1])
       try {
         parsed[1] = normalizeNewlines(pyDecode(readFileSync(path)))
@@ -49,10 +49,10 @@ function normalizeArgs(cmd: string, args: string[], backend: Backend): any[] {
     if (parsed[2] !== null && !backend.jsTimeout) throw new UsageError(`${backend.name} 백엔드는 js 의 --timeout 을 지원하지 않는다.`)
     return parsed
   }
-  if (cmd === 'reset') return parseResetArgs(args)
-  if (cmd === 'upload') return parseUploadArgs(args)
-  if (cmd === 'drop-file') return parseDropFileArgs(args)
-  if (cmd === 'shot') {
+  if (cmd === "reset") return parseResetArgs(args)
+  if (cmd === "upload") return parseUploadArgs(args)
+  if (cmd === "drop-file") return parseDropFileArgs(args)
+  if (cmd === "shot") {
     const parsed = parseShotArgs(args)
     if (parsed[2] !== undefined && !backend.shotSize) throw new UsageError(`${backend.name} 백엔드는 shot 의 --size 를 지원하지 않는다.`)
     return parsed
@@ -65,21 +65,21 @@ function normalizeArgs(cmd: string, args: string[], backend: Backend): any[] {
 }
 
 // jsfile 은 js 를 그대로 쓰므로 js 를 지원하면 함께 지원한다
-const effectiveCommands = (supported: ReadonlySet<string>): Set<string> => new Set([...supported, ...(supported.has('js') ? ['jsfile'] : [])])
+const effectiveCommands = (supported: ReadonlySet<string>): Set<string> => new Set([...supported, ...(supported.has("js") ? ["jsfile"] : [])])
 
 // print(result). 문자열은 그대로, 수는 str() 꼴이다
 function printResult(result: unknown): void {
   if (result instanceof Map || Array.isArray(result)) print(dumpJson(result))
   else if (result instanceof PyFloat) print(pyFloatStr(result.value))
-  else if (typeof result === 'boolean') print(result ? 'True' : 'False')
+  else if (typeof result === "boolean") print(result ? "True" : "False")
   else print(String(result))
 }
 
 function run(argv: string[]): number {
-  const cmd = argv.length ? argv[0] : ''
+  const cmd = argv.length ? argv[0] : ""
   const args = argv.slice(1)
 
-  if (['', 'help', '-h', '--help'].includes(cmd)) {
+  if (["", "help", "-h", "--help"].includes(cmd)) {
     // 도움말은 백엔드가 없어도 나와야 한다. 무엇을 설치해야 하는지 여기서 읽기 때문이다.
     let backendName: string | null = null
     let unsupported = new Set<string>()
@@ -98,17 +98,17 @@ function run(argv: string[]): number {
     return cmd ? 0 : EXIT_USAGE
   }
 
-  if (cmd === 'doctor') return cmdDoctor()
+  if (cmd === "doctor") return cmdDoctor()
 
-  if (cmd === 'config-path') {
+  if (cmd === "config-path") {
     // 파일이 있는지는 보지 않는다. 미리보기 같은 호출자가 드라이버와 같은 파일을 읽으려고 묻는다.
     print(configPath())
     return 0
   }
 
-  if (cmd === 'install') return cmdInstall(args)
+  if (cmd === "install") return cmdInstall(args)
 
-  if (cmd === 'driver') {
+  if (cmd === "driver") {
     // 설치 여부는 보지 않는다. 어느 백엔드가 잡히는지 묻는 명령이라 설치 전에도 답해야 한다.
     // 다만 모르는 이름은 여기서 막는다. 그대로 흘리면 첫 조작에서야 드러난다.
     const [name, source] = resolveBackendName()
@@ -119,7 +119,7 @@ function run(argv: string[]): number {
 
   const spec = COMMAND_MAP.get(cmd)
   if (spec === undefined) {
-    const known = [...COMMANDS, ...META_COMMANDS].map((c) => c.name).join(', ')
+    const known = [...COMMANDS, ...META_COMMANDS].map((c) => c.name).join(", ")
     throw new UsageError(`모르는 명령: ${cmd}\n쓸 수 있는 명령: ${known}\n자세한 사용법은 help 로 본다.`)
   }
 
@@ -131,7 +131,7 @@ function run(argv: string[]): number {
   }
 
   const normalized = normalizeArgs(cmd, args, backend)
-  const result = backend.dispatch(cmd !== 'jsfile' ? cmd : 'js', normalized)
+  const result = backend.dispatch(cmd !== "jsfile" ? cmd : "js", normalized)
   if (result === null || result === undefined) return 0
   printResult(result)
   return 0

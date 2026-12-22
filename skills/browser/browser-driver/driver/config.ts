@@ -1,11 +1,11 @@
 // 설정 파일과 기본 제한 시간.
 
-import { readdirSync, statSync } from 'node:fs'
-import { dirname } from 'node:path'
-import { JsonDecodeError, exists, isFile, loadJson, osErrorMessage, pyExpanduser, pyHomePrefix, pyPath, pyReadText, pyResolve, pyStrCompare, pyTruthy, shQuote } from './pylike.ts'
-import { UsageError } from './errors.ts'
-import { eprint } from './io.ts'
-import { currentRuntime, runtimeEnv } from './runtime.ts'
+import { readdirSync, statSync } from "node:fs"
+import { dirname } from "node:path"
+import { JsonDecodeError, exists, isFile, loadJson, osErrorMessage, pyExpanduser, pyHomePrefix, pyPath, pyReadText, pyResolve, pyStrCompare, pyTruthy, shQuote } from "./pylike.ts"
+import { UsageError } from "./errors.ts"
+import { eprint } from "./io.ts"
+import { currentRuntime, runtimeEnv } from "./runtime.ts"
 
 export const READY_TIMEOUT_DEFAULT = 30000n
 export const WAIT_TIMEOUT_DEFAULT = 10000n
@@ -35,12 +35,12 @@ export function claudeConfigDir(env: Env, home?: string): string {
 // 저장소 체크아웃이나 ~/.claude/scripts/ 링크는 이 꼴이 아니므로 실체 경로를 본다.
 // 읽기만 한다.
 export function pluginDataDir(moduleFile: string, env: Env, home?: string): string | null {
-  const parts = pyResolve(moduleFile).split('/')
-  const tail = ['skills', 'browser', 'browser-driver', 'driver']
+  const parts = pyResolve(moduleFile).split("/")
+  const tail = ["skills", "browser", "browser-driver", "driver"]
   if (parts.length < 11 || !tail.every((name, i) => parts.at(i - 5) === name)) return null
   const [plugins, cache, marketplace, plugin] = parts.slice(-10, -6)
-  if (plugins !== 'plugins' || cache !== 'cache') return null
-  let root = pyPath(parts.slice(0, -10).join('/') || '/')
+  if (plugins !== "plugins" || cache !== "cache") return null
+  let root = pyPath(parts.slice(0, -10).join("/") || "/")
   if (isFile(pyPath(`${root}/config.toml`))) root = claudeConfigDir(env, home)
   return `${root}/plugins/data/${plugin}-${marketplace}`
 }
@@ -59,34 +59,34 @@ export type ConfigResolution = { path: string; reason: string; searched: string[
 export function resolveConfig(env: Env, moduleFile: string, home?: string): ConfigResolution {
   if (env.BROWSER_CONFIG) {
     const path = pyPath(env.BROWSER_CONFIG)
-    return { path, reason: '환경변수 BROWSER_CONFIG', searched: [path], warning: '' }
+    return { path, reason: "환경변수 BROWSER_CONFIG", searched: [path], warning: "" }
   }
   const searched: string[] = []
   const warnings: string[] = []
-  let path = ''
+  let path = ""
   let reason: string
   const data = pluginDataDir(moduleFile, env, home)
   if (data !== null) {
     path = `${data}/browser.config.json`
     searched.push(path)
-    if (isFile(path)) return { path, reason: '설치 캐시의 해당 플러그인 데이터 폴더', searched, warning: '' }
-    reason = '해당 플러그인 데이터 폴더에 설정이 없어 설정 없이 돈다'
+    if (isFile(path)) return { path, reason: "설치 캐시의 해당 플러그인 데이터 폴더", searched, warning: "" }
+    reason = "해당 플러그인 데이터 폴더에 설정이 없어 설정 없이 돈다"
   } else {
     const dataRoot = `${claudeConfigDir(env, home)}/plugins/data`
     searched.push(`${dataRoot}/*/browser.config.json`)
     const candidates = globConfigs(dataRoot)
     searched.push(...candidates)
-    if (candidates.length === 1) return { path: candidates[0], reason: '설치 캐시 밖에서 플러그인 데이터 설정 후보가 하나', searched, warning: '' }
+    if (candidates.length === 1) return { path: candidates[0], reason: "설치 캐시 밖에서 플러그인 데이터 설정 후보가 하나", searched, warning: "" }
     if (candidates.length > 0) {
-      reason = '설치 캐시 밖에서 플러그인 데이터 설정 후보가 여러 개여서 설정 없이 돈다'
-      warnings.push(`경고: ${reason}\n후보 목록:\n${candidates.map((p) => `  ${p}`).join('\n')}\n쓸 파일을 BROWSER_CONFIG 로 지정한다.`)
+      reason = "설치 캐시 밖에서 플러그인 데이터 설정 후보가 여러 개여서 설정 없이 돈다"
+      warnings.push(`경고: ${reason}\n후보 목록:\n${candidates.map((p) => `  ${p}`).join("\n")}\n쓸 파일을 BROWSER_CONFIG 로 지정한다.`)
     } else {
-      reason = '설치 캐시 밖에서 플러그인 데이터 설정 후보가 없어 설정 없이 돈다'
+      reason = "설치 캐시 밖에서 플러그인 데이터 설정 후보가 없어 설정 없이 돈다"
     }
   }
   const old = oldConfig(home)
   if (isFile(old)) warnings.push(oldConfigNotice(old, path))
-  return { path, reason, searched, warning: warnings.join('\n') }
+  return { path, reason, searched, warning: warnings.join("\n") }
 }
 
 // 예전 위치의 설정을 읽지 않는다는 경고와 옮기는 명령이다
@@ -135,17 +135,17 @@ export function configResolution(): ConfigResolution {
 }
 export const configPath = (): string => configResolution().path
 // 안내 문구에 넣을 설정 파일 이름이다. 경로가 없으면 BROWSER_CONFIG 로 지정하라고 쓴다
-export const configTarget = (): string => configPath() || 'BROWSER_CONFIG 로 지정한 설정 파일'
+export const configTarget = (): string => configPath() || "BROWSER_CONFIG 로 지정한 설정 파일"
 
 // 용도별 프로필 설정이 없을 때 실제 탐색 경로와 복구 명령을 안내한다
 export function profileConfigGuidance(): string {
   const paths = configResolution()
     .searched.map((p) => `  ${p}`)
-    .join('\n')
+    .join("\n")
   return (
-    `\n설정 파일: ${configPath() || '(없음)'}\n설정 판정: ${configResolution().reason}` +
+    `\n설정 파일: ${configPath() || "(없음)"}\n설정 판정: ${configResolution().reason}` +
     `\n찾아본 경로:\n${paths}` +
-    '\negoProfiles 가 있는 설정 파일을 BROWSER_CONFIG 로 지정한다.' +
+    "\negoProfiles 가 있는 설정 파일을 BROWSER_CONFIG 로 지정한다." +
     '\n  export BROWSER_CONFIG="/실제/설정/browser.config.json"'
   )
 }

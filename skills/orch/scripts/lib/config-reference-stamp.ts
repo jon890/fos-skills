@@ -12,24 +12,24 @@
 //   생성기가 쓰지 않고 끝나면 <orch 루트>/state/config-reference.json 에 { stamp, reason, at } 을 남긴다. 같은 지문이면
 //   reason kept(Git 이 추적해 보존)는 번들이 바뀔 때까지, failed 는 RETRY_MS 동안 다시 띄우지 않는다. 명령마다 생성기를 띄워 느려지지 않게 하려는 것이다.
 //   생성기가 실패해도 부른 명령은 계속한다. 이유는 생성기가 stderr 에 낸다.
-import { AsyncLocalStorage } from 'node:async_hooks'
-import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { mainCheckout } from './git.ts'
-import { NAMES, orchDir, pathOf } from './paths.ts'
+import { AsyncLocalStorage } from "node:async_hooks"
+import { spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { join, resolve } from "node:path"
+import { mainCheckout } from "./git.ts"
+import { NAMES, orchDir, pathOf } from "./paths.ts"
 
-export const REFERENCE_MARK = 'orch-config-reference'
+export const REFERENCE_MARK = "orch-config-reference"
 const MARK_LINE = new RegExp(`^// ${REFERENCE_MARK} stamp=(\\S+)`)
 export const RETRY_MS = 10 * 60_000
 
 function pluginVersion(bundle: string): string {
   try {
-    const version: unknown = JSON.parse(readFileSync(join(bundle, '.claude-plugin', 'plugin.json'), 'utf8')).version
-    return typeof version === 'string' && version ? version : '-'
+    const version: unknown = JSON.parse(readFileSync(join(bundle, ".claude-plugin", "plugin.json"), "utf8")).version
+    return typeof version === "string" && version ? version : "-"
   } catch {
-    return '-'
+    return "-"
   }
 }
 
@@ -37,73 +37,73 @@ function pluginVersion(bundle: string): string {
 // 해시에 넣는 파일 이름은 이 폴더 기준이라, 호출처마다 경로 모양이 다르면 같은 번들이 다른 지문이 되어 참고 파일을 번갈아 다시 쓴다
 export function referenceStamp(given: string): { stamp: string; version: string } {
   const scriptsDir = resolve(given)
-  const bundle = resolve(scriptsDir, '..', '..', '..')
+  const bundle = resolve(scriptsDir, "..", "..", "..")
   const version = pluginVersion(bundle)
-  const hash = createHash('sha256').update(version)
-  const core = join(scriptsDir, 'core')
+  const hash = createHash("sha256").update(version)
+  const core = join(scriptsDir, "core")
   const files = [
     ...readdirSync(core)
-      .filter((name) => name.endsWith('.ts') && !name.endsWith('.spec.ts'))
+      .filter((name) => name.endsWith(".ts") && !name.endsWith(".spec.ts"))
       .sort()
       .map((name) => join(core, name)),
-    join(scriptsDir, 'lib', 'setup', 'config-reference.ts'),
+    join(scriptsDir, "lib", "setup", "config-reference.ts"),
   ]
   for (const file of files) {
     const stat = statSync(file)
     hash.update(`\n${file.slice(scriptsDir.length)}:${stat.size}:${stat.mtimeMs}`)
   }
-  return { stamp: hash.digest('hex').slice(0, 16), version }
+  return { stamp: hash.digest("hex").slice(0, 16), version }
 }
 
 function readHead(file: string, bytes = 1024): string {
-  const fd = openSync(file, 'r')
+  const fd = openSync(file, "r")
   try {
     const buffer = Buffer.alloc(bytes)
     const read = readSync(fd, buffer, 0, bytes, 0)
-    return buffer.subarray(0, read).toString('utf8')
+    return buffer.subarray(0, read).toString("utf8")
   } finally {
     closeSync(fd)
   }
 }
 
-export function readStamp(file: string): { kind: 'missing' } | { kind: 'foreign' } | { kind: 'ours'; stamp: string } {
+export function readStamp(file: string): { kind: "missing" } | { kind: "foreign" } | { kind: "ours"; stamp: string } {
   let head: string
   try {
-    if (!statSync(file).isFile()) return { kind: 'foreign' }
+    if (!statSync(file).isFile()) return { kind: "foreign" }
     head = readHead(file)
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'missing' }
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing" }
     throw e
   }
-  const match = MARK_LINE.exec(head.split('\n')[0])
-  return match ? { kind: 'ours', stamp: match[1] } : { kind: 'foreign' }
+  const match = MARK_LINE.exec(head.split("\n")[0])
+  return match ? { kind: "ours", stamp: match[1] } : { kind: "foreign" }
 }
 
 export function stampLine(stamp: { stamp: string; version: string }): string {
   return `// ${REFERENCE_MARK} stamp=${stamp.stamp} version=${stamp.version}`
 }
 
-type Held = { stamp: string; reason: 'kept' | 'failed'; at: number }
-const heldFile = (repo: string) => join(pathOf('state', repo), 'config-reference.json')
+type Held = { stamp: string; reason: "kept" | "failed"; at: number }
+const heldFile = (repo: string) => join(pathOf("state", repo), "config-reference.json")
 
 // 생성기가 쓰지 않고 끝난 지문을 남기거나(reason) 지운다(null)
-export function markHeld(repo: string, stamp: string, reason: Held['reason'] | null, now = Date.now()): void {
+export function markHeld(repo: string, stamp: string, reason: Held["reason"] | null, now = Date.now()): void {
   const file = heldFile(repo)
   if (reason === null) return rmSync(file, { force: true })
-  mkdirSync(pathOf('state', repo), { recursive: true })
+  mkdirSync(pathOf("state", repo), { recursive: true })
   writeFileSync(file, `${JSON.stringify({ stamp, reason, at: now })}\n`)
 }
 
 function held(repo: string, stamp: string, now: number): boolean {
   try {
-    const value = JSON.parse(readFileSync(heldFile(repo), 'utf8')) as Held
-    return value.stamp === stamp && (value.reason === 'kept' || now - value.at < RETRY_MS)
+    const value = JSON.parse(readFileSync(heldFile(repo), "utf8")) as Held
+    return value.stamp === stamp && (value.reason === "kept" || now - value.at < RETRY_MS)
   } catch {
     return false
   }
 }
 
-const isCheckout = (scriptsDir: string) => existsSync(join(resolve(scriptsDir, '..', '..', '..'), '.git'))
+const isCheckout = (scriptsDir: string) => existsSync(join(resolve(scriptsDir, "..", "..", ".."), ".git"))
 
 // 생성기를 띄우는 함수의 주입 자리다. 테스트가 상주 루프를 같은 프로세스에서 부를 때 생성기를 띄우지 않게 바꿔 끼운다.
 // lib/proc.ts 의 withRun 과 같게 이 호출에서 시작한 비동기 흐름에만 적용한다
@@ -118,33 +118,33 @@ export function refreshInChild(
   scriptsDir: string,
   spawn: typeof spawnSync = spawners.getStore() ?? spawnSync,
   now = Date.now(),
-): 'no-root' | 'current' | 'foreign' | 'held' | 'spawned' | 'failed' {
+): "no-root" | "current" | "foreign" | "held" | "spawned" | "failed" {
   try {
-    if (!existsSync(join(mainCheckout(repo), '.git'))) return 'no-root'
+    if (!existsSync(join(mainCheckout(repo), ".git"))) return "no-root"
     const root = orchDir(repo)
-    if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) return 'no-root'
+    if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) return "no-root"
     const found = readStamp(join(root, NAMES.reference))
-    if (found.kind === 'foreign') return 'foreign'
-    if (found.kind === 'ours' && isCheckout(scriptsDir)) return 'current'
+    if (found.kind === "foreign") return "foreign"
+    if (found.kind === "ours" && isCheckout(scriptsDir)) return "current"
     const stamp = referenceStamp(scriptsDir).stamp
-    if (found.kind === 'ours' && found.stamp === stamp) return 'current'
-    if (held(repo, stamp, now)) return 'held'
+    if (found.kind === "ours" && found.stamp === stamp) return "current"
+    if (held(repo, stamp, now)) return "held"
     const env = { ...process.env }
     delete env.ORCH_OUTPUT
     delete env.ORCH_CONTEXT
-    const result = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', join(scriptsDir, 'config', 'config-reference.ts'), '--repo', repo], {
-      stdio: ['ignore', 'ignore', 'inherit'],
+    const result = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", join(scriptsDir, "config", "config-reference.ts"), "--repo", repo], {
+      stdio: ["ignore", "ignore", "inherit"],
       env,
       timeout: 30_000,
     })
     if (result.error || result.status !== 0) {
-      markHeld(repo, stamp, 'failed', now)
+      markHeld(repo, stamp, "failed", now)
       if (result.error) process.stderr.write(`orch: 설정 참고 파일을 갱신하지 못했다: ${result.error.message}. 다음 orch 실행에서 다시 시도한다\n`)
-      return 'failed'
+      return "failed"
     }
-    return 'spawned'
+    return "spawned"
   } catch (e) {
     process.stderr.write(`orch: 설정 참고 파일을 확인하지 못했다: ${(e as Error).message}. 다음 orch 실행에서 다시 시도한다\n`)
-    return 'failed'
+    return "failed"
   }
 }

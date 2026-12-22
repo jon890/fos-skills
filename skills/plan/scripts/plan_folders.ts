@@ -25,11 +25,11 @@
 //   1  있다. 계획을 PR 본문으로 옮기고 그 폴더를 지운 뒤 다시 돌린다
 //   2  사용법 오류, 또는 git 이 실패했다
 
-import { dirname, posix } from 'node:path'
-import { parseArgs } from 'node:util'
-import { capture, isMain, write } from './io.ts'
-import { repoRoot, subprojects } from './overlay_paths.ts'
-import { codes, lookup } from './overlay_values.ts'
+import { dirname, posix } from "node:path"
+import { parseArgs } from "node:util"
+import { capture, isMain, write } from "./io.ts"
+import { repoRoot, subprojects } from "./overlay_paths.ts"
+import { codes, lookup } from "./overlay_values.ts"
 
 // 더한 파일 경로(저장소 루트 기준)가 든 계획 폴더. 정렬하고 겹치지 않는다. 기준 브랜치에 있는지는 부르는 쪽이 본다
 export function planFolderCandidates(root: string, added: readonly string[]): string[] {
@@ -37,35 +37,35 @@ export function planFolderCandidates(root: string, added: readonly string[]): st
   const subs = new Set(subprojects(root))
   const layouts = new Map<string | null, { tasks: string[][]; features: string[] }>()
   const paths = (name: string, sub: string | null, fallback: string): string[] => {
-    const [value] = lookup(root, ['plan'], name, sub)
+    const [value] = lookup(root, ["plan"], name, sub)
     // `<영역>` 같은 꺾쇠 칸이 든 값도 받는다. 칸은 아래 matchPrefix 에서 아무 이름 한 칸에 맞는다
     const configured = value ? codes(value).filter((dir) => /^(?:[\w.-]|<[^<>/]+>|\/)+$/.test(dir)) : []
-    return (configured.length > 0 ? configured : [fallback]).map((dir) => posix.normalize(dir).replace(/\/+$/, ''))
+    return (configured.length > 0 ? configured : [fallback]).map((dir) => posix.normalize(dir).replace(/\/+$/, ""))
   }
   const found = new Set<string>()
   for (const file of added) {
-    const first = file.split('/')[0]
+    const first = file.split("/")[0]
     const sub = subs.has(first) ? first : null
     let layout = layouts.get(sub)
     if (!layout) {
       layout = {
-        tasks: paths('tasks 경로', sub, 'tasks').map((dir) => dir.split('/')),
-        features: paths('docs 경로', sub, 'docs').map((dir) => `${dir}/features`),
+        tasks: paths("tasks 경로", sub, "tasks").map((dir) => dir.split("/")),
+        features: paths("docs 경로", sub, "docs").map((dir) => `${dir}/features`),
       }
       layouts.set(sub, layout)
     }
-    const segments = file.split('/')
+    const segments = file.split("/")
     for (const pattern of layout.tasks) {
       const prefix = matchPrefix(pattern, segments)
       // tasks 경로 바로 아래 폴더 안의 파일만 계획 폴더로 묶는다
-      if (prefix && segments.length > pattern.length + 1) found.add([...prefix, segments[pattern.length]].join('/'))
+      if (prefix && segments.length > pattern.length + 1) found.add([...prefix, segments[pattern.length]].join("/"))
     }
     const features = layout.features.find((dir) => file.startsWith(`${dir}/`))
     if (features) {
-      const parts = file.slice(features.length + 1).split('/')
+      const parts = file.slice(features.length + 1).split("/")
       // 기능 경로가 한 칸 이상이고 그 아래 첫 tasks 폴더의 하위 폴더 안에 파일이 있어야 한다
-      const at = parts.indexOf('tasks', 1)
-      if (at > 0 && parts.length > at + 2) found.add([features, ...parts.slice(0, at + 2)].join('/'))
+      const at = parts.indexOf("tasks", 1)
+      if (at > 0 && parts.length > at + 2) found.add([features, ...parts.slice(0, at + 2)].join("/"))
     }
   }
   return [...found].sort()
@@ -81,17 +81,17 @@ function matchPrefix(pattern: readonly string[], segments: readonly string[]): s
   return segments.slice(0, pattern.length)
 }
 
-const USAGE = 'usage: plan_folders.ts --base <기준 브랜치> [--repo <저장소>] [--no-fetch]\n'
+const USAGE = "usage: plan_folders.ts --base <기준 브랜치> [--repo <저장소>] [--no-fetch]\n"
 
 export function main(argv: string[]): number {
-  let values: { base?: string; repo?: string; 'no-fetch'?: boolean }
+  let values: { base?: string; repo?: string; "no-fetch"?: boolean }
   try {
-    ;({ values } = parseArgs({ args: argv, options: { base: { type: 'string' }, repo: { type: 'string' }, 'no-fetch': { type: 'boolean' } }, strict: true }))
+    ;({ values } = parseArgs({ args: argv, options: { base: { type: "string" }, repo: { type: "string" }, "no-fetch": { type: "boolean" } }, strict: true }))
   } catch (error) {
     write(2, `${USAGE}plan_folders: ${(error as Error).message}\n`)
     return 2
   }
-  const base = (values.base ?? '').replace(/^origin\//, '')
+  const base = (values.base ?? "").replace(/^origin\//, "")
   if (!base) {
     write(2, `${USAGE}plan_folders: --base 가 필요하다\n`)
     return 2
@@ -103,30 +103,30 @@ export function main(argv: string[]): number {
     write(2, `plan_folders: 저장소를 찾지 못했다: ${(error as Error).message}\n`)
     return 2
   }
-  const git = (args: string[]) => capture(['git', '-C', root, ...args])
+  const git = (args: string[]) => capture(["git", "-C", root, ...args])
   const ref = `refs/remotes/origin/${base}`
-  if (!values['no-fetch'] && git(['fetch', '-q', 'origin', `+refs/heads/${base}:${ref}`]).code !== 0) {
+  if (!values["no-fetch"] && git(["fetch", "-q", "origin", `+refs/heads/${base}:${ref}`]).code !== 0) {
     write(2, `plan_folders: origin/${base} 를 받지 못했다\n`)
     return 2
   }
-  const diff = git(['-c', 'core.quotepath=false', 'diff', '--name-only', '--no-renames', '--diff-filter=A', '-z', `${ref}...HEAD`])
+  const diff = git(["-c", "core.quotepath=false", "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", `${ref}...HEAD`])
   if (diff.code !== 0) {
     write(2, `plan_folders: origin/${base} 와 HEAD 를 비교하지 못했다\n`)
     return 2
   }
   // 레포 설정은 머지 전 검사처럼 주 체크아웃에서 읽는다. 추적하지 않는 오버레이가 주 체크아웃에만 있을 수 있다
-  const common = git(['rev-parse', '--path-format=absolute', '--git-common-dir'])
+  const common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"])
   const main = common.code === 0 && /\/\.git\n?$/.test(common.stdout) ? dirname(common.stdout.trim()) : root
-  const candidates = planFolderCandidates(main, diff.stdout.split('\0').filter(Boolean))
-  const listed = candidates.length === 0 ? null : git(['--literal-pathspecs', 'ls-tree', '-z', '-d', '--full-tree', '--name-only', ref, '--', ...candidates])
+  const candidates = planFolderCandidates(main, diff.stdout.split("\0").filter(Boolean))
+  const listed = candidates.length === 0 ? null : git(["--literal-pathspecs", "ls-tree", "-z", "-d", "--full-tree", "--name-only", ref, "--", ...candidates])
   if (listed && listed.code !== 0) {
     write(2, `plan_folders: origin/${base} 의 계획 폴더를 읽지 못했다\n`)
     return 2
   }
-  const existing = new Set(listed ? listed.stdout.split('\0') : [])
+  const existing = new Set(listed ? listed.stdout.split("\0") : [])
   const left = candidates.filter((dir) => !existing.has(dir))
   if (left.length === 0) {
-    write(1, '계획 폴더 없음\n')
+    write(1, "계획 폴더 없음\n")
     return 0
   }
   for (const dir of left) write(1, `${dir}: 계획 폴더는 PR 에 넣지 않는다\n`)

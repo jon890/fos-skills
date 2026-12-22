@@ -10,40 +10,40 @@
 // 결과는 pass, blocked(위반 사유만, 값은 넣지 않는다), unknown(검사 불가), none(공개 경로 변경 없음)이다.
 // 검사한 base 와 head 를 결과에 넣는다. 호출자는 머지 직전에 같은 base 와 head 인지 다시 맞춘다.
 
-import { checkDocFile, keyOfPath, underPublic } from '../../core/knowledge-public.ts'
-import { run } from '../proc.ts'
+import { checkDocFile, keyOfPath, underPublic } from "../../core/knowledge-public.ts"
+import { run } from "../proc.ts"
 
 export type PublicMergeCheck =
-  | { verdict: 'none'; base: string; head: string }
-  | { verdict: 'pass'; base: string; head: string; tree: string; paths: string[] }
-  | { verdict: 'blocked'; base: string; head: string; reasons: string[] }
-  | { verdict: 'unknown'; base: string; head: string; reason: string }
+  | { verdict: "none"; base: string; head: string }
+  | { verdict: "pass"; base: string; head: string; tree: string; paths: string[] }
+  | { verdict: "blocked"; base: string; head: string; reasons: string[] }
+  | { verdict: "unknown"; base: string; head: string; reason: string }
 
 type Change = { status: string; from: string | null; to: string | null }
 
-const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 200)
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 200)
 
 function git(cwd: string, args: string[]) {
-  return run(['git', '-C', cwd, ...args], { timeoutMs: 120_000 })
+  return run(["git", "-C", cwd, ...args], { timeoutMs: 120_000 })
 }
 
 // -z 출력: 상태\0경로\0, 이름 변경과 복사는 상태\0옛 경로\0새 경로\0
 export function parseNameStatus(stdout: string): Change[] | null {
-  const parts = stdout.split('\0')
-  if (parts.at(-1) === '') parts.pop()
+  const parts = stdout.split("\0")
+  if (parts.at(-1) === "") parts.pop()
   const out: Change[] = []
   for (let i = 0; i < parts.length;) {
     const status = parts[i++]
     if (!/^[ACDMRTUX]\d*$/.test(status)) return null
-    if (status[0] === 'R' || status[0] === 'C') {
+    if (status[0] === "R" || status[0] === "C") {
       const from = parts[i++]
       const to = parts[i++]
       if (from === undefined || to === undefined) return null
-      out.push({ status: status[0], from: status[0] === 'R' ? from : null, to })
+      out.push({ status: status[0], from: status[0] === "R" ? from : null, to })
     } else {
       const p = parts[i++]
       if (p === undefined) return null
-      out.push({ status, from: status === 'D' ? p : null, to: status === 'D' ? null : p })
+      out.push({ status, from: status === "D" ? p : null, to: status === "D" ? null : p })
     }
   }
   return out
@@ -51,49 +51,49 @@ export function parseNameStatus(stdout: string): Change[] | null {
 
 export function checkPublicMerge(cwd: string, base: string, head: string): PublicMergeCheck {
   const at = { base, head }
-  const diff = git(cwd, ['diff', '--name-status', '-M', '-z', `${base}...${head}`])
-  if (diff.code !== 0 || diff.timedOut) return { verdict: 'unknown', ...at, reason: `변경 목록을 읽지 못했다: ${oneLine(diff.stderr) || `종료 코드 ${diff.code}`}` }
+  const diff = git(cwd, ["diff", "--name-status", "-M", "-z", `${base}...${head}`])
+  if (diff.code !== 0 || diff.timedOut) return { verdict: "unknown", ...at, reason: `변경 목록을 읽지 못했다: ${oneLine(diff.stderr) || `종료 코드 ${diff.code}`}` }
   const changes = parseNameStatus(diff.stdout)
-  if (!changes) return { verdict: 'unknown', ...at, reason: '변경 목록 꼴을 읽지 못했다' }
+  if (!changes) return { verdict: "unknown", ...at, reason: "변경 목록 꼴을 읽지 못했다" }
   const touched = changes.filter((c) => (c.from !== null && underPublic(c.from)) || (c.to !== null && underPublic(c.to)))
-  if (!touched.length) return { verdict: 'none', ...at }
+  if (!touched.length) return { verdict: "none", ...at }
   const reasons: string[] = []
-  for (const c of touched) if (!['A', 'M', 'D', 'R', 'C'].includes(c.status)) reasons.push(`${c.to ?? c.from} 변경 종류 ${c.status}`)
+  for (const c of touched) if (!["A", "M", "D", "R", "C"].includes(c.status)) reasons.push(`${c.to ?? c.from} 변경 종류 ${c.status}`)
   // 지운 문서와 공개 경로 밖으로 옮긴 문서는 공개 내용을 늘리지 않는다. 더하거나 고친 문서만 합친 내용으로 본다
   const written = touched.map((c) => c.to).filter((p): p is string => p !== null && underPublic(p))
-  const merged = git(cwd, ['merge-tree', '--write-tree', base, head])
+  const merged = git(cwd, ["merge-tree", "--write-tree", base, head])
   // 충돌하면 종료 코드 1 과 함께 첫 줄에 트리를 낸다. 다른 실패는 트리 없이 끝난다
-  const tree = merged.stdout.split('\n')[0].trim()
+  const tree = merged.stdout.split("\n")[0].trim()
   const hasTree = /^[0-9a-f]{40,64}$/.test(tree)
-  if (merged.code === 1 && hasTree) return { verdict: 'unknown', ...at, reason: '최신 기준 브랜치와 합치면 충돌한다' }
-  if (merged.code !== 0 || merged.timedOut || !hasTree) return { verdict: 'unknown', ...at, reason: `합친 트리를 계산하지 못했다: ${oneLine(merged.stderr) || `종료 코드 ${merged.code}`}` }
+  if (merged.code === 1 && hasTree) return { verdict: "unknown", ...at, reason: "최신 기준 브랜치와 합치면 충돌한다" }
+  if (merged.code !== 0 || merged.timedOut || !hasTree) return { verdict: "unknown", ...at, reason: `합친 트리를 계산하지 못했다: ${oneLine(merged.stderr) || `종료 코드 ${merged.code}`}` }
   for (const p of written) {
     if (keyOfPath(p) === null) {
       reasons.push(`${p} 파일 이름이나 위치`)
       continue
     }
-    const listed = git(cwd, ['ls-tree', '-z', tree, '--', p])
-    if (listed.code !== 0) return { verdict: 'unknown', ...at, reason: `${p} 를 합친 트리에서 찾지 못했다` }
+    const listed = git(cwd, ["ls-tree", "-z", tree, "--", p])
+    if (listed.code !== 0) return { verdict: "unknown", ...at, reason: `${p} 를 합친 트리에서 찾지 못했다` }
     const entry = /^(\d{6}) (\w+) ([0-9a-f]{40,64})\t/.exec(listed.stdout)
     // 합친 결과에서 base 쪽이 지웠으면 남지 않는다. 그 경로는 공개되지 않는다
     if (!entry) continue
     const [, mode, type, object] = entry
-    if (type !== 'blob' || (mode !== '100644' && mode !== '100755')) {
+    if (type !== "blob" || (mode !== "100644" && mode !== "100755")) {
       reasons.push(`${p} 일반 파일이 아니다`)
       continue
     }
-    const blob = git(cwd, ['cat-file', 'blob', object])
-    if (blob.code !== 0) return { verdict: 'unknown', ...at, reason: `${p} 를 읽지 못했다` }
+    const blob = git(cwd, ["cat-file", "blob", object])
+    if (blob.code !== 0) return { verdict: "unknown", ...at, reason: `${p} 를 읽지 못했다` }
     const checked = checkDocFile(blob.stdout, p)
-    if (checked.verdict === 'blocked') reasons.push(`${p} ${checked.reasons.join(', ')}`)
+    if (checked.verdict === "blocked") reasons.push(`${p} ${checked.reasons.join(", ")}`)
   }
-  if (reasons.length) return { verdict: 'blocked', ...at, reasons }
-  return { verdict: 'pass', ...at, tree, paths: written.sort() }
+  if (reasons.length) return { verdict: "blocked", ...at, reasons }
+  return { verdict: "pass", ...at, tree, paths: written.sort() }
 }
 
 // 머지 큐와 머지 준비 판정이 보여 줄 한 줄. pass 와 none 은 null 이다
 export function mergeProblem(check: PublicMergeCheck): string | null {
-  if (check.verdict === 'blocked') return `공개 지식 검사 위반: ${check.reasons.join('; ')}`
-  if (check.verdict === 'unknown') return `공개 지식 검사 불가: ${check.reason}`
+  if (check.verdict === "blocked") return `공개 지식 검사 위반: ${check.reasons.join("; ")}`
+  if (check.verdict === "unknown") return `공개 지식 검사 불가: ${check.reason}`
   return null
 }

@@ -13,22 +13,22 @@
 // 남은 한도는 `gh api rate_limit` 응답의 자원별 remaining, limit, reset 이고, 인증 주체와 호스트마다 BUDGET_SHARE_MS 동안
 // 같은 저장소의 orch 프로세스가 나눠 쓴다(readBudget, recordBudget). 읽는 곳은 lib/github/gh.ts 의 ghBudgetSlowdown 이다.
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { createHash, randomUUID } from 'node:crypto'
-import { join } from 'node:path'
-import type { RunResult } from '../proc.ts'
-import { isObject } from '../../core/json.ts'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { createHash, randomUUID } from "node:crypto"
+import { join } from "node:path"
+import type { RunResult } from "../proc.ts"
+import { isObject } from "../../core/json.ts"
 
 export const UNKNOWN_RESET_MS = 60_000
 export const MAX_MARK_MS = 3_600_000
-export const RATE_LIMITED = 'RATE-LIMITED'
+export const RATE_LIMITED = "RATE-LIMITED"
 
 export type RateLimitMark = { account: string; host: string; resource: string; until: number; at: number }
 
 // 인증 주체 식별자. gh 가 쓰는 인증 환경 변수의 해시 앞 16자다. 모두 비면 기본 로그인(gh auth)의 같은 값이다
 export function accountKey(env: NodeJS.ProcessEnv): string {
-  const values = ['GH_CONFIG_DIR', 'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN'].map((name) => env[name] ?? null)
-  return createHash('sha256').update(JSON.stringify(values)).digest('hex').slice(0, 16)
+  const values = ["GH_CONFIG_DIR", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"].map((name) => env[name] ?? null)
+  return createHash("sha256").update(JSON.stringify(values)).digest("hex").slice(0, 16)
 }
 export type RateLimitedResult = RunResult & { rateLimitedUntil?: number }
 
@@ -41,10 +41,10 @@ export function rateLimitOutput(text: string): { secondary: boolean } | null {
 
 // 오류 출력의 헤더에서 읽은 다시 시도할 시각(ms). retry-after 와, 남은 한도가 0 일 때의 x-ratelimit-reset 중 늦은 쪽이다
 export function headerResetAt(text: string, now: number): number | undefined {
-  const header = (name: string) => text.match(new RegExp(`^${name}: *([^\\r\\n]+)`, 'im'))?.[1].trim()
-  const retry = header('retry-after')
-  const retryAt = retry && /^\d+$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry ?? '')
-  const resetAt = header('x-ratelimit-remaining') === '0' ? Number(header('x-ratelimit-reset')) * 1000 : NaN
+  const header = (name: string) => text.match(new RegExp(`^${name}: *([^\\r\\n]+)`, "im"))?.[1].trim()
+  const retry = header("retry-after")
+  const retryAt = retry && /^\d+$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry ?? "")
+  const resetAt = header("x-ratelimit-remaining") === "0" ? Number(header("x-ratelimit-reset")) * 1000 : NaN
   const deadlines = [retryAt, resetAt].filter((value) => Number.isFinite(new Date(value).getTime()) && value > now)
   return deadlines.length > 0 ? Math.max(...deadlines) : undefined
 }
@@ -74,7 +74,7 @@ export function markUntil(resetAt: number | undefined, now: number): number {
 
 // 한도 조회 자체는 한도를 쓰지 않으므로 표시가 있어도 부른다
 export function exemptFromMark(args: readonly string[]): boolean {
-  return args[0] === 'api' && args.includes('rate_limit')
+  return args[0] === "api" && args.includes("rate_limit")
 }
 
 export function activeMark(marks: readonly RateLimitMark[], account: string, host: string, resource: string, now: number): RateLimitMark | null {
@@ -103,22 +103,22 @@ export function rateLimitedAt(text: string): number | undefined {
 export function rateLimitedResult(mark: RateLimitMark): RateLimitedResult {
   return {
     code: 1,
-    stdout: '',
+    stdout: "",
     timedOut: false,
     rateLimitedUntil: mark.until,
     stderr: `${rateLimitedLine(mark.until)} ${mark.resource}: API rate limit already exceeded. 다른 orch 호출이 한도 초과를 받아 이 시각까지 gh 를 부르지 않는다\n`,
   }
 }
 
-const FILE = 'rate-limit.json'
+const FILE = "rate-limit.json"
 
 export function readMarks(root: string): RateLimitMark[] {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(join(root, FILE), 'utf8'))
+    const parsed: unknown = JSON.parse(readFileSync(join(root, FILE), "utf8"))
     if (!Array.isArray(parsed)) return []
     return parsed.filter(
       (mark): mark is RateLimitMark =>
-        isObject(mark) && typeof mark.account === 'string' && typeof mark.host === 'string' && typeof mark.resource === 'string' && Number.isFinite(mark.until) && Number.isFinite(mark.at),
+        isObject(mark) && typeof mark.account === "string" && typeof mark.host === "string" && typeof mark.resource === "string" && Number.isFinite(mark.until) && Number.isFinite(mark.at),
     )
   } catch {
     return []
@@ -130,7 +130,7 @@ export function recordMark(root: string, mark: RateLimitMark, now: number): void
   try {
     mkdirSync(root, { recursive: true, mode: 0o700 })
     const temporary = join(root, `${FILE}.${randomUUID()}.tmp`)
-    writeFileSync(temporary, JSON.stringify(mergeMarks(readMarks(root), mark, now)) + '\n', { mode: 0o600 })
+    writeFileSync(temporary, JSON.stringify(mergeMarks(readMarks(root), mark, now)) + "\n", { mode: 0o600 })
     renameSync(temporary, join(root, FILE))
   } catch {
     /* 표시를 못 적어도 호출 결과는 그대로 돌려준다. */
@@ -144,7 +144,7 @@ export const SLOWDOWN: readonly { below: number; factor: number }[] = [
 ]
 export const BUDGET_SHARE_MS = 60_000
 // 늦추기를 판정할 자원. 자동 대기가 주로 쓰는 GraphQL 과 REST 다
-export const BUDGET_RESOURCES = ['graphql', 'core'] as const
+export const BUDGET_RESOURCES = ["graphql", "core"] as const
 
 export type BudgetResources = Record<string, { remaining?: number; limit?: number; reset?: number }>
 export type Slowdown = { factor: number; resource?: string; percent?: number }
@@ -173,14 +173,14 @@ export function slowdownLine(slowdown: Slowdown, what: string): string {
 }
 
 type BudgetShare = { account: string; host: string; at: number; resources: BudgetResources }
-const BUDGET_FILE = 'budget.json'
+const BUDGET_FILE = "budget.json"
 
 function readShares(root: string): BudgetShare[] {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(join(root, BUDGET_FILE), 'utf8'))
+    const parsed: unknown = JSON.parse(readFileSync(join(root, BUDGET_FILE), "utf8"))
     if (!Array.isArray(parsed)) return []
     return parsed.filter(
-      (share): share is BudgetShare => isObject(share) && typeof share.account === 'string' && typeof share.host === 'string' && Number.isFinite(share.at) && isObject(share.resources),
+      (share): share is BudgetShare => isObject(share) && typeof share.account === "string" && typeof share.host === "string" && Number.isFinite(share.at) && isObject(share.resources),
     )
   } catch {
     return []
@@ -200,7 +200,7 @@ export function recordBudget(root: string, account: string, host: string, resour
     const key = host.toLowerCase()
     const shares = readShares(root).filter((share) => now - share.at < BUDGET_SHARE_MS && !(share.account === account && share.host === key))
     const temporary = join(root, `${BUDGET_FILE}.${randomUUID()}.tmp`)
-    writeFileSync(temporary, JSON.stringify([...shares, { account, host: key, at: now, resources }]) + '\n', { mode: 0o600 })
+    writeFileSync(temporary, JSON.stringify([...shares, { account, host: key, at: now, resources }]) + "\n", { mode: 0o600 })
     renameSync(temporary, join(root, BUDGET_FILE))
   } catch {
     /* 공유 파일을 못 적으면 다음 호출이 다시 읽는다. */

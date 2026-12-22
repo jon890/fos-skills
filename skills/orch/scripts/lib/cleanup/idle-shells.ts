@@ -20,52 +20,52 @@
 //
 // idleShellVerdict 는 조회하지 않는다. 터미널은 orcaTerminals, 프로세스는 holderRows 로 읽어 넘긴다.
 
-import { basename } from 'node:path'
-import { orcaJson } from '../orca.ts'
-import { run } from '../proc.ts'
+import { basename } from "node:path"
+import { orcaJson } from "../orca.ts"
+import { run } from "../proc.ts"
 
 export type ShellTerminal = Record<string, unknown>
 // 그 경로를 작업 디렉터리로 쓰는 프로세스. command 는 `ps -o command=` 의 값이다
 export type Holder = { pid: string; command: string; hasChildren: boolean }
 export type IdleShellVerdict = { close: string[] } | { keep: string }
 
-export const SHELLS: ReadonlySet<string> = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh'])
+export const SHELLS: ReadonlySet<string> = new Set(["sh", "bash", "zsh", "fish", "dash", "ksh"])
 
 function given(value: unknown): boolean {
-  return value !== undefined && value !== null && value !== '' && value !== false
+  return value !== undefined && value !== null && value !== "" && value !== false
 }
 
 // 로그인 셸이면 true. 로그인 셸은 argv[0] 이 `-` 로 시작한다(`-/bin/zsh`, `-zsh`)
 export function loginShell(command: string): boolean {
-  const argv0 = command.trim().split(/\s+/)[0] ?? ''
-  return argv0.startsWith('-') && SHELLS.has(basename(argv0.slice(1)))
+  const argv0 = command.trim().split(/\s+/)[0] ?? ""
+  return argv0.startsWith("-") && SHELLS.has(basename(argv0.slice(1)))
 }
 
 // 머리 주석의 판정. claimed 는 닫으면 안 되는 터미널 handle(살아 있는 worker, 다른 Run 의 worker)이다
 export function idleShellVerdict(input: { path: string; terminals: readonly ShellTerminal[]; holders: readonly Holder[]; claimed?: ReadonlySet<unknown> }): IdleShellVerdict {
-  const here = input.terminals.filter((t) => t.worktreePath === input.path && typeof t.handle === 'string' && t.handle)
-  if (here.length === 0) return { keep: '그 경로에 Orca 터미널이 없다' }
+  const here = input.terminals.filter((t) => t.worktreePath === input.path && typeof t.handle === "string" && t.handle)
+  if (here.length === 0) return { keep: "그 경로에 Orca 터미널이 없다" }
   const agent = here.find((t) => given(t.agentIdentity))
   if (agent) return { keep: `에이전트 터미널 ${String(agent.handle)}` }
   const claimed = here.find((t) => input.claimed?.has(t.handle))
   if (claimed) return { keep: `worker 터미널 ${String(claimed.handle)}` }
-  if (input.holders.length === 0) return { keep: '그 경로를 쓰는 프로세스가 없다' }
+  if (input.holders.length === 0) return { keep: "그 경로를 쓰는 프로세스가 없다" }
   const busy = input.holders.find((h) => !loginShell(h.command) || h.hasChildren)
   if (busy) {
-    const name = basename((busy.command.trim().split(/\s+/)[0] ?? '').replace(/^-+/, ''))
+    const name = basename((busy.command.trim().split(/\s+/)[0] ?? "").replace(/^-+/, ""))
     return { keep: busy.hasChildren && loginShell(busy.command) ? `자식이 있는 셸 ${busy.pid}` : `셸이 아닌 프로세스 ${busy.pid} ${name}` }
   }
-  if (input.holders.length < here.length) return { keep: '셸 수가 터미널 수보다 적다(작업 폴더를 옮긴 터미널이 있다)' }
+  if (input.holders.length < here.length) return { keep: "셸 수가 터미널 수보다 적다(작업 폴더를 옮긴 터미널이 있다)" }
   return { close: here.map((t) => String(t.handle)) }
 }
 
 // pid 마다 명령과 자식 유무. ps 를 읽지 못하면 null 이다. 목록에 없는 pid(그사이 끝났다)는 뺀다
 export function holderRows(pids: readonly string[]): Holder[] | null {
-  const done = run(['ps', '-axo', 'pid=,ppid=,command='])
+  const done = run(["ps", "-axo", "pid=,ppid=,command="])
   if (done.code !== 0) return null
   const commands = new Map<string, string>()
   const parents = new Set<string>()
-  for (const line of done.stdout.split('\n')) {
+  for (const line of done.stdout.split("\n")) {
     const m = /^\s*(\S+)\s+(\S+)\s+(\S.*)$/.exec(line)
     if (!m) continue
     commands.set(m[1], m[3])
@@ -76,8 +76,8 @@ export function holderRows(pids: readonly string[]): Holder[] | null {
 
 // `orca terminal list` 의 터미널. 읽지 못하면 null 이다
 export function orcaTerminals(): ShellTerminal[] | null {
-  const done = orcaJson<{ terminals?: unknown }>(['terminal', 'list'])
-  if (!done.ok || typeof done.data !== 'object' || done.data === null || !Array.isArray(done.data.terminals)) return null
-  return done.data.terminals.filter((t): t is ShellTerminal => typeof t === 'object' && t !== null && !Array.isArray(t))
+  const done = orcaJson<{ terminals?: unknown }>(["terminal", "list"])
+  if (!done.ok || typeof done.data !== "object" || done.data === null || !Array.isArray(done.data.terminals)) return null
+  return done.data.terminals.filter((t): t is ShellTerminal => typeof t === "object" && t !== null && !Array.isArray(t))
 }
-export { closeTerminal } from '../orca.ts'
+export { closeTerminal } from "../orca.ts"

@@ -4,23 +4,23 @@
 // 가짜 git 은 modules/testkit/git-memory.ts 의 MemoryGit 이다. 워크트리를 만들면 폴더와 `.git` 파일을 실제로 만들고, 지우면 폴더를 지운다.
 // git 이 아닌 명령은 거절로 남아 spawned 에 쌓인다.
 
-import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, describe } from 'node:test'
-import { test } from '../../tests/helpers/repo-path-test.ts'
-import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
-import { main as orch } from '../../bin/orch.ts'
-import { throughEntry } from '../../tests/helpers/entry-start.ts'
-import { inProcess } from '../../tests/helpers/in-process.ts'
-import type { InProcessResult } from '../../tests/helpers/in-process.ts'
-import type { RunOptions, RunResult, Runner } from '../lib/proc.ts'
-import { readVerifyRecord, writeVerifyRecord } from '../lib/cleanup/verify-records.ts'
-import { main } from './verify-worktree.ts'
+import assert from "node:assert/strict"
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { afterEach, beforeEach, describe } from "node:test"
+import { test } from "../../tests/helpers/repo-path-test.ts"
+import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
+import { main as orch } from "../../bin/orch.ts"
+import { throughEntry } from "../../tests/helpers/entry-start.ts"
+import { inProcess } from "../../tests/helpers/in-process.ts"
+import type { InProcessResult } from "../../tests/helpers/in-process.ts"
+import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
+import { readVerifyRecord, writeVerifyRecord } from "../lib/cleanup/verify-records.ts"
+import { main } from "./verify-worktree.ts"
 
-let tmp = ''
-let repo = ''
+let tmp = ""
+let repo = ""
 let git: RepoGit
 
 // 저장소 하나를 공용 메모리 가짜로 둔다. 테스트가 커밋과 워크트리를 만들고 HEAD 를 읽는 도우미다
@@ -30,54 +30,54 @@ class RepoGit {
 
   constructor(main: string) {
     this.main = main
-    this.run(['init', '-q', '-b', 'main', main], dirname(main))
+    this.run(["init", "-q", "-b", "main", main], dirname(main))
     this.commit()
   }
 
   run(args: string[], cwd = this.main): string {
     const done = this.memory.run(args, { cwd })
-    assert.equal(done.code, 0, `git ${args.join(' ')} 실패: ${done.stderr}`)
+    assert.equal(done.code, 0, `git ${args.join(" ")} 실패: ${done.stderr}`)
     return done.stdout.trim()
   }
 
   head(): string {
-    return this.run(['rev-parse', 'HEAD'])
+    return this.run(["rev-parse", "HEAD"])
   }
 
   commit(): string {
-    this.run(['commit', '-q', '--allow-empty', '-m', 'commit'])
+    this.run(["commit", "-q", "--allow-empty", "-m", "commit"])
     return this.head()
   }
 
   // git worktree add --detach <path> <커밋>. 이미 있으면 false
   addWorktree(path: string, at: string): boolean {
-    return this.memory.run(['worktree', 'add', '-q', '--detach', path, at], { cwd: this.main }).code === 0
+    return this.memory.run(["worktree", "add", "-q", "--detach", path, at], { cwd: this.main }).code === 0
   }
 
   // 워크트리 안에서 커밋해 HEAD 를 옮긴다
   commitIn(path: string): void {
-    this.run(['commit', '-q', '--allow-empty', '-m', 'commit'], path)
+    this.run(["commit", "-q", "--allow-empty", "-m", "commit"], path)
   }
 
   // git 의 워크트리 목록에 있는 연결 워크트리의 HEAD. 없으면 undefined
   headOf(path: string): string | undefined {
-    const blocks = this.run(['worktree', 'list', '--porcelain']).split('\n\n')
+    const blocks = this.run(["worktree", "list", "--porcelain"]).split("\n\n")
     const key = existsSync(path) ? realpathSync(path) : path
-    const block = blocks.find((b) => b.split('\n')[0] === `worktree ${key}` && key !== this.main)
+    const block = blocks.find((b) => b.split("\n")[0] === `worktree ${key}` && key !== this.main)
     return block
-      ?.split('\n')
-      .find((line) => line.startsWith('HEAD '))
-      ?.slice('HEAD '.length)
+      ?.split("\n")
+      .find((line) => line.startsWith("HEAD "))
+      ?.slice("HEAD ".length)
   }
 
   runner(refuse: Runner): Runner {
-    return (argv: string[], opts: RunOptions = {}): RunResult => (argv[0] === 'git' ? this.memory.run(argv.slice(1), { cwd: opts.cwd }) : refuse(argv, opts))
+    return (argv: string[], opts: RunOptions = {}): RunResult => (argv[0] === "git" ? this.memory.run(argv.slice(1), { cwd: opts.cwd }) : refuse(argv, opts))
   }
 }
 
 async function verifyIn(cwdRepo: string, ...args: string[]): Promise<InProcessResult> {
-  const done = await inProcess(() => main([...args, '--repo', cwdRepo]), {
-    env: { CLAUDE_CODE_SESSION_ID: 'sess-test', ORCA_TERMINAL_HANDLE: undefined, ORCH_DIR: undefined },
+  const done = await inProcess(() => main([...args, "--repo", cwdRepo]), {
+    env: { CLAUDE_CODE_SESSION_ID: "sess-test", ORCA_TERMINAL_HANDLE: undefined, ORCH_DIR: undefined },
     runner: (argv, opts, refuse) => git.runner(refuse)(argv, opts),
   })
   assert.deepEqual(done.spawned, [], `가짜 git 이 모르는 명령을 불렀다: ${JSON.stringify(done.spawned)}`)
@@ -87,131 +87,131 @@ async function verifyIn(cwdRepo: string, ...args: string[]): Promise<InProcessRe
 const verify = (...args: string[]) => verifyIn(repo, ...args)
 
 beforeEach(() => {
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'verify-worktree-')))
-  repo = join(tmp, 'repo')
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), "verify-worktree-")))
+  repo = join(tmp, "repo")
   git = new RepoGit(repo)
 })
 
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
-describe('orch worktree verify-add', () => {
-  test('지정한 커밋에 detached 워크트리를 만들고 경로, SHA, 시각, 세션을 기록한다', async () => {
+describe("orch worktree verify-add", () => {
+  test("지정한 커밋에 detached 워크트리를 만들고 경로, SHA, 시각, 세션을 기록한다", async () => {
     const first = git.head()
     git.commit()
-    const r = await verify('add', '--name', 'pr1', '--sha', first)
+    const r = await verify("add", "--name", "pr1", "--sha", first)
     assert.equal(r.code, 0, r.stderr)
-    const path = join(repo, 'worktrees', 'repo', 'verify-pr1')
-    assert.match(r.stdout, new RegExp(`^VERIFY-WORKTREE ${path} ${first}$`, 'm'))
+    const path = join(repo, "worktrees", "repo", "verify-pr1")
+    assert.match(r.stdout, new RegExp(`^VERIFY-WORKTREE ${path} ${first}$`, "m"))
     assert.match(r.stdout, /의존성은 이 워크트리 안에서 lockfile 로 설치한다/)
     assert.equal(git.headOf(path), first)
-    const record = readVerifyRecord(repo, 'pr1')
-    assert.ok(record, '기록이 있어야 한다')
+    const record = readVerifyRecord(repo, "pr1")
+    assert.ok(record, "기록이 있어야 한다")
     assert.equal(record.path, path)
     assert.equal(record.sha, first)
-    assert.equal(record.session, 'sess-test')
+    assert.equal(record.session, "sess-test")
     assert.ok(Math.abs(Date.parse(record.at) - Date.now()) < 60_000)
   })
 
-  test('워크트리 안에서 불러도 주 checkout 의 worktrees 폴더에 만든다', async () => {
-    const other = join(tmp, 'other-wt')
+  test("워크트리 안에서 불러도 주 checkout 의 worktrees 폴더에 만든다", async () => {
+    const other = join(tmp, "other-wt")
     git.addWorktree(other, git.head())
-    const r = await verifyIn(other, 'add', '--name', 'w', '--sha', 'HEAD')
+    const r = await verifyIn(other, "add", "--name", "w", "--sha", "HEAD")
     assert.equal(r.code, 0, r.stderr)
-    assert.ok(existsSync(join(repo, 'worktrees', 'repo', 'verify-w')))
+    assert.ok(existsSync(join(repo, "worktrees", "repo", "verify-w")))
   })
 
-  test('이름이 이미 verify- 로 시작하면 폴더 이름에 접두사를 다시 붙이지 않고, 같은 이름으로 지울 수 있다', async () => {
-    const r = await verify('add', '--name', 'verify-login', '--sha', 'HEAD')
+  test("이름이 이미 verify- 로 시작하면 폴더 이름에 접두사를 다시 붙이지 않고, 같은 이름으로 지울 수 있다", async () => {
+    const r = await verify("add", "--name", "verify-login", "--sha", "HEAD")
     assert.equal(r.code, 0, r.stderr)
-    const path = join(repo, 'worktrees', 'repo', 'verify-login')
-    assert.ok(existsSync(path), 'verify-login 폴더가 있어야 한다')
-    assert.ok(!existsSync(join(repo, 'worktrees', 'repo', 'verify-verify-login')), 'verify-verify-login 폴더가 생기면 안 된다')
-    assert.equal(readVerifyRecord(repo, 'verify-login')?.path, path)
-    assert.equal((await verify('remove', '--name', 'verify-login')).code, 0)
+    const path = join(repo, "worktrees", "repo", "verify-login")
+    assert.ok(existsSync(path), "verify-login 폴더가 있어야 한다")
+    assert.ok(!existsSync(join(repo, "worktrees", "repo", "verify-verify-login")), "verify-verify-login 폴더가 생기면 안 된다")
+    assert.equal(readVerifyRecord(repo, "verify-login")?.path, path)
+    assert.equal((await verify("remove", "--name", "verify-login")).code, 0)
     assert.ok(!existsSync(path))
   })
 
-  test('같은 이름이 이미 있으면 1 로 거부한다', async () => {
-    assert.equal((await verify('add', '--name', 'dup', '--sha', 'HEAD')).code, 0)
-    const r = await verify('add', '--name', 'dup', '--sha', 'HEAD')
+  test("같은 이름이 이미 있으면 1 로 거부한다", async () => {
+    assert.equal((await verify("add", "--name", "dup", "--sha", "HEAD")).code, 0)
+    const r = await verify("add", "--name", "dup", "--sha", "HEAD")
     assert.equal(r.code, 1)
     assert.match(r.stdout, /^VERIFY-WORKTREE-EXISTS /m)
   })
 
-  test('없는 커밋은 1, 경로를 벗어나는 이름은 사용법 오류 2 로 거부한다', async () => {
-    assert.equal((await verify('add', '--name', 'x', '--sha', 'deadbeef')).code, 1)
-    assert.equal((await verify('add', '--name', '../x', '--sha', 'HEAD')).code, 2)
-    assert.equal((await verify('add', '--name', 'x')).code, 2)
+  test("없는 커밋은 1, 경로를 벗어나는 이름은 사용법 오류 2 로 거부한다", async () => {
+    assert.equal((await verify("add", "--name", "x", "--sha", "deadbeef")).code, 1)
+    assert.equal((await verify("add", "--name", "../x", "--sha", "HEAD")).code, 2)
+    assert.equal((await verify("add", "--name", "x")).code, 2)
   })
 })
 
-describe('orch worktree verify-remove', () => {
-  test('산출물이 있어도 워크트리를 디스크에서 지우고 기록도 지운다', async () => {
-    assert.equal((await verify('add', '--name', 'done', '--sha', 'HEAD')).code, 0)
-    const path = join(repo, 'worktrees', 'repo', 'verify-done')
-    writeFileSync(join(path, 'build.log'), 'x')
-    const r = await verify('remove', '--name', 'done')
+describe("orch worktree verify-remove", () => {
+  test("산출물이 있어도 워크트리를 디스크에서 지우고 기록도 지운다", async () => {
+    assert.equal((await verify("add", "--name", "done", "--sha", "HEAD")).code, 0)
+    const path = join(repo, "worktrees", "repo", "verify-done")
+    writeFileSync(join(path, "build.log"), "x")
+    const r = await verify("remove", "--name", "done")
     assert.equal(r.code, 0, r.stderr)
     assert.match(r.stdout, /^VERIFY-WORKTREE-REMOVED /m)
     assert.ok(!existsSync(path))
-    assert.equal(readVerifyRecord(repo, 'done'), null)
-    assert.ok(git.headOf(path) === undefined, 'git 의 워크트리 목록에서도 빠져야 한다')
+    assert.equal(readVerifyRecord(repo, "done"), null)
+    assert.ok(git.headOf(path) === undefined, "git 의 워크트리 목록에서도 빠져야 한다")
   })
 
-  test('HEAD 가 만든 커밋에서 움직였으면 커밋을 잃지 않게 1 로 거부한다', async () => {
-    assert.equal((await verify('add', '--name', 'moved', '--sha', 'HEAD')).code, 0)
-    const path = join(repo, 'worktrees', 'repo', 'verify-moved')
+  test("HEAD 가 만든 커밋에서 움직였으면 커밋을 잃지 않게 1 로 거부한다", async () => {
+    assert.equal((await verify("add", "--name", "moved", "--sha", "HEAD")).code, 0)
+    const path = join(repo, "worktrees", "repo", "verify-moved")
     git.commitIn(path)
-    const r = await verify('remove', '--name', 'moved')
+    const r = await verify("remove", "--name", "moved")
     assert.equal(r.code, 1)
     assert.match(r.stdout, /^VERIFY-WORKTREE-MOVED /m)
     assert.ok(existsSync(path))
   })
 
-  test('verify-add 기록이 없는 verify- 워크트리는 worker 것일 수 있어 1 로 거부하고 남긴다', async () => {
-    const path = join(repo, 'worktrees', 'repo', 'verify-live')
+  test("verify-add 기록이 없는 verify- 워크트리는 worker 것일 수 있어 1 로 거부하고 남긴다", async () => {
+    const path = join(repo, "worktrees", "repo", "verify-live")
     git.addWorktree(path, git.head())
-    writeFileSync(join(path, 'work.txt'), 'x')
-    const r = await verify('remove', '--name', 'live')
+    writeFileSync(join(path, "work.txt"), "x")
+    const r = await verify("remove", "--name", "live")
     assert.equal(r.code, 1)
     assert.match(r.stdout, /^VERIFY-WORKTREE-UNRECORDED /m)
-    assert.ok(existsSync(join(path, 'work.txt')))
+    assert.ok(existsSync(join(path, "work.txt")))
   })
 
-  test('접두사 규칙을 바꾸기 전에 verify-verify-<이름> 으로 만든 워크트리도 기록의 경로로 찾아 지운다', async () => {
-    const path = join(repo, 'worktrees', 'repo', 'verify-verify-old')
+  test("접두사 규칙을 바꾸기 전에 verify-verify-<이름> 으로 만든 워크트리도 기록의 경로로 찾아 지운다", async () => {
+    const path = join(repo, "worktrees", "repo", "verify-verify-old")
     git.addWorktree(path, git.head())
-    writeVerifyRecord(repo, { name: 'verify-old', path, sha: git.head(), at: new Date().toISOString(), session: 'sess-test' })
-    const r = await verify('remove', '--name', 'verify-old')
+    writeVerifyRecord(repo, { name: "verify-old", path, sha: git.head(), at: new Date().toISOString(), session: "sess-test" })
+    const r = await verify("remove", "--name", "verify-old")
     assert.equal(r.code, 0, r.stderr)
     assert.match(r.stdout, /^VERIFY-WORKTREE-REMOVED /m)
-    assert.ok(!existsSync(path), '옛 경로의 워크트리가 지워져야 한다')
-    assert.equal(readVerifyRecord(repo, 'verify-old'), null)
+    assert.ok(!existsSync(path), "옛 경로의 워크트리가 지워져야 한다")
+    assert.equal(readVerifyRecord(repo, "verify-old"), null)
   })
 
-  test('워크트리가 이미 없으면 기록만 지우고 0 이다', async () => {
-    assert.equal((await verify('add', '--name', 'gone', '--sha', 'HEAD')).code, 0)
-    const path = join(repo, 'worktrees', 'repo', 'verify-gone')
+  test("워크트리가 이미 없으면 기록만 지우고 0 이다", async () => {
+    assert.equal((await verify("add", "--name", "gone", "--sha", "HEAD")).code, 0)
+    const path = join(repo, "worktrees", "repo", "verify-gone")
     rmSync(path, { recursive: true, force: true })
-    const r = await verify('remove', '--name', 'gone')
+    const r = await verify("remove", "--name", "gone")
     assert.equal(r.code, 0, r.stderr)
     assert.match(r.stdout, /^VERIFY-WORKTREE-ABSENT /m)
-    assert.equal(readVerifyRecord(repo, 'gone'), null)
-    assert.ok(git.headOf(path) === undefined, 'prune 으로 git 의 워크트리 목록에서 빠져야 한다')
+    assert.equal(readVerifyRecord(repo, "gone"), null)
+    assert.ok(git.headOf(path) === undefined, "prune 으로 git 의 워크트리 목록에서 빠져야 한다")
   })
 })
 
-describe('진입점', () => {
-  test('진입점은 orch worktree verify-add 와 verify-remove 를 verify-worktree.ts 의 add, remove 로 넘긴다', async () => {
-    const added = await throughEntry((start) => orch(['worktree', 'verify-add', '--name', 'x', '--sha', 'HEAD', '--repo', repo], start), tmp)
+describe("진입점", () => {
+  test("진입점은 orch worktree verify-add 와 verify-remove 를 verify-worktree.ts 의 add, remove 로 넘긴다", async () => {
+    const added = await throughEntry((start) => orch(["worktree", "verify-add", "--name", "x", "--sha", "HEAD", "--repo", repo], start), tmp)
     assert.equal(added.code, 0, added.stderr)
-    const removed = await throughEntry((start) => orch(['worktree', 'verify-remove', '--name', 'x', '--repo', repo], start), tmp)
+    const removed = await throughEntry((start) => orch(["worktree", "verify-remove", "--name", "x", "--repo", repo], start), tmp)
     assert.equal(removed.code, 0, removed.stderr)
     assert.deepEqual(
       [...added.started, ...removed.started].map((s) => [s.script, s.args]),
       [
-        ['worktree/verify-worktree.ts', ['add', '--name', 'x', '--sha', 'HEAD', '--repo', repo]],
-        ['worktree/verify-worktree.ts', ['remove', '--name', 'x', '--repo', repo]],
+        ["worktree/verify-worktree.ts", ["add", "--name", "x", "--sha", "HEAD", "--repo", repo]],
+        ["worktree/verify-worktree.ts", ["remove", "--name", "x", "--repo", repo]],
       ],
     )
   })

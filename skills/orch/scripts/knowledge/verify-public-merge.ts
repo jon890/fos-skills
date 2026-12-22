@@ -14,15 +14,15 @@
 //     KNOWLEDGE-PUBLIC-MERGE unknown base=<커밋> head=<커밋> <사유>     검사하지 못했다. 성공으로 보지 않는다
 // 종료 코드: 0 pass 또는 none, 1 blocked, 3 unknown, 2 사용법 오류
 
-import { existsSync, realpathSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { checkPublicMerge } from '../lib/records/knowledge-public-merge.ts'
-import { run } from '../lib/proc.ts'
+import { existsSync, realpathSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { checkPublicMerge } from "../lib/records/knowledge-public-merge.ts"
+import { run } from "../lib/proc.ts"
 
-const USAGE = 'usage: verify-public-merge.ts --base <커밋> --head <커밋> [--repo DIR]'
+const USAGE = "usage: verify-public-merge.ts --base <커밋> --head <커밋> [--repo DIR]"
 
 function commitOf(repo: string, ref: string): string | null {
-  const done = run(['git', '-C', repo, 'rev-parse', '-q', '--verify', `${ref}^{commit}`], { timeoutMs: 30_000 })
+  const done = run(["git", "-C", repo, "rev-parse", "-q", "--verify", `${ref}^{commit}`], { timeoutMs: 30_000 })
   const sha = done.stdout.trim()
   return done.code === 0 && /^[0-9a-f]{40,64}$/.test(sha) ? sha : null
 }
@@ -31,7 +31,7 @@ export function main(argv: string[], write: (line: string) => void = (line) => p
   const opts: Record<string, string> = {}
   for (let i = 0; i < argv.length; i++) {
     const name = argv[i]
-    if (!['--base', '--head', '--repo'].includes(name) || argv[i + 1] === undefined) {
+    if (!["--base", "--head", "--repo"].includes(name) || argv[i + 1] === undefined) {
       process.stderr.write(`${USAGE}\n`)
       return 2
     }
@@ -50,16 +50,16 @@ export function main(argv: string[], write: (line: string) => void = (line) => p
   }
   const got = checkPublicMerge(repo, base, head)
   const at = `base=${got.base} head=${got.head}`
-  if (got.verdict === 'pass') {
-    write(`KNOWLEDGE-PUBLIC-MERGE pass ${at} tree=${got.tree} paths=${got.paths.join(',')}`)
+  if (got.verdict === "pass") {
+    write(`KNOWLEDGE-PUBLIC-MERGE pass ${at} tree=${got.tree} paths=${got.paths.join(",")}`)
     return 0
   }
-  if (got.verdict === 'none') {
+  if (got.verdict === "none") {
     write(`KNOWLEDGE-PUBLIC-MERGE none ${at}`)
     return 0
   }
-  if (got.verdict === 'blocked') {
-    write(`KNOWLEDGE-PUBLIC-MERGE blocked ${at} ${got.reasons.join('; ')}`)
+  if (got.verdict === "blocked") {
+    write(`KNOWLEDGE-PUBLIC-MERGE blocked ${at} ${got.reasons.join("; ")}`)
     return 1
   }
   write(`KNOWLEDGE-PUBLIC-MERGE unknown ${at} ${got.reason}`)

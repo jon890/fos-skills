@@ -12,31 +12,31 @@
 //   적은 값과 다르면 새 반영이다. at 은 초 단위라 같은 초에 다른 PR 의 반영이 와도 종류와 PR 로 가린다. 보낸 뒤에 적어, 잃는 것보다 한 번 더 받는 쪽을 택한다. 보드에 없는 항목의 값은 쓸 때 지운다.
 // 전송 실패는 sendNotice 가 NOTICE-FAIL 로 남기고, 그 항목만 적지 않아 다음 틱에 다시 보낸다.
 
-import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync, mkdirSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { withFileLock } from '../../../../../modules/file-lock.ts'
-import { boardWorkerRows } from '../../core/board-workers.ts'
-import { isObject } from '../../core/json.ts'
-import { boardOwnership, readBoard } from './board.ts'
-import { mainCheckout } from '../git.ts'
-import { machineDir } from '../machine/machine.ts'
-import { boardRepo } from '../coordinator/main-guard.ts'
-import { sendNotice } from '../coordinator/run-notice.ts'
+import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync, mkdirSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { withFileLock } from "../../../../../modules/file-lock.ts"
+import { boardWorkerRows } from "../../core/board-workers.ts"
+import { isObject } from "../../core/json.ts"
+import { boardOwnership, readBoard } from "./board.ts"
+import { mainCheckout } from "../git.ts"
+import { machineDir } from "../machine/machine.ts"
+import { boardRepo } from "../coordinator/main-guard.ts"
+import { sendNotice } from "../coordinator/run-notice.ts"
 
 type Line = { text: string; done: boolean }
 type Side = { lines?: Record<string, unknown>; fields?: Record<string, unknown> }
 export type AutoRecord = { kind: string; pr: string; at: string; before?: Side; after?: Side }
 
-export const autoNoticeFile = (): string => join(machineDir(), 'board-auto-notified.json')
+export const autoNoticeFile = (): string => join(machineDir(), "board-auto-notified.json")
 
-const isLine = (value: unknown): value is Line => isObject(value) && typeof value.text === 'string'
+const isLine = (value: unknown): value is Line => isObject(value) && typeof value.text === "string"
 
 // 알림 한 줄. 줄 열쇠 rest:<칸>(단계가 아닌 줄)는 단계가 아니라 보지 않는다
 export function autoNoticeLine(id: string, record: AutoRecord): string {
   const before = record.before?.lines ?? {}
   const after = record.after?.lines ?? {}
   const numbers = Object.keys(after)
-    .filter((key) => !key.startsWith('rest'))
+    .filter((key) => !key.startsWith("rest"))
     .sort((a, b) => Number(a) - Number(b))
   const closed = numbers.flatMap((key) => {
     const was = before[key]
@@ -49,23 +49,23 @@ export function autoNoticeLine(id: string, record: AutoRecord): string {
   const rowsAfter = record.after?.fields ?? {}
   // 기록에는 줄의 고정 값만 남는다(modules/work-board/pr-rows.ts 의 rowCore). 걸린 PR 이 모두 머지됐으면 머지된 줄이다
   const merged = (row: Record<string, unknown>) => Array.isArray(row.prs) && row.prs.length > 0 && row.prs.every((pr) => isObject(pr) && pr.merged === true)
-  const label = (row: Record<string, unknown>) => `${typeof row.number === 'number' ? `PR${row.number} ` : ''}${String(row.name ?? '')}`
-  for (const key of Object.keys(rowsAfter).filter((one) => one.startsWith('pr-row:'))) {
+  const label = (row: Record<string, unknown>) => `${typeof row.number === "number" ? `PR${row.number} ` : ""}${String(row.name ?? "")}`
+  for (const key of Object.keys(rowsAfter).filter((one) => one.startsWith("pr-row:"))) {
     const was = rowsBefore[key]
     const now = rowsAfter[key]
     if (!isObject(now)) continue
     if (!isObject(was)) added.push(label(now))
     else if (merged(now) && !merged(was)) closed.push(label(now))
   }
-  const list = (texts: string[]) => texts.join('; ') || '-'
+  const list = (texts: string[]) => texts.join("; ") || "-"
   return `BOARD-AUTO ${id} ${record.kind} PR #${record.pr} ${list(closed)} -> ${list(added)}, 되돌리기: orch board undo ${id}`
 }
 
 function readNotified(file: string): Record<string, string> {
   if (!existsSync(file)) return {}
-  const body: unknown = JSON.parse(readFileSync(file, 'utf8'))
-  if (!isObject(body)) throw new Error('자동 반영 알림 기록이 객체가 아니다')
-  return Object.fromEntries(Object.entries(body).filter(([, value]) => typeof value === 'string')) as Record<string, string>
+  const body: unknown = JSON.parse(readFileSync(file, "utf8"))
+  if (!isObject(body)) throw new Error("자동 반영 알림 기록이 객체가 아니다")
+  return Object.fromEntries(Object.entries(body).filter(([, value]) => typeof value === "string")) as Record<string, string>
 }
 
 export type Send = (kind: string, pr: number | null, text: string, run: string | null) => void
@@ -74,7 +74,7 @@ export type Send = (kind: string, pr: number | null, text: string, run: string |
 export function notifyAuto(repo: string, board: string, run: string | null, send: Send = (kind, pr, text, target) => sendNotice(kind, pr, text, target, repo)): string[] {
   if (!run || !existsSync(board)) return []
   const items = readBoard(board) as Record<string, unknown>[]
-  const recorded = items.filter((item) => isObject(item['auto-undo']) && typeof (item['auto-undo'] as AutoRecord).at === 'string')
+  const recorded = items.filter((item) => isObject(item["auto-undo"]) && typeof (item["auto-undo"] as AutoRecord).at === "string")
   const real = realpathSync(board)
   const file = autoNoticeFile()
   if (!recorded.length && !existsSync(file)) return []
@@ -103,12 +103,12 @@ export function notifyAuto(repo: string, board: string, run: string | null, send
       }
       for (const item of recorded) {
         const id = String(item.id)
-        const record = item['auto-undo'] as AutoRecord
+        const record = item["auto-undo"] as AutoRecord
         const key = `${real}#${id}`
         const stamp = `${record.kind}:${record.pr}@${record.at}`
         if (notified[key] === stamp || !mine(item)) continue
         try {
-          send('BOARD-AUTO', Number(record.pr) || null, autoNoticeLine(id, record), run)
+          send("BOARD-AUTO", Number(record.pr) || null, autoNoticeLine(id, record), run)
         } catch {
           continue
         }

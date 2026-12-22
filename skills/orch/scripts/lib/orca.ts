@@ -14,21 +14,21 @@
 // orchestration 명령에는 늘 withFull 로 --full 을 붙인다. 붙이지 않으면 값이 빈 채로 판정이 엇나간다
 // (띄운 worker 의 단계를 읽지 못해 abandon 하고 다시 띄우거나, 살아 있는 dispatch 를 끝난 것으로 본다).
 
-import { resolve, sep } from 'node:path'
-import { shQuote } from './py.ts'
-import { isObject, objectOr } from '../core/json.ts'
-import { run } from './proc.ts'
-import type { RunOptions, RunResult } from './proc.ts'
-import { hasFrom, pickLiveHandle, readConnected, rememberHandle, runToRebind, senderRejection, type ListedRun } from './terminal-rebind.ts'
+import { resolve, sep } from "node:path"
+import { shQuote } from "./py.ts"
+import { isObject, objectOr } from "../core/json.ts"
+import { run } from "./proc.ts"
+import type { RunOptions, RunResult } from "./proc.ts"
+import { hasFrom, pickLiveHandle, readConnected, rememberHandle, runToRebind, senderRejection, type ListedRun } from "./terminal-rebind.ts"
 
 export function orcaBin(): string {
-  return process.env.ORCA || 'orca'
+  return process.env.ORCA || "orca"
 }
 
 // orchestration 명령이면 --full 을 붙인 인자를 낸다. 실행 파일을 뺀 인자를 받는다. 이미 있으면 그대로 둔다
 export function withFull(args: string[]): string[] {
-  if (args[0] !== 'orchestration' || args.includes('--full')) return args
-  return [...args, '--full']
+  if (args[0] !== "orchestration" || args.includes("--full")) return args
+  return [...args, "--full"]
 }
 
 export function orca(args: string[], opts?: RunOptions): RunResult {
@@ -46,15 +46,15 @@ export function orca(args: string[], opts?: RunOptions): RunResult {
 
 // pane 이 환경 핸들과 다르면 run-current 를 그 창의 핸들로 부른다. 거절되기 전에는 run-use 하지 않는다.
 function steerRunCurrent(args: string[], opts?: RunOptions): { args: string[]; opts?: RunOptions; handle?: string } {
-  if (args[0] !== 'orchestration' || args[1] !== 'run-current' || hasFrom(args) || process.env.ORCH_LOOP_BOUND) return { args, opts }
+  if (args[0] !== "orchestration" || args[1] !== "run-current" || hasFrom(args) || process.env.ORCH_LOOP_BOUND) return { args, opts }
   const env = { ...process.env, ...opts?.env }
   // 작업 폴더만 맞는 터미널은 거절된 뒤에 고친다. 창을 모르면 목록을 묻지 않는다.
   if (!env.ORCA_AGENT_PANE && !env.ORCA_PANE_KEY) return { args, opts }
   const cwd = opts?.cwd ?? process.cwd()
   const pick = pickLiveHandle(readConnected(opts), env, cwd)
-  if (pick.kind !== 'replace' || pick.via !== 'pane') return { args, opts }
+  if (pick.kind !== "replace" || pick.via !== "pane") return { args, opts }
   return {
-    args: [...args, '--from', pick.handle],
+    args: [...args, "--from", pick.handle],
     opts: { ...opts, env: { ...opts?.env, ORCA_TERMINAL_HANDLE: pick.handle } },
     handle: pick.handle,
   }
@@ -66,17 +66,17 @@ function rebindAndRetry(args: string[], opts: RunOptions | undefined, previous: 
   const quick = { ...opts, timeoutMs: 3_000 }
   const rows = readConnected(quick)
   const pick = pickLiveHandle(rows, { ...process.env, ...opts?.env, ORCA_TERMINAL_HANDLE: previous }, cwd)
-  if (pick.kind !== 'replace') return null
+  if (pick.kind !== "replace") return null
   const handle = pick.handle
   const connected = new Set((rows ?? []).map((row) => String(row.handle)))
   const candidate = runToRebind(listedRuns(quick, handle), args, handle, connected, { cwd, previous })
   const child = { ...opts, env: { ...opts?.env, ORCA_TERMINAL_HANDLE: handle } }
   // 목록만으로는 worker 와 dispatch 를 모른다. 그 터미널이 이미 다른 Run 에 묶여 있으면 run-use 하지 않는다.
   const runId = candidate && !replacementHeld(quick, handle, candidate) ? candidate : null
-  if (runId) run([orcaBin(), ...withFull(['orchestration', 'run-use', '--id', runId, '--from', handle, '--json'])], quick)
+  if (runId) run([orcaBin(), ...withFull(["orchestration", "run-use", "--id", runId, "--from", handle, "--json"])], quick)
   if (!runId && hasFrom(args)) return null
   rememberHandle(handle)
-  const retry = hasFrom(args) ? args : [...args, '--from', handle]
+  const retry = hasFrom(args) ? args : [...args, "--from", handle]
   return run([orcaBin(), ...withFull(retry)], child)
 }
 
@@ -93,21 +93,21 @@ function envelopeResult(done: RunResult): Record<string, unknown> | null {
 
 // 교체 터미널의 현재 Run. 실패하거나 묶인 Run 을 못 읽으면 undefined 라서 run-use 하지 않는다.
 function currentRunOf(opts: RunOptions, handle: string): string | null | undefined {
-  const result = envelopeResult(run([orcaBin(), ...withFull(['orchestration', 'run-current', '--from', handle, '--json'])], opts))
+  const result = envelopeResult(run([orcaBin(), ...withFull(["orchestration", "run-current", "--from", handle, "--json"])], opts))
   if (!result) return undefined
   const nested = objectOr(result.run)
   const id = nested.id ?? result.runId
-  if (typeof id === 'string' && id) return id
+  if (typeof id === "string" && id) return id
   if (result.run === null || result.runId === null) return null
   return undefined
 }
 
 // --peek 는 메시지를 읽음 처리하지 않고 이 터미널의 dispatch 를 돌려준다. 조회가 실패하면 undefined.
 function dispatchOf(opts: RunOptions, handle: string): { id: string | null; run: string | null } | undefined {
-  const result = envelopeResult(run([orcaBin(), ...withFull(['orchestration', 'check', '--terminal', handle, '--peek', '--types', 'question', '--json'])], opts))
+  const result = envelopeResult(run([orcaBin(), ...withFull(["orchestration", "check", "--terminal", handle, "--peek", "--types", "question", "--json"])], opts))
   if (!result) return undefined
-  const id = typeof result.dispatchId === 'string' ? result.dispatchId.trim() : ''
-  const bound = typeof result.runId === 'string' ? result.runId.trim() : ''
+  const id = typeof result.dispatchId === "string" ? result.dispatchId.trim() : ""
+  const bound = typeof result.runId === "string" ? result.runId.trim() : ""
   return { id: id || null, run: bound || null }
 }
 
@@ -116,18 +116,18 @@ function terminalWorksOn(opts: RunOptions, handle: string, runId: string): boole
   const seen = new Set<string>()
   let cursor: string | null = null
   for (let page = 0; page < 20; page++) {
-    const args = ['orchestration', 'worker-list', '--run', runId, '--limit', '100', ...(cursor ? ['--cursor', cursor] : []), '--json']
+    const args = ["orchestration", "worker-list", "--run", runId, "--limit", "100", ...(cursor ? ["--cursor", cursor] : []), "--json"]
     const result = envelopeResult(run([orcaBin(), ...withFull(args)], opts))
     const workers = result?.workers
     if (!result || !Array.isArray(workers) || (Array.isArray(result.warnings) && result.warnings.length > 0)) return undefined
     for (const row of workers) {
-      if (!isObject(row) || !Object.hasOwn(row, 'agentTerminalHandle')) return undefined
+      if (!isObject(row) || !Object.hasOwn(row, "agentTerminalHandle")) return undefined
       if (row.agentTerminalHandle === handle || objectOr(row.resource).terminalHandle === handle) return true
     }
     const info = objectOr(result.page)
     const next = info.nextCursor
-    if (next === undefined || next === null || next === '') return info.hasMore === true ? undefined : false
-    if (typeof next !== 'string' || seen.has(next)) return undefined
+    if (next === undefined || next === null || next === "") return info.hasMore === true ? undefined : false
+    if (typeof next !== "string" || seen.has(next)) return undefined
     seen.add(next)
     cursor = next
   }
@@ -149,7 +149,7 @@ function listedRuns(opts: RunOptions, handle: string): ListedRun[] | null {
   const seen = new Set<string>()
   let cursor: string | null = null
   for (let page = 0; page < 20; page++) {
-    const args = ['orchestration', 'run-list', '--from', handle, '--limit', '100', ...(cursor ? ['--cursor', cursor] : []), '--json']
+    const args = ["orchestration", "run-list", "--from", handle, "--limit", "100", ...(cursor ? ["--cursor", cursor] : []), "--json"]
     const done = run([orcaBin(), ...withFull(args)], opts)
     let body: Record<string, unknown>
     try {
@@ -160,13 +160,13 @@ function listedRuns(opts: RunOptions, handle: string): ListedRun[] | null {
     const result = objectOr(body.result)
     if (done.code !== 0 || body.ok !== true || !Array.isArray(result.runs)) return null
     for (const row of result.runs) {
-      if (!isObject(row) || typeof row.id !== 'string' || !row.id) continue
+      if (!isObject(row) || typeof row.id !== "string" || !row.id) continue
       const coordinator = row.coordinator_handle
-      listed.push({ id: row.id, coordinator: typeof coordinator === 'string' && coordinator ? coordinator : null })
+      listed.push({ id: row.id, coordinator: typeof coordinator === "string" && coordinator ? coordinator : null })
     }
     const next = result.nextCursor
-    if (next === undefined || next === null || next === '') return listed
-    if (typeof next !== 'string' || seen.has(next)) return null
+    if (next === undefined || next === null || next === "") return listed
+    if (typeof next !== "string" || seen.has(next)) return null
     seen.add(next)
     cursor = next
   }
@@ -185,7 +185,7 @@ function withHandleHint(done: RunResult, opts?: RunOptions): RunResult {
 
 function paneTerminals(rows: Record<string, unknown>[], pane?: string): Record<string, unknown>[] {
   if (!pane) return []
-  return rows.filter((r) => typeof r.tabId === 'string' && typeof r.leafId === 'string' && `${r.tabId}:${r.leafId}` === pane)
+  return rows.filter((r) => typeof r.tabId === "string" && typeof r.leafId === "string" && `${r.tabId}:${r.leafId}` === pane)
 }
 
 export function agentPaneTerminal(): { handle: string; worktreePath: string | null; agentIdentity: string | null } | null {
@@ -196,8 +196,8 @@ export function agentPaneTerminal(): { handle: string; worktreePath: string | nu
   const row = rows[0]
   return {
     handle: String(row.handle),
-    worktreePath: typeof row.worktreePath === 'string' ? row.worktreePath : null,
-    agentIdentity: typeof row.agentIdentity === 'string' ? row.agentIdentity : null,
+    worktreePath: typeof row.worktreePath === "string" ? row.worktreePath : null,
+    agentIdentity: typeof row.agentIdentity === "string" ? row.agentIdentity : null,
   }
 }
 
@@ -205,19 +205,19 @@ export function agentPaneTerminal(): { handle: string; worktreePath: string | nu
 function terminalHandleHint(opts: RunOptions | undefined): string {
   const env = { ...process.env, ...opts?.env }
   const handle = env.ORCA_TERMINAL_HANDLE
-  if (!handle) return ''
+  if (!handle) return ""
   const rows = connectedTerminals(opts)
-  if (!rows) return ''
+  if (!rows) return ""
   const agent = paneTerminals(rows, env.ORCA_AGENT_PANE)
   const exact = agent.length ? agent : paneTerminals(rows, env.ORCA_PANE_KEY)
   if (exact.length === 1) {
-    if (exact[0].handle === handle) return ''
+    if (exact[0].handle === handle) return ""
     return `TERMINAL-HANDLE-MISMATCH 셸 핸들 ${handle} 은 현재 창의 핸들이 아니다. 현재 창: ${exact[0].handle}. export ORCA_TERMINAL_HANDLE=${shQuote(String(exact[0].handle))} 로 고친 뒤 다시 실행한다`
   }
   const cwd = resolve(opts?.cwd ?? process.cwd())
-  const candidates = rows.filter((r) => typeof r.worktreePath === 'string' && (cwd === resolve(r.worktreePath) || cwd.startsWith(resolve(r.worktreePath) + sep)))
-  if (!candidates.length) return 'TERMINAL-HANDLE-CHECK 셸 핸들과 현재 창의 연결을 확인하지 못했다. orca terminal list --limit 10000 --json 으로 현재 창의 핸들을 확인한다'
-  return `TERMINAL-HANDLE-CHECK 셸 핸들 ${handle} 과 현재 창이 다를 수 있다. 작업 폴더의 핸들 후보: ${candidates.map((r) => r.handle).join(', ')}. orca terminal list --limit 10000 --json 으로 현재 창을 확인하고 ORCA_TERMINAL_HANDLE 을 고친다`
+  const candidates = rows.filter((r) => typeof r.worktreePath === "string" && (cwd === resolve(r.worktreePath) || cwd.startsWith(resolve(r.worktreePath) + sep)))
+  if (!candidates.length) return "TERMINAL-HANDLE-CHECK 셸 핸들과 현재 창의 연결을 확인하지 못했다. orca terminal list --limit 10000 --json 으로 현재 창의 핸들을 확인한다"
+  return `TERMINAL-HANDLE-CHECK 셸 핸들 ${handle} 과 현재 창이 다를 수 있다. 작업 폴더의 핸들 후보: ${candidates.map((r) => r.handle).join(", ")}. orca terminal list --limit 10000 --json 으로 현재 창을 확인하고 ORCA_TERMINAL_HANDLE 을 고친다`
 }
 
 function brief(text: string): string {
@@ -230,56 +230,56 @@ function brief(text: string): string {
 // 시간 초과 실패에는 재조회 판단용 timedOut 을 붙인다. 종료 코드 124 만으로 시간 초과를 추측하지 않는다.
 // rejected 는 Orca 가 동작을 거절한 경우다. 시간 초과, 깨진 응답, 열기 결과를 모른다는 봉투는 거절로 보지 않는다.
 export function orcaJson<T>(args: string[], opts?: RunOptions): { ok: true; data: T } | { ok: false; error: string; timedOut?: boolean; rejected?: boolean } {
-  const command = `orca ${args.join(' ')}`
+  const command = `orca ${args.join(" ")}`
   const { done, envelope, parsed } = readEnvelope(args, opts)
   const envelopeObject = parsed && isObject(envelope) ? envelope : null
-  const rejected = !done.timedOut && envelopeObject?.ok === false && objectOr(envelopeObject.error).code !== 'agent_session_operation_unknown'
-  const completed = done.timedOut && envelopeObject?.ok === true && 'result' in envelopeObject
+  const rejected = !done.timedOut && envelopeObject?.ok === false && objectOr(envelopeObject.error).code !== "agent_session_operation_unknown"
+  const completed = done.timedOut && envelopeObject?.ok === true && "result" in envelopeObject
   if (done.code !== 0 && !completed) {
     const stderr = done.stderr
-      .split('\n')
-      .filter((line) => !line.startsWith('STALE-BUNDLE '))
-      .join('\n')
-    const detail = [brief(done.stdout), brief(stderr)].filter(Boolean).join(' ')
+      .split("\n")
+      .filter((line) => !line.startsWith("STALE-BUNDLE "))
+      .join("\n")
+    const detail = [brief(done.stdout), brief(stderr)].filter(Boolean).join(" ")
     return { ok: false, ...(done.timedOut ? { timedOut: true } : {}), ...(rejected ? { rejected: true } : {}), error: `${command} 가 종료 코드 ${done.code} 로 끝났다: ${detail}` }
   }
   if (!parsed) return { ok: false, error: `${command} 의 출력이 JSON 이 아니다: ${brief(done.stdout)}` }
-  if (typeof envelope !== 'object' || envelope === null || Array.isArray(envelope)) {
+  if (typeof envelope !== "object" || envelope === null || Array.isArray(envelope)) {
     return { ok: false, error: `${command} 의 응답이 봉투 객체가 아니다` }
   }
   const body = envelope as { ok?: unknown; result?: unknown; error?: unknown }
   if (body.ok === false)
-    return { ok: false, ...(rejected ? { rejected: true } : {}), error: `${command} 가 실패를 알렸다: ${brief([JSON.stringify(body.error ?? null), done.stderr].filter(Boolean).join(' '))}` }
-  if (!('result' in body)) return { ok: false, error: `${command} 의 응답에 result 가 없다` }
+    return { ok: false, ...(rejected ? { rejected: true } : {}), error: `${command} 가 실패를 알렸다: ${brief([JSON.stringify(body.error ?? null), done.stderr].filter(Boolean).join(" "))}` }
+  if (!("result" in body)) return { ok: false, error: `${command} 의 응답에 result 가 없다` }
   return { ok: true, data: body.result as T }
 }
 
 // Orca 에 등록된 저장소의 외부 워크트리 표시 설정(`orca repo show` 의 externalWorktreeVisibility). 못 읽으면 빈 문자열이다.
 // `git worktree add` 로 만든 워크트리는 Orca 에게 외부 워크트리다. 이 값이 hide 면 Orca 가 숨겨 worker-start 가 그 경로를 찾지 못한다.
 export function repoVisibility(repo: string): string {
-  const got = orcaJson<{ repo?: { externalWorktreeVisibility?: unknown } } | null>(['repo', 'show', '--repo', `path:${repo}`])
-  if (!got.ok) return ''
+  const got = orcaJson<{ repo?: { externalWorktreeVisibility?: unknown } } | null>(["repo", "show", "--repo", `path:${repo}`])
+  if (!got.ok) return ""
   const value = got.data?.repo?.externalWorktreeVisibility
-  return typeof value === 'string' ? value : ''
+  return typeof value === "string" ? value : ""
 }
 
 // 저장소가 Orca 에 등록됐는지. `orca repo show` 가 repo_not_found 로 답하면 false, 읽지 못하면(Orca 가 꺼짐 같은 것) null 이다.
 // 등록되지 않은 저장소의 워크트리는 Orca 가 알아보지 못해 worker-start 가 실패한다(2026-11-20 OCR.Metering).
 export function repoRegistered(repo: string): boolean | null {
-  const { done, envelope } = readEnvelope(['repo', 'show', '--repo', `path:${repo}`])
+  const { done, envelope } = readEnvelope(["repo", "show", "--repo", `path:${repo}`])
   const body = objectOr(envelope)
   if (done.code === 0 && body.ok === true) return true
-  return objectOr(body.error).code === 'repo_not_found' ? false : null
+  return objectOr(body.error).code === "repo_not_found" ? false : null
 }
 
 // hide 일 때 사용자가 고를 조치. 설정은 사용자가 바꾼다. 명령이 스스로 바꾸면 사용자가 숨겨 둔 다른 워크트리까지 드러난다.
 export function repoVisibilityActions(repo: string): string {
-  return ['  1) Orca 화면에서 그 워크트리를 등록한다', `  2) orca repo set --repo path:${repo} --external-worktree-visibility show`].join('\n')
+  return ["  1) Orca 화면에서 그 워크트리를 등록한다", `  2) orca repo set --repo path:${repo} --external-worktree-visibility show`].join("\n")
 }
 
 // 응답 봉투를 읽는 곳은 하나다. 호출자는 결과 반환과 예외 처리 중 기존 계약을 고른다.
 function readEnvelope(args: string[], opts?: RunOptions): { done: RunResult; envelope: unknown; parsed: boolean } {
-  const done = orca([...args, '--json'], opts)
+  const done = orca([...args, "--json"], opts)
   try {
     return { done, envelope: JSON.parse(done.stdout), parsed: true }
   } catch {
@@ -291,19 +291,19 @@ function readEnvelope(args: string[], opts?: RunOptions): { done: RunResult; env
 // stderr 가 message 에 없는 말을 하면 뒤에 붙인다. 봉투가 아니면 stdout 과 stderr 를 한 줄로 합친다. 300자까지다.
 // 줄바꿈으로 잘린 `{` 만 보이지 않게 하려는 것이다(2026-11-16 send-to-worker 의 「orca orchestration send 실패: {」)
 export function failureDetail(stdout: string, stderr: string): string {
-  const flat = (text: string) => text.replace(/\s+/g, ' ').trim()
+  const flat = (text: string) => text.replace(/\s+/g, " ").trim()
   let error: Record<string, unknown> = {}
   try {
     error = objectOr(objectOr(JSON.parse(stdout)).error)
   } catch {
     /* 봉투가 아니다 */
   }
-  const code = typeof error.code === 'string' ? error.code : ''
-  const message = typeof error.message === 'string' ? flat(error.message) : ''
-  const head = [code, message].filter(Boolean).join(': ')
+  const code = typeof error.code === "string" ? error.code : ""
+  const message = typeof error.message === "string" ? flat(error.message) : ""
+  const head = [code, message].filter(Boolean).join(": ")
   const extra = flat(stderr)
   const text = !head ? flat(stdout + stderr) : extra && !(message && extra.includes(message)) ? `${head} ${extra}` : head
-  return Array.from(text).slice(0, 300).join('')
+  return Array.from(text).slice(0, 300).join("")
 }
 
 // send-to-worker 가 쓰던 엄격한 ok 검사와 오류 본문을 보존한다.
@@ -312,7 +312,7 @@ export function orcaJsonOrThrow(args: string[], options: { failure?: (message: s
   const body = objectOr(envelope)
   if (done.code !== 0 || !isObject(envelope) || !body.ok) {
     const detail = failureDetail(done.stdout, done.stderr)
-    const message = `orca ${args.slice(0, 2).join(' ')} 실패: ${detail}`
+    const message = `orca ${args.slice(0, 2).join(" ")} 실패: ${detail}`
     throw options.failure ? options.failure(message, body.ok === false && !!objectOr(body.error).code) : new Error(message)
   }
   return objectOr(body.result)
@@ -322,13 +322,13 @@ export function orcaJsonOrThrow(args: string[], options: { failure?: (message: s
 type CloseOptions = RunOptions & { checkResponse?: boolean; extraArgs?: string[] }
 type OrcaResult = { ok: true; data: unknown } | { ok: false; error: string }
 type OrcaFailure = (message: string, structured: boolean) => Error
-export function closeTerminal(handle: string, options: CloseOptions & { mode: 'result' }): OrcaResult
-export function closeTerminal(handle: string, options: CloseOptions & { mode: 'throw'; failure?: OrcaFailure }): Record<string, any>
+export function closeTerminal(handle: string, options: CloseOptions & { mode: "result" }): OrcaResult
+export function closeTerminal(handle: string, options: CloseOptions & { mode: "throw"; failure?: OrcaFailure }): Record<string, any>
 export function closeTerminal(handle: string, options?: CloseOptions): boolean
-export function closeTerminal(handle: string, options: CloseOptions & { mode?: 'result' | 'throw'; failure?: OrcaFailure } = {}): boolean | OrcaResult | Record<string, any> {
+export function closeTerminal(handle: string, options: CloseOptions & { mode?: "result" | "throw"; failure?: OrcaFailure } = {}): boolean | OrcaResult | Record<string, any> {
   const { checkResponse = true, extraArgs = [], mode, failure, ...runOptions } = options
-  const args = ['terminal', 'close', '--terminal', handle, ...extraArgs]
-  if (mode === 'result') return orcaJson(args, runOptions)
-  if (mode === 'throw') return orcaJsonOrThrow(args, { failure, run: runOptions })
-  return checkResponse ? orcaJson(args, runOptions).ok : orca([...args, '--json'], runOptions).code === 0
+  const args = ["terminal", "close", "--terminal", handle, ...extraArgs]
+  if (mode === "result") return orcaJson(args, runOptions)
+  if (mode === "throw") return orcaJsonOrThrow(args, { failure, run: runOptions })
+  return checkResponse ? orcaJson(args, runOptions).ok : orca([...args, "--json"], runOptions).code === 0
 }

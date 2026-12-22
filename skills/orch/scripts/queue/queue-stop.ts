@@ -28,21 +28,21 @@
 //   QUEUE-STOP-PENDING pid <pid>: <이유>        신호를 보냈지만 --wait 안에 끝나지 않았다. 큐 로그와 `ps -o pid,ppid,etime,command -p <pid>` 로 본다
 // 종료 코드: 0 멈췄거나 끌 큐가 없다, 1 거절, 2 사용법 오류, 3 기다리는 동안 끝나지 않았다
 
-import { existsSync, realpathSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
-import { join } from 'node:path'
-import { expandArgs } from '../lib/args.ts'
-import { mainCheckout, repoArgProblem } from '../lib/git.ts'
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
-import { pathOf } from '../lib/paths.ts'
-import { alive, identity } from '../lib/process.ts'
-import { queueLockOwner } from '../lib/queue/queue-lock.ts'
-import { isQueueCommand, processes, repoQueues } from '../lib/queue/queue-process.ts'
-import { readTurns } from '../lib/queue/queue-turn.ts'
-import { run } from '../lib/proc.ts'
+import { existsSync, realpathSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+import { join } from "node:path"
+import { expandArgs } from "../lib/args.ts"
+import { mainCheckout, repoArgProblem } from "../lib/git.ts"
+import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
+import { pathOf } from "../lib/paths.ts"
+import { alive, identity } from "../lib/process.ts"
+import { queueLockOwner } from "../lib/queue/queue-lock.ts"
+import { isQueueCommand, processes, repoQueues } from "../lib/queue/queue-process.ts"
+import { readTurns } from "../lib/queue/queue-turn.ts"
+import { run } from "../lib/proc.ts"
 
-const USAGE = 'usage: orch queue stop [--pid PID] [--wait SEC] [--repo DIR] [--not-main REASON]'
+const USAGE = "usage: orch queue stop [--pid PID] [--wait SEC] [--repo DIR] [--not-main REASON]"
 
 function say(line: string): void {
   process.stdout.write(`${line}\n`)
@@ -53,8 +53,8 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 // 끝났는지. 부모가 아직 거두지 않은 좀비(ps 상태 Z)도 끝난 것으로 본다. kill(pid, 0) 은 좀비에도 성공한다
 function gone(pid: number): boolean {
   if (!alive(pid)) return true
-  const done = run([process.env.PS || 'ps', '-p', String(pid), '-o', 'stat='], { env: { LC_ALL: 'C' } })
-  return done.code === 0 && done.stdout.trim().startsWith('Z')
+  const done = run([process.env.PS || "ps", "-p", String(pid), "-o", "stat="], { env: { LC_ALL: "C" } })
+  return done.code === 0 && done.stdout.trim().startsWith("Z")
 }
 
 async function waitExit(pid: number, ms: number): Promise<boolean> {
@@ -68,9 +68,9 @@ async function waitExit(pid: number, ms: number): Promise<boolean> {
 
 // 큐의 바로 아래 자식. ps 를 읽지 못하면 빈 목록이다
 function children(pid: number): { pid: number; command: string }[] {
-  const done = run([process.env.PS || 'ps', '-Ao', 'pid=,ppid=,command='], { env: { LC_ALL: 'C' } })
+  const done = run([process.env.PS || "ps", "-Ao", "pid=,ppid=,command="], { env: { LC_ALL: "C" } })
   if (done.code !== 0) return []
-  return done.stdout.split('\n').flatMap((line) => {
+  return done.stdout.split("\n").flatMap((line) => {
     const found = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)
     return found && Number(found[2]) === pid ? [{ pid: Number(found[1]), command: found[3] }] : []
   })
@@ -78,10 +78,10 @@ function children(pid: number): { pid: number; command: string }[] {
 
 export async function main(argv: string[]): Promise<number> {
   const options = {
-    pid: { type: 'string' },
-    wait: { type: 'string', default: '30' },
-    repo: { type: 'string' },
-    help: { type: 'boolean', short: 'h' },
+    pid: { type: "string" },
+    wait: { type: "string", default: "30" },
+    repo: { type: "string" },
+    help: { type: "boolean", short: "h" },
     ...MAIN_GUARD_OPTIONS,
   } as const
   let values
@@ -111,9 +111,9 @@ export async function main(argv: string[]): Promise<number> {
   }
   const repo = mainCheckout(given)
   // 머리 주석의 「쓰기 경계」
-  const guard = guardWrite(repo, 'queue stop', values['not-main'])
+  const guard = guardWrite(repo, "queue stop", values["not-main"])
   if (guard.code !== 0) return guard.code
-  const lock = join(pathOf('state', repo), 'merge-queue.lock')
+  const lock = join(pathOf("state", repo), "merge-queue.lock")
 
   // 1~7. 머리 주석의 「끄기 전 확인」
   const owner = queueLockOwner(lock)
@@ -147,12 +147,12 @@ export async function main(argv: string[]): Promise<number> {
   }
   const list = processes()
   if (!list) {
-    say('QUEUE-STOP-REFUSED 프로세스 목록을 읽지 못했다')
+    say("QUEUE-STOP-REFUSED 프로세스 목록을 읽지 못했다")
     return 1
   }
   const proc = list.find((p) => p.pid === pid)
-  if (!proc || !proc.command.includes('merge_queue.') || !isQueueCommand(proc.command)) {
-    say(`QUEUE-STOP-REFUSED pid ${pid} 는 머지 큐가 아니다: ${(proc?.command ?? '명령줄 없음').slice(0, 160)}`)
+  if (!proc || !proc.command.includes("merge_queue.") || !isQueueCommand(proc.command)) {
+    say(`QUEUE-STOP-REFUSED pid ${pid} 는 머지 큐가 아니다: ${(proc?.command ?? "명령줄 없음").slice(0, 160)}`)
     return 1
   }
   if (repoQueues([proc], repo).length === 0) {
@@ -161,11 +161,11 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   const turn = readTurns(repo, (p) => p === pid)[0]
-  const what = turn?.pr != null ? ` #${turn.pr} ${turn.phase}` : ''
+  const what = turn?.pr != null ? ` #${turn.pr} ${turn.phase}` : ""
   try {
-    process.kill(pid, 'SIGTERM')
+    process.kill(pid, "SIGTERM")
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ESRCH') {
+    if ((e as NodeJS.ErrnoException).code === "ESRCH") {
       say(`QUEUE-STOPPED pid ${pid}${what}`)
       return 0
     }
@@ -178,7 +178,7 @@ export async function main(argv: string[]): Promise<number> {
     // 머리 주석의 「신호 뒤」. 동기 호출로 걸린 자식을 끊어 신호 처리기가 돌게 한다
     for (const child of children(pid)) {
       try {
-        process.kill(child.pid, 'SIGTERM')
+        process.kill(child.pid, "SIGTERM")
         say(`QUEUE-STOP-CHILD ${child.pid} ${child.command.slice(0, 160)}`)
       } catch {
         // 그사이 끝난 자식이다

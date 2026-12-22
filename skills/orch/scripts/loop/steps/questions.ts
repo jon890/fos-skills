@@ -9,20 +9,20 @@
 //     질문 조회가 consumer_fenced 로 거절되면 처음 실패한 틱에 LOOP-QUESTION-FENCED 를 보내고, 조회가 성공할 때까지 같은 알림을 되풀이하지 않는다.
 //     미답변 질문을 보낸 worker(waiting)와 닫히지 않은 미답변 질문(pending)을 뒤 단계에 넘긴다. 질문을 읽지 못한 Run 은 waiting 이 null 이고 pending 이 없다.
 
-import { join } from 'node:path'
-import { senderOf } from '../../core/message-fields.ts'
-import { orchWord } from '../../lib/commands.ts'
-import { context as questionContext } from '../../lib/spec/completion.ts'
-import { isUserDecision } from '../../lib/coordinator/decisions.ts'
-import { pathOf } from '../../lib/paths.ts'
-import { shQuote } from '../../lib/py.ts'
-import { closedReason, notifyQuestion, poll, pruneSharedClosed, readClosed, shareClosedQuestion, writeClosed } from '../../lib/coordinator/questions.ts'
-import type { ClosedLookup, QuestionLookup } from '../../lib/coordinator/questions.ts'
-import type { StepContext, StepResult, StepState } from './context.ts'
-import { reporter } from './errors.ts'
-import { completionMessages } from '../completion-watch.ts'
-import { log, oneLine, rowsOf } from './shared.ts'
-import type { Waiting } from './shared.ts'
+import { join } from "node:path"
+import { senderOf } from "../../core/message-fields.ts"
+import { orchWord } from "../../lib/commands.ts"
+import { context as questionContext } from "../../lib/spec/completion.ts"
+import { isUserDecision } from "../../lib/coordinator/decisions.ts"
+import { pathOf } from "../../lib/paths.ts"
+import { shQuote } from "../../lib/py.ts"
+import { closedReason, notifyQuestion, poll, pruneSharedClosed, readClosed, shareClosedQuestion, writeClosed } from "../../lib/coordinator/questions.ts"
+import type { ClosedLookup, QuestionLookup } from "../../lib/coordinator/questions.ts"
+import type { StepContext, StepResult, StepState } from "./context.ts"
+import { reporter } from "./errors.ts"
+import { completionMessages } from "../completion-watch.ts"
+import { log, oneLine, rowsOf } from "./shared.ts"
+import type { Waiting } from "./shared.ts"
 
 export const REMIND_AFTER_SEC = 600
 
@@ -58,9 +58,9 @@ export async function checkQuestions(ctx: StepContext, _state: StepState): Promi
   // 1. 질문 확인. Run 마다. 미답변 질문을 보낸 worker 는 멈춤 확인이 idle 로 보지 않는다
   // 닫힌 질문(끝난 dispatch 의 질문이고 그 PR 이 머지되거나 닫혔다)은 재알림하지 않는다(lib/coordinator/questions.ts 의 「닫힌 질문」)
   const waiting = new Map<string, Waiting>()
-  const pendingDecisions = new Map<string, ReturnType<typeof poll>['pending']>()
+  const pendingDecisions = new Map<string, ReturnType<typeof poll>["pending"]>()
   const acknowledged = new Map<string, Set<string>>()
-  const closedFile = join(pathOf('state', ctx.repo), 'questions-closed.json')
+  const closedFile = join(pathOf("state", ctx.repo), "questions-closed.json")
   const closed = readClosed(closedFile)
   const share = (run: string, id: string, reason: string) => {
     try {
@@ -69,14 +69,14 @@ export async function checkQuestions(ctx: StepContext, _state: StepState): Promi
       log(`orch-loop: 공유 닫힌 질문 기록을 쓰지 못했다: ${oneLine(e)}`)
     }
   }
-  const tasks: QuestionLookup['tasks'] = new Map()
+  const tasks: QuestionLookup["tasks"] = new Map()
   let closedChanged = false
   for (const { run } of runs) {
     if (!run) {
-      report('questions', null, { run })
+      report("questions", null, { run })
       continue
     }
-    let notices: ReturnType<typeof poll>['notices'] = []
+    let notices: ReturnType<typeof poll>["notices"] = []
     const rows = rowsOf(run, ctx.lookup)
     try {
       for (const [id, reason] of Object.entries(closed[run] ?? {})) share(run, id, reason)
@@ -88,17 +88,17 @@ export async function checkQuestions(ctx: StepContext, _state: StepState): Promi
         // 완료 조회 실패로 질문 확인까지 멈추지 않는다. 완료 보고 단계가 자기 오류를 기록한다.
         log(`orch-loop: 질문에서 완료 보고를 읽지 못했다: ${oneLine(e)}`)
       }
-      const polled = poll(run, join(pathOf('state', ctx.repo), 'questions-seen.json'), Date.now() / 1000, REMIND_AFTER_SEC, ctx.repo, { rows, done, tasks })
+      const polled = poll(run, join(pathOf("state", ctx.repo), "questions-seen.json"), Date.now() / 1000, REMIND_AFTER_SEC, ctx.repo, { rows, done, tasks })
       notices = polled.notices
       for (const skipped of polled.limited) {
         if (limitSkipLogged.has(skipped.id)) continue
         limitSkipLogged.add(skipped.id)
-        log(`LIMIT-SKIP ${skipped.id} dispatch=${skipped.dispatch} until=${skipped.until === null ? 'limit-clear' : new Date(skipped.until).toISOString()}`)
+        log(`LIMIT-SKIP ${skipped.id} dispatch=${skipped.dispatch} until=${skipped.until === null ? "limit-clear" : new Date(skipped.until).toISOString()}`)
       }
       pendingDecisions.set(run, polled.pending)
       acknowledged.set(run, polled.acknowledged)
       waiting.set(run, askers(polled.pending))
-      report('questions', null, { run })
+      report("questions", null, { run })
       // 미답변 목록에서 빠진 질문의 기록은 지운다
       const pendingIds = new Set(polled.pending.map((m) => String(m.id)))
       for (const id of Object.keys(closed[run] ?? {})) {
@@ -115,12 +115,12 @@ export async function checkQuestions(ctx: StepContext, _state: StepState): Promi
         const orch = orchWord()
         const start = `${orch} loop start ${args}`
         const restart = runs.length > 1 ? start : `${orch} loop stop ${args} && ${start}`
-        report('questions', 'consumer_fenced', {
+        report("questions", "consumer_fenced", {
           run,
-          kind: 'LOOP-QUESTION-FENCED',
+          kind: "LOOP-QUESTION-FENCED",
           text: `Run ${run} 의 질문 조회가 거절됐다(consumer_fenced). 현재 코디네이터 터미널에서 루프를 다시 띄운다.\n${restart}`,
         })
-      } else report('questions', reason, { run })
+      } else report("questions", reason, { run })
     }
     const lookup: ClosedLookup = { rows }
     for (const notice of notices) {
@@ -139,7 +139,7 @@ export async function checkQuestions(ctx: StepContext, _state: StepState): Promi
       log(notice.line)
       // 사용자 결정은 decision-pending 만 깨운다. 600초 재알림이 중복 억제를 우회하지 않게 한다.
       if (notice.reminder && isUserDecision(notice.message)) continue
-      await notifyQuestion(notice, ctx.repo, run, 'orch-loop')
+      await notifyQuestion(notice, ctx.repo, run, "orch-loop")
     }
     const pending = pendingDecisions.get(run)
     if (pending) {

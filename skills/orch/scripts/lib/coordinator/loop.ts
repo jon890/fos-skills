@@ -33,35 +33,35 @@
 //   ps 가 실패한 사이 pid 가 죽었으면 false 다.
 //
 
-import { runKey } from '../../core/loop.ts'
-import type { LoopState, LoopStatus, RunEntry } from '../../core/loop.ts'
-import { existsSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { makeParent, pathOf } from '../paths.ts'
-import { envMs } from '../env.ts'
-import { run } from '../proc.ts'
-import { alive } from '../process.ts'
-import { judgeLoop } from '../../core/loop.ts'
+import { runKey } from "../../core/loop.ts"
+import type { LoopState, LoopStatus, RunEntry } from "../../core/loop.ts"
+import { existsSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { makeParent, pathOf } from "../paths.ts"
+import { envMs } from "../env.ts"
+import { run } from "../proc.ts"
+import { alive } from "../process.ts"
+import { judgeLoop } from "../../core/loop.ts"
 
 export const DEFAULT_ALIVE_SEC = 30
 
 export function loopFile(repo: string, rootOverride?: string): string {
-  return join(pathOf('state', repo, rootOverride), 'loop.json')
+  return join(pathOf("state", repo, rootOverride), "loop.json")
 }
 
 function runFile(repo: string, run: string, rootOverride?: string): string {
-  return join(pathOf('state', repo, rootOverride), 'loop-runs', `${runKey(run)}.json`)
+  return join(pathOf("state", repo, rootOverride), "loop-runs", `${runKey(run)}.json`)
 }
 
 function readRunFile(file: string): RunEntry | null {
   try {
-    const parsed = JSON.parse(readFileSync(file, 'utf8')) as RunEntry
-    if (!parsed || typeof parsed.run !== 'string' || !parsed.run) return null
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as RunEntry
+    if (!parsed || typeof parsed.run !== "string" || !parsed.run) return null
     return {
       run: parsed.run,
-      specs_dir: typeof parsed.specs_dir === 'string' && parsed.specs_dir ? parsed.specs_dir : null,
-      registered_at: typeof parsed.registered_at === 'string' ? parsed.registered_at : '',
-      coordinator_terminal: typeof parsed.coordinator_terminal === 'string' && parsed.coordinator_terminal ? parsed.coordinator_terminal : null,
+      specs_dir: typeof parsed.specs_dir === "string" && parsed.specs_dir ? parsed.specs_dir : null,
+      registered_at: typeof parsed.registered_at === "string" ? parsed.registered_at : "",
+      coordinator_terminal: typeof parsed.coordinator_terminal === "string" && parsed.coordinator_terminal ? parsed.coordinator_terminal : null,
     }
   } catch {
     return null
@@ -90,7 +90,7 @@ export function unregisterRun(repo: string, run: string): boolean {
     unlinkSync(runFile(repo, run))
     return true
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return false
     throw e
   }
 }
@@ -101,7 +101,7 @@ export function isRegistered(repo: string, run: string, rootOverride?: string): 
 }
 
 export function registeredRuns(repo: string): RunEntry[] {
-  const dir = join(pathOf('state', repo), 'loop-runs')
+  const dir = join(pathOf("state", repo), "loop-runs")
   let names: string[]
   try {
     names = readdirSync(dir)
@@ -109,26 +109,26 @@ export function registeredRuns(repo: string): RunEntry[] {
     return []
   }
   const entries = names
-    .filter((name) => name.endsWith('.json'))
+    .filter((name) => name.endsWith(".json"))
     .map((name) => readRunFile(join(dir, name)))
     .filter((e): e is RunEntry => e !== null)
   return entries.sort((a, b) => (a.registered_at < b.registered_at ? -1 : a.registered_at > b.registered_at ? 1 : a.run < b.run ? -1 : a.run > b.run ? 1 : 0))
 }
 
 export function lockFile(repo: string): string {
-  return join(pathOf('state', repo), 'loop.lock')
+  return join(pathOf("state", repo), "loop.lock")
 }
 
 // 루프 시작의 등록과 마지막 Run 의 종료 신호를 직렬화하는 잠금(loop/lifecycle.ts 머리 주석의 「등록 잠금」)
 export function runsLockFile(repo: string): string {
-  return join(pathOf('state', repo), 'loop-runs.lock')
+  return join(pathOf("state", repo), "loop-runs.lock")
 }
 
 function readText(file: string): string | null {
   try {
-    return readFileSync(file, 'utf8')
+    return readFileSync(file, "utf8")
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null
     throw e
   }
 }
@@ -151,7 +151,7 @@ export function readLoop(repo: string, rootOverride?: string): LoopState | null 
   } catch {
     return null
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null
   return parsed as LoopState
 }
 
@@ -163,14 +163,14 @@ export function writeLoop(repo: string, state: LoopState): void {
 // 머리 주석의 「루프 프로세스」
 export function isLoopProcess(pid: number): boolean | null {
   if (!alive(pid)) return false
-  const done = run(['ps', '-o', 'command=', '-p', String(pid)], { env: { LC_ALL: 'C' } })
+  const done = run(["ps", "-o", "command=", "-p", String(pid)], { env: { LC_ALL: "C" } })
   if (done.code !== 0) return alive(pid) ? null : false
-  return done.stdout.includes('orch-loop')
+  return done.stdout.includes("orch-loop")
 }
 
 // 머리 주석의 「생존」. 다시 판정하기 전에 기다릴 ms
 export function recheckMs(): number {
-  return envMs('ORCH_LOOP_ALIVE_SEC', DEFAULT_ALIVE_SEC) + envMs('ORCH_LOOP_RECHECK_MARGIN_SEC', 5)
+  return envMs("ORCH_LOOP_ALIVE_SEC", DEFAULT_ALIVE_SEC) + envMs("ORCH_LOOP_RECHECK_MARGIN_SEC", 5)
 }
 // 외부 상태는 여기서 읽고, 결과는 값만으로 정한다.
 export function loopStatus(repo: string, now: number, rootOverride?: string): LoopStatus {
@@ -181,8 +181,8 @@ export function loopStatus(repo: string, now: number, rootOverride?: string): Lo
   return !result.alive && result.recheck ? judgeLoop(state, now, live, isLoopProcess(pid)) : result
 }
 
-export { DEFAULT_TICK_SEC, MIN_DEAD_SEC, runKey } from '../../core/loop.ts'
-export type { LoopState, LoopStatus, RunEntry } from '../../core/loop.ts'
+export { DEFAULT_TICK_SEC, MIN_DEAD_SEC, runKey } from "../../core/loop.ts"
+export type { LoopState, LoopStatus, RunEntry } from "../../core/loop.ts"
 
 // 느린 틱의 시간 상한(loop/lifecycle.ts 머리 주석의 「틱 자식」). 3 × slow_sec, 적어도 30분. ORCH_SLOW_TICK_LIMIT_SEC 로 바꾼다
 export function slowTickLimitMs(slowSec: number): number {

@@ -48,10 +48,10 @@
 //
 // 이 파일은 명령으로 실행될 때만 스스로 돈다.
 
-import { readFileSync, statSync } from 'node:fs'
-import { resolve } from 'node:path'
-import { isMain, readStdin, write } from './io.ts'
-import { PY_SPACE, normalizeNewlines, pyDecode, pyJson, pySplitLines, pyStrip } from './kit/py.ts'
+import { readFileSync, statSync } from "node:fs"
+import { resolve } from "node:path"
+import { isMain, readStdin, write } from "./io.ts"
+import { PY_SPACE, normalizeNewlines, pyDecode, pyJson, pySplitLines, pyStrip } from "./kit/py.ts"
 
 const SPACE = PY_SPACE.slice(1, -1)
 
@@ -59,7 +59,7 @@ const SPACE = PY_SPACE.slice(1, -1)
 const NESTED_PAREN = /\([^()]*\([^()]*\)/
 
 // 목록 항목. 이름과 설명을 엠대시로 나누는 용도가 규칙상 허용이라 DASH 검사에서 뺀다. \d 는 Python 처럼 유니코드 십진수다
-const LIST_ITEM = new RegExp(`^(?:[-*+]|\\p{Nd}+\\.)[${SPACE}]`, 'u')
+const LIST_ITEM = new RegExp(`^(?:[-*+]|\\p{Nd}+\\.)[${SPACE}]`, "u")
 
 // 홈 경로의 물결표는 범위 표기가 아니다. \w 는 Python 처럼 유니코드 글자와 숫자와 밑줄이다
 const HOME_PATH = /~\/[\p{L}\p{N}_./-]+/gu
@@ -70,8 +70,8 @@ const TILDE_MESSAGE = '한 단락에 물결표가 2개 이상이다: 범위는 "
 
 // 숫자 범위가 있으면 이스케이프한 형태를 덧붙인다. 같은 범위는 한 번만 보인다
 function tildeMessage(text: string): string {
-  const ranges = [...new Set((text.match(NUMERIC_RANGE) ?? []).map((range) => range.replace(/[.,]+$/, '').replace('~', '\\~')))]
-  return ranges.length ? `${TILDE_MESSAGE}. 숫자 범위는 이렇게 쓴다: ${ranges.join(', ')}` : TILDE_MESSAGE
+  const ranges = [...new Set((text.match(NUMERIC_RANGE) ?? []).map((range) => range.replace(/[.,]+$/, "").replace("~", "\\~")))]
+  return ranges.length ? `${TILDE_MESSAGE}. 숫자 범위는 이렇게 쓴다: ${ranges.join(", ")}` : TILDE_MESSAGE
 }
 
 // 검사 전에 줄에서 지울 것. 남기면 이들 안의 문자가 위반으로 잡힌다.
@@ -92,13 +92,13 @@ const FILE_PATH = /(?:~|\.{1,2})?\/?[\p{L}\p{N}_.·‧∙「」『』-]+(?:\/[\p
 
 // 본문에서 막는 기호
 const SYMBOLS: { code: string; pattern: RegExp; message: string }[] = [
-  { code: 'QUOTE', pattern: /[「」『』]/, message: '낫표: 따옴표("")나 백틱으로 바꾸거나 강조 없이 쓴다' },
-  { code: 'DOT', pattern: /[·‧∙]/, message: '가운뎃점: 쉼표나 "와/과"로 잇거나 목록으로 나눈다' },
+  { code: "QUOTE", pattern: /[「」『』]/, message: '낫표: 따옴표("")나 백틱으로 바꾸거나 강조 없이 쓴다' },
+  { code: "DOT", pattern: /[·‧∙]/, message: '가운뎃점: 쉼표나 "와/과"로 잇거나 목록으로 나눈다' },
 ]
 
 // 기호 검사 대상 글자. 코드 스팬과 링크를 지운 줄에서 주석과 주소와 경로를 더 지운다
 function symbolText(line: string): string {
-  return line.replace(AUTOLINK, '').replace(BARE_URL, '').replace(FILE_PATH, '')
+  return line.replace(AUTOLINK, "").replace(BARE_URL, "").replace(FILE_PATH, "")
 }
 
 // raw 는 원문 줄이다. 실패한 QUOTE 와 DOT 에는 그 줄을 고쳐 쓴 제안을 붙인다. 경고로 낮춘 지침 문서에는 붙이지 않는다
@@ -133,7 +133,7 @@ export function rewriteQuotes(raw: string): string {
 // 가운뎃점을 쉼표로 바꾼 줄. 양옆이 숫자인 가운뎃점(11·30 같은 날짜)은 쉼표가 어색할 수 있어 두고, 둔 개수를 함께 돌려준다
 export function rewriteDots(raw: string): { text: string; kept: number } {
   const mask = keptMask(raw)
-  let out = ''
+  let out = ""
   let kept = 0
   for (let i = 0; i < raw.length; i++) {
     const ch = raw[i]
@@ -141,13 +141,13 @@ export function rewriteDots(raw: string): { text: string; kept: number } {
       out += ch
       continue
     }
-    if (DIGIT.test(raw.slice(0, i).trimEnd().at(-1) ?? '') && DIGIT.test(raw.slice(i + 1).trimStart()[0] ?? '')) {
+    if (DIGIT.test(raw.slice(0, i).trimEnd().at(-1) ?? "") && DIGIT.test(raw.slice(i + 1).trimStart()[0] ?? "")) {
       kept += 1
       out += ch
       continue
     }
     out = `${out.trimEnd()}, `
-    while (raw[i + 1] === ' ') i += 1
+    while (raw[i + 1] === " ") i += 1
   }
   return { text: out, kept }
 }
@@ -156,15 +156,15 @@ export function rewriteDots(raw: string): { text: string; kept: number } {
 // 가운뎃점은 "와/과" 로 잇거나 목록으로 나누는 편이 나은 줄이 많아 쉼표로 바꾼 줄을 그대로 쓰라고 하지 않는다
 function suggest(code: string, raw: string): string | null {
   const line = raw.trimEnd()
-  if (code === 'QUOTE') {
+  if (code === "QUOTE") {
     const fixed = rewriteQuotes(line)
     return fixed === line ? null : `고쳐 쓴 줄: ${fixed.trim()}`
   }
-  if (code === 'DOT') {
+  if (code === "DOT") {
     // 같은 줄의 낫표도 실패라 함께 고친 줄을 보인다. 두 제안을 차례로 옮겨 쓰다 한쪽을 되돌리지 않게 한다
     const quoted = rewriteQuotes(line)
     const { text, kept } = rewriteDots(quoted)
-    const note = kept ? ` (숫자 사이 가운뎃점 ${kept}개는 두었다. 날짜면 "11월 30일" 처럼 풀어 쓴다)` : ''
+    const note = kept ? ` (숫자 사이 가운뎃점 ${kept}개는 두었다. 날짜면 "11월 30일" 처럼 풀어 쓴다)` : ""
     if (text === quoted) return kept ? `숫자 사이 가운뎃점이다. 날짜면 "11월 30일" 처럼, 아니면 쉼표나 "와/과" 로 풀어 쓴다` : null
     return `쉼표로 바꾼 예, "와/과" 나 목록이 맞으면 그쪽으로 고친다${note}: ${text.trim()}`
   }
@@ -173,12 +173,12 @@ function suggest(code: string, raw: string): string | null {
 
 // 기호 검사에서 코드, 주석, HTML 태그, 링크를 뺀 자리 표시. 링크 주소와 제목에 올 수 없는 NUL 이라 뺀 자리에서 링크가 새로 생기지 않고,
 // 백틱이 아니라서 뺀 자리 양옆의 백틱이 짝지어지지 않는다
-export const CODE_MARK = ' \0 '
+export const CODE_MARK = " \0 "
 
 // 코드 스팬과 마크다운 링크 하나를 찾는다. 모양은 CODE_SPAN, MD_LINK 와 같다
 const SPAN_RUN = new RegExp(CODE_SPAN.source)
 const LINK_ONE = new RegExp(MD_LINK.source)
-const AUTOLINK_ONE = new RegExp(AUTOLINK.source, 'i')
+const AUTOLINK_ONE = new RegExp(AUTOLINK.source, "i")
 // 링크 글 안에서 시작한 코드 스팬이 글 밖에서 닫히지 않으면 링크로 인정한다. 짝이 없는 백틱은 글의 일반 문자다.
 // 글 밖의 같은 줄에서 같은 길이로 닫히면 코드 스팬이 먼저 묶이므로 링크가 아니다
 function linkTextClosed(m: RegExpExecArray, text: string): boolean {
@@ -196,7 +196,7 @@ function findBacktickRun(text: string, run: string): { index: number; 0: string 
 // part 안에서 닫히지 않은 백틱 묶음이 뒤따르는 글자 after 에서 같은 길이로 닫히는지 본다
 function spanCrosses(part: string, after: string): boolean {
   // 이스케이프한 백틱은 코드 스팬을 열지 못하므로 세지 않는다(CODE_SPAN 과 같은 역슬래시 홀짝 판정)
-  for (const run of part.replace(CODE_SPAN, ' ').match(/(?<!`)(?<!(?<!\\)\\(?:\\\\)*)`+/g) ?? []) if (findBacktickRun(after, run)) return true
+  for (const run of part.replace(CODE_SPAN, " ").match(/(?<!`)(?<!(?<!\\)\\(?:\\\\)*)`+/g) ?? []) if (findBacktickRun(after, run)) return true
   return false
 }
 const BACKTICKS = /(?<!`)`+(?!`)/
@@ -220,7 +220,7 @@ export type ScanState = { inComment: boolean; span: string; tagLeft: number }
 // 주소 문법은 MD_LINK 와 같다. 이스케이프하지 않은 괄호는 한 겹으로 짝이 맞아야 한다
 const REF_DEF = /^ {0,3}\[([^\]]+)\]:\s*(?:<[^>\n]*>|(?:[^\s()<>\\]|\\.|\([^\s()]*\))+)(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^)\\])*\)))?\s*$/
 const REF_LINK = /(?<!(?<!\\)\\(?:\\\\)*)\[((?:\\.|[^[\]\\])*)\](?:\[((?:\\.|[^[\]\\])*)\])?/g
-const refLabel = (label: string) => label.trim().replace(/\s+/g, ' ').toLowerCase()
+const refLabel = (label: string) => label.trim().replace(/\s+/g, " ").toLowerCase()
 
 // 본문의 정의 줄인지 본다. 주석이나 줄을 넘는 코드 스팬 안이면 정의가 아니다
 const isRefDef = (raw: string, state: ScanState) => !state.inComment && !state.span && !state.tagLeft && REF_DEF.test(raw)
@@ -238,19 +238,19 @@ function linkRefs(lines: string[]): { refs: Set<string>; defs: Set<number>; raws
   const refs = new Set<string>()
   const defs = new Set<number>()
   const raws = new Set<number>()
-  const state: ScanState = { inComment: false, span: '', tagLeft: 0 }
+  const state: ScanState = { inComment: false, span: "", tagLeft: 0 }
   let inFront = false
   let inFence = false
-  let rawEnd = '' // 닫는 태그를 기다리는 HTML 블록
+  let rawEnd = "" // 닫는 태그를 기다리는 HTML 블록
   let inHtml = false // 빈 줄에서 끝나는 HTML 블록
   lines.forEach((raw, index) => {
     const stripped = pyStrip(raw)
-    if (stripped === '---' && (index === 0 || inFront)) {
+    if (stripped === "---" && (index === 0 || inFront)) {
       inFront = index === 0
       return
     }
     if (inFront) return
-    if (stripped.startsWith('```') && !state.inComment && !rawEnd && !inHtml) {
+    if (stripped.startsWith("```") && !state.inComment && !rawEnd && !inHtml) {
       inFence = !inFence
       return
     }
@@ -259,7 +259,7 @@ function linkRefs(lines: string[]): { refs: Set<string>; defs: Set<number>; raws
     const skip = () => void outsideComments(lines, index, state)
     if (rawEnd) {
       raws.add(index)
-      if (raw.toLowerCase().includes(rawEnd)) rawEnd = ''
+      if (raw.toLowerCase().includes(rawEnd)) rawEnd = ""
       return
     }
     if (inHtml) {
@@ -279,8 +279,8 @@ function linkRefs(lines: string[]): { refs: Set<string>; defs: Set<number>; raws
       }
     }
     // 앞 줄이 끝난 블록(ATX 제목, 펜스 닫기, Setext 밑줄과 구분선)이어도 정의를 열 수 있다. 진행 중인 문단 뒤는 열 수 없다
-    const prev = index > 0 ? lines[index - 1] : ''
-    const opens = index === 0 || !pyStrip(prev) || defs.has(index - 1) || HEADING.test(prev) || pyStrip(prev).startsWith('```') || /^\s*(?:=+|-{2,}|\*{3,}|_{3,})\s*$/.test(prev)
+    const prev = index > 0 ? lines[index - 1] : ""
+    const opens = index === 0 || !pyStrip(prev) || defs.has(index - 1) || HEADING.test(prev) || pyStrip(prev).startsWith("```") || /^\s*(?:=+|-{2,}|\*{3,}|_{3,})\s*$/.test(prev)
     if (opens && isRefDef(raw, state)) {
       // 공백뿐인 이름은 정의가 아니다
       const label = refLabel(REF_DEF.exec(raw)![1])
@@ -305,7 +305,7 @@ function stripRefLinks(text: string, refs: Set<string>): string {
 
 // 여는 백틱 묶음이 같은 블록의 다음 줄들에서 같은 길이로 닫히는지 본다. 제목과 표 행은 한 줄짜리 블록이다
 function closesLater(lines: string[], index: number, run: string): boolean {
-  if (HEADING.test(lines[index]) || pyStrip(lines[index]).startsWith('|')) return false
+  if (HEADING.test(lines[index]) || pyStrip(lines[index]).startsWith("|")) return false
   for (let j = index + 1; j < lines.length; j++) {
     if (BLOCK_START.test(lines[j])) return false
     if (findBacktickRun(lines[j], run)) return true
@@ -318,7 +318,7 @@ function closesLater(lines: string[], index: number, run: string): boolean {
 // 한 줄 안의 코드 스팬과 링크는 그대로 두고 stripNoise 가 지운다.
 // 블록 경계가 애매하면 스팬으로 보지 않는다. 그 편이 기호를 놓치지 않고 더 잡는 쪽으로 틀린다
 function outsideComments(lines: string[], index: number, state: ScanState): string {
-  let out = ''
+  let out = ""
   let rest = lines[index]
   if (state.tagLeft) {
     if (rest.length < state.tagLeft) {
@@ -331,7 +331,7 @@ function outsideComments(lines: string[], index: number, state: ScanState): stri
   }
   while (rest) {
     if (state.inComment) {
-      const end = rest.indexOf('-->')
+      const end = rest.indexOf("-->")
       if (end < 0) return out
       rest = rest.slice(end + 3)
       state.inComment = false
@@ -341,13 +341,13 @@ function outsideComments(lines: string[], index: number, state: ScanState): stri
       const end = findBacktickRun(rest, state.span)
       if (!end) return out
       rest = rest.slice(end.index + end[0].length)
-      state.span = ''
+      state.span = ""
       continue
     }
-    const comment = rest.indexOf('<!--')
+    const comment = rest.indexOf("<!--")
     // 백틱을 품은 링크와 대괄호는 건너뛰지 않는다. 그 안에서 시작한 코드 스팬이 묶음 밖까지 이어질 수 있어 백틱 판정을 먼저 한다
     // 링크는 글 부분만 본다. 제목 안의 백틱은 코드 스팬이 아니다
-    const plain = (m: RegExpExecArray | null) => (m && !m[0].includes('`') ? m : null)
+    const plain = (m: RegExpExecArray | null) => (m && !m[0].includes("`") ? m : null)
     const linkMatch = LINK_ONE.exec(rest)
     const link = linkMatch && linkTextClosed(linkMatch, rest) ? linkMatch : null
     // 자동 링크(`<주소>`)도 태그처럼 통째로 자리 표시로 바꾼다. 주소 안의 백틱은 코드 구분자가 아니다
@@ -360,7 +360,7 @@ function outsideComments(lines: string[], index: number, state: ScanState): stri
     if (open && open.index < first) {
       const tail = lines.slice(index + 1, index + 1 + MULTILINE_TAG_LINES)
       const blank = tail.findIndex((l) => !pyStrip(l))
-      const joined = [rest.slice(open.index), ...(blank < 0 ? tail : tail.slice(0, blank))].join('\n')
+      const joined = [rest.slice(open.index), ...(blank < 0 ? tail : tail.slice(0, blank))].join("\n")
       const whole = HTML_TAG.exec(joined)
       const here = rest.length - open.index
       if (whole && whole.index === 0 && whole[0].length > here) {
@@ -431,11 +431,11 @@ function outsideComments(lines: string[], index: number, state: ScanState): stri
 // 편집 훅이 손대지 않은 줄까지 실패로 알려 에이전트가 범위 밖 문장을 고치지 않게 한다.
 // docs/ 는 사람이 읽는 설계 문서인 저장소가 많아 넣지 않는다.
 // 경로는 절대 경로로 바꿔 본다. 지침 폴더 안에서 상대 경로로 넘겨도 같은 판정이 나와야 한다
-const AGENT_FILES = new Set(['SKILL.md', 'CLAUDE.md', 'AGENTS.md'])
-const AGENT_DIRS = new Set(['references', 'prompts', '.claude'])
+const AGENT_FILES = new Set(["SKILL.md", "CLAUDE.md", "AGENTS.md"])
+const AGENT_DIRS = new Set(["references", "prompts", ".claude"])
 export function isAgentDoc(path: string): boolean {
   const parts = resolve(path).split(/[\\/]/)
-  return AGENT_FILES.has(parts.at(-1) ?? '') || parts.slice(0, -1).some((part) => AGENT_DIRS.has(part))
+  return AGENT_FILES.has(parts.at(-1) ?? "") || parts.slice(0, -1).some((part) => AGENT_DIRS.has(part))
 }
 
 const USAGE = `사용법:
@@ -444,9 +444,9 @@ const USAGE = `사용법:
     node check-readability.ts --hook          PostToolUse 훅 모드 (stdin 으로 JSON)
 `
 
-const FAILURES = new Set(['TILDE', 'DASH', 'QUOTE', 'DOT'])
+const FAILURES = new Set(["TILDE", "DASH", "QUOTE", "DOT"])
 export const isFailure = (f: Finding) => FAILURES.has(f.code) && !f.warn
-const level = (f: Finding) => (isFailure(f) ? '실패' : '경고')
+const level = (f: Finding) => (isFailure(f) ? "실패" : "경고")
 const status = (found: Finding[]) => (found.some(isFailure) ? 1 : 0)
 
 // suggestion 은 실패한 QUOTE, DOT 에 붙는 고쳐 쓴 줄이다. 출력에서는 발견 줄 바로 아래 `제안` 줄이 된다
@@ -466,8 +466,8 @@ export function findingRows(f: Finding, where = `${f.path}:${f.line}`): string[]
 // 링크는 글에 백틱이 없을 때만 통째로 지운다. 글에 백틱이 있으면 코드 스팬이 먼저 묶일 수 있어 백틱부터 판정한다.
 // `[텍스트](경로)` 는 괄호를 품고 있어 남기면 중첩 괄호로 오인되므로 링크 전체를 지운다.
 // 기호 검사는 지운 자리에 CODE_MARK 를 남기고, 다른 규칙은 공백을 남겨 코드만 있는 줄을 빈 줄처럼 읽는다
-function stripNoise(line: string, mark = ' '): string {
-  let out = ''
+function stripNoise(line: string, mark = " "): string {
+  let out = ""
   let rest = line
   while (rest) {
     const span = SPAN_RUN.exec(rest)
@@ -486,7 +486,7 @@ function stripNoise(line: string, mark = ' '): string {
 export function checkLines(path: string, lines: string[], agentDoc = false): Finding[] {
   const found: Finding[] = []
   let inFence = false
-  const comment: ScanState = { inComment: false, span: '', tagLeft: 0 }
+  const comment: ScanState = { inComment: false, span: "", tagLeft: 0 }
   const { refs, defs, raws } = linkRefs(lines)
   let inFront = false
   let para: [number, string][] = [] // 물결표는 단락 단위로 세야 한다. 취소선이 단락 안에서 짝지어지기 때문이다.
@@ -495,11 +495,11 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
     if (para.length) {
       const text = para
         .map(([, body]) => body)
-        .join(' ')
-        .replaceAll('\\~', '')
-      const counted = text.replace(HOME_PATH, '')
-      const tildes = counted.split('~').length - 1
-      if (tildes >= 2) found.push({ path, line: para[0][0], code: 'TILDE', message: tildeMessage(counted) })
+        .join(" ")
+        .replaceAll("\\~", "")
+      const counted = text.replace(HOME_PATH, "")
+      const tildes = counted.split("~").length - 1
+      if (tildes >= 2) found.push({ path, line: para[0][0], code: "TILDE", message: tildeMessage(counted) })
     }
     para = []
   }
@@ -510,14 +510,14 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
 
     // YAML frontmatter 는 건너뛴다.
     // skill 과 agent 의 description 은 트리거 예시를 괄호로 감싸는 형식이라 규칙이 과적용된다.
-    if (stripped === '---' && (n === 1 || inFront)) {
+    if (stripped === "---" && (n === 1 || inFront)) {
       inFront = n === 1
       return
     }
     if (inFront) return
 
     // 코드 블록 안은 통째로 건너뛴다. HTML 주석 안의 펜스 줄은 코드 블록을 열지 않는다.
-    if (stripped.startsWith('```') && !comment.inComment && !raws.has(index)) {
+    if (stripped.startsWith("```") && !comment.inComment && !raws.has(index)) {
       inFence = !inFence
       flush()
       return
@@ -528,17 +528,17 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
     // 참조형 링크와 그 정의 줄은 인라인 링크처럼 기호 검사에서 뺀다
     // 원시 HTML 블록 줄은 주석 상태를 바꾸지 않고 그대로 검사한다
     // 정의 줄은 훑지 않는다. 제목 안의 `<!--` 가 주석을 열지 않게 한다
-    const scanned = defs.has(index) ? '' : raws.has(index) ? raw : outsideComments(lines, index, comment)
+    const scanned = defs.has(index) ? "" : raws.has(index) ? raw : outsideComments(lines, index, comment)
     const visible = scanned && stripNoise(stripRefLinks(scanned, refs), CODE_MARK)
 
     // 표 행은 기호만 본다. 나머지 규칙은 이미 구조화된 표에 과적용된다.
-    if (stripped.startsWith('|')) {
+    if (stripped.startsWith("|")) {
       checkSymbols(path, n, visible, found, agentDoc, raw)
       return
     }
 
     const line = stripNoise(raw)
-    const body = pyStrip(line.replace(/^[> ]+/, ''))
+    const body = pyStrip(line.replace(/^[> ]+/, ""))
 
     if (!body) {
       flush()
@@ -549,14 +549,14 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
 
     para.push([n, body])
 
-    if (NESTED_PAREN.test(line)) found.push({ path, line: n, code: 'NEST', message: '괄호 2겹 중첩: 별도 문장으로 나눈다' })
+    if (NESTED_PAREN.test(line)) found.push({ path, line: n, code: "NEST", message: "괄호 2겹 중첩: 별도 문장으로 나눈다" })
 
-    if (line.includes('§')) found.push({ path, line: n, code: 'SECT', message: '§ 대신 섹션이나 장, 또는 번호를 쓴다' })
+    if (line.includes("§")) found.push({ path, line: n, code: "SECT", message: "§ 대신 섹션이나 장, 또는 번호를 쓴다" })
 
     // 엠대시. 목록 항목과 표 행에서 이름과 설명을 나누는 용도는 규칙이 허용한다.
-    if (body.includes('—') && !LIST_ITEM.test(body)) {
-      if (body.startsWith('#')) found.push({ path, line: n, code: 'DASH', message: '제목의 엠대시: 부제를 떼고 한 문장으로 쓴다' })
-      else found.push({ path, line: n, code: 'DASH', message: '평문의 엠대시: 콜론이나 접속사로 바꾼다' })
+    if (body.includes("—") && !LIST_ITEM.test(body)) {
+      if (body.startsWith("#")) found.push({ path, line: n, code: "DASH", message: "제목의 엠대시: 부제를 떼고 한 문장으로 쓴다" })
+      else found.push({ path, line: n, code: "DASH", message: "평문의 엠대시: 콜론이나 접속사로 바꾼다" })
     }
 
     checkSymbols(path, n, visible, found, agentDoc, raw)
@@ -578,7 +578,7 @@ export function check(path: string): Finding[] {
   return checkLines(path, pySplitLines(normalizeNewlines(pyDecode(bytes))), isAgentDoc(path))
 }
 
-const record = (value: unknown): Record<string, unknown> | null => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null)
+const record = (value: unknown): Record<string, unknown> | null => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null)
 
 // PostToolUse 훅 모드의 판단. stdin 의 tool 입력 JSON 에서 편집된 파일 하나를 뽑아 검사하고,
 // 위반이 있을 때만 모델 컨텍스트로 되돌릴 JSON 을 돌려준다. 없으면 null 이다. 작업을 막지 않는다.
@@ -592,15 +592,15 @@ export function runHook(input: string): object | null {
   const top = record(payload)
   if (!top) return null
   const field = (section: string, key: string) => record(top[section])?.[key]
-  const target = field('tool_input', 'file_path') || field('tool_response', 'filePath')
-  if (typeof target !== 'string' || !target.endsWith('.md')) return null
+  const target = field("tool_input", "file_path") || field("tool_response", "filePath")
+  if (typeof target !== "string" || !target.endsWith(".md")) return null
 
   const found = check(target)
   if (!found.length) return null
 
-  const lines = found.flatMap((f) => findingRows(f)).join('\n')
-  const context = '방금 편집한 파일에서 가독성 문제를 발견했다. 실패 항목은 고치고, 경고는 문맥을 보고 판단한다.\n' + lines
-  return { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: context } }
+  const lines = found.flatMap((f) => findingRows(f)).join("\n")
+  const context = "방금 편집한 파일에서 가독성 문제를 발견했다. 실패 항목은 고치고, 경고는 문맥을 보고 판단한다.\n" + lines
+  return { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: context } }
 }
 
 const isFile = (path: string): boolean => {
@@ -618,8 +618,8 @@ export function main(argv: string[]): number {
     return 2
   }
 
-  if (argv[0] === '--hook') {
-    let input = ''
+  if (argv[0] === "--hook") {
+    let input = ""
     try {
       input = readStdin()
     } catch {
@@ -631,16 +631,16 @@ export function main(argv: string[]): number {
   }
 
   // 파일이 아닌 문자열도 검사한다. 제목과 커밋 메시지가 이 경로로 들어온다.
-  if (argv[0] === '--text') {
-    const text = argv.slice(1).join(' ')
-    const found = checkLines('(문자열)', pySplitLines(normalizeNewlines(`${text}\n`)))
-    for (const f of found) for (const row of findingRows(f, '(문자열)')) write(1, `${row}\n`)
+  if (argv[0] === "--text") {
+    const text = argv.slice(1).join(" ")
+    const found = checkLines("(문자열)", pySplitLines(normalizeNewlines(`${text}\n`)))
+    for (const f of found) for (const row of findingRows(f, "(문자열)")) write(1, `${row}\n`)
     return status(found)
   }
 
-  const unknown = argv.filter((arg) => arg.startsWith('-'))
+  const unknown = argv.filter((arg) => arg.startsWith("-"))
   if (unknown.length) {
-    write(2, `check-readability: 다루지 않는 옵션이다: ${unknown.join(' ')}\n`)
+    write(2, `check-readability: 다루지 않는 옵션이다: ${unknown.join(" ")}\n`)
     return 2
   }
 

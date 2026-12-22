@@ -6,12 +6,12 @@
 // gh api 는 origin 을 보지 않아 호스트를 빼면 github.com 으로 간다. 두 조회 모두 캐시를 쓰지 않는다.
 // pulls files 가 GITHUB_PR_FILES_MAX 개에서 잘리면 readDiffNameStatus 로 전체를 구한다. 구하지 못하면 잘린 목록을 돌려주지 않는다.
 
-import { isObject } from '../../core/json.ts'
-import { git } from '../git.ts'
-import { apiTarget } from '../github/gh.ts'
-import { failureText, github } from '../github/port.ts'
-import { NO_LIMIT_MS } from '../proc.ts'
-import { pullRequestFiles } from './reservations.ts'
+import { isObject } from "../../core/json.ts"
+import { git } from "../git.ts"
+import { apiTarget } from "../github/gh.ts"
+import { failureText, github } from "../github/port.ts"
+import { NO_LIMIT_MS } from "../proc.ts"
+import { pullRequestFiles } from "./reservations.ts"
 
 export const PR_FILES_CAP = 100
 
@@ -21,31 +21,31 @@ export const GITHUB_PR_FILES_MAX = 3000
 
 export type NameStatusFile = { filename: string; previous_filename: string | null; status: string }
 
-const NAME_STATUS: Record<string, string> = { A: 'added', M: 'modified', D: 'removed', T: 'changed' }
+const NAME_STATUS: Record<string, string> = { A: "added", M: "modified", D: "removed", T: "changed" }
 
 // `git diff --name-status -M` 출력. 한 줄이라도 읽지 못하면 null 이다. 빠뜨린 채 나머지로 통과하지 않으려는 것이다.
 // 인용된 경로(core.quotepath)는 통째로 거절한다. 따옴표를 벗겨 읽으면 경로가 달라질 수 있다.
 export function parseDiffNameStatus(text: string): NameStatusFile[] | null {
   const files: NameStatusFile[] = []
-  for (const raw of text.split('\n')) {
-    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw
+  for (const raw of text.split("\n")) {
+    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw
     if (!line) continue
-    const tab = line.indexOf('\t')
+    const tab = line.indexOf("\t")
     if (tab <= 0) return null
     const mark = line.slice(0, tab)
     const rest = line.slice(tab + 1)
     const renamed = /^[RC]\d*$/.exec(mark)
     if (renamed) {
-      const cut = rest.indexOf('\t')
-      if (cut <= 0 || rest.indexOf('\t', cut + 1) !== -1) return null
+      const cut = rest.indexOf("\t")
+      if (cut <= 0 || rest.indexOf("\t", cut + 1) !== -1) return null
       const previous = rest.slice(0, cut)
       const filename = rest.slice(cut + 1)
       if (!filename || previous.startsWith('"') || filename.startsWith('"')) return null
-      files.push({ filename, previous_filename: previous, status: mark.startsWith('R') ? 'renamed' : 'copied' })
+      files.push({ filename, previous_filename: previous, status: mark.startsWith("R") ? "renamed" : "copied" })
       continue
     }
     const status = NAME_STATUS[mark]
-    if (!status || rest.includes('\t') || rest.startsWith('"')) return null
+    if (!status || rest.includes("\t") || rest.startsWith('"')) return null
     files.push({ filename: rest, previous_filename: null, status })
   }
   return files
@@ -54,7 +54,7 @@ export function parseDiffNameStatus(text: string): NameStatusFile[] | null {
 // core.quotepath 를 끄면 한글 경로가 따옴표 없이 나온다. -c 는 diff 보다 앞이다.
 // git() 이 -C 를 앞에 붙이므로 실제 명령은 `git -C <repo> -c core.quotepath=off diff ...` 다.
 export function diffNameStatusArgs(base: string, head: string): string[] {
-  return ['-c', 'core.quotepath=off', 'diff', '--name-status', '-M', `origin/${base}...${head}`]
+  return ["-c", "core.quotepath=off", "diff", "--name-status", "-M", `origin/${base}...${head}`]
 }
 
 export type DiffRef = {
@@ -71,16 +71,16 @@ export type DiffRef = {
 // 짧은 diff 는 ref 가 달라 변경이 빠진 것이다. 그 목록으로 통과시키면 3000개 너머의 파일을 놓친다.
 export function readDiffNameStatus(ref: DiffRef): NameStatusFile[] | null {
   const run = (...args: string[]) => git(ref.repo, args, { timeoutMs: NO_LIMIT_MS })
-  if (run('fetch', '-q', 'origin', `+refs/heads/${ref.base}:refs/remotes/origin/${ref.base}`).code !== 0) return null
-  const hasHead = (): boolean => run('cat-file', '-e', `${ref.head}^{commit}`).code === 0
+  if (run("fetch", "-q", "origin", `+refs/heads/${ref.base}:refs/remotes/origin/${ref.base}`).code !== 0) return null
+  const hasHead = (): boolean => run("cat-file", "-e", `${ref.head}^{commit}`).code === 0
   if (!hasHead()) {
     const pull = `refs/pull/${ref.number}/head`
     if (ref.cross === true) {
-      if (run('fetch', '-q', 'origin', pull).code !== 0) return null
+      if (run("fetch", "-q", "origin", pull).code !== 0) return null
     } else if (ref.cross === false) {
-      if (run('fetch', '-q', 'origin', ref.branch).code !== 0) return null
-    } else if (run('fetch', '-q', 'origin', ref.branch).code !== 0 || !hasHead()) {
-      if (run('fetch', '-q', 'origin', pull).code !== 0) return null
+      if (run("fetch", "-q", "origin", ref.branch).code !== 0) return null
+    } else if (run("fetch", "-q", "origin", ref.branch).code !== 0 || !hasHead()) {
+      if (run("fetch", "-q", "origin", pull).code !== 0) return null
     }
   }
   if (!hasHead()) return null
@@ -94,33 +94,33 @@ export function readDiffNameStatus(ref: DiffRef): NameStatusFile[] | null {
 export type RepoSlug = { slug: string; host: string }
 
 function repositoryTarget(repo: string): { ok: true; slug: string; host: string } | { ok: false; error: string } {
-  const viewed = github().repos.info(null, 'url', { cwd: repo, cache: false })
+  const viewed = github().repos.info(null, "url", { cwd: repo, cache: false })
   if (!viewed.ok) return { ok: false, error: failureText(viewed.failure) }
   const url = (viewed.value as { url?: unknown }).url
-  const target = typeof url === 'string' ? apiTarget(url) : null
-  if (!target) return { ok: false, error: '저장소 주소를 읽지 못해 잘린 PR 파일 목록을 다시 읽지 못한다' }
+  const target = typeof url === "string" ? apiTarget(url) : null
+  if (!target) return { ok: false, error: "저장소 주소를 읽지 못해 잘린 PR 파일 목록을 다시 읽지 못한다" }
   return { ok: true, slug: target.slug, host: target.host }
 }
 
 function textField(row: Record<string, unknown>, key: string): string | null {
   const value = row[key]
-  return typeof value === 'string' && value !== '' ? value : null
+  return typeof value === "string" && value !== "" ? value : null
 }
 
 // 행에 base, head, 브랜치가 있으면 그 값을 쓴다. 없으면 3000개에 닿은 뒤에만 pr view 로 읽는다.
 function diffRef(repo: string, row: Record<string, unknown>, number: number): DiffRef | null {
-  const base = textField(row, 'baseRefName')
-  const head = textField(row, 'headRefOid')
-  const branch = textField(row, 'headRefName')
-  const cross = typeof row.isCrossRepository === 'boolean' ? row.isCrossRepository : undefined
+  const base = textField(row, "baseRefName")
+  const head = textField(row, "headRefOid")
+  const branch = textField(row, "headRefName")
+  const cross = typeof row.isCrossRepository === "boolean" ? row.isCrossRepository : undefined
   if (base && head && branch) return { repo, base, head, branch, number, ...(cross === undefined ? {} : { cross }) }
-  const viewed = github().pulls.view(number, 'baseRefName,headRefOid,headRefName,isCrossRepository', { cwd: repo })
+  const viewed = github().pulls.view(number, "baseRefName,headRefOid,headRefName,isCrossRepository", { cwd: repo })
   if (!viewed.ok || !isObject(viewed.value)) return null
-  const gotBase = textField(viewed.value, 'baseRefName')
-  const gotHead = textField(viewed.value, 'headRefOid')
-  const gotBranch = textField(viewed.value, 'headRefName')
+  const gotBase = textField(viewed.value, "baseRefName")
+  const gotHead = textField(viewed.value, "headRefOid")
+  const gotBranch = textField(viewed.value, "headRefName")
   if (!gotBase || !gotHead || !gotBranch) return null
-  const gotCross = typeof viewed.value.isCrossRepository === 'boolean' ? viewed.value.isCrossRepository : undefined
+  const gotCross = typeof viewed.value.isCrossRepository === "boolean" ? viewed.value.isCrossRepository : undefined
   return { repo, base: gotBase, head: gotHead, branch: gotBranch, number, ...(gotCross === undefined ? {} : { cross: gotCross }) }
 }
 
@@ -134,15 +134,15 @@ export function completePullFiles(repo: string, row: Record<string, unknown>, sl
   const files = row.files
   if (!Array.isArray(files) || files.length < PR_FILES_CAP) return { ok: true, files }
   const number = row.number
-  if (typeof number !== 'number' || !Number.isInteger(number) || number <= 0) {
-    return { ok: false, error: '열린 PR 번호가 없어 잘린 파일 목록을 다시 읽지 못한다' }
+  if (typeof number !== "number" || !Number.isInteger(number) || number <= 0) {
+    return { ok: false, error: "열린 PR 번호가 없어 잘린 파일 목록을 다시 읽지 못한다" }
   }
   if (!slug.current) {
     const got = repositoryTarget(repo)
     if (!got.ok) return got
     slug.current = { slug: got.slug, host: got.host }
   }
-  const got = github().pulls.files(slug.current, number, 'all', { cwd: repo })
+  const got = github().pulls.files(slug.current, number, "all", { cwd: repo })
   if (!got.ok) return { ok: false, error: `PR ${number} 의 잘린 파일 목록을 다시 읽지 못했다: ${failureText(got.failure)}` }
   const listed = { data: got.value }
   if (!Array.isArray(listed.data) || listed.data.length === 0) {

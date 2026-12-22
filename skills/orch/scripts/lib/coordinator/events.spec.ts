@@ -3,24 +3,24 @@
 // 시간 제한의 그룹 신호(TERM, KILL 유예)와 파이프를 쥔 손자 정리는 운영체제의 동작이라 그렇게 동작한다고 보고,
 // 그 끝을 어떻게 판정하는지(closedOutcome, spawnFailed)와 실행기가 결과를 어떻게 읽는지만 본다.
 
-import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { delimiter, join, sep } from 'node:path'
-import { after, before, describe } from 'node:test'
-import { test } from '../../../tests/helpers/repo-path-test.ts'
-import { setTimeout as sleep } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
-import { ConfigError, HOOK_EVENT_NAMES } from '../config.ts'
-import { withRun, type RunResult } from '../proc.ts'
-import { closedOutcome, EVENTS, fire as fireReal, handlerFile, reclaim, spawnFailed, unknownHandlers, withHookExec } from './events.ts'
-import type { FireContext, HookExec } from './events.ts'
+import assert from "node:assert/strict"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { delimiter, join, sep } from "node:path"
+import { after, before, describe } from "node:test"
+import { test } from "../../../tests/helpers/repo-path-test.ts"
+import { setTimeout as sleep } from "node:timers/promises"
+import { fileURLToPath } from "node:url"
+import { ConfigError, HOOK_EVENT_NAMES } from "../config.ts"
+import { withRun, type RunResult } from "../proc.ts"
+import { closedOutcome, EVENTS, fire as fireReal, handlerFile, reclaim, spawnFailed, unknownHandlers, withHookExec } from "./events.ts"
+import type { FireContext, HookExec } from "./events.ts"
 
-const GUARD = fileURLToPath(new URL('../guard', import.meta.url))
-const ENV_KEYS = ['ORCH_DIR', 'ORCA', 'GH', 'PATH', 'ORCH_REAL_ORCA', 'ORCH_REAL_GH', 'ORCH_KILL_GRACE_SEC']
+const GUARD = fileURLToPath(new URL("../guard", import.meta.url))
+const ENV_KEYS = ["ORCH_DIR", "ORCA", "GH", "PATH", "ORCH_REAL_ORCA", "ORCH_REAL_GH", "ORCH_KILL_GRACE_SEC"]
 const saved: Record<string, string | undefined> = {}
 // 저장소가 아닌 폴더에서 git 이 내는 답. 주 checkout 이 그 폴더 자신이 된다
-const OUTSIDE: RunResult = { code: 128, stdout: '', stderr: 'fatal: not a git repository\n', timedOut: false }
+const OUTSIDE: RunResult = { code: 128, stdout: "", stderr: "fatal: not a git repository\n", timedOut: false }
 // 이 프로세스 밖에 살아 있고 이 프로세스의 것이 아닌 pid(테스트 실행기)와 살아 있지 않은 pid
 const LIVE_OTHER = process.ppid
 const DEAD = 99_999_999
@@ -36,18 +36,18 @@ const handlers = new Map<string, Handler>()
 
 before(() => {
   for (const key of ENV_KEYS) saved[key] = process.env[key]
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'lib-events-')))
-  binDir = join(tmp, 'bin')
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), "lib-events-")))
+  binDir = join(tmp, "bin")
   mkdirSync(binDir)
-  for (const name of ['orca', 'gh']) {
-    writeFileSync(join(binDir, name), '#!/bin/sh\n')
+  for (const name of ["orca", "gh"]) {
+    writeFileSync(join(binDir, name), "#!/bin/sh\n")
     chmodSync(join(binDir, name), 0o755)
   }
   delete process.env.ORCH_DIR
   delete process.env.ORCH_REAL_ORCA
   delete process.env.ORCH_REAL_GH
-  process.env.ORCA = join(binDir, 'orca')
-  process.env.GH = join(binDir, 'gh')
+  process.env.ORCA = join(binDir, "orca")
+  process.env.GH = join(binDir, "gh")
 })
 
 after(() => {
@@ -61,16 +61,16 @@ after(() => {
 // 핸들러 파일(argv 의 마지막)에 등록한 함수가 답한다. 등록하지 않은 파일은 빈 핸들러(0)다
 const exec: HookExec = async (argv, opts) => {
   const file = argv[argv.length - 1]
-  assert.deepEqual(argv.slice(0, -1), [process.execPath, '--disable-warning=ExperimentalWarning'])
+  assert.deepEqual(argv.slice(0, -1), [process.execPath, "--disable-warning=ExperimentalWarning"])
   const reply = (handlers.get(file) ?? (() => ({ code: 0 })))({ input: JSON.parse(opts.input) as Record<string, unknown>, cwd: opts.cwd, env: opts.env, timeoutMs: opts.timeoutMs, at: Date.now() })
-  return { stdout: '', stderr: '', ...reply }
+  return { stdout: "", stderr: "", ...reply }
 }
 
 function fire(...args: Parameters<typeof fireReal>) {
   return withRun(
     (argv) => {
-      if (argv[0] === 'git') return OUTSIDE
-      throw new Error(`git 밖의 명령을 불렀다: ${argv.join(' ')}`)
+      if (argv[0] === "git") return OUTSIDE
+      throw new Error(`git 밖의 명령을 불렀다: ${argv.join(" ")}`)
     },
     () => withHookExec(exec, () => fireReal(...args)),
   )
@@ -85,35 +85,35 @@ function makeRepo(): string {
 }
 
 function handler(repo: string, event: string, answer?: Handler): string {
-  const dir = join(repo, '.orch/hooks')
+  const dir = join(repo, ".orch/hooks")
   mkdirSync(dir, { recursive: true })
   const file = join(dir, `${event}.ts`)
-  writeFileSync(file, '')
+  writeFileSync(file, "")
   if (answer) handlers.set(file, answer)
   return file
 }
 
 function timeouts(repo: string, table: Record<string, number>): void {
-  mkdirSync(join(repo, '.orch'), { recursive: true })
-  writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ hooks: { timeouts: table } }))
+  mkdirSync(join(repo, ".orch"), { recursive: true })
+  writeFileSync(join(repo, ".orch/config.json"), JSON.stringify({ hooks: { timeouts: table } }))
 }
 
 function ctx(repo: string, extra: Partial<FireContext> = {}): { ctx: FireContext; lines: string[] } {
   const lines: string[] = []
-  return { ctx: { repo, base: 'main', run: 'run_1', out: (line) => lines.push(line), ...extra }, lines }
+  return { ctx: { repo, base: "main", run: "run_1", out: (line) => lines.push(line), ...extra }, lines }
 }
 
 function log(repo: string): Record<string, unknown>[] {
-  const file = join(repo, '.orch/state/hooks.jsonl')
+  const file = join(repo, ".orch/state/hooks.jsonl")
   if (!existsSync(file)) return []
-  return readFileSync(file, 'utf8')
-    .split('\n')
+  return readFileSync(file, "utf8")
+    .split("\n")
     .filter((line) => line)
     .map((line) => JSON.parse(line) as Record<string, unknown>)
 }
 
 function lockFile(repo: string, event: string): string {
-  return join(repo, '.orch/state/hooks', `${event}.lock`)
+  return join(repo, ".orch/state/hooks", `${event}.lock`)
 }
 
 const PREFIXED = (event: string, line: string) => `[hook ${event}] ${line}`
@@ -121,253 +121,253 @@ const out =
   (stdout: string, code = 0): Handler =>
   () => ({ code, stdout })
 
-describe('핸들러 찾기와 종료 코드', () => {
-  test('핸들러가 없으면 none 이고 줄도 기록도 없다', async () => {
+describe("핸들러 찾기와 종료 코드", () => {
+  test("핸들러가 없으면 none 이고 줄도 기록도 없다", async () => {
     const repo = makeRepo()
     const { ctx: c, lines } = ctx(repo)
-    const r = await fire('after-merge', { pr: { number: 1 } }, c)
-    assert.deepEqual(r, { result: 'none', code: null, reason: '', durationMs: 0 })
+    const r = await fire("after-merge", { pr: { number: 1 } }, c)
+    assert.deepEqual(r, { result: "none", code: null, reason: "", durationMs: 0 })
     assert.deepEqual(lines, [])
     assert.deepEqual(log(repo), [])
   })
 
-  test('0 은 pass 이고 입력 JSON 과 공통 필드가 stdin 으로 가며 작업 디렉터리는 주 checkout 이다', async () => {
+  test("0 은 pass 이고 입력 JSON 과 공통 필드가 stdin 으로 가며 작업 디렉터리는 주 checkout 이다", async () => {
     const repo = makeRepo()
     let got: Call | null = null
-    const file = handler(repo, 'after-merge', (call) => {
+    const file = handler(repo, "after-merge", (call) => {
       got = call
-      assert.equal(existsSync(lockFile(repo, 'after-merge')), true, '핸들러가 도는 동안 잠금이 없다')
+      assert.equal(existsSync(lockFile(repo, "after-merge")), true, "핸들러가 도는 동안 잠금이 없다")
       return { code: 0 }
     })
     const { ctx: c, lines } = ctx(repo)
-    const r = await fire('after-merge', { pr: { number: 7, branch: 'feat/x' }, merge_commit: 'abc' }, c)
-    assert.equal(r.result, 'pass', `결과가 pass 가 아니다: ${JSON.stringify(r)} ${lines.join('\n')}`)
+    const r = await fire("after-merge", { pr: { number: 7, branch: "feat/x" }, merge_commit: "abc" }, c)
+    assert.equal(r.result, "pass", `결과가 pass 가 아니다: ${JSON.stringify(r)} ${lines.join("\n")}`)
     assert.equal(r.code, 0)
-    assert.deepEqual(lines, [], 'pass 는 HOOK 줄을 내지 않는다')
+    assert.deepEqual(lines, [], "pass 는 HOOK 줄을 내지 않는다")
     const call = got as Call | null
     assert.ok(call)
     assert.equal(call.cwd, repo)
     const { time, ...rest } = call.input
-    assert.deepEqual(rest, { pr: { number: 7, branch: 'feat/x' }, merge_commit: 'abc', version: 1, event: 'after-merge', repo, base: 'main', run: 'run_1' })
+    assert.deepEqual(rest, { pr: { number: 7, branch: "feat/x" }, merge_commit: "abc", version: 1, event: "after-merge", repo, base: "main", run: "run_1" })
     assert.match(String(time), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/)
 
     const entries = log(repo)
     assert.equal(entries.length, 1, `기록이 한 줄이 아니다: ${JSON.stringify(entries)}`)
     const { time: logTime, duration_ms, ...entry } = entries[0]
-    assert.deepEqual(entry, { event: 'after-merge', handler: file, exit: 0, result: 'pass', reason: '' })
-    assert.equal(typeof duration_ms, 'number')
+    assert.deepEqual(entry, { event: "after-merge", handler: file, exit: 0, result: "pass", reason: "" })
+    assert.equal(typeof duration_ms, "number")
     assert.match(String(logTime), /Z$/)
-    assert.equal(existsSync(lockFile(repo, 'after-merge')), false, '실행 뒤 잠금 파일이 남았다')
+    assert.equal(existsSync(lockFile(repo, "after-merge")), false, "실행 뒤 잠금 파일이 남았다")
   })
 
-  test('ctx.cwd 를 주면 그 폴더에서 돈다', async () => {
+  test("ctx.cwd 를 주면 그 폴더에서 돈다", async () => {
     const repo = makeRepo()
-    let cwd = ''
-    handler(repo, 'tick', (call) => {
+    let cwd = ""
+    handler(repo, "tick", (call) => {
       cwd = call.cwd
       return { code: 0 }
     })
-    await fire('tick', {}, ctx(repo, { cwd: tmp }).ctx)
+    await fire("tick", {}, ctx(repo, { cwd: tmp }).ctx)
     assert.equal(cwd, tmp)
   })
 
-  test('거부할 수 있는 이벤트의 10 은 reject 이고 stdout 의 마지막 빈 줄 아닌 줄이 이유다', async () => {
+  test("거부할 수 있는 이벤트의 10 은 reject 이고 stdout 의 마지막 빈 줄 아닌 줄이 이유다", async () => {
     const repo = makeRepo()
-    handler(repo, 'before-merge', out('준비\n백업이 끝나지 않았다\n\n', 10))
+    handler(repo, "before-merge", out("준비\n백업이 끝나지 않았다\n\n", 10))
     const { ctx: c, lines } = ctx(repo)
-    const r = await fire('before-merge', {}, c)
-    assert.equal(r.result, 'reject')
+    const r = await fire("before-merge", {}, c)
+    assert.equal(r.result, "reject")
     assert.equal(r.code, 10)
-    assert.equal(r.reason, '백업이 끝나지 않았다')
-    assert.equal(lines.at(-1), 'HOOK-REJECT before-merge 백업이 끝나지 않았다')
-    assert.equal(log(repo)[0].result, 'reject')
+    assert.equal(r.reason, "백업이 끝나지 않았다")
+    assert.equal(lines.at(-1), "HOOK-REJECT before-merge 백업이 끝나지 않았다")
+    assert.equal(log(repo)[0].result, "reject")
   })
 
-  test('거부한 핸들러가 빈 줄만 냈거나 아무것도 내지 않았으면 이유는 (이유 없음) 이다', async () => {
-    for (const stdout of ['', '\n   \n']) {
+  test("거부한 핸들러가 빈 줄만 냈거나 아무것도 내지 않았으면 이유는 (이유 없음) 이다", async () => {
+    for (const stdout of ["", "\n   \n"]) {
       const repo = makeRepo()
-      handler(repo, 'before-merge', out(stdout, 10))
+      handler(repo, "before-merge", out(stdout, 10))
       const { ctx: c, lines } = ctx(repo)
-      const r = await fire('before-merge', {}, c)
-      assert.equal(r.result, 'reject', `출력 ${JSON.stringify(stdout)} 이 reject 가 아니다`)
-      assert.equal(r.reason, '(이유 없음)')
-      assert.equal(lines.at(-1), 'HOOK-REJECT before-merge (이유 없음)')
-      assert.equal(log(repo)[0].reason, '(이유 없음)')
+      const r = await fire("before-merge", {}, c)
+      assert.equal(r.result, "reject", `출력 ${JSON.stringify(stdout)} 이 reject 가 아니다`)
+      assert.equal(r.reason, "(이유 없음)")
+      assert.equal(lines.at(-1), "HOOK-REJECT before-merge (이유 없음)")
+      assert.equal(log(repo)[0].reason, "(이유 없음)")
     }
   })
 
-  test('before-merge 의 11 은 update 이고 이유는 거부와 같이 stdout 의 마지막 빈 줄 아닌 줄이다', async () => {
+  test("before-merge 의 11 은 update 이고 이유는 거부와 같이 stdout 의 마지막 빈 줄 아닌 줄이다", async () => {
     const repo = makeRepo()
-    handler(repo, 'before-merge', out('판정 중\nbase 를 다시 합쳐야 한다\n\n', 11))
+    handler(repo, "before-merge", out("판정 중\nbase 를 다시 합쳐야 한다\n\n", 11))
     const { ctx: c, lines } = ctx(repo)
-    const r = await fire('before-merge', {}, c)
-    assert.deepEqual([r.result, r.code, r.reason], ['update', 11, 'base 를 다시 합쳐야 한다'])
-    assert.equal(lines.at(-1), 'HOOK-UPDATE before-merge base 를 다시 합쳐야 한다')
+    const r = await fire("before-merge", {}, c)
+    assert.deepEqual([r.result, r.code, r.reason], ["update", 11, "base 를 다시 합쳐야 한다"])
+    assert.equal(lines.at(-1), "HOOK-UPDATE before-merge base 를 다시 합쳐야 한다")
     const entry = log(repo)[0]
-    assert.deepEqual([entry.result, entry.exit, entry.reason], ['update', 11, 'base 를 다시 합쳐야 한다'])
+    assert.deepEqual([entry.result, entry.exit, entry.reason], ["update", 11, "base 를 다시 합쳐야 한다"])
 
     const bare = makeRepo()
-    handler(bare, 'before-merge', out('', 11))
+    handler(bare, "before-merge", out("", 11))
     const got = ctx(bare)
-    assert.equal((await fire('before-merge', {}, got.ctx)).reason, '(이유 없음)')
-    assert.equal(got.lines.at(-1), 'HOOK-UPDATE before-merge (이유 없음)')
+    assert.equal((await fire("before-merge", {}, got.ctx)).reason, "(이유 없음)")
+    assert.equal(got.lines.at(-1), "HOOK-UPDATE before-merge (이유 없음)")
   })
 
-  test('합치기를 받지 않는 이벤트의 11 은 거부할 수 있는 이벤트여도 fail 이다', async () => {
+  test("합치기를 받지 않는 이벤트의 11 은 거부할 수 있는 이벤트여도 fail 이다", async () => {
     assert.deepEqual(
       Object.entries(EVENTS)
         .filter(([, v]) => v.updatable)
         .map(([k]) => k),
-      ['before-merge'],
+      ["before-merge"],
     )
-    for (const event of ['before-cleanup', 'verify-merged', 'after-merge']) {
+    for (const event of ["before-cleanup", "verify-merged", "after-merge"]) {
       const repo = makeRepo()
-      handler(repo, event, out('이유\n', 11))
+      handler(repo, event, out("이유\n", 11))
       const { ctx: c, lines } = ctx(repo)
       const r = await fire(event, {}, c)
-      assert.deepEqual([r.result, r.code], ['fail', 11], event)
+      assert.deepEqual([r.result, r.code], ["fail", 11], event)
       assert.equal(lines.at(-1), `HOOK-FAIL ${event} 11`)
     }
   })
 
-  test('before-merge 의 0, 10, 12 는 지금 판정 그대로다', async () => {
+  test("before-merge 의 0, 10, 12 는 지금 판정 그대로다", async () => {
     const want: [number, string, string][] = [
-      [0, 'pass', ''],
-      [10, 'reject', 'HOOK-REJECT before-merge 이유'],
-      [12, 'fail', 'HOOK-FAIL before-merge 12'],
+      [0, "pass", ""],
+      [10, "reject", "HOOK-REJECT before-merge 이유"],
+      [12, "fail", "HOOK-FAIL before-merge 12"],
     ]
     for (const [code, result, line] of want) {
       const repo = makeRepo()
-      handler(repo, 'before-merge', out('이유\n', code))
+      handler(repo, "before-merge", out("이유\n", code))
       const { ctx: c, lines } = ctx(repo)
-      const r = await fire('before-merge', {}, c)
+      const r = await fire("before-merge", {}, c)
       assert.equal(r.result, result, `종료 코드 ${code}`)
-      assert.equal(lines.filter((l) => l.startsWith('HOOK-')).at(-1) ?? '', line, `종료 코드 ${code}`)
+      assert.equal(lines.filter((l) => l.startsWith("HOOK-")).at(-1) ?? "", line, `종료 코드 ${code}`)
     }
   })
 
-  test('거부할 수 없는 이벤트의 10 은 fail 이다', async () => {
+  test("거부할 수 없는 이벤트의 10 은 fail 이다", async () => {
     const repo = makeRepo()
-    handler(repo, 'after-merge', out('이유\n', 10))
+    handler(repo, "after-merge", out("이유\n", 10))
     const { ctx: c, lines } = ctx(repo)
-    const r = await fire('after-merge', {}, c)
-    assert.equal(r.result, 'fail')
+    const r = await fire("after-merge", {}, c)
+    assert.equal(r.result, "fail")
     assert.equal(r.code, 10)
-    assert.equal(lines.at(-1), 'HOOK-FAIL after-merge 10')
+    assert.equal(lines.at(-1), "HOOK-FAIL after-merge 10")
   })
 
-  test('잡지 않은 예외로 죽은 핸들러(1)는 거부할 수 있는 이벤트에서도 reject 가 아니라 fail 이고 잠금을 푼다', async () => {
+  test("잡지 않은 예외로 죽은 핸들러(1)는 거부할 수 있는 이벤트에서도 reject 가 아니라 fail 이고 잠금을 푼다", async () => {
     const repo = makeRepo()
-    handler(repo, 'before-cleanup', () => ({ code: 1, stderr: 'Error: 터졌다\n' }))
+    handler(repo, "before-cleanup", () => ({ code: 1, stderr: "Error: 터졌다\n" }))
     const { ctx: c, lines } = ctx(repo)
-    const r = await fire('before-cleanup', {}, c)
-    assert.equal(r.result, 'fail')
+    const r = await fire("before-cleanup", {}, c)
+    assert.equal(r.result, "fail")
     assert.equal(r.code, 1)
-    assert.equal(lines.at(-1), 'HOOK-FAIL before-cleanup 1')
-    assert.equal(existsSync(lockFile(repo, 'before-cleanup')), false)
+    assert.equal(lines.at(-1), "HOOK-FAIL before-cleanup 1")
+    assert.equal(existsSync(lockFile(repo, "before-cleanup")), false)
   })
 
-  test('hooks.timeouts 에 모르는 이벤트나 양수가 아닌 값이 있으면 ConfigError 다', async () => {
+  test("hooks.timeouts 에 모르는 이벤트나 양수가 아닌 값이 있으면 ConfigError 다", async () => {
     const repo = makeRepo()
-    handler(repo, 'tick')
+    handler(repo, "tick")
     timeouts(repo, { tikc: 5 })
-    await assert.rejects(fire('tick', {}, ctx(repo).ctx), ConfigError)
+    await assert.rejects(fire("tick", {}, ctx(repo).ctx), ConfigError)
     timeouts(repo, { tick: 0 })
-    await assert.rejects(fire('tick', {}, ctx(repo).ctx), ConfigError)
+    await assert.rejects(fire("tick", {}, ctx(repo).ctx), ConfigError)
   })
 
-  test('폐기된 draft CI 이벤트의 시간 제한이 남아 있어도 다른 핸들러가 실행된다', async () => {
+  test("폐기된 draft CI 이벤트의 시간 제한이 남아 있어도 다른 핸들러가 실행된다", async () => {
     const repo = makeRepo()
-    handler(repo, 'tick')
-    timeouts(repo, { 'before-ready': 0, 'pr-ready': 3 })
-    const result = await fire('tick', {}, ctx(repo).ctx)
-    assert.equal(result.result, 'pass')
+    handler(repo, "tick")
+    timeouts(repo, { "before-ready": 0, "pr-ready": 3 })
+    const result = await fire("tick", {}, ctx(repo).ctx)
+    assert.equal(result.result, "pass")
   })
 
-  test('모르는 이벤트 이름으로 부르면 예외다', async () => {
-    await assert.rejects(fire('before-merg', {}, ctx(makeRepo()).ctx), /모르는 이벤트/)
+  test("모르는 이벤트 이름으로 부르면 예외다", async () => {
+    await assert.rejects(fire("before-merg", {}, ctx(makeRepo()).ctx), /모르는 이벤트/)
   })
 })
 
-describe('handlerFile', () => {
-  test('fire 가 부를 핸들러 파일을 내고 없거나 폴더면 null 이다', () => {
+describe("handlerFile", () => {
+  test("fire 가 부를 핸들러 파일을 내고 없거나 폴더면 null 이다", () => {
     const repo = makeRepo()
-    assert.equal(handlerFile('worker-done', repo), null)
-    const file = handler(repo, 'worker-done')
-    assert.equal(handlerFile('worker-done', repo), file)
-    mkdirSync(join(repo, '.orch/hooks/worker-lost.ts'))
-    assert.equal(handlerFile('worker-lost', repo), null)
+    assert.equal(handlerFile("worker-done", repo), null)
+    const file = handler(repo, "worker-done")
+    assert.equal(handlerFile("worker-done", repo), file)
+    mkdirSync(join(repo, ".orch/hooks/worker-lost.ts"))
+    assert.equal(handlerFile("worker-lost", repo), null)
   })
 })
 
-describe('unknownHandlers', () => {
-  test('hooks/ 바로 아래의 모르는 이름의 .ts 만 낸다', () => {
+describe("unknownHandlers", () => {
+  test("hooks/ 바로 아래의 모르는 이름의 .ts 만 낸다", () => {
     const repo = makeRepo()
-    handler(repo, 'before-merge')
-    const typo = handler(repo, 'befor-merge')
-    const extra = handler(repo, 'zz-custom')
-    writeFileSync(join(repo, '.orch/hooks/notes.md'), '')
-    mkdirSync(join(repo, '.orch/hooks/lib'))
-    writeFileSync(join(repo, '.orch/hooks/lib/helper.ts'), '')
-    mkdirSync(join(repo, '.orch/hooks/dir.ts'))
+    handler(repo, "before-merge")
+    const typo = handler(repo, "befor-merge")
+    const extra = handler(repo, "zz-custom")
+    writeFileSync(join(repo, ".orch/hooks/notes.md"), "")
+    mkdirSync(join(repo, ".orch/hooks/lib"))
+    writeFileSync(join(repo, ".orch/hooks/lib/helper.ts"), "")
+    mkdirSync(join(repo, ".orch/hooks/dir.ts"))
     assert.deepEqual(unknownHandlers(repo), [typo, extra])
   })
 
-  test('hooks/ 가 없으면 빈 목록이다', () => {
+  test("hooks/ 가 없으면 빈 목록이다", () => {
     assert.deepEqual(unknownHandlers(makeRepo()), [])
   })
 
-  test('EVENTS 이름의 파일은 모두 아는 핸들러다', () => {
+  test("EVENTS 이름의 파일은 모두 아는 핸들러다", () => {
     const repo = makeRepo()
     for (const event of Object.keys(EVENTS)) handler(repo, event)
     assert.deepEqual(unknownHandlers(repo), [])
   })
 })
 
-describe('핸들러 환경', () => {
+describe("핸들러 환경", () => {
   async function envOf(repo: string): Promise<NodeJS.ProcessEnv> {
     let env: NodeJS.ProcessEnv = {}
-    handler(repo, 'tick', (call) => {
+    handler(repo, "tick", (call) => {
       env = call.env
       return { code: 0 }
     })
-    const r = await fire('tick', {}, ctx(repo).ctx)
-    assert.equal(r.result, 'pass')
+    const r = await fire("tick", {}, ctx(repo).ctx)
+    assert.equal(r.result, "pass")
     return env
   }
 
-  test('PATH 첫 폴더가 가드 폴더이고 ORCA, GH 는 shim, ORCH_REAL_* 는 가드 폴더 밖의 절대경로다', async () => {
+  test("PATH 첫 폴더가 가드 폴더이고 ORCA, GH 는 shim, ORCH_REAL_* 는 가드 폴더 밖의 절대경로다", async () => {
     const repo = makeRepo()
     const env = await envOf(repo)
     assert.equal(String(env.PATH).split(delimiter)[0], GUARD)
-    assert.equal(env.ORCA, join(GUARD, 'orca'))
-    assert.equal(env.GH, join(GUARD, 'gh'))
+    assert.equal(env.ORCA, join(GUARD, "orca"))
+    assert.equal(env.GH, join(GUARD, "gh"))
     // 핸들러가 PATH 로 부른 orca, gh 는 가드 폴더의 shim 을 먼저 찾는다. shim 이 무엇을 막는지는 lib/guard/guard.spec.ts 가 본다
-    for (const name of ['orca', 'gh']) assert.ok(existsSync(join(GUARD, name)), name)
-    assert.equal(env.ORCH_REAL_ORCA, join(binDir, 'orca'))
-    assert.equal(env.ORCH_REAL_GH, join(binDir, 'gh'))
-    for (const key of ['ORCH_REAL_ORCA', 'ORCH_REAL_GH']) assert.equal(String(env[key]).startsWith(GUARD + sep), false, `${key} 가 가드 폴더 안이다`)
-    assert.deepEqual([env.ORCH_EVENT, env.ORCH_REPO, env.ORCH_DIR, env.ORCH_CHECKOUT], ['tick', repo, join(repo, '.orch'), repo])
+    for (const name of ["orca", "gh"]) assert.ok(existsSync(join(GUARD, name)), name)
+    assert.equal(env.ORCH_REAL_ORCA, join(binDir, "orca"))
+    assert.equal(env.ORCH_REAL_GH, join(binDir, "gh"))
+    for (const key of ["ORCH_REAL_ORCA", "ORCH_REAL_GH"]) assert.equal(String(env[key]).startsWith(GUARD + sep), false, `${key} 가 가드 폴더 안이다`)
+    assert.deepEqual([env.ORCH_EVENT, env.ORCH_REPO, env.ORCH_DIR, env.ORCH_CHECKOUT], ["tick", repo, join(repo, ".orch"), repo])
     // 핸들러가 새 꼴로 부르는 진입점 절대경로
-    assert.equal(env.ORCH_BIN, fileURLToPath(new URL('../../../bin/orch.ts', import.meta.url)))
+    assert.equal(env.ORCH_BIN, fileURLToPath(new URL("../../../bin/orch.ts", import.meta.url)))
     assert.ok(existsSync(String(env.ORCH_BIN)))
-    assert.equal(env.ORCH_SCRIPTS, fileURLToPath(new URL('../..', import.meta.url)).replace(/\/$/, ''))
+    assert.equal(env.ORCH_SCRIPTS, fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, ""))
   })
 
-  test('ORCA 가 이름이면 PATH 에서 가드 폴더를 건너뛰고 찾으며, 찾지 못하면 ORCH_REAL_* 를 넘기지 않는다', async () => {
+  test("ORCA 가 이름이면 PATH 에서 가드 폴더를 건너뛰고 찾으며, 찾지 못하면 ORCH_REAL_* 를 넘기지 않는다", async () => {
     const repo = makeRepo()
     const prev = { PATH: process.env.PATH, ORCA: process.env.ORCA, GH: process.env.GH }
     // 바깥 핸들러 안에서 다시 fire 가 불린 상황이다. PATH 맨 앞이 이미 가드 폴더이고 ORCA 는 shim, 남은 ORCH_REAL_GH 가 있다.
-    process.env.PATH = `${GUARD}${delimiter}${binDir}${delimiter}${prev.PATH ?? ''}`
-    process.env.ORCA = 'orca'
-    process.env.GH = 'gh-missing-for-events-spec'
-    process.env.ORCH_REAL_GH = '/stale/gh'
+    process.env.PATH = `${GUARD}${delimiter}${binDir}${delimiter}${prev.PATH ?? ""}`
+    process.env.ORCA = "orca"
+    process.env.GH = "gh-missing-for-events-spec"
+    process.env.ORCH_REAL_GH = "/stale/gh"
     try {
       const env = await envOf(repo)
-      assert.equal(env.ORCH_REAL_ORCA, join(binDir, 'orca'))
+      assert.equal(env.ORCH_REAL_ORCA, join(binDir, "orca"))
       assert.equal(env.ORCH_REAL_GH, undefined)
-      process.env.ORCA = join(GUARD, 'orca')
-      assert.equal((await envOf(repo)).ORCH_REAL_ORCA, join(binDir, 'orca'), 'ORCA 가 shim 을 가리키면 이름으로 다시 찾는다')
+      process.env.ORCA = join(GUARD, "orca")
+      assert.equal((await envOf(repo)).ORCH_REAL_ORCA, join(binDir, "orca"), "ORCA 가 shim 을 가리키면 이름으로 다시 찾는다")
     } finally {
       process.env.PATH = prev.PATH
       process.env.ORCA = prev.ORCA
@@ -377,194 +377,194 @@ describe('핸들러 환경', () => {
   })
 })
 
-describe('시간 제한', () => {
-  test('설정한 시간 제한을 실행에 넘기고, 넘겼으면 timeout 과 HOOK-FAIL timeout 이다', async () => {
+describe("시간 제한", () => {
+  test("설정한 시간 제한을 실행에 넘기고, 넘겼으면 timeout 과 HOOK-FAIL timeout 이다", async () => {
     const repo = makeRepo()
-    timeouts(repo, { 'worker-done': 1 })
+    timeouts(repo, { "worker-done": 1 })
     let limit = 0
-    handler(repo, 'worker-done', (call) => {
+    handler(repo, "worker-done", (call) => {
       limit = call.timeoutMs
       return { code: 0, timedOut: true }
     })
     const { ctx: c, lines } = ctx(repo)
-    const r = await fire('worker-done', {}, c)
+    const r = await fire("worker-done", {}, c)
     assert.equal(limit, 1000)
-    assert.equal(r.result, 'timeout')
+    assert.equal(r.result, "timeout")
     assert.equal(r.code, null)
-    assert.equal(r.reason, '시간 제한 1초를 넘겼다')
-    assert.equal(lines.at(-1), 'HOOK-FAIL worker-done timeout')
-    assert.equal(log(repo)[0].result, 'timeout')
+    assert.equal(r.reason, "시간 제한 1초를 넘겼다")
+    assert.equal(lines.at(-1), "HOOK-FAIL worker-done timeout")
+    assert.equal(log(repo)[0].result, "timeout")
   })
 
-  test('설정이 없으면 이벤트의 기본 시간 제한이다', async () => {
+  test("설정이 없으면 이벤트의 기본 시간 제한이다", async () => {
     const repo = makeRepo()
     let limit = 0
-    handler(repo, 'before-merge', (call) => {
+    handler(repo, "before-merge", (call) => {
       limit = call.timeoutMs
       return { code: 0 }
     })
-    await fire('before-merge', {}, ctx(repo).ctx)
-    assert.equal(limit, EVENTS['before-merge'].timeoutSec * 1000)
+    await fire("before-merge", {}, ctx(repo).ctx)
+    assert.equal(limit, EVENTS["before-merge"].timeoutSec * 1000)
   })
 })
 
-describe('핸들러 끝의 판정', () => {
-  test('시간 제한으로 끝냈으면 종료와 상관없이 timeout 이다', () => {
-    assert.deepEqual(closedOutcome(true, { status: 0, signal: null }, { status: null, signal: 'SIGKILL' }), { timedOut: true, code: null, error: null })
+describe("핸들러 끝의 판정", () => {
+  test("시간 제한으로 끝냈으면 종료와 상관없이 timeout 이다", () => {
+    assert.deepEqual(closedOutcome(true, { status: 0, signal: null }, { status: null, signal: "SIGKILL" }), { timedOut: true, code: null, error: null })
   })
 
-  test('핸들러가 먼저 끝났으면 손자가 파이프를 쥐어 늦게 닫혀도 핸들러의 종료 코드로 판정한다', () => {
-    assert.deepEqual(closedOutcome(false, { status: 10, signal: null }, { status: null, signal: 'SIGTERM' }), { timedOut: false, code: 10, error: null })
-    assert.deepEqual(closedOutcome(false, { status: 0, signal: null }, { status: null, signal: 'SIGKILL' }), { timedOut: false, code: 0, error: null })
+  test("핸들러가 먼저 끝났으면 손자가 파이프를 쥐어 늦게 닫혀도 핸들러의 종료 코드로 판정한다", () => {
+    assert.deepEqual(closedOutcome(false, { status: 10, signal: null }, { status: null, signal: "SIGTERM" }), { timedOut: false, code: 10, error: null })
+    assert.deepEqual(closedOutcome(false, { status: 0, signal: null }, { status: null, signal: "SIGKILL" }), { timedOut: false, code: 0, error: null })
   })
 
-  test('exit 없이 닫혔으면 close 의 종료로, 신호면 128 + 신호 번호, 코드가 없으면 1 이다', () => {
+  test("exit 없이 닫혔으면 close 의 종료로, 신호면 128 + 신호 번호, 코드가 없으면 1 이다", () => {
     assert.equal(closedOutcome(false, null, { status: 3, signal: null }).code, 3)
-    assert.equal(closedOutcome(false, null, { status: null, signal: 'SIGTERM' }).code, 143)
-    assert.equal(closedOutcome(false, { status: null, signal: 'SIGKILL' }, { status: null, signal: null }).code, 137)
+    assert.equal(closedOutcome(false, null, { status: null, signal: "SIGTERM" }).code, 143)
+    assert.equal(closedOutcome(false, { status: null, signal: "SIGKILL" }, { status: null, signal: null }).code, 137)
     assert.equal(closedOutcome(false, null, { status: null, signal: null }).code, 1)
   })
 
-  test('띄우지 못했으면 실행 파일이나 폴더가 없을 때 127, 그 밖은 1 이고 이유를 남긴다', () => {
-    const missing = Object.assign(new Error('spawn node ENOENT'), { code: 'ENOENT' })
-    assert.deepEqual(spawnFailed('/no/node', missing), { timedOut: false, code: 127, error: '/no/node 를 실행하지 못했다: spawn node ENOENT' })
-    assert.equal(spawnFailed('/node', Object.assign(new Error('EACCES'), { code: 'EACCES' })).code, 1)
+  test("띄우지 못했으면 실행 파일이나 폴더가 없을 때 127, 그 밖은 1 이고 이유를 남긴다", () => {
+    const missing = Object.assign(new Error("spawn node ENOENT"), { code: "ENOENT" })
+    assert.deepEqual(spawnFailed("/no/node", missing), { timedOut: false, code: 127, error: "/no/node 를 실행하지 못했다: spawn node ENOENT" })
+    assert.equal(spawnFailed("/node", Object.assign(new Error("EACCES"), { code: "EACCES" })).code, 1)
   })
 })
 
-describe('잠금', () => {
-  test('죽은 pid 나 깨진 내용의 잠금은 회수하고 바로 돌며 실행 뒤 잠금 파일이 없다', async () => {
-    for (const content of [String(DEAD), 'garbage']) {
+describe("잠금", () => {
+  test("죽은 pid 나 깨진 내용의 잠금은 회수하고 바로 돌며 실행 뒤 잠금 파일이 없다", async () => {
+    for (const content of [String(DEAD), "garbage"]) {
       const repo = makeRepo()
-      handler(repo, 'ci-passed')
-      const lock = lockFile(repo, 'ci-passed')
-      mkdirSync(join(lock, '..'), { recursive: true })
+      handler(repo, "ci-passed")
+      const lock = lockFile(repo, "ci-passed")
+      mkdirSync(join(lock, ".."), { recursive: true })
       writeFileSync(lock, content)
-      const r = await fire('ci-passed', {}, ctx(repo).ctx)
-      assert.equal(r.result, 'pass', `잠금 내용 ${content} 에서 pass 가 아니다`)
+      const r = await fire("ci-passed", {}, ctx(repo).ctx)
+      assert.equal(r.result, "pass", `잠금 내용 ${content} 에서 pass 가 아니다`)
       assert.ok(r.durationMs < 400, `회수하지 않고 기다렸다: ${r.durationMs}ms`)
-      assert.deepEqual(readdirSync(join(lock, '..')), [], '잠금 파일이나 회수용 파일이 남았다')
+      assert.deepEqual(readdirSync(join(lock, "..")), [], "잠금 파일이나 회수용 파일이 남았다")
     }
   })
 
-  test('회수 중 잠금이 다른 실행의 새 잠금으로 바뀌었으면 그 잠금을 되돌리고 기다리며, 같으면 지우고 다시 만들게 한다', () => {
+  test("회수 중 잠금이 다른 실행의 새 잠금으로 바뀌었으면 그 잠금을 되돌리고 기다리며, 같으면 지우고 다시 만들게 한다", () => {
     const repo = makeRepo()
-    const lock = lockFile(repo, 'tick')
-    const dir = join(lock, '..')
+    const lock = lockFile(repo, "tick")
+    const dir = join(lock, "..")
     mkdirSync(dir, { recursive: true })
     // 이 실행은 죽은 pid 를 읽었는데, 그 사이 다른 실행이 먼저 회수하고 자기 pid 로 새 잠금을 만든 경합이다.
     const stale = String(DEAD)
-    writeFileSync(lock, '424242')
-    assert.equal(reclaim(lock, stale), 'wait')
-    assert.equal(readFileSync(lock, 'utf8'), '424242', '다른 실행의 새 잠금이 되돌려지지 않았다')
-    assert.deepEqual(readdirSync(dir), ['tick.lock'], '회수용 파일이 남았다')
+    writeFileSync(lock, "424242")
+    assert.equal(reclaim(lock, stale), "wait")
+    assert.equal(readFileSync(lock, "utf8"), "424242", "다른 실행의 새 잠금이 되돌려지지 않았다")
+    assert.deepEqual(readdirSync(dir), ["tick.lock"], "회수용 파일이 남았다")
 
     writeFileSync(lock, stale)
-    assert.equal(reclaim(lock, stale), 'retry')
-    assert.deepEqual(readdirSync(dir), [], '처음 읽은 죽은 잠금이 지워지지 않았다')
+    assert.equal(reclaim(lock, stale), "retry")
+    assert.deepEqual(readdirSync(dir), [], "처음 읽은 죽은 잠금이 지워지지 않았다")
   })
 
-  test('살아 있는 pid 의 잠금이 있으면 기다리고 그 잠금을 지운 뒤에 핸들러가 돈다', async () => {
+  test("살아 있는 pid 의 잠금이 있으면 기다리고 그 잠금을 지운 뒤에 핸들러가 돈다", async () => {
     const repo = makeRepo()
     let started = 0
-    handler(repo, 'ci-passed', (call) => {
+    handler(repo, "ci-passed", (call) => {
       started = call.at
       return { code: 0 }
     })
-    const lock = lockFile(repo, 'ci-passed')
-    mkdirSync(join(lock, '..'), { recursive: true })
+    const lock = lockFile(repo, "ci-passed")
+    mkdirSync(join(lock, ".."), { recursive: true })
     writeFileSync(lock, String(LIVE_OTHER))
-    const pending = fire('ci-passed', {}, ctx(repo).ctx)
+    const pending = fire("ci-passed", {}, ctx(repo).ctx)
     await sleep(700)
-    assert.equal(started, 0, '잠금을 쥔 실행이 있는데 핸들러가 돌았다')
+    assert.equal(started, 0, "잠금을 쥔 실행이 있는데 핸들러가 돌았다")
     const removedAt = Date.now()
     unlinkSync(lock)
     const r = await pending
-    assert.equal(r.result, 'pass')
+    assert.equal(r.result, "pass")
     assert.ok(started >= removedAt, `핸들러 시작 ${started} 이 잠금을 지운 ${removedAt} 보다 이르다`)
     assert.equal(existsSync(lock), false)
   })
 
-  test('시간 제한과 KILL 유예의 1.5배 안에 잠금을 얻지 못하면 fail 과 HOOK-FAIL lock 이고 남의 잠금은 지우지 않는다', async (t) => {
+  test("시간 제한과 KILL 유예의 1.5배 안에 잠금을 얻지 못하면 fail 과 HOOK-FAIL lock 이고 남의 잠금은 지우지 않는다", async (t) => {
     // 운영 기본은 시간 제한에 15초(유예 10초의 1.5배)를 더한다. 테스트는 시간 제한 0.2초, 유예 0.4초로 줄여 0.8초를 기다린다
-    process.env.ORCH_KILL_GRACE_SEC = '0.4'
+    process.env.ORCH_KILL_GRACE_SEC = "0.4"
     t.after(() => delete process.env.ORCH_KILL_GRACE_SEC)
     const repo = makeRepo()
-    timeouts(repo, { 'ci-failed': 0.2 })
+    timeouts(repo, { "ci-failed": 0.2 })
     let started = false
-    handler(repo, 'ci-failed', () => {
+    handler(repo, "ci-failed", () => {
       started = true
       return { code: 0 }
     })
-    const lock = lockFile(repo, 'ci-failed')
-    mkdirSync(join(lock, '..'), { recursive: true })
+    const lock = lockFile(repo, "ci-failed")
+    mkdirSync(join(lock, ".."), { recursive: true })
     writeFileSync(lock, String(LIVE_OTHER))
     const { ctx: c, lines } = ctx(repo)
-    const r = await fire('ci-failed', {}, c)
-    assert.equal(r.result, 'fail')
+    const r = await fire("ci-failed", {}, c)
+    assert.equal(r.result, "fail")
     assert.equal(r.code, null)
     assert.ok(r.durationMs >= 800, `0.8초를 기다리지 않았다: ${r.durationMs}ms`)
-    assert.equal(lines.at(-1), 'HOOK-FAIL ci-failed lock')
+    assert.equal(lines.at(-1), "HOOK-FAIL ci-failed lock")
     assert.equal(started, false)
-    assert.equal(readFileSync(lock, 'utf8'), String(LIVE_OTHER))
-    assert.equal(log(repo)[0].result, 'fail')
+    assert.equal(readFileSync(lock, "utf8"), String(LIVE_OTHER))
+    assert.equal(log(repo)[0].result, "fail")
   })
 })
 
-describe('출력과 기록', () => {
-  test('핸들러의 stdout 줄과 stderr 줄이 모두 [hook <이벤트>] 로 시작해 out 에 온다', async () => {
+describe("출력과 기록", () => {
+  test("핸들러의 stdout 줄과 stderr 줄이 모두 [hook <이벤트>] 로 시작해 out 에 온다", async () => {
     const repo = makeRepo()
-    handler(repo, 'worker-lost', () => ({ code: 0, stdout: '첫 줄\n둘째 줄\r\n끝 줄바꿈 없음', stderr: '오류 줄\n' }))
+    handler(repo, "worker-lost", () => ({ code: 0, stdout: "첫 줄\n둘째 줄\r\n끝 줄바꿈 없음", stderr: "오류 줄\n" }))
     const { ctx: c, lines } = ctx(repo)
-    const r = await fire('worker-lost', {}, c)
-    assert.equal(r.result, 'pass')
-    assert.deepEqual([...lines].sort(), [PREFIXED('worker-lost', '첫 줄'), PREFIXED('worker-lost', '둘째 줄'), PREFIXED('worker-lost', '오류 줄'), PREFIXED('worker-lost', '끝 줄바꿈 없음')].sort())
+    const r = await fire("worker-lost", {}, c)
+    assert.equal(r.result, "pass")
+    assert.deepEqual([...lines].sort(), [PREFIXED("worker-lost", "첫 줄"), PREFIXED("worker-lost", "둘째 줄"), PREFIXED("worker-lost", "오류 줄"), PREFIXED("worker-lost", "끝 줄바꿈 없음")].sort())
   })
 
-  test('기록을 쓰지 못하면 예외 없이 stderr 에 경고 한 줄을 내고 결과와 HOOK 줄은 그대로다', async (t) => {
+  test("기록을 쓰지 못하면 예외 없이 stderr 에 경고 한 줄을 내고 결과와 HOOK 줄은 그대로다", async (t) => {
     const repo = makeRepo()
-    handler(repo, 'before-merge', out('막는다\n', 10))
+    handler(repo, "before-merge", out("막는다\n", 10))
     // 기록 파일 자리에 폴더를 두어 쓰기가 EISDIR 로 실패하게 한다. 권한을 빼는 방식은 root 로 돌면 막히지 않는다.
-    const file = join(repo, '.orch/state/hooks.jsonl')
+    const file = join(repo, ".orch/state/hooks.jsonl")
     mkdirSync(file, { recursive: true })
     const warned: string[] = []
-    t.mock.method(process.stderr, 'write', (chunk: string | Uint8Array) => {
+    t.mock.method(process.stderr, "write", (chunk: string | Uint8Array) => {
       warned.push(String(chunk))
       return true
     })
     const { ctx: c, lines } = ctx(repo)
-    const r = await fire('before-merge', {}, c)
+    const r = await fire("before-merge", {}, c)
     t.mock.restoreAll()
-    assert.deepEqual([r.result, r.code, r.reason], ['reject', 10, '막는다'])
-    assert.equal(lines.at(-1), 'HOOK-REJECT before-merge 막는다')
+    assert.deepEqual([r.result, r.code, r.reason], ["reject", 10, "막는다"])
+    assert.equal(lines.at(-1), "HOOK-REJECT before-merge 막는다")
     assert.equal(warned.length, 1, `경고가 한 줄이 아니다: ${JSON.stringify(warned)}`)
     assert.match(warned[0], /기록을 쓰지 못했다/)
     assert.ok(warned[0].includes(file), `경고에 기록 파일 경로가 없다: ${warned[0]}`)
-    assert.ok(warned[0].endsWith('\n') && warned[0].indexOf('\n') === warned[0].length - 1, `경고가 한 줄이 아니다: ${JSON.stringify(warned[0])}`)
+    assert.ok(warned[0].endsWith("\n") && warned[0].indexOf("\n") === warned[0].length - 1, `경고가 한 줄이 아니다: ${JSON.stringify(warned[0])}`)
   })
 
-  test('1MB 를 넘은 기록은 hooks.jsonl.1 로 옮기고 새 파일에 한 줄만 있다. 1MB 와 같으면 옮기지 않는다', async () => {
+  test("1MB 를 넘은 기록은 hooks.jsonl.1 로 옮기고 새 파일에 한 줄만 있다. 1MB 와 같으면 옮기지 않는다", async () => {
     const big = makeRepo()
-    handler(big, 'tick')
-    mkdirSync(join(big, '.orch/state'), { recursive: true })
-    const file = join(big, '.orch/state/hooks.jsonl')
-    writeFileSync(file, 'x'.repeat(1_048_577))
-    writeFileSync(`${file}.1`, 'old')
-    await fire('tick', {}, ctx(big).ctx)
-    assert.equal(statSync(`${file}.1`).size, 1_048_577, '넘친 기록이 .1 로 가지 않았다')
+    handler(big, "tick")
+    mkdirSync(join(big, ".orch/state"), { recursive: true })
+    const file = join(big, ".orch/state/hooks.jsonl")
+    writeFileSync(file, "x".repeat(1_048_577))
+    writeFileSync(`${file}.1`, "old")
+    await fire("tick", {}, ctx(big).ctx)
+    assert.equal(statSync(`${file}.1`).size, 1_048_577, "넘친 기록이 .1 로 가지 않았다")
     assert.equal(log(big).length, 1)
 
     const exact = makeRepo()
-    handler(exact, 'tick')
-    mkdirSync(join(exact, '.orch/state'), { recursive: true })
-    const same = join(exact, '.orch/state/hooks.jsonl')
-    writeFileSync(same, `${'x'.repeat(1_048_575)}\n`)
-    await fire('tick', {}, ctx(exact).ctx)
-    assert.equal(existsSync(`${same}.1`), false, '1MB 와 같은데 옮겼다')
+    handler(exact, "tick")
+    mkdirSync(join(exact, ".orch/state"), { recursive: true })
+    const same = join(exact, ".orch/state/hooks.jsonl")
+    writeFileSync(same, `${"x".repeat(1_048_575)}\n`)
+    await fire("tick", {}, ctx(exact).ctx)
+    assert.equal(existsSync(`${same}.1`), false, "1MB 와 같은데 옮겼다")
     assert.ok(statSync(same).size > 1_048_576)
   })
 })
 
-test('설정 검사표가 쓰는 이벤트 이름 목록은 EVENTS 의 키와 순서까지 같다', () => {
+test("설정 검사표가 쓰는 이벤트 이름 목록은 EVENTS 의 키와 순서까지 같다", () => {
   assert.deepEqual([...HOOK_EVENT_NAMES], Object.keys(EVENTS))
 })

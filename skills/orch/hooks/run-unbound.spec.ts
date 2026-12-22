@@ -3,49 +3,49 @@
 // 가짜 orca 실행 파일은 이 프로세스에서 평가하고(modules/testkit/inproc-bin.ts), 저장소는 `.git` 폴더 하나로 둔다(tests/helpers/repo-git.ts).
 // 두 세션이 함께 시작할 때의 잠금 다툼은 운영체제의 rename 이 맡는다. 테스트는 잠금 뒤의 판단 둘을 본다.
 // 먼저 묶은 세션이 보이면 묶지 않는 것과, 다른 세션이 잠금을 쥐고 있으면 기다리지 않고 수동 명령을 알리는 것이다.
-import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { test, type TestContext } from 'node:test'
-import { vacantCoordinator, type TerminalFact } from '../scripts/core/main-coordinator.ts'
-import { mainDoctorLines } from '../scripts/lib/coordinator/main-guard.ts'
-import { registerRun } from '../scripts/lib/coordinator/loop.ts'
-import { pathOf } from '../scripts/lib/paths.ts'
-import type { RunOptions, RunResult, Runner } from '../scripts/lib/proc.ts'
-import { fakeBin, linkBin } from '../../../modules/testkit/fake-bin.ts'
-import { evalNodeBin } from '../../../modules/testkit/inproc-bin.ts'
-import { inProcess } from '../tests/helpers/in-process.ts'
-import { repoRunner } from '../tests/helpers/repo-git.ts'
-import { main } from './run-unbound.ts'
+import assert from "node:assert/strict"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { test, type TestContext } from "node:test"
+import { vacantCoordinator, type TerminalFact } from "../scripts/core/main-coordinator.ts"
+import { mainDoctorLines } from "../scripts/lib/coordinator/main-guard.ts"
+import { registerRun } from "../scripts/lib/coordinator/loop.ts"
+import { pathOf } from "../scripts/lib/paths.ts"
+import type { RunOptions, RunResult, Runner } from "../scripts/lib/proc.ts"
+import { fakeBin, linkBin } from "../../../modules/testkit/fake-bin.ts"
+import { evalNodeBin } from "../../../modules/testkit/inproc-bin.ts"
+import { inProcess } from "../tests/helpers/in-process.ts"
+import { repoRunner } from "../tests/helpers/repo-git.ts"
+import { main } from "./run-unbound.ts"
 const rebound = (run: string) => `RUN-UNBOUND ${run} 다시 묶기: orca orchestration run-use --id ${run}`
 const fact = (handle: string, agent = true, connected = true): TerminalFact => ({ handle, agent, connected })
 
-test('코디네이터 터미널이 비었거나 다른 죽은 터미널이면 빈자리로 판정한다', () => {
-  assert.equal(vacantCoordinator([], 'term_now', new Map()), true)
-  const dead = new Map([['term_old', fact('term_old', true, false)]])
-  assert.equal(vacantCoordinator(['term_old'], 'term_now', dead), true)
-  assert.equal(vacantCoordinator(['term_old'], null, dead), true)
+test("코디네이터 터미널이 비었거나 다른 죽은 터미널이면 빈자리로 판정한다", () => {
+  assert.equal(vacantCoordinator([], "term_now", new Map()), true)
+  const dead = new Map([["term_old", fact("term_old", true, false)]])
+  assert.equal(vacantCoordinator(["term_old"], "term_now", dead), true)
+  assert.equal(vacantCoordinator(["term_old"], null, dead), true)
 })
 
-test('이 터미널이 코디네이터이거나 다른 코디네이터가 살아 있으면 빈자리가 아니다', () => {
-  assert.equal(vacantCoordinator(['term_now'], 'term_now', new Map()), false)
-  const live = new Map([['term_live', fact('term_live')]])
-  assert.equal(vacantCoordinator(['term_live'], 'term_now', live), false)
+test("이 터미널이 코디네이터이거나 다른 코디네이터가 살아 있으면 빈자리가 아니다", () => {
+  assert.equal(vacantCoordinator(["term_now"], "term_now", new Map()), false)
+  const live = new Map([["term_live", fact("term_live")]])
+  assert.equal(vacantCoordinator(["term_live"], "term_now", live), false)
 })
 
-test('hooks.json 의 SessionStart 에 등록돼 있다', () => {
-  const config = JSON.parse(readFileSync(new URL('./hooks.json', import.meta.url), 'utf8'))
+test("hooks.json 의 SessionStart 에 등록돼 있다", () => {
+  const config = JSON.parse(readFileSync(new URL("./hooks.json", import.meta.url), "utf8"))
   const groups = config.hooks.SessionStart as { matcher?: string; hooks: { command: string }[] }[]
-  assert.ok(groups.some((group) => group.matcher === undefined && group.hooks.some((item) => item.command.includes('skills/orch/hooks/run-unbound.ts'))))
+  assert.ok(groups.some((group) => group.matcher === undefined && group.hooks.some((item) => item.command.includes("skills/orch/hooks/run-unbound.ts"))))
 })
 
 function scene(t: TestContext) {
-  const repo = mkdtempSync(join(tmpdir(), 'run-unbound-'))
+  const repo = mkdtempSync(join(tmpdir(), "run-unbound-"))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
-  mkdirSync(join(repo, '.git'))
+  mkdirSync(join(repo, ".git"))
   const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
-  const orca = fakeBin(repo, 'orca', [])
+  const orca = fakeBin(repo, "orca", [])
   const saved = {
     ORCA: process.env.ORCA,
     ORCA_TERMINAL_HANDLE: process.env.ORCA_TERMINAL_HANDLE,
@@ -58,8 +58,8 @@ function scene(t: TestContext) {
     }
   })
   process.env.ORCA = orca.path
-  process.env.ORCA_PANE_KEY = ''
-  process.env.ORCA_TERMINAL_HANDLE = 'term_now'
+  process.env.ORCA_PANE_KEY = ""
+  process.env.ORCA_TERMINAL_HANDLE = "term_now"
   return { repo, orca, envelope }
 }
 
@@ -83,13 +83,13 @@ async function within<T>(action: () => T): Promise<T> {
   assert.deepEqual(r.spawned, [])
   return value as T
 }
-const liveTerminal = (handle: string) => ({ handle, agentIdentity: 'claude', connected: true })
+const liveTerminal = (handle: string) => ({ handle, agentIdentity: "claude", connected: true })
 const worker = (handle: string, runId: string) => ({
   agentTerminalHandle: handle,
-  dispatchId: 'ctx_a',
-  taskId: 'task_a',
+  dispatchId: "ctx_a",
+  taskId: "task_a",
   runId,
-  projection: { host: { kind: 'local' } },
+  projection: { host: { kind: "local" } },
 })
 
 function arm(
@@ -97,7 +97,7 @@ function arm(
   {
     coordinator = null,
     current = null,
-    terminals = [liveTerminal('term_now')],
+    terminals = [liveTerminal("term_now")],
     workers = [],
     dispatch = null,
     lookupError = null,
@@ -118,42 +118,42 @@ function arm(
 ) {
   const failure = (code: string) => JSON.stringify({ ok: false, error: { code } })
   orca.setRules([
-    { args: ['run-current'], stdout: envelope({ run: current ? { id: current } : null }) },
-    { args: ['run-list'], stdout: envelope({ runs: [{ id: 'run_a', coordinator_handle: coordinator }] }) },
-    lookupError ? { args: ['run-show'], stdout: failure(lookupError), code: 1 } : { args: ['run-show'], stdout: envelope({ run: { id: 'run_a', coordinator_handle: coordinator } }) },
-    terminalError ? { args: ['terminal', 'list'], stdout: failure('runtime_unavailable'), code: 1 } : { args: ['terminal', 'list'], stdout: envelope({ terminals }) },
-    workerError ? { args: ['worker-list', 'run_a'], stdout: failure('runtime_unavailable'), code: 1 } : { args: ['worker-list', 'run_a'], stdout: envelope({ workers, page: {} }) },
-    { args: ['check', '--terminal', 'term_now', '--peek'], stdout: envelope({ dispatchId: dispatch, runId: dispatch ? 'run_other' : current }) },
-    useError ? { args: ['run-use'], stdout: failure('consumer_fenced'), code: 1 } : { args: ['run-use'], stdout: envelope({ run: { id: 'run_a' } }) },
+    { args: ["run-current"], stdout: envelope({ run: current ? { id: current } : null }) },
+    { args: ["run-list"], stdout: envelope({ runs: [{ id: "run_a", coordinator_handle: coordinator }] }) },
+    lookupError ? { args: ["run-show"], stdout: failure(lookupError), code: 1 } : { args: ["run-show"], stdout: envelope({ run: { id: "run_a", coordinator_handle: coordinator } }) },
+    terminalError ? { args: ["terminal", "list"], stdout: failure("runtime_unavailable"), code: 1 } : { args: ["terminal", "list"], stdout: envelope({ terminals }) },
+    workerError ? { args: ["worker-list", "run_a"], stdout: failure("runtime_unavailable"), code: 1 } : { args: ["worker-list", "run_a"], stdout: envelope({ workers, page: {} }) },
+    { args: ["check", "--terminal", "term_now", "--peek"], stdout: envelope({ dispatchId: dispatch, runId: dispatch ? "run_other" : current }) },
+    useError ? { args: ["run-use"], stdout: failure("consumer_fenced"), code: 1 } : { args: ["run-use"], stdout: envelope({ run: { id: "run_a" } }) },
   ])
 }
 
-test('doctor 는 풀린 등록 Run 을 알리고, 이 터미널이 코디네이터면 알리지 않는다', async (t) => {
+test("doctor 는 풀린 등록 Run 을 알리고, 이 터미널이 코디네이터면 알리지 않는다", async (t) => {
   const env = scene(t)
   const { repo, orca } = env
-  await within(() => registerRun(repo, 'run_a', null, false, null))
-  arm(env, { current: 'run_a' })
-  assert.ok((await within(() => mainDoctorLines(repo))).join('\n').includes(rebound('run_a')))
+  await within(() => registerRun(repo, "run_a", null, false, null))
+  arm(env, { current: "run_a" })
+  assert.ok((await within(() => mainDoctorLines(repo))).join("\n").includes(rebound("run_a")))
   assert.equal(
-    orca.calls().some((call) => call.argv.includes('run-use')),
+    orca.calls().some((call) => call.argv.includes("run-use")),
     false,
   )
-  await within(() => registerRun(repo, 'run_a', null, false, 'term_now'))
-  arm(env, { current: 'run_a', coordinator: 'term_now' })
-  assert.doesNotMatch((await within(() => mainDoctorLines(repo))).join('\n'), /RUN-UNBOUND/)
+  await within(() => registerRun(repo, "run_a", null, false, "term_now"))
+  arm(env, { current: "run_a", coordinator: "term_now" })
+  assert.doesNotMatch((await within(() => mainDoctorLines(repo))).join("\n"), /RUN-UNBOUND/)
 })
 
 function hookInput(repo: string) {
-  return JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup', cwd: repo })
+  return JSON.stringify({ hook_event_name: "SessionStart", source: "startup", cwd: repo })
 }
 
 async function sessionStart(repo: string, env: Record<string, string> = {}): Promise<string> {
   const done = await inProcess(() => main(() => hookInput(repo)), { env, runner })
   assert.equal(done.code, 0, done.stderr)
   assert.deepEqual(done.spawned, [])
-  if (!done.stdout) return ''
+  if (!done.stdout) return ""
   const context = JSON.parse(done.stdout).hookSpecificOutput
-  assert.equal(context.hookEventName, 'SessionStart')
+  assert.equal(context.hookEventName, "SessionStart")
   return context.additionalContext
 }
 
@@ -161,119 +161,119 @@ function useCalls({ orca }: Scene) {
   return orca
     .calls()
     .map((call) => call.argv)
-    .filter((args) => args.includes('run-use'))
+    .filter((args) => args.includes("run-use"))
 }
 
-test('resume 뒤 낡은 핸들이면 이 저장소 터미널로 고치고 빈 코디네이터를 다시 묶는다', async (t) => {
+test("resume 뒤 낡은 핸들이면 이 저장소 터미널로 고치고 빈 코디네이터를 다시 묶는다", async (t) => {
   const env = scene(t)
-  const file = join(env.repo, 'env.sh')
-  await within(() => registerRun(env.repo, 'run_a', null, false, 'term_old'))
+  const file = join(env.repo, "env.sh")
+  await within(() => registerRun(env.repo, "run_a", null, false, "term_old"))
   arm(env, {
-    coordinator: 'term_old',
+    coordinator: "term_old",
     terminals: [
-      { ...liveTerminal('term_now'), worktreePath: env.repo },
-      { ...liveTerminal('term_old'), connected: false, status: 'exited' },
+      { ...liveTerminal("term_now"), worktreePath: env.repo },
+      { ...liveTerminal("term_old"), connected: false, status: "exited" },
     ],
   })
-  const text = await sessionStart(env.repo, { ORCA_TERMINAL_HANDLE: 'term_old', ORCA_PANE_KEY: '', ORCA_AGENT_PANE: '', CLAUDE_ENV_FILE: file })
+  const text = await sessionStart(env.repo, { ORCA_TERMINAL_HANDLE: "term_old", ORCA_PANE_KEY: "", ORCA_AGENT_PANE: "", CLAUDE_ENV_FILE: file })
   assert.match(text, /TERMINAL-REBOUND term_old term_now/)
   assert.match(text, /^RUN-REBOUND run_a /m)
-  assert.match(readFileSync(file, 'utf8'), /export ORCA_TERMINAL_HANDLE=term_now\n/)
-  assert.deepEqual(useCalls(env), [['orchestration', 'run-use', '--id', 'run_a', '--from', 'term_now', '--json', '--full']])
+  assert.match(readFileSync(file, "utf8"), /export ORCA_TERMINAL_HANDLE=term_now\n/)
+  assert.deepEqual(useCalls(env), [["orchestration", "run-use", "--id", "run_a", "--from", "term_now", "--json", "--full"]])
 })
 
-test('이 저장소 터미널이 둘이면 세션 시작이 핸들을 고르지 않고 수동 명령을 알린다', async (t) => {
+test("이 저장소 터미널이 둘이면 세션 시작이 핸들을 고르지 않고 수동 명령을 알린다", async (t) => {
   const env = scene(t)
-  await within(() => registerRun(env.repo, 'run_a', null, false, 'term_dead'))
+  await within(() => registerRun(env.repo, "run_a", null, false, "term_dead"))
   arm(env, {
-    coordinator: 'term_dead',
+    coordinator: "term_dead",
     terminals: [
-      { ...liveTerminal('term_now'), worktreePath: env.repo },
-      { ...liveTerminal('term_other'), worktreePath: env.repo },
+      { ...liveTerminal("term_now"), worktreePath: env.repo },
+      { ...liveTerminal("term_other"), worktreePath: env.repo },
     ],
   })
-  const text = await sessionStart(env.repo, { ORCA_TERMINAL_HANDLE: 'term_old', ORCA_PANE_KEY: '', ORCA_AGENT_PANE: '' })
+  const text = await sessionStart(env.repo, { ORCA_TERMINAL_HANDLE: "term_old", ORCA_PANE_KEY: "", ORCA_AGENT_PANE: "" })
   assert.doesNotMatch(text, /TERMINAL-REBOUND/)
   assert.match(text, /RUN-UNBOUND run_a/)
   assert.equal(useCalls(env).length, 0)
 })
 
-test('코디네이터가 죽었고 기존 명의가 없으면 세션 시작 때 다시 묶는다', async (t) => {
+test("코디네이터가 죽었고 기존 명의가 없으면 세션 시작 때 다시 묶는다", async (t) => {
   const env = scene(t)
-  await within(() => registerRun(env.repo, 'run_a', null, false, 'term_old'))
-  arm(env, { coordinator: 'term_old', terminals: [liveTerminal('term_now'), { ...liveTerminal('term_old'), status: 'exited' }] })
+  await within(() => registerRun(env.repo, "run_a", null, false, "term_old"))
+  arm(env, { coordinator: "term_old", terminals: [liveTerminal("term_now"), { ...liveTerminal("term_old"), status: "exited" }] })
   assert.match(await sessionStart(env.repo), /^RUN-REBOUND run_a /)
-  assert.deepEqual(useCalls(env), [['orchestration', 'run-use', '--id', 'run_a', '--from', 'term_now', '--json', '--full']])
+  assert.deepEqual(useCalls(env), [["orchestration", "run-use", "--id", "run_a", "--from", "term_now", "--json", "--full"]])
 })
 
-test('같은 Run 의 worker 가 살아 있어도 코디네이터가 없으면 다시 묶는다', async (t) => {
+test("같은 Run 의 worker 가 살아 있어도 코디네이터가 없으면 다시 묶는다", async (t) => {
   const env = scene(t)
-  await within(() => registerRun(env.repo, 'run_a', null, false, 'term_old'))
+  await within(() => registerRun(env.repo, "run_a", null, false, "term_old"))
   arm(env, {
-    coordinator: 'term_old',
-    workers: [worker('term_worker', 'run_a')],
-    terminals: [liveTerminal('term_now'), liveTerminal('term_worker'), { ...liveTerminal('term_old'), status: 'exited' }],
+    coordinator: "term_old",
+    workers: [worker("term_worker", "run_a")],
+    terminals: [liveTerminal("term_now"), liveTerminal("term_worker"), { ...liveTerminal("term_old"), status: "exited" }],
   })
   assert.match(await sessionStart(env.repo), /^RUN-REBOUND run_a /)
   assert.equal(useCalls(env).length, 1)
 })
 
-test('그 Run 의 다른 코디네이터 터미널이 살아 있으면 worker 가 없어도 수동 명령만 알린다', async (t) => {
+test("그 Run 의 다른 코디네이터 터미널이 살아 있으면 worker 가 없어도 수동 명령만 알린다", async (t) => {
   const env = scene(t)
-  await within(() => registerRun(env.repo, 'run_a', null, false, 'term_live'))
-  arm(env, { coordinator: 'term_live', terminals: [liveTerminal('term_now'), liveTerminal('term_live')] })
-  assert.equal(await sessionStart(env.repo), rebound('run_a'))
+  await within(() => registerRun(env.repo, "run_a", null, false, "term_live"))
+  arm(env, { coordinator: "term_live", terminals: [liveTerminal("term_now"), liveTerminal("term_live")] })
+  assert.equal(await sessionStart(env.repo), rebound("run_a"))
   assert.deepEqual(useCalls(env), [])
 })
 
-test('worker 목록이나 터미널 목록을 확인하지 못하면 묶지 않고 수동 명령만 알린다', async (t) => {
+test("worker 목록이나 터미널 목록을 확인하지 못하면 묶지 않고 수동 명령만 알린다", async (t) => {
   const env = scene(t)
-  await within(() => registerRun(env.repo, 'run_a', null))
+  await within(() => registerRun(env.repo, "run_a", null))
   arm(env, { workerError: true })
-  assert.equal(await sessionStart(env.repo), rebound('run_a'))
+  assert.equal(await sessionStart(env.repo), rebound("run_a"))
   arm(env, { terminalError: true })
-  assert.equal(await sessionStart(env.repo), rebound('run_a'))
+  assert.equal(await sessionStart(env.repo), rebound("run_a"))
   assert.deepEqual(useCalls(env), [])
 })
 
-test('이 터미널이 같은 Run 의 worker 행으로 나오면 다시 묶기 안내를 생략한다', async (t) => {
+test("이 터미널이 같은 Run 의 worker 행으로 나오면 다시 묶기 안내를 생략한다", async (t) => {
   const env = scene(t)
-  await within(() => registerRun(env.repo, 'run_a', null))
-  arm(env, { workers: [worker('term_now', 'run_a')] })
-  assert.equal(await sessionStart(env.repo), '')
+  await within(() => registerRun(env.repo, "run_a", null))
+  arm(env, { workers: [worker("term_now", "run_a")] })
+  assert.equal(await sessionStart(env.repo), "")
   assert.deepEqual(useCalls(env), [])
 })
 
-test('현재 터미널에 dispatch 문맥이 있으면 다시 묶기 안내를 생략한다', async (t) => {
+test("현재 터미널에 dispatch 문맥이 있으면 다시 묶기 안내를 생략한다", async (t) => {
   const env = scene(t)
-  await within(() => registerRun(env.repo, 'run_a', null))
-  arm(env, { current: 'run_other', dispatch: 'ctx_other' })
-  assert.equal(await sessionStart(env.repo), '')
+  await within(() => registerRun(env.repo, "run_a", null))
+  arm(env, { current: "run_other", dispatch: "ctx_other" })
+  assert.equal(await sessionStart(env.repo), "")
   assert.deepEqual(useCalls(env), [])
 })
 
-test('현재 터미널이 다른 Run 에 묶였거나 코디네이터가 살아 있으면 수동 명령만 알린다', async (t) => {
+test("현재 터미널이 다른 Run 에 묶였거나 코디네이터가 살아 있으면 수동 명령만 알린다", async (t) => {
   const env = scene(t)
-  await within(() => registerRun(env.repo, 'run_a', null))
-  arm(env, { current: 'run_other' })
-  assert.equal(await sessionStart(env.repo), rebound('run_a'))
-  arm(env, { coordinator: 'term_live', terminals: [liveTerminal('term_now'), liveTerminal('term_live')] })
-  assert.equal(await sessionStart(env.repo), rebound('run_a'))
+  await within(() => registerRun(env.repo, "run_a", null))
+  arm(env, { current: "run_other" })
+  assert.equal(await sessionStart(env.repo), rebound("run_a"))
+  arm(env, { coordinator: "term_live", terminals: [liveTerminal("term_now"), liveTerminal("term_live")] })
+  assert.equal(await sessionStart(env.repo), rebound("run_a"))
   assert.deepEqual(useCalls(env), [])
 })
 
-test('Run 이 사라졌으면 새 Run 을 안내하고 조회나 실행에 실패하면 기존 명령을 안내한다', async (t) => {
+test("Run 이 사라졌으면 새 Run 을 안내하고 조회나 실행에 실패하면 기존 명령을 안내한다", async (t) => {
   const env = scene(t)
-  await within(() => registerRun(env.repo, 'run_a', null))
-  arm(env, { lookupError: 'run_not_found' })
+  await within(() => registerRun(env.repo, "run_a", null))
+  arm(env, { lookupError: "run_not_found" })
   const missing = /RUN-UNBOUND run_a 다시 묶기: orca orchestration run-create --objective .* 메인.* && .* loop start --repo /
   assert.match(await sessionStart(env.repo), missing)
-  assert.match((await within(() => mainDoctorLines(env.repo))).join('\n'), missing)
-  arm(env, { lookupError: 'runtime_unavailable' })
-  assert.equal(await sessionStart(env.repo), `${rebound('run_a')}\nRUN-LOOKUP-UNKNOWN Orca 에서 Run 이 있는지 확인하지 못했다.`)
+  assert.match((await within(() => mainDoctorLines(env.repo))).join("\n"), missing)
+  arm(env, { lookupError: "runtime_unavailable" })
+  assert.equal(await sessionStart(env.repo), `${rebound("run_a")}\nRUN-LOOKUP-UNKNOWN Orca 에서 Run 이 있는지 확인하지 못했다.`)
   assert.deepEqual(useCalls(env), [])
   arm(env, { useError: true })
-  assert.equal(await sessionStart(env.repo), rebound('run_a'))
+  assert.equal(await sessionStart(env.repo), rebound("run_a"))
   assert.equal(useCalls(env).length, 1)
 })
 
@@ -303,25 +303,25 @@ switch (argv[1]) {
 process.stdout.write(JSON.stringify({ ok: true, result }))
 `
 
-test('먼저 묶은 세션이 코디네이터로 보이면 뒤에 시작한 세션은 묶지 않고 수동 명령만 알린다', async (t) => {
+test("먼저 묶은 세션이 코디네이터로 보이면 뒤에 시작한 세션은 묶지 않고 수동 명령만 알린다", async (t) => {
   const { repo } = scene(t)
-  await within(() => registerRun(repo, 'run_a', null))
-  const orca = linkBin(repo, 'stateful-orca', STATEFUL_ORCA)
+  await within(() => registerRun(repo, "run_a", null))
+  const orca = linkBin(repo, "stateful-orca", STATEFUL_ORCA)
   const start = (terminal: string) => sessionStart(repo, { ORCA: orca, ORCA_TERMINAL_HANDLE: terminal, FAKE_REBIND_REPO: repo })
-  assert.match(await start('term_first'), /^RUN-REBOUND run_a /)
-  assert.equal(await start('term_second'), rebound('run_a'))
-  assert.equal(readFileSync(join(repo, 'run-use'), 'utf8'), 'term_first\n')
+  assert.match(await start("term_first"), /^RUN-REBOUND run_a /)
+  assert.equal(await start("term_second"), rebound("run_a"))
+  assert.equal(readFileSync(join(repo, "run-use"), "utf8"), "term_first\n")
 })
 
-test('다른 세션이 재연결 잠금을 쥐고 있으면 기다리지 않고 묶지 않은 채 수동 명령만 알린다', async (t) => {
+test("다른 세션이 재연결 잠금을 쥐고 있으면 기다리지 않고 묶지 않은 채 수동 명령만 알린다", async (t) => {
   const env = scene(t)
-  await within(() => registerRun(env.repo, 'run_a', null, false, 'term_old'))
-  arm(env, { coordinator: 'term_old', terminals: [liveTerminal('term_now'), { ...liveTerminal('term_old'), status: 'exited' }] })
+  await within(() => registerRun(env.repo, "run_a", null, false, "term_old"))
+  arm(env, { coordinator: "term_old", terminals: [liveTerminal("term_now"), { ...liveTerminal("term_old"), status: "exited" }] })
   // 살아 있는 프로세스(이 테스트)가 쥔 잠금. 잠금 파일의 꼴은 lib/owner-lock.ts 머리 주석이 정한다
-  const lock = join(pathOf('state', env.repo), 'run-rebind.lock')
+  const lock = join(pathOf("state", env.repo), "run-rebind.lock")
   mkdirSync(lock, { recursive: true })
-  writeFileSync(join(lock, 'owner'), `${process.pid} other-session`)
-  assert.equal(await sessionStart(env.repo), rebound('run_a'))
+  writeFileSync(join(lock, "owner"), `${process.pid} other-session`)
+  assert.equal(await sessionStart(env.repo), rebound("run_a"))
   assert.deepEqual(useCalls(env), [])
   assert.ok(existsSync(lock))
 })

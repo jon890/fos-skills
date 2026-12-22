@@ -14,40 +14,40 @@
 //
 // 종료 코드: 0 성공, 1 만들거나 지우지 못함, 2 사용법 오류
 
-import { existsSync } from 'node:fs'
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { real, realPath } from '../lib/fs.ts'
-import { git, mainCheckout, repoArgProblem } from '../lib/git.ts'
-import { dropVerifyRecord, readVerifyRecord, sessionId, verifyName, verifyPath, writeVerifyRecord } from '../lib/cleanup/verify-records.ts'
+import { existsSync } from "node:fs"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { real, realPath } from "../lib/fs.ts"
+import { git, mainCheckout, repoArgProblem } from "../lib/git.ts"
+import { dropVerifyRecord, readVerifyRecord, sessionId, verifyName, verifyPath, writeVerifyRecord } from "../lib/cleanup/verify-records.ts"
 
 const USAGE = `사용: orch worktree verify-add --name <이름> --sha <커밋> [--repo DIR]
       orch worktree verify-remove --name <이름> [--repo DIR]`
 
 const OPTIONS = {
-  name: { type: 'string' },
-  sha: { type: 'string' },
-  repo: { type: 'string' },
-  help: { type: 'boolean' },
+  name: { type: "string" },
+  sha: { type: "string" },
+  repo: { type: "string" },
+  help: { type: "boolean" },
 } as const
 
 class Usage extends Error {}
 
 function add(repo: string, name: string, sha: string | undefined): number {
-  if (!sha) throw new Usage('--sha 가 필요하다')
+  if (!sha) throw new Usage("--sha 가 필요하다")
   const path = verifyPath(repo, name)
   if (readVerifyRecord(repo, name) || existsSync(path)) {
     console.log(`VERIFY-WORKTREE-EXISTS ${path}`)
     process.stderr.write(`verify-worktree: 같은 이름이 이미 있다. 쓰지 않는 것이면 orch worktree verify-remove --name ${name} 로 지운다\n`)
     return 1
   }
-  const commit = git(repo, ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`])
+  const commit = git(repo, ["rev-parse", "--verify", "--quiet", `${sha}^{commit}`])
   if (commit.code !== 0) {
     process.stderr.write(`verify-worktree: 커밋을 찾지 못했다: ${sha}. 먼저 git fetch 한다\n`)
     return 1
   }
   const full = commit.stdout.trim()
-  const made = git(repo, ['worktree', 'add', '--detach', path, full])
+  const made = git(repo, ["worktree", "add", "--detach", path, full])
   if (made.code !== 0) {
     process.stderr.write(`verify-worktree: 워크트리를 만들지 못했다: ${made.stderr.trim()}\n`)
     return 1
@@ -56,7 +56,7 @@ function add(repo: string, name: string, sha: string | undefined): number {
     writeVerifyRecord(repo, { name, path, sha: full, at: new Date().toISOString(), session: sessionId() })
   } catch (e) {
     // 기록 없는 워크트리는 정리가 지우지 않아 남는다. 만든 것을 되돌린다
-    git(repo, ['worktree', 'remove', '--force', path])
+    git(repo, ["worktree", "remove", "--force", path])
     process.stderr.write(`verify-worktree: 기록을 쓰지 못해 워크트리를 되돌렸다: ${(e as Error).message}\n`)
     return 1
   }
@@ -72,7 +72,7 @@ function remove(repo: string, name: string): number {
   // 기록이 있으면 기록의 경로를 지운다. 접두사 규칙을 바꾸기 전에 verify-verify-<이름> 으로 만든 워크트리도 찾게 한다
   const path = record?.path ?? verifyPath(repo, name)
   if (!existsSync(path)) {
-    git(repo, ['worktree', 'prune'])
+    git(repo, ["worktree", "prune"])
     dropVerifyRecord(repo, name)
     console.log(`VERIFY-WORKTREE-ABSENT ${path}`)
     return 0
@@ -82,13 +82,13 @@ function remove(repo: string, name: string): number {
     process.stderr.write(`verify-worktree: verify-add 의 기록이 없는 워크트리라 지우지 않는다. worker 나 다른 하위 에이전트가 쓰는 것일 수 있다\n`)
     return 1
   }
-  const head = git(path, ['rev-parse', 'HEAD'])
+  const head = git(path, ["rev-parse", "HEAD"])
   if (head.code !== 0 || head.stdout.trim() !== record.sha) {
     console.log(`VERIFY-WORKTREE-MOVED ${path} ${head.stdout.trim()}`)
     process.stderr.write(`verify-worktree: HEAD 가 만든 커밋 ${record.sha} 에서 움직였다. 남길 커밋이 없으면 git worktree remove --force ${path} 로 직접 지운다\n`)
     return 1
   }
-  const done = git(repo, ['worktree', 'remove', '--force', path])
+  const done = git(repo, ["worktree", "remove", "--force", path])
   if (done.code !== 0) {
     process.stderr.write(`verify-worktree: 워크트리를 지우지 못했다: ${done.stderr.trim()}\n`)
     return 1
@@ -111,7 +111,7 @@ export function main(argv: string[]): number {
     console.log(USAGE)
     return 0
   }
-  const repoArg = values.repo ?? '.'
+  const repoArg = values.repo ?? "."
   const problem = repoArgProblem(repoArg)
   if (problem) {
     process.stderr.write(`verify-worktree: ${problem}\n`)
@@ -120,13 +120,13 @@ export function main(argv: string[]): number {
   const repo = mainCheckout(real(repoArg))
   const [verb, ...rest] = positionals
   try {
-    if (rest.length) throw new Usage(`모르는 인자: ${rest.join(' ')}`)
-    const name = values.name ?? ''
+    if (rest.length) throw new Usage(`모르는 인자: ${rest.join(" ")}`)
+    const name = values.name ?? ""
     const bad = verifyName(name)
     if (bad) throw new Usage(bad)
-    if (verb === 'add') return add(repo, name, values.sha)
-    if (verb === 'remove') return remove(repo, name)
-    throw new Usage(`모르는 동작: ${verb ?? '(없음)'}`)
+    if (verb === "add") return add(repo, name, values.sha)
+    if (verb === "remove") return remove(repo, name)
+    throw new Usage(`모르는 동작: ${verb ?? "(없음)"}`)
   } catch (e) {
     if (!(e instanceof Usage)) throw e
     process.stderr.write(`verify-worktree: ${e.message}\n${USAGE}\n`)

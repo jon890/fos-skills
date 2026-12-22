@@ -9,8 +9,8 @@ export async function readBoardTerminals(workers: readonly { host?: string; term
   }
   const results = await Promise.allSettled(
     [...hosts].map(async ([host, handles]) => {
-      const data = JSON.parse(await run(['orca', 'terminal', 'list', '--environment', host, '--limit', '10000', '--json']))
-      if (data?.ok !== true || !Array.isArray(data.result?.terminals)) throw new Error('터미널 목록을 읽지 못했어요')
+      const data = JSON.parse(await run(["orca", "terminal", "list", "--environment", host, "--limit", "10000", "--json"]))
+      if (data?.ok !== true || !Array.isArray(data.result?.terminals)) throw new Error("터미널 목록을 읽지 못했어요")
       const terminals: BoardTerminal[] = []
       for (const row of data.result.terminals) {
         if (row?.executionHostId !== host || row.connected !== true || row.orphaned !== false || !handles.has(row.handle)) continue
@@ -20,5 +20,5 @@ export async function readBoardTerminals(workers: readonly { host?: string; term
       return terminals
     }),
   )
-  return results.flatMap((result) => (result.status === 'fulfilled' ? result.value : []))
+  return results.flatMap((result) => (result.status === "fulfilled" ? result.value : []))
 }

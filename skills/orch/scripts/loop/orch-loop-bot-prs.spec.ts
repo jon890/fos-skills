@@ -3,23 +3,23 @@
 // 가짜 머지 큐는 lib/proc.ts 의 withDetached 로 넣는다. 받은 인자를 적고 FAKE_QUEUE_SAY 를 끝 줄로 로그에 쓴 뒤 바로 끝난 것으로 본다.
 // 저장소는 .git 폴더 하나다(tests/helpers/repo-git.ts). 루프가 묻는 기본 브랜치, 워크트리 목록, 추적 여부만 이 파일의 gitParts 가 더 답한다.
 
-import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
-import { afterEach, beforeEach, describe, test } from 'node:test'
-import { withDetached } from '../lib/proc.ts'
-import type { RunOptions, RunResult, Runner } from '../lib/proc.ts'
-import { prsState, withMemorySpec, writeMemorySpec } from '../../tests/fixtures/github-spec.ts'
-import { queuedNotices } from '../../tests/fixtures/queued-notices.ts'
-import { chain, fakeOrca, inProcessTick, loopCall } from '../../tests/helpers/loop-inproc.ts'
-import type { FakeOrca } from '../../tests/helpers/loop-inproc.ts'
-import { repoGit } from '../../tests/helpers/repo-git.ts'
+import assert from "node:assert/strict"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { basename, dirname, join } from "node:path"
+import { afterEach, beforeEach, describe, test } from "node:test"
+import { withDetached } from "../lib/proc.ts"
+import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
+import { prsState, withMemorySpec, writeMemorySpec } from "../../tests/fixtures/github-spec.ts"
+import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
+import { chain, fakeOrca, inProcessTick, loopCall } from "../../tests/helpers/loop-inproc.ts"
+import type { FakeOrca } from "../../tests/helpers/loop-inproc.ts"
+import { repoGit } from "../../tests/helpers/repo-git.ts"
 
-const RUN = 'run_t'
-const HEAD_A = 'a'.repeat(40)
-const HEAD_B = 'b'.repeat(40)
-const BOT = 'app/release-bot'
+const RUN = "run_t"
+const HEAD_A = "a".repeat(40)
+const HEAD_B = "b".repeat(40)
+const BOT = "app/release-bot"
 
 type Json = Record<string, unknown>
 
@@ -29,30 +29,30 @@ let env: Record<string, string | undefined>
 let orca: FakeOrca
 let queues: { pid: number; args: string[] }[]
 
-const ok = (stdout = ''): RunResult => ({ code: 0, stdout, stderr: '', timedOut: false })
+const ok = (stdout = ""): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false })
 
 beforeEach(() => {
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'orch-loop-bot-prs-')))
-  repo = join(tmp, 'repo')
-  mkdirSync(join(repo, '.git'), { recursive: true })
-  writeFileSync(join(tmp, 'noop.ts'), '')
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), "orch-loop-bot-prs-")))
+  repo = join(tmp, "repo")
+  mkdirSync(join(repo, ".git"), { recursive: true })
+  writeFileSync(join(tmp, "noop.ts"), "")
   orca = fakeOrca()
   queues = []
   env = {
-    HOME: join(tmp, 'home'),
-    ORCA: 'orca',
-    PS: 'ps',
-    GITHUB_MEMORY: join(tmp, 'github-memory.json'),
-    GITHUB_MEMORY_CALLS: join(tmp, 'github-calls.jsonl'),
-    MERGE_WITH_FINISH: join(tmp, 'fake-merge-with-finish.ts'),
-    CLEANUP_SWEEP: join(tmp, 'noop.ts'),
-    BOARD_SYNC: join(tmp, 'noop.ts'),
-    ORCH_MACHINE_DIR: join(tmp, 'machine'),
-    ORCH_PRIVATE_WORDS: join(tmp, 'no-private-words.txt'),
-    CODEX_BIN: join(tmp, 'no-codex'),
-    ORCH_PLUGIN_UPDATE_HOME: join(tmp, 'claude'),
-    ORCA_CLAUDE_PROFILES: join(tmp, 'profiles'),
-    ORCH_PLUGIN_UPDATE_STATE_DIR: join(tmp, 'plugin-update-state'),
+    HOME: join(tmp, "home"),
+    ORCA: "orca",
+    PS: "ps",
+    GITHUB_MEMORY: join(tmp, "github-memory.json"),
+    GITHUB_MEMORY_CALLS: join(tmp, "github-calls.jsonl"),
+    MERGE_WITH_FINISH: join(tmp, "fake-merge-with-finish.ts"),
+    CLEANUP_SWEEP: join(tmp, "noop.ts"),
+    BOARD_SYNC: join(tmp, "noop.ts"),
+    ORCH_MACHINE_DIR: join(tmp, "machine"),
+    ORCH_PRIVATE_WORDS: join(tmp, "no-private-words.txt"),
+    CODEX_BIN: join(tmp, "no-codex"),
+    ORCH_PLUGIN_UPDATE_HOME: join(tmp, "claude"),
+    ORCA_CLAUDE_PROFILES: join(tmp, "profiles"),
+    ORCH_PLUGIN_UPDATE_STATE_DIR: join(tmp, "plugin-update-state"),
     ORCH_DIR: undefined,
     ORCH_LOOP_ALIVE_SEC: undefined,
     ORCA_TERMINAL_HANDLE: undefined,
@@ -70,13 +70,13 @@ function write(file: string, text: string): void {
 }
 
 function orchFile(...parts: string[]): string {
-  return join(repo, '.orch', ...parts)
+  return join(repo, ".orch", ...parts)
 }
 
-const BOT_RULES = [{ author: 'release-bot', head: 'release-please--*', after_min: 60 }]
+const BOT_RULES = [{ author: "release-bot", head: "release-please--*", after_min: 60 }]
 
-function config(queue: Json = { bot_prs: BOT_RULES, auto_review: { review_checks: ['test'] } }): void {
-  write(orchFile('config.json'), JSON.stringify({ finish: { run: RUN, specs_dir: 'specs' }, queue }))
+function config(queue: Json = { bot_prs: BOT_RULES, auto_review: { review_checks: ["test"] } }): void {
+  write(orchFile("config.json"), JSON.stringify({ finish: { run: RUN, specs_dir: "specs" }, queue }))
 }
 
 function minutesAgo(n: number): string {
@@ -89,10 +89,10 @@ function pr(number: number, extra: Json = {}): Json {
     author: { login: BOT },
     url: `https://github.com/o/r/pull/${number}`,
     title: `chore: release ${number}`,
-    headRefName: 'release-please--main',
+    headRefName: "release-please--main",
     headRefOid: HEAD_A,
     isDraft: false,
-    baseRefName: 'main',
+    baseRefName: "main",
     statusCheckRollup: [],
     createdAt: minutesAgo(120),
     ...extra,
@@ -102,7 +102,7 @@ function pr(number: number, extra: Json = {}): Json {
 function github(rows: Json[]): void {
   // pr view 는 빈 리뷰와 댓글, 파일을 낸다. 필수 체크 규칙은 비었다
   const views = rows.map((row) => ({ ...row, reviews: [], comments: [], files: [] }))
-  writeMemorySpec(env.GITHUB_MEMORY!, { state: { user: 'me', prs: prsState(views), requiredChecks: { main: [] } }, lists: [{ query: {}, rows }] })
+  writeMemorySpec(env.GITHUB_MEMORY!, { state: { user: "me", prs: prsState(views), requiredChecks: { main: [] } }, lists: [{ query: {}, rows }] })
 }
 
 // 루프가 묻는 그 밖의 명령. ps 는 ps-lines.txt 의 줄을 낸다(가짜 머지 큐는 띄우자마자 끝나 목록에 없다).
@@ -110,13 +110,13 @@ function github(rows: Json[]): void {
 function others(refuse: Runner): Runner {
   return (argv: string[], opts: RunOptions = {}) => {
     const name = basename(argv[0])
-    if (name === 'ps') return ok(existsSync(join(tmp, 'ps-lines.txt')) ? readFileSync(join(tmp, 'ps-lines.txt'), 'utf8') : '')
-    if (argv[0] === process.execPath && argv.some((arg) => arg === env.CLEANUP_SWEEP || arg.endsWith('config-reference.ts'))) return ok()
-    if (name !== 'git') return refuse(argv, opts)
-    const args = argv.includes('-C') ? argv.slice(argv.indexOf('-C') + 2) : argv.slice(1)
-    if (args[0] === 'symbolic-ref') return ok('origin/main\n')
-    if (args[0] === 'worktree' && args[1] === 'list') return ok(`worktree ${repo}\nHEAD ${'c'.repeat(40)}\nbranch refs/heads/main\n\n`)
-    if (args[0] === 'ls-files') return { code: 1, stdout: '', stderr: '', timedOut: false }
+    if (name === "ps") return ok(existsSync(join(tmp, "ps-lines.txt")) ? readFileSync(join(tmp, "ps-lines.txt"), "utf8") : "")
+    if (argv[0] === process.execPath && argv.some((arg) => arg === env.CLEANUP_SWEEP || arg.endsWith("config-reference.ts"))) return ok()
+    if (name !== "git") return refuse(argv, opts)
+    const args = argv.includes("-C") ? argv.slice(argv.indexOf("-C") + 2) : argv.slice(1)
+    if (args[0] === "symbolic-ref") return ok("origin/main\n")
+    if (args[0] === "worktree" && args[1] === "list") return ok(`worktree ${repo}\nHEAD ${"c".repeat(40)}\nbranch refs/heads/main\n\n`)
+    if (args[0] === "ls-files") return { code: 1, stdout: "", stderr: "", timedOut: false }
     return repoGit(refuse)(argv, opts)
   }
 }
@@ -125,23 +125,23 @@ function others(refuse: Runner): Runner {
 async function fakeQueue(argv: string[], _cwd: string, fd: number) {
   const pid = 900_000 + queues.length
   queues.push({ pid, args: argv.slice(argv.indexOf(env.MERGE_WITH_FINISH!) + 1) })
-  writeSync(fd, `${process.env.FAKE_QUEUE_SAY || 'QUEUE-DONE'}\n정리: 끝\n`)
+  writeSync(fd, `${process.env.FAKE_QUEUE_SAY || "QUEUE-DONE"}\n정리: 끝\n`)
   return { ok: true as const, pid }
 }
 
 async function once(extra: Record<string, string> = {}): Promise<string> {
   const given = { ...env, ...extra }
   const r = await withMemorySpec(given, () =>
-    withDetached(fakeQueue, () => loopCall(['--repo', repo, '--foreground', '--once'], { env: given, cwd: tmp, runner: chain(orca.runner, others), tick: inProcessTick })),
+    withDetached(fakeQueue, () => loopCall(["--repo", repo, "--foreground", "--once"], { env: given, cwd: tmp, runner: chain(orca.runner, others), tick: inProcessTick })),
   )
   assert.equal(r.code, 0, r.stdout + r.stderr)
-  assert.deepEqual(r.spawned, [], '모르는 명령을 띄우려 했다')
+  assert.deepEqual(r.spawned, [], "모르는 명령을 띄우려 했다")
   return r.stdout + r.stderr
 }
 
 function events(kind: string): Json[] {
   const rows = orca.calls.flatMap((args) =>
-    args[1] === 'send' && args.includes('--payload') ? [{ ...(JSON.parse(args[args.indexOf('--payload') + 1]) as Json), text: args[args.indexOf('--body') + 1] }] : [],
+    args[1] === "send" && args.includes("--payload") ? [{ ...(JSON.parse(args[args.indexOf("--payload") + 1]) as Json), text: args[args.indexOf("--body") + 1] }] : [],
   )
   return [...rows, ...queuedNotices(orchFile())].filter((row) => row.kind === kind)
 }
@@ -156,68 +156,68 @@ function finished(n = 1): string[] {
   return queues[n - 1].args
 }
 
-describe('봇 PR 을 머지 큐에 넣기', () => {
-  test('after_min 을 넘긴 봇 PR 만 머지 큐에 넣고 코디네이터에게 한 번 알린다. 덜 오래된 PR, draft, 다른 작성자, 다른 브랜치는 넣지 않는다', async () => {
-    github([pr(7), pr(8, { createdAt: minutesAgo(10) }), pr(9, { isDraft: true }), pr(10, { author: { login: 'someone' } }), pr(11, { headRefName: 'feat-x' })])
+describe("봇 PR 을 머지 큐에 넣기", () => {
+  test("after_min 을 넘긴 봇 PR 만 머지 큐에 넣고 코디네이터에게 한 번 알린다. 덜 오래된 PR, draft, 다른 작성자, 다른 브랜치는 넣지 않는다", async () => {
+    github([pr(7), pr(8, { createdAt: minutesAgo(10) }), pr(9, { isDraft: true }), pr(10, { author: { login: "someone" } }), pr(11, { headRefName: "feat-x" })])
     const output = await once()
     const args = finished()
-    assert.deepEqual(args, ['--repo', repo, '--run', RUN, '--continue-on-hold', '7~'], output)
-    const queued = events('BOT-PR-QUEUED')
+    assert.deepEqual(args, ["--repo", repo, "--run", RUN, "--continue-on-hold", "7~"], output)
+    const queued = events("BOT-PR-QUEUED")
     assert.equal(queued.length, 1)
     assert.match(String(queued[0].text), /^#7\(app\/release-bot, 열린 지 1[12]\d분\) 를 머지 큐에 넣었다\. log=.*bot-prs\/\d{8}T\d{6}Z\.log$/)
 
     // 큐가 머지하고 끝났으면 같은 HEAD 를 다시 넣지 않고 보류 알림도 없다
     await once()
     assert.equal(queueCalls().length, 1)
-    assert.equal(events('BOT-PR-QUEUED').length, 1)
-    assert.deepEqual(events('BOT-PR-HELD'), [])
+    assert.equal(events("BOT-PR-QUEUED").length, 1)
+    assert.deepEqual(events("BOT-PR-HELD"), [])
   })
 
-  test('머지 전 검사가 막으면 이유와 함께 한 번만 알리고 같은 HEAD 는 다시 넣지 않는다. 봇이 새 HEAD 를 push 하면 다시 넣는다', async () => {
+  test("머지 전 검사가 막으면 이유와 함께 한 번만 알리고 같은 HEAD 는 다시 넣지 않는다. 봇이 새 HEAD 를 push 하면 다시 넣는다", async () => {
     github([pr(7)])
-    await once({ FAKE_QUEUE_SAY: 'STOP 7 리뷰 봇 영수증이 없다\nQUEUE-HELD 7' })
+    await once({ FAKE_QUEUE_SAY: "STOP 7 리뷰 봇 영수증이 없다\nQUEUE-HELD 7" })
     finished()
 
     await once()
-    const held = events('BOT-PR-HELD')
+    const held = events("BOT-PR-HELD")
     assert.equal(held.length, 1)
     assert.equal(held[0].pr, 7)
     assert.match(String(held[0].text), /^STOP 7 리뷰 봇 영수증이 없다 log=/)
 
     await once()
-    assert.equal(queueCalls().length, 1, '같은 HEAD 를 다시 넣었다')
-    assert.equal(events('BOT-PR-HELD').length, 1, '같은 보류를 다시 알렸다')
+    assert.equal(queueCalls().length, 1, "같은 HEAD 를 다시 넣었다")
+    assert.equal(events("BOT-PR-HELD").length, 1, "같은 보류를 다시 알렸다")
 
     github([pr(7, { headRefOid: HEAD_B })])
     await once()
-    assert.deepEqual(finished(2), ['--repo', repo, '--run', RUN, '--continue-on-hold', '7~'])
+    assert.deepEqual(finished(2), ["--repo", repo, "--run", RUN, "--continue-on-hold", "7~"])
   })
 
-  test('이 저장소의 다른 머지 큐가 돌면 이번 틱에는 넣지 않고 기다린다', async () => {
-    writeFileSync(join(tmp, 'ps-lines.txt'), `99999 node merge_queue.ts --repo ${repo} 9\n`)
+  test("이 저장소의 다른 머지 큐가 돌면 이번 틱에는 넣지 않고 기다린다", async () => {
+    writeFileSync(join(tmp, "ps-lines.txt"), `99999 node merge_queue.ts --repo ${repo} 9\n`)
     github([pr(7)])
     assert.match(await once(), /BOT-PR-WAIT #7 도는 머지 큐가 끝나기를 기다린다/)
     assert.deepEqual(queueCalls(), [])
-    assert.deepEqual(events('BOT-PR-QUEUED'), [])
+    assert.deepEqual(events("BOT-PR-QUEUED"), [])
   })
 
-  test('queue.auto_review 가 없으면 리뷰 없이 머지되지 않게 봇 PR 을 넣지 않고 설정 오류를 알린다', async () => {
+  test("queue.auto_review 가 없으면 리뷰 없이 머지되지 않게 봇 PR 을 넣지 않고 설정 오류를 알린다", async () => {
     config({ bot_prs: BOT_RULES })
     github([pr(7)])
     assert.match(await once(), /BOT-PR-WAIT #7 queue\.auto_review 가 없어 넣지 않는다/)
     assert.deepEqual(queueCalls(), [])
-    const errors = events('WATCH-ERROR').map((row) => String(row.text))
+    const errors = events("WATCH-ERROR").map((row) => String(row.text))
     assert.ok(
-      errors.some((text) => text.includes('queue.bot_prs 를 쓰려면 queue.auto_review 가 있어야 한다')),
+      errors.some((text) => text.includes("queue.bot_prs 를 쓰려면 queue.auto_review 가 있어야 한다")),
       JSON.stringify(errors),
     )
   })
 
-  test('queue.bot_prs 가 없으면 오래 열린 봇 PR 도 넣지 않는다', async () => {
+  test("queue.bot_prs 가 없으면 오래 열린 봇 PR 도 넣지 않는다", async () => {
     config({})
     github([pr(7)])
     await once()
     assert.deepEqual(queueCalls(), [])
-    assert.equal(existsSync(orchFile('state', 'bot-prs.json')), false)
+    assert.equal(existsSync(orchFile("state", "bot-prs.json")), false)
   })
 })

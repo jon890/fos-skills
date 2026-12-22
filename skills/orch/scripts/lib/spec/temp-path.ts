@@ -8,23 +8,23 @@
 
 export const TEMP_PATH = /(?:^|[\s`'"(=])((?:\/private)?\/tmp\/[^\s`'"()]*|(?:\/private)?\/var\/folders\/[^\s`'"()]*|\$\{?TMPDIR\}?\/[^\s`'"()]*|[^\s`'"()]*\/scratchpad\/[^\s`'"()]*)/g
 
-const SESSION_PREFIXES = ['/var/folders/', '/tmp/claude-']
+const SESSION_PREFIXES = ["/var/folders/", "/tmp/claude-"]
 
 function clean(path: string): string {
-  return path.replace(/[.,;:]+$/, '')
+  return path.replace(/[.,;:]+$/, "")
 }
 
 function unprivate(path: string): string {
-  return path.replace(/^\/private(?=\/)/, '')
+  return path.replace(/^\/private(?=\/)/, "")
 }
 
 export function sessionTempPaths(text: string, tmpdir: string | undefined = process.env.TMPDIR): string[] {
-  const root = tmpdir ? unprivate(tmpdir.replace(/\/+$/, '')) : ''
+  const root = tmpdir ? unprivate(tmpdir.replace(/\/+$/, "")) : ""
   const found: string[] = []
   for (const m of text.matchAll(TEMP_PATH)) {
     const path = clean(m[1])
     const plain = unprivate(path)
-    const session = path.startsWith('$') || SESSION_PREFIXES.some((prefix) => plain.startsWith(prefix)) || (root.length > 1 && plain.startsWith(`${root}/`))
+    const session = path.startsWith("$") || SESSION_PREFIXES.some((prefix) => plain.startsWith(prefix)) || (root.length > 1 && plain.startsWith(`${root}/`))
     if (session && !found.includes(path)) found.push(path)
   }
   return found

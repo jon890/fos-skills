@@ -41,7 +41,7 @@
 //   - queueOrder       준비를 처음 본 순서에서 같은 모듈 마이그레이션 PR 의 자리만 번호 순으로 바꾸고, 모듈을 함께 가진 PR 을 묶음(--chain)으로 만든다
 //   - sweepArgs        queue.sweep_args 의 --run 을 큐의 Run 으로 맞춘다. merge-with-finish 는 설정의 --run 과 --run 옵션이 다르면 사용법 오류다
 
-import { isObject } from './json.ts'
+import { isObject } from "./json.ts"
 import {
   DEFAULT_AUTO_MERGE,
   DEFAULT_BLOCKED_AFTER_SEC,
@@ -49,10 +49,10 @@ import {
   DEFAULT_REVIEW_MAX_ROUNDS,
   DEFAULT_REVIEW_ON_CAP,
   DEFAULT_REVIEW_REQUEST_AFTER_SEC,
-} from './config-keys.ts'
-import type { ReviewCapHandling } from './config-keys.ts'
-import { configError, readKeys } from './config-zone.ts'
-import type { Config } from './config.ts'
+} from "./config-keys.ts"
+import type { ReviewCapHandling } from "./config-keys.ts"
+import { configError, readKeys } from "./config-zone.ts"
+import type { Config } from "./config.ts"
 
 export type TrustedReviewBot = { login: string; receiptMarker: string; reviewedCommit: RegExp; requestComment?: string }
 // trustedBots 와 checks 가운데 하나 이상이 있다. 둘 다 없으면 autoMergeConfig 의 review 는 null 이다.
@@ -84,88 +84,88 @@ export type AutoMergeConfig = {
 // 키 정의 표(config-keys.ts 의 MIGRATIONS, QUEUE)의 기본값을 다시 내보낸다
 export { DEFAULT_BLOCKED_AFTER_SEC, DEFAULT_AUTO_MERGE, DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC, DEFAULT_REVIEW_MAX_ROUNDS, DEFAULT_REVIEW_ON_CAP, DEFAULT_REVIEW_REQUEST_AFTER_SEC }
 export type { ReviewCapHandling }
-export const REVIEW_CONFIG_KEYS: readonly string[] = ['trusted_bots', 'request_after_sec', 'gate_request_after_sec', 'review_checks', 'review_workflows', 'max_rounds', 'on_cap']
-export const REVIEW_CAP_HANDLINGS: readonly ReviewCapHandling[] = ['human', 'coordinator']
+export const REVIEW_CONFIG_KEYS: readonly string[] = ["trusted_bots", "request_after_sec", "gate_request_after_sec", "review_checks", "review_workflows", "max_rounds", "on_cap"]
+export const REVIEW_CAP_HANDLINGS: readonly ReviewCapHandling[] = ["human", "coordinator"]
 // 리뷰 댓글 문구로 판정하던 옛 키. 있어도 읽지 않고 orch-doctor 가 알린다(머리 주석의 「judgeReview」)
-export const LEGACY_REVIEW_KEYS: readonly string[] = ['pass', 'block', 'require', 'feature_head', 'fixed_after_block', 'fallback']
+export const LEGACY_REVIEW_KEYS: readonly string[] = ["pass", "block", "require", "feature_head", "fixed_after_block", "fallback"]
 
 function trustedReviewBots(value: unknown): TrustedReviewBot[] {
-  const key = 'queue.auto_review.trusted_bots'
-  if (!Array.isArray(value) || value.length === 0) throw configError(key, '비지 않은 목록이어야 한다', value)
+  const key = "queue.auto_review.trusted_bots"
+  if (!Array.isArray(value) || value.length === 0) throw configError(key, "비지 않은 목록이어야 한다", value)
   const logins = new Set<string>()
   return value.map((entry: unknown, i: number) => {
     const at = `${key}[${i}]`
-    if (!isObject(entry) || Object.keys(entry).some((field) => !['login', 'receipt_marker', 'reviewed_commit', 'request_comment'].includes(field))) {
-      throw configError(at, 'login, receipt_marker, reviewed_commit, request_comment 만 쓰는 객체여야 한다', entry)
+    if (!isObject(entry) || Object.keys(entry).some((field) => !["login", "receipt_marker", "reviewed_commit", "request_comment"].includes(field))) {
+      throw configError(at, "login, receipt_marker, reviewed_commit, request_comment 만 쓰는 객체여야 한다", entry)
     }
     const { login, receipt_marker: marker, reviewed_commit: commit } = entry
-    if (typeof login !== 'string' || !/^[a-z0-9-]+(?:\[bot\])?$/i.test(login)) {
-      throw configError(`${at}.login`, 'GitHub 봇 계정 이름이어야 한다', login)
+    if (typeof login !== "string" || !/^[a-z0-9-]+(?:\[bot\])?$/i.test(login)) {
+      throw configError(`${at}.login`, "GitHub 봇 계정 이름이어야 한다", login)
     }
-    const normalized = login.toLowerCase().replace(/\[bot\]$/, '')
-    if (logins.has(normalized)) throw configError(`${at}.login`, '앞 항목과 같은 봇 계정이 아니어야 한다', login)
+    const normalized = login.toLowerCase().replace(/\[bot\]$/, "")
+    if (logins.has(normalized)) throw configError(`${at}.login`, "앞 항목과 같은 봇 계정이 아니어야 한다", login)
     logins.add(normalized)
-    if (typeof marker !== 'string' || !marker.trim() || /[\r\n]/.test(marker)) {
-      throw configError(`${at}.receipt_marker`, '비지 않은 한 줄이어야 한다', marker)
+    if (typeof marker !== "string" || !marker.trim() || /[\r\n]/.test(marker)) {
+      throw configError(`${at}.receipt_marker`, "비지 않은 한 줄이어야 한다", marker)
     }
-    if (typeof commit !== 'string' || !commit.trim()) {
-      throw configError(`${at}.reviewed_commit`, '첫 번째 캡처 그룹으로 커밋을 읽는 정규식이어야 한다', commit)
+    if (typeof commit !== "string" || !commit.trim()) {
+      throw configError(`${at}.reviewed_commit`, "첫 번째 캡처 그룹으로 커밋을 읽는 정규식이어야 한다", commit)
     }
     let reviewedCommit: RegExp
     try {
-      reviewedCommit = new RegExp(commit, 'gm')
+      reviewedCommit = new RegExp(commit, "gm")
     } catch {
-      throw configError(`${at}.reviewed_commit`, '정규식으로 읽혀야 한다', commit)
+      throw configError(`${at}.reviewed_commit`, "정규식으로 읽혀야 한다", commit)
     }
     // 빈 패턴과 번갈아 검사하면 정규식이 캡처 그룹을 제공하는지 확인할 수 있다.
-    if (new RegExp(`(?:${commit})|`).exec('')?.length === 1) {
-      throw configError(`${at}.reviewed_commit`, '커밋을 읽을 캡처 그룹이 있어야 한다', commit)
+    if (new RegExp(`(?:${commit})|`).exec("")?.length === 1) {
+      throw configError(`${at}.reviewed_commit`, "커밋을 읽을 캡처 그룹이 있어야 한다", commit)
     }
     const requestComment = entry.request_comment
-    if (requestComment !== undefined && (typeof requestComment !== 'string' || !requestComment.trim() || /[\r\n]/.test(requestComment))) {
-      throw configError(`${at}.request_comment`, '비지 않은 한 줄이어야 한다', requestComment)
+    if (requestComment !== undefined && (typeof requestComment !== "string" || !requestComment.trim() || /[\r\n]/.test(requestComment))) {
+      throw configError(`${at}.request_comment`, "비지 않은 한 줄이어야 한다", requestComment)
     }
     return { login: normalized, receiptMarker: marker.trim(), reviewedCommit, ...(requestComment === undefined ? {} : { requestComment: requestComment.trim() }) }
   })
 }
 
 function reviewMaxRounds(value: unknown): number {
-  const key = 'queue.auto_review.max_rounds'
+  const key = "queue.auto_review.max_rounds"
   if (value === undefined) return DEFAULT_REVIEW_MAX_ROUNDS
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
-    throw configError(key, '1 이상의 정수여야 한다', value)
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+    throw configError(key, "1 이상의 정수여야 한다", value)
   }
   return value
 }
 
 function reviewOnCap(value: unknown): ReviewCapHandling {
-  const key = 'queue.auto_review.on_cap'
+  const key = "queue.auto_review.on_cap"
   if (value === undefined) return DEFAULT_REVIEW_ON_CAP
-  if (typeof value !== 'string' || !(REVIEW_CAP_HANDLINGS as readonly string[]).includes(value)) {
-    throw configError(key, `${REVIEW_CAP_HANDLINGS.join(' 이나 ')} 여야 한다`, value)
+  if (typeof value !== "string" || !(REVIEW_CAP_HANDLINGS as readonly string[]).includes(value)) {
+    throw configError(key, `${REVIEW_CAP_HANDLINGS.join(" 이나 ")} 여야 한다`, value)
   }
   return value as ReviewCapHandling
 }
 
 function reviewChecks(value: unknown): string[] {
-  const key = 'queue.auto_review.review_checks'
+  const key = "queue.auto_review.review_checks"
   if (value === undefined) return []
-  if (!Array.isArray(value) || value.length === 0 || value.some((item) => typeof item !== 'string' || !item.trim())) {
-    throw configError(key, '체크 이름(비지 않은 문자열)의 비지 않은 목록이어야 한다', value)
+  if (!Array.isArray(value) || value.length === 0 || value.some((item) => typeof item !== "string" || !item.trim())) {
+    throw configError(key, "체크 이름(비지 않은 문자열)의 비지 않은 목록이어야 한다", value)
   }
   return [...new Set((value as string[]).map((item) => item.trim()))]
 }
 
 // 리뷰 체크 이름 -> 워크플로 파일 이름. 체크는 review_checks 에 있어야 한다
 function reviewWorkflows(value: unknown, checks: readonly string[]): Record<string, string> | undefined {
-  const key = 'queue.auto_review.review_workflows'
+  const key = "queue.auto_review.review_workflows"
   if (value === undefined) return undefined
-  if (!isObject(value) || Object.keys(value).length === 0) throw configError(key, '리뷰 체크 이름에서 워크플로 파일 이름으로 가는 비지 않은 객체여야 한다', value)
+  if (!isObject(value) || Object.keys(value).length === 0) throw configError(key, "리뷰 체크 이름에서 워크플로 파일 이름으로 가는 비지 않은 객체여야 한다", value)
   const workflows: Record<string, string> = {}
   for (const [check, file] of Object.entries(value)) {
-    if (!checks.includes(check.trim())) throw configError(`${key}.${check}`, 'review_checks 에 있는 체크 이름이어야 한다', file)
-    if (typeof file !== 'string' || !/^[^/\s]+\.ya?ml$/.test(file.trim())) {
-      throw configError(`${key}.${check}`, '.github/workflows 아래 워크플로 파일 이름(예: review.yml)이어야 한다', file)
+    if (!checks.includes(check.trim())) throw configError(`${key}.${check}`, "review_checks 에 있는 체크 이름이어야 한다", file)
+    if (typeof file !== "string" || !/^[^/\s]+\.ya?ml$/.test(file.trim())) {
+      throw configError(`${key}.${check}`, ".github/workflows 아래 워크플로 파일 이름(예: review.yml)이어야 한다", file)
     }
     workflows[check.trim()] = file.trim()
   }
@@ -173,25 +173,25 @@ function reviewWorkflows(value: unknown, checks: readonly string[]): Record<stri
 }
 
 function reviewRule(value: unknown): { review: ReviewConfig | null; ignored: string[] } {
-  const name = 'queue.auto_review'
+  const name = "queue.auto_review"
   if (!isObject(value)) throw configError(name, '{"trusted_bots": [...]} 나 {"review_checks": [...]} 객체여야 한다', value)
   const unknown = Object.keys(value)
     .filter((key) => !REVIEW_CONFIG_KEYS.includes(key) && !LEGACY_REVIEW_KEYS.includes(key))
     .sort()
-  if (unknown.length > 0) throw configError(`${name}.${unknown[0]}`, '모르는 키다', value[unknown[0]])
+  if (unknown.length > 0) throw configError(`${name}.${unknown[0]}`, "모르는 키다", value[unknown[0]])
   const ignored = Object.keys(value)
     .filter((key) => LEGACY_REVIEW_KEYS.includes(key))
     .sort()
   const requestDelay = (key: string, fallback: number): number => {
     const seconds = value[key]
     if (seconds === undefined) return fallback
-    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) {
-      throw configError(`${name}.${key}`, '양수여야 한다', seconds)
+    if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) {
+      throw configError(`${name}.${key}`, "양수여야 한다", seconds)
     }
     return seconds
   }
-  const requestAfterSec = requestDelay('request_after_sec', DEFAULT_REVIEW_REQUEST_AFTER_SEC)
-  const gateRequestAfterSec = requestDelay('gate_request_after_sec', DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC)
+  const requestAfterSec = requestDelay("request_after_sec", DEFAULT_REVIEW_REQUEST_AFTER_SEC)
+  const gateRequestAfterSec = requestDelay("gate_request_after_sec", DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC)
   // 봇과 체크가 없어도 잘못된 상한은 설정 오류다. 상한만 있으면 리뷰 설정이 없는 것과 같다
   const maxRounds = reviewMaxRounds(value.max_rounds)
   const onCap = reviewOnCap(value.on_cap)
@@ -213,14 +213,14 @@ function reviewRule(value: unknown): { review: ReviewConfig | null; ignored: str
 
 export function autoMergeConfig(config: Config): AutoMergeConfig {
   // 두 절의 모르는 키를 queue 값보다 먼저 본다. 값의 꼴은 키 정의 표(config-keys.ts 의 QUEUE, MIGRATIONS)가 판정한다
-  readKeys(config, 'queue', [])
-  readKeys(config, 'migrations', [])
+  readKeys(config, "queue", [])
+  readKeys(config, "migrations", [])
 
   // auto_review 는 표가 객체인지만 보고 하위 키는 reviewRule 이 판정한다
-  const { auto_merge: enabled, auto_review: autoReview } = readKeys(config, 'queue', ['auto_merge', 'auto_review'])
+  const { auto_merge: enabled, auto_review: autoReview } = readKeys(config, "queue", ["auto_merge", "auto_review"])
   const { review, ignored: ignoredReviewKeys } = autoReview === undefined ? { review: null, ignored: [] } : reviewRule(autoReview)
 
-  const { dirs, watch, before, blocked_after_sec: blockedAfterSec } = readKeys(config, 'migrations', ['dirs', 'watch', 'before', 'blocked_after_sec'])
+  const { dirs, watch, before, blocked_after_sec: blockedAfterSec } = readKeys(config, "migrations", ["dirs", "watch", "before", "blocked_after_sec"])
 
   return { enabled, review, ignoredReviewKeys, dirs: dirs ?? {}, watch, before: before ?? null, blockedAfterSec }
 }
@@ -234,15 +234,15 @@ export type ReviewNote = { body: string; at: string; commit?: string | null; id?
 // missing 은 영수증도 리뷰 체크 성공도 없어 멈췄다는 뜻이다. 루프가 AUTO-MERGE-NO-REVIEW 로 알린다
 export type ReviewJudgement = { ok: true; basis: string[] } | { ok: false; wait: string; missing: boolean }
 
-export const REVIEW_WAIT = '리뷰 대기'
+export const REVIEW_WAIT = "리뷰 대기"
 
 // 머리 주석의 「judgeReview」. passedChecks 는 지금 HEAD 에서 success 인 review_checks 의 이름이다
 export function judgeReview(input: { receipts: ReviewNote[]; passedChecks: string[] }, config: ReviewConfig): ReviewJudgement {
   const basis = [
     ...input.receipts.map((note) =>
       note.capAck
-        ? `${note.capConfirmed ? '코디네이터 확인 댓글로' : '사람 판단으로'} 재리뷰 상한 넘김 ${note.receiptBot ?? '?'}(커밋 ${(note.commit ?? '').slice(0, 8)})`
-        : `봇 영수증 ${note.receiptBot ?? '?'}(커밋 ${(note.commit ?? '').slice(0, 8)}, ${note.at || '시각 없음'}${note.earlier ? ', 앞 리뷰 인정(재리뷰할 지적 없음)' : ''})`,
+        ? `${note.capConfirmed ? "코디네이터 확인 댓글로" : "사람 판단으로"} 재리뷰 상한 넘김 ${note.receiptBot ?? "?"}(커밋 ${(note.commit ?? "").slice(0, 8)})`
+        : `봇 영수증 ${note.receiptBot ?? "?"}(커밋 ${(note.commit ?? "").slice(0, 8)}, ${note.at || "시각 없음"}${note.earlier ? ", 앞 리뷰 인정(재리뷰할 지적 없음)" : ""})`,
     ),
     ...config.checks.filter((name) => input.passedChecks.includes(name)).map((name) => `리뷰 체크 ${name} success`),
   ]
@@ -260,7 +260,7 @@ export function migrationOf(path: string, dirs: MigrationDirs): Migration | null
   let depth = -1
   for (const [name, raw] of Object.entries(dirs)) {
     for (const value of Array.isArray(raw) ? raw : [raw]) {
-      const dir = value.replace(/\/+$/, '')
+      const dir = value.replace(/\/+$/, "")
       if (dir && path.startsWith(`${dir}/`) && dir.length > depth) {
         module = name
         depth = dir.length
@@ -268,7 +268,7 @@ export function migrationOf(path: string, dirs: MigrationDirs): Migration | null
     }
   }
   if (module === null) return null
-  const m = VERSIONED.exec(path.slice(path.lastIndexOf('/') + 1))
+  const m = VERSIONED.exec(path.slice(path.lastIndexOf("/") + 1))
   if (!m) return null
   return { module, version: m[1].split(/[._]/).map(Number), label: `V${m[1]}`, path }
 }
@@ -361,10 +361,10 @@ export function beforeCommand(modules: string[], before: Record<string, string> 
   const commands: string[] = []
   for (const module of [...new Set(modules)].sort()) {
     if (Object.hasOwn(before, module)) commands.push(before[module])
-    else if (Object.hasOwn(before, '*')) commands.push(before['*'].replaceAll('{module}', module))
+    else if (Object.hasOwn(before, "*")) commands.push(before["*"].replaceAll("{module}", module))
     else return { ok: false, module }
   }
-  return { ok: true, command: commands.join(' && ') }
+  return { ok: true, command: commands.join(" && ") }
 }
 
 export type QueueItem = { pr: number; readyAt: string; migrations: Migration[] }
@@ -440,16 +440,16 @@ export function queueOrder(items: QueueItem[]): { order: number[]; chains: numbe
 }
 
 export function sweepArgs(configured: unknown, run: string): string[] | null {
-  if (!Array.isArray(configured) || !configured.every((arg) => typeof arg === 'string')) return null
+  if (!Array.isArray(configured) || !configured.every((arg) => typeof arg === "string")) return null
   const args = [...(configured as string[])]
   let found = false
   for (let i = 0; i < args.length; i++) {
-    if (args[i] !== '--run') continue
+    if (args[i] !== "--run") continue
     found = true
     if (i + 1 < args.length) args[i + 1] = run
     else args.push(run)
     i += 1
   }
-  if (!found) args.push('--run', run)
+  if (!found) args.push("--run", run)
   return args
 }

@@ -11,9 +11,9 @@
 // 1, 2 단계에서 둘 이상이면 가장 최근 stepAt 을 고른다. 3, 4 단계에서 둘 이상이면 고르지 않고 many 다(같은 업무·기능의 열린 항목이 둘이면 잘못 만든 것이다).
 // explicit(지시서의 `보드 항목 id:`)가 있으면 순서를 보지 않는다. 그 항목이 다른 기능 폴더를 따라가면 conflict, 보드에 없으면 none 이다(새로 만든다).
 
-import type { BoardItem } from './board-details.ts'
-import { boardWorkerRows } from './board-workers.ts'
-import { FEATURE_STAGE_FORM, featureStageOfLine, featureStageText, unreadFeatureStageLine, type FeatureStage } from './feature-stages.ts'
+import type { BoardItem } from "./board-details.ts"
+import { boardWorkerRows } from "./board-workers.ts"
+import { FEATURE_STAGE_FORM, featureStageOfLine, featureStageText, unreadFeatureStageLine, type FeatureStage } from "./feature-stages.ts"
 
 export type FeatureRef = { path: string; repo: string }
 export type BoardQuery = { worktree: string; branch: string; ref: string | null; taskNumber: string | null; feature: FeatureRef | null; explicit?: string }
@@ -21,25 +21,25 @@ export type BoardFind = { item: BoardItem } | { none: true } | { many: string[] 
 
 // 제목에 업무 번호가 든 항목인지. 번호 뒤에 숫자가 이어지면(`/282` 와 `/2821`) 다른 업무다
 export function hasTask(title: unknown, number: string): boolean {
-  if (typeof title !== 'string') return false
-  const escaped = number.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(`(?<![\\p{L}\\p{N}_/-])${escaped}(?!\\p{N})`, 'u').test(title)
+  if (typeof title !== "string") return false
+  const escaped = number.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  return new RegExp(`(?<![\\p{L}\\p{N}_/-])${escaped}(?!\\p{N})`, "u").test(title)
 }
 
 // 기능 폴더가 같다는 것은 경로와 저장소가 모두 같다는 뜻이다. 저장소 칸이 빈 옛 항목은 경로만 본다
 export function sameFeature(item: Record<string, unknown>, feature: FeatureRef): boolean {
-  return item.feature === feature.path && (!item['feature-repo'] || item['feature-repo'] === feature.repo)
+  return item.feature === feature.path && (!item["feature-repo"] || item["feature-repo"] === feature.repo)
 }
 
 // 항목이 지시서와 다른 기능 폴더를 따라가는가. 항목의 칸이 비었거나 지시서가 폴더를 모르면 아니다
 export function otherFeature(item: Record<string, unknown>, feature: FeatureRef | null): boolean {
-  return !!feature && typeof item.feature === 'string' && item.feature !== '' && !sameFeature(item, feature)
+  return !!feature && typeof item.feature === "string" && item.feature !== "" && !sameFeature(item, feature)
 }
 
 function latest(rows: BoardItem[]): BoardItem | undefined {
   return rows
     .map((row, index) => ({ row, index }))
-    .sort((a, b) => String(a.row.stepAt ?? '').localeCompare(String(b.row.stepAt ?? '')) || a.index - b.index)
+    .sort((a, b) => String(a.row.stepAt ?? "").localeCompare(String(b.row.stepAt ?? "")) || a.index - b.index)
     .at(-1)?.row
 }
 
@@ -49,7 +49,7 @@ export function findBoardItem(items: BoardItem[], q: BoardQuery): BoardFind {
     if (!given) return { none: true }
     return otherFeature(given, q.feature) ? { conflict: given.id } : { item: given }
   }
-  const open = items.filter((item) => typeof item.id === 'string' && !['done', 'decide'].includes(String(item.status)) && !otherFeature(item, q.feature))
+  const open = items.filter((item) => typeof item.id === "string" && !["done", "decide"].includes(String(item.status)) && !otherFeature(item, q.feature))
   const one = (rows: BoardItem[]): BoardFind | null => (rows.length === 1 ? { item: rows[0] } : rows.length > 1 ? { many: rows.map((row) => row.id) } : null)
   const recent = (rows: BoardItem[]): BoardFind | null => {
     const row = latest(rows)
@@ -62,11 +62,11 @@ export function findBoardItem(items: BoardItem[], q: BoardQuery): BoardFind {
   )
   if (byPlace) return byPlace
   if (q.ref) {
-    const byRef = one(open.filter((item) => item['task-ref'] === q.ref))
+    const byRef = one(open.filter((item) => item["task-ref"] === q.ref))
     if (byRef) return byRef
   }
   if (q.taskNumber) {
-    const byTitle = one(open.filter((item) => !item['task-ref'] && hasTask(item.title, q.taskNumber!)))
+    const byTitle = one(open.filter((item) => !item["task-ref"] && hasTask(item.title, q.taskNumber!)))
     if (byTitle) return byTitle
   }
   if (q.feature) {
@@ -78,11 +78,11 @@ export function findBoardItem(items: BoardItem[], q: BoardQuery): BoardFind {
 
 // 붙일 항목을 찾지 못했을 때 보여 줄 비슷한 열린 항목. 지시서의 제목, 브랜치, 워크트리 이름과 항목의 제목, 브랜치가 겹치는 낱말 수로 고른다.
 // 두 글자 미만 낱말과 브랜치 머리(feat, fix 같은 것)는 세지 않는다. 겹침이 많은 순, 같으면 최근 stepAt 순으로 최대 limit 개다
-const PLAIN_WORDS = new Set(['feat', 'fix', 'chore', 'docs', 'refactor', 'test', 'tests', 'ci', 'build', 'perf', 'style'])
+const PLAIN_WORDS = new Set(["feat", "fix", "chore", "docs", "refactor", "test", "tests", "ci", "build", "perf", "style"])
 function wordsOf(...texts: unknown[]): Set<string> {
   const found = new Set<string>()
   for (const text of texts) {
-    if (typeof text !== 'string') continue
+    if (typeof text !== "string") continue
     for (const word of text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) if (word.length >= 2 && !PLAIN_WORDS.has(word)) found.add(word)
   }
   return found
@@ -91,10 +91,10 @@ export function similarItems(items: BoardItem[], from: { title?: string | null; 
   const wanted = wordsOf(from.title, from.branch, from.worktree)
   if (wanted.size === 0) return []
   return items
-    .filter((item) => typeof item.id === 'string' && !['done', 'decide'].includes(String(item.status)))
+    .filter((item) => typeof item.id === "string" && !["done", "decide"].includes(String(item.status)))
     .map((item) => ({ item, score: [...wordsOf(item.title, item.branch)].filter((word) => wanted.has(word)).length }))
     .filter((row) => row.score > 0)
-    .sort((a, b) => b.score - a.score || String(b.item.stepAt ?? '').localeCompare(String(a.item.stepAt ?? '')))
+    .sort((a, b) => b.score - a.score || String(b.item.stepAt ?? "").localeCompare(String(a.item.stepAt ?? "")))
     .slice(0, limit)
     .map((row) => row.item)
 }
@@ -126,7 +126,7 @@ function stageLines(steps: { text: string; done: boolean }[]): StageLine[] {
 export type AdoptsAskStage = (stage: string, lineText: string) => boolean
 
 // 단계가 맞지 않을 때 붙이는 안내. 정리가 도는 중인지와 무관하게 문구에만 둔다.
-export const FINISH_STAGE_HINT = '같은 항목의 정리(finish)가 끝났는지 확인한다'
+export const FINISH_STAGE_HINT = "같은 항목의 정리(finish)가 끝났는지 확인한다"
 
 function stageMismatch(id: string, next: string, want: string): string {
   return `항목 ${id} 의 다음 단계는 ${next} 인데 지시서는 ${want} 부터 시작한다. ${FINISH_STAGE_HINT}`
@@ -140,7 +140,7 @@ export function isNextStageMismatch(line: string): boolean {
 // 끝나지 않은 줄 가운데 기능 단계로 읽지 못한 줄(unreadFeatureStageLine)을 막는 문구 뒤에 보인다. 없으면 빈 글이다
 function unreadStageHint(steps: { text: string; done: boolean }[]): string {
   const unread = steps.filter((step) => !step.done && unreadFeatureStageLine(step.text)).map((step) => `"${step.text.trim()}"`)
-  return unread.length ? `. 기능 단계로 읽지 못한 줄: ${unread.join(', ')}. 기능 단계라면 ${FEATURE_STAGE_FORM}으로 고친다` : ''
+  return unread.length ? `. 기능 단계로 읽지 못한 줄: ${unread.join(", ")}. 기능 단계라면 ${FEATURE_STAGE_FORM}으로 고친다` : ""
 }
 
 export function startStageProblem(
@@ -156,7 +156,7 @@ export function startStageProblem(
 export type StageRows = { open: number; later?: { text: string; done: boolean }[] }
 
 // PR 줄이 모두 머지된 뒤에 따로 띄울 수 있는 기능 전체 단계
-const AFTER_ROWS_STAGES = new Set(['verify', 'docs-consolidate'])
+const AFTER_ROWS_STAGES = new Set(["verify", "docs-consolidate"])
 
 function stageProblem(
   steps: { text: string; done: boolean }[],
@@ -164,11 +164,11 @@ function stageProblem(
   opts: { id: string; newSpec: boolean; hasDesign: boolean; adopts: AdoptsAskStage; rows?: StageRows | null },
 ): string | null {
   const want = featureStageText(first)
-  if (opts.rows && first.name !== 'spec' && first.name !== 'technical-design') {
+  if (opts.rows && first.name !== "spec" && first.name !== "technical-design") {
     if (opts.rows.open > 0) return null
     const afterRows = AFTER_ROWS_STAGES.has(first.name)
     if (afterRows && stageLines(opts.rows.later ?? []).some((line) => !line.done && line.stage.name === first.name)) return null
-    const add = afterRows ? `항목에 \`기능 ${want}\` 단계 줄을 더하거나 ` : '설계의 PR 나눔 표에 PR 을 더해 머지한 뒤 띄우거나 '
+    const add = afterRows ? `항목에 \`기능 ${want}\` 단계 줄을 더하거나 ` : "설계의 PR 나눔 표에 PR 을 더해 머지한 뒤 띄우거나 "
     return `항목 ${opts.id} 의 PR 줄이 모두 머지됐다. ${add}\`보드 항목 id:\` 로 다른 항목을 고른다`
   }
   const lines = stageLines(steps)
@@ -180,12 +180,12 @@ function stageProblem(
     // [ask] 줄은 보드 명령의 worker-add 가 이어받는 규칙(adoptsAskStage)과 같게 본다
     const ok = asked.length > 0 ? asked.some((line) => opts.adopts(`기능 ${want}`, line.text)) : texts.includes(want)
     // plan 은 고를 수 있는 단계라 설계 머지 뒤의 `[ask] 기능 implementation 1/n` 앞에 끼워 띄울 수 있다. 그 [ask] 줄은 plan 이 끝난 뒤 구현이 이어받는다
-    const planFirst = first.name === 'plan' && asked.some((line) => line.stage.name === 'implementation' && line.stage.part === 1)
-    return ok || planFirst ? null : stageMismatch(opts.id, texts.join(', '), want)
+    const planFirst = first.name === "plan" && asked.some((line) => line.stage.name === "implementation" && line.stage.part === 1)
+    return ok || planFirst ? null : stageMismatch(opts.id, texts.join(", "), want)
   }
-  if (lines.length > 0 && opts.rows && first.name === 'technical-design') return null
+  if (lines.length > 0 && opts.rows && first.name === "technical-design") return null
   if (lines.length > 0) return `항목 ${opts.id} 의 기능 단계 줄이 모두 끝났고 다음 단계 줄이 없다. 단계 줄을 정리하거나 \`보드 항목 id:\` 로 다른 항목을 고른다`
-  if (opts.newSpec) return first.name === 'spec' ? null : stageMismatch(opts.id, 'spec', want)
-  if (first.name === 'technical-design' || (opts.hasDesign && (first.name === 'plan' || (first.name === 'implementation' && first.part === 1)))) return null
-  return stageMismatch(opts.id, opts.hasDesign ? 'technical-design, plan, implementation 1/n' : 'technical-design', want)
+  if (opts.newSpec) return first.name === "spec" ? null : stageMismatch(opts.id, "spec", want)
+  if (first.name === "technical-design" || (opts.hasDesign && (first.name === "plan" || (first.name === "implementation" && first.part === 1)))) return null
+  return stageMismatch(opts.id, opts.hasDesign ? "technical-design, plan, implementation 1/n" : "technical-design", want)
 }

@@ -20,13 +20,13 @@
 //
 // 종료 코드: 0 NEW 도 STALE 도 없다, 1 있다, 2 사용법 오류나 허용 목록을 읽지 못했다
 
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { stripTypeScriptTypes } from 'node:module'
-import { join, posix, resolve } from 'node:path'
-import { isMainModule } from '../lib/is-main.ts'
-import { ALLOWLIST, parseAllowlist } from './no-process-allowlist.ts'
-import { scanLiterals } from './scan-literals.ts'
-import { TEST_FILE, TEST_HELPER_FILE } from './test-select.ts'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { stripTypeScriptTypes } from "node:module"
+import { join, posix, resolve } from "node:path"
+import { isMainModule } from "../lib/is-main.ts"
+import { ALLOWLIST, parseAllowlist } from "./no-process-allowlist.ts"
+import { scanLiterals } from "./scan-literals.ts"
+import { TEST_FILE, TEST_HELPER_FILE } from "./test-select.ts"
 
 export { ALLOWLIST, parseAllowlist }
 
@@ -36,12 +36,12 @@ export type Spawning = Map<string, string[]>
 export type Verdict = { added: [string, string[]][]; stale: string[] }
 
 // 프로세스를 띄우기 전에 실행 차단을 확인하는 테스트다.
-const BUILTIN_PROCESS_EXCEPTIONS = new Set(['skills/orch/tests/helpers/in-process.spec.ts'])
+const BUILTIN_PROCESS_EXCEPTIONS = new Set(["skills/orch/tests/helpers/in-process.spec.ts"])
 
 const CHILD_PROCESS = /^(?:node:)?child_process$/
-const ALWAYS_SPAWNS = new Set(['runProcess', 'runGroup', 'runInherit'])
+const ALWAYS_SPAWNS = new Set(["runProcess", "runGroup", "runInherit"])
 // 건너뛰는 폴더 이름. .claude 아래에도 테스트가 있어 점 폴더를 다 건너뛰지 않는다
-const SKIP_DIRS = new Set(['.git', 'node_modules', '.orch', '.omc'])
+const SKIP_DIRS = new Set([".git", "node_modules", ".orch", ".omc"])
 
 export function isTestFile(path: string): boolean {
   return TEST_FILE.test(path)
@@ -56,12 +56,12 @@ function valueNames(clause: string): string[] {
   if (/^\s*type\s/.test(clause)) return []
   const out: string[] = []
   const braces = /\{([^}]*)\}/.exec(clause)
-  const outside = clause.replace(/\{[^}]*\}/, '')
-  for (const part of braces ? braces[1].split(',') : []) {
+  const outside = clause.replace(/\{[^}]*\}/, "")
+  for (const part of braces ? braces[1].split(",") : []) {
     const m = /^\s*(type\s+)?(\w+)/.exec(part)
     if (m && !m[1]) out.push(m[2])
   }
-  for (const m of outside.matchAll(/\*\s*as\s+\w+|\b\w+\b/g)) out.push(m[0].startsWith('*') ? '*' : m[0])
+  for (const m of outside.matchAll(/\*\s*as\s+\w+|\b\w+\b/g)) out.push(m[0].startsWith("*") ? "*" : m[0])
   return out
 }
 
@@ -73,7 +73,7 @@ function runtimeImportsSource(source: string): string {
   // 타입의 import(...) 는 TypeScript 파서가 지운다. 검사 입력이 구문상 불완전해도 기존 검색을 계속한다.
   if (!/\bimport\s*\(/.test(source)) return source
   try {
-    return stripTypeScriptTypes(source, { mode: 'transform' })
+    return stripTypeScriptTypes(source, { mode: "transform" })
   } catch {
     return source
   }
@@ -89,16 +89,16 @@ export function importsOf(source: string): Import[] {
     const bare = /(?:^|[\n;])\s*import\s*$/.test(before)
     if (dynamic || bare) out.push({ clause: null, from: lit.value, dynamic })
     // `export type { X } from` 은 타입만 넘긴다
-    else if (named) out.push({ clause: named[1] === 'export' && /^\s*type\s/.test(named[2]) ? 'type x' : named[2], from: lit.value, dynamic: false })
+    else if (named) out.push({ clause: named[1] === "export" && /^\s*type\s/.test(named[2]) ? "type x" : named[2], from: lit.value, dynamic: false })
   }
   return out
 }
 
 // 파일이 스스로 띄우는 까닭. 없으면 빈 목록이다. path(저장소 상대 경로)를 주면 `./proc.ts` 같은 상대 경로를 그 파일 자리에서 푼다
-export function directReasons(source: string, path = ''): string[] {
+export function directReasons(source: string, path = ""): string[] {
   const reasons = new Set<string>()
   for (const { clause, from } of importsOf(source)) {
-    if (CHILD_PROCESS.test(from) && (clause === null || valueNames(clause).length > 0)) reasons.add('node:child_process')
+    if (CHILD_PROCESS.test(from) && (clause === null || valueNames(clause).length > 0)) reasons.add("node:child_process")
     const target = path && /^\.\.?\//.test(from) ? posix.normalize(posix.join(posix.dirname(path), from)) : from
     if (/(?:^|\/)lib\/proc\.ts$/.test(target) && clause !== null) {
       for (const name of valueNames(clause)) if (ALWAYS_SPAWNS.has(name)) reasons.add(`proc.ts ${name}`)
@@ -108,7 +108,7 @@ export function directReasons(source: string, path = ''): string[] {
     !BUILTIN_PROCESS_EXCEPTIONS.has(path) &&
     scanLiterals(source).some(({ value, start }) => CHILD_PROCESS.test(value) && /(?<![\w$.])process\s*\.\s*getBuiltinModule\s*\(\s*$/.test(source.slice(0, start)))
   )
-    reasons.add('node:child_process')
+    reasons.add("node:child_process")
   return [...reasons]
 }
 
@@ -155,7 +155,7 @@ export function compare(found: Spawning, allowed: string[]): Verdict {
 
 export function render(found: Spawning, allowed: string[], verdict: Verdict): string[] {
   return [
-    ...verdict.added.map(([path, reasons]) => `NEW ${path} (${reasons.join(', ')}) 새 테스트가 프로세스를 띄운다. 판단은 함수로 부르고 GitHub, git 은 메모리 가짜로 바꾼다`),
+    ...verdict.added.map(([path, reasons]) => `NEW ${path} (${reasons.join(", ")}) 새 테스트가 프로세스를 띄운다. 판단은 함수로 부르고 GitHub, git 은 메모리 가짜로 바꾼다`),
     ...verdict.stale.map((path) => `STALE ${path} 더는 프로세스를 띄우지 않는다. ${ALLOWLIST} 에서 뺀다(--prune)`),
     `결과: 프로세스를 띄우는 테스트 파일 ${found.size}개(허용 목록 ${allowed.length}개), 새로 띄우는 파일 ${verdict.added.length}개, 목록에서 뺄 파일 ${verdict.stale.length}개`,
   ]
@@ -165,9 +165,9 @@ export function render(found: Spawning, allowed: string[], verdict: Verdict): st
 export function pruneAllowlist(text: string, stale: string[]): string {
   const drop = new Set(stale)
   return text
-    .split('\n')
+    .split("\n")
     .filter((line) => !drop.has(line.trim()))
-    .join('\n')
+    .join("\n")
 }
 
 // 저장소 안의 테스트 파일과 도우미. 다른 워크트리(`.git` 이 든 하위 폴더)와 SKIP_DIRS 는 건너뛴다
@@ -175,28 +175,28 @@ export function listSources(repo: string): SourceFile[] {
   const out: SourceFile[] = []
   const walk = (rel: string) => {
     const full = rel ? join(repo, rel) : repo
-    if (rel && existsSync(join(full, '.git'))) return
+    if (rel && existsSync(join(full, ".git"))) return
     for (const entry of readdirSync(full, { withFileTypes: true })) {
       if (SKIP_DIRS.has(entry.name)) continue
       const path = rel ? `${rel}/${entry.name}` : entry.name
       if (entry.isDirectory()) walk(path)
-      else if (entry.isFile() && (isTestFile(path) || isHelper(path))) out.push({ path, source: readFileSync(join(repo, path), 'utf8') })
+      else if (entry.isFile() && (isTestFile(path) || isHelper(path))) out.push({ path, source: readFileSync(join(repo, path), "utf8") })
     }
   }
-  walk('')
+  walk("")
   return out.sort((a, b) => a.path.localeCompare(b.path))
 }
 
 function main(argv: string[]): number {
-  let repo = join(import.meta.dirname, '..', '..')
+  let repo = join(import.meta.dirname, "..", "..")
   let json = false
   let prune = false
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--json') json = true
-    else if (argv[i] === '--prune') prune = true
-    else if (argv[i] === '--repo' && argv[i + 1] !== undefined) repo = resolve(argv[++i])
+    if (argv[i] === "--json") json = true
+    else if (argv[i] === "--prune") prune = true
+    else if (argv[i] === "--repo" && argv[i + 1] !== undefined) repo = resolve(argv[++i])
     else {
-      process.stderr.write('사용: node scripts/test-runner/check-no-process-tests.ts [--repo DIR] [--json] [--prune]\n')
+      process.stderr.write("사용: node scripts/test-runner/check-no-process-tests.ts [--repo DIR] [--json] [--prune]\n")
       return 2
     }
   }
@@ -214,7 +214,7 @@ function main(argv: string[]): number {
   const listFile = join(repo, ALLOWLIST)
   let text: string
   try {
-    text = readFileSync(listFile, 'utf8')
+    text = readFileSync(listFile, "utf8")
   } catch {
     process.stderr.write(`허용 목록을 읽지 못했다: ${listFile}\n`)
     return 2
@@ -227,7 +227,7 @@ function main(argv: string[]): number {
     allowed = allowed.filter((path) => !verdict.stale.includes(path))
     verdict = compare(found, allowed)
   }
-  process.stdout.write(`${render(found, allowed, verdict).join('\n')}\n`)
+  process.stdout.write(`${render(found, allowed, verdict).join("\n")}\n`)
   return verdict.added.length > 0 || verdict.stale.length > 0 ? 1 : 0
 }
 

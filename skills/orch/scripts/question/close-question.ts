@@ -3,15 +3,15 @@
 // 사용자 결정(2026-12-10): 답하는 경로와 상관없이 쓰는 닫는 명령을 둔다.
 // 사용법: orch question close <질문 id> --reason <이유>
 // 짧은 출력: QUESTION-CLOSED <질문 id>. 종료 코드: 0 성공, 1 저장 오류, 2 사용법 오류.
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { dismissQuestion } from '../lib/coordinator/questions.ts'
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { dismissQuestion } from "../lib/coordinator/questions.ts"
 
-const USAGE = '사용법: orch question close <질문 id> --reason <이유>'
+const USAGE = "사용법: orch question close <질문 id> --reason <이유>"
 
 export function main(args: string[]): number {
   try {
-    const options = { id: { type: 'string' }, reason: { type: 'string' }, help: { type: 'boolean', short: 'h' } } as const
+    const options = { id: { type: "string" }, reason: { type: "string" }, help: { type: "boolean", short: "h" } } as const
     const { values } = parseArgs({ args: expandArgs(args, options), options })
     if (values.help) {
       console.log(USAGE)

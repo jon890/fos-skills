@@ -2,34 +2,34 @@
 // 스펙은 docs/features/private-leak-guard/spec.md 의 REQ1~REQ3, REQ5~REQ7 이다. 훅이 검사기를 언제 부르고 결과로 무엇을 고르는지는 githooks/dispatch.spec.ts 가 본다.
 // 가상 낱말과 가짜 장치 이름만 쓴다. 목록, 머신 정책, 머신 폴더는 임시 폴더로 바꾸고, 공개 여부 조회는 main 에 넣는 가짜다.
 
-import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { after, before, beforeEach, describe, test } from 'node:test'
-import { withGitExec } from '../../../../modules/kit/git-exec.ts'
-import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
-import { main, type Visibility } from './private-words.ts'
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { after, before, beforeEach, describe, test } from "node:test"
+import { withGitExec } from "../../../../modules/kit/git-exec.ts"
+import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
+import { main, type Visibility } from "./private-words.ts"
 
-const WORD = 'example-secret'
-const DEVICE = 'Fake-Device-MBP'
-const KEYS = ['ORCH_PRIVATE_WORDS', 'ORCH_MULTI_MAC_POLICY', 'ORCH_MACHINE_DIR']
-let tmp = ''
-let wt = ''
-let words = ''
-let policy = ''
+const WORD = "example-secret"
+const DEVICE = "Fake-Device-MBP"
+const KEYS = ["ORCH_PRIVATE_WORDS", "ORCH_MULTI_MAC_POLICY", "ORCH_MACHINE_DIR"]
+let tmp = ""
+let wt = ""
+let words = ""
+let policy = ""
 let mem: MemoryGit
 let gitCalls: string[][] = []
 let lookups = 0
 const saved: Record<string, string | undefined> = {}
 
 function g(...args: string[]) {
-  return mem.run(['-C', wt, ...args])
+  return mem.run(["-C", wt, ...args])
 }
 
 // 검사기를 훅이 부르는 꼴(pre-commit, 또는 commit-msg 와 메시지 파일)로 부른다. visibility 는 gh 조회의 답이다
-function check(argv: string[], visibility: Visibility = 'public') {
-  let stderr = ''
+function check(argv: string[], visibility: Visibility = "public") {
+  let stderr = ""
   const write = process.stderr.write
   process.stderr.write = ((text: string) => {
     stderr += text
@@ -57,18 +57,18 @@ function check(argv: string[], visibility: Visibility = 'public') {
 
 function stage(name: string, text: string): void {
   writeFileSync(join(wt, name), text)
-  assert.equal(g('add', name).code, 0)
+  assert.equal(g("add", name).code, 0)
 }
 
 function preCommit(name: string, text: string, visibility?: Visibility) {
   stage(name, text)
-  return check(['pre-commit'], visibility)
+  return check(["pre-commit"], visibility)
 }
 
 function commitMsg(message: string) {
-  const file = join(tmp, 'COMMIT_EDITMSG')
+  const file = join(tmp, "COMMIT_EDITMSG")
   writeFileSync(file, message)
-  return check(['commit-msg', file])
+  return check(["commit-msg", file])
 }
 
 function setWords(text: string | null): void {
@@ -79,25 +79,25 @@ function setWords(text: string | null): void {
 // 머신 정책 파일. null 이면 지운다. 장치 이름 칸과 일반 낱말인 상대 맥 이름 칸을 둔다
 function setPolicy(devices: string[] | null): void {
   if (devices === null) rmSync(policy, { force: true })
-  else writeFileSync(policy, JSON.stringify({ version: 1, role: 'personal', owner: 'someone', peers: [{ id: 'peer', names: ['laptop'], addresses: ['host-a'], devices }], repos: [] }))
+  else writeFileSync(policy, JSON.stringify({ version: 1, role: "personal", owner: "someone", peers: [{ id: "peer", names: ["laptop"], addresses: ["host-a"], devices }], repos: [] }))
 }
 
 before(() => {
-  tmp = mkdtempSync(join(tmpdir(), 'private-hook-'))
-  words = join(tmp, 'private-words.txt')
-  policy = join(tmp, 'peer-boundary.json')
+  tmp = mkdtempSync(join(tmpdir(), "private-hook-"))
+  words = join(tmp, "private-words.txt")
+  policy = join(tmp, "peer-boundary.json")
   for (const key of KEYS) saved[key] = process.env[key]
   process.env.ORCH_PRIVATE_WORDS = words
   process.env.ORCH_MULTI_MAC_POLICY = policy
-  process.env.ORCH_MACHINE_DIR = join(tmp, 'machine')
+  process.env.ORCH_MACHINE_DIR = join(tmp, "machine")
   mem = new MemoryGit()
-  const proj = join(tmp, 'proj')
-  assert.equal(mem.run(['init', '-q', '-b', 'main', proj]).code, 0)
-  writeFileSync(join(proj, 'seed.txt'), `seed\n${WORD} 이 든 옛 줄\n`)
-  assert.equal(mem.run(['-C', proj, 'add', '-A']).code, 0)
-  assert.equal(mem.run(['-C', proj, 'commit', '-q', '-m', 'seed']).code, 0)
-  wt = join(tmp, 'wt')
-  assert.equal(mem.run(['-C', proj, 'worktree', 'add', '-q', '-b', 'work', wt]).code, 0)
+  const proj = join(tmp, "proj")
+  assert.equal(mem.run(["init", "-q", "-b", "main", proj]).code, 0)
+  writeFileSync(join(proj, "seed.txt"), `seed\n${WORD} 이 든 옛 줄\n`)
+  assert.equal(mem.run(["-C", proj, "add", "-A"]).code, 0)
+  assert.equal(mem.run(["-C", proj, "commit", "-q", "-m", "seed"]).code, 0)
+  wt = join(tmp, "wt")
+  assert.equal(mem.run(["-C", proj, "worktree", "add", "-q", "-b", "work", wt]).code, 0)
 })
 after(() => {
   for (const key of KEYS) {
@@ -107,55 +107,55 @@ after(() => {
   rmSync(tmp, { recursive: true, force: true })
 })
 
-describe('worker 훅의 비공개 낱말 검사', { concurrency: false }, () => {
+describe("worker 훅의 비공개 낱말 검사", { concurrency: false }, () => {
   beforeEach(() => {
     setWords(`# 가상 목록\n${WORD}\n`)
     setPolicy(null)
-    rmSync(join(tmp, 'machine'), { recursive: true, force: true })
+    rmSync(join(tmp, "machine"), { recursive: true, force: true })
     lookups = 0
     gitCalls = []
-    g('reset', '-q', '--hard')
+    g("reset", "-q", "--hard")
   })
 
-  test('더한 줄에 낱말이 있으면 커밋을 막고 값은 내지 않는다(REQ3, REQ5)', () => {
-    const done = preCommit('a.txt', `깨끗한 줄\n경로 /srv/${WORD.toUpperCase()}/data\n`)
+  test("더한 줄에 낱말이 있으면 커밋을 막고 값은 내지 않는다(REQ3, REQ5)", () => {
+    const done = preCommit("a.txt", `깨끗한 줄\n경로 /srv/${WORD.toUpperCase()}/data\n`)
     assert.equal(done.code, 1, done.stderr)
     assert.match(done.stderr, /^orch 커밋 검사: 비공개 낱말 목록\(/)
     assert.match(done.stderr, /a\.txt:2\(목록 2번째 줄\)/)
     assert.ok(!done.stderr.toLowerCase().includes(WORD), done.stderr)
   })
 
-  test('커밋 메시지에 낱말이 있으면 막는다(REQ3)', () => {
+  test("커밋 메시지에 낱말이 있으면 막는다(REQ3)", () => {
     const done = commitMsg(`feat: 제목\n\n${WORD} 를 설명한다`)
     assert.equal(done.code, 1, done.stderr)
     assert.match(done.stderr, /커밋 메시지 3번째 줄/)
     assert.ok(!done.stderr.includes(WORD))
   })
 
-  test('파일 이름에 낱말이 있으면 가려서 막는다', () => {
-    const done = preCommit(`${WORD}.txt`, '깨끗한 줄\n')
+  test("파일 이름에 낱말이 있으면 가려서 막는다", () => {
+    const done = preCommit(`${WORD}.txt`, "깨끗한 줄\n")
     assert.equal(done.code, 1, done.stderr)
     assert.match(done.stderr, /파일 이름 \*\*\*\.txt/)
     assert.ok(!done.stderr.includes(WORD))
   })
 
-  test('낱말이 없거나 지우는 줄에만 있으면 통과한다(REQ3)', () => {
-    assert.equal(preCommit('c.txt', '깨끗한 줄\n').code, 0)
-    assert.equal(preCommit('seed.txt', 'seed\n').code, 0)
+  test("낱말이 없거나 지우는 줄에만 있으면 통과한다(REQ3)", () => {
+    assert.equal(preCommit("c.txt", "깨끗한 줄\n").code, 0)
+    assert.equal(preCommit("seed.txt", "seed\n").code, 0)
   })
 
-  test('목록이 없거나 비었으면 검사하지 않고 공개 여부도 묻지 않는다(REQ2)', () => {
+  test("목록이 없거나 비었으면 검사하지 않고 공개 여부도 묻지 않는다(REQ2)", () => {
     setWords(null)
-    assert.equal(preCommit('d.txt', `${WORD}\n`).code, 0)
-    setWords('# 비었다\n\n')
-    assert.equal(preCommit('e.txt', `${WORD}\n`).code, 0)
+    assert.equal(preCommit("d.txt", `${WORD}\n`).code, 0)
+    setWords("# 비었다\n\n")
+    assert.equal(preCommit("e.txt", `${WORD}\n`).code, 0)
     assert.equal(lookups, 0)
   })
 
-  test('목록이 비어도 머신 정책의 상대 장치 이름이 든 줄과 메시지는 막고 값은 내지 않는다(REQ7)', () => {
+  test("목록이 비어도 머신 정책의 상대 장치 이름이 든 줄과 메시지는 막고 값은 내지 않는다(REQ7)", () => {
     setWords(null)
     setPolicy([DEVICE])
-    const line = preCommit('dev.txt', `깨끗한 줄\n보낸 쪽 coordinator on ${DEVICE.toLowerCase()}\n`)
+    const line = preCommit("dev.txt", `깨끗한 줄\n보낸 쪽 coordinator on ${DEVICE.toLowerCase()}\n`)
     assert.equal(line.code, 1, line.stderr)
     assert.match(line.stderr, /dev\.txt:2\(머신 정책 장치 이름 1번째\)/)
     assert.match(line.stderr, /머신 정책\(.*\)의 상대 장치 이름이 있어 커밋하지 않았다/)
@@ -165,42 +165,42 @@ describe('worker 훅의 비공개 낱말 검사', { concurrency: false }, () => 
     assert.ok(!`${line.stderr}${message.stderr}`.toLowerCase().includes(DEVICE.toLowerCase()))
   })
 
-  test('상대 맥 이름 칸의 낱말은 막지 않고, 정책에 장치 이름이 없으면 검사하지 않는다(REQ7)', () => {
+  test("상대 맥 이름 칸의 낱말은 막지 않고, 정책에 장치 이름이 없으면 검사하지 않는다(REQ7)", () => {
     setWords(null)
     setPolicy([DEVICE])
-    assert.equal(preCommit('peer.txt', 'laptop 에서 받은 값\n').code, 0)
-    g('reset', '-q', '--hard')
+    assert.equal(preCommit("peer.txt", "laptop 에서 받은 값\n").code, 0)
+    g("reset", "-q", "--hard")
     lookups = 0
     setPolicy([])
-    assert.equal(preCommit('none.txt', `${DEVICE}\n`).code, 0)
+    assert.equal(preCommit("none.txt", `${DEVICE}\n`).code, 0)
     assert.equal(lookups, 0)
   })
 
-  test('비공개 저장소면 검사하지 않는다', () => {
-    assert.equal(preCommit('f.txt', `${WORD}\n`, 'private').code, 0)
+  test("비공개 저장소면 검사하지 않는다", () => {
+    assert.equal(preCommit("f.txt", `${WORD}\n`, "private").code, 0)
   })
 
-  test('공개 여부를 읽지 못하면 공개로 보고 검사한다(REQ6)', () => {
-    const done = preCommit('g.txt', `${WORD}\n`, 'unknown')
+  test("공개 여부를 읽지 못하면 공개로 보고 검사한다(REQ6)", () => {
+    const done = preCommit("g.txt", `${WORD}\n`, "unknown")
     assert.equal(done.code, 1, done.stderr)
     assert.equal(lookups, 1)
   })
 
-  test('바이너리로 보이는 파일의 내용도 보고, diff 는 텍스트 변환과 diff 끄기 속성을 무시하는 꼴로 읽는다', () => {
-    const nul = preCommit('n.txt', `앞\0뒤\n${WORD}\n`)
+  test("바이너리로 보이는 파일의 내용도 보고, diff 는 텍스트 변환과 diff 끄기 속성을 무시하는 꼴로 읽는다", () => {
+    const nul = preCommit("n.txt", `앞\0뒤\n${WORD}\n`)
     assert.equal(nul.code, 1, nul.stderr)
     assert.match(nul.stderr, /n\.txt:2/)
     assert.ok(!nul.stderr.includes(WORD))
-    const diff = gitCalls.find((args) => args.includes('-U0'))
-    for (const flag of ['--cached', '--text', '--no-textconv', '--no-ext-diff']) assert.ok(diff?.includes(flag), flag)
+    const diff = gitCalls.find((args) => args.includes("-U0"))
+    for (const flag of ["--cached", "--text", "--no-textconv", "--no-ext-diff"]) assert.ok(diff?.includes(flag), flag)
   })
 
-  test('사용법 밖의 훅 이름은 2 로 끝난다', () => {
-    assert.equal(check(['post-commit']).code, 2)
+  test("사용법 밖의 훅 이름은 2 로 끝난다", () => {
+    assert.equal(check(["post-commit"]).code, 2)
   })
 
-  test('같은 저장소의 연속 커밋은 공개 여부를 한 번만 묻는다(REQ6)', () => {
-    for (const name of ['h1.txt', 'h2.txt', 'h3.txt']) assert.equal(preCommit(name, `${name}\n`).code, 0)
+  test("같은 저장소의 연속 커밋은 공개 여부를 한 번만 묻는다(REQ6)", () => {
+    for (const name of ["h1.txt", "h2.txt", "h3.txt"]) assert.equal(preCommit(name, `${name}\n`).code, 0)
     assert.equal(lookups, 1)
   })
 })

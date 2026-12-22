@@ -49,24 +49,24 @@
 //
 // 환경 변수 DOCKER 로 docker 실행 파일을 바꾼다. 기본 docker.
 
-import { alive as pidAlive } from '../process.ts'
-import { isObject } from '../../core/json.ts'
-import { dockerRules, sharedProjects, DEFAULT_KEEP } from '../../core/docker.ts'
-import type { ContainerRule, DockerRules, ImageRule } from '../../core/docker.ts'
-import { run } from '../proc.ts'
-import type { RunResult } from '../proc.ts'
-import { existsSync } from 'node:fs'
-import { realPath } from '../fs.ts'
-import { allIndexes, updateIndex } from './docker-index.ts'
-import type { DockerIndex } from './docker-index.ts'
-import { allLaunches } from '../launch/launched.ts'
-import { isLive } from '../worker/worker-state.ts'
+import { alive as pidAlive } from "../process.ts"
+import { isObject } from "../../core/json.ts"
+import { dockerRules, sharedProjects, DEFAULT_KEEP } from "../../core/docker.ts"
+import type { ContainerRule, DockerRules, ImageRule } from "../../core/docker.ts"
+import { run } from "../proc.ts"
+import type { RunResult } from "../proc.ts"
+import { existsSync } from "node:fs"
+import { realPath } from "../fs.ts"
+import { allIndexes, updateIndex } from "./docker-index.ts"
+import type { DockerIndex } from "./docker-index.ts"
+import { allLaunches } from "../launch/launched.ts"
+import { isLive } from "../worker/worker-state.ts"
 
-const WORKING_DIR = 'com.docker.compose.project.working_dir'
-const PROJECT = 'com.docker.compose.project'
+const WORKING_DIR = "com.docker.compose.project.working_dir"
+const PROJECT = "com.docker.compose.project"
 // docker 래퍼가 붙이는 라벨(lib/launch/docker-wrapper.ts). DISPATCH 는 모든 자원, CREATED 는 컨테이너에만 붙는다
-export const DISPATCH_LABEL = 'orch.dispatch'
-export const CREATED_LABEL = 'orch.created'
+export const DISPATCH_LABEL = "orch.dispatch"
+export const CREATED_LABEL = "orch.created"
 const TIMEOUT_MS = 60_000
 
 export { dockerRules, sharedProjects, DEFAULT_KEEP }
@@ -88,22 +88,22 @@ export type Runner = (args: string[]) => RunResult
 type Log = (line: string) => void
 
 export function dockerBin(): string {
-  return process.env.DOCKER || 'docker'
+  return process.env.DOCKER || "docker"
 }
 
 const defaultRunner: Runner = (args) => run([dockerBin(), ...args], { timeoutMs: TIMEOUT_MS })
 
 function labelMatches(labels: Record<string, string>, label: string): boolean {
-  const at = label.indexOf('=')
+  const at = label.indexOf("=")
   if (at < 0) return Object.hasOwn(labels, label)
   return labels[label.slice(0, at)] === label.slice(at + 1)
 }
 
 function under(child: string, parent: string): boolean {
-  const base = parent.replace(/\/+$/, '')
+  const base = parent.replace(/\/+$/, "")
   return child === base || child.startsWith(`${base}/`)
 }
-export { alive as pidAlive } from '../process.ts'
+export { alive as pidAlive } from "../process.ts"
 
 export type Verdict = { container: Container; remove: boolean; reason: string }
 
@@ -149,7 +149,7 @@ export function ruleContainers(containers: Container[], rules: ContainerRule[], 
       const named = rule.name ? rule.name.exec(container.name) : null
       if (rule.name && !named) continue
       const pidText = named?.groups?.pid
-      const by = [rule.label && `표식 ${rule.label}`, rule.pattern && `이름 ${rule.pattern}`].filter(Boolean).join(', ')
+      const by = [rule.label && `표식 ${rule.label}`, rule.pattern && `이름 ${rule.pattern}`].filter(Boolean).join(", ")
       if (pidText !== undefined) {
         const pid = Number(pidText)
         if (!/^\d+$/.test(pidText) || pid <= 0) out.push({ container, remove: false, reason: `${by}: 이름의 PID ${pidText} 를 읽지 못했다` })
@@ -188,7 +188,7 @@ export function reclaimCandidates(repo: string, opts: { worktree?: string; index
 // 살아 있는 dispatch(lib/worker/worker-state.ts 의 isLive)를 뺀다. 워크트리가 남은 것은 gone 이 false 라 뺀다.
 // judge 는 보지 않는다. 띄우기 기록이 옮겨졌어도 인덱스와 워크트리 부재가 있으면 끝난 것으로 본다
 export function finishedReclaims(candidates: Reclaim[], workers: Record<string, unknown>[], gone: (path: string) => boolean = (path) => !existsSync(path)): Reclaim[] {
-  const live = new Set(workers.filter((row) => isLive(row)).map((row) => String(row.dispatchId ?? '')))
+  const live = new Set(workers.filter((row) => isLive(row)).map((row) => String(row.dispatchId ?? "")))
   return candidates.filter((r) => !live.has(r.dispatch) && gone(r.worktree))
 }
 
@@ -230,7 +230,7 @@ export function ruleImages(images: Image[], containers: Container[], rules: Imag
   for (const container of containers) users.set(container.image, container.name)
   const groups = new Map<string, { rule: ImageRule; images: Image[] }>()
   for (const image of images) {
-    if (image.tag === '<none>' || image.repository === '<none>') continue
+    if (image.tag === "<none>" || image.repository === "<none>") continue
     const rule = rules.find((r) => r.repository.test(image.repository))
     if (!rule) continue
     const group = groups.get(image.repository) ?? { rule, images: [] }
@@ -252,7 +252,7 @@ export function ruleImages(images: Image[], containers: Container[], rules: Imag
 }
 
 function firstLine(result: RunResult): string {
-  return (result.stderr.trim() || result.stdout.trim()).split('\n')[0] || `종료 코드 ${result.code}`
+  return (result.stderr.trim() || result.stdout.trim()).split("\n")[0] || `종료 코드 ${result.code}`
 }
 
 class DockerUnavailable extends Error {}
@@ -271,7 +271,7 @@ function daemonStopped(message: string): boolean {
 }
 
 function readContainers(runner: Runner, log: Log): (Container & { mounts: string[]; volumes: string[] })[] | null {
-  const ids = runner(['ps', '-aq', '--no-trunc'])
+  const ids = runner(["ps", "-aq", "--no-trunc"])
   if (ids.code === 127 && /\b(?:ENOENT|command not found)\b/.test(firstLine(ids))) {
     log(`Docker 정리 건너뜀: 실행 파일이 없어 컨테이너 0개로 본다 (${firstLine(ids)})`)
     return null
@@ -282,11 +282,11 @@ function readContainers(runner: Runner, log: Log): (Container & { mounts: string
   }
   if (ids.code !== 0) throw new DockerUnavailable(`컨테이너 목록을 읽지 못했다 (${firstLine(ids)})`)
   const list = ids.stdout
-    .split('\n')
+    .split("\n")
     .map((line) => line.trim())
     .filter(Boolean)
   if (!list.length) return []
-  const inspected = call(runner, ['container', 'inspect', ...list])
+  const inspected = call(runner, ["container", "inspect", ...list])
   // 목록과 inspect 사이에 사라진 컨테이너가 있으면 종료 코드가 1 이어도 나머지는 JSON 으로 나온다
   if (
     inspected.code !== 0 &&
@@ -294,30 +294,30 @@ function readContainers(runner: Runner, log: Log): (Container & { mounts: string
       !inspected.stderr.trim() ||
       !inspected.stderr
         .trim()
-        .split('\n')
+        .split("\n")
         .every((line) => /^(?:Error: |Error response from daemon: )No such (?:object|container): /i.test(line)))
   ) {
     throw new DockerUnavailable(`컨테이너 정보를 읽지 못했다 (${firstLine(inspected)})`)
   }
   let rows: unknown
   try {
-    rows = JSON.parse(inspected.stdout || '[]')
+    rows = JSON.parse(inspected.stdout || "[]")
   } catch {
     throw new DockerUnavailable(`컨테이너 정보를 읽지 못했다 (${firstLine(inspected)})`)
   }
-  if (!Array.isArray(rows)) throw new DockerUnavailable('컨테이너 정보가 목록이 아니다')
+  if (!Array.isArray(rows)) throw new DockerUnavailable("컨테이너 정보가 목록이 아니다")
   return rows.filter(isObject).map((row) => {
     const config = isObject(row.Config) ? row.Config : {}
     const state = isObject(row.State) ? row.State : {}
     const labels = isObject(config.Labels) ? (config.Labels as Record<string, string>) : {}
     return {
-      id: String(row.Id ?? ''),
-      name: String(row.Name ?? '').replace(/^\//, ''),
+      id: String(row.Id ?? ""),
+      name: String(row.Name ?? "").replace(/^\//, ""),
       running: state.Running === true,
-      image: String(row.Image ?? ''),
+      image: String(row.Image ?? ""),
       labels,
-      mounts: Array.isArray(row.Mounts) ? row.Mounts.filter(isObject).flatMap((mount) => (mount.Type === 'bind' && typeof mount.Source === 'string' ? [mount.Source] : [])) : [],
-      volumes: Array.isArray(row.Mounts) ? row.Mounts.filter(isObject).flatMap((mount) => (mount.Type === 'volume' && typeof mount.Name === 'string' ? [mount.Name] : [])) : [],
+      mounts: Array.isArray(row.Mounts) ? row.Mounts.filter(isObject).flatMap((mount) => (mount.Type === "bind" && typeof mount.Source === "string" ? [mount.Source] : [])) : [],
+      volumes: Array.isArray(row.Mounts) ? row.Mounts.filter(isObject).flatMap((mount) => (mount.Type === "volume" && typeof mount.Name === "string" ? [mount.Name] : [])) : [],
     }
   })
 }
@@ -356,25 +356,25 @@ export function dockerWorktreeBlocker(
 }
 
 function readImages(runner: Runner): Image[] {
-  const listed = call(runner, ['image', 'ls', '--no-trunc', '--format', '{{.Repository}}\t{{.Tag}}\t{{.ID}}'])
+  const listed = call(runner, ["image", "ls", "--no-trunc", "--format", "{{.Repository}}\t{{.Tag}}\t{{.ID}}"])
   if (listed.code !== 0) throw new DockerUnavailable(`이미지 목록을 읽지 못했다 (${firstLine(listed)})`)
   const rows = listed.stdout
-    .split('\n')
-    .map((line) => line.split('\t'))
+    .split("\n")
+    .map((line) => line.split("\t"))
     .filter((cols) => cols.length >= 3)
   const ids = [...new Set(rows.map((cols) => cols[2]))]
   const created = new Map<string, string>()
   if (ids.length) {
-    const inspected = call(runner, ['image', 'inspect', '--format', '{{.Id}}\t{{.Created}}', ...ids])
-    for (const line of inspected.stdout.split('\n')) {
-      const [id, at] = line.split('\t')
+    const inspected = call(runner, ["image", "inspect", "--format", "{{.Id}}\t{{.Created}}", ...ids])
+    for (const line of inspected.stdout.split("\n")) {
+      const [id, at] = line.split("\t")
       if (id && at) created.set(id, at)
     }
   }
-  return rows.map(([repository, tag, id]) => ({ repository, tag, id, created: created.get(id) ?? '' }))
+  return rows.map(([repository, tag, id]) => ({ repository, tag, id, created: created.get(id) ?? "" }))
 }
 
-const short = (id: string): string => id.replace(/^sha256:/, '').slice(0, 12)
+const short = (id: string): string => id.replace(/^sha256:/, "").slice(0, 12)
 
 export type CleanupOptions = {
   worktrees?: string[]
@@ -395,11 +395,11 @@ export type CleanupOptions = {
 
 // 크기 문자열(Docker 의 10진 단위, 예: 4.553kB, 1.2GB)을 바이트로 바꾼다. 읽지 못하면 null
 export function parseSize(text: unknown): number | null {
-  if (typeof text === 'number') return Number.isFinite(text) && text >= 0 ? text : null
-  if (typeof text !== 'string') return null
+  if (typeof text === "number") return Number.isFinite(text) && text >= 0 ? text : null
+  if (typeof text !== "string") return null
   const m = /^\s*([\d.]+)\s*(B|kB|KB|MB|GB|TB)\s*$/i.exec(text)
   if (!m) return null
-  const unit = { b: 1, kb: 1e3, mb: 1e6, gb: 1e9, tb: 1e12 }[m[2].toLowerCase() as 'b' | 'kb' | 'mb' | 'gb' | 'tb']
+  const unit = { b: 1, kb: 1e3, mb: 1e6, gb: 1e9, tb: 1e12 }[m[2].toLowerCase() as "b" | "kb" | "mb" | "gb" | "tb"]
   const value = Number(m[1])
   return Number.isFinite(value) ? Math.round(value * unit) : null
 }
@@ -407,9 +407,9 @@ export function parseSize(text: unknown): number | null {
 // 바이트를 Docker 와 같은 10진 단위로 쓴다
 export function formatSize(bytes: number): string {
   if (bytes < 1000) return `${bytes}B`
-  const units = ['kB', 'MB', 'GB', 'TB']
+  const units = ["kB", "MB", "GB", "TB"]
   let value = bytes
-  let unit = 'B'
+  let unit = "B"
   for (const next of units) {
     if (value < 1000) break
     value /= 1000
@@ -421,7 +421,7 @@ export function formatSize(bytes: number): string {
 // 크기 목록의 합. 머리 주석의 요약 크기 규칙이다
 export function sizeText(sizes: (number | null)[]): string {
   const known = sizes.filter((n): n is number => n !== null)
-  if (sizes.length && !known.length) return '크기를 알 수 없음'
+  if (sizes.length && !known.length) return "크기를 알 수 없음"
   const sum = formatSize(known.reduce((a, b) => a + b, 0))
   return known.length < sizes.length ? `${sum}(일부 크기를 알 수 없음)` : sum
 }
@@ -432,7 +432,7 @@ function onlyMissing(result: RunResult): boolean {
   if (result.timedOut || !result.stderr.trim()) return false
   return result.stderr
     .trim()
-    .split('\n')
+    .split("\n")
     .every((line) => /^(?:Error: |Error response from daemon: )No such (?:object|image|container|volume): /i.test(line))
 }
 
@@ -441,7 +441,7 @@ function inspectRows(runner: Runner, args: string[], what: string): Record<strin
   if (!onlyMissing(result)) throw new DockerUnavailable(`${what} 정보를 읽지 못했다 (${firstLine(result)})`)
   let rows: unknown
   try {
-    rows = JSON.parse(result.stdout || '[]')
+    rows = JSON.parse(result.stdout || "[]")
   } catch {
     throw new DockerUnavailable(`${what} 정보를 읽지 못했다 (${firstLine(result)})`)
   }
@@ -450,7 +450,7 @@ function inspectRows(runner: Runner, args: string[], what: string): Record<strin
 
 // 지금 Docker 데몬의 ID. 읽지 못하면 null 이다
 export function daemonId(runner: Runner): string | null {
-  const result = runner(['info', '--format', '{{.ID}}'])
+  const result = runner(["info", "--format", "{{.ID}}"])
   return result.code === 0 ? result.stdout.trim() || null : null
 }
 
@@ -458,15 +458,15 @@ export function daemonId(runner: Runner): string | null {
 function inspectImages(runner: Runner, ids: string[]): Map<string, ImageInfo> {
   const out = new Map<string, ImageInfo>()
   if (!ids.length) return out
-  for (const row of inspectRows(runner, ['image', 'inspect', ...ids], '이미지')) {
-    const id = String(row.Id ?? '')
+  for (const row of inspectRows(runner, ["image", "inspect", ...ids], "이미지")) {
+    const id = String(row.Id ?? "")
     const config = isObject(row.Config) ? row.Config : {}
-    const tags = Array.isArray(row.RepoTags) ? row.RepoTags.filter((t): t is string => typeof t === 'string') : []
+    const tags = Array.isArray(row.RepoTags) ? row.RepoTags.filter((t): t is string => typeof t === "string") : []
     out.set(id, {
       id,
-      ref: tags[0] ?? '<none>:<none>',
+      ref: tags[0] ?? "<none>:<none>",
       labels: isObject(config.Labels) ? (config.Labels as Record<string, string>) : {},
-      size: typeof row.Size === 'number' ? row.Size : null,
+      size: typeof row.Size === "number" ? row.Size : null,
       built: builtHere(row),
     })
   }
@@ -477,8 +477,8 @@ function containerSizes(runner: Runner, ids: string[]): Map<string, number> {
   const out = new Map<string, number>()
   if (!ids.length) return out
   try {
-    for (const row of inspectRows(runner, ['container', 'inspect', '--size', ...ids], '컨테이너 크기')) {
-      if (typeof row.SizeRw === 'number') out.set(String(row.Id ?? ''), row.SizeRw)
+    for (const row of inspectRows(runner, ["container", "inspect", "--size", ...ids], "컨테이너 크기")) {
+      if (typeof row.SizeRw === "number") out.set(String(row.Id ?? ""), row.SizeRw)
     }
   } catch (e) {
     if (!(e instanceof DockerUnavailable)) throw e
@@ -488,15 +488,15 @@ function containerSizes(runner: Runner, ids: string[]): Map<string, number> {
 
 // orch.dispatch 라벨 키가 있는 볼륨과 그 라벨
 function labeledVolumes(runner: Runner): { name: string; labels: Record<string, string> }[] {
-  const listed = call(runner, ['volume', 'ls', '-q', '--filter', `label=${DISPATCH_LABEL}`])
+  const listed = call(runner, ["volume", "ls", "-q", "--filter", `label=${DISPATCH_LABEL}`])
   if (listed.code !== 0) throw new DockerUnavailable(`볼륨 목록을 읽지 못했다 (${firstLine(listed)})`)
   const names = listed.stdout
-    .split('\n')
+    .split("\n")
     .map((line) => line.trim())
     .filter(Boolean)
   if (!names.length) return []
-  return inspectRows(runner, ['volume', 'inspect', ...names], '볼륨').map((row) => ({
-    name: String(row.Name ?? ''),
+  return inspectRows(runner, ["volume", "inspect", ...names], "볼륨").map((row) => ({
+    name: String(row.Name ?? ""),
     labels: isObject(row.Labels) ? (row.Labels as Record<string, string>) : {},
   }))
 }
@@ -504,15 +504,15 @@ function labeledVolumes(runner: Runner): { name: string; labels: Record<string, 
 function volumeSizes(runner: Runner, names: string[]): Map<string, number> {
   const out = new Map<string, number>()
   if (!names.length) return out
-  const listed = call(runner, ['system', 'df', '-v', '--format', '{{json .Volumes}}'])
+  const listed = call(runner, ["system", "df", "-v", "--format", "{{json .Volumes}}"])
   if (listed.code !== 0) return out
   try {
-    const rows: unknown = JSON.parse(listed.stdout || '[]')
+    const rows: unknown = JSON.parse(listed.stdout || "[]")
     if (!Array.isArray(rows)) return out
     for (const row of rows.filter(isObject)) {
       const usage = isObject(row.UsageData) ? row.UsageData.Size : undefined
       const size = parseSize(usage ?? row.Size)
-      if (typeof row.Name === 'string' && size !== null && size >= 0) out.set(row.Name, size)
+      if (typeof row.Name === "string" && size !== null && size >= 0) out.set(row.Name, size)
     }
   } catch {
     // 크기를 모르면 요약이 그 항목만 모른다고 쓴다
@@ -522,21 +522,21 @@ function volumeSizes(runner: Runner, names: string[]): Map<string, number> {
 
 // 지운 컨테이너의 compose 프로젝트 가운데 모든 컨테이너가 지운 워크트리 것인 프로젝트의 네트워크를 지운다
 function removeNetworks(runner: Runner, projects: Set<string>, opts: CleanupOptions): void {
-  const verb = opts.apply ? '삭제' : '지울 것'
+  const verb = opts.apply ? "삭제" : "지울 것"
   for (const project of [...projects].sort()) {
-    const listed = call(runner, ['network', 'ls', '--filter', `label=${PROJECT}=${project}`, '--format', '{{.ID}}\t{{.Name}}'])
+    const listed = call(runner, ["network", "ls", "--filter", `label=${PROJECT}=${project}`, "--format", "{{.ID}}\t{{.Name}}"])
     if (listed.code !== 0) {
       opts.log(`Docker 네트워크 남김 ${project}: 목록을 읽지 못했다 (${firstLine(listed)})`)
       continue
     }
-    for (const line of listed.stdout.split('\n')) {
-      const [id, name] = line.split('\t')
+    for (const line of listed.stdout.split("\n")) {
+      const [id, name] = line.split("\t")
       if (!id) continue
       if (!opts.apply) {
         opts.log(`Docker 네트워크 ${verb} ${name}: compose 프로젝트 ${project}`)
         continue
       }
-      const removed = call(runner, ['network', 'rm', id])
+      const removed = call(runner, ["network", "rm", id])
       if (removed.code === 0) opts.log(`Docker 네트워크 ${verb} ${name}: compose 프로젝트 ${project}`)
       else opts.log(`Docker 네트워크 남김 ${name}: 삭제 실패 (${firstLine(removed)})`)
     }
@@ -553,14 +553,14 @@ export function dockerCleanup(opts: CleanupOptions): void {
   let reclaim = opts.reclaim ?? []
   const gone = opts.gone ?? ((path: string) => !existsSync(path))
   if (!worktrees.length && !rules.containers.length && !rules.images.length && !reclaim.length) return
-  const verb = opts.apply ? '삭제' : '지울 것'
+  const verb = opts.apply ? "삭제" : "지울 것"
   try {
     const containers = readContainers(runner, opts.log)
     if (containers === null) return
     const daemon = reclaim.length ? daemonId(runner) : null
     reclaim = reclaim.filter((r) => {
       if (!r.index || r.index.daemon === daemon) return true
-      opts.log(`Docker 인덱스 남김 ${r.dispatch}: ${daemon ? '다른 Docker 데몬에서 만든 자원의 기록이다' : '지금 Docker 데몬의 ID 를 읽지 못했다'}`)
+      opts.log(`Docker 인덱스 남김 ${r.dispatch}: ${daemon ? "다른 Docker 데몬에서 만든 자원의 기록이다" : "지금 Docker 데몬의 ID 를 읽지 못했다"}`)
       return false
     })
     // 인덱스가 가리키는 워크트리는 그 경로가 없을 때만 compose 작업 폴더 귀속에 넣는다
@@ -595,7 +595,7 @@ export function dockerCleanup(opts: CleanupOptions): void {
         continue
       }
       if (opts.apply) {
-        const removed = call(runner, ['rm', '-f', '-v', container.id])
+        const removed = call(runner, ["rm", "-f", "-v", container.id])
         if (removed.code !== 0) {
           opts.log(`Docker 컨테이너 남김 ${label}: 삭제 실패 (${firstLine(removed)})`)
           continue
@@ -610,7 +610,7 @@ export function dockerCleanup(opts: CleanupOptions): void {
       const project = v.container.labels[PROJECT]
       if (!project || !removedIds.has(v.container.id)) continue
       const others = containers.filter((c) => c.labels[PROJECT] === project && !removedIds.has(c.id))
-      if (others.length) opts.log(`Docker 네트워크 남김 ${project}: 같은 compose 프로젝트의 다른 컨테이너 ${others.map((c) => c.name).join(', ')} 가 있다`)
+      if (others.length) opts.log(`Docker 네트워크 남김 ${project}: 같은 compose 프로젝트의 다른 컨테이너 ${others.map((c) => c.name).join(", ")} 가 있다`)
       else projects.add(project)
     }
     removeNetworks(runner, projects, opts)
@@ -618,7 +618,7 @@ export function dockerCleanup(opts: CleanupOptions): void {
     const usedBy = owned.filter((v) => removedIds.has(v.container.id)).map((v) => v.container.image)
     if (reclaim.length || usedBy.length) reclaimLabeled(runner, opts, reclaim, daemon, left, usedBy, tally, gone)
     if (tally.containers.length || tally.images.length || tally.volumes.length) {
-      const head = opts.apply ? 'Docker 회수 요약:' : 'Docker 회수 요약(지울 것):'
+      const head = opts.apply ? "Docker 회수 요약:" : "Docker 회수 요약(지울 것):"
       opts.log(
         `${head} 컨테이너 ${tally.containers.length} ${sizeText(tally.containers)}, 이미지 ${tally.images.length} ${sizeText(tally.images)}, ` +
           `볼륨 ${tally.volumes.length} ${sizeText(tally.volumes)}. VM 디스크 파일은 줄지 않는다`,
@@ -632,7 +632,7 @@ export function dockerCleanup(opts: CleanupOptions): void {
         continue
       }
       if (opts.apply) {
-        const removed = call(runner, ['image', 'rm', ref])
+        const removed = call(runner, ["image", "rm", ref])
         if (removed.code !== 0) {
           opts.log(`Docker 이미지 남김 ${ref}: 삭제 실패 (${firstLine(removed)})`)
           continue
@@ -648,7 +648,7 @@ export function dockerCleanup(opts: CleanupOptions): void {
 
 // 라벨 회수의 이미지, 볼륨, 「라벨 없어 남김」 과 인덱스 갱신. left 는 이번에 지우지 않은 컨테이너, usedBy 는 이번에 지운 귀속 컨테이너가 쓰던 이미지 ID 다
 function reclaimLabeled(runner: Runner, opts: CleanupOptions, reclaim: Reclaim[], daemon: string | null, left: Container[], usedBy: string[], tally: Tally, gone: (path: string) => boolean): void {
-  const verb = opts.apply ? '삭제' : '지울 것'
+  const verb = opts.apply ? "삭제" : "지울 것"
   const indexed = reclaim.flatMap((r) => r.index?.resources.images ?? [])
   const images = inspectImages(runner, [...new Set([...indexed, ...usedBy])])
   const userOf = (id: string) => left.find((c) => c.image === id)
@@ -677,7 +677,7 @@ function reclaimLabeled(runner: Runner, opts: CleanupOptions, reclaim: Reclaim[]
         continue
       }
       if (opts.apply) {
-        const removed = call(runner, ['image', 'rm', '-f', id])
+        const removed = call(runner, ["image", "rm", "-f", id])
         if (removed.code !== 0 && !/No such image/i.test(removed.stderr)) {
           opts.log(`Docker 이미지 남김 ${label}: 삭제 실패 (${firstLine(removed)})`)
           continue
@@ -705,7 +705,7 @@ function reclaimLabeled(runner: Runner, opts: CleanupOptions, reclaim: Reclaim[]
       continue
     }
     if (opts.apply) {
-      const removed = call(runner, ['volume', 'rm', volume.name])
+      const removed = call(runner, ["volume", "rm", volume.name])
       if (removed.code !== 0 && !/no such volume/i.test(removed.stderr)) {
         opts.log(`Docker 볼륨 남김 ${volume.name}: 삭제 실패 (${firstLine(removed)})`)
         ;(keepVolumes.get(d) ?? keepVolumes.set(d, new Set()).get(d)!).add(volume.name)
@@ -719,7 +719,7 @@ function reclaimLabeled(runner: Runner, opts: CleanupOptions, reclaim: Reclaim[]
   for (const id of new Set(usedBy)) {
     const info = images.get(id)
     if (!info || info.labels[DISPATCH_LABEL] || !info.built) continue
-    opts.log(`라벨 없어 남김 ${info.ref} (${short(id)}) ${info.size === null ? '크기를 알 수 없음' : formatSize(info.size)}`)
+    opts.log(`라벨 없어 남김 ${info.ref} (${short(id)}) ${info.size === null ? "크기를 알 수 없음" : formatSize(info.size)}`)
   }
   if (!opts.apply) return
   const update = opts.updateIndex ?? updateIndex
@@ -730,7 +730,7 @@ function reclaimLabeled(runner: Runner, opts: CleanupOptions, reclaim: Reclaim[]
     if (!r.index && (!kept.size || !daemon)) continue
     try {
       update(r.dispatch, (current) => {
-        const base = current ?? { dispatch: r.dispatch, repo: r.repo, worktree: r.worktree, daemon: daemon ?? '', resources: { containers: [], images: [], volumes: [] } }
+        const base = current ?? { dispatch: r.dispatch, repo: r.repo, worktree: r.worktree, daemon: daemon ?? "", resources: { containers: [], images: [], volumes: [] } }
         // 회수하는 사이 다른 데몬의 인덱스로 바뀌었으면 건드리지 않는다
         if (base.daemon !== daemon) return base
         const keep = (list: string[]) => list.filter((x) => !removed.has(x))

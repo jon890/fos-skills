@@ -1,10 +1,10 @@
-import { createHash } from 'node:crypto'
-import { DEFAULT_REVIEW_MAX_ROUNDS } from '../../core/auto-merge.ts'
-import type { ReviewCapHandling, ReviewNote, TrustedReviewBot } from '../../core/auto-merge.ts'
-import { github } from '../github/port.ts'
-import { firstReviewOnly, type FirstReviewOnly } from './review-once.ts'
-import { botReviewAssigned, timelineCommit } from '../../core/review-timeline.ts'
-import type { Actor, Comment, ReviewNodes, ReviewTimelineItem, Thread } from '../github/review-pages.ts'
+import { createHash } from "node:crypto"
+import { DEFAULT_REVIEW_MAX_ROUNDS } from "../../core/auto-merge.ts"
+import type { ReviewCapHandling, ReviewNote, TrustedReviewBot } from "../../core/auto-merge.ts"
+import { github } from "../github/port.ts"
+import { firstReviewOnly, type FirstReviewOnly } from "./review-once.ts"
+import { botReviewAssigned, timelineCommit } from "../../core/review-timeline.ts"
+import type { Actor, Comment, ReviewNodes, ReviewTimelineItem, Thread } from "../github/review-pages.ts"
 
 export type { Actor, ReviewTimelineItem }
 export type BotReviewData = ReviewNodes & { firstReviewOnly?: FirstReviewOnly }
@@ -30,11 +30,11 @@ export function loadBotReviewSnapshot(repo: string, target: ReviewTarget, head: 
 
 // 버전 봇처럼 사람이 아닌 계정이 연 PR 인가. 이런 PR 에는 작성자가 리뷰 요청을 달지 않는다
 export function openedByBot(data: BotReviewData): boolean {
-  return data.author?.__typename === 'Bot'
+  return data.author?.__typename === "Bot"
 }
 
 function fromBot(author: Actor, bot: TrustedReviewBot): boolean {
-  return author?.__typename === 'Bot' && author.login.toLowerCase() === bot.login
+  return author?.__typename === "Bot" && author.login.toLowerCase() === bot.login
 }
 
 function receiptCommit(body: string, bot: TrustedReviewBot): string | null {
@@ -68,19 +68,19 @@ export function hasCurrentBotReceipt(head: string, data: BotReviewData, bot: Tru
     data.reviews.some(
       (review) =>
         fromBot(review.author, bot) &&
-        review.state !== 'PENDING' &&
-        review.state !== 'DISMISSED' &&
-        review.state !== 'CHANGES_REQUESTED' &&
+        review.state !== "PENDING" &&
+        review.state !== "DISMISSED" &&
+        review.state !== "CHANGES_REQUESTED" &&
         review.commit?.oid.toLowerCase() === head &&
         matches(review.body),
     )
   )
 }
 
-const CODEX_LOGIN = 'chatgpt-codex-connector'
-const RUNNING_STATUSES = ['in_progress', 'running', 'pending', 'queued']
-export const REVIEW_RETRY_PREFIX = '<!-- orch-bot-review-retry:'
-export const REVIEW_BASELINE_PREFIX = '<!-- orch-bot-review-baseline:'
+const CODEX_LOGIN = "chatgpt-codex-connector"
+const RUNNING_STATUSES = ["in_progress", "running", "pending", "queued"]
+export const REVIEW_RETRY_PREFIX = "<!-- orch-bot-review-retry:"
+export const REVIEW_BASELINE_PREFIX = "<!-- orch-bot-review-baseline:"
 
 // Codex 요약 댓글의 codex-review-state 가 지금 HEAD 를 어디까지 리뷰했는가. 그 HEAD 의 상태가 없으면 null 이다
 function codexReviewState(
@@ -88,7 +88,7 @@ function codexReviewState(
   data: BotReviewData,
   bot: TrustedReviewBot,
 ): {
-  status: 'running' | 'finished' | 'failed'
+  status: "running" | "finished" | "failed"
   comment: Comment
 } | null {
   if (bot.login !== CODEX_LOGIN) return null
@@ -102,7 +102,7 @@ function codexReviewState(
       if (review?.commit_sha !== head) continue
       const at = comment.updatedAt ?? comment.createdAt
       if (found && at < (found.comment.updatedAt ?? found.comment.createdAt)) continue
-      const status = RUNNING_STATUSES.includes(review.status) ? 'running' : review.status === 'failed' ? 'failed' : 'finished'
+      const status = RUNNING_STATUSES.includes(review.status) ? "running" : review.status === "failed" ? "failed" : "finished"
       found = { status, comment }
     } catch {
       continue
@@ -114,22 +114,22 @@ function codexReviewState(
 function failureOf(comment: Comment): { fingerprint: string; at: string } {
   const at = comment.updatedAt ?? comment.createdAt
   return {
-    fingerprint: createHash('sha256')
+    fingerprint: createHash("sha256")
       .update(JSON.stringify([comment.id, at, comment.body]))
-      .digest('hex'),
+      .digest("hex"),
     at,
   }
 }
 
 export function failedBotReview(head: string, data: BotReviewData, bot: TrustedReviewBot): ReturnType<typeof failureOf> | undefined {
   const state = codexReviewState(head, data, bot)
-  return state?.status === 'failed' ? failureOf(state.comment) : undefined
+  return state?.status === "failed" ? failureOf(state.comment) : undefined
 }
 
 // 현재 HEAD 의 대기 중인 요청이나 진행 표시가 있으면 새 요청도 기다린다. Codex 는 PR 요약 댓글을 갱신해 진행 상태를 알린다.
 export function botReviewRunning(head: string, data: BotReviewData, bot: TrustedReviewBot): boolean {
-  if (data.reviews.some((review) => fromBot(review.author, bot) && review.state === 'PENDING' && review.commit?.oid === head)) return true
-  return codexReviewState(head, data, bot)?.status === 'running' || botReviewRequested(head, data, bot)
+  if (data.reviews.some((review) => fromBot(review.author, bot) && review.state === "PENDING" && review.commit?.oid === head)) return true
+  return codexReviewState(head, data, bot)?.status === "running" || botReviewRequested(head, data, bot)
 }
 
 // 머지 전 검사 --wait 가 봇 리뷰를 더 기다릴지 보는 진행 표시. botReviewRunning 에 더해, 봇이 PR 본문에 👀(EYES) 리액션을 달았고
@@ -137,7 +137,7 @@ export function botReviewRunning(head: string, data: BotReviewData, bot: Trusted
 // 👀 는 커밋에 묶이지 않아 리뷰가 끝난 뒤에도 남을 수 있다. 그래서 시간 상한이 있는 머지 전 검사 대기만 쓰고, 루프의 리뷰 요청과 앞 리뷰 인정은 쓰지 않는다
 export function botReviewInProgress(head: string, data: BotReviewData, bot: TrustedReviewBot): boolean {
   if (botReviewRunning(head, data, bot)) return true
-  const eyes = (data.reactions ?? []).some((reaction) => reaction.content === 'EYES' && fromBot(reaction.reactor, bot))
+  const eyes = (data.reactions ?? []).some((reaction) => reaction.content === "EYES" && fromBot(reaction.reactor, bot))
   return eyes && codexReviewState(head, data, bot) === null && !hasCurrentBotReceipt(head, data, bot)
 }
 
@@ -157,11 +157,11 @@ export function botReviewRequested(head: string, data: BotReviewData, bot: Trust
   const summary = codexReviewState(head, data, bot)
   const finished =
     hasCurrentBotReceipt(head, data, bot) ||
-    summary?.status === 'finished' ||
-    data.reviews.some((review) => fromBot(review.author, bot) && review.commit?.oid === head && review.state !== 'PENDING' && review.state !== 'DISMISSED')
+    summary?.status === "finished" ||
+    data.reviews.some((review) => fromBot(review.author, bot) && review.commit?.oid === head && review.state !== "PENDING" && review.state !== "DISMISSED")
   if (finished) return rerequestedAfterResult(head, data, bot)
 
-  if (summary?.status === 'failed') {
+  if (summary?.status === "failed") {
     const { fingerprint } = failureOf(summary.comment)
     return data.comments.some((comment) => {
       const [command, ...lines] = comment.body.trim().split(/\r?\n/)
@@ -179,11 +179,11 @@ export function botReviewRequested(head: string, data: BotReviewData, bot: Trust
   if (botReviewAssigned(sinceHead, bot.login)) return true
 
   if (!bot.requestComment) return false
-  const commentIds = new Set(sinceHead.filter((item) => item.__typename === 'IssueComment').map((item) => item.id))
+  const commentIds = new Set(sinceHead.filter((item) => item.__typename === "IssueComment").map((item) => item.id))
   return data.comments.some((comment) => {
     const [command, ...lines] = comment.body.trim().split(/\r?\n/)
     if (command.trim() !== bot.requestComment) return false
-    const marker = lines.find((line) => line.startsWith('<!-- orch-bot-review-request:'))
+    const marker = lines.find((line) => line.startsWith("<!-- orch-bot-review-request:"))
     return marker === undefined ? Boolean(comment.id && commentIds.has(comment.id)) : marker === `<!-- orch-bot-review-request:${head} -->`
   })
 }
@@ -202,19 +202,19 @@ function rerequestedAfterResult(head: string, data: BotReviewData, bot: TrustedR
     if (comment.id && commit && head.startsWith(commit)) results.add(comment.id)
   }
   for (const review of data.reviews) {
-    if (review.id && fromBot(review.author, bot) && review.commit?.oid.toLowerCase() === head && review.state !== 'PENDING' && review.state !== 'DISMISSED') results.add(review.id)
+    if (review.id && fromBot(review.author, bot) && review.commit?.oid.toLowerCase() === head && review.state !== "PENDING" && review.state !== "DISMISSED") results.add(review.id)
   }
   const requests = new Set(
     data.comments.flatMap((comment) => {
       const [command, ...lines] = comment.body.trim().split(/\r?\n/)
-      const marker = lines.find((line) => line.startsWith('<!-- orch-bot-review-request:'))
+      const marker = lines.find((line) => line.startsWith("<!-- orch-bot-review-request:"))
       const forHead = marker === undefined || marker === `<!-- orch-bot-review-request:${head} -->`
       return comment.id && command.trim() === bot.requestComment && forHead ? [comment.id] : []
     }),
   )
   const lastResult = timeline.findLastIndex((item, at) => at > headAt && item.id !== undefined && results.has(item.id))
   if (lastResult < 0) return false
-  return timeline.slice(lastResult + 1).some((item) => item.__typename === 'IssueComment' && item.id !== undefined && requests.has(item.id))
+  return timeline.slice(lastResult + 1).some((item) => item.__typename === "IssueComment" && item.id !== undefined && requests.has(item.id))
 }
 
 // 줄 댓글 첫 줄의 등급 배지(![P1 Badge]). 읽지 못하면 null 이다
@@ -223,7 +223,7 @@ const BADGES = /!\[P(\d) Badge\]/g
 
 // 줄 댓글은 첫 배지로 등급을 읽는다. P0·P1·P2 이거나 배지를 읽지 못하면 막는 지적이다(안전한 쪽. 코디네이터 2026-11-26)
 function blockingThread(body: string | undefined): boolean {
-  const level = BADGE.exec(body ?? '')?.[1]
+  const level = BADGE.exec(body ?? "")?.[1]
   return level === undefined || Number(level) <= 2
 }
 
@@ -276,7 +276,7 @@ function commitOrder(data: BotReviewData, commit: string): number {
 // 수정 회신은 고친 커밋을 push 한 뒤 달므로 이 커밋은 지적을 고친 커밋과 같거나 뒤다
 function fixedCommit(data: BotReviewData, thread: Thread): string | null | undefined {
   if (!thread.isResolved) return undefined
-  const commits = (thread.replies?.nodes ?? []).filter((reply) => reply.author !== null && reply.author.__typename !== 'Bot').map((reply) => reply.pullRequestReview?.commit?.oid.toLowerCase())
+  const commits = (thread.replies?.nodes ?? []).filter((reply) => reply.author !== null && reply.author.__typename !== "Bot").map((reply) => reply.pullRequestReview?.commit?.oid.toLowerCase())
   if (commits.length === 0) return undefined
   if (commits.some((commit) => commit === undefined || commitOrder(data, commit) < 0)) return null
   return (commits as string[]).reduce((last, commit) => (commitOrder(data, commit) > commitOrder(data, last) ? commit : last))
@@ -309,10 +309,10 @@ function blockingFindings(data: BotReviewData, bot: TrustedReviewBot, declined?:
   for (const thread of data.reviewThreads) {
     const first = thread.comments.nodes[0]
     if (!first || !fromBot(first.author, bot)) continue
-    const waived = !!(thread.isResolved && (declined?.has(thread.id ?? '') || declined?.has(first.id ?? '')))
+    const waived = !!(thread.isResolved && (declined?.has(thread.id ?? "") || declined?.has(first.id ?? "")))
     if (blockingThread(first.body) && !waived) {
       const fixed = fixedCommit(data, thread)
-      const minor = data.firstReviewOnly !== undefined && !BADGE.test(first.body ?? '')
+      const minor = data.firstReviewOnly !== undefined && !BADGE.test(first.body ?? "")
       blocking.push({ at: first.originalCommit?.oid.toLowerCase(), ...(fixed === undefined ? {} : { fixed }), ...(minor ? { minor: true as const } : {}) })
       // minor 지적의 빈 부모 리뷰는 그 지적과 같은 것이라 따로 재리뷰 대상으로 세지 않는다. 미해결 스레드는 판정이 따로 막는다
       if (minor) markClear(first.pullRequestReview?.id, true)
@@ -321,17 +321,17 @@ function blockingFindings(data: BotReviewData, bot: TrustedReviewBot, declined?:
     markClear(first.pullRequestReview?.id, waived)
   }
   for (const review of data.reviews) {
-    if (!fromBot(review.author, bot) || review.state === 'PENDING' || review.state === 'DISMISSED') continue
+    if (!fromBot(review.author, bot) || review.state === "PENDING" || review.state === "DISMISSED") continue
     const commit = receiptCommit(review.body, bot)
     const reviewOid = review.commit?.oid.toLowerCase()
     const matchesReview = commit && reviewOid?.startsWith(commit)
     // 본문이 비었고 모든 댓글을 확인했으면 이미 판정한 줄 지적과 부모 리뷰를 두 번 세지 않는다.
     const clear = review.id ? clearCommentsByReview.get(review.id) : undefined
-    const duplicate = review.body.trim() === '' && clear?.settled && clear.count === review.comments?.totalCount
-    if (review.state === 'CHANGES_REQUESTED' || (review.state === 'COMMENTED' && !matchesReview && !duplicate) || blockingBadge(review.body)) blocking.push({ at: reviewOid })
+    const duplicate = review.body.trim() === "" && clear?.settled && clear.count === review.comments?.totalCount
+    if (review.state === "CHANGES_REQUESTED" || (review.state === "COMMENTED" && !matchesReview && !duplicate) || blockingBadge(review.body)) blocking.push({ at: reviewOid })
   }
   for (const comment of data.comments) {
-    if (fromBot(comment.author, bot) && blockingBadge(comment.body) && !declined?.has(comment.id ?? '')) {
+    if (fromBot(comment.author, bot) && blockingBadge(comment.body) && !declined?.has(comment.id ?? "")) {
       const at = commentCommit(comment.body, bot)
       blocking.push({ at, ...(at === undefined ? { unmarked: true as const, posted: commentInstant(comment) } : {}) })
     }
@@ -390,7 +390,7 @@ function receiptPoints(data: BotReviewData, bots: readonly TrustedReviewBot[]): 
   const points: ReceiptPoint[] = []
   for (const bot of bots) {
     for (const review of data.reviews) {
-      if (!fromBot(review.author, bot) || review.state === 'PENDING' || review.state === 'DISMISSED') continue
+      if (!fromBot(review.author, bot) || review.state === "PENDING" || review.state === "DISMISSED") continue
       const captured = receiptCommit(review.body, bot)
       const oid = review.commit?.oid.toLowerCase()
       if (!captured || !oid?.startsWith(captured) || !review.submittedAt || !Number.isFinite(Date.parse(review.submittedAt))) continue
@@ -482,7 +482,7 @@ export function reviewJudgment(rounds: ReviewRounds, acknowledgeCap = false): st
 
 // 코디네이터 확인 댓글(queue.auto_review.on_cap 이 coordinator 일 때). 표지에 지금 HEAD 의 40자리 커밋을 담아
 // 그 뒤 push 하면 옛 HEAD 의 확인으로 넘기지 않는다. worker 터미널은 이 표지를 단 댓글을 달지 못한다(hooks/block-review-cap-comment.ts)
-export const REVIEW_CAP_CONFIRM_PREFIX = '<!-- orch-review-cap-confirm:'
+export const REVIEW_CAP_CONFIRM_PREFIX = "<!-- orch-review-cap-confirm:"
 
 export function reviewCapConfirmMarker(head: string): string {
   return `${REVIEW_CAP_CONFIRM_PREFIX}${head.toLowerCase()} -->`
@@ -490,18 +490,18 @@ export function reviewCapConfirmMarker(head: string): string {
 
 // 코디네이터가 확인 댓글을 다는 명령. pr 을 모르면 <PR> 자리를 남긴다. zsh 의 ! 확장을 피하려 작은따옴표로 감싼다
 export function reviewCapConfirmCommand(pr: string | number | undefined, head: string): string {
-  return `gh pr comment ${pr ?? '<PR>'} --body '${reviewCapConfirmMarker(head)} 재리뷰 상한 뒤 코디네이터가 diff 를 확인했다: <까닭>'`
+  return `gh pr comment ${pr ?? "<PR>"} --body '${reviewCapConfirmMarker(head)} 재리뷰 상한 뒤 코디네이터가 diff 를 확인했다: <까닭>'`
 }
 
 // 상한 처리 정책. onCap 은 설정의 queue.auto_review.on_cap, pr 은 안내 명령에 넣을 PR 번호,
 // canConfirm 은 확인 댓글 작성자를 인정할지다(repoWriter)
 export type CapPolicy = { onCap?: ReviewCapHandling; pr?: string | number; canConfirm?: (login: string) => boolean }
 
-const CONFIRM_PERMISSIONS = new Set(['admin', 'maintain', 'write'])
+const CONFIRM_PERMISSIONS = new Set(["admin", "maintain", "write"])
 
 // 계정이 저장소에 쓰기 이상 권한(admin, maintain, write)을 가졌는지 GitHub 에 묻는다. 조회가 실패하면 인정하지 않는다.
 // 같은 판정 안에서 계정마다 한 번만 묻는다
-export function repoWriter(repo: string, target: Pick<ReviewTarget, 'host' | 'slug'>): (login: string) => boolean {
+export function repoWriter(repo: string, target: Pick<ReviewTarget, "host" | "slug">): (login: string) => boolean {
   const known = new Map<string, boolean>()
   return (login) => {
     const cached = known.get(login)
@@ -513,7 +513,7 @@ export function repoWriter(repo: string, target: Pick<ReviewTarget, 'host' | 'sl
   }
 }
 
-type CoordinatorCap = { kind: 'none' } | { kind: 'confirmed' } | { kind: 'wait'; wait: string }
+type CoordinatorCap = { kind: "none" } | { kind: "confirmed" } | { kind: "wait"; wait: string }
 
 // on_cap 이 coordinator 일 때 상한과 같은 회차의 마지막 영수증에 새 지적이 있으면(사람 판단 대신) 아래 차례로 본다.
 //   1. 믿는 봇의 미해결 줄 댓글 스레드가 있으면 기다린다. worker 가 고치고 해결해야 한다
@@ -530,18 +530,18 @@ export function coordinatorCapState(
   pr?: string | number,
   canConfirm?: (login: string) => boolean,
 ): CoordinatorCap {
-  if (!counted.capped || counted.rounds > counted.limit || !counted.lastHasFindings || !counted.lastCommit) return { kind: 'none' }
+  if (!counted.capped || counted.rounds > counted.limit || !counted.lastHasFindings || !counted.lastCommit) return { kind: "none" }
   const label = `리뷰 ${counted.rounds}/${counted.limit}회차`
   const open = bots.find((bot) => data.reviewThreads.some((thread) => !thread.isResolved && fromBot(thread.comments.nodes[0]?.author ?? null, bot)))
-  if (open) return { kind: 'wait', wait: `${label}(상한)의 ${open.login} 봇 지적 스레드가 남았다. 지적을 고치고 스레드를 해결하면 코디네이터가 diff 를 확인한다` }
+  if (open) return { kind: "wait", wait: `${label}(상한)의 ${open.login} 봇 지적 스레드가 남았다. 지적을 고치고 스레드를 해결하면 코디네이터가 diff 를 확인한다` }
   const headAt = commitOrder(data, head.toLowerCase())
   const lastAt = commitOrder(data, counted.lastCommit)
-  if (headAt < 0 || lastAt < 0 || headAt <= lastAt) return { kind: 'wait', wait: `${label}(상한)의 마지막 지적을 고친 커밋이 없다. 고친 커밋을 push 하면 코디네이터가 diff 를 확인한다` }
+  if (headAt < 0 || lastAt < 0 || headAt <= lastAt) return { kind: "wait", wait: `${label}(상한)의 마지막 지적을 고친 커밋이 없다. 고친 커밋을 push 하면 코디네이터가 diff 를 확인한다` }
   const marker = reviewCapConfirmMarker(head)
-  const confirmed = data.comments.some((comment) => comment.author !== null && comment.author.__typename !== 'Bot' && comment.body.includes(marker) && canConfirm?.(comment.author.login) === true)
-  if (confirmed) return { kind: 'confirmed' }
+  const confirmed = data.comments.some((comment) => comment.author !== null && comment.author.__typename !== "Bot" && comment.body.includes(marker) && canConfirm?.(comment.author.login) === true)
+  if (confirmed) return { kind: "confirmed" }
   return {
-    kind: 'wait',
+    kind: "wait",
     wait: `코디네이터 확인 필요: ${label}(상한)의 마지막 지적을 고쳤다. worker 는 준비됨을 보내고 확인 댓글은 달지 않는다. 코디네이터가 diff 를 읽고 지금 HEAD 의 확인 댓글을 남긴다: ${reviewCapConfirmCommand(pr, head)}`,
   }
 }
@@ -615,10 +615,10 @@ export function judgeTrustedBotReviews(
   // 지금 HEAD 의 코디네이터 확인 댓글이 있으면 acknowledgeCap 과 같게 넘긴다.
   const counted = reviewRounds(data, bots, maxRounds, declined)
   let confirmed = false
-  if (!acknowledgeCap && capPolicy.onCap === 'coordinator') {
+  if (!acknowledgeCap && capPolicy.onCap === "coordinator") {
     const cap = coordinatorCapState(head, data, bots, counted, capPolicy.pr, capPolicy.canConfirm)
-    if (cap.kind === 'wait') return { ok: false, wait: cap.wait }
-    confirmed = cap.kind === 'confirmed'
+    if (cap.kind === "wait") return { ok: false, wait: cap.wait }
+    confirmed = cap.kind === "confirmed"
   }
   const capAcked = acknowledgeCap || confirmed
   const judgment = reviewJudgment(counted, capAcked)
@@ -629,7 +629,7 @@ export function judgeTrustedBotReviews(
       if (data.reviewThreads.some((thread) => !thread.isResolved && fromBot(thread.comments.nodes[0]?.author ?? null, bot))) {
         return { ok: false, wait: `${bot.login} 봇의 미해결 줄 댓글 스레드가 있다` }
       }
-      acked.push({ body: '', at: '', commit: head, receiptBot: bot.login, capAck: true, ...(confirmed ? { capConfirmed: true } : {}) })
+      acked.push({ body: "", at: "", commit: head, receiptBot: bot.login, capAck: true, ...(confirmed ? { capConfirmed: true } : {}) })
     }
     return { ok: true, receipts: acked }
   }
@@ -661,7 +661,7 @@ export function judgeTrustedBotReviews(
       if (commit && at && Number.isFinite(Date.parse(at))) {
         const onHead = reviewed === undefined ? headOid.startsWith(commit) : reviewed === headOid
         candidate.push({
-          body: '',
+          body: "",
           at,
           commit: onHead ? head : (reviewed ?? commit),
           receiptBot: bot.login,
@@ -678,10 +678,10 @@ export function judgeTrustedBotReviews(
     const blocking = blockingFindings(data, bot, declined)
     const rereview = blocking.filter((finding) => !finding.minor)
     for (const review of data.reviews) {
-      if (!fromBot(review.author, bot) || review.state === 'PENDING' || review.state === 'DISMISSED') continue
+      if (!fromBot(review.author, bot) || review.state === "PENDING" || review.state === "DISMISSED") continue
       const commit = receiptCommit(review.body, bot)
       const reviewOid = review.commit?.oid.toLowerCase()
-      if (review.state !== 'CHANGES_REQUESTED' && commit && reviewOid?.startsWith(commit)) addReceipt(commit, review.submittedAt, review.body, reviewOid)
+      if (review.state !== "CHANGES_REQUESTED" && commit && reviewOid?.startsWith(commit)) addReceipt(commit, review.submittedAt, review.body, reviewOid)
     }
     for (const comment of data.comments) {
       if (fromBot(comment.author, bot)) addReceipt(receiptCommit(comment.body, bot), comment.createdAt, comment.body)

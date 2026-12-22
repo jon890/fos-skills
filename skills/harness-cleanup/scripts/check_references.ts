@@ -45,12 +45,12 @@
 // 사용법: node check_references.ts [repo-root] [--scope <저장소 안 경로>]
 // 종료 코드: 0 깨진 참조 없음, 1 깨진 참조 있음, 2 `--scope` 인자 오류 또는 git 실행 파일 없음. 경고만 있으면 0 이다.
 
-import { readdirSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { isMain, readTextReplace, spawn, write } from './io.ts'
-import { PY_SPACE, pySplitLines, pyStrip } from './kit/py.ts'
-import { exists, isDir, isFile, isRelativeTo, isSymlink, pathName, pathParent, pathParents, pjoin, pyPath, pyResolve, pyre, relativeTo, walk, WORD } from './pylike.ts'
-import { iterTargets, resolveScope, takeScope, ValueError } from './target_files.ts'
+import { readdirSync, readFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { isMain, readTextReplace, spawn, write } from "./io.ts"
+import { PY_SPACE, pySplitLines, pyStrip } from "./kit/py.ts"
+import { exists, isDir, isFile, isRelativeTo, isSymlink, pathName, pathParent, pathParents, pjoin, pyPath, pyResolve, pyre, relativeTo, walk, WORD } from "./pylike.ts"
+import { iterTargets, resolveScope, takeScope, ValueError } from "./target_files.ts"
 
 // 경로처럼 보이는 백틱 조각. 디렉터리 구분자를 포함해야 경로로 본다.
 const PATH_IN_BACKTICK = /`([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\/?)`/gu
@@ -65,15 +65,15 @@ const MD_LINK = /\[[^\]]+\]\(([^)]+\.md(?:#[^)]+)?)\)/gu
 const LINK_SPAN = pyre(/\[([^\]]*)\]\(([^)\s]+)\)/gu)
 const SECTION_REF = pyre(/`([A-Za-z0-9_./-]+\.md)`\s*(?:의|에)?\s*["“]([^"”]{2,60})["”]\s*(섹션|표|절)/gu)
 // 파일 표기 + (의|에) + 「제목」 이 하나 이상. 파일 표기가 바로 앞에 없는 「」 는 잡지 않는다.
-const SECTION_TITLES = '(?<titles>「[^」\\n]+」(?:\\s*(?:의\\s*)?「[^」\\n]+」)*)'
+const SECTION_TITLES = "(?<titles>「[^」\\n]+」(?:\\s*(?:의\\s*)?「[^」\\n]+」)*)"
 const GUIDE_REF = pyre(
   new RegExp(
-    '(?:`(?<tick>[^`\\s]+\\.md)`' +
-      '|\\[[^\\]]*\\]\\((?<link>[^)\\s#]+\\.md)(?:#[^)]*)?\\)' +
-      '|\\{@code\\s+(?<code>[^}\\s]+\\.md)\\s*\\}' +
+    "(?:`(?<tick>[^`\\s]+\\.md)`" +
+      "|\\[[^\\]]*\\]\\((?<link>[^)\\s#]+\\.md)(?:#[^)]*)?\\)" +
+      "|\\{@code\\s+(?<code>[^}\\s]+\\.md)\\s*\\}" +
       `|(?<![\\p{L}\\p{N}_./\`(\\-])(?<bare>(?:\\.{1,2}/)*[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\\.md))` +
       `\\s*(?:의|에)?\\s*${SECTION_TITLES}`,
-    'gu',
+    "gu",
   ),
 )
 const TITLE = /「([^」\n]+)」/gu
@@ -82,8 +82,8 @@ const BOLD_LABEL = pyre(/^\s*(?:(?:[-*+]|\p{Nd}+\.)\s+)?\*\*([^*]+)\*\*/u)
 const MAX_EXTRA_BYTES = 2_000_000
 const SKILL_REF = pyre(/`([a-z][a-z0-9-]+)`\s*(?:skill|스킬)/gu)
 // 같은 줄이 형제 스킬을 말하는 표기 — `플러그인:스킬` 이나 `스킬` 스킬
-const QUALIFIED_SKILL = new RegExp(`(?<!${WORD})([a-z][a-z0-9-]*):([a-z][a-z0-9-]+)`, 'gu')
-const BUNDLE_DIRS = ['assets/', 'references/', 'scripts/']
+const QUALIFIED_SKILL = new RegExp(`(?<!${WORD})([a-z][a-z0-9-]*):([a-z][a-z0-9-]+)`, "gu")
+const BUNDLE_DIRS = ["assets/", "references/", "scripts/"]
 
 // 검사에서 제외 — 플레이스홀더, 홈 경로, 와일드카드, URL
 //   `../..` 로 시작하는 깊은 상대 경로를 여기서 빼면 안 된다.
@@ -93,12 +93,12 @@ const BUNDLE_DIRS = ['assets/', 'references/', 'scripts/']
 const SKIP = /[<>{}*]|^~|^\$|^https?:/u
 const FENCE = pyre(/^\s*(```|~~~)/u)
 // 브랜치 이름은 `docs/branch-naming` 처럼 경로와 같은 모양이다. 줄이 브랜치를 말하면 확장자 없는 표기는 경로로 보지 않는다.
-const BRANCH_CONTEXT = new RegExp(`브랜치|(?<!${WORD})branch|checkout|switch|worktree`, 'iu')
+const BRANCH_CONTEXT = new RegExp(`브랜치|(?<!${WORD})branch|checkout|switch|worktree`, "iu")
 const HEADER = pyre(/^#{1,6}\s+(.*)$/u)
 const TRAILING_SPACE = new RegExp(`${PY_SPACE}+$`)
 
 const findall = (re: RegExp, text: string): RegExpMatchArray[] => [...text.matchAll(re)]
-const rstripPy = (text: string) => text.replace(TRAILING_SPACE, '')
+const rstripPy = (text: string) => text.replace(TRAILING_SPACE, "")
 
 // 펜스 코드 블록 밖의 (줄 번호, 줄). 여는 펜스와 같은 문자로 닫히기 전까지는 블록 안이다
 function outsideFences(lines: string[]): [number, string][] {
@@ -114,9 +114,9 @@ function outsideFences(lines: string[]): [number, string][] {
 }
 
 function isBranchName(cand: string, line: string): boolean {
-  const trimmed = cand.replace(/\/+$/, '')
-  const last = trimmed.slice(trimmed.lastIndexOf('/') + 1)
-  return !cand.endsWith('/') && !last.includes('.') && BRANCH_CONTEXT.test(line.replaceAll(cand, ''))
+  const trimmed = cand.replace(/\/+$/, "")
+  const last = trimmed.slice(trimmed.lastIndexOf("/") + 1)
+  return !cand.endsWith("/") && !last.includes(".") && BRANCH_CONTEXT.test(line.replaceAll(cand, ""))
 }
 
 function home(): string {
@@ -130,7 +130,7 @@ function run(argv: string[]): number {
   let scope: string | null
   try {
     ;[rest, scopeArg] = takeScope(argv)
-    root = pyResolve(pyPath(rest.length ? rest[0] : '.'))
+    root = pyResolve(pyPath(rest.length ? rest[0] : "."))
     scope = resolveScope(root, scopeArg)
   } catch (error) {
     if (!(error instanceof ValueError)) throw error
@@ -144,22 +144,22 @@ function run(argv: string[]): number {
   function installedSkills(): Set<string> {
     const names = new Set<string>()
     const h = home()
-    for (const base of [pjoin(h, '.claude/skills'), pjoin(h, '.codex/skills'), pjoin(root, '.claude/skills'), pjoin(root, '.agents/skills'), pjoin(root, 'skills')]) {
+    for (const base of [pjoin(h, ".claude/skills"), pjoin(h, ".codex/skills"), pjoin(root, ".claude/skills"), pjoin(root, ".agents/skills"), pjoin(root, "skills")]) {
       if (isDir(base)) for (const name of readdirSync(base)) names.add(name)
     }
     for (const skillFile of iterTargets(root)) {
-      if (pathName(skillFile) === 'SKILL.md' && isRelativeTo(pyResolve(skillFile), root)) names.add(pathName(pathParent(skillFile)))
+      if (pathName(skillFile) === "SKILL.md" && isRelativeTo(pyResolve(skillFile), root)) names.add(pathName(pathParent(skillFile)))
     }
     // 플러그인 스킬. 스킬을 skills/ 아래에 두지 않는 플러그인도 있어 SKILL.md 로 찾는다.
-    for (const plug of [pjoin(h, '.claude/plugins'), pjoin(h, '.codex/plugins')])
+    for (const plug of [pjoin(h, ".claude/plugins"), pjoin(h, ".codex/plugins")])
       if (isDir(plug)) {
         for (const step of walk(plug)) {
           // 플러그인 루트. `skills/<이름>/...` 백틱 경로를 이 폴더 기준으로 찾는다
-          if (exists(pjoin(step.current, '.claude-plugin/plugin.json'))) pluginRoots.add(step.current)
-          if (exists(pjoin(step.current, 'SKILL.md'))) {
+          if (exists(pjoin(step.current, ".claude-plugin/plugin.json"))) pluginRoots.add(step.current)
+          if (exists(pjoin(step.current, "SKILL.md"))) {
             names.add(pathName(step.current))
             installedDirs.set(pathName(step.current), [...(installedDirs.get(pathName(step.current)) ?? []), step.current])
-            if (pathName(pathParent(step.current)) === 'skills') pluginRoots.add(pathParent(pathParent(step.current)))
+            if (pathName(pathParent(step.current)) === "skills") pluginRoots.add(pathParent(pathParent(step.current)))
           }
         }
       }
@@ -169,14 +169,14 @@ function run(argv: string[]): number {
   // 저장소가 가진 플러그인 이름 — `plugins/<이름>/` 과 plugin.json 의 name
   function pluginNames(): Set<string> {
     const names = new Set<string>()
-    const pluginsDir = pjoin(root, 'plugins')
+    const pluginsDir = pjoin(root, "plugins")
     const dirs = isDir(pluginsDir) ? readdirSync(pluginsDir).filter((d) => isDir(pjoin(pluginsDir, d))) : []
     for (const d of dirs) names.add(d)
-    const manifests = [pjoin(root, '.claude-plugin/plugin.json'), ...dirs.map((d) => pjoin(pluginsDir, d, '.claude-plugin/plugin.json')).filter((p) => exists(p))]
+    const manifests = [pjoin(root, ".claude-plugin/plugin.json"), ...dirs.map((d) => pjoin(pluginsDir, d, ".claude-plugin/plugin.json")).filter((p) => exists(p))]
     for (const manifest of manifests) {
       try {
-        const data: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(manifest)))
-        if (typeof data === 'object' && data !== null && !Array.isArray(data) && typeof (data as Record<string, unknown>).name === 'string') names.add((data as Record<string, string>).name)
+        const data: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(manifest)))
+        if (typeof data === "object" && data !== null && !Array.isArray(data) && typeof (data as Record<string, unknown>).name === "string") names.add((data as Record<string, string>).name)
       } catch {
         continue
       }
@@ -188,7 +188,7 @@ function run(argv: string[]): number {
   function skillDirs(): Map<string, string[]> {
     const dirs = new Map<string, string[]>()
     for (const skillFile of iterTargets(root)) {
-      if (pathName(skillFile) === 'SKILL.md' && isRelativeTo(pyResolve(skillFile), root)) {
+      if (pathName(skillFile) === "SKILL.md" && isRelativeTo(pyResolve(skillFile), root)) {
         const name = pathName(pathParent(skillFile))
         dirs.set(name, [...(dirs.get(name) ?? []), pathParent(skillFile)])
       }
@@ -199,7 +199,7 @@ function run(argv: string[]): number {
   // 스킬 번들 안의 파일이면 SKILL.md 를 가진 디렉터리를 돌려준다
   function bundleRoot(path: string): string | null {
     for (const parent of pathParents(path)) {
-      if (exists(pjoin(parent, 'SKILL.md'))) return parent
+      if (exists(pjoin(parent, "SKILL.md"))) return parent
       if (parent === root) break
     }
     return null
@@ -214,7 +214,7 @@ function run(argv: string[]): number {
       if (isFile(path)) {
         for (const line of pySplitLines(readTextReplace(path))) {
           const m = BOLD_LABEL.exec(line)
-          if (m) out.add(pyStrip(rstripChars(pyStrip(m[1]), '.:')))
+          if (m) out.add(pyStrip(rstripChars(pyStrip(m[1]), ".:")))
         }
       }
       labelCache.set(path, out)
@@ -241,21 +241,21 @@ function run(argv: string[]): number {
 
   // git 이 추적하는 텍스트 파일. git 저장소가 아니면 비어 있다. 바이너리와 디코딩 실패는 건너뛴다
   function trackedTextFiles(): [string, string][] {
-    const done = spawn('git', ['ls-files', '-z'], { cwd: root })
+    const done = spawn("git", ["ls-files", "-z"], { cwd: root })
     if (done.error) {
-      if ((done.error as NodeJS.ErrnoException).code === 'ENOENT') throw new ValueError('git 실행 파일을 찾을 수 없다. PATH 를 확인한다.')
+      if ((done.error as NodeJS.ErrnoException).code === "ENOENT") throw new ValueError("git 실행 파일을 찾을 수 없다. PATH 를 확인한다.")
       throw done.error
     }
     if (done.status !== 0) return []
     const out: [string, string][] = []
-    for (const name of new TextDecoder('utf-8', { ignoreBOM: true }).decode(done.stdout).split('\0')) {
+    for (const name of new TextDecoder("utf-8", { ignoreBOM: true }).decode(done.stdout).split("\0")) {
       const path = pjoin(root, name)
-      if (!name || !isFile(path) || isSymlink(path) || pathName(path).startsWith('CHANGELOG')) continue
+      if (!name || !isFile(path) || isSymlink(path) || pathName(path).startsWith("CHANGELOG")) continue
       if (scope !== null && path !== scope && !isRelativeTo(path, scope)) continue
       try {
         const raw = readFileSync(path)
         if (raw.length > MAX_EXTRA_BYTES || raw.includes(0)) continue
-        out.push([path, new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(raw)])
+        out.push([path, new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(raw)])
       } catch {
         continue
       }
@@ -286,7 +286,7 @@ function run(argv: string[]): number {
         const title = t[1]
         const text = pyStrip(title)
         if (known.has(text) || PLACEHOLDER_TITLE.test(text) || SKIP.test(text)) return
-        if (labels(target).has(pyStrip(rstripChars(text, '.:')))) return
+        if (labels(target).has(pyStrip(rstripChars(text, ".:")))) return
         found.push([name, title])
       })
     }
@@ -300,7 +300,7 @@ function run(argv: string[]): number {
   // 대상이 없으면 그대로 두어 문구의 경로도 2번 검사가 잡게 한다
   function maskResolvedLinkText(source: string, line: string): string {
     return line.replace(LINK_SPAN, (all: string, _text: string, target: string) => {
-      const hash = target.indexOf('#')
+      const hash = target.indexOf("#")
       const dest = hash >= 0 ? target.slice(0, hash) : target
       if (!dest || SKIP.test(dest)) return all
       return exists(pyResolve(pjoin(pathParent(source), dest))) ? `[](${target})` : all
@@ -333,13 +333,13 @@ function run(argv: string[]): number {
   function checksFor(abs: string): string[] {
     if (!isRelativeTo(abs, root)) return []
     const relPath = relativeTo(abs, root)
-    if (!relPath || relPath === '.' || relPath.startsWith('..')) return []
+    if (!relPath || relPath === "." || relPath.startsWith("..")) return []
     return [relPath, `${relPath}/`]
   }
 
   // 백틱 경로가 가리킬 수 있는 저장소 상대 경로. 루트와 문서의 상위 폴더를 기준으로 본다
   function backtickChecks(source: string, cand: string): string[] {
-    const bare = cand.replace(/\/+$/, '').replace(/^\.\//, '')
+    const bare = cand.replace(/\/+$/, "").replace(/^\.\//, "")
     if (!bare || SKIP.test(bare)) return []
     const bases = [root, ...pathParents(source).filter((parent) => isRelativeTo(parent, root))]
     return [...new Set(bases.flatMap((base) => checksFor(pyResolve(pjoin(base, bare)))))]
@@ -347,14 +347,14 @@ function run(argv: string[]): number {
 
   // 색인에 있는 경로. 작업 트리에서 지워진 파일도 포함한다. 저장소가 아니면 비어 있다
   function indexedPaths(): Set<string> {
-    const done = spawn('git', ['ls-files', '-z'], { cwd: root })
+    const done = spawn("git", ["ls-files", "-z"], { cwd: root })
     if (done.error) {
-      if ((done.error as NodeJS.ErrnoException).code === 'ENOENT') throw new ValueError('git 실행 파일을 찾을 수 없다. PATH 를 확인한다.')
+      if ((done.error as NodeJS.ErrnoException).code === "ENOENT") throw new ValueError("git 실행 파일을 찾을 수 없다. PATH 를 확인한다.")
       throw done.error
     }
     if (done.status !== 0) return new Set()
     const indexed = new Set<string>()
-    for (const name of new TextDecoder('utf-8', { ignoreBOM: true }).decode(done.stdout).split('\0')) {
+    for (const name of new TextDecoder("utf-8", { ignoreBOM: true }).decode(done.stdout).split("\0")) {
       if (name) indexed.add(name)
     }
     return indexed
@@ -362,7 +362,7 @@ function run(argv: string[]): number {
 
   // 원래 경로가 색인에 있으면 슬래시 변형을 보지 않는다. 그 변형은 추적 파일과 다른 경로라 무시 규칙에 걸린다
   function ignorableChecks(checks: string[], indexed: Set<string>): string[] {
-    if (checks.some((path) => indexed.has(path.replace(/\/+$/, '')))) return []
+    if (checks.some((path) => indexed.has(path.replace(/\/+$/, "")))) return []
     return checks
   }
 
@@ -372,17 +372,17 @@ function run(argv: string[]): number {
     const unique = [...new Set(paths)]
     const ignored = new Set<string>()
     if (!unique.length) return ignored
-    const done = spawn('git', ['check-ignore', '-z', '--stdin'], {
+    const done = spawn("git", ["check-ignore", "-z", "--stdin"], {
       cwd: root,
-      input: unique.map((path) => `./${path}\0`).join(''),
+      input: unique.map((path) => `./${path}\0`).join(""),
     })
     if (done.error) {
-      if ((done.error as NodeJS.ErrnoException).code === 'ENOENT') throw new ValueError('git 실행 파일을 찾을 수 없다. PATH 를 확인한다.')
+      if ((done.error as NodeJS.ErrnoException).code === "ENOENT") throw new ValueError("git 실행 파일을 찾을 수 없다. PATH 를 확인한다.")
       throw done.error
     }
     if (done.status !== 0 && done.status !== 1) return ignored
-    for (const item of new TextDecoder('utf-8', { ignoreBOM: true }).decode(done.stdout).split('\0')) {
-      if (item) ignored.add(item.replace(/^\.\//, ''))
+    for (const item of new TextDecoder("utf-8", { ignoreBOM: true }).decode(done.stdout).split("\0")) {
+      if (item) ignored.add(item.replace(/^\.\//, ""))
     }
     return ignored
   }
@@ -395,15 +395,15 @@ function run(argv: string[]): number {
   const siblings = skillDirs()
   function overlayHas(source: string, name: string): boolean {
     const match = /^(.+)-overlay\.md$/.exec(pathName(source))
-    const bare = name.replace(/^\.\//, '')
+    const bare = name.replace(/^\.\//, "")
     if (!match || !BUNDLE_DIRS.some((dir) => bare.startsWith(dir))) return false
     const skill = match[1]
     const dirs = [
       ...(siblings.get(skill) ?? []),
       ...(installedDirs.get(skill) ?? []),
-      ...[pjoin(home(), '.claude/skills'), pjoin(home(), '.codex/skills'), pjoin(home(), '.agents/skills')].map((base) => pjoin(base, skill)),
+      ...[pjoin(home(), ".claude/skills"), pjoin(home(), ".codex/skills"), pjoin(home(), ".agents/skills")].map((base) => pjoin(base, skill)),
     ]
-    return dirs.some((dir) => isFile(pjoin(dir, 'SKILL.md')) && exists(pyResolve(pjoin(dir, bare))) && isRelativeTo(pyResolve(pjoin(dir, bare)), pyResolve(dir)))
+    return dirs.some((dir) => isFile(pjoin(dir, "SKILL.md")) && exists(pyResolve(pjoin(dir, bare))) && isRelativeTo(pyResolve(pjoin(dir, bare)), pyResolve(dir)))
   }
 
   const broken: [string, number, string, string][] = []
@@ -424,13 +424,13 @@ function run(argv: string[]): number {
       for (const m of findall(MD_LINK, line)) {
         const link = m[1]
         if (SKIP.test(link)) continue
-        const hash = link.indexOf('#')
+        const hash = link.indexOf("#")
         const target = pyResolve(pjoin(pathParent(f), hash >= 0 ? link.slice(0, hash) : link))
         // 저장소 밖을 가리키는 경로는 판정 대상이 아니다.
         //   상대 경로가 몇 단을 올라가든 해석한 뒤에 경계를 따진다.
         if (!isRelativeTo(target, root)) continue
         if (!isFile(target) && !overlayHas(f, hash >= 0 ? link.slice(0, hash) : link)) {
-          broken.push([rel, i, '링크', link])
+          broken.push([rel, i, "링크", link])
           downgrade.push({ index: broken.length - 1, checks: checksFor(target) })
         }
       }
@@ -439,8 +439,8 @@ function run(argv: string[]): number {
       for (const m of findall(PATH_IN_BACKTICK, maskResolvedLinkText(f, line))) {
         const cand = m[1]
         if (SKIP.test(cand) || isBranchName(cand, line)) continue
-        const bare = cand.replace(/\/+$/, '')
-        const normalized = bare.startsWith('./') ? bare.slice(2) : bare
+        const bare = cand.replace(/\/+$/, "")
+        const normalized = bare.startsWith("./") ? bare.slice(2) : bare
         const bases = [root, ...pathParents(f).filter((parent) => isRelativeTo(parent, root))]
         if (bases.some((base) => exists(pjoin(base, bare))) || overlayHas(f, bare)) continue
         // 다른 스킬의 이름과 함께 적은 번들 경로는 그 스킬 폴더에서 찾는다
@@ -450,19 +450,19 @@ function run(argv: string[]): number {
         if (bundle && exists(pjoin(bundle, bare))) continue
         // 저장소 루트의 배포용 스킬은 대상 프로젝트에 생성할 경로를 계약으로 적는다.
         // 이 경로를 스킬 원본 저장소 안에서 찾으면 정상 지침을 깨진 참조로 오인한다.
-        if (bundle && pathParent(bundle) === root && !['assets/', 'references/', 'scripts/'].some((d) => normalized.startsWith(d))) continue
+        if (bundle && pathParent(bundle) === root && !["assets/", "references/", "scripts/"].some((d) => normalized.startsWith(d))) continue
         // `skills/<이름>/...` 는 설치된 플러그인 루트에 있으면 이 저장소에 없어도 된다
         if (inInstalledPlugin(normalized)) continue
         // repo 밖 경로(홈 설정 등)는 판정 대상이 아니다
-        if (['.claude/', '.github/', 'assets/', 'docs/', 'references/', 'scripts/', 'skills/', 'src/', 'tasks/'].some((d) => normalized.startsWith(d))) {
-          broken.push([rel, i, '경로', cand])
+        if ([".claude/", ".github/", "assets/", "docs/", "references/", "scripts/", "skills/", "src/", "tasks/"].some((d) => normalized.startsWith(d))) {
+          broken.push([rel, i, "경로", cand])
           downgrade.push({ index: broken.length - 1, checks: backtickChecks(f, cand) })
         }
       }
 
       // 6) 홈 경로 — 이 머신에 없으면 경고
       for (const m of findall(HOME_PATH, line)) {
-        const cand = rstripPy(m[1].replace(HOME_PATH_OPTION, ''))
+        const cand = rstripPy(m[1].replace(HOME_PATH_OPTION, ""))
         if (!exists(pjoin(h, cand.slice(2)))) warnings.push([rel, i, cand])
       }
 
@@ -477,11 +477,11 @@ function run(argv: string[]): number {
 
       // 4) 스킬 참조
       for (const m of findall(SKILL_REF, line)) {
-        if (!skills.has(m[1]) && !plugins.has(m[1])) broken.push([rel, i, '스킬', m[1]])
+        if (!skills.has(m[1]) && !plugins.has(m[1])) broken.push([rel, i, "스킬", m[1]])
       }
 
       // 5) 절 이름 참조 — 「제목」
-      for (const [name, title] of brokenGuideRefs(f, line, null)) broken.push([rel, i, '절 제목', `${name} → 「${title}」`])
+      for (const [name, title] of brokenGuideRefs(f, line, null)) broken.push([rel, i, "절 제목", `${name} → 「${title}」`])
     }
   }
 
@@ -489,7 +489,7 @@ function run(argv: string[]): number {
   for (const [f, text] of tracked) {
     if (scanned.has(pyResolve(f))) continue
     for (const [i, line] of outsideFences(pySplitLines(text))) {
-      for (const [name, title] of brokenGuideRefs(f, line, instructions)) broken.push([relativeTo(f, root), i, '절 제목', `${name} → 「${title}」`])
+      for (const [name, title] of brokenGuideRefs(f, line, instructions)) broken.push([relativeTo(f, root), i, "절 제목", `${name} → 「${title}」`])
     }
   }
 
@@ -506,12 +506,12 @@ function run(argv: string[]): number {
   }
   const kept = broken.filter((_, index) => !drop.has(index))
 
-  let out = ''
+  let out = ""
   if (kept.length) {
     out += `깨진 참조 ${kept.length}건\n\n`
     for (const [rel, i, kind, what] of kept) out += `  ${rel}:${i}  [${kind}] ${what}\n`
   } else {
-    out += '깨진 참조 0건\n'
+    out += "깨진 참조 0건\n"
   }
   if (warnings.length) {
     out += `\n경고 ${warnings.length}건 — 이 머신의 홈에 없는 경로. 다른 사람의 경로일 수 있어 실패로 세지 않는다\n\n`

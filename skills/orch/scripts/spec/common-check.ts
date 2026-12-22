@@ -7,51 +7,51 @@
 //   COMMON-VALUES <저장소> <빠진 값> 값이 빠졌다
 //   COMMON-FAIL <저장소> <이유>      설정이나 파일을 읽지 못했거나 규칙 이름이 틀렸다
 // 종료 코드: 0 모두 COMMON-OK, 1 하나라도 아니다, 2 인자가 틀렸거나 등록 목록을 읽지 못했다.
-import { existsSync, realpathSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { mainCheckout } from '../lib/git.ts'
-import { orcaJson } from '../lib/orca.ts'
-import { pathOf } from '../lib/paths.ts'
-import { COMMON_FILE, readCommonDocument } from '../lib/spec/common-document.ts'
-import { planMigration } from './common-migrate.ts'
+import { existsSync, realpathSync } from "node:fs"
+import { join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { mainCheckout } from "../lib/git.ts"
+import { orcaJson } from "../lib/orca.ts"
+import { pathOf } from "../lib/paths.ts"
+import { COMMON_FILE, readCommonDocument } from "../lib/spec/common-document.ts"
+import { planMigration } from "./common-migrate.ts"
 
-const USAGE = '사용법: orch spec common-check [--repo DIR]'
+const USAGE = "사용법: orch spec common-check [--repo DIR]"
 
 export function checkRepo(repo: string): { ok: boolean; line: string } {
-  const bad = (kind: string, rest: string) => ({ ok: false, line: `COMMON-${kind} ${repo}${rest ? ` ${rest}` : ''}` })
+  const bad = (kind: string, rest: string) => ({ ok: false, line: `COMMON-${kind} ${repo}${rest ? ` ${rest}` : ""}` })
   try {
     const done = readCommonDocument(repo)
-    if (done.state === 'copy')
+    if (done.state === "copy")
       return bad(
-        'COPY',
+        "COPY",
         planMigration(repo)
           .missing.map((row) => row.name)
-          .join(', '),
+          .join(", "),
       )
-    if (done.missing.length) return bad('VALUES', done.missing.map((row) => row.name).join(', '))
-    if (done.errors.length) return bad('FAIL', done.errors.join('; '))
+    if (done.missing.length) return bad("VALUES", done.missing.map((row) => row.name).join(", "))
+    if (done.errors.length) return bad("FAIL", done.errors.join("; "))
     return { ok: true, line: `COMMON-OK ${repo}` }
   } catch (e) {
-    return bad('FAIL', (e as Error).message.split('\n')[0])
+    return bad("FAIL", (e as Error).message.split("\n")[0])
   }
 }
 
 // 등록된 저장소의 주 checkout. 같은 저장소를 두 번 보지 않는다
 function registered(): string[] {
-  const got = orcaJson<{ repos?: Array<{ path?: unknown }> }>(['repo', 'list'])
+  const got = orcaJson<{ repos?: Array<{ path?: unknown }> }>(["repo", "list"])
   if (!got.ok) throw new Error(got.error)
-  if (!Array.isArray(got.data.repos)) throw new Error('orca repo list 의 repos 가 배열이 아니다')
-  const roots = got.data.repos.flatMap((row) => (typeof row.path === 'string' && existsSync(row.path) ? [mainCheckout(row.path)] : []))
-  return [...new Set(roots)].filter((repo) => existsSync(pathOf('config', repo)) || existsSync(join(pathOf('specs', repo), COMMON_FILE))).sort()
+  if (!Array.isArray(got.data.repos)) throw new Error("orca repo list 의 repos 가 배열이 아니다")
+  const roots = got.data.repos.flatMap((row) => (typeof row.path === "string" && existsSync(row.path) ? [mainCheckout(row.path)] : []))
+  return [...new Set(roots)].filter((repo) => existsSync(pathOf("config", repo)) || existsSync(join(pathOf("specs", repo), COMMON_FILE))).sort()
 }
 
 export function main(argv: string[]): number {
   let values
   try {
-    const options = { repo: { type: 'string' }, help: { type: 'boolean', short: 'h' } } as const
+    const options = { repo: { type: "string" }, help: { type: "boolean", short: "h" } } as const
     values = parseArgs({ args: expandArgs(argv, options), options }).values
   } catch (e) {
     process.stderr.write(`${USAGE}\ncommon-check: ${(e as Error).message}\n`)

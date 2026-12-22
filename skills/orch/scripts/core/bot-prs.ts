@@ -8,10 +8,10 @@
 //   - dueBotPrs    규칙에 맞고 draft 가 아니며 after_min 분 넘게 열린 PR. 열린 시각(createdAt)을 읽지 못한 PR 은 넣지 않는다
 //   - heldReason   끝난 큐 로그에서 그 PR 이 머지되지 않은 이유. 머지했으면 null 이다
 
-import { readKeys } from './config-zone.ts'
-import type { Config } from './config.ts'
-import { botLogin } from './config-keys.ts'
-import type { BotPrRule } from './config-keys.ts'
+import { readKeys } from "./config-zone.ts"
+import type { Config } from "./config.ts"
+import { botLogin } from "./config-keys.ts"
+import type { BotPrRule } from "./config-keys.ts"
 
 // 규칙의 꼴과 판정, 작성자 다듬기는 키 정의 표(config-keys.ts 의 QUEUE.bot_prs)가 갖는다
 export { botLogin }
@@ -21,10 +21,10 @@ export type { BotPrRule }
 export type BotPrRow = { number: number; author: string; branch: string; draft: boolean; createdAt: string }
 
 export function botPrRules(config: Config): BotPrRule[] {
-  return readKeys(config, 'queue', ['bot_prs']).bot_prs ?? []
+  return readKeys(config, "queue", ["bot_prs"]).bot_prs ?? []
 }
 
-export function matchesRule(row: Pick<BotPrRow, 'author' | 'branch'>, rule: BotPrRule): boolean {
+export function matchesRule(row: Pick<BotPrRow, "author" | "branch">, rule: BotPrRule): boolean {
   return botLogin(row.author) === rule.author && rule.head.test(row.branch)
 }
 
@@ -48,8 +48,8 @@ export function heldReason(log: string, pr: number): string | null {
   const rows = log.split(/\r?\n/)
   const own = rows.findLast((line) => new RegExp(`^(STOP|CONFLICT|SKIP) ${pr}\\b`).test(line))
   if (own) return own
-  const held = rows.findLast((line) => line.startsWith('QUEUE-HELD'))
+  const held = rows.findLast((line) => line.startsWith("QUEUE-HELD"))
   if (held && held.split(/\s+/).slice(1).includes(String(pr))) return held
-  if (held || rows.some((line) => line.startsWith('QUEUE-DONE'))) return null
-  return rows.findLast((line) => line.startsWith('STOP ')) ?? '끝 줄 없음'
+  if (held || rows.some((line) => line.startsWith("QUEUE-DONE"))) return null
+  return rows.findLast((line) => line.startsWith("STOP ")) ?? "끝 줄 없음"
 }

@@ -12,17 +12,17 @@
 // 테스트는 withLocker 로 잠금 함수를 바꿔 끼운다. 주입은 이 호출에서 시작한 비동기 흐름에만 적용한다.
 // 잠금 다툼은 운영체제가 맡으므로, 바꿔 끼운 잠금은 perl 없이 fn 을 부르는 판단만 남긴다.
 
-import { AsyncLocalStorage } from 'node:async_hooks'
-import { spawn } from 'node:child_process'
-import { basename } from 'node:path'
+import { AsyncLocalStorage } from "node:async_hooks"
+import { spawn } from "node:child_process"
+import { basename } from "node:path"
 
 export const LOCK_HELPER = [
-  'use Fcntl qw(:flock);',
+  "use Fcntl qw(:flock);",
   'open(my $f, ">>", $ARGV[0]) or die "$ARGV[0]: $!\\n";',
   'flock($f, LOCK_EX) or die "flock $ARGV[0]: $!\\n";',
   '$| = 1; print "locked\\n";',
-  'my $rest = <STDIN>;',
-].join(' ')
+  "my $rest = <STDIN>;",
+].join(" ")
 
 export type LockStop = {
   stopped: () => boolean
@@ -43,35 +43,35 @@ export async function locked<T>(lockFile: string, fn: () => T, stop?: LockStop):
   const locker = lockers.getStore()
   if (locker) return locker(lockFile, fn, stop)
   const name = basename(lockFile)
-  const helper = spawn('perl', ['-e', LOCK_HELPER, lockFile], { stdio: ['pipe', 'pipe', 'pipe'], detached: true })
-  const closed = new Promise<void>((resolve) => helper.once('close', () => resolve()))
-  helper.stdin.on('error', () => {})
+  const helper = spawn("perl", ["-e", LOCK_HELPER, lockFile], { stdio: ["pipe", "pipe", "pipe"], detached: true })
+  const closed = new Promise<void>((resolve) => helper.once("close", () => resolve()))
+  helper.stdin.on("error", () => {})
   let acquired = false
   let wake: (() => void) | undefined
   try {
     await new Promise<void>((resolve, reject) => {
-      let out = ''
-      let err = ''
+      let out = ""
+      let err = ""
       if (stop && !stop.stopped()) {
         wake = () => {
           if (acquired) return
           reject(stop.error())
-          helper.kill('SIGTERM')
+          helper.kill("SIGTERM")
         }
         stop.add(wake)
       }
-      helper.stdout.on('data', (chunk: Buffer) => {
-        out += chunk.toString('utf8')
-        if (out.includes('locked\n')) {
+      helper.stdout.on("data", (chunk: Buffer) => {
+        out += chunk.toString("utf8")
+        if (out.includes("locked\n")) {
           acquired = true
           resolve()
         }
       })
-      helper.stderr.on('data', (chunk: Buffer) => {
-        err += chunk.toString('utf8')
+      helper.stderr.on("data", (chunk: Buffer) => {
+        err += chunk.toString("utf8")
       })
-      helper.once('error', (e: Error) => reject(new Error(`${name} 을 잡을 perl 을 띄우지 못했다: ${e.message}`)))
-      helper.once('exit', (code) => reject(new Error(`${name} 을 잡지 못했다(perl 종료 코드 ${code}): ${err.trim()}`)))
+      helper.once("error", (e: Error) => reject(new Error(`${name} 을 잡을 perl 을 띄우지 못했다: ${e.message}`)))
+      helper.once("exit", (code) => reject(new Error(`${name} 을 잡지 못했다(perl 종료 코드 ${code}): ${err.trim()}`)))
     })
     return fn()
   } finally {

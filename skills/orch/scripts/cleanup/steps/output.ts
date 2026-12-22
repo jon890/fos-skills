@@ -7,8 +7,8 @@
 //     기준 브랜치 fast-forward 는 UPDATED base:<브랜치>(dry-run 은 WOULD-UPDATE) 다. FINISH-MISSING 같은 판정 줄은 그대로다.
 //     끝 줄은 SWEEP <지운 수> <남긴 수>, dry-run 은 SWEEP-DRY <지울 수> <남길 수> 다. 줄 규칙은 sweepLine 이 소유한다
 
-import { dockerShortLine } from '../../lib/cleanup/docker.ts'
-import { isVerdict } from '../../lib/output.ts'
+import { dockerShortLine } from "../../lib/cleanup/docker.ts"
+import { isVerdict } from "../../lib/output.ts"
 
 // 짧은 출력(진입점의 orch cleanup sweep, 머지 큐가 이어 준 신호, lib/output.ts)의 줄 하나. output.ts 파일 맨 위 설명의 「짧은 출력」 이다.
 // ctx.path 는 마지막 `정리 <경로>` 줄의 워크트리다. 그 뒤의 `건너뜀:`, `거부:`, 지울 것 줄이 이 경로를 쓴다.
@@ -28,12 +28,12 @@ const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | 
   [/^지시서 남김: (.*)/, (m) => `KEPT specs ${m[1]}`],
   [/^지시서 첨부를 남긴다 (\S+): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
   [/^건너뜀 detached (\S+): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
-  [/^건너뜀: (.*?)\. 다음 실행에서/, (m, ctx) => `KEPT ${ctx.path ?? '-'} ${m[1]}`],
+  [/^건너뜀: (.*?)\. 다음 실행에서/, (m, ctx) => `KEPT ${ctx.path ?? "-"} ${m[1]}`],
   // remove-worktree 의 거부 줄은 대개 경로로 시작한다. 경로를 두 번 내지 않는다
-  [/^거부: (.*)/, (m, ctx) => (ctx.path && m[1].startsWith(ctx.path) ? `KEPT ${m[1]}` : `KEPT ${ctx.path ?? '-'} ${m[1]}`)],
+  [/^거부: (.*)/, (m, ctx) => (ctx.path && m[1].startsWith(ctx.path) ? `KEPT ${m[1]}` : `KEPT ${ctx.path ?? "-"} ${m[1]}`)],
   [/^없음: (\S+)/, (m) => `KEPT ${m[1]} 없음`],
   [/^git worktree 가 아니다: (\S+)/, (m) => `KEPT ${m[1]} git worktree 가 아니다`],
-  [/^남김: (.*?) \((\S+)\)(?:\. 근거: (.*))?$/, (m) => `KEPT ${m[2]} ${m[1]}${m[3] ? ` 근거: ${m[3]}` : ''}`],
+  [/^남김: (.*?) \((\S+)\)(?:\. 근거: (.*))?$/, (m) => `KEPT ${m[2]} ${m[1]}${m[3] ? ` 근거: ${m[3]}` : ""}`],
   [/^남김 (\S+): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
   [/^건너뜀 (\S+): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
   [/^원격 브랜치 정리 건너뜀: (.*)/, (m) => `KEPT remote ${m[1]}`],
@@ -41,15 +41,15 @@ const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | 
   [/^(?:보존 기한이 지난 파일을|머지 큐 로그를) 남긴다 (.*): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
   [/^(?:from-workers 산출물을|data 자료를|미리보기를) 남긴다 (.*?): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
   // 옛 handoff 옮기기(lib/cleanup/legacy-handoff.ts 머리 주석의 줄)
-  [/^경고: 옛 handoff\/ 가 다시 생겼다/, () => 'LEGACY-HANDOFF-REAPPEARED'],
+  [/^경고: 옛 handoff\/ 가 다시 생겼다/, () => "LEGACY-HANDOFF-REAPPEARED"],
   [/^옛 handoff 를 남긴다 (.*?): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
   [/^옛 handoff 옮김 (.*) -> (.*)$/, (m) => `MOVED ${m[1]} ${m[2]}`],
   [/^옛 handoff 휴지통으로 옮김 (.*?) -> /, (m) => `REMOVED ${m[1]}`],
   [/^옛 handoff 를 옮길 것 (.*) -> (.*)$/, (m) => `WOULD-MOVE ${m[1]} ${m[2]}`],
   [/^옛 handoff 를 휴지통으로 옮길 것 (.*): [^:]*$/, (m) => `WOULD-REMOVE ${m[1]}`],
-  [/닫기 실패:? (\S+)(?: (.*))?$/, (m) => `FAILED terminal:${m[1]}${m[2] ? ` ${m[2]}` : ''}`],
+  [/닫기 실패:? (\S+)(?: (.*))?$/, (m) => `FAILED terminal:${m[1]}${m[2] ? ` ${m[2]}` : ""}`],
   [/^dispatch release 실패 (\S+)/, (m) => `FAILED dispatch:${m[1]}`],
-  [/^.*? 실패 ([^\s:]+)(?::? (.*))?$/, (m) => `FAILED ${m[1]}${m[2] ? ` ${m[2]}` : ''}`],
+  [/^.*? 실패 ([^\s:]+)(?::? (.*))?$/, (m) => `FAILED ${m[1]}${m[2] ? ` ${m[2]}` : ""}`],
   // 지운 것
   [/^(?:보존 기한이 지난 파일|머지 큐 로그) 옮김 (.*) -> /, (m) => `REMOVED ${m[1]}`],
   [/^(?:from-workers 산출물|data 자료|미리보기) 옮김 (.*?) -> /, (m) => `REMOVED ${m[1]}`],

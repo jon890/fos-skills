@@ -12,19 +12,19 @@
 // 믿는 봇이 없거나 설정이 잘못되면 종료 코드 2 다. 믿는 봇이 없으면 이 PR 에 리뷰한 봇과 코디네이터가 넣을 설정 명령도 낸다.
 // 조회가 실패하면 종료 코드 1 이다.
 
-import { parseArgs } from 'node:util'
-import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS } from '../core/auto-merge.ts'
-import { expandArgs } from '../lib/args.ts'
-import { ConfigError, loadConfig } from '../lib/config.ts'
-import { apiTarget } from '../lib/github/gh.ts'
-import { failureText, github } from '../lib/github/port.ts'
-import { mainCheckout, repoArgProblem } from '../lib/git.ts'
-import { oneLine } from '../lib/output.ts'
-import { coordinatorCapState, loadBotReviewSnapshot, repoWriter, reviewCapLine, reviewJudgment, reviewRounds } from '../lib/review/review-bot.ts'
-import type { ReviewRounds } from '../lib/review/review-bot.ts'
-import { autoReviewHint, requestBotReview } from '../lib/review/review-request.ts'
+import { parseArgs } from "node:util"
+import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS } from "../core/auto-merge.ts"
+import { expandArgs } from "../lib/args.ts"
+import { ConfigError, loadConfig } from "../lib/config.ts"
+import { apiTarget } from "../lib/github/gh.ts"
+import { failureText, github } from "../lib/github/port.ts"
+import { mainCheckout, repoArgProblem } from "../lib/git.ts"
+import { oneLine } from "../lib/output.ts"
+import { coordinatorCapState, loadBotReviewSnapshot, repoWriter, reviewCapLine, reviewJudgment, reviewRounds } from "../lib/review/review-bot.ts"
+import type { ReviewRounds } from "../lib/review/review-bot.ts"
+import { autoReviewHint, requestBotReview } from "../lib/review/review-request.ts"
 
-const USAGE = 'usage: orch queue review-request <PR> [--repo DIR]'
+const USAGE = "usage: orch queue review-request <PR> [--repo DIR]"
 
 function judgmentLine(rounds: number, limit: number, needed: boolean): string | null {
   if (!needed) return null
@@ -35,26 +35,26 @@ function judgmentLine(rounds: number, limit: number, needed: boolean): string | 
 function request(repo: string, pr: string): number {
   const review = autoMergeConfig(loadConfig(repo)).review
   const bots = review?.trustedBots
-  const viewed = github().pulls.viewJson(pr, 'headRefOid,url', { cwd: repo })
+  const viewed = github().pulls.viewJson(pr, "headRefOid,url", { cwd: repo })
   if (!viewed.ok) {
     console.error(failureText(viewed.failure))
     return 1
   }
   const data = viewed.value as { headRefOid?: unknown; url?: unknown }
-  const head = typeof data.headRefOid === 'string' ? data.headRefOid.toLowerCase() : ''
-  const url = typeof data.url === 'string' ? data.url : ''
+  const head = typeof data.headRefOid === "string" ? data.headRefOid.toLowerCase() : ""
+  const url = typeof data.url === "string" ? data.url : ""
   if (!/^[0-9a-f]{40}$/.test(head)) {
-    console.error('PR HEAD 를 읽지 못했다')
+    console.error("PR HEAD 를 읽지 못했다")
     return 1
   }
   const located = apiTarget(url)
   if (!located) {
-    console.error('PR URL 에서 저장소를 읽지 못했다')
+    console.error("PR URL 에서 저장소를 읽지 못했다")
     return 1
   }
   const target = { ...located, number: pr }
   if (!review || !bots || bots.length === 0) {
-    console.error('믿는 리뷰 봇이 없다: queue.auto_review.trusted_bots 가 비어 있어 요청할 봇을 모른다')
+    console.error("믿는 리뷰 봇이 없다: queue.auto_review.trusted_bots 가 비어 있어 요청할 봇을 모른다")
     for (const line of autoReviewHint(repo, target, head)) console.error(line)
     return 2
   }
@@ -72,30 +72,30 @@ function request(repo: string, pr: string): number {
     return 1
   }
   if (counted.capped) {
-    const cap = review.onCap === 'coordinator' ? coordinatorCapState(head, snapshot.data, bots, counted, pr, repoWriter(repo, target)) : { kind: 'none' as const }
-    if (cap.kind === 'wait') return reportCap(counted.rounds, counted.limit, cap.wait)
-    return reportCap(counted.rounds, counted.limit, cap.kind === 'confirmed' ? null : reviewJudgment(counted))
+    const cap = review.onCap === "coordinator" ? coordinatorCapState(head, snapshot.data, bots, counted, pr, repoWriter(repo, target)) : { kind: "none" as const }
+    if (cap.kind === "wait") return reportCap(counted.rounds, counted.limit, cap.wait)
+    return reportCap(counted.rounds, counted.limit, cap.kind === "confirmed" ? null : reviewJudgment(counted))
   }
   if (!bots.some((bot) => bot.requestComment)) {
     console.log(`리뷰 ${counted.rounds}/${counted.limit}회차라 요청할 수 있지만 request_comment 가 없다`)
     return 0
   }
-  const result = requestBotReview(repo, target, head, bots, 'loop', maxRounds)
-  if (result.kind === 'capped') return reportCap(result.rounds, result.limit, judgmentLine(result.rounds, result.limit, result.judgment))
-  if (result.kind === 'posted') {
+  const result = requestBotReview(repo, target, head, bots, "loop", maxRounds)
+  if (result.kind === "capped") return reportCap(result.rounds, result.limit, judgmentLine(result.rounds, result.limit, result.judgment))
+  if (result.kind === "posted") {
     console.log(`BOT-REVIEW-REQUEST #${pr} ${head.slice(0, 8)}`)
     return 0
   }
-  if (result.kind === 'failed' || result.kind === 'exhausted') {
+  if (result.kind === "failed" || result.kind === "exhausted") {
     console.error(result.reason)
     return 1
   }
-  console.log(`${result.kind === 'already' ? '이미 요청했다' : '요청하지 않는다'}: ${result.reason}`)
+  console.log(`${result.kind === "already" ? "이미 요청했다" : "요청하지 않는다"}: ${result.reason}`)
   return 0
 }
 
 export function main(argv: string[]): number {
-  const options = { repo: { type: 'string' }, help: { type: 'boolean', short: 'h' } } as const
+  const options = { repo: { type: "string" }, help: { type: "boolean", short: "h" } } as const
   let positionals: string[]
   let repoArg: string
   try {

@@ -15,13 +15,13 @@
 //
 // 종료 코드: 0 조사 완료, 1 한 런타임이라도 조사가 실패함, 2 입력 오류.
 
-import { createHash } from 'node:crypto'
-import { mkdirSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
-import { readArgs, type Entry } from './cli.ts'
-import { readRuntimesFile, type Runtime } from './container_runtimes.ts'
-import { isMain, runText, write } from './io.ts'
-import { osErrorMessage } from './pylike.ts'
+import { createHash } from "node:crypto"
+import { mkdirSync, rmSync } from "node:fs"
+import { join } from "node:path"
+import { readArgs, type Entry } from "./cli.ts"
+import { readRuntimesFile, type Runtime } from "./container_runtimes.ts"
+import { isMain, runText, write } from "./io.ts"
+import { osErrorMessage } from "./pylike.ts"
 
 const USAGE = `usage: survey_docker.ts [-h] --out-dir OUT_DIR [--runtime RUNTIME]
                         [--peek N|all]
@@ -43,23 +43,23 @@ options:
 `
 
 const ENTRY: Entry = {
-  prog: 'survey_docker.ts',
+  prog: "survey_docker.ts",
   usage: USAGE,
   help: HELP,
   spec: {
     options: [
-      { name: 'out-dir', value: true, required: true },
-      { name: 'runtime', value: true },
-      { name: 'peek', value: true },
+      { name: "out-dir", value: true, required: true },
+      { name: "runtime", value: true },
+      { name: "peek", value: true },
     ],
-    positionals: [{ name: 'runtimes_json', nargs: 1 }],
+    positionals: [{ name: "runtimes_json", nargs: 1 }],
   },
 }
 
 // 런타임 id 마다 다른 파일 이름. 읽기 쉬운 이름 조각에 id 전체의 해시를 붙여 `foo+bar` 와 `foo_bar` 가 같은 파일로 겹치지 않는다
-const surveyFileName = (kind: string, id: string): string => `${kind}-${id.replace(/[^A-Za-z0-9.-]/g, '_')}-${createHash('sha256').update(id).digest('hex').slice(0, 8)}.json`
-export const volumesFileName = (id: string): string => surveyFileName('volumes', id)
-export const imagesFileName = (id: string): string => surveyFileName('images', id)
+const surveyFileName = (kind: string, id: string): string => `${kind}-${id.replace(/[^A-Za-z0-9.-]/g, "_")}-${createHash("sha256").update(id).digest("hex").slice(0, 8)}.json`
+export const volumesFileName = (id: string): string => surveyFileName("volumes", id)
+export const imagesFileName = (id: string): string => surveyFileName("images", id)
 
 const script = (name: string): string => join(import.meta.dirname, name)
 
@@ -78,11 +78,11 @@ function runSurvey(title: string, argv: string[]): boolean {
 
 export function main(argv: string[]): number {
   const args = readArgs(argv, ENTRY)
-  if (typeof args === 'number') return args
+  if (typeof args === "number") return args
   const file = args.positionals.runtimes_json as string
-  const outDir = args.options['out-dir'] as string
+  const outDir = args.options["out-dir"] as string
   const only = args.options.runtime as string | undefined
-  const peek = (args.options.peek as string | undefined) ?? 'all'
+  const peek = (args.options.peek as string | undefined) ?? "all"
   let runtimes: Runtime[]
   try {
     runtimes = readRuntimesFile(file)
@@ -99,9 +99,9 @@ export function main(argv: string[]): number {
       return 2
     }
   } else {
-    targets = runtimes.filter((r) => r.local && r.state === 'running' && r.context)
+    targets = runtimes.filter((r) => r.local && r.state === "running" && r.context)
   }
-  if (targets.length === 0) write(1, '조사할 켜진 런타임이 없다\n')
+  if (targets.length === 0) write(1, "조사할 켜진 런타임이 없다\n")
 
   let failed = false
   for (const rt of targets) {
@@ -110,8 +110,8 @@ export function main(argv: string[]): number {
     const imageFile = join(outDir, imagesFileName(rt.id))
     // 이전 실행의 파일이 이번 조사 결과로 읽히지 않게 한다
     for (const f of [volumes, imageFile]) rmSync(f, { force: true })
-    const images = runSurvey('이미지', [script('docker_images.ts'), '--context', rt.context!, '--json-out', imageFile])
-    const vols = runSurvey('volume', [script('docker_volumes.ts'), '--context', rt.context!, '--peek', peek, '--json-out', volumes])
+    const images = runSurvey("이미지", [script("docker_images.ts"), "--context", rt.context!, "--json-out", imageFile])
+    const vols = runSurvey("volume", [script("docker_volumes.ts"), "--context", rt.context!, "--peek", peek, "--json-out", volumes])
     if (images && vols) {
       write(1, `이미지 조사 파일: ${imageFile}\n`)
       write(1, `volume 조사 파일: ${volumes}\n`)

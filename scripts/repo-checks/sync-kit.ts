@@ -26,24 +26,24 @@
 //   1  --check 에서 다른 복사본이 있다
 //   2  실행하지 못했다. 모르는 인자, 원본이 없다, 정책 파일을 읽지 못했다
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
-import { isMainModule } from '../lib/is-main.ts'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { dirname, join, relative } from "node:path"
+import { isMainModule } from "../lib/is-main.ts"
 
-const REPO_ROOT = join(import.meta.dirname, '..', '..')
-const UNIT_ROOTS = ['skills', 'export-only-skills', 'tools']
+const REPO_ROOT = join(import.meta.dirname, "..", "..")
+const UNIT_ROOTS = ["skills", "export-only-skills", "tools"]
 
 export type KitCopy = { copy: string; source: string }
 
 function kitPolicy(root: string): { kit_sources?: unknown; testkit_copies?: unknown } {
-  return JSON.parse(readFileSync(join(root, 'scripts/repo-checks/runtime-policy.json'), 'utf8'))
+  return JSON.parse(readFileSync(join(root, "scripts/repo-checks/runtime-policy.json"), "utf8"))
 }
 
 // 정책 파일의 kit_sources(원본 폴더, 저장소 상대 경로)
 export function kitSources(root: string): string[] {
   const policy = kitPolicy(root)
-  if (!Array.isArray(policy.kit_sources) || policy.kit_sources.length === 0 || policy.kit_sources.some((s) => typeof s !== 'string')) {
-    throw new Error('scripts/repo-checks/runtime-policy.json 의 kit_sources 가 문자열 배열이 아니다')
+  if (!Array.isArray(policy.kit_sources) || policy.kit_sources.length === 0 || policy.kit_sources.some((s) => typeof s !== "string")) {
+    throw new Error("scripts/repo-checks/runtime-policy.json 의 kit_sources 가 문자열 배열이 아니다")
   }
   return policy.kit_sources as string[]
 }
@@ -56,18 +56,18 @@ function sourceFolder(root: string, name: string): string | null {
 // 모든 복사본의 저장소 상대 경로와 그 원본. 원본이 없는 복사본은 던진다
 export function kitCopies(root: string): KitCopy[] {
   const testkitCopies = kitPolicy(root).testkit_copies ?? []
-  if (!Array.isArray(testkitCopies) || testkitCopies.some((copy) => typeof copy !== 'string' || !copy.endsWith('/tests/inproc.ts'))) {
-    throw new Error('scripts/repo-checks/runtime-policy.json 의 testkit_copies 가 tests/inproc.ts 경로 배열이 아니다')
+  if (!Array.isArray(testkitCopies) || testkitCopies.some((copy) => typeof copy !== "string" || !copy.endsWith("/tests/inproc.ts"))) {
+    throw new Error("scripts/repo-checks/runtime-policy.json 의 testkit_copies 가 tests/inproc.ts 경로 배열이 아니다")
   }
-  const found: KitCopy[] = testkitCopies.map((copy: string) => ({ copy, source: 'modules/testkit/inproc.ts' }))
+  const found: KitCopy[] = testkitCopies.map((copy: string) => ({ copy, source: "modules/testkit/inproc.ts" }))
   for (const unitRoot of UNIT_ROOTS) {
     const base = join(root, unitRoot)
     if (!existsSync(base)) continue
     for (const unit of readdirSync(base).sort()) {
-      const dir = join(base, unit, 'scripts', 'kit')
+      const dir = join(base, unit, "scripts", "kit")
       if (!existsSync(dir) || !statSync(dir).isDirectory()) continue
       for (const file of readdirSync(dir).sort()) {
-        if (!file.endsWith('.ts')) continue
+        if (!file.endsWith(".ts")) continue
         const copy = relative(root, join(dir, file))
         const source = sourceFolder(root, file)
         if (!source) throw new Error(`${copy} 의 원본이 kit_sources 에 없다`)
@@ -94,7 +94,7 @@ export function addCopies(root: string, unit: string, files: string[]): string[]
   for (const file of files) {
     const source = sourceFolder(root, file)
     if (!source) throw new Error(`원본이 없다: ${file}`)
-    const copy = join(unit, 'scripts', 'kit', file)
+    const copy = join(unit, "scripts", "kit", file)
     mkdirSync(dirname(join(root, copy)), { recursive: true })
     writeFileSync(join(root, copy), readFileSync(join(root, source)))
     added.push(copy)
@@ -108,16 +108,16 @@ export function main(argv: string[], root: string = REPO_ROOT): number {
       for (const copy of syncKit(root)) process.stdout.write(`갱신 ${copy}\n`)
       return 0
     }
-    if (argv.length === 1 && argv[0] === '--check') {
+    if (argv.length === 1 && argv[0] === "--check") {
       const bad = differing(root)
       for (const { copy } of bad) process.stdout.write(`다름 ${copy}\n`)
       return bad.length ? 1 : 0
     }
-    if (argv[0] === '--add' && argv.length >= 3) {
-      for (const copy of addCopies(root, argv[1].replace(/\/+$/, ''), argv.slice(2))) process.stdout.write(`추가 ${copy}\n`)
+    if (argv[0] === "--add" && argv.length >= 3) {
+      for (const copy of addCopies(root, argv[1].replace(/\/+$/, ""), argv.slice(2))) process.stdout.write(`추가 ${copy}\n`)
       return 0
     }
-    process.stderr.write('사용법: node scripts/repo-checks/sync-kit.ts [--check | --add <단위 폴더> <파일>...]\n')
+    process.stderr.write("사용법: node scripts/repo-checks/sync-kit.ts [--check | --add <단위 폴더> <파일>...]\n")
     return 2
   } catch (error) {
     process.stderr.write(`sync-kit: ${(error as Error).message}\n`)

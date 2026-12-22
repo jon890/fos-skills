@@ -1,27 +1,27 @@
 // orch worker wait-list / wait-drop 의 진입점이다. 대기 목록은 lib/launch/launch-queue.ts 가 소유한다.
-import { parseArgs } from 'node:util'
-import { mainCheckout } from '../lib/git.ts'
-import { dropLaunchWait, launchWaits } from '../lib/launch/launch-queue.ts'
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
+import { parseArgs } from "node:util"
+import { mainCheckout } from "../lib/git.ts"
+import { dropLaunchWait, launchWaits } from "../lib/launch/launch-queue.ts"
+import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 
 export async function main([command, ...args]: string[]): Promise<number> {
   const { values } = parseArgs({
     args,
-    options: { ...MAIN_GUARD_OPTIONS, repo: { type: 'string' }, id: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean' } },
+    options: { ...MAIN_GUARD_OPTIONS, repo: { type: "string" }, id: { type: "string" }, json: { type: "boolean" }, help: { type: "boolean" } },
   })
   const repo = mainCheckout(values.repo ?? process.cwd())
   if (values.help) {
-    console.log('사용법: orch worker wait-list [--json] | orch worker wait-drop <id>')
+    console.log("사용법: orch worker wait-list [--json] | orch worker wait-drop <id>")
     return 0
   }
-  if (command === 'list') {
+  if (command === "list") {
     const rows = launchWaits(repo)
     if (values.json) console.log(JSON.stringify(rows))
-    else for (const row of rows) console.log(`${row.id} ${new Date(row.registeredAt).toISOString()} ${row.command} ${row.spec ?? row.args.join(' ')}`)
+    else for (const row of rows) console.log(`${row.id} ${new Date(row.registeredAt).toISOString()} ${row.command} ${row.spec ?? row.args.join(" ")}`)
     return 0
   }
-  if (command !== 'drop' || !values.id) throw new Error('사용법: orch worker wait-drop <id>')
-  const guard = guardWrite(repo, 'worker wait-drop', values['not-main'])
+  if (command !== "drop" || !values.id) throw new Error("사용법: orch worker wait-drop <id>")
+  const guard = guardWrite(repo, "worker wait-drop", values["not-main"])
   if (guard.code !== 0) return guard.code
   if (!(await dropLaunchWait(repo, values.id))) {
     console.error(`대기 중인 항목을 찾지 못했다: ${values.id}`)

@@ -20,14 +20,14 @@
 //     pruneMoves 가 to 가 없어진 항목을 지우고, moves 가 비면 파일을 지운다. 두 정리가 --apply 일 때 끝에 부른다.
 // 거절(legacyHandoffRefusal): 받은 경로가 옛 폴더 안이면 대응을 찾아 새 경로를 알리는 문구를 돌려준다. 부르는 명령이 stderr 에 내고 2 로 끝난다.
 
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { withFileLock } from '../../../../../modules/file-lock.ts'
-import type { RetentionCandidate } from './folder-retention.ts'
-import { NAMES, orchDir, pathOf } from '../paths.ts'
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs"
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import { withFileLock } from "../../../../../modules/file-lock.ts"
+import type { RetentionCandidate } from "./folder-retention.ts"
+import { NAMES, orchDir, pathOf } from "../paths.ts"
 
-export const LEGACY_DIR = 'handoff'
-export const REAPPEARED = '경고: 옛 handoff/ 가 다시 생겼다. 옮긴다'
+export const LEGACY_DIR = "handoff"
+export const REAPPEARED = "경고: 옛 handoff/ 가 다시 생겼다. 옮긴다"
 
 export type Move = { from: string; to: string; at: string; trashed?: boolean }
 export type Moves = { migratedAt: string; moves: Move[] }
@@ -37,17 +37,17 @@ export function legacyDir(repo: string): string {
 }
 
 export function movesFile(repo: string): string {
-  return join(pathOf('state', repo), 'from-workers-moves.json')
+  return join(pathOf("state", repo), "from-workers-moves.json")
 }
 
 function markerFile(repo: string): string {
-  return join(pathOf('state', repo), 'from-workers-moved')
+  return join(pathOf("state", repo), "from-workers-moved")
 }
 
-function kind(path: string): 'file' | 'dir' | 'other' | null {
+function kind(path: string): "file" | "dir" | "other" | null {
   try {
     const stat = lstatSync(path)
-    return stat.isDirectory() ? 'dir' : stat.isFile() ? 'file' : 'other'
+    return stat.isDirectory() ? "dir" : stat.isFile() ? "file" : "other"
   } catch {
     return null
   }
@@ -55,20 +55,20 @@ function kind(path: string): 'file' | 'dir' | 'other' | null {
 
 function within(path: string, dir: string): boolean {
   const rel = relative(dir, path)
-  return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
 }
 
 export function readMoves(repo: string): Moves | null {
   let text: string
   try {
-    text = readFileSync(movesFile(repo), 'utf8')
+    text = readFileSync(movesFile(repo), "utf8")
   } catch {
     return null
   }
   try {
     const data = JSON.parse(text) as Partial<Moves>
-    const moves = Array.isArray(data.moves) ? data.moves.filter((m): m is Move => typeof m?.from === 'string' && typeof m?.to === 'string') : []
-    return { migratedAt: typeof data.migratedAt === 'string' ? data.migratedAt : '', moves }
+    const moves = Array.isArray(data.moves) ? data.moves.filter((m): m is Move => typeof m?.from === "string" && typeof m?.to === "string") : []
+    return { migratedAt: typeof data.migratedAt === "string" ? data.migratedAt : "", moves }
   } catch {
     return null
   }
@@ -86,7 +86,7 @@ function writeMoves(repo: string, data: Moves): void {
 }
 
 function withMoves<T>(repo: string, work: () => T): T {
-  mkdirSync(pathOf('state', repo), { recursive: true })
+  mkdirSync(pathOf("state", repo), { recursive: true })
   return withFileLock(movesFile(repo), work)
 }
 
@@ -106,7 +106,7 @@ function moveOne(source: string, target: string): void {
   try {
     renameSync(source, target)
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e
+    if ((e as NodeJS.ErrnoException).code !== "EXDEV") throw e
     cpSync(source, target, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true })
     rmSync(source, { recursive: true })
   }
@@ -116,7 +116,7 @@ function moveOne(source: string, target: string): void {
 function filesUnder(path: string): string[] {
   const type = kind(path)
   if (type === null) return []
-  if (type !== 'dir') return [path]
+  if (type !== "dir") return [path]
   return readdirSync(path)
     .sort()
     .flatMap((name) => filesUnder(join(path, name)))
@@ -124,7 +124,7 @@ function filesUnder(path: string): string[] {
 
 // 빈 폴더를 아래에서부터 지운다. 파일이 남은 폴더는 남긴다
 function removeEmpty(path: string): void {
-  if (kind(path) !== 'dir') return
+  if (kind(path) !== "dir") return
   for (const name of readdirSync(path)) removeEmpty(join(path, name))
   try {
     rmdirSync(path)
@@ -147,10 +147,10 @@ export type MigrateOptions = {
 // 옛 폴더를 옮긴다. 옮긴(옮길) 파일 수를 돌려준다
 export function migrateLegacyHandoff(repo: string, opts: MigrateOptions): number {
   const legacy = legacyDir(repo)
-  if (kind(legacy) !== 'dir') return 0
+  if (kind(legacy) !== "dir") return 0
   const { apply, log } = opts
   if (existsSync(markerFile(repo))) log(REAPPEARED)
-  const target = pathOf('from-workers', repo)
+  const target = pathOf("from-workers", repo)
   const candidates = opts.judge(legacy) ?? []
   const trashed = new Map(candidates.map((c) => [c.path, c]))
   const run = (): number => {
@@ -205,7 +205,7 @@ export function migrateLegacyHandoff(repo: string, opts: MigrateOptions): number
     if (apply) {
       removeEmpty(legacy)
       // 옮기지 못한 파일이 남았으면 표지를 쓰지 않는다. 남은 폴더를 다음 정리가 다시 생긴 것으로 잘못 알리지 않게 한다
-      if (kind(legacy) === null) writeFileSync(markerFile(repo), '')
+      if (kind(legacy) === null) writeFileSync(markerFile(repo), "")
     }
     return count
   }
@@ -233,7 +233,7 @@ export function legacyHandoffRefusal(path: string, repo: string): string | null 
   // 같은 옛 경로가 다시 생겨 두 번 옮겨졌으면 가장 최근 대응을 안내한다
   const move = readMoves(repo)?.moves.findLast((m) => m.from === full)
   if (move) return move.trashed ? `옛 handoff/ 경로다: ${full}. 휴지통으로 옮겼다: ${move.to}` : `옛 handoff/ 경로다: ${full}. 옮긴 곳: ${move.to}`
-  return `옛 handoff/ 는 더 읽지 않는다: ${full}. ${join(orchDir(repo), NAMES['from-workers'])}/ 아래를 쓴다`
+  return `옛 handoff/ 는 더 읽지 않는다: ${full}. ${join(orchDir(repo), NAMES["from-workers"])}/ 아래를 쓴다`
 }
 
 // 글 안의 절대경로 가운데 옛 폴더 안의 것마다 거절 문구
@@ -242,7 +242,7 @@ export function legacyHandoffRefusals(text: string, repo: string): string[] {
   const legacy = legacyDir(repo)
   const found = new Set<string>()
   for (const m of text.matchAll(/\/[^\s`'"<>()[\]]+/g)) {
-    const token = m[0].replace(/[.,;:]+$/, '')
+    const token = m[0].replace(/[.,;:]+$/, "")
     if (token.includes(`/${basename(legacy)}/`) && within(resolve(token), legacy)) found.add(token)
   }
   return [...found].map((token) => legacyHandoffRefusal(token, repo)!)

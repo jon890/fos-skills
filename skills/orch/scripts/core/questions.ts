@@ -1,10 +1,10 @@
-import { context, isoTime, readyOf } from './completion.ts'
-import { payloadOf, recipientOf, senderOf, subjectOf, threadOf } from './message-fields.ts'
-import { DECLINE_SUBJECT } from './approvals.ts'
-import { isQuietStop } from './stop-reports.ts'
-import { objectOr } from './json.ts'
+import { context, isoTime, readyOf } from "./completion.ts"
+import { payloadOf, recipientOf, senderOf, subjectOf, threadOf } from "./message-fields.ts"
+import { DECLINE_SUBJECT } from "./approvals.ts"
+import { isQuietStop } from "./stop-reports.ts"
+import { objectOr } from "./json.ts"
 
-export const KINDS = new Set(['question', 'escalation'])
+export const KINDS = new Set(["question", "escalation"])
 
 export type Message = Record<string, unknown>
 
@@ -12,9 +12,9 @@ export type Message = Record<string, unknown>
 // `준비됨 #<PR>, head <SHA>` 줄이 든 question 은 worker report 의 준비 보고다. 답할 질문이 아니라 머지 근거라 뺀다.
 export function isQuestionCandidate(message: Message): boolean {
   if (!KINDS.has(String(message.type)) || isQuietStop(message)) return false
-  if (message.type !== 'question') return true
+  if (message.type !== "question") return true
   const payload = payloadOf(message)
-  const decline = payload.source === 'board-approval' && payload.action === 'decline' && DECLINE_SUBJECT.test(subjectOf(message))
+  const decline = payload.source === "board-approval" && payload.action === "decline" && DECLINE_SUBJECT.test(subjectOf(message))
   return !decline && !readyOf(message)
 }
 
@@ -23,22 +23,22 @@ export function isQuestionCandidate(message: Message): boolean {
 // 읽지 않은 메일 알림의 payload 는 { dispatchId, kind: held|stopped|ended, reason, unreadCount, latestMessageId } 다(2026-12-14 설치본 실측).
 // 끝난 worker 후속 알림의 payload 는 { dispatchId, reason } 이다. worker 가 보낸 질문이 아니라 답할 곳이 없다.
 // 그 dispatch 가 끝났거나 해제됐으면 미답변으로 세지 않는다
-const FINISHED_MAIL_SUBJECT = 'Mail did not reach the finished worker'
+const FINISHED_MAIL_SUBJECT = "Mail did not reach the finished worker"
 export function isDeliveryNotice(message: Message): boolean {
-  const id = String(message.id ?? '')
-  return id.startsWith('msg_undelivered_') || id.startsWith('msg_followup_') || String(message.subject ?? '') === FINISHED_MAIL_SUBJECT
+  const id = String(message.id ?? "")
+  return id.startsWith("msg_undelivered_") || id.startsWith("msg_followup_") || String(message.subject ?? "") === FINISHED_MAIL_SUBJECT
 }
 
 // worker 목록 행의 dispatch 가 더 이상 살아 있지 않은가. 상태가 비어도 터미널이나 자원이 해제됐으면 끝난 것이다.
 // 살아 있는 상태는 core/workers.ts 의 LIVE_DISPATCH, 해제 판정은 core/lost-workers.ts 의 dispatchReleased 와 같다.
 // 이 파일은 플러그인 hooks 모듈이 불러 node: 모듈을 가져오는 두 파일을 import 하지 않는다
-const LIVE = new Set(['pending', 'dispatched', 'running'])
+const LIVE = new Set(["pending", "dispatched", "running"])
 export function dispatchEnded(row: Record<string, unknown>): boolean {
-  const status = typeof row.dispatchStatus === 'string' ? row.dispatchStatus : ''
+  const status = typeof row.dispatchStatus === "string" ? row.dispatchStatus : ""
   const resource = objectOr(row.resource)
-  const outcome = String(objectOr(row.projection).outcome ?? '')
-  const released = status === 'dispatch_inactive' || row.terminalState === 'released' || resource.ownershipState === 'released' || resource.releaseState === 'released'
-  return (status !== '' && !LIVE.has(status)) || released || outcome === 'succeeded' || outcome === 'cancelled'
+  const outcome = String(objectOr(row.projection).outcome ?? "")
+  const released = status === "dispatch_inactive" || row.terminalState === "released" || resource.ownershipState === "released" || resource.releaseState === "released"
+  return (status !== "" && !LIVE.has(status)) || released || outcome === "succeeded" || outcome === "cancelled"
 }
 
 // 끝난 dispatch 의 전달 실패 알림이면 판정 근거, 아니면 null 이다. 행이 없으면 끝났는지 몰라 닫지 않는다
@@ -54,8 +54,8 @@ export function closedNotice(message: Message, rows: Record<string, unknown>[]):
 // 셋 다 같은 안내 함수가 내고, 본문 끝은 "Decide it yourself and say what you chose when you report." 이다
 // (2026-12-11 설치본 실측). 이 안내를 답으로 세면 결정 질문이 대기에서 빠지고, 수락 답과 결정 카드가 나가지 않으며 재촉이 질문을 덮는다.
 const ORCA_STOPPED_NOTICE =
-  'Your coordinator stopped without answering your question and has no worker running for it. Decide it yourself and say what you chose when you report. If an answer comes later, it still reaches you.'
-const ORCA_WITHDRAWN_NOTICE = 'Your question was removed before your coordinator read it. Decide it yourself and say what you chose when you report.'
+  "Your coordinator stopped without answering your question and has no worker running for it. Decide it yourself and say what you chose when you report. If an answer comes later, it still reaches you."
+const ORCA_WITHDRAWN_NOTICE = "Your question was removed before your coordinator read it. Decide it yourself and say what you chose when you report."
 
 function orcaNoReaderNotice(run: string): string {
   return `No one coordinates Run ${run} now, so no one will read your question. Decide it yourself and say what you chose when you report.`
@@ -64,7 +64,7 @@ function orcaNoReaderNotice(run: string): string {
 // 코디네이터 Run 이 보낸 안내만 답이 아니다. 같은 문장을 다른 발신자가 보내면 답으로 센다.
 function isOrcaDecideNotice(message: Message, run: string): boolean {
   if (senderOf(message) !== `run:${run}`) return false
-  const body = String(message.body ?? '').trim()
+  const body = String(message.body ?? "").trim()
   return body === ORCA_STOPPED_NOTICE || body === ORCA_WITHDRAWN_NOTICE || body === orcaNoReaderNotice(run)
 }
 
@@ -75,7 +75,7 @@ export function unanswered(rows: Message[], run: string): Message[] {
   const answered = new Set(scoped.filter((r) => threadOf(r) && r.id !== threadOf(r) && recipientOf(r) && recipientOf(r) !== `run:${run}` && !isOrcaDecideNotice(r, run)).map((r) => threadOf(r)))
   const asked = [...new Map(scoped.filter((m) => isQuestionCandidate(m) && recipientOf(m) === `run:${run}` && m.id).map((m) => [m.id, m])).values()]
   const key = (m: Message) => dispatchOf(m) || senderOf(m) || m.id
-  const later = (a: Message, b: Message) => (String(a.created_at || '') === String(b.created_at || '') ? asked.indexOf(a) > asked.indexOf(b) : String(a.created_at || '') > String(b.created_at || ''))
+  const later = (a: Message, b: Message) => (String(a.created_at || "") === String(b.created_at || "") ? asked.indexOf(a) > asked.indexOf(b) : String(a.created_at || "") > String(b.created_at || ""))
   const latestAnswered = new Map<unknown, Message>()
   for (const message of asked.filter((m) => answered.has(String(m.id)))) {
     const previous = latestAnswered.get(key(message))
@@ -89,21 +89,21 @@ export function unanswered(rows: Message[], run: string): Message[] {
 // 요청 메시지의 state 는 답한 뒤에도 open 으로 남고, 결과는 같은 approvalId 의 status(「Worker approval answered」)가
 // state answered(승인, 거절) 나 expired(worker 쪽 시간 초과) 로 따로 알린다(2026-12-06 실측). 둘 다 더 답할 수 없는 요청이다.
 // 요청이 reply-to 스레드 없이 approve, deny 로 닫혀 스레드 답으로는 판정하지 못한다.
-export const APPROVAL_SETTLED = new Set(['answered', 'expired'])
+export const APPROVAL_SETTLED = new Set(["answered", "expired"])
 
 export function approvalOf(message: Message): { id: string; state: string } | null {
   let payload = message.payload
-  if (typeof payload === 'string') {
+  if (typeof payload === "string") {
     try {
       payload = JSON.parse(payload)
     } catch {
       return null
     }
   }
-  const approval = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>).approval : null
-  if (typeof approval !== 'object' || approval === null) return null
+  const approval = typeof payload === "object" && payload !== null ? (payload as Record<string, unknown>).approval : null
+  if (typeof approval !== "object" || approval === null) return null
   const { approvalId, state } = approval as Record<string, unknown>
-  return typeof approvalId === 'string' && approvalId ? { id: approvalId, state: String(state ?? '') } : null
+  return typeof approvalId === "string" && approvalId ? { id: approvalId, state: String(state ?? "") } : null
 }
 
 // 결과가 난 권한 요청의 approvalId. 요청 자신의 state 와 결과 status 를 함께 본다
@@ -127,14 +127,14 @@ export function isRemoteQuestion(message: Message): boolean {
 // live 는 살아 있는 터미널 핸들이다. null 이면 목록을 읽지 못한 것이라 판단하지 않는다
 export function senderGone(message: Message, live: ReadonlySet<string> | null): boolean {
   const sender = senderOf(message)
-  return live !== null && sender.startsWith('term_') && !isRemoteQuestion(message) && !live.has(sender)
+  return live !== null && sender.startsWith("term_") && !isRemoteQuestion(message) && !live.has(sender)
 }
 
 export function closeHint(message: Message, live: ReadonlySet<string> | null = null): string {
   const id = String(message.id)
   if (isRemoteQuestion(message)) return ` (다른 맥 질문: 답한 뒤 orch question close ${id} --reason <이유>)`
   if (senderGone(message, live)) return ` (질문 터미널이 사라졌다: 답할 곳이 없으면 orch question close ${id} --reason <이유>)`
-  return ''
+  return ""
 }
 
 // 질문이 만들어진 뒤 지난 초. now 는 epoch 초다. 시각을 읽지 못하면 0.
@@ -144,8 +144,8 @@ export function ageSeconds(message: Message, now: number): number {
 }
 
 // 시간 제한이 있는 질문의 만료 줄 머리. worker-ask --expires-at 이 질문 본문 끝에 `만료: <UTC ISO 시각>` 을 붙인다
-export const EXPIRY_PREFIX = '만료:'
-export const EXPIRED_MARK = '[만료됨]'
+export const EXPIRY_PREFIX = "만료:"
+export const EXPIRED_MARK = "[만료됨]"
 
 // 시간대를 붙인 ISO 8601 시각의 epoch 밀리초. 시간대가 없으면 머신마다 뜻이 달라 읽지 않는다
 export function expiryTime(value: string): number | null {
@@ -157,7 +157,7 @@ export function expiryTime(value: string): number | null {
 
 // 질문 본문의 마지막 `만료:` 줄이 가리키는 epoch 밀리초. 줄이 없거나 읽지 못하면 null 이다
 export function expiresAt(message: Message): number | null {
-  const line = String(message.body || '')
+  const line = String(message.body || "")
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => l.startsWith(EXPIRY_PREFIX))
@@ -173,11 +173,11 @@ export function isExpired(message: Message, now: number): boolean {
 
 export type Notice = { line: string; message: Message; reminder: boolean }
 export function brief(body: unknown): string {
-  const flat = String(body || '')
+  const flat = String(body || "")
     .split(/\s+/)
     .filter(Boolean)
-    .join(' ')
-  return Array.from(flat).slice(0, 160).join('')
+    .join(" ")
+  return Array.from(flat).slice(0, 160).join("")
 }
 
 // 알림 본문에 붙이는 질문 위치다. 많은 질문은 앞 일부만 내고 전체 수는 원래 문장에 둔다.
@@ -185,16 +185,16 @@ export function questionLocations(questions: { id?: unknown; dispatch?: unknown;
   const limit = 5
   const refs = questions.slice(0, limit).map((q) => {
     const dispatch = q.dispatch || dispatchOf(q)
-    const from = dispatch ? `dispatch:${dispatch}` : String(senderOf(q as Message) || '-')
-    return `${String(q.id || '-').replace(/\s+/g, '_')}@${from.replace(/\s+/g, '_')}`
+    const from = dispatch ? `dispatch:${dispatch}` : String(senderOf(q as Message) || "-")
+    return `${String(q.id || "-").replace(/\s+/g, "_")}@${from.replace(/\s+/g, "_")}`
   })
-  const extra = questions.length > limit ? ` (외 ${questions.length - limit}개)` : ''
-  return `questions=${refs.join(',') || '-'}${extra}`
+  const extra = questions.length > limit ? ` (외 ${questions.length - limit}개)` : ""
+  return `questions=${refs.join(",") || "-"}${extra}`
 }
 
 export function dispatchOf(message: Message): string | null {
   const dispatch = context(message)[1]
   if (dispatch) return String(dispatch)
   const from = senderOf(message)
-  return from.startsWith('dispatch:') ? from.slice('dispatch:'.length) : null
+  return from.startsWith("dispatch:") ? from.slice("dispatch:".length) : null
 }

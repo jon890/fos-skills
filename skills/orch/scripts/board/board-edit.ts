@@ -24,33 +24,33 @@
 //   --drop 은 표에서 빠진 줄을 치우고 BOARD-PR-ROW <항목> dropped <줄 글> 을 낸다. 머지된 PR 이 걸린 줄과 표에 있는 줄은 거절한다
 // ignore 는 다른 세션 PR 연결 기록(lib/board/board-follow-state.ts)에서 그 PR 을 ignored 로 두고 BOARD-IGNORE <항목> PR #<N> 을 낸다. 보드는 쓰지 않는다.
 // 진입점의 --full 은 모든 줄도 낸다. 종료 코드: 0 성공, 1 거절, 2 사용법·설정 오류.
-import { realpathSync, statSync } from 'node:fs'
-import { isAbsolute, relative, resolve, sep } from 'node:path'
-import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
-import { unmatchedRecords, unmatchedLine, unmatchedResolved } from '../lib/board/board-unmatched.ts'
-import { setRecord, updateFollowState } from '../lib/board/board-follow-state.ts'
-import { parseArgs } from 'node:util'
-import { taskAdapter } from '../lib/board/task-adapters.ts'
-import { normalizeRef } from '../core/task-adapters.ts'
-import { FEATURE_STAGE_FORM, featureStageOfLine, unreadFeatureStageLine } from '../core/feature-stages.ts'
-import { expandArgs } from '../lib/args.ts'
-import { GET_FIELDS, itemSteps, itemTitle, readBoard } from '../lib/board/board.ts'
-import { STATUSES, type BoardOp, type Fields, type GetField } from '../../../../modules/work-board/ops.ts'
-import { sortBoardItems } from '../../../../modules/work-board/priority.ts'
-import { fieldOf, itemObject, itemView, readBoardOrEmpty, type Item } from '../../../../modules/work-board/store.ts'
-import { createBoardIssue, featureRepoOf, noteBeforeBoardCreate, noteDeleting } from '../lib/board/issues.ts'
-import { boardPath, writeBoard } from '../lib/board/board-file.ts'
-import { otherBoardNotice } from '../lib/board/board-window.ts'
-import { mainCheckout } from '../lib/git.ts'
-import { fullAsked } from '../lib/output.ts'
-import { readApprovals } from '../lib/board/approvals.ts'
-import { appendStepLaunch, stepLaunches } from '../lib/advance/step-launches.ts'
-import { hideEventTag, parseEventTag } from '../../../../extensions/work-board/hooks/event-tags.js'
-import { parseStepMark } from '../../../../extensions/work-board/hooks/step-marks.js'
-import { checkCommand } from '../core/step-check.ts'
-import { endCountsAsReport, boardWorkerRows } from '../core/board-workers.ts'
-import { foldLostOps } from '../lib/board/board-ops.ts'
-import { readonlyTools } from '../lib/advance/step-checks.ts'
+import { realpathSync, statSync } from "node:fs"
+import { isAbsolute, relative, resolve, sep } from "node:path"
+import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
+import { unmatchedRecords, unmatchedLine, unmatchedResolved } from "../lib/board/board-unmatched.ts"
+import { setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
+import { parseArgs } from "node:util"
+import { taskAdapter } from "../lib/board/task-adapters.ts"
+import { normalizeRef } from "../core/task-adapters.ts"
+import { FEATURE_STAGE_FORM, featureStageOfLine, unreadFeatureStageLine } from "../core/feature-stages.ts"
+import { expandArgs } from "../lib/args.ts"
+import { GET_FIELDS, itemSteps, itemTitle, readBoard } from "../lib/board/board.ts"
+import { STATUSES, type BoardOp, type Fields, type GetField } from "../../../../modules/work-board/ops.ts"
+import { sortBoardItems } from "../../../../modules/work-board/priority.ts"
+import { fieldOf, itemObject, itemView, readBoardOrEmpty, type Item } from "../../../../modules/work-board/store.ts"
+import { createBoardIssue, featureRepoOf, noteBeforeBoardCreate, noteDeleting } from "../lib/board/issues.ts"
+import { boardPath, writeBoard } from "../lib/board/board-file.ts"
+import { otherBoardNotice } from "../lib/board/board-window.ts"
+import { mainCheckout } from "../lib/git.ts"
+import { fullAsked } from "../lib/output.ts"
+import { readApprovals } from "../lib/board/approvals.ts"
+import { appendStepLaunch, stepLaunches } from "../lib/advance/step-launches.ts"
+import { hideEventTag, parseEventTag } from "../../../../extensions/work-board/hooks/event-tags.js"
+import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
+import { checkCommand } from "../core/step-check.ts"
+import { endCountsAsReport, boardWorkerRows } from "../core/board-workers.ts"
+import { foldLostOps } from "../lib/board/board-ops.ts"
+import { readonlyTools } from "../lib/advance/step-checks.ts"
 
 const USAGE = `사용법:
   orch board set <항목> [<상태>] [--title <제목>] [--task <주소>] [--task-ref <번호>] [--priority N|none] [--feature <폴더>] [--reason "<이유>"]
@@ -64,7 +64,7 @@ const USAGE = `사용법:
   orch board step <항목> <번호> wait ["<조건>"]
   orch board add-step <항목> "<글>" [--on "<PR> <pr|merge|deploy|release>"]
   orch board show <항목> [--json]
-  orch board get <항목> <칸> [--json] (칸: ${GET_FIELDS.filter((field) => field !== 'step').join(' ')})
+  orch board get <항목> <칸> [--json] (칸: ${GET_FIELDS.filter((field) => field !== "step").join(" ")})
   orch board get <항목> step <번호> [--json]
   orch board list [--status <상태>[,<상태>…]] [--json]
   orch board del <항목> [--force]
@@ -90,45 +90,45 @@ const DASH_FIX = '- 로 시작하는 글은 그대로 받지 않는다. "10. - �
 function usageLines(verb: string | undefined): string[] {
   if (!verb) return []
   const prefix = `orch board ${verb} `
-  return USAGE.split('\n')
+  return USAGE.split("\n")
     .map((line) => line.trim())
     .filter((line) => line.startsWith(prefix))
 }
 
 function rejectArgs(verb: string | undefined, fix: string): number {
   const lines = usageLines(verb)
-  process.stderr.write(`사용법:\n${lines.length ? lines.join('\n') : 'orch board <동작> [인자]'}\n${fix}\n`)
+  process.stderr.write(`사용법:\n${lines.length ? lines.join("\n") : "orch board <동작> [인자]"}\n${fix}\n`)
   return 2
 }
 const OPTIONS = {
   ...MAIN_GUARD_OPTIONS,
-  task: { type: 'string' },
-  'task-ref': { type: 'string' },
-  priority: { type: 'string' },
-  title: { type: 'string' },
-  feature: { type: 'string' },
-  repo: { type: 'string' },
-  board: { type: 'string' },
-  on: { type: 'string' },
-  command: { type: 'string' },
-  expect: { type: 'string' },
-  pr: { type: 'string' },
-  clear: { type: 'boolean' },
-  progress: { type: 'string' },
-  wait: { type: 'string' },
-  assign: { type: 'string' },
-  'row-id': { type: 'string' },
-  drop: { type: 'boolean' },
-  detach: { type: 'string' },
-  move: { type: 'string' },
-  merged: { type: 'boolean' },
-  json: { type: 'boolean' },
-  status: { type: 'string' },
-  done: { type: 'boolean' },
-  force: { type: 'boolean' },
-  all: { type: 'boolean' },
-  reason: { type: 'string' },
-  help: { type: 'boolean', short: 'h' },
+  task: { type: "string" },
+  "task-ref": { type: "string" },
+  priority: { type: "string" },
+  title: { type: "string" },
+  feature: { type: "string" },
+  repo: { type: "string" },
+  board: { type: "string" },
+  on: { type: "string" },
+  command: { type: "string" },
+  expect: { type: "string" },
+  pr: { type: "string" },
+  clear: { type: "boolean" },
+  progress: { type: "string" },
+  wait: { type: "string" },
+  assign: { type: "string" },
+  "row-id": { type: "string" },
+  drop: { type: "boolean" },
+  detach: { type: "string" },
+  move: { type: "string" },
+  merged: { type: "boolean" },
+  json: { type: "boolean" },
+  status: { type: "string" },
+  done: { type: "boolean" },
+  force: { type: "boolean" },
+  all: { type: "boolean" },
+  reason: { type: "string" },
+  help: { type: "boolean", short: "h" },
 } as const
 
 type View = {
@@ -142,32 +142,32 @@ type View = {
 }
 
 // 단계 줄 한 줄. 확인이 붙은 줄은 끝에 확인 표시를 붙인다
-function lineOut(line: View['lines'][number]): string {
-  return `${line.done ? '✓ ' : ''}${line.text}${line.check ? `  [확인: ${line.check.run} → ${line.check.expect}]` : ''}`
+function lineOut(line: View["lines"][number]): string {
+  return `${line.done ? "✓ " : ""}${line.text}${line.check ? `  [확인: ${line.check.run} → ${line.check.expect}]` : ""}`
 }
 
 function priorityText(priority: number | undefined): string {
-  return priority === undefined ? '' : ` 우선순위 ${priority}`
+  return priority === undefined ? "" : ` 우선순위 ${priority}`
 }
 
 function featureFields(repo: string, board: string, id: string, folder: string): Fields {
-  if (folder === '') return { feature: '' }
+  if (folder === "") return { feature: "" }
   let item: Record<string, unknown> = {}
   try {
     item = readBoard(board).find((row) => row.id === id) ?? {}
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
   }
   const checkout = featureRepoOf(repo, item)
   try {
     const root = realpathSync(checkout)
     const target = realpathSync(resolve(root, folder))
     const path = relative(root, target)
-    if (path && path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path) && statSync(target).isDirectory()) {
-      return { feature: path, 'feature-repo': root }
+    if (path && path !== ".." && !path.startsWith(".." + sep) && !isAbsolute(path) && statSync(target).isDirectory()) {
+      return { feature: path, "feature-repo": root }
     }
   } catch (e) {
-    if (!['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e
+    if (!["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e
   }
   throw new Error(`--feature 에는 기능 저장소 안에 있는 폴더를 준다: ${folder}`)
 }
@@ -183,8 +183,8 @@ function ignoreLink(repo: string, id: string, pr: string): number {
   try {
     updateFollowState(repo, (state) => {
       const record = state.prs[id]?.[pr]
-      if (record) record.state = 'ignored'
-      else setRecord(state, id, pr, { state: 'ignored', mergedAt: '', stages: [], notified: null })
+      if (record) record.state = "ignored"
+      else setRecord(state, id, pr, { state: "ignored", mergedAt: "", stages: [], notified: null })
     })
   } catch (e) {
     process.stderr.write(`연결 기록을 쓰지 못했다: ${(e as Error).message}\n`)
@@ -195,34 +195,34 @@ function ignoreLink(repo: string, id: string, pr: string): number {
 }
 
 // 보드에 보낼 것. 쓰기는 보드 동작 하나, 읽기는 board.ts 의 읽기 명령(items, get, item, view)과 같은 글을 만든다
-type BoardCall = { op: BoardOp } | { read: 'items'; statuses?: string } | { read: 'get'; id: string; field: GetField; number?: number } | { read: 'item' | 'view'; id: string }
+type BoardCall = { op: BoardOp } | { read: "items"; statuses?: string } | { read: "get"; id: string; field: GetField; number?: number } | { read: "item" | "view"; id: string }
 
 // board.ts 의 읽기 명령과 같은 stdout, stderr, 종료 코드다. 보드 파일이 없으면 빈 보드로 읽는다. 비어 있는 조회(get 의 null)는 4, 거절은 1 이다
 function readCall(file: string, call: Exclude<BoardCall, { op: BoardOp }>): { code: number; stdout: string; stderr: string } {
-  const refuse = (message: string) => ({ code: 1, stdout: '', stderr: `${message}\n` })
+  const refuse = (message: string) => ({ code: 1, stdout: "", stderr: `${message}\n` })
   let board
   try {
     board = readBoardOrEmpty(file)
   } catch (e) {
     return refuse(`board.ts: ${(e as Error).message}`)
   }
-  if (call.read === 'items') {
-    const statuses = call.statuses === undefined ? null : call.statuses.split(',').map((value) => value.trim())
+  if (call.read === "items") {
+    const statuses = call.statuses === undefined ? null : call.statuses.split(",").map((value) => value.trim())
     const invalid = statuses?.find((value) => !STATUSES.includes(value))
-    if (invalid !== undefined) return refuse(`status 는 ${STATUSES.join('|')} 중 하나다: ${invalid}`)
-    return { code: 0, stdout: `${JSON.stringify(sortBoardItems<Item>(board.items.filter((item) => statuses === null || statuses.includes(String(item.status)))).map(itemObject))}\n`, stderr: '' }
+    if (invalid !== undefined) return refuse(`status 는 ${STATUSES.join("|")} 중 하나다: ${invalid}`)
+    return { code: 0, stdout: `${JSON.stringify(sortBoardItems<Item>(board.items.filter((item) => statuses === null || statuses.includes(String(item.status)))).map(itemObject))}\n`, stderr: "" }
   }
   const item = board.items.find((row) => row.id === call.id)
   if (!item) return refuse(`항목이 없다: ${call.id}`)
-  if (call.read === 'item') return { code: 0, stdout: `${JSON.stringify(itemObject(item))}\n`, stderr: '' }
-  if (call.read === 'view') return { code: 0, stdout: `${JSON.stringify(itemView(item, item.status))}\n`, stderr: '' }
-  const get = call as Extract<BoardCall, { read: 'get' }>
-  const got = fieldOf(item, get.field, get.field === 'step' ? get.number : undefined)
+  if (call.read === "item") return { code: 0, stdout: `${JSON.stringify(itemObject(item))}\n`, stderr: "" }
+  if (call.read === "view") return { code: 0, stdout: `${JSON.stringify(itemView(item, item.status))}\n`, stderr: "" }
+  const get = call as Extract<BoardCall, { read: "get" }>
+  const got = fieldOf(item, get.field, get.field === "step" ? get.number : undefined)
   if (!got.ok) return refuse(got.refusal.message)
   return {
     code: got.value === null ? 4 : 0,
     stdout: `${JSON.stringify({ id: item.id, field: get.field, ...(got.number === undefined ? {} : { number: got.number }), value: got.value })}\n`,
-    stderr: '',
+    stderr: "",
   }
 }
 
@@ -240,15 +240,15 @@ function dismissLost(file: string, id: string, target: string): number {
     return 2
   }
   const item = items.find((row) => String(row.id) === id)
-  if (!item) return refuse('항목이 없다')
+  if (!item) return refuse("항목이 없다")
   const rows = boardWorkerRows(item).filter((row) => row.worktree === target || row.dispatch === target)
   if (rows.length === 0) return refuse(`${target} 의 worker 줄이 없다`)
   if (rows.length > 1) return refuse(`${target} 에 맞는 worker 줄이 여럿이다. 워크트리 이름이나 dispatch 하나로 고른다`)
   const row = rows[0]
-  if (row.status !== 'lost') return refuse(`${row.worktree} 줄은 끊김이 아니다(${row.status})`)
+  if (row.status !== "lost") return refuse(`${row.worktree} 줄은 끊김이 아니다(${row.status})`)
   // 보드 명령 worker-add 는 dispatch 없이 부르면 새 배정으로 보고 줄의 at 을 덮는다. 접힌 옛 줄이 최신 담당 줄로 보여 다른 worker 의 완료 보고를 가리므로 거절한다
   if (!row.dispatch) return refuse(`${row.worktree} 줄에 dispatch 가 없어 배정 시각을 지키며 접을 수 없다`)
-  if (endCountsAsReport(item, row)) return refuse('접으면 보고나 리뷰 완료로 세어지는 줄이다(보고 받기 단계, 기능 단계 보고, 리뷰나 검증 줄). 단계나 항목을 먼저 고친다')
+  if (endCountsAsReport(item, row)) return refuse("접으면 보고나 리뷰 완료로 세어지는 줄이다(보고 받기 단계, 기능 단계 보고, 리뷰나 검증 줄). 단계나 항목을 먼저 고친다")
   // 세 동작은 따로 저장해 왔다. 둘째가 거절되면 첫째만 남던 것을 한 트랜잭션으로 묶어 전부 반영하거나 하나도 반영하지 않는다
   const result = writeBoard(file, foldLostOps(id, item, { ...row, dispatch: row.dispatch }))
   if (result.code !== 0) {
@@ -264,10 +264,10 @@ function dismissLost(file: string, id: string, target: string): number {
 export async function main(argv: string[]): Promise<number> {
   let parsed
   try {
-    parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ['priority']), options: OPTIONS, allowPositionals: true })
+    parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ["priority"]), options: OPTIONS, allowPositionals: true })
   } catch (e) {
-    const named = argv.find((token) => token !== '--' && !token.startsWith('-'))
-    const dashed = argv.some((token) => token.startsWith('-') && !token.startsWith('--') && token !== '-h')
+    const named = argv.find((token) => token !== "--" && !token.startsWith("-"))
+    const dashed = argv.some((token) => token.startsWith("-") && !token.startsWith("--") && token !== "-h")
     return rejectArgs(named, dashed ? DASH_FIX : (e as Error).message)
   }
   const { positionals: args, values } = parsed
@@ -277,28 +277,28 @@ export async function main(argv: string[]): Promise<number> {
   }
   const [verb, id, third, action, text] = args
   let call: BoardCall
-  const usage = (fix = '인자가 이 동작의 사용법과 맞지 않는다') => rejectArgs(verb, fix)
-  const hasFieldEdit = [values.task, values['task-ref'], values.priority, values.title, values.feature].some((value) => value !== undefined)
-  if (hasFieldEdit && verb !== 'set') return usage()
-  if (values.reason !== undefined && verb !== 'set') return usage()
-  if ([values.command, values.expect, values.pr, values.clear].some((value) => value !== undefined) && verb !== 'check') return usage()
-  if ((values.done || values.force) && verb !== 'del') return usage()
+  const usage = (fix = "인자가 이 동작의 사용법과 맞지 않는다") => rejectArgs(verb, fix)
+  const hasFieldEdit = [values.task, values["task-ref"], values.priority, values.title, values.feature].some((value) => value !== undefined)
+  if (hasFieldEdit && verb !== "set") return usage()
+  if (values.reason !== undefined && verb !== "set") return usage()
+  if ([values.command, values.expect, values.pr, values.clear].some((value) => value !== undefined) && verb !== "check") return usage()
+  if ((values.done || values.force) && verb !== "del") return usage()
   const rowEdit = [values.progress, values.wait, values.assign, values.drop, values.detach, values.move]
-  if (values.merged && (verb !== 'pr-row' || values.move === undefined)) return usage('--merged 는 pr-row 의 --move 와만 쓴다')
-  if ([...rowEdit, values['row-id']].some((value) => value !== undefined) && verb !== 'pr-row') return usage()
-  if (values.all && verb !== 'clear-done') return usage()
-  if (verb === 'clear-done' && (values.json || values.status !== undefined || values.on !== undefined)) return usage()
-  if (verb === 'del' && (values.json || values.status !== undefined || values.on !== undefined)) return usage()
-  if ((values.json && !['get', 'list', 'show'].includes(verb)) || (values.status !== undefined && verb !== 'list') || (values.on !== undefined && ['get', 'list', 'show'].includes(verb)))
+  if (values.merged && (verb !== "pr-row" || values.move === undefined)) return usage("--merged 는 pr-row 의 --move 와만 쓴다")
+  if ([...rowEdit, values["row-id"]].some((value) => value !== undefined) && verb !== "pr-row") return usage()
+  if (values.all && verb !== "clear-done") return usage()
+  if (verb === "clear-done" && (values.json || values.status !== undefined || values.on !== undefined)) return usage()
+  if (verb === "del" && (values.json || values.status !== undefined || values.on !== undefined)) return usage()
+  if ((values.json && !["get", "list", "show"].includes(verb)) || (values.status !== undefined && verb !== "list") || (values.on !== undefined && ["get", "list", "show"].includes(verb)))
     return usage()
-  if (verb === 'ignore') {
+  if (verb === "ignore") {
     if (args.length !== 3 || !/^#?\d+$/.test(third) || values.json || values.status !== undefined || values.on !== undefined) return usage()
     const repo = values.repo ?? process.cwd()
-    const mainGuard = guardWrite(repo, 'board ignore', values['not-main'])
+    const mainGuard = guardWrite(repo, "board ignore", values["not-main"])
     if (mainGuard.code !== 0) return mainGuard.code
-    return ignoreLink(repo, id, third.replace('#', ''))
+    return ignoreLink(repo, id, third.replace("#", ""))
   }
-  if (verb === 'worker-dismiss') {
+  if (verb === "worker-dismiss") {
     if (args.length !== 3 || !third.trim() || values.json || values.status !== undefined || values.on !== undefined) return usage()
     const repo = values.repo ?? process.cwd()
     let file: string
@@ -308,53 +308,53 @@ export async function main(argv: string[]): Promise<number> {
       process.stderr.write(`${(e as Error).message}\n`)
       return 2
     }
-    const mainGuard = guardWrite(boardRepo(repo, file), 'board worker-dismiss', values['not-main'])
+    const mainGuard = guardWrite(boardRepo(repo, file), "board worker-dismiss", values["not-main"])
     if (mainGuard.code !== 0) return mainGuard.code
     const dismissed = dismissLost(file, id, third.trim())
     if (dismissed === 0) noteOtherBoard(repo, file, values.board)
     return dismissed
   }
-  if (verb === 'del' && args.length === 2 && !values.done) call = { op: values.force ? { kind: 'del', id, exact: true } : { kind: 'del-done', id } }
-  else if (verb === 'del' && args.length === 1 && values.done && !values.force) call = { op: { kind: 'del-done', all: true } }
-  else if (verb === 'get' && GET_FIELDS.includes(third as (typeof GET_FIELDS)[number]) && ((third === 'step' && args.length === 4 && /^\d+$/.test(action)) || (third !== 'step' && args.length === 3)))
-    call = { read: 'get', id, field: third as GetField, number: third === 'step' ? Number(action) : undefined }
-  else if (verb === 'list' && args.length === 1) call = { read: 'items', statuses: values.status }
-  else if (verb === 'set' && [2, 3].includes(args.length) && values.on === undefined && (third !== undefined || hasFieldEdit)) {
-    if (values.reason !== undefined && third !== 'done') return usage('--reason 은 상태를 done 으로 바꿀 때만 쓴다')
-    if (typeof values.reason === 'string' && !values.reason.trim()) return usage('--reason 에는 비지 않은 이유를 준다')
+  if (verb === "del" && args.length === 2 && !values.done) call = { op: values.force ? { kind: "del", id, exact: true } : { kind: "del-done", id } }
+  else if (verb === "del" && args.length === 1 && values.done && !values.force) call = { op: { kind: "del-done", all: true } }
+  else if (verb === "get" && GET_FIELDS.includes(third as (typeof GET_FIELDS)[number]) && ((third === "step" && args.length === 4 && /^\d+$/.test(action)) || (third !== "step" && args.length === 3)))
+    call = { read: "get", id, field: third as GetField, number: third === "step" ? Number(action) : undefined }
+  else if (verb === "list" && args.length === 1) call = { read: "items", statuses: values.status }
+  else if (verb === "set" && [2, 3].includes(args.length) && values.on === undefined && (third !== undefined || hasFieldEdit)) {
+    if (values.reason !== undefined && third !== "done") return usage("--reason 은 상태를 done 으로 바꿀 때만 쓴다")
+    if (typeof values.reason === "string" && !values.reason.trim()) return usage("--reason 에는 비지 않은 이유를 준다")
     const fields: Fields = {}
     if (values.title !== undefined) {
       if (!values.title.trim()) {
-        process.stderr.write('--title 에는 비지 않은 제목을 준다\n')
+        process.stderr.write("--title 에는 비지 않은 제목을 준다\n")
         return 2
       }
       fields.title = values.title
     }
     if (values.task !== undefined) fields.task = values.task
-    if (values['task-ref'] !== undefined) {
+    if (values["task-ref"] !== undefined) {
       try {
-        fields['task-ref'] = values['task-ref'] ? normalizeRef(taskAdapter(values.repo ?? process.cwd()), values['task-ref']) : ''
+        fields["task-ref"] = values["task-ref"] ? normalizeRef(taskAdapter(values.repo ?? process.cwd()), values["task-ref"]) : ""
       } catch (e) {
         process.stderr.write(`${(e as Error).message}\n`)
         return 2
       }
     }
-    call = { op: { kind: 'set', id, ...(third === undefined ? {} : { status: third }), exact: true, fields, ...(values.priority !== undefined ? { priority: values.priority } : {}) } }
-  } else if (verb === 'show' && args.length === 2 && values.on === undefined) call = { read: values.json ? 'item' : 'view', id }
-  else if (verb === 'add-step' && args.length === 3) call = { op: { kind: 'step-add', id, text: third } }
-  else if (verb === 'clear-done' && args.length === 2 && !values.all) call = { op: { kind: 'clear-done', id } }
-  else if (verb === 'clear-done' && args.length === 1 && values.all) call = { op: { kind: 'clear-done', all: true } }
-  else if (verb === 'check' && args.length === 3 && /^\d+$/.test(third) && !values.json && values.status === undefined && values.on === undefined) {
+    call = { op: { kind: "set", id, ...(third === undefined ? {} : { status: third }), exact: true, fields, ...(values.priority !== undefined ? { priority: values.priority } : {}) } }
+  } else if (verb === "show" && args.length === 2 && values.on === undefined) call = { read: values.json ? "item" : "view", id }
+  else if (verb === "add-step" && args.length === 3) call = { op: { kind: "step-add", id, text: third } }
+  else if (verb === "clear-done" && args.length === 2 && !values.all) call = { op: { kind: "clear-done", id } }
+  else if (verb === "clear-done" && args.length === 1 && values.all) call = { op: { kind: "clear-done", all: true } }
+  else if (verb === "check" && args.length === 3 && /^\d+$/.test(third) && !values.json && values.status === undefined && values.on === undefined) {
     // 보드 동작이 받는 꼴(단계 번호 1 이상, 비지 않은 명령과 기대 출력, PR 번호 하나)을 여기서 본다. board.ts 의 인자 검사와 같은 조건이다
-    const CHECK_FIX = 'check 에는 1 이상의 단계 번호와 --command, --expect, --pr(PR 번호 하나)가 필요하다. 떼려면 --clear 만 준다'
+    const CHECK_FIX = "check 에는 1 이상의 단계 번호와 --command, --expect, --pr(PR 번호 하나)가 필요하다. 떼려면 --clear 만 준다"
     if (!/^[1-9]\d*$/.test(third)) return usage(CHECK_FIX)
     if (values.clear) {
       if ([values.command, values.expect, values.pr].some((value) => value !== undefined)) return usage()
-      call = { op: { kind: 'step-check', id, number: third, clear: true } }
+      call = { op: { kind: "step-check", id, number: third, clear: true } }
     } else {
       if (values.command === undefined || values.expect === undefined || values.pr === undefined) return usage()
       if (!values.command.trim() || !values.expect || !/^#?[1-9]\d*$/.test(values.pr)) return usage(CHECK_FIX)
-      call = { op: { kind: 'step-check', id, number: third, run: values.command, expect: values.expect, pr: values.pr } }
+      call = { op: { kind: "step-check", id, number: third, run: values.command, expect: values.expect, pr: values.pr } }
       let tools: string[]
       try {
         tools = readonlyTools(values.repo ?? process.cwd())
@@ -365,9 +365,9 @@ export async function main(argv: string[]): Promise<number> {
       const verdict = checkCommand(values.command, tools)
       if (!verdict.ok) process.stderr.write(`CHECK-WARN ${id} ${third}: ${verdict.reason}. 루프는 이 명령을 돌리지 않고 알린다\n`)
     }
-  } else if (verb === 'pr-row' && !values.json && values.status === undefined && values.on === undefined) {
+  } else if (verb === "pr-row" && !values.json && values.status === undefined && values.on === undefined) {
     // 줄은 번호나 --row-id 가운데 하나로 고른다
-    const byId = values['row-id'] !== undefined
+    const byId = values["row-id"] !== undefined
     if (args.length !== (byId ? 2 : 3) || (!byId && !/^[1-9]\d*$/.test(third)) || rowEdit.every((value) => value === undefined)) return usage()
     // 보드 동작이 받는 조합만 넘긴다. board.ts 의 인자 검사와 같은 조건이다
     const fixing = values.detach ?? values.move
@@ -375,38 +375,38 @@ export async function main(argv: string[]): Promise<number> {
       fixing !== undefined &&
       ((values.detach !== undefined && values.move !== undefined) || !/^#?[1-9]\d*$/.test(fixing) || [values.progress, values.wait, values.assign, values.drop].some((value) => value !== undefined))
     ) {
-      return usage('--detach, --move 는 PR 번호 하나를 주고 다른 고침 옵션과 함께 쓰지 않는다')
+      return usage("--detach, --move 는 PR 번호 하나를 주고 다른 고침 옵션과 함께 쓰지 않는다")
     }
-    if (values.drop && (!byId || [values.progress, values.wait, values.assign].some((value) => value !== undefined))) return usage('--drop 은 --row-id 와만 쓴다')
+    if (values.drop && (!byId || [values.progress, values.wait, values.assign].some((value) => value !== undefined))) return usage("--drop 은 --row-id 와만 쓴다")
     // 배정하거나 떼고 옮기는 PR 을 줄에 걸 때 저장소 열쇠가 머지 반영과 같아야 해 주 checkout 경로를 함께 준다
     const repoKey = [values.assign, values.detach, values.move].some((value) => value !== undefined) ? { repo: mainCheckout(values.repo ?? process.cwd()) } : {}
     call = {
       op: {
-        kind: 'pr-row',
+        kind: "pr-row",
         id,
-        ...(byId ? { rowId: values['row-id']! } : { number: third }),
+        ...(byId ? { rowId: values["row-id"]! } : { number: third }),
         ...(values.progress !== undefined ? { progress: values.progress } : {}),
         ...(values.wait !== undefined ? { wait: values.wait } : {}),
         ...(values.assign !== undefined ? { assign: values.assign } : {}),
         ...(values.drop ? { drop: true } : {}),
-        ...(values.detach !== undefined ? { detach: values.detach.replace('#', '') } : {}),
-        ...(values.move !== undefined ? { move: values.move.replace('#', '') } : {}),
+        ...(values.detach !== undefined ? { detach: values.detach.replace("#", "") } : {}),
+        ...(values.move !== undefined ? { move: values.move.replace("#", "") } : {}),
         ...(values.merged ? { merged: true } : {}),
         ...repoKey,
       },
     }
-  } else if (verb === 'undo' && args.length === 2 && !values.json && values.status === undefined && values.on === undefined) call = { op: { kind: 'undo', id } }
-  else if (verb === 'step' && /^\d+$/.test(third ?? '')) {
-    if (action === 'text' && args.length === 5) call = { op: { kind: 'step-edit', id, number: third, text } }
-    else if (['done', 'undo'].includes(action) && args.length === 4 && values.on === undefined) {
-      call = { op: { kind: 'step', id, number: third, exact: true, ...(action === 'undo' ? { undo: true } : {}) } }
-    } else if (['auto', 'ask', 'plain'].includes(action) && args.length === 4 && values.on === undefined)
-      call = { op: { kind: 'step-mark', id, number: third, mark: action as 'auto' | 'ask' | 'plain' } }
-    else if (action === 'wait' && (args.length === 4 || args.length === 5) && values.on === undefined)
-      call = { op: { kind: 'step-mark', id, number: third, mark: 'wait', ...(text === undefined ? {} : { condition: text }) } }
+  } else if (verb === "undo" && args.length === 2 && !values.json && values.status === undefined && values.on === undefined) call = { op: { kind: "undo", id } }
+  else if (verb === "step" && /^\d+$/.test(third ?? "")) {
+    if (action === "text" && args.length === 5) call = { op: { kind: "step-edit", id, number: third, text } }
+    else if (["done", "undo"].includes(action) && args.length === 4 && values.on === undefined) {
+      call = { op: { kind: "step", id, number: third, exact: true, ...(action === "undo" ? { undo: true } : {}) } }
+    } else if (["auto", "ask", "plain"].includes(action) && args.length === 4 && values.on === undefined)
+      call = { op: { kind: "step-mark", id, number: third, mark: action as "auto" | "ask" | "plain" } }
+    else if (action === "wait" && (args.length === 4 || args.length === 5) && values.on === undefined)
+      call = { op: { kind: "step-mark", id, number: third, mark: "wait", ...(text === undefined ? {} : { condition: text }) } }
     else return usage()
   } else return usage()
-  if (values.on !== undefined && 'op' in call && (call.op.kind === 'step-edit' || call.op.kind === 'step-add')) call.op.event = values.on
+  if (values.on !== undefined && "op" in call && (call.op.kind === "step-edit" || call.op.kind === "step-add")) call.op.event = values.on
   const repo = values.repo ?? process.cwd()
   let file: string
   try {
@@ -415,25 +415,25 @@ export async function main(argv: string[]): Promise<number> {
     process.stderr.write(`${(e as Error).message}\n`)
     return 2
   }
-  if (!['show', 'get', 'list'].includes(verb)) {
-    const mainGuard = guardWrite(boardRepo(repo, file), 'board ' + verb, values['not-main'])
+  if (!["show", "get", "list"].includes(verb)) {
+    const mainGuard = guardWrite(boardRepo(repo, file), "board " + verb, values["not-main"])
     if (mainGuard.code !== 0) return mainGuard.code
   }
   if (values.feature !== undefined) {
     try {
-      if ('op' in call && call.op.kind === 'set') Object.assign(call.op.fields!, featureFields(repo, file, id, values.feature))
+      if ("op" in call && call.op.kind === "set") Object.assign(call.op.fields!, featureFields(repo, file, id, values.feature))
     } catch (e) {
       process.stderr.write(`${(e as Error).message}\n`)
       return 1
     }
   }
-  if (verb === 'clear-done') {
+  if (verb === "clear-done") {
     // 열린 단계 승인은 id 와 칸에 단계 번호를 담는다(step-<항목>-<번호>). 번호를 다시 매기면 다른 단계를 가리키므로 그 항목은 고치지 않는다
     let held: Set<string>
     try {
       held = new Set(
         readApprovals(values.repo ?? process.cwd())
-          .entries.filter((row) => row.state === 'open' && row.kind === 'step' && row.item !== null)
+          .entries.filter((row) => row.state === "open" && row.kind === "step" && row.item !== null)
           .map((row) => String(row.item)),
       )
     } catch (e) {
@@ -446,86 +446,86 @@ export async function main(argv: string[]): Promise<number> {
       )
       return 1
     }
-    if (values.all && held.size && 'op' in call && call.op.kind === 'clear-done') call.op.except = [...held]
+    if (values.all && held.size && "op" in call && call.op.kind === "clear-done") call.op.except = [...held]
   }
   // 이슈를 연결한 항목은 지우기 전에 상태와 머지된 PR 을 이슈 기록에 남긴다. 틱 사이에 done 이 되고 바로 지운 항목도 루프가 완료로 닫는다(lib/board/issues.ts)
-  if (verb === 'del') {
+  if (verb === "del") {
     try {
       const repo = values.repo ?? process.cwd()
       const items = readBoard(boardPath(repo, values.board)) as Record<string, unknown>[]
-      for (const item of items.filter((row) => (values.done ? row.status === 'done' : row.id === id) && typeof row.issue === 'string' && row.issue)) await noteDeleting(repo, item)
+      for (const item of items.filter((row) => (values.done ? row.status === "done" : row.id === id) && typeof row.issue === "string" && row.issue)) await noteDeleting(repo, item)
     } catch (e) {
       process.stderr.write(`경고: 이슈 기록에 지우는 항목의 상태를 남기지 못했다: ${(e as Error).message}\n`)
     }
   }
-  if (verb === 'set' && third === 'done' && 'op' in call && call.op.kind === 'set') {
+  if (verb === "set" && third === "done" && "op" in call && call.op.kind === "set") {
     let waits: { number: number; text: string }[] = []
     try {
       const found = readBoard(file).find((row) => String(row.id) === id)
-      if (found) waits = itemSteps(found).filter((step) => !step.done && parseStepMark(step.text)?.mark === 'wait')
+      if (found) waits = itemSteps(found).filter((step) => !step.done && parseStepMark(step.text)?.mark === "wait")
     } catch {
       waits = []
     }
     if (waits.length > 0 && values.reason === undefined) {
-      process.stderr.write(`끝나지 않은 wait 단계가 남아 done 으로 바꾸지 않는다: ${waits.map((step) => `${step.number}. ${step.text}`).join(', ')}. 넘기려면 --reason "<이유>"\n`)
+      process.stderr.write(`끝나지 않은 wait 단계가 남아 done 으로 바꾸지 않는다: ${waits.map((step) => `${step.number}. ${step.text}`).join(", ")}. 넘기려면 --reason "<이유>"\n`)
       return 1
     }
-    if (values.reason !== undefined) call.op.fields = { ...call.op.fields, 'done-reason': values.reason.trim() }
+    if (values.reason !== undefined) call.op.fields = { ...call.op.fields, "done-reason": values.reason.trim() }
   }
   let newItem = false
-  if (verb === 'set' && values.title !== undefined && !values.board) {
+  if (verb === "set" && values.title !== undefined && !values.board) {
     try {
       newItem = await noteBeforeBoardCreate(repo, id)
     } catch (e) {
       process.stderr.write(`ISSUE-ERROR ${id}: ${(e as Error).message}\n`)
     }
   }
-  const result = 'op' in call ? writeBoard(file, [call.op]) : readCall(file, call)
-  if ('op' in call && result.code === 0) noteOtherBoard(repo, file, values.board)
+  const result = "op" in call ? writeBoard(file, [call.op]) : readCall(file, call)
+  if ("op" in call && result.code === 0) noteOtherBoard(repo, file, values.board)
   if (newItem && result.code === 0) {
     try {
-      for (const line of await createBoardIssue(repo, id)) process.stderr.write(line + '\n')
+      for (const line of await createBoardIssue(repo, id)) process.stderr.write(line + "\n")
     } catch (e) {
       process.stderr.write(`ISSUE-ERROR ${id}: ${(e as Error).message}\n`)
     }
   }
-  if (verb === 'check') {
+  if (verb === "check") {
     process.stderr.write(result.stderr)
     if (result.code !== 0) return result.code
     const { check } = JSON.parse(result.stdout) as { check: { id: string; step: number; pr?: string; cleared?: boolean } }
     console.log(check.cleared ? `BOARD-CHECK-CLEAR ${check.id} ${check.step}` : `BOARD-CHECK ${check.id} ${check.step} PR #${check.pr}`)
     return 0
   }
-  if (verb === 'pr-row') {
+  if (verb === "pr-row") {
     process.stderr.write(result.stderr)
     if (result.code !== 0) return result.code
-    const row = (JSON.parse(result.stdout) as { 'pr-row': { text: string; dropped?: boolean; detached?: number; moved?: number } })['pr-row']
-    const fixed = row.detached !== undefined ? `detached #${row.detached} ` : row.moved !== undefined ? `moved #${row.moved} ` : ''
-    console.log(`BOARD-PR-ROW ${id} ${row.dropped ? 'dropped ' : ''}${fixed}${row.text}`)
+    const row = (JSON.parse(result.stdout) as { "pr-row": { text: string; dropped?: boolean; detached?: number; moved?: number } })["pr-row"]
+    const fixed = row.detached !== undefined ? `detached #${row.detached} ` : row.moved !== undefined ? `moved #${row.moved} ` : ""
+    console.log(`BOARD-PR-ROW ${id} ${row.dropped ? "dropped " : ""}${fixed}${row.text}`)
     return 0
   }
-  if (verb === 'undo') {
+  if (verb === "undo") {
     if (result.code !== 0) {
-      console.log(`BOARD-UNDO-REFUSED ${id}: ${result.stderr.trim().split('\n').at(-1) ?? ''}`)
+      console.log(`BOARD-UNDO-REFUSED ${id}: ${result.stderr.trim().split("\n").at(-1) ?? ""}`)
       return 1
     }
     const { undone } = JSON.parse(result.stdout) as { undone: { id: string; kind: string; pr: string } }
     console.log(`BOARD-UNDO ${undone.id} ${undone.kind} PR #${undone.pr}`)
     return 0
   }
-  process.stderr.write(verb === 'set' ? dropFlagAdvice(result.stderr) : result.stderr)
+  process.stderr.write(verb === "set" ? dropFlagAdvice(result.stderr) : result.stderr)
   if (result.code !== 0) {
     const hint = createHint(verb, id, values.title, result.stderr)
     if (hint) process.stderr.write(`${hint}\n`)
   }
-  if (result.code !== 0 && !(verb === 'get' && result.code === 4)) return result.code
-  if (verb === 'del') {
+  if (result.code !== 0 && !(verb === "get" && result.code === 4)) return result.code
+  if (verb === "del") {
     const deleted = JSON.parse(result.stdout).deleted as unknown[]
-    console.log(deleted.length ? deleted.map((id) => `BOARD-DEL ${String(id)}`).join('\n') : 'BOARD-NONE')
+    console.log(deleted.length ? deleted.map((id) => `BOARD-DEL ${String(id)}`).join("\n") : "BOARD-NONE")
     return 0
   }
-  if (verb === 'clear-done') return clearDone(values.repo ?? process.cwd(), result.stdout)
-  if (verb === 'get') {
+  if (verb === "clear-done") return clearDone(values.repo ?? process.cwd(), result.stdout)
+  if (verb === "get") {
     if (values.json) process.stdout.write(result.stdout)
     else {
       const value = JSON.parse(result.stdout).value
@@ -535,21 +535,21 @@ export async function main(argv: string[]): Promise<number> {
   }
   const pending = (view: View, records: ReturnType<typeof unmatchedRecords>) =>
     Object.keys(records[String(view.id)] ?? {}).filter((pr) => !unmatchedResolved(view.lines.filter((line) => line.number !== null) as { number: number; done: boolean; text: string }[], pr))
-  if (verb === 'list') {
+  if (verb === "list") {
     if (values.json) {
       process.stdout.write(result.stdout)
       return 0
     }
     const rows = JSON.parse(result.stdout) as (View & Record<string, unknown>)[]
     if (!rows.length) {
-      console.log('BOARD-NONE')
+      console.log("BOARD-NONE")
       return 0
     }
     const records = fullAsked() ? unmatchedRecords(values.repo ?? process.cwd()) : {}
     for (const row of rows) {
       const title = itemTitle(row)
       console.log(
-        `BOARD ${row.id} ${typeof row.status === 'string' ? row.status : null} ${row.progress ? row.progress.join('/') : '진행률 없음'}${title === null ? '' : ` ${title}`}${priorityText(row.priority)}`,
+        `BOARD ${row.id} ${typeof row.status === "string" ? row.status : null} ${row.progress ? row.progress.join("/") : "진행률 없음"}${title === null ? "" : ` ${title}`}${priorityText(row.priority)}`,
       )
       if (fullAsked()) for (const line of [...pending(row, records).map((pr) => unmatchedLine(String(row.id), pr)), ...row.lines.map(lineOut)]) console.log(line)
     }
@@ -559,31 +559,31 @@ export async function main(argv: string[]): Promise<number> {
   try {
     view = JSON.parse(result.stdout) as View
   } catch {
-    process.stderr.write('board.ts 결과를 JSON 으로 읽지 못했다\n')
+    process.stderr.write("board.ts 결과를 JSON 으로 읽지 못했다\n")
     return 1
   }
-  if (verb === 'show' && values.json) {
+  if (verb === "show" && values.json) {
     console.log(JSON.stringify({ ...view, unmatched: pending(view, unmatchedRecords(values.repo ?? process.cwd())).map(Number) }))
     return 0
   }
   let heading: string
-  if (verb === 'show') heading = `BOARD ${view.id} ${view.status} ${view.progress ? view.progress.join('/') : '진행률 없음'}${priorityText(view.priority)}`
-  else if (verb === 'set') heading = `BOARD-SET ${view.id} ${view.status}`
-  else if (verb === 'add-step') {
+  if (verb === "show") heading = `BOARD ${view.id} ${view.status} ${view.progress ? view.progress.join("/") : "진행률 없음"}${priorityText(view.priority)}`
+  else if (verb === "set") heading = `BOARD-SET ${view.id} ${view.status}`
+  else if (verb === "add-step") {
     heading = `BOARD-STEP-ADD ${view.id} ${view.number}`
     if (unreadFeatureStageLine(third))
       process.stderr.write(
         `STEP-FORM-WARN ${view.id} ${view.number}: 기능 단계로 읽지 못하는 줄이다. 기능 단계라면 ${FEATURE_STAGE_FORM}으로 고친다(orch board step ${view.id} ${view.number} text "<글>")\n`,
       )
-  } else heading = `BOARD-STEP ${view.id} ${view.number} ${action}${view.was !== view.status ? ` status=${view.status}` : ''}`
-  const lines = fullAsked() ? view.lines : verb === 'show' ? view.lines.filter((line) => line.number !== null && !line.done) : []
-  const unmatched = verb === 'show' ? pending(view, unmatchedRecords(values.repo ?? process.cwd())).map((pr) => unmatchedLine(id, pr)) : []
-  console.log([heading, ...unmatched, ...lines.map(lineOut)].join('\n'))
-  if (verb === 'set' && third === 'doing' && view.status === 'doing' && view.was !== 'doing') {
+  } else heading = `BOARD-STEP ${view.id} ${view.number} ${action}${view.was !== view.status ? ` status=${view.status}` : ""}`
+  const lines = fullAsked() ? view.lines : verb === "show" ? view.lines.filter((line) => line.number !== null && !line.done) : []
+  const unmatched = verb === "show" ? pending(view, unmatchedRecords(values.repo ?? process.cwd())).map((pr) => unmatchedLine(id, pr)) : []
+  console.log([heading, ...unmatched, ...lines.map(lineOut)].join("\n"))
+  if (verb === "set" && third === "doing" && view.status === "doing" && view.was !== "doing") {
     const next = view.lines.find((line) => line.number !== null && !line.done)
     if (next && !parseEventTag(next.text)) {
       const mark = parseStepMark(next.text)?.mark
-      if (mark === 'auto' || (!mark && featureStageOfLine(next.text))) {
+      if (mark === "auto" || (!mark && featureStageOfLine(next.text))) {
         process.stderr.write(`다음 단계는 ${next.text}입니다. 지금 worker 를 띄울지 확인하세요.\n`)
       }
     }
@@ -596,20 +596,20 @@ export async function main(argv: string[]): Promise<number> {
 function dropFlagAdvice(stderr: string): string {
   if (!/doing 항목에는 진행률이 필요하다/.test(stderr)) return stderr
   return stderr
-    .split('\n')
+    .split("\n")
     .filter((line) => !/^\s+.*--(?:next|progress)\b/.test(line))
-    .join('\n')
+    .join("\n")
 }
 
 // 거절 뒤에 붙이는 안내. 없는 항목에 add-step 했거나, --title 로 만들려는데 상태가 없을 때, doing 으로 올리는데 진행률이 없을 때다
 function createHint(verb: string, id: string, title: string | undefined, stderr: string): string | null {
-  const create = `orch board set ${id} wait --title "${title ?? '<제목>'}"`
-  if (verb === 'add-step' && /항목이 없다/.test(stderr)) return `항목을 먼저 만든다: ${create} 뒤 add-step 으로 단계를 더한다`
-  if (verb === 'set' && title === undefined && /항목이 없다/.test(stderr)) return `없는 항목은 --title 을 주면 만든다: ${create}`
-  if (verb === 'set' && title !== undefined && /새 항목에는 status 가 필요하다|doing 항목에는 진행률이 필요하다/.test(stderr)) {
+  const create = `orch board set ${id} wait --title "${title ?? "<제목>"}"`
+  if (verb === "add-step" && /항목이 없다/.test(stderr)) return `항목을 먼저 만든다: ${create} 뒤 add-step 으로 단계를 더한다`
+  if (verb === "set" && title === undefined && /항목이 없다/.test(stderr)) return `없는 항목은 --title 을 주면 만든다: ${create}`
+  if (verb === "set" && title !== undefined && /새 항목에는 status 가 필요하다|doing 항목에는 진행률이 필요하다/.test(stderr)) {
     return `새 항목은 ${create} 로 만들고 orch board add-step ${id} "<글>" 로 단계를 더한 뒤 orch board set ${id} doing 으로 바꾼다`
   }
-  if (verb === 'set' && /doing 항목에는 진행률이 필요하다/.test(stderr)) {
+  if (verb === "set" && /doing 항목에는 진행률이 필요하다/.test(stderr)) {
     return `orch board add-step ${id} "<글>" 로 단계를 더한 뒤 orch board set ${id} doing 으로 바꾼다`
   }
   return null
@@ -629,7 +629,7 @@ function clearDone(repo: string, stdout: string): number {
       for (const launch of stepLaunches(repo, String(row.id), was)) appendStepLaunch(repo, { item: String(row.id), number: step.to, step: now, ...launch })
     }
   }
-  console.log(cleared.length ? cleared.map((row) => `BOARD-CLEAR ${row.id} ${row.removed} ${row.progress ? row.progress.join('/') : '진행률 없음'}`).join('\n') : 'BOARD-NONE')
+  console.log(cleared.length ? cleared.map((row) => `BOARD-CLEAR ${row.id} ${row.removed} ${row.progress ? row.progress.join("/") : "진행률 없음"}`).join("\n") : "BOARD-NONE")
   return 0
 }
 

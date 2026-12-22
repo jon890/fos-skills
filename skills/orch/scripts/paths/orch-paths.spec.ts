@@ -6,19 +6,19 @@
 // 메모리 가짜(MemoryGit)가 답한다(lib/proc.ts 의 run 과 modules/kit/git-exec.ts 둘 다). 작업 파일은 디스크의 실제 파일이다.
 // 가짜 orca 는 실행기가 빈 목록 JSON 으로 답한다. 띄우기 준비는 실제 터미널 없이 되는 부분(지시서 검사, 첫 지시 줄, 워크트리 만들기)이다.
 
-import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
-import { afterEach, beforeEach, describe, test } from 'node:test'
-import { withGitExec } from '../../../../modules/kit/git-exec.ts'
-import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
-import { inProcess } from '../../tests/helpers/in-process.ts'
-import type { RunOptions, RunResult, Runner } from '../lib/proc.ts'
-import { main as specLine } from '../spec/spec-line.ts'
-import { fixedRecommend, main as lintMain } from '../spec/spec-lint.ts'
-import { main as makeWorktree } from '../worker/make-worktree.ts'
-import { main as orchPaths } from './orch_paths.ts'
+import assert from "node:assert/strict"
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { basename, join } from "node:path"
+import { afterEach, beforeEach, describe, test } from "node:test"
+import { withGitExec } from "../../../../modules/kit/git-exec.ts"
+import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
+import { inProcess } from "../../tests/helpers/in-process.ts"
+import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
+import { main as specLine } from "../spec/spec-line.ts"
+import { fixedRecommend, main as lintMain } from "../spec/spec-lint.ts"
+import { main as makeWorktree } from "../worker/make-worktree.ts"
+import { main as orchPaths } from "./orch_paths.ts"
 
 let tmp: string
 let repo: string
@@ -33,7 +33,7 @@ type Main = (argv: string[]) => number | Promise<number>
 // 메모리 git 을 부르고 성공했는지 본다
 function git(...args: string[]): string {
   const done = g.run(args, { cwd: tmp })
-  assert.equal(done.code, 0, `git ${args.join(' ')} 실패: ${done.stdout}${done.stderr}`)
+  assert.equal(done.code, 0, `git ${args.join(" ")} 실패: ${done.stdout}${done.stderr}`)
   return done.stdout.trim()
 }
 
@@ -41,115 +41,115 @@ function git(...args: string[]): string {
 async function cmd(main: Main, args: string[], opts: { cwd?: string; orca?: (argv: string[]) => RunResult } = {}): Promise<Result> {
   const runner = (argv: string[], runOpts: RunOptions, refuse: Runner): RunResult => {
     // 메모리 git 에 없는 브랜치 이름 검사는 이 테스트가 쓰는 꼴(feat/a)만 실제 git 처럼 이름을 돌려준다
-    if (basename(argv[0]) === 'git' && argv[1] === 'check-ref-format' && argv[2] === '--branch' && /^[a-z0-9][a-z0-9/-]*$/.test(argv[3] ?? '')) {
-      return { code: 0, stdout: `${argv[3]}\n`, stderr: '', timedOut: false }
+    if (basename(argv[0]) === "git" && argv[1] === "check-ref-format" && argv[2] === "--branch" && /^[a-z0-9][a-z0-9/-]*$/.test(argv[3] ?? "")) {
+      return { code: 0, stdout: `${argv[3]}\n`, stderr: "", timedOut: false }
     }
-    if (basename(argv[0]) === 'git') return g.run(argv.slice(1), { cwd: runOpts.cwd })
-    if (opts.orca && argv[0] === 'fake-orca') return opts.orca(argv)
+    if (basename(argv[0]) === "git") return g.run(argv.slice(1), { cwd: runOpts.cwd })
+    if (opts.orca && argv[0] === "fake-orca") return opts.orca(argv)
     return refuse(argv, runOpts)
   }
-  const env = { ORCH_DIR: undefined, ORCA: opts.orca ? 'fake-orca' : undefined }
+  const env = { ORCH_DIR: undefined, ORCA: opts.orca ? "fake-orca" : undefined }
   const done = await inProcess(() => withGitExec(g.exec, () => main(args)), { cwd: opts.cwd ?? tmp, env, runner })
   return { code: done.code, stdout: done.stdout, stderr: done.stderr }
 }
 
 function write(rel: string, body: string): string {
   const file = join(repo, rel)
-  mkdirSync(join(file, '..'), { recursive: true })
+  mkdirSync(join(file, ".."), { recursive: true })
   writeFileSync(file, body)
   return file
 }
 
 beforeEach(() => {
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'orch-paths-')))
-  repo = join(tmp, 'repo')
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), "orch-paths-")))
+  repo = join(tmp, "repo")
   g = new MemoryGit()
-  git('init', '-q', '-b', 'main', repo)
-  git('-C', repo, 'commit', '-q', '--allow-empty', '-m', 'init')
+  git("init", "-q", "-b", "main", repo)
+  git("-C", repo, "commit", "-q", "--allow-empty", "-m", "init")
 })
 
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
-describe('orch_paths.ts', () => {
-  test('이름의 경로 한 줄을 내고 --ensure 는 폴더를 만든다', async () => {
-    let r = await cmd(orchPaths, ['--repo', repo, 'specs'])
+describe("orch_paths.ts", () => {
+  test("이름의 경로 한 줄을 내고 --ensure 는 폴더를 만든다", async () => {
+    let r = await cmd(orchPaths, ["--repo", repo, "specs"])
     assert.equal(r.code, 0, r.stderr)
-    assert.equal(r.stdout, `${join(repo, '.orch/specs')}\n`)
-    r = await cmd(orchPaths, ['--repo', repo, '--ensure', 'bin'])
+    assert.equal(r.stdout, `${join(repo, ".orch/specs")}\n`)
+    r = await cmd(orchPaths, ["--repo", repo, "--ensure", "bin"])
     assert.equal(r.code, 0, r.stderr)
     assert.ok(statSync(r.stdout.trim()).isDirectory())
-    assert.equal(git('-C', repo, 'status', '--porcelain'), '')
+    assert.equal(git("-C", repo, "status", "--porcelain"), "")
   })
 
-  test('root, board 와 원본에 없던 hooks, hooks-state 도 받는다', async () => {
-    assert.equal((await cmd(orchPaths, ['--repo', repo, 'root'])).stdout, `${join(repo, '.orch')}\n`)
-    assert.equal((await cmd(orchPaths, ['--repo', repo, 'board'])).stdout, `${join(repo, '.orch/board.json')}\n`)
-    assert.equal((await cmd(orchPaths, ['--repo', repo, 'hooks'])).stdout, `${join(repo, '.orch/hooks')}\n`)
-    assert.equal((await cmd(orchPaths, ['--repo', repo, 'hooks-state'])).stdout, `${join(repo, '.orch/state/hooks')}\n`)
+  test("root, board 와 원본에 없던 hooks, hooks-state 도 받는다", async () => {
+    assert.equal((await cmd(orchPaths, ["--repo", repo, "root"])).stdout, `${join(repo, ".orch")}\n`)
+    assert.equal((await cmd(orchPaths, ["--repo", repo, "board"])).stdout, `${join(repo, ".orch/board.json")}\n`)
+    assert.equal((await cmd(orchPaths, ["--repo", repo, "hooks"])).stdout, `${join(repo, ".orch/hooks")}\n`)
+    assert.equal((await cmd(orchPaths, ["--repo", repo, "hooks-state"])).stdout, `${join(repo, ".orch/state/hooks")}\n`)
   })
 
-  test('--ensure root 는 루트를 만들고 git 이 무시하게 한다', async () => {
-    const r = await cmd(orchPaths, ['--repo', repo, '--ensure', 'root'])
+  test("--ensure root 는 루트를 만들고 git 이 무시하게 한다", async () => {
+    const r = await cmd(orchPaths, ["--repo", repo, "--ensure", "root"])
     assert.equal(r.code, 0, r.stderr)
-    assert.ok(statSync(join(repo, '.orch')).isDirectory())
-    assert.equal(git('-C', repo, 'status', '--porcelain'), '')
+    assert.ok(statSync(join(repo, ".orch")).isDirectory())
+    assert.equal(git("-C", repo, "status", "--porcelain"), "")
   })
 
-  test('모르는 이름과 이름이 없는 호출은 사용법 오류(2)다', async () => {
+  test("모르는 이름과 이름이 없는 호출은 사용법 오류(2)다", async () => {
     for (const args of [
-      ['--repo', repo, 'nope'],
-      ['--repo', repo],
+      ["--repo", repo, "nope"],
+      ["--repo", repo],
     ]) {
       const r = await cmd(orchPaths, args)
-      assert.equal(r.code, 2, `${args.join(' ')}: ${r.stdout}${r.stderr}`)
-      assert.equal(r.stdout, '')
+      assert.equal(r.code, 2, `${args.join(" ")}: ${r.stdout}${r.stderr}`)
+      assert.equal(r.stdout, "")
     }
   })
 })
 
-describe('옛 구조', () => {
-  test('옛 구조가 없으면 check 는 0 이다', async () => {
-    const r = await cmd(orchPaths, ['--repo', repo, 'check'])
+describe("옛 구조", () => {
+  test("옛 구조가 없으면 check 는 0 이다", async () => {
+    const r = await cmd(orchPaths, ["--repo", repo, "check"])
     assert.equal(r.code, 0, r.stderr)
-    assert.equal(r.stderr, '')
+    assert.equal(r.stderr, "")
   })
 })
 
-describe('.omc 가 없는 저장소의 띄우기 준비', () => {
+describe(".omc 가 없는 저장소의 띄우기 준비", () => {
   let spec: string
 
   beforeEach(async () => {
-    const origin = join(tmp, 'origin.git')
-    git('init', '-q', '--bare', '-b', 'main', origin)
-    write('src/app.py', 'def run():\n    pass\n')
-    git('-C', repo, 'add', '-A')
-    git('-C', repo, 'commit', '-q', '-m', 'app')
-    git('-C', repo, 'remote', 'add', 'origin', origin)
-    git('-C', repo, 'push', '-q', '-u', 'origin', 'main')
-    const overlay = (await cmd(orchPaths, ['--repo', repo, '--ensure', 'overlay'])).stdout.trim()
-    writeFileSync(overlay, '# 오버레이\n\n- 검증: `src/app.py` 를 고친 뒤 테스트를 돌린다\n')
-    spec = join((await cmd(orchPaths, ['--repo', repo, '--ensure', 'specs'])).stdout.trim(), 'spec-feat-a.md')
+    const origin = join(tmp, "origin.git")
+    git("init", "-q", "--bare", "-b", "main", origin)
+    write("src/app.py", "def run():\n    pass\n")
+    git("-C", repo, "add", "-A")
+    git("-C", repo, "commit", "-q", "-m", "app")
+    git("-C", repo, "remote", "add", "origin", origin)
+    git("-C", repo, "push", "-q", "-u", "origin", "main")
+    const overlay = (await cmd(orchPaths, ["--repo", repo, "--ensure", "overlay"])).stdout.trim()
+    writeFileSync(overlay, "# 오버레이\n\n- 검증: `src/app.py` 를 고친 뒤 테스트를 돌린다\n")
+    spec = join((await cmd(orchPaths, ["--repo", repo, "--ensure", "specs"])).stdout.trim(), "spec-feat-a.md")
     writeFileSync(
       spec,
-      '# 일\n\n브랜치: `feat/a`\n허락: push 를 허락했다.\nworker 선택: `claude` `m` effort `기본`. 행: impl-planned. 이유: 테스트. 후보 밖: 경로 검사에 쓰는 가짜 모델.\n\n## 담당\n\n- `src/app.py` 의 `run()`\n\n## 할 일\n\n루프 없이: 테스트 지시서다\n',
+      "# 일\n\n브랜치: `feat/a`\n허락: push 를 허락했다.\nworker 선택: `claude` `m` effort `기본`. 행: impl-planned. 이유: 테스트. 후보 밖: 경로 검사에 쓰는 가짜 모델.\n\n## 담당\n\n- `src/app.py` 의 `run()`\n\n## 할 일\n\n루프 없이: 테스트 지시서다\n",
     )
   })
 
-  test('지시서 검사, 첫 지시 줄, 워크트리 만들기가 .omc 없이 돈다', async () => {
-    let r = await cmd(specLint, ['--repo', repo, '--check-overlay', spec])
+  test("지시서 검사, 첫 지시 줄, 워크트리 만들기가 .omc 없이 돈다", async () => {
+    let r = await cmd(specLint, ["--repo", repo, "--check-overlay", spec])
     assert.equal(r.code, 0, r.stdout + r.stderr)
 
-    r = await cmd(specLine, [spec, '--require-permission'])
+    r = await cmd(specLine, [spec, "--require-permission"])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.ok(r.stdout.includes(spec), r.stdout)
-    assert.ok(r.stdout.includes('push 를 허락했다'), r.stdout)
+    assert.ok(r.stdout.includes("push 를 허락했다"), r.stdout)
 
-    r = await cmd(makeWorktree, ['--repo', repo, '--spec', spec, '--name', 'feat-a'])
+    r = await cmd(makeWorktree, ["--repo", repo, "--spec", spec, "--name", "feat-a"])
     assert.equal(r.code, 0, r.stdout + r.stderr)
-    const wt = r.stdout.trim().split('\n').at(-1) as string
-    assert.equal(git('-C', wt, 'branch', '--show-current'), 'feat/a')
-    assert.equal((await cmd(orchPaths, ['--repo', wt, 'root'])).stdout, `${join(repo, '.orch')}\n`)
-    assert.equal(existsSync(join(repo, '.omc')), false)
-    assert.equal(git('-C', repo, 'status', '--porcelain'), '')
+    const wt = r.stdout.trim().split("\n").at(-1) as string
+    assert.equal(git("-C", wt, "branch", "--show-current"), "feat/a")
+    assert.equal((await cmd(orchPaths, ["--repo", wt, "root"])).stdout, `${join(repo, ".orch")}\n`)
+    assert.equal(existsSync(join(repo, ".omc")), false)
+    assert.equal(git("-C", repo, "status", "--porcelain"), "")
   })
 })

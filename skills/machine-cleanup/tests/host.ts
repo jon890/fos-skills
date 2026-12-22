@@ -13,14 +13,14 @@
 //   5. 찾지 못하면 실제 spawnSync 처럼 ENOENT 오류다. 찾았는데 위에 해당하지 않으면 테스트 실수로 보고 던진다
 // 프로세스 경계(인자 전달, 시간 초과로 죽이기, 신호)는 운영체제가 맡는다고 보고 확인하지 않는다.
 
-import { existsSync, lstatSync, readdirSync, statSync } from 'node:fs'
-import type { SpawnSyncOptions, SpawnSyncReturns } from 'node:child_process'
-import { createRequire } from 'node:module'
-import { delimiter, isAbsolute, join, resolve } from 'node:path'
-import { evalNodeBin, isNodeBin } from '../../../modules/testkit/inproc-bin.ts'
-import { restoreHost, setHost } from '../scripts/io.ts'
+import { existsSync, lstatSync, readdirSync, statSync } from "node:fs"
+import type { SpawnSyncOptions, SpawnSyncReturns } from "node:child_process"
+import { createRequire } from "node:module"
+import { delimiter, isAbsolute, join, resolve } from "node:path"
+import { evalNodeBin, isNodeBin } from "../../../modules/testkit/inproc-bin.ts"
+import { restoreHost, setHost } from "../scripts/io.ts"
 
-export const SCRIPTS_DIR = join(import.meta.dirname, '..', 'scripts')
+export const SCRIPTS_DIR = join(import.meta.dirname, "..", "scripts")
 
 export type Result = { code: number | null; stdout: string; stderr: string }
 export type BuiltinCall = { args: string[]; cwd: string; env: NodeJS.ProcessEnv; input: Buffer | null }
@@ -36,14 +36,14 @@ export function registerBuiltin(path: string, fn: Builtin): void {
   builtins.set(resolve(path), fn)
 }
 
-const MERGE = ['-c', 'exec "$@" 2>&1', 'sh']
+const MERGE = ["-c", 'exec "$@" 2>&1', "sh"]
 
 function findOnPath(command: string, cwd: string, env: NodeJS.ProcessEnv): string | null {
-  if (command.includes('/')) {
+  if (command.includes("/")) {
     const path = isAbsolute(command) ? command : resolve(cwd, command)
     return existsSync(path) ? path : null
   }
-  for (const dir of (env.PATH ?? '').split(delimiter)) {
+  for (const dir of (env.PATH ?? "").split(delimiter)) {
     if (!dir) continue
     const candidate = join(dir, command)
     try {
@@ -56,7 +56,7 @@ function findOnPath(command: string, cwd: string, env: NodeJS.ProcessEnv): strin
 }
 
 const enoent = (command: string, args: string[]): SpawnSyncReturns<Buffer> => {
-  const error = Object.assign(new Error(`spawnSync ${command} ENOENT`), { code: 'ENOENT', errno: -2, syscall: `spawnSync ${command}`, path: command, spawnargs: args })
+  const error = Object.assign(new Error(`spawnSync ${command} ENOENT`), { code: "ENOENT", errno: -2, syscall: `spawnSync ${command}`, path: command, spawnargs: args })
   return { pid: 0, output: [null, null, null] as never, stdout: null as never, stderr: null as never, status: null, signal: null, error }
 }
 
@@ -69,17 +69,17 @@ function reply(r: { code: number; stdout: Buffer; stderr: Buffer; timeout?: bool
   }
   // 자식에게 물려준 출력은 부른 쪽의 출력으로 간다
   const stdio = Array.isArray(options.stdio) ? options.stdio : [options.stdio, options.stdio, options.stdio]
-  if (stdio[1] === 'inherit') {
+  if (stdio[1] === "inherit") {
     output(1, stdout.toString())
     stdout = Buffer.alloc(0)
   }
-  if (stdio[2] === 'inherit') {
+  if (stdio[2] === "inherit") {
     output(2, stderr.toString())
     stderr = Buffer.alloc(0)
   }
   if (r.timeout) {
-    const error = Object.assign(new Error('spawnSync ETIMEDOUT'), { code: 'ETIMEDOUT', errno: -60 })
-    return { pid: 0, output: [null, stdout, stderr], stdout, stderr, status: null, signal: 'SIGKILL', error }
+    const error = Object.assign(new Error("spawnSync ETIMEDOUT"), { code: "ETIMEDOUT", errno: -60 })
+    return { pid: 0, output: [null, stdout, stderr], stdout, stderr, status: null, signal: "SIGKILL", error }
   }
   return { pid: 0, output: [null, stdout, stderr], stdout, stderr, status: r.code, signal: null }
 }
@@ -95,7 +95,7 @@ function fakeSpawn(output: (fd: 1 | 2, text: string) => void) {
     virtualNow += 0.001
     let argv = [command, ...args]
     let merge = false
-    if (command === '/bin/sh' && MERGE.every((a, i) => args[i] === a)) {
+    if (command === "/bin/sh" && MERGE.every((a, i) => args[i] === a)) {
       argv = args.slice(MERGE.length)
       merge = true
     }
@@ -103,7 +103,7 @@ function fakeSpawn(output: (fd: 1 | 2, text: string) => void) {
     const cwd = options.cwd ? resolve(String(options.cwd)) : process.cwd()
     const input = options.input === undefined ? null : Buffer.from(options.input as Uint8Array)
     if (argv[0] === process.execPath && argv[1]?.startsWith(SCRIPTS_DIR)) {
-      const name = argv[1].slice(SCRIPTS_DIR.length + 1).replace(/\.ts$/, '')
+      const name = argv[1].slice(SCRIPTS_DIR.length + 1).replace(/\.ts$/, "")
       const done = runMain(name, argv.slice(2), { cwd, env, input: input?.toString() })
       return reply({ code: done.code ?? 1, stdout: Buffer.from(done.stdout), stderr: Buffer.from(done.stderr) }, options, merge, output)
     }
@@ -127,8 +127,8 @@ export type RunOptions = { cwd?: string; env?: NodeJS.ProcessEnv; input?: string
 // scripts/<name>.ts 의 main 을 부른다. 처리하지 못한 예외는 실제 node 처럼 종료 코드 1 과 표준 오류의 스택이다
 export function runMain(name: string, argv: string[], opts: RunOptions = {}): Result {
   const mod = require(join(SCRIPTS_DIR, `${name}.ts`)) as { main(argv: string[]): number }
-  let stdout = ''
-  let stderr = ''
+  let stdout = ""
+  let stderr = ""
   const output = (fd: 1 | 2, text: string) => {
     if (fd === 1) stdout += text
     else stderr += text
@@ -146,7 +146,7 @@ export function runMain(name: string, argv: string[], opts: RunOptions = {}): Re
   const before = setHost({
     spawn: fakeSpawn(output),
     output,
-    stdin: () => Buffer.from(opts.input ?? ''),
+    stdin: () => Buffer.from(opts.input ?? ""),
     sleep: (seconds) => {
       virtualNow += seconds
     },
@@ -173,12 +173,12 @@ export const duBuiltin: Builtin = ({ args, cwd }) => {
   const flags = new Set<string>()
   const paths: string[] = []
   for (const a of args) {
-    if (a.startsWith('-')) for (const ch of a.slice(1)) flags.add(ch)
+    if (a.startsWith("-")) for (const ch of a.slice(1)) flags.add(ch)
     else paths.push(a)
   }
-  if (!flags.has('s')) throw new Error(`du 가짜는 -s 만 받는다: du ${args.join(' ')}`)
-  let stdout = ''
-  let stderr = ''
+  if (!flags.has("s")) throw new Error(`du 가짜는 -s 만 받는다: du ${args.join(" ")}`)
+  let stdout = ""
+  let stderr = ""
   let code = 0
   for (const path of paths) {
     const full = resolve(cwd, path)
@@ -188,7 +188,7 @@ export const duBuiltin: Builtin = ({ args, cwd }) => {
       continue
     }
     const kb = Math.ceil(diskBytes(full, new Set()) / 1024)
-    stdout += `${flags.has('h') ? human(kb) : kb}\t${path}\n`
+    stdout += `${flags.has("h") ? human(kb) : kb}\t${path}\n`
   }
   return { code, stdout, stderr }
 }
@@ -204,13 +204,13 @@ function diskBytes(path: string, seen: Set<string>): number {
 }
 
 function human(kb: number): string {
-  const units = ['K', 'M', 'G', 'T']
+  const units = ["K", "M", "G", "T"]
   let value = kb
   let unit = 0
   while (value >= 1024 && unit < units.length - 1) {
     value /= 1024
     unit++
   }
-  if (value === 0) return '0B'
+  if (value === 0) return "0B"
   return value < 10 ? `${(Math.ceil(value * 10) / 10).toFixed(1)}${units[unit]}` : `${Math.ceil(value)}${units[unit]}`
 }

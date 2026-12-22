@@ -47,47 +47,47 @@
 // 잠금(<orch 루트>/state/resume/<dispatch>/lock): 이미 있으면 그 pid 가 살아 있거나 그 terminal 이 열려 있을 때 RESUME-FAIL target 이다.
 // 둘 다 아니면 옛 폴더를 비우고 새로 잡는다. 회수는 reclaim 파일을 잡은 실행 하나만 한다. 그래서 link 실패로 남은 터미널이 열려 있는 동안 같은 세션에 두 번째 프로세스를 띄우지 않는다.
 
-import { dispatchRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
-import { closeTerminal as closeOrcaTerminal } from '../lib/orca.ts'
-import { alive } from '../lib/process.ts'
-import { objectOr } from '../core/json.ts'
-import { randomUUID } from 'node:crypto'
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { orchWord } from '../lib/commands.ts'
-import { real } from '../lib/fs.ts'
-import { mainCheckout } from '../lib/git.ts'
-import { readLaunch, recordLaunch } from '../lib/launch/launched.ts'
-import { launchLimits } from '../lib/accounts/launch-limits.ts'
-import { recordAccountSwitch } from '../lib/usage/account-switches.ts'
-import { admitLaunch, REPLAY_FROM, REPLAY_ID, START_FENCED } from '../lib/launch/launch-queue.ts'
-import type { WorkerLease } from '../lib/machine/machine-capacity.ts'
-import { relinkBoard } from '../lib/board/board-relink.ts'
-import { orca, orcaJson } from '../lib/orca.ts'
-import { emit } from '../lib/output.ts'
-import { ensure } from '../lib/paths.ts'
-import { run } from '../lib/proc.ts'
-import { checkLaunchSettings } from '../lib/accounts/model-check.ts'
-import { shQuote } from '../lib/py.ts'
-import { FOUND, GO, LOCK, readFound, writeRequest } from '../lib/launch/resume.ts'
-import type { Agent } from '../lib/launch/resume.ts'
-import { classify, screenLines, screenTail } from '../core/screen.ts'
-import { checkWorkerOrch, installedLauncherDir } from '../lib/launch/worker-path.ts'
-import { isStructured, limitedScreen, terminalRows } from '../lib/worker/sessions.ts'
-import { LIVE_DISPATCH, worktreePaths } from '../lib/worker/workers.ts'
+import { dispatchRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
+import { closeTerminal as closeOrcaTerminal } from "../lib/orca.ts"
+import { alive } from "../lib/process.ts"
+import { objectOr } from "../core/json.ts"
+import { randomUUID } from "node:crypto"
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { orchWord } from "../lib/commands.ts"
+import { real } from "../lib/fs.ts"
+import { mainCheckout } from "../lib/git.ts"
+import { readLaunch, recordLaunch } from "../lib/launch/launched.ts"
+import { launchLimits } from "../lib/accounts/launch-limits.ts"
+import { recordAccountSwitch } from "../lib/usage/account-switches.ts"
+import { admitLaunch, REPLAY_FROM, REPLAY_ID, START_FENCED } from "../lib/launch/launch-queue.ts"
+import type { WorkerLease } from "../lib/machine/machine-capacity.ts"
+import { relinkBoard } from "../lib/board/board-relink.ts"
+import { orca, orcaJson } from "../lib/orca.ts"
+import { emit } from "../lib/output.ts"
+import { ensure } from "../lib/paths.ts"
+import { run } from "../lib/proc.ts"
+import { checkLaunchSettings } from "../lib/accounts/model-check.ts"
+import { shQuote } from "../lib/py.ts"
+import { FOUND, GO, LOCK, readFound, writeRequest } from "../lib/launch/resume.ts"
+import type { Agent } from "../lib/launch/resume.ts"
+import { classify, screenLines, screenTail } from "../core/screen.ts"
+import { checkWorkerOrch, installedLauncherDir } from "../lib/launch/worker-path.ts"
+import { isStructured, limitedScreen, terminalRows } from "../lib/worker/sessions.ts"
+import { LIVE_DISPATCH, worktreePaths } from "../lib/worker/workers.ts"
 
 type Json = Record<string, unknown>
-type Kind = 'limited' | 'restart' | 'settled'
-type Stage = 'target' | 'find' | 'cleanup' | 'start-agent' | 'link'
+type Kind = "limited" | "restart" | "settled"
+type Stage = "target" | "find" | "cleanup" | "start-agent" | "link"
 
-const USAGE = '사용법: resume-worker.ts --dispatch ID [--run ID] [--repo DIR] [--timeout-ms N]'
+const USAGE = "사용법: resume-worker.ts --dispatch ID [--run ID] [--repo DIR] [--timeout-ms N]"
 const DEFAULT_TIMEOUT_MS = 100_000
 // 실행기는 코디네이터의 시한보다 이만큼 더 go 를 기다린다. 코디네이터가 시한 끝에 go 를 써도 실행기가 먼저 포기하지 않게 한다
 const GO_GRACE_MS = 30_000
 const SCREEN_TAIL = 20
-const READY_STATES = new Set(['idle', 'error', 'interrupted'])
+const READY_STATES = new Set(["idle", "error", "interrupted"])
 const POLL_MS = 250
 const AGENT_POLL_MS = 1_000
 
@@ -104,25 +104,25 @@ class Fail extends Error {
 }
 
 function text(value: unknown): string {
-  return typeof value === 'string' ? value : ''
+  return typeof value === "string" ? value : ""
 }
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 function pidAlive(pid: unknown): boolean {
-  return typeof pid === 'number' && alive(pid)
+  return typeof pid === "number" && alive(pid)
 }
 
 function openHandles(): Set<string> {
   return new Set(
     terminalRows()
-      .filter((t) => t.connected !== false && t.status !== 'exited')
+      .filter((t) => t.connected !== false && t.status !== "exited")
       .map((t) => text(t.handle))
       .filter(Boolean),
   )
 }
 
 function screenOf(handle: string): string[] | null {
-  const got = orcaJson<Json>(['terminal', 'read', '--terminal', handle, '--screen', '--limit', '40'])
+  const got = orcaJson<Json>(["terminal", "read", "--terminal", handle, "--screen", "--limit", "40"])
   return got.ok ? screenTail(screenLines(got.data), SCREEN_TAIL) : null
 }
 
@@ -130,17 +130,17 @@ function screenOf(handle: string): string[] | null {
 // 그 pid 의 실행 줄(환경 없이 다시 읽는다)에서 값을 읽는다. 환경 문자열은 대조에만 쓰고 출력하거나 남기지 않는다.
 // Orca 의 terminal show 에 프로세스 id 가 없어 터미널에서 프로세스로 바로 가지 못한다(Orca 1.4.247 실측). 못 읽으면 null
 function oldPluginDir(handle: string): string | null {
-  const uid = typeof process.getuid === 'function' ? String(process.getuid()) : null
+  const uid = typeof process.getuid === "function" ? String(process.getuid()) : null
   if (!uid) return null
-  const listed = run(['ps', '-E', '-U', uid, '-o', 'pid=,command='])
+  const listed = run(["ps", "-E", "-U", uid, "-o", "pid=,command="])
   if (listed.code !== 0) return null
   const mark = `ORCA_TERMINAL_HANDLE=${handle}`
-  for (const line of listed.stdout.split('\n')) {
+  for (const line of listed.stdout.split("\n")) {
     const m = /^\s*(\d+)\s+(.*)$/.exec(line)
     if (!m || !/^(?:\S*\/)?claude\s/.test(m[2])) continue
     const at = m[2].indexOf(mark)
     if (at < 0 || !/^(?:\s|$)/.test(m[2].slice(at + mark.length))) continue
-    const command = run(['ps', '-o', 'command=', '-p', m[1]])
+    const command = run(["ps", "-o", "command=", "-p", m[1]])
     if (command.code !== 0) continue
     const dir = /--plugin-dir\s+(.+?\/orca-agent-view)(?=\s|$)/.exec(command.stdout) ?? /--plugin-dir\s+(\S+)/.exec(command.stdout)
     if (dir) return dir[1]
@@ -162,7 +162,7 @@ type Target = {
 }
 
 function targetFail(reason: string, next: string, code = 3): Fail {
-  return new Fail('target', reason, next, code)
+  return new Fail("target", reason, next, code)
 }
 
 function lookup<T>(args: string[]): T {
@@ -172,7 +172,7 @@ function lookup<T>(args: string[]): T {
 }
 
 function judge(dispatchId: string, runFlag: string | undefined, repo: string): Target {
-  const shown = objectOr(lookup<Json>(['orchestration', 'worker-show', '--dispatch', dispatchId]))
+  const shown = objectOr(lookup<Json>(["orchestration", "worker-show", "--dispatch", dispatchId]))
   const dispatch = objectOr(shown.dispatch)
   const worker = objectOr(shown.worker)
   const options = objectOr(worker.startOptions)
@@ -183,7 +183,7 @@ function judge(dispatchId: string, runFlag: string | undefined, repo: string): T
   if (!runId || !task) throw targetFail(`dispatch ${dispatchId} 의 Run 이나 Task 를 읽지 못했다`, adopt)
   if (runFlag && runFlag !== runId) throw targetFail(`--run ${runFlag} 이 dispatch 의 Run ${runId} 과 다르다`, `${orchWord()} worker resume --dispatch ${shQuote(dispatchId)}`)
   const handle = text(worker.agentTerminalHandle) || text(dispatch.assigneeHandle) || text(objectOr(shown.terminal).handle) || null
-  if (isStructured(handle ?? '', options)) throw targetFail('구조화 worker 는 터미널이 없어 resume 대상이 아니다', 'references/launch.md 「끊긴 worker 다시 띄우기」')
+  if (isStructured(handle ?? "", options)) throw targetFail("구조화 worker 는 터미널이 없어 resume 대상이 아니다", "references/launch.md 「끊긴 worker 다시 띄우기」")
   const launch = objectOr(options.launch)
   const effective = objectOr(launch.effective)
   const requested = objectOr(launch.requested)
@@ -192,57 +192,57 @@ function judge(dispatchId: string, runFlag: string | undefined, repo: string): T
   const agent = recorded?.agent || text(effective.agent) || text(requested.agent) || text(options.agent)
   const model = recorded?.model || text(effective.model) || text(requested.model)
   const effort = (recorded?.agent ? recorded.effort : null) || text(effective.effort) || text(requested.effort) || null
-  if (agent !== 'claude' && agent !== 'codex') throw targetFail(`에이전트 ${agent || '-'} 는 resume 대상이 아니다(claude, codex 만)`, 'references/launch.md 「끊긴 worker 다시 띄우기」')
-  if (!model) throw targetFail('dispatch 의 launch 기록에 모델이 없다', 'references/launch.md 「끊긴 worker 다시 띄우기」')
+  if (agent !== "claude" && agent !== "codex") throw targetFail(`에이전트 ${agent || "-"} 는 resume 대상이 아니다(claude, codex 만)`, "references/launch.md 「끊긴 worker 다시 띄우기」")
+  if (!model) throw targetFail("dispatch 의 launch 기록에 모델이 없다", "references/launch.md 「끊긴 worker 다시 띄우기」")
   const worktreeId = text(worker.worktreeId) || text(options.resolvedWorktreeId)
-  const raw = worktreeId.includes('::') ? worktreeId.slice(worktreeId.indexOf('::') + 2) : text(options.worktree).replace(/^path:/, '')
-  if (!raw || !existsSync(raw)) throw targetFail(`dispatch 의 워크트리 ${raw || '-'} 가 없다`, adopt)
+  const raw = worktreeId.includes("::") ? worktreeId.slice(worktreeId.indexOf("::") + 2) : text(options.worktree).replace(/^path:/, "")
+  if (!raw || !existsSync(raw)) throw targetFail(`dispatch 의 워크트리 ${raw || "-"} 가 없다`, adopt)
   const worktree = real(resolve(raw))
   const open = openHandles()
   const oldOpen = !!handle && open.has(handle)
-  const tasks = objectOr(lookup<Json>(['orchestration', 'task-list', '--run', runId])).tasks
+  const tasks = objectOr(lookup<Json>(["orchestration", "task-list", "--run", runId])).tasks
   const taskStatus = text(objectOr((Array.isArray(tasks) ? tasks : []).find((t) => objectOr(t).id === task)).status)
-  const latest = objectOr(objectOr(lookup<Json>(['orchestration', 'dispatch-show', '--task', task])).dispatch)
+  const latest = objectOr(objectOr(lookup<Json>(["orchestration", "dispatch-show", "--task", task])).dispatch)
   if (text(latest.id) !== dispatchId)
-    throw targetFail(`같은 Task 에 더 새 dispatch ${text(latest.id) || '-'} 가 있다`, `${orchWord()} worker resume --dispatch ${shQuote(text(latest.id) || dispatchId)} 또는 ${adopt}`)
+    throw targetFail(`같은 Task 에 더 새 dispatch ${text(latest.id) || "-"} 가 있다`, `${orchWord()} worker resume --dispatch ${shQuote(text(latest.id) || dispatchId)} 또는 ${adopt}`)
   const base = { dispatch: dispatchId, task, run: runId, worktree, agent: agent as Agent, model, effort, oldTerminal: handle }
   if (LIVE_DISPATCH.has(status)) {
-    if (!oldOpen) throw targetFail('살아 있는 dispatch 인데 터미널이 열려 있지 않다', adopt)
+    if (!oldOpen) throw targetFail("살아 있는 dispatch 인데 터미널이 열려 있지 않다", adopt)
     const screen = screenOf(handle!)
     if (screen === null) throw targetFail(`옛 터미널 ${handle} 의 화면을 읽지 못했다`, `orca terminal read --terminal ${shQuote(handle!)} --screen`, 1)
-    if (!limitedScreen(screen)) throw targetFail('살아 있는 dispatch 가 사용 한도 화면에서 멈춰 있지 않다(정상 작업 중일 수 있다)', adopt)
-    return { ...base, kind: 'limited', screen }
+    if (!limitedScreen(screen)) throw targetFail("살아 있는 dispatch 가 사용 한도 화면에서 멈춰 있지 않다(정상 작업 중일 수 있다)", adopt)
+    return { ...base, kind: "limited", screen }
   }
   if (oldOpen)
     throw targetFail(
       `${status} dispatch 의 터미널 ${handle} 이 아직 열려 있다. 같은 세션에 두 프로세스가 붙지 않게 거부한다`,
       `orca terminal close --terminal ${shQuote(handle!)} 뒤 같은 명령, 또는 ${adopt}`,
     )
-  if (status === 'failed' && taskStatus === 'ready') return { ...base, kind: 'restart', screen: [] }
-  if (status === 'abandoned') return { ...base, kind: 'settled', screen: [] }
-  throw targetFail(`dispatch 상태 ${status || '-'}, Task 상태 ${taskStatus || '-'} 는 resume 대상이 아니다`, adopt)
+  if (status === "failed" && taskStatus === "ready") return { ...base, kind: "restart", screen: [] }
+  if (status === "abandoned") return { ...base, kind: "settled", screen: [] }
+  throw targetFail(`dispatch 상태 ${status || "-"}, Task 상태 ${taskStatus || "-"} 는 resume 대상이 아니다`, adopt)
 }
 
 // 잠금. 앞 실행이 살아 있거나 그 결과 터미널이 열려 있으면 거부한다.
 // 낡은 잠금의 회수는 reclaim 파일(O_EXCL)을 잡은 실행 하나만 하고, 잡은 뒤 잠금을 다시 읽어 판정한다.
 // 두 실행이 같은 낡은 잠금을 읽고 차례로 지우면 뒤 실행이 앞 실행의 새 잠금까지 지워 같은 세션을 둘이 띄운다(PR #359 리뷰)
-const RECLAIM = 'reclaim'
+const RECLAIM = "reclaim"
 
 function tryLock(file: string): boolean {
   try {
-    const fd = openSync(file, 'wx')
+    const fd = openSync(file, "wx")
     writeFileSync(fd, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), terminal: null }))
     closeSync(fd)
     return true
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
     return false
   }
 }
 
 function readJson(file: string): Json {
   try {
-    return objectOr(JSON.parse(readFileSync(file, 'utf8')))
+    return objectOr(JSON.parse(readFileSync(file, "utf8")))
   } catch {
     // 쓰다 만 파일은 pid 와 터미널이 없는 것으로 본다
     return {}
@@ -257,8 +257,8 @@ function lock(dir: string): void {
   if (!tryLock(guard)) {
     const other = readJson(guard)
     throw targetFail(
-      pidAlive(other.pid) ? '다른 실행이 낡은 잠금을 정리하고 있다' : `낡은 잠금을 정리하던 실행이 끝나지 않고 사라졌다(${guard})`,
-      pidAlive(other.pid) ? '그 실행이 끝난 뒤 같은 명령' : `앞 실행의 터미널이 남지 않았는지 확인하고 rm ${shQuote(guard)} 뒤 같은 명령`,
+      pidAlive(other.pid) ? "다른 실행이 낡은 잠금을 정리하고 있다" : `낡은 잠금을 정리하던 실행이 끝나지 않고 사라졌다(${guard})`,
+      pidAlive(other.pid) ? "그 실행이 끝난 뒤 같은 명령" : `앞 실행의 터미널이 남지 않았는지 확인하고 rm ${shQuote(guard)} 뒤 같은 명령`,
     )
   }
   try {
@@ -269,16 +269,16 @@ function lock(dir: string): void {
     try {
       open = openHandles()
     } catch (error) {
-      throw targetFail(`터미널 목록을 읽지 못했다: ${(error as Error).message}`, 'orca 상태를 확인한 뒤 같은 명령', 1)
+      throw targetFail(`터미널 목록을 읽지 못했다: ${(error as Error).message}`, "orca 상태를 확인한 뒤 같은 명령", 1)
     }
     if (pidAlive(held.pid) || (terminal && open.has(terminal))) {
       throw targetFail(
-        `앞 실행이 진행 중이거나 결과 터미널 ${terminal || '-'} 이 열려 있다`,
-        terminal ? `orca terminal read --terminal ${shQuote(terminal)} --screen 로 확인하고, 에이전트가 붙어 있으면 그 터미널로 잇는다` : '앞 실행이 끝날 때까지 기다린 뒤 같은 명령',
+        `앞 실행이 진행 중이거나 결과 터미널 ${terminal || "-"} 이 열려 있다`,
+        terminal ? `orca terminal read --terminal ${shQuote(terminal)} --screen 로 확인하고, 에이전트가 붙어 있으면 그 터미널로 잇는다` : "앞 실행이 끝날 때까지 기다린 뒤 같은 명령",
       )
     }
     for (const name of readdirSync(dir)) if (name !== RECLAIM) rmSync(join(dir, name), { recursive: true, force: true })
-    if (!tryLock(file)) throw targetFail('잠금을 잡지 못했다', '같은 명령')
+    if (!tryLock(file)) throw targetFail("잠금을 잡지 못했다", "같은 명령")
   } finally {
     rmSync(guard, { force: true })
   }
@@ -286,7 +286,7 @@ function lock(dir: string): void {
 
 function setLockTerminal(dir: string, terminal: string): void {
   const file = join(dir, LOCK)
-  const held = objectOr(JSON.parse(readFileSync(file, 'utf8')))
+  const held = objectOr(JSON.parse(readFileSync(file, "utf8")))
   writeFileSync(file, JSON.stringify({ ...held, terminal }))
 }
 
@@ -310,7 +310,7 @@ async function waitFound(dir: string, until: number) {
 }
 
 async function waitAgent(handle: string, agent: Agent, until: number): Promise<{ ready: boolean; state: string; lines: string[] }> {
-  let state = 'unknown'
+  let state = "unknown"
   let lines: string[] = []
   for (;;) {
     let identity: unknown = null
@@ -324,7 +324,7 @@ async function waitAgent(handle: string, agent: Agent, until: number): Promise<{
       state = classify(lines)
       if (READY_STATES.has(state)) return { ready: true, state, lines }
     } else {
-      state = `agentIdentity=${identity === null ? '-' : String(identity)}`
+      state = `agentIdentity=${identity === null ? "-" : String(identity)}`
     }
     if (Date.now() > until) return { ready: false, state, lines }
     await sleep(AGENT_POLL_MS)
@@ -334,27 +334,27 @@ async function waitAgent(handle: string, agent: Agent, until: number): Promise<{
 async function resume(dispatchId: string, runFlag: string | undefined, repo: string, timeoutMs: number, admission: { lease?: WorkerLease }, args: string[]): Promise<number> {
   const replayFrom = process.env[REPLAY_ID] ? process.env[REPLAY_FROM] : undefined
   const target = judge(dispatchId, runFlag, repo)
-  if (target.agent === 'codex') {
+  if (target.agent === "codex") {
     const checked = checkLaunchSettings({ agent: target.agent, model: target.model, effort: target.effort })
     for (const warning of checked.warnings) emit(`RESUME-WARN ${warning}`)
-    if (checked.reject) throw new Fail('target', checked.reject, 'references/agent-selection.md 「사용 한도에 걸렸을 때」 의 같은 등급 대응을 고른다', 4)
+    if (checked.reject) throw new Fail("target", checked.reject, "references/agent-selection.md 「사용 한도에 걸렸을 때」 의 같은 등급 대응을 고른다", 4)
   }
-  const dir = join(ensure('state', repo), 'resume', dispatchId)
+  const dir = join(ensure("state", repo), "resume", dispatchId)
   lock(dir)
   const capacity = await admitLaunch(repo, {
-    command: 'resume',
+    command: "resume",
     resumeDispatch: dispatchId,
     spec: readLaunch(repo, dispatchId)?.spec ?? null,
     args,
     cwd: process.cwd(),
     run: target.run,
     worktree: target.worktree,
-    ...(target.kind === 'limited' && target.oldTerminal ? { replaceTerminal: target.oldTerminal } : {}),
+    ...(target.kind === "limited" && target.oldTerminal ? { replaceTerminal: target.oldTerminal } : {}),
   }).catch((error: unknown) => {
     rmSync(join(dir, LOCK), { force: true })
     throw error
   })
-  if ('id' in capacity) {
+  if ("id" in capacity) {
     rmSync(join(dir, LOCK), { force: true })
     emit(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}`)
     return 0
@@ -364,60 +364,60 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   const deadline = started + timeoutMs
   const again = `${orchWord()} worker resume --dispatch ${shQuote(dispatchId)}`
   emit(`RESUME-TARGET ${dispatchId} kind=${target.kind} task=${target.task} worktree=${target.worktree} agent=${target.agent}`)
-  if (target.kind === 'limited') emit(['RESUME-SCREEN', ...target.screen.map((line) => `  ${line}`)].join('\n'), [], { fix: true })
-  const pluginDir = target.kind === 'limited' && target.agent === 'claude' && target.oldTerminal ? oldPluginDir(target.oldTerminal) : null
+  if (target.kind === "limited") emit(["RESUME-SCREEN", ...target.screen.map((line) => `  ${line}`)].join("\n"), [], { fix: true })
+  const pluginDir = target.kind === "limited" && target.agent === "claude" && target.oldTerminal ? oldPluginDir(target.oldTerminal) : null
   // 2. 요청을 쓰고 새 터미널을 연다
   for (const name of [FOUND, GO]) rmSync(join(dir, name), { force: true })
   const nonce = randomUUID()
   writeRequest(dir, { dispatch: dispatchId, worktree: target.worktree, agent: target.agent, model: target.model, effort: target.effort, pluginDir, goDeadline: deadline + GO_GRACE_MS, nonce })
-  const execPath = join(dirname(import.meta.filename), 'resume-exec.ts')
+  const execPath = join(dirname(import.meta.filename), "resume-exec.ts")
   // 새 터미널의 셸이 PATH 로 orch 를 못 찾으면, 이 명령줄이 PATH 앞에 ~/.local/bin 을 더한다(launch.sh 를 셸에 source 하므로 에이전트가 이어받는다)
   // Claude worker 는 --plugin-dir 로 플러그인 bin/ 이 PATH 에 들어가 더하지 않는다
-  const onPath = target.agent === 'claude' ? { ok: true as const } : checkWorkerOrch()
-  let pathPrefix = ''
+  const onPath = target.agent === "claude" ? { ok: true as const } : checkWorkerOrch()
+  let pathPrefix = ""
   if (!onPath.ok) {
     const dir = installedLauncherDir()
-    if (!dir) throw new Fail('find', `새 터미널에서 orch 를 부를 수 없다. ${onPath.reason}`, `${orchWord()} doctor install-cli && ${again}`)
+    if (!dir) throw new Fail("find", `새 터미널에서 orch 를 부를 수 없다. ${onPath.reason}`, `${orchWord()} doctor install-cli && ${again}`)
     pathPrefix = `export PATH=${shQuote(dir)}:"$PATH"; `
   }
-  const command = `${pathPrefix}${shQuote(process.execPath)} --disable-warning=ExperimentalWarning ${shQuote(execPath)} ${shQuote(dir)} && . ${shQuote(join(dir, 'launch.sh'))}`
-  const created = orcaJson<Json>(['terminal', 'create', '--worktree', `path:${target.worktree}`, '--title', 'resume', '--command', command])
-  const fresh = created.ok ? text(objectOr(created.data.terminal).handle) || text(created.data.handle) : ''
-  if (!fresh) throw new Fail('find', `새 터미널을 열지 못했다: ${created.ok ? '응답에 handle 이 없다' : created.error}`, again)
+  const command = `${pathPrefix}${shQuote(process.execPath)} --disable-warning=ExperimentalWarning ${shQuote(execPath)} ${shQuote(dir)} && . ${shQuote(join(dir, "launch.sh"))}`
+  const created = orcaJson<Json>(["terminal", "create", "--worktree", `path:${target.worktree}`, "--title", "resume", "--command", command])
+  const fresh = created.ok ? text(objectOr(created.data.terminal).handle) || text(created.data.handle) : ""
+  if (!fresh) throw new Fail("find", `새 터미널을 열지 못했다: ${created.ok ? "응답에 handle 이 없다" : created.error}`, again)
   setLockTerminal(dir, fresh)
-  let session = ''
-  let stage: Stage = 'find'
+  let session = ""
+  let stage: Stage = "find"
   try {
     // 3. 새 터미널의 실행기가 찾은 세션
     const found = await waitFound(dir, started + Math.floor(timeoutMs * 0.3))
     if (!found || !found.ok) {
       throw new Fail(
-        'find',
-        found ? found.reason : '새 터미널의 실행기가 시한 안에 결과를 쓰지 않았다',
+        "find",
+        found ? found.reason : "새 터미널의 실행기가 시한 안에 결과를 쓰지 않았다",
         `계정을 옛 worker 의 계정으로 되돌린 뒤 ${again}. 안 되면 references/launch.md 「끊긴 worker 다시 띄우기」 로 새 worker 와 재개 절`,
       )
     }
     session = found.session
     emit(`RESUME-SESSION ${session} home=${found.home} terminal=${fresh}`)
     // 4. 옛 dispatch 정리
-    stage = 'cleanup'
-    if (target.kind === 'limited') {
-      const abandoned = orcaJson<Json>(['orchestration', 'worker-abandon', '--dispatch', dispatchId])
-      if (!abandoned.ok) throw new Fail('cleanup', `옛 dispatch 를 abandon 하지 못했다: ${abandoned.error}`, again)
-      const closed = closeOrcaTerminal(target.oldTerminal!, { mode: 'result' })
-      if (!closed.ok) throw new Fail('cleanup', `옛 터미널을 닫지 못했다: ${closed.error}`, `orca terminal close --terminal ${shQuote(target.oldTerminal!)} && ${again}`)
+    stage = "cleanup"
+    if (target.kind === "limited") {
+      const abandoned = orcaJson<Json>(["orchestration", "worker-abandon", "--dispatch", dispatchId])
+      if (!abandoned.ok) throw new Fail("cleanup", `옛 dispatch 를 abandon 하지 못했다: ${abandoned.error}`, again)
+      const closed = closeOrcaTerminal(target.oldTerminal!, { mode: "result" })
+      if (!closed.ok) throw new Fail("cleanup", `옛 터미널을 닫지 못했다: ${closed.error}`, `orca terminal close --terminal ${shQuote(target.oldTerminal!)} && ${again}`)
     }
     // 5. 출발 신호
     // 내용은 이번 실행의 nonce 다. 앞 실행의 고아 실행기는 이 go 로 출발하지 않는다
-    stage = 'start-agent'
+    stage = "start-agent"
     admission.lease?.starting()
     writeFileSync(join(dir, GO), nonce)
     // 6. 에이전트 준비
     const ready = await waitAgent(fresh, target.agent, deadline)
     if (!ready.ready) {
       throw new Fail(
-        'start-agent',
-        `시한 안에 ${target.agent} 가 입력을 받을 화면이 되지 않았다(마지막 상태 ${ready.state})${ready.lines.length ? `\n${ready.lines.map((l) => `  ${l}`).join('\n')}` : ''}`,
+        "start-agent",
+        `시한 안에 ${target.agent} 가 입력을 받을 화면이 되지 않았다(마지막 상태 ${ready.state})${ready.lines.length ? `\n${ready.lines.map((l) => `  ${l}`).join("\n")}` : ""}`,
         again,
       )
     }
@@ -427,36 +427,36 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     throw asStage(stage, error, again)
   }
   // 7. 같은 Task 에 잇는다. 연결 결과가 불명확하면 터미널을 보존하고 재시도하지 않는다
-  const recoverySpec = readLaunch(repo, dispatchId)?.spec ?? '<지시서 경로>'
-  const recovery = [orchWord(), 'worker', 'launch', '--spec', recoverySpec, '--repo', repo, '--task', target.task, '--run', target.run]
-  const tasks = orcaJson<Json>(['orchestration', 'task-list', '--run', target.run])
+  const recoverySpec = readLaunch(repo, dispatchId)?.spec ?? "<지시서 경로>"
+  const recovery = [orchWord(), "worker", "launch", "--spec", recoverySpec, "--repo", repo, "--task", target.task, "--run", target.run]
+  const tasks = orcaJson<Json>(["orchestration", "task-list", "--run", target.run])
   if (!tasks.ok) {
     // Task 상태를 모르면 --retry-of 를 정하지 못한다. 터미널은 남긴다
     throw new Fail(
-      'link',
+      "link",
       `Task 상태를 읽지 못했다(터미널 ${fresh} 은 남긴다): ${tasks.error}`,
-      `orca orchestration task-list --run ${shQuote(target.run)} --json 로 Task 상태를 보고, failed·blocked 면 --retry-of ${shQuote(dispatchId)} 를 -- 앞에 붙여 ${[...recovery, '--', '--terminal', fresh].map(shQuote).join(' ')}`,
+      `orca orchestration task-list --run ${shQuote(target.run)} --json 로 Task 상태를 보고, failed·blocked 면 --retry-of ${shQuote(dispatchId)} 를 -- 앞에 붙여 ${[...recovery, "--", "--terminal", fresh].map(shQuote).join(" ")}`,
       1,
     )
   }
   const taskStatus = text(objectOr((Array.isArray(tasks.data.tasks) ? tasks.data.tasks : []).find((t) => objectOr(t).id === target.task)).status)
-  const retry = taskStatus === 'failed' || taskStatus === 'blocked' ? ['--retry-of', dispatchId] : []
+  const retry = taskStatus === "failed" || taskStatus === "blocked" ? ["--retry-of", dispatchId] : []
   const startArgs = [
-    'orchestration',
-    'worker-start',
-    '--task',
+    "orchestration",
+    "worker-start",
+    "--task",
     target.task,
     ...retry,
-    '--terminal',
+    "--terminal",
     fresh,
-    '--worktree',
+    "--worktree",
     `path:${target.worktree}`,
-    '--run',
+    "--run",
     target.run,
-    ...(replayFrom ? ['--from', replayFrom] : []),
-    '--json',
+    ...(replayFrom ? ["--from", replayFrom] : []),
+    "--json",
   ]
-  const linkNext = [...recovery, ...retry, '--', '--terminal', fresh].map(shQuote).join(' ')
+  const linkNext = [...recovery, ...retry, "--", "--terminal", fresh].map(shQuote).join(" ")
   const linked = orca(startArgs)
   let receipt: Json = {}
   try {
@@ -467,20 +467,20 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   const result = objectOr(receipt.result)
   const newDispatch = text(objectOr(result.dispatch).id) || text(result.dispatchId) || text(objectOr(result.worker).dispatchId)
   if (newDispatch) admission.lease?.identify(newDispatch)
-  else if (replayFrom && receipt.ok === false && objectOr(receipt.error).code === 'consumer_fenced') {
+  else if (replayFrom && receipt.ok === false && objectOr(receipt.error).code === "consumer_fenced") {
     process.stderr.write(`${START_FENCED}\n`)
-    const closed = closeOrcaTerminal(fresh, { mode: 'result' })
+    const closed = closeOrcaTerminal(fresh, { mode: "result" })
     if (closed.ok) {
       admission.lease?.cancel()
-      throw new Fail('link', `Run ${target.run} 의 코디네이터가 바뀌어 연결을 거절했다. 새 터미널 ${fresh} 을 닫았다`, `${again} --run ${shQuote(target.run)} --repo ${shQuote(repo)}`, 1)
+      throw new Fail("link", `Run ${target.run} 의 코디네이터가 바뀌어 연결을 거절했다. 새 터미널 ${fresh} 을 닫았다`, `${again} --run ${shQuote(target.run)} --repo ${shQuote(repo)}`, 1)
     }
     admission.lease?.retainTerminal(fresh)
     emit(`RESUME-WARN 새 터미널 ${fresh} 을 닫지 못해 자리를 유지한다: ${closed.error}`)
   }
   if (linked.code !== 0 || receipt.ok !== true || !newDispatch) {
     // receipt 의 잔여 자원과 request id 를 자르지 않는다(adopt-sessions, launch-worker 와 같다)
-    const detail = `${linked.stdout} ${linked.stderr}`.trim().replace(/\s+/g, ' ')
-    throw new Fail('link', `worker-start --terminal ${fresh} 가 실패했다(터미널은 남긴다): ${detail || `종료 코드 ${linked.code}`}`, linkNext, 1)
+    const detail = `${linked.stdout} ${linked.stderr}`.trim().replace(/\s+/g, " ")
+    throw new Fail("link", `worker-start --terminal ${fresh} 가 실패했다(터미널은 남긴다): ${detail || `종료 코드 ${linked.code}`}`, linkNext, 1)
   }
   // 8. 기록
   // 이미 이어졌으므로 기록이 실패해도 RESUMED 를 낸다. 실패로 알리면 이어진 worker 옆에 새 worker 를 띄울 수 있다
@@ -488,7 +488,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   try {
     branch = [...worktreePaths(repo)].find(([, path]) => real(path) === target.worktree)?.[0] ?? null
     const spec = readLaunch(repo, dispatchId)?.spec ?? null
-    if (!spec) emit('RESUME-WARN spec 기록 없음')
+    if (!spec) emit("RESUME-WARN spec 기록 없음")
     // 새 터미널은 지금 Orca 가 고른 계정으로 돈다. 앞 기록과 다르면 바뀐 때를 남긴다(smart-routing 설계 「계정 기록」)
     const before = readLaunch(repo, dispatchId)?.account ?? null
     let account = before
@@ -504,7 +504,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     // 실행 설정을 옮겨 적어 이 dispatch 가 다시 멈췄을 때도 resume 할 수 있게 한다
     recordLaunch(repo, {
       ...readLaunch(repo, dispatchId),
-      ...(readLaunch(repo, dispatchId)?.completion === 'none' ? { completion: 'none' as const } : {}),
+      ...(readLaunch(repo, dispatchId)?.completion === "none" ? { completion: "none" as const } : {}),
       dispatch: newDispatch,
       task: target.task,
       terminal: fresh,
@@ -529,7 +529,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
 }
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
-  const options = { ...MAIN_GUARD_OPTIONS, dispatch: { type: 'string' }, run: { type: 'string' }, repo: { type: 'string' }, 'timeout-ms': { type: 'string' }, help: { type: 'boolean' } } as const
+  const options = { ...MAIN_GUARD_OPTIONS, dispatch: { type: "string" }, run: { type: "string" }, repo: { type: "string" }, "timeout-ms": { type: "string" }, help: { type: "boolean" } } as const
   let values
   try {
     values = parseArgs({ args: expandArgs(argv, options), options }).values
@@ -541,23 +541,23 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     console.log(USAGE)
     return 0
   }
-  const dispatch = values.dispatch ?? ''
+  const dispatch = values.dispatch ?? ""
   // dispatch id 는 요청 폴더 경로와 재귀 삭제에 쓰인다. lib/launch/launched.ts 와 같은 규칙이다
-  if (!/^[\w.-]+$/.test(dispatch) || dispatch.startsWith('.')) {
+  if (!/^[\w.-]+$/.test(dispatch) || dispatch.startsWith(".")) {
     process.stderr.write(`${USAGE}\n--dispatch 는 영문, 숫자, _, ., - 로 된 한 단계 이름이어야 한다\n`)
     return 2
   }
-  const timeoutMs = values['timeout-ms'] === undefined ? DEFAULT_TIMEOUT_MS : Number(values['timeout-ms'])
+  const timeoutMs = values["timeout-ms"] === undefined ? DEFAULT_TIMEOUT_MS : Number(values["timeout-ms"])
   if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
     process.stderr.write(`${USAGE}\n--timeout-ms 는 양의 정수다\n`)
     return 2
   }
-  const repo = dispatchRepo(mainCheckout(values.repo ?? process.cwd()), values.dispatch ?? '')
+  const repo = dispatchRepo(mainCheckout(values.repo ?? process.cwd()), values.dispatch ?? "")
   if (!repo) {
-    process.stderr.write('MAIN-TARGET-UNKNOWN 실제 worker 저장소를 확인하지 못했다\n')
+    process.stderr.write("MAIN-TARGET-UNKNOWN 실제 worker 저장소를 확인하지 못했다\n")
     return 1
   }
-  const mainGuard = guardWrite(repo, 'worker resume', values['not-main'], { dispatch: values.dispatch })
+  const mainGuard = guardWrite(repo, "worker resume", values["not-main"], { dispatch: values.dispatch })
   if (mainGuard.code !== 0) return mainGuard.code
   const admission: { lease?: WorkerLease } = {}
   try {

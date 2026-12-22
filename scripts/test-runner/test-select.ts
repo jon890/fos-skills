@@ -32,36 +32,36 @@
 //   새로 불러오면 플러그인 테스트에서만 드러나기 때문이다(PR #1164).
 //   전체, 플러그인 테스트, 고른 파일 SELECT_HEAVY_MIN 개 이상이면 무거운 검사 대기열을 거친다(needsHeavy).
 
-import { spawnSync } from '../lib/spawn.ts'
-import { existsSync, readFileSync } from 'node:fs'
-import { posix } from 'node:path'
+import { spawnSync } from "../lib/spawn.ts"
+import { existsSync, readFileSync } from "node:fs"
+import { posix } from "node:path"
 
 // 바뀌면 전체를 도는 실행 설정 파일. 저장소 루트 기준 경로다. tsconfig*.json 은 RUNTIME_PATTERN 이 맡는다.
 export const RUNTIME_FILES = [
-  'package.json',
-  'package-lock.json',
-  'scripts/run-tests.ts',
-  'scripts/test-runner/run-tests-reporter.ts',
-  'scripts/test-runner/no-process-preload.ts',
-  'scripts/test-runner/child-process-guard.ts',
-  'scripts/test-runner/no-process-allowlist.ts',
-  'scripts/test-runner/no-process-allowlist.txt',
-  'scripts/test-runner/test-select.ts',
+  "package.json",
+  "package-lock.json",
+  "scripts/run-tests.ts",
+  "scripts/test-runner/run-tests-reporter.ts",
+  "scripts/test-runner/no-process-preload.ts",
+  "scripts/test-runner/child-process-guard.ts",
+  "scripts/test-runner/no-process-allowlist.ts",
+  "scripts/test-runner/no-process-allowlist.txt",
+  "scripts/test-runner/test-select.ts",
 ]
 const RUNTIME_PATTERN = /^tsconfig[^/]*\.json$/
 
 // 파일 이름을 직접 참조하지 않는 검사를 바뀐 경로로 고른다.
 const STRUCTURAL_CHECKS = [
-  { path: { test: (file: string) => TEST_FILE.test(file) || TEST_HELPER_FILE.test(file) }, tests: ['scripts/test-runner/check-no-process-tests.spec.ts'] },
-  { path: /^skills\/[^/]+\/scripts\/.+\.ts$/, tests: ['scripts/repo-checks/runtime-policy.spec.ts'] },
-  { path: /^skills\/orch\/scripts\/core\/.+\.ts$/, tests: ['skills/orch/tests/structure/core-boundary.spec.ts'] },
-  { path: /^skills\/machine-cleanup\/.+\.md$/, tests: ['skills/machine-cleanup/tests/rm-guard.spec.ts'] },
-  { path: /^(?:README\.md|(?:skills|export-only-skills|docs|extensions)\/.+\.md)$/, tests: ['scripts/docs/doc-script-refs.spec.ts'] },
-  { path: /^skills\/report\/.+\.md$/, tests: ['skills/report/tests/skill-doc.spec.ts'] },
-  { path: /^skills\/orch\/references\/.+\.md$|^docs\/.+\.md$/, tests: ['skills/orch/tests/structure/script-folders.spec.ts'] },
-  { path: /^skills\/orch\/scripts\/loop\//, tests: ['skills/orch/tests/structure/loop-steps.spec.ts', 'skills/orch/tests/structure/script-folders.spec.ts'] },
+  { path: { test: (file: string) => TEST_FILE.test(file) || TEST_HELPER_FILE.test(file) }, tests: ["scripts/test-runner/check-no-process-tests.spec.ts"] },
+  { path: /^skills\/[^/]+\/scripts\/.+\.ts$/, tests: ["scripts/repo-checks/runtime-policy.spec.ts"] },
+  { path: /^skills\/orch\/scripts\/core\/.+\.ts$/, tests: ["skills/orch/tests/structure/core-boundary.spec.ts"] },
+  { path: /^skills\/machine-cleanup\/.+\.md$/, tests: ["skills/machine-cleanup/tests/rm-guard.spec.ts"] },
+  { path: /^(?:README\.md|(?:skills|export-only-skills|docs|extensions)\/.+\.md)$/, tests: ["scripts/docs/doc-script-refs.spec.ts"] },
+  { path: /^skills\/report\/.+\.md$/, tests: ["skills/report/tests/skill-doc.spec.ts"] },
+  { path: /^skills\/orch\/references\/.+\.md$|^docs\/.+\.md$/, tests: ["skills/orch/tests/structure/script-folders.spec.ts"] },
+  { path: /^skills\/orch\/scripts\/loop\//, tests: ["skills/orch/tests/structure/loop-steps.spec.ts", "skills/orch/tests/structure/script-folders.spec.ts"] },
   // 내보내는 스킬 목록에 맞는지는 검사 자체가 판단한다.
-  { path: /^(?:skills|export-only-skills)\/[^/]+\/.+\.md$/, tests: ['scripts/team-export/exported-neutral-wording.spec.ts'] },
+  { path: /^(?:skills|export-only-skills)\/[^/]+\/.+\.md$/, tests: ["scripts/team-export/exported-neutral-wording.spec.ts"] },
 ]
 
 // 고른 파일이 이 수 이상이면 대기열을 거친다(설계 DECISION3, 2026-12-06 실측 파일 평균 19초).
@@ -80,7 +80,7 @@ export function isTestSide(file: string) {
 const CODE_FILE = /\.(ts|mts|js|mjs|cjs)$/
 const HAS_EXT = /\.[A-Za-z0-9]+$/
 
-export type Ref = { text: string; kind: 'literal' | 'joined' | 'prefix' }
+export type Ref = { text: string; kind: "literal" | "joined" | "prefix" }
 
 export type Changes = { changed: string[]; deleted: string[] }
 
@@ -95,33 +95,33 @@ export type Selection = {
 }
 
 function git(cwd: string, args: string[]) {
-  const done = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
-  if (done.error || done.status !== 0) throw new Error(`git ${args.join(' ')} 실패: ${(done.stderr || done.error?.message || '').trim()}`)
+  const done = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
+  if (done.error || done.status !== 0) throw new Error(`git ${args.join(" ")} 실패: ${(done.stderr || done.error?.message || "").trim()}`)
   return done.stdout
 }
 
 function lines0(text: string) {
-  return text.split('\0').filter(Boolean)
+  return text.split("\0").filter(Boolean)
 }
 
 // 기준 브랜치와 갈라진 곳부터 작업 트리까지 바뀐 파일. git 이 실패하면 던진다.
 export function changedFiles(cwd: string, base: string): Changes {
-  const mergeBase = git(cwd, ['merge-base', 'HEAD', base]).trim()
-  const diff = lines0(git(cwd, ['diff', '--name-only', '--no-renames', '-z', mergeBase]))
-  const deleted = lines0(git(cwd, ['diff', '--name-only', '--no-renames', '--diff-filter=D', '-z', mergeBase]))
-  const untracked = lines0(git(cwd, ['ls-files', '--others', '--exclude-standard', '-z']))
+  const mergeBase = git(cwd, ["merge-base", "HEAD", base]).trim()
+  const diff = lines0(git(cwd, ["diff", "--name-only", "--no-renames", "-z", mergeBase]))
+  const deleted = lines0(git(cwd, ["diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", mergeBase]))
+  const untracked = lines0(git(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]))
   return { changed: [...new Set([...diff, ...untracked])].sort(), deleted: deleted.sort() }
 }
 
 // git 이 추적하거나 무시하지 않는, 지금 있는 파일.
 export function knownFiles(cwd: string): string[] {
-  return lines0(git(cwd, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']))
+  return lines0(git(cwd, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]))
     .filter((file) => existsSync(posix.join(cwd, file)))
     .sort()
 }
 
 // `/` 앞에 이 글자나 낱말이 오면 나눗셈이 아니라 정규식 리터럴의 시작이다.
-const REGEX_AFTER_CHAR = new Set('(,=:[!&|?{};+-*%<>~^')
+const REGEX_AFTER_CHAR = new Set("(,=:[!&|?{};+-*%<>~^")
 const REGEX_AFTER_WORD = /\b(return|typeof|case|in|of|void|yield|await|delete|throw|new|else|do)$/
 
 // 소스의 문자열에서 경로 후보를 모은다. 주석과 정규식 리터럴은 건너뛰고, 템플릿의 `${...}` 안은 다시 훑는다.
@@ -133,50 +133,50 @@ export function extractRefs(source: string): Ref[] {
   const n = source.length
   let i = 0
   // 주석과 공백이 아닌 마지막 글자. 문자열 뒤면 따옴표다.
-  let prev = ''
+  let prev = ""
   while (i < n) {
     const c = source[i]
     const next = source[i + 1]
-    if (c === '/' && next !== '/' && next !== '*') {
+    if (c === "/" && next !== "/" && next !== "*") {
       const word = /[A-Za-z_$]/.test(prev) ? REGEX_AFTER_WORD.test(source.slice(Math.max(0, i - 12), i).trimEnd()) : false
-      if (prev === '' || REGEX_AFTER_CHAR.has(prev) || word) {
+      if (prev === "" || REGEX_AFTER_CHAR.has(prev) || word) {
         let j = i + 1
         let inClass = false
-        while (j < n && source[j] !== '\n') {
+        while (j < n && source[j] !== "\n") {
           const d = source[j]
-          if (d === '\\') j++
-          else if (d === '[') inClass = true
-          else if (d === ']') inClass = false
-          else if (d === '/' && !inClass) break
+          if (d === "\\") j++
+          else if (d === "[") inClass = true
+          else if (d === "]") inClass = false
+          else if (d === "/" && !inClass) break
           j++
         }
         i = j + 1
-        prev = '/'
+        prev = "/"
         continue
       }
     }
-    if (c === '/' && next === '/') {
-      const end = source.indexOf('\n', i)
+    if (c === "/" && next === "/") {
+      const end = source.indexOf("\n", i)
       i = end < 0 ? n : end
       continue
     }
-    if (c === '/' && next === '*') {
-      const end = source.indexOf('*/', i + 2)
+    if (c === "/" && next === "*") {
+      const end = source.indexOf("*/", i + 2)
       i = end < 0 ? n : end + 2
       continue
     }
     if (c === "'" || c === '"') {
       let j = i + 1
-      let text = ''
+      let text = ""
       let closed = false
       while (j < n) {
         const d = source[j]
-        if (d === '\\') {
-          text += source[j + 1] ?? ''
+        if (d === "\\") {
+          text += source[j + 1] ?? ""
           j += 2
           continue
         }
-        if (d === '\n') break
+        if (d === "\n") break
         if (d === c) {
           closed = true
           break
@@ -185,31 +185,31 @@ export function extractRefs(source: string): Ref[] {
         j++
       }
       if (closed) {
-        refs.push({ text, kind: 'literal' })
+        refs.push({ text, kind: "literal" })
         calls.at(-1)?.push(text)
       }
       i = j + 1
       prev = c
       continue
     }
-    if (c === '`') {
+    if (c === "`") {
       let j = i + 1
-      let text = ''
+      let text = ""
       let dynamic = false
-      while (j < n && source[j] !== '`') {
-        if (source[j] === '\\') {
-          if (!dynamic) text += source[j + 1] ?? ''
+      while (j < n && source[j] !== "`") {
+        if (source[j] === "\\") {
+          if (!dynamic) text += source[j + 1] ?? ""
           j += 2
           continue
         }
-        if (source[j] === '$' && source[j + 1] === '{') {
+        if (source[j] === "$" && source[j + 1] === "{") {
           dynamic = true
           let depth = 1
           const start = j + 2
           j = start
           while (j < n && depth > 0) {
-            if (source[j] === '{') depth++
-            else if (source[j] === '}') depth--
+            if (source[j] === "{") depth++
+            else if (source[j] === "}") depth--
             j++
           }
           // `${join(here, "fixed-clock.ts")}` 처럼 식 안의 경로도 센다.
@@ -220,21 +220,21 @@ export function extractRefs(source: string): Ref[] {
         j++
       }
       if (dynamic) {
-        const slash = text.lastIndexOf('/')
-        if (slash > 0) refs.push({ text: text.slice(0, slash + 1), kind: 'prefix' })
+        const slash = text.lastIndexOf("/")
+        if (slash > 0) refs.push({ text: text.slice(0, slash + 1), kind: "prefix" })
       } else {
-        refs.push({ text, kind: 'literal' })
+        refs.push({ text, kind: "literal" })
         calls.at(-1)?.push(text)
       }
       i = j + 1
-      prev = '`'
+      prev = "`"
       continue
     }
     if (!/\s/.test(c)) prev = c
-    if (c === '(') calls.push([])
-    else if (c === ')') {
+    if (c === "(") calls.push([])
+    else if (c === ")") {
       const parts = calls.pop()
-      if (parts && parts.length >= 2) refs.push({ text: parts.join('/'), kind: 'joined' })
+      if (parts && parts.length >= 2) refs.push({ text: parts.join("/"), kind: "joined" })
     }
     i++
   }
@@ -243,13 +243,13 @@ export function extractRefs(source: string): Ref[] {
 
 // skills/<이름>/ 같은 묶음 단위. 끝 맞추기를 이 안으로 좁힌다.
 export function packageRoot(file: string): string {
-  const parts = file.split('/')
-  if (parts.length >= 3 && ['skills', 'export-only-skills', 'extensions'].includes(parts[0])) return `${parts[0]}/${parts[1]}/`
-  return parts.length >= 2 ? `${parts[0]}/` : ''
+  const parts = file.split("/")
+  if (parts.length >= 3 && ["skills", "export-only-skills", "extensions"].includes(parts[0])) return `${parts[0]}/${parts[1]}/`
+  return parts.length >= 2 ? `${parts[0]}/` : ""
 }
 
 function onlyDots(text: string) {
-  return text.split('/').every((part) => part === '' || part === '.' || part === '..')
+  return text.split("/").every((part) => part === "" || part === "." || part === "..")
 }
 
 export type Graph = {
@@ -273,22 +273,22 @@ export function buildGraph(code: string[], read: (file: string) => string, known
   const bySuffix = new Map<string, string[]>()
   const dirsBySuffix = new Map<string, string[]>()
   for (const file of files) {
-    const parts = file.split('/')
+    const parts = file.split("/")
     for (let k = 1; k < parts.length; k++) {
-      const dir = parts.slice(0, k).join('/') + '/'
+      const dir = parts.slice(0, k).join("/") + "/"
       dirs.add(dir)
     }
     for (let k = 1; k < parts.length - 1; k++) {
-      const suffix = parts.slice(k).join('/')
+      const suffix = parts.slice(k).join("/")
       const list = bySuffix.get(suffix) ?? []
       list.push(file)
       bySuffix.set(suffix, list)
     }
   }
   for (const dir of dirs) {
-    const parts = dir.slice(0, -1).split('/')
+    const parts = dir.slice(0, -1).split("/")
     for (let k = 1; k < parts.length - 1; k++) {
-      const suffix = parts.slice(k).join('/') + '/'
+      const suffix = parts.slice(k).join("/") + "/"
       const list = dirsBySuffix.get(suffix) ?? []
       list.push(dir)
       dirsBySuffix.set(suffix, list)
@@ -298,34 +298,34 @@ export function buildGraph(code: string[], read: (file: string) => string, known
   const graph: Graph = { users: new Map(), dirUsers: new Map() }
   for (const file of code) {
     const here = posix.dirname(file)
-    const ancestors = (dir: string) => dir === '' || dir === './' || `${here}/`.startsWith(dir)
+    const ancestors = (dir: string) => dir === "" || dir === "./" || `${here}/`.startsWith(dir)
     const pkg = packageRoot(file)
     // 끝 맞추기와 폴더 참조는 테스트 쪽 파일(isTestSide)에서만 센다. 명령 표 같은 제품 모듈이 스크립트 이름을 늘어놓으면
     // 그 모듈을 import 하는 모든 테스트가 모든 스크립트에 묶여 거의 전체를 고르게 된다.
     const loose = isTestSide(file)
     for (const ref of extractRefs(read(file))) {
       const text = ref.text
-      if (!text || text.length > 300 || text.startsWith('/') || text.includes('://') || text.includes('\n') || onlyDots(text)) continue
-      if (ref.kind === 'literal' && !text.includes('/') && !HAS_EXT.test(text)) continue
-      const candidates = [posix.normalize(posix.join(here, text)), posix.normalize(text)].filter((p) => !p.startsWith('../') && p !== '..')
+      if (!text || text.length > 300 || text.startsWith("/") || text.includes("://") || text.includes("\n") || onlyDots(text)) continue
+      if (ref.kind === "literal" && !text.includes("/") && !HAS_EXT.test(text)) continue
+      const candidates = [posix.normalize(posix.join(here, text)), posix.normalize(text)].filter((p) => !p.startsWith("../") && p !== "..")
       let hit = false
       for (const raw of candidates) {
-        const p = raw.replace(/^\.\//, '')
-        const asDir = p.endsWith('/') ? p : `${p}/`
-        if (ref.kind !== 'prefix' && files.has(p)) {
+        const p = raw.replace(/^\.\//, "")
+        const asDir = p.endsWith("/") ? p : `${p}/`
+        if (ref.kind !== "prefix" && files.has(p)) {
           if (p !== file) add(graph.users, p, file)
           hit = true
           break
         }
-        if (loose && dirs.has(asDir) && text.includes('/')) {
+        if (loose && dirs.has(asDir) && text.includes("/")) {
           if (!ancestors(asDir)) add(graph.dirUsers, asDir, file)
           hit = true
           break
         }
       }
-      if (hit || !loose || !text.includes('/') || text.startsWith('.')) continue
-      const tail = text.replace(/\/+$/, '')
-      if (ref.kind !== 'prefix') {
+      if (hit || !loose || !text.includes("/") || text.startsWith(".")) continue
+      const tail = text.replace(/\/+$/, "")
+      if (ref.kind !== "prefix") {
         for (const target of bySuffix.get(tail) ?? []) if (target.startsWith(pkg) && target !== file) add(graph.users, target, file)
       }
       for (const dir of dirsBySuffix.get(`${tail}/`) ?? []) if (dir.startsWith(pkg) && !ancestors(dir)) add(graph.dirUsers, dir, file)
@@ -339,7 +339,7 @@ export function isRuntime(file: string) {
 }
 
 export function isPluginFile(file: string) {
-  return file.startsWith('.claude-plugin/') || file === 'SKILL.md' || file.endsWith('/SKILL.md') || file.endsWith('.test.ts')
+  return file.startsWith(".claude-plugin/") || file === "SKILL.md" || file.endsWith("/SKILL.md") || file.endsWith(".test.ts")
 }
 
 const HOOKS_JSON = /(?:^|\/)hooks\/hooks\.json$/
@@ -355,7 +355,7 @@ export function hookModules(known: string[], read: (file: string) => string): st
       continue
     }
     if (!Array.isArray(modules)) continue
-    for (const entry of modules) if (typeof entry === 'string') out.push(posix.normalize(posix.join(posix.dirname(file), entry)))
+    for (const entry of modules) if (typeof entry === "string") out.push(posix.normalize(posix.join(posix.dirname(file), entry)))
   }
   return out.sort()
 }
@@ -373,14 +373,14 @@ type SelectInput = {
 export function select(input: SelectInput): Selection {
   const { changes, known, tests, read } = input
   const all = [...new Set([...changes.changed, ...changes.deleted])].sort()
-  const tsc = all.some((file) => file.endsWith('.ts'))
+  const tsc = all.some((file) => file.endsWith(".ts"))
   const plugin = all.some(isPluginFile)
   const runtime = all.filter(isRuntime)
   const available = new Set(tests)
   const direct = new Set(all.filter((file) => available.has(file)))
   // 스크립트 옆 테스트는 짝 스크립트가 바뀌면 고른다. 명령 경계 테스트처럼 경로를 조각으로 적어 그래프가 놓치는 경우를 받친다.
   for (const file of all) {
-    const pair = file.replace(/\.ts$/, '.spec.ts')
+    const pair = file.replace(/\.ts$/, ".spec.ts")
     if (pair !== file && !TEST_FILE.test(file) && available.has(pair)) direct.add(pair)
   }
   for (const check of STRUCTURAL_CHECKS) {
@@ -407,7 +407,7 @@ export function select(input: SelectInput): Selection {
         for (const user of users) if (available.has(user)) direct.add(user)
       }
     }
-    if (runtime.length) return fallback(`실행 설정이 바뀌었다(${runtime.join(', ')})`)
+    if (runtime.length) return fallback(`실행 설정이 바뀌었다(${runtime.join(", ")})`)
     const picked = new Set([...reach(graph, all, available), ...direct])
     const hooks = plugin || all.some((file) => HOOKS_JSON.test(file)) || reach(graph, all, new Set(hookModules(known, read))).length > 0
     return { full: false, changed: all.length, tests: [...picked].sort(), directTests: [...direct].sort(), tsc, plugin: hooks }
@@ -442,7 +442,7 @@ export function needsHeavy(selection: Selection) {
 // 출력 첫 줄.
 export function headline(selection: Selection) {
   if (selection.full) return `골라 돌리기: ${selection.reason}. 전체를 돈다(바뀐 파일 ${selection.changed}개)`
-  if (!selection.tests.length && !selection.tsc && !selection.plugin) return '골라 돌리기: 고른 테스트 0개, CI 에 맡긴다'
+  if (!selection.tests.length && !selection.tsc && !selection.plugin) return "골라 돌리기: 고른 테스트 0개, CI 에 맡긴다"
   return `골라 돌리기: 바뀐 파일 ${selection.changed}개, 고른 테스트 ${selection.tests.length}개`
 }
 
@@ -450,5 +450,5 @@ export function headline(selection: Selection) {
 export function selectInRepo(cwd: string, base: string, tests: string[]): Selection {
   const changes = changedFiles(cwd, base)
   const known = knownFiles(cwd)
-  return select({ changes, known, tests, read: (file) => readFileSync(posix.join(cwd, file), 'utf8') })
+  return select({ changes, known, tests, read: (file) => readFileSync(posix.join(cwd, file), "utf8") })
 }

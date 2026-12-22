@@ -23,18 +23,18 @@
 // 정규식은 옛 Python(str 패턴)과 같은 글자를 잡는다. Python 의 \w, \d, \b, \s 는 유니코드 뜻이라
 // JS 의 것을 쓰지 않고 문자 클래스로 풀어 쓴다. 그래서 `/review반영` 처럼 한글이 붙은 토큰은 낱말의 일부라 걸리지 않는다.
 
-import { readFileSync } from 'node:fs'
-import { isMain, write } from './io.ts'
-import { normalizeNewlines, PY_SPACE, pyDecode } from './kit/py.ts'
+import { readFileSync } from "node:fs"
+import { isMain, write } from "./io.ts"
+import { normalizeNewlines, PY_SPACE, pyDecode } from "./kit/py.ts"
 
 // \w, \d 와 \b 의 앞뒤 경계(lookaround)
-const W = '[\\p{L}\\p{N}_]'
+const W = "[\\p{L}\\p{N}_]"
 const NOT_W_AFTER = `(?!${W})`
 const NOT_W_BEFORE = `(?<!${W})`
 
-const TRIGGER = new RegExp(`(?:/review|@claude|@github-actions|@dependabot)${NOT_W_AFTER}`, 'gu')
-const NAME = '[\\p{L}\\p{N}_.-]+'
-const AUTOLINK = new RegExp(`(?:${NAME}/${NAME})?#\\p{Nd}+|${NOT_W_BEFORE}GH-\\p{Nd}+${NOT_W_AFTER}`, 'gu')
+const TRIGGER = new RegExp(`(?:/review|@claude|@github-actions|@dependabot)${NOT_W_AFTER}`, "gu")
+const NAME = "[\\p{L}\\p{N}_.-]+"
+const AUTOLINK = new RegExp(`(?:${NAME}/${NAME})?#\\p{Nd}+|${NOT_W_BEFORE}GH-\\p{Nd}+${NOT_W_AFTER}`, "gu")
 const CODE_SPAN = /`[^`\n]*`/g
 const FENCE = new RegExp(`^${PY_SPACE}*\`\`\``)
 
@@ -43,8 +43,8 @@ type Finding = [lineno: number, kind: string, text: string]
 // 줄바꿈은 \n, \r\n, \r 만 줄로 센다. 파일을 줄 단위로 읽는 Python 과 같다
 export function findings(bytes: Uint8Array): Finding[] {
   const text = normalizeNewlines(pyDecode(bytes))
-  const lines = text.split('\n')
-  if (lines.at(-1) === '') lines.pop()
+  const lines = text.split("\n")
+  if (lines.at(-1) === "") lines.pop()
   const out: Finding[] = []
   let inFence = false
   lines.forEach((raw, index) => {
@@ -54,10 +54,10 @@ export function findings(bytes: Uint8Array): Finding[] {
       return
     }
     if (inFence) return
-    const line = raw.replace(CODE_SPAN, '')
+    const line = raw.replace(CODE_SPAN, "")
     for (const [kind, pattern] of [
-      ['재트리거 토큰', TRIGGER],
-      ['auto-link', AUTOLINK],
+      ["재트리거 토큰", TRIGGER],
+      ["auto-link", AUTOLINK],
     ] as const) {
       for (const m of line.matchAll(pattern)) out.push([lineno, kind, m[0]])
     }
@@ -95,7 +95,7 @@ export function main(args: string[]): number {
     }
   }
   if (hit) {
-    write(1, '\n의도한 참조면 백틱으로 감싸고, 아니면 평문으로 바꾼다.\n이미 등록한 댓글이면 gh api 로 body 를 PATCH 한다.\n')
+    write(1, "\n의도한 참조면 백틱으로 감싸고, 아니면 평문으로 바꾼다.\n이미 등록한 댓글이면 gh api 로 body 를 PATCH 한다.\n")
     return 1
   }
   return 0

@@ -1,20 +1,20 @@
 // worker-list 를 페이지 끝까지 읽고 scope 가 all 이 아니면 모든 Run 을 읽는다.
 // hook 은 active 뒤 기억과 terminal show 를 거쳐 LIVE_STATES 를 읽는다. approval 은 released 도 읽으며 지름길을 쓰지 않는다.
 // Run 별 조회는 상태로 고르지 않는다. runAsync 와 기한을 쓰며 실패하면 판정 불가로 돌려준다.
-import { WorkerRunCache, decideProbe, probeFromList, type RunInfo } from './worker-run-cache.ts'
-import { orcaBin, withFull } from '../orca.ts'
-import { runAsync, type RunResult } from '../proc.ts'
-export const ACTIVE_STATE = 'active'
-export const LIVE_STATES = ['reclaimable', 'release_unknown', 'release_pending', 'retained'] as const
-export const APPROVAL_STATES = [ACTIVE_STATE, ...LIVE_STATES, 'released'] as const
+import { WorkerRunCache, decideProbe, probeFromList, type RunInfo } from "./worker-run-cache.ts"
+import { orcaBin, withFull } from "../orca.ts"
+import { runAsync, type RunResult } from "../proc.ts"
+export const ACTIVE_STATE = "active"
+export const LIVE_STATES = ["reclaimable", "release_unknown", "release_pending", "retained"] as const
+export const APPROVAL_STATES = [ACTIVE_STATE, ...LIVE_STATES, "released"] as const
 export type WorkerHit = { handle: string; dispatchId: string | null; run: string | null }
 export type LookupStats = { queries: number; completed: number; lastQuery: string; runTotal: number; runsRead: number }
 export type LookupFailure = { ok: false; error: string; timeout: boolean; stats: LookupStats }
 export type LookupOptions = { states: readonly string[]; deadline?: number; cache?: WorkerRunCache }
 type WorkerPage = { workers: Record<string, unknown>[]; scope: unknown; next: string | null }
-const PAGE_LIMIT = '100'
+const PAGE_LIMIT = "100"
 const RUN_CONCURRENCY = 16
-const TIMEOUT = Symbol('timeout')
+const TIMEOUT = Symbol("timeout")
 class QueryError extends Error {
   readonly timeout: boolean
   constructor(message: string, timeout = false) {
@@ -27,7 +27,7 @@ class Scanner {
   cache: WorkerRunCache
   queries = 0
   completed = 0
-  lastQuery = '-'
+  lastQuery = "-"
   runTotal = 0
   runsRead = 0
   constructor(options: { deadline?: number; cache?: WorkerRunCache }) {
@@ -42,8 +42,8 @@ class Scanner {
   }
   async orcaResult(args: string[]): Promise<Record<string, unknown>> {
     const left = this.deadline - Date.now()
-    if (left <= 0) throw new QueryError('시간 초과', true)
-    const label = `orca ${args.join(' ')}`
+    if (left <= 0) throw new QueryError("시간 초과", true)
+    const label = `orca ${args.join(" ")}`
     this.queries++
     this.lastQuery = label
     let timer: NodeJS.Timeout | undefined
@@ -53,11 +53,11 @@ class Scanner {
     })
     let done: RunResult | typeof TIMEOUT
     try {
-      done = await Promise.race([runAsync([orcaBin(), ...withFull(args), '--json'], { timeoutMs: left }), limit])
+      done = await Promise.race([runAsync([orcaBin(), ...withFull(args), "--json"], { timeoutMs: left }), limit])
     } finally {
       clearTimeout(timer)
     }
-    if (done === TIMEOUT || done.timedOut) throw new QueryError('시간 초과', true)
+    if (done === TIMEOUT || done.timedOut) throw new QueryError("시간 초과", true)
     this.completed++
     if (done.code !== 0) throw new QueryError(`${label} 가 종료 코드 ${done.code} 로 끝났다`)
     let envelope: unknown
@@ -67,22 +67,22 @@ class Scanner {
       throw new QueryError(`${label} 의 출력이 JSON 이 아니다`)
     }
     const result = (envelope as { result?: unknown } | null)?.result
-    if (typeof result !== 'object' || result === null || Array.isArray(result)) {
+    if (typeof result !== "object" || result === null || Array.isArray(result)) {
       throw new QueryError(`${label} 의 응답에 result 객체가 없다`)
     }
     return result as Record<string, unknown>
   }
 
   nextCursor(value: unknown): string | null {
-    return typeof value === 'string' && value !== '' ? value : null
+    return typeof value === "string" && value !== "" ? value : null
   }
 
   async workerPage(args: string[]): Promise<WorkerPage> {
-    const result = await this.orcaResult(['orchestration', 'worker-list', ...args])
-    if (!Array.isArray(result.workers)) throw new QueryError('worker-list 응답의 result.workers 가 배열이 아니다')
+    const result = await this.orcaResult(["orchestration", "worker-list", ...args])
+    if (!Array.isArray(result.workers)) throw new QueryError("worker-list 응답의 result.workers 가 배열이 아니다")
     const page = result.page as { nextCursor?: unknown } | undefined
     return {
-      workers: result.workers.filter((w): w is Record<string, unknown> => typeof w === 'object' && w !== null),
+      workers: result.workers.filter((w): w is Record<string, unknown> => typeof w === "object" && w !== null),
       scope: (result.scope as { source?: unknown } | undefined)?.source,
       next: this.nextCursor(page?.nextCursor),
     }
@@ -95,18 +95,18 @@ class Scanner {
     let first = true
     do {
       if (stop()) return scope
-      const page = await this.workerPage([...base, '--limit', PAGE_LIMIT, ...(cursor ? ['--cursor', cursor] : [])])
+      const page = await this.workerPage([...base, "--limit", PAGE_LIMIT, ...(cursor ? ["--cursor", cursor] : [])])
       collected?.push(...page.workers)
       if (first) scope = page.scope
       first = false
       for (const w of page.workers) {
         const handle = w.agentTerminalHandle
-        if (typeof handle === 'string' && wanted.has(handle) && !found.has(handle)) {
-          found.set(handle, { handle, dispatchId: typeof w.dispatchId === 'string' ? w.dispatchId : null, run: typeof w.runId === 'string' ? w.runId : null })
+        if (typeof handle === "string" && wanted.has(handle) && !found.has(handle)) {
+          found.set(handle, { handle, dispatchId: typeof w.dispatchId === "string" ? w.dispatchId : null, run: typeof w.runId === "string" ? w.runId : null })
         }
         const resourceHandle = (w.resource as { terminalHandle?: unknown } | undefined)?.terminalHandle
-        if (typeof resourceHandle === 'string' && wanted.has(resourceHandle) && !found.has(resourceHandle)) {
-          found.set(resourceHandle, { handle: resourceHandle, dispatchId: typeof w.dispatchId === 'string' ? w.dispatchId : null, run: typeof w.runId === 'string' ? w.runId : null })
+        if (typeof resourceHandle === "string" && wanted.has(resourceHandle) && !found.has(resourceHandle)) {
+          found.set(resourceHandle, { handle: resourceHandle, dispatchId: typeof w.dispatchId === "string" ? w.dispatchId : null, run: typeof w.runId === "string" ? w.runId : null })
         }
       }
       if ([...wanted].every((h) => found.has(h))) return scope
@@ -120,15 +120,15 @@ class Scanner {
     const runs: RunInfo[] = []
     let cursor: string | null = null
     do {
-      const result = await this.orcaResult(['orchestration', 'run-list', '--limit', PAGE_LIMIT, ...(cursor ? ['--cursor', cursor] : [])])
-      if (!Array.isArray(result.runs)) throw new QueryError('run-list 응답의 result.runs 가 배열이 아니다')
+      const result = await this.orcaResult(["orchestration", "run-list", "--limit", PAGE_LIMIT, ...(cursor ? ["--cursor", cursor] : [])])
+      if (!Array.isArray(result.runs)) throw new QueryError("run-list 응답의 result.runs 가 배열이 아니다")
       for (const r of result.runs as { id?: unknown; updated_at?: unknown }[]) {
-        if (typeof r?.id === 'string') runs.push({ id: r.id, updated_at: r.updated_at })
+        if (typeof r?.id === "string") runs.push({ id: r.id, updated_at: r.updated_at })
       }
       this.runTotal = runs.length
       cursor = this.nextCursor(result.nextCursor)
     } while (cursor)
-    return runs.sort((a, b) => String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? '')))
+    return runs.sort((a, b) => String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")))
   }
 
   // 저장한 목록의 최근 dispatch 와 행 수가 그대로면 그 Run 은 다시 읽지 않는다.
@@ -137,9 +137,9 @@ class Scanner {
     const rows = this.cache.read(run, wanted)
     if (!rows) return false
     try {
-      const result = await this.orcaResult(['orchestration', 'worker-list', '--run', run.id, '--limit', '1'])
+      const result = await this.orcaResult(["orchestration", "worker-list", "--run", run.id, "--limit", "1"])
       const probe = probeFromList(result, 1)
-      return probe !== null && decideProbe(rows, probe).use === 'cache'
+      return probe !== null && decideProbe(rows, probe).use === "cache"
     } catch (error) {
       if (error instanceof QueryError && error.timeout) throw error
       return false
@@ -177,7 +177,7 @@ class Scanner {
                 return
               }
               const rows: Record<string, unknown>[] = []
-              void this.scanWorkers(['--run', run.id], wanted, found, () => settled || allFound(), rows).then(
+              void this.scanWorkers(["--run", run.id], wanted, found, () => settled || allFound(), rows).then(
                 () => {
                   if (settled) return
                   running--
@@ -209,8 +209,8 @@ export async function activeWorkers(handles: string[], options: { deadline?: num
   const scan = new Scanner(options)
   const found = new Map<string, WorkerHit>()
   try {
-    const scope = handles.length ? await scan.scanWorkers(['--terminal-state', ACTIVE_STATE], new Set(handles), found) : 'all'
-    return { ok: true as const, found, scope: String(scope ?? ''), stats: scan.stats() }
+    const scope = handles.length ? await scan.scanWorkers(["--terminal-state", ACTIVE_STATE], new Set(handles), found) : "all"
+    return { ok: true as const, found, scope: String(scope ?? ""), stats: scan.stats() }
   } catch (error) {
     return scan.failure(error)
   }
@@ -222,9 +222,9 @@ export async function remainingWorkers(handles: string[], scope: string, options
   const wanted = new Set(handles)
   const allFound = () => handles.every((h) => found.has(h))
   try {
-    await Promise.all(options.states.filter((s) => s !== ACTIVE_STATE).map((state) => scan.scanWorkers(['--terminal-state', state], wanted, found, allFound)))
+    await Promise.all(options.states.filter((s) => s !== ACTIVE_STATE).map((state) => scan.scanWorkers(["--terminal-state", state], wanted, found, allFound)))
     const left = handles.filter((h) => !found.has(h))
-    if (left.length && scope !== 'all') await scan.scanRuns(await scan.runIds(), new Set(left), found)
+    if (left.length && scope !== "all") await scan.scanRuns(await scan.runIds(), new Set(left), found)
     return { ok: true as const, found, stats: scan.stats() }
   } catch (error) {
     return scan.failure(error)

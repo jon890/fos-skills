@@ -20,17 +20,17 @@
 // 업무 번호를 담을 그룹이 하나 이상 있어야 한다. 업무 번호는 영문, 숫자, `._/-` 만 받는다.
 // GH 환경 변수로 gh 실행 파일을 바꾼다(lib/github/gh.ts 의 ghBin).
 
-import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { basename, isAbsolute, join } from 'node:path'
-import { objectOr } from '../../core/json.ts'
-import { github } from '../github/port.ts'
-import type { PrListQuery } from '../github/types.ts'
-import { orcaJson } from '../orca.ts'
-import { FINISHED_DISPATCH } from '../worker/worker-state.ts'
-import { pyRegExp, pyStr } from '../py.ts'
-import { branchesOf } from '../spec/spec.ts'
-import { readSpecFrontmatter, specDiagnostics } from '../spec/spec-frontmatter.ts'
-import { git } from '../git.ts'
+import { readdirSync, readFileSync, statSync } from "node:fs"
+import { basename, isAbsolute, join } from "node:path"
+import { objectOr } from "../../core/json.ts"
+import { github } from "../github/port.ts"
+import type { PrListQuery } from "../github/types.ts"
+import { orcaJson } from "../orca.ts"
+import { FINISHED_DISPATCH } from "../worker/worker-state.ts"
+import { pyRegExp, pyStr } from "../py.ts"
+import { branchesOf } from "../spec/spec.ts"
+import { readSpecFrontmatter, specDiagnostics } from "../spec/spec-frontmatter.ts"
+import { git } from "../git.ts"
 
 const NUMBER_OK = /^[A-Za-z0-9._/-]+$/
 
@@ -39,7 +39,7 @@ export type LastPrVerdict = { last: boolean | null; retry: boolean; number: stri
 export type MergedPr = { number: string; title: string; branch: string; head?: string; taskRef?: string | null }
 
 // 잡는 그룹 수는 core/regexp.ts 가 갖는다(키 정의 표와 검사표도 쓴다)
-import { groupCount } from '../../core/regexp.ts'
+import { groupCount } from "../../core/regexp.ts"
 export { groupCount }
 
 // 업무 번호를 뽑는 정규식. 정규식이 아니거나 그룹이 없으면 Error 이고 메시지는 name 으로 시작한다
@@ -56,7 +56,7 @@ export function numberPattern(source: string, name: string): RegExp {
 
 // 글에서 업무 번호를 뽑는다. 맞지 않거나 번호가 비었거나 안전하지 않으면 null 이다
 export function extractTaskNumber(text: string, pattern: RegExp): string | null {
-  const number = pattern.exec(text || '')?.[1]
+  const number = pattern.exec(text || "")?.[1]
   if (!number) return null
   return NUMBER_OK.test(number) ? number : null
 }
@@ -68,21 +68,21 @@ function refForms(ref: string): string[] {
 
 // 브랜치 이름의 업무 번호 후보. `<종류>/<말머리>/<번호>-설명` 이면 `<말머리>/<번호>` 이고, `<종류>/<번호>-설명` 이면 번호다
 export function branchRefs(branch: string): string[] {
-  const parts = branch.split('/')
+  const parts = branch.split("/")
   const found: string[] = []
   for (let i = 1; i < parts.length; i++) {
     const number = /^(\d+)(?:[-_.].*)?$/.exec(parts[i])?.[1]
     if (!number) continue
-    if (i >= 2) found.push(`${parts.slice(1, i).join('/')}/${number}`)
+    if (i >= 2) found.push(`${parts.slice(1, i).join("/")}/${number}`)
     found.push(number)
   }
   return found
 }
 
 // PR 의 업무 번호. 제목, 브랜치 이름, 보드 task-ref 순으로 처음 찾은 것이다. 못 찾으면 null 이고 from 은 찾은 곳이다
-export function taskNumberOf(pr: MergedPr, pattern: RegExp): { number: string; from: 'title' | 'branch' | 'task-ref' } | null {
+export function taskNumberOf(pr: MergedPr, pattern: RegExp): { number: string; from: "title" | "branch" | "task-ref" } | null {
   const title = extractTaskNumber(pr.title, pattern)
-  if (title !== null) return { number: title, from: 'title' }
+  if (title !== null) return { number: title, from: "title" }
   const match = (refs: string[]): string | null => {
     for (const ref of refs)
       for (const form of refForms(ref)) {
@@ -92,26 +92,26 @@ export function taskNumberOf(pr: MergedPr, pattern: RegExp): { number: string; f
     return null
   }
   const branch = pr.branch ? match(branchRefs(pr.branch)) : null
-  if (branch !== null) return { number: branch, from: 'branch' }
+  if (branch !== null) return { number: branch, from: "branch" }
   const ref = pr.taskRef ? match([pr.taskRef]) : null
-  return ref === null ? null : { number: ref, from: 'task-ref' }
+  return ref === null ? null : { number: ref, from: "task-ref" }
 }
 
 // finish 절에서 판정 규칙을 만든다. 정규식이 틀리면 Error 다
 export function rulesFrom(finish: Record<string, unknown>, repo: string): LastPrRules {
   const pattern = (key: string) => {
     const value = finish[key]
-    return typeof value === 'string' && value ? numberPattern(value, key) : null
+    return typeof value === "string" && value ? numberPattern(value, key) : null
   }
-  const dir = typeof finish.specs_dir === 'string' && finish.specs_dir ? finish.specs_dir : null
-  return { taskPattern: pattern('task_pattern'), specTaskPattern: pattern('spec_task_pattern'), specsDir: dir && !isAbsolute(dir) ? join(repo, dir) : dir }
+  const dir = typeof finish.specs_dir === "string" && finish.specs_dir ? finish.specs_dir : null
+  return { taskPattern: pattern("task_pattern"), specTaskPattern: pattern("spec_task_pattern"), specsDir: dir && !isAbsolute(dir) ? join(repo, dir) : dir }
 }
 
 // 지시서 폴더가 없거나 목록을 읽은 뒤 지시서가 사라지면 건너뛴다. 다른 조회 오류와 형식 오류는 경로와 원인을 남긴다.
 function specReadFailure(path: string, error: unknown): string {
   const code = (error as NodeJS.ErrnoException | null)?.code
   const message = (error instanceof Error ? error.message : String(error)).split(/\r?\n/, 1)[0]
-  if (code === 'MODULE_NOT_FOUND') return `${path}: 지시서 판독에 필요한 모듈이 없다 (${code}): ${message}`
+  if (code === "MODULE_NOT_FOUND") return `${path}: 지시서 판독에 필요한 모듈이 없다 (${code}): ${message}`
   return `${path}: ${message}`
 }
 
@@ -122,19 +122,19 @@ export function readSpecFiles(dir: string): { files: { path: string; text: strin
   try {
     names = readdirSync(dir)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') unreadable.push(specReadFailure(dir, error))
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") unreadable.push(specReadFailure(dir, error))
     return { files, unreadable }
   }
-  for (const name of names.filter((n) => n.startsWith('spec-') && n.endsWith('.md')).sort()) {
+  for (const name of names.filter((n) => n.startsWith("spec-") && n.endsWith(".md")).sort()) {
     const path = join(dir, name)
     try {
       if (!statSync(path).isFile()) continue
-      const text = readFileSync(path, 'utf8')
+      const text = readFileSync(path, "utf8")
       const spec = readSpecFrontmatter(text)
-      if (spec.format === 'invalid') unreadable.push(...specDiagnostics(spec, path))
+      if (spec.format === "invalid") unreadable.push(...specDiagnostics(spec, path))
       else files.push({ path, text })
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') unreadable.push(specReadFailure(path, error))
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") unreadable.push(specReadFailure(path, error))
     }
   }
   return { files, unreadable }
@@ -152,7 +152,7 @@ const LATER_PR_SECTION = /^(?:#{1,6}[ \t]+|[-*][ \t]+)?참고:[ \t]*뒤[ \t]*PR[
 
 export function specDeclaresFollowUp(text: string): boolean {
   const spec = readSpecFrontmatter(text)
-  if (spec.format !== 'legacy') return spec.format === 'frontmatter' && spec.meta.follow_up === true
+  if (spec.format !== "legacy") return spec.format === "frontmatter" && spec.meta.follow_up === true
   if (FOLLOW_UP_PHRASE.test(text) || LATER_PR_SENTENCE.test(text)) return true
   return text.split(/\r?\n/).some((line) => LATER_PR_SECTION.test(line.trim()))
 }
@@ -160,7 +160,7 @@ export function specDeclaresFollowUp(text: string): boolean {
 function list(repo: string, query: PrListQuery, fresh: boolean): Record<string, unknown>[] | null {
   const got = github().pulls.list(query, { cwd: repo, cache: !fresh })
   if (!got.ok || !Array.isArray(got.value)) return null
-  return got.value.filter((row): row is Record<string, unknown> => typeof row === 'object' && row !== null)
+  return got.value.filter((row): row is Record<string, unknown> => typeof row === "object" && row !== null)
 }
 
 // 머리 주석의 판정. reason 은 근거 줄의 괄호 안에 넣을 글이다
@@ -173,14 +173,14 @@ export function judgeLastPr(repo: string, pr: MergedPr, rules: LastPrRules, { fr
     specs: [],
     reason: `판정하지 못했다: ${why}`,
   })
-  if (!rules.taskPattern) return unknown('task_pattern 이 없다')
+  if (!rules.taskPattern) return unknown("task_pattern 이 없다")
   const pattern = rules.taskPattern
   const found = taskNumberOf(pr, pattern)
   if (found === null) return unknown(`PR 제목, 브랜치 이름, 보드 업무 번호에서 업무 번호를 찾지 못했다: ${pr.title}`)
   const number = found.number
-  if (rules.specsDir && !rules.specTaskPattern) return unknown('specs_dir 는 있는데 spec_task_pattern 이 없다', number)
-  const open = list(repo, { state: 'open', fields: 'number,title,headRefName', limit: 1000, order: ['state', 'json', 'limit'] }, fresh)
-  if (open === null) return unknown('열린 PR 을 읽지 못했다', number, true)
+  if (rules.specsDir && !rules.specTaskPattern) return unknown("specs_dir 는 있는데 spec_task_pattern 이 없다", number)
+  const open = list(repo, { state: "open", fields: "number,title,headRefName", limit: 1000, order: ["state", "json", "limit"] }, fresh)
+  if (open === null) return unknown("열린 PR 을 읽지 못했다", number, true)
   // 열린 PR 도 머지한 PR 과 같은 규칙(제목, 그다음 브랜치 이름)으로 업무 번호를 찾는다. 제목에 번호가 없는 같은 업무의 PR 을 놓치지 않게 한다
   const prs = open
     .filter(
@@ -189,8 +189,8 @@ export function judgeLastPr(repo: string, pr: MergedPr, rules: LastPrRules, { fr
         taskNumberOf(
           {
             number: pyStr(row.number),
-            title: typeof row.title === 'string' ? row.title : '',
-            branch: typeof row.headRefName === 'string' ? row.headRefName : '',
+            title: typeof row.title === "string" ? row.title : "",
+            branch: typeof row.headRefName === "string" ? row.headRefName : "",
           },
           pattern,
         )?.number === number,
@@ -200,7 +200,7 @@ export function judgeLastPr(repo: string, pr: MergedPr, rules: LastPrRules, { fr
   if (rules.specsDir) {
     const specPattern = rules.specTaskPattern as RegExp
     const listed = readSpecFiles(rules.specsDir)
-    if (listed.unreadable.length > 0) return unknown(`지시서를 읽지 못했다: ${listed.unreadable.join(', ')}`, number, true)
+    if (listed.unreadable.length > 0) return unknown(`지시서를 읽지 못했다: ${listed.unreadable.join(", ")}`, number, true)
     for (const spec of listed.files) {
       const branches = branchesOf(spec.text)
       const sameBranchFollowUp = branches.includes(pr.branch) && specDeclaresFollowUp(spec.text)
@@ -213,21 +213,21 @@ export function judgeLastPr(repo: string, pr: MergedPr, rules: LastPrRules, { fr
       // 브랜치 줄이 없는 지시서는 아직 시작하지 않은 일이라 남은 것으로 센다
       let merged = branches.length > 0
       for (const branch of branches) {
-        const rows = list(repo, { state: 'merged', head: branch, fields: 'number', limit: 1, order: ['state', 'head', 'json', 'limit'] }, fresh)
+        const rows = list(repo, { state: "merged", head: branch, fields: "number", limit: 1, order: ["state", "head", "json", "limit"] }, fresh)
         if (rows === null) return unknown(`${basename(spec.path)} 의 브랜치 ${branch} 의 PR 을 읽지 못했다`, number, true)
         if (rows.length === 0) merged = false
       }
       if (!merged) specs.push(basename(spec.path))
     }
   }
-  const localRef = pr.branch ? git(repo, ['rev-parse', '--verify', '-q', `refs/heads/${pr.branch}`]) : null
-  const localAhead = pr.head && localRef?.code === 0 ? git(repo, ['rev-list', '--count', `${pr.head}..refs/heads/${pr.branch}`]) : null
+  const localRef = pr.branch ? git(repo, ["rev-parse", "--verify", "-q", `refs/heads/${pr.branch}`]) : null
+  const localAhead = pr.head && localRef?.code === 0 ? git(repo, ["rev-list", "--count", `${pr.head}..refs/heads/${pr.branch}`]) : null
   const localCommits = localAhead?.code === 0 && /^\d+$/.test(localAhead.stdout.trim()) ? Number(localAhead.stdout.trim()) : 0
-  const localProblem = localAhead && localAhead.code !== 0 ? '로컬 브랜치의 남은 커밋 확인 실패' : localCommits > 0 ? `로컬 브랜치에 PR 뒤 커밋 ${localCommits} 개` : ''
+  const localProblem = localAhead && localAhead.code !== 0 ? "로컬 브랜치의 남은 커밋 확인 실패" : localCommits > 0 ? `로컬 브랜치에 PR 뒤 커밋 ${localCommits} 개` : ""
   if (localProblem) specs.push(localProblem)
-  const specPart = rules.specsDir ? `남은 지시서 ${specs.join(' ') || '없음'}` : '지시서는 보지 않음(specs_dir 없음)'
-  const source = found.from === 'title' ? '' : found.from === 'branch' ? '(브랜치 이름에서 찾음)' : '(보드 업무 번호에서 찾음)'
-  return { last: prs.length === 0 && specs.length === 0, retry: false, number, prs, specs, reason: `업무 ${number}${source}, 남은 PR ${prs.join(' ') || '없음'}, ${specPart}` }
+  const specPart = rules.specsDir ? `남은 지시서 ${specs.join(" ") || "없음"}` : "지시서는 보지 않음(specs_dir 없음)"
+  const source = found.from === "title" ? "" : found.from === "branch" ? "(브랜치 이름에서 찾음)" : "(보드 업무 번호에서 찾음)"
+  return { last: prs.length === 0 && specs.length === 0, retry: false, number, prs, specs, reason: `업무 ${number}${source}, 남은 PR ${prs.join(" ") || "없음"}, ${specPart}` }
 }
 
 // 판정하지 못한 PR(last 가 null, gh 조회 실패는 retry 라 제외)의 마일스톤·단계 항목을 done 으로 닫아도 되는지.
@@ -248,7 +248,7 @@ export type UnjudgedClose = {
   allStepsDone: boolean
 }
 
-export function closeUnjudged(verdict: Pick<LastPrVerdict, 'last' | 'retry'> | null, state: UnjudgedClose): boolean {
+export function closeUnjudged(verdict: Pick<LastPrVerdict, "last" | "retry"> | null, state: UnjudgedClose): boolean {
   if (verdict === null || verdict.last !== null || verdict.retry) return false
   return !state.rulesUnreadable && state.openPrs === 0 && !state.activeWorker && !state.remainingNote && state.reachedDone && state.allStepsDone
 }
@@ -258,11 +258,11 @@ export function closeUnjudged(verdict: Pick<LastPrVerdict, 'last' | 'retry'> | n
 // 「끝났다」 는 판정은 이 함수(dispatchFinished) 한 곳에만 둔다. finish-pr.ts 의 tellMerged 도 쓴다.
 // 조회가 실패하거나 상태를 모르면 끝났다고 보지 않는다(허용 목록 밖은 모두 작업 중이다). 잘못 끝났다고 보면 살아 있는 worker 의 항목을 닫기 때문이다
 export function dispatchFinished(status: unknown): boolean {
-  return typeof status === 'string' && FINISHED_DISPATCH.has(status)
+  return typeof status === "string" && FINISHED_DISPATCH.has(status)
 }
 
 export function dispatchEnded(dispatch: string): boolean {
-  const shown = orcaJson<{ dispatch?: unknown }>(['orchestration', 'worker-show', '--dispatch', dispatch])
+  const shown = orcaJson<{ dispatch?: unknown }>(["orchestration", "worker-show", "--dispatch", dispatch])
   if (!shown.ok) return false
   const status = objectOr(objectOr(shown.data).dispatch).status
   return dispatchFinished(status)
@@ -272,8 +272,8 @@ export function dispatchEnded(dispatch: string): boolean {
 // 보드가 working 이라고 한 줄 가운데 dispatch id 가 있는 것은 Orca 로 실제 상태를 확인한다. id 가 없으면 확인할 수 없어 작업 중이다
 export function hasActiveWorker<T extends { status: string; dispatch?: string | null }>(rows: readonly T[], skip: (row: T) => boolean = () => false): boolean {
   return rows.some((row) => {
-    if (row.status !== 'working' || skip(row)) return false
-    const dispatch = typeof row.dispatch === 'string' ? row.dispatch.trim() : ''
+    if (row.status !== "working" || skip(row)) return false
+    const dispatch = typeof row.dispatch === "string" ? row.dispatch.trim() : ""
     return !(dispatch && dispatchEnded(dispatch))
   })
 }

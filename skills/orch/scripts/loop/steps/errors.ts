@@ -15,41 +15,41 @@
 //     하네스는 백그라운드 명령의 stderr 를 알리지 않으므로 실패도 Run 메시지로 보낸다. 틱마다 같은 실패로 코디네이터를 깨우지 않으려고 억제한다.
 //     Run 메시지의 HOOK-FAIL 은 tick 핸들러의 것만이다. worker-question 핸들러의 실패는 loop.log 의 HOOK-FAIL 줄로만 남는다.
 
-import { markStreakSent, watchStreak } from '../../lib/coordinator/notice-digest.ts'
-import { ghTickOffline, ghTransportError } from '../../lib/github/gh-tick.ts'
-import { sendNotice } from '../../lib/coordinator/run-notice.ts'
-import type { StepContext } from './context.ts'
-import { log, oneLine } from './shared.ts'
+import { markStreakSent, watchStreak } from "../../lib/coordinator/notice-digest.ts"
+import { ghTickOffline, ghTransportError } from "../../lib/github/gh-tick.ts"
+import { sendNotice } from "../../lib/coordinator/run-notice.ts"
+import type { StepContext } from "./context.ts"
+import { log, oneLine } from "./shared.ts"
 
 // 저장소 공유 일의 오류 출처. 알림이 주 Run 에 가므로 키에 주 Run 을 붙인다(머리 주석의 「오류 줄 억제」)
 const SHARED_SOURCES: ReadonlySet<string> = new Set([
-  'prs',
-  'board',
-  'ci',
-  'merged',
-  'movement',
-  'step-ready',
-  'auto-merge',
-  'bot-prs',
-  'external-prs',
-  'conflicts',
-  'refresh',
-  'queue-turn',
-  'tick',
-  'slow-tick',
-  'heavy-slot',
-  'review-request',
-  'fix-drafts',
-  'wait-events',
-  'test-times',
-  'issues',
-  'distribute',
+  "prs",
+  "board",
+  "ci",
+  "merged",
+  "movement",
+  "step-ready",
+  "auto-merge",
+  "bot-prs",
+  "external-prs",
+  "conflicts",
+  "refresh",
+  "queue-turn",
+  "tick",
+  "slow-tick",
+  "heavy-slot",
+  "review-request",
+  "fix-drafts",
+  "wait-events",
+  "test-times",
+  "issues",
+  "distribute",
 ])
 
 // 지난 오류 키를 지운다(머리 주석의 「오류 줄 억제」). runs 는 등록된 Run, primary 는 주 Run 이다
 export function dropStaleErrors(errors: Record<string, string | null>, runs: string[], primary: string | null): void {
   for (const key of Object.keys(errors)) {
-    const at = key.indexOf('@')
+    const at = key.indexOf("@")
     const source = at > 0 ? key.slice(0, at) : key
     const run = at > 0 ? key.slice(at + 1) : null
     if (run !== null && !runs.includes(run)) delete errors[key]
@@ -72,16 +72,16 @@ export function reporter(ctx: StepContext): { report: Report; errors: Record<str
   const report: Report = (source, reason, opts = {}) => {
     const run = opts.run === undefined ? primary : opts.run
     const key = keyOf(source, run)
-    const kind = opts.kind ?? 'WATCH-ERROR'
+    const kind = opts.kind ?? "WATCH-ERROR"
     const text = opts.text ?? `${source}: ${reason}`
-    const diagnostic = `${reason ?? ''}\n${opts.output ?? ''}`
+    const diagnostic = `${reason ?? ""}\n${opts.output ?? ""}`
     const network =
-      kind === 'WATCH-ERROR' &&
+      kind === "WATCH-ERROR" &&
       reason !== null &&
       ghTickOffline() &&
-      (source === 'prs' || ghTransportError(diagnostic) || /이번 틱에 GitHub 에 연결하지 못해 gh 호출을 건너뛰었다|gh .+ 종료 코드 124/.test(diagnostic))
+      (source === "prs" || ghTransportError(diagnostic) || /이번 틱에 GitHub 에 연결하지 못해 gh 호출을 건너뛰었다|gh .+ 종료 코드 124/.test(diagnostic))
     // 연결 장애의 전송은 틱 끝에서 호스트마다 한 번만 한다. 이 줄은 로그용이다.
-    const streak = kind === 'WATCH-ERROR' && run ? watchStreak(ctx.repo, key, network ? null : reason) : false
+    const streak = kind === "WATCH-ERROR" && run ? watchStreak(ctx.repo, key, network ? null : reason) : false
     if (reason === null) {
       errors[key] = null
       return

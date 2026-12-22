@@ -9,9 +9,9 @@
 //
 // 상한: HEAVY_HOLD_MAX(양수 초). 없거나 양수가 아니면 DEFAULT_HOLD_MAX_SEC(1800, 30분)다.
 
-import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { alive } from '../process.ts'
+import { readdirSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import { alive } from "../process.ts"
 
 export const DEFAULT_HOLD_MAX_SEC = 1800
 
@@ -35,15 +35,15 @@ export function overHeld(dir: string, maxSec: number, now: number, isAlive: (pid
   for (const name of names) {
     let row: Record<string, unknown>
     try {
-      row = JSON.parse(readFileSync(join(dir, name), 'utf8'))
+      row = JSON.parse(readFileSync(join(dir, name), "utf8"))
     } catch {
       continue
     }
-    if (row === null || typeof row !== 'object' || row.held !== true || typeof row.held_at !== 'number') continue
-    const pid = Number(name.slice(0, -'.json'.length))
+    if (row === null || typeof row !== "object" || row.held !== true || typeof row.held_at !== "number") continue
+    const pid = Number(name.slice(0, -".json".length))
     if (now - row.held_at <= maxSec * 1000 || !isAlive(pid)) continue
-    if (worktrees && !(typeof row.worktree === 'string' && worktrees.has(row.worktree))) continue
-    found.push({ pid, heldAt: row.held_at, command: typeof row.command === 'string' ? row.command : '' })
+    if (worktrees && !(typeof row.worktree === "string" && worktrees.has(row.worktree))) continue
+    found.push({ pid, heldAt: row.held_at, command: typeof row.command === "string" ? row.command : "" })
   }
   return found.sort((a, b) => a.heldAt - b.heldAt || a.pid - b.pid)
 }

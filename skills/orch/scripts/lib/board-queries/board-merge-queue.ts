@@ -25,18 +25,18 @@
 //     error 는 상태 폴더나 로그를 읽지 못했을 때만 둔다
 //
 
-import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
-import { loadConfig } from '../config.ts'
-import { real } from '../fs.ts'
-import { pathOf } from '../paths.ts'
-import { parseTurn, TURN_PHASES, type QueueTurn } from '../queue/queue-turn.ts'
+import { spawnSync } from "node:child_process"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { join } from "node:path"
+import { loadConfig } from "../config.ts"
+import { real } from "../fs.ts"
+import { pathOf } from "../paths.ts"
+import { parseTurn, TURN_PHASES, type QueueTurn } from "../queue/queue-turn.ts"
 
-export type QueueRow = { place: 'turn' | 'queued' | 'ready' | 'out'; rank: number | null; reason: string | null; at: string | null }
+export type QueueRow = { place: "turn" | "queued" | "ready" | "out"; rank: number | null; reason: string | null; at: string | null }
 export type QueueView = { enabled: boolean; running: boolean; prs: Record<string, QueueRow>; error: string | null; activePrs?: number[] }
 
-type Turn = Omit<QueueTurn, 'held'>
+type Turn = Omit<QueueTurn, "held">
 type Queue = { pid: number; log: string; prs: number[]; at: string }
 
 // loop.log 는 1MiB 에서 loop.log.1 로 넘어간다(orch-loop.ts 의 LOG_LIMIT). 둘을 합쳐 이 크기의 뒷부분만 읽는다
@@ -51,21 +51,21 @@ function parseQueue(text: string): Queue | null {
   } catch {
     return null
   }
-  const queue = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).queue : null
-  if (!queue || typeof queue !== 'object') return null
+  const queue = raw && typeof raw === "object" ? (raw as Record<string, unknown>).queue : null
+  if (!queue || typeof queue !== "object") return null
   const q = queue as Record<string, unknown>
-  if (!isInt(q.pid) || typeof q.log !== 'string' || !Array.isArray(q.prs) || !q.prs.every(isInt)) return null
-  return { pid: q.pid, log: q.log, prs: q.prs as number[], at: typeof q.at === 'string' ? q.at : '' }
+  if (!isInt(q.pid) || typeof q.log !== "string" || !Array.isArray(q.prs) || !q.prs.every(isInt)) return null
+  return { pid: q.pid, log: q.log, prs: q.prs as number[], at: typeof q.at === "string" ? q.at : "" }
 }
 
 // 차례 기록 하나를 줄로. 차례 PR 이 1 번, prs 의 나머지가 적힌 순서대로 2 번부터다
 export function turnRows(turn: Turn): Record<string, QueueRow> {
   const rows: Record<string, QueueRow> = {}
   const rest = turn.prs.filter((n) => n !== turn.pr)
-  if (turn.pr !== null) rows[String(turn.pr)] = { place: 'turn', rank: 1, reason: turn.phase, at: turn.since }
+  if (turn.pr !== null) rows[String(turn.pr)] = { place: "turn", rank: 1, reason: turn.phase, at: turn.since }
   const offset = turn.pr === null ? 1 : 2
   rest.forEach((n, i) => {
-    rows[String(n)] = { place: 'queued', rank: i + offset, reason: turn.pr === null ? turn.phase : `#${turn.pr} 차례 대기`, at: turn.since }
+    rows[String(n)] = { place: "queued", rank: i + offset, reason: turn.pr === null ? turn.phase : `#${turn.pr} 차례 대기`, at: turn.since }
   })
   return rows
 }
@@ -109,7 +109,7 @@ export function queueRows(queue: Queue, logText: string): Record<string, QueueRo
   if (left.length === 0) return {}
   const turn = latest !== null && left.includes(latest) ? latest : left[0]
   const seen = last.get(turn)
-  const phase = !seen ? '차례 시작' : /update-branch/.test(seen.text) ? 'update-branch 뒤 체크 대기' : '체크 대기'
+  const phase = !seen ? "차례 시작" : /update-branch/.test(seen.text) ? "update-branch 뒤 체크 대기" : "체크 대기"
   return turnRows({ pid: queue.pid, prs: [turn, ...left.filter((n) => n !== turn)], pr: turn, phase, since: seen?.at ?? latestAt ?? queue.at })
 }
 
@@ -135,19 +135,19 @@ export function waitRows(logText: string): Record<string, QueueRow> {
     const n = wait?.[1] ?? passed?.[1]
     if (!n || !current) continue
     // 통과는 이유 자리에 빈 글을 둔다. 이유가 바뀐 시각을 셀 때 대기 이유와 같은 규칙을 쓰려는 것이다
-    const reason = wait ? wait[2] : ''
+    const reason = wait ? wait[2] : ""
     const before = history.get(n)
     current.set(n, { reason, at: before && before.reason === reason ? before.at : tickAt })
   }
   close()
   const rows: Record<string, QueueRow> = {}
-  for (const [n, row] of history) rows[n] = row.reason ? { place: 'out', rank: null, reason: row.reason, at: row.at } : { place: 'ready', rank: null, reason: null, at: row.at }
+  for (const [n, row] of history) rows[n] = row.reason ? { place: "out", rank: null, reason: row.reason, at: row.at } : { place: "ready", rank: null, reason: null, at: row.at }
   return rows
 }
 
 // pid 의 명령줄. 없으면 null
 function commandOf(pid: number): string | null {
-  const got = spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' })
+  const got = spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" })
   return got.status === 0 && got.stdout.trim() ? got.stdout.trim() : null
 }
 
@@ -163,11 +163,11 @@ export function autoMergeOn(repo: string): boolean {
 function readTail(files: string[]): string {
   const text = files
     .filter((file) => existsSync(file))
-    .map((file) => readFileSync(file, 'utf8'))
-    .join('\n')
+    .map((file) => readFileSync(file, "utf8"))
+    .join("\n")
   if (text.length <= LOG_TAIL_BYTES) return text
   const tail = text.slice(-LOG_TAIL_BYTES)
-  return tail.slice(tail.indexOf('\n') + 1)
+  return tail.slice(tail.indexOf("\n") + 1)
 }
 
 // autoMerge 는 설정의 queue.auto_merge 다(머리 주석의 「큐를 쓰는 저장소인가」)
@@ -176,7 +176,7 @@ export function readView(state: string, isQueue: (pid: number, marker: string) =
   let queued: Record<string, QueueRow> = {}
   let running = false
   const activePrs = new Set<number>()
-  const turnDir = join(state, 'queue-turn')
+  const turnDir = join(state, "queue-turn")
   const names = existsSync(turnDir)
     ? readdirSync(turnDir)
         .filter((n) => /^\d+\.json$/.test(n))
@@ -185,24 +185,24 @@ export function readView(state: string, isQueue: (pid: number, marker: string) =
   for (const name of names) {
     let turn: Turn | null = null
     try {
-      turn = parseTurn(readFileSync(join(turnDir, name), 'utf8'))
+      turn = parseTurn(readFileSync(join(turnDir, name), "utf8"))
     } catch {
       continue
     }
-    if (!turn || `${turn.pid}.json` !== name || !isQueue(turn.pid, 'merge_queue.')) continue
+    if (!turn || `${turn.pid}.json` !== name || !isQueue(turn.pid, "merge_queue.")) continue
     running = true
     if (turn.pr !== null && turn.pr > 0 && turn.phase !== TURN_PHASES.end) activePrs.add(turn.pr)
     // 큐가 둘이면 앞 파일의 순서를 둔다
     queued = { ...turnRows(turn), ...queued }
   }
   if (!running && autoMerge) {
-    const record = join(state, 'auto-merge.json')
-    const queue = existsSync(record) ? parseQueue(readFileSync(record, 'utf8')) : null
-    if (queue && isQueue(queue.pid, 'merge-with-finish.')) {
+    const record = join(state, "auto-merge.json")
+    const queue = existsSync(record) ? parseQueue(readFileSync(record, "utf8")) : null
+    if (queue && isQueue(queue.pid, "merge-with-finish.")) {
       running = true
-      let logText = ''
+      let logText = ""
       try {
-        logText = readFileSync(queue.log, 'utf8')
+        logText = readFileSync(queue.log, "utf8")
       } catch {
         // 로그가 없으면 첫 PR 을 차례로 본다
       }
@@ -214,7 +214,7 @@ export function readView(state: string, isQueue: (pid: number, marker: string) =
   let waits: Record<string, QueueRow> = {}
   let error: string | null = null
   try {
-    waits = waitRows(readTail([join(state, 'loop.log.1'), join(state, 'loop.log')]))
+    waits = waitRows(readTail([join(state, "loop.log.1"), join(state, "loop.log")]))
   } catch (e) {
     error = `루프 로그를 읽지 못했다: ${(e as Error).message}`
   }
@@ -223,5 +223,5 @@ export function readView(state: string, isQueue: (pid: number, marker: string) =
 
 export function readBoardMergeQueue(directory: string): QueueView {
   const repo = real(directory)
-  return readView(pathOf('state', repo), (pid, marker) => (commandOf(pid) ?? '').includes(marker), autoMergeOn(repo))
+  return readView(pathOf("state", repo), (pid, marker) => (commandOf(pid) ?? "").includes(marker), autoMergeOn(repo))
 }

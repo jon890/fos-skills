@@ -23,15 +23,15 @@
 //     1  모노레포인데 대상을 정하지 못했다. 사용자에게 묻는다
 //     2  실행하지 못했다. 저장소가 아니거나 --sub 가 하위 프로젝트가 아니다
 
-import { readdirSync, statSync } from 'node:fs'
-import { capture, isMain, readStdin, readTextFile, ValueError, write } from './io.ts'
-import { type Spec, parseCli, UsageError } from './cli.ts'
-import { fnmatchcase, pathParts, pyre, pyResolve } from './pylike.ts'
-import { pyStrCompare, pyStrip } from './kit/py.ts'
+import { readdirSync, statSync } from "node:fs"
+import { capture, isMain, readStdin, readTextFile, ValueError, write } from "./io.ts"
+import { type Spec, parseCli, UsageError } from "./cli.ts"
+import { fnmatchcase, pathParts, pyre, pyResolve } from "./pylike.ts"
+import { pyStrCompare, pyStrip } from "./kit/py.ts"
 
 // 오버레이의 「저장소 배치」 표에서 plan 접두사를 읽는다. 형식은 references/monorepo.md 가 정한다
 const PREFIX_ROW = pyre(/(?<![^\n])\|\s*plan 접두사\s*\|\s*`([^`]+)`\s*\|/)
-const HARNESS = ['AGENTS.md', 'CLAUDE.md']
+const HARNESS = ["AGENTS.md", "CLAUDE.md"]
 
 const USAGE = `usage: overlay_paths.ts [-h] --skill SKILL [--sub SUB] [--plan PLAN] [paths ...]
 
@@ -49,11 +49,11 @@ options:
 
 const SPEC: Spec = {
   options: [
-    { name: 'skill', value: true, required: true },
-    { name: 'sub', value: true },
-    { name: 'plan', value: true },
+    { name: "skill", value: true, required: true },
+    { name: "sub", value: true },
+    { name: "plan", value: true },
   ],
-  positionals: [{ name: 'paths', nargs: '*' }],
+  positionals: [{ name: "paths", nargs: "*" }],
 }
 
 function isDir(path: string): boolean {
@@ -73,7 +73,7 @@ function isFile(path: string): boolean {
 }
 
 export function repoRoot(cwd: string): string {
-  const done = capture(['git', 'rev-parse', '--show-toplevel'], { cwd })
+  const done = capture(["git", "rev-parse", "--show-toplevel"], { cwd })
   if (done.code !== 0) throw new ValueError(`git 저장소가 아니다: ${cwd}`)
   return pyResolve(pyStrip(done.stdout))
 }
@@ -81,7 +81,7 @@ export function repoRoot(cwd: string): string {
 function overlayFiles(dir: string): string[] {
   try {
     return readdirSync(dir)
-      .filter((name) => fnmatchcase(name, '*-overlay.md'))
+      .filter((name) => fnmatchcase(name, "*-overlay.md"))
       .sort(pyStrCompare)
   } catch {
     return []
@@ -104,18 +104,18 @@ function planPrefix(root: string, sub: string): string | null {
 }
 
 function owner(path: string, subs: string[]): string | null {
-  const first = pathParts(path.startsWith('./') ? path.slice(2) : path)[0]
+  const first = pathParts(path.startsWith("./") ? path.slice(2) : path)[0]
   return first !== undefined && subs.includes(first) ? first : null
 }
 
 // 값 하나마다 이 순서로 찾는다. 앞의 파일에 있으면 그것을 쓴다
 export function searchOrder(root: string, skill: string, sub: string | null): string[] {
   // docs-consolidate 는 같은 위치에 자기 오버레이가 없을 때만 docs-audit 오버레이를 읽는다
-  const directories = sub ? [`${sub}/.claude`, '.claude'] : ['.claude']
+  const directories = sub ? [`${sub}/.claude`, ".claude"] : [".claude"]
   const order: string[] = []
   for (const directory of directories) {
     order.push(`${directory}/${skill}-overlay.md`)
-    if (skill === 'docs-consolidate' && !isFile(`${root}/${directory}/${skill}-overlay.md`)) order.push(`${directory}/docs-audit-overlay.md`)
+    if (skill === "docs-consolidate" && !isFile(`${root}/${directory}/${skill}-overlay.md`)) order.push(`${directory}/docs-audit-overlay.md`)
   }
   if (sub) order.push(...HARNESS.map((name) => `${sub}/${name}`))
   order.push(...HARNESS)
@@ -124,36 +124,36 @@ export function searchOrder(root: string, skill: string, sub: string | null): st
 
 // references/monorepo.md 의 「작업 대상 하위 프로젝트를 정한다」 순서를 따른다
 export function resolveTargets(root: string, cwd: string, subs: string[], sub: string | null, plan: string | null, paths: string[]): [string[], string | null] {
-  if (subs.length === 0) return [[], 'single']
+  if (subs.length === 0) return [[], "single"]
   if (sub) {
-    if (!subs.includes(sub)) throw new ValueError(`하위 프로젝트 오버레이가 없다: ${sub}. 있는 것: ${subs.join(', ')}`)
-    return [[sub], 'user']
+    if (!subs.includes(sub)) throw new ValueError(`하위 프로젝트 오버레이가 없다: ${sub}. 있는 것: ${subs.join(", ")}`)
+    return [[sub], "user"]
   }
   if (plan) {
     const hits = subs.filter((s) => {
       const prefix = planPrefix(root, s)
       return Boolean(prefix) && plan.startsWith(`${prefix}plan`)
     })
-    if (hits.length === 1) return [hits, 'plan']
+    if (hits.length === 1) return [hits, "plan"]
   }
   const owners = paths.map((p) => owner(p, subs))
-  if (paths.length > 0 && !owners.includes(null)) return [[...new Set(owners as string[])].sort(pyStrCompare), 'paths']
+  if (paths.length > 0 && !owners.includes(null)) return [[...new Set(owners as string[])].sort(pyStrCompare), "paths"]
   const real = pyResolve(cwd)
   const inside = real.startsWith(`${root}/`) ? pathParts(real.slice(root.length + 1)).slice(0, 1) : []
-  if (inside.length > 0 && subs.includes(inside[0])) return [[inside[0]], 'cwd']
+  if (inside.length > 0 && subs.includes(inside[0])) return [[inside[0]], "cwd"]
   return [[], null]
 }
 
 function jsonValue(value: unknown, indent: number): string {
-  const pad = ' '.repeat(indent + 2)
-  const end = ' '.repeat(indent)
+  const pad = " ".repeat(indent + 2)
+  const end = " ".repeat(indent)
   if (value instanceof Map) {
-    if (value.size === 0) return '{}'
-    return `{\n${[...value].map(([key, item]) => `${pad}${JSON.stringify(key)}: ${jsonValue(item, indent + 2)}`).join(',\n')}\n${end}}`
+    if (value.size === 0) return "{}"
+    return `{\n${[...value].map(([key, item]) => `${pad}${JSON.stringify(key)}: ${jsonValue(item, indent + 2)}`).join(",\n")}\n${end}}`
   }
   if (Array.isArray(value)) {
-    if (value.length === 0) return '[]'
-    return `[\n${value.map((item) => `${pad}${jsonValue(item, indent + 2)}`).join(',\n')}\n${end}]`
+    if (value.length === 0) return "[]"
+    return `[\n${value.map((item) => `${pad}${jsonValue(item, indent + 2)}`).join(",\n")}\n${end}]`
   }
   return JSON.stringify(value)
 }
@@ -164,7 +164,7 @@ export function main(argv: string[]): number {
     parsed = parseCli(argv, SPEC)
   } catch (error) {
     if (!(error instanceof UsageError)) throw error
-    write(2, `${USAGE.split('\n')[0]}\noverlay_paths.ts: error: ${error.message}\n`)
+    write(2, `${USAGE.split("\n")[0]}\noverlay_paths.ts: error: ${error.message}\n`)
     return 2
   }
   if (parsed.help) {
@@ -174,13 +174,13 @@ export function main(argv: string[]): number {
   const sub = (parsed.options.sub as string | undefined) ?? null
   const plan = (parsed.options.plan as string | undefined) ?? null
   const given = parsed.positionals.paths as string[]
-  const paths = given.filter((p) => p !== '-')
-  if (given.includes('-'))
+  const paths = given.filter((p) => p !== "-")
+  if (given.includes("-"))
     paths.push(
       ...readStdin()
-        .split('\n')
+        .split("\n")
         .map(pyStrip)
-        .filter((line) => line !== ''),
+        .filter((line) => line !== ""),
     )
   const cwd = process.cwd()
   let root: string
@@ -199,13 +199,13 @@ export function main(argv: string[]): number {
   const skill = parsed.options.skill as string
   const search = new Map<string, string[]>()
   if (targets.length) for (const t of targets) search.set(t, searchOrder(root, skill, t))
-  else search.set('.', searchOrder(root, skill, null))
+  else search.set(".", searchOrder(root, skill, null))
   const result = new Map<string, unknown>([
-    ['monorepo', subs.length > 0],
-    ['subprojects', subs],
-    ['targets', targets],
-    ['reason', reason],
-    ['search', search],
+    ["monorepo", subs.length > 0],
+    ["subprojects", subs],
+    ["targets", targets],
+    ["reason", reason],
+    ["search", search],
   ])
   write(1, `${jsonValue(result, 0)}\n`)
   return subs.length > 0 && targets.length === 0 ? 1 : 0

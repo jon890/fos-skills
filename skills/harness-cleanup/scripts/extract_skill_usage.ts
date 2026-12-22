@@ -33,29 +33,29 @@
 //     2  인자 오류, 대화 기록 폴더가 없음, --out 이 git 작업 트리 안
 //
 
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { isMain, write } from './io.ts'
-import { type Spec, parseCli, UsageError } from './cli.ts'
-import { pyHead, pyJson, pyStrCompare, pyStrip } from './kit/py.ts'
-import { DateError, defaultProjectsDir, insideGitWorktree, isSubagent, iterMessages, iterSessionFiles, parseSince, redact, sessionId, shortId } from './session_log.ts'
-import { isDir, parsePyInt, pjoin, pyPath, pyre } from './pylike.ts'
+import { mkdirSync, writeFileSync } from "node:fs"
+import { isMain, write } from "./io.ts"
+import { type Spec, parseCli, UsageError } from "./cli.ts"
+import { pyHead, pyJson, pyStrCompare, pyStrip } from "./kit/py.ts"
+import { DateError, defaultProjectsDir, insideGitWorktree, isSubagent, iterMessages, iterSessionFiles, parseSince, redact, sessionId, shortId } from "./session_log.ts"
+import { isDir, parsePyInt, pjoin, pyPath, pyre } from "./pylike.ts"
 
 const CORRECTION = pyre(/(아니|왜 |왜(?=\n?$)|다시|말고|틀렸|잘못|하지 ?마|안 ?돼|안 ?되|그게 아니|이상하|멈춰|stop|wrong|not what)/iu)
-const INTERRUPT = '[Request interrupted'
+const INTERRUPT = "[Request interrupted"
 const COMMAND = /<command-name>\/([^<]+)<\/command-name>/gu
-const NOISE = ['<system-reminder>', '<task-notification>', '<local-command', 'Caveat:', '[SYSTEM NOTIFICATION']
-const COLUMNS = ['calls', 'main', 'with_correction', 'with_interrupt', 'tool_errors', 'reinvoked', 'friction'] as const
+const NOISE = ["<system-reminder>", "<task-notification>", "<local-command", "Caveat:", "[SYSTEM NOTIFICATION"]
+const COLUMNS = ["calls", "main", "with_correction", "with_interrupt", "tool_errors", "reinvoked", "friction"] as const
 
-const USAGE = 'usage: extract_skill_usage.ts [--skill SKILL] [--since SINCE] [--projects PROJECTS] [--out OUT]\n' + '                              [--samples SAMPLES]\n'
+const USAGE = "usage: extract_skill_usage.ts [--skill SKILL] [--since SINCE] [--projects PROJECTS] [--out OUT]\n" + "                              [--samples SAMPLES]\n"
 
 const SPEC: Spec = {
   help: false,
   options: [
-    { name: 'skill', value: true, append: true },
-    { name: 'since', value: true },
-    { name: 'projects', value: true },
-    { name: 'out', value: true },
-    { name: 'samples', value: true, int: true },
+    { name: "skill", value: true, append: true },
+    { name: "since", value: true },
+    { name: "projects", value: true },
+    { name: "out", value: true },
+    { name: "samples", value: true, int: true },
   ],
   positionals: [],
 }
@@ -65,22 +65,22 @@ type Meta = { cwd: string | null; model: string | null; first_user: string | nul
 type Invocation = Record<string, any>
 
 // `fos-skills:plan` 처럼 플러그인 접두사가 붙은 이름을 스킬 이름만 남긴다
-const norm = (name: string): string => pyStrip(name).split(':').at(-1)!
+const norm = (name: string): string => pyStrip(name).split(":").at(-1)!
 
-const isDict = (c: unknown): c is Record<string, any> => typeof c === 'object' && c !== null && !Array.isArray(c)
+const isDict = (c: unknown): c is Record<string, any> => typeof c === "object" && c !== null && !Array.isArray(c)
 
 function userText(content: unknown): string {
-  if (typeof content === 'string') return content
-  if (!Array.isArray(content)) return ''
+  if (typeof content === "string") return content
+  if (!Array.isArray(content)) return ""
   return content
-    .filter((c) => isDict(c) && c.type === 'text')
-    .map((c) => c.text ?? '')
-    .join('\n')
+    .filter((c) => isDict(c) && c.type === "text")
+    .map((c) => c.text ?? "")
+    .join("\n")
 }
 
-const toolErrors = (content: unknown): number => (Array.isArray(content) ? content.filter((c) => isDict(c) && c.type === 'tool_result' && c.is_error).length : 0)
+const toolErrors = (content: unknown): number => (Array.isArray(content) ? content.filter((c) => isDict(c) && c.type === "tool_result" && c.is_error).length : 0)
 
-const hasToolResult = (content: unknown): boolean => Array.isArray(content) && content.some((c) => isDict(c) && c.type === 'tool_result')
+const hasToolResult = (content: unknown): boolean => Array.isArray(content) && content.some((c) => isDict(c) && c.type === "tool_result")
 
 function isHuman(text: string): boolean {
   const t = pyStrip(text)
@@ -96,30 +96,30 @@ function readEvents(path: string): [Event[], Meta] {
     const message = record.message || {}
     meta.cwd = meta.cwd || record.cwd || null
     meta.session = meta.session || sessionId(path, record)
-    const ts = record.timestamp || ''
+    const ts = record.timestamp || ""
     const content = message.content
-    if (record.type === 'assistant') {
+    if (record.type === "assistant") {
       meta.model = message.model || meta.model
       for (const c of Array.isArray(content) ? content : []) {
-        if (!(isDict(c) && c.type === 'tool_use' && c.name === 'Skill')) continue
+        if (!(isDict(c) && c.type === "tool_use" && c.name === "Skill")) continue
         // 같은 메시지가 레코드 둘에 다시 실리는 경우가 있어 tool_use id 로 한 번만 센다
         const id = c.id ?? null
         if (seenToolUse.has(id)) continue
         seenToolUse.add(id)
         const args = c.input || {}
-        events.push(['skill', { skill: norm(args.skill ?? ''), ts, model: meta.model, via: 'tool' }])
+        events.push(["skill", { skill: norm(args.skill ?? ""), ts, model: meta.model, via: "tool" }])
       }
-      events.push(['assistant', {}])
+      events.push(["assistant", {}])
       continue
     }
     const text = userText(content)
-    for (const m of text.matchAll(COMMAND)) events.push(['skill', { skill: norm(m[1]), ts, model: meta.model, via: 'slash' }])
+    for (const m of text.matchAll(COMMAND)) events.push(["skill", { skill: norm(m[1]), ts, model: meta.model, via: "slash" }])
     const errors = toolErrors(content)
-    if (errors) events.push(['err', { n: errors }])
+    if (errors) events.push(["err", { n: errors }])
     if (text.includes(INTERRUPT)) {
-      events.push(['interrupt', {}])
-    } else if (isHuman(text) && !hasToolResult(content) && !new RegExp(COMMAND.source, 'u').test(text) && !record.isMeta) {
-      events.push(['human', { text, ts }])
+      events.push(["interrupt", {}])
+    } else if (isHuman(text) && !hasToolResult(content) && !new RegExp(COMMAND.source, "u").test(text) && !record.isMeta) {
+      events.push(["human", { text, ts }])
       if (meta.first_user === null) meta.first_user = text
     }
   }
@@ -130,7 +130,7 @@ function readEvents(path: string): [Event[], Meta] {
 function invocations(path: string, events: Event[], meta: Meta, skills: Set<string> | null, sinceIso: string | undefined): Invocation[] {
   const out: Invocation[] = []
   events.forEach(([kind, payload], i) => {
-    if (kind !== 'skill') return
+    if (kind !== "skill") return
     if (skills && !skills.has(payload.skill)) return
     if (sinceIso && payload.ts < sinceIso) return
     const humans: string[] = []
@@ -140,16 +140,16 @@ function invocations(path: string, events: Event[], meta: Meta, skills: Set<stri
     let turns = 0
     let reinvoked = false
     for (const [kind2, payload2] of events.slice(i + 1)) {
-      if (kind2 === 'skill') {
+      if (kind2 === "skill") {
         reinvoked = payload2.skill === payload.skill
         break
       }
-      if (kind2 === 'human') {
+      if (kind2 === "human") {
         humans.push(payload2.text)
         corrections += CORRECTION.test(payload2.text) ? 1 : 0
-      } else if (kind2 === 'interrupt') interrupts++
-      else if (kind2 === 'err') errors += payload2.n
-      else if (kind2 === 'assistant') turns++
+      } else if (kind2 === "interrupt") interrupts++
+      else if (kind2 === "err") errors += payload2.n
+      else if (kind2 === "assistant") turns++
     }
     out.push({
       ...payload,
@@ -195,7 +195,7 @@ export function main(argv: string[]): number {
   } catch (error) {
     if (error instanceof UsageError) {
       write(2, `${USAGE}extract_skill_usage.ts: error: ${error.message}\n`)
-      write(2, '인자 오류: 2. 사용법은 이 파일의 머리 주석에 있다\n')
+      write(2, "인자 오류: 2. 사용법은 이 파일의 머리 주석에 있다\n")
       return 2
     }
     if (error instanceof DateError) {
@@ -233,23 +233,23 @@ export function main(argv: string[]): number {
         cwd: meta.cwd,
         model: meta.model,
         first_user: redact(pyHead(meta.first_user, 300)),
-        skills: [...new Set(events.filter(([kind]) => kind === 'skill').map(([, e]) => e.skill as string))].sort(pyStrCompare),
+        skills: [...new Set(events.filter(([kind]) => kind === "skill").map(([, e]) => e.skill as string))].sort(pyStrCompare),
       })
     }
   }
 
   if (out !== null) {
     mkdirSync(out, { recursive: true })
-    writeFileSync(pjoin(out, 'invocations.jsonl'), records.map((r) => `${pyJson(r)}\n`).join(''))
-    writeFileSync(pjoin(out, 'sessions.jsonl'), sessions.map((s) => `${pyJson(s)}\n`).join(''))
+    writeFileSync(pjoin(out, "invocations.jsonl"), records.map((r) => `${pyJson(r)}\n`).join(""))
+    writeFileSync(pjoin(out, "sessions.jsonl"), sessions.map((s) => `${pyJson(s)}\n`).join(""))
   }
 
   let text = `# 읽은 파일 ${files}, 호출 ${records.length}\n`
-  text += `skill\t${COLUMNS.join('\t')}\n`
-  for (const [name, a] of [...summarize(records)].sort((x, y) => y[1].calls - x[1].calls)) text += `${name}\t${COLUMNS.map((c) => a[c]).join('\t')}\n`
+  text += `skill\t${COLUMNS.join("\t")}\n`
+  for (const [name, a] of [...summarize(records)].sort((x, y) => y[1].calls - x[1].calls)) text += `${name}\t${COLUMNS.map((c) => a[c]).join("\t")}\n`
   if (samples) {
-    text += '\n# 마찰 점수 상위 호출. 점수는 표본을 고르는 데만 쓴다\n'
-    text += 'session\ttimestamp\tskill\tfriction\n'
+    text += "\n# 마찰 점수 상위 호출. 점수는 표본을 고르는 데만 쓴다\n"
+    text += "session\ttimestamp\tskill\tfriction\n"
     for (const r of [...records].sort((x, y) => y.friction - x.friction).slice(0, samples)) {
       text += `${shortId(r.session)}\t${pyHead(r.ts, 19)}\t${r.skill}\t${r.friction}\n`
     }

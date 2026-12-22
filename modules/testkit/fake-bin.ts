@@ -8,10 +8,10 @@
 // args 가 없는 규칙은 늘 맞는다. 맞는 규칙이 없으면 아무것도 내지 않고 0 으로 끝난다.
 // 가짜 경로에 직접 쓰면 원본이 바뀌어 모든 링크가 함께 바뀐다. 그런 테스트는 이 모듈을 쓰지 않는다.
 
-import { createHash } from 'node:crypto'
-import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { createHash } from "node:crypto"
+import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 export type FakeRule = { args?: string[]; stdout?: string; stderr?: string; code?: number }
 export type FakeCall = { argv: string[]; env: Record<string, string | null>; cwd: string }
@@ -50,9 +50,9 @@ let store: string | null = null
 
 function storeDir(): string {
   if (!store) {
-    store = realpathSync(mkdtempSync(join(tmpdir(), 'testkit-bin-')))
+    store = realpathSync(mkdtempSync(join(tmpdir(), "testkit-bin-")))
     const dir = store
-    process.on('exit', () => rmSync(dir, { recursive: true, force: true }))
+    process.on("exit", () => rmSync(dir, { recursive: true, force: true }))
   }
   return store
 }
@@ -60,7 +60,7 @@ function storeDir(): string {
 // 같은 본문은 같은 원본(같은 inode)에 건다. 원본에는 처음 한 번만 쓴다
 export function linkBin(dir: string, name: string, body: string): string {
   const content = `#!${process.execPath}\n${body}`
-  const source = join(storeDir(), createHash('sha256').update(content).digest('hex'))
+  const source = join(storeDir(), createHash("sha256").update(content).digest("hex"))
   if (!existsSync(source)) {
     writeFileSync(source, content)
     chmodSync(source, 0o755)
@@ -87,8 +87,8 @@ export function fakeBin(dir: string, name: string, rules: FakeRule[], opts: { re
   setRules(rules)
   const calls = () =>
     existsSync(log)
-      ? readFileSync(log, 'utf8')
-          .split('\n')
+      ? readFileSync(log, "utf8")
+          .split("\n")
           .filter((line) => line)
           .map((line) => JSON.parse(line) as FakeCall)
       : []

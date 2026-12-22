@@ -1,18 +1,18 @@
 // 큐 실행 상태와 제어 오류. 단계 사이에서 같은 정의를 쓴다.
 
-import type { RequiredRule } from '../../core/config-keys.ts'
-import type { DeclinedBotDecision, Reason } from '../../core/merge-readiness.ts'
-import type { ConfigError } from '../../lib/config.ts'
+import type { RequiredRule } from "../../core/config-keys.ts"
+import type { DeclinedBotDecision, Reason } from "../../core/merge-readiness.ts"
+import type { ConfigError } from "../../lib/config.ts"
 
 // 첫 판정 뒤에 base 가 움직여 다시 판정하는 횟수의 상한. 넘으면 멈춘다
 export const REJUDGE_LIMIT = 5
 // before-merge 의 base 합치기 요청(종료 코드 11)을 큐 실행 하나에서 PR 마다 따르는 횟수. 넘는 요청이면 보류한다
 export const HOOK_UPDATE_LIMIT = 3
-export const DOCS_ONLY_NOTE = '--docs-glob 은 hooks/after-queue.ts 나 hooks/verify-merged.ts 와 함께 쓴다(--up-to-date-when overlap 과도 쓴다)'
+export const DOCS_ONLY_NOTE = "--docs-glob 은 hooks/after-queue.ts 나 hooks/verify-merged.ts 와 함께 쓴다(--up-to-date-when overlap 과도 쓴다)"
 // 사본 이름(merge-queue-pr<PR>-<pid>)을 찾는 glob `merge-queue-pr[0-9]*-[0-9]*` 와 같다
 export const COPY_NAME = /^merge-queue-pr[0-9].*-[0-9].*$/s
 // 머지 큐가 내는 이벤트다.
-export const QUEUE_EVENTS = ['before-merge', 'verify-merged', 'after-merge', 'after-queue'] as const
+export const QUEUE_EVENTS = ["before-merge", "verify-merged", "after-merge", "after-queue"] as const
 export type QueueEvent = (typeof QUEUE_EVENTS)[number]
 export type GhPr = { number: number; author: { login: string } | null; url: string }
 
@@ -76,13 +76,13 @@ export class Deferred extends Error {
 // 앞지르기 시도에서 PR 이 아직 준비되지 않았다(체크가 돌거나 최신화가 필요하거나 미룬 PR 과 겹친다). 그 PR 은 제 차례에 다시 본다
 export class NotReady extends Error {}
 
-export type Mode = 'normal' | 'defer' | 'quick'
+export type Mode = "normal" | "defer" | "quick"
 export type Attempt =
-  | { kind: 'merged' }
-  | { kind: 'held'; reason: string; retryable?: boolean }
-  | { kind: 'config'; error: ConfigError }
-  | { kind: 'deferred'; deferred: Deferred }
-  | { kind: 'not-ready'; reason: string }
+  | { kind: "merged" }
+  | { kind: "held"; reason: string; retryable?: boolean }
+  | { kind: "config"; error: ConfigError }
+  | { kind: "deferred"; deferred: Deferred }
+  | { kind: "not-ready"; reason: string }
 
 export type Options = {
   declinedBot: (DeclinedBotDecision & { pr: string })[]
@@ -152,20 +152,20 @@ export type Pr = {
 
 export class StepState {
   o: Options
-  sweepBase = ''
+  sweepBase = ""
   // [번호, code|docs]. after-queue 입력을 만들 때 읽는다
-  merged: [string, 'code' | 'docs'][] = []
+  merged: [string, "code" | "docs"][] = []
   held: string[] = []
   // 충돌로 뺀 PR. held 에도 든다
   conflicted: string[] = []
-  copy = ''
+  copy = ""
   afterFailed = false
   // after-merge 가 실패하거나 시간을 넘겼다. 모두 머지했으면 종료 코드 3 이다
   notifyFailed = false
   // 주 checkout 이 아니라 --repo 로 옮겨 간 작업 디렉터리다. 이벤트의 repo 와 핸들러 위치는 fire 가 이것으로 정한다
-  repoDir = ''
-  queueLock = ''
-  queueLockToken = ''
+  repoDir = ""
+  queueLock = ""
+  queueLockToken = ""
   // 이 큐가 쥔 PR 실행권의 token(부모가 넘긴 것과 스스로 잡은 것). 보류로 뺀 PR 의 실행권을 놓는 데 쓴다(lib/queue/pr-claim.ts)
   claimTokens: string[] = []
   // 큐를 시작할 때 있던 핸들러 파일의 이벤트. 입력에 조회가 드는 이벤트(after-merge)와 검사를 켜는 이벤트(verify-merged)가 본다
@@ -174,8 +174,8 @@ export class StepState {
   verify = false
   // 호스트마다 「내 PR」 작성자 목록. null 은 정하지 못한 것이다
   authors = new Map<string, string[] | null>()
-  realTmp = ''
-  copyDir = ''
+  realTmp = ""
+  copyDir = ""
   ghRetries = 3
   ghRetrySeconds = 10
   pr: Pr | null = null
@@ -193,11 +193,11 @@ export class StepState {
   remaining: number[] = []
   turnWarned = false
   // 처음 쓴 차례 기록의 경로. 다음부터는 폴더와 git 무시 확인 없이 바로 쓴다
-  turnPath = ''
+  turnPath = ""
   // 차례 기록의 held. 뺀 PR 과 이유다
   heldReasons: { pr: number; reason: string }[] = []
   // processPr 의 방식. defer 는 update-branch 뒤 대기를 미루고, quick 은 기다리지 않고 바로 머지할 수 있을 때만 머지한다
-  mode: Mode = 'normal'
+  mode: Mode = "normal"
   // 앞지르기 중이면 미룬 차례 PR 이 바꾼 파일. quick 의 PR 이 이것과 겹치면 앞지르지 않는다
   against: { n: string; files: string[] } | null = null
   // 마지막 재판정에서만 CI 대기를 최대 5분으로 줄인다. 보통 차례의 대기 설정은 그대로다.
@@ -208,7 +208,7 @@ export class StepState {
   hookUpdates = new Map<string, number>()
   gateWait: GateWait = { ci: 0, idle: 0, settle: 0, review: 0 }
   // 넘김 폴더(steps/join.ts). merge-with-finish 가 ORCH_QUEUE_JOIN_DIR 로 준다. 비면 넘김을 보지 않는다
-  joinDir = ''
+  joinDir = ""
   // 이번 실행에서 결과를 적은 넘김의 PR 번호. 같은 넘김을 두 번 보지 않는다
   joinSeen = new Set<number>()
   // 넘긴 PR 을 앞지르는 동안 상주 루프가 판정한 HEAD. 지금 HEAD 가 다르면 머지하지 않는다
@@ -219,7 +219,7 @@ export class StepState {
   }
 
   get p(): Pr {
-    if (!this.pr) throw new Error('처리 중인 PR 이 없다')
+    if (!this.pr) throw new Error("처리 중인 PR 이 없다")
     return this.pr
   }
 }
@@ -238,6 +238,6 @@ export type StepContext = {
 // 단계는 최종 상태 조각과 결과를 함께 돌려준다. 신호 정리가 읽는 진행 상태는 같은 객체에 즉시 반영한다.
 export type StepResult<T extends object = {}> = T & { changes: Partial<StepState> }
 
-export type SelectionResult = StepResult<{ kind: 'config'; error: ConfigError } | { kind: 'held' } | { kind: 'done' }>
+export type SelectionResult = StepResult<{ kind: "config"; error: ConfigError } | { kind: "held" } | { kind: "done" }>
 
-export type GateReason = Pick<Reason, 'kind' | 'stage' | 'text'>
+export type GateReason = Pick<Reason, "kind" | "stage" | "text">

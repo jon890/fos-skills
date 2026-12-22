@@ -22,13 +22,13 @@
 //
 // 종료 코드: 0 실패 없음, 1 명령이 하나라도 실패함, 2 입력 오류, 4 docker 를 쓸 수 없음, 5 이 맥 밖의 엔진이라 거부.
 
-import { readFileSync } from 'node:fs'
-import { readArgs, type Entry } from './cli.ts'
-import { contextEndpoint, isLocalEndpoint, readRuntimesFile } from './container_runtimes.ts'
-import { dockerArgv, DockerError, docker, formatSize, parseSize, useContext } from './docker_volumes.ts'
-import { isMain, runText, write, type RunResult } from './io.ts'
-import { pySplitLines } from './kit/py.ts'
-import { loadJson, osErrorMessage } from './pylike.ts'
+import { readFileSync } from "node:fs"
+import { readArgs, type Entry } from "./cli.ts"
+import { contextEndpoint, isLocalEndpoint, readRuntimesFile } from "./container_runtimes.ts"
+import { dockerArgv, DockerError, docker, formatSize, parseSize, useContext } from "./docker_volumes.ts"
+import { isMain, runText, write, type RunResult } from "./io.ts"
+import { pySplitLines } from "./kit/py.ts"
+import { loadJson, osErrorMessage } from "./pylike.ts"
 
 const USAGE = `usage: docker_cleanup.ts [-h] --runtime RUNTIME [--apply]
                          [--images-json IMAGES_JSON]
@@ -55,25 +55,25 @@ options:
 `
 
 const ENTRY: Entry = {
-  prog: 'docker_cleanup.ts',
+  prog: "docker_cleanup.ts",
   usage: USAGE,
   help: HELP,
   spec: {
     options: [
-      { name: 'runtime', value: true, required: true },
-      { name: 'apply', value: false },
-      { name: 'images-json', value: true },
-      { name: 'class', value: true, choices: ['미사용', '확인 필요(최근 생성)'], append: true },
+      { name: "runtime", value: true, required: true },
+      { name: "apply", value: false },
+      { name: "images-json", value: true },
+      { name: "class", value: true, choices: ["미사용", "확인 필요(최근 생성)"], append: true },
     ],
     positionals: [
-      { name: 'runtimes_json', nargs: 1 },
-      { name: 'action', nargs: 1 },
-      { name: 'refs', nargs: '*' },
+      { name: "runtimes_json", nargs: 1 },
+      { name: "action", nargs: 1 },
+      { name: "refs", nargs: "*" },
     ],
   },
 }
 
-export const ACTIONS = ['builder-prune', 'rmi']
+export const ACTIONS = ["builder-prune", "rmi"]
 
 // builder prune 의 시간 제한(초). 실측: 빌드 캐시 38.7GB(633개)에서 300초를 넘겼다(2026-11-20)
 export const BUILDER_PRUNE_TIMEOUT = 1800
@@ -83,17 +83,17 @@ type ImageItem = { class: string; rmi: string; size_bytes: number | null; id: st
 // 이미지 조사 파일을 읽어 {context, images} 를 돌려준다. 형식이 맞지 않으면 Error 다
 export function readImagesFile(text: string): { context: string | null; images: ImageItem[] } {
   const data = loadJson(text) as any
-  const bad = new Error('docker_images.ts --json-out 형식이 아니다')
-  if (data === null || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.images)) throw bad
-  if (data.context !== undefined && data.context !== null && typeof data.context !== 'string') throw bad
+  const bad = new Error("docker_images.ts --json-out 형식이 아니다")
+  if (data === null || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.images)) throw bad
+  if (data.context !== undefined && data.context !== null && typeof data.context !== "string") throw bad
   for (const i of data.images) {
-    if (i === null || typeof i !== 'object' || typeof i.class !== 'string' || typeof i.rmi !== 'string') throw bad
-    if (i.size_bytes !== undefined && i.size_bytes !== null && typeof i.size_bytes !== 'number') throw bad
-    if (i.id !== undefined && i.id !== null && typeof i.id !== 'string') throw bad
+    if (i === null || typeof i !== "object" || typeof i.class !== "string" || typeof i.rmi !== "string") throw bad
+    if (i.size_bytes !== undefined && i.size_bytes !== null && typeof i.size_bytes !== "number") throw bad
+    if (i.id !== undefined && i.id !== null && typeof i.id !== "string") throw bad
   }
   return {
     context: data.context ?? null,
-    images: data.images.map((i: any) => ({ class: i.class, rmi: i.rmi, size_bytes: i.size_bytes ?? null, id: typeof i.id === 'string' && i.id !== '' ? i.id : null })),
+    images: data.images.map((i: any) => ({ class: i.class, rmi: i.rmi, size_bytes: i.size_bytes ?? null, id: typeof i.id === "string" && i.id !== "" ? i.id : null })),
   }
 }
 
@@ -116,7 +116,7 @@ export function buildCacheBytes(dfText: string): number | null {
   for (const line of pySplitLines(dfText)) {
     if (!line.trim()) continue
     const row = loadJson(line) as Record<string, any>
-    if (row && row.Type === 'Build Cache') return parseSize(row.Size)
+    if (row && row.Type === "Build Cache") return parseSize(row.Size)
   }
   return null
 }
@@ -124,7 +124,7 @@ export function buildCacheBytes(dfText: string): number | null {
 // builder prune 의 실행 결과를 성공 여부와 출력 줄로 바꾼다. 시간 제한에 걸렸으면 readDf 로 남은 빌드 캐시를 다시 읽어 0B 면 성공으로 본다
 export function settleBuilderPrune(shown: string, done: RunResult, readDf: () => string): [boolean, string] {
   if (!done.failure && done.code === 0) return [true, `[삭제] ${shown}\n${done.stdout}`]
-  if (done.failure !== 'timeout') return [false, `[실패] ${shown}  ${done.failure ? done.message : done.stderr.trim()}\n`]
+  if (done.failure !== "timeout") return [false, `[실패] ${shown}  ${done.failure ? done.message : done.stderr.trim()}\n`]
   let left: number | null
   try {
     left = buildCacheBytes(readDf())
@@ -132,36 +132,36 @@ export function settleBuilderPrune(shown: string, done: RunResult, readDf: () =>
     return [false, `[실패] ${shown}  ${done.message}. 남은 빌드 캐시를 다시 읽지 못했다: ${(error as Error).message}\n`]
   }
   if (left === 0) return [true, `[삭제] ${shown}\n${BUILDER_PRUNE_TIMEOUT}초 안에 응답이 끝나지 않았지만 다시 읽은 빌드 캐시가 0B 라 정리된 것으로 본다\n`]
-  const shownLeft = left === null ? '읽지 못함' : formatSize(left)
+  const shownLeft = left === null ? "읽지 못함" : formatSize(left)
   return [false, `[실패] ${shown}  ${done.message}. 남은 빌드 캐시: ${shownLeft}\n`]
 }
 
 export function main(argv: string[]): number {
   const args = readArgs(argv, ENTRY)
-  if (typeof args === 'number') return args
+  if (typeof args === "number") return args
   const file = args.positionals.runtimes_json as string
   const action = args.positionals.action as string
   let refs = (args.positionals.refs as string[] | undefined) ?? []
   const apply = args.options.apply === true
   const id = args.options.runtime as string
-  const imagesJson = args.options['images-json'] as string | undefined
+  const imagesJson = args.options["images-json"] as string | undefined
   const classes = [...new Set((args.options.class as string[] | undefined) ?? [])]
-  const cls = classes.length ? classes.join(', ') : undefined
+  const cls = classes.length ? classes.join(", ") : undefined
   if (!ACTIONS.includes(action)) {
-    write(2, `입력 오류: 동작은 ${ACTIONS.join(', ')} 중 하나다(받은 값 ${action})\n`)
+    write(2, `입력 오류: 동작은 ${ACTIONS.join(", ")} 중 하나다(받은 값 ${action})\n`)
     return 2
   }
   if ((imagesJson === undefined) !== (cls === undefined)) {
-    write(2, '입력 오류: --images-json 과 --class 는 함께 준다\n')
+    write(2, "입력 오류: --images-json 과 --class 는 함께 준다\n")
     return 2
   }
   const fromFile = imagesJson !== undefined
-  if (fromFile && (action !== 'rmi' || refs.length)) {
-    write(2, '입력 오류: --images-json 은 REF 없이 rmi 에만 쓴다\n')
+  if (fromFile && (action !== "rmi" || refs.length)) {
+    write(2, "입력 오류: --images-json 은 REF 없이 rmi 에만 쓴다\n")
     return 2
   }
-  if (!fromFile && ((action === 'rmi') === (refs.length === 0) || (action === 'builder-prune' && refs.length))) {
-    write(2, action === 'rmi' ? '입력 오류: rmi 는 REF 가 하나 이상 필요하다\n' : '입력 오류: builder-prune 은 REF 를 받지 않는다\n')
+  if (!fromFile && ((action === "rmi") === (refs.length === 0) || (action === "builder-prune" && refs.length))) {
+    write(2, action === "rmi" ? "입력 오류: rmi 는 REF 가 하나 이상 필요하다\n" : "입력 오류: builder-prune 은 REF 를 받지 않는다\n")
     return 2
   }
   let rt
@@ -175,19 +175,19 @@ export function main(argv: string[]): number {
   if (fromFile) {
     let survey
     try {
-      survey = readImagesFile(readFileSync(imagesJson, 'utf8'))
+      survey = readImagesFile(readFileSync(imagesJson, "utf8"))
     } catch (error) {
       write(2, `입력을 읽을 수 없다: ${osErrorMessage(error, imagesJson)}\n`)
       return 2
     }
     if (rt && survey.context !== rt.context) {
-      write(2, `입력 오류: 이미지 조사 파일의 context(${survey.context ?? '없음'})가 런타임 ${rt.id} 의 context(${rt.context ?? '없음'})와 다르다\n`)
+      write(2, `입력 오류: 이미지 조사 파일의 context(${survey.context ?? "없음"})가 런타임 ${rt.id} 의 context(${rt.context ?? "없음"})와 다르다\n`)
       return 2
     }
     picked = survey.images.filter((i) => classes.includes(i.class))
     refs = picked.map((i) => i.rmi)
   }
-  const bad = refs.find((r) => r.startsWith('-'))
+  const bad = refs.find((r) => r.startsWith("-"))
   if (bad !== undefined) {
     write(2, `입력 오류: REF 가 -로 시작한다(${bad}). 옵션으로 읽히므로 보내지 않는다\n`)
     return 2
@@ -196,7 +196,7 @@ export function main(argv: string[]): number {
     write(2, `입력 오류: 런타임 ${id} 가 조사 파일에 없다\n`)
     return 2
   }
-  if (!rt.local || rt.kind === 'remote') {
+  if (!rt.local || rt.kind === "remote") {
     write(2, `거부: ${rt.label}(${rt.id}) 는 이 맥 밖의 엔진이다. 맥 밖 엔진의 이미지와 빌드 캐시는 지우지 않는다\n`)
     return 5
   }
@@ -219,12 +219,12 @@ export function main(argv: string[]): number {
     return 4
   }
   if (!isLocalEndpoint(endpoint)) {
-    write(2, `거부: context ${rt.context} 의 엔드포인트가 이 맥의 unix 소켓이 아니다(${endpoint || '비어 있음'}). 맥 밖 엔진의 이미지와 빌드 캐시는 지우지 않는다\n`)
+    write(2, `거부: context ${rt.context} 의 엔드포인트가 이 맥의 unix 소켓이 아니다(${endpoint || "비어 있음"}). 맥 밖 엔진의 이미지와 빌드 캐시는 지우지 않는다\n`)
     return 5
   }
 
-  const commands = action === 'builder-prune' ? [['builder', 'prune', '-af']] : refs.map((ref) => ['rmi', ref])
-  write(1, apply ? '## 실행\n' : '## dry-run (변경 없음, 실제 삭제는 --apply)\n')
+  const commands = action === "builder-prune" ? [["builder", "prune", "-af"]] : refs.map((ref) => ["rmi", ref])
+  write(1, apply ? "## 실행\n" : "## dry-run (변경 없음, 실제 삭제는 --apply)\n")
   write(1, `런타임: ${rt.label}(${rt.id}), context: ${rt.context}\n`)
   if (fromFile) {
     const total = uniqueImageBytes(picked)
@@ -232,14 +232,14 @@ export function main(argv: string[]): number {
   }
   let failed = false
   for (const command of commands) {
-    const shown = dockerArgv(command).join(' ')
+    const shown = dockerArgv(command).join(" ")
     if (!apply) {
       write(1, `[삭제 예정] ${shown}\n`)
       continue
     }
-    if (action === 'builder-prune') {
+    if (action === "builder-prune") {
       const done = runText(dockerArgv(command), { timeoutSec: BUILDER_PRUNE_TIMEOUT })
-      const [ok, text] = settleBuilderPrune(shown, done, () => docker(['system', 'df', '--format', '{{json .}}'], 120))
+      const [ok, text] = settleBuilderPrune(shown, done, () => docker(["system", "df", "--format", "{{json .}}"], 120))
       if (!ok) failed = true
       write(1, text)
       continue

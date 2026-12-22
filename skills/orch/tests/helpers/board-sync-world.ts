@@ -5,15 +5,15 @@
 // board-sync 는 보드 저장소(modules/work-board/store.ts)를 프로세스 안에서 불러 항목을 고친다.
 // state.editOnce({ board, id, fields, firstLine })가 있으면 메모리 모델이 첫 조회 때 한 번 보드를 고친다. 조회 중 사람이 고친 경우를 재현한다.
 
-import assert from 'node:assert/strict'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { afterEach, beforeEach } from 'node:test'
-import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
-import { main } from '../../scripts/board/board-sync.ts'
-import { withBoardGitHub } from '../fixtures/board-github.ts'
-import { inProcess } from './in-process.ts'
+import assert from "node:assert/strict"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { afterEach, beforeEach } from "node:test"
+import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
+import { main } from "../../scripts/board/board-sync.ts"
+import { withBoardGitHub } from "../fixtures/board-github.ts"
+import { inProcess } from "./in-process.ts"
 
 export type Json = Record<string, unknown>
 type Result = { code: number; stdout: string; stderr: string }
@@ -23,27 +23,27 @@ export let board: string
 export let states: Record<string, unknown>
 let memoryGit: MemoryGit
 beforeEach(() => {
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'board-sync-')))
-  board = join(tmp, 'board.json')
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), "board-sync-")))
+  board = join(tmp, "board.json")
   states = {}
   memoryGit = new MemoryGit()
 })
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
 export async function run(args: string[], opts: { env?: Record<string, string> } = {}): Promise<Result> {
-  const orca = join(tmp, 'orca')
+  const orca = join(tmp, "orca")
   const result = await inProcess(() => withBoardGitHub(tmp, () => main(args)), {
     cwd: tmp,
     env: { ORCA: orca, ...opts.env },
     runner: ([command, ...argv], call, refuse) => {
-      if (command === 'git') return memoryGit.run(argv, call)
-      if (command !== orca || !argv.includes('worker-show')) return refuse([command, ...argv])
-      appendFileSync(join(tmp, 'orca-calls.log'), argv.join(' ') + '\n')
-      const { dispatches } = JSON.parse(readFileSync(join(tmp, 'state.json'), 'utf8'))
-      const id = argv[argv.indexOf('--dispatch') + 1]
+      if (command === "git") return memoryGit.run(argv, call)
+      if (command !== orca || !argv.includes("worker-show")) return refuse([command, ...argv])
+      appendFileSync(join(tmp, "orca-calls.log"), argv.join(" ") + "\n")
+      const { dispatches } = JSON.parse(readFileSync(join(tmp, "state.json"), "utf8"))
+      const id = argv[argv.indexOf("--dispatch") + 1]
       const status = dispatches?.[id]
-      const reply = status === undefined ? { ok: false, error: { code: 'dispatch_not_found', message: `Dispatch ${id} was not found.` } } : { ok: true, result: { dispatch: { id, status } } }
-      return { code: reply.ok ? 0 : 1, stdout: JSON.stringify(reply) + '\n', stderr: '', timedOut: false }
+      const reply = status === undefined ? { ok: false, error: { code: "dispatch_not_found", message: `Dispatch ${id} was not found.` } } : { ok: true, result: { dispatch: { id, status } } }
+      return { code: reply.ok ? 0 : 1, stdout: JSON.stringify(reply) + "\n", stderr: "", timedOut: false }
     },
   })
   assert.deepEqual(result.spawned, [])
@@ -57,35 +57,35 @@ export function git(repo: string, ...args: string[]): string {
 }
 
 export function gitRepo(repo = tmp): void {
-  git(repo, 'init', '-q', '-b', 'main')
-  git(repo, 'commit', '--allow-empty', '-qm', 'init')
+  git(repo, "init", "-q", "-b", "main")
+  git(repo, "commit", "--allow-empty", "-qm", "init")
 }
 
 // 설계 머지의 머지 커밋을 만든다. 보드 맞추기가 그 커밋의 설계 문서에서 PR 나눔 표를 읽는다(lib/board/design-table.ts).
 // files 는 { 경로: 글 } 이고, 비우면 설계 문서가 없는 커밋이라 표가 없는 것으로 읽힌다
 export function mergeCommit(pr: string, files: Record<string, string> = {}): string {
-  if (!existsSync(join(tmp, '.git'))) git(tmp, 'init', '-q', '-b', 'main')
+  if (!existsSync(join(tmp, ".git"))) git(tmp, "init", "-q", "-b", "main")
   for (const [file, text] of Object.entries(files)) {
     mkdirSync(dirname(join(tmp, file)), { recursive: true })
     writeFileSync(join(tmp, file), text)
-    git(tmp, 'add', file)
+    git(tmp, "add", file)
   }
-  git(tmp, 'commit', '--allow-empty', '-qm', `merge ${pr}`)
-  const oid = git(tmp, 'rev-parse', 'HEAD')
+  git(tmp, "commit", "--allow-empty", "-qm", `merge ${pr}`)
+  const oid = git(tmp, "rev-parse", "HEAD")
   states[`merge:${pr}`] = { mergeCommit: { oid } }
   return oid
 }
 
 // 보드를 쓰고 동기화한 뒤 종료 코드와 id 별 항목을 낸다
 export async function sync(items: Json[], extra: string[] = [], opts: { env?: Record<string, string> } = {}): Promise<{ code: number; board: Record<string, Json>; result: Result }> {
-  writeFileSync(join(tmp, 'state.json'), JSON.stringify(states))
+  writeFileSync(join(tmp, "state.json"), JSON.stringify(states))
   writeFileSync(board, JSON.stringify({ items }))
-  const result = await run(['--board', board, '--repo', tmp, ...extra], opts)
+  const result = await run(["--board", board, "--repo", tmp, ...extra], opts)
   return { code: result.code, board: load(), result }
 }
 
 export function load(): Record<string, Json> {
-  const items = (JSON.parse(readFileSync(board, 'utf8')) as { items: Json[] }).items
+  const items = (JSON.parse(readFileSync(board, "utf8")) as { items: Json[] }).items
   return Object.fromEntries(items.map((item) => [String(item.id), item]))
 }
 
@@ -95,10 +95,10 @@ export const worker = (role: string, worktree: string, dispatch: string, extra =
   role,
   worktree,
   dispatch,
-  branch: 'feat/a',
+  branch: "feat/a",
   pr: null,
-  at: '2026-01-01',
-  status: 'working',
+  at: "2026-01-01",
+  status: "working",
   endedAt: null,
   ...extra,
 })

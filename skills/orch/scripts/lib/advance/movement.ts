@@ -43,41 +43,41 @@
 //   워크트리 상태가 있는 재촉 기록은 열린 dispatch 가 다시 멈출 때까지 둔다.
 // 조회(collectWorkers, collectStages)는 worker 목록, 워크트리 파일, git, 보드를 읽어 판정 함수에 넘긴다. 쓰지 않는다.
 
-import { worktreeOf, judgeWorker, openRows, pendingStep, stalledStages, idleNotices as compareIdle, readRecords as readMovement } from '../../core/movement.ts'
-import type { IdleRecord as CoreIdleRecord, Json, MovementSettings, ScreenMark, WorkerVerdict, StageVerdict } from '../../core/movement.ts'
-import { boardWorkerRows } from '../../core/board-workers.ts'
-import { objectOr } from '../../core/json.ts'
-import { firstPendingStep, mayHaveStepMark } from './auto-advance.ts'
-import { autoAdvanceOf } from '../../core/auto-advance.ts'
-import { stepLaunches } from './step-launches.ts'
-import type { StageOptions } from '../../core/movement.ts'
-import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, isAbsolute, join } from 'node:path'
-import { boardOwnership, itemSteps, readBoard } from '../board/board.ts'
-import { hideEventTag } from '../../../../../extensions/work-board/hooks/event-tags.js'
-import { parseStepMark } from '../../../../../extensions/work-board/hooks/step-marks.js'
-import { liveWorkerOn } from '../../core/workers.ts'
-import { launchWaits, type LaunchWait } from '../launch/launch-queue.ts'
-import { loadConfig } from '../config.ts'
-import { readKeys } from '../../core/config-zone.ts'
-import { inside } from '../fs.ts'
-import { git, gitMayFind, mainCheckout } from '../git.ts'
-import { machineDir } from '../machine/machine.ts'
-import { boardPath } from '../board/board-file.ts'
-import { boardRepo } from '../coordinator/main-guard.ts'
-import { pathOf } from '../paths.ts'
-import { worktreePaths } from '../worker/workers.ts'
-import type { workerRows } from '../worker/workers.ts'
+import { worktreeOf, judgeWorker, openRows, pendingStep, stalledStages, idleNotices as compareIdle, readRecords as readMovement } from "../../core/movement.ts"
+import type { IdleRecord as CoreIdleRecord, Json, MovementSettings, ScreenMark, WorkerVerdict, StageVerdict } from "../../core/movement.ts"
+import { boardWorkerRows } from "../../core/board-workers.ts"
+import { objectOr } from "../../core/json.ts"
+import { firstPendingStep, mayHaveStepMark } from "./auto-advance.ts"
+import { autoAdvanceOf } from "../../core/auto-advance.ts"
+import { stepLaunches } from "./step-launches.ts"
+import type { StageOptions } from "../../core/movement.ts"
+import { createHash, randomUUID } from "node:crypto"
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { basename, dirname, isAbsolute, join } from "node:path"
+import { boardOwnership, itemSteps, readBoard } from "../board/board.ts"
+import { hideEventTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
+import { parseStepMark } from "../../../../../extensions/work-board/hooks/step-marks.js"
+import { liveWorkerOn } from "../../core/workers.ts"
+import { launchWaits, type LaunchWait } from "../launch/launch-queue.ts"
+import { loadConfig } from "../config.ts"
+import { readKeys } from "../../core/config-zone.ts"
+import { inside } from "../fs.ts"
+import { git, gitMayFind, mainCheckout } from "../git.ts"
+import { machineDir } from "../machine/machine.ts"
+import { boardPath } from "../board/board-file.ts"
+import { boardRepo } from "../coordinator/main-guard.ts"
+import { pathOf } from "../paths.ts"
+import { worktreePaths } from "../worker/workers.ts"
+import type { workerRows } from "../worker/workers.ts"
 
-export const SKIP_DIRS: ReadonlySet<string> = new Set(['.git', 'node_modules', 'build', 'dist', 'out', '.gradle', '.omc', '.orch', '.venv', '__pycache__', 'target'])
+export const SKIP_DIRS: ReadonlySet<string> = new Set([".git", "node_modules", "build", "dist", "out", ".gradle", ".omc", ".orch", ".venv", "__pycache__", "target"])
 // 큰 워크트리에서 틱이 길어지지 않게 보는 파일 수의 상한이다. 넘으면 그때까지 본 가장 늦은 시각을 쓴다
 export const MTIME_BUDGET = 4000
 
 // config.json 의 pipeline.idle_min(0 이상의 수, 기본 30. 0 이면 idle 을 보지 않는다)과 pipeline.idle_exited(참거짓, 기본 true).
 // 값이 틀리면 ConfigError 다
 export function movementSettings(repo: string): MovementSettings {
-  const { idle_min, idle_exited } = readKeys(loadConfig(repo), 'pipeline', ['idle_min', 'idle_exited'])
+  const { idle_min, idle_exited } = readKeys(loadConfig(repo), "pipeline", ["idle_min", "idle_exited"])
   return { idleMin: idle_min, exited: idle_exited }
 }
 
@@ -116,15 +116,15 @@ export function latestMtime(path: string, budget = MTIME_BUDGET): number | null 
 
 // 워크트리 브랜치의 마지막 커밋 시각(ms). 읽지 못하면 null
 export function lastCommitMs(path: string): number | null {
-  const done = git(path, ['log', '-1', '--format=%ct'])
+  const done = git(path, ["log", "-1", "--format=%ct"])
   const sec = Number(done.stdout.trim())
   return done.code === 0 && Number.isFinite(sec) && sec > 0 ? sec * 1000 : null
 }
 
 // porcelain v2 에 HEAD 와 인덱스의 blob ID 가 있다. 작업 파일은 같은 경로에서 내용을 다시 고친 경우도 본다.
 export function worktreeState(path: string | null): string | null {
-  if (!path || !isAbsolute(path) || !existsSync(join(path, '.git'))) return null
-  const status = git(path, ['--no-optional-locks', 'status', '--porcelain=v2', '--branch', '--no-renames', '--untracked-files=all', '-z'])
+  if (!path || !isAbsolute(path) || !existsSync(join(path, ".git"))) return null
+  const status = git(path, ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--no-renames", "--untracked-files=all", "-z"])
   if (status.code !== 0) return null
   return statusState(path, status.stdout)
 }
@@ -132,25 +132,25 @@ export function worktreeState(path: string | null): string | null {
 // worktreeState 의 hash. stdout 은 그 워크트리의 `git status --porcelain=v2 --branch -z` 출력이다. branch.oid 로 시작하지 않으면 null 이다.
 // branch.oid 밖의 머리 줄(upstream 같은 것)은 보지 않는다. 바뀐 파일과 추적하지 않는 파일은 작업 파일의 내용도 hash 에 넣는다
 export function statusState(path: string, stdout: string): string | null {
-  if (!stdout.startsWith('# branch.oid ')) return null
-  const hash = createHash('sha256')
-  for (const record of stdout.split('\0')) {
-    if (record.startsWith('# ') && !record.startsWith('# branch.oid ')) continue
-    hash.update(record).update('\0')
+  if (!stdout.startsWith("# branch.oid ")) return null
+  const hash = createHash("sha256")
+  for (const record of stdout.split("\0")) {
+    if (record.startsWith("# ") && !record.startsWith("# branch.oid ")) continue
+    hash.update(record).update("\0")
     const kind = record[0]
-    const fields = kind === '1' ? 8 : kind === 'u' ? 10 : kind === '?' ? 1 : 0
+    const fields = kind === "1" ? 8 : kind === "u" ? 10 : kind === "?" ? 1 : 0
     if (!fields) continue
-    const file = join(path, record.split(' ').slice(fields).join(' '))
+    const file = join(path, record.split(" ").slice(fields).join(" "))
     try {
       const stat = lstatSync(file)
       const content = stat.isFile() ? readFileSync(file) : stat.isSymbolicLink() ? readlinkSync(file) : null
-      if (content !== null) hash.update(createHash('sha256').update(content).digest())
+      if (content !== null) hash.update(createHash("sha256").update(content).digest())
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return null
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") return null
       // 지운 파일은 status 에 이미 들어 있다.
     }
   }
-  return hash.digest('hex')
+  return hash.digest("hex")
 }
 
 export type IdleRecord = CoreIdleRecord & { worktreeState?: string }
@@ -161,12 +161,12 @@ export function readRecords(value: unknown) {
   const workers: Record<string, IdleRecord> = parsed.workers
   for (const [dispatch, record] of Object.entries(workers)) {
     const snapshot = objectOr(input[dispatch]).worktreeState
-    if (record.reason === 'idle' && typeof snapshot === 'string') record.worktreeState = snapshot
+    if (record.reason === "idle" && typeof snapshot === "string") record.worktreeState = snapshot
   }
   const idleItems = new Map<string, IdleItemRecord>()
   for (const [id, raw] of Object.entries(objectOr(objectOr(value).idleItems))) {
     const { since, fired } = objectOr(raw)
-    if (typeof since === 'number' && Number.isFinite(since) && typeof fired === 'boolean') idleItems.set(id, { since, fired })
+    if (typeof since === "number" && Number.isFinite(since) && typeof fired === "boolean") idleItems.set(id, { since, fired })
   }
   return { ...parsed, workers, idleItems: Object.fromEntries(idleItems) }
 }
@@ -195,7 +195,7 @@ export function idleNotices(previous: Record<string, IdleRecord>, verdicts: Work
   const comparable = { ...previous }
   const states = new Map<string, string>()
   for (const v of verdicts) {
-    if (v.reason !== 'idle') continue
+    if (v.reason !== "idle") continue
     const current = snapshot(v.worktree)
     if (current === null) continue
     states.set(v.dispatch, current)
@@ -217,14 +217,14 @@ export function idleNotices(previous: Record<string, IdleRecord>, verdicts: Work
 
 // 같은 머신의 다른 저장소에서 메시지를 보내도 루프와 같은 dispatch 기록을 쓴다.
 function holdFile(dispatch: string): string {
-  const key = createHash('sha256').update(dispatch).digest('hex')
-  return join(machineDir(), 'worker-holds', `${key}.json`)
+  const key = createHash("sha256").update(dispatch).digest("hex")
+  return join(machineDir(), "worker-holds", `${key}.json`)
 }
 
 export function workerHold(dispatch: string): string | null {
   try {
-    const { condition } = objectOr(JSON.parse(readFileSync(holdFile(dispatch), 'utf8')))
-    return typeof condition === 'string' && condition ? condition : null
+    const { condition } = objectOr(JSON.parse(readFileSync(holdFile(dispatch), "utf8")))
+    return typeof condition === "string" && condition ? condition : null
   } catch {
     return null
   }
@@ -289,7 +289,7 @@ export function collectWorkers(input: {
   return { verdicts, read, errors, live }
 }
 
-type BoardMovementContext = { openPrs?: StageOptions['openPrs']; dispatches?: ReadonlySet<string>; branches?: Map<string, string> }
+type BoardMovementContext = { openPrs?: StageOptions["openPrs"]; dispatches?: ReadonlySet<string>; branches?: Map<string, string> }
 
 // 보드의 멈춘 단계. idleMin 이 0 이거나 보드 파일이 없으면 빈 목록이고, 읽지 못하면 Error 다
 export function collectStages(repo: string, live: ReadonlySet<string>, settings: MovementSettings, now: number, context: BoardMovementContext = {}): StageVerdict[] {
@@ -312,7 +312,7 @@ export function collectBoardMovement(
   const owner = boardRepo(repo, file)
   const localBoard = owner === root || (!gitMayFind(owner) && inside(owner, root))
   const items = rows.filter(
-    (item) => ownItems.has(String(item.id)) || (localBoard && !boardWorkerRows(item).some((row) => row.dispatch) && !foreignWorktrees.has(basename(String(item.worktree ?? '')))),
+    (item) => ownItems.has(String(item.id)) || (localBoard && !boardWorkerRows(item).some((row) => row.dispatch) && !foreignWorktrees.has(basename(String(item.worktree ?? "")))),
   )
   const recent = (path: string) => {
     const ms = latestMtime(path)
@@ -320,11 +320,11 @@ export function collectBoardMovement(
   }
   const autoAdvance = autoAdvanceOf(loadConfig(repo))
   const branches = context.branches ?? worktreePaths(repo)
-  const steps = new Map<string, { mark: 'auto' | 'ask' | 'wait' | null; step: string; launches: ReturnType<typeof stepLaunches> }>()
+  const steps = new Map<string, { mark: "auto" | "ask" | "wait" | null; step: string; launches: ReturnType<typeof stepLaunches> }>()
   for (const item of items) {
-    if (!['doing', 'wait'].includes(String(item.status)) || !mayHaveStepMark(item)) continue
+    if (!["doing", "wait"].includes(String(item.status)) || !mayHaveStepMark(item)) continue
     const step = firstPendingStep(file, item)
-    if (step) steps.set(String(item.id), { mark: step.mark, step: step.key, launches: step.mark === 'auto' ? stepLaunches(repo, String(item.id), step.key) : [] })
+    if (step) steps.set(String(item.id), { mark: step.mark, step: step.key, launches: step.mark === "auto" ? stepLaunches(repo, String(item.id), step.key) : [] })
   }
   const stages =
     settings.idleMin === 0
@@ -355,34 +355,34 @@ function idleBoardItems(
   const idle: IdleItem[] = []
   for (const item of items) {
     const { id } = item
-    if (typeof id !== 'string' || item.status !== 'doing') continue
+    if (typeof id !== "string" || item.status !== "doing") continue
     const steps = itemSteps(item)
     const step = steps.length ? steps.find((row) => !row.done)?.text : pendingStep(item)
     if (!step) continue
     const mark = (parseStepMark(step) ?? parseStepMark(`1. ${step}`))?.mark
-    if (mark === 'wait' || mark === 'ask') continue
-    const worktree = typeof item.worktree === 'string' ? item.worktree.trim() || null : null
-    const branch = typeof item.branch === 'string' ? item.branch.trim() || null : null
+    if (mark === "wait" || mark === "ask") continue
+    const worktree = typeof item.worktree === "string" ? item.worktree.trim() || null : null
+    const branch = typeof item.branch === "string" ? item.branch.trim() || null : null
     if (liveWorkerOn({ worktree, branch }, live.paths, branches)) continue
     const workers = boardWorkerRows(item)
-    if (workers.some((row) => (row.dispatch && live.dispatches.has(row.dispatch)) || (row.status === 'working' && liveWorkerOn(row, live.paths, branches)))) continue
+    if (workers.some((row) => (row.dispatch && live.dispatches.has(row.dispatch)) || (row.status === "working" && liveWorkerOn(row, live.paths, branches)))) continue
     const names = new Set([worktree, branch ? branches.get(branch) : null, ...workers.map((row) => row.worktree)].flatMap((path) => (path ? [basename(path)] : [])))
     if (queued.some((row) => row.item === id || (!row.item && row.worktree && names.has(basename(row.worktree))))) continue
     const key = hideEventTag(step)
-    if (mark === 'auto' && launchesOf(id, key).some((row) => live.dispatches.has(row.dispatch) || liveWorkerOn({ worktree: null, branch: row.branch }, live.paths, branches))) continue
+    if (mark === "auto" && launchesOf(id, key).some((row) => live.dispatches.has(row.dispatch) || liveWorkerOn({ worktree: null, branch: row.branch }, live.paths, branches))) continue
     idle.push({ id, step: key })
   }
   return idle
 }
 
 // 화면 기록(<orch 루트>/state/movement.json 의 screens)을 읽는다. 상주 루프가 쓰고 stalled-workers, orch-status 는 읽기만 한다. 없거나 읽지 못하면 빈 기록이다
-export function screenMarks(repo: string): ReturnType<typeof readRecords>['screens'] {
+export function screenMarks(repo: string): ReturnType<typeof readRecords>["screens"] {
   try {
-    return readRecords(JSON.parse(readFileSync(join(pathOf('state', repo), 'movement.json'), 'utf8'))).screens
+    return readRecords(JSON.parse(readFileSync(join(pathOf("state", repo), "movement.json"), "utf8"))).screens
   } catch {
     return {}
   }
 }
 
-export { DEFAULT_IDLE_MIN, worktreeOf, livenessOf, tailHash, markScreen, judgeWorker, openRows, pendingStep, stalledStages, stageNotices, workerLine, stageLine } from '../../core/movement.ts'
-export type { Json, MovementSettings, ScreenMark, WorkerVerdict, StageVerdict, StageRecord } from '../../core/movement.ts'
+export { DEFAULT_IDLE_MIN, worktreeOf, livenessOf, tailHash, markScreen, judgeWorker, openRows, pendingStep, stalledStages, stageNotices, workerLine, stageLine } from "../../core/movement.ts"
+export type { Json, MovementSettings, ScreenMark, WorkerVerdict, StageVerdict, StageRecord } from "../../core/movement.ts"

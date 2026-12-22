@@ -1,19 +1,19 @@
-import { boardApprovalReader } from '../../../skills/orch/scripts/lib/board-queries/board-approval-view.ts'
-import { readBoardWorkers } from '../../../skills/orch/scripts/lib/board-queries/board-worker-list.ts'
-import { readBoardTerminals } from '../../../skills/orch/scripts/lib/board-queries/board-terminal-list.ts'
-import { autoAlertKind, isQuestionCandidate, STOP_NOTES, stopReason as stopReasonOf } from '../../../skills/orch/scripts/lib/board-queries/board-question-alerts.ts'
-import { BOARD_FILE, LEGACY_BOARD_FILES } from '../../../modules/work-board/locations.ts'
-import { isBoardPriority } from '../../../modules/work-board/priority.ts'
-import { answeringDispatches, boardActivity } from '../../../modules/work-board/activity.ts'
-import { hasPrRows, prRowsOf, rowMerged, rowViews, rowsProgress } from '../../../modules/work-board/pr-rows.ts'
-import { compareFosPluginVersions } from '../../../modules/kit/fos-plugin-version.ts'
-import { boardFormatProblem } from '../../../modules/work-board/format.ts'
-import { normalizeLines, openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReasons } from './wait-reasons.js'
-import { requestDisplayName, requestView } from './request-tag.js'
-import { PR_MS, createNetworkPoll } from './network-poll.js'
-import { updateSchedules, visibleSchedules, sortSchedules, scheduleLine, scheduleDetail, scheduleSoon } from './schedules.js'
+import { boardApprovalReader } from "../../../skills/orch/scripts/lib/board-queries/board-approval-view.ts"
+import { readBoardWorkers } from "../../../skills/orch/scripts/lib/board-queries/board-worker-list.ts"
+import { readBoardTerminals } from "../../../skills/orch/scripts/lib/board-queries/board-terminal-list.ts"
+import { autoAlertKind, isQuestionCandidate, STOP_NOTES, stopReason as stopReasonOf } from "../../../skills/orch/scripts/lib/board-queries/board-question-alerts.ts"
+import { BOARD_FILE, LEGACY_BOARD_FILES } from "../../../modules/work-board/locations.ts"
+import { isBoardPriority } from "../../../modules/work-board/priority.ts"
+import { answeringDispatches, boardActivity } from "../../../modules/work-board/activity.ts"
+import { hasPrRows, prRowsOf, rowMerged, rowViews, rowsProgress } from "../../../modules/work-board/pr-rows.ts"
+import { compareFosPluginVersions } from "../../../modules/kit/fos-plugin-version.ts"
+import { boardFormatProblem } from "../../../modules/work-board/format.ts"
+import { normalizeLines, openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReasons } from "./wait-reasons.js"
+import { requestDisplayName, requestView } from "./request-tag.js"
+import { PR_MS, createNetworkPoll } from "./network-poll.js"
+import { updateSchedules, visibleSchedules, sortSchedules, scheduleLine, scheduleDetail, scheduleSoon } from "./schedules.js"
 // 단계 줄과 대기 사유는 wait-reasons.js 가 갖는다. 이 창의 이름으로 불러 쓰던 곳(테스트, orch 훅)을 위해 다시 내보낸다
-export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReasons } from './wait-reasons.js'
+export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReasons } from "./wait-reasons.js"
 /** @typedef {import('../../../types/index.d.ts').BoardSchedule} BoardSchedule */
 
 // 저장소의 작업 현황을 창과 상태 줄에 보여 준다.
@@ -50,8 +50,8 @@ export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReason
 //   4. 플러그인 버전: 이 mod 가 실린 설치본($.plugin.root)과 원격 main 의 커밋, plugin.json version 을 비교한다.
 // 파일과 로컬 명령은 계속 읽는다. 네트워크 조회는 network-poll.js 가 창 표시와 최근 입력, 조회별 주기로 제한한다.
 
-const PANE = 'work-board'
-const SCHEDULES_REF = { plugin: 'fos-skills', key: 'board-schedules', id: 'current' }
+const PANE = "work-board"
+const SCHEDULES_REF = { plugin: "fos-skills", key: "board-schedules", id: "current" }
 /** @type {BoardSchedule[]} */
 let schedules = []
 
@@ -71,7 +71,7 @@ export async function watchSchedule($, e, next) {
       const updated = updateSchedules(schedules, e, result, at)
       if (updated !== schedules) {
         schedules = updated
-        $.ui.invalidate('ui.render')
+        $.ui.invalidate("ui.render")
       }
       return result
     }
@@ -81,7 +81,7 @@ export async function watchSchedule($, e, next) {
       const saved = Number.isInteger(held.version) ? await $.state.set(SCHEDULES_REF, updated, { ifVersion: held.version }) : await $.state.set(SCHEDULES_REF, updated)
       if (saved.isSet) {
         schedules = updated
-        $.ui.invalidate('ui.render')
+        $.ui.invalidate("ui.render")
         break
       }
       held = await $.state.get(SCHEDULES_REF)
@@ -89,7 +89,7 @@ export async function watchSchedule($, e, next) {
     const latest = updateSchedules(visibleSchedules(held.value, at), e, result, at)
     if (!sameSchedules(schedules, latest)) {
       schedules = latest
-      $.ui.invalidate('ui.render')
+      $.ui.invalidate("ui.render")
     }
   } catch {
     /* 보드 상태 오류가 예약 도구의 결과를 바꾸지 않는다 */
@@ -98,7 +98,7 @@ export async function watchSchedule($, e, next) {
 }
 
 // PR 번호를 링크로 그릴 때 쓰는 저장소 주소. PR 조회 때 비어 있으면 orch 공유 캐시로 읽는다.
-let repoUrl = ''
+let repoUrl = ""
 
 let repoUrlLoading = false
 
@@ -106,10 +106,10 @@ let repoUrlLoading = false
 function loadRepoUrl($) {
   if (repoUrl || repoUrlLoading) return
   repoUrlLoading = true
-  github($, 'url')
+  github($, "url")
     .then((stdout) => {
       repoUrl = stdout.trim()
-      if (repoUrl) $.ui.invalidate('ui.render')
+      if (repoUrl) $.ui.invalidate("ui.render")
     })
     .catch(() => {})
     .finally(() => {
@@ -119,22 +119,22 @@ function loadRepoUrl($) {
 
 // 업무 주소 앞에 붙일 머리말. 두레이 주소면 「두레이」, 그 밖은 「업무」 다
 export function taskTag(url) {
-  return /(^|\.)dooray\.com$/.test(hostOf(url)) ? '두레이' : '업무'
+  return /(^|\.)dooray\.com$/.test(hostOf(url)) ? "두레이" : "업무"
 }
 
 function hostOf(url) {
   try {
     return new URL(url).hostname
   } catch {
-    return ''
+    return ""
   }
 }
 
 // 항목의 pr 칸(숫자 하나나 「492, 495」 문자열)에서 PR 번호를 모두 뽑는다
 export function prNumbers(value) {
-  if (typeof value === 'number') return [value]
+  if (typeof value === "number") return [value]
   return (
-    String(value || '')
+    String(value || "")
       .match(/\d+/g)
       ?.map(Number) || []
   )
@@ -142,35 +142,35 @@ export function prNumbers(value) {
 
 // 번호와 주소를 제목과 분리한 업무 칩. 도구 이름은 저장소 설정에서 받고 없으면 주소 호스트로 정한다.
 export function taskChip(item, tool) {
-  const ref = typeof item['task-ref'] === 'string' && item['task-ref'] ? item['task-ref'] : ''
-  const url = typeof item.task === 'string' && /^https?:\/\//.test(item.task) ? item.task : ''
+  const ref = typeof item["task-ref"] === "string" && item["task-ref"] ? item["task-ref"] : ""
+  const url = typeof item.task === "string" && /^https?:\/\//.test(item.task) ? item.task : ""
   if (!ref && !url) return null
-  return { tag: (tool && tool.name) || (url ? taskTag(url) : '업무'), label: ref, href: url }
+  return { tag: (tool && tool.name) || (url ? taskTag(url) : "업무"), label: ref, href: url }
 }
 // 이슈를 연결한 항목의 맡은 쪽 칩. claim 칸(orch board claim 이 쓴 표시 글)을 그리고 이슈로 연결한다.
 // 판정 전이라 claim 칸이 없으면 「확인 전」 으로 그린다. 이슈 칸이 없는 항목은 칩이 없다
 export function claimChip(item) {
-  const issue = typeof item.issue === 'string' && item.issue.startsWith('https://github.com/') ? item.issue : ''
+  const issue = typeof item.issue === "string" && item.issue.startsWith("https://github.com/") ? item.issue : ""
   if (!issue) return null
-  const claim = typeof item.claim === 'string' && item.claim ? item.claim : '맡은 쪽 확인 전'
-  return { tag: '이슈 #' + issue.replace(/.*\//, ''), label: claim, href: issue }
+  const claim = typeof item.claim === "string" && item.claim ? item.claim : "맡은 쪽 확인 전"
+  return { tag: "이슈 #" + issue.replace(/.*\//, ""), label: claim, href: issue }
 }
-let taskTool = { root: '', name: null }
+let taskTool = { root: "", name: null }
 async function loadTaskTool($, force = false) {
   const root = await boardRoot($)
   if (!force && taskTool.root === root) return
   taskTool = { root, name: null }
   if (!root) return
   try {
-    const result = JSON.parse(await run($, ['node', '--disable-warning=ExperimentalWarning', $.plugin.root + '/extensions/work-board/bin/task-tool.ts', '--repo', root]))
-    if (taskTool.root === root) taskTool.name = typeof result.name === 'string' ? result.name : null
+    const result = JSON.parse(await run($, ["node", "--disable-warning=ExperimentalWarning", $.plugin.root + "/extensions/work-board/bin/task-tool.ts", "--repo", root]))
+    if (taskTool.root === root) taskTool.name = typeof result.name === "string" ? result.name : null
   } catch {}
 }
 const FILE_MS = 5000
 const LIVE_MS = 45000
 const WORKING_FRAME_MS = 120
-const WORKING_FRAMES = ['·', '✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳', '✢']
-const INTERACTIVE_PANE_SURFACES = ['terminal', 'desktop', 'vscode']
+const WORKING_FRAMES = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"]
+const INTERACTIVE_PANE_SURFACES = ["terminal", "desktop", "vscode"]
 const COMMAND_TIMEOUT_MS = 20000
 // orch 의 저장소 잠금 대기(최대 65초) 뒤 gh 가 끝날 시간도 확보한다.
 const GITHUB_TIMEOUT_MS = 90000
@@ -192,60 +192,60 @@ const SELF_RETRY_MS = 10000 // worker 여부를 모를 때(조회 실패나 Orca
 const PRESS_TIMEOUT_MS = 90000
 const REAL_ARM_MS = 10000 // real 대기의 「승인」 을 처음 누른 뒤 다시 눌러야 하는 기한
 const APPROVAL_OLD_MS = 24 * 60 * 60 * 1000
-const APPROVAL_KINDS = { post: '글 등록', spec: '스펙 확인', step: '단계 진행 허락', real: 'real 쓰기', command: '직접 실행' }
+const APPROVAL_KINDS = { post: "글 등록", spec: "스펙 확인", step: "단계 진행 허락", real: "real 쓰기", command: "직접 실행" }
 const SECTIONS = [
-  { status: 'decide', label: '결정 필요', color: 'red', mark: '◆' },
-  { status: 'doing', label: '진행 중', color: 'yellow', mark: '▶' },
-  { status: 'wait', label: '대기', color: 'cyan', mark: '◇' },
-  { status: 'done', label: '완료', color: 'green', mark: '✓' },
+  { status: "decide", label: "결정 필요", color: "red", mark: "◆" },
+  { status: "doing", label: "진행 중", color: "yellow", mark: "▶" },
+  { status: "wait", label: "대기", color: "cyan", mark: "◇" },
+  { status: "done", label: "완료", color: "green", mark: "✓" },
 ]
 
 let board = null
-let boardPath = ''
+let boardPath = ""
 // 새 보드가 없고 옛 위치에 보드 파일이 남았을 때 { old: 옛 경로, fresh: 옮길 경로 }, 아니면 null
 let legacyBoard = null
-let raw = ''
+let raw = ""
 let now = 0
 let doneOpen = false // 완료 칸을 펼친다. 눌러서 펼치고 접는다. 창 메모리에만 둔다
 let folded = new Set() // 접힌 보기에서 요약 줄을 눌러 펼친 목록. 「<항목 id>:<종류>」 (종류: done, todo, workers). 창 메모리에만 둔다
-let authorFilter = '' // a: 열린 PR 을 이 작성자의 것만 보인다. 빈 값은 전체다
+let authorFilter = "" // a: 열린 PR 을 이 작성자의 것만 보인다. 빈 값은 전체다
 
 // 실제 상태. 읽지 못한 원천은 error 에 이유를 남기고 나머지는 그린다.
 // marks 는 bin/worker-marks.ts 의 판정(dispatch 에서 WorkerMark 로), movement 는 그 settings, alertNotes 는 worker 마다의 최근 자동 알림 글이다
 // queue 는 bin/merge-queue.ts 의 출력(parseQueueView)이다. 읽지 못했으면 null 이고 이유는 errors.queue 다
-let live = { at: 0, runId: '', workers: null, questions: null, prs: null, marks: null, movement: null, queue: null, alertNotes: [], errors: {} }
+let live = { at: 0, runId: "", workers: null, questions: null, prs: null, marks: null, movement: null, queue: null, alertNotes: [], errors: {} }
 let liveBusy = false
 let motionEnabled = false
 let motionTimer
 let motionFrame = 0
 const networkPoll = createNetworkPoll()
 let networkPaused = true
-let prsReadAt = ''
+let prsReadAt = ""
 
 let feedbackCount = 0
 let feedbackBusy = false
 
-let approvals = { open: [], error: '' }
+let approvals = { open: [], error: "" }
 let readApprovalView = null
 // bin/approvals.ts self 의 결과. 한 번 worker 로 본 터미널은 계속 worker 로 둔다.
 // late 는 worker 를 모르는(null) 까닭이 Orca 응답 지연(조회나 self 프로세스의 시간 초과)인지, ms 는 그 조회에 걸린 시간이다
-let approvalSelf = { known: false, terminal: null, worker: null, late: false, ms: 0, detail: '' }
+let approvalSelf = { known: false, terminal: null, worker: null, late: false, ms: 0, detail: "" }
 let approvalSelfRetried = false // 모름 뒤 짧은 간격의 다시 확인을 이미 걸었는지. 판정이 나면 푼다
 let approvalSelfBusy = false
-let approvalOrigin = 'none' // 마지막 ui.press, ui.input 이벤트의 origin.kind. 나중에 확인할 기록이고 버튼을 막는 조건이 아니다
+let approvalOrigin = "none" // 마지막 ui.press, ui.input 이벤트의 origin.kind. 나중에 확인할 기록이고 버튼을 막는 조건이 아니다
 let armed = null // real 대기의 「승인」 을 처음 누른 { key, until }
 let approvalForm = null // 글칸을 연 카드의 버전과 동작
-let approvalsRoot = '' // 승인 대기를 읽는 주 checkout
+let approvalsRoot = "" // 승인 대기를 읽는 주 checkout
 let approvalSelfFull = false // released 까지 읽은 전체 조회가 한 번 성공했는지. 그 전에는 --live 로 넘어가지 않는다
 let approvalReaderSkips = 0 // 조회 준비가 실패한 동안 5초마다 다시 부르지 않고 열두 번에 한 번만 부른다
 const pressing = new Map()
 
 // 플러그인 버전. install 은 설치본(installOf), latest 는 main 의 { commit, version } 이나 { error }, 아직 읽지 않았으면 undefined
-let plugin = { name: '', repository: '', install: null, error: '', latest: undefined, installedNewer: '', reloadFailedVersion: '' }
+let plugin = { name: "", repository: "", install: null, error: "", latest: undefined, installedNewer: "", reloadFailedVersion: "" }
 let versionBusy = false
 let updating = false
 let reloadInFlight = false
-let reloadQueuedVersion = ''
+let reloadQueuedVersion = ""
 
 // ---- 외부 명령 출력을 그릴 값으로 바꾸는 순수 함수(테스트가 직접 부른다) ----
 
@@ -266,18 +266,18 @@ export function countQuestions(stdout, runId) {
 // shown(원본 메시지 → 참거짓)을 주면 보이는 미답변을 그것이 참인 것으로 줄인다. 답 기준선(가장 늦게 답한 질문)은 모든 질문에서 정한다.
 // 턴 종료 알림은 답을 받았어도 질문의 답 기준선에 넣지 않는다. 그 밖의 자동 알림에 대한 답은 기준선에 넣는다.
 export function parseQuestions(stdout, runId, keyOf = null, shown = null) {
-  const data = JSON.parse(String(stdout).replace(/[\u0000-\u001f]/g, ' '))
-  if (data.ok === false) throw new Error('질문 기록 조회 실패')
+  const data = JSON.parse(String(stdout).replace(/[\u0000-\u001f]/g, " "))
+  if (data.ok === false) throw new Error("질문 기록 조회 실패")
   const rows = (data.result || data).messages
-  if (!Array.isArray(rows) || rows.some((m) => !m || typeof m !== 'object')) throw new Error('질문 기록을 읽지 못했어요')
+  if (!Array.isArray(rows) || rows.some((m) => !m || typeof m !== "object")) throw new Error("질문 기록을 읽지 못했어요")
   const messages = rows.filter((m) => !runId || m.run_id === runId)
-  const answered = new Set(messages.filter((m) => m.thread_id && m.id !== m.thread_id && m.to_handle && m.to_handle !== 'run:' + (runId || m.run_id)).map((m) => m.thread_id))
-  const asked = [...new Map(messages.filter((m) => isQuestionCandidate(m) && m.id && m.to_handle === 'run:' + (runId || m.run_id)).map((m) => [m.id, m])).values()].map((m, order) => {
+  const answered = new Set(messages.filter((m) => m.thread_id && m.id !== m.thread_id && m.to_handle && m.to_handle !== "run:" + (runId || m.run_id)).map((m) => m.thread_id))
+  const asked = [...new Map(messages.filter((m) => isQuestionCandidate(m) && m.id && m.to_handle === "run:" + (runId || m.run_id)).map((m) => [m.id, m])).values()].map((m, order) => {
     const payload = payloadOf(m)
-    let dispatch = String(payload?.dispatchId || m.from_handle || '').replace(/^dispatch:/, '')
-    let text = String(payload?.question || m.body || '')
-    const key = (keyOf && keyOf(m)) || dispatch || 'id:' + m.id
-    return { id: m.id, type: m.type, dispatch, text: text.trim(), at: m.created_at || '', key, order, answered: answered.has(m.id), message: m }
+    let dispatch = String(payload?.dispatchId || m.from_handle || "").replace(/^dispatch:/, "")
+    let text = String(payload?.question || m.body || "")
+    const key = (keyOf && keyOf(m)) || dispatch || "id:" + m.id
+    return { id: m.id, type: m.type, dispatch, text: text.trim(), at: m.created_at || "", key, order, answered: answered.has(m.id), message: m }
   })
   const later = (a, b) => (a.at === b.at ? a.order > b.order : a.at > b.at)
   const groups = new Map()
@@ -302,9 +302,9 @@ const notAutoAlert = (m) => !autoAlertKind(m)
 // 자동 알림 하나를 worker 줄 글로. 오류는 「오류: <요약>」, 멈춤 보고는 STOP_NOTES 다. 글이 없으면 ''
 export function alertNoteText(m) {
   const kind = autoAlertKind(m)
-  if (kind === 'error') return '오류: ' + errorSummary(m)
-  if (kind === 'stop') return STOP_NOTES[stopReasonOf(m)] || ''
-  return ''
+  if (kind === "error") return "오류: " + errorSummary(m)
+  if (kind === "stop") return STOP_NOTES[stopReasonOf(m)] || ""
+  return ""
 }
 
 // 계정 한도 문구. skills/orch/scripts/lib/worker/sessions.ts 의 LIMIT_LINE 과 같다
@@ -313,29 +313,29 @@ const LIMIT_LINE = /usage limit reached|you['’]ve hit your\b.*\blimit|out of c
 // 오류 알림의 요약. 분류어(계정 한도, 모델 용량 부족)나, 분류하지 못하면 오류 첫 줄이다(스펙 D14)
 export function errorSummary(m) {
   const payload = payloadOf(m) || {}
-  const body = String(m.body || '')
+  const body = String(m.body || "")
   const errorLine = body
     .split(/\r?\n/)
     .map((line) => line.trim())
-    .find((line) => line.startsWith('Error:'))
+    .find((line) => line.startsWith("Error:"))
   // 분류는 오류 글에만 한다. 본문 첫 줄의 task 제목에 든 낱말로 잘못 분류하지 않는다
-  const said = [payload.error, payload.detail, errorLine].map((v) => String(v || '')).join('\n')
-  if (payload.failureKind === 'usageLimitReached' || LIMIT_LINE.test(said)) return '계정 한도'
-  if (/at capacity|overloaded/i.test(said)) return '모델 용량 부족'
+  const said = [payload.error, payload.detail, errorLine].map((v) => String(v || "")).join("\n")
+  if (payload.failureKind === "usageLimitReached" || LIMIT_LINE.test(said)) return "계정 한도"
+  if (/at capacity|overloaded/i.test(said)) return "모델 용량 부족"
   const first = (text) =>
-    String(text || '')
+    String(text || "")
       .split(/\r?\n/)
       .map((line) => line.trim())
-      .find(Boolean) || ''
-  return questionText(first(payload.error) || (errorLine ? errorLine.slice('Error:'.length).trim() : '') || first(body), 80)
+      .find(Boolean) || ""
+  return questionText(first(payload.error) || (errorLine ? errorLine.slice("Error:".length).trim() : "") || first(body), 80)
 }
 
 function payloadOf(m) {
-  if (m.payload && typeof m.payload === 'object' && !Array.isArray(m.payload)) return m.payload
-  if (typeof m.payload !== 'string') return null
+  if (m.payload && typeof m.payload === "object" && !Array.isArray(m.payload)) return m.payload
+  if (typeof m.payload !== "string") return null
   try {
     const parsed = JSON.parse(m.payload)
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null
   } catch {
     return null
   }
@@ -343,9 +343,9 @@ function payloadOf(m) {
 
 function messageRows(stdout) {
   const data = JSON.parse(stdout)
-  if (data.ok === false) throw new Error('질문 기록 조회 실패')
+  if (data.ok === false) throw new Error("질문 기록 조회 실패")
   const rows = (data.result || data).messages
-  if (!Array.isArray(rows) || rows.some((m) => !m || typeof m !== 'object')) throw new Error('질문 기록을 읽지 못했어요')
+  if (!Array.isArray(rows) || rows.some((m) => !m || typeof m !== "object")) throw new Error("질문 기록을 읽지 못했어요")
   return rows
 }
 
@@ -353,8 +353,8 @@ function messageRows(stdout) {
 function dispatchOf(m) {
   const payload = payloadOf(m)
   if (payload && payload.dispatchId) return String(payload.dispatchId)
-  const from = String(m.from_handle || '')
-  return from.startsWith('dispatch:') ? from.slice('dispatch:'.length) : null
+  const from = String(m.from_handle || "")
+  return from.startsWith("dispatch:") ? from.slice("dispatch:".length) : null
 }
 
 // 끝난 dispatch(worker-list 에서 dispatched 가 아닌 것)가 보낸 질문은 다른 경로로 처리됐으므로 세지 않는다.
@@ -365,8 +365,8 @@ function dispatchOf(m) {
 // 회신은 `dispatch:<그 worker 터미널의 지금 dispatch>` 로 가서 발신 터미널의 inbox 에 나오지 않는다(ADR-015).
 // 그래서 질문마다 발신자, payload 의 dispatch, 그 질문이 붙은 살아 있는 worker 의 dispatch 를 읽는다.
 export async function queryQuestions($, runId, active = null) {
-  const history = messageRows(await run($, ['orca', 'orchestration', 'check', '--run', runId, '--all', '--types', 'question,escalation', '--full', '--json']))
-  const unread = messageRows(await run($, ['orca', 'orchestration', 'check', '--run', runId, '--peek', '--types', 'question,escalation', '--full', '--json']))
+  const history = messageRows(await run($, ["orca", "orchestration", "check", "--run", runId, "--all", "--types", "question,escalation", "--full", "--json"]))
+  const unread = messageRows(await run($, ["orca", "orchestration", "check", "--run", runId, "--peek", "--types", "question,escalation", "--full", "--json"]))
   const ids = active && new Set(active.map((w) => w.id))
   const terminals = active && new Set(active.map((w) => w.terminal).filter(Boolean))
   const alive = (m) => {
@@ -384,12 +384,12 @@ export async function queryQuestions($, runId, active = null) {
   }
   const candidates = [
     ...new Map(
-      [...history, ...unread].filter((m) => m.id && m.run_id === runId && m.to_handle === 'run:' + runId && (m.type === 'question' || m.type === 'escalation') && alive(m)).map((m) => [m.id, m]),
+      [...history, ...unread].filter((m) => m.id && m.run_id === runId && m.to_handle === "run:" + runId && (m.type === "question" || m.type === "escalation") && alive(m)).map((m) => [m.id, m]),
     ).values(),
   ]
   const alerts = candidates.filter((m) => autoAlertKind(m))
   const questions = candidates.filter(isQuestionCandidate)
-  const handlesOf = (m) => [...new Set([m.from_handle, dispatchOf(m) && 'dispatch:' + dispatchOf(m), workerOf(m) && 'dispatch:' + workerOf(m)].filter(Boolean))]
+  const handlesOf = (m) => [...new Set([m.from_handle, dispatchOf(m) && "dispatch:" + dispatchOf(m), workerOf(m) && "dispatch:" + workerOf(m)].filter(Boolean))]
   const threads = new Set(questions.map((m) => m.id))
   const replies = []
   const full = []
@@ -398,7 +398,7 @@ export async function queryQuestions($, runId, active = null) {
     ...new Set(
       questions.flatMap((m) => {
         const own = handlesOf(m)
-        if (own.length === 0) throw new Error('질문 발신자가 없어요')
+        if (own.length === 0) throw new Error("질문 발신자가 없어요")
         return own
       }),
     ),
@@ -406,7 +406,7 @@ export async function queryQuestions($, runId, active = null) {
   for (let i = 0; i < handles.length; i += 4) {
     const batches = await Promise.all(
       handles.slice(i, i + 4).map(async (handle) => {
-        const rows = messageRows(await run($, ['orca', 'orchestration', 'inbox', '--terminal', handle, '--limit', String(REPLY_LIMIT), '--full', '--json']))
+        const rows = messageRows(await run($, ["orca", "orchestration", "inbox", "--terminal", handle, "--limit", String(REPLY_LIMIT), "--full", "--json"]))
         if (rows.length >= REPLY_LIMIT) full.push(handle)
         return rows.filter((m) => threads.has(m.thread_id))
       }),
@@ -417,7 +417,7 @@ export async function queryQuestions($, runId, active = null) {
   // 모든 회신을 합쳐도 미답변으로 남는 질문이 있을 때만 잘린 기록에 회신이 있을 수 있다고 본다.
   const unsure = questions.filter((m) => handlesOf(m).some((handle) => full.includes(handle)))
   if (unsure.length && parseQuestions(JSON.stringify({ messages: [...unsure, ...replies] }), runId, workerOf, notAutoAlert).length) {
-    throw new Error('답변 기록 한도에 닿아 답변 여부를 확인할 수 없어요')
+    throw new Error("답변 기록 한도에 닿아 답변 여부를 확인할 수 없어요")
   }
   // 답을 기다리는 worker. orch 루프의 askers(snapshot().pending) 와 같은 뜻이다. 턴만 끝낸 멈춤 보고는 세지 않는다.
   // 루프와 다른 점: 살아 있는 worker 의 질문(alive)만 본다. 끝난 dispatch 의 미답변 질문이 남은 터미널에 새 dispatch 가 붙으면
@@ -439,9 +439,9 @@ export async function queryQuestions($, runId, active = null) {
     if (!text) continue
     const worker = workerOf(m) || dispatchOf(m) || m.from_handle
     const kind = autoAlertKind(m)
-    const at = Date.parse(m.created_at || '') || 0
-    const before = notes.get(worker + '\n' + kind)
-    if (!before || at >= before.at) notes.set(worker + '\n' + kind, { worker, kind, at, text, reason: stopReasonOf(m) })
+    const at = Date.parse(m.created_at || "") || 0
+    const before = notes.get(worker + "\n" + kind)
+    if (!before || at >= before.at) notes.set(worker + "\n" + kind, { worker, kind, at, text, reason: stopReasonOf(m) })
   }
   return {
     questions: parseQuestions(JSON.stringify({ messages: [...questions, ...replies] }), runId, workerOf, notAutoAlert),
@@ -456,26 +456,26 @@ export async function queryQuestions($, runId, active = null) {
 
 // 질문 본문을 창에 맞게 줄인다
 export function questionText(text, limit = 400) {
-  const flat = String(text || '')
-    .replace(/\s+/g, ' ')
+  const flat = String(text || "")
+    .replace(/\s+/g, " ")
     .trim()
-  if (!flat) return '본문을 읽지 못했어요'
-  return flat.length > limit ? flat.slice(0, limit - 1) + '…' : flat
+  if (!flat) return "본문을 읽지 못했어요"
+  return flat.length > limit ? flat.slice(0, limit - 1) + "…" : flat
 }
 
 // 사용자 결정 질문 형식(첫 줄 `결정:`, 줄 머리 `권장:`)이면 제목과 권장안을 꺼낸다. 아니면 null 이다.
 // `결정:` 줄이 여럿이면(spec 인터뷰의 결정 블록 묶음) 첫 결정의 제목 뒤에 「외 N개」 를 붙이고 첫 권장안을 보인다.
 export function decisionOf(text) {
-  const lines = String(text || '')
+  const lines = String(text || "")
     .split(/\r?\n/)
     .map((line) => line.trim())
-  if (!lines[0] || !lines[0].startsWith('결정:')) return null
-  const recommend = lines.find((line) => line.startsWith('권장:'))
-  const first = lines[0].slice('결정:'.length).trim()
+  if (!lines[0] || !lines[0].startsWith("결정:")) return null
+  const recommend = lines.find((line) => line.startsWith("권장:"))
+  const first = lines[0].slice("결정:".length).trim()
   if (!first) return null
-  const more = lines.filter((line) => line.startsWith('결정:')).length - 1
+  const more = lines.filter((line) => line.startsWith("결정:")).length - 1
   const title = more > 0 ? `${first} 외 ${more}개` : first
-  return { title, recommend: recommend ? recommend.slice('권장:'.length).trim() : null }
+  return { title, recommend: recommend ? recommend.slice("권장:".length).trim() : null }
 }
 
 // 열린 PR 의 작성자 목록(가나다순, 중복 없음)
@@ -486,7 +486,7 @@ export function prAuthors(prs) {
 // 작성자 거르기의 다음 값. 전체(빈 값) → 작성자 가나다순 → 전체 로 돈다. 지금 값이 목록에 없으면 첫 작성자다
 export function nextAuthor(prs, current) {
   const names = prAuthors(prs)
-  return names[names.indexOf(current) + 1] || ''
+  return names[names.indexOf(current) + 1] || ""
 }
 
 // gh pr list --json 의 결과를 PR 한 줄씩으로 바꾼다.
@@ -499,20 +499,20 @@ export function parsePullRequests(stdout) {
     let pending = 0
     const failed = []
     for (const check of checks) {
-      const result = String(check.conclusion || check.state || '').toUpperCase()
-      if (result === 'SUCCESS' || result === 'SKIPPED' || result === 'NEUTRAL') pass += 1
-      else if (result === 'FAILURE' || result === 'ERROR' || result === 'CANCELLED' || result === 'TIMED_OUT') {
+      const result = String(check.conclusion || check.state || "").toUpperCase()
+      if (result === "SUCCESS" || result === "SKIPPED" || result === "NEUTRAL") pass += 1
+      else if (result === "FAILURE" || result === "ERROR" || result === "CANCELLED" || result === "TIMED_OUT") {
         fail += 1
-        failed.push(String(check.name || check.context || ''))
+        failed.push(String(check.name || check.context || ""))
       } else pending += 1
     }
     return {
       number: pr.number,
-      author: (pr.author && pr.author.login) || '',
-      title: pr.title || '',
-      branch: pr.headRefName || '',
+      author: (pr.author && pr.author.login) || "",
+      title: pr.title || "",
+      branch: pr.headRefName || "",
       draft: Boolean(pr.isDraft),
-      merge: pr.mergeStateStatus || '',
+      merge: pr.mergeStateStatus || "",
       pass,
       fail,
       pending,
@@ -524,7 +524,7 @@ export function parsePullRequests(stdout) {
 // 워크트리 이름이 브랜치 이름이거나 그 끝(<owner>/<워크트리>)인 PR 을 worker 에 붙인다.
 export function prFor(worker, prs) {
   if (!worker.worktree || !Array.isArray(prs)) return null
-  return prs.find((pr) => pr.branch === worker.worktree || pr.branch.endsWith('/' + worker.worktree)) || null
+  return prs.find((pr) => pr.branch === worker.worktree || pr.branch.endsWith("/" + worker.worktree)) || null
 }
 
 // 항목의 worktree 와 이름이 같은 worker 를 찾는다.
@@ -536,12 +536,12 @@ export function workerFor(item, workers) {
 // 어느 항목에도 붙지 않은 worker 만 고른다. 붙은 것은 done 이 아닌 항목의 worktree 와, 모든 항목(done 포함)의 작업 중 줄의 dispatch·worktree 다.
 export function unmappedWorkers(items, workers) {
   if (!Array.isArray(workers)) return workers
-  const claimed = new Set(items.filter((item) => item.status !== 'done' && item.worktree).map((item) => item.worktree))
+  const claimed = new Set(items.filter((item) => item.status !== "done" && item.worktree).map((item) => item.worktree))
   const dispatches = new Set()
   for (const item of items) {
     if (!Array.isArray(item.workers)) continue
     for (const row of item.workers) {
-      if (!row || typeof row !== 'object' || row.status !== 'working') continue
+      if (!row || typeof row !== "object" || row.status !== "working") continue
       if (row.worktree) claimed.add(row.worktree)
       if (row.dispatch) dispatches.add(row.dispatch)
     }
@@ -549,7 +549,7 @@ export function unmappedWorkers(items, workers) {
   return workers.filter((worker) => !claimed.has(worker.worktree) && !dispatches.has(worker.id))
 }
 
-const ROLE_LABELS = { impl: '구현', follow: '후속', review: '리뷰', verify: '검증' }
+const ROLE_LABELS = { impl: "구현", follow: "후속", review: "리뷰", verify: "검증" }
 
 // 항목 아래에 그릴 worker 줄들(at 순). workers 칸이 있으면 줄마다 Orca 의 살아 있는 worker 를 dispatch, 없으면 워크트리로 맞춰 live 에 붙인다(없으면 null).
 // 칸이 없는 옛 항목은 worktree 칸의 worker 가 살아 있을 때만 줄 하나(legacy)를 만든다. 그래서 worker 가 없으면 지금처럼 idleView 를 그린다
@@ -558,43 +558,43 @@ export function workerRowsFor(item, workers) {
   const list = Array.isArray(workers) ? workers : []
   if (Array.isArray(item.workers)) {
     return item.workers
-      .filter((row) => row && typeof row === 'object' && typeof row.worktree === 'string')
+      .filter((row) => row && typeof row === "object" && typeof row.worktree === "string")
       .map((row, index) => ({ row, index }))
-      .sort((a, b) => String(a.row.at || '').localeCompare(String(b.row.at || '')) || a.index - b.index)
+      .sort((a, b) => String(a.row.at || "").localeCompare(String(b.row.at || "")) || a.index - b.index)
       .map(({ row }) => ({
         ...row,
         live: (row.dispatch && list.find((worker) => worker.id === row.dispatch)) || list.find((worker) => worker.worktree === row.worktree) || null,
       }))
   }
   const live = workerFor(item, workers)
-  return live ? [{ role: 'impl', worktree: item.worktree, status: 'working', live, legacy: true }] : []
+  return live ? [{ role: "impl", worktree: item.worktree, status: "working", live, legacy: true }] : []
 }
 
 // worker 줄 한 줄의 글: 「<역할> <워크트리>」 뒤에 PR 과 CI, ready 가 아닌 Orca 상태.
 // PR 은 줄의 pr(리뷰·검증은 대상 PR)이 있으면 그 번호를 열린 PR 목록에서 찾고, 없으면 워크트리 이름으로 찾는다. 옛 줄(legacy)은 workerLine 과 같은 글이다
 export function workerRowLine(row, prs) {
   if (row.legacy) return workerLine(row.live, prs)
-  const number = row.pr === null || row.pr === undefined ? NaN : Number(String(row.pr).replace(/\D/g, ''))
+  const number = row.pr === null || row.pr === undefined ? NaN : Number(String(row.pr).replace(/\D/g, ""))
   const own = Number.isInteger(number) && number > 0 ? number : null
   const found = own !== null && Array.isArray(prs) ? prs.find((pr) => pr.number === own) || null : null
   const pr = own !== null ? found : prFor({ worktree: row.worktree }, prs)
-  const prText = own !== null ? '  PR #' + own + (found ? ' ' + checkSummary(found) : '') : pr ? '  PR #' + pr.number + ' ' + checkSummary(pr) : ''
-  const state = row.live && row.live.state && row.live.state !== 'ready' ? '  ' + row.live.state : ''
-  return (ROLE_LABELS[row.role] || row.role || 'worker') + ' ' + row.worktree + prText + state
+  const prText = own !== null ? "  PR #" + own + (found ? " " + checkSummary(found) : "") : pr ? "  PR #" + pr.number + " " + checkSummary(pr) : ""
+  const state = row.live && row.live.state && row.live.state !== "ready" ? "  " + row.live.state : ""
+  return (ROLE_LABELS[row.role] || row.role || "worker") + " " + row.worktree + prText + state
 }
 
 // worker 한 줄: 워크트리, 붙은 PR 과 CI, ready 가 아닌 상태.
 export function workerLine(worker, prs) {
   const pr = prFor(worker, prs)
-  return (worker.worktree || worker.id) + (pr ? '  PR #' + pr.number + ' ' + checkSummary(pr) : '') + (worker.state && worker.state !== 'ready' ? '  ' + worker.state : '')
+  return (worker.worktree || worker.id) + (pr ? "  PR #" + pr.number + " " + checkSummary(pr) : "") + (worker.state && worker.state !== "ready" ? "  " + worker.state : "")
 }
 
 // 접힌 보기에 쓸 요약: 지금 단계 줄, 끝낸 단계 수, 지금 단계 뒤에 남은 단계 수
 // 막대와 수가 맞도록 진행률을 세는 쪽의 단계 줄만 센다. 지금 단계가 다른 쪽에서 왔으면 남은 단계는 그쪽에서 센다
 // progress(「N/M」, 항목의 progress 필드)를 주면 막대가 그 값을 쓰므로 수도 그 값에서 낸다
 export function stepSummary(rows, progress) {
-  const current = rows.find((row) => row.state === 'now') || null
-  const match = PROGRESS.exec(String(progress || ''))
+  const current = rows.find((row) => row.state === "now") || null
+  const match = PROGRESS.exec(String(progress || ""))
   if (match && Number(match[2]) > 0) {
     const total = Number(match[2])
     const done = Math.min(Number(match[1]), total)
@@ -603,8 +603,8 @@ export function stepSummary(rows, progress) {
   const side = current ? current.counted : true
   return {
     now: current,
-    done: rows.filter((row) => row.counted && row.step && row.state === 'done').length,
-    todo: rows.filter((row) => row.counted === side && row.state === 'todo').length,
+    done: rows.filter((row) => row.counted && row.step && row.state === "done").length,
+    todo: rows.filter((row) => row.counted === side && row.state === "todo").length,
   }
 }
 
@@ -612,27 +612,27 @@ export function stepSummary(rows, progress) {
 // 위아래는 지금 단계 줄보다 앞에 적혔는지 뒤에 적혔는지로 정한다(foldedSteps). 줄이 없으면 그 요약은 단추가 아니다
 export function foldLists(rows) {
   return {
-    done: rows.filter((row) => row.step && row.state === 'done'),
-    todo: rows.filter((row) => row.step && row.state === 'todo'),
+    done: rows.filter((row) => row.step && row.state === "done"),
+    todo: rows.filter((row) => row.step && row.state === "todo"),
   }
 }
 
 // 단계 줄의 표시 칸 폭과 그 칸에 그릴 표시. 본문의 앞 표시(✓ [x] [ ] ▶ ◇)는 이 칸으로 옮긴다
 export const STEP_MARK_WIDTH = 2
 export function stepMark(row) {
-  return row.state === 'done' ? '✓' : row.state === 'now' ? '▶' : ' '
+  return row.state === "done" ? "✓" : row.state === "now" ? "▶" : " "
 }
 const PROGRESS = /^\s*(\d+)\s*\/\s*(\d+)\s*$/
 
 // progress 가 「N/M」 이면 그 값을, 아니면 details 의 단계, 그것도 없으면 next 의 줄을 센다. 없으면 null
 export function itemProgress(item) {
-  const match = PROGRESS.exec(String(item.progress || ''))
-  if (match && Number(match[2]) > 0) return Math.min(Number(match[1]), Number(match[2])) + '/' + Number(match[2])
+  const match = PROGRESS.exec(String(item.progress || ""))
+  if (match && Number(match[2]) > 0) return Math.min(Number(match[1]), Number(match[2])) + "/" + Number(match[2])
   if (hasPrRows(item)) {
     // 보드 명령(board.ts 의 progressOf)과 같게 센다. 숨긴 자동 단계 줄은 빼고, 묶어 보이는 머지된 줄도 PR 수만큼 센다
     const steps = stepRows(item).filter((row) => row.step && row.counted)
     const [merged, rows] = rowsProgress(item)
-    return steps.filter((row) => row.state === 'done').length + merged + '/' + (steps.length + rows)
+    return steps.filter((row) => row.state === "done").length + merged + "/" + (steps.length + rows)
   }
   return stepProgress(item.details) || stepProgress(normalizeLines(item.next))
 }
@@ -643,9 +643,9 @@ export function itemProgress(item) {
 // state 는 단계 줄과 같은 낱말이다: done(머지됨), todo(차례 전), now(그 밖의 미머지 줄)
 export function prRowLines(item) {
   return rowViews(item).map((view) =>
-    view.kind === 'merged-group'
-      ? { key: 'merged', id: null, text: view.text, state: 'done' }
-      : { key: view.row.id, id: view.row.id, text: view.text, state: rowMerged(view.row) ? 'done' : view.row.status === '차례 전' ? 'todo' : 'now' },
+    view.kind === "merged-group"
+      ? { key: "merged", id: null, text: view.text, state: "done" }
+      : { key: view.row.id, id: view.row.id, text: view.text, state: rowMerged(view.row) ? "done" : view.row.status === "차례 전" ? "todo" : "now" },
   )
 }
 
@@ -666,8 +666,8 @@ export function overallProgress(items) {
   let done = 0
   let total = 0
   let missing = 0
-  for (const item of items.filter((row) => row.status === 'doing')) {
-    const match = PROGRESS.exec(itemProgress(item) || '')
+  for (const item of items.filter((row) => row.status === "doing")) {
+    const match = PROGRESS.exec(itemProgress(item) || "")
     if (!match) missing += 1
     else {
       done += Number(match[1])
@@ -679,29 +679,29 @@ export function overallProgress(items) {
 
 // 「7/10」 을 진행 표시줄 한 줄로 바꾼다. 형식이 틀리면 null.
 export function progressBar(progress, width = 20) {
-  const match = PROGRESS.exec(String(progress || ''))
+  const match = PROGRESS.exec(String(progress || ""))
   if (!match) return null
   const total = Number(match[2])
   const done = Math.min(Number(match[1]), total)
   if (total <= 0) return null
   const filled = Math.round((done / total) * width)
-  return '█'.repeat(filled) + '░'.repeat(width - filled) + ' ' + done + '/' + total + ' (' + Math.round((done / total) * 100) + '%)'
+  return "█".repeat(filled) + "░".repeat(width - filled) + " " + done + "/" + total + " (" + Math.round((done / total) * 100) + "%)"
 }
 
 // PR 한 줄의 CI 요약.
 // 머지에 필요 없는 검사. 이것만 실패한 UNSTABLE 은 머지 가능으로 본다(pr-merge 스킬의 규칙)
-const OPTIONAL_CHECKS = ['claude-review']
+const OPTIONAL_CHECKS = ["claude-review"]
 
 // PR 하나의 머지 판정. rank 는 정렬 순서다(작을수록 위)
 export function mergeVerdict(pr) {
   const blocking = (pr.failed || []).filter((name) => !OPTIONAL_CHECKS.includes(name))
-  if (pr.merge === 'DIRTY') return { label: '충돌', color: 'red', rank: pr.draft ? 4 : 2 }
-  if (blocking.length > 0) return { label: 'CI 실패', color: 'red', rank: pr.draft ? 4 : 2 }
-  if (pr.pending > 0) return { label: '검사 중', color: 'yellow', rank: pr.draft ? 4 : 1 }
-  if (pr.merge === 'BEHIND') return { label: 'main 뒤처짐', color: 'yellow', rank: pr.draft ? 4 : 1 }
-  const clean = pr.merge === 'CLEAN' || pr.merge === 'UNSTABLE' || pr.merge === 'HAS_HOOKS'
-  if (pr.draft) return { label: clean ? 'CI 통과, Ready 전' : pr.merge || '상태 모름', color: undefined, rank: 3 }
-  return clean ? { label: '머지 가능', color: 'green', rank: 0 } : { label: pr.merge || '상태 모름', color: 'yellow', rank: 1 }
+  if (pr.merge === "DIRTY") return { label: "충돌", color: "red", rank: pr.draft ? 4 : 2 }
+  if (blocking.length > 0) return { label: "CI 실패", color: "red", rank: pr.draft ? 4 : 2 }
+  if (pr.pending > 0) return { label: "검사 중", color: "yellow", rank: pr.draft ? 4 : 1 }
+  if (pr.merge === "BEHIND") return { label: "main 뒤처짐", color: "yellow", rank: pr.draft ? 4 : 1 }
+  const clean = pr.merge === "CLEAN" || pr.merge === "UNSTABLE" || pr.merge === "HAS_HOOKS"
+  if (pr.draft) return { label: clean ? "CI 통과, Ready 전" : pr.merge || "상태 모름", color: undefined, rank: 3 }
+  return clean ? { label: "머지 가능", color: "green", rank: 0 } : { label: pr.merge || "상태 모름", color: "yellow", rank: 1 }
 }
 
 // CI 를 통과했는가. orch 루프의 ciState(skills/orch/scripts/lib/github/gh.ts)처럼 선택 검사를 포함해 실패가 하나라도 있으면 통과가 아니다
@@ -722,15 +722,15 @@ export function mergingIds(workers, prs) {
 // bin/worker-marks.ts 를 부르는 명령
 export function marksArgv(script, repo, runId, asking, merging, questionsUnknown) {
   return [
-    'node',
-    '--disable-warning=ExperimentalWarning',
+    "node",
+    "--disable-warning=ExperimentalWarning",
     script,
-    '--repo',
+    "--repo",
     repo,
-    ...(runId ? ['--run', runId] : []),
-    ...asking.flatMap((id) => ['--asking', id]),
-    ...merging.flatMap((id) => ['--merging', id]),
-    ...(questionsUnknown ? ['--questions-unknown'] : []),
+    ...(runId ? ["--run", runId] : []),
+    ...asking.flatMap((id) => ["--asking", id]),
+    ...merging.flatMap((id) => ["--merging", id]),
+    ...(questionsUnknown ? ["--questions-unknown"] : []),
   ]
 }
 
@@ -738,8 +738,8 @@ export function marksArgv(script, repo, runId, asking, merging, questionsUnknown
 export function parseMarks(stdout) {
   const value = JSON.parse(stdout)
   const settings = value && value.settings
-  if (!settings || typeof settings !== 'object' || typeof settings.idleMin !== 'number' || !Array.isArray(value.workers)) {
-    throw new Error('판정 출력 형식이 달라요')
+  if (!settings || typeof settings !== "object" || typeof settings.idleMin !== "number" || !Array.isArray(value.workers)) {
+    throw new Error("판정 출력 형식이 달라요")
   }
   const marks = {}
   for (const mark of value.workers) if (mark && mark.dispatch) marks[mark.dispatch] = mark
@@ -751,8 +751,8 @@ export function parseMarks(stdout) {
 // bin/merge-queue.ts 의 출력. 형식이 다르면 던진다
 export function parseQueueView(stdout) {
   const value = JSON.parse(stdout)
-  if (!value || typeof value !== 'object' || typeof value.enabled !== 'boolean' || typeof value.running !== 'boolean' || !value.prs || typeof value.prs !== 'object') {
-    throw new Error('머지 큐 출력 형식이 달라요')
+  if (!value || typeof value !== "object" || typeof value.enabled !== "boolean" || typeof value.running !== "boolean" || !value.prs || typeof value.prs !== "object") {
+    throw new Error("머지 큐 출력 형식이 달라요")
   }
   const activePrs = value.running && Array.isArray(value.activePrs) ? value.activePrs.filter((n) => Number.isSafeInteger(n) && n > 0) : []
   return { enabled: value.enabled, running: value.running, prs: value.prs, error: value.error || null, activePrs }
@@ -761,23 +761,23 @@ export function parseQueueView(stdout) {
 // 루프의 AUTO-MERGE-WAIT 이유(skills/orch/scripts/loop/orch-loop.ts 의 judgeTarget, lib/pr/auto-merge.ts 의 judgeReview)를 사람이 읽는 말로.
 // 모르는 이유는 그대로 둔다. 루프가 이유를 더해도 줄이 빠지지 않게 하려는 것이다
 const WAIT_TEXTS = [
-  [/^draft$/, () => 'Draft'],
-  [/^CI 없음$/, () => '체크 결과 없음'],
-  [/^CI pending$/, () => '체크 대기'],
-  [/^CI failed$/, () => '체크 실패'],
-  [/^CI 규칙을 읽지 못했다$/, () => '체크 규칙을 읽지 못함'],
-  [/^이미 건 HEAD$/, () => '같은 HEAD 로 이미 머지 시도'],
-  [/^지시서 보류: /, () => '지시서 보류'],
-  [/^보드 보류: /, () => '보드 보류'],
-  [/^미해결 스레드 (\d+)$/, (m) => '미해결 대화 ' + m[1]],
-  [/^HEAD \S+ 에 .*(?:봇 영수증|리뷰 체크).*없다$/, () => '리뷰 대기'],
-  [/^(?:기능 )?자동 머지는 queue\.auto_review/, () => '독립 리뷰 설정 없음'],
-  [/^마이그레이션 겹침: /, () => '마이그레이션 겹침'],
-  [/ 이 (.+) 을 기다린다$/, (m) => '마이그레이션 순서 대기(' + m[1] + ')'],
+  [/^draft$/, () => "Draft"],
+  [/^CI 없음$/, () => "체크 결과 없음"],
+  [/^CI pending$/, () => "체크 대기"],
+  [/^CI failed$/, () => "체크 실패"],
+  [/^CI 규칙을 읽지 못했다$/, () => "체크 규칙을 읽지 못함"],
+  [/^이미 건 HEAD$/, () => "같은 HEAD 로 이미 머지 시도"],
+  [/^지시서 보류: /, () => "지시서 보류"],
+  [/^보드 보류: /, () => "보드 보류"],
+  [/^미해결 스레드 (\d+)$/, (m) => "미해결 대화 " + m[1]],
+  [/^HEAD \S+ 에 .*(?:봇 영수증|리뷰 체크).*없다$/, () => "리뷰 대기"],
+  [/^(?:기능 )?자동 머지는 queue\.auto_review/, () => "독립 리뷰 설정 없음"],
+  [/^마이그레이션 겹침: /, () => "마이그레이션 겹침"],
+  [/ 이 (.+) 을 기다린다$/, (m) => "마이그레이션 순서 대기(" + m[1] + ")"],
 ]
 
 export function waitText(reason) {
-  const text = String(reason || '').trim()
+  const text = String(reason || "").trim()
   for (const [pattern, say] of WAIT_TEXTS) {
     const m = pattern.exec(text)
     if (m) return say(m)
@@ -787,10 +787,10 @@ export function waitText(reason) {
 
 // ISO 시각을 지역 시각 「HH:MM」 으로. 읽지 못하면 빈 글이다
 export function clockOf(at) {
-  const time = Date.parse(at || '')
-  if (!time) return ''
+  const time = Date.parse(at || "")
+  if (!time) return ""
   const date = new Date(time)
-  return String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0')
+  return String(date.getHours()).padStart(2, "0") + ":" + String(date.getMinutes()).padStart(2, "0")
 }
 
 // 열린 PR 아래에 붙일 머지 줄. 붙이지 않으면 null 이다.
@@ -798,25 +798,25 @@ export function clockOf(at) {
 export function mergeLine(view, number) {
   if (!view || !view.enabled || !view.prs) return null
   const row = view.prs[String(number)]
-  if (!row || typeof row !== 'object') return null
+  if (!row || typeof row !== "object") return null
   const at = clockOf(row.at)
-  const since = at ? at + ' 부터' : ''
-  if (row.place === 'turn') {
-    const phase = row.reason && row.reason !== '머지' ? row.reason : ''
-    return { text: '머지 중' + (phase ? ' · ' + phase : ''), color: 'green', since }
+  const since = at ? at + " 부터" : ""
+  if (row.place === "turn") {
+    const phase = row.reason && row.reason !== "머지" ? row.reason : ""
+    return { text: "머지 중" + (phase ? " · " + phase : ""), color: "green", since }
   }
-  if (row.place === 'queued' && Number.isInteger(row.rank)) return { text: '머지 큐 ' + row.rank + ' 번째', color: 'cyan', since }
-  if (row.place === 'ready') return { text: '머지 가능', color: 'green', since }
-  if (row.place === 'out' && row.reason) return { text: '대기: ' + waitText(row.reason), color: 'yellow', since }
+  if (row.place === "queued" && Number.isInteger(row.rank)) return { text: "머지 큐 " + row.rank + " 번째", color: "cyan", since }
+  if (row.place === "ready") return { text: "머지 가능", color: "green", since }
+  if (row.place === "out" && row.reason) return { text: "대기: " + waitText(row.reason), color: "yellow", since }
   return null
 }
 
 // 경과 분을 「N분」, 「N시간」, 「N일」 로
 export function spanText(minutes) {
   const m = Math.max(0, Math.floor(Number(minutes) || 0))
-  if (m < 60) return m + '분'
-  if (m < 24 * 60) return Math.floor(m / 60) + '시간'
-  return Math.floor(m / (24 * 60)) + '일'
+  if (m < 60) return m + "분"
+  if (m < 24 * 60) return Math.floor(m / 60) + "시간"
+  return Math.floor(m / (24 * 60)) + "일"
 }
 
 // worker 줄 끝에 붙일 글. 멈춤(R4)과 최근 자동 알림(R5 의 오류, 그 밖의 멈춤 보고)이다.
@@ -825,23 +825,23 @@ export function spanText(minutes) {
 export function workerNotes(worker, marks, alertNotes) {
   const notes = []
   const mark = marks ? marks[worker.id] : null
-  if (mark && mark.reason === 'idle') notes.push('멈춤 ' + spanText(mark.idleMin))
-  else if (mark && mark.reason === 'exited') notes.push('멈춤 · 터미널 종료')
+  if (mark && mark.reason === "idle") notes.push("멈춤 " + spanText(mark.idleMin))
+  else if (mark && mark.reason === "exited") notes.push("멈춤 · 터미널 종료")
   const own = (alertNotes || [])
     .filter((note) => note.worker === worker.id)
-    .filter((note) => !(note.reason === 'exited' && mark && mark.reason === 'exited'))
-    .filter((note) => !mark || typeof mark.workedAt !== 'number' || mark.workedAt <= note.at)
+    .filter((note) => !(note.reason === "exited" && mark && mark.reason === "exited"))
+    .filter((note) => !mark || typeof mark.workedAt !== "number" || mark.workedAt <= note.at)
   // 오류를 멈춤 보고보다 앞에 둔다
-  for (const kind of ['error', 'stop']) for (const note of own.filter((n) => n.kind === kind)) notes.push(note.text)
+  for (const kind of ["error", "stop"]) for (const note of own.filter((n) => n.kind === kind)) notes.push(note.text)
   return notes
 }
 
 // doing 항목에 끝나지 않은 단계가 있고 stepAt 부터 idleMin 분 넘게 지났으면 그 분을, 아니면 null 을 낸다(R6).
 // rows 는 stepRows(item) 이다. stepAt 이 없는 옛 항목과 idleMin 0(보지 않는다)은 null 이다
 export function idleStepMinutes(item, rows, at, idleMin) {
-  if (!item || item.status !== 'doing' || !(idleMin > 0)) return null
-  if (!rows.some((row) => row.step && row.state !== 'done') && openPrRowTexts(item).length === 0) return null
-  const since = Date.parse(item.stepAt || '')
+  if (!item || item.status !== "doing" || !(idleMin > 0)) return null
+  if (!rows.some((row) => row.step && row.state !== "done") && openPrRowTexts(item).length === 0) return null
+  const since = Date.parse(item.stepAt || "")
   if (!Number.isFinite(since) || at - since < idleMin * 60000) return null
   return Math.floor((at - since) / 60000)
 }
@@ -849,7 +849,7 @@ export function idleStepMinutes(item, rows, at, idleMin) {
 // 맡은 worker 가 없는 항목의 worker 줄 글
 export function workerNoneText(item, rows, at, idleMin) {
   const minutes = idleStepMinutes(item, rows, at, idleMin)
-  return '⚙ worker 없음' + (minutes === null ? '' : ' · ' + spanText(minutes)) + ' (' + item.worktree + ')'
+  return "⚙ worker 없음" + (minutes === null ? "" : " · " + spanText(minutes)) + " (" + item.worktree + ")"
 }
 
 export function sortPullRequests(prs) {
@@ -858,17 +858,17 @@ export function sortPullRequests(prs) {
 
 export function checkSummary(pr) {
   const total = pr.pass + pr.fail + pr.pending
-  if (total === 0) return 'CI 없음'
-  const parts = ['CI ' + pr.pass + '/' + total]
-  if (pr.fail > 0) parts.push('실패 ' + pr.fail)
-  if (pr.pending > 0) parts.push('진행 ' + pr.pending)
-  return parts.join(' · ')
+  if (total === 0) return "CI 없음"
+  const parts = ["CI " + pr.pass + "/" + total]
+  if (pr.fail > 0) parts.push("실패 " + pr.fail)
+  if (pr.pending > 0) parts.push("진행 " + pr.pending)
+  return parts.join(" · ")
 }
 
 // decide 항목의 남은 결정 수. 항목마다 details 와 next 의 끝나지 않은 줄을 세고, 줄이 없는 항목은 1 로 센다(ADR-015)
 export function decideCount(items) {
   return items
-    .filter((item) => item.status === 'decide')
+    .filter((item) => item.status === "decide")
     .reduce((sum, item) => {
       const lines = [...normalizeLines(item.details), ...normalizeLines(item.next)].filter((line) => line.text.trim())
       return sum + (lines.length === 0 ? 1 : lines.filter((line) => !line.done).length)
@@ -879,62 +879,62 @@ export function decideCount(items) {
 
 // 제목 줄을 눌러 상태 확인 요청문을 채울 수 있는 항목. 진행 중과 대기 모두다
 export function checkable(item) {
-  return Boolean(item) && (item.status === 'doing' || item.status === 'wait')
+  return Boolean(item) && (item.status === "doing" || item.status === "wait")
 }
 
 // 항목 상태 확인 요청문의 지시 부분. checkPrompt 가 항목 정보 뒤에 붙인다
 export const CHECK_PROMPT = [
-  '1. PR·CI·배포·worker 보고·업무 상태와 대조해 지금 상태를 확인하고, 멈춰 있으면 다음 단계를 진행하거나 내가 정할 것을 물어 줘.',
-  '2. 확인하지 못한 상태는 추측하지 말고 남겨 줘. 확인한 근거로 orch board set/step/add-step 명령으로 이 항목의 상태와 단계를 고쳐 줘.',
-  '3. 확인한 상태, 진행한 것, 내가 정할 것만 짧게 보고해 줘.',
-].join('\n')
+  "1. PR·CI·배포·worker 보고·업무 상태와 대조해 지금 상태를 확인하고, 멈춰 있으면 다음 단계를 진행하거나 내가 정할 것을 물어 줘.",
+  "2. 확인하지 못한 상태는 추측하지 말고 남겨 줘. 확인한 근거로 orch board set/step/add-step 명령으로 이 항목의 상태와 단계를 고쳐 줘.",
+  "3. 확인한 상태, 진행한 것, 내가 정할 것만 짧게 보고해 줘.",
+].join("\n")
 
 // 항목 하나의 상태 확인 요청문. 진행 중 항목의 제목 줄을 누르면 입력란에 채운다
 export function checkPrompt(item, worker, prs) {
   const steps = stepRows(item)
-    .filter((row) => row.step && (row.state === 'now' || row.state === 'todo'))
+    .filter((row) => row.step && (row.state === "now" || row.state === "todo"))
     .map((row) => stepBody(row.text))
   const prRows = openPrRowTexts(item)
   const numbers = prNumbers(item.pr)
-  const who = worker ? workerLine(worker, prs) : item.worktree ? '없음 (워크트리 ' + item.worktree + ')' : '없음'
+  const who = worker ? workerLine(worker, prs) : item.worktree ? "없음 (워크트리 " + item.worktree + ")" : "없음"
   return [
-    '보드 항목 ' + item.id + ' 의 지금 상태를 확인하고 다음 단계를 이어 가 줘. (' + (item.title || item.id) + ')',
-    '- 끝나지 않은 단계: ' + (steps.length ? steps.join(' / ') : prRows.length ? '없음(아래 PR 줄이 남았다)' : '없음'),
-    ...(prRows.length ? ['- 끝나지 않은 PR 줄: ' + prRows.join(' / ')] : []),
-    '- worker: ' + who,
-    '- PR: ' + (numbers.length ? numbers.map((n) => '#' + n).join(', ') : '없음'),
+    "보드 항목 " + item.id + " 의 지금 상태를 확인하고 다음 단계를 이어 가 줘. (" + (item.title || item.id) + ")",
+    "- 끝나지 않은 단계: " + (steps.length ? steps.join(" / ") : prRows.length ? "없음(아래 PR 줄이 남았다)" : "없음"),
+    ...(prRows.length ? ["- 끝나지 않은 PR 줄: " + prRows.join(" / ")] : []),
+    "- worker: " + who,
+    "- PR: " + (numbers.length ? numbers.map((n) => "#" + n).join(", ") : "없음"),
     CHECK_PROMPT,
-    ...(prRows.length ? ['PR 줄의 진행과 기다림은 단계 줄을 더하지 말고 orch board pr-row ' + item.id + ' <번호> --progress "<문구>" --wait "<문구>" 로 적어 줘.'] : []),
-  ].join('\n')
+    ...(prRows.length ? ["PR 줄의 진행과 기다림은 단계 줄을 더하지 말고 orch board pr-row " + item.id + ' <번호> --progress "<문구>" --wait "<문구>" 로 적어 줘.'] : []),
+  ].join("\n")
 }
 
 // 대기 항목 재개 요청문의 지시 부분. resumePrompt 가 항목 정보 뒤에 붙인다
 export const RESUME_PROMPT = [
-  '1. 기다리던 것(답, 결정, 배포, 외부 회신)이 왔는지 업무 댓글, 메신저, PR, 배포 상태로 확인해 줘.',
-  '2. 왔으면 그 내용으로 다음 단계를 진행하고 이 항목을 진행 중(doing)으로 올려 줘.',
-  '3. 아직 오지 않았으면 무엇을 누구에게 기다리는지 적고, 재촉하거나 우회할 방법을 제안해 줘.',
-  '4. 확인하지 못한 것은 추측하지 말고 남겨 줘. 확인한 근거로 orch board set/step/add-step 명령으로 이 항목의 상태와 단계를 고쳐 줘.',
-  '5. 확인한 것, 진행한 것, 내가 정할 것만 짧게 보고해 줘.',
-].join('\n')
+  "1. 기다리던 것(답, 결정, 배포, 외부 회신)이 왔는지 업무 댓글, 메신저, PR, 배포 상태로 확인해 줘.",
+  "2. 왔으면 그 내용으로 다음 단계를 진행하고 이 항목을 진행 중(doing)으로 올려 줘.",
+  "3. 아직 오지 않았으면 무엇을 누구에게 기다리는지 적고, 재촉하거나 우회할 방법을 제안해 줘.",
+  "4. 확인하지 못한 것은 추측하지 말고 남겨 줘. 확인한 근거로 orch board set/step/add-step 명령으로 이 항목의 상태와 단계를 고쳐 줘.",
+  "5. 확인한 것, 진행한 것, 내가 정할 것만 짧게 보고해 줘.",
+].join("\n")
 
 // 대기 항목 하나의 재개 요청문. 대기 사유를 다시 확인하고 조사를 이어 가게 한다
 export function resumePrompt(item, worker, prs) {
   const reasons = waitReasons(item)
   const numbers = prNumbers(item.pr)
-  const who = worker ? workerLine(worker, prs) : item.worktree ? '없음 (워크트리 ' + item.worktree + ')' : '없음'
+  const who = worker ? workerLine(worker, prs) : item.worktree ? "없음 (워크트리 " + item.worktree + ")" : "없음"
   return [
-    '보드 항목 ' + item.id + ' 의 대기 사유를 다시 확인하고 조사를 재개해 줘. (' + (item.title || item.id) + ')',
-    '- 대기 사유: ' + (reasons.length ? reasons.join(' / ') : '적혀 있지 않음'),
-    '- 업무: ' + (typeof item.task === 'string' && item.task ? item.task : '없음'),
-    '- worker: ' + who,
-    '- PR: ' + (numbers.length ? numbers.map((n) => '#' + n).join(', ') : '없음'),
+    "보드 항목 " + item.id + " 의 대기 사유를 다시 확인하고 조사를 재개해 줘. (" + (item.title || item.id) + ")",
+    "- 대기 사유: " + (reasons.length ? reasons.join(" / ") : "적혀 있지 않음"),
+    "- 업무: " + (typeof item.task === "string" && item.task ? item.task : "없음"),
+    "- worker: " + who,
+    "- PR: " + (numbers.length ? numbers.map((n) => "#" + n).join(", ") : "없음"),
     RESUME_PROMPT,
-  ].join('\n')
+  ].join("\n")
 }
 
 // 제목 줄 클릭이 채우는 요청문. 대기 항목은 재개 요청문, 진행 중 항목은 상태 확인 요청문이다
 export function itemPrompt(item, worker, prs) {
-  return item.status === 'wait' ? resumePrompt(item, worker, prs) : checkPrompt(item, worker, prs)
+  return item.status === "wait" ? resumePrompt(item, worker, prs) : checkPrompt(item, worker, prs)
 }
 
 // ---- 플러그인 버전 ----
@@ -943,20 +943,20 @@ export function itemPrompt(item, worker, prs) {
 
 // 마켓플레이스 캐시 폴더 <설정 폴더>/plugins/cache/<마켓>/<플러그인>/<버전> 에서 설정 폴더를 뽑는다. 캐시가 아니면 ''
 export function configDirOf(root) {
-  const marker = '/plugins/cache/'
-  const at = String(root || '').lastIndexOf(marker)
-  return at > 0 ? root.slice(0, at) : ''
+  const marker = "/plugins/cache/"
+  const at = String(root || "").lastIndexOf(marker)
+  return at > 0 ? root.slice(0, at) : ""
 }
 
 // known_marketplaces.json 에서 source 가 directory 이고 그 path 가 root 인 마켓플레이스의 폴더. 없으면 ''
 export function directoryMarketplaceOf(root, known) {
-  const clean = (value) => String(value || '').replace(/\/+$/, '')
-  if (!clean(root) || !known || typeof known !== 'object') return ''
+  const clean = (value) => String(value || "").replace(/\/+$/, "")
+  if (!clean(root) || !known || typeof known !== "object") return ""
   for (const entry of Object.values(known)) {
     const source = entry && entry.source
-    if (source && source.source === 'directory' && clean(source.path) === clean(root)) return clean(source.path)
+    if (source && source.source === "directory" && clean(source.path) === clean(root)) return clean(source.path)
   }
-  return ''
+  return ""
 }
 
 // installed_plugins.json 과 설치본 plugin.json 으로 설치본을 정한다.
@@ -965,81 +965,81 @@ export function directoryMarketplaceOf(root, known) {
 // known 은 known_marketplaces.json 의 내용이다. 없으면 directory 를 가리지 않고 tree 로 본다.
 // 등록된 폴더는 어떻게 읽었든(--plugin-dir 포함) directory 다. 작업 중인 변경은 updatePlugin 의 세 보호가 지킨다
 export function installOf(root, installed, manifest, name, known = null) {
-  const version = manifest && typeof manifest.version === 'string' ? manifest.version : ''
+  const version = manifest && typeof manifest.version === "string" ? manifest.version : ""
   if (!configDirOf(root)) {
     const dir = directoryMarketplaceOf(root, known)
-    if (dir) return { kind: 'directory', version, commit: '', scope: '', projectPath: '', key: '', dir }
-    return { kind: 'tree', version, commit: '', scope: '', projectPath: '', key: '' }
+    if (dir) return { kind: "directory", version, commit: "", scope: "", projectPath: "", key: "", dir }
+    return { kind: "tree", version, commit: "", scope: "", projectPath: "", key: "" }
   }
   const plugins = (installed && installed.plugins) || {}
   const candidates = []
   for (const [key, entries] of Object.entries(plugins)) {
-    if (!key.startsWith(name + '@') || !Array.isArray(entries)) continue
+    if (!key.startsWith(name + "@") || !Array.isArray(entries)) continue
     for (const entry of entries) if (entry) candidates.push({ key, entry })
   }
   // Orca 계정 프로필의 plugins 는 같은 캐시를 가리킬 수 있다. 정확한 경로를 먼저 찾는다.
-  const tail = (value) => (typeof value === 'string' && configDirOf(value) ? value.slice(configDirOf(value).length) : '')
+  const tail = (value) => (typeof value === "string" && configDirOf(value) ? value.slice(configDirOf(value).length) : "")
   const aliases = candidates.filter(({ entry }) => tail(entry.installPath) === tail(root))
   // 프로필 경로만 다르면 user 설치를 우선하고, 그 밖에는 설치 기록 순서를 유지한다.
-  const found = candidates.find(({ entry }) => entry.installPath === root) || aliases.find(({ entry }) => entry.scope === 'user') || aliases[0]
+  const found = candidates.find(({ entry }) => entry.installPath === root) || aliases.find(({ entry }) => entry.scope === "user") || aliases[0]
   if (!found) return null
   const { key, entry } = found
-  return { kind: 'cache', version, commit: String(entry.gitCommitSha || ''), scope: String(entry.scope || ''), projectPath: String(entry.projectPath || ''), key }
+  return { kind: "cache", version, commit: String(entry.gitCommitSha || ""), scope: String(entry.scope || ""), projectPath: String(entry.projectPath || ""), key }
 }
 
 // git ls-remote <저장소> refs/heads/main 출력의 커밋. 없으면 던진다
 export function parseLsRemote(stdout) {
-  const match = /^([0-9a-f]{40})\s+refs\/heads\/main$/m.exec(String(stdout || ''))
-  if (!match) throw new Error('main 커밋을 읽지 못했어요')
+  const match = /^([0-9a-f]{40})\s+refs\/heads\/main$/m.exec(String(stdout || ""))
+  if (!match) throw new Error("main 커밋을 읽지 못했어요")
   return match[1]
 }
 
 // GitHub 저장소 주소면 그 커밋의 plugin.json 원문 주소. 아니면 ''
 export function rawManifestUrl(repository, commit) {
-  const match = /^https:\/\/github\.com\/([^/]+)\/([^/.]+?)(\.git)?\/?$/.exec(String(repository || ''))
-  return match && commit ? 'https://raw.githubusercontent.com/' + match[1] + '/' + match[2] + '/' + commit + '/.claude-plugin/plugin.json' : ''
+  const match = /^https:\/\/github\.com\/([^/]+)\/([^/.]+?)(\.git)?\/?$/.exec(String(repository || ""))
+  return match && commit ? "https://raw.githubusercontent.com/" + match[1] + "/" + match[2] + "/" + commit + "/.claude-plugin/plugin.json" : ""
 }
 
 // 최신 여부. 둘 다 version 이 있으면 version 으로, 아니면 커밋으로 비교한다.
 // version 을 올리지 않은 커밋은 update 가 받지 않으므로 커밋만 다를 때 뒤처졌다고 하지 않는다(docs/features/board-plugin-version/spec.md)
 export function versionState(install, latest) {
-  if (!install) return 'unknown'
-  if (!latest || latest.error || !latest.commit) return 'unknown'
-  if (install.version && latest.version) return install.version === latest.version ? 'latest' : 'behind'
-  if (!install.commit) return 'unknown'
-  return install.commit === latest.commit ? 'latest' : 'behind'
+  if (!install) return "unknown"
+  if (!latest || latest.error || !latest.commit) return "unknown"
+  if (install.version && latest.version) return install.version === latest.version ? "latest" : "behind"
+  if (!install.commit) return "unknown"
+  return install.commit === latest.commit ? "latest" : "behind"
 }
 
 // 「1.4.0 (b1e2c09)」. version 이 없으면 커밋만, 둘 다 없으면 ''
 export function versionText(version, commit) {
-  const short = String(commit || '').slice(0, 7)
-  if (version && short) return version + ' (' + short + ')'
+  const short = String(commit || "").slice(0, 7)
+  if (version && short) return version + " (" + short + ")"
   return version || short
 }
 
 export function comparePluginVersions(left, right) {
-  return compareFosPluginVersions(String(left || ''), String(right || ''))
+  return compareFosPluginVersions(String(left || ""), String(right || ""))
 }
 
 export function newerInstall(install, rows) {
-  if (!install || install.kind !== 'cache' || !Array.isArray(rows)) return ''
-  const found = rows.find((row) => row && row.scope === install.scope && String(row.projectPath || '') === install.projectPath)
-  return found && comparePluginVersions(install.version, found.version) < 0 ? found.version : ''
+  if (!install || install.kind !== "cache" || !Array.isArray(rows)) return ""
+  const found = rows.find((row) => row && row.scope === install.scope && String(row.projectPath || "") === install.projectPath)
+  return found && comparePluginVersions(install.version, found.version) < 0 ? found.version : ""
 }
 
 // 머리 줄에 붙일 버전 글과 색. latest 가 undefined 면 아직 확인하지 않은 것이다
-export function versionLabel(name, install, latest, error = '', installedNewer = '', reloadFailed = false) {
-  if (!install) return { text: name + ' 설치본 확인 불가' + (error ? ': ' + error : ''), color: undefined, dim: true }
-  const own = install.kind === 'tree' ? name + ' 작업 트리 ' + versionText(install.version, install.commit) : name + ' ' + versionText(install.version, install.commit)
+export function versionLabel(name, install, latest, error = "", installedNewer = "", reloadFailed = false) {
+  if (!install) return { text: name + " 설치본 확인 불가" + (error ? ": " + error : ""), color: undefined, dim: true }
+  const own = install.kind === "tree" ? name + " 작업 트리 " + versionText(install.version, install.commit) : name + " " + versionText(install.version, install.commit)
   if (installedNewer)
-    return { text: own.trim() + ' → ' + installedNewer + (reloadFailed ? ' 새 버전 설치됨 · 자동 다시 읽기 실패 · p 로 갱신' : ' 새 버전 설치됨 · 쉴 때 다시 읽음'), color: 'cyan', dim: false }
-  if (latest === undefined) return { text: own.trim() + ' · 최신 확인 중', color: undefined, dim: true }
+    return { text: own.trim() + " → " + installedNewer + (reloadFailed ? " 새 버전 설치됨 · 자동 다시 읽기 실패 · p 로 갱신" : " 새 버전 설치됨 · 쉴 때 다시 읽음"), color: "cyan", dim: false }
+  if (latest === undefined) return { text: own.trim() + " · 최신 확인 중", color: undefined, dim: true }
   const state = versionState(install, latest)
-  if (state === 'latest') return { text: own.trim() + ' 최신', color: undefined, dim: true }
-  if (state === 'behind') {
-    return { text: own.trim() + ' → 최신 ' + versionText(latest.version, latest.commit) + (install.kind === 'tree' ? '' : ' · p 로 갱신'), color: 'yellow', dim: false }
+  if (state === "latest") return { text: own.trim() + " 최신", color: undefined, dim: true }
+  if (state === "behind") {
+    return { text: own.trim() + " → 최신 " + versionText(latest.version, latest.commit) + (install.kind === "tree" ? "" : " · p 로 갱신"), color: "yellow", dim: false }
   }
-  return { text: own.trim() + ' · 최신 확인 불가', color: undefined, dim: true }
+  return { text: own.trim() + " · 최신 확인 불가", color: undefined, dim: true }
 }
 
 export function updateButtonVisible(install, latest, installedNewer, reloadFailedVersion) {
@@ -1050,115 +1050,115 @@ export function updateButtonVisible(install, latest, installedNewer, reloadFaile
 // 갱신 명령과 그 명령을 돌릴 폴더. project·local scope 는 그 프로젝트 폴더에서 돌린다.
 // directory 설치본은 그 폴더에서 main 을 fast-forward 로만 받는다. 작업 트리는 갱신하지 않는다(null)
 export function updateCommand(install) {
-  if (install && install.kind === 'directory' && install.dir) {
-    return { argv: ['git', '-C', install.dir, 'pull', '--ff-only', 'origin', 'main'], cwd: '' }
+  if (install && install.kind === "directory" && install.dir) {
+    return { argv: ["git", "-C", install.dir, "pull", "--ff-only", "origin", "main"], cwd: "" }
   }
-  if (!install || install.kind !== 'cache' || !install.key || !install.scope) return null
+  if (!install || install.kind !== "cache" || !install.key || !install.scope) return null
   return {
-    argv: ['claude', 'plugin', 'update', install.key, '--scope', install.scope],
-    cwd: install.scope === 'user' ? '' : install.projectPath,
+    argv: ["claude", "plugin", "update", install.key, "--scope", install.scope],
+    cwd: install.scope === "user" ? "" : install.projectPath,
   }
 }
 
 // directory 설치본을 받기 전에 막을 이유. 브랜치 이름과 추적 파일 변경(git status --porcelain -uno 출력)을 본다. 받아도 되면 ''
 export function directoryRefusal(branch, dirty) {
-  if (String(branch || '').trim() !== 'main') return 'main 이 아니라서 받지 않았어요'
-  if (String(dirty || '').trim()) return '고치는 중인 파일이 있어서 받지 않았어요'
-  return ''
+  if (String(branch || "").trim() !== "main") return "main 이 아니라서 받지 않았어요"
+  if (String(dirty || "").trim()) return "고치는 중인 파일이 있어서 받지 않았어요"
+  return ""
 }
 
 // p 단축키를 보일지. 갱신할 수 있는 설치본이고 최신으로 확인되지 않았을 때만 보인다
 export function updateVisible(install, latest) {
-  return Boolean(updateCommand(install)) && versionState(install, latest) !== 'latest'
+  return Boolean(updateCommand(install)) && versionState(install, latest) !== "latest"
 }
 
 // 상태 줄 한 줄. 실제 상태와 수동 항목을 함께 센다
 export function statusLine(items, state, freshness = null, approvalCount = 0) {
   const count = (status) => items.filter((item) => item.status === status).length
   const pausedLabel = (at) => {
-    if (!freshness?.paused) return ''
+    if (!freshness?.paused) return ""
     const stamp = clockOf(at)
-    return ' (' + (stamp ? stamp + ' 기준 · ' : '') + '조회 쉼)'
+    return " (" + (stamp ? stamp + " 기준 · " : "") + "조회 쉼)"
   }
   const parts = []
-  if (approvalCount > 0) parts.push('승인 ' + approvalCount)
+  if (approvalCount > 0) parts.push("승인 " + approvalCount)
   const decide = decideCount(items) + (Array.isArray(state.questions) ? state.questions.length : state.questions || 0)
-  if (state.errors && state.errors.questions) parts.push('결정 필요 확인 불가')
-  else if (decide > 0 || state.questionsLimited) parts.push('결정 필요 ' + decide + (state.questionsLimited ? '(최근 질문 기준)' : ''))
-  if (Array.isArray(state.workers)) parts.push('worker ' + state.workers.length)
+  if (state.errors && state.errors.questions) parts.push("결정 필요 확인 불가")
+  else if (decide > 0 || state.questionsLimited) parts.push("결정 필요 " + decide + (state.questionsLimited ? "(최근 질문 기준)" : ""))
+  if (Array.isArray(state.workers)) parts.push("worker " + state.workers.length)
   if (Array.isArray(state.prs)) {
     const failing = state.prs.filter((pr) => pr.fail > 0).length
-    parts.push('PR ' + state.prs.length + (failing > 0 ? '(CI 실패 ' + failing + ')' : '') + pausedLabel(freshness?.prsAt))
+    parts.push("PR " + state.prs.length + (failing > 0 ? "(CI 실패 " + failing + ")" : "") + pausedLabel(freshness?.prsAt))
   }
-  if (count('doing') > 0) parts.push('진행 ' + count('doing'))
-  if (count('wait') > 0) parts.push('대기 ' + count('wait'))
-  return parts.length === 0 ? '' : parts.join(' · ') + '   /board'
+  if (count("doing") > 0) parts.push("진행 " + count("doing"))
+  if (count("wait") > 0) parts.push("대기 " + count("wait"))
+  return parts.length === 0 ? "" : parts.join(" · ") + "   /board"
 }
 
 // ---- 승인 대기(순수 함수) ----
 
 // 기다린 시간 글(분, 시간, 일)과 24시간을 넘겼는지
 export function approvalWait(createdAt, now) {
-  const at = Date.parse(createdAt || '')
+  const at = Date.parse(createdAt || "")
   const elapsed = at ? Math.max(0, now - at) : 0
   return { text: spanText(elapsed / 60000), old: elapsed > APPROVAL_OLD_MS }
 }
 
 // 버튼 키. 보드를 다시 읽어 버전이 바뀌면 키도 바뀐다
 export function approvalKey(entry, action) {
-  return 'approval:' + entry.id + ':' + entry.version + ':' + action
+  return "approval:" + entry.id + ":" + entry.version + ":" + action
 }
-const pressLabel = { approve: '승인을', revise: '고쳐 달라를', decline: '거절을' }
+const pressLabel = { approve: "승인을", revise: "고쳐 달라를", decline: "거절을" }
 const sameApproval = (a, b) => a.id === b.id && a.version === b.version
 
 // 이 창이 그 대기에 무엇을 그릴지: press(승인, 고쳐 달라), fill(명령 채우기), text(명령 글만), guide(누를 수 없다는 안내),
 // checking(이 창이 누를 수 있는 곳인지 읽는 중). self 는 bin/approvals.ts self 의 결과다. worker 이거나 worker 인지 모르면 guide 다. 숨기는 쪽이 안전하다
 // 누를 수 있는 창인지에 따른 승인 대기의 아랫줄. worker 창은 guide, worker 인지 모르면 unknown(곧 다시 확인한다는 안내)이다
 export function approvalControls(entry, self) {
-  if (!self || !self.known) return 'checking'
-  if (self.worker === true) return 'guide'
-  if (self.worker !== false) return 'unknown'
-  if (entry.kind === 'command') return self && self.terminal && self.terminal === entry.terminal ? 'fill' : 'text'
-  return 'press'
+  if (!self || !self.known) return "checking"
+  if (self.worker === true) return "guide"
+  if (self.worker !== false) return "unknown"
+  if (entry.kind === "command") return self && self.terminal && self.terminal === entry.terminal ? "fill" : "text"
+  return "press"
 }
 
 // 창 전용 스크립트 press 를 부르는 인자. 글은 --note=<글> 한 낱말이라 - 로 시작해도 옵션으로 읽히지 않는다
 export function approvalArgv(pluginRoot, repo, entry, action, note, origin) {
   return [
-    'node',
-    '--disable-warning=ExperimentalWarning',
-    pluginRoot + '/extensions/work-board/bin/approvals.ts',
-    'press',
+    "node",
+    "--disable-warning=ExperimentalWarning",
+    pluginRoot + "/extensions/work-board/bin/approvals.ts",
+    "press",
     entry.id,
     String(entry.version),
     action,
-    '--origin',
-    origin || 'none',
-    '--repo',
+    "--origin",
+    origin || "none",
+    "--repo",
     repo,
-    ...(note ? ['--note=' + note] : []),
+    ...(note ? ["--note=" + note] : []),
   ]
 }
 
 // self 를 부르는 인자. 전체 조회(released 포함)가 한 번 성공하기 전에는 live 를 줘도 --live 를 붙이지 않는다.
 // 그 전에 --live 로 넘어가면 끝난 worker 터미널이 worker 가 아닌 것으로 읽힌다
 export function approvalSelfArgs(live, fullDone) {
-  return ['self', ...(live && fullDone ? ['--live'] : [])]
+  return ["self", ...(live && fullDone ? ["--live"] : [])]
 }
 
 // real 대기의 「승인」 두 번 누르기. 처음 누른 키를 REAL_ARM_MS 안에 다시 눌러야 armed 다
 // worker 여부를 모를 때 승인 대기 아래에 보일 글. Orca 응답 지연이면 걸린 시간을 붙인다
 export function unknownSelfText(self) {
-  if (self && self.late) return 'Orca 응답이 늦어 누를 수 있는 창인지 확인하지 못했어요 (' + Math.round((self.ms || 0) / 1000) + '초). 곧 다시 확인해요'
-  return '누를 수 있는 창인지 확인하지 못했어요. 곧 다시 확인해요'
+  if (self && self.late) return "Orca 응답이 늦어 누를 수 있는 창인지 확인하지 못했어요 (" + Math.round((self.ms || 0) / 1000) + "초). 곧 다시 확인해요"
+  return "누를 수 있는 창인지 확인하지 못했어요. 곧 다시 확인해요"
 }
 
 export function armedState(armed, key, now) {
-  return armed && armed.key === key && now < armed.until ? 'armed' : 'idle'
+  return armed && armed.key === key && now < armed.until ? "armed" : "idle"
 }
 
 export function pressToast(reason) {
-  return reason === '내용이 바뀌었어요' ? '내용이 바뀌었어요. 새 미리보기를 확인하세요' : reason
+  return reason === "내용이 바뀌었어요" ? "내용이 바뀌었어요. 새 미리보기를 확인하세요" : reason
 }
 
 // ---- 읽기 ----
@@ -1167,13 +1167,13 @@ export function pressToast(reason) {
 async function run($, argv, timeoutMs = COMMAND_TIMEOUT_MS) {
   const cwd = await startFolder($)
   const { exitCode, stdout, stderr, isStdoutTruncated } = await $.process.run(argv, cwd ? { timeoutMs, cwd } : { timeoutMs })
-  if (exitCode !== 0) throw new Error((stderr || stdout || '종료 코드 ' + exitCode).trim().split('\n')[0])
-  if (isStdoutTruncated) throw new Error('명령 출력이 4 MiB 한도에서 잘렸어요')
+  if (exitCode !== 0) throw new Error((stderr || stdout || "종료 코드 " + exitCode).trim().split("\n")[0])
+  if (isStdoutTruncated) throw new Error("명령 출력이 4 MiB 한도에서 잘렸어요")
   return stdout
 }
 
 function github($, query) {
-  return run($, ['node', '--disable-warning=ExperimentalWarning', $.plugin.root + '/extensions/work-board/bin/github.ts', query], GITHUB_TIMEOUT_MS)
+  return run($, ["node", "--disable-warning=ExperimentalWarning", $.plugin.root + "/extensions/work-board/bin/github.ts", query], GITHUB_TIMEOUT_MS)
 }
 
 // 상태 줄은 글이 바뀔 때만 보낸다. SDK(stream-json)로 실린 세션은 $.ui.status 마다 ui_status 메시지를 host 에 보내고,
@@ -1188,30 +1188,30 @@ function refreshStatus($) {
       $.ui.status(text)
     }
   }
-  $.ui.invalidate('ui.render')
+  $.ui.invalidate("ui.render")
 }
 
 // 창이 읽는 기준 폴더(시작 폴더). Claude 를 띄운 폴더로 한 번 정해 세션 상태에 둔다(docs/features/board-session-root/spec.md).
 // $.session.root() 는 띄운 폴더이고 명령의 cd 로는 옮겨 가지 않는다. 이 기능이 든 버전으로 세션 도중 처음 로드돼도 띄운 폴더를 준다.
 // 정한 값을 세션 상태에 두어, 창 코드를 다시 로드해도 /cd 나 워크트리 이동을 따라가지 않는다. root() 가 없는 host 는 작업 폴더를 쓴다.
-const START_REF = { plugin: 'fos-skills', key: 'board-start' }
-let startDir = ''
+const START_REF = { plugin: "fos-skills", key: "board-start" }
+let startDir = ""
 export async function startFolder($) {
   if (startDir) return startDir
-  let dir = ''
+  let dir = ""
   try {
     const held = (await $.state.get(START_REF)).value
-    if (typeof held === 'string' && held) return (startDir = held)
+    if (typeof held === "string" && held) return (startDir = held)
   } catch {}
   try {
     dir = await $.session.root()
   } catch {}
-  if (typeof dir !== 'string' || !dir) {
+  if (typeof dir !== "string" || !dir) {
     try {
       dir = await $.session.cwd()
     } catch {}
   }
-  if (typeof dir !== 'string' || !dir) return ''
+  if (typeof dir !== "string" || !dir) return ""
   try {
     await $.state.set(START_REF, dir)
   } catch {}
@@ -1220,12 +1220,12 @@ export async function startFolder($) {
 
 // 시작 폴더가 워크트리여도 같은 board.json 을 읽도록, 주 checkout 의 root 를 찾는다
 let rootCwd = null
-let rootDir = ''
+let rootDir = ""
 export function mainRoot(commonDir) {
-  const dir = String(commonDir || '')
+  const dir = String(commonDir || "")
     .trim()
-    .replace(/\/+$/, '')
-  return dir.endsWith('/.git') ? dir.slice(0, -5) : ''
+    .replace(/\/+$/, "")
+  return dir.endsWith("/.git") ? dir.slice(0, -5) : ""
 }
 async function boardRoot($) {
   const cwd = await startFolder($)
@@ -1233,9 +1233,9 @@ async function boardRoot($) {
     rootCwd = cwd
     feedbackCount = 0
     try {
-      rootDir = mainRoot(await run($, ['git', 'rev-parse', '--path-format=absolute', '--git-common-dir']))
+      rootDir = mainRoot(await run($, ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"]))
     } catch {
-      rootDir = ''
+      rootDir = ""
     }
   }
   return rootDir
@@ -1243,15 +1243,15 @@ async function boardRoot($) {
 
 // orch 가 쓰는 보드 파일을 읽도록 경로를 bin/board-file.ts 에서 받는다. 설정이 바뀔 수 있어 LIVE_MS 마다 다시 받는다.
 // path 가 null 이면 명령이 실패해 기본 경로 목록에서 찾는다. error 는 finish.board 설정 오류다.
-let boardFile = { root: null, at: 0, path: null, error: '' }
+let boardFile = { root: null, at: 0, path: null, error: "" }
 async function resolveBoardFile($, root) {
   if (boardFile.root === root && now - boardFile.at < LIVE_MS) return boardFile
-  const next = { root, at: now, path: null, error: '' }
+  const next = { root, at: now, path: null, error: "" }
   if (root) {
     try {
-      const result = JSON.parse(await run($, ['node', '--disable-warning=ExperimentalWarning', $.plugin.root + '/extensions/work-board/bin/board-file.ts', '--repo', root]))
-      if (typeof result.path === 'string' && result.path) next.path = result.path
-      else if (typeof result.error === 'string' && result.error) next.error = result.error
+      const result = JSON.parse(await run($, ["node", "--disable-warning=ExperimentalWarning", $.plugin.root + "/extensions/work-board/bin/board-file.ts", "--repo", root]))
+      if (typeof result.path === "string" && result.path) next.path = result.path
+      else if (typeof result.error === "string" && result.error) next.error = result.error
     } catch {}
   }
   boardFile = next
@@ -1260,8 +1260,8 @@ async function resolveBoardFile($, root) {
 
 async function loadFile($) {
   now = await $.clock.now()
-  let found = ''
-  let text = ''
+  let found = ""
+  let text = ""
   const root = await boardRoot($)
   const resolved = await resolveBoardFile($, root || (await startFolder($)))
   let candidates = resolved.path ? [resolved.path] : []
@@ -1269,10 +1269,10 @@ async function loadFile($) {
   if (!resolved.path && !resolved.error) {
     if (!base) {
       try {
-        base = (await run($, ['node', '-p', 'require("node:os").homedir()'])).trim()
+        base = (await run($, ["node", "-p", 'require("node:os").homedir()'])).trim()
       } catch {}
     }
-    if (base) candidates = [base + '/' + BOARD_FILE]
+    if (base) candidates = [base + "/" + BOARD_FILE]
   }
   for (const candidate of candidates) {
     if (await $.fs.exists(candidate)) {
@@ -1283,24 +1283,24 @@ async function loadFile($) {
   }
   // 옛 위치(.omc)의 보드는 읽지 않는다. 기본 위치에 새 보드가 없고 같은 루트에 옛 파일만 남았으면 옮길 자리를 알린다
   legacyBoard = null
-  const fresh = resolved.path || (base ? base + '/' + BOARD_FILE : '')
-  if (!found && !resolved.error && fresh.endsWith('/' + BOARD_FILE)) {
+  const fresh = resolved.path || (base ? base + "/" + BOARD_FILE : "")
+  if (!found && !resolved.error && fresh.endsWith("/" + BOARD_FILE)) {
     const legacyRoot = fresh.slice(0, -BOARD_FILE.length - 1)
     for (const relative of LEGACY_BOARD_FILES) {
-      if (await $.fs.exists(legacyRoot + '/' + relative)) {
-        legacyBoard = { old: legacyRoot + '/' + relative, fresh }
+      if (await $.fs.exists(legacyRoot + "/" + relative)) {
+        legacyBoard = { old: legacyRoot + "/" + relative, fresh }
         break
       }
     }
   }
   if (resolved.error) {
     board = { items: [], error: resolved.error }
-    boardPath = ''
-    raw = ''
+    boardPath = ""
+    raw = ""
   } else if (!found) {
     board = null
-    boardPath = ''
-    raw = ''
+    boardPath = ""
+    raw = ""
   } else if (found !== boardPath || text !== raw) {
     boardPath = found
     raw = text
@@ -1320,7 +1320,7 @@ async function loadLive($) {
   liveBusy = true
   const next = {
     at: 0,
-    runId: '',
+    runId: "",
     workers: null,
     questions: null,
     prs: live.prs,
@@ -1337,9 +1337,9 @@ async function loadLive($) {
   let asking = []
   try {
     try {
-      const current = JSON.parse(await run($, ['orca', 'orchestration', 'run-current', '--full', '--json']))
+      const current = JSON.parse(await run($, ["orca", "orchestration", "run-current", "--full", "--json"]))
       const runInfo = current && current.result && current.result.run
-      next.runId = runInfo && runInfo.id ? runInfo.id : ''
+      next.runId = runInfo && runInfo.id ? runInfo.id : ""
     } catch (failure) {
       next.errors.workers = String(failure.message || failure)
     }
@@ -1351,7 +1351,7 @@ async function loadLive($) {
       }
       try {
         // 끝난 dispatch 의 질문을 거르려면 살아 있는 dispatch 목록이 있어야 한다
-        if (!next.workers) throw new Error('worker 목록을 읽지 못해 질문을 가릴 수 없어요')
+        if (!next.workers) throw new Error("worker 목록을 읽지 못해 질문을 가릴 수 없어요")
         const result = await queryQuestions($, next.runId, next.workers)
         next.questions = result.questions
         next.questionsLimited = result.limited
@@ -1368,12 +1368,12 @@ async function loadLive($) {
         next.terminals = terminals
       }),
       (async () => {
-        if (!next.workers?.some((worker) => worker.host === 'local' && worker.activity === 'working')) return
+        if (!next.workers?.some((worker) => worker.host === "local" && worker.activity === "working")) return
         try {
           const root = await boardRoot($)
           if (!root) return
-          const waits = JSON.parse(await run($, ['node', '--disable-warning=ExperimentalWarning', $.plugin.root + '/extensions/work-board/bin/gate-activity.ts', root]))
-          if (Array.isArray(waits) && waits.every((handle) => typeof handle === 'string')) next.gateWaits = new Set(waits)
+          const waits = JSON.parse(await run($, ["node", "--disable-warning=ExperimentalWarning", $.plugin.root + "/extensions/work-board/bin/gate-activity.ts", root]))
+          if (Array.isArray(waits) && waits.every((handle) => typeof handle === "string")) next.gateWaits = new Set(waits)
         } catch {
           /* 대기 여부를 확인할 수 없으면 움직임을 보이지 않는다 */
         }
@@ -1384,9 +1384,9 @@ async function loadLive($) {
       const root = await boardRoot($)
       if (root) {
         const argv = marksArgv(
-          $.plugin.root + '/extensions/work-board/bin/worker-marks.ts',
+          $.plugin.root + "/extensions/work-board/bin/worker-marks.ts",
           root,
-          next.workers ? next.runId : '',
+          next.workers ? next.runId : "",
           asking,
           mergingIds(next.workers || [], next.prs),
           Boolean(next.errors.questions),
@@ -1403,7 +1403,7 @@ async function loadLive($) {
     try {
       const root = await boardRoot($)
       if (root) {
-        next.queue = parseQueueView(await run($, ['node', '--disable-warning=ExperimentalWarning', $.plugin.root + '/extensions/work-board/bin/merge-queue.ts', '--repo', root]))
+        next.queue = parseQueueView(await run($, ["node", "--disable-warning=ExperimentalWarning", $.plugin.root + "/extensions/work-board/bin/merge-queue.ts", "--repo", root]))
         if (next.queue.error) next.errors.queue = next.queue.error
       }
     } catch (failure) {
@@ -1430,7 +1430,7 @@ async function loadGithub($) {
   let succeeded = false
   try {
     // live 는 기다리는 사이 loadLive 가 새 객체로 바꿀 수 있다. 결과를 받은 뒤의 live 에 넣는다
-    const prs = parsePullRequests(await github($, 'prs'))
+    const prs = parsePullRequests(await github($, "prs"))
     live.prs = prs
     delete live.errors.prs
     succeeded = true
@@ -1470,9 +1470,9 @@ async function pollNetwork($, force = false) {
     at,
     visible,
     [
-      { key: 'prs', every: PR_MS, read: () => loadGithub($) },
-      { key: 'feedback', every: FEEDBACK_MS, read: () => loadFeedbackCount($) },
-      { key: 'version', every: VERSION_MS, read: () => loadLatest($) },
+      { key: "prs", every: PR_MS, read: () => loadGithub($) },
+      { key: "feedback", every: FEEDBACK_MS, read: () => loadFeedbackCount($) },
+      { key: "version", every: VERSION_MS, read: () => loadLatest($) },
     ],
     force,
     () => $.clock.now(),
@@ -1484,25 +1484,25 @@ async function loadFeedbackCount($) {
   feedbackBusy = true
   try {
     const root = (await boardRoot($)) || (await startFolder($))
-    const script = $.plugin.root + '/extensions/work-board/bin/feedback-count.ts'
-    const count = Number((await run($, ['node', '--disable-warning=ExperimentalWarning', script, root], COMMAND_TIMEOUT_MS)).trim())
+    const script = $.plugin.root + "/extensions/work-board/bin/feedback-count.ts"
+    const count = Number((await run($, ["node", "--disable-warning=ExperimentalWarning", script, root], COMMAND_TIMEOUT_MS)).trim())
     if (Number.isSafeInteger(count) && count >= 0) feedbackCount = count
   } catch (error) {
     // 조회가 실패해도 버튼을 그릴 수 있게 직전 값을 남기고 원인을 한 줄 기록한다.
-    console.warn('[work-board] 피드백 개수 조회 실패: ' + String(error.message || error))
+    console.warn("[work-board] 피드백 개수 조회 실패: " + String(error.message || error))
   } finally {
     feedbackBusy = false
   }
-  $.ui.invalidate('ui.render')
+  $.ui.invalidate("ui.render")
 }
 
 // known_marketplaces.json 을 읽는다. 설정 폴더는 CLAUDE_CONFIG_DIR, 없으면 ~/.claude 다. 읽지 못하면 null
 async function readKnownMarketplaces($) {
   try {
-    const { exitCode, stdout } = await $.process.run(['sh', '-c', 'printf %s "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"'], { timeoutMs: COMMAND_TIMEOUT_MS })
-    const dir = String(stdout || '').trim()
+    const { exitCode, stdout } = await $.process.run(["sh", "-c", 'printf %s "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"'], { timeoutMs: COMMAND_TIMEOUT_MS })
+    const dir = String(stdout || "").trim()
     if (exitCode !== 0 || !dir) return null
-    return JSON.parse(await $.fs.read(dir + '/plugins/known_marketplaces.json'))
+    return JSON.parse(await $.fs.read(dir + "/plugins/known_marketplaces.json"))
   } catch {
     return null
   }
@@ -1513,21 +1513,21 @@ async function readKnownMarketplaces($) {
 async function loadInstall($) {
   const root = $.plugin.root
   try {
-    const manifest = JSON.parse(await $.fs.read(root + '/.claude-plugin/plugin.json'))
-    plugin.name = String(manifest.name || $.plugin.name || '')
-    plugin.repository = String(manifest.repository || '')
+    const manifest = JSON.parse(await $.fs.read(root + "/.claude-plugin/plugin.json"))
+    plugin.name = String(manifest.name || $.plugin.name || "")
+    plugin.repository = String(manifest.repository || "")
     const config = configDirOf(root)
-    const installed = config ? JSON.parse(await $.fs.read(config + '/plugins/installed_plugins.json')) : null
+    const installed = config ? JSON.parse(await $.fs.read(config + "/plugins/installed_plugins.json")) : null
     const known = config ? null : await readKnownMarketplaces($)
     const install = installOf(root, installed, manifest, plugin.name, known)
-    if (!install) throw new Error('installed_plugins.json 에 이 설치본이 없어요')
-    if (install.kind !== 'cache') {
+    if (!install) throw new Error("installed_plugins.json 에 이 설치본이 없어요")
+    if (install.kind !== "cache") {
       try {
-        install.commit = (await run($, ['git', '-C', root, 'rev-parse', 'HEAD'])).trim()
+        install.commit = (await run($, ["git", "-C", root, "rev-parse", "HEAD"])).trim()
       } catch {}
     }
     plugin.install = install
-    plugin.error = ''
+    plugin.error = ""
   } catch (failure) {
     plugin.install = null
     plugin.error = String(failure.message || failure)
@@ -1535,12 +1535,12 @@ async function loadInstall($) {
 }
 
 async function readNewerCacheVersion($, install, config) {
-  const installed = JSON.parse(await $.fs.read(config + '/plugins/installed_plugins.json'))
+  const installed = JSON.parse(await $.fs.read(config + "/plugins/installed_plugins.json"))
   const rows = installed.plugins?.[install.key]
-  const candidate = Array.isArray(rows) ? rows.find((row) => row && row.scope === install.scope && String(row.projectPath || '') === install.projectPath) : null
+  const candidate = Array.isArray(rows) ? rows.find((row) => row && row.scope === install.scope && String(row.projectPath || "") === install.projectPath) : null
   if (candidate && comparePluginVersions(candidate.version, candidate.version) === null && candidate.installPath) {
     try {
-      const manifest = JSON.parse(await $.fs.read(candidate.installPath + '/.claude-plugin/plugin.json'))
+      const manifest = JSON.parse(await $.fs.read(candidate.installPath + "/.claude-plugin/plugin.json"))
       candidate.version = manifest.version
     } catch {
       /* 설치본을 읽지 못하면 다음 확인에서 다시 본다 */
@@ -1551,21 +1551,21 @@ async function readNewerCacheVersion($, install, config) {
 
 async function loadInstalledNewer($) {
   const install = plugin.install
-  if (!install || install.kind === 'tree') return
+  if (!install || install.kind === "tree") return
   try {
     let candidate
-    if (install.kind === 'directory') {
-      const manifest = JSON.parse(await $.fs.read(install.dir + '/.claude-plugin/plugin.json'))
-      candidate = comparePluginVersions(install.version, manifest.version) < 0 ? manifest.version : ''
+    if (install.kind === "directory") {
+      const manifest = JSON.parse(await $.fs.read(install.dir + "/.claude-plugin/plugin.json"))
+      candidate = comparePluginVersions(install.version, manifest.version) < 0 ? manifest.version : ""
     } else {
       const config = configDirOf($.plugin.root)
       if (!config) return
       candidate = await readNewerCacheVersion($, install, config)
     }
-    const newer = candidate === reloadQueuedVersion ? '' : candidate
+    const newer = candidate === reloadQueuedVersion ? "" : candidate
     if (newer !== plugin.installedNewer) {
       plugin.installedNewer = newer
-      $.ui.invalidate('ui.render')
+      $.ui.invalidate("ui.render")
     }
     await runReloadIfReady($, plugin.installedNewer)
   } catch {
@@ -1578,16 +1578,16 @@ export async function runReloadIfReady($, installedNewer) {
   reloadInFlight = true
   try {
     const commands = await $.command.list()
-    if (!commands.some((command) => command.name === 'reload-plugins' && command.source === 'builtin')) throw new Error('내장 reload-plugins 명령이 없다')
-    await $.command.run({ command: 'reload-plugins' })
+    if (!commands.some((command) => command.name === "reload-plugins" && command.source === "builtin")) throw new Error("내장 reload-plugins 명령이 없다")
+    await $.command.run({ command: "reload-plugins" })
     reloadQueuedVersion = installedNewer
     await loadInstall($)
-    plugin.installedNewer = ''
-    $.ui.invalidate('ui.render')
+    plugin.installedNewer = ""
+    $.ui.invalidate("ui.render")
     return true
   } catch {
     plugin.reloadFailedVersion = installedNewer
-    $.ui.invalidate('ui.render')
+    $.ui.invalidate("ui.render")
     return false
   } finally {
     reloadInFlight = false
@@ -1599,13 +1599,13 @@ async function loadLatest($) {
   if (versionBusy || !plugin.repository) return
   versionBusy = true
   try {
-    const commit = parseLsRemote(await run($, ['git', 'ls-remote', plugin.repository, 'refs/heads/main'], VERSION_TIMEOUT_MS))
-    let version = ''
+    const commit = parseLsRemote(await run($, ["git", "ls-remote", plugin.repository, "refs/heads/main"], VERSION_TIMEOUT_MS))
+    let version = ""
     const url = rawManifestUrl(plugin.repository, commit)
     if (url) {
       try {
-        const manifest = JSON.parse(await run($, ['curl', '-fsSL', '--max-time', String(VERSION_TIMEOUT_MS / 1000), url], VERSION_TIMEOUT_MS + 2000))
-        version = typeof manifest.version === 'string' ? manifest.version : ''
+        const manifest = JSON.parse(await run($, ["curl", "-fsSL", "--max-time", String(VERSION_TIMEOUT_MS / 1000), url], VERSION_TIMEOUT_MS + 2000))
+        version = typeof manifest.version === "string" ? manifest.version : ""
       } catch {}
     }
     plugin.latest = { commit, version }
@@ -1614,22 +1614,22 @@ async function loadLatest($) {
   } finally {
     versionBusy = false
   }
-  $.ui.invalidate('ui.render')
+  $.ui.invalidate("ui.render")
 }
 
 // directory 설치본의 폴더가 받아도 되는 상태인지 본다. 아니면 refusal 을 단 오류를 던진다. 사용자의 작업 중인 변경을 덮지 않는다
 async function checkDirectory($, dir) {
-  const git = async (...args) => $.process.run(['git', '-C', dir, ...args], { timeoutMs: COMMAND_TIMEOUT_MS })
+  const git = async (...args) => $.process.run(["git", "-C", dir, ...args], { timeoutMs: COMMAND_TIMEOUT_MS })
   const refuse = (message) => Object.assign(new Error(message), { refusal: true })
-  const branch = await git('rev-parse', '--abbrev-ref', 'HEAD')
-  const status = await git('status', '--porcelain', '--untracked-files=no')
-  if (branch.exitCode !== 0 || status.exitCode !== 0) throw new Error((branch.stderr || status.stderr || 'git 상태를 읽지 못했어요').trim().split('\n').pop())
+  const branch = await git("rev-parse", "--abbrev-ref", "HEAD")
+  const status = await git("status", "--porcelain", "--untracked-files=no")
+  if (branch.exitCode !== 0 || status.exitCode !== 0) throw new Error((branch.stderr || status.stderr || "git 상태를 읽지 못했어요").trim().split("\n").pop())
   const reason = directoryRefusal(branch.stdout, status.stdout)
   if (reason) throw refuse(reason)
-  const fetched = await $.process.run(['git', '-C', dir, 'fetch', 'origin', 'main'], { timeoutMs: UPDATE_TIMEOUT_MS })
-  if (fetched.exitCode !== 0) throw new Error((fetched.stderr || fetched.stdout || '종료 코드 ' + fetched.exitCode).trim().split('\n').pop())
-  const ancestor = await git('merge-base', '--is-ancestor', 'HEAD', 'FETCH_HEAD')
-  if (ancestor.exitCode !== 0) throw refuse('fast-forward 할 수 없어서 받지 않았어요')
+  const fetched = await $.process.run(["git", "-C", dir, "fetch", "origin", "main"], { timeoutMs: UPDATE_TIMEOUT_MS })
+  if (fetched.exitCode !== 0) throw new Error((fetched.stderr || fetched.stdout || "종료 코드 " + fetched.exitCode).trim().split("\n").pop())
+  const ancestor = await git("merge-base", "--is-ancestor", "HEAD", "FETCH_HEAD")
+  if (ancestor.exitCode !== 0) throw refuse("fast-forward 할 수 없어서 받지 않았어요")
 }
 
 // p: 이 세션이 읽은 설치본의 scope 로 갱신하고, 성공하면 입력란에 /reload-plugins 를 채운다. 실패하면 toast 에 이유를 보이고 입력란은 그대로다
@@ -1637,17 +1637,17 @@ export async function updatePlugin($, install = plugin.install) {
   const command = updateCommand(install)
   if (!command || updating) return
   updating = true
-  $.ui.toast((plugin.name || $.plugin.name) + ' 플러그인을 갱신하는 중이에요')
-  $.ui.invalidate('ui.render')
+  $.ui.toast((plugin.name || $.plugin.name) + " 플러그인을 갱신하는 중이에요")
+  $.ui.invalidate("ui.render")
   try {
-    if (install.kind === 'directory') await checkDirectory($, install.dir)
+    if (install.kind === "directory") await checkDirectory($, install.dir)
     const { exitCode, stdout, stderr } = await $.process.run(command.argv, { timeoutMs: UPDATE_TIMEOUT_MS, ...(command.cwd ? { cwd: command.cwd } : {}) })
-    if (exitCode !== 0) throw new Error((stderr || stdout || '종료 코드 ' + exitCode).trim().split('\n').pop())
-    void $.prompt.fill({ text: '/reload-plugins' })
-    $.ui.toast('갱신했어요. Enter 를 누르면 /reload-plugins 로 새 설치본을 읽어요')
-    if (install.kind === 'directory') await loadInstall($)
+    if (exitCode !== 0) throw new Error((stderr || stdout || "종료 코드 " + exitCode).trim().split("\n").pop())
+    void $.prompt.fill({ text: "/reload-plugins" })
+    $.ui.toast("갱신했어요. Enter 를 누르면 /reload-plugins 로 새 설치본을 읽어요")
+    if (install.kind === "directory") await loadInstall($)
   } catch (failure) {
-    $.ui.toast(failure && failure.refusal ? String(failure.message) : '플러그인 갱신 실패: ' + String(failure.message || failure))
+    $.ui.toast(failure && failure.refusal ? String(failure.message) : "플러그인 갱신 실패: " + String(failure.message || failure))
   } finally {
     updating = false
   }
@@ -1660,7 +1660,7 @@ async function loadApprovals($, force = false) {
   await loadTaskTool($, force)
   if (root !== approvalsRoot) {
     approvalsRoot = root
-    approvals = { open: [], error: '' }
+    approvals = { open: [], error: "" }
     readApprovalView = null
     approvalForm = null
     approvalReaderSkips = 0
@@ -1678,7 +1678,7 @@ async function loadApprovals($, force = false) {
     }
   }
   if (!readApprovalView) return
-  const { open = [], error = '' } = await readApprovalView()
+  const { open = [], error = "" } = await readApprovalView()
   approvals = { open, error }
   if (approvalForm && !approvals.open.some((e) => sameApproval(e, approvalForm))) approvalForm = null
   // worker 터미널인지는 승인 대기가 있을 때만 읽는다. 조회가 무겁다
@@ -1701,75 +1701,75 @@ async function loadApprovalSelf($, live) {
   try {
     const cwd = await startFolder($)
     const result = await $.process.run(
-      ['node', '--disable-warning=ExperimentalWarning', $.plugin.root + '/extensions/work-board/bin/approvals.ts', ...approvalSelfArgs(live, approvalSelfFull)],
+      ["node", "--disable-warning=ExperimentalWarning", $.plugin.root + "/extensions/work-board/bin/approvals.ts", ...approvalSelfArgs(live, approvalSelfFull)],
       cwd ? { timeoutMs: SELF_TIMEOUT_MS, cwd } : { timeoutMs: SELF_TIMEOUT_MS },
     )
     exitCode = result.exitCode
     if (result.timedOut === true) late = true
     if (exitCode !== 0) {
-      const lines = String(result.stderr || '')
+      const lines = String(result.stderr || "")
         .trim()
-        .split('\n')
-      throw new Error(lines.find((line) => line && !line.startsWith('STALE-BUNDLE ')) || lines[0] || '자식 프로세스가 실패했어요')
+        .split("\n")
+      throw new Error(lines.find((line) => line && !line.startsWith("STALE-BUNDLE ")) || lines[0] || "자식 프로세스가 실패했어요")
     }
-    if (result.isStdoutTruncated) throw new Error('조회 결과가 출력 한도에서 잘렸어요')
+    if (result.isStdoutTruncated) throw new Error("조회 결과가 출력 한도에서 잘렸어요")
     let value
     try {
       value = JSON.parse(result.stdout)
     } catch {
-      throw new Error('조회 결과를 JSON으로 읽지 못했어요')
+      throw new Error("조회 결과를 JSON으로 읽지 못했어요")
     }
-    if (!value || ![true, false, null].includes(value.worker)) throw new Error('조회 결과에 worker 판정값이 없어요')
-    terminal = typeof value.terminal === 'string' ? value.terminal : null
+    if (!value || ![true, false, null].includes(value.worker)) throw new Error("조회 결과에 worker 판정값이 없어요")
+    terminal = typeof value.terminal === "string" ? value.terminal : null
     worker = value.worker
     if (worker === null && value.timeout === true) late = true
-    reason = worker === null ? 'worker 여부를 판정하지 못했어요 (worker=null' + (late ? ', Orca 시간 초과' : '') + ')' : 'worker=' + worker
-    if (!useLive && typeof worker === 'boolean') approvalSelfFull = true
+    reason = worker === null ? "worker 여부를 판정하지 못했어요 (worker=null" + (late ? ", Orca 시간 초과" : "") + ")" : "worker=" + worker
+    if (!useLive && typeof worker === "boolean") approvalSelfFull = true
   } catch (failure) {
-    reason = 'self 조회 실패: ' + String(failure?.message || failure).split(/[\r\n]/)[0]
+    reason = "self 조회 실패: " + String(failure?.message || failure).split(/[\r\n]/)[0]
   } finally {
     approvalSelfBusy = false
   }
-  if (approvalSelf.worker === true && worker !== true) reason += ' (이전에 worker로 확인한 창)'
+  if (approvalSelf.worker === true && worker !== true) reason += " (이전에 worker로 확인한 창)"
   const ms = Date.now() - started
-  const detail = reason + ' | 터미널 ' + (terminal ?? '확인되지 않음') + ' | 종료 코드 ' + (exitCode ?? '확인되지 않음') + ' | ' + ms + 'ms | 플러그인 ' + $.plugin.root
+  const detail = reason + " | 터미널 " + (terminal ?? "확인되지 않음") + " | 종료 코드 " + (exitCode ?? "확인되지 않음") + " | " + ms + "ms | 플러그인 " + $.plugin.root
   const next = approvalSelf.worker === true ? true : worker
   approvalSelf = { known: true, terminal, worker: next, late: next === null && late, ms, detail }
-  console.warn('[work-board] 승인 창 조회: ' + detail)
+  console.warn("[work-board] 승인 창 조회: " + detail)
   // 모르면 SELF_LIVE_MS 를 기다리지 않고 짧은 간격으로 한 번 더 확인한다. 그 뒤로는 주기 조회에 맡긴다
   if (next !== null) approvalSelfRetried = false
   else if (!approvalSelfRetried) {
     approvalSelfRetried = true
     $.clock.after(SELF_RETRY_MS, () => loadApprovalSelf($, true))
   }
-  $.ui.invalidate('ui.render')
+  $.ui.invalidate("ui.render")
 }
 
 // 터미널 링크(file://)가 로컬 파일을 여는지는 터미널마다 달라 버튼으로 연다
 async function openPreview($, path) {
   try {
-    const { exitCode, stderr } = await $.process.run(['sh', '-c', 'open "$1" 2>/dev/null || xdg-open "$1"', 'sh', path], { timeoutMs: COMMAND_TIMEOUT_MS })
+    const { exitCode, stderr } = await $.process.run(["sh", "-c", 'open "$1" 2>/dev/null || xdg-open "$1"', "sh", path], { timeoutMs: COMMAND_TIMEOUT_MS })
     if (exitCode !== 0)
       $.ui.toast(
-        '미리보기를 열지 못했어요: ' +
-          (String(stderr || '')
+        "미리보기를 열지 못했어요: " +
+          (String(stderr || "")
             .trim()
-            .split('\n')[0] || '종료 코드 ' + exitCode),
+            .split("\n")[0] || "종료 코드 " + exitCode),
       )
   } catch (failure) {
-    $.ui.toast('미리보기를 열지 못했어요: ' + String(failure.message || failure))
+    $.ui.toast("미리보기를 열지 못했어요: " + String(failure.message || failure))
   }
 }
 
 async function openWorkerTerminal($, terminal) {
   try {
-    const result = JSON.parse(await run($, ['orca', 'terminal', 'switch', '--terminal', terminal.handle, '--environment', terminal.host, '--json']))
+    const result = JSON.parse(await run($, ["orca", "terminal", "switch", "--terminal", terminal.handle, "--environment", terminal.host, "--json"]))
     if (result?.ok !== true || result.result?.navigated !== true) {
       const reason = result?.error?.message || result?.result?.reason
-      throw new Error(typeof reason === 'string' && reason ? reason : 'Orca가 터미널 전환을 확인하지 못했어요')
+      throw new Error(typeof reason === "string" && reason ? reason : "Orca가 터미널 전환을 확인하지 못했어요")
     }
   } catch (failure) {
-    $.ui.toast('터미널로 이동하지 못했어요 · ' + String(failure.message || failure))
+    $.ui.toast("터미널로 이동하지 못했어요 · " + String(failure.message || failure))
     void loadLive($)
   }
 }
@@ -1777,51 +1777,51 @@ async function openWorkerTerminal($, terminal) {
 // 창이 승인 기록을 쓰는 유일한 자리다. 사람이 누른 버튼의 처리가 부른다. 스크립트가 지금 버전인지, 열려 있는지, worker 인지를 다시 확인한다.
 // 성공하면 그 대기를 상자에서 바로 빼고, 실패하면 이유를 toast 로 보이고 상자는 그대로 둔다
 async function pressApproval($, entry, action, note, origin) {
-  const key = approvalKey(entry, 'press')
+  const key = approvalKey(entry, "press")
   if (pressing.has(key)) return
   pressing.set(key, action)
   // press 는 worker 터미널인지 다시 읽느라 몇 초 걸린다. 누른 자리에서 바로 보내는 중임을 보인다
-  $.ui.toast(pressLabel[action] + ' 보내는 중이에요: ' + entry.title)
-  $.ui.invalidate('ui.render')
+  $.ui.toast(pressLabel[action] + " 보내는 중이에요: " + entry.title)
+  $.ui.invalidate("ui.render")
   try {
     const root = (await boardRoot($)) || (await startFolder($))
     await run($, approvalArgv($.plugin.root, root, entry, action, note, origin), PRESS_TIMEOUT_MS)
     approvals = { ...approvals, open: approvals.open.filter((e) => !sameApproval(e, entry)) }
-    $.ui.toast(pressLabel[action] + ' 보냈어요: ' + entry.title)
+    $.ui.toast(pressLabel[action] + " 보냈어요: " + entry.title)
   } catch (failure) {
     $.ui.toast(pressToast(String(failure.message || failure)))
   } finally {
-    if (armed?.key === approvalKey(entry, 'approve')) armed = null
-    if (approvalForm && sameApproval(approvalForm, entry) && approvalForm.action === 'revise') approvalForm = null
+    if (armed?.key === approvalKey(entry, "approve")) armed = null
+    if (approvalForm && sameApproval(approvalForm, entry) && approvalForm.action === "revise") approvalForm = null
     try {
       await loadApprovals($)
     } finally {
       pressing.delete(key)
-      $.ui.invalidate('ui.render')
+      $.ui.invalidate("ui.render")
     }
   }
 }
 
 // real 대기는 처음 누르면 기한만 걸고, 기한 안에 다시 눌러야 신호가 간다
 async function approveApproval($, entry, event) {
-  const key = approvalKey(entry, 'approve')
+  const key = approvalKey(entry, "approve")
   now = await $.clock.now()
-  if (pressing.has(approvalKey(entry, 'press'))) return
-  if (entry.kind === 'real' && armedState(armed, key, now) !== 'armed') {
+  if (pressing.has(approvalKey(entry, "press"))) return
+  if (entry.kind === "real" && armedState(armed, key, now) !== "armed") {
     armed = { key, until: now + REAL_ARM_MS }
-    $.ui.toast('real 에 씁니다. 10초 안에 승인을 한 번 더 누르세요: ' + entry.title)
-    $.ui.invalidate('ui.render')
+    $.ui.toast("real 에 씁니다. 10초 안에 승인을 한 번 더 누르세요: " + entry.title)
+    $.ui.invalidate("ui.render")
     try {
       $.clock.after(REAL_ARM_MS + 200, async () => {
         now = await $.clock.now()
-        $.ui.invalidate('ui.render')
+        $.ui.invalidate("ui.render")
       })
     } catch {
       /* 다음 5초 읽기가 처음 상태로 돌린다 */
     }
     return
   }
-  await pressApproval($, entry, 'approve', '', (event && event.origin && event.origin.kind) || approvalOrigin)
+  await pressApproval($, entry, "approve", "", (event && event.origin && event.origin.kind) || approvalOrigin)
 }
 
 // ---- 훅 ----
@@ -1829,76 +1829,76 @@ async function approveApproval($, entry, event) {
 // 「오늘 시작」, 「정할 것 묻기」, 「오늘 마무리」, 「세션 끝내기」 버튼이 입력란에 채우는 요청문. 사용자가 Enter 를 눌러 보낸다.
 // 훅이 직접 보내는 prompt.submit 은 모델에 닿지 않아 쓰지 않는다
 const WORKER_REPLY_PROMPT =
-  '질문과 막힘에 답할 때는 orch worker send --dispatch <id> --reply-to <질문 id> 로 원래 질문의 스레드에 답해 줘. 보드가 스레드에 보낸 답만 「답함」 으로 세기 때문이야. --reply-to 없는 send 는 질문이 없는 새 지시에만 써 줘. 답과 무관한 새 지시는 --no-reply 로 보내 줘. 자세한 절차는 orch 스킬의 references/replying.md 를 따라 줘.'
+  "질문과 막힘에 답할 때는 orch worker send --dispatch <id> --reply-to <질문 id> 로 원래 질문의 스레드에 답해 줘. 보드가 스레드에 보낸 답만 「답함」 으로 세기 때문이야. --reply-to 없는 send 는 질문이 없는 새 지시에만 써 줘. 답과 무관한 새 지시는 --no-reply 로 보내 줘. 자세한 절차는 orch 스킬의 references/replying.md 를 따라 줘."
 export const START_PROMPT = [
-  '오늘 작업을 시작하자.',
-  '1. 먼저 어제 미룬 결정과 아침에 확인하기로 한 목록을 모아 줘. 보드의 결정 필요(decide) 항목과 끝나지 않은 확인 단계, 어제 대화에서 미룬 결정, 답하지 않은 worker 질문을 찾아 맨 앞에 짧게 보여 주고, 지금 정할 수 있는 것은 바로 물어봐 줘.',
-  '2. orch cleanup handoff --apply 로 끝난 지시서를 정리해 줘. 그다음 보드 상태와 단계는 orch board 명령으로 오늘 기준에 맞추고, done 항목은 orch board del --done 으로 비워 줘. board.json 은 직접 고치지 마.',
-  '3. 남은 워크트리, 세션, 머지된 브랜치 정리는 상주 루프의 cleanup-sweep 이 맡는다. 루프가 정리하지 못하고 남긴 것만 알려 줘.',
-  '4. orch 상주 루프와 대기(wait-important)가 꺼져 있으면 다시 띄우고, 쌓인 worker 보고를 처리해 줘.',
-  '5. 열린 PR 의 CI 와 리뷰, 막힌 것, 내가 정할 것을 짧게 보고하고 정할 것은 바로 물어봐 줘.',
-  '6. 보드의 끝나지 않은 단계 가운데 확인 단계(배포 뒤 확인, 회차·지표 확인, 원격 검증)를 모아 줘. 지금 확인할 수 있는 것은 PR, 배포, 운영 상태와 대조해 확인하고 그 근거로 단계를 끝내거나 고쳐 줘. 확인하지 못한 것과 사람이 할 확인만 5번 보고와 함께 짧게 알려 줘.',
+  "오늘 작업을 시작하자.",
+  "1. 먼저 어제 미룬 결정과 아침에 확인하기로 한 목록을 모아 줘. 보드의 결정 필요(decide) 항목과 끝나지 않은 확인 단계, 어제 대화에서 미룬 결정, 답하지 않은 worker 질문을 찾아 맨 앞에 짧게 보여 주고, 지금 정할 수 있는 것은 바로 물어봐 줘.",
+  "2. orch cleanup handoff --apply 로 끝난 지시서를 정리해 줘. 그다음 보드 상태와 단계는 orch board 명령으로 오늘 기준에 맞추고, done 항목은 orch board del --done 으로 비워 줘. board.json 은 직접 고치지 마.",
+  "3. 남은 워크트리, 세션, 머지된 브랜치 정리는 상주 루프의 cleanup-sweep 이 맡는다. 루프가 정리하지 못하고 남긴 것만 알려 줘.",
+  "4. orch 상주 루프와 대기(wait-important)가 꺼져 있으면 다시 띄우고, 쌓인 worker 보고를 처리해 줘.",
+  "5. 열린 PR 의 CI 와 리뷰, 막힌 것, 내가 정할 것을 짧게 보고하고 정할 것은 바로 물어봐 줘.",
+  "6. 보드의 끝나지 않은 단계 가운데 확인 단계(배포 뒤 확인, 회차·지표 확인, 원격 검증)를 모아 줘. 지금 확인할 수 있는 것은 PR, 배포, 운영 상태와 대조해 확인하고 그 근거로 단계를 끝내거나 고쳐 줘. 확인하지 못한 것과 사람이 할 확인만 5번 보고와 함께 짧게 알려 줘.",
   WORKER_REPLY_PROMPT,
-].join('\n')
+].join("\n")
 
 // worker 막힘과 Orca 자동 알림을 다루는 규칙. 「정할 것 묻기」 와 「오늘 마무리」 가 같은 문장을 쓴다.
 // 「오늘 마무리」 만 보낸 대화에도 규칙이 빠지지 않도록 번호로 가리키지 않고 문장을 그대로 넣는다
 // askHuman 은 사람이 정할 막힘을 어떻게 다룰지, replyRule 은 답장 규칙이 있는 자리다
 function blockerRules(first, { askHuman, replyRule }) {
   return [
-    'worker 가 직접 올린 막힘은 먼저 확인해서 네가 처리할 수 있으면 처리하고, ' + askHuman,
-    'Orca 자동 알림(「Worker stopped without reporting」 같은 멈춤, 「Agent hit an error」 같은 오류)은 나에게 묻지 말고 처리한 결과만 한 줄로 알려 줘.',
-    '자동 알림 가운데 계정 한도에 걸렸거나 터미널이 종료된 worker 는 묻지 말고 같은 워크트리에서 다시 띄우고, 멈춘 worker 는 상태를 확인해 필요하면 깨워 줘.',
-    '처리한 막힘은 이어갈 일이 있는 worker 면 ' +
+    "worker 가 직접 올린 막힘은 먼저 확인해서 네가 처리할 수 있으면 처리하고, " + askHuman,
+    "Orca 자동 알림(「Worker stopped without reporting」 같은 멈춤, 「Agent hit an error」 같은 오류)은 나에게 묻지 말고 처리한 결과만 한 줄로 알려 줘.",
+    "자동 알림 가운데 계정 한도에 걸렸거나 터미널이 종료된 worker 는 묻지 말고 같은 워크트리에서 다시 띄우고, 멈춘 worker 는 상태를 확인해 필요하면 깨워 줘.",
+    "처리한 막힘은 이어갈 일이 있는 worker 면 " +
       replyRule +
-      ' 원래 질문의 스레드에 답해 깨우고, 일이 끝난 worker 는 답장 대신 orca orchestration worker-release 해제로 닫아 줘. 답장은 끝난 worker 를 다시 깨운다.',
-  ].map((rule, i) => first + i + '. ' + rule)
+      " 원래 질문의 스레드에 답해 깨우고, 일이 끝난 worker 는 답장 대신 orca orchestration worker-release 해제로 닫아 줘. 답장은 끝난 worker 를 다시 깨운다.",
+  ].map((rule, i) => first + i + ". " + rule)
 }
 
 export const DECIDE_PROMPT = [
-  '지금 정할 것을 모아 물어봐 줘.',
-  '1. 보드의 결정 필요(decide) 항목과 그 줄, 답하지 않은 worker 질문, 이번 대화에서 미룬 결정을 모아 줘.',
-  '2. 이미 정했거나 외부 답을 기다리는 것은 빼고, 뺀 이유를 한 줄씩 적어 줘.',
-  '3. 항목마다 배경, 선택지, 권장안과 이유를 먼저 보여 준 뒤 AskUserQuestion 으로 4개씩 물어봐 줘. 권장안은 첫 선택지에 (Recommended) 를 붙여 줘.',
-  '4. 답한 보드 줄은 fos-skills 플러그인의 extensions/work-board/bin/board.ts mark <id> <n> 으로 끝내고, 답을 기다리는 worker 에게 전해 줘. ' + WORKER_REPLY_PROMPT,
-  ...blockerRules(5, { askHuman: '사람이 정할 것만 결정으로 물어봐 줘.', replyRule: '4번 규칙대로' }),
-].join('\n')
+  "지금 정할 것을 모아 물어봐 줘.",
+  "1. 보드의 결정 필요(decide) 항목과 그 줄, 답하지 않은 worker 질문, 이번 대화에서 미룬 결정을 모아 줘.",
+  "2. 이미 정했거나 외부 답을 기다리는 것은 빼고, 뺀 이유를 한 줄씩 적어 줘.",
+  "3. 항목마다 배경, 선택지, 권장안과 이유를 먼저 보여 준 뒤 AskUserQuestion 으로 4개씩 물어봐 줘. 권장안은 첫 선택지에 (Recommended) 를 붙여 줘.",
+  "4. 답한 보드 줄은 fos-skills 플러그인의 extensions/work-board/bin/board.ts mark <id> <n> 으로 끝내고, 답을 기다리는 worker 에게 전해 줘. " + WORKER_REPLY_PROMPT,
+  ...blockerRules(5, { askHuman: "사람이 정할 것만 결정으로 물어봐 줘.", replyRule: "4번 규칙대로" }),
+].join("\n")
 
 // 「오늘 마무리」 는 「오늘 시작」 의 짝이다. 밤에 미룬 결정을 아침의 START_PROMPT 1번이 모은다
 export const NIGHT_PROMPT = [
-  '나는 이제 자러 갈게. 아침까지 작업을 계속 이어 가 줘.',
-  '1. 보드의 진행 중, 대기 중인 일과 열린 PR 을 모으고, 서로 막지 않는 일은 병렬로 계속 진행해 줘.',
-  '2. 오늘 내가 정한 원칙과 결정을 따라 나 대신 결정해 줘. 대신 정한 결정은 근거와 함께 기록해서 아침에 보여 줘.',
-  '3. 사람만 정할 수 있는 결정(되돌리기 어렵거나 돈, 권한, 공개 범위, 제품 방향을 바꾸는 것)은 진행을 막지 않는 선에서 미뤄 줘. 미룬 결정은 보드의 결정 필요(decide) 항목에 배경, 선택지, 권장안과 함께 모아서 아침의 오늘 시작이 바로 물을 수 있게 해 줘.',
-  '4. 머지, 정리, 다음 PR 띄우기는 평소대로 해 줘. 운영 쓰기와 외부 게시처럼 사람 승인이 필요한 일은 하지 말고 아침 목록에 올려 줘.',
-  ...blockerRules(5, { askHuman: '사람이 정할 것은 묻지 말고 3번처럼 아침 목록에 모아 줘.', replyRule: '아래 답장 규칙대로' }),
+  "나는 이제 자러 갈게. 아침까지 작업을 계속 이어 가 줘.",
+  "1. 보드의 진행 중, 대기 중인 일과 열린 PR 을 모으고, 서로 막지 않는 일은 병렬로 계속 진행해 줘.",
+  "2. 오늘 내가 정한 원칙과 결정을 따라 나 대신 결정해 줘. 대신 정한 결정은 근거와 함께 기록해서 아침에 보여 줘.",
+  "3. 사람만 정할 수 있는 결정(되돌리기 어렵거나 돈, 권한, 공개 범위, 제품 방향을 바꾸는 것)은 진행을 막지 않는 선에서 미뤄 줘. 미룬 결정은 보드의 결정 필요(decide) 항목에 배경, 선택지, 권장안과 함께 모아서 아침의 오늘 시작이 바로 물을 수 있게 해 줘.",
+  "4. 머지, 정리, 다음 PR 띄우기는 평소대로 해 줘. 운영 쓰기와 외부 게시처럼 사람 승인이 필요한 일은 하지 말고 아침 목록에 올려 줘.",
+  ...blockerRules(5, { askHuman: "사람이 정할 것은 묻지 말고 3번처럼 아침 목록에 모아 줘.", replyRule: "아래 답장 규칙대로" }),
   WORKER_REPLY_PROMPT,
-].join('\n')
+].join("\n")
 
 // 「세션 끝내기」 는 「오늘 마무리」 와 달리 일을 이어 가지 않고 이 세션의 루프를 끈다.
 // 출력 형식과 종료 코드는 docs/data-schema.md 의 「세션 마무리 출력」 이 소유한다. 강제 종료는 사용자가 고른 뒤에만 한다
 export const WRAPUP_PROMPT = [
-  '이 세션을 끝내자.',
-  '1. 보드를 연 이 저장소에서 orch session wrapup 을 불러 줘. 처음에는 --force 를 붙이지 마.',
-  '2. 보고 전에 이 대화에서 적지 않은 지식이 있는지 점검해 orch knowledge add --criteria-checked 로 적거나, 적을 것이 없다고 보고에 적어 줘.',
-  '3. 바로 orch knowledge bundle 을 불러 줘. KNOWLEDGE-BUNDLE 줄이 있을 때만 지식 후보 절차(references/knowledge-candidates.md)에 따라 HTML 미리보기를 만들고 승인 카드를 올리거나 갱신해 줘. 사용자가 승인한 뒤에만 보내 줘.',
-  '4. 묶을 후보가 없거나 보류만 있거나 내용이 같으면 카드 안내 없이 넘어가 줘. 준비나 등록이 실패하면 이유를 따로 보고하고, 마무리 명령의 루프 상태와 종료 코드는 그대로 써 줘.',
-  '5. 출력에 나온 묶음을 빠짐없이, 나온 차례대로 대화에 짧게 한 번만 보고해 줘. 없음인 묶음은 한 줄로 모아 줘.',
-  '6. 루프 상태가 BUSY 면 남은 일이 끝나길 기다렸다 다시 부를지, --force 로 루프를 강제로 끌지 나에게 물어봐 줘. --force 는 내가 강제로 끄기를 고른 뒤에만 붙여 줘.',
-  '7. 루프 상태가 UNBOUND 나 FAILED 면 출력에 나온 이유를 알리고, 다시 부르기 전에 어떻게 할지 물어봐 줘.',
-].join('\n')
+  "이 세션을 끝내자.",
+  "1. 보드를 연 이 저장소에서 orch session wrapup 을 불러 줘. 처음에는 --force 를 붙이지 마.",
+  "2. 보고 전에 이 대화에서 적지 않은 지식이 있는지 점검해 orch knowledge add --criteria-checked 로 적거나, 적을 것이 없다고 보고에 적어 줘.",
+  "3. 바로 orch knowledge bundle 을 불러 줘. KNOWLEDGE-BUNDLE 줄이 있을 때만 지식 후보 절차(references/knowledge-candidates.md)에 따라 HTML 미리보기를 만들고 승인 카드를 올리거나 갱신해 줘. 사용자가 승인한 뒤에만 보내 줘.",
+  "4. 묶을 후보가 없거나 보류만 있거나 내용이 같으면 카드 안내 없이 넘어가 줘. 준비나 등록이 실패하면 이유를 따로 보고하고, 마무리 명령의 루프 상태와 종료 코드는 그대로 써 줘.",
+  "5. 출력에 나온 묶음을 빠짐없이, 나온 차례대로 대화에 짧게 한 번만 보고해 줘. 없음인 묶음은 한 줄로 모아 줘.",
+  "6. 루프 상태가 BUSY 면 남은 일이 끝나길 기다렸다 다시 부를지, --force 로 루프를 강제로 끌지 나에게 물어봐 줘. --force 는 내가 강제로 끄기를 고른 뒤에만 붙여 줘.",
+  "7. 루프 상태가 UNBOUND 나 FAILED 면 출력에 나온 이유를 알리고, 다시 부르기 전에 어떻게 할지 물어봐 줘.",
+].join("\n")
 
 export const FEEDBACK_PROMPT = [
-  '스킬 개선 피드백을 반영하자.',
-  '1. orch feedback collect 로 후보와 지금 보낼 수 있는 알림을 모아 보여 줘.',
-  '2. 판정할 후보는 orch 스킬의 references/feedback-review.md 에 따라 core 에 필요한지부터 판정하고, 근거와 권장안을 사용자에게 올려 줘.',
-  '3. 사용자가 고른 후보만 지시서로 써서 worker 에게 맡기고, PR 머지와 플러그인 버전 올림을 확인해 줘.',
-  '4. orch feedback notify 로 반영 또는 기각 결과를 원래 저장소에 알려 줘.',
-].join('\n')
+  "스킬 개선 피드백을 반영하자.",
+  "1. orch feedback collect 로 후보와 지금 보낼 수 있는 알림을 모아 보여 줘.",
+  "2. 판정할 후보는 orch 스킬의 references/feedback-review.md 에 따라 core 에 필요한지부터 판정하고, 근거와 권장안을 사용자에게 올려 줘.",
+  "3. 사용자가 고른 후보만 지시서로 써서 worker 에게 맡기고, PR 머지와 플러그인 버전 올림을 확인해 줘.",
+  "4. orch feedback notify 로 반영 또는 기각 결과를 원래 저장소에 알려 줘.",
+].join("\n")
 
 function fillPrompt($, text) {
   void $.prompt.fill({ text })
-  $.ui.toast('입력란에 요청문을 채웠어요. Enter 를 누르면 보내요')
+  $.ui.toast("입력란에 요청문을 채웠어요. Enter 를 누르면 보내요")
 }
 
 async function recordInput($, e, next) {
@@ -1910,32 +1910,32 @@ async function recordInput($, e, next) {
 // 이 두 이벤트에는 origin 필드가 없다(2026-11-10 실측: 사용자가 누른 기록이 모두 none 이었다). 대신 훅 호출을 일으킨 쪽 next.origin.plugin 을 남긴다.
 // 사람이 누른 버튼은 엔진의 호출이라 engine 이다. 이 훅은 onPress, onSubmit 보다 먼저 돌아 그 처리가 이 값을 읽는다
 async function recordOrigin($, e, next) {
-  approvalOrigin = (e && e.origin && e.origin.kind) || (next && next.origin && next.origin.plugin) || 'none'
+  approvalOrigin = (e && e.origin && e.origin.kind) || (next && next.origin && next.origin.plugin) || "none"
   return recordInput($, e, next)
 }
 
 function onPromptSubmit($, e, next) {
-  return ['composer', 'bridge'].includes(e.origin?.kind) ? recordInput($, e, next) : next(e)
+  return ["composer", "bridge"].includes(e.origin?.kind) ? recordInput($, e, next) : next(e)
 }
 
 function onPromptChange($, e, next) {
-  return ['history', 'undo'].includes(e.origin?.kind) ? recordInput($, e, next) : next(e)
+  return ["history", "undo"].includes(e.origin?.kind) ? recordInput($, e, next) : next(e)
 }
 
 function onPaneFocus($, e, next) {
-  return e.origin?.kind === 'person' ? recordInput($, e, next) : next(e)
+  return e.origin?.kind === "person" ? recordInput($, e, next) : next(e)
 }
 
 async function loadMotionSetting($) {
   try {
-    motionEnabled = (await $.env.get('ORCH_BOARD_REDUCED_MOTION')) !== '1'
+    motionEnabled = (await $.env.get("ORCH_BOARD_REDUCED_MOTION")) !== "1"
   } catch {
     motionEnabled = false
   }
 }
 
 export function register(on) {
-  on('session.start', async ($, e, next) => {
+  on("session.start", async ($, e, next) => {
     await loadMotionSetting($)
     try {
       schedules = (await $.state.get(SCHEDULES_REF)).value || []
@@ -1961,11 +1961,11 @@ export function register(on) {
         return pollNetwork($, true)
       })
     }
-    await $.command.register({ name: 'board', description: '작업 현황 창 열기', immediate: true })
+    await $.command.register({ name: "board", description: "작업 현황 창 열기", immediate: true })
     return next(e)
   })
 
-  on('command.run', { command: 'board' }, async ($) => {
+  on("command.run", { command: "board" }, async ($) => {
     folded.clear()
     await loadMotionSetting($)
     await loadFile($)
@@ -1973,11 +1973,11 @@ export function register(on) {
     networkPoll.input(await $.clock.now())
     loadLive($)
     void pollNetwork($, true)
-    await $.ui.open({ id: PANE, title: '작업 현황', closeOnEscape: true })
+    await $.ui.open({ id: PANE, title: "작업 현황", closeOnEscape: true })
     return {}
   })
 
-  on('ui.close', { id: PANE }, async ($, e, next) => {
+  on("ui.close", { id: PANE }, async ($, e, next) => {
     await next(e)
     motionEnabled = false
     motionTimer?.cancel()
@@ -1986,17 +1986,17 @@ export function register(on) {
   })
 
   // plugin 의 prompt.fill 과 정기 render 는 무조작 기한을 늘리지 않는다.
-  on('prompt.change', onPromptChange)
-  on('prompt.submit', onPromptSubmit)
-  on('prompt.edit', recordInput)
-  on('ui.press', recordOrigin)
-  on('ui.input', recordOrigin)
-  on('ui.select', recordInput)
-  on('ui.focus', onPaneFocus)
-  on('tool.call', { tool: 'CronCreate' }, watchSchedule)
-  on('tool.call', { tool: 'CronDelete' }, watchSchedule)
+  on("prompt.change", onPromptChange)
+  on("prompt.submit", onPromptSubmit)
+  on("prompt.edit", recordInput)
+  on("ui.press", recordOrigin)
+  on("ui.input", recordOrigin)
+  on("ui.select", recordInput)
+  on("ui.focus", onPaneFocus)
+  on("tool.call", { tool: "CronCreate" }, watchSchedule)
+  on("tool.call", { tool: "CronDelete" }, watchSchedule)
 
-  on('ui.render', { component: 'Pane' }, async ($, e, next) => {
+  on("ui.render", { component: "Pane" }, async ($, e, next) => {
     if (e.requestId !== PANE) return next(e)
     const { Box, Text, Button, Link, Input } = $.ui.resolve(e)
     // 세션이 시작된 화면 대신 지금 보드를 그리는 화면을 확인한다.
@@ -2014,15 +2014,15 @@ export function register(on) {
         motionTimer = $.clock.after(WORKING_FRAME_MS, () => {
           motionTimer = undefined
           motionFrame = (motionFrame + 1) % WORKING_FRAMES.length
-          $.ui.invalidate('ui.render')
+          $.ui.invalidate("ui.render")
         })
       }
-      return Text({ key: 'working', color: 'cyan', children: [(animate ? WORKING_FRAMES[motionFrame] : '●') + ' 작업 중'] })
+      return Text({ key: "working", color: "cyan", children: [(animate ? WORKING_FRAMES[motionFrame] : "●") + " 작업 중"] })
     }
     const terminalButton = (key, terminal) =>
       Button({
-        key: 'terminal-open-' + key,
-        label: '터미널 이동',
+        key: "terminal-open-" + key,
+        label: "터미널 이동",
         plain: true,
         onPress: () => openWorkerTerminal($, terminal),
       })
@@ -2030,24 +2030,24 @@ export function register(on) {
       activity
         ? [
             ...(showWorking && activity.working ? [workingBadge()] : []),
-            ...(activity.answering ? [Text({ key: 'answering', dimColor: true, children: ['답 기다림'] })] : []),
+            ...(activity.answering ? [Text({ key: "answering", dimColor: true, children: ["답 기다림"] })] : []),
             ...(activity.terminal ? [terminalButton(key, activity.terminal)] : []),
-            ...(activity.relativeTime ? [Text({ key: 'last-output', dimColor: true, children: [activity.relativeTime] })] : []),
+            ...(activity.relativeTime ? [Text({ key: "last-output", dimColor: true, children: [activity.relativeTime] })] : []),
           ]
         : []
     // 머리말(「두레이」나 「업무」, 「PR」)과 번호를 대괄호로 감싸 제목과 구분하고, 밑줄 친 링크와 색으로도 가린다. 주소가 없으면 글자만 그린다
-    const TAG_COLORS = { PR: 'magenta' }
+    const TAG_COLORS = { PR: "magenta" }
     const tagged = (key, tag, href, label, done = false) => {
-      const look = { underline: Boolean(href), color: TAG_COLORS[tag] || 'cyan', dimColor: done || (key === 'task' && !href) }
-      const text = '[' + tag + (label ? ' ' + label : '') + ']'
+      const look = { underline: Boolean(href), color: TAG_COLORS[tag] || "cyan", dimColor: done || (key === "task" && !href) }
+      const text = "[" + tag + (label ? " " + label : "") + "]"
       return href ? Link({ key, href, children: [Text({ ...look, children: [text] })] }) : Text({ key, ...look, children: [text] })
     }
-    const prLink = (n) => tagged('pr-' + n, 'PR', repoUrl ? repoUrl + '/pull/' + n : '', '#' + n)
+    const prLink = (n) => tagged("pr-" + n, "PR", repoUrl ? repoUrl + "/pull/" + n : "", "#" + n)
     const chipOf = (item, done) => {
       const chip = taskChip(item, taskTool)
       const claim = claimChip(item)
-      const chips = [...(chip ? [tagged('task', chip.tag, chip.href, chip.label, done)] : []), ...(claim ? [tagged('claim', claim.tag, claim.href, claim.label, done)] : [])]
-      return chips.length === 0 ? null : chips.length === 1 ? chips[0] : Box({ key: 'chips', flexDirection: 'row', columnGap: 1, children: chips })
+      const chips = [...(chip ? [tagged("task", chip.tag, chip.href, chip.label, done)] : []), ...(claim ? [tagged("claim", claim.tag, claim.href, claim.label, done)] : [])]
+      return chips.length === 0 ? null : chips.length === 1 ? chips[0] : Box({ key: "chips", flexDirection: "row", columnGap: 1, children: chips })
     }
     const items = board && Array.isArray(board.items) ? board.items : []
     const rank = (item) => (isBoardPriority(item.priority) ? item.priority : Number.MAX_SAFE_INTEGER + 1)
@@ -2058,50 +2058,50 @@ export function register(on) {
       // worker 목록을 읽지 못했으면 정말 worker 가 없는지 몰라 경과 시간을 붙이지 않는다
       const idleMin = live.workers === null ? 0 : live.movement ? live.movement.idleMin : 30
       const stalled = idleStepMinutes(item, rows, now, idleMin) !== null
-      return Text({ dimColor: !stalled, color: stalled ? 'yellow' : undefined, wrap: 'wrap', children: [workerNoneText(item, rows, now, idleMin)] })
+      return Text({ dimColor: !stalled, color: stalled ? "yellow" : undefined, wrap: "wrap", children: [workerNoneText(item, rows, now, idleMin)] })
     }
     // worker 줄 끝의 멈춤·오류 글. 빨간색으로 붙인다
-    const noteTexts = (worker) => workerNotes(worker, live.marks, live.alertNotes).map((note, i) => Text({ key: 'note-' + i, color: 'red', children: ['  ' + note] }))
+    const noteTexts = (worker) => workerNotes(worker, live.marks, live.alertNotes).map((note, i) => Text({ key: "note-" + i, color: "red", children: ["  " + note] }))
 
     const box = (key, color, label, children) =>
       Box({
         key,
-        flexDirection: 'column',
-        borderStyle: 'round',
+        flexDirection: "column",
+        borderStyle: "round",
         padding: 1,
         gap: 1,
         children: [Text({ bold: true, color, children: [label] }), ...children],
       })
-    const dim = (key, text) => Text({ key, dimColor: true, wrap: 'wrap', children: [text] })
+    const dim = (key, text) => Text({ key, dimColor: true, wrap: "wrap", children: [text] })
 
     // 들여 쓴 한 줄. 공백 대신 Box 의 왼쪽 여백으로 들여 써서 줄바꿈된 뒷줄도 같은 자리에서 시작한다
     const indent = (key, left, child) => Box({ key, paddingLeft: left, children: [child] })
     const workerActivityLine = (key, label, activity) => {
       const parts = activityParts(key, activity, false)
-      return parts.length ? Box({ key, flexDirection: 'row', flexWrap: 'wrap', columnGap: 1, children: [label, ...parts] }) : label
+      return parts.length ? Box({ key, flexDirection: "row", flexWrap: "wrap", columnGap: 1, children: [label, ...parts] }) : label
     }
 
     // 단계 한 줄: 표시 칸(끝냄 ✓, 지금 ▶, 남음과 참고 줄은 빈칸)과 본문. 모든 줄의 번호와 본문이 같은 열에서 시작하고,
     // 본문이 줄바꿈되면 뒷줄도 본문 열에서 시작한다. 끝낸 줄은 취소선과 흐림, 지금 단계는 굵게, 참고 줄은 흐리게 그린다
     // extra 는 본문 뒤에 붙일 것이다. 글이면 흐리게 붙이고, 노드 배열이면(접힌 보기의 요약 단추) 본문과 가로로 늘어놓는다
     const stepLine = (key, row, extra, activity, activityKey = key) => {
-      const look = row.state === 'done' ? { dimColor: true, strikethrough: true } : row.state === 'now' ? { bold: true } : row.state === 'note' ? { dimColor: true } : {}
+      const look = row.state === "done" ? { dimColor: true, strikethrough: true } : row.state === "now" ? { bold: true } : row.state === "note" ? { dimColor: true } : {}
       // 배포 뒤 확인이 붙은 단계는 본문 뒤에 흐린 「확인 대기」 를 붙인다
-      const body = Text({ ...look, children: [stepBody(row.text), ...(row.check ? [Text({ dimColor: true, children: ['  확인 대기'] })] : [])] })
+      const body = Text({ ...look, children: [stepBody(row.text), ...(row.check ? [Text({ dimColor: true, children: ["  확인 대기"] })] : [])] })
       return Box({
         key,
-        flexDirection: 'row',
+        flexDirection: "row",
         paddingLeft: 2,
         children: [
           Box({ width: STEP_MARK_WIDTH, flexShrink: 0, children: [Text({ ...look, children: [stepMark(row)] })] }),
           Array.isArray(extra) || activity
             ? Box({
-                flexDirection: 'row',
-                flexWrap: 'wrap',
+                flexDirection: "row",
+                flexWrap: "wrap",
                 columnGap: activity ? 1 : 0,
-                children: [Text({ wrap: 'wrap', children: [body] }), ...activityParts(activityKey, activity), ...(extra || [])],
+                children: [Text({ wrap: "wrap", children: [body] }), ...activityParts(activityKey, activity), ...(extra || [])],
               })
-            : Text({ wrap: 'wrap', children: [body, ...(extra ? [Text({ dimColor: true, children: ['  ' + extra] })] : [])] }),
+            : Text({ wrap: "wrap", children: [body, ...(extra ? [Text({ dimColor: true, children: ["  " + extra] })] : [])] }),
         ],
       })
     }
@@ -2110,19 +2110,19 @@ export function register(on) {
     // 수 하나(「✓ 2개」)가 두 줄로 갈리지 않도록 그 안의 띄어쓰기는 줄바꿈하지 않는 공백(U+00A0)으로 쓴다
     // 넘기기(x) 모드에서는 누르지 않은 것과 같다
     const shownFolds = new Set() // 이번 그림에서 단추로 그린 「<항목 id>:<종류>」
-    const nbsp = (text) => text.replace(/ /g, '\u00a0')
+    const nbsp = (text) => text.replace(/ /g, "\u00a0")
     // text 의 띄어쓰기는 부르는 쪽이 정한다. glue 는 「접기」 앞에 둘 공백이다
-    const foldButton = (item, kind, text, glue = ' ') => {
-      const open = folded.has(item.id + ':' + kind)
+    const foldButton = (item, kind, text, glue = " ") => {
+      const open = folded.has(item.id + ":" + kind)
       return Button({
-        key: 'fold-' + item.id + '-' + kind,
+        key: "fold-" + item.id + "-" + kind,
         plain: true,
         onPress: () => {
-          const id = item.id + ':' + kind
+          const id = item.id + ":" + kind
           if (!folded.delete(id)) folded.add(id)
-          $.ui.invalidate('ui.render')
+          $.ui.invalidate("ui.render")
         },
-        children: [Text({ dimColor: true, children: [text + (open ? glue + '접기' : '')] })],
+        children: [Text({ dimColor: true, children: [text + (open ? glue + "접기" : "")] })],
       })
     }
 
@@ -2140,29 +2140,29 @@ export function register(on) {
       const summarySide = summary.now ? summary.now.counted : true
       const todo = Math.max(0, summary.todo - visibleTodo.filter((row) => row.counted === summarySide).length)
       const pressable = checkable(item)
-      const parts = [...(summary.done ? [{ kind: 'done', text: '✓ ' + summary.done + '개' }] : []), ...(todo ? [{ kind: 'todo', text: '남은 단계 ' + todo + '개' }] : [])].map((part) => {
+      const parts = [...(summary.done ? [{ kind: "done", text: "✓ " + summary.done + "개" }] : []), ...(todo ? [{ kind: "todo", text: "남은 단계 " + todo + "개" }] : [])].map((part) => {
         if (!pressable || lists[part.kind].length === 0) return Text({ dimColor: true, children: [nbsp(part.text)] })
-        shownFolds.add(item.id + ':' + part.kind)
-        return foldButton(item, part.kind, nbsp(part.text), '\u00a0')
+        shownFolds.add(item.id + ":" + part.kind)
+        return foldButton(item, part.kind, nbsp(part.text), "\u00a0")
       })
-      const nowAt = rows.findIndex((row) => row.state === 'now')
+      const nowAt = rows.findIndex((row) => row.state === "now")
       // 참고 줄(번호 없는 줄)은 항목의 끝낸 단계나 남은 단계 목록을 하나라도 펼치면 함께 보인다. 접힌 보기에서는 그리지 않는다
-      const anyOpen = pressable && (folded.has(item.id + ':done') || folded.has(item.id + ':todo'))
+      const anyOpen = pressable && (folded.has(item.id + ":done") || folded.has(item.id + ":todo"))
       const opened = rows.flatMap((row, at) => {
-        if (at !== nowAt && activity.has(at)) return [{ at, line: stepLine(item.id + '-activity-' + at, row, undefined, activity.get(at)) }]
-        if (!row.step && row.state === 'note') return anyOpen ? [{ at, line: stepLine('fn-' + rows.indexOf(row), row) }] : []
-        const kind = row.step && row.state === 'done' ? 'done' : row.step && row.state === 'todo' ? 'todo' : null
-        return kind && pressable && folded.has(item.id + ':' + kind) ? [{ at, line: stepLine('f' + kind[0] + '-' + lists[kind].indexOf(row), row) }] : []
+        if (at !== nowAt && activity.has(at)) return [{ at, line: stepLine(item.id + "-activity-" + at, row, undefined, activity.get(at)) }]
+        if (!row.step && row.state === "note") return anyOpen ? [{ at, line: stepLine("fn-" + rows.indexOf(row), row) }] : []
+        const kind = row.step && row.state === "done" ? "done" : row.step && row.state === "todo" ? "todo" : null
+        return kind && pressable && folded.has(item.id + ":" + kind) ? [{ at, line: stepLine("f" + kind[0] + "-" + lists[kind].indexOf(row), row) }] : []
       })
-      const nodes = parts.flatMap((part, i) => [...(i > 0 ? [Text({ dimColor: true, children: ['  ·  '] })] : []), part])
-      const extra = nodes.length ? [Text({ children: ['  '] }), ...nodes] : []
+      const nodes = parts.flatMap((part, i) => [...(i > 0 ? [Text({ dimColor: true, children: ["  ·  "] })] : []), part])
+      const extra = nodes.length ? [Text({ children: ["  "] }), ...nodes] : []
       // 지금 단계가 없을 때의 수 줄은 끝낸 단계의 요약이라 PR 줄보다 앞에 둔다
       const ordered = [
         ...opened.filter(({ at }) => nowAt < 0 || at < nowAt),
         ...(summary.now
-          ? [{ at: nowAt, line: stepLine('steps', summary.now, extra, activity.get(nowAt), item.id + '-steps') }]
+          ? [{ at: nowAt, line: stepLine("steps", summary.now, extra, activity.get(nowAt), item.id + "-steps") }]
           : nodes.length
-            ? [{ at: -1, line: indent('steps', 2 + STEP_MARK_WIDTH, Box({ key: 'counts', flexDirection: 'row', flexWrap: 'wrap', children: nodes })) }]
+            ? [{ at: -1, line: indent("steps", 2 + STEP_MARK_WIDTH, Box({ key: "counts", flexDirection: "row", flexWrap: "wrap", children: nodes })) }]
             : []),
         ...opened.filter(({ at }) => nowAt >= 0 && at > nowAt),
       ]
@@ -2172,16 +2172,16 @@ export function register(on) {
     }
     // PR 줄 한 줄. 단계 줄과 같은 열에 그린다. 머지된 줄은 흐리게, 차례가 된 줄은 굵게 그리고 활동(작업 중, 답 기다림, 터미널 이동)을 뒤에 붙인다
     const prRowLine = (item, line, activity) => {
-      const look = line.state === 'done' ? { dimColor: true } : line.state === 'now' ? { bold: true } : {}
-      const parts = activityParts(item.id + '-row-' + line.key, activity)
-      const body = Text({ wrap: 'wrap', children: [Text({ ...look, children: [line.text] })] })
+      const look = line.state === "done" ? { dimColor: true } : line.state === "now" ? { bold: true } : {}
+      const parts = activityParts(item.id + "-row-" + line.key, activity)
+      const body = Text({ wrap: "wrap", children: [Text({ ...look, children: [line.text] })] })
       return Box({
-        key: 'pr-row-' + line.key,
-        flexDirection: 'row',
+        key: "pr-row-" + line.key,
+        flexDirection: "row",
         paddingLeft: 2,
         children: [
           Box({ width: STEP_MARK_WIDTH, flexShrink: 0, children: [Text({ ...look, children: [stepMark(line)] })] }),
-          parts.length ? Box({ flexDirection: 'row', flexWrap: 'wrap', columnGap: 1, children: [body, ...parts] }) : body,
+          parts.length ? Box({ flexDirection: "row", flexWrap: "wrap", columnGap: 1, children: [body, ...parts] }) : body,
         ],
       })
     }
@@ -2195,31 +2195,31 @@ export function register(on) {
       const request = requestView(item)
       const title = request
         ? [
-            ...(request.tag ? [Text({ key: 'request-tag', color: 'cyan', bold: false, children: [request.tag] }), ' '] : []),
+            ...(request.tag ? [Text({ key: "request-tag", color: "cyan", bold: false, children: [request.tag] }), " "] : []),
             request.number !== null ? requestDisplayName(request.number, request.title) : request.title,
           ]
         : [item.title || item.id]
-      const mark = Text({ key: 'mark', color: section.color, children: [section.mark] })
+      const mark = Text({ key: "mark", color: section.color, children: [section.mark] })
       const titleView =
         done || !checkable(item)
-          ? Text({ key: 'title', dimColor: done, strikethrough: done, bold: !done, wrap: 'wrap', children: title })
+          ? Text({ key: "title", dimColor: done, strikethrough: done, bold: !done, wrap: "wrap", children: title })
           : Button({
-              key: 'check-' + item.id,
+              key: "check-" + item.id,
               plain: true,
               onPress: () => {
                 fillPrompt($, itemPrompt(item, worker, live.prs))
-                $.ui.invalidate('ui.render')
+                $.ui.invalidate("ui.render")
               },
-              children: [Text({ key: 'title', bold: true, wrap: 'wrap', children: title })],
+              children: [Text({ key: "title", bold: true, wrap: "wrap", children: title })],
             })
-      const titleLine = active ? Box({ key: 'active-title', flexDirection: 'row', flexWrap: 'wrap', columnGap: 1, children: [titleView, workingBadge()] }) : titleView
-      if (!chip) return Box({ key: 'head', flexDirection: 'row', columnGap: 1, children: [mark, titleLine] })
+      const titleLine = active ? Box({ key: "active-title", flexDirection: "row", flexWrap: "wrap", columnGap: 1, children: [titleView, workingBadge()] }) : titleView
+      if (!chip) return Box({ key: "head", flexDirection: "row", columnGap: 1, children: [mark, titleLine] })
       return Box({
-        key: 'head',
-        flexDirection: 'column',
+        key: "head",
+        flexDirection: "column",
         children: [
-          Box({ key: 'chip-line', flexDirection: 'row', flexWrap: 'wrap', columnGap: 1, children: [mark, Box({ key: 'chip-box', flexShrink: 0, children: [chip] })] }),
-          indent('title-line', 2, titleLine),
+          Box({ key: "chip-line", flexDirection: "row", flexWrap: "wrap", columnGap: 1, children: [mark, Box({ key: "chip-box", flexShrink: 0, children: [chip] })] }),
+          indent("title-line", 2, titleLine),
         ],
       })
     }
@@ -2227,13 +2227,13 @@ export function register(on) {
     // 완료 항목은 막대 줄이 없다
     const itemView = (item, section) => {
       // board.ts 는 PR 번호 하나를 숫자로 저장한다. 옛 값(「#9」)과 같게 # 를 붙여 그린다
-      const meta = [item.owner, typeof item.pr === 'number' ? '#' + item.pr : item.pr].filter(Boolean)
-      const done = section.status === 'done'
+      const meta = [item.owner, typeof item.pr === "number" ? "#" + item.pr : item.pr].filter(Boolean)
+      const done = section.status === "done"
       const bar = progressBar(itemProgress(item), 10)
       const rows = done ? [] : stepRows(item)
       // worker 줄. 머리 주석의 workers 설명이 규칙이다. 완료 항목은 작업 중 줄만 그린다(옛 항목의 줄 하나는 그리지 않는다)
       const allRows = workerRowsFor(item, live.workers)
-      const working = allRows.filter((row) => row.status === 'working' && !(done && row.legacy))
+      const working = allRows.filter((row) => row.status === "working" && !(done && row.legacy))
       const activity = boardActivity(
         done ? working : allRows,
         rows.map((row) => ({ ...row, number: parseStep(row.text)?.number })),
@@ -2243,86 +2243,86 @@ export function register(on) {
       )
       const prLines = done ? [] : prRowLines(item).map((line) => prRowLine(item, line, line.id ? activity.rows.get(line.id) : undefined))
       // 제목 버튼의 요청문에는 대표 줄(작업 중 구현·후속 줄 가운데 worktree 칸과 같은 것)의 worker 하나를 넘긴다
-      const lead = working.find((row) => (row.role === 'impl' || row.role === 'follow') && row.worktree === item.worktree)
+      const lead = working.find((row) => (row.role === "impl" || row.role === "follow") && row.worktree === item.worktree)
       const worker = (lead && lead.live) || workerFor(item, live.workers)
       const rowView = (name, row) => {
         // 옛 항목의 줄 하나는 지금처럼 키 w 로 그린다
-        const key = row.legacy ? 'w' : name
-        if (row.status === 'working') {
-          const label = Text({ key, color: 'yellow', wrap: 'wrap', children: [(row.legacy ? '⚙ worker ' : '⚙ ') + workerRowLine(row, live.prs), ...(row.live ? noteTexts(row.live) : [])] })
-          return indent(key, 2, workerActivityLine(item.id + '-' + key, label, activity.workers.get(row)))
+        const key = row.legacy ? "w" : name
+        if (row.status === "working") {
+          const label = Text({ key, color: "yellow", wrap: "wrap", children: [(row.legacy ? "⚙ worker " : "⚙ ") + workerRowLine(row, live.prs), ...(row.live ? noteTexts(row.live) : [])] })
+          return indent(key, 2, workerActivityLine(item.id + "-" + key, label, activity.workers.get(row)))
         }
-        if (row.status === 'lost') return indent(key, 2, Text({ key, color: 'red', wrap: 'wrap', children: ['⚠ 끊김 ' + (ROLE_LABELS[row.role] || row.role) + ' ' + row.worktree] }))
-        return indent(key, 2, Text({ key, dimColor: true, wrap: 'wrap', children: ['✓ ' + workerRowLine({ ...row, live: null }, live.prs)] }))
+        if (row.status === "lost") return indent(key, 2, Text({ key, color: "red", wrap: "wrap", children: ["⚠ 끊김 " + (ROLE_LABELS[row.role] || row.role) + " " + row.worktree] }))
+        return indent(key, 2, Text({ key, dimColor: true, wrap: "wrap", children: ["✓ " + workerRowLine({ ...row, live: null }, live.prs)] }))
       }
       // 끝난 worker 는 요약 한 줄이고 단추다. 펼치면 그 줄 아래에 끝난 줄만 그린다(작업 중과 끊김 줄은 그대로다)
-      const ended = allRows.filter((row) => row.status === 'done')
+      const ended = allRows.filter((row) => row.status === "done")
       const pressable = !done && checkable(item)
-      const endedOpen = pressable && folded.has(item.id + ':workers')
-      if (ended.length > 0 && pressable) shownFolds.add(item.id + ':workers')
-      const endedText = '✓ 끝난 worker ' + ended.length
+      const endedOpen = pressable && folded.has(item.id + ":workers")
+      if (ended.length > 0 && pressable) shownFolds.add(item.id + ":workers")
+      const endedText = "✓ 끝난 worker " + ended.length
       const endedViews =
         ended.length === 0
           ? []
           : [
-              indent('wd', 2, pressable ? foldButton(item, 'workers', endedText) : Text({ key: 'wd', dimColor: true, children: [endedText] })),
-              ...(endedOpen ? ended.map((row, i) => rowView('wd-' + i, row)) : []),
+              indent("wd", 2, pressable ? foldButton(item, "workers", endedText) : Text({ key: "wd", dimColor: true, children: [endedText] })),
+              ...(endedOpen ? ended.map((row, i) => rowView("wd-" + i, row)) : []),
             ]
       const workerViews = done
-        ? working.map((row, i) => rowView('w-' + i, row))
-        : [...working.map((row, i) => rowView('w-' + i, row)), ...allRows.filter((row) => row.status === 'lost').map((row, i) => rowView('wl-' + i, row)), ...endedViews]
+        ? working.map((row, i) => rowView("w-" + i, row))
+        : [...working.map((row, i) => rowView("w-" + i, row)), ...allRows.filter((row) => row.status === "lost").map((row, i) => rowView("wl-" + i, row)), ...endedViews]
       return Box({
-        key: 'item-' + item.id,
-        flexDirection: 'column',
+        key: "item-" + item.id,
+        flexDirection: "column",
         children: [
           itemHead(item, section, done, worker, activity.active),
-          ...(done ? [] : [indent('bar', 2, bar ? Text({ color: section.color, wrap: 'truncate', children: [bar] }) : Text({ dimColor: true, children: ['진행률 없음'] }))]),
+          ...(done ? [] : [indent("bar", 2, bar ? Text({ color: section.color, wrap: "truncate", children: [bar] }) : Text({ dimColor: true, children: ["진행률 없음"] }))]),
           ...(meta.length
             ? [
                 indent(
-                  'meta',
+                  "meta",
                   2,
                   Text({
-                    key: 'meta',
+                    key: "meta",
                     dimColor: true,
-                    wrap: 'wrap',
-                    children: [...(item.owner ? [item.owner] : []), ...prNumbers(item.pr).flatMap((n, i) => [...(item.owner || i > 0 ? ['  ·  '] : []), prLink(n)])],
+                    wrap: "wrap",
+                    children: [...(item.owner ? [item.owner] : []), ...prNumbers(item.pr).flatMap((n, i) => [...(item.owner || i > 0 ? ["  ·  "] : []), prLink(n)])],
                   }),
                 ),
               ]
             : []),
           ...foldedSteps(item, rows, activity.steps, prLines, prRowsAfter(rows)),
           ...workerViews,
-          ...(!done && working.length === 0 && item.worktree ? [indent('w', 2, idleView(item, rows))] : []),
+          ...(!done && working.length === 0 && item.worktree ? [indent("w", 2, idleView(item, rows))] : []),
         ],
       })
     }
 
     // 결정 필요: worker 질문 수와 수동 decide 항목의 남은 줄
-    const decideRows = sectionItems('decide')
+    const decideRows = sectionItems("decide")
     const asked = Array.isArray(live.questions) ? live.questions : []
     const questionView = (q) => {
       const worker = Array.isArray(live.workers) ? live.workers.find((w) => w.id === q.dispatch) : null
-      const who = worker && worker.worktree ? worker.worktree : q.dispatch || 'worker'
+      const who = worker && worker.worktree ? worker.worktree : q.dispatch || "worker"
       const decision = decisionOf(q.text)
       return Box({
-        key: 'q-' + q.id,
-        flexDirection: 'column',
+        key: "q-" + q.id,
+        flexDirection: "column",
         children: [
           Box({
-            flexDirection: 'row',
+            flexDirection: "row",
             columnGap: 1,
             children: [
-              Text({ color: 'red', children: ['◆'] }),
-              Text({ bold: true, wrap: 'wrap', children: [(q.type === 'escalation' ? '막힘 · ' : '질문 · ') + who + (q.repeats > 0 ? ' · 다시 보냄 ' + q.repeats : '')] }),
+              Text({ color: "red", children: ["◆"] }),
+              Text({ bold: true, wrap: "wrap", children: [(q.type === "escalation" ? "막힘 · " : "질문 · ") + who + (q.repeats > 0 ? " · 다시 보냄 " + q.repeats : "")] }),
             ],
           }),
           ...(decision
             ? [
-                Text({ bold: true, wrap: 'wrap', children: ['  ' + questionText(decision.title)] }),
-                ...(decision.recommend ? [Text({ wrap: 'wrap', children: ['  권장: ' + questionText(decision.recommend)] })] : []),
+                Text({ bold: true, wrap: "wrap", children: ["  " + questionText(decision.title)] }),
+                ...(decision.recommend ? [Text({ wrap: "wrap", children: ["  권장: " + questionText(decision.recommend)] })] : []),
               ]
-            : [Text({ wrap: 'wrap', children: ['  ' + questionText(q.text)] })]),
+            : [Text({ wrap: "wrap", children: ["  " + questionText(q.text)] })]),
         ],
       })
     }
@@ -2331,9 +2331,9 @@ export function register(on) {
       decideCount(decideRows) + asked.length === 0 && !questionError && !live.questionsLimited
         ? []
         : [
-            box('live-decide', 'red', questionError ? '결정 필요  확인 불가' : '결정 필요  ' + (decideCount(decideRows) + asked.length), [
-              ...(questionError ? [dim('qe', '읽지 못했어요: ' + questionError)] : []),
-              ...(live.questionsLimited ? [dim('ql', '최근 질문 100건과 읽지 않은 질문 최대 100건 기준이에요. 더 오래된 미답변은 빠질 수 있어요.')] : []),
+            box("live-decide", "red", questionError ? "결정 필요  확인 불가" : "결정 필요  " + (decideCount(decideRows) + asked.length), [
+              ...(questionError ? [dim("qe", "읽지 못했어요: " + questionError)] : []),
+              ...(live.questionsLimited ? [dim("ql", "최근 질문 100건과 읽지 않은 질문 최대 100건 기준이에요. 더 오래된 미답변은 빠질 수 있어요.")] : []),
               ...asked.map(questionView),
               ...decideRows.map((item) => itemView(item, SECTIONS[0])),
             ]),
@@ -2344,162 +2344,162 @@ export function register(on) {
     const approvalRow = (entry) => {
       const wait = approvalWait(entry.createdAt, now)
       const controls = approvalControls(entry, approvalSelf)
-      const approveKey = approvalKey(entry, 'approve')
-      const reviseKeyOf = approvalKey(entry, 'revise')
-      const declineKey = approvalKey(entry, 'decline')
-      const armedNow = armedState(armed, approveKey, now) === 'armed'
-      const sending = pressing.get(approvalKey(entry, 'press'))
+      const approveKey = approvalKey(entry, "approve")
+      const reviseKeyOf = approvalKey(entry, "revise")
+      const declineKey = approvalKey(entry, "decline")
+      const armedNow = armedState(armed, approveKey, now) === "armed"
+      const sending = pressing.get(approvalKey(entry, "press"))
       const formAction = approvalForm && sameApproval(approvalForm, entry) ? approvalForm.action : null
       const toggleForm = (action) => {
-        if (pressing.has(approvalKey(entry, 'press'))) return
+        if (pressing.has(approvalKey(entry, "press"))) return
         approvalForm = approvalForm && sameApproval(approvalForm, entry) && approvalForm.action === action ? null : { id: entry.id, version: entry.version, action }
-        $.ui.invalidate('ui.render')
+        $.ui.invalidate("ui.render")
       }
-      const real = entry.kind === 'real' && entry.real ? entry.real : null
+      const real = entry.kind === "real" && entry.real ? entry.real : null
       const stamp = clockOf(entry.createdAt)
       return Box({
-        key: 'approval-' + entry.id,
-        flexDirection: 'column',
+        key: "approval-" + entry.id,
+        flexDirection: "column",
         children: [
           Box({
-            key: 'head',
-            flexDirection: 'row',
-            flexWrap: 'wrap',
+            key: "head",
+            flexDirection: "row",
+            flexWrap: "wrap",
             columnGap: 1,
             children: [
-              Text({ key: 'mark', color: entry.kind === 'real' ? 'red' : 'yellow', children: ['●'] }),
-              Text({ key: 'title', bold: true, wrap: 'wrap', children: [entry.title] }),
-              Text({ key: 'kind', color: entry.kind === 'real' ? 'red' : undefined, dimColor: entry.kind !== 'real', children: ['[' + (APPROVAL_KINDS[entry.kind] || entry.kind) + ']'] }),
+              Text({ key: "mark", color: entry.kind === "real" ? "red" : "yellow", children: ["●"] }),
+              Text({ key: "title", bold: true, wrap: "wrap", children: [entry.title] }),
+              Text({ key: "kind", color: entry.kind === "real" ? "red" : undefined, dimColor: entry.kind !== "real", children: ["[" + (APPROVAL_KINDS[entry.kind] || entry.kind) + "]"] }),
             ],
           }),
           indent(
-            'meta',
+            "meta",
             2,
             Box({
-              flexDirection: 'row',
-              flexWrap: 'wrap',
+              flexDirection: "row",
+              flexWrap: "wrap",
               children: [
-                Text({ key: 'at', dimColor: true, children: [(stamp ? stamp + ' 올림  ·  ' : '') + '기다린 '] }),
-                Text({ key: 'wait', color: wait.old ? 'yellow' : undefined, dimColor: !wait.old, children: [wait.text] }),
-                ...(entry.item ? [Text({ key: 'item', dimColor: true, children: ['  ·  ' + entry.item + (entry.step ? ' ' + entry.step + '단계' : '')] })] : []),
+                Text({ key: "at", dimColor: true, children: [(stamp ? stamp + " 올림  ·  " : "") + "기다린 "] }),
+                Text({ key: "wait", color: wait.old ? "yellow" : undefined, dimColor: !wait.old, children: [wait.text] }),
+                ...(entry.item ? [Text({ key: "item", dimColor: true, children: ["  ·  " + entry.item + (entry.step ? " " + entry.step + "단계" : "")] })] : []),
               ],
             }),
           ),
-          ...(entry.then ? [indent('then', 2, dim('then', '승인하면: ' + entry.then))] : []),
+          ...(entry.then ? [indent("then", 2, dim("then", "승인하면: " + entry.then))] : []),
           ...(real
             ? [
-                indent('real-target', 2, Text({ key: 'real-target', color: 'red', wrap: 'wrap', children: ['대상 환경: ' + real.target] })),
-                indent('real-change', 2, Text({ key: 'real-change', color: 'red', wrap: 'wrap', children: ['바꿀 것: ' + real.change] })),
-                indent('real-rollback', 2, Text({ key: 'real-rollback', color: 'red', wrap: 'wrap', children: ['되돌리는 법: ' + real.rollback] })),
+                indent("real-target", 2, Text({ key: "real-target", color: "red", wrap: "wrap", children: ["대상 환경: " + real.target] })),
+                indent("real-change", 2, Text({ key: "real-change", color: "red", wrap: "wrap", children: ["바꿀 것: " + real.change] })),
+                indent("real-rollback", 2, Text({ key: "real-rollback", color: "red", wrap: "wrap", children: ["되돌리는 법: " + real.rollback] })),
               ]
             : []),
-          ...(entry.command ? [indent('command', 2, Text({ key: 'command', wrap: 'wrap', children: ['! ' + entry.command] }))] : []),
+          ...(entry.command ? [indent("command", 2, Text({ key: "command", wrap: "wrap", children: ["! " + entry.command] }))] : []),
           // 게시 대상(PR, 업무 같은 https 주소)은 누르면 열리는 링크로 그린다. 주소 검사는 조회 모듈이 이미 했다
           ...(entry.links || []).map((href, i) =>
-            indent('link-' + i, 2, Link({ key: 'link-' + i, href, children: [Text({ color: 'cyan', underline: true, wrap: 'wrap', children: ['↗ ' + href] })] })),
+            indent("link-" + i, 2, Link({ key: "link-" + i, href, children: [Text({ color: "cyan", underline: true, wrap: "wrap", children: ["↗ " + href] })] })),
           ),
           ...(entry.preview
             ? [
                 indent(
-                  'preview',
+                  "preview",
                   2,
                   Box({
-                    flexDirection: 'row',
-                    flexWrap: 'wrap',
+                    flexDirection: "row",
+                    flexWrap: "wrap",
                     columnGap: 1,
                     children: [
                       Button({
-                        key: 'approval:' + entry.id + ':' + entry.version + ':open',
-                        label: '미리보기 열기',
+                        key: "approval:" + entry.id + ":" + entry.version + ":open",
+                        label: "미리보기 열기",
                         plain: true,
                         onPress: () => {
                           void openPreview($, entry.preview.path)
                         },
                       }),
-                      Text({ key: 'path', dimColor: true, wrap: 'wrap', children: [entry.preview.path] }),
+                      Text({ key: "path", dimColor: true, wrap: "wrap", children: [entry.preview.path] }),
                     ],
                   }),
                 ),
               ]
             : []),
           indent(
-            'controls',
+            "controls",
             2,
-            controls === 'press' && sending
-              ? Text({ key: 'sending', color: 'yellow', bold: true, wrap: 'wrap', children: [pressLabel[sending] + ' 보내는 중이에요…'] })
-              : controls === 'press'
+            controls === "press" && sending
+              ? Text({ key: "sending", color: "yellow", bold: true, wrap: "wrap", children: [pressLabel[sending] + " 보내는 중이에요…"] })
+              : controls === "press"
                 ? Box({
-                    flexDirection: 'row',
-                    flexWrap: 'wrap',
+                    flexDirection: "row",
+                    flexWrap: "wrap",
                     columnGap: 4,
                     children: [
                       Button({
                         key: approveKey,
-                        label: armedNow ? '⚠ 한 번 더 누르세요' : '승인',
-                        variant: 'primary',
+                        label: armedNow ? "⚠ 한 번 더 누르세요" : "승인",
+                        variant: "primary",
                         onPress: (event) => {
                           void approveApproval($, entry, event)
                         },
                       }),
                       Button({
                         key: reviseKeyOf,
-                        label: formAction === 'revise' ? '고쳐 달라 그만' : '고쳐 달라',
-                        onPress: () => toggleForm('revise'),
+                        label: formAction === "revise" ? "고쳐 달라 그만" : "고쳐 달라",
+                        onPress: () => toggleForm("revise"),
                       }),
-                      ...(entry.kind === 'post' ? [Button({ key: declineKey, label: '보내지 않음', onPress: () => toggleForm('decline') })] : []),
-                      ...(armedNow ? [Text({ key: 'armed', color: 'red', bold: true, wrap: 'wrap', children: ['⚠ real 에 씁니다. 10초 안에 「승인」 을 한 번 더 누르세요'] })] : []),
+                      ...(entry.kind === "post" ? [Button({ key: declineKey, label: "보내지 않음", onPress: () => toggleForm("decline") })] : []),
+                      ...(armedNow ? [Text({ key: "armed", color: "red", bold: true, wrap: "wrap", children: ["⚠ real 에 씁니다. 10초 안에 「승인」 을 한 번 더 누르세요"] })] : []),
                     ],
                   })
-                : controls === 'fill'
+                : controls === "fill"
                   ? Button({
-                      key: 'approval:' + entry.id + ':' + entry.version + ':fill',
-                      label: '명령 채우기',
+                      key: "approval:" + entry.id + ":" + entry.version + ":fill",
+                      label: "명령 채우기",
                       onPress: () => {
-                        void $.prompt.fill({ text: '! ' + entry.command })
-                        $.ui.toast('입력란에 명령을 채웠어요. Enter 를 누르면 실행해요')
+                        void $.prompt.fill({ text: "! " + entry.command })
+                        $.ui.toast("입력란에 명령을 채웠어요. Enter 를 누르면 실행해요")
                       },
                     })
-                  : controls === 'text'
-                    ? dim('text', '명령을 올린 코디네이터 창에서 눌러요')
-                    : controls === 'unknown'
-                      ? dim('unknown', unknownSelfText(approvalSelf))
-                      : dim('guide', controls === 'checking' ? '누를 수 있는 창인지 확인하는 중이에요' : '코디네이터 창이나 다른 창에서 누르세요'),
+                  : controls === "text"
+                    ? dim("text", "명령을 올린 코디네이터 창에서 눌러요")
+                    : controls === "unknown"
+                      ? dim("unknown", unknownSelfText(approvalSelf))
+                      : dim("guide", controls === "checking" ? "누를 수 있는 창인지 확인하는 중이에요" : "코디네이터 창이나 다른 창에서 누르세요"),
           ),
-          ...(controls === 'guide' || controls === 'unknown' ? [indent('self', 2, dim('detail', approvalSelf.detail))] : []),
-          ...(controls === 'press' && !sending && formAction === 'revise'
+          ...(controls === "guide" || controls === "unknown" ? [indent("self", 2, dim("detail", approvalSelf.detail))] : []),
+          ...(controls === "press" && !sending && formAction === "revise"
             ? [
                 indent(
-                  'note',
+                  "note",
                   2,
                   Input({
-                    key: 'approval-note:' + entry.id + ':' + entry.version,
-                    label: '고칠 내용',
-                    placeholder: '무엇을 고칠지 적으세요',
-                    submitLabel: '보내기',
+                    key: "approval-note:" + entry.id + ":" + entry.version,
+                    label: "고칠 내용",
+                    placeholder: "무엇을 고칠지 적으세요",
+                    submitLabel: "보내기",
                     rows: 3,
                     autoFocus: true,
                     // 빈 글은 아무것도 부르지 않고 글칸을 남긴다
                     onSubmit: (value, event) => {
-                      if (value.trim()) void pressApproval($, entry, 'revise', value, (event && event.origin && event.origin.kind) || approvalOrigin)
+                      if (value.trim()) void pressApproval($, entry, "revise", value, (event && event.origin && event.origin.kind) || approvalOrigin)
                     },
                   }),
                 ),
               ]
             : []),
-          ...(controls === 'press' && !sending && formAction === 'decline' && entry.kind === 'post'
+          ...(controls === "press" && !sending && formAction === "decline" && entry.kind === "post"
             ? [
                 indent(
-                  'decline-note',
+                  "decline-note",
                   2,
                   Input({
-                    key: approvalKey(entry, 'decline-note'),
-                    label: '이유 (선택)',
-                    placeholder: '보내지 않는 이유를 적을 수 있어요',
-                    submitLabel: '보내지 않음 확인',
+                    key: approvalKey(entry, "decline-note"),
+                    label: "이유 (선택)",
+                    placeholder: "보내지 않는 이유를 적을 수 있어요",
+                    submitLabel: "보내지 않음 확인",
                     rows: 3,
                     autoFocus: true,
                     onSubmit: (value, event) => {
-                      void pressApproval($, entry, 'decline', value, (event && event.origin && event.origin.kind) || approvalOrigin)
+                      void pressApproval($, entry, "decline", value, (event && event.origin && event.origin.kind) || approvalOrigin)
                     },
                   }),
                 ),
@@ -2512,8 +2512,8 @@ export function register(on) {
       approvals.open.length === 0 && !approvals.error
         ? []
         : [
-            box('approvals', 'yellow', '승인 대기  ' + approvals.open.length, [
-              ...(approvals.error ? [dim('ae', '승인 대기를 읽지 못했어요: ' + approvals.error)] : []),
+            box("approvals", "yellow", "승인 대기  " + approvals.open.length, [
+              ...(approvals.error ? [dim("ae", "승인 대기를 읽지 못했어요: " + approvals.error)] : []),
               ...approvals.open.map(approvalRow),
             ]),
           ]
@@ -2522,22 +2522,22 @@ export function register(on) {
     // 이 worker 는 항목 아래에 나오지 않는다. 목록을 읽지 못한 오류는 그대로 보인다.
     const loose = unmappedWorkers(items, live.workers)
     const looseList = Array.isArray(loose) ? loose : []
-    const looseRows = looseList.map((worker) => ({ status: 'working', dispatch: worker.id, worktree: worker.worktree }))
+    const looseRows = looseList.map((worker) => ({ status: "working", dispatch: worker.id, worktree: worker.worktree }))
     const looseActivity = boardActivity(looseRows, [], activityInput).workers
     const workerView =
       !live.errors.workers && looseList.length === 0
         ? []
         : [
             box(
-              'live-workers',
-              'yellow',
-              live.errors.workers ? 'worker  ' + (looseList.length || '-') : '항목에 안 붙은 worker  ' + looseList.length,
+              "live-workers",
+              "yellow",
+              live.errors.workers ? "worker  " + (looseList.length || "-") : "항목에 안 붙은 worker  " + looseList.length,
               live.errors.workers
-                ? [dim('we', '읽지 못했어요: ' + live.errors.workers)]
+                ? [dim("we", "읽지 못했어요: " + live.errors.workers)]
                 : looseList.map((worker, index) =>
                     workerActivityLine(
-                      'w-' + worker.id,
-                      Text({ key: 'w-' + worker.id, wrap: 'wrap', children: ['▶ ' + workerLine(worker, live.prs), ...noteTexts(worker)] }),
+                      "w-" + worker.id,
+                      Text({ key: "w-" + worker.id, wrap: "wrap", children: ["▶ " + workerLine(worker, live.prs), ...noteTexts(worker)] }),
                       looseActivity.get(looseRows[index]),
                     ),
                   ),
@@ -2546,62 +2546,62 @@ export function register(on) {
 
     // 열린 PR: Draft/Ready, CI 요약, 머지 상태
     // 작성자 거르기: 지금 열린 PR 에 없는 작성자로 걸러 있으면 전체로 본다
-    if (authorFilter && !prAuthors(live.prs).includes(authorFilter)) authorFilter = ''
+    if (authorFilter && !prAuthors(live.prs).includes(authorFilter)) authorFilter = ""
     const shownPrs = live.prs ? live.prs.filter((pr) => !authorFilter || pr.author === authorFilter) : null
     const prView =
       live.prs === null && !live.errors.prs
         ? []
         : [
             box(
-              'live-prs',
-              'cyan',
-              '열린 PR  ' + (shownPrs ? shownPrs.length + '  ·  머지 가능 ' + shownPrs.filter((pr) => mergeVerdict(pr).rank === 0).length + (authorFilter ? '  ·  작성자 @' + authorFilter : '') : '-'),
+              "live-prs",
+              "cyan",
+              "열린 PR  " + (shownPrs ? shownPrs.length + "  ·  머지 가능 " + shownPrs.filter((pr) => mergeVerdict(pr).rank === 0).length + (authorFilter ? "  ·  작성자 @" + authorFilter : "") : "-"),
               live.errors.prs
-                ? [dim('pe', '읽지 못했어요: ' + live.errors.prs)]
+                ? [dim("pe", "읽지 못했어요: " + live.errors.prs)]
                 : shownPrs.length === 0
-                  ? [dim('p0', '열린 PR 이 없어요')]
+                  ? [dim("p0", "열린 PR 이 없어요")]
                   : [
                       // 큐를 쓰는 저장소에서 루프 로그를 읽지 못했을 때만 한 번 알린다. PR 줄마다 「모름」 을 쓰지 않는다
-                      ...(live.queue && live.queue.enabled && live.errors.queue ? [dim('qe', '머지 대기 이유를 읽지 못했어요: ' + live.errors.queue)] : []),
+                      ...(live.queue && live.queue.enabled && live.errors.queue ? [dim("qe", "머지 대기 이유를 읽지 못했어요: " + live.errors.queue)] : []),
                       ...sortPullRequests(shownPrs).map((pr) => {
                         const verdict = mergeVerdict(pr)
                         const line = mergeLine(live.queue, pr.number)
                         return Box({
-                          key: 'pr-' + pr.number,
-                          flexDirection: 'column',
+                          key: "pr-" + pr.number,
+                          flexDirection: "column",
                           children: [
                             Box({
-                              flexDirection: 'row',
+                              flexDirection: "row",
                               columnGap: 1,
                               children: [
-                                Text({ color: verdict.color, bold: verdict.rank === 0, children: [verdict.rank === 0 ? '●' : pr.draft ? '○' : '◐'] }),
+                                Text({ color: verdict.color, bold: verdict.rank === 0, children: [verdict.rank === 0 ? "●" : pr.draft ? "○" : "◐"] }),
                                 Text({
                                   bold: true,
                                   dimColor: pr.draft,
-                                  wrap: 'wrap',
-                                  children: [prLink(pr.number), ' ' + pr.title, ...(pr.author ? [Text({ dimColor: true, children: ['  @' + pr.author] })] : [])],
+                                  wrap: "wrap",
+                                  children: [prLink(pr.number), " " + pr.title, ...(pr.author ? [Text({ dimColor: true, children: ["  @" + pr.author] })] : [])],
                                 }),
                               ],
                             }),
                             Box({
-                              flexDirection: 'row',
-                              flexWrap: 'wrap',
+                              flexDirection: "row",
+                              flexWrap: "wrap",
                               children: [
-                                Text({ key: 'stage', color: pr.draft ? undefined : 'cyan', dimColor: pr.draft, children: ['  ' + (pr.draft ? 'Draft' : 'Ready')] }),
-                                Text({ key: 'sep1', dimColor: true, children: ['  ·  '] }),
-                                Text({ key: 'verdict', color: verdict.color, bold: verdict.rank === 0, children: [verdict.label] }),
-                                Text({ key: 'ci', dimColor: true, children: ['  ·  ' + checkSummary(pr)] }),
+                                Text({ key: "stage", color: pr.draft ? undefined : "cyan", dimColor: pr.draft, children: ["  " + (pr.draft ? "Draft" : "Ready")] }),
+                                Text({ key: "sep1", dimColor: true, children: ["  ·  "] }),
+                                Text({ key: "verdict", color: verdict.color, bold: verdict.rank === 0, children: [verdict.label] }),
+                                Text({ key: "ci", dimColor: true, children: ["  ·  " + checkSummary(pr)] }),
                               ],
                             }),
                             ...(line
                               ? [
                                   Box({
-                                    key: 'merge-line',
-                                    flexDirection: 'row',
-                                    flexWrap: 'wrap',
+                                    key: "merge-line",
+                                    flexDirection: "row",
+                                    flexWrap: "wrap",
                                     children: [
-                                      Text({ key: 'state', color: line.color, wrap: 'wrap', children: ['  ' + line.text] }),
-                                      ...(line.since ? [Text({ key: 'since', dimColor: true, children: ['  ·  ' + line.since] })] : []),
+                                      Text({ key: "state", color: line.color, wrap: "wrap", children: ["  " + line.text] }),
+                                      ...(line.since ? [Text({ key: "since", dimColor: true, children: ["  ·  " + line.since] })] : []),
                                     ],
                                   }),
                                 ]
@@ -2620,7 +2620,7 @@ export function register(on) {
         plain: true,
         onPress: () => {
           doneOpen = !doneOpen
-          $.ui.invalidate('ui.render')
+          $.ui.invalidate("ui.render")
         },
         children: [Text({ dimColor: true, children: [text] })],
       })
@@ -2628,12 +2628,12 @@ export function register(on) {
       const rows = sectionItems(section.status)
       if (rows.length === 0) return []
       const views =
-        section.status !== 'done'
+        section.status !== "done"
           ? rows.map((item) => itemView(item, section))
           : doneOpen
-            ? [doneToggle('done-close', '눌러서 접기'), ...rows.map((item) => itemView(item, section))]
-            : [doneToggle('done-open', '눌러서 펼치기')]
-      return [box('section-' + section.status, section.color, section.label + '  ' + rows.length, views)]
+            ? [doneToggle("done-close", "눌러서 접기"), ...rows.map((item) => itemView(item, section))]
+            : [doneToggle("done-open", "눌러서 펼치기")]
+      return [box("section-" + section.status, section.color, section.label + "  " + rows.length, views)]
     }
 
     // 접힌 보기에서 단추가 사라진 목록(줄이 비었거나 항목이 사라짐)은 펼침 상태를 버린다. 다시 생기면 접힌 채 나온다
@@ -2644,102 +2644,102 @@ export function register(on) {
     const scheduleNow = await $.clock.now()
     const activeSchedules = sortSchedules(visibleSchedules(schedules, scheduleNow))
     const scheduleRow = (row) => {
-      const id = 'schedule:' + row.id + ':detail'
+      const id = "schedule:" + row.id + ":detail"
       shownFolds.add(id)
       const open = folded.has(id)
       return Box({
-        key: 'schedule-' + row.id,
-        flexDirection: 'column',
+        key: "schedule-" + row.id,
+        flexDirection: "column",
         children: [
           Button({
-            key: 'fold-' + id,
+            key: "fold-" + id,
             plain: true,
             onPress: () => {
               if (!folded.delete(id)) folded.add(id)
-              $.ui.invalidate('ui.render')
+              $.ui.invalidate("ui.render")
             },
-            children: [Text({ wrap: 'wrap', ...(scheduleSoon(row, scheduleNow) ? { color: 'yellow', bold: true } : {}), children: [scheduleLine(row, scheduleNow) + (open ? '  접기' : '')] })],
+            children: [Text({ wrap: "wrap", ...(scheduleSoon(row, scheduleNow) ? { color: "yellow", bold: true } : {}), children: [scheduleLine(row, scheduleNow) + (open ? "  접기" : "")] })],
           }),
-          ...(open ? scheduleDetail(row).map((line, i) => Box({ key: 'schedule-' + row.id + '-' + i, paddingLeft: 2, children: [Text({ dimColor: true, wrap: 'wrap', children: [line] })] })) : []),
+          ...(open ? scheduleDetail(row).map((line, i) => Box({ key: "schedule-" + row.id + "-" + i, paddingLeft: 2, children: [Text({ dimColor: true, wrap: "wrap", children: [line] })] })) : []),
         ],
       })
     }
-    const scheduleView = activeSchedules.length ? [box('schedules', 'blue', '예약  ' + activeSchedules.length + '  · 이 세션 한정', activeSchedules.map(scheduleRow))] : []
+    const scheduleView = activeSchedules.length ? [box("schedules", "blue", "예약  " + activeSchedules.length + "  · 이 세션 한정", activeSchedules.map(scheduleRow))] : []
     if (board && !board.error) for (const id of folded) if (!shownFolds.has(id)) folded.delete(id)
 
     // 전체 진행률: 진행 중 항목들의 끝낸 단계 합 / 전체 단계 합
     const overall = overallProgress(items)
     const overallView = Box({
-      key: 'overall',
-      flexDirection: 'row',
+      key: "overall",
+      flexDirection: "row",
       columnGap: 1,
       children: [
-        Text({ bold: true, children: ['전체 진행률'] }),
-        overall.total > 0 ? Text({ color: 'yellow', children: [progressBar(overall.done + '/' + overall.total, 30)] }) : Text({ dimColor: true, children: ['진행률 없음'] }),
-        ...(overall.missing > 0 ? [Text({ dimColor: true, children: ['· 진행률 없는 항목 ' + overall.missing] })] : []),
+        Text({ bold: true, children: ["전체 진행률"] }),
+        overall.total > 0 ? Text({ color: "yellow", children: [progressBar(overall.done + "/" + overall.total, 30)] }) : Text({ dimColor: true, children: ["진행률 없음"] }),
+        ...(overall.missing > 0 ? [Text({ dimColor: true, children: ["· 진행률 없는 항목 " + overall.missing] })] : []),
       ],
     })
 
     const nothing = !board && live.workers === null && live.prs === null
     const updatedAt = Math.max(live.at || 0, Date.parse(board?.updatedAt) || 0)
     const updated = updatedAt ? new Date(updatedAt) : null
-    const updateLabel = updated ? String(updated.getHours()).padStart(2, '0') + ':' + String(updated.getMinutes()).padStart(2, '0') + ' 업데이트' : '읽는 중'
+    const updateLabel = updated ? String(updated.getHours()).padStart(2, "0") + ":" + String(updated.getMinutes()).padStart(2, "0") + " 업데이트" : "읽는 중"
     // 머리 줄: 업데이트 시각 뒤에 플러그인 버전. 좁은 창에서는 버전이 다음 줄로 넘어간다
     const version = versionLabel(plugin.name || $.plugin.name, plugin.install, plugin.latest, plugin.error, plugin.installedNewer, plugin.installedNewer === plugin.reloadFailedVersion)
     const headView =
       approvalSelf.worker === true
-        ? Text({ dimColor: true, children: ['로컬 보드 · 다시 열면 갱신해요'] })
+        ? Text({ dimColor: true, children: ["로컬 보드 · 다시 열면 갱신해요"] })
         : Box({
-            key: 'updated-at',
-            flexDirection: 'row',
-            flexWrap: 'wrap',
+            key: "updated-at",
+            flexDirection: "row",
+            flexWrap: "wrap",
             children: [
-              Text({ key: 'time', dimColor: true, children: [updateLabel + '  ·  '] }),
-              Text({ key: 'version', dimColor: version.dim, color: version.color, wrap: 'wrap', children: [updating ? version.text + ' · 갱신 중' : version.text] }),
+              Text({ key: "time", dimColor: true, children: [updateLabel + "  ·  "] }),
+              Text({ key: "version", dimColor: version.dim, color: version.color, wrap: "wrap", children: [updating ? version.text + " · 갱신 중" : version.text] }),
             ],
           })
     return Box({
-      flexDirection: 'column',
+      flexDirection: "column",
       gap: 1,
       children: [
         overallView,
         headView,
         Box({
-          key: 'shortcuts',
-          borderStyle: 'round',
+          key: "shortcuts",
+          borderStyle: "round",
           padding: 1,
-          flexDirection: 'column',
+          flexDirection: "column",
           children: [
-            Text({ bold: true, children: ['단축키'] }),
+            Text({ bold: true, children: ["단축키"] }),
             // 버튼 폭의 합이 상자보다 넓으면 다음 줄로 넘긴다. flexWrap 이 없으면 오른쪽 버튼이 잘린다(R4)
             Box({
-              key: 'shortcut-row',
-              flexDirection: 'row',
-              flexWrap: 'wrap',
+              key: "shortcut-row",
+              flexDirection: "row",
+              flexWrap: "wrap",
               columnGap: 2,
               children: [
                 Button({
-                  key: 'start-today',
-                  label: '오늘 시작',
-                  hotkey: 's',
+                  key: "start-today",
+                  label: "오늘 시작",
+                  hotkey: "s",
                   plain: true,
                   onPress: () => {
                     fillPrompt($, START_PROMPT)
                   },
                 }),
                 Button({
-                  key: 'ask-decisions',
-                  label: '정할 것 묻기',
-                  hotkey: 'q',
+                  key: "ask-decisions",
+                  label: "정할 것 묻기",
+                  hotkey: "q",
                   plain: true,
                   onPress: () => {
                     fillPrompt($, DECIDE_PROMPT)
                   },
                 }),
                 Button({
-                  key: 'wrap-up-night',
-                  label: '오늘 마무리',
-                  hotkey: 'n',
+                  key: "wrap-up-night",
+                  label: "오늘 마무리",
+                  hotkey: "n",
                   plain: true,
                   onPress: () => {
                     fillPrompt($, NIGHT_PROMPT)
@@ -2747,9 +2747,9 @@ export function register(on) {
                 }),
                 // 루프 설정과 상관없이 늘 보인다. 루프가 없는 저장소에서는 명령이 끌 루프가 없다고 알리고 정리와 보고만 한다
                 Button({
-                  key: 'end-session',
-                  label: '세션 끝내기',
-                  hotkey: 'e',
+                  key: "end-session",
+                  label: "세션 끝내기",
+                  hotkey: "e",
                   plain: true,
                   onPress: () => {
                     fillPrompt($, WRAPUP_PROMPT)
@@ -2758,9 +2758,9 @@ export function register(on) {
                 ...(feedbackCount > 0
                   ? [
                       Button({
-                        key: 'feedback',
-                        label: '피드백 반영 (' + feedbackCount + ')',
-                        hotkey: 'f',
+                        key: "feedback",
+                        label: "피드백 반영 (" + feedbackCount + ")",
+                        hotkey: "f",
                         plain: true,
                         onPress: () => {
                           fillPrompt($, FEEDBACK_PROMPT)
@@ -2769,21 +2769,21 @@ export function register(on) {
                     ]
                   : []),
                 Button({
-                  key: 'pr-author',
-                  label: 'PR 작성자: ' + (authorFilter ? '@' + authorFilter : '전체'),
-                  hotkey: 'a',
+                  key: "pr-author",
+                  label: "PR 작성자: " + (authorFilter ? "@" + authorFilter : "전체"),
+                  hotkey: "a",
                   plain: true,
                   onPress: () => {
                     authorFilter = nextAuthor(live.prs, authorFilter)
-                    $.ui.invalidate('ui.render')
+                    $.ui.invalidate("ui.render")
                   },
                 }),
                 ...(updateButtonVisible(plugin.install, plugin.latest, plugin.installedNewer, plugin.reloadFailedVersion)
                   ? [
                       Button({
-                        key: 'update-plugin',
-                        label: updating ? '플러그인 갱신 중' : '플러그인 갱신',
-                        hotkey: 'p',
+                        key: "update-plugin",
+                        label: updating ? "플러그인 갱신 중" : "플러그인 갱신",
+                        hotkey: "p",
                         plain: true,
                         onPress: () => {
                           void updatePlugin($)
@@ -2795,18 +2795,18 @@ export function register(on) {
             }),
           ],
         }),
-        ...(board && board.error ? [Text({ color: 'red', wrap: 'wrap', children: ['board.json 을 읽지 못했어요: ' + board.error] })] : []),
+        ...(board && board.error ? [Text({ color: "red", wrap: "wrap", children: ["board.json 을 읽지 못했어요: " + board.error] })] : []),
         ...(legacyBoard
           ? [
               Text({
-                key: 'legacy-board',
-                color: 'yellow',
-                wrap: 'wrap',
-                children: ['옛 위치의 보드(' + legacyBoard.old + ')는 읽지 않아요. 보드를 쓰는 세션을 멈춘 뒤 ' + legacyBoard.fresh + ' 로 옮겨 주세요.'],
+                key: "legacy-board",
+                color: "yellow",
+                wrap: "wrap",
+                children: ["옛 위치의 보드(" + legacyBoard.old + ")는 읽지 않아요. 보드를 쓰는 세션을 멈춘 뒤 " + legacyBoard.fresh + " 로 옮겨 주세요."],
               }),
             ]
           : []),
-        ...(nothing ? [dim('none', '보여 줄 작업이 없어요. orca run 이나 열린 PR, ' + (boardFile.path || BOARD_FILE) + ' 중 하나가 있어야 해요.')] : []),
+        ...(nothing ? [dim("none", "보여 줄 작업이 없어요. orca run 이나 열린 PR, " + (boardFile.path || BOARD_FILE) + " 중 하나가 있어야 해요.")] : []),
         ...approvalView,
         ...decideView,
         ...workerView,

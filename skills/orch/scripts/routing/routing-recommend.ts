@@ -1,35 +1,35 @@
 // 추천 탭과 같은 하루 스냅샷을 읽는다.
 // 사용법: orch routing recommend --row <행> [--json]
 // 종료 코드: 0 조회 성공(판단 보류 포함), 1 조회 실패, 2 사용법 오류.
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { readRoutingPolicy, routingRecommendation, type StoredCandidate } from '../lib/usage/routing-policy.ts'
-import { workerName } from '../core/routing-score.ts'
-import { SIZE_BUCKETS, type Metric } from '../core/routing-candidates.ts'
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { readRoutingPolicy, routingRecommendation, type StoredCandidate } from "../lib/usage/routing-policy.ts"
+import { workerName } from "../core/routing-score.ts"
+import { SIZE_BUCKETS, type Metric } from "../core/routing-candidates.ts"
 
-const USAGE = 'orch routing recommend --row <행> [--json]'
-const options = { row: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } as const
+const USAGE = "orch routing recommend --row <행> [--json]"
+const options = { row: { type: "string" }, json: { type: "boolean" }, help: { type: "boolean", short: "h" } } as const
 
-const number = (value: number | null | undefined) => (value == null ? '-' : Number(value.toFixed(4)))
+const number = (value: number | null | undefined) => (value == null ? "-" : Number(value.toFixed(4)))
 const show = (m: Metric | undefined) =>
-  m === undefined ? '미기록' : [m.value == null ? '미기록' : number(m.value), `관측 ${m.observed}건`, ...Object.entries(m.reasons).map(([reason, count]) => `${reason} ${count}건`)].join(' · ')
+  m === undefined ? "미기록" : [m.value == null ? "미기록" : number(m.value), `관측 ${m.observed}건`, ...Object.entries(m.reasons).map(([reason, count]) => `${reason} ${count}건`)].join(" · ")
 
 function lines(row: string, c: StoredCandidate): string[] {
   return [
     [
       `ROUTING-RECOMMEND row=${row}`,
-      `rank=${c.rank ?? '-'}`,
+      `rank=${c.rank ?? "-"}`,
       `candidate=${JSON.stringify(workerName(c))}`,
-      `verdict=${c.verdict ? JSON.stringify(c.verdict) : '-'}`,
-      `prs=${c.prs ?? '-'}`,
-      `merged=${c.merged ?? '-'}`,
+      `verdict=${c.verdict ? JSON.stringify(c.verdict) : "-"}`,
+      `prs=${c.prs ?? "-"}`,
+      `merged=${c.merged ?? "-"}`,
       `weighted_cost_usd=${number(c.weighted_cost)}`,
       `weighted_minutes=${number(c.weighted_minutes)}`,
-      `top=${c.rank === 1 ? 'yes' : 'no'}`,
+      `top=${c.rank === 1 ? "yes" : "no"}`,
       `ratio=${number(c.ratio)}`,
-    ].join(' '),
-    ...[...SIZE_BUCKETS, ...(c.prs === undefined ? [] : ['전체 참고' as const])].map((size) => {
-      const cell = size === '전체 참고' ? c : c.by_size[size]
+    ].join(" "),
+    ...[...SIZE_BUCKETS, ...(c.prs === undefined ? [] : ["전체 참고" as const])].map((size) => {
+      const cell = size === "전체 참고" ? c : c.by_size[size]
       return `  ${size} 비용 ${show(cell.cost_per_pr)} | 시간 ${show(cell.merge_minutes_median)} | CI 실패 ${show(cell.ci_failures_per_pr)} | 재배정 ${show(cell.redispatch_ratio)} | 재수정 ${show(cell.follow_up_ratio)} | 질문 ${show(cell.human_questions_per_pr)} | 첫 리뷰 심각 지적 ${show(cell.severe_per_pr)}`
     }),
     ...c.issues.map(({ bucket, metric, reason, value, required }) => `  ${bucket} ${metric}: ${reason} (${value}, 기준 ${required})`),
@@ -57,7 +57,7 @@ export function main(argv: string[]): number {
     const row = args.row
     const { rows, ...got } = routingRecommendation(readRoutingPolicy(), row)
     if (got.row === null) {
-      process.stderr.write(`${USAGE}\n모델 표에 없는 행이다: ${row}. 행: ${rows.join(', ')}\n`)
+      process.stderr.write(`${USAGE}\n모델 표에 없는 행이다: ${row}. 행: ${rows.join(", ")}\n`)
       return 2
     }
     if (args.json) {
@@ -66,16 +66,16 @@ export function main(argv: string[]): number {
     }
     const weights = got.size_weights
     const output = [
-      weights ? `입력 크기 비중 ${SIZE_BUCKETS.map((size) => `${size} ${number(weights[size] * 100)}%`).join(', ')}` : '판단 보류 · 크기 비중 없음',
-      `현재 기본 후보 ${got.default_candidate ? workerName(got.default_candidate) : '없음'}`,
-      ...(got.distribution === 'withheld' ? ['배정 비율 없음'] : []),
+      weights ? `입력 크기 비중 ${SIZE_BUCKETS.map((size) => `${size} ${number(weights[size] * 100)}%`).join(", ")}` : "판단 보류 · 크기 비중 없음",
+      `현재 기본 후보 ${got.default_candidate ? workerName(got.default_candidate) : "없음"}`,
+      ...(got.distribution === "withheld" ? ["배정 비율 없음"] : []),
       ...got.candidates.flatMap((c) => lines(row, c)),
       ...(got.history ?? []).map(
-        ({ at, from, to, reason }) => `기본 후보 변경 ${new Date(at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} ${workerName(from)} → ${workerName(to)} (${reason})`,
+        ({ at, from, to, reason }) => `기본 후보 변경 ${new Date(at).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" })} ${workerName(from)} → ${workerName(to)} (${reason})`,
       ),
-      `ROUTING-RECOMMEND-TOP row=${row} ${got.top ? `candidate=${JSON.stringify(workerName(got.top))}` : 'none'}`,
+      `ROUTING-RECOMMEND-TOP row=${row} ${got.top ? `candidate=${JSON.stringify(workerName(got.top))}` : "none"}`,
     ]
-    process.stdout.write(`${output.join('\n')}\n`)
+    process.stdout.write(`${output.join("\n")}\n`)
     return 0
   } catch (e) {
     process.stderr.write(`ROUTING-RECOMMEND-FAIL ${(e as Error).message}\n`)

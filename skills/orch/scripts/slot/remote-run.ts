@@ -47,17 +47,17 @@
 //
 // 호스트는 부르는 쪽이 저장소 설정에서 읽어 넘긴 별칭 하나뿐이다. 이 파일은 옵션이나 환경 변수로 호스트를 받지 않는다(스펙 REQ16).
 
-import { spawn, spawnSync } from 'node:child_process'
-import type { ChildProcess } from 'node:child_process'
-import { createHash, randomBytes } from 'node:crypto'
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
-import { basename, isAbsolute, join, relative, resolve } from 'node:path'
-import { loadConfig } from '../lib/config.ts'
-import { compileHeavy } from '../core/heavy.ts'
-import { remoteSettings } from '../core/remote.ts'
-import type { Remote } from '../core/remote.ts'
-import { mainCheckout } from '../lib/git.ts'
-import { pathOf } from '../lib/paths.ts'
+import { spawn, spawnSync } from "node:child_process"
+import type { ChildProcess } from "node:child_process"
+import { createHash, randomBytes } from "node:crypto"
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs"
+import { basename, isAbsolute, join, relative, resolve } from "node:path"
+import { loadConfig } from "../lib/config.ts"
+import { compileHeavy } from "../core/heavy.ts"
+import { remoteSettings } from "../core/remote.ts"
+import type { Remote } from "../core/remote.ts"
+import { mainCheckout } from "../lib/git.ts"
+import { pathOf } from "../lib/paths.ts"
 
 export const SSH_FAILED = 255
 export const SETUP_FAILED = 70
@@ -65,9 +65,9 @@ const STALE_MINUTES = 24 * 60
 // Gradle 해시 캐시를 지우는 기준(설계 DECISION1). find -mtime 의 일 수다
 export const GRADLE_STALE_DAYS = 14
 // 연결이 조용히 끊겨도(호스트 전원, 네트워크 변경) 1분 안에 255 로 끝나 맥으로 되돌아오게 한다(스펙 REQ13)
-export const SSH_OPTIONS = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4', '-T']
+export const SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", "-T"]
 
-export type RunResult = { kind: 'result'; code: number } | { kind: 'unavailable'; reason: string }
+export type RunResult = { kind: "result"; code: number } | { kind: "unavailable"; reason: string }
 export type RemoteRecord = {
   at: string
   repo: string
@@ -75,7 +75,7 @@ export type RemoteRecord = {
   host: string
   hostname: string
   command: string
-  result: 'passed' | 'failed' | 'unavailable' | 'mismatch' | 'stopped'
+  result: "passed" | "failed" | "unavailable" | "mismatch" | "stopped"
   code?: number
   reason?: string
 }
@@ -87,7 +87,7 @@ export const shq = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`
 // 없으면 null, 틀리면 ConfigError 다
 // localOnly 는 같은 파일의 heavy.local_only 다. 보내기 직전 확인도 같은 파일에서 함께 다시 읽는다
 export function loadRemote(repo: string): { remote: Remote | null; localOnly: RegExp[] } {
-  const config = loadConfig(repo, { file: pathOf('config', repo, '') })
+  const config = loadConfig(repo, { file: pathOf("config", repo, "") })
   const remote = remoteSettings(config.remote)
   const localOnly = compileHeavy(config.heavy).local_only
   return { remote, localOnly }
@@ -104,7 +104,7 @@ export function remoteScript(argv: string[], nonce: string, opts: ScriptOptions)
     'base="${TMPDIR:-/tmp}"',
     `find "$base" -maxdepth 1 -type d -name 'orch-remote-*' -mmin +${STALE_MINUTES} -exec rm -rf {} + 2>/dev/null`,
     `d=$(mktemp -d "$base/orch-remote-XXXXXX") || exit ${SETUP_FAILED}`,
-    'rt=',
+    "rt=",
     `trap 'rm -rf "$d" \${rt:+"$rt"}' EXIT`,
     `trap 'exit 129' HUP`,
     `trap 'exit 130' INT`,
@@ -112,7 +112,7 @@ export function remoteScript(argv: string[], nonce: string, opts: ScriptOptions)
     `rt=$(mktemp -d "$base/orch-remote-XXXXXX") || exit ${SETUP_FAILED}`,
     `tar -xf - -C "$d" || exit ${SETUP_FAILED}`,
     `cd "$d" || exit ${SETUP_FAILED}`,
-    'unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_PREFIX',
+    "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_PREFIX",
     `command -v git >/dev/null 2>&1 || { echo "heavy-slot: 원격에 git 이 없다" >&2; exit ${SETUP_FAILED}; }`,
     `{ git -c init.defaultBranch=main init -q && git -c core.excludesFile=/dev/null add -A; } || { echo "heavy-slot: 원격 임시 폴더에 git 저장소를 만들지 못했다" >&2; exit ${SETUP_FAILED}; }`,
   ]
@@ -134,7 +134,7 @@ export function remoteScript(argv: string[], nonce: string, opts: ScriptOptions)
       // mkdir 은 원자적이라 동시에 처음 설치한 둘 가운데 하나만 캐시를 채운다. 진 쪽은 자기 설치를 버린다
       '  mkdir -p "$(dirname "$c")" && mkdir "$c" 2>/dev/null && mv "$t/node_modules" "$c/node_modules"',
       '  rm -rf "$t"',
-      'fi',
+      "fi",
       `[ -d "$c/node_modules" ] || exit ${SETUP_FAILED}`,
       `ln -s "$c/node_modules" node_modules || exit ${SETUP_FAILED}`,
     )
@@ -145,28 +145,28 @@ export function remoteScript(argv: string[], nonce: string, opts: ScriptOptions)
   if (opts.dir) lines.push(`cd ${shq(opts.dir)} || exit ${SETUP_FAILED}`)
   const stop = (code: number) => `'kill -TERM -"$p" 2>/dev/null; exit ${code}'`
   lines.push(
-    'export HEAVY_SLOT_HELD=remote',
-    'TMPDIR=$rt',
-    'export TMPDIR',
-    'pp=$PPID',
+    "export HEAVY_SLOT_HELD=remote",
+    "TMPDIR=$rt",
+    "export TMPDIR",
+    "pp=$PPID",
     `printf 'orch-remote: %s start\\n' "$n" >&2`,
-    'set -m',
-    `${argv.map(shq).join(' ')} </dev/null &`,
-    'p=$!',
-    'set +m',
+    "set -m",
+    `${argv.map(shq).join(" ")} </dev/null &`,
+    "p=$!",
+    "set +m",
     `trap ${stop(129)} HUP`,
     `trap ${stop(130)} INT`,
     `trap ${stop(143)} TERM`,
     "trap '' PIPE",
     '( while kill -0 "$pp" 2>/dev/null && kill -0 "$p" 2>/dev/null; do sleep 2; done; kill -TERM -"$p" 2>/dev/null ) </dev/null >/dev/null 2>&1 &',
-    'w=$!',
+    "w=$!",
     'wait "$p"',
-    'code=$?',
+    "code=$?",
     'kill "$w" 2>/dev/null',
     `printf 'orch-remote: %s exit %s\\n' "$n" "$code" >&2`,
     'exit "$code"',
   )
-  return lines.join('\n')
+  return lines.join("\n")
 }
 
 const fail = (message: string) => `{ echo ${shq(`heavy-slot: ${message}`)} >&2; exit ${SETUP_FAILED}; }`
@@ -197,12 +197,12 @@ function gradleLines(hash: string | null): string[] {
   return [
     'gu="$HOME/.cache/orch-remote/gradle"',
     `g="$gu/${hash}"`,
-    `{ mkdir -p "$g" && touch "$g/.orch-last-used"; } || ${fail('원격 Gradle 캐시 폴더를 만들지 못했다')}`,
+    `{ mkdir -p "$g" && touch "$g/.orch-last-used"; } || ${fail("원격 Gradle 캐시 폴더를 만들지 못했다")}`,
     '[ -f "$HOME/.gradle/gradle.properties" ] && [ ! -e "$g/gradle.properties" ] && ln -s "$HOME/.gradle/gradle.properties" "$g/gradle.properties" 2>/dev/null',
-    'GRADLE_USER_HOME=$g',
+    "GRADLE_USER_HOME=$g",
     'GRADLE_OPTS="${GRADLE_OPTS:+$GRADLE_OPTS }-Dorg.gradle.daemon=false"',
     'JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-Djava.io.tmpdir=$rt"',
-    'export GRADLE_USER_HOME GRADLE_OPTS JAVA_TOOL_OPTIONS',
+    "export GRADLE_USER_HOME GRADLE_OPTS JAVA_TOOL_OPTIONS",
   ]
 }
 
@@ -215,31 +215,31 @@ const BROWSER_DIR_JS = [
   "process.stdin.setEncoding('utf8')",
   "process.stdin.on('data', (chunk) => { text += chunk })",
   "process.stdin.on('end', () => {",
-  '  const name = process.argv[1]',
-  '  const found = (JSON.parse(text).browsers || []).find((b) => b.name === name)',
-  '  if (!found || !found.revision) process.exit(3)',
-  '  const revs = [found.revision, ...Object.values(found.revisionOverrides || {})]',
+  "  const name = process.argv[1]",
+  "  const found = (JSON.parse(text).browsers || []).find((b) => b.name === name)",
+  "  if (!found || !found.revision) process.exit(3)",
+  "  const revs = [found.revision, ...Object.values(found.revisionOverrides || {})]",
   "  process.stdout.write([...new Set(revs)].map((r) => found.name.replace(/-/g, '_') + '-' + r).join('\\n'))",
-  '})',
-].join('\n')
+  "})",
+].join("\n")
 
 function browserLines(browsers: string[]): string[] {
   if (browsers.length === 0) return []
   return [
-    'pj=node_modules/playwright-core/browsers.json',
-    `[ -f "$pj" ] || ${fail('원격 의존성에 playwright-core 가 없어 브라우저 리비전을 알 수 없다(package-lock.json 에 playwright 가 있어야 한다)')}`,
+    "pj=node_modules/playwright-core/browsers.json",
+    `[ -f "$pj" ] || ${fail("원격 의존성에 playwright-core 가 없어 브라우저 리비전을 알 수 없다(package-lock.json 에 playwright 가 있어야 한다)")}`,
     'case "${PLAYWRIGHT_BROWSERS_PATH:-}" in',
-    '  0) pb=node_modules/playwright-core/.local-browsers;;',
+    "  0) pb=node_modules/playwright-core/.local-browsers;;",
     '  "") if [ "$(uname -s)" = Darwin ]; then pb="$HOME/Library/Caches/ms-playwright"; else pb="${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright"; fi;;',
-    '  *) pb=$PLAYWRIGHT_BROWSERS_PATH;;',
-    'esac',
-    `command -v node >/dev/null 2>&1 || ${fail('원격에 node 가 없어 브라우저 리비전을 읽지 못한다')}`,
-    `for b in ${browsers.map(shq).join(' ')}; do`,
+    "  *) pb=$PLAYWRIGHT_BROWSERS_PATH;;",
+    "esac",
+    `command -v node >/dev/null 2>&1 || ${fail("원격에 node 가 없어 브라우저 리비전을 읽지 못한다")}`,
+    `for b in ${browsers.map(shq).join(" ")}; do`,
     `  bd=$(node -e ${shq(BROWSER_DIR_JS)} "$b" <"$pj") || { echo "heavy-slot: playwright-core 의 browsers.json 에서 브라우저 $b 의 리비전을 읽지 못했다" >&2; exit ${SETUP_FAILED}; }`,
-    '  ok=',
+    "  ok=",
     '  for x in $bd; do [ -d "$pb/$x" ] && ok=1; done',
     `  [ -n "$ok" ] || { echo "heavy-slot: 원격 브라우저 캐시 $pb 에 "$bd" 가 없다(npx playwright install $b 로 준비한다)" >&2; exit ${SETUP_FAILED}; }`,
-    'done',
+    "done",
   ]
 }
 
@@ -247,14 +247,14 @@ function browserLines(browsers: string[]): string[] {
 // files 는 보낼 파일 목록(packList)이다. 빌드 설정 파일은 모든 *.gradle, *.gradle.kts, gradle.properties 와
 // gradle/libs.versions.toml, gradle/wrapper/gradle-wrapper.properties 다
 export function gradleHash(worktree: string, files: string[]): string | null {
-  if (!files.includes('gradlew')) return null
+  if (!files.includes("gradlew")) return null
   const picked = files
     .filter((name) => {
       const base = basename(name)
-      return base.endsWith('.gradle') || base.endsWith('.gradle.kts') || base === 'gradle.properties' || name === 'gradle/libs.versions.toml' || name === 'gradle/wrapper/gradle-wrapper.properties'
+      return base.endsWith(".gradle") || base.endsWith(".gradle.kts") || base === "gradle.properties" || name === "gradle/libs.versions.toml" || name === "gradle/wrapper/gradle-wrapper.properties"
     })
     .sort()
-  const hash = createHash('sha256')
+  const hash = createHash("sha256")
   for (const name of picked) {
     hash.update(`${name}\0`)
     try {
@@ -262,9 +262,9 @@ export function gradleHash(worktree: string, files: string[]): string | null {
     } catch {
       // 링크가 깨졌거나 폴더면 경로만 넣는다
     }
-    hash.update('\0')
+    hash.update("\0")
   }
-  return hash.digest('hex')
+  return hash.digest("hex")
 }
 
 // 원격으로 보낼 명령줄(머리 주석의 "보내는 명령줄"). worktree 는 실체 경로다. 바꿀 수 없으면 reason 을 낸다
@@ -278,50 +278,50 @@ export function remoteArgv(argv: string[], worktree: string, cwd: string, execPa
   }
   const inside = (target: string) => {
     const rel = relative(worktree, real(target))
-    return rel === '' || (rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel)) ? rel : null
+    return rel === "" || (rel !== ".." && !rel.startsWith("../") && !isAbsolute(rel)) ? rel : null
   }
   const dir = inside(cwd)
   if (dir === null) return { reason: `작업 폴더 ${cwd} 가 워크트리 밖이다` }
   const here = join(worktree, dir)
   const out: string[] = []
   for (const [i, arg] of argv.entries()) {
-    if (i === 0 && (arg === execPath || (isAbsolute(arg) && basename(arg) === 'node'))) {
-      out.push('node')
+    if (i === 0 && (arg === execPath || (isAbsolute(arg) && basename(arg) === "node"))) {
+      out.push("node")
       continue
     }
-    const eq = arg.startsWith('-') ? arg.indexOf('=') : -1
-    const head = eq >= 0 ? arg.slice(0, eq + 1) : ''
+    const eq = arg.startsWith("-") ? arg.indexOf("=") : -1
+    const head = eq >= 0 ? arg.slice(0, eq + 1) : ""
     const value = eq >= 0 ? arg.slice(eq + 1) : arg
     if (!isAbsolute(value)) {
       // ../ 로 워크트리 밖을 가리키는 상대 경로는 원격 임시 폴더 밖이라 뜻이 달라진다
-      if ((value === '..' || value.startsWith('../')) && inside(resolve(cwd, value)) === null) return { reason: `상대 경로 ${value} 가 워크트리 밖을 가리킨다` }
+      if ((value === ".." || value.startsWith("../")) && inside(resolve(cwd, value)) === null) return { reason: `상대 경로 ${value} 가 워크트리 밖을 가리킨다` }
       out.push(arg)
       continue
     }
     const rel = inside(value)
     if (rel === null) return { reason: `맥 경로 ${value} 를 원격 경로로 바꿀 수 없다` }
     // ./ 를 붙인다. 첫 조각이면 sh 가 PATH 에서 찾고, --import 값이면 node 가 패키지 이름으로 읽기 때문이다
-    const local = relative(here, join(worktree, rel)) || '.'
-    out.push(head + (local === '.' || local.startsWith('../') ? local : `./${local}`))
+    const local = relative(here, join(worktree, rel)) || "."
+    out.push(head + (local === "." || local.startsWith("../") ? local : `./${local}`))
   }
   return { argv: out, dir }
 }
 
 // 끝 표시 해석. ssh 의 종료 코드와 표시로 결과를 정한다(머리 주석의 "결과")
 export function judge(sshCode: number, started: boolean, exitCode: number | null): RunResult {
-  if (exitCode !== null) return { kind: 'result', code: exitCode }
-  if (sshCode === SSH_FAILED && !started) return { kind: 'unavailable', reason: '접속하지 못했다(ssh 종료 코드 255)' }
+  if (exitCode !== null) return { kind: "result", code: exitCode }
+  if (sshCode === SSH_FAILED && !started) return { kind: "unavailable", reason: "접속하지 못했다(ssh 종료 코드 255)" }
   if (sshCode === SETUP_FAILED && !started)
-    return { kind: 'unavailable', reason: '원격 준비(임시 폴더, 전송, git 저장소, node 버전, 의존성 설치, JDK, Gradle 캐시, 브라우저)가 실패했다(종료 코드 70)' }
-  if (started) return { kind: 'unavailable', reason: `검사가 도는 중 연결이 끊겼다(ssh 종료 코드 ${sshCode})` }
-  return { kind: 'unavailable', reason: `검사를 시작하지 못했다(ssh 종료 코드 ${sshCode})` }
+    return { kind: "unavailable", reason: "원격 준비(임시 폴더, 전송, git 저장소, node 버전, 의존성 설치, JDK, Gradle 캐시, 브라우저)가 실패했다(종료 코드 70)" }
+  if (started) return { kind: "unavailable", reason: `검사가 도는 중 연결이 끊겼다(ssh 종료 코드 ${sshCode})` }
+  return { kind: "unavailable", reason: `검사를 시작하지 못했다(ssh 종료 코드 ${sshCode})` }
 }
 
 // 보낼 파일 목록(워크트리 기준 상대 경로). 지워진 추적 파일은 뺀다
 type ListGit = (
   file: string,
   args: string[],
-  opts: { encoding: 'utf8'; maxBuffer: number },
+  opts: { encoding: "utf8"; maxBuffer: number },
 ) => {
   status: number | null
   stdout: string
@@ -330,10 +330,10 @@ type ListGit = (
 }
 
 export function packList(worktree: string, listGit: ListGit = spawnSync): string[] {
-  const done = listGit('git', ['-C', worktree, 'ls-files', '-co', '--exclude-standard', '-z'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  const done = listGit("git", ["-C", worktree, "ls-files", "-co", "--exclude-standard", "-z"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
   if (done.status !== 0) throw new Error(`보낼 파일을 읽지 못했다: ${done.stderr || done.error}`)
   const seen = new Set<string>()
-  for (const name of done.stdout.split('\0')) {
+  for (const name of done.stdout.split("\0")) {
     if (!name || seen.has(name)) continue
     try {
       lstatSync(join(worktree, name))
@@ -347,10 +347,10 @@ export function packList(worktree: string, listGit: ListGit = spawnSync): string
 
 // 파일 목록을 tar 로 묶는다. macOS 의 확장 속성과 ._ 파일은 넣지 않는다
 export function pack(worktree: string, files: string[]): Buffer {
-  const extra = process.platform === 'darwin' ? ['--no-mac-metadata', '--no-xattrs'] : []
-  const done = spawnSync('tar', ['-cf', '-', ...extra, '-C', worktree, '--null', '-T', '-'], {
-    input: files.join('\0'),
-    env: { ...process.env, COPYFILE_DISABLE: '1' },
+  const extra = process.platform === "darwin" ? ["--no-mac-metadata", "--no-xattrs"] : []
+  const done = spawnSync("tar", ["-cf", "-", ...extra, "-C", worktree, "--null", "-T", "-"], {
+    input: files.join("\0"),
+    env: { ...process.env, COPYFILE_DISABLE: "1" },
     maxBuffer: 1024 * 1024 * 1024,
   })
   if (done.status !== 0) throw new Error(`tar 로 묶지 못했다: ${done.stderr?.toString() || done.error}`)
@@ -358,31 +358,31 @@ export function pack(worktree: string, files: string[]): Buffer {
 }
 
 export function lockHash(worktree: string): string | null {
-  const lock = join(worktree, 'package-lock.json')
+  const lock = join(worktree, "package-lock.json")
   if (!existsSync(lock)) return null
-  return createHash('sha256').update(readFileSync(lock)).digest('hex')
+  return createHash("sha256").update(readFileSync(lock)).digest("hex")
 }
 
 // 별칭이 ssh 설정에서 가리키는 실제 호스트. 접속하지 않는다(`ssh -G`). 읽지 못하면 null
 export function sshHostname(alias: string): string | null {
-  const done = spawnSync('ssh', ['-G', alias], { encoding: 'utf8', timeout: 10_000 })
+  const done = spawnSync("ssh", ["-G", alias], { encoding: "utf8", timeout: 10_000 })
   if (done.status !== 0) return null
-  const line = done.stdout.split('\n').find((row) => row.startsWith('hostname '))
-  return line ? line.slice('hostname '.length).trim() : null
+  const line = done.stdout.split("\n").find((row) => row.startsWith("hostname "))
+  return line ? line.slice("hostname ".length).trim() : null
 }
 
 export function record(repo: string, row: RemoteRecord): void {
   try {
-    const dir = pathOf('state', repo, '')
+    const dir = pathOf("state", repo, "")
     mkdirSync(dir, { recursive: true })
-    appendFileSync(join(dir, 'remote-runs.jsonl'), `${JSON.stringify(row)}\n`)
+    appendFileSync(join(dir, "remote-runs.jsonl"), `${JSON.stringify(row)}\n`)
   } catch (e) {
     process.stderr.write(`heavy-slot: 원격 실행 기록을 남기지 못했다: ${(e as Error).message}\n`)
   }
 }
 
-export function recordBase(worktree: string, host: string, hostname: string | null, argv: string[]): Omit<RemoteRecord, 'result'> {
-  return { at: new Date().toISOString(), repo: mainCheckout(worktree), worktree, host, hostname: hostname ?? host, command: argv.join(' ') }
+export function recordBase(worktree: string, host: string, hostname: string | null, argv: string[]): Omit<RemoteRecord, "result"> {
+  return { at: new Date().toISOString(), repo: mainCheckout(worktree), worktree, host, hostname: hostname ?? host, command: argv.join(" ") }
 }
 
 // ssh 의 표준 오류를 읽어 끝 표시(머리 주석의 원격 셸 7)를 찾는다. 표시 줄은 write 로 내지 않고, 나머지 줄은 그대로 낸다.
@@ -391,14 +391,14 @@ export function markerReader(nonce: string, write: (text: string) => void) {
   const marker = `orch-remote: ${nonce} `
   let started = false
   let exitCode: number | null = null
-  let rest = ''
+  let rest = ""
   const take = (line: string) => {
     const at = line.indexOf(marker)
     if (at >= 0) {
       if (at > 0) write(`${line.slice(0, at)}\n`)
       const word = line.slice(at + marker.length).trim()
-      if (word === 'start') started = true
-      else if (/^exit \d+$/.test(word)) exitCode = Number(word.slice('exit '.length))
+      if (word === "start") started = true
+      else if (/^exit \d+$/.test(word)) exitCode = Number(word.slice("exit ".length))
       return
     }
     write(`${line}\n`)
@@ -406,17 +406,17 @@ export function markerReader(nonce: string, write: (text: string) => void) {
   return {
     feed(chunk: string): void {
       rest += chunk
-      let at = rest.indexOf('\n')
+      let at = rest.indexOf("\n")
       while (at >= 0) {
         take(rest.slice(0, at))
         rest = rest.slice(at + 1)
-        at = rest.indexOf('\n')
+        at = rest.indexOf("\n")
       }
     },
     // 끝에 줄바꿈 없이 남은 조각을 처리한다
     end(): void {
       if (rest) take(rest)
-      rest = ''
+      rest = ""
     },
     started: () => started,
     exitCode: () => exitCode,
@@ -440,9 +440,9 @@ export function runRemote(
     files = packList(worktree)
     body = pack(worktree, files)
   } catch (e) {
-    return Promise.resolve({ kind: 'unavailable', reason: (e as Error).message })
+    return Promise.resolve({ kind: "unavailable", reason: (e as Error).message })
   }
-  const nonce = randomBytes(12).toString('hex')
+  const nonce = randomBytes(12).toString("hex")
   const script = remoteScript(argv, nonce, {
     node: remote.node,
     jdk: remote.jdk,
@@ -452,17 +452,17 @@ export function runRemote(
     dir,
   })
   return new Promise((resolve) => {
-    const [cmd, ...args] = guard(['ssh', ...SSH_OPTIONS, remote.host, `sh -c ${shq(script)}`])
-    const child = spawn(cmd, args, { stdio: ['pipe', 'inherit', 'pipe', 'pipe'], detached: true })
+    const [cmd, ...args] = guard(["ssh", ...SSH_OPTIONS, remote.host, `sh -c ${shq(script)}`])
+    const child = spawn(cmd, args, { stdio: ["pipe", "inherit", "pipe", "pipe"], detached: true })
     onSpawn(child)
     const reader = markerReader(nonce, (text) => process.stderr.write(text))
-    child.stderr?.setEncoding('utf8')
-    child.stderr?.on('data', (chunk: string) => reader.feed(chunk))
+    child.stderr?.setEncoding("utf8")
+    child.stderr?.on("data", (chunk: string) => reader.feed(chunk))
     // ssh 가 표준 입력을 다 읽기 전에 끝나면(접속 실패) EPIPE 가 온다. 종료 코드로 판단한다
-    child.stdin?.on('error', () => {})
+    child.stdin?.on("error", () => {})
     child.stdin?.end(body)
-    child.once('error', (e) => resolve({ kind: 'unavailable', reason: `ssh 를 돌리지 못했다: ${e.message}` }))
-    child.once('close', (code, signal) => {
+    child.once("error", (e) => resolve({ kind: "unavailable", reason: `ssh 를 돌리지 못했다: ${e.message}` }))
+    child.once("close", (code, signal) => {
       reader.end()
       resolve(judge(code ?? (signal ? 128 : 1), reader.started(), reader.exitCode()))
     })

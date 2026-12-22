@@ -16,41 +16,41 @@
 //     잠자기가 아닌 시간 초과는 이유에 그때 돌던 정리 단계를 붙인다(`종료 코드 124 (시간 초과, 단계 remote-branches)`).
 //     단계는 cleanup-sweep 이 ORCH_SWEEP_CACHE 폴더의 stage 파일에 적는다(cleanup/cleanup-sweep.ts 의 markStage)
 
-import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { tmpdir } from 'node:os'
-import { isObject } from '../../core/json.ts'
-import { pruneFixDrafts } from '../../lib/board/fix-hold.ts'
-import { orchWord, scriptPath } from '../../lib/commands.ts'
-import { makeParent, pathOf } from '../../lib/paths.ts'
-import { runAsync, scriptCommand } from '../../lib/proc.ts'
-import { shQuote } from '../../lib/py.ts'
-import { sendNotice } from '../../lib/coordinator/run-notice.ts'
-import type { StepContext, StepResult, StepState } from './context.ts'
-import { reporter } from './errors.ts'
-import { iso, lines, log, oneLine, relay, rowsOf, SWEEP_TIMEOUT_MS } from './shared.ts'
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { tmpdir } from "node:os"
+import { isObject } from "../../core/json.ts"
+import { pruneFixDrafts } from "../../lib/board/fix-hold.ts"
+import { orchWord, scriptPath } from "../../lib/commands.ts"
+import { makeParent, pathOf } from "../../lib/paths.ts"
+import { runAsync, scriptCommand } from "../../lib/proc.ts"
+import { shQuote } from "../../lib/py.ts"
+import { sendNotice } from "../../lib/coordinator/run-notice.ts"
+import type { StepContext, StepResult, StepState } from "./context.ts"
+import { reporter } from "./errors.ts"
+import { iso, lines, log, oneLine, relay, rowsOf, SWEEP_TIMEOUT_MS } from "./shared.ts"
 
 // 벽시계가 단조 시계보다 이만큼 더 가면 그동안 잠든 것으로 본다. 틱 하나의 지연이나 시계 보정(수 초)보다 넉넉히 크다
 export const SLEEP_GAP_MS = 60_000
 // 만료 알림 기록을 남기는 기간. 승인 파일이 닫힌 기록을 남기는 기간(core/approvals.ts 의 KEEP_DAYS)과 같다
 const EXPIRED_KEEP_DAYS = 7
 
-export type SweepVerdict = { kind: 'ok' } | { kind: 'slept'; reason: string } | { kind: 'error'; reason: string }
+export type SweepVerdict = { kind: "ok" } | { kind: "slept"; reason: string } | { kind: "error"; reason: string }
 
 // 정리 한 번의 결과를 정한다(머리 주석의 「잠자기」). wallMs 와 monoMs 는 같은 구간의 벽시계와 단조 시계 경과다.
 // sleptBefore 는 앞 회차가 잠자기로 넘긴 실패인지다. 그러면 이번 실패는 잠자기여도 알린다
 export function sweepVerdict(done: { code: number; timedOut: boolean }, wallMs: number, monoMs: number, stage: string | null, sleptBefore: boolean): SweepVerdict {
-  if (done.code === 0) return { kind: 'ok' }
+  if (done.code === 0) return { kind: "ok" }
   const slept = wallMs - monoMs > SLEEP_GAP_MS
   const base = `종료 코드 ${done.code}`
-  if (slept && !sleptBefore) return { kind: 'slept', reason: `${base} (잠자기 ${Math.round((wallMs - monoMs) / 60_000)}분)` }
-  if (done.timedOut && !slept) return { kind: 'error', reason: `${base} (시간 초과${stage ? `, 단계 ${stage}` : ''})` }
-  return { kind: 'error', reason: sleptBefore ? `${base} (잠자기 뒤 다시 실패)` : base }
+  if (slept && !sleptBefore) return { kind: "slept", reason: `${base} (잠자기 ${Math.round((wallMs - monoMs) / 60_000)}분)` }
+  if (done.timedOut && !slept) return { kind: "error", reason: `${base} (시간 초과${stage ? `, 단계 ${stage}` : ""})` }
+  return { kind: "error", reason: sleptBefore ? `${base} (잠자기 뒤 다시 실패)` : base }
 }
 
 function stageOf(cacheDir: string): string | null {
   try {
-    return readFileSync(join(cacheDir, 'stage'), 'utf8').trim() || null
+    return readFileSync(join(cacheDir, "stage"), "utf8").trim() || null
   } catch {
     return null
   }
@@ -62,10 +62,10 @@ function relayFinishMissing(repo: string, stdout: string, run: string | null): v
     .map((line) => /^\s*FINISH-MISSING #(\d+) (.*)$/.exec(line))
     .filter((m) => m !== null)
   if (found.length === 0) return
-  const file = join(pathOf('state', repo), 'finish-missing.json')
+  const file = join(pathOf("state", repo), "finish-missing.json")
   let seen: Record<string, unknown> = {}
   try {
-    const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'))
+    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"))
     if (isObject(parsed)) seen = parsed
   } catch {
     seen = {}
@@ -73,11 +73,11 @@ function relayFinishMissing(repo: string, stdout: string, run: string | null): v
   let changed = false
   for (const m of found) {
     if (Object.hasOwn(seen, m[1])) continue
-    const unknownRun = m[2].includes('이 Run 의 worker 행이 없고 머지 뒤 마무리 표시가 없다')
+    const unknownRun = m[2].includes("이 Run 의 worker 행이 없고 머지 뒤 마무리 표시가 없다")
     const command = `${orchWord()} queue finish ${m[1]} --repo ${shQuote(repo)}`
-    const hint = unknownRun ? `담당 Run 을 모른다. 마무리를 뒤늦게 돌리려면 담당 Run 의 세션에서 실행한다: ${command}` : `마무리를 뒤늦게 돌리려면 ${command}${run ? ` --run ${run}` : ''}`
+    const hint = unknownRun ? `담당 Run 을 모른다. 마무리를 뒤늦게 돌리려면 담당 Run 의 세션에서 실행한다: ${command}` : `마무리를 뒤늦게 돌리려면 ${command}${run ? ` --run ${run}` : ""}`
     try {
-      sendNotice('FINISH-MISSING', Number(m[1]), `${m[2]}. ${hint}`, run)
+      sendNotice("FINISH-MISSING", Number(m[1]), `${m[2]}. ${hint}`, run)
       seen[m[1]] = iso()
       changed = true
     } catch (e) {
@@ -99,17 +99,17 @@ export function relayApprovalExpired(repo: string, stdout: string, nowMs = Date.
   const found = lines(stdout)
     .map((line) => /^\s*APPROVAL-EXPIRED (\S+) (\S+) (.*)$/.exec(line))
     .filter((m) => m !== null)
-  const file = join(pathOf('state', repo), 'approval-expired.json')
+  const file = join(pathOf("state", repo), "approval-expired.json")
   let seen: Record<string, unknown> = {}
   try {
-    const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'))
+    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"))
     if (isObject(parsed)) seen = parsed
   } catch {
     if (found.length === 0) return
   }
   let changed = false
   for (const [id, at] of Object.entries(seen)) {
-    const time = typeof at === 'string' ? Date.parse(at) : Number.NaN
+    const time = typeof at === "string" ? Date.parse(at) : Number.NaN
     if (Number.isFinite(time) && nowMs - time <= EXPIRED_KEEP_DAYS * 86_400_000) continue
     delete seen[id]
     changed = true
@@ -117,7 +117,7 @@ export function relayApprovalExpired(repo: string, stdout: string, nowMs = Date.
   for (const [, id, run, title] of found) {
     if (Object.hasOwn(seen, id)) continue
     try {
-      sendNotice('APPROVAL-EXPIRED', null, `승인 카드 ${id}(${title})는 누른 뒤 확인 단계 없이 기한이 지나 정리가 닫았다. 아직 필요하면 카드를 다시 올린다`, run, repo)
+      sendNotice("APPROVAL-EXPIRED", null, `승인 카드 ${id}(${title})는 누른 뒤 확인 단계 없이 기한이 지나 정리가 닫았다. 아직 필요하면 카드를 다시 올린다`, run, repo)
       seen[id] = new Date(nowMs).toISOString()
       changed = true
     } catch (e) {
@@ -140,32 +140,32 @@ export async function sweepRuns(ctx: StepContext, state: StepState): Promise<Ste
   if (state.prs.ok) {
     try {
       pruneFixDrafts(ctx.repo, [...state.prs.mine, ...(state.prs.others ?? [])])
-      if (ctx.previous['fix-drafts'] || ctx.previous[`fix-drafts@${ctx.primary}`]) report('fix-drafts', null)
+      if (ctx.previous["fix-drafts"] || ctx.previous[`fix-drafts@${ctx.primary}`]) report("fix-drafts", null)
     } catch (e) {
-      report('fix-drafts', oneLine(e))
+      report("fix-drafts", oneLine(e))
     }
   }
-  const cacheDir = mkdtempSync(join(tmpdir(), 'orch-sweep-'))
+  const cacheDir = mkdtempSync(join(tmpdir(), "orch-sweep-"))
   try {
     const known = Object.fromEntries([...ctx.lookup.rows].flatMap(([run, result]) => (result.ok ? [[run, result.rows]] : [])))
-    writeFileSync(join(cacheDir, 'known-workers.json'), JSON.stringify(known))
+    writeFileSync(join(cacheDir, "known-workers.json"), JSON.stringify(known))
     // 4. 정리. Run 마다 그 Run 범위로 돈다. 원격 브랜치 정리는 저장소 공유 일이라 주 Run 의 차례에서만 한다
     for (const [i, { run, specsDir }] of runs.entries()) {
       try {
-        const sweep = process.env.CLEANUP_SWEEP || scriptPath('cleanup-sweep')
-        const args = ['--repo', ctx.repo, '--kill-holders', ...(i === 0 ? ['--remote-branches'] : []), '--apply']
-        if (run) args.push('--run', run)
+        const sweep = process.env.CLEANUP_SWEEP || scriptPath("cleanup-sweep")
+        const args = ["--repo", ctx.repo, "--kill-holders", ...(i === 0 ? ["--remote-branches"] : []), "--apply"]
+        if (run) args.push("--run", run)
         if (run) {
           const workers = rowsOf(run, ctx.lookup)
           if (!workers.ok) {
             // 같은 Orca 장애를 질문 단계가 이미 알렸으면 정리 실패로 다시 깨우지 않는다. 느린 틱은 질문 확인을 돌지 않지만 빠른 틱이 알린다
             log(`orch-loop: ${run} 의 worker 목록을 읽지 못해 정리를 건너뛴다: ${workers.error}`)
-            report('cleanup', ctx.kind === 'slow' || state.waiting.get(run) === null ? null : workers.error, { run })
+            report("cleanup", ctx.kind === "slow" || state.waiting.get(run) === null ? null : workers.error, { run })
             continue
           }
         }
-        if (specsDir) args.push('--specs-dir', specsDir)
-        rmSync(join(cacheDir, 'stage'), { force: true })
+        if (specsDir) args.push("--specs-dir", specsDir)
+        rmSync(join(cacheDir, "stage"), { force: true })
         const wallStart = Date.now()
         const monoStart = process.hrtime.bigint()
         const done = await runAsync(scriptCommand(sweep, args), { cwd: ctx.repo, timeoutMs: SWEEP_TIMEOUT_MS, env: { ORCH_SWEEP_CACHE: cacheDir } })
@@ -173,17 +173,17 @@ export async function sweepRuns(ctx: StepContext, state: StepState): Promise<Ste
         relay(done)
         relayFinishMissing(ctx.repo, done.stdout, run)
         relayApprovalExpired(ctx.repo, done.stdout)
-        const sleptKey = run ? `cleanup-slept@${run}` : 'cleanup-slept'
-        const verdict = sweepVerdict(done, Date.now() - wallStart, monoMs, stageOf(cacheDir), typeof ctx.previous[sleptKey] === 'string')
-        if (verdict.kind === 'slept') {
+        const sleptKey = run ? `cleanup-slept@${run}` : "cleanup-slept"
+        const verdict = sweepVerdict(done, Date.now() - wallStart, monoMs, stageOf(cacheDir), typeof ctx.previous[sleptKey] === "string")
+        if (verdict.kind === "slept") {
           log(`WATCH-SLEPT cleanup: ${verdict.reason}`)
           errors[sleptKey] = verdict.reason
           continue
         }
-        if (typeof ctx.previous[sleptKey] === 'string') errors[sleptKey] = null
-        report('cleanup', verdict.kind === 'ok' ? null : verdict.reason, { run, output: done.stderr || done.stdout })
+        if (typeof ctx.previous[sleptKey] === "string") errors[sleptKey] = null
+        report("cleanup", verdict.kind === "ok" ? null : verdict.reason, { run, output: done.stderr || done.stdout })
       } catch (e) {
-        report('cleanup', oneLine(e), { run })
+        report("cleanup", oneLine(e), { run })
       }
     }
   } finally {

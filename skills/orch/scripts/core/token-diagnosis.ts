@@ -20,7 +20,7 @@ export type DiagTask = {
   handoff_cost?: number | null
 }
 export type Pattern = {
-  id: 'cache-read' | 'local-tests' | 'reviews' | 'limit-handoff'
+  id: "cache-read" | "local-tests" | "reviews" | "limit-handoff"
   title: string
   threshold: string
   method: string
@@ -30,38 +30,38 @@ export type Pattern = {
   unknown: number
 }
 
-const DEFS: Array<Omit<Pattern, 'tasks' | 'extra_total' | 'unknown'> & { pick: (t: DiagTask) => number | null | undefined }> = [
+const DEFS: Array<Omit<Pattern, "tasks" | "extra_total" | "unknown"> & { pick: (t: DiagTask) => number | null | undefined }> = [
   {
-    id: 'cache-read',
-    title: '캐시 읽기가 많은 PR',
-    threshold: 'PR 하나에 캐시 읽기 6천만 토큰 초과',
-    method: '넘은 캐시 읽기 토큰 x 그 모델 캐시 읽기 단가',
-    fix: '긴 세션을 이어 쓰지 말고 작업 단위로 새 세션을 연다. 큰 파일과 긴 출력을 통째로 읽지 않는다',
+    id: "cache-read",
+    title: "캐시 읽기가 많은 PR",
+    threshold: "PR 하나에 캐시 읽기 6천만 토큰 초과",
+    method: "넘은 캐시 읽기 토큰 x 그 모델 캐시 읽기 단가",
+    fix: "긴 세션을 이어 쓰지 말고 작업 단위로 새 세션을 연다. 큰 파일과 긴 출력을 통째로 읽지 않는다",
     pick: (t) => (t.cache_read !== null && t.cache_read > CACHE_READ_LIMIT ? (t.cache_read_rate === null ? null : ((t.cache_read - CACHE_READ_LIMIT) * t.cache_read_rate) / 1_000_000) : undefined),
   },
   {
-    id: 'local-tests',
-    title: '로컬 테스트를 오래 돌린 작업',
-    threshold: '로컬 테스트 합계 30분 초과',
-    method: '작업 비용 x (넘은 시간 / 전체 테스트 시간)',
-    fix: '고친 곳의 테스트만 돌리고 전체 테스트는 CI 에 맡긴다',
+    id: "local-tests",
+    title: "로컬 테스트를 오래 돌린 작업",
+    threshold: "로컬 테스트 합계 30분 초과",
+    method: "작업 비용 x (넘은 시간 / 전체 테스트 시간)",
+    fix: "고친 곳의 테스트만 돌리고 전체 테스트는 CI 에 맡긴다",
     pick: (t) =>
       t.local_test_sec !== null && t.local_test_sec > LOCAL_TEST_LIMIT_SEC ? (t.cost === null ? null : (t.cost * (t.local_test_sec - LOCAL_TEST_LIMIT_SEC)) / t.local_test_sec) : undefined,
   },
   {
-    id: 'reviews',
-    title: '리뷰를 여러 번 받은 PR',
-    threshold: '리뷰 4회 초과',
-    method: '작업 비용 x (넘은 회차 / 전체 회차)',
-    fix: '리뷰 전 자체 점검을 하고, 낮은 등급 지적은 재리뷰 없이 반영한다',
+    id: "reviews",
+    title: "리뷰를 여러 번 받은 PR",
+    threshold: "리뷰 4회 초과",
+    method: "작업 비용 x (넘은 회차 / 전체 회차)",
+    fix: "리뷰 전 자체 점검을 하고, 낮은 등급 지적은 재리뷰 없이 반영한다",
     pick: (t) => (t.review_rounds !== null && t.review_rounds > REVIEW_LIMIT ? (t.cost === null ? null : (t.cost * (t.review_rounds - REVIEW_LIMIT)) / t.review_rounds) : undefined),
   },
   {
-    id: 'limit-handoff',
-    title: '한도로 멈춰 이어 받은 작업',
-    threshold: '한도로 멈춘 뒤 다른 모델로 이어 받음',
-    method: '바뀌기 전 worker 의 비용',
-    fix: '띄우기 전 한도가 넉넉한 후보를 고른다',
+    id: "limit-handoff",
+    title: "한도로 멈춰 이어 받은 작업",
+    threshold: "한도로 멈춘 뒤 다른 모델로 이어 받음",
+    method: "바뀌기 전 worker 의 비용",
+    fix: "띄우기 전 한도가 넉넉한 후보를 고른다",
     pick: (t) => (t.handoff_cost === undefined ? undefined : t.handoff_cost),
   },
 ]

@@ -16,13 +16,13 @@
 // 종료 코드: 거부하면 stderr 에 이유를 내고 126. 진짜 orca 를 찾지 못하면 127. 통과면 진짜 orca 의 종료 코드,
 // 시그널로 죽으면 128 + 신호 번호다.
 
-import { spawnSync } from 'node:child_process'
-import { accessSync, constants, realpathSync } from 'node:fs'
-import { delimiter, dirname, join, resolve } from 'node:path'
-import { judgeOrca, orcaCall } from '../distribution/multi-mac-policy.ts'
-import { signalCode } from '../proc.ts'
+import { spawnSync } from "node:child_process"
+import { accessSync, constants, realpathSync } from "node:fs"
+import { delimiter, dirname, join, resolve } from "node:path"
+import { judgeOrca, orcaCall } from "../distribution/multi-mac-policy.ts"
+import { signalCode } from "../proc.ts"
 
-const GUARD_TAILS = [join('skills', 'orch', 'scripts', 'lib', 'multi-mac'), join('skills', 'orch', 'scripts', 'lib', 'guard')]
+const GUARD_TAILS = [join("skills", "orch", "scripts", "lib", "multi-mac"), join("skills", "orch", "scripts", "lib", "guard")]
 const isGuardDir = (dir: string) => GUARD_TAILS.some((tail) => dir.endsWith(tail))
 
 function realOr(p: string): string {
@@ -34,13 +34,13 @@ function realOr(p: string): string {
 }
 
 export function agentOf(env: NodeJS.ProcessEnv): string | null {
-  return env.CLAUDECODE === '1' ? 'claude' : null
+  return env.CLAUDECODE === "1" ? "claude" : null
 }
 
-export function realOrca(pathValue = process.env.PATH ?? ''): string | null {
+export function realOrca(pathValue = process.env.PATH ?? ""): string | null {
   for (const dir of pathValue.split(delimiter)) {
     if (!dir) continue
-    const candidate = join(dir, 'orca')
+    const candidate = join(dir, "orca")
     try {
       accessSync(candidate, constants.X_OK)
     } catch {
@@ -71,18 +71,18 @@ export function route(argv: string[], env: NodeJS.ProcessEnv = process.env, cwd 
     verdict = { allow: false as const, reason: `orch 두 맥 경계: 판정하다 예상 밖 오류가 났다: ${err instanceof Error ? err.message : String(err)}` }
   }
   if (!verdict.allow) return { code: 126, message: verdict.reason }
-  const bin = realOrca(env.PATH ?? '')
-  return bin ? { bin } : { code: 127, message: 'orch 두 맥 경계: PATH 에서 래퍼가 아닌 진짜 orca 를 찾지 못했다' }
+  const bin = realOrca(env.PATH ?? "")
+  return bin ? { bin } : { code: 127, message: "orch 두 맥 경계: PATH 에서 래퍼가 아닌 진짜 orca 를 찾지 못했다" }
 }
 
 export function main(argv: string[]): number {
   const routed = route(argv)
-  if ('code' in routed) {
+  if ("code" in routed) {
     process.stderr.write(`${routed.message}\n`)
     return routed.code
   }
   const { bin } = routed
-  const done = spawnSync(bin, argv, { stdio: 'inherit' })
+  const done = spawnSync(bin, argv, { stdio: "inherit" })
   if (done.error) {
     process.stderr.write(`orch 두 맥 경계: ${bin} 를 실행하지 못했다: ${done.error.message}\n`)
     return 127

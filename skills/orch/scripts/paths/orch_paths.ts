@@ -16,33 +16,33 @@
 //
 // 종료 코드: 0 냈다, 2 사용법 오류이거나 옛 구조가 남아 있다(check, --ensure)
 
-import { createHash } from 'node:crypto'
-import { lstatSync, mkdirSync, mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { boardPath } from '../lib/board/board-file.ts'
-import { ConfigError } from '../lib/config.ts'
-import { ensure, ensureIgnored, NAMES, orchDir, pathOf, requireMigrated } from '../lib/paths.ts'
+import { createHash } from "node:crypto"
+import { lstatSync, mkdirSync, mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { boardPath } from "../lib/board/board-file.ts"
+import { ConfigError } from "../lib/config.ts"
+import { ensure, ensureIgnored, NAMES, orchDir, pathOf, requireMigrated } from "../lib/paths.ts"
 
-const CHOICES = ['root', 'board', 'check', 'tmp', ...Object.keys(NAMES)]
-const USAGE = `사용법: orch_paths.ts [--repo DIR] [--ensure] {${CHOICES.join(',')}}`
+const CHOICES = ["root", "board", "check", "tmp", ...Object.keys(NAMES)]
+const USAGE = `사용법: orch_paths.ts [--repo DIR] [--ensure] {${CHOICES.join(",")}}`
 
 const OPTIONS = {
-  repo: { type: 'string' },
-  ensure: { type: 'boolean' },
-  help: { type: 'boolean', short: 'h' },
+  repo: { type: "string" },
+  ensure: { type: "boolean" },
+  help: { type: "boolean", short: "h" },
 } as const
 
 // 터미널 핸들로 정한 폴더를 만들거나 다시 쓴다. 안전하지 않으면 null 이다
 function terminalTmp(base: string, handle: string): string | null {
   const uid = process.getuid?.() ?? 0
-  const dir = join(base, `orch-t-${createHash('sha256').update(`${uid}:${handle}`).digest('hex').slice(0, 12)}`)
+  const dir = join(base, `orch-t-${createHash("sha256").update(`${uid}:${handle}`).digest("hex").slice(0, 12)}`)
   try {
     mkdirSync(dir, { mode: 0o700 })
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e
   }
   const st = lstatSync(dir)
   const owned = process.getuid === undefined || st.uid === uid
@@ -53,7 +53,7 @@ export function main(argv: string[]): number {
   let values: { repo?: string; ensure?: boolean; help?: boolean }
   let positionals: string[]
   try {
-    ;({ values, positionals } = parseArgs({ args: expandArgs(argv, OPTIONS, ['repo']), options: OPTIONS, allowPositionals: true }))
+    ;({ values, positionals } = parseArgs({ args: expandArgs(argv, OPTIONS, ["repo"]), options: OPTIONS, allowPositionals: true }))
   } catch (e) {
     process.stderr.write(`${USAGE}\norch_paths: error: ${(e as Error).message}\n`)
     return 2
@@ -63,35 +63,35 @@ export function main(argv: string[]): number {
     return 0
   }
   if (positionals.length !== 1 || !CHOICES.includes(positionals[0])) {
-    const given = positionals.length === 0 ? '이름이 없다' : `모르는 이름: ${positionals.join(' ')}`
-    process.stderr.write(`${USAGE}\norch_paths: error: ${given}. ${CHOICES.join(', ')} 중 하나다\n`)
+    const given = positionals.length === 0 ? "이름이 없다" : `모르는 이름: ${positionals.join(" ")}`
+    process.stderr.write(`${USAGE}\norch_paths: error: ${given}. ${CHOICES.join(", ")} 중 하나다\n`)
     return 2
   }
   const name = positionals[0]
-  if (name === 'tmp') {
+  if (name === "tmp") {
     try {
       const base = resolve(tmpdir())
       const handle = process.env.ORCA_TERMINAL_HANDLE?.trim()
       const stable = handle ? terminalTmp(base, handle) : null
-      process.stdout.write(`${stable ?? mkdtempSync(join(base, 'orch-'))}\n`)
+      process.stdout.write(`${stable ?? mkdtempSync(join(base, "orch-"))}\n`)
       return 0
     } catch (e) {
       process.stderr.write(`orch_paths: 임시 폴더를 만들지 못했다. ${(e as Error).message}\n`)
       return 2
     }
   }
-  const repo = resolve(values.repo ?? '.')
-  if (name === 'check') return requireMigrated(repo, 'orch_paths', null) ? 0 : 2
-  if (values.ensure && !requireMigrated(repo, 'orch_paths', null)) return 2
-  if (name === 'board') {
+  const repo = resolve(values.repo ?? ".")
+  if (name === "check") return requireMigrated(repo, "orch_paths", null) ? 0 : 2
+  if (values.ensure && !requireMigrated(repo, "orch_paths", null)) return 2
+  if (name === "board") {
     try {
       process.stdout.write(`${boardPath(repo)}\n`)
     } catch (e) {
       if (!(e instanceof ConfigError)) throw e
-      process.stderr.write(`orch_paths: ${e.message.replace(/\s+/g, ' ')}\n`)
+      process.stderr.write(`orch_paths: ${e.message.replace(/\s+/g, " ")}\n`)
       return 2
     }
-  } else if (name === 'root') {
+  } else if (name === "root") {
     const root = orchDir(repo)
     if (values.ensure) {
       mkdirSync(root, { recursive: true })

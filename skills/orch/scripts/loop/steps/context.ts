@@ -12,29 +12,29 @@
 //     finish 절과 queue 절은 타입 구역(core/config-zone.ts 의 readKeys, rawSection)으로 읽는다.
 //     pipeline.enabled 는 읽지 않는다. 이 루프가 하는 일은 모두 그 값과 무관하게 돈다.
 
-import { autoAdvanceOf } from '../../core/auto-advance.ts'
-import { isObject } from '../../core/json.ts'
-import { autoMergeConfig } from '../../lib/pr/auto-merge.ts'
-import { botPrRules } from '../../core/bot-prs.ts'
-import { watchAuthors } from '../../lib/github/gh.ts'
-import type { BotPrRule } from '../../core/bot-prs.ts'
-import type { AutoMergeConfig } from '../../lib/pr/auto-merge.ts'
-import { allowNoChecksOf } from '../../core/queue-settings.ts'
-import { loadConfig } from '../../lib/config.ts'
-import { rawSection, readKeys } from '../../core/config-zone.ts'
-import type { Found } from '../../lib/pr/conflicts.ts'
-import { readLoop, registeredRuns } from '../../lib/coordinator/loop.ts'
-import type { LoopState } from '../../lib/coordinator/loop.ts'
-import { movementSettings } from '../../lib/advance/movement.ts'
-import type { MovementSettings } from '../../lib/advance/movement.ts'
-import { peerPrFilter } from '../pr-ownership.ts'
-import { poll } from '../../lib/coordinator/questions.ts'
-import { refreshSettings } from '../../lib/queue/refresh.ts'
-import type { RefreshSettings } from '../../lib/queue/refresh.ts'
-import type { CiEntry, Lookup, Prs, Stall, StallState, TickRun, Waiting } from './shared.ts'
+import { autoAdvanceOf } from "../../core/auto-advance.ts"
+import { isObject } from "../../core/json.ts"
+import { autoMergeConfig } from "../../lib/pr/auto-merge.ts"
+import { botPrRules } from "../../core/bot-prs.ts"
+import { watchAuthors } from "../../lib/github/gh.ts"
+import type { BotPrRule } from "../../core/bot-prs.ts"
+import type { AutoMergeConfig } from "../../lib/pr/auto-merge.ts"
+import { allowNoChecksOf } from "../../core/queue-settings.ts"
+import { loadConfig } from "../../lib/config.ts"
+import { rawSection, readKeys } from "../../core/config-zone.ts"
+import type { Found } from "../../lib/pr/conflicts.ts"
+import { readLoop, registeredRuns } from "../../lib/coordinator/loop.ts"
+import type { LoopState } from "../../lib/coordinator/loop.ts"
+import { movementSettings } from "../../lib/advance/movement.ts"
+import type { MovementSettings } from "../../lib/advance/movement.ts"
+import { peerPrFilter } from "../pr-ownership.ts"
+import { poll } from "../../lib/coordinator/questions.ts"
+import { refreshSettings } from "../../lib/queue/refresh.ts"
+import type { RefreshSettings } from "../../lib/queue/refresh.ts"
+import type { CiEntry, Lookup, Prs, Stall, StallState, TickRun, Waiting } from "./shared.ts"
 
 // 기본값은 키 정의 표(core/config-keys.ts)가 갖는다
-export { DEFAULT_REQUEST_ACK_SEC } from '../../core/config-keys.ts'
+export { DEFAULT_REQUEST_ACK_SEC } from "../../core/config-keys.ts"
 
 export type Context = {
   repo: string
@@ -76,14 +76,14 @@ export type TickResult = {
 export function context(repo: string, run: string | undefined, specsDir: string | undefined): Context {
   const config = loadConfig(repo)
   // 값 꼴과 기본값은 키 정의 표가 정한다. 틀리면 타입 구역이 한 꼴의 ConfigError 를 던진다
-  const pipeline = readKeys(config, 'pipeline', ['tick_sec', 'slow_sec', 'stall_ticks', 'stall_error_retries', 'digest_sec', 'request_ack_sec'])
+  const pipeline = readKeys(config, "pipeline", ["tick_sec", "slow_sec", "stall_ticks", "stall_error_retries", "digest_sec", "request_ack_sec"])
   // 인자로 받은 값이 있으면 지금처럼 그 키의 설정 값을 보지 않는다. 빈 문자열은 없는 것이다
-  const finishKeys: ('run' | 'specs_dir')[] = []
-  if (!run) finishKeys.push('run')
-  if (!specsDir) finishKeys.push('specs_dir')
-  const finish = readKeys(config, 'finish', finishKeys)
+  const finishKeys: ("run" | "specs_dir")[] = []
+  if (!run) finishKeys.push("run")
+  if (!specsDir) finishKeys.push("specs_dir")
+  const finish = readKeys(config, "finish", finishKeys)
   // sweep_args 는 원본 그대로 넘긴다. lib/pr/auto-merge.ts 의 sweepArgs 가 틀린 값을 null 로 보므로 설정 오류로 막지 않는다
-  const queue = rawSection(config, 'queue')
+  const queue = rawSection(config, "queue")
   return {
     repo,
     digestSec: pipeline.digest_sec,
@@ -116,7 +116,7 @@ export type StepContext = Context & {
   // 틱 번호. 1 부터다
   tick: number
   // 틱의 종류. all 은 모든 단계, fast 와 slow 는 orch-loop.ts 머리 주석의 「느린 단계」 다
-  kind: 'all' | 'fast' | 'slow'
+  kind: "all" | "fast" | "slow"
   // 이번 틱이 맡는 Run. 앞이 주 Run 이다
   runs: TickRun[]
   primary: string | null
@@ -132,7 +132,7 @@ export type StepContext = Context & {
 }
 
 // Run 의 닫히지 않은 미답변 질문
-export type Pending = ReturnType<typeof poll>['pending']
+export type Pending = ReturnType<typeof poll>["pending"]
 
 // 단계가 다음 단계에 넘기는 값과 결과 줄에 담을 값
 export type StepState = {
@@ -166,7 +166,7 @@ export type StepState = {
 // 단계가 바꿀 값. errors 는 그 단계가 기록한 오류 이유다
 export type StepResult = Partial<StepState>
 
-export function stepContext(config: Context, n: number, kind: StepContext['kind'] = 'all'): StepContext {
+export function stepContext(config: Context, n: number, kind: StepContext["kind"] = "all"): StepContext {
   const loaded = readLoop(config.repo)
   const before = loaded?.errors
   const previous = isObject(before) ? before : {}
@@ -180,11 +180,11 @@ export function initialState(): StepState {
     waiting: new Map(),
     pending: new Map(),
     acknowledged: new Map(),
-    prs: { ok: false, error: '열린 PR 을 아직 읽지 않았다' },
+    prs: { ok: false, error: "열린 PR 을 아직 읽지 않았다" },
     ciStale: new Set(),
-    base: '',
+    base: "",
     tails: new Map(),
-    conflictBase: '',
+    conflictBase: "",
     found: null,
   }
 }

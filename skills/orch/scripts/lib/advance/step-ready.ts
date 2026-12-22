@@ -3,22 +3,22 @@
 // 여러 저장소의 루프가 finish.board 로 같은 보드를 보면 저장소마다 기록이 따로라 같은 단계 알림이 루프 수만큼 갔다(2026-11-20 OCR).
 // 잠금 안에서 읽고, 보내고, 쓴다. 그 보드의 기록이 아직 없으면 저장소의 옛 기록(state/step-ready.json)에서 이어받는다.
 // 보드 파일이 없어진 기록은 쓸 때 지운다.
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
-import { withFileLock } from '../../../../../modules/file-lock.ts'
-import { machineDir } from '../machine/machine.ts'
-import { itemBusy } from '../../core/auto-advance.ts'
-import { isObject } from '../../core/json.ts'
-import type { ReadyNotice, ReadyStep } from '../../core/step-ready.ts'
-import { firstPendingStep, mayHaveStepMark } from './auto-advance.ts'
-import { prNumbers, readBoard } from '../board/board.ts'
-import type { BoardItem } from '../../core/board.ts'
-import { boardPath } from '../board/board-file.ts'
-import { openRows, worktreeOf } from '../../core/movement.ts'
-import { pathOf } from '../paths.ts'
-import { stepLaunches } from './step-launches.ts'
-import { prRowsOf, rowMerged, rowReady } from '../../../../../modules/work-board/pr-rows.ts'
-import { boardWorkerRows } from '../../core/board-workers.ts'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
+import { withFileLock } from "../../../../../modules/file-lock.ts"
+import { machineDir } from "../machine/machine.ts"
+import { itemBusy } from "../../core/auto-advance.ts"
+import { isObject } from "../../core/json.ts"
+import type { ReadyNotice, ReadyStep } from "../../core/step-ready.ts"
+import { firstPendingStep, mayHaveStepMark } from "./auto-advance.ts"
+import { prNumbers, readBoard } from "../board/board.ts"
+import type { BoardItem } from "../../core/board.ts"
+import { boardPath } from "../board/board-file.ts"
+import { openRows, worktreeOf } from "../../core/movement.ts"
+import { pathOf } from "../paths.ts"
+import { stepLaunches } from "./step-launches.ts"
+import { prRowsOf, rowMerged, rowReady } from "../../../../../modules/work-board/pr-rows.ts"
+import { boardWorkerRows } from "../../core/board-workers.ts"
 
 export type LiveSteps = { paths: Set<string>; dispatches: Set<string> }
 export type OpenStepPrs = Array<{ number: string; branch: string }>
@@ -37,14 +37,14 @@ export function boardReadySteps(repo: string, live: LiveSteps | null, branches: 
   const items = readBoard(file)
   return [
     ...items.map((item) => {
-      const step = item.status === 'done' || !mayHaveStepMark(item) ? null : firstPendingStep(file, item)
-      const launches = step?.mark === 'auto' ? stepLaunches(repo, item.id, step.key) : []
-      const text = (key: string) => (typeof item[key] === 'string' ? (item[key] as string).trim() || null : null)
-      const busy = live && prs ? itemBusy({ worktree: text('worktree'), branch: text('branch'), pr: [...prNumbers(item.pr)] }, launches, live, branches, prs) : null
+      const step = item.status === "done" || !mayHaveStepMark(item) ? null : firstPendingStep(file, item)
+      const launches = step?.mark === "auto" ? stepLaunches(repo, item.id, step.key) : []
+      const text = (key: string) => (typeof item[key] === "string" ? (item[key] as string).trim() || null : null)
+      const busy = live && prs ? itemBusy({ worktree: text("worktree"), branch: text("branch"), pr: [...prNumbers(item.pr)] }, launches, live, branches, prs) : null
       return {
         id: item.id,
-        active: ['doing', 'wait'].includes(String(item.status)),
-        done: item.status === 'done',
+        active: ["doing", "wait"].includes(String(item.status)),
+        done: item.status === "done",
         step: step?.key ?? null,
         mark: step?.mark ?? null,
         busy,
@@ -61,10 +61,10 @@ export function boardReadySteps(repo: string, live: LiveSteps | null, branches: 
 //   - 배정된 줄이 표에서 없어진 worker: 이후 PR 을 다른 줄에 추측해 붙이지 않으므로 다시 배정해야 한다
 function rowNotices(item: BoardItem): ReadyStep[] {
   const rows = prRowsOf(item)
-  if (rows.length === 0 || item.status === 'done') return []
-  const active = ['doing', 'wait'].includes(String(item.status))
-  const base = { id: item.id, active, done: false, mark: 'ask' as const, busy: null, launched: false }
-  const prs = (numbers: { number: number }[]) => numbers.map((pr) => `#${pr.number}`).join(', ')
+  if (rows.length === 0 || item.status === "done") return []
+  const active = ["doing", "wait"].includes(String(item.status))
+  const base = { id: item.id, active, done: false, mark: "ask" as const, busy: null, launched: false }
+  const prs = (numbers: { number: number }[]) => numbers.map((pr) => `#${pr.number}`).join(", ")
   return [
     ...rows.filter((row) => row.number !== null && rowReady(rows, row)).map((row) => ({ ...base, key: `${item.id}#${row.id}`, step: `PR${row.number} ${row.name}` })),
     ...rows
@@ -72,22 +72,22 @@ function rowNotices(item: BoardItem): ReadyStep[] {
       .map((row) => ({
         ...base,
         key: `${item.id}#${row.id}#kept`,
-        kind: 'BOARD-PR-ROW-KEPT',
+        kind: "BOARD-PR-ROW-KEPT",
         step: `${row.name} ${prs(row.prs)}: 새 PR 나눔 표에 없는 줄이다. 열린 PR 을 닫을지 정한다. 닫았으면 orch board pr-row ${item.id} --row-id ${row.id} --drop 으로 줄을 치운다`,
       })),
     ...boardWorkerRows(item)
-      .filter((worker) => worker['pr-row-lost'] && worker.status === 'working')
+      .filter((worker) => worker["pr-row-lost"] && worker.status === "working")
       .map((worker) => ({
         ...base,
         key: `${item.id}@${worker.worktree}#lost`,
-        kind: 'BOARD-PR-ROW-UNASSIGNED',
+        kind: "BOARD-PR-ROW-UNASSIGNED",
         step: `${worker.worktree}: 배정된 PR 줄이 표에서 빠졌다. orch board pr-row ${item.id} <번호> --assign ${worker.worktree} 로 다시 배정한다`,
       })),
   ]
 }
 
-const legacyFile = (repo: string) => join(pathOf('state', repo), 'step-ready.json')
-export const readyFile = (): string => join(machineDir(), 'step-ready.json')
+const legacyFile = (repo: string) => join(pathOf("state", repo), "step-ready.json")
+export const readyFile = (): string => join(machineDir(), "step-ready.json")
 export function boardKey(board: string): string {
   try {
     return realpathSync(board)
@@ -100,12 +100,12 @@ export function boardKey(board: string): string {
 export function readLegacyNotices(repo: string): Record<string, ReadyNotice> {
   let body: unknown
   try {
-    body = JSON.parse(readFileSync(legacyFile(repo), 'utf8'))
+    body = JSON.parse(readFileSync(legacyFile(repo), "utf8"))
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {}
     throw error
   }
-  if (!isObject(body) || !isObject(body.notices)) throw new Error('다음 단계 알림 기록이 객체가 아니다')
+  if (!isObject(body) || !isObject(body.notices)) throw new Error("다음 단계 알림 기록이 객체가 아니다")
   return parseNotices(body.notices)
 }
 
@@ -114,11 +114,11 @@ function parseNotices(raw: Record<string, unknown>): Record<string, ReadyNotice>
   for (const [id, value] of Object.entries(raw)) {
     if (
       !isObject(value) ||
-      typeof value.step !== 'string' ||
-      !['auto', 'ask'].includes(String(value.mark)) ||
-      typeof value.at !== 'number' ||
+      typeof value.step !== "string" ||
+      !["auto", "ask"].includes(String(value.mark)) ||
+      typeof value.at !== "number" ||
       !Number.isFinite(value.at) ||
-      (value.again !== null && (typeof value.again !== 'number' || !Number.isFinite(value.again)))
+      (value.again !== null && (typeof value.again !== "number" || !Number.isFinite(value.again)))
     ) {
       throw new Error(`다음 단계 알림 기록을 읽지 못했다: ${id}`)
     }
@@ -130,12 +130,12 @@ function parseNotices(raw: Record<string, unknown>): Record<string, ReadyNotice>
 export function readBoardNotices(file: string): Record<string, Record<string, ReadyNotice>> {
   let body: unknown
   try {
-    body = JSON.parse(readFileSync(file, 'utf8'))
+    body = JSON.parse(readFileSync(file, "utf8"))
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {}
     throw error
   }
-  if (!isObject(body) || !isObject(body.boards)) throw new Error('다음 단계 알림 기록이 객체가 아니다')
+  if (!isObject(body) || !isObject(body.boards)) throw new Error("다음 단계 알림 기록이 객체가 아니다")
   const boards: Record<string, Record<string, ReadyNotice>> = {}
   for (const [key, value] of Object.entries(body.boards)) {
     if (!isObject(value) || !isObject(value.notices)) throw new Error(`다음 단계 알림 기록을 읽지 못했다: ${key}`)
@@ -160,7 +160,7 @@ export function withBoardNotices(repo: string, board: string, work: (previous: R
           .map(([one, notices]) => [one, { notices }]),
       )
       const tmp = `${file}.${process.pid}.tmp`
-      writeFileSync(tmp, JSON.stringify({ boards: { ...kept, [key]: { notices: records } } }) + '\n')
+      writeFileSync(tmp, JSON.stringify({ boards: { ...kept, [key]: { notices: records } } }) + "\n")
       renameSync(tmp, file)
     },
     { waitMs: 15_000, staleMs: 10 * 60_000 },

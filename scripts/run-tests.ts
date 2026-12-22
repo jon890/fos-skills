@@ -100,28 +100,28 @@
 //   그 밖  --changed 가 대기열로 다시 띄운 실행의 종료 코드를 그대로 낸다
 //   3  --wait 가 최대 시간까지 끝 줄을 보지 못했다. 같은 명령으로 다시 기다린다
 
-import { spawn, type ChildProcess } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { appendFileSync, closeSync, existsSync, globSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { availableParallelism, homedir, loadavg, tmpdir } from 'node:os'
-import { basename, dirname, join, normalize, resolve } from 'node:path'
-import { createInterface } from 'node:readline'
-import { fileURLToPath } from 'node:url'
-import { isMainModule } from './lib/is-main.ts'
-import { spawnSync } from './lib/spawn.ts'
-import { loadShardTimes, splitByTime, type Times } from './test-runner/shard-times.ts'
-import { headline, needsHeavy, selectInRepo, TEST_FILE, type Selection } from './test-runner/test-select.ts'
+import { spawn, type ChildProcess } from "node:child_process"
+import { createHash } from "node:crypto"
+import { appendFileSync, closeSync, existsSync, globSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { availableParallelism, homedir, loadavg, tmpdir } from "node:os"
+import { basename, dirname, join, normalize, resolve } from "node:path"
+import { createInterface } from "node:readline"
+import { fileURLToPath } from "node:url"
+import { isMainModule } from "./lib/is-main.ts"
+import { spawnSync } from "./lib/spawn.ts"
+import { loadShardTimes, splitByTime, type Times } from "./test-runner/shard-times.ts"
+import { headline, needsHeavy, selectInRepo, TEST_FILE, type Selection } from "./test-runner/test-select.ts"
 
 // tsc 단계의 버전. 범위(@24)로 두면 로컬 캐시와 CI 가 어긋난다. 올릴 때는 이 두 값만 고친다.
-export const TYPESCRIPT = 'typescript@5.9.3'
-export const NODE_TYPES = '@types/node@24.19.2'
-export const END_PREFIX = '결과: '
-const SUMMARY = 'summary.txt'
-const PROCESS_REPORT = 'no-process.jsonl'
+export const TYPESCRIPT = "typescript@5.9.3"
+export const NODE_TYPES = "@types/node@24.19.2"
+export const END_PREFIX = "결과: "
+const SUMMARY = "summary.txt"
+const PROCESS_REPORT = "no-process.jsonl"
 export const REMOTE_LOG_LINES = 400
-const PID_FILE = 'runner.pid'
-const PROCESS_GUARD = new URL('./test-runner/no-process-preload.ts', import.meta.url).href
-const REPORTER = fileURLToPath(new URL('./test-runner/run-tests-reporter.ts', import.meta.url))
+const PID_FILE = "runner.pid"
+const PROCESS_GUARD = new URL("./test-runner/no-process-preload.ts", import.meta.url).href
+const REPORTER = fileURLToPath(new URL("./test-runner/run-tests-reporter.ts", import.meta.url))
 // Node 컴파일 캐시 항목 수의 상한. 항목은 하나에 평균 10KB 쯤이라 상한까지 차도 200MB 안이다.
 // 같은 checkout 에서 테스트 30개를 다시 돌릴 때마다 임시 폴더 스크립트의 항목이 554개 늘었다(2026-12-13 실측).
 export const COMPILE_CACHE_MAX_ENTRIES = 20000
@@ -152,7 +152,7 @@ type Options = {
   record?: boolean
 }
 export type Targets = { node: string[]; tsc: boolean; plugin?: boolean }
-const DEFAULT_BASE = 'origin/main'
+const DEFAULT_BASE = "origin/main"
 
 export function parseArgs(argv: string[], parallelism = availableParallelism()): Options {
   const opts: Options = {
@@ -183,34 +183,34 @@ export function parseArgs(argv: string[], parallelism = availableParallelism()):
   }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
-    if (arg === '--concurrency') opts.concurrency = positive(value(++i, arg), arg)
-    else if (arg === '--timeout') opts.timeout = positive(value(++i, arg), arg)
-    else if (arg === '--max-wait') opts.maxWait = positive(value(++i, arg), arg)
-    else if (arg === '--out') opts.out = value(++i, arg)
-    else if (arg === '--wait') opts.wait = value(++i, arg)
-    else if (arg === '--background') opts.background = true
-    else if (arg === '--tsc-only') opts.tscOnly = true
-    else if (arg === '--shard') opts.shard = parseShard(value(++i, arg))
-    else if (arg === '--changed') opts.changed = true
-    else if (arg === '--changed-all') opts.changedAll = true
-    else if (arg === '--list') opts.list = true
-    else if (arg === '--with-tsc') opts.withTsc = true
-    else if (arg === '--with-plugin') opts.withPlugin = true
-    else if (arg === '--local') opts.local = true
-    else if (arg === '--fail-on-process') opts.failOnProcess = true
-    else if (arg === '--record-on-process') opts.failOnProcess = false
-    else if (arg === '--base') {
+    if (arg === "--concurrency") opts.concurrency = positive(value(++i, arg), arg)
+    else if (arg === "--timeout") opts.timeout = positive(value(++i, arg), arg)
+    else if (arg === "--max-wait") opts.maxWait = positive(value(++i, arg), arg)
+    else if (arg === "--out") opts.out = value(++i, arg)
+    else if (arg === "--wait") opts.wait = value(++i, arg)
+    else if (arg === "--background") opts.background = true
+    else if (arg === "--tsc-only") opts.tscOnly = true
+    else if (arg === "--shard") opts.shard = parseShard(value(++i, arg))
+    else if (arg === "--changed") opts.changed = true
+    else if (arg === "--changed-all") opts.changedAll = true
+    else if (arg === "--list") opts.list = true
+    else if (arg === "--with-tsc") opts.withTsc = true
+    else if (arg === "--with-plugin") opts.withPlugin = true
+    else if (arg === "--local") opts.local = true
+    else if (arg === "--fail-on-process") opts.failOnProcess = true
+    else if (arg === "--record-on-process") opts.failOnProcess = false
+    else if (arg === "--base") {
       opts.base = value(++i, arg)
       baseGiven = true
-    } else if (arg.startsWith('-')) throw new Error(`모르는 옵션: ${arg}`)
+    } else if (arg.startsWith("-")) throw new Error(`모르는 옵션: ${arg}`)
     else opts.patterns.push(arg)
   }
-  if (opts.tscOnly && opts.patterns.length) throw new Error(`--tsc-only 는 파일 인자와 함께 쓰지 않는다: ${opts.patterns.join(' ')}`)
-  if (opts.tscOnly && opts.shard) throw new Error('--tsc-only 는 --shard 와 함께 쓰지 않는다')
-  if (!opts.changed && (baseGiven || opts.list || opts.changedAll || opts.local)) throw new Error('--base, --list, --changed-all, --local 은 --changed 와 함께 쓴다')
-  if (opts.list && opts.background) throw new Error('--list 는 --background 와 함께 쓰지 않는다')
-  if (opts.changed && (opts.patterns.length || opts.tscOnly || opts.shard)) throw new Error('--changed 는 파일 인자, --tsc-only, --shard 와 함께 쓰지 않는다')
-  if ((opts.withTsc || opts.withPlugin) && (opts.changed || opts.tscOnly || opts.shard)) throw new Error('--with-tsc 와 --with-plugin 은 --changed, --tsc-only, --shard 와 함께 쓰지 않는다')
+  if (opts.tscOnly && opts.patterns.length) throw new Error(`--tsc-only 는 파일 인자와 함께 쓰지 않는다: ${opts.patterns.join(" ")}`)
+  if (opts.tscOnly && opts.shard) throw new Error("--tsc-only 는 --shard 와 함께 쓰지 않는다")
+  if (!opts.changed && (baseGiven || opts.list || opts.changedAll || opts.local)) throw new Error("--base, --list, --changed-all, --local 은 --changed 와 함께 쓴다")
+  if (opts.list && opts.background) throw new Error("--list 는 --background 와 함께 쓰지 않는다")
+  if (opts.changed && (opts.patterns.length || opts.tscOnly || opts.shard)) throw new Error("--changed 는 파일 인자, --tsc-only, --shard 와 함께 쓰지 않는다")
+  if ((opts.withTsc || opts.withPlugin) && (opts.changed || opts.tscOnly || opts.shard)) throw new Error("--with-tsc 와 --with-plugin 은 --changed, --tsc-only, --shard 와 함께 쓰지 않는다")
   return opts
 }
 
@@ -230,7 +230,7 @@ export function pickShard(targets: Targets, shard?: Shard, times: Times = {}): T
 
 function clean(path: string) {
   const p = normalize(path)
-  return p.length > 1 ? p.replace(/\/+$/, '') : p
+  return p.length > 1 ? p.replace(/\/+$/, "") : p
 }
 
 function isDir(path: string) {
@@ -243,10 +243,10 @@ function isDir(path: string) {
 
 // 인자 없이 부르면 git 의 파일 목록에서 묶음을 찾는다. git 저장소 밖이면 null.
 export function discover(cwd: string): Targets | null {
-  const listed = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd, encoding: 'utf8' })
+  const listed = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd, encoding: "utf8" })
   if (listed.error || listed.status !== 0) return null
   const node = new Set<string>()
-  for (const file of listed.stdout.split('\0')) {
+  for (const file of listed.stdout.split("\0")) {
     // --cached 는 지웠지만 커밋하지 않은 파일도 낸다.
     if (!file || !existsSync(join(cwd, file))) continue
     if (TEST_FILE.test(file)) node.add(file)
@@ -262,7 +262,7 @@ export function expand(patterns: string[], cwd: string): Targets {
     for (const raw of found) {
       const item = clean(raw)
       const full = resolve(cwd, item)
-      if (isDir(full)) for (const file of globSync('**/*.spec.ts', { cwd: full })) node.add(join(item, file))
+      if (isDir(full)) for (const file of globSync("**/*.spec.ts", { cwd: full })) node.add(join(item, file))
       else node.add(item)
     }
   }
@@ -284,7 +284,7 @@ export const SESSION_ENV = /^(ORCA|ORCA_.*|ORCH_.*|HEAVY_LOCAL)$/
 export function testEnv(base: Record<string, string | undefined>): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {}
   for (const [key, value] of Object.entries(base)) if (!SESSION_ENV.test(key)) env[key] = value
-  env.ORCH_DASHBOARD_REPOS = ''
+  env.ORCH_DASHBOARD_REPOS = ""
   return env
 }
 
@@ -293,7 +293,7 @@ export function nodeTestEnv(base: Record<string, string | undefined>, home: stri
 }
 
 function cacheHome() {
-  return process.env.XDG_CACHE_HOME || join(homedir(), '.cache')
+  return process.env.XDG_CACHE_HOME || join(homedir(), ".cache")
 }
 
 // Node 컴파일 캐시는 checkout 마다 그 안의 node_modules/.cache 에 둔다.
@@ -301,7 +301,7 @@ function cacheHome() {
 // 머신에 한 폴더를 두면 워크트리 경로마다, 테스트가 임시 폴더에 만든 스크립트마다 항목이 끝없이 쌓인다.
 // checkout 안에 두면 워크트리를 지울 때 함께 지워진다. NODE_COMPILE_CACHE 를 받았으면 그 값을 그대로 쓴다.
 export function compileCacheDir(cwd: string) {
-  return join(cwd, 'node_modules', '.cache', 'node-compile-cache')
+  return join(cwd, "node_modules", ".cache", "node-compile-cache")
 }
 
 export function compileCacheEnv(cwd: string, env: Record<string, string | undefined>): Record<string, string> {
@@ -343,16 +343,16 @@ export function trimCompileCache(dir: string, max = COMPILE_CACHE_MAX_ENTRIES): 
 export function boardSnapshot(file: string): string | undefined {
   try {
     const { mtimeNs } = statSync(file, { bigint: true })
-    return `${mtimeNs}:${createHash('sha256').update(readFileSync(file)).digest('hex')}`
+    return `${mtimeNs}:${createHash("sha256").update(readFileSync(file)).digest("hex")}`
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined
     throw error
   }
 }
 
 function killGroup(child: ChildProcess) {
   try {
-    if (child.pid) process.kill(-child.pid, 'SIGKILL')
+    if (child.pid) process.kill(-child.pid, "SIGKILL")
   } catch {
     // 이미 끝난 그룹이다.
   }
@@ -363,7 +363,7 @@ function alive(pid: number) {
     process.kill(pid, 0)
     return true
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM'
+    return (error as NodeJS.ErrnoException).code === "EPERM"
   }
 }
 
@@ -373,10 +373,10 @@ type Runner = { launch: typeof spawn; cwd: string; out: string; timeout: number;
 // 새 세션으로 띄우고 끝나면 그룹을 정리한다. 남은 손자 프로세스까지 끝낸다.
 function runGroup(r: Runner, command: string, args: string[], log: string, env = childEnv()): Promise<Exit> {
   return new Promise((done) => {
-    const fd = openSync(log, 'a')
+    const fd = openSync(log, "a")
     let timedOut = false
     let settled = false
-    const child = r.launch(command, args, { cwd: r.cwd, detached: true, stdio: ['ignore', fd, fd], env })
+    const child = r.launch(command, args, { cwd: r.cwd, detached: true, stdio: ["ignore", fd, fd], env })
     r.running.add(child)
     const timer = setTimeout(() => {
       timedOut = true
@@ -391,8 +391,8 @@ function runGroup(r: Runner, command: string, args: string[], log: string, env =
       closeSync(fd)
       done(exit)
     }
-    child.on('error', (error: NodeJS.ErrnoException) => finish({ code: null, signal: null, error, timedOut }))
-    child.on('exit', (code, signal) => finish({ code, signal, timedOut }))
+    child.on("error", (error: NodeJS.ErrnoException) => finish({ code: null, signal: null, error, timedOut }))
+    child.on("exit", (code, signal) => finish({ code, signal, timedOut }))
   })
 }
 
@@ -401,7 +401,7 @@ function seconds(started: number) {
 }
 
 function why(exit: Exit) {
-  return exit.timedOut ? '시간 초과' : exit.signal ? `신호 ${exit.signal}` : `종료 코드 ${exit.code}`
+  return exit.timedOut ? "시간 초과" : exit.signal ? `신호 ${exit.signal}` : `종료 코드 ${exit.code}`
 }
 
 export type Line = { ok: false; name: string; why: string }
@@ -409,53 +409,53 @@ export type Line = { ok: false; name: string; why: string }
 // 대조: 보고가 없는 파일은 끊긴 것이다. 끊긴 실행이 끝 줄에서 실패 0 으로 읽히지 않게 한다.
 // 감시가 끊었으면 시간 초과, 아니면 보고 없음이다. 종료 코드가 0 이 아닌데 실패가 하나도 없으면 단계 줄을 더한다.
 export function reconcile(files: string[], reported: Set<string>, failures: number, exit: { code: number | null; signal: string | null }, stalled: boolean): Line[] {
-  const lines: Line[] = files.filter((file) => !reported.has(file)).map((name) => ({ ok: false, name, why: stalled ? '시간 초과' : '보고 없음' }))
+  const lines: Line[] = files.filter((file) => !reported.has(file)).map((name) => ({ ok: false, name, why: stalled ? "시간 초과" : "보고 없음" }))
   if (exit.code !== 0 && failures + lines.length === 0) {
-    lines.push({ ok: false, name: 'node 단계', why: exit.signal ? `신호 ${exit.signal}` : `종료 코드 ${exit.code}` })
+    lines.push({ ok: false, name: "node 단계", why: exit.signal ? `신호 ${exit.signal}` : `종료 코드 ${exit.code}` })
   }
   return lines
 }
 
 async function nodePhase(r: Runner, files: string[], concurrency: number, testHome: string, failOnProcess: boolean): Promise<string> {
-  const log = join(r.out, 'node.log')
+  const log = join(r.out, "node.log")
   const report = join(r.out, PROCESS_REPORT)
-  writeFileSync(log, '')
-  writeFileSync(report, '')
+  writeFileSync(log, "")
+  writeFileSync(report, "")
   const args = [
-    '--test',
+    "--test",
     `--import=${PROCESS_GUARD}`,
     `--test-concurrency=${concurrency}`,
     `--test-timeout=${r.timeout * 1000}`,
     `--test-reporter=${REPORTER}`,
-    '--test-reporter-destination=stdout',
-    '--test-reporter=spec',
-    '--test-reporter-destination=stderr',
+    "--test-reporter-destination=stdout",
+    "--test-reporter=spec",
+    "--test-reporter-destination=stderr",
     ...files,
   ]
-  const top = process.env.NODE_COMPILE_CACHE ? undefined : spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: r.cwd, encoding: 'utf8' })
+  const top = process.env.NODE_COMPILE_CACHE ? undefined : spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd: r.cwd, encoding: "utf8" })
   const root = top?.status === 0 ? top.stdout.trim() : r.cwd
   const cacheEnv = compileCacheEnv(root, process.env)
   if (cacheEnv.NODE_COMPILE_CACHE) trimCompileCache(cacheEnv.NODE_COMPILE_CACHE)
   const env = nodeTestEnv(childEnv(cacheEnv), testHome, files)
   env.RUN_TESTS_PROCESS_REPORT = report
-  env.RUN_TESTS_FAIL_ON_PROCESS = failOnProcess ? '1' : '0'
+  env.RUN_TESTS_FAIL_ON_PROCESS = failOnProcess ? "1" : "0"
   // 저장소 전체를 검사할 파일은 실행기가 Git 목록을 넘긴다. 검사 파일이 Git 을 다시 띄우지 않는다.
   const inventoryChecks = [
-    { test: 'scripts/repo-checks/runtime-policy.spec.ts', envKey: 'RUN_TESTS_POLICY_FILES', args: ['--cached', '--others', '--exclude-standard'] },
-    { test: 'export-only-skills/korean-check/tests/check-diff.spec.ts', envKey: 'RUN_TESTS_MARKDOWN_FILES', args: ['--', '*.md'], allowArchive: true },
+    { test: "scripts/repo-checks/runtime-policy.spec.ts", envKey: "RUN_TESTS_POLICY_FILES", args: ["--cached", "--others", "--exclude-standard"] },
+    { test: "export-only-skills/korean-check/tests/check-diff.spec.ts", envKey: "RUN_TESTS_MARKDOWN_FILES", args: ["--", "*.md"], allowArchive: true },
   ]
   for (const { test, envKey, args, allowArchive } of inventoryChecks) {
     delete env[envKey]
     if (!files.some((file) => resolve(r.cwd, file) === resolve(r.cwd, test))) continue
-    const listed = spawnSync('git', ['ls-files', '-z', ...args], { cwd: r.cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } })
-    if (allowArchive && !listed.error && listed.status !== 0 && listed.stderr.includes('not a git repository')) continue
+    const listed = spawnSync("git", ["ls-files", "-z", ...args], { cwd: r.cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, LC_ALL: "C" } })
+    if (allowArchive && !listed.error && listed.status !== 0 && listed.stderr.includes("not a git repository")) continue
     if (listed.error || listed.status !== 0) throw new Error(`git ls-files 가 실패했다: ${listed.error?.message ?? listed.stderr}`)
     const inventory = join(testHome, envKey)
     writeFileSync(inventory, listed.stdout)
     env[envKey] = inventory
   }
-  const fd = openSync(log, 'a')
-  const child = r.launch(process.execPath, args, { cwd: r.cwd, detached: true, stdio: ['ignore', 'pipe', fd], env })
+  const fd = openSync(log, "a")
+  const child = r.launch(process.execPath, args, { cwd: r.cwd, detached: true, stdio: ["ignore", "pipe", fd], env })
   r.running.add(child)
   const reported = new Set<string>()
   let failures = 0
@@ -474,27 +474,27 @@ async function nodePhase(r: Runner, files: string[], concurrency: number, testHo
   }
   arm()
   const lines = createInterface({ input: child.stdout! })
-  lines.on('line', (line) => {
+  lines.on("line", (line) => {
     let event: { file: string; passed: boolean; ms: number; failureType: string | null; exitCode: number | null; signal: string | null; timedOut: boolean }
     try {
       event = JSON.parse(line)
     } catch {
       event = null as any
     }
-    if (!event || typeof event !== 'object') {
-      appendFileSync(log, line + '\n')
+    if (!event || typeof event !== "object") {
+      appendFileSync(log, line + "\n")
       return
     }
     if (!files.includes(event.file) || reported.has(event.file)) return
     arm()
     reported.add(event.file)
-    const reason = event.signal ? `신호 ${event.signal}` : event.timedOut ? '시간 초과' : event.failureType === 'subtestsFailed' ? '테스트 실패' : `종료 코드 ${event.exitCode}`
+    const reason = event.signal ? `신호 ${event.signal}` : event.timedOut ? "시간 초과" : event.failureType === "subtestsFailed" ? "테스트 실패" : `종료 코드 ${event.exitCode}`
     if (!event.passed) failures++
     r.record(event.passed, event.file, event.ms / 1000, reason, log)
   })
   const exit = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done) => {
-    child.on('error', () => done({ code: null, signal: null }))
-    child.on('exit', (code, signal) => done({ code, signal }))
+    child.on("error", () => done({ code: null, signal: null }))
+    child.on("exit", (code, signal) => done({ code, signal }))
   })
   exited = true
   clearTimeout(timer!)
@@ -506,7 +506,7 @@ async function nodePhase(r: Runner, files: string[], concurrency: number, testHo
       child.stdout!.destroy()
       done()
     }, 5000)
-    lines.on('close', () => {
+    lines.on("close", () => {
       clearTimeout(giveUp)
       done()
     })
@@ -514,8 +514,8 @@ async function nodePhase(r: Runner, files: string[], concurrency: number, testHo
   r.running.delete(child)
   closeSync(fd)
   for (const line of reconcile(files, reported, failures, exit, stalled)) r.record(false, line.name, 0, line.why, log)
-  const count = readFileSync(report, 'utf8').trim().split('\n').filter(Boolean).length
-  return `자식 프로세스 검사: ${failOnProcess ? '차단' : '기록'} ${count}건 (${report})`
+  const count = readFileSync(report, "utf8").trim().split("\n").filter(Boolean).length
+  return `자식 프로세스 검사: ${failOnProcess ? "차단" : "기록"} ${count}건 (${report})`
 }
 
 // 다른 실행기가 남긴 임시 설치 폴더는 그 pid 가 죽었을 때만 지운다. worker 여럿이 함께 돌기 때문이다.
@@ -537,49 +537,49 @@ function sweepStaleInstalls(dir: string) {
 
 export function tscDir() {
   if (process.env.FOS_TSC_DIR) return resolve(process.env.FOS_TSC_DIR)
-  const hash = createHash('sha256').update(`${TYPESCRIPT} ${NODE_TYPES}`).digest('hex').slice(0, 12)
-  return join(cacheHome(), 'fos-skills', 'tsc', hash)
+  const hash = createHash("sha256").update(`${TYPESCRIPT} ${NODE_TYPES}`).digest("hex").slice(0, 12)
+  return join(cacheHome(), "fos-skills", "tsc", hash)
 }
 
 async function tscPhase(r: Runner) {
-  const log = join(r.out, 'tsc.log')
-  writeFileSync(log, '')
+  const log = join(r.out, "tsc.log")
+  writeFileSync(log, "")
   const started = Date.now()
   const dir = tscDir()
-  const bin = (root: string) => join(root, 'node_modules', '.bin', 'tsc')
+  const bin = (root: string) => join(root, "node_modules", ".bin", "tsc")
   sweepStaleInstalls(dir)
   if (!existsSync(bin(dir))) {
     const tmp = `${dir}.tmp-${process.pid}`
     rmSync(tmp, { recursive: true, force: true })
     mkdirSync(tmp, { recursive: true })
-    const install = await runGroup(r, 'npm', ['install', '--no-save', '--no-audit', '--no-fund', '--prefix', tmp, TYPESCRIPT, NODE_TYPES], log)
+    const install = await runGroup(r, "npm", ["install", "--no-save", "--no-audit", "--no-fund", "--prefix", tmp, TYPESCRIPT, NODE_TYPES], log)
     if (install.error || install.code !== 0 || !existsSync(bin(tmp))) {
       rmSync(tmp, { recursive: true, force: true })
-      const reason = install.error?.code === 'ENOENT' ? 'npm 이 없다' : `TypeScript 설치 실패: ${install.error ? install.error.code : why(install)}`
-      return r.record(false, 'tsc', seconds(started), reason, log)
+      const reason = install.error?.code === "ENOENT" ? "npm 이 없다" : `TypeScript 설치 실패: ${install.error ? install.error.code : why(install)}`
+      return r.record(false, "tsc", seconds(started), reason, log)
     }
     try {
       // 같은 파일 시스템의 rename 은 원자적이다. 다른 실행기가 먼저 옮겼으면 그쪽을 쓰고 내 것을 지운다.
       renameSync(tmp, dir)
     } catch {
       rmSync(tmp, { recursive: true, force: true })
-      if (!existsSync(bin(dir))) return r.record(false, 'tsc', seconds(started), `TypeScript 설치 폴더를 옮기지 못했다. ${dir} 를 지우고 다시 돌린다`, log)
+      if (!existsSync(bin(dir))) return r.record(false, "tsc", seconds(started), `TypeScript 설치 폴더를 옮기지 못했다. ${dir} 를 지우고 다시 돌린다`, log)
     }
   }
-  const exit = await runGroup(r, bin(dir), ['-p', 'tsconfig.json', '--typeRoots', join(dir, 'node_modules', '@types')], log)
+  const exit = await runGroup(r, bin(dir), ["-p", "tsconfig.json", "--typeRoots", join(dir, "node_modules", "@types")], log)
   const ok = exit.code === 0 && !exit.timedOut && !exit.error
-  r.record(ok, 'tsc', seconds(started), exit.error ? `실행 실패 ${exit.error.code}` : why(exit), log)
+  r.record(ok, "tsc", seconds(started), exit.error ? `실행 실패 ${exit.error.code}` : why(exit), log)
 }
 
 // .claude-plugin/ 이나 SKILL.md, hooks 모듈이 불러오는 파일을 바꾼 --changed 실행만 돈다(스펙 DECISION21, 고르기는 test-select.ts). 인자 없는 전체 실행은 예전처럼 따로 부른다.
 async function pluginPhase(r: Runner) {
-  const log = join(r.out, 'plugin.log')
-  writeFileSync(log, '')
+  const log = join(r.out, "plugin.log")
+  writeFileSync(log, "")
   const started = Date.now()
-  const exit = await runGroup(r, 'claude', ['plugin', 'test', '.'], log)
+  const exit = await runGroup(r, "claude", ["plugin", "test", "."], log)
   const ok = exit.code === 0 && !exit.timedOut && !exit.error
-  const reason = exit.error ? (exit.error.code === 'ENOENT' ? 'claude 가 없다' : `실행 실패 ${exit.error.code}`) : why(exit)
-  r.record(ok, 'plugin test', seconds(started), reason, log)
+  const reason = exit.error ? (exit.error.code === "ENOENT" ? "claude 가 없다" : `실행 실패 ${exit.error.code}`) : why(exit)
+  r.record(ok, "plugin test", seconds(started), reason, log)
 }
 
 async function run(opts: Options, cwd: string, launch: typeof spawn, preset?: Targets): Promise<number> {
@@ -591,7 +591,7 @@ async function run(opts: Options, cwd: string, launch: typeof spawn, preset?: Ta
     // 대기열로 다시 띄운 실행은 고른 목록을 받는다. 기다리는 사이 사라진 파일을 조용히 빼고 통과로 끝내지 않는다
     const missing = opts.patterns.filter((p) => !/[*?[]/.test(p) && !existsSync(resolve(cwd, p)))
     if (missing.length) {
-      console.error(`고른 테스트 파일이 없다: ${missing.join(' ')}. --changed 로 다시 고른다`)
+      console.error(`고른 테스트 파일이 없다: ${missing.join(" ")}. --changed 로 다시 고른다`)
       return 2
     }
     targets = { node: expand(opts.patterns, cwd).node, tsc: opts.withTsc, plugin: opts.withPlugin }
@@ -606,24 +606,24 @@ async function run(opts: Options, cwd: string, launch: typeof spawn, preset?: Ta
   }
   targets = pickShard(targets, opts.shard, opts.shard ? loadShardTimes(cwd) : {})
   if (!targets.node.length && !targets.tsc && !targets.plugin) {
-    console.error(`돌릴 테스트 파일이 없다: ${opts.patterns.length ? opts.patterns.join(' ') : '*.spec.ts'}`)
+    console.error(`돌릴 테스트 파일이 없다: ${opts.patterns.length ? opts.patterns.join(" ") : "*.spec.ts"}`)
     return 2
   }
-  const out = opts.out ? resolve(opts.out) : mkdtempSync(join(tmpdir(), 'run-tests-'))
+  const out = opts.out ? resolve(opts.out) : mkdtempSync(join(tmpdir(), "run-tests-"))
   mkdirSync(out, { recursive: true })
   const summary = join(out, SUMMARY)
-  writeFileSync(summary, '')
+  writeFileSync(summary, "")
   writeFileSync(join(out, PID_FILE), String(process.pid))
   console.log(
-    `결과 폴더: ${out} (node 파일 ${targets.node.length}개${targets.tsc ? ', tsc' : ''}${targets.plugin ? ', plugin test' : ''}, 동시 ${opts.concurrency}개${opts.shard ? `, shard ${opts.shard.index}/${opts.shard.count}` : ''})`,
+    `결과 폴더: ${out} (node 파일 ${targets.node.length}개${targets.tsc ? ", tsc" : ""}${targets.plugin ? ", plugin test" : ""}, 동시 ${opts.concurrency}개${opts.shard ? `, shard ${opts.shard.index}/${opts.shard.count}` : ""})`,
   )
 
   const stop = () => {
     for (const child of running) killGroup(child)
     process.exit(2)
   }
-  process.on('SIGINT', stop)
-  process.on('SIGTERM', stop)
+  process.on("SIGINT", stop)
+  process.on("SIGTERM", stop)
 
   let passed = 0
   let failed = 0
@@ -632,16 +632,16 @@ async function run(opts: Options, cwd: string, launch: typeof spawn, preset?: Ta
     if (ok) passed++
     else failed++
     if (!ok && log) failedLogs.add(log)
-    const line = ok ? `통과 ${name} ${secs.toFixed(1)}s` : `실패 ${name} ${secs.toFixed(1)}s (${reason})${log ? ` 로그: ${log}` : ''}`
-    appendFileSync(summary, line + '\n')
+    const line = ok ? `통과 ${name} ${secs.toFixed(1)}s` : `실패 ${name} ${secs.toFixed(1)}s (${reason})${log ? ` 로그: ${log}` : ""}`
+    appendFileSync(summary, line + "\n")
     console.log(line)
   }
   const machine = opts.record ? probeMachine(cwd) : null
   const r: Runner = { launch, cwd, out, timeout: opts.timeout, running, record }
-  const homeBoard = join(homedir(), '.orch', 'board.json')
+  const homeBoard = join(homedir(), ".orch", "board.json")
   const before = boardSnapshot(homeBoard)
   // 테스트의 자식 프로세스도 같은 임시 홈을 상속한다.
-  const testHome = targets.node.length ? mkdtempSync(join(tmpdir(), 'run-tests-home-')) : undefined
+  const testHome = targets.node.length ? mkdtempSync(join(tmpdir(), "run-tests-home-")) : undefined
   try {
     const [processNote] = await Promise.all([
       testHome ? nodePhase(r, targets.node, opts.concurrency, testHome, opts.failOnProcess) : undefined,
@@ -649,20 +649,20 @@ async function run(opts: Options, cwd: string, launch: typeof spawn, preset?: Ta
       targets.plugin ? pluginPhase(r) : undefined,
     ])
     if (processNote) {
-      appendFileSync(summary, processNote + '\n')
+      appendFileSync(summary, processNote + "\n")
       console.log(processNote)
     }
   } finally {
-    process.off('SIGINT', stop)
-    process.off('SIGTERM', stop)
+    process.off("SIGINT", stop)
+    process.off("SIGTERM", stop)
     if (testHome) rmSync(testHome, { recursive: true, force: true })
   }
   const boardNote = homeBoardNote(homeBoard, before, boardSnapshot(homeBoard))
   if (boardNote) console.log(boardNote)
-  if (process.env.HEAVY_SLOT_HELD === 'remote') for (const log of failedLogs) console.log(remoteLog(log).join('\n'))
+  if (process.env.HEAVY_SLOT_HELD === "remote") for (const log of failedLogs) console.log(remoteLog(log).join("\n"))
   // shard 로 돌았으면 끝 줄에 몫을 붙인다. 상주 루프가 모든 shard 의 요약을 받았는지 센다(skills/orch/scripts/lib/records/test-times.ts)
-  const end = `${END_PREFIX}통과 ${passed}, 실패 ${failed}, 전체 ${passed + failed}, 걸린 시간 ${seconds(started).toFixed(1)}s${opts.shard ? `, shard ${opts.shard.index}/${opts.shard.count}` : ''}`
-  appendFileSync(summary, end + '\n')
+  const end = `${END_PREFIX}통과 ${passed}, 실패 ${failed}, 전체 ${passed + failed}, 걸린 시간 ${seconds(started).toFixed(1)}s${opts.shard ? `, shard ${opts.shard.index}/${opts.shard.count}` : ""}`
+  appendFileSync(summary, end + "\n")
   console.log(end)
   if (opts.record) recordLocal(cwd, summary, machine)
   return exitCode(passed, failed)
@@ -684,12 +684,12 @@ export function homeBoardNote(file: string, before: string | undefined, after: s
 export function remoteLog(log: string, max = REMOTE_LOG_LINES): string[] {
   let text: string
   try {
-    text = readFileSync(log, 'utf8')
+    text = readFileSync(log, "utf8")
   } catch (e) {
     return [`원격 로그 ${basename(log)}: 읽지 못했다(${(e as Error).message})`]
   }
-  const lines = text.replace(/\n$/, '').split('\n')
-  const at = lines.findLastIndex((line) => line.startsWith('✖ failing tests:'))
+  const lines = text.replace(/\n$/, "").split("\n")
+  const at = lines.findLastIndex((line) => line.startsWith("✖ failing tests:"))
   const part = (at >= 0 ? lines.slice(at) : lines).slice(-max)
   return [`원격 로그 ${basename(log)}: 원격 결과 폴더는 끝나면 지워져 실패 부분을 여기 낸다`, ...part]
 }
@@ -698,9 +698,9 @@ const ORCH_TIMEOUT_MS = 30_000
 
 // 머리 주석의 「로컬 기록」. orch 가 없거나 실패하면 null 이다
 export function probeMachine(cwd: string): string | null {
-  const got = spawnSync('orch', ['test-times', 'record', '--probe'], { cwd, encoding: 'utf8', timeout: ORCH_TIMEOUT_MS, env: childEnv() })
+  const got = spawnSync("orch", ["test-times", "record", "--probe"], { cwd, encoding: "utf8", timeout: ORCH_TIMEOUT_MS, env: childEnv() })
   if (got.error || got.status !== 0) return null
-  const line = got.stdout.trim().split('\n').at(-1) ?? ''
+  const line = got.stdout.trim().split("\n").at(-1) ?? ""
   try {
     JSON.parse(line)
     return line
@@ -710,8 +710,8 @@ export function probeMachine(cwd: string): string | null {
 }
 
 function recordLocal(cwd: string, summary: string, machine: string | null) {
-  const args = ['test-times', 'record', '--source', 'local', '--summary', summary, ...(machine ? ['--machine', machine] : [])]
-  const got = spawnSync('orch', args, { cwd, encoding: 'utf8', timeout: ORCH_TIMEOUT_MS, env: childEnv() })
+  const args = ["test-times", "record", "--source", "local", "--summary", summary, ...(machine ? ["--machine", machine] : [])]
+  const got = spawnSync("orch", args, { cwd, encoding: "utf8", timeout: ORCH_TIMEOUT_MS, env: childEnv() })
   if (got.error || got.status !== 0) console.log(`로컬 기록: 남기지 못했다(${got.error ? got.error.message : `종료 코드 ${got.status}`}). 테스트 결과는 그대로다`)
 }
 
@@ -719,8 +719,8 @@ function recordLocal(cwd: string, summary: string, machine: string | null) {
 // --background 로 띄운 부모는 여기 오기 전에 끝나고, 띄운 자식은 --background 없이 돌아 같은 조건으로 기록한다.
 // 아래 opts.background 조건은 main 밖에서 직접 부를 때를 막는 방어용이다.
 export function shouldRecord(opts: Options, cwd: string, env: Record<string, string | undefined>): boolean {
-  if (env.RUN_TESTS_NO_RECORD === '1' || opts.changed || opts.tscOnly || opts.shard || opts.patterns.length || opts.background || opts.list) return false
-  const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8' })
+  if (env.RUN_TESTS_NO_RECORD === "1" || opts.changed || opts.tscOnly || opts.shard || opts.patterns.length || opts.background || opts.list) return false
+  const top = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8" })
   if (top.error || top.status !== 0) return false
   try {
     return realpathSync(top.stdout.trim()) === realpathSync(cwd)
@@ -737,23 +737,23 @@ export async function wait(dir: string, maxWait: number, pollMs = 2000, isAlive 
   }
   const deadline = Date.now() + maxWait * 1000
   for (;;) {
-    const lines = readFileSync(summary, 'utf8').split('\n').filter(Boolean)
+    const lines = readFileSync(summary, "utf8").split("\n").filter(Boolean)
     const end = lines.find((line) => line.startsWith(END_PREFIX))
     if (end) {
-      console.log(lines.join('\n'))
+      console.log(lines.join("\n"))
       return / 실패 0,/.test(end) ? 0 : 1
     }
-    const pid = Number(existsSync(join(dir, PID_FILE)) ? readFileSync(join(dir, PID_FILE), 'utf8') : NaN)
+    const pid = Number(existsSync(join(dir, PID_FILE)) ? readFileSync(join(dir, PID_FILE), "utf8") : NaN)
     if (Number.isInteger(pid) && !isAlive(pid)) {
       // 요약을 읽은 뒤 실행기가 끝 줄을 쓰고 끝났을 수 있다. 한 번 더 읽는다.
-      const again = readFileSync(summary, 'utf8').split('\n').filter(Boolean)
+      const again = readFileSync(summary, "utf8").split("\n").filter(Boolean)
       const late = again.find((line) => line.startsWith(END_PREFIX))
       if (late) {
-        console.log(again.join('\n'))
+        console.log(again.join("\n"))
         return / 실패 0,/.test(late) ? 0 : 1
       }
-      console.log(lines.join('\n'))
-      console.error(`실행기(pid ${pid})가 끝 줄 없이 멈췄다. 로그: ${join(dir, 'runner.log')}`)
+      console.log(lines.join("\n"))
+      console.error(`실행기(pid ${pid})가 끝 줄 없이 멈췄다. 로그: ${join(dir, "runner.log")}`)
       return 2
     }
     if (Date.now() >= deadline) {
@@ -765,18 +765,18 @@ export async function wait(dir: string, maxWait: number, pollMs = 2000, isAlive 
 }
 
 function background(argv: string[], opts: Options, cwd: string, launch: typeof spawn): number {
-  const out = opts.out ? resolve(opts.out) : mkdtempSync(join(tmpdir(), 'run-tests-'))
+  const out = opts.out ? resolve(opts.out) : mkdtempSync(join(tmpdir(), "run-tests-"))
   mkdirSync(out, { recursive: true })
   // 요약 파일을 먼저 만들어 둔다. 띄운 직후 --wait 가 「요약 없음」 으로 끝나지 않게 한다.
-  writeFileSync(join(out, SUMMARY), '')
-  const fd = openSync(join(out, 'runner.log'), 'w')
-  const rest = argv.filter((arg) => arg !== '--background')
-  const outIndex = rest.indexOf('--out')
+  writeFileSync(join(out, SUMMARY), "")
+  const fd = openSync(join(out, "runner.log"), "w")
+  const rest = argv.filter((arg) => arg !== "--background")
+  const outIndex = rest.indexOf("--out")
   if (outIndex >= 0) rest.splice(outIndex, 2)
-  const child = launch(process.execPath, [fileURLToPath(import.meta.url), ...rest, '--out', out], {
+  const child = launch(process.execPath, [fileURLToPath(import.meta.url), ...rest, "--out", out], {
     cwd,
     detached: true,
-    stdio: ['ignore', fd, fd],
+    stdio: ["ignore", fd, fd],
   })
   closeSync(fd)
   writeFileSync(join(out, PID_FILE), String(child.pid))
@@ -790,8 +790,8 @@ type LockPackages = Record<string, { version?: string }>
 
 function readLockPackages(file: string): LockPackages | null {
   try {
-    const data = JSON.parse(readFileSync(file, 'utf8')) as { packages?: LockPackages }
-    return data.packages && typeof data.packages === 'object' ? data.packages : null
+    const data = JSON.parse(readFileSync(file, "utf8")) as { packages?: LockPackages }
+    return data.packages && typeof data.packages === "object" ? data.packages : null
   } catch {
     return null
   }
@@ -800,12 +800,12 @@ function readLockPackages(file: string): LockPackages | null {
 // 저장소 루트에 package-lock.json 이 있으면 설치(node_modules/.package-lock.json)가 그것과 같은지 본다.
 // 어긋난 첫 패키지 이름을 낸다. lock 이 없거나 같으면 null 이다.
 export function installMismatch(root: string): string | null {
-  const wanted = readLockPackages(join(root, 'package-lock.json'))
+  const wanted = readLockPackages(join(root, "package-lock.json"))
   if (!wanted) return null
-  const installed = readLockPackages(join(root, 'node_modules', '.package-lock.json')) ?? {}
+  const installed = readLockPackages(join(root, "node_modules", ".package-lock.json")) ?? {}
   for (const [key, entry] of Object.entries(wanted)) {
-    if (!key.startsWith('node_modules/')) continue
-    if (installed[key]?.version !== entry.version) return key.slice(key.lastIndexOf('node_modules/') + 'node_modules/'.length)
+    if (!key.startsWith("node_modules/")) continue
+    if (installed[key]?.version !== entry.version) return key.slice(key.lastIndexOf("node_modules/") + "node_modules/".length)
   }
   return null
 }
@@ -823,8 +823,8 @@ export function writeNothingRun(dir: string, line: string) {
 }
 
 // 조각 검사기와 훅 설치기는 이 저장소에만 있다. 실행기만 복사한 임시 저장소(원격 대기열 테스트)에서는 그 검사를 건너뛴다
-const FRAGMENT_CHECKER = new URL('./release/skill_changes.ts', import.meta.url)
-const HOOK_INSTALLER = new URL('../githooks/install.ts', import.meta.url)
+const FRAGMENT_CHECKER = new URL("./release/skill_changes.ts", import.meta.url)
+const HOOK_INSTALLER = new URL("../githooks/install.ts", import.meta.url)
 
 export type StartChecks = { problems: string[]; warning: string | null }
 
@@ -833,19 +833,19 @@ export type StartChecks = { problems: string[]; warning: string | null }
 export async function startChecks(cwd: string, env: Record<string, string | undefined>): Promise<StartChecks> {
   let problems: string[] = []
   if (existsSync(FRAGMENT_CHECKER)) {
-    const { checkChanges } = (await import(FRAGMENT_CHECKER.href)) as typeof import('./release/skill_changes.ts')
+    const { checkChanges } = (await import(FRAGMENT_CHECKER.href)) as typeof import("./release/skill_changes.ts")
     problems = checkChanges(cwd)
   }
   let warning: string | null = null
   if (!env.CI && !env.HEAVY_SLOT_HELD && existsSync(HOOK_INSTALLER)) {
-    const { missingHooks } = (await import(HOOK_INSTALLER.href)) as typeof import('../githooks/install.ts')
+    const { missingHooks } = (await import(HOOK_INSTALLER.href)) as typeof import("../githooks/install.ts")
     const missing = missingHooks(cwd, spawnSync)
-    if (missing.length) warning = `run-tests: 커밋 훅이 걸려 있지 않다(${missing.join(', ')}). node githooks/install.ts 로 건다`
+    if (missing.length) warning = `run-tests: 커밋 훅이 걸려 있지 않다(${missing.join(", ")}). node githooks/install.ts 로 건다`
   }
   return { problems, warning }
 }
 
-export type ChangedAction = { kind: 'list' | 'none' | 'wrap' | 'run' | 'staged'; lines: string[]; targets: Targets; local?: boolean }
+export type ChangedAction = { kind: "list" | "none" | "wrap" | "run" | "staged"; lines: string[]; targets: Targets; local?: boolean }
 
 export const CHANGED_TEST_LIMIT = 60
 export const CHANGED_LOAD_PER_CPU = 1
@@ -856,11 +856,11 @@ export function changedAction(selection: Selection, opts: { list: boolean; chang
   const lines = [headline(selection)]
   if (opts.list) {
     lines.push(...selection.tests)
-    if (selection.tsc) lines.push('tsc')
-    if (selection.plugin) lines.push('plugin test')
-    return { kind: 'list', lines, targets }
+    if (selection.tsc) lines.push("tsc")
+    if (selection.plugin) lines.push("plugin test")
+    return { kind: "list", lines, targets }
   }
-  if (!selection.full && !selection.tests.length && !selection.tsc && !selection.plugin) return { kind: 'none', lines, targets }
+  if (!selection.full && !selection.tests.length && !selection.tsc && !selection.plugin) return { kind: "none", lines, targets }
   const direct = selection.directTests ?? []
   const staged = !opts.changedAll && (selection.tests.length > CHANGED_TEST_LIMIT || loadPerCpu >= CHANGED_LOAD_PER_CPU) && (selection.tests.length > 0 || selection.plugin)
   if (staged) {
@@ -870,34 +870,34 @@ export function changedAction(selection: Selection, opts: { list: boolean; chang
     targets.plugin = false
     lines[0] = `골라 돌리기: 직접 관련 테스트 ${direct.length}개와 타입 검사를 돌린다`
     if (deferred || selection.plugin) {
-      lines[0] += `. 나머지 테스트 ${deferred}개${selection.plugin ? '와 플러그인 검사' : ''}는 CI 에 맡긴다`
+      lines[0] += `. 나머지 테스트 ${deferred}개${selection.plugin ? "와 플러그인 검사" : ""}는 CI 에 맡긴다`
     }
-    return { kind: 'staged', lines, targets }
+    return { kind: "staged", lines, targets }
   }
   if (needsHeavy(selection) && !env.HEAVY_SLOT_HELD) {
-    lines.push('골라 돌리기: 무거운 검사 대기열(orch slot heavy)을 거친다')
+    lines.push("골라 돌리기: 무거운 검사 대기열(orch slot heavy)을 거친다")
     // 플러그인 검사는 claude 실행 파일이 있는 이 맥에서 돈다. 원격 인스턴스에는 claude 가 없을 수 있다.
     // --local 은 시간 측정처럼 이 맥에서 돌아야 하는 검증에 쓴다. 대기열에 HEAVY_LOCAL=1 로 알린다
-    const local = targets.plugin ? '플러그인 검사가 있어' : opts.local ? '--local 이라' : ''
+    const local = targets.plugin ? "플러그인 검사가 있어" : opts.local ? "--local 이라" : ""
     if (local) lines.push(`골라 돌리기: ${local} 원격 인스턴스로 보내지 않고 이 맥에서 돈다`)
-    return { kind: 'wrap', lines, targets, local: Boolean(local) }
+    return { kind: "wrap", lines, targets, local: Boolean(local) }
   }
-  return { kind: 'run', lines, targets }
+  return { kind: "run", lines, targets }
 }
 
 // 대기열로 다시 띄울 인자. --changed 와 --base 를 빼고 고른 목록을 명시한다. 대기열이 원격(git 없음)으로 보내도 같은 것을 돈다.
 export function wrappedArgs(argv: string[], targets: Targets): string[] {
   const rest: string[] = []
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--changed' || argv[i] === '--changed-all' || argv[i] === '--local') continue
-    if (argv[i] === '--base') {
+    if (argv[i] === "--changed" || argv[i] === "--changed-all" || argv[i] === "--local") continue
+    if (argv[i] === "--base") {
       i++
       continue
     }
     rest.push(argv[i])
   }
-  if (targets.tsc) rest.push('--with-tsc')
-  if (targets.plugin) rest.push('--with-plugin')
+  if (targets.tsc) rest.push("--with-tsc")
+  if (targets.plugin) rest.push("--with-plugin")
   return [...rest, ...targets.node]
 }
 
@@ -905,7 +905,7 @@ export function wrappedArgs(argv: string[], targets: Targets): string[] {
 export function heavyEnv(base: Record<string, string | undefined>, local: boolean): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = { ...base }
   delete env.NODE_TEST_CONTEXT
-  if (local) env.HEAVY_LOCAL = '1'
+  if (local) env.HEAVY_LOCAL = "1"
   else delete env.HEAVY_LOCAL
   return env
 }
@@ -915,22 +915,22 @@ function wrapHeavy(argv: string[], targets: Targets, local: boolean, launch: typ
   const self = fileURLToPath(import.meta.url)
   const inner = wrappedArgs(argv, targets)
   return new Promise((done) => {
-    const child = launch('orch', ['slot', 'heavy', '--', process.execPath, self, ...inner], { stdio: 'inherit', env: heavyEnv(process.env, local) })
+    const child = launch("orch", ["slot", "heavy", "--", process.execPath, self, ...inner], { stdio: "inherit", env: heavyEnv(process.env, local) })
     // 바깥 실행기만 신호를 받아도(runner.pid 로 끄는 경우) 대기열 자리를 쥔 안쪽 실행이 남지 않게 넘긴다.
     const forward = (signal: NodeJS.Signals) => child.kill(signal)
-    process.on('SIGINT', forward)
-    process.on('SIGTERM', forward)
-    child.on('error', (error: NodeJS.ErrnoException) => {
+    process.on("SIGINT", forward)
+    process.on("SIGTERM", forward)
+    child.on("error", (error: NodeJS.ErrnoException) => {
       console.error(
-        error.code === 'ENOENT'
-          ? `run-tests: orch 가 없어 대기열을 거치지 못했다. orch slot heavy -- node scripts/run-tests.ts ${argv.join(' ')} 로 감싸 돈다`
+        error.code === "ENOENT"
+          ? `run-tests: orch 가 없어 대기열을 거치지 못했다. orch slot heavy -- node scripts/run-tests.ts ${argv.join(" ")} 로 감싸 돈다`
           : `run-tests: orch 를 띄우지 못했다(${error.code})`,
       )
       done(2)
     })
-    child.on('exit', (code) => {
-      process.off('SIGINT', forward)
-      process.off('SIGTERM', forward)
+    child.on("exit", (code) => {
+      process.off("SIGINT", forward)
+      process.off("SIGTERM", forward)
       done(code ?? 2)
     })
   })
@@ -951,14 +951,14 @@ async function runChanged(argv: string[], opts: Options, cwd: string, launch: ty
   }
   const action = changedAction(selection, opts, process.env, loadavg()[0] / availableParallelism())
   for (const line of action.lines) console.log(line)
-  if (action.kind === 'list') return 0
-  if (action.kind === 'none') {
+  if (action.kind === "list") return 0
+  if (action.kind === "none") {
     // --background 로 띄웠으면 --wait 가 기다리는 끝 줄을 남긴다. 없으면 「끝 줄 없이 멈췄다」 로 2 가 된다.
     if (opts.out) writeNothingRun(opts.out, action.lines[0])
     return 0
   }
-  if (action.kind === 'wrap') return wrapHeavy(argv, action.targets, Boolean(action.local), launch)
-  return run(action.kind === 'staged' ? { ...opts, concurrency: 1 } : opts, cwd, launch, action.targets)
+  if (action.kind === "wrap") return wrapHeavy(argv, action.targets, Boolean(action.local), launch)
+  return run(action.kind === "staged" ? { ...opts, concurrency: 1 } : opts, cwd, launch, action.targets)
 }
 
 export async function main(argv: string[], { cwd = process.cwd(), launch = spawn, isAlive = alive } = {}): Promise<number> {
@@ -979,7 +979,7 @@ export async function main(argv: string[], { cwd = process.cwd(), launch = spawn
   if (start.warning) console.error(start.warning)
   if (start.problems.length) {
     for (const problem of start.problems) console.error(`run-tests: ${problem}`)
-    console.error('run-tests: 변경 이력 조각 형식이 맞지 않아 테스트를 돌지 않았다. 조각을 고친 뒤 다시 돈다')
+    console.error("run-tests: 변경 이력 조각 형식이 맞지 않아 테스트를 돌지 않았다. 조각을 고친 뒤 다시 돈다")
     return 1
   }
   if (opts.background) return background(argv, opts, cwd, launch)

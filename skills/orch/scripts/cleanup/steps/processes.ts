@@ -18,21 +18,21 @@
 //     열린 파일로만 그 경로를 쥔 프로세스는 끄지 않는다.
 //     워크트리 삭제를 막는 것은 작업 디렉터리이고, 작업 디렉터리가 밖에 있는 Gradle daemon 같은 프로세스는
 //     다른 워크트리의 빌드도 맡을 수 있다.
-import type { Holder } from '../../lib/cleanup/idle-shells.ts'
-import type { Log } from './shared.ts'
-import { basename } from 'node:path'
-import { lines, run, under } from './shared.ts'
-import { setTimeout as sleepMs } from 'node:timers/promises'
+import type { Holder } from "../../lib/cleanup/idle-shells.ts"
+import type { Log } from "./shared.ts"
+import { basename } from "node:path"
+import { lines, run, under } from "./shared.ts"
+import { setTimeout as sleepMs } from "node:timers/promises"
 
-const STOP_SIGNALS = ['TERM', 'HUP', 'KILL']
+const STOP_SIGNALS = ["TERM", "HUP", "KILL"]
 
-const SHELLS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh'])
+const SHELLS = new Set(["sh", "bash", "zsh", "fish", "dash", "ksh"])
 
 // 조상에 이 문자열이 든 실행 파일이 있으면 Orca 가 띄운 프로세스다
-const ORCA_APP = 'Orca.app/'
+const ORCA_APP = "Orca.app/"
 
 // OMC session-end hook worker 의 명령줄에 든 문자열. 끄지도 세지도 않고 remove-worktree.ts 가 기다린다
-const SESSION_END_MARKS = ['--omc-session-end-worker', 'hooks/session-end/worker.js']
+const SESSION_END_MARKS = ["--omc-session-end-worker", "hooks/session-end/worker.js"]
 
 // 프로세스 조회와 대기. 테스트가 대역으로 바꾼다
 export type Host = {
@@ -48,15 +48,15 @@ export const REAL_HOST: Host = {
   holderCwds(path) {
     const found = new Map<string, string>()
     let pid: string | null = null
-    for (const line of lines(run(['lsof', '-d', 'cwd', '-Fpn']).out)) {
-      if (line.startsWith('p')) pid = line.slice(1)
-      else if (line.startsWith('n') && pid !== null && under(line.slice(1), path)) found.set(pid, line.slice(1))
+    for (const line of lines(run(["lsof", "-d", "cwd", "-Fpn"]).out)) {
+      if (line.startsWith("p")) pid = line.slice(1)
+      else if (line.startsWith("n") && pid !== null && under(line.slice(1), path)) found.set(pid, line.slice(1))
     }
     return found
   },
   psRows() {
     const rows = new Map<string, [string, string]>()
-    for (const line of lines(run(['ps', '-axo', 'pid=,ppid=,command=']).out)) {
+    for (const line of lines(run(["ps", "-axo", "pid=,ppid=,command="]).out)) {
       const m = /^\s*(\S+)\s+(\S+)\s+(\S.*)$/.exec(line)
       if (m) rows.set(m[1], [m[2], m[3]])
     }
@@ -69,7 +69,7 @@ export const REAL_HOST: Host = {
 }
 
 function killBin(): string {
-  return process.env.ORCH_KILL || 'kill'
+  return process.env.ORCH_KILL || "kill"
 }
 
 export function holderPids(path: string, host: Host): string[] {
@@ -77,7 +77,7 @@ export function holderPids(path: string, host: Host): string[] {
 }
 
 function firstWord(command: string): string {
-  return command ? command.split(/\s+/)[0] : ''
+  return command ? command.split(/\s+/)[0] : ""
 }
 
 // 그 pid 가운데 OMC session-end hook worker 인 것. 세션이 끝난 뒤 `.omc/` 를 쓰다 스스로 끝난다.
@@ -95,8 +95,8 @@ export function onlyIdleShells(pids: string[], host: Host): boolean {
   const table = host.psRows()
   const parents = new Set([...table.values()].map(([ppid]) => ppid))
   for (const pid of pids) {
-    const argv0 = firstWord(table.get(pid)?.[1] ?? '')
-    if (!argv0.startsWith('-') || !SHELLS.has(basename(argv0.slice(1))) || parents.has(pid)) return false
+    const argv0 = firstWord(table.get(pid)?.[1] ?? "")
+    if (!argv0.startsWith("-") || !SHELLS.has(basename(argv0.slice(1))) || parents.has(pid)) return false
   }
   return true
 }
@@ -120,7 +120,7 @@ function ownAncestors(host: Host): Set<string> {
   const parent = new Map([...host.psRows()].map(([pid, [ppid]]) => [pid, ppid] as const))
   const seen = new Set<string>()
   let pid: string | undefined = String(process.pid)
-  while (pid && !seen.has(pid) && pid !== '0' && pid !== '1') {
+  while (pid && !seen.has(pid) && pid !== "0" && pid !== "1") {
     seen.add(pid)
     pid = parent.get(pid)
   }
@@ -132,9 +132,9 @@ export function describe(pids: string[], host: Host): string {
   return pids
     .map((pid) => {
       const row = rows.get(pid)
-      return row ? `${pid} ${basename(firstWord(row[1]).replace(/^-+/, ''))}` : pid
+      return row ? `${pid} ${basename(firstWord(row[1]).replace(/^-+/, ""))}` : pid
     })
-    .join(', ')
+    .join(", ")
 }
 
 // 조상에 Orca, `login`, 같은 경로를 쥔 프로세스 말고 다른 프로세스가 있으면 true. 조상을 못 읽어도 true 다.
@@ -145,11 +145,11 @@ function startedOutsideOrca(pid: string, rows: Map<string, [string, string]>, ho
     const row = rows.get(current)
     if (row === undefined) return true
     current = row[0]
-    if (current === '0' || current === '1') return false
+    if (current === "0" || current === "1") return false
     if (seen.has(current)) return true
     seen.add(current)
-    const command = rows.get(current)?.[1] ?? ''
-    if (!(holders.has(current) || command.includes(ORCA_APP) || basename(firstWord(command)) === 'login')) return true
+    const command = rows.get(current)?.[1] ?? ""
+    if (!(holders.has(current) || command.includes(ORCA_APP) || basename(firstWord(command)) === "login")) return true
   }
 }
 

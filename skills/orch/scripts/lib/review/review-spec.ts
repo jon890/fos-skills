@@ -20,18 +20,18 @@
 //     작은 후속 수정을 낮은 모델이 맡았다고 앞 구현의 등급이 내려가지 않게 하려는 것이다.
 // 구현 worker: 영구 이력(lib/launch/launch-history.ts)에서 브랜치가 PR head 인 행 가운데 가장 늦은 것이다. 리뷰 브랜치(`review/pr-N`)는 뺀다.
 
-import { basename, join } from 'node:path'
-import type { LaunchHistory } from '../launch/launch-history.ts'
-import { reviewPrOfBranch } from './review.ts'
-import { reviewCandidates } from '../spec/selection.ts'
-import { readSelectionTable } from '../accounts/limit-table.ts'
-import { gradeOf } from '../accounts/model-grade.ts'
-import { readSpecFrontmatter, specDiagnostics } from '../spec/spec-frontmatter.ts'
+import { basename, join } from "node:path"
+import type { LaunchHistory } from "../launch/launch-history.ts"
+import { reviewPrOfBranch } from "./review.ts"
+import { reviewCandidates } from "../spec/selection.ts"
+import { readSelectionTable } from "../accounts/limit-table.ts"
+import { gradeOf } from "../accounts/model-grade.ts"
+import { readSpecFrontmatter, specDiagnostics } from "../spec/spec-frontmatter.ts"
 
 export type Implementer = { agent: string; model: string | null; effort: string | null; dispatch: string }
 export type Reviewer = { agent: string; model: string; effort: string; reason: string }
 
-export const FILL = '채울 것'
+export const FILL = "채울 것"
 
 // 그 브랜치를 만든 실행을 띄운 순서로 낸다. 행의 effective 를 먼저 보고 없으면 요청한 값이다
 export function implementersOf(history: LaunchHistory[], branch: string): Implementer[] {
@@ -61,7 +61,7 @@ export function reviewFloorOf(implementers: Implementer[], table: string): Revie
 }
 
 type Choice = { agent: string | null; model: string | null; effort: string | null }
-const choiceText = (worker: Choice) => `${worker.agent} ${worker.model}${worker.effort ? ` effort ${worker.effort}` : ''}`
+const choiceText = (worker: Choice) => `${worker.agent} ${worker.model}${worker.effort ? ` effort ${worker.effort}` : ""}`
 
 // 고른 리뷰 모델이 구현 모델보다 낮으면 그 이유, 아니면 null 이다. 등급 표에 없는 모델은 같은 등급인지 알 수 없어 낮은 것으로 본다
 export function belowReviewFloor(worker: Choice, floor: ReviewFloor, table: string): string | null {
@@ -74,12 +74,12 @@ export function belowReviewFloor(worker: Choice, floor: ReviewFloor, table: stri
 // 구현 제공자와 다른 제공자의 리뷰 worker. 고를 수 없으면 null 이다(머리 주석의 「리뷰 제공자」).
 // floor 를 주면 그 등급보다 낮은 후보를 빼고, 남는 후보가 없으면 null 이다. 보안 리뷰 행은 구현 제공자와 관계없이 Claude 에서 고른다.
 // 모델과 effort 는 모델 표(agent-selection.md)의 review 행 후보에서 읽는다. 표가 새 세대로 바뀌면 리뷰 지시서도 따라간다. 표를 읽지 못하면 아래 기본값이다
-const NAMES: Record<string, string> = { claude: 'Claude', codex: 'Codex', grok: 'Grok' }
+const NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", grok: "Grok" }
 const FALLBACK: Record<string, { model: string; effort: string }> = {
-  claude: { model: 'claude-sonnet-5-5', effort: 'high' },
-  codex: { model: 'gpt-6.2-sol', effort: 'medium' },
+  claude: { model: "claude-sonnet-5-5", effort: "high" },
+  codex: { model: "gpt-6.2-sol", effort: "medium" },
 }
-export function reviewerFor(agent: string, table: string | null = null, floor: ReviewFloor | null = null, rowId: 'review' | 'security-review' = 'review'): Reviewer | null {
+export function reviewerFor(agent: string, table: string | null = null, floor: ReviewFloor | null = null, rowId: "review" | "security-review" = "review"): Reviewer | null {
   if (!Object.hasOwn(NAMES, agent)) return null
   let workers: Choice[] = []
   try {
@@ -89,16 +89,16 @@ export function reviewerFor(agent: string, table: string | null = null, floor: R
     /* 표를 읽지 못하면 기본값을 쓴다 */
   }
   // 자동 생성은 Grok 을 고르지 않는다. Grok 이 만든 PR 은 행의 Grok 이 아닌 첫 후보다
-  const opposite = agent === 'claude' ? 'codex' : agent === 'codex' ? 'claude' : null
-  const row = workers.find((w) => rowId === 'security-review' || (w.agent !== 'grok' && w.agent !== agent && (opposite === null || w.agent === opposite)))
+  const opposite = agent === "claude" ? "codex" : agent === "codex" ? "claude" : null
+  const row = workers.find((w) => rowId === "security-review" || (w.agent !== "grok" && w.agent !== agent && (opposite === null || w.agent === opposite)))
   if (!row && floor) return null
-  const other = row?.agent ?? opposite ?? 'claude'
+  const other = row?.agent ?? opposite ?? "claude"
   const fallback = FALLBACK[other]
   const model = row?.model ?? fallback.model
   const effort = row?.effort ?? fallback.effort
   const provider =
-    agent === 'grok' ? `구현 worker 가 Grok 이라 리뷰 후보 가운데 Grok 이 아닌 첫 후보인 ${NAMES[other]} 로 고른다` : `구현 worker 가 ${NAMES[agent]} 라 다른 제공자인 ${NAMES[other]} 로 고른다`
-  const grade = floor ? `구현 모델 ${floor.worker.model} 과 같은 등급 이상인 ` : ''
+    agent === "grok" ? `구현 worker 가 Grok 이라 리뷰 후보 가운데 Grok 이 아닌 첫 후보인 ${NAMES[other]} 로 고른다` : `구현 worker 가 ${NAMES[agent]} 라 다른 제공자인 ${NAMES[other]} 로 고른다`
+  const grade = floor ? `구현 모델 ${floor.worker.model} 과 같은 등급 이상인 ` : ""
   const reason = `${provider}. ${grade}${NAMES[other]} 후보 ${model} effort ${effort} 를 쓴다`
   return { agent: other, model, effort, reason }
 }
@@ -117,12 +117,12 @@ export function isRereviewFile(number: number, file: string): boolean {
   return m !== null && Number(m[1]) === number
 }
 
-export const FIRST_REVIEW_SCOPE = 'PR 의 전체 diff 를 본다.'
+export const FIRST_REVIEW_SCOPE = "PR 의 전체 diff 를 본다."
 export const REREVIEW_SCOPE = [
-  '재리뷰다. 앞 리뷰의 지적이 반영됐는지와, 그 리뷰 뒤 바뀐 줄만 본다. 바뀌지 않은 줄에서 새 지적을 찾지 않는다.',
-  '앞 리뷰가 본 HEAD 는 그 리뷰의 `commit_id` 다. `git diff <그 HEAD>..<준비된 HEAD>` 로 바뀐 줄을 본다.',
-  '전체를 다시 보는 재리뷰는 코디네이터가 이 절을 바꿔 고를 때만 한다.',
-].join('\n')
+  "재리뷰다. 앞 리뷰의 지적이 반영됐는지와, 그 리뷰 뒤 바뀐 줄만 본다. 바뀌지 않은 줄에서 새 지적을 찾지 않는다.",
+  "앞 리뷰가 본 HEAD 는 그 리뷰의 `commit_id` 다. `git diff <그 HEAD>..<준비된 HEAD>` 로 바뀐 줄을 본다.",
+  "전체를 다시 보는 재리뷰는 코디네이터가 이 절을 바꿔 고를 때만 한다.",
+].join("\n")
 
 const BACKGROUND_LINE = /^- \{\{PR 이 하는 일 한 줄과 링크\}\}$/m
 const TASK_HEADING = /^## 할 일[ \t]*$/m
@@ -144,38 +144,38 @@ export type Fill = {
 // 틀의 `{{...}}` 를 채운다. 알 수 없는 자리표시가 남으면 던진다
 export function fillReviewSpec(template: string, fill: Fill): string {
   const { number, title, url, specsDir, implementer, reviewer, rereview = false, branch = `review/pr-${fill.number}` } = fill
-  const built = `${implementer.agent}${implementer.model ? ` ${implementer.model}` : ''}${implementer.effort ? ` effort ${implementer.effort}` : ''}`
-  const frontmatterTemplate = template.startsWith('---\n') || template.startsWith('---\r\n')
+  const built = `${implementer.agent}${implementer.model ? ` ${implementer.model}` : ""}${implementer.effort ? ` effort ${implementer.effort}` : ""}`
+  const frontmatterTemplate = template.startsWith("---\n") || template.startsWith("---\r\n")
   const field = (value: string) => (frontmatterTemplate ? JSON.stringify(value) : value)
   const values: Record<string, string> = {
-    'PR 제목': title.replace(/\s+/g, ' ').trim(),
+    "PR 제목": title.replace(/\s+/g, " ").trim(),
     N: String(number),
     SPECS_DIR: specsDir,
-    '공통 지시서': field(join(specsDir, 'spec-common.md')),
-    '리뷰 브랜치': field(branch),
+    "공통 지시서": field(join(specsDir, "spec-common.md")),
+    "리뷰 브랜치": field(branch),
     에이전트: field(reviewer.agent),
     모델: field(reviewer.model),
     effort: field(reviewer.effort),
-    '구현한 제공자와 다른 제공자를 고른 이유': field(reviewer.reason.replace(/[.\s]+$/, '')),
-    '에이전트와 모델': built,
-    '리뷰 범위': rereview ? REREVIEW_SCOPE : FIRST_REVIEW_SCOPE,
+    "구현한 제공자와 다른 제공자를 고른 이유": field(reviewer.reason.replace(/[.\s]+$/, "")),
+    "에이전트와 모델": built,
+    "리뷰 범위": rereview ? REREVIEW_SCOPE : FIRST_REVIEW_SCOPE,
   }
   // 틀 위쪽의 안내 주석(복사해 채우라는 말)은 만든 지시서에 필요 없다
-  let text = template.replace(COMMENT_LINE, '').replace(/^(# [^\n]*)\n\n+/, '$1\n\n')
+  let text = template.replace(COMMENT_LINE, "").replace(/^(# [^\n]*)\n\n+/, "$1\n\n")
   text = text.replace(BACKGROUND_LINE, `- {{${FILL}: PR 이 하는 일 한 줄}} ([PR #${number}](${url}))`)
   if (!SEE_HEADING.test(text)) {
-    if (!TASK_HEADING.test(text)) throw new Error('틀에 `## 할 일` 절이 없어 「특히 볼 것」 을 넣을 곳을 찾지 못했다')
+    if (!TASK_HEADING.test(text)) throw new Error("틀에 `## 할 일` 절이 없어 「특히 볼 것」 을 넣을 곳을 찾지 못했다")
     text = text.replace(TASK_HEADING, `## 특히 볼 것\n\n- {{${FILL}: 리뷰어가 특히 볼 곳과 이유}}\n\n## 할 일`)
   }
   text = text.replace(/\{\{([^}]*)\}\}/g, (whole, name: string) => (name.startsWith(`${FILL}:`) ? whole : name in values ? values[name] : whole))
   const left = [...text.matchAll(/\{\{([^}]*)\}\}/g)].map((m) => m[1]).filter((name) => !name.startsWith(`${FILL}:`))
-  if (left.length) throw new Error(`틀에 채우지 못한 자리표시가 있다: ${[...new Set(left)].join(', ')}. 틀이 이 명령보다 새것이면 명령을 고친다`)
+  if (left.length) throw new Error(`틀에 채우지 못한 자리표시가 있다: ${[...new Set(left)].join(", ")}. 틀이 이 명령보다 새것이면 명령을 고친다`)
   const document = readSpecFrontmatter(text)
-  if (document.format === 'invalid') throw new Error(specDiagnostics(document).join('\n'))
+  if (document.format === "invalid") throw new Error(specDiagnostics(document).join("\n"))
   return text
 }
 
 // 지시서에 남은 「채울 것」 자리표시의 설명 목록
 export function unfilled(text: string): string[] {
-  return [...text.matchAll(new RegExp(`\\{\\{${FILL}:\\s*([^}]*)\\}\\}`, 'g'))].map((m) => m[1].trim())
+  return [...text.matchAll(new RegExp(`\\{\\{${FILL}:\\s*([^}]*)\\}\\}`, "g"))].map((m) => m[1].trim())
 }

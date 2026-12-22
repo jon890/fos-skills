@@ -44,44 +44,44 @@
 //     자식이 STALLED-START 나 LAUNCH-WAITING-PERSON(첫 화면에서 사람 대기)으로 끝나면 자식의 종료 코드(1)를 그대로 낸다
 // 사용법 오류는 2 다. WORKER_ARGS 에 --terminal, --task, --retry-of 를 주면 사용법 오류다.
 
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
-import { objectOr } from '../core/json.ts'
-import { LIVE_DISPATCH } from '../core/workers.ts'
-import { expandArgs } from '../lib/args.ts'
-import { orchWord, scriptPath } from '../lib/commands.ts'
-import { real } from '../lib/fs.ts'
-import { mainCheckout } from '../lib/git.ts'
-import { launchHistory } from '../lib/launch/launch-history.ts'
-import { readLaunch } from '../lib/launch/launched.ts'
-import { closeTerminal, orcaJson } from '../lib/orca.ts'
-import { shortEnv } from '../lib/output.ts'
-import { runAsync, scriptCommand } from '../lib/proc.ts'
-import { shQuote } from '../lib/py.ts'
-import { holdRelaunch, lockRelaunch, releaseRelaunch, unlockRelaunch } from '../lib/launch/relaunch-hold.ts'
-import { terminalRows } from '../lib/worker/sessions.ts'
-import { limitedScreen, structuredScreen, isStructured } from '../lib/worker/sessions.ts'
-import { screenLines } from '../core/screen.ts'
-import { selectionsOf } from '../lib/spec/spec.ts'
-import { readSpecFrontmatter, specDiagnostics } from '../lib/spec/spec-frontmatter.ts'
-import { fillSelectionDefaults, leftTerminals, selectionReject, uncommitted } from './launch-worker.ts'
-import { limitedDispatches, limitedProviders, recordWorkerLimited } from '../lib/worker/worker-limited.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
+import { existsSync, readFileSync, realpathSync } from "node:fs"
+import { resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+import { objectOr } from "../core/json.ts"
+import { LIVE_DISPATCH } from "../core/workers.ts"
+import { expandArgs } from "../lib/args.ts"
+import { orchWord, scriptPath } from "../lib/commands.ts"
+import { real } from "../lib/fs.ts"
+import { mainCheckout } from "../lib/git.ts"
+import { launchHistory } from "../lib/launch/launch-history.ts"
+import { readLaunch } from "../lib/launch/launched.ts"
+import { closeTerminal, orcaJson } from "../lib/orca.ts"
+import { shortEnv } from "../lib/output.ts"
+import { runAsync, scriptCommand } from "../lib/proc.ts"
+import { shQuote } from "../lib/py.ts"
+import { holdRelaunch, lockRelaunch, releaseRelaunch, unlockRelaunch } from "../lib/launch/relaunch-hold.ts"
+import { terminalRows } from "../lib/worker/sessions.ts"
+import { limitedScreen, structuredScreen, isStructured } from "../lib/worker/sessions.ts"
+import { screenLines } from "../core/screen.ts"
+import { selectionsOf } from "../lib/spec/spec.ts"
+import { readSpecFrontmatter, specDiagnostics } from "../lib/spec/spec-frontmatter.ts"
+import { fillSelectionDefaults, leftTerminals, selectionReject, uncommitted } from "./launch-worker.ts"
+import { limitedDispatches, limitedProviders, recordWorkerLimited } from "../lib/worker/worker-limited.ts"
 
 type Json = Record<string, unknown>
 
 const USAGE =
-  '사용법: relaunch-worker.ts --dispatch ID --run ID [--repo DIR] [--limited] [--dirty-ack REASON] [--working-ack REASON] [--lint-ack REASON] [--grade-ack REASON] [--watch SEC] [--not-main REASON] [-- WORKER_ARGS...]'
+  "사용법: relaunch-worker.ts --dispatch ID --run ID [--repo DIR] [--limited] [--dirty-ack REASON] [--working-ack REASON] [--lint-ack REASON] [--grade-ack REASON] [--watch SEC] [--not-main REASON] [-- WORKER_ARGS...]"
 // 자식 launch-worker 는 워크트리 대기, worker-start, --watch 를 모두 기다린다. --watch 초에 이만큼 더 준다
 const LAUNCH_MS = 900_000
 const SHOWN = 50
 const SCREEN_SHOWN = 8
 const SHELL_WAIT_MS = 2000
 const SHELL_POLL_MS = 500
-const LIMIT_PROVIDERS = new Set(['claude', 'codex', 'grok'])
-const TASK_STARTABLE = new Set(['ready', 'failed', 'blocked'])
+const LIMIT_PROVIDERS = new Set(["claude", "codex", "grok"])
+const TASK_STARTABLE = new Set(["ready", "failed", "blocked"])
 
 class Refused extends Error {
   detail: string[]
@@ -96,12 +96,12 @@ function out(line: string): void {
 }
 
 function text(value: unknown): string {
-  return typeof value === 'string' ? value : ''
+  return typeof value === "string" ? value : ""
 }
 
 function lookup(args: string[]): Json {
   const got = orcaJson<Json>(args)
-  if (!got.ok) throw new Refused(`orca ${args.slice(0, 2).join(' ')} 를 읽지 못했다: ${got.error}`)
+  if (!got.ok) throw new Refused(`orca ${args.slice(0, 2).join(" ")} 를 읽지 못했다: ${got.error}`)
   return objectOr(got.data)
 }
 
@@ -115,7 +115,7 @@ function passValue(passthru: string[], name: string): string | null {
 export function fixedSelectionLine(line: string, agent: string | null, model: string | null, effort: string | null): string | null {
   const m = /^(.*?worker 선택:\s*)`([^`]*)`\s*`([^`]*)`\s*effort\s*`([^`]*)`(.*)$/.exec(line)
   if (!m || !agent || !model) return null
-  return `${m[1]}\`${agent}\` \`${model}\` effort \`${effort ?? '기본'}\`${m[5]}`
+  return `${m[1]}\`${agent}\` \`${model}\` effort \`${effort ?? "기본"}\`${m[5]}`
 }
 
 type Target = {
@@ -135,7 +135,7 @@ type Target = {
 
 // 차례 1~4. 막으면 Refused 를 던진다
 function target(dispatch: string, run: string, repoArg: string | null): Target {
-  const shown = lookup(['orchestration', 'worker-show', '--dispatch', dispatch])
+  const shown = lookup(["orchestration", "worker-show", "--dispatch", dispatch])
   const head = objectOr(shown.dispatch)
   const worker = objectOr(shown.worker)
   const options = objectOr(worker.startOptions)
@@ -145,25 +145,25 @@ function target(dispatch: string, run: string, repoArg: string | null): Target {
   if (!runId || !task) throw new Refused(`dispatch ${dispatch} 의 Run 이나 Task 를 읽지 못했다`)
   if (runId !== run) throw new Refused(`dispatch ${dispatch} 는 Run ${runId} 의 worker 다. 이 Run(${run})의 것이 아니라 다시 띄우지 않는다. 그 Run 의 코디네이터가 다시 띄운다`)
   const worktreeId = text(worker.worktreeId) || text(options.resolvedWorktreeId)
-  const raw = worktreeId.includes('::') ? worktreeId.slice(worktreeId.indexOf('::') + 2) : text(options.worktree).replace(/^path:/, '')
-  if (!raw || !existsSync(raw)) throw new Refused(`dispatch 의 워크트리 ${raw || '-'} 가 없다`)
+  const raw = worktreeId.includes("::") ? worktreeId.slice(worktreeId.indexOf("::") + 2) : text(options.worktree).replace(/^path:/, "")
+  if (!raw || !existsSync(raw)) throw new Refused(`dispatch 의 워크트리 ${raw || "-"} 가 없다`)
   const worktree = real(resolve(raw))
   const repo = repoArg ? mainCheckout(repoArg) : mainCheckout(worktree)
   const recorded = readLaunch(repo, dispatch) ?? launchHistory(repo).find((row) => row.dispatch === dispatch) ?? null
   if (!recorded) throw new Refused(`이 저장소(${repo})에 dispatch ${dispatch} 의 띄우기 기록이 없다. 이 Run 이 띄운 worker 인지 확인할 수 없다`)
   if (real(recorded.worktree) !== worktree) throw new Refused(`띄우기 기록의 워크트리 ${recorded.worktree} 가 Orca 의 워크트리 ${worktree} 와 다르다`)
   if (recorded.run && recorded.run !== run) throw new Refused(`띄우기 기록의 Run ${recorded.run} 이 이 Run(${run})과 다르다`)
-  const spec = recorded.spec ?? ''
-  if (!spec || !existsSync(spec)) throw new Refused(`띄우기 기록의 지시서 ${spec || '-'} 가 없다. 지시서를 되살린 뒤 orch worker launch --task 로 띄운다`)
-  const latest = objectOr(lookup(['orchestration', 'dispatch-show', '--task', task]).dispatch)
+  const spec = recorded.spec ?? ""
+  if (!spec || !existsSync(spec)) throw new Refused(`띄우기 기록의 지시서 ${spec || "-"} 가 없다. 지시서를 되살린 뒤 orch worker launch --task 로 띄운다`)
+  const latest = objectOr(lookup(["orchestration", "dispatch-show", "--task", task]).dispatch)
   if (text(latest.id) && text(latest.id) !== dispatch) {
     const newer = text(latest.id)
     if (LIVE_DISPATCH.has(text(latest.status)))
       throw new Refused(`새 worker 가 이미 떠 있다(같은 Task 의 dispatch ${newer}, 상태 ${text(latest.status)}). 다시 띄우지 않는다. orch worker status 로 그 worker 를 본다`)
     throw new Refused(`같은 Task 에 더 새 dispatch ${newer} 가 있다. 그 dispatch 로 다시 부른다`)
   }
-  if (status === 'completed') throw new Refused(`dispatch ${dispatch} 는 completed 다. PR 이 열려 있으면 ${orchWord()} worker continue --dispatch ${shQuote(dispatch)} 를 쓴다`)
-  if (!LIVE_DISPATCH.has(status) && status !== 'failed' && status !== 'abandoned') throw new Refused(`dispatch 상태 ${status || '-'} 는 다시 띄울 대상이 아니다`)
+  if (status === "completed") throw new Refused(`dispatch ${dispatch} 는 completed 다. PR 이 열려 있으면 ${orchWord()} worker continue --dispatch ${shQuote(dispatch)} 를 쓴다`)
+  if (!LIVE_DISPATCH.has(status) && status !== "failed" && status !== "abandoned") throw new Refused(`dispatch 상태 ${status || "-"} 는 다시 띄울 대상이 아니다`)
   const terminal = text(worker.agentTerminalHandle) || text(head.assigneeHandle) || recorded.terminal || null
   const requested = recorded.effective?.alternation?.from ?? recorded.effective?.candidateOverride?.from ?? recorded
   return {
@@ -185,35 +185,35 @@ function target(dispatch: string, run: string, repoArg: string | null): Target {
 function selectionCheck(t: Target, given: string[]): string[] {
   const passthru = [...given]
   fillSelectionDefaults(t.spec, passthru)
-  const agent = passValue(passthru, '--agent')
-  const model = passValue(passthru, '--model')
-  const effort = passValue(passthru, '--effort')
+  const agent = passValue(passthru, "--agent")
+  const model = passValue(passthru, "--model")
+  const effort = passValue(passthru, "--effort")
   const sameSpec = !t.previous.spec || real(t.previous.spec) === real(t.spec)
   const continuation = sameSpec && t.previous.agent === agent && t.previous.model === model && (t.previous.effort ?? null) === effort
   const rejected = selectionReject(t.spec, passthru, t.repo, true, continuation)
   if (!rejected) return []
-  const textOf = readFileSync(t.spec, 'utf8')
+  const textOf = readFileSync(t.spec, "utf8")
   const document = readSpecFrontmatter(textOf)
-  if (document.format === 'invalid') throw new Refused(specDiagnostics(document, t.spec).join('\n'))
+  if (document.format === "invalid") throw new Refused(specDiagnostics(document, t.spec).join("\n"))
   const [selection] = selectionsOf(textOf)
-  const differs = !!selection && (selection.agent !== agent || selection.model !== model || (selection.effort === '기본' ? null : selection.effort) !== effort)
+  const differs = !!selection && (selection.agent !== agent || selection.model !== model || (selection.effort === "기본" ? null : selection.effort) !== effort)
   if (!differs) throw new Refused(`지시서의 \`worker 선택:\` 줄이 선택 검사를 통과하지 못한다: ${rejected}`)
-  if (document.format === 'frontmatter')
+  if (document.format === "frontmatter")
     return [
-      `RELAUNCH-FIX ${t.spec}:${selection.no} worker.agent: ${agent}, worker.model: ${model}, worker.effort: ${effort ?? '기본'}`,
-      '프론트매터의 worker 값을 고친 뒤 다시 부른다. 행의 후보가 아니면 worker.outside 에 이유를 적는다',
+      `RELAUNCH-FIX ${t.spec}:${selection.no} worker.agent: ${agent}, worker.model: ${model}, worker.effort: ${effort ?? "기본"}`,
+      "프론트매터의 worker 값을 고친 뒤 다시 부른다. 행의 후보가 아니면 worker.outside 에 이유를 적는다",
     ]
-  const line = textOf.split('\n')[selection.no - 1] ?? ''
+  const line = textOf.split("\n")[selection.no - 1] ?? ""
   const fixed = fixedSelectionLine(line, agent, model, effort)
   return [
-    `RELAUNCH-FIX ${t.spec}:${selection.no} ${fixed ?? '(형식이 달라 고칠 줄을 만들지 못했다)'}`,
+    `RELAUNCH-FIX ${t.spec}:${selection.no} ${fixed ?? "(형식이 달라 고칠 줄을 만들지 못했다)"}`,
     `  지금 줄: ${line}`,
     `  ${rejected}`,
-    '  지시서를 고친 뒤 같은 명령을 다시 부른다. 행의 후보가 아니면 `후보 밖: <이유>` 도 적는다',
+    "  지시서를 고친 뒤 같은 명령을 다시 부른다. 행의 후보가 아니면 `후보 밖: <이유>` 도 적는다",
   ]
 }
 
-const SELECTION_OPTIONS = ['--agent', '--model', '--effort']
+const SELECTION_OPTIONS = ["--agent", "--model", "--effort"]
 const choosesWorker = (passthru: string[]) => SELECTION_OPTIONS.some((name) => passthru.includes(name))
 
 // 루프가 이 dispatch 의 한도를 기록했는지(lib/worker/worker-limited.ts). 읽지 못하면 기록이 없는 것으로 본다
@@ -228,7 +228,7 @@ function limitRecorded(t: Target): boolean {
 // 차례 4-1. 옛 worker 가 한도에 걸렸는지 돌려준다. 살아 있는 dispatch 가 사용 한도 화면에서 멈춰 있지 않으면 Refused(--working-ack 이 있으면 통과)
 function limitCheck(t: Target, workingAck: string | null): boolean {
   if (!LIVE_DISPATCH.has(t.status) || workingAck !== null) return limitRecorded(t)
-  const ack = '일부러 바꾸는 것이면 --working-ack <이유> 를 준다'
+  const ack = "일부러 바꾸는 것이면 --working-ack <이유> 를 준다"
   const startOptions = objectOr(t.shown.worker).startOptions
   if (t.terminal && isStructured(t.terminal, startOptions)) {
     const seen = structuredScreen(t.shown)
@@ -236,7 +236,7 @@ function limitCheck(t: Target, workingAck: string | null): boolean {
     return true
   }
   if (!t.terminal) throw new Refused(`살아 있는 dispatch 의 터미널을 몰라 사용 한도 화면인지 볼 수 없다. ${ack}`)
-  const read = orcaJson<Json>(['terminal', 'read', '--terminal', t.terminal, '--screen', '--limit', '40'])
+  const read = orcaJson<Json>(["terminal", "read", "--terminal", t.terminal, "--screen", "--limit", "40"])
   if (!read.ok) throw new Refused(`옛 터미널 ${t.terminal} 의 화면을 읽지 못해 사용 한도인지 볼 수 없다: ${read.error}. ${ack}`)
   const lines = screenLines(read.data)
   if (!limitedScreen(lines)) throw new Refused(`살아 있는 dispatch 가 사용 한도 화면에서 멈춰 있지 않다(정상 작업 중일 수 있다). ${ack}`, lines.filter((l) => l.trim()).slice(-SCREEN_SHOWN))
@@ -260,7 +260,7 @@ async function closeReopenedShells(worktree: string, before: Set<string>): Promi
       const handle = text(row.handle)
       if (!handle || before.has(handle) || failed.has(handle) || row.worktreePath !== worktree || row.agentIdentity) continue
       before.add(handle)
-      if (closeTerminal(handle, { mode: 'result' }).ok) out(`RELAUNCH-SHELL ${handle} Orca 가 다시 연 빈 셸을 닫았다`)
+      if (closeTerminal(handle, { mode: "result" }).ok) out(`RELAUNCH-SHELL ${handle} Orca 가 다시 연 빈 셸을 닫았다`)
       else failed.add(handle)
     }
     const left = deadline - Date.now()
@@ -292,76 +292,76 @@ type Args = {
   passthru: string[]
 }
 
-function parse(argv: string[]): Args | 'help' | string {
-  const split = argv.includes('--') ? argv.indexOf('--') : argv.length
+function parse(argv: string[]): Args | "help" | string {
+  const split = argv.includes("--") ? argv.indexOf("--") : argv.length
   const passthru = argv.slice(split + 1)
   const options = {
     ...MAIN_GUARD_OPTIONS,
-    dispatch: { type: 'string' },
-    run: { type: 'string' },
-    repo: { type: 'string' },
-    limited: { type: 'boolean', default: false },
-    'dirty-ack': { type: 'string' },
-    'working-ack': { type: 'string' },
-    'lint-ack': { type: 'string' },
-    'grade-ack': { type: 'string' },
-    watch: { type: 'string' },
-    help: { type: 'boolean', short: 'h' },
+    dispatch: { type: "string" },
+    run: { type: "string" },
+    repo: { type: "string" },
+    limited: { type: "boolean", default: false },
+    "dirty-ack": { type: "string" },
+    "working-ack": { type: "string" },
+    "lint-ack": { type: "string" },
+    "grade-ack": { type: "string" },
+    watch: { type: "string" },
+    help: { type: "boolean", short: "h" },
   } as const
   let values
   try {
-    values = parseArgs({ args: expandArgs(argv.slice(0, split), options, ['dirty-ack', 'working-ack', 'lint-ack', 'grade-ack']), options }).values
+    values = parseArgs({ args: expandArgs(argv.slice(0, split), options, ["dirty-ack", "working-ack", "lint-ack", "grade-ack"]), options }).values
   } catch (e) {
     return (e as Error).message
   }
-  if (values.help) return 'help'
-  if (!values.dispatch) return '--dispatch 가 필요하다'
-  if (!/^[\w.-]+$/.test(values.dispatch) || values.dispatch.startsWith('.')) return `dispatch id 형식이 아니다: ${values.dispatch}`
-  if (!values.run) return '--run 이 필요하다. 코디네이터 터미널에서 orch worker relaunch 로 부른다'
-  if (choosesWorker(passthru) && (!passValue(passthru, '--agent') || !passValue(passthru, '--model')))
-    return '조합을 직접 고르면 -- 뒤에 --agent 와 --model 을 함께 준다. 모두 빼면 다음 제공자로 띄운다'
-  for (const name of ['--terminal', '--task', '--retry-of', '--worktree', '--spec']) {
+  if (values.help) return "help"
+  if (!values.dispatch) return "--dispatch 가 필요하다"
+  if (!/^[\w.-]+$/.test(values.dispatch) || values.dispatch.startsWith(".")) return `dispatch id 형식이 아니다: ${values.dispatch}`
+  if (!values.run) return "--run 이 필요하다. 코디네이터 터미널에서 orch worker relaunch 로 부른다"
+  if (choosesWorker(passthru) && (!passValue(passthru, "--agent") || !passValue(passthru, "--model")))
+    return "조합을 직접 고르면 -- 뒤에 --agent 와 --model 을 함께 준다. 모두 빼면 다음 제공자로 띄운다"
+  for (const name of ["--terminal", "--task", "--retry-of", "--worktree", "--spec"]) {
     if (passthru.includes(name)) return `${name} 는 relaunch 가 정한다. -- 뒤에 주지 않는다`
   }
-  const ack = (name: 'dirty-ack' | 'working-ack' | 'lint-ack' | 'grade-ack') => (values[name] === undefined ? null : String(values[name]).trim())
-  if (ack('dirty-ack') === '' || ack('working-ack') === '' || ack('lint-ack') === '' || ack('grade-ack') === '') return '--dirty-ack, --working-ack, --lint-ack, --grade-ack 에는 이유를 적는다'
-  if (values.watch !== undefined && !/^\d+$/.test(values.watch)) return '--watch 는 초 단위 정수다'
+  const ack = (name: "dirty-ack" | "working-ack" | "lint-ack" | "grade-ack") => (values[name] === undefined ? null : String(values[name]).trim())
+  if (ack("dirty-ack") === "" || ack("working-ack") === "" || ack("lint-ack") === "" || ack("grade-ack") === "") return "--dirty-ack, --working-ack, --lint-ack, --grade-ack 에는 이유를 적는다"
+  if (values.watch !== undefined && !/^\d+$/.test(values.watch)) return "--watch 는 초 단위 정수다"
   return {
     dispatch: values.dispatch,
     run: values.run,
     repo: values.repo ?? null,
     limited: values.limited,
-    dirtyAck: ack('dirty-ack'),
-    workingAck: ack('working-ack'),
-    lintAck: ack('lint-ack'),
-    gradeAck: ack('grade-ack'),
+    dirtyAck: ack("dirty-ack"),
+    workingAck: ack("working-ack"),
+    lintAck: ack("lint-ack"),
+    gradeAck: ack("grade-ack"),
     watch: values.watch ?? null,
-    notMain: values['not-main'],
+    notMain: values["not-main"],
     passthru,
   }
 }
 
 // 같은 명령을 다시 부르는 줄(NEXT)
 function again(a: Args): string {
-  const parts = [orchWord(), 'worker', 'relaunch', '--dispatch', a.dispatch]
-  if (a.repo) parts.push('--repo', a.repo)
-  if (a.limited && !choosesWorker(a.passthru)) parts.push('--limited')
-  if (a.dirtyAck) parts.push('--dirty-ack', a.dirtyAck)
-  if (a.workingAck) parts.push('--working-ack', a.workingAck)
-  if (a.lintAck) parts.push('--lint-ack', a.lintAck)
-  if (a.gradeAck) parts.push('--grade-ack', a.gradeAck)
-  if (a.watch !== null) parts.push('--watch', a.watch)
-  if (a.notMain !== undefined) parts.push('--not-main', a.notMain)
-  return [...parts.map((p, i) => (i === 0 ? p : shQuote(p))), ...(a.passthru.length ? ['--', ...a.passthru.map(shQuote)] : [])].join(' ')
+  const parts = [orchWord(), "worker", "relaunch", "--dispatch", a.dispatch]
+  if (a.repo) parts.push("--repo", a.repo)
+  if (a.limited && !choosesWorker(a.passthru)) parts.push("--limited")
+  if (a.dirtyAck) parts.push("--dirty-ack", a.dirtyAck)
+  if (a.workingAck) parts.push("--working-ack", a.workingAck)
+  if (a.lintAck) parts.push("--lint-ack", a.lintAck)
+  if (a.gradeAck) parts.push("--grade-ack", a.gradeAck)
+  if (a.watch !== null) parts.push("--watch", a.watch)
+  if (a.notMain !== undefined) parts.push("--not-main", a.notMain)
+  return [...parts.map((p, i) => (i === 0 ? p : shQuote(p))), ...(a.passthru.length ? ["--", ...a.passthru.map(shQuote)] : [])].join(" ")
 }
 
 export async function main(argv: string[], execute: typeof runAsync = runAsync): Promise<number> {
   const a = parse(argv)
-  if (a === 'help') {
+  if (a === "help") {
     out(USAGE)
     return 0
   }
-  if (typeof a === 'string') {
+  if (typeof a === "string") {
     process.stderr.write(`${USAGE}\nrelaunch-worker: ${a}\n`)
     return 2
   }
@@ -410,23 +410,23 @@ function recordLimit(a: Args, t: Target): void {
 
 // 띄우는 자식 launch-worker 의 공통 인자
 function childArgs(a: Args, t: Target, retry: boolean): string[] {
-  const args = ['--spec', t.spec, '--repo', t.repo, '--task', t.task, ...(retry ? ['--retry-of', t.dispatch] : []), '--run', t.run]
-  if (a.lintAck) args.push('--lint-ack', a.lintAck)
-  if (a.gradeAck) args.push('--grade-ack', a.gradeAck)
+  const args = ["--spec", t.spec, "--repo", t.repo, "--task", t.task, ...(retry ? ["--retry-of", t.dispatch] : []), "--run", t.run]
+  if (a.lintAck) args.push("--lint-ack", a.lintAck)
+  if (a.gradeAck) args.push("--grade-ack", a.gradeAck)
   const skipped = choosesWorker(a.passthru) ? [] : exhaustedProviders(a, t)
-  if (skipped.length) args.push('--limited-provider', skipped.join(','))
-  if (a.notMain !== undefined) args.push('--not-main', a.notMain)
+  if (skipped.length) args.push("--limited-provider", skipped.join(","))
+  if (a.notMain !== undefined) args.push("--not-main", a.notMain)
   return args
 }
 
 function relay(result: { stdout: string; stderr: string }): void {
-  if (result.stdout) process.stdout.write(result.stdout.endsWith('\n') ? result.stdout : `${result.stdout}\n`)
-  if (result.stderr) process.stderr.write(result.stderr.endsWith('\n') ? result.stderr : `${result.stderr}\n`)
+  if (result.stdout) process.stdout.write(result.stdout.endsWith("\n") ? result.stdout : `${result.stdout}\n`)
+  if (result.stderr) process.stderr.write(result.stderr.endsWith("\n") ? result.stderr : `${result.stderr}\n`)
 }
 
 async function relaunch(given: Args, t: Target, execute: typeof runAsync): Promise<number> {
   let a = given
-  const launcher = process.env.LAUNCH_WORKER || scriptPath('launch-worker')
+  const launcher = process.env.LAUNCH_WORKER || scriptPath("launch-worker")
   const env = shortEnv()
   try {
     out(`RELAUNCH-TARGET ${t.dispatch} task=${t.task} status=${t.status} worktree=${t.worktree} spec=${t.spec}`)
@@ -439,11 +439,11 @@ async function relaunch(given: Args, t: Target, execute: typeof runAsync): Promi
     }
     let others: string
     try {
-      others = leftTerminals(t.worktree, t.terminal ?? '')
+      others = leftTerminals(t.worktree, t.terminal ?? "")
     } catch (e) {
-      throw new Refused(`남은 터미널을 확인하지 못했다: ${(e as Error).message.replace(/^거부: /, '')}`)
+      throw new Refused(`남은 터미널을 확인하지 못했다: ${(e as Error).message.replace(/^거부: /, "")}`)
     }
-    if (others) throw new Refused('워크트리에 옛 worker 밖의 터미널이 있다. 누구의 것인지 보고 닫은 뒤 다시 부른다', others.split('\n'))
+    if (others) throw new Refused("워크트리에 옛 worker 밖의 터미널이 있다. 누구의 것인지 보고 닫은 뒤 다시 부른다", others.split("\n"))
     const dirty = uncommitted(t.worktree)
     if (dirty.length && a.dirtyAck === null) {
       const shown = dirty.slice(0, SHOWN)
@@ -451,22 +451,22 @@ async function relaunch(given: Args, t: Target, execute: typeof runAsync): Promi
       throw new Refused(`워크트리에 커밋 안 된 변경이 ${dirty.length}개 있다. 새 worker 가 이어받을 변경이면 --dirty-ack <이유> 를 준다`, shown)
     }
     // 6-1. 옛 dispatch 로 이력을 찾게 --retry-of 를 준다. 띄우지 않으므로 Task 상태와 상관없다
-    const pre = await execute(scriptCommand(launcher, [...childArgs(a, t, true), '--preflight', '--', ...a.passthru]), {
+    const pre = await execute(scriptCommand(launcher, [...childArgs(a, t, true), "--preflight", "--", ...a.passthru]), {
       timeoutMs: LAUNCH_MS,
       env,
     })
     if (pre.code !== 0 || !/^PREFLIGHT-OK$/m.test(pre.stdout)) {
       relay(pre)
-      const modelRefusal = /^(?:거부:|REFUSED) (MODEL-(?:UNAVAILABLE|OUTDATED).*|EFFORT-UNAVAILABLE.*)$/m.exec(pre.stdout + '\n' + pre.stderr)
+      const modelRefusal = /^(?:거부:|REFUSED) (MODEL-(?:UNAVAILABLE|OUTDATED).*|EFFORT-UNAVAILABLE.*)$/m.exec(pre.stdout + "\n" + pre.stderr)
       if (modelRefusal) throw new Refused(modelRefusal[1])
-      if (/^USAGE-LIMIT /m.test(pre.stdout)) throw new Refused('사용 한도가 남은 제공자가 없다. 위 한도와 풀리는 시각을 사용자에게 알린다')
+      if (/^USAGE-LIMIT /m.test(pre.stdout)) throw new Refused("사용 한도가 남은 제공자가 없다. 위 한도와 풀리는 시각을 사용자에게 알린다")
       throw new Refused(`launch-worker 의 띄우기 전 검사가 종료 코드 ${pre.code} 로 멈췄다. 위 거부를 고친 뒤 같은 명령을 다시 부른다`)
     }
   } catch (e) {
     return refused(e)
   }
 
-  const guard = guardWrite(t.repo, 'worker launch', a.notMain, { worktree: t.worktree })
+  const guard = guardWrite(t.repo, "worker launch", a.notMain, { worktree: t.worktree })
   if (guard.code !== 0) return guard.code
 
   const next = again(a)
@@ -478,14 +478,14 @@ async function relaunch(given: Args, t: Target, execute: typeof runAsync): Promi
     return 1
   }
   if (LIVE_DISPATCH.has(t.status)) {
-    const abandoned = orcaJson<Json>(['orchestration', 'worker-abandon', '--dispatch', t.dispatch])
+    const abandoned = orcaJson<Json>(["orchestration", "worker-abandon", "--dispatch", t.dispatch])
     if (!abandoned.ok) {
       // 오류여도 abandon 이 됐을 수 있다. 아직 살아 있다고 확인했을 때만 표시를 거둔다
-      const reread = orcaJson<Json>(['orchestration', 'worker-show', '--dispatch', t.dispatch])
-      const now = reread.ok ? text(objectOr(objectOr(reread.data).dispatch).status) : ''
+      const reread = orcaJson<Json>(["orchestration", "worker-show", "--dispatch", t.dispatch])
+      const now = reread.ok ? text(objectOr(objectOr(reread.data).dispatch).status) : ""
       const stillLive = LIVE_DISPATCH.has(now)
       if (stillLive) releaseRelaunch(t.repo, t.dispatch)
-      const kept = stillLive ? '옛 worker 는 그대로다' : `dispatch 상태 ${now || '확인 못 함'}. 워크트리 보존 표시는 남겼다`
+      const kept = stillLive ? "옛 worker 는 그대로다" : `dispatch 상태 ${now || "확인 못 함"}. 워크트리 보존 표시는 남겼다`
       out(`RELAUNCH-FAIL abandon 옛 dispatch 를 abandon 하지 못했다: ${abandoned.error}. ${kept} NEXT ${next}`)
       return 1
     }
@@ -498,22 +498,22 @@ async function relaunch(given: Args, t: Target, execute: typeof runAsync): Promi
     return 1
   }
   if (t.terminal && listed.has(t.terminal)) {
-    const closed = closeTerminal(t.terminal, { mode: 'result' })
+    const closed = closeTerminal(t.terminal, { mode: "result" })
     if (!closed.ok) {
       out(`RELAUNCH-FAIL close 옛 터미널 ${t.terminal} 을 닫지 못했다: ${closed.error} NEXT orca terminal close --terminal ${shQuote(t.terminal)} 뒤 ${next}`)
       return 1
     }
     const stuck = await closeReopenedShells(t.worktree, listed)
     if (stuck.length) {
-      out(`RELAUNCH-FAIL close 옛 터미널을 닫은 뒤 생긴 터미널 ${stuck.join(', ')} 을 닫지 못했다 NEXT ${stuck.map((h) => `orca terminal close --terminal ${shQuote(h)}`).join(' && ')} 뒤 ${next}`)
+      out(`RELAUNCH-FAIL close 옛 터미널을 닫은 뒤 생긴 터미널 ${stuck.join(", ")} 을 닫지 못했다 NEXT ${stuck.map((h) => `orca terminal close --terminal ${shQuote(h)}`).join(" && ")} 뒤 ${next}`)
       return 1
     }
   }
-  const tasks = orcaJson<Json>(['orchestration', 'task-list', '--run', t.run])
+  const tasks = orcaJson<Json>(["orchestration", "task-list", "--run", t.run])
   const list = tasks.ok ? objectOr(tasks.data).tasks : null
   const taskStatus = text(objectOr((Array.isArray(list) ? list : []).find((row) => objectOr(row).id === t.task)).status)
   if (!taskStatus) {
-    out(`RELAUNCH-FAIL task Task ${t.task} 의 상태를 읽지 못했다${tasks.ok ? '' : `: ${tasks.error}`} NEXT ${next}`)
+    out(`RELAUNCH-FAIL task Task ${t.task} 의 상태를 읽지 못했다${tasks.ok ? "" : `: ${tasks.error}`} NEXT ${next}`)
     return 1
   }
   if (!TASK_STARTABLE.has(taskStatus)) {
@@ -522,10 +522,10 @@ async function relaunch(given: Args, t: Target, execute: typeof runAsync): Promi
     )
     return 1
   }
-  const args = childArgs(a, t, taskStatus === 'failed' || taskStatus === 'blocked')
-  if (a.watch !== null) args.push('--watch', a.watch)
-  if (a.dirtyAck) args.push('--dirty-ack', a.dirtyAck)
-  const launched = await execute(scriptCommand(launcher, [...args, '--', ...a.passthru]), {
+  const args = childArgs(a, t, taskStatus === "failed" || taskStatus === "blocked")
+  if (a.watch !== null) args.push("--watch", a.watch)
+  if (a.dirtyAck) args.push("--dirty-ack", a.dirtyAck)
+  const launched = await execute(scriptCommand(launcher, [...args, "--", ...a.passthru]), {
     timeoutMs: Number(a.watch ?? 90) * 1000 + LAUNCH_MS,
     env,
   })

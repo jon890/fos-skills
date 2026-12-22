@@ -1,19 +1,19 @@
 // 창에서 프로세스로 불러 orch 와 같은 캐시·잠금으로 표시용 gh 조회를 실행한다.
 // 사용법: node github.ts prs|url
 // cwd 는 현재 세션의 저장소다. stdout 과 종료 코드는 gh 결과 그대로이고 쓰는 명령은 받지 않는다.
-import { gh } from '../../../skills/orch/scripts/lib/github/gh.ts'
-import { mainCheckout } from '../../../skills/orch/scripts/lib/git.ts'
-import { orchDir } from '../../../skills/orch/scripts/lib/paths.ts'
-import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { gh } from "../../../skills/orch/scripts/lib/github/gh.ts"
+import { mainCheckout } from "../../../skills/orch/scripts/lib/git.ts"
+import { orchDir } from "../../../skills/orch/scripts/lib/paths.ts"
+import { createHash } from "node:crypto"
+import { existsSync } from "node:fs"
+import { homedir } from "node:os"
+import { isAbsolute, join } from "node:path"
 
 // 열린 PR 조회의 한도와 칸. 세션 마무리(skills/orch/scripts/session/report.ts)도 같은 값으로 GitHub 포트를 부른다
 export const PR_LIMIT = 30
-export const PR_FIELDS = 'number,title,isDraft,mergeStateStatus,headRefName,statusCheckRollup,author'
-export const PR_ARGS = ['pr', 'list', '--state', 'open', '--limit', String(PR_LIMIT), '--json', PR_FIELDS]
-export const URL_ARGS = ['repo', 'view', '--json', 'url', '--jq', '.url']
+export const PR_FIELDS = "number,title,isDraft,mergeStateStatus,headRefName,statusCheckRollup,author"
+export const PR_ARGS = ["pr", "list", "--state", "open", "--limit", String(PR_LIMIT), "--json", PR_FIELDS]
+export const URL_ARGS = ["repo", "view", "--json", "url", "--jq", ".url"]
 
 const queries: Record<string, string[]> = { prs: PR_ARGS, url: URL_ARGS }
 
@@ -29,9 +29,9 @@ const realDeps: CacheDeps = { exists: existsSync, orchDir: (repo) => orchDir(rep
 export function cacheOrchDir(repo: string, env: Record<string, string | undefined>, deps: CacheDeps = realDeps): string | undefined {
   if (env.ORCH_DIR || deps.exists(deps.orchDir(repo))) return undefined
   const configured = env.XDG_CACHE_HOME
-  const cache = configured && isAbsolute(configured) ? configured : join(deps.home(), '.cache')
-  const key = createHash('sha256').update(deps.mainCheckout(repo)).digest('hex')
-  return join(cache, 'fos-skills', 'work-board', key)
+  const cache = configured && isAbsolute(configured) ? configured : join(deps.home(), ".cache")
+  const key = createHash("sha256").update(deps.mainCheckout(repo)).digest("hex")
+  return join(cache, "fos-skills", "work-board", key)
 }
 
 // 테스트가 같은 프로세스에서 부를 수 있게 출력과 gh 호출을 받는다. 반환은 종료 코드다.
@@ -47,7 +47,7 @@ export type GithubIo = {
 export function main(argv: string[], io: GithubIo): number {
   const query = queryOf(argv)
   if (!query) {
-    io.stderr('사용법: github.ts prs|url\n')
+    io.stderr("사용법: github.ts prs|url\n")
     return 2
   }
   const dir = cacheOrchDir(io.cwd, io.env, io.deps)

@@ -9,19 +9,19 @@
 // 저장 뒤에 맡은 살아 있는 작업이 목록에서 빠지지 않는다.
 // hook 은 보내려는 handle 을 살아 있는 handle 로 넘긴다. 캐시가 없거나 손상됐으면 정상 조회로 돌아간다.
 
-import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { isObject } from '../../core/json.ts'
-import { machineDir } from '../machine/machine.ts'
-import { orcaBin } from '../orca.ts'
+import { createHash } from "node:crypto"
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { isObject } from "../../core/json.ts"
+import { machineDir } from "../machine/machine.ts"
+import { orcaBin } from "../orca.ts"
 
 export type RunInfo = { id: string; updated_at?: unknown }
 type Row = Record<string, unknown>
 const OLD_MS = 600_000
 
 function settled(rows: Row[]): boolean {
-  return rows.every((r) => ['completed', 'failed', 'abandoned', 'canceled'].includes(String(r.dispatchStatus)) && !['working', 'ready'].includes(String(r.workerState)))
+  return rows.every((r) => ["completed", "failed", "abandoned", "canceled"].includes(String(r.dispatchStatus)) && !["working", "ready"].includes(String(r.workerState)))
 }
 
 function handles(row: Row): unknown[] {
@@ -29,16 +29,16 @@ function handles(row: Row): unknown[] {
 }
 
 export type WorkerProbe = { workers: readonly Row[]; complete: boolean; total: number | null }
-export type ProbeDecision = { use: 'cache' } | { use: 'page'; rows: Row[] } | { use: 'reread' }
+export type ProbeDecision = { use: "cache" } | { use: "page"; rows: Row[] } | { use: "reread" }
 
 function dispatchIdOf(row: Row): string | null {
-  return typeof row.dispatchId === 'string' && row.dispatchId !== '' ? row.dispatchId : null
+  return typeof row.dispatchId === "string" && row.dispatchId !== "" ? row.dispatchId : null
 }
 
 // worker-list --run --limit 1 응답. scope 가 flag 가 아니거나 형식이 아니면 null 이다.
 // 한 행만 받았는데 다음 쪽이 없다고 적히지 않았으면 전체를 받은 것으로 보지 않는다.
 export function probeFromList(result: Record<string, unknown>, limit: number): WorkerProbe | null {
-  if (!isObject(result.scope) || result.scope.source !== 'flag' || !Array.isArray(result.workers)) return null
+  if (!isObject(result.scope) || result.scope.source !== "flag" || !Array.isArray(result.workers)) return null
   const workers: Row[] = []
   for (const row of result.workers) {
     if (!isObject(row)) return null
@@ -47,8 +47,8 @@ export function probeFromList(result: Record<string, unknown>, limit: number): W
   const page = isObject(result.page) ? result.page : {}
   const next = page.nextCursor
   const hasMore = page.hasMore
-  const total = typeof page.total === 'number' && Number.isInteger(page.total) && page.total >= 0 ? page.total : null
-  const noNext = typeof next !== 'string' || next === ''
+  const total = typeof page.total === "number" && Number.isInteger(page.total) && page.total >= 0 ? page.total : null
+  const noNext = typeof next !== "string" || next === ""
   const complete = noNext && hasMore !== true && (hasMore === false || (total !== null && total === workers.length) || workers.length < limit)
   return { workers, complete, total }
 }
@@ -73,33 +73,33 @@ function sameDispatchSet(cached: readonly Row[], workers: readonly Row[]): boole
 
 // 최근 dispatch 와 행 수가 저장분과 같으면 cache. 응답이 그 Run 의 전체면 page. 아니면 다시 읽는다.
 export function decideProbe(cached: readonly Row[], probe: WorkerProbe): ProbeDecision {
-  if (probe.total !== null && probe.complete && probe.total !== probe.workers.length) return { use: 'reread' }
+  if (probe.total !== null && probe.complete && probe.total !== probe.workers.length) return { use: "reread" }
   const head = probe.workers[0]
   const headId = head ? dispatchIdOf(head) : null
   const headKnown = headId !== null && cached.some((row) => dispatchIdOf(row) === headId)
   if (probe.total !== null) {
     const sameSize = probe.total === cached.length
     const empty = probe.total === 0 && probe.workers.length === 0 && cached.length === 0
-    if (sameSize && (headKnown || empty)) return { use: 'cache' }
-    if (probe.complete) return { use: 'page', rows: [...probe.workers] }
-    return { use: 'reread' }
+    if (sameSize && (headKnown || empty)) return { use: "cache" }
+    if (probe.complete) return { use: "page", rows: [...probe.workers] }
+    return { use: "reread" }
   }
-  if (!probe.complete) return headKnown ? { use: 'cache' } : { use: 'reread' }
-  if (sameDispatchSet(cached, probe.workers)) return { use: 'cache' }
-  return { use: 'page', rows: [...probe.workers] }
+  if (!probe.complete) return headKnown ? { use: "cache" } : { use: "reread" }
+  if (sameDispatchSet(cached, probe.workers)) return { use: "cache" }
+  return { use: "page", rows: [...probe.workers] }
 }
 
 export class WorkerRunCache {
   private file(run: RunInfo): string {
-    const key = createHash('sha256').update(`${orcaBin()}\0${run.id}`).digest('hex')
-    return join(machineDir(), 'worker-runs', `${key}.json`)
+    const key = createHash("sha256").update(`${orcaBin()}\0${run.id}`).digest("hex")
+    return join(machineDir(), "worker-runs", `${key}.json`)
   }
 
   read(run: RunInfo, live: ReadonlySet<unknown>): Row[] | null {
     try {
-      const data = JSON.parse(readFileSync(this.file(run), 'utf8'))
+      const data = JSON.parse(readFileSync(this.file(run), "utf8"))
       if (!this.old(run) || data.updated !== run.updated_at || !Array.isArray(data.rows)) return null
-      if (!data.rows.every((r: unknown) => r && typeof r === 'object' && !Array.isArray(r))) return null
+      if (!data.rows.every((r: unknown) => r && typeof r === "object" && !Array.isArray(r))) return null
       if (!settled(data.rows)) return null
       if (data.rows.some((r: Row) => handles(r).some((h) => h && live.has(h)))) return null
       return data.rows
@@ -109,7 +109,7 @@ export class WorkerRunCache {
   }
 
   private old(run: RunInfo): boolean {
-    const at = typeof run.updated_at === 'string' ? Date.parse(run.updated_at) : NaN
+    const at = typeof run.updated_at === "string" ? Date.parse(run.updated_at) : NaN
     return Number.isFinite(at) && Date.now() - at >= OLD_MS
   }
 
@@ -117,7 +117,7 @@ export class WorkerRunCache {
     if (!this.old(run) || !settled(rows)) return
     try {
       const file = this.file(run)
-      mkdirSync(join(machineDir(), 'worker-runs'), { recursive: true })
+      mkdirSync(join(machineDir(), "worker-runs"), { recursive: true })
       writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify({ updated: run.updated_at, rows }))
       renameSync(`${file}.${process.pid}.tmp`, file)
     } catch {

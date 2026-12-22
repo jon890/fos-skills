@@ -28,13 +28,13 @@
 //
 // 종료 코드: 0 통과, 1 오버레이를 찾지 못함(개인 오버레이나 그 줄, 가리킨 파일이 없음), 2 사용법 오류, 3 형식 오류.
 
-import { readFileSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { parseArgs } from 'node:util'
-import { isMain, write } from './io.ts'
-import { findOverlay, moveHint } from './overlay_path.ts'
+import { readFileSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { parseArgs } from "node:util"
+import { isMain, write } from "./io.ts"
+import { findOverlay, moveHint } from "./overlay_path.ts"
 
-export const POINTER = 'fos-home-infra 오버레이:'
+export const POINTER = "fos-home-infra 오버레이:"
 
 type Json = Record<string, any>
 
@@ -42,15 +42,15 @@ export class OverlayError extends Error {}
 
 // 개인 오버레이 본문에서 fos-home-infra 오버레이 경로를 찾는다. `~/` 는 이 맥의 홈으로 푼다
 export function pointerPath(text: string, home: string): string | null {
-  for (const line of text.split('\n')) {
+  for (const line of text.split("\n")) {
     const at = line.indexOf(POINTER)
     if (at < 0) continue
     const value = line
       .slice(at + POINTER.length)
       .trim()
-      .replace(/^`|`$/g, '')
+      .replace(/^`|`$/g, "")
     if (!value) continue
-    return value.startsWith('~/') ? `${home}/${value.slice(2)}` : value
+    return value.startsWith("~/") ? `${home}/${value.slice(2)}` : value
   }
   return null
 }
@@ -58,7 +58,7 @@ export function pointerPath(text: string, home: string): string | null {
 // 첫 ```json 블록을 읽는다
 export function jsonBlock(text: string): unknown {
   const m = /^```json[ \t]*\n([\s\S]*?)^```/m.exec(text)
-  if (!m) throw new OverlayError('```json 코드 블록이 없다')
+  if (!m) throw new OverlayError("```json 코드 블록이 없다")
   try {
     return JSON.parse(m[1])
   } catch (error) {
@@ -66,8 +66,8 @@ export function jsonBlock(text: string): unknown {
   }
 }
 
-const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
-const isStr = (v: unknown): v is string => typeof v === 'string' && v.length > 0
+const isObj = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v)
+const isStr = (v: unknown): v is string => typeof v === "string" && v.length > 0
 const isStrList = (v: unknown): v is string[] => Array.isArray(v) && v.every(isStr)
 
 // 값을 검사한다. 틀린 곳을 모두 모아 던진다
@@ -76,18 +76,18 @@ export function validate(value: unknown): Json {
   const need = (ok: boolean, key: string, what: string) => {
     if (!ok) errors.push(`${key}: ${what}`)
   }
-  if (!isObj(value)) throw new OverlayError('최상위가 객체가 아니다')
-  for (const key of ['host', 'lock', 'checkout']) need(isStr(value[key]), key, '비지 않은 문자열이어야 한다')
-  need(isStr(value.daily_prune) && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.daily_prune), 'daily_prune', '"HH:MM" 이어야 한다')
+  if (!isObj(value)) throw new OverlayError("최상위가 객체가 아니다")
+  for (const key of ["host", "lock", "checkout"]) need(isStr(value[key]), key, "비지 않은 문자열이어야 한다")
+  need(isStr(value.daily_prune) && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.daily_prune), "daily_prune", '"HH:MM" 이어야 한다')
   const backup = value.backup
-  need(isObj(backup) && isStr(backup.root) && isStr(backup.rules) && isStr(backup.section), 'backup', 'root, rules, section 문자열이 있어야 한다')
+  need(isObj(backup) && isStr(backup.root) && isStr(backup.rules) && isStr(backup.section), "backup", "root, rules, section 문자열이 있어야 한다")
   need(
     Array.isArray(value.owned_images) &&
       value.owned_images.every((i: unknown) => isObj(i) && isStr(i.pattern) && isStr(i.owner) && (i.keep === undefined || (Number.isInteger(i.keep) && i.keep >= 0))),
-    'owned_images',
-    '{ pattern, owner, keep? } 목록이어야 한다',
+    "owned_images",
+    "{ pattern, owner, keep? } 목록이어야 한다",
   )
-  need(Array.isArray(value.owned_paths) && value.owned_paths.every((i: unknown) => isObj(i) && isStr(i.path) && isStr(i.owner)), 'owned_paths', '{ path, owner } 목록이어야 한다')
+  need(Array.isArray(value.owned_paths) && value.owned_paths.every((i: unknown) => isObj(i) && isStr(i.path) && isStr(i.owner)), "owned_paths", "{ path, owner } 목록이어야 한다")
   const ci = value.configured_images
   need(
     isObj(ci) &&
@@ -96,26 +96,26 @@ export function validate(value: unknown): Json {
       isStrList(ci.settings) &&
       Array.isArray(ci.content_tags) &&
       ci.content_tags.every((t: unknown) => isObj(t) && isStr(t.name) && isStrList(t.files) && Number.isInteger(t.length) && t.length > 0),
-    'configured_images',
-    'compose, dockerfile, settings 목록과 content_tags[{ name, files, length }] 가 있어야 한다',
+    "configured_images",
+    "compose, dockerfile, settings 목록과 content_tags[{ name, files, length }] 가 있어야 한다",
   )
   need(
     Array.isArray(value.repos) &&
       value.repos.length > 0 &&
       value.repos.every(
-        (r: unknown) => isObj(r) && isStr(r.path) && (r.survey_only === undefined || typeof r.survey_only === 'boolean') && (r.build_worktrees === undefined || isStrList(r.build_worktrees)),
+        (r: unknown) => isObj(r) && isStr(r.path) && (r.survey_only === undefined || typeof r.survey_only === "boolean") && (r.build_worktrees === undefined || isStrList(r.build_worktrees)),
       ),
-    'repos',
-    '{ path, survey_only?, build_worktrees? } 가 하나 이상 있어야 한다',
+    "repos",
+    "{ path, survey_only?, build_worktrees? } 가 하나 이상 있어야 한다",
   )
   const h = value.hermes
   need(
     isObj(h) && isStr(h.container) && isStr(h.data) && isStrList(h.delete) && h.delete.length > 0 && isStrList(h.linked) && h.linked.length > 0,
-    'hermes',
-    'container, data 문자열과 delete, linked argv 목록이 있어야 한다',
+    "hermes",
+    "container, data 문자열과 delete, linked argv 목록이 있어야 한다",
   )
-  if (isObj(h) && isStrList(h.delete)) need(h.delete.includes('{session}'), 'hermes.delete', '"{session}" 낱말이 있어야 한다')
-  if (errors.length) throw new OverlayError(errors.join('\n'))
+  if (isObj(h) && isStrList(h.delete)) need(h.delete.includes("{session}"), "hermes.delete", '"{session}" 낱말이 있어야 한다')
+  if (errors.length) throw new OverlayError(errors.join("\n"))
   return value
 }
 
@@ -124,10 +124,10 @@ export type Located = { path: string } | { missing: string } | { error: string }
 // --overlay 가 없을 때 개인 오버레이를 따라가 fos-home-infra 오버레이 경로를 찾는다
 export function locate(home: string): Located {
   const found = findOverlay(home)
-  if (!found) return { missing: '개인 오버레이가 없다(~/.claude/overlays/machine-cleanup.md)' }
-  if ('error' in found) return { error: `개인 오버레이 자리를 확인하지 못했다: ${found.path} (${found.error})` }
-  if ('moveTo' in found) return { error: moveHint(found) }
-  const path = pointerPath(readFileSync(found.path, 'utf8'), home)
+  if (!found) return { missing: "개인 오버레이가 없다(~/.claude/overlays/machine-cleanup.md)" }
+  if ("error" in found) return { error: `개인 오버레이 자리를 확인하지 못했다: ${found.path} (${found.error})` }
+  if ("moveTo" in found) return { error: moveHint(found) }
+  const path = pointerPath(readFileSync(found.path, "utf8"), home)
   if (!path) return { missing: `개인 오버레이 ${found.path} 에 「${POINTER} <경로>」 줄이 없다` }
   return { path }
 }
@@ -135,24 +135,24 @@ export function locate(home: string): Located {
 export function main(argv: string[]): number {
   let values
   try {
-    values = parseArgs({ args: argv, options: { overlay: { type: 'string' }, 'json-out': { type: 'string' }, help: { type: 'boolean', short: 'h' } } }).values
+    values = parseArgs({ args: argv, options: { overlay: { type: "string" }, "json-out": { type: "string" }, help: { type: "boolean", short: "h" } } }).values
   } catch (error) {
     write(2, `usage: hs_overlay.ts [--overlay FILE] [--json-out FILE]\n${(error as Error).message}\n`)
     return 2
   }
   if (values.help) {
-    write(1, 'usage: hs_overlay.ts [--overlay FILE] [--json-out FILE]\nfos-home-infra 오버레이를 찾아 읽고 형식을 검사한다.\n')
+    write(1, "usage: hs_overlay.ts [--overlay FILE] [--json-out FILE]\nfos-home-infra 오버레이를 찾아 읽고 형식을 검사한다.\n")
     return 0
   }
   const home = process.env.HOME || homedir()
   let path = values.overlay
   if (!path) {
     const where = locate(home)
-    if ('missing' in where) {
+    if ("missing" in where) {
       write(2, `홈서버 오버레이를 찾지 못함: ${where.missing}. 홈서버는 조사도 정리도 하지 않는다\n`)
       return 1
     }
-    if ('error' in where) {
+    if ("error" in where) {
       write(2, `${where.error}. 홈서버는 조사도 정리도 하지 않는다\n`)
       return 3
     }
@@ -160,7 +160,7 @@ export function main(argv: string[]): number {
   }
   let text: string
   try {
-    text = readFileSync(path, 'utf8')
+    text = readFileSync(path, "utf8")
   } catch (error) {
     write(2, `홈서버 오버레이를 찾지 못함: ${path} (${(error as NodeJS.ErrnoException).code ?? error}). 홈서버는 조사도 정리도 하지 않는다\n`)
     return 1
@@ -174,7 +174,7 @@ export function main(argv: string[]): number {
     return 3
   }
   const out = `${JSON.stringify(config, null, 2)}\n`
-  if (values['json-out']) writeFileSync(values['json-out'], out)
+  if (values["json-out"]) writeFileSync(values["json-out"], out)
   write(1, out)
   return 0
 }

@@ -29,14 +29,14 @@
 // 로그인된 호스트 어디에도 그 저장소가 없으면 현재 디렉터리의 origin 으로 되돌아가고,
 // 저장소 밖이면 그 단계에서 실패한다. `gh_host.ts` 가 그때 stderr 로 알린다.
 
-import { join } from 'node:path'
-import { HostError, resolveHost } from './gh_host.ts'
-import { host, isMain, write } from './io.ts'
+import { join } from "node:path"
+import { HostError, resolveHost } from "./gh_host.ts"
+import { host, isMain, write } from "./io.ts"
 
 const HERE = import.meta.dirname
 
-const REVIEW_JQ = '[.[] | {id, body: .body[0:1000], state, author: .user.login}]'
-const COMMENT_JQ = '[.[] | {id, path, line, body: .body[0:500], author: .user.login, in_reply_to_id}]'
+const REVIEW_JQ = "[.[] | {id, body: .body[0:1000], state, author: .user.login}]"
+const COMMENT_JQ = "[.[] | {id, path, line, body: .body[0:500], author: .user.login, in_reply_to_id}]"
 
 const USAGE = `사용법:
     collect_review.ts <owner> <repo> <PR번호> [--carried-from <PR번호> ...] [--carried-marker 문구]
@@ -52,7 +52,7 @@ const USAGE = `사용법:
 function run(header: string, argv: string[], env: NodeJS.ProcessEnv): boolean {
   write(1, `${header}\n`)
   // 실행 파일을 띄우지 못하면 옛 Python 은 오류로 멈췄다. host.spawn 도 던진다
-  return host.spawn(argv, { env: { ...process.env, ...env }, stdout: 'inherit', stderr: 'inherit' }).code !== 0
+  return host.spawn(argv, { env: { ...process.env, ...env }, stdout: "inherit", stderr: "inherit" }).code !== 0
 }
 
 // Python str.isdigit 와 같다. 십진 숫자만 센다(위첨자 같은 digit 은 PR 번호가 아니라 다루지 않는다)
@@ -69,14 +69,14 @@ export function parseArgs(args: string[]): Parsed | null {
   let index = 0
   while (index < args.length) {
     const item = args[index]
-    if (item === '--carried-from') {
+    if (item === "--carried-from") {
       seenCarried = true
       index += 1
       while (index < args.length && isDigits(args[index])) {
         carried.push(args[index])
         index += 1
       }
-    } else if (item === '--carried-marker') {
+    } else if (item === "--carried-marker") {
       if (index + 1 >= args.length) return null
       marker = args[index + 1]
       index += 2
@@ -85,21 +85,21 @@ export function parseArgs(args: string[]): Parsed | null {
       index += 1
     }
   }
-  if (positional.length && positional[0].startsWith('https://')) {
+  if (positional.length && positional[0].startsWith("https://")) {
     let target: URL
     try {
       target = new URL(positional[0])
     } catch {
       return null
     }
-    const parts = target.pathname.replace(/^\/+|\/+$/g, '').split('/')
-    if (positional.length === 1 && parts.length === 4 && parts[2] === 'pull' && isDigits(parts[3]) && target.hostname) {
+    const parts = target.pathname.replace(/^\/+|\/+$/g, "").split("/")
+    if (positional.length === 1 && parts.length === 4 && parts[2] === "pull" && isDigits(parts[3]) && target.hostname) {
       positional = [`${target.hostname}/${parts[0]}`, parts[1], parts[3]]
     } else {
       return null
     }
   } else if (positional.length === 2) {
-    const parts = positional[0].replace(/^\/+|\/+$/g, '').split('/')
+    const parts = positional[0].replace(/^\/+|\/+$/g, "").split("/")
     if (parts.length === 3) positional = [`${parts[0]}/${parts[1]}`, parts[2], positional[1]]
   }
   if (positional.length !== 3 || (seenCarried && carried.length === 0)) return null
@@ -115,8 +115,8 @@ export function main(args: string[]): number {
   let [owner, repo, num] = parsed
   const [, , , carried, marker] = parsed
   let host: string | undefined
-  if (owner.includes('/')) {
-    const at = owner.indexOf('/')
+  if (owner.includes("/")) {
+    const at = owner.indexOf("/")
     host = owner.slice(0, at)
     owner = owner.slice(at + 1)
   }
@@ -131,16 +131,16 @@ export function main(args: string[]): number {
   }
 
   const node = process.execPath
-  const threads = join(HERE, 'review_threads.ts')
+  const threads = join(HERE, "review_threads.ts")
   let failed = false
 
-  failed = run('## 1. GitHub Review (요약 리뷰가 담기는 곳)', ['gh', 'api', `repos/${owner}/${repo}/pulls/${num}/reviews`, '--jq', REVIEW_JQ], env) || failed
-  failed = run('## 2. 인라인 코드 리뷰 댓글 (diff 라인에 달림)', ['gh', 'api', `repos/${owner}/${repo}/pulls/${num}/comments`, '--jq', COMMENT_JQ], env) || failed
-  failed = run('## 3. 일반 PR(issue) 댓글', ['gh', 'pr', 'view', num, '--repo', `${owner}/${repo}`, '--comments'], env) || failed
-  failed = run('## 4. 미해결 리뷰 스레드 (「회신」 단계의 대상)', [node, threads, 'list', owner, repo, num], env) || failed
+  failed = run("## 1. GitHub Review (요약 리뷰가 담기는 곳)", ["gh", "api", `repos/${owner}/${repo}/pulls/${num}/reviews`, "--jq", REVIEW_JQ], env) || failed
+  failed = run("## 2. 인라인 코드 리뷰 댓글 (diff 라인에 달림)", ["gh", "api", `repos/${owner}/${repo}/pulls/${num}/comments`, "--jq", COMMENT_JQ], env) || failed
+  failed = run("## 3. 일반 PR(issue) 댓글", ["gh", "pr", "view", num, "--repo", `${owner}/${repo}`, "--comments"], env) || failed
+  failed = run("## 4. 미해결 리뷰 스레드 (「회신」 단계의 대상)", [node, threads, "list", owner, repo, num], env) || failed
   for (const prior of carried) {
-    const extra = marker ? ['--marker', marker] : []
-    failed = run(`## 5. 이전 PR #${prior} 에서 「${marker || '다음 PR'}」 로 회신한 스레드`, [node, threads, 'carried', owner, repo, prior, ...extra], env) || failed
+    const extra = marker ? ["--marker", marker] : []
+    failed = run(`## 5. 이전 PR #${prior} 에서 「${marker || "다음 PR"}」 로 회신한 스레드`, [node, threads, "carried", owner, repo, prior, ...extra], env) || failed
   }
 
   return failed ? 1 : 0

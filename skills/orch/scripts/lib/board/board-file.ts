@@ -2,15 +2,15 @@
 // finish.board 가 옛 위치(.omc/...)를 가리키는데 그 파일이 없고 같은 루트의 .orch/board.json 이 있으면 새 파일을 쓴다.
 // 옛 설정을 그대로 둔 저장소를 다른 저장소에서 띄울 때 보드를 못 읽던 일을 막는다. staleBoardSetting 이 고칠 설정을 알린다.
 // config 가 paths 를 읽으므로 설정을 읽는 경로 함수는 이 모듈에 둔다.
-import { existsSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { isAbsolute, join, resolve, sep } from 'node:path'
-import { BOARD_FILE, LEGACY_BOARD_FILES, defaultBoardPath } from '../../../../../modules/work-board/path.ts'
-import type { BoardOp } from '../../../../../modules/work-board/ops.ts'
-import { transact, type PurePlan, type TxResult } from '../../../../../modules/work-board/store.ts'
-import { ConfigError, loadConfig } from '../config.ts'
-import { real } from '../fs.ts'
-import { mainCheckout } from '../git.ts'
+import { existsSync } from "node:fs"
+import { homedir } from "node:os"
+import { isAbsolute, join, resolve, sep } from "node:path"
+import { BOARD_FILE, LEGACY_BOARD_FILES, defaultBoardPath } from "../../../../../modules/work-board/path.ts"
+import type { BoardOp } from "../../../../../modules/work-board/ops.ts"
+import { transact, type PurePlan, type TxResult } from "../../../../../modules/work-board/store.ts"
+import { ConfigError, loadConfig } from "../config.ts"
+import { real } from "../fs.ts"
+import { mainCheckout } from "../git.ts"
 
 // orch 가 보드를 쓰는 입구. 보드 저장소의 transact 를 부르고, board.ts CLI 가 내던 글(stdout 의 결과 JSON 한 줄,
 // stderr 의 경고와 거절 글, 종료 코드 0/1)을 함께 돌려준다. 호출부가 사람에게 보이던 글과 종료 코드를 그대로 낼 수 있게 하려는 것이다.
@@ -33,19 +33,19 @@ export function writeBoard(file: string, plan: BoardOp[] | PurePlan, opts: { wai
   try {
     result = transact(file, Array.isArray(plan) ? () => plan : plan, { waitMs })
   } catch (e) {
-    result = { ok: false, refusal: { kind: 'invalid', message: `board.ts: ${(e as Error).message}` }, warnings: [] }
+    result = { ok: false, refusal: { kind: "invalid", message: `board.ts: ${(e as Error).message}` }, warnings: [] }
   }
   return { result, ...boardText(result) }
 }
 
 // TxResult 를 board.ts CLI 의 글로 바꾼다. busy 글은 CLI 처럼 「보드 잠금을」 로 쓴다
 export function boardText(result: TxResult): { code: number; stdout: string; stderr: string } {
-  const warnings = result.warnings.map((warning) => `${warning.message}\n`).join('')
+  const warnings = result.warnings.map((warning) => `${warning.message}\n`).join("")
   if (!result.ok) {
-    const message = result.refusal.kind === 'busy' ? result.refusal.message.replace('파일 잠금을', '보드 잠금을') : result.refusal.message
-    return { code: 1, stdout: '', stderr: `${warnings}${message}\n` }
+    const message = result.refusal.kind === "busy" ? result.refusal.message.replace("파일 잠금을", "보드 잠금을") : result.refusal.message
+    return { code: 1, stdout: "", stderr: `${warnings}${message}\n` }
   }
-  const stdout = result.outcomes.flatMap((one) => (one.value ? [`${JSON.stringify(one.value)}\n`] : [])).join('')
+  const stdout = result.outcomes.flatMap((one) => (one.value ? [`${JSON.stringify(one.value)}\n`] : [])).join("")
   return { code: 0, stdout, stderr: warnings }
 }
 
@@ -53,7 +53,7 @@ export function boardPath(repo: string, explicit?: string | null): string {
   let value = explicit
   if (!value) {
     const configured = loadConfig(repo).finish?.board
-    if (configured !== undefined && typeof configured !== 'string') throw new ConfigError('finish.board 는 문자열이어야 한다')
+    if (configured !== undefined && typeof configured !== "string") throw new ConfigError("finish.board 는 문자열이어야 한다")
     value = configured as string | undefined
   }
   if (!value) return defaultBoardPath(real(repo))
@@ -66,7 +66,7 @@ export function boardPath(repo: string, explicit?: string | null): string {
 export function approvalRoot(repo: string): string {
   try {
     const configured = loadConfig(repo).finish?.board
-    if (typeof configured !== 'string' || !configured) return repo
+    if (typeof configured !== "string" || !configured) return repo
     const file = boardPath(repo)
     if (file.endsWith(sep + BOARD_FILE)) return resolve(file.slice(0, -BOARD_FILE.length))
     return legacyBoardRoot(file) ?? repo
@@ -92,13 +92,13 @@ export function staleBoardSetting(repo: string): [string, string] | null {
   } catch {
     return null
   }
-  if (typeof configured !== 'string' || !configured) return null
+  if (typeof configured !== "string" || !configured) return null
   const fresh = movedBoard(resolveBoardSetting(repo, configured))
   return fresh ? [configured, fresh] : null
 }
 
 export function resolveBoardSetting(repo: string, value: string): string {
-  const expanded = value === '~' ? homedir() : value.startsWith('~/') ? join(homedir(), value.slice(2)) : value
+  const expanded = value === "~" ? homedir() : value.startsWith("~/") ? join(homedir(), value.slice(2)) : value
   return isAbsolute(expanded) ? expanded : join(mainCheckout(repo), expanded)
 }
 

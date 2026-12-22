@@ -18,25 +18,25 @@
 //   보드 파일이 없어진 기록은 쓸 때 지운다.
 // 끝내기 직전에 줄마다 그 항목의 단계를 다시 읽어 번호와 글이 같고 끝나지 않았을 때만 끝낸다. 앞 줄의 처리 중에 바뀐 줄을 옛 결과로 끝내지 않는다.
 // 줄을 끝낸 뒤 WAIT-EVENT 전송이 실패하면 다시 보내지 않고 failed 로 돌려준다. 단계가 오류 줄(wait-events@<주 Run>)에 남긴다.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { withFileLock } from '../../../../../modules/file-lock.ts'
-import { parseStepMark } from '../../../../../extensions/work-board/hooks/step-marks.js'
-import { stageTag } from '../../../../../extensions/work-board/hooks/event-tags.js'
-import { boardWorkerRows } from '../../core/board-workers.ts'
-import { isObject } from '../../core/json.ts'
-import { waitEventOf } from '../../core/step-ready.ts'
-import { waitEventLimitMs, waitEventsOf, waitVerdict } from '../../core/wait-events.ts'
-import type { WaitEvent, WaitFailure, WaitVerdict } from '../../core/wait-events.ts'
-import { boardOwnership, boardSteps, readBoard } from '../board/board.ts'
-import { writeBoard, boardPath } from '../board/board-file.ts'
-import { find, stepsOf } from '../../../../../modules/work-board/ops.ts'
-import { loadConfig } from '../config.ts'
-import { mainCheckout } from '../git.ts'
-import { machineDir } from '../machine/machine.ts'
-import { boardRepo } from '../coordinator/main-guard.ts'
-import { run, runGroup } from '../proc.ts'
-import { boardKey } from './step-ready.ts'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { withFileLock } from "../../../../../modules/file-lock.ts"
+import { parseStepMark } from "../../../../../extensions/work-board/hooks/step-marks.js"
+import { stageTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
+import { boardWorkerRows } from "../../core/board-workers.ts"
+import { isObject } from "../../core/json.ts"
+import { waitEventOf } from "../../core/step-ready.ts"
+import { waitEventLimitMs, waitEventsOf, waitVerdict } from "../../core/wait-events.ts"
+import type { WaitEvent, WaitFailure, WaitVerdict } from "../../core/wait-events.ts"
+import { boardOwnership, boardSteps, readBoard } from "../board/board.ts"
+import { writeBoard, boardPath } from "../board/board-file.ts"
+import { find, stepsOf } from "../../../../../modules/work-board/ops.ts"
+import { loadConfig } from "../config.ts"
+import { mainCheckout } from "../git.ts"
+import { machineDir } from "../machine/machine.ts"
+import { boardRepo } from "../coordinator/main-guard.ts"
+import { run, runGroup } from "../proc.ts"
+import { boardKey } from "./step-ready.ts"
 
 export type WaitLine = { id: string; number: number; text: string; name: string; owner: ItemOwner }
 export type WaitEventsOptions = {
@@ -44,7 +44,7 @@ export type WaitEventsOptions = {
   deadline: number | null
   now?: () => number
   // 알림 전송. 실패하면 던진다
-  notify: (kind: 'WAIT-EVENT' | 'WAIT-EVENT-ERROR', text: string) => void
+  notify: (kind: "WAIT-EVENT" | "WAIT-EVENT-ERROR", text: string) => void
   log: (line: string) => void
   // 사건 명령을 돌리는 함수. 테스트가 가짜를 준다. 없으면 lib/proc.ts 의 runGroup 이다
   group?: typeof runGroup
@@ -53,11 +53,11 @@ export type WaitEventsResult = { done: string[]; failed: string[] }
 
 // 사건 명령의 출력 한도(바이트, stdout 과 stderr 각각). 확인 명령은 종료 코드로 답하므로 출력이 많으면 잘못 돈 것으로 본다
 export const WAIT_EVENT_MAX_OUTPUT = 1024 * 1024
-export const waitEventsFile = (): string => join(machineDir(), 'wait-events.json')
+export const waitEventsFile = (): string => join(machineDir(), "wait-events.json")
 const recordKey = (line: { id: string; text: string }) => `${line.id}#${line.text}`
-const oneLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').trim()
+const oneLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").trim()
 
-export type ItemOwner = 'mine' | 'other' | 'none'
+export type ItemOwner = "mine" | "other" | "none"
 
 // 머리 주석의 「맡는 저장소」. 항목마다 이 저장소의 루프가 맡는지 낸다. 배포 뒤 확인(lib/advance/step-checks.ts)도 같은 규칙을 쓴다
 export function itemOwners(repo: string, board: string, items: Record<string, unknown>[]): (item: Record<string, unknown>) => ItemOwner {
@@ -67,17 +67,17 @@ export function itemOwners(repo: string, board: string, items: Record<string, un
   let holderIsRepo: boolean | null = null
   return (item) => {
     const launched = boardWorkerRows(item).some((row) => row.dispatch)
-    if (ownItems.has(String(item.id))) return 'mine'
-    if (launched) return 'other'
-    if (holder === here) return 'mine'
-    holderIsRepo ??= run(['git', '-C', holder, 'rev-parse', '--git-dir']).code === 0
-    return holderIsRepo ? 'other' : 'none'
+    if (ownItems.has(String(item.id))) return "mine"
+    if (launched) return "other"
+    if (holder === here) return "mine"
+    holderIsRepo ??= run(["git", "-C", holder, "rev-parse", "--git-dir"]).code === 0
+    return holderIsRepo ? "other" : "none"
   }
 }
 
 // 보드의 열린 사건 대기 줄과 맡는 저장소
 export function waitLines(repo: string, board: string): WaitLine[] {
-  const items = readBoard(board).filter((item) => item.status !== 'done' && JSON.stringify([item.details, item.next]).includes('[wait:'))
+  const items = readBoard(board).filter((item) => item.status !== "done" && JSON.stringify([item.details, item.next]).includes("[wait:"))
   if (!items.length) return []
   const ownerOf = itemOwners(repo, board, items as Record<string, unknown>[])
   const lines: WaitLine[] = []
@@ -89,7 +89,7 @@ export function waitLines(repo: string, board: string): WaitLine[] {
     for (const step of steps) {
       if (step.done || stageTag(step.text) !== null) continue
       const mark = parseStepMark(step.text)
-      const name = mark?.mark === 'wait' ? waitEventOf(mark.condition) : null
+      const name = mark?.mark === "wait" ? waitEventOf(mark.condition) : null
       if (name) lines.push({ id, number: step.number, text: step.text, name, owner })
     }
   }
@@ -100,15 +100,15 @@ type Records = Record<string, Record<string, WaitFailure>>
 function readRecords(file: string): Records {
   let body: unknown
   try {
-    body = JSON.parse(readFileSync(file, 'utf8'))
+    body = JSON.parse(readFileSync(file, "utf8"))
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {}
     throw error
   }
-  if (!isObject(body) || !isObject(body.boards)) throw new Error('사건 대기 알림 기록이 객체가 아니다')
+  if (!isObject(body) || !isObject(body.boards)) throw new Error("사건 대기 알림 기록이 객체가 아니다")
   const boards: Records = {}
   for (const [key, value] of Object.entries(body.boards)) {
-    if (!isObject(value) || Object.values(value).some((kind) => typeof kind !== 'string')) throw new Error(`사건 대기 알림 기록을 읽지 못했다: ${key}`)
+    if (!isObject(value) || Object.values(value).some((kind) => typeof kind !== "string")) throw new Error(`사건 대기 알림 기록을 읽지 못했다: ${key}`)
     boards[key] = value as Record<string, WaitFailure>
   }
   return boards
@@ -122,7 +122,7 @@ async function runEvents(repo: string, names: string[], events: Record<string, W
     names.map(async (name) => {
       const event = events[name]
       if (!event) {
-        verdicts.set(name, { kind: 'failed', failure: 'unknown-event', reason: '설정 board.wait_events 에 이 이름이 없다' })
+        verdicts.set(name, { kind: "failed", failure: "unknown-event", reason: "설정 board.wait_events 에 이 이름이 없다" })
         return
       }
       const limit = waitEventLimitMs(event.timeoutSec, opts.deadline, now)
@@ -130,11 +130,11 @@ async function runEvents(repo: string, names: string[], events: Record<string, W
         opts.log(`WAIT-EVENT-SKIP ${name} 느린 틱의 남은 시간이 모자라 다음 틱으로 넘긴다`)
         return
       }
-      const done = await (opts.group ?? runGroup)(['sh', '-c', event.command], { cwd: repo, timeoutMs: limit, maxBuffer: WAIT_EVENT_MAX_OUTPUT })
+      const done = await (opts.group ?? runGroup)(["sh", "-c", event.command], { cwd: repo, timeoutMs: limit, maxBuffer: WAIT_EVENT_MAX_OUTPUT })
       const verdict = waitVerdict(done.outcome)
-      if (verdict.kind === 'failed') {
-        const tail = done.stderr.trim().split('\n').at(-1)?.trim()
-        if (verdict.failure === 'exit' && tail) verdict.reason = `${verdict.reason}: ${tail}`
+      if (verdict.kind === "failed") {
+        const tail = done.stderr.trim().split("\n").at(-1)?.trim()
+        if (verdict.failure === "exit" && tail) verdict.reason = `${verdict.reason}: ${tail}`
       }
       verdicts.set(name, verdict)
     }),
@@ -150,7 +150,7 @@ export async function checkWaitEvents(repo: string, opts: WaitEventsOptions): Pr
   const file = waitEventsFile()
   const key = boardKey(board)
   if (!lines.length && !existsSync(file)) return result
-  const mine = lines.filter((line) => line.owner === 'mine')
+  const mine = lines.filter((line) => line.owner === "mine")
   const events = mine.length ? waitEventsOf(loadConfig(repo)) : {}
   const verdicts = await runEvents(repo, [...new Set(mine.map((line) => line.name))], events, opts)
   mkdirSync(dirname(file), { recursive: true })
@@ -166,25 +166,25 @@ export async function checkWaitEvents(repo: string, opts: WaitEventsOptions): Pr
         writeBoard(board, (fresh) => {
           const item = find(fresh, line.id)
           const open = item !== undefined && stepsOf(item).steps.some((step) => step.number === line.number && !step.done && step.text === line.text)
-          return open ? [{ kind: 'step', id: line.id, number: String(line.number) }] : { refuse: { kind: 'retry-later', message: `${line.id} ${line.number} 줄이 바뀌었다` } }
+          return open ? [{ kind: "step", id: line.id, number: String(line.number) }] : { refuse: { kind: "retry-later", message: `${line.id} ${line.number} 줄이 바뀌었다` } }
         })
       for (const line of lines) {
         const verdict: WaitVerdict | undefined =
-          line.owner === 'none'
-            ? { kind: 'failed', failure: 'no-owner', reason: '확인할 저장소가 없다. 보드 파일이 저장소 밖에 있고 항목을 띄운 저장소도 없다' }
-            : line.owner === 'mine'
+          line.owner === "none"
+            ? { kind: "failed", failure: "no-owner", reason: "확인할 저장소가 없다. 보드 파일이 저장소 밖에 있고 항목을 띄운 저장소도 없다" }
+            : line.owner === "mine"
               ? verdicts.get(line.name)
               : undefined
         if (!verdict) continue
         const label = `${line.id} ${line.number} ${line.name}`
-        if (verdict.kind === 'pending') {
+        if (verdict.kind === "pending") {
           delete records[recordKey(line)]
           continue
         }
-        if (verdict.kind === 'failed') {
+        if (verdict.kind === "failed") {
           if (records[recordKey(line)] === verdict.failure) continue
           try {
-            opts.notify('WAIT-EVENT-ERROR', `${label}: ${verdict.reason}`)
+            opts.notify("WAIT-EVENT-ERROR", `${label}: ${verdict.reason}`)
             records[recordKey(line)] = verdict.failure
             opts.log(`WAIT-EVENT-ERROR ${label}: ${verdict.reason}`)
           } catch (e) {
@@ -193,7 +193,7 @@ export async function checkWaitEvents(repo: string, opts: WaitEventsOptions): Pr
           continue
         }
         const step = closeIfOpen(line)
-        if (!step.result.ok && step.result.refusal.kind === 'retry-later') continue
+        if (!step.result.ok && step.result.refusal.kind === "retry-later") continue
         if (step.code !== 0) {
           result.failed.push(`${label} 줄을 끝내지 못했다: ${step.stderr.trim() || `종료 코드 ${step.code}`}`)
           continue
@@ -202,7 +202,7 @@ export async function checkWaitEvents(repo: string, opts: WaitEventsOptions): Pr
         result.done.push(label)
         opts.log(`WAIT-EVENT ${label}`)
         try {
-          opts.notify('WAIT-EVENT', label)
+          opts.notify("WAIT-EVENT", label)
         } catch (e) {
           result.failed.push(`WAIT-EVENT ${label} 알림을 보내지 못했다: ${oneLine(e)}`)
         }
@@ -210,7 +210,7 @@ export async function checkWaitEvents(repo: string, opts: WaitEventsOptions): Pr
       const kept = Object.fromEntries(Object.entries(boards).filter(([one]) => one !== key && existsSync(one)))
       const next = Object.keys(records).length ? { ...kept, [key]: records } : kept
       const tmp = `${file}.${process.pid}.tmp`
-      writeFileSync(tmp, JSON.stringify({ boards: next }) + '\n')
+      writeFileSync(tmp, JSON.stringify({ boards: next }) + "\n")
       renameSync(tmp, file)
     },
     { waitMs: 15_000, staleMs: 10 * 60_000 },

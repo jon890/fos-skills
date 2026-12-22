@@ -15,23 +15,23 @@
 // machineProblems 는 파일 전체의 문제를 `<경로>: <이유>` 글로 모은다. 던지지 않는다.
 // 읽는 쪽은 절마다 따로 본다(machineSectionProblems). 한 절의 문제가 다른 절을 읽지 못하게 만들지 않는다.
 
-import { DISTRIBUTE_MACHINE_KEYS, machineDistributeProblems } from './distribute.ts'
-import { isObject } from './json.ts'
+import { DISTRIBUTE_MACHINE_KEYS, machineDistributeProblems } from "./distribute.ts"
+import { isObject } from "./json.ts"
 
-export const MACHINE_SECTIONS: readonly string[] = ['capacity', 'distribute', 'machine']
-export const CAPACITY_KEYS: readonly string[] = ['slot_max', 'worker_max', 'open_cpu', 'close_cpu', 'grow_interval_sec']
+export const MACHINE_SECTIONS: readonly string[] = ["capacity", "distribute", "machine"]
+export const CAPACITY_KEYS: readonly string[] = ["slot_max", "worker_max", "open_cpu", "close_cpu", "grow_interval_sec"]
 export const DEFAULT_SLOT_MAX = 4
 export const DEFAULT_WORKER_MAX = 10
 // 사람이 없는 인스턴스의 worker 안전 상한 기본값(스펙 instance-distribution DECISION19)
 export const DEFAULT_UNATTENDED_WORKER_MAX = 3
-export const MACHINE_KEYS: readonly string[] = ['unattended', 'session_keep_days', 'disk_free_gb']
+export const MACHINE_KEYS: readonly string[] = ["unattended", "session_keep_days", "disk_free_gb"]
 export const DEFAULT_SESSION_KEEP_DAYS = 14
 export const DEFAULT_DISK_FREE_GB = 50
 export const DEFAULT_OPEN_CPU = 30
 export const DEFAULT_CLOSE_CPU = 15
 export const DEFAULT_GROW_INTERVAL_SEC = 120
 // 0~100 의 수를 받는 키. 나머지는 양의 안전한 정수다
-const PERCENT_KEYS: readonly string[] = ['open_cpu', 'close_cpu']
+const PERCENT_KEYS: readonly string[] = ["open_cpu", "close_cpu"]
 
 const KEYS: Record<string, readonly string[]> = { capacity: CAPACITY_KEYS, distribute: DISTRIBUTE_MACHINE_KEYS, machine: MACHINE_KEYS }
 
@@ -52,34 +52,34 @@ export function machineProblems(raw: unknown): string[] {
 // 값 하나하나의 문제만 모은다. 읽는 쪽(lib/machine/machine-config.ts 의 loadMachineConfig)이 쓴다.
 // 짝 규칙은 CPU 기준을 읽는 쪽만 보고 기본값으로 돌아가게 한다. 상한 설정까지 못 읽게 만들지 않으려는 것이다
 export function machineValueProblems(raw: unknown): string[] {
-  if (!isObject(raw)) return ['(최상위): 객체여야 한다']
+  if (!isObject(raw)) return ["(최상위): 객체여야 한다"]
   return Object.keys(raw).flatMap((section) => machineSectionProblems(raw, section))
 }
 
 // 절 하나의 값 문제. 읽는 쪽이 자기 절만 검사한다
 export function machineSectionProblems(raw: unknown, section: string): string[] {
-  if (!isObject(raw)) return ['(최상위): 객체여야 한다']
+  if (!isObject(raw)) return ["(최상위): 객체여야 한다"]
   const found: string[] = []
   if (!Object.hasOwn(raw, section)) return found
   const body = raw[section]
   {
     if (!Object.hasOwn(KEYS, section)) {
-      found.push(`${section}: 모르는 절이다. ${MACHINE_SECTIONS.join(', ')} 중 하나다`)
+      found.push(`${section}: 모르는 절이다. ${MACHINE_SECTIONS.join(", ")} 중 하나다`)
       return found
     }
-    if (section === 'distribute') return machineDistributeProblems(body)
+    if (section === "distribute") return machineDistributeProblems(body)
     if (!isObject(body)) {
       found.push(`${section}: 객체여야 한다`)
       return found
     }
     for (const [key, value] of Object.entries(body)) {
-      if (!KEYS[section].includes(key)) found.push(`${section}.${key}: 모르는 키다. ${KEYS[section].join(', ')} 중 하나다`)
-      else if (section === 'machine') {
+      if (!KEYS[section].includes(key)) found.push(`${section}.${key}: 모르는 키다. ${KEYS[section].join(", ")} 중 하나다`)
+      else if (section === "machine") {
         const problem = machineKeyProblem(key, value)
         if (problem) found.push(problem)
-      } else if (section === 'capacity' && PERCENT_KEYS.includes(key)) {
-        if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100) found.push(`${section}.${key}: 0 이상 100 이하의 수여야 한다`)
-      } else if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) found.push(`${section}.${key}: 양의 정수여야 한다`)
+      } else if (section === "capacity" && PERCENT_KEYS.includes(key)) {
+        if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100) found.push(`${section}.${key}: 0 이상 100 이하의 수여야 한다`)
+      } else if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) found.push(`${section}.${key}: 양의 정수여야 한다`)
     }
   }
   return found
@@ -87,14 +87,14 @@ export function machineSectionProblems(raw: unknown, section: string): string[] 
 
 // machine 절의 키 하나. 통과면 null. unattended 만 boolean 이고, 나머지 두 키는 서로 다른 끔 값을 받는다
 function machineKeyProblem(key: string, value: unknown): string | null {
-  if (key === 'unattended') return typeof value === 'boolean' ? null : 'machine.unattended: true 나 false 여야 한다'
-  if (key === 'session_keep_days') {
-    const keep = value === false || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 1)
-    return keep ? null : 'machine.session_keep_days: 양의 정수이거나 false 여야 한다'
+  if (key === "unattended") return typeof value === "boolean" ? null : "machine.unattended: true 나 false 여야 한다"
+  if (key === "session_keep_days") {
+    const keep = value === false || (typeof value === "number" && Number.isSafeInteger(value) && value >= 1)
+    return keep ? null : "machine.session_keep_days: 양의 정수이거나 false 여야 한다"
   }
-  if (key === 'disk_free_gb') {
-    const free = typeof value === 'number' && Number.isFinite(value) && value >= 0
-    return free ? null : 'machine.disk_free_gb: 0 이상의 수여야 한다'
+  if (key === "disk_free_gb") {
+    const free = typeof value === "number" && Number.isFinite(value) && value >= 0
+    return free ? null : "machine.disk_free_gb: 0 이상의 수여야 한다"
   }
   return null
 }
@@ -105,6 +105,6 @@ export function capacityPairProblem(open: unknown, close: unknown): string | nul
   if (open === undefined && close === undefined) return null
   const o = open === undefined ? DEFAULT_OPEN_CPU : open
   const c = close === undefined ? DEFAULT_CLOSE_CPU : close
-  if (typeof o !== 'number' || typeof c !== 'number' || !Number.isFinite(o) || !Number.isFinite(c)) return null
+  if (typeof o !== "number" || typeof c !== "number" || !Number.isFinite(o) || !Number.isFinite(c)) return null
   return c >= o ? `capacity.close_cpu: 닫힘 기준(${c})은 열림 기준(${o})보다 작아야 한다. 안 적은 쪽은 기본값(열림 ${DEFAULT_OPEN_CPU}, 닫힘 ${DEFAULT_CLOSE_CPU})으로 본다` : null
 }

@@ -6,30 +6,30 @@
 //     state/merged-notified.json 에 적어 다시 보지 않는다. 보내지 못해도 적는다. 닫힌 PR 은 다음 틱의 ci 에 없어 다시 볼 수 없다.
 //     PR 이나 worker 목록을 읽지 못하면 그 PR 은 적지 않고 errors 의 merged@<주 Run> 에 이유를 둔다(errors.ts 머리 주석의 「오류 줄 억제」)
 
-import { readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { isObject } from '../../core/json.ts'
-import { mergeNotice } from '../../core/merge-notice.ts'
-import { SEND_MS } from '../../lib/pr/conflicts.ts'
-import { finishStarted } from '../../lib/queue/finish-marks.ts'
-import { github, jsonResult } from '../../lib/github/port.ts'
-import { makeParent, pathOf } from '../../lib/paths.ts'
-import { LIVE_DISPATCH, worktreePaths } from '../../lib/worker/workers.ts'
-import type { Context, StepContext, StepResult, StepState } from './context.ts'
-import { reporter } from './errors.ts'
-import { ciEntries, iso, log, oneLine, ownerOf, relay } from './shared.ts'
-import type { CiEntry, Lookup, OwnPr } from './shared.ts'
-import { sendToWorker } from '../../worker/send-to-worker.ts'
+import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { isObject } from "../../core/json.ts"
+import { mergeNotice } from "../../core/merge-notice.ts"
+import { SEND_MS } from "../../lib/pr/conflicts.ts"
+import { finishStarted } from "../../lib/queue/finish-marks.ts"
+import { github, jsonResult } from "../../lib/github/port.ts"
+import { makeParent, pathOf } from "../../lib/paths.ts"
+import { LIVE_DISPATCH, worktreePaths } from "../../lib/worker/workers.ts"
+import type { Context, StepContext, StepResult, StepState } from "./context.ts"
+import { reporter } from "./errors.ts"
+import { ciEntries, iso, log, oneLine, ownerOf, relay } from "./shared.ts"
+import type { CiEntry, Lookup, OwnPr } from "./shared.ts"
+import { sendToWorker } from "../../worker/send-to-worker.ts"
 
 // 머리 주석의 「머지 알림」. 오류가 있으면 이유를 `; ` 로 이어 내고, 없으면 null 이다
 async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, CiEntry>, lookup: Lookup): Promise<string | null> {
   const open = new Set(mine.map((pr) => String(pr.number)))
   const gone = Object.keys(previous).filter((n) => !open.has(n) && !finishStarted(ctx.repo, n))
   if (gone.length === 0 || !lookup.runs.some((entry) => entry.run)) return null
-  const file = join(pathOf('state', ctx.repo), 'merged-notified.json')
+  const file = join(pathOf("state", ctx.repo), "merged-notified.json")
   let seen: Record<string, unknown> = {}
   try {
-    const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'))
+    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"))
     if (isObject(parsed)) seen = parsed
   } catch {
     seen = {}
@@ -42,18 +42,18 @@ async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, 
   }
   for (const n of gone) {
     if (Object.hasOwn(seen, n)) continue
-    const got = jsonResult<Record<string, unknown>>(github().pulls.viewJson(n, 'state,headRefName,mergeCommit', { cwd: ctx.repo }))
+    const got = jsonResult<Record<string, unknown>>(github().pulls.viewJson(n, "state,headRefName,mergeCommit", { cwd: ctx.repo }))
     if (!got.ok || !isObject(got.data)) {
-      errors.push(`#${n}: ${got.ok ? 'PR 을 읽지 못했다' : oneLine(got.error)}`)
+      errors.push(`#${n}: ${got.ok ? "PR 을 읽지 못했다" : oneLine(got.error)}`)
       continue
     }
     const data = got.data
-    if (data.state !== 'MERGED') {
+    if (data.state !== "MERGED") {
       note(n, String(data.state))
       continue
     }
     lookup.paths ??= worktreePaths(ctx.repo)
-    const path = lookup.paths.get(String(data.headRefName ?? ''))
+    const path = lookup.paths.get(String(data.headRefName ?? ""))
     const owner = path ? ownerOf(path, lookup) : { ok: true as const, found: null }
     if (!owner.ok) {
       errors.push(`#${n}: worker 목록을 읽지 못했다`)
@@ -61,13 +61,13 @@ async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, 
     }
     const found = owner.found
     if (!found || !found.run || !LIVE_DISPATCH.has(String(found.row.dispatchStatus))) {
-      note(n, 'MERGED 살아 있는 dispatch 없음')
+      note(n, "MERGED 살아 있는 dispatch 없음")
       continue
     }
     const dispatch = String(found.row.dispatchId)
-    const commit = isObject(data.mergeCommit) ? String(data.mergeCommit.oid ?? '') : ''
+    const commit = isObject(data.mergeCommit) ? String(data.mergeCommit.oid ?? "") : ""
     const body = mergeNotice(n, commit)
-    const sent = await sendToWorker(['--dispatch', dispatch, '--body', body, '--run', found.run, '--no-reply'], { cwd: ctx.repo, timeoutMs: SEND_MS })
+    const sent = await sendToWorker(["--dispatch", dispatch, "--body", body, "--run", found.run, "--no-reply"], { cwd: ctx.repo, timeoutMs: SEND_MS })
     relay(sent)
     log(`MERGED-NOTIFY #${n} ${dispatch} 종료 코드 ${sent.code}`)
     // 보내지 못해도 적는다. 닫힌 PR 은 다음 틱의 ci 에 없어 다시 볼 수 없고, 같은 PR 을 틱마다 다시 보내지 않게 한다
@@ -79,7 +79,7 @@ async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, 
     writeFileSync(`${file}.tmp`, `${JSON.stringify(seen)}\n`)
     renameSync(`${file}.tmp`, file)
   }
-  return errors.length ? errors.join('; ') : null
+  return errors.length ? errors.join("; ") : null
 }
 
 export async function notifyMerged(ctx: StepContext, state: StepState): Promise<StepResult> {
@@ -89,9 +89,9 @@ export async function notifyMerged(ctx: StepContext, state: StepState): Promise<
   // 5-1. 머지 알림. 앞 틱에 본 내 열린 PR 이 닫혔으면 그 브랜치의 열린 dispatch 에 머지를 알린다
   if (prs.ok) {
     try {
-      report('merged', await tellMerged(ctx, prs.mine, ciEntries(loaded?.ci), lookup))
+      report("merged", await tellMerged(ctx, prs.mine, ciEntries(loaded?.ci), lookup))
     } catch (e) {
-      report('merged', oneLine(e))
+      report("merged", oneLine(e))
     }
   }
   return { errors }

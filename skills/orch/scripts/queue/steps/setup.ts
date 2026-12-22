@@ -1,25 +1,25 @@
 // 큐 시작 전 설정 확인과 임시 사본 정리.
 
-import { readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
-import { join } from 'node:path'
-import { allowNoChecksOf } from '../../core/queue-settings.ts'
-import { ConfigError, loadConfig } from '../../lib/config.ts'
-import { readKeys } from '../../core/config-zone.ts'
-import { eventTimeoutSec, handlerFile } from '../../lib/coordinator/events.ts'
-import { alive } from '../../lib/process.ts'
-import { defaultThreadsCmd, threadsScript } from '../../lib/pr/merge-readiness.ts'
-import { makeParent, pathOf } from '../../lib/paths.ts'
-import { acquireQueueLock, releaseQueueLock } from '../../lib/queue/queue-lock.ts'
-import { isQueueCommand, processes } from '../../lib/queue/queue-process.ts'
-import { stopping } from '../../lib/proc.ts'
-import { readTurns } from '../../lib/queue/queue-turn.ts'
-import { orderQueueMigrations } from './migrations.ts'
-import type { QueueEvent, StepContext, StepResult } from './model.ts'
-import { COPY_NAME, DOCS_ONLY_NOTE, QUEUE_EVENTS, Usage } from './model.ts'
-import type { StepState } from './model.ts'
-import { git, isDigits, isDir, log } from './runtime.ts'
+import { readdirSync, realpathSync, rmSync, statSync } from "node:fs"
+import { join } from "node:path"
+import { allowNoChecksOf } from "../../core/queue-settings.ts"
+import { ConfigError, loadConfig } from "../../lib/config.ts"
+import { readKeys } from "../../core/config-zone.ts"
+import { eventTimeoutSec, handlerFile } from "../../lib/coordinator/events.ts"
+import { alive } from "../../lib/process.ts"
+import { defaultThreadsCmd, threadsScript } from "../../lib/pr/merge-readiness.ts"
+import { makeParent, pathOf } from "../../lib/paths.ts"
+import { acquireQueueLock, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
+import { isQueueCommand, processes } from "../../lib/queue/queue-process.ts"
+import { stopping } from "../../lib/proc.ts"
+import { readTurns } from "../../lib/queue/queue-turn.ts"
+import { orderQueueMigrations } from "./migrations.ts"
+import type { QueueEvent, StepContext, StepResult } from "./model.ts"
+import { COPY_NAME, DOCS_ONLY_NOTE, QUEUE_EVENTS, Usage } from "./model.ts"
+import type { StepState } from "./model.ts"
+import { git, isDigits, isDir, log } from "./runtime.ts"
 
-export async function setup(stepContext: StepContext, state: StepState): Promise<StepResult<{ kind: 'ready' } | { kind: 'error'; error: Usage | ConfigError }>> {
+export async function setup(stepContext: StepContext, state: StepState): Promise<StepResult<{ kind: "ready" } | { kind: "error"; error: Usage | ConfigError }>> {
   const changes = () => {
     const { repoDir, hooks, verify, realTmp, copyDir, ghRetries, ghRetrySeconds } = state
     return { repoDir, hooks, verify, realTmp, copyDir, ghRetries, ghRetrySeconds }
@@ -28,11 +28,11 @@ export async function setup(stepContext: StepContext, state: StepState): Promise
     setupImpl(stepContext, state)
     await lockQueue(state)
     orderQueueMigrations(state)
-    return { kind: 'ready', changes: changes() }
+    return { kind: "ready", changes: changes() }
   } catch (error) {
     unlockQueue(state)
     if (!(error instanceof Usage || error instanceof ConfigError)) throw error
-    return { kind: 'error', error, changes: changes() }
+    return { kind: "error", error, changes: changes() }
   }
 }
 
@@ -45,7 +45,7 @@ function setupImpl(stepContext: StepContext, state: StepState): void {
   }
   state.repoDir = process.cwd()
   preflight(stepContext, state)
-  const tmp = process.env.TMPDIR || '/tmp'
+  const tmp = process.env.TMPDIR || "/tmp"
   if (!isDir(tmp)) throw new Usage(`TMPDIR 를 읽지 못했다: ${tmp}`)
   state.realTmp = realpathSync(tmp)
   state.copyDir = o.copyDir || state.realTmp
@@ -68,11 +68,11 @@ export function readQueueEnv(stepContext: StepContext, state: StepState): void {
     o.threadsCmd = defaultThreadsCmd(stepContext.here)
   }
   // 빈 값은 설정하지 않은 것으로 보고 기본값을 쓴다
-  const retries = process.env.MERGE_QUEUE_GH_RETRIES || '3'
-  const seconds = process.env.MERGE_QUEUE_GH_RETRY_SECONDS || '10'
+  const retries = process.env.MERGE_QUEUE_GH_RETRIES || "3"
+  const seconds = process.env.MERGE_QUEUE_GH_RETRY_SECONDS || "10"
   for (const [name, value] of [
-    ['MERGE_QUEUE_GH_RETRIES', retries],
-    ['MERGE_QUEUE_GH_RETRY_SECONDS', seconds],
+    ["MERGE_QUEUE_GH_RETRIES", retries],
+    ["MERGE_QUEUE_GH_RETRY_SECONDS", seconds],
   ]) {
     if (!isDigits(value)) throw new Usage(`${name} 는 정수다: '${value}'`)
   }
@@ -88,26 +88,26 @@ export function preflight(stepContext: StepContext, state: StepState): void {
   const repo = state.repoDir
   const config = loadConfig(repo)
   state.allowNoChecks = allowNoChecksOf(config)
-  readKeys(config, 'hooks', [])
+  readKeys(config, "hooks", [])
   // 작성자 목록의 꼴만 먼저 본다. 틀리면 ConfigError 다. gh 는 부르지 않는다
-  readKeys(config, 'pipeline', ['authors'])
+  readKeys(config, "pipeline", ["authors"])
   for (const event of QUEUE_EVENTS) {
     if (handlerFile(event, repo)) state.hooks.add(event)
   }
   // 핸들러만 있고 옵션이 없어도 사본 검사가 빠지지 않게 겹침 판정을 켠다
-  state.verify = state.hooks.has('verify-merged')
+  state.verify = state.hooks.has("verify-merged")
   if (state.verify) o.overlap = true
-  const afterQueue = state.hooks.has('after-queue')
+  const afterQueue = state.hooks.has("after-queue")
   if (!state.verify) {
-    if (o.verifyWhen !== 'overlap') throw new Usage(`--verify-merged-when ${o.verifyWhen} 은 hooks/verify-merged.ts 와 함께 쓴다`)
-    if (o.docsGlob && !(afterQueue || o.updateDocs || o.upToDateWhen === 'overlap')) throw new Usage(DOCS_ONLY_NOTE)
+    if (o.verifyWhen !== "overlap") throw new Usage(`--verify-merged-when ${o.verifyWhen} 은 hooks/verify-merged.ts 와 함께 쓴다`)
+    if (o.docsGlob && !(afterQueue || o.updateDocs || o.upToDateWhen === "overlap")) throw new Usage(DOCS_ONLY_NOTE)
   }
   // 큐가 낼 이벤트의 시간 제한 값을 본다. after-merge 와 after-queue 는 머지 뒤에 나므로 fire 에만 맡기면 머지한 뒤에야 멈춘다
   const firing: [QueueEvent, boolean][] = [
-    ['before-merge', state.hooks.has('before-merge')],
-    ['verify-merged', state.verify],
-    ['after-merge', state.hooks.has('after-merge')],
-    ['after-queue', afterQueue],
+    ["before-merge", state.hooks.has("before-merge")],
+    ["verify-merged", state.verify],
+    ["after-merge", state.hooks.has("after-merge")],
+    ["after-queue", afterQueue],
   ]
   for (const [event, fires] of firing) if (fires) eventTimeoutSec(event, repo)
 }
@@ -121,16 +121,16 @@ export function dropStaleCopies(stepContext: StepContext, state: StepState): voi
   for (const name of names) {
     const old = join(state.copyDir, name)
     if (!isDir(old)) continue
-    const pid = name.slice(name.lastIndexOf('-') + 1)
+    const pid = name.slice(name.lastIndexOf("-") + 1)
     if (isDigits(pid) && alive(Number(pid))) continue
     removeCopy(stepContext, state, old)
     log(`끝난 실행(pid ${pid})이 남긴 사본을 지웠다: ${old}`)
   }
-  git('worktree', 'prune')
+  git("worktree", "prune")
 }
 
 export function removeCopy(stepContext: StepContext, state: StepState, path: string): void {
-  if (git('worktree', 'remove', '--force', path).code !== 0) {
+  if (git("worktree", "remove", "--force", path).code !== 0) {
     try {
       rmSync(path, { recursive: true, force: true })
     } catch {
@@ -142,13 +142,13 @@ export function removeCopy(stepContext: StepContext, state: StepState, path: str
 export function dropCopy(stepContext: StepContext, state: StepState): void {
   if (!state.copy) return
   removeCopy(stepContext, state, state.copy)
-  git('worktree', 'prune')
-  state.copy = ''
+  git("worktree", "prune")
+  state.copy = ""
 }
 
 // 주 checkout 의 state 경로는 워크트리끼리 공유한다. wx 잠금이 동시에 시작한 큐도 한 실행만 통과시킨다.
 export async function lockQueue(state: StepState): Promise<void> {
-  const lock = join(pathOf('state', state.repoDir), 'merge-queue.lock')
+  const lock = join(pathOf("state", state.repoDir), "merge-queue.lock")
   makeParent(lock, state.repoDir)
   let announced = false
   for (;;) {
@@ -165,15 +165,15 @@ export async function lockQueue(state: StepState): Promise<void> {
       state.queueLockToken = token
       // 잠금 도입 전에 시작한 큐도 차례 기록과 명령줄로 확인한다. 래퍼인 부모 프로세스는 차례 기록이 없어 제외된다.
       const list = processes()
-      if (!list) throw new Usage('QUEUE-CHECK-FAILED 프로세스 목록을 읽지 못해 다른 머지 큐가 있는지 확인할 수 없다')
+      if (!list) throw new Usage("QUEUE-CHECK-FAILED 프로세스 목록을 읽지 못해 다른 머지 큐가 있는지 확인할 수 없다")
       const running = readTurns(state.repoDir, (pid) => pid !== process.pid && list.some((p) => p.pid === pid && isQueueCommand(p.command)))
       if (running.length === 0) return
       releaseQueueLock(lock, token)
-      state.queueLock = ''
-      state.queueLockToken = ''
+      state.queueLock = ""
+      state.queueLockToken = ""
     }
     if (!announced) {
-      log('QUEUE-WAIT 같은 저장소의 머지 큐가 끝나기를 기다린다')
+      log("QUEUE-WAIT 같은 저장소의 머지 큐가 끝나기를 기다린다")
       announced = true
     }
     await new Promise((resolve) => setTimeout(resolve, 1000))
@@ -182,6 +182,6 @@ export async function lockQueue(state: StepState): Promise<void> {
 
 export function unlockQueue(state: StepState): void {
   if (state.queueLock) releaseQueueLock(state.queueLock, state.queueLockToken)
-  state.queueLock = ''
-  state.queueLockToken = ''
+  state.queueLock = ""
+  state.queueLockToken = ""
 }

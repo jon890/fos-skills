@@ -1,11 +1,11 @@
 // 오래된 머지 큐 로그를 고른다. 열린 PR 이 있거나 상태를 모르거나 연 프로세스가 있으면 남긴다.
 // 끝난 마무리 로그와 pid 는 한 묶음으로 본다. 실패 로그와 끝 표시 없이 pid 만 죽은 로그는 적어도 한 시간 남긴다.
-import { DEFAULT_QUEUE_DAYS } from '../../core/config-keys.ts'
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { pidFileAlive } from '../process.ts'
-import { run } from '../proc.ts'
-import { moveToTrash } from '../spec/spec.ts'
+import { DEFAULT_QUEUE_DAYS } from "../../core/config-keys.ts"
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs"
+import { join, resolve } from "node:path"
+import { pidFileAlive } from "../process.ts"
+import { run } from "../proc.ts"
+import { moveToTrash } from "../spec/spec.ts"
 
 export const RETENTION_DAY_MS = 86_400_000
 export const QUEUE_DAYS = DEFAULT_QUEUE_DAYS
@@ -17,7 +17,7 @@ const FINISH_END = /^(FINISH-DONE|FINISH-FAIL)$/m
 const QUEUE_END = /^(QUEUE-DONE|STOP)\b/m
 const FAILED_END = /^(FINISH-FAIL|STOP)\b/m
 const TAIL_LINES = 3
-const CLOSED = new Set(['MERGED', 'CLOSED'])
+const CLOSED = new Set(["MERGED", "CLOSED"])
 
 export type QueueLogHost = {
   now: () => number
@@ -28,17 +28,17 @@ export type QueueLogHost = {
 }
 
 export const lsofOpenedBy = (file: string): boolean | null => {
-  const done = run(['lsof', '-t', '--', file])
+  const done = run(["lsof", "-t", "--", file])
   if (done.code !== 0 && (done.code !== 1 || done.stderr.trim())) return null
-  return done.stdout.trim() !== ''
+  return done.stdout.trim() !== ""
 }
 
 function tail(text: string): string {
   return text
     .split(/\r?\n/)
-    .filter((line) => line.trim() !== '')
+    .filter((line) => line.trim() !== "")
     .slice(-TAIL_LINES)
-    .join('\n')
+    .join("\n")
 }
 
 function prNumbers(text: string): number[] {
@@ -47,7 +47,7 @@ function prNumbers(text: string): number[] {
     for (const m of text.matchAll(re)) found.add(Number(m[1]))
   }
   for (const m of text.matchAll(/^QUEUE-(?:HELD|CONFLICT)((?: \d+)+)\s*$/gm)) {
-    for (const number of m[1].trim().split(' ')) found.add(Number(number))
+    for (const number of m[1].trim().split(" ")) found.add(Number(number))
   }
   return [...found]
 }
@@ -77,11 +77,11 @@ export function oldFiles(dir: string, pattern: RegExp, cutoff: number): { file: 
   }
 }
 
-export function queueLogCandidates(opts: { dir: string; host: QueueLogHost; days?: number; kind?: 'queue' | 'handoff' | 'auto-merge' }): string[] {
-  const { dir, host, kind = 'queue', days = QUEUE_DAYS } = opts
+export function queueLogCandidates(opts: { dir: string; host: QueueLogHost; days?: number; kind?: "queue" | "handoff" | "auto-merge" }): string[] {
+  const { dir, host, kind = "queue", days = QUEUE_DAYS } = opts
   const now = host.now()
   const cutoff = now - days * RETENTION_DAY_MS
-  const pattern = kind === 'auto-merge' ? /^\d{8}T\d{6}Z\.log$/ : kind === 'handoff' ? /\.out$/ : /\.(out|log|pid)$/
+  const pattern = kind === "auto-merge" ? /^\d{8}T\d{6}Z\.log$/ : kind === "handoff" ? /\.out$/ : /\.(out|log|pid)$/
   const candidates = oldFiles(dir, pattern, cutoff).flatMap(({ file, name, mtime }) => {
     const orphan = FINISH_PID.exec(name)
     if (orphan) {
@@ -89,20 +89,20 @@ export function queueLogCandidates(opts: { dir: string; host: QueueLogHost; days
       return [{ files: [file], numbers: [Number(orphan[1])] }]
     }
     const finish = FINISH_OUT.exec(name)
-    if (!finish && (name.startsWith('finish-') || name.endsWith('.pid'))) return []
+    if (!finish && (name.startsWith("finish-") || name.endsWith(".pid"))) return []
     const pidFile = finish ? join(dir, `finish-${finish[1]}.pid`) : null
     try {
       const pid = pidFile ? lstatSync(pidFile, { throwIfNoEntry: false }) : null
       if (pid && (!pid.isFile() || pid.mtimeMs >= cutoff)) return []
       if ((pidFile && pidFileAlive(pidFile)) || host.openedBy(file) !== false) return []
-      const content = readFileSync(file, 'utf8')
+      const content = readFileSync(file, "utf8")
       const end = tail(content)
       const ended = (finish ? FINISH_END : QUEUE_END).test(end)
       const numbers = finish ? [Number(finish[1])] : prNumbers(content)
       if (!ended) {
-        if (kind === 'handoff') return []
+        if (kind === "handoff") return []
         if (finish && !pid) return []
-        if (!finish && kind === 'queue' && numbers.length === 0) return []
+        if (!finish && kind === "queue" && numbers.length === 0) return []
       }
       if ((FAILED_END.test(end) || (finish && !ended)) && now - mtime < FAIL_HOLD_MS) return []
       return [{ files: pid && pidFile ? [file, pidFile] : [file], numbers }]
@@ -128,8 +128,8 @@ export function queueLogCandidates(opts: { dir: string; host: QueueLogHost; days
 }
 
 export function trashRetainedFile(file: string, subdir: string, trash: string, apply: boolean, log: (line: string) => void): void {
-  const label = subdir === 'queue' ? '머지 큐 로그' : '보존 기한이 지난 파일'
-  const object = subdir === 'queue' ? '머지 큐 로그를' : '보존 기한이 지난 파일을'
+  const label = subdir === "queue" ? "머지 큐 로그" : "보존 기한이 지난 파일"
+  const object = subdir === "queue" ? "머지 큐 로그를" : "보존 기한이 지난 파일을"
   if (!apply) {
     log(`${object} 휴지통으로 옮길 것 ${file}`)
     return
@@ -138,6 +138,6 @@ export function trashRetainedFile(file: string, subdir: string, trash: string, a
     const dest = moveToTrash(file, resolve(trash, subdir))
     log(`${label} 옮김 ${file} -> ${dest}`)
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') log(`${object} 남긴다 ${file}: ${(e as Error).message}`)
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") log(`${object} 남긴다 ${file}: ${(e as Error).message}`)
   }
 }

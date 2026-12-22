@@ -1,19 +1,19 @@
-import type { Args, Log, Pr, Terminal } from './shared.ts'
-import { LookupError, rowHandles, workerWorktree } from '../../lib/cleanup/ownership.ts'
-import { REAL_HOST, holderPids, holdersOf, onlyIdleShells } from './processes.ts'
-import { RUN_TIMEOUT_SEC, resourceOf, run, truthy } from './shared.ts'
-import type { WorkerRow } from '../../lib/cleanup/ownership.ts'
-import { basename } from 'node:path'
-import { closeTerminal as closeOrcaTerminal, orcaBin, withFull } from '../../lib/orca.ts'
-import { idleShellVerdict } from '../../lib/cleanup/idle-shells.ts'
-import { isFinished, isLive } from '../../lib/worker/worker-state.ts'
-import { isObject } from '../../core/json.ts'
-import { readLaunch } from '../../lib/launch/launched.ts'
-import { realPath } from '../../lib/fs.ts'
+import type { Args, Log, Pr, Terminal } from "./shared.ts"
+import { LookupError, rowHandles, workerWorktree } from "../../lib/cleanup/ownership.ts"
+import { REAL_HOST, holderPids, holdersOf, onlyIdleShells } from "./processes.ts"
+import { RUN_TIMEOUT_SEC, resourceOf, run, truthy } from "./shared.ts"
+import type { WorkerRow } from "../../lib/cleanup/ownership.ts"
+import { basename } from "node:path"
+import { closeTerminal as closeOrcaTerminal, orcaBin, withFull } from "../../lib/orca.ts"
+import { idleShellVerdict } from "../../lib/cleanup/idle-shells.ts"
+import { isFinished, isLive } from "../../lib/worker/worker-state.ts"
+import { isObject } from "../../core/json.ts"
+import { readLaunch } from "../../lib/launch/launched.ts"
+import { realPath } from "../../lib/fs.ts"
 
 // `orca <args> --json` 응답의 result. 실패하거나 result 가 없으면 null 이다.
 function orcaResult(args: string[]): unknown {
-  const done = run([orcaBin(), ...withFull(args), '--json'])
+  const done = run([orcaBin(), ...withFull(args), "--json"])
   if (done.code !== 0) return null
   try {
     const data: unknown = JSON.parse(done.out)
@@ -28,7 +28,7 @@ export async function foreignHandles(runId: string, workers: () => Promise<Worke
   try {
     const handles = new Set<unknown>()
     for (const w of await workers()) {
-      if (w.runId !== runId && w.terminalState === 'active') for (const h of rowHandles(w)) handles.add(h)
+      if (w.runId !== runId && w.terminalState === "active") for (const h of rowHandles(w)) handles.add(h)
     }
     return handles
   } catch (e) {
@@ -57,7 +57,7 @@ export function workersAt(workers: WorkerRow[], path: string, terminals: Termina
 
 // 살아 있는 터미널 목록. 조회에 실패하면 null 이다.
 export function liveTerminals(): Terminal[] | null {
-  const result = orcaResult(['terminal', 'list'])
+  const result = orcaResult(["terminal", "list"])
   if (!isObject(result)) return null
   const terminals = result.terminals ?? []
   if (!Array.isArray(terminals)) return null
@@ -66,11 +66,11 @@ export function liveTerminals(): Terminal[] | null {
 
 export function terminalsAt(terminals: Terminal[] | null, path: string): string[] {
   const handles: string[] = []
-  for (const t of terminals ?? []) if (t.worktreePath === path && typeof t.handle === 'string' && t.handle) handles.push(t.handle)
+  for (const t of terminals ?? []) if (t.worktreePath === path && typeof t.handle === "string" && t.handle) handles.push(t.handle)
   return handles
 }
 
-export function closeTerminals(handles: string[], apply: boolean, log: Log, what = '터미널'): void {
+export function closeTerminals(handles: string[], apply: boolean, log: Log, what = "터미널"): void {
   for (const handle of handles) {
     if (apply) log(closeOrcaTerminal(handle, { checkResponse: false, timeoutMs: RUN_TIMEOUT_SEC * 1000 }) ? `  ${what} 닫음 ${handle}` : `  ${what} 닫기 실패 ${handle}`)
     else log(`  ${what}을 닫을 것 ${handle}`)
@@ -79,28 +79,28 @@ export function closeTerminals(handles: string[], apply: boolean, log: Log, what
 
 // Python fnmatch 와 같은 glob 판정. `*` 와 `?` 는 `/` 에도 맞고, 닫는 `]` 가 없는 `[` 는 글자 그대로다.
 function globMatch(name: string, pattern: string): boolean {
-  let re = ''
+  let re = ""
   for (let i = 0; i < pattern.length; i++) {
     const c = pattern[i]
-    if (c === '*') re += '.*'
-    else if (c === '?') re += '.'
-    else if (c === '[') {
+    if (c === "*") re += ".*"
+    else if (c === "?") re += "."
+    else if (c === "[") {
       let j = i + 1
-      if (pattern[j] === '!') j++
-      if (pattern[j] === ']') j++
-      while (j < pattern.length && pattern[j] !== ']') j++
+      if (pattern[j] === "!") j++
+      if (pattern[j] === "]") j++
+      while (j < pattern.length && pattern[j] !== "]") j++
       if (j >= pattern.length) {
-        re += '\\['
+        re += "\\["
         continue
       }
-      let body = pattern.slice(i + 1, j).replaceAll('\\', '\\\\')
-      if (body.startsWith('!')) body = `^${body.slice(1)}`
-      else if (body.startsWith('^')) body = `\\${body}`
+      let body = pattern.slice(i + 1, j).replaceAll("\\", "\\\\")
+      if (body.startsWith("!")) body = `^${body.slice(1)}`
+      else if (body.startsWith("^")) body = `\\${body}`
       re += `[${body}]`
       i = j
-    } else re += c.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+    } else re += c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
   }
-  return new RegExp(`^${re}$`, 's').test(name)
+  return new RegExp(`^${re}$`, "s").test(name)
 }
 
 // 하위 에이전트 워크트리이고 그 경로를 쓰는 프로세스가 빈 로그인 셸뿐인지.
@@ -115,7 +115,7 @@ export function emptyShells(path: string, theirs: string[], terminals: Terminal[
   if (theirs.length === 0) return false
   const mine = terminals.filter((t) => theirs.includes(t.handle as string))
   if (mine.length !== theirs.length) return false
-  return 'close' in idleShellVerdict({ path, terminals: mine, holders: holdersOf(path, REAL_HOST) })
+  return "close" in idleShellVerdict({ path, terminals: mine, holders: holdersOf(path, REAL_HOST) })
 }
 
 // --close-own-taken-over 로 소유 확인에서 뺄 터미널 handle 집합. 조건 하나라도 어긋나면 빈 집합이다.
@@ -127,12 +127,12 @@ export function takenOverOwn(args: Args, mine: WorkerRow[], terminals: Terminal[
     const resource = resourceOf(w)
     const handle = truthy(resource.terminalHandle) ? resource.terminalHandle : w.agentTerminalHandle
     const entry = entries.get(handle)
-    const runId = 'runId' in w ? w.runId : args.run
+    const runId = "runId" in w ? w.runId : args.run
     if (
       runId === args.run &&
-      w.dispatchStatus === 'completed' &&
-      resource.ownershipState === 'user_owned' &&
-      resource.retainedReason === 'user_takeover' &&
+      w.dispatchStatus === "completed" &&
+      resource.ownershipState === "user_owned" &&
+      resource.retainedReason === "user_takeover" &&
       entry &&
       entry.worktreePath === path &&
       !truthy(entry.agentIdentity)
@@ -159,7 +159,7 @@ export function launchedOwn(repo: string, mine: WorkerRow[], terminals: Terminal
         for (const h of live) busy.add(h)
         continue
       }
-      const record = typeof w.dispatchId === 'string' ? readLaunch(repo, w.dispatchId) : null
+      const record = typeof w.dispatchId === "string" ? readLaunch(repo, w.dispatchId) : null
       if (!record || realPath(record.worktree) !== realPath(path)) continue
       if (record.terminal && !handles.has(record.terminal)) continue
       for (const h of live) own.add(h)
@@ -179,8 +179,8 @@ export function externalLaunched(repo: string, mine: WorkerRow[]): Set<unknown> 
   const handles = new Set<unknown>()
   for (const w of mine) {
     const resource = resourceOf(w)
-    if (resource.ownershipState !== 'external' || resource.retainedReason !== 'external_terminal') continue
-    const record = typeof w.dispatchId === 'string' ? readLaunch(repo, w.dispatchId) : null
+    if (resource.ownershipState !== "external" || resource.retainedReason !== "external_terminal") continue
+    const record = typeof w.dispatchId === "string" ? readLaunch(repo, w.dispatchId) : null
     if (record?.terminal && rowHandles(w).has(record.terminal)) handles.add(record.terminal)
   }
   return handles
@@ -205,9 +205,9 @@ export function forgetReleased(): void {
 export function releaseDispatches(mine: WorkerRow[], apply: boolean, log: Log, indent: string): void {
   for (const w of mine) {
     const dispatch = w.dispatchId
-    if (!truthy(dispatch) || resourceOf(w).releaseState === 'released' || released.has(String(dispatch))) continue
+    if (!truthy(dispatch) || resourceOf(w).releaseState === "released" || released.has(String(dispatch))) continue
     if (apply) {
-      const done = run([orcaBin(), 'orchestration', 'worker-release', '--dispatch', String(dispatch), '--json'])
+      const done = run([orcaBin(), "orchestration", "worker-release", "--dispatch", String(dispatch), "--json"])
       if (done.code === 0) released.add(String(dispatch))
       log(done.code === 0 ? `${indent}dispatch release ${dispatch}` : `${indent}dispatch release 실패 ${dispatch}`)
     } else {

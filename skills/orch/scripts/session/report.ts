@@ -33,24 +33,24 @@
 //              파일을 읽지 못하거나 기록이 손상되면 그 파일만 확인 실패로 알리고 다른 요청은 남긴다
 //     차례는 보드, PR 번호 오름차순, 요청 번호 오름차순. 읽기 실패는 항목 뒤에 `확인 실패:` 줄을 더하고 failed 는 false 다.
 
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { PR_FIELDS, PR_LIMIT } from '../../../../extensions/work-board/bin/github.ts'
-import { mergeVerdict, parsePullRequests, sortPullRequests } from '../../../../extensions/work-board/hooks/register.js'
-import { externalWaitReasons } from '../../../../extensions/work-board/hooks/wait-reasons.js'
-import { isBoardPriority } from '../../../../modules/work-board/priority.ts'
-import { readBoardOrEmpty } from '../../../../modules/work-board/store.ts'
-import { prNumbers } from '../core/board-pr-stages.ts'
-import { boardPath } from '../lib/board/board-file.ts'
-import { approvalsFile } from '../lib/board/approvals.ts'
-import { boardApprovalReader } from '../lib/board-queries/board-approval-view.ts'
-import { readRequestReport, requestsDir, type RequestRecord } from '../lib/coordinator/requests.ts'
-import { github, jsonResult } from '../lib/github/port.ts'
-import { pathOf } from '../lib/paths.ts'
-import { feedbackRepos, pendingFeedback, type FeedbackRepo } from '../lib/records/feedback-loop.ts'
-import { nightDate } from '../lib/records/night-log.ts'
-import { KNOWLEDGE_CRITERIA, SOURCE_EXAMPLE, UNMOVED_PREFIX } from '../core/knowledge-harvest.ts'
-import { todayKnowledge, unmovedKnowledgeFilesOf } from '../lib/records/knowledge-harvest.ts'
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import { PR_FIELDS, PR_LIMIT } from "../../../../extensions/work-board/bin/github.ts"
+import { mergeVerdict, parsePullRequests, sortPullRequests } from "../../../../extensions/work-board/hooks/register.js"
+import { externalWaitReasons } from "../../../../extensions/work-board/hooks/wait-reasons.js"
+import { isBoardPriority } from "../../../../modules/work-board/priority.ts"
+import { readBoardOrEmpty } from "../../../../modules/work-board/store.ts"
+import { prNumbers } from "../core/board-pr-stages.ts"
+import { boardPath } from "../lib/board/board-file.ts"
+import { approvalsFile } from "../lib/board/approvals.ts"
+import { boardApprovalReader } from "../lib/board-queries/board-approval-view.ts"
+import { readRequestReport, requestsDir, type RequestRecord } from "../lib/coordinator/requests.ts"
+import { github, jsonResult } from "../lib/github/port.ts"
+import { pathOf } from "../lib/paths.ts"
+import { feedbackRepos, pendingFeedback, type FeedbackRepo } from "../lib/records/feedback-loop.ts"
+import { nightDate } from "../lib/records/night-log.ts"
+import { KNOWLEDGE_CRITERIA, SOURCE_EXAMPLE, UNMOVED_PREFIX } from "../core/knowledge-harvest.ts"
+import { todayKnowledge, unmovedKnowledgeFilesOf } from "../lib/records/knowledge-harvest.ts"
 
 export type ReportSection = { title: string; items: string[]; failed: boolean }
 // 테스트가 Orca 저장소 목록, 지금 시각, 오늘 지식 후보 읽기, 옮기지 않은 지식 파일 읽기를 바꿔 끼운다.
@@ -62,9 +62,9 @@ export type ReportDeps = {
   harvest?: (repo: string) => string[]
 }
 
-export const REPORT_TITLES = ['보드 대기', '외부 대기', '승인 대기', '판정할 개선 후보', '열린 PR', '지식 점검'] as const
+export const REPORT_TITLES = ["보드 대기", "외부 대기", "승인 대기", "판정할 개선 후보", "열린 PR", "지식 점검"] as const
 
-const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim()
 const message = (error: unknown) => oneLine(error instanceof Error ? error.message : String(error))
 const failed = (title: string, reason: string): ReportSection => ({ title, items: [`확인 실패: ${oneLine(reason)}`], failed: true })
 
@@ -75,29 +75,29 @@ function boardSections(repo: string): ReportSection[] {
   try {
     items = readBoardOrEmpty(boardPath(repo)).items as Item[]
   } catch (error) {
-    return [failed('보드 대기', `보드를 읽지 못했다: ${message(error)}`), failed('외부 대기', `보드를 읽지 못했다: ${message(error)}`)]
+    return [failed("보드 대기", `보드를 읽지 못했다: ${message(error)}`), failed("외부 대기", `보드를 읽지 못했다: ${message(error)}`)]
   }
   const rank = (item: Item) => (isBoardPriority(item.priority) ? item.priority : Number.MAX_SAFE_INTEGER + 1)
-  const waiting = items.filter((item) => item.status === 'wait').sort((a, b) => rank(a) - rank(b))
-  const name = (item: Item) => String(item.id ?? '-')
+  const waiting = items.filter((item) => item.status === "wait").sort((a, b) => rank(a) - rank(b))
+  const name = (item: Item) => String(item.id ?? "-")
   return [
-    { title: '보드 대기', items: waiting.map((item) => `${name(item)} ${String(item.title || item.id || '')}`), failed: false },
-    { title: '외부 대기', items: waiting.flatMap((item) => (externalWaitReasons(item) as string[]).map((reason) => `${name(item)} ${reason}`)), failed: false },
+    { title: "보드 대기", items: waiting.map((item) => `${name(item)} ${String(item.title || item.id || "")}`), failed: false },
+    { title: "외부 대기", items: waiting.flatMap((item) => (externalWaitReasons(item) as string[]).map((reason) => `${name(item)} ${reason}`)), failed: false },
   ]
 }
 
 async function approvalSection(repo: string): Promise<ReportSection> {
   try {
     // 창은 승인 파일 경로를 별도 프로세스로 받는다(훅이 Node 내장 모듈을 못 쓴다). 여기서는 같은 경로 함수를 바로 부른다
-    const read = await boardApprovalReader(repo, '', async () => approvalsFile(repo), {
+    const read = await boardApprovalReader(repo, "", async () => approvalsFile(repo), {
       exists: async (file) => existsSync(file),
-      read: async (file) => readFileSync(file, 'utf8'),
+      read: async (file) => readFileSync(file, "utf8"),
     })
     const view = await read()
-    if (view.error !== undefined) return failed('승인 대기', `승인 파일을 읽지 못했다: ${view.error}`)
-    return { title: '승인 대기', items: view.open.map((card) => `${card.id} ${card.title}`), failed: false }
+    if (view.error !== undefined) return failed("승인 대기", `승인 파일을 읽지 못했다: ${view.error}`)
+    return { title: "승인 대기", items: view.open.map((card) => `${card.id} ${card.title}`), failed: false }
   } catch (error) {
-    return failed('승인 대기', `승인 파일을 읽지 못했다: ${message(error)}`)
+    return failed("승인 대기", `승인 파일을 읽지 못했다: ${message(error)}`)
   }
 }
 
@@ -115,31 +115,31 @@ function feedbackSection(repo: string, deps: ReportDeps): ReportSection {
   try {
     found = pendingFeedback(repo, repos)
   } catch (error) {
-    return failed('판정할 개선 후보', `피드백을 모으지 못했다: ${message(error)}`)
+    return failed("판정할 개선 후보", `피드백을 모으지 못했다: ${message(error)}`)
   }
   items.unshift(...found.rows.map((row) => `${row.repo.name} ${row.candidate.title} (${row.candidate.slug})`))
   for (const error of found.errors) {
     failedRead ||= error.here
-    items.push(`${error.here ? '확인 실패' : '읽지 못해 건너뜀'}: ${error.repo.name} ${oneLine(error.reason)}`)
+    items.push(`${error.here ? "확인 실패" : "읽지 못해 건너뜀"}: ${error.repo.name} ${oneLine(error.reason)}`)
   }
-  return { title: '판정할 개선 후보', items, failed: failedRead }
+  return { title: "판정할 개선 후보", items, failed: failedRead }
 }
 
 type Pr = { number: number; title: string; branch: string }
 
 function prSection(repo: string): ReportSection {
-  const got = jsonResult<unknown>(github().pulls.list({ state: 'open', limit: PR_LIMIT, fields: PR_FIELDS }, { cwd: repo, cache: false }))
-  if (!got.ok) return failed('열린 PR', `gh pr list 가 실패했다: ${got.error}`)
-  if (!Array.isArray(got.data)) return failed('열린 PR', 'gh pr list 의 출력이 목록이 아니다')
+  const got = jsonResult<unknown>(github().pulls.list({ state: "open", limit: PR_LIMIT, fields: PR_FIELDS }, { cwd: repo, cache: false }))
+  if (!got.ok) return failed("열린 PR", `gh pr list 가 실패했다: ${got.error}`)
+  if (!Array.isArray(got.data)) return failed("열린 PR", "gh pr list 의 출력이 목록이 아니다")
   let prs: Pr[]
   try {
     prs = sortPullRequests(parsePullRequests(JSON.stringify(got.data))) as Pr[]
   } catch (error) {
-    return failed('열린 PR', `gh pr list 의 출력을 읽지 못했다: ${message(error)}`)
+    return failed("열린 PR", `gh pr list 의 출력을 읽지 못했다: ${message(error)}`)
   }
   const items = prs.map((pr) => `#${pr.number} ${pr.title} (${pr.branch}, ${(mergeVerdict(pr) as { label: string }).label})`)
   if (prs.length >= PR_LIMIT) items.push(`보드와 같은 한도 ${PR_LIMIT}개까지만 보였다. 나머지는 gh pr list 로 본다`)
-  return { title: '열린 PR', items, failed: false }
+  return { title: "열린 PR", items, failed: false }
 }
 
 // 오늘 적힌 지식 후보와 적는 안내. 읽기에 실패해도 failed 는 늘 false 다(머리 주석의 예외)
@@ -147,7 +147,7 @@ function knowledgeSection(repo: string, deps: ReportDeps): ReportSection {
   let head: string[]
   try {
     const found = (deps.knowledge ?? todayKnowledge)(repo, deps.now ?? new Date())
-    head = found.length === 0 ? ['오늘 적힌 지식 후보 없음'] : [`오늘 적힌 지식 후보 ${found.length}건`, ...found.map((one) => `${one.topic} [${one.status}] (${one.id})`)]
+    head = found.length === 0 ? ["오늘 적힌 지식 후보 없음"] : [`오늘 적힌 지식 후보 ${found.length}건`, ...found.map((one) => `${one.topic} [${one.status}] (${one.id})`)]
   } catch (error) {
     head = [`확인 실패: ${message(error)}`]
   }
@@ -156,7 +156,7 @@ function knowledgeSection(repo: string, deps: ReportDeps): ReportSection {
   } catch (error) {
     head.push(`${UNMOVED_PREFIX}확인 실패: ${message(error)}`)
   }
-  return { title: '지식 점검', items: [...head, `출처 꼴 예: ${SOURCE_EXAMPLE}`, `대화에서 ${KNOWLEDGE_CRITERIA}을 놓쳤으면 orch knowledge add --criteria-checked 로 적는다`], failed: false }
+  return { title: "지식 점검", items: [...head, `출처 꼴 예: ${SOURCE_EXAMPLE}`, `대화에서 ${KNOWLEDGE_CRITERIA}을 놓쳤으면 orch knowledge add --criteria-checked 로 적는다`], failed: false }
 }
 
 // 묶음을 REPORT_TITLES 차례로 돌려준다. 예외를 던지지 않고 실패는 묶음 안에 담는다
@@ -164,33 +164,33 @@ export async function readReport(repo: string, deps: ReportDeps = {}): Promise<R
   return [...boardSections(repo), await approvalSection(repo), feedbackSection(repo, deps), prSection(repo), knowledgeSection(repo, deps)]
 }
 
-export const DONE_TODAY_TITLE = '오늘 끝낸 일'
+export const DONE_TODAY_TITLE = "오늘 끝낸 일"
 const FINISH_OUT = /^finish-(\d+)\.out$/
 
-type DoneItem = Item & { stepAt?: unknown; pr?: unknown; 'merged-pr'?: unknown }
+type DoneItem = Item & { stepAt?: unknown; pr?: unknown; "merged-pr"?: unknown }
 type MergedStamp = { number: number; at: string }
 const MERGED_NAME = /^[1-9]\d*$/
 
 // 한국 시간 06시 경계의 오늘인지. 시각이 아니면 아니다
 function onNight(value: unknown, today: string): boolean {
-  const at = value instanceof Date ? value : typeof value === 'string' && value.trim() !== '' ? new Date(value) : null
+  const at = value instanceof Date ? value : typeof value === "string" && value.trim() !== "" ? new Date(value) : null
   return at !== null && !Number.isNaN(at.getTime()) && nightDate(at) === today
 }
 
 function doneLines(items: DoneItem[], today: string): string[] {
-  return items.filter((item) => item.status === 'done' && onNight(item.stepAt, today)).map((item) => oneLine(`${String(item.id ?? '-')} ${String(item.title || item.id || '')}`))
+  return items.filter((item) => item.status === "done" && onNight(item.stepAt, today)).map((item) => oneLine(`${String(item.id ?? "-")} ${String(item.title || item.id || "")}`))
 }
 
 function titleOf(items: DoneItem[], number: number): string {
   const text = String(number)
-  const item = items.find((one) => prNumbers(one['merged-pr']).has(text) || prNumbers(one.pr).has(text))
-  return item ? oneLine(String(item.title || item.id || '')) : ''
+  const item = items.find((one) => prNumbers(one["merged-pr"]).has(text) || prNumbers(one.pr).has(text))
+  return item ? oneLine(String(item.title || item.id || "")) : ""
 }
 
 // 오늘 끝난 항목의 merged-pr 이 번호 하나뿐일 때의 그 번호. 아니면 null
 function soleMerged(item: DoneItem): number | null {
-  if (item.status !== 'done') return null
-  const numbers = [...prNumbers(item['merged-pr'])]
+  if (item.status !== "done") return null
+  const numbers = [...prNumbers(item["merged-pr"])]
   if (numbers.length !== 1) return null
   const number = Number(numbers[0])
   return Number.isSafeInteger(number) ? number : null
@@ -207,18 +207,18 @@ function mergedLines(items: DoneItem[], stamps: MergedStamp[], finishNumbers: Se
     if (!onNight(item.stepAt, today)) continue
     const number = soleMerged(item)
     if (number === null || stamped.has(number) || finishNumbers.has(number) || chosen.has(number)) continue
-    chosen.set(number, oneLine(String(item.title || item.id || '')))
+    chosen.set(number, oneLine(String(item.title || item.id || "")))
   }
   return [...chosen.entries()].sort((a, b) => a[0] - b[0]).map(([number, title]) => (title ? `#${number} ${title}` : `#${number}`))
 }
 
 // 머지 확인 시각. 폴더가 없으면 빈 목록이고, 폴더가 아니거나 시각을 읽지 못하면 error 다
 function readMerged(repo: string): { stamps: MergedStamp[]; error: string | null } {
-  const dir = join(pathOf('state', repo), 'merged-at')
+  const dir = join(pathOf("state", repo), "merged-at")
   let names: string[]
   try {
     if (!existsSync(dir)) return { stamps: [], error: null }
-    if (!lstatSync(dir).isDirectory()) return { stamps: [], error: '머지 시각 폴더가 폴더가 아니다' }
+    if (!lstatSync(dir).isDirectory()) return { stamps: [], error: "머지 시각 폴더가 폴더가 아니다" }
     names = readdirSync(dir)
   } catch (error) {
     return { stamps: [], error: message(error) }
@@ -230,7 +230,7 @@ function readMerged(repo: string): { stamps: MergedStamp[]; error: string | null
     try {
       const file = join(dir, name)
       if (!lstatSync(file).isFile()) continue
-      const text = readFileSync(file, 'utf8').trim()
+      const text = readFileSync(file, "utf8").trim()
       if (Number.isNaN(new Date(text).getTime())) {
         problems.push(`${name}: 시각이 아니다`)
         continue
@@ -240,16 +240,16 @@ function readMerged(repo: string): { stamps: MergedStamp[]; error: string | null
       problems.push(`${name}: ${message(error)}`)
     }
   }
-  return { stamps, error: problems.length > 0 ? problems.join(', ') : null }
+  return { stamps, error: problems.length > 0 ? problems.join(", ") : null }
 }
 
 // 확인 전이나 다시 쓴 마무리 로그가 있는 번호. 시각은 보지 않는다. 폴더가 없으면 빈 집합이고, 읽지 못하면 error 다
 function readFinish(repo: string): { numbers: Set<number>; error: string | null } {
-  const dir = pathOf('queue', repo)
+  const dir = pathOf("queue", repo)
   let names: string[]
   try {
     if (!existsSync(dir)) return { numbers: new Set(), error: null }
-    if (!lstatSync(dir).isDirectory()) return { numbers: new Set(), error: '머지 큐 폴더가 폴더가 아니다' }
+    if (!lstatSync(dir).isDirectory()) return { numbers: new Set(), error: "머지 큐 폴더가 폴더가 아니다" }
     names = readdirSync(dir)
   } catch (error) {
     return { numbers: new Set(), error: message(error) }
@@ -266,7 +266,7 @@ function readFinish(repo: string): { numbers: Set<number>; error: string | null 
       problems.push(`${name}: ${message(error)}`)
     }
   }
-  return { numbers, error: problems.length > 0 ? problems.join(', ') : null }
+  return { numbers, error: problems.length > 0 ? problems.join(", ") : null }
 }
 
 // 완료나 실패로 닫힌 마지막 시각. 닫는 이력이 없으면 현재 상태가 완료나 실패일 때의 updated_at
@@ -274,12 +274,12 @@ function closedAt(record: RequestRecord): string | null {
   const history = Array.isArray(record.history) ? record.history : []
   let last: string | null = null
   for (const entry of history) {
-    if (!entry || (entry.state !== 'done' && entry.state !== 'failed') || typeof entry.at !== 'string') continue
+    if (!entry || (entry.state !== "done" && entry.state !== "failed") || typeof entry.at !== "string") continue
     last = entry.at
   }
   if (last) return last
-  if (record.state !== 'done' && record.state !== 'failed') return null
-  return typeof record.updated_at === 'string' ? record.updated_at : null
+  if (record.state !== "done" && record.state !== "failed") return null
+  return typeof record.updated_at === "string" ? record.updated_at : null
 }
 
 function requestLine(record: RequestRecord, today: string): string | null {
@@ -293,7 +293,7 @@ function readClosed(repo: string, today: string): { lines: string[]; error: stri
   let names: string[]
   try {
     if (!existsSync(dir)) return { lines: [], error: null }
-    if (!lstatSync(dir).isDirectory()) return { lines: [], error: '요청 기록 폴더가 폴더가 아니다' }
+    if (!lstatSync(dir).isDirectory()) return { lines: [], error: "요청 기록 폴더가 폴더가 아니다" }
     names = readdirSync(dir)
   } catch (error) {
     return { lines: [], error: message(error) }
@@ -314,7 +314,7 @@ function readClosed(repo: string, today: string): { lines: string[]; error: stri
     if (line) rows.push({ number: record.number, line })
   }
   rows.sort((a, b) => a.number - b.number)
-  return { lines: rows.map((row) => row.line), error: problems.length > 0 ? problems.join(', ') : null }
+  return { lines: rows.map((row) => row.line), error: problems.length > 0 ? problems.join(", ") : null }
 }
 
 // 오늘 끝낸 일. 예외를 던지지 않고, failed 는 늘 false 다(머리 주석)

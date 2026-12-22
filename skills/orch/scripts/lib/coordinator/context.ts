@@ -14,37 +14,37 @@
 // 채운 인자는 prepend 바로 뒤, 첫 `--` 앞에 넣는다. 그 뒤는 다른 명령에 넘어가는 인자라 읽지도 넣지도 않는다.
 // 문맥 칸 인자를 줄여 쓴 옵션(`--re`, `--ru`)은 사용법 오류다. 진입점이 모르면 같은 인자가 둘 들어간다.
 
-import { resolve } from 'node:path'
-import { beforeDashes, hasFlag, orchWord, type Command, type ContextName } from '../commands.ts'
-import { loadConfig } from '../config.ts'
-import { rawSection } from '../../core/config-zone.ts'
-import { mainCheckout } from '../git.ts'
-import { isRegistered } from './loop.ts'
-import { orcaJson } from '../orca.ts'
-import { pathOf } from '../paths.ts'
-import { run } from '../proc.ts'
-import { missingRun } from './run-guidance.ts'
+import { resolve } from "node:path"
+import { beforeDashes, hasFlag, orchWord, type Command, type ContextName } from "../commands.ts"
+import { loadConfig } from "../config.ts"
+import { rawSection } from "../../core/config-zone.ts"
+import { mainCheckout } from "../git.ts"
+import { isRegistered } from "./loop.ts"
+import { orcaJson } from "../orca.ts"
+import { pathOf } from "../paths.ts"
+import { run } from "../proc.ts"
+import { missingRun } from "./run-guidance.ts"
 
 // sources 는 채운 인자마다 출처(cwd, run-current, config, default, registered)다
 export type Filled = { args: string[]; note: string | null; sources: Partial<Record<ContextName, string>> }
 
-const LABEL: Record<string, string> = { cwd: '작업 폴더', 'run-current': 'run-current', config: '설정', default: '기본 위치', registered: '루프 등록' }
+const LABEL: Record<string, string> = { cwd: "작업 폴더", "run-current": "run-current", config: "설정", default: "기본 위치", registered: "루프 등록" }
 
 function insideGit(cwd: string): boolean {
-  const done = run(['git', '-C', cwd, 'rev-parse', '--is-inside-work-tree'], { timeoutMs: 10_000 })
-  return done.code === 0 && done.stdout.trim() === 'true'
+  const done = run(["git", "-C", cwd, "rev-parse", "--is-inside-work-tree"], { timeoutMs: 10_000 })
+  return done.code === 0 && done.stdout.trim() === "true"
 }
 
 function runCurrent(timeoutMs: number): string | null {
-  const got = orcaJson<{ run?: { id?: unknown } | null }>(['orchestration', 'run-current'], { timeoutMs })
+  const got = orcaJson<{ run?: { id?: unknown } | null }>(["orchestration", "run-current"], { timeoutMs })
   if (!got.ok) return null
   const id = got.data?.run?.id
-  return typeof id === 'string' && id ? id : null
+  return typeof id === "string" && id ? id : null
 }
 
 function finishOf(repo: string): { run?: unknown; specs_dir?: unknown } {
   try {
-    return rawSection(loadConfig(repo), 'finish')
+    return rawSection(loadConfig(repo), "finish")
   } catch {
     return {}
   }
@@ -72,79 +72,79 @@ export function fillContext(command: Command, args: string[], cwd: string, opts:
   const wanted = command.context.filter((c) => !command.skip(args).includes(c))
   if (command.passthrough || wanted.length === 0) return { args, note: null, sources: {} }
   for (const token of beforeDashes(args)) {
-    if (!token.startsWith('--') || token.length < 3) continue
-    const name = token.includes('=') ? token.slice(2, token.indexOf('=')) : token.slice(2)
+    if (!token.startsWith("--") || token.length < 3) continue
+    const name = token.includes("=") ? token.slice(2, token.indexOf("=")) : token.slice(2)
     const short = command.context.find((c) => c !== name && c.startsWith(name))
     if (short) return { error: `${token} 는 --${short} 를 줄여 쓴 것이다. 새 꼴에서는 문맥 인자를 줄여 쓰지 않는다` }
   }
   const filled: Partial<Record<ContextName, string>> = {}
   const source: Partial<Record<ContextName, string>> = {}
-  const repos = valuesOf(args, 'repo')
+  const repos = valuesOf(args, "repo")
   let repo: string | null = repos.length === 1 ? resolve(cwd, repos[0]) : null
   // 작업 폴더가 git 안인지는 한 호출에서 한 번만 묻는다. 밖이면 아래 두 조건이 같은 질문을 되풀이했다
   let inside: boolean | undefined
   const cwdInGit = () => (inside ??= insideGit(cwd))
-  if (wanted.includes('repo') && !explicit(command, args, 'repo') && cwdInGit()) {
+  if (wanted.includes("repo") && !explicit(command, args, "repo") && cwdInGit()) {
     repo = mainCheckout(cwd)
     filled.repo = repo
-    source.repo = 'cwd'
+    source.repo = "cwd"
   }
   if (repo === null && repos.length === 0 && cwdInGit()) repo = mainCheckout(cwd)
   const finish = repo ? finishOf(repo) : {}
 
-  let runId: string | null = valuesOf(args, 'run')[0] ?? null
-  const needRun = (wanted.includes('run') && !explicit(command, args, 'run')) || (wanted.includes('loop-repo') && runId === null)
+  let runId: string | null = valuesOf(args, "run")[0] ?? null
+  const needRun = (wanted.includes("run") && !explicit(command, args, "run")) || (wanted.includes("loop-repo") && runId === null)
   if (needRun && runId === null) {
-    const acking = hasFlag(args, 'ack')
+    const acking = hasFlag(args, "ack")
     let current = runCurrent(opts.orcaTimeoutMs ?? 5_000)
     if (current === null && acking) current = runCurrent(opts.ackTimeoutMs ?? 15_000)
     if (current !== null) {
       runId = current
-      source.run = 'run-current'
-    } else if (!acking && command.runFrom === 'any' && typeof finish.run === 'string' && finish.run) {
+      source.run = "run-current"
+    } else if (!acking && command.runFrom === "any" && typeof finish.run === "string" && finish.run) {
       runId = finish.run
-      source.run = 'config'
+      source.run = "config"
     }
-    if (runId !== null && wanted.includes('run') && !explicit(command, args, 'run')) filled.run = runId
-    else if (acking && wanted.includes('run')) return { error: '--ack 를 주었는데 run-current 로 Run 을 읽지 못했다. --run <Run> 을 붙인다' }
+    if (runId !== null && wanted.includes("run") && !explicit(command, args, "run")) filled.run = runId
+    else if (acking && wanted.includes("run")) return { error: "--ack 를 주었는데 run-current 로 Run 을 읽지 못했다. --run <Run> 을 붙인다" }
   }
 
-  if (wanted.includes('specs-dir') && !explicit(command, args, 'specs-dir') && repo && repos.length <= 1) {
-    if (typeof finish.specs_dir === 'string' && finish.specs_dir) {
+  if (wanted.includes("specs-dir") && !explicit(command, args, "specs-dir") && repo && repos.length <= 1) {
+    if (typeof finish.specs_dir === "string" && finish.specs_dir) {
       // 설정은 주 checkout 의 것이라 상대경로도 주 checkout 기준이다. 명시한 --repo 가 워크트리나 하위 폴더여도 같다
-      filled['specs-dir'] = resolve(mainCheckout(repo), finish.specs_dir)
-      source['specs-dir'] = 'config'
+      filled["specs-dir"] = resolve(mainCheckout(repo), finish.specs_dir)
+      source["specs-dir"] = "config"
     } else {
-      filled['specs-dir'] = pathOf('specs', repo)
-      source['specs-dir'] = 'default'
+      filled["specs-dir"] = pathOf("specs", repo)
+      source["specs-dir"] = "default"
     }
   }
 
-  if (wanted.includes('loop-repo') && !explicit(command, args, 'loop-repo') && repo && runId && isRegistered(repo, runId)) {
-    filled['loop-repo'] = repo
-    source['loop-repo'] = 'registered'
+  if (wanted.includes("loop-repo") && !explicit(command, args, "loop-repo") && repo && runId && isRegistered(repo, runId)) {
+    filled["loop-repo"] = repo
+    source["loop-repo"] = "registered"
   }
 
   for (const need of command.required) {
     if (filled[need] === undefined && !explicit(command, args, need)) {
-      const head = `--${need} <${need === 'run' ? 'Run' : '값'}> 이 필요하다. 코디네이터 터미널에서 부르거나 --${need} 를 준다`
+      const head = `--${need} <${need === "run" ? "Run" : "값"}> 이 필요하다. 코디네이터 터미널에서 부르거나 --${need} 를 준다`
       // Run 이 없는 세션은 다음 명령을 모른다. 만들고 루프에 묶는 명령을 지금 저장소 값으로 알린다(lib/coordinator/run-guidance.ts)
-      if (need !== 'run') return { error: head }
-      return { error: [head, ...missingRun(repo, `${[orchWord(), command.group, ...(command.verb ? [command.verb] : [])].join(' ')} <같은 인자>`).map((line) => `  ${line}`)].join('\n') }
+      if (need !== "run") return { error: head }
+      return { error: [head, ...missingRun(repo, `${[orchWord(), command.group, ...(command.verb ? [command.verb] : [])].join(" ")} <같은 인자>`).map((line) => `  ${line}`)].join("\n") }
     }
   }
 
-  const order: ContextName[] = ['repo', 'run', 'specs-dir', 'loop-repo']
+  const order: ContextName[] = ["repo", "run", "specs-dir", "loop-repo"]
   const extra = order.flatMap((c) => (filled[c] !== undefined ? [`--${c}`, filled[c] as string] : []))
   const at = command.prepend.length
   const out = [...args.slice(0, at), ...extra, ...args.slice(at)]
   const shown = order.filter((c) => filled[c] !== undefined).map((c) => `${c}=${filled[c]}(${LABEL[source[c] as string]})`)
   const sources = Object.fromEntries(order.filter((c) => filled[c] !== undefined).map((c) => [c, source[c] as string]))
-  return { args: out, note: shown.length ? `orch: 문맥 ${shown.join(' ')}` : null, sources }
+  return { args: out, note: shown.length ? `orch: 문맥 ${shown.join(" ")}` : null, sources }
 }
 
 // 짧은 출력에서 숨길 출처. 작업 폴더와 run-current 는 매 호출이 같고, 설정, 기본 위치, 루프 등록은 짐작한 값이라 줄을 남긴다
-const QUIET_SOURCE = new Set(['cwd', 'run-current'])
+const QUIET_SOURCE = new Set(["cwd", "run-current"])
 
 // 진입점이 stderr 에 낼 문맥 줄. short 가 거짓(--full)이면 채운 값이 있을 때 그대로 낸다.
 // short 이면 출처가 모두 작업 폴더와 run-current 일 때만 숨긴다. 짐작한 값이 하나라도 있으면 줄 전체를 낸다
@@ -160,5 +160,5 @@ export function contextNote(filled: Filled, short: boolean): string | null {
 export function contextEnv(sources: Partial<Record<ContextName, string>>): string {
   return Object.entries(sources)
     .map(([k, v]) => `${k}=${v}`)
-    .join(' ')
+    .join(" ")
 }

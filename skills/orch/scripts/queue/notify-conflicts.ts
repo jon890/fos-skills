@@ -64,24 +64,24 @@
 //
 // 종료 코드: 0 충돌한 내 PR 이 없다, 1 충돌한 내 PR 이 있다(알렸든 못 알렸든), 2 사용법 오류(설정 파일 오류 포함)나 조회 실패
 
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
-import { withRun } from '../lib/proc.ts'
-import type { Runner } from '../lib/proc.ts'
-import { resolve } from 'node:path'
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { ConfigError, loadConfig } from '../lib/config.ts'
-import { readKeys } from '../core/config-zone.ts'
-import { concludeConflict, findConflicts, loadNotified, notifiedFile, notifiedKey, resolveConflict } from '../lib/pr/conflicts.ts'
-import type { OpenPr, WorkerFound } from '../lib/pr/conflicts.ts'
-import type { FireContext } from '../lib/coordinator/events.ts'
-import { apiTarget, isOwnPr, ownAuthors } from '../lib/github/gh.ts'
-import { defaultBase } from '../lib/git.ts'
-import { warnLegacy } from '../lib/paths.ts'
-import { workerFor, workerRows, worktreePaths } from '../lib/worker/workers.ts'
-import { short } from '../lib/output.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
+import { withRun } from "../lib/proc.ts"
+import type { Runner } from "../lib/proc.ts"
+import { resolve } from "node:path"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { ConfigError, loadConfig } from "../lib/config.ts"
+import { readKeys } from "../core/config-zone.ts"
+import { concludeConflict, findConflicts, loadNotified, notifiedFile, notifiedKey, resolveConflict } from "../lib/pr/conflicts.ts"
+import type { OpenPr, WorkerFound } from "../lib/pr/conflicts.ts"
+import type { FireContext } from "../lib/coordinator/events.ts"
+import { apiTarget, isOwnPr, ownAuthors } from "../lib/github/gh.ts"
+import { defaultBase } from "../lib/git.ts"
+import { warnLegacy } from "../lib/paths.ts"
+import { workerFor, workerRows, worktreePaths } from "../lib/worker/workers.ts"
+import { short } from "../lib/output.ts"
 
-const USAGE = '사용법: notify-conflicts.ts [--repo DIR] [--base BRANCH] [--run RUN] [--state FILE] [--dry-run]'
+const USAGE = "사용법: notify-conflicts.ts [--repo DIR] [--base BRANCH] [--run RUN] [--state FILE] [--dry-run]"
 
 function out(line: string): void {
   process.stdout.write(`${line}\n`)
@@ -100,15 +100,15 @@ type Args = {
   dryRun: boolean
 }
 
-function parse(argv: string[]): Args | 'help' | null {
+function parse(argv: string[]): Args | "help" | null {
   const options = {
     ...MAIN_GUARD_OPTIONS,
-    repo: { type: 'string', default: '.' },
-    base: { type: 'string', default: '' },
-    run: { type: 'string', default: '' },
-    state: { type: 'string', default: '' },
-    'dry-run': { type: 'boolean', default: false },
-    help: { type: 'boolean', short: 'h' },
+    repo: { type: "string", default: "." },
+    base: { type: "string", default: "" },
+    run: { type: "string", default: "" },
+    state: { type: "string", default: "" },
+    "dry-run": { type: "boolean", default: false },
+    help: { type: "boolean", short: "h" },
   } as const
   let values
   try {
@@ -117,8 +117,8 @@ function parse(argv: string[]): Args | 'help' | null {
     err(`${USAGE}\nnotify-conflicts: ${(e as Error).message}`)
     return null
   }
-  if (values.help) return 'help'
-  return { notMain: values['not-main'], repo: values.repo, base: values.base, run: values.run, state: values.state, dryRun: values['dry-run'] }
+  if (values.help) return "help"
+  return { notMain: values["not-main"], repo: values.repo, base: values.base, run: values.run, state: values.state, dryRun: values["dry-run"] }
 }
 
 export function main(argv: string[], runner?: Runner): Promise<number> {
@@ -128,19 +128,19 @@ export function main(argv: string[], runner?: Runner): Promise<number> {
 async function executeMain(argv: string[]): Promise<number> {
   const a = parse(argv)
   if (a === null) return 2
-  if (a === 'help') {
+  if (a === "help") {
     out(USAGE)
     return 0
   }
   const repo = resolve(a.repo)
   if (!a.dryRun) {
-    const mainGuard = guardWrite(repo, 'queue conflicts', a.notMain)
+    const mainGuard = guardWrite(repo, "queue conflicts", a.notMain)
     if (mainGuard.code !== 0) return mainGuard.code
   }
-  if (!a.state) warnLegacy(repo, 'notify-conflicts')
+  if (!a.state) warnLegacy(repo, "notify-conflicts")
   // 작성자 목록을 읽기 전에 설정 파일의 오류를 먼저 사용법 오류로 알린다
-  readKeys(loadConfig(repo), 'pipeline', [])
-  const base = (a.base || defaultBase(repo) || 'main').replace(/^origin\//, '')
+  readKeys(loadConfig(repo), "pipeline", [])
+  const base = (a.base || defaultBase(repo) || "main").replace(/^origin\//, "")
   const statePath = a.state ? resolve(a.state) : notifiedFile(repo)
 
   const found = findConflicts(repo, base)
@@ -165,7 +165,7 @@ async function executeMain(argv: string[]): Promise<number> {
       }
       authors.set(host, own)
     }
-    if (isOwnPr({ author: { login: item.pr.author?.login ?? '' } }, authors.get(host) ?? [])) mine.push(item)
+    if (isOwnPr({ author: { login: item.pr.author?.login ?? "" } }, authors.get(host) ?? [])) mine.push(item)
   }
   if (mine.length === 0) {
     out(short() ? `NO-CONFLICT ${base} ${baseSha.slice(0, 8)}` : `충돌한 열린 PR 이 없다(base ${base} ${baseSha.slice(0, 8)})`)
@@ -182,50 +182,50 @@ async function executeMain(argv: string[]): Promise<number> {
 
   for (const { pr, files } of mine) {
     const number = pr.number
-    let result = ''
+    let result = ""
     const report = () => {
-      if (brief && result && result !== 'orphan' && result !== 'stalled') out(`CONFLICT ${number} ${pr.headRefName} ${result}`)
+      if (brief && result && result !== "orphan" && result !== "stalled") out(`CONFLICT ${number} ${pr.headRefName} ${result}`)
     }
     // resolveConflict 의 줄. 짧은 출력이면 결과 낱말만 기억하고 CONFLICT-ORPHAN 만 그대로 낸다
     const told = (line: string) => {
       if (!brief) return out(line)
-      if (line.startsWith('CONFLICT-ORPHAN ') || line.startsWith('CONFLICT-STALLED ')) {
-        result = line.startsWith('CONFLICT-STALLED ') ? 'stalled' : 'orphan'
+      if (line.startsWith("CONFLICT-ORPHAN ") || line.startsWith("CONFLICT-STALLED ")) {
+        result = line.startsWith("CONFLICT-STALLED ") ? "stalled" : "orphan"
         out(line)
-      } else if (/ 에 알릴 것: /.test(line)) result = 'would-notify'
-      else if (/ 에 이어 쓸 것: /.test(line)) result = 'would-relaunch'
-      else if (/ 에 보내지 못했다\(/.test(line)) result = 'send-failed'
-      else if (/^ {2}\S+ 에 알렸다/.test(line)) result ||= 'notified'
+      } else if (/ 에 알릴 것: /.test(line)) result = "would-notify"
+      else if (/ 에 이어 쓸 것: /.test(line)) result = "would-relaunch"
+      else if (/ 에 보내지 못했다\(/.test(line)) result = "send-failed"
+      else if (/^ {2}\S+ 에 알렸다/.test(line)) result ||= "notified"
     }
-    if (!brief) out(`#${number} CONFLICTING ${pr.headRefName}: ${files.join(' ')}`)
+    if (!brief) out(`#${number} CONFLICTING ${pr.headRefName}: ${files.join(" ")}`)
     const key = notifiedKey(number, pr.headRefOid, files)
     if (Object.hasOwn(state, key)) {
       if (!brief) out(`  이미 알렸다(${state[key]})`)
-      result = 'already'
+      result = "already"
       report()
       continue
     }
     let target: WorkerFound
     const path = paths.get(pr.headRefName)
     if (!path) {
-      target = { orphan: '워크트리 없음. 새 worker 는 띄우지 않는다' }
+      target = { orphan: "워크트리 없음. 새 worker 는 띄우지 않는다" }
     } else {
       workers ??= workerRows(a.run)
       if (!workers.ok) {
         if (!brief) out(`  worker 목록을 읽지 못해 알리지 않았다: ${workers.error}`)
         err(`notify-conflicts: #${number} 는 기록하지 않는다. 다음 실행이 다시 본다`)
-        result = 'workers-unread'
+        result = "workers-unread"
         report()
         continue
       }
       const row = workerFor(workers.rows, path)
-      target = row ? { path, row } : { orphan: '그 워크트리의 dispatch 없음. 새 worker 는 띄우지 않는다' }
+      target = row ? { path, row } : { orphan: "그 워크트리의 dispatch 없음. 새 worker 는 띄우지 않는다" }
     }
     const outcome = await resolveConflict({ repo, base, baseSha, pr, files, found: target, run: a.run || null, dryRun: a.dryRun, out: told })
-    if (outcome.kind === 'record' && outcome.action !== 'orphan') result = outcome.action
+    if (outcome.kind === "record" && outcome.action !== "orphan") result = outcome.action
     report()
-    if (outcome.kind === 'usage') return 2
-    if (outcome.kind === 'record') await concludeConflict(statePath, repo, ctx, pr, files, baseSha, outcome)
+    if (outcome.kind === "usage") return 2
+    if (outcome.kind === "record") await concludeConflict(statePath, repo, ctx, pr, files, baseSha, outcome)
   }
   return 1
 }

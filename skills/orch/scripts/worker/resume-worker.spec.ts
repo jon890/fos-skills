@@ -8,26 +8,26 @@
 // 두 실행이 같은 낡은 잠금을 동시에 회수하는 다툼은 O_EXCL 파일 만들기(운영체제)가 가른다. 테스트는 잠금 판단을 차례로 본다:
 // 죽은 pid 의 잠금은 회수하고, 살아 있는 pid 의 잠금과 회수 중 표시(reclaim)는 거부한다.
 // 진입점(bin/orch.ts)이 `orch worker resume` 을 resume-worker.ts 로 푸는지 함수로 본다.
-import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { after, afterEach, beforeEach } from 'node:test'
-import { test } from '../../tests/helpers/repo-path-test.ts'
-import { readLaunch, recordLaunch } from '../lib/launch/launched.ts'
-import { LAUNCHER_MARK } from '../lib/commands.ts'
-import { type Locker, withLocker } from '../lib/flock.ts'
-import type { RunOptions, RunResult, Runner } from '../lib/proc.ts'
-import { workerPathWithOrch } from '../../tests/fixtures/worker-orch.ts'
-import { main as orch } from '../../bin/orch.ts'
-import { throughEntry } from '../../tests/helpers/entry-start.ts'
-import { fakePs as identityPs } from '../../tests/helpers/fake-ps.ts'
-import { inProcess } from '../../tests/helpers/in-process.ts'
-import { linkedWorktree, repoGit, repoTop } from '../../tests/helpers/repo-git.ts'
-import { withGitExec } from '../../../../modules/kit/git-exec.ts'
-import { evalNodeBin } from '../../../../modules/testkit/inproc-bin.ts'
-import { main as resumeMain } from './resume-worker.ts'
-import { REPLAY_FROM, REPLAY_ID, START_FENCED } from '../lib/launch/launch-queue.ts'
+import assert from "node:assert/strict"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { after, afterEach, beforeEach } from "node:test"
+import { test } from "../../tests/helpers/repo-path-test.ts"
+import { readLaunch, recordLaunch } from "../lib/launch/launched.ts"
+import { LAUNCHER_MARK } from "../lib/commands.ts"
+import { type Locker, withLocker } from "../lib/flock.ts"
+import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
+import { workerPathWithOrch } from "../../tests/fixtures/worker-orch.ts"
+import { main as orch } from "../../bin/orch.ts"
+import { throughEntry } from "../../tests/helpers/entry-start.ts"
+import { fakePs as identityPs } from "../../tests/helpers/fake-ps.ts"
+import { inProcess } from "../../tests/helpers/in-process.ts"
+import { linkedWorktree, repoGit, repoTop } from "../../tests/helpers/repo-git.ts"
+import { withGitExec } from "../../../../modules/kit/git-exec.ts"
+import { evalNodeBin } from "../../../../modules/testkit/inproc-bin.ts"
+import { main as resumeMain } from "./resume-worker.ts"
+import { REPLAY_FROM, REPLAY_ID, START_FENCED } from "../lib/launch/launch-queue.ts"
 
 // 확장자 없는 실행 파일은 타입 제거 대상이 아니라 타입 문법을 쓰지 않는다
 const FAKE_ORCA = `#!/usr/bin/env node
@@ -81,24 +81,24 @@ else if (has('worker-start')) {
 } else { fs.writeSync(2, 'unknown ' + args.join(' ')); process.exit(9) }
 `
 
-const bin = realpathSync(mkdtempSync(join(tmpdir(), 'resume-worker-bin-')))
-const ORCA = join(bin, 'orca')
+const bin = realpathSync(mkdtempSync(join(tmpdir(), "resume-worker-bin-")))
+const ORCA = join(bin, "orca")
 writeFileSync(ORCA, FAKE_ORCA)
 after(() => rmSync(bin, { recursive: true, force: true }))
 
 // 가짜 ps. -E 목록에는 환경이 붙은 claude 줄을, -p 에는 환경 없는 실행 줄을 낸다. 그 밖의 ps 는 답하지 않는다
 function fakePs(argv: string[]): RunResult | null {
-  const out = (stdout: string): RunResult => ({ code: 0, stdout, stderr: '', timedOut: false })
-  if (argv.includes('-E'))
+  const out = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false })
+  if (argv.includes("-E"))
     return out(
       [
-        '  10 /bin/zsh -l ORCA_TERMINAL_HANDLE=term_old',
+        "  10 /bin/zsh -l ORCA_TERMINAL_HANDLE=term_old",
         `  11 claude --plugin-dir ${view} --model m ORCA_TERMINAL_HANDLE=term_other`,
         `  12 claude --plugin-dir ${view} --permission-mode auto --model m HOME=/h ORCA_TERMINAL_HANDLE=term_old SECRET_TOKEN=x`,
-        '',
-      ].join('\n'),
+        "",
+      ].join("\n"),
     )
-  if (argv.includes('-p') && argv[argv.indexOf('-p') + 1] === '12') return out(`claude --plugin-dir ${view} --permission-mode auto --model m\n`)
+  if (argv.includes("-p") && argv[argv.indexOf("-p") + 1] === "12") return out(`claude --plugin-dir ${view} --permission-mode auto --model m\n`)
   return null
 }
 
@@ -111,20 +111,20 @@ function baseState(): State {
   return {
     reqDir,
     worktree,
-    dispatch: { id: 'ctx_old', runId: 'run_a', taskId: 'task_a', status: 'running', assigneeHandle: 'term_old' },
+    dispatch: { id: "ctx_old", runId: "run_a", taskId: "task_a", status: "running", assigneeHandle: "term_old" },
     worker: {
-      agentTerminalHandle: 'term_old',
+      agentTerminalHandle: "term_old",
       worktreeId: `ws::${worktree}`,
-      startOptions: { mode: { mode: 'terminal' }, launch: { effective: { agent: 'claude', model: 'claude-haiku-5-5', effort: 'low' } } },
+      startOptions: { mode: { mode: "terminal" }, launch: { effective: { agent: "claude", model: "claude-haiku-5-5", effort: "low" } } },
     },
-    tasks: [{ id: 'task_a', status: 'dispatched' }],
-    latest: 'ctx_old',
-    terminals: [{ handle: 'term_old', worktreePath: worktree, agentIdentity: 'claude', connected: true }],
-    screens: { term_old: ["⎿ You've hit your weekly limit · resets 9am", '❯'] },
-    newHandle: 'term_new',
-    newIdentity: 'claude',
-    newScreen: ['⎿ API Error: limit', '❯'],
-    found: { ok: true, session: 'sess-1', home: '/h', terminal: 'term_new' },
+    tasks: [{ id: "task_a", status: "dispatched" }],
+    latest: "ctx_old",
+    terminals: [{ handle: "term_old", worktreePath: worktree, agentIdentity: "claude", connected: true }],
+    screens: { term_old: ["⎿ You've hit your weekly limit · resets 9am", "❯"] },
+    newHandle: "term_new",
+    newIdentity: "claude",
+    newScreen: ["⎿ API Error: limit", "❯"],
+    found: { ok: true, session: "sess-1", home: "/h", terminal: "term_new" },
     fail: {},
   }
 }
@@ -136,36 +136,36 @@ function setState(patch: (s: State) => void): void {
 }
 
 beforeEach(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), 'resume-worker-')))
-  repo = join(root, 'repo')
-  mkdirSync(join(repo, '.git'), { recursive: true })
-  worktree = join(repo, 'worktrees', 'old')
+  root = realpathSync(mkdtempSync(join(tmpdir(), "resume-worker-")))
+  repo = join(root, "repo")
+  mkdirSync(join(repo, ".git"), { recursive: true })
+  worktree = join(repo, "worktrees", "old")
   linkedWorktree(repo, worktree)
-  reqDir = join(repo, '.orch', 'state', 'resume', 'ctx_old')
-  stateFile = join(root, 'state.json')
-  logFile = join(root, 'log.jsonl')
-  view = join(root, 'agent view', 'orca-agent-view')
+  reqDir = join(repo, ".orch", "state", "resume", "ctx_old")
+  stateFile = join(root, "state.json")
+  logFile = join(root, "log.jsonl")
+  view = join(root, "agent view", "orca-agent-view")
   setState(() => {})
 })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
 // 주 저장소는 main, 워크트리는 feat/old 다. 그 밖의 git 은 repo-git.ts 가 위치만 답한다
 function gitRunner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
-  const at = argv.indexOf('-C')
+  const at = argv.indexOf("-C")
   const args = at >= 0 ? argv.slice(at + 2) : argv.slice(1)
-  if (args.join(' ') !== 'worktree list --porcelain') return repoGit(refuse)(argv, opts)
-  const head = 'a'.repeat(40)
-  const stdout = [`worktree ${repo}`, `HEAD ${head}`, 'branch refs/heads/main', '', `worktree ${worktree}`, `HEAD ${head}`, 'branch refs/heads/feat/old', '', ''].join('\n')
-  return { code: 0, stdout, stderr: '', timedOut: false }
+  if (args.join(" ") !== "worktree list --porcelain") return repoGit(refuse)(argv, opts)
+  const head = "a".repeat(40)
+  const stdout = [`worktree ${repo}`, `HEAD ${head}`, "branch refs/heads/main", "", `worktree ${worktree}`, `HEAD ${head}`, "branch refs/heads/feat/old", "", ""].join("\n")
+  return { code: 0, stdout, stderr: "", timedOut: false }
 }
 
 function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
   if (argv[0] === ORCA) return evalNodeBin(argv, { cwd: opts.cwd, env: opts.env })
   // 자리 기록이 주인을 확인하는 ps -p <pid> -o lstart= 는 tests/helpers/fake-ps.ts 가 답한다
-  if (argv[0] === 'ps') return fakePs(argv) ?? identityPs(refuse)(argv, opts)
-  if (argv[1] === 'debug' && argv[2] === 'models') {
-    const answer = codexModels.get(argv[0]) ?? { stdout: '', code: 1 }
-    return { ...answer, stderr: '', timedOut: false }
+  if (argv[0] === "ps") return fakePs(argv) ?? identityPs(refuse)(argv, opts)
+  if (argv[1] === "debug" && argv[2] === "models") {
+    const answer = codexModels.get(argv[0]) ?? { stdout: "", code: 1 }
+    return { ...answer, stderr: "", timedOut: false }
   }
   return gitRunner(argv, opts, refuse)
 }
@@ -173,96 +173,96 @@ function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
 // 띄우기 대기열의 flock(lib/flock.ts)은 운영체제가 맡는다. 테스트는 잠금 없이 차례로 부른다
 const inOrder: Locker = async (_file, fn) => fn()
 
-async function run(args: string[] = ['--dispatch', 'ctx_old'], extra: Record<string, string> = {}) {
-  rmSync(join(root, 'machine', 'worker-launch'), { recursive: true, force: true })
+async function run(args: string[] = ["--dispatch", "ctx_old"], extra: Record<string, string> = {}) {
+  rmSync(join(root, "machine", "worker-launch"), { recursive: true, force: true })
   // lib/proc.ts 를 거치지 않는 git(modules/kit/git-exec.ts, 보드 위치 찾기)은 저장소 최상위만 답하고 나머지는 기록해 실패로 본다
   const direct: string[][] = []
   const gitExec = (argv: string[], opts: { cwd?: string }) => {
-    const top = argv.join(' ') === 'rev-parse --show-toplevel' ? repoTop(opts.cwd ?? process.cwd()) : null
-    if (top) return { code: 0, stdout: `${top}\n`, stderr: '' }
+    const top = argv.join(" ") === "rev-parse --show-toplevel" ? repoTop(opts.cwd ?? process.cwd()) : null
+    if (top) return { code: 0, stdout: `${top}\n`, stderr: "" }
     direct.push(argv)
-    return { code: 128, stdout: '', stderr: 'not a git repository' }
+    return { code: 128, stdout: "", stderr: "not a git repository" }
   }
-  const r = await inProcess(() => withLocker(inOrder, () => withGitExec(gitExec, () => resumeMain(['--repo', repo, ...args]))), {
+  const r = await inProcess(() => withLocker(inOrder, () => withGitExec(gitExec, () => resumeMain(["--repo", repo, ...args]))), {
     runner,
     env: {
-      ORCH_WORKER_CODEX_HOME: '',
+      ORCH_WORKER_CODEX_HOME: "",
       ORCA,
       FAKE_STATE: stateFile,
       FAKE_LOG: logFile,
-      ORCH_MACHINE_DIR: join(root, 'machine'),
-      ORCH_MACHINE_CONFIG: join(root, 'machine.json'),
-      ORCH_CAPACITY_FORCE: 'open',
-      CLAUDE_CONFIG_DIR: join(root, 'config'),
-      ORCH_OUTPUT: '',
+      ORCH_MACHINE_DIR: join(root, "machine"),
+      ORCH_MACHINE_CONFIG: join(root, "machine.json"),
+      ORCH_CAPACITY_FORCE: "open",
+      CLAUDE_CONFIG_DIR: join(root, "config"),
+      ORCH_OUTPUT: "",
       ORCH_WORKER_PATH: workerPathWithOrch(root),
-      CODEX_BIN: 'codex-none',
+      CODEX_BIN: "codex-none",
       ORCA_TERMINAL_HANDLE: undefined,
       ...extra,
     },
   })
-  assert.deepEqual(r.spawned, [], '가짜가 모르는 명령')
-  assert.deepEqual(direct, [], 'git-exec 로 부른 git')
+  assert.deepEqual(r.spawned, [], "가짜가 모르는 명령")
+  assert.deepEqual(direct, [], "git-exec 로 부른 git")
   return { status: r.code, stdout: r.stdout, stderr: r.stderr }
 }
 
 type Entry = { args: string[]; go: boolean; request?: Record<string, unknown> }
 function log(): Entry[] {
   return existsSync(logFile)
-    ? readFileSync(logFile, 'utf8')
+    ? readFileSync(logFile, "utf8")
         .trim()
-        .split('\n')
+        .split("\n")
         .map((line) => JSON.parse(line))
     : []
 }
 const is = (e: Entry, ...words: string[]) => words.every((w) => e.args.includes(w))
 const calls = (...words: string[]) => log().filter((e) => is(e, ...words))
-const writes = () => log().filter((e) => is(e, 'terminal', 'create') || is(e, 'worker-abandon') || is(e, 'terminal', 'close') || is(e, 'worker-start'))
+const writes = () => log().filter((e) => is(e, "terminal", "create") || is(e, "worker-abandon") || is(e, "terminal", "close") || is(e, "worker-start"))
 
-test('맥이 닫히면 기존 dispatch 를 건드리지 않고 재개를 대기 목록에 둔다', async () => {
-  const r = await run(['--dispatch', 'ctx_old'], { ORCH_CAPACITY_FORCE: 'cpu' })
+test("맥이 닫히면 기존 dispatch 를 건드리지 않고 재개를 대기 목록에 둔다", async () => {
+  const r = await run(["--dispatch", "ctx_old"], { ORCH_CAPACITY_FORCE: "cpu" })
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /^LAUNCH-QUEUED /m)
   assert.deepEqual(writes(), [])
-  const [waiting] = JSON.parse(readFileSync(join(repo, '.orch', 'queue', 'launch-wait.json'), 'utf8'))
-  assert.equal(waiting.command, 'resume')
-  assert.ok(waiting.args.includes('ctx_old'))
+  const [waiting] = JSON.parse(readFileSync(join(repo, ".orch", "queue", "launch-wait.json"), "utf8"))
+  assert.equal(waiting.command, "resume")
+  assert.ok(waiting.args.includes("ctx_old"))
   assert.equal(waiting.worktree, worktree)
 })
 
-test('상한에 찬 사용 한도 worker 는 옛 터미널을 닫은 뒤 같은 자리에서 재개한다', async () => {
+test("상한에 찬 사용 한도 worker 는 옛 터미널을 닫은 뒤 같은 자리에서 재개한다", async () => {
   setState((s) => {
     s.capacity = true
   })
-  writeFileSync(join(root, 'machine.json'), JSON.stringify({ capacity: { worker_max: 1 } }))
+  writeFileSync(join(root, "machine.json"), JSON.stringify({ capacity: { worker_max: 1 } }))
   const r = await run()
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /^RESUMED ctx_new /m)
-  assert.equal(calls('terminal', 'close')[0].go, false)
-  assert.equal(calls('worker-start')[0].go, true)
+  assert.equal(calls("terminal", "close")[0].go, false)
+  assert.equal(calls("worker-start")[0].go, true)
 })
 
 // 새 터미널의 셸이 orch 를 못 찾는 조건: worker PATH 에 실행기가 없다. HOME 은 임시 폴더라 ~/.local/bin 사본이 있는지는 테스트가 정한다
 function withoutOrchOnPath(copy: boolean): Record<string, string> {
-  const home = join(root, 'home')
-  mkdirSync(join(home, '.local', 'bin'), { recursive: true })
-  if (copy) writeFileSync(join(home, '.local', 'bin', 'orch'), `#!/usr/bin/env node\n// ${LAUNCHER_MARK}\n`)
-  return { ORCH_WORKER_PATH: '/usr/bin:/bin', HOME: home }
+  const home = join(root, "home")
+  mkdirSync(join(home, ".local", "bin"), { recursive: true })
+  if (copy) writeFileSync(join(home, ".local", "bin", "orch"), `#!/usr/bin/env node\n// ${LAUNCHER_MARK}\n`)
+  return { ORCH_WORKER_PATH: "/usr/bin:/bin", HOME: home }
 }
 
 // Codex 로 끊긴 worker. Claude 는 --plugin-dir 로 플러그인 bin/ 이 PATH 에 들어가 이 확인을 받지 않는다
 function codexTarget(): void {
   setState((s) => {
-    s.worker.startOptions.launch.effective = { agent: 'codex', model: 'gpt-6-luna', effort: 'medium' }
-    s.terminals[0].agentIdentity = 'codex'
-    s.newIdentity = 'codex'
-    s.newScreen = ['› ']
+    s.worker.startOptions.launch.effective = { agent: "codex", model: "gpt-6-luna", effort: "medium" }
+    s.terminals[0].agentIdentity = "codex"
+    s.newIdentity = "codex"
+    s.newScreen = ["› "]
   })
-  recordLaunch(repo, { completion: 'none', dispatch: 'ctx_old', task: 'task_a', terminal: 'term_old', worktree, branch: 'feat/old', run: 'run_a', spec: '/specs/old.md' })
+  recordLaunch(repo, { completion: "none", dispatch: "ctx_old", task: "task_a", terminal: "term_old", worktree, branch: "feat/old", run: "run_a", spec: "/specs/old.md" })
 }
 const createCommand = () => {
-  const args = calls('terminal', 'create')[0].args
-  return args[args.indexOf('--command') + 1]
+  const args = calls("terminal", "create")[0].args
+  return args[args.indexOf("--command") + 1]
 }
 let codexCount = 0
 function fakeModels(output: string, code = 0): string {
@@ -271,7 +271,7 @@ function fakeModels(output: string, code = 0): string {
   return name
 }
 
-test('Codex 모델이 선택 목록에 없으면 기존 dispatch 와 터미널을 건드리지 않는다', async () => {
+test("Codex 모델이 선택 목록에 없으면 기존 dispatch 와 터미널을 건드리지 않는다", async () => {
   codexTarget()
   const fake = fakeModels('{"models":[{"slug":"gpt-6-sol","visibility":"list","supported_reasoning_levels":[{"effort":"medium"}]}]}')
   const r = await run(undefined, { CODEX_BIN: fake })
@@ -280,7 +280,7 @@ test('Codex 모델이 선택 목록에 없으면 기존 dispatch 와 터미널�
   assert.deepEqual(writes(), [])
 })
 
-test('Codex effort 가 목록에 없으면 재개 전에 거부한다', async () => {
+test("Codex effort 가 목록에 없으면 재개 전에 거부한다", async () => {
   codexTarget()
   const fake = fakeModels('{"models":[{"slug":"gpt-6-luna","visibility":"list","supported_reasoning_levels":[{"effort":"low"}]}]}')
   const r = await run(undefined, { CODEX_BIN: fake })
@@ -290,146 +290,146 @@ test('Codex effort 가 목록에 없으면 재개 전에 거부한다', async ()
   assert.deepEqual(writes(), [])
 })
 
-test('Codex 모델 조회 실패는 경고하고 재개한다', async () => {
+test("Codex 모델 조회 실패는 경고하고 재개한다", async () => {
   codexTarget()
-  const r = await run(undefined, { CODEX_BIN: fakeModels('', 1) })
+  const r = await run(undefined, { CODEX_BIN: fakeModels("", 1) })
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /RESUME-WARN .*종료 코드 1/)
-  assert.equal(calls('terminal', 'create').length, 1)
+  assert.equal(calls("terminal", "create").length, 1)
 })
 
-test('worker 셸의 PATH 에 orch 가 있으면 터미널 명령에 PATH 를 더하지 않는다', async () => {
+test("worker 셸의 PATH 에 orch 가 있으면 터미널 명령에 PATH 를 더하지 않는다", async () => {
   codexTarget()
   const r = await run()
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.doesNotMatch(createCommand(), /PATH/)
 })
 
-test('Codex: worker 셸의 PATH 에 orch 가 없고 ~/.local/bin 사본이 있으면 터미널 명령 앞에서 PATH 에 더한다', async () => {
+test("Codex: worker 셸의 PATH 에 orch 가 없고 ~/.local/bin 사본이 있으면 터미널 명령 앞에서 PATH 에 더한다", async () => {
   codexTarget()
-  const r = await run(['--dispatch', 'ctx_old'], withoutOrchOnPath(true))
+  const r = await run(["--dispatch", "ctx_old"], withoutOrchOnPath(true))
   assert.equal(r.status, 0, r.stdout + r.stderr)
   // shQuote 는 안전한 경로를 따옴표로 감싸지 않는다
-  assert.match(createCommand(), new RegExp(`^export PATH='?${join(root, 'home', '.local', 'bin')}'?:"\\$PATH"; `))
+  assert.match(createCommand(), new RegExp(`^export PATH='?${join(root, "home", ".local", "bin")}'?:"\\$PATH"; `))
 })
 
-test('Codex: worker 셸의 PATH 에 orch 가 없고 사본도 없으면 터미널을 열지 않고 find 단계로 멈춘다', async () => {
+test("Codex: worker 셸의 PATH 에 orch 가 없고 사본도 없으면 터미널을 열지 않고 find 단계로 멈춘다", async () => {
   codexTarget()
-  const r = await run(['--dispatch', 'ctx_old'], withoutOrchOnPath(false))
+  const r = await run(["--dispatch", "ctx_old"], withoutOrchOnPath(false))
   assert.equal(r.status, 3, r.stdout + r.stderr)
   assert.match(r.stdout, /^RESUME-FAIL find 새 터미널에서 orch 를 부를 수 없다/m)
   assert.match(r.stdout, /doctor install-cli/)
-  assert.equal(calls('terminal', 'create').length, 0)
+  assert.equal(calls("terminal", "create").length, 0)
 })
 
-test('Claude: worker 셸의 PATH 에 orch 가 없어도 확인하지 않고 PATH 도 더하지 않는다', async () => {
-  recordLaunch(repo, { completion: 'none', dispatch: 'ctx_old', task: 'task_a', terminal: 'term_old', worktree, branch: 'feat/old', run: 'run_a', spec: '/specs/old.md' })
-  const r = await run(['--dispatch', 'ctx_old'], withoutOrchOnPath(false))
+test("Claude: worker 셸의 PATH 에 orch 가 없어도 확인하지 않고 PATH 도 더하지 않는다", async () => {
+  recordLaunch(repo, { completion: "none", dispatch: "ctx_old", task: "task_a", terminal: "term_old", worktree, branch: "feat/old", run: "run_a", spec: "/specs/old.md" })
+  const r = await run(["--dispatch", "ctx_old"], withoutOrchOnPath(false))
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.doesNotMatch(createCommand(), /PATH/)
 })
 
-test('limited Claude: 새 터미널, abandon, 옛 터미널 닫기, 잇기 순서이고 정리는 go 전에 한다', async () => {
-  recordLaunch(repo, { completion: 'none', dispatch: 'ctx_old', task: 'task_a', terminal: 'term_old', worktree, branch: 'feat/old', run: 'run_a', spec: '/specs/old.md' })
+test("limited Claude: 새 터미널, abandon, 옛 터미널 닫기, 잇기 순서이고 정리는 go 전에 한다", async () => {
+  recordLaunch(repo, { completion: "none", dispatch: "ctx_old", task: "task_a", terminal: "term_old", worktree, branch: "feat/old", run: "run_a", spec: "/specs/old.md" })
   const r = await run()
   assert.equal(r.status, 0, r.stdout + r.stderr)
   const order = writes()
   assert.deepEqual(
-    order.map((e) => e.args.slice(0, 2).join(' ')),
-    ['terminal create', 'orchestration worker-abandon', 'terminal close', 'orchestration worker-start'],
+    order.map((e) => e.args.slice(0, 2).join(" ")),
+    ["terminal create", "orchestration worker-abandon", "terminal close", "orchestration worker-start"],
   )
   assert.equal(order[0].go, false)
   assert.equal(order[1].go, false)
   assert.equal(order[2].go, false)
-  assert.equal(order[2].args[order[2].args.indexOf('--terminal') + 1], 'term_old')
+  assert.equal(order[2].args[order[2].args.indexOf("--terminal") + 1], "term_old")
   assert.equal(order[3].go, true)
   const start = order[3].args
-  assert.equal(start[start.indexOf('--terminal') + 1], 'term_new')
-  assert.equal(start[start.indexOf('--task') + 1], 'task_a')
-  assert.equal(start[start.indexOf('--run') + 1], 'run_a')
-  assert.equal(start[start.indexOf('--worktree') + 1], `path:${worktree}`)
-  assert.ok(!start.includes('--retry-of') && !start.includes('--agent') && !start.includes('--model'))
-  assert.match(r.stdout, new RegExp(`^RESUME-TARGET ctx_old kind=limited task=task_a worktree=${worktree} agent=claude$`, 'm'))
+  assert.equal(start[start.indexOf("--terminal") + 1], "term_new")
+  assert.equal(start[start.indexOf("--task") + 1], "task_a")
+  assert.equal(start[start.indexOf("--run") + 1], "run_a")
+  assert.equal(start[start.indexOf("--worktree") + 1], `path:${worktree}`)
+  assert.ok(!start.includes("--retry-of") && !start.includes("--agent") && !start.includes("--model"))
+  assert.match(r.stdout, new RegExp(`^RESUME-TARGET ctx_old kind=limited task=task_a worktree=${worktree} agent=claude$`, "m"))
   assert.match(r.stdout, /^RESUME-SCREEN\n {2}⎿ You've hit your weekly limit/m)
   assert.match(r.stdout, /^RESUME-SESSION sess-1 home=\/h terminal=term_new$/m)
   assert.match(r.stdout, /^RESUMED ctx_new term_new sess-1$/m)
   // 출력 순서: 화면과 세션이 정리보다 앞이다(정리 호출은 출력이 없으므로 줄 순서로 본다)
-  assert.ok(r.stdout.indexOf('RESUME-SCREEN') < r.stdout.indexOf('RESUME-SESSION'))
+  assert.ok(r.stdout.indexOf("RESUME-SCREEN") < r.stdout.indexOf("RESUME-SESSION"))
   assert.equal(order[0].request!.pluginDir, view)
-  assert.equal(order[0].request!.agent, 'claude')
-  assert.equal(order[0].request!.model, 'claude-haiku-5-5')
-  const command = order[0].args[order[0].args.indexOf('--command') + 1]
+  assert.equal(order[0].request!.agent, "claude")
+  assert.equal(order[0].request!.model, "claude-haiku-5-5")
+  const command = order[0].args[order[0].args.indexOf("--command") + 1]
   assert.match(command, /resume-exec\.ts'? '?[^ ]*ctx_old'? && \. '?[^ ]*ctx_old\/launch\.sh'?$/)
   assert.ok(command.includes(process.execPath))
-  const launch = readLaunch(repo, 'ctx_new')!
-  assert.equal(launch.completion, 'none')
-  assert.equal(launch.branch, 'feat/old')
-  assert.equal(launch.spec, '/specs/old.md')
-  assert.equal(launch.terminal, 'term_new')
+  const launch = readLaunch(repo, "ctx_new")!
+  assert.equal(launch.completion, "none")
+  assert.equal(launch.branch, "feat/old")
+  assert.equal(launch.spec, "/specs/old.md")
+  assert.equal(launch.terminal, "term_new")
   // 다음 resume 이 쓸 실행 설정을 옮겨 적는다
-  assert.equal(launch.agent, 'claude')
-  assert.equal(launch.model, 'claude-haiku-5-5')
-  assert.equal(launch.effort, 'low')
-  assert.ok(!existsSync(reqDir), '성공하면 요청 폴더를 지운다')
+  assert.equal(launch.agent, "claude")
+  assert.equal(launch.model, "claude-haiku-5-5")
+  assert.equal(launch.effort, "low")
+  assert.ok(!existsSync(reqDir), "성공하면 요청 폴더를 지운다")
   // ps -E 의 환경 문자열은 출력과 요청 파일에 남지 않는다
   assert.doesNotMatch(r.stdout + r.stderr + JSON.stringify(order[0].request), /SECRET_TOKEN|HOME=\/h/)
 })
 
-test('limited Codex: 같은 흐름이고 pluginDir 이 null 이다. 앞 기록이 없으면 RESUME-WARN', async () => {
+test("limited Codex: 같은 흐름이고 pluginDir 이 null 이다. 앞 기록이 없으면 RESUME-WARN", async () => {
   setState((s) => {
-    s.worker.startOptions.launch.effective = { agent: 'codex', model: 'gpt-6-luna', effort: 'medium' }
-    s.terminals[0].agentIdentity = 'codex'
-    s.newIdentity = 'codex'
-    s.newScreen = ['› ']
+    s.worker.startOptions.launch.effective = { agent: "codex", model: "gpt-6-luna", effort: "medium" }
+    s.terminals[0].agentIdentity = "codex"
+    s.newIdentity = "codex"
+    s.newScreen = ["› "]
   })
   const r = await run()
   assert.equal(r.status, 0, r.stdout + r.stderr)
-  const create = calls('terminal', 'create')[0]
-  assert.equal(create.request!.agent, 'codex')
+  const create = calls("terminal", "create")[0]
+  assert.equal(create.request!.agent, "codex")
   assert.equal(create.request!.pluginDir, null)
   assert.match(r.stdout, /^RESUME-WARN spec 기록 없음$/m)
   assert.match(r.stdout, /^RESUMED ctx_new term_new sess-1$/m)
 })
 
-test('resume 으로 이은 dispatch 는 Orca 의 launch 가 비어도 기록의 실행 설정으로 다시 resume 한다', async () => {
+test("resume 으로 이은 dispatch 는 Orca 의 launch 가 비어도 기록의 실행 설정으로 다시 resume 한다", async () => {
   // worker-start --terminal 로 이은 dispatch 처럼 launch 와 agent 가 없다
   setState((s) => {
-    s.dispatch.status = 'failed'
-    s.tasks[0].status = 'ready'
+    s.dispatch.status = "failed"
+    s.tasks[0].status = "ready"
     s.terminals = []
-    s.worker.startOptions = { mode: { mode: 'terminal' } }
-    s.newIdentity = 'codex'
-    s.newScreen = ['› ']
+    s.worker.startOptions = { mode: { mode: "terminal" } }
+    s.newIdentity = "codex"
+    s.newScreen = ["› "]
   })
-  recordLaunch(repo, { dispatch: 'ctx_old', task: 'task_a', terminal: 'term_old', worktree, branch: 'feat/old', run: 'run_a', spec: null, agent: 'codex', model: 'gpt-6-luna', effort: 'high' })
+  recordLaunch(repo, { dispatch: "ctx_old", task: "task_a", terminal: "term_old", worktree, branch: "feat/old", run: "run_a", spec: null, agent: "codex", model: "gpt-6-luna", effort: "high" })
   const r = await run()
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /agent=codex/)
-  const req = calls('terminal', 'create')[0].request!
-  assert.equal(req.model, 'gpt-6-luna')
-  assert.equal(req.effort, 'high')
-  assert.equal(readLaunch(repo, 'ctx_new')!.model, 'gpt-6-luna')
+  const req = calls("terminal", "create")[0].request!
+  assert.equal(req.model, "gpt-6-luna")
+  assert.equal(req.effort, "high")
+  assert.equal(readLaunch(repo, "ctx_new")!.model, "gpt-6-luna")
 })
 
-test('보드의 옛 dispatch 줄을 새 dispatch 로 바꿔 옛 것이 failed 로 닫혀도 끊김으로 남지 않게 한다', async () => {
+test("보드의 옛 dispatch 줄을 새 dispatch 로 바꿔 옛 것이 failed 로 닫혀도 끊김으로 남지 않게 한다", async () => {
   setState((s) => {
-    s.dispatch.status = 'failed'
-    s.tasks[0].status = 'ready'
+    s.dispatch.status = "failed"
+    s.tasks[0].status = "ready"
     s.terminals = []
   })
-  recordLaunch(repo, { dispatch: 'ctx_old', task: 'task_a', terminal: 'term_old', worktree, branch: 'feat/old', run: 'run_a', spec: '/specs/old.md' })
-  const board = join(repo, '.orch', 'board.json')
+  recordLaunch(repo, { dispatch: "ctx_old", task: "task_a", terminal: "term_old", worktree, branch: "feat/old", run: "run_a", spec: "/specs/old.md" })
+  const board = join(repo, ".orch", "board.json")
   mkdirSync(dirname(board), { recursive: true })
   writeFileSync(
     board,
     JSON.stringify({
       items: [
         {
-          id: 'item-a',
-          status: 'doing',
-          title: 'a',
-          progress: '0/1',
-          workers: [{ role: 'impl', dispatch: 'ctx_old', worktree: 'old', branch: 'feat/old', pr: null, status: 'lost', at: '2026-12-01T00:00:00Z', endedAt: '2026-12-01T01:00:00Z' }],
+          id: "item-a",
+          status: "doing",
+          title: "a",
+          progress: "0/1",
+          workers: [{ role: "impl", dispatch: "ctx_old", worktree: "old", branch: "feat/old", pr: null, status: "lost", at: "2026-12-01T00:00:00Z", endedAt: "2026-12-01T01:00:00Z" }],
         },
       ],
     }),
@@ -437,77 +437,77 @@ test('보드의 옛 dispatch 줄을 새 dispatch 로 바꿔 옛 것이 failed �
   const r = await run()
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.doesNotMatch(r.stdout, /RESUME-WARN 보드/)
-  const rows = JSON.parse(readFileSync(board, 'utf8')).items[0].workers
+  const rows = JSON.parse(readFileSync(board, "utf8")).items[0].workers
   assert.equal(rows.length, 1, JSON.stringify(rows))
-  assert.equal(rows[0].dispatch, 'ctx_new')
-  assert.equal(rows[0].status, 'working')
-  assert.equal(rows[0].branch, 'feat/old')
+  assert.equal(rows[0].dispatch, "ctx_new")
+  assert.equal(rows[0].status, "working")
+  assert.equal(rows[0].branch, "feat/old")
 })
 
-test('restart: 터미널 없는 failed dispatch 는 abandon 과 닫기 없이 잇고, 옛 터미널이 열려 있으면 거부한다', async () => {
+test("restart: 터미널 없는 failed dispatch 는 abandon 과 닫기 없이 잇고, 옛 터미널이 열려 있으면 거부한다", async () => {
   setState((s) => {
-    s.dispatch.status = 'failed'
-    s.tasks[0].status = 'ready'
+    s.dispatch.status = "failed"
+    s.tasks[0].status = "ready"
     s.terminals = []
   })
   const r = await run()
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /kind=restart/)
-  assert.equal(calls('worker-abandon').length, 0)
-  assert.equal(calls('terminal', 'close').length, 0)
+  assert.equal(calls("worker-abandon").length, 0)
+  assert.equal(calls("terminal", "close").length, 0)
   assert.doesNotMatch(r.stdout, /RESUME-SCREEN/)
-  assert.ok(!calls('worker-start')[0].args.includes('--retry-of'))
+  assert.ok(!calls("worker-start")[0].args.includes("--retry-of"))
   rmSync(logFile)
   setState((s) => {
-    s.dispatch.status = 'failed'
-    s.tasks[0].status = 'ready'
+    s.dispatch.status = "failed"
+    s.tasks[0].status = "ready"
   })
   const open = await run()
   assert.equal(open.status, 3)
   assert.match(open.stdout, /^RESUME-FAIL target /m)
-  assert.equal(calls('terminal', 'create').length, 0)
+  assert.equal(calls("terminal", "create").length, 0)
 })
 
-test('settled: abandoned dispatch 를 받고 Task 가 failed 면 --retry-of 를 붙인다', async () => {
+test("settled: abandoned dispatch 를 받고 Task 가 failed 면 --retry-of 를 붙인다", async () => {
   setState((s) => {
-    s.dispatch.status = 'abandoned'
-    s.tasks[0].status = 'failed'
+    s.dispatch.status = "abandoned"
+    s.tasks[0].status = "failed"
     s.terminals = []
   })
   const r = await run()
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /kind=settled/)
-  const start = calls('worker-start')[0].args
-  assert.equal(start[start.indexOf('--retry-of') + 1], 'ctx_old')
+  const start = calls("worker-start")[0].args
+  assert.equal(start[start.indexOf("--retry-of") + 1], "ctx_old")
 })
 
-test('정상 작업 중인 dispatch, 구조화 worker, 다른 에이전트, 더 새 dispatch, 다른 --run 은 target 에서 거부한다', async () => {
+test("정상 작업 중인 dispatch, 구조화 worker, 다른 에이전트, 더 새 dispatch, 다른 --run 은 target 에서 거부한다", async () => {
   const cases: [string, (s: State) => void, string[]?][] = [
     [
-      'working',
+      "working",
       (s) => {
-        s.screens.term_old = ['⏺ 고친다.', '✳ Thinking… (4s · esc to interrupt)']
+        s.screens.term_old = ["⏺ 고친다.", "✳ Thinking… (4s · esc to interrupt)"]
       },
     ],
     [
-      'structured',
+      "structured",
       (s) => {
-        s.worker.startOptions.mode.mode = 'structured'
+        s.worker.startOptions.mode.mode = "structured"
       },
     ],
     [
-      'cursor',
+      "cursor",
       (s) => {
-        s.worker.startOptions.launch.effective.agent = 'cursor'
+        s.worker.startOptions.launch.effective.agent = "cursor"
       },
     ],
     [
-      'newer',
+      "newer",
       (s) => {
-        s.latest = 'ctx_newer'
+        s.latest = "ctx_newer"
       },
     ],
-    ['run', () => {}, ['--dispatch', 'ctx_old', '--run', 'run_b']],
+    ["run", () => {}, ["--dispatch", "ctx_old", "--run", "run_b"]],
   ]
   for (const [name, patch, args] of cases) {
     setState(patch)
@@ -520,93 +520,93 @@ test('정상 작업 중인 dispatch, 구조화 worker, 다른 에이전트, 더 
   }
 })
 
-test('죽은 실행의 낡은 잠금은 회수해 새 터미널을 하나 연다', async (t) => {
+test("죽은 실행의 낡은 잠금은 회수해 새 터미널을 하나 연다", async (t) => {
   setState((s) => {
-    s.dispatch.status = 'failed'
-    s.tasks[0].status = 'ready'
+    s.dispatch.status = "failed"
+    s.tasks[0].status = "ready"
     s.terminals = []
   })
   // 끝난 프로세스의 pid 를 가진 낡은 잠금. pid 4242 는 없는 프로세스로 답한다
   const kill = process.kill.bind(process)
-  t.mock.method(process, 'kill', (pid: number, signal?: NodeJS.Signals | number) => {
-    if (pid === 4242) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' })
+  t.mock.method(process, "kill", (pid: number, signal?: NodeJS.Signals | number) => {
+    if (pid === 4242) throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" })
     return kill(pid, signal)
   })
   mkdirSync(reqDir, { recursive: true })
-  writeFileSync(join(reqDir, 'lock'), JSON.stringify({ pid: 4242, startedAt: '2026-01-01T00:00:00Z', terminal: null }))
+  writeFileSync(join(reqDir, "lock"), JSON.stringify({ pid: 4242, startedAt: "2026-01-01T00:00:00Z", terminal: null }))
   const r = await run()
   assert.equal(r.status, 0, r.stdout + r.stderr)
-  assert.equal(calls('terminal', 'create').length, 1)
-  assert.ok(!existsSync(join(reqDir, 'reclaim')), '회수 표시는 회수가 끝나면 지운다')
+  assert.equal(calls("terminal", "create").length, 1)
+  assert.ok(!existsSync(join(reqDir, "reclaim")), "회수 표시는 회수가 끝나면 지운다")
 })
 
-test('살아 있는 실행이 잡은 잠금은 회수하지 않는다. 동시에 돈 두 실행 가운데 뒤 실행이 받는 판정이다', async () => {
+test("살아 있는 실행이 잡은 잠금은 회수하지 않는다. 동시에 돈 두 실행 가운데 뒤 실행이 받는 판정이다", async () => {
   setState((s) => {
-    s.dispatch.status = 'failed'
-    s.tasks[0].status = 'ready'
+    s.dispatch.status = "failed"
+    s.tasks[0].status = "ready"
     s.terminals = []
   })
   mkdirSync(reqDir, { recursive: true })
-  writeFileSync(join(reqDir, 'lock'), JSON.stringify({ pid: process.pid, startedAt: '2026-01-01T00:00:00Z', terminal: null }))
+  writeFileSync(join(reqDir, "lock"), JSON.stringify({ pid: process.pid, startedAt: "2026-01-01T00:00:00Z", terminal: null }))
   const r = await run()
   assert.equal(r.status, 3)
   assert.match(r.stdout, /^RESUME-FAIL target 앞 실행이 진행 중이거나 결과 터미널 - 이 열려 있다/m)
-  assert.equal(JSON.parse(readFileSync(join(reqDir, 'lock'), 'utf8')).pid, process.pid)
-  assert.equal(calls('terminal', 'create').length, 0)
+  assert.equal(JSON.parse(readFileSync(join(reqDir, "lock"), "utf8")).pid, process.pid)
+  assert.equal(calls("terminal", "create").length, 0)
 })
 
-test('낡은 잠금을 정리하던 실행이 살아 있으면 회수하지 않는다', async () => {
+test("낡은 잠금을 정리하던 실행이 살아 있으면 회수하지 않는다", async () => {
   mkdirSync(reqDir, { recursive: true })
-  writeFileSync(join(reqDir, 'lock'), JSON.stringify({ pid: 999999, terminal: null }))
-  writeFileSync(join(reqDir, 'reclaim'), JSON.stringify({ pid: process.pid }))
+  writeFileSync(join(reqDir, "lock"), JSON.stringify({ pid: 999999, terminal: null }))
+  writeFileSync(join(reqDir, "reclaim"), JSON.stringify({ pid: process.pid }))
   const r = await run()
   assert.equal(r.status, 3)
   assert.match(r.stdout, /^RESUME-FAIL target 다른 실행이 낡은 잠금을 정리하고 있다/m)
-  assert.equal(JSON.parse(readFileSync(join(reqDir, 'lock'), 'utf8')).pid, 999999)
-  assert.equal(calls('terminal', 'create').length, 0)
+  assert.equal(JSON.parse(readFileSync(join(reqDir, "lock"), "utf8")).pid, 999999)
+  assert.equal(calls("terminal", "create").length, 0)
 })
 
-test('잘못된 --dispatch 는 2 이고 요청 폴더를 만들지 않는다', async () => {
-  for (const bad of ['../x', '.hidden', '']) {
-    const r = await run(['--dispatch', bad])
+test("잘못된 --dispatch 는 2 이고 요청 폴더를 만들지 않는다", async () => {
+  for (const bad of ["../x", ".hidden", ""]) {
+    const r = await run(["--dispatch", bad])
     assert.equal(r.status, 2, bad)
   }
-  assert.ok(!existsSync(join(repo, '.orch', 'state', 'resume')))
+  assert.ok(!existsSync(join(repo, ".orch", "state", "resume")))
 })
 
-test('find 실패: 새 터미널을 닫고 옛 dispatch 를 건드리지 않는다', async () => {
+test("find 실패: 새 터미널을 닫고 옛 dispatch 를 건드리지 않는다", async () => {
   setState((s) => {
-    s.found = { ok: false, reason: '세션 기록이 없다' }
+    s.found = { ok: false, reason: "세션 기록이 없다" }
   })
   const r = await run()
   assert.equal(r.status, 3)
   assert.match(r.stdout, /^RESUME-FAIL find 세션 기록이 없다$/m)
   assert.match(r.stdout, /^NEXT 계정을 옛 worker 의 계정으로 되돌린 뒤 .*worker resume --dispatch ctx_old/m)
-  assert.equal(calls('worker-abandon').length, 0)
-  const closed = calls('terminal', 'close')
+  assert.equal(calls("worker-abandon").length, 0)
+  const closed = calls("terminal", "close")
   assert.deepEqual(
-    closed.map((e) => e.args[e.args.indexOf('--terminal') + 1]),
-    ['term_new'],
+    closed.map((e) => e.args[e.args.indexOf("--terminal") + 1]),
+    ["term_new"],
   )
-  assert.ok(existsSync(join(reqDir, 'request.json')), '실패하면 진단을 위해 남긴다')
+  assert.ok(existsSync(join(reqDir, "request.json")), "실패하면 진단을 위해 남긴다")
 })
 
-test('cleanup 실패: abandon 이 실패하면 새 터미널을 닫고 go 를 쓰지 않는다', async () => {
+test("cleanup 실패: abandon 이 실패하면 새 터미널을 닫고 go 를 쓰지 않는다", async () => {
   setState((s) => {
     s.fail.abandon = true
   })
   const r = await run()
   assert.equal(r.status, 3)
   assert.match(r.stdout, /^RESUME-FAIL cleanup /m)
-  assert.ok(!existsSync(join(reqDir, 'go')))
+  assert.ok(!existsSync(join(reqDir, "go")))
   assert.deepEqual(
-    calls('terminal', 'close').map((e) => e.args[e.args.indexOf('--terminal') + 1]),
-    ['term_new'],
+    calls("terminal", "close").map((e) => e.args[e.args.indexOf("--terminal") + 1]),
+    ["term_new"],
   )
-  assert.equal(calls('worker-start').length, 0)
+  assert.equal(calls("worker-start").length, 0)
 })
 
-test('cleanup 실패: 옛 터미널 닫기가 실패하면 그 닫기부터 하라는 NEXT 를 낸다', async () => {
+test("cleanup 실패: 옛 터미널 닫기가 실패하면 그 닫기부터 하라는 NEXT 를 낸다", async () => {
   setState((s) => {
     s.fail.close = true
   })
@@ -614,35 +614,35 @@ test('cleanup 실패: 옛 터미널 닫기가 실패하면 그 닫기부터 하�
   assert.equal(r.status, 3, r.stdout + r.stderr)
   assert.match(r.stdout, /^RESUME-FAIL cleanup 옛 터미널을 닫지 못했다/m)
   assert.match(r.stdout, /^NEXT orca terminal close --terminal term_old && .*worker resume --dispatch ctx_old$/m)
-  assert.ok(!existsSync(join(reqDir, 'go')))
-  assert.ok(calls('terminal', 'close').some((e) => e.args.includes('term_new')))
+  assert.ok(!existsSync(join(reqDir, "go")))
+  assert.ok(calls("terminal", "close").some((e) => e.args.includes("term_new")))
 })
 
-test('새 터미널을 열지 못하면 find 실패로 옛 dispatch 를 건드리지 않는다', async () => {
+test("새 터미널을 열지 못하면 find 실패로 옛 dispatch 를 건드리지 않는다", async () => {
   setState((s) => {
     s.fail.create = true
   })
   const r = await run()
   assert.equal(r.status, 3, r.stdout + r.stderr)
   assert.match(r.stdout, /^RESUME-FAIL find 새 터미널을 열지 못했다/m)
-  assert.equal(calls('worker-abandon').length, 0)
-  assert.equal(calls('terminal', 'close').length, 0)
+  assert.equal(calls("worker-abandon").length, 0)
+  assert.equal(calls("terminal", "close").length, 0)
 })
 
-test('start-agent: 화면이 계속 working 이면 닫고 3, error 화면은 통과한다', async () => {
+test("start-agent: 화면이 계속 working 이면 닫고 3, error 화면은 통과한다", async () => {
   setState((s) => {
-    s.newScreen = ['✳ Thinking… (4s · esc to interrupt)']
+    s.newScreen = ["✳ Thinking… (4s · esc to interrupt)"]
   })
-  const r = await run(['--dispatch', 'ctx_old', '--timeout-ms', '600'])
+  const r = await run(["--dispatch", "ctx_old", "--timeout-ms", "600"])
   assert.equal(r.status, 3, r.stdout + r.stderr)
   assert.match(r.stdout, /^RESUME-FAIL start-agent .*마지막 상태 working/m)
   assert.match(r.stdout, /^ {2}✳ Thinking/m)
-  assert.ok(calls('terminal', 'close').some((e) => e.args.includes('term_new')))
-  assert.equal(calls('worker-start').length, 0)
+  assert.ok(calls("terminal", "close").some((e) => e.args.includes("term_new")))
+  assert.equal(calls("worker-start").length, 0)
 })
 
-test('link 실패: 새 터미널을 남기고 launch 명령 하나를 낸다. 같은 명령은 잠금으로 거부한다', async () => {
-  recordLaunch(repo, { dispatch: 'ctx_old', task: 'task_a', terminal: 'term_old', worktree, run: 'run_a', spec: '/specs/old.md' })
+test("link 실패: 새 터미널을 남기고 launch 명령 하나를 낸다. 같은 명령은 잠금으로 거부한다", async () => {
+  recordLaunch(repo, { dispatch: "ctx_old", task: "task_a", terminal: "term_old", worktree, run: "run_a", spec: "/specs/old.md" })
   setState((s) => {
     s.fail.start = true
   })
@@ -650,51 +650,51 @@ test('link 실패: 새 터미널을 남기고 launch 명령 하나를 낸다. �
   assert.equal(r.status, 1, r.stdout + r.stderr)
   assert.match(r.stdout, /^RESUME-FAIL link /m)
   assert.match(r.stdout, /^NEXT (?:orch|\S+\/orch\.ts) worker launch --spec \/specs\/old\.md --repo \S+ --task task_a --run run_a -- --terminal term_new$/m)
-  assert.ok(!calls('terminal', 'close').some((e) => e.args.includes('term_new')))
+  assert.ok(!calls("terminal", "close").some((e) => e.args.includes("term_new")))
   const again = await run()
   assert.equal(again.status, 3)
   assert.match(again.stdout, /^RESUME-FAIL target 앞 실행이 진행 중이거나 결과 터미널 term_new 이 열려 있다/m)
 })
 
 for (const keepTerminal of [false, true]) {
-  const title = keepTerminal ? '재개한 터미널을 닫지 못하면 자리를 보존하고 그 터미널을 잇는 명령을 안내한다' : '대기열에서 재개 연결이 거절되면 새 터미널을 닫고 자리를 반환한다'
+  const title = keepTerminal ? "재개한 터미널을 닫지 못하면 자리를 보존하고 그 터미널을 잇는 명령을 안내한다" : "대기열에서 재개 연결이 거절되면 새 터미널을 닫고 자리를 반환한다"
   test(title, async () => {
     setState((s) => {
       s.fail.startFence = true
       s.fail.closeFresh = keepTerminal
     })
-    recordLaunch(repo, { dispatch: 'ctx_old', task: 'task_a', terminal: 'term_old', worktree, run: 'run_a', spec: '/specs/old.md' })
-    const queue = join(repo, '.orch', 'queue')
+    recordLaunch(repo, { dispatch: "ctx_old", task: "task_a", terminal: "term_old", worktree, run: "run_a", spec: "/specs/old.md" })
+    const queue = join(repo, ".orch", "queue")
     mkdirSync(queue, { recursive: true })
-    const args = ['--dispatch', 'ctx_old']
+    const args = ["--dispatch", "ctx_old"]
     writeFileSync(
-      join(queue, 'launch-wait.json'),
+      join(queue, "launch-wait.json"),
       JSON.stringify([
         {
-          id: 'wait_resume',
-          command: 'resume',
-          resumeDispatch: 'ctx_old',
-          run: 'run_a',
-          spec: '/specs/old.md',
-          args: ['--repo', repo, ...args],
+          id: "wait_resume",
+          command: "resume",
+          resumeDispatch: "ctx_old",
+          run: "run_a",
+          spec: "/specs/old.md",
+          args: ["--repo", repo, ...args],
           cwd: repo,
           registeredAt: Date.now(),
           notifiedAt: null,
         },
       ]),
     )
-    const r = await run(args, { [REPLAY_ID]: 'wait_resume', [REPLAY_FROM]: 'term_coordinator' })
+    const r = await run(args, { [REPLAY_ID]: "wait_resume", [REPLAY_FROM]: "term_coordinator" })
     assert.equal(r.status, 1, r.stdout + r.stderr)
     assert.match(r.stderr, new RegExp(START_FENCED))
-    const start = calls('worker-start')[0].args
-    assert.equal(start[start.indexOf('--from') + 1], 'term_coordinator')
-    assert.ok(calls('terminal', 'close').some((e) => e.args.includes('term_new')))
-    const dir = join(root, 'machine', 'worker-launch')
-    const files = readdirSync(dir).filter((name) => name.startsWith('start-'))
+    const start = calls("worker-start")[0].args
+    assert.equal(start[start.indexOf("--from") + 1], "term_coordinator")
+    assert.ok(calls("terminal", "close").some((e) => e.args.includes("term_new")))
+    const dir = join(root, "machine", "worker-launch")
+    const files = readdirSync(dir).filter((name) => name.startsWith("start-"))
     if (keepTerminal) {
       assert.match(r.stdout, /^NEXT .* --terminal term_new$/m)
       assert.equal(files.length, 1)
-      assert.equal(JSON.parse(readFileSync(join(dir, files[0]), 'utf8')).terminal, 'term_new')
+      assert.equal(JSON.parse(readFileSync(join(dir, files[0]), "utf8")).terminal, "term_new")
     } else {
       assert.match(r.stdout, /^NEXT .*worker resume --dispatch ctx_old --run run_a --repo /m)
       assert.deepEqual(files, [])
@@ -702,11 +702,11 @@ for (const keepTerminal of [false, true]) {
   })
 }
 
-test('orch worker resume 은 resume-worker.ts 를 dispatch 와 저장소로 부른다', async () => {
-  const r = await throughEntry((start) => orch(['worker', 'resume', '--dispatch', 'ctx_old', '--repo', repo], start), root)
+test("orch worker resume 은 resume-worker.ts 를 dispatch 와 저장소로 부른다", async () => {
+  const r = await throughEntry((start) => orch(["worker", "resume", "--dispatch", "ctx_old", "--repo", repo], start), root)
   assert.equal(r.code, 0, r.stderr)
   assert.deepEqual(
     r.started.map((s) => [s.script, s.args]),
-    [['worker/resume-worker.ts', ['--dispatch', 'ctx_old', '--repo', repo]]],
+    [["worker/resume-worker.ts", ["--dispatch", "ctx_old", "--repo", repo]]],
   )
 })

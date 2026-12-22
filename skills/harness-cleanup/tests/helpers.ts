@@ -9,28 +9,28 @@
 //   그 밖     sh, bash, zsh 같은 명령은 테스트가 opts.shell 로 준 가짜가 받는다. 주지 않았으면 던진다
 // 프로세스 경계(실제 node 가 그 파일을 실행하고 종료 코드를 넘기는 것)는 isMain 한 줄이라 확인하지 않는다.
 
-import type { SpawnSyncOptions, SpawnSyncReturns } from 'node:child_process'
-import { accessSync, constants, existsSync, mkdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
-import { MemoryGit } from '../../../modules/testkit/git-memory.ts'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { withSeams } from '../scripts/io.ts'
-import { main as checkDuplication } from '../scripts/check_duplication.ts'
-import { main as checkEnforcement } from '../scripts/check_enforcement.ts'
-import { main as checkFacts } from '../scripts/check_facts.ts'
-import { main as checkReferences } from '../scripts/check_references.ts'
-import { main as checkRenameDrift } from '../scripts/check_rename_drift.ts'
-import { main as checkSkillStructure } from '../scripts/check_skill_structure.ts'
-import { main as collectTargets } from '../scripts/collect_targets.ts'
-import { main as extractSkillUsage } from '../scripts/extract_skill_usage.ts'
-import { main as findAxisCandidates } from '../scripts/find_axis_candidates.ts'
-import { main as findTestRequirements } from '../scripts/find_test_requirements.ts'
-import { main as modelFitSignals } from '../scripts/model_fit_signals.ts'
-import { main as renderSession } from '../scripts/render_session.ts'
-import { main as runChecks } from '../scripts/run_checks.ts'
-import { main as runDocSnippets } from '../scripts/run_doc_snippets.ts'
+import type { SpawnSyncOptions, SpawnSyncReturns } from "node:child_process"
+import { accessSync, constants, existsSync, mkdirSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { basename, dirname, join } from "node:path"
+import { MemoryGit } from "../../../modules/testkit/git-memory.ts"
+import { tempDir } from "../../../modules/testkit/temp.ts"
+import { withSeams } from "../scripts/io.ts"
+import { main as checkDuplication } from "../scripts/check_duplication.ts"
+import { main as checkEnforcement } from "../scripts/check_enforcement.ts"
+import { main as checkFacts } from "../scripts/check_facts.ts"
+import { main as checkReferences } from "../scripts/check_references.ts"
+import { main as checkRenameDrift } from "../scripts/check_rename_drift.ts"
+import { main as checkSkillStructure } from "../scripts/check_skill_structure.ts"
+import { main as collectTargets } from "../scripts/collect_targets.ts"
+import { main as extractSkillUsage } from "../scripts/extract_skill_usage.ts"
+import { main as findAxisCandidates } from "../scripts/find_axis_candidates.ts"
+import { main as findTestRequirements } from "../scripts/find_test_requirements.ts"
+import { main as modelFitSignals } from "../scripts/model_fit_signals.ts"
+import { main as renderSession } from "../scripts/render_session.ts"
+import { main as runChecks } from "../scripts/run_checks.ts"
+import { main as runDocSnippets } from "../scripts/run_doc_snippets.ts"
 
-export const SCRIPTS_DIR = join(import.meta.dirname, '..', 'scripts')
+export const SCRIPTS_DIR = join(import.meta.dirname, "..", "scripts")
 
 const MAINS: Record<string, (argv: string[]) => number> = {
   check_duplication: checkDuplication,
@@ -63,14 +63,14 @@ export const memoryGit = new MemoryGit()
 
 // 테스트를 띄운 사람의 실제 홈이다. 이 값이 그대로 가면 바꿔 준다
 const REAL_HOME = process.env.HOME
-let emptyHome = ''
+let emptyHome = ""
 
 // 명령이 실제 홈을 읽지 않게 HOME 을 빈 임시 폴더로 바꾼다.
 // check_references 는 홈의 .claude/plugins 를 끝까지 훑는다. 개발자 맥에서는 항목이 수십만 개라 오래 걸리고,
 // 결과도 그 맥에 깔린 플러그인에 따라 달라진다. 테스트가 HOME 을 직접 정했으면(homeEnv) 그대로 둔다.
 function isolateHome(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   if (env.HOME !== undefined && env.HOME !== REAL_HOME) return env
-  if (!emptyHome || !existsSync(emptyHome)) emptyHome = tempDir('hc-home-')
+  if (!emptyHome || !existsSync(emptyHome)) emptyHome = tempDir("hc-home-")
   const isolated: NodeJS.ProcessEnv = { ...env, HOME: emptyHome }
   // 실제 홈과 함께 물려받은 Claude 설정 폴더도 뺀다. 테스트가 따로 준 값은 둔다
   if (isolated.CLAUDE_CONFIG_DIR !== undefined && isolated.CLAUDE_CONFIG_DIR === process.env.CLAUDE_CONFIG_DIR) delete isolated.CLAUDE_CONFIG_DIR
@@ -87,7 +87,7 @@ function replaceEnv(next: NodeJS.ProcessEnv): void {
 
 // PATH 에서 실행 파일을 찾는다. 실제 spawn 이 ENOENT 를 내는지와 같은 판단이다
 function found(command: string, env: NodeJS.ProcessEnv): boolean {
-  const candidates = command.includes('/') ? [command] : (env.PATH ?? '/usr/bin:/bin').split(':').map((dir) => join(dir || '.', command))
+  const candidates = command.includes("/") ? [command] : (env.PATH ?? "/usr/bin:/bin").split(":").map((dir) => join(dir || ".", command))
   return candidates.some((file) => {
     try {
       if (statSync(file).isDirectory()) return false
@@ -99,8 +99,8 @@ function found(command: string, env: NodeJS.ProcessEnv): boolean {
   })
 }
 
-function spawnResult(code: number, stdout: string, stderr: string, encoding: SpawnSyncOptions['encoding']): SpawnSyncReturns<Buffer | string> {
-  const text = encoding && encoding !== 'buffer'
+function spawnResult(code: number, stdout: string, stderr: string, encoding: SpawnSyncOptions["encoding"]): SpawnSyncReturns<Buffer | string> {
+  const text = encoding && encoding !== "buffer"
   const out = text ? stdout : Buffer.from(stdout)
   const err = text ? stderr : Buffer.from(stderr)
   return { pid: 0, output: [null, out, err], stdout: out, stderr: err, status: code, signal: null }
@@ -111,22 +111,22 @@ function fakeSpawn(shell: Shell | undefined) {
     const env = { ...(options.env ?? process.env) }
     const cwd = String(options.cwd ?? process.cwd())
     if (!found(command, env)) {
-      const error = Object.assign(new Error(`spawnSync ${command} ENOENT`), { code: 'ENOENT', errno: -2, syscall: `spawnSync ${command}`, path: command })
+      const error = Object.assign(new Error(`spawnSync ${command} ENOENT`), { code: "ENOENT", errno: -2, syscall: `spawnSync ${command}`, path: command })
       return { pid: 0, output: [], stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), status: null, signal: null, error }
     }
-    if (basename(command) === 'git') {
+    if (basename(command) === "git") {
       const input = options.input === undefined ? undefined : String(options.input)
       const done = memoryGit.run(args, { cwd, env, input })
       return spawnResult(done.code, done.stdout, done.stderr, options.encoding)
     }
     if (command === process.execPath) {
-      const name = basename(args[0]).replace(/\.ts$/, '')
+      const name = basename(args[0]).replace(/\.ts$/, "")
       const done = run(name, args.slice(1), { cwd, env, shell })
       return spawnResult(done.code ?? 1, done.stdout, done.stderr, options.encoding)
     }
-    if (!shell) throw new Error(`테스트가 가짜를 주지 않은 명령이다: ${command} ${args.join(' ')}`)
+    if (!shell) throw new Error(`테스트가 가짜를 주지 않은 명령이다: ${command} ${args.join(" ")}`)
     const done = shell({ command, args, cwd, env })
-    return spawnResult(done.code ?? 0, done.stdout ?? '', done.stderr ?? '', options.encoding)
+    return spawnResult(done.code ?? 0, done.stdout ?? "", done.stderr ?? "", options.encoding)
   }
 }
 
@@ -140,8 +140,8 @@ export function run(name: string, args: string[] = [], opts: RunOptions = {}): R
   if (!main) throw new Error(`모르는 명령이다: ${name}`)
   const savedEnv = { ...process.env }
   const savedCwd = process.cwd()
-  let stdout = ''
-  let stderr = ''
+  let stdout = ""
+  let stderr = ""
   let code: number
   replaceEnv(isolateHome(opts.env ?? process.env))
   try {
@@ -167,7 +167,7 @@ export function run(name: string, args: string[] = [], opts: RunOptions = {}): R
   return { code, stdout, stderr }
 }
 
-export function write(path: string, text = '', mode = 0o644): string {
+export function write(path: string, text = "", mode = 0o644): string {
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, text, { mode })
   return path
@@ -175,18 +175,18 @@ export function write(path: string, text = '', mode = 0o644): string {
 
 // 실행 권한만 있는 빈 파일로 PATH 폴더를 만든다. 명령이 그 이름을 찾는지만 본다. 실제로 실행되지는 않는다
 export function fakeBin(names: string[]): string {
-  const dir = tempDir('hc-bin-')
-  for (const name of names) write(join(dir, name), '', 0o755)
+  const dir = tempDir("hc-bin-")
+  for (const name of names) write(join(dir, name), "", 0o755)
   return dir
 }
 
 export class Repo {
   readonly root: string
-  constructor(prefix = 'hc-', gitInit = false) {
+  constructor(prefix = "hc-", gitInit = false) {
     this.root = tempDir(prefix)
-    if (gitInit) this.git('init', '-q', '-b', 'main')
+    if (gitInit) this.git("init", "-q", "-b", "main")
   }
-  file(rel: string, text = ''): string {
+  file(rel: string, text = ""): string {
     return write(join(this.root, rel), text)
   }
   link(rel: string, target: string): void {
@@ -196,12 +196,12 @@ export class Repo {
   // 메모리 가짜의 git. 실패하면 던지고, 성공하면 stdout 을 trim 해 돌려준다
   git(...args: string[]): string {
     const done = memoryGit.run(args, { cwd: this.root })
-    if (done.code !== 0) throw new Error(`git ${args.join(' ')} 실패 (종료 ${done.code}): ${done.stderr}`)
+    if (done.code !== 0) throw new Error(`git ${args.join(" ")} 실패 (종료 ${done.code}): ${done.stderr}`)
     return done.stdout.trim()
   }
-  commitAll(message = 'c'): void {
-    this.git('add', '-A')
-    this.git('commit', '-q', '-m', message)
+  commitAll(message = "c"): void {
+    this.git("add", "-A")
+    this.git("commit", "-q", "-m", message)
   }
   run(name: string, args: string[] = [], opts: RunOptions = {}): Result {
     return run(name, args, { ...opts, cwd: opts.cwd ?? this.root })

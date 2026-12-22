@@ -2,11 +2,11 @@
 // 설계: docs/features/instance-distribution/design.md 「인계 준비 표시」. 2026-12-07 다른 저장소에서, 인계하려고 닫은 worker 를
 // 루프가 "PR 을 열기 전에 완료 보고가 왔다" 로 보고 같은 워크트리에 다섯 번 다시 띄웠다.
 // 쓰는 곳: loop/completion-watch.ts(완료 보고 뒤 되돌리기), loop/steps/launch-queue.ts(대기 목록 재시도), worker/launch-worker.ts(이슈 없는 항목의 시작).
-import { existsSync } from 'node:fs'
-import { boardWorkerRows } from '../../core/board-workers.ts'
-import { boardPath } from '../board/board-file.ts'
-import { readBoard } from '../board/board.ts'
-import { finished, handoffDir, readRecords } from './handoff-records.ts'
+import { existsSync } from "node:fs"
+import { boardWorkerRows } from "../../core/board-workers.ts"
+import { boardPath } from "../board/board-file.ts"
+import { readBoard } from "../board/board.ts"
+import { finished, handoffDir, readRecords } from "./handoff-records.ts"
 
 export type Hold = { item: string; handoff: string }
 
@@ -23,8 +23,8 @@ export function handoffHold(repo: string, where: { item?: string | null; worktre
       items.find((row) => boardWorkerRows(row).some((worker) => (where.worktree && worker.worktree === where.worktree) || (where.dispatch && worker.dispatch === where.dispatch))) ??
       (where.branch ? items.find((row) => row.branch === where.branch) : undefined)
     if (!item) return null
-    const issue = typeof item.issue === 'string' ? item.issue : ''
-    const record = active.find((r) => r.item === item.id || (issue !== '' && r.issue === issue))
+    const issue = typeof item.issue === "string" ? item.issue : ""
+    const record = active.find((r) => r.item === item.id || (issue !== "" && r.issue === issue))
     return record ? { item: String(item.id), handoff: record.id } : null
   } catch {
     return null

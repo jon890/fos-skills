@@ -15,12 +15,12 @@
 // 종료 코드: 0 완료(disk-size 는 줄지 않아도 0), 1 측정 실패나 Colima 정지, 2 입력 오류나 Colima 의 남은 차이(colima_trim.ts 의 2 와 같다).
 // colima_trim.ts 의 종료 코드를 그대로 돌려주므로 Colima 에서는 0/1/2 가 그 스크립트의 뜻이다. 입력 오류도 2 라 출력의 첫 문장으로 구분한다.
 
-import { join } from 'node:path'
-import { readArgs, type Entry } from './cli.ts'
-import { readRuntimesFile } from './container_runtimes.ts'
-import { isMain, runText, write } from './io.ts'
-import { osErrorMessage, pyFixed } from './pylike.ts'
-import { duKb } from './survey_system.ts'
+import { join } from "node:path"
+import { readArgs, type Entry } from "./cli.ts"
+import { readRuntimesFile } from "./container_runtimes.ts"
+import { isMain, runText, write } from "./io.ts"
+import { osErrorMessage, pyFixed } from "./pylike.ts"
+import { duKb } from "./survey_system.ts"
 
 const USAGE = `usage: runtime_reclaim.ts [-h] --runtime RUNTIME [--threshold-gib THRESHOLD_GIB]
                           [--max-attempts MAX_ATTEMPTS] [--interval INTERVAL]
@@ -44,21 +44,21 @@ options:
   --max-seconds MAX_SECONDS
 `
 
-const PASS = ['threshold-gib', 'max-attempts', 'interval', 'max-seconds']
+const PASS = ["threshold-gib", "max-attempts", "interval", "max-seconds"]
 
 const ENTRY: Entry = {
-  prog: 'runtime_reclaim.ts',
+  prog: "runtime_reclaim.ts",
   usage: USAGE,
   help: HELP,
   spec: {
     options: [
-      { name: 'runtime', value: true, required: true },
-      { name: 'threshold-gib', value: true, float: true },
-      { name: 'max-attempts', value: true, int: true },
-      { name: 'interval', value: true, float: true },
-      { name: 'max-seconds', value: true, float: true },
+      { name: "runtime", value: true, required: true },
+      { name: "threshold-gib", value: true, float: true },
+      { name: "max-attempts", value: true, int: true },
+      { name: "interval", value: true, float: true },
+      { name: "max-seconds", value: true, float: true },
     ],
-    positionals: [{ name: 'runtimes_json', nargs: 1 }],
+    positionals: [{ name: "runtimes_json", nargs: 1 }],
   },
 }
 
@@ -67,7 +67,7 @@ const fmt = (bytes: number): string => `${pyFixed(bytes / GIB, 1)}GiB`
 
 export function main(argv: string[]): number {
   const args = readArgs(argv, ENTRY)
-  if (typeof args === 'number') return args
+  if (typeof args === "number") return args
   const id = args.options.runtime as string
   const file = args.positionals.runtimes_json as string
   let rt
@@ -86,10 +86,10 @@ export function main(argv: string[]): number {
     return 2
   }
 
-  if (rt.reclaim === 'fstrim') {
+  if (rt.reclaim === "fstrim") {
     const passed = PASS.flatMap((name) => (args.options[name] === undefined ? [] : [`--${name}`, String(args.options[name])]))
     write(1, `${rt.label}(${rt.id}): fstrim 으로 회수한다\n`)
-    const done = runText([process.execPath, join(import.meta.dirname, 'colima_trim.ts'), '--profile', rt.profile ?? 'default', ...passed], { closeStdin: true })
+    const done = runText([process.execPath, join(import.meta.dirname, "colima_trim.ts"), "--profile", rt.profile ?? "default", ...passed], { closeStdin: true })
     if (done.failure) {
       write(2, `colima_trim.ts 를 실행하지 못했다: ${done.message}\n`)
       return 1
@@ -99,9 +99,9 @@ export function main(argv: string[]): number {
     return done.code
   }
 
-  if (rt.reclaim === 'disk-size') {
+  if (rt.reclaim === "disk-size") {
     const path = rt.disk_path
-    const rows = path ? duKb(['-s', path]) : []
+    const rows = path ? duKb(["-s", path]) : []
     if (!path || rows.length === 0) {
       write(2, `${rt.label}(${rt.id}): VM 디스크 파일을 찾지 못해 크기를 재지 못했다\n`)
       return 1

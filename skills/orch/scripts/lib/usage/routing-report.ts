@@ -5,11 +5,11 @@
 //     옛 Codex 기록의 토큰은 core/task-cost.ts 의 recordTokens 로 보정해 읽는다(smart-routing 스펙 DECISION39).
 // 일의 크기 구간(size)은 수집이 정한다(lib/usage/routing-log.ts 머리 주석의 「일의 크기」). 옛 기록은 null 이다.
 // 첫 리뷰는 출처(first_review_source)마다 따로 센다. 척도가 달라 한 칸에 섞지 않는다. 출처가 없는 옛 기록은 UNKNOWN_SOURCE 다.
-import { canonicalModel } from '../../core/model-names.ts'
-import { recordCost, recordTokens, type Prices } from '../../core/task-cost.ts'
-import type { RoutingRecord, SizeBucket } from './routing-log.ts'
+import { canonicalModel } from "../../core/model-names.ts"
+import { recordCost, recordTokens, type Prices } from "../../core/task-cost.ts"
+import type { RoutingRecord, SizeBucket } from "./routing-log.ts"
 
-export type { Prices } from '../../core/task-cost.ts'
+export type { Prices } from "../../core/task-cost.ts"
 export type ReviewSummary = { samples: number; means: Record<string, number> }
 export type ReportRow = {
   agent: string | null
@@ -31,10 +31,10 @@ export type ReportRow = {
   first_dispatch_samples: number
   retried_pr_ratio: number | null
 }
-export const UNKNOWN_SOURCE = '출처 미기록'
-export { canonicalModel, FAMILY_IDS } from '../../core/model-names.ts'
+export const UNKNOWN_SOURCE = "출처 미기록"
+export { canonicalModel, FAMILY_IDS } from "../../core/model-names.ts"
 
-const numeric = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
+const numeric = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0
 function values(items: Array<number | null | undefined>): number[] {
   return items.filter(numeric).sort((a, b) => a - b)
 }
@@ -47,10 +47,10 @@ function mean(items: Array<number | null | undefined>): number | null {
   const v = values(items)
   return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null
 }
-function identity(dispatch: RoutingRecord['dispatches'][number], task_row: string | null, size: SizeBucket | null) {
+function identity(dispatch: RoutingRecord["dispatches"][number], task_row: string | null, size: SizeBucket | null) {
   return { agent: dispatch.effective?.agent ?? null, model: canonicalModel(dispatch.effective?.model), effort: dispatch.effective?.effort ?? null, task_row, size }
 }
-const bucketOf = (record: RoutingRecord): SizeBucket | null => (record.size && ['small', 'medium', 'large'].includes(record.size.bucket) ? record.size.bucket : null)
+const bucketOf = (record: RoutingRecord): SizeBucket | null => (record.size && ["small", "medium", "large"].includes(record.size.bucket) ? record.size.bucket : null)
 
 // dispatch 마다 그 모델 단가로 더한다. dispatch 별 토큰이 없는 옛 기록만 PR 을 연 모델 단가를 쓴다(core/task-cost.ts 의 recordCost)
 function cost(record: RoutingRecord, prices: Prices, factor: number | null): number | null {
@@ -59,8 +59,8 @@ function cost(record: RoutingRecord, prices: Prices, factor: number | null): num
 
 // 출처별 첫 리뷰. first_reviews 가 있으면 출처마다, 옛 기록은 first_review 하나를 그 출처(없으면 UNKNOWN_SOURCE)로 본다
 function reviewsOf(record: RoutingRecord): Array<{ source: string; counts: Record<string, number> }> {
-  if (Array.isArray(record.first_reviews)) return record.first_reviews.filter((r) => r && typeof r.source === 'string' && r.counts && typeof r.counts === 'object')
-  return record.first_review && typeof record.first_review === 'object' ? [{ source: record.first_review_source ?? UNKNOWN_SOURCE, counts: record.first_review }] : []
+  if (Array.isArray(record.first_reviews)) return record.first_reviews.filter((r) => r && typeof r.source === "string" && r.counts && typeof r.counts === "object")
+  return record.first_review && typeof record.first_review === "object" ? [{ source: record.first_review_source ?? UNKNOWN_SOURCE, counts: record.first_review }] : []
 }
 function reviewSummary(records: RoutingRecord[]): Record<string, ReviewSummary> {
   const by = new Map<string, Array<Record<string, number>>>()
@@ -122,22 +122,22 @@ export function reportRows(records: RoutingRecord[], prices: Prices, options: { 
 export function reportable(record: RoutingRecord): boolean {
   return (
     record.version === 1 &&
-    typeof record.repo === 'string' &&
+    typeof record.repo === "string" &&
     Array.isArray(record.dispatches) &&
     record.dispatches.length > 0 &&
     record.dispatches.every(
       (d) =>
         d &&
-        typeof d.opened_pr === 'boolean' &&
-        typeof d.at === 'string' &&
+        typeof d.opened_pr === "boolean" &&
+        typeof d.at === "string" &&
         Number.isFinite(Date.parse(d.at)) &&
         (d.effective == null ||
-          (typeof d.effective === 'object' &&
-            ['agent', 'model', 'effort'].every((k) => d.effective![k as 'agent' | 'model' | 'effort'] == null || typeof d.effective![k as 'agent' | 'model' | 'effort'] === 'string'))) &&
-        (d.row == null || typeof d.row === 'string'),
+          (typeof d.effective === "object" &&
+            ["agent", "model", "effort"].every((k) => d.effective![k as "agent" | "model" | "effort"] == null || typeof d.effective![k as "agent" | "model" | "effort"] === "string"))) &&
+        (d.row == null || typeof d.row === "string"),
     ) &&
     record.dispatches.filter((d) => d.opened_pr === true).length === 1 &&
-    (record.task_row == null || typeof record.task_row === 'string') &&
-    Number.isFinite(Date.parse(record.merged_at ?? record.closed_at ?? ''))
+    (record.task_row == null || typeof record.task_row === "string") &&
+    Number.isFinite(Date.parse(record.merged_at ?? record.closed_at ?? ""))
   )
 }

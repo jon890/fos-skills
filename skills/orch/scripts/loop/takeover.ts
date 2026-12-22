@@ -45,30 +45,30 @@
 //         그 밖에는 idle 이고, 옮기기 전에 앞 터미널에 LOOP-HANDLE-MOVED 를 보낸다(notifyMoved).
 //     목록이나 (출력이 오래 멈춘 터미널의) 화면을 읽지 못하면 unknown 이고 부르는 쪽은 옮기지 않는다.
 
-import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { isObject, objectOr } from '../core/json.ts'
-import { LIVE_DISPATCH } from '../core/workers.ts'
-import { classify, screenLines, screenTail } from '../core/screen.ts'
-import { envMs } from '../lib/env.ts'
-import { context } from '../core/completion.ts'
-import { senderOf, subjectOf } from '../core/message-fields.ts'
-import { isQuietStop } from '../core/stop-reports.ts'
-import { isFile } from '../lib/fs.ts'
-import { allLaunches, forgetLaunch, readLaunch, recordLaunch } from '../lib/launch/launched.ts'
-import { relinkBoard } from '../lib/board/board-relink.ts'
-import { terminalFacts } from '../lib/coordinator/main-coordinator.ts'
-import { orca, orcaJson } from '../lib/orca.ts'
-import { rowHandles } from '../lib/cleanup/ownership.ts'
-import { makeParent, pathOf } from '../lib/paths.ts'
-import { openRequests } from '../lib/coordinator/requests.ts'
-import { notifyRun } from '../lib/coordinator/run-notice.ts'
-import { handover } from '../lib/worker/sessions.ts'
-import type { Session } from '../lib/worker/sessions.ts'
-import { worktreePaths, workerRows } from '../lib/worker/workers.ts'
-import { log, oneLine } from './steps/shared.ts'
+import { createHash } from "node:crypto"
+import { mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+import { isObject, objectOr } from "../core/json.ts"
+import { LIVE_DISPATCH } from "../core/workers.ts"
+import { classify, screenLines, screenTail } from "../core/screen.ts"
+import { envMs } from "../lib/env.ts"
+import { context } from "../core/completion.ts"
+import { senderOf, subjectOf } from "../core/message-fields.ts"
+import { isQuietStop } from "../core/stop-reports.ts"
+import { isFile } from "../lib/fs.ts"
+import { allLaunches, forgetLaunch, readLaunch, recordLaunch } from "../lib/launch/launched.ts"
+import { relinkBoard } from "../lib/board/board-relink.ts"
+import { terminalFacts } from "../lib/coordinator/main-coordinator.ts"
+import { orca, orcaJson } from "../lib/orca.ts"
+import { rowHandles } from "../lib/cleanup/ownership.ts"
+import { makeParent, pathOf } from "../lib/paths.ts"
+import { openRequests } from "../lib/coordinator/requests.ts"
+import { notifyRun } from "../lib/coordinator/run-notice.ts"
+import { handover } from "../lib/worker/sessions.ts"
+import type { Session } from "../lib/worker/sessions.ts"
+import { worktreePaths, workerRows } from "../lib/worker/workers.ts"
+import { log, oneLine } from "./steps/shared.ts"
 
 type Json = Record<string, unknown>
 
@@ -76,17 +76,17 @@ type PendingWorker = { dispatch: string; worktree: string }
 type Pending = { from: string[]; workers?: Record<string, PendingWorker[]> }
 
 function pendingFile(repo: string): string {
-  return join(pathOf('state', repo), 'takeover.json')
+  return join(pathOf("state", repo), "takeover.json")
 }
 
 function readPending(repo: string): Pending {
   try {
-    const parsed = objectOr(JSON.parse(readFileSync(pendingFile(repo), 'utf8')))
-    const from = Array.isArray(parsed.from) ? parsed.from.filter((r): r is string => typeof r === 'string' && r !== '') : []
+    const parsed = objectOr(JSON.parse(readFileSync(pendingFile(repo), "utf8")))
+    const from = Array.isArray(parsed.from) ? parsed.from.filter((r): r is string => typeof r === "string" && r !== "") : []
     const workers = Object.fromEntries(
       from.map((run) => {
         const rows = objectOr(parsed.workers)[run]
-        return [run, Array.isArray(rows) ? rows.filter((row) => isObject(row) && typeof row.dispatch === 'string' && typeof row.worktree === 'string') : []]
+        return [run, Array.isArray(rows) ? rows.filter((row) => isObject(row) && typeof row.dispatch === "string" && typeof row.worktree === "string") : []]
       }),
     )
     return { from, workers }
@@ -112,26 +112,26 @@ export function writePending(repo: string, runs: string[], workers = readPending
 }
 
 function rowWorktree(row: Json): string {
-  const id = String(objectOr(row.resource).worktreeId ?? '')
-  const at = id.indexOf('::')
-  return at >= 0 ? resolve(id.slice(at + 2)) : ''
+  const id = String(objectOr(row.resource).worktreeId ?? "")
+  const at = id.indexOf("::")
+  return at >= 0 ? resolve(id.slice(at + 2)) : ""
 }
 
-const MOVABLE = new Set(['idle', 'error', 'interrupted'])
+const MOVABLE = new Set(["idle", "error", "interrupted"])
 
 function receiptValue(stdout: string, keys: string[]): string {
   let result: unknown
   try {
     result = (JSON.parse(stdout) as { result?: unknown }).result
   } catch {
-    return ''
+    return ""
   }
   for (const key of keys) {
     let value: unknown = result
-    for (const part of key.split('.')) value = isObject(value) ? value[part] : undefined
-    if (typeof value === 'string' && value) return value
+    for (const part of key.split(".")) value = isObject(value) ? value[part] : undefined
+    if (typeof value === "string" && value) return value
   }
-  return ''
+  return ""
 }
 
 export function moveWorkers(repo: string, fromRuns: string[], toRun: string): { lines: string[]; remaining: string[]; workers: Record<string, PendingWorker[]> } {
@@ -142,7 +142,7 @@ export function moveWorkers(repo: string, fromRuns: string[], toRun: string): { 
   const branches = new Map([...worktreePaths(repo)].map(([branch, directory]) => [resolve(directory), branch]))
   branches.delete(resolve(repo))
   const terminals = terminalFacts()
-  if (typeof terminals === 'string') return { lines: [`WORKER-LIST-FAIL terminals ${oneLine(terminals).slice(0, 200)}`], remaining: fromRuns.filter((r) => r !== toRun), workers }
+  if (typeof terminals === "string") return { lines: [`WORKER-LIST-FAIL terminals ${oneLine(terminals).slice(0, 200)}`], remaining: fromRuns.filter((r) => r !== toRun), workers }
   let canAttach: boolean | null = null
   let launches: ReturnType<typeof allLaunches> | undefined
   for (const from of fromRuns) {
@@ -155,13 +155,13 @@ export function moveWorkers(repo: string, fromRuns: string[], toRun: string): { 
     }
     workers[from] = []
     for (const row of listed.rows) {
-      const dispatch = typeof row.dispatchId === 'string' ? row.dispatchId : ''
+      const dispatch = typeof row.dispatchId === "string" ? row.dispatchId : ""
       if (!dispatch || !LIVE_DISPATCH.has(String(row.dispatchStatus))) continue
       const worktree = rowWorktree(row)
-      const handles = [...rowHandles(row)].filter((h): h is string => typeof h === 'string')
+      const handles = [...rowHandles(row)].filter((h): h is string => typeof h === "string")
       const branch = branches.get(worktree)
       if (!branch) {
-        lines.push(`WORKER-OTHER-REPO ${handles[0] ?? '-'} ${dispatch} ${worktree || '-'}`)
+        lines.push(`WORKER-OTHER-REPO ${handles[0] ?? "-"} ${dispatch} ${worktree || "-"}`)
         continue
       }
       const notMoved = (who: string, why: string) => {
@@ -171,11 +171,11 @@ export function moveWorkers(repo: string, fromRuns: string[], toRun: string): { 
       }
       const handle = handles.find((h) => !!terminals.get(h)?.agent && !!terminals.get(h)?.connected)
       if (!handle) {
-        notMoved('-', '터미널 없음')
+        notMoved("-", "터미널 없음")
         continue
       }
-      const screen = orcaJson<Json>(['terminal', 'read', '--terminal', handle, '--screen', '--limit', '40'])
-      const state = screen.ok ? classify(screenTail(screenLines(screen.data), 20)) : 'unknown'
+      const screen = orcaJson<Json>(["terminal", "read", "--terminal", handle, "--screen", "--limit", "40"])
+      const state = screen.ok ? classify(screenTail(screenLines(screen.data), 20)) : "unknown"
       if (!MOVABLE.has(state)) {
         notMoved(handle, `작업 중(${state})`)
         continue
@@ -193,50 +193,50 @@ export function moveWorkers(repo: string, fromRuns: string[], toRun: string): { 
         }
       }
       if (!spec) {
-        notMoved(handle, '지시서 모름')
+        notMoved(handle, "지시서 모름")
         continue
       }
       if (canAttach === null) {
-        const help = orca(['orchestration', 'worker-start', '--help'])
+        const help = orca(["orchestration", "worker-start", "--help"])
         const text = help.stdout + help.stderr
-        canAttach = help.code === 0 && text.includes('--terminal') && text.includes('--worktree')
+        canAttach = help.code === 0 && text.includes("--terminal") && text.includes("--worktree")
       }
       if (!canAttach) {
-        notMoved(handle, 'CLI 가 이어 붙이기를 모른다')
+        notMoved(handle, "CLI 가 이어 붙이기를 모른다")
         continue
       }
       const session: Session = {
         terminal: handle,
         worktree,
         branch,
-        agent: 'agent',
-        state: state as Session['state'],
+        agent: "agent",
+        state: state as Session["state"],
         lines: [],
         specs: [spec],
         prs: null,
         previous: [{ dispatch, task: row.taskId, status: row.dispatchStatus }],
       }
-      const file = join(mkdtempSync(join(tmpdir(), 'orch-takeover-')), 'handover.md')
+      const file = join(mkdtempSync(join(tmpdir(), "orch-takeover-")), "handover.md")
       writeFileSync(file, handover(session, spec))
-      const abandoned = orcaJson<Json>(['orchestration', 'worker-abandon', '--dispatch', dispatch])
+      const abandoned = orcaJson<Json>(["orchestration", "worker-abandon", "--dispatch", dispatch])
       if (!abandoned.ok) {
         notMoved(handle, `abandon 실패: ${oneLine(abandoned.error).slice(0, 160)}`)
         continue
       }
       const started = orca([
-        'orchestration',
-        'worker-start',
-        '--spec',
+        "orchestration",
+        "worker-start",
+        "--spec",
         `지시서 ${JSON.stringify(file)} 를 끝까지 읽고 수행한다.`,
-        '--terminal',
+        "--terminal",
         handle,
-        '--worktree',
+        "--worktree",
         `path:${worktree}`,
-        '--run',
+        "--run",
         toRun,
-        '--json',
+        "--json",
       ])
-      const moved = started.code === 0 ? receiptValue(started.stdout, ['dispatch.id', 'dispatchId', 'worker.dispatchId']) : ''
+      const moved = started.code === 0 ? receiptValue(started.stdout, ["dispatch.id", "dispatchId", "worker.dispatchId"]) : ""
       if (!moved) {
         lines.push(`WORKER-MOVE-FAIL ${handle} ${file}`)
         remaining.add(from)
@@ -244,7 +244,7 @@ export function moveWorkers(repo: string, fromRuns: string[], toRun: string): { 
         continue
       }
       try {
-        recordLaunch(repo, { ...launch, dispatch: moved, task: receiptValue(started.stdout, ['dispatch.taskId', 'taskId', 'task.id']) || null, terminal: handle, worktree, run: toRun, spec, branch })
+        recordLaunch(repo, { ...launch, dispatch: moved, task: receiptValue(started.stdout, ["dispatch.taskId", "taskId", "task.id"]) || null, terminal: handle, worktree, run: toRun, spec, branch })
         forgetLaunch(repo, dispatch)
       } catch (e) {
         log(`takeover: ${moved} 의 띄우기 기록을 남기지 못했다: ${oneLine(e)}`)
@@ -264,21 +264,21 @@ export function settlePending(repo: string, tried: string[], remaining: string[]
   writePending(repo, [...keep, ...remaining], { ...before.workers, ...workers })
 }
 
-const REPORT_TYPES = new Set(['status', 'worker_done', 'question', 'escalation', 'merge_ready'])
+const REPORT_TYPES = new Set(["status", "worker_done", "question", "escalation", "merge_ready"])
 
 // 최근 메일부터 읽는다. 다른 worker 보고에 밀렸으면 조회 범위를 넓혀 필요한 dispatch 를 찾는다.
 function lastReports(run: string, workers: Map<string, string>, senders: Map<string, string | null>): { reports: Map<string, Json>; error?: string } {
   const reports = new Map<string, Json>()
   for (const limit of [200, 3000]) {
-    const inbox = orcaJson<{ messages?: unknown }>(['orchestration', 'inbox', '--terminal', `run:${run}`, '--limit', String(limit)], { timeoutMs: 10_000 })
+    const inbox = orcaJson<{ messages?: unknown }>(["orchestration", "inbox", "--terminal", `run:${run}`, "--limit", String(limit)], { timeoutMs: 10_000 })
     if (!inbox.ok) return { reports, error: oneLine(inbox.error).slice(0, 160) }
-    if (!Array.isArray(inbox.data?.messages)) return { reports, error: '메시지 목록 없음' }
+    if (!Array.isArray(inbox.data?.messages)) return { reports, error: "메시지 목록 없음" }
     for (const message of inbox.data.messages) {
       if (!isObject(message) || !REPORT_TYPES.has(String(message.type)) || isQuietStop(message)) continue
       const [, linked] = context(message)
       const sender = senderOf(message)
-      const dispatch = linked ?? (sender.startsWith('dispatch:') ? sender.slice('dispatch:'.length) : senders.get(sender))
-      if (typeof dispatch === 'string' && workers.has(dispatch) && !reports.has(dispatch)) reports.set(dispatch, message)
+      const dispatch = linked ?? (sender.startsWith("dispatch:") ? sender.slice("dispatch:".length) : senders.get(sender))
+      if (typeof dispatch === "string" && workers.has(dispatch) && !reports.has(dispatch)) reports.set(dispatch, message)
     }
     if (reports.size === workers.size || inbox.data.messages.length < limit) break
   }
@@ -301,9 +301,9 @@ export function oldWorkerReports(repo: string): { lines: string[]; errors: strin
     else
       for (const row of listed.rows) {
         const dispatch = row.dispatchId
-        if (typeof dispatch !== 'string') continue
+        if (typeof dispatch !== "string") continue
         for (const handle of rowHandles(row)) {
-          if (typeof handle !== 'string') continue
+          if (typeof handle !== "string") continue
           const previous = senders.get(handle)
           senders.set(handle, previous === undefined || previous === dispatch ? dispatch : null)
         }
@@ -315,7 +315,7 @@ export function oldWorkerReports(repo: string): { lines: string[]; errors: strin
     if (error) errors.push(`OLD-RUN-READ-FAIL ${run} inbox ${error}`)
     for (const [dispatch, worktree] of workers) {
       const report = reports.get(dispatch)
-      const summary = report ? [report.type, report.created_at ?? report.createdAt, report.id, subjectOf(report), report.body].filter((part) => typeof part === 'string' && part).join(' ') : '-'
+      const summary = report ? [report.type, report.created_at ?? report.createdAt, report.id, subjectOf(report), report.body].filter((part) => typeof part === "string" && part).join(" ") : "-"
       lines.push(`OLD-RUN-WORKER run=${run} dispatch=${dispatch} worktree=${JSON.stringify(worktree)} 마지막 보고=${oneLine(summary).slice(0, 320)}`)
     }
   }
@@ -325,19 +325,19 @@ export function oldWorkerReports(repo: string): { lines: string[]; errors: strin
 // 메인 Run 이 바뀌거나 목록·마지막 보고가 바뀌면 다시 알린다. 전송 성공 뒤에만 기록한다.
 export function notifyOldWorkers(repo: string, run: string): string[] {
   const { lines, errors } = oldWorkerReports(repo)
-  const file = join(pathOf('state', repo), 'takeover-notice.json')
-  const text = lines.length ? [...lines, ...errors].join('\n') : ''
-  const current = { run, hash: text ? createHash('sha256').update(text).digest('hex') : null }
+  const file = join(pathOf("state", repo), "takeover-notice.json")
+  const text = lines.length ? [...lines, ...errors].join("\n") : ""
+  const current = { run, hash: text ? createHash("sha256").update(text).digest("hex") : null }
   let previous: unknown
   try {
-    previous = JSON.parse(readFileSync(file, 'utf8'))
+    previous = JSON.parse(readFileSync(file, "utf8"))
   } catch {
     /* 처음 확인한다 */
   }
   const before = objectOr(previous)
   if (current.run === before.run && current.hash === before.hash) return errors
   if (text) {
-    const sent = notifyRun(run, 'OLD-RUN-WORKER', `옛 Run 에 남은 worker\n${text}`, null, { repo, subject: 'OLD-RUN-WORKER 옛 Run 에 남은 worker' })
+    const sent = notifyRun(run, "OLD-RUN-WORKER", `옛 Run 에 남은 worker\n${text}`, null, { repo, subject: "OLD-RUN-WORKER 옛 Run 에 남은 worker" })
     if (!sent.ok) return [...errors, `NOTICE-FAIL OLD-RUN-WORKER ${oneLine(sent.error).slice(0, 160)}`]
   } else if (errors.length || !before.hash) return errors
   writeState(file, repo, current)
@@ -346,46 +346,46 @@ export function notifyOldWorkers(repo: string, run: string): string[] {
 
 // 넘겨받은 뒤의 출력과 알림. confirmed 가 있으면 명시적 넘겨받기다
 export function announce(repo: string, run: string, from: string[], confirmed: string | null, previousMain: string | null): string[] {
-  const lines = [`MAIN-TAKEN ${run} from=${from.join(',') || '-'}`]
+  const lines = [`MAIN-TAKEN ${run} from=${from.join(",") || "-"}`]
   if (confirmed !== null && previousMain) {
     const text = `${repo} 의 메인 코디네이터를 Run ${run} 이 넘겨받았다. 이 Run 은 그 저장소 루프에서 빠졌다. 사용자 확인: ${confirmed}`
-    const sent = notifyRun(previousMain, 'MAIN-TAKEN', text, null, { repo })
+    const sent = notifyRun(previousMain, "MAIN-TAKEN", text, null, { repo })
     if (!sent.ok) lines.push(`NOTICE-FAIL MAIN-TAKEN ${oneLine(sent.error).slice(0, 200)}`)
   }
   for (const request of openRequests(repo)) lines.push(`REQUEST-OPEN ${request.id} ${request.state} ${request.title}`)
   return lines
 }
 
-export type Activity = { kind: 'gone' } | { kind: 'idle'; quietMin: number } | { kind: 'active'; reason: string } | { kind: 'unknown'; error: string }
+export type Activity = { kind: "gone" } | { kind: "idle"; quietMin: number } | { kind: "active"; reason: string } | { kind: "unknown"; error: string }
 
 type Row = { agentIdentity?: unknown; connected?: unknown; status?: unknown; lastOutputAt?: unknown }
 
 export function activeMs(): number {
-  return envMs('ORCH_COORDINATOR_ACTIVE_SEC', 30 * 60)
+  return envMs("ORCH_COORDINATOR_ACTIVE_SEC", 30 * 60)
 }
 
 export function judgeActivity(row: Row | undefined, screen: string | null, now: number, limitMs: number): Activity {
-  const agent = row?.agentIdentity !== undefined && row?.agentIdentity !== null && row?.agentIdentity !== ''
-  if (!row || !agent || row.connected === false || row.status === 'exited') return { kind: 'gone' }
-  if (screen === 'working' || screen === 'permission') return { kind: 'active', reason: `화면 ${screen}` }
+  const agent = row?.agentIdentity !== undefined && row?.agentIdentity !== null && row?.agentIdentity !== ""
+  if (!row || !agent || row.connected === false || row.status === "exited") return { kind: "gone" }
+  if (screen === "working" || screen === "permission") return { kind: "active", reason: `화면 ${screen}` }
   const at = row.lastOutputAt
-  if (typeof at !== 'number' || !Number.isFinite(at) || at <= 0) return { kind: 'active', reason: '마지막 출력 시각 없음' }
+  if (typeof at !== "number" || !Number.isFinite(at) || at <= 0) return { kind: "active", reason: "마지막 출력 시각 없음" }
   const quiet = Math.max(0, now - at)
-  if (quiet < limitMs) return { kind: 'active', reason: `${Math.floor(quiet / 60_000)}분 전 출력` }
-  return { kind: 'idle', quietMin: Math.floor(quiet / 60_000) }
+  if (quiet < limitMs) return { kind: "active", reason: `${Math.floor(quiet / 60_000)}분 전 출력` }
+  return { kind: "idle", quietMin: Math.floor(quiet / 60_000) }
 }
 
 export function coordinatorActivity(handle: string, now = Date.now()): Activity {
-  const listed = orcaJson<{ terminals?: unknown }>(['terminal', 'list', '--limit', '10000'], { timeoutMs: 30_000 })
-  if (!listed.ok) return { kind: 'unknown', error: oneLine(listed.error).slice(0, 160) }
-  if (!Array.isArray(listed.data?.terminals)) return { kind: 'unknown', error: '터미널 목록 형식이 다르다' }
+  const listed = orcaJson<{ terminals?: unknown }>(["terminal", "list", "--limit", "10000"], { timeoutMs: 30_000 })
+  if (!listed.ok) return { kind: "unknown", error: oneLine(listed.error).slice(0, 160) }
+  if (!Array.isArray(listed.data?.terminals)) return { kind: "unknown", error: "터미널 목록 형식이 다르다" }
   const row = listed.data.terminals.find((one): one is Row => isObject(one) && one.handle === handle)
   const first = judgeActivity(row, null, now, activeMs())
-  if (first.kind !== 'idle') return first
+  if (first.kind !== "idle") return first
   // 출력이 오래 멈췄어도 권한 확인을 기다리거나 긴 명령을 돌리는 중일 수 있어 화면을 한 번 본다
-  const read = orcaJson<Record<string, unknown>>(['terminal', 'read', '--terminal', handle, '--screen', '--limit', '40'], { timeoutMs: 30_000 })
+  const read = orcaJson<Record<string, unknown>>(["terminal", "read", "--terminal", handle, "--screen", "--limit", "40"], { timeoutMs: 30_000 })
   // 화면을 읽지 못하면 일하는지 모른다. 옮기지 않는다
-  if (!read.ok) return { kind: 'unknown', error: `화면 조회 실패: ${oneLine(read.error).slice(0, 140)}` }
+  if (!read.ok) return { kind: "unknown", error: `화면 조회 실패: ${oneLine(read.error).slice(0, 140)}` }
   return judgeActivity(row, classify(screenTail(screenLines(read.data), 20)), now, activeMs())
 }
 
@@ -394,7 +394,7 @@ export function notifyMoved(previous: string, next: string, run: string, repo: s
   const body =
     `${repo} 의 루프와 Run ${run} 의 코디네이터를 터미널 ${next} 이 넘겨받았다. 이 세션은 더 이상 이 Run 의 질문을 받지 않는다. ` +
     `이 세션이 계속 맡아야 하면 이 세션에서 orca orchestration run-use --id ${run} 과 orch loop start 를 다시 부른다.`
-  const sent = orcaJson<unknown>(['orchestration', 'send', '--to', previous, '--type', 'status', '--subject', `LOOP-HANDLE-MOVED ${previous} → ${next}`, '--body', body, '--json'], {
+  const sent = orcaJson<unknown>(["orchestration", "send", "--to", previous, "--type", "status", "--subject", `LOOP-HANDLE-MOVED ${previous} → ${next}`, "--body", body, "--json"], {
     timeoutMs: 30_000,
   })
   return sent.ok ? null : oneLine(sent.error).slice(0, 200)

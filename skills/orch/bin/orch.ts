@@ -40,25 +40,25 @@
 //     2  사용법 오류이거나 그 이름의 스크립트가 없다
 //     3  스크립트 폴더나 넘길 진입점을 찾지 못했다
 
-import { spawn } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { constants, homedir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { spawn } from "node:child_process"
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { constants, homedir } from "node:os"
+import { basename, dirname, join, resolve } from "node:path"
+import { fileURLToPath, pathToFileURL } from "node:url"
 
 const SELF = fileURLToPath(import.meta.url)
-const SKILL = resolve(dirname(SELF), '..')
-const OWN_SCRIPTS = join(SKILL, 'scripts')
-const STDOUT_PIPE = new URL('../scripts/lib/stdout-pipe.ts', import.meta.url).href
+const SKILL = resolve(dirname(SELF), "..")
+const OWN_SCRIPTS = join(SKILL, "scripts")
+const STDOUT_PIPE = new URL("../scripts/lib/stdout-pipe.ts", import.meta.url).href
 // skills/orch 의 두 단계 위가 번들(플러그인 루트, 체크아웃 루트)이다
-const OWN_BUNDLE = resolve(SKILL, '..', '..')
-const USAGE = ['사용법: orch <묶음> <동작> [인자...]', '        orch.ts NAME [인자...]', '        orch.ts --path [NAME]', '        orch --help'].join('\n')
+const OWN_BUNDLE = resolve(SKILL, "..", "..")
+const USAGE = ["사용법: orch <묶음> <동작> [인자...]", "        orch.ts NAME [인자...]", "        orch.ts --path [NAME]", "        orch --help"].join("\n")
 // 스크립트 이름으로 받는 글자. 경로 구분자와 `..` 을 막아 scripts 폴더 밖을 부르지 못하게 한다
 const NAME = /^[A-Za-z0-9_][A-Za-z0-9_-]*$/
 
-type InstallRecord = typeof import('../scripts/lib/install-record.ts')
-type Commands = typeof import('../scripts/lib/commands.ts')
-type Context = typeof import('../scripts/lib/coordinator/context.ts')
+type InstallRecord = typeof import("../scripts/lib/install-record.ts")
+type Commands = typeof import("../scripts/lib/commands.ts")
+type Context = typeof import("../scripts/lib/coordinator/context.ts")
 
 function real(path: string): string {
   try {
@@ -87,22 +87,22 @@ function workDir(): string {
     return process.cwd()
   } catch {
     // PWD 가 없으면 루트다. 홈 폴더가 git 저장소인 머신에서 홈을 문맥 저장소로 읽지 않게 한다
-    let dir = process.env.PWD ? resolve(process.env.PWD) : '/'
+    let dir = process.env.PWD ? resolve(process.env.PWD) : "/"
     while (!isDir(dir) && dirname(dir) !== dir) dir = dirname(dir)
     return dir
   }
 }
 
-function run(file: string, args: string[], env: NodeJS.ProcessEnv, nodeArgs = ['--import', STDOUT_PIPE]): Promise<number> {
-  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', ...nodeArgs, file, ...args], { stdio: 'inherit', env })
+function run(file: string, args: string[], env: NodeJS.ProcessEnv, nodeArgs = ["--import", STDOUT_PIPE]): Promise<number> {
+  const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", ...nodeArgs, file, ...args], { stdio: "inherit", env })
   const forward = (signal: NodeJS.Signals) => () => child.kill(signal)
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, forward(signal))
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, forward(signal))
   return new Promise((done) => {
-    child.on('error', (e) => {
+    child.on("error", (e) => {
       err(`orch: ${file} 를 실행하지 못했다: ${e.message}`)
       done(1)
     })
-    child.on('close', (code, signal) => done(exitCodeOf(code, signal)))
+    child.on("close", (code, signal) => done(exitCodeOf(code, signal)))
   })
 }
 
@@ -118,14 +118,14 @@ function hopRun(entry: string, argv: string[], env: NodeJS.ProcessEnv): Promise<
 
 // 다른 진입점에 인자를 그대로 넘긴다. 그 진입점은 다시 넘기지 않는다
 function hop(entry: string, argv: string[], hopTo: EntryStart): Promise<number> {
-  return hopTo(entry, argv, { ...process.env, ORCH_ENTRY_HOP: '1' })
+  return hopTo(entry, argv, { ...process.env, ORCH_ENTRY_HOP: "1" })
 }
 
 // 설치본의 버전. 플러그인 매니페스트에서 읽고, 읽지 못하면 번들 폴더 이름을 쓴다
 function bundleVersion(bundle: string): string {
   try {
-    const version = (JSON.parse(readFileSync(join(bundle, '.claude-plugin', 'plugin.json'), 'utf8')) as { version?: unknown }).version
-    if (typeof version === 'string' && version) return version
+    const version = (JSON.parse(readFileSync(join(bundle, ".claude-plugin", "plugin.json"), "utf8")) as { version?: unknown }).version
+    if (typeof version === "string" && version) return version
   } catch {
     // 매니페스트가 없으면 폴더 이름으로 갈음한다
   }
@@ -139,16 +139,16 @@ function checkoutNotice(bundle: string): string {
 
 // 스크립트 폴더를 정하거나, 다른 진입점에 넘긴 종료 코드를 돌려준다
 async function locate(argv: string[], hopTo: EntryStart): Promise<{ dir: string } | { code: number }> {
-  const hopped = process.env.ORCH_ENTRY_HOP === '1'
+  const hopped = process.env.ORCH_ENTRY_HOP === "1"
   const forced = process.env.ORCH_SCRIPTS_DIR
   if (forced) {
     if (!isDir(forced)) {
       err(`orch: ORCH_SCRIPTS_DIR 가 폴더가 아니다: ${forced}`)
       return { code: 3 }
     }
-    const entry = join(forced, '..', 'bin', 'orch.ts')
+    const entry = join(forced, "..", "bin", "orch.ts")
     if (!hopped && existsSync(entry) && real(entry) !== real(SELF)) {
-      if (!existsSync(join(forced, 'lib', 'commands.ts'))) {
+      if (!existsSync(join(forced, "lib", "commands.ts"))) {
         err(`orch: ORCH_SCRIPTS_DIR 의 체크아웃에 명령 표가 없다(이 기능 이전 체크아웃이다): ${forced}`)
         return { code: 3 }
       }
@@ -158,26 +158,26 @@ async function locate(argv: string[], hopTo: EntryStart): Promise<{ dir: string 
   }
   let record: InstallRecord
   try {
-    record = (await import(pathToFileURL(join(OWN_SCRIPTS, 'lib', 'install-record.ts')).href)) as InstallRecord
+    record = (await import(pathToFileURL(join(OWN_SCRIPTS, "lib", "install-record.ts")).href)) as InstallRecord
   } catch {
     err(`orch: ${SELF} 옆에 scripts/lib/install-record.ts 가 없다. 진입점만 복사해 쓰지 않는다. 플러그인 루트의 실행기 bin/orch 를 복사하거나 orch 를 PATH 에서 부른다`)
     return { code: 3 }
   }
-  const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
+  const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")
   const chosen = record.selectBundle(configDir, OWN_BUNDLE)
-  if ('error' in chosen) {
+  if ("error" in chosen) {
     err(`orch: ${chosen.error}`)
     return { code: 3 }
   }
-  if (chosen.source === 'own') err(`orch: ${record.recordFile(configDir)} 에서 ${record.PLUGIN} 의 설치본을 찾지 못해 이 진입점이 든 번들을 쓴다: ${OWN_SCRIPTS}`)
+  if (chosen.source === "own") err(`orch: ${record.recordFile(configDir)} 에서 ${record.PLUGIN} 의 설치본을 찾지 못해 이 진입점이 든 번들을 쓴다: ${OWN_SCRIPTS}`)
   if (!hopped && real(chosen.bundle) !== real(OWN_BUNDLE)) {
     const entry = record.entryOf(chosen.bundle)
-    if (!existsSync(entry) || !existsSync(join(record.scriptsDirOf(chosen.bundle), 'lib', 'commands.ts'))) {
+    if (!existsSync(entry) || !existsSync(join(record.scriptsDirOf(chosen.bundle), "lib", "commands.ts"))) {
       err(`orch: 설치본 ${chosen.bundle} 에 새 진입점이 없다(이 기능 이전 번들이다). claude plugin update ${record.PLUGIN} 으로 갱신한다`)
       return { code: 3 }
     }
     // 저장소 checkout 의 진입점이 설치본으로 넘어가면 이 checkout 에서 고친 동작이 아니라 설치본의 옛 동작이 돈다. 조용히 넘기지 않고 알린다
-    if (existsSync(join(OWN_BUNDLE, '.git'))) err(checkoutNotice(chosen.bundle))
+    if (existsSync(join(OWN_BUNDLE, ".git"))) err(checkoutNotice(chosen.bundle))
     return { code: await hop(entry, argv, hopTo) }
   }
   // 넘겨받은 진입점은 자기 명령 표와 같은 번들의 스크립트를 쓴다. 두 판의 고르기 규칙이 달라도 표와 스크립트가 섞이지 않는다
@@ -189,11 +189,11 @@ async function locate(argv: string[], hopTo: EntryStart): Promise<{ dir: string 
 // orch 루트가 없는 저장소에는 만들지 않는다. 확인과 갱신 규칙은 그 번들의 lib/config-reference-stamp.ts 가 소유하고,
 // 그 파일이 없는 옛 번들이면 건너뛴다. 실패해도 명령은 그대로 돈다
 async function refreshReference(dir: string, args: string[]): Promise<void> {
-  if (args.includes('--machine')) return
-  const module = join(dir, 'lib', 'config-reference-stamp.ts')
+  if (args.includes("--machine")) return
+  const module = join(dir, "lib", "config-reference-stamp.ts")
   if (!existsSync(module)) return
-  const at = args.findIndex((a) => a === '--repo' || a.startsWith('--repo='))
-  const given = at < 0 ? undefined : args[at] === '--repo' ? args[at + 1] : args[at].slice('--repo='.length)
+  const at = args.findIndex((a) => a === "--repo" || a.startsWith("--repo="))
+  const given = at < 0 ? undefined : args[at] === "--repo" ? args[at + 1] : args[at].slice("--repo=".length)
   try {
     const stamp = (await import(pathToFileURL(module).href)) as { refreshInChild: (repo: string, scriptsDir: string) => unknown }
     stamp.refreshInChild(given ? resolve(workDir(), given) : workDir(), dir)
@@ -204,21 +204,21 @@ async function refreshReference(dir: string, args: string[]): Promise<void> {
 
 // 첫 `--` 앞의 `--full` 을 모두 뗀다. 있었는지를 함께 낸다
 function stripFull(args: string[]): { args: string[]; full: boolean } {
-  const cut = args.indexOf('--')
+  const cut = args.indexOf("--")
   const head = cut < 0 ? args : args.slice(0, cut)
   const tail = cut < 0 ? [] : args.slice(cut)
-  const kept = head.filter((a) => a !== '--full')
+  const kept = head.filter((a) => a !== "--full")
   return { args: [...kept, ...tail], full: kept.length !== head.length }
 }
 
 // 옛 꼴로 부를 수 있는 이름. 명령 표의 옛 이름과 스크립트 파일 이름 가운데 그 폴더에 파일이 있는 것과 폴더 바로 아래의 .ts 다
 function names(commands: Commands, dir: string): string {
   const flat = readdirSync(dir)
-    .filter((f) => f.endsWith('.ts'))
-    .map((f) => f.slice(0, -'.ts'.length))
-  const table = [...commands.legacyNames(), ...commands.COMMANDS.map((c) => c.script.slice(c.script.lastIndexOf('/') + 1, -'.ts'.length))]
+    .filter((f) => f.endsWith(".ts"))
+    .map((f) => f.slice(0, -".ts".length))
+  const table = [...commands.legacyNames(), ...commands.COMMANDS.map((c) => c.script.slice(c.script.lastIndexOf("/") + 1, -".ts".length))]
   const listed = table.filter((n) => commands.scriptIn(dir, n) !== null)
-  return [...new Set([...listed, ...flat])].sort().join(' ')
+  return [...new Set([...listed, ...flat])].sort().join(" ")
 }
 
 // 스크립트 자식을 띄우는 자리. 테스트가 main 의 둘째 인자로 바꿔 넣는다
@@ -231,10 +231,10 @@ export async function main(argv: string[], start: EntryStart = run, hopTo: Entry
     return 2
   }
   const located = await locate(argv, hopTo)
-  if ('code' in located) return located.code
+  if ("code" in located) return located.code
   await import(STDOUT_PIPE)
   const dir = located.dir
-  const commands = (await import(pathToFileURL(join(OWN_SCRIPTS, 'lib', 'commands.ts')).href)) as Commands
+  const commands = (await import(pathToFileURL(join(OWN_SCRIPTS, "lib", "commands.ts")).href)) as Commands
   const childEnv = { ...process.env }
   delete childEnv.ORCH_ENTRY_HOP
   // 문맥 신호는 새 꼴에서만 넘긴다. 옛 꼴과 그 밖의 자식에는 물려주지 않는다
@@ -242,34 +242,34 @@ export async function main(argv: string[], start: EntryStart = run, hopTo: Entry
   // 짧은 출력 신호는 아래에서 이 호출의 `--full` 로 정한다. 부모 환경의 값을 물려주지 않는다
   delete childEnv.ORCH_OUTPUT
 
-  if (first === '--help' || first === '-h') {
+  if (first === "--help" || first === "-h") {
     process.stdout.write(commands.helpText())
     return 0
   }
   if (commands.isGroup(first)) {
-    if (rest[0] === '--help' || rest[0] === '-h') {
+    if (rest[0] === "--help" || rest[0] === "-h") {
       process.stdout.write(commands.helpText(first))
       return 0
     }
     if (
-      (rest[1] === '--help' || rest[1] === '-h') &&
+      (rest[1] === "--help" || rest[1] === "-h") &&
       !commands.COMMANDS.some((c) => c.group === first && c.verb === rest[0]) &&
-      commands.COMMANDS.some((c) => c.group === first && c.verb?.startsWith(rest[0] + ' '))
+      commands.COMMANDS.some((c) => c.group === first && c.verb?.startsWith(rest[0] + " "))
     ) {
       process.stdout.write(commands.helpText(first, rest[0]))
       return 0
     }
     const retired = commands.COMMANDS.find((c) => c.retired && c.group === first && (c.verb === null || c.verb === rest[0]))
     if (retired?.retired) {
-      const { retiredMessage } = await import('../scripts/lib/retired.ts')
+      const { retiredMessage } = await import("../scripts/lib/retired.ts")
       err(retiredMessage(commands.form(retired), retired.retired.doc, retired.retired.guidance))
       return 2
     }
     const stripped = stripFull(rest)
     let resolved = commands.resolveNew([first, ...stripped.args])
     // 감싼 명령은 `--full` 을 떼지 않는다. 감싼 명령의 인자일 수 있다
-    if (!('error' in resolved) && resolved.command.passthrough) resolved = commands.resolveNew(argv)
-    if ('error' in resolved) {
+    if (!("error" in resolved) && resolved.command.passthrough) resolved = commands.resolveNew(argv)
+    if ("error" in resolved) {
       err(`orch: ${resolved.error}`)
       // 아는 명령의 인자 오류는 그 사용법 한 줄만 낸다. 모르는 동작은 묶음 사용법이 동작 목록을 담는다
       if (resolved.usage) err(`사용법: ${resolved.usage}`)
@@ -277,25 +277,25 @@ export async function main(argv: string[], start: EntryStart = run, hopTo: Entry
       return 2
     }
     if (resolved.command.retired) {
-      const { retiredMessage } = await import('../scripts/lib/retired.ts')
+      const { retiredMessage } = await import("../scripts/lib/retired.ts")
       err(retiredMessage(commands.form(resolved.command), resolved.command.retired.doc, resolved.command.retired.guidance))
       return 2
     }
     // gh 호출 기록의 caller 칸(scripts/lib/github/gh-caller.ts 의 GH_CALLER_ENV). 자식이 띄운 머지 큐, finish-pr 도 같은 이름을 물려받는다
-    childEnv.ORCH_GH_CALLER = [resolved.command.group, resolved.command.verb].filter(Boolean).join(' ')
+    childEnv.ORCH_GH_CALLER = [resolved.command.group, resolved.command.verb].filter(Boolean).join(" ")
     const file = commands.scriptIn(dir, resolved.command.script)
     if (file === null) {
       err(`orch: ${join(dir, resolved.command.script)} 가 없다`)
       return 2
     }
     const lead = commands.beforeDashes(resolved.user)[0]
-    if (lead === '--help' || lead === '-h') {
-      err(`${resolved.command.usage}\n옵션은 아래 스크립트 사용법을 따른다. 동작으로 바뀐 옛 모드 플래그(${resolved.command.forbid.join(', ') || '없음'})는 쓰지 않는다.`)
+    if (lead === "--help" || lead === "-h") {
+      err(`${resolved.command.usage}\n옵션은 아래 스크립트 사용법을 따른다. 동작으로 바뀐 옛 모드 플래그(${resolved.command.forbid.join(", ") || "없음"})는 쓰지 않는다.`)
       return start(file, resolved.args, childEnv)
     }
-    const context = (await import(pathToFileURL(join(OWN_SCRIPTS, 'lib', 'coordinator', 'context.ts')).href)) as Context
+    const context = (await import(pathToFileURL(join(OWN_SCRIPTS, "lib", "coordinator", "context.ts")).href)) as Context
     const filled = context.fillContext(resolved.command, resolved.args, workDir())
-    if ('error' in filled) {
+    if ("error" in filled) {
       err(`orch: ${filled.error}`)
       return 2
     }
@@ -304,12 +304,12 @@ export async function main(argv: string[], start: EntryStart = run, hopTo: Entry
     if (!resolved.command.readOnly(filled.args)) await refreshReference(dir, commands.beforeDashes(filled.args))
     const env = context.contextEnv(filled.sources)
     if (env) childEnv.ORCH_CONTEXT = env
-    if (!resolved.command.passthrough) childEnv.ORCH_OUTPUT = stripped.full ? 'full' : 'short'
+    if (!resolved.command.passthrough) childEnv.ORCH_OUTPUT = stripped.full ? "full" : "short"
     return start(file, filled.args, childEnv)
   }
 
-  const printing = first === '--path'
-  if (!printing && first.startsWith('-')) {
+  const printing = first === "--path"
+  if (!printing && first.startsWith("-")) {
     err(`${USAGE}\norch: 모르는 옵션: ${first}`)
     return 2
   }
@@ -322,14 +322,14 @@ export async function main(argv: string[], start: EntryStart = run, hopTo: Entry
     return 0
   }
   const given = printing ? rest[0] : first
-  const bare = given.endsWith('.ts') ? given.slice(0, -'.ts'.length) : given
+  const bare = given.endsWith(".ts") ? given.slice(0, -".ts".length) : given
   if (!NAME.test(bare)) {
     err(`${USAGE}\norch: 스크립트 이름이 아니다: ${given}`)
     return 2
   }
   const legacy = commands.resolveLegacy(bare, printing ? [] : rest)
   if (!printing && legacy?.command.retired) {
-    const { retiredMessage } = await import('../scripts/lib/retired.ts')
+    const { retiredMessage } = await import("../scripts/lib/retired.ts")
     err(retiredMessage(legacy.hint, legacy.command.retired.doc, legacy.command.retired.guidance))
     return 2
   }
@@ -347,7 +347,7 @@ export async function main(argv: string[], start: EntryStart = run, hopTo: Entry
   const wrapped = commands.COMMANDS.some((c) => c.passthrough && c.legacy?.name === bare)
   if (wrapped) return start(file, rest, childEnv)
   const stripped = stripFull(rest)
-  childEnv.ORCH_OUTPUT = stripped.full ? 'full' : 'short'
+  childEnv.ORCH_OUTPUT = stripped.full ? "full" : "short"
   return start(file, stripped.args, childEnv)
 }
 

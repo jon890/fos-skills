@@ -42,18 +42,18 @@
 //
 // 종료 코드: 0 이어 간다, 1 금지어나 비공개 낱말이 있거나 검사기가 돌지 못해 커밋을 거절했거나 원래 훅을 실행하지 못했다, 그 밖은 원래 훅의 종료 코드(신호면 128 + 신호 번호)
 
-import { spawnSync } from 'node:child_process'
-import { accessSync, constants as fsConstants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { homedir, constants as osConstants, userInfo } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { spawnSync } from "node:child_process"
+import { accessSync, constants as fsConstants, existsSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { homedir, constants as osConstants, userInfo } from "node:os"
+import { basename, dirname, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 
 const MIN_NODE = [24, 0]
 const BANNED_ROW = /: 금지어 "/
 const READABILITY_ROW = /:\d+  실패 \[(?:TILDE|DASH|QUOTE|DOT)\]/
 const CRASHED = /^Node\.js v\d/m
-const PRIVATE_REFUSED = 'orch 커밋 검사: 비공개 낱말 목록('
-const IN_PROGRESS = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply']
+const PRIVATE_REFUSED = "orch 커밋 검사: 비공개 낱말 목록("
+const IN_PROGRESS = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"]
 const MAX_BUFFER = 256 * 1024 * 1024
 
 // 지금 프로세스의 값으로 만든 ctx. exec 는 spawnSync(command, args, opts) 와 같은 꼴의 결과를 낸다
@@ -87,23 +87,23 @@ export function runHook(ctx) {
   }
 
   function git(args) {
-    const done = spawn('git', args, { encoding: 'utf8' })
+    const done = spawn("git", args, { encoding: "utf8" })
     return done.status === 0 ? done.stdout.trim() : null
   }
 
   function nodeTooOld() {
-    const [major, minor] = ctx.nodeVersion.split('.').map(Number)
+    const [major, minor] = ctx.nodeVersion.split(".").map(Number)
     return major < MIN_NODE[0] || (major === MIN_NODE[0] && minor < MIN_NODE[1])
   }
 
   // 스테이징한 .md 가 있는가. 읽지 못하면 null 이다
   function stagedMarkdown() {
-    const done = spawn('git', ['diff', '--cached', '--name-only', '-z', '--diff-filter=AMRT', '--', '*.md'], { encoding: 'utf8', maxBuffer: MAX_BUFFER })
-    return done.status === 0 ? done.stdout.split('\0').some(Boolean) : null
+    const done = spawn("git", ["diff", "--cached", "--name-only", "-z", "--diff-filter=AMRT", "--", "*.md"], { encoding: "utf8", maxBuffer: MAX_BUFFER })
+    return done.status === 0 ? done.stdout.split("\0").some(Boolean) : null
   }
 
   // 검사기가 돌지 못했다. .md 를 스테이징한 커밋이면 거절(1)하고, 없으면 알리기만 한다(0)
-  function broken(reason, detail = '') {
+  function broken(reason, detail = "") {
     const staged = stagedMarkdown()
     if (staged === false) {
       say(`orch 커밋 검사: ${reason}. 스테이징한 .md 가 없어 그대로 커밋한다`)
@@ -111,36 +111,36 @@ export function runHook(ctx) {
     }
     say(`orch 커밋 검사: ${reason}`)
     if (detail) say(detail)
-    say(staged === null ? '스테이징한 파일을 읽지 못해 커밋하지 않았다.' : '한국어 검사 없이 .md 를 커밋할 수 없어 커밋하지 않았다.')
-    say('--no-verify 로 넘기지 않고 코디네이터에게 위 원인을 알린다.')
-    say('이 저장소에서 검사를 끄려면 코디네이터가 `orch config set worker.commit_check false --json` 을 한 뒤 worker 를 다시 띄운다.')
+    say(staged === null ? "스테이징한 파일을 읽지 못해 커밋하지 않았다." : "한국어 검사 없이 .md 를 커밋할 수 없어 커밋하지 않았다.")
+    say("--no-verify 로 넘기지 않고 코디네이터에게 위 원인을 알린다.")
+    say("이 저장소에서 검사를 끄려면 코디네이터가 `orch config set worker.commit_check false --json` 을 한 뒤 worker 를 다시 띄운다.")
     return 1
   }
 
   function inProgress() {
-    const gitDir = git(['rev-parse', '--absolute-git-dir'])
+    const gitDir = git(["rev-parse", "--absolute-git-dir"])
     return Boolean(gitDir && IN_PROGRESS.some((name) => existsSync(join(gitDir, name))))
   }
 
   // 0 이어 간다, 1 검사에서 실패했거나 검사기가 돌지 못해 거절한다
   function koreanCheck() {
     if (inProgress()) return 0
-    const checker = join(HOOKS, 'korean-check', 'scripts', 'check.ts')
-    if (!existsSync(checker)) return broken('한국어 검사기 사본이 없다')
+    const checker = join(HOOKS, "korean-check", "scripts", "check.ts")
+    if (!existsSync(checker)) return broken("한국어 검사기 사본이 없다")
     if (nodeTooOld()) return broken(`Node ${ctx.nodeVersion} 은 한국어 검사기를 돌리지 못한다`)
     const env = { ...ctx.env }
     delete env.KOREAN_STYLE_RULES
     delete env.KOREAN_CHECK_ALLOW
-    const done = spawn(ctx.execPath, [checker, '--staged'], { encoding: 'utf8', env, maxBuffer: MAX_BUFFER })
-    const report = `${done.stdout ?? ''}${done.stderr ?? ''}`.trim()
-    const banned = BANNED_ROW.test(done.stdout ?? '')
-    const readability = READABILITY_ROW.test(done.stdout ?? '')
-    if (done.status === 1 && !done.error && !CRASHED.test(done.stderr ?? '') && (banned || readability)) {
+    const done = spawn(ctx.execPath, [checker, "--staged"], { encoding: "utf8", env, maxBuffer: MAX_BUFFER })
+    const report = `${done.stdout ?? ""}${done.stderr ?? ""}`.trim()
+    const banned = BANNED_ROW.test(done.stdout ?? "")
+    const readability = READABILITY_ROW.test(done.stdout ?? "")
+    if (done.status === 1 && !done.error && !CRASHED.test(done.stderr ?? "") && (banned || readability)) {
       say(report)
-      if (readability) say('한국어 문서에 가독성 문제가 있어 커밋하지 않았다. 위에 표시된 줄을 고쳐 다시 스테이징한 뒤 커밋한다.')
+      if (readability) say("한국어 문서에 가독성 문제가 있어 커밋하지 않았다. 위에 표시된 줄을 고쳐 다시 스테이징한 뒤 커밋한다.")
       if (banned) {
-        say('한국어 문서에 금지어가 있어 커밋하지 않았다. 권장 표현으로 고쳐 다시 스테이징한 뒤 커밋한다.')
-        say('--no-verify 로 넘기지 않는다. 고유명사라 그대로 써야 하면 .claude/korean-check-allow.txt 에 적는다.')
+        say("한국어 문서에 금지어가 있어 커밋하지 않았다. 권장 표현으로 고쳐 다시 스테이징한 뒤 커밋한다.")
+        say("--no-verify 로 넘기지 않는다. 고유명사라 그대로 써야 하면 .claude/korean-check-allow.txt 에 적는다.")
       }
       return 1
     }
@@ -148,15 +148,15 @@ export function runHook(ctx) {
       if (report) say(`${report}\n위 경고는 커밋을 막지 않는다. 문맥을 보고 고칠지 판단한다.`)
       return 0
     }
-    return broken('한국어 검사기가 돌지 못했다', report || done.error?.message || '')
+    return broken("한국어 검사기가 돌지 못했다", report || done.error?.message || "")
   }
 
   // 목록에 낱말이 한 줄이라도 있는가. 읽는 규칙은 private-words.ts 의 readListedWords 와 같다
   function hasListedWords() {
     try {
-      return readFileSync(ctx.env.ORCH_PRIVATE_WORDS || join(ctx.home, '.config', 'orch', 'private-words.txt'), 'utf8')
+      return readFileSync(ctx.env.ORCH_PRIVATE_WORDS || join(ctx.home, ".config", "orch", "private-words.txt"), "utf8")
         .split(/\r?\n/)
-        .some((line) => line.trim() && !line.trim().startsWith('#'))
+        .some((line) => line.trim() && !line.trim().startsWith("#"))
     } catch {
       return false
     }
@@ -164,13 +164,13 @@ export function runHook(ctx) {
 
   // 머신 정책에 상대 장치 이름이 하나라도 있는가. 정책 자리와 읽는 규칙은 private-words.ts 의 devicePolicyPath, readDeviceWords 와 같다
   function hasDeviceWords() {
-    const dir = join(ctx.userHome, '.config', 'orch')
-    const fresh = join(dir, 'peer-boundary.json')
-    const old = join(dir, 'multi-mac.json')
+    const dir = join(ctx.userHome, ".config", "orch")
+    const fresh = join(dir, "peer-boundary.json")
+    const old = join(dir, "multi-mac.json")
     const file = ctx.env.ORCH_MULTI_MAC_POLICY || (!existsSync(fresh) && existsSync(old) ? old : fresh)
     try {
-      const peers = JSON.parse(readFileSync(file, 'utf8'))?.peers
-      return Array.isArray(peers) && peers.some((peer) => Array.isArray(peer?.devices) && peer.devices.some((d) => typeof d === 'string' && d.trim()))
+      const peers = JSON.parse(readFileSync(file, "utf8"))?.peers
+      return Array.isArray(peers) && peers.some((peer) => Array.isArray(peer?.devices) && peer.devices.some((d) => typeof d === "string" && d.trim()))
     } catch {
       return false
     }
@@ -180,57 +180,57 @@ export function runHook(ctx) {
     return hasListedWords() || hasDeviceWords()
   }
 
-  function privateBroken(reason, detail = '') {
+  function privateBroken(reason, detail = "") {
     say(`orch 커밋 검사: ${reason}`)
     if (detail) say(detail)
-    say('비공개 낱말 목록이 있는데 검사하지 못해 커밋하지 않았다. --no-verify 로 넘기지 않고 코디네이터에게 위 원인을 알린다.')
+    say("비공개 낱말 목록이 있는데 검사하지 못해 커밋하지 않았다. --no-verify 로 넘기지 않고 코디네이터에게 위 원인을 알린다.")
     return 1
   }
 
   // 0 이어 간다, 1 비공개 낱말이 있거나 검사하지 못해 거절한다
   function privateCheck() {
     if (!hasPrivateWords()) return 0
-    const gitDir = git(['rev-parse', '--absolute-git-dir'])
-    if (NAME === 'pre-commit' && gitDir && existsSync(join(gitDir, 'MERGE_HEAD'))) return 0
-    const checker = join(HOOKS, 'private-words.ts')
-    if (!existsSync(checker)) return privateBroken('비공개 낱말 검사기 사본이 없다')
+    const gitDir = git(["rev-parse", "--absolute-git-dir"])
+    if (NAME === "pre-commit" && gitDir && existsSync(join(gitDir, "MERGE_HEAD"))) return 0
+    const checker = join(HOOKS, "private-words.ts")
+    if (!existsSync(checker)) return privateBroken("비공개 낱말 검사기 사본이 없다")
     if (nodeTooOld()) return privateBroken(`Node ${ctx.nodeVersion} 은 비공개 낱말 검사기를 돌리지 못한다`)
-    const done = spawn(ctx.execPath, [checker, NAME, ...ARGS.slice(0, 1)], { encoding: 'utf8', maxBuffer: MAX_BUFFER })
-    const report = `${done.stdout ?? ''}${done.stderr ?? ''}`.trim()
+    const done = spawn(ctx.execPath, [checker, NAME, ...ARGS.slice(0, 1)], { encoding: "utf8", maxBuffer: MAX_BUFFER })
+    const report = `${done.stdout ?? ""}${done.stderr ?? ""}`.trim()
     if (done.status === 0) return 0
     if (done.status === 1 && report.includes(PRIVATE_REFUSED)) {
       say(report)
       return 1
     }
-    return privateBroken('비공개 낱말 검사기가 돌지 못했다', report || done.error?.message || '')
+    return privateBroken("비공개 낱말 검사기가 돌지 못했다", report || done.error?.message || "")
   }
 
   function warnPlanFolders() {
-    const checker = join(HOOKS, 'plan', 'plan_folders.ts')
-    const prefix = 'refs/remotes/origin/'
-    const remoteHead = git(['symbolic-ref', '--quiet', `${prefix}HEAD`])
-    const base = remoteHead?.startsWith(prefix) ? remoteHead.slice(prefix.length) : 'main'
+    const checker = join(HOOKS, "plan", "plan_folders.ts")
+    const prefix = "refs/remotes/origin/"
+    const remoteHead = git(["symbolic-ref", "--quiet", `${prefix}HEAD`])
+    const base = remoteHead?.startsWith(prefix) ? remoteHead.slice(prefix.length) : "main"
     // 표준 입력은 원래 pre-push 훅에 남긴다. 비교에는 로컬 ref 를 써서 네트워크 호출을 더하지 않는다.
-    const done = spawn(ctx.execPath, [checker, '--base', base, '--no-fetch'], { encoding: 'utf8', timeout: 10_000 })
+    const done = spawn(ctx.execPath, [checker, "--base", base, "--no-fetch"], { encoding: "utf8", timeout: 10_000 })
     if (done.status === 0) return
-    const detail = (done.status === 1 && done.stdout ? done.stdout : done.error?.message || done.stderr || done.signal || '').trim()
-    const label = done.status === 1 && done.stdout ? '새 계획 폴더가 있다' : '계획 폴더를 검사하지 못했다'
+    const detail = (done.status === 1 && done.stdout ? done.stdout : done.error?.message || done.stderr || done.signal || "").trim()
+    const label = done.status === 1 && done.stdout ? "새 계획 폴더가 있다" : "계획 폴더를 검사하지 못했다"
     say(`orch push 경고: ${label}`)
     if (detail) say(detail)
   }
 
   function originalHooksDir() {
-    const scoped = spawn('git', ['config', '--show-scope', '--type=path', '--get-all', 'core.hooksPath'], { encoding: 'utf8' })
-    let value = ''
+    const scoped = spawn("git", ["config", "--show-scope", "--type=path", "--get-all", "core.hooksPath"], { encoding: "utf8" })
+    let value = ""
     if (scoped.status === 0) {
-      for (const row of scoped.stdout.split('\n')) {
-        const tab = row.indexOf('\t')
-        if (tab > 0 && ['system', 'global', 'local'].includes(row.slice(0, tab))) value = row.slice(tab + 1)
+      for (const row of scoped.stdout.split("\n")) {
+        const tab = row.indexOf("\t")
+        if (tab > 0 && ["system", "global", "local"].includes(row.slice(0, tab))) value = row.slice(tab + 1)
       }
     }
     if (value) return resolve(ctx.cwd, value)
-    const common = git(['rev-parse', '--path-format=absolute', '--git-common-dir'])
-    return common ? join(common, 'hooks') : null
+    const common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+    return common ? join(common, "hooks") : null
   }
 
   function isExecutableFile(path) {
@@ -256,8 +256,8 @@ export function runHook(ctx) {
     const hook = join(dir, NAME)
     if (!isExecutableFile(hook)) return 0
     const env = { ...ctx.env, ORCH_GITHOOK: MARK }
-    let done = spawn(hook, ARGS, { stdio: 'inherit', env })
-    if (done.error?.code === 'ENOEXEC') done = spawn('/bin/sh', [hook, ...ARGS], { stdio: 'inherit', env })
+    let done = spawn(hook, ARGS, { stdio: "inherit", env })
+    if (done.error?.code === "ENOEXEC") done = spawn("/bin/sh", [hook, ...ARGS], { stdio: "inherit", env })
     if (done.error) {
       say(`orch 커밋 검사: 원래 훅을 실행하지 못했다: ${hook}: ${done.error.message}`)
       return 1
@@ -267,9 +267,9 @@ export function runHook(ctx) {
   }
 
   function ownChecks() {
-    if (NAME === 'pre-commit') return koreanCheck() || privateCheck()
-    if (NAME === 'commit-msg') return privateCheck()
-    if (NAME === 'pre-push') warnPlanFolders()
+    if (NAME === "pre-commit") return koreanCheck() || privateCheck()
+    if (NAME === "commit-msg") return privateCheck()
+    if (NAME === "pre-push") warnPlanFolders()
     return 0
   }
 

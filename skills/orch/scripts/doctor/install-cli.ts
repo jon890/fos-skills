@@ -20,25 +20,25 @@
 //
 // 종료 코드: 0 깔았거나 이미 같다, 1 CLI-CONFLICT 나 쓰기 실패, 2 사용법 오류
 
-import { accessSync, chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { delimiter, dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { LAUNCHER_MARK as MARK } from '../lib/commands.ts'
+import { accessSync, chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs"
+import { homedir } from "node:os"
+import { delimiter, dirname, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { LAUNCHER_MARK as MARK } from "../lib/commands.ts"
 
-const USAGE = '사용법: install-cli.ts [--target FILE]'
-const LAUNCHER = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', 'bin', 'orch')
+const USAGE = "사용법: install-cli.ts [--target FILE]"
+const LAUNCHER = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "bin", "orch")
 // docker 래퍼 원본(skills/orch/bin/docker). 둘째 줄 표지가 DOCKER_MARK 다
-const WRAPPER = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'docker')
-const DOCKER_MARK = 'fos-skills docker wrapper'
+const WRAPPER = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "bin", "docker")
+const DOCKER_MARK = "fos-skills docker wrapper"
 
 type Copy = { code: number; line: string; note?: string }
 
 // source 를 target 에 복사한다. 머리 주석의 판정 줄(prefix 가 CLI 나 DOCKER)을 돌려준다
 function installCopy(source: string, target: string, mark: string, prefix: string, other: string): Copy {
-  const text = readFileSync(source, 'utf8')
+  const text = readFileSync(source, "utf8")
   let verdict = `${prefix}-INSTALLED`
   let link = false
   try {
@@ -52,9 +52,9 @@ function installCopy(source: string, target: string, mark: string, prefix: strin
     return { code: 1, line: `${prefix}-CONFLICT ${target}`, note: `${target} 는 심볼릭 링크다. 덮지 않는다. 링크를 지운 뒤 다시 부른다` }
   }
   if (existsSync(target)) {
-    let current = ''
+    let current = ""
     try {
-      current = readFileSync(target, 'utf8')
+      current = readFileSync(target, "utf8")
     } catch {
       // 읽지 못하는 파일은 실행기가 아니다
     }
@@ -69,16 +69,16 @@ function installCopy(source: string, target: string, mark: string, prefix: strin
     copyFileSync(source, target)
     chmodSync(target, 0o755)
   } catch (e) {
-    return { code: 1, line: '', note: `${target} 에 쓰지 못했다: ${(e as Error).message}` }
+    return { code: 1, line: "", note: `${target} 에 쓰지 못했다: ${(e as Error).message}` }
   }
   return { code: 0, line: `${verdict} ${target}` }
 }
 
 // PATH 에서 먼저 잡히는 docker. 없으면 null
 function firstDocker(): string | null {
-  for (const dir of (process.env.PATH ?? '').split(delimiter)) {
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
     if (!dir) continue
-    const file = join(dir, 'docker')
+    const file = join(dir, "docker")
     try {
       accessSync(file, constants.X_OK)
       return file
@@ -92,7 +92,7 @@ function firstDocker(): string | null {
 export function main(argv: string[]): number {
   let values
   try {
-    const options = { target: { type: 'string' }, help: { type: 'boolean', short: 'h' } } as const
+    const options = { target: { type: "string" }, help: { type: "boolean", short: "h" } } as const
     values = parseArgs({ args: expandArgs(argv, options), options }).values
   } catch (e) {
     process.stderr.write(`${USAGE}\ninstall-cli: ${(e as Error).message}\n`)
@@ -106,23 +106,23 @@ export function main(argv: string[]): number {
     process.stderr.write(`install-cli: 이 번들에 실행기가 없다: ${LAUNCHER}\n`)
     return 1
   }
-  const target = resolve(values.target ?? join(homedir(), '.local', 'bin', 'orch'))
-  const orch = installCopy(LAUNCHER, target, MARK, 'CLI', '다른 orch ')
+  const target = resolve(values.target ?? join(homedir(), ".local", "bin", "orch"))
+  const orch = installCopy(LAUNCHER, target, MARK, "CLI", "다른 orch ")
   if (orch.line) process.stdout.write(`${orch.line}\n`)
   if (orch.note) process.stderr.write(`install-cli: ${orch.note}\n`)
   if (orch.code !== 0) return orch.code
   const bin = dirname(target)
   if (existsSync(WRAPPER)) {
-    const dockerTarget = join(bin, 'docker')
-    const docker = installCopy(WRAPPER, dockerTarget, DOCKER_MARK, 'DOCKER', '래퍼가 아닌 docker ')
+    const dockerTarget = join(bin, "docker")
+    const docker = installCopy(WRAPPER, dockerTarget, DOCKER_MARK, "DOCKER", "래퍼가 아닌 docker ")
     if (docker.line) process.stdout.write(`${docker.line}\n`)
     if (docker.note) process.stderr.write(`install-cli: ${docker.note}. docker 라벨은 붙지 않는다\n`)
     const first = docker.code === 0 ? firstDocker() : null
-    if (first && dirname(first) !== bin && (process.env.PATH ?? '').split(delimiter).includes(bin)) {
+    if (first && dirname(first) !== bin && (process.env.PATH ?? "").split(delimiter).includes(bin)) {
       process.stderr.write(`install-cli: PATH 에서 docker 가 ${first} 로 먼저 잡힌다. 셸 설정(~/.zshenv)에서 ${bin} 를 그 폴더보다 앞에 둬야 docker 라벨이 붙는다\n`)
     }
   }
-  if (!(process.env.PATH ?? '').split(delimiter).includes(bin)) {
+  if (!(process.env.PATH ?? "").split(delimiter).includes(bin)) {
     process.stderr.write(`install-cli: ${bin} 가 PATH 에 없다. 셸 설정(비대화형 셸도 읽는 ~/.zshenv 같은 것)에 export PATH="${bin}:$PATH" 를 더한다\n`)
   }
   return 0

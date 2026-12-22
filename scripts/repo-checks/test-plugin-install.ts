@@ -13,18 +13,18 @@
 // 출력: 점검마다 `ok: <내용>` 또는 `FAIL: <내용>` 줄, 끝에 `통과` 또는 `실패 N 건`.
 // 종료 코드: 0 통과, 1 점검 실패, 2 실행 불가(모르는 인자, claude·git·bash 없음, 격리 실패)
 
-import { spawnSync } from 'node:child_process'
-import { accessSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
-import { basename, delimiter, dirname, join } from 'node:path'
-import { isDir } from '../lib/skill_paths.ts'
-import { isMainModule } from '../lib/is-main.ts'
+import { spawnSync } from "node:child_process"
+import { accessSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync } from "node:fs"
+import { basename, delimiter, dirname, join } from "node:path"
+import { isDir } from "../lib/skill_paths.ts"
+import { isMainModule } from "../lib/is-main.ts"
 
-const REPO_DIR = join(import.meta.dirname, '..', '..')
-const FAKE_URL = 'https://marketplace.test/fos-skills.git'
-const PLUGIN_ID = 'fos-skills@fos-skills'
+const REPO_DIR = join(import.meta.dirname, "..", "..")
+const FAKE_URL = "https://marketplace.test/fos-skills.git"
+const PLUGIN_ID = "fos-skills@fos-skills"
 
 function onPath(tool: string): boolean {
-  for (const dir of (process.env.PATH ?? '').split(delimiter)) {
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
     if (!dir) continue
     try {
       accessSync(join(dir, tool), constants.X_OK)
@@ -40,15 +40,15 @@ type Run = { rc: number; out: string }
 
 // 명령을 돌려 stdout 과 stderr 를 함께 받는다
 function run(argv: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): Run {
-  const done = spawnSync(argv[0], argv.slice(1), { cwd: opts.cwd, env: opts.env ?? process.env, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
-  return { rc: done.status ?? 1, out: `${done.stdout ?? ''}${done.stderr ?? ''}${done.error ? done.error.message : ''}`.replace(/\n+$/, '') }
+  const done = spawnSync(argv[0], argv.slice(1), { cwd: opts.cwd, env: opts.env ?? process.env, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 })
+  return { rc: done.status ?? 1, out: `${done.stdout ?? ""}${done.stderr ?? ""}${done.error ? done.error.message : ""}`.replace(/\n+$/, "") }
 }
 
 // git 이 추적하거나 추적 후보인 파일만 복사한다. 무시되는 worktrees/, .omc/, .orch/ 의 로컬 파일은 빠지고
 // 아직 커밋하지 않은 새 파일은 들어간다. 작업 트리에서 지운 파일은 목록에서 뺀다
 function copyTree(dest: string): void {
-  const listed = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: REPO_DIR, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
-  for (const file of new Set(listed.stdout.split('\0'))) {
+  const listed = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: REPO_DIR, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 })
+  for (const file of new Set(listed.stdout.split("\0"))) {
     if (!file) continue
     const src = join(REPO_DIR, file)
     let stat
@@ -88,20 +88,20 @@ function isExecutableFile(path: string): boolean {
 export function main(argv: string[]): number {
   let keep = false
   for (const arg of argv) {
-    if (arg === '--keep') keep = true
+    if (arg === "--keep") keep = true
     else {
       process.stderr.write(`알 수 없는 인자: ${arg}\n`)
       return 2
     }
   }
-  for (const tool of ['claude', 'git', 'bash']) {
+  for (const tool of ["claude", "git", "bash"]) {
     if (!onPath(tool)) {
       process.stderr.write(`실행 불가: ${tool} 없음\n`)
       return 2
     }
   }
 
-  const T = realpathSync(mkdtempSync('/tmp/fos-skills-plugin.'))
+  const T = realpathSync(mkdtempSync("/tmp/fos-skills-plugin."))
   if (keep) process.stdout.write(`임시 디렉터리를 남긴다: ${T}\n`)
   try {
     return check(T)
@@ -111,24 +111,24 @@ export function main(argv: string[]): number {
 }
 
 function check(T: string): number {
-  const src = join(T, 'src')
+  const src = join(T, "src")
   copyTree(src)
-  const gitInit = (args: string[]) => spawnSync('git', ['-C', src, ...args], { stdio: 'ignore' })
-  gitInit(['init', '-q'])
-  gitInit(['add', '-A'])
-  gitInit(['-c', 'user.name=tester', '-c', 'user.email=tester@example.com', 'commit', '-q', '-m', 'install test'])
+  const gitInit = (args: string[]) => spawnSync("git", ["-C", src, ...args], { stdio: "ignore" })
+  gitInit(["init", "-q"])
+  gitInit(["add", "-A"])
+  gitInit(["-c", "user.name=tester", "-c", "user.email=tester@example.com", "commit", "-q", "-m", "install test"])
 
-  const config = join(T, 'config')
+  const config = join(T, "config")
   // 실제 ~/.claude 에 가짜 마켓플레이스가 등록되지 않게 claude 를 부르기 전에 격리를 확인한다
   if (!config.startsWith(`${T}/`)) {
-    process.stderr.write('실행 불가: CLAUDE_CONFIG_DIR 격리 실패\n')
+    process.stderr.write("실행 불가: CLAUDE_CONFIG_DIR 격리 실패\n")
     return 2
   }
   mkdirSync(config, { recursive: true })
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     CLAUDE_CONFIG_DIR: config,
-    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_COUNT: "1",
     GIT_CONFIG_KEY_0: `url.file://${src}.insteadOf`,
     GIT_CONFIG_VALUE_0: FAKE_URL,
   }
@@ -143,18 +143,18 @@ function check(T: string): number {
   }
 
   // 기대하는 스킬 이름은 매니페스트의 skills 배열에서 읽는다
-  const manifest = JSON.parse(readFileSync(join(src, '.claude-plugin/plugin.json'), 'utf8'))
-  const strip = (skill: string) => (skill.startsWith('./') ? skill.slice(2) : skill)
+  const manifest = JSON.parse(readFileSync(join(src, ".claude-plugin/plugin.json"), "utf8"))
+  const strip = (skill: string) => (skill.startsWith("./") ? skill.slice(2) : skill)
   const skills: string[] = manifest.skills.map(strip).filter(Boolean)
   const expected = skills.length
 
   // 스킬 디렉터리와 매니페스트의 일치를 설치 전에 잡는다
-  let r = run([process.execPath, '--test', join(src, 'scripts/repo-checks/plugin-manifest.spec.ts')], { cwd: src, env })
-  if (r.rc === 0) ok('매니페스트 시험: 스킬 디렉터리와 매니페스트가 같다')
-  else fail('매니페스트 시험이 실패했다', r.out)
+  let r = run([process.execPath, "--test", join(src, "scripts/repo-checks/plugin-manifest.spec.ts")], { cwd: src, env })
+  if (r.rc === 0) ok("매니페스트 시험: 스킬 디렉터리와 매니페스트가 같다")
+  else fail("매니페스트 시험이 실패했다", r.out)
 
   // 검증: 매니페스트 오류와 경고가 없어야 한다
-  r = run(['claude', 'plugin', 'validate', '.', '--json'], { cwd: src, env })
+  r = run(["claude", "plugin", "validate", ".", "--json"], { cwd: src, env })
   let valid = false
   try {
     const result = JSON.parse(r.out)
@@ -164,38 +164,38 @@ function check(T: string): number {
   } catch {
     valid = false
   }
-  if (valid) ok('claude plugin validate 가 오류와 경고 없이 통과한다')
-  else fail('claude plugin validate 결과가 기대와 다르다', r.out)
+  if (valid) ok("claude plugin validate 가 오류와 경고 없이 통과한다")
+  else fail("claude plugin validate 결과가 기대와 다르다", r.out)
 
-  r = run(['claude', 'plugin', 'marketplace', 'add', FAKE_URL], { env })
+  r = run(["claude", "plugin", "marketplace", "add", FAKE_URL], { env })
   if (r.rc !== 0) fail(`마켓플레이스 등록이 실패했다 (종료 코드 ${r.rc})`, r.out)
-  r = run(['claude', 'plugin', 'install', PLUGIN_ID], { env })
+  r = run(["claude", "plugin", "install", PLUGIN_ID], { env })
   if (r.rc !== 0) fail(`플러그인 설치가 실패했다 (종료 코드 ${r.rc})`, r.out)
 
   // 설치 상태
-  r = run(['claude', 'plugin', 'list'], { env })
-  if (r.rc === 0 && r.out.includes(PLUGIN_ID) && r.out.includes('enabled')) ok(`설치 상태: ${PLUGIN_ID} 가 enabled 이다`)
+  r = run(["claude", "plugin", "list"], { env })
+  if (r.rc === 0 && r.out.includes(PLUGIN_ID) && r.out.includes("enabled")) ok(`설치 상태: ${PLUGIN_ID} 가 enabled 이다`)
   else fail(`설치 상태: claude plugin list 에 ${PLUGIN_ID} 와 enabled 가 없다`, r.out)
 
   // 스킬 인식
-  r = run(['claude', 'plugin', 'details', PLUGIN_ID], { env })
-  const skillsLine = r.out.split('\n').find((line) => /Skills \([0-9]+\)/.test(line)) ?? ''
+  r = run(["claude", "plugin", "details", PLUGIN_ID], { env })
+  const skillsLine = r.out.split("\n").find((line) => /Skills \([0-9]+\)/.test(line)) ?? ""
   // 옛 sed 의 탐욕 매칭처럼 줄의 마지막 Skills (N) 을 고른다
-  const count = /.*Skills \(([0-9]+)\)/.exec(skillsLine)?.[1] ?? ''
+  const count = /.*Skills \(([0-9]+)\)/.exec(skillsLine)?.[1] ?? ""
   const missing = skills.filter((name) => !skillsLine.includes(basename(name)))
   if (r.rc === 0 && count === String(expected) && missing.length === 0) ok(`스킬 인식: ${count}개가 모두 인식된다`)
-  else fail(`스킬 인식: 기대 ${expected}개, 인식 ${count || '없음'}개, 빠진 이름:${missing.length ? missing.map((n) => ` ${n}`).join('') : ' 없음'}`, r.out)
+  else fail(`스킬 인식: 기대 ${expected}개, 인식 ${count || "없음"}개, 빠진 이름:${missing.length ? missing.map((n) => ` ${n}`).join("") : " 없음"}`, r.out)
 
   // 캐시 디렉터리
-  const cacheRoot = join(config, 'plugins/cache/fos-skills/fos-skills')
+  const cacheRoot = join(config, "plugins/cache/fos-skills/fos-skills")
   // 옛 셸의 "$CACHE_ROOT"/* 와 [ -d ] 다. 점으로 시작하는 이름은 빼고 링크는 따라간다
   const caches = existsSync(cacheRoot)
     ? readdirSync(cacheRoot)
-        .filter((name) => !name.startsWith('.') && isDir(join(cacheRoot, name)))
+        .filter((name) => !name.startsWith(".") && isDir(join(cacheRoot, name)))
         .sort()
     : []
   const version = manifest.version
-  let cache = ''
+  let cache = ""
   if (caches.length === 1 && caches[0] === version) {
     cache = join(cacheRoot, caches[0])
     ok(`캐시 디렉터리: ${caches[0]}`)
@@ -205,60 +205,60 @@ function check(T: string): number {
 
   if (!cache) {
     // 캐시가 없으면 이후 검사는 의미가 없다
-    fail('스킬 파일, 형제 참조, 검사기 탐색, 도구, 스크립트 실행, 링크 없음 검사를 할 수 없다')
+    fail("스킬 파일, 형제 참조, 검사기 탐색, 도구, 스크립트 실행, 링크 없음 검사를 할 수 없다")
   } else {
     // 스킬 파일
-    const noSkillMd = skills.filter((name) => !existsSync(join(cache, name, 'SKILL.md')))
+    const noSkillMd = skills.filter((name) => !existsSync(join(cache, name, "SKILL.md")))
     if (noSkillMd.length === 0) ok(`스킬 파일: ${expected}개 모두 SKILL.md 가 있다`)
-    else fail(`스킬 파일: SKILL.md 가 없는 스킬:${noSkillMd.map((n) => ` ${n}`).join('')}`)
+    else fail(`스킬 파일: SKILL.md 가 없는 스킬:${noSkillMd.map((n) => ` ${n}`).join("")}`)
 
     // 형제 참조
-    if (existsSync(join(cache, 'export-only-skills/content-preview/../korean-check/references/review-axes.md'))) {
-      ok('형제 참조: content-preview 에서 export-only-skills/korean-check/references/review-axes.md 로 닿는다')
+    if (existsSync(join(cache, "export-only-skills/content-preview/../korean-check/references/review-axes.md"))) {
+      ok("형제 참조: content-preview 에서 export-only-skills/korean-check/references/review-axes.md 로 닿는다")
     } else {
-      fail('형제 참조: content-preview/../korean-check/references/review-axes.md 가 없다')
+      fail("형제 참조: content-preview/../korean-check/references/review-axes.md 가 없다")
     }
 
     // 검사기 탐색
-    const expectCheck = realpathSync(join(cache, 'export-only-skills/korean-check'))
-    r = run([process.execPath, join(cache, 'export-only-skills/content-preview/scripts/style-check.ts'), '--where'], { env: { ...env, KOREAN_CHECK: '' } })
-    let where = ''
+    const expectCheck = realpathSync(join(cache, "export-only-skills/korean-check"))
+    r = run([process.execPath, join(cache, "export-only-skills/content-preview/scripts/style-check.ts"), "--where"], { env: { ...env, KOREAN_CHECK: "" } })
+    let where = ""
     try {
       where = realpathSync(r.out)
     } catch {
-      where = ''
+      where = ""
     }
-    if (r.rc === 0 && where === expectCheck) ok('검사기 탐색: style-check.ts --where 가 설치된 korean-check 를 가리킨다')
+    if (r.rc === 0 && where === expectCheck) ok("검사기 탐색: style-check.ts --where 가 설치된 korean-check 를 가리킨다")
     else fail(`검사기 탐색: 기대 ${expectCheck}, 실제 '${r.out}' (종료 코드 ${r.rc})`)
 
     // 도구
-    if (isExecutableFile(join(cache, 'skills/browser/browser-driver/browser_driver.ts'))) ok('도구: skills/browser/browser-driver/browser_driver.ts 가 있고 실행 권한이 있다')
-    else fail('도구: skills/browser/browser-driver/browser_driver.ts 가 없거나 실행 권한이 없다')
+    if (isExecutableFile(join(cache, "skills/browser/browser-driver/browser_driver.ts"))) ok("도구: skills/browser/browser-driver/browser_driver.ts 가 있고 실행 권한이 있다")
+    else fail("도구: skills/browser/browser-driver/browser_driver.ts 가 없거나 실행 권한이 없다")
 
     // 스크립트 실행
-    r = run([process.execPath, join(cache, 'skills/plan/scripts/verify_task.ts'), '--help'], { env })
-    if (r.rc === 0) ok('스크립트 실행: skills/plan/scripts/verify_task.ts --help 가 종료 코드 0 이다')
+    r = run([process.execPath, join(cache, "skills/plan/scripts/verify_task.ts"), "--help"], { env })
+    if (r.rc === 0) ok("스크립트 실행: skills/plan/scripts/verify_task.ts --help 가 종료 코드 0 이다")
     else fail(`스크립트 실행: verify_task.ts --help 가 종료 코드 ${r.rc} 로 끝났다`, r.out)
 
     // 확장 기능의 상대 모듈과 스킬 참조도 설치 캐시에서 실행한다
-    r = run([process.execPath, join(cache, 'extensions/work-board/bin/board.ts'), '--help'], { env })
-    if (r.rc === 0) ok('보드 명령: 설치 캐시에서 --help 가 실행된다')
+    r = run([process.execPath, join(cache, "extensions/work-board/bin/board.ts"), "--help"], { env })
+    if (r.rc === 0) ok("보드 명령: 설치 캐시에서 --help 가 실행된다")
     else fail(`보드 명령: 종료 코드 ${r.rc}`, r.out)
-    r = run([process.execPath, '--input-type=module', '-e', 'await import(process.argv[1])', join(cache, 'extensions/work-board/hooks/register.js')], { env })
-    if (r.rc === 0) ok('보드 훅: 설치 캐시에서 모듈을 읽는다')
+    r = run([process.execPath, "--input-type=module", "-e", "await import(process.argv[1])", join(cache, "extensions/work-board/hooks/register.js")], { env })
+    if (r.rc === 0) ok("보드 훅: 설치 캐시에서 모듈을 읽는다")
     else fail(`보드 훅: 종료 코드 ${r.rc}`, r.out)
 
     // 링크 없음
     const found = links(cache)
-    if (found.length === 0) ok('링크 없음: 캐시에 심볼릭 링크가 없다')
-    else fail('링크 없음: 캐시에 심볼릭 링크가 있다', found.join('\n'))
+    if (found.length === 0) ok("링크 없음: 캐시에 심볼릭 링크가 없다")
+    else fail("링크 없음: 캐시에 심볼릭 링크가 있다", found.join("\n"))
   }
 
   if (fails > 0) {
     process.stdout.write(`실패 ${fails} 건\n`)
     return 1
   }
-  process.stdout.write('통과\n')
+  process.stdout.write("통과\n")
   return 0
 }
 

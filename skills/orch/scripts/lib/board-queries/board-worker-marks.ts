@@ -1,13 +1,13 @@
 // 보드에서 쓰는 멈춤 설정과 worker 별 표시. 상태 파일과 Orca 응답은 orch 안에서 읽는다.
 
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { ConfigError } from '../config.ts'
-import { real } from '../fs.ts'
-import { judgeWorker, lastCommitMs, latestMtime, movementSettings, openRows, readRecords, worktreeOf } from '../advance/movement.ts'
-import type { MovementSettings, ScreenMark } from '../advance/movement.ts'
-import { pathOf } from '../paths.ts'
-import { workerRows } from '../worker/workers.ts'
+import { existsSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import { ConfigError } from "../config.ts"
+import { real } from "../fs.ts"
+import { judgeWorker, lastCommitMs, latestMtime, movementSettings, openRows, readRecords, worktreeOf } from "../advance/movement.ts"
+import type { MovementSettings, ScreenMark } from "../advance/movement.ts"
+import { pathOf } from "../paths.ts"
+import { workerRows } from "../worker/workers.ts"
 
 type Json = Record<string, unknown>
 
@@ -15,7 +15,7 @@ export type WorkerMark = {
   dispatch: string
   terminal: string
   worktree: string | null
-  reason: 'idle' | 'exited' | null
+  reason: "idle" | "exited" | null
   idleMin: number | null
   movedAt: number | null
   workedAt: number | null
@@ -24,10 +24,10 @@ export type WorkerMark = {
 
 // orch-loop.ts 의 waitingOf 와 같은 순서와 문구다
 function waitingOf(row: Json, asking: ReadonlySet<string>, merging: ReadonlySet<string>, questionsUnknown: boolean): string | null {
-  const dispatch = String(row.dispatchId ?? '')
-  if (questionsUnknown) return '질문을 읽지 못했다'
-  if (asking.has(dispatch) || asking.has(String(row.agentTerminalHandle ?? ''))) return '질문의 답을 기다린다'
-  return merging.has(dispatch) ? 'CI 를 통과해 머지를 기다린다' : null
+  const dispatch = String(row.dispatchId ?? "")
+  if (questionsUnknown) return "질문을 읽지 못했다"
+  if (asking.has(dispatch) || asking.has(String(row.agentTerminalHandle ?? ""))) return "질문의 답을 기다린다"
+  return merging.has(dispatch) ? "CI 를 통과해 머지를 기다린다" : null
 }
 
 // 열린 dispatch 마다 판정한다. 워크트리 폴더가 없으면 파일과 커밋 시각을 읽지 않는다(lib/advance/movement.ts 의 collectWorkers 와 같다)
@@ -45,9 +45,9 @@ function markWorkers(input: {
     const existingPath = path !== null && existsSync(path) ? path : null
     const mtime = existingPath === null ? null : latestMtime(existingPath)
     const commit = existingPath === null ? null : lastCommitMs(existingPath)
-    const worked = [mtime, commit].filter((v): v is number => typeof v === 'number')
+    const worked = [mtime, commit].filter((v): v is number => typeof v === "number")
     const verdict = judgeWorker({
-      run: '',
+      run: "",
       row,
       now: input.now,
       settings: input.settings,
@@ -72,7 +72,7 @@ function markWorkers(input: {
 // 루프가 적은 화면 기록. 없거나 깨졌으면 빈 기록이다
 function screens(repo: string): Record<string, ScreenMark> {
   try {
-    return readRecords(JSON.parse(readFileSync(join(pathOf('state', repo), 'movement.json'), 'utf8'))).screens
+    return readRecords(JSON.parse(readFileSync(join(pathOf("state", repo), "movement.json"), "utf8"))).screens
   } catch {
     return {}
   }

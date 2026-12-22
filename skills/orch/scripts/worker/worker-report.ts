@@ -30,32 +30,32 @@
 // 종료: 0 보냈다(`REPORTED <메시지 id>`), 1 수정 요청 Draft 처리 실패, 2 사용법 오류나 send 실패, 4 진행 메모로만 남았다(`PASSIVE`).
 // ORCA 환경 변수로 orca 실행 파일을 바꾼다.
 
-import { objectOr } from '../core/json.ts'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { join } from 'node:path'
-import { legacyHandoffRefusal, legacyHandoffRefusals } from '../lib/cleanup/legacy-handoff.ts'
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { realPath } from '../lib/fs.ts'
-import { github } from '../lib/github/port.ts'
-import { allLaunches, readLaunch, type Launch } from '../lib/launch/launched.ts'
-import { orcaBin, orcaJson, withFull } from '../lib/orca.ts'
-import { run } from '../lib/proc.ts'
-import { short } from '../lib/output.ts'
-import { prepareFixDraftRelease } from '../lib/board/fix-hold.ts'
-import { workerRows, worktreePaths } from '../lib/worker/workers.ts'
+import { objectOr } from "../core/json.ts"
+import { existsSync, readFileSync, realpathSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { join } from "node:path"
+import { legacyHandoffRefusal, legacyHandoffRefusals } from "../lib/cleanup/legacy-handoff.ts"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { realPath } from "../lib/fs.ts"
+import { github } from "../lib/github/port.ts"
+import { allLaunches, readLaunch, type Launch } from "../lib/launch/launched.ts"
+import { orcaBin, orcaJson, withFull } from "../lib/orca.ts"
+import { run } from "../lib/proc.ts"
+import { short } from "../lib/output.ts"
+import { prepareFixDraftRelease } from "../lib/board/fix-hold.ts"
+import { workerRows, worktreePaths } from "../lib/worker/workers.ts"
 
 const USAGE = [
-  '사용법: orch worker report [--from <터미널>] [--task-id <Task>] [--dispatch-id <Dispatch>]',
-  '                           (--ready <PR> [--head <SHA>] [--body <덧붙임>] | --body <본문> | --body-file <파일>) [--subject <제목>]',
-  '--from 이 없으면 ORCA_TERMINAL_HANDLE, Task 와 Dispatch 가 없으면 Orca 조회와 띄운 기록으로 채운다. 못 찾으면 dispatch 머리말의 값을 준다.',
-  '준비됨은 merge_ready 로, 검증 요청은 question 으로 보내 코디네이터를 깨운다.',
-  '--ready 는 첫 줄을 `준비됨 #<PR>, head <SHA>` 로 만든다. --head 가 없으면 PR head 를 읽는다.',
-  '지금 폴더 HEAD 나 PR 브랜치를 체크아웃한 워크트리의 HEAD 와 다르면 보내지 않고 2 로 끝난다. 그 SHA 가 맞으면 --head 로 준다.',
-  'PR head 를 읽지 못하면 로컬 HEAD 를 쓰고 경고한다.',
-  '0 REPORTED 면 턴을 끝낸다. 1 이면 수정 요청 Draft 오류 안내를 따른다. 2 는 인자나 전송 실패다. 4 PASSIVE 면 orch worker ask 로 같은 내용을 묻는다.',
-].join('\n')
+  "사용법: orch worker report [--from <터미널>] [--task-id <Task>] [--dispatch-id <Dispatch>]",
+  "                           (--ready <PR> [--head <SHA>] [--body <덧붙임>] | --body <본문> | --body-file <파일>) [--subject <제목>]",
+  "--from 이 없으면 ORCA_TERMINAL_HANDLE, Task 와 Dispatch 가 없으면 Orca 조회와 띄운 기록으로 채운다. 못 찾으면 dispatch 머리말의 값을 준다.",
+  "준비됨은 merge_ready 로, 검증 요청은 question 으로 보내 코디네이터를 깨운다.",
+  "--ready 는 첫 줄을 `준비됨 #<PR>, head <SHA>` 로 만든다. --head 가 없으면 PR head 를 읽는다.",
+  "지금 폴더 HEAD 나 PR 브랜치를 체크아웃한 워크트리의 HEAD 와 다르면 보내지 않고 2 로 끝난다. 그 SHA 가 맞으면 --head 로 준다.",
+  "PR head 를 읽지 못하면 로컬 HEAD 를 쓰고 경고한다.",
+  "0 REPORTED 면 턴을 끝낸다. 1 이면 수정 요청 Draft 오류 안내를 따른다. 2 는 인자나 전송 실패다. 4 PASSIVE 면 orch worker ask 로 같은 내용을 묻는다.",
+].join("\n")
 
 const SHA = /^[0-9a-f]{40}$/i
 
@@ -69,10 +69,10 @@ function err(line: string): void {
 // orca --json 은 JSON 을 stdout 에 낸다. 부르는 쪽은 stdout 만 넘긴다.
 // stderr 를 합치면 옛 설치본 경고(lib/bundle.ts 의 STALE-BUNDLE) 한 줄만 섞여도 메시지 ID 를 놓쳐 PASSIVE 로 끝난다(2026-12-07 실측)
 function load(text: string): Json {
-  for (const candidate of [text, ...text.split('\n').reverse()]) {
+  for (const candidate of [text, ...text.split("\n").reverse()]) {
     try {
       const found = objectOr(JSON.parse(candidate), null)
-      if (found) return objectOr('result' in found ? found.result : found, null) ?? {}
+      if (found) return objectOr("result" in found ? found.result : found, null) ?? {}
     } catch {
       // 다음 줄을 본다
     }
@@ -83,12 +83,12 @@ function load(text: string): Json {
 // 진행 메모로만 남았는가. Orca 는 stdout JSON 의 recordedOnTask 와 「NOT delivered as mail」 안내를 낸다
 function isPassive(stdout: string, output: string): boolean {
   const result = load(stdout)
-  return 'recordedOnTask' in result || /NOT delivered as mail|passive progress note/i.test(output)
+  return "recordedOnTask" in result || /NOT delivered as mail|passive progress note/i.test(output)
 }
 
 function sentIdOf(output: string): string {
   const result = load(output)
-  return String(objectOr(result.message, null)?.id || result.messageId || result.id || '').trim()
+  return String(objectOr(result.message, null)?.id || result.messageId || result.id || "").trim()
 }
 
 // --head 를 생략했을 때의 보고 SHA. 캐시를 쓰지 않는다. gate 가 본 head 와 어긋난 값을 보내면 안 된다.
@@ -97,65 +97,65 @@ function sentIdOf(output: string): string {
 // base 는 PR 의 기준 브랜치다. 못 읽으면 null
 type ReadyHead = { head: string; base: string | null }
 type PrRefs = { headRefOid?: unknown; headRefName?: unknown; baseRefName?: unknown }
-const baseOf = (data: PrRefs): string | null => (typeof data.baseRefName === 'string' && data.baseRefName.trim() ? data.baseRefName.trim() : null)
+const baseOf = (data: PrRefs): string | null => (typeof data.baseRefName === "string" && data.baseRefName.trim() ? data.baseRefName.trim() : null)
 
 function resolveReadyHead(pr: string): ReadyHead | { error: string } {
-  const rev = run(['git', 'rev-parse', 'HEAD'])
+  const rev = run(["git", "rev-parse", "HEAD"])
   const local = rev.stdout.trim().toLowerCase()
-  if (rev.code !== 0 || !SHA.test(local)) return { error: 'worker-report: HEAD 를 읽지 못했다. --head 로 준다' }
-  const viewed = github().pulls.viewJson(pr, 'headRefOid,headRefName,baseRefName', { cache: false })
+  if (rev.code !== 0 || !SHA.test(local)) return { error: "worker-report: HEAD 를 읽지 못했다. --head 로 준다" }
+  const viewed = github().pulls.viewJson(pr, "headRefOid,headRefName,baseRefName", { cache: false })
   const got = viewed.ok ? { ok: true as const, data: viewed.value as PrRefs } : { ok: false as const }
-  const remote = got.ok && typeof got.data.headRefOid === 'string' ? got.data.headRefOid.trim().toLowerCase() : ''
+  const remote = got.ok && typeof got.data.headRefOid === "string" ? got.data.headRefOid.trim().toLowerCase() : ""
   const base = got.ok ? baseOf(got.data) : null
   if (!got.ok || !SHA.test(remote)) {
-    err('worker-report: PR head 를 읽지 못해 로컬 HEAD 를 쓴다')
+    err("worker-report: PR head 를 읽지 못해 로컬 HEAD 를 쓴다")
     return { head: local, base }
   }
   if (remote === local) return { head: remote, base }
-  const branch = typeof got.data.headRefName === 'string' ? got.data.headRefName.trim() : ''
+  const branch = typeof got.data.headRefName === "string" ? got.data.headRefName.trim() : ""
   const tree = branch ? worktreePaths(process.cwd()).get(branch) : undefined
   const direct = `--head ${remote} 로 직접 넘길 수 있다`
   if (!tree) {
-    const where = branch ? `${branch} 를 체크아웃한 워크트리가 없다` : 'PR 의 브랜치 이름을 읽지 못했다'
+    const where = branch ? `${branch} 를 체크아웃한 워크트리가 없다` : "PR 의 브랜치 이름을 읽지 못했다"
     return { error: `worker-report: PR #${pr} 의 head ${remote} 와 로컬 HEAD ${local} 가 다르고 ${where}. push 하지 않았거나 PR 이 앞서 있다. 그 SHA 가 보고할 커밋이면 ${direct}` }
   }
-  const other = run(['git', '-C', tree, 'rev-parse', 'HEAD'])
+  const other = run(["git", "-C", tree, "rev-parse", "HEAD"])
   const treeHead = other.stdout.trim().toLowerCase()
   if (other.code === 0 && treeHead === remote) return { head: remote, base }
-  const seen = other.code === 0 && SHA.test(treeHead) ? `HEAD ${treeHead}` : 'HEAD(읽지 못함)'
+  const seen = other.code === 0 && SHA.test(treeHead) ? `HEAD ${treeHead}` : "HEAD(읽지 못함)"
   return { error: `worker-report: PR #${pr} 의 head ${remote} 와 ${branch} 워크트리(${tree})의 ${seen} 가 다르다. push 하지 않았거나 PR 이 앞서 있다. 그 SHA 가 보고할 커밋이면 ${direct}` }
 }
 
 // --head 를 직접 줬을 때 계획 폴더 검사에 쓸 PR 의 기준 브랜치. 못 읽으면 null
 function readyBase(pr: string): string | null {
-  const got = github().pulls.viewJson(pr, 'baseRefName', { cache: false })
+  const got = github().pulls.viewJson(pr, "baseRefName", { cache: false })
   return got.ok ? baseOf(got.value as PrRefs) : null
 }
 
-const PLAN_FOLDERS = join(import.meta.dirname, '..', '..', '..', 'plan', 'scripts', 'plan_folders.ts')
+const PLAN_FOLDERS = join(import.meta.dirname, "..", "..", "..", "plan", "scripts", "plan_folders.ts")
 const PLAN_LINE = /^(.+): 계획 폴더는 PR 에 넣지 않는다$/
 
 // 기준 브랜치에 없는 계획 폴더. 머지 전 검사(lib/pr/merge-readiness.ts)와 같은 planFolderCandidates 를 쓰는 plan_folders.ts 를 부른다.
 // 검사가 돌지 못하면 error 다
 function leftPlanFolders(repo: string, base: string): { left: string[] } | { error: string } {
-  const done = run([process.execPath, '--disable-warning=ExperimentalWarning', PLAN_FOLDERS, '--base', base, '--repo', repo])
+  const done = run([process.execPath, "--disable-warning=ExperimentalWarning", PLAN_FOLDERS, "--base", base, "--repo", repo])
   if (done.code === 0) return { left: [] }
   const left = done.stdout
-    .split('\n')
+    .split("\n")
     .map((line) => PLAN_LINE.exec(line.trim())?.[1])
     .filter((dir): dir is string => Boolean(dir))
   if (done.code === 1 && left.length) return { left }
-  return { error: (done.stderr || done.stdout).trim().split('\n')[0] || `종료 코드 ${done.code}` }
+  return { error: (done.stderr || done.stdout).trim().split("\n")[0] || `종료 코드 ${done.code}` }
 }
 
 // HEAD 가 head 인 워크트리. 지금 폴더를 먼저 보고, 아니면 git worktree list 에서 찾는다. 없으면 null
 function treeAt(head: string): string | null {
-  const here = run(['git', 'rev-parse', 'HEAD'])
+  const here = run(["git", "rev-parse", "HEAD"])
   if (here.code === 0 && here.stdout.trim().toLowerCase() === head) return process.cwd()
-  const list = run(['git', 'worktree', 'list', '--porcelain'])
+  const list = run(["git", "worktree", "list", "--porcelain"])
   let path: string | null = null
-  for (const line of list.code === 0 ? list.stdout.split('\n') : []) {
-    if (line.startsWith('worktree ')) path = line.slice('worktree '.length)
+  for (const line of list.code === 0 ? list.stdout.split("\n") : []) {
+    if (line.startsWith("worktree ")) path = line.slice("worktree ".length)
     else if (path && line.toLowerCase() === `head ${head}`) return path
   }
   return null
@@ -164,7 +164,7 @@ function treeAt(head: string): string | null {
 // 준비됨을 보내도 되는지 계획 폴더로 본다. 남았으면 거절 줄들, 아니면 null 이다. 검사를 못 하면 경고만 내고 null 이다
 function planRefusal(pr: string, base: string | null, head: string): string[] | null {
   if (!base) {
-    err('worker-report: PR 의 기준 브랜치를 읽지 못해 계획 폴더를 확인하지 않고 보낸다. 머지 전 검사가 다시 본다')
+    err("worker-report: PR 의 기준 브랜치를 읽지 못해 계획 폴더를 확인하지 않고 보낸다. 머지 전 검사가 다시 본다")
     return null
   }
   const repo = treeAt(head)
@@ -173,7 +173,7 @@ function planRefusal(pr: string, base: string | null, head: string): string[] | 
     return null
   }
   const found = leftPlanFolders(repo, base)
-  if ('error' in found) {
+  if ("error" in found) {
     err(`worker-report: 계획 폴더를 확인하지 못하고 보낸다(${found.error}). 머지 전 검사가 다시 본다`)
     return null
   }
@@ -192,12 +192,12 @@ const LOOKUP_TIMEOUT_MS = 15_000
 
 // Orca 가 아는 그 터미널의 지금 dispatch 와 Run. 조회가 실패하거나 dispatch 가 없으면 null
 function orcaDispatchOf(terminal: string): { dispatch: string; run: string | null } | null {
-  const got = orcaJson<unknown>(['orchestration', 'check', '--terminal', terminal, '--peek'], { timeoutMs: LOOKUP_TIMEOUT_MS })
+  const got = orcaJson<unknown>(["orchestration", "check", "--terminal", terminal, "--peek"], { timeoutMs: LOOKUP_TIMEOUT_MS })
   if (!got.ok) return null
   const result = objectOr(got.data)
-  const dispatch = typeof result.dispatchId === 'string' ? result.dispatchId.trim() : ''
+  const dispatch = typeof result.dispatchId === "string" ? result.dispatchId.trim() : ""
   if (!dispatch) return null
-  return { dispatch, run: typeof result.runId === 'string' && result.runId ? result.runId : null }
+  return { dispatch, run: typeof result.runId === "string" && result.runId ? result.runId : null }
 }
 
 // 그 Run 의 worker-list 에서 dispatch 의 Task. 못 찾으면 null
@@ -205,24 +205,24 @@ function taskFromRun(run: string, dispatch: string): string | null {
   const got = workerRows(run, { timeoutMs: LOOKUP_TIMEOUT_MS })
   if (!got.ok) return null
   const row = got.rows.find((r) => r.dispatchId === dispatch)
-  return typeof row?.taskId === 'string' && row.taskId ? row.taskId : null
+  return typeof row?.taskId === "string" && row.taskId ? row.taskId : null
 }
 
 function worktreeHere(): string | null {
-  const top = run(['git', 'rev-parse', '--show-toplevel'])
+  const top = run(["git", "rev-parse", "--show-toplevel"])
   return top.code === 0 && top.stdout.trim() ? realPath(top.stdout.trim()) : null
 }
 
 function describe(c: Candidate): string {
-  return `${c.dispatch} (Task ${c.task ?? '모름'}${c.worktree ? `, ${c.worktree}` : ''})`
+  return `${c.dispatch} (Task ${c.task ?? "모름"}${c.worktree ? `, ${c.worktree}` : ""})`
 }
 
 // 빠진 --from, --task-id, --dispatch-id 를 채운다. 규칙은 파일 머리 주석의 「빠진 터미널과 dispatch 값」 이다.
 function fillIds(given: { from?: string; task?: string; dispatch?: string }): { ids: Ids; filled: string[] } | { error: string[] } {
   const filled: string[] = []
-  const from = given.from || process.env.ORCA_TERMINAL_HANDLE?.trim() || ''
+  const from = given.from || process.env.ORCA_TERMINAL_HANDLE?.trim() || ""
   if (from && !given.from) filled.push(`--from ${from}(ORCA_TERMINAL_HANDLE)`)
-  const missingNames = (): string => [!from && '--from', !given.task && '--task-id', !given.dispatch && '--dispatch-id'].filter(Boolean).join(', ')
+  const missingNames = (): string => [!from && "--from", !given.task && "--task-id", !given.dispatch && "--dispatch-id"].filter(Boolean).join(", ")
   const missingLine = `worker-report: ${missingNames()} 가 필요하다. dispatch 머리말의 값을 쓴다`
   if (!from) return { error: [missingLine] }
   if (given.task && given.dispatch) return { ids: { from, task: given.task, dispatch: given.dispatch }, filled }
@@ -244,18 +244,18 @@ function fillIds(given: { from?: string; task?: string; dispatch?: string }): { 
     const record = recordOf(live.dispatch)
     const task = record?.task ?? (live.run ? taskFromRun(live.run, live.dispatch) : null)
     candidates = [{ dispatch: live.dispatch, task, worktree: record?.worktree ?? null }]
-    source = 'Orca 조회'
+    source = "Orca 조회"
   } else {
     candidates = records.map((l) => ({ dispatch: l.dispatch, task: l.task ?? null, worktree: l.worktree }))
-    source = '띄운 기록'
+    source = "띄운 기록"
   }
   const found = candidates
   // Task 를 모르는 후보는 준 --task-id 와 비교하지 않고 남긴다
   candidates = candidates.filter((c) => (!given.dispatch || c.dispatch === given.dispatch) && (!given.task || !c.task || c.task === given.task))
   const tail = (why: string): { error: string[] } => ({
-    error: [missingLine, `worker-report: 터미널 ${from} 의 ${source}에서 ${why}`, ...(found.length ? [`worker-report: 찾은 후보: ${found.map(describe).join(', ')}`] : [])],
+    error: [missingLine, `worker-report: 터미널 ${from} 의 ${source}에서 ${why}`, ...(found.length ? [`worker-report: 찾은 후보: ${found.map(describe).join(", ")}`] : [])],
   })
-  if (candidates.length === 0) return tail('맞는 dispatch 를 찾지 못했다')
+  if (candidates.length === 0) return tail("맞는 dispatch 를 찾지 못했다")
   if (candidates.length > 1) return tail(`dispatch 가 ${candidates.length}개라 하나로 정하지 못했다`)
   const pick = candidates[0]
   if (here && pick.worktree && realPath(pick.worktree) !== here) {
@@ -280,17 +280,17 @@ export function main(argv: string[]): number {
   let values
   try {
     const spec = {
-      from: { type: 'string' },
-      'task-id': { type: 'string' },
-      'dispatch-id': { type: 'string' },
-      ready: { type: 'string' },
-      head: { type: 'string' },
-      body: { type: 'string', default: '' },
-      'body-file': { type: 'string', default: '' },
-      subject: { type: 'string', default: '' },
-      help: { type: 'boolean', short: 'h' },
+      from: { type: "string" },
+      "task-id": { type: "string" },
+      "dispatch-id": { type: "string" },
+      ready: { type: "string" },
+      head: { type: "string" },
+      body: { type: "string", default: "" },
+      "body-file": { type: "string", default: "" },
+      subject: { type: "string", default: "" },
+      help: { type: "boolean", short: "h" },
     } as const
-    values = parseArgs({ args: expandArgs(argv, spec, ['from', 'task-id', 'dispatch-id', 'ready', 'head', 'body', 'body-file', 'subject']), options: spec }).values
+    values = parseArgs({ args: expandArgs(argv, spec, ["from", "task-id", "dispatch-id", "ready", "head", "body", "body-file", "subject"]), options: spec }).values
   } catch (e) {
     err(`${USAGE}\nworker-report: ${(e as Error).message}`)
     return 2
@@ -299,15 +299,15 @@ export function main(argv: string[]): number {
     process.stdout.write(`${USAGE}\n`)
     return 0
   }
-  const resolved = fillIds({ from: values.from, task: values['task-id'], dispatch: values['dispatch-id'] })
-  if ('error' in resolved) {
-    err(`${USAGE}\n${resolved.error.join('\n')}`)
+  const resolved = fillIds({ from: values.from, task: values["task-id"], dispatch: values["dispatch-id"] })
+  if ("error" in resolved) {
+    err(`${USAGE}\n${resolved.error.join("\n")}`)
     return 2
   }
   const ids = resolved.ids
-  if (resolved.filled.length) err(`worker-report: 빠진 값을 채웠다: ${resolved.filled.join(', ')}`)
+  if (resolved.filled.length) err(`worker-report: 빠진 값을 채웠다: ${resolved.filled.join(", ")}`)
   let body = values.body as string
-  const bodyFile = values['body-file'] as string
+  const bodyFile = values["body-file"] as string
   if (bodyFile) {
     if (body) {
       err(`${USAGE}\nworker-report: --body 와 --body-file 은 함께 줄 수 없다`)
@@ -320,7 +320,7 @@ export function main(argv: string[]): number {
       return 2
     }
     try {
-      body = readFileSync(bodyFile, 'utf8').replace(/\r?\n$/, '')
+      body = readFileSync(bodyFile, "utf8").replace(/\r?\n$/, "")
     } catch {
       err(`worker-report: --body-file 을 읽을 수 없다: ${bodyFile}`)
       return 2
@@ -342,7 +342,7 @@ export function main(argv: string[]): number {
     let base: string | null = null
     if (head === undefined) {
       const resolved = resolveReadyHead(values.ready)
-      if ('error' in resolved) {
+      if ("error" in resolved) {
         err(resolved.error)
         return 2
       }
@@ -364,7 +364,7 @@ export function main(argv: string[]): number {
       err(`worker-report: 수정 요청 Draft 를 확인하지 못했다: ${(e as Error).message}`)
       return 1
     }
-    body = [`준비됨 #${values.ready}, head ${readyHead}`, body].filter(Boolean).join('\n')
+    body = [`준비됨 #${values.ready}, head ${readyHead}`, body].filter(Boolean).join("\n")
   } else if (values.head !== undefined) {
     err(`${USAGE}\nworker-report: --head 는 --ready 와 함께 준다`)
     return 2
@@ -374,26 +374,26 @@ export function main(argv: string[]): number {
     return 2
   }
   const subject = (values.subject as string) || body.split(/\r?\n/)[0].trim()
-  const type = values.ready !== undefined ? 'merge_ready' : 'question'
+  const type = values.ready !== undefined ? "merge_ready" : "question"
   const sent = run([
     orcaBin(),
-    ...withFull(['orchestration', 'send', '--from', ids.from, '--type', type, '--subject', subject, '--body', body, '--task-id', ids.task, '--dispatch-id', ids.dispatch, '--json']),
+    ...withFull(["orchestration", "send", "--from", ids.from, "--type", type, "--subject", subject, "--body", body, "--task-id", ids.task, "--dispatch-id", ids.dispatch, "--json"]),
   ])
   const output = `${sent.stdout}${sent.stderr}`
   if (sent.code !== 0) {
     err(output.trim())
-    err('worker-report: send 가 실패했다')
+    err("worker-report: send 가 실패했다")
     return 2
   }
   if (isPassive(sent.stdout, output)) {
-    process.stdout.write(short() ? 'PASSIVE\n' : `PASSIVE\n${output}\n`)
-    err('worker-report: Orca 가 진행 메모로만 남겨 코디네이터에게 가지 않았다. orch worker ask 로 같은 내용을 묻는다')
+    process.stdout.write(short() ? "PASSIVE\n" : `PASSIVE\n${output}\n`)
+    err("worker-report: Orca 가 진행 메모로만 남겨 코디네이터에게 가지 않았다. orch worker ask 로 같은 내용을 묻는다")
     return 4
   }
   const id = sentIdOf(sent.stdout)
   if (!id) {
-    process.stdout.write(short() ? 'PASSIVE\n' : `PASSIVE\n${output}\n`)
-    err('worker-report: 응답에 메시지 ID 가 없어 메일로 갔는지 알 수 없다. orch worker ask 로 같은 내용을 묻는다')
+    process.stdout.write(short() ? "PASSIVE\n" : `PASSIVE\n${output}\n`)
+    err("worker-report: 응답에 메시지 ID 가 없어 메일로 갔는지 알 수 없다. orch worker ask 로 같은 내용을 묻는다")
     return 4
   }
   process.stdout.write(short() ? `REPORTED ${id}\n` : `REPORTED ${id}\n${output}\n`)

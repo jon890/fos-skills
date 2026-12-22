@@ -15,35 +15,35 @@
 // missingHooks 는 테스트 실행기(run-tests.ts)가 훅이 안 걸린 상태를 알릴 때 쓴다.
 // 종료 코드: 0 걸었다, 2 원본 체크아웃에 githooks/ 가 없다, 그 밖은 git 이 공용 폴더를 알려 주지 못했을 때 git 의 종료 코드
 
-import { spawnSync } from 'node:child_process'
-import { mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { isDir, isFile } from '../scripts/lib/skill_paths.ts'
-import { isMainModule } from '../scripts/lib/is-main.ts'
+import { spawnSync } from "node:child_process"
+import { mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { isDir, isFile } from "../scripts/lib/skill_paths.ts"
+import { isMainModule } from "../scripts/lib/is-main.ts"
 
-const HERE = join(import.meta.dirname, '..')
+const HERE = join(import.meta.dirname, "..")
 
 type HookDirs = { src: string; dst: string }
 
 // 원본 체크아웃의 githooks/ 와 공유 .git/hooks 경로. git 이 공용 폴더를 알려 주지 못하면 git 의 결과를 그대로 낸다
 function hookDirs(cwd: string, run: typeof spawnSync): HookDirs | { status: number; stderr: string } {
-  const common = run('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd, encoding: 'utf8' })
+  const common = run("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, encoding: "utf8" })
   if (common.error || common.status !== 0) return { status: common.status ?? 1, stderr: common.stderr ?? `${common.error}\n` }
   const commonDir = common.stdout.trim()
-  return { src: join(dirname(commonDir), 'githooks'), dst: join(commonDir, 'hooks') }
+  return { src: join(dirname(commonDir), "githooks"), dst: join(commonDir, "hooks") }
 }
 
 // githooks/ 의 확장자 없는 파일(훅 진입) 이름
 function hookNames(src: string): string[] {
   return readdirSync(src)
     .sort()
-    .filter((name) => !name.includes('.') && isFile(join(src, name)))
+    .filter((name) => !name.includes(".") && isFile(join(src, name)))
 }
 
 // cwd 가 githooks/ 를 둔 저장소인데 .git/hooks 에 그 훅으로 이어진 링크가 없는 훅 이름. 저장소가 아니거나 githooks/ 가 없으면 빈 목록이다
 export function missingHooks(cwd: string, run: typeof spawnSync = spawnSync): string[] {
   const dirs = hookDirs(cwd, run)
-  if (!('src' in dirs) || !isDir(dirs.src)) return []
+  if (!("src" in dirs) || !isDir(dirs.src)) return []
   return hookNames(dirs.src).filter((name) => {
     try {
       return realpathSync(join(dirs.dst, name)) !== realpathSync(join(dirs.src, name))
@@ -55,7 +55,7 @@ export function missingHooks(cwd: string, run: typeof spawnSync = spawnSync): st
 
 export function main(cwd = HERE, run: typeof spawnSync = spawnSync): number {
   const dirs = hookDirs(cwd, run)
-  if (!('src' in dirs)) {
+  if (!("src" in dirs)) {
     // 옛 셸은 set -e 로 git 의 종료 코드를 그대로 냈다
     process.stderr.write(dirs.stderr)
     return dirs.status

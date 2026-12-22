@@ -41,9 +41,9 @@
 //     이어 가게 한 worker 가 같은 오류로 다시 끝나면 묶음이 앞과 같다. 그때 화면에 오류 줄이 하나 늘어 해시가 바뀐다.
 //     앞 오류 줄이 화면 위로 밀려나 같은 수로 보이면 같은 멈춤으로 센다. 화면이 그만큼 바뀌는 동안 작업 중 화면을 보는 일이 많아 드물다.
 
-import { createHash } from 'node:crypto'
+import { createHash } from "node:crypto"
 
-export type ScreenState = 'working' | 'error' | 'interrupted' | 'idle' | 'draft' | 'permission' | 'unknown'
+export type ScreenState = "working" | "error" | "interrupted" | "idle" | "draft" | "permission" | "unknown"
 // errors 는 입력란 위 화면의 오류 줄 수다. 입력란이 없으면 0 이다
 export type Screen = { state: ScreenState; block: string[]; errors: number }
 
@@ -58,15 +58,15 @@ const CLAUDE_INPUT = /^\s*❯(?:\s(.*))?$/u
 const CODEX_INPUT = /^\s*›(?:\s(.*))?$/u
 // Codex 는 빈 입력란에 안내 문구를 흐리게 보여 준다. 화면 문자열로는 입력한 글과 구분되지 않아 알려진 문구만 빈 것으로 본다
 const CODEX_PLACEHOLDERS = new Set([
-  'Ask Codex to do anything',
-  'Explain this codebase',
-  'Summarize recent commits',
-  'Implement {feature}',
-  'Find and fix a bug in @filename',
-  'Write tests for @filename',
-  'Improve documentation in @filename',
-  'Run /review on my current changes',
-  'Use /skills to list available skills',
+  "Ask Codex to do anything",
+  "Explain this codebase",
+  "Summarize recent commits",
+  "Implement {feature}",
+  "Find and fix a bug in @filename",
+  "Write tests for @filename",
+  "Improve documentation in @filename",
+  "Run /review on my current changes",
+  "Use /skills to list available skills",
 ])
 const ERROR = /^\s*■\s|^\s*⎿\s*API Error(?::|\s*\()/u
 const INTERRUPTED = /^\s*■\s+Conversation interrupted\b/u
@@ -75,7 +75,7 @@ const DECORATION = /^[\s─━═│┃╭╮╰╯┌┐└┘├┤▔▁-]*$/
 const STATUS = /^\s*[✻✳✶✢✽※]/u
 // 머리 주석의 「백그라운드 작업」. Claude 칸은 줄 처음이나 「· 」 뒤에서 시작하고 「 ·」 나 줄 끝에서 끝난다
 const CLAUDE_BACKGROUND_ITEM = String.raw`\d+ (?:shells?|monitors?|local agents?|background (?:tasks?|dynamic workflows?)|MCP tasks?)`
-const CLAUDE_BACKGROUND = new RegExp(String.raw`(?:^|·)\s*(${CLAUDE_BACKGROUND_ITEM}(?:, ${CLAUDE_BACKGROUND_ITEM})*)\s*(?=·|$)`, 'u')
+const CLAUDE_BACKGROUND = new RegExp(String.raw`(?:^|·)\s*(${CLAUDE_BACKGROUND_ITEM}(?:, ${CLAUDE_BACKGROUND_ITEM})*)\s*(?=·|$)`, "u")
 const CODEX_WORKING_LINE = /^\s*• Working \(/u
 const CODEX_BACKGROUND = /\b(\d+ background terminals? running)\b/u
 // Python 의 str.splitlines 와 같은 줄 경계다. 화면 문자열에 \r 이나 \u2028 이 섞여도 같은 줄로 나눈다
@@ -114,8 +114,8 @@ function lastBlock(lines: string[], input: number): string[] {
 export function readScreen(raw: string[]): Screen {
   const lines = screenTail(raw, Number.POSITIVE_INFINITY)
   const tail = lines.slice(-BOTTOM)
-  if (tail.some((line) => PERMISSION.test(line))) return { state: 'permission', block: [], errors: 0 }
-  if (tail.some((line) => WORKING.test(line))) return { state: 'working', block: [], errors: 0 }
+  if (tail.some((line) => PERMISSION.test(line))) return { state: "permission", block: [], errors: 0 }
+  if (tail.some((line) => WORKING.test(line))) return { state: "working", block: [], errors: 0 }
   for (let i = lines.length - 1; i >= lines.length - tail.length; i--) {
     const line = lines[i]
     const claude = CLAUDE_INPUT.exec(line)
@@ -124,13 +124,13 @@ export function readScreen(raw: string[]): Screen {
     const block = lastBlock(lines, i)
     const errors = lines.slice(0, i).filter(isError).length
     // 선택 창의 「❯ 1. Yes」 는 위에서 권한 확인으로 판정했다. 남은 「❯ 글」 은 입력란의 글이다
-    const text = ((claude ?? codex)?.[1] ?? '').trim()
+    const text = ((claude ?? codex)?.[1] ?? "").trim()
     const empty = claude ? !text : !text || CODEX_PLACEHOLDERS.has(text)
-    if (!empty) return { state: 'draft', block, errors }
-    if (block.some((row) => INTERRUPTED.test(row))) return { state: 'interrupted', block, errors }
-    return { state: block.some(isError) ? 'error' : 'idle', block, errors }
+    if (!empty) return { state: "draft", block, errors }
+    if (block.some((row) => INTERRUPTED.test(row))) return { state: "interrupted", block, errors }
+    return { state: block.some(isError) ? "error" : "idle", block, errors }
   }
-  return { state: 'unknown', block: [], errors: 0 }
+  return { state: "unknown", block: [], errors: 0 }
 }
 
 // 머리 주석의 「백그라운드 작업」. 찾은 표시 글, 없으면 null.
@@ -164,8 +164,8 @@ export function classify(lines: string[]): ScreenState {
 
 // 머리 주석의 「멈춤 해시」. 입력란 아래의 상태 줄이 바뀌어도 같다. 같은 멈춤이 이어지는지 보는 데 쓴다(loop/steps/stalls.ts 의 「멈춤 확인」)
 export function stallHash(screen: Screen): string {
-  return createHash('sha256')
-    .update(`${screen.errors}\n${screen.block.join('\n')}`)
-    .digest('hex')
+  return createHash("sha256")
+    .update(`${screen.errors}\n${screen.block.join("\n")}`)
+    .digest("hex")
     .slice(0, 16)
 }

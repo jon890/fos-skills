@@ -1,8 +1,8 @@
-import { readFileSync, statSync } from 'node:fs'
+import { readFileSync, statSync } from "node:fs"
 
 export type SessionFileReader = <T>(file: string, parse: (text: string) => T) => T
 
-export const readSessionFile: SessionFileReader = (file, parse) => parse(readFileSync(file, 'utf8'))
+export const readSessionFile: SessionFileReader = (file, parse) => parse(readFileSync(file, "utf8"))
 
 // 기간이 달라져도 파일이 그대로면 판독한 사건을 다시 쓴다.
 export function createSessionFileReader(): SessionFileReader {

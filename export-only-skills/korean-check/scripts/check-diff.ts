@@ -59,16 +59,16 @@
 // 한계: 가독성 검사기의 TILDE 발견은 단락의 첫 줄 번호로 나온다.
 // 단락 중간에 더한 줄 때문에 걸려도 첫 줄이 기존 줄이면 「기존 줄」 로 분류된다.
 
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join, relative } from 'node:path'
-import { ExclusionError, isExcluded, readExclusions } from './exclude.ts'
-import { isMain, spawnSync, write } from './io.ts'
-import { loadAdvice, loadTerms, rulesPath } from './korean-style-check.ts'
-import { normalizeNewlines, pyDecode, pySplitLines, pyStrCompare, pyStrip } from './kit/py.ts'
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join, relative } from "node:path"
+import { ExclusionError, isExcluded, readExclusions } from "./exclude.ts"
+import { isMain, spawnSync, write } from "./io.ts"
+import { loadAdvice, loadTerms, rulesPath } from "./korean-style-check.ts"
+import { normalizeNewlines, pyDecode, pySplitLines, pyStrCompare, pyStrip } from "./kit/py.ts"
 
-const STYLE = join(import.meta.dirname, 'korean-style-check.ts')
-const READABILITY = join(import.meta.dirname, 'check-readability.ts')
+const STYLE = join(import.meta.dirname, "korean-style-check.ts")
+const READABILITY = join(import.meta.dirname, "check-readability.ts")
 
 const HUNK = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/
 // 뺀 쪽과 더한 쪽을 함께 읽는다. 수가 같으면 차례로 짝을 짓는다
@@ -78,12 +78,12 @@ const FINDING = /^(.+?):(\d+)[: ]/
 const isFailure = (row: string) => BANNED_ROW.test(row) || /  실패 \[(?:TILDE|DASH|QUOTE|DOT)\]/.test(row)
 // --staged 가 금지어 발견 줄을 알아보는 꼴. 낱말은 권장 표현 줄을 고르는 데 쓴다
 const BANNED_ROW = /: 금지어 "([^"]+)"/
-const ALLOW_FILE = join('.claude', 'korean-check-allow.txt')
+const ALLOW_FILE = join(".claude", "korean-check-allow.txt")
 const MAX_BUFFER = 256 * 1024 * 1024
 const CHUNK = 200
 const CRASHED = /^Node\.js v\d/m
 
-const USAGE = 'usage: check-diff.ts [-h] [--base BASE] [--staged] [files ...]\n'
+const USAGE = "usage: check-diff.ts [-h] [--base BASE] [--staged] [files ...]\n"
 const HELP = `${USAGE}
 git diff 로 이번에 더한 줄의 발견만 판정하고, 기존 줄의 발견은 따로 알린다.
 
@@ -97,8 +97,8 @@ options:
 `
 
 function git(args: string[], cwd?: string) {
-  const done = spawnSync('git', args, { cwd, encoding: 'utf8' })
-  return { status: done.status ?? 1, stdout: done.stdout ?? '' }
+  const done = spawnSync("git", args, { cwd, encoding: "utf8" })
+  return { status: done.status ?? 1, stdout: done.stdout ?? "" }
 }
 
 function fail(message: string): number {
@@ -108,7 +108,7 @@ function fail(message: string): number {
 
 // 작업 트리의 그 파일에서 merge-base 이후 더하거나 바꾼 줄 번호 집합.
 function addedLines(mergeBase: string, path: string): Set<number> | null {
-  const done = git(['diff', '-U0', '--no-color', '--no-ext-diff', mergeBase, '--', path])
+  const done = git(["diff", "-U0", "--no-color", "--no-ext-diff", mergeBase, "--", path])
   if (done.status !== 0) return null
   const lines = new Set<number>()
   for (const row of pySplitLines(done.stdout)) {
@@ -122,15 +122,15 @@ function addedLines(mergeBase: string, path: string): Set<number> | null {
   return lines
 }
 
-const isUntracked = (path: string): boolean => git(['ls-files', '--error-unmatch', '--', path]).status !== 0
+const isUntracked = (path: string): boolean => git(["ls-files", "--error-unmatch", "--", path]).status !== 0
 
 // 범위 안에서 바뀐 .md 와 추적하지 않는 새 .md 를 cwd 기준 경로로 낸다.
 function changedMarkdown(root: string, mergeBase: string): string[] {
   // diff --name-only 는 저장소 루트 기준 경로를 내고, ls-files 는 cwd 밑만 본다.
   // 둘 다 루트에서 불러 같은 기준으로 맞춘다.
-  const tracked = git(['diff', '--name-only', '-z', '--diff-filter=AMR', mergeBase, '--', '*.md'], root)
-  const untracked = git(['ls-files', '-z', '--others', '--exclude-standard', '--', '*.md'], root)
-  const names = [...tracked.stdout.split('\0'), ...untracked.stdout.split('\0')].filter(Boolean)
+  const tracked = git(["diff", "--name-only", "-z", "--diff-filter=AMR", mergeBase, "--", "*.md"], root)
+  const untracked = git(["ls-files", "-z", "--others", "--exclude-standard", "--", "*.md"], root)
+  const names = [...tracked.stdout.split("\0"), ...untracked.stdout.split("\0")].filter(Boolean)
   return [...new Set(names.map((name) => relative(process.cwd(), join(root, name))))].sort(pyStrCompare)
 }
 
@@ -140,7 +140,7 @@ function changedMarkdown(root: string, mergeBase: string): string[] {
 // 앞 파일의 금지어를 낸 뒤 뒤 파일에서 죽은 경우도 있다. node 가 잡지 않은 예외 끝에 남기는 버전 줄(CRASHED)이 stderr 에 있으면 죽은 것이다.
 export function checkerCode(done: { status: number | null; signal: string | null; error?: unknown; stderr?: string | null }, rows: string[]): number {
   if (done.error || done.signal || (done.status !== 0 && done.status !== 1)) return 2
-  if (done.status === 1 && (!rows.some(isFailure) || CRASHED.test(done.stderr ?? ''))) return 2
+  if (done.status === 1 && (!rows.some(isFailure) || CRASHED.test(done.stderr ?? ""))) return 2
   return done.status
 }
 
@@ -148,13 +148,13 @@ export function checkerCode(done: { status: number | null; signal: string | null
 function runChecker(script: string, paths: string[], cwd?: string) {
   let code = 0
   const out: string[] = []
-  let err = ''
+  let err = ""
   for (let at = 0; at < paths.length; at += CHUNK) {
-    const done = spawnSync(process.execPath, [script, ...paths.slice(at, at + CHUNK)], { cwd, encoding: 'utf8', maxBuffer: MAX_BUFFER })
-    const rows = pySplitLines((done.stdout ?? '').replace(/\r\n?/g, '\n'))
+    const done = spawnSync(process.execPath, [script, ...paths.slice(at, at + CHUNK)], { cwd, encoding: "utf8", maxBuffer: MAX_BUFFER })
+    const rows = pySplitLines((done.stdout ?? "").replace(/\r\n?/g, "\n"))
     code = Math.max(code, checkerCode(done, rows))
     out.push(...rows)
-    err += done.stderr ?? ''
+    err += done.stderr ?? ""
     if (done.error) err += `${(done.error as Error).message}\n`
   }
   return { code, out, err }
@@ -162,24 +162,24 @@ function runChecker(script: string, paths: string[], cwd?: string) {
 
 // argparse 가 옵션으로 읽는 글자인지. 음수처럼 보이는 것, 한 글자 `-`, 공백이 든 것은 값이다
 function looksLikeOption(token: string): boolean {
-  if (!token.startsWith('-') || token === '-') return false
+  if (!token.startsWith("-") || token === "-") return false
   if (/^-\d+$|^-\d*\.\d+$/.test(token)) return false
-  return !token.includes(' ')
+  return !token.includes(" ")
 }
 
 type Parsed = { help: true } | { error: string } | { base: string; files: string[]; staged: boolean }
 
 // argparse 와 같은 뜻으로 인자를 읽는다. 긴 옵션의 고유 접두, `--base=값`, `--` 를 받는다
 function parseArgs(argv: string[]): Parsed {
-  let base = 'HEAD'
+  let base = "HEAD"
   let baseGiven = false
   let staged = false
   const files: string[] = []
   const unrecognized: string[] = []
-  const longs = ['base', 'help', 'staged']
+  const longs = ["base", "help", "staged"]
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i]
-    if (token === '--') {
+    if (token === "--") {
       files.push(...argv.slice(i + 1))
       break
     }
@@ -187,64 +187,64 @@ function parseArgs(argv: string[]): Parsed {
       files.push(token)
       continue
     }
-    if (token === '-h') return { help: true }
-    if (!token.startsWith('--')) {
+    if (token === "-h") return { help: true }
+    if (!token.startsWith("--")) {
       unrecognized.push(token)
       continue
     }
-    const eq = token.indexOf('=')
+    const eq = token.indexOf("=")
     const given = eq >= 0 ? token.slice(2, eq) : token.slice(2)
     const matches = longs.includes(given) ? [given] : longs.filter((name) => name.startsWith(given))
-    if (matches.length > 1) return { error: `ambiguous option: ${token} could match ${matches.map((m) => `--${m}`).join(', ')}` }
+    if (matches.length > 1) return { error: `ambiguous option: ${token} could match ${matches.map((m) => `--${m}`).join(", ")}` }
     if (matches.length === 0) {
       unrecognized.push(token)
       continue
     }
-    if (matches[0] === 'help') {
-      if (eq >= 0) return { error: 'argument -h/--help: ignored explicit argument' + ` '${token.slice(eq + 1)}'` }
+    if (matches[0] === "help") {
+      if (eq >= 0) return { error: "argument -h/--help: ignored explicit argument" + ` '${token.slice(eq + 1)}'` }
       return { help: true }
     }
-    if (matches[0] === 'staged') {
-      if (eq >= 0) return { error: 'argument --staged: ignored explicit argument' + ` '${token.slice(eq + 1)}'` }
+    if (matches[0] === "staged") {
+      if (eq >= 0) return { error: "argument --staged: ignored explicit argument" + ` '${token.slice(eq + 1)}'` }
       staged = true
       continue
     }
     baseGiven = true
     if (eq >= 0) base = token.slice(eq + 1)
     else if (i + 1 < argv.length && !looksLikeOption(argv[i + 1])) base = argv[++i]
-    else return { error: 'argument --base: expected one argument' }
+    else return { error: "argument --base: expected one argument" }
   }
-  if (unrecognized.length) return { error: `unrecognized arguments: ${unrecognized.join(' ')}` }
-  if (staged && (baseGiven || files.length)) return { error: 'argument --staged: not allowed with --base or files' }
+  if (unrecognized.length) return { error: `unrecognized arguments: ${unrecognized.join(" ")}` }
+  if (staged && (baseGiven || files.length)) return { error: "argument --staged: not allowed with --base or files" }
   return { base, files, staged }
 }
 
 // 명령 본체. stdout 과 stderr 에 직접 쓰고 종료 코드를 돌려준다. argv 는 명령 이름 뒤의 인자다.
 export function main(argv: string[]): number {
   const parsed = parseArgs(argv)
-  if ('help' in parsed) {
+  if ("help" in parsed) {
     write(1, HELP)
     return 0
   }
-  if ('error' in parsed) {
+  if ("error" in parsed) {
     write(2, `${USAGE}check-diff.ts: error: ${parsed.error}\n`)
     return 2
   }
   const { base, files } = parsed
 
-  const top = git(['rev-parse', '--show-toplevel'])
-  if (top.status !== 0) return fail('git 저장소 안에서 돌린다')
+  const top = git(["rev-parse", "--show-toplevel"])
+  if (top.status !== 0) return fail("git 저장소 안에서 돌린다")
   const root = pyStrip(top.stdout)
   if (parsed.staged) return checkStaged(root)
 
-  const mb = git(['merge-base', base, 'HEAD'])
+  const mb = git(["merge-base", base, "HEAD"])
   if (mb.status !== 0) return fail(`기준을 찾지 못했다: ${base}`)
   const mergeBase = pyStrip(mb.stdout)
 
   const paths = files.length ? files : changedMarkdown(root, mergeBase)
   for (const p of paths) {
     if (!isFile(p)) return fail(`대상이 없다: ${p}`)
-    if (!p.endsWith('.md')) return fail(`확장자가 .md 가 아니다: ${p}`)
+    if (!p.endsWith(".md")) return fail(`확장자가 .md 가 아니다: ${p}`)
   }
   if (!paths.length) {
     write(1, `통과: ${base} 이후 바뀐 .md 가 없다\n`)
@@ -282,7 +282,7 @@ export function main(argv: string[]): number {
     }
   }
 
-  write(1, `## 이번 변경 (${base} 이후 더한 줄)\n${fresh.length ? fresh.join('\n') : '발견 없음'}\n\n## 기존 줄 (참고. 종료 코드에 넣지 않는다)\n${old.length ? old.join('\n') : '발견 없음'}\n`)
+  write(1, `## 이번 변경 (${base} 이후 더한 줄)\n${fresh.length ? fresh.join("\n") : "발견 없음"}\n\n## 기존 줄 (참고. 종료 코드에 넣지 않는다)\n${old.length ? old.join("\n") : "발견 없음"}\n`)
   return status
 }
 
@@ -290,18 +290,18 @@ type Staged = { path: string; old: string | null; added: boolean }
 
 // 인덱스에 더했거나 바꿨거나 이름을 바꿨거나 종류가 바뀐 .md. 경로는 저장소 루트 기준이다. 읽지 못하면 null
 function stagedMarkdown(root: string): Staged[] | null {
-  const done = spawnSync('git', ['diff', '--cached', '--name-status', '-z', '-M', '--diff-filter=AMRT', '--', '*.md'], { cwd: root, encoding: 'utf8', maxBuffer: MAX_BUFFER })
+  const done = spawnSync("git", ["diff", "--cached", "--name-status", "-z", "-M", "--diff-filter=AMRT", "--", "*.md"], { cwd: root, encoding: "utf8", maxBuffer: MAX_BUFFER })
   if (done.status !== 0) return null
   // -z 출력은 「상태\0경로\0」 이고, 이름을 바꾼 항목은 「R<점수>\0옛 경로\0새 경로\0」 다
-  const tokens = (done.stdout ?? '').split('\0')
+  const tokens = (done.stdout ?? "").split("\0")
   const found: Staged[] = []
   for (let i = 0; i < tokens.length;) {
     const status = tokens[i++]
     if (!status) continue
-    const old = status.startsWith('R') ? tokens[i++] : null
+    const old = status.startsWith("R") ? tokens[i++] : null
     const path = tokens[i++]
     // 종류가 바뀐 항목(T, 심볼릭 링크가 일반 파일이 된 것)은 새 파일처럼 모든 줄을 본다
-    if (path) found.push({ path, old, added: status.startsWith('A') || status.startsWith('T') })
+    if (path) found.push({ path, old, added: status.startsWith("A") || status.startsWith("T") })
   }
   return found
 }
@@ -310,11 +310,11 @@ function stagedMarkdown(root: string): Staged[] | null {
 function regularEntries(root: string, paths: string[]): Map<string, string> | null {
   const regular = new Map<string, string>()
   for (let at = 0; at < paths.length; at += CHUNK) {
-    const done = spawnSync('git', ['--literal-pathspecs', 'ls-files', '-s', '-z', '--', ...paths.slice(at, at + CHUNK)], { cwd: root, encoding: 'utf8', maxBuffer: MAX_BUFFER })
+    const done = spawnSync("git", ["--literal-pathspecs", "ls-files", "-s", "-z", "--", ...paths.slice(at, at + CHUNK)], { cwd: root, encoding: "utf8", maxBuffer: MAX_BUFFER })
     if (done.status !== 0) return null
     // 「모드 SP 해시 SP 단계 TAB 경로」
-    for (const row of (done.stdout ?? '').split('\0')) {
-      const tab = row.indexOf('\t')
+    for (const row of (done.stdout ?? "").split("\0")) {
+      const tab = row.indexOf("\t")
       const m = /^100(?:644|755) ([0-9a-f]+) 0$/.exec(row.slice(0, Math.max(tab, 0)))
       if (m) regular.set(row.slice(tab + 1), m[1])
     }
@@ -329,7 +329,7 @@ type StagedChange = { lines: Set<number>; replaced: Map<number, number> }
 function stagedChange(root: string, item: Staged): StagedChange | null {
   const paths = item.old === null ? [item.path] : [item.old, item.path]
   // textconv 는 끈다. 변환한 글의 줄 번호는 검사기가 읽는 원문(readBlobs)의 줄 번호와 다르다
-  const done = git(['--literal-pathspecs', 'diff', '--cached', '-U0', '-M', '--no-color', '--no-ext-diff', '--no-textconv', '--', ...paths], root)
+  const done = git(["--literal-pathspecs", "diff", "--cached", "-U0", "-M", "--no-color", "--no-ext-diff", "--no-textconv", "--", ...paths], root)
   if (done.status !== 0) return null
   const lines = new Set<number>()
   const replaced = new Map<number, number>()
@@ -353,15 +353,15 @@ function readBlobs(root: string, hashes: string[]): Buffer[] | null {
   const blobs: Buffer[] = []
   for (let from = 0; from < hashes.length; from += CHUNK) {
     const part = hashes.slice(from, from + CHUNK)
-    const done = spawnSync('git', ['cat-file', '--batch'], { cwd: root, input: part.map((hash) => `${hash}\n`).join(''), maxBuffer: MAX_BUFFER })
+    const done = spawnSync("git", ["cat-file", "--batch"], { cwd: root, input: part.map((hash) => `${hash}\n`).join(""), maxBuffer: MAX_BUFFER })
     if (done.status !== 0) return null
     const data = done.stdout as Buffer
     let at = 0
     for (const hash of part) {
       const end = data.indexOf(0x0a, at)
       if (end < 0) return null
-      const [name, kind, size] = data.subarray(at, end).toString('utf8').split(' ')
-      if (name !== hash || kind !== 'blob' || !/^\d+$/.test(size ?? '')) return null
+      const [name, kind, size] = data.subarray(at, end).toString("utf8").split(" ")
+      if (name !== hash || kind !== "blob" || !/^\d+$/.test(size ?? "")) return null
       const start = end + 1
       blobs.push(data.subarray(start, start + Number(size)))
       at = start + Number(size) + 1
@@ -372,15 +372,15 @@ function readBlobs(root: string, hashes: string[]): Buffer[] | null {
 
 // HEAD 의 추적 중인 .md 줄. 첫 커밋이면 'no-head'. 읽지 못하면 null.
 // 줄 나눔은 검사기와 같다. 필터와 인코딩 변환을 타지 않은 blob 을 한 번에 읽는다.
-function headMarkdownLines(root: string): Set<string> | 'no-head' | null {
-  if (git(['rev-parse', '--verify', '--quiet', 'HEAD'], root).status !== 0) return 'no-head'
-  const listed = spawnSync('git', ['ls-tree', '-r', '-z', 'HEAD'], { cwd: root, encoding: 'utf8', maxBuffer: MAX_BUFFER })
+function headMarkdownLines(root: string): Set<string> | "no-head" | null {
+  if (git(["rev-parse", "--verify", "--quiet", "HEAD"], root).status !== 0) return "no-head"
+  const listed = spawnSync("git", ["ls-tree", "-r", "-z", "HEAD"], { cwd: root, encoding: "utf8", maxBuffer: MAX_BUFFER })
   if (listed.status !== 0) return null
   const hashes: string[] = []
-  for (const rec of (listed.stdout ?? '').split('\0')) {
+  for (const rec of (listed.stdout ?? "").split("\0")) {
     if (!rec) continue
-    const tab = rec.indexOf('\t')
-    if (tab < 0 || !rec.slice(tab + 1).endsWith('.md')) continue
+    const tab = rec.indexOf("\t")
+    if (tab < 0 || !rec.slice(tab + 1).endsWith(".md")) continue
     const meta = /^100(?:644|755) blob ([0-9a-f]+)$/.exec(rec.slice(0, tab))
     if (meta) hashes.push(meta[1])
   }
@@ -441,7 +441,7 @@ function copyAllowFiles(root: string, tmp: string, path: string, done: Set<strin
         copyFileSync(source, join(tmp, dir, ALLOW_FILE))
       }
     }
-    if (dir === '.') return
+    if (dir === ".") return
   }
 }
 
@@ -456,22 +456,22 @@ function findingOf(row: string, paths: string[]): { path: string; line: number }
   return null
 }
 
-type Identity = { kind: 'term'; term: string } | { kind: 'mark'; level: string; code: string } | { kind: 'hint'; code: string }
+type Identity = { kind: "term"; term: string } | { kind: "mark"; level: string; code: string } | { kind: "hint"; code: string }
 
 // 발견 줄의 종류. 제안 줄은 바로 위 발견을 따라가고, 그 자체는 발견이 아니다
 function findingIdentity(row: string): Identity | null {
   const banned = BANNED_ROW.exec(row)
-  if (banned) return { kind: 'term', term: banned[1] }
+  if (banned) return { kind: "term", term: banned[1] }
   const mark = /  (실패|경고) \[([A-Z]+)\]/.exec(row)
-  if (mark) return { kind: 'mark', level: mark[1], code: mark[2] }
+  if (mark) return { kind: "mark", level: mark[1], code: mark[2] }
   const hint = /  제안 \[([A-Z]+)\]/.exec(row)
-  if (hint) return { kind: 'hint', code: hint[1] }
+  if (hint) return { kind: "hint", code: hint[1] }
   return null
 }
 
 function identityKey(id: Identity): string | null {
-  if (id.kind === 'term') return `term:${id.term}`
-  if (id.kind === 'mark') return `${id.level}:${id.code}`
+  if (id.kind === "term") return `term:${id.term}`
+  if (id.kind === "mark") return `${id.level}:${id.code}`
   return null
 }
 
@@ -486,11 +486,11 @@ function takePrior(bag: Map<number, Map<string, number>> | undefined, line: numb
 
 // HEAD 에 있는 일반 파일 blob 의 해시. 없거나 읽지 못하면 null
 function headBlobHash(root: string, path: string): string | null {
-  const done = spawnSync('git', ['--literal-pathspecs', 'ls-tree', '-z', 'HEAD', '--', path], { cwd: root, encoding: 'utf8', maxBuffer: MAX_BUFFER })
+  const done = spawnSync("git", ["--literal-pathspecs", "ls-tree", "-z", "HEAD", "--", path], { cwd: root, encoding: "utf8", maxBuffer: MAX_BUFFER })
   if (done.status !== 0) return null
-  const rec = (done.stdout ?? '').split('\0').find(Boolean)
+  const rec = (done.stdout ?? "").split("\0").find(Boolean)
   if (!rec) return null
-  const tab = rec.indexOf('\t')
+  const tab = rec.indexOf("\t")
   const meta = /^100(?:644|755) blob ([0-9a-f]+)$/.exec(rec.slice(0, Math.max(tab, 0)))
   return meta ? meta[1] : null
 }
@@ -498,7 +498,7 @@ function headBlobHash(root: string, path: string): string | null {
 type Prior = Map<string, Map<number, Map<string, number>>>
 
 // 짝이 되는 HEAD 줄의 발견 수. 키는 스테이징된 경로다. 문서를 읽지 못하면 null, 검사기가 죽으면 'checker'
-function priorFindings(root: string, jobs: { path: string; oldPath: string }[]): Prior | 'checker' | null {
+function priorFindings(root: string, jobs: { path: string; oldPath: string }[]): Prior | "checker" | null {
   const oldPaths = [...new Set(jobs.map((job) => job.oldPath))]
   const hashes: string[] = []
   for (const oldPath of oldPaths) {
@@ -508,10 +508,10 @@ function priorFindings(root: string, jobs: { path: string; oldPath: string }[]):
   }
   const blobs = readBlobs(root, hashes)
   if (blobs === null) return null
-  const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'korean-check-head-')))
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "korean-check-head-")))
   try {
     // 예외 파일 찾기는 .git 이 있는 폴더에서 멈춘다. 임시 폴더 밖으로 올라가지 않게 표시만 둔다
-    mkdirSync(join(tmp, '.git'))
+    mkdirSync(join(tmp, ".git"))
     const copied = new Set<string>()
     oldPaths.forEach((oldPath, index) => {
       mkdirSync(dirname(join(tmp, oldPath)), { recursive: true })
@@ -528,9 +528,9 @@ function priorFindings(root: string, jobs: { path: string; oldPath: string }[]):
       )
       if (code === 2) {
         write(2, err || `check-diff: 검사기가 돌지 못했다: ${script}\n`)
-        return 'checker'
+        return "checker"
       }
-      for (const row of out.map((line) => (line.startsWith('./') ? line.slice(2) : line))) {
+      for (const row of out.map((line) => (line.startsWith("./") ? line.slice(2) : line))) {
         const found = findingOf(row, paths)
         if (!found) continue
         const key = findingIdentity(row)
@@ -561,19 +561,19 @@ function checkStaged(root: string): number {
     throw e
   }
   const listed = stagedMarkdown(root)?.filter((item) => !isExcluded(item.path, exclusions)) ?? null
-  if (listed === null) return fail('스테이징된 파일을 읽지 못했다')
+  if (listed === null) return fail("스테이징된 파일을 읽지 못했다")
   const regular = regularEntries(
     root,
     listed.map((item) => item.path),
   )
-  if (regular === null) return fail('스테이징된 파일의 종류를 읽지 못했다')
+  if (regular === null) return fail("스테이징된 파일의 종류를 읽지 못했다")
   const rules = rulesPath()
   let items = listed.filter((item) => regular.has(item.path) && !sameFile(join(root, item.path), rules))
   if (!items.length) return 0
 
   const added = new Map<string, Set<number> | null>()
   const replaced = new Map<string, Map<number, number>>()
-  const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'korean-check-staged-')))
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "korean-check-staged-")))
   try {
     // 스테이징된 내용을 git 에 저장된 그대로 한 번에 읽는다. checkout-index 로 풀면 smudge 필터와 인코딩 변환을 타서
     // 커밋될 내용과 달라지거나 풀지 못한다. git 은 저장소 루트에서 부르고 임시 폴더에서는 부르지 않는다
@@ -581,7 +581,7 @@ function checkStaged(root: string): number {
       root,
       items.map((item) => regular.get(item.path) as string),
     )
-    if (blobs === null) return fail('스테이징된 내용을 읽지 못했다')
+    if (blobs === null) return fail("스테이징된 내용을 읽지 못했다")
     const blobOf = new Map<string, Buffer>()
     items.forEach((item, i) => {
       mkdirSync(dirname(join(tmp, item.path)), { recursive: true })
@@ -591,7 +591,7 @@ function checkStaged(root: string): number {
     items = items.filter((item) => !isRulesFile(join(tmp, item.path)))
     if (!items.length) return 0
     // 예외 파일 찾기는 .git 이 있는 폴더에서 멈춘다. 임시 폴더 밖으로 올라가지 않게 표시만 둔다
-    mkdirSync(join(tmp, '.git'))
+    mkdirSync(join(tmp, ".git"))
     const copied = new Set<string>()
     let needsKnown = false
     for (const item of items) {
@@ -608,9 +608,9 @@ function checkStaged(root: string): number {
       copyAllowFiles(root, tmp, item.path, copied)
     }
     const known = needsKnown ? headMarkdownLines(root) : new Set<string>()
-    if (known === null) return fail('HEAD 의 문서를 읽지 못했다')
+    if (known === null) return fail("HEAD 의 문서를 읽지 못했다")
     const copiedLines = new Map<string, Set<number>>()
-    if (needsKnown && known !== 'no-head') {
+    if (needsKnown && known !== "no-head") {
       for (const item of items) {
         const scope = added.get(item.path)
         if (scope !== null && scope !== undefined && scope.size === 0) continue
@@ -620,11 +620,11 @@ function checkStaged(root: string): number {
       }
     }
     let prior: Prior = new Map()
-    if (replaced.size && known !== 'no-head') {
+    if (replaced.size && known !== "no-head") {
       const jobs = items.filter((item) => replaced.has(item.path)).map((item) => ({ path: item.path, oldPath: item.old ?? item.path }))
       const found = priorFindings(root, jobs)
-      if (found === null) return fail('HEAD 의 문서를 읽지 못했다')
-      if (found === 'checker') return 2
+      if (found === null) return fail("HEAD 의 문서를 읽지 못했다")
+      if (found === "checker") return 2
       prior = found
     }
 
@@ -647,7 +647,7 @@ function checkStaged(root: string): number {
         write(2, err || `check-diff: 검사기가 돌지 못했다: ${script}\n`)
         return 2
       }
-      for (const row of out.map((line) => (line.startsWith('./') ? line.slice(2) : line))) {
+      for (const row of out.map((line) => (line.startsWith("./") ? line.slice(2) : line))) {
         const found = findingOf(row, paths)
         if (!found) continue
         const scope = added.get(found.path)
@@ -658,7 +658,7 @@ function checkStaged(root: string): number {
         }
         const id = findingIdentity(row)
         const oldLine = replaced.get(found.path)?.get(found.line)
-        if (id?.kind === 'hint') {
+        if (id?.kind === "hint") {
           if (carried.has(`${found.path}:${found.line}:${id.code}`)) kept.push(row)
           else fresh.push(row)
           continue
@@ -666,7 +666,7 @@ function checkStaged(root: string): number {
         const key = id ? identityKey(id) : null
         if (key !== null && oldLine !== undefined && takePrior(prior.get(found.path), oldLine, key)) {
           kept.push(row)
-          if (id?.kind === 'mark') carried.add(`${found.path}:${found.line}:${id.code}`)
+          if (id?.kind === "mark") carried.add(`${found.path}:${found.line}:${id.code}`)
           continue
         }
         fresh.push(row)
@@ -681,9 +681,9 @@ function checkStaged(root: string): number {
       const hints = terms.filter((term) => advice.has(term)).map((term) => `권장 표현: "${term}" → ${advice.get(term)}`)
       parts.push(...fresh, ...hints)
     }
-    if (kept.length) parts.push('## 바꾸기 전 줄에 있던 발견 (참고. 종료 코드에 넣지 않는다)', ...kept)
-    if (moved.length) parts.push('## 옮기거나 복사한 줄 (참고. 종료 코드에 넣지 않는다)', ...moved)
-    write(1, `${parts.join('\n')}\n`)
+    if (kept.length) parts.push("## 바꾸기 전 줄에 있던 발견 (참고. 종료 코드에 넣지 않는다)", ...kept)
+    if (moved.length) parts.push("## 옮기거나 복사한 줄 (참고. 종료 코드에 넣지 않는다)", ...moved)
+    write(1, `${parts.join("\n")}\n`)
     return fresh.some(isFailure) ? 1 : 0
   } finally {
     rmSync(tmp, { recursive: true, force: true })

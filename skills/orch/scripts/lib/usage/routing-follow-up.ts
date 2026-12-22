@@ -1,29 +1,29 @@
-import { apiTarget } from '../github/gh.ts'
-import { github, jsonResult } from '../github/port.ts'
+import { apiTarget } from "../github/gh.ts"
+import { github, jsonResult } from "../github/port.ts"
 
 export const FOLLOW_UP_MS = 14 * 86_400_000
 const PAGE_SIZE = 100
 const MAX_PAGES = 10
 const MAX_DETAILS = 100
 const RECHECK_MS = 60 * 60_000
-export type FollowUp = { state: 'observing' | 'unavailable' | 'complete'; checked_at: string | null; prs: number[] }
+export type FollowUp = { state: "observing" | "unavailable" | "complete"; checked_at: string | null; prs: number[] }
 export type OriginalMerge = { repo: string; pr: number; merged_at: string | null; merge_sha?: string; follow_up?: FollowUp }
 export type FollowUpUpdate = { original: OriginalMerge; merge_sha?: string; follow_up: FollowUp }
 type Target = { host: string; slug: string }
 type Candidate = { pr: number; merged: number; title: string; body: string }
-const sha = (input: unknown): input is string => typeof input === 'string' && /^[a-f0-9]{40}$/i.test(input)
-const timestamp = (value: unknown): number => (typeof value === 'string' ? Date.parse(value) : NaN)
+const sha = (input: unknown): input is string => typeof input === "string" && /^[a-f0-9]{40}$/i.test(input)
+const timestamp = (value: unknown): number => (typeof value === "string" ? Date.parse(value) : NaN)
 const correction = /\b(?:revert(?:s|ed|ing)?|fix(?:es|ed|ing)?|bugfix|hotfix|regression|roll(?:s|ed|ing)? back|rollback)\b|되돌[림리렸]|롤백|결함\s*수정|오류\s*수정|버그\s*수정|회귀\s*수정/
 
 function refersTo(text: string, original: OriginalMerge, target: Target): boolean {
   const references = text
     .replace(/https?:\/\/[^\s)>]+/gi, (url) => {
       const link = /^(https?:\/\/[^/]+)\/([^/]+\/[^/]+)\/(pull|commit)\/([\w]+)(?:[/?#]|$)/i.exec(url)
-      if (!link || link[1].split('://')[1].toLowerCase() !== target.host.toLowerCase() || link[2].toLowerCase() !== target.slug.toLowerCase()) return ''
-      return link[3].toLowerCase() === 'pull' ? `#${link[4]}` : link[4]
+      if (!link || link[1].split("://")[1].toLowerCase() !== target.host.toLowerCase() || link[2].toLowerCase() !== target.slug.toLowerCase()) return ""
+      return link[3].toLowerCase() === "pull" ? `#${link[4]}` : link[4]
     })
-    .replace(/([\w.-]+\/[\w.-]+)#(\d+)/g, (_, repo: string, pr: string) => (repo.toLowerCase() === target.slug.toLowerCase() ? `#${pr}` : ''))
-  return new RegExp(`(?:^|[^\\w/])#${original.pr}(?!\\d)`).test(references) || (!!original.merge_sha && new RegExp(`\\b${original.merge_sha}\\b`, 'i').test(references))
+    .replace(/([\w.-]+\/[\w.-]+)#(\d+)/g, (_, repo: string, pr: string) => (repo.toLowerCase() === target.slug.toLowerCase() ? `#${pr}` : ""))
+  return new RegExp(`(?:^|[^\\w/])#${original.pr}(?!\\d)`).test(references) || (!!original.merge_sha && new RegExp(`\\b${original.merge_sha}\\b`, "i").test(references))
 }
 
 export function followsUp(original: OriginalMerge, target: Target, candidate: Candidate, commits: string[] = []): boolean {
@@ -51,17 +51,17 @@ function listCandidates(repo: string, target: Target, oldest: number, latest: nu
   let updated = Infinity
   for (let page = 1; page <= MAX_PAGES; page++) {
     const rows = rest<Array<Record<string, unknown>>>(repo, target, `pulls?state=closed&sort=updated&direction=desc&per_page=${PAGE_SIZE}&page=${page}`, false)
-    if (!Array.isArray(rows) || rows.length > PAGE_SIZE) throw new Error('후속 PR 목록 형식 오류')
+    if (!Array.isArray(rows) || rows.length > PAGE_SIZE) throw new Error("후속 PR 목록 형식 오류")
     for (const row of rows) {
       const at = timestamp(row?.updated_at)
       const merged = timestamp(row?.merged_at)
       if (!row || !Number.isSafeInteger(row.number) || seen.has(Number(row.number)) || !Number.isFinite(at) || at > updated || (row.merged_at !== null && (!Number.isFinite(merged) || merged > at)))
-        throw new Error('후속 PR 목록 범위 오류')
+        throw new Error("후속 PR 목록 범위 오류")
       seen.add(Number(row.number))
       updated = at
       if (merged > oldest && merged <= latest) {
-        if (typeof row.title !== 'string' || (row.body !== null && typeof row.body !== 'string')) throw new Error('후속 PR 연결 정보 누락')
-        candidates.push({ pr: Number(row.number), merged, title: row.title, body: row.body ?? '' })
+        if (typeof row.title !== "string" || (row.body !== null && typeof row.body !== "string")) throw new Error("후속 PR 연결 정보 누락")
+        candidates.push({ pr: Number(row.number), merged, title: row.title, body: row.body ?? "" })
       }
     }
     if (rows.length < PAGE_SIZE || updated <= oldest) return { candidates, coveredAfter: -Infinity }
@@ -71,28 +71,28 @@ function listCandidates(repo: string, target: Target, oldest: number, latest: nu
 
 function commitMessages(repo: string, target: Target, pr: number): string[] {
   const pages = rest<Array<Array<{ commit?: { message?: unknown } }>>>(repo, target, `pulls/${pr}/commits?per_page=100`, true)
-  if (!Array.isArray(pages) || !pages.length || !pages.every(Array.isArray)) throw new Error('후속 PR 커밋 목록 형식 오류')
+  if (!Array.isArray(pages) || !pages.length || !pages.every(Array.isArray)) throw new Error("후속 PR 커밋 목록 형식 오류")
   const commits = pages.flat()
-  if (!commits.length || commits.length >= 250 || commits.some((row) => typeof row?.commit?.message !== 'string')) throw new Error('후속 PR 커밋 조회 범위 오류')
+  if (!commits.length || commits.length >= 250 || commits.some((row) => typeof row?.commit?.message !== "string")) throw new Error("후속 PR 커밋 조회 범위 오류")
   return commits.map((row) => row.commit!.message as string)
 }
 
 function readMergeSha(repo: string, target: Target, original: OriginalMerge): string {
   const result = jsonResult<{ mergeCommit?: { oid?: unknown }; state?: string; mergedAt?: string; url?: string }>(
-    github().pulls.viewJson(String(original.pr), 'mergeCommit,state,mergedAt,url', options(repo)),
+    github().pulls.viewJson(String(original.pr), "mergeCommit,state,mergedAt,url", options(repo)),
   )
   if (!result.ok) throw new Error(result.error)
   const { mergeCommit, state, mergedAt, url } = result.data
   const found = url && apiTarget(url)
   if (
-    state !== 'MERGED' ||
+    state !== "MERGED" ||
     timestamp(mergedAt) !== timestamp(original.merged_at) ||
     !sha(mergeCommit?.oid) ||
     !found ||
     found.host.toLowerCase() !== target.host.toLowerCase() ||
     found.slug.toLowerCase() !== target.slug.toLowerCase()
   )
-    throw new Error('원 PR 머지 SHA 확인 실패')
+    throw new Error("원 PR 머지 SHA 확인 실패")
   return mergeCommit.oid
 }
 
@@ -103,8 +103,8 @@ export function observeFollowUps(repo: string, records: OriginalMerge[], now: nu
       return (
         Number.isFinite(merged) &&
         merged <= now &&
-        row.follow_up?.state !== 'complete' &&
-        (row.follow_up?.state !== 'observing' || !row.follow_up.checked_at || now >= merged + FOLLOW_UP_MS || now >= timestamp(row.follow_up.checked_at) + RECHECK_MS)
+        row.follow_up?.state !== "complete" &&
+        (row.follow_up?.state !== "observing" || !row.follow_up.checked_at || now >= merged + FOLLOW_UP_MS || now >= timestamp(row.follow_up.checked_at) + RECHECK_MS)
       )
     })
     .sort((a, b) => timestamp(b.merged_at) - timestamp(a.merged_at))
@@ -113,12 +113,12 @@ export function observeFollowUps(repo: string, records: OriginalMerge[], now: nu
   const unavailable = (original: OriginalMerge, merge_sha = original.merge_sha): FollowUpUpdate => ({
     original,
     ...(merge_sha ? { merge_sha } : {}),
-    follow_up: { state: 'unavailable', checked_at, prs: [] },
+    follow_up: { state: "unavailable", checked_at, prs: [] },
   })
   let target: Target | null
   try {
-    const result = jsonResult<{ url?: string }>(github().repos.info(null, 'url', options(repo)))
-    target = result.ok && result.data.url ? apiTarget(result.data.url.replace(/\/?$/, '/')) : null
+    const result = jsonResult<{ url?: string }>(github().repos.info(null, "url", options(repo)))
+    target = result.ok && result.data.url ? apiTarget(result.data.url.replace(/\/?$/, "/")) : null
   } catch {
     target = null
   }
@@ -155,7 +155,7 @@ export function observeFollowUps(repo: string, records: OriginalMerge[], now: nu
           continue
         }
         if (!messages.has(candidate.pr)) {
-          if (++details > MAX_DETAILS) throw new Error('후속 PR 상세 조회 한도 도달')
+          if (++details > MAX_DETAILS) throw new Error("후속 PR 상세 조회 한도 도달")
           messages.set(candidate.pr, commitMessages(repo, target, candidate.pr))
         }
         if (followsUp(withSha, target, candidate, messages.get(candidate.pr))) prs.add(candidate.pr)
@@ -163,7 +163,7 @@ export function observeFollowUps(repo: string, records: OriginalMerge[], now: nu
       updates.push({
         original,
         merge_sha: oid,
-        follow_up: { state: now < merged + FOLLOW_UP_MS ? 'observing' : 'complete', checked_at, prs: [...prs].sort((a, b) => a - b) },
+        follow_up: { state: now < merged + FOLLOW_UP_MS ? "observing" : "complete", checked_at, prs: [...prs].sort((a, b) => a - b) },
       })
     } catch {
       updates.push(unavailable(original, oid))

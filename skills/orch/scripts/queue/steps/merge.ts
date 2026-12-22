@@ -1,40 +1,40 @@
 // 머지 전 조건 확인, 머지와 원격 브랜치 정리.
 
-import { appendFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { ConfigError } from '../../lib/config.ts'
-import { fire } from '../../lib/coordinator/events.ts'
-import { clearHookUpdateLimit } from '../../lib/queue/hook-update-limit.ts'
-import { apiTarget, isOwnPr, ownAuthors } from '../../lib/github/gh.ts'
-import { github } from '../../lib/github/port.ts'
-import { reviewCapAckLine } from '../../lib/review/review-bot.ts'
-import type { Reason } from '../../core/merge-readiness.ts'
-import type { ConditionKind } from '../../lib/pr/merge-readiness.ts'
-import { oneLine, short } from '../../lib/output.ts'
-import { makeParent, pathOf } from '../../lib/paths.ts'
-import { NO_LIMIT_MS, RunDeadline, runInherit, stopping, withRunDeadline } from '../../lib/proc.ts'
-import { TURN_PHASES } from '../../lib/queue/queue-turn.ts'
-import { queueChecks, sortedCheckNames } from './checks.ts'
-import { askReadiness, gateReasons, holdWith, loadPr, refuseMergeHold } from './gate.ts'
-import type { GhPr, StepContext } from './model.ts'
-import { CheckStop, HeadChanged, NotReady, REJUDGE_LIMIT } from './model.ts'
-import type { StepState } from './model.ts'
-import { ownsQueueLock } from '../../lib/queue/queue-lock.ts'
-import { docsOnly, overlapFiles, overlapsDeferred } from './overlap.ts'
-import { eventContext, field, gatePr, githubBaseMerge, prEnv, prInput, turn } from './pr.ts'
-import { DEFAULT_MAX_WAIT, waitReview } from './review.ts'
-import { chomp, failed, git, log, nap, out, refuseWhenStopping, stop } from './runtime.ts'
-import { bringUpToDate, mergeForHook, remoteBase } from './update.ts'
-import { verifyMerged } from './verify.ts'
+import { appendFileSync } from "node:fs"
+import { join } from "node:path"
+import { ConfigError } from "../../lib/config.ts"
+import { fire } from "../../lib/coordinator/events.ts"
+import { clearHookUpdateLimit } from "../../lib/queue/hook-update-limit.ts"
+import { apiTarget, isOwnPr, ownAuthors } from "../../lib/github/gh.ts"
+import { github } from "../../lib/github/port.ts"
+import { reviewCapAckLine } from "../../lib/review/review-bot.ts"
+import type { Reason } from "../../core/merge-readiness.ts"
+import type { ConditionKind } from "../../lib/pr/merge-readiness.ts"
+import { oneLine, short } from "../../lib/output.ts"
+import { makeParent, pathOf } from "../../lib/paths.ts"
+import { NO_LIMIT_MS, RunDeadline, runInherit, stopping, withRunDeadline } from "../../lib/proc.ts"
+import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
+import { queueChecks, sortedCheckNames } from "./checks.ts"
+import { askReadiness, gateReasons, holdWith, loadPr, refuseMergeHold } from "./gate.ts"
+import type { GhPr, StepContext } from "./model.ts"
+import { CheckStop, HeadChanged, NotReady, REJUDGE_LIMIT } from "./model.ts"
+import type { StepState } from "./model.ts"
+import { ownsQueueLock } from "../../lib/queue/queue-lock.ts"
+import { docsOnly, overlapFiles, overlapsDeferred } from "./overlap.ts"
+import { eventContext, field, gatePr, githubBaseMerge, prEnv, prInput, turn } from "./pr.ts"
+import { DEFAULT_MAX_WAIT, waitReview } from "./review.ts"
+import { chomp, failed, git, log, nap, out, refuseWhenStopping, stop } from "./runtime.ts"
+import { bringUpToDate, mergeForHook, remoteBase } from "./update.ts"
+import { verifyMerged } from "./verify.ts"
 
 export async function processPr(stepContext: StepContext, state: StepState, item: string): Promise<void> {
   const o = state.o
-  const colon = item.indexOf(':')
+  const colon = item.indexOf(":")
   const n = colon >= 0 ? item.slice(0, colon) : item
   // `PR:명령` 은 이벤트가 아니라 before-merge 다음에 따로 돈다.
   // 콜론 뒤가 비면 일회성 명령은 돌리지 않는다. 콜론이 없으면 null 이다
   const prCommand = colon >= 0 ? item.slice(colon + 1) : null
-  if ((await loadPr(stepContext, state, n)) === 'merged') return
+  if ((await loadPr(stepContext, state, n)) === "merged") return
   const p = state.p
   // 넘긴 PR 은 상주 루프가 판정한 HEAD 일 때만 머지한다. 그 뒤 push 된 커밋은 판정을 거치지 않았다(steps/join.ts)
   if (state.expectHead !== null && p.ph !== state.expectHead) {
@@ -45,14 +45,14 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   p.beforeHead = null
   p.judgments = 0
   state.gateWait.review = 0
-  if (state.mode === 'quick') {
+  if (state.mode === "quick") {
     const clash = overlapsDeferred(stepContext, state)
     if (clash) throw new NotReady(clash)
   }
   const declined = await readyToMerge(stepContext, state, prCommand)
 
   // 머지 뒤에는 merge-base 가 바뀌어 문서 PR 인지 다시 판정할 수 없다. 머지 전에 정한다
-  const kind = o.docsGlob && docsOnly(stepContext, state) ? 'docs' : 'code'
+  const kind = o.docsGlob && docsOnly(stepContext, state) ? "docs" : "code"
   refuseWhenStopping(n)
   if (state.queueLock && !ownsQueueLock(state.queueLock, state.queueLockToken)) stop(`${n} 머지 큐 잠금을 잃었다`)
   await refuseMergeHold(stepContext, state, { refreshDraft: true })
@@ -62,14 +62,14 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   // 옛 명령은 stderr 를 stdout 에 합쳐 마지막 줄만 찍었다
   const last =
     chomp(output.stdout + output.stderr)
-      .split('\n')
-      .pop() ?? ''
+      .split("\n")
+      .pop() ?? ""
   // 짧은 출력은 gh 의 줄을 따로 내지 않는다. 머지하지 못하면 아래 STOP 의 이유로 붙인다(설계 DECISION21)
   if (last && !short()) out(last)
   let merged = false
   for (let i = 0; i < 3; i++) {
     await nap(stepContext, 5)
-    if ((await field(stepContext, state, n, 'state', '.state')) === 'MERGED') {
+    if ((await field(stepContext, state, n, "state", ".state")) === "MERGED") {
       merged = true
       break
     }
@@ -85,7 +85,7 @@ export async function processPr(stepContext: StepContext, state: StepState, item
     out(`경고: ${n} 합치기 요청 한도 기록을 지우지 못했다: ${(e as Error)?.message ?? String(e)}`)
   }
   // 머지 뒤 원격 추적 브랜치를 갱신해야 remove-worktree.ts 가 워크트리 커밋을 원격에 있다고 본다
-  git('fetch', '-q', 'origin')
+  git("fetch", "-q", "origin")
   const branch = !o.keepBranch && !p.cross ? deleteBranch(stepContext, state) : { retargeted: [], deleted: false }
   await afterMerge(stepContext, state, branch)
 }
@@ -94,10 +94,10 @@ function recordDeclined(state: StepState, notes: string[]): void {
   if (notes.length === 0) return
   for (const note of notes) out(note)
   const { n, ph } = state.p
-  const file = join(pathOf('queue', state.repoDir), `merge-${n}.log`)
+  const file = join(pathOf("queue", state.repoDir), `merge-${n}.log`)
   try {
     makeParent(file, state.repoDir)
-    appendFileSync(file, notes.map((note) => `${new Date().toISOString()} ${ph} ${note}\n`).join(''))
+    appendFileSync(file, notes.map((note) => `${new Date().toISOString()} ${ph} ${note}\n`).join(""))
   } catch (error) {
     out(`경고: ${n} 반영하지 않기로 한 봇 지적을 머지 기록에 쓰지 못했다: ${oneLine(String(error))}`)
     state.notifyFailed = true
@@ -105,17 +105,17 @@ function recordDeclined(state: StepState, notes: string[]): void {
 }
 
 function reportCapExceeded(notes: string[]): void {
-  for (const note of notes) if (note.startsWith('REVIEW-CAP-EXCEEDED ')) out(note)
+  for (const note of notes) if (note.startsWith("REVIEW-CAP-EXCEEDED ")) out(note)
 }
 
 // 옵션이 있으면 상한을 넘겼는지와 관계없이 머지 기록에 남긴다. 상한 초과가 아니어도 이유를 남기려는 것이다.
 function recordReviewCapAck(state: StepState): void {
-  const reason = state.o.reviewCapAck?.trim() ?? ''
+  const reason = state.o.reviewCapAck?.trim() ?? ""
   if (!reason) return
   const { n, ph } = state.p
   const note = reviewCapAckLine(n, reason)
   out(note)
-  const file = join(pathOf('queue', state.repoDir), `merge-${n}.log`)
+  const file = join(pathOf("queue", state.repoDir), `merge-${n}.log`)
   try {
     makeParent(file, state.repoDir)
     appendFileSync(file, `${new Date().toISOString()} ${ph} ${note}\n`)
@@ -146,8 +146,8 @@ async function followBaseMerge(stepContext: StepContext, state: StepState, error
   const p = state.p
   if (p.followed >= REJUDGE_LIMIT) throw error
   const current = await gatePr(stepContext, state, p.n)
-  if (current.state !== 'OPEN' || current.headRefOid === p.ph || !githubBaseMerge(state, current)) throw error
-  if (state.mode === 'quick') throw new NotReady(`GitHub 가 기준 브랜치를 합친 새 HEAD(${current.headRefOid.slice(0, 8)}) 의 체크를 기다려야 한다`)
+  if (current.state !== "OPEN" || current.headRefOid === p.ph || !githubBaseMerge(state, current)) throw error
+  if (state.mode === "quick") throw new NotReady(`GitHub 가 기준 브랜치를 합친 새 HEAD(${current.headRefOid.slice(0, 8)}) 의 체크를 기다려야 한다`)
   log(`${p.n} GitHub 가 기준 브랜치를 합친 HEAD ${current.headRefOid.slice(0, 8)} 에서 검사를 이어 간다(검사하던 HEAD ${p.ph.slice(0, 8)})`)
   p.ph = current.headRefOid
   p.followedHead = current.headRefOid
@@ -164,8 +164,8 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
     } catch (e) {
       // 체크를 넘지 못해도 스레드, 충돌, 통합 테스트 기록에 걸리는지 함께 보고 이유를 한 번에 낸다
       if (e instanceof CheckStop) {
-        const rest = await gateReasons(stepContext, state, 'none')
-        if (rest.reasons.length > 0) holdWith(state, [{ kind: 'ci', stage: 'ready', text: e.reason }, ...rest.reasons])
+        const rest = await gateReasons(stepContext, state, "none")
+        if (rest.reasons.length > 0) holdWith(state, [{ kind: "ci", stage: "ready", text: e.reason }, ...rest.reasons])
       }
       throw e
     }
@@ -173,7 +173,7 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
     const checks = await queueChecks(stepContext, state)
     // 한도로 실패한 리뷰 체크는 아래 알림 줄(자동 리뷰 한도, 코디네이터 리뷰로 대신)로 남는다
     const allowed = (checks?.allowedFailed ?? []).filter((name) => !checks?.quota.includes(name))
-    for (const name of sortedCheckNames(allowed).flatMap((name) => name.split('\n'))) {
+    for (const name of sortedCheckNames(allowed).flatMap((name) => name.split("\n"))) {
       if (name) out(`경고: ${n} 실패를 허용한 체크 ${name}`)
     }
     const gate = await waitForReview(stepContext, state, () => askReadiness(stepContext, state, { requireQuotaConfirmation: true }))
@@ -183,7 +183,7 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
     // 통합 테스트를 생략한 모듈은 머지 출력에 경고로 남긴다. base 가 움직여 다시 판정해도 같은 HEAD 면 한 번만 낸다
     if (p.beforeHead !== p.ph)
       for (const note of gate.notes) {
-        if (!note.startsWith('BOT-FINDING-DECLINED ') && !note.startsWith('REVIEW-CAP-ACK ') && !note.startsWith('REVIEW-CAP-EXCEEDED ')) out(`경고: ${n} ${note}`)
+        if (!note.startsWith("BOT-FINDING-DECLINED ") && !note.startsWith("REVIEW-CAP-ACK ") && !note.startsWith("REVIEW-CAP-EXCEEDED ")) out(`경고: ${n} ${note}`)
       }
 
     p.ov = []
@@ -191,13 +191,13 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
       const ov = overlapFiles(stepContext, state)
       if (ov === null) stop(`${n} 겹침 판정 실패(PR HEAD 나 base 를 받지 못했다)`)
       p.ov = ov
-      const listing = ov.join(' ')
+      const listing = ov.join(" ")
       if (!state.verify) {
         if (ov.length > 0) stop(`${n} 겹침: ${listing}`)
       } else {
         if (ov.length > 0) log(`${n} 겹침: ${listing}`)
-        if (o.verifyWhen !== 'overlap' || ov.length > 0) {
-          if (o.verifyWhen !== 'always' && o.docsGlob && docsOnly(stepContext, state)) {
+        if (o.verifyWhen !== "overlap" || ov.length > 0) {
+          if (o.verifyWhen !== "always" && o.docsGlob && docsOnly(stepContext, state)) {
             log(`${n} 문서만 바꿨다(--docs-glob). 합친 사본 검사 없이 머지한다`)
           } else {
             turn(stepContext, state, TURN_PHASES.verify)
@@ -210,7 +210,7 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
     // 같은 HEAD 에는 한 번만 낸다. base 가 움직여 다시 판정해도 HEAD 가 같으면 다시 내지 않는다
     if (p.beforeHead !== p.ph) {
       p.beforeHead = p.ph
-      if (prCommand !== null || state.hooks.has('before-merge')) turn(stepContext, state, TURN_PHASES.before)
+      if (prCommand !== null || state.hooks.has("before-merge")) turn(stepContext, state, TURN_PHASES.before)
       const before = await beforeMerge(stepContext, state, prCommand)
       // 핸들러가 base 합치기를 요청했다. 합친 뒤 HEAD 가 바뀌어 체크 대기부터 다시 돌고 새 HEAD 에서 before-merge 를 다시 낸다
       if (before.update !== null) {
@@ -222,19 +222,19 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
     // 같은 HEAD 에 재실행만 생겨도 캐시의 완료 결과로 머지하지 않는다. 머지 전 명령 뒤에 체크를 캐시 없이 다시 읽는다(fresh).
     // 읽은 체크에 HEAD 가 붙어 있어, 검사한 뒤 HEAD 가 바뀌었으면 이 물음이 HeadChanged 를 던진다
     // 공개 지식 검사는 head 가 그대로여도 base 가 움직이면 결과가 바뀐다. 머지 직전에 최신 base 로 다시 본다
-    const only: ConditionKind[] = ['ci', 'migration', 'plan', 'review', 'public']
+    const only: ConditionKind[] = ["ci", "migration", "plan", "review", "public"]
     let latest = await askReadiness(stepContext, state, { only, fresh: true, requireQuotaConfirmation: true })
-    if (latest.reasons.length > 0 && latest.reasons.every((reason) => reason.kind === 'review')) {
+    if (latest.reasons.length > 0 && latest.reasons.every((reason) => reason.kind === "review")) {
       latest = await waitForReview(stepContext, state, () => askReadiness(stepContext, state, { fresh: true, requireQuotaConfirmation: true }))
     }
     reportCapExceeded(latest.notes)
     if (latest.reasons.length) holdWith(state, latest.reasons)
     if (!p.cross) {
-      if (git('fetch', '-q', 'origin', p.branch).code !== 0) stop(`${n} 원격 브랜치 fetch 실패`)
-      const rh = git('rev-parse', '-q', '--verify', `origin/${p.branch}`).stdout.trim()
+      if (git("fetch", "-q", "origin", p.branch).code !== 0) stop(`${n} 원격 브랜치 fetch 실패`)
+      const rh = git("rev-parse", "-q", "--verify", `origin/${p.branch}`).stdout.trim()
       if (p.ph !== rh) stop(`${n} head 불일치 pr=${p.ph.slice(0, 8)} remote=${rh.slice(0, 8)}`)
     }
-    if (!p.judgedBase || remoteBase(stepContext, state) === p.judgedBase) return latest.notes.filter((note) => note.startsWith('BOT-FINDING-DECLINED '))
+    if (!p.judgedBase || remoteBase(stepContext, state) === p.judgedBase) return latest.notes.filter((note) => note.startsWith("BOT-FINDING-DECLINED "))
     log(`${n} 판정한 뒤 base(${p.base}) 가 움직였다. 새로 들어온 변경으로 다시 판정한다`)
   }
 }
@@ -242,7 +242,7 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
 // 검사 중인 gh 호출도 대기 한도 안에 끝낸다. 시간이 다 되면 마지막 판정의 보류 이유를 그대로 쓴다.
 async function waitForReview<T extends { reasons: Reason[]; notes: string[] }>(stepContext: StepContext, state: StepState, read: () => Promise<T>): Promise<T> {
   let latest = await read()
-  if (!latest.reasons.some((reason) => reason.kind === 'review' && reason.code !== 'review-quota-unconfirmed')) return latest
+  if (!latest.reasons.some((reason) => reason.kind === "review" && reason.code !== "review-quota-unconfirmed")) return latest
   const refresh = async () => (latest = await read())
   const waited = state.gateWait.review
   const left = Math.min(DEFAULT_MAX_WAIT, Number(state.o.reviewTimeout) * 60) - waited
@@ -267,41 +267,41 @@ export async function beforeMerge(stepContext: StepContext, state: StepState, pr
   const p = state.p
   const n = p.n
   const env = { ...prEnv(stepContext, state), GH_HOST: p.apiHost }
-  if (state.hooks.has('before-merge')) {
+  if (state.hooks.has("before-merge")) {
     const ctx = eventContext(stepContext, state)
     const input = { pr: prInput(stepContext, state), owner: p.owner, name: p.repo, last_of_task: o.lastOfTask.includes(n), has_pr_command: prCommand !== null }
-    const done = await fire('before-merge', input, ctx)
-    if (done.result === 'reject') stop(`${n} HOOK-REJECT`)
+    const done = await fire("before-merge", input, ctx)
+    if (done.result === "reject") stop(`${n} HOOK-REJECT`)
     if (failed(done)) stop(`${n} HOOK-FAIL`)
-    if (done.result === 'update') return { update: done.reason }
+    if (done.result === "update") return { update: done.reason }
   }
   if (!prCommand) return { update: null }
   log(`${n} 머지 전 명령: ${prCommand}`)
-  const done = await runInherit(['bash', '-c', prCommand], { env, timeoutMs: NO_LIMIT_MS })
+  const done = await runInherit(["bash", "-c", prCommand], { env, timeoutMs: NO_LIMIT_MS })
   if (done.code !== 0) stop(`${n} 머지 전 명령 실패`)
   return { update: null }
 }
 
 // after-merge 를 낸다. PR 은 이미 머지됐으므로 실패해도 멈추지 않고 HOOK-FAIL 줄만 남긴다(종료 코드 3)
 export async function afterMerge(stepContext: StepContext, state: StepState, branch: { retargeted: number[]; deleted: boolean }): Promise<void> {
-  if (!state.hooks.has('after-merge')) return
+  if (!state.hooks.has("after-merge")) return
   const p = state.p
-  const commit = await field(stepContext, state, p.n, 'mergeCommit', '.mergeCommit.oid // ""')
+  const commit = await field(stepContext, state, p.n, "mergeCommit", '.mergeCommit.oid // ""')
   const input = { pr: prInput(stepContext, state), merge_commit: commit || null, remote_branch_deleted: branch.deleted, retargeted: branch.retargeted }
   try {
-    if (failed(await fire('after-merge', input, eventContext(stepContext, state)))) state.notifyFailed = true
+    if (failed(await fire("after-merge", input, eventContext(stepContext, state)))) state.notifyFailed = true
   } catch (e) {
     // 설정 오류는 사용법 오류로 올린다. 그 밖의 오류로 머지된 PR 을 보류로 읽지 않는다
     if (e instanceof ConfigError) throw e
     process.stderr.write(`after-merge 를 내지 못했다: ${(e as Error)?.message ?? String(e)}\n`)
-    out('HOOK-FAIL after-merge error')
+    out("HOOK-FAIL after-merge error")
     state.notifyFailed = true
   }
 }
 
 // 머지한 브랜치를 base 로 둔 열린 PR. 조회하지 못하면 null
 export function basedOn(stepContext: StepContext, state: StepState): GhPr[] | null {
-  const found = github().pulls.list({ state: 'open', base: state.p.branch, fields: 'number,author,url' }, { cache: false })
+  const found = github().pulls.list({ state: "open", base: state.p.branch, fields: "number,author,url" }, { cache: false })
   return found.ok && Array.isArray(found.value) ? (found.value as GhPr[]) : null
 }
 
@@ -324,17 +324,17 @@ export function deleteBranch(stepContext: StepContext, state: StepState): { reta
     log(`${p.n} ${why} ${p.branch}`)
     return { retargeted, deleted: false }
   }
-  if (p.branch.startsWith('release/')) {
+  if (p.branch.startsWith("release/")) {
     log(`${p.n} release 브랜치는 남긴다 ${p.branch}`)
     return { retargeted, deleted: false }
   }
   const based = basedOn(stepContext, state)
-  if (based === null) return kept('열린 PR 조회에 실패해 남긴다')
+  if (based === null) return kept("열린 PR 조회에 실패해 남긴다")
   if (based.length > 0) {
     const owns = based.map((pr) => ownPr(stepContext, state, pr))
-    if (owns.includes(null)) return kept('쌓인 PR 의 작성자를 정하지 못해 남긴다')
+    if (owns.includes(null)) return kept("쌓인 PR 의 작성자를 정하지 못해 남긴다")
     const others = based.filter((_, i) => !owns[i]).map((pr) => pr.number)
-    if (others.length > 0) return kept(`다른 사람의 열린 PR(${others.join(' ')}) 의 base 라 남긴다`)
+    if (others.length > 0) return kept(`다른 사람의 열린 PR(${others.join(" ")}) 의 base 라 남긴다`)
     for (const pr of based) {
       if (stopping()) return kept(`${stopping()} 를 받아 끝내는 중이라 남긴다`)
       if (!github().pulls.editBase(pr.number, p.base).ok) {
@@ -345,11 +345,11 @@ export function deleteBranch(stepContext: StepContext, state: StepState): { reta
     }
     // 옮기는 사이 새로 열린 PR 이 있으면 지우면서 닫는다. 다시 읽어 남은 것이 없을 때만 지운다
     const left = basedOn(stepContext, state)
-    if (left === null || left.length > 0) return kept('다른 열린 PR 의 base 이거나 조회 실패라 남긴다')
+    if (left === null || left.length > 0) return kept("다른 열린 PR 의 base 이거나 조회 실패라 남긴다")
   }
   if (stopping()) return kept(`${stopping()} 를 받아 끝내는 중이라 남긴다`)
-  const deleted = git('push', '-q', 'origin', '--delete', p.branch).code === 0
+  const deleted = git("push", "-q", "origin", "--delete", p.branch).code === 0
   if (deleted) log(`${p.n} 원격 브랜치 삭제 ${p.branch}`)
-  git('fetch', '-q', '--prune', 'origin')
+  git("fetch", "-q", "--prune", "origin")
   return { retargeted, deleted }
 }

@@ -24,11 +24,11 @@
 // 출력: 표준 출력에 영역 표와 얕은 파일 표(Markdown), 표준 오류에 읽은 기록 수와 저장소 밖 경로를 맞춘 수.
 // 종료 코드: 0 성공, 2 사용법 오류나 폴더를 읽지 못했다
 
-import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import * as nodeModule from 'node:module'
-import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { spawnSync } from "node:child_process"
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import * as nodeModule from "node:module"
+import { join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 
 export type Options = { dir: string; repo: string | null; depth: number; include: RegExp | null; shallow: number; json: string | null }
 export type Range = { startOffset: number; endOffset: number; count: number }
@@ -36,30 +36,30 @@ export type ScriptCoverage = { url: string; functions: { ranges: Range[] }[] }
 export type FileResult = { exec: number; covered: number; loaded: boolean }
 export type Collected = { files: Map<string, Set<number>>; records: number; mapped: number }
 
-const USAGE = '사용: node v8-coverage.ts <coverage 폴더> [--repo DIR] [--depth N] [--include REGEX] [--shallow PCT] [--json OUT]'
+const USAGE = "사용: node v8-coverage.ts <coverage 폴더> [--repo DIR] [--depth N] [--include REGEX] [--shallow PCT] [--json OUT]"
 
 export function parseArgs(argv: string[]): Options | string {
-  const opts: Options = { dir: '', repo: null, depth: 2, include: null, shallow: 50, json: null }
+  const opts: Options = { dir: "", repo: null, depth: 2, include: null, shallow: 50, json: null }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
-    if (['--repo', '--depth', '--include', '--shallow', '--json'].includes(arg)) {
+    if (["--repo", "--depth", "--include", "--shallow", "--json"].includes(arg)) {
       const value = argv[++i]
       if (value === undefined) return `${arg} 에 값을 준다`
-      if (arg === '--repo') opts.repo = resolve(value)
-      else if (arg === '--json') opts.json = resolve(value)
-      else if (arg === '--include') opts.include = new RegExp(value)
+      if (arg === "--repo") opts.repo = resolve(value)
+      else if (arg === "--json") opts.json = resolve(value)
+      else if (arg === "--include") opts.include = new RegExp(value)
       else {
         const n = Number(value)
-        if (arg === '--depth' && (!Number.isInteger(n) || n < 1)) return `--depth 는 1 이상의 정수다: ${value}`
-        if (arg === '--shallow' && !(n >= 0 && n <= 100)) return `--shallow 는 0~100 이다: ${value}`
-        if (arg === '--depth') opts.depth = n
+        if (arg === "--depth" && (!Number.isInteger(n) || n < 1)) return `--depth 는 1 이상의 정수다: ${value}`
+        if (arg === "--shallow" && !(n >= 0 && n <= 100)) return `--shallow 는 0~100 이다: ${value}`
+        if (arg === "--depth") opts.depth = n
         else opts.shallow = n
       }
-    } else if (arg.startsWith('--')) return `모르는 인자: ${arg}`
+    } else if (arg.startsWith("--")) return `모르는 인자: ${arg}`
     else if (opts.dir) return `coverage 폴더는 하나만 준다: ${arg}`
     else opts.dir = resolve(arg)
   }
-  if (!opts.dir) return 'coverage 폴더를 준다'
+  if (!opts.dir) return "coverage 폴더를 준다"
   return opts
 }
 
@@ -73,7 +73,7 @@ export function isProduct(rel: string): boolean {
 // 여러 줄 타입 선언은 빈 줄이 되어 실행 줄에서 빠진다. Node 가 지우지 못하는 문법이거나 API 가 없으면 원문을 쓴다
 export function stripTypes(rel: string, text: string): string {
   const strip = (nodeModule as { stripTypeScriptTypes?: (code: string) => string }).stripTypeScriptTypes
-  if (!/\.[cm]?ts$/.test(rel) || typeof strip !== 'function') return text
+  if (!/\.[cm]?ts$/.test(rel) || typeof strip !== "function") return text
   try {
     return strip(text)
   } catch {
@@ -86,17 +86,17 @@ export function executableLines(text: string): [number, number][] {
   const out: [number, number][] = []
   let pos = 0
   let inBlock = false
-  text.split('\n').forEach((line, i) => {
+  text.split("\n").forEach((line, i) => {
     const s = line.trim()
     const start = pos + (line.length - line.trimStart().length)
     pos += line.length + 1
     if (inBlock) {
-      if (s.includes('*/')) inBlock = false
+      if (s.includes("*/")) inBlock = false
       return
     }
-    if (!s || s.startsWith('//') || s.startsWith('#!')) return
-    if (s.startsWith('/*')) {
-      if (!s.includes('*/')) inBlock = true
+    if (!s || s.startsWith("//") || s.startsWith("#!")) return
+    if (s.startsWith("/*")) {
+      if (!s.includes("*/")) inBlock = true
       return
     }
     if (/^[\])}]+[,;)]*$/.test(s)) return
@@ -141,7 +141,7 @@ export class PathMatcher {
   constructor(root: string, files: string[], read: (abs: string) => string | null) {
     this.files = files
     this.read = read
-    this.prefix = `${root.replace(/\/$/, '')}/`
+    this.prefix = `${root.replace(/\/$/, "")}/`
     const seen = new Map<string, number>()
     for (const f of files) seen.set(tail(f), (seen.get(tail(f)) ?? 0) + 1)
     for (const f of files) if (seen.get(tail(f)) === 1) this.tails.set(tail(f), f)
@@ -156,7 +156,7 @@ export class PathMatcher {
   }
 
   private resolve(url: string): { rel: string | null; mapped: boolean } {
-    if (!url.startsWith('file://') || url.includes('/node_modules/')) return { rel: null, mapped: false }
+    if (!url.startsWith("file://") || url.includes("/node_modules/")) return { rel: null, mapped: false }
     let abs: string
     try {
       abs = fileURLToPath(url)
@@ -173,7 +173,7 @@ export class PathMatcher {
 }
 
 function tail(p: string): string {
-  return p.split('/').slice(-2).join('/')
+  return p.split("/").slice(-2).join("/")
 }
 
 // 기록 폴더의 JSON 들을 읽어 파일마다 실행된 줄을 합친다
@@ -191,7 +191,7 @@ export function collect(records: Iterable<string>, matcher: PathMatcher, product
     }
     count++
     for (const script of data.result ?? []) {
-      const { rel, mapped } = matcher.match(script.url ?? '')
+      const { rel, mapped } = matcher.match(script.url ?? "")
       if (rel === null || !products.has(rel)) continue
       if (!linesCache.has(rel)) {
         const text = source(rel)
@@ -221,7 +221,7 @@ export function results(products: string[], collected: Collected, source: (rel: 
 }
 
 function pct(covered: number, exec: number): string {
-  return exec === 0 ? '-' : `${((covered / exec) * 100).toFixed(1)}%`
+  return exec === 0 ? "-" : `${((covered / exec) * 100).toFixed(1)}%`
 }
 
 export function render(files: Map<string, FileResult>, depth: number, shallow: number): string {
@@ -229,9 +229,9 @@ export function render(files: Map<string, FileResult>, depth: number, shallow: n
   for (const [rel, r] of files) {
     const name =
       rel
-        .split('/')
-        .slice(0, Math.min(depth, rel.split('/').length - 1))
-        .join('/') || '.'
+        .split("/")
+        .slice(0, Math.min(depth, rel.split("/").length - 1))
+        .join("/") || "."
     const a = areas.get(name) ?? { files: 0, loaded: 0, exec: 0, covered: 0 }
     a.files++
     a.loaded += r.loaded ? 1 : 0
@@ -239,7 +239,7 @@ export function render(files: Map<string, FileResult>, depth: number, shallow: n
     a.covered += r.covered
     areas.set(name, a)
   }
-  const lines = ['| 영역 | 파일 | 불러온 파일 | 실행 줄 | 덮인 줄 | 비율 |', '| --- | ---: | ---: | ---: | ---: | ---: |']
+  const lines = ["| 영역 | 파일 | 불러온 파일 | 실행 줄 | 덮인 줄 | 비율 |", "| --- | ---: | ---: | ---: | ---: | ---: |"]
   const total = { files: 0, loaded: 0, exec: 0, covered: 0 }
   for (const [name, a] of [...areas].sort(([x], [y]) => x.localeCompare(y))) {
     lines.push(`| ${name} | ${a.files} | ${a.loaded} | ${a.exec} | ${a.covered} | ${pct(a.covered, a.exec)} |`)
@@ -250,18 +250,18 @@ export function render(files: Map<string, FileResult>, depth: number, shallow: n
   }
   lines.push(`| 전체 | ${total.files} | ${total.loaded} | ${total.exec} | ${total.covered} | ${pct(total.covered, total.exec)} |`)
   const thin = [...files].filter(([, r]) => r.exec > 0 && (r.covered / r.exec) * 100 < shallow).sort(([x, a], [y, b]) => a.covered / a.exec - b.covered / b.exec || x.localeCompare(y))
-  lines.push('', `얕은 파일(${shallow}% 미만) ${thin.length}개`, '', '| 파일 | 실행 줄 | 덮인 줄 | 비율 | 불러옴 |', '| --- | ---: | ---: | ---: | --- |')
-  for (const [rel, r] of thin) lines.push(`| ${rel} | ${r.exec} | ${r.covered} | ${pct(r.covered, r.exec)} | ${r.loaded ? '예' : '아니오'} |`)
-  return lines.join('\n')
+  lines.push("", `얕은 파일(${shallow}% 미만) ${thin.length}개`, "", "| 파일 | 실행 줄 | 덮인 줄 | 비율 | 불러옴 |", "| --- | ---: | ---: | ---: | --- |")
+  for (const [rel, r] of thin) lines.push(`| ${rel} | ${r.exec} | ${r.covered} | ${pct(r.covered, r.exec)} | ${r.loaded ? "예" : "아니오"} |`)
+  return lines.join("\n")
 }
 
 function* readRecords(dir: string): Generator<string> {
-  for (const name of readdirSync(dir)) if (name.endsWith('.json')) yield readFileSync(join(dir, name), 'utf8')
+  for (const name of readdirSync(dir)) if (name.endsWith(".json")) yield readFileSync(join(dir, name), "utf8")
 }
 
 function readOrNull(abs: string): string | null {
   try {
-    return readFileSync(abs, 'utf8')
+    return readFileSync(abs, "utf8")
   } catch {
     return null
   }
@@ -269,7 +269,7 @@ function readOrNull(abs: string): string | null {
 
 function main(argv: string[]): number {
   const opts = parseArgs(argv)
-  if (typeof opts === 'string') {
+  if (typeof opts === "string") {
     console.error(`${opts}\n${USAGE}`)
     return 2
   }
@@ -277,14 +277,14 @@ function main(argv: string[]): number {
     console.error(`coverage 폴더가 없다: ${opts.dir}`)
     return 2
   }
-  const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: opts.repo ?? process.cwd(), encoding: 'utf8' })
+  const top = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd: opts.repo ?? process.cwd(), encoding: "utf8" })
   if (top.status !== 0) {
     console.error(`git 저장소가 아니다: ${opts.repo ?? process.cwd()}`)
     return 2
   }
   const root = top.stdout.trim()
-  const listed = spawnSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 })
-    .stdout.split('\0')
+  const listed = spawnSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 })
+    .stdout.split("\0")
     .filter(Boolean)
   const products = listed.filter((f) => isProduct(f) && (!opts.include || opts.include.test(f)))
   const source = (rel: string) => readOrNull(join(root, rel))

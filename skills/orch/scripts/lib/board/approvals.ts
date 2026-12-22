@@ -1,34 +1,34 @@
 // 승인 파일의 읽기·쓰기와 외부 조회. Orca 조회는 잠금 밖에서 하고 저장만 잠금 안에서 한다.
-import { createHash, randomUUID } from 'node:crypto'
-import { copyFileSync, lstatSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
-import { withFileLock } from '../../../../../modules/file-lock.ts'
-import { applyPress, emptyFile, parseFile, prune, revertPress, signalMatches } from '../../core/approvals.ts'
-import type { Approval, ApprovalFile, CheckFacts, PressInput } from '../../core/approvals.ts'
-import { isObject } from '../../core/json.ts'
-import { payloadOf, recipientOf, senderOf, subjectOf } from '../../core/message-fields.ts'
-import { orcaJson } from '../orca.ts'
-import { inside, realPath } from '../fs.ts'
-import { makeParent, pathOf } from '../paths.ts'
-import { approvalRoot } from './board-file.ts'
-import { APPROVAL_STATES, lookupWorkerTerminals } from '../worker/worker-terminal.ts'
+import { createHash, randomUUID } from "node:crypto"
+import { copyFileSync, lstatSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
+import { basename, dirname, join, resolve } from "node:path"
+import { withFileLock } from "../../../../../modules/file-lock.ts"
+import { applyPress, emptyFile, parseFile, prune, revertPress, signalMatches } from "../../core/approvals.ts"
+import type { Approval, ApprovalFile, CheckFacts, PressInput } from "../../core/approvals.ts"
+import { isObject } from "../../core/json.ts"
+import { payloadOf, recipientOf, senderOf, subjectOf } from "../../core/message-fields.ts"
+import { orcaJson } from "../orca.ts"
+import { inside, realPath } from "../fs.ts"
+import { makeParent, pathOf } from "../paths.ts"
+import { approvalRoot } from "./board-file.ts"
+import { APPROVAL_STATES, lookupWorkerTerminals } from "../worker/worker-terminal.ts"
 
 // 2026-11-10 실제 bound Run: 11089, 10019, 9270ms. 최댓값의 3배와 30초 중 큰 값.
 export const WORKER_LOOKUP_MS = 33_267
 // finish.board 를 설정한 저장소는 보드가 있는 루트의 승인 파일을 쓴다(보드창이 그 파일을 읽는다). 카드를 올리는 add·check·cancel 과 지식 게시(knowledge send)가 같은 파일을 본다
 export function approvalsFile(repo: string): string {
-  return join(pathOf('state', approvalRoot(repo)), 'approvals.json')
+  return join(pathOf("state", approvalRoot(repo)), "approvals.json")
 }
 // 승인 파일이 저장소 자신의 루트가 아니라 finish.board 가 가리키는 다른 루트에 있는지. 그러면 같은 보드를 쓰는 다른 저장소의 카드가 함께 들어 있다
 export function approvalsShared(repo: string): boolean {
-  return approvalsFile(repo) !== join(pathOf('state', repo), 'approvals.json')
+  return approvalsFile(repo) !== join(pathOf("state", repo), "approvals.json")
 }
 function readAt(file: string): ApprovalFile {
   let source: string
   try {
-    source = readFileSync(file, 'utf8')
+    source = readFileSync(file, "utf8")
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return emptyFile()
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyFile()
     throw error
   }
   try {
@@ -71,7 +71,7 @@ export function updateApprovals<T>(
     if (next.file === file) return next.result
     const tmp = `${target}.${process.pid}.tmp`
     try {
-      writeFileSync(tmp, JSON.stringify(prune(next.file, now), null, 2) + '\n')
+      writeFileSync(tmp, JSON.stringify(prune(next.file, now), null, 2) + "\n")
       if (!lock.held()) throw new Error(`승인 파일 잠금을 잃었다: ${target}`)
       renameSync(tmp, target)
     } finally {
@@ -79,7 +79,7 @@ export function updateApprovals<T>(
         unlinkSync(tmp)
       } catch (error) {
         // oxlint-disable-next-line eslint/no-unsafe-finally -- 임시 파일 삭제 실패는 호출자에게 알려야 한다.
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
       }
     }
     return next.result
@@ -87,7 +87,7 @@ export function updateApprovals<T>(
 }
 export function previewSha(file: string): string | null {
   try {
-    return createHash('sha256').update(readFileSync(file)).digest('hex')
+    return createHash("sha256").update(readFileSync(file)).digest("hex")
   } catch {
     return null
   }
@@ -105,13 +105,13 @@ export type KeptPreview = { path: string; sha256: string; copied: string[]; skip
 export function keepPreview(repo: string, id: string, source: string): KeptPreview | null {
   const sha256 = previewSha(source)
   if (!sha256) return null
-  const dir = pathOf('previews', repo)
+  const dir = pathOf("previews", repo)
   if (inside(resolve(source), resolve(dir)) || inside(realPath(source), realPath(dir))) return { path: source, sha256, copied: [], skipped: [] }
   const bodies: { name: string; data: Buffer }[] = [],
     skipped: string[] = []
   const from = dirname(source)
   for (const entry of readdirSync(from, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-    if (entry.name === basename(source) || !entry.name.endsWith('.md')) continue
+    if (entry.name === basename(source) || !entry.name.endsWith(".md")) continue
     const file = join(from, entry.name)
     if (!entry.isFile() || bodies.length >= BODY_COPY_MAX_FILES || lstatSync(file).size > BODY_COPY_MAX_BYTES) {
       skipped.push(file)
@@ -121,9 +121,9 @@ export function keepPreview(repo: string, id: string, source: string): KeptPrevi
   }
   // 폴더 이름은 미리보기와 함께 복사할 본문 전체의 내용으로 정한다. 본문만 바뀌어도 다른 폴더라,
   // keep-open 으로 남은 카드나 앞 버전이 가리키는 복사본을 덮지 않는다
-  const key = createHash('sha256').update(sha256)
-  for (const body of bodies) key.update(`\0${body.name}\0`).update(createHash('sha256').update(body.data).digest('hex'))
-  const target = join(dir, id, key.digest('hex').slice(0, 12))
+  const key = createHash("sha256").update(sha256)
+  for (const body of bodies) key.update(`\0${body.name}\0`).update(createHash("sha256").update(body.data).digest("hex"))
+  const target = join(dir, id, key.digest("hex").slice(0, 12))
   const copy = join(target, basename(source))
   makeParent(copy, repo)
   copyFileSync(source, copy)
@@ -131,9 +131,9 @@ export function keepPreview(repo: string, id: string, source: string): KeptPrevi
   for (const body of bodies) writeFileSync(join(target, body.name), body.data)
   return { path: copy, sha256, copied: bodies.map((body) => join(target, body.name)), skipped }
 }
-export function readSignal(entry: Approval): CheckFacts['message'] {
+export function readSignal(entry: Approval): CheckFacts["message"] {
   // inbox 는 최신 메시지부터 돌려준다(core/message-fields.ts 의 실측). 이미 읽은 신호도 소비 없이 읽는다.
-  const result = orcaJson<{ messages?: unknown }>(['orchestration', 'inbox', '--terminal', `run:${entry.run}`, '--limit', '200'])
+  const result = orcaJson<{ messages?: unknown }>(["orchestration", "inbox", "--terminal", `run:${entry.run}`, "--limit", "200"])
   if (!result.ok || !Array.isArray(result.data?.messages)) return { found: false }
   const message = result.data.messages.find((m) => isObject(m) && signalMatches(payloadOf(m), entry))
   return isObject(message) ? { found: true, sender: senderOf(message) } : { found: false }
@@ -143,22 +143,22 @@ function declineSubject(entry: Approval): string {
   return `DECLINED ${entry.id} ${entry.version}`
 }
 export function readDeclineSignal(entry: Approval, messageId?: string): { id: string; sender: string } | null {
-  if (entry.press?.action !== 'decline') return null
-  const result = orcaJson<{ messages?: unknown }>(['orchestration', 'inbox', '--terminal', `run:${entry.run}`, '--limit', '200', '--full'], {
+  if (entry.press?.action !== "decline") return null
+  const result = orcaJson<{ messages?: unknown }>(["orchestration", "inbox", "--terminal", `run:${entry.run}`, "--limit", "200", "--full"], {
     timeoutMs: DECLINE_INBOX_TIMEOUT_MS,
   })
   if (!result.ok || !Array.isArray(result.data?.messages)) return null
   for (const message of result.data.messages) {
-    if (!isObject(message) || typeof message.id !== 'string' || !message.id || (messageId !== undefined && message.id !== messageId)) continue
-    if (message.type !== 'question' || recipientOf(message) !== `run:${entry.run}` || subjectOf(message) !== declineSubject(entry)) continue
+    if (!isObject(message) || typeof message.id !== "string" || !message.id || (messageId !== undefined && message.id !== messageId)) continue
+    if (message.type !== "question" || recipientOf(message) !== `run:${entry.run}` || subjectOf(message) !== declineSubject(entry)) continue
     const payload = payloadOf(message)
-    if (payload.source !== 'board-approval' || payload.action !== 'decline' || payload.id !== entry.id || payload.version !== entry.version || payload.nonce !== entry.press.nonce) continue
+    if (payload.source !== "board-approval" || payload.action !== "decline" || payload.id !== entry.id || payload.version !== entry.version || payload.nonce !== entry.press.nonce) continue
     const sender = senderOf(message)
     if (sender) return { id: message.id, sender }
   }
   return null
 }
-export async function signalWorkers(handles: string[]): Promise<CheckFacts['workers']> {
+export async function signalWorkers(handles: string[]): Promise<CheckFacts["workers"]> {
   const result = await lookupWorkerTerminals([...new Set(handles.filter(Boolean))], { states: APPROVAL_STATES, deadline: Date.now() + WORKER_LOOKUP_MS })
   return result.ok ? { ok: true, workerHandles: new Set(result.found.keys()) } : { ok: false }
 }
@@ -180,63 +180,63 @@ export async function checkSelfWorkerRetrying(note: (line: string) => void, chec
   return { ...(await check()), retried: true }
 }
 
-export type PressRequest = Pick<PressInput, 'id' | 'version' | 'action' | 'note' | 'origin'>
+export type PressRequest = Pick<PressInput, "id" | "version" | "action" | "note" | "origin">
 export type PressOutcome = { ok: true; messageId: string } | { ok: false; reason: string }
 // 창의 PRESS_TIMEOUT_MS 는 worker 조회, 저장 잠금, 발송과 거절 메일함 조회 또는 복구를 포함한다.
 export const SEND_TIMEOUT_MS = 30_000
-const REVERT_FAILED = '승인 기록을 되돌리지 못했어요. 코디네이터에게 다시 올려 달라고 하세요'
+const REVERT_FAILED = "승인 기록을 되돌리지 못했어요. 코디네이터에게 다시 올려 달라고 하세요"
 // 창에서 사람이 누른 버튼을 기록하고 올린 Run 으로 신호를 보낸다. 창 전용 스크립트 bin/approvals.ts 만 부른다.
 // 기록을 먼저 쓰고 신호를 보내며, 보내지 못하면 되돌린다. 성공하면 기록을 다시 쓰지 않는다(check 가 nonce 로 메시지를 찾는다).
 export async function recordPress(repo: string, request: PressRequest): Promise<PressOutcome> {
   const terminal = process.env.ORCA_TERMINAL_HANDLE || null
   if (terminal) {
     const { worker } = await checkSelfWorker()
-    if (worker !== false) return { ok: false, reason: worker ? 'worker 터미널에서는 누를 수 없어요' : 'worker 터미널인지 확인하지 못했어요' }
+    if (worker !== false) return { ok: false, reason: worker ? "worker 터미널에서는 누를 수 없어요" : "worker 터미널인지 확인하지 못했어요" }
   }
   const nonce = randomUUID()
   let pressed: Approval
   try {
     const written = updateApprovals(repo, (file, now) => {
       const next = applyPress(file, { ...request, terminal, nonce }, now)
-      return { file: 'file' in next ? next.file : file, result: next }
+      return { file: "file" in next ? next.file : file, result: next }
     })
-    if ('refusal' in written) return { ok: false, reason: written.refusal }
+    if ("refusal" in written) return { ok: false, reason: written.refusal }
     pressed = written.entry
   } catch (error) {
     return { ok: false, reason: `승인 파일을 쓰지 못했어요: ${(error as Error).message}` }
   }
-  const decline = request.action === 'decline'
-  const subject = decline ? declineSubject(pressed) : `${request.action === 'approve' ? 'APPROVED' : 'REVISE'} ${pressed.id} ${pressed.version}`
+  const decline = request.action === "decline"
+  const subject = decline ? declineSubject(pressed) : `${request.action === "approve" ? "APPROVED" : "REVISE"} ${pressed.id} ${pressed.version}`
   const body = (
-    decline ? [pressed.title, pressed.note] : [subject, pressed.title, pressed.then ? `승인 뒤 할 일: ${pressed.then}` : '', pressed.preview ? `미리보기: ${pressed.preview.path}` : '', pressed.note]
+    decline ? [pressed.title, pressed.note] : [subject, pressed.title, pressed.then ? `승인 뒤 할 일: ${pressed.then}` : "", pressed.preview ? `미리보기: ${pressed.preview.path}` : "", pressed.note]
   )
     .filter(Boolean)
-    .join('\n')
-  const payload = JSON.stringify({ source: 'board-approval', action: request.action, id: pressed.id, version: pressed.version, nonce })
+    .join("\n")
+  const payload = JSON.stringify({ source: "board-approval", action: request.action, id: pressed.id, version: pressed.version, nonce })
   const sent = orcaJson<Record<string, unknown>>(
-    ['orchestration', 'send', '--to', `run:${pressed.run}`, '--type', decline ? 'question' : 'status', '--subject', subject, '--body', body, '--payload', payload],
+    ["orchestration", "send", "--to", `run:${pressed.run}`, "--type", decline ? "question" : "status", "--subject", subject, "--body", body, "--payload", payload],
     {
       timeoutMs: SEND_TIMEOUT_MS,
     },
   )
   const message = sent.ok ? sent.data?.message : null
   const id = sent.ok ? ((isObject(message) ? message.id : undefined) ?? sent.data?.messageId ?? sent.data?.id) : null
-  if (sent.ok && typeof id === 'string' && id) return { ok: true, messageId: id }
+  if (sent.ok && typeof id === "string" && id) return { ok: true, messageId: id }
   if (decline && (sent.ok || !sent.rejected)) {
     const delivered = readDeclineSignal(pressed)
     if (delivered) return { ok: true, messageId: delivered.id }
-    return { ok: false, reason: '거절 신호가 도착했는지 확인하지 못했어요. 코디네이터에게 카드를 다시 올려 달라고 하세요' }
+    return { ok: false, reason: "거절 신호가 도착했는지 확인하지 못했어요. 코디네이터에게 카드를 다시 올려 달라고 하세요" }
   }
-  const why = sent.ok ? '신호 영수증에 메시지 id 가 없어요' : sent.error
+  const why = sent.ok ? "신호 영수증에 메시지 id 가 없어요" : sent.error
   try {
     const restored = updateApprovals(repo, (file) => {
       const back = revertPress(file, pressed.id, pressed.version, nonce)
-      return { file: 'file' in back ? back.file : file, result: back }
+      return { file: "file" in back ? back.file : file, result: back }
     })
-    if (decline && 'skipped' in restored) return { ok: false, reason: 'Orca가 거절 신호를 받지 않았고 카드가 바뀌었어요. 코디네이터에게 다시 올려 달라고 하세요' }
+    if (decline && "skipped" in restored) return { ok: false, reason: "Orca가 거절 신호를 받지 않았고 카드가 바뀌었어요. 코디네이터에게 다시 올려 달라고 하세요" }
   } catch {
     return { ok: false, reason: REVERT_FAILED }
   }
-  if (decline) return { ok: false, reason: 'Orca가 거절 신호를 받지 않았어요. 이 카드에서 다시 제출할 수 있어요' }
-  return { ok: false, reason: `신호를 보내지 못했어요: ${why.split('\n')[0]}` }
+  if (decline) return { ok: false, reason: "Orca가 거절 신호를 받지 않았어요. 이 카드에서 다시 제출할 수 있어요" }
+  return { ok: false, reason: `신호를 보내지 못했어요: ${why.split("\n")[0]}` }
 }

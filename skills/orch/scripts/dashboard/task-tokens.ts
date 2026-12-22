@@ -1,18 +1,18 @@
-import { parentPort } from 'node:worker_threads'
-import { setImmediate } from 'node:timers/promises'
-import { createCoordinatorReader, type CoordinatorTurns } from '../lib/usage/coordinator-tokens.ts'
-import { readCoordinatorTurns, READING, snapshot, type Context } from '../lib/usage/dashboard-data.ts'
-import { createSessionFileReader } from '../lib/usage/session-files.ts'
+import { parentPort } from "node:worker_threads"
+import { setImmediate } from "node:timers/promises"
+import { createCoordinatorReader, type CoordinatorTurns } from "../lib/usage/coordinator-tokens.ts"
+import { readCoordinatorTurns, READING, snapshot, type Context } from "../lib/usage/dashboard-data.ts"
+import { createSessionFileReader } from "../lib/usage/session-files.ts"
 
 type Snapshot = ReturnType<typeof snapshot>
-export type TaskTokenRequest = Pick<Context, 'now' | 'home' | 'prices'> & {
+export type TaskTokenRequest = Pick<Context, "now" | "home" | "prices"> & {
   id: number
-  data: Snapshot['data']
+  data: Snapshot["data"]
   coordinatorTurns: Map<string, CoordinatorTurns>
 }
 export type TaskTokenResult = {
   id: number
-  active: ReturnType<Snapshot['readActiveRecords']>
+  active: ReturnType<Snapshot["readActiveRecords"]>
   coordinatorTurns: Map<string, CoordinatorTurns>
 }
 
@@ -32,7 +32,7 @@ async function read(request: TaskTokenRequest): Promise<void> {
     let ready = true
     for (const repo of s.repos) {
       const got = readCoordinatorTurns(ctx, repo, deadline)
-      if ('reason' in got && got.reason === READING) ready = false
+      if ("reason" in got && got.reason === READING) ready = false
     }
     port.postMessage({ id, active, coordinatorTurns } satisfies TaskTokenResult)
     if (ready && active.every((task) => !task.pending)) return
@@ -41,7 +41,7 @@ async function read(request: TaskTokenRequest): Promise<void> {
   }
 }
 
-port.on('message', (request: TaskTokenRequest) => {
+port.on("message", (request: TaskTokenRequest) => {
   latest = request.id
   void read(request)
 })

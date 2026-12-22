@@ -34,19 +34,19 @@
 //   KNOWLEDGE-*                             지식 묶음 단계의 줄. 뜻은 knowledge/knowledge-candidates.ts 와 references/knowledge-candidates.md
 // 종료 코드: 0 성공, 1 거절(깨진 기록에 add, check 가 깨진 기록을 찾음, 사람 없는 인스턴스의 add, Run 없음, 메인 아님), 2 사용법 오류.
 
-import { AsyncLocalStorage } from 'node:async_hooks'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
-import { parseStepMark } from '../../../../extensions/work-board/hooks/step-marks.js'
-import { decisionEntries, flatten } from '../core/decisions.ts'
-import { type BundleDeps, bundleStep } from '../lib/records/knowledge.ts'
-import { readApprovals } from '../lib/board/approvals.ts'
-import { boardPath, writeBoard } from '../lib/board/board-file.ts'
-import { unattended } from '../lib/machine/machine-config.ts'
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
+import { AsyncLocalStorage } from "node:async_hooks"
+import { spawnSync } from "node:child_process"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { basename, dirname, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
+import { decisionEntries, flatten } from "../core/decisions.ts"
+import { type BundleDeps, bundleStep } from "../lib/records/knowledge.ts"
+import { readApprovals } from "../lib/board/approvals.ts"
+import { boardPath, writeBoard } from "../lib/board/board-file.ts"
+import { unattended } from "../lib/machine/machine-config.ts"
+import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import {
   askKey,
   dueRecords,
@@ -66,24 +66,24 @@ import {
   withProgress,
   type NightRecord,
   type Section,
-} from '../lib/records/night-log.ts'
-import { pathOf } from '../lib/paths.ts'
-import { cleanupTrashDir, moveToTrash } from '../lib/spec/spec.ts'
+} from "../lib/records/night-log.ts"
+import { pathOf } from "../lib/paths.ts"
+import { cleanupTrashDir, moveToTrash } from "../lib/spec/spec.ts"
 
-const USAGE = ['사용법: orch night add --section decided|handled|ask --text <한 줄>', '        orch night check', '        orch night morning'].join('\n')
+const USAGE = ["사용법: orch night add --section decided|handled|ask --text <한 줄>", "        orch night check", "        orch night morning"].join("\n")
 
-export const UNATTENDED_NOTICE = 'NIGHT-UNATTENDED 사람 없는 인스턴스는 밤사이 기록을 쓰지 않는다. 물을 것은 orch relay ask 로 맥에 전한다'
+export const UNATTENDED_NOTICE = "NIGHT-UNATTENDED 사람 없는 인스턴스는 밤사이 기록을 쓰지 않는다. 물을 것은 orch relay ask 로 맥에 전한다"
 
-const REPORT_DIR = new URL('../../../report/', import.meta.url)
-const TITLE = '밤사이 기록 요약'
+const REPORT_DIR = new URL("../../../report/", import.meta.url)
+const TITLE = "밤사이 기록 요약"
 
 const OPTIONS = {
   ...MAIN_GUARD_OPTIONS,
-  section: { type: 'string' },
-  text: { type: 'string' },
-  repo: { type: 'string' },
-  run: { type: 'string' },
-  help: { type: 'boolean', short: 'h' },
+  section: { type: "string" },
+  text: { type: "string" },
+  repo: { type: "string" },
+  run: { type: "string" },
+  help: { type: "boolean", short: "h" },
 } as const
 
 class Usage extends Error {}
@@ -101,7 +101,7 @@ export function addEntry(repo: string, section: Section, text: string, now = new
     const file = recordPath(repo, date)
     let record: NightRecord = emptyRecord(date)
     if (existsSync(file)) {
-      const parsed = parseRecord(readFileSync(file, 'utf8'), date)
+      const parsed = parseRecord(readFileSync(file, "utf8"), date)
       if (!parsed.ok) return { code: 1, line: `NIGHT-BROKEN ${file} ${parsed.reason}` }
       record = parsed.record
     }
@@ -117,23 +117,23 @@ export type MorningOptions = {
   trash?: string
   out?: (line: string) => void
   // 테스트가 보고서나 결정 항목 저장 직후 끊김을 넣는 자리
-  afterWrite?: (kind: 'report' | 'decision') => void
+  afterWrite?: (kind: "report" | "decision") => void
   // 지식 묶음 단계의 대역. false 면 부르지 않는다
   knowledge?: BundleDeps | false
 }
 
 function summaryBody(records: NightRecord[]): string {
-  const out = [`# ${TITLE}`, '']
+  const out = [`# ${TITLE}`, ""]
   for (const record of records) {
-    out.push(`## ${record.date}`, '')
+    out.push(`## ${record.date}`, "")
     for (const section of SECTION_ORDER) {
-      out.push(`### ${SECTIONS[section]}`, '')
-      if (!record[section].length) out.push('- 없음')
+      out.push(`### ${SECTIONS[section]}`, "")
+      if (!record[section].length) out.push("- 없음")
       for (const item of record[section]) out.push(`- ${itemLine(item)}`)
-      out.push('')
+      out.push("")
     }
   }
-  return out.join('\n')
+  return out.join("\n")
 }
 
 function addDecision(repo: string, id: string, question: string): { id: string; added: boolean } {
@@ -142,25 +142,25 @@ function addDecision(repo: string, id: string, question: string): { id: string; 
   const result = writeBoard(boardPath(repo), ({ items }) => {
     // 저장 잠금 아래서 같은 질문을 찾는다. 항목 id 도 확인해 이미 끝낸 질문을 다시 열지 않는다.
     const sameId = items.find((item) => item.id === id)
-    if (sameId) return { refuse: { kind: 'exists', message: sameId.id } }
+    if (sameId) return { refuse: { kind: "exists", message: sameId.id } }
     const sameQuestion = decisionEntries([], items, []).find(({ item }) => item && (item.text === text || parseStepMark(item.text)?.body === text))?.item
-    if (sameQuestion) return { refuse: { kind: 'exists', message: sameQuestion.id } }
-    return [{ kind: 'set', id, status: 'decide', fields: { title: `아침에 물을 것: ${title}` }, next: [`1. ${question}`], createOnly: true }]
+    if (sameQuestion) return { refuse: { kind: "exists", message: sameQuestion.id } }
+    return [{ kind: "set", id, status: "decide", fields: { title: `아침에 물을 것: ${title}` }, next: [`1. ${question}`], createOnly: true }]
   })
   if (result.result.ok) return { id, added: true }
-  if (result.result.refusal.kind === 'exists') return { id: result.result.refusal.message, added: false }
+  if (result.result.refusal.kind === "exists") return { id: result.result.refusal.message, added: false }
   throw new Error(`결정 항목을 올리지 못했다: ${id}: ${result.stderr.trim()}`)
 }
 
 function escapeText(text: string): string {
-  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
 }
 
 function renderSummaryReport(records: NightRecord[]): string {
-  const template = readFileSync(new URL('assets/template.html', REPORT_DIR), 'utf8')
+  const template = readFileSync(new URL("assets/template.html", REPORT_DIR), "utf8")
   const head = template.match(/^[\s\S]*?<\/head>/)?.[0]
-  const script = template.replace(/<!--[\s\S]*?-->/g, '').match(/<script>[\s\S]*?<\/script>/)?.[0]
-  if (!head?.includes('<title>') || !script) throw new Error('보고서 틀의 머리나 스크립트를 찾지 못했다')
+  const script = template.replace(/<!--[\s\S]*?-->/g, "").match(/<script>[\s\S]*?<\/script>/)?.[0]
+  if (!head?.includes("<title>") || !script) throw new Error("보고서 틀의 머리나 스크립트를 찾지 못했다")
 
   const handled = records.flatMap((record) => record.handled)
   const merges = handled.filter(({ text }) => /머지\s*(?:완료|했다|됐다|됨)/u.test(text)).length
@@ -168,10 +168,10 @@ function renderSummaryReport(records: NightRecord[]): string {
   const asks = records.reduce((count, record) => count + record.ask.length, 0)
   const details = records.map((record) => {
     const sections = SECTION_ORDER.map((section) => {
-      const items = record[section].map((item) => `<li>${escapeText(itemLine(item))}</li>`).join('\n')
-      return `<h4>${SECTIONS[section]}</h4>\n${items ? `<ul>\n${items}\n</ul>` : '<p>없음</p>'}`
+      const items = record[section].map((item) => `<li>${escapeText(itemLine(item))}</li>`).join("\n")
+      return `<h4>${SECTIONS[section]}</h4>\n${items ? `<ul>\n${items}\n</ul>` : "<p>없음</p>"}`
     })
-    return `<details><summary>${record.date}</summary><div class="body">\n${sections.join('\n')}\n</div></details>`
+    return `<details><summary>${record.date}</summary><div class="body">\n${sections.join("\n")}\n</div></details>`
   })
   return `${head.replace(/<title>[^<]*<\/title>/, `<title>${TITLE}</title>`)}
 <body>
@@ -183,7 +183,7 @@ function renderSummaryReport(records: NightRecord[]): string {
 </header>
 <section id="detail">
   <h2>날짜별 기록</h2>
-  ${details.join('\n')}
+  ${details.join("\n")}
 </section>
 <footer>원본은 밤사이 기록이다.</footer>
 </main>
@@ -199,21 +199,21 @@ const reportChecks = new AsyncLocalStorage<ReportCheck>()
 export function withReportCheck<T>(check: ReportCheck, action: () => T): T {
   return reportChecks.run(check, action)
 }
-const spawnReportCheck: ReportCheck = (checker, draft) => spawnSync(process.execPath, [checker, draft], { encoding: 'utf8', timeout: 5000 })
+const spawnReportCheck: ReportCheck = (checker, draft) => spawnSync(process.execPath, [checker, draft], { encoding: "utf8", timeout: 5000 })
 
 function writeSummaryReport(file: string, records: NightRecord[]): void {
   const body = renderSummaryReport(records)
   mkdirSync(dirname(file), { recursive: true })
-  const temp = mkdtempSync(join(dirname(file), '.report-'))
+  const temp = mkdtempSync(join(dirname(file), ".report-"))
   try {
     const draft = join(temp, basename(file))
     writeFileSync(draft, body)
-    const checker = fileURLToPath(new URL('scripts/check-report.ts', REPORT_DIR))
+    const checker = fileURLToPath(new URL("scripts/check-report.ts", REPORT_DIR))
     const result = (reportChecks.getStore() ?? spawnReportCheck)(checker, draft)
     if (result.error) throw result.error
     if (result.status !== 0) {
-      const finding = result.stdout.trim().split('\n')[0]?.replace(`${draft}:`, '').trim()
-      throw new Error(finding || '보고서 구조 검사기를 실행하지 못했다')
+      const finding = result.stdout.trim().split("\n")[0]?.replace(`${draft}:`, "").trim()
+      throw new Error(finding || "보고서 구조 검사기를 실행하지 못했다")
     }
     renameSync(draft, file)
   } finally {
@@ -228,9 +228,9 @@ function summaryReport(base: string, records: NightRecord[], body: string): stri
     readFileSync(html)
     return html
   } catch (error) {
-    const reason = `HTML 보고서를 만들지 못했다 (${String((error as Error).message).replace(/\s+/g, ' ')}).`
+    const reason = `HTML 보고서를 만들지 못했다 (${String((error as Error).message).replace(/\s+/g, " ")}).`
     const path = `${base}.md`
-    if (!existsSync(path)) writeAtomic(path, body.replace('\n\n', `\n\n${reason}\n\n`))
+    if (!existsSync(path)) writeAtomic(path, body.replace("\n\n", `\n\n${reason}\n\n`))
     return path
   }
 }
@@ -238,14 +238,14 @@ function summaryReport(base: string, records: NightRecord[], body: string): stri
 export function morning(repo: string, opts: MorningOptions): number {
   const now = opts.now ?? new Date()
   const out = opts.out ?? ((line: string) => console.log(line))
-  const trash = opts.trash ?? join(cleanupTrashDir(), 'night-log')
-  const previews = join(pathOf('previews', repo), `night-log-${nightDate(now)}`)
+  const trash = opts.trash ?? join(cleanupTrashDir(), "night-log")
+  const previews = join(pathOf("previews", repo), `night-log-${nightDate(now)}`)
   const code = nightStep(repo, opts, now, out, trash, previews)
   if (opts.knowledge !== false) {
     try {
-      bundleStep(repo, { mode: 'morning', now, out, deps: opts.knowledge ?? {} })
+      bundleStep(repo, { mode: "morning", now, out, deps: opts.knowledge ?? {} })
     } catch (e) {
-      out(`KNOWLEDGE-FAIL ${(e as Error).message.replace(/\s+/g, ' ')}`)
+      out(`KNOWLEDGE-FAIL ${(e as Error).message.replace(/\s+/g, " ")}`)
     }
   }
   return code
@@ -257,7 +257,7 @@ function nightStep(repo: string, opts: MorningOptions, now: Date, out: (line: st
     const due = dueRecords(repo, now)
     for (const broken of due.broken) out(`NIGHT-BROKEN ${broken.path} ${broken.reason}`)
     if (!due.ok.length) {
-      if (!due.broken.length) out('NIGHT-NONE')
+      if (!due.broken.length) out("NIGHT-NONE")
       return 0
     }
     // 파일이 없어진 날짜의 진행 표시는 지운다
@@ -286,12 +286,12 @@ function nightStep(repo: string, opts: MorningOptions, now: Date, out: (line: st
       const records = batch.dates.map((d) => byDate.get(d)!)
       const body = summaryBody(records)
       const report = summaryReport(join(previews, batch.id), records, body)
-      opts.afterWrite?.('report')
+      opts.afterWrite?.("report")
       for (const date of batch.dates) progress.records[date] = { summary: batch.id, asks: progress.records[date]?.asks ?? {} }
       progress.pendingSummary = null
       io.write(progress)
       out(`NIGHT-REPORT ${report}`)
-      for (const line of body.split('\n')) out(line ? `  ${line}` : '')
+      for (const line of body.split("\n")) out(line ? `  ${line}` : "")
     }
     for (const date of reportedBefore) out(`NIGHT-REPORTED ${date}`)
 
@@ -308,7 +308,7 @@ function nightStep(repo: string, opts: MorningOptions, now: Date, out: (line: st
         legacyCards ??= new Set(readApprovals(repo).entries.map(({ id }) => id))
         const oldId = legacyAskCardId(record.date, item)
         const decision = legacyCards.has(oldId) ? { id: oldId, added: false } : addDecision(repo, `night-decide-${record.date}-${key}`, item.text)
-        if (decision.added) opts.afterWrite?.('decision')
+        if (decision.added) opts.afterWrite?.("decision")
         state.asks[key] = decision.id
         io.write(progress)
         out(decision.added ? `NIGHT-ASK ${decision.id} ${item.text}` : `NIGHT-ASKED ${decision.id}`)
@@ -332,7 +332,7 @@ export function check(repo: string, out: (line: string) => void = (line) => cons
   let broken = 0
   for (const file of listRecords(repo)) {
     const read = readRecordFile(file)
-    if ('reason' in read) {
+    if ("reason" in read) {
       broken += 1
       out(`NIGHT-BROKEN ${read.path} ${read.reason}`)
     } else out(`NIGHT-OK ${read.date}`)
@@ -354,15 +354,15 @@ export function main(argv: string[]): number {
     return 0
   }
   const [verb, ...rest] = positionals
-  const repo = resolve(values.repo ?? '.')
+  const repo = resolve(values.repo ?? ".")
   try {
-    if (rest.length) throw new Usage(`인자가 너무 많다: ${rest.join(' ')}`)
-    if (verb === 'add') {
+    if (rest.length) throw new Usage(`인자가 너무 많다: ${rest.join(" ")}`)
+    if (verb === "add") {
       const section = values.section as Section | undefined
-      if (!section || !Object.hasOwn(SECTIONS, section)) throw new Usage('--section 은 decided, handled, ask 가운데 하나다')
-      const text = values.text?.trim() ?? ''
-      if (!text) throw new Usage('--text 가 비었다')
-      if (/[\r\n]/.test(text)) throw new Usage('--text 는 한 줄이다. 줄바꿈 없이 쓴다')
+      if (!section || !Object.hasOwn(SECTIONS, section)) throw new Usage("--section 은 decided, handled, ask 가운데 하나다")
+      const text = values.text?.trim() ?? ""
+      if (!text) throw new Usage("--text 가 비었다")
+      if (/[\r\n]/.test(text)) throw new Usage("--text 는 한 줄이다. 줄바꿈 없이 쓴다")
       if (unattended()) {
         console.log(UNATTENDED_NOTICE)
         return 1
@@ -371,23 +371,23 @@ export function main(argv: string[]): number {
       console.log(result.line)
       return result.code
     }
-    if (verb === 'check' || verb === 'morning') {
+    if (verb === "check" || verb === "morning") {
       if (values.section !== undefined || values.text !== undefined) throw new Usage(`${verb} 은 --section, --text 를 받지 않는다`)
       if (unattended()) {
         console.log(UNATTENDED_NOTICE)
         return 0
       }
-      if (verb === 'check') return check(repo)
+      if (verb === "check") return check(repo)
       const run = values.run?.trim()
       if (!run) {
-        console.error('지금 Run 을 찾지 못했다. --run 을 준다')
+        console.error("지금 Run 을 찾지 못했다. --run 을 준다")
         return 1
       }
-      const guard = guardWrite(repo, 'night morning', values['not-main'])
+      const guard = guardWrite(repo, "night morning", values["not-main"])
       if (guard.code !== 0) return guard.code
       return morning(repo, {})
     }
-    throw new Usage(`모르는 동사다: ${verb ?? '(없음)'}`)
+    throw new Usage(`모르는 동사다: ${verb ?? "(없음)"}`)
   } catch (e) {
     if (e instanceof Usage) {
       console.error(`${e.message}\n${USAGE}`)

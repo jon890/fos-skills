@@ -28,21 +28,21 @@
 //   1  plugin.json 의 version 이 X.Y.Z 가 아니거나 version 칸이 없다, git 명령이 실패했다
 //   2  사용법 오류
 
-import { spawnSync } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../../modules/kit/args.ts'
-import { normalizeNewlines, PY_SPACE, pyReadText, pySplitLines, pyStrCompare } from '../../modules/kit/py.ts'
-import { applyFragments, type Applied, CHANGES_DIR, nextVersion, todaySeoul, UNIT_ROOTS } from './skill_changes.ts'
-import { isMainModule } from '../lib/is-main.ts'
+import { spawnSync } from "node:child_process"
+import { writeFileSync } from "node:fs"
+import { basename, dirname, join } from "node:path"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../../modules/kit/args.ts"
+import { normalizeNewlines, PY_SPACE, pyReadText, pySplitLines, pyStrCompare } from "../../modules/kit/py.ts"
+import { applyFragments, type Applied, CHANGES_DIR, nextVersion, todaySeoul, UNIT_ROOTS } from "./skill_changes.ts"
+import { isMainModule } from "../lib/is-main.ts"
 
-const ROOT = join(import.meta.dirname, '..', '..')
-const MANIFEST = '.claude-plugin/plugin.json'
-const CHANGELOG = '.claude-plugin/CHANGELOG.md'
+const ROOT = join(import.meta.dirname, "..", "..")
+const MANIFEST = ".claude-plugin/plugin.json"
+const CHANGELOG = ".claude-plugin/CHANGELOG.md"
 const OWN_FILES = new Set([MANIFEST, CHANGELOG])
-const FRAGMENT_PATH = new RegExp(`^(?:${UNIT_ROOTS.join('|')})/[^/]+/${CHANGES_DIR}/`)
-export const ZERO = '0'.repeat(40)
+const FRAGMENT_PATH = new RegExp(`^(?:${UNIT_ROOTS.join("|")})/[^/]+/${CHANGES_DIR}/`)
+export const ZERO = "0".repeat(40)
 
 const SEMVER = /^(\p{Nd}+)\.(\p{Nd}+)\.(\p{Nd}+)(?=\n?$)/u
 const VERSION_HEADING = /^## (\p{Nd}+\.\p{Nd}+\.\p{Nd}+) \(\p{Nd}{4}-\p{Nd}{2}-\p{Nd}{2}\)/u
@@ -54,17 +54,17 @@ const PR_NUMBER = /Merge pull request #(\p{Nd}+)|\(#(\p{Nd}+)\)(?=\n?$)/u
 class Fatal extends Error {}
 
 function git(args: string[], root: string): string {
-  const done = spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
-  if (done.error || done.status !== 0) throw new Error(`git ${args.join(' ')} 실패 (종료 ${done.status}): ${done.stderr ?? done.error}`)
+  const done = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 })
+  if (done.error || done.status !== 0) throw new Error(`git ${args.join(" ")} 실패 (종료 ${done.status}): ${done.stderr ?? done.error}`)
   return normalizeNewlines(done.stdout)
 }
 
 function manifestVersion(text: string): string {
   try {
     const version = JSON.parse(text)?.version
-    return version ? String(version) : ''
+    return version ? String(version) : ""
   } catch {
-    return ''
+    return ""
   }
 }
 
@@ -72,9 +72,9 @@ type ReadGit = (args: string[]) => string
 
 function fileAt(ref: string, path: string, readGit: ReadGit): string {
   try {
-    return readGit(['show', `${ref}:${path}`])
+    return readGit(["show", `${ref}:${path}`])
   } catch {
-    return ''
+    return ""
   }
 }
 
@@ -84,35 +84,35 @@ export function bump(version: string, level: string): string {
 }
 
 function addedLines(base: string, head: string, path: string, readGit: ReadGit): string[] {
-  const names = pySplitLines(readGit(['diff', '--name-status', '--find-renames', base, head]))
+  const names = pySplitLines(readGit(["diff", "--name-status", "--find-renames", base, head]))
   let old: string | undefined
   for (const line of names) {
-    const parts = line.split('\t')
-    if (parts[0].startsWith('R') && parts.length === 3 && parts[2] === path) {
+    const parts = line.split("\t")
+    if (parts[0].startsWith("R") && parts.length === 3 && parts[2] === path) {
       old = parts[1]
       break
     }
   }
-  const diff = readGit(['diff', '--find-renames', '-U0', base, head, '--', ...(old ? [old, path] : [path])])
+  const diff = readGit(["diff", "--find-renames", "-U0", base, head, "--", ...(old ? [old, path] : [path])])
   return pySplitLines(diff)
-    .filter((line) => line.startsWith('+') && !line.startsWith('+++'))
+    .filter((line) => line.startsWith("+") && !line.startsWith("+++"))
     .map((line) => line.slice(1))
 }
 
 // 등급과 [(스킬, 새 버전)] 을 돌려준다. 스킬은 CHANGELOG 가 든 폴더 이름이다
 function classify(base: string, head: string, changed: string[], readGit: ReadGit): { level: string; entries: Applied[] } {
-  let level = 'patch'
+  let level = "patch"
   const entries: Applied[] = []
   for (const path of changed) {
-    if (!path.endsWith('/CHANGELOG.md') || OWN_FILES.has(path)) continue
+    if (!path.endsWith("/CHANGELOG.md") || OWN_FILES.has(path)) continue
     const skill = basename(dirname(path))
     for (const line of addedLines(base, head, path, readGit)) {
       const heading = VERSION_HEADING.exec(line)
       if (heading) {
         entries.push([skill, heading[1]])
-        level = 'minor'
+        level = "minor"
       } else if (COMPAT.test(line)) {
-        level = 'minor'
+        level = "minor"
       }
     }
   }
@@ -121,7 +121,7 @@ function classify(base: string, head: string, changed: string[], readGit: ReadGi
 
 function prNumbers(base: string, head: string, readGit: ReadGit): string[] {
   const numbers: string[] = []
-  for (const subject of pySplitLines(readGit(['log', '--format=%s', `${base}..${head}`]))) {
+  for (const subject of pySplitLines(readGit(["log", "--format=%s", `${base}..${head}`]))) {
     const match = PR_NUMBER.exec(subject)
     const number = match && (match[1] || match[2])
     if (number && !numbers.includes(number)) numbers.push(number)
@@ -131,33 +131,33 @@ function prNumbers(base: string, head: string, readGit: ReadGit): string[] {
 
 function summary(entries: Applied[], changed: string[], prs: string[]): string {
   let body: string
-  if (entries.length > 0) body = entries.map(([skill, version]) => `${skill} ${version}`).join(', ')
-  else body = '바뀐 곳: ' + [...new Set(changed.map((path) => path.split('/')[0]))].sort(pyStrCompare).join(', ')
-  const refs = prs.map((number) => `#${number}`).join(' ')
-  return `- ${body}` + (refs ? ` (${refs})` : '')
+  if (entries.length > 0) body = entries.map(([skill, version]) => `${skill} ${version}`).join(", ")
+  else body = "바뀐 곳: " + [...new Set(changed.map((path) => path.split("/")[0]))].sort(pyStrCompare).join(", ")
+  const refs = prs.map((number) => `#${number}`).join(" ")
+  return `- ${body}` + (refs ? ` (${refs})` : "")
 }
 
 function prepend(changelog: string, version: string, day: string, line: string): string {
   const heading = `## ${version} (${day})\n\n${line}\n`
   const lines = pySplitLines(changelog, true)
-  const index = lines.findIndex((text) => text.startsWith('## '))
-  if (index >= 0) return lines.slice(0, index).join('') + heading + '\n' + lines.slice(index).join('')
-  return changelog.replace(/\n+$/, '') + '\n\n' + heading
+  const index = lines.findIndex((text) => text.startsWith("## "))
+  if (index >= 0) return lines.slice(0, index).join("") + heading + "\n" + lines.slice(index).join("")
+  return changelog.replace(/\n+$/, "") + "\n\n" + heading
 }
 
 export function run(base: string, head: string, day: string, root: string = ROOT, readGit: ReadGit = (args) => git(args, root)): string {
-  if (!base || base === ZERO) base = readGit(['rev-parse', `${head}~1`]).trim()
+  if (!base || base === ZERO) base = readGit(["rev-parse", `${head}~1`]).trim()
   const { applied, warnings } = applyFragments(root, day)
   for (const warning of warnings) process.stderr.write(`경고: ${warning}\n`)
-  let changed = pySplitLines(readGit(['diff', '--name-only', base, head])).filter((path) => path && !FRAGMENT_PATH.test(path))
+  let changed = pySplitLines(readGit(["diff", "--name-only", base, head])).filter((path) => path && !FRAGMENT_PATH.test(path))
   if (manifestVersion(fileAt(base, MANIFEST, readGit)) !== manifestVersion(fileAt(head, MANIFEST, readGit))) {
-    return 'skip: 이번 변경이 version 을 이미 바꿨어요'
+    return "skip: 이번 변경이 version 을 이미 바꿨어요"
   }
   changed = changed.filter((path) => !OWN_FILES.has(path))
-  if (changed.length === 0 && applied.length === 0) return 'skip: 플러그인 버전 파일 말고 바뀐 것이 없어요'
+  if (changed.length === 0 && applied.length === 0) return "skip: 플러그인 버전 파일 말고 바뀐 것이 없어요"
   let { level, entries } = classify(base, head, changed, readGit)
   if (applied.length > 0) {
-    level = 'minor'
+    level = "minor"
     entries = [...applied, ...entries]
   }
   const manifestPath = join(root, MANIFEST)
@@ -174,12 +174,12 @@ export function run(base: string, head: string, day: string, root: string = ROOT
   return version
 }
 
-const USAGE = 'usage: bump-plugin-version.ts [-h] [--base BASE] [--head HEAD] [--date DATE]'
+const USAGE = "usage: bump-plugin-version.ts [-h] [--base BASE] [--head HEAD] [--date DATE]"
 const OPTIONS = {
-  help: { type: 'boolean', short: 'h' },
-  base: { type: 'string', default: '' },
-  head: { type: 'string', default: 'HEAD' },
-  date: { type: 'string' },
+  help: { type: "boolean", short: "h" },
+  base: { type: "string", default: "" },
+  head: { type: "string", default: "HEAD" },
+  date: { type: "string" },
 } as const
 
 export function main(argv: string[], root = ROOT, readGit?: ReadGit): number {

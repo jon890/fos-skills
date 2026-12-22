@@ -1,17 +1,17 @@
-import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { createHash } from 'node:crypto'
-import { join } from 'node:path'
-import { makeParent, pathOf } from '../paths.ts'
-import { identity } from '../process.ts'
+import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { join } from "node:path"
+import { makeParent, pathOf } from "../paths.ts"
+import { identity } from "../process.ts"
 
 type GateActivity = { pid: number; identity: string; terminal: string; pr: string }
 
 function activityDir(repo: string): string {
-  return join(pathOf('state', repo), 'gate-activity')
+  return join(pathOf("state", repo), "gate-activity")
 }
 
 function fingerprint(value: string): string {
-  return createHash('sha256').update(value).digest('hex')
+  return createHash("sha256").update(value).digest("hex")
 }
 
 // Gate 결과는 활동 기록을 쓰거나 지울 수 없어도 같다.
@@ -44,14 +44,14 @@ export function readGateActivity(repo: string, processIdentity = identity): stri
   try {
     files = readdirSync(dir)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
     throw error
   }
   const terminals = new Set<string>()
   for (const file of files) {
     if (!/^\d+\.json$/.test(file)) continue
     try {
-      const row = JSON.parse(readFileSync(join(dir, file), 'utf8')) as GateActivity
+      const row = JSON.parse(readFileSync(join(dir, file), "utf8")) as GateActivity
       if (!Number.isSafeInteger(row.pid) || row.pid < 1 || file !== `${row.pid}.json` || !/^term_[a-z0-9_-]+$/i.test(row.terminal) || !/^[1-9]\d*$/.test(row.pr)) continue
       const current = processIdentity(row.pid)
       if (current && fingerprint(current) === row.identity) terminals.add(row.terminal)

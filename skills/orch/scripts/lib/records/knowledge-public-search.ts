@@ -10,15 +10,15 @@
 //     KNOWLEDGE-PUBLIC-FAIL <이유>                 원격이나 커밋을 읽지 못했다(종료 코드 1)
 //     KNOWLEDGE-NO-CONFIG <설정 명령>              public_remote 가 없다(종료 코드 0)
 
-import { matchesTopic } from '../../core/knowledge-public.ts'
-import { publicSettings } from './knowledge.ts'
-import { publicCacheDir, readPublicDocs } from './knowledge-public-read.ts'
+import { matchesTopic } from "../../core/knowledge-public.ts"
+import { publicSettings } from "./knowledge.ts"
+import { publicCacheDir, readPublicDocs } from "./knowledge-public-read.ts"
 
 export type SearchResult = { code: 0 | 1; lines: string[] }
 
 export function searchPublic(repo: string, topic: string, warn: (line: string) => void): SearchResult {
   const settings = publicSettings(repo, warn)
-  if (!settings.remote) return { code: 0, lines: ['KNOWLEDGE-NO-CONFIG orch config set knowledge.public_remote <fos-skills 원격 주소>'] }
+  if (!settings.remote) return { code: 0, lines: ["KNOWLEDGE-NO-CONFIG orch config set knowledge.public_remote <fos-skills 원격 주소>"] }
   const gitDir = publicCacheDir(repo)
   const read = readPublicDocs({ remote: settings.remote, gitDir, cwd: repo })
   if (!read.ok) return { code: 1, lines: [`KNOWLEDGE-PUBLIC-FAIL ${read.error}`] }
@@ -27,7 +27,7 @@ export function searchPublic(repo: string, topic: string, warn: (line: string) =
   if (!hits.length) return { code: 0, lines: [`KNOWLEDGE-PUBLIC-NONE ${topic} 커밋 ${commit}`] }
   const lines: string[] = []
   for (const f of hits) {
-    lines.push(`KNOWLEDGE-PUBLIC-HIT ${f.path} 확인 ${f.verified ?? '날짜 모름'} 커밋 ${commit} 주제 ${f.doc?.topic ?? f.key}`)
+    lines.push(`KNOWLEDGE-PUBLIC-HIT ${f.path} 확인 ${f.verified ?? "날짜 모름"} 커밋 ${commit} 주제 ${f.doc?.topic ?? f.key}`)
     for (const e of f.doc?.evidence ?? []) lines.push(`  근거 ${e}`)
     lines.push(`  읽기 git --git-dir ${gitDir} show ${read.commit}:${f.path}`)
   }

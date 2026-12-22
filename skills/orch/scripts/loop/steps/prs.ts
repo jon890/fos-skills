@@ -1,28 +1,28 @@
 // 열린 PR 조회(틱 2): gh pr list 한 번으로 읽어 보드, CI, tick, 자동 머지, 충돌 처리, 최신화가 함께 쓴다. 내 PR 은 lib/github/gh.ts 의 ownAuthors 와 isOwnPr 로 가린다.
 // 내 PR 이 아닌 PR 은 others 에 두고 봇 PR 단계(bot-prs.ts)와 외부 PR 감시(external-prs.ts)만 읽는다
 
-import { isObject } from '../../core/json.ts'
-import type { Config } from '../../lib/config.ts'
-import { apiTarget, isOwnPr, ownAuthors } from '../../lib/github/gh.ts'
-import { github, jsonResult } from '../../lib/github/port.ts'
-import type { StepContext, StepResult, StepState } from './context.ts'
-import { reporter } from './errors.ts'
-import { oneLine } from './shared.ts'
-import type { OtherPr, OwnPr, Prs } from './shared.ts'
+import { isObject } from "../../core/json.ts"
+import type { Config } from "../../lib/config.ts"
+import { apiTarget, isOwnPr, ownAuthors } from "../../lib/github/gh.ts"
+import { github, jsonResult } from "../../lib/github/port.ts"
+import type { StepContext, StepResult, StepState } from "./context.ts"
+import { reporter } from "./errors.ts"
+import { oneLine } from "./shared.ts"
+import type { OtherPr, OwnPr, Prs } from "./shared.ts"
 
 // 열린 PR 공유 목록(lib/github/gh-open-prs.ts)의 필드 안에 있어야 루프 조회가 공유 목록을 나눠 쓴다
-export const PR_FIELDS = 'number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt,updatedAt'
+export const PR_FIELDS = "number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt,updatedAt"
 
 export function openPrs(repo: string, foreignConfig?: Config): Prs {
-  const got = jsonResult<unknown>(github().pulls.list({ state: 'open', limit: 200, fields: PR_FIELDS }, { cwd: repo, repoFromCwd: foreignConfig !== undefined }))
+  const got = jsonResult<unknown>(github().pulls.list({ state: "open", limit: 200, fields: PR_FIELDS }, { cwd: repo, repoFromCwd: foreignConfig !== undefined }))
   if (!got.ok) return got
-  if (!Array.isArray(got.data)) return { ok: false, error: 'gh pr list 의 출력이 목록이 아니다' }
+  if (!Array.isArray(got.data)) return { ok: false, error: "gh pr list 의 출력이 목록이 아니다" }
   const authors = new Map<string, string[]>()
   const mine: OwnPr[] = []
   const others: OtherPr[] = []
   for (const pr of got.data) {
-    if (!isObject(pr) || !Number.isInteger(pr.number)) return { ok: false, error: 'gh pr list 의 행을 읽지 못했다' }
-    const url = typeof pr.url === 'string' ? pr.url : ''
+    if (!isObject(pr) || !Number.isInteger(pr.number)) return { ok: false, error: "gh pr list 의 행을 읽지 못했다" }
+    const url = typeof pr.url === "string" ? pr.url : ""
     const target = apiTarget(url)
     const host = target?.host
     if (!target || !host) return { ok: false, error: `PR #${pr.number} 의 URL 을 읽지 못했다` }
@@ -31,8 +31,8 @@ export function openPrs(repo: string, foreignConfig?: Config): Prs {
       if (!own) return { ok: false, error: `내 PR 의 작성자를 정하지 못했다(${host} 의 gh api user 실패). config.json 의 pipeline.authors 로 준다` }
       authors.set(host, own)
     }
-    const login = isObject(pr.author) && typeof pr.author.login === 'string' ? pr.author.login : ''
-    const text = (value: unknown) => (typeof value === 'string' ? value : '')
+    const login = isObject(pr.author) && typeof pr.author.login === "string" ? pr.author.login : ""
+    const text = (value: unknown) => (typeof value === "string" ? value : "")
     if (!login || !isOwnPr({ author: { login } }, authors.get(host) ?? [])) {
       if (login)
         others.push({
@@ -49,7 +49,7 @@ export function openPrs(repo: string, foreignConfig?: Config): Prs {
     }
     mine.push({
       number: pr.number as number,
-      title: typeof pr.title === 'string' ? pr.title : null,
+      title: typeof pr.title === "string" ? pr.title : null,
       body: text(pr.body),
       branch: text(pr.headRefName),
       head: text(pr.headRefOid),
@@ -79,6 +79,6 @@ export async function readOpenPrs(ctx: StepContext, _state: StepState): Promise<
   } catch (e) {
     prs = { ok: false, error: oneLine(e) }
   }
-  report('prs', prs.ok ? null : oneLine(prs.error))
+  report("prs", prs.ok ? null : oneLine(prs.error))
   return { errors, prs }
 }

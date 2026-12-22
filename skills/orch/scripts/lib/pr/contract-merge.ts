@@ -23,20 +23,20 @@
 //
 // 머지 큐의 통합 테스트 기록과 리뷰 판정은 이 merge 커밋을 「base 합치기」 로 받아들인다(lib/pr/feature-evidence.ts 의 baseMergesOnly 에 resolved 로 paths 를 준다).
 
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { git } from '../git.ts'
-import { run } from '../proc.ts'
-import { contractSettings } from '../../core/contracts.ts'
-import type { ContractSettings } from '../../core/contracts.ts'
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { git } from "../git.ts"
+import { run } from "../proc.ts"
+import { contractSettings } from "../../core/contracts.ts"
+import type { ContractSettings } from "../../core/contracts.ts"
 
 export { contractSettings }
 export type { ContractSettings }
 
 export type ContractTarget = { number: number; branch: string; head: string; base: string; baseSha: string }
 
-export type ContractMerge = { kind: 'pushed'; head: string; output: string } | { kind: 'clean' } | { kind: 'other'; files: string[] } | { kind: 'failed'; reason: string; output: string }
+export type ContractMerge = { kind: "pushed"; head: string; output: string } | { kind: "clean" } | { kind: "other"; files: string[] } | { kind: "failed"; reason: string; output: string }
 
 export const MERGE_COMMAND_MS = 300_000
 const MARKER = /^(?:<{7}|>{7}|\|{7})(?: |$)/m
@@ -46,53 +46,53 @@ export function onlyContracts(files: readonly string[], settings: ContractSettin
 }
 
 function unmerged(dir: string): string[] | null {
-  const done = git(dir, ['diff', '--name-only', '--diff-filter=U'])
-  return done.code === 0 ? done.stdout.split('\n').filter((line) => line) : null
+  const done = git(dir, ["diff", "--name-only", "--diff-filter=U"])
+  return done.code === 0 ? done.stdout.split("\n").filter((line) => line) : null
 }
 
 function tail(text: string): string {
-  return text.trimEnd().split('\n').slice(-20).join('\n')
+  return text.trimEnd().split("\n").slice(-20).join("\n")
 }
 
 export function mergeContracts(repo: string, target: ContractTarget, settings: ContractSettings): ContractMerge {
-  const dir = mkdtempSync(join(tmpdir(), 'orch-contract-'))
+  const dir = mkdtempSync(join(tmpdir(), "orch-contract-"))
   let added = false
   try {
-    const add = git(repo, ['worktree', 'add', '--detach', dir, target.head])
-    if (add.code !== 0) return { kind: 'failed', reason: `임시 워크트리를 만들지 못했다: ${add.stderr.trim()}`, output: '' }
+    const add = git(repo, ["worktree", "add", "--detach", dir, target.head])
+    if (add.code !== 0) return { kind: "failed", reason: `임시 워크트리를 만들지 못했다: ${add.stderr.trim()}`, output: "" }
     added = true
-    const merge = git(dir, ['merge', '--no-ff', '--no-commit', target.baseSha])
-    if (merge.code === 0) return { kind: 'clean' }
+    const merge = git(dir, ["merge", "--no-ff", "--no-commit", target.baseSha])
+    if (merge.code === 0) return { kind: "clean" }
     const before = unmerged(dir)
-    if (before === null) return { kind: 'failed', reason: '충돌 파일을 읽지 못했다', output: '' }
-    if (before.length === 0) return { kind: 'failed', reason: `git merge 가 충돌 없이 실패했다: ${merge.stderr.trim()}`, output: '' }
-    if (!onlyContracts(before, settings)) return { kind: 'other', files: before }
-    const done = run(['bash', '-c', settings.command], {
+    if (before === null) return { kind: "failed", reason: "충돌 파일을 읽지 못했다", output: "" }
+    if (before.length === 0) return { kind: "failed", reason: `git merge 가 충돌 없이 실패했다: ${merge.stderr.trim()}`, output: "" }
+    if (!onlyContracts(before, settings)) return { kind: "other", files: before }
+    const done = run(["bash", "-c", settings.command], {
       cwd: dir,
       timeoutMs: MERGE_COMMAND_MS,
       env: { ORCH_BASE: target.base, ORCH_BASE_SHA: target.baseSha, ORCH_PR: String(target.number), ORCH_PR_BRANCH: target.branch },
     })
     const output = tail(done.stdout + done.stderr)
-    if (done.code !== 0) return { kind: 'failed', reason: done.timedOut ? '합치기 명령이 시간 제한을 넘겼다' : `합치기 명령이 종료 코드 ${done.code} 로 끝났다`, output }
+    if (done.code !== 0) return { kind: "failed", reason: done.timedOut ? "합치기 명령이 시간 제한을 넘겼다" : `합치기 명령이 종료 코드 ${done.code} 로 끝났다`, output }
     const left = unmerged(dir)
-    if (left === null || left.length > 0) return { kind: 'failed', reason: `풀리지 않은 파일이 남았다: ${(left ?? ['읽지 못함']).join(', ')}`, output }
+    if (left === null || left.length > 0) return { kind: "failed", reason: `풀리지 않은 파일이 남았다: ${(left ?? ["읽지 못함"]).join(", ")}`, output }
     const marked = before.filter((file) => {
       try {
-        return MARKER.test(readFileSync(join(dir, file), 'utf8'))
+        return MARKER.test(readFileSync(join(dir, file), "utf8"))
       } catch {
         return false
       }
     })
-    if (marked.length > 0) return { kind: 'failed', reason: `충돌 표시가 남았다: ${marked.join(', ')}`, output }
+    if (marked.length > 0) return { kind: "failed", reason: `충돌 표시가 남았다: ${marked.join(", ")}`, output }
     const message = `Merge ${target.base} into ${target.branch} (orch 계약 머리 자동 합치기)`
-    const commit = git(dir, ['commit', '--no-verify', '-m', message])
-    if (commit.code !== 0) return { kind: 'failed', reason: `merge 커밋을 만들지 못했다: ${commit.stderr.trim()}`, output }
-    const head = git(dir, ['rev-parse', 'HEAD']).stdout.trim()
-    const push = git(dir, ['push', '--no-verify', 'origin', `HEAD:refs/heads/${target.branch}`])
-    if (push.code !== 0) return { kind: 'failed', reason: `push 가 거부됐다: ${tail(push.stderr).split('\n').pop() ?? ''}`, output }
-    return { kind: 'pushed', head, output }
+    const commit = git(dir, ["commit", "--no-verify", "-m", message])
+    if (commit.code !== 0) return { kind: "failed", reason: `merge 커밋을 만들지 못했다: ${commit.stderr.trim()}`, output }
+    const head = git(dir, ["rev-parse", "HEAD"]).stdout.trim()
+    const push = git(dir, ["push", "--no-verify", "origin", `HEAD:refs/heads/${target.branch}`])
+    if (push.code !== 0) return { kind: "failed", reason: `push 가 거부됐다: ${tail(push.stderr).split("\n").pop() ?? ""}`, output }
+    return { kind: "pushed", head, output }
   } finally {
-    if (added) git(repo, ['worktree', 'remove', '--force', dir])
+    if (added) git(repo, ["worktree", "remove", "--force", dir])
     rmSync(dir, { recursive: true, force: true })
   }
 }

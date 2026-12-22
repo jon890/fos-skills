@@ -1,32 +1,32 @@
 // 보드와 근거, worker·PR 을 읽어 자동 진행 여부를 확인한다. 확인만으로 상태를 쓰지 않는다.
-import { existsSync, readFileSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
-import { hideEventTag, parseEventTag, stageTag } from '../../../../../extensions/work-board/hooks/event-tags.js'
-import { parseStepMark } from '../../../../../extensions/work-board/hooks/step-marks.js'
-import { ADVANCE_REASONS as R, autoAdvanceOf, eventDone, itemBusy, judgeAdvance } from '../../core/auto-advance.ts'
-import type { AdvanceInput, AdvanceVerdict, BoardView } from '../../core/auto-advance.ts'
-import { parseEvidence } from '../../core/evidence.ts'
-import { boardSteps, prNumbers, readBoard } from '../board/board.ts'
-import { boardPath } from '../board/board-file.ts'
-import { loadConfig } from '../config.ts'
-import { github, jsonResult } from '../github/port.ts'
-import { mainCheckout } from '../git.ts'
-import { registeredRuns } from '../coordinator/loop.ts'
-import { eventNumbers, prStages, stagesOf } from '../board/milestones.ts'
-import { openRows, worktreeOf } from '../../core/movement.ts'
-import { confirmProblem } from '../spec/spec-confirm.ts'
-import { LIMITED_PAUSE_MS } from '../../core/step-ready.ts'
-import { workerLimitedAt } from '../worker/worker-limited.ts'
-import { appendStepLaunch, stepLaunches } from './step-launches.ts'
-import { workerRows, worktreePaths } from '../worker/workers.ts'
+import { existsSync, readFileSync, statSync } from "node:fs"
+import { homedir } from "node:os"
+import { isAbsolute, join } from "node:path"
+import { hideEventTag, parseEventTag, stageTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
+import { parseStepMark } from "../../../../../extensions/work-board/hooks/step-marks.js"
+import { ADVANCE_REASONS as R, autoAdvanceOf, eventDone, itemBusy, judgeAdvance } from "../../core/auto-advance.ts"
+import type { AdvanceInput, AdvanceVerdict, BoardView } from "../../core/auto-advance.ts"
+import { parseEvidence } from "../../core/evidence.ts"
+import { boardSteps, prNumbers, readBoard } from "../board/board.ts"
+import { boardPath } from "../board/board-file.ts"
+import { loadConfig } from "../config.ts"
+import { github, jsonResult } from "../github/port.ts"
+import { mainCheckout } from "../git.ts"
+import { registeredRuns } from "../coordinator/loop.ts"
+import { eventNumbers, prStages, stagesOf } from "../board/milestones.ts"
+import { openRows, worktreeOf } from "../../core/movement.ts"
+import { confirmProblem } from "../spec/spec-confirm.ts"
+import { LIMITED_PAUSE_MS } from "../../core/step-ready.ts"
+import { workerLimitedAt } from "../worker/worker-limited.ts"
+import { appendStepLaunch, stepLaunches } from "./step-launches.ts"
+import { workerRows, worktreePaths } from "../worker/workers.ts"
 
-export type PendingStep = { number: number; mark: 'auto' | 'ask' | 'wait' | null; condition: string | null; text: string; key: string; body: string }
+export type PendingStep = { number: number; mark: "auto" | "ask" | "wait" | null; condition: string | null; text: string; key: string; body: string }
 
 // 표시가 없으면 루프가 단계 조회 프로세스를 생략한다. 실제 단계 선택과 표시는 보드 도구·파서가 확인한다.
 export function mayHaveStepMark(item: Record<string, unknown>): boolean {
   const text = JSON.stringify([item.details, item.next])
-  return ['[auto', '[ask', '[wait'].some((mark) => text.includes(mark))
+  return ["[auto", "[ask", "[wait"].some((mark) => text.includes(mark))
 }
 
 export function firstPendingStep(file: string, item: Record<string, unknown>): PendingStep | null {
@@ -48,16 +48,16 @@ export function firstPendingStep(file: string, item: Record<string, unknown>): P
 
 function boardViews(file: string, items: Record<string, unknown>[], pr: string): BoardView[] {
   // 단계 고르기는 보드 도구가 맡되, 해당 PR 의 근거가 될 수 있는 항목만 조회한다.
-  const related = items.filter((item) => prNumbers(item.pr).has(pr) || prNumbers(item['merged-pr']).has(pr) || JSON.stringify([item.details, item.next]).includes(`(#${pr} `))
+  const related = items.filter((item) => prNumbers(item.pr).has(pr) || prNumbers(item["merged-pr"]).has(pr) || JSON.stringify([item.details, item.next]).includes(`(#${pr} `))
   return related.map((item) => ({
     pr: [...prNumbers(item.pr)],
-    mergedPr: [...prNumbers(item['merged-pr'])],
+    mergedPr: [...prNumbers(item["merged-pr"])],
     stages: stagesOf(item),
-    groups: [...new Set([...prNumbers(item.pr), ...prNumbers(item['merged-pr'])])].flatMap((number) => {
+    groups: [...new Set([...prNumbers(item.pr), ...prNumbers(item["merged-pr"])])].flatMap((number) => {
       const stages = prStages(item, number)
       return stages ? [{ pr: number, stages }] : []
     }),
-    steps: (stagesOf(item) || JSON.stringify([item.details, item.next]).includes('(#') ? (boardSteps(String(item.id), file) ?? []) : []).map((step) => ({ ...step, tag: parseEventTag(step.text) })),
+    steps: (stagesOf(item) || JSON.stringify([item.details, item.next]).includes("(#") ? (boardSteps(String(item.id), file) ?? []) : []).map((step) => ({ ...step, tag: parseEventTag(step.text) })),
   }))
 }
 
@@ -74,11 +74,11 @@ function busyOf(repo: string, item: Record<string, unknown>, launches: ReturnTyp
       live.dispatches.add(String(row.dispatchId))
     }
   }
-  const prs = jsonResult<Array<{ number: number; headRefName: string }>>(github().pulls.list({ state: 'open', limit: 200, fields: 'number,headRefName' }, { cwd: repo, cache: false }))
-  if (!prs.ok || !Array.isArray(prs.data) || prs.data.some((pr) => !pr || !Number.isInteger(pr.number) || pr.number < 1 || typeof pr.headRefName !== 'string' || !pr.headRefName.trim())) return null
-  const value = (key: string) => (typeof item[key] === 'string' ? (item[key] as string).trim() || null : null)
+  const prs = jsonResult<Array<{ number: number; headRefName: string }>>(github().pulls.list({ state: "open", limit: 200, fields: "number,headRefName" }, { cwd: repo, cache: false }))
+  if (!prs.ok || !Array.isArray(prs.data) || prs.data.some((pr) => !pr || !Number.isInteger(pr.number) || pr.number < 1 || typeof pr.headRefName !== "string" || !pr.headRefName.trim())) return null
+  const value = (key: string) => (typeof item[key] === "string" ? (item[key] as string).trim() || null : null)
   return itemBusy(
-    { worktree: value('worktree'), branch: value('branch'), pr: [...prNumbers(item.pr)] },
+    { worktree: value("worktree"), branch: value("branch"), pr: [...prNumbers(item.pr)] },
     launches,
     live,
     worktreePaths(repo),
@@ -103,8 +103,8 @@ export function checkAdvance(
   }
   const item = items.find((row) => row.id === id)
   const step = item ? firstPendingStep(file, item) : null
-  const input: AdvanceInput = { autoAdvance, status: item ? String(item.status ?? '') : null, step, busy: null, launched: false, evidence: [] }
-  if (autoAdvance && item && ['doing', 'wait'].includes(input.status!) && step?.mark === 'auto') {
+  const input: AdvanceInput = { autoAdvance, status: item ? String(item.status ?? "") : null, step, busy: null, launched: false, evidence: [] }
+  if (autoAdvance && item && ["doing", "wait"].includes(input.status!) && step?.mark === "auto") {
     const launches = stepLaunches(repo, id, step.key)
     input.launched = launches.length > 0
     const limitedAt = workerLimitedAt()
@@ -113,11 +113,11 @@ export function checkAdvance(
     const views = new Map<string, BoardView[]>()
     input.evidence = parseEvidence(step.body).map((evidence) => {
       let problem: string | null = null
-      if (evidence.kind === 'event') {
+      if (evidence.kind === "event") {
         if (!views.has(evidence.pr)) views.set(evidence.pr, boardViews(file, items, evidence.pr))
         if (!eventDone(views.get(evidence.pr)!, evidence.pr, evidence.event)) problem = R.eventPending
       } else {
-        const expanded = evidence.path.startsWith('~/') ? join(homedir(), evidence.path.slice(2)) : evidence.path
+        const expanded = evidence.path.startsWith("~/") ? join(homedir(), evidence.path.slice(2)) : evidence.path
         const target = isAbsolute(expanded) ? expanded : join(mainCheckout(repo), expanded)
         let stat
         try {
@@ -125,12 +125,12 @@ export function checkAdvance(
         } catch {
           /* 읽을 수 없는 경로는 근거가 아니다 */
         }
-        if (evidence.kind === 'plan') {
+        if (evidence.kind === "plan") {
           if (!stat || (!stat.isFile() && !stat.isDirectory())) problem = R.noPlan
         } else if (!stat?.isFile()) problem = R.noSpec
         else {
           try {
-            if (confirmProblem(readFileSync(target, 'utf8'))) problem = R.unconfirmed
+            if (confirmProblem(readFileSync(target, "utf8"))) problem = R.unconfirmed
           } catch {
             problem = R.noSpec
           }
@@ -149,7 +149,7 @@ export function recordStepLaunch(repo: string, item: string, dispatch: string, b
   if (!existsSync(file)) return false
   const found = readBoard(file).find((row) => row.id === item)
   const step = found ? firstPendingStep(file, found) : null
-  if (step?.mark !== 'auto' || step.number !== number) return false
+  if (step?.mark !== "auto" || step.number !== number) return false
   appendStepLaunch(repo, { item, number: step.number, step: step.key, dispatch, branch })
   return true
 }

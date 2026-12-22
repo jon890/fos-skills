@@ -26,10 +26,10 @@
 //
 // core 경계: core 안의 상대 모듈, node:path, node:crypto 와 이 파일의 zod 만 import 한다(skills/orch/tests/structure/core-boundary.spec.ts).
 
-import * as z from 'zod'
-import { autoMergeConfig, LEGACY_REVIEW_KEYS, REVIEW_CONFIG_KEYS } from './auto-merge.ts'
-import { HOOK_EVENT_NAMES, isFeedbackReviewer, REMOVED_CONFIG_KEYS, REMOVED_SECTIONS, RETIRED_DRAFT_CI_EVENTS, SECTIONS } from './config.ts'
-import type { Section } from './config.ts'
+import * as z from "zod"
+import { autoMergeConfig, LEGACY_REVIEW_KEYS, REVIEW_CONFIG_KEYS } from "./auto-merge.ts"
+import { HOOK_EVENT_NAMES, isFeedbackReviewer, REMOVED_CONFIG_KEYS, REMOVED_SECTIONS, RETIRED_DRAFT_CI_EVENTS, SECTIONS } from "./config.ts"
+import type { Section } from "./config.ts"
 import {
   ADR,
   atPath,
@@ -54,17 +54,17 @@ import {
   ROUTING,
   TEST_TIMES,
   WORKER,
-} from './config-keys.ts'
-import type { Form, KeyDef, KeyDoc, SectionKeys } from './config-keys.ts'
-import { isObject } from './json.ts'
-import { groupMap } from './overlap.ts'
-import { groupCount, pyRegExp } from './regexp.ts'
+} from "./config-keys.ts"
+import type { Form, KeyDef, KeyDoc, SectionKeys } from "./config-keys.ts"
+import { isObject } from "./json.ts"
+import { groupMap } from "./overlap.ts"
+import { groupCount, pyRegExp } from "./regexp.ts"
 
-export type ProblemKind = 'structure' | 'unknown' | 'removed' | 'value' | 'pair'
+export type ProblemKind = "structure" | "unknown" | "removed" | "value" | "pair"
 export type Problem = { path: string; reason: string; kind: ProblemKind }
 
 // forms 는 키 정의 표(config-keys.ts)에서 온 꼴이다. 있으면 zod 보다 먼저 돌린다(fromKeys)
-export type Check = { kind: 'zod'; schema: z.ZodType; doc: KeyDoc; forms?: TableForms } | { kind: 'core'; check: (value: unknown) => Problem[]; names?: readonly string[] | 'free'; doc: KeyDoc }
+export type Check = { kind: "zod"; schema: z.ZodType; doc: KeyDoc; forms?: TableForms } | { kind: "core"; check: (value: unknown) => Problem[]; names?: readonly string[] | "free"; doc: KeyDoc }
 
 // 표의 공통 꼴과 명령별 꼴. passNull 이면 null 을 꼴과 zod 없이 통과시킨다
 type TableForms = { path: string; list: readonly Form<unknown>[]; passNull: boolean }
@@ -75,13 +75,13 @@ export type Pair = { keys: readonly string[]; check: (body: Record<string, unkno
 export const TIMER_MAX_SEC = 2147483
 
 // 바꾸면 상주 루프를 다시 띄워야 반영되는 키
-export const RESTART_KEYS: readonly string[] = ['board.task', 'pipeline.tick_sec', 'pipeline.slow_sec', 'finish.run', 'finish.specs_dir']
+export const RESTART_KEYS: readonly string[] = ["board.task", "pipeline.tick_sec", "pipeline.slow_sec", "finish.run", "finish.specs_dir"]
 
 const KO = { error: z.locales.ko().localeError }
 
 // ---- 값 조각 ---------------------------------------------------------------------------------------------
 
-const isNonEmpty = (value: unknown): value is string => typeof value === 'string' && value !== ''
+const isNonEmpty = (value: unknown): value is string => typeof value === "string" && value !== ""
 const isNonEmptyList = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.every(isNonEmpty)
 
 // 읽는 쪽이 받는 꼴을 직접 적는 검사. zod 의 이유 문구로는 뜻이 안 닿는 꼴(문자열이나 목록, 정규식)에 쓴다
@@ -107,33 +107,33 @@ const nonEmptyText = z.string().min(1)
 const stringList = z.array(nonEmptyText)
 
 // 수나 Number() 가 읽는 문자열. null 은 「없음」 이다
-function numberLike(name: string, min: 'positive' | 'nonnegative', max?: number): z.ZodType {
-  const ok = (n: number) => Number.isFinite(n) && (min === 'positive' ? n > 0 : n >= 0) && (max === undefined || n <= max)
-  const word = min === 'positive' ? '양수' : '0 이상의 수'
+function numberLike(name: string, min: "positive" | "nonnegative", max?: number): z.ZodType {
+  const ok = (n: number) => Number.isFinite(n) && (min === "positive" ? n > 0 : n >= 0) && (max === undefined || n <= max)
+  const word = min === "positive" ? "양수" : "0 이상의 수"
   return leaf(
     (value) => {
       if (value === null) return true
-      if (typeof value === 'number') return ok(value)
-      return typeof value === 'string' && value.trim() !== '' && ok(Number(value))
+      if (typeof value === "number") return ok(value)
+      return typeof value === "string" && value.trim() !== "" && ok(Number(value))
     },
-    `${name} 는 null 이거나 ${word}(수 그대로나 그렇게 읽히는 문자열)여야 한다${max === undefined ? '' : `. ${max} 이하`}`,
+    `${name} 는 null 이거나 ${word}(수 그대로나 그렇게 읽히는 문자열)여야 한다${max === undefined ? "" : `. ${max} 이하`}`,
   )
 }
 
 // 캡처 묶음이 minGroups 개 이상인 정규식. finish 의 업무 번호 정규식은 파이썬 꼴(pyRegExp)이고 null 과 빈 문자열이 「없음」 이다.
 // routing 의 정규식은 JS 정규식(m 플래그)이다
-function capturePattern(name: string, minGroups: number, mode: 'py-or-none' | 'js'): z.ZodType {
+function capturePattern(name: string, minGroups: number, mode: "py-or-none" | "js"): z.ZodType {
   return leaf(
     (value) => {
-      if (mode === 'py-or-none' && (value === null || value === '')) return true
-      if (typeof value !== 'string' || value === '') return false
+      if (mode === "py-or-none" && (value === null || value === "")) return true
+      if (typeof value !== "string" || value === "") return false
       try {
-        return groupCount(mode === 'js' ? new RegExp(value, 'm') : pyRegExp(value)) >= minGroups
+        return groupCount(mode === "js" ? new RegExp(value, "m") : pyRegExp(value)) >= minGroups
       } catch {
         return false
       }
     },
-    `${name} 는 정규식이어야 하고 캡처 묶음이 ${minGroups}개 이상이어야 한다${mode === 'py-or-none' ? '(null 이나 빈 문자열은 쓰지 않는다는 뜻이다)' : ''}`,
+    `${name} 는 정규식이어야 하고 캡처 묶음이 ${minGroups}개 이상이어야 한다${mode === "py-or-none" ? "(null 이나 빈 문자열은 쓰지 않는다는 뜻이다)" : ""}`,
   )
 }
 
@@ -149,12 +149,12 @@ function capturePattern(name: string, minGroups: number, mode: 'py-or-none' | 'j
 // status 가 legacy 인 키는 호환 안내를 위해서만 받는다. 참고 파일에 넣지 않고, 값이 남아 있으면 show --all 이 note 의 조치를 보여 준다.
 
 // 타입은 키 정의 표(config-keys.ts)가 갖고 지금 이름으로 다시 내보낸다(lib/setup/config-reference.ts 가 여기서 불러온다)
-export type { DefaultInfo, FieldDoc, KeyDoc } from './config-keys.ts'
+export type { DefaultInfo, FieldDoc, KeyDoc } from "./config-keys.ts"
 
 // ---- 기존 core 판정을 키 하나에 거는 꼴 -----------------------------------------------------------------------
 
 function asProblem(path: string, e: unknown): Problem[] {
-  return [{ path, reason: e instanceof Error ? e.message : String(e), kind: 'value' }]
+  return [{ path, reason: e instanceof Error ? e.message : String(e), kind: "value" }]
 }
 
 // queue.auto_review 의 하위 키는 표 밖에서 core/auto-merge.ts 의 reviewRule 이 판정한다. 같은 판정을 autoMergeConfig 로 부른다.
@@ -166,7 +166,7 @@ const REVIEW_JUDGE: Judge = {
       autoMergeConfig({ queue: { auto_review: value } })
       return []
     } catch (e) {
-      return asProblem('queue.auto_review', e)
+      return asProblem("queue.auto_review", e)
     }
   },
 }
@@ -180,7 +180,7 @@ function formProblems(forms: TableForms, value: unknown): Problem[] {
     const result = form(value)
     if (result.ok) continue
     const path = atPath(forms.path, result.at)
-    if (!found.has(path)) found.set(path, { path, reason: result.reason, kind: 'value' })
+    if (!found.has(path)) found.set(path, { path, reason: result.reason, kind: "value" })
   }
   return [...found.values()]
 }
@@ -190,9 +190,9 @@ function formProblems(forms: TableForms, value: unknown): Problem[] {
 // null 은 nullIsAbsent 이면서 nullNote 가 있는 키만 통과시킨다. 그래야 지금 검사표가 null 을 받던 키만 받는다
 // FREE 는 엄격한 검사 없이 하위 경로를 모두 아는 이름으로 보는 키다(이름에서 값으로 가는 객체). orch config set 이 하위 경로를 고칠 수 있다
 // Judge 는 표 밖에서 하위 키를 판정하는 읽는 쪽의 판정을 표의 꼴 뒤에 거는 키다. names 는 아는 하위 키다
-const FREE = 'free'
+const FREE = "free"
 type Judge = { judge: (value: unknown) => Problem[]; names?: readonly string[] }
-const isJudge = (value: unknown): value is Judge => isObject(value) && typeof value.judge === 'function'
+const isJudge = (value: unknown): value is Judge => isObject(value) && typeof value.judge === "function"
 
 function fromKeys<T extends SectionKeys>(name: Section, table: T, strict: { readonly [K in keyof T]: z.ZodType | null | typeof FREE | Judge }): Record<string, Check> {
   return Object.fromEntries(
@@ -202,7 +202,7 @@ function fromKeys<T extends SectionKeys>(name: Section, table: T, strict: { read
       const info = keyDocOf(def)
       if (isJudge(schema)) {
         const check: Check = {
-          kind: 'core',
+          kind: "core",
           doc: info,
           ...(schema.names === undefined ? {} : { names: schema.names }),
           check: (value) => {
@@ -214,7 +214,7 @@ function fromKeys<T extends SectionKeys>(name: Section, table: T, strict: { read
       }
       const names = schema === FREE ? FREE : def.fields ? Object.keys(def.fields) : undefined
       const check: Check =
-        schema && schema !== FREE ? { kind: 'zod', schema, doc: info, forms } : { kind: 'core', doc: info, ...(names === undefined ? {} : { names }), check: (value) => formProblems(forms, value) }
+        schema && schema !== FREE ? { kind: "zod", schema, doc: info, forms } : { kind: "core", doc: info, ...(names === undefined ? {} : { names }), check: (value) => formProblems(forms, value) }
       return [key, check]
     }),
   )
@@ -229,29 +229,29 @@ const eventTimeouts = z.strictObject({
 
 const unitGroups = leaf((value) => {
   if (!Array.isArray(value) || value.length === 0) return false
-  if (!value.every((group) => Array.isArray(group) && group.length >= 2 && group.every((member) => isNonEmpty(member) && !member.includes(',')))) return false
+  if (!value.every((group) => Array.isArray(group) && group.length >= 2 && group.every((member) => isNonEmpty(member) && !member.includes(",")))) return false
   try {
     groupMap(value as string[][])
     return true
   } catch {
     return false
   }
-}, 'queue.unit_groups 는 단위 이름이 둘 이상인 문자열 목록의 목록이어야 하고 한 단위가 두 묶음에 들 수 없다')
+}, "queue.unit_groups 는 단위 이름이 둘 이상인 문자열 목록의 목록이어야 하고 한 단위가 두 묶음에 들 수 없다")
 
 const requiredChecks = leaf((value) => {
-  if (typeof value === 'string') return value.split(',').some((piece) => piece) && !/["\\]/.test(value)
+  if (typeof value === "string") return value.split(",").some((piece) => piece) && !/["\\]/.test(value)
   return isNonEmptyList(value) && !value.some((name) => /["\\]/.test(name))
-}, 'queue.required 는 쉼표로 이은 체크 이름이나 체크 이름 목록이어야 한다. 이름에 따옴표와 역슬래시를 넣을 수 없다')
+}, "queue.required 는 쉼표로 이은 체크 이름이나 체크 이름 목록이어야 한다. 이름에 따옴표와 역슬래시를 넣을 수 없다")
 
 export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = {
-  hooks: fromKeys('hooks', HOOKS, { timeouts: eventTimeouts }),
+  hooks: fromKeys("hooks", HOOKS, { timeouts: eventTimeouts }),
   // 키와 설명, 기본값은 키 정의 표(config-keys.ts 의 QUEUE)가 갖는다. 여기는 표의 꼴 위에 더하는 엄격한 검사만 둔다
-  queue: fromKeys('queue', QUEUE, {
+  queue: fromKeys("queue", QUEUE, {
     required: requiredChecks,
-    verify_merged_when: z.enum(['overlap', 'code', 'always']),
+    verify_merged_when: z.enum(["overlap", "code", "always"]),
     docs_glob: null,
-    method: z.enum(['merge', 'squash', 'rebase']),
-    up_to_date_when: z.enum(['always', 'overlap']),
+    method: z.enum(["merge", "squash", "rebase"]),
+    up_to_date_when: z.enum(["always", "overlap"]),
     shared_paths: null,
     shared_groups: null,
     unit_prefix: null,
@@ -273,7 +273,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     integration_tests: null,
   }),
   // 키와 설명, 기본값은 키 정의 표(config-keys.ts 의 PIPELINE)가 갖는다. 여기는 표의 꼴 위에 더하는 엄격한 검사만 둔다
-  pipeline: fromKeys('pipeline', PIPELINE, {
+  pipeline: fromKeys("pipeline", PIPELINE, {
     enabled: bool,
     tick_sec: timer,
     slow_sec: timer,
@@ -294,35 +294,35 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     refresh_slots: null,
     refresh_worker_paths: null,
   }),
-  plugin: fromKeys('plugin', PLUGIN, { auto_update: bool }),
-  heavy: fromKeys('heavy', HEAVY, { exclusive: null, normal: null, light: null, wait_idle: null, slots: null, weights: null, local_only: null }),
-  migrations: fromKeys('migrations', MIGRATIONS, { dirs: FREE, watch: FREE, before: FREE, blocked_after_sec: null }),
-  adr: fromKeys('adr', ADR, { dirs: FREE }),
+  plugin: fromKeys("plugin", PLUGIN, { auto_update: bool }),
+  heavy: fromKeys("heavy", HEAVY, { exclusive: null, normal: null, light: null, wait_idle: null, slots: null, weights: null, local_only: null }),
+  migrations: fromKeys("migrations", MIGRATIONS, { dirs: FREE, watch: FREE, before: FREE, blocked_after_sec: null }),
+  adr: fromKeys("adr", ADR, { dirs: FREE }),
   // 두 키가 함께 있는지는 짝 규칙이 본다
-  contracts: fromKeys('contracts', CONTRACTS, { merge_command: null, paths: null }),
-  board: fromKeys('board', BOARD, { task: null, steps: null, done_after: null, task_line: null, auto_advance: null, wait_events: FREE }),
-  review: fromKeys('review', REVIEW, { prepare: text, independent: null }),
-  feedback: fromKeys('feedback', FEEDBACK, { reviewer: leaf(isFeedbackReviewer, 'feedback.reviewer 는 영문이나 숫자로 시작하고 영문, 숫자, 밑줄, 점, 콜론, 하이픈만 쓰는 문자열이어야 한다') }),
-  routing: fromKeys('routing', ROUTING, {
+  contracts: fromKeys("contracts", CONTRACTS, { merge_command: null, paths: null }),
+  board: fromKeys("board", BOARD, { task: null, steps: null, done_after: null, task_line: null, auto_advance: null, wait_events: FREE }),
+  review: fromKeys("review", REVIEW, { prepare: text, independent: null }),
+  feedback: fromKeys("feedback", FEEDBACK, { reviewer: leaf(isFeedbackReviewer, "feedback.reviewer 는 영문이나 숫자로 시작하고 영문, 숫자, 밑줄, 점, 콜론, 하이픈만 쓰는 문자열이어야 한다") }),
+  routing: fromKeys("routing", ROUTING, {
     challengers: null,
     pins: null,
     review_author: nonEmptyText,
-    review_pattern: capturePattern('routing.review_pattern', 5, 'js'),
-    size_pattern: capturePattern('routing.size_pattern', 1, 'js'),
+    review_pattern: capturePattern("routing.review_pattern", 5, "js"),
+    size_pattern: capturePattern("routing.size_pattern", 1, "js"),
     review_sources: z.array(
       z.strictObject({
         author: nonEmptyText,
-        kind: z.enum(['table', 'badges']).optional(),
-        provider: z.enum(['codex', 'claude', 'grok']).optional(),
-        pattern: capturePattern('routing.review_sources[].pattern', 5, 'js').optional(),
-        size_pattern: capturePattern('routing.review_sources[].size_pattern', 1, 'js').optional(),
-        clean_pattern: leaf((value) => typeof value === 'string' && validRegExp(value) === null, 'routing.review_sources[].clean_pattern 는 정규식이어야 한다').optional(),
+        kind: z.enum(["table", "badges"]).optional(),
+        provider: z.enum(["codex", "claude", "grok"]).optional(),
+        pattern: capturePattern("routing.review_sources[].pattern", 5, "js").optional(),
+        size_pattern: capturePattern("routing.review_sources[].size_pattern", 1, "js").optional(),
+        clean_pattern: leaf((value) => typeof value === "string" && validRegExp(value) === null, "routing.review_sources[].clean_pattern 는 정규식이어야 한다").optional(),
       }),
     ),
     usage_boost: null,
   }),
-  docker: fromKeys('docker', DOCKER, { containers: null, images: null, shared_projects: null }),
-  finish: fromKeys('finish', FINISH, {
+  docker: fromKeys("docker", DOCKER, { containers: null, images: null, shared_projects: null }),
+  finish: fromKeys("finish", FINISH, {
     repo: textOrNull,
     gh_host: textOrNull,
     base_branch: textOrNull,
@@ -332,19 +332,19 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     run: textOrNull,
     deploy_workflow: textOrNull,
     deploy_branch: textOrNull,
-    task_pattern: capturePattern('finish.task_pattern', 1, 'py-or-none'),
-    spec_task_pattern: capturePattern('finish.spec_task_pattern', 1, 'py-or-none'),
+    task_pattern: capturePattern("finish.task_pattern", 1, "py-or-none"),
+    spec_task_pattern: capturePattern("finish.spec_task_pattern", 1, "py-or-none"),
     specs_dir: text,
     board: text,
     sweep_arg: null,
     complete: null,
     intermediate: null,
-    merge_timeout: numberLike('finish.merge_timeout', 'positive'),
-    deploy_timeout: numberLike('finish.deploy_timeout', 'positive'),
-    poll_interval: numberLike('finish.poll_interval', 'positive', TIMER_MAX_SEC),
-    worker_done_timeout: numberLike('finish.worker_done_timeout', 'nonnegative'),
+    merge_timeout: numberLike("finish.merge_timeout", "positive"),
+    deploy_timeout: numberLike("finish.deploy_timeout", "positive"),
+    poll_interval: numberLike("finish.poll_interval", "positive", TIMER_MAX_SEC),
+    worker_done_timeout: numberLike("finish.worker_done_timeout", "nonnegative"),
   }),
-  cleanup: fromKeys('cleanup', CLEANUP, {
+  cleanup: fromKeys("cleanup", CLEANUP, {
     repo: textOrNull,
     gh_host: textOrNull,
     run: textOrNull,
@@ -353,16 +353,16 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     trash: textOrNull,
     board: textOrNull,
     data_ext: textOrNull,
-    state_days: numberLike('cleanup.state_days', 'nonnegative'),
-    gh_log_days: numberLike('cleanup.gh_log_days', 'nonnegative'),
-    handoff_days: numberLike('cleanup.handoff_days', 'nonnegative'),
-    specs_days: numberLike('cleanup.specs_days', 'nonnegative'),
-    queue_days: numberLike('cleanup.queue_days', 'nonnegative'),
-    folder_days: numberLike('cleanup.folder_days', 'nonnegative'),
-    data_days: numberLike('cleanup.data_days', 'nonnegative'),
+    state_days: numberLike("cleanup.state_days", "nonnegative"),
+    gh_log_days: numberLike("cleanup.gh_log_days", "nonnegative"),
+    handoff_days: numberLike("cleanup.handoff_days", "nonnegative"),
+    specs_days: numberLike("cleanup.specs_days", "nonnegative"),
+    queue_days: numberLike("cleanup.queue_days", "nonnegative"),
+    folder_days: numberLike("cleanup.folder_days", "nonnegative"),
+    data_days: numberLike("cleanup.data_days", "nonnegative"),
     apply: null,
   }),
-  worker: fromKeys('worker', WORKER, {
+  worker: fromKeys("worker", WORKER, {
     common: null,
     commit_check: bool,
     readonly_tools: z.array(z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/)),
@@ -371,31 +371,31 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     require_frontmatter: bool,
   }),
   // samples 와 min_samples 의 크기 비교는 짝 규칙이 본다
-  test_times: fromKeys('test_times', TEST_TIMES, { workflow: null, branch: null, artifact: null, format: null, file_sec: null, total_sec: null, slowdown_pct: null, samples: null, min_samples: null }),
-  issues: fromKeys('issues', ISSUES, {
+  test_times: fromKeys("test_times", TEST_TIMES, { workflow: null, branch: null, artifact: null, format: null, file_sec: null, total_sec: null, slowdown_pct: null, samples: null, min_samples: null }),
+  issues: fromKeys("issues", ISSUES, {
     enabled: bool,
-    scope: z.enum(['feature', 'all']),
+    scope: z.enum(["feature", "all"]),
     link_from_task: bool,
-    project: z.string().regex(/^[\w.-]+\/[1-9]\d*$/, 'issues.project 는 <owner>/<번호> 꼴이다'),
+    project: z.string().regex(/^[\w.-]+\/[1-9]\d*$/, "issues.project 는 <owner>/<번호> 꼴이다"),
   }),
-  distribute: fromKeys('distribute', DISTRIBUTE, {
+  distribute: fromKeys("distribute", DISTRIBUTE, {
     enabled: bool,
-    instances: z.array(z.string().min(1)).refine((ids) => new Set(ids).size === ids.length, 'distribute.instances 에 같은 id 가 두 번 있다'),
+    instances: z.array(z.string().min(1)).refine((ids) => new Set(ids).size === ids.length, "distribute.instances 에 같은 id 가 두 번 있다"),
   }),
-  knowledge: fromKeys('knowledge', KNOWLEDGE, {
-    repo: z.string().trim().min(1, 'knowledge.repo 는 비지 않은 문자열이다'),
+  knowledge: fromKeys("knowledge", KNOWLEDGE, {
+    repo: z.string().trim().min(1, "knowledge.repo 는 비지 않은 문자열이다"),
     layers: z
       .array(z.string().trim().min(1))
       .min(1)
-      .refine((names) => new Set(names).size === names.length, 'knowledge.layers 에 같은 층이 두 번 있다'),
+      .refine((names) => new Set(names).size === names.length, "knowledge.layers 에 같은 층이 두 번 있다"),
     search: z.array(z.string().min(1)).min(1),
     search_timeout_sec: wholeSec,
     stale_days: z.number().int().min(1),
     public_sources: z.array(z.string().trim().min(1)).min(1),
-    public_remote: z.string().trim().min(1, 'knowledge.public_remote 는 비지 않은 문자열이다'),
+    public_remote: z.string().trim().min(1, "knowledge.public_remote 는 비지 않은 문자열이다"),
   }),
   // host 와 commands 가 함께 있는지는 짝 규칙이 본다
-  remote: fromKeys('remote', REMOTE, { host: null, commands: null, when: null, slots: null, node: null, secrets: null, jdk: null, browsers: null }),
+  remote: fromKeys("remote", REMOTE, { host: null, commands: null, when: null, slots: null, node: null, secrets: null, jdk: null, browsers: null }),
 }
 
 // 키의 설명과 기본값. 모르는 키면 undefined
@@ -407,7 +407,7 @@ export function docOf(section: Section, key: string): KeyDoc | undefined {
 export function activeKeys(): { section: Section; key: string; doc: KeyDoc }[] {
   return SECTIONS.flatMap((section) =>
     Object.entries(KEYS[section])
-      .filter(([, check]) => check.doc.status !== 'legacy')
+      .filter(([, check]) => check.doc.status !== "legacy")
       .map(([key, check]) => ({ section, key, doc: check.doc })),
   )
 }
@@ -415,34 +415,34 @@ export function activeKeys(): { section: Section; key: string; doc: KeyDoc }[] {
 // ---- 짝 규칙 ----------------------------------------------------------------------------------------------
 
 const present = (body: Record<string, unknown>, key: string) => body[key] !== undefined
-const filled = (body: Record<string, unknown>, key: string) => typeof body[key] === 'string' && body[key] !== ''
+const filled = (body: Record<string, unknown>, key: string) => typeof body[key] === "string" && body[key] !== ""
 
 export const PAIRS: Readonly<Partial<Record<Section, readonly Pair[]>>> = {
   remote: [
     {
       keys: Object.keys(REMOTE),
-      check: (body) => (Object.keys(body).length > 0 && (!present(body, 'host') || !present(body, 'commands')) ? 'remote 절을 두면 host 와 commands 가 함께 있어야 한다' : null),
+      check: (body) => (Object.keys(body).length > 0 && (!present(body, "host") || !present(body, "commands")) ? "remote 절을 두면 host 와 commands 가 함께 있어야 한다" : null),
     },
   ],
   contracts: [
     {
-      keys: ['merge_command', 'paths'],
-      check: (body) => (present(body, 'merge_command') === present(body, 'paths') ? null : 'merge_command 와 paths 는 둘 다 있거나 둘 다 없어야 한다'),
+      keys: ["merge_command", "paths"],
+      check: (body) => (present(body, "merge_command") === present(body, "paths") ? null : "merge_command 와 paths 는 둘 다 있거나 둘 다 없어야 한다"),
     },
   ],
   finish: [
     {
-      keys: ['deploy_workflow', 'deploy_branch'],
-      check: (body) => (filled(body, 'deploy_workflow') === filled(body, 'deploy_branch') ? null : 'deploy_workflow 와 deploy_branch 는 둘 다 채우거나 둘 다 비워야 한다'),
+      keys: ["deploy_workflow", "deploy_branch"],
+      check: (body) => (filled(body, "deploy_workflow") === filled(body, "deploy_branch") ? null : "deploy_workflow 와 deploy_branch 는 둘 다 채우거나 둘 다 비워야 한다"),
     },
     {
-      keys: ['complete', 'intermediate'],
-      check: (body) => (body.complete === true && body.intermediate === true ? 'complete 와 intermediate 는 함께 true 일 수 없다' : null),
+      keys: ["complete", "intermediate"],
+      check: (body) => (body.complete === true && body.intermediate === true ? "complete 와 intermediate 는 함께 true 일 수 없다" : null),
     },
   ],
   test_times: [
     {
-      keys: ['samples', 'min_samples'],
+      keys: ["samples", "min_samples"],
       check: (body) => {
         const samples = (body.samples as number | undefined) ?? 5
         const min = (body.min_samples as number | undefined) ?? 3
@@ -452,26 +452,26 @@ export const PAIRS: Readonly<Partial<Record<Section, readonly Pair[]>>> = {
   ],
   queue: [
     {
-      keys: ['up_to_date_when', 'require_up_to_date'],
-      check: (body) => (body.up_to_date_when === 'overlap' && body.require_up_to_date !== true ? 'up_to_date_when 이 overlap 이면 require_up_to_date 가 true 여야 한다' : null),
+      keys: ["up_to_date_when", "require_up_to_date"],
+      check: (body) => (body.up_to_date_when === "overlap" && body.require_up_to_date !== true ? "up_to_date_when 이 overlap 이면 require_up_to_date 가 true 여야 한다" : null),
     },
     {
-      keys: ['shared_paths', 'unit_groups', 'up_to_date_when'],
+      keys: ["shared_paths", "unit_groups", "up_to_date_when"],
       check: (body) =>
-        (present(body, 'shared_paths') || present(body, 'unit_groups')) && (body.up_to_date_when ?? 'always') !== 'overlap'
-          ? 'shared_paths 와 unit_groups 는 up_to_date_when 이 overlap 일 때만 둘 수 있다'
+        (present(body, "shared_paths") || present(body, "unit_groups")) && (body.up_to_date_when ?? "always") !== "overlap"
+          ? "shared_paths 와 unit_groups 는 up_to_date_when 이 overlap 일 때만 둘 수 있다"
           : null,
     },
     {
-      keys: ['shared_groups', 'up_to_date_when'],
-      check: (body) => (present(body, 'shared_groups') && (body.up_to_date_when ?? 'always') !== 'overlap' ? 'shared_groups 는 up_to_date_when 이 overlap 일 때만 둘 수 있다' : null),
+      keys: ["shared_groups", "up_to_date_when"],
+      check: (body) => (present(body, "shared_groups") && (body.up_to_date_when ?? "always") !== "overlap" ? "shared_groups 는 up_to_date_when 이 overlap 일 때만 둘 수 있다" : null),
     },
     {
-      keys: ['update_docs_on_overlap', 'docs_glob'],
-      check: (body) => (body.update_docs_on_overlap === true && !present(body, 'docs_glob') ? 'update_docs_on_overlap 이 true 이면 docs_glob 이 있어야 한다' : null),
+      keys: ["update_docs_on_overlap", "docs_glob"],
+      check: (body) => (body.update_docs_on_overlap === true && !present(body, "docs_glob") ? "update_docs_on_overlap 이 true 이면 docs_glob 이 있어야 한다" : null),
     },
     {
-      keys: ['poll_min_sec', 'poll_max_sec'],
+      keys: ["poll_min_sec", "poll_max_sec"],
       check: (body) => {
         const min = (body.poll_min_sec as number | undefined) ?? 60
         const max = (body.poll_max_sec as number | undefined) ?? 300
@@ -484,7 +484,7 @@ export const PAIRS: Readonly<Partial<Record<Section, readonly Pair[]>>> = {
 // ---- 문제 모으기 ------------------------------------------------------------------------------------------
 
 function pathText(segments: readonly PropertyKey[]): string {
-  return segments.reduce<string>((text, segment) => (typeof segment === 'number' ? `${text}[${segment}]` : text ? `${text}.${String(segment)}` : String(segment)), '')
+  return segments.reduce<string>((text, segment) => (typeof segment === "number" ? `${text}[${segment}]` : text ? `${text}.${String(segment)}` : String(segment)), "")
 }
 
 function zodProblems(prefix: string, schema: z.ZodType, value: unknown): Problem[] {
@@ -492,10 +492,10 @@ function zodProblems(prefix: string, schema: z.ZodType, value: unknown): Problem
   if (result.success) return []
   const found: Problem[] = []
   for (const issue of result.error.issues) {
-    if (issue.code === 'unrecognized_keys') {
-      for (const key of issue.keys) found.push({ path: pathText([...prefix.split('.'), ...issue.path, key]), reason: '모르는 키다', kind: 'unknown' })
+    if (issue.code === "unrecognized_keys") {
+      for (const key of issue.keys) found.push({ path: pathText([...prefix.split("."), ...issue.path, key]), reason: "모르는 키다", kind: "unknown" })
     } else {
-      found.push({ path: pathText([...prefix.split('.'), ...issue.path]), reason: issue.message, kind: 'value' })
+      found.push({ path: pathText([...prefix.split("."), ...issue.path]), reason: issue.message, kind: "value" })
     }
   }
   return found
@@ -503,7 +503,7 @@ function zodProblems(prefix: string, schema: z.ZodType, value: unknown): Problem
 
 function checkKey(name: Section, key: string, value: unknown): Problem[] {
   const entry = KEYS[name][key]
-  if (entry.kind === 'zod') {
+  if (entry.kind === "zod") {
     if (entry.forms) {
       if (value === null && entry.forms.passNull) return []
       const own = formProblems(entry.forms, value)
@@ -514,33 +514,33 @@ function checkKey(name: Section, key: string, value: unknown): Problem[] {
   return entry.check(value)
 }
 
-const REMOVED_REASON = 'orch 5.2.0 에서 지운 설정이다. orch doctor migrate-hooks --apply 로 핸들러에 옮긴다'
+const REMOVED_REASON = "orch 5.2.0 에서 지운 설정이다. orch doctor migrate-hooks --apply 로 핸들러에 옮긴다"
 
 const isSection = (name: string): name is Section => (SECTIONS as readonly string[]).includes(name)
 
 export function problems(raw: unknown): Problem[] {
-  if (!isObject(raw)) return [{ path: 'config.json', reason: '최상위는 객체여야 한다', kind: 'structure' }]
+  if (!isObject(raw)) return [{ path: "config.json", reason: "최상위는 객체여야 한다", kind: "structure" }]
   const found: Problem[] = []
   for (const name of Object.keys(raw)) {
     if (isSection(name)) continue
     // 지운 절도 kind 는 unknown 이다. removed 는 핸들러로 옮길 키라 unset 을 막지만, 지운 절은 unset 으로 지워야 한다
     const gone = REMOVED_SECTIONS.find((entry) => entry.section === name)
-    found.push({ path: name, reason: gone ? gone.reason : `모르는 절이다. ${SECTIONS.join(', ')} 중 하나다`, kind: 'unknown' })
+    found.push({ path: name, reason: gone ? gone.reason : `모르는 절이다. ${SECTIONS.join(", ")} 중 하나다`, kind: "unknown" })
   }
   for (const name of SECTIONS) {
     if (!Object.hasOwn(raw, name)) continue
     const body = raw[name]
     if (!isObject(body)) {
-      found.push({ path: name, reason: '절은 객체여야 한다', kind: 'structure' })
+      found.push({ path: name, reason: "절은 객체여야 한다", kind: "structure" })
       continue
     }
     const removed = REMOVED_CONFIG_KEYS.filter((entry) => entry.section === name && Object.hasOwn(body, entry.key)).map((entry) => entry.key)
-    for (const key of removed) found.push({ path: `${name}.${key}`, reason: REMOVED_REASON, kind: 'removed' })
+    for (const key of removed) found.push({ path: `${name}.${key}`, reason: REMOVED_REASON, kind: "removed" })
     const failed = new Set<string>()
     for (const key of Object.keys(body)) {
       if (removed.includes(key)) continue
       if (!Object.hasOwn(KEYS[name], key)) {
-        found.push({ path: `${name}.${key}`, reason: '모르는 키다', kind: 'unknown' })
+        found.push({ path: `${name}.${key}`, reason: "모르는 키다", kind: "unknown" })
         continue
       }
       const own = checkKey(name, key, body[key])
@@ -550,7 +550,7 @@ export function problems(raw: unknown): Problem[] {
     for (const pair of PAIRS[name] ?? []) {
       if (pair.keys.some((key) => failed.has(key))) continue
       const reason = pair.check(body)
-      if (reason) found.push({ path: `${name}.${pair.keys[0]}`, reason, kind: 'pair' })
+      if (reason) found.push({ path: `${name}.${pair.keys[0]}`, reason, kind: "pair" })
     }
   }
   return found
@@ -567,26 +567,26 @@ function defOf(schema: z.ZodType): ZodDef {
 function inZod(schema: z.ZodType, names: readonly string[]): boolean {
   if (names.length === 0) return true
   const def = defOf(schema)
-  if (def.type === 'optional' || def.type === 'nullable') return inZod(def.innerType as z.ZodType, names)
-  if (def.type === 'record') return true
-  if (def.type === 'object') {
+  if (def.type === "optional" || def.type === "nullable") return inZod(def.innerType as z.ZodType, names)
+  if (def.type === "record") return true
+  if (def.type === "object") {
     const next = def.shape && Object.hasOwn(def.shape, names[0]) ? def.shape[names[0]] : undefined
     return next !== undefined && inZod(next, names.slice(1))
   }
   // 목록 항목은 경로로 고르지 않는다. 목록 전체를 set --json 으로 바꾼다.
-  if (def.type === 'array') return false
+  if (def.type === "array") return false
   return false
 }
 
-export function knownPath(names: readonly string[]): 'known' | 'unknown' | 'removed' {
-  if (names.length === 0) return 'known'
-  if (REMOVED_CONFIG_KEYS.some((entry) => entry.section === names[0] && entry.key === names[1])) return 'removed'
-  if (!isSection(names[0])) return 'unknown'
-  if (names.length === 1) return 'known'
-  if (!Object.hasOwn(KEYS[names[0]], names[1])) return 'unknown'
+export function knownPath(names: readonly string[]): "known" | "unknown" | "removed" {
+  if (names.length === 0) return "known"
+  if (REMOVED_CONFIG_KEYS.some((entry) => entry.section === names[0] && entry.key === names[1])) return "removed"
+  if (!isSection(names[0])) return "unknown"
+  if (names.length === 1) return "known"
+  if (!Object.hasOwn(KEYS[names[0]], names[1])) return "unknown"
   const entry = KEYS[names[0]][names[1]]
   const rest = names.slice(2)
-  if (entry.kind === 'zod') return inZod(entry.schema, rest) ? 'known' : 'unknown'
-  if (rest.length === 0 || entry.names === 'free') return 'known'
-  return entry.names !== undefined && rest.length === 1 && entry.names.includes(rest[0]) ? 'known' : 'unknown'
+  if (entry.kind === "zod") return inZod(entry.schema, rest) ? "known" : "unknown"
+  if (rest.length === 0 || entry.names === "free") return "known"
+  return entry.names !== undefined && rest.length === 1 && entry.names.includes(rest[0]) ? "known" : "unknown"
 }

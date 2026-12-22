@@ -1,20 +1,20 @@
 // 팀에 내보낸 뒤에도 서는 검사라 스킬 밖 파일을 읽지 않는다. Git 저장소의 작업 파일, 색인, 커밋을 이 검사기의 호출 범위만큼 흉내 낸다.
-import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { join, relative, resolve, sep } from 'node:path'
-import type { Command, CommandResult } from './inproc.ts'
+import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { join, relative, resolve, sep } from "node:path"
+import type { Command, CommandResult } from "./inproc.ts"
 
-type Entry = { mode: '100644' | '120000'; oid: string }
+type Entry = { mode: "100644" | "120000"; oid: string }
 type Tree = Map<string, Entry>
 type Commit = { id: string; tree: Tree; parent?: Commit }
 
-const ok = (stdout: string | Buffer = ''): CommandResult => ({ status: 0, stdout })
+const ok = (stdout: string | Buffer = ""): CommandResult => ({ status: 0, stdout })
 const missing: CommandResult = { status: 1 }
 const pathsOf = (tree: Tree) => [...tree.keys()].sort()
 
 function hunks(before: string, after: string): string {
-  const lines = (text: string) => (text ? text.replace(/\n$/, '').split('\n') : [])
+  const lines = (text: string) => (text ? text.replace(/\n$/, "").split("\n") : [])
   const old = lines(before)
   const next = lines(after)
   const matched = Array.from({ length: old.length + 1 }, () => Array<number>(next.length + 1).fill(0))
@@ -42,7 +42,7 @@ function hunks(before: string, after: string): string {
     }
     rows.push(`@@ -${range(from, i - from)} +${range(to, j - to)} @@\n`)
   }
-  return rows.join('')
+  return rows.join("")
 }
 
 export class DiffGit {
@@ -72,7 +72,7 @@ class MarkdownRepo {
   readonly #indexes = new Map<string | undefined, Tree>([[undefined, new Map()]])
   readonly #moved = new Map<string, string>()
   textconv = false
-  #branch = 'main'
+  #branch = "main"
 
   readonly root: string
 
@@ -81,7 +81,7 @@ class MarkdownRepo {
   }
 
   #put(bytes: Buffer): string {
-    const oid = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex')
+    const oid = createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex")
     this.#blobs.set(oid, bytes)
     return oid
   }
@@ -89,8 +89,8 @@ class MarkdownRepo {
   #working(path: string): Entry | undefined {
     const full = join(this.root, path)
     const info = lstatSync(full, { throwIfNoEntry: false })
-    if (info?.isSymbolicLink()) return { mode: '120000', oid: this.#put(Buffer.from(readlinkSync(full))) }
-    if (info?.isFile()) return { mode: '100644', oid: this.#put(readFileSync(full)) }
+    if (info?.isSymbolicLink()) return { mode: "120000", oid: this.#put(Buffer.from(readlinkSync(full))) }
+    if (info?.isFile()) return { mode: "100644", oid: this.#put(readFileSync(full)) }
   }
 
   #files(): string[] {
@@ -106,7 +106,7 @@ class MarkdownRepo {
   }
 
   #rev(name: string): Commit | undefined {
-    return name === 'HEAD' ? this.#branches.get(this.#branch) : (this.#branches.get(name) ?? this.#commits.get(name))
+    return name === "HEAD" ? this.#branches.get(this.#branch) : (this.#branches.get(name) ?? this.#commits.get(name))
   }
 
   add(paths: string[], name?: string) {
@@ -123,24 +123,24 @@ class MarkdownRepo {
   }
 
   stageBlob(path: string, text: string) {
-    this.#index().set(path, { mode: '100644', oid: this.#put(Buffer.from(text)) })
+    this.#index().set(path, { mode: "100644", oid: this.#put(Buffer.from(text)) })
   }
 
   readHead(name: string) {
-    this.#indexes.set(name, new Map(this.#rev('HEAD')?.tree))
+    this.#indexes.set(name, new Map(this.#rev("HEAD")?.tree))
   }
 
   commit(allTracked: boolean) {
     if (allTracked) this.add(pathsOf(this.#index()))
     const id = String(this.#commits.size + 1)
-    const commit = { id, tree: new Map(this.#index()), parent: this.#rev('HEAD') }
+    const commit = { id, tree: new Map(this.#index()), parent: this.#rev("HEAD") }
     this.#commits.set(id, commit)
     this.#branches.set(this.#branch, commit)
     this.#moved.clear()
   }
 
   checkout(branch: string, create: boolean) {
-    const head = this.#rev('HEAD')
+    const head = this.#rev("HEAD")
     assert.ok(head)
     if (create) this.#branches.set(branch, head)
     const next = this.#branches.get(branch)
@@ -164,24 +164,24 @@ class MarkdownRepo {
   }
 
   command(argv: string[], cwd: string, indexName: string | undefined, input: string): CommandResult {
-    const literal = argv[0] === '--literal-pathspecs'
+    const literal = argv[0] === "--literal-pathspecs"
     const [command, ...args] = literal ? argv.slice(1) : argv
-    const separator = args.indexOf('--')
+    const separator = args.indexOf("--")
     const flags = separator < 0 ? args : args.slice(0, separator)
     const names = separator < 0 ? [] : args.slice(separator + 1)
     const inCwd = (path: string) => relative(this.root, resolve(this.root, cwd, path))
-    const select = (paths: string[]) => paths.filter((path) => !names.length || (names[0] === '*.md' && !literal ? path.endsWith('.md') : names.map(inCwd).includes(path)))
+    const select = (paths: string[]) => paths.filter((path) => !names.length || (names[0] === "*.md" && !literal ? path.endsWith(".md") : names.map(inCwd).includes(path)))
     const index = this.#index(indexName)
-    const head = this.#rev('HEAD')
-    if (command === 'rev-parse' && flags[0] === '--show-toplevel') return ok(`${this.root}\n`)
-    if (command === 'rev-parse' && flags[0] === '--verify') return head ? ok(`${head.id}\n`) : missing
-    if (command === 'merge-base') {
+    const head = this.#rev("HEAD")
+    if (command === "rev-parse" && flags[0] === "--show-toplevel") return ok(`${this.root}\n`)
+    if (command === "rev-parse" && flags[0] === "--verify") return head ? ok(`${head.id}\n`) : missing
+    if (command === "merge-base") {
       const base = this.#mergeBase(this.#rev(args[0]), this.#rev(args[1]))
       return base ? ok(`${base.id}\n`) : missing
     }
-    if (command === 'ls-files') {
-      if (flags.includes('--error-unmatch')) return index.has(inCwd(names[0])) ? ok() : missing
-      if (flags.includes('-s')) {
+    if (command === "ls-files") {
+      if (flags.includes("--error-unmatch")) return index.has(inCwd(names[0])) ? ok() : missing
+      if (flags.includes("-s")) {
         assert.ok(literal)
         return ok(
           select(pathsOf(index))
@@ -189,47 +189,47 @@ class MarkdownRepo {
               const entry = index.get(path)!
               return `${entry.mode} ${entry.oid} 0\t${path}\0`
             })
-            .join(''),
+            .join(""),
         )
       }
-      const ignored = existsSync(join(this.root, '.gitignore')) ? readFileSync(join(this.root, '.gitignore'), 'utf8').split('\n') : []
-      const paths = flags.includes('--others') ? this.#files().filter((path) => !index.has(path) && !ignored.includes(path)) : pathsOf(index)
+      const ignored = existsSync(join(this.root, ".gitignore")) ? readFileSync(join(this.root, ".gitignore"), "utf8").split("\n") : []
+      const paths = flags.includes("--others") ? this.#files().filter((path) => !index.has(path) && !ignored.includes(path)) : pathsOf(index)
       return ok(
         select(paths.sort())
           .map((path) => `${path}\0`)
-          .join(''),
+          .join(""),
       )
     }
-    if (command === 'ls-tree' && head) {
+    if (command === "ls-tree" && head) {
       return ok(
         select(pathsOf(head.tree))
           .map((path) => {
             const entry = head.tree.get(path)!
             return `${entry.mode} blob ${entry.oid}\t${path}\0`
           })
-          .join(''),
+          .join(""),
       )
     }
-    if (command === 'cat-file' && args[0] === '--batch') {
+    if (command === "cat-file" && args[0] === "--batch") {
       return ok(
         Buffer.concat(
           input
             .trim()
-            .split('\n')
+            .split("\n")
             .flatMap((oid) => {
               const bytes = this.#blobs.get(oid)
-              return bytes ? [Buffer.from(`${oid} blob ${bytes.length}\n`), bytes, Buffer.from('\n')] : [Buffer.from(`${oid} missing\n`)]
+              return bytes ? [Buffer.from(`${oid} blob ${bytes.length}\n`), bytes, Buffer.from("\n")] : [Buffer.from(`${oid} missing\n`)]
             }),
         ),
       )
     }
-    if (command === 'diff') return this.#diff(flags, select, index, literal)
-    assert.fail(`가짜 응답이 없는 Git 호출: ${argv.join(' ')}`)
+    if (command === "diff") return this.#diff(flags, select, index, literal)
+    assert.fail(`가짜 응답이 없는 Git 호출: ${argv.join(" ")}`)
   }
 
   #diff(flags: string[], select: (paths: string[]) => string[], index: Tree, literal: boolean): CommandResult {
-    const staged = flags.includes('--cached')
-    const base = staged ? this.#rev('HEAD') : this.#rev(flags.at(-1)!)
+    const staged = flags.includes("--cached")
+    const base = staged ? this.#rev("HEAD") : this.#rev(flags.at(-1)!)
     if (!staged && !base) return missing
     const before = base?.tree ?? new Map<string, Entry>()
     const after = staged
@@ -241,7 +241,7 @@ class MarkdownRepo {
           }),
         )
     const paths = select(pathsOf(after))
-    const nameOutput = flags.includes('--name-only') || flags.includes('--name-status')
+    const nameOutput = flags.includes("--name-only") || flags.includes("--name-status")
     if (nameOutput) {
       return ok(
         paths
@@ -249,27 +249,27 @@ class MarkdownRepo {
             const old = this.#moved.get(path)
             const was = before.get(path)
             const now = after.get(path)!
-            if (was?.oid === now.oid && was.mode === now.mode) return ''
-            if (flags.includes('--name-only')) return `${path}\0`
-            if (old && before.has(old) && flags.includes('-M')) return `R100\0${old}\0${path}\0`
-            return `${!was ? 'A' : was.mode === now.mode ? 'M' : 'T'}\0${path}\0`
+            if (was?.oid === now.oid && was.mode === now.mode) return ""
+            if (flags.includes("--name-only")) return `${path}\0`
+            if (old && before.has(old) && flags.includes("-M")) return `R100\0${old}\0${path}\0`
+            return `${!was ? "A" : was.mode === now.mode ? "M" : "T"}\0${path}\0`
           })
-          .join(''),
+          .join(""),
       )
     }
-    assert.ok(flags.includes('-U0'))
+    assert.ok(flags.includes("-U0"))
     if (staged) {
       assert.ok(literal)
-      if (this.textconv) assert.ok(flags.includes('--no-textconv'))
+      if (this.textconv) assert.ok(flags.includes("--no-textconv"))
     }
-    const text = (entry?: Entry) => (entry ? this.#blobs.get(entry.oid)!.toString() : '')
+    const text = (entry?: Entry) => (entry ? this.#blobs.get(entry.oid)!.toString() : "")
     return ok(
       paths
         .map((path) => {
-          const old = staged && flags.includes('-M') ? (this.#moved.get(path) ?? path) : path
+          const old = staged && flags.includes("-M") ? (this.#moved.get(path) ?? path) : path
           return hunks(text(before.get(old)), text(after.get(path)))
         })
-        .join(''),
+        .join(""),
     )
   }
 }

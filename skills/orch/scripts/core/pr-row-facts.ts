@@ -10,27 +10,27 @@ export type RowReason = { code: string; kind: string; text: string }
 export type OpenFact = { status: string; wait?: string }
 export type RowFact = { open?: OpenFact | null; decision?: boolean }
 
-const ORDER = ['CI 대기', '리뷰 대기', '머지 대기']
+const ORDER = ["CI 대기", "리뷰 대기", "머지 대기"]
 
 export function openState(reasons: RowReason[], pr: number): OpenFact | null {
-  if (reasons.some((reason) => reason.kind === 'lookup' || reason.kind === 'head' || reason.kind === 'mergeable')) return null
-  const draft = reasons.some((reason) => reason.kind === 'draft')
-  const ci = reasons.filter((reason) => reason.kind === 'ci')
-  const review = reasons.filter((reason) => reason.kind === 'threads' || reason.kind === 'review')
+  if (reasons.some((reason) => reason.kind === "lookup" || reason.kind === "head" || reason.kind === "mergeable")) return null
+  const draft = reasons.some((reason) => reason.kind === "draft")
+  const ci = reasons.filter((reason) => reason.kind === "ci")
+  const review = reasons.filter((reason) => reason.kind === "threads" || reason.kind === "review")
   const notes: string[] = []
-  if (draft) notes.push('draft')
+  if (draft) notes.push("draft")
   let status = ORDER[2]
   if (ci.length > 0) {
     status = ORDER[0]
     // 기다리는 중이면 기본 기다림을 두고, 확인된 실패만 이유로 보인다
-    const failed = ci.find((reason) => reason.code === 'ci-failed')
+    const failed = ci.find((reason) => reason.code === "ci-failed")
     if (failed) notes.push(failed.text)
   } else if (review.length > 0) {
     status = ORDER[1]
-    const threads = review.find((reason) => reason.kind === 'threads')
+    const threads = review.find((reason) => reason.kind === "threads")
     if (threads) notes.push(threads.text)
   }
-  return notes.length > 0 ? { status, wait: `#${pr} ${notes.join(', ')}` } : { status }
+  return notes.length > 0 ? { status, wait: `#${pr} ${notes.join(", ")}` } : { status }
 }
 
 // 줄에 걸린 미머지 PR 들의 상태를 한 줄의 사실로 모은다. states 의 값이 null 인 PR(조회 실패)이 있으면 null 이다.
@@ -39,10 +39,10 @@ export function rowOpenFact(states: Map<number, OpenFact | null>, closed: number
   if ([...states.values()].some((state) => state === null)) return undefined
   const known = [...states.entries()].map(([pr, state]) => ({ pr, state: state as OpenFact })).sort((a, b) => ORDER.indexOf(a.state.status) - ORDER.indexOf(b.state.status) || a.pr - b.pr)
   const closedNote = closed.map((pr) => `#${pr} 머지 없이 닫힘`)
-  if (known.length === 0) return closed.length > 0 ? { status: '', wait: closedNote.join(', ') } : null
+  if (known.length === 0) return closed.length > 0 ? { status: "", wait: closedNote.join(", ") } : null
   const first = known[0]
   // 병목인 PR 의 이유를 앞에 두고, 실제 PR 이 여럿이면 이유가 없어도 어느 PR 인지 적는다
   const many = known.length + closed.length > 1
-  const waits = [first.state.wait ?? (many && first.state.status !== ORDER[2] ? `#${first.pr}` : ''), ...closedNote].filter(Boolean)
-  return waits.length > 0 ? { status: first.state.status, wait: waits.join(', ') } : { status: first.state.status }
+  const waits = [first.state.wait ?? (many && first.state.status !== ORDER[2] ? `#${first.pr}` : ""), ...closedNote].filter(Boolean)
+  return waits.length > 0 ? { status: first.state.status, wait: waits.join(", ") } : { status: first.state.status }
 }

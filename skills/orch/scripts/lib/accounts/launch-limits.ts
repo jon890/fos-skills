@@ -1,18 +1,18 @@
-import { jsonEqual } from '../../core/json.ts'
-import type { LimitEvidence } from '../../core/model-limits.ts'
-import { readClaudeLimits } from './claude-limits.ts'
-import { readCodexLimits } from './codex-limits.ts'
-import { readGrokLimits } from './grok-limits.ts'
-import { limitClearedAt } from '../worker/limit-cleared.ts'
-import { selectedClaudeAccount, selectedCodexAccount, type ClaudeAccount, type CodexAccount, type Provider } from './worker-account.ts'
+import { jsonEqual } from "../../core/json.ts"
+import type { LimitEvidence } from "../../core/model-limits.ts"
+import { readClaudeLimits } from "./claude-limits.ts"
+import { readCodexLimits } from "./codex-limits.ts"
+import { readGrokLimits } from "./grok-limits.ts"
+import { limitClearedAt } from "../worker/limit-cleared.ts"
+import { selectedClaudeAccount, selectedCodexAccount, type ClaudeAccount, type CodexAccount, type Provider } from "./worker-account.ts"
 
 type Accounts = { claude?: ClaudeAccount | null; codex?: CodexAccount }
 // 시스템 기본 계정의 id. null 은 계정을 모르는 것만 뜻한다(smart-routing 설계 「계정 기록」)
-export const SYSTEM_ACCOUNT = 'system-default'
+export const SYSTEM_ACCOUNT = "system-default"
 // 이번 판정에서 읽은 한도. 한도 주기 기록(lib/usage/limit-cycles.ts)이 받는다. launchLimits 는 파일을 쓰지 않는다
-export type LimitReading = { provider: LimitProvider; account: string | null; at: number; windows: LimitEvidence['windows'] }
+export type LimitReading = { provider: LimitProvider; account: string | null; at: number; windows: LimitEvidence["windows"] }
 // 한도를 읽는 제공자. Grok 은 Orca 계정 목록이 없어 공식 명령의 요금제 한도를 읽는다(lib/accounts/grok-limits.ts)
-export type LimitProvider = Provider | 'grok'
+export type LimitProvider = Provider | "grok"
 
 export function launchLimits(remote: boolean, now: number) {
   const accounts: Accounts = {}
@@ -21,31 +21,31 @@ export function launchLimits(remote: boolean, now: number) {
     return (accounts.codex ??= selectedCodexAccount())
   }
   function claudeAccount(): ClaudeAccount | null {
-    if (!Object.hasOwn(accounts, 'claude')) accounts.claude = selectedClaudeAccount()
+    if (!Object.hasOwn(accounts, "claude")) accounts.claude = selectedClaudeAccount()
     return accounts.claude ?? null
   }
 
   function reader(provider: LimitProvider): (model: string) => LimitEvidence {
     const unknown = (reason: string) => () => ({ windows: [], unknown: reason })
-    if (remote) return unknown('원격 worker 의 선택 계정을 확인할 수 없다')
-    if (provider === 'grok') {
+    if (remote) return unknown("원격 worker 의 선택 계정을 확인할 수 없다")
+    if (provider === "grok") {
       // 요금제 한도는 모델과 관계없이 하나라 한 판정에서 한 번만 부른다
       const evidence = readGrokLimits()
       return () => evidence
     }
-    if (provider === 'claude') {
+    if (provider === "claude") {
       const account = claudeAccount()
-      return account ? readClaudeLimits(account) : unknown('Orca 의 선택 프로필을 확인하지 못했다')
+      return account ? readClaudeLimits(account) : unknown("Orca 의 선택 프로필을 확인하지 못했다")
     }
     const { home, creatorId } = codexAccount()
-    return home && creatorId ? readCodexLimits(home, creatorId, now, undefined, limitClearedAt('codex')) : unknown('Orca 의 선택 계정과 기록의 귀속을 확인하지 못했다')
+    return home && creatorId ? readCodexLimits(home, creatorId, now, undefined, limitClearedAt("codex")) : unknown("Orca 의 선택 계정과 기록의 귀속을 확인하지 못했다")
   }
 
   const readings: LimitReading[] = []
   function account(provider: LimitProvider): string | null {
     if (remote) return null
-    if (provider === 'grok') return SYSTEM_ACCOUNT
-    if (provider === 'claude') {
+    if (provider === "grok") return SYSTEM_ACCOUNT
+    if (provider === "claude") {
       const got = claudeAccount()
       return got ? (got.id ?? SYSTEM_ACCOUNT) : null
     }
@@ -75,7 +75,7 @@ export function launchLimits(remote: boolean, now: number) {
     },
     changed(): boolean {
       if (remote) return false
-      const claudeChanged = Object.hasOwn(accounts, 'claude') && !jsonEqual(accounts.claude, selectedClaudeAccount())
+      const claudeChanged = Object.hasOwn(accounts, "claude") && !jsonEqual(accounts.claude, selectedClaudeAccount())
       const codexChanged = accounts.codex !== undefined && !jsonEqual(accounts.codex, selectedCodexAccount())
       return claudeChanged || codexChanged
     },

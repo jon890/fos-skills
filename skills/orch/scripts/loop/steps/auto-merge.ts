@@ -101,37 +101,37 @@
 //     오류 이유는 `; ` 로 이어 errors 의 auto-merge 에 둔다(errors.ts 머리 주석의 「오류 줄 억제」). 바꿀 수 있는 명령은 orch-loop.ts 머리 주석의 「환경 변수」 의
 //     MERGE_WITH_FINISH, THREADS_CMD, PS 다.
 
-import { closeSync, existsSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { currentChecks } from '../../core/checks.ts'
-import { isObject } from '../../core/json.ts'
-import type { Fact, Facts } from '../../core/merge-readiness.ts'
-import { beforeCommand, judgeMigrations, maxByModule, migrationOf, queueOrder, reservedFor, sweepArgs, watchedDirs } from '../../lib/pr/auto-merge.ts'
-import type { Migration, MigrationJudgement, OpenMigrations, ReservedMigrations } from '../../lib/pr/auto-merge.ts'
-import type { BoardItem } from '../../lib/board/board.ts'
-import { orchWord, scriptPath } from '../../lib/commands.ts'
-import { github, jsonResult } from '../../lib/github/port.ts'
-import { ghTickOffline, recordGhNetworkResult } from '../../lib/github/gh-tick.ts'
-import { readHookUpdateLimits, updateLimited } from '../../lib/queue/hook-update-limit.ts'
-import type { HookUpdateLimits } from '../../lib/queue/hook-update-limit.ts'
-import { git } from '../../lib/git.ts'
-import { checkReadiness, defaultThreadsCmd, readReadinessBoard } from '../../lib/pr/merge-readiness.ts'
-import type { PrTarget } from '../../lib/pr/merge-readiness.ts'
-import { specTargets } from '../../lib/pr/spec-targets.ts'
-import { makeParent, pathOf } from '../../lib/paths.ts'
-import { launchDetached, run as runSync, scriptCommand } from '../../lib/proc.ts'
-import { turnLine } from '../../lib/queue/queue-turn.ts'
-import { repoQueues } from '../../lib/queue/queue-process.ts'
-import { completePullFiles } from '../../lib/pr/pr-files.ts'
-import { addedPaths, readReservations } from '../../lib/pr/reservations.ts'
-import { sendNotice } from '../../lib/coordinator/run-notice.ts'
-import type { Context, StepContext, StepResult, StepState } from './context.ts'
-import { reporter } from './errors.ts'
-import { processes, queueTurns } from './queue-turns.ts'
-import type { Proc } from './queue-turns.ts'
-import { iso, lines, log, oneLine } from './shared.ts'
-import type { OwnPr, TickRun } from './shared.ts'
+import { closeSync, existsSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { currentChecks } from "../../core/checks.ts"
+import { isObject } from "../../core/json.ts"
+import type { Fact, Facts } from "../../core/merge-readiness.ts"
+import { beforeCommand, judgeMigrations, maxByModule, migrationOf, queueOrder, reservedFor, sweepArgs, watchedDirs } from "../../lib/pr/auto-merge.ts"
+import type { Migration, MigrationJudgement, OpenMigrations, ReservedMigrations } from "../../lib/pr/auto-merge.ts"
+import type { BoardItem } from "../../lib/board/board.ts"
+import { orchWord, scriptPath } from "../../lib/commands.ts"
+import { github, jsonResult } from "../../lib/github/port.ts"
+import { ghTickOffline, recordGhNetworkResult } from "../../lib/github/gh-tick.ts"
+import { readHookUpdateLimits, updateLimited } from "../../lib/queue/hook-update-limit.ts"
+import type { HookUpdateLimits } from "../../lib/queue/hook-update-limit.ts"
+import { git } from "../../lib/git.ts"
+import { checkReadiness, defaultThreadsCmd, readReadinessBoard } from "../../lib/pr/merge-readiness.ts"
+import type { PrTarget } from "../../lib/pr/merge-readiness.ts"
+import { specTargets } from "../../lib/pr/spec-targets.ts"
+import { makeParent, pathOf } from "../../lib/paths.ts"
+import { launchDetached, run as runSync, scriptCommand } from "../../lib/proc.ts"
+import { turnLine } from "../../lib/queue/queue-turn.ts"
+import { repoQueues } from "../../lib/queue/queue-process.ts"
+import { completePullFiles } from "../../lib/pr/pr-files.ts"
+import { addedPaths, readReservations } from "../../lib/pr/reservations.ts"
+import { sendNotice } from "../../lib/coordinator/run-notice.ts"
+import type { Context, StepContext, StepResult, StepState } from "./context.ts"
+import { reporter } from "./errors.ts"
+import { processes, queueTurns } from "./queue-turns.ts"
+import type { Proc } from "./queue-turns.ts"
+import { iso, lines, log, oneLine } from "./shared.ts"
+import type { OwnPr, TickRun } from "./shared.ts"
 
 // 진입 파일(orch-loop.ts)이 있는 loop 폴더. 기본 스레드 명령(lib/pr/merge-readiness.ts 의 defaultThreadsCmd)의 경로를 잇는 데 쓴다
 const LOOP_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -168,7 +168,7 @@ type AutoMergeState = {
 type Candidate = { pr: OwnPr; run: string; migrations: Migration[]; basis: string }
 
 function autoMergeFile(repo: string): string {
-  return join(pathOf('state', repo), 'auto-merge.json')
+  return join(pathOf("state", repo), "auto-merge.json")
 }
 
 // 형식이 맞는 항목만 남긴다
@@ -179,27 +179,27 @@ function pickEntries<T>(value: unknown, ok: (entry: unknown) => boolean): Record
 }
 
 function queueRecord(value: unknown): QueueRecord | null {
-  if (!isObject(value) || !Number.isInteger(value.pid) || typeof value.log !== 'string' || typeof value.run !== 'string' || typeof value.at !== 'string') return null
+  if (!isObject(value) || !Number.isInteger(value.pid) || typeof value.log !== "string" || typeof value.run !== "string" || typeof value.at !== "string") return null
   if (!Array.isArray(value.prs) || !value.prs.every((n) => Number.isInteger(n))) return null
-  return { ...(typeof value.announced === 'boolean' ? { announced: value.announced } : {}), pid: value.pid as number, log: value.log, run: value.run, prs: value.prs as number[], at: value.at }
+  return { ...(typeof value.announced === "boolean" ? { announced: value.announced } : {}), pid: value.pid as number, log: value.log, run: value.run, prs: value.prs as number[], at: value.at }
 }
 
 // 파일이 없거나 깨졌으면 빈 기록이다
 function readAutoMerge(file: string): AutoMergeState {
   let parsed: unknown = null
   try {
-    parsed = JSON.parse(readFileSync(file, 'utf8'))
+    parsed = JSON.parse(readFileSync(file, "utf8"))
   } catch {
     // 없거나 깨졌다
   }
   const raw = isObject(parsed) ? parsed : {}
-  const text = (entry: unknown) => typeof entry === 'string'
+  const text = (entry: unknown) => typeof entry === "string"
   return {
-    ready: pickEntries<Ready>(raw.ready, (e) => isObject(e) && typeof e.head === 'string' && typeof e.at === 'string'),
+    ready: pickEntries<Ready>(raw.ready, (e) => isObject(e) && typeof e.head === "string" && typeof e.at === "string"),
     tried: pickEntries<string>(raw.tried, text),
     clashes: pickEntries<string>(raw.clashes, text),
     unreviewed: pickEntries<string>(raw.unreviewed, text),
-    blocked: pickEntries<Blocked>(raw.blocked, (e) => isObject(e) && typeof e.head === 'string' && typeof e.since === 'string' && typeof e.fired === 'boolean'),
+    blocked: pickEntries<Blocked>(raw.blocked, (e) => isObject(e) && typeof e.head === "string" && typeof e.since === "string" && typeof e.fired === "boolean"),
     queue: queueRecord(raw.queue),
     joins: Array.isArray(raw.joins) ? raw.joins.filter(isJoinRecord) : [],
   }
@@ -210,10 +210,10 @@ function isJoinRecord(value: unknown): value is JoinRecord {
     isObject(value) &&
     Number.isInteger(value.pid) &&
     Number.isInteger(value.pr) &&
-    typeof value.log === 'string' &&
-    typeof value.run === 'string' &&
-    typeof value.head === 'string' &&
-    typeof value.at === 'string'
+    typeof value.log === "string" &&
+    typeof value.run === "string" &&
+    typeof value.head === "string" &&
+    typeof value.at === "string"
   )
 }
 
@@ -230,7 +230,7 @@ function pruneAutoMerge(state: AutoMergeState, open: Set<string>): void {
   for (const map of [state.ready, state.blocked]) for (const key of Object.keys(map)) if (!open.has(key)) delete map[key]
   for (const map of [state.tried, state.clashes, state.unreviewed]) {
     for (const key of Object.keys(map)) {
-      const at = key.indexOf('@')
+      const at = key.indexOf("@")
       if (at < 0 || !open.has(key.slice(0, at))) delete map[key]
     }
   }
@@ -256,16 +256,16 @@ function logHeld(repo: string, list: Proc[]): void {
 function queueEndLine(file: string): string {
   let text: string
   try {
-    text = readFileSync(file, 'utf8')
+    text = readFileSync(file, "utf8")
   } catch {
-    return '로그 없음'
+    return "로그 없음"
   }
   const rows = text.split(/\r?\n/)
   return (
-    rows.findLast((line) => line.startsWith('QUEUE-DONE') || line.startsWith('QUEUE-HELD')) ??
-    rows.findLast((line) => line.startsWith('STOP ')) ??
+    rows.findLast((line) => line.startsWith("QUEUE-DONE") || line.startsWith("QUEUE-HELD")) ??
+    rows.findLast((line) => line.startsWith("STOP ")) ??
     rows.findLast((line) => NOT_ADMITTED.test(line)) ??
-    '끝 줄 없음'
+    "끝 줄 없음"
   )
 }
 
@@ -273,11 +273,11 @@ function queueEndLine(file: string): string {
 function joinEndLine(file: string): string {
   let text: string
   try {
-    text = readFileSync(file, 'utf8')
+    text = readFileSync(file, "utf8")
   } catch {
-    return '로그 없음'
+    return "로그 없음"
   }
-  return text.split(/\r?\n/).findLast((line) => line.startsWith('JOIN-') || NOT_ADMITTED.test(line)) ?? '끝 줄 없음'
+  return text.split(/\r?\n/).findLast((line) => line.startsWith("JOIN-") || NOT_ADMITTED.test(line)) ?? "끝 줄 없음"
 }
 
 // 끝난 넘김을 알리고 지운다. 머지하지 못했으면 tried 를 지워 다음 판정에 다시 든다(머리 주석의 「자동 머지」 2).
@@ -285,17 +285,17 @@ function joinEndLine(file: string): string {
 function endJoins(ctx: Context, state: AutoMergeState, list: Proc[]): void {
   const kept: JoinRecord[] = []
   for (const record of state.joins) {
-    if (list.some((p) => p.pid === record.pid && p.command.includes('merge-with-finish.'))) {
+    if (list.some((p) => p.pid === record.pid && p.command.includes("merge-with-finish."))) {
       kept.push(record)
       continue
     }
     const end = joinEndLine(record.log)
-    if (!notifyAutoMerge(ctx, 'AUTO-MERGE-END', record.pr, `${end} log=${record.log}`, record.run)) {
+    if (!notifyAutoMerge(ctx, "AUTO-MERGE-END", record.pr, `${end} log=${record.log}`, record.run)) {
       kept.push(record)
       continue
     }
     const key = `${record.pr}@${record.head}`
-    if (!end.startsWith('JOIN-MERGED') && state.tried[key] === record.at) delete state.tried[key]
+    if (!end.startsWith("JOIN-MERGED") && state.tried[key] === record.at) delete state.tried[key]
   }
   state.joins = kept
 }
@@ -307,7 +307,7 @@ const NOT_ADMITTED = /^(QUEUE-DUP|QUEUE-CLAIM-FAIL)\b/
 function forgetNotAdmitted(state: AutoMergeState, queue: QueueRecord): void {
   let rows: string[]
   try {
-    rows = readFileSync(queue.log, 'utf8').split(/\r?\n/)
+    rows = readFileSync(queue.log, "utf8").split(/\r?\n/)
   } catch {
     return
   }
@@ -329,7 +329,7 @@ function addedMigrations(files: unknown, dirs: Record<string, string | string[]>
 
 // PR 조회가 돌려준 HEAD. 없으면 빈 문자열이라 판단 대상 HEAD 와 다른 값이 된다
 function viewedHead(data: Record<string, unknown>): string {
-  return typeof data.headRefOid === 'string' ? data.headRefOid : ''
+  return typeof data.headRefOid === "string" ? data.headRefOid : ""
 }
 
 // 판정(머리 주석의 「자동 머지」 3). 조건과 순서는 core/merge-readiness.ts 의 조건 표가 소유하고, 여기서는 틱이 읽은 값과 루프의 읽기 함수를 넘긴다.
@@ -349,16 +349,16 @@ async function judgeTarget(
     failure = error
     return { ok: false, error }
   }
-  const checks: Fact<Facts['checks']> = stale.has(pr.number)
-    ? { ok: false, error: 'CI 규칙을 읽지 못했다', wait: 'CI 규칙을 읽지 못했다' }
+  const checks: Fact<Facts["checks"]> = stale.has(pr.number)
+    ? { ok: false, error: "CI 규칙을 읽지 못했다", wait: "CI 규칙을 읽지 못했다" }
     : names === undefined
-      ? { ok: false, error: 'CI 없음', wait: 'CI 없음' }
+      ? { ok: false, error: "CI 없음", wait: "CI 없음" }
       : { ok: true, value: currentChecks(pr.rollup, pr.head) }
   const threads = (): Fact<string> => {
-    const [owner, name] = pr.slug.split('/')
+    const [owner, name] = pr.slug.split("/")
     const command = process.env.THREADS_CMD || defaultThreadsCmd(LOOP_DIR)
     // 방금 푼 스레드를 캐시의 옛 수로 읽지 않는다
-    const got = runSync(['bash', '-c', command], { cwd: ctx.repo, env: { OWNER: owner, REPO: name, PR: String(pr.number), GH_HOST: pr.host, ORCH_GH_CACHE: '0' } })
+    const got = runSync(["bash", "-c", command], { cwd: ctx.repo, env: { OWNER: owner, REPO: name, PR: String(pr.number), GH_HOST: pr.host, ORCH_GH_CACHE: "0" } })
     recordGhNetworkResult(got, pr.host)
     const count = got.stdout.trim()
     if (got.code !== 0 || !/^\d+$/.test(count)) {
@@ -370,7 +370,7 @@ async function judgeTarget(
   let view: { ok: true; data: Record<string, unknown> } | { ok: false; error: string } | undefined
   const viewed = () => {
     if (view === undefined) {
-      const got = jsonResult<unknown>(github().pulls.viewJson(String(pr.number), 'statusCheckRollup,files,headRefOid', { cwd: ctx.repo, cache: false }))
+      const got = jsonResult<unknown>(github().pulls.viewJson(String(pr.number), "statusCheckRollup,files,headRefOid", { cwd: ctx.repo, cache: false }))
       view = got.ok ? { ok: true, data: isObject(got.data) ? got.data : {} } : { ok: false, error: `#${pr.number} 의 리뷰와 파일을 읽지 못했다: ${oneLine(got.error)}` }
     }
     return view
@@ -383,10 +383,10 @@ async function judgeTarget(
   const readiness = await checkReadiness(
     target,
     {
-      scope: 'light',
+      scope: "light",
       auto: { attempted: Object.hasOwn(state.tried, `${pr.number}@${pr.head}`), updateLimited: updateLimited(limits, pr.number, pr.head) },
       stopAtFirst: true,
-      skip: ['migration'],
+      skip: ["migration"],
     },
     {
       known: { checks, boardItems: { ok: true, value: items }, threads, reviewRollup },
@@ -395,15 +395,15 @@ async function judgeTarget(
     },
   )
   for (const note of readiness.notes) {
-    if (note.startsWith('REVIEW-CAP-EXCEEDED ')) log(note)
+    if (note.startsWith("REVIEW-CAP-EXCEEDED ")) log(note)
   }
   const first = readiness.reasons[0]
   if (first) {
     if (first.wait === undefined) return { error: failure ?? first.text }
-    return first.code === 'review-missing' ? { wait: first.wait, missing: true } : { wait: first.wait }
+    return first.code === "review-missing" ? { wait: first.wait, missing: true } : { wait: first.wait }
   }
   const dirs = watchedDirs(ctx.autoMerge.dirs, ctx.autoMerge.watch)
-  const basis = readiness.basis ?? 'queue.auto_review 없음'
+  const basis = readiness.basis ?? "queue.auto_review 없음"
   if (!view?.ok) return { migrations: addedMigrations(undefined, dirs), basis }
   const completed = completePullFiles(
     ctx.repo,
@@ -452,11 +452,11 @@ function migrationContext(
   }
   const baseMax = new Map<string, Map<string, Migration>>()
   for (const base of bases) {
-    const fetched = git(ctx.repo, ['fetch', '--quiet', 'origin', base])
+    const fetched = git(ctx.repo, ["fetch", "--quiet", "origin", base])
     if (fetched.code !== 0) return { ok: false, error: `origin ${base} 를 받지 못했다(종료 코드 ${fetched.code}): ${oneLine(fetched.stderr.trim())}` }
     const paths: string[] = []
     for (const dir of new Set(Object.values(dirs).flat())) {
-      const listed = git(ctx.repo, ['ls-tree', '-r', '--name-only', `origin/${base}`, '--', dir])
+      const listed = git(ctx.repo, ["ls-tree", "-r", "--name-only", `origin/${base}`, "--", dir])
       if (listed.code !== 0) return { ok: false, error: `origin/${base} 의 ${dir} 를 읽지 못했다(종료 코드 ${listed.code}): ${oneLine(listed.stderr.trim())}` }
       paths.push(...lines(listed.stdout))
     }
@@ -464,26 +464,26 @@ function migrationContext(
   }
   const got = jsonResult<unknown>(
     github().pulls.list(
-      { state: 'open', limit: MIGRATION_PR_LIMIT, fields: 'number,headRefName,baseRefName,files' },
+      { state: "open", limit: MIGRATION_PR_LIMIT, fields: "number,headRefName,baseRefName,files" },
       {
         cwd: ctx.repo,
       },
     ),
   )
   if (!got.ok) return { ok: false, error: oneLine(got.error) }
-  if (!Array.isArray(got.data)) return { ok: false, error: '열린 PR 의 파일 목록이 목록이 아니다' }
+  if (!Array.isArray(got.data)) return { ok: false, error: "열린 PR 의 파일 목록이 목록이 아니다" }
   // 잘린 목록에서 빠진 PR 의 번호를 놓친 채 걸지 않는다
   if (got.data.length >= MIGRATION_PR_LIMIT) return { ok: false, error: `열린 PR 이 ${MIGRATION_PR_LIMIT} 개 이상이라 마이그레이션 목록이 잘렸을 수 있다` }
   const others = new Map<string, OpenMigrations[]>()
   const openByBranch = new Map<string, Migration[]>()
   const slug = { current: null as { slug: string; host: string } | null }
   for (const row of got.data) {
-    if (!isObject(row) || !Number.isInteger(row.number) || typeof row.baseRefName !== 'string') continue
+    if (!isObject(row) || !Number.isInteger(row.number) || typeof row.baseRefName !== "string") continue
     const read = completePullFiles(ctx.repo, row, slug)
     if (!read.ok) return read
     const migrations = addedMigrations(read.files, dirs)
     others.set(row.baseRefName, [...(others.get(row.baseRefName) ?? []), { pr: row.number as number, migrations }])
-    if (typeof row.headRefName === 'string') openByBranch.set(row.headRefName, [...(openByBranch.get(row.headRefName) ?? []), ...migrations])
+    if (typeof row.headRefName === "string") openByBranch.set(row.headRefName, [...(openByBranch.get(row.headRefName) ?? []), ...migrations])
   }
   return { ok: true, baseMax, others, reserved, openByBranch }
 }
@@ -506,12 +506,12 @@ async function autoMerge(ctx: StepContext, mine: OwnPr[], names: Map<number, str
       if (!failed) errors.add(`state/auto-merge.json 을 쓰지 못했다: ${oneLine(e)}`)
     }
   }
-  return errors.size > 0 ? [...errors].join('; ') : null
+  return errors.size > 0 ? [...errors].join("; ") : null
 }
 
 // Run 에 Orca 메시지로 쓰고 같은 줄을 로그에 쓴다. 쓰지 못하면 false 다. 기록을 남기지 않아 다음 틱이 다시 쓴다
 function notifyAutoMerge(ctx: Context, kind: string, pr: number | null, text: string, run: string): boolean {
-  log(`${kind} ${pr === null ? '' : `#${pr} `}${text}`)
+  log(`${kind} ${pr === null ? "" : `#${pr} `}${text}`)
   try {
     sendNotice(kind, pr, text, run)
     return true
@@ -526,24 +526,24 @@ async function joinRunning(ctx: Context, state: AutoMergeState, queue: QueueReco
   for (const c of ready) if (c.migrations.length > 0) log(`AUTO-MERGE-WAIT #${c.pr.number} 마이그레이션을 더해 도는 큐에 넘기지 않는다`)
   const plain = ready
     .filter((c) => c.migrations.length === 0)
-    .sort((a, b) => (state.ready[String(a.pr.number)]?.at ?? '').localeCompare(state.ready[String(b.pr.number)]?.at ?? '') || a.pr.number - b.pr.number)
+    .sort((a, b) => (state.ready[String(a.pr.number)]?.at ?? "").localeCompare(state.ready[String(b.pr.number)]?.at ?? "") || a.pr.number - b.pr.number)
   if (plain.length === 0) return
   // 판정하는 사이 큐가 끝났으면 넘기지 않는다. 다음 틱이 새 큐로 건다
   const again = processes()
   if (!again) {
-    errors.add('프로세스 목록을 읽지 못했다')
+    errors.add("프로세스 목록을 읽지 못했다")
     return
   }
-  if (!again.some((p) => p.pid === queue.pid && p.command.includes('merge-with-finish.'))) return
+  if (!again.some((p) => p.pid === queue.pid && p.command.includes("merge-with-finish."))) return
   for (const c of plain) {
     const n = c.pr.number
-    const args = ['--repo', ctx.repo, '--run', queue.run, '--join', String(queue.pid), '--join-head', c.pr.head, String(n)]
-    const joinLog = join(logs, `${iso().replace(/[-:]/g, '').replace(/\.\d+/, '')}-join-${n}.log`)
+    const args = ["--repo", ctx.repo, "--run", queue.run, "--join", String(queue.pid), "--join-head", c.pr.head, String(n)]
+    const joinLog = join(logs, `${iso().replace(/[-:]/g, "").replace(/\.\d+/, "")}-join-${n}.log`)
     makeParent(joinLog, ctx.repo)
-    const fd = openSync(joinLog, 'a')
+    const fd = openSync(joinLog, "a")
     let launched: Awaited<ReturnType<typeof launchDetached>>
     try {
-      launched = await launchDetached(scriptCommand(process.env.MERGE_WITH_FINISH || scriptPath('merge-with-finish'), args), ctx.repo, fd)
+      launched = await launchDetached(scriptCommand(process.env.MERGE_WITH_FINISH || scriptPath("merge-with-finish"), args), ctx.repo, fd)
     } finally {
       closeSync(fd)
     }
@@ -555,7 +555,7 @@ async function joinRunning(ctx: Context, state: AutoMergeState, queue: QueueReco
     state.joins.push({ pid: launched.pid, log: joinLog, run: queue.run, pr: n, head: c.pr.head, at })
     state.tried[`${n}@${c.pr.head}`] = at
     log(`AUTO-MERGE-BASIS #${n} HEAD ${c.pr.head.slice(0, 8)} ${c.basis}`)
-    notifyAutoMerge(ctx, 'AUTO-MERGE', null, `#${n} run=${queue.run} log=${joinLog} join=${queue.pid}`, queue.run)
+    notifyAutoMerge(ctx, "AUTO-MERGE", null, `#${n} run=${queue.run} log=${joinLog} join=${queue.pid}`, queue.run)
   }
 }
 
@@ -570,12 +570,12 @@ async function autoMergeStep(
 ): Promise<void> {
   // 1. 지난 항목
   pruneAutoMerge(state, new Set(mine.map((pr) => String(pr.number))))
-  const logs = join(pathOf('state', ctx.repo), 'auto-merge')
+  const logs = join(pathOf("state", ctx.repo), "auto-merge")
 
   // 2. 앞선 큐와 도는 큐
   const listed = processes()
   if (!listed) {
-    errors.add('프로세스 목록을 읽지 못했다')
+    errors.add("프로세스 목록을 읽지 못했다")
     return
   }
   endJoins(ctx, state, listed)
@@ -584,14 +584,14 @@ async function autoMergeStep(
   if (state.queue) {
     const queue = state.queue
     if (queue.announced === false) {
-      if (!notifyAutoMerge(ctx, 'AUTO-MERGE', null, `${queue.prs.map((n) => `#${n}`).join(' ')} run=${queue.run} log=${queue.log}`, queue.run)) return
+      if (!notifyAutoMerge(ctx, "AUTO-MERGE", null, `${queue.prs.map((n) => `#${n}`).join(" ")} run=${queue.run} log=${queue.log}`, queue.run)) return
       queue.announced = true
     }
-    if (listed.some((p) => p.pid === queue.pid && p.command.includes('merge-with-finish.'))) {
+    if (listed.some((p) => p.pid === queue.pid && p.command.includes("merge-with-finish."))) {
       logHeld(ctx.repo, listed)
       joining = queue
     } else {
-      if (!notifyAutoMerge(ctx, 'AUTO-MERGE-END', null, `${queueEndLine(queue.log)} log=${queue.log}`, queue.run)) return
+      if (!notifyAutoMerge(ctx, "AUTO-MERGE-END", null, `${queueEndLine(queue.log)} log=${queue.log}`, queue.run)) return
       forgetNotAdmitted(state, queue)
       state.queue = null
     }
@@ -619,17 +619,17 @@ async function autoMergeStep(
     // 넘길 수 있는 PR 만 판정한다. 큐의 Run 이 아니거나 큐에 들었거나 이미 넘긴 PR 은 큐가 끝난 뒤에 본다
     if (joining && (target.run !== joining.run || joining.prs.includes(pr.number) || state.joins.some((j) => j.pr === pr.number))) continue
     const judged = await judgeTarget(ctx, pr, names?.get(pr.number), stale, state, board.value, limits)
-    if ('error' in judged) {
+    if ("error" in judged) {
       errors.add(judged.error)
       if (ghTickOffline()) return
       continue
     }
-    if ('wait' in judged) {
+    if ("wait" in judged) {
       log(`AUTO-MERGE-WAIT #${pr.number} ${judged.wait}`)
       const key = `${pr.number}@${pr.head}`
       if (judged.missing && !Object.hasOwn(state.unreviewed, key)) {
         const text = `${judged.wait}. 봇 영수증이나 리뷰 체크가 이 HEAD 에 생기면 다음 틱이 건다`
-        if (notifyAutoMerge(ctx, 'AUTO-MERGE-NO-REVIEW', pr.number, text, target.run)) state.unreviewed[key] = iso()
+        if (notifyAutoMerge(ctx, "AUTO-MERGE-NO-REVIEW", pr.number, text, target.run)) state.unreviewed[key] = iso()
       }
       continue
     }
@@ -666,10 +666,10 @@ async function autoMergeStep(
       clean.push(c)
       continue
     }
-    const reason = clashes.map((clash) => `${clash.module} ${clash.label}: ${clash.reason}`).join('; ')
+    const reason = clashes.map((clash) => `${clash.module} ${clash.label}: ${clash.reason}`).join("; ")
     const key = `${c.pr.number}@${c.pr.head}`
     if (state.clashes[key] === reason) log(`AUTO-MERGE-WAIT #${c.pr.number} 마이그레이션 겹침: ${reason}`)
-    else if (notifyAutoMerge(ctx, 'MIGRATION-CLASH', c.pr.number, reason, c.run)) state.clashes[key] = reason
+    else if (notifyAutoMerge(ctx, "MIGRATION-CLASH", c.pr.number, reason, c.run)) state.clashes[key] = reason
   }
 
   // 걸 후보에 없는 더 낮은 번호의 PR 과 예약. 예약은 PR 이 없어 걸 후보에 들 수 없으므로 늘 기다린다
@@ -695,7 +695,7 @@ async function autoMergeStep(
       const text =
         `${blocker.module} ${blocker.mine} 이 ${holder} 을 ${Math.floor(waited / 60_000)}분 기다린다. ` +
         `막는 쪽 worker 가 ${orchWord()} queue reserve --again 으로 번호를 다시 받는다. 막는 브랜치를 버렸으면 지운 뒤 ${orchWord()} queue reserve prune`
-      if (notifyAutoMerge(ctx, 'MIGRATION-BLOCKED', c.pr.number, text, c.run)) entry.fired = true
+      if (notifyAutoMerge(ctx, "MIGRATION-BLOCKED", c.pr.number, text, c.run)) entry.fired = true
     } else {
       log(`AUTO-MERGE-WAIT #${c.pr.number} ${blocker.module} ${blocker.mine} 이 ${holder} 을 기다린다`)
     }
@@ -721,11 +721,11 @@ async function autoMergeStep(
 
   // 5. 순서. 첫 PR 의 Run 만 남기고, 빠진 PR 을 기다리는 PR 을 뺀다. 남는 집합이 바뀌지 않을 때까지 되풀이한다
   let planned: { order: number[]; chains: number[][] } = { order: [], chains: [] }
-  let queueRun = ''
+  let queueRun = ""
   for (;;) {
     if (set.size === 0) return
-    planned = queueOrder([...set].map((n) => ({ pr: n, readyAt: state.ready[String(n)]?.at ?? '', migrations: byNumber.get(n)?.migrations ?? [] })))
-    queueRun = byNumber.get(planned.order[0])?.run ?? ''
+    planned = queueOrder([...set].map((n) => ({ pr: n, readyAt: state.ready[String(n)]?.at ?? "", migrations: byNumber.get(n)?.migrations ?? [] })))
+    queueRun = byNumber.get(planned.order[0])?.run ?? ""
     const kept = new Set(planned.order.filter((n) => byNumber.get(n)?.run === queueRun))
     const snapshot = new Set(kept)
     for (const n of snapshot) {
@@ -741,26 +741,26 @@ async function autoMergeStep(
   // 6. 띄우기. 판정하는 사이 코디네이터가 큐를 걸었을 수 있어 프로세스 목록을 다시 본다
   const again = processes()
   if (!again) {
-    errors.add('프로세스 목록을 읽지 못했다')
+    errors.add("프로세스 목록을 읽지 못했다")
     return
   }
   if (queueRunning(ctx.repo, again)) {
     logHeld(ctx.repo, again)
     return
   }
-  const args = ['--repo', ctx.repo, '--run', queueRun, '--continue-on-hold']
-  for (const chain of chains) args.push('--chain', chain.join(','))
-  for (const arg of sweepArgs(ctx.sweepArgs, queueRun) ?? []) args.push('--sweep-arg', arg)
+  const args = ["--repo", ctx.repo, "--run", queueRun, "--continue-on-hold"]
+  for (const chain of chains) args.push("--chain", chain.join(","))
+  for (const arg of sweepArgs(ctx.sweepArgs, queueRun) ?? []) args.push("--sweep-arg", arg)
   for (const n of order) {
     const command = commands.get(n)
     args.push(command ? `${n}:${command}` : String(n))
   }
-  const queueLog = join(logs, `${iso().replace(/[-:]/g, '').replace(/\.\d+/, '')}.log`)
+  const queueLog = join(logs, `${iso().replace(/[-:]/g, "").replace(/\.\d+/, "")}.log`)
   makeParent(queueLog, ctx.repo)
-  const fd = openSync(queueLog, 'a')
+  const fd = openSync(queueLog, "a")
   let launched: Awaited<ReturnType<typeof launchDetached>>
   try {
-    launched = await launchDetached(scriptCommand(process.env.MERGE_WITH_FINISH || scriptPath('merge-with-finish'), args), ctx.repo, fd)
+    launched = await launchDetached(scriptCommand(process.env.MERGE_WITH_FINISH || scriptPath("merge-with-finish"), args), ctx.repo, fd)
   } finally {
     closeSync(fd)
   }
@@ -772,7 +772,7 @@ async function autoMergeStep(
   state.queue = { pid: launched.pid, log: queueLog, run: queueRun, prs: order, at }
   for (const n of order) state.tried[`${n}@${byNumber.get(n)?.pr.head}`] = at
   for (const n of order) log(`AUTO-MERGE-BASIS #${n} HEAD ${byNumber.get(n)?.pr.head.slice(0, 8)} ${byNumber.get(n)?.basis}`)
-  state.queue.announced = notifyAutoMerge(ctx, 'AUTO-MERGE', null, `${order.map((n) => `#${n}`).join(' ')} run=${queueRun} log=${queueLog}`, queueRun)
+  state.queue.announced = notifyAutoMerge(ctx, "AUTO-MERGE", null, `${order.map((n) => `#${n}`).join(" ")} run=${queueRun} log=${queueLog}`, queueRun)
 }
 
 export async function runAutoMerge(ctx: StepContext, state: StepState): Promise<StepResult> {
@@ -782,9 +782,9 @@ export async function runAutoMerge(ctx: StepContext, state: StepState): Promise<
   // 8. 자동 머지. queue.auto_merge 가 false 거나 열린 PR 을 읽지 못한 틱은 errors.auto-merge 를 그대로 둔다
   if (prs.ok && ctx.autoMerge.enabled) {
     try {
-      report('auto-merge', await autoMerge(ctx, prs.mine, ciNames, ciStale, runs))
+      report("auto-merge", await autoMerge(ctx, prs.mine, ciNames, ciStale, runs))
     } catch (e) {
-      report('auto-merge', oneLine(e))
+      report("auto-merge", oneLine(e))
     }
   }
   return { errors }

@@ -13,10 +13,10 @@
 //
 // 종료 코드: 0 켜졌거나 이미 켜져 있음, 1 켜지 못함, 2 입력 오류.
 
-import { readArgs, type Entry } from './cli.ts'
-import { dockerResponds, readRuntimesFile } from './container_runtimes.ts'
-import { clock, isMain, runText, sleep, write } from './io.ts'
-import { osErrorMessage, parsePyFloat, pyFixed } from './pylike.ts'
+import { readArgs, type Entry } from "./cli.ts"
+import { dockerResponds, readRuntimesFile } from "./container_runtimes.ts"
+import { clock, isMain, runText, sleep, write } from "./io.ts"
+import { osErrorMessage, parsePyFloat, pyFixed } from "./pylike.ts"
 
 const USAGE = `usage: runtime_start.ts [-h] --runtime RUNTIME [--timeout TIMEOUT]
                         [--interval INTERVAL]
@@ -38,16 +38,16 @@ options:
 `
 
 const ENTRY: Entry = {
-  prog: 'runtime_start.ts',
+  prog: "runtime_start.ts",
   usage: USAGE,
   help: HELP,
   spec: {
     options: [
-      { name: 'runtime', value: true, required: true },
-      { name: 'timeout', value: true, float: true },
-      { name: 'interval', value: true, float: true },
+      { name: "runtime", value: true, required: true },
+      { name: "timeout", value: true, float: true },
+      { name: "interval", value: true, float: true },
     ],
-    positionals: [{ name: 'runtimes_json', nargs: 1 }],
+    positionals: [{ name: "runtimes_json", nargs: 1 }],
   },
 }
 
@@ -56,7 +56,7 @@ export const START_TIMEOUT_SEC = 120
 
 export function main(argv: string[]): number {
   const args = readArgs(argv, ENTRY)
-  if (typeof args === 'number') return args
+  if (typeof args === "number") return args
   const id = args.options.runtime as string
   const timeout = args.options.timeout === undefined ? START_TIMEOUT_SEC : parsePyFloat(args.options.timeout as string)
   const interval = args.options.interval === undefined ? 2 : parsePyFloat(args.options.interval as string)
@@ -81,7 +81,7 @@ export function main(argv: string[]): number {
     return 0
   }
 
-  write(1, `켜는 중: ${rt.label}(${rt.id})  ${rt.start_command.join(' ')}\n`)
+  write(1, `켜는 중: ${rt.label}(${rt.id})  ${rt.start_command.join(" ")}\n`)
   const started = runText(rt.start_command, { timeoutSec: Math.max(1, timeout - (clock() - began)), closeStdin: true })
   if (started.failure || started.code !== 0) {
     write(2, `켜지 못함: ${rt.label}(${rt.id}) 켜는 명령이 실패했다: ${started.failure ? started.message : started.stderr.trim() || `종료 코드 ${started.code}`}\n`)

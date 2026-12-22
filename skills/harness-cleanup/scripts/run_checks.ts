@@ -28,10 +28,10 @@
 //     2  실행 실패가 있다. 인자 오류도 여기다
 //
 
-import { capture, isMain, write } from './io.ts'
-import { PY_SPACE, pySplitLines, pyStrip } from './kit/py.ts'
-import { parsePyInt, pjoin, pyPath } from './pylike.ts'
-import { type Spec, parseCli, UsageError } from './cli.ts'
+import { capture, isMain, write } from "./io.ts"
+import { PY_SPACE, pySplitLines, pyStrip } from "./kit/py.ts"
+import { parsePyInt, pjoin, pyPath } from "./pylike.ts"
+import { type Spec, parseCli, UsageError } from "./cli.ts"
 
 const HERE = import.meta.dirname
 
@@ -64,15 +64,15 @@ docs-audit 2단계는 그 스킬의 \`scripts/run_static_check.ts\` 가 같은 �
     2  실행 실패가 있다. 인자 오류도 여기다
 `
 
-const USAGE = 'usage: run_checks.ts [-h] [--scope SCOPE] [--base BASE] [--min-run MIN_RUN]\n                     root\n'
+const USAGE = "usage: run_checks.ts [-h] [--scope SCOPE] [--base BASE] [--min-run MIN_RUN]\n                     root\n"
 
 const SPEC: Spec = {
   options: [
-    { name: 'scope', value: true },
-    { name: 'base', value: true },
-    { name: 'min-run', value: true, int: true },
+    { name: "scope", value: true },
+    { name: "base", value: true },
+    { name: "min-run", value: true, int: true },
   ],
-  positionals: [{ name: 'root', nargs: 1 }],
+  positionals: [{ name: "root", nargs: 1 }],
 }
 
 const HELP = `${USAGE}
@@ -90,29 +90,29 @@ options:
 
 // 검사 이름 → 종료 코드 → 판정. 뜻의 출처는 각 스크립트 머리 주석의 「종료 코드」다.
 const VERDICTS: Record<string, Record<number, string>> = {
-  collect_targets: { 0: '통과' },
-  check_references: { 0: '통과', 1: '발견' },
-  check_facts: { 0: '출력 판정' },
-  check_duplication: { 0: '통과', 1: '발견' },
-  check_rename_drift: { 0: '통과', 1: '발견', 2: '해당 없음' },
-  check_skill_structure: { 0: '출력 판정', 3: '해당 없음' },
+  collect_targets: { 0: "통과" },
+  check_references: { 0: "통과", 1: "발견" },
+  check_facts: { 0: "출력 판정" },
+  check_duplication: { 0: "통과", 1: "발견" },
+  check_rename_drift: { 0: "통과", 1: "발견", 2: "해당 없음" },
+  check_skill_structure: { 0: "출력 판정", 3: "해당 없음" },
 }
 
-export const verdict = (name: string, code: number): string => VERDICTS[name][code] ?? '실행 실패'
+export const verdict = (name: string, code: number): string => VERDICTS[name][code] ?? "실행 실패"
 
 type Result = [string, number, string, string]
 
 function commands(root: string, scope: string | undefined, base: string | undefined, minRun: number): [string, string[]][] {
-  const scopeArgs = scope ? ['--scope', scope] : []
+  const scopeArgs = scope ? ["--scope", scope] : []
   const drift = [root, ...(base ? [base] : []), ...scopeArgs]
   const script = (name: string) => pjoin(HERE, `${name}.ts`)
   return [
-    ['collect_targets', [script('collect_targets'), root, ...scopeArgs]],
-    ['check_references', [script('check_references'), root, ...scopeArgs]],
-    ['check_facts', [script('check_facts'), root, ...scopeArgs]],
-    ['check_duplication', [script('check_duplication'), root, String(minRun), ...scopeArgs]],
-    ['check_rename_drift', [script('check_rename_drift'), ...drift]],
-    ['check_skill_structure', [script('check_skill_structure'), root, ...scopeArgs]],
+    ["collect_targets", [script("collect_targets"), root, ...scopeArgs]],
+    ["check_references", [script("check_references"), root, ...scopeArgs]],
+    ["check_facts", [script("check_facts"), root, ...scopeArgs]],
+    ["check_duplication", [script("check_duplication"), root, String(minRun), ...scopeArgs]],
+    ["check_rename_drift", [script("check_rename_drift"), ...drift]],
+    ["check_skill_structure", [script("check_skill_structure"), root, ...scopeArgs]],
   ]
 }
 
@@ -126,14 +126,14 @@ function run(found: [string, string[]][]): Result[] {
 const TRAILING = new RegExp(`${PY_SPACE}+$`)
 
 function render(results: Result[]): string {
-  const lines = ['| 검사 | 종료 코드 | 판정 | 출력 줄 수 |', '| --- | --- | --- | --- |']
+  const lines = ["| 검사 | 종료 코드 | 판정 | 출력 줄 수 |", "| --- | --- | --- | --- |"]
   for (const [name, code, out] of results) lines.push(`| ${name} | ${code} | ${verdict(name, code)} | ${pySplitLines(out).length} |`)
   for (const [name, code, out, err] of results) {
-    lines.push('', `### ${name} (종료 코드 ${code})`, '')
-    lines.push(out.replace(TRAILING, '') || '(표준 출력 없음)')
-    if (pyStrip(err)) lines.push('', '표준 오류:', err.replace(TRAILING, ''))
+    lines.push("", `### ${name} (종료 코드 ${code})`, "")
+    lines.push(out.replace(TRAILING, "") || "(표준 출력 없음)")
+    if (pyStrip(err)) lines.push("", "표준 오류:", err.replace(TRAILING, ""))
   }
-  return lines.join('\n')
+  return lines.join("\n")
 }
 
 export function main(argv: string[]): number {
@@ -149,14 +149,14 @@ export function main(argv: string[]): number {
     write(1, HELP)
     return 0
   }
-  const minRun = parsed.options['min-run'] === undefined ? 5 : parsePyInt(parsed.options['min-run'] as string)
+  const minRun = parsed.options["min-run"] === undefined ? 5 : parsePyInt(parsed.options["min-run"] as string)
   const root = pyPath(parsed.positionals.root as string)
   const results = run(commands(root, parsed.options.scope as string | undefined, parsed.options.base as string | undefined, minRun))
   write(1, `${render(results)}\n`)
 
   const verdicts = results.map(([name, code]) => verdict(name, code))
-  if (verdicts.includes('실행 실패')) return 2
-  return verdicts.includes('발견') ? 1 : 0
+  if (verdicts.includes("실행 실패")) return 2
+  return verdicts.includes("발견") ? 1 : 0
 }
 
 if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))

@@ -10,16 +10,16 @@
 //       조각은 `<저장소 상대 경로>: <이유>` 다.
 // 종료 코드: 0 위반 없음, 1 위반이 있거나 스킬·README·CHANGELOG 를 읽지 못했다
 
-import { join } from 'node:path'
-import { PY_SPACE, normalizeNewlines, pyHead, pyInt, pyLen, pyReadText, pySplitLines, pyStrCompare, pyStrip } from '../../modules/kit/py.ts'
-import { checkLines, isFailure } from '../../export-only-skills/korean-check/scripts/check-readability.ts'
-import { checkChanges } from './skill_changes.ts'
-import { isFile, skillDirs, sortedChildren, sourcePath } from '../lib/skill_paths.ts'
-import { isMainModule } from '../lib/is-main.ts'
+import { join } from "node:path"
+import { PY_SPACE, normalizeNewlines, pyHead, pyInt, pyLen, pyReadText, pySplitLines, pyStrCompare, pyStrip } from "../../modules/kit/py.ts"
+import { checkLines, isFailure } from "../../export-only-skills/korean-check/scripts/check-readability.ts"
+import { checkChanges } from "./skill_changes.ts"
+import { isFile, skillDirs, sortedChildren, sourcePath } from "../lib/skill_paths.ts"
+import { isMainModule } from "../lib/is-main.ts"
 
-const ROOT = join(import.meta.dirname, '..', '..')
-export const README_SECTIONS = ['이럴 때 쓴다', '사용 예시', '받는 것', '함께 쓰는 스킬']
-const README_FORBIDDEN = ['구성']
+const ROOT = join(import.meta.dirname, "..", "..")
+export const README_SECTIONS = ["이럴 때 쓴다", "사용 예시", "받는 것", "함께 쓰는 스킬"]
+const README_FORBIDDEN = ["구성"]
 export const MAX_VERSION_BULLETS = 5
 export const MAX_SUMMARY_BULLETS = 8
 export const MAX_BULLET_CHARS = 160
@@ -38,8 +38,8 @@ export function splitSections(text: string): { intro: string[]; sections: Sectio
   const sections: Section[] = []
   let fenced = false
   for (const line of pySplitLines(text).slice(1)) {
-    if (line.startsWith('```')) fenced = !fenced
-    if (!fenced && line.startsWith('## ')) sections.push([pyStrip(line.slice(3)), []])
+    if (line.startsWith("```")) fenced = !fenced
+    if (!fenced && line.startsWith("## ")) sections.push([pyStrip(line.slice(3)), []])
     else if (sections.length > 0) sections[sections.length - 1][1].push(line)
     else intro.push(line)
   }
@@ -55,15 +55,15 @@ export function checkReadme(name: string, text: string): string[] {
   const problems: string[] = []
   if (!firstLineIs(text, `# ${name}`)) problems.push(`첫 줄이 \`# ${name}\` 이 아니다`)
   const { intro, sections } = splitSections(text)
-  if (!intro.some((line) => pyStrip(line))) problems.push('제목 밑에 이 스킬이 덜어 주는 수고를 적은 첫 문단이 없다')
+  if (!intro.some((line) => pyStrip(line))) problems.push("제목 밑에 이 스킬이 덜어 주는 수고를 적은 첫 문단이 없다")
   const headings = sections.map(([heading]) => heading)
   for (const heading of README_FORBIDDEN) {
     if (headings.includes(heading)) problems.push(`\`## ${heading}\` 절을 두지 않는다. 파일 구성은 SKILL.md 와 docstring 이 소유한다`)
   }
   const missing = README_SECTIONS.filter((heading) => !headings.includes(heading))
-  if (missing.length > 0) problems.push('빠진 절: ' + missing.map((heading) => `\`## ${heading}\``).join(', '))
+  if (missing.length > 0) problems.push("빠진 절: " + missing.map((heading) => `\`## ${heading}\``).join(", "))
   const present = headings.filter((heading) => README_SECTIONS.includes(heading))
-  if (missing.length === 0 && present.join('\n') !== README_SECTIONS.join('\n')) problems.push('절 순서가 다르다: ' + README_SECTIONS.join(' > '))
+  if (missing.length === 0 && present.join("\n") !== README_SECTIONS.join("\n")) problems.push("절 순서가 다르다: " + README_SECTIONS.join(" > "))
   return problems
 }
 
@@ -71,7 +71,7 @@ export function checkReadme(name: string, text: string): string[] {
 // README 는 에이전트 지침 문서가 아니므로 경로와 상관없이 늘 실패로 판정한다. 폴더 이름이 references 나 .claude 인 곳에 둔 저장소도 같은 결과를 낸다.
 export function checkReadmeSymbols(text: string): string[] {
   const lines = pySplitLines(normalizeNewlines(text))
-  return checkLines('README.md', lines, false)
+  return checkLines("README.md", lines, false)
     .filter(isFailure)
     .map((finding) => `${finding.line}행 [${finding.code}] ${finding.message}`)
 }
@@ -79,16 +79,16 @@ export function checkReadmeSymbols(text: string): string[] {
 // 스킬 폴더의 README.md 와 한 단계 아래 폴더의 README.md 를 (스킬 기준 상대 경로) 로 돌려준다
 function readmeFiles(skillDir: string): string[] {
   const nested = sortedChildren(skillDir)
-    .filter((child) => isFile(join(child, 'README.md')))
+    .filter((child) => isFile(join(child, "README.md")))
     .map((child) => `${child.slice(skillDir.length + 1)}/README.md`)
-  return ['README.md', ...nested]
+  return ["README.md", ...nested]
 }
 
 export function checkChangelog(name: string, text: string, skillVersion: string): string[] {
   const problems: string[] = []
   if (!firstLineIs(text, `# CHANGELOG: ${name}`)) problems.push(`첫 줄이 \`# CHANGELOG: ${name}\` 이 아니다`)
   const { sections } = splitSections(text)
-  if (sections.length === 0) return [...problems, '버전 절이 없다']
+  if (sections.length === 0) return [...problems, "버전 절이 없다"]
   const first = VERSION_HEADING.exec(sections[0][0])
   if (!first) return [...problems, `첫 절 \`## ${sections[0][0]}\` 이 \`## X.Y.Z (YYYY-MM-DD)\` 꼴이 아니다`]
   if (sections[0][0].split(new RegExp(`${PY_SPACE}+`))[0] !== skillVersion) problems.push(`첫 절의 버전이 SKILL.md 의 ${skillVersion} 과 다르다`)
@@ -108,7 +108,7 @@ export function checkChangelog(name: string, text: string, skillVersion: string)
       continue
     }
     const lines = body.filter((line) => pyStrip(line))
-    const bullets = lines.filter((line) => line.startsWith('- '))
+    const bullets = lines.filter((line) => line.startsWith("- "))
     if (bullets.length !== lines.length) problems.push(`\`## ${heading}\`: 목록 항목이 아닌 줄이 있다`)
     if (bullets.length === 0) problems.push(`\`## ${heading}\`: 항목이 없다`)
     if (bullets.length > limit) problems.push(`\`## ${heading}\`: 항목이 ${bullets.length}개로 상한 ${limit}개를 넘는다`)
@@ -121,13 +121,13 @@ export function checkChangelog(name: string, text: string, skillVersion: string)
 
 export function checkSkill(name: string, root: string = ROOT): string[] {
   const skillDir = sourcePath(root, name)
-  const match = SKILL_VERSION.exec(pyReadText(join(skillDir, 'SKILL.md')))
-  const readme = pyReadText(join(skillDir, 'README.md'))
-  const changelog = pyReadText(join(skillDir, 'CHANGELOG.md'))
+  const match = SKILL_VERSION.exec(pyReadText(join(skillDir, "SKILL.md")))
+  const readme = pyReadText(join(skillDir, "README.md"))
+  const changelog = pyReadText(join(skillDir, "CHANGELOG.md"))
   return [
     ...checkReadme(name, readme).map((problem) => `${name}/README.md: ${problem}`),
     ...readmeFiles(skillDir).flatMap((file) => checkReadmeSymbols(pyReadText(join(skillDir, file))).map((problem) => `${name}/${file}: ${problem}`)),
-    ...checkChangelog(name, changelog, match ? match[1] : '').map((problem) => `${name}/CHANGELOG.md: ${problem}`),
+    ...checkChangelog(name, changelog, match ? match[1] : "").map((problem) => `${name}/CHANGELOG.md: ${problem}`),
   ]
 }
 

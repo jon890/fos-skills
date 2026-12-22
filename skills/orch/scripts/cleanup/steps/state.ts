@@ -1,12 +1,12 @@
 // 워크트리와 브랜치 정리 뒤, 기한이 지난 큐 로그와 상태 파일을 휴지통으로 옮긴다.
 // 루프도 cleanup sweep 을 부른다. 조회에 실패하거나 아직 쓰는 파일은 다음 정리까지 남긴다.
 
-import { existsSync, lstatSync, readFileSync } from 'node:fs'
-import { basename, join, resolve } from 'node:path'
-import { isObject } from '../../core/json.ts'
-import { loadConfig } from '../../lib/config.ts'
-import { readKeys } from '../../core/config-zone.ts'
-import { realPath } from '../../lib/fs.ts'
+import { existsSync, lstatSync, readFileSync } from "node:fs"
+import { basename, join, resolve } from "node:path"
+import { isObject } from "../../core/json.ts"
+import { loadConfig } from "../../lib/config.ts"
+import { readKeys } from "../../core/config-zone.ts"
+import { realPath } from "../../lib/fs.ts"
 import {
   dataCandidates,
   expireApprovals,
@@ -17,38 +17,38 @@ import {
   PREVIEW_GRACE_MS,
   previewCandidates,
   reasonText,
-} from '../../lib/cleanup/folder-retention.ts'
-import type { RetentionCandidate } from '../../lib/cleanup/folder-retention.ts'
-import { approvalsShared, readApprovals } from '../../lib/board/approvals.ts'
-import { boardPath } from '../../lib/board/board-file.ts'
-import { readLaunch } from '../../lib/launch/launched.ts'
-import { readBoard } from '../../lib/board/board.ts'
-import { openRows, readLedger } from '../../lib/distribution/handoff-ledger.ts'
-import { migrateLegacyHandoff, pruneMoves } from '../../lib/cleanup/legacy-handoff.ts'
-import { readRecords } from '../../lib/distribution/handoff-records.ts'
-import { relayCleanupCandidates } from '../../lib/distribution/relay-records.ts'
-import { LookupError } from '../../lib/cleanup/ownership.ts'
-import { orchDir, pathOf } from '../../lib/paths.ts'
-import { harvestKeep } from '../../lib/records/knowledge-harvest.ts'
-import { claimFile } from '../../lib/queue/pr-claim.ts'
-import { pruneMerged } from '../../lib/pr/pr-lookup.ts'
-import { pidFileAlive } from '../../lib/process.ts'
-import { closedPr, RETENTION_DAY_MS, lsofOpenedBy, oldFiles, queueLogCandidates, trashRetainedFile } from '../../lib/queue/queue-logs.ts'
-import { isFinished } from '../../lib/worker/worker-state.ts'
-import { migrateLegacyNotices } from '../legacy-notices.ts'
-import type { StepContext, StepResult, StepState } from './context.ts'
-import { lookupOf, prCandidates } from './prs.ts'
-import { git, lines } from './shared.ts'
+} from "../../lib/cleanup/folder-retention.ts"
+import type { RetentionCandidate } from "../../lib/cleanup/folder-retention.ts"
+import { approvalsShared, readApprovals } from "../../lib/board/approvals.ts"
+import { boardPath } from "../../lib/board/board-file.ts"
+import { readLaunch } from "../../lib/launch/launched.ts"
+import { readBoard } from "../../lib/board/board.ts"
+import { openRows, readLedger } from "../../lib/distribution/handoff-ledger.ts"
+import { migrateLegacyHandoff, pruneMoves } from "../../lib/cleanup/legacy-handoff.ts"
+import { readRecords } from "../../lib/distribution/handoff-records.ts"
+import { relayCleanupCandidates } from "../../lib/distribution/relay-records.ts"
+import { LookupError } from "../../lib/cleanup/ownership.ts"
+import { orchDir, pathOf } from "../../lib/paths.ts"
+import { harvestKeep } from "../../lib/records/knowledge-harvest.ts"
+import { claimFile } from "../../lib/queue/pr-claim.ts"
+import { pruneMerged } from "../../lib/pr/pr-lookup.ts"
+import { pidFileAlive } from "../../lib/process.ts"
+import { closedPr, RETENTION_DAY_MS, lsofOpenedBy, oldFiles, queueLogCandidates, trashRetainedFile } from "../../lib/queue/queue-logs.ts"
+import { isFinished } from "../../lib/worker/worker-state.ts"
+import { migrateLegacyNotices } from "../legacy-notices.ts"
+import type { StepContext, StepResult, StepState } from "./context.ts"
+import { lookupOf, prCandidates } from "./prs.ts"
+import { git, lines } from "./shared.ts"
 
 // 현재 큐의 종료 알림이 아직 로그를 읽을 수 있다. 기록을 읽지 못한 경우에는 로그 폴더 전체를 남긴다.
 function activeAutoLog(stateDir: string): string | null | undefined {
   try {
-    const state: unknown = JSON.parse(readFileSync(join(stateDir, 'auto-merge.json'), 'utf8'))
+    const state: unknown = JSON.parse(readFileSync(join(stateDir, "auto-merge.json"), "utf8"))
     if (!isObject(state)) return undefined
     if (state.queue === null || state.queue === undefined) return null
-    return isObject(state.queue) && typeof state.queue.log === 'string' && state.queue.log ? resolve(state.queue.log) : undefined
+    return isObject(state.queue) && typeof state.queue.log === "string" && state.queue.log ? resolve(state.queue.log) : undefined
   } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? null : undefined
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? null : undefined
   }
 }
 
@@ -104,7 +104,7 @@ function finishCandidates(repo: string, base: string, state: StepState, dir: str
     if (!pr || !closedPr(pr.state)) return []
     // 워크트리가 남아 있으면 정리가 다음에도 이 표시를 보고 마무리 누락을 판정한다.
     if (branches.size && (!pr.head || branches.has(pr.head))) return []
-    if (pidFileAlive(join(pathOf('queue', repo), `finish-${name}.pid`)) || existsSync(claimFile(repo, 'finish', name))) return []
+    if (pidFileAlive(join(pathOf("queue", repo), `finish-${name}.pid`)) || existsSync(claimFile(repo, "finish", name))) return []
     return [file]
   })
 }
@@ -131,7 +131,7 @@ function trashRetained(ctx: StepContext, candidates: RetentionCandidate[], label
     try {
       log(`${label} 옮김 ${candidate.path} -> ${moveRetained(candidate, args.trash, folder)}: ${why}`)
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
         log(`${object} 남긴다 ${candidate.path}: ${(e as Error).message}`)
         failed.push(candidate)
       }
@@ -166,7 +166,7 @@ function sweepLegacyHandoff(ctx: StepContext, state: StepState, now: number, han
 // from-workers 의 끝난 산출물(references/overlay.md 「orch 작업 폴더」). 판정은 lib/cleanup/folder-retention.ts 가 소유한다
 function sweepHandoff(ctx: StepContext, state: StepState, now: number, handoffDays: number): void {
   const { repo, log } = ctx
-  const dir = pathOf('from-workers', repo)
+  const dir = pathOf("from-workers", repo)
   // from-workers 가 없으면 GitHub 를 부르지 않는다
   if (!directory(dir)) return
   const lookup = lookupOf(repo)
@@ -176,7 +176,7 @@ function sweepHandoff(ctx: StepContext, state: StepState, now: number, handoffDa
   if (warning) log(warning)
   try {
     const candidates = handoffCandidates(dir, { now, days: handoffDays, worktrees, prStates: (numbers) => lookup.states(numbers), keep })
-    trashRetained(ctx, candidates, 'from-workers 산출물', 'from-workers 산출물을', 'from-workers', handoffDays)
+    trashRetained(ctx, candidates, "from-workers 산출물", "from-workers 산출물을", "from-workers", handoffDays)
   } catch (e) {
     if (!(e instanceof LookupError)) throw e
     log(`from-workers 산출물은 남긴다: ${e.message}`)
@@ -186,10 +186,10 @@ function sweepHandoff(ctx: StepContext, state: StepState, now: number, handoffDa
 // 보드 파일의 항목 id 와 상태. 정상 보드의 빈 목록은 빈 Map, 파일이 없거나 읽지 못하면 null 이다
 function boardStatuses(repo: string): { statuses: Map<string, unknown> | null; error: string | null } {
   try {
-    const board: unknown = JSON.parse(readFileSync(boardPath(repo), 'utf8'))
+    const board: unknown = JSON.parse(readFileSync(boardPath(repo), "utf8"))
     const items = isObject(board) && Array.isArray(board.items) ? board.items : null
-    if (!items) return { statuses: null, error: 'items 목록이 없다' }
-    return { statuses: new Map(items.flatMap((item) => (isObject(item) && typeof item.id === 'string' ? [[item.id, item.status ?? null] as [string, unknown]] : []))), error: null }
+    if (!items) return { statuses: null, error: "items 목록이 없다" }
+    return { statuses: new Map(items.flatMap((item) => (isObject(item) && typeof item.id === "string" ? [[item.id, item.status ?? null] as [string, unknown]] : []))), error: null }
   } catch (e) {
     return { statuses: null, error: (e as Error).message }
   }
@@ -211,23 +211,23 @@ function protectedDataNames(ctx: StepContext, dir: string, now: number, config: 
   }
   let folderDays
   try {
-    folderDays = readKeys(config, 'cleanup', ['folder_days']).folder_days
+    folderDays = readKeys(config, "cleanup", ["folder_days"]).folder_days
   } catch (e) {
     log(`data 폴더는 남긴다: 승인 카드 보존 기간을 읽지 못했다 (${(e as Error).message})`)
     return null
   }
   const names = heldDataFolderNames(dir, entries, { now, graceMs: PREVIEW_GRACE_MS, folderDays })
   for (const [id, status] of statuses) {
-    if (status === 'doing' || status === 'wait') names.add(id)
+    if (status === "doing" || status === "wait") names.add(id)
   }
   return names
 }
 
 function sweepData(ctx: StepContext, now: number, handoffDays: number, config: ReturnType<typeof loadConfig>): void {
-  const dir = join(orchDir(ctx.repo), 'data')
+  const dir = join(orchDir(ctx.repo), "data")
   if (!directory(dir)) return
   const protectedNames = protectedDataNames(ctx, dir, now, config)
-  trashRetained(ctx, dataCandidates(dir, { now, days: handoffDays, protectedNames }), 'data 자료', 'data 자료를', 'data', handoffDays)
+  trashRetained(ctx, dataCandidates(dir, { now, days: handoffDays, protectedNames }), "data 자료", "data 자료를", "data", handoffDays)
 }
 
 // previews/ 의 끝난 미리보기와 누른 뒤 기한이 지난 승인 카드(lib/cleanup/folder-retention.ts 의 previewCandidates).
@@ -235,7 +235,7 @@ function sweepData(ctx: StepContext, now: number, handoffDays: number, config: R
 // --apply 면 폴더를 옮긴 뒤 만료 카드를 닫고(lib/cleanup/folder-retention.ts 의 expireApprovals) 카드마다 APPROVAL-EXPIRED 줄을 낸다. 미리 보기는 줄만 낸다
 function sweepPreviews(ctx: StepContext, now: number, folderDays: number): void {
   const { repo, args, log } = ctx
-  const dir = pathOf('previews', repo)
+  const dir = pathOf("previews", repo)
   let entries
   try {
     entries = readApprovals(repo).entries
@@ -255,8 +255,8 @@ function sweepPreviews(ctx: StepContext, now: number, folderDays: number): void 
   }
   const found = previewCandidates(dir, entries, statuses, keep, { now, graceMs: PREVIEW_GRACE_MS, folderDays, sharedApprovals: approvalsShared(repo) })
   if (!statuses && directory(realPath(dir))) log(`미리보기는 남긴다: 보드를 읽지 못했다 (${board.error})`)
-  for (const { path, id, status } of found.live) log(`미리보기를 남긴다 ${path}: 보드 항목 ${id} 가 아직 끝나지 않았다(${String(status ?? '상태 없음')})`)
-  const failed = new Set(trashRetained(ctx, found.candidates, '미리보기', '미리보기를', 'previews', folderDays).map(({ rel }) => rel))
+  for (const { path, id, status } of found.live) log(`미리보기를 남긴다 ${path}: 보드 항목 ${id} 가 아직 끝나지 않았다(${String(status ?? "상태 없음")})`)
+  const failed = new Set(trashRetained(ctx, found.candidates, "미리보기", "미리보기를", "previews", folderDays).map(({ rel }) => rel))
   expireApprovals(repo, found.expired, failed, folderDays, args.apply, log)
 }
 
@@ -265,10 +265,10 @@ function sweepPreviews(ctx: StepContext, now: number, folderDays: number): void 
 function relayCandidates(repo: string, cutoff: number): string[] {
   try {
     const items = new Map((readBoard(boardPath(repo)) as Array<Record<string, unknown>>).map((row) => [String(row.id), row]))
-    const received = readRecords(repo).filter((r) => r.role === 'receive')
+    const received = readRecords(repo).filter((r) => r.role === "receive")
     const open = new Set(openRows(readLedger()).map((row) => row.handoff))
     return relayCleanupCandidates(repo, cutoff, {
-      itemDone: (item) => !items.has(item) || items.get(item)?.status === 'done',
+      itemDone: (item) => !items.has(item) || items.get(item)?.status === "done",
       pulled: (handoff) => received.some((r) => r.id === handoff && r.pullDoneAt !== undefined),
       handoffEnded: (handoff) => !open.has(handoff),
     })
@@ -282,40 +282,40 @@ async function sweepRetention(ctx: StepContext, state: StepState): Promise<void>
   // 일수의 값 꼴(0 이상)과 기본값은 키 정의 표(core/config-keys.ts 의 CLEANUP)가 정한다. 지금처럼 쓰기 직전에 키마다 읽어,
   // 뒤에 읽는 키(handoff_days, folder_days)가 틀려도 앞 단계는 돈다
   const config = loadConfig(repo)
-  const { queue_days: queueDays, state_days: stateDays, gh_log_days: ghDays } = readKeys(config, 'cleanup', ['queue_days', 'state_days', 'gh_log_days'])
+  const { queue_days: queueDays, state_days: stateDays, gh_log_days: ghDays } = readKeys(config, "cleanup", ["queue_days", "state_days", "gh_log_days"])
   const now = Date.now()
-  const stateDir = pathOf('state', repo)
+  const stateDir = pathOf("state", repo)
   const host = { now: () => now, openedBy: lsofOpenedBy, prStates: (numbers: number[]) => lookupOf(repo).states(numbers) }
   const trash = (file: string, subdir: string) => trashRetainedFile(file, subdir, args.trash, args.apply, log)
 
-  for (const file of queueLogCandidates({ dir: pathOf('queue', repo), host, days: queueDays })) trash(file, 'queue')
-  const handoffDays = readKeys(config, 'cleanup', ['handoff_days']).handoff_days
+  for (const file of queueLogCandidates({ dir: pathOf("queue", repo), host, days: queueDays })) trash(file, "queue")
+  const handoffDays = readKeys(config, "cleanup", ["handoff_days"]).handoff_days
   sweepLegacyHandoff(ctx, state, now, handoffDays)
   sweepHandoff(ctx, state, now, handoffDays)
   if (args.apply) pruneMoves(repo)
   sweepData(ctx, now, handoffDays, config)
-  sweepPreviews(ctx, now, readKeys(config, 'cleanup', ['folder_days']).folder_days)
+  sweepPreviews(ctx, now, readKeys(config, "cleanup", ["folder_days"]).folder_days)
   if (!directory(stateDir)) return
   const cutoff = now - stateDays * RETENTION_DAY_MS
   const active = activeAutoLog(stateDir)
   if (active !== undefined) {
-    for (const file of queueLogCandidates({ dir: join(stateDir, 'auto-merge'), host, days: stateDays, kind: 'auto-merge' })) {
-      if (resolve(file) !== active) trash(file, 'state/auto-merge')
+    for (const file of queueLogCandidates({ dir: join(stateDir, "auto-merge"), host, days: stateDays, kind: "auto-merge" })) {
+      if (resolve(file) !== active) trash(file, "state/auto-merge")
     }
   }
   // 봇 PR 단계(loop/steps/bot-prs.ts)의 큐 로그. 그 PR 이 열려 있으면 보류 알림이 읽을 수 있어 닫힌 PR 의 로그만 옮긴다
-  for (const file of queueLogCandidates({ dir: join(stateDir, 'bot-prs'), host, days: stateDays, kind: 'auto-merge' })) trash(file, 'state/bot-prs')
-  for (const file of await launchCandidates(ctx, state, join(stateDir, 'launched-workers'), cutoff)) trash(file, 'state/launched-workers')
-  for (const file of finishCandidates(repo, args.base, state, join(stateDir, 'finish-started'), cutoff)) trash(file, 'state/finish-started')
-  for (const file of relayCandidates(repo, cutoff)) trash(file, 'state/relay')
+  for (const file of queueLogCandidates({ dir: join(stateDir, "bot-prs"), host, days: stateDays, kind: "auto-merge" })) trash(file, "state/bot-prs")
+  for (const file of await launchCandidates(ctx, state, join(stateDir, "launched-workers"), cutoff)) trash(file, "state/launched-workers")
+  for (const file of finishCandidates(repo, args.base, state, join(stateDir, "finish-started"), cutoff)) trash(file, "state/finish-started")
+  for (const file of relayCandidates(repo, cutoff)) trash(file, "state/relay")
   // 아침 안내 훅이 세션마다 남긴 입력 안내 표시(hooks/night-log-morning.ts). state_days 가 지난 것만 옮긴다
-  for (const { file } of oldFiles(join(stateDir, 'night-log-hook'), /^[A-Za-z0-9._-]+$/, cutoff)) trash(file, 'state/night-log-hook')
+  for (const { file } of oldFiles(join(stateDir, "night-log-hook"), /^[A-Za-z0-9._-]+$/, cutoff)) trash(file, "state/night-log-hook")
   // 머지 확인 시각(lib/queue/finish-marks.ts 의 markMergedAt). 세션 마무리는 오늘 파일만 본다. state_days 가 지난 것만 옮긴다
-  for (const { file } of oldFiles(join(stateDir, 'merged-at'), /^[1-9]\d*$/, cutoff)) trash(file, 'state/merged-at')
-  const ghDir = join(stateDir, 'gh')
+  for (const { file } of oldFiles(join(stateDir, "merged-at"), /^[1-9]\d*$/, cutoff)) trash(file, "state/merged-at")
+  const ghDir = join(stateDir, "gh")
   if (directory(ghDir)) {
-    for (const { file, name } of oldFiles(join(ghDir, 'logs'), /^\d{4}-\d\d-\d\d\.jsonl$/, now - ghDays * RETENTION_DAY_MS)) {
-      if (name !== `${new Date(now).toISOString().slice(0, 10)}.jsonl`) trash(file, 'state/gh/logs')
+    for (const { file, name } of oldFiles(join(ghDir, "logs"), /^\d{4}-\d\d-\d\d\.jsonl$/, now - ghDays * RETENTION_DAY_MS)) {
+      if (name !== `${new Date(now).toISOString().slice(0, 10)}.jsonl`) trash(file, "state/gh/logs")
     }
   }
 }
@@ -324,6 +324,6 @@ export async function cleanupState(ctx: StepContext, state: StepState): Promise<
   const { repo, args, log } = ctx
   await sweepRetention(ctx, state)
   migrateLegacyNotices(repo, args.trash, args.apply, log)
-  pruneMerged(repo, new Set(lines(git(repo, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/').out)))
+  pruneMerged(repo, new Set(lines(git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/").out)))
   return {}
 }

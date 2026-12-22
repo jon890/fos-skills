@@ -33,10 +33,10 @@
 //     1  compare 에서 새 지적이 있다
 //     2  실행 실패(인자 오류, Git 저장소 밖, 읽지 못한 데이터)
 
-import { createHash } from 'node:crypto'
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
-import { isAbsolute, relative, resolve, sep } from 'node:path'
-import { isMain, readStdin, spawnSync, splitLines, strip, write } from './text.ts'
+import { createHash } from "node:crypto"
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs"
+import { isAbsolute, relative, resolve, sep } from "node:path"
+import { isMain, readStdin, spawnSync, splitLines, strip, write } from "./text.ts"
 
 export type Finding = {
   commit: string
@@ -45,12 +45,12 @@ export type Finding = {
   file: string
   line: number | null
   rule: string
-  severity: 'fail' | 'warn'
+  severity: "fail" | "warn"
   textHash: string | null
   message: string
 }
 
-type Parsed = Pick<Finding, 'file' | 'line' | 'rule' | 'severity' | 'message'>
+type Parsed = Pick<Finding, "file" | "line" | "rule" | "severity" | "message">
 
 const READABILITY = /^(.+?):(\d+) {2}(실패|경고|제안) \[([A-Z][A-Z0-9_]*)\] (.*)$/
 const LINE = /^(.+?):(\d+): (.*)$/
@@ -69,28 +69,28 @@ export function ruleOf(message: string): string {
 
 // 검사기 출력 한 줄을 지적으로 읽는다. 지적이 아니면 null, 해석하지 못하면 undefined 다.
 export function parseLine(raw: string): Parsed | null | undefined {
-  const line = raw.replace(/\s+$/, '')
+  const line = raw.replace(/\s+$/, "")
   if (!line) return null
   let m = READABILITY.exec(line)
   if (m) {
-    if (m[3] === '제안') return null
-    return { file: m[1], line: Number(m[2]), rule: m[4], severity: m[3] === '경고' ? 'warn' : 'fail', message: m[5] }
+    if (m[3] === "제안") return null
+    return { file: m[1], line: Number(m[2]), rule: m[4], severity: m[3] === "경고" ? "warn" : "fail", message: m[5] }
   }
   m = LINE.exec(line) ?? FILE_ONLY.exec(line)
   if (!m) return undefined
   const hasLine = m.length === 4
   let message = hasLine ? m[3] : m[2]
-  let severity: Finding['severity'] = 'fail'
+  let severity: Finding["severity"] = "fail"
   const warn = WARN.exec(message)
   if (warn) {
-    severity = 'warn'
+    severity = "warn"
     message = message.slice(warn[0].length)
   }
   return { file: m[1], line: hasLine ? Number(m[2]) : null, rule: ruleOf(message), severity, message }
 }
 
 function git(...args: string[]): string | null {
-  const done = spawnSync('git', args, { encoding: 'utf8' })
+  const done = spawnSync("git", args, { encoding: "utf8" })
   return done.status === 0 ? strip(done.stdout) : null
 }
 
@@ -98,19 +98,19 @@ function git(...args: string[]): string | null {
 function normalize(file: string, root: string): string {
   const abs = isAbsolute(file) ? file : resolve(file)
   const rel = relative(root, abs)
-  if (rel.startsWith('..') || isAbsolute(rel)) return file
-  return rel.split(sep).join('/')
+  if (rel.startsWith("..") || isAbsolute(rel)) return file
+  return rel.split(sep).join("/")
 }
 
 export function textHash(text: string): string {
-  return `sha256:${createHash('sha256').update(text).digest('hex').slice(0, 16)}`
+  return `sha256:${createHash("sha256").update(text).digest("hex").slice(0, 16)}`
 }
 
 function hashAt(file: string, line: number | null, cache: Map<string, string[] | null>): string | null {
   if (line === null) return null
   if (!cache.has(file)) {
     try {
-      cache.set(file, splitLines(readFileSync(file).toString('utf8')))
+      cache.set(file, splitLines(readFileSync(file).toString("utf8")))
     } catch {
       cache.set(file, null)
     }
@@ -120,7 +120,7 @@ function hashAt(file: string, line: number | null, cache: Map<string, string[] |
 }
 
 export function readFindings(path: string): Finding[] {
-  return splitLines(readFileSync(path, 'utf8'))
+  return splitLines(readFileSync(path, "utf8"))
     .filter((line) => strip(line))
     .map((line) => JSON.parse(line) as Finding)
 }
@@ -131,17 +131,17 @@ function option(argv: string[], name: string): string | undefined {
 }
 
 function record(argv: string[]): number {
-  const checker = option(argv, '--checker')
-  const checkerVersion = option(argv, '--checker-version')
-  const out = option(argv, '--out')
+  const checker = option(argv, "--checker")
+  const checkerVersion = option(argv, "--checker-version")
+  const out = option(argv, "--out")
   if (!checker || !checkerVersion || !out) {
-    write(2, '사용법 오류: --checker, --checker-version, --out 이 모두 필요하다.\n')
+    write(2, "사용법 오류: --checker, --checker-version, --out 이 모두 필요하다.\n")
     return 2
   }
-  const root = git('rev-parse', '--show-toplevel')
-  const commit = git('rev-parse', 'HEAD')
+  const root = git("rev-parse", "--show-toplevel")
+  const commit = git("rev-parse", "HEAD")
   if (root === null || commit === null) {
-    write(2, '사용법 오류: 커밋이 있는 Git 저장소 안에서 실행해야 한다.\n')
+    write(2, "사용법 오류: 커밋이 있는 Git 저장소 안에서 실행해야 한다.\n")
     return 2
   }
 
@@ -159,13 +159,13 @@ function record(argv: string[]): number {
     rows.push({ commit, checker, checkerVersion, ...parsed, file, textHash: hashAt(resolve(root, file), parsed.line, cache) })
   }
 
-  const body = rows.map((row) => `${JSON.stringify(row)}\n`).join('')
-  if (argv.includes('--append')) appendFileSync(out, body)
+  const body = rows.map((row) => `${JSON.stringify(row)}\n`).join("")
+  if (argv.includes("--append")) appendFileSync(out, body)
   else writeFileSync(out, body)
 
   const files = new Set(rows.map((row) => row.file)).size
   write(1, `기록: ${rows.length}건, ${files}개 파일 → ${out}\n`)
-  if (unparsed.length) write(2, `해석하지 못한 줄 ${unparsed.length}개 (데이터에 넣지 않았다):\n${unparsed.map((l) => `  ${l}`).join('\n')}\n`)
+  if (unparsed.length) write(2, `해석하지 못한 줄 ${unparsed.length}개 (데이터에 넣지 않았다):\n${unparsed.map((l) => `  ${l}`).join("\n")}\n`)
   return 0
 }
 
@@ -175,35 +175,35 @@ function countBy(rows: Finding[], key: (row: Finding) => string): [string, numbe
   return [...counts].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
 }
 
-const cell = (text: string) => text.replace(/\|/g, '\\|')
+const cell = (text: string) => text.replace(/\|/g, "\\|")
 
-export function summarize(rows: Finding[], by: 'rule' | 'file' = 'rule'): string {
+export function summarize(rows: Finding[], by: "rule" | "file" = "rule"): string {
   const commits = [...new Set(rows.map((row) => row.commit.slice(0, 12)))]
   const checkers = [...new Set(rows.map((row) => `${row.checker} ${row.checkerVersion}`))]
-  let out = '| 항목 | 값 |\n| --- | --- |\n'
-  out += `| 기준 커밋 | ${commits.map((c) => `\`${c}\``).join(', ') || '없음'} |\n`
-  out += `| 검사기 | ${checkers.map(cell).join(', ') || '없음'} |\n`
+  let out = "| 항목 | 값 |\n| --- | --- |\n"
+  out += `| 기준 커밋 | ${commits.map((c) => `\`${c}\``).join(", ") || "없음"} |\n`
+  out += `| 검사기 | ${checkers.map(cell).join(", ") || "없음"} |\n`
   out += `| 지적 | ${rows.length}건 |\n`
   out += `| 파일 | ${new Set(rows.map((row) => row.file)).size}개 |\n`
-  const head = by === 'file' ? '파일' : '규칙'
+  const head = by === "file" ? "파일" : "규칙"
   out += `\n| ${head} | 건수 |\n| --- | ---: |\n`
-  for (const [name, n] of countBy(rows, (row) => (by === 'file' ? row.file : row.rule))) out += `| ${by === 'file' ? `\`${name}\`` : cell(name)} | ${n} |\n`
+  for (const [name, n] of countBy(rows, (row) => (by === "file" ? row.file : row.rule))) out += `| ${by === "file" ? `\`${name}\`` : cell(name)} | ${n} |\n`
   return out
 }
 
 function summary(argv: string[]): number {
-  const path = argv.find((arg, i) => !arg.startsWith('--') && argv[i - 1] !== '--by')
-  const by = option(argv, '--by') ?? 'rule'
-  if (!path || (by !== 'rule' && by !== 'file')) {
-    write(2, '사용법 오류: summary <파일.jsonl> [--by rule|file]\n')
+  const path = argv.find((arg, i) => !arg.startsWith("--") && argv[i - 1] !== "--by")
+  const by = option(argv, "--by") ?? "rule"
+  if (!path || (by !== "rule" && by !== "file")) {
+    write(2, "사용법 오류: summary <파일.jsonl> [--by rule|file]\n")
     return 2
   }
   write(1, summarize(readFindings(path), by))
   return 0
 }
 
-const keyOf = (row: Finding) => [row.file, row.rule, row.textHash ?? `line:${row.line}`].join('\0')
-const where = (row: Finding) => `${row.file}${row.line === null ? '' : `:${row.line}`} ${row.rule}`
+const keyOf = (row: Finding) => [row.file, row.rule, row.textHash ?? `line:${row.line}`].join("\0")
+const where = (row: Finding) => `${row.file}${row.line === null ? "" : `:${row.line}`} ${row.rule}`
 
 // 두 데이터를 키의 건수로 맞춘다. 앞 데이터에만 남은 몫이 사라짐, 뒤에만 있는 몫이 새로 생김이다.
 export function diff(approved: Finding[], current: Finding[]): { kept: number; gone: Finding[]; added: Finding[] } {
@@ -223,17 +223,17 @@ export function diff(approved: Finding[], current: Finding[]): { kept: number; g
 
 function compare(argv: string[]): number {
   if (argv.length !== 2) {
-    write(2, '사용법 오류: compare <승인한.jsonl> <다시 돈.jsonl>\n')
+    write(2, "사용법 오류: compare <승인한.jsonl> <다시 돈.jsonl>\n")
     return 2
   }
   const [approved, current] = argv.map(readFindings)
-  const versions = (rows: Finding[]) => [...new Set(rows.map((row) => `${row.checker} ${row.checkerVersion}`))].sort().join(', ')
-  if (versions(approved) !== versions(current)) write(2, `안내: 검사기 버전이 다르다 (${versions(approved) || '없음'} → ${versions(current) || '없음'}). 차이가 버전 때문일 수 있다.\n`)
+  const versions = (rows: Finding[]) => [...new Set(rows.map((row) => `${row.checker} ${row.checkerVersion}`))].sort().join(", ")
+  if (versions(approved) !== versions(current)) write(2, `안내: 검사기 버전이 다르다 (${versions(approved) || "없음"} → ${versions(current) || "없음"}). 차이가 버전 때문일 수 있다.\n`)
   const { kept, gone, added } = diff(approved, current)
-  let out = '| 구분 | 건수 |\n| --- | ---: |\n'
+  let out = "| 구분 | 건수 |\n| --- | ---: |\n"
   out += `| 그대로 남음 | ${kept} |\n| 사라짐 | ${gone.length} |\n| 새로 생김 | ${added.length} |\n`
-  if (added.length) out += `\n새로 생김 (승인한 범위 밖):\n${added.map((row) => `  ${where(row)}`).join('\n')}\n`
-  if (gone.length) out += `\n사라짐:\n${gone.map((row) => `  ${where(row)}`).join('\n')}\n`
+  if (added.length) out += `\n새로 생김 (승인한 범위 밖):\n${added.map((row) => `  ${where(row)}`).join("\n")}\n`
+  if (gone.length) out += `\n사라짐:\n${gone.map((row) => `  ${where(row)}`).join("\n")}\n`
   write(1, out)
   return added.length ? 1 : 0
 }
@@ -241,14 +241,14 @@ function compare(argv: string[]): number {
 export function main(argv: string[]): number {
   const [command, ...rest] = argv
   try {
-    if (command === 'record') return record(rest)
-    if (command === 'summary') return summary(rest)
-    if (command === 'compare') return compare(rest)
+    if (command === "record") return record(rest)
+    if (command === "summary") return summary(rest)
+    if (command === "compare") return compare(rest)
   } catch (error) {
     write(2, `실행 오류: ${(error as Error).message}\n`)
     return 2
   }
-  write(2, '사용법 오류: record, summary, compare 중 하나를 준다.\n')
+  write(2, "사용법 오류: record, summary, compare 중 하나를 준다.\n")
   return 2
 }
 

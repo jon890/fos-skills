@@ -17,26 +17,26 @@
 //     `리뷰 흔적 남김 #<N>: <이유>` 와 deleteSpecs 의 줄이다.
 //
 
-import type { Args, Log } from './shared.ts'
-import type { StepContext, StepResult, StepState } from './context.ts'
-import { allLiveSpecPaths, deleteSpecs } from '../../lib/spec/spec.ts'
-import { dirname, join } from 'node:path'
-import { git, lines, readText, worktrees } from './shared.ts'
-import { hasCommit, prCandidates, prList, protectedReason } from './prs.ts'
-import { liveReviewPrs, originBranch, reviewKeepReason, reviewPrOf, reviewPrOfBranch, reviewPrState } from '../../lib/review/review.ts'
-import { readdirSync } from 'node:fs'
-import { realPath } from '../../lib/fs.ts'
+import type { Args, Log } from "./shared.ts"
+import type { StepContext, StepResult, StepState } from "./context.ts"
+import { allLiveSpecPaths, deleteSpecs } from "../../lib/spec/spec.ts"
+import { dirname, join } from "node:path"
+import { git, lines, readText, worktrees } from "./shared.ts"
+import { hasCommit, prCandidates, prList, protectedReason } from "./prs.ts"
+import { liveReviewPrs, originBranch, reviewKeepReason, reviewPrOf, reviewPrOfBranch, reviewPrState } from "../../lib/review/review.ts"
+import { readdirSync } from "node:fs"
+import { realPath } from "../../lib/fs.ts"
 
 // 리뷰 브랜치를 남길 이유. 끝 커밋이 기준 브랜치나 PR head 의 조상이면 null 이다(reviews.ts 파일 맨 위 설명의 「리뷰 흔적」)
 function reviewBranchKept(repo: string, branch: string, base: string, n: number, head: string): string | null {
-  const tip = git(repo, 'rev-parse', '--verify', '-q', `refs/heads/${branch}`)
-  if (tip.code !== 0) return '끝 커밋을 읽지 못했다'
-  if (git(repo, 'merge-base', '--is-ancestor', tip.out, `origin/${base}`).code === 0) return null
+  const tip = git(repo, "rev-parse", "--verify", "-q", `refs/heads/${branch}`)
+  if (tip.code !== 0) return "끝 커밋을 읽지 못했다"
+  if (git(repo, "merge-base", "--is-ancestor", tip.out, `origin/${base}`).code === 0) return null
   if (head) {
-    if (!hasCommit(repo, head)) git(repo, 'fetch', '-q', 'origin', `refs/pull/${n}/head`)
-    if (hasCommit(repo, head) && git(repo, 'merge-base', '--is-ancestor', tip.out, head).code === 0) return null
+    if (!hasCommit(repo, head)) git(repo, "fetch", "-q", "origin", `refs/pull/${n}/head`)
+    if (hasCommit(repo, head) && git(repo, "merge-base", "--is-ancestor", tip.out, head).code === 0) return null
   }
-  return '기준 브랜치에도 PR head 에도 없는 커밋이 있다'
+  return "기준 브랜치에도 PR head 에도 없는 커밋이 있다"
 }
 
 // 리뷰 브랜치 자체를 지키는 이유. 기준이나 release 브랜치, 다른 열린 PR 의 base, 그 브랜치를 head 로 둔 열린 PR 이 있으면 남긴다
@@ -45,8 +45,8 @@ function reviewBranchGuard(repo: string, branch: string, base: string): string |
   if (guarded) return guarded
   for (const [name] of prCandidates(repo, branch).filter(([, exact]) => exact)) {
     const listed = prList(repo, name)
-    if (!listed.ok) return '그 브랜치의 PR 을 읽지 못했다'
-    const open = listed.prs.find((pr) => pr.state === 'OPEN')
+    if (!listed.ok) return "그 브랜치의 PR 을 읽지 못했다"
+    const open = listed.prs.find((pr) => pr.state === "OPEN")
     if (open) return `그 브랜치를 head 로 둔 열린 PR #${open.number} 가 있다`
   }
   return null
@@ -54,7 +54,7 @@ function reviewBranchGuard(repo: string, branch: string, base: string): string |
 
 // 리뷰 worker 의 브랜치와 지시서를 PR 이 닫히고 그 dispatch 가 끝난 뒤 지운다(reviews.ts 파일 맨 위 설명의 「리뷰 흔적」)
 async function sweepReviews(repo: string, args: Args, checkedOut: Set<string>, specsDir: string | null, log: Log): Promise<void> {
-  const listed = git(repo, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/')
+  const listed = git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/")
   if (listed.code !== 0) return
   const used = new Set(checkedOut)
   for (const [path, branch] of worktrees(repo)) {
@@ -71,7 +71,7 @@ async function sweepReviews(repo: string, args: Args, checkedOut: Set<string>, s
     let names: string[] = []
     try {
       names = readdirSync(specsDir)
-        .filter((name) => name.endsWith('.md'))
+        .filter((name) => name.endsWith(".md"))
         .sort()
     } catch {
       // 폴더가 없으면 지시서 후보가 없다
@@ -90,11 +90,11 @@ async function sweepReviews(repo: string, args: Args, checkedOut: Set<string>, s
       log(`리뷰 흔적 남김 #${n}: PR 을 읽지 못했다`)
       continue
     }
-    if (pr.state === 'OPEN') continue
+    if (pr.state === "OPEN") continue
     if (livePaths === undefined) livePaths = await (args.allLiveSpecs ?? allLiveSpecPaths)()
     const live = liveReviewPrs(livePaths)
     const keep = reviewKeepReason(pr, n, live)
-    if (keep === 'PR 이 열려 있다') continue
+    if (keep === "PR 이 열려 있다") continue
     if (keep || pr === null) {
       log(`리뷰 흔적 남김 #${n}: ${keep}`)
       continue
@@ -106,7 +106,7 @@ async function sweepReviews(repo: string, args: Args, checkedOut: Set<string>, s
       } else if (!args.apply) {
         log(`리뷰 브랜치를 지울 것 ${branch} (#${n} ${pr.state})`)
       } else {
-        const done = git(repo, 'branch', '-D', branch)
+        const done = git(repo, "branch", "-D", branch)
         log(done.code === 0 ? `리뷰 브랜치 삭제 ${branch} (#${n} ${pr.state})` : `리뷰 브랜치 삭제 실패 ${branch}: ${done.err}`)
       }
     }

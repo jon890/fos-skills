@@ -6,21 +6,21 @@
 // git 은 메모리 가짜(testkit git-memory), du 는 host.ts 의 같은 프로세스 판이다.
 // 자식의 PATH 는 가짜 폴더와 git, du 자리표시 폴더뿐이다. 이 머신의 docker, gh, colima 가 섞이지 않는다.
 
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { delimiter, dirname, join } from 'node:path'
-import { fakeBin, linkBin, type FakeBin, type FakeRule } from '../../../modules/testkit/fake-bin.ts'
-import { MemoryGit } from '../../../modules/testkit/git-memory.ts'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { duBuiltin, registerBuiltin, runMain, type Builtin, type Result } from './host.ts'
+import { mkdirSync, writeFileSync } from "node:fs"
+import { delimiter, dirname, join } from "node:path"
+import { fakeBin, linkBin, type FakeBin, type FakeRule } from "../../../modules/testkit/fake-bin.ts"
+import { MemoryGit } from "../../../modules/testkit/git-memory.ts"
+import { tempDir } from "../../../modules/testkit/temp.ts"
+import { duBuiltin, registerBuiltin, runMain, type Builtin, type Result } from "./host.ts"
 
-export { SCRIPTS_DIR, type Result } from './host.ts'
+export { SCRIPTS_DIR, type Result } from "./host.ts"
 
 // 이 프로세스의 모든 임시 저장소가 함께 쓰는 git 메모리 가짜. 저장소 폴더가 테스트마다 달라 섞이지 않는다
 export const memoryGit = new MemoryGit()
 
-export type Tool = 'git' | 'du'
+export type Tool = "git" | "du"
 
-export function write(path: string, text = '', mode = 0o644): string {
+export function write(path: string, text = "", mode = 0o644): string {
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, text, { mode })
   return path
@@ -33,18 +33,18 @@ export class Sandbox {
   readonly fakes: string
   readonly tools: string
 
-  constructor(prefix = 'mc-', tools: Tool[] = ['git', 'du']) {
+  constructor(prefix = "mc-", tools: Tool[] = ["git", "du"]) {
     this.root = tempDir(prefix)
-    this.home = join(this.root, 'home')
-    this.fakes = join(this.root, 'fakes')
-    this.tools = join(this.root, 'tools')
+    this.home = join(this.root, "home")
+    this.fakes = join(this.root, "fakes")
+    this.tools = join(this.root, "tools")
     mkdirSync(this.home, { recursive: true })
     mkdirSync(this.fakes, { recursive: true })
     mkdirSync(this.tools, { recursive: true })
     for (const name of tools) {
-      if (name !== 'git' && name !== 'du') throw new Error(`Sandbox 가 아는 도구는 git 과 du 뿐이다: ${name}`)
-      const path = write(join(this.tools, name), '', 0o755)
-      registerBuiltin(path, name === 'git' ? ({ args, cwd, env }) => memoryGit.run(args, { cwd, env }) : duBuiltin)
+      if (name !== "git" && name !== "du") throw new Error(`Sandbox 가 아는 도구는 git 과 du 뿐이다: ${name}`)
+      const path = write(join(this.tools, name), "", 0o755)
+      registerBuiltin(path, name === "git" ? ({ args, cwd, env }) => memoryGit.run(args, { cwd, env }) : duBuiltin)
     }
   }
 
@@ -54,7 +54,7 @@ export class Sandbox {
 
   // 가짜 폴더에 함수로 대신하는 명령을 둔다. 메모리 git 을 감싸 부르는 사이에 상태를 바꾸는 경우에 쓴다
   builtin(name: string, fn: Builtin): string {
-    const path = write(join(this.fakes, name), '', 0o755)
+    const path = write(join(this.fakes, name), "", 0o755)
     registerBuiltin(path, fn)
     return path
   }
@@ -68,10 +68,10 @@ export class Sandbox {
     return {
       PATH: [this.fakes, this.tools].join(delimiter),
       HOME: this.home,
-      LANG: 'C',
-      LC_ALL: 'C',
-      PYTHONUTF8: '1',
-      TZ: 'UTC',
+      LANG: "C",
+      LC_ALL: "C",
+      PYTHONUTF8: "1",
+      TZ: "UTC",
       ...extra,
     }
   }
@@ -84,8 +84,8 @@ export class Sandbox {
 // 메모리 git 을 부르고 실패하면 던진다. 출력의 끝 줄바꿈을 뗀다
 export function gitOk(cwd: string, args: string[], env: Record<string, string> = {}): string {
   const done = memoryGit.run(args, { cwd, env })
-  if (done.code !== 0) throw new Error(`git ${args.join(' ')} 실패(${done.code}): ${done.stderr}`)
-  return done.stdout.replace(/\n$/, '')
+  if (done.code !== 0) throw new Error(`git ${args.join(" ")} 실패(${done.code}): ${done.stderr}`)
+  return done.stdout.replace(/\n$/, "")
 }
 
 // 임시 git 저장소(메모리 git). 커밋은 빈 커밋이고 필요하면 날짜를 고정한다
@@ -94,19 +94,19 @@ export class Repo {
   constructor(dir: string, init = true) {
     this.dir = dir
     mkdirSync(dir, { recursive: true })
-    if (init) this.git('init', '-q', '-b', 'main')
+    if (init) this.git("init", "-q", "-b", "main")
   }
   git(...args: string[]): string {
     return gitOk(this.dir, args)
   }
   commit(message: string, epoch?: number): string {
     const env = epoch === undefined ? {} : { GIT_COMMITTER_DATE: `${epoch} +0000`, GIT_AUTHOR_DATE: `${epoch} +0000` }
-    gitOk(this.dir, ['commit', '-q', '--allow-empty', '-m', message], env)
-    return this.git('rev-parse', 'HEAD')
+    gitOk(this.dir, ["commit", "-q", "--allow-empty", "-m", message], env)
+    return this.git("rev-parse", "HEAD")
   }
   has(branch: string): boolean {
-    return memoryGit.run(['rev-parse', '-q', '--verify', `refs/heads/${branch}`], { cwd: this.dir }).code === 0
+    return memoryGit.run(["rev-parse", "-q", "--verify", `refs/heads/${branch}`], { cwd: this.dir }).code === 0
   }
 }
 
-export const lines = (text: string): string[] => text.split('\n')
+export const lines = (text: string): string[] => text.split("\n")

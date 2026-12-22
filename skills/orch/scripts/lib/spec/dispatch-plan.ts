@@ -1,11 +1,11 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join } from 'node:path'
-import { cellsOf, sections } from '../../../../../modules/kit/markdown-tables.ts'
-import { isFile } from '../fs.ts'
-import { git } from '../git.ts'
-import { outsideFences } from './common-rules.ts'
-import { readSpecFrontmatter, type FrontmatterRead } from './spec-frontmatter.ts'
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { homedir } from "node:os"
+import { basename, dirname, isAbsolute, join } from "node:path"
+import { cellsOf, sections } from "../../../../../modules/kit/markdown-tables.ts"
+import { isFile } from "../fs.ts"
+import { git } from "../git.ts"
+import { outsideFences } from "./common-rules.ts"
+import { readSpecFrontmatter, type FrontmatterRead } from "./spec-frontmatter.ts"
 
 export type LoopSource = { ref: string } | { root: string }
 
@@ -15,20 +15,20 @@ const splitLines = (text: string): string[] => text.split(/\r?\n/)
 const removePrefix = (text: string, prefix: string): string => (text.startsWith(prefix) ? text.slice(prefix.length) : text)
 
 function field(line: string, name: string): string | null {
-  let stripped = removePrefix(removePrefix(line.trim(), '- '), '* ').trim()
-  stripped = stripped.replace(/^\*\*([^*]+?)\*\*/, '$1')
+  let stripped = removePrefix(removePrefix(line.trim(), "- "), "* ").trim()
+  stripped = stripped.replace(/^\*\*([^*]+?)\*\*/, "$1")
   if (!stripped.startsWith(`${name}:`)) return null
   return stripped.slice(name.length + 1)
 }
 
 export function ownedPaths(lines: string[], document: FrontmatterRead): [string, number][] {
   const owned: [string, number][] = []
-  if (document.format === 'frontmatter') {
-    document.meta.paths?.forEach((glob, index) => owned.push([glob, document.line(['paths', index])]))
-  } else if (document.format === 'legacy')
+  if (document.format === "frontmatter") {
+    document.meta.paths?.forEach((glob, index) => owned.push([glob, document.line(["paths", index])]))
+  } else if (document.format === "legacy")
     outsideFences(lines).forEach((line, index) => {
-      const rest = field(line, '담당')
-      if (rest !== null) for (const glob of ticks(rest.replace(/!?\[[^\]\n]*\]\([^)]+\)/g, ''))) owned.push([glob, index + 1])
+      const rest = field(line, "담당")
+      if (rest !== null) for (const glob of ticks(rest.replace(/!?\[[^\]\n]*\]\([^)]+\)/g, ""))) owned.push([glob, index + 1])
     })
   return owned
 }
@@ -41,7 +41,7 @@ const PHASE_FILE = /^phase[^/]*\.md$/
 export function phasePaths(repoRoot: string, source: LoopSource, target: string): string[] {
   const leaf = basename(target)
   if (PHASE_FILE.test(leaf)) return [target]
-  const dir = /^(?:index\.json|verification-plan\.md)$/.test(leaf) ? dirname(target) : target.replace(/\/$/, '')
+  const dir = /^(?:index\.json|verification-plan\.md)$/.test(leaf) ? dirname(target) : target.replace(/\/$/, "")
   const disk = documentDiskPath(repoRoot, source, dir)
   if (existsSync(disk) && statSync(disk).isDirectory()) {
     const local = readdirSync(disk)
@@ -49,22 +49,22 @@ export function phasePaths(repoRoot: string, source: LoopSource, target: string)
       .map((name) => join(dir, name))
     if (local.length > 0) return local
   }
-  if (isAbsolute(dir) || dir.startsWith('~/') || 'root' in source) return []
-  const rel = removePrefix(dir, './')
-  const files = git(repoRoot, ['ls-tree', '-r', '--name-only', '-z', source.ref, '--', rel]).stdout.split('\0')
+  if (isAbsolute(dir) || dir.startsWith("~/") || "root" in source) return []
+  const rel = removePrefix(dir, "./")
+  const files = git(repoRoot, ["ls-tree", "-r", "--name-only", "-z", source.ref, "--", rel]).stdout.split("\0")
   return files.filter((file) => dirname(file) === rel && PHASE_FILE.test(basename(file)))
 }
 
 export function documentDiskPath(repoRoot: string, source: LoopSource, target: string): string {
-  if (target.startsWith('~/')) return join(homedir(), target.slice(2))
-  return isAbsolute(target) ? target : join('root' in source ? source.root : repoRoot, target)
+  if (target.startsWith("~/")) return join(homedir(), target.slice(2))
+  return isAbsolute(target) ? target : join("root" in source ? source.root : repoRoot, target)
 }
 
 export function readDispatchDocument(repoRoot: string, source: LoopSource, target: string): string | null {
   const disk = documentDiskPath(repoRoot, source, target)
-  if (isFile(disk)) return readFileSync(disk, 'utf8')
-  if (isAbsolute(target) || target.startsWith('~/') || 'root' in source) return null
-  const found = git(repoRoot, ['show', `${source.ref}:${removePrefix(target, './')}`])
+  if (isFile(disk)) return readFileSync(disk, "utf8")
+  if (isAbsolute(target) || target.startsWith("~/") || "root" in source) return null
+  const found = git(repoRoot, ["show", `${source.ref}:${removePrefix(target, "./")}`])
   return found.code === 0 ? found.stdout : null
 }
 
@@ -72,9 +72,9 @@ export function dispatchReferences(body: string, offset: number): { plans: Map<s
   const plans = new Map<string, number>()
   const designs = new Map<string, number>()
   for (const [index, line] of outsideFences(splitLines(body)).entries()) {
-    const words = [...ticks(line), ...line.replace(TICK, '').split(/[\s()[\]"',;]+/)]
+    const words = [...ticks(line), ...line.replace(TICK, "").split(/[\s()[\]"',;]+/)]
     for (const word of words) {
-      const path = word.trim().replace(/[.:]+$/, '')
+      const path = word.trim().replace(/[.:]+$/, "")
       if (/[<>$*{}]|:\/\//.test(path)) continue
       const refs = PLAN_REF.test(path) ? plans : DESIGN_REF.test(path) ? designs : null
       if (refs && !refs.has(path)) refs.set(path, offset + index + 1)
@@ -87,12 +87,12 @@ export function dispatchReferences(body: string, offset: number): { plans: Map<s
 export function changeFiles(doc: string): string[] {
   const paths: string[] = []
   const parts = sections(doc)
-  const files = parts.get('변경 파일') ?? parts.get('Critical Files') ?? ''
+  const files = parts.get("변경 파일") ?? parts.get("Critical Files") ?? ""
   for (const row of splitLines(files)) {
-    if (!row.trimStart().startsWith('|')) continue
-    const file = /^`([^`]+)`$/.exec(cellsOf(row)[0] ?? '')?.[1]
+    if (!row.trimStart().startsWith("|")) continue
+    const file = /^`([^`]+)`$/.exec(cellsOf(row)[0] ?? "")?.[1]
     if (!file) continue
-    const path = removePrefix(file, './')
+    const path = removePrefix(file, "./")
     paths.push(path)
   }
   return paths
@@ -100,9 +100,9 @@ export function changeFiles(doc: string): string[] {
 
 export function planReferences(text: string): Map<string, number> {
   const doc = readSpecFrontmatter(text)
-  return dispatchReferences(doc.format === 'frontmatter' ? doc.body : text, 0).plans
+  return dispatchReferences(doc.format === "frontmatter" ? doc.body : text, 0).plans
 }
 
 export function planDirectory(target: string): string {
-  return /^(?:index\.json|verification-plan\.md|phase[^/]*\.md)$/.test(basename(target)) ? dirname(target) : target.replace(/\/$/, '')
+  return /^(?:index\.json|verification-plan\.md|phase[^/]*\.md)$/.test(basename(target)) ? dirname(target) : target.replace(/\/$/, "")
 }

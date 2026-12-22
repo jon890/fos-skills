@@ -13,17 +13,17 @@
 //     알리지 못하면 그 항목을 기록에 반영하지 않아 다음 틱이 다시 알린다. 답글을 읽지 못하면 updatedAt 을 그대로 두어 다음 틱이 다시 읽는다.
 //     오류 이유는 `; ` 로 이어 errors 의 external-prs 에 둔다.
 
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { isObject } from '../../core/json.ts'
-import { apiTarget, isBotLogin } from '../../lib/github/gh.ts'
-import { github } from '../../lib/github/port.ts'
-import { makeParent, pathOf } from '../../lib/paths.ts'
-import { sendNotice } from '../../lib/coordinator/run-notice.ts'
-import type { StepContext, StepResult, StepState } from './context.ts'
-import { reporter } from './errors.ts'
-import { log, oneLine } from './shared.ts'
-import type { OtherPr } from './shared.ts'
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { isObject } from "../../core/json.ts"
+import { apiTarget, isBotLogin } from "../../lib/github/gh.ts"
+import { github } from "../../lib/github/port.ts"
+import { makeParent, pathOf } from "../../lib/paths.ts"
+import { sendNotice } from "../../lib/coordinator/run-notice.ts"
+import type { StepContext, StepResult, StepState } from "./context.ts"
+import { reporter } from "./errors.ts"
+import { log, oneLine } from "./shared.ts"
+import type { OtherPr } from "./shared.ts"
 
 // reply_at 은 기준으로 삼은 작성자의 마지막 답글 시각(ISO 8601)이다. 답글이 없었으면 null 이다
 export type WatchEntry = { head: string; updated_at: string; reply_at: string | null }
@@ -40,7 +40,7 @@ export type WatchDeps = {
 // 감시할 PR. 작성자 비교는 대소문자를 가리지 않는다
 export function watchedPrs(others: OtherPr[], authors: string[]): OtherPr[] {
   if (authors.length === 0) return []
-  const all = authors.includes('*')
+  const all = authors.includes("*")
   const names = new Set(authors.map((author) => author.toLowerCase()))
   return others.filter((pr) => !isBotLogin(pr.author) && (all || names.has(pr.author.toLowerCase())))
 }
@@ -59,7 +59,7 @@ export function watchStep(prs: OtherPr[], state: WatchState, deps: WatchDeps): s
     const entry = state.prs[key]
     if (!entry) {
       const replies = deps.replies(pr)
-      if (typeof replies === 'string') {
+      if (typeof replies === "string") {
         errors.push(`#${pr.number}: ${replies}`)
         continue
       }
@@ -67,11 +67,11 @@ export function watchStep(prs: OtherPr[], state: WatchState, deps: WatchDeps): s
       continue
     }
     if (pr.head && pr.head !== entry.head) {
-      if (deps.notify('EXTERNAL-PR-PUSHED', pr.number, `#${pr.number}(${pr.author}) 외부 PR 에 새 커밋 ${pr.head.slice(0, 7)} 이 올라왔다. ${pr.url}`)) entry.head = pr.head
+      if (deps.notify("EXTERNAL-PR-PUSHED", pr.number, `#${pr.number}(${pr.author}) 외부 PR 에 새 커밋 ${pr.head.slice(0, 7)} 이 올라왔다. ${pr.url}`)) entry.head = pr.head
     }
     if (pr.updatedAt === entry.updated_at) continue
     const replies = deps.replies(pr)
-    if (typeof replies === 'string') {
+    if (typeof replies === "string") {
       errors.push(`#${pr.number}: ${replies}`)
       continue
     }
@@ -81,7 +81,7 @@ export function watchStep(prs: OtherPr[], state: WatchState, deps: WatchDeps): s
       entry.updated_at = pr.updatedAt
       continue
     }
-    if (deps.notify('EXTERNAL-PR-REPLY', pr.number, `#${pr.number}(${pr.author}) 외부 PR 에 작성자 답글 ${fresh.length}개가 달렸다. ${last.url}`)) {
+    if (deps.notify("EXTERNAL-PR-REPLY", pr.number, `#${pr.number}(${pr.author}) 외부 PR 에 작성자 답글 ${fresh.length}개가 달렸다. ${last.url}`)) {
       entry.reply_at = last.at
       entry.updated_at = pr.updatedAt
     }
@@ -96,13 +96,13 @@ export function authorReplies(repo: string, pr: OtherPr): Reply[] | string {
   const login = pr.author.toLowerCase()
   const found: Reply[] = []
   for (const [kind, path] of [
-    ['comments', `repos/${target.slug}/issues/${pr.number}/comments`],
-    ['lineComments', `repos/${target.slug}/pulls/${pr.number}/comments`],
+    ["comments", `repos/${target.slug}/issues/${pr.number}/comments`],
+    ["lineComments", `repos/${target.slug}/pulls/${pr.number}/comments`],
   ] as const) {
     const done = github().pulls.replyRows(target, pr.number, kind, { cwd: repo })
     if (!done.ok) return `gh api ${path} 가 종료 코드 ${done.failure.code} 로 끝났다: ${oneLine(done.failure.stderr || done.failure.stdout)}`
-    for (const line of done.value.split('\n')) {
-      const [author, at, url] = line.split('\t')
+    for (const line of done.value.split("\n")) {
+      const [author, at, url] = line.split("\t")
       if (author && at && url && author.toLowerCase() === login) found.push({ at, url })
     }
   }
@@ -110,17 +110,17 @@ export function authorReplies(repo: string, pr: OtherPr): Reply[] | string {
 }
 
 function stateFile(repo: string): string {
-  return join(pathOf('state', repo), 'external-prs.json')
+  return join(pathOf("state", repo), "external-prs.json")
 }
 
 function isEntry(value: unknown): value is WatchEntry {
-  return isObject(value) && typeof value.head === 'string' && typeof value.updated_at === 'string' && (value.reply_at === null || typeof value.reply_at === 'string')
+  return isObject(value) && typeof value.head === "string" && typeof value.updated_at === "string" && (value.reply_at === null || typeof value.reply_at === "string")
 }
 
 export function readWatchState(file: string): WatchState {
   let parsed: unknown = null
   try {
-    parsed = JSON.parse(readFileSync(file, 'utf8'))
+    parsed = JSON.parse(readFileSync(file, "utf8"))
   } catch {
     // 없거나 깨졌다
   }
@@ -169,6 +169,6 @@ export async function watchExternalPrs(ctx: StepContext, state: StepState): Prom
       found.push(`state/external-prs.json 을 쓰지 못했다: ${oneLine(e)}`)
     }
   }
-  report('external-prs', found.length > 0 ? found.join('; ') : null)
+  report("external-prs", found.length > 0 ? found.join("; ") : null)
   return { errors }
 }

@@ -1,8 +1,8 @@
-import { basename } from 'node:path'
-import type { StageKind, Stages } from './milestones.ts'
-import { liveWorkerOn } from './workers.ts'
-import { readKeys } from './config-zone.ts'
-import type { Config } from './config.ts'
+import { basename } from "node:path"
+import type { StageKind, Stages } from "./milestones.ts"
+import { liveWorkerOn } from "./workers.ts"
+import { readKeys } from "./config-zone.ts"
+import type { Config } from "./config.ts"
 
 export type BoardView = {
   pr: string[]
@@ -16,10 +16,10 @@ export type BoardView = {
 export function eventDone(items: BoardView[], pr: string, event: StageKind): boolean {
   return items.some((item) => {
     if (item.steps.some((step) => step.done && step.tag?.pr === pr && step.tag.event === event)) return true
-    const group = event === 'pr' || event === 'merge' ? item.groups?.find((one) => one.pr === pr)?.stages : undefined
-    if (event === 'merge') return item.mergedPr.includes(pr) || (group?.merge !== undefined && item.steps.some((step) => step.done && step.number === group.merge))
+    const group = event === "pr" || event === "merge" ? item.groups?.find((one) => one.pr === pr)?.stages : undefined
+    if (event === "merge") return item.mergedPr.includes(pr) || (group?.merge !== undefined && item.steps.some((step) => step.done && step.number === group.merge))
     const prs = new Set([...item.pr, ...item.mergedPr])
-    return prs.has(pr) && (event === 'pr' || prs.size === 1) && item.steps.some((step) => step.done && step.number === (group ?? item.stages)?.[event])
+    return prs.has(pr) && (event === "pr" || prs.size === 1) && item.steps.some((step) => step.done && step.number === (group ?? item.stages)?.[event])
   })
 }
 
@@ -37,25 +37,25 @@ export function itemBusy(
 }
 
 export const ADVANCE_REASONS = {
-  off: '자동 진행이 꺼져 있다',
-  noItem: '항목이 없다',
-  status: '상태가 doing 이나 wait 가 아니다',
-  notAuto: '첫 미완료 단계가 [auto] 가 아니다',
-  busy: 'worker 나 열린 PR 이 있다',
-  unknownBusy: 'worker 나 PR 을 확인하지 못했다',
-  launched: '이미 한 번 띄웠다',
-  limited: '사용 한도 알림 뒤 30분이 지나지 않았다',
-  noEvidence: '근거가 없다',
-  noSpec: '스펙 파일이 없다',
-  unconfirmed: '스펙에 확인 줄이 없다',
-  noPlan: '계획 파일이 없다',
-  eventPending: '앞 사건이 끝나지 않았다',
+  off: "자동 진행이 꺼져 있다",
+  noItem: "항목이 없다",
+  status: "상태가 doing 이나 wait 가 아니다",
+  notAuto: "첫 미완료 단계가 [auto] 가 아니다",
+  busy: "worker 나 열린 PR 이 있다",
+  unknownBusy: "worker 나 PR 을 확인하지 못했다",
+  launched: "이미 한 번 띄웠다",
+  limited: "사용 한도 알림 뒤 30분이 지나지 않았다",
+  noEvidence: "근거가 없다",
+  noSpec: "스펙 파일이 없다",
+  unconfirmed: "스펙에 확인 줄이 없다",
+  noPlan: "계획 파일이 없다",
+  eventPending: "앞 사건이 끝나지 않았다",
 } as const
 
 export type AdvanceInput = {
   autoAdvance: boolean
   status: string | null
-  step: { number: number; mark: 'auto' | 'ask' | 'wait' | null } | null
+  step: { number: number; mark: "auto" | "ask" | "wait" | null } | null
   busy: boolean | null
   launched: boolean
   limited?: boolean
@@ -67,8 +67,8 @@ export function judgeAdvance(input: AdvanceInput): AdvanceVerdict {
   const reject = (reason: string, number: number | null = input.step?.number ?? null): AdvanceVerdict => ({ ok: false, number, reason })
   if (!input.autoAdvance) return reject(ADVANCE_REASONS.off, null)
   if (input.status === null) return reject(ADVANCE_REASONS.noItem, null)
-  if (!['doing', 'wait'].includes(input.status)) return reject(ADVANCE_REASONS.status, null)
-  if (input.step?.mark !== 'auto') return reject(ADVANCE_REASONS.notAuto)
+  if (!["doing", "wait"].includes(input.status)) return reject(ADVANCE_REASONS.status, null)
+  if (input.step?.mark !== "auto") return reject(ADVANCE_REASONS.notAuto)
   if (input.busy === null) return reject(ADVANCE_REASONS.unknownBusy)
   if (input.busy) return reject(ADVANCE_REASONS.busy)
   if (input.launched) return reject(ADVANCE_REASONS.launched)
@@ -76,10 +76,10 @@ export function judgeAdvance(input: AdvanceInput): AdvanceVerdict {
   const bad = input.evidence.find((row) => row.problem !== null)
   if (bad) return reject(bad.problem!)
   if (input.limited) return reject(ADVANCE_REASONS.limited)
-  return { ok: true, number: input.step.number, evidence: input.evidence.map((row) => row.text).join(', ') }
+  return { ok: true, number: input.step.number, evidence: input.evidence.map((row) => row.text).join(", ") }
 }
 
 // 값 꼴과 기본값(true)은 키 정의 표(config-keys.ts 의 BOARD)가 정한다
 export function autoAdvanceOf(config: Config): boolean {
-  return readKeys(config, 'board', ['auto_advance']).auto_advance
+  return readKeys(config, "board", ["auto_advance"]).auto_advance
 }

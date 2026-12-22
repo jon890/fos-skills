@@ -1,9 +1,9 @@
 // 다음 단계 알림의 중복과 사용 한도 뒤 재알림을 판단한다. 입출력은 호출자가 맡는다.
 export const LIMITED_PAUSE_MS = 30 * 60_000
-export type ReadyNotice = { step: string; mark: 'auto' | 'ask'; at: number; again: number | null }
+export type ReadyNotice = { step: string; mark: "auto" | "ask"; at: number; again: number | null }
 // key 는 알림 기록의 열쇠다. 없으면 항목 id 다. 한 항목에서 여러 알림이 나가는 PR 줄은 `<항목>#<줄 id>` 를 쓴다.
 // kind 는 알림 종류다. 없으면 STEP-READY 다
-export type ReadyStep = { id: string; key?: string; kind?: string; active: boolean; done: boolean; step: string | null; mark: 'auto' | 'ask' | 'wait' | null; busy: boolean | null; launched: boolean }
+export type ReadyStep = { id: string; key?: string; kind?: string; active: boolean; done: boolean; step: string | null; mark: "auto" | "ask" | "wait" | null; busy: boolean | null; launched: boolean }
 
 export function readyNotices(
   previous: Record<string, ReadyNotice>,
@@ -21,17 +21,17 @@ export function readyNotices(
     const before = previous[key]
     if (row.done) continue
     // 목록을 읽지 못한 auto 는 앞 기록도 바꾸지 않는다.
-    if (row.mark === 'auto' && row.busy === null) {
+    if (row.mark === "auto" && row.busy === null) {
       if (before) records[key] = before
       continue
     }
     if (before && before.step === row.step) records[key] = before
-    if (!row.active || !row.step || (row.mark !== 'auto' && row.mark !== 'ask')) continue
-    if (row.mark === 'auto' && row.busy) continue
+    if (!row.active || !row.step || (row.mark !== "auto" && row.mark !== "ask")) continue
+    if (row.mark === "auto" && row.busy) continue
     const same = before?.step === row.step
-    const again = same && row.mark === 'auto' && !row.launched && limitedAt !== null && now - limitedAt >= LIMITED_PAUSE_MS && before.at < limitedAt + LIMITED_PAUSE_MS && before.again !== limitedAt
+    const again = same && row.mark === "auto" && !row.launched && limitedAt !== null && now - limitedAt >= LIMITED_PAUSE_MS && before.at < limitedAt + LIMITED_PAUSE_MS && before.again !== limitedAt
     if (same && !again) continue
-    fire.push({ id: row.id, key, kind: row.kind ?? 'STEP-READY', notice: { step: row.step, mark: row.mark, at: now, again: again ? limitedAt : null } })
+    fire.push({ id: row.id, key, kind: row.kind ?? "STEP-READY", notice: { step: row.step, mark: row.mark, at: now, again: again ? limitedAt : null } })
   }
   // fire 는 아직 전송 전이다. 호출자는 성공한 알림만 records 에 넣는다.
   return { records, fire }
@@ -39,7 +39,7 @@ export function readyNotices(
 
 // 머신 로컬 시간. 날짜를 자동 보정하는 Date 동작을 받아들이지 않는다.
 export function waitTimeMs(condition: string | null): number | null {
-  const parts = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(condition ?? '')
+  const parts = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(condition ?? "")
   if (!parts) return null
   const [year, month, day, hour, minute] = parts.slice(1).map(Number)
   const date = new Date(0)
@@ -51,13 +51,13 @@ export function waitTimeMs(condition: string | null): number | null {
 // 사건 대기 줄의 조건 `사건 <이름>` 에서 이름을 읽는다. 이름 규칙이 틀리면 null 이다(사람이 끝내는 글 조건으로 본다)
 export const WAIT_EVENT_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/
 export function waitEventOf(condition: string | null): string | null {
-  const parts = /^사건 (\S+)$/.exec(condition ?? '')
+  const parts = /^사건 (\S+)$/.exec(condition ?? "")
   return parts && WAIT_EVENT_NAME.test(parts[1]) ? parts[1] : null
 }
 
 // 사람 차례. [ask] 와, 시각도 사건도 아닌 [wait] 다. 시각 wait 와 맞는 사건 wait 는 루프가 끝낸다.
 // 다른 저장소 회신처럼 글만 있는 조건은 사람이 끝낸다(references/board.md 의 자동 진행 표시).
 export function humanTurn(mark: string | null, condition: string | null): boolean {
-  if (mark === 'ask') return true
-  return mark === 'wait' && waitTimeMs(condition) === null && waitEventOf(condition) === null
+  if (mark === "ask") return true
+  return mark === "wait" && waitTimeMs(condition) === null && waitEventOf(condition) === null
 }

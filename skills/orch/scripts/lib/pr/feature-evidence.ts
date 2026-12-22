@@ -3,43 +3,43 @@
 //   acceptsVerifiedCommit  기록한 커밋 뒤에 base 만 합친 merge, 계획 폴더 삭제, 통합 테스트 감시 경로 밖 변경만 있는지 본다.
 //                          통합 테스트 기록(core/integration-evidence.ts)이 쓴다
 // PR 본문의 기능 완료 근거 블록은 머지 전 검사, 마무리, 정리, 보드 어디서도 판정에 쓰지 않는다(사용자 결정 2026-11-24).
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
-import { loadConfig } from '../config.ts'
-import { contractSettings } from '../../core/contracts.ts'
-import { integrationNeeds } from '../../core/integration-evidence.ts'
-import type { IntegrationRule } from '../../core/integration-evidence.ts'
-import { git } from '../git.ts'
-import { pathOf } from '../paths.ts'
-import { branchesOf, specsOnBranch, featureSpecOf, featureStagesOf } from '../spec/spec.ts'
-import { readSpecFrontmatter } from '../spec/spec-frontmatter.ts'
-import { readLaunch } from '../launch/launched.ts'
-import { worktreePaths } from '../worker/workers.ts'
+import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { isAbsolute, join } from "node:path"
+import { loadConfig } from "../config.ts"
+import { contractSettings } from "../../core/contracts.ts"
+import { integrationNeeds } from "../../core/integration-evidence.ts"
+import type { IntegrationRule } from "../../core/integration-evidence.ts"
+import { git } from "../git.ts"
+import { pathOf } from "../paths.ts"
+import { branchesOf, specsOnBranch, featureSpecOf, featureStagesOf } from "../spec/spec.ts"
+import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
+import { readLaunch } from "../launch/launched.ts"
+import { worktreePaths } from "../worker/workers.ts"
 
 export function featureLoopRequested(text: string): boolean {
   return featureSpecOf(text) !== null
 }
 
 function withoutExamples(text: string): string {
-  let fence = ''
+  let fence = ""
   return text
-    .split('\n')
+    .split("\n")
     .filter((line) => {
       const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1]
       if (mark) {
         if (!fence) fence = mark
-        else if (mark[0] === fence[0] && mark.length >= fence.length) fence = ''
+        else if (mark[0] === fence[0] && mark.length >= fence.length) fence = ""
         return false
       }
       return !fence
     })
-    .join('\n')
+    .join("\n")
 }
 
 function implementationRequested(text: string): boolean {
   const spec = readSpecFrontmatter(text)
-  if (spec.format === 'frontmatter') {
-    return !spec.meta.loop.plan_handoff && featureLoopRequested(text) && (featureStagesOf(text)?.some(({ name }) => name === 'implementation') ?? false)
+  if (spec.format === "frontmatter") {
+    return !spec.meta.loop.plan_handoff && featureLoopRequested(text) && (featureStagesOf(text)?.some(({ name }) => name === "implementation") ?? false)
   }
   const plain = withoutExamples(text)
   const planningOnly = /이 지시서는\s*계획까지만 맡는다/.test(plain) || /구현과\s+PR\s*은\s+코디네이터가\s+(?:계획을\s+보고\s+)?새\s+지시서로/.test(plain)
@@ -51,12 +51,12 @@ function implementationRequested(text: string): boolean {
 export function featureBranch(repo: string, branch: string, explicit?: string): boolean {
   const config = loadConfig(repo)
   const configured = config.finish?.specs_dir
-  if (configured !== undefined && typeof configured !== 'string') throw new Error('finish.specs_dir 는 경로 문자열이어야 한다')
-  const records = join(pathOf('state', repo), 'launched-workers')
+  if (configured !== undefined && typeof configured !== "string") throw new Error("finish.specs_dir 는 경로 문자열이어야 한다")
+  const records = join(pathOf("state", repo), "launched-workers")
   if (existsSync(records)) {
     const worktree = worktreePaths(repo).get(branch)
     const launches = readdirSync(records)
-      .filter((name) => name.endsWith('.json'))
+      .filter((name) => name.endsWith(".json"))
       .flatMap((name) => {
         const launch = readLaunch(repo, name.slice(0, -5))
         if (!launch || !(launch.branch === branch || (!launch.branch && launch.worktree === worktree))) return []
@@ -64,17 +64,17 @@ export function featureBranch(repo: string, branch: string, explicit?: string): 
       })
     const texts = launches.flatMap(({ spec }) => {
       if (!spec || !existsSync(spec)) return []
-      const text = readFileSync(spec, 'utf8')
+      const text = readFileSync(spec, "utf8")
       return branchesOf(text).includes(branch) ? [text] : []
     })
     if (texts.length > 0) return texts.some(implementationRequested)
   }
   // 읽을 수 있는 연결 지시서가 없으면 기존처럼 기본/설정 폴더의 브랜치 지시서를 모두 본다.
-  const dirs = [pathOf('specs', repo), explicit, configured].filter((v): v is string => Boolean(v))
+  const dirs = [pathOf("specs", repo), explicit, configured].filter((v): v is string => Boolean(v))
   return dirs.some((dir) => {
     const full = isAbsolute(dir) ? dir : join(repo, dir)
     if (!existsSync(full)) return false
-    return specsOnBranch(full, branch).some((file) => implementationRequested(readFileSync(file, 'utf8')))
+    return specsOnBranch(full, branch).some((file) => implementationRequested(readFileSync(file, "utf8")))
   })
 }
 
@@ -97,53 +97,53 @@ export function planDeletionOnly(repo: string, head: string, verified: string, b
     return done.code === 0 ? done.stdout.trim() : null
   }
   const status = (from: string, to: string): string[] | null => {
-    const done = git(repo, ['-c', 'core.quotepath=false', 'diff', '--no-renames', '--name-status', from, to])
+    const done = git(repo, ["-c", "core.quotepath=false", "diff", "--no-renames", "--name-status", from, to])
     if (done.code !== 0) return null
-    return done.stdout.split('\n').filter(Boolean)
+    return done.stdout.split("\n").filter(Boolean)
   }
   const baseRef = `refs/remotes/origin/${base}`
   // 일반 머지 뒤에는 base 가 검증 커밋도 포함하므로 PR 을 머지하기 직전의 base 와 비교한다.
-  const beforeMerge = mergedAt && line(['rev-parse', `${mergedAt}^2`]) === head ? `${mergedAt}^1` : baseRef
-  const basePoint = line(['merge-base', beforeMerge, verified])
+  const beforeMerge = mergedAt && line(["rev-parse", `${mergedAt}^2`]) === head ? `${mergedAt}^1` : baseRef
+  const basePoint = line(["merge-base", beforeMerge, verified])
   if (!basePoint) return false
-  const before = git(repo, ['-c', 'core.quotepath=false', 'diff', '--no-renames', '--name-status', basePoint, verified])
+  const before = git(repo, ["-c", "core.quotepath=false", "diff", "--no-renames", "--name-status", basePoint, verified])
   if (before.code !== 0) return false
   const indexes = before.stdout
-    .split('\n')
-    .filter((row) => row.startsWith('A\t') && row.endsWith('/index.json'))
+    .split("\n")
+    .filter((row) => row.startsWith("A\t") && row.endsWith("/index.json"))
     .map((row) => row.slice(2))
   const plans = indexes.filter((file) => {
-    const dir = file.slice(0, -'/index.json'.length)
-    const raw = line(['show', `${verified}:${file}`])
+    const dir = file.slice(0, -"/index.json".length)
+    const raw = line(["show", `${verified}:${file}`])
     if (!raw) return false
     try {
       const data = JSON.parse(raw) as { name?: unknown; phases?: unknown }
       return (
-        data.name === dir.slice(dir.lastIndexOf('/') + 1) &&
+        data.name === dir.slice(dir.lastIndexOf("/") + 1) &&
         Array.isArray(data.phases) &&
         data.phases.length > 0 &&
-        data.phases.every((phase) => phase && typeof phase === 'object' && typeof (phase as { file?: unknown }).file === 'string')
+        data.phases.every((phase) => phase && typeof phase === "object" && typeof (phase as { file?: unknown }).file === "string")
       )
     } catch {
       return false
     }
   })
   if (plans.length !== 1) return false
-  const expectedFolder = plans[0].slice(0, -'/index.json'.length)
+  const expectedFolder = plans[0].slice(0, -"/index.json".length)
   let commit = head
   const removed = new Set<string>()
-  let folder = ''
+  let folder = ""
   for (let i = 0; i < BASE_MERGE_LIMIT; i++) {
     if (commit === verified) break
-    const parents = line(['rev-list', '--parents', '-n', '1', commit])?.split(/\s+/) ?? []
+    const parents = line(["rev-list", "--parents", "-n", "1", commit])?.split(/\s+/) ?? []
     if (parents.length !== 2) return false
     const [, parent] = parents
     const changes = status(parent, commit)
     if (!changes?.length) return false
     for (const change of changes) {
-      const [kind, file] = change.split('\t')
-      if (kind !== 'D' || !file || !file.includes('/')) return false
-      const dir = file.slice(0, file.lastIndexOf('/'))
+      const [kind, file] = change.split("\t")
+      if (kind !== "D" || !file || !file.includes("/")) return false
+      const dir = file.slice(0, file.lastIndexOf("/"))
       if (dir !== expectedFolder) return false
       if (folder && folder !== dir) return false
       folder = dir
@@ -153,10 +153,10 @@ export function planDeletionOnly(repo: string, head: string, verified: string, b
   }
   if (commit !== verified || !folder || !removed.has(`${folder}/index.json`)) return false
   if (folder !== expectedFolder) return false
-  const index = line(['show', `${verified}:${folder}/index.json`])
+  const index = line(["show", `${verified}:${folder}/index.json`])
   if (!index) return false
   const record = JSON.parse(index) as { phases: { file: string }[] }
-  const tracked = line(['ls-tree', '-r', '--name-only', verified, '--', folder])?.split('\n').filter(Boolean) ?? []
+  const tracked = line(["ls-tree", "-r", "--name-only", verified, "--", folder])?.split("\n").filter(Boolean) ?? []
   if (!tracked.length || tracked.some((file) => !removed.has(file)) || [...removed].some((file) => !tracked.includes(file))) return false
   return record.phases.every((phase) => tracked.includes(`${folder}/${(phase as { file: string }).file}`))
 }
@@ -164,10 +164,10 @@ export function planDeletionOnly(repo: string, head: string, verified: string, b
 // 충돌한 합친 tree 와 커밋 tree 사이에서 바뀐 파일과 충돌 파일이 모두 resolved 에 맞는지
 function resolvedOnly(repo: string, merged: string, tree: string, conflicted: string[], resolved: RegExp): boolean {
   if (conflicted.length === 0 || !conflicted.every((file) => resolved.test(file))) return false
-  const diff = git(repo, ['diff', '--name-only', '--no-renames', merged, tree])
+  const diff = git(repo, ["diff", "--name-only", "--no-renames", merged, tree])
   if (diff.code !== 0) return false
   return diff.stdout
-    .split('\n')
+    .split("\n")
     .filter((x) => x)
     .every((file) => resolved.test(file))
 }
@@ -186,11 +186,11 @@ export function baseMergesOnly(repo: string, head: string, verified: string, bas
     if (previous !== undefined) return previous
     if (checked.size >= BASE_MERGE_LIMIT) return false
     checked.set(commit, false)
-    const parents = line(['rev-list', '--parents', '-n', '1', commit])?.split(/\s+/) ?? []
+    const parents = line(["rev-list", "--parents", "-n", "1", commit])?.split(/\s+/) ?? []
     if (parents.length === 2 && unwatched) {
       // -z 로 받는다. 따옴표나 탭이 든 경로는 -z 없이 인용돼 나와 규칙에 맞지 않고 경로 밖으로 잘못 보인다
-      const diff = git(repo, ['diff', '--name-only', '--no-renames', '-z', parents[1], commit])
-      const files = diff.stdout.split('\0').filter(Boolean)
+      const diff = git(repo, ["diff", "--name-only", "--no-renames", "-z", parents[1], commit])
+      const files = diff.stdout.split("\0").filter(Boolean)
       const accepted = diff.code === 0 && files.every(unwatched) && check(parents[1])
       checked.set(commit, accepted)
       return accepted
@@ -198,11 +198,11 @@ export function baseMergesOnly(repo: string, head: string, verified: string, bas
     if (parents.length !== 3) return false
     const [, first, second] = parents
     if (!check(first)) return false
-    const inBase = git(repo, ['merge-base', '--is-ancestor', second, `refs/remotes/origin/${base}`])
+    const inBase = git(repo, ["merge-base", "--is-ancestor", second, `refs/remotes/origin/${base}`])
     if (inBase.code !== 0 && (inBase.code !== 1 || !check(second))) return false
-    const tree = line(['rev-parse', `${commit}^{tree}`])
-    const result = git(repo, ['merge-tree', '--write-tree', '--name-only', '--no-messages', first, second])
-    const [merged, ...conflicted] = result.stdout.split('\n').filter((x) => x)
+    const tree = line(["rev-parse", `${commit}^{tree}`])
+    const result = git(repo, ["merge-tree", "--write-tree", "--name-only", "--no-messages", first, second])
+    const [merged, ...conflicted] = result.stdout.split("\n").filter((x) => x)
     if (!tree || !merged || !/^[0-9a-f]{40,64}$/.test(merged)) return false
     const clean = result.code === 0 && tree === merged
     const contract = inBase.code === 0 && result.code === 1 && resolved && resolvedOnly(repo, merged, tree, conflicted, resolved)
@@ -219,8 +219,8 @@ export function baseMergesOnly(repo: string, head: string, verified: string, bas
 export function acceptsVerifiedCommit(repo: string, head: string, verified: string, base: string, options: { fetch?: boolean; mergedAt?: string; rules?: readonly IntegrationRule[] } = {}): boolean {
   if (!base) return false
   if (options.fetch) {
-    git(repo, ['fetch', '-q', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`])
-    if (git(repo, ['cat-file', '-e', `${head}^{commit}`]).code !== 0) git(repo, ['fetch', '-q', 'origin', head])
+    git(repo, ["fetch", "-q", "origin", `+refs/heads/${base}:refs/remotes/origin/${base}`])
+    if (git(repo, ["cat-file", "-e", `${head}^{commit}`]).code !== 0) git(repo, ["fetch", "-q", "origin", head])
   }
   const rules = options.rules ?? []
   const unwatched = rules.length > 0 ? (file: string) => integrationNeeds([file], rules).length === 0 : null

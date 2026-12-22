@@ -14,10 +14,10 @@
 // 링크 경로를 줄 끝에 적는다(합치지 않으면 같은 크기가 링크 수만큼 거듭 보인다). `--json` 의 logs 항목에는 링크가 있을 때만 `links` 목록이 붙는다.
 // --json-out 은 이 후보를 `delete_sessions.ts` 입력 형식으로 파일에 쓴다. `created` 는 조사 시각(초)이고, 삭제는 이 시각으로 나이를 계산한다.
 
-import { writeFileSync } from 'node:fs'
-import { readArgs, type Entry } from './cli.ts'
-import { isMain, ljust, rjust, runText, write } from './io.ts'
-import { dumpJson, isDir, osErrorMessage, parsePyFloat, parsePyInt, PyFloat, pyFixed, pyG, pyTime } from './pylike.ts'
+import { writeFileSync } from "node:fs"
+import { readArgs, type Entry } from "./cli.ts"
+import { isMain, ljust, rjust, runText, write } from "./io.ts"
+import { dumpJson, isDir, osErrorMessage, parsePyFloat, parsePyInt, PyFloat, pyFixed, pyG, pyTime } from "./pylike.ts"
 import {
   ancestors,
   claudeProjectsDir,
@@ -33,7 +33,7 @@ import {
   orphanBuckets,
   parseLsofCwd,
   parsePs,
-} from './lib/session_survey.ts'
+} from "./lib/session_survey.ts"
 
 // 판정 함수는 홈서버 조사와 함께 쓰려고 lib/session_survey.ts 로 옮겼다. 예전 import 를 깨지 않으려고 다시 내보낸다
 export {
@@ -52,7 +52,7 @@ export {
   readCwd,
   type Orphan,
   type PsRow,
-} from './lib/session_survey.ts'
+} from "./lib/session_survey.ts"
 
 const USAGE = `usage: survey_sessions.ts [-h] [--min-age-hours MIN_AGE_HOURS]
                           [--log-age-days LOG_AGE_DAYS] [--json]
@@ -72,41 +72,41 @@ options:
 `
 
 const ENTRY: Entry = {
-  prog: 'survey_sessions.ts',
+  prog: "survey_sessions.ts",
   usage: USAGE,
   help: HELP,
   spec: {
     options: [
-      { name: 'min-age-hours', value: true, float: true },
-      { name: 'log-age-days', value: true, int: true },
-      { name: 'json', value: false },
-      { name: 'json-out', value: true },
+      { name: "min-age-hours", value: true, float: true },
+      { name: "log-age-days", value: true, int: true },
+      { name: "json", value: false },
+      { name: "json-out", value: true },
     ],
     positionals: [],
   },
 }
 
-const LOG_DIRS = ['~/.claude/projects', '~/.codex/sessions', '~/Library/Application Support/orca/codex-accounts/*/home/sessions']
+const LOG_DIRS = ["~/.claude/projects", "~/.codex/sessions", "~/Library/Application Support/orca/codex-accounts/*/home/sessions"]
 
 const run = (argv: string[], timeoutSec = 30): string => {
   const done = runText(argv, { timeoutSec })
-  return done.failure ? '' : done.stdout
+  return done.failure ? "" : done.stdout
 }
 
 export function main(argv: string[]): number {
   const args = readArgs(argv, ENTRY)
-  if (typeof args === 'number') return args
-  const minAgeHours = args.options['min-age-hours'] === undefined ? 24 : parsePyFloat(args.options['min-age-hours'] as string)
-  const logAgeDays = args.options['log-age-days'] === undefined ? 30 : parsePyInt(args.options['log-age-days'] as string)
-  const jsonOut = args.options['json-out'] as string | undefined
+  if (typeof args === "number") return args
+  const minAgeHours = args.options["min-age-hours"] === undefined ? 24 : parsePyFloat(args.options["min-age-hours"] as string)
+  const logAgeDays = args.options["log-age-days"] === undefined ? 30 : parsePyInt(args.options["log-age-days"] as string)
+  const jsonOut = args.options["json-out"] as string | undefined
 
-  const rows = parsePs(run(['ps', '-axo', 'pid=,ppid=,etime=,tty=,rss=,pcpu=,command=']))
+  const rows = parsePs(run(["ps", "-axo", "pid=,ppid=,etime=,tty=,rss=,pcpu=,command="]))
   const parents = new Map(rows.map((r) => [r.pid, r.ppid]))
   const protectedPids = new Set([...ancestors(process.ppid, parents), process.pid])
   const sessions = rows.filter((r) => isAgent(r.command)).map((r) => ({ ...r }))
   let cwds = new Map<number, string>()
-  if (sessions.length) cwds = parseLsofCwd(run(['lsof', '-a', '-p', sessions.map((r) => r.pid).join(','), '-d', 'cwd', '-Fpn']))
-  const detailed = sessions.map((r) => ({ ...r, cwd: cwds.get(r.pid) ?? '?', protected: protectedPids.has(r.pid), old: r.hours >= minAgeHours }))
+  if (sessions.length) cwds = parseLsofCwd(run(["lsof", "-a", "-p", sessions.map((r) => r.pid).join(","), "-d", "cwd", "-Fpn"]))
+  const detailed = sessions.map((r) => ({ ...r, cwd: cwds.get(r.pid) ?? "?", protected: protectedPids.has(r.pid), old: r.hours >= minAgeHours }))
   const helpers = groupHelpers(rows)
   // 다른 폴더가 같은 곳을 가리키는 심볼릭 링크면 한 줄로 합친다. links 는 링크가 있을 때만 낸다
   const logs = groupByRealpath(expandLogDirs(LOG_DIRS)).map(({ dir, links }) => {
@@ -132,23 +132,23 @@ export function main(argv: string[]): number {
   }
 
   write(1, `## 에이전트 세션 ${detailed.length}개 (오래됨 기준 ${pyG(minAgeHours)}시간)\n`)
-  write(1, `${rjust('PID', 7)} ${rjust('시간', 7)} ${ljust('TTY', 8)} ${rjust('RSS', 9)} ${rjust('CPU', 5)}  표시   cwd\n`)
+  write(1, `${rjust("PID", 7)} ${rjust("시간", 7)} ${ljust("TTY", 8)} ${rjust("RSS", 9)} ${rjust("CPU", 5)}  표시   cwd\n`)
   for (const r of [...detailed].sort((a, b) => b.hours - a.hours)) {
-    const mark = r.protected ? '현재' : r.old ? '오래됨' : ''
+    const mark = r.protected ? "현재" : r.old ? "오래됨" : ""
     write(1, `${rjust(String(r.pid), 7)} ${rjust(pyFixed(r.hours, 1), 6)}h ${ljust(r.tty, 8)} ${rjust(human(r.rss_kb * 1024), 9)} ${rjust(pyFixed(r.cpu, 1), 5)}  ${ljust(mark, 5)}  ${r.cwd}\n`)
   }
   write(1, "현재 세션과 조상은 '현재' 로 표시했다. 종료 대상에 넣지 않는다.\n")
   write(1, `\n## 반복 helper 프로세스 (같은 명령줄 ${HELPER_MIN_COUNT}개 이상)\n`)
   for (const g of helpers) write(1, `${rjust(String(g.count), 4)}개 ${rjust(human(g.rss_kb * 1024), 9)}  ${g.command}\n`)
-  if (helpers.length === 0) write(1, '없음\n')
+  if (helpers.length === 0) write(1, "없음\n")
   write(1, `\n## 대화 기록 (오래된 기준 ${logAgeDays}일)\n`)
   for (const item of logs) {
-    const links = item.links ? `  (심볼릭 링크 ${item.links.length}개가 같은 곳을 가리킴, 크기는 한 번만 셌다: ${item.links.join(', ')})` : ''
+    const links = item.links ? `  (심볼릭 링크 ${item.links.length}개가 같은 곳을 가리킴, 크기는 한 번만 셌다: ${item.links.join(", ")})` : ""
     write(1, `${rjust(human(item.total), 9)} 중 오래된 것 ${rjust(human(item.older_than_days), 9)}  ${item.dir}${links}\n`)
   }
-  if (logs.length === 0) write(1, '없음\n')
+  if (logs.length === 0) write(1, "없음\n")
   write(1, `\n## 워크트리가 사라진 대화 기록 (${projects})\n`)
-  if (orphans.length === 0) write(1, '없음\n')
+  if (orphans.length === 0) write(1, "없음\n")
   else {
     for (const [days, [count, size]] of orphanBuckets(orphans, now)) write(1, `${rjust(String(days), 3)}일 넘은 것 ${rjust(String(count), 5)}개 ${rjust(human(size), 9)}\n`)
     write(1, `전체 ${orphans.length}개 ${rjust(human(orphans.reduce((sum, o) => sum + o.size_bytes, 0)), 9)}. 크기 상위 ${Math.min(ORPHAN_EXAMPLES, orphans.length)}개:\n`)

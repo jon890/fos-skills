@@ -58,12 +58,12 @@
 //   1  위반이 있다
 //   2  실행하지 못했다. 모르는 인자, git 저장소 밖, 정책 파일을 읽지 못하거나 형식이 틀렸다(이유는 stderr)
 
-import { spawnSync } from 'node:child_process'
-import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs'
-import { basename, join } from 'node:path'
-import { isMainModule } from '../lib/is-main.ts'
+import { spawnSync } from "node:child_process"
+import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs"
+import { basename, join } from "node:path"
+import { isMainModule } from "../lib/is-main.ts"
 
-export type Kind = 'python' | 'shell' | 'js-entry'
+export type Kind = "python" | "shell" | "js-entry"
 export type PendingEntry = { area: string; prefix: string }
 export type BareImport = { path: string; name: string }
 export type Policy = {
@@ -77,36 +77,36 @@ export type Policy = {
 export type FileHead = { path: string; firstLine: string }
 export type FileText = { path: string; text: string }
 
-const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh'])
+const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"])
 // env 에서 다음 낱말을 값으로 받는 옵션
-const ENV_ARG_OPTIONS = new Set(['-u', '-C', '-P'])
+const ENV_ARG_OPTIONS = new Set(["-u", "-C", "-P"])
 const BY_EXTENSION: Record<string, Kind> = {
-  '.py': 'python',
-  '.sh': 'shell',
-  '.bash': 'shell',
-  '.zsh': 'shell',
-  '.js': 'js-entry',
-  '.mjs': 'js-entry',
-  '.cjs': 'js-entry',
+  ".py": "python",
+  ".sh": "shell",
+  ".bash": "shell",
+  ".zsh": "shell",
+  ".js": "js-entry",
+  ".mjs": "js-entry",
+  ".cjs": "js-entry",
 }
 
 function extension(path: string) {
   const name = basename(path)
-  const dot = name.lastIndexOf('.')
-  return dot > 0 ? name.slice(dot) : ''
+  const dot = name.lastIndexOf(".")
+  return dot > 0 ? name.slice(dot) : ""
 }
 
 function interpreter(firstLine: string): string | null {
-  if (!firstLine.startsWith('#!')) return null
+  if (!firstLine.startsWith("#!")) return null
   const words = firstLine.slice(2).trim().split(/\s+/).filter(Boolean)
   if (words.length === 0) return null
   let name = basename(words[0])
-  if (name.endsWith('env')) {
+  if (name.endsWith("env")) {
     let next: string | undefined
     for (let i = 1; i < words.length; i++) {
       const word = words[i]
       if (ENV_ARG_OPTIONS.has(word)) i++
-      else if (!word.startsWith('-') && !word.includes('=')) {
+      else if (!word.startsWith("-") && !word.includes("=")) {
         next = word
         break
       }
@@ -119,18 +119,18 @@ function interpreter(firstLine: string): string | null {
 
 export function classify(path: string, firstLine: string): Kind | null {
   const ext = extension(path)
-  if (ext === '.ts') return null
+  if (ext === ".ts") return null
   const name = interpreter(firstLine)
   if (name !== null) {
-    if (name.startsWith('python')) return 'python'
-    if (SHELLS.has(name)) return 'shell'
-    if (name === 'node') return 'js-entry'
+    if (name.startsWith("python")) return "python"
+    if (SHELLS.has(name)) return "shell"
+    if (name === "node") return "js-entry"
   }
   return BY_EXTENSION[ext] ?? null
 }
 
 function isScript(kind: Kind | null) {
-  return kind === 'python' || kind === 'shell'
+  return kind === "python" || kind === "shell"
 }
 
 export function checkPolicy(policy: Policy, files: FileHead[]): string[] {
@@ -140,15 +140,15 @@ export function checkPolicy(policy: Policy, files: FileHead[]): string[] {
   const allowedJs = new Set([...policy.entry_js, ...policy.legacy])
   for (const [path, kind] of kinds) {
     if (isScript(kind) && !policy.pending.some((entry) => path.startsWith(entry.prefix))) lines.push(`NEW ${path} ${kind}`)
-    if (kind === 'js-entry' && !allowedJs.has(path)) lines.push(`NEW ${path} js-entry`)
+    if (kind === "js-entry" && !allowedJs.has(path)) lines.push(`NEW ${path} js-entry`)
   }
   for (const entry of policy.pending) {
     const covered = [...kinds].some(([path, kind]) => isScript(kind) && path.startsWith(entry.prefix))
     if (!covered) lines.push(`STALE pending ${entry.area} ${entry.prefix}`)
   }
-  for (const key of ['entry_js', 'legacy'] as const) {
+  for (const key of ["entry_js", "legacy"] as const) {
     for (const path of policy[key]) {
-      if (kinds.get(path) !== 'js-entry') lines.push(`STALE ${key} ${path}`)
+      if (kinds.get(path) !== "js-entry") lines.push(`STALE ${key} ${path}`)
     }
   }
   return lines
@@ -157,11 +157,11 @@ export function checkPolicy(policy: Policy, files: FileHead[]): string[] {
 export function checkMinNode(min: [number, number], sources: FileText[]): string[] {
   const lines: string[] = []
   for (const source of sources) {
-    source.text.split('\n').forEach((text, index) => {
+    source.text.split("\n").forEach((text, index) => {
       if (!/^(?:export\s+)?const\s+MIN_NODE\b/.test(text)) return
       const match = /^(?:export\s+)?const\s+MIN_NODE\s*(?::[^=]*)?=\s*\[\s*(\d+)\s*,\s*(\d+)\s*\]/.exec(text)
       if (match && Number(match[1]) === min[0] && Number(match[2]) === min[1]) return
-      lines.push(`MIN-NODE ${source.path}:${index + 1} ${match ? `[${match[1]}, ${match[2]}]` : '?'}`)
+      lines.push(`MIN-NODE ${source.path}:${index + 1} ${match ? `[${match[1]}, ${match[2]}]` : "?"}`)
     })
   }
   return lines
@@ -170,16 +170,16 @@ export function checkMinNode(min: [number, number], sources: FileText[]): string
 const OLD_CALL = /(?:^|[\s`(|;&"'])(?:python3 |bash "\$SKILL_DIR\/[^"\s]*\.sh)/
 
 function isCheckedDoc(path: string, prefix: string) {
-  if (!path.startsWith(prefix) || !path.endsWith('.md')) return false
-  if (basename(path) === 'CHANGELOG.md') return false
-  return !path.slice(prefix.length).split('/').slice(0, -1).includes('changes')
+  if (!path.startsWith(prefix) || !path.endsWith(".md")) return false
+  if (basename(path) === "CHANGELOG.md") return false
+  return !path.slice(prefix.length).split("/").slice(0, -1).includes("changes")
 }
 
 export function checkDocs(prefixes: string[], docs: FileText[]): string[] {
   const lines: string[] = []
   for (const doc of docs) {
     if (!prefixes.some((prefix) => isCheckedDoc(doc.path, prefix))) continue
-    doc.text.split('\n').forEach((text, index) => {
+    doc.text.split("\n").forEach((text, index) => {
       if (OLD_CALL.test(text)) lines.push(`DOC ${doc.path}:${index + 1} ${text.trim()}`)
     })
   }
@@ -190,7 +190,7 @@ export function checkDocs(prefixes: string[], docs: FileText[]): string[] {
 export function checkPackages(files: FileText[]): string[] {
   const lines: string[] = []
   for (const file of files) {
-    if (basename(file.path) !== 'package.json') continue
+    if (basename(file.path) !== "package.json") continue
     let data: unknown
     try {
       data = JSON.parse(file.text)
@@ -198,24 +198,24 @@ export function checkPackages(files: FileText[]): string[] {
       lines.push(`PACKAGE ${file.path} JSON 이 아니다`)
       continue
     }
-    if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+    if (data === null || typeof data !== "object" || Array.isArray(data)) {
       lines.push(`PACKAGE ${file.path} 최상위가 객체가 아니다`)
       continue
     }
     const record = data as Record<string, unknown>
-    if (file.path !== 'package.json') {
-      const extra = Object.keys(record).filter((key) => key !== 'type')
-      if (extra.length > 0) lines.push(`PACKAGE ${file.path} 루트 밖 package.json 은 type 만 둘 수 있다(${extra.join(', ')})`)
+    if (file.path !== "package.json") {
+      const extra = Object.keys(record).filter((key) => key !== "type")
+      if (extra.length > 0) lines.push(`PACKAGE ${file.path} 루트 밖 package.json 은 type 만 둘 수 있다(${extra.join(", ")})`)
       continue
     }
     const deps = record.dependencies
     if (deps === undefined) continue
-    if (deps === null || typeof deps !== 'object' || Array.isArray(deps)) {
+    if (deps === null || typeof deps !== "object" || Array.isArray(deps)) {
       lines.push(`PACKAGE ${file.path} dependencies 가 객체가 아니다`)
       continue
     }
     for (const [name, version] of Object.entries(deps)) {
-      if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
+      if (typeof version !== "string" || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
         lines.push(`PACKAGE ${file.path} dependencies.${name} 는 정확한 버전이어야 한다(Claude Code 의 의존 설치가 범위를 받지 않는다)`)
       }
     }
@@ -223,22 +223,22 @@ export function checkPackages(files: FileText[]): string[] {
   return lines
 }
 
-const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs'])
+const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"])
 // 정적 문은 줄 머리에서 시작하며 여러 줄에 걸칠 수 있다. 호출은 문자열 인자 하나인 꼴만 본다.
 const STATIC_IMPORTS = [/^[ \t]*(?:import\b|export\b\s*(?:type\s+)?(?=[{*]))(?:(?!^[ \t]*(?:import|export)\b)[^;'"`])*?\bfrom\s*(['"])([^'"\r\n]+)\1/gm, /^[ \t]*import\s*(['"])([^'"\r\n]+)\1/gm]
 const CALL_IMPORTS = [/\bimport\s*\(\s*(['"])([^'"\r\n]+)\1\s*\)/g, /\brequire\s*\(\s*(['"])([^'"\r\n]+)\1\s*\)/g]
-const SAMPLE_MARKER = '// runtime-policy: sample'
+const SAMPLE_MARKER = "// runtime-policy: sample"
 
 function isBare(specifier: string) {
-  return !specifier.startsWith('.') && !specifier.startsWith('/') && !specifier.startsWith('node:')
+  return !specifier.startsWith(".") && !specifier.startsWith("/") && !specifier.startsWith("node:")
 }
 
 function globToRegExp(glob: string) {
   return new RegExp(
     `^${glob
-      .split('*')
-      .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
-      .join('[^/]*')}$`,
+      .split("*")
+      .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+      .join("[^/]*")}$`,
   )
 }
 
@@ -250,7 +250,7 @@ export function checkImports(allowed: BareImport[], sources: FileText[]): string
   const lines: string[] = []
   const matchers = allowed.map((entry) => ({ path: globToRegExp(entry.path), name: entry.name }))
   for (const source of sources) {
-    const rows = source.text.split('\n')
+    const rows = source.text.split("\n")
     const found = new Map<number, Set<string>>()
     const add = (row: number, specifier: string) => {
       if (!isBare(specifier)) return
@@ -261,14 +261,14 @@ export function checkImports(allowed: BareImport[], sources: FileText[]): string
     // 주석 줄은 공백으로 바꾼다. 여러 줄 문의 *·* from·* as 는 정적 문의 토큰으로 남긴다.
     const text = rows
       .map((row, index) => {
-        const star = /^[ \t]*\*(?:\s*$|\s*(?:from|as)\b)/.test(row) && /(?:^|\n)[ \t]*(?:export\b(?:\s+type\b)?|import\b(?:\s+type\b)?(?:\s+[\w$]+\s*,)?)\s*$/.test(rows.slice(0, index).join('\n'))
-        return /^[ \t]*\/\//.test(row) || (/^[ \t]*\*/.test(row) && !star) ? ' '.repeat(row.length) : row
+        const star = /^[ \t]*\*(?:\s*$|\s*(?:from|as)\b)/.test(row) && /(?:^|\n)[ \t]*(?:export\b(?:\s+type\b)?|import\b(?:\s+type\b)?(?:\s+[\w$]+\s*,)?)\s*$/.test(rows.slice(0, index).join("\n"))
+        return /^[ \t]*\/\//.test(row) || (/^[ \t]*\*/.test(row) && !star) ? " ".repeat(row.length) : row
       })
-      .join('\n')
+      .join("\n")
     for (const pattern of STATIC_IMPORTS)
       for (const match of text.matchAll(pattern)) {
-        const start = text.slice(0, match.index).split('\n').length - 1
-        const end = start + match[0].split('\n').length - 1
+        const start = text.slice(0, match.index).split("\n").length - 1
+        const end = start + match[0].split("\n").length - 1
         if (rows.slice(start, end + 1).some((row) => row.includes(SAMPLE_MARKER))) continue
         add(start, match[2])
       }
@@ -284,16 +284,16 @@ export function checkImports(allowed: BareImport[], sources: FileText[]): string
 }
 
 function isStringList(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === 'string' && item.length > 0)
+  return Array.isArray(value) && value.every((item) => typeof item === "string" && item.length > 0)
 }
 
 // 형식이 틀리면 이유를 담은 Error 를 던진다. 다른 키는 다른 검사가 쓸 수 있어 막지 않는다.
 export function parsePolicy(text: string, rootDependencies: string[] = []): Policy {
   const data = JSON.parse(text) as Record<string, unknown>
-  if (data === null || typeof data !== 'object' || Array.isArray(data)) throw new Error('최상위가 객체가 아니다')
+  if (data === null || typeof data !== "object" || Array.isArray(data)) throw new Error("최상위가 객체가 아니다")
   const pending = data.pending
-  if (!Array.isArray(pending) || !pending.every((entry) => entry && typeof entry.area === 'string' && entry.area && typeof entry.prefix === 'string' && entry.prefix)) {
-    throw new Error('pending 은 { area, prefix } 문자열 객체의 배열이어야 한다')
+  if (!Array.isArray(pending) || !pending.every((entry) => entry && typeof entry.area === "string" && entry.area && typeof entry.prefix === "string" && entry.prefix)) {
+    throw new Error("pending 은 { area, prefix } 문자열 객체의 배열이어야 한다")
   }
   const prefixes = pending.map((entry) => entry.prefix as string)
   for (const a of prefixes) {
@@ -302,33 +302,33 @@ export function parsePolicy(text: string, rootDependencies: string[] = []): Poli
     if (prefixes.indexOf(a) !== prefixes.lastIndexOf(a)) throw new Error(`pending 접두 ${a} 가 두 번 있다`)
   }
   const bare = data.bare_imports
-  if (!Array.isArray(bare) || !bare.every((entry) => entry && typeof entry.path === 'string' && entry.path && typeof entry.name === 'string' && entry.name)) {
-    throw new Error('bare_imports 는 { path, name } 문자열 객체의 배열이어야 한다')
+  if (!Array.isArray(bare) || !bare.every((entry) => entry && typeof entry.path === "string" && entry.path && typeof entry.name === "string" && entry.name)) {
+    throw new Error("bare_imports 는 { path, name } 문자열 객체의 배열이어야 한다")
   }
   for (const entry of bare as BareImport[]) {
-    const orcaSdk = /^extensions\/[^/*]+\/src\//.test(entry.path) && ['orca', 'orca/testing', 'orca/worker'].includes(entry.name)
-    if (!rootDependencies.includes(entry.name) && !entry.name.startsWith('claude-code/') && !orcaSdk) {
+    const orcaSdk = /^extensions\/[^/*]+\/src\//.test(entry.path) && ["orca", "orca/testing", "orca/worker"].includes(entry.name)
+    if (!rootDependencies.includes(entry.name) && !entry.name.startsWith("claude-code/") && !orcaSdk) {
       throw new Error(`bare_imports 의 ${entry.name} 은 루트 package.json 또는 해당 경로의 플러그인 호스트에서 제공해야 한다`)
     }
   }
-  for (const key of ['legacy', 'entry_js', 'migrated_docs']) {
+  for (const key of ["legacy", "entry_js", "migrated_docs"]) {
     const list = data[key]
     if (!isStringList(list)) throw new Error(`${key} 는 빈 문자열이 없는 문자열 배열이어야 한다`)
     if (new Set(list).size !== list.length) throw new Error(`${key} 에 같은 경로가 두 번 있다`)
   }
   const min = data.min_node
   if (!Array.isArray(min) || min.length !== 2 || !min.every((n) => Number.isInteger(n) && n >= 0)) {
-    throw new Error('min_node 는 [major, minor] 정수 둘이어야 한다')
+    throw new Error("min_node 는 [major, minor] 정수 둘이어야 한다")
   }
   return data as unknown as Policy
 }
 
 function firstLineOf(path: string) {
-  const fd = openSync(path, 'r')
+  const fd = openSync(path, "r")
   try {
     const buffer = Buffer.alloc(512)
     const size = readSync(fd, buffer, 0, buffer.length, 0)
-    return buffer.subarray(0, size).toString('utf8').split('\n')[0]
+    return buffer.subarray(0, size).toString("utf8").split("\n")[0]
   } finally {
     closeSync(fd)
   }
@@ -345,9 +345,9 @@ function isFile(path: string) {
 // 루트 package.json 의 dependencies 이름. 파일이 없거나 읽지 못하면 빈 목록이다(PACKAGE 줄은 checkPackages 가 낸다).
 function rootDependencies(root: string): string[] {
   try {
-    const data = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { dependencies?: unknown }
+    const data = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { dependencies?: unknown }
     const deps = data.dependencies
-    return deps && typeof deps === 'object' && !Array.isArray(deps) ? Object.keys(deps) : []
+    return deps && typeof deps === "object" && !Array.isArray(deps) ? Object.keys(deps) : []
   } catch {
     return []
   }
@@ -360,17 +360,17 @@ function fail(message: string): never {
 
 // 테스트 쪽 파일. tests/ 폴더 아래 파일과 스크립트 옆에 둔 *.spec.ts 다. MIN_NODE 선언 검사에서 뺀다
 export function isTestPath(path: string): boolean {
-  return path.startsWith('tests/') || path.includes('/tests/') || path.endsWith('.spec.ts')
+  return path.startsWith("tests/") || path.includes("/tests/") || path.endsWith(".spec.ts")
 }
 
 function main(argv: string[]): number {
   let showPending = false
   for (const arg of argv) {
-    if (arg === '--pending') showPending = true
+    if (arg === "--pending") showPending = true
     else fail(`모르는 인자: ${arg} (사용법: node scripts/repo-checks/runtime-policy.ts [--pending])`)
   }
-  const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' })
-  if (top.error || top.status !== 0) fail('git 저장소 안에서 실행해야 한다')
+  const top = spawnSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" })
+  if (top.error || top.status !== 0) fail("git 저장소 안에서 실행해야 한다")
   const root = top.stdout.trim()
 
   let policy: Policy
@@ -379,13 +379,13 @@ function main(argv: string[]): number {
   } catch (error) {
     fail(`scripts/repo-checks/runtime-policy.json 을 읽지 못했다: ${(error as Error).message}`)
   }
-  const listed = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
-  if (listed.error || listed.status !== 0) fail('git ls-files 가 실패했다')
-  return checkRepository(root, policy, listed.stdout.split('\0'), showPending)
+  const listed = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
+  if (listed.error || listed.status !== 0) fail("git ls-files 가 실패했다")
+  return checkRepository(root, policy, listed.stdout.split("\0"), showPending)
 }
 
 export function readRepositoryPolicy(root: string): Policy {
-  return parsePolicy(readFileSync(join(root, 'scripts/repo-checks/runtime-policy.json'), 'utf8'), rootDependencies(root))
+  return parsePolicy(readFileSync(join(root, "scripts/repo-checks/runtime-policy.json"), "utf8"), rootDependencies(root))
 }
 
 export function checkRepository(root: string, policy: Policy, files: string[], showPending = false): number {
@@ -394,11 +394,11 @@ export function checkRepository(root: string, policy: Policy, files: string[], s
   const heads = paths.map((path) => ({ path, firstLine: firstLineOf(join(root, path)) }))
 
   const kinds = new Map(heads.map((file) => [file.path, classify(file.path, file.firstLine)]))
-  const sources = paths.filter((path) => kinds.get(path) === 'js-entry' || (path.endsWith('.ts') && !isTestPath(path))).map((path) => ({ path, text: readFileSync(join(root, path), 'utf8') }))
-  const docs = paths.filter((path) => policy.migrated_docs.some((prefix) => isCheckedDoc(path, prefix))).map((path) => ({ path, text: readFileSync(join(root, path), 'utf8') }))
+  const sources = paths.filter((path) => kinds.get(path) === "js-entry" || (path.endsWith(".ts") && !isTestPath(path))).map((path) => ({ path, text: readFileSync(join(root, path), "utf8") }))
+  const docs = paths.filter((path) => policy.migrated_docs.some((prefix) => isCheckedDoc(path, prefix))).map((path) => ({ path, text: readFileSync(join(root, path), "utf8") }))
 
-  const packages = paths.filter((path) => basename(path) === 'package.json').map((path) => ({ path, text: readFileSync(join(root, path), 'utf8') }))
-  const importSources = paths.filter((path) => isSourceFile(path, policy.entry_js)).map((path) => ({ path, text: readFileSync(join(root, path), 'utf8') }))
+  const packages = paths.filter((path) => basename(path) === "package.json").map((path) => ({ path, text: readFileSync(join(root, path), "utf8") }))
+  const importSources = paths.filter((path) => isSourceFile(path, policy.entry_js)).map((path) => ({ path, text: readFileSync(join(root, path), "utf8") }))
 
   const areas = [...new Set(policy.pending.map((entry) => entry.area))]
   if (showPending) {
@@ -417,7 +417,7 @@ export function checkRepository(root: string, policy: Policy, files: string[], s
     ...checkDocs(policy.migrated_docs, docs),
   ]
   if (violations.length > 0) {
-    process.stdout.write(`${violations.join('\n')}\n`)
+    process.stdout.write(`${violations.join("\n")}\n`)
     return 1
   }
   process.stdout.write(`OK pending ${areas.length}\n`)

@@ -35,32 +35,32 @@
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
-import { existsSync, realpathSync, statSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { dirname, resolve } from 'node:path'
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { orchWord } from '../lib/commands.ts'
-import { dockerCleanup, dockerShortLine, finishedReclaims, reclaimCandidates, sharedProjects } from '../lib/cleanup/docker.ts'
-import { loadConfig } from '../lib/config.ts'
-import type { Reclaim } from '../lib/cleanup/docker.ts'
-import { realPath } from '../lib/fs.ts'
-import { git as gitIn } from '../lib/git.ts'
-import { github } from '../lib/github/port.ts'
-import { closeTerminal, holderRows, idleShellVerdict, orcaTerminals } from '../lib/cleanup/idle-shells.ts'
-import { LookupError, allWorkers, blocker, rowHandles } from '../lib/cleanup/ownership.ts'
-import { LIVE_DISPATCH } from '../lib/worker/workers.ts'
-import { liveReviews, liveVerify, originBranch, reviewKeepReason, reviewPrOfBranch, reviewPrState, verifyOriginKept, verifySpecAt } from '../lib/review/review.ts'
-import { allLiveSpecPaths } from '../lib/spec/spec.ts'
-import { NO_LIMIT_MS, run, withRun } from '../lib/proc.ts'
-import type { Runner } from '../lib/proc.ts'
-import type { RunResult } from '../lib/proc.ts'
-import { cwdHolders } from '../lib/process.ts'
-import { emit, short } from '../lib/output.ts'
-import type { Rule } from '../lib/output.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
+import { existsSync, realpathSync, statSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { dirname, resolve } from "node:path"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { orchWord } from "../lib/commands.ts"
+import { dockerCleanup, dockerShortLine, finishedReclaims, reclaimCandidates, sharedProjects } from "../lib/cleanup/docker.ts"
+import { loadConfig } from "../lib/config.ts"
+import type { Reclaim } from "../lib/cleanup/docker.ts"
+import { realPath } from "../lib/fs.ts"
+import { git as gitIn } from "../lib/git.ts"
+import { github } from "../lib/github/port.ts"
+import { closeTerminal, holderRows, idleShellVerdict, orcaTerminals } from "../lib/cleanup/idle-shells.ts"
+import { LookupError, allWorkers, blocker, rowHandles } from "../lib/cleanup/ownership.ts"
+import { LIVE_DISPATCH } from "../lib/worker/workers.ts"
+import { liveReviews, liveVerify, originBranch, reviewKeepReason, reviewPrOfBranch, reviewPrState, verifyOriginKept, verifySpecAt } from "../lib/review/review.ts"
+import { allLiveSpecPaths } from "../lib/spec/spec.ts"
+import { NO_LIMIT_MS, run, withRun } from "../lib/proc.ts"
+import type { Runner } from "../lib/proc.ts"
+import type { RunResult } from "../lib/proc.ts"
+import { cwdHolders } from "../lib/process.ts"
+import { emit, short } from "../lib/output.ts"
+import type { Rule } from "../lib/output.ts"
 
-const USAGE = '사용법: remove-worktree.ts DIR [--delete-branch] [--merged-head SHA] [--wait SEC]'
+const USAGE = "사용법: remove-worktree.ts DIR [--delete-branch] [--merged-head SHA] [--wait SEC]"
 const HOOK = /--omc-session-end-worker|hooks\/session-end\/worker\.js/
 // 조상을 따라 올라가는 최대 단계. ps 출력의 부모 고리가 꼬여도 끝나게 한다
 const MAX_DEPTH = 50
@@ -68,13 +68,13 @@ const MAX_DEPTH = 50
 const IDLE_GRACE = 10
 
 function given(value: unknown): boolean {
-  return value !== undefined && value !== null && value !== ''
+  return value !== undefined && value !== null && value !== ""
 }
 
 // worker 행의 resource.worktreeId(`<저장소 id>::<경로>`). 없으면 빈 문자열이다
 function worktreeOf(row: Record<string, unknown>): string {
   const resource = row.resource
-  return typeof resource === 'object' && resource !== null ? String((resource as Record<string, unknown>).worktreeId ?? '') : ''
+  return typeof resource === "object" && resource !== null ? String((resource as Record<string, unknown>).worktreeId ?? "") : ""
 }
 
 // 짧은 출력(진입점의 orch cleanup worktree)의 줄 규칙. cleanup-sweep 은 이 스크립트를 경로로 불러 지금 줄을 읽는다
@@ -82,7 +82,7 @@ const SHORT_RULES: Rule[] = [
   [/^removed (\S+)/, (m) => `REMOVED ${m[1]}`],
   [/^deleted branch (\S+)/, (m) => `REMOVED branch:${m[1]}`],
   [/^브랜치 남김 (\S+): (.*)/, (m) => `KEPT branch:${m[1]} ${m[2]}`],
-  [/^남김: (.*?) \((\S+)\)(?:\. 근거: (.*))?$/, (m) => `KEPT ${m[2]} ${m[1]}${m[3] ? ` 근거: ${m[3]}` : ''}`],
+  [/^남김: (.*?) \((\S+)\)(?:\. 근거: (.*))?$/, (m) => `KEPT ${m[2]} ${m[1]}${m[3] ? ` 근거: ${m[3]}` : ""}`],
   [/^없음: (\S+)/, (m) => `ABSENT ${m[1]}`],
   [/^git worktree 가 아니다: (\S+)/, (m) => `NOT-WORKTREE ${m[1]}`],
   [/^거부: ([^\n]*)/, (m) => `REFUSED ${m[1]}`],
@@ -93,7 +93,7 @@ const SHORT_RULES: Rule[] = [
 
 function out(line: string): void {
   // 여러 줄 거부는 첫 줄만 규칙을 탄다
-  emit(short() ? line.split('\n')[0] : line, SHORT_RULES)
+  emit(short() ? line.split("\n")[0] : line, SHORT_RULES)
 }
 
 function err(line: string): void {
@@ -115,17 +115,17 @@ function isDir(target: string): boolean {
 
 // 1초 쉰다. setTimeout 이 아니라 sleep 명령을 부른다. 테스트가 PATH 앞의 가짜 sleep 으로 시계를 넘기기 때문이다.
 function pause(): void {
-  const done = run(['sleep', '1'])
+  const done = run(["sleep", "1"])
   if (done.code !== 0) throw new Error(`sleep 1 이 종료 코드 ${done.code} 로 끝났다: ${done.stderr.trim()}`)
 }
 
 // 그 경로를 쓰는 pid 마다 OMC session-end hook 이거나 그 자손인지. ps 를 읽지 못하면 null 이다.
 function hookHolders(holders: string[]): string[] | null {
-  const processes = run(['ps', '-axo', 'pid=,ppid=,command='])
+  const processes = run(["ps", "-axo", "pid=,ppid=,command="])
   if (processes.code !== 0) return null
   const parents = new Map<string, string>()
   const hooks = new Set<string>()
-  for (const line of processes.stdout.split('\n')) {
+  for (const line of processes.stdout.split("\n")) {
     const row = /^\s*(\S+)\s+(\S+)\s+(\S.*)$/.exec(line)
     if (!row) continue
     parents.set(row[1], row[2])
@@ -136,7 +136,7 @@ function hookHolders(holders: string[]): string[] | null {
     for (let i = 0; i < MAX_DEPTH; i++) {
       if (hooks.has(ancestor)) return true
       ancestor = parents.get(ancestor)
-      if (ancestor === undefined || ancestor === '0') return false
+      if (ancestor === undefined || ancestor === "0") return false
     }
     return false
   })
@@ -145,21 +145,21 @@ function hookHolders(holders: string[]): string[] | null {
 // 커밋 안 된 변경, --merged-head 와 맞지 않는 HEAD, 원격에 없는 커밋 가운데 걸린 것의 거부 줄. 지워도 되면 null 이다.
 // 유휴 셸을 닫기 전에도 부른다. 어차피 거부할 워크트리의 터미널을 먼저 닫지 않으려는 것이다
 function refusal(target: string, mergedHead: string): string | null {
-  const status = git(target, ['status', '--porcelain'])
+  const status = git(target, ["status", "--porcelain"])
   if (status.code !== 0 || status.stdout.trim()) return `거부: ${target} 에 커밋 안 된 변경 또는 상태 조회 실패`
-  if (mergedHead && git(target, ['merge-base', '--is-ancestor', 'HEAD', mergedHead]).code !== 0) {
+  if (mergedHead && git(target, ["merge-base", "--is-ancestor", "HEAD", mergedHead]).code !== 0) {
     return `거부: ${target} 의 HEAD 가 머지된 커밋 ${mergedHead} 와 같지도 그 조상도 아니다`
   }
-  const commits = git(target, ['rev-list', 'HEAD', '--not', '--remotes'])
-  if (commits.code !== 0) return '거부: 원격에 없는 커밋 조회 실패'
+  const commits = git(target, ["rev-list", "HEAD", "--not", "--remotes"])
+  if (commits.code !== 0) return "거부: 원격에 없는 커밋 조회 실패"
   let lost = 0
-  for (const commit of commits.stdout.split('\n').filter((line) => line)) {
-    if (mergedHead && git(target, ['merge-base', '--is-ancestor', commit, mergedHead]).code === 0) continue
+  for (const commit of commits.stdout.split("\n").filter((line) => line)) {
+    if (mergedHead && git(target, ["merge-base", "--is-ancestor", commit, mergedHead]).code === 0) continue
     // rebase 하면 해시가 바뀌어 옛 커밋이 rev-list --not --remotes 에 남는다. 원격 어느 커밋 메시지에든 그 제목이
     // 들어 있으면 같은 작업으로 보고 세지 않는다. -F 는 제목을 정규식이 아니라 글자 그대로 찾게 해 괄호나 점이 든 제목도 맞게 한다.
     // squash 머지는 원격 커밋의 제목이 PR 제목이라 맞지 않는다. 그때는 위의 --merged-head 가 조상 관계로 센다.
-    const subject = git(target, ['log', '-1', '--format=%s', commit]).stdout.trim()
-    if (!git(target, ['log', '--remotes', '--format=%H', '-F', `--grep=${subject}`, '-1']).stdout.trim()) lost++
+    const subject = git(target, ["log", "-1", "--format=%s", commit]).stdout.trim()
+    if (!git(target, ["log", "--remotes", "--format=%H", "-F", `--grep=${subject}`, "-1"]).stdout.trim()) lost++
   }
   return lost ? `거부: ${target} 에 원격에 없는 커밋 ${lost} 개` : null
 }
@@ -168,15 +168,15 @@ function refusal(target: string, mergedHead: string): string | null {
 async function closeIdleShells(target: string, pids: string[], mergedHead: string): Promise<boolean | { kept: string } | { refused: string }> {
   const listed = orcaTerminals()
   if (listed === null) {
-    out('유휴 셸 터미널을 닫지 않는다: 터미널 목록 조회 실패')
+    out("유휴 셸 터미널을 닫지 않는다: 터미널 목록 조회 실패")
     return false
   }
   // Orca 가 준 경로와 target(실경로)을 같은 꼴로 맞춘다. macOS 임시 폴더는 /var 와 /private/var 로 갈린다
-  const terminals = listed.map((t) => (typeof t.worktreePath === 'string' ? { ...t, worktreePath: realPath(t.worktreePath) } : t))
+  const terminals = listed.map((t) => (typeof t.worktreePath === "string" ? { ...t, worktreePath: realPath(t.worktreePath) } : t))
   if (!terminals.some((t) => t.worktreePath === target)) return false
   const holders = holderRows(pids)
   if (holders === null) {
-    out('유휴 셸 터미널을 닫지 않는다: 프로세스 조회 실패')
+    out("유휴 셸 터미널을 닫지 않는다: 프로세스 조회 실패")
     return false
   }
   let claimed: Set<unknown>
@@ -187,17 +187,17 @@ async function closeIdleShells(target: string, pids: string[], mergedHead: strin
     finished = rows.some((row) => given(row.dispatchId) && !LIVE_DISPATCH.has(String(row.dispatchStatus)) && worktreeOf(row).endsWith(`::${target}`))
   } catch (e) {
     if (!(e instanceof LookupError)) throw e
-    out('유휴 셸 터미널을 닫지 않는다: worker 목록 조회 실패')
+    out("유휴 셸 터미널을 닫지 않는다: worker 목록 조회 실패")
     return false
   }
   const verdict = idleShellVerdict({ path: target, terminals, holders, claimed })
-  if ('keep' in verdict) {
+  if ("keep" in verdict) {
     out(`유휴 셸 터미널을 닫지 않는다: ${verdict.keep}`)
     return false
   }
   // 사람이 연 셸도 자식 없는 로그인 셸이다. worker 가 끝난 워크트리에서만 Orca 가 다시 띄운 기본 셸로 본다(2026-11-04 독립 리뷰)
   if (!finished) {
-    out('유휴 셸 터미널을 닫지 않는다: 이 워크트리에 끝난 worker dispatch 기록이 없다(사람이 연 셸일 수 있다)')
+    out("유휴 셸 터미널을 닫지 않는다: 이 워크트리에 끝난 worker dispatch 기록이 없다(사람이 연 셸일 수 있다)")
     return false
   }
   const refused = refusal(target, mergedHead)
@@ -212,11 +212,11 @@ async function closeIdleShells(target: string, pids: string[], mergedHead: strin
 // 삭제 직전에 열린 PR 을 새로 조회한다. 조회에 실패하면 브랜치를 남긴다.
 function attachedBranchKept(repo: string, branch: string): string | null {
   try {
-    const listed = github().pulls.list({ state: 'open', head: branch, fields: 'headRefName', limit: 1 }, { cwd: repo, cache: false, refresh: true, repoFromCwd: true })
-    if (!listed.ok || !Array.isArray(listed.value)) return 'PR 을 읽지 못했다'
-    return listed.value.length ? 'PR 이 열려 있다' : null
+    const listed = github().pulls.list({ state: "open", head: branch, fields: "headRefName", limit: 1 }, { cwd: repo, cache: false, refresh: true, repoFromCwd: true })
+    if (!listed.ok || !Array.isArray(listed.value)) return "PR 을 읽지 못했다"
+    return listed.value.length ? "PR 이 열려 있다" : null
   } catch {
-    return 'PR 을 읽지 못했다'
+    return "PR 을 읽지 못했다"
   }
 }
 
@@ -224,17 +224,17 @@ function attachedBranchKept(repo: string, branch: string): string | null {
 function originKept(repo: string, origin: string, mergedHead: string, verifySpec: string | null): string | null {
   const n = reviewPrOfBranch(origin)
   if (n === null) {
-    if (verifySpec === null) return '리뷰 브랜치 이름이 아니다'
+    if (verifySpec === null) return "리뷰 브랜치 이름이 아니다"
     const live = liveVerify(allLiveSpecPaths(), verifySpec)
-    if (live === null) return '살아 있는 지시서 목록을 읽지 못했다'
-    if (live) return '검증 dispatch 가 살아 있다'
+    if (live === null) return "살아 있는 지시서 목록을 읽지 못했다"
+    if (live) return "검증 dispatch 가 살아 있다"
     return verifyOriginKept(repo, origin)
   }
   const reason = reviewKeepReason(reviewPrState(repo, n), n, liveReviews())
   if (reason) return reason
-  const left = git(repo, ['rev-list', `refs/heads/${origin}`, '--not', '--remotes'])
-  if (left.code !== 0) return '원격에 없는 커밋 조회 실패'
-  const unique = left.stdout.split('\n').filter((commit) => commit && !(mergedHead && git(repo, ['merge-base', '--is-ancestor', commit, mergedHead]).code === 0))
+  const left = git(repo, ["rev-list", `refs/heads/${origin}`, "--not", "--remotes"])
+  if (left.code !== 0) return "원격에 없는 커밋 조회 실패"
+  const unique = left.stdout.split("\n").filter((commit) => commit && !(mergedHead && git(repo, ["merge-base", "--is-ancestor", commit, mergedHead]).code === 0))
   return unique.length ? `원격에 없는 커밋 ${unique.length} 개` : null
 }
 
@@ -245,10 +245,10 @@ export function main(argv: string[], runner?: Runner): Promise<number> {
 async function executeMain(argv: string[]): Promise<number> {
   const options = {
     ...MAIN_GUARD_OPTIONS,
-    'delete-branch': { type: 'boolean', default: false },
-    'merged-head': { type: 'string', default: '' },
-    wait: { type: 'string', default: '0' },
-    help: { type: 'boolean', short: 'h' },
+    "delete-branch": { type: "boolean", default: false },
+    "merged-head": { type: "string", default: "" },
+    wait: { type: "string", default: "0" },
+    help: { type: "boolean", short: "h" },
   } as const
   let values
   let positionals
@@ -266,29 +266,29 @@ async function executeMain(argv: string[]): Promise<number> {
     err(`${USAGE}\nremove-worktree: 워크트리 경로 하나가 필요하다`)
     return 2
   }
-  const hookWait = process.env.ORCH_HOOK_WAIT ?? '180'
+  const hookWait = process.env.ORCH_HOOK_WAIT ?? "180"
   if (!/^\d+$/.test(values.wait) || !/^\d+$/.test(hookWait)) {
     err(`${USAGE}\nremove-worktree: --wait 와 ORCH_HOOK_WAIT 는 0 이상의 정수다`)
     return 2
   }
   const wait = Number(values.wait)
-  const mergedHead = values['merged-head']
+  const mergedHead = values["merged-head"]
   const target = realPath(positionals[0])
   if (!isDir(target)) {
     out(`없음: ${target}`)
     return 1
   }
-  const common = git(target, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+  const common = git(target, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
   if (common.code !== 0) {
     out(`git worktree 가 아니다: ${target}`)
     return 1
   }
   const repo = dirname(common.stdout.trim())
-  const mainGuard = guardWrite(repo, 'cleanup worktree', values['not-main'], { worktree: target })
+  const mainGuard = guardWrite(repo, "cleanup worktree", values["not-main"], { worktree: target })
   if (mainGuard.code !== 0) return mainGuard.code
-  const branch = git(target, ['branch', '--show-current']).stdout.trim()
+  const branch = git(target, ["branch", "--show-current"]).stdout.trim()
   // detached 워크트리를 만든 브랜치. reflog 는 워크트리를 지우면 사라지므로 먼저 읽는다
-  const origin = values['delete-branch'] && !branch ? originBranch(target) : null
+  const origin = values["delete-branch"] && !branch ? originBranch(target) : null
   // 띄우기 기록은 정리가 지울 수 있으니 워크트리를 지우기 전에 읽는다
   const verifySpec = origin ? verifySpecAt(repo, target) : null
 
@@ -310,34 +310,34 @@ async function executeMain(argv: string[]): Promise<number> {
   for (;;) {
     const listing = cwdHolders(target)
     if (!listing.ok) {
-      out('거부: cwd 프로세스 조회 실패')
+      out("거부: cwd 프로세스 조회 실패")
       return 1
     }
     const holders = [...new Set(listing.holders.map((h) => String(h.pid)))].sort()
     if (holders.length === 0) break
     const hooks = hookHolders(holders)
     if (hooks === null) {
-      out('거부: hook 프로세스 조회 실패')
+      out("거부: hook 프로세스 조회 실패")
       return 1
     }
     const onlyHooks = hooks.length === holders.length
     if (!onlyHooks && !idleTried) {
       idleTried = true
       const closed = await closeIdleShells(target, holders, mergedHead)
-      if (typeof closed === 'object' && 'refused' in closed) {
+      if (typeof closed === "object" && "refused" in closed) {
         out(closed.refused)
         return 1
       }
-      if (typeof closed === 'object') {
+      if (typeof closed === "object") {
         out(`남김: ${closed.kept} (${target})`)
         return 1
       }
       if (closed) grace = waited + IDLE_GRACE
     }
     const limit = Math.max(onlyHooks ? Math.max(wait, Number(hookWait)) : wait, grace)
-    const joined = holders.join(', ')
+    const joined = holders.join(", ")
     if (waited >= limit) {
-      const note = hooks.length ? ` 그중 OMC session-end hook ${hooks.join(', ')} 는 스스로 끝난다.` : ''
+      const note = hooks.length ? ` 그중 OMC session-end hook ${hooks.join(", ")} 는 스스로 끝난다.` : ""
       out(`거부: ${target} 를 쓰는 프로세스 ${holders.length} 개 (pid ${joined}), ${waited}초 기다림.${note} ` + `끝난 dispatch 의 프로세스면 ${orchWord()} cleanup sweep --kill-holders 가 끈다`)
       return 1
     }
@@ -352,22 +352,22 @@ async function executeMain(argv: string[]): Promise<number> {
     return 1
   }
   if (!(await owned())) return 1
-  const removed = git(repo, ['worktree', 'remove', target])
+  const removed = git(repo, ["worktree", "remove", target])
   if (removed.code !== 0) {
     err(removed.stderr)
     return 1
   }
-  if (!mainGuard.worktrees) git(repo, ['worktree', 'prune'])
+  if (!mainGuard.worktrees) git(repo, ["worktree", "prune"])
   out(`removed ${target}`)
-  if (values['delete-branch'] && branch) {
+  if (values["delete-branch"] && branch) {
     const kept = attachedBranchKept(repo, branch)
     if (kept) out(`브랜치 남김 ${branch}: ${kept}`)
-    else if (git(repo, ['branch', '-D', branch]).code === 0) out(`deleted branch ${branch}`)
+    else if (git(repo, ["branch", "-D", branch]).code === 0) out(`deleted branch ${branch}`)
   }
   if (origin) {
     const kept = originKept(repo, origin, mergedHead, verifySpec)
     if (kept) out(`브랜치 남김 ${origin}: ${kept}`)
-    else if (git(repo, ['branch', '-D', origin]).code === 0) out(`deleted branch ${origin}`)
+    else if (git(repo, ["branch", "-D", origin]).code === 0) out(`deleted branch ${origin}`)
   }
   // 워크트리는 이미 지웠다. Docker 정리가 무엇으로 실패해도 종료 코드를 바꾸지 않는다
   try {

@@ -1,14 +1,14 @@
 // 지시서와 명시적으로 가리킨 로컬 파일을 worker 워크트리의 git 무시 폴더에 복사해 외부 읽기 확인 창을 피한다.
 // 공통 지시서는 복사하지 않는다. 합친 문서(lib/spec/common-document.ts)를 .orch/worker-specs/spec-common.md 에 쓰고 지시서가 그 파일을 가리키게 한다.
 // 워크트리마다 worker 는 한 번에 하나라 자리도 하나다. 틀과 설정은 모른다.
-import { createHash } from 'node:crypto'
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
-import { ensure, ensureIgnored, orchDir } from '../paths.ts'
-import { COMMON_FILE, commonFile, commonRefOf, isOwn, keptOriginal, ownMark } from '../spec/common-document.ts'
-import { readSpecFrontmatter, updateSpecFrontmatter } from '../spec/spec-frontmatter.ts'
+import { createHash } from "node:crypto"
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path"
+import { ensure, ensureIgnored, orchDir } from "../paths.ts"
+import { COMMON_FILE, commonFile, commonRefOf, isOwn, keptOriginal, ownMark } from "../spec/common-document.ts"
+import { readSpecFrontmatter, updateSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 
-const TEXT_EXTENSIONS = new Set(['.md', '.txt', '.json', '.yaml', '.yml', '.ts', '.tsx', '.js', '.py', '.sh'])
+const TEXT_EXTENSIONS = new Set([".md", ".txt", ".json", ".yaml", ".yml", ".ts", ".tsx", ".js", ".py", ".sh"])
 // `/` 가 든 상대 경로로 적은 공통 지시서. 절대경로 안의 조각은 앞 글자가 `/` 라 잡지 않는다
 const COMMON_RELATIVE = /(^|[\s`'"(<[:])((?:\.{1,2}\/)?(?:[\w.-]+\/)+spec-common\.md)(?![\w.-])/gm
 // 주 checkout 의 orch 폴더에만 있는 자료(`.orch/data/`), worker 반환 파일(`.orch/from-workers/`), 지시서 첨부(`.orch/specs/<지시서 이름>/`)를
@@ -18,7 +18,7 @@ const ORCH_RELATIVE = /(^|[\s`'"(<[:=])(?:\.\/)?\.orch\/(?=(?:data|from-workers|
 
 function inside(file: string, directory: string): boolean {
   const rel = relative(directory, file)
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
 }
 
 function fileAt(file: string): boolean {
@@ -31,24 +31,24 @@ function fileAt(file: string): boolean {
 
 // 처음 쓰는 저장소의 파일을 정리 표시만 넣어 만든다. 뒤에 스킬이 새 값을 추가해도 정리한 저장소로 보여 막히지 않는다. 이미 있으면 그대로 둔다
 export function writeOwnFile(repo: string, file: string): boolean {
-  ensure('specs', repo)
+  ensure("specs", repo)
   mkdirSync(dirname(file), { recursive: true })
   try {
-    writeFileSync(file, `${ownMark()}\n`, { flag: 'wx' })
+    writeFileSync(file, `${ownMark()}\n`, { flag: "wx" })
     return true
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") return false
     throw e
   }
 }
 
-export const workerCommonPath = (worktree: string): string => join(worktree, '.orch', 'worker-specs', COMMON_FILE)
+export const workerCommonPath = (worktree: string): string => join(worktree, ".orch", "worker-specs", COMMON_FILE)
 
 // 합친 문서를 워크트리에 쓴다. 쓰다 만 파일을 worker 가 읽지 않게 임시 파일에서 옮긴다
 export function writeWorkerCommon(worktree: string, text: string): string {
   const file = workerCommonPath(worktree)
   // orch 루트를 다른 폴더로 옮긴 저장소에서도 worker 가 이 폴더를 커밋하지 않게 한다
-  ensureIgnored(worktree, '.orch')
+  ensureIgnored(worktree, ".orch")
   mkdirSync(dirname(file), { recursive: true })
   const temp = `${file}.${process.pid}.tmp`
   try {
@@ -79,10 +79,10 @@ export function receivedCommon(worktree: string, repo: string, spec: string): st
   if (latest) return latest
   const own = commonRefOf(spec, repo)
   if (!fileAt(own)) return null
-  const text = readFileSync(own, 'utf8')
+  const text = readFileSync(own, "utf8")
   if (!isOwn(text)) return writeWorkerCommon(worktree, text)
   const original = keptOriginal(text)
-  return original && fileAt(original) ? writeWorkerCommon(worktree, readFileSync(original, 'utf8')) : null
+  return original && fileAt(original) ? writeWorkerCommon(worktree, readFileSync(original, "utf8")) : null
 }
 
 // 지시서를 워크트리에 복사한다. 공통 지시서를 가리키는 자리는 모두 common 으로 바꾼다
@@ -90,37 +90,37 @@ export function copyWorkerSpec(spec: string, repo: string, worktree: string, com
   const source = realpathSync(spec)
   const sourceDir = dirname(source)
   const root = realpathSync(repo)
-  const targetDir = join(worktree, '.orch', 'worker-specs', createHash('sha256').update(source).digest('hex').slice(0, 12))
+  const targetDir = join(worktree, ".orch", "worker-specs", createHash("sha256").update(source).digest("hex").slice(0, 12))
   mkdirSync(targetDir, { recursive: true })
   const copied = new Map<string, string>()
   const commons = new Set([commonRefOf(spec, repo), commonFile(repo), join(sourceDir, COMMON_FILE)].flatMap((file) => (fileAt(file) ? [file, realpathSync(file)] : [file])))
   // ORCH_DIR 로 옮긴 orch 폴더의 반환 파일도 worker 가 주 checkout 의 원본을 고치게 복사하지 않는다
-  const handoffDirs = [join(root, '.orch', 'from-workers'), join(orchDir(root), 'from-workers')]
+  const handoffDirs = [join(root, ".orch", "from-workers"), join(orchDir(root), "from-workers")]
   const copy = (file: string): string => {
     const real = realpathSync(file)
     if (real !== source && commons.has(real)) return common
     const existing = copied.get(real)
     if (existing) return existing
-    const destination = join(targetDir, createHash('sha256').update(real).digest('hex').slice(0, 12) + '-' + basename(real))
+    const destination = join(targetDir, createHash("sha256").update(real).digest("hex").slice(0, 12) + "-" + basename(real))
     copied.set(real, destination)
     if (!TEXT_EXTENSIONS.has(extname(real).toLowerCase())) {
       copyFileSync(real, destination)
       return destination
     }
-    let contents = readFileSync(real, 'utf8')
+    let contents = readFileSync(real, "utf8")
     const document = real === source ? readSpecFrontmatter(contents) : null
     // `.orch/` 는 git 이 무시해 워크트리에 없다. 주 checkout 의 절대 경로로 바꾸면 아래 절대 경로 처리가
     // 있는 파일은 복사하고, 인계 출력 경로와 폴더는 주 checkout 을 가리킨 채로 둔다
     contents = contents.replace(ORCH_RELATIVE, (_token: string, lead: string) => `${lead}${orchDir(root)}/`)
     // from-workers 출력 경로는 그대로 둔다. 각 경로 낱말을 한 번씩 바꿔 접두사가 같은 경로를 건드리지 않는다.
     contents = contents.replace(/\/[^\s`'"<>()[\]]+/g, (token) => {
-      const candidate = token.replace(/[.,;:]$/, '').replace(/(?:#.*|:\d+(?::\d+)?)$/, '')
+      const candidate = token.replace(/[.,;:]$/, "").replace(/(?:#.*|:\d+(?::\d+)?)$/, "")
       // 처음 쓰는 저장소에는 저장소 파일이 아직 없을 수 있다
       if (candidate !== real && commons.has(candidate)) return common + token.slice(candidate.length)
       if (!candidate || candidate === real || !fileAt(candidate)) return token
       const resolved = realpathSync(candidate)
       if ((!inside(resolved, root) && !inside(resolved, sourceDir)) || handoffDirs.some((dir) => inside(resolved, dir))) return token
-      const inWorktree = inside(resolved, root) ? join(worktree, relative(root, resolved)) : ''
+      const inWorktree = inside(resolved, root) ? join(worktree, relative(root, resolved)) : ""
       const replacement = commons.has(resolved)
         ? common
         : inside(resolved, worktree)
@@ -136,7 +136,7 @@ export function copyWorkerSpec(spec: string, repo: string, worktree: string, com
       const target = [join(root, rel), join(sourceDir, rel)].find(fileAt)
       return lead + (target ? copy(target) : common)
     })
-    if (document?.format === 'frontmatter') contents = updateSpecFrontmatter(contents, ['common'], common)
+    if (document?.format === "frontmatter") contents = updateSpecFrontmatter(contents, ["common"], common)
     writeFileSync(destination, contents)
     return destination
   }

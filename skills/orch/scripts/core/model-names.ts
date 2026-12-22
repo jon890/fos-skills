@@ -10,15 +10,15 @@
 //     이 이름은 2026-11-28 까지 modelId 를 읽지 못한 띄우기에서만 남았고, 그때 Claude Code 의 계열 최신이 이 id 다.
 //     Grok 세션 기록의 모델 id 는 `grok-4.7-build` 처럼 띄울 때 이름 뒤에 꼬리가 붙는다. 꼬리를 떼어 `grok-<세대>` 로 맞춘다.
 
-export const CLAUDE_FAMILIES: readonly string[] = ['opus', 'sonnet', 'haiku', 'fable']
+export const CLAUDE_FAMILIES: readonly string[] = ["opus", "sonnet", "haiku", "fable"]
 
-export type ModelName = { provider: 'codex' | 'claude'; family: string; generation: number[] | null }
+export type ModelName = { provider: "codex" | "claude"; family: string; generation: number[] | null }
 
 export const FAMILY_IDS: Readonly<Record<string, string>> = {
-  opus: 'claude-opus-5-5',
-  sonnet: 'claude-sonnet-5-5',
-  haiku: 'claude-haiku-5-5',
-  fable: 'claude-fable-5-2',
+  opus: "claude-opus-5-5",
+  sonnet: "claude-sonnet-5-5",
+  haiku: "claude-haiku-5-5",
+  fable: "claude-fable-5-2",
 }
 
 export function canonicalModel(model: string | null | undefined): string | null {
@@ -31,10 +31,10 @@ export function canonicalModel(model: string | null | undefined): string | null 
 export function parseModel(slug: string | null | undefined): ModelName | null {
   if (!slug) return null
   const codex = /^gpt-(\d+(?:\.\d+)*)-([a-z]+)$/.exec(slug)
-  if (codex) return { provider: 'codex', family: codex[2], generation: codex[1].split('.').map(Number) }
+  if (codex) return { provider: "codex", family: codex[2], generation: codex[1].split(".").map(Number) }
   const claude = /^claude-([a-z]+)-(\d+(?:-\d+)*)$/.exec(slug)
-  if (claude && CLAUDE_FAMILIES.includes(claude[1])) return { provider: 'claude', family: claude[1], generation: claude[2].split('-').map(Number) }
-  if (CLAUDE_FAMILIES.includes(slug)) return { provider: 'claude', family: slug, generation: null }
+  if (claude && CLAUDE_FAMILIES.includes(claude[1])) return { provider: "claude", family: claude[1], generation: claude[2].split("-").map(Number) }
+  if (CLAUDE_FAMILIES.includes(slug)) return { provider: "claude", family: slug, generation: null }
   return null
 }
 
@@ -56,7 +56,7 @@ export function sameFamily(a: string | null | undefined, b: string | null | unde
   return !!left && !!right && left.provider === right.provider && left.family === right.family
 }
 
-export const canonicalEffort = (effort: string | null | undefined): string | null => (!effort || effort === '기본' ? null : effort)
+export const canonicalEffort = (effort: string | null | undefined): string | null => (!effort || effort === "기본" ? null : effort)
 
 type CandidateWorker = { agent: string | null; model: string | null; effort: string | null }
 

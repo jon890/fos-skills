@@ -22,13 +22,13 @@
 // 입력은 stdin 의 JSON(name, cwd)이다. 실패는 종료 코드 1 이다. 테스트는 readInput 으로 입력을 넘긴다.
 // hooks.json 의 timeout 은 60초다. orca 의 45초가 지난 뒤 git 폴백이 끝나게 하려는 것이다.
 
-import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { basename, dirname, join, normalize } from 'node:path'
-import { git } from '../scripts/lib/git.ts'
-import { RunDeadline, run } from '../scripts/lib/proc.ts'
-import type { RunResult } from '../scripts/lib/proc.ts'
-import { createRoot, repoUsesOrch } from './lib/worktree-path.ts'
-import { directRun } from './shell-text.ts'
+import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { basename, dirname, join, normalize } from "node:path"
+import { git } from "../scripts/lib/git.ts"
+import { RunDeadline, run } from "../scripts/lib/proc.ts"
+import type { RunResult } from "../scripts/lib/proc.ts"
+import { createRoot, repoUsesOrch } from "./lib/worktree-path.ts"
+import { directRun } from "./shell-text.ts"
 
 const ORCA_TIMEOUT_MS = 45_000
 
@@ -58,20 +58,20 @@ function samePath(left: string, right: string): boolean {
 
 // porcelain 의 `worktree <경로>` 만 본다. 따옴표로 감싼 경로는 git 이 특수 문자를 넣을 때 쓴다.
 function porcelainPath(line: string): string {
-  const raw = line.slice('worktree '.length)
-  if (raw.startsWith('"') && raw.endsWith('"')) return raw.slice(1, -1).replace(/\\([\\"])/g, '$1')
+  const raw = line.slice("worktree ".length)
+  if (raw.startsWith('"') && raw.endsWith('"')) return raw.slice(1, -1).replace(/\\([\\"])/g, "$1")
   return raw
 }
 
 function isRegisteredWorktree(root: string, target: string): boolean {
-  const listed = git(root, ['worktree', 'list', '--porcelain'])
+  const listed = git(root, ["worktree", "list", "--porcelain"])
   if (listed.code !== 0) return false
-  return listed.stdout.split('\n').some((line) => line.startsWith('worktree ') && samePath(porcelainPath(line), target))
+  return listed.stdout.split("\n").some((line) => line.startsWith("worktree ") && samePath(porcelainPath(line), target))
 }
 
 function worktreeName(raw: unknown): string {
-  if (typeof raw !== 'string') return ''
-  return raw.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '')
+  if (typeof raw !== "string") return ""
+  return raw.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "")
 }
 
 function pipeErr(text: string): void {
@@ -80,11 +80,11 @@ function pipeErr(text: string): void {
 
 function orcaCreatedPath(stdout: string): { ok: true; path: unknown } | { ok: false } {
   const body: unknown = JSON.parse(stdout)
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) return { ok: false }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return { ok: false }
   const result = (body as { result?: unknown }).result
-  if (result != null && (typeof result !== 'object' || Array.isArray(result))) return { ok: false }
+  if (result != null && (typeof result !== "object" || Array.isArray(result))) return { ok: false }
   const box = (result ?? {}) as { worktree?: unknown }
-  if (box.worktree != null && (typeof box.worktree !== 'object' || Array.isArray(box.worktree))) return { ok: false }
+  if (box.worktree != null && (typeof box.worktree !== "object" || Array.isArray(box.worktree))) return { ok: false }
   const created = (box.worktree ?? {}) as { path?: unknown }
   return { ok: true, path: created.path }
 }
@@ -93,7 +93,7 @@ function orcaCreatedPath(stdout: string): { ok: true; path: unknown } | { ok: fa
 function createWithOrca(root: string, name: string, target: string): boolean {
   let done: RunResult
   try {
-    done = run(['orca', 'worktree', 'create', '--repo', `path:${root}`, '--name', name, '--setup', 'skip', '--no-parent', '--json'], { cwd: root, timeoutMs: ORCA_TIMEOUT_MS })
+    done = run(["orca", "worktree", "create", "--repo", `path:${root}`, "--name", name, "--setup", "skip", "--no-parent", "--json"], { cwd: root, timeoutMs: ORCA_TIMEOUT_MS })
   } catch (error) {
     if (error instanceof RunDeadline) return false
     throw error
@@ -108,7 +108,7 @@ function createWithOrca(root: string, name: string, target: string): boolean {
   }
   if (!parsed.ok) return false
   if (done.code !== 0 || parsed.path !== target) {
-    const shown = parsed.path == null ? 'None' : String(parsed.path)
+    const shown = parsed.path == null ? "None" : String(parsed.path)
     process.stderr.write(`worktree-create: orca 로 만들지 못해 git 으로 만든다 (path=${shown})\n`)
     return isDirectory(target) && isRegisteredWorktree(root, target)
   }
@@ -116,18 +116,18 @@ function createWithOrca(root: string, name: string, target: string): boolean {
 }
 
 function gitFallback(root: string, name: string, target: string): boolean {
-  const symbolic = git(root, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'])
+  const symbolic = git(root, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])
   pipeErr(symbolic.stderr)
-  const base = symbolic.code === 0 ? symbolic.stdout.trim() : 'HEAD'
+  const base = symbolic.code === 0 ? symbolic.stdout.trim() : "HEAD"
   const branch = `worktree-${name}`
   mkdirSync(dirname(target), { recursive: true })
-  const shown = git(root, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`])
+  const shown = git(root, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`])
   pipeErr(shown.stderr)
-  const args = shown.code === 0 ? ['worktree', 'add', target, branch] : ['worktree', 'add', '-b', branch, target, base]
+  const args = shown.code === 0 ? ["worktree", "add", target, branch] : ["worktree", "add", "-b", branch, target, base]
   const added = git(root, args)
   pipeErr(added.stderr)
   if (added.code !== 0) {
-    if (!added.stderr) process.stderr.write('worktree-create: git worktree add 가 실패했다\n')
+    if (!added.stderr) process.stderr.write("worktree-create: git worktree add 가 실패했다\n")
     return false
   }
   return true
@@ -140,41 +140,41 @@ function emit(target: string): number {
 
 // 만든 절대 경로를 stdout 에 한 줄로 내고 0 을 돌려준다. 실패는 1 이다.
 export function main(readInput?: () => string): number {
-  let text = ''
+  let text = ""
   try {
-    text = readInput ? readInput() : readFileSync(0, 'utf8')
+    text = readInput ? readInput() : readFileSync(0, "utf8")
   } catch {
-    process.stderr.write('worktree-create: 입력을 읽지 못했다\n')
+    process.stderr.write("worktree-create: 입력을 읽지 못했다\n")
     return 1
   }
   let data: unknown
   try {
     data = JSON.parse(text)
   } catch {
-    process.stderr.write('worktree-create: 입력을 읽지 못했다\n')
+    process.stderr.write("worktree-create: 입력을 읽지 못했다\n")
     return 1
   }
-  if (typeof data !== 'object' || data === null || Array.isArray(data)) {
-    process.stderr.write('worktree-create: 입력이 객체가 아니다\n')
+  if (typeof data !== "object" || data === null || Array.isArray(data)) {
+    process.stderr.write("worktree-create: 입력이 객체가 아니다\n")
     return 1
   }
   const payload = data as { name?: unknown; cwd?: unknown }
   const name = worktreeName(payload.name)
   if (!name) {
-    process.stderr.write('worktree-create: name 이 비어 있다\n')
+    process.stderr.write("worktree-create: name 이 비어 있다\n")
     return 1
   }
-  const cwd = payload.cwd == null || payload.cwd === '' ? process.cwd() : payload.cwd
-  if (typeof cwd !== 'string') {
-    process.stderr.write('worktree-create: cwd 가 문자열이 아니다\n')
+  const cwd = payload.cwd == null || payload.cwd === "" ? process.cwd() : payload.cwd
+  if (typeof cwd !== "string") {
+    process.stderr.write("worktree-create: cwd 가 문자열이 아니다\n")
     return 1
   }
   const root = createRoot(cwd)
   if (!root) {
-    process.stderr.write('worktree-create: 저장소를 찾지 못했다\n')
+    process.stderr.write("worktree-create: 저장소를 찾지 못했다\n")
     return 1
   }
-  const target = repoUsesOrch(root) ? join(root, 'worktrees', basename(root), name) : join(root, '.claude', 'worktrees', name)
+  const target = repoUsesOrch(root) ? join(root, "worktrees", basename(root), name) : join(root, ".claude", "worktrees", name)
   if (isDirectory(target)) {
     if (isRegisteredWorktree(root, target)) return emit(target)
     if (!isEmptyDirectory(target)) {

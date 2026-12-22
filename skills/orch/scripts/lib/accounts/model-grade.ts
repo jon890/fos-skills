@@ -1,23 +1,23 @@
 // 모델 등급. 원본은 references/agent-selection.md 「모델 등급」 표이고 여기서는 읽기만 한다.
 // 리뷰 모델을 구현 모델보다 낮게 고르지 않는 데 쓴다(사용자 결정 2026-12-18).
 // effort 가 적힌 모델은 그 effort 이상일 때 그 등급이다. 같은 계열이면 세대가 달라도 같은 등급으로 본다.
-import { canonicalEffort, canonicalModel, sameFamily } from '../../core/model-names.ts'
-import { candidatesOf, entryOf, type Entry } from './limit-table.ts'
+import { canonicalEffort, canonicalModel, sameFamily } from "../../core/model-names.ts"
+import { candidatesOf, entryOf, type Entry } from "./limit-table.ts"
 
-const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+const EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"]
 
 export type GradeRow = { grade: number; models: Entry[]; reviewers: Entry[] }
 
 // 높은 등급부터 적은 표의 줄. 제목이나 칸 꼴이 바뀌면 빈 목록이다
 export function gradeRows(table: string): GradeRow[] {
-  const lines = table.split('\n')
-  const start = lines.indexOf('### 모델 등급')
+  const lines = table.split("\n")
+  const start = lines.indexOf("### 모델 등급")
   if (start === -1) return []
   const rows: GradeRow[] = []
   for (const line of lines.slice(start + 1)) {
     if (/^#{1,6} /.test(line)) break
     const cells = line
-      .split('|')
+      .split("|")
       .slice(1, -1)
       .map((cell) => cell.trim())
     if (cells.length !== 3 || !/^[1-9]\d*$/.test(cells[0])) continue
@@ -37,7 +37,7 @@ export function gradeOf(table: string, worker: { model: string | null; effort: s
   const entries = gradeRows(table).flatMap(({ grade, models }) =>
     models.filter((entry) => sameFamily(entry.model, model)).map((entry) => ({ grade, from: entry.effort ? EFFORTS.indexOf(entry.effort) : -1 })),
   )
-  const effort = EFFORTS.indexOf(canonicalEffort(worker.effort) ?? '')
+  const effort = EFFORTS.indexOf(canonicalEffort(worker.effort) ?? "")
   const fit = entries.filter((entry) => entry.from <= effort).sort((a, b) => b.from - a.from)[0]
   // 적힌 effort 보다 낮고 effort 없는 줄도 없으면(Grok) 그 모델의 가장 낮은 줄이다
   return (fit ?? entries.sort((a, b) => a.from - b.from)[0])?.grade ?? null

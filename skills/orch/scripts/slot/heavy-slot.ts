@@ -98,45 +98,45 @@
 // 테스트는 main 을 함수로 부르고, 운영체제가 맡는 것(잠금, 띄우기, 그룹 신호, 프로세스 교체, 신호 받기, 원격 실행)을 SlotDeps 로 바꿔 넣는다.
 // 명령으로 실행했을 때만 main 을 스스로 부른다.
 
-import { spawn } from 'node:child_process'
-import type { ChildProcess, SpawnOptions } from 'node:child_process'
-import { accessSync, appendFileSync, constants as fsConstants, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { constants } from 'node:os'
-import { basename, join } from 'node:path'
-import { ConfigError, loadConfig } from '../lib/config.ts'
-import { compileHeavy } from '../core/heavy.ts'
-import type { Heavy } from '../core/heavy.ts'
-import { killGraceMs } from '../lib/env.ts'
-import { real, realPath } from '../lib/fs.ts'
-import { git } from '../lib/git.ts'
-import { pathOf } from '../lib/paths.ts'
-import { execCommand, killGroup, run, scriptCommand, signalCode } from '../lib/proc.ts'
-import { alive } from '../lib/process.ts'
-import { scriptPath } from '../lib/commands.ts'
-import { locked as lockedFile } from '../lib/flock.ts'
-import type { LockStop } from '../lib/flock.ts'
-import { describe, observe } from '../lib/machine/machine-capacity.ts'
-import { slotMax } from '../lib/machine/machine-config.ts'
-import { machineDir, machineSlotDir } from '../lib/machine/machine.ts'
-import { remoteTarget } from '../core/remote.ts'
-import type { Remote, Target } from '../core/remote.ts'
-import { loadRemote, record, recordBase, remoteArgv, runRemote, sshHostname } from './remote-run.ts'
+import { spawn } from "node:child_process"
+import type { ChildProcess, SpawnOptions } from "node:child_process"
+import { accessSync, appendFileSync, constants as fsConstants, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { constants } from "node:os"
+import { basename, join } from "node:path"
+import { ConfigError, loadConfig } from "../lib/config.ts"
+import { compileHeavy } from "../core/heavy.ts"
+import type { Heavy } from "../core/heavy.ts"
+import { killGraceMs } from "../lib/env.ts"
+import { real, realPath } from "../lib/fs.ts"
+import { git } from "../lib/git.ts"
+import { pathOf } from "../lib/paths.ts"
+import { execCommand, killGroup, run, scriptCommand, signalCode } from "../lib/proc.ts"
+import { alive } from "../lib/process.ts"
+import { scriptPath } from "../lib/commands.ts"
+import { locked as lockedFile } from "../lib/flock.ts"
+import type { LockStop } from "../lib/flock.ts"
+import { describe, observe } from "../lib/machine/machine-capacity.ts"
+import { slotMax } from "../lib/machine/machine-config.ts"
+import { machineDir, machineSlotDir } from "../lib/machine/machine.ts"
+import { remoteTarget } from "../core/remote.ts"
+import type { Remote, Target } from "../core/remote.ts"
+import { loadRemote, record, recordBase, remoteArgv, runRemote, sshHostname } from "./remote-run.ts"
 
-const USAGE = '사용법: heavy-slot.ts [--exclusive] [--slot-dir DIR] [--slots N] -- 명령...'
-const OPTION_NAMES = ['exclusive', 'slot-dir', 'slots', 'help']
-const IDLE_WAIT_SEC = '1800'
-const POLL_SEC = '5'
+const USAGE = "사용법: heavy-slot.ts [--exclusive] [--slot-dir DIR] [--slots N] -- 명령..."
+const OPTION_NAMES = ["exclusive", "slot-dir", "slots", "help"]
+const IDLE_WAIT_SEC = "1800"
+const POLL_SEC = "5"
 
-export type Kind = 'exclusive' | 'normal' | 'light'
+export type Kind = "exclusive" | "normal" | "light"
 type Row = { pid: number; ticket: number; exclusive: boolean; held: boolean; slots: number; weight?: number; worktree?: string; held_at?: number; command?: string }
-export type Mode = 'machine' | 'fixed' | 'remote'
+export type Mode = "machine" | "fixed" | "remote"
 // 맥 상태 방식의 자리 잡기 결과. why 는 잡지 못한 까닭(queue 앞선 대기나 규칙, busy 맥 상태가 닫힘), head 는 내가 맨 앞인지
 // stateOnly 는 why 가 busy 일 때, 맥 상태만 아니면 지금 들어갈 수 있었는지다. 30분 넘기기는 이 시간만 센다(스펙 DECISION31)
-export type ClaimResult = { ok: boolean; why?: 'queue' | 'busy'; head: boolean; stateOnly?: boolean }
+export type ClaimResult = { ok: boolean; why?: "queue" | "busy"; head: boolean; stateOnly?: boolean }
 // warmUntil: 기다림 없이 반납한 자리를 이 시각까지 남겨 둔다. 한 worker 가 검사를 차례로 돌릴 때 2분씩 기다리지 않게 한다(규칙 7)
 type Allowance = { capacity: number; raisedAt: number; warmUntil?: number }
-const RAISE_SEC = '120'
-const STATE_WAIT_SEC = '1800'
+const RAISE_SEC = "120"
+const STATE_WAIT_SEC = "1800"
 
 class Usage extends Error {}
 // 잠금을 기다리는 중에 INT 나 TERM 을 받았다. main 이 128+신호 번호로 바꾼다
@@ -162,15 +162,15 @@ export function newTicket(): number {
 // 명령을 조각으로 나눈다. 옛 heavy-slot.py 의 classify 와 같은 꼴이다.
 // 공백뿐인 조각은 괄호를 떼기 전에 버린다. `()` 처럼 괄호를 뗀 뒤에야 비는 조각은 남는다(옛 classify 와 같다).
 export function parts(argv: string[]): string[] {
-  const body = (argv[0] === 'bash' || argv[0] === 'sh') && argv[1] === '-c' ? argv.slice(2).join(' ') : argv.join(' ')
+  const body = (argv[0] === "bash" || argv[0] === "sh") && argv[1] === "-c" ? argv.slice(2).join(" ") : argv.join(" ")
   return body
     .split(/&&|\|\||;|\|/)
     .filter((part) => part.trim())
     .map((part) =>
       part
         .trim()
-        .replace(/^(\(?time|\/usr\/bin\/time( -l)?)\s+/, '')
-        .replace(/^\(+|\)+$/g, '')
+        .replace(/^(\(?time|\/usr\/bin\/time( -l)?)\s+/, "")
+        .replace(/^\(+|\)+$/g, "")
         .trim(),
     )
 }
@@ -187,10 +187,10 @@ export function weightOf(argv: string[], heavy: Heavy, slotMax: number): { weigh
 export function classify(argv: string[], heavy: Heavy): Kind {
   const pieces = parts(argv)
   const any = (patterns: RegExp[]) => pieces.some((piece) => patterns.some((pattern) => pattern.test(piece)))
-  if (any(heavy.exclusive)) return 'exclusive'
-  if (any(heavy.normal)) return 'normal'
+  if (any(heavy.exclusive)) return "exclusive"
+  if (any(heavy.normal)) return "normal"
   const light = pieces.length > 0 && pieces.every((piece) => heavy.light.some((pattern) => pattern.test(piece)))
-  return light ? 'light' : 'normal'
+  return light ? "light" : "normal"
 }
 
 // 파일 잠금 아래에서 동기 함수를 부른다. 기본은 lib/flock.ts 의 locked 다
@@ -202,7 +202,7 @@ function locked<T>(lockFile: string, fn: () => T, lock: Lock = deps.lock): Promi
     stopped: () => stopSignal !== null,
     add: (wake) => wakers.add(wake),
     remove: (wake) => wakers.delete(wake),
-    error: () => new Stopped('queue.lock 을 기다리는 중에 멈췄다'),
+    error: () => new Stopped("queue.lock 을 기다리는 중에 멈췄다"),
   })
 }
 
@@ -246,10 +246,10 @@ export class Queue {
     this.slots = slots
     this.pid = opts.pid ?? process.pid
     this.isAlive = opts.alive ?? alive
-    this.command = opts.command ?? ''
+    this.command = opts.command ?? ""
     this.now = opts.now ?? Date.now
     this.worktree = opts.worktree
-    this.mode = opts.mode ?? 'fixed'
+    this.mode = opts.mode ?? "fixed"
     this.weight = opts.weight ?? 1
     this.slotMax = opts.slotMax ?? slots
     this.raiseMs = opts.raiseMs ?? 120_000
@@ -258,14 +258,14 @@ export class Queue {
   }
 
   private lock<T>(fn: () => T): Promise<T> {
-    return locked(join(this.root, 'queue.lock'), fn, this.lockWith ?? deps.lock)
+    return locked(join(this.root, "queue.lock"), fn, this.lockWith ?? deps.lock)
   }
 
   // 등록된 pid. 등록 파일을 읽지 않고 이름만 본다. wait_idle 이 대상에서 뺄 프로세스를 고를 때 쓴다
   registeredPids(): number[] {
     return readdirSync(this.root)
-      .filter((name) => name.endsWith('.json'))
-      .map((name) => Number(name.slice(0, -'.json'.length)))
+      .filter((name) => name.endsWith(".json"))
+      .map((name) => Number(name.slice(0, -".json".length)))
       .filter((pid) => Number.isInteger(pid) && pid > 0)
   }
 
@@ -273,8 +273,8 @@ export class Queue {
   private rows(): Row[] {
     const rows: Row[] = []
     for (const name of readdirSync(this.root)) {
-      if (!name.endsWith('.json')) continue
-      const stem = name.slice(0, -'.json'.length)
+      if (!name.endsWith(".json")) continue
+      const stem = name.slice(0, -".json".length)
       if (!/^\d+$/.test(stem)) throw new Error(`queue entry name is not a pid: ${join(this.root, name)}`)
       const pid = Number(stem)
       const file = join(this.root, name)
@@ -282,13 +282,13 @@ export class Queue {
         rmSync(file, { force: true })
         continue
       }
-      const row = JSON.parse(readFileSync(file, 'utf8')) as Row
-      if (row === null || typeof row !== 'object') throw new Error(`queue entry is not an object: ${file}`)
-      for (const key of ['pid', 'ticket', 'slots'] as const) {
-        if (typeof row[key] !== 'number') throw new Error(`queue entry has no ${key}: ${file}`)
+      const row = JSON.parse(readFileSync(file, "utf8")) as Row
+      if (row === null || typeof row !== "object") throw new Error(`queue entry is not an object: ${file}`)
+      for (const key of ["pid", "ticket", "slots"] as const) {
+        if (typeof row[key] !== "number") throw new Error(`queue entry has no ${key}: ${file}`)
       }
-      for (const key of ['exclusive', 'held'] as const) {
-        if (typeof row[key] !== 'boolean') throw new Error(`queue entry has no ${key}: ${file}`)
+      for (const key of ["exclusive", "held"] as const) {
+        if (typeof row[key] !== "boolean") throw new Error(`queue entry has no ${key}: ${file}`)
       }
       if (row.pid !== pid) throw new Error(`queue PID mismatch: ${file}`)
       rows.push(row)
@@ -299,9 +299,9 @@ export class Queue {
   // ticket 을 주면 그 순서로 등록한다. 원격이 안 돼 맥 대기열로 돌아올 때 처음 순서를 지키려는 것이다(스펙 REQ13)
   register(exclusive: boolean, ticket = newTicket()): Promise<void> {
     return this.lock(() => {
-      if (this.mode === 'fixed' && this.rows().some((row) => row.slots !== this.slots)) throw new Error('active queue uses a different HEAVY_SLOTS value')
-      const row: Row = { pid: this.pid, ticket, exclusive, held: false, slots: this.mode === 'machine' ? 0 : this.slots, worktree: this.worktree }
-      if (this.mode === 'machine') row.weight = this.weight
+      if (this.mode === "fixed" && this.rows().some((row) => row.slots !== this.slots)) throw new Error("active queue uses a different HEAVY_SLOTS value")
+      const row: Row = { pid: this.pid, ticket, exclusive, held: false, slots: this.mode === "machine" ? 0 : this.slots, worktree: this.worktree }
+      if (this.mode === "machine") row.weight = this.weight
       this.written = true
       writeFileSync(this.entry, JSON.stringify(row))
     })
@@ -311,12 +311,12 @@ export class Queue {
   lastLimit = 0
   // 맥 상태 방식에서 마지막으로 자리를 못 잡은 상태. 진행 줄이 읽는다. 잡으면 비운다
   waitAhead = 0
-  waitReason = ''
+  waitReason = ""
 
   claim(): Promise<boolean> {
     return this.lock(() => {
       const rows = this.rows()
-      const limit = this.mode === 'remote' ? Math.min(...rows.map((row) => row.slots)) : this.slots
+      const limit = this.mode === "remote" ? Math.min(...rows.map((row) => row.slots)) : this.slots
       this.lastLimit = limit
       const own = rows.find((row) => row.pid === this.pid)
       if (!own) throw new Error(`queue entry is missing: ${this.entry}`)
@@ -339,15 +339,15 @@ export class Queue {
   }
 
   private allowanceFile(): string {
-    return join(this.root, 'allowance.state')
+    return join(this.root, "allowance.state")
   }
 
   // 잠금 아래에서만 부른다. 깨졌거나 없으면 허용량 0 이다
   private readAllowance(): Allowance {
     try {
-      const raw = JSON.parse(readFileSync(this.allowanceFile(), 'utf8')) as Partial<Allowance>
-      if (typeof raw.capacity === 'number' && typeof raw.raisedAt === 'number') {
-        return { capacity: raw.capacity, raisedAt: raw.raisedAt, ...(typeof raw.warmUntil === 'number' ? { warmUntil: raw.warmUntil } : {}) }
+      const raw = JSON.parse(readFileSync(this.allowanceFile(), "utf8")) as Partial<Allowance>
+      if (typeof raw.capacity === "number" && typeof raw.raisedAt === "number") {
+        return { capacity: raw.capacity, raisedAt: raw.raisedAt, ...(typeof raw.warmUntil === "number" ? { warmUntil: raw.warmUntil } : {}) }
       }
     } catch {
       // 없거나 깨졌다
@@ -362,7 +362,7 @@ export class Queue {
   // 잠금 아래에서만 부른다. 자기 등록이 자리를 쥐었으면 그 무게, 아니면 null 이다
   private readOwnWeight(): number | null {
     try {
-      const row = JSON.parse(readFileSync(this.entry, 'utf8')) as Row
+      const row = JSON.parse(readFileSync(this.entry, "utf8")) as Row
       return row.held ? this.weightOf(row) : null
     } catch {
       return null
@@ -390,12 +390,12 @@ export class Queue {
       const blocked = (reason: string): ClaimResult => {
         this.waitAhead = ahead.length
         this.waitReason = reason
-        return { ok: false, why: 'queue', head }
+        return { ok: false, why: "queue", head }
       }
-      if (held.some((row) => row.exclusive)) return blocked('exclusive 검사가 자리를 쥔다')
-      if (own.worktree && [...held, ...ahead].some((row) => row.worktree === own.worktree)) return blocked('같은 워크트리')
-      if (!own.exclusive && ahead.some((row) => row.exclusive)) return blocked('앞에 exclusive 검사가 있다')
-      if (own.exclusive && (held.length > 0 || ahead.length > 0)) return blocked('exclusive 는 혼자 실행한다')
+      if (held.some((row) => row.exclusive)) return blocked("exclusive 검사가 자리를 쥔다")
+      if (own.worktree && [...held, ...ahead].some((row) => row.worktree === own.worktree)) return blocked("같은 워크트리")
+      if (!own.exclusive && ahead.some((row) => row.exclusive)) return blocked("앞에 exclusive 검사가 있다")
+      if (own.exclusive && (held.length > 0 || ahead.length > 0)) return blocked("exclusive 는 혼자 실행한다")
       let allowance = this.readAllowance()
       const heldWeight = held.reduce((sum, row) => sum + this.weightOf(row), 0)
       if (!open && !override) {
@@ -406,8 +406,8 @@ export class Queue {
           heldWeight + aheadIfOpen + mineIfOpen <= Math.min(allowance.capacity, this.slotMax) || (head && this.now() - allowance.raisedAt >= this.raiseMs && heldWeight + mineIfOpen <= this.slotMax)
         if (allowance.capacity !== heldWeight || allowance.warmUntil !== undefined) this.writeAllowance({ capacity: heldWeight, raisedAt: allowance.raisedAt })
         this.waitAhead = ahead.length
-        this.waitReason = '맥이 바쁘다'
-        return { ok: false, why: 'busy', head, stateOnly }
+        this.waitReason = "맥이 바쁘다"
+        return { ok: false, why: "busy", head, stateOnly }
       }
       // 남겨 둔 자리의 기한이 지났으면 잡힌 무게 합으로 낮춘다
       if (allowance.warmUntil !== undefined && this.now() >= allowance.warmUntil) {
@@ -423,9 +423,9 @@ export class Queue {
         this.writeAllowance({ capacity: heldWeight + mine, raisedAt: this.now() })
         ready = true
       }
-      if (!ready) return blocked(ahead.length > 0 ? '앞선 검사' : '자리 한도')
+      if (!ready) return blocked(ahead.length > 0 ? "앞선 검사" : "자리 한도")
       this.waitAhead = 0
-      this.waitReason = ''
+      this.waitReason = ""
       own.held = true
       own.held_at = this.now()
       own.command = this.command
@@ -444,7 +444,7 @@ export class Queue {
       await this.lock(() => {
         const mine = this.readOwnWeight()
         rmSync(this.entry, { force: true })
-        if (this.mode !== 'machine' || mine === null) return
+        if (this.mode !== "machine" || mine === null) return
         const rows = this.rows()
         if (rows.some((row) => !row.held)) return
         const heldWeight = rows.reduce((sum, row) => sum + this.weightOf(row), 0)
@@ -459,10 +459,10 @@ export class Queue {
 
 // 명령줄이 patterns 에 맞는 프로세스 하나의 명령줄. 없으면 null. ps 를 읽지 못하면 PsFailed 다.
 function busyProcess(patterns: RegExp[], registered: number[]): string | null {
-  const done = run(['ps', '-axo', 'pid=,ppid=,command='])
+  const done = run(["ps", "-axo", "pid=,ppid=,command="])
   if (done.code !== 0) throw new PsFailed(done.code, `프로세스 목록을 읽지 못했다(ps 종료 코드 ${done.code}): ${done.stderr.trim()}`)
   const rows: { pid: number; ppid: number; command: string }[] = []
-  for (const line of done.stdout.split('\n')) {
+  for (const line of done.stdout.split("\n")) {
     const m = /^\s*(\d+)\s+(\d+)\s?(.*)$/.exec(line)
     if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), command: m[3] })
   }
@@ -495,36 +495,36 @@ function busyProcess(patterns: RegExp[], registered: number[]): string | null {
 function seconds(name: string, fallback: string): number {
   const text = process.env[name] ?? fallback
   const value = Number(text)
-  if (text.trim() === '' || !Number.isFinite(value) || value < 0) throw new Error(`${name} 는 0 이상의 초여야 한다: ${text}`)
+  if (text.trim() === "" || !Number.isFinite(value) || value < 0) throw new Error(`${name} 는 0 이상의 초여야 한다: ${text}`)
   return value
 }
 
 type Parsed = { exclusive: boolean; slotDir?: string; slots?: number; slotSource: string; command: string[] }
 
-function parse(argv: string[]): Parsed | 'help' {
+function parse(argv: string[]): Parsed | "help" {
   let exclusive = false
   let slotDir = process.env.HEAVY_SLOT_DIR || undefined
   let slotsText = process.env.HEAVY_SLOTS
-  let slotSource = 'HEAVY_SLOTS'
+  let slotSource = "HEAVY_SLOTS"
   let i = 0
   for (; i < argv.length; i++) {
     const token = argv[i]
-    if (token === '--') {
+    if (token === "--") {
       i++
       break
     }
-    if (token === '-h') return 'help'
-    if (!token.startsWith('-') || token === '-') break
-    if (!token.startsWith('--')) throw new Usage(`모르는 옵션: ${token}`)
-    const eq = token.indexOf('=')
+    if (token === "-h") return "help"
+    if (!token.startsWith("-") || token === "-") break
+    if (!token.startsWith("--")) throw new Usage(`모르는 옵션: ${token}`)
+    const eq = token.indexOf("=")
     const given = eq >= 0 ? token.slice(2, eq) : token.slice(2)
     const matches = OPTION_NAMES.includes(given) ? [given] : OPTION_NAMES.filter((name) => name.startsWith(given))
-    if (matches.length > 1) throw new Usage(`--${given} 이 여러 옵션의 접두다: ${matches.map((name) => `--${name}`).join(', ')}`)
+    if (matches.length > 1) throw new Usage(`--${given} 이 여러 옵션의 접두다: ${matches.map((name) => `--${name}`).join(", ")}`)
     if (matches.length === 0) throw new Usage(`모르는 옵션: ${token}`)
     const name = matches[0]
-    if (name === 'help') return 'help'
-    if (name === 'exclusive') {
-      if (eq >= 0) throw new Usage('--exclusive 는 값을 받지 않는다')
+    if (name === "help") return "help"
+    if (name === "exclusive") {
+      if (eq >= 0) throw new Usage("--exclusive 는 값을 받지 않는다")
       exclusive = true
       continue
     }
@@ -532,16 +532,16 @@ function parse(argv: string[]): Parsed | 'help' {
     if (eq >= 0) value = token.slice(eq + 1)
     else if (i + 1 < argv.length) value = argv[++i]
     else throw new Usage(`--${name} 에 값이 필요하다`)
-    if (name === 'slot-dir') slotDir = value
+    if (name === "slot-dir") slotDir = value
     else {
       slotsText = value
-      slotSource = '--slots'
+      slotSource = "--slots"
     }
   }
   if (slotsText !== undefined && !/^\s*[+-]?\d+\s*$/.test(slotsText)) throw new Usage(`--slots 는 정수여야 한다: ${slotsText}`)
   const slots = slotsText === undefined ? undefined : Number(slotsText)
   const command = argv.slice(i)
-  if (command.length === 0 || (slots !== undefined && (!Number.isSafeInteger(slots) || slots < 1))) throw new Usage('a command and positive slot count are required')
+  if (command.length === 0 || (slots !== undefined && (!Number.isSafeInteger(slots) || slots < 1))) throw new Usage("a command and positive slot count are required")
   return { exclusive, slotDir, slots, slotSource, command }
 }
 
@@ -572,9 +572,9 @@ const REAL: SlotDeps = {
   exec: execCommand,
   alive: (pid) => alive(pid),
   onSignals: (handler) => {
-    process.on('SIGINT', handler)
-    process.on('SIGTERM', handler)
-    process.on('SIGHUP', handler)
+    process.on("SIGINT", handler)
+    process.on("SIGTERM", handler)
+    process.on("SIGHUP", handler)
   },
   runRemote,
   sshHostname,
@@ -596,8 +596,8 @@ function onSignal(signal: NodeJS.Signals): void {
   // 명령이 정말 멈출 때까지 자리를 쥔다. 그룹 전체에 TERM 을 보내고 KILL 유예 뒤에도 남았으면 KILL 을 보낸다
   const pid = running?.pid
   if (pid !== undefined) {
-    deps.killGroup(pid, 'SIGTERM')
-    killTimer = setTimeout(() => deps.killGroup(pid, 'SIGKILL'), killGraceMs())
+    deps.killGroup(pid, "SIGTERM")
+    killTimer = setTimeout(() => deps.killGroup(pid, "SIGKILL"), killGraceMs())
   }
 }
 
@@ -621,23 +621,23 @@ function pause(ms: number): Promise<void> {
 
 // 명령을 새 세션(그룹)으로 띄우고 끝날 때까지 기다린다. 표준 입출력은 물려준다.
 // 대기열이 돌리는 명령의 실행 등급(스펙 DECISION6, 설계 DECISION3). macOS 는 taskpolicy, Linux 는 nice 로 붙인다
-export const QOS_ARGS = ['-c', 'utility']
-export const NICE_ARGS = ['-n', '10']
-const TASKPOLICY = '/usr/sbin/taskpolicy'
+export const QOS_ARGS = ["-c", "utility"]
+export const NICE_ARGS = ["-n", "10"]
+const TASKPOLICY = "/usr/sbin/taskpolicy"
 
 // darwin 이고 taskpolicy 가 있으면, linux 이고 nice 가 있으면 명령 앞에 붙인다. 순수 함수라 테스트가 플랫폼을 바꿔 본다
 export function launchArgv(argv: string[], platform: NodeJS.Platform, taskpolicy: string | null, nice: string | null = null): string[] {
-  if (platform === 'darwin' && taskpolicy) return [taskpolicy, ...QOS_ARGS, ...argv]
-  if (platform === 'linux' && nice) return [nice, ...NICE_ARGS, ...argv]
+  if (platform === "darwin" && taskpolicy) return [taskpolicy, ...QOS_ARGS, ...argv]
+  if (platform === "linux" && nice) return [nice, ...NICE_ARGS, ...argv]
   return argv
 }
 
 // 명령 실행 파일을 PATH 에서 푼다. taskpolicy 와 지킴이가 없는 명령을 다른 코드로 내므로 띄우기 전에 heavy-slot 이 본다
-export function resolveCommand(name: string, pathEnv = process.env.PATH ?? ''): { path: string } | { missing: true } | { noexec: true } {
-  const candidates = name.includes('/')
+export function resolveCommand(name: string, pathEnv = process.env.PATH ?? ""): { path: string } | { missing: true } | { noexec: true } {
+  const candidates = name.includes("/")
     ? [name]
     : pathEnv
-        .split(':')
+        .split(":")
         .filter(Boolean)
         .map((dir) => join(dir, name))
   let seen = false
@@ -663,51 +663,51 @@ export function resolveCommand(name: string, pathEnv = process.env.PATH ?? ''): 
 // TERM 무시는 fork 한 뒤 지킴이 쪽에만 건다. 먼저 걸면 명령이 물려받는다. 명령이 끝나면 그 종료 코드(신호면 128+번호)로 끝난다
 const GUARD = [
   'use POSIX ":sys_wait_h";',
-  'my $grace = shift @ARGV;',
+  "my $grace = shift @ARGV;",
   'open(my $w, "<&=", 3) or die "heavy-slot guard: fd 3: $!\n";',
   'my $pid = fork(); die "heavy-slot guard: fork: $!\n" unless defined $pid;',
-  'if ($pid == 0) { close($w); exec { $ARGV[0] } @ARGV; exit 127; }',
+  "if ($pid == 0) { close($w); exec { $ARGV[0] } @ARGV; exit 127; }",
   '$SIG{TERM} = "IGNORE";',
   'my $rin = ""; vec($rin, fileno($w), 1) = 1;',
-  'sub done { my $s = shift; exit(($s & 127) ? 128 + ($s & 127) : ($s >> 8)); }',
-  'while (1) {',
-  '  my $r = waitpid($pid, WNOHANG); done($?) if $r == $pid;',
-  '  my $rout = $rin; my $n = select($rout, undef, undef, 0.2);',
-  '  next unless $n > 0; my $buf; next if sysread($w, $buf, 1);',
+  "sub done { my $s = shift; exit(($s & 127) ? 128 + ($s & 127) : ($s >> 8)); }",
+  "while (1) {",
+  "  my $r = waitpid($pid, WNOHANG); done($?) if $r == $pid;",
+  "  my $rout = $rin; my $n = select($rout, undef, undef, 0.2);",
+  "  next unless $n > 0; my $buf; next if sysread($w, $buf, 1);",
   '  kill("TERM", -$$); my $until = time() + $grace;',
-  '  while (time() < $until) { last if waitpid($pid, WNOHANG) == $pid; select(undef, undef, undef, 0.1); }',
+  "  while (time() < $until) { last if waitpid($pid, WNOHANG) == $pid; select(undef, undef, undef, 0.1); }",
   '  kill("KILL", -$$); exit 137;',
-  '}',
-].join(' ')
+  "}",
+].join(" ")
 
 // 지킴이로 감싼 명령줄. 원격 실행의 ssh 도 같은 지킴이 아래에서 돈다
 function guarded(argv: string[]): string[] {
   const graceSec = String(Math.max(1, Math.ceil(killGraceMs() / 1000)))
-  return ['perl', '-e', GUARD, graceSec, ...argv]
+  return ["perl", "-e", GUARD, graceSec, ...argv]
 }
 
 function runChild(argv: string[], env: NodeJS.ProcessEnv, qos = false): Promise<number> {
   const found = resolveCommand(argv[0], env.PATH)
-  if ('missing' in found) {
+  if ("missing" in found) {
     process.stderr.write(`heavy-slot: command not found: ${argv[0]}\n`)
     return Promise.resolve(127)
   }
-  if ('noexec' in found) {
+  if ("noexec" in found) {
     process.stderr.write(`heavy-slot: command is not executable: ${argv[0]}\n`)
     return Promise.resolve(126)
   }
-  const nice = process.platform === 'linux' ? resolveCommand('nice', env.PATH) : null
-  const target = qos ? launchArgv(argv, process.platform, existsSync(TASKPOLICY) ? TASKPOLICY : null, nice && 'path' in nice ? nice.path : null) : argv
+  const nice = process.platform === "linux" ? resolveCommand("nice", env.PATH) : null
+  const target = qos ? launchArgv(argv, process.platform, existsSync(TASKPOLICY) ? TASKPOLICY : null, nice && "path" in nice ? nice.path : null) : argv
   const graceSec = String(Math.max(1, Math.ceil(killGraceMs() / 1000)))
   return new Promise((resolve) => {
-    const child = deps.spawn('perl', ['-e', GUARD, graceSec, ...target], { stdio: ['inherit', 'inherit', 'inherit', 'pipe'], detached: true, env })
-    child.once('error', (e: NodeJS.ErrnoException) => {
+    const child = deps.spawn("perl", ["-e", GUARD, graceSec, ...target], { stdio: ["inherit", "inherit", "inherit", "pipe"], detached: true, env })
+    child.once("error", (e: NodeJS.ErrnoException) => {
       if (child.pid !== undefined) return
       running = null
-      if (e.code === 'ENOENT') {
+      if (e.code === "ENOENT") {
         process.stderr.write(`heavy-slot: command not found: ${argv[0]}\n`)
         resolve(127)
-      } else if (e.code === 'EACCES') {
+      } else if (e.code === "EACCES") {
         process.stderr.write(`heavy-slot: command is not executable: ${argv[0]}\n`)
         resolve(126)
       } else {
@@ -715,7 +715,7 @@ function runChild(argv: string[], env: NodeJS.ProcessEnv, qos = false): Promise<
         resolve(1)
       }
     })
-    child.once('exit', (code, signal) => {
+    child.once("exit", (code, signal) => {
       running = null
       // 멈추는 중이면 KILL 예약을 지우지 않는다. 명령이 먼저 끝나도 TERM 을 무시한 자손을 유예 뒤 끈다
       if (!stopSignal) clearTimeout(killTimer)
@@ -726,8 +726,8 @@ function runChild(argv: string[], env: NodeJS.ProcessEnv, qos = false): Promise<
 }
 
 // 30분 넘기기는 지금 닫힌 까닭이 cpu 일 때만 쓴다. 넘기기가 켜진 뒤 메모리로 닫히면 다시 기다린다(스펙 DECISION31)
-export function overrideNow(override: boolean, reason: 'cpu' | 'memory' | null): boolean {
-  return override && reason === 'cpu'
+export function overrideNow(override: boolean, reason: "cpu" | "memory" | null): boolean {
+  return override && reason === "cpu"
 }
 
 // 맥 공용 대기열에서 차례를 기다리는 동안 간격마다 다시 내는 줄. minutes 는 간격이 지난 횟수다
@@ -758,13 +758,13 @@ export function findWatched(rows: PsRow[], selfPid: number): { pid: number; labe
   }
   for (const row of chain) {
     const words = row.command.trim().split(/\s+/)
-    const exe = basename(words[0] ?? '')
-    if (exe === 'claude' || exe === 'codex') return { pid: row.pid, label: exe }
-    const script = words.slice(1).find((word) => !word.startsWith('-')) ?? ''
-    if (exe === 'node' && /claude-code|@openai\/codex/.test(script)) return { pid: row.pid, label: /codex/.test(script) ? 'codex' : 'claude' }
+    const exe = basename(words[0] ?? "")
+    if (exe === "claude" || exe === "codex") return { pid: row.pid, label: exe }
+    const script = words.slice(1).find((word) => !word.startsWith("-")) ?? ""
+    if (exe === "node" && /claude-code|@openai\/codex/.test(script)) return { pid: row.pid, label: /codex/.test(script) ? "codex" : "claude" }
   }
-  const entry = chain.find((row) => row.command.includes('bin/orch.ts'))
-  if (entry && entry.ppid > 1) return { pid: entry.ppid, label: 'orch 를 부른 프로세스' }
+  const entry = chain.find((row) => row.command.includes("bin/orch.ts"))
+  if (entry && entry.ppid > 1) return { pid: entry.ppid, label: "orch 를 부른 프로세스" }
   return null
 }
 
@@ -772,10 +772,10 @@ let watchTimer: NodeJS.Timeout | undefined
 
 // 부른 쪽이 사라지면 HUP 을 받은 것처럼 끝낸다(종료 코드 129). 기다리는 중이면 등록을 지우고, 실행 중이면 그룹을 끈다
 function watchCaller(pollMs: number): void {
-  const done = run(['ps', '-axo', 'pid=,ppid=,command='])
+  const done = run(["ps", "-axo", "pid=,ppid=,command="])
   if (done.code !== 0) return
   const rows: PsRow[] = []
-  for (const line of done.stdout.split('\n')) {
+  for (const line of done.stdout.split("\n")) {
     const m = /^\s*(\d+)\s+(\d+)\s?(.*)$/.exec(line)
     if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), command: m[3] })
   }
@@ -786,7 +786,7 @@ function watchCaller(pollMs: number): void {
       if (deps.alive(watched.pid)) return
       clearInterval(watchTimer)
       process.stderr.write(`heavy-slot: 부른 쪽(${watched.label} ${watched.pid})이 사라져 끝낸다\n`)
-      onSignal('SIGHUP')
+      onSignal("SIGHUP")
     },
     Math.max(pollMs, 100),
   )
@@ -798,16 +798,16 @@ function watchCaller(pollMs: number): void {
 type RemotePlan = { remote: Remote; worktree: string; cwd: string; argv: string[]; dir: string }
 
 // 원격 실행을 한 번 시도한다(머리 주석의 "원격 실행"). 숫자면 그 종료 코드로 끝내고, fallback 이면 맥 대기열로 돌아간다
-async function tryRemote(plan: RemotePlan, command: string[], pollMs: number): Promise<number | 'fallback'> {
+async function tryRemote(plan: RemotePlan, command: string[], pollMs: number): Promise<number | "fallback"> {
   const alias = plan.remote.host
   const hostname = deps.sshHostname(alias)
   const base = () => recordBase(plan.worktree, alias, hostname, plan.argv)
   // 자리는 별칭이 가리키는 실제 호스트마다 센다. 다른 별칭으로 같은 호스트를 써도 상한을 함께 센다(스펙 REQ18)
-  const key = (hostname ?? alias).toLowerCase().replace(/[^a-z0-9._-]/g, '_')
-  const queue = new Queue(join(machineDir(), 'remote-slot', key), plan.remote.slots, { mode: 'remote', command: command.join(' '), alive: deps.alive })
+  const key = (hostname ?? alias).toLowerCase().replace(/[^a-z0-9._-]/g, "_")
+  const queue = new Queue(join(machineDir(), "remote-slot", key), plan.remote.slots, { mode: "remote", command: command.join(" "), alive: deps.alive })
   try {
     await queue.register(false)
-    let said = ''
+    let said = ""
     for (;;) {
       if (stopSignal) return stopCode()
       if (await queue.claim()) break
@@ -828,10 +828,10 @@ async function tryRemote(plan: RemotePlan, command: string[], pollMs: number): P
       now = null
     }
     if (!now || now.host !== alias || !remoteTarget(parts(command), now, localOnly).remote) {
-      const reason = '기다리는 사이 저장소 설정의 remote 가 바뀌었다'
-      record(plan.worktree, { ...base(), result: 'mismatch', reason })
+      const reason = "기다리는 사이 저장소 설정의 remote 가 바뀌었다"
+      record(plan.worktree, { ...base(), result: "mismatch", reason })
       process.stderr.write(`heavy-slot: ${reason}. 원격 ${alias} 로 보내지 않고 맥에서 돈다\n`)
-      return 'fallback'
+      return "fallback"
     }
     if (stopSignal) return stopCode()
     const result = await deps.runRemote(
@@ -842,24 +842,24 @@ async function tryRemote(plan: RemotePlan, command: string[], pollMs: number): P
       (child) => {
         running = child
         // 띄우는 사이에 신호가 왔으면 onSignal 이 끌 프로세스가 없었다. 바로 끈다
-        if (stopSignal && child.pid !== undefined) deps.killGroup(child.pid, 'SIGTERM')
+        if (stopSignal && child.pid !== undefined) deps.killGroup(child.pid, "SIGTERM")
       },
       guarded,
     )
     running = null
     if (!stopSignal) clearTimeout(killTimer)
     if (stopSignal) {
-      record(plan.worktree, { ...base(), result: 'stopped', reason: `신호 ${stopSignal}` })
+      record(plan.worktree, { ...base(), result: "stopped", reason: `신호 ${stopSignal}` })
       return stopCode()
     }
-    if (result.kind === 'result') {
-      record(plan.worktree, { ...base(), result: result.code === 0 ? 'passed' : 'failed', code: result.code })
+    if (result.kind === "result") {
+      record(plan.worktree, { ...base(), result: result.code === 0 ? "passed" : "failed", code: result.code })
       process.stderr.write(`heavy-slot: 원격 ${alias}(${hostname ?? alias})에서 돌았다\n`)
       return result.code
     }
-    record(plan.worktree, { ...base(), result: 'unavailable', reason: result.reason })
+    record(plan.worktree, { ...base(), result: "unavailable", reason: result.reason })
     process.stderr.write(`heavy-slot: 원격 ${alias} 가 안 돼 맥에서 돈다: ${result.reason}\n`)
-    return 'fallback'
+    return "fallback"
   } finally {
     await queue.cleanup()
   }
@@ -867,7 +867,7 @@ async function tryRemote(plan: RemotePlan, command: string[], pollMs: number): P
 
 function localGradleJava(command: string[], env: NodeJS.ProcessEnv): number {
   let index = 0
-  if (command[0] === 'env' || command[0] === '/usr/bin/env') {
+  if (command[0] === "env" || command[0] === "/usr/bin/env") {
     env = { ...env }
     index++
     while (index < command.length) {
@@ -877,25 +877,25 @@ function localGradleJava(command: string[], env: NodeJS.ProcessEnv): number {
       index++
     }
   }
-  const name = basename(command[index] ?? '')
-  if (name !== 'gradlew' && name !== 'gradle') return 0
+  const name = basename(command[index] ?? "")
+  if (name !== "gradlew" && name !== "gradle") return 0
 
   // Gradle 이 시작할 때 쓰는 Java 다. remote.jdk 는 원격 호스트의 버전 조건이다.
-  let java = 'java'
+  let java = "java"
   if (env.JAVA_HOME) {
     const aix = `${env.JAVA_HOME}/jre/sh/java`
-    java = 'path' in resolveCommand(aix, env.PATH) ? aix : `${env.JAVA_HOME}/bin/java`
+    java = "path" in resolveCommand(aix, env.PATH) ? aix : `${env.JAVA_HOME}/bin/java`
   }
-  const done = run([java, '-version'], { cwd: process.cwd(), env, timeoutMs: 5000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 })
+  const done = run([java, "-version"], { cwd: process.cwd(), env, timeoutMs: 5000, killSignal: "SIGKILL", maxBuffer: 64 * 1024 })
   return done.code
 }
 
 async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, command: string[], plan: RemotePlan | null): Promise<number> {
   const queuedAt = Date.now()
-  const pollMs = seconds('HEAVY_POLL', POLL_SEC) * 1000
-  const idleLimit = seconds('HEAVY_IDLE_WAIT', IDLE_WAIT_SEC)
-  const stateLimitMs = seconds('HEAVY_STATE_WAIT', STATE_WAIT_SEC) * 1000
-  const progressMs = seconds('HEAVY_PROGRESS_SEC', '60') * 1000
+  const pollMs = seconds("HEAVY_POLL", POLL_SEC) * 1000
+  const idleLimit = seconds("HEAVY_IDLE_WAIT", IDLE_WAIT_SEC)
+  const stateLimitMs = seconds("HEAVY_STATE_WAIT", STATE_WAIT_SEC) * 1000
+  const progressMs = seconds("HEAVY_PROGRESS_SEC", "60") * 1000
   // 자리를 못 잡은 시각부터 센다. wait_idle 시간은 차례를 기다린 시간에 넣지 않는다
   let waitStarted = 0
   let toldMinute = 0
@@ -913,9 +913,9 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
   watchCaller(pollMs)
   // 원격을 한 번 시도해 안 됐으면 이 검사는 다시 보내지 않고 맥에서 돈다
   let remoteTried = false
-  if (plan && plan.remote.when === 'always') {
+  if (plan && plan.remote.when === "always") {
     const got = await tryRemote(plan, command, pollMs)
-    if (got !== 'fallback') return got
+    if (got !== "fallback") return got
     remoteTried = true
   }
   if (stopSignal) return stopCode()
@@ -923,10 +923,10 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
   const javaCode = localGradleJava(command, localEnv)
   if (stopSignal) return stopCode()
   if (javaCode !== 0) {
-    if (plan?.remote.when === 'busy' && queue.mode === 'machine' && !(await observe()).open) {
+    if (plan?.remote.when === "busy" && queue.mode === "machine" && !(await observe()).open) {
       if (stopSignal) return stopCode()
       const got = await tryRemote(plan, command, pollMs)
-      if (got !== 'fallback') return got
+      if (got !== "fallback") return got
     }
     if (stopSignal) return stopCode()
     process.stderr.write(`heavy-slot: Gradle 을 시작할 Java 를 실행하지 못했다(종료 코드 ${javaCode}). JAVA_HOME 또는 PATH 의 Java 를 확인한다\n`)
@@ -936,7 +936,7 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
   let busyMs = 0
   let stateMs = 0
   let override = false
-  let said = ''
+  let said = ""
   const say = (line: string) => {
     if (line === said) return
     said = line
@@ -968,10 +968,10 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
       busyMs += Date.now() - started
       continue
     }
-    if (queue.mode === 'fixed') {
+    if (queue.mode === "fixed") {
       if (await queue.claim()) break
       if (stopSignal) return stopCode()
-      process.stderr.write('heavy-slot: waiting\n')
+      process.stderr.write("heavy-slot: waiting\n")
       await pause(pollMs)
       continue
     }
@@ -979,10 +979,10 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
     const observed = await observe()
     if (stopSignal) return stopCode()
     // remote.when 이 busy 면 맥 상태가 닫혔을 때 맥 대기열 등록을 빼고 원격으로 간다. 자리를 잡으려 할 때마다 다시 본다(스펙 DECISION16, DECISION34)
-    if (plan && !remoteTried && plan.remote.when === 'busy' && !observed.open) {
+    if (plan && !remoteTried && plan.remote.when === "busy" && !observed.open) {
       await queue.cleanup()
       const got = await tryRemote(plan, command, pollMs)
-      if (got !== 'fallback') return got
+      if (got !== "fallback") return got
       remoteTried = true
       if (stopSignal) return stopCode()
       await queue.register(exclusive, ticket)
@@ -991,13 +991,13 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
     const got = await queue.claimMachine(observed.open, overrideNow(override, observed.reason))
     if (got.ok) break
     if (stopSignal) return stopCode()
-    const reason = got.why === 'busy' ? `맥이 바쁘다(${describe(observed)})` : queue.waitReason
-    if (got.why === 'busy') say(`heavy-slot: ${reason}`)
-    else say('heavy-slot: waiting')
+    const reason = got.why === "busy" ? `맥이 바쁘다(${describe(observed)})` : queue.waitReason
+    if (got.why === "busy") say(`heavy-slot: ${reason}`)
+    else say("heavy-slot: waiting")
     noteProgress(queue.waitAhead, reason)
     const started = Date.now()
     await pause(pollMs)
-    if (got.why === 'busy' && got.head && got.stateOnly && observed.reason === 'cpu') {
+    if (got.why === "busy" && got.head && got.stateOnly && observed.reason === "cpu") {
       stateMs += Date.now() - started
       if (!override && stateMs >= stateLimitMs) {
         override = true
@@ -1006,7 +1006,7 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
     }
   }
   if (stopSignal) return stopCode()
-  const gate = process.env.MEM_GATE || scriptPath('mem-gate')
+  const gate = process.env.MEM_GATE || scriptPath("mem-gate")
   const gateCode = await runChild(scriptCommand(gate, []), process.env)
   if (stopSignal) return stopCode()
   if (gateCode) return gateCode
@@ -1023,8 +1023,8 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
 // 쓰기 실패는 LOCAL-CHECKS-FAIL 한 줄만 남기고 종료 코드를 바꾸지 않는다
 export function recordLocalCheck(cwd: string, queuedAt: number, ranAt: number, endedAt: number, code: number): void {
   try {
-    const top = git(cwd, ['rev-parse', '--show-toplevel'])
-    const branch = git(cwd, ['symbolic-ref', '--short', '-q', 'HEAD'])
+    const top = git(cwd, ["rev-parse", "--show-toplevel"])
+    const branch = git(cwd, ["symbolic-ref", "--short", "-q", "HEAD"])
     if (top.code !== 0) return
     const worktree = real(top.stdout.trim())
     const line = {
@@ -1036,11 +1036,11 @@ export function recordLocalCheck(cwd: string, queuedAt: number, ranAt: number, e
       code,
     }
     // orch 를 쓰지 않는 저장소에는 폴더를 만들지 않는다. state 폴더가 이미 있을 때만 남긴다
-    const state = pathOf('state', worktree)
+    const state = pathOf("state", worktree)
     if (!existsSync(state)) return
-    appendFileSync(join(state, 'local-checks.jsonl'), `${JSON.stringify(line)}\n`)
+    appendFileSync(join(state, "local-checks.jsonl"), `${JSON.stringify(line)}\n`)
   } catch (e) {
-    process.stderr.write(`LOCAL-CHECKS-FAIL ${String((e as Error).message).replace(/\s+/g, ' ')}\n`)
+    process.stderr.write(`LOCAL-CHECKS-FAIL ${String((e as Error).message).replace(/\s+/g, " ")}\n`)
   }
 }
 
@@ -1052,7 +1052,7 @@ export async function main(argv: string[], given: Partial<SlotDeps> = {}): Promi
   clearTimeout(killTimer)
   clearInterval(watchTimer)
   wakers.clear()
-  let args: Parsed | 'help'
+  let args: Parsed | "help"
   try {
     args = parse(argv)
   } catch (e) {
@@ -1060,12 +1060,12 @@ export async function main(argv: string[], given: Partial<SlotDeps> = {}): Promi
     process.stderr.write(`${USAGE}\nheavy-slot: error: ${e.message}\n`)
     return 2
   }
-  if (args === 'help') {
+  if (args === "help") {
     process.stdout.write(`${USAGE}\n`)
     return 0
   }
-  if (process.platform === 'darwin') process.env.TMPDIR = `${realPath(process.env.TMPDIR || '/tmp')}/`
-  if (process.env.HEAVY_SLOT_HELD) return deps.exec(args.command, 'heavy-slot')
+  if (process.platform === "darwin") process.env.TMPDIR = `${realPath(process.env.TMPDIR || "/tmp")}/`
+  if (process.env.HEAVY_SLOT_HELD) return deps.exec(args.command, "heavy-slot")
   let heavy: Heavy
   try {
     heavy = compileHeavy(loadConfig(process.cwd()).heavy)
@@ -1075,16 +1075,16 @@ export async function main(argv: string[], given: Partial<SlotDeps> = {}): Promi
     return 2
   }
   const kind = classify(args.command, heavy)
-  const exclusive = args.exclusive || process.env.HEAVY_EXCLUSIVE === '1' || kind === 'exclusive'
-  if (!exclusive && kind === 'light') return deps.exec(args.command, 'heavy-slot')
+  const exclusive = args.exclusive || process.env.HEAVY_EXCLUSIVE === "1" || kind === "exclusive"
+  if (!exclusive && kind === "light") return deps.exec(args.command, "heavy-slot")
   const shared = machineSlotDir()
   mkdirSync(shared, { recursive: true, mode: 0o700 })
   const dir = args.slotDir || shared
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const mode: Mode = real(dir) === real(shared) ? 'machine' : 'fixed'
+  const mode: Mode = real(dir) === real(shared) ? "machine" : "fixed"
   let slotMaxValue = 1
   try {
-    if (mode === 'machine') slotMaxValue = slotMax()
+    if (mode === "machine") slotMaxValue = slotMax()
   } catch (e) {
     if (!(e instanceof ConfigError)) throw e
     process.stderr.write(`heavy-slot: ${e.message}\n`)
@@ -1092,19 +1092,19 @@ export async function main(argv: string[], given: Partial<SlotDeps> = {}): Promi
   }
   let slots = 3
   let weight = 1
-  if (mode === 'fixed') {
+  if (mode === "fixed") {
     process.stderr.write(`heavy-slot: 맥 공용 대기열이 아닌 ${dir} 를 쓴다\n`)
     slots = args.slots ?? 3
   } else {
-    const given = args.slots !== undefined ? { source: args.slotSource, value: args.slots } : heavy.slots !== undefined ? { source: 'heavy.slots', value: heavy.slots } : null
+    const given = args.slots !== undefined ? { source: args.slotSource, value: args.slots } : heavy.slots !== undefined ? { source: "heavy.slots", value: heavy.slots } : null
     if (given) process.stderr.write(`heavy-slot: 경고: 맥 공용 대기열은 자리 수를 맥 상태와 안전 상한으로 정한다. ${given.source} 값 ${given.value} 은 쓰지 않는다\n`)
     const got = weightOf(args.command, heavy, slotMaxValue)
     if (got.warning) process.stderr.write(`${got.warning}\n`)
     weight = got.weight
   }
   const cwd = process.cwd()
-  const top = git(cwd, ['rev-parse', '--show-toplevel'])
-  const topDir = top.stdout.replace(/\n$/, '')
+  const top = git(cwd, ["rev-parse", "--show-toplevel"])
+  const topDir = top.stdout.replace(/\n$/, "")
   const worktree = top.code === 0 && topDir ? real(topDir) : undefined
   let remote: Remote | null = null
   let localOnly: RegExp[] = []
@@ -1115,22 +1115,22 @@ export async function main(argv: string[], given: Partial<SlotDeps> = {}): Promi
     process.stderr.write(`heavy-slot: ${e.message}\n`)
     return 2
   }
-  const target: Target = remoteTarget(parts(args.command), remote, localOnly, process.env.HEAVY_LOCAL === '1')
-  if (!target.remote && target.why === 'local-only') process.stderr.write('heavy-slot: heavy.local_only 에 맞아 원격으로 보내지 않는다\n')
-  if (!target.remote && target.why === 'forced-local') process.stderr.write('heavy-slot: HEAVY_LOCAL=1 이라 원격으로 보내지 않는다\n')
+  const target: Target = remoteTarget(parts(args.command), remote, localOnly, process.env.HEAVY_LOCAL === "1")
+  if (!target.remote && target.why === "local-only") process.stderr.write("heavy-slot: heavy.local_only 에 맞아 원격으로 보내지 않는다\n")
+  if (!target.remote && target.why === "forced-local") process.stderr.write("heavy-slot: HEAVY_LOCAL=1 이라 원격으로 보내지 않는다\n")
   let plan: RemotePlan | null = null
   if (target.remote && remote && worktree) {
     const sent = remoteArgv(args.command, worktree, cwd)
-    if ('reason' in sent) process.stderr.write(`heavy-slot: ${sent.reason}. 원격 경로로 바꿀 수 없어 원격으로 보내지 않는다\n`)
+    if ("reason" in sent) process.stderr.write(`heavy-slot: ${sent.reason}. 원격 경로로 바꿀 수 없어 원격으로 보내지 않는다\n`)
     else plan = { remote, worktree, cwd, ...sent }
   }
   const queue = new Queue(dir, slots, {
-    command: args.command.join(' '),
+    command: args.command.join(" "),
     worktree,
     mode,
     weight,
     slotMax: slotMaxValue,
-    raiseMs: seconds('HEAVY_RAISE_SEC', RAISE_SEC) * 1000,
+    raiseMs: seconds("HEAVY_RAISE_SEC", RAISE_SEC) * 1000,
     alive: deps.alive,
   })
   deps.onSignals(onSignal)

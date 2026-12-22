@@ -18,46 +18,46 @@
 //              \w 처럼 두 엔진의 뜻이 다른 글자(Python 은 한글도 글자로 본다)는 바꾸지 않는다
 
 export function pyStr(value: unknown): string {
-  if (value === undefined || value === null) return 'None'
-  if (typeof value === 'boolean') return value ? 'True' : 'False'
+  if (value === undefined || value === null) return "None"
+  if (typeof value === "boolean") return value ? "True" : "False"
   return String(value)
 }
 
 export function pyJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(pyJson).join(', ')}]`
-  if (typeof value === 'object' && value !== null) {
+  if (Array.isArray(value)) return `[${value.map(pyJson).join(", ")}]`
+  if (typeof value === "object" && value !== null) {
     return `{${Object.entries(value)
       .map(([key, item]) => `${JSON.stringify(key)}: ${pyJson(item)}`)
-      .join(', ')}}`
+      .join(", ")}}`
   }
-  return JSON.stringify(value) ?? 'null'
+  return JSON.stringify(value) ?? "null"
 }
 
 export function shQuote(word: string): string {
-  if (word === '') return "''"
+  if (word === "") return "''"
   if (!/[^\w@%+=:,./-]/.test(word)) return word
   return `'${word.replaceAll("'", `'"'"'`)}'`
 }
 
-const SPLIT_SPACE = new Set([' ', '\t', '\r', '\n'])
+const SPLIT_SPACE = new Set([" ", "\t", "\r", "\n"])
 // shlex 의 escapedquotes 와 escape 다
-const DOUBLE_ESCAPES = new Set(['"', '\\'])
+const DOUBLE_ESCAPES = new Set(['"', "\\"])
 
 export function shSplit(text: string): string[] {
   const words: string[] = []
-  let word = ''
+  let word = ""
   // 따옴표만 있는 인자('')도 인자 하나로 세려고 글자가 없어도 인자가 시작됐는지 따로 둔다
   let started = false
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]
     if (SPLIT_SPACE.has(ch)) {
       if (started) words.push(word)
-      word = ''
+      word = ""
       started = false
       continue
     }
     started = true
-    if (ch === '\\') {
+    if (ch === "\\") {
       if (i + 1 >= text.length) throw new Error(`끝의 역슬래시 뒤에 글자가 없다: ${JSON.stringify(text)}`)
       word += text[++i]
     } else if (ch === "'") {
@@ -73,7 +73,7 @@ export function shSplit(text: string): string[] {
           closed = true
           break
         }
-        if (inner === '\\' && i + 1 < text.length && DOUBLE_ESCAPES.has(text[i + 1])) {
+        if (inner === "\\" && i + 1 < text.length && DOUBLE_ESCAPES.has(text[i + 1])) {
           word += text[++i]
           continue
         }
@@ -88,4 +88,4 @@ export function shSplit(text: string): string[] {
   return words
 }
 
-export { pyRegExp } from '../core/regexp.ts'
+export { pyRegExp } from "../core/regexp.ts"

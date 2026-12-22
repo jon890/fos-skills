@@ -8,27 +8,27 @@
 // 값에 읽은 시점의 HEAD 가 붙어 있고 판단 대상 HEAD 와 다르면 다른 이유를 모두 버리고 head 이유 하나만 낸다.
 // 조회 실패(ok: false)는 그 값을 쓰는 조건 가운데 출력 순서가 가장 앞인 조건 자리에 lookup 이유 하나로 낸다.
 
-import { underPublic } from './knowledge-public.ts'
-import { judgeMigrations, judgeReview, maxByModule, migrationOf } from './auto-merge.ts'
-import type { Migration, ReviewConfig, ReviewNote } from './auto-merge.ts'
-import type { BoardItem } from './board-details.ts'
-import { prNumbers } from './board-details.ts'
-import { boardWorkerRows } from './board-workers.ts'
-import { allowedFailures, checkName, currentChecks, failedChecksText, judgeChecks, requiredFor, rulesRequire } from './checks.ts'
-import type { RequiredRule } from './config-keys.ts'
-import { integrationCandidates, integrationNeeds, integrationProblems } from './integration-evidence.ts'
-import type { IntegrationRule } from './integration-evidence.ts'
-import { reviewCheckPassed } from './review-checks.ts'
-import { prIssueProblems } from './issue-text.ts'
-import { botReviewAssigned, timelineCommit } from './review-timeline.ts'
-import type { TimelineItem } from './review-timeline.ts'
+import { underPublic } from "./knowledge-public.ts"
+import { judgeMigrations, judgeReview, maxByModule, migrationOf } from "./auto-merge.ts"
+import type { Migration, ReviewConfig, ReviewNote } from "./auto-merge.ts"
+import type { BoardItem } from "./board-details.ts"
+import { prNumbers } from "./board-details.ts"
+import { boardWorkerRows } from "./board-workers.ts"
+import { allowedFailures, checkName, currentChecks, failedChecksText, judgeChecks, requiredFor, rulesRequire } from "./checks.ts"
+import type { RequiredRule } from "./config-keys.ts"
+import { integrationCandidates, integrationNeeds, integrationProblems } from "./integration-evidence.ts"
+import type { IntegrationRule } from "./integration-evidence.ts"
+import { reviewCheckPassed } from "./review-checks.ts"
+import { prIssueProblems } from "./issue-text.ts"
+import { botReviewAssigned, timelineCommit } from "./review-timeline.ts"
+import type { TimelineItem } from "./review-timeline.ts"
 
 // 조건의 종류. 호출부는 이 값으로 only, skip 을 고르고 머지 큐는 이유의 종류로 보류 방식을 고른다
-export type ConditionKind = 'draft' | 'ci' | 'attempted' | 'threads' | 'conflict' | 'review' | 'evidence' | 'migration' | 'private' | 'plan' | 'issue' | 'public'
+export type ConditionKind = "draft" | "ci" | "attempted" | "threads" | "conflict" | "review" | "evidence" | "migration" | "private" | "plan" | "issue" | "public"
 // 이유의 종류. 조건의 종류에 mergeable(충돌 판정 불가), lookup(조회 실패), head(판단 중 HEAD 변경)를 더한다
-export type ReasonKind = ConditionKind | 'mergeable' | 'lookup' | 'head'
+export type ReasonKind = ConditionKind | "mergeable" | "lookup" | "head"
 // ready 는 「준비됨을 알려도 되나」, merge 는 「지금 머지해도 되나」 단계다. merge 단계에서 막는 조건은 ready 단계 조건을 모두 포함한다
-export type Stage = 'ready' | 'merge'
+export type Stage = "ready" | "merge"
 export type Reason = { code: string; kind: ReasonKind; stage: Stage; text: string; wait?: string }
 
 export type Fact<T> = { ok: true; value: T; head?: string } | { ok: false; error: string; wait?: string }
@@ -105,7 +105,7 @@ export type ReadinessPolicy = {
 export type DeclinedBotDecision = { finding: string; run: string; question: string }
 
 export type ReadinessAsk = {
-  scope: 'light' | 'full'
+  scope: "light" | "full"
   requireQuotaConfirmation?: boolean
   // 루프가 사람 지시 없이 머지를 걸 때만 준다. attempted 는 이 HEAD 로 이미 걸었는지다.
   // updateLimited 는 머지 큐가 before-merge 의 base 합치기 요청 한도로 이 HEAD 를 보류했는지다(lib/queue/hook-update-limit.ts)
@@ -129,7 +129,7 @@ type Condition = {
   kind: ConditionKind
   stage: Stage
   draftStage?: Stage
-  scope: 'light' | 'full'
+  scope: "light" | "full"
   // 평가 순서. stopAtFirst 로 물을 때 이 순서로 보고 첫 이유에서 멈춘다
   evaluate: number
   // 출력 순서. 이유를 이 순서로 낸다
@@ -175,13 +175,13 @@ function migrationsOf(paths: string[], dirs: Record<string, string[]>): Migratio
 // 「hit your ... limit」 은 한도 이름(weekly, 5-hour 같은 낱말 하나)이 사이에 끼는 꼴까지 정규식으로 잡는다.
 // 실제 로그 「You've hit your weekly limit · resets 6am」 이 앞의 고정 문구와 맞지 않았다
 export const REVIEW_QUOTA_PHRASES: readonly (string | RegExp)[] = [
-  'usage limit reached',
-  'weekly limit reached',
-  '5-hour limit reached',
+  "usage limit reached",
+  "weekly limit reached",
+  "5-hour limit reached",
   /you(?:'ve| have) hit your (?:[a-z0-9-]+ )?limit/,
   // 리뷰 봇 댓글 「You have reached your Codex usage limits for code reviews」 처럼 제공자 이름이 사이에 끼는 꼴
   /reached your (?:[a-z0-9-]+ ){0,3}usage limits?/,
-  'credit balance is too low',
+  "credit balance is too low",
 ]
 
 type QuotaActor = { __typename: string; login: string } | null
@@ -195,7 +195,7 @@ type QuotaBot = { login: string; receiptMarker?: string; requestComment?: string
 // 리뷰 요청 댓글인가. orch 가 단 요청(머리 줄 표지)이나 설정의 request_comment 로 시작하는 사람 댓글이다
 function reviewRequest(body: string, bot: QuotaBot): boolean {
   const [command, ...lines] = body.trim().split(/\r?\n/)
-  return lines.some((line) => line.startsWith('<!-- orch-bot-review-request:')) || (bot.requestComment !== undefined && command.trim() === bot.requestComment)
+  return lines.some((line) => line.startsWith("<!-- orch-bot-review-request:")) || (bot.requestComment !== undefined && command.trim() === bot.requestComment)
 }
 
 // 믿는 봇이 지금 HEAD 에 한도 댓글만 남겼으면 그 봇 login 이다. 리뷰 체크의 한도(reviewQuota)와 같이 코디네이터 확인으로 대신한다.
@@ -207,9 +207,9 @@ export function botQuotaLogins(data: QuotaNodes, bots: readonly QuotaBot[], head
   const timeline = data.timelineItems ?? []
   const headAt = timeline.findLastIndex((item) => timelineCommit(item) === head)
   if (headAt < 0) return []
-  const sinceHead = new Set(timeline.slice(headAt + 1).flatMap((item) => (item.__typename === 'IssueComment' && item.id ? [item.id] : [])))
+  const sinceHead = new Set(timeline.slice(headAt + 1).flatMap((item) => (item.__typename === "IssueComment" && item.id ? [item.id] : [])))
   return bots.flatMap((bot) => {
-    const mine = (author: QuotaActor) => author?.__typename === 'Bot' && author.login.toLowerCase() === bot.login
+    const mine = (author: QuotaActor) => author?.__typename === "Bot" && author.login.toLowerCase() === bot.login
     const posts = [
       ...data.comments.filter((comment) => mine(comment.author)).map((comment) => ({ at: comment.createdAt, body: comment.body, id: comment.id, review: false })),
       ...data.reviews.filter((review) => mine(review.author) && review.submittedAt).map((review) => ({ at: review.submittedAt as string, body: review.body, id: undefined, review: true })),
@@ -218,9 +218,9 @@ export function botQuotaLogins(data: QuotaNodes, bots: readonly QuotaBot[], head
     if (!last || last.review || !last.id || !sinceHead.has(last.id)) return []
     if (bot.receiptMarker && last.body.split(/\r?\n/).some((line) => line.trim() === bot.receiptMarker)) return []
     if (!reviewQuotaHit(last.body)) return []
-    const requestedAfter = data.comments.some((comment) => comment.author?.__typename !== 'Bot' && Date.parse(comment.createdAt) > Date.parse(last.at) && reviewRequest(comment.body, bot))
+    const requestedAfter = data.comments.some((comment) => comment.author?.__typename !== "Bot" && Date.parse(comment.createdAt) > Date.parse(last.at) && reviewRequest(comment.body, bot))
     // 리뷰어 지정은 댓글이 아니라 타임라인 사건이라 한도 댓글의 타임라인 자리 뒤에서 찾는다
-    const quotaAt = timeline.findLastIndex((item) => item.__typename === 'IssueComment' && item.id === last.id)
+    const quotaAt = timeline.findLastIndex((item) => item.__typename === "IssueComment" && item.id === last.id)
     const assignedAfter = botReviewAssigned(timeline.slice(quotaAt + 1), bot.login)
     return requestedAfter || assignedAfter ? [] : [bot.login]
   })
@@ -233,7 +233,7 @@ function quotaText(text: string): string {
 
 export function reviewQuotaHit(text: string): boolean {
   const lower = quotaText(text)
-  return REVIEW_QUOTA_PHRASES.some((phrase) => (typeof phrase === 'string' ? lower.includes(phrase) : phrase.test(lower)))
+  return REVIEW_QUOTA_PHRASES.some((phrase) => (typeof phrase === "string" ? lower.includes(phrase) : phrase.test(lower)))
 }
 
 // 한도 문구 뒤의 초기화 시각(「resets 6am」 의 6am). 한도 문구가 없거나 시각이 없으면 null 이다.
@@ -267,7 +267,7 @@ export function reviewQuotaCandidates(facts: FactValues, policy: ReadinessPolicy
   const failed = new Set(judgeChecks(source, { required: [], allowFail: policy.allowFail, allowNoChecks: true }).failed)
   return source.filter((row) => {
     const name = (row.name ?? row.context) as unknown
-    return typeof name === 'string' && reviewCheckName(name, names) && failed.has(name)
+    return typeof name === "string" && reviewCheckName(name, names) && failed.has(name)
   })
 }
 
@@ -275,21 +275,21 @@ export function reviewQuotaCandidates(facts: FactValues, policy: ReadinessPolicy
 function ruleNeeds(ctx: Ctx): FactName[] {
   const rules = ctx.policy.requiredRules ?? []
   if (rules.length === 0) return []
-  const first: FactName[] = rules.some((rule) => rule.label !== null) ? ['labels'] : []
+  const first: FactName[] = rules.some((rule) => rule.label !== null) ? ["labels"] : []
   return chain(ctx, first, () => {
-    const labels = value(ctx, 'labels') ?? []
-    return rules.some((rule) => rule.paths !== null && (rule.label === null || labels.includes(rule.label))) ? ['integrationFiles'] : []
+    const labels = value(ctx, "labels") ?? []
+    return rules.some((rule) => rule.paths !== null && (rule.label === null || labels.includes(rule.label))) ? ["integrationFiles"] : []
   })
 }
 
 // 이 HEAD 에서 판정할 필수 체크와 SKIPPED 를 막을 체크(core/checks.ts 의 requiredFor)
 function requiredOf(ctx: Ctx): { required: string[]; skippedFails: string[] } {
-  const ruled = rulesRequire(ctx.policy.requiredRules ?? [], value(ctx, 'labels') ?? null, value(ctx, 'integrationFiles') ?? null)
+  const ruled = rulesRequire(ctx.policy.requiredRules ?? [], value(ctx, "labels") ?? null, value(ctx, "integrationFiles") ?? null)
   return requiredFor(ctx.policy.required, ruled, ctx.policy.blockSkippedRequired === true)
 }
 
 function quotaChecks(ctx: Ctx): string[] {
-  return value(ctx, 'reviewQuota') ?? []
+  return value(ctx, "reviewQuota") ?? []
 }
 
 function quotaNotes(checks: string[]): string[] {
@@ -298,46 +298,46 @@ function quotaNotes(checks: string[]): string[] {
 
 export function missingReviewChecks(facts: FactValues, policy: ReadinessPolicy): string[] {
   const rollup = facts.reviewRollup?.ok ? currentChecks(facts.reviewRollup.value) : []
-  return (policy.review?.checks ?? []).filter((name) => !rollup.some((row) => checkName(row) === name || (checkName(row) === `${name}-run` && row.conclusion !== 'SKIPPED')))
+  return (policy.review?.checks ?? []).filter((name) => !rollup.some((row) => checkName(row) === name || (checkName(row) === `${name}-run` && row.conclusion !== "SKIPPED")))
 }
 
 function quotaReviewChecks(ctx: Ctx): string[] {
-  const inherited = value(ctx, 'inheritedReviewQuota') ?? []
+  const inherited = value(ctx, "inheritedReviewQuota") ?? []
   return [...new Set([...quotaChecks(ctx), ...inherited])].filter((name) => ctx.policy.review?.checks.includes(name))
 }
 
 function reviewPassed(ctx: Ctx): string[] {
   const review = ctx.policy.review as ReviewConfig
-  return review.checks.filter((name) => reviewCheckPassed(value(ctx, 'reviewRollup'), name))
+  return review.checks.filter((name) => reviewCheckPassed(value(ctx, "reviewRollup"), name))
 }
 
 // 조건 표. 순서와 문구는 설계의 「조건 표」 와 같다. 루프만 보는 두 조건은 머지 전 검사와 머지 큐가 쓰지 않아 출력 순서를 끝에 둔다
 export const CONDITIONS: readonly Condition[] = [
   {
-    id: 'draft',
-    kind: 'draft',
-    stage: 'merge',
-    scope: 'light',
+    id: "draft",
+    kind: "draft",
+    stage: "merge",
+    scope: "light",
     evaluate: 1,
     output: 1,
     needs: () => [],
     judge(ctx) {
-      return ctx.pr.draft ? { reasons: [reason(this, 'draft', 'draft PR 이다. Ready 로 바꾸기 전에는 머지하지 않는다', 'draft', 'draft')] } : {}
+      return ctx.pr.draft ? { reasons: [reason(this, "draft", "draft PR 이다. Ready 로 바꾸기 전에는 머지하지 않는다", "draft", "draft")] } : {}
     },
   },
   {
-    id: 'ci',
-    kind: 'ci',
-    stage: 'ready',
-    scope: 'light',
+    id: "ci",
+    kind: "ci",
+    stage: "ready",
+    scope: "light",
     evaluate: 2,
     output: 2,
     // 실패한 리뷰 체크가 있으면 한도인지 본다. 한도 판정을 읽지 못하면 실패 그대로다.
     // 필수 체크 규칙(queue.required_rules)이 있으면 라벨과 바뀐 파일을 읽는다. 읽지 못하면 lookup 이유다
-    needs: (ctx) => chain(ctx, ['checks'], () => [...(reviewQuotaCandidates(ctx.facts, ctx.policy).length > 0 ? (['reviewQuota'] as FactName[]) : []), ...ruleNeeds(ctx)]),
-    tolerates: ['checks', 'reviewQuota'],
+    needs: (ctx) => chain(ctx, ["checks"], () => [...(reviewQuotaCandidates(ctx.facts, ctx.policy).length > 0 ? (["reviewQuota"] as FactName[]) : []), ...ruleNeeds(ctx)]),
+    tolerates: ["checks", "reviewQuota"],
     judge(ctx) {
-      const fact = ctx.facts.checks as Fact<Facts['checks']>
+      const fact = ctx.facts.checks as Fact<Facts["checks"]>
       // 리뷰 계정의 사용 한도로 실패한 리뷰 체크는 막는 실패로 세지 않고 알림 줄로 보인다
       const quota = quotaChecks(ctx)
       // 규칙이 더한 필수 체크는 기존 필수 체크와 같게 판정하고 SKIPPED 도 막는다. 필수 체크는 허용 목록에 있어도 실패를 허용하지 않는다
@@ -346,27 +346,27 @@ export const CONDITIONS: readonly Condition[] = [
       const checks = fact.ok ? judgeChecks(fact.value, { allowNoChecks: ctx.policy.allowNoChecks, required, allowFail, skippedFails }) : null
       const reasons: Reason[] = []
       const failed = checks?.failed.length
-      if (!fact.ok) reasons.push(reason(this, 'lookup', fact.error, 'lookup', fact.wait))
+      if (!fact.ok) reasons.push(reason(this, "lookup", fact.error, "lookup", fact.wait))
       else if (failed !== 0) {
         // 어느 체크가 어떤 결론으로 실패했는지와 로그를 볼 명령을 붙인다(failedChecksText)
-        reasons.push(reason(this, 'ci-failed', failedChecksText(failed ?? 0, checks?.checks ?? null, allowFail, ctx.pr.number, skippedFails), 'ci', 'CI failed'))
+        reasons.push(reason(this, "ci-failed", failedChecksText(failed ?? 0, checks?.checks ?? null, allowFail, ctx.pr.number, skippedFails), "ci", "CI failed"))
       }
       const pending = checks?.pending
       const missing = checks?.missing.length
       if (pending !== 0 || missing !== 0) {
-        const names = missing ? checks?.missing.join(', ') : ''
-        reasons.push(reason(this, 'ci-pending', `체크가 아직 끝나지 않았다(진행 중 ${pending ?? '?'}, 나타나지 않은 필수 체크 ${names || missing?.toString() || '?'})`, 'ci', 'CI pending'))
-      } else if (checks?.state === 'pending') {
-        reasons.push(reason(this, 'ci-none', 'PR 에 CI 체크가 하나도 없다', 'ci', 'CI pending'))
+        const names = missing ? checks?.missing.join(", ") : ""
+        reasons.push(reason(this, "ci-pending", `체크가 아직 끝나지 않았다(진행 중 ${pending ?? "?"}, 나타나지 않은 필수 체크 ${names || missing?.toString() || "?"})`, "ci", "CI pending"))
+      } else if (checks?.state === "pending") {
+        reasons.push(reason(this, "ci-none", "PR 에 CI 체크가 하나도 없다", "ci", "CI pending"))
       }
-      return { reasons, notes: quotaNotes(quota), summary: [`fails=${failed ?? ''}`] }
+      return { reasons, notes: quotaNotes(quota), summary: [`fails=${failed ?? ""}`] }
     },
   },
   {
-    id: 'attempted',
-    kind: 'attempted',
-    stage: 'merge',
-    scope: 'light',
+    id: "attempted",
+    kind: "attempted",
+    stage: "merge",
+    scope: "light",
     evaluate: 3,
     output: 12,
     active: (ctx) => ctx.ask.auto !== undefined,
@@ -374,226 +374,226 @@ export const CONDITIONS: readonly Condition[] = [
     judge(ctx) {
       // 둘 다 「이 HEAD 는 다시 걸지 않는다」 다. 한도 보류는 사람이 봐야 해 그 이유를 먼저 낸다
       if (ctx.ask.auto?.updateLimited) {
-        const text = 'base 합치기 요청 한도로 보류한 HEAD'
-        return { reasons: [reason(this, 'update-limited', text, 'attempted', text)] }
+        const text = "base 합치기 요청 한도로 보류한 HEAD"
+        return { reasons: [reason(this, "update-limited", text, "attempted", text)] }
       }
-      return ctx.ask.auto?.attempted ? { reasons: [reason(this, 'attempted', '이미 건 HEAD', 'attempted', '이미 건 HEAD')] } : {}
+      return ctx.ask.auto?.attempted ? { reasons: [reason(this, "attempted", "이미 건 HEAD", "attempted", "이미 건 HEAD")] } : {}
     },
   },
   {
     // 리뷰 설정이 없으면 루프는 어떤 PR 도 스스로 걸지 않는다. 설정만 보므로 값을 읽는 조건(스레드, PR 조회)보다 먼저 본다(설계 DECISION11)
-    id: 'review-config',
-    kind: 'review',
-    stage: 'merge',
-    scope: 'light',
+    id: "review-config",
+    kind: "review",
+    stage: "merge",
+    scope: "light",
     evaluate: 6,
     output: 13,
     active: (ctx) => ctx.ask.auto !== undefined && ctx.policy.review === null,
     needs: () => [],
     judge() {
-      const text = '자동 머지는 queue.auto_review 의 trusted_bots 나 review_checks 가 필요하다'
-      return { reasons: [reason(this, 'review-config', text, 'review', text)] }
+      const text = "자동 머지는 queue.auto_review 의 trusted_bots 나 review_checks 가 필요하다"
+      return { reasons: [reason(this, "review-config", text, "review", text)] }
     },
   },
   {
-    id: 'threads',
-    kind: 'threads',
-    stage: 'ready',
-    scope: 'light',
+    id: "threads",
+    kind: "threads",
+    stage: "ready",
+    scope: "light",
     evaluate: 7,
     output: 3,
-    needs: () => ['threads'],
+    needs: () => ["threads"],
     judge(ctx) {
-      const count = value(ctx, 'threads') as string
-      const reasons = count === '0' ? [] : [reason(this, 'threads', `미해결 리뷰 스레드 ${count} 개`, 'threads', `미해결 스레드 ${count}`)]
+      const count = value(ctx, "threads") as string
+      const reasons = count === "0" ? [] : [reason(this, "threads", `미해결 리뷰 스레드 ${count} 개`, "threads", `미해결 스레드 ${count}`)]
       return { reasons, summary: [`threads=${count}`] }
     },
   },
   {
-    id: 'review',
-    kind: 'review',
-    stage: 'ready',
-    draftStage: 'merge',
-    scope: 'light',
+    id: "review",
+    kind: "review",
+    stage: "ready",
+    draftStage: "merge",
+    scope: "light",
     evaluate: 9,
     output: 5,
     active: (ctx) => ctx.policy.review !== null || Boolean(ctx.ask.declinedBot?.length),
     // 리뷰 체크가 실패했으면 한도인지도 본다(ci 조건과 같은 값이다)
     needs: (ctx) =>
       ctx.ask.declinedBot?.length
-        ? ['reviewRollup', 'receipts']
-        : chain(ctx, ['reviewRollup'], () => {
+        ? ["reviewRollup", "receipts"]
+        : chain(ctx, ["reviewRollup"], () => {
             if (reviewPassed(ctx).length > 0) return []
-            const names: FactName[] = ctx.policy.review?.trustedBots ? ['receipts'] : []
-            if (reviewQuotaCandidates(ctx.facts, ctx.policy).length > 0) names.push('reviewQuota')
+            const names: FactName[] = ctx.policy.review?.trustedBots ? ["receipts"] : []
+            if (reviewQuotaCandidates(ctx.facts, ctx.policy).length > 0) names.push("reviewQuota")
             if (names.some((name) => ctx.facts[name] === undefined)) return names
-            const got = value(ctx, 'receipts')
+            const got = value(ctx, "receipts")
             const botQuota = got?.quota ?? []
-            if (got && 'receipts' in got && got.receipts.length > 0) return names
-            if (got && botQuota.length === 0 && 'rejected' in got) return names
-            if (quotaReviewChecks(ctx).length === 0 && botQuota.length === 0 && missingReviewChecks(ctx.facts, ctx.policy).length > 0) names.push('inheritedReviewQuota')
-            if (ctx.ask.requireQuotaConfirmation && (quotaReviewChecks(ctx).length > 0 || botQuota.length > 0)) names.push('reviewQuotaConfirmed')
+            if (got && "receipts" in got && got.receipts.length > 0) return names
+            if (got && botQuota.length === 0 && "rejected" in got) return names
+            if (quotaReviewChecks(ctx).length === 0 && botQuota.length === 0 && missingReviewChecks(ctx.facts, ctx.policy).length > 0) names.push("inheritedReviewQuota")
+            if (ctx.ask.requireQuotaConfirmation && (quotaReviewChecks(ctx).length > 0 || botQuota.length > 0)) names.push("reviewQuotaConfirmed")
             return names
           }),
-    tolerates: ['reviewQuota', 'inheritedReviewQuota', 'reviewQuotaConfirmed'],
+    tolerates: ["reviewQuota", "inheritedReviewQuota", "reviewQuotaConfirmed"],
     judge(ctx) {
       const review = ctx.policy.review as ReviewConfig
-      const got = value(ctx, 'receipts')
+      const got = value(ctx, "receipts")
       const notes = got?.notes
       const botQuota = (got?.quota ?? []).map((login) => `봇 ${login}`)
-      if (got && 'rejected' in got && botQuota.length === 0) return { reasons: [reason(this, 'review-wait', got.rejected, 'review', got.rejected)], notes }
+      if (got && "rejected" in got && botQuota.length === 0) return { reasons: [reason(this, "review-wait", got.rejected, "review", got.rejected)], notes }
       const passedChecks = reviewPassed(ctx)
-      const judged = judgeReview({ receipts: got && 'receipts' in got ? got.receipts : [], passedChecks }, review)
-      if (judged.ok) return { basis: judged.basis.join('; '), notes }
+      const judged = judgeReview({ receipts: got && "receipts" in got ? got.receipts : [], passedChecks }, review)
+      if (judged.ok) return { basis: judged.basis.join("; "), notes }
       // 리뷰 체크가 리뷰 계정의 사용 한도로 실패했으면 코디네이터가 diff 를 읽는 것으로 대신한다.
       // 사람 지시 없이 머지를 거는 루프(ask.auto)는 리뷰 없이 머지하지 않도록 막는다
       const quota = [...quotaReviewChecks(ctx), ...botQuota]
       if (quota.length > 0) {
         const quotaNotes = [...(notes ?? []), ...quota.map(reviewQuotaNote)]
         if (ctx.ask.auto === undefined) {
-          if (ctx.ask.requireQuotaConfirmation && value(ctx, 'reviewQuotaConfirmed') !== true) {
+          if (ctx.ask.requireQuotaConfirmation && value(ctx, "reviewQuotaConfirmed") !== true) {
             const text = `코디네이터 확인 필요: 리뷰 계정의 사용 한도. diff 를 읽고 HEAD ${ctx.pr.head} 의 확인 댓글을 남긴다`
-            return { reasons: [reason(this, 'review-quota-unconfirmed', text, 'review', text)], notes: quotaNotes }
+            return { reasons: [reason(this, "review-quota-unconfirmed", text, "review", text)], notes: quotaNotes }
           }
-          return { basis: `review-quota ${quota.join(', ')}`, notes: quotaNotes }
+          return { basis: `review-quota ${quota.join(", ")}`, notes: quotaNotes }
         }
         const checks = quotaReviewChecks(ctx)
         const parts = [
-          ...(checks.length > 0 ? [`리뷰 체크(${checks.join(', ')})가 리뷰 계정의 사용 한도로 실패했다`] : []),
-          ...(botQuota.length > 0 ? [`리뷰 봇(${(got?.quota ?? []).join(', ')})이 사용 한도로 리뷰하지 못했다`] : []),
+          ...(checks.length > 0 ? [`리뷰 체크(${checks.join(", ")})가 리뷰 계정의 사용 한도로 실패했다`] : []),
+          ...(botQuota.length > 0 ? [`리뷰 봇(${(got?.quota ?? []).join(", ")})이 사용 한도로 리뷰하지 못했다`] : []),
         ]
-        const text = `${parts.join('. ')}. 코디네이터가 diff 를 읽고 머지한다`
-        return { reasons: [reason(this, 'review-quota', text, 'review', text)], notes }
+        const text = `${parts.join(". ")}. 코디네이터가 diff 를 읽고 머지한다`
+        return { reasons: [reason(this, "review-quota", text, "review", text)], notes }
       }
-      const sources = [...(review.trustedBots ? ['현재 HEAD 를 확인한 봇 영수증'] : []), ...(review.checks.length > 0 ? [`리뷰 체크(${review.checks.join(', ')}) 성공`] : [])]
-      const text = `HEAD ${short(ctx.pr.head)} 에 ${sources.join('이나 ')}이 없다`
-      return { reasons: [reason(this, 'review-missing', text, 'review', text)], notes }
+      const sources = [...(review.trustedBots ? ["현재 HEAD 를 확인한 봇 영수증"] : []), ...(review.checks.length > 0 ? [`리뷰 체크(${review.checks.join(", ")}) 성공`] : [])]
+      const text = `HEAD ${short(ctx.pr.head)} 에 ${sources.join("이나 ")}이 없다`
+      return { reasons: [reason(this, "review-missing", text, "review", text)], notes }
     },
   },
   {
-    id: 'migration',
-    kind: 'migration',
-    stage: 'ready',
-    scope: 'light',
+    id: "migration",
+    kind: "migration",
+    stage: "ready",
+    scope: "light",
     evaluate: 10,
     output: 7,
     active: (ctx) => Object.keys(ctx.policy.migrationDirs).length > 0,
-    needs: (ctx) => chain(ctx, ['files'], () => (migrationsOf(value(ctx, 'files') ?? [], ctx.policy.migrationDirs).length > 0 ? ['baseMigrations'] : [])),
+    needs: (ctx) => chain(ctx, ["files"], () => (migrationsOf(value(ctx, "files") ?? [], ctx.policy.migrationDirs).length > 0 ? ["baseMigrations"] : [])),
     judge(ctx) {
       const dirs = ctx.policy.migrationDirs
-      const mine = migrationsOf(value(ctx, 'files') ?? [], dirs)
+      const mine = migrationsOf(value(ctx, "files") ?? [], dirs)
       if (mine.length === 0) return {}
-      const base = maxByModule(value(ctx, 'baseMigrations') ?? [], dirs)
+      const base = maxByModule(value(ctx, "baseMigrations") ?? [], dirs)
       return {
         reasons: judgeMigrations(ctx.pr.number, mine, base, []).clashes.map((clash) =>
-          reason(this, 'migration', `${clash.module} ${clash.label}: ${clash.reason}. 기존 예약 인자로 orch queue reserve ... --again --rename 을 실행해 새 번호를 받고 파일 이름을 바꾼다`),
+          reason(this, "migration", `${clash.module} ${clash.label}: ${clash.reason}. 기존 예약 인자로 orch queue reserve ... --again --rename 을 실행해 새 번호를 받고 파일 이름을 바꾼다`),
         ),
       }
     },
   },
   {
-    id: 'conflict',
-    kind: 'conflict',
-    stage: 'ready',
-    scope: 'full',
+    id: "conflict",
+    kind: "conflict",
+    stage: "ready",
+    scope: "full",
     evaluate: 11,
     output: 4,
-    needs: () => ['mergeable'],
+    needs: () => ["mergeable"],
     judge(ctx) {
-      const m = value(ctx, 'mergeable') ?? ''
+      const m = value(ctx, "mergeable") ?? ""
       const reasons =
-        m === 'CONFLICTING'
-          ? [reason(this, 'conflict', `base(${ctx.pr.base}) 와 충돌한다(mergeable=CONFLICTING)`)]
-          : m !== 'MERGEABLE'
-            ? [reason(this, 'mergeable', `mergeable=${m || '조회 실패'}`, 'mergeable')]
+        m === "CONFLICTING"
+          ? [reason(this, "conflict", `base(${ctx.pr.base}) 와 충돌한다(mergeable=CONFLICTING)`)]
+          : m !== "MERGEABLE"
+            ? [reason(this, "mergeable", `mergeable=${m || "조회 실패"}`, "mergeable")]
             : []
       return { reasons, summary: [`mergeable=${m}`] }
     },
   },
   {
-    id: 'evidence',
-    kind: 'evidence',
-    stage: 'ready',
-    scope: 'full',
+    id: "evidence",
+    kind: "evidence",
+    stage: "ready",
+    scope: "full",
     evaluate: 12,
     output: 6,
     // 본문은 규칙이 없어도 읽는다. 읽는 사이 HEAD 가 바뀌었는지도 이 값으로 본다
     needs: (ctx) =>
-      chain(ctx, ['body'], () => {
+      chain(ctx, ["body"], () => {
         const rules = ctx.policy.integrationRules
         if (rules.length === 0) return []
-        return chain(ctx, ['integrationFiles'], () => (evidenceCandidates(ctx).length > 0 ? ['acceptedCommits'] : []))
+        return chain(ctx, ["integrationFiles"], () => (evidenceCandidates(ctx).length > 0 ? ["acceptedCommits"] : []))
       }),
     judge(ctx) {
       const rules = ctx.policy.integrationRules
       if (rules.length === 0) return {}
-      const accepted = new Set(value(ctx, 'acceptedCommits') ?? [])
-      const needs = integrationNeeds(value(ctx, 'integrationFiles') ?? [], rules)
-      const judged = integrationProblems(value(ctx, 'body') ?? '', ctx.pr.head, needs, (commit) => accepted.has(commit))
-      return { reasons: judged.reasons.map((text) => reason(this, 'evidence', text)), notes: judged.notes }
+      const accepted = new Set(value(ctx, "acceptedCommits") ?? [])
+      const needs = integrationNeeds(value(ctx, "integrationFiles") ?? [], rules)
+      const judged = integrationProblems(value(ctx, "body") ?? "", ctx.pr.head, needs, (commit) => accepted.has(commit))
+      return { reasons: judged.reasons.map((text) => reason(this, "evidence", text)), notes: judged.notes }
     },
   },
   {
-    id: 'plan',
-    kind: 'plan',
-    stage: 'ready',
-    scope: 'full',
+    id: "plan",
+    kind: "plan",
+    stage: "ready",
+    scope: "full",
     evaluate: 14,
     output: 14,
-    needs: () => ['newPlanDirs'],
+    needs: () => ["newPlanDirs"],
     judge(ctx) {
-      const dirs = value(ctx, 'newPlanDirs') ?? []
-      return { reasons: dirs.map((dir) => reason(this, 'new-plan-dir', `${dir}: 계획 폴더는 PR 에 넣지 않는다`)) }
+      const dirs = value(ctx, "newPlanDirs") ?? []
+      return { reasons: dirs.map((dir) => reason(this, "new-plan-dir", `${dir}: 계획 폴더는 PR 에 넣지 않는다`)) }
     },
   },
   {
     // 이슈를 연결한 항목의 PR 은 본문에 그 이슈 링크가 있어야 하고 닫는 낱말로 가리키면 안 된다. 사람이 넘기는 허용이 없다(닫는 낱말을 넘기면 머지가 이슈를 닫는다)
-    id: 'issue-ref',
-    kind: 'issue',
-    stage: 'ready',
-    scope: 'light',
+    id: "issue-ref",
+    kind: "issue",
+    stage: "ready",
+    scope: "light",
     evaluate: 15,
     output: 15,
-    needs: (ctx) => chain(ctx, ['boardItems'], () => (prIssue(ctx) ? ['body', 'issueLink'] : [])),
+    needs: (ctx) => chain(ctx, ["boardItems"], () => (prIssue(ctx) ? ["body", "issueLink"] : [])),
     judge(ctx) {
       if (!prIssue(ctx)) return {}
-      const link = value(ctx, 'issueLink') as Facts['issueLink']
+      const link = value(ctx, "issueLink") as Facts["issueLink"]
       const exempt = link.linkedAt !== null && Date.parse(link.prCreatedAt) < Date.parse(link.linkedAt)
-      return { reasons: prIssueProblems(value(ctx, 'body') ?? '', link.issue, { exempt }).map((text) => reason(this, 'issue-ref', text, 'issue', `이슈 참조: ${text}`)) }
+      return { reasons: prIssueProblems(value(ctx, "body") ?? "", link.issue, { exempt }).map((text) => reason(this, "issue-ref", text, "issue", `이슈 참조: ${text}`)) }
     },
   },
   {
     // 공개 지식 경로(docs/knowledge/public/)를 바꾼 PR 은 최신 base 와 합친 내용이 공개 규칙을 지켜야 한다. 검사하지 못해도 막는다
-    id: 'public-knowledge',
-    kind: 'public',
-    stage: 'ready',
-    scope: 'light',
+    id: "public-knowledge",
+    kind: "public",
+    stage: "ready",
+    scope: "light",
     evaluate: 16,
     output: 16,
     active: (ctx) => ctx.policy.publicKnowledge === true,
-    needs: (ctx) => chain(ctx, ['integrationFiles'], () => ((value(ctx, 'integrationFiles') ?? []).some(underPublic) ? ['publicMerge'] : [])),
+    needs: (ctx) => chain(ctx, ["integrationFiles"], () => ((value(ctx, "integrationFiles") ?? []).some(underPublic) ? ["publicMerge"] : [])),
     judge(ctx) {
-      if (!(value(ctx, 'integrationFiles') ?? []).some(underPublic)) return {}
-      const problem = value(ctx, 'publicMerge')
-      return problem ? { reasons: [reason(this, 'public-knowledge', problem)] } : {}
+      if (!(value(ctx, "integrationFiles") ?? []).some(underPublic)) return {}
+      const problem = value(ctx, "publicMerge")
+      return problem ? { reasons: [reason(this, "public-knowledge", problem)] } : {}
     },
   },
   {
-    id: 'private',
-    kind: 'private',
-    stage: 'ready',
-    scope: 'full',
+    id: "private",
+    kind: "private",
+    stage: "ready",
+    scope: "full",
     evaluate: 13,
     output: 8,
     active: (ctx) => ctx.policy.privateWords,
     // 본문은 있으면 함께 본다. 읽지 못했으면 댓글만 본다(본문의 조회 실패는 evidence 자리에 한 번 낸다)
-    needs: () => ['body', 'privateWords'],
-    tolerates: ['body'],
+    needs: () => ["body", "privateWords"],
+    tolerates: ["body"],
     judge(ctx) {
-      const found = value(ctx, 'privateWords') as Facts['privateWords']
+      const found = value(ctx, "privateWords") as Facts["privateWords"]
       const reasons: Reason[] = []
-      if (found.findings !== null) reasons.push(reason(this, 'private', `비공개 낱말 목록의 낱말이 있다(값은 보이지 않는다): ${found.findings}. 그 글을 고친 뒤 다시 건다`))
-      if (found.failed.length > 0) reasons.push(reason(this, 'lookup', `비공개 낱말 검사: ${found.failed.join(', ')} 조회 실패`, 'lookup'))
+      if (found.findings !== null) reasons.push(reason(this, "private", `비공개 낱말 목록의 낱말이 있다(값은 보이지 않는다): ${found.findings}. 그 글을 고친 뒤 다시 건다`))
+      if (found.failed.length > 0) reasons.push(reason(this, "lookup", `비공개 낱말 검사: ${found.failed.join(", ")} 조회 실패`, "lookup"))
       return { reasons }
     },
   },
@@ -603,41 +603,41 @@ export const CONDITIONS: readonly Condition[] = [
 export function prIssueOf(items: readonly BoardItem[], pr: ReadinessPr): { id: string; issue: string } | null {
   // 여러 저장소가 보드를 함께 쓰면 같은 PR 번호가 겹친다. 이슈는 기능 폴더 저장소의 것이므로 다른 저장소 이슈가 붙은 항목을
   // 먼저 빼고 PR 과 브랜치로 찾는다. 그래야 다른 저장소의 번호 일치 항목이 이 저장소 항목의 브랜치 찾기를 가리지 않는다
-  const slug = pr.repository?.replace(/^[^/]+\//, '').toLowerCase()
+  const slug = pr.repository?.replace(/^[^/]+\//, "").toLowerCase()
   const sameRepo = (url: string) => !slug || url.toLowerCase().startsWith(`https://github.com/${slug}/issues/`)
-  const scoped = items.filter((item) => !(typeof item.issue === 'string' && item.issue && !sameRepo(item.issue)))
+  const scoped = items.filter((item) => !(typeof item.issue === "string" && item.issue && !sameRepo(item.issue)))
   const ids = new Set(matchBoardItems(scoped, String(pr.number), pr.branch, null)?.ids ?? [])
-  const found = scoped.find((item) => ids.has(boardId(item)) && typeof item.issue === 'string' && item.issue)
+  const found = scoped.find((item) => ids.has(boardId(item)) && typeof item.issue === "string" && item.issue)
   return found ? { id: boardId(found), issue: String(found.issue) } : null
 }
 
 function prIssue(ctx: Ctx): string | null {
-  return prIssueOf(value(ctx, 'boardItems') ?? [], ctx.pr)?.issue ?? null
+  return prIssueOf(value(ctx, "boardItems") ?? [], ctx.pr)?.issue ?? null
 }
 
 function evidenceCandidates(ctx: Ctx): string[] {
-  const needs = integrationNeeds(value(ctx, 'integrationFiles') ?? [], ctx.policy.integrationRules)
-  return integrationCandidates(value(ctx, 'body') ?? '', ctx.pr.head, needs)
+  const needs = integrationNeeds(value(ctx, "integrationFiles") ?? [], ctx.policy.integrationRules)
+  return integrationCandidates(value(ctx, "body") ?? "", ctx.pr.head, needs)
 }
 
 // acceptedCommits 를 읽을 때 확인할 커밋. lib 가 이 커밋만 git 으로 확인한다
 export function acceptedCandidates(snapshot: ReadinessSnapshot, policy: ReadinessPolicy): string[] {
-  return evidenceCandidates({ pr: snapshot.pr, facts: snapshot.facts, policy, ask: { scope: 'full' } })
+  return evidenceCandidates({ pr: snapshot.pr, facts: snapshot.facts, policy, ask: { scope: "full" } })
 }
 
 // 읽은 HEAD 가 판단 대상과 다른 값. 없으면 null. 어느 값에서 걸려도 문구는 하나다
 export function changedHead(snapshot: ReadinessSnapshot): Reason | null {
   for (const fact of Object.values(snapshot.facts) as (Fact<unknown> | undefined)[]) {
     if (!fact?.ok || fact.head === undefined || fact.head === snapshot.pr.head) continue
-    const text = `검사 중 HEAD 가 바뀌었다 checked=${short(snapshot.pr.head)} now=${short(fact.head) || '?'}`
-    return { code: 'head', kind: 'head', stage: 'ready', text, wait: 'HEAD 가 바뀌었다' }
+    const text = `검사 중 HEAD 가 바뀌었다 checked=${short(snapshot.pr.head)} now=${short(fact.head) || "?"}`
+    return { code: "head", kind: "head", stage: "ready", text, wait: "HEAD 가 바뀌었다" }
   }
   return null
 }
 
 function inAsk(cond: Condition, ctx: Ctx): boolean {
   const { ask } = ctx
-  if (ask.scope === 'light' && cond.scope === 'full') return false
+  if (ask.scope === "light" && cond.scope === "full") return false
   if (ask.only && !ask.only.includes(cond.kind)) return false
   if (ask.skip?.includes(cond.kind)) return false
   return cond.active ? cond.active(ctx) : true
@@ -647,7 +647,7 @@ function inAsk(cond: Condition, ctx: Ctx): boolean {
 export function judgeReadiness(snapshot: ReadinessSnapshot, policy: ReadinessPolicy, ask: ReadinessAsk): Judged {
   const ctx: Ctx = { pr: snapshot.pr, facts: snapshot.facts, policy, ask }
   const head = changedHead(snapshot)
-  if (head) return { reasons: [head], need: [], notes: [], summary: '', basis: null }
+  if (head) return { reasons: [head], need: [], notes: [], summary: "", basis: null }
   const conditions = CONDITIONS.filter((cond) => inAsk(cond, ctx)).sort((a, b) => a.evaluate - b.evaluate)
   const need: FactName[] = []
   const found: { output: number; reason: Reason }[] = []
@@ -669,7 +669,7 @@ export function judgeReadiness(snapshot: ReadinessSnapshot, policy: ReadinessPol
       for (const name of failed) {
         const fact = ctx.facts[name] as { ok: false; error: string; wait?: string }
         const before = lookups.get(name)
-        if (!before || before.output > cond.output) lookups.set(name, { output: cond.output, reason: reason(cond, 'lookup', fact.error, 'lookup', fact.wait) })
+        if (!before || before.output > cond.output) lookups.set(name, { output: cond.output, reason: reason(cond, "lookup", fact.error, "lookup", fact.wait) })
       }
       if (ask.stopAtFirst) break
       continue
@@ -696,14 +696,14 @@ export function judgeReadiness(snapshot: ReadinessSnapshot, policy: ReadinessPol
     notes: [...new Set(byOutput(notes).map((row) => row.note))],
     summary: byOutput(summary)
       .map((row) => row.fact)
-      .join(' '),
+      .join(" "),
     basis,
   }
 }
 
 // ready 단계 이유가 있으면 「준비됨」 을 알리지 않는다
 export function blocksReady(readiness: { reasons: Reason[] }): boolean {
-  return readiness.reasons.some((r) => r.stage === 'ready')
+  return readiness.reasons.some((r) => r.stage === "ready")
 }
 
 // 이유가 하나라도 있으면 지금 머지하지 않는다
@@ -712,26 +712,26 @@ export function blocksMerge(readiness: { reasons: Reason[] }): boolean {
 }
 
 // rows 는 브랜치로 찾은 항목 가운데 worker 줄로 찾은 것의 항목 id → 그 줄의 워크트리다. 줄로 찾은 항목이 없으면 이 칸이 없다
-export type BoardMatch = { by: 'pr' | 'branch'; ids: string[]; rows?: Record<string, string> }
+export type BoardMatch = { by: "pr" | "branch"; ids: string[]; rows?: Record<string, string> }
 
 function boardId(item: BoardItem): string {
-  return typeof item.id === 'string' ? item.id : JSON.stringify(item.id)
+  return typeof item.id === "string" ? item.id : JSON.stringify(item.id)
 }
 
 // 그 PR 의 보드 항목. 규칙은 lib/board/board.ts 의 findBoardItems 머리 주석이 설명한다. 이미 읽은 항목 목록을 받는다
 export function matchBoardItems(all: readonly BoardItem[], pr: string, branch: string, worktree: string | null): BoardMatch | null {
-  const items = all.filter((i) => typeof i === 'object' && i !== null && !Array.isArray(i) && Boolean(i.id))
+  const items = all.filter((i) => typeof i === "object" && i !== null && !Array.isArray(i) && Boolean(i.id))
   // pr 칸에 들었거나 구현·후속 줄의 pr 이 그 PR 인 항목(리뷰·검증 줄의 pr 은 대상 PR 이라 보지 않는다). 줄만 저장된 부분 실패 뒤 다시 돌려도 찾는다
-  const byPr = items.filter((i) => prNumbers(i.pr).has(pr) || boardWorkerRows(i).some((one) => (one.role === 'impl' || one.role === 'follow') && prNumbers(one.pr).has(pr)))
-  if (byPr.length > 0) return { by: 'pr', ids: byPr.map(boardId) }
-  const open = (i: BoardItem) => i.status !== 'done' && !prNumbers(i['merged-pr']).has(pr)
+  const byPr = items.filter((i) => prNumbers(i.pr).has(pr) || boardWorkerRows(i).some((one) => (one.role === "impl" || one.role === "follow") && prNumbers(one.pr).has(pr)))
+  if (byPr.length > 0) return { by: "pr", ids: byPr.map(boardId) }
+  const open = (i: BoardItem) => i.status !== "done" && !prNumbers(i["merged-pr"]).has(pr)
   const byBranch = items.filter((i) => prNumbers(i.pr).size === 0 && open(i) && ((branch && i.branch === branch) || (worktree && i.worktree === worktree)))
   // 일치하는 구현·후속 줄(pr 이 빔)이 있으면 그 줄의 워크트리를 rows 에 담는다. 항목을 대표 칸으로 찾았어도 같다
   const rows: Record<string, string> = {}
   const rowOf = (i: BoardItem) =>
     boardWorkerRows(i)
-      .filter((one) => (one.role === 'impl' || one.role === 'follow') && prNumbers(one.pr).size === 0 && ((branch && one.branch === branch) || (worktree && one.worktree === worktree)))
-      .sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? '')))
+      .filter((one) => (one.role === "impl" || one.role === "follow") && prNumbers(one.pr).size === 0 && ((branch && one.branch === branch) || (worktree && one.worktree === worktree)))
+      .sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? "")))
       .at(-1)
   const byRow = items.filter((i) => open(i) && !byBranch.includes(i) && rowOf(i) !== undefined)
   for (const i of [...byBranch, ...byRow]) {
@@ -739,5 +739,5 @@ export function matchBoardItems(all: readonly BoardItem[], pr: string, branch: s
     if (row) rows[boardId(i)] = row.worktree
   }
   const ids = [...byBranch, ...byRow].map(boardId)
-  return ids.length > 0 ? { by: 'branch', ids, ...(Object.keys(rows).length > 0 ? { rows } : {}) } : null
+  return ids.length > 0 ? { by: "branch", ids, ...(Object.keys(rows).length > 0 ? { rows } : {}) } : null
 }

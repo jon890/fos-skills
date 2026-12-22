@@ -38,11 +38,11 @@
 // 같은 변경에서 새 파일을 만들면서 그 안에 자기가 버리는 이름을 쓴 경우가 이 틈에 들어간다.
 //
 
-import { readdirSync } from 'node:fs'
-import { capture, isMain, readTextReplace, write } from './io.ts'
-import { pyPathCompare, pySplitLines, pyStrCompare, pyStrip } from './kit/py.ts'
-import { exists, isDir, isFile, pathName, pathParent, pathParts, pjoin, pyPath, pyResolve, relativeTo, walk } from './pylike.ts'
-import { resolveScope, takeScope, ValueError } from './target_files.ts'
+import { readdirSync } from "node:fs"
+import { capture, isMain, readTextReplace, write } from "./io.ts"
+import { pyPathCompare, pySplitLines, pyStrCompare, pyStrip } from "./kit/py.ts"
+import { exists, isDir, isFile, pathName, pathParent, pathParts, pjoin, pyPath, pyResolve, relativeTo, walk } from "./pylike.ts"
+import { resolveScope, takeScope, ValueError } from "./target_files.ts"
 
 const USAGE = `\`SKILL.md\` 를 고치고 그것이 위임한 참조 문서를 안 고친 경우를 찾는다.
 
@@ -83,7 +83,7 @@ const USAGE = `\`SKILL.md\` 를 고치고 그것이 위임한 참조 문서를 �
 같은 변경에서 새 파일을 만들면서 그 안에 자기가 버리는 이름을 쓴 경우가 이 틈에 들어간다.
 `
 
-const PRUNE = new Set(['.git', '.omx', 'node_modules', 'data', 'private', 'sources', 'tasks'])
+const PRUNE = new Set([".git", ".omx", "node_modules", "data", "private", "sources", "tasks"])
 
 // diff 줄은 `-` 마커 뒤에 리스트 마커가 또 붙는다 (`-- **이름**...`).
 // 마커를 먼저 벗겨야 헤딩과 굵은 라벨이 줄 머리에 온다.
@@ -92,32 +92,32 @@ const LABEL = /^(?:#{2,4} (.+)|\*\*([^*]+)\*\*)/u
 const PAREN_TAIL = / *\(.*\)$/u
 
 function git(repo: string, ...args: string[]) {
-  const done = capture(['git', ...args], { cwd: repo })
-  if (done.missing) throw new Error('git 을 찾을 수 없다')
+  const done = capture(["git", ...args], { cwd: repo })
+  if (done.missing) throw new Error("git 을 찾을 수 없다")
   return done
 }
 
 // 그 경로가 기준 대비 바뀌었는가
 function changed(repo: string, base: string, path: string): boolean {
-  return git(repo, 'diff', '--quiet', base, '--', path).code !== 0
+  return git(repo, "diff", "--quiet", base, "--", path).code !== 0
 }
 
 // 기준 커밋에 그 파일이 있었는가
 function existsIn(repo: string, base: string, path: string): boolean {
-  return git(repo, 'cat-file', '-e', `${base}:${path}`).code === 0
+  return git(repo, "cat-file", "-e", `${base}:${path}`).code === 0
 }
 
 // `SKILL.md` 에서 사라진 헤딩과 굵은 라벨
 function removedLabels(repo: string, base: string, md: string): string[] {
   // `-` 줄만 읽으므로 맥락 줄 없이(-U0) 받는다. 지운 줄은 맥락 줄 수와 상관없이 같다
-  const diff = git(repo, 'diff', '-U0', base, '--', md).stdout
+  const diff = git(repo, "diff", "-U0", base, "--", md).stdout
   const found = new Set<string>()
   for (const line of pySplitLines(diff)) {
-    if (!line.startsWith('-') || line.startsWith('---')) continue
-    const text = line.slice(1).replace(LIST_MARKER, '')
+    if (!line.startsWith("-") || line.startsWith("---")) continue
+    const text = line.slice(1).replace(LIST_MARKER, "")
     const m = LABEL.exec(text)
     if (!m) continue
-    found.add(pyStrip((m[1] ?? m[2]).replace(PAREN_TAIL, '')))
+    found.add(pyStrip((m[1] ?? m[2]).replace(PAREN_TAIL, "")))
   }
   return [...found].sort(pyStrCompare)
 }
@@ -125,10 +125,10 @@ function removedLabels(repo: string, base: string, md: string): string[] {
 // 가지치기할 디렉터리를 빼고 `SKILL.md` 를 모은다
 function skillFiles(repo: string, scope: string | null): string[] {
   const start = scope ?? repo
-  if (isFile(start)) return pathName(start) === 'SKILL.md' ? [start] : []
+  if (isFile(start)) return pathName(start) === "SKILL.md" ? [start] : []
   const out: string[] = []
   for (const step of walk(start)) {
-    const path = pjoin(step.current, 'SKILL.md')
+    const path = pjoin(step.current, "SKILL.md")
     if (!exists(path)) continue
     if (pathParts(relativeTo(path, repo)).some((part) => PRUNE.has(part))) continue
     out.push(path)
@@ -139,7 +139,7 @@ function skillFiles(repo: string, scope: string | null): string[] {
 // refs 폴더 바로 아래 *.md 를 이름순으로 낸다
 function referenceDocs(refs: string): string[] {
   return readdirSync(refs)
-    .filter((name) => name.endsWith('.md'))
+    .filter((name) => name.endsWith(".md"))
     .map((name) => pjoin(refs, name))
     .sort(pyPathCompare)
 }
@@ -159,7 +159,7 @@ export function main(argv: string[]): number {
     return 2
   }
   const given = pyPath(rest[0])
-  const base = rest.length > 1 ? rest[1] : 'HEAD'
+  const base = rest.length > 1 ? rest[1] : "HEAD"
   if (!isDir(given)) {
     write(2, `대상 저장소가 없다: ${given}\n`)
     return 2
@@ -177,7 +177,7 @@ export function main(argv: string[]): number {
   let scanned = 0
   const findings: string[] = []
   for (const md of skillFiles(repo, scope)) {
-    const refs = pjoin(pathParent(md), 'references')
+    const refs = pjoin(pathParent(md), "references")
     if (!isDir(refs)) continue
     const rel = relativeTo(md, repo)
     if (!changed(repo, base, rel)) continue
@@ -205,7 +205,7 @@ export function main(argv: string[]): number {
       // 그 단어를 우연히 담은 무관한 문서가 매번 오탐으로 걸린다.
       const stale = owners.filter((p) => !changed(repo, base, relativeTo(p, repo)))
       if (stale.length === owners.length) {
-        const paths = stale.map((p) => `./${relativeTo(p, repo)}`).join(' ')
+        const paths = stale.map((p) => `./${relativeTo(p, repo)}`).join(" ")
         findings.push(`DRIFT: ./${rel} 에서 "${label}" 을 바꿨는데 참조 문서가 그대로다 — ${paths}`)
       }
     }
@@ -217,8 +217,8 @@ export function main(argv: string[]): number {
   // 0 으로 끝내면 아무것도 보지 않은 실행이 통과로 기록된다 (실측).
   if (scanned === 0) {
     write(2, `검사 대상 없음 — 기준 '${base}' 대비 변경된 SKILL.md 가 하나도 없다.\n`)
-    write(2, '기준을 바꾸거나 변경을 커밋한 뒤 다시 돌린다.\n')
-    write(2, '다른 지침의 절 참조는 check_references.ts 가 본다.\n')
+    write(2, "기준을 바꾸거나 변경을 커밋한 뒤 다시 돌린다.\n")
+    write(2, "다른 지침의 절 참조는 check_references.ts 가 본다.\n")
     return 2
   }
 

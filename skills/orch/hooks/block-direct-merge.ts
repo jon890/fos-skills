@@ -23,22 +23,22 @@
 //
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
 
-import { git } from '../scripts/lib/git.ts'
-import { createRoot, repoUsesOrch, resolvePath } from './lib/worktree-path.ts'
-import { commandCall, directRun, hookInvocation, mask, pieces, stripHeredocs, stripRedirects } from './shell-text.ts'
+import { git } from "../scripts/lib/git.ts"
+import { createRoot, repoUsesOrch, resolvePath } from "./lib/worktree-path.ts"
+import { commandCall, directRun, hookInvocation, mask, pieces, stripHeredocs, stripRedirects } from "./shell-text.ts"
 
 const PULL_URL = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/\d+/
-const PIPE = new Set<string | null | undefined>(['|', '|&'])
+const PIPE = new Set<string | null | undefined>(["|", "|&"])
 // 다음 낱말을 값으로 받는 gh pr merge 의 옵션. 짧은 옵션은 `-sb` 처럼 값 없는 옵션 뒤에 묶일 수 있다
 const VALUE_FLAG = /^(?:--(?:body|body-file|subject|author-email|match-head-commit)|-[dmrs]*[bFtA])$/
-const NOT_MERGING = new Set(['--help', '-h', '--disable-auto'])
+const NOT_MERGING = new Set(["--help", "-h", "--disable-auto"])
 
 const REASON =
-  'orch: 이 저장소의 PR 은 `gh pr merge` 로 직접 머지하지 않는다. CI 와 리뷰 검사, 머지 뒤 마무리를 건너뛴다. ' +
-  '코디네이터는 `orch queue merge <PR 번호>` 를 Bash 도구의 run_in_background 로 건다. 다른 폴더의 저장소면 `--repo <경로>` 를 붙인다. CI 는 머지 큐가 기다린다. ' +
-  'worker 는 머지하지 않고 `orch worker report --ready <PR 번호>` 로 알린다. ' +
-  '`.orch` 가 없는 다른 저장소의 PR 이면 변수 없이 `cd <경로> && gh pr merge ...` 나 `--repo <owner/repo>` 로 적는다. ' +
-  '머지 큐가 머지하지 않으면 그 이유를 풀고, 그래도 직접 머지해야 하면 사용자에게 맡긴다.'
+  "orch: 이 저장소의 PR 은 `gh pr merge` 로 직접 머지하지 않는다. CI 와 리뷰 검사, 머지 뒤 마무리를 건너뛴다. " +
+  "코디네이터는 `orch queue merge <PR 번호>` 를 Bash 도구의 run_in_background 로 건다. 다른 폴더의 저장소면 `--repo <경로>` 를 붙인다. CI 는 머지 큐가 기다린다. " +
+  "worker 는 머지하지 않고 `orch worker report --ready <PR 번호>` 로 알린다. " +
+  "`.orch` 가 없는 다른 저장소의 PR 이면 변수 없이 `cd <경로> && gh pr merge ...` 나 `--repo <owner/repo>` 로 적는다. " +
+  "머지 큐가 머지하지 않으면 그 이유를 풀고, 그래도 직접 머지해야 하면 사용자에게 맡긴다."
 
 // 원격 주소나 [HOST/]OWNER/REPO 의 끝 두 조각. GitHub 은 대소문자를 구분하지 않는다
 function slugOf(value: string): string | null {
@@ -58,10 +58,10 @@ function mergeCall(args: string[]): MergeCall | null {
     else if (/^(?:--repo|-[dmrs]*R)$/.test(word)) repo = args[++i]
     else if (VALUE_FLAG.test(word)) i++
     else if (NOT_MERGING.has(word)) return null
-    else if (!word.startsWith('-')) positionals.push(word)
+    else if (!word.startsWith("-")) positionals.push(word)
   }
-  if (positionals[0] !== 'pr' || positionals[1] !== 'merge') return null
-  const pull = PULL_URL.exec(positionals[2] ?? '')
+  if (positionals[0] !== "pr" || positionals[1] !== "merge") return null
+  const pull = PULL_URL.exec(positionals[2] ?? "")
   if (pull) return { named: pull[1].toLowerCase() }
   return { named: repo && !/[$`]/.test(repo) ? slugOf(repo) : null }
 }
@@ -70,14 +70,14 @@ function bypassesQueue(dir: string, named: string | null): boolean {
   const root = createRoot(dir)
   if (!root || !repoUsesOrch(root)) return false
   if (named === null) return true
-  const origin = git(root, ['remote', 'get-url', 'origin'], { timeoutMs: 3_000 })
+  const origin = git(root, ["remote", "get-url", "origin"], { timeoutMs: 3_000 })
   return origin.code === 0 && slugOf(origin.stdout) === named
 }
 
 // cd 의 옵션(-L, -P, -e, -@)과 `--` 를 건너뛴 첫 인자. `cd -` 의 `-` 는 옵션이 아니다
 function cdTarget(args: string[]): string | undefined {
   const at = args.findIndex((word) => !/^-[LPe@]+$/.test(word))
-  return args[at] === '--' ? args[at + 1] : args[at]
+  return args[at] === "--" ? args[at + 1] : args[at]
 }
 
 export function mergesDirectly(command: string, cwd: string): boolean {
@@ -85,14 +85,14 @@ export function mergesDirectly(command: string, cwd: string): boolean {
   const masked = mask(text)
   const parts = pieces(masked)
   // 변수처럼 대상을 모르면 세션 폴더로 본다
-  const move = (dir: string, target: string | undefined) => (!target || target === '-' || /[$`]/.test(target) ? cwd : resolvePath(dir, target))
+  const move = (dir: string, target: string | undefined) => (!target || target === "-" || /[$`]/.test(target) ? cwd : resolvePath(dir, target))
   // now 는 지금 명령이 돌 수 있는 폴더, before 는 이어 온 `&&` 가운데 하나가 실패했을 때 남아 있을 폴더다
   let now = new Set([cwd])
   let before = new Set<string>()
   // 열린 괄호마다 들어가기 전의 상태를 쌓아 두고, 닫힐 때 되돌린다
   const outer: [Set<string>, Set<string>][] = []
   for (const [index, { join, start, end }] of parts.entries()) {
-    if (join !== '&&' && !PIPE.has(join)) {
+    if (join !== "&&" && !PIPE.has(join)) {
       now = new Set([...now, ...before])
       before = new Set()
     }
@@ -100,16 +100,16 @@ export function mergesDirectly(command: string, cwd: string): boolean {
     for (const _ of shape.matchAll(/\(/g)) outer.push([now, before])
     // 가린 글에서 주석은 공백이다. 조각 끝의 주석을 떼어 주석 속 --help 를 옵션으로 읽지 않는다
     const { words, chdirs } = commandCall(text.slice(start, start + shape.trimEnd().length))
-    if (words[0] === 'cd') {
+    if (words[0] === "cd") {
       const target = cdTarget(words.slice(1))
       const moved = [...now].map((dir) => move(dir, target))
       // 파이프에 물린 cd 는 subshell 에서 돌아 뒤 명령의 폴더를 바꾸지 않는다
       if (!PIPE.has(join) && !PIPE.has(parts[index + 1]?.join)) {
         // `a || cd X` 는 cd 없이도 성공해 이어진 `&&` 뒤가 원래 폴더에서 돌 수 있다
         before = new Set([...before, ...now])
-        now = new Set(join === '||' ? [...now, ...moved] : moved)
+        now = new Set(join === "||" ? [...now, ...moved] : moved)
       }
-    } else if (/(?:^|\/)gh$/.test(words[0] ?? '')) {
+    } else if (/(?:^|\/)gh$/.test(words[0] ?? "")) {
       const call = mergeCall(words.slice(1))
       if (call && [...now].some((dir) => bypassesQueue(chdirs.reduce(move, dir), call.named))) return true
     }
@@ -122,8 +122,8 @@ export function mergesDirectly(command: string, cwd: string): boolean {
 export function main(readInput?: () => string): number {
   const invocation = hookInvocation(readInput?.())
   if (invocation && mergesDirectly(invocation.command, invocation.cwd)) {
-    const decision = { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: REASON }
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + '\n')
+    const decision = { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: REASON }
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + "\n")
   }
   return 0
 }

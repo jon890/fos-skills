@@ -23,21 +23,21 @@
 // 사용처: loop/lifecycle.ts(loop start), loop/takeover.ts, lib/coordinator/requests.ts(받는 메인과 답 대상), status/orch-status.ts,
 //     request/orch-request.ts(resolveReceiver), worker/launch-worker.ts(resolveRepoArg).
 
-import { statSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import { judgeMain, liveTerminal, loopHeldMain } from '../../core/main-coordinator.ts'
-import type { MainVerdict, TerminalFact } from '../../core/main-coordinator.ts'
-import { loadConfig } from '../config.ts'
-import { real } from '../fs.ts'
-import { git, mainCheckout } from '../git.ts'
-import { isRegistered, loopStatus, readLoop, registeredRuns } from './loop.ts'
-import { orcaJson } from '../orca.ts'
+import { statSync } from "node:fs"
+import { homedir } from "node:os"
+import { basename, dirname, isAbsolute, join, resolve } from "node:path"
+import { judgeMain, liveTerminal, loopHeldMain } from "../../core/main-coordinator.ts"
+import type { MainVerdict, TerminalFact } from "../../core/main-coordinator.ts"
+import { loadConfig } from "../config.ts"
+import { real } from "../fs.ts"
+import { git, mainCheckout } from "../git.ts"
+import { isRegistered, loopStatus, readLoop, registeredRuns } from "./loop.ts"
+import { orcaJson } from "../orca.ts"
 
 type Json = Record<string, unknown>
-export type MainResult = MainVerdict | { kind: 'unknown'; error: string }
+export type MainResult = MainVerdict | { kind: "unknown"; error: string }
 
-const PAGE_LIMIT = '100'
+const PAGE_LIMIT = "100"
 
 // from 이 있으면 그 터미널 명의로 읽는다. 호출자가 핸들을 정한 것이라 여기서 다시 고르지 않는다.
 export function runCoordinators(timeoutMs?: number, from?: string): Map<string, string> | string {
@@ -46,43 +46,43 @@ export function runCoordinators(timeoutMs?: number, from?: string): Map<string, 
   let cursor: string | null = null
   for (;;) {
     const got: { ok: true; data: Json } | { ok: false; error: string } = orcaJson<Json>(
-      ['orchestration', 'run-list', ...(from ? ['--from', from] : []), '--limit', PAGE_LIMIT, ...(cursor ? ['--cursor', cursor] : [])],
+      ["orchestration", "run-list", ...(from ? ["--from", from] : []), "--limit", PAGE_LIMIT, ...(cursor ? ["--cursor", cursor] : [])],
       timeoutMs === undefined ? undefined : { timeoutMs },
     )
     if (!got.ok) return got.error
     const runs = got.data?.runs
-    if (!Array.isArray(runs)) return 'run-list 의 runs 가 배열이 아니다'
+    if (!Array.isArray(runs)) return "run-list 의 runs 가 배열이 아니다"
     for (const row of runs as Json[]) {
-      if (typeof row?.id === 'string' && typeof row.coordinator_handle === 'string' && row.coordinator_handle) found.set(row.id, row.coordinator_handle)
+      if (typeof row?.id === "string" && typeof row.coordinator_handle === "string" && row.coordinator_handle) found.set(row.id, row.coordinator_handle)
     }
     const next = got.data?.nextCursor
-    if (next === undefined || next === null || next === '') return found
-    if (typeof next !== 'string' || seen.has(next)) return 'run-list 의 cursor 가 문자열이 아니거나 반복된다'
+    if (next === undefined || next === null || next === "") return found
+    if (typeof next !== "string" || seen.has(next)) return "run-list 의 cursor 가 문자열이 아니거나 반복된다"
     seen.add(next)
     cursor = next
   }
 }
 
 export function terminalFacts(timeoutMs?: number): Map<string, TerminalFact> | string {
-  const got = orcaJson<{ terminals?: Json[]; truncated?: boolean }>(['terminal', 'list', '--limit', '10000'], timeoutMs === undefined ? undefined : { timeoutMs })
+  const got = orcaJson<{ terminals?: Json[]; truncated?: boolean }>(["terminal", "list", "--limit", "10000"], timeoutMs === undefined ? undefined : { timeoutMs })
   if (!got.ok) return got.error
-  if (!Array.isArray(got.data?.terminals) || got.data.truncated) return '터미널 목록이 잘렸거나 형식이 잘못됐다'
+  if (!Array.isArray(got.data?.terminals) || got.data.truncated) return "터미널 목록이 잘렸거나 형식이 잘못됐다"
   const facts = new Map<string, TerminalFact>()
   for (const row of got.data.terminals) {
-    if (typeof row?.handle !== 'string') continue
-    const agent = row.agentIdentity !== undefined && row.agentIdentity !== null && row.agentIdentity !== ''
-    facts.set(row.handle, { handle: row.handle, agent, connected: row.connected !== false && row.status !== 'exited' })
+    if (typeof row?.handle !== "string") continue
+    const agent = row.agentIdentity !== undefined && row.agentIdentity !== null && row.agentIdentity !== ""
+    facts.set(row.handle, { handle: row.handle, agent, connected: row.connected !== false && row.status !== "exited" })
   }
   return facts
 }
 
 export function findMain(repo: string): MainResult {
   const entries = registeredRuns(repo)
-  if (entries.length === 0) return { kind: 'none', stale: [] }
+  if (entries.length === 0) return { kind: "none", stale: [] }
   const coordinators = runCoordinators()
-  if (typeof coordinators === 'string') return { kind: 'unknown', error: coordinators }
+  if (typeof coordinators === "string") return { kind: "unknown", error: coordinators }
   const terminals = terminalFacts()
-  if (typeof terminals === 'string') return { kind: 'unknown', error: terminals }
+  if (typeof terminals === "string") return { kind: "unknown", error: terminals }
   return judgeMain(entries, coordinators, terminals)
 }
 
@@ -91,9 +91,9 @@ export function findMain(repo: string): MainResult {
 // 루프만 살아 있는 것을 메인으로 보면 새 세션이 RUN-UNBOUND 와 다시 묶을 Run 안내를 받지 못한다.
 export function findReachableMain(repo: string): MainResult {
   const main = findMain(repo)
-  if (main.kind !== 'none' || main.stale.length === 0) return main
+  if (main.kind !== "none" || main.stale.length === 0) return main
   const bound = readLoop(repo)?.bound_run
-  return loopHeldMain(registeredRuns(repo), loopStatus(repo, Date.now()).alive, typeof bound === 'string' && bound ? bound : null)
+  return loopHeldMain(registeredRuns(repo), loopStatus(repo, Date.now()).alive, typeof bound === "string" && bound ? bound : null)
 }
 
 // 보낸 Run 에 답이 닿는가. 코디네이터 터미널이 살아 있거나, 터미널은 죽었어도 그 Run 이 repo 루프에 등록돼 있고 루프가 살아 있으면 true 다.
@@ -128,7 +128,7 @@ function pathExists(path: string): boolean {
 // 없는 경로도 마지막 조각이 저장소 이름이다. `/` 나 `.` 처럼 폴더 이름이 아니면 null.
 function receiverName(to: string): string | null {
   const name = basename(to.trim())
-  if (!name || name === '.' || name === '..' || name.includes('/') || name.includes('\\') || /[\0\r\n]/.test(name)) return null
+  if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\\") || /[\0\r\n]/.test(name)) return null
   return name
 }
 
@@ -136,16 +136,16 @@ function receiverName(to: string): string | null {
 // 상위 저장소 안의 일반 폴더는 --is-inside-work-tree 를 통과하지만 루트가 아니므로 뺀다.
 function repoRootCheckout(path: string): string | null {
   if (!isDirectory(path)) return null
-  const top = git(path, ['rev-parse', '--show-toplevel'])
+  const top = git(path, ["rev-parse", "--show-toplevel"])
   const topDir = top.stdout.trim()
   if (top.code !== 0 || !topDir || real(topDir) !== real(path)) return null
   return mainCheckout(path)
 }
 
 function listedRepos(): { ok: true; repos: ListedRepo[] } | { ok: false; error: string } {
-  const got = orcaJson<{ repos?: unknown }>(['repo', 'list'])
+  const got = orcaJson<{ repos?: unknown }>(["repo", "list"])
   if (!got.ok) return got
-  if (!Array.isArray(got.data?.repos)) return { ok: false, error: 'orca repo list 의 repos 가 배열이 아니다' }
+  if (!Array.isArray(got.data?.repos)) return { ok: false, error: "orca repo list 의 repos 가 배열이 아니다" }
   return { ok: true, repos: got.data.repos as ListedRepo[] }
 }
 
@@ -155,16 +155,16 @@ export function otherLoopRepo(repo: string, run: string): string | null {
   if (!listed.ok) return null
   const own = real(mainCheckout(repo))
   for (const row of listed.repos) {
-    if (typeof row?.path !== 'string' || !row.path || (row.kind !== undefined && row.kind !== 'git')) continue
+    if (typeof row?.path !== "string" || !row.path || (row.kind !== undefined && row.kind !== "git")) continue
     const checkout = repoRootCheckout(row.path)
-    if (checkout && real(checkout) !== own && isRegistered(checkout, run, '') && loopStatus(checkout, Date.now(), '').alive) return checkout
+    if (checkout && real(checkout) !== own && isRegistered(checkout, run, "") && loopStatus(checkout, Date.now(), "").alive) return checkout
   }
   return null
 }
 
 function sameRepoName(repo: ListedRepo, name: string): boolean {
-  if (typeof repo.path !== 'string' || !repo.path) return false
-  if (repo.kind !== undefined && repo.kind !== 'git') return false
+  if (typeof repo.path !== "string" || !repo.path) return false
+  if (repo.kind !== undefined && repo.kind !== "git") return false
   return basename(repo.path) === name || repo.displayName === name
 }
 
@@ -191,7 +191,7 @@ export function resolveReceiver(to: string, fromRepo: string): ReceiverResolve {
   const listed = listedRepos()
   if (!listed.ok) return { ok: false, candidates: [], error: listed.error }
   for (const repo of listed.repos) {
-    if (!sameRepoName(repo, name) || typeof repo.path !== 'string') continue
+    if (!sameRepoName(repo, name) || typeof repo.path !== "string") continue
     const checkout = repoRootCheckout(repo.path)
     if (checkout) found.push(checkout)
   }
@@ -212,7 +212,7 @@ export function resolveRepoArg(value: string): { ok: true; repo: string } | { ok
   if (!listed.ok) return { ok: false, error: `--repo ${value} 는 git 저장소 루트가 아니고, Orca 저장소 목록을 읽지 못해 이름으로 찾지 못했다(${listed.error})` }
   const found: string[] = []
   for (const repo of listed.repos) {
-    if (!sameRepoName(repo, name) || typeof repo.path !== 'string') continue
+    if (!sameRepoName(repo, name) || typeof repo.path !== "string") continue
     if (repoRootCheckout(repo.path)) found.push(repo.path)
   }
   const candidates = [...new Map(found.map((path) => [real(path), path])).values()]
@@ -222,7 +222,7 @@ export function resolveRepoArg(value: string): { ok: true; repo: string } | { ok
     error:
       candidates.length === 0
         ? `--repo ${value} 는 git 저장소 루트가 아니고, Orca 에 그 이름으로 등록된 저장소도 없다`
-        : `--repo ${value} 이름의 Orca 저장소가 여럿이다: ${candidates.join(', ')}. 경로로 준다`,
+        : `--repo ${value} 이름의 Orca 저장소가 여럿이다: ${candidates.join(", ")}. 경로로 준다`,
   }
 }
 
@@ -238,8 +238,8 @@ export function coveredRepos(repo: string): string[] {
   const home = mainCheckout(repo)
   const out: string[] = []
   for (const entry of listed) {
-    if (typeof entry !== 'string' || !entry) continue
-    const expanded = entry === '~' ? homedir() : entry.startsWith('~/') ? join(homedir(), entry.slice(2)) : entry
+    if (typeof entry !== "string" || !entry) continue
+    const expanded = entry === "~" ? homedir() : entry.startsWith("~/") ? join(homedir(), entry.slice(2)) : entry
     const path = isAbsolute(expanded) ? expanded : join(home, expanded)
     if (pathExists(path)) out.push(real(mainCheckout(path)))
   }
@@ -250,35 +250,35 @@ export type ReceivingMain = { main: MainResult; via: string | null }
 
 export function findReceivingMain(repo: string, fromRepo: string): ReceivingMain {
   const own = findReachableMain(repo)
-  if (own.kind !== 'none') return { main: own, via: null }
+  if (own.kind !== "none") return { main: own, via: null }
   const target = real(mainCheckout(repo))
   const listed = listedRepos()
   const paths = [
     fromRepo,
     ...(listed.ok
       ? listed.repos
-          .filter((r) => r.kind === undefined || r.kind === 'git')
+          .filter((r) => r.kind === undefined || r.kind === "git")
           .map((r) => r.path)
-          .filter((p): p is string => typeof p === 'string' && !!p)
+          .filter((p): p is string => typeof p === "string" && !!p)
       : []),
   ]
   let unknown: string | null = null
   for (const via of uniqueCheckouts(paths.filter(pathExists).map((p) => mainCheckout(p)))) {
     if (via === target || !coveredRepos(via).includes(target)) continue
     const main = findReachableMain(via)
-    if (main.kind === 'main') return { main, via }
-    if (main.kind === 'unknown') unknown ??= main.error
+    if (main.kind === "main") return { main, via }
+    if (main.kind === "unknown") unknown ??= main.error
   }
-  if (unknown !== null) return { main: { kind: 'unknown', error: unknown }, via: null }
-  if (!listed.ok) return { main: { kind: 'unknown', error: listed.error }, via: null }
+  if (unknown !== null) return { main: { kind: "unknown", error: unknown }, via: null }
+  if (!listed.ok) return { main: { kind: "unknown", error: listed.error }, via: null }
   return { main: own, via: null }
 }
 
 export function runAlive(run: string): boolean | null {
   const coordinators = runCoordinators()
-  if (typeof coordinators === 'string') return null
+  if (typeof coordinators === "string") return null
   const terminals = terminalFacts()
-  if (typeof terminals === 'string') return null
+  if (typeof terminals === "string") return null
   const handle = coordinators.get(run)
   return handle ? liveTerminal([handle], terminals) !== null : false
 }

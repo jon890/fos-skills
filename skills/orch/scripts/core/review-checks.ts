@@ -10,13 +10,13 @@
 
 function field(row: Record<string, unknown>, key: string): string | null {
   const value = row[key]
-  return typeof value === 'string' ? value : null
+  return typeof value === "string" ? value : null
 }
 
 // 시작 시각을 읽지 못한 실행(대기 중인 재실행은 startedAt 이 없다)은 가장 늦게 시작한 것으로 본다(PR 619 리뷰).
 // 옛 success 가 대기 중인 재실행을 가려 통과로 보이거나 최신화가 HEAD 를 옮기지 않게 하려는 것이다
 const started = (row: Record<string, unknown>) => {
-  const at = Date.parse(field(row, 'startedAt') ?? '')
+  const at = Date.parse(field(row, "startedAt") ?? "")
   return Number.isNaN(at) ? Infinity : at
 }
 
@@ -24,7 +24,7 @@ const started = (row: Record<string, unknown>) => {
 function latestRun(rollup: unknown, check: string): Record<string, unknown> | null {
   if (!Array.isArray(rollup)) return null
   const rows = rollup.filter(
-    (row): row is Record<string, unknown> => typeof row === 'object' && row !== null && (field(row as Record<string, unknown>, 'name') ?? field(row as Record<string, unknown>, 'context')) === check,
+    (row): row is Record<string, unknown> => typeof row === "object" && row !== null && (field(row as Record<string, unknown>, "name") ?? field(row as Record<string, unknown>, "context")) === check,
   )
   return rows.reduce<Record<string, unknown> | null>((best, row) => (best === null || started(row) >= started(best) ? row : best), null)
 }
@@ -33,14 +33,14 @@ function latestRun(rollup: unknown, check: string): Record<string, unknown> | nu
 export function reviewCheckPassed(rollup: unknown, check: string): boolean {
   const latest = latestRun(rollup, check)
   if (!latest) return false
-  return (field(latest, 'conclusion') ?? field(latest, 'state')) === 'SUCCESS'
+  return (field(latest, "conclusion") ?? field(latest, "state")) === "SUCCESS"
 }
 
 // 머리 주석의 「도는 중」
 export function reviewRunning(rollup: unknown, check: string): boolean {
   const latest = latestRun(rollup, check)
   if (!latest) return false
-  const state = field(latest, 'state')
-  if (state !== null) return state === 'PENDING' || state === 'EXPECTED'
-  return !field(latest, 'conclusion') && field(latest, 'status') !== 'COMPLETED'
+  const state = field(latest, "state")
+  if (state !== null) return state === "PENDING" || state === "EXPECTED"
+  return !field(latest, "conclusion") && field(latest, "status") !== "COMPLETED"
 }

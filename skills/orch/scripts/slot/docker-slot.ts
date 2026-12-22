@@ -16,35 +16,35 @@
 //
 // 종료: 명령의 종료 코드, 2 인자 오류, 124 여유나 다른 빌드를 기다리다 시간 초과, 1 VM 을 읽지 못함. 그 밖은 heavy-slot.ts 머리 주석과 같다
 
-import { basename, join } from 'node:path'
-import { globalCount } from '../lib/launch/docker-wrapper.ts'
-import { machineDir } from '../lib/machine/machine.ts'
-import { execCommand } from '../lib/proc.ts'
-import type { GateSettings } from './docker-gate.ts'
-import { main as heavySlot } from './heavy-slot.ts'
+import { basename, join } from "node:path"
+import { globalCount } from "../lib/launch/docker-wrapper.ts"
+import { machineDir } from "../lib/machine/machine.ts"
+import { execCommand } from "../lib/proc.ts"
+import type { GateSettings } from "./docker-gate.ts"
+import { main as heavySlot } from "./heavy-slot.ts"
 
-const USAGE = '사용법: docker-slot.ts [--min-disk GB] [--min-mem GB] [--wait 초] -- 명령...'
-const HELD = 'ORCH_DOCKER_SLOT_HELD'
-const OPTIONS = { '--min-disk': 'minDiskGb', '--min-mem': 'minMemGb', '--wait': 'waitSec' } as const
+const USAGE = "사용법: docker-slot.ts [--min-disk GB] [--min-mem GB] [--wait 초] -- 명령..."
+const HELD = "ORCH_DOCKER_SLOT_HELD"
+const OPTIONS = { "--min-disk": "minDiskGb", "--min-mem": "minMemGb", "--wait": "waitSec" } as const
 
 class Usage extends Error {}
 
 export function parse(argv: string[]): { settings: GateSettings; command: string[] } {
   const settings: GateSettings = { minDiskGb: 20, minMemGb: 2, waitSec: 1800, globals: [] }
   let i = 0
-  for (; i < argv.length && argv[i] !== '--'; i++) {
-    const [name, inline] = argv[i].split('=', 2)
+  for (; i < argv.length && argv[i] !== "--"; i++) {
+    const [name, inline] = argv[i].split("=", 2)
     if (!Object.hasOwn(OPTIONS, name)) throw new Usage(`모르는 옵션: ${argv[i]}`)
-    const text = inline ?? argv[++i] ?? ''
+    const text = inline ?? argv[++i] ?? ""
     if (!/^\d+(\.\d+)?$/.test(text)) throw new Usage(`${name} 는 0 이상의 수여야 한다: ${text}`)
     settings[OPTIONS[name as keyof typeof OPTIONS]] = Number(text)
   }
   const command = argv.slice(i + 1)
-  if (command.length === 0) throw new Usage('-- 뒤에 명령이 필요하다')
-  if (basename(command[0]) === 'docker') {
+  if (command.length === 0) throw new Usage("-- 뒤에 명령이 필요하다")
+  if (basename(command[0]) === "docker") {
     const count = globalCount(command.slice(1))
     // 옵션을 빼고 확인하면 빌드할 곳과 다른 데몬의 여유를 볼 수 있다
-    if (count === null) throw new Usage('모르는 docker 전역 옵션이 있어 어느 데몬에서 빌드할지 알 수 없다')
+    if (count === null) throw new Usage("모르는 docker 전역 옵션이 있어 어느 데몬에서 빌드할지 알 수 없다")
     settings.globals = command.slice(1, 1 + count)
   }
   return { settings, command }
@@ -54,7 +54,7 @@ export function parse(argv: string[]): { settings: GateSettings; command: string
 export type DockerSlotDeps = { slot: (argv: string[]) => Promise<number>; exec: (argv: string[], label: string) => number }
 
 export async function main(argv: string[], deps: DockerSlotDeps = { slot: heavySlot, exec: execCommand }): Promise<number> {
-  if (argv.length === 1 && (argv[0] === '--help' || argv[0] === '-h')) {
+  if (argv.length === 1 && (argv[0] === "--help" || argv[0] === "-h")) {
     process.stdout.write(`${USAGE}\n`)
     return 0
   }
@@ -66,16 +66,16 @@ export async function main(argv: string[], deps: DockerSlotDeps = { slot: heavyS
     process.stderr.write(`${USAGE}\ndocker-slot: ${e.message}\n`)
     return 2
   }
-  if (process.env[HELD]) return deps.exec(parsed.command, 'docker-slot')
+  if (process.env[HELD]) return deps.exec(parsed.command, "docker-slot")
   // orch slot heavy 안에서 불려도 빌드 자리는 따로 잡는다. 자리를 쥔 채 안에서 부른 orch slot heavy 는 바로 돌아 서로 기다리지 않는다
   delete process.env.HEAVY_SLOT_HELD
-  process.env[HELD] = '1'
+  process.env[HELD] = "1"
   process.env.ORCH_DOCKER_GATE = JSON.stringify(parsed.settings)
-  process.env.MEM_GATE = join(import.meta.dirname, 'docker-gate.ts')
-  process.env.HEAVY_LOCAL = '1'
-  process.env.HEAVY_POLL ??= '30'
+  process.env.MEM_GATE = join(import.meta.dirname, "docker-gate.ts")
+  process.env.HEAVY_LOCAL = "1"
+  process.env.HEAVY_POLL ??= "30"
   // --exclusive 는 저장소의 heavy.light 규칙에 맞는 명령도 대기열을 건너뛰지 않게 한다
-  return deps.slot(['--exclusive', '--slot-dir', join(machineDir(), 'docker-build-slot'), '--slots', '1', '--', ...parsed.command])
+  return deps.slot(["--exclusive", "--slot-dir", join(machineDir(), "docker-build-slot"), "--slots", "1", "--", ...parsed.command])
 }
 
 if (import.meta.main) {

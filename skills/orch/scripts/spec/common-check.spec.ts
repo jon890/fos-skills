@@ -1,38 +1,38 @@
 // 정리하지 않았거나 값이 빠진 저장소를 한 번에 찾는지 본다. Orca 와 git 은 가짜이고 프로세스를 띄우지 않는다.
 // 스펙: docs/features/common-rules-from-skill/spec.md 의 REQ6.
-import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, test } from 'node:test'
-import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
-import { main as entry } from '../../bin/orch.ts'
-import { startScript } from '../../tests/helpers/entry-start.ts'
-import { inProcess } from '../../tests/helpers/in-process.ts'
-import { withInprocReference } from '../../tests/helpers/reference-inproc.ts'
-import { ownMark } from '../lib/spec/common-document.ts'
+import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, test } from "node:test"
+import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
+import { main as entry } from "../../bin/orch.ts"
+import { startScript } from "../../tests/helpers/entry-start.ts"
+import { inProcess } from "../../tests/helpers/in-process.ts"
+import { withInprocReference } from "../../tests/helpers/reference-inproc.ts"
+import { ownMark } from "../lib/spec/common-document.ts"
 
 const made: string[] = []
 afterEach(() => {
   for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-const GOOD = { finish: { base_branch: 'main' }, worker: { common: { verify_command: 'npm test', format_command: false } } }
-const NO_VALUES = { finish: { base_branch: 'main' } }
+const GOOD = { finish: { base_branch: "main" }, worker: { common: { verify_command: "npm test", format_command: false } } }
+const NO_VALUES = { finish: { base_branch: "main" } }
 
 function world() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'common-check-')))
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "common-check-")))
   made.push(root)
   const git = new MemoryGit()
   const repos: string[] = []
   const add = (name: string, config: unknown, common?: string) => {
     const dir = join(root, name)
     mkdirSync(dir)
-    assert.equal(git.run(['init', '-q', '-b', 'main', dir], { cwd: root }).code, 0)
+    assert.equal(git.run(["init", "-q", "-b", "main", dir], { cwd: root }).code, 0)
     repos.push(dir)
-    if (config !== undefined || common !== undefined) mkdirSync(join(dir, '.orch', 'specs'), { recursive: true })
-    if (config !== undefined) writeFileSync(join(dir, '.orch', 'config.json'), typeof config === 'string' ? config : JSON.stringify(config))
-    if (common !== undefined) writeFileSync(join(dir, '.orch', 'specs', 'spec-common.md'), common)
+    if (config !== undefined || common !== undefined) mkdirSync(join(dir, ".orch", "specs"), { recursive: true })
+    if (config !== undefined) writeFileSync(join(dir, ".orch", "config.json"), typeof config === "string" ? config : JSON.stringify(config))
+    if (common !== undefined) writeFileSync(join(dir, ".orch", "specs", "spec-common.md"), common)
     return dir
   }
   const files = () =>
@@ -40,77 +40,77 @@ function world() {
       .map((name) => join(root, name))
       .filter((file) => statSync(file).isFile())
       .sort()
-      .map((file) => [file, statSync(file).mtimeMs, readFileSync(file, 'utf8')])
+      .map((file) => [file, statSync(file).mtimeMs, readFileSync(file, "utf8")])
   const run = async (args: string[] = [], listed: unknown = { ok: true, result: { repos: repos.map((path) => ({ path })) } }) => {
     const done = await withInprocReference(() =>
-      inProcess(() => entry(['spec', 'common-check', ...args], startScript), {
+      inProcess(() => entry(["spec", "common-check", ...args], startScript), {
         cwd: repos[0],
         env: {
-          ORCA: 'fake-orca',
+          ORCA: "fake-orca",
           ORCH_DIR: undefined,
           ORCH_CONTEXT: undefined,
           ORCH_ENTRY_HOP: undefined,
           ORCH_OUTPUT: undefined,
-          ORCH_SCRIPTS_DIR: new URL('..', import.meta.url).pathname.replace(/\/$/, ''),
+          ORCH_SCRIPTS_DIR: new URL("..", import.meta.url).pathname.replace(/\/$/, ""),
         },
         runner: (argv, opts, refuse) => {
-          if (argv[0] === 'git') return git.run(argv.slice(1), { cwd: opts.cwd })
-          if (argv[0] !== 'fake-orca') return refuse(argv, opts)
-          return listed === null ? { code: 1, stdout: '', stderr: '연결 실패', timedOut: false } : { code: 0, stdout: JSON.stringify(listed), stderr: '', timedOut: false }
+          if (argv[0] === "git") return git.run(argv.slice(1), { cwd: opts.cwd })
+          if (argv[0] !== "fake-orca") return refuse(argv, opts)
+          return listed === null ? { code: 1, stdout: "", stderr: "연결 실패", timedOut: false } : { code: 0, stdout: JSON.stringify(listed), stderr: "", timedOut: false }
         },
       }),
     )
-    return { code: done.code, rows: done.stdout.split('\n').filter((line) => line.startsWith('COMMON-')), err: done.stderr }
+    return { code: done.code, rows: done.stdout.split("\n").filter((line) => line.startsWith("COMMON-")), err: done.stderr }
   }
   return { add, run, files }
 }
 
-test('저장소마다 정리함, 정리 안 함, 빠진 값, 읽지 못한 이유가 한 줄씩 나오고 하나라도 문제면 1 이다', async () => {
+test("저장소마다 정리함, 정리 안 함, 빠진 값, 읽지 못한 이유가 한 줄씩 나오고 하나라도 문제면 1 이다", async () => {
   const w = world()
-  const own = w.add('a-own', GOOD, `${ownMark()}\n`)
-  const copy = w.add('b-copy', NO_VALUES, '## 공통 규칙 (모든 worker)\n')
-  const values = w.add('c-values', NO_VALUES, `${ownMark()}\n`)
-  const absent = w.add('d-absent', NO_VALUES)
-  const broken = w.add('e-broken', '{')
-  const names = w.add('f-names', GOOD, `${ownMark()}\n- 규칙 <!-- orch-rule: no-such -->\n`)
-  const only = w.add('g-values-only', GOOD)
-  w.add('h-no-orch', undefined)
+  const own = w.add("a-own", GOOD, `${ownMark()}\n`)
+  const copy = w.add("b-copy", NO_VALUES, "## 공통 규칙 (모든 worker)\n")
+  const values = w.add("c-values", NO_VALUES, `${ownMark()}\n`)
+  const absent = w.add("d-absent", NO_VALUES)
+  const broken = w.add("e-broken", "{")
+  const names = w.add("f-names", GOOD, `${ownMark()}\n- 규칙 <!-- orch-rule: no-such -->\n`)
+  const only = w.add("g-values-only", GOOD)
+  w.add("h-no-orch", undefined)
   const before = w.files()
   const done = await w.run()
   assert.equal(done.code, 1, done.err)
-  const missing = 'format_command, verify_command'
+  const missing = "format_command, verify_command"
   const sorted = (line: string, repo: string) =>
     line.slice(0, line.indexOf(repo) + repo.length + 1) +
     line
       .slice(line.indexOf(repo) + repo.length + 1)
-      .split(', ')
+      .split(", ")
       .sort()
-      .join(', ')
+      .join(", ")
   assert.equal(done.rows[0], `COMMON-OK ${own}`)
   assert.equal(sorted(done.rows[1], copy), `COMMON-COPY ${copy} ${missing}`)
   assert.equal(sorted(done.rows[2], values), `COMMON-VALUES ${values} ${missing}`)
   assert.equal(sorted(done.rows[3], absent), `COMMON-VALUES ${absent} ${missing}`)
   assert.ok(done.rows[4].startsWith(`COMMON-FAIL ${broken} 설정 파일을 읽지 못했다`))
-  assert.ok(done.rows[5].startsWith(`COMMON-FAIL ${names} `) && done.rows[5].includes('no-such'))
-  assert.equal(done.rows[6], `COMMON-OK ${only}`, '공통 지시서가 없는 저장소는 값만 본다')
-  assert.equal(done.rows.length, 7, 'orch 를 쓰지 않는 저장소는 보지 않는다')
-  assert.deepEqual(w.files(), before, '파일을 바꾸지 않는다')
+  assert.ok(done.rows[5].startsWith(`COMMON-FAIL ${names} `) && done.rows[5].includes("no-such"))
+  assert.equal(done.rows[6], `COMMON-OK ${only}`, "공통 지시서가 없는 저장소는 값만 본다")
+  assert.equal(done.rows.length, 7, "orch 를 쓰지 않는 저장소는 보지 않는다")
+  assert.deepEqual(w.files(), before, "파일을 바꾸지 않는다")
 })
 
-test('모두 정리했으면 0 이고 --repo 는 그 저장소만 본다', async () => {
+test("모두 정리했으면 0 이고 --repo 는 그 저장소만 본다", async () => {
   const w = world()
-  const good = w.add('a', GOOD, `${ownMark()}\n`)
+  const good = w.add("a", GOOD, `${ownMark()}\n`)
   const all = await w.run()
   assert.deepEqual([all.code, all.rows], [0, [`COMMON-OK ${good}`]])
-  const bad = w.add('b', NO_VALUES)
+  const bad = w.add("b", NO_VALUES)
   assert.equal((await w.run()).code, 1)
-  assert.deepEqual((await w.run(['--repo', good])).rows, [`COMMON-OK ${good}`])
-  assert.equal((await w.run(['--repo', bad])).code, 1)
+  assert.deepEqual((await w.run(["--repo", good])).rows, [`COMMON-OK ${good}`])
+  assert.equal((await w.run(["--repo", bad])).code, 1)
 })
 
-test('등록 목록을 읽지 못하면 통과로 보지 않고 2 로 끝난다', async () => {
+test("등록 목록을 읽지 못하면 통과로 보지 않고 2 로 끝난다", async () => {
   const w = world()
-  w.add('a', GOOD)
+  w.add("a", GOOD)
   for (const listed of [null, { ok: true, result: {} }]) {
     const done = await w.run([], listed)
     assert.deepEqual([done.code, done.rows], [2, []])

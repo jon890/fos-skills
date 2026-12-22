@@ -31,19 +31,19 @@
 //       holdWait 가 참인 단계는 넣지 않는다. 남은 것이 그 단계뿐이면 다른 수동 단계는 끝내고 항목은 done 으로 두지 않는다.
 //       done 지점보다 늦은 종류(배포, 릴리스)의 사건 단계는 번호가 앞서도 남긴다. 남은 수동 단계가 있으면 done 으로 가지 않는다
 
-import { detailText, prNumbers } from './board-details.ts'
-import type { BoardDetail, BoardItem, BoardStep } from './board-details.ts'
-import { rawSection, readKeys } from './config-zone.ts'
-import type { Config } from './config.ts'
-import { boardWorkerRows } from './board-workers.ts'
-import { stagesOf, STAGE_KINDS, type StageKind, type Stages } from './board-pr-stages.ts'
+import { detailText, prNumbers } from "./board-details.ts"
+import type { BoardDetail, BoardItem, BoardStep } from "./board-details.ts"
+import { rawSection, readKeys } from "./config-zone.ts"
+import type { Config } from "./config.ts"
+import { boardWorkerRows } from "./board-workers.ts"
+import { stagesOf, STAGE_KINDS, type StageKind, type Stages } from "./board-pr-stages.ts"
 
 export { stagesOf, STAGE_KINDS, type StageKind, type Stages }
 // 단계 줄의 해석과 기본 단계는 키 정의 표(config-keys.ts)가 값 꼴로 쓰므로 import 가 없는 board-pr-stages.ts 에 둔다
-export { DEFAULT_STEP_LINES, DEFAULT_STEPS, parseStep, parseSteps, type MilestoneStep } from './board-pr-stages.ts'
-import { parseSteps, type MilestoneStep } from './board-pr-stages.ts'
+export { DEFAULT_STEP_LINES, DEFAULT_STEPS, parseStep, parseSteps, type MilestoneStep } from "./board-pr-stages.ts"
+import { parseSteps, type MilestoneStep } from "./board-pr-stages.ts"
 // board.done_after 의 기본값은 키 정의 표가 갖는다
-import { DEFAULT_DONE_AFTER } from './config-keys.ts'
+import { DEFAULT_DONE_AFTER } from "./config-keys.ts"
 export { DEFAULT_DONE_AFTER }
 export type BoardSettings = {
   steps: MilestoneStep[] | null
@@ -65,7 +65,7 @@ export function specSteps(text: string): MilestoneStep[] | null {
   const body = text.match(/^##\s+보드 단계[^\n]*\n([\s\S]*?)(?=^##\s|$(?![\s\S]))/m)?.[1]
   if (body === undefined) return null
   const lines = body
-    .split('\n')
+    .split("\n")
     .map((line) => /^\s*\d+[.)]?\s+(.+)$/.exec(line)?.[1])
     .filter((line): line is string => Boolean(line))
   return lines.length > 0 ? parseSteps(lines) : null
@@ -74,11 +74,11 @@ export function specSteps(text: string): MilestoneStep[] | null {
 // config.json 의 board 절과 finish 절의 배포 설정. 배포 설정은 [deploy] 단계를 끝낼 때만 쓴다. 값이 틀리면 ConfigError 다
 export function boardSettingsFromConfig(config: Config): BoardSettings {
   // 값 꼴과 거절은 키 정의 표(config-keys.ts 의 BOARD)가 정한다. 틀리면 타입 구역이 한 꼴의 ConfigError 를 던진다
-  const board = readKeys(config, 'board', ['steps', 'done_after', 'task_line'])
+  const board = readKeys(config, "board", ["steps", "done_after", "task_line"])
   // finish 절은 모르는 키만 보고 배포 키는 문자열일 때만 쓴다
-  const finish = rawSection(config, 'finish')
-  const workflow = typeof finish.deploy_workflow === 'string' ? finish.deploy_workflow : ''
-  const branch = typeof finish.deploy_branch === 'string' ? finish.deploy_branch : ''
+  const finish = rawSection(config, "finish")
+  const workflow = typeof finish.deploy_workflow === "string" ? finish.deploy_workflow : ""
+  const branch = typeof finish.deploy_branch === "string" ? finish.deploy_branch : ""
   return { steps: board.steps ?? null, doneAfter: board.done_after ?? null, deploy: workflow && branch ? { workflow, branch } : null, taskLine: board.task_line ?? null }
 }
 
@@ -94,7 +94,7 @@ export function milestoneLines(steps: MilestoneStep[], start = 1): { details: st
 
 // stages 칸의 글. 사건 순서로 쓴다. 빈 stages 는 빈 문자열이다
 export function stagesText(stages: Stages): string {
-  return STAGE_KINDS.flatMap((kind) => (stages[kind] === undefined ? [] : [`${kind}=${stages[kind]}`])).join(',')
+  return STAGE_KINDS.flatMap((kind) => (stages[kind] === undefined ? [] : [`${kind}=${stages[kind]}`])).join(",")
 }
 
 // worker 줄의 stages(`pr=3,merge=4`). 앞 PR 이 열린 채 새 브랜치로 붙은 후속 줄만 갖는다. merge 가 없으면 null 이다.
@@ -108,7 +108,7 @@ function rowStages(row: { stages?: unknown }): { pr?: number; merge: number } | 
 function groupRow(item: BoardItem | Record<string, unknown>, pr: string) {
   return boardWorkerRows(item as Record<string, unknown>)
     .filter((one) => prNumbers(one.pr).has(pr) && rowStages(one) !== null)
-    .sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? '')))
+    .sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? "")))
     .at(-1)
 }
 
@@ -164,7 +164,7 @@ export function advanceSteps(
   reached: StageKind,
   opts: { last: boolean; doneAfter: StageKind | null; kinds?: Map<number, StageKind>; holdWait?: (step: BoardStep) => boolean; releaseWait?: (step: BoardStep) => boolean },
 ): { steps: number[]; done: boolean } {
-  const top = opts.last ? stageOrder(reached) : Math.min(stageOrder(reached), stageOrder('deploy'))
+  const top = opts.last ? stageOrder(reached) : Math.min(stageOrder(reached), stageOrder("deploy"))
   const numbers = new Set(STAGE_KINDS.filter((kind) => stageOrder(kind) <= top && stages[kind] !== undefined).map((kind) => stages[kind] as number))
   const point = doneStep(stages, opts.doneAfter)
   const reaches = opts.last && point !== null && numbers.has(point)
@@ -191,7 +191,7 @@ export function advanceSteps(
 
 // merged-pr 칸에 pr 을 더한 값. 이미 든 번호는 다시 넣지 않는다
 export function mergedList(field: unknown, pr: string): string {
-  return [...new Set([...prNumbers(field), pr])].join(', ')
+  return [...new Set([...prNumbers(field), pr])].join(", ")
 }
 
 // [pr] 단계가 없는 묶음(기본 단계 「PR 머지」 한 줄)의 머지 줄에 그 PR 번호를 적을 단계 번호와 새 글. 줄에 PR 번호가 보이게 한다.
@@ -203,8 +203,8 @@ export function prMergeEditLines(item: BoardItem | Record<string, unknown>, prs:
     const stages = prStages(item, pr)
     if (!stages || stages.pr !== undefined || stages.merge === undefined) continue
     const number = stages.merge
-    const line = details.map((d) => detailText(d).replace(/^\s*(?:✓|\[[xX ]\]|▶|◇)\s*/, '')).find((text) => new RegExp(`^${number}[.)]?\\s`).test(text))
-    if (!line || new RegExp(`#${pr}(?!\\d)`).test(line) || /#\d/.test(line.replace(/^\d+[.)]?\s+/, ''))) continue
+    const line = details.map((d) => detailText(d).replace(/^\s*(?:✓|\[[xX ]\]|▶|◇)\s*/, "")).find((text) => new RegExp(`^${number}[.)]?\\s`).test(text))
+    if (!line || new RegExp(`#${pr}(?!\\d)`).test(line) || /#\d/.test(line.replace(/^\d+[.)]?\s+/, ""))) continue
     const next = /(?<![A-Za-z])PR(?![A-Za-z])/.test(line) ? line.replace(/(?<![A-Za-z])PR(?![A-Za-z])/, `PR #${pr}`) : `${line} #${pr}`
     edits.push({ number, text: next })
   }

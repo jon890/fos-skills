@@ -8,11 +8,11 @@
 // 파일을 읽지 않고 값을 캐시하지 않는다. 다시 읽는 때는 loadConfig 를 부르는 명령이 정한다(스펙 REQ7, DECISION10).
 // 표(config-keys.ts)와 이 파일은 zod 와 검사표(config-schema.ts)를 불러오지 않는다(스펙 REQ3).
 
-import { atPath, CONFIG_KEYS, valueAt } from './config-keys.ts'
-import type { Form, KeyDef, SectionKeys } from './config-keys.ts'
-import { ConfigError } from './config.ts'
-import type { Config } from './config.ts'
-import { isObject } from './json.ts'
+import { atPath, CONFIG_KEYS, valueAt } from "./config-keys.ts"
+import type { Form, KeyDef, SectionKeys } from "./config-keys.ts"
+import { ConfigError } from "./config.ts"
+import type { Config } from "./config.ts"
+import { isObject } from "./json.ts"
 
 export type ZoneSection = keyof typeof CONFIG_KEYS
 type Table<S extends ZoneSection> = (typeof CONFIG_KEYS)[S]
@@ -35,7 +35,7 @@ export function readFrom(table: SectionKeys, name: string, config: Config, keys:
   const unknown = Object.keys(body)
     .filter((key) => !Object.hasOwn(table, key))
     .sort()
-  if (unknown.length > 0) throw configError(`${name}.${unknown[0]}`, '모르는 키다', body[unknown[0]])
+  if (unknown.length > 0) throw configError(`${name}.${unknown[0]}`, "모르는 키다", body[unknown[0]])
   const out: Record<string, unknown> = {}
   for (const key of keys) {
     const def = table[key]

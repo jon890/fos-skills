@@ -12,14 +12,14 @@
 //              ORCH_GH_CACHE=0 이면 쓰지 않고, ORCH_GH_CACHE_TTL_SECONDS 가 있으면 그 값이다(lib/github/gh-budget.ts 의 readTtl 과 같다)
 //   한도       GitHub API 한도 오류가 나면 그 자리에서 조회를 멈추고 limited 를 참으로 낸다. 부르는 쪽이 한 줄만 알린다
 
-import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
-import { isObject } from '../../core/json.ts'
-import { apiTarget, GhRateLimit } from '../github/gh.ts'
-import { github, jsonResult } from '../github/port.ts'
-import { CLOSED_FIELDS, CLOSED_PAGE, closedQuery } from '../github/pr-queries.ts'
-import { ensure, pathOf } from '../paths.ts'
+import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { randomUUID } from "node:crypto"
+import { isObject } from "../../core/json.ts"
+import { apiTarget, GhRateLimit } from "../github/gh.ts"
+import { github, jsonResult } from "../github/port.ts"
+import { CLOSED_FIELDS, CLOSED_PAGE, closedQuery } from "../github/pr-queries.ts"
+import { ensure, pathOf } from "../paths.ts"
 
 type Json = Record<string, any>
 export type Launch = { dispatch: string; at: string }
@@ -31,10 +31,10 @@ export const PAGE = CLOSED_PAGE
 export const LIST_LIMIT = 1000
 export const QUIET_TTL = 1800
 const ENDED_TTL = 86_400
-const CACHE_FILE = 'routing-closed.json'
+const CACHE_FILE = "routing-closed.json"
 // gh-call.ts 의 throwOnGhRateLimit 과 같은 꼴이다. 그 함수는 머지 전 검사 안에서만 던지므로 여기서는 오류 문장으로 읽는다
 const LIMIT_TEXT = /\b(?:API rate limit (?:already )?exceeded|RATE_LIMITED|HTTP 429|secondary rate limit)\b/i
-const ms = (value: unknown): number => (typeof value === 'string' ? Date.parse(value) : NaN)
+const ms = (value: unknown): number => (typeof value === "string" ? Date.parse(value) : NaN)
 
 export function rateLimited(error: unknown): boolean {
   return error instanceof GhRateLimit || LIMIT_TEXT.test(error instanceof Error ? error.message : String(error))
@@ -45,7 +45,7 @@ export { closedQuery }
 // gh-budget.ts 의 budgetGh 처럼 ORCH_GH_CACHE=0 이나 ORCH_GH_CACHE_TTL_SECONDS=0 이면 읽기와 쓰기를 모두 끈다
 function cacheOff(): boolean {
   const raw = process.env.ORCH_GH_CACHE_TTL_SECONDS
-  return process.env.ORCH_GH_CACHE === '0' || (raw !== undefined && Number(raw) === 0)
+  return process.env.ORCH_GH_CACHE === "0" || (raw !== undefined && Number(raw) === 0)
 }
 
 // 실행 뒤 열린 PR 이 끝났을 때만 오래 기억한다
@@ -63,7 +63,7 @@ const keyOf = (branch: string, launch: Launch) => `${launch.dispatch}\n${branch}
 
 function readCache(repo: string): Record<string, Entry> {
   try {
-    const data: unknown = JSON.parse(readFileSync(join(pathOf('state', repo), CACHE_FILE), 'utf8'))
+    const data: unknown = JSON.parse(readFileSync(join(pathOf("state", repo), CACHE_FILE), "utf8"))
     return isObject(data) ? (data as Record<string, Entry>) : {}
   } catch {
     return {}
@@ -72,9 +72,9 @@ function readCache(repo: string): Record<string, Entry> {
 
 // 만료된 항목을 지우고 새 결과를 더한다. 동시에 쓴 결과가 사라지면 다음 훑기가 다시 읽을 뿐이다
 function writeCache(repo: string, fresh: Record<string, Entry>, now: number): void {
-  const temp = join(pathOf('state', repo), `${CACHE_FILE}.${process.pid}.${randomUUID()}.tmp`)
+  const temp = join(pathOf("state", repo), `${CACHE_FILE}.${process.pid}.${randomUUID()}.tmp`)
   try {
-    const dir = ensure('state', repo)
+    const dir = ensure("state", repo)
     const kept = Object.fromEntries(Object.entries({ ...readCache(repo), ...fresh }).filter(([, entry]) => isObject(entry) && entry.expires > now))
     writeFileSync(temp, JSON.stringify(kept))
     renameSync(temp, join(dir, CACHE_FILE))
@@ -88,13 +88,13 @@ function writeCache(repo: string, fresh: Record<string, Entry>, now: number): vo
 }
 
 function repoTarget(repo: string): { host: string; owner: string; name: string } | null {
-  const view = jsonResult<{ url?: unknown }>(github().repos.info(null, 'url', { cwd: repo }))
+  const view = jsonResult<{ url?: unknown }>(github().repos.info(null, "url", { cwd: repo }))
   if (!view.ok) {
-    if (rateLimited(view.error)) throw new GhRateLimit('', 'graphql', undefined, false)
+    if (rateLimited(view.error)) throw new GhRateLimit("", "graphql", undefined, false)
     return null
   }
-  const found = isObject(view.data) && typeof view.data.url === 'string' ? apiTarget(view.data.url) : null
-  const [owner, name] = found ? found.slug.split('/') : []
+  const found = isObject(view.data) && typeof view.data.url === "string" ? apiTarget(view.data.url) : null
+  const [owner, name] = found ? found.slug.split("/") : []
   return found && owner && name ? { host: found.host, owner, name } : null
 }
 
@@ -106,10 +106,10 @@ function aliasPrs(field: unknown): Json[] | null {
 
 function listOne(repo: string, branch: string): Json[] {
   const got = jsonResult<Json[]>(
-    github().pulls.list({ state: 'closed', head: branch, limit: LIST_LIMIT, fields: FIELDS, order: ['head', 'state', 'limit', 'json'] }, { cwd: repo, timeoutMs: 10_000, cache: false }),
+    github().pulls.list({ state: "closed", head: branch, limit: LIST_LIMIT, fields: FIELDS, order: ["head", "state", "limit", "json"] }, { cwd: repo, timeoutMs: 10_000, cache: false }),
   )
   if (!got.ok) throw new Error(got.error)
-  if (!Array.isArray(got.data) || !got.data.every(isObject) || got.data.length >= LIST_LIMIT) throw new Error('종료 PR 조회 한도 도달')
+  if (!Array.isArray(got.data) || !got.data.every(isObject) || got.data.length >= LIST_LIMIT) throw new Error("종료 PR 조회 한도 도달")
   return got.data
 }
 
@@ -139,7 +139,7 @@ export function closedPrs(repo: string, launches: Map<string, Launch>, now = Dat
         continue
       }
       const done = jsonResult<unknown>(github().pulls.closedByHeads({ host: target.host, slug: `${target.owner}/${target.name}` }, chunk, { cwd: repo }))
-      if (!done.ok && rateLimited(done.error)) throw new GhRateLimit(target.host, 'graphql', undefined, false)
+      if (!done.ok && rateLimited(done.error)) throw new GhRateLimit(target.host, "graphql", undefined, false)
       const data = done.ok && isObject(done.data) && isObject(done.data.data) && isObject(done.data.data.repository) ? done.data.data.repository : null
       chunk.forEach((branch, i) => {
         const prs = data ? aliasPrs(data[`h${i}`]) : null

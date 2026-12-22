@@ -1,8 +1,8 @@
-import { hasPrRows, rowsItemDone } from '../../../../modules/work-board/pr-rows.ts'
-import { github, jsonResult } from '../lib/github/port.ts'
-import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
-import { loopCaller } from '../lib/coordinator/main-guard-context.ts'
-import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, supersededOnWorktree, type Revival } from '../core/board-workers.ts'
+import { hasPrRows, rowsItemDone } from "../../../../modules/work-board/pr-rows.ts"
+import { github, jsonResult } from "../lib/github/port.ts"
+import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
+import { loopCaller } from "../lib/coordinator/main-guard-context.ts"
+import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, supersededOnWorktree, type Revival } from "../core/board-workers.ts"
 // --worker-ends 는 루프 내부용이다. 끝난 worker 의 dispatch 와 done|lost 객체를 받아 작업 중 줄을 끝낸다.
 // --worker-steps 도 루프 내부용이다. 성공한 worker_done 의 dispatch 와 { steps: 끝낸 단계 번호 목록|null, noPr: PR 없는 지시서인지 } 객체를 받는다.
 //     그 dispatch 의 구현·후속 줄이 있는 항목에서 적힌 번호의 단계를 끝낸다. 사건 단계(stages 와 줄 stages 의 번호, 줄 앞 [merge] 표시, 줄 끝 (#N merge) 꼬리표)와 [wait] 단계는 보고로 끝내지 않는다. [wait] 는 확인이 와야 끝난다.
@@ -118,70 +118,70 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 //     PR 없는 보고, 배포, 시각 대기, 끊김 줄 반영은 기록하지 않는다. merged-pr 와 auto-undone 의 PR 을 함께 이미 반영한 PR 로 본다
 // 종료 코드: 0 반영했다(또는 --dry-run, 건너뛴 항목이 있어도), 1 보드를 읽지 못했거나 보드 명령이 실패했다, 2 사용법 오류
 
-import { reviewPrOfItem, reviewPrsByItem, reviewOriginsByItem, isReviewItem } from '../lib/review/review.ts'
-import { loadNotified, saveNotified, staleKey, textRev } from '../lib/board/board-stale.ts'
-import { prTaskRef } from '../lib/board/board.ts'
-import { eventReferences, recordUnmatched, unmatchedRecords, pruneUnmatched } from '../lib/board/board-unmatched.ts'
-import { boardOwnership, readBoard } from '../lib/board/board.ts'
-import type { BoardItem, BoardStep } from '../core/board.ts'
-import { detailLines, isWorkerReportStep, mergeTagsComplete, reflectedPrs } from '../core/board.ts'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { basename, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { ConfigError, loadConfig } from '../lib/config.ts'
-import { rawSection } from '../core/config-zone.ts'
-import { taggedItemSteps, itemSteps, detailText as textOf, NOTE, noteLine, prNumbers, withNote } from '../lib/board/board.ts'
-import type { BoardDetail as Detail } from '../lib/board/board.ts'
-import { deployVerdict, parseRuns } from '../core/deploy.ts'
-import type { DeployVerdict, RunRow } from '../core/deploy.ts'
-import { git, mainCheckout } from '../lib/git.ts'
-import { deliveryRequestItems } from '../lib/coordinator/requests.ts'
-import { closeUnjudged, hasActiveWorker, judgeLastPr, rulesFrom } from '../lib/pr/last-pr.ts'
-import { boardSettings, eventKinds, eventNumbers, hasPrGroup, prStages, stagesOf } from '../lib/board/milestones.ts'
-import { advanceOps, autoExtendable, autoFlag, foldLostOps, mergePrSteps, mergeWaitStep, mergedOps, opArgs, prMergeOps, rewriteFirst, withAutoOps } from '../lib/board/board-ops.ts'
-import type { BoardSettings } from '../lib/board/milestones.ts'
-import { pidFileAlive } from '../lib/process.ts'
-import type { LastPrRules, LastPrVerdict } from '../lib/pr/last-pr.ts'
-import { worktreePaths } from '../lib/worker/workers.ts'
-import type { WorkerRow } from '../core/board-workers.ts'
-import { advanceProblem, featureAdvance, hasFeaturePr, rowChangeLines } from '../lib/board/feature-advance.ts'
-import { featurePlanProblem, finalFeatureStageFinished, isFeatureItem } from '../core/feature-stages.ts'
-import { outside } from '../lib/github/outside.ts'
-import { mergeStageHold, type ChangedFile, type MergeStageHold } from '../core/merge-stage.ts'
-import { isObject } from '../core/json.ts'
-import { boardPath } from '../lib/board/board-file.ts'
-import { transact } from '../../../../modules/work-board/store.ts'
-import { boardFormatProblem } from '../../../../modules/work-board/format.ts'
-import { find, normalizeItem, type BoardOp, type Fields, type Item } from '../../../../modules/work-board/ops.ts'
-import { createHash } from 'node:crypto'
-import { pathOf } from '../lib/paths.ts'
-import { pyStr } from '../lib/py.ts'
-import { autoAdvanceOf } from '../core/auto-advance.ts'
-import { humanTurn, waitTimeMs } from '../core/step-ready.ts'
-import { withoutEvidence } from '../core/evidence.ts'
-import { parseStepMark } from '../../../../extensions/work-board/hooks/step-marks.js'
-import { stageTag, parseEventTag } from '../../../../extensions/work-board/hooks/event-tags.js'
-import { emit, short } from '../lib/output.ts'
-import { lineProblem } from '../../../../extensions/work-board/hooks/line-rules.js'
+import { reviewPrOfItem, reviewPrsByItem, reviewOriginsByItem, isReviewItem } from "../lib/review/review.ts"
+import { loadNotified, saveNotified, staleKey, textRev } from "../lib/board/board-stale.ts"
+import { prTaskRef } from "../lib/board/board.ts"
+import { eventReferences, recordUnmatched, unmatchedRecords, pruneUnmatched } from "../lib/board/board-unmatched.ts"
+import { boardOwnership, readBoard } from "../lib/board/board.ts"
+import type { BoardItem, BoardStep } from "../core/board.ts"
+import { detailLines, isWorkerReportStep, mergeTagsComplete, reflectedPrs } from "../core/board.ts"
+import { existsSync, readFileSync, realpathSync } from "node:fs"
+import { basename, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { ConfigError, loadConfig } from "../lib/config.ts"
+import { rawSection } from "../core/config-zone.ts"
+import { taggedItemSteps, itemSteps, detailText as textOf, NOTE, noteLine, prNumbers, withNote } from "../lib/board/board.ts"
+import type { BoardDetail as Detail } from "../lib/board/board.ts"
+import { deployVerdict, parseRuns } from "../core/deploy.ts"
+import type { DeployVerdict, RunRow } from "../core/deploy.ts"
+import { git, mainCheckout } from "../lib/git.ts"
+import { deliveryRequestItems } from "../lib/coordinator/requests.ts"
+import { closeUnjudged, hasActiveWorker, judgeLastPr, rulesFrom } from "../lib/pr/last-pr.ts"
+import { boardSettings, eventKinds, eventNumbers, hasPrGroup, prStages, stagesOf } from "../lib/board/milestones.ts"
+import { advanceOps, autoExtendable, autoFlag, foldLostOps, mergePrSteps, mergeWaitStep, mergedOps, opArgs, prMergeOps, rewriteFirst, withAutoOps } from "../lib/board/board-ops.ts"
+import type { BoardSettings } from "../lib/board/milestones.ts"
+import { pidFileAlive } from "../lib/process.ts"
+import type { LastPrRules, LastPrVerdict } from "../lib/pr/last-pr.ts"
+import { worktreePaths } from "../lib/worker/workers.ts"
+import type { WorkerRow } from "../core/board-workers.ts"
+import { advanceProblem, featureAdvance, hasFeaturePr, rowChangeLines } from "../lib/board/feature-advance.ts"
+import { featurePlanProblem, finalFeatureStageFinished, isFeatureItem } from "../core/feature-stages.ts"
+import { outside } from "../lib/github/outside.ts"
+import { mergeStageHold, type ChangedFile, type MergeStageHold } from "../core/merge-stage.ts"
+import { isObject } from "../core/json.ts"
+import { boardPath } from "../lib/board/board-file.ts"
+import { transact } from "../../../../modules/work-board/store.ts"
+import { boardFormatProblem } from "../../../../modules/work-board/format.ts"
+import { find, normalizeItem, type BoardOp, type Fields, type Item } from "../../../../modules/work-board/ops.ts"
+import { createHash } from "node:crypto"
+import { pathOf } from "../lib/paths.ts"
+import { pyStr } from "../lib/py.ts"
+import { autoAdvanceOf } from "../core/auto-advance.ts"
+import { humanTurn, waitTimeMs } from "../core/step-ready.ts"
+import { withoutEvidence } from "../core/evidence.ts"
+import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
+import { stageTag, parseEventTag } from "../../../../extensions/work-board/hooks/event-tags.js"
+import { emit, short } from "../lib/output.ts"
+import { lineProblem } from "../../../../extensions/work-board/hooks/line-rules.js"
 
-const USAGE = '사용법: board-sync.ts [--board PATH] [--repo DIR] [--dry-run]'
-const LEGACY_AUTO = '자동: '
-const SKIP_STATUS = new Set(['done'])
+const USAGE = "사용법: board-sync.ts [--board PATH] [--repo DIR] [--dry-run]"
+const LEGACY_AUTO = "자동: "
+const SKIP_STATUS = new Set(["done"])
 
 const OPTIONS = {
   ...MAIN_GUARD_OPTIONS,
-  'worker-ends': { type: 'string' },
-  'worker-revivals': { type: 'string' },
-  'worker-steps': { type: 'string' },
-  board: { type: 'string' },
-  repo: { type: 'string' },
-  'open-prs': { type: 'string' },
-  'completed-reviews': { type: 'string' },
-  'completed-items': { type: 'string' },
-  'dry-run': { type: 'boolean' },
-  help: { type: 'boolean', short: 'h' },
+  "worker-ends": { type: "string" },
+  "worker-revivals": { type: "string" },
+  "worker-steps": { type: "string" },
+  board: { type: "string" },
+  repo: { type: "string" },
+  "open-prs": { type: "string" },
+  "completed-reviews": { type: "string" },
+  "completed-items": { type: "string" },
+  "dry-run": { type: "boolean" },
+  help: { type: "boolean", short: "h" },
 } as const
 
 // 짧은 출력(진입점의 orch board sync)은 아래 brief 줄만 낸다. `board-sync: …` 설명 줄은 판정 줄이 아니라 버린다
@@ -200,11 +200,11 @@ function err(line: string): void {
 // 기능 단계를 확인하지 못한 항목은 이번 틱에 고치지 않고 건너뛴다. 다른 항목은 계속 반영한다.
 // 경고 줄은 루프 로그에만 남는다(loop/steps/board.ts 의 relay). 원인은 고치지 않고 featurePlanProblem 의 꼬리표로 알린다
 function skipLine(id: string, item: BoardItem, steps: BoardStep[], source: string | { report: string }, problem?: string): string {
-  return `BOARD-SYNC-SKIP ${id} ${problem ?? featurePlanProblem(item, steps, source) ?? 'unknown: 기능 단계를 확인하지 못했다'}`
+  return `BOARD-SYNC-SKIP ${id} ${problem ?? featurePlanProblem(item, steps, source) ?? "unknown: 기능 단계를 확인하지 못했다"}`
 }
 
 // 판정의 출력 줄. out 은 설명과 판정 줄(짧은 출력에서는 판정 줄만), brief 는 짧은 출력에서만 내는 줄이다
-type Log = ['out' | 'brief', string]
+type Log = ["out" | "brief", string]
 // 항목 하나의 판정 결과. skip 은 이번 틱에 이 항목을 고치지 않는다는 뜻이다. notice 는 갱신 필요 알림 기록의 새 값(바뀌지 않았으면 null)이다
 type Decision = {
   skip: boolean
@@ -233,7 +233,7 @@ class Lookups {
     if (this.overlay.has(key)) return this.overlay.get(key) as T
     const hit = this.memo.get(key)
     if (hit) {
-      if ('error' in hit) throw hit.error
+      if ("error" in hit) throw hit.error
       return hit.value as T
     }
     if (this.replaying) throw new RetryLater(`조회표에 없는 질문이다: ${key}`)
@@ -259,28 +259,28 @@ class Lookups {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
+  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 // pr 칸을 다시 쓰는 set 동작에 다른 저장소 줄의 PR 번호를 남긴다
 function keepPrs(op: BoardOp, keep: Set<string>): BoardOp {
-  if (op.kind !== 'set' || op.fields?.pr === undefined || keep.size === 0) return op
-  const list = [...new Set([...prNumbers(op.fields.pr), ...keep])].join(', ')
+  if (op.kind !== "set" || op.fields?.pr === undefined || keep.size === 0) return op
+  const list = [...new Set([...prNumbers(op.fields.pr), ...keep])].join(", ")
   return { ...op, fields: { ...op.fields, pr: list } }
 }
 
 // 이 틱이 끝내기로 한 그 항목의 단계 번호
 function stepNumbers(ops: BoardOp[], id: string): number[] {
-  return ops.flatMap((op) => (op.kind === 'step' && op.id === id ? [Number(op.number)] : []))
+  return ops.flatMap((op) => (op.kind === "step" && op.id === id ? [Number(op.number)] : []))
 }
 
-const stepOp = (id: string, number: number | string): BoardOp => ({ kind: 'step', id, number: String(number) })
-const closeOp = (id: string): BoardOp => ({ kind: 'set', id, status: 'done', fields: { worktree: '' } })
+const stepOp = (id: string, number: number | string): BoardOp => ({ kind: "step", id, number: String(number) })
+const closeOp = (id: string): BoardOp => ({ kind: "set", id, status: "done", fields: { worktree: "" } })
 
 function prNumber(pr: unknown): string {
-  return pyStr(pr || '')
-    .split(',')[0]
-    .replace(/\D/g, '')
+  return pyStr(pr || "")
+    .split(",")[0]
+    .replace(/\D/g, "")
 }
 
 // pr view 한 번의 상태와 draft. 조회에 실패하면 state 는 null 이다. draft 를 읽지 못하면 거짓이다
@@ -288,12 +288,12 @@ type PrSnapshot = { state: string | null; draft: boolean }
 
 function parsePrSnapshot(stdout: string): PrSnapshot {
   const text = stdout.trim()
-  if (text === 'OPEN' || text === 'MERGED' || text === 'CLOSED') return { state: text, draft: false }
-  if (text.startsWith('{')) {
+  if (text === "OPEN" || text === "MERGED" || text === "CLOSED") return { state: text, draft: false }
+  if (text.startsWith("{")) {
     try {
       const parsed: unknown = JSON.parse(text)
       if (isRecord(parsed)) {
-        const state = typeof parsed.state === 'string' ? parsed.state : null
+        const state = typeof parsed.state === "string" ? parsed.state : null
         return { state, draft: parsed.isDraft === true }
       }
     } catch {
@@ -306,38 +306,38 @@ function parsePrSnapshot(stdout: string): PrSnapshot {
 function prSnapshot(pr: unknown, repo: string, cache = true): PrSnapshot {
   const num = prNumber(pr)
   if (!num) return { state: null, draft: false }
-  const done = github().pulls.viewJson(num, 'state,isDraft', { cwd: repo, killSignal: 'SIGKILL', cache })
+  const done = github().pulls.viewJson(num, "state,isDraft", { cwd: repo, killSignal: "SIGKILL", cache })
   // JSON 이 아닌 출력도 옛 판정처럼 글자 그대로 본다(parsePrSnapshot)
   if (done.ok) return parsePrSnapshot(JSON.stringify(done.value))
-  return done.failure.kind === 'parse' ? parsePrSnapshot(done.failure.stdout) : { state: null, draft: false }
+  return done.failure.kind === "parse" ? parsePrSnapshot(done.failure.stdout) : { state: null, draft: false }
 }
 
 // git 워크트리 폴더 이름들. 목록을 읽지 못하면 null 이다
 function worktreeNames(repo: string): Set<string> | null {
-  const done = git(repo, ['worktree', 'list', '--porcelain'])
+  const done = git(repo, ["worktree", "list", "--porcelain"])
   if (done.code !== 0) return null
-  return new Set(done.stdout.split('\n').flatMap((line) => (line.startsWith('worktree ') ? [basename(line.slice('worktree '.length))] : [])))
+  return new Set(done.stdout.split("\n").flatMap((line) => (line.startsWith("worktree ") ? [basename(line.slice("worktree ".length))] : [])))
 }
 
 // 작업 중 줄, 줄이 없는 옛 항목의 worktree, 브랜치 워크트리 가운데 하나라도 남아 있으면 살아 있는 worker 다.
 // 이번 틱에 끝나는 dispatch 와 없어진 워크트리는 뺀다. 워크트리 목록을 읽지 못하면 남아 있는 것으로 본다.
-function workerAlive(item: Record<string, unknown>, rows: WorkerRow[], ends: Record<string, 'done' | 'lost'>, gone: (worktree: string) => boolean, liveBranches: Set<string>, branch: string): boolean {
-  if (rows.some((row) => row.status === 'working' && !(row.dispatch && Object.hasOwn(ends, row.dispatch)) && !gone(row.worktree))) return true
-  if (rows.length === 0 && typeof item.worktree === 'string' && item.worktree !== '' && !gone(item.worktree)) return true
-  return branch !== '' && liveBranches.has(branch)
+function workerAlive(item: Record<string, unknown>, rows: WorkerRow[], ends: Record<string, "done" | "lost">, gone: (worktree: string) => boolean, liveBranches: Set<string>, branch: string): boolean {
+  if (rows.some((row) => row.status === "working" && !(row.dispatch && Object.hasOwn(ends, row.dispatch)) && !gone(row.worktree))) return true
+  if (rows.length === 0 && typeof item.worktree === "string" && item.worktree !== "" && !gone(item.worktree)) return true
+  return branch !== "" && liveBranches.has(branch)
 }
 
 // 열린 단계의 종류. 사건 단계, 사람 차례, 루프가 끝내는 시각·사건 wait, 그 밖(표시 없는 줄과 [auto]).
 // 자동 진행이 꺼지면 [ask] 도 표시 없는 줄이다(references/board.md 의 자동 진행 표시).
-function stepKind(step: BoardStep, events: Set<number>, autoAdvance: boolean): 'event' | 'human' | 'loop' | 'work' {
-  if (events.has(step.number) || stageTag(step.text) !== null || parseEventTag(step.text) !== null) return 'event'
+function stepKind(step: BoardStep, events: Set<number>, autoAdvance: boolean): "event" | "human" | "loop" | "work" {
+  if (events.has(step.number) || stageTag(step.text) !== null || parseEventTag(step.text) !== null) return "event"
   const mark = parseStepMark(step.text)
   const name = mark?.mark ?? null
   const condition = mark?.condition ?? null
-  if (!autoAdvance && name === 'ask') return 'work'
-  if (humanTurn(name, condition)) return 'human'
-  if (name === 'wait') return 'loop'
-  return 'work'
+  if (!autoAdvance && name === "ask") return "work"
+  if (humanTurn(name, condition)) return "human"
+  if (name === "wait") return "loop"
+  return "work"
 }
 
 // doing 이고 열린 단계가 모두 사람 차례이며 worker 와 열린 PR 이 없으면 wait.
@@ -353,38 +353,38 @@ function humanStatus(
   prOpen: boolean,
   autoAdvance: boolean,
   openDraft: boolean,
-): 'wait' | 'doing' | null {
+): "wait" | "doing" | null {
   const kinds = steps
     .filter((step) => !step.done && !closing.has(step.number))
     .sort((a, b) => a.number - b.number)
     .map((step) => stepKind(step, events, autoAdvance))
-  if (status === 'doing' && kinds.length > 0 && kinds.every((kind) => kind === 'human') && !alive && !prOpen) return 'wait'
-  if (status !== 'wait') return null
-  const keepWait = kinds[0] === 'human' && !alive
+  if (status === "doing" && kinds.length > 0 && kinds.every((kind) => kind === "human") && !alive && !prOpen) return "wait"
+  if (status !== "wait") return null
+  const keepWait = kinds[0] === "human" && !alive
   const prPromotes = prOpen && !(keepWait && openDraft)
-  const workPromotes = kinds.includes('work') && !keepWait
-  if (alive || prPromotes || workPromotes) return 'doing'
+  const workPromotes = kinds.includes("work") && !keepWait
+  if (alive || prPromotes || workPromotes) return "doing"
   return null
 }
 
 // 머지 커밋이 배포됐는지(core/deploy.ts). 배포 실행 목록은 한 번만 읽어 runs 에 둔다. 머지 커밋을 읽지 못하면 wait 이다
 function deployedNow(repo: string, num: string, deploy: { workflow: string; branch: string }, cache: { runs: RunRow[] | null }): DeployVerdict {
-  const merge = github().pulls.viewJson(num, 'mergeCommit', { cwd: repo, killSignal: 'SIGKILL', shape: '.mergeCommit.oid' })
+  const merge = github().pulls.viewJson(num, "mergeCommit", { cwd: repo, killSignal: "SIGKILL", shape: ".mergeCommit.oid" })
   const commit = merge.ok ? merge.value.mergeCommit : null
-  const oid = commit && typeof commit === 'object' ? String((commit as { oid?: unknown }).oid ?? '').trim() : ''
-  if (!/^[0-9a-f]{7,64}$/.test(oid)) return 'wait'
+  const oid = commit && typeof commit === "object" ? String((commit as { oid?: unknown }).oid ?? "").trim() : ""
+  if (!/^[0-9a-f]{7,64}$/.test(oid)) return "wait"
   if (cache.runs === null) {
-    git(repo, ['fetch', '-q', 'origin', deploy.branch])
+    git(repo, ["fetch", "-q", "origin", deploy.branch])
     const runs = outside().deployRuns({ branch: deploy.branch, workflow: deploy.workflow }, { cwd: repo })
     cache.runs = runs.code === 0 ? parseRuns(runs.stdout) : []
   }
-  return deployVerdict(cache.runs, oid, (ancestor, sha) => git(repo, ['merge-base', '--is-ancestor', ancestor, sha]).code === 0).verdict
+  return deployVerdict(cache.runs, oid, (ancestor, sha) => git(repo, ["merge-base", "--is-ancestor", ancestor, sha]).code === 0).verdict
 }
 
 // finish 절의 판정 규칙. 설정이 틀리면 알리고 null 이다(PR 번호의 단계만 끝낸다)
 function lastPrRules(repo: string): LastPrRules | null {
   try {
-    return rulesFrom(rawSection(loadConfig(repo), 'finish'), repo)
+    return rulesFrom(rawSection(loadConfig(repo), "finish"), repo)
   } catch (e) {
     if (!(e instanceof ConfigError) && !(e instanceof Error)) throw e
     err(`board-sync: 마지막 PR 판정 규칙을 읽지 못해 PR 번호의 단계만 끝낸다: ${(e as Error).message}`)
@@ -395,14 +395,14 @@ function lastPrRules(repo: string): LastPrRules | null {
 // 머지한 PR 의 제목과 브랜치(제목에 업무 번호가 없으면 항목의 task-ref 도)로 마지막 PR 인지 판정한다. 규칙(task_pattern)이 없으면 null 이다. PR 을 읽지 못하면 retry 다
 function judge(repo: string, num: string, rules: LastPrRules | null, taskRef: unknown = null): LastPrVerdict | null {
   if (!rules?.taskPattern) return null
-  const got = jsonResult<{ title?: unknown; headRefName?: unknown; headRefOid?: unknown }>(github().pulls.viewJson(num, 'title,headRefName,headRefOid', { cwd: repo, killSignal: 'SIGKILL' }))
-  if (!got.ok || typeof got.data !== 'object' || got.data === null) {
+  const got = jsonResult<{ title?: unknown; headRefName?: unknown; headRefOid?: unknown }>(github().pulls.viewJson(num, "title,headRefName,headRefOid", { cwd: repo, killSignal: "SIGKILL" }))
+  if (!got.ok || typeof got.data !== "object" || got.data === null) {
     return { last: null, retry: true, number: null, prs: [], specs: [], reason: `PR ${num} 의 제목과 브랜치를 읽지 못했다` }
   }
-  const title = typeof got.data.title === 'string' ? got.data.title : ''
-  const branch = typeof got.data.headRefName === 'string' ? got.data.headRefName : ''
-  const head = typeof got.data.headRefOid === 'string' ? got.data.headRefOid : undefined
-  return judgeLastPr(repo, { number: num, title, branch, head, taskRef: typeof taskRef === 'string' && taskRef ? taskRef : null }, rules)
+  const title = typeof got.data.title === "string" ? got.data.title : ""
+  const branch = typeof got.data.headRefName === "string" ? got.data.headRefName : ""
+  const head = typeof got.data.headRefOid === "string" ? got.data.headRefOid : undefined
+  return judgeLastPr(repo, { number: num, title, branch, head, taskRef: typeof taskRef === "string" && taskRef ? taskRef : null }, rules)
 }
 
 // 끝나지 않았는데 머지된 PR 번호(#N)를 가리키는 단계. 이 틱의 명령이 끝낼 단계, stages 가 가리키는 사건 단계,
@@ -417,7 +417,7 @@ function staleSteps(item: Record<string, unknown>, id: string, commands: BoardOp
   for (const step of steps) {
     if (step.done || scheduled.has(step.number) || events.has(step.number)) continue
     if (stageTag(step.text) !== null || parseEventTag(step.text) || parseStepMark(step.text)?.mark) continue
-    const pr = [...new Set([...withoutEvidence(step.text).matchAll(/#([1-9]\d*)(?!\d)/g)].map((m) => m[1]))].find((num) => known.has(num) || stateFor(num) === 'MERGED')
+    const pr = [...new Set([...withoutEvidence(step.text).matchAll(/#([1-9]\d*)(?!\d)/g)].map((m) => m[1]))].find((num) => known.has(num) || stateFor(num) === "MERGED")
     if (pr) found.push({ number: step.number, pr, text: step.text })
   }
   return found
@@ -438,40 +438,40 @@ export function main(argv: string[]): number {
   }
   let board: string
   try {
-    board = values.board ? resolve(values.board) : boardPath(resolve(values.repo ?? '.'))
+    board = values.board ? resolve(values.board) : boardPath(resolve(values.repo ?? "."))
   } catch (e) {
     if (!(e instanceof ConfigError)) throw e
-    err(`board-sync: ${e.message.replace(/\s+/g, ' ')}`)
+    err(`board-sync: ${e.message.replace(/\s+/g, " ")}`)
     return 2
   }
-  const repo = resolve(values.repo ?? '.')
+  const repo = resolve(values.repo ?? ".")
   const inLoop = Boolean(loopCaller(mainCheckout(repo)))
   // 보드를 나눠 쓰는 저장소의 루프 한 틱이면 이 저장소가 띄운 worker 의 항목만 고친다. 항목의 PR 번호를 이 저장소 기준으로 조회하므로
   // 남의 항목을 보면 번호가 겹친 이 저장소 PR 로 done 처리할 수 있다. 나머지 항목은 보드 저장소의 루프가 맡는다
   const sharedLoop = inLoop && mainCheckout(repo) !== boardRepo(repo, board)
-  if (!values['dry-run']) {
+  if (!values["dry-run"]) {
     // 메인 확인은 보드 파일이 있는 저장소 기준이다. 단 --repo 의 루프 한 틱이 부른 동기화는 --repo 기준으로 본다.
     // 보드를 나눠 쓰는 저장소(finish.board 를 같은 파일로 둔 저장소)의 루프는 자기 저장소의 PR 을 그 보드에 반영해야 하는데,
     // 보드 저장소의 메인이 다른 Run 이라 틱마다 NOT-MAIN 으로 실패했다(2026-11-18)
     const target = inLoop ? repo : boardRepo(repo, board)
-    const mainGuard = guardWrite(target, 'board sync', values['not-main'])
+    const mainGuard = guardWrite(target, "board sync", values["not-main"])
     if (mainGuard.code !== 0) return mainGuard.code
   }
-  const dryRun = values['dry-run'] === true
-  let workerEnds: Record<string, 'done' | 'lost'>
+  const dryRun = values["dry-run"] === true
+  let workerEnds: Record<string, "done" | "lost">
   try {
-    const parsed: unknown = JSON.parse(values['worker-ends'] ?? '{}')
-    if (!isRecord(parsed) || !Object.values(parsed).every((value) => value === 'done' || value === 'lost')) throw new Error('dispatch 와 done|lost 객체가 아니다')
-    workerEnds = parsed as Record<string, 'done' | 'lost'>
+    const parsed: unknown = JSON.parse(values["worker-ends"] ?? "{}")
+    if (!isRecord(parsed) || !Object.values(parsed).every((value) => value === "done" || value === "lost")) throw new Error("dispatch 와 done|lost 객체가 아니다")
+    workerEnds = parsed as Record<string, "done" | "lost">
   } catch (e) {
     err(`board-sync: --worker-ends: ${(e as Error).message}`)
     return 2
   }
   let workerRevivals: Record<string, Revival>
   try {
-    const parsed: unknown = JSON.parse(values['worker-revivals'] ?? '{}')
-    if (!isRecord(parsed) || !Object.values(parsed).every((value) => value === 'working' || value === 'done' || value === 'superseded'))
-      throw new Error('dispatch 와 working|done|superseded 객체가 아니다')
+    const parsed: unknown = JSON.parse(values["worker-revivals"] ?? "{}")
+    if (!isRecord(parsed) || !Object.values(parsed).every((value) => value === "working" || value === "done" || value === "superseded"))
+      throw new Error("dispatch 와 working|done|superseded 객체가 아니다")
     workerRevivals = parsed as Record<string, Revival>
   } catch (e) {
     err(`board-sync: --worker-revivals: ${(e as Error).message}`)
@@ -479,10 +479,10 @@ export function main(argv: string[]): number {
   }
   let workerSteps: Record<string, { steps: number[] | null; noPr: boolean }>
   try {
-    const parsed: unknown = JSON.parse(values['worker-steps'] ?? '{}')
+    const parsed: unknown = JSON.parse(values["worker-steps"] ?? "{}")
     const valid = (value: unknown): boolean =>
-      isRecord(value) && typeof value.noPr === 'boolean' && (value.steps === null || (Array.isArray(value.steps) && value.steps.every((n) => Number.isInteger(n) && n > 0)))
-    if (!isRecord(parsed) || !Object.values(parsed).every(valid)) throw new Error('dispatch 와 { steps, noPr } 객체가 아니다')
+      isRecord(value) && typeof value.noPr === "boolean" && (value.steps === null || (Array.isArray(value.steps) && value.steps.every((n) => Number.isInteger(n) && n > 0)))
+    if (!isRecord(parsed) || !Object.values(parsed).every(valid)) throw new Error("dispatch 와 { steps, noPr } 객체가 아니다")
     workerSteps = parsed as typeof workerSteps
   } catch (e) {
     err(`board-sync: --worker-steps: ${(e as Error).message}`)
@@ -490,8 +490,8 @@ export function main(argv: string[]): number {
   }
   let completedReviews: number[] = []
   try {
-    const parsed: unknown = JSON.parse(values['completed-reviews'] ?? '[]')
-    if (!Array.isArray(parsed) || !parsed.every((n) => Number.isInteger(n) && n > 0)) throw new Error('PR 번호 목록이 아니다')
+    const parsed: unknown = JSON.parse(values["completed-reviews"] ?? "[]")
+    if (!Array.isArray(parsed) || !parsed.every((n) => Number.isInteger(n) && n > 0)) throw new Error("PR 번호 목록이 아니다")
     completedReviews = parsed
   } catch (e) {
     err(`board-sync: --completed-reviews: ${(e as Error).message}`)
@@ -499,8 +499,8 @@ export function main(argv: string[]): number {
   }
   let completedItems: string[] = []
   try {
-    const parsed: unknown = JSON.parse(values['completed-items'] ?? '[]')
-    if (!Array.isArray(parsed) || !parsed.every((id) => typeof id === 'string')) throw new Error('항목 id 목록이 아니다')
+    const parsed: unknown = JSON.parse(values["completed-items"] ?? "[]")
+    if (!Array.isArray(parsed) || !parsed.every((id) => typeof id === "string")) throw new Error("항목 id 목록이 아니다")
     completedItems = parsed
   } catch (e) {
     err(`board-sync: --completed-items: ${(e as Error).message}`)
@@ -508,7 +508,7 @@ export function main(argv: string[]): number {
   }
   let items: Record<string, unknown>[]
   try {
-    const parsed = JSON.parse(readFileSync(board, 'utf8')) as { items?: unknown }
+    const parsed = JSON.parse(readFileSync(board, "utf8")) as { items?: unknown }
     if (parsed.items === undefined) throw new Error("'items'")
     const problem = boardFormatProblem(parsed)
     if (problem) throw new Error(problem)
@@ -522,10 +522,10 @@ export function main(argv: string[]): number {
 
   type Pr = { title?: string; number: number; headRefName: string; state?: string; isDraft?: boolean }
   let open: Pr[] | null = null
-  if (values['open-prs']) {
+  if (values["open-prs"]) {
     try {
-      open = JSON.parse(values['open-prs'])
-      if (!Array.isArray(open)) throw new Error('목록이 아니다')
+      open = JSON.parse(values["open-prs"])
+      if (!Array.isArray(open)) throw new Error("목록이 아니다")
     } catch (e) {
       err(`board-sync: --open-prs: ${(e as Error).message}`)
       return 2
@@ -556,8 +556,8 @@ export function main(argv: string[]): number {
       if (!num) return { state: null, draft: false }
       return look.ask(`pr:${num}`, () => prSnapshot(num, repo))
     }
-    const rules = (): LastPrRules | null => look.ask('last-pr-rules', () => lastPrRules(repo))
-    const judgeOnce = (num: string, taskRef: unknown): LastPrVerdict | null => look.ask(`judge:${num}:${String(taskRef ?? '')}`, () => judge(repo, num, rules(), taskRef))
+    const rules = (): LastPrRules | null => look.ask("last-pr-rules", () => lastPrRules(repo))
+    const judgeOnce = (num: string, taskRef: unknown): LastPrVerdict | null => look.ask(`judge:${num}:${String(taskRef ?? "")}`, () => judge(repo, num, rules(), taskRef))
     return {
       snapshotFor,
       stateFor: (pr: unknown): string | null => snapshotFor(pr).state,
@@ -565,35 +565,35 @@ export function main(argv: string[]): number {
       // 캐시하지 않는 pr view 로 확인한다(다음 틱의 상태 조회를 가리지 않게)
       noteLinked: (found: Pr): void =>
         look.seed(`pr:${found.number}`, () => {
-          if (typeof found.isDraft === 'boolean') return { state: found.state ?? 'OPEN', draft: found.isDraft }
+          if (typeof found.isDraft === "boolean") return { state: found.state ?? "OPEN", draft: found.isDraft }
           return look.ask(`pr-fresh:${found.number}`, () => {
             const viewed = prSnapshot(found.number, repo, false)
-            return viewed.state !== null ? viewed : { state: found.state ?? 'OPEN', draft: false }
+            return viewed.state !== null ? viewed : { state: found.state ?? "OPEN", draft: false }
           })
         }),
       mergedPrForBranch: (branch: string): Pr | undefined =>
         look.ask(`merged-branch:${branch}`, () => {
-          const got = jsonResult<Pr[]>(github().pulls.list({ state: 'merged', head: branch, limit: 100, fields: 'number,headRefName,state,title' }, { cwd: repo, prHistory: false }))
-          return got.ok && Array.isArray(got.data) ? got.data.find((pr) => pr.headRefName === branch && pr.state === 'MERGED') : undefined
+          const got = jsonResult<Pr[]>(github().pulls.list({ state: "merged", head: branch, limit: 100, fields: "number,headRefName,state,title" }, { cwd: repo, prHistory: false }))
+          return got.ok && Array.isArray(got.data) ? got.data.find((pr) => pr.headRefName === branch && pr.state === "MERGED") : undefined
         }),
       // 이 저장소의 열린 PR 목록. 루프가 준 목록이 없으면 한 번 조회하고, 조회에 실패하면 null 이다
       openPrsKnown: (): Pr[] | null =>
         open ??
-        look.ask('open-prs', () => {
-          const got = jsonResult<Pr[]>(github().pulls.list({ state: 'open', limit: 200, fields: 'number,headRefName,title' }, { cwd: repo }))
+        look.ask("open-prs", () => {
+          const got = jsonResult<Pr[]>(github().pulls.list({ state: "open", limit: 200, fields: "number,headRefName,title" }, { cwd: repo }))
           return got.ok && Array.isArray(got.data) ? got.data : null
         }),
       // 끊김 줄 정리가 보는 열린 PR 목록. 루프가 주는 목록은 설정한 작성자의 PR 만 담아 남의 PR 을 리뷰하던 줄을 잘못 접으므로 쓰지 않고,
       // 작성자를 가리지 않고 한 번 조회한다. 조회에 실패하면 null 이라 워크트리 기준으로 접지 않는다
       allOpenPrs: (): Pr[] | null =>
-        look.ask('all-open-prs', () => {
-          const got = jsonResult<Pr[]>(github().pulls.list({ state: 'open', limit: 500, fields: 'number,headRefName,title' }, { cwd: repo }))
+        look.ask("all-open-prs", () => {
+          const got = jsonResult<Pr[]>(github().pulls.list({ state: "open", limit: 500, fields: "number,headRefName,title" }, { cwd: repo }))
           return got.ok && Array.isArray(got.data) ? got.data : null
         }),
       deploymentFor: (num: string, deploy: { workflow: string; branch: string }): DeployVerdict => look.ask(`deploy:${num}`, () => deployedNow(repo, num, deploy, runs)),
       // 설정을 읽지 못한 이유는 처음 읽을 때 한 번 알린다. skipped 는 그 틱에 건너뛰는 일이다
       settings: (skipped: string): BoardSettings | null =>
-        look.ask('board-settings', () => {
+        look.ask("board-settings", () => {
           try {
             return boardSettings(repo)
           } catch (e) {
@@ -603,27 +603,27 @@ export function main(argv: string[]): number {
         }),
       rules,
       judge: judgeOnce,
-      reviewItems: (): Map<string, number | null> => look.ask('review-prs', () => reviewPrsByItem(repo)),
+      reviewItems: (): Map<string, number | null> => look.ask("review-prs", () => reviewPrsByItem(repo)),
       // worker 생존은 orca 로 확인한다. 작업 중 줄의 dispatch 목록이 같으면 결과가 같으므로 그 목록을 키로 둔다
       activeWorker: (rows: WorkerRow[]): boolean => {
-        const working = rows.filter((row) => row.status === 'working').map((row) => (typeof row.dispatch === 'string' ? row.dispatch.trim() : ''))
+        const working = rows.filter((row) => row.status === "working").map((row) => (typeof row.dispatch === "string" ? row.dispatch.trim() : ""))
         return look.ask(`active-worker:${JSON.stringify(working)}`, () => hasActiveWorker(rows))
       },
-      finishing: (pr: string): boolean => look.ask(`finishing:${pr}`, () => pidFileAlive(join(pathOf('queue', repo), `finish-${pr}.pid`))),
+      finishing: (pr: string): boolean => look.ask(`finishing:${pr}`, () => pidFileAlive(join(pathOf("queue", repo), `finish-${pr}.pid`))),
       taskRef: (title: string): string | null => look.ask(`task-ref:${title}`, () => prTaskRef(repo, title)),
       // 기능 단계 반영은 안에서 gh 와 git 으로 설계 표를 읽는다. 입력이 같으면 결과가 같으므로 입력 전체를 키로 둔다
       // 머지 PR 의 바뀐 파일(core/merge-stage.ts). 읽지 못하면 null 이고 막지 않는다
       prFiles: (pr: string): ChangedFile[] | null =>
         look.ask(`pr-files:${pr}`, () => {
-          const got = jsonResult<{ files?: unknown }>(github().pulls.viewJson(pr, 'files', { cwd: repo }))
-          return got.ok && Array.isArray(got.data?.files) ? got.data.files.filter((file): file is ChangedFile => isObject(file) && typeof file.path === 'string') : null
+          const got = jsonResult<{ files?: unknown }>(github().pulls.viewJson(pr, "files", { cwd: repo }))
+          return got.ok && Array.isArray(got.data?.files) ? got.data.files.filter((file): file is ChangedFile => isObject(file) && typeof file.path === "string") : null
         }),
       featureAdvance: (it: BoardItem, steps: BoardStep[], source: string | { report: string }) => {
-        const key = createHash('sha256')
+        const key = createHash("sha256")
           .update(JSON.stringify([it, steps, source]))
-          .digest('hex')
+          .digest("hex")
         // 마지막 구현 단계는 뒤 PR 이 남았다고 판정하면 닫지 않는다(lib/board/feature-advance.ts). 판정은 틱 안에서 한 번이라 키에 넣지 않는다
-        const laterPr = (): boolean => typeof source === 'string' && judgeOnce(source, it['task-ref'])?.last === false
+        const laterPr = (): boolean => typeof source === "string" && judgeOnce(source, it["task-ref"])?.last === false
         return look.ask(`feature-advance:${key}`, () => featureAdvance(repo, it, steps, source, { laterPr }))
       },
     }
@@ -641,10 +641,10 @@ export function main(argv: string[]): number {
     const id = String(item.id)
     const logs: Log[] = []
     const out = (line: string): void => {
-      logs.push(['out', line])
+      logs.push(["out", line])
     }
     const brief = (line: string): void => {
-      logs.push(['brief', line])
+      logs.push(["brief", line])
     }
     const q = queries(look)
     const { stateFor, snapshotFor } = q
@@ -663,17 +663,17 @@ export function main(argv: string[]): number {
     const missing = new Set<string>()
     // 끊김으로 적힌 줄을 다시 판정한 결과로 고친다. 워크트리가 없어진 줄은 작업 중으로 되살리지 않는다. 성공으로 끝난 줄은 머지 뒤 정리로 워크트리가 지워졌어도 done 으로 고친다.
     // 닫힌 항목에는 작업 중으로 되살리지 않고 성공으로 끝난 것만 고친다. 고친 줄은 이번 틱의 뒤 판정이 같은 값으로 보게 메모리 값도 바꾼다
-    for (const row of workerRows.filter((row) => row.status === 'lost' && row.dispatch && Object.hasOwn(workerRevivals, row.dispatch))) {
+    for (const row of workerRows.filter((row) => row.status === "lost" && row.dispatch && Object.hasOwn(workerRevivals, row.dispatch))) {
       const revival = workerRevivals[row.dispatch!]
       // 대체돼 접는 줄은 성공 보고가 아니다. 끝남이 보고나 리뷰 완료로 세어지는 줄은 접으면 단계나 항목이 닫히므로 끊김으로 둔다
-      if (revival === 'superseded' && endCountsAsReport(item, row)) continue
-      if (revival === 'working' && item.status === 'done') continue
-      if (revival === 'working' && gone(row.worktree)) continue
-      const ended = revival !== 'working'
+      if (revival === "superseded" && endCountsAsReport(item, row)) continue
+      if (revival === "working" && item.status === "done") continue
+      if (revival === "working" && gone(row.worktree)) continue
+      const ended = revival !== "working"
       // 끝남으로 고치는 줄은 대표 칸을 지키며 접는다(foldLostOps). 작업 중으로 되살리는 줄은 worker-add 가 대표 칸을 이 줄로 옮긴다
       if (ended) cmds.push(...foldLostOps(id, item, row as WorkerRow & { dispatch: string }))
-      else cmds.push({ kind: 'worker-add', id, role: row.role, fields: { worktree: row.worktree }, dispatch: row.dispatch! })
-      row.status = ended ? 'done' : 'working'
+      else cmds.push({ kind: "worker-add", id, role: row.role, fields: { worktree: row.worktree }, dispatch: row.dispatch! })
+      row.status = ended ? "done" : "working"
       row.endedAt = ended ? stamp : null
     }
     // 되살림 판정이 없는 끊김 줄 가운데 다시 띄울 일이 없는 줄을 끝남으로 고친다(받은 요청 96). 같은 워크트리에 더 늦게 적힌 다른 dispatch 의 줄이 있거나,
@@ -682,33 +682,33 @@ export function main(argv: string[]): number {
     // 그런 줄을 done 으로 접으면 보고나 리뷰를 받은 것으로 단계와 항목이 끝난다
     // dispatch 가 없는 줄도 건드리지 않는다. 보드 명령 worker-add 가 dispatch 없이 부르면 새 배정으로 보고 줄의 at 을 지금으로 덮어,
     // 접힌 옛 줄이 최신 담당 줄로 보여 다른 worker 의 완료 보고를 가린다
-    for (const row of workerRows.filter((row) => row.status === 'lost' && row.dispatch && !Object.hasOwn(workerRevivals, row.dispatch) && !endCountsAsReport(item, row))) {
+    for (const row of workerRows.filter((row) => row.status === "lost" && row.dispatch && !Object.hasOwn(workerRevivals, row.dispatch) && !endCountsAsReport(item, row))) {
       if (!supersededRows.has(row)) {
         if (!gone(row.worktree)) continue
         const known = q.allOpenPrs()
         if (known === null || hasOpenPr(row, known)) continue
       }
       cmds.push(...foldLostOps(id, item, row as WorkerRow & { dispatch: string }))
-      row.status = 'done'
+      row.status = "done"
       row.endedAt = stamp
     }
-    for (const row of workerRows.filter((row) => row.status === 'working')) {
+    for (const row of workerRows.filter((row) => row.status === "working")) {
       const end = row.dispatch && Object.hasOwn(workerEnds, row.dispatch) ? workerEnds[row.dispatch] : null
-      if (end) cmds.push({ kind: 'worker-end', id, result: end, dispatch: row.dispatch! })
+      if (end) cmds.push({ kind: "worker-end", id, result: end, dispatch: row.dispatch! })
       else if (gone(row.worktree) && !missing.has(row.worktree)) {
         missing.add(row.worktree)
-        cmds.push({ kind: 'worker-end', id, result: 'lost', worktree: row.worktree, clear: true })
+        cmds.push({ kind: "worker-end", id, result: "lost", worktree: row.worktree, clear: true })
       }
     }
-    if (typeof item.worktree === 'string' && item.worktree && gone(item.worktree) && !workerRows.some((row) => row.status === 'working' && row.worktree === item.worktree))
-      cmds.push({ kind: 'set', id, fields: { worktree: '' } })
+    if (typeof item.worktree === "string" && item.worktree && gone(item.worktree) && !workerRows.some((row) => row.status === "working" && row.worktree === item.worktree))
+      cmds.push({ kind: "set", id, fields: { worktree: "" } })
     const old = (Array.isArray(item.details) ? item.details : []) as Detail[]
     const reportSteps = !SKIP_STATUS.has(String(item.status)) && old.some((detail) => isWorkerReportStep(textOf(detail))) ? itemSteps(item) : []
     const reportStep = reportSteps.find((step) => !step.done && isWorkerReportStep(step.text))
     let details = old
     const feature = isFeatureItem(item)
-    if (feature && item['feature-repo'] && item['feature-repo'] !== root) return skip()
-    const tagged = item.status === 'done' ? [] : taggedItemSteps(item)
+    if (feature && item["feature-repo"] && item["feature-repo"] !== root) return skip()
+    const tagged = item.status === "done" ? [] : taggedItemSteps(item)
     // 여러 저장소가 항목을 나눠 쓰면 이 저장소 줄에 연결된 PR 만 판정한다. 다른 저장소의 번호는 pr 칸을 다시 써도 남긴다.
     const foreignRow = (row: WorkerRow): boolean => foreignWorktrees.has(row.worktree)
     const localRows = workerRows.filter((row) => !foreignRow(row))
@@ -719,25 +719,25 @@ export function main(argv: string[]): number {
         .flatMap((row) => [...prNumbers(row.pr)])
         .filter((one) => !localPrs.has(one)),
     )
-    const repBranch = branches.get(String(item.worktree)) || String(item.branch || '')
-    const work = (row: WorkerRow): boolean => row.role === 'follow' || row.role === 'impl'
+    const repBranch = branches.get(String(item.worktree)) || String(item.branch || "")
+    const work = (row: WorkerRow): boolean => row.role === "follow" || row.role === "impl"
     const baseRow = localRows
-      .filter((row) => work(row) && !row.stages && !row['feature-steps'] && !row['feature-report'])
-      .sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? '')))
+      .filter((row) => work(row) && !row.stages && !row["feature-steps"] && !row["feature-report"])
+      .sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? "")))
       .at(-1)
     const baseBranch = baseRow
-      ? branches.get(baseRow.worktree) || baseRow.branch || ''
-      : workerRows.some((row) => row.stages || row['feature-steps'] || row['feature-report'] || (work(row) && foreignRow(row)))
-        ? ''
+      ? branches.get(baseRow.worktree) || baseRow.branch || ""
+      : workerRows.some((row) => row.stages || row["feature-steps"] || row["feature-report"] || (work(row) && foreignRow(row)))
+        ? ""
         : repBranch
     // 시각 대기는 첫 미완료 여부와 무관하게 그 줄만 끝낸다. 상태는 바꾸지 않는다.
-    if (item.status !== 'done' && JSON.stringify([item.details, item.next]).includes('[wait:')) {
+    if (item.status !== "done" && JSON.stringify([item.details, item.next]).includes("[wait:")) {
       const steps = itemSteps(item)
       const events = eventNumbers(item)
       for (const step of steps) {
         if (step.done || events.has(step.number) || stageTag(step.text) !== null) continue
         const mark = parseStepMark(step.text)
-        const at = mark?.mark === 'wait' ? waitTimeMs(mark.condition) : null
+        const at = mark?.mark === "wait" ? waitTimeMs(mark.condition) : null
         if (at !== null && at <= now) after.push(stepOp(id, step.number))
       }
     }
@@ -745,26 +745,26 @@ export function main(argv: string[]): number {
     const reviewOnly = isReviewItem(item, reviewOrigins)
     const target = reviewOnly ? (rowsReviewPr(item) ?? reviewPrOfItem(id, reviewItems)) : null
     const review = target === null ? null : [id, String(target)]
-    const endedNow = cmds.some((op) => op.kind === 'worker-end')
-    const endedAfterChange = typeof item.stepAt === 'string' && workerRows.some((row) => typeof row.endedAt === 'string' && Date.parse(row.endedAt) > Date.parse(String(item.stepAt)))
+    const endedNow = cmds.some((op) => op.kind === "worker-end")
+    const endedAfterChange = typeof item.stepAt === "string" && workerRows.some((row) => typeof row.endedAt === "string" && Date.parse(row.endedAt) > Date.parse(String(item.stepAt)))
     const rowsDone =
       reviewOnly &&
       workerRows.length > 0 &&
       (endedNow || endedAfterChange) &&
-      !workerRows.some((row) => row.status === 'working' && !(row.dispatch && Object.hasOwn(workerEnds, row.dispatch)) && !gone(row.worktree))
+      !workerRows.some((row) => row.status === "working" && !(row.dispatch && Object.hasOwn(workerEnds, row.dispatch)) && !gone(row.worktree))
     const reviewDone =
       !SKIP_STATUS.has(String(item.status)) &&
       (rowsDone ||
-        (review && ((!Array.isArray(item.workers) && (completedItems.includes(id) || (/^review-pr-\d+$/.test(id) && completedReviews.includes(target!)))) || stateFor(review[1]) === 'MERGED')))
-    const featureReporter = workerRows.find((row) => row.dispatch && row['feature-report'] === 'pending' && (row.status === 'done' || workerEnds[row.dispatch] === 'done'))
+        (review && ((!Array.isArray(item.workers) && (completedItems.includes(id) || (/^review-pr-\d+$/.test(id) && completedReviews.includes(target!)))) || stateFor(review[1]) === "MERGED")))
+    const featureReporter = workerRows.find((row) => row.dispatch && row["feature-report"] === "pending" && (row.status === "done" || workerEnds[row.dispatch] === "done"))
     if (reviewDone) {
       const steps = itemSteps(item)
-      const waits = steps.filter((one) => !one.done && parseStepMark(one.text)?.mark === 'wait')
+      const waits = steps.filter((one) => !one.done && parseStepMark(one.text)?.mark === "wait")
       after.push(...steps.filter((one) => !one.done && !waits.includes(one)).map((one) => stepOp(id, one.number)))
       if (waits.length === 0) {
         after.push(closeOp(id))
         finish = true
-      } else out(`board-sync: ${id} 는 끝나지 않은 wait 단계 ${waits.map((step) => step.number).join(', ')} 가 남아 done 으로 바꾸지 않는다`)
+      } else out(`board-sync: ${id} 는 끝나지 않은 wait 단계 ${waits.map((step) => step.number).join(", ")} 가 남아 done 으로 바꾸지 않는다`)
     } else if (review) {
       // 리뷰 브랜치에는 구현 PR 을 연결하지 않는다. 리뷰 완료 보고나 대상 PR 머지로만 끝낸다.
     } else if (featureReporter && !SKIP_STATUS.has(String(item.status))) {
@@ -776,19 +776,19 @@ export function main(argv: string[]): number {
         return skip()
       }
       cmds.push(plan.op)
-      finish = plan.status === 'done'
+      finish = plan.status === "done"
       hold = true
     } else if (reportStep) {
       // 대표 칸이 비거나 옛 작업으로 바뀌어도 배정 시각으로 마지막 담당자를 찾는다.
       const reporter = workerRows
-        .filter((row) => row.role === 'impl' || row.role === 'follow')
-        .sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? '')))
+        .filter((row) => row.role === "impl" || row.role === "follow")
+        .sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? "")))
         .at(-1)
       // 줄만 끝낸 뒤 단계 쓰기에 실패했어도 다음 틱에서 보고 단계를 끝낼 수 있다.
-      if (reporter && (reporter.status === 'done' || (reporter.dispatch && workerEnds[reporter.dispatch] === 'done'))) {
+      if (reporter && (reporter.status === "done" || (reporter.dispatch && workerEnds[reporter.dispatch] === "done"))) {
         after.push(stepOp(id, reportStep.number))
-        const waits = reportSteps.filter((one) => !one.done && one.number !== reportStep.number && parseStepMark(one.text)?.mark === 'wait')
-        if (waits.length > 0) out(`board-sync: ${id} 는 끝나지 않은 wait 단계 ${waits.map((step) => step.number).join(', ')} 가 남아 done 으로 바꾸지 않는다`)
+        const waits = reportSteps.filter((one) => !one.done && one.number !== reportStep.number && parseStepMark(one.text)?.mark === "wait")
+        if (waits.length > 0) out(`board-sync: ${id} 는 끝나지 않은 wait 단계 ${waits.map((step) => step.number).join(", ")} 가 남아 done 으로 바꾸지 않는다`)
         else if (reportSteps.every((one) => one.done || one.number === reportStep.number)) {
           after.push(closeOp(id))
           finish = true
@@ -799,8 +799,8 @@ export function main(argv: string[]): number {
     // 보고는 지금 단계를 맡은 가장 최근(at) 구현·후속 줄의 것만 받는다. 루프는 지난 틱의 완료 보고도 다시 넘기므로,
     // 다시 연 항목에서 앞 담당자의 옛 보고가 새로 더한 단계를 끝내지 않게 한다
     const assignee = workerRows
-      .filter((row) => row.role === 'impl' || row.role === 'follow')
-      .sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? '')))
+      .filter((row) => row.role === "impl" || row.role === "follow")
+      .sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? "")))
       .at(-1)
     const reports = assignee?.dispatch && Object.hasOwn(workerSteps, assignee.dispatch) ? [assignee] : []
     if (!reviewDone && !review && !featureReporter && !feature && !SKIP_STATUS.has(String(item.status)) && reports.length > 0) {
@@ -815,8 +815,8 @@ export function main(argv: string[]): number {
       // steps= 는 지시서 「할 일」 번호다. 담당 줄의 todo-steps(띄울 때 남긴 「할 일 번호=단계 번호」 짝)로 단계 번호로 옮긴다.
       // 짝이 없으면(PR 있는 일, 옛 줄) 할 일 번호와 보드 단계가 이어지지 않아 끝내지 않는다. 번호로만 옮기므로 같은 보고가 다시 와도 결과가 같다
       const pairs = new Map(
-        String(reports[0]?.['todo-steps'] ?? '')
-          .split(',')
+        String(reports[0]?.["todo-steps"] ?? "")
+          .split(",")
           .flatMap((pair) => {
             const match = /^(\d+)=(\d+)$/.exec(pair.trim())
             return match ? [[Number(match[1]), Number(match[2])] as const] : []
@@ -832,10 +832,10 @@ export function main(argv: string[]): number {
       // 번호 없는 보고는 짝의 단계 번호만 끝낸다. 짝이 없으면 여기서 끝내는 단계가 없다.
       const owned = numberless ? new Set(pairs.values()) : new Set<number>()
       const closing = steps.filter(
-        (step) => !step.done && !eventStep(step) && !scheduled.has(step.number) && parseStepMark(step.text)?.mark !== 'wait' && (owned.has(step.number) || explicit.has(step.number)),
+        (step) => !step.done && !eventStep(step) && !scheduled.has(step.number) && parseStepMark(step.text)?.mark !== "wait" && (owned.has(step.number) || explicit.has(step.number)),
       )
       after.push(...closing.map((one) => stepOp(id, one.number)))
-      if (unknown.length > 0) out(`board-sync: ${id} 에 worker_done 이 적은 할 일 ${unknown.join(',')} 의 단계가 없어 건너뛴다(PR 없는 지시서로 만든 단계만 옮긴다)`)
+      if (unknown.length > 0) out(`board-sync: ${id} 에 worker_done 이 적은 할 일 ${unknown.join(",")} 의 단계가 없어 건너뛴다(PR 없는 지시서로 만든 단계만 옮긴다)`)
       if (noPr && !finish && steps.length > 0 && steps.every((step) => step.done || scheduled.has(step.number) || closing.includes(step))) {
         after.push(closeOp(id))
         finish = true
@@ -849,52 +849,52 @@ export function main(argv: string[]): number {
         const related = new Set(references.map((step) => step.pr))
         const candidate = (pr: string): boolean => !foreignPrs.has(pr) && !reflected.has(pr) && !related.has(pr)
         const pending = prs.filter(candidate)
-        const followUps = pending.filter((pr) => stateFor(pr) === 'MERGED')
+        const followUps = pending.filter((pr) => stateFor(pr) === "MERGED")
         if (pending.length === 0 && baseBranch) {
           const latest = q.mergedPrForBranch(baseBranch)
           if (latest && candidate(String(latest.number))) followUps.push(String(latest.number))
         }
         const finished = followUps.filter((pr) => !q.finishing(pr))
         if (finished.length > 0) {
-          const remaining = prs.filter((pr) => !finished.includes(pr)).join(', ')
-          const merged = [...prNumbers(item['merged-pr']), ...finished].join(', ')
+          const remaining = prs.filter((pr) => !finished.includes(pr)).join(", ")
+          const merged = [...prNumbers(item["merged-pr"]), ...finished].join(", ")
           // 단계 반영이 없으므로 되돌리기 기록과 자동 반영 알림을 만들지 않는다.
-          cmds.push({ kind: 'set', id, fields: { pr: remaining, 'merged-pr': merged } })
+          cmds.push({ kind: "set", id, fields: { pr: remaining, "merged-pr": merged } })
         }
       }
       // 꼬리표가 있는 수동 항목은 사건별로만 끝낸다. 다른 단계나 항목 상태는 바꾸지 않는다.
       for (const step of tagged.filter((step) => !step.done)) {
         const tag = parseEventTag(step.text)!
-        if (tag.event === 'release') continue
-        if (tag.event === 'merge' && prNumbers(item['auto-undone']).has(tag.pr)) {
+        if (tag.event === "release") continue
+        if (tag.event === "merge" && prNumbers(item["auto-undone"]).has(tag.pr)) {
           brief(`BOARD ${id} event-skipped ${step.number} PR #${tag.pr} merge: 되돌린 PR`)
           continue
         }
         // 한 틱에 머지 PR 하나만 반영한다. 되돌리기 기록이 PR 하나를 가리키므로 다른 PR 의 머지는 다음 틱에 따로 기록한다
-        if (tag.event === 'merge' && autoPr !== null && autoPr !== tag.pr) continue
+        if (tag.event === "merge" && autoPr !== null && autoPr !== tag.pr) continue
         const state = stateFor(tag.pr)
-        let reached = tag.event === 'pr' ? state === 'OPEN' || state === 'MERGED' : tag.event === 'merge' && state === 'MERGED'
-        if (tag.event === 'deploy' && state === 'MERGED') {
-          const settings = q.settings('배포 반영을 건너뛴다')
-          reached = Boolean(settings?.deploy && q.deploymentFor(tag.pr, settings.deploy) === 'success')
+        let reached = tag.event === "pr" ? state === "OPEN" || state === "MERGED" : tag.event === "merge" && state === "MERGED"
+        if (tag.event === "deploy" && state === "MERGED") {
+          const settings = q.settings("배포 반영을 건너뛴다")
+          reached = Boolean(settings?.deploy && q.deploymentFor(tag.pr, settings.deploy) === "success")
         }
         if (reached) {
           after.push(stepOp(id, step.number))
-          if (tag.event === 'merge') autoPr ??= tag.pr
+          if (tag.event === "merge") autoPr ??= tag.pr
         } else {
-          const why = state === null ? 'PR 상태 조회 실패' : state !== 'MERGED' ? `PR 상태 ${state}` : '사건 조건 미충족'
+          const why = state === null ? "PR 상태 조회 실패" : state !== "MERGED" ? `PR 상태 ${state}` : "사건 조건 미충족"
           brief(`BOARD ${id} event-skipped ${step.number} PR #${tag.pr} ${tag.event}: ${why}`)
         }
       }
-      const remainingEvents = tagged.filter((step) => !step.done && parseEventTag(step.text)?.event !== 'release')
-      if (remainingEvents.length > 0) brief(`BOARD ${id} remaining-events ${remainingEvents.map((step) => `${step.number}: ${step.text}`).join(' | ')}`)
+      const remainingEvents = tagged.filter((step) => !step.done && parseEventTag(step.text)?.event !== "release")
+      if (remainingEvents.length > 0) brief(`BOARD ${id} remaining-events ${remainingEvents.map((step) => `${step.number}: ${step.text}`).join(" | ")}`)
     }
     if (!finish && !reviewDone && !review && !reportStep && !featureReporter && (feature || tagged.length === 0) && !SKIP_STATUS.has(String(item.status))) {
       const stages = stagesOf(item)
       const rows = workerRows
       const ownPrs = (): string[] => [...prNumbers(item.pr)].filter((one) => !foreignPrs.has(one))
       // 다른 저장소 줄의 PR 이 pr 칸에 남아 있으면(그 저장소가 아직 머지를 반영하지 않았으면) 조회하지 않고 항목 완료를 막는 PR 로 본다
-      const foreignPending = [...prNumbers(item.pr)].filter((one) => foreignPrs.has(one) && !prNumbers(item['merged-pr']).has(one))
+      const foreignPending = [...prNumbers(item.pr)].filter((one) => foreignPrs.has(one) && !prNumbers(item["merged-pr"]).has(one))
       // PR 잇기. 열린 PR 목록에서 그 브랜치의 PR 을 찾고, 없으면 그 브랜치의 가장 최근 머지 PR 을 찾는다.
       // 그 브랜치의 가장 최근 머지가 merged-pr 에 들었으면 이미 반영한 머지라 다시 연결하지 않는다. 더 옛 머지도 보지 않는다.
       // 찾으면 항목 pr 칸 목록에 더하고, row 가 있으면 그 줄의 pr 도 적는다. 이번 틱의 뒤 판정이 쓰도록 항목 값도 바꾼다
@@ -908,29 +908,29 @@ export function main(argv: string[]): number {
           if (found && reflectedPrs(item).has(String(found.number))) found = undefined
         }
         // 항목 pr 칸에 이미 있는 번호라도 기능 단계를 맡은 줄과, PR 줄을 맡았는데 아직 이 PR 이 없는 worker 줄에는 걸어야 한다. 빠지면 머지돼도 그 단계나 줄이 끝나지 않는다
-        if (!found || (ownPrs().includes(String(found.number)) && !row?.['feature-steps'] && !(row?.['pr-row'] && !prNumbers(row.pr).has(String(found.number))))) return
+        if (!found || (ownPrs().includes(String(found.number)) && !row?.["feature-steps"] && !(row?.["pr-row"] && !prNumbers(row.pr).has(String(found.number))))) return
         const number = String(found.number)
-        const list = [...new Set([...prNumbers(item.pr), number])].join(', ')
+        const list = [...new Set([...prNumbers(item.pr), number])].join(", ")
         item.pr = list
         q.noteLinked(found)
-        const ref = q.taskRef(found.title ?? '')
+        const ref = q.taskRef(found.title ?? "")
         // 줄이 있으면 줄의 pr 과 항목 pr 칸을 보드 명령 하나(한 잠금, 한 번 저장)로 함께 쓴다
         // 업무 번호는 비어 있을 때만 채운다(fill)
-        const rest: Fields = { ...(keepBranch ? { branch: target } : {}), ...(ref ? { 'task-ref': ref } : {}) }
+        const rest: Fields = { ...(keepBranch ? { branch: target } : {}), ...(ref ? { "task-ref": ref } : {}) }
         const fill = ref ? { fill: true } : {}
         if (row) {
-          cmds.push({ kind: 'worker-link', id, worktree: row.worktree, pr: number })
-          if (keepBranch || ref) cmds.push({ kind: 'set', id, fields: rest, ...fill })
+          cmds.push({ kind: "worker-link", id, worktree: row.worktree, pr: number })
+          if (keepBranch || ref) cmds.push({ kind: "set", id, fields: rest, ...fill })
           row.pr = Number(number)
-          if (row['pr-row']) rowLinked.add(number)
-        } else cmds.push({ kind: 'set', id, fields: { pr: list, ...rest }, ...fill })
+          if (row["pr-row"]) rowLinked.add(number)
+        } else cmds.push({ kind: "set", id, fields: { pr: list, ...rest }, ...fill })
       }
       // 단계 묶음이 있는 후속 줄은 줄의 브랜치로 자기 PR 을 잇는다
       if (stages || feature) {
         for (const row of localRows.filter(
-          (one) => (one.stages || one['feature-steps'] || one['pr-row']) && !one['feature-report'] && (one.role === 'follow' || one.role === 'impl') && !prNumbers(one.pr).size,
+          (one) => (one.stages || one["feature-steps"] || one["pr-row"]) && !one["feature-report"] && (one.role === "follow" || one.role === "impl") && !prNumbers(one.pr).size,
         )) {
-          const target = branches.get(row.worktree) || row.branch || ''
+          const target = branches.get(row.worktree) || row.branch || ""
           if (target) link(target, row, false)
         }
       }
@@ -948,16 +948,16 @@ export function main(argv: string[]): number {
       const numbers = stages || feature ? [...ownNumbers].sort((a, b) => Number(a) - Number(b)) : []
       const states = new Map(numbers.map((one) => [one, stateFor(one)] as const))
       const reflectedNow = reflectedPrs(item)
-      const pending = numbers.filter((one) => !reflectedNow.has(one) && states.get(one) === 'MERGED')
+      const pending = numbers.filter((one) => !reflectedNow.has(one) && states.get(one) === "MERGED")
       // 반영할 PR: 머지됐고 아직 반영하지 않은 가장 작은 번호, 없으면 이미 반영한 마지막 PR(배포 대기), 없으면 첫 PR
       // PR 줄이 있는 항목에서 어느 줄에도 걸리지 않은 머지 PR 은 반영할 PR 로 고르지 않는다. 걸린 PR 이 뒤에 있으면 그 머지가 매 틱 밀린다
       const unlinkedMerged = hasPrRows(item) ? pending.filter((one) => !hasFeaturePr(item, one)) : []
       const reflectable = pending.filter((one) => !unlinkedMerged.includes(one))
-      const num = numbers.length > 0 ? (reflectable[0] ?? pending[0] ?? numbers.find((one) => reflectedNow.has(one) && states.get(one) === 'MERGED') ?? numbers[0]) : prNumber(ownNumbers.join(', '))
+      const num = numbers.length > 0 ? (reflectable[0] ?? pending[0] ?? numbers.find((one) => reflectedNow.has(one) && states.get(one) === "MERGED") ?? numbers[0]) : prNumber(ownNumbers.join(", "))
       const state = numbers.length > 0 ? (states.get(num) ?? null) : stateFor(num)
       const unreadable = numbers.some((one) => states.get(one) === null)
-      const openNumbers = numbers.filter((one) => states.get(one) === 'OPEN')
-      const merged = state === 'MERGED'
+      const openNumbers = numbers.filter((one) => states.get(one) === "OPEN")
+      const merged = state === "MERGED"
       details = old.filter((d) => !textOf(d).startsWith(LEGACY_AUTO))
       if (unreadable && numbers.length > 1) hold = true
       const unlinkedNotice = (one: string): void =>
@@ -977,14 +977,14 @@ export function main(argv: string[]): number {
         unlinkedNotice(num)
       } else if (merged && !hold && hasFeaturePr(item, num) && (stageHold = mergeStageHold({ ...item, id }, itemSteps(item), num, () => q.prFiles(num))) !== null) {
         // 머리 주석의 「걸린 단계만 반영」. 단계는 그대로 두고 머지만 기록해 다음 틱에 다시 판정하지 않는다
-        const where = stageHold.steps.join(',')
-        if (stageHold.kind === 'closed') out(`BOARD ${id} merge-not-advanced PR #${num} 걸린 단계 ${where} 가 이미 끝나 다음 단계로 넘기지 않는다`)
+        const where = stageHold.steps.join(",")
+        if (stageHold.kind === "closed") out(`BOARD ${id} merge-not-advanced PR #${num} 걸린 단계 ${where} 가 이미 끝나 다음 단계로 넘기지 않는다`)
         else
           out(
-            `BOARD-SYNC-SKIP ${id} stage-mismatch: PR #${num} 은 기능 spec 을 새로 만든 PR 인데 worker 줄이 단계 ${where}(${stageHold.owned.join(',') || '-'})를 가리킨다. 그 단계를 끝내지 않고 머지만 기록한다. 이 PR 로 끝난 단계면 orch board step ${id} <번호> done 으로 끝낸다`,
+            `BOARD-SYNC-SKIP ${id} stage-mismatch: PR #${num} 은 기능 spec 을 새로 만든 PR 인데 worker 줄이 단계 ${where}(${stageHold.owned.join(",") || "-"})를 가리킨다. 그 단계를 끝내지 않고 머지만 기록한다. 이 PR 로 끝난 단계면 orch board step ${id} <번호> done 으로 끝낸다`,
           )
-        const remaining = [...prNumbers(item.pr)].filter((one) => one !== num).join(', ')
-        cmds.push({ kind: 'set', id, fields: { pr: remaining, 'merged-pr': [...new Set([...prNumbers(item['merged-pr']), num])].join(', ') } })
+        const remaining = [...prNumbers(item.pr)].filter((one) => one !== num).join(", ")
+        cmds.push({ kind: "set", id, fields: { pr: remaining, "merged-pr": [...new Set([...prNumbers(item["merged-pr"]), num])].join(", ") } })
         hold = true
       } else if (merged && !hold && hasFeaturePr(item, num)) {
         const steps = itemSteps(item)
@@ -1003,26 +1003,26 @@ export function main(argv: string[]): number {
         cmds.push(plan.op)
         autoPr = num
         details = old
-        finish = plan.status === 'done'
+        finish = plan.status === "done"
         hold = true
-      } else if (stages && !(unreadable && numbers.length > 1) && (state === 'OPEN' || merged || openNumbers.length > 0)) {
+      } else if (stages && !(unreadable && numbers.length > 1) && (state === "OPEN" || merged || openNumbers.length > 0)) {
         const steps = itemSteps(item)
-        const settings = q.settings('마일스톤 항목의 머지 반영을 건너뛴다')
+        const settings = q.settings("마일스톤 항목의 머지 반영을 건너뛴다")
         const doneAfter = settings?.doneAfter ?? null
         const deploy = settings?.deploy ?? null
         const kinds = eventKinds(item)
         // 묶음은 그 PR 의 것이다(core/milestones.ts 의 「PR 묶음」). 끝나지 않은 [deploy] 단계가 있고 배포 설정이 있을 때만 배포를 본다
         const own = prStages(item, num) ?? stages
         const deployPending = () => deploy !== null && own.deploy !== undefined && steps.some((step) => step.number === own.deploy && !step.done)
-        if (!hold) for (const one of openNumbers) after.push(...advanceOps(id, steps, prStages(item, one) ?? stages, 'pr', { last: false, doneAfter, kinds }).ops)
+        if (!hold) for (const one of openNumbers) after.push(...advanceOps(id, steps, prStages(item, one) ?? stages, "pr", { last: false, doneAfter, kinds }).ops)
         if (!merged) {
           // 열린 PR 의 [pr] 단계만 끝냈다
         } else if (settings !== null && reflectedNow.has(num)) {
           // 이미 반영한 PR 이다. 배포가 남았으면 배포만 보고, 아니면 단계가 모두 끝났을 때만 항목을 닫는다.
           // 머지 틱에 시각 wait 를 먼저 닫아도 advanceSteps 는 원본 단계를 보므로, 그 틱에는 항목을 닫지 않고 다음 틱에 닫는다.
           const releaseWait = (step: BoardStep) => mergeWaitStep(step, num)
-          if (deployPending() && q.deploymentFor(num, deploy as { workflow: string; branch: string }) === 'success') {
-            const got = advanceOps(id, steps, own, 'deploy', { last: foreignPending.length === 0, doneAfter, kinds, releaseWait })
+          if (deployPending() && q.deploymentFor(num, deploy as { workflow: string; branch: string }) === "success") {
+            const got = advanceOps(id, steps, own, "deploy", { last: foreignPending.length === 0, doneAfter, kinds, releaseWait })
             after.push(...got.ops)
             finish = got.done
           } else if (
@@ -1032,10 +1032,10 @@ export function main(argv: string[]): number {
             !details.some((detail) => textOf(detail).startsWith(NOTE)) &&
             !workerAlive(item, rows, workerEnds, gone, liveBranches, branch)
           ) {
-            const reachedKind = (['release', 'deploy', 'merge'] as const).find((kind) => own[kind] !== undefined && steps.some((step) => step.number === own[kind] && step.done)) ?? 'merge'
+            const reachedKind = (["release", "deploy", "merge"] as const).find((kind) => own[kind] !== undefined && steps.some((step) => step.number === own[kind] && step.done)) ?? "merge"
             const got = advanceOps(id, steps, own, reachedKind, { last: true, doneAfter, kinds, releaseWait })
             // 이미 반영한 머지다. 다시 연 수동 단계를 끝내지 않고, 닫을 단계가 없을 때만 항목을 닫는다
-            if (got.done && got.ops.every((op) => op.kind !== 'step')) {
+            if (got.done && got.ops.every((op) => op.kind !== "step")) {
               after.push(...got.ops)
               finish = true
             }
@@ -1043,31 +1043,31 @@ export function main(argv: string[]): number {
         } else if (settings !== null) {
           // 같은 칸에 다른 열린(또는 머지됐지만 아직 반영하지 않은) PR 이 남았으면 마지막 PR 이 아니다. 판정 함수와 배포를 보지 않고 자기 묶음만 끝낸다.
           // 한 틱에 머지 하나만 반영한다. 반영 명령이 이 틱의 줄 지문을 쓰므로 둘을 한 번에 쓰면 뒤 명령이 거절된다
-          const remaining = [...numbers.filter((one) => one !== num && !reflectedNow.has(one) && ['OPEN', 'MERGED'].includes(states.get(one) ?? '')), ...foreignPending]
+          const remaining = [...numbers.filter((one) => one !== num && !reflectedNow.has(one) && ["OPEN", "MERGED"].includes(states.get(one) ?? "")), ...foreignPending]
           if (remaining.length > 0) {
-            const got = mergedOps({ ...item, details }, steps, own, num, 'merge', { last: false, doneAfter, note: null, remaining, kinds })
+            const got = mergedOps({ ...item, details }, steps, own, num, "merge", { last: false, doneAfter, note: null, remaining, kinds })
             after.push(...got.ops)
             finish = got.done
             reflected = { pr: num, steps }
           } else {
             const rules = q.rules()
             const rulesUnreadable = rules === null
-            let verdict = q.judge(num, item['task-ref'])
+            let verdict = q.judge(num, item["task-ref"])
             if (verdict === null && (rulesUnreadable || !rules?.taskPattern)) {
-              const reason = rulesUnreadable ? '마지막 PR 판정 규칙을 읽지 못했다' : 'task_pattern 이 없다'
+              const reason = rulesUnreadable ? "마지막 PR 판정 규칙을 읽지 못했다" : "task_pattern 이 없다"
               verdict = { last: null, retry: false, number: null, prs: [], specs: [], reason: `판정하지 못했다: ${reason}` }
             }
-            const label = verdict === null || verdict.last === null ? (verdict?.retry ? '다음 틱에 다시 판정' : '마지막으로 봄') : verdict.last ? '마지막' : '중간'
+            const label = verdict === null || verdict.last === null ? (verdict?.retry ? "다음 틱에 다시 판정" : "마지막으로 봄") : verdict.last ? "마지막" : "중간"
             if (verdict) out(`board-sync: ${id} 마지막 PR 판정: ${label}(${verdict.reason})`)
             if (verdict?.retry) hold = true
             if (!verdict?.retry) {
               const last = verdict?.last ?? true
-              const reached = deployPending() && q.deploymentFor(num, deploy as { workflow: string; branch: string }) === 'success' ? 'deploy' : 'merge'
+              const reached = deployPending() && q.deploymentFor(num, deploy as { workflow: string; branch: string }) === "success" ? "deploy" : "merge"
               const note = verdict?.last === false ? noteLine(verdict.prs, verdict.specs) : null
               const got = mergedOps({ ...item, details }, steps, own, num, reached, { last, doneAfter, note, kinds })
               if (last && !got.done) {
-                const waits = steps.filter((step) => !step.done && parseStepMark(step.text)?.mark === 'wait' && !mergeWaitStep(step, num))
-                if (waits.length > 0) out(`board-sync: ${id} 는 끝나지 않은 wait 단계 ${waits.map((step) => step.number).join(', ')} 가 남아 done 으로 바꾸지 않는다`)
+                const waits = steps.filter((step) => !step.done && parseStepMark(step.text)?.mark === "wait" && !mergeWaitStep(step, num))
+                if (waits.length > 0) out(`board-sync: ${id} 는 끝나지 않은 wait 단계 ${waits.map((step) => step.number).join(", ")} 가 남아 done 으로 바꾸지 않는다`)
               }
               if (verdict?.last === null) {
                 const activeWorker = q.activeWorker(rows)
@@ -1092,8 +1092,8 @@ export function main(argv: string[]): number {
         }
       } else if (merged && !hold && !stages && tagged.length === 0) {
         const steps = itemSteps(item)
-        const verdict = q.judge(num, item['task-ref'])
-        const label = verdict === null || verdict.last === null ? (verdict?.retry ? '다음 틱에 다시 판정' : 'PR 번호의 단계만 끝냄') : verdict.last ? '마지막' : '중간'
+        const verdict = q.judge(num, item["task-ref"])
+        const label = verdict === null || verdict.last === null ? (verdict?.retry ? "다음 틱에 다시 판정" : "PR 번호의 단계만 끝냄") : verdict.last ? "마지막" : "중간"
         if (verdict) out(`board-sync: ${id} 마지막 PR 판정: ${label}(${verdict.reason})`)
         if (verdict?.retry) hold = true
         if (!verdict?.retry) {
@@ -1105,15 +1105,15 @@ export function main(argv: string[]): number {
           after.push(...matched.map((n) => stepOp(id, n)))
           if (finish) after.push(closeOp(id))
           else {
-            const mergedPrs = [...new Set([...prNumbers(item['merged-pr']), num])].join(', ')
-            after.push({ kind: 'set', id, status: 'doing', fields: { pr: '', 'merged-pr': mergedPrs } })
+            const mergedPrs = [...new Set([...prNumbers(item["merged-pr"]), num])].join(", ")
+            after.push({ kind: "set", id, status: "doing", fields: { pr: "", "merged-pr": mergedPrs } })
           }
           reflected = { pr: num, steps }
         }
-      } else if (item.status === 'doing' && !stages && state !== 'OPEN' && (!num || state === 'CLOSED') && foreignPending.length === 0) {
+      } else if (item.status === "doing" && !stages && state !== "OPEN" && (!num || state === "CLOSED") && foreignPending.length === 0) {
         // 머리 주석의 「단계를 모두 끝낸 doing 항목」
-        const worktree = typeof item.worktree === 'string' ? item.worktree : ''
-        const working = (worktree !== '' && !gone(worktree)) || (branch !== '' && liveBranches.has(branch)) || (feature && rows.some((row) => row.status === 'working' && !gone(row.worktree)))
+        const worktree = typeof item.worktree === "string" ? item.worktree : ""
+        const working = (worktree !== "" && !gone(worktree)) || (branch !== "" && liveBranches.has(branch)) || (feature && rows.some((row) => row.status === "working" && !gone(row.worktree)))
         if (!working && !details.some((d) => textOf(d).startsWith(NOTE))) {
           const steps = itemSteps(item)
           // PR 줄이 있는 항목은 줄이 모두 머지된 것이 마지막 단계가 끝난 것이다. 마지막 줄이 머지될 때 남아 있던 일반 단계를 나중에 끝내면 여기서 닫는다
@@ -1125,11 +1125,11 @@ export function main(argv: string[]): number {
           }
         }
       }
-      if (autoAdvance !== null && !hold && !finish && tagged.length === 0 && (item.status === 'doing' || item.status === 'wait')) {
-        const statusSet = [...cmds, ...after].some((op) => op.kind === 'set' && op.id === id && ['decide', 'doing', 'wait', 'done'].includes(String(op.status)))
+      if (autoAdvance !== null && !hold && !finish && tagged.length === 0 && (item.status === "doing" || item.status === "wait")) {
+        const statusSet = [...cmds, ...after].some((op) => op.kind === "set" && op.id === id && ["decide", "doing", "wait", "done"].includes(String(op.status)))
         // 마일스톤이 아닌 항목은 numbers 가 비어 첫 PR 만 state 에 담긴다. 사람 차례는 pr 칸의 PR 을 모두 본다.
         const linked = new Map(ownNumbers.map((one) => [one, states.has(one) ? (states.get(one) ?? null) : stateFor(one)]))
-        const openLinked = [...linked.entries()].filter(([, one]) => one === 'OPEN').map(([num]) => num)
+        const openLinked = [...linked.entries()].filter(([, one]) => one === "OPEN").map(([num]) => num)
         const prOpen = openLinked.length > 0 || foreignPending.length > 0
         const prUnknown = [...linked.values()].some((one) => one === null)
         // 다른 저장소 PR 과 draft 를 못 읽은 PR 은 draft 가 아니다
@@ -1140,18 +1140,18 @@ export function main(argv: string[]): number {
           const alive = workerAlive(item, rows, workerEnds, gone, liveBranches, branch)
           let next = humanStatus(String(item.status), steps, closing, eventNumbers(item), alive, prOpen, autoAdvance, openDraft)
           // 단계도 진행률도 없는 항목은 board.ts 가 doing 을 거절한다. 동기화 전체를 실패로 끝내지 않으려고 건너뛴다.
-          const progress = typeof item.progress === 'string' && /^\d+\/[1-9]\d*$/.test(item.progress)
-          if (next === 'doing' && steps.length === 0 && !progress) next = null
+          const progress = typeof item.progress === "string" && /^\d+\/[1-9]\d*$/.test(item.progress)
+          if (next === "doing" && steps.length === 0 && !progress) next = null
           if (next) {
-            after.push({ kind: 'set', id, status: next })
-            const why = next === 'wait' ? '열린 단계가 모두 사람 차례이고 살아 있는 worker 와 열린 PR 이 없어 wait 로 바꾼다' : '사람 차례만 남은 상태가 아니어서 doing 으로 바꾼다'
+            after.push({ kind: "set", id, status: next })
+            const why = next === "wait" ? "열린 단계가 모두 사람 차례이고 살아 있는 worker 와 열린 PR 이 없어 wait 로 바꾼다" : "사람 차례만 남은 상태가 아니어서 doing 으로 바꾼다"
             out(`board-sync: ${id} 는 ${why}`)
           }
         }
       }
     }
-    let staleNotice: Decision['notice'] = null
-    if (!hold && !finish && !review && item.status !== 'done') {
+    let staleNotice: Decision["notice"] = null
+    if (!hold && !finish && !review && item.status !== "done") {
       const stale = staleSteps(item, id, [...cmds, ...after], stateFor)
       // 같은 항목·단계·PR·글은 한 번만 알린다. 해결돼 목록에서 빠지면 기록도 지워 다시 생기면 알린다
       const seen = notified[id] ?? {}
@@ -1172,22 +1172,22 @@ export function main(argv: string[]): number {
       for (const list of [cmds, after]) {
         for (let i = list.length - 1; i >= 0; i--) {
           const op = list[i]
-          if (op.kind === 'set' && op.status === 'done') list.splice(i, 1)
-          if (op.kind === 'feature-advance' && op.status === 'done') {
+          if (op.kind === "set" && op.status === "done") list.splice(i, 1)
+          if (op.kind === "feature-advance" && op.status === "done") {
             const { final: _final, ...rest } = op
-            list[i] = { ...rest, status: 'doing' }
+            list[i] = { ...rest, status: "doing" }
           }
         }
       }
       finish = false
     }
     const rewrite = details.length !== old.length || details.some((d, i) => d !== old[i])
-    let commands = rewriteFirst([...(rewrite ? [{ kind: 'set', id, detail: detailLines(details) } as BoardOp] : []), ...cmds, ...after].map((op) => keepPrs(op, foreignPrs)))
+    let commands = rewriteFirst([...(rewrite ? [{ kind: "set", id, detail: detailLines(details) } as BoardOp] : []), ...cmds, ...after].map((op) => keepPrs(op, foreignPrs)))
     const reflectPr = autoPr ?? reflected?.pr ?? null
-    const record = item['auto-undo'] as { kind?: unknown; pr?: unknown } | undefined
+    const record = item["auto-undo"] as { kind?: unknown; pr?: unknown } | undefined
     if (reflectPr) commands = withAutoOps(commands, `merge:${reflectPr}`)
     // 단계를 끝내거나 항목을 닫는 묶음은 다른 일의 반영이라 머지 기록에 더하지 않는다
-    else if (record && typeof record === 'object' && typeof record.kind === 'string' && record.pr && !finish && !commands.some((op) => op.kind === 'step' || op.kind === 'feature-advance')) {
+    else if (record && typeof record === "object" && typeof record.kind === "string" && record.pr && !finish && !commands.some((op) => op.kind === "step" || op.kind === "feature-advance")) {
       commands = commands.map((op) => (autoExtendable(op) ? ({ ...op, auto: autoFlag(`${record.kind}:${record.pr}`, true) } as BoardOp) : op))
     }
     return { skip: false, cmds: commands, finish, logs, notice: staleNotice, reflected }
@@ -1197,10 +1197,10 @@ export function main(argv: string[]): number {
   // 같은 워크트리에 더 늦게 적힌 다른 dispatch 의 줄이 있는 끊김 줄. 항목마다 고치기 전에 보드 전체로 한 번 정한다
   const supersededRows = supersededOnWorktree(items)
   const print = (logs: Log[]): void => {
-    for (const [kind, line] of logs) (kind === 'out' ? out : brief)(line)
+    for (const [kind, line] of logs) (kind === "out" ? out : brief)(line)
   }
   // 갱신 필요 알림의 기록. 같은 항목·단계·PR·글은 한 번만 알린다. 해결돼 목록에서 빠지면 기록도 지워 다시 생기면 알린다
-  const remember = (id: string, notice: Decision['notice']): void => {
+  const remember = (id: string, notice: Decision["notice"]): void => {
     if (notice === null) return
     if (Object.keys(notice).length > 0) notified[id] = notice
     else delete notified[id]
@@ -1215,8 +1215,8 @@ export function main(argv: string[]): number {
       print(first.logs)
       if (first.skip || first.cmds.length === 0) continue
       changed.push(id)
-      if (short()) brief(`BOARD ${id} ${first.finish ? 'would-done' : 'would-update'}`)
-      else out([id + (first.finish ? ' -> done' : ''), ...first.cmds.map((op) => opArgs(op).join(' '))].join('\n  '))
+      if (short()) brief(`BOARD ${id} ${first.finish ? "would-done" : "would-update"}`)
+      else out([id + (first.finish ? " -> done" : ""), ...first.cmds.map((op) => opArgs(op).join(" "))].join("\n  "))
       continue
     }
     if (first.skip || first.cmds.length === 0) {
@@ -1233,12 +1233,12 @@ export function main(argv: string[]): number {
       final = null
       seen = null
       const it = find(fresh, id)
-      if (!it) return { refuse: { kind: 'retry-later', message: `항목이 사라졌다: ${id}` } }
+      if (!it) return { refuse: { kind: "retry-later", message: `항목이 사라졌다: ${id}` } }
       try {
         final = decide(it, look.replay(), supersededOnWorktree(fresh.items))
         seen = it
       } catch (e) {
-        if (e instanceof RetryLater) return { refuse: { kind: 'retry-later', message: e.message } }
+        if (e instanceof RetryLater) return { refuse: { kind: "retry-later", message: e.message } }
         throw e
       }
       return final.skip ? [] : final.cmds
@@ -1247,13 +1247,13 @@ export function main(argv: string[]): number {
     print(used.logs)
     remember(id, used.notice)
     if (!result.ok) {
-      if (result.refusal.kind === 'retry-later' || result.refusal.kind === 'conflict') {
+      if (result.refusal.kind === "retry-later" || result.refusal.kind === "conflict") {
         err(`board-sync: ${id} 의 줄이 바뀌어 다음 틱에 다시 읽는다`)
         brief(`BOARD ${id} stale`)
         continue
       }
       for (const warning of result.warnings) err(warning.message)
-      err(result.refusal.kind === 'busy' ? result.refusal.message.replace('파일 잠금을', '보드 잠금을') : result.refusal.message)
+      err(result.refusal.kind === "busy" ? result.refusal.message.replace("파일 잠금을", "보드 잠금을") : result.refusal.message)
       err(`board-sync: 보드 명령이 실패했다: ${id}`)
       return 1
     }
@@ -1265,7 +1265,7 @@ export function main(argv: string[]): number {
       if (line) out(line)
     }
     changed.push(id)
-    brief(`BOARD ${id} ${used.finish ? 'done' : 'updated'}`)
+    brief(`BOARD ${id} ${used.finish ? "done" : "updated"}`)
   }
   // 알린 기록은 dry-run 이 아닐 때만 남긴다. 보드에서 사라진 항목의 기록은 지운다
   if (!dryRun) {
@@ -1290,7 +1290,7 @@ export function main(argv: string[]): number {
     }
   }
   if (short()) brief(`BOARD-SYNC ${changed.length}`)
-  else out(`board-sync: ${changed.join(', ') || '바뀐 항목 없음'}`)
+  else out(`board-sync: ${changed.join(", ") || "바뀐 항목 없음"}`)
   return 0
 }
 

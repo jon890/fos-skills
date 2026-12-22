@@ -1,32 +1,32 @@
 // PR 변경 파일과 base 변경의 겹침 확인.
 
-import { isDoc, judge, parseSharedGroup, verdictText } from '../../core/overlap.ts'
-import { overlapVerdict } from '../overlap_units.ts'
-import type { StepContext } from './model.ts'
-import type { StepState } from './model.ts'
-import { git, log } from './runtime.ts'
+import { isDoc, judge, parseSharedGroup, verdictText } from "../../core/overlap.ts"
+import { overlapVerdict } from "../overlap_units.ts"
+import type { StepContext } from "./model.ts"
+import type { StepState } from "./model.ts"
+import { git, log } from "./runtime.ts"
 
 export function fetchPrRefs(stepContext: StepContext, state: StepState): boolean {
   const p = state.p
   // 단일 브랜치 clone 이어도 origin/BASE 가 갱신되도록 대상 ref 를 명시한다
-  if (git('fetch', '-q', 'origin', `+refs/heads/${p.base}:refs/remotes/origin/${p.base}`).code !== 0) return false
-  if (git('cat-file', '-e', `${p.ph}^{commit}`).code !== 0) {
-    git('fetch', '-q', 'origin', p.cross ? `refs/pull/${p.n}/head` : p.branch)
+  if (git("fetch", "-q", "origin", `+refs/heads/${p.base}:refs/remotes/origin/${p.base}`).code !== 0) return false
+  if (git("cat-file", "-e", `${p.ph}^{commit}`).code !== 0) {
+    git("fetch", "-q", "origin", p.cross ? `refs/pull/${p.n}/head` : p.branch)
   }
-  return git('cat-file', '-e', `${p.ph}^{commit}`).code === 0
+  return git("cat-file", "-e", `${p.ph}^{commit}`).code === 0
 }
 
 export function names(stepContext: StepContext, state: StepState, ...args: string[]): string[] | null {
   // 겹침·문서 전용·합친 사본 검사는 이동 전 경로도 변경 목록에 포함해야 한다
-  const done = git('diff', '--name-only', '--no-renames', ...args)
-  return done.code !== 0 ? null : done.stdout.split('\n').filter((x) => x)
+  const done = git("diff", "--name-only", "--no-renames", ...args)
+  return done.code !== 0 ? null : done.stdout.split("\n").filter((x) => x)
 }
 
 // PR 이 바꾼 파일 가운데 PR 이 갈라진 뒤 base 에서도 바뀐 파일. 판정하지 못하면 null
 export function overlapFiles(stepContext: StepContext, state: StepState): string[] | null {
   const p = state.p
   if (!fetchPrRefs(stepContext, state)) return null
-  const mb = git('merge-base', `origin/${p.base}`, p.ph)
+  const mb = git("merge-base", `origin/${p.base}`, p.ph)
   if (mb.code !== 0) return null
   const mine = names(stepContext, state, mb.stdout.trim(), p.ph)
   const theirs = names(stepContext, state, mb.stdout.trim(), `origin/${p.base}`)
@@ -39,7 +39,7 @@ export function overlapFiles(stepContext: StepContext, state: StepState): string
 export function prFiles(stepContext: StepContext, state: StepState): string[] | null {
   const p = state.p
   if (!fetchPrRefs(stepContext, state)) return null
-  const mb = git('merge-base', `origin/${p.base}`, p.ph)
+  const mb = git("merge-base", `origin/${p.base}`, p.ph)
   return mb.code !== 0 ? null : names(stepContext, state, mb.stdout.trim(), p.ph)
 }
 
@@ -54,8 +54,8 @@ export function overlapsDeferred(stepContext: StepContext, state: StepState): st
     sharedPaths: o.sharedPaths,
     sharedGroups: o.sharedGroups.map(parseSharedGroup),
     unitPrefix: o.unitPrefix,
-    docsGlobs: o.docsGlob.split(',').filter((g) => g),
-    groups: o.unitGroups.map((group) => group.split(',')),
+    docsGlobs: o.docsGlob.split(",").filter((g) => g),
+    groups: o.unitGroups.map((group) => group.split(",")),
   })
   return verdict.update ? `#${against.n} 과 겹친다(${verdict.reason})` : null
 }
@@ -63,10 +63,10 @@ export function overlapsDeferred(stepContext: StepContext, state: StepState): st
 // PR 이 바꾼 파일이 모두 --docs-glob 에 맞으면 true. 바꾼 파일이 없거나 판정하지 못하면 false
 export function docsOnly(stepContext: StepContext, state: StepState): boolean {
   const p = state.p
-  const mb = git('merge-base', `origin/${p.base}`, p.ph)
+  const mb = git("merge-base", `origin/${p.base}`, p.ph)
   if (mb.code !== 0) return false
   const files = names(stepContext, state, mb.stdout.trim(), p.ph)
-  const patterns = state.o.docsGlob.split(',').filter((g) => g)
+  const patterns = state.o.docsGlob.split(",").filter((g) => g)
   return files !== null && files.length > 0 && files.every((file) => isDoc(file, patterns))
 }
 
@@ -78,7 +78,7 @@ export function needsUpdate(stepContext: StepContext, state: StepState): boolean
     log(`${p.n} 판정: 갱신 필요(판정 실패: PR HEAD 나 base 를 받지 못했다)`)
     return true
   }
-  const judgedBase = git('rev-parse', '-q', '--verify', `origin/${p.base}`).stdout.trim()
+  const judgedBase = git("rev-parse", "-q", "--verify", `origin/${p.base}`).stdout.trim()
   const done = overlapVerdict({
     base: `origin/${p.base}`,
     head: p.ph,
@@ -88,8 +88,8 @@ export function needsUpdate(stepContext: StepContext, state: StepState): boolean
     docsGlob: o.docsGlob,
     unitGroups: o.unitGroups,
   })
-  if ('error' in done) {
-    log(`${p.n} 판정: 갱신 필요(판정 실패: 오류: ${done.error.replaceAll('\n', ' ')})`)
+  if ("error" in done) {
+    log(`${p.n} 판정: 갱신 필요(판정 실패: 오류: ${done.error.replaceAll("\n", " ")})`)
     return true
   }
   log(`${p.n} 판정: ${verdictText(done.verdict)}`)

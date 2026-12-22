@@ -126,49 +126,49 @@
 //     GH                    gh 실행 파일(lib/github/gh.ts). 기본 gh
 //     ORCH_DIR              orch 루트(lib/paths.ts). 기본은 주 checkout 의 .orch
 
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
-import { isObject } from '../core/json.ts'
-import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { autoMergeConfig, compareVersion, migrationOf, watchedDirs } from '../lib/pr/auto-merge.ts'
-import type { Migration } from '../lib/pr/auto-merge.ts'
-import { ConfigError, loadConfig } from '../lib/config.ts'
-import { acquireLock, ownsLock, releaseLock } from '../lib/coordinator/events.ts'
-import { failureText, github } from '../lib/github/port.ts'
-import { defaultBase, git, mainCheckout, repoArgProblem } from '../lib/git.ts'
-import { rateLimitedAt, rateLimitedLine } from '../lib/github/gh-rate-limit.ts'
-import { makeParent } from '../lib/paths.ts'
-import { completePullFiles } from '../lib/pr/pr-files.ts'
-import { adrDirs, adrOf, addedPaths, choose, lockFile, migrationName, ownReservation, prune, readReservations, ReserveRejected, writeReservations } from '../lib/pr/reservations.ts'
-import type { Reservation, ReservationStore, ReserveKind } from '../lib/pr/reservations.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
+import { isObject } from "../core/json.ts"
+import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
+import { join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { autoMergeConfig, compareVersion, migrationOf, watchedDirs } from "../lib/pr/auto-merge.ts"
+import type { Migration } from "../lib/pr/auto-merge.ts"
+import { ConfigError, loadConfig } from "../lib/config.ts"
+import { acquireLock, ownsLock, releaseLock } from "../lib/coordinator/events.ts"
+import { failureText, github } from "../lib/github/port.ts"
+import { defaultBase, git, mainCheckout, repoArgProblem } from "../lib/git.ts"
+import { rateLimitedAt, rateLimitedLine } from "../lib/github/gh-rate-limit.ts"
+import { makeParent } from "../lib/paths.ts"
+import { completePullFiles } from "../lib/pr/pr-files.ts"
+import { adrDirs, adrOf, addedPaths, choose, lockFile, migrationName, ownReservation, prune, readReservations, ReserveRejected, writeReservations } from "../lib/pr/reservations.ts"
+import type { Reservation, ReservationStore, ReserveKind } from "../lib/pr/reservations.ts"
 
 const USAGE = [
-  '사용법: orch queue reserve --module M --name TEXT [--kind sql|java|adr] [--date YYYY-MM-DD] [--repo DIR] [--dir DIR] [--branch B] [--base B] [--again [<옛 번호>] [--rename]]',
-  '        orch queue reserve prune [--repo DIR]',
-  '지시서의 orch-reserved 경로가 있으면 그 경로를 쓰고, 없으면 자기 워크트리에서 예약한다.',
-  '--module 은 설정의 migrations.dirs(sql, 기본), migrations.watch(java), adr.dirs(adr) 에서 고른다.',
-  '--name 은 영문 설명이다. Java 는 폴더의 파일명 형식(snake_case 또는 PascalCase)을 따른다. 후보 폴더가 여럿이면 --dir 로 고른다.',
-  '--date 는 --kind adr 이고 폴더가 ADR-YYYYMMDD-<설명>.md 일 때만 쓴다. 없으면 예약한 날의 로컬 날짜다. 같은 날의 같은 설명은 다음 날로 밀지 않고 사용법 오류다.',
-  '0 RESERVED 면 그 경로를 쓴다. reused 는 같은 번호다. renewed 면 기존 파일과 번호를 인용한 곳을 함께 고친다. 설명만 바꾼 --again 은 예약이 하나이고 번호가 유효하면 번호를 유지한다.',
-  '--again 의 RESERVED 줄 끝 same 은 옛 번호 그대로, new <옛 번호> 는 번호가 바뀌어 파일 이름과 번호를 인용한 곳을 고쳐야 한다는 뜻이다.',
-  '이 브랜치의 같은 모듈 예약이 여럿이면 --again <옛 번호> 로 바꿀 예약을 고른다. 없으면 2 로 후보 번호를 보인다.',
-  '1 조회 실패 또는 4 잠금 오류면 한 번 다시 부른다. 다시 실패하거나 2 사용법 오류면 출력과 함께 ask 한다.',
-  'RESERVED 줄이 없으면 파일을 만들지 않는다. 기준 브랜치를 합친 뒤 확인과 --again 사용은 references/spec-writing.md 를 본다.',
-].join('\n')
+  "사용법: orch queue reserve --module M --name TEXT [--kind sql|java|adr] [--date YYYY-MM-DD] [--repo DIR] [--dir DIR] [--branch B] [--base B] [--again [<옛 번호>] [--rename]]",
+  "        orch queue reserve prune [--repo DIR]",
+  "지시서의 orch-reserved 경로가 있으면 그 경로를 쓰고, 없으면 자기 워크트리에서 예약한다.",
+  "--module 은 설정의 migrations.dirs(sql, 기본), migrations.watch(java), adr.dirs(adr) 에서 고른다.",
+  "--name 은 영문 설명이다. Java 는 폴더의 파일명 형식(snake_case 또는 PascalCase)을 따른다. 후보 폴더가 여럿이면 --dir 로 고른다.",
+  "--date 는 --kind adr 이고 폴더가 ADR-YYYYMMDD-<설명>.md 일 때만 쓴다. 없으면 예약한 날의 로컬 날짜다. 같은 날의 같은 설명은 다음 날로 밀지 않고 사용법 오류다.",
+  "0 RESERVED 면 그 경로를 쓴다. reused 는 같은 번호다. renewed 면 기존 파일과 번호를 인용한 곳을 함께 고친다. 설명만 바꾼 --again 은 예약이 하나이고 번호가 유효하면 번호를 유지한다.",
+  "--again 의 RESERVED 줄 끝 same 은 옛 번호 그대로, new <옛 번호> 는 번호가 바뀌어 파일 이름과 번호를 인용한 곳을 고쳐야 한다는 뜻이다.",
+  "이 브랜치의 같은 모듈 예약이 여럿이면 --again <옛 번호> 로 바꿀 예약을 고른다. 없으면 2 로 후보 번호를 보인다.",
+  "1 조회 실패 또는 4 잠금 오류면 한 번 다시 부른다. 다시 실패하거나 2 사용법 오류면 출력과 함께 ask 한다.",
+  "RESERVED 줄이 없으면 파일을 만들지 않는다. 기준 브랜치를 합친 뒤 확인과 --again 사용은 references/spec-writing.md 를 본다.",
+].join("\n")
 const LOCK_WAIT_MS = 10_000
 // 브랜치가 없어도 예약을 남기는 예약 뒤 유예(머리 주석의 「정리 판정」). worker 를 띄워 브랜치를 만들기까지 하루를 넘기지 않는다고 본다
 const GONE_GRACE_MS = 86_400_000
-const OPEN_FIELDS = 'number,headRefName,baseRefName,files'
+const OPEN_FIELDS = "number,headRefName,baseRefName,files"
 const OPEN_LIMIT = 200
 
 class Usage extends Error {}
 
 function decisionDigits(value: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
-  if (!match) throw new Usage('--date 는 YYYY-MM-DD 다')
+  if (!match) throw new Usage("--date 는 YYYY-MM-DD 다")
   const year = Number(match[1])
   const month = Number(match[2])
   const day = Number(match[3])
@@ -197,17 +197,17 @@ type Target = {
   numberOf: (path: string) => Migration | null
 }
 
-const STORES: readonly ReservationStore[] = ['migration', 'adr']
+const STORES: readonly ReservationStore[] = ["migration", "adr"]
 
 function storeOf(kind: ReserveKind): ReservationStore {
-  return kind === 'adr' ? 'adr' : 'migration'
+  return kind === "adr" ? "adr" : "migration"
 }
-type Presence = 'present' | 'absent' | null
+type Presence = "present" | "absent" | null
 // 정리 판정. merged 는 예약 뒤 머지, gone 은 브랜치가 원격과 로컬에 모두 없음이라 지운다. false 남김, null 판정 못 함
-type Verdict = 'merged' | 'gone' | false | null
+type Verdict = "merged" | "gone" | false | null
 
 function oneLine(text: string): string {
-  return text.trim().replace(/\s*\n\s*/g, ' ')
+  return text.trim().replace(/\s*\n\s*/g, " ")
 }
 
 function say(line: string): void {
@@ -222,12 +222,12 @@ function lookupFail(reason: string): number {
 }
 
 function lockWaitMs(): number {
-  const raw = process.env.RESERVE_LOCK_WAIT_MS ?? ''
+  const raw = process.env.RESERVE_LOCK_WAIT_MS ?? ""
   return /^\d+$/.test(raw) ? Number(raw) : LOCK_WAIT_MS
 }
 
 function goneGraceMs(): number {
-  const raw = process.env.RESERVE_GONE_GRACE_MS ?? ''
+  const raw = process.env.RESERVE_GONE_GRACE_MS ?? ""
   return /^\d+$/.test(raw) ? Number(raw) : GONE_GRACE_MS
 }
 
@@ -238,43 +238,43 @@ function verdictKey(store: ReservationStore, r: Reservation): string {
 }
 
 function remoteBranch(repo: string, branch: string): Presence {
-  const done = git(repo, ['ls-remote', '--heads', 'origin', branch])
+  const done = git(repo, ["ls-remote", "--heads", "origin", branch])
   if (done.code !== 0) return null
   // ls-remote 의 패턴은 끝이 맞는 ref 도 낸다(x/<branch>). 그 브랜치 줄만 센다
-  return done.stdout.split('\n').some((line) => line.endsWith(`\trefs/heads/${branch}`)) ? 'present' : 'absent'
+  return done.stdout.split("\n").some((line) => line.endsWith(`\trefs/heads/${branch}`)) ? "present" : "absent"
 }
 
 function localBranch(repo: string, branch: string): Presence {
-  const done = git(repo, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`])
-  if (done.code === 0) return 'present'
-  return done.code === 1 ? 'absent' : null
+  const done = git(repo, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`])
+  if (done.code === 0) return "present"
+  return done.code === 1 ? "absent" : null
 }
 
 // 예약마다의 정리 판정. merged 와 gone 은 지움(근거), false 남김, null 판정 못 함(남김). 같은 브랜치의 조회는 한 번만 한다
 function pruneJudge(repo: string): (r: Reservation) => Verdict {
   const prs = new Map<string, Record<string, unknown>[] | null>()
   const branches = new Map<string, Presence>()
-  const time = (value: unknown) => (typeof value === 'string' ? Date.parse(value) : Number.NaN)
+  const time = (value: unknown) => (typeof value === "string" ? Date.parse(value) : Number.NaN)
   const grace = goneGraceMs()
   return (r) => {
     if (!prs.has(r.branch)) {
-      const got = github().pulls.list({ state: 'all', head: r.branch, limit: 20, fields: 'state,mergedAt,closedAt' }, { cwd: repo })
+      const got = github().pulls.list({ state: "all", head: r.branch, limit: 20, fields: "state,mergedAt,closedAt" }, { cwd: repo })
       prs.set(r.branch, got.ok && Array.isArray(got.value) ? got.value.filter(isObject) : null)
     }
     const rows = prs.get(r.branch) ?? null
     if (rows === null) return null
-    if (rows.some((row) => row.state === 'OPEN')) return false
+    if (rows.some((row) => row.state === "OPEN")) return false
     const at = Date.parse(r.at)
-    if (rows.some((row) => time(row.mergedAt) > at)) return 'merged'
+    if (rows.some((row) => time(row.mergedAt) > at)) return "merged"
     if (!branches.has(r.branch)) {
       const remote = remoteBranch(repo, r.branch)
       const local = localBranch(repo, r.branch)
-      branches.set(r.branch, remote === 'present' || local === 'present' ? 'present' : remote === 'absent' && local === 'absent' ? 'absent' : null)
+      branches.set(r.branch, remote === "present" || local === "present" ? "present" : remote === "absent" && local === "absent" ? "absent" : null)
     }
     const state = branches.get(r.branch) ?? null
-    if (state !== 'absent') return state === null ? null : false
+    if (state !== "absent") return state === null ? null : false
     // 아직 만들지 않은 브랜치의 예약일 수 있어 유예 안이면 남긴다(머리 주석의 「정리 판정」)
-    return Date.now() - at < grace ? false : 'gone'
+    return Date.now() - at < grace ? false : "gone"
   }
 }
 
@@ -284,24 +284,24 @@ function lookupNumbers(
   target: Target,
 ): { ok: true; baseMax: Migration | null; baseFiles: Migration[]; open: { branch: string; migrations: Migration[] }[] } | { ok: false; error: string } {
   const { base, module, numberOf } = target
-  const fetched = git(repo, ['fetch', '--quiet', 'origin', base])
+  const fetched = git(repo, ["fetch", "--quiet", "origin", base])
   if (fetched.code !== 0) return { ok: false, error: `origin ${base} 를 받지 못했다(종료 코드 ${fetched.code}): ${fetched.stderr}` }
   let baseMax: Migration | null = null
   const baseFiles: Migration[] = []
   for (const dir of target.listed) {
-    const listed = git(repo, ['ls-tree', '-r', '--name-only', `origin/${base}`, '--', dir])
+    const listed = git(repo, ["ls-tree", "-r", "--name-only", `origin/${base}`, "--", dir])
     if (listed.code !== 0) return { ok: false, error: `origin/${base} 의 ${dir} 를 읽지 못했다(종료 코드 ${listed.code}): ${listed.stderr}` }
-    for (const path of listed.stdout.split('\n')) {
+    for (const path of listed.stdout.split("\n")) {
       const found = path ? numberOf(path) : null
       if (!found || found.module !== module) continue
       baseFiles.push(found)
       if (!baseMax || compareVersion(found.version, baseMax.version) > 0) baseMax = found
     }
   }
-  const listed = github().pulls.list({ state: 'open', limit: OPEN_LIMIT, fields: OPEN_FIELDS }, { cwd: repo })
+  const listed = github().pulls.list({ state: "open", limit: OPEN_LIMIT, fields: OPEN_FIELDS }, { cwd: repo })
   if (!listed.ok) return { ok: false, error: failureText(listed.failure) }
   const got = { data: listed.value }
-  if (!Array.isArray(got.data)) return { ok: false, error: '열린 PR 의 파일 목록이 목록이 아니다' }
+  if (!Array.isArray(got.data)) return { ok: false, error: "열린 PR 의 파일 목록이 목록이 아니다" }
   if (got.data.length >= OPEN_LIMIT) return { ok: false, error: `열린 PR 이 ${OPEN_LIMIT} 개 이상이라 목록이 잘렸을 수 있다` }
   const open: { branch: string; migrations: Migration[] }[] = []
   const slug = { current: null as { slug: string; host: string } | null }
@@ -310,7 +310,7 @@ function lookupNumbers(
     if (!read.ok) return read
     // 브랜치를 모르는 행은 다른 브랜치로 센다. 빼는 것보다 피하는 쪽이 겹치지 않는다
     open.push({
-      branch: typeof row.headRefName === 'string' ? row.headRefName : '',
+      branch: typeof row.headRefName === "string" ? row.headRefName : "",
       migrations: addedPaths(read.files)
         .map(numberOf)
         .filter((m): m is Migration => m !== null && m.module === module),
@@ -320,7 +320,7 @@ function lookupNumbers(
 }
 
 function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
 // --rename. 이번 예약의 파일 이름이 되도록 이 브랜치가 만든 옛 예약 파일을 바꾼다. 예약 파일은 건드리지 않는다.
@@ -328,52 +328,52 @@ function escapeRegExp(text: string): string {
 // 예약이 여럿이면 파일을 고르지 않는다.
 // 부른 디렉터리가 --repo 와 같은 저장소의 예약 브랜치 워크트리가 아니거나, 그 파일이 기준 브랜치에 이미 있으면 바꾸지 않는다(이미 나간 마이그레이션이다)
 function renameForReservation(repo: string, target: Target, reservation: Reservation, previous: Reservation | null): string[] {
-  if (!previous) return ['RENAME-NONE 이 브랜치의 옛 예약이 없어 바꿀 파일을 정하지 못했다']
+  if (!previous) return ["RENAME-NONE 이 브랜치의 옛 예약이 없어 바꿀 파일을 정하지 못했다"]
   const oldPath = previous.path
-  const top = git(process.cwd(), ['rev-parse', '--show-toplevel'])
-  if (top.code !== 0) return ['RENAME-NONE 부른 디렉터리가 git 작업 트리가 아니다']
+  const top = git(process.cwd(), ["rev-parse", "--show-toplevel"])
+  if (top.code !== 0) return ["RENAME-NONE 부른 디렉터리가 git 작업 트리가 아니다"]
   const root = top.stdout.trim()
-  const common = (dir: string) => git(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir']).stdout.trim()
-  if (!common(root) || realpathSync(common(root)) !== realpathSync(common(repo))) return ['RENAME-NONE 부른 디렉터리가 --repo 와 다른 저장소다']
-  const current = git(root, ['branch', '--show-current']).stdout.trim()
-  if (current !== target.branch) return [`RENAME-NONE 부른 디렉터리의 브랜치(${current || '없음'})가 예약 브랜치(${target.branch})와 다르다`]
-  if (oldPath === reservation.path) return ['RENAME-NONE 같은 번호를 다시 받아 바꿀 것이 없다']
-  if (git(root, ['cat-file', '-e', `origin/${target.base}:${oldPath}`]).code === 0) return [`RENAME-NONE ${oldPath} 는 origin/${target.base} 에 이미 있어 바꾸지 않는다`]
+  const common = (dir: string) => git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).stdout.trim()
+  if (!common(root) || realpathSync(common(root)) !== realpathSync(common(repo))) return ["RENAME-NONE 부른 디렉터리가 --repo 와 다른 저장소다"]
+  const current = git(root, ["branch", "--show-current"]).stdout.trim()
+  if (current !== target.branch) return [`RENAME-NONE 부른 디렉터리의 브랜치(${current || "없음"})가 예약 브랜치(${target.branch})와 다르다`]
+  if (oldPath === reservation.path) return ["RENAME-NONE 같은 번호를 다시 받아 바꿀 것이 없다"]
+  if (git(root, ["cat-file", "-e", `origin/${target.base}:${oldPath}`]).code === 0) return [`RENAME-NONE ${oldPath} 는 origin/${target.base} 에 이미 있어 바꾸지 않는다`]
   const from = join(root, oldPath)
   const to = join(root, reservation.path)
   if (!existsSync(from)) return [`RENAME-NONE 옛 파일이 없다: ${oldPath}`]
   if (existsSync(to)) return [`RENAME-NONE 새 이름의 파일이 이미 있다: ${reservation.path}`]
   // 인덱스에 있는 파일만 git mv 다. 예약 직후 아직 커밋하지 않은 새 파일은 이름만 바꾼다
-  const tracked = git(root, ['ls-files', '--error-unmatch', '--', oldPath]).code === 0
+  const tracked = git(root, ["ls-files", "--error-unmatch", "--", oldPath]).code === 0
   if (tracked) {
-    const moved = git(root, ['mv', '--', oldPath, reservation.path])
+    const moved = git(root, ["mv", "--", oldPath, reservation.path])
     if (moved.code !== 0) {
-      const reason = (moved.stderr || moved.stdout).trim().split('\n')[0] || '알 수 없는 오류'
+      const reason = (moved.stderr || moved.stdout).trim().split("\n")[0] || "알 수 없는 오류"
       return [`RENAME-NONE git mv 가 실패했다: ${reason}`]
     }
   } else {
     renameSync(from, to)
   }
   // 파일 안의 옛 이름을 새 이름으로 고친다. SQL 은 파일 안에 버전이 없다
-  const base = (path: string) => path.slice(path.lastIndexOf('/') + 1)
-  if (target.kind !== 'sql') {
-    const adr = target.kind === 'adr'
+  const base = (path: string) => path.slice(path.lastIndexOf("/") + 1)
+  if (target.kind !== "sql") {
+    const adr = target.kind === "adr"
     // 예약 name 은 이미 새 설명이다. Java 의 옛 클래스 조각은 옛 예약 이름에서 구한다.
     // 번호만 바뀌면 두 설명이 같고, 설명만 바뀌면 번호가 같아도 클래스 이름이 달라진다.
-    const oldPart = adr ? previous.label : `${base(oldPath).split('__')[0]}__${previous.name}`
+    const oldPart = adr ? previous.label : `${base(oldPath).split("__")[0]}__${previous.name}`
     const newPart = adr ? reservation.label : `${reservation.label}__${reservation.name}`
     if (oldPart !== newPart) {
-      const pattern = new RegExp(`\\b${escapeRegExp(oldPart)}\\b`, 'g')
-      const body = readFileSync(to, 'utf8')
+      const pattern = new RegExp(`\\b${escapeRegExp(oldPart)}\\b`, "g")
+      const body = readFileSync(to, "utf8")
       const fixed = body.replace(pattern, newPart)
-      if (fixed !== body) writeFileSync(to, fixed, 'utf8')
+      if (fixed !== body) writeFileSync(to, fixed, "utf8")
     }
   }
   // git mv 는 바꾸기 전 내용을 인덱스에 둔다. 본문을 고쳤으면 그 내용까지 올려야 커밋에 새 이름이 들어간다
   if (tracked) {
-    const added = git(root, ['add', '--', reservation.path])
+    const added = git(root, ["add", "--", reservation.path])
     if (added.code !== 0) {
-      const reason = (added.stderr || added.stdout).trim().split('\n')[0] || '알 수 없는 오류'
+      const reason = (added.stderr || added.stdout).trim().split("\n")[0] || "알 수 없는 오류"
       process.stderr.write(`경고: 이름 바꾸기는 인덱스에 있는데 본문 수정은 올리지 못했다: ${reason}\n`)
     }
   }
@@ -392,30 +392,30 @@ const MIGRATION_NAME = /^V\d[\d._]*__/
 // 기준 브랜치에 이미 있거나 새 이름이 이미 있는 경로는 옮기지 않고 경고한다.
 // 옮긴 뒤 추적 파일 안에 남은 옛 번호는 자동으로 고치지 않고 경로와 줄을 경고로 보인다(예: Java 의 SUFFIX 상수)
 function moveRelatedPaths(root: string, target: Target, oldLabel: string, newLabel: string, movedPath: string): string[] {
-  if (target.kind === 'adr') return []
-  const oldVersion = oldLabel.replace(/^V/, '')
-  const newVersion = newLabel.replace(/^V/, '')
+  if (target.kind === "adr") return []
+  const oldVersion = oldLabel.replace(/^V/, "")
+  const newVersion = newLabel.replace(/^V/, "")
   if (oldVersion === newVersion || !new RegExp(`^\\d{${RELATED_MIN_DIGITS},}$`).test(oldVersion)) return []
-  const token = () => new RegExp(`(?<!\\d)${oldVersion}(?!\\d)`, 'g')
+  const token = () => new RegExp(`(?<!\\d)${oldVersion}(?!\\d)`, "g")
   const warn = (text: string) => process.stderr.write(`경고: ${text}\n`)
-  const listed = git(root, ['ls-files', '-z'])
+  const listed = git(root, ["ls-files", "-z"])
   if (listed.code !== 0) {
     warn(`옛 번호 ${oldVersion} 를 이름에 가진 경로를 찾지 못했다(git ls-files 실패)`)
     return []
   }
   const moves = new Map<string, string>()
-  for (const file of listed.stdout.split('\0')) {
+  for (const file of listed.stdout.split("\0")) {
     if (!file || file === movedPath) continue
-    const parts = file.split('/')
+    const parts = file.split("/")
     const at = parts.findIndex((part) => token().test(part))
     // 다른 모듈의 마이그레이션(`V<번호>__…`)은 그 모듈의 예약이 가진 파일이라 옮기지 않는다. 옮기면 그 예약과 충돌 검사가 어긋난다
     if (at < 0 || MIGRATION_NAME.test(parts[at])) continue
-    const from = parts.slice(0, at + 1).join('/')
-    if (!moves.has(from)) moves.set(from, [...parts.slice(0, at), parts[at].replace(token(), newVersion)].join('/'))
+    const from = parts.slice(0, at + 1).join("/")
+    if (!moves.has(from)) moves.set(from, [...parts.slice(0, at), parts[at].replace(token(), newVersion)].join("/"))
   }
   const out: string[] = []
   for (const [from, to] of moves) {
-    if (git(root, ['cat-file', '-e', `origin/${target.base}:${from}`]).code === 0) {
+    if (git(root, ["cat-file", "-e", `origin/${target.base}:${from}`]).code === 0) {
       warn(`${from} 는 origin/${target.base} 에 이미 있어 옮기지 않는다`)
       continue
     }
@@ -423,19 +423,19 @@ function moveRelatedPaths(root: string, target: Target, oldLabel: string, newLab
       warn(`${from} 를 옮기지 않는다. 새 이름이 이미 있다: ${to}`)
       continue
     }
-    const moved = git(root, ['mv', '--', from, to])
+    const moved = git(root, ["mv", "--", from, to])
     if (moved.code !== 0) {
-      warn(`${from} 의 git mv 가 실패했다: ${(moved.stderr || moved.stdout).trim().split('\n')[0] || '알 수 없는 오류'}`)
+      warn(`${from} 의 git mv 가 실패했다: ${(moved.stderr || moved.stdout).trim().split("\n")[0] || "알 수 없는 오류"}`)
       continue
     }
     out.push(`RENAMED ${from} ${to}`)
   }
   // 파일 안 문자열은 뜻을 모르고 바꾸면 다른 번호를 깨뜨릴 수 있어 위치만 알린다. git grep 은 찾은 것이 없으면 1 이다
-  const found = git(root, ['grep', '-n', '-I', '-F', '-e', oldVersion])
-  const refs = found.code === 0 ? found.stdout.split('\n').filter((line) => token().test(line.replace(/^[^:]*:\d+:/, ''))) : []
+  const found = git(root, ["grep", "-n", "-I", "-F", "-e", oldVersion])
+  const refs = found.code === 0 ? found.stdout.split("\n").filter((line) => token().test(line.replace(/^[^:]*:\d+:/, ""))) : []
   if (refs.length > 0) {
     warn(`옛 번호 ${oldVersion} 가 파일 안에 남았다. 새 번호 ${newVersion} 로 고칠지 확인한다`)
-    for (const line of refs.slice(0, RELATED_REF_MAX)) process.stderr.write(`  ${line.replace(/^([^:]*:\d+):.*$/, '$1')}\n`)
+    for (const line of refs.slice(0, RELATED_REF_MAX)) process.stderr.write(`  ${line.replace(/^([^:]*:\d+):.*$/, "$1")}\n`)
     if (refs.length > RELATED_REF_MAX) process.stderr.write(`  외 ${refs.length - RELATED_REF_MAX}줄\n`)
   }
   return out
@@ -448,17 +448,17 @@ function takeAgainLabel(args: string[]): { args: string[]; label?: string } {
   let label: string | undefined
   for (let i = 0; i < args.length; i++) {
     const token = args[i]
-    if (token === '--') {
+    if (token === "--") {
       out.push(...args.slice(i))
       break
     }
-    if (token.startsWith('--again=')) {
-      label = token.slice('--again='.length)
-      out.push('--again')
+    if (token.startsWith("--again=")) {
+      label = token.slice("--again=".length)
+      out.push("--again")
       continue
     }
     out.push(token)
-    if (token === '--again' && i + 1 < args.length && !args[i + 1].startsWith('-')) label = args[++i]
+    if (token === "--again" && i + 1 < args.length && !args[i + 1].startsWith("-")) label = args[++i]
   }
   return { args: out, label }
 }
@@ -466,46 +466,46 @@ function takeAgainLabel(args: string[]): { args: string[]; label?: string } {
 function parse(argv: string[]): { repo: string; prune: boolean; values: Record<string, string | boolean | undefined>; againLabel?: string } {
   const options = {
     ...MAIN_GUARD_OPTIONS,
-    repo: { type: 'string' },
-    module: { type: 'string' },
-    name: { type: 'string' },
-    kind: { type: 'string' },
-    dir: { type: 'string' },
-    branch: { type: 'string' },
-    base: { type: 'string' },
-    date: { type: 'string' },
-    again: { type: 'boolean', default: false },
-    rename: { type: 'boolean', default: false },
-    prune: { type: 'boolean', default: false },
-    help: { type: 'boolean', short: 'h' },
+    repo: { type: "string" },
+    module: { type: "string" },
+    name: { type: "string" },
+    kind: { type: "string" },
+    dir: { type: "string" },
+    branch: { type: "string" },
+    base: { type: "string" },
+    date: { type: "string" },
+    again: { type: "boolean", default: false },
+    rename: { type: "boolean", default: false },
+    prune: { type: "boolean", default: false },
+    help: { type: "boolean", short: "h" },
   } as const
   let values
   let againLabel: string | undefined
   try {
-    const taken = takeAgainLabel(expandArgs(argv, options, ['name', 'branch', 'base', 'module', 'kind', 'dir', 'date']))
+    const taken = takeAgainLabel(expandArgs(argv, options, ["name", "branch", "base", "module", "kind", "dir", "date"]))
     againLabel = taken.label
     values = parseArgs({ args: taken.args, options }).values
   } catch (e) {
     throw new Usage((e as Error).message)
   }
-  if (againLabel !== undefined && !againLabel.trim()) throw new Usage('--again 의 옛 번호가 비었다')
-  if (values.help) return { repo: '', prune: false, values }
-  if (!values.repo) throw new Usage('--repo 가 필요하다')
+  if (againLabel !== undefined && !againLabel.trim()) throw new Usage("--again 의 옛 번호가 비었다")
+  if (values.help) return { repo: "", prune: false, values }
+  if (!values.repo) throw new Usage("--repo 가 필요하다")
   const repoProblem = repoArgProblem(values.repo)
   if (repoProblem) throw new Usage(repoProblem)
   if (values.prune) {
-    const extra = (['module', 'name', 'kind', 'dir', 'branch', 'base', 'date'] as const).filter((key) => values[key] !== undefined)
-    if (extra.length > 0 || values.again || values.rename) throw new Usage('--prune 은 --repo 와만 준다')
+    const extra = (["module", "name", "kind", "dir", "branch", "base", "date"] as const).filter((key) => values[key] !== undefined)
+    if (extra.length > 0 || values.again || values.rename) throw new Usage("--prune 은 --repo 와만 준다")
   } else {
-    if (!values.module) throw new Usage('--module 이 필요하다')
-    if (!values.name) throw new Usage('--name 이 필요하다')
-    if (values.rename && !values.again) throw new Usage('--rename 은 --again 과 함께 준다')
-    if (values.kind !== undefined && values.kind !== 'sql' && values.kind !== 'java' && values.kind !== 'adr') {
+    if (!values.module) throw new Usage("--module 이 필요하다")
+    if (!values.name) throw new Usage("--name 이 필요하다")
+    if (values.rename && !values.again) throw new Usage("--rename 은 --again 과 함께 준다")
+    if (values.kind !== undefined && values.kind !== "sql" && values.kind !== "java" && values.kind !== "adr") {
       throw new Usage(`--kind 는 sql, java, adr 중 하나다: ${values.kind}`)
     }
-    if (values.dir !== undefined && values.kind !== 'java') throw new Usage('--dir 는 --kind java 와만 준다')
-    if (values.date !== undefined && values.kind !== 'adr') throw new Usage('--date 는 --kind adr 과만 준다')
-    if (typeof values.date === 'string') decisionDigits(values.date)
+    if (values.dir !== undefined && values.kind !== "java") throw new Usage("--dir 는 --kind java 와만 준다")
+    if (values.date !== undefined && values.kind !== "adr") throw new Usage("--date 는 --kind adr 과만 준다")
+    if (typeof values.date === "string") decisionDigits(values.date)
   }
   return { repo: values.repo, prune: values.prune, values, againLabel }
 }
@@ -515,16 +515,16 @@ function modulePaths(dirs: Record<string, string | string[]>): string {
     .sort()
     .flatMap((name) => {
       const configured = dirs[name]
-      const paths = typeof configured === 'string' ? [configured] : configured
+      const paths = typeof configured === "string" ? [configured] : configured
       return paths.map((dir) => `${name}=${dir}`)
     })
-    .join(', ')
+    .join(", ")
 }
 
 function sqlDir(dirs: Record<string, string>, module: string): string {
   if (Object.hasOwn(dirs, module)) return dirs[module]
   const known = modulePaths(dirs)
-  throw new Usage(`설정의 migrations.dirs 에 모듈 ${module} 이 없다. ${known ? `있는 모듈: ${known}` : 'migrations.dirs 가 비었다'}`)
+  throw new Usage(`설정의 migrations.dirs 에 모듈 ${module} 이 없다. ${known ? `있는 모듈: ${known}` : "migrations.dirs 가 비었다"}`)
 }
 
 // Java 마이그레이션 폴더. 그 모듈의 migrations.watch 가 하나면 그것, 여럿이면 --dir 로 고른 것이다
@@ -532,34 +532,34 @@ function javaDir(watch: Record<string, string[]>, module: string, picked: string
   const found = Object.hasOwn(watch, module) ? watch[module] : []
   if (found.length === 0) {
     const known = modulePaths(watch)
-    throw new Usage(`--kind java 는 migrations.watch 의 폴더에 만든다. 모듈 ${module} 이 없다. ${known ? `있는 모듈: ${known}` : 'migrations.watch 가 비었다'}`)
+    throw new Usage(`--kind java 는 migrations.watch 의 폴더에 만든다. 모듈 ${module} 이 없다. ${known ? `있는 모듈: ${known}` : "migrations.watch 가 비었다"}`)
   }
   if (picked === undefined) {
     if (found.length === 1) return found[0]
-    throw new Usage(`모듈 ${module} 의 migrations.watch 폴더가 여럿이라 --dir 로 고른다: ${found.join(', ')}`)
+    throw new Usage(`모듈 ${module} 의 migrations.watch 폴더가 여럿이라 --dir 로 고른다: ${found.join(", ")}`)
   }
-  const dir = picked.replace(/\/+$/, '')
+  const dir = picked.replace(/\/+$/, "")
   if (found.includes(dir)) return dir
-  throw new Usage(`--dir ${picked} 는 모듈 ${module} 의 migrations.watch 에 없다. 있는 폴더: ${found.join(', ')}`)
+  throw new Usage(`--dir ${picked} 는 모듈 ${module} 의 migrations.watch 에 없다. 있는 폴더: ${found.join(", ")}`)
 }
 
 function adrDir(dirs: Record<string, string>, module: string): string {
   if (Object.hasOwn(dirs, module)) return dirs[module]
   const known = modulePaths(dirs)
-  throw new Usage(`--kind adr 는 adr.dirs 의 폴더에 만든다. 모듈 ${module} 이 없다. ${known ? `있는 모듈: ${known}` : 'adr.dirs 가 비었다'}`)
+  throw new Usage(`--kind adr 는 adr.dirs 의 폴더에 만든다. 모듈 ${module} 이 없다. ${known ? `있는 모듈: ${known}` : "adr.dirs 가 비었다"}`)
 }
 
 // 예약 종류마다 예약을 만들 폴더, base 에서 읽을 폴더, 경로를 번호로 바꾸는 판정. 설정 오류는 ConfigError, 모듈과 폴더 오류는 Usage 다
-function targetDirs(repo: string, kind: ReserveKind, module: string, picked: string | undefined): Pick<Target, 'dir' | 'listed' | 'numberOf'> {
+function targetDirs(repo: string, kind: ReserveKind, module: string, picked: string | undefined): Pick<Target, "dir" | "listed" | "numberOf"> {
   const config = loadConfig(repo)
-  if (kind === 'adr') {
+  if (kind === "adr") {
     const dir = adrDir(adrDirs(config), module)
     const only = { [module]: dir }
     return { dir, listed: [dir], numberOf: (path) => adrOf(path, only) }
   }
   const { dirs, watch } = autoMergeConfig(config)
   const watched = watchedDirs(dirs, watch)
-  const dir = kind === 'java' ? javaDir(watch, module, picked) : sqlDir(dirs, module)
+  const dir = kind === "java" ? javaDir(watch, module, picked) : sqlDir(dirs, module)
   return { dir, listed: [...new Set(Object.values(watched).flat())], numberOf: (path) => migrationOf(path, watched) }
 }
 
@@ -577,7 +577,7 @@ async function lookup(argv: string[]): Promise<number> {
     return 0
   }
   const repo = mainCheckout(resolve(parsed.repo))
-  const mainGuard = guardWrite(repo, 'queue reserve', parsed.values['not-main'])
+  const mainGuard = guardWrite(repo, "queue reserve", parsed.values["not-main"])
   if (mainGuard.code !== 0) return mainGuard.code
 
   let target: Target | null = null
@@ -585,7 +585,7 @@ async function lookup(argv: string[]): Promise<number> {
     const values = parsed.values
     try {
       const module = values.module as string
-      const kind: ReserveKind = values.kind === 'java' || values.kind === 'adr' ? values.kind : 'sql'
+      const kind: ReserveKind = values.kind === "java" || values.kind === "adr" ? values.kind : "sql"
       const dirs = targetDirs(repo, kind, module, values.dir as string | undefined)
       const name = values.name as string
       try {
@@ -593,11 +593,11 @@ async function lookup(argv: string[]): Promise<number> {
       } catch (e) {
         throw new Usage((e as Error).message)
       }
-      const branch = (values.branch as string | undefined) ?? git(process.cwd(), ['branch', '--show-current']).stdout.trim()
-      if (!branch) throw new Usage('--branch 가 없고 작업 디렉터리의 현재 브랜치도 읽지 못했다')
+      const branch = (values.branch as string | undefined) ?? git(process.cwd(), ["branch", "--show-current"]).stdout.trim()
+      if (!branch) throw new Usage("--branch 가 없고 작업 디렉터리의 현재 브랜치도 읽지 못했다")
       // origin 에서 받으므로 `origin/develop` 처럼 원격 접두를 붙여 줘도 브랜치 이름만 쓴다. 붙인 채로 fetch 하면 실패한다
-      const base = ((values.base as string | undefined) || defaultBase(repo) || 'main').replace(/^origin\//, '')
-      const decided = typeof values.date === 'string' ? decisionDigits(values.date) : undefined
+      const base = ((values.base as string | undefined) || defaultBase(repo) || "main").replace(/^origin\//, "")
+      const decided = typeof values.date === "string" ? decisionDigits(values.date) : undefined
       target = { module, name, kind, branch, base, again: values.again === true, rename: values.rename === true, againLabel: parsed.againLabel, decided, ...dirs }
     } catch (e) {
       if (e instanceof ConfigError) {
@@ -648,13 +648,13 @@ async function lookup(argv: string[]): Promise<number> {
         return lookupFail(`예약 파일을 읽지 못했다: ${(e as Error).message}`)
       }
       if (current.skipped > 0) {
-        process.stderr.write(`경고: 형식이 틀린 ${store === 'adr' ? 'ADR ' : ''}예약 ${current.skipped} 개를 건너뛴다. 다음 쓰기에서 빠진다\n`)
+        process.stderr.write(`경고: 형식이 틀린 ${store === "adr" ? "ADR " : ""}예약 ${current.skipped} 개를 건너뛴다. 다음 쓰기에서 빠진다\n`)
       }
       // 브랜치 없음으로 지울 항목은 로컬 브랜치를 한 번 더 본다. 그 사이 다시 생긴 브랜치가 받은 예약을 지우지 않는다(머리 주석의 「순서」 3)
       const { kept, removed } = prune(current.list, (r) => {
         const verdict = verdicts.get(verdictKey(store, r)) ?? null
-        if (verdict === 'merged') return true
-        if (verdict === 'gone') return localBranch(repo, r.branch) !== 'present'
+        if (verdict === "merged") return true
+        if (verdict === "gone") return localBranch(repo, r.branch) !== "present"
         return verdict
       })
       removedAll.push(...removed)
@@ -714,7 +714,7 @@ async function lookup(argv: string[]): Promise<number> {
       return 0
     }
     const { reservation } = chosen
-    const suffix = chosen.reused ? ' reused' : chosen.renewed ? ' renewed' : target?.again ? againSuffix(previous, reservation) : ''
+    const suffix = chosen.reused ? " reused" : chosen.renewed ? " renewed" : target?.again ? againSuffix(previous, reservation) : ""
     say(`RESERVED ${reservation.module} ${reservation.label} ${reservation.path}${suffix}`)
     if (target?.rename) for (const line of renameForReservation(repo, target, reservation, previous)) say(line)
     return 0
@@ -726,8 +726,8 @@ async function lookup(argv: string[]): Promise<number> {
 
 // --again 이 다시 정한 옛 예약과 번호가 같으면 same, 다르면 new <옛 번호>. 옛 예약을 정하지 못했으면 붙이지 않는다(머리 주석의 출력)
 function againSuffix(previous: Reservation | null, reservation: Reservation): string {
-  if (!previous) return ''
-  return previous.label === reservation.label ? ' same' : ` new ${previous.label}`
+  if (!previous) return ""
+  return previous.label === reservation.label ? " same" : ` new ${previous.label}`
 }
 
 // 예상하지 못한 예외는 LOOKUP-FAIL 한 줄과 종료 코드 1 이다. 테스트는 같은 프로세스 실행기(tests/fixtures/github-memory-main.ts)로 부른다

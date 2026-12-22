@@ -8,10 +8,10 @@
 //
 // 종료 코드: 0 중복 없음, 1 중복 있음, 2 범위 인자 오류이거나 대상 파일이 0.
 
-import { isMain, readTextReplace, write } from './io.ts'
-import { PY_SPACE, pyHead, pyLen, pySplitLines, pyStrip } from './kit/py.ts'
-import { isRelativeTo, parsePyInt, pyPath, pyResolve, relativeTo } from './pylike.ts'
-import { iterTargets, resolveScope, takeScope, ValueError } from './target_files.ts'
+import { isMain, readTextReplace, write } from "./io.ts"
+import { PY_SPACE, pyHead, pyLen, pySplitLines, pyStrip } from "./kit/py.ts"
+import { isRelativeTo, parsePyInt, pyPath, pyResolve, relativeTo } from "./pylike.ts"
+import { iterTargets, resolveScope, takeScope, ValueError } from "./target_files.ts"
 
 const WARNING = `
 주의 — 이 검사는 줄 단위 문자열 일치만 본다.
@@ -24,24 +24,24 @@ const SPACES = new RegExp(`${PY_SPACE}+`)
 function normalize(line: string): string {
   return pyStrip(line)
     .split(SPACES)
-    .filter((part) => part !== '')
-    .join(' ')
+    .filter((part) => part !== "")
+    .join(" ")
 }
 
 function withoutFrontmatter(lines: string[]): string[] {
-  if (!lines.length || pyStrip(lines[0]) !== '---') return lines
+  if (!lines.length || pyStrip(lines[0]) !== "---") return lines
   const result = [...lines]
-  result[0] = ''
+  result[0] = ""
   for (let index = 1; index < result.length; index++) {
     const line = result[index]
-    result[index] = ''
-    if (pyStrip(line) === '---') break
+    result[index] = ""
+    if (pyStrip(line) === "---") break
   }
   return result
 }
 
 // 정규화한 줄이 | - : 공백 글자만으로 되어 있는가
-const onlyRule = (n: string) => [...n].every((ch) => '|-: '.includes(ch))
+const onlyRule = (n: string) => [...n].every((ch) => "|-: ".includes(ch))
 
 type Run = [number, string, number, string, number, string]
 
@@ -52,7 +52,7 @@ export function main(argv: string[]): number {
   try {
     let scopeArg: string | null
     ;[rest, scopeArg] = takeScope(argv)
-    root = pyResolve(pyPath(rest.length ? rest[0] : '.'))
+    root = pyResolve(pyPath(rest.length ? rest[0] : "."))
     scope = resolveScope(root, scopeArg)
   } catch (error) {
     if (!(error instanceof ValueError)) throw error
@@ -67,7 +67,7 @@ export function main(argv: string[]): number {
     if (isRelativeTo(pyResolve(p), root)) docs.set(relativeTo(p, root), withoutFrontmatter(pySplitLines(readTextReplace(p))))
   }
   if (docs.size === 0) {
-    write(2, '대상 파일을 찾지 못했다 — repo root 에서 실행하는지 확인하라\n')
+    write(2, "대상 파일을 찾지 못했다 — repo root 에서 실행하는지 확인하라\n")
     return 2
   }
 
@@ -78,8 +78,8 @@ export function main(argv: string[]): number {
       const n = normalize(line)
       // 짧은 줄, 구분선, 표 구분자, 구조 태그는 제외 — 우연히 겹친다
       if (pyLen(n) < 15 || onlyRule(n)) return
-      if (n.startsWith('<') && n.endsWith('>')) return
-      if (n.startsWith('```')) return
+      if (n.startsWith("<") && n.endsWith(">")) return
+      if (n.startsWith("```")) return
       if (!index.has(n)) index.set(n, [])
       index.get(n)!.push([name, i])
     })
@@ -124,7 +124,7 @@ export function main(argv: string[]): number {
     out += `  ${String(length).padStart(3)}줄  ${fa}:${ia}  ↔  ${fb}:${ib}\n`
     out += `         "${sample}"\n`
   }
-  out += '\n어느 쪽이 단일 소스인지 정하고 나머지는 그 문서를 가리키게 바꾼다.\n'
+  out += "\n어느 쪽이 단일 소스인지 정하고 나머지는 그 문서를 가리키게 바꾼다.\n"
   out += `${WARNING}\n`
   write(1, out)
   return 1
@@ -136,7 +136,7 @@ function compareRun(x: Run, y: Run): number {
     const a = x[k]
     const b = y[k]
     if (a === b) continue
-    if (typeof a === 'number' && typeof b === 'number') return a - b
+    if (typeof a === "number" && typeof b === "number") return a - b
     return cmpStr(a as string, b as string)
   }
   return 0

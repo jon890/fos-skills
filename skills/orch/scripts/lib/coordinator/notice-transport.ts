@@ -1,10 +1,10 @@
 // 루프와 기본 핸들러의 알림을 Run 메일함에 보낸다. 호출자가 성공한 전송만 중복 억제 기록에 남긴다.
 // Run 발신이 consumer_fenced 로 거절될 때만 발신자 없이 한 번 재시도한다. 터미널 환경은 그대로 물려준다.
-import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { orcaJson } from '../orca.ts'
-import { machineDir } from '../machine/machine.ts'
+import { createHash } from "node:crypto"
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { orcaJson } from "../orca.ts"
+import { machineDir } from "../machine/machine.ts"
 
 // 한 Run 에 저장소마다 상주 루프가 등록되면 루프마다 같은 Run 알림을 보낸다(2026-11-10 DECISION-PENDING, WATCH-ERROR 가 두 번씩 왔다).
 // 루프는 자기 저장소(owner)를 setNoticeOwner 로 알린다. 보내기 전에 머신 폴더(lib/machine/machine.ts)의 run-notices/<Run>/<해시> 를 본다.
@@ -21,13 +21,13 @@ export function noticeOwnerRepo(): string | null {
   return noticeOwner
 }
 function claim(run: string, kind: string, text: string, owner: string, repo?: string): { peer: boolean; file: string } {
-  const hash = createHash('sha1')
-    .update(`${run}\0${kind}\0${text}${repo ? `\0${repo}` : ''}`)
-    .digest('hex')
-  const file = join(machineDir(), 'run-notices', run.replace(/[^A-Za-z0-9_.-]/g, '_'), hash)
+  const hash = createHash("sha1")
+    .update(`${run}\0${kind}\0${text}${repo ? `\0${repo}` : ""}`)
+    .digest("hex")
+  const file = join(machineDir(), "run-notices", run.replace(/[^A-Za-z0-9_.-]/g, "_"), hash)
   try {
-    if (existsSync(file) && Date.now() - statSync(file).mtimeMs < NOTICE_PEER_SEC * 1000 && readFileSync(file, 'utf8') !== owner) return { peer: true, file }
-    mkdirSync(join(file, '..'), { recursive: true })
+    if (existsSync(file) && Date.now() - statSync(file).mtimeMs < NOTICE_PEER_SEC * 1000 && readFileSync(file, "utf8") !== owner) return { peer: true, file }
+    mkdirSync(join(file, ".."), { recursive: true })
     writeFileSync(file, owner)
   } catch {
     /* 기록을 못 쓰면 중복 억제 없이 보낸다. 알림을 잃는 쪽이 더 나쁘다 */
@@ -48,7 +48,7 @@ export function noticeOutcome(sent: NoticeDelivery): NoticeResult {
   const data = sent.data
   const message = data?.message as Json | undefined
   const id = message?.id ?? data?.messageId ?? data?.id
-  return typeof id === 'string' && id ? { ok: true, id } : { ok: false, error: 'send 영수증에 메시지 id 가 없다', unconfirmed: true }
+  return typeof id === "string" && id ? { ok: true, id } : { ok: false, error: "send 영수증에 메시지 id 가 없다", unconfirmed: true }
 }
 
 // options.source 는 payload 의 source 다. 기본 orch-loop 이고 요청 메시지(lib/coordinator/requests.ts)는 orch-request 를 준다. options.extra 는 payload 에 더할 칸이다
@@ -61,23 +61,23 @@ export function notifyRun(
   options: { subject?: string; repo?: string; source?: string; extra?: Record<string, unknown> } = {},
 ): NoticeResult {
   const mine = noticeOwner ? claim(run, kind, text, noticeOwner, options.repo) : null
-  if (mine?.peer) return { ok: true, id: 'peer' }
+  if (mine?.peer) return { ok: true, id: "peer" }
   const args = [
-    'orchestration',
-    'send',
-    '--to',
+    "orchestration",
+    "send",
+    "--to",
     `run:${run}`,
-    '--type',
-    'status',
-    '--subject',
-    options.subject ?? `${kind} ${text.replace(/\s+/g, ' ').slice(0, 80)}`,
-    '--body',
+    "--type",
+    "status",
+    "--subject",
+    options.subject ?? `${kind} ${text.replace(/\s+/g, " ").slice(0, 80)}`,
+    "--body",
     text,
-    '--payload',
-    JSON.stringify({ source: options.source ?? 'orch-loop', kind, pr, ...(options.repo ? { repo: options.repo } : {}), ...options.extra }),
+    "--payload",
+    JSON.stringify({ source: options.source ?? "orch-loop", kind, pr, ...(options.repo ? { repo: options.repo } : {}), ...options.extra }),
   ]
-  let sent = orcaJson<Json>([...args, '--from', `run:${run}`])
-  if (!sent.ok && sent.error.includes('consumer_fenced')) sent = orcaJson<Json>(args)
+  let sent = orcaJson<Json>([...args, "--from", `run:${run}`])
+  if (!sent.ok && sent.error.includes("consumer_fenced")) sent = orcaJson<Json>(args)
   const outcome = noticeOutcome(sent)
   if (!outcome.ok && mine) rmSync(mine.file, { force: true })
   return outcome

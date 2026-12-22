@@ -1,18 +1,18 @@
 // lib/process.ts 의 생존 판정과 작업 디렉터리 점유 판정을 본다. 프로세스를 띄우지 않는다.
 // process.kill 은 t.mock 으로, lsof 는 lib/proc 의 withRun 으로 답한다. 실제 신호와 lsof 동작은 운영체제가 맡는 것으로 본다.
-import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { after, before, describe, test } from 'node:test'
-import { alive, cwdHolders } from './process.ts'
-import { withRun } from './proc.ts'
-import type { RunResult } from './proc.ts'
+import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { after, before, describe, test } from "node:test"
+import { alive, cwdHolders } from "./process.ts"
+import { withRun } from "./proc.ts"
+import type { RunResult } from "./proc.ts"
 
 let tmp: string
 
 before(() => {
-  tmp = mkdtempSync(join(tmpdir(), 'lib-process-'))
+  tmp = mkdtempSync(join(tmpdir(), "lib-process-"))
 })
 
 after(() => {
@@ -23,25 +23,25 @@ function errno(code: string): Error {
   return Object.assign(new Error(code), { code })
 }
 
-describe('alive', () => {
-  test('자기 pid 는 살아 있다', () => {
+describe("alive", () => {
+  test("자기 pid 는 살아 있다", () => {
     assert.equal(alive(process.pid), true)
   })
 
-  test('process.kill 이 EPERM 을 내면 살아 있고 ESRCH 면 죽었다', (t) => {
-    const kill = t.mock.method(process, 'kill', () => {
-      throw errno('EPERM')
+  test("process.kill 이 EPERM 을 내면 살아 있고 ESRCH 면 죽었다", (t) => {
+    const kill = t.mock.method(process, "kill", () => {
+      throw errno("EPERM")
     })
     assert.equal(alive(4242), true)
     kill.mock.mockImplementation(() => {
-      throw errno('ESRCH')
+      throw errno("ESRCH")
     })
     assert.equal(alive(4242), false)
   })
 
-  test('정수가 아니거나 1 미만인 pid 는 process.kill 이 성공하더라도 false 다', (t) => {
+  test("정수가 아니거나 1 미만인 pid 는 process.kill 이 성공하더라도 false 다", (t) => {
     // process.kill(0, 0) 은 자기 프로세스 그룹에 보내져 늘 성공한다. 그 성공에 기대지 않는지 본다.
-    t.mock.method(process, 'kill', () => true)
+    t.mock.method(process, "kill", () => true)
     for (const pid of [0, -1, 1.5, Number.NaN]) assert.equal(alive(pid), false, `pid ${pid} 가 살아 있다고 나왔다`)
   })
 })
@@ -56,15 +56,15 @@ function withLsof<T>(answer: RunResult, action: () => T): { value: T; calls: str
   return { value, calls }
 }
 
-const result = (fields: Partial<RunResult>): RunResult => ({ code: 0, stdout: '', stderr: '', timedOut: false, ...fields })
+const result = (fields: Partial<RunResult>): RunResult => ({ code: 0, stdout: "", stderr: "", timedOut: false, ...fields })
 
-describe('cwdHolders', () => {
-  test('dir 과 그 하위를 쥔 프로세스만 pid 와 cwd 로 낸다. dir 은 실경로로 비교한다', () => {
-    const target = join(tmp, 'wt')
+describe("cwdHolders", () => {
+  test("dir 과 그 하위를 쥔 프로세스만 pid 와 cwd 로 낸다. dir 은 실경로로 비교한다", () => {
+    const target = join(tmp, "wt")
     mkdirSync(target)
     const real = realpathSync(target)
     // lsof -Fpn 의 실제 출력 꼴이다. p 줄이 pid, f 줄이 파일 종류(cwd), n 줄이 경로다
-    const listing = ['p100', 'fcwd', `n${real}`, 'p200', 'fcwd', `n${real}/sub`, 'p300', 'fcwd', `n${real}x`, 'p400', 'fcwd', 'n/elsewhere'].join('\n') + '\n'
+    const listing = ["p100", "fcwd", `n${real}`, "p200", "fcwd", `n${real}/sub`, "p300", "fcwd", `n${real}x`, "p400", "fcwd", "n/elsewhere"].join("\n") + "\n"
     const { value, calls } = withLsof(result({ stdout: listing }), () => cwdHolders(target))
     assert.deepEqual(value, {
       ok: true,
@@ -73,36 +73,36 @@ describe('cwdHolders', () => {
         { pid: 200, cwd: `${real}/sub` },
       ],
     })
-    assert.deepEqual(calls, [['lsof', '-d', 'cwd', '-Fpn']])
+    assert.deepEqual(calls, [["lsof", "-d", "cwd", "-Fpn"]])
   })
 
-  test('lsof 가 1 로 끝나면 맞는 프로세스가 없는 것이라 빈 목록이다', () => {
+  test("lsof 가 1 로 끝나면 맞는 프로세스가 없는 것이라 빈 목록이다", () => {
     assert.deepEqual(withLsof(result({ code: 1 }), () => cwdHolders(tmp)).value, { ok: true, holders: [] })
   })
 
-  test('lsof 가 2 로 끝나면 ok: false 다', () => {
-    const r = withLsof(result({ code: 2, stderr: 'lsof: 실패' }), () => cwdHolders(tmp)).value
+  test("lsof 가 2 로 끝나면 ok: false 다", () => {
+    const r = withLsof(result({ code: 2, stderr: "lsof: 실패" }), () => cwdHolders(tmp)).value
     assert.equal(r.ok, false)
-    assert.match(!r.ok ? r.error : '', /lsof 종료 코드 2.*lsof: 실패/)
+    assert.match(!r.ok ? r.error : "", /lsof 종료 코드 2.*lsof: 실패/)
   })
 
-  test('lsof 를 실행하지 못하면(run 의 127) ok: false 다', () => {
-    assert.equal(withLsof(result({ code: 127, stderr: 'spawnSync lsof ENOENT' }), () => cwdHolders(tmp)).value.ok, false)
+  test("lsof 를 실행하지 못하면(run 의 127) ok: false 다", () => {
+    assert.equal(withLsof(result({ code: 127, stderr: "spawnSync lsof ENOENT" }), () => cwdHolders(tmp)).value.ok, false)
   })
 })
 
-test('캐시 잠금 확인은 ESRCH 만 종료로 보고 알 수 없는 오류는 남긴다', (t) => {
-  const kill = t.mock.method(process, 'kill', () => {
-    throw errno('EINVAL')
+test("캐시 잠금 확인은 ESRCH 만 종료로 보고 알 수 없는 오류는 남긴다", (t) => {
+  const kill = t.mock.method(process, "kill", () => {
+    throw errno("EINVAL")
   })
   assert.equal(alive(4242), false)
   assert.equal(alive(4242, { keepOnUnknownError: true }), true)
   kill.mock.mockImplementation(() => {
-    throw errno('EPERM')
+    throw errno("EPERM")
   })
   assert.equal(alive(4242, { keepOnUnknownError: true }), true)
   kill.mock.mockImplementation(() => {
-    throw errno('ESRCH')
+    throw errno("ESRCH")
   })
   assert.equal(alive(4242, { keepOnUnknownError: true }), false)
 })

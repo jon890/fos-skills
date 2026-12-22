@@ -7,12 +7,12 @@
 //     GitHub 에 닿지 않는 틱(offline)에는 relaySyncTick 만 질문 전달 제목에 한해 돌린다. 질문과 답은 GitHub 를 거치지 않는다.
 //     장부 끝내기, 맡음 확인, 이슈 만들기는 모두 GitHub 조회라 다음 틱으로 미룬다.
 //     실패는 출처 distribute 의 오류 줄로 알린다(errors.ts 머리 주석의 「오류 줄 억제」).
-import { distributeTick, relaySyncTick, type Notice } from '../../lib/distribution/distribute.ts'
-import { ghTickOffline } from '../../lib/github/gh-tick.ts'
-import { sendNotice } from '../../lib/coordinator/run-notice.ts'
-import type { StepContext, StepResult, StepState } from './context.ts'
-import { reporter } from './errors.ts'
-import { log, oneLine } from './shared.ts'
+import { distributeTick, relaySyncTick, type Notice } from "../../lib/distribution/distribute.ts"
+import { ghTickOffline } from "../../lib/github/gh-tick.ts"
+import { sendNotice } from "../../lib/coordinator/run-notice.ts"
+import type { StepContext, StepResult, StepState } from "./context.ts"
+import { reporter } from "./errors.ts"
+import { log, oneLine } from "./shared.ts"
 
 export type DistributeDeps = { tick?: typeof distributeTick; relay?: typeof relaySyncTick; offline?: boolean }
 
@@ -34,9 +34,9 @@ export async function distributeStep(ctx: StepContext, _state: StepState, deps: 
   try {
     tell(await (deps.relay ?? relaySyncTick)(ctx.repo, ctx.primary, { offline }, log))
     if (!offline) tell(await (deps.tick ?? distributeTick)(ctx.repo, ctx.primary, {}, log))
-    if (Object.keys(ctx.previous).some((key) => key === 'distribute' || key.startsWith('distribute@'))) report('distribute', null)
+    if (Object.keys(ctx.previous).some((key) => key === "distribute" || key.startsWith("distribute@"))) report("distribute", null)
   } catch (e) {
-    report('distribute', oneLine(e))
+    report("distribute", oneLine(e))
   }
   return { errors }
 }

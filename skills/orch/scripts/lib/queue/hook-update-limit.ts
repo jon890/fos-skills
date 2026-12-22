@@ -18,31 +18,31 @@
 //   닫힌 PR 의 항목은 남는다. 한도 보류는 드물고 항목이 작아 정리 규칙을 두지 않는다.
 // 코디네이터가 직접 건 큐는 이 기록을 읽지 않는다. 사람이 다시 거는 길을 막지 않는다.
 
-import { readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { makeParent, pathOf } from '../paths.ts'
+import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { makeParent, pathOf } from "../paths.ts"
 
 export type HookUpdateLimit = { head: string; at: string; reason: string }
 export type HookUpdateLimits = Record<string, HookUpdateLimit>
 
 export function hookUpdateLimitFile(repo: string): string {
-  return join(pathOf('state', repo), 'hook-update-limit.json')
+  return join(pathOf("state", repo), "hook-update-limit.json")
 }
 
 function isEntry(value: unknown): value is HookUpdateLimit {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
   const v = value as Record<string, unknown>
-  return typeof v.head === 'string' && v.head !== '' && typeof v.at === 'string' && typeof v.reason === 'string'
+  return typeof v.head === "string" && v.head !== "" && typeof v.at === "string" && typeof v.reason === "string"
 }
 
 export function readHookUpdateLimits(repo: string): HookUpdateLimits {
   let raw: unknown
   try {
-    raw = JSON.parse(readFileSync(hookUpdateLimitFile(repo), 'utf8'))
+    raw = JSON.parse(readFileSync(hookUpdateLimitFile(repo), "utf8"))
   } catch {
     return {}
   }
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return {}
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {}
   const found: HookUpdateLimits = {}
   for (const [key, value] of Object.entries(raw)) if (/^\d+$/.test(key) && isEntry(value)) found[key] = value
   return found
@@ -57,7 +57,7 @@ function write(repo: string, limits: HookUpdateLimits): void {
   const file = hookUpdateLimitFile(repo)
   makeParent(file, repo)
   const temporary = `${file}.tmp`
-  writeFileSync(temporary, `${JSON.stringify(limits)}\n`, 'utf8')
+  writeFileSync(temporary, `${JSON.stringify(limits)}\n`, "utf8")
   renameSync(temporary, file)
 }
 

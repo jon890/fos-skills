@@ -24,21 +24,21 @@
 //     node private-words.ts commit-msg <파일>   커밋 메시지를 본다. `git commit -v` 의 자르는 줄(>8) 아래는 보지 않는다
 // 종료 코드: 0 통과(목록 없음, 비공개 저장소 포함), 1 낱말이 있어 커밋을 거절한다, 2 검사하지 못했다
 
-import { AsyncLocalStorage } from 'node:async_hooks'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
-import { homedir, userInfo } from 'node:os'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { AsyncLocalStorage } from "node:async_hooks"
+import { spawnSync } from "node:child_process"
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
+import { homedir, userInfo } from "node:os"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 
 // git 실행. 테스트는 modules/kit/git-exec.ts 의 withGitExec 로 바꿔 끼운다. 이 파일은 훅이 사본으로 부르므로 그 모듈을 불러오지 않고 같은 열쇠의 자리를 읽는다
 type GitExec = (args: string[], opts: { cwd?: string; maxBuffer?: number }) => { code: number; stdout: string; stderr: string }
-const gitExecs = ((globalThis as unknown as Record<symbol, AsyncLocalStorage<GitExec> | undefined>)[Symbol.for('fos-skills.git-exec')] ??= new AsyncLocalStorage<GitExec>())
+const gitExecs = ((globalThis as unknown as Record<symbol, AsyncLocalStorage<GitExec> | undefined>)[Symbol.for("fos-skills.git-exec")] ??= new AsyncLocalStorage<GitExec>())
 function gitExec(args: string[], opts: { cwd?: string; maxBuffer?: number } = {}): { code: number; stdout: string; stderr: string } {
   const injected = gitExecs.getStore()
   if (injected) return injected(args, opts)
-  const done = spawnSync('git', args, { cwd: opts.cwd, maxBuffer: opts.maxBuffer, encoding: 'utf8' })
-  return { code: done.status ?? 1, stdout: done.stdout ?? '', stderr: done.stderr ?? '' }
+  const done = spawnSync("git", args, { cwd: opts.cwd, maxBuffer: opts.maxBuffer, encoding: "utf8" })
+  return { code: done.status ?? 1, stdout: done.stdout ?? "", stderr: done.stderr ?? "" }
 }
 
 export const VISIBILITY_TTL_MS = 60 * 60 * 1000
@@ -46,24 +46,24 @@ export const FAILED_TTL_MS = 10 * 60 * 1000
 const MAX_BUFFER = 256 * 1024 * 1024
 const SCISSORS = /^# -+ >8 -+$/
 // 거절 출력의 첫 줄. 훅 본체가 이 줄로 「낱말이 있다」 와 「검사기가 예외로 1 을 냈다」 를 구분한다
-export const REFUSED_HEAD = 'orch 커밋 검사: 비공개 낱말 목록('
+export const REFUSED_HEAD = "orch 커밋 검사: 비공개 낱말 목록("
 
-export type Visibility = 'public' | 'private' | 'unknown'
+export type Visibility = "public" | "private" | "unknown"
 export type PrivateWord = { word: string; line: number }
 // where 는 사람이 읽는 위치, entry 는 걸린 낱말의 목록 줄 번호다
 export type Finding = { where: string; entry: number }
 
 export function privateWordsPath(home?: string): string {
   if (home === undefined && process.env.ORCH_PRIVATE_WORDS) return process.env.ORCH_PRIVATE_WORDS
-  return join(home ?? homedir(), '.config', 'orch', 'private-words.txt')
+  return join(home ?? homedir(), ".config", "orch", "private-words.txt")
 }
 
 // 머신 정책 파일. 고르는 규칙은 multi-mac-policy.ts 의 machinePolicyFile 과 같다(ORCH_MULTI_MAC_POLICY, 새 이름, 옛 이름 순)
 export function devicePolicyPath(home = userInfo().homedir): string {
   if (process.env.ORCH_MULTI_MAC_POLICY) return process.env.ORCH_MULTI_MAC_POLICY
-  const dir = join(home, '.config', 'orch')
-  const file = join(dir, 'peer-boundary.json')
-  const old = join(dir, 'multi-mac.json')
+  const dir = join(home, ".config", "orch")
+  const file = join(dir, "peer-boundary.json")
+  const old = join(dir, "multi-mac.json")
   return !existsSync(file) && existsSync(old) ? old : file
 }
 
@@ -71,14 +71,14 @@ export function devicePolicyPath(home = userInfo().homedir): string {
 export function readListedWords(file: string = privateWordsPath()): PrivateWord[] {
   let text: string
   try {
-    text = readFileSync(file, 'utf8')
+    text = readFileSync(file, "utf8")
   } catch {
     return []
   }
   const words: PrivateWord[] = []
   text.split(/\r?\n/).forEach((raw, index) => {
     const word = raw.trim()
-    if (word && !word.startsWith('#')) words.push({ word: word.toLowerCase(), line: index + 1 })
+    if (word && !word.startsWith("#")) words.push({ word: word.toLowerCase(), line: index + 1 })
   })
   return words
 }
@@ -87,17 +87,17 @@ export function readListedWords(file: string = privateWordsPath()): PrivateWord[
 export function readDeviceWords(file: string = devicePolicyPath()): PrivateWord[] {
   let data: unknown
   try {
-    data = JSON.parse(readFileSync(file, 'utf8'))
+    data = JSON.parse(readFileSync(file, "utf8"))
   } catch {
     return []
   }
-  const peers = data && typeof data === 'object' && Array.isArray((data as { peers?: unknown }).peers) ? (data as { peers: unknown[] }).peers : []
+  const peers = data && typeof data === "object" && Array.isArray((data as { peers?: unknown }).peers) ? (data as { peers: unknown[] }).peers : []
   const words: PrivateWord[] = []
   for (const peer of peers) {
-    const devices = peer && typeof peer === 'object' ? (peer as { devices?: unknown }).devices : undefined
+    const devices = peer && typeof peer === "object" ? (peer as { devices?: unknown }).devices : undefined
     if (!Array.isArray(devices)) continue
     for (const device of devices) {
-      if (typeof device === 'string' && device.trim()) words.push({ word: device.trim().toLowerCase(), line: -(words.length + 1) })
+      if (typeof device === "string" && device.trim()) words.push({ word: device.trim().toLowerCase(), line: -(words.length + 1) })
     }
   }
   return words
@@ -134,7 +134,7 @@ export function textFindings(text: string, words: PrivateWord[], label: string):
 // 원문을 소문자로 바꾸지 않고 i 플래그로 찾는다. 소문자로 바꾸면 길이가 달라지는 문자 뒤에서 위치가 어긋난다
 export function mask(text: string, words: PrivateWord[]): string {
   let out = text
-  for (const w of words) out = out.replace(new RegExp(w.word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '***')
+  for (const w of words) out = out.replace(new RegExp(w.word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "***")
   return out
 }
 
@@ -142,17 +142,17 @@ export function mask(text: string, words: PrivateWord[]): string {
 export function redactLine(value: string, words: PrivateWord[], source: string, text: string): string {
   if (matchedEntry(value, words) === null) return value
   const index = text.split(/\r?\n/).findIndex((line) => line.includes(value))
-  return `비공개 낱말이 있어 값을 생략한다(${source}${index >= 0 ? ` ${index + 1}번째 줄` : ''})`
+  return `비공개 낱말이 있어 값을 생략한다(${source}${index >= 0 ? ` ${index + 1}번째 줄` : ""})`
 }
 
 // PR 댓글 조회 결과의 줄. 한 줄에 [id, body] 하나다(--jq 의 @json). 줄을 읽지 못하면 null 이다
 export function commentRows(stdout: string): Array<{ id: string; body: string }> | null {
   const rows: Array<{ id: string; body: string }> = []
-  for (const line of stdout.split('\n')) {
+  for (const line of stdout.split("\n")) {
     if (!line.trim()) continue
     try {
       const [id, body] = JSON.parse(line) as [unknown, unknown]
-      rows.push({ id: String(id), body: typeof body === 'string' ? body : '' })
+      rows.push({ id: String(id), body: typeof body === "string" ? body : "" })
     } catch {
       return null
     }
@@ -161,21 +161,21 @@ export function commentRows(stdout: string): Array<{ id: string; body: string }>
 }
 
 export function findingsText(found: Finding[]): string {
-  return found.map((f) => `${f.where}(${entryText(f.entry)})`).join(', ')
+  return found.map((f) => `${f.where}(${entryText(f.entry)})`).join(", ")
 }
 
 // 커밋 메시지. 자르는 줄 아래(`git commit -v` 의 diff)는 커밋에 들어가지 않는다
 export function messageFindings(message: string, words: PrivateWord[]): Finding[] {
   const lines = message.split(/\r?\n/)
   const cut = lines.findIndex((line) => SCISSORS.test(line))
-  return textFindings((cut >= 0 ? lines.slice(0, cut) : lines).join('\n'), words, '커밋 메시지')
+  return textFindings((cut >= 0 ? lines.slice(0, cut) : lines).join("\n"), words, "커밋 메시지")
 }
 
 // git diff 머리의 경로. 따옴표로 감싼 경로는 C 꼴 탈출을 푼다
 function diffPath(raw: string): string {
   if (!raw.startsWith('"')) return raw
   try {
-    return JSON.parse(raw.replace(/\\([0-7]{3})/g, (_, oct: string) => `\\u00${Number.parseInt(oct, 8).toString(16).padStart(2, '0')}`)) as string
+    return JSON.parse(raw.replace(/\\([0-7]{3})/g, (_, oct: string) => `\\u00${Number.parseInt(oct, 8).toString(16).padStart(2, "0")}`)) as string
   } catch {
     return raw.slice(1, -1)
   }
@@ -184,20 +184,20 @@ function diffPath(raw: string): string {
 // `git diff --cached -U0` 출력에서 더한 줄을 본다. 지운 줄은 보지 않는다
 export function diffFindings(diff: string, words: PrivateWord[]): Finding[] {
   const found: Finding[] = []
-  let file = ''
+  let file = ""
   let next = 0
   // 파일 머리(diff --git 부터 첫 @@ 까지)에서만 +++ 를 경로로 읽는다. 더한 줄이 `++ ` 로 시작해도 머리로 보지 않는다
   let header = false
-  for (const line of diff.split('\n')) {
-    if (line.startsWith('diff --git ')) {
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("diff --git ")) {
       header = true
-      file = ''
+      file = ""
       continue
     }
-    if (header && line.startsWith('+++ ')) {
+    if (header && line.startsWith("+++ ")) {
       const raw = line.slice(4)
       // 빈칸이 든 경로면 git 이 끝에 탭을 붙인다
-      file = raw === '/dev/null' ? '' : diffPath(raw.replace(/\t$/, '')).replace(/^b\//, '')
+      file = raw === "/dev/null" ? "" : diffPath(raw.replace(/\t$/, "")).replace(/^b\//, "")
       continue
     }
     const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)
@@ -206,7 +206,7 @@ export function diffFindings(diff: string, words: PrivateWord[]): Finding[] {
       next = Number(hunk[1])
       continue
     }
-    if (header || !file || !line.startsWith('+')) continue
+    if (header || !file || !line.startsWith("+")) continue
     const entry = matchedEntry(line.slice(1), words)
     if (entry !== null) found.push({ where: `${mask(file, words)}:${next}`, entry })
     next += 1
@@ -225,14 +225,14 @@ export function nameFindings(names: string[], words: PrivateWord[]): Finding[] {
 }
 
 export function stagedNames(cwd: string = process.cwd()): string[] | null {
-  const done = gitExec(['diff', '--cached', '--name-only', '-z', '--no-renames', '--diff-filter=ACMT'], { cwd, maxBuffer: MAX_BUFFER })
-  return done.code === 0 ? done.stdout.split('\0').filter(Boolean) : null
+  const done = gitExec(["diff", "--cached", "--name-only", "-z", "--no-renames", "--diff-filter=ACMT"], { cwd, maxBuffer: MAX_BUFFER })
+  return done.code === 0 ? done.stdout.split("\0").filter(Boolean) : null
 }
 
 // --text 로 바이너리로 보이는 파일(NUL 이 든 텍스트, .gitattributes 의 -diff)도 줄로 본다. --no-textconv 로 변환 전 내용을 본다.
 // 아주 큰 파일로 MAX_BUFFER 를 넘으면 읽지 못한 것이라 커밋을 거절한다(종료 코드 2)
 export function stagedDiff(cwd: string = process.cwd()): string | null {
-  const done = gitExec(['-c', 'core.quotePath=false', 'diff', '--cached', '-U0', '--text', '--no-textconv', '--no-color', '--no-ext-diff', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/'], {
+  const done = gitExec(["-c", "core.quotePath=false", "diff", "--cached", "-U0", "--text", "--no-textconv", "--no-color", "--no-ext-diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/"], {
     cwd,
     maxBuffer: MAX_BUFFER,
   })
@@ -240,16 +240,16 @@ export function stagedDiff(cwd: string = process.cwd()): string | null {
 }
 
 function machineDir(): string {
-  return process.env.ORCH_MACHINE_DIR || join(homedir(), '.cache', 'orch')
+  return process.env.ORCH_MACHINE_DIR || join(homedir(), ".cache", "orch")
 }
 
 function visibilityFile(): string {
-  return join(machineDir(), 'repo-visibility.json')
+  return join(machineDir(), "repo-visibility.json")
 }
 
 // 기억의 열쇠. 같은 저장소의 워크트리는 공통 git 폴더가 같다
 export function repoKey(cwd: string): string | null {
-  const done = gitExec(['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd })
+  const done = gitExec(["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd })
   if (done.code !== 0 || !done.stdout.trim()) return null
   try {
     return realpathSync(done.stdout.trim())
@@ -262,8 +262,8 @@ type Remembered = { visibility: Visibility; at: number }
 
 function readRemembered(): Record<string, Remembered> {
   try {
-    const data = JSON.parse(readFileSync(visibilityFile(), 'utf8')) as unknown
-    return data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, Remembered>) : {}
+    const data = JSON.parse(readFileSync(visibilityFile(), "utf8")) as unknown
+    return data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, Remembered>) : {}
   } catch {
     return {}
   }
@@ -286,15 +286,15 @@ function remember(key: string, visibility: Visibility, now: number): void {
 
 // gh 의 visibility 값. PUBLIC 만 공개, PRIVATE 와 INTERNAL 은 비공개, 그 밖은 읽지 못한 것이다
 export function parseVisibility(value: unknown): Visibility {
-  if (value === 'PUBLIC') return 'public'
-  if (value === 'PRIVATE' || value === 'INTERNAL') return 'private'
-  return 'unknown'
+  if (value === "PUBLIC") return "public"
+  if (value === "PRIVATE" || value === "INTERNAL") return "private"
+  return "unknown"
 }
 
 // 훅이 쓰는 조회. GH 환경 변수로 실행 파일을 바꾼다(lib/github/gh.ts 와 같다)
 export function ghVisibility(cwd: string): Visibility {
-  const done = spawnSync(process.env.GH || 'gh', ['repo', 'view', '--json', 'visibility', '--jq', '.visibility'], { cwd, encoding: 'utf8', timeout: 20_000 })
-  return done.status === 0 ? parseVisibility(done.stdout.trim()) : 'unknown'
+  const done = spawnSync(process.env.GH || "gh", ["repo", "view", "--json", "visibility", "--jq", ".visibility"], { cwd, encoding: "utf8", timeout: 20_000 })
+  return done.status === 0 ? parseVisibility(done.stdout.trim()) : "unknown"
 }
 
 // 공개 여부. 기억한 값이 기한 안이면 조회하지 않는다
@@ -302,8 +302,8 @@ export function repoVisibility(cwd: string, lookup: (cwd: string) => Visibility 
   const key = repoKey(cwd)
   if (key === null) return lookup(cwd)
   const known = readRemembered()[key]
-  if (known && typeof known.at === 'number' && ['public', 'private', 'unknown'].includes(known.visibility)) {
-    const ttl = known.visibility === 'unknown' ? FAILED_TTL_MS : VISIBILITY_TTL_MS
+  if (known && typeof known.at === "number" && ["public", "private", "unknown"].includes(known.visibility)) {
+    const ttl = known.visibility === "unknown" ? FAILED_TTL_MS : VISIBILITY_TTL_MS
     if (now - known.at < ttl && now >= known.at) return known.visibility
   }
   const visibility = lookup(cwd)
@@ -316,10 +316,10 @@ function say(text: string): void {
 }
 
 function refuse(found: Finding[]): number {
-  const devices = found.some((f) => f.entry < 0) ? `이나 머신 정책(${devicePolicyPath()})의 상대 장치 이름` : ''
+  const devices = found.some((f) => f.entry < 0) ? `이나 머신 정책(${devicePolicyPath()})의 상대 장치 이름` : ""
   say(`${REFUSED_HEAD}${privateWordsPath()})의 낱말${devices}이 있어 커밋하지 않았다. 값은 보이지 않는다.`)
   for (const f of found) say(`  ${f.where}(${entryText(f.entry)})`)
-  say('그 낱말을 빼거나 일반 표현으로 바꿔 다시 스테이징한 뒤 커밋한다. --no-verify 로 넘기지 않는다.')
+  say("그 낱말을 빼거나 일반 표현으로 바꿔 다시 스테이징한 뒤 커밋한다. --no-verify 로 넘기지 않는다.")
   return 1
 }
 
@@ -329,16 +329,16 @@ export function main(argv: string[], opts: { cwd?: string; lookup?: (cwd: string
   const words = readPrivateWords()
   if (words.length === 0) return 0
   const [hook, file] = argv
-  if (hook !== 'pre-commit' && hook !== 'commit-msg') {
-    say('사용법: private-words.ts pre-commit | commit-msg <파일>')
+  if (hook !== "pre-commit" && hook !== "commit-msg") {
+    say("사용법: private-words.ts pre-commit | commit-msg <파일>")
     return 2
   }
-  if (repoVisibility(cwd, opts.lookup) === 'private') return 0
-  if (hook === 'pre-commit') {
+  if (repoVisibility(cwd, opts.lookup) === "private") return 0
+  if (hook === "pre-commit") {
     const names = stagedNames(cwd)
     const diff = stagedDiff(cwd)
     if (names === null || diff === null) {
-      say('orch 커밋 검사: 스테이징한 변경을 읽지 못해 비공개 낱말을 확인하지 못했다')
+      say("orch 커밋 검사: 스테이징한 변경을 읽지 못해 비공개 낱말을 확인하지 못했다")
       return 2
     }
     const found = [...nameFindings(names, words), ...diffFindings(diff, words)]
@@ -346,9 +346,9 @@ export function main(argv: string[], opts: { cwd?: string; lookup?: (cwd: string
   }
   let message: string
   try {
-    message = readFileSync(file ?? '', 'utf8')
+    message = readFileSync(file ?? "", "utf8")
   } catch {
-    say('orch 커밋 검사: 커밋 메시지 파일을 읽지 못해 비공개 낱말을 확인하지 못했다')
+    say("orch 커밋 검사: 커밋 메시지 파일을 읽지 못해 비공개 낱말을 확인하지 못했다")
     return 2
   }
   const found = messageFindings(message, words)

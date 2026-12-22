@@ -14,55 +14,55 @@
 //   모을 것이 없으면 보내지 않는다. 마지막으로 보낸 시각(sent_at)은 처음 쌓은 시각으로 시작한다.
 //   같은 WATCH-ERROR 가 연속 세 번째 틱에(streaks) 그 틱에 바로 한 번 보낸다.
 // 파일: { sent_at: ISO, items: [{ kind, text, at }], streaks: { <키>: { reason, count, sent } } }. 보낸 뒤에만 items 를 비운다.
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { makeParent, pathOf } from '../paths.ts'
-import { runKey } from './loop.ts'
-import { notifyRun } from './notice-transport.ts'
-import type { GhNetworkObservation } from '../github/gh-tick.ts'
-import { withFileLock } from '../../../../../modules/file-lock.ts'
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { makeParent, pathOf } from "../paths.ts"
+import { runKey } from "./loop.ts"
+import { notifyRun } from "./notice-transport.ts"
+import type { GhNetworkObservation } from "../github/gh-tick.ts"
+import { withFileLock } from "../../../../../modules/file-lock.ts"
 
 // 같은 틱의 끊김 본문. 호출한 쪽이 WORKER-LOST 로 바로 보낸다.
 export function lostNotice(lines: string[]): string {
-  return lines.join('\n')
+  return lines.join("\n")
 }
 
 // 기본값은 키 정의 표(core/config-keys.ts)가 갖는다
-export { DEFAULT_DIGEST_SEC } from '../../core/config-keys.ts'
+export { DEFAULT_DIGEST_SEC } from "../../core/config-keys.ts"
 export const DIGEST_KINDS: ReadonlySet<string> = new Set([
-  'WATCH-ERROR',
-  'LEGACY-NOTICE',
-  'STAGE-STALLED',
-  'LOOP-RESTARTED',
-  'TEST-TIMES-WEEKLY',
-  'LOOP-UPDATED',
-  'BOARD-AUTO',
-  'LAUNCH-WAIT-STARTED',
-  'LAUNCH-WAIT-LONG',
-  'LIMIT-CHECK',
-  'NETWORK-DOWN',
-  'NETWORK-UP',
-  'APPROVAL-EXPIRED',
+  "WATCH-ERROR",
+  "LEGACY-NOTICE",
+  "STAGE-STALLED",
+  "LOOP-RESTARTED",
+  "TEST-TIMES-WEEKLY",
+  "LOOP-UPDATED",
+  "BOARD-AUTO",
+  "LAUNCH-WAIT-STARTED",
+  "LAUNCH-WAIT-LONG",
+  "LIMIT-CHECK",
+  "NETWORK-DOWN",
+  "NETWORK-UP",
+  "APPROVAL-EXPIRED",
 ])
-export const RELOAD_HINT = '루프가 새 설치본으로 다시 떴다. 코디네이터 세션에서 사람이 /reload-plugins 를 친다'
+export const RELOAD_HINT = "루프가 새 설치본으로 다시 떴다. 코디네이터 세션에서 사람이 /reload-plugins 를 친다"
 export const STREAK_LIMIT = 3
 
-type TickKind = 'fast' | 'slow' | 'all'
+type TickKind = "fast" | "slow" | "all"
 type Outage = { host: string; ticks: TickKind[] }
 
 // 한 호스트의 장애를 어느 단계에서 겪었는지 기억한다. 느린 단계의 실패는 빠른 단계의 성공만으로 지우지 않는다.
 // NETWORK-DOWN, NETWORK-UP 은 DIGEST 로 모은다.
 export function reportNetworkChanges(repo: string, run: string, tick: TickKind, observations: GhNetworkObservation[]): void {
   if (!observations.length) return
-  const file = join(pathOf('state', repo), 'notice-digest', `${runKey(run)}.network.json`)
+  const file = join(pathOf("state", repo), "notice-digest", `${runKey(run)}.network.json`)
   const failures = new Set(observations.filter(({ failed }) => failed).map(({ host }) => host))
   if (!failures.size && !existsSync(file)) return
   makeParent(file, repo)
   withFileLock(file, (lock) => {
     let active: Outage[] = []
     try {
-      const data: unknown = JSON.parse(readFileSync(file, 'utf8'))
-      if (Array.isArray(data)) active = data.filter((entry) => entry && typeof entry.host === 'string' && Array.isArray(entry.ticks))
+      const data: unknown = JSON.parse(readFileSync(file, "utf8"))
+      if (Array.isArray(data)) active = data.filter((entry) => entry && typeof entry.host === "string" && Array.isArray(entry.ticks))
     } catch {
       /* 처음 기록하거나 파일이 깨졌다 */
     }
@@ -73,21 +73,21 @@ export function reportNetworkChanges(repo: string, run: string, tick: TickKind, 
         if (entry) {
           if (!entry.ticks.includes(tick)) entry.ticks.push(tick)
         } else {
-          queueDigest(repo, run, 'NETWORK-DOWN', host)
+          queueDigest(repo, run, "NETWORK-DOWN", host)
           active.push({ host, ticks: [tick] })
         }
       } else if (entry) {
-        const pending = entry.ticks.filter((kind) => tick !== 'all' && kind !== 'all' && kind !== tick)
+        const pending = entry.ticks.filter((kind) => tick !== "all" && kind !== "all" && kind !== tick)
         if (pending.length) entry.ticks = pending
         else {
-          queueDigest(repo, run, 'NETWORK-UP', host)
+          queueDigest(repo, run, "NETWORK-UP", host)
           active = active.filter((candidate) => candidate !== entry)
         }
       }
     }
     if (!lock.held()) return
-    writeFileSync(file + '.tmp', JSON.stringify(active))
-    renameSync(file + '.tmp', file)
+    writeFileSync(file + ".tmp", JSON.stringify(active))
+    renameSync(file + ".tmp", file)
   })
 }
 
@@ -95,15 +95,15 @@ type Item = { kind: string; text: string; at: string }
 type Streak = { reason: string; count: number; sent: boolean }
 type Digest = { sent_at: string; items: Item[]; streaks: Record<string, Streak> }
 
-const fileOf = (repo: string, run: string) => join(pathOf('state', repo), 'notice-digest', `${runKey(run)}.json`)
+const fileOf = (repo: string, run: string) => join(pathOf("state", repo), "notice-digest", `${runKey(run)}.json`)
 
 function load(repo: string, run: string): Digest | null {
   const file = fileOf(repo, run)
   if (!existsSync(file)) return null
   try {
-    const data = JSON.parse(readFileSync(file, 'utf8'))
-    if (data && typeof data === 'object' && Array.isArray(data.items))
-      return { sent_at: String(data.sent_at ?? ''), items: data.items, streaks: data.streaks && typeof data.streaks === 'object' ? data.streaks : {} }
+    const data = JSON.parse(readFileSync(file, "utf8"))
+    if (data && typeof data === "object" && Array.isArray(data.items))
+      return { sent_at: String(data.sent_at ?? ""), items: data.items, streaks: data.streaks && typeof data.streaks === "object" ? data.streaks : {} }
   } catch {
     /* 깨진 파일은 새로 쓴다 */
   }
@@ -121,46 +121,46 @@ function save(repo: string, run: string, data: Digest): void {
 export function queueDigest(repo: string, run: string, kind: string, text: string, now = Date.now()): void {
   const data = load(repo, run) ?? { sent_at: new Date(now).toISOString(), items: [], streaks: {} }
   if (!data.sent_at) data.sent_at = new Date(now).toISOString()
-  data.items.push({ kind, text: text.replace(/\s+/g, ' ').trim(), at: new Date(now).toISOString() })
+  data.items.push({ kind, text: text.replace(/\s+/g, " ").trim(), at: new Date(now).toISOString() })
   save(repo, run, data)
 }
 
 // 오류가 이어진 틱 수를 센다. 연속 세 번째 틱에 true 를 낸다(markStreakSent 로 보낸 것을 확정하면 오류가 풀릴 때까지 다시 내지 않는다). reason 이 null 이면 풀린 것이다
 export function watchStreak(repo: string, key: string, reason: string | null): boolean {
-  const data = load(repo, '__streaks__') ?? { sent_at: '', items: [], streaks: {} }
+  const data = load(repo, "__streaks__") ?? { sent_at: "", items: [], streaks: {} }
   const current = data.streaks[key]
   if (reason === null) {
     if (!current) return false
     delete data.streaks[key]
-    save(repo, '__streaks__', data)
+    save(repo, "__streaks__", data)
     return false
   }
   const next: Streak = current && current.reason === reason ? { ...current, count: current.count + 1 } : { reason, count: 1, sent: false }
   data.streaks[key] = next
-  save(repo, '__streaks__', data)
+  save(repo, "__streaks__", data)
   // 보낸 것으로 확정하는 것은 markStreakSent 다. 전송이 실패하면 다음 틱도 true 를 낸다
   return next.count >= STREAK_LIMIT && !next.sent
 }
 
 // 연속 오류의 바로 보내기가 성공한 뒤 불러 같은 오류가 풀릴 때까지 다시 보내지 않게 한다
 export function markStreakSent(repo: string, key: string): void {
-  const data = load(repo, '__streaks__')
+  const data = load(repo, "__streaks__")
   if (!data?.streaks[key]) return
   data.streaks[key].sent = true
-  save(repo, '__streaks__', data)
+  save(repo, "__streaks__", data)
 }
 
 // 쌓인 것이 모두 LOOP-UPDATED 인가. 그러면 DIGEST 로 보내지 않고 들고 있는다
 export function onlyLoopUpdates(items: readonly Item[]): boolean {
-  return items.length > 0 && items.every((item) => item.kind === 'LOOP-UPDATED')
+  return items.length > 0 && items.every((item) => item.kind === "LOOP-UPDATED")
 }
 
 // LOOP-UPDATED 여러 건을 한 줄로 묶는다. 마지막 건의 시각과 본문을 보이고, 두 건 이상이면 건수를 붙인다. 없으면 null
 export function loopUpdateLine(items: readonly Item[]): string | null {
-  const updates = items.filter((item) => item.kind === 'LOOP-UPDATED')
+  const updates = items.filter((item) => item.kind === "LOOP-UPDATED")
   const last = updates.at(-1)
   if (!last) return null
-  return `- ${last.at.slice(11, 16)} LOOP-UPDATED ${last.text}${updates.length > 1 ? ` (${updates.length}건 묶음)` : ''}`
+  return `- ${last.at.slice(11, 16)} LOOP-UPDATED ${last.text}${updates.length > 1 ? ` (${updates.length}건 묶음)` : ""}`
 }
 
 // DIGEST 본문. LOOP-UPDATED 는 들고 있던 것까지 한 줄로 묶어 첫 LOOP-UPDATED 자리에 둔다
@@ -168,10 +168,10 @@ export function digestBody(items: readonly Item[]): string {
   const update = loopUpdateLine(items)
   const lines: string[] = []
   for (const item of items) {
-    if (item.kind !== 'LOOP-UPDATED') lines.push(`- ${item.at.slice(11, 16)} ${item.kind} ${item.text}`)
+    if (item.kind !== "LOOP-UPDATED") lines.push(`- ${item.at.slice(11, 16)} ${item.kind} ${item.text}`)
     else if (update && !lines.includes(update)) lines.push(update)
   }
-  return [...(update ? [RELOAD_HINT] : []), `${items.length}건`, ...lines].join('\n')
+  return [...(update ? [RELOAD_HINT] : []), `${items.length}건`, ...lines].join("\n")
 }
 
 // 들고 있는 LOOP-UPDATED 를 묶은 줄. 쌓인 것이 LOOP-UPDATED 만일 때만 낸다(다른 kind 가 섞이면 다음 DIGEST 가 보인다)
@@ -186,7 +186,7 @@ export function dropLoopUpdates(repo: string, run: string, count: number): void 
   const data = load(repo, run)
   if (!data) return
   let left = count
-  data.items = data.items.filter((item) => !(item.kind === 'LOOP-UPDATED' && left-- > 0))
+  data.items = data.items.filter((item) => !(item.kind === "LOOP-UPDATED" && left-- > 0))
   save(repo, run, data)
 }
 
@@ -196,7 +196,7 @@ export function flushDigest(repo: string, run: string, intervalSec: number, now 
   const data = load(repo, run)
   if (!data || data.items.length === 0 || onlyLoopUpdates(data.items)) return false
   if (now - Date.parse(data.sent_at) < intervalSec * 1000) return false
-  const sent = notifyRun(run, 'DIGEST', digestBody(data.items))
+  const sent = notifyRun(run, "DIGEST", digestBody(data.items))
   if (!sent.ok) {
     console.log(`NOTICE-FAIL DIGEST ${sent.error}`)
     return false

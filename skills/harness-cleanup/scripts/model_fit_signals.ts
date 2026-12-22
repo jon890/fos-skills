@@ -16,10 +16,10 @@
 //     2  인자 오류, 폴더가 없음
 //
 
-import { readdirSync } from 'node:fs'
-import { isMain, readTextReplace, write } from './io.ts'
-import { pyLen, pyPathCompare, pyStrip } from './kit/py.ts'
-import { isDir, isFile, pathName, pjoin, pyPath, pyRepr, pyre, walk } from './pylike.ts'
+import { readdirSync } from "node:fs"
+import { isMain, readTextReplace, write } from "./io.ts"
+import { pyLen, pyPathCompare, pyStrip } from "./kit/py.ts"
+import { isDir, isFile, pathName, pjoin, pyPath, pyRepr, pyre, walk } from "./pylike.ts"
 
 const SIGNALS: Record<string, RegExp> = {
   굵은강조: /\*\*[^*]+\*\*/gu,
@@ -29,8 +29,8 @@ const SIGNALS: Record<string, RegExp> = {
   금지문: /(않는다|하지 않|말 것|금지|NEVER|MUST)/gu,
   날짜: /20\p{Nd}\p{Nd}-\p{Nd}\p{Nd}-\p{Nd}\p{Nd}/gu,
 }
-const SKIP_FILES = new Set(['README.md', 'CHANGELOG.md'])
-const SKIP_DIRS = new Set(['tests', 'node_modules'])
+const SKIP_FILES = new Set(["README.md", "CHANGELOG.md"])
+const SKIP_DIRS = new Set(["tests", "node_modules"])
 const DESCRIPTION = pyre(/(?<![^\n])description:\s*\|?\s*\n?(.*?)\n(?:metadata|---|[\p{L}\p{N}_]+:)/su)
 
 function descriptionLength(skillMd: string): number {
@@ -49,7 +49,7 @@ function count(skillDir: string): [number, Record<string, number>] {
   for (const step of walk(skillDir)) {
     step.directories.splice(0, step.directories.length, ...step.directories.filter((d) => !SKIP_DIRS.has(d)))
     for (const name of step.filenames) {
-      if (!name.endsWith('.md') || SKIP_FILES.has(name)) continue
+      if (!name.endsWith(".md") || SKIP_FILES.has(name)) continue
       for (const line of fileLines(pjoin(step.current, name))) {
         lines++
         for (const [key, pattern] of Object.entries(SIGNALS)) counts[key] += [...line.matchAll(pattern)].length
@@ -63,20 +63,20 @@ export function main(argv: string[]): number {
   const roots = argv.map(pyPath)
   const missing = roots.filter((r) => !isDir(r))
   if (!roots.length || missing.length) {
-    write(2, `인자 오류: 스킬 폴더를 하나 이상 준다. 없는 폴더: [${missing.map((m) => `PosixPath(${pyRepr(m)})`).join(', ')}]\n`)
+    write(2, `인자 오류: 스킬 폴더를 하나 이상 준다. 없는 폴더: [${missing.map((m) => `PosixPath(${pyRepr(m)})`).join(", ")}]\n`)
     return 2
   }
-  let out = `skill\t줄\tdesc자\t${Object.keys(SIGNALS).join('\t')}\t강조/1000줄\t사례/1000줄\n`
+  let out = `skill\t줄\tdesc자\t${Object.keys(SIGNALS).join("\t")}\t강조/1000줄\t사례/1000줄\n`
   for (const root of roots) {
     const skillDirs = readdirSync(root)
       .map((name) => pjoin(root, name))
-      .filter((p) => isFile(pjoin(p, 'SKILL.md')))
+      .filter((p) => isFile(pjoin(p, "SKILL.md")))
       .sort(pyPathCompare)
     for (const skillDir of skillDirs) {
       const [lines, counts] = count(skillDir)
-      const rates = ['굵은강조', '실측사례'].map((key) => Math.floor((counts[key] * 1000) / Math.max(lines, 1)))
-      const row = [pathName(skillDir), lines, descriptionLength(pjoin(skillDir, 'SKILL.md')), ...Object.values(counts), ...rates]
-      out += `${row.join('\t')}\n`
+      const rates = ["굵은강조", "실측사례"].map((key) => Math.floor((counts[key] * 1000) / Math.max(lines, 1)))
+      const row = [pathName(skillDir), lines, descriptionLength(pjoin(skillDir, "SKILL.md")), ...Object.values(counts), ...rates]
+      out += `${row.join("\t")}\n`
     }
   }
   write(1, out)

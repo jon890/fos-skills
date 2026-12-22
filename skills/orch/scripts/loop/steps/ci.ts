@@ -37,29 +37,29 @@
 //     롤업에 취소된 Actions 체크가 있으면 같은 HEAD 의 실행 목록을 읽는다. 같은 워크플로의 더 새 실행(아직 체크가 없거나 `matrix` 이름이 다른 실행 포함)에
 //     밀린 취소는 실패로 세지 않고, 새 실행이 끝나지 않았거나 끝났는데 그 체크가 롤업에 없으면 진행 중으로 센다(core/checks.ts 의 supersedeCancelled). 머지 전 검사와 같은 판정이다.
 
-import { reviewCheckName } from '../../core/merge-readiness.ts'
-import { SEND_MS } from '../../lib/pr/conflicts.ts'
-import { fire } from '../../lib/coordinator/events.ts'
-import { currentChecks, hasCancelled } from '../../core/checks.ts'
-import { cancelledOnly, ciState, failedCheck, readHeadRuns, requiredCiState, requiredNames } from '../../lib/github/gh.ts'
-import { outside } from '../../lib/github/outside.ts'
-import type { CiCheck, Names } from '../../lib/github/gh.ts'
-import { readReviewQuotaDetail } from '../../lib/pr/merge-readiness.ts'
-import { knownReviewOutage, recordReviewOutage } from '../../lib/review/review-outage.ts'
-import { sendNotice } from '../../lib/coordinator/run-notice.ts'
-import { LIVE_DISPATCH, worktreePaths } from '../../lib/worker/workers.ts'
-import type { Context, StepContext, StepResult, StepState } from './context.ts'
-import { reporter } from './errors.ts'
-import { ciEntries, log, oneLine, ownerOf, primaryRun, relay } from './shared.ts'
-import type { CiEntry, Lookup, OwnPr } from './shared.ts'
-import { sendToWorker } from '../../worker/send-to-worker.ts'
+import { reviewCheckName } from "../../core/merge-readiness.ts"
+import { SEND_MS } from "../../lib/pr/conflicts.ts"
+import { fire } from "../../lib/coordinator/events.ts"
+import { currentChecks, hasCancelled } from "../../core/checks.ts"
+import { cancelledOnly, ciState, failedCheck, readHeadRuns, requiredCiState, requiredNames } from "../../lib/github/gh.ts"
+import { outside } from "../../lib/github/outside.ts"
+import type { CiCheck, Names } from "../../lib/github/gh.ts"
+import { readReviewQuotaDetail } from "../../lib/pr/merge-readiness.ts"
+import { knownReviewOutage, recordReviewOutage } from "../../lib/review/review-outage.ts"
+import { sendNotice } from "../../lib/coordinator/run-notice.ts"
+import { LIVE_DISPATCH, worktreePaths } from "../../lib/worker/workers.ts"
+import type { Context, StepContext, StepResult, StepState } from "./context.ts"
+import { reporter } from "./errors.ts"
+import { ciEntries, log, oneLine, ownerOf, primaryRun, relay } from "./shared.ts"
+import type { CiEntry, Lookup, OwnPr } from "./shared.ts"
+import { sendToWorker } from "../../worker/send-to-worker.ts"
 
 function prInput(pr: OwnPr): Record<string, unknown> {
   return { number: pr.number, title: pr.title, branch: pr.branch || null, head: pr.head || null, author: pr.author, draft: pr.draft, url: pr.url }
 }
 
 // 실패한 체크가 모두 CANCELLED 일 때 CI-FAILED 의 worker 결과(머리 주석의 「CI 감시」)
-const CANCELLED_ONLY = '취소만 있음'
+const CANCELLED_ONLY = "취소만 있음"
 
 // 실패한 체크 가운데 리뷰 계정의 사용 한도로 실패한 리뷰 체크의 이름과 읽은 초기화 시각(머리 주석의 「리뷰 한도」).
 // 읽지 못하면 한도로 보지 않는다. 고칠 실패로 알리는 쪽이 실패를 숨기는 쪽보다 낫다
@@ -76,7 +76,7 @@ function reviewQuotaOf(ctx: Context, pr: OwnPr, failed: CiCheck[]): { names: str
 }
 
 function resetText(resets: readonly string[]): string {
-  return resets.length > 0 ? `초기화 ${resets.join(', ')}` : '초기화 시각 모름'
+  return resets.length > 0 ? `초기화 ${resets.join(", ")}` : "초기화 시각 모름"
 }
 
 // 리뷰 한도로만 실패했을 때의 worker 결과(머리 주석의 「리뷰 한도」)
@@ -88,29 +88,29 @@ function quotaOnlyText(resets: readonly string[]): string {
 // (모르면 null. 알림은 주 Run 에 간다. 머리 주석의 「CI 감시」)
 // quota 는 같은 PR 에서 리뷰 계정 한도로 실패해 고치지 않을 체크다. 있으면 본문 끝에 그 사실을 붙인다
 async function tellWorker(ctx: Context, pr: OwnPr, failed: CiCheck[], lookup: Lookup, quota: { names: string[]; resets: string[] }): Promise<{ text: string; run: string | null }> {
-  if (!lookup.runs.some((entry) => entry.run)) return { text: 'Run id 없음', run: null }
+  if (!lookup.runs.some((entry) => entry.run)) return { text: "Run id 없음", run: null }
   lookup.paths ??= worktreePaths(ctx.repo)
   const path = lookup.paths.get(pr.branch)
-  if (!path) return { text: '살아 있는 dispatch 없음', run: null }
+  if (!path) return { text: "살아 있는 dispatch 없음", run: null }
   const owner = ownerOf(path, lookup)
   if (!owner.ok) {
     log(`orch-loop: worker 목록을 읽지 못했다: ${oneLine(owner.error)}`)
-    return { text: 'worker 목록을 읽지 못했다', run: null }
+    return { text: "worker 목록을 읽지 못했다", run: null }
   }
   const found = owner.found
-  if (!found || !found.run || !LIVE_DISPATCH.has(String(found.row.dispatchStatus))) return { text: '살아 있는 dispatch 없음', run: found?.run ?? null }
+  if (!found || !found.run || !LIVE_DISPATCH.has(String(found.row.dispatchStatus))) return { text: "살아 있는 dispatch 없음", run: found?.run ?? null }
   const dispatch = String(found.row.dispatchId)
-  const shown = failed.map((check) => (check.url ? `${check.name} ${check.url}` : check.name)).join(', ')
-  const quotaNote = quota.names.length > 0 ? ` 리뷰 계정 한도로 실패한 체크(${quota.names.join(', ')})는 고치지 않는다(${resetText(quota.resets)}).` : ''
+  const shown = failed.map((check) => (check.url ? `${check.name} ${check.url}` : check.name)).join(", ")
+  const quotaNote = quota.names.length > 0 ? ` 리뷰 계정 한도로 실패한 체크(${quota.names.join(", ")})는 고치지 않는다(${resetText(quota.resets)}).` : ""
   const body = `PR #${pr.number} 의 체크가 실패했다: ${shown}. 실패를 고치고 검사를 다시 돌린 뒤 push 한다. 머지 전 검사가 통과하면 orch worker report --ready ${pr.number} 로 알린다.${quotaNote}`
-  const sent = await sendToWorker(['--dispatch', dispatch, '--body', body, '--run', found.run, '--no-reply'], { cwd: ctx.repo, timeoutMs: SEND_MS })
+  const sent = await sendToWorker(["--dispatch", dispatch, "--body", body, "--run", found.run, "--no-reply"], { cwd: ctx.repo, timeoutMs: SEND_MS })
   relay(sent)
   if (sent.code === 0) return { text: `보냈다 ${dispatch}`, run: found.run }
-  if (sent.code === 4) return { text: '깨우지 못했다(종료 코드 4)', run: found.run }
+  if (sent.code === 4) return { text: "깨우지 못했다(종료 코드 4)", run: found.run }
   return { text: `보내지 못했다(종료 코드 ${sent.code})`, run: found.run }
 }
 
-async function fireCi(event: 'ci-passed' | 'ci-failed', ctx: Context, pr: OwnPr, checks: CiCheck[], required: string[], run: string | null): Promise<void> {
+async function fireCi(event: "ci-passed" | "ci-failed", ctx: Context, pr: OwnPr, checks: CiCheck[], required: string[], run: string | null): Promise<void> {
   try {
     // 핸들러의 실패는 fire 가 낸 HOOK-FAIL 줄로만 남는다. Run 메시지의 HOOK-FAIL 은 tick 핸들러의 것만이다
     await fire(event, { pr: prInput(pr), checks, required }, { repo: ctx.repo, base: pr.base, run })
@@ -166,16 +166,16 @@ async function watchCi(
     const required = requiredCiState(pr.rollup, names.names, pr.head, ctx.allowNoChecks, runs)
     const entry: CiEntry = { head: pr.head, state: judged.state, ...(required === judged.state ? {} : { required }) }
     ci[key] = entry
-    if (entry.state === 'failed' && ctx.skipPeerPr(pr.number, pr.branch)) {
+    if (entry.state === "failed" && ctx.skipPeerPr(pr.number, pr.branch)) {
       entry.peerSkipped = true
       continue
     }
     const sameState = before?.head === entry.head && before.state === entry.state && !before.peerSkipped
-    if (sameState && (entry.state !== 'failed' || (!before.holdOnly && !before.quotaOnly))) continue
-    if (entry.state === 'passed') {
+    if (sameState && (entry.state !== "failed" || (!before.holdOnly && !before.quotaOnly))) continue
+    if (entry.state === "passed") {
       log(`CI-PASSED #${pr.number} ${pr.head.slice(0, 8)}`)
-      await fireCi('ci-passed', ctx, pr, judged.checks, names.names, runOfPr(ctx, pr, lookup))
-    } else if (entry.state === 'failed') {
+      await fireCi("ci-passed", ctx, pr, judged.checks, names.names, runOfPr(ctx, pr, lookup))
+    } else if (entry.state === "failed") {
       const failed = judged.checks.filter(failedCheck)
       let told: { text: string; run: string | null }
       let quota: { names: string[]; resets: string[] } = { names: [], resets: [] }
@@ -203,7 +203,7 @@ async function watchCi(
             : baseFailed
               ? { text: `${pr.base} 도 실패`, run: runOfPr(ctx, pr, lookup) }
               : await tellWorker(ctx, pr, fixable, lookup, quota)
-        if (fixable.length > 0 && quotaNames.length > 0) told.text += `; 리뷰 계정 한도: ${quotaNames.join(', ')}(${resetText(quota.resets)})`
+        if (fixable.length > 0 && quotaNames.length > 0) told.text += `; 리뷰 계정 한도: ${quotaNames.join(", ")}(${resetText(quota.resets)})`
       } catch (e) {
         told = { text: `보내지 못했다(${oneLine(e)})`, run: null }
       }
@@ -212,27 +212,27 @@ async function watchCi(
         entry.quotaOnly = true
         if (sameState && before.quotaOnly) continue
       }
-      const text = `${failed.map((check) => check.name).join(', ')}: ${told.text}`
+      const text = `${failed.map((check) => check.name).join(", ")}: ${told.text}`
       const run = told.run ?? primaryRun(lookup)
       // 알려진 리뷰 장애(lib/review/review-outage.ts)로만 실패했으면 다시 알리지 않는다. 이벤트는 지금처럼 낸다
       if (quotaOnly && knownReviewOutage(ctx.repo, quota.resets)) {
         log(`CI-QUOTA #${pr.number} ${text}: 알려진 리뷰 한도라 다시 알리지 않는다`)
-        if (!sameState) await fireCi('ci-failed', ctx, pr, judged.checks, names.names, run)
+        if (!sameState) await fireCi("ci-failed", ctx, pr, judged.checks, names.names, run)
         continue
       }
       log(`CI-FAILED #${pr.number} ${text}`)
       try {
-        sendNotice('CI-FAILED', pr.number, text, run)
+        sendNotice("CI-FAILED", pr.number, text, run)
         if (quotaOnly) recordReviewOutage(ctx.repo, quota.resets)
       } catch (e) {
         if (before) ci[key] = before
         else delete ci[key]
         log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
       }
-      if (!sameState) await fireCi('ci-failed', ctx, pr, judged.checks, names.names, run)
+      if (!sameState) await fireCi("ci-failed", ctx, pr, judged.checks, names.names, run)
     }
   }
-  return { ci, error: errors.length > 0 ? errors.join('; ') : null, stale, names: judgedNames }
+  return { ci, error: errors.length > 0 ? errors.join("; ") : null, stale, names: judgedNames }
 }
 
 export async function checkCi(ctx: StepContext, state: StepState): Promise<StepResult> {
@@ -249,9 +249,9 @@ export async function checkCi(ctx: StepContext, state: StepState): Promise<StepR
       ci = watched.ci
       ciStale = watched.stale
       ciNames = watched.names
-      report('ci', watched.error)
+      report("ci", watched.error)
     } catch (e) {
-      report('ci', oneLine(e))
+      report("ci", oneLine(e))
     }
   }
   return { errors, ...(ci ? { ci } : {}), ...(ciNames ? { ciNames } : {}), ciStale }

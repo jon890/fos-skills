@@ -2,10 +2,10 @@
 // 출력은 자식 프로세스와 같은 fd 에 쓰므로 순서가 바뀌지 않게 동기로 쓴다.
 // 테스트는 useIo 로 출력, 표준 입력, 자식 실행을 바꿔 끼워 프로세스 없이 main 을 부른다. 바꾸지 않으면 실제 fd 와 실제 프로세스를 쓴다.
 
-import * as childProcess from 'node:child_process'
-import { readSync, realpathSync, writeSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { pyDecode } from './kit/py.ts'
+import * as childProcess from "node:child_process"
+import { readSync, realpathSync, writeSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { pyDecode } from "./kit/py.ts"
 
 export type Io = {
   write?: (fd: 1 | 2, text: string) => void
@@ -33,7 +33,7 @@ export function write(fd: 1 | 2, text: string): void {
       buf = buf.subarray(writeSync(fd, buf))
     } catch (error) {
       // 파이프가 가득 찼다. 비워질 때까지 다시 쓴다
-      if ((error as NodeJS.ErrnoException).code !== 'EAGAIN') throw error
+      if ((error as NodeJS.ErrnoException).code !== "EAGAIN") throw error
     }
   }
 }
@@ -61,8 +61,8 @@ export function readStdin(): string {
       n = readSync(0, buf, 0, buf.length, null)
     } catch (error) {
       // 비동기 파이프가 아직 비었다. 다시 읽는다
-      if ((error as NodeJS.ErrnoException).code === 'EAGAIN') continue
-      if ((error as NodeJS.ErrnoException).code === 'EOF') break
+      if ((error as NodeJS.ErrnoException).code === "EAGAIN") continue
+      if ((error as NodeJS.ErrnoException).code === "EOF") break
       throw error
     }
     if (n === 0) break

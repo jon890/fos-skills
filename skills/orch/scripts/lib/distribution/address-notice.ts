@@ -13,28 +13,28 @@
 // 메시지 꼴은 lib/distribution/handoff-records.ts 의 formatAddress 가, 받는 쪽 처리는 board/board-handoff.ts 의 --sync 가 소유한다.
 // 돌려주는 줄: ADDRESS-NOTICE <상대 id> <터미널>, ADDRESS-NOTICE-FAIL <상대 id> <이유>
 
-import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { openRows, readLedger } from './handoff-ledger.ts'
-import { formatAddress, readRecords, recordedAtOf } from './handoff-records.ts'
-import { repoKey } from '../board/issues.ts'
-import { loadMachinePolicy, loadRepoConfig, repoConfigPath } from './multi-mac-policy.ts'
-import { orcaJson } from '../orca.ts'
-import { ensure, pathOf } from '../paths.ts'
+import { readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { openRows, readLedger } from "./handoff-ledger.ts"
+import { formatAddress, readRecords, recordedAtOf } from "./handoff-records.ts"
+import { repoKey } from "../board/issues.ts"
+import { loadMachinePolicy, loadRepoConfig, repoConfigPath } from "./multi-mac-policy.ts"
+import { orcaJson } from "../orca.ts"
+import { ensure, pathOf } from "../paths.ts"
 
 type Memo = { told: Record<string, string>; closed: string[] }
 
 function memoFile(repo: string): string {
-  return join(pathOf('state', repo), 'address-notice.json')
+  return join(pathOf("state", repo), "address-notice.json")
 }
 
 function readMemo(repo: string): Memo {
   try {
-    const data = JSON.parse(readFileSync(memoFile(repo), 'utf8')) as Partial<Memo> | null
-    const told = data && typeof data.told === 'object' && data.told !== null ? data.told : {}
+    const data = JSON.parse(readFileSync(memoFile(repo), "utf8")) as Partial<Memo> | null
+    const told = data && typeof data.told === "object" && data.told !== null ? data.told : {}
     return {
-      told: Object.fromEntries(Object.entries(told).filter(([, value]) => typeof value === 'string')),
-      closed: Array.isArray(data?.closed) ? data.closed.filter((url) => typeof url === 'string') : [],
+      told: Object.fromEntries(Object.entries(told).filter(([, value]) => typeof value === "string")),
+      closed: Array.isArray(data?.closed) ? data.closed.filter((url) => typeof url === "string") : [],
     }
   } catch {
     return { told: {}, closed: [] }
@@ -46,8 +46,8 @@ export function addressTargets(repo: string, registered: string[], closed: (issu
   const records = readRecords(repo)
   const out = new Set<string>()
   for (const got of records) {
-    if (got.role !== 'receive' || out.has(got.peer.id) || !registered.includes(got.peer.id) || skip(got.peer.id)) continue
-    const sentBack = records.some((r) => r.role === 'send' && r.state !== 'preparing' && r.issue === got.issue && r.peer.id === got.peer.id && recordedAtOf(r) > recordedAtOf(got))
+    if (got.role !== "receive" || out.has(got.peer.id) || !registered.includes(got.peer.id) || skip(got.peer.id)) continue
+    const sentBack = records.some((r) => r.role === "send" && r.state !== "preparing" && r.issue === got.issue && r.peer.id === got.peer.id && recordedAtOf(r) > recordedAtOf(got))
     if (!sentBack && closed(got.issue) !== true) out.add(got.peer.id)
   }
   const key = repoKey(repo)
@@ -80,18 +80,18 @@ export function notifyAddress(repo: string, terminal: string | undefined, closed
     const peer = config.value.peers.find((p) => p.id === id)
     if (!peer) continue
     const { subject, body } = formatAddress({ from: policy.value.self.id, to: peer.id, coordinator: terminal })
-    const done = orcaJson(['orchestration', 'send', '--on', peer.environment, '--to', peer.coordinator, '--subject', subject, '--body', body])
+    const done = orcaJson(["orchestration", "send", "--on", peer.environment, "--to", peer.coordinator, "--subject", subject, "--body", body])
     if (done.ok) {
       memo.told[id] = terminal
       lines.push(`ADDRESS-NOTICE ${peer.id} ${terminal}`)
     } else {
-      lines.push(`ADDRESS-NOTICE-FAIL ${peer.id} ${done.error.replace(/\s*\n\s*/g, ' ').slice(0, 300)}`)
+      lines.push(`ADDRESS-NOTICE-FAIL ${peer.id} ${done.error.replace(/\s*\n\s*/g, " ").slice(0, 300)}`)
     }
   }
   const next: Memo = { told: memo.told, closed: [...known] }
   if (JSON.stringify(next) !== before) {
-    ensure('state', repo)
-    writeFileSync(memoFile(repo), JSON.stringify(next) + '\n')
+    ensure("state", repo)
+    writeFileSync(memoFile(repo), JSON.stringify(next) + "\n")
   }
   return lines
 }

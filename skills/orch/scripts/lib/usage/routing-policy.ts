@@ -25,33 +25,33 @@
 // 그 시각이 지나면 Codex 목록 캐시와 계정 홈 캐시를 비운 뒤 목록을 다시 읽는다.
 // 단가 파일을 읽지 못하면 이전 스냅샷을 유지한다. 파일은 읽었는데 단가 절이 없으면 빈 단가로 계산한다.
 // 시작 이력은 추천 스냅샷과 같이 저장소마다 ORCH_DIR 을 가른다. 홈이 아닌 저장소는 그 값을 지운 뒤 읽는다.
-import { createHash } from 'node:crypto'
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
-import { withFileLock } from '../../../../../modules/file-lock.ts'
-import { collectRoutingCohorts, type CohortCandidate, type RoutingCohorts, type Worker } from '../../core/routing-candidates.ts'
-import { canonicalEffort, canonicalModel, compareGeneration, FAMILY_IDS, parseModel, sameCandidate } from '../../core/model-names.ts'
-import { rankRoutingCohorts, type RankedCohort } from '../../core/routing-score.ts'
-import type { Prices } from '../../core/task-cost.ts'
-import { chooseGeneration, forgetCodexModels, isCurrent, readCodexModels, type CodexList, type CodexModel } from '../accounts/model-generation.ts'
-import { launchLimits, SYSTEM_ACCOUNT } from '../accounts/launch-limits.ts'
-import { readSelectionTable } from '../accounts/limit-table.ts'
-import { selectedCodexAccount } from '../accounts/worker-account.ts'
-import { launchHistory } from '../launch/launch-history.ts'
-import { readRoutingSnapshot, routingSnapshotPath } from './routing-snapshot.ts'
-import type { PolicyCandidate, DefaultChange, StoredCandidate, StoredRow, Snapshot } from './routing-snapshot.ts'
-import { assignRatios, compareCandidate, type RatioRow } from './routing-allocation.ts'
-import { modelPolicies } from '../spec/selection.ts'
-import { listRepos, recommendationSnapshot, withRepoEnv } from './dashboard-data.ts'
-import { loadModelPrices } from './model-prices.ts'
-import { WATCH_MS } from '../../loop/model-watch.ts'
-import { log, oneLine } from '../../loop/steps/shared.ts'
+import { createHash } from "node:crypto"
+import { mkdirSync, renameSync, writeFileSync } from "node:fs"
+import { dirname } from "node:path"
+import { withFileLock } from "../../../../../modules/file-lock.ts"
+import { collectRoutingCohorts, type CohortCandidate, type RoutingCohorts, type Worker } from "../../core/routing-candidates.ts"
+import { canonicalEffort, canonicalModel, compareGeneration, FAMILY_IDS, parseModel, sameCandidate } from "../../core/model-names.ts"
+import { rankRoutingCohorts, type RankedCohort } from "../../core/routing-score.ts"
+import type { Prices } from "../../core/task-cost.ts"
+import { chooseGeneration, forgetCodexModels, isCurrent, readCodexModels, type CodexList, type CodexModel } from "../accounts/model-generation.ts"
+import { launchLimits, SYSTEM_ACCOUNT } from "../accounts/launch-limits.ts"
+import { readSelectionTable } from "../accounts/limit-table.ts"
+import { selectedCodexAccount } from "../accounts/worker-account.ts"
+import { launchHistory } from "../launch/launch-history.ts"
+import { readRoutingSnapshot, routingSnapshotPath } from "./routing-snapshot.ts"
+import type { PolicyCandidate, DefaultChange, StoredCandidate, StoredRow, Snapshot } from "./routing-snapshot.ts"
+import { assignRatios, compareCandidate, type RatioRow } from "./routing-allocation.ts"
+import { modelPolicies } from "../spec/selection.ts"
+import { listRepos, recommendationSnapshot, withRepoEnv } from "./dashboard-data.ts"
+import { loadModelPrices } from "./model-prices.ts"
+import { WATCH_MS } from "../../loop/model-watch.ts"
+import { log, oneLine } from "../../loop/steps/shared.ts"
 
-export { readRoutingSnapshot as readRoutingPolicy } from './routing-snapshot.ts'
-export type { PolicyCandidate, DefaultChange, StoredCandidate, StoredRow, Snapshot } from './routing-snapshot.ts'
-export { assignRatios, type RankedShare, type RatioRow } from './routing-allocation.ts'
+export { readRoutingSnapshot as readRoutingPolicy } from "./routing-snapshot.ts"
+export type { PolicyCandidate, DefaultChange, StoredCandidate, StoredRow, Snapshot } from "./routing-snapshot.ts"
+export { assignRatios, type RankedShare, type RatioRow } from "./routing-allocation.ts"
 
-const SOLE_FIRST_REASON = '품질 기준을 통과한 단독 1위'
+const SOLE_FIRST_REASON = "품질 기준을 통과한 단독 1위"
 
 // 품질 기준을 통과한 단독 1위만 기본 후보를 바꾼다. 공동 1위는 호출자가 soleFirst 에 null 을 넘긴다.
 export function nextDefault(current: PolicyCandidate, soleFirst: PolicyCandidate | null, at: number): { default: PolicyCandidate; changed: DefaultChange | null } {
@@ -59,17 +59,17 @@ export function nextDefault(current: PolicyCandidate, soleFirst: PolicyCandidate
   return { default: soleFirst, changed: { from: current, to: soleFirst, at, reason: SOLE_FIRST_REASON } }
 }
 
-const GROK_SEED: PolicyCandidate = { agent: 'grok', model: 'grok-4.7', effort: 'high' }
+const GROK_SEED: PolicyCandidate = { agent: "grok", model: "grok-4.7", effort: "high" }
 
 export type StartRow = { agent: string; model: string; effort: string | null; account: string | null }
 
-export type CatalogResult = { status: 'ready'; catalog: PolicyCandidate[] } | { status: 'keep-snapshot' }
+export type CatalogResult = { status: "ready"; catalog: PolicyCandidate[] } | { status: "keep-snapshot" }
 
 // 하루 호출만 Claude 관측의 소속 키를 계열 정식 id 로 바꾼다. 단가 계산에 넘기기 전의 모델 문자열은 바꾸지 않는다.
 export function claudeMembership(worker: Worker): Worker {
-  if (worker.agent !== 'claude') return worker
+  if (worker.agent !== "claude") return worker
   const parsed = parseModel(worker.model)
-  if (!parsed || parsed.provider !== 'claude' || !FAMILY_IDS[parsed.family]) return worker
+  if (!parsed || parsed.provider !== "claude" || !FAMILY_IDS[parsed.family]) return worker
   return { ...worker, model: FAMILY_IDS[parsed.family] }
 }
 
@@ -90,8 +90,8 @@ function codexCandidates(models: CodexModel[]): PolicyCandidate[] {
   const families = new Map<string, CodexModel[]>()
   for (const model of models.filter(isCurrent)) {
     const parsed = parseModel(model.slug)
-    if (!parsed || parsed.provider !== 'codex') {
-      for (const effort of model.efforts) out.push({ agent: 'codex', model: model.slug, effort: canonicalEffort(effort) })
+    if (!parsed || parsed.provider !== "codex") {
+      for (const effort of model.efforts) out.push({ agent: "codex", model: model.slug, effort: canonicalEffort(effort) })
       continue
     }
     const group = families.get(parsed.family) ?? []
@@ -106,7 +106,7 @@ function codexCandidates(models: CodexModel[]): PolicyCandidate[] {
         const generation = parseModel(model.slug)?.generation ?? null
         if (!best || compareGeneration(generation, best.generation) > 0) best = { slug: model.slug, generation }
       }
-      if (best) out.push({ agent: 'codex', model: best.slug, effort: canonicalEffort(effort) })
+      if (best) out.push({ agent: "codex", model: best.slug, effort: canonicalEffort(effort) })
     }
   }
   return out
@@ -116,10 +116,10 @@ function claudeSeed(table: string): PolicyCandidate[] {
   const out: PolicyCandidate[] = []
   for (const policy of modelPolicies(table).values()) {
     for (const worker of policy.workers) {
-      if (worker.agent !== 'claude' || !worker.model) continue
+      if (worker.agent !== "claude" || !worker.model) continue
       const parsed = parseModel(worker.model)
-      if (!parsed || parsed.provider !== 'claude' || !FAMILY_IDS[parsed.family]) continue
-      out.push({ agent: 'claude', model: FAMILY_IDS[parsed.family], effort: canonicalEffort(worker.effort) })
+      if (!parsed || parsed.provider !== "claude" || !FAMILY_IDS[parsed.family]) continue
+      out.push({ agent: "claude", model: FAMILY_IDS[parsed.family], effort: canonicalEffort(worker.effort) })
     }
   }
   return out
@@ -131,20 +131,20 @@ function keepAccount(row: StartRow, account: string): boolean {
 }
 
 function fromStart(row: StartRow): PolicyCandidate | null {
-  if (row.agent === 'claude') {
+  if (row.agent === "claude") {
     const parsed = parseModel(row.model)
-    if (!parsed || parsed.provider !== 'claude' || !FAMILY_IDS[parsed.family]) return null
-    return { agent: 'claude', model: FAMILY_IDS[parsed.family], effort: canonicalEffort(row.effort) }
+    if (!parsed || parsed.provider !== "claude" || !FAMILY_IDS[parsed.family]) return null
+    return { agent: "claude", model: FAMILY_IDS[parsed.family], effort: canonicalEffort(row.effort) }
   }
-  if (row.agent === 'grok') {
+  if (row.agent === "grok") {
     const model = canonicalModel(row.model)
     if (!model) return null
-    return { agent: 'grok', model, effort: canonicalEffort(row.effort) }
+    return { agent: "grok", model, effort: canonicalEffort(row.effort) }
   }
   return null
 }
 
-function matchedStarts(rows: StartRow[], agent: 'claude' | 'grok', account: string): PolicyCandidate[] {
+function matchedStarts(rows: StartRow[], agent: "claude" | "grok", account: string): PolicyCandidate[] {
   const out: PolicyCandidate[] = []
   for (const row of rows) {
     if (row.agent !== agent || !keepAccount(row, account)) continue
@@ -160,20 +160,20 @@ export function buildCatalog(input: {
   codex: CodexList
   starts: StartRow[] | null
   previous: PolicyCandidate[]
-  selectedAccount: (agent: 'claude' | 'grok') => string | null
+  selectedAccount: (agent: "claude" | "grok") => string | null
 }): CatalogResult {
-  if (input.codex.failure !== null || input.codex.models === null) return { status: 'keep-snapshot' }
-  const previousClaude = input.previous.filter((candidate) => candidate.agent === 'claude')
-  const previousGrok = input.previous.filter((candidate) => candidate.agent === 'grok')
+  if (input.codex.failure !== null || input.codex.models === null) return { status: "keep-snapshot" }
+  const previousClaude = input.previous.filter((candidate) => candidate.agent === "claude")
+  const previousGrok = input.previous.filter((candidate) => candidate.agent === "grok")
   let claude = previousClaude
   const grok = [GROK_SEED, ...previousGrok]
   if (input.starts !== null) {
-    const claudeAccount = input.selectedAccount('claude')
-    claude = claudeAccount === null ? previousClaude : [...claudeSeed(input.table), ...matchedStarts(input.starts, 'claude', claudeAccount)]
-    const grokAccount = input.selectedAccount('grok')
-    if (grokAccount !== null) grok.push(...matchedStarts(input.starts, 'grok', grokAccount))
+    const claudeAccount = input.selectedAccount("claude")
+    claude = claudeAccount === null ? previousClaude : [...claudeSeed(input.table), ...matchedStarts(input.starts, "claude", claudeAccount)]
+    const grokAccount = input.selectedAccount("grok")
+    if (grokAccount !== null) grok.push(...matchedStarts(input.starts, "grok", grokAccount))
   }
-  return { status: 'ready', catalog: dedupe([...claude, ...codexCandidates(input.codex.models), ...grok]) }
+  return { status: "ready", catalog: dedupe([...claude, ...codexCandidates(input.codex.models), ...grok]) }
 }
 
 type Ranked = ReturnType<typeof rankRoutingCohorts>
@@ -187,7 +187,7 @@ export type RefreshInput = {
   table?: () => string
   snapshot?: (now: number, prices: Prices, table: string) => ReturnType<typeof recommendationSnapshot>
   accountId?: () => string | null
-  selectedAccount?: (agent: 'claude' | 'grok') => string | null
+  selectedAccount?: (agent: "claude" | "grok") => string | null
   rank?: (rowId: string, input: RoutingCohorts) => Ranked
   log?: (line: string) => void
   // 테스트가 목록 캐시 비우기를 센다. 없으면 forgetCodexModels 라 프로세스 캐시와 계정 홈을 비운다.
@@ -200,7 +200,7 @@ function pricesOf(input: RefreshInput, writeLog: (line: string) => void): Prices
   if (input.prices) return input.prices()
   const loaded = loadModelPrices(input.priceFile)
   if (loaded.ok) return loaded.prices
-  writeLog('ROUTING-POLICY-FAIL 단가표를 읽지 못했다')
+  writeLog("ROUTING-POLICY-FAIL 단가표를 읽지 못했다")
   return null
 }
 
@@ -210,7 +210,7 @@ export function routingRecommendation(snapshot: Snapshot | null, row: string | n
   const rows = [...policies.keys()]
   const chosen = row && policies.has(row) ? row : row && !fallback ? null : (rows[0] ?? null)
   const stored = snapshot?.rows.find((entry) => entry?.id === chosen)
-  const { id: _id, candidates: saved, ...policy } = stored ?? holdRow(chosen ?? '', undefined, null)
+  const { id: _id, candidates: saved, ...policy } = stored ?? holdRow(chosen ?? "", undefined, null)
   const candidates = [...(saved ?? [])].sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || compareCandidate(a, b))
   const recommendations = candidates.filter(({ rank }) => rank === 1)
   const tableDefault = chosen ? policies.get(chosen)!.workers[0] : null
@@ -235,18 +235,18 @@ function writeSnapshot(file: string, snapshot: Snapshot): void {
 function policyVersion(id: string, calculatedAt: number, candidates: StoredCandidate[], current: PolicyCandidate | null): string {
   const keys = [...candidates].sort(compareCandidate).map((candidate) => ({ agent: candidate.agent, model: candidate.model, effort: candidate.effort, ratio: candidate.ratio, rank: candidate.rank }))
   const currentKey = current ? { agent: current.agent, model: current.model, effort: current.effort } : null
-  return createHash('sha256')
+  return createHash("sha256")
     .update(JSON.stringify({ id, calculated_at: calculatedAt, candidates: keys, default: currentKey }))
-    .digest('hex')
+    .digest("hex")
 }
 
 function allowedFor(rowId: string, table: string, catalog: PolicyCandidate[]): PolicyCandidate[] {
-  if (rowId !== 'security-review') return catalog
+  if (rowId !== "security-review") return catalog
   const worker = modelPolicies(table)
     .get(rowId)
-    ?.workers.find((item) => item.agent === 'claude' && parseModel(item.model)?.family === 'sonnet' && canonicalEffort(item.effort) === 'high')
+    ?.workers.find((item) => item.agent === "claude" && parseModel(item.model)?.family === "sonnet" && canonicalEffort(item.effort) === "high")
   if (!worker) return []
-  return [{ agent: 'claude', model: FAMILY_IDS.sonnet, effort: 'high' }]
+  return [{ agent: "claude", model: FAMILY_IDS.sonnet, effort: "high" }]
 }
 
 // 이력이 없으면 표의 첫 후보를 세대와 정식 id 로 바꾼 값이다. Codex 는 chooseGeneration 이 null 이면 표 slug 를 쓴다.
@@ -259,23 +259,23 @@ function tableFirst(table: string, rowId: string, models: CodexModel[]): PolicyC
 export function normalizePolicyCandidate(worker: Worker, models: CodexModel[]): PolicyCandidate | null {
   if (!worker.agent || !worker.model) return null
   const effort = canonicalEffort(worker.effort)
-  if (worker.agent === 'claude') {
+  if (worker.agent === "claude") {
     const parsed = parseModel(worker.model)
-    if (!parsed || parsed.provider !== 'claude' || !FAMILY_IDS[parsed.family]) return null
-    return { agent: 'claude', model: FAMILY_IDS[parsed.family], effort }
+    if (!parsed || parsed.provider !== "claude" || !FAMILY_IDS[parsed.family]) return null
+    return { agent: "claude", model: FAMILY_IDS[parsed.family], effort }
   }
-  if (worker.agent === 'codex') {
+  if (worker.agent === "codex") {
     const choice = chooseGeneration(worker.model, effort, models)
-    return { agent: 'codex', model: choice ? choice.generation.to : worker.model, effort }
+    return { agent: "codex", model: choice ? choice.generation.to : worker.model, effort }
   }
-  if (worker.agent === 'grok') {
+  if (worker.agent === "grok") {
     const model = canonicalModel(worker.model)
-    return model ? { agent: 'grok', model, effort } : null
+    return model ? { agent: "grok", model, effort } : null
   }
   return null
 }
 
-function findRanked(candidates: Ranked['candidates'], key: PolicyCandidate): Ranked['candidates'][number] | undefined {
+function findRanked(candidates: Ranked["candidates"], key: PolicyCandidate): Ranked["candidates"][number] | undefined {
   return candidates.find((candidate) => candidate.agent && candidate.model && sameCandidate(candidate, key))
 }
 
@@ -284,16 +284,16 @@ function storedOf(
   ratio: number | null,
   rank: number | null,
   verdict: string | null,
-  issues: StoredCandidate['issues'],
+  issues: StoredCandidate["issues"],
   weighted: number | null,
 ): StoredCandidate | null {
   if (!candidate.agent || !candidate.model) return null
   return { ...candidate, agent: candidate.agent, model: candidate.model, ratio, rank, verdict, issues, weighted_cost: weighted }
 }
 
-function storedCandidates(ranked: Ranked['candidates'], pre: CohortCandidate[], allowed: PolicyCandidate[], ratios: RatioRow): StoredCandidate[] {
+function storedCandidates(ranked: Ranked["candidates"], pre: CohortCandidate[], allowed: PolicyCandidate[], ratios: RatioRow): StoredCandidate[] {
   const ratioOf = (key: PolicyCandidate): number | null => {
-    if (ratios.status !== 'ready' || !allowed.some((candidate) => sameCandidate(candidate, key))) return null
+    if (ratios.status !== "ready" || !allowed.some((candidate) => sameCandidate(candidate, key))) return null
     return ratios.shares.find((candidate) => sameCandidate(candidate, key))?.ratio ?? null
   }
   const out: StoredCandidate[] = []
@@ -323,7 +323,7 @@ function holdRow(id: string, previous: StoredRow | undefined, reason: string | n
     size_weights: null,
     period: null,
     candidates: null,
-    distribution: 'withheld',
+    distribution: "withheld",
     default_candidate: null,
     previous_default: null,
     changed_at: null,
@@ -401,7 +401,7 @@ function rowsOf(
   return rows
 }
 
-type StartLaunch = Pick<ReturnType<typeof launchHistory>[number], 'effective' | 'account'>
+type StartLaunch = Pick<ReturnType<typeof launchHistory>[number], "effective" | "account">
 
 // 홈이 아닌 저장소는 ORCH_DIR 을 지운 뒤 읽는다. 절대경로 ORCH_DIR 이 모든 저장소에 같게 적용되지 않게 한다.
 export function collectStarts(repos: Array<{ path: string; home: boolean }>, read: (repo: string) => StartLaunch[]): StartRow[] {
@@ -411,7 +411,7 @@ export function collectStarts(repos: Array<{ path: string; home: boolean }>, rea
       const effective = launch.effective
       const model = effective?.modelId ?? effective?.model
       if (!effective || effective.model_unverified || !model) continue
-      if (effective.agent !== 'claude' && effective.agent !== 'grok') continue
+      if (effective.agent !== "claude" && effective.agent !== "grok") continue
       rows.push({ agent: effective.agent, model, effort: canonicalEffort(effective.effort), account: launch.account ?? null })
     }
   }
@@ -443,7 +443,7 @@ export function refreshRoutingPolicy(input: RefreshInput = {}): void {
       resetCodex()
       const codex = (input.codexList ?? readCodexModels)()
       if (codex.failure !== null || codex.models === null) {
-        writeLog('ROUTING-POLICY-FAIL Codex 목록을 읽지 못했다')
+        writeLog("ROUTING-POLICY-FAIL Codex 목록을 읽지 못했다")
         return
       }
       const table = (input.table ?? readSelectionTable)()
@@ -457,8 +457,8 @@ export function refreshRoutingPolicy(input: RefreshInput = {}): void {
         previous: previous?.catalog ?? [],
         selectedAccount: input.selectedAccount ?? ((agent) => launchLimits(false, now).account(agent)),
       })
-      if (catalog.status === 'keep-snapshot') {
-        writeLog('ROUTING-POLICY-FAIL Codex 목록을 읽지 못했다')
+      if (catalog.status === "keep-snapshot") {
+        writeLog("ROUTING-POLICY-FAIL Codex 목록을 읽지 못했다")
         return
       }
       const rows = rowsOf(table, catalog.catalog, codex.models, snap, now, prices, previous?.rows ?? [], input.rank ?? ((_, cohorts) => rankRoutingCohorts(cohorts)))

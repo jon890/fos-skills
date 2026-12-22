@@ -33,22 +33,22 @@
 //     충돌 처리(pr-conflict)와 메시지와 기록을 합치지 않는다. 충돌한 PR 은 충돌 찾기의 clean 에 없어 이 단계에 오지 않는다.
 //     오류 이유는 `; ` 로 이어 errors 의 refresh 에 둔다(errors.ts 머리 주석의 「오류 줄 억제」)
 
-import { isPublicBranch } from '../../core/knowledge-public.ts'
-import { requestBaseMerge } from '../../lib/records/knowledge-public-store.ts'
-import { SEND_MS } from '../../lib/pr/conflicts.ts'
-import type { Found } from '../../lib/pr/conflicts.ts'
-import { reviewRunning } from '../../core/review-checks.ts'
-import { updateBranch } from '../../lib/github/gh.ts'
-import { readHookUpdateLimits, updateLimited } from '../../lib/queue/hook-update-limit.ts'
-import { aheadInQueue, forkFiles, inFlight, readRefresh, refreshFile, verdict as refreshVerdict, writeRefresh } from '../../lib/queue/refresh.ts'
-import type { ForkFiles } from '../../lib/queue/refresh.ts'
-import { LIVE_DISPATCH, worktreePaths } from '../../lib/worker/workers.ts'
-import type { Context, StepContext, StepResult, StepState } from './context.ts'
-import { reporter } from './errors.ts'
-import { processes, queueTurns } from './queue-turns.ts'
-import { iso, log, oneLine, ownerOf, relay } from './shared.ts'
-import type { CiEntry, Lookup, OwnPr } from './shared.ts'
-import { sendToWorker } from '../../worker/send-to-worker.ts'
+import { isPublicBranch } from "../../core/knowledge-public.ts"
+import { requestBaseMerge } from "../../lib/records/knowledge-public-store.ts"
+import { SEND_MS } from "../../lib/pr/conflicts.ts"
+import type { Found } from "../../lib/pr/conflicts.ts"
+import { reviewRunning } from "../../core/review-checks.ts"
+import { updateBranch } from "../../lib/github/gh.ts"
+import { readHookUpdateLimits, updateLimited } from "../../lib/queue/hook-update-limit.ts"
+import { aheadInQueue, forkFiles, inFlight, readRefresh, refreshFile, verdict as refreshVerdict, writeRefresh } from "../../lib/queue/refresh.ts"
+import type { ForkFiles } from "../../lib/queue/refresh.ts"
+import { LIVE_DISPATCH, worktreePaths } from "../../lib/worker/workers.ts"
+import type { Context, StepContext, StepResult, StepState } from "./context.ts"
+import { reporter } from "./errors.ts"
+import { processes, queueTurns } from "./queue-turns.ts"
+import { iso, log, oneLine, ownerOf, relay } from "./shared.ts"
+import type { CiEntry, Lookup, OwnPr } from "./shared.ts"
+import { sendToWorker } from "../../worker/send-to-worker.ts"
 
 // 머리 주석의 「최신화」 3 의 리뷰 봇 기다리기. 기다릴 이유, 없으면 null 이다
 function reviewWait(ctx: Context, pr: OwnPr): string | null {
@@ -59,7 +59,7 @@ function reviewWait(ctx: Context, pr: OwnPr): string | null {
 // 머리 주석의 「최신화」. 오류가 있으면 이유를 `; ` 로 이어 내고, 없으면 null 이다
 async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiEntry>, base: string, found: Found, lookup: Lookup): Promise<string | null> {
   const settings = ctx.refresh
-  if (!settings.upToDate) return 'pipeline.refresh_slots 를 켰지만 queue.require_up_to_date 가 false 라 머지 큐가 최신화하지 않는다. 최신화도 하지 않는다'
+  if (!settings.upToDate) return "pipeline.refresh_slots 를 켰지만 queue.require_up_to_date 가 false 라 머지 큐가 최신화하지 않는다. 최신화도 하지 않는다"
   const file = refreshFile(ctx.repo)
   const records = readRefresh(file)
   const byNumber = new Map(mine.map((pr) => [pr.number, pr]))
@@ -76,7 +76,7 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
   const listed = processes()
   if (!listed) {
     writeRefresh(file, ctx.repo, records)
-    return '프로세스 목록을 읽지 못했다'
+    return "프로세스 목록을 읽지 못했다"
   }
   const turns = queueTurns(ctx.repo, listed)
   const queue = turns.flatMap((turn) => turn.prs)
@@ -107,10 +107,10 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
     }
     const files: ForkFiles = got.files
     const judged = refreshVerdict(files, settings)
-    if (judged.action === 'skip') continue
+    if (judged.action === "skip") continue
     // 공개 지식 PR 은 update-branch 도 worker 합치기도 하지 않는다. 게시 모듈(lib/records/knowledge-public-publish.ts)에 합치기를 청한다
     if (isPublicBranch(pr.branch)) {
-      if (requestBaseMerge(ctx.repo, pr.branch) === 'requested') log(`REFRESH-PUBLIC #${pr.number} 게시 모듈에 기준 브랜치 합치기를 청했다(${judged.reason})`)
+      if (requestBaseMerge(ctx.repo, pr.branch) === "requested") log(`REFRESH-PUBLIC #${pr.number} 게시 모듈에 기준 브랜치 합치기를 청했다(${judged.reason})`)
       continue
     }
     if (updateLimited(limits, pr.number, pr.head)) {
@@ -122,8 +122,8 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
       continue
     }
     const state = ciOf(pr)
-    if (state !== 'passed') {
-      wait(pr, `CI ${state ?? '없음'}(${judged.reason})`)
+    if (state !== "passed") {
+      wait(pr, `CI ${state ?? "없음"}(${judged.reason})`)
       continue
     }
     const reviewing = reviewWait(ctx, pr)
@@ -146,29 +146,29 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
       continue
     }
     const at = iso()
-    if (judged.action === 'update') {
-      const done = updateBranch(pr.slug, { number: pr.number, isDraft: pr.draft }, 'refresh', { host: pr.host, expectedHead: pr.head })
+    if (judged.action === "update") {
+      const done = updateBranch(pr.slug, { number: pr.number, isDraft: pr.draft }, "refresh", { host: pr.host, expectedHead: pr.head })
       if (done.code === 0) {
-        records[String(pr.number)] = { base: found.baseSha, from: pr.head, at, action: 'update', value: 'updated' }
+        records[String(pr.number)] = { base: found.baseSha, from: pr.head, at, action: "update", value: "updated" }
         used += 1
         log(`REFRESH #${pr.number} update-branch base ${base}(${found.baseSha.slice(0, 8)}) HEAD ${pr.head.slice(0, 8)}: ${judged.reason}`)
       } else {
-        records[String(pr.number)] = { base: found.baseSha, from: pr.head, at, action: 'update', value: 'failed' }
+        records[String(pr.number)] = { base: found.baseSha, from: pr.head, at, action: "update", value: "failed" }
         errors.add(`#${pr.number} update-branch 실패: ${oneLine(done.stderr || done.stdout || `종료 코드 ${done.code}`)}`)
       }
       continue
     }
     const told = await tellRefresh(ctx, pr, base, found.baseSha, judged.reason, lookup)
     if (told.usage) {
-      errors.add('send-to-worker 사용법 오류')
+      errors.add("send-to-worker 사용법 오류")
       break
     }
     if (told.error) {
       errors.add(told.error)
       continue
     }
-    records[String(pr.number)] = { base: found.baseSha, from: pr.head, at, action: 'worker', value: told.value }
-    if (told.value === 'orphan') {
+    records[String(pr.number)] = { base: found.baseSha, from: pr.head, at, action: "worker", value: told.value }
+    if (told.value === "orphan") {
       log(`REFRESH-ORPHAN #${pr.number} ${told.why}: ${judged.reason}`)
     } else {
       used += 1
@@ -180,7 +180,7 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
   } catch (e) {
     errors.add(`state/refresh.json 을 쓰지 못했다: ${oneLine(e)}`)
   }
-  return errors.size > 0 ? [...errors].join('; ') : null
+  return errors.size > 0 ? [...errors].join("; ") : null
 }
 
 // 최신화에 worker 판단이 필요한 PR 의 살아 있는 dispatch 에 base 합치기를 보낸다(머리 주석의 「최신화」).
@@ -188,24 +188,24 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
 async function tellRefresh(ctx: Context, pr: OwnPr, base: string, baseSha: string, reason: string, lookup: Lookup): Promise<{ usage?: true; error?: string; value: string; why: string }> {
   lookup.paths ??= worktreePaths(ctx.repo)
   const path = lookup.paths.get(pr.branch)
-  if (!path) return { value: 'orphan', why: '워크트리 없음' }
+  if (!path) return { value: "orphan", why: "워크트리 없음" }
   const owner = ownerOf(path, lookup)
-  if (!owner.ok) return { error: `worker 목록을 읽지 못했다: ${oneLine(owner.error)}`, value: '', why: '' }
+  if (!owner.ok) return { error: `worker 목록을 읽지 못했다: ${oneLine(owner.error)}`, value: "", why: "" }
   const row = owner.found?.row
-  if (!row || !LIVE_DISPATCH.has(String(row.dispatchStatus))) return { value: 'orphan', why: '살아 있는 dispatch 없음' }
+  if (!row || !LIVE_DISPATCH.has(String(row.dispatchStatus))) return { value: "orphan", why: "살아 있는 dispatch 없음" }
   const dispatch = String(row.dispatchId)
   const body =
     `PR #${pr.number} 이 base ${base}(${baseSha.slice(0, 8)}) 에 뒤처졌다. ${reason}. ` +
     `origin/${base} 를 합쳐 검증하고 한 번 push 한다. 머지 전 검사가 통과하면 orch worker report --ready ${pr.number} 로 알린다.`
-  const args = ['--dispatch', dispatch, '--body', body, '--no-reply']
-  if (owner.found?.run) args.push('--run', owner.found.run)
+  const args = ["--dispatch", dispatch, "--body", body, "--no-reply"]
+  if (owner.found?.run) args.push("--run", owner.found.run)
   const sent = await sendToWorker(args, { cwd: ctx.repo, timeoutMs: SEND_MS })
   relay(sent)
-  if (sent.code === 2) return { usage: true, value: '', why: '' }
-  if (sent.code === 3) return { value: 'orphan', why: `${dispatch} 에 보낼 수 없다(send-to-worker 종료 코드 3)` }
-  if (sent.code === 0) return { value: dispatch, why: '' }
+  if (sent.code === 2) return { usage: true, value: "", why: "" }
+  if (sent.code === 3) return { value: "orphan", why: `${dispatch} 에 보낼 수 없다(send-to-worker 종료 코드 3)` }
+  if (sent.code === 0) return { value: dispatch, why: "" }
   if (sent.code === 1 || sent.code === 4) return { value: dispatch, why: `(깨우지 못했다, 종료 코드 ${sent.code})` }
-  return { error: `#${pr.number} 를 ${dispatch} 에 보내지 못했다(send-to-worker 종료 코드 ${sent.code})`, value: '', why: '' }
+  return { error: `#${pr.number} 를 ${dispatch} 에 보내지 못했다(send-to-worker 종료 코드 ${sent.code})`, value: "", why: "" }
 }
 
 export async function refreshPrs(ctx: StepContext, state: StepState): Promise<StepResult> {
@@ -216,9 +216,9 @@ export async function refreshPrs(ctx: StepContext, state: StepState): Promise<St
   // 9-1. 최신화. 충돌 찾기가 받은 base 와 PR HEAD 를 쓴다. 충돌 찾기가 실패한 틱은 건너뛰고 errors.refresh 를 그대로 둔다
   if (ctx.refresh.slots > 0 && (found || prs.mine.length === 0)) {
     try {
-      report('refresh', found ? await refreshBehind(ctx, prs.mine, ci ?? {}, conflictBase, found, lookup) : null)
+      report("refresh", found ? await refreshBehind(ctx, prs.mine, ci ?? {}, conflictBase, found, lookup) : null)
     } catch (e) {
-      report('refresh', oneLine(e))
+      report("refresh", oneLine(e))
     }
   }
   return { errors }

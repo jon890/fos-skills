@@ -1,12 +1,12 @@
 // cleanup/steps/docker.ts 의 Docker 자원 정리를 본다. 판정의 세부는 docker.spec.ts 가 본다.
 // 가짜 실행 파일, 상태와 공통 도우미는 fixtures/cleanup-sweep.ts 가 소유한다. 여기서는 docker 만 상태를 가진 가짜로 바꾼다.
 
-import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { beforeEach, describe, test } from 'node:test'
-import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
-import { fx, has, runSweep, runSweepFull } from '../../tests/fixtures/cleanup-sweep.ts'
+import assert from "node:assert/strict"
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { beforeEach, describe, test } from "node:test"
+import { linkBin } from "../../../../modules/testkit/fake-bin.ts"
+import { fx, has, runSweep, runSweepFull } from "../../tests/fixtures/cleanup-sweep.ts"
 
 let dockerState: string
 
@@ -14,25 +14,25 @@ let dockerState: string
 const DEAD_PID = 4_999_999
 
 function config(body: unknown): void {
-  mkdirSync(join(fx.repo, '.orch'), { recursive: true })
-  writeFileSync(join(fx.repo, '.orch', 'config.json'), JSON.stringify(body))
+  mkdirSync(join(fx.repo, ".orch"), { recursive: true })
+  writeFileSync(join(fx.repo, ".orch", "config.json"), JSON.stringify(body))
 }
 
 function dockerCalls(): string[] {
-  return existsSync(dockerState) ? ((JSON.parse(readFileSync(dockerState, 'utf8')) as { calls?: string[] }).calls ?? []) : []
+  return existsSync(dockerState) ? ((JSON.parse(readFileSync(dockerState, "utf8")) as { calls?: string[] }).calls ?? []) : []
 }
 
 beforeEach(() => {
-  dockerState = join(fx.tmp, 'docker.json')
+  dockerState = join(fx.tmp, "docker.json")
   const containers = [
-    { Id: 'stale', Name: `/mysql-migration-check-${DEAD_PID}`, Image: 'sha256:m', State: { Running: true }, Config: { Labels: { 'fos-assistant.temp': 'true' } } },
-    { Id: 'live', Name: `/mysql-migration-check-${process.pid}`, Image: 'sha256:m', State: { Running: true }, Config: { Labels: { 'fos-assistant.temp': 'true' } } },
-    { Id: 'company', Name: '/mysql-migration-check-1', Image: 'sha256:m', State: { Running: true }, Config: { Labels: {} } },
+    { Id: "stale", Name: `/mysql-migration-check-${DEAD_PID}`, Image: "sha256:m", State: { Running: true }, Config: { Labels: { "fos-assistant.temp": "true" } } },
+    { Id: "live", Name: `/mysql-migration-check-${process.pid}`, Image: "sha256:m", State: { Running: true }, Config: { Labels: { "fos-assistant.temp": "true" } } },
+    { Id: "company", Name: "/mysql-migration-check-1", Image: "sha256:m", State: { Running: true }, Config: { Labels: {} } },
   ]
   writeFileSync(dockerState, JSON.stringify({ containers, calls: [] }))
   const bin = linkBin(
     fx.tmp,
-    'docker',
+    "docker",
     `
 const fs = require('node:fs')
 const file = process.env.DOCKER_STATE
@@ -49,55 +49,55 @@ else if (argv[0] === 'container' && argv[1] === 'inspect') console.log(JSON.stri
   fx.env.DOCKER = bin
 })
 
-const RULES = { docker: { containers: [{ label: 'fos-assistant.temp', name: 'mysql-migration-check-(?<pid>\\d+)' }] } }
+const RULES = { docker: { containers: [{ label: "fos-assistant.temp", name: "mysql-migration-check-(?<pid>\\d+)" }] } }
 
-describe('Docker 자원', () => {
-  test('dry-run 은 띄운 프로세스가 없는 선언 컨테이너를 지울 것으로만 낸다', async () => {
+describe("Docker 자원", () => {
+  test("dry-run 은 띄운 프로세스가 없는 선언 컨테이너를 지울 것으로만 낸다", async () => {
     config(RULES)
     const out = await runSweep()
     has(out, `Docker 컨테이너 지울 것 mysql-migration-check-${DEAD_PID} (stale)`)
     has(out, `Docker 컨테이너 남김 mysql-migration-check-${process.pid} (live): `)
-    assert.ok(!out.includes('(company)'), out)
-    assert.ok(!dockerCalls().some((c) => c.startsWith('rm')), dockerCalls().join('\n'))
+    assert.ok(!out.includes("(company)"), out)
+    assert.ok(!dockerCalls().some((c) => c.startsWith("rm")), dockerCalls().join("\n"))
   })
 
-  test('--apply 는 그 컨테이너만 익명 볼륨과 함께 지운다', async () => {
+  test("--apply 는 그 컨테이너만 익명 볼륨과 함께 지운다", async () => {
     config(RULES)
-    const out = await runSweep(['--apply'])
+    const out = await runSweep(["--apply"])
     has(out, `Docker 컨테이너 삭제 mysql-migration-check-${DEAD_PID} (stale)`)
     assert.deepEqual(
-      dockerCalls().filter((c) => c.startsWith('rm')),
-      ['rm -f -v stale'],
+      dockerCalls().filter((c) => c.startsWith("rm")),
+      ["rm -f -v stale"],
     )
   })
 
-  test('docker 절이 없으면 docker 를 부르지 않는다', async () => {
-    await runSweep(['--apply'])
+  test("docker 절이 없으면 docker 를 부르지 않는다", async () => {
+    await runSweep(["--apply"])
     assert.deepEqual(dockerCalls(), [])
   })
 
-  test('REQ8: docker 절이 없어도 워크트리가 사라진 끝난 dispatch 의 라벨 컨테이너를 회수한다', async () => {
-    const st = JSON.parse(readFileSync(dockerState, 'utf8'))
-    st.containers.push({ Id: 'labeled', Name: '/job', Image: 'sha256:m', State: { Running: false }, Config: { Labels: { 'orch.dispatch': 'done-1', 'orch.created': 'done-1' } } })
+  test("REQ8: docker 절이 없어도 워크트리가 사라진 끝난 dispatch 의 라벨 컨테이너를 회수한다", async () => {
+    const st = JSON.parse(readFileSync(dockerState, "utf8"))
+    st.containers.push({ Id: "labeled", Name: "/job", Image: "sha256:m", State: { Running: false }, Config: { Labels: { "orch.dispatch": "done-1", "orch.created": "done-1" } } })
     writeFileSync(dockerState, JSON.stringify(st))
-    const machine = join(fx.tmp, 'machine')
-    mkdirSync(join(machine, 'docker-created'), { recursive: true })
-    const index = { dispatch: 'done-1', repo: realpathSync(fx.repo), worktree: join(fx.tmp, 'gone-worktree'), daemon: 'daemon-1', resources: { containers: [], images: [], volumes: [] } }
-    writeFileSync(join(machine, 'docker-created', 'done-1.json'), JSON.stringify(index))
-    fx.env.ORCH_MACHINE_CONFIG = join(machine, 'config.json')
-    const out = await runSweep(['--apply'])
-    has(out, 'Docker 컨테이너 삭제 job (labeled)')
+    const machine = join(fx.tmp, "machine")
+    mkdirSync(join(machine, "docker-created"), { recursive: true })
+    const index = { dispatch: "done-1", repo: realpathSync(fx.repo), worktree: join(fx.tmp, "gone-worktree"), daemon: "daemon-1", resources: { containers: [], images: [], volumes: [] } }
+    writeFileSync(join(machine, "docker-created", "done-1.json"), JSON.stringify(index))
+    fx.env.ORCH_MACHINE_CONFIG = join(machine, "config.json")
+    const out = await runSweep(["--apply"])
+    has(out, "Docker 컨테이너 삭제 job (labeled)")
     assert.deepEqual(
-      dockerCalls().filter((c) => c.startsWith('rm')),
-      ['rm -f -v labeled'],
+      dockerCalls().filter((c) => c.startsWith("rm")),
+      ["rm -f -v labeled"],
     )
   })
 
-  test('docker 절이 틀리면 다른 정리는 하고 2 로 끝난다', async () => {
+  test("docker 절이 틀리면 다른 정리는 하고 2 로 끝난다", async () => {
     config({ docker: { containers: [{ volume: true }] } })
-    const { stdout, stderr } = await runSweepFull(['--apply'], { code: 2 })
-    has(stdout, 'cleanup-sweep apply')
-    has(stderr, 'Docker 정리를 하지 않는다')
+    const { stdout, stderr } = await runSweepFull(["--apply"], { code: 2 })
+    has(stdout, "cleanup-sweep apply")
+    has(stderr, "Docker 정리를 하지 않는다")
     assert.deepEqual(dockerCalls(), [])
   })
 })

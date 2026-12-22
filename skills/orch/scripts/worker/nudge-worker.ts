@@ -1,17 +1,17 @@
 // 화면 읽기 전용 명령. 옛 깨우기 입력은 Orca 메시지로 대체됐다.
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { orcaJson } from '../lib/orca.ts'
-import { classify, LINE_BREAK, screenLines } from '../core/screen.ts'
-import { retiredMain } from '../lib/retired.ts'
+import { existsSync, readFileSync, realpathSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { orcaJson } from "../lib/orca.ts"
+import { classify, LINE_BREAK, screenLines } from "../core/screen.ts"
+import { retiredMain } from "../lib/retired.ts"
 
 // readInput 은 --classify 가 읽을 화면 글이다. 기본은 표준 입력이고, 테스트가 바꿔 넣는다
-export function main(argv: string[], readInput: () => string = () => readFileSync(0, 'utf8')): number {
-  const options = { terminal: { type: 'string' }, state: { type: 'boolean' }, classify: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } as const
+export function main(argv: string[], readInput: () => string = () => readFileSync(0, "utf8")): number {
+  const options = { terminal: { type: "string" }, state: { type: "boolean" }, classify: { type: "boolean" }, help: { type: "boolean", short: "h" } } as const
   // 옛 --text/--msg-id 호출도 옵션 파싱 오류 대신 안내한다.
-  if (!argv.some((a) => a === '--state' || a === '--classify' || a === '--help' || a === '-h')) return retiredMain('orch worker nudge')
+  if (!argv.some((a) => a === "--state" || a === "--classify" || a === "--help" || a === "-h")) return retiredMain("orch worker nudge")
   let values
   try {
     values = parseArgs({ args: expandArgs(argv, options), options }).values
@@ -20,7 +20,7 @@ export function main(argv: string[], readInput: () => string = () => readFileSyn
     return 2
   }
   if (values.help) {
-    console.log('사용법: orch worker screen <터미널> | nudge-worker.ts --classify')
+    console.log("사용법: orch worker screen <터미널> | nudge-worker.ts --classify")
     return 0
   }
   if (values.classify) {
@@ -28,7 +28,7 @@ export function main(argv: string[], readInput: () => string = () => readFileSyn
     return 0
   }
   if (!values.state || !values.terminal) return 2
-  const got = orcaJson<Record<string, unknown>>(['terminal', 'read', '--terminal', values.terminal, '--screen'])
+  const got = orcaJson<Record<string, unknown>>(["terminal", "read", "--terminal", values.terminal, "--screen"])
   if (!got.ok) {
     console.error(got.error)
     return 5
