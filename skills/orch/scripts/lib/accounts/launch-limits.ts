@@ -80,11 +80,10 @@ export function launchLimits(remote: boolean, now: number) {
       return evidence
     },
     changed(): boolean {
-      if (remote || !listed) return false
-      // 띄우기 직전에는 계정이 바뀌었는지 새로 읽어 확인한다
-      const latest = readAccountList()
-      const claudeChanged = Object.hasOwn(accounts, "claude") && !jsonEqual(accounts.claude, selectedClaudeAccount(undefined, latest))
-      const codexChanged = accounts.codex !== undefined && !jsonEqual(accounts.codex, selectedCodexAccount(latest))
+      if (remote) return false
+      // 띄우기 직전에는 계정이 바뀌었는지 계정만 새로 읽어 확인한다
+      const claudeChanged = Object.hasOwn(accounts, "claude") && !jsonEqual(accounts.claude, selectedClaudeAccount())
+      const codexChanged = accounts.codex !== undefined && !jsonEqual(accounts.codex, selectedCodexAccount())
       return claudeChanged || codexChanged
     },
   }
