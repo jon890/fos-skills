@@ -13,7 +13,8 @@
 import { accessSync, constants, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
-import { isMain, spawnSync, write } from "./io.ts"
+import { spawnSync, write } from "./kit/io.ts"
+import { isMain } from "./kit/is-main.ts"
 
 // 발표 고유 금지어. 전역 매핑 표에 없고 덱에서만 문제가 되는 것만 둔다.
 export const DECK_BANNED = ["굳혔다", "굳혀", "띄울 곳", "확인할 방법이 없", "당연히 된다", "정직하게", "솔직히 말하면"] as const

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { withRun, type RunOptions, type RunResult } from "../proc.ts"
@@ -74,6 +74,19 @@ describe("걸기", () => {
     assert.ok(existsSync(join(hooks, "plan", "plan_folders.ts")))
     assert.ok(existsSync(join(hooks, "plan", "kit", "py.ts")))
     assert.equal(g(wt, "status", "--porcelain").stdout, "")
+  })
+
+  test("복사한 검사기가 상대 경로로 import 하는 파일도 훅 폴더에 있다", () => {
+    install(wt)
+    const hooks = hooksOf(wt)
+    const files = readdirSync(hooks, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".ts"))
+    const missing = files.flatMap((file) => {
+      const text = readFileSync(join(hooks, file), "utf8")
+      const imports = [...text.matchAll(/^(?:import|export)\b[^'"]*?\sfrom\s+"(\.[^"]+)"/gm)].map((m) => join(hooks, dirname(file), m[1]))
+      return imports.filter((path) => !existsSync(path)).map((path) => `${file} -> ${path}`)
+    })
+    assert.ok(files.includes(join("plan", "kit", "io.ts")))
+    assert.deepEqual(missing, [])
   })
 
   test("두 번 걸어도 같고, 망가진 훅 폴더는 다시 걸면 복구되며 임시 폴더가 남지 않는다", () => {
