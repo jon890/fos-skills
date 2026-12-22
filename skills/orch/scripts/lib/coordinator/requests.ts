@@ -425,11 +425,11 @@ function failure(repo: string, item: string, done: { code: number; stdout: strin
   return { repo, item, result: "failed", error: (done.stderr || done.stdout).trim().split("\n").at(-1) ?? `종료 코드 ${done.code}` }
 }
 
-// 만들 때 넣은 기본 단계를 아무도 손대지 않았고 PR 도 일하는 worker 도 없으면 시작한 계획이 없는 것이다.
+// 만들 때 넣은 기본 단계를 아무도 손대지 않았고 PR 도 worker 줄도 없는 wait 항목이면 시작한 계획이 없는 것이다. PR 없이 끝난 worker 줄도 시작한 것이다.
 // 그 단계 줄을 뺀 항목을 돌려주고, 아니면 null 이다
 function unstartedSeed(repo: string, item: ReturnType<typeof readBoard>["items"][number]): { rest: BoardDetail[] } | null {
   const raw = item as unknown as Parameters<typeof untouchedDefaultSteps>[1]
-  if (raw.pr || boardWorkerRows(itemObject(item)).some((row) => row.status === "working" || row.pr !== null)) return null
+  if (raw.status !== "wait" || raw.pr || boardWorkerRows(itemObject(item)).length > 0) return null
   const seed = untouchedDefaultSteps(repo, raw)
   if (!seed) return null
   return { rest: (Array.isArray(raw.details) ? (raw.details as BoardDetail[]) : []).filter((line) => !seed.details.includes(detailText(line))) }

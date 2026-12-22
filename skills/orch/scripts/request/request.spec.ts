@@ -1959,6 +1959,7 @@ test("자동으로 넣은 기본 단계가 그대로이고 PR 이 없으면 요�
 for (const [name, change] of [
   ["열린 PR", (item: Json) => (item.pr = "9")],
   ["일하는 worker", (item: Json) => (item.workers = [{ role: "impl", worktree: "wt", branch: "b", dispatch: "d", pr: null, status: "working", at: "2026-01-01", endedAt: null }])],
+  ["PR 없이 끝난 worker", (item: Json) => (item.workers = [{ role: "impl", worktree: "wt", branch: "b", dispatch: "d", pr: null, status: "lost", at: "2026-01-01", endedAt: "2026-01-02" }])],
   ["사람이 더한 단계", (item: Json) => item.details.push({ text: "2. 운영 확인", done: false })],
 ] as const) {
   test(`${name}이 있으면 자동으로 넣은 단계가 있어도 요청 완료를 막는다`, async () => {

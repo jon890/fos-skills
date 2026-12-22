@@ -250,6 +250,18 @@ describe("맥 사이 인계", () => {
     assert.match(String((await syncB(w)).stdout), /^HANDOFF-SYNC 0$/m, "받은 뒤에는 다시 처리하지 않는다")
   })
 
+  test("보류했던 메시지가 설정을 고친 뒤 다른 이유로 끝 거절되면 그 이유를 알린다", async () => {
+    const w = world()
+    ok(await send(w))
+    const mail = JSON.parse(readFileSync(w.box, "utf8"))
+    mail.messages[0].from_handle = `term_new on ${A.device}`
+    mail.messages[0].body = mail.messages[0].body.replace(ISSUE, "https://github.com/other/repo/issues/7")
+    writeFileSync(w.box, JSON.stringify(mail))
+    assert.match(String((await syncB(w)).stdout), /HANDOFF-SKIP msg_1 보낸 쪽/)
+    await asMac(w, w.b, () => assert.ok(setRepoCoordinator(w.b.repo, A.id, "term_new")))
+    assert.match(String((await syncB(w)).stdout), /HANDOFF-SKIP msg_1 이슈 저장소\(other\/repo\)/)
+  })
+
   test("옛 seen.json 에 적힌 메시지는 그대로 읽은 것으로 본다", async () => {
     const w = world()
     ok(await send(w))

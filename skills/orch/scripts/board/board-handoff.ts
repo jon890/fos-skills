@@ -896,7 +896,8 @@ function finishSend(env: Env, m: HandoffMessage, messageId: string): Outcome {
 }
 
 function skip(messageId: string, why: string, held = false): Outcome {
-  if (!noticed.has(messageId)) say(`HANDOFF-SKIP ${messageId} ${why}`)
+  // 보류했던 메시지가 끝 거절로 바뀌면 그 이유는 다시 알린다
+  if (!held || !noticed.has(messageId)) say(`HANDOFF-SKIP ${messageId} ${why}`)
   if (!held) return "done"
   noticed.add(messageId)
   return "held"
