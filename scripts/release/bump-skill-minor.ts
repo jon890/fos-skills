@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { parseArgs } from "node:util"
 import { pyReadText } from "../../modules/kit/py.ts"
 import { checkChangelog } from "./check-skill-docs.ts"
-import { isMainModule } from "../lib/is-main.ts"
+import { isMain } from "../../modules/kit/is-main.ts"
 import { CHANGES_DIR, currentVersion, nextVersion, prependSection, SKILL_VERSION_LINE, todaySeoul } from "./skill_changes.ts"
 import { isDir, sourcePath } from "../lib/skill_paths.ts"
 
@@ -100,4 +100,4 @@ export function main(argv: string[], root: string = ROOT): number {
   return 0
 }
 
-if (isMainModule(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))
+if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))

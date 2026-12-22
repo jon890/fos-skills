@@ -61,7 +61,7 @@
 import { spawnSync } from "node:child_process"
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs"
 import { basename, join } from "node:path"
-import { isMainModule } from "../lib/is-main.ts"
+import { isMain } from "../../modules/kit/is-main.ts"
 
 export type Kind = "python" | "shell" | "js-entry"
 export type PendingEntry = { area: string; prefix: string }
@@ -424,6 +424,4 @@ export function checkRepository(root: string, policy: Policy, files: string[], s
   return 0
 }
 
-// import.meta.main 은 Node 24.2 부터 있다. 24.0·24.1 에서 아무것도 하지 않고 0 으로 끝나 「위반 없음」 으로 읽히지 않게 경로로도 본다.
-const isMain = isMainModule(import.meta.url, import.meta.main)
-if (isMain) process.exitCode = main(process.argv.slice(2))
+if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))

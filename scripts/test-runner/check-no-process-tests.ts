@@ -23,7 +23,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { stripTypeScriptTypes } from "node:module"
 import { join, posix, resolve } from "node:path"
-import { isMainModule } from "../lib/is-main.ts"
+import { isMain } from "../../modules/kit/is-main.ts"
 import { ALLOWLIST, parseAllowlist } from "./no-process-allowlist.ts"
 import { scanLiterals } from "./scan-literals.ts"
 import { TEST_FILE, TEST_HELPER_FILE } from "./test-select.ts"
@@ -231,4 +231,4 @@ function main(argv: string[]): number {
   return verdict.added.length > 0 || verdict.stale.length > 0 ? 1 : 0
 }
 
-if (isMainModule(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))
+if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))

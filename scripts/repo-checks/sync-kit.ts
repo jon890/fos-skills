@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // 스킬과 도구가 가진 kit 복사본(<단위>/scripts/kit/<파일>.ts)을 원본(modules/kit/<파일>.ts, modules/testkit/<파일>.ts)과 바이트까지 같게 맞춘다.
 //
-// 왜 복사본을 두나: 스킬의 .ts 는 자기 폴더와 Node 내장 모듈만 import 한다. 팀 저장소와 플러그인 설치 캐시에서
-//   폴더 밖 경로가 깨지기 때문이다(docs/features/node-runtime/design.md 「공통 꼴 모듈 kit」). 원본은 modules/kit/ 이고,
+// 왜 복사본을 두나: 팀 저장소로 내보내는 스킬과 홈서버로 보내는 machine-cleanup 은 받는 쪽에 폴더 밖 파일이 없어
+//   자기 폴더와 Node 내장 모듈만 import 한다(docs/features/node-runtime/design.md 「공통 꼴 모듈 kit」).
+//   그 밖의 스킬은 modules/ 를 바로 import 하고 복사본을 두지 않는다. 원본은 modules/kit/ 이고,
 //   내보내는 스킬의 테스트가 쓰는 git 메모리 가짜는 modules/testkit/ 에 있다.
 //   원본의 위치는 scripts/repo-checks/runtime-policy.json 의 kit_sources 가 갖는다.
 //
-// 복사본의 자리: skills/<이름>/scripts/kit/, export-only-skills/<이름>/scripts/kit/, tools/<이름>/scripts/kit/ 아래의 .ts.
+// 복사본의 자리: skills/<이름>/scripts/kit/, export-only-skills/<이름>/scripts/kit/, skills/browser/browser-driver/scripts/kit/ 아래의 .ts.
 //   복사본은 필요한 파일만 가진다. 이름이 같은 원본이 없으면 오류다.
 //   tests/inproc.ts 공용 복사본의 경로는 runtime-policy.json 의 testkit_copies 에 등록한다.
 //
@@ -28,10 +29,11 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
-import { isMainModule } from "../lib/is-main.ts"
+import { isMain } from "../../modules/kit/is-main.ts"
 
 const REPO_ROOT = join(import.meta.dirname, "..", "..")
-const UNIT_ROOTS = ["skills", "export-only-skills", "tools"]
+// skills/browser 아래의 browser-driver 는 폴더째 다른 자리에 놓일 수 있어 자기 복사본을 따로 갖는다
+const UNIT_ROOTS = ["skills", "export-only-skills", "skills/browser"]
 
 export type KitCopy = { copy: string; source: string }
 
@@ -125,5 +127,4 @@ export function main(argv: string[], root: string = REPO_ROOT): number {
   }
 }
 
-const isMain = isMainModule(import.meta.url, import.meta.main)
-if (isMain) process.exitCode = main(process.argv.slice(2))
+if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))
