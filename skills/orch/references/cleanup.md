@@ -414,23 +414,6 @@ squash 머지라 거부되면 PR 이 `MERGED` 인 것을 확인하고 `--merged-
 
 옛 `handoff/` 는 `--apply` 로 도는 정리가 옮긴다. 규칙은 `scripts/lib/cleanup/legacy-handoff.ts` 머리 주석이 소유한다.
 
-### Docker 자원 반납
-
-작업이 띄운 컨테이너, 이미지, 볼륨은 정리가 귀속을 확인한 것만 지운다. 판정과 남기는 것은 `scripts/lib/cleanup/docker.ts` 머리 주석이 소유한다.
-검사 스크립트가 컨테이너를 띄우는 저장소는 표식과 `<이름>-<PID>` 이름을 함께 붙이고 그 둘을 `config.json` 의 `docker` 절 규칙으로 선언한다(칸은 [`overlay.md`](overlay.md)).
-이름에 PID 를 넣어야 띄운 셸이 살아 있는 동안의 컨테이너를 지우지 않는다.
-늘 돌려 쓰는 compose 프로젝트는 `docker.shared_projects` 에 정확한 이름을 적는다. 적지 않으면 그 프로젝트를 만든 워크트리의 정리가 컨테이너를 지울 수 있다.
-
-```json
-{
-  "docker": {
-    "containers": [{ "label": "fos-assistant.temp", "name": "mysql-migration-check-(?<pid>\\d+)" }],
-    "images": [{ "repository": "fos-synthetic-(loopback|chrome)-test", "keep": 1 }],
-    "shared_projects": ["fos-local"]
-  }
-}
-```
-
 ### 다음 PR 은 새 worker 로 띄운다
 
 계획이 PR 여럿이면 앞 PR 이 MERGED 인 것을 확인한 뒤 코디네이터가 뒤 PR 의 지시서를 쓴다. 지시서는 PR 하나만 맡기고 앞 PR 의 결과가 전제라면 그 내용을 적는다([지시서 쓰기](spec-writing.md)).
