@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type TestContext } from 'node:test'
 import { test } from '../../../tests/helpers/repo-path-test.ts'
@@ -11,7 +11,7 @@ import { botReviewRequested, type BotReviewData } from '../../lib/review/review-
 import { requestBotReview } from '../../lib/review/review-request.ts'
 import { context, initialState, stepContext, type StepState } from './context.ts'
 import { nextRecheck, RECHECK_MAX_MS, recheckDue, requestMissingBotReviews } from './review-request.ts'
-import type { OwnPr } from './shared.ts'
+import { setLogFile, type OwnPr } from './shared.ts'
 import { BOT, BOT_SETTING, receipt } from '../../../tests/fixtures/codex-review.ts'
 import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
 import { ReviewGitHub } from '../../../tests/fixtures/review-memory.ts'
@@ -504,4 +504,113 @@ test('요청 댓글을 설정한 봇이 없으면 그 까닭으로 건너뛰고 
   const result = github.run(() => requestBotReview(repo, PR, HEAD, [{ ...autoMergeConfig({ queue: { auto_review: { trusted_bots: [BOT_SETTING] } } }).review!.trustedBots![0] }], 'loop'))
   assert.deepEqual(result, { kind: 'skip', reason: '요청 댓글(request_comment)을 설정한 믿는 봇이 없다' })
   assert.equal(github.posts().length, 0)
+})
+
+const QUOTA_TEXT = 'You have reached your Codex usage limits for code reviews. You can see your limits in the Codex usage dashboard.'
+const quotaComment = (createdAt: string, id = 'quota', body = QUOTA_TEXT) => ({ id, author: BOT, createdAt, body })
+const quotaTimeline = (...ids: string[]) => ({
+  timelineItems: { nodes: [{ __typename: 'PullRequestCommit', commit: { oid: HEAD } }, ...ids.map((id) => ({ __typename: 'IssueComment', id }))], pageInfo: { hasPreviousPage: false } },
+})
+
+function captureLog(t: TestContext) {
+  const dir = tempDir('quota-log-', t)
+  const file = join(dir, 'loop.log')
+  const previous = setLogFile(file)
+  t.after(() => setLogFile(previous))
+  return () => {
+    try {
+      return readFileSync(file, 'utf8')
+        .split('\n')
+        .filter((line) => line.includes('REVIEW-QUOTA'))
+    } catch {
+      return []
+    }
+  }
+}
+
+const BASE = Date.parse('2026-01-01T00:10:00Z')
+const HOUR = 3_600_000
+
+test('봇이 사용 한도 댓글을 남기면 기본 간격 동안 재요청하지 않고 한 번만 알린다', (t) => {
+  const { tick, snapshot, posts } = setup(t)
+  const quotaLines = captureLog(t)
+  snapshot(HEAD, [quotaComment('2026-01-01T00:01:00Z')], quotaTimeline('quota'))
+  tick(BASE)
+  tick(BASE + 180_000)
+  tick(BASE + 180_000 + 30 * 60_000)
+  tick(BASE + 50 * 60_000)
+  assert.equal(posts().length, 0)
+  assert.equal(quotaLines().length, 1)
+})
+
+test('멈춘 시간이 지나면 한도 댓글 뒤로 한 번 다시 요청하고 또 한도여도 다시 알리지 않는다', (t) => {
+  const { tick, snapshot, posts } = setup(t)
+  const quotaLines = captureLog(t)
+  snapshot(HEAD, [quotaComment('2026-01-01T00:01:00Z')], quotaTimeline('quota'))
+  tick(BASE)
+  tick(BASE + 180_000)
+  // 한도 댓글 시각 00:01 에서 한 시간이 지난 01:01 뒤
+  const resumeAt = Date.parse('2026-01-01T01:02:00Z')
+  tick(resumeAt)
+  assert.equal(posts().length, 1)
+  assert.match(posts()[0].argv.at(-1) ?? '', /orch-bot-review-resume:2026-01-01T00:01:00Z/)
+  // 요청 뒤에도 봇이 다시 한도 댓글을 남겼다
+  const again = quotaComment('2026-01-01T01:10:00Z', 'quota2')
+  snapshot(HEAD, [quotaComment('2026-01-01T00:01:00Z'), { ...requestMarker, createdAt: '2026-01-01T01:03:00Z', id: 'req' }, again], quotaTimeline('quota', 'req', 'quota2'))
+  tick(resumeAt + 3 * 60_000)
+  tick(Date.parse('2026-01-01T02:11:00Z'))
+  assert.equal(posts().length, 2)
+  assert.equal(quotaLines().length, 1)
+})
+
+test('한도 댓글 뒤 봇이 정상 리뷰 영수증을 달면 한도로 보지 않고 다시 읽지 않는다', (t) => {
+  const { tick, snapshot, posts } = setup(t)
+  const quotaLines = captureLog(t)
+  snapshot(HEAD, [quotaComment('2026-01-01T00:01:00Z')], quotaTimeline('quota'))
+  tick(BASE)
+  tick(BASE + 180_000)
+  assert.equal(quotaLines().length, 1)
+  snapshot(HEAD, [quotaComment('2026-01-01T00:01:00Z'), receipt(HEAD)], quotaTimeline('quota'))
+  tick(BASE + 2 * HOUR)
+  assert.equal(posts().length, 0)
+})
+
+test('한도 댓글에 해제 시각이 있으면 그 시각 전에는 재요청하지 않고 지나면 다시 요청한다', (t) => {
+  const { tick, snapshot, posts } = setup(t)
+  const quotaLines = captureLog(t)
+  snapshot(HEAD, [quotaComment('2026-01-01T00:01:00Z', 'quota', `${QUOTA_TEXT} resets 6am (UTC)`)], quotaTimeline('quota'))
+  tick(BASE)
+  tick(BASE + 180_000)
+  assert.match(quotaLines()[0] ?? '', /해제 6am \(UTC\)/)
+  tick(BASE + 30 * 60_000 + 180_000)
+  tick(BASE + 5 * HOUR)
+  assert.equal(posts().length, 0)
+  tick(BASE + 6 * HOUR)
+  assert.equal(posts().length, 1)
+  assert.equal(quotaLines().length, 1)
+})
+
+test('루프 밖 요청도 한도 댓글의 멈춘 시간 안에는 요청하지 않고 지나면 요청한다', (t) => {
+  const { snapshot, posts, gateRequest } = setup(t)
+  const fresh = new Date(Date.now() - 60_000).toISOString()
+  snapshot(HEAD, [quotaComment(fresh)], quotaTimeline('quota'))
+  assert.equal(gateRequest().kind, 'quota')
+  assert.equal(posts().length, 0)
+  snapshot(HEAD, [quotaComment('2026-01-01T00:01:00Z')], quotaTimeline('quota'))
+  assert.equal(gateRequest().kind, 'posted')
+  // 조회에 요청 댓글이 아직 보이지 않아도 같은 한도 댓글에는 한 번만 요청한다
+  assert.equal(gateRequest().kind, 'already')
+  assert.equal(posts().length, 1)
+})
+
+test('리뷰 회차 상한에 닿은 PR 은 한도 대기가 끝나도 재요청하지 않고 상한으로 알린다', (t) => {
+  const { snapshot, posts, github, repo } = setup(t, { queue: { auto_review: { ...REVIEW, max_rounds: 1 } } })
+  const cappedBots = autoMergeConfig({ queue: { auto_review: { ...REVIEW, max_rounds: 1 } } }).review?.trustedBots ?? []
+  snapshot(HEAD, [{ ...receipt(NEXT), createdAt: '2025-12-31T00:00:00Z' }, quotaComment('2026-01-01T00:01:00Z')], {
+    ...quotaTimeline('quota'),
+    commits: { nodes: [NEXT, HEAD].map((oid) => ({ commit: { oid } })) },
+  })
+  const result = github.run(() => requestBotReview(repo, PR, HEAD, cappedBots, 'loop', 1))
+  assert.equal(result.kind, 'capped')
+  assert.equal(posts().length, 0)
 })

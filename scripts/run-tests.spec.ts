@@ -7,7 +7,7 @@ import { PassThrough } from 'node:stream'
 import { MemoryGit } from '../modules/testkit/git-memory.ts'
 import { useSpawn } from './lib/spawn.ts'
 import assert from 'node:assert/strict'
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { availableParallelism, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { after, before, describe, test } from 'node:test'
@@ -935,11 +935,10 @@ describe('Node 컴파일 캐시', () => {
     assert.deepEqual(trimCompileCache(join(under, 'missing'), 3), { entries: 0, reset: false })
   })
 
-  test('NODE_COMPILE_CACHE 없이 돌면 테스트 프로세스가 실행 폴더의 node_modules/.cache 에 캐시를 쓴다', async () => {
-    const root = tempDir()
-    write(root, 't/a.spec.mjs', PASS)
-    const done = await runner(root, ['t/a.spec.mjs'], { NODE_COMPILE_CACHE: undefined })
+  test('하위 폴더에서 실행하면 저장소 루트의 node_modules/.cache 에 캐시를 쓴다', async () => {
+    const root = gitRepo({ 't/a.spec.mjs': PASS })
+    const done = await runner(join(root, 't'), ['a.spec.mjs'], { NODE_COMPILE_CACHE: undefined })
     assert.equal(done.code, 0, done.out + done.err)
-    assert.equal(done.calls[0].options.env?.NODE_COMPILE_CACHE, compileCacheDir(root))
+    assert.equal(done.calls[0].options.env?.NODE_COMPILE_CACHE, compileCacheDir(realpathSync(root)))
   })
 })

@@ -137,3 +137,21 @@ test('get, item, items 는 잠금 없이 저장된 값과 단계 값을 읽는�
     t.cleanup()
   }
 })
+
+test('list 는 진행 중 항목을 먼저, 같은 상태 안에서는 우선순위순으로 보인다', (t) => {
+  const board = tempBoard()
+  t.after(board.cleanup)
+  const at = '2026-11-27T09:00:00+09:00'
+  seed(
+    board.file,
+    { id: 'w-first', title: '대기 먼저', status: 'wait', stepAt: at },
+    { id: 'd-late', title: '진행 낮음', status: 'doing', priority: 5, stepAt: at },
+    { id: 'd-top', title: '진행 높음', status: 'doing', priority: 1, stepAt: at },
+  )
+  const order = (stdout: string) => [...stdout.matchAll(/^(?:doing|wait)\s+(\S+)/gm)].map((m) => m[1])
+  assert.deepEqual(order(runIn(board.file, ['list']).stdout), ['d-top', 'd-late', 'w-first'])
+  assert.deepEqual(
+    JSON.parse(runIn(board.file, ['items']).stdout).map((row: { id: string }) => row.id),
+    ['d-top', 'd-late', 'w-first'],
+  )
+})

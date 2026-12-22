@@ -153,7 +153,13 @@ worker 에게 보내는 코어 명령은 `orch worker send` 다. 터미널 직�
 
 Claude Code 와 Codex 에서 셸로 `worker_done` 을 보낼 때, 맡은 PR 이 열려 있으면 훅이 막고 준비 보고 방법을 안내한다. worker 나 PR 상태를 확인할 수 없으면 명령을 통과시킨다.
 
-Codex 매니페스트에는 이 검사만 등록한다. Codex 설치본을 갱신한 뒤 `orch doctor trust-hooks` 로 각 홈에 신뢰를 기록한다. 배경과 실측 결과는 [ADR-007](../../../docs/adr/007-codex-manifest-without-hooks.md)에 있다.
+## worker 의 기다리는 중 턴 종료 검사
+
+Codex worker 가 열린 PR 의 검사나 리뷰를 기다린다며 턴을 끝내려 하면 Stop 훅(`block-idle-stop.ts`)이 한 번 되돌리고 `orch queue gate <PR> --wait` 전경 실행을 안내한다. 끝내면 Orca 가 「Worker stopped without reporting」 을 코디네이터에게 바로 보내기 때문이다.
+대화 기록 끝에서 마지막 일(push, gate, CI 로그, 리뷰 회신)이 마지막 질문(ask)과 준비됨 보고보다 뒤일 때만 되돌린다. 질문이나 준비됨 뒤의 대기, 머지를 사람에게 맡긴 지시서, PR 없는 일은 통과한다.
+두 번째 종료(`stop_hook_active`)와 상태를 확인하지 못한 경우도 통과시켜 worker 가 영영 못 끝내는 일이 없게 한다. Claude worker 는 하위 에이전트를 기다리며 턴을 끝내는 것이 정상이라 이 훅을 등록하지 않는다.
+
+Codex 매니페스트에는 완료 보고 검사와 이 Stop 검사만 등록한다. Codex 설치본을 갱신한 뒤 `orch doctor trust-hooks` 로 각 홈에 신뢰를 기록한다. 배경과 실측 결과는 [ADR-007](../../../docs/adr/007-codex-manifest-without-hooks.md)에 있다.
 
 ## 직접 머지 검사
 
@@ -168,4 +174,4 @@ Codex 매니페스트에는 이 검사만 등록한다. Codex 설치본을 갱�
 
 `hooks/worktree-create.ts` 는 Claude 의 WorktreeCreate 에서 그 저장소의 워크트리를 Orca 자리에 만든다. 먼저 `orca worktree create` 를 부르고, 없거나 실패하면 `git worktree add` 로 만든다. `.orch` 가 없으면 `.claude/worktrees/<이름>` 을 훅이 직접 만들고 그 절대 경로를 stdout 에 한 줄로 낸다. 등록된 WorktreeCreate 는 Claude 의 기본 git 만들기를 대신하므로, 경로를 비우고 빠져나가는 방법은 없다. 이 훅이 있으면 Claude 는 `.worktreeinclude` 를 적용하지 않는다.
 
-Codex 매니페스트에는 이 두 훅을 넣지 않는다. Codex 에는 완료 보고 검사만 등록한다. 배경은 [ADR-007](../../../docs/adr/007-codex-manifest-without-hooks.md) 에 있다.
+Codex 매니페스트에는 이 두 훅을 넣지 않는다. Codex 에는 완료 보고 검사와 기다리는 중 턴 종료 검사만 등록한다. 배경은 [ADR-007](../../../docs/adr/007-codex-manifest-without-hooks.md) 에 있다.

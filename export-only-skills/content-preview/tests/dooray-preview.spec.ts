@@ -141,8 +141,6 @@ describe('dooray-preview 메신저', () => {
     `[@example](${member})`,
     `[@example](<${member}>)`,
     `[@example]( ${member})`,
-    `[@example](${member} "other")`,
-    `[@example](${member} "Member")`,
     `앞 글 [@a](dooray://x/members/a "member") 뒤 [@b](dooray://x/members/b)`,
     `[@example](DOORAY://example/MEMBERS/example)`,
   ]) {
@@ -151,9 +149,20 @@ describe('dooray-preview 메신저', () => {
         const done = messenger(body, strict)
         assert.equal(done.code, 1)
         assert.equal(done.html, '')
-        assert.ok(done.stderr.includes('"member" 제목이 없어'))
+        assert.ok(done.stderr.includes('제목이 없어'))
       })
     }
+  }
+
+  for (const body of [`[@example](${member} "me")`, `[@example](${member} "other")`, `[@example](${member} "Member")`, `[example](${member} "member")`]) {
+    test(`제목이 있지만 확인되지 않은 멘션 링크는 미리보기를 만들고 확인되지 않았다고 경고한다: ${body}`, () => {
+      const done = messenger(body)
+      assert.equal(done.code, 0)
+      assert.ok(done.stderr.includes('확인되지 않았습니다'))
+      assert.ok(!done.stderr.includes('제목이 없어'))
+      assert.equal(parsePreview(done.html).alerts, 1)
+      assert.equal(messenger(body, true).code, 1, '--strict 는 경고가 있으면 1 로 끝난다')
+    })
   }
 
   test('인라인 코드 안의 제목 없는 멘션 예시는 막지 않고 경고도 없다', () => {
@@ -165,13 +174,13 @@ describe('dooray-preview 메신저', () => {
   test('코드 블록 안의 제목 없는 멘션 예시는 멘션 오류로 막지 않는다', () => {
     const done = messenger('```\n[@example](dooray://example/members/example)\n```')
     assert.equal(done.code, 0)
-    assert.ok(!done.stderr.includes('"member" 제목이 없어'))
+    assert.ok(!done.stderr.includes('제목이 없어'))
   })
 
   test('task 와 comment 모드는 제목 없는 멘션을 막지 않는다', () => {
     for (const mode of ['task', 'comment']) {
       const done = generate(COMMAND, ['--mode', mode, '--title', 'example', '--md-file', '-'], { input: `[@example](${member})` })
-      assert.ok(!done.stderr.includes('"member" 제목이 없어'))
+      assert.ok(!done.stderr.includes('제목이 없어'))
     }
   })
 

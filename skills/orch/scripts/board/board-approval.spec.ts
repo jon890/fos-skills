@@ -686,6 +686,7 @@ test('check 는 승인 신호·미리보기·버전을 대조하고 승인 한 �
     assert.match((await f.run(['check', 'demo'])).out, /아직 누르지 않음$/)
     f.approve()
     assert.match((await f.run(['check', 'demo', '--version', '2'])).out, /버전이 다름$/)
+    assert.match((await f.run(['check', 'demo', '--peek', '--version', '2'])).out, /버전이 다름$/)
     assert.equal((await f.orch(['board', 'approval', 'check', 'demo', '--version', '1'])).out, 'APPROVAL-OK demo')
     assert.equal(f.read().entries[0].state, 'used')
     assert.match((await f.run(['check', 'demo'])).out, /이미 사용함$/)
@@ -701,10 +702,28 @@ test('check 는 승인 신호·미리보기·버전을 대조하고 승인 한 �
     const payload = f.approve()
     f.fake.setRules([{ args: ['inbox'], stdout: envelope({ messages: [{ from_handle: 'worker', payload }] }) }, { args: ['released'], stdout: workers(['worker']) }, { stdout: workers() }])
     assert.match((await f.run(['check', 'demo'])).out, /worker 가 보냄$/)
+    assert.match((await f.run(['check', 'demo', '--peek'])).out, /worker 가 보냄$/)
     f.fake.setRules([{ args: ['inbox'], stdout: envelope({ messages: [{ payload: { ...payload, nonce: 'other' } }] }) }, { stdout: workers() }])
     assert.match((await f.run(['check', 'demo'])).out, /신호를 읽지 못함$/)
     writeFileSync(f.preview, '바뀜')
     assert.match((await f.run(['check', 'demo'])).out, /미리보기가 바뀜$/)
+    assert.match((await f.run(['check', 'demo', '--peek'])).out, /미리보기가 바뀜$/)
+  } finally {
+    f.clean()
+  }
+})
+test('승인을 미리 확인하면 승인 파일을 그대로 두고 다음 확인에서 한 번만 사용한다', async () => {
+  const f = fixture()
+  try {
+    await f.add()
+    f.approve()
+    const before = f.read()
+    assert.equal((await f.run(['check', 'demo', '--peek', '--version', '1'])).out, 'APPROVAL-OK demo')
+    assert.equal(before.entries[0].state, 'approved')
+    assert.deepEqual(f.read(), before)
+    assert.equal((await f.run(['check', 'demo', '--version', '1'])).out, 'APPROVAL-OK demo')
+    assert.equal(f.read().entries[0].state, 'used')
+    assert.match((await f.run(['check', 'demo', '--peek'])).out, /이미 사용함$/)
   } finally {
     f.clean()
   }

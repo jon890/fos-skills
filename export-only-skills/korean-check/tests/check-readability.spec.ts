@@ -221,6 +221,16 @@ describe('QUOTE, DOT', () => {
     const done = on('예제는 `코드\n\n「설정」 이다. `\n')
     assert.equal(done.stdout, `${done.path}:3  실패 [QUOTE] ${MSG.QUOTE}\n`)
   })
+  test('길이가 다른 백틱 묶음은 코드 스팬을 닫지 못한다', () => {
+    const done = on('예제는 ``코드\n「설정」 ` 이다.\n')
+    assert.equal(done.stdout, `${done.path}:2  실패 [QUOTE] ${MSG.QUOTE}\n`)
+  })
+  test('줄 끝의 같은 길이 백틱 묶음이 여러 줄 코드 스팬을 닫는다', () => {
+    assertPassed('예제는 ``코드\n「설정」 설계·구현 ``\n')
+  })
+  test('한 줄에 백틱 묶음이 여럿이면 같은 길이의 묶음에서 닫힌다', () => {
+    assertPassed('예제는 `` `a` 「설정」 설계·구현 `` 이다.\n')
+  })
   test('주석 안의 백틱과 주석 밖의 백틱을 코드 스팬으로 잇지 않는다', () => {
     const done = on('<!--\n`메모\n-->\n본문 「설정」 설계·구현\n`\n\n추가 본문 「문서」 개발·배포\n')
     assert.equal(done.code, 1)

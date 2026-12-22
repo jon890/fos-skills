@@ -18,6 +18,53 @@ import { tmp, repo, orca, alive, legacyRun, orchFile, write, config, loop, jsonl
 useLoopHarness()
 
 describe('--start, --status, --stop', () => {
+  test('연 세션 기록 잠금을 얻지 못해도 이미 시작한 루프의 종료 코드는 같다', async (t) => {
+    config({ pipeline: { tick_sec: 3600 } })
+    const env = { ORCA_TERMINAL_HANDLE: 't_r1', FAKE_ORCA_CALLER: 'r1' }
+    const started = await loop(['--run', 'r1', '--start'], env)
+    assert.equal(started.code, 0, started.stdout + started.stderr)
+    const file = orchFile('state', 'main-open.json')
+    const opened = { terminal: 't_r1', agent: 'codex', model: null, opened_at: new Date().toISOString(), agent_seen: true }
+    write(file, JSON.stringify(opened))
+    write(orchFile('state', 'main-open.lock', 'owner'), `${process.pid} other-run`)
+    let now = Date.now()
+    t.mock.method(Date, 'now', () => (now += 5_001))
+    const running = await loop(['--run', 'r1', '--start'], env)
+    assert.equal(running.code, 4, running.stdout + running.stderr)
+    assert.match(running.stdout, /^MAIN-OPEN-CLEANUP .*잠금을/m)
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), opened)
+  })
+
+  test('연 세션에서 루프를 시작하거나 다시 시작하면 그 세션의 열기 기록을 지운다', async () => {
+    config({ pipeline: { tick_sec: 3600 } })
+    const file = orchFile('state', 'main-open.json')
+    const opened = { terminal: 't_r1', agent: 'codex', model: null, opened_at: new Date().toISOString(), agent_seen: true }
+    const env = { ORCA_TERMINAL_HANDLE: 't_r1', FAKE_ORCA_CALLER: 'r1' }
+    write(file, JSON.stringify(opened))
+    const started = await loop(['--run', 'r1', '--start'], env)
+    assert.equal(started.code, 0, started.stdout + started.stderr)
+    assert.ok(!existsSync(file))
+    write(file, JSON.stringify(opened))
+    const running = await loop(['--run', 'r1', '--start'], env)
+    assert.equal(running.code, 4, running.stdout + running.stderr)
+    assert.ok(!existsSync(file))
+  })
+
+  test('다른 탭이 메인이 된 뒤에는 기록을 남기고 기록의 탭이 시작을 거절당하면 지운다', async () => {
+    config({ pipeline: { tick_sec: 3600 } })
+    const file = orchFile('state', 'main-open.json')
+    const opened = { terminal: 't_r2', agent: 'codex', model: null, opened_at: new Date().toISOString(), agent_seen: false }
+    write(file, JSON.stringify(opened))
+    const started = await loop(['--run', 'r1', '--start'], { ORCA_TERMINAL_HANDLE: 't_r1', FAKE_ORCA_CALLER: 'r1' })
+    assert.equal(started.code, 0, started.stdout + started.stderr)
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), opened)
+    orca(alive('r1', 'r2'))
+    const refused = await loop(['--run', 'r2', '--start'], { ORCA_TERMINAL_HANDLE: 't_r2', FAKE_ORCA_CALLER: 'r2' })
+    assert.equal(refused.code, 6, refused.stdout + refused.stderr)
+    assert.match(refused.stdout, /^MAIN-EXISTS /m)
+    assert.ok(!existsSync(file))
+  })
+
   test('다른 세션이 등록 잠금을 쥐고 있으면 시작 요청은 새 루프나 Run을 만들지 않는다', async () => {
     const lock = orchFile('state', 'loop-runs.lock')
     const holder = String(world.otherProcess())

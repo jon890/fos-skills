@@ -1,4 +1,5 @@
-// 승인 대기의 add <id> --kind --title --run [--preview ...] [--link https://… 여러 번], list [--full], cancel <id> [--reason], check <id> [--version].
+// 승인 대기의 add <id> --kind --title --run [--preview ...] [--link https://… 여러 번], list [--full], cancel <id> [--reason], check <id> [--version] [--peek].
+// check --peek 는 같은 판정과 APPROVAL-OK/REJECT 를 내고 승인을 사용하지 않는다.
 // 짧은 출력: APPROVAL-ADD <id> <kind> <version> [replaced|kept], APPROVAL(링크가 있으면 줄 끝에 공백으로 이어 적는다), APPROVAL-CANCEL, APPROVAL-OK, APPROVAL-REJECT.
 // command 종류의 --command 가 한글 문장이면 사람 단계(--kind step)로 안내하고 사용법 오류로 끝낸다(core/approvals.ts 의 commandStepRefusal).
 // 같은 id 의 열린 대기와 종류가 다르면 --replace-kind, 같은 종류에서 제목이나 미리보기 내용이 다르면 --replace 가 필요하다. 옵션이 없으면 종료 코드 1 이다.
@@ -45,6 +46,7 @@ const OPTIONS = {
   link: { type: 'string', multiple: true },
   reason: { type: 'string' },
   version: { type: 'string' },
+  peek: { type: 'boolean' },
   'message-id': { type: 'string' },
   finish: { type: 'boolean' },
   'step-text': { type: 'string' },
@@ -63,7 +65,8 @@ function madeByContentPreview(path: string): boolean {
   const end = html.indexOf('</head>')
   return end >= 0 && html.slice(0, end).includes(CONTENT_PREVIEW_MARK)
 }
-const USAGE = '사용법: board-approval.ts add|list|cancel|check [id] [--kind 종류 --title 제목 --preview 파일 --run Run] [--keep-open] [--replace] [--replace-kind]'
+const USAGE =
+  '사용법: board-approval.ts add|list|cancel|check [id] [--kind 종류 --title 제목 --preview 파일 --run Run] [--keep-open] [--replace] [--replace-kind]\n        board-approval.ts check <id> [--version <버전>] [--peek]'
 const DECLINE_USAGE = '사용법: board-approval.ts decline-check <id> --version <버전> --message-id <메시지 ID> [--finish [--step-text <단계 원문>] [--close-item] [--item-fingerprint <지문>]]'
 const out = (line: string) => process.stdout.write(line + '\n')
 const err = (line: string) => process.stderr.write(line + '\n')
@@ -101,6 +104,10 @@ async function run(argv: string[]): Promise<number> {
   const [action, id] = positionals
   if (!['add', 'list', 'cancel', 'check', 'decline-check'].includes(action) || (action === 'list' ? positionals.length !== 1 : positionals.length !== 2 || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id))) {
     err(USAGE)
+    return 2
+  }
+  if (v.peek && action !== 'check') {
+    err('--peek 는 check 에만 준다')
     return 2
   }
   for (const key of ['step', 'version'] as const)
@@ -300,14 +307,15 @@ async function run(argv: string[]): Promise<number> {
   if (caller && facts.workers.ok && facts.workers.workerHandles.has(caller)) return reject(id, 'worker 가 보냄')
   const verdict = checkVerdict(entry, facts)
   if (!verdict.ok) return reject(id, verdict.reason)
-  const result = updateApprovals(repo, (file, now) => {
+  const use = (file: ReturnType<typeof readApprovals>, now: Date) => {
     const next = applyUsed(file, id, entry.version, entry.press!.nonce, now)
     const current = latest(file, id)
     if ('file' in next && current?.preview && previewSha(current.preview.path) !== current.preview.sha256) {
       return { file, result: { reason: '미리보기가 바뀜' as const } }
     }
     return { file: 'file' in next ? next.file : file, result: next }
-  })
+  }
+  const result = v.peek ? use(readApprovals(repo), new Date()).result : updateApprovals(repo, use)
   if ('reason' in result) return reject(id, result.reason)
   out(`APPROVAL-OK ${id}`)
   return 0

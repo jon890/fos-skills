@@ -22,7 +22,8 @@
 //             후보와 함께 2. 목록을 읽지 못하면 REQUEST-REPO-FAIL 과 1.
 //             그 경로의 메인을 찾고, 없으면 설정 pipeline.main_repos 로 그 저장소를 맡은 다른 저장소의 메인을 찾는다
 //             (lib/coordinator/main-coordinator.ts 의 findReceivingMain). 맡은 메인이면 REQUEST-SENT 줄에 via=<맡은 메인의 저장소> 를 더한다.
-//             둘 다 없으면 보내지 않고 REQUEST-NO-MAIN <저장소> 와 메인 세션을 열거나 묶으라는 안내 줄, 3. 메인을 판정하지 못하면 REQUEST-MAIN-UNKNOWN <이유> 와 1. 메인이 부른 Run 자신이면 REQUEST-SELF 와 3.
+//             둘 다 없으면 REQUEST-NO-MAIN 과 MAIN-OPEN-ASK/MAIN-OPEN-WITH(3)를 낸다. --open-main <사용자 답> [--agent claude|codex] [--model <이름>] 으로 열어 이어 보낸다.
+//             MAIN-OPEN-OTHER 는 3, MAIN-OPEN-FAIL/UNKNOWN/TIMEOUT 은 1 이다. 메인을 판정하지 못하면 REQUEST-MAIN-UNKNOWN 과 1, 부른 Run 자신이면 REQUEST-SELF 와 3 이다.
 //             번호를 잡고 기록을 sent 로 쓴 뒤 메인 Run 에 REQUEST 메시지를 보낸다. Orca 가 거절하면 기록을 지우고 REQUEST-SEND-FAIL 과 1.
 //             시간 초과나 영수증 id 가 없으면 기록을 delivery_state pending 으로 남기고 REQUEST-SEND-UNCONFIRMED 와 1. 받는 저장소 루프가 다시 확인한다.
 //             성공하면 양쪽 보드 항목을 쓰고 REQUEST-SENT <번호> repo=<받는 저장소> main=<메인 Run> [via=<저장소>] <요청 이름> 과 0.
@@ -69,6 +70,7 @@ import { loadConfig } from '../lib/config.ts'
 import { rawSection } from '../core/config-zone.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { findReceivingMain, resolveReceiver, runAlive } from '../lib/coordinator/main-coordinator.ts'
+import { clearOpenedMain, ensureMain, OPEN_MAIN_OPTIONS, openMainUsage, type FoundMain, type OpenMainClock } from '../lib/coordinator/open-main.ts'
 import { shQuote } from '../lib/py.ts'
 import { isPublicDelivery } from '../core/knowledge-public.ts'
 import {
@@ -107,6 +109,7 @@ const USAGE = [
 
 const FULL_USAGE = [
   USAGE,
+  '        orch-request.ts send ... --open-main <사용자 답> [--agent claude|codex] [--model <이름>] [--after-unknown <안내 시각>]',
   '        orch-request.ts send --to <경로 또는 이름> --repo <원본> --run <Run> --title <제목> --body-file <파일> --delivery-id <ID> --json',
   '        orch-request.ts get --to <경로 또는 이름> --repo <원본> --run <Run> (--id <번호> | --delivery-id <ID>) [--after-version <버전>] --json',
   '        orch-request.ts get --repo <대상> --id <번호> --json',
@@ -132,6 +135,7 @@ class RequestFailure extends Error {
 
 const OPTIONS = {
   ...MAIN_GUARD_OPTIONS,
+  ...OPEN_MAIN_OPTIONS,
   to: { type: 'string' },
   title: { type: 'string' },
   body: { type: 'string' },
@@ -185,6 +189,10 @@ type Values = Partial<Record<keyof typeof OPTIONS | keyof typeof FINISH_OPTIONS 
   id?: string
   'delivery-id'?: string
   'after-version'?: string
+  'open-main'?: string
+  agent?: string
+  model?: string
+  'after-unknown'?: string
   'scope-version'?: string
   'result-file'?: string
   'proposal-id'?: string
@@ -379,7 +387,7 @@ function get(values: Values): number {
   return json(result)
 }
 
-function send(values: Values): number {
+function send(values: Values, timing?: OpenMainClock): number {
   const to = values.to as string | undefined
   const title = values.title as string | undefined
   // Run 이 없는 세션(홈 폴더 세션 등)도 보낼 수 있다. 이때는 답 알림을 받을 Run 이 없어 from.run 을 null 로 기록한다
@@ -388,17 +396,44 @@ function send(values: Values): number {
   const body = bodyOf(values)
   const fromRepo = mainCheckout(resolve((values.repo as string | undefined) ?? process.cwd()))
   const toRepo = receiverRepo(to, fromRepo)
-  const { main, via } = findReceivingMain(toRepo, fromRepo)
-  if (main.kind === 'unknown') {
-    out(`REQUEST-MAIN-UNKNOWN ${oneLine(main.error).slice(0, 200)}`)
+  const initial = findReceivingMain(toRepo, fromRepo)
+  if (initial.main.kind === 'unknown') {
+    out(`REQUEST-MAIN-UNKNOWN ${oneLine(initial.main.error).slice(0, 200)}`)
     return 1
   }
-  if (main.kind === 'none') {
-    out(`REQUEST-NO-MAIN ${toRepo}`)
-    out(`  그 저장소를 맡는 메인 세션이 없다. 사용자에게 알리고, 그 저장소에서 메인 세션을 열거나(${orchWord()} loop start)`)
-    out(`  이미 있는 메인 저장소의 설정 pipeline.main_repos 에 이 저장소를 더해 묶은 뒤 다시 보낸다(references/requests.md 「여러 저장소를 맡는 메인」)`)
-    return 3
+  let target: FoundMain
+  if (initial.main.kind === 'main') {
+    target = { main: initial.main, via: initial.via }
+  } else {
+    if (toRepo === fromRepo) {
+      out(`REQUEST-NO-MAIN ${toRepo}`)
+      out(`  그 저장소를 맡는 메인 세션이 없다. 사용자에게 알리고, 그 저장소에서 메인 세션을 열거나(${orchWord()} loop start)`)
+      out(`  이미 있는 메인 저장소의 설정 pipeline.main_repos 에 이 저장소를 더해 묶은 뒤 다시 보낸다(references/requests.md 「여러 저장소를 맡는 메인」)`)
+      return 3
+    }
+    const args = [
+      'request',
+      'send',
+      '--to',
+      toRepo,
+      '--repo',
+      fromRepo,
+      '--title',
+      title,
+      ...(values['body-file'] === undefined ? ['--body', body] : ['--body-file', resolve(values['body-file'])]),
+      ...(fromRun ? ['--run', fromRun] : []),
+      ...(values.notice ? ['--notice'] : []),
+    ]
+    const received = ensureMain({ repo: toRepo, fromRepo, title, kind: values.notice ? '알림' : '요청', args, options: values, out }, timing)
+    if (!('main' in received)) {
+      if (received.noMain) out(`REQUEST-NO-MAIN ${toRepo}`)
+      for (const line of received.lines) out(line)
+      return received.code ?? 3
+    }
+    target = received
   }
+  const { main, via } = target
+  if (main.terminal !== 'loop') clearOpenedMain(toRepo, main.terminal, (line) => process.stderr.write(line + '\n'), true)
   if (main.run === fromRun) {
     out(`REQUEST-SELF ${main.run} ${toRepo}`)
     return 3
@@ -530,14 +565,14 @@ function list(values: Record<string, unknown>): number {
 }
 
 // 진입점(bin/orch.ts)을 함수로 부르는 테스트가 부른다. 직접 실행과 orchRequest 는 마지막 예외 처리를 더한 entry 를 쓴다
-export function main(argv: string[]): number {
+export function main(argv: string[], timing?: OpenMainClock): number {
   const scopeCommand = SCOPE_VERBS.includes(argv[0])
   const completionCommand = argv[0] === 'done' || argv[0] === 'fail'
   const options = { ...OPTIONS, ...(scopeCommand ? SCOPE_OPTIONS : completionCommand ? FINISH_OPTIONS : {}) }
   let machine = argv[0] === 'get' || scopeCommand || hasRequestJsonArgs(argv)
   let parsed
   try {
-    parsed = parseArgs({ args: expandArgs(argv, options, ['title', 'body', 'reason', 'no-knowledge']), options, allowPositionals: true })
+    parsed = parseArgs({ args: expandArgs(argv, options, ['title', 'body', 'reason', 'no-knowledge', 'open-main']), options, allowPositionals: true })
   } catch (e) {
     if (machine) return jsonError(new Usage((e as Error).message))
     process.stderr.write(`${USAGE}\norch-request: ${(e as Error).message}\n`)
@@ -552,8 +587,10 @@ export function main(argv: string[]): number {
   try {
     const [verb, ...rest] = positionals
     if (rest.length > 0) throw new Usage(`알 수 없는 인자: ${rest.join(' ')}`)
+    const opening = openMainUsage(values, verb === 'send' && !machine)
+    if (opening) throw new Usage(opening)
     if (values.notice && (verb !== 'send' || machine)) throw new Usage('--notice 는 연동(--json)이 아닌 send 에만 준다')
-    if (verb === 'send') return machine ? sendDelivery(values) : send(values)
+    if (verb === 'send') return machine ? sendDelivery(values) : send(values, timing)
     if (verb === 'receiver') return receiver(values)
     if (verb === 'get') return get(values)
     if (scopeCommand) return scope(verb, values)

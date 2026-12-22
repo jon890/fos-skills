@@ -206,6 +206,8 @@ node scripts/team-export/export-to-team.ts --team-changes
 node scripts/team-export/export-to-team.ts --apply
 ```
 
+이미 연 팀 PR을 갱신할 때는 해당 브랜치를 깨끗하게 체크아웃한 팀 워크트리에서 `--update-branch <브랜치>` 를 써요. 최신 팀 main을 합친 뒤 변경 이력 조각을 보존하며 내보내고, 충돌이 나면 그 자리에서 멈춰요.
+
 팀 PR에 스킬 변경, 팀의 변경 이력 조각, `upstream/team-skill-export.json` 을 함께 올려요.
 이 기록에는 `sourceCommit`, `teamBase`, `beforeHash`, `afterHash` 가 들어가요. SHA-256 해시는 파일마다 UTF-8 경로의 바이트 수, 콜론, `skills/` 로 시작하는 경로, 실행 권한을 나타내는 `1` 또는 `0`, 내용의 바이트 수, 콜론, 내용 순으로 이어요. 파일은 UTF-8 경로의 바이트 순서로 정렬해요.
 스킬의 버전 필드와 `CHANGELOG.md`, 변경 이력 조각은 팀 발행 절차에서 관리해요.
@@ -227,7 +229,7 @@ SVG 를 함께 저장해 GitHub 에서도 같은 손그림 모양으로 볼 수 
 아래를 함께 고쳐요.
 
 - `.claude-plugin/plugin.json` 의 `skills` 배열
-- `.codex-plugin/plugin.json` 의 `skills` 배열. Codex 에는 완료 보고를 막는 훅만 등록해요([ADR-007](adr/007-codex-manifest-without-hooks.md))
+- `.codex-plugin/plugin.json` 의 `skills` 배열. Codex 에는 완료 보고와 기다리는 중 턴 종료를 검사하는 훅만 등록해요([ADR-007](adr/007-codex-manifest-without-hooks.md))
 - 루트 README 의 스킬 목록 표
 - 팀에도 내보낼 스킬이면 `scripts/team-export/export-to-team.ts` 의 `SHARED_SKILLS`
 

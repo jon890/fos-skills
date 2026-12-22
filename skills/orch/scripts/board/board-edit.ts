@@ -36,7 +36,8 @@ import { FEATURE_STAGE_FORM, featureStageOfLine, unreadFeatureStageLine } from '
 import { expandArgs } from '../lib/args.ts'
 import { GET_FIELDS, itemSteps, itemTitle, readBoard } from '../lib/board/board.ts'
 import { STATUSES, type BoardOp, type Fields, type GetField } from '../../../../modules/work-board/ops.ts'
-import { fieldOf, itemObject, itemView, readBoardOrEmpty } from '../../../../modules/work-board/store.ts'
+import { sortBoardItems } from '../../../../modules/work-board/priority.ts'
+import { fieldOf, itemObject, itemView, readBoardOrEmpty, type Item } from '../../../../modules/work-board/store.ts'
 import { createBoardIssue, featureRepoOf, noteBeforeBoardCreate, noteDeleting } from '../lib/board/issues.ts'
 import { boardPath, writeBoard } from '../lib/board/board-file.ts'
 import { otherBoardNotice } from '../lib/board/board-window.ts'
@@ -209,7 +210,7 @@ function readCall(file: string, call: Exclude<BoardCall, { op: BoardOp }>): { co
     const statuses = call.statuses === undefined ? null : call.statuses.split(',').map((value) => value.trim())
     const invalid = statuses?.find((value) => !STATUSES.includes(value))
     if (invalid !== undefined) return refuse(`status 는 ${STATUSES.join('|')} 중 하나다: ${invalid}`)
-    return { code: 0, stdout: `${JSON.stringify(board.items.filter((item) => statuses === null || statuses.includes(String(item.status))).map(itemObject))}\n`, stderr: '' }
+    return { code: 0, stdout: `${JSON.stringify(sortBoardItems<Item>(board.items.filter((item) => statuses === null || statuses.includes(String(item.status)))).map(itemObject))}\n`, stderr: '' }
   }
   const item = board.items.find((row) => row.id === call.id)
   if (!item) return refuse(`항목이 없다: ${call.id}`)

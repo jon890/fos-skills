@@ -134,7 +134,7 @@ import { parseArgs } from 'node:util'
 import { FIELDS, GET_FIELDS } from '../../../modules/work-board/item.ts'
 import { rowViews } from '../../../modules/work-board/pr-rows.ts'
 import { boardRoot, defaultBoardPath, legacyBoardIn } from '../../../modules/work-board/path.ts'
-import { isBoardPriority } from '../../../modules/work-board/priority.ts'
+import { isBoardPriority, sortBoardItems } from '../../../modules/work-board/priority.ts'
 import {
   PR_LIST,
   PROGRESS,
@@ -741,11 +741,11 @@ function read(a: Args, board: Board, io: BoardIo): number {
     const statuses = a.id === undefined ? null : a.id.split(',').map((value) => value.trim())
     const invalid = statuses?.find((value) => !STATUSES.includes(value))
     if (invalid !== undefined) return refuse(io, `status 는 ${STATUSES.join('|')} 중 하나다: ${invalid}`)
-    io.stdout(`${JSON.stringify(board.items.filter((item) => statuses === null || statuses.includes(String(item.status))).map(itemObject))}\n`)
+    io.stdout(`${JSON.stringify(sortBoardItems(board.items.filter((item) => statuses === null || statuses.includes(String(item.status)))).map(itemObject))}\n`)
     return 0
   }
   if (a.cmd === 'list') {
-    for (const item of board.items) {
+    for (const item of sortBoardItems(board.items)) {
       const status = typeof item.status === 'string' ? item.status : String(item.status ?? '?')
       const priority = isBoardPriority(item.priority) ? `   우선순위 ${item.priority}` : ''
       io.stdout(`${ljust(status, 7)} ${ljust(String(item.id), 16)} ${String(item.title ?? '')}   ${progressText(item)}${priority}\n`)

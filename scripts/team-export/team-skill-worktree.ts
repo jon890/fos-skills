@@ -1,6 +1,6 @@
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix } from 'node:path'
-import { changes, commit, EXPORT_RECORD, ExportError, git, hashSnapshot, MAIN, preserveVersion, type Snapshot, type TeamSnapshot } from './team-skill-content.ts'
+import { changes, commit, EXPORT_RECORD, ExportError, git, gitResult, hashSnapshot, MAIN, preserveVersion, type Snapshot, type TeamSnapshot } from './team-skill-content.ts'
 import type { ExportRecord } from './team-skill-records.ts'
 
 export function validateTeamRoot(team: string): string {
@@ -10,10 +10,7 @@ export function validateTeamRoot(team: string): string {
   return root
 }
 
-function cleanWorktree(team: string, base: string): void {
-  if (commit(team, 'HEAD') !== base || commit(team, MAIN) !== base) {
-    throw new ExportError(`팀 워크트리의 HEAD를 최신 팀 main과 맞춘다: ${base}`)
-  }
+function cleanWorktree(team: string): void {
   if (
     git(team, ['--no-optional-locks', 'status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none']).length ||
     git(team, ['ls-files', '-v', '-z'])
@@ -23,6 +20,19 @@ function cleanWorktree(team: string, base: string): void {
   ) {
     throw new ExportError('변경이 없고 모든 파일을 체크아웃한 팀 워크트리에서 실행한다')
   }
+}
+
+function checkCheckout(team: string, teamBase: string, head: string, branch?: string): void {
+  if (commit(team, 'HEAD') !== head || commit(team, MAIN) !== teamBase) {
+    throw new ExportError(`팀 워크트리의 HEAD를 최신 팀 main과 맞춘다: ${teamBase}`)
+  }
+  if (branch) {
+    const checkedOut = git(team, ['branch', '--show-current']).toString().trim()
+    if (branch === 'main' || checkedOut !== branch) {
+      throw new ExportError(`지정한 팀 PR 브랜치를 체크아웃한 워크트리에서 실행한다: ${branch}`)
+    }
+  }
+  cleanWorktree(team)
 }
 
 function stat(path: string) {
@@ -58,7 +68,9 @@ function writeAtomically(path: string, bytes: Buffer, mode: number): void {
   }
 }
 
-export function applyExport(team: string, teamBase: string, sourceCommit: string, before: TeamSnapshot, after: Snapshot): string[] {
+type BranchUpdate = { branch: string; readTeam: (ref: string) => TeamSnapshot }
+
+export function applyExport(team: string, teamBase: string, sourceCommit: string, before: TeamSnapshot, after: Snapshot, update?: BranchUpdate) {
   const lock = git(team, ['rev-parse', '--path-format=absolute', '--git-path', 'skill-export.lock']).toString().trim()
   try {
     mkdirSync(lock)
@@ -67,15 +79,27 @@ export function applyExport(team: string, teamBase: string, sourceCommit: string
     throw error
   }
   try {
-    cleanWorktree(team, teamBase)
-    const changed = changes(before.files, after)
-    if (!changed.length) return []
+    let head = update ? commit(team, 'HEAD') : teamBase
+    checkCheckout(team, teamBase, head, update?.branch)
+    if (update) {
+      const result = gitResult(team, ['-c', 'rerere.enabled=false', 'merge', '--ff', '--commit', '--no-edit', '--no-autostash', '--no-overwrite-ignore', teamBase])
+      if (result.status !== 0) {
+        const detail = Buffer.concat([result.stdout ?? Buffer.alloc(0), result.stderr ?? Buffer.alloc(0)])
+          .toString()
+          .trim()
+        throw new ExportError(`최신 팀 main 병합에 실패해 내보내기를 멈췄다: ${update.branch}\n${detail || result.error?.message || ''}`.trimEnd())
+      }
+      head = commit(team, 'HEAD')
+    }
+    const previous = update ? update.readTeam(head) : before
+    const changed = changes(previous.files, after)
+    if (!update && !changed.length) return { changed, recordChanged: false, previous }
     const destination = (key: string) => {
       const slash = key.indexOf('/')
-      return `${before.roots.get(key.slice(0, slash))}/${key.slice(slash + 1)}`
+      return `${previous.roots.get(key.slice(0, slash))}/${key.slice(slash + 1)}`
     }
     const deletes = new Set(changed.filter((key) => !after.has(key)).map(destination))
-    for (const [name, root] of before.roots) {
+    for (const [name, root] of previous.roots) {
       const link = `skills/${name}`
       if (root === link) continue
       checkParents(team, link, deletes)
@@ -88,7 +112,7 @@ export function applyExport(team: string, teamBase: string, sourceCommit: string
 
     const writes: { path: string; content: Buffer; mode: number }[] = []
     const removedDirs = new Set<string>()
-    const expected = new Map([...before.files].map(([key, content]) => [destination(key), content]))
+    const expected = new Map([...previous.files].map(([key, content]) => [destination(key), content]))
     for (const key of changed) {
       const relative = destination(key)
       checkParents(team, relative, deletes)
@@ -116,8 +140,8 @@ export function applyExport(team: string, teamBase: string, sourceCommit: string
     const recordPath = join(team, EXPORT_RECORD)
     checkParents(team, EXPORT_RECORD, deletes)
     const recordInfo = stat(recordPath)
-    const recorded = git(team, ['ls-tree', teamBase, '--', EXPORT_RECORD]).toString()
-    if (recordInfo ? !recordInfo.isFile() || !recorded.startsWith('100644 blob ') || !readFileSync(recordPath).equals(git(team, ['show', `${teamBase}:${EXPORT_RECORD}`])) : Boolean(recorded)) {
+    const currentRecord = readRecord(team, head)
+    if (recordInfo ? !recordInfo.isFile() || !currentRecord || !readFileSync(recordPath).equals(currentRecord) : Boolean(currentRecord)) {
       throw new ExportError(`팀 워크트리의 갱신 기록을 확인한다: ${EXPORT_RECORD}`)
     }
     const record: ExportRecord = {
@@ -126,16 +150,29 @@ export function applyExport(team: string, teamBase: string, sourceCommit: string
       beforeHash: hashSnapshot(before.files),
       afterHash: hashSnapshot(after),
     }
+    // 원본이 팀 main과 같으면 PR에만 남은 옛 갱신 기록도 팀 main의 상태로 돌린다.
+    const nextRecord = record.beforeHash === record.afterHash ? readRecord(team, teamBase) : Buffer.from(JSON.stringify(record, null, 2) + '\n')
+    const recordChanged = currentRecord ? !nextRecord?.equals(currentRecord) : Boolean(nextRecord)
     // 변환, 경로 검사, 기록 계산이 모두 끝난 뒤에만 스킬 파일을 바꾼다. 기록은 마지막에 쓴다.
-    cleanWorktree(team, teamBase)
+    checkCheckout(team, teamBase, head, update?.branch)
     for (const relative of deletes) unlinkSync(join(team, relative))
     for (const relative of [...removedDirs].sort((a, b) => b.length - a.length)) rmdirSync(join(team, relative))
     for (const { path, content, mode } of writes) writeAtomically(path, content, mode)
-    writeAtomically(recordPath, Buffer.from(JSON.stringify(record, null, 2) + '\n'), 0o644)
-    return changed
+    if (recordChanged) {
+      if (nextRecord) writeAtomically(recordPath, nextRecord, 0o644)
+      else unlinkSync(recordPath)
+    }
+    return { changed, recordChanged, previous }
   } finally {
     rmdirSync(lock)
   }
+}
+
+function readRecord(team: string, ref: string): Buffer | undefined {
+  const entry = git(team, ['ls-tree', ref, '--', EXPORT_RECORD]).toString()
+  if (!entry) return
+  if (!entry.startsWith('100644 blob ')) throw new ExportError(`팀 워크트리의 갱신 기록을 확인한다: ${EXPORT_RECORD}`)
+  return git(team, ['show', `${ref}:${EXPORT_RECORD}`])
 }
 
 function checkRemovedDirectory(team: string, relative: string, deletes: Set<string>, removedDirs: Set<string>): void {

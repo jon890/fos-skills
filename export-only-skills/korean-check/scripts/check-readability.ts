@@ -187,10 +187,16 @@ function linkTextClosed(m: RegExpExecArray, text: string): boolean {
   return !spanCrosses(m[0].slice(0, end), text.slice(m.index + end))
 }
 
+// text 안에서 길이가 run 과 같은 백틱 묶음(앞뒤에 백틱이 없는 것)의 첫 위치를 찾는다. run 은 백틱만으로 이뤄진다
+function findBacktickRun(text: string, run: string): { index: number; 0: string } | null {
+  for (const m of text.matchAll(/`+/g)) if (m[0].length === run.length) return { index: m.index, 0: m[0] }
+  return null
+}
+
 // part 안에서 닫히지 않은 백틱 묶음이 뒤따르는 글자 after 에서 같은 길이로 닫히는지 본다
 function spanCrosses(part: string, after: string): boolean {
   // 이스케이프한 백틱은 코드 스팬을 열지 못하므로 세지 않는다(CODE_SPAN 과 같은 역슬래시 홀짝 판정)
-  for (const run of part.replace(CODE_SPAN, ' ').match(/(?<!`)(?<!(?<!\\)\\(?:\\\\)*)`+/g) ?? []) if (new RegExp(`(?<!\`)${run}(?!\`)`).test(after)) return true
+  for (const run of part.replace(CODE_SPAN, ' ').match(/(?<!`)(?<!(?<!\\)\\(?:\\\\)*)`+/g) ?? []) if (findBacktickRun(after, run)) return true
   return false
 }
 const BACKTICKS = /(?<!`)`+(?!`)/
@@ -300,10 +306,9 @@ function stripRefLinks(text: string, refs: Set<string>): string {
 // 여는 백틱 묶음이 같은 블록의 다음 줄들에서 같은 길이로 닫히는지 본다. 제목과 표 행은 한 줄짜리 블록이다
 function closesLater(lines: string[], index: number, run: string): boolean {
   if (HEADING.test(lines[index]) || pyStrip(lines[index]).startsWith('|')) return false
-  const close = new RegExp(`(?<!\`)${run}(?!\`)`)
   for (let j = index + 1; j < lines.length; j++) {
     if (BLOCK_START.test(lines[j])) return false
-    if (close.test(lines[j])) return true
+    if (findBacktickRun(lines[j], run)) return true
   }
   return false
 }
@@ -333,7 +338,7 @@ function outsideComments(lines: string[], index: number, state: ScanState): stri
       continue
     }
     if (state.span) {
-      const end = new RegExp(`(?<!\`)${state.span}(?!\`)`).exec(rest)
+      const end = findBacktickRun(rest, state.span)
       if (!end) return out
       rest = rest.slice(end.index + end[0].length)
       state.span = ''

@@ -1019,7 +1019,8 @@ describe('hooks.json', () => {
     const hooks: { command: string; timeout: number }[] = Object.values(config.hooks as Record<string, { hooks: unknown[] }[]>)
       .flat()
       .flatMap((e) => e.hooks) as { command: string; timeout: number }[]
-    const scripts = readdirSync(HOOKS).filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts') && f !== 'shell-text.ts')
+    // block-idle-stop.ts 는 Codex 전용 Stop 훅이라 codex-hooks.json 에만 있다(plugin-manifest.spec.ts 가 본다)
+    const scripts = readdirSync(HOOKS).filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts') && f !== 'shell-text.ts' && f !== 'block-idle-stop.ts')
     assert.ok(scripts.length > 0)
     for (const script of scripts) {
       const command = `node --disable-warning=ExperimentalWarning "\${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/${script}"`

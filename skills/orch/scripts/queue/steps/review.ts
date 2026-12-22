@@ -99,7 +99,7 @@ export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[
         return await stop()
       }
       if (result.kind === 'failed' || result.kind === 'exhausted') process.stderr.write(`경고: #${p.n} ${result.reason}\n`)
-      if (result.kind === 'skip' || result.kind === 'already') noteSkip(p.n, result.reason)
+      if (result.kind === 'skip' || result.kind === 'already' || result.kind === 'quota') noteSkip(p.n, result.reason)
       if (result.kind !== 'posted') return await stop()
       log(`BOT-REVIEW-REQUEST #${p.n} ${p.ph.slice(0, 8)}`)
     }
@@ -126,7 +126,7 @@ export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[
         }
       } else {
         if (result.kind === 'posted') log(`BOT-REVIEW-REQUEST #${p.n} ${p.ph.slice(0, 8)}`)
-        if (result.kind === 'skip' || result.kind === 'already') noteSkip(p.n, result.reason)
+        if (result.kind === 'skip' || result.kind === 'already' || result.kind === 'quota') noteSkip(p.n, result.reason)
         if (result.kind === 'exhausted') {
           process.stderr.write(`경고: #${p.n} ${result.reason}\n`)
           return readiness

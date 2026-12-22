@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { openPrRowTexts, stepRows, waitReasons } from '../../../extensions/work-board/hooks/register.js'
 import { parseStepMark } from '../../../extensions/work-board/hooks/step-marks.js'
+import { sortBoardItems } from '../../../modules/work-board/priority.ts'
 import { prNumbers, type BoardItem } from '../scripts/core/board.ts'
 import { boardWorkerRows } from '../scripts/core/board-workers.ts'
 import { subjectOf } from '../scripts/core/message-fields.ts'
@@ -118,8 +119,10 @@ function collect(cwd: string, handle: string, hint: CompactHint): string {
   try {
     const items = readBoard(boardPath(repo))
     if (!items.some((item) => !isObject(item) || typeof item.id !== 'string' || typeof item.status !== 'string')) {
-      const board = items.filter((item) => item.status === 'doing' || item.status === 'wait')
-      if (board.length) sections.push('진행 중인 보드 항목', ...limited(board, LIST_LIMIT, boardLine, '`orch board list`'))
+      const board = sortBoardItems(items.filter((item) => item.status === 'doing' || item.status === 'wait'))
+      // 진행 중은 모두 보이고 대기는 남는 자리만 보인다
+      const shown = Math.max(LIST_LIMIT, board.filter((item) => item.status === 'doing').length)
+      if (board.length) sections.push('진행 중인 보드 항목', ...limited(board, shown, boardLine, '`orch board list`'))
     }
   } catch {
     /* 보드를 읽지 못해도 승인, 질문, 지식 절은 낸다. */
