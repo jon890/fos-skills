@@ -304,7 +304,7 @@ test("stages 가 가리키는 단계 줄의 글이 바뀌면 경고하고 다른
     t.cleanup()
   }
 })
-test("글에 #번호 와 머지·배포·릴리스 낱말이 있는데 --event 가 없으면 경고한다", () => {
+test("글에 #번호 와 머지·배포·릴리스 낱말이 있는데 사건 꼬리표가 없으면 도구별 옵션을 안내한다", () => {
   const t = tempBoard()
   try {
     for (const text of ["릴리스 #481 확인", "#481 머지 확인", "#481 배포 확인", "release #481"]) {
@@ -336,7 +336,7 @@ test("글에 #번호 와 머지·배포·릴리스 낱말이 있는데 --event �
     seed(t.file, { id: "a", details: ["1. 구현"] })
     const out = runIn(t.file, ["step-add", "a", "#481 머지 확인"])
     assert.equal(out.code, 0)
-    assert.match(out.stderr, /#481 와 머지·배포·릴리스 낱말이 있지만 --event 가 없어/)
+    assert.match(out.stderr, /orch board 에서는 --on "481 merge", board\.ts 에서는 --event "481 merge"/)
     assert.match(out.stderr, /--event "481 merge"/)
     seed(t.file, { id: "a", details: ["1. 구현", "2. 확인"] })
     assert.match(runIn(t.file, ["step-edit", "a", "2", "2. 머지 #481 확인"]).stderr, /2 번 단계 글에 #481/)

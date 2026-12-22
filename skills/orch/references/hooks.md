@@ -16,6 +16,7 @@ orch 명령은 정한 시점에 저장소의 `<orch 루트>/hooks/<이벤트>.ts
 | 내는 명령 | 이벤트 |
 | --- | --- |
 | `launch-worker.ts` | `before-launch`, `worker-launched` |
+| `send-to-worker.ts` | `worker-launched` |
 | `orch doctor --run` | `session-resume` |
 | `notify-conflicts.ts` | `pr-conflict` |
 | `merge_queue.ts`(`merge-with-finish.ts` 가 건 것 포함) | `before-merge`, `verify-merged`, `after-merge`, `after-queue` |
@@ -113,7 +114,7 @@ if (live.length >= LIMIT) {
 | `HOOK-FAIL <이벤트> timeout` | 시간 제한을 넘겼다 | 핸들러를 줄이거나 `orch config set hooks.timeouts.before-merge 1800 --json` 으로 시간 제한(초)을 늘린다. 이벤트 이름과 초는 상황에 맞춘다 |
 | `HOOK-FAIL <이벤트> lock` | 같은 이벤트의 앞 실행이 잠금을 놓지 않았다 | 앞 실행이 끝난 뒤 다시 부른다 |
 | `INVALID-CONFIG ... doctor migrate-hooks ... --apply` | `orch doctor` 가 지운 설정 칸을 찾았다 | worker와 머지 큐가 끝난 뒤 아래 절차로 핸들러로 옮긴다 |
-| `INVALID-CONFIG <경로> <이유>` (그 밖) | `config.json` 의 그 경로에 문제가 있다. 문제 종류는 깨진 JSON(경로 `config.json`), 모르는 절·키·이름, 틀린 값, 짝 규칙 위반이다 | `orch config set` 으로 그 경로를 고치거나 `orch config unset` 으로 오타 키를 지운다. 깨진 JSON 은 파일을 복구한다([`overlay.md`](overlay.md) 의 「자동 머지 리뷰 조건」). 문제마다 한 줄이다 |
+| `INVALID-CONFIG <경로> <이유>` (그 밖) | `config.json` 에 모르는 키나 틀린 값이 있거나 JSON 이 깨졌다 | `orch config set` 으로 값을 고치거나 `orch config unset` 으로 잘못된 키를 지운다. 경로가 `~/.config/orch/config.json` 이면 명령에 `--machine` 을 붙인다. JSON 이 깨졌으면 해당 파일을 열어 이유에 나온 자리를 직접 고친다 |
 | `CLI-DEPS-MISSING <이유>` | 설정 검사표가 쓰는 의존(zod)을 불러오지 못했다. `orch doctor` 가 설정 검사만 건너뛰고 나머지는 돈다. 종료 코드에는 영향이 없다 | 플러그인을 다시 설치하거나(`claude plugin update fos-skills@fos-skills`) 플러그인 폴더에서 `npm ci --ignore-scripts` 를 돈다 |
 
 거부할 수 있는 이벤트에서는 `HOOK-FAIL` 도 거부처럼 멈춘다. 모르는 실패로 머지하거나 지우지 않기 위해서다.
@@ -141,7 +142,6 @@ worker 에게 보내는 코어 명령은 `orch worker send` 다. 터미널 직�
 
 플러그인의 `hooks/hooks.json` 에 등록한 `block-broken-commit-subject.ts` 는 Claude 의 Bash 호출에서 커밋과 push 전에 제목 첫 줄을 검사한다. 글자 `\n\n`, `cat <<` 로 시작하는 코드와 `EOF` 만 있는 제목을 막는다. `python`·`python3`·`gh` 로 시작하면 제목에 한글이 없고 셸 문법 표지, Python 파일 경로, gh 하위 명령이 있는 경우만 막는다. `gh 인증 안내를 고친다` 같은 일반 제목은 허용한다. 낱개 `\n` 과 본문의 코드 예시는 통과한다.
 
-`block-worker-done.ts` 는 worker 가 맡은 PR 이 열려 있는 동안 Claude 의 Bash 에서 `orca orchestration send --type worker_done` 을 막는다. 실패 보고(`--outcome failed`), 사람이 머지하도록 맡긴 작업, PR 없는 작업은 통과시킨다. dispatch, 지시서 또는 GitHub 조회에 실패해도 완료 보고가 멈추지 않도록 통과시킨다.
 
 `git commit` 의 첫 `-m` 이나 `-F` 파일을 읽고, push 때는 어느 원격 추적 브랜치에도 없는 커밋만 읽는다. main 을 merge 나 rebase 하면서 들어온 과거 커밋도 이미 원격에 있으면 검사하지 않는다. 커밋을 조회하지 못하면 push 를 허용한다. 막혔으면 메시지를 파일로 써서 다시 커밋하고, 이미 만든 커밋은 amend 나 rebase 로 고친다.
 

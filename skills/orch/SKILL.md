@@ -85,7 +85,7 @@ orch doctor
 - 새 세션, 압축, 계정 전환 뒤에는 `orch status` 로 상주 루프가 살아 있는지 보고 꺼진 것만 다시 시작한다([`references/waiting.md`](references/waiting.md) 의 「상태 확인과 옛 명령」).
 - 같은 때 `orch worker adopt` 로 이전 세션에서 떨어진 터미널을 확인하고, 목록을 검토한 뒤 이어받을 때만 `--apply` 를 쓴다([`references/launch.md`](references/launch.md) 의 「이전 세션 이어받기」).
 - 세션 시작이나 06시 뒤 첫 입력에 처리하지 않은 밤사이 기록 안내가 오거나 doctor 가 `NIGHT-LOG` 줄을 내면, 다른 일보다 먼저 `orch night morning` 을 돌리고 [`references/night-log.md`](references/night-log.md) 대로 보고하고 묻는다.
-- doctor 가 `UNATTENDED` 줄을 내면 [사람 없는 인스턴스의 코디네이터](references/unattended.md)를 먼저 읽는다. 사용자 결정 질문이 생기면 기다리지 않고 넘긴 맥으로 되돌린다.
+- doctor 가 `UNATTENDED` 줄을 내면 [사람 없는 인스턴스의 코디네이터](references/unattended.md)를 먼저 읽는다. 사용자 결정 질문은 `orch relay ask` 로 기능을 넘긴 인스턴스에 전한다. 기능과 worker 는 현재 인스턴스에서 이어 간다.
 
 ## 1. 사실 확인과 결정
 
@@ -95,7 +95,7 @@ orch doctor
 
 새 동작, 새 계약, 여러 PR 로 나뉘는 기능이면 기능 루프를 쓰고, 버그 수정, 정리, 설정, 측정 같은 작은 일은 쓰지 않는다.
 기능 루프의 단계 하나는 worker 한 번이 맡는다. 단계마다 PR 하나를 머지하고(계획만 만드는 단계는 PR 없이 끝난다), PR 이 여럿이면 PR 마다 새 worker 를 띄운다.
-기준, 첫 줄의 꼴, 단계마다 맡는 스킬은 [`references/feature-loop.md`](references/feature-loop.md) 가 소유한다.
+기준, `loop` 칸과 단계마다 맡는 스킬은 [`references/feature-loop.md`](references/feature-loop.md) 가 소유한다.
 
 ## 2. 에이전트 고르기
 
@@ -103,7 +103,7 @@ orch doctor
 - 무엇을 하나: 일의 내용으로 모델 표의 행을 고르고, 그 행의 후보 가운데 일에 맞는 조합 하나와 이유를 고른다.
 - 무엇이 되면 끝나나: 지시서 머리의 `worker` 칸(agent, model, effort, row, reason)이 찼다.
 
-`spec-lint` 와 `launch-worker` 는 행의 후보인지 확인하고, `launch-worker` 는 적힌 조합 그대로 띄운다.
+`spec-lint` 와 `launch-worker` 는 선택한 조합이 그 행의 후보인지 확인한다. `launch-worker` 는 지시서의 조합으로 띄우되, 제공자 한도나 Codex 훅 신뢰 대기에 걸리면 [후보 선택 규칙](references/agent-selection.md)에 따라 대체한다.
 후보 밖 조합을 직접 고를 때는 그 이유를 적는다. 선택 표와 Codex 에 넘기는 방법은 reference 가 소유한다.
 
 ## 3. 지시서 쓰기
@@ -136,7 +136,7 @@ worker 질문, 보고, 루프 알림은 Orca 가 코디네이터를 깨우므로
 `orch loop start` 가 `MAIN-EXISTS` 나 `LOOP-START-UNBOUND` 로 막으면 [`references/requests.md`](references/requests.md) 의 「`orch loop start` 가 막을 때」 를 따른다.
 사용자와 대화 중이면 사용자 답을 먼저 한다. 이미 답을 기다리는 결정은 다시 묻지 않는다.
 답과 지시는 `send-to-worker` 로만 보내고(분기와 종료 코드는 그 스크립트 머리 주석), worker 터미널에 `orca terminal send` 로 직접 쓰지 않는다.
-충돌과 리뷰 반영은 그 PR 을 만든 worker 가 이어 받는다. 종료 코드 3 이면 새 worker 를 띄우지 않고 사용자에게 알린다.
+충돌과 리뷰 반영은 그 PR 을 만든 worker 가 이어 받는다. `orch worker send` 가 종료 코드 3 이면 후속 지시서를 써서 `--spec` 으로 다시 보낸다.
 worker 의 spec 인터뷰는 코디네이터가 결정 블록을 나눠 사용자에게 묻고 답을 모아 돌려준다. 스펙 확인도 사용자에게 받는다.
 이 중계와 PR 생성, 회신이 막힌 worker 의 처리는 [`references/replying.md`](references/replying.md) 가 소유한다.
 
@@ -158,7 +158,7 @@ CI 를 직접 기다릴 때는 `orch queue gate "$PR" --wait` 로 필수 체크�
 
 머지 큐가 끝나면 `orch queue conflicts` 로 충돌한 열린 PR 의 worker 에게 알린다.
 워크트리는 `orch cleanup worktree` 로만 지운다. 끝난 handoff 산출물은 묻지 않고 `orch cleanup handoff --apply` 로 휴지통 폴더에 옮긴다.
-뒤 PR 이 남았으면 머지한 뒤 같은 흐름에서 그 지시서를 써 새 worker 를 띄운다(`references/cleanup.md` 의 「다음 PR 은 새 worker 로 띄운다」).
+뒤 PR 이 남았으면 머지한 뒤 같은 흐름에서 새 지시서를 써 새 worker 를 띄운다([다음 PR 은 새 worker 로 띄운다](references/cleanup.md#다음-pr-은-새-worker-로-띄운다)).
 맡긴 작업은 다른 저장소의 것이어도 머지한 자리에서 정리하고, 다른 세션이 띄운 것은 건드리지 않는다.
 자동 머지, 최신화 생략, 마지막 PR 판정, 배포 뒤 할 일 같은 설정과 판정은 [`references/cleanup.md`](references/cleanup.md) 가 소유한다.
 

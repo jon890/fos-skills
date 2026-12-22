@@ -1,6 +1,6 @@
 # 4. 띄우기
 
-Claude worker 는 시작과 후속 지시를 보낼 때 지시서와 지시서가 절대경로로 가리킨 로컬 파일을 워크트리의 `.orch/worker-specs/` 에 복사한 뒤 그 사본 경로를 첫 지시 줄에 넣는다. 원본 경로도 정리 명령을 위해 같은 줄에 남긴다. Orca `worker-start` 가 Claude 의 `--add-dir` 실행 인자를 받지 않아, 워크트리 밖 지시서를 읽을 때 확인 창이 뜨지 않게 하는 방법이다. 지시서가 `.orch/data/`, `.orch/from-workers/`, `.orch/specs/` 를 상대 경로로 적었으면 주 checkout 의 orch 폴더 절대경로로 바꾼 뒤 같은 규칙으로 처리한다. 워크트리에는 git 이 무시한 그 폴더가 없어 상대 경로로는 파일을 열지 못하기 때문이다. 복사에 실패하면 경고하고 원본 경로로 띄운다. 이 폴더는 git 이 무시하며 같은 워크트리에서 resume 할 때도 남는다.
+`launch-worker` 는 띄울 때 공통 규칙을 합친 문서를 저장하고, 시작과 후속 지시를 보낼 때 지시서와 지시서가 절대경로로 가리킨 로컬 파일을 워크트리의 `.orch/worker-specs/` 에 복사한 뒤 그 사본 경로를 첫 지시 줄에 넣는다. 원본 경로도 정리 명령을 위해 같은 줄에 남긴다. Orca `worker-start` 가 Claude 의 `--add-dir` 실행 인자를 받지 않아, 워크트리 밖 지시서를 읽을 때 확인 창이 뜨지 않게 하는 방법이다. 지시서가 `.orch/data/`, `.orch/from-workers/`, `.orch/specs/` 를 상대 경로로 적었으면 주 checkout 의 orch 폴더 절대경로로 바꾼 뒤 같은 규칙으로 처리한다. 워크트리에는 git 이 무시한 그 폴더가 없어 상대 경로로는 파일을 열지 못하기 때문이다. 공통 규칙과 지시서 사본을 쓰지 못하면 `거부:` 를 내고 띄우기를 멈춘다. 남은 워크트리는 원인을 고친 뒤 `--worktree` 로 이어 쓴다. 이 폴더는 git 이 무시하며 같은 워크트리에서 resume 할 때도 남는다.
 
 여러 worker 를 동시에 두면 **지금 묶인 run 하나에** 띄운다. 묶인 run 은 `run-current` 로 본다.
 새 run 을 만들면 코디네이터가 그쪽으로 옮겨 묶인다. 이전 run 의 메일도 코디네이터를 깨우지만 worker 는 묶인 run 에 띄운다.
@@ -34,20 +34,20 @@ codex 를 띄우기 전에 아래 「codex 준비 판정」 의 설정이 있는
 claude 를 띄우면 `launch-worker` 가 아래 「claude 프로필 준비 판정」 을 먼저 본다.
 
 **새 워크트리와 원격 브랜치 이어 받기(`--resume-remote`)는 `launch-worker` 가 만든다. `make-worktree` 를 직접 부르는 것은 6단계의 `--check` 뿐이다.**
-Orca 의 `--worktree new-top-level` 은 브랜치 이름을 `<git 사용자>/<워크트리 이름>` 으로 정해 지시서의 `브랜치:` 줄과 어긋난다.
+Orca 의 `--worktree new-top-level` 은 브랜치 이름을 `<git 사용자>/<워크트리 이름>` 으로 정해 지시서의 `branch` 와 어긋난다.
 어긋나면 worker 마다 이름을 바꾸거나 다른 원격 브랜치에 push 하고, 정리 스크립트는 이름을 추측해야 한다.
-`launch-worker` 는 `make-worktree` 로 지시서의 `브랜치:` 줄(형식은 [`spec-writing.md`](spec-writing.md))을 읽어 `origin/$BASE` 위에 그 이름으로 만들고,
+`launch-worker` 는 `make-worktree` 로 지시서의 `branch`(기존 줄 형식은 `브랜치:`)를 읽어 `origin/$BASE` 위에 그 이름으로 만들고,
 아래 「띄운 직후 확인」 의 exclude 와 로컬 설정 복사도 같이 한다.
 
-**`--spec` 의 첫 지시 줄은 `spec-line` 이 지시서의 경로와 `허락:` 줄(형식은 [`spec-writing.md`](spec-writing.md))로 만든다.**
-지시서 파일이 없으면 `launch-worker` 가 `허락:` 줄을 보기 전에 `지시서 파일이 없다` 로 거부하고, 정리가 옮긴 휴지통(`~/.Trash/orch-cleanup-<날짜>/`)에 같은 이름이 있으면 그 경로를 알린다. 그 파일을 원래 자리로 되돌려 다시 띄운다.
+**`--spec` 의 첫 지시 줄은 `spec-line` 이 지시서의 경로와 [허락 범위](spec-writing.md)(`permissions`, 기존 줄 형식은 `허락:`)로 만든다.**
+지시서 파일이 없으면 `launch-worker` 가 허락을 읽기 전에 `지시서 파일이 없다` 로 거부하고, 정리가 옮긴 휴지통(`~/.Trash/orch-cleanup-<날짜>/`)에 같은 이름이 있으면 그 경로를 알린다. 그 파일을 원래 자리로 되돌려 다시 띄운다.
 PR 이 머지되지 않았는데 가장 최근 dispatch 가 성공으로 끝나지 않은(띄우기 실패, `worker-stop` 으로 멈춤, 실패 보고, 버림) 워크트리는 정리가 치우지만 지시서는 남긴다. 같은 지시서로 다시 띄운다.
 
 **worker 는 `launch-worker` 로 띄운다.** 첫 지시 줄 만들기(`spec-line --require-permission`), 워크트리 만들기, `worker-start`, 띄운 직후 단계 확인을 한 명령으로 돈다.
 `worker-start` 를 직접 부르면 그 가운데 하나가 빠진다. 기존 Task 도 `launch-worker --spec <지시서> --repo <저장소> --task <Task>` 로 다시 띄운다. failed·blocked Task 는 `--retry-of <dispatch>` 를 함께 주고 ready Task 는 생략한다.
 옵션과 종료 코드는 스크립트 머리 주석이 소유한다.
-**`launch-worker` 는 워크트리를 만들기 전에 `spec-lint` 로 그 지시서와 `worker` 칸(옛 지시서는 `worker 선택:` 줄, 형식은 [`spec-writing.md`](spec-writing.md)), codex 의 `--model`, `--effort` 를 검사하고, 어긋나면 종료 코드 1, 4, 5 로 멈춘다.** 거부 조건과 종료 코드는 `launch-worker.ts` 머리 주석이 소유한다. 지시서를 고치는 것이 기본이다. 「할 일」 첫 줄의 `루프` 발견([`feature-loop.md`](feature-loop.md) 의 「루프를 쓸지 정한다」)도 같은 5 로 멈춘다. 붙일 보드 항목을 찾지 못한 `보드` 발견([`spec-writing.md`](spec-writing.md) 의 「붙일 보드 항목」)도 같다.
-**`보드` 발견은 `--lint-ack` 으로 넘기지 못한다.** 넘기면 워크트리 이름으로 따로 항목이 생긴다. 지시서 머리에 `보드 항목 id: <id>`, `보드 항목: 새로`, `보드 항목 없음: <이유>` 가운데 하나를 적고 다시 띄운다. 거부 메시지에 비슷한 열린 항목이 나오면 그 id 를 먼저 본다.
+**`launch-worker` 는 워크트리를 만들기 전에 `spec-lint` 로 그 지시서와 `worker` 칸(옛 지시서는 `worker 선택:` 줄, 형식은 [`spec-writing.md`](spec-writing.md)), codex 의 `--model`, `--effort` 를 검사하고, 어긋나면 종료 코드 1, 4, 5 로 멈춘다.** 거부 조건과 종료 코드는 `launch-worker.ts` 머리 주석이 소유한다. 지시서를 고치는 것이 기본이다. 루프 선택을 검사하는 `루프` 발견([`feature-loop.md`](feature-loop.md) 의 「루프를 쓸지 정한다」)도 같은 5 로 멈춘다. 붙일 보드 항목을 찾지 못한 `보드` 발견([`spec-writing.md`](spec-writing.md) 의 「붙일 보드 항목」)도 같다.
+**`보드` 발견은 `--lint-ack` 으로 넘기지 못한다.** 넘기면 워크트리 이름으로 따로 항목이 생긴다. 프론트매터의 `board` 에 `id`, `new: true`, `none: <이유>` 가운데 하나를 적고 다시 띄운다. 기존 줄 형식은 [붙일 보드 항목](spec-writing.md#붙일-보드-항목)의 옛 줄을 쓴다. 거부 메시지에 비슷한 열린 항목이 나오면 그 id 를 먼저 본다.
 단계가 맞지 않는 보드 발견만 있고 그 항목의 정리(finish)가 돌고 있으면 종료 코드 5 로 막지 않고 아래 띄우기 대기 목록에 넣는다. `--preflight` 와 원격 띄우기는 그대로 종료 코드 5 다. 정리가 돌지 않으면 발견 줄에 정리가 끝났는지 확인하라고 안내한다.
 먼저 띄운 지시서와 담당 경로가 겹치는 것처럼 의도한 겹침만 `--lint-ack "<이유>"` 로 넘긴다. 이유 없이 끄는 옵션은 없다. effort 가 `기본` 이면 `--effort` 를 주지 않는다.
 `$SPEC_FILE` 은 3단계의 지시서 경로, `$NAME` 은 새 worktree 이름이다. `$AGENT`, `$MODEL`, `$EFFORT` 는 2단계에서 고른 값이다. `--` 뒤는 `worker-start` 에 그대로 간다.
@@ -75,7 +75,7 @@ orch worker launch --spec "$SPEC_FILE" --name "$NAME" --base "$BASE"
 이미 있는 worktree 에 띄울 때는 `--worktree` 에 그 경로를 준다. 맨 경로와 `path:` 를 붙인 경로를 모두 받는다. 5단계의 후속 일과 worker 가 보낸 `ready:` 가 여기 해당한다.
 ### 원격 PR 브랜치를 이어 받을 때
 
-지시서의 `브랜치:` 가 이미 origin 에 있으면 `--resume-remote` 를 더한다.
+지시서의 브랜치가 이미 origin 에 있으면 `--resume-remote` 를 더한다.
 새 워크트리를 그 원격 브랜치의 최신 커밋에서 만들고 upstream 을 연결한다.
 이 옵션을 빼면 기존처럼 원격 브랜치가 있는 작업을 거부한다.
 원격 브랜치가 있는지와 이 옵션이 어긋나면 `launch-worker` 가 대기열에 넣기 전에 바로 거부하고, 옵션을 고친 다시 띄우기 명령을 stderr 에 낸다.
@@ -133,7 +133,7 @@ receipt 의 `blockedReason` 이 `agent-trust-workspace` 이면 실패가 아니�
 - `git -C "$REPO" status --short` 에 `worktrees/` 가 없다
 - 출력에 `COMMIT-CHECK-SKIP` 이나 `COMMIT-CHECK-FAIL` 이 없다. 있으면 아래 「한국어 커밋 검사」 를 따른다
 
-**사용자에게 띄웠다고 보고할 때, 「할 일」 첫 줄이 `루프 없이: <이유>` 인 worker 는 그 이유를 한 줄로 함께 적는다.** 예: 「`orch-log-typo` 를 루프 없이 띄웠다. 이유: 로그 오타만 고치는 버그 수정이다.」
+**사용자에게 띄웠다고 보고할 때, `loop.none` 으로 띄운 worker 는 그 이유를 한 줄로 함께 적는다.** 예: 「`orch-log-typo` 를 루프 없이 띄웠다. 이유: 로그 오타만 고치는 버그 수정이다.」
 이 한 줄은 [`user-report.md`](user-report.md) 가 채팅에 그대로 남기는 예외다.
 루프를 건너뛸지는 코디네이터가 정하고 스크립트는 이유가 타당한지 보지 않는다. 사용자가 보고에서 보고 바로잡게 하려는 것이다([`feature-loop.md`](feature-loop.md) 의 「루프를 쓸지 정한다」).
 
@@ -153,21 +153,21 @@ Orca 가 남기는 `.orca-worktree-trash` 는 Orca 가 관리하므로 지우지
 
 로컬 Codex worker 의 띄우기에 `SSH-AGENT-SHELL` 이 나오면 코디네이터의 에이전트 소켓을 그 워크트리에 저장했다. 새 Task 의 첫 지시 줄에도 사용법이 나온다. 기존 Task 를 다시 띄울 때는 이 줄의 사용법을 worker 에게 전달한다.
 
-지시서에서 정한 대상에 SSH 를 쓰는 일이면, 띄운 직후 worker 의 Codex 셸에서 아래 읽기 확인을 한다. `SSH_TARGET` 에는 지시서에서 정한 호스트나 SSH 별칭을 넣는다. 명령 하나에만 소켓을 넘기며, 셸에 소켓이 이미 있으면 그 값을 쓴다.
+원격 조회 일은 [`agent-selection.md`](agent-selection.md) 에 따라 Claude 로 고른다. `git push` 가 `Permission denied (publickey)` 로 막히면 worker 셸에서 아래처럼 소켓을 넘겨 다시 시도한다. 명령 하나에만 소켓을 넘기며, 셸에 소켓이 이미 있으면 그 값을 쓴다.
 
 ```bash
 SSH_AUTH_SOCK="${SSH_AUTH_SOCK:-$(git config --worktree --get orch.sshAgentSocket)}" \
-  ssh -o BatchMode=yes -o ConnectTimeout=5 "$SSH_TARGET" true
+  git push -u origin HEAD
 ```
 
-종료 코드 0 이면 접속과 인증이 됐다. 실패하면 같은 환경 변수 지정으로 `orch doctor` 를 돌려 셸에서 에이전트를 쓸 수 있는지 확인한다. 등록 목록 밖의 확인은 [조회 도구 규칙](#worker-가-직접-쓰는-조회-도구)에 따라 명령과 대상, 예상 결과를 ask 로 보낸다.
+다시 실패하면 같은 환경 변수 지정으로 `orch doctor` 를 돌려 셸에서 에이전트를 쓸 수 있는지 확인한다.
 
 ### worker 가 직접 쓰는 조회 도구
 
 코디네이터는 읽기 전용으로 확인한 도구를 저장소에서 `orch config set worker.readonly_tools '["service-inspect","logs-read"]' --json` 으로 등록한다.
 worker 는 `orch config get worker.readonly_tools` 에서 결과를 읽고 이름이 정확히 일치하는 도구의 읽기 전용 호출만 직접 한다. 키가 없거나 목록을 확인할 수 없으면 원격 명령은 ask 로 맡긴다.
 목록 밖의 ssh 나 원격 명령, 쓰기, 삭제가 필요하면 명령과 대상, 예상 결과를 `orch worker ask` 로 보낸다. 지시서의 원격 작업 허락만으로 직접 실행하지 않는다.
-이 규칙은 서버 원격 명령에만 쓴다. GitHub 의 push, PR 생성, 리뷰 회신, 댓글은 지시서의 `허락:` 줄이 정한다.
+이 규칙은 서버 원격 명령에만 쓴다. GitHub 의 push, PR 생성, 리뷰 회신, 댓글은 지시서의 `permissions`(기존 줄 형식은 `허락:`)가 정한다.
 등록 목록은 worker 의 작업 지침이다. 실행 권한은 기존 터미널 설정을 따르며, 쓰기도 가능한 범용 도구를 읽기 전용 도구로 등록하지 않는다.
 
 ### worker 의 docker 라벨

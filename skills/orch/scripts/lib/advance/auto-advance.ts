@@ -16,8 +16,6 @@ import { registeredRuns } from "../coordinator/loop.ts"
 import { eventNumbers, prStages, stagesOf } from "../board/milestones.ts"
 import { openRows, worktreeOf } from "../../core/movement.ts"
 import { confirmProblem } from "../spec/spec-confirm.ts"
-import { LIMITED_PAUSE_MS } from "../../core/step-ready.ts"
-import { workerLimitedAt } from "../worker/worker-limited.ts"
 import { appendStepLaunch, stepLaunches } from "./step-launches.ts"
 import { workerRows, worktreePaths } from "../worker/workers.ts"
 
@@ -107,8 +105,6 @@ export function checkAdvance(
   if (autoAdvance && item && ["doing", "wait"].includes(input.status!) && step?.mark === "auto") {
     const launches = stepLaunches(repo, id, step.key)
     input.launched = launches.length > 0
-    const limitedAt = workerLimitedAt()
-    input.limited = limitedAt !== null && Date.now() - limitedAt < LIMITED_PAUSE_MS
     input.busy = busyOf(repo, item, launches, opts.run)
     const views = new Map<string, BoardView[]>()
     input.evidence = parseEvidence(step.body).map((evidence) => {

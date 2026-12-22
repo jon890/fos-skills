@@ -23,7 +23,7 @@
 | `keep` | 지금 값을 둔다 | 모두 |
 | `none` | CI 가 없다고 확인받았다. `queue.allow_no_checks` 를 켠다 | 필수 CI 체크만 |
 
-- 상태 `choose`(후보 여럿, 근거끼리 다름)와 `hold`(조회 실패, 요금제 제한)는 `input` 이나 `keep` 을 받을 때까지 적용하지 않는다.
+- 상태 `choose`(후보 여럿, 근거끼리 다름)와 `hold`(조회 실패, 요금제 제한)는 `input`, `keep`, 또는 필수 CI 체크에 한해 `none` 을 받을 때까지 적용하지 않는다.
 - 고른 값이 orch 의 기본 동작(origin/HEAD, GitHub 규칙의 필수 체크)과 같으면 설정에 쓰지 않는다. 기준 브랜치가 origin/HEAD 와 다르면 `finish.base_branch` 에 쓰고, worker 워크트리도 그 브랜치에서 만들도록 `git remote set-head origin <브랜치>` 를 안내한다.
 - 검증 명령이 모듈마다 다르면 고른 모듈의 명령만, 둘 이상이면 `&&` 로 이은 한 줄을 입력받는다.
 - `changes` 는 `{ "op": "set", "path": "절.키", "value": 값 }` 이나 `{ "op": "unset", "path": "절.키" }` 목록이다. 제안의 "확인받으면 changes 에 넣는다" 와 정리 후보에서 고른 것만 넣는다.

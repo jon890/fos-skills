@@ -285,17 +285,16 @@ test("next 단계와 설정 오류, 깨진 보드, 사용법을 구분한다", a
   assert.equal((await c.run(["a", "b"])).status, 2)
 })
 
-test("머신의 마지막 사용 한도 알림 뒤 30분 안에는 자동 진행을 거절한다", async (t) => {
+test("최근 사용 한도 알림이 있어도 근거를 갖춘 자동 단계는 통과한다", async (t) => {
   const c = setup(t)
   mkdirSync(join(c.root, "machine"))
   const file = join(c.root, "machine/worker-limited.json")
   writeFileSync(file, JSON.stringify({ at: Date.now() }))
-  assert.equal((await c.run()).first, "AUTO-REJECT a 2 사용 한도 알림 뒤 30분이 지나지 않았다")
+  const result = await c.run()
+  assert.equal(result.status, 0)
+  assert.match(result.stdout, /안내: 지시서 프론트매터에 board: \{ id: "a", step: 2 \}/)
   c.put([c.item("2. [auto] 다음")])
   assert.equal((await c.run()).first, "AUTO-REJECT a 2 근거가 없다")
   c.put([c.item("2. [auto] 다음 (계획: missing)")])
   assert.equal((await c.run()).first, "AUTO-REJECT a 2 계획 파일이 없다")
-  c.put()
-  writeFileSync(file, JSON.stringify({ at: Date.now() - 30 * 60_000 }))
-  assert.equal((await c.run()).status, 0)
 })

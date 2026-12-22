@@ -25,7 +25,7 @@ PR 이 머지될 때까지 같은 worker 가 이어 받아야 하면 자동 rele
 
 **`launch-worker.ts` 로 띄운 worker 의 끝난 터미널은 옵션 없이 알아본다.** 기록이 없는 터미널(사람이 연 것)은 그대로 남긴다. 조건은 `scripts/cleanup/steps/worktrees.ts` 파일 맨 위 설명의 「코디네이터가 띄운 터미널」 과 「PR 없이 끝난 워크트리」 가 소유한다.
 
-**코디네이터가 그 워크트리가 자기 worker 것이고 사용자가 쓰지 않는다는 것을 알면 `orch cleanup sweep --run "$RUN_ID" --close-own-taken-over` 로 닫는다.**
+**코디네이터가 그 워크트리가 자기 worker 것이고 사용자가 쓰지 않는다는 것을 알면 `orch cleanup sweep --run "$RUN_ID" --close-own-taken-over --apply` 로 닫는다.**
 옵션은 `--run` 과 함께 줄 때만 동작하고, 소유 확인에서 빼는 조건은 `scripts/cleanup/steps/worktrees.ts` 파일 맨 위 설명의 「넘겨받은 터미널」 이 소유한다.
 `finish-pr.ts` 와 `merge-with-finish.ts` 는 스스로 이 옵션을 더하지 않는다. `queue.sweep_args` 에 두면 머지 큐의 정리에 넘어가고, Run 이 없으면 옵션을 빼고 경고한다.
 
@@ -68,7 +68,7 @@ orch queue stop --pid <pid>
 `orch queue stop` 은 다른 Run 의 PR 까지 든 큐를 끄므로 메인 Run 만 부른다. 메인이 아닌 Run 은 `NOT-MAIN` 으로 거절된다.
 `orch queue stop` 은 잠금 파일의 pid 가 지금 이 저장소의 머지 큐일 때만 SIGTERM 을 보낸다. 잠금의 시작 시각과 명령줄이 달라졌거나, `--pid` 가 잠금과 다르거나, 다른 저장소의 큐면 거절한다.
 머지 큐는 신호를 받으면 잠금, 차례 기록, 실행권을 정리하고 끝난다. 기다리던 큐(`QUEUE-WAIT`)는 그 뒤 차례를 잡는다. 확인 규칙과 출력은 `queue/queue-stop.ts` 파일 맨 위에 설명한다.
-머지를 보류할 PR 은 Draft 로 둔다. 머지 전 검사는 Draft 를 `HOLD` 로 알리고 머지 큐와 루프는 Ready 로 바뀔 때까지 기다린다.
+머지를 보류할 PR 은 Draft 로 둔다. 머지 큐는 Draft PR 에 `GATE-HOLD` 와 `STOP` 을 내고 다음 PR 로 간다. 직접 건 PR 은 Ready 로 바꾼 뒤 다시 건다. 루프의 자동 머지는 틱마다 다시 확인한다.
 
 **업무의 마지막 PR 인지는 마무리(`finish-pr.ts`)가 배포를 확인한 뒤 스스로 판정한다. 코디네이터가 PR 마다 `!` 를 정하지 않아도 된다.**
 판정 규칙은 아래 「마지막 PR 판정」 이 소유한다. 판정을 덮어야 할 때만 표시를 붙인다.
@@ -109,7 +109,7 @@ orch queue merge 101 102 103!
 
 출력 줄(`FINISH-STARTED`, `MERGED`, `STOP`, `CONFLICT`, 끝 줄 `QUEUE-DONE`/`QUEUE-HELD`)은 `merge_queue.ts` 와 `merge-with-finish.ts` 머리 주석이 소유한다. 진행 줄은 `--full` 이다.
 
-저장소마다 다른 값(배포 워크플로, 업무 번호 정규식, 업무 완료 명령, 보드 파일)은 코디네이터가 `orch config set` 으로 `finish` 절에 둔다. 예를 들어 `orch config set finish.deploy_workflow deploy.yml finish.deploy_branch main` 으로 배포 설정을 함께 바꾼다. 항목은 [`overlay.md`](overlay.md) 가 소유한다.
+저장소마다 다른 값(배포 워크플로, 업무 번호 정규식, 보드 파일)은 코디네이터가 `orch config set` 으로 `finish` 절에 둔다. 업무 완료 명령은 `.orch/hooks/after-deploy.ts` 에 둔다. 항목과 예시는 [`overlay.md`](overlay.md) 가 소유한다.
 **머지 큐에 매번 붙이는 옵션(필수 체크, 합친 사본 검사, 문서 glob, 머지 방식, 최신화 규칙, 정리 인자)은 같은 파일의 `queue` 절에 둔다.** `merge-with-finish.ts` 가 명령줄에 없는 옵션을 그 절에서 채운다. 오버레이에서 옵션을 옮겨 적다 하나씩 빠뜨리는 일을 막는다.
 
 **머지 큐가 끝나면 `notify-conflicts.ts` 로 열린 PR 가운데 base 와 충돌하는 것을 찾는다.** 앞 PR 의 머지로 생긴 충돌은 그 PR 의 worker 가 모른 채 끝나, 머지 큐에 넣은 뒤에야 `STOP` 으로 드러난다.
@@ -119,7 +119,7 @@ orch queue merge 101 102 103!
 orch queue conflicts --base "$BASE"
 ```
 
-`STOP` 줄이 나오면 그 PR 에서 멈춘 것이다. 이유를 읽고 고친 뒤 남은 PR 만 다시 준다. 이미 MERGED 인 PR 은 건너뛴다.
+`STOP <PR>` 은 그 PR 이 큐에서 빠졌다는 뜻이다. 이유를 고친 뒤 그 PR 만 다시 건다. `--stop-on-hold` 로 큐 전체가 멈췄으면 뒤에 남은 PR 도 다시 건다.
 
 **base 와 충돌하는 PR 은 큐를 멈추지 않는다.** update-branch 가 충돌로 실패하거나 mergeable 이 `CONFLICTING` 이면 `CONFLICT <PR> <이유>` 를 찍고 그 PR 만 빼고 뒤 PR 을 이어 머지한다.
 해당 Run 에 `QUEUE-CONFLICT` 메시지가 가고, 그 PR 의 worker 에게 base 를 합치라고 보내는 일은 루프의 충돌 처리와 `notify-conflicts.ts` 가 한다.
@@ -135,7 +135,7 @@ orch queue merge --chain 101,102 101 102 103
 **보류한 PR 은 큐를 멈추지 않는다(기본).** 체크 실패, 미해결 리뷰 스레드처럼 조건에 못 미친 PR 은 `STOP` 줄을 찍고 그 PR 만 빼고 다음 PR 로 간다. 끝 줄이 `QUEUE-DONE` 대신 `QUEUE-HELD <번호...>` 이고 종료 코드는 1 이다.
 뒤 PR 이 앞 PR 에 기대면 `--chain` 으로 묶는다. 첫 보류에서 멈추려면 `--stop-on-hold` 를 준다.
 뺀 PR 과 이유는 차례 기록(`state/queue-turn/<pid>.json`)의 `held` 에 남고, 상주 루프가 `state/loop.log` 에 `QUEUE-DROPPED #<PR> pid <pid>: <이유>` 한 줄로 옮긴다.
-worker 가 고쳐야 하는 보류(미해결 리뷰 스레드, 통합 테스트 기록 누락, 합친 사본 검사 실패)는 큐가 그 PR 의 살아 있는 worker 에게 이유를 보낸다. Run 은 정리 인자의 `--run` 이다. 체크 실패와 충돌은 루프의 CI 감시와 충돌 처리가 보내므로 큐는 보내지 않는다.
+큐는 미해결 리뷰 스레드, 통합 테스트 기록 누락, 마이그레이션 번호 충돌, 비공개 낱말, 새 계획 폴더를 해당 PR 의 살아 있는 worker 에게 알린다. Run 은 정리 인자의 `--run` 이다. 체크 실패와 충돌은 루프의 CI 감시와 충돌 처리가 보낸다.
 
 **차례 PR 이 base 를 합친 뒤 CI 를 기다려야 하면, 그동안 겹치지 않고 준비된 뒤 PR 을 먼저 머지한다.** `--require-up-to-date` 와 `--up-to-date-when overlap` 일 때만 한다.
 먼저 머지하는 PR 은 묶음(`--chain`)에 들지 않았고, 필수 체크가 이미 모두 통과했고, 최신화가 필요 없고, 차례 PR 과 단위가 겹치지 않는 PR 이다. 겹치는 PR 을 먼저 머지하면 차례 PR 이 다시 뒤처져 방금 돌린 CI 가 쓸모없어진다.
@@ -153,7 +153,7 @@ PR 마다 하는 확인(HEAD 고정, 필수 체크가 모두 나타난 뒤 대�
 통과하면 `GATE-OK <PR>`, 걸리면 `GATE-FAIL <PR>` 과 걸린 이유를 한 줄씩 낸다(종료 코드 0, 1). 판정은 머지 큐와 같은 함수가 하므로 큐가 멈출 이유를 큐에 걸기 전에 안다.
 검사 시작이나 대기 뒤에 PR 이 이미 머지된 경우에는 `GATE-MERGED <머지 커밋>` 을 내고 종료 코드 0 으로 끝난다.
 리뷰 조건은 리뷰 댓글의 문구를 보지 않는다. 지금 HEAD 의 리뷰 체크 success 나 믿는 봇의 영수증만 센다([자동 머지 리뷰 조건](overlay.md#자동-머지-리뷰-조건)). 조건의 정확한 뜻은 `scripts/core/auto-merge.ts` 머리 주석의 「judgeReview」 가 소유한다.
-머지 전 검사는 지시서·PR 본문·보드에서 찾은 보류와 보류 조회 실패를 각각 `HOLD <이유>` 줄로 낸다. 지시서 조회 실패에는 경로와 파일 접근 오류, 형식 오류 또는 누락된 의존 모듈을 표시한다. 보류 자체는 gate 의 종료 코드를 바꾸지 않는다. 지시서나 본문의 보류 이유에 비공개 낱말이 있으면 그 줄의 위치를 쓴다.
+머지 보류는 PR 을 Draft 로 바꿔 표시한다. Draft 와 Draft 의 리뷰 대기는 `HOLD <이유>` 줄로 알리고, 이 줄 자체는 머지 전 검사의 종료 코드를 바꾸지 않는다.
 `--wait` 는 체크를 기다린다. 믿는 봇을 설정했고 남은 이유가 봇 리뷰뿐이면 `--review-timeout`(기본 20분)까지 리뷰도 기다린다.
 기다리기 전에 기준 브랜치와 충돌이 확인되면 충돌 파일을 내고 종료 코드 1 로 끝난다. 대기 중 앞 HEAD 에 기준 브랜치만 합친 커밋이 올라오면 새 HEAD 의 체크와 리뷰를 기다린다. 그 밖의 HEAD 변경은 종료 코드 1 이다.
 한 실행의 대기 상한은 `--max-wait`(기본 540초)다. 전체 한도에 도달하거나 봇 리뷰 대기 한도를 넘기면 `GATE-PENDING <PR>` 과 현재 진행 상태를 내고 종료 코드 3 으로 끝난다. 같은 명령을 전경으로 다시 실행한다. 전체 한도에서 멈췄다면 같은 HEAD 의 누적 대기를 이어 간다. 체크 자체가 실패하거나 체크 대기 한도를 넘기면 종료 코드 1 이다.
@@ -161,9 +161,8 @@ GitHub API 사용 한도에 걸리면 `GATE-PENDING <PR>` 과 초기화 시각�
 GitHub 에 연결하지 못해도 `GATE-PENDING <PR>` 과 재실행 안내를 낸다. `--wait` 는 전체 대기 한도 안에서 조회를 다시 시도한다.
 리뷰 중인지는 봇의 대기 중 리뷰, Codex 요약 댓글의 `codex-review-state`, 👀 반응으로 확인한다. 막는 지적이 모두 지금 HEAD 보다 앞 커밋에 있고 HEAD 영수증이 없으면 [새 HEAD 에 재리뷰를 요청한 뒤](overlay.md#믿는-리뷰-봇의-영수증) 기다린다.
 기다리는 동안 1분마다 `CHECK-WAIT` 나 `REVIEW-WAIT` 줄로 몇 분째 무엇을 기다리는지 낸다. 앞 커밋의 리뷰를 인정하는 기준은 `scripts/lib/review/review-bot.ts`의 `judgeTrustedBotReviews`가 정한다.
-worker 는 준비됨을 보내기 전에 이 명령을 통과해야 한다(공통 지시서). Draft 와 Draft 에서 끝나지 않은 리뷰는 `HOLD` 로 알린다. `--wait` 는 Draft 에서 CI 를 기다리고, 리뷰 요청과 감시는 루프가 맡는다. 머지 큐는 Draft 에서 `GATE-HOLD` 로 멈춘다. `GATE-OK` 와 `HOLD` 가 함께 나오면 이유를 모두 `orch worker report --ready <PR> --body` 에 적어 보낸다. 실제 머지는 보류와 조회 실패가 해소된 뒤에 한다. 옵션과 출력은 `scripts/queue/gate.ts` 파일 맨 위에 설명한다.
+worker 는 준비됨을 보내기 전에 이 명령을 통과해야 한다(공통 지시서). `--wait` 는 Draft 에서 CI 를 기다리고, 리뷰 요청과 감시는 루프가 맡는다. `GATE-OK` 와 `HOLD` 가 함께 나오면 `orch worker report --ready <PR> --body "<보류 이유>"` 로 보낸다. Ready 로 바꾼 뒤 머지할 수 있다. 옵션과 출력은 `scripts/queue/gate.ts` 파일 맨 위에 설명한다.
 
-`HELD <PR> <이유>` 줄(`--full` 은 `보류`)의 PR 은 겹친 PR 이 머지된 뒤 다시 돌린다. ready 로 바꾼 PR 은 `READY <PR>` 이다. base 와 충돌하는 PR 은 그 worker 에게 base 를 합치게 한다.
 
 #### 사용자가 반영하지 않기로 한 봇 지적
 
@@ -382,7 +381,7 @@ orch queue merge 101 '102:./bin/backup-db.sh orders "before-pr-$PR"' 103
 출력은 `<로그 폴더>/finish-<PR>.out` 에 쌓이고 마지막 줄이 `FINISH-DONE` 이나 `FINISH-FAIL` 이다. 깨어날 때마다 그 줄을 본다.
 이 로그는 `orch queue merge` 가 신호 없이 띄워 지금 출력 그대로다. `FINISH-FAIL` 의 이유는 그 앞의 진행 줄에 있다. `orch queue finish <PR>` 로 직접 부르면 기본 출력이 `LAST-PR <마지막|중간>` 과 이유를 붙인 `FINISH-FAIL <이유>` 다.
 `FINISH-FAIL` 이면 출력의 이유를 읽고 [`user-report.md`](user-report.md) 대로 사용자에게 알린다. 배포 실패나 업무 번호 없음처럼 사람이 정해야 하는 것은 스크립트가 다시 시도하지 않는다.
-머지 큐가 `STOP` 으로 멈춘 뒤 남은 PR 만 다시 걸어도 같은 PR 의 마무리는 겹쳐 돌지 않는다.
+큐에서 빠진 PR 을 `STOP` 의 이유를 해결한 뒤 다시 걸어도 같은 PR 의 마무리는 겹쳐 돌지 않는다.
 
 ### 배포 뒤 할 일
 
@@ -396,11 +395,11 @@ orch queue merge 101 '102:./bin/backup-db.sh orders "before-pr-$PR"' 103
 orch followup done "$PR" --note "$NOTE"
 ```
 
-`PR` 은 PR 번호, `NOTE` 는 확인 결과 한 줄이다. 끝내면 처음 마무리와 같은 옵션(보드, 마지막 PR 표시 같은 것)으로 그 PR 의 마무리를 다시 띄워(`FINISH-STARTED`) 남겼던 워크트리와 브랜치, worker 반환 파일(`from-workers/pr-<PR 번호>/`)을 지우고 지시서 정리, 업무 완료, 보드 done 까지 간다. 정리 도구는 항목이 끝나면 남겼던 지시서를 지운다. 확인이 실패하면 끝내지 않고 고칠 일을 새 worker 로 맡긴다.
+`PR` 은 PR 번호, `NOTE` 는 확인 결과 한 줄이다. 끝내면 처음 마무리의 옵션(보드, 마지막 PR 표시 등)으로 마무리가 다시 돌아(`FINISH-STARTED`) 남겨 둔 지시서를 정리하고 업무와 보드 항목을 완료한다. 확인이 실패하면 항목을 열어 두고 고칠 일을 새 worker 에게 맡긴다.
 
 ## 정리
 
-**정리는 `cleanup-sweep.ts` 가 한다.** `merge_queue.ts` 가 모든 PR 을 머지한 뒤 `--apply` 로 부르고, 상주 루프(`orch-loop.ts`)가 틱마다 `--remote-branches` 와 함께 부른다.
+**정리는 `cleanup-sweep.ts` 가 한다.** 머지 큐가 끝날 때 `--apply` 로 부르고, 상주 루프가 틱마다 `--remote-branches` 와 함께 부른다. `--stop-on-hold` 로 큐가 중단되면 완료 시 정리는 다음 실행에 맡긴다.
 **사용자가 정리하라고 말하지 않아도 상주 루프가 돈다.** 끝난 워크트리, 터미널과 Dispatch, 로컬 브랜치를 사용자 지시를 기다리며 남겨 두지 않는다.
 로컬 브랜치가 없는 원격 브랜치는 `--remote-branches` 로 지운다. 직접 머지한 PR 과 다른 PR 에 합쳐 닫힌 PR 의 원격 브랜치가 여기 든다.
 `orch cleanup sweep` 은 마지막 수정 시각부터 보존 기한이 지난 파일을 보여 준다. `--apply` 를 주면 `--trash` 로 지정한 휴지통 폴더로 옮긴다. 상주 루프도 같은 명령으로 정리한다.
@@ -454,7 +453,9 @@ orch queue merge --sweep-arg --kill-holders 101 102
    공통 지시서, 결정 기록, 인수인계 문서, 진행 중 작업의 문서는 남긴다.
    사용자 미리보기 폴더(`.orch/previews/`)는 정기 정리와 `orch cleanup handoff` 가 같은 기한 규칙으로 옮긴다. 눌린 뒤 기한이 지난 승인 카드는 이때 닫히고 `APPROVAL-EXPIRED <카드 id> <Run> <제목>` 줄이 나온다. 상주 루프는 이 줄을 그 카드의 Run 에 모아 보내는 알림으로 옮긴다. 이름이 끝나지 않은 보드 항목(done 이 아닌 항목)의 id 로 시작하는 `.orch` 바로 아래 파일과 미리보기 폴더는 두 정리 모두 옮기지 않는다. 규칙은 [`overlay.md`](overlay.md) 의 「작업 산출물의 자리와 지우는 때」 가 소유한다
 
-**다음 PR 은 새 worker 로 띄운다.** 계획이 PR 여럿이면 앞 PR 이 MERGED 인 것을 확인한 뒤 코디네이터가 뒤 PR 의 지시서를 쓴다. 지시서는 PR1 한 개만 맡기는 규칙([`spec-writing.md`](spec-writing.md))으로 쓰고, 앞 PR 의 결과가 뒤 PR 의 전제가 되면 그 내용을 지시서에 적는다.
+### 다음 PR 은 새 worker 로 띄운다
+
+계획이 PR 여럿이면 앞 PR 이 MERGED 인 것을 확인한 뒤 코디네이터가 뒤 PR 의 지시서를 쓴다. 지시서는 PR 하나만 맡기고 앞 PR 의 결과가 전제라면 그 내용을 적는다([지시서 쓰기](spec-writing.md)).
 worktree 는 재사용하지 않고 새로 만든다. 앞 PR 의 워크트리와 로컬 브랜치는 위 정리가 지우고, `launch-worker --repo --name` 이 원격을 갱신한 뒤 `origin/<기준 브랜치>`(앞 PR 이 머지된 최신) 위에 새 브랜치로 워크트리를 만든다. 앞 worker 의 터미널은 이미 닫혔으므로 이어 쓰지 않는다. 브랜치 이름은 앞 PR 과 다르게 한다.
 앞 PR 이 머지되지 않고 닫혔으면 뒤 지시서를 쓰지 않고 [`user-report.md`](user-report.md) 대로 사용자에게 알린다. 충돌과 리뷰 반영은 PR 을 만든 worker 가 이어 받으므로 이 규칙의 대상이 아니다.
 
@@ -503,7 +504,7 @@ fi
 거부하는 경우와 전제는 스크립트 머리 주석이 소유한다. squash 머지로 거부되면 `--merged-head` 를 주고(아래), PR 이 `MERGED` 인 것을 확인했으면 사용자에게 묻지 않고 지운다.
 **워크트리를 쥔 것이 자식 없는 Orca 기본 셸(「Terminal 1」 같은 에이전트 없는 로그인 셸)뿐이면 스스로 그 터미널을 닫고 지운다.** 끝난 worker 의 워크트리에서만 닫고, 에이전트 터미널, 살아 있는 dispatch 의 터미널, 자식이 있는 셸, worker 기록이 없는 워크트리의 셸(사람이 연 셸일 수 있다)은 남긴다. 커밋 안 된 변경처럼 어차피 거부할 워크트리면 셸을 닫기 전에 거부한다. 판정은 `scripts/lib/cleanup/idle-shells.ts` 한 곳이 소유하고 `cleanup-sweep.ts` 도 같은 판정을 쓴다.
 거부되면 먼저 그 worker 터미널을 닫고 `--wait 30` 을 붙여 다시 돌린다.
-거부 줄의 pid 가 끝난 dispatch 의 것이면 `orch cleanup sweep --kill-holders` 로 끈다. 위 판정이 「끝남」 인 워크트리(PR MERGED, PR 없이 끝남)의 남은 프로세스만 끈다. lsof 로 직접 찾아 끄지 않는다.
+거부 줄의 pid 가 끝난 dispatch 의 것이면 `orch cleanup sweep --kill-holders --apply` 로 끈다. 위 판정이 「끝남」 인 워크트리(PR MERGED, PR 없이 끝남)의 남은 프로세스만 끈다.
 
 ```bash
 orch cleanup worktree "$WORKTREE" --delete-branch
@@ -610,11 +611,11 @@ orch cleanup sweep --repo "$REPO" --run "$RUN_ID" --remove-kept "$WORKTREE" --ap
 
 ### 작업 산출물 정리
 
-끝난 작업의 큐 로그, 지시서, 오래된 orch 폴더와 미리보기, 지난 csv·tsv 는 `handoff-cleanup.ts` 가 휴지통 폴더로 옮긴다. 옮긴 파일은 되살릴 수 있다. 큐의 `.out` 로그와 짝인 pid 에는 위 보존 기한과 상태 확인 규칙을 적용한다. 이 명령의 `--queue-days` 는 `cleanup.queue_days` 보다 우선한다.
+`orch cleanup handoff` 는 정리 대상 파일을 되살릴 수 있는 휴지통 폴더로 옮긴다. 큐의 `.out` 로그와 짝인 pid 에는 위 보존 기한과 상태 확인 규칙을 적용한다. 이 명령의 `--queue-days` 는 `cleanup.queue_days` 보다 우선한다.
 `from-workers/` 에는 worker 가 돌려주는 파일만 둔다(자리는 [`replying.md`](replying.md) 의 「인계 파일을 둔다」). 명령 이름 `orch cleanup handoff` 와 설정 키 `cleanup.handoff_days` 는 바꾸지 않았고 이 폴더를 본다. PR별 산출물은 `from-workers/pr-<PR 번호>/` 에 둔다. `orch queue finish` 가 MERGED 를 확인하면 그 폴더를 바로 휴지통으로 옮긴다. 휴지통 이동만 실패하면 원본을 남기고 경고한 뒤 다른 마무리는 계속한다.
-`orch cleanup handoff --apply` 는 정기 정리와 같은 규칙으로 `from-workers/` 를 옮긴다. 규칙은 [`overlay.md`](overlay.md) 의 「작업 산출물의 자리와 지우는 때」 가 소유한다. `data/` 는 이 명령이 보지 않고 정기 정리가 보드 항목으로 판정한다.
+코디네이터 터미널에서 `orch cleanup handoff --apply` 를 부르면 현재 Run 을 자동으로 채워 그 Run 의 지시서, PR 본문과 정리할 미리보기를 옮긴다. 핸들러에서 부를 때는 입력의 `run` 을 `--run` 으로 넘긴다.
 **사용자에게 묻지 않고 `--apply` 로 옮긴다.** 휴지통 폴더라 되살릴 수 있다. 판정 조건과 옵션은 스크립트 머리 주석이 소유한다.
-**코디네이터와 핸들러는 `--run` 을 준다.** 그 Run 의 Task 가 쓴 지시서와 PR 본문만 옮겨 다른 세션의 산출물을 건드리지 않는다.
+Run 범위의 명령은 `from-workers/` 와 큐 로그를 남긴다. 상주 루프의 정기 정리가 이 둘과 `data/` 의 보존 기한을 확인한다. 지난 CSV 와 TSV 는 Run 없이 실행한 `orch cleanup handoff --apply` 가 옮긴다. 자세한 기준은 [작업 산출물의 자리와 지우는 때](overlay.md#작업-산출물의-자리와-지우는-때)를 따른다.
 최근 dispatch 가 성공으로 끝나지 않아 다시 쓸 지시서와 띄우기 대기열의 지시서는 PR 본문과 함께 남긴다.
 
 #### 옛 handoff 폴더 옮기기
@@ -628,7 +629,6 @@ worker 반환 자리를 `handoff/` 에서 `from-workers/` 로 바꾼 뒤로 어�
 - 옮긴 뒤 옛 폴더가 다시 생기면 같은 방법으로 옮기고 `LEGACY-HANDOFF-REAPPEARED` 경고 한 줄을 낸다. 옛 공통 지시서로 띄운 worker 가 옛 자리에 쓴 경우다. 옮기지 못한 파일이 남은 경우는 경고 없이 다음 정리가 다시 옮긴다.
 - 이미 보낸 질문이나 PR 이 가리키는 옛 경로를 `board approval add --preview`, `worker report`, `worker ask`, `request send --body-file` 에 주면, 남긴 대응으로 새 경로를 알리며 2 로 끝난다.
 - 저장소의 공통 지시서 파일과 오버레이에 옛 `handoff/` 줄이 남으면 `orch doctor` 가 `HANDOFF-RETIRED` 로 알린다. 옛 사본이면 [정리 절차](overlay.md#공통-지시서-사본-정리)를 따르고, 저장소가 적은 줄이면 `from-workers/` 로 고친다.
-`tick` 이나 `after-cleanup` 핸들러에서 부르면 입력의 `run` 을 넘긴다. 큐 로그, 폴더, csv 는 Run 에 묶을 수 없어 `--run` 없이 사용자가 직접 돌릴 때만 옮긴다.
 
 ```bash
 orch cleanup handoff --apply

@@ -31,10 +31,10 @@
 | spec-lint | `## spec-lint` 절에 코디네이터 소유 경로, 소유 계약, 금지 문구, 추가 전용 폴더(PR 마다 새 파일만 더해 겹침 검사에서 빼는 폴더, 예: `.changelog/fragments/`). 형식은 `scripts/spec/spec-lint.ts` 머리 주석. 오버레이가 가리키는 경로는 `--check-overlay` 가 `origin/<base>` 와 대조한다 | 2 |
 | 공부 후보 | 사용자가 고른 후보를 글로 쓸 스킬 이름과 글이 놓일 저장소. 없으면 글을 쓸 때 어디에 쓸지 묻는다. 절차는 [`study-candidates.md`](study-candidates.md) | - |
 | 진행 보드 | 보드 파일 위치 | 4, 7 |
-| 머지 뒤 마무리 | `<repo>/.orch/config.json` 의 `finish` 절. gh 호스트, Run id, 배포 워크플로 파일과 브랜치, 업무 번호를 PR 제목에서 뽑는 정규식, 업무 완료 명령 틀, 보드 파일과 지시서 폴더. 키는 아래 표가 소유한다 | 7 |
+| 머지 뒤 마무리 | `<repo>/.orch/config.json` 의 `finish` 절에 gh 호스트, Run id, 배포 워크플로 파일과 브랜치, 업무 번호를 PR 제목에서 뽑는 정규식, 보드 파일과 지시서 폴더를 둔다. 업무 완료 명령은 `.orch/hooks/after-deploy.ts` 에 둔다 | 7 |
 | 산출물 정리 | 같은 파일의 `cleanup` 절. 함께 정리할 미리보기 폴더, 보드 파일, 휴지통 폴더, 기준 일수 | 7 |
 | Docker 자원 | 같은 파일의 `docker` 절. 검사 스크립트가 띄우는 임시 컨테이너의 표식과 이름, 해시 태그로 쌓이는 이미지 이름. 판정은 [`cleanup.md`](cleanup.md) 의 「Docker 자원 반납」 이 소유한다 | 7 |
-| 머지 큐 기본 옵션 | 같은 파일의 `queue` 절. 머지 큐에 매번 붙일 필수 체크, 머지 전 명령, 합친 사본 검사, 문서 glob, 머지 방식 | 7 |
+| 머지 큐 기본 옵션 | 같은 파일의 `queue` 절에 필수 체크, 합친 사본 검사 시점(`verify_merged_when`), 문서 glob, 머지 방식을 둔다. 머지 전 명령은 `.orch/hooks/before-merge.ts`, 합친 사본 검사 명령은 `.orch/hooks/verify-merged.ts` 에 둔다 | 7 |
 
 ## 배포 뒤 확인 켜기
 
@@ -65,7 +65,7 @@ worker 의 공통 지시서는 `orch …` 만 쓴다. 그래서 Claude 가 아�
 ## 설정 바꾸기
 
 `config.json` 에는 기본값을 바꿀 키만 둔다. 모든 키의 현재 값, 기본값, 재정의 여부는 `orch config show --all` 로 본다.
-활성 키의 기본값과 설명은 orch 가 갱신하는 `.orch/config.reference.jsonc` 에서 읽는다.
+활성 키의 기본값과 설명은 orch 가 갱신하는 `.orch/config.reference.jsonc` 에서 읽는다. 머신 설정(`~/.config/orch/config.json`)은 `orch config set --machine <절.키> <값>` 또는 `orch config unset --machine <절.키>` 로 바꾼다.
 
 설정을 볼 때는 `orch config show` 나 `orch config get` 을, 바꿀 때는 `orch config set` 과 `orch config unset` 을 쓴다. 워크트리에서도 주 checkout 의 orch 루트에 있는 `config.json` 을 쓴다. 다른 저장소는 `--repo` 로 고른다. worker 는 공유 설정을 바꾸지 않고 필요한 변경을 코디네이터에게 요청한다.
 
@@ -87,7 +87,7 @@ orch config unset contracts.merge_command contracts.paths
 - `unset` 은 오타 키와 모르는 절도 지우고 빈 객체를 정리한다. 옛 명령 칸은 지우지 않고 `orch doctor migrate-hooks --apply` 로 옮긴다.
 - 경로는 점으로 나눈다. 점이 든 이름이나 목록 항목은 경로로 고르지 않고 윗 객체나 목록 전체를 `set --json` 으로 바꾼다. 중간 값이 이미 객체가 아닌 경우에는 그 윗 값을 먼저 고친다.
 - 성공 줄 `CONFIG-SET`, `CONFIG-UNSET` 은 이전 값을 보여 준다. 거절은 종료 코드 1, 인자 오류는 2 다. `set` 과 `unset` 은 잠금 안에서 다시 읽고 검사한 뒤 옆 파일을 이름 바꿔 저장한다.
-- 대부분의 값은 다음 틱에 반영된다. 살아 있는 루프의 `pipeline.tick_sec` 이나 `pipeline.slow_sec` 을 바꾸면 다시 시작하라는 안내가 나온다. `finish.run`, `finish.specs_dir` 은 루프를 `--run` 없이 띄운 경우에 다시 시작한다. 명령이 루프를 자동으로 다시 시작하지는 않는다.
+- 대부분의 값은 다음 틱에 반영된다. 살아 있는 루프의 `pipeline.tick_sec` 이나 `pipeline.slow_sec`, `board.task` 를 바꾸면 다시 시작하라는 안내가 나온다. `finish.run`, `finish.specs_dir` 은 루프를 `--run` 없이 띄운 경우에 다시 시작한다. 명령이 루프를 자동으로 다시 시작하지는 않는다.
 
 ## 마무리 설정 파일
 
@@ -141,16 +141,15 @@ orch config unset contracts.merge_command contracts.paths
 | `pipeline` | `digest_sec` | 안내성 루프 알림을 DIGEST 하나로 모아 보내는 주기(초)다. 양수이며 타이머 상한 이하이고 기본 1800 이다. `orch-loop.ts` 가 읽는다 |
 | `pipeline` | `stall_error_retries` | 저장소에 `worker-stalled` 핸들러가 없을 때 상주 루프가 모델 오류로 멈춘 worker 에게 멈춤마다 「계속 진행해」 를 보내는 최대 횟수다. 0 이상의 정수이고 기본 3 이며 0 이면 끄고 바로 코디네이터에게 알린다. 아래 `references/hooks.md` 의 「멈춘 worker 다시 시도시키기」 |
 | `pipeline` | `refresh_slots`, `refresh_worker_paths` | 상주 루프가 머지 차례 전에 뒤처진 PR 에 base 를 미리 합치는 최신화. 아래 「뒤처진 PR 미리 최신화」 |
-| `pipeline` | `enabled`, `docs_merge`, `after_queue_interval_sec`, `ci_missing_after_sec`, `update_behind_drafts` | `enabled`, `docs_merge`, `update_behind_drafts` 는 참거짓, 나머지는 0 이상의 유한한 수다. 아직 읽는 명령은 없다 |
 | `plugin` | `auto_update` | 기본은 true 다. false 면 그 저장소의 상주 루프가 fos-skills 새 버전을 확인하거나 이 머신의 설치본을 갱신하지 않는다. 다른 저장소의 루프에는 영향을 주지 않는다. 갱신에 성공한 설정 폴더에서는 설치 기록에 없고 실행 중 프로세스도 쓰지 않는 fos-skills 옛 버전 폴더를 바로 지우고, 지운 개수와 크기를 갱신 결과 아래 한 줄로 알린다. 판정은 machine-cleanup 의 플러그인 캐시 정리와 같다. 다만 갱신 전에 뜬 Claude 세션이 읽고 있을 수 있는 버전은 그 세션들이 끝날 때까지 남긴다. 버전마다 설치 기록에서 처음 빠진 것을 본 시각을 상태 폴더의 `plugin-cache-retired.json` 에 남기고, 그 시각이 가장 오래된 세션의 시작보다 앞선 버전만 지운다. 기록이 없던 폴더는 처음 본 시각에 빠진 것으로 본다. 갱신 직전 설치 기록이 가리키던 폴더는 옛 시각을 버리고 이번 갱신으로 빠진 것으로 다시 센다. 실행 중 프로세스나 세션 시작 시각을 확인하지 못하면 아무것도 지우지 않는다 |
-| `heavy` | `slots` | 동시에 실행할 일반 검사 수. 양의 정수다. 사용법은 [무거운 검사 대기열](heavy-checks.md)을 본다 |
+| `capacity` (머신 설정) | `slot_max` | 동시에 실행할 일반 검사 수. [무거운 검사 대기열](heavy-checks.md)이 사용법을 정한다 |
 | `heavy` | `exclusive`, `normal`, `light`, `wait_idle` | 비지 않은 JS 정규식 문자열 목록(빈 목록 허용)이다. `heavy-slot.ts` 가 읽는다. 사용법은 [`heavy-checks.md`](heavy-checks.md) 가 소유한다 |
 | `migrations` | `dirs`, `watch`, `before`, `blocked_after_sec` | SQL 예약 폴더, 모듈별 추가 감시 경로 목록(Java 예약 폴더), 자동 머지의 머지 전 명령, 막힘 알림 시간 |
 | `adr` | `dirs` | 이름에서 ADR 폴더로 가는 객체. `orch queue reserve --kind adr` 가 이 폴더에 이름을 예약한다. 번호 꼴은 다음 번호이고, 날짜 꼴(`ADR-YYYYMMDD-<설명>.md`)은 결정한 날이다. 폴더마다 번호가 따로이고 자동 머지는 읽지 않는다. 꼴은 `lib/pr/reservations.ts` 머리 주석의 ADR 번호가 소유한다 |
 | `contracts` | `merge_command`, `paths` | 계약 머리만 충돌한 PR 을 로컬에서 합쳐 push 하는 명령과 계약 파일 정규식. 아래 「계약 머리 자동 합치기」 |
 | `board` | `task` | 업무 도구 어댑터 객체. 아래 「업무 도구 설정」 을 따른다 |
 | `board` | `task_line` | 이름 붙은 캡처 `number` 가 있는 JS 정규식 문자열(`m`, `u`). `title` 캡처는 선택이다 |
-| `board` | `steps` | 띄울 때 만드는 보드 마일스톤 단계의 문자열 목록. 줄 앞 꼬리표 `[pr]`, `[merge]`, `[deploy]`, `[release]` 가 그 단계를 끝낼 사건이다. 없으면 `[pr] PR`, `[merge] 머지` 다. 규칙은 [`board.md`](board.md) 의 「마일스톤 단계」 가 소유한다 |
+| `board` | `steps` | 띄울 때 만드는 마일스톤 단계의 문자열 목록. 줄 앞 꼬리표 `[pr]`, `[merge]`, `[deploy]`, `[release]` 가 단계를 끝낼 사건이다. 기본 단계와 규칙은 [마일스톤 단계](board.md#마일스톤-단계)를 따른다 |
 | `board` | `auto_advance` | 자동 진행 여부. 기본은 `true` 이고 `false` 면 `STEP-READY` 와 자동 띄우기를 끈다. `[wait]` 는 깨우지 않고 시각 wait 는 그대로 끝낸다. `orch board auto-check` 가 거절하며 루프도 같은 값을 읽는다. boolean 이 아니면 설정 오류다 |
 | `board` | `wait_events` | 사건 대기 줄 `[wait: 사건 <이름>]` 의 확인 명령. 사건 이름에서 `{ "command": <비지 않은 문자열>, "timeout_sec": <1–600 정수, 기본 60> }` 로 가는 객체이고, 이름은 영문 소문자·숫자로 시작하는 영문 소문자·숫자·하이픈 32자 이하다. 명령은 주 checkout 에서 `sh -c` 로 돌고 0 이면 끝남, 1 이면 아직, 그 밖은 실패다. 동작은 [`board.md`](board.md) 의 「자동 진행 표시」 가 소유한다. 아래 「사건 대기 설정」 |
 | `board` | `done_after` | 보드 항목을 done 으로 바꾸는 사건. `merge`, `deploy`, `release` 중 하나이고 기본은 `merge` 다 |
@@ -275,7 +274,7 @@ orch 의 파일은 주 checkout 의 `.orch/` 아래에 둔다. 워크트리에�
 | `previews/` | 사용자가 볼 미리보기(승인 카드와 결정 질문 사본, content-preview 본문, `/report` 보고서) | 승인 카드는 `previews/<보드 항목 id>/`, 그 밖에는 자유 | 정기 정리와 `orch cleanup handoff` 가 같은 판정(`scripts/lib/cleanup/folder-retention.ts` 의 `previewCandidates`)으로 Run 과 상관없이 옮긴다. 카드가 그 폴더 안을 가리키면, 그 카드가 모두 쓰였거나(확인 통과) 거둬졌거나 다른 카드로 바뀌고 30분이 지난 뒤 옮긴다. 승인 버튼이나 고쳐 달라 버튼이 눌린 뒤 확인 단계를 거치지 않은 카드는 눌린 지 `cleanup.folder_days`(기본 3)일이 지나면 닫힌 카드로 보아 30분 대기 없이 옮기고, 카드도 닫는다(`cancelled`, 이유 `expired`). 지키는 카드가 없는 미리보기는 마지막으로 바뀐 뒤 `cleanup.folder_days`(기본 3)일이 지나면 옮긴다. 열린 카드와 기한 안의 카드가 가리키는 이름, `previews/.keep` 의 이름, 끝나지 않은 보드 항목(done 이 아닌 항목)의 id 와 같거나 `<id>-`, `<id>.`, `<id>_` 로 시작하는 이름은 남긴다. 보드 파일 본문에 이름이 적힌 것만으로는 지키지 않는다. 승인 파일을 읽지 못하면 남긴다. 보드 파일을 읽지 못하면 폴더는 남기고 기한이 지난 눌린 카드는 닫는다. 카드 기한은 `folder_days` 가 1보다 작아도 1일이다 |
 | `data/` | 여러 날 다시 돌리는 검증 도구와 그 기준값(모델 비교 자료 포함) | `data/<보드 항목 id>/` | 진행 중(`doing`) 또는 대기 중(`wait`)인 보드 항목과 이름이 같은 폴더, 사용 중인 승인 미리보기가 들어 있는 폴더는 남긴다. 그 밖의 폴더는 폴더와 하위 항목의 가장 늦은 수정 시각부터 `cleanup.handoff_days` 일이 지나면 휴지통으로 옮긴다. 보드, 승인 기록 또는 카드 보존 기간을 읽지 못하면 폴더를 남긴다. 직계 일반 파일은 기존 기한을 적용하고 심볼릭 링크는 남긴다 |
 | `knowledge/` | 맥락 문서 저장소로 넘길 지식 후보. `orch knowledge add` 만 쓴다([`knowledge-candidates.md`](knowledge-candidates.md)) | `<적은 날>-<해시 8자>.md` | 명령도 정기 정리도 지우지 않는다. 넘김이나 뺌으로 닫혀도 같은 주제 판정에 쓰여 남긴다. 묶음 진행 표시는 `state/knowledge.json` 에 둔다. 묶음 본문, 확인본, 보낸 본문은 `previews/knowledge-<묶음 키>/` 에 두고 위 `previews/` 규칙으로 옮긴다 |
-| `night-log/` | 밤사이 기록. `orch night add` 만 쓴다([`night-log.md`](night-log.md)) | `<YYYY-MM-DD>.md`. 날짜는 한국 시간 06시로 나눈다 | `orch night morning` 이 요약과 물을 것을 모두 카드로 올린 뒤 휴지통으로 옮긴다. 처리 전 기록과 읽지 못한 기록은 정기 정리도 `orch cleanup handoff` 도 옮기지 않는다. 아침 처리 카드의 미리보기는 `previews/night-log-<처리한 날짜>/` 에 두고 위 `previews/` 규칙으로 옮긴다 |
+| `night-log/` | 밤사이 기록. `orch night add` 만 쓴다([`night-log.md`](night-log.md)) | `<YYYY-MM-DD>.md`. 날짜는 한국 시간 06시로 나눈다 | `orch night morning` 이 요약은 HTML 보고서로, 물을 것은 보드의 결정 필요 항목으로 올린 뒤 기록을 휴지통으로 옮긴다. 처리 전 기록과 읽지 못한 기록은 정기 정리도 `orch cleanup handoff` 도 옮기지 않는다. 요약 미리보기는 `previews/night-log-<처리한 날짜>/` 에 두고 위 `previews/` 규칙으로 옮긴다 |
 | `queue/` | 머지 큐와 마무리 출력(`finish-<PR>.out`, `.pid`) | 지금 이름 규칙 | 든 PR 이 모두 머지되거나 닫히고 그 큐나 마무리가 끝났으면 `cleanup.queue_days`(기본 1)일 뒤. 열린 PR 과 실행 중인 것은 남긴다 |
 | `state/` | 상주 루프와 정리가 기억하는 것 | 지금 이름 규칙 | 띄우기 기록, 마무리 표시, GitHub 조회 로그만 기한 뒤. 대상과 기한은 [정리](cleanup.md#정리)의 보존 기한 표 |
 | `specs/` | 지시서와 `spec-common.md`, 지시서에 딸린 코디네이터 입력 | 지금 이름 규칙. 입력은 `specs/<지시서 이름>/`(파일 이름에서 `.md` 와 앞의 `spec-` 를 뗀 이름) | 워크트리 정리 때. 입력 폴더는 그 지시서를 옮길 때 함께 옮긴다. 워크트리 없이 남은 지시서는 PR 이 모두 머지됐으면 바로, 열린 PR, 살아 있는 worker, 대기 중인 배포 뒤 확인 어디에도 속하지 않으면 `cleanup.specs_days`(기본 3)일 뒤. `spec-common.md` 는 남긴다 |
@@ -457,10 +456,8 @@ P0, P1, P2 지적을 고친 커밋은 재리뷰를 받는다. 마지막 리뷰�
 해결했더라도 인정하려는 리뷰의 커밋과 같거나 그 뒤 커밋에 묶인 막는 지적이 있으면, 또는 커밋을 모르는 막는 지적이 있으면 인정하지 않는다. 같은 커밋을 다시 리뷰받아도 풀리지 않는다. 앞 리뷰의 커밋이 지금 PR 커밋 목록에 없으면(force-push 로 지웠다) 인정하지 않는다. 지금 HEAD 에서 봇 리뷰가 도는 중이면 그 결과를 기다린다. 앞 리뷰로 통과하면 `AUTO-MERGE-BASIS` 에 리뷰한 커밋과 `앞 리뷰 인정(재리뷰할 지적 없음)` 이 남는다.
 `reviewed_commit` 은 각 줄의 시작과 끝을 쓸 수 있는 JavaScript 정규식이다. 첫 번째 캡처 그룹에서 7~40자리 16진수를 읽고 영수증에 적힌 자리 전체를 현재 HEAD 와 비교한다. 리뷰에 달린 영수증은 GitHub 가 기록한 리뷰 커밋 전체도 현재 HEAD 와 같아야 한다.
 
-기준 브랜치를 합친 뒤에도 영수증은 갱신한 HEAD 를 가리켜야 한다.
 봇을 여러 개 등록하면 그중 하나의 유효한 영수증으로 통과한다. 지적을 남긴 봇마다 그 봇이 발행한 새 영수증이 필요하다.
-믿는 봇이 연 줄 댓글 스레드가 미해결이거나 그 봇이 지적을 남긴 뒤 현재 HEAD 의 새 영수증을 받지 못했으면 머지를 기다린다. GitHub 의 변경 요청과 영수증이 없는 의견 리뷰를 지적으로 읽는다.
-GitHub 는 스레드 해결 시각을 제공하지 않는다. 머지 전 검사는 스레드가 지금 해결됐는지와 영수증이 지적보다 늦게 달렸는지를 함께 확인한다.
+믿는 봇의 미해결 줄 댓글 스레드가 있으면 기다린다. P0, P1, P2 지적은 고친 커밋이나 그 뒤 커밋의 영수증이 있어야 풀린다.
 
 믿는 봇을 설정하면 `orch spec review <PR>` 와 `orch queue gate <PR>` 는 봇 리뷰를 기다리라고 안내한다. 별도 리뷰 worker 가 필요하면 `orch spec review <PR> --review-worker` 를 쓴다.
 

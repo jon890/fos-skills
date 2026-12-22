@@ -1737,6 +1737,39 @@ describe("붙일 보드 항목", () => {
     assert.match(line, /비슷한 열린 항목: req-a\(보드 항목 후보 보이기\)$/)
   })
 
+  test("새 지시서에서 기존 보드 항목을 연결하도록 안내하고, 자동 단계 번호를 함께 받는다", () => {
+    board([{ id: "mine", status: "doing", branch: "feat/other" }])
+    const file = join(specs, "auto-yaml.md")
+    const yaml = (fields: string) =>
+      write(
+        file,
+        [
+          "---",
+          "version: 1",
+          "kind: work",
+          "branch: feat/auto-guidance",
+          `common: "${join(specs, "spec-common.md")}"`,
+          "worker: {agent: codex, model: gpt-6.1-sol, effort: medium, row: impl-planned, reason: 테스트}",
+          `board: ${fields}`,
+          "loop: {none: 기존 동작을 조사한다}",
+          "permissions: []",
+          "---",
+          "# 자동 단계",
+          "## 할 일",
+          "기존 안내를 확인한다.",
+          "## 완료 기준",
+          "worker_done 첫 줄을 완료: 로 적는다.",
+          "",
+        ].join("\n"),
+      )
+
+    const unlinked = lint([yaml('{ none: "관련 항목 mine" }')])
+    assert.equal(unlinked.code, 1, unlinked.stdout)
+    assert.match(findings(unlinked.stdout).join("\n"), /`board\.none` 대신 `board\.id: mine`/)
+    const linked = lint([yaml('{ id: "mine", step: 2 }')])
+    assert.equal(linked.code, 0, linked.stdout)
+  })
+
   test("같은 브랜치의 항목이나 지시서 id, 새로 요청은 통과한다", () => {
     board([{ id: "mine", status: "doing", branch: "feat/found" }])
     assert.deepEqual(lint([boardSpec("found", "")]), { code: 0, stdout: "" })

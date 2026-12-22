@@ -34,6 +34,8 @@
 | `TAKEOVER-BUSY` | 다른 세션이 넘겨받는 중이다. 끝난 뒤 다시 부른다 |
 | `TAKEOVER-FAIL stop`, `TAKEOVER-FAIL start` | 안내 줄을 따른다. `start` 면 이 Run 이 이미 메인이라 같은 명령을 다시 부른다 |
 | `LOOP-START-UNBOUND <Run>` | 이 터미널이 Run 에 묶이지 않았다. 다음 `LOOP-REBIND` 줄의 명령을 따른다. Orca 에 Run 이 남아 있으면 `run-use` 로 묶고 다시 시작한다. Run 이 사라졌으면 `run-create` 뒤 `orch loop start` 를 실행한다. 조회 실패는 `RUN-LOOKUP-UNKNOWN` 으로 알린다 |
+| `LOOP-REPLACE-HELD <옛 터미널> …` | 앞 코디네이터가 일하고 있다. `LOOP-REBIND` 명령으로 Run 을 앞 터미널에 되돌린다 |
+| `LOOP-START-FENCED <Run> <묶인 Run>` | 이 터미널은 다른 Run 에 묶여 있다. 시작할 Run 의 코디네이터 세션에서 실행한다 |
 | `LOOP-START-OTHER-COORDINATOR <Run> …` | Run 이 다른 코디네이터 터미널에 묶여 있어요. 이 세션이 맡을 Run 이면 안내에 나온 `orca orchestration run-use` 로 묶고 다시 시작해요 |
 | `LOOP-START-OTHER-REPO <Run> …` | Orca 에 등록된 다른 저장소의 루프가 이미 이 Run 을 맡고 있어요. 이 저장소에서 쓸 Run 을 `orca orchestration run-create` 로 만들고 다시 시작해요 |
 
@@ -107,7 +109,7 @@ orch request get --repo <대상> --id <번호> --json
 
 `--after-version`이 현재 버전과 같으면 `id`, `response_version`, `changed: false`만 받는다. 현재 버전보다 높으면 `REQUEST-VERSION-MISMATCH`가 온다. 없는 번호나 송신 연결 불일치는 `REQUEST-UNKNOWN`이다.
 
-표준 출력에는 JSON 객체 하나를 쓴다. 경고와 진단은 표준 오류로 받는다. 성공은 0, 전송이나 조회 실패는 1, 잘못된 인자는 2, 요청 없음이나 메인 부재 또는 상태 충돌은 3이다. 오류 객체에는 `code`, `reason`과 해당 요청이 이미 있을 때 `id`가 들어간다.
+표준 출력에는 JSON 객체 하나를 쓴다. 경고와 진단은 표준 오류로 받는다. 성공은 0, 전송이나 조회 실패는 1, 잘못된 인자는 2, 요청 없음이나 메인 부재 또는 상태 충돌은 3이다. `done`, `fail` 에 지식 점검이 빠지면 4다. 오류 객체에는 `code`, `reason`과 해당 요청이 이미 있을 때 `id`가 들어간다.
 
 원본을 기록한 뒤 Orca가 알림을 거절하면 `REQUEST-SEND-FAIL`에 번호가 들어간다. 시간 초과나 영수증 id가 없으면 `REQUEST-SEND-UNCONFIRMED`다. 두 경우 모두 기록은 남고, 그 번호나 전송 ID로 다시 조회한다. 알림 실패 뒤 같은 ID로 다시 보내면 기존 번호만 돌아오고, `delivery_state`는 대상 루프가 알림을 다시 보낼 때까지 `pending`이다. 보드 쓰기만 실패하면 응답은 성공이고 `board.pending`에 남는다. 대상 루프가 보드와 미발송 알림을 다시 처리한다. 답의 알림이 실패해도 메인의 답은 기록되며, 답 명령에 `REQUEST-NOTIFY-PENDING`이 표시된다. 알림은 조회 신호로 쓰고 최신 응답 버전을 확인한다.
 
@@ -127,7 +129,7 @@ orch request hold <n> --reason "<이유>"
 orch request reject <n> --reason "<이유>"
 ```
 
-받은 일로 worker 를 띄울 때는 보드 항목을 확인하고, 메시지에 적힌 id 를 지시서의 `보드 항목 id:` 에 둔다. 새 요청은 `req-<받는 저장소 이름>-<n>` 을 쓰고, 기존 요청은 기록된 id 를 쓴다. worker 가 그 요청 항목에 붙고, 머지 뒤 마무리가 [보드 종료 조건](cleanup.md#마지막-pr-판정)을 만족해 그 항목을 닫으면 orch 가 완료를 자동으로 보낸다. 마지막 PR 인지 판정하지 못해도 보드 종료 조건을 만족하면 완료를 보낸다. 조건을 만족하지 못하면 `REQUEST-OPEN` 줄을 확인한다.
+받은 일로 worker 를 띄울 때는 보드 항목을 확인하고, 메시지의 id 를 지시서 프론트매터의 `board.id` 에 둔다. 새 요청은 `req-<받는 저장소 이름>-<n>` 을 쓰고 기존 요청은 기록된 id 를 쓴다. worker 가 그 요청 항목에 붙고, 머지 뒤 마무리가 [보드 종료 조건](cleanup.md#마지막-pr-판정)을 만족하면 orch 가 완료를 보낸다. 조건을 만족하지 못하면 `REQUEST-OPEN` 줄을 확인한다.
 요청을 보내거나 받는 시점에는 양쪽 항목에 요청 기록만 남긴다. 받는 쪽 항목에 아직 단계가 없으면 첫 구현 worker 가 붙을 때 지시서와 저장소 설정에 맞는 단계를 더한다. PR 없이 보고로 끝나는 지시서면 보고 단계가 생긴다.
 PR 없는 일, 메인이 직접 처리한 일, 마무리가 실패한 일은 직접 끝낸다.
 요청으로 올린 기능 항목에 GitHub 이슈가 생기면 요청 기록에 `issue` 가 적힌다. 요청 알림 글에는 `이슈: <주소>` 줄이, `orch request get` 의 응답에는 `issue` 칸이 보이고, 보낸 쪽은 다음 답에서 받는다. 이슈에는 요청 제목, 본문, 보낸 저장소를 적지 않는다.
