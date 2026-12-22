@@ -68,7 +68,7 @@ phase 파일의 경로는 하위 프로젝트 안의 파일도 `frontend/src/app
 # cwd: 대상 저장소 루트
 node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" write-index          # 색인 생성을 켠 저장소에서 ADR 을 바꿨을 때
 node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE"
-node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" supersede <옛 경로> --by <새 경로>   # 결정 전체를 대체할 때
+node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" supersede "$OLD_ADR" --by "$NEW_ADR"   # 저장소 루트 기준 옛 ADR 과 새 ADR 경로   # 결정 전체를 대체할 때
 ```
 
 - `supersede` 가 status, 대체 표시, 폴더 이동, 링크 고침, 색인과 `check` 까지 한다. 절차는 [ADR 규칙의 대체와 이동](../../technical-design/references/adr-rules.md#대체와-이동)이 소유한다.

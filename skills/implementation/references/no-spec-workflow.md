@@ -69,7 +69,7 @@ plan 브랜치가 원격 기준 브랜치보다 뒤처졌으면 갱신할지 사
 ### 3. 계획 검토
 
 critic 을 띄우기 전에 계획서 형식을 검사하고 위반을 고친다. `$PLAN_SKILL_DIR` 은 형제 plan 번들(`$SKILL_DIR/../plan`)이다.
-앞 phase 를 이미 구현한 plan 을 이어서 하면 `--audit` 를 붙인다.
+앞 phase 를 이미 구현한 plan 을 이어서 하면 `--audit` 를 붙인다. `--audit` 는 남은 phase 의 변경 파일이 실제로 있는지도 보지 않으므로 `current_phase` 부터의 경로는 직접 대조한다.
 
 ```bash
 # cwd: plan 작업 공간(worktree) root
