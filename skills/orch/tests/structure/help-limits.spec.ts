@@ -17,7 +17,10 @@ import { HELP, UNMIGRATED_GROUPS } from "../../scripts/lib/help/index.ts"
 const LIMIT = 1000
 // 상한을 넘겨야 하는 명령과 이유
 const EXCEPTIONS: Record<string, { limit: number; reason: string }> = {
-  "queue run": { limit: 2000, reason: "머지 큐 옵션이 서른 개가 넘고 queue merge 와 queue gate 도 이 목록을 가리킨다" },
+  "queue run": {
+    limit: 2000,
+    reason: "머지 큐 옵션이 서른 개가 넘고 queue merge 와 queue gate 도 이 목록을 가리킨다",
+  },
 }
 // 옮기지 않은 묶음의 처음 목록이다. 여기에 더하지 않는다. 새 묶음은 lib/help 에 글을 둔다
 const FIRST_UNMIGRATED = [
@@ -106,7 +109,50 @@ const BOARD_OPTIONS: Record<string, object> = {
   "board auto-check": flags(parsed("board/auto-check.ts")),
 }
 
+// 동작마다 받는 옵션. 아래 테스트가 합이 파서의 표와 같은지 본다
+const OPEN_MAIN = ["open-main", "agent", "model", "after-unknown"]
+const KNOWLEDGE: Record<string, string[]> = {
+  add: ["criteria-checked", "layer", "topic", "fact", "source", "repo-doc", "fix", "repo"],
+  list: ["open", "repo"],
+  set: ["id", "status", "note", "repo"],
+  bundle: ["rebuild", "repo", "not-main"],
+  send: ["card", "version", "chat", "direct", "run", "repo", "not-main", ...OPEN_MAIN],
+  moved: ["file", "id", "none", "repo"],
+  harvest: ["repo"],
+  search: ["topic", "repo"],
+  public: ["bundle", "version", "confirm", "by", "exclude", "reason", "edit", "file", "repo"],
+}
+const STUDY: Record<string, string[]> = {
+  list: ["open", "today", "date", "repo"],
+  add: ["slug", "topic", "question", "origin", "ref", "memo", "repo"],
+  set: ["slug", "status", "note", "repo"],
+  migrate: ["slug", "trash", "repo"],
+}
+const FEEDBACK: Record<string, string[]> = {
+  list: ["open", "repo"],
+  add: ["slug", "title", "target", "skill", "file", "situation", "problem", "want", "evidence", "significance", "nontrivial", "structural", "repo"],
+  set: ["slug", "status", "target", "repo"],
+  migrate: ["apply", "trash", "repo"],
+  collect: ["trash"],
+  notify: ["trash"],
+}
+const NIGHT: Record<string, string[]> = {
+  add: ["section", "text", "repo", "run"],
+  check: ["repo", "run"],
+  morning: ["repo", "run", "not-main"],
+}
+const FOLLOWUP: Record<string, string[]> = {
+  list: ["all", "repo"],
+  done: ["note", "no-finish", "run", "repo", "not-main"],
+}
+const groupFlags = (group: string, table: Record<string, string[]>) => Object.fromEntries(Object.entries(table).map(([verb, names]) => [`${group} ${verb}`, flags(names)]))
+
 const SCRIPT_OPTIONS: Record<string, object> = {
+  ...groupFlags("knowledge", KNOWLEDGE),
+  ...groupFlags("study", STUDY),
+  ...groupFlags("feedback", FEEDBACK),
+  ...groupFlags("night", NIGHT),
+  ...groupFlags("followup", FOLLOWUP),
   ...BOARD_OPTIONS,
   "cleanup sweep": SWEEP_OPTIONS,
   "cleanup worktree": WORKTREE_OPTIONS,
@@ -154,7 +200,13 @@ export function missingOptions(doc: HelpDoc, accepted: string[]): string[] {
   return [...new Set([...used, ...accepted])].filter((name) => !listed.has(name)).sort()
 }
 
-const sample: HelpDoc = { command: "orch x y", purpose: "용도", args: "[--a]", options: [["--a", "뜻"]], exit: "0" }
+const sample: HelpDoc = {
+  command: "orch x y",
+  purpose: "용도",
+  args: "[--a]",
+  options: [["--a", "뜻"]],
+  exit: "0",
+}
 
 describe("명령 도움말", () => {
   test("한 명령의 도움말은 상한이나 이유를 적은 예외 상한을 넘지 않는다", () => {
@@ -177,6 +229,21 @@ describe("명령 도움말", () => {
     for (const [file, table] of [
       ["board/board-edit.ts", BOARD_EDIT],
       ["board/board-approval.ts", APPROVAL],
+    ] as const) {
+      const union = new Set(Object.values(table).flat())
+      assert.deepEqual(
+        parsed(file).filter((name) => name !== "help" && !union.has(name)),
+        [],
+        `${file}: 새 옵션을 동작별 목록과 도움말에 더한다`,
+      )
+    }
+  })
+
+  test("knowledge 와 night, followup 의 동작별 옵션 목록은 파서가 받는 옵션을 빠뜨리지 않는다", () => {
+    for (const [file, table] of [
+      ["knowledge/knowledge-candidates.ts", KNOWLEDGE],
+      ["night/night-log.ts", NIGHT],
+      ["followup/orch-followup.ts", FOLLOWUP],
     ] as const) {
       const union = new Set(Object.values(table).flat())
       assert.deepEqual(

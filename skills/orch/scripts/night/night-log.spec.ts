@@ -164,7 +164,7 @@ describe("기록 꼴과 add", () => {
     writeFileSync(file, `# 밤사이 기록 ${date}\n\n## 대신 정한 결정\n\n아무 글\n`)
     const r = await run(["add", "--section", "handled", "--text", "막힘을 풀었다"])
     assert.equal(r.code, 1)
-    assert.match(r.stdout, /^NIGHT-BROKEN .+ 5번 줄: "- HH:MM <글>" 한 줄 항목이 아니다\n$/)
+    assert.match(r.stdout, /^NIGHT-BROKEN .+ 5번 줄: "- HH:MM <글>" 한 줄 항목이 아니다\. 다음: .+\n$/)
     assert.equal(readFileSync(file, "utf8"), `# 밤사이 기록 ${date}\n\n## 대신 정한 결정\n\n아무 글\n`)
     assert.equal((await run(["check"])).code, 1)
   })

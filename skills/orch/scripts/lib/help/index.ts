@@ -4,12 +4,19 @@ import { BOARD_HELP } from "./board.ts"
 import { HANDOFF, SWEEP, WORKTREE } from "./cleanup.ts"
 import * as config from "./config.ts"
 import type { HelpDoc } from "./format.ts"
+import { KNOWLEDGE_HELP } from "./knowledge.ts"
 import * as queue from "./queue.ts"
+import { FEEDBACK_HELP, FOLLOWUP_HELP, NIGHT_HELP, STUDY_HELP } from "./records.ts"
 
 export { renderHelp } from "./format.ts"
 
 export const HELP: Record<string, HelpDoc> = {
   ...BOARD_HELP,
+  ...FEEDBACK_HELP,
+  ...FOLLOWUP_HELP,
+  ...KNOWLEDGE_HELP,
+  ...NIGHT_HELP,
+  ...STUDY_HELP,
   "cleanup sweep": SWEEP,
   "cleanup worktree": WORKTREE,
   "cleanup handoff": HANDOFF,
@@ -40,11 +47,6 @@ export const UNMIGRATED_GROUPS = [
   "dashboard",
   "relay",
   "request",
-  "feedback",
-  "followup",
-  "study",
-  "night",
-  "knowledge",
   "test-times",
   "distribute",
   "spec",
