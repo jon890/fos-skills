@@ -5,7 +5,8 @@
 //     옛 Codex 기록의 토큰은 core/task-cost.ts 의 recordTokens 로 보정해 읽는다(smart-routing 스펙 DECISION39).
 // 일의 크기 구간(size)은 수집이 정한다(lib/usage/routing-log.ts 머리 주석의 「일의 크기」). 옛 기록은 null 이다.
 // 첫 리뷰는 출처(first_review_source)마다 따로 센다. 척도가 달라 한 칸에 섞지 않는다. 출처가 없는 옛 기록은 UNKNOWN_SOURCE 다.
-import { canonicalModel } from "../../core/model-names.ts"
+import { canonicalModel, usedModel } from "../../core/model-names.ts"
+import { mixedRecord } from "../../core/routing-candidates.ts"
 import { recordCost, recordTokens, type Prices } from "../../core/task-cost.ts"
 import type { RoutingRecord, SizeBucket } from "./routing-log.ts"
 
@@ -32,7 +33,9 @@ export type ReportRow = {
   retried_pr_ratio: number | null
 }
 export const UNKNOWN_SOURCE = "출처 미기록"
-export { canonicalModel, FAMILY_IDS } from "../../core/model-names.ts"
+export { canonicalModel, CURRENT_FAMILY_IDS } from "../../core/model-names.ts"
+// 작업 도중 모델이 바뀌어 reportRows 가 빼는 PR 수
+export const mixedCount = (records: RoutingRecord[]): number => records.filter(mixedRecord).length
 
 const numeric = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0
 function values(items: Array<number | null | undefined>): number[] {
@@ -48,7 +51,13 @@ function mean(items: Array<number | null | undefined>): number | null {
   return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null
 }
 function identity(dispatch: RoutingRecord["dispatches"][number], task_row: string | null, size: SizeBucket | null) {
-  return { agent: dispatch.effective?.agent ?? null, model: canonicalModel(dispatch.effective?.model), effort: dispatch.effective?.effort ?? null, task_row, size }
+  return {
+    agent: dispatch.effective?.agent ?? null,
+    model: canonicalModel(usedModel({ models: dispatch.models, effective: dispatch.effective })),
+    effort: dispatch.effective?.effort ?? null,
+    task_row,
+    size,
+  }
 }
 const bucketOf = (record: RoutingRecord): SizeBucket | null => (record.size && ["small", "medium", "large"].includes(record.size.bucket) ? record.size.bucket : null)
 
@@ -89,6 +98,7 @@ export function reportRows(records: RoutingRecord[], prices: Prices, options: { 
     return groups.get(key)!
   }
   for (const record of records) {
+    if (mixedRecord(record)) continue
     const size = options.bySize ? bucketOf(record) : null
     const opener = record.dispatches.find((d) => d.opened_pr === true)!
     bucket(identity(opener, record.task_row, size)).records.push(record)

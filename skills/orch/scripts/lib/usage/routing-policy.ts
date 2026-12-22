@@ -30,7 +30,7 @@ import { mkdirSync, renameSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { collectRoutingCohorts, type CohortCandidate, type RoutingCohorts, type Worker } from "../../core/routing-candidates.ts"
-import { canonicalEffort, canonicalModel, compareGeneration, FAMILY_IDS, parseModel, sameCandidate } from "../../core/model-names.ts"
+import { canonicalEffort, canonicalModel, compareGeneration, CURRENT_FAMILY_IDS, outOfCandidates, parseModel, sameCandidate } from "../../core/model-names.ts"
 import { rankRoutingCohorts, type RankedCohort } from "../../core/routing-score.ts"
 import type { Prices } from "../../core/task-cost.ts"
 import { chooseGeneration, forgetCodexModels, isCurrent, readCodexModels, type CodexList, type CodexModel } from "../accounts/model-generation.ts"
@@ -59,24 +59,14 @@ export function nextDefault(current: PolicyCandidate, soleFirst: PolicyCandidate
   return { default: soleFirst, changed: { from: current, to: soleFirst, at, reason: SOLE_FIRST_REASON } }
 }
 
-const GROK_SEED: PolicyCandidate = { agent: "grok", model: "grok-4.7", effort: "high" }
-
 export type StartRow = { agent: string; model: string; effort: string | null; account: string | null }
 
 export type CatalogResult = { status: "ready"; catalog: PolicyCandidate[] } | { status: "keep-snapshot" }
 
-// 하루 호출만 Claude 관측의 소속 키를 계열 정식 id 로 바꾼다. 단가 계산에 넘기기 전의 모델 문자열은 바꾸지 않는다.
-export function claudeMembership(worker: Worker): Worker {
-  if (worker.agent !== "claude") return worker
-  const parsed = parseModel(worker.model)
-  if (!parsed || parsed.provider !== "claude" || !FAMILY_IDS[parsed.family]) return worker
-  return { ...worker, model: FAMILY_IDS[parsed.family] }
-}
-
 function dedupe(candidates: PolicyCandidate[]): PolicyCandidate[] {
   const out: PolicyCandidate[] = []
   for (const candidate of candidates) {
-    if (!candidate.agent || !candidate.model) continue
+    if (!candidate.agent || !candidate.model || outOfCandidates(candidate)) continue
     if (out.some((existing) => sameCandidate(existing, candidate))) continue
     out.push({ agent: candidate.agent, model: candidate.model, effort: candidate.effort })
   }
@@ -118,8 +108,8 @@ function claudeSeed(table: string): PolicyCandidate[] {
     for (const worker of policy.workers) {
       if (worker.agent !== "claude" || !worker.model) continue
       const parsed = parseModel(worker.model)
-      if (!parsed || parsed.provider !== "claude" || !FAMILY_IDS[parsed.family]) continue
-      out.push({ agent: "claude", model: FAMILY_IDS[parsed.family], effort: canonicalEffort(worker.effort) })
+      if (!parsed || parsed.provider !== "claude" || !CURRENT_FAMILY_IDS[parsed.family]) continue
+      out.push({ agent: "claude", model: CURRENT_FAMILY_IDS[parsed.family], effort: canonicalEffort(worker.effort) })
     }
   }
   return out
@@ -131,49 +121,33 @@ function keepAccount(row: StartRow, account: string): boolean {
 }
 
 function fromStart(row: StartRow): PolicyCandidate | null {
-  if (row.agent === "claude") {
-    const parsed = parseModel(row.model)
-    if (!parsed || parsed.provider !== "claude" || !FAMILY_IDS[parsed.family]) return null
-    return { agent: "claude", model: FAMILY_IDS[parsed.family], effort: canonicalEffort(row.effort) }
-  }
-  if (row.agent === "grok") {
-    const model = canonicalModel(row.model)
-    if (!model) return null
-    return { agent: "grok", model, effort: canonicalEffort(row.effort) }
-  }
-  return null
+  if (row.agent !== "claude") return null
+  const parsed = parseModel(row.model)
+  if (!parsed || parsed.provider !== "claude" || !CURRENT_FAMILY_IDS[parsed.family]) return null
+  return { agent: "claude", model: CURRENT_FAMILY_IDS[parsed.family], effort: canonicalEffort(row.effort) }
 }
 
-function matchedStarts(rows: StartRow[], agent: "claude" | "grok", account: string): PolicyCandidate[] {
+function matchedStarts(rows: StartRow[], account: string): PolicyCandidate[] {
   const out: PolicyCandidate[] = []
   for (const row of rows) {
-    if (row.agent !== agent || !keepAccount(row, account)) continue
+    if (!keepAccount(row, account)) continue
     const candidate = fromStart(row)
     if (candidate) out.push(candidate)
   }
   return out
 }
 
-// Codex 목록 실패만 이전 스냅샷 전체를 남긴다. 시작 기록 실패는 starts 가 null 이고 Claude 와 Grok 만 이전 후보를 쓴다.
-export function buildCatalog(input: {
-  table: string
-  codex: CodexList
-  starts: StartRow[] | null
-  previous: PolicyCandidate[]
-  selectedAccount: (agent: "claude" | "grok") => string | null
-}): CatalogResult {
+// Codex 목록 실패만 이전 스냅샷 전체를 남긴다. 시작 기록 실패는 starts 가 null 이고 Claude 만 이전 후보를 쓴다.
+// Grok 과 뺀 모델(core/model-names.ts 의 outOfCandidates)은 dedupe 가 거른다
+export function buildCatalog(input: { table: string; codex: CodexList; starts: StartRow[] | null; previous: PolicyCandidate[]; selectedAccount: (agent: "claude") => string | null }): CatalogResult {
   if (input.codex.failure !== null || input.codex.models === null) return { status: "keep-snapshot" }
   const previousClaude = input.previous.filter((candidate) => candidate.agent === "claude")
-  const previousGrok = input.previous.filter((candidate) => candidate.agent === "grok")
   let claude = previousClaude
-  const grok = [GROK_SEED, ...previousGrok]
   if (input.starts !== null) {
     const claudeAccount = input.selectedAccount("claude")
-    claude = claudeAccount === null ? previousClaude : [...claudeSeed(input.table), ...matchedStarts(input.starts, "claude", claudeAccount)]
-    const grokAccount = input.selectedAccount("grok")
-    if (grokAccount !== null) grok.push(...matchedStarts(input.starts, "grok", grokAccount))
+    claude = claudeAccount === null ? previousClaude : [...claudeSeed(input.table), ...matchedStarts(input.starts, claudeAccount)]
   }
-  return { status: "ready", catalog: dedupe([...claude, ...codexCandidates(input.codex.models), ...grok]) }
+  return { status: "ready", catalog: dedupe([...claude, ...codexCandidates(input.codex.models)]) }
 }
 
 type Ranked = ReturnType<typeof rankRoutingCohorts>
@@ -187,7 +161,7 @@ export type RefreshInput = {
   table?: () => string
   snapshot?: (now: number, prices: Prices, table: string) => ReturnType<typeof recommendationSnapshot>
   accountId?: () => string | null
-  selectedAccount?: (agent: "claude" | "grok") => string | null
+  selectedAccount?: (agent: "claude") => string | null
   rank?: (rowId: string, input: RoutingCohorts) => Ranked
   log?: (line: string) => void
   // 테스트가 목록 캐시 비우기를 센다. 없으면 forgetCodexModels 라 프로세스 캐시와 계정 홈을 비운다.
@@ -246,7 +220,7 @@ function allowedFor(rowId: string, table: string, catalog: PolicyCandidate[]): P
     .get(rowId)
     ?.workers.find((item) => item.agent === "claude" && parseModel(item.model)?.family === "sonnet" && canonicalEffort(item.effort) === "high")
   if (!worker) return []
-  return [{ agent: "claude", model: FAMILY_IDS.sonnet, effort: "high" }]
+  return [{ agent: "claude", model: CURRENT_FAMILY_IDS.sonnet, effort: "high" }]
 }
 
 // 이력이 없으면 표의 첫 후보를 세대와 정식 id 로 바꾼 값이다. Codex 는 chooseGeneration 이 null 이면 표 slug 를 쓴다.
@@ -261,8 +235,8 @@ export function normalizePolicyCandidate(worker: Worker, models: CodexModel[]): 
   const effort = canonicalEffort(worker.effort)
   if (worker.agent === "claude") {
     const parsed = parseModel(worker.model)
-    if (!parsed || parsed.provider !== "claude" || !FAMILY_IDS[parsed.family]) return null
-    return { agent: "claude", model: FAMILY_IDS[parsed.family], effort }
+    if (!parsed || parsed.provider !== "claude" || !CURRENT_FAMILY_IDS[parsed.family]) return null
+    return { agent: "claude", model: CURRENT_FAMILY_IDS[parsed.family], effort }
   }
   if (worker.agent === "codex") {
     const choice = chooseGeneration(worker.model, effort, models)
@@ -335,7 +309,8 @@ function holdRow(id: string, previous: StoredRow | undefined, reason: string | n
 
 function finishRow(id: string, now: number, allowed: PolicyCandidate[], cohorts: RoutingCohorts, ranked: Ranked, previous: StoredRow | undefined, table: string, models: CodexModel[]): StoredRow {
   const history = previous?.history ?? []
-  const current = history.length > 0 ? (previous?.default_candidate ?? null) : tableFirst(table, id, models)
+  // 뺀 모델이 저장돼 있으면 읽을 때 null 이 된다. 그때는 표의 첫 후보에서 다시 시작한다
+  const current = (history.length > 0 ? previous?.default_candidate : null) ?? tableFirst(table, id, models)
   const receiver = current && allowed.some((candidate) => sameCandidate(candidate, current)) ? current : null
   const shares = allowed.map((candidate) => ({ ...candidate, rank: findRanked(ranked.candidates, candidate)?.rank ?? null }))
   const ratios = assignRatios(shares, receiver)
@@ -366,6 +341,7 @@ function finishRow(id: string, now: number, allowed: PolicyCandidate[], cohorts:
     held_reason: null,
     size_weights: cohorts.size_weights,
     period: cohorts.period,
+    excluded_mixed: cohorts.excluded_mixed,
     candidates,
     distribution: ratios.status,
     default_candidate: defaultCandidate,
@@ -392,7 +368,7 @@ function rowsOf(
     const before = previous.find((row) => row.id === id)
     const allowed = allowedFor(id, table, catalog)
     try {
-      const cohorts = collectRoutingCohorts(snap.records, snap.assignments, allowed, id, { now, prices, factor: snap.factor }, claudeMembership)
+      const cohorts = collectRoutingCohorts(snap.records, snap.assignments, allowed, id, { now, prices, factor: snap.factor })
       rows.push(finishRow(id, now, allowed, cohorts, rank(id, cohorts), before, table, models))
     } catch (error) {
       rows.push(holdRow(id, before, oneLine(error)))
@@ -411,7 +387,7 @@ export function collectStarts(repos: Array<{ path: string; home: boolean }>, rea
       const effective = launch.effective
       const model = effective?.modelId ?? effective?.model
       if (!effective || effective.model_unverified || !model) continue
-      if (effective.agent !== "claude" && effective.agent !== "grok") continue
+      if (effective.agent !== "claude") continue
       rows.push({ agent: effective.agent, model, effort: canonicalEffort(effective.effort), account: launch.account ?? null })
     }
   }

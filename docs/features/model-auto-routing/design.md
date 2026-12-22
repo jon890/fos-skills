@@ -37,6 +37,10 @@ Claude Code 2.1.329 에서 2026-11-20 에 `claude -p --model <계열> --output-f
 | `haiku` | `claude-haiku-5-5` |
 
 모두 그 계열의 최신 모델이다. 그래서 launch 는 계열 이름을 넘기고, 최신을 고르는 일은 Claude Code 에 맡긴다.
+위 표는 2026-11-20 에 측정한 값이다. 2026-12-22 부터 지금 세대는 `claude-opus-5-6`, `claude-sonnet-5-6` 이다.
+[`model-names.ts`](../../../skills/orch/scripts/core/model-names.ts) 는 옛 기록과 지금 후보를 나눠 둔다.
+계열 이름으로만 남은 옛 기록은 `LEGACY_FAMILY_IDS`(5.5)로 읽고, 후보와 기본 후보는 `CURRENT_FAMILY_IDS` 를 쓴다. 두 세대의 실적은 합치지 않는다.
+
 띄울 때 따로 모델을 물어 확인하지 않는다. 같은 확인을 `--bare` 없이 돌리면 한 번에 약 $0.74 어치 사용량이 들었고, `--bare` 는 키체인을 읽지 않아 로그인되지 않았다.
 대신 worker 의 세션 기록(`projects/<워크트리>/*.jsonl`)의 첫 assistant 줄의 `message.model` 을 읽는다. `LAUNCH_MODEL_WAIT`(기본 60초)까지 기다리고, 못 읽으면 `effective.modelId` 는 null, 기록의 `model` 은 표의 모델 ID 다. 가격 집계가 모델 ID 로 단가를 찾아서다.
 

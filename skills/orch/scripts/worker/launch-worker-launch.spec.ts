@@ -299,7 +299,7 @@ describe("선택 정책과 영구 이력", () => {
     assert.equal(result.code, 0, both(result))
     assert.equal(draw.mock.callCount(), 0)
     assert.equal(result.stderr.match(/routing\.challengers 는 없어졌다/g)?.length, 1)
-    assert.match(lines("orca orchestration worker-start")[0], /--agent grok --model grok-4\.7 --effort high/)
+    assert.match(lines("orca orchestration worker-start")[0], /--agent claude --model fable --effort high/)
     const line = result.stdout.split("\n").find((row) => row.startsWith("LAUNCH-EFFECTIVE "))
     const override = line ? JSON.parse(line.slice("LAUNCH-EFFECTIVE ".length)).candidateOverride : undefined
     assert.match(override?.reason, /^한도: gpt-6\.3-astra /)
@@ -675,7 +675,7 @@ describe("선택 정책과 영구 이력", () => {
   })
 
   test("effort 기본은 --effort 를 생략한 경우에만 허용한다", async () => {
-    select("claude", "claude-haiku-5-5", "기본")
+    select("claude", "claude-haiku-5-5", "기본", "후보 밖: 사용자 지정.")
     state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
     const args = ["--worktree", worktree, "--", "--agent", "claude", "--model", "claude-haiku-5-5"]
     const rejected = await launch([...args, "--effort", "medium"], false)

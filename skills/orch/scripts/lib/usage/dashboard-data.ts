@@ -28,17 +28,18 @@ import { readModelPrices } from "./model-prices.ts"
 import { workAssignments, type WorkAssignment } from "../launch/work-assignment.ts"
 import { readSelectionTable } from "../accounts/limit-table.ts"
 import { modelPolicies } from "../spec/selection.ts"
-import { SLACK_MS, sessionTokens } from "./session-tokens.ts"
+import { SLACK_MS, sessionUsage, type SessionUsage } from "./session-tokens.ts"
 import { createCoordinatorReader, type CoordinatorTurns, type Turn } from "./coordinator-tokens.ts"
 import type { SessionFileReader } from "./session-files.ts"
 import { canonicalModel, parseModel, sameCandidate, sameWorker } from "../../core/model-names.ts"
-import { NO_PRICE, NO_TOKENS, recordCost, recordTokens, tokenCost, type Prices, type Tokens } from "../../core/task-cost.ts"
+import { dispatchCost, NO_PRICE, NO_TOKENS, recordCost, recordTokens, tokenCost, type Prices, type Tokens } from "../../core/task-cost.ts"
 import {
   collectCandidateObservations,
   collectRoutingCohorts,
   executionCosts,
   median,
   mergeMinutes,
+  mixedRecord,
   openerOf,
   severeOf,
   totalExecutionCost,
@@ -330,14 +331,14 @@ function activeRecord(d: RepoData, a: Active, ctx: Context, deadline: number, re
     const dispatchEnd = i + 1 < rows.length ? Date.parse(rows[i + 1].at) : now
     const until = i + 1 < rows.length ? dispatchEnd - SLACK_MS : dispatchEnd
     const window = { worktree: row.worktree, from: Date.parse(row.at) - SLACK_MS, until }
-    let tokens: Tokens | null = null
+    let usage: SessionUsage | null = null
     const skipped = agent && Date.now() >= deadline
     if (skipped) pending = true
     else {
       try {
-        tokens = agent ? sessionTokens(agent, window, ctx.readSessionFile) : null
+        usage = agent ? sessionUsage(agent, window, ctx.readSessionFile) : null
       } catch {
-        tokens = null
+        usage = null
       }
     }
     const dispatch = {
@@ -348,7 +349,8 @@ function activeRecord(d: RepoData, a: Active, ctx: Context, deadline: number, re
       row: row.row ?? null,
       retry_of: row.retry_of ?? null,
       opened_pr: i === 0,
-      tokens,
+      tokens: usage?.tokens ?? null,
+      ...(usage ? { models: usage.models, model_tokens: usage.model_tokens } : {}),
       account: row.account ?? null,
       ...launchNote(row),
     }
@@ -674,9 +676,15 @@ export function taskCardsJson(s: Snapshot, ctx: Context, repo: string, period: P
     return group
   }
   const byRow = new Map<string | null, RoutingRecord[]>()
+  // 모델이 섞인 PR 은 모델 카드의 비교에서 뺀다
+  let excludedMixed = 0
   for (const { d, r } of done) {
     const kind = r.task_row || null
     if (row && row !== kind) continue
+    if (mixedRecord(r)) {
+      excludedMixed++
+      continue
+    }
     const opener = openerOf(r)
     if (!opener) continue
     const cost = totalExecutionCost(r, executionCosts(r, opts))
@@ -732,7 +740,7 @@ export function taskCardsJson(s: Snapshot, ctx: Context, repo: string, period: P
     (a, b) => Number(a.insufficient) - Number(b.insufficient) || (a.average_cost.value ?? Infinity) - (b.average_cost.value ?? Infinity) || a.name.localeCompare(b.name) || a.key.localeCompare(b.key),
   )
   const corrupt = [...repos.values()].filter((d) => d.corrupt).map((d) => ({ name: d.repo.name, count: d.corrupt }))
-  return { scope: { repo, period, row, rows, min_observations: MIN_PRS }, cards, active, corrupt }
+  return { scope: { repo, period, row, rows, min_observations: MIN_PRS }, cards, active, corrupt, excluded_mixed: excludedMixed }
 }
 
 function taskExecutions(record: RoutingRecord, s: Snapshot, ctx: Context, pending = false) {
@@ -824,7 +832,7 @@ export function diagnosisJson(s: Snapshot, ctx: Context, repo: string, period: P
       const stopped = sorted.findIndex((x) => d.stops.has(x.dispatch))
       let handoff: number | null | undefined
       if (stopped >= 0 && sorted.slice(stopped + 1).some((x) => !sameWorker(workerOf(x), workerOf(sorted[stopped])))) {
-        const before = sorted.slice(0, stopped + 1).map((x) => tokenCost(x.tokens, workerOf(x).model, ctx.prices))
+        const before = sorted.slice(0, stopped + 1).map((x) => dispatchCost(x, workerOf(x).model, ctx.prices))
         handoff = before.every((c) => c.value !== null) ? before.reduce((a, c) => a + c.value!, 0) : null
       }
       const rate = ctx.prices.get(canonicalModel(workerOf(opener ?? sorted[0]).model) ?? "")?.cache_read

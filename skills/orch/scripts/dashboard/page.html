@@ -202,6 +202,7 @@ function candidates(c) {
     el('p', { class: 'note' }, '현재 기본 후보 ', el('strong', {}, c.default_candidate ? name(c.default_candidate) : '없음'),
       c.calculated_at == null ? null : ` · 마지막 반영 ${time(c.calculated_at)}`),
     c.distribution === 'withheld' ? el('p', { class: 'why' }, '배정 비율 없음') : null,
+    c.excluded_mixed ? el('p', { class: 'why' }, `모델이 섞여 비교에서 뺀 PR ${c.excluded_mixed}건`) : null,
     c.held_reason ? el('p', { class: 'why' }, c.held_reason) : null,
     c.calculated_at == null ? null : el('p', { class: 'note' }, c.note),
     el('p', { class: c.size_weights ? 'note' : 'why' }, c.size_weights ? `입력 크기 비중 · ${weights.join(' · ')}` : '판단 보류 · 크기 비중 없음'),
@@ -327,7 +328,7 @@ function modelCard(model) {
     list, model.tasks.length > 4 ? more : null)
 }
 
-function tasks({ scope, cards, active, corrupt }) {
+function tasks({ scope, cards, active, corrupt, excluded_mixed }) {
   const choices = ['', ...new Set([...scope.rows, ...(scope.row ? [scope.row] : [])])]
   const rowSelect = el('select', { id: 'task-row', onchange: (event) => navigate({ taskRow: event.target.value }) },
     choices.map(id => el('option', { value: id }, id ? rowName(id) : '전체')))
@@ -340,6 +341,7 @@ function tasks({ scope, cards, active, corrupt }) {
   return [
     el('div', { class: 'work-filters' }, el('label', {}, '작업 종류 ', rowSelect)),
     corrupt.length ? el('p', { class: 'note' }, corrupt.map(r => `${r.name} · 손상 줄 ${r.count}개`).join(', ')) : null,
+    excluded_mixed ? el('p', { class: 'note' }, `모델이 섞여 비교에서 뺀 PR ${excluded_mixed}건`) : null,
     cards.length ? el('div', { class: 'model-cards' }, cards.map(modelCard)) : el('p', { class: 'note' }, '선택한 범위에 작업이 없어요.'),
     el('h2', {}, '진행 중인 작업'), active.length ? activeTable : el('p', { class: 'note' }, '진행 중인 작업이 없어요.'),
   ]

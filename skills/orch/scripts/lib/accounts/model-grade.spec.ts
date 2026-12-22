@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { modelPolicies } from "../spec/selection.ts"
 import { limitRows, readSelectionTable } from "./limit-table.ts"
-import { gradeOf, gradeReviewers, gradeRows } from "./model-grade.ts"
+import { gradeOf, gradeReviewers, gradeRows, reviewsAt } from "./model-grade.ts"
 
 const TABLE = readSelectionTable()
 const grade = (model: string | null, effort: string | null = null) => gradeOf(TABLE, { model, effort })
@@ -15,10 +15,10 @@ test("모델 표와 한도 표에 적힌 모델은 모두 등급이 있다", () 
   for (const worker of [...workers, ...limits]) assert.notEqual(gradeOf(TABLE, worker), null, `${worker.model} ${worker.effort}`)
 })
 
-test("등급마다 적힌 리뷰 후보는 자기 등급보다 낮지 않다", () => {
+test("등급마다 적힌 리뷰 후보는 자기 등급이거나 그 줄의 리뷰 예외다", () => {
   const rows = gradeRows(TABLE)
   assert.ok(rows.length > 0)
-  for (const row of rows) for (const worker of row.reviewers) assert.equal(gradeOf(TABLE, worker), row.grade, worker.model)
+  for (const row of rows) for (const worker of row.reviewers) assert.ok(gradeOf(TABLE, worker) === row.grade || reviewsAt(TABLE, row.grade, worker), `${row.grade} ${worker.model}`)
   const grades = gradeReviewers(TABLE).map((worker) => gradeOf(TABLE, worker)!)
   assert.deepEqual(
     grades,
@@ -40,4 +40,12 @@ test("계열 이름, 새 세대, Grok 세션 이름은 같은 계열의 등급�
   assert.equal(grade("gpt-6.2-nova", "high"), null)
   assert.equal(grade(null), null)
   assert.equal(gradeOf("표가 없다", { model: "opus", effort: null }), null)
+})
+
+test("4등급 리뷰는 Opus 5.6 high 를 받고 더 낮은 effort, 옛 세대, Sonnet 은 받지 않으며 Opus 의 등급은 3 그대로다", () => {
+  assert.equal(grade("claude-opus-5-6", "high"), 3)
+  assert.equal(reviewsAt(TABLE, 4, { model: "claude-opus-5-6", effort: "high" }), true)
+  assert.equal(reviewsAt(TABLE, 4, { model: "claude-opus-5-6", effort: "medium" }), false)
+  assert.equal(reviewsAt(TABLE, 4, { model: "claude-opus-5-5", effort: "high" }), false)
+  assert.equal(reviewsAt(TABLE, 4, { model: "claude-sonnet-5-6", effort: "high" }), false)
 })

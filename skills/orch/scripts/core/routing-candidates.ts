@@ -1,6 +1,6 @@
 // 입력 크기별 후보 실측. 계약은 docs/features/fair-model-compare/design.md 의 「공통 실측과 순위 결과」다.
-import { canonicalEffort, canonicalModel, sameCandidate } from "./model-names.ts"
-import { NO_TOKENS, recordCost, tokenCost, type Prices, type Tokens } from "./task-cost.ts"
+import { canonicalEffort, canonicalModel, mixedModels, sameCandidate, usedModel } from "./model-names.ts"
+import { dispatchCost, NO_TOKENS, recordCost, type ModelTokens, type Prices, type Tokens } from "./task-cost.ts"
 
 export const NO_RECORD = "기록 없음"
 export const WINDOW_MS = 28 * 86400_000
@@ -16,6 +16,9 @@ type Dispatch = {
   effective?: { agent?: string | null; model?: string | null; effort?: string | null } | null
   opened_pr?: boolean
   tokens?: Tokens | null
+  // 세션 기록에서 읽은 실제 모델과 모델별 토큰(core/token-reader.ts 의 SessionUsage). 옛 기록에 없다
+  models?: string[] | null
+  model_tokens?: ModelTokens | null
 }
 export type CandidateRecord = {
   repo: string
@@ -44,11 +47,13 @@ const endOf = (r: CandidateRecord) => ms(r.outcome === "merged" ? r.merged_at : 
 export function workerOf(d: Dispatch): Worker {
   return {
     agent: d.effective?.agent ?? d.agent ?? null,
-    model: canonicalModel(d.effective?.model ?? d.model ?? null),
+    model: canonicalModel(usedModel(d)),
     effort: canonicalEffort(d.effective?.effort === undefined ? d.effort : d.effective.effort),
   }
 }
 export const openerOf = (r: CandidateRecord): Dispatch | undefined => r.dispatches.find((d) => d.opened_pr) ?? r.dispatches[0]
+// 작업 도중 모델이 바뀐 실행이 있는 PR. 모델 비교 집계에서 뺀다
+export const mixedRecord = (r: { dispatches: Array<{ models?: string[] | null }> }): boolean => r.dispatches.some(mixedModels)
 
 // 첫 실행부터 머지까지의 시간에서 사용자 대기를 뺀다.
 export function mergeMinutes(r: CandidateRecord): Value {
@@ -110,6 +115,8 @@ export type RoutingCohorts = {
   period: { from: number; until: number }
   size_weights: BySize<number> | null
   candidates: CohortCandidate[]
+  // 모델이 섞여 비교에서 뺀 PR 수
+  excluded_mixed: number
 }
 
 const bySize = <T>(value: (bucket: SizeBucket) => T): BySize<T> => ({ small: value("small"), medium: value("medium"), large: value("large") })
@@ -186,7 +193,7 @@ function cohort(observations: Observation[]): Cohort {
 
 export function executionCosts(pr: CandidateRecord, { prices, factor }: Pick<Opts, "prices" | "factor">): Array<{ dispatch: Dispatch; cost: Value }> {
   const opener = openerOf(pr)
-  const each = pr.dispatches.map((dispatch) => ({ dispatch, cost: tokenCost(dispatch.tokens, workerOf(dispatch).model, prices) }))
+  const each = pr.dispatches.map((dispatch) => ({ dispatch, cost: dispatchCost(dispatch, workerOf(dispatch).model, prices) }))
   // 실행별 판독 이전의 PR 합산 토큰은 연 후보에 귀속한다.
   if (opener && usesAggregate(pr)) {
     const aggregate = recordCost(pr, factor, prices)
@@ -230,11 +237,13 @@ export function collectRoutingCohorts(
     sizes[bucket]++
   }
 
+  const inRow = (pr: CandidateRecord) => pr.task_row === row && within(endOf(pr))
   return {
     row,
     period,
     size_weights: works.size ? bySize((bucket) => sizes[bucket] / works.size) : null,
-    candidates: collectCandidateObservations(records, eligible, opts, (pr) => pr.task_row === row && within(endOf(pr)), bind),
+    candidates: collectCandidateObservations(records, eligible, opts, inRow, bind),
+    excluded_mixed: new Set(records.filter((pr) => inRow(pr) && mixedRecord(pr)).map((pr) => JSON.stringify([pr.repo, pr.pr]))).size,
   }
 }
 
@@ -262,7 +271,7 @@ export function collectCandidateObservations(
   }
   for (const worker of eligible) entryFor(bind(worker), true)
   for (const pr of prs.values()) {
-    if (!include(pr)) continue
+    if (!include(pr) || mixedRecord(pr)) continue
     const opener = openerOf(pr)
     if (!opener) continue
     const openedBy = entryFor(bind(workerOf(opener)))

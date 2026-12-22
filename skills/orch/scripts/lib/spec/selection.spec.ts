@@ -228,9 +228,10 @@ test("에이전트·모델·effort 가 하나만 달라도 lint 와 launch 모�
 })
 
 test("기본 effort 는 명시한 단계와 다르고 낮은 effort 도 예외다", () => {
-  const text = "worker 선택: `claude` `claude-haiku-5-5` effort `기본`. 행: simple-apply. 이유: 작업 내용."
+  const text = "worker 선택: `claude` `claude-sonnet-5-6` effort `low`. 행: simple-apply. 이유: 작업 내용."
   assert.deepEqual(selectionVerdict(text, repo), [])
-  assert.match(selectionVerdict(text.replace("`기본`", "`medium`"), repo).join(), /후보 밖/)
+  assert.match(selectionVerdict(text.replace("`low`", "`medium`"), repo).join(), /후보 밖/)
+  assert.match(selectionVerdict(text.replace("`low`", "`기본`"), repo).join(), /후보 밖/)
   assert.match(selectionVerdict(sol.replace("impl-planned", "small-fix"), repo).join(), /후보 밖/)
 })
 

@@ -272,7 +272,10 @@ describe("worker 선택 줄 대조", () => {
   })
 
   test("선택 줄의 effort 가 기본이면 값을 채울 때 --effort 를 넣지 않는다", async () => {
-    writeFileSync(spec, SELECTED.replace("impl-planned", "simple-apply").replace("`codex` `gpt-6.1-sol` effort `medium`", "`claude` `claude-haiku-5-5` effort `기본`"))
+    writeFileSync(
+      spec,
+      SELECTED.replace("impl-planned", "simple-apply").replace("`codex` `gpt-6.1-sol` effort `medium`", "`claude` `claude-haiku-5-5` effort `기본`").trimEnd() + " 후보 밖: 사용자 지정.\n",
+    )
     state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
     const r = await launch(["--worktree", worktree, "--"], false)
     assert.equal(r.code, 0, both(r))
@@ -299,7 +302,10 @@ describe("worker 선택 줄 대조", () => {
   })
 
   test("Haiku 기본 effort 는 옵션을 생략하고 띄운다", async () => {
-    writeFileSync(spec, SELECTED.replace("impl-planned", "simple-apply").replace("`codex` `gpt-6.1-sol` effort `medium`", "`claude` `claude-haiku-5-5` effort `기본`"))
+    writeFileSync(
+      spec,
+      SELECTED.replace("impl-planned", "simple-apply").replace("`codex` `gpt-6.1-sol` effort `medium`", "`claude` `claude-haiku-5-5` effort `기본`").trimEnd() + " 후보 밖: 사용자 지정.\n",
+    )
     state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
     const r = await launch(["--worktree", worktree, "--", "--agent", "claude", "--model", "claude-haiku-5-5"], false)
     assert.equal(r.code, 0, both(r))
@@ -472,7 +478,7 @@ describe("시작 전 모델 한도", () => {
     writeFileSync(spec, PLANNED)
     const r = await launch(["--worktree", worktree, "--", ...SOL], false)
     assert.equal(r.code, 0, both(r))
-    assert.match(started(), /--agent grok --model grok-4\.7/)
+    assert.match(started(), /--agent claude --model opus --effort medium/)
     assert.match(override(r)?.reason, /^한도: gpt-6\.2-sol /)
     const next = await launch(["--repo", worktree, "--task", "task_1", "--preflight", "--", ...SOL], false)
     assert.equal(next.code, 0, both(next))
@@ -544,15 +550,14 @@ describe("시작 전 모델 한도", () => {
     assert.deepEqual(launchHistory(worktree).at(-1)?.effective?.candidateOverride?.from?.agent, "grok")
   })
 
-  test("REQ9: simple-apply 의 Grok 이 소진되면 행의 첫 후보 Claude Haiku 를 그 칸의 effort 기본(--effort 없음)으로 띄운다", async () => {
+  test("REQ9: simple-apply 의 Grok 이 소진되면 행의 첫 후보 Claude Sonnet 을 그 칸의 effort low 로 띄운다", async () => {
     grok(100)
     writeFileSync(spec, GROK_SMALL.replace("small-fix", "simple-apply"))
     state(once)
     const r = await launch(["--worktree", worktree], false)
     assert.equal(r.code, 0, both(r))
-    assert.match(started(), /--agent claude --model (?:haiku|claude-haiku-5-5)(?! --effort)/)
-    assert.doesNotMatch(started(), /--effort/)
-    assert.equal(override(r)?.effort, null)
+    assert.match(started(), /--agent claude --model (?:sonnet|claude-sonnet-5-6) --effort low/)
+    assert.equal(override(r)?.effort, "low")
   })
 
   test("REQ9: Grok 과 행의 다른 후보가 모두 소진되면 Task 를 만들기 전에 풀리는 시각을 알리고 멈춘다", async () => {
@@ -596,11 +601,11 @@ describe("시작 전 모델 한도", () => {
     })
   }
 
-  test("단순 반영에서 Haiku와 Luna가 모두 소진되면 한도 표 끝의 Grok으로 띄운다", async () => {
+  test("단순 반영에서 Sonnet과 Sol이 모두 소진되면 한도 표 끝의 Grok으로 띄운다", async () => {
     grok(10)
     const { account } = codex(100)
     state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100) } })
-    writeFileSync(spec, "# 일\n허락: push\nworker 선택: `claude` `claude-haiku-5-5` effort `기본`. 행: simple-apply. 이유: 문구 수정.")
+    writeFileSync(spec, "# 일\n허락: push\nworker 선택: `claude` `claude-sonnet-5-6` effort `low`. 행: simple-apply. 이유: 문구 수정.")
     const r = await launch(["--worktree", worktree], false)
     assert.equal(r.code, 0, both(r))
     assert.match(started(), /--agent grok --model grok-4\.7 --effort high/)
@@ -740,12 +745,12 @@ describe("시작 전 모델 한도", () => {
       if (short) env.ORCH_OUTPUT = "short"
       const r = await launch(["--worktree", worktree, "--", ...SOL], false)
       assert.equal(r.code, 0, both(r))
-      assert.match(started(), /--agent grok --model grok-4\.7 --effort high/)
+      assert.match(started(), /--agent claude --model opus --effort medium/)
       const expected = {
         row: "impl-explore",
-        agent: "grok",
-        model: "grok-4.7",
-        effort: "high",
+        agent: "claude",
+        model: "opus",
+        effort: "medium",
         from: { agent: "codex", model: "gpt-6.2-sol", effort: "medium", outsideReason: "사용자 지정" },
         reason: `한도: gpt-6.2-sol 주간 100%, ${reset}`,
       }
@@ -797,13 +802,13 @@ describe("시작 전 모델 한도", () => {
     return { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } }
   }
 
-  test("Codex 크레딧이 소진되면 Claude 보다 Grok 을 먼저 고르고, 푸는 방법과 대체 이유를 보여 준다", async () => {
+  test("Codex 크레딧이 소진되면 Grok 보다 Claude 를 먼저 고르고, 푸는 방법과 대체 이유를 보여 준다", async () => {
     grok(10)
     state({ ...once, accounts: { codex: codexCredits(), claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0) } })
     writeFileSync(spec, PLANNED)
     const r = await launch(["--worktree", worktree], false)
     assert.equal(r.code, 0, both(r))
-    assert.match(started(), /--agent grok --model grok-4\.7 --effort high/)
+    assert.match(started(), /--agent claude --model opus --effort medium/)
     assert.equal(override(r)?.reason, "한도: gpt-6.2-sol 크레딧 소진, 풀리는 시각 모름")
     assert.equal(r.stdout.match(/^USAGE-DEPLETED codex .*limit-clear codex/gm)?.length, 1)
   })
@@ -820,14 +825,14 @@ describe("시작 전 모델 한도", () => {
     assert.doesNotMatch(r.stdout, /USAGE-DEPLETED/)
   })
 
-  test("두 제공자가 함께 소진이면 세 번째로 간다: Codex 에서 시작하면 Grok 을 건너뛰고 Claude 로 띄우며 이유를 둘 다 남긴다", async () => {
-    grok(100)
-    state({ ...once, accounts: { codex: codexCredits(), claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0) } })
+  test("두 제공자가 함께 소진이면 세 번째로 간다: Codex 에서 시작하면 Claude 를 건너뛰고 Grok 으로 띄우며 이유를 둘 다 남긴다", async () => {
+    grok(10)
+    state({ ...once, accounts: { codex: codexCredits(), claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100) } })
     writeFileSync(spec, PLANNED)
     const r = await launch(["--worktree", worktree], false)
     assert.equal(r.code, 0, both(r))
-    assert.match(started(), /--agent claude --model opus --effort medium/)
-    assert.match(override(r)?.reason ?? "", /^한도: gpt-6\.2-sol 크레딧 소진, 풀리는 시각 모름; 한도: grok-4\.7 주간 100%, /)
+    assert.match(started(), /--agent grok --model grok-4\.7 --effort high/)
+    assert.match(override(r)?.reason ?? "", /^한도: gpt-6\.2-sol 크레딧 소진, 풀리는 시각 모름; 한도: opus 주간 100%, /)
   })
 
   test("두 제공자가 함께 소진이면 세 번째로 간다: Grok 에서 시작하고 행 후보가 Codex 하나여도 Claude 로 띄운다", async () => {
@@ -909,7 +914,7 @@ describe("시작 전 모델 한도", () => {
     state({ ...once, accounts: { codex: account } })
     const r = await launch(["--repo", worktree, "--task", "task_1", "--", ...SOL], false)
     assert.equal(r.code, 0, both(r))
-    assert.match(started(), /--task task_1 .*--agent grok --model grok-4\.7 --effort high/)
+    assert.match(started(), /--task task_1 .*--agent claude --model opus --effort medium/)
     assert.match(readLaunch(worktree, "ctx_1")?.effective?.candidateOverride?.reason ?? "", /^한도:/)
     resetLog()
     state(once)
@@ -1049,9 +1054,9 @@ describe("모델 세대", () => {
     assert.equal(effective(r)?.generation, undefined)
   })
 
-  const HAIKU = "# 일\n허락: push\nworker 선택: `claude` `claude-haiku-5-5` effort `기본`. 행: simple-apply. 이유: 문구 수정."
+  const SONNET = "# 일\n허락: push\nworker 선택: `claude` `claude-sonnet-5-6` effort `low`. 행: simple-apply. 이유: 문구 수정."
   test("Claude 는 계열 이름으로 띄우고 worker 세션 기록의 실제 모델 ID 를 기록에 남긴다", async () => {
-    writeFileSync(spec, HAIKU)
+    writeFileSync(spec, SONNET)
     const home = join(tmp, "claude-home")
     env.CLAUDE_CONFIG_DIR = home
     env.LAUNCH_MODEL_WAIT = "1"
@@ -1063,7 +1068,7 @@ describe("모델 세대", () => {
     const at = (ms: number) => new Date(Date.now() + ms).toISOString()
     writeFileSync(
       session,
-      [JSON.stringify({ type: "user", timestamp: at(30_000), message: { content: "hi" } }), JSON.stringify({ type: "assistant", timestamp: at(31_000), message: { model: "claude-haiku-5-6" } })].join(
+      [JSON.stringify({ type: "user", timestamp: at(30_000), message: { content: "hi" } }), JSON.stringify({ type: "assistant", timestamp: at(31_000), message: { model: "claude-sonnet-5-7" } })].join(
         "\n",
       ) + "\n",
     )
@@ -1072,30 +1077,30 @@ describe("모델 세대", () => {
       old,
       [
         JSON.stringify({ type: "user", timestamp: at(-3_600_000), message: { content: "old" } }),
-        JSON.stringify({ type: "assistant", timestamp: at(40_000), message: { model: "claude-haiku-5-5" } }),
+        JSON.stringify({ type: "assistant", timestamp: at(40_000), message: { model: "claude-sonnet-5-6" } }),
       ].join("\n") + "\n",
     )
     utimesSync(old, new Date(Date.now() + 60_000), new Date(Date.now() + 60_000))
     const later = new Date(Date.now() + 60_000)
     utimesSync(session, later, later)
     state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
-    const r = await launch(["--worktree", worktree, "--", "--agent", "claude", "--model", "claude-haiku-5-5"], false)
+    const r = await launch(["--worktree", worktree, "--", "--agent", "claude", "--model", "claude-sonnet-5-6", "--effort", "low"], false)
     assert.equal(r.code, 0, both(r))
-    assert.match(started(), / --agent claude --model haiku(?: |$)/)
-    const generation = { from: "claude-haiku-5-5", to: "haiku", reason: "계열 이름으로 최신" }
+    assert.match(started(), / --agent claude --model sonnet --effort low(?: |$)/)
+    const generation = { from: "claude-sonnet-5-6", to: "sonnet", reason: "계열 이름으로 최신" }
     assert.deepEqual(effective(r)?.generation, generation)
-    assert.equal(history().model, "claude-haiku-5-6")
-    assert.equal(history().effective.modelId, "claude-haiku-5-6")
+    assert.equal(history().model, "claude-sonnet-5-7")
+    assert.equal(history().effective.modelId, "claude-sonnet-5-7")
   })
 
   test("Claude 세션 기록을 읽지 못하면 modelId 는 null 이고 기록의 model 은 표의 모델 ID 다", async () => {
-    writeFileSync(spec, HAIKU)
+    writeFileSync(spec, SONNET)
     env.CLAUDE_CONFIG_DIR = join(tmp, "empty-home")
     env.LAUNCH_MODEL_WAIT = "0.5"
     state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
-    const r = await launch(["--worktree", worktree, "--", "--agent", "claude", "--model", "claude-haiku-5-5"], false)
+    const r = await launch(["--worktree", worktree, "--", "--agent", "claude", "--model", "claude-sonnet-5-6", "--effort", "low"], false)
     assert.equal(r.code, 0, both(r))
-    assert.equal(history().model, "claude-haiku-5-5")
+    assert.equal(history().model, "claude-sonnet-5-6")
     assert.equal(history().effective.modelId, null)
   })
 

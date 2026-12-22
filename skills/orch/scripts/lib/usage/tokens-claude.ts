@@ -7,7 +7,8 @@ import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { profilesRoot } from "../accounts/claude-profile.ts"
 import { readSessionFile, type SessionFileReader } from "./session-files.ts"
-import type { TokenReader, Tokens, Window } from "../../core/token-reader.ts"
+import type { SessionUsage, TokenReader, Tokens, Window } from "../../core/token-reader.ts"
+import { usageOf } from "./session-usage.ts"
 
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0)
 const names = (dir: string): string[] => {
@@ -49,7 +50,7 @@ export function claudeSessionFiles(dir: string): string[] {
   return files
 }
 
-type SessionTurn = { id: string; at: number; tokens: Tokens }
+type SessionTurn = { id: string; at: number; model: string | null; tokens: Tokens }
 function parseTurns(text: string): SessionTurn[] {
   const turns: SessionTurn[] = []
   for (const line of text.split("\n")) {
@@ -66,14 +67,16 @@ function parseTurns(text: string): SessionTurn[] {
     turns.push({
       id: row.message.id,
       at,
+      // `<synthetic>` 은 Claude Code 가 지어낸 응답이라 모델이 아니다
+      model: typeof row.message.model === "string" && row.message.model !== "<synthetic>" ? row.message.model : null,
       tokens: { input: num(usage.input_tokens), output: num(usage.output_tokens), cache_read: num(usage.cache_read_input_tokens), cache_write: num(usage.cache_creation_input_tokens) },
     })
   }
   return turns
 }
 
-export function claudeTokens(w: Window, readFile: SessionFileReader = readSessionFile): Tokens | null {
-  const seen = new Map<string, Tokens>()
+export function claudeUsage(w: Window, readFile: SessionFileReader = readSessionFile): SessionUsage | null {
+  const seen = new Map<string, SessionTurn & { sub: boolean }>()
   const read = new Set<string>()
   for (const home of claudeHomes()) {
     const dir = join(home, "projects", claudeProjectName(w.worktree))
@@ -81,20 +84,20 @@ export function claudeTokens(w: Window, readFile: SessionFileReader = readSessio
       const real = realPathOr(file)
       if (read.has(real)) continue
       read.add(real)
+      const sub = file.split(/[\\/]/).at(-2) === "subagents"
       try {
-        for (const turn of readFile(real, parseTurns)) if (turn.at >= w.from && turn.at < w.until) seen.set(turn.id, turn.tokens)
+        for (const turn of readFile(real, parseTurns)) if (turn.at >= w.from && turn.at < w.until) seen.set(turn.id, { ...turn, sub })
       } catch {
         continue
       }
     }
   }
-  if (!seen.size) return null
-  const total = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
-  for (const t of seen.values()) for (const k of Object.keys(total) as Array<keyof typeof total>) total[k] += t[k] ?? 0
-  return total
+  return usageOf([...seen.values()])
 }
 
-export const claudeReader = { dispatch: claudeTokens } satisfies TokenReader
+export const claudeTokens = (w: Window, readFile?: SessionFileReader): Tokens | null => claudeUsage(w, readFile)?.tokens ?? null
+
+export const claudeReader = { dispatch: claudeTokens, usage: claudeUsage } satisfies TokenReader
 
 // 워크트리의 Claude 세션 가운데 since(ms) 뒤에 시작한 세션의 첫 assistant 응답 모델 ID. 없거나 그런 세션이 둘 이상이면 null 이다.
 // launch-worker 가 계열 이름(`fable`)으로 띄운 worker 의 실제 모델을 띄우기 기록에 남기려고 부른다.

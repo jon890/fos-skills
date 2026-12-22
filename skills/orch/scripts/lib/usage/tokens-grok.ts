@@ -8,7 +8,8 @@
 import { readdirSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
-import type { TokenReader, Tokens, Window } from "../../core/token-reader.ts"
+import type { SessionUsage, TokenReader, Tokens, Window } from "../../core/token-reader.ts"
+import { usageOf } from "./session-usage.ts"
 import { readSessionFile, type SessionFileReader } from "./session-files.ts"
 
 const names = (dir: string): string[] => {
@@ -86,24 +87,18 @@ export function grokTurns(dir: string, readFile: SessionFileReader = readSession
   }
 }
 
-export function grokTokens(w: Window, readFile?: SessionFileReader): Tokens | null {
-  const total: Tokens = { input: null, output: null, cache_read: null, cache_write: null }
-  let found = false
+export function grokUsage(w: Window, readFile?: SessionFileReader): SessionUsage | null {
+  const turns: GrokTurn[] = []
   const seen = new Set<string>()
   for (const dir of grokSessionDirs(w.worktree)) {
     const real = realOr(dir)
     if (seen.has(real)) continue
     seen.add(real)
-    for (const turn of grokTurns(real, readFile)) {
-      if (!(turn.at >= w.from && turn.at < w.until)) continue
-      found = true
-      for (const key of Object.keys(total) as Array<keyof Tokens>) {
-        const v = turn.tokens[key]
-        if (v !== null) total[key] = (total[key] ?? 0) + v
-      }
-    }
+    for (const turn of grokTurns(real, readFile)) if (turn.at >= w.from && turn.at < w.until) turns.push(turn)
   }
-  return found ? total : null
+  return usageOf(turns)
 }
 
-export const grokReader = { dispatch: grokTokens } satisfies TokenReader
+export const grokTokens = (w: Window, readFile?: SessionFileReader): Tokens | null => grokUsage(w, readFile)?.tokens ?? null
+
+export const grokReader = { dispatch: grokTokens, usage: grokUsage } satisfies TokenReader

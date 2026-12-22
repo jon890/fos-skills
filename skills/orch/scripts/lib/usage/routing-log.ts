@@ -42,7 +42,7 @@ import type { RoutingAllocation } from "./routing-allocation.ts"
 import { launchHistory, type LaunchHistory } from "../launch/launch-history.ts"
 import { orcaJson } from "../orca.ts"
 import { ensure, pathOf } from "../paths.ts"
-import { SLACK_MS, sessionTokens, TOKENS_READER } from "./session-tokens.ts"
+import { SLACK_MS, sessionTokens, sessionUsage, TOKENS_READER, type ModelTokens, type SessionUsage } from "./session-tokens.ts"
 import type { SessionFileReader } from "./session-files.ts"
 import type { Tokens } from "../../core/task-cost.ts"
 import { accountSwitches, type AccountSwitch } from "./account-switches.ts"
@@ -92,6 +92,9 @@ export type RoutingRecord = {
     // 아래는 smart-routing PR 1 이 더한 칸이라 옛 기록에 없다. tokens 는 세션 판독일 때만 있고 아니면 null 이다
     tokens?: Tokens | null
     tokens_source?: TokensSource | null
+    // 세션 기록에서 읽은 본 세션의 실제 모델과, 하위 에이전트까지 모델별로 나눈 토큰. 옛 기록과 세션을 못 읽은 실행에 없다
+    models?: string[]
+    model_tokens?: ModelTokens | null
     // 띄울 때 고른 계정, 이어 띄우기로 바뀐 계정과 시각, 한도 초기화와 계정 바뀜에서 나눈 토큰 조각
     account?: string | null
     accounts?: Array<{ at: string; account: string }>
@@ -550,14 +553,17 @@ export function segmentsOf(agent: string, window: { worktree: string; from: numb
 }
 
 // dispatch 마다 세션 기록을 센다. 하나라도 못 읽으면 PR 합은 일부만 더한 값이 되므로 null 이고, 읽은 dispatch 값은 그대로 남긴다.
-function fromSessions(rows: LaunchHistory[], history: LaunchHistory[], ended: number): { total: Tokens | null; each: Map<string, Tokens | null> } {
+function fromSessions(rows: LaunchHistory[], history: LaunchHistory[], ended: number): { total: Tokens | null; each: Map<string, Tokens | null>; usage: Map<string, SessionUsage> } {
   const each = new Map<string, Tokens | null>()
+  const usage = new Map<string, SessionUsage>()
   for (const row of rows) {
     const agent = row.effective?.agent ?? row.agent
-    each.set(row.dispatch, agent ? attempt(() => sessionTokens(agent, dispatchWindow(row, history, ended))) : null)
+    const read = agent ? attempt(() => sessionUsage(agent, dispatchWindow(row, history, ended))) : null
+    each.set(row.dispatch, read?.tokens ?? null)
+    if (read) usage.set(row.dispatch, read)
   }
   const found = [...each.values()]
-  return { total: found.every((t) => t) ? sum(found as Tokens[]) : null, each }
+  return { total: found.every((t) => t) ? sum(found as Tokens[]) : null, each, usage }
 }
 
 // 두 세션 기록 모두 못 읽을 때만 쓴다. 파일이 dispatch 시작보다 오래됐으면 null 이고 이유를 stale 로 남긴다.
@@ -601,15 +607,18 @@ function fromOrcaUsage(rows: LaunchHistory[], history: LaunchHistory[], ended: n
   return { tokens: found ? total : null, stale: false }
 }
 
-export type Collected = { tokens: Tokens | null; tokens_source: TokensSource; each: Map<string, Tokens | null> }
+export type Collected = { tokens: Tokens | null; tokens_source: TokensSource; each: Map<string, Tokens | null>; usage: Map<string, SessionUsage> }
 // 세션 기록 → 갱신된 Orca 사용량 파일 순으로 읽는다. 못 읽으면 null 과 이유를 낸다. each 는 dispatch 마다 세션 판독 값이다
 export function collectTokens(rows: LaunchHistory[], history: LaunchHistory[], ended: number): Collected {
-  const session = attempt(() => fromSessions(rows, history, ended)) ?? { total: null, each: new Map<string, Tokens | null>() }
-  if (session.total) return { tokens: session.total, tokens_source: "session", each: session.each }
-  const usage = attempt(() => fromOrcaUsage(rows, history, ended))
-  if (usage?.tokens) return { tokens: usage.tokens, tokens_source: "orca-usage", each: session.each }
-  return { tokens: null, tokens_source: usage?.stale ? "stale" : "unavailable", each: session.each }
+  const session = attempt(() => fromSessions(rows, history, ended)) ?? { total: null, each: new Map<string, Tokens | null>(), usage: new Map<string, SessionUsage>() }
+  const read = { each: session.each, usage: session.usage }
+  if (session.total) return { tokens: session.total, tokens_source: "session", ...read }
+  const orca = attempt(() => fromOrcaUsage(rows, history, ended))
+  if (orca?.tokens) return { tokens: orca.tokens, tokens_source: "orca-usage", ...read }
+  return { tokens: null, tokens_source: orca?.stale ? "stale" : "unavailable", ...read }
 }
+
+const modelUsage = (usage: SessionUsage | undefined) => (usage ? { models: usage.models, model_tokens: usage.model_tokens } : {})
 
 // 띄우기 이력 행의 이유와 1등. 머리 주석의 「이유와 1등」
 type Recommended = { agent: string | null; model: string | null; effort: string | null }
@@ -758,6 +767,7 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
       spec_files: row.spec_files ?? null,
       tokens: tokens.each.get(row.dispatch) ?? null,
       tokens_source: tokens.each.get(row.dispatch) ? ("session" as const) : null,
+      ...modelUsage(tokens.usage.get(row.dispatch)),
       ...launchNote(row),
       ...extra.get(row.dispatch)!,
     })),
