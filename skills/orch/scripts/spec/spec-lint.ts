@@ -37,8 +37,8 @@
 //
 // 검사 (발견마다 `<파일>:<줄>: <종류>: <내용>` 한 줄):
 //     겹침        두 지시서가 같은 파일을 구체 경로(glob 과 폴더가 아닌 것)로 적었거나, 먼저 띄운 worker 가 실제로 고친 파일이
-//                 새 지시서의 담당 경로에 든다. 고친 파일은 띄운 기록의 워크트리에서 origin/<base> 와 갈라진 뒤의 커밋, 커밋하지 않은 변경,
-//                 추적하지 않는 새 파일을 모두 센다(lib/launch/worker-changes.ts). 선언이 겹치지 않아도 막는다.
+//                 새 지시서의 담당 경로에 든다. 고친 파일은 띄운 기록의 워크트리에서 그 worker 의 기준 브랜치와 갈라진 뒤의 커밋, 커밋하지 않은 변경,
+//                 추적하지 않는 새 파일을 모두 센다(lib/launch/worker-changes.ts). 리뷰와 검증 지시서의 워크트리는 세지 않는다. 선언이 겹치지 않아도 막는다.
 //                 폴더나 glob 만 겹치면 `겹침 경고` 로 알리고 통과한다. 아직 띄우지 않은 지시서끼리도 같다.
 //                 띄운 worker 의 워크트리를 읽지 못하면 선언이 겹치는 것만으로 막는다.
 //                 변경 조각 폴더(`*/changes`, 끝의 `/`, `/*`, `/**`)와 오버레이의 `추가 전용 폴더` 는 겹침으로 보지 않는다. 조각은 PR 마다 다른 파일이다.
@@ -221,7 +221,7 @@ import { launchHistory } from "../lib/launch/launch-history.ts"
 import { defaultBase, git } from "../lib/git.ts"
 import { orchDir, pathOf, requireMigrated } from "../lib/paths.ts"
 import { readMoves } from "../lib/cleanup/legacy-handoff.ts"
-import { reviewPrOfSpec } from "../lib/review/review.ts"
+import { reviewPrOf, reviewPrOfSpec, verifySpecOf } from "../lib/review/review.ts"
 import { prDecisionOf } from "../lib/spec/completion.ts"
 import { boardPath } from "../lib/board/board-file.ts"
 import { boardQuery, readBoard } from "../lib/board/board.ts"
@@ -1293,13 +1293,20 @@ function launchedBefore(root: string, path: string, warnings: Draft[]): boolean 
   }
 }
 
+// 리뷰와 검증 지시서의 워크트리는 남의 PR head 를 꺼낸 것이라 그 차이가 그 worker 의 변경이 아니다
+function readsPr(spec: Spec): boolean {
+  const { document } = spec
+  if (document.format === "frontmatter" && ["review", "verify"].includes(document.meta.kind)) return true
+  return reviewPrOf(spec.name, spec.text) !== null || verifySpecOf(spec.text)
+}
+
 function lint(
   repo: Repo,
   specs: string[],
   overlay: string | null,
   active: string[],
   source: LoopSource,
-  baseRef: string,
+  defaultBranch: string,
   worktree: string,
   recommend: Recommend,
 ): { errors: Draft[]; warnings: Draft[] } {
@@ -1313,8 +1320,10 @@ function lint(
   let required: boolean | undefined
 
   // 새로 띄우는 지시서가 아닌, 이미 띄운 지시서만 고친 파일을 읽는다
-  const running = (spec: Spec) => launched.has(spec.path) && !targets.has(spec.path)
-  const changes = new Map(parsed.filter(running).map((spec) => [spec.path, launchedChanges(repo.root, spec.path, baseRef)]))
+  const running = (spec: Spec) => launched.has(spec.path) && !targets.has(spec.path) && !readsPr(spec)
+  const changes = new Map(
+    parsed.filter(running).map((spec) => [spec.path, launchedChanges(repo.root, spec.path, spec.document.format === "frontmatter" ? spec.document.meta.pr_base : undefined, defaultBranch)]),
+  )
 
   for (let i = 0; i < parsed.length; i += 1) {
     for (const b of parsed.slice(i + 1)) {
@@ -1576,7 +1585,7 @@ export function lintSpecs(options: LintOptions): Finding[] {
   const source: LoopSource = options.specRoot ? { root: options.specRoot } : { ref: options.specRef ?? `origin/${loopBase}` }
   const { errors, warnings } =
     options.specs.length > 0
-      ? lint(repo, options.specs, overlay, options.active ?? [], source, `origin/${loopBase}`, options.worktree ?? "", options.recommend ?? liveRecommend())
+      ? lint(repo, options.specs, overlay, options.active ?? [], source, defaultBase(options.repo) ?? "main", options.worktree ?? "", options.recommend ?? liveRecommend())
       : { errors: [], warnings: [] }
   if (options.checkOverlay) errors.push(...checkOverlay(options.repo, overlay, options.base ?? "main"))
   return [...errors.map((d) => ({ ...d, blocking: true })), ...warnings.map((d) => ({ ...d, blocking: false }))]

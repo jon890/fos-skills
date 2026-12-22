@@ -2234,13 +2234,17 @@ test("정리한 공통 지시서가 옛 handoff/ 자리를 적으면 줄마다 �
 })
 
 describe("먼저 띄운 worker 가 고친 파일과의 겹침", () => {
+  const yaml = (fields: string) =>
+    `---\nversion: 1\n${fields}\ncommon: /tmp/spec-common.md\nworker: {agent: codex, model: gpt-6.1-sol, effort: medium, row: impl-planned, reason: 테스트}\nboard: {none: 테스트}\nloop: {none: 테스트}\n---\n# 앞 일\n`
   // 활성 지시서와 그 worker 의 워크트리(origin/main 에서 시작)를 만들고 띄운 기록을 남긴다
-  function launched(body: string): { file: string; tree: string } {
-    git("-C", repo, "commit", "-q", "-m", "base")
-    git("-C", repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+  function launched(body: string, record: Record<string, string> = {}, name = "spec-old"): { file: string; tree: string } {
+    if (!fake.run(["-C", repo, "rev-parse", "--verify", "-q", "refs/remotes/origin/main"]).stdout) {
+      git("-C", repo, "commit", "-q", "-m", "base")
+      git("-C", repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    }
     const tree = join(tmp, "wt-active")
     git("-C", repo, "worktree", "add", "-q", "-b", "active", tree)
-    const file = write(join(specs, "spec-old.md"), `# 앞 일\n${body}`)
+    const file = write(join(specs, `${name}.md`), body.startsWith("---") ? body : `# 앞 일\n${body}`)
     write(
       join(
         withFake(() => orchDir(repo)),
@@ -2248,7 +2252,7 @@ describe("먼저 띄운 worker 가 고친 파일과의 겹침", () => {
         "launched-workers",
         "ctx_old.json",
       ),
-      JSON.stringify({ dispatch: "ctx_old", worktree: tree, spec: file }),
+      JSON.stringify({ dispatch: "ctx_old", worktree: tree, spec: file, ...record }),
     )
     return { file, tree }
   }
@@ -2291,6 +2295,52 @@ describe("먼저 띄운 worker 가 고친 파일과의 겹침", () => {
       const r = run(["--repo", repo, "--active", file, spec("spec-new", "담당: `src/net/**`\n")])
       assert.equal(r.code, 1, r.stdout)
       assert.match(r.stdout, /겹침: `src\/net\/\*\*` 와 spec-old\.md 의 worker 가 고친 `src\/net\/(retry|fresh)\.ts`/)
+    })
+  }
+
+  for (const [name, body, specName] of [
+    ["리뷰 줄", "리뷰 PR: #7\n담당: `src/ui/**`\n", "spec-old"],
+    ["리뷰 지시서 이름", "담당: `src/ui/**`\n", "spec-review-pr-7"],
+    ["검증 역할", "worker 역할: 검증\n담당: `src/ui/**`\n", "spec-old"],
+    ["kind: verify", yaml("kind: verify\npr: 7\npaths: [src/ui/panel.ts]\npermissions: []"), "spec-old"],
+  ] as const) {
+    test(`${name} 지시서의 worker 워크트리에 든 PR 변경은 고친 파일로 보지 않는다`, () => {
+      const { file, tree } = launched(body, {}, specName)
+      write(join(tree, "src/net/retry.ts"), "export const retry = 9\n")
+      const r = run(["--repo", repo, "--active", file, spec("spec-new", "담당: `src/net/**`\n")])
+      assert.equal(r.code, 0, r.stdout)
+    })
+  }
+
+  // 첫 커밋은 release, 남의 커밋을 더한 것이 main 이다
+  function mergedByOthers(): void {
+    git("-C", repo, "commit", "-q", "-m", "base")
+    git("-C", repo, "update-ref", "refs/remotes/origin/release", "HEAD")
+    write(join(repo, "src/net/client.ts"), "export function connect() { return 1 }\n")
+    git("-C", repo, "add", "-A")
+    git("-C", repo, "commit", "-q", "-m", "others")
+    git("-C", repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+  }
+
+  test("새 지시서의 --base 가 달라도 활성 worker 는 자기 기준 브랜치로 고친 파일을 센다", () => {
+    mergedByOthers()
+    const { file } = launched("담당: `src/ui/**`\n")
+    const r = run(["--repo", repo, "--base", "release", "--active", file, spec("spec-new", "담당: `src/net/**`\n")])
+    assert.equal(r.code, 0, r.stdout)
+  })
+
+  for (const [name, body, record] of [
+    ["띄운 기록의 base", "담당: `src/ui/**`\n", { base: "release" }],
+    ["지시서의 pr_base", yaml("kind: work\nbranch: feat/old\npr_base: release\npaths: [src/ui/panel.ts]\npermissions: [push, pr-create]"), {}],
+  ] as const) {
+    test(`${name} 가 release 면 release 와 견줘 그 worker 의 변경만 센다`, () => {
+      mergedByOthers()
+      // release 가 main 보다 앞선 꼴로 바꾼다. main 과 견주면 release 에 든 남의 변경이 잡힌다
+      git("-C", repo, "update-ref", "refs/remotes/origin/release", "HEAD")
+      git("-C", repo, "update-ref", "refs/remotes/origin/main", "HEAD~1")
+      const { file } = launched(body, record)
+      const r = run(["--repo", repo, "--active", file, spec("spec-new", "담당: `src/net/**`\n")])
+      assert.equal(r.code, 0, r.stdout)
     })
   }
 

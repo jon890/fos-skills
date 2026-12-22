@@ -2397,6 +2397,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       terminal: terminal || null,
       worktree,
       branch: launchFields.branch,
+      ...(a.base ? { base: a.base.replace(/^origin\//, "") } : priorSelection?.base ? { base: priorSelection.base } : {}),
       run: a.run || jget(result.stdout, "dispatch.runId|task.runId|run.id|worker.runId") || failed?.run || null,
       spec: resolve(a.spec),
       agent: reused ? (inherited?.agent ?? null) : launchFields.agent,

@@ -347,6 +347,17 @@ describe("spec-lint 검사", () => {
     assert.equal("lint_ack" in record, false)
   })
 
+  test("--base 로 띄우면 그 기준 브랜치를 띄운 기록에 남긴다", async () => {
+    fakeLint(0)
+    const proj = join(tmp, "proj")
+    gitCommand(["init", "-q", "-b", "main", proj])
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--repo", proj, "--name", "x", "--base", "origin/release", "--", ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    const record = JSON.parse(readFileSync(join(proj, ".orch/state/launched-workers/ctx_1.json"), "utf8"))
+    assert.equal(record.base, "release")
+  })
+
   for (const wrong of [["--lint-ack", "이유"], ["--dirty-ack=이유"], ["--grade-ack", "이유"], ["--preflight"]]) {
     test(`-- 뒤에 적은 launch 옵션 ${wrong[0]} 는 검사와 워크트리 생성 전에 종료 코드 2 로 거절한다`, async () => {
       fakeLint(0)
