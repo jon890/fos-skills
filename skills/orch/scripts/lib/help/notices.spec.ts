@@ -30,8 +30,21 @@ test("본문에 이미 할 일이 있으면 다시 붙이지 않는다", () => {
 
 test("저장소 전체의 CI 실패나 리뷰 한도는 worker 에게 고치라고 하지 않는다", () => {
   assert.match(noticeNext("CI-FAILED", "#7 test: 취소만 있음") ?? "", /worker 에게 고치라고 하지 않/)
-  assert.match(noticeNext("CI-FAILED", "#7 review: 리뷰 한도") ?? "", /worker 에게 고치라고 하지 않/)
+  assert.match(noticeNext("CI-FAILED", "#7 review: 리뷰 계정 한도로 실패했다(초기화 시각 모름). 고칠 실패가 아니다") ?? "", /worker 에게 고치라고 하지 않/)
   assert.match(noticeNext("CI-FAILED", "#7 test: 실패") ?? "", /orch worker send/)
+})
+
+test("고칠 CI 실패가 리뷰 한도와 섞여 worker 에게 가지 못했으면 후속 지시를 보내라고 한다", () => {
+  for (const told of ["살아 있는 dispatch 없음", "보내지 못했다(종료 코드 1)", "Run id 없음"]) {
+    const next = noticeNext("CI-FAILED", `#7 test, review: ${told}; 리뷰 계정 한도: review(초기화 시각 모름)`) ?? ""
+    assert.match(next, /orch worker send/, told)
+    assert.doesNotMatch(next, /고치라고 하지 않/, told)
+  }
+})
+
+test("이슈를 항목에 붙이지 못했으면 새 이슈를 만들 수 있는 명령 대신 붙이는 명령을 준다", () => {
+  assert.equal(noticeNext("ISSUE-ORPHAN", "item-a #3: 다시 띄우거나 orch board issue item-a --attach 로 붙인다") ?? "", "")
+  assert.match(noticeNext("ISSUE-ATTACH-REFUSED", "item-a: 이슈가 닫혔다") ?? "", /orch board issue <항목> --attach <번호>/)
 })
 
 test("자동 진행 단계는 확인 명령을, 물어볼 단계는 승인 카드를 할 일로 준다", () => {

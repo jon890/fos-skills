@@ -34,7 +34,7 @@ export const LAUNCH: HelpDoc = {
     REPO,
     NOT_MAIN,
   ],
-  exit: "0 띄웠거나 대기 목록에 넣었다, 1 거부나 실패, 2 사용법 오류, 3 터미널을 이어 쓸 수 없다",
+  exit: "0 띄웠거나 대기 목록에 넣었다, 1 거부나 실패, 2 사용법 오류, 3 터미널을 이어 쓸 수 없다, 4 쓸 수 없는 모델이나 effort, 5 지시서 검사가 막았다",
 }
 
 export const SEND: HelpDoc = {

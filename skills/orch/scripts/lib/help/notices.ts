@@ -64,7 +64,7 @@ export const NOTICE_NEXT: NextRule[] = [
   // PR 과 CI
   [/^CI-FAILED [\s\S]*: 보냈다 /, ""],
   [/^CI-FAILED [\s\S]*: (?:취소만 있음|\S+ 도 실패)/, "이 PR 의 잘못이 아니다. worker 에게 고치라고 하지 않고 원인을 따로 확인한다"],
-  [/^CI-FAILED [\s\S]*한도/, "worker 에게 고치라고 하지 않는다. 풀릴 때까지 기다리고, 급하면 직접 리뷰한다"],
+  [/^CI-FAILED [\s\S]*: 리뷰 계정 한도로 실패했다/, "worker 에게 고치라고 하지 않는다. 풀릴 때까지 기다리고, 급하면 직접 리뷰한다"],
   [/^CI-FAILED /, FOLLOW_UP],
   [/^CONFLICT-STALLED /, "화면을 확인하고 다시 띄울지 사용자에게 묻는다"],
   [/^CONFLICT-ORPHAN /, `PR 을 만든 worker 를 찾아 충돌을 풀게 한다. ${FOLLOW_UP}`],
@@ -124,7 +124,8 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^REQUEST-SCOPE-/, "references/requests.md 의 「승인한 범위 변경 전달하기」 를 따른다"],
   [/^REQUEST-(?:HELD|REJECTED|FAILED) /, "이유를 보고 다시 요청할지 정한다"],
   [/^ISSUE-LEAK /, "적힌 위치의 비공개 낱말을 풀어 쓴다"],
-  [/^ISSUE-(?:SKIP|ATTACH-REFUSED|ORPHAN|ERROR) /, "이유를 고친 뒤 `orch board issue <항목>` 으로 다시 한다"],
+  [/^ISSUE-ATTACH-REFUSED /, "이유를 고친 뒤 `orch board issue <항목> --attach <번호>` 로 다시 붙인다"],
+  [/^ISSUE-(?:SKIP|ERROR) /, "이유를 고친 뒤 `orch board issue <항목>` 으로 다시 한다"],
   [/^ISSUE-/, ""],
   [/^CLAIM-REFUSED /, "누가 맡았는지 확인하고, 그쪽이 놓을 때까지 손대지 않는다"],
   [/^DISTRIBUTE-(?:HELD|CONFIG|NO-REPLY) /, "이유를 references/instance-distribution.md 에서 찾아 고친다"],
