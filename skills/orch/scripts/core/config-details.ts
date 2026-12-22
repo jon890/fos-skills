@@ -1,0 +1,152 @@
+// 설정 키의 긴 설명. 값을 고를 때 알아야 하는 타입, 허용 값, 단위, 짝 조건, 켜기 전의 전제를 둔다.
+// 짧은 설명과 기본값은 config-keys.ts 의 키 정의 표가 갖는다. 여기 글은 `orch config show --all <절|절.키>` 에서만 덧붙는다.
+// 설명의 원본은 이 두 파일이다. 문서에 키 표를 다시 만들지 않는다.
+// core 경계: 아무것도 불러오지 않는다.
+
+const REGEXP_LIST = "타입: JS 정규식 문자열 목록(빈 목록 허용)"
+const TIMER = "타입: 양수이며 타이머 상한(core/config-schema.ts 의 TIMER_MAX_SEC) 이하"
+const BOOL = "타입: true 나 false(`orch config set ... --json`)"
+const NEW_BUNDLE = "이 키를 모르는 옛 orch 번들은 설정 오류로 멈춘다. 플러그인을 갱신하고 상주 루프를 다시 띄운 뒤에 넣는다"
+const OVERLAP = "up_to_date_when 이 overlap 일 때만 둔다"
+const FINISH_MINUTES = "타입: 양수나 그렇게 읽히는 문자열"
+const DAYS = "타입: 0 이상의 수나 그렇게 읽히는 문자열"
+
+export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
+  "queue.required": "타입: 비지 않은 문자열이나 그 목록. 쉼표가 든 체크 이름은 목록으로 둔다",
+  "queue.verify_merged_when": "합친 사본 검사 명령은 설정이 아니라 .orch/hooks/verify-merged.ts 에 둔다",
+  "queue.docs_glob": "타입: 비지 않은 문자열이나 그 비지 않은 목록",
+  "queue.up_to_date_when": "overlap 은 require_up_to_date 가 true 여야 한다. 겹침 규칙은 `orch queue overlap --help`",
+  "queue.shared_paths": `타입: 비지 않은 Python 정규식 문자열이나 그 비지 않은 목록(| 로 잇는다). ${OVERLAP}`,
+  "queue.shared_groups": `타입: 이름(영문, 숫자, _, -)에서 비지 않은 Python 정규식 문자열이나 그 목록(| 로 잇는다)으로 가는 비지 않은 객체. ${OVERLAP}`,
+  "queue.unit_prefix": "타입: 비지 않은 문자열",
+  "queue.unit_groups": `타입: [["web","bff"]] 처럼 이름이 둘 이상인 목록의 비지 않은 목록. 쉼표가 든 이름과 중복 단위는 안 된다. ${OVERLAP}`,
+  "queue.update_docs_on_overlap": "true 면 docs_glob 이 있어야 한다",
+  "queue.require_up_to_date": BOOL,
+  "queue.sweep_args": "명령줄에 --sweep-arg 가 있으면 쓰지 않는다",
+  "queue.poll_min_sec": "타입: 1 이상 타이머 상한 이하의 정수. poll_max_sec 이하. 생략한 쪽은 기본값과 비교한다",
+  "queue.poll_max_sec": "타입: 1 이상 타이머 상한 이하의 정수. poll_min_sec 이상",
+  "queue.ci_expected_sec": "타입: 1 이상 타이머 상한 이하의 정수. 도는 체크는 시작 뒤 이 초가 지나는 시각까지만 자고 그 뒤로 poll_min_sec 마다 본다",
+  "queue.allow_no_checks": "필수 체크 이름을 설정했으면 그 체크는 나타나야 한다",
+  "queue.block_skipped_required": "필수가 아닌 체크의 SKIPPED 는 늘 통과다",
+  "queue.required_rules":
+    '타입: [{"when":{"label"?: 문자열,"paths"?: glob 이나 그 목록},"require": 체크 이름이나 그 목록}]. when 에는 하나 이상 두고 둘 다 두면 둘 다 맞아야 한다. paths 는 바뀐 파일(옛 경로 포함)에 맞추고 glob 은 **, *, ? 를 쓴다',
+  "queue.auto_merge": "queue.auto_review 에 review_checks 도 trusted_bots 도 없으면 루프는 어떤 PR 도 걸지 않는다. pipeline.enabled 와 무관하다",
+  "queue.auto_review":
+    "review_checks 의 체크가 지금 HEAD 에서 success 이거나 trusted_bots 의 봇이 지금 HEAD 를 확인한 영수증을 남기면 독립 리뷰로 본다. 리뷰 댓글의 문구로는 정하지 않는다. review_checks 의 체크는 리뷰 지적이 있으면 실패하는 workflow 여야 하고 필수 체크로도 둔다. 전제와 봇 설정 예시는 skills/orch/references/overlay.md 의 「자동 머지 리뷰 조건」, 「믿는 리뷰 봇의 영수증」",
+  "queue.bot_prs":
+    "타입: [{author, head, after_min}] 비지 않은 목록. author 는 앞의 app/ 와 뒤의 [bot] 을 떼고 비교하고 head 는 * 만 아무 글자로 읽는다. after_min 기본 60(분). queue.auto_review 가 없으면 넣지 않고 오류로 알린다. queue.auto_merge 와 따로 돈다",
+  "queue.integration_tests":
+    "타입: [{paths, command, modules?}]. paths 는 <모듈> 하나가 든 glob 이나 그 목록, modules 를 생략하면 경로에 맞는 모든 모듈이다. PR 본문의 통과 기록 형식은 scripts/core/integration-evidence.ts 머리 주석. modules 는 플러그인을 갱신한 뒤에 더한다",
+
+  "board.task": `dooray 는 web_url(http, https)과 project 가 필수다. url-template 은 {number} 가 든 url 이 필수이고 name 은 생략하면 "업무" 다. 짝 키는 한 호출에 함께 주고 어댑터를 바꿀 때는 객체 전체를 set --json 으로 바꾼다. ${NEW_BUNDLE}`,
+  "board.steps": "타입: 비지 않은 문자열 목록. 줄 앞 꼬리표 [pr], [merge], [deploy], [release] 가 단계를 끝낼 사건이고 한 번씩만 쓴다",
+  "board.done_after": "항목에 그 단계가 없으면 가장 늦은 사건 단계에서 done 이 된다",
+  "board.task_line": "타입: 이름 붙은 묶음 number 가 꼭 있고 title 은 선택인 JS 정규식(m, u 플래그)",
+  "board.auto_advance": `${BOOL}. false 면 [wait] 는 깨우지 않고 시각 wait 는 그대로 끝낸다`,
+  "board.wait_events": `타입: 이름(영문 소문자나 숫자로 시작, 소문자 숫자 - 32자 이하)에서 {command, timeout_sec(1~600)}. 명령은 주 checkout 에서 sh -c 로 돌고 0 은 끝남, 1 은 아직, 그 밖은 실패다. 출력은 1MB 이하. ${NEW_BUNDLE}`,
+
+  "finish.gh_host": "github.com 이 아닌 저장소에서만 둔다",
+  "finish.deploy_workflow": "deploy_branch 와 둘 다 채우거나 둘 다 비운다",
+  "finish.deploy_branch": "deploy_workflow 와 둘 다 채우거나 둘 다 비운다",
+  "finish.task_pattern": "타입: 캡처 그룹이 있는 Python 정규식. 첫 그룹이 업무 번호다. 마지막 PR 판정이 쓴다",
+  "finish.spec_task_pattern": "타입: 캡처 그룹이 있는 Python 정규식. 마지막 PR 판정이 같은 업무의 남은 지시서를 찾는다. specs_dir 를 두면 함께 둔다",
+  "finish.specs_dir": "마지막 PR 이면 그 브랜치의 지시서를 지운다",
+  "finish.board": "상대경로는 주 checkout 기준이다",
+  "finish.sweep_arg": "타입: 문자열 목록(빈 목록과 빈 문자열 허용)",
+  "finish.complete": "intermediate 와 함께 true 일 수 없다. 보통은 두지 않는다",
+  "finish.intermediate": "complete 와 함께 true 일 수 없다. 보통은 두지 않는다",
+  "finish.merge_timeout": FINISH_MINUTES,
+  "finish.deploy_timeout": FINISH_MINUTES,
+  "finish.poll_interval": `${FINISH_MINUTES}. 타이머 상한 이하`,
+  "finish.worker_done_timeout": DAYS,
+
+  "cleanup.queue_days": DAYS,
+  "cleanup.state_days": DAYS,
+  "cleanup.gh_log_days": DAYS,
+  "cleanup.handoff_days": DAYS,
+  "cleanup.specs_days": DAYS,
+  "cleanup.folder_days": DAYS,
+  "cleanup.apply": BOOL,
+
+  "heavy.exclusive": `${REGEXP_LIST}. exclusive, normal, light 차례로 맞춰 본다`,
+  "heavy.normal": REGEXP_LIST,
+  "heavy.light": REGEXP_LIST,
+  "heavy.wait_idle": `${REGEXP_LIST}. 이미지 빌드처럼 대기열 밖의 무거운 프로세스가 대상이다`,
+  "heavy.weights": "명령 조각에 맞는 값 가운데 가장 큰 값을 쓰고 안전 상한을 넘으면 상한으로 줄인다",
+  "heavy.local_only": REGEXP_LIST,
+
+  "remote.host": "이 별칭이 허용 목록이고 호출 옵션이나 환경 변수로 바꾸지 못한다. remote 절을 두면 host 와 commands 가 함께 있어야 한다",
+  "remote.commands": "타입: 비지 않은 JS 정규식의 비지 않은 목록. 명령 조각 하나라도 맞으면 대상이다",
+  "remote.slots": "같은 호스트를 쓰는 저장소끼리 다르면 가장 작은 값을 쓴다",
+
+  "adr.dirs": "타입: 이름에서 저장소 루트 기준 ADR 폴더로 가는 객체. 폴더마다 번호가 따로이고 날짜 꼴(ADR-YYYYMMDD-<설명>.md)은 결정한 날이다. 있으면 spec-lint 가 공통 지시서의 adr 표지를 요구한다",
+  "contracts.merge_command":
+    "paths 와 함께 넣거나 함께 지운다. 임시 워크트리(MERGE_HEAD 가 base)에서 bash 로 돌고, 푼 파일은 git add 하고 못 풀면 0 이 아닌 코드로 끝낸다. 환경에 ORCH_BASE, ORCH_BASE_SHA, ORCH_PR, ORCH_PR_BRANCH 가 있다",
+  "contracts.paths": "타입: Python 정규식 문자열이나 그 목록(| 로 잇는다). 충돌 파일이 모두 맞을 때만 자동으로 합친다. merge_command 와 함께 둔다",
+
+  "migrations.dirs": "타입: 모듈 이름에서 저장소 루트 기준 폴더로. 자동 머지도 감시한다. Flyway 버전(V<버전>__<설명>)은 . 과 _ 로 나눈 숫자 목록으로 비교한다",
+  "migrations.watch": "Java 마이그레이션 폴더. orch queue reserve --kind java 가 여기에 예약한다. watch 에만 있는 모듈은 --kind java 로만 번호를 받는다",
+  "migrations.before": '모듈 이름에서 셸 명령. "*" 는 나머지 모듈이고 {module} 은 모듈 이름으로 바뀐다. 모듈이 여럿이면 && 로 잇는다. 이 키가 있는데 규칙 없는 모듈의 PR 은 자동 머지에 걸지 않는다',
+  "migrations.blocked_after_sec": "타입: 양수(초)",
+
+  "docker.containers":
+    "label(키 나 키=값)과 name(이름 전체에 맞는 정규식) 중 하나 이상, 둘 다면 둘 다 맞아야 한다. name 에 이름 붙은 묶음 pid 가 있으면 그 프로세스가 없을 때만, 없으면 멈춘 컨테이너만 지운다. 검사 스크립트는 표식과 <이름>-<PID> 이름을 함께 붙인다",
+  "docker.images": "repository(저장소 이름 전체 정규식)와 keep(남길 최근 태그 수). 컨테이너가 쓰는 이미지는 남긴다",
+  "docker.shared_projects": "이름이 정확히 같은 것만 맞아 fos-local-<슬롯> 은 지워진다. 적지 않으면 그 프로젝트를 만든 워크트리의 정리가 컨테이너를 지울 수 있다",
+
+  "test_times.workflow": `.github/workflows 아래 파일 이름. 기준 브랜치에 push 로 돈 실행만 보고 skipped 로 끝난 job 이 있는 실행은 건너뛴다. ${NEW_BUNDLE}`,
+  "test_times.artifact": "gh run download --pattern 에 주는 glob. 결과 파일의 artifact 이름과 다르면 기록을 찾지 못한다",
+  "test_times.format": "junit 은 testsuite 하나를 묶음 하나로 읽는다(Gradle 은 테스트 클래스, Playwright 는 spec 파일)",
+  "test_times.total_sec": "run-tests 는 shard 가 걸린 시간의 합, junit 은 묶음 시간의 합이라 junit 쪽이 더 엄격하다",
+  "test_times.min_samples": "samples 이하의 양의 정수. 4주 전 비교는 4주 전 기록이 samples 개 있어야 한다",
+
+  "hooks.timeouts": "타입: 이벤트 이름에서 초(양수, 타이머 상한 이하)로. 모르는 이벤트 이름은 받지 않는다. 이름과 처리는 scripts/lib/coordinator/events.ts 머리 주석",
+
+  "pipeline.tick_sec": `${TIMER}. 살아 있는 루프는 다시 띄워야 반영된다`,
+  "pipeline.slow_sec": `${TIMER}. 주면 느린 단계가 빠른 틱(머지, CI, 메시지 확인)을 막지 않아 tick_sec 을 짧게 둘 수 있다(예: tick_sec 60, slow_sec 600)`,
+  "pipeline.digest_sec": TIMER,
+  "pipeline.request_ack_sec": TIMER,
+  "pipeline.main_repos": "타입: 비지 않은 문자열 목록(빈 목록 허용). 상대경로는 주 checkout 기준이다",
+  "pipeline.authors": "타입: 비지 않은 문자열 목록(빈 목록 허용). 루프, 원격 브랜치 정리, 충돌 알림, 쌓인 PR base 옮기기가 이 PR 만 본다",
+  "pipeline.watch_authors": "새 head 커밋과 PR 작성자의 새 댓글을 알린다. 처음 본 PR 은 기준만 적고 봇 작성자는 뺀다",
+  "pipeline.stall_ticks": '타입: {"error": 0 이상 정수, "idle": 0 이상 정수}',
+  "pipeline.stall_error_retries": "타입: 0 이상의 정수. 0 이면 보내지 않고 바로 코디네이터에게 알린다",
+  "pipeline.idle_min": "타입: 0 이상의 수(분). worker 없이 남은 보드 단계와 보드 창의 worker 줄 표시도 이 값을 쓴다",
+  "pipeline.idle_exited": BOOL,
+  "pipeline.refresh_slots":
+    "타입: 0 이상의 정수. 루프가 건 최신화 가운데 CI 가 도는 PR 수의 상한이다. CI runner 수보다 작게 둔다. queue.require_up_to_date 가 false 면 돌지 않고, 최신화 여부는 queue 의 up_to_date_when, shared_paths, shared_groups, unit_groups, docs_glob 으로 정한다",
+  "pipeline.refresh_worker_paths": "타입: Python 정규식 문자열이나 목록. refresh_slots 가 0 이면 읽지 않는다. 계약 버전 파일처럼 글자 충돌이 없어도 worker 가 판단해야 하는 파일을 적는다",
+
+  "plugin.auto_update": `${BOOL}. false 여도 다른 저장소의 루프에는 영향이 없다. 갱신에 성공하면 쓰지 않는 옛 버전 폴더를 지운다`,
+
+  "review.prepare": "리뷰 worker 를 PR head 에 둔 워크트리에서 돈다. 실패해도 worker 는 뜬다",
+  "review.independent": `${BOOL}. 머지 조건은 바뀌지 않는다. ${NEW_BUNDLE}`,
+  "feedback.reviewer": "타입: 영문이나 숫자로 시작하고 영문, 숫자, _, ., :, - 만 쓰는 문자열",
+
+  "routing.review_author": "GitHub 로그인. 이 절을 모르는 옛 번들은 설정 오류로 멈춘다",
+  "routing.review_pattern": "JS 정규식(m). P1~P5 수를 순서대로 캡처한다",
+  "routing.size_pattern": "JS 정규식(m). 첫 캡처가 크기 등급이다",
+  "routing.review_sources":
+    "항목: author(필수), kind(table 기본, badges), pattern, size_pattern(table), clean_pattern(badges), provider(codex, claude, grok). review_author 가 있으면 맨 앞의 table 출처다. badges 는 그 계정의 첫 리뷰 줄 댓글의 P0 Badge 꼴 배지를 센다",
+  "routing.pins": "타입: 작업 종류(행 id)에서 {agent, model, effort}. 사용 한도에 걸리면 한도 표를 따라 바꿔 띄운다. 모르는 행 id 와 빈 값은 거절한다",
+
+  "worker.common": '값 이름은 하위 키와 같다. false 는 "해당 없음" 이라 `orch config set ... --json` 으로 준다. 저장소 경로와 기준 브랜치는 orch 가 읽는다',
+  "worker.commit_check": `${BOOL}. 이 절을 모르는 옛 번들은 설정 오류로 멈춘다`,
+  "worker.readonly_tools": "첫 글자가 영문, 숫자, _ 인 도구 이름(그 뒤 . - 가능). ssh, 셸, 파일 전송 도구처럼 쓰기도 되는 범용 도구는 등록하지 않는다",
+  "worker.require_frontmatter": `${BOOL}. 켜는 절차는 skills/orch/references/spec-writing.md`,
+
+  "issues.enabled": `${BOOL}. 켤 때 이미 있는 기능 항목은 기존 항목으로 남아 이슈를 자동으로 만들지 않는다`,
+  "issues.scope": "타입: feature 나 all",
+  "issues.link_from_task": BOOL,
+  "issues.project": "타입: <owner>/<번호> 문자열",
+  "distribute.enabled": `${BOOL}. 인스턴스별 상한과 대기 시간은 머신 설정(orch config show --machine distribute)이 둔다`,
+  "distribute.instances": "타입: 겹치지 않는 인스턴스 id 문자열 목록",
+
+  "knowledge.repo": "타입: 비지 않은 문자열",
+  "knowledge.layers": "타입: 겹치지 않는 비지 않은 문자열 목록. 있으면 orch knowledge add 의 층 값이 그 가운데 하나여야 한다",
+  "knowledge.search": "타입: 비지 않은 문자열 목록(argv)",
+  "knowledge.search_timeout_sec": "타입: 1 이상의 정수",
+  "knowledge.stale_days": "타입: 1 이상의 정수. 공개 문서에도 같은 기준을 쓴다",
+  "knowledge.public_sources": "타입: 비지 않은 문자열 목록",
+  "knowledge.public_remote": "타입: 비지 않은 문자열",
+}

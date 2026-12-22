@@ -8,6 +8,7 @@
 //   4. 임시 파일을 다 쓴 뒤 이름을 바꿔 교체한다(written). 실패하면 이전 파일이 그대로 남고 호출한 쪽이 이유를 알린다
 //   보존과 실패는 지문과 함께 state/config-reference.json 에 남겨 진입점이 같은 지문으로 생성기를 거듭 띄우지 않게 한다
 // 지문과 표지는 lib/config-reference-stamp.ts 가 정한다. 그 모듈은 zod 없이 진입점에서 돈다.
+import { CONFIG_DETAILS } from "../../core/config-details.ts"
 import { randomUUID } from "node:crypto"
 import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
@@ -139,7 +140,14 @@ function fieldDefaults(keyDoc: KeyDoc): string {
   return pairs.length ? `. 하위 키 기본값: ${pairs.join(", ")}` : ""
 }
 
-export function showAllRows(raw: unknown, only?: Section): ShowRow[] {
+// 절이나 키를 고른 조회에 덧붙이는 긴 설명. 전체 표는 짧게 둔다
+function longText(section: Section, key: string, keyDoc: KeyDoc): string {
+  const detail = CONFIG_DETAILS[`${section}.${key}`]
+  const fields = Object.entries(keyDoc.fields ?? {}).map(([name, info]) => `${name}: ${info.text}(기본값 ${defaultText(info.default)})`)
+  return [keyDoc.text, detail, fields.length ? `하위 키. ${fields.join(" / ")}` : ""].filter(Boolean).join(". ")
+}
+
+export function showAllRows(raw: unknown, only?: Section, onlyKey?: string): ShowRow[] {
   const config = isObject(raw) ? raw : {}
   const found = problems(raw)
   const rows: ShowRow[] = []
@@ -153,19 +161,20 @@ export function showAllRows(raw: unknown, only?: Section): ShowRow[] {
       return own.length ? ` (잘못된 값: ${own.map((problem) => problem.reason).join("; ")})` : ""
     }
     for (const [key, check] of Object.entries(KEYS[section])) {
+      if (onlyKey !== undefined && key !== onlyKey) continue
       const keyDoc = check.doc
       const legacy = keyDoc.status === "legacy"
-      if (legacy && !has(key)) continue
+      if (legacy && !has(key) && onlyKey === undefined) continue
       rows.push({
         key: `${section}.${key}`,
         current: has(key) ? `${JSON.stringify(body[key])}${body[key] === null && keyDoc.nullNote ? ` (${keyDoc.nullNote})` : ""}${reason(key)}` : "(생략)",
         default: legacy ? "-" : defaultText(keyDoc.default),
         override: has(key) ? (legacy ? "옛 설정" : "재정의") : "-",
-        text: legacy ? keyDoc.text : `${keyDoc.text}${fieldDefaults(keyDoc)}`,
+        text: legacy ? keyDoc.text : only === undefined ? `${keyDoc.text}${fieldDefaults(keyDoc)}` : longText(section, key, keyDoc),
       })
     }
     for (const key of Object.keys(body)) {
-      if (Object.hasOwn(KEYS[section], key)) continue
+      if (Object.hasOwn(KEYS[section], key) || (onlyKey !== undefined && key !== onlyKey)) continue
       const removed = REMOVED_CONFIG_KEYS.find((entry) => entry.section === section && entry.key === key)
       rows.push({
         key: `${section}.${key}`,

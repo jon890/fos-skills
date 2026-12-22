@@ -12,13 +12,17 @@ import { readConfigFile, updateConfig } from "../lib/config.ts"
 import { loadMachineConfig, machineConfigPath } from "../lib/machine/machine-config.ts"
 import { MACHINE_SECTIONS, machineKnown, machineProblems } from "../core/machine-config.ts"
 import { orchContext } from "../lib/bundle.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { configNext, GET, SET, SHOW, UNSET } from "../lib/help/config.ts"
 import { loopStatus } from "../lib/coordinator/loop.ts"
 import { requireMigrated } from "../lib/paths.ts"
 
 const USAGE =
-  "사용법: orch config show [--all] [<절>] | get <절.키> | set <절.키> <값> [<절.키> <값>...] [--json] | unset <경로>... [--repo <폴더> | --machine]\n--machine 은 저장소 대신 이 맥의 머신 설정(ORCH_MACHINE_CONFIG, 기본 ~/.config/orch/config.json)을 읽고 쓴다.\nshow --all 은 저장소의 모든 활성 키를 설정 키, 현재 값, 기본값, 재정의 여부, 설명 열로 보인다.\n-- 로 시작하는 값은 -- 뒤에 둔다. 그때 --json 은 -- 앞에 둔다."
+  "사용법: orch config show [--all] [<절>|<절.키>] | get <절.키> | set <절.키> <값> [<절.키> <값>...] [--json] | unset <경로>... [--repo <폴더> | --machine]\n--machine 은 저장소 대신 이 맥의 머신 설정(ORCH_MACHINE_CONFIG, 기본 ~/.config/orch/config.json)을 읽고 쓴다.\nshow --all [<절>|<절.키>] 은 저장소의 활성 키를 설정 키, 현재 값, 기본값, 재정의 여부, 설명 열로 보인다.\n-- 로 시작하는 값은 -- 뒤에 둔다. 그때 --json 은 -- 앞에 둔다."
 const warn = (text: string) => process.stderr.write(`orch config: ${text}\n`)
 class UsageError extends Error {}
+
+const HELPS = { show: SHOW, get: GET, set: SET, unset: UNSET }
 
 function parse(args: string[]) {
   const [verb, ...rest] = args
@@ -143,6 +147,12 @@ export async function loadSchema(load: () => Promise<typeof import("../core/conf
 }
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
+  // `--` 뒤의 `--help` 는 값이다
+  const head = argv.includes("--") ? argv.slice(0, argv.indexOf("--")) : argv
+  if (Object.hasOwn(HELPS, argv[0]) && (head.includes("--help") || head.includes("-h"))) {
+    console.log(renderHelp(HELPS[argv[0] as keyof typeof HELPS]))
+    return 0
+  }
   try {
     const options = parse(argv)
     const { verb, repo, values, paths, json } = options
@@ -160,10 +170,14 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       report(schema.problems(raw))
       if (verb === "show") {
         const name = values[0]
-        if (name !== undefined && !(SECTIONS as readonly string[]).includes(name)) throw new ConfigError(`모르는 절이다: ${name}. ${SECTIONS.join(", ")} 중 하나다`)
+        const [section, key, ...more] = name?.split(".") ?? []
+        if (name !== undefined && !(SECTIONS as readonly string[]).includes(section))
+          throw new ConfigError(`모르는 절이다: ${section}. ${SECTIONS.join(", ")} 중 하나다. 다음: \`orch config show --all\` 로 절과 키를 본다`)
+        if (key !== undefined && (!options.all || more.length > 0)) throw new ConfigError(`키 하나의 설명은 절.키 꼴로 --all 과 함께 본다: ${name}. 다음: \`orch config show --all ${section}.${key}\``)
         if (options.all) {
+          if (key !== undefined && !schema.docOf(section as Section, key)) throw new ConfigError(`모르는 키: ${name}. 다음: ${configNext(name, false)}`)
           const reference = await import("../lib/setup/config-reference.ts")
-          process.stdout.write(reference.showAllTable(reference.showAllRows(raw, name as Section | undefined)))
+          process.stdout.write(reference.showAllTable(reference.showAllRows(raw, section as Section | undefined, key)))
           refreshQuietly(reference, repo)
           return 0
         }
@@ -171,9 +185,9 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
         console.log(JSON.stringify(value === undefined ? {} : value, null, 2))
       } else {
         const names = paths[0]
-        if (schema.knownPath(names) === "unknown") throw new ConfigError(`모르는 키: ${names.join(".")}`)
+        if (schema.knownPath(names) === "unknown") throw new ConfigError(`모르는 키: ${names.join(".")}. 다음: ${configNext(names.join("."), false)}`)
         const value = getAt(raw, names)
-        if (value === undefined) throw new ConfigError(`설정 파일에 없다: ${names.join(".")}`)
+        if (value === undefined) throw new ConfigError(`설정 파일에 없다: ${names.join(".")}. 다음: ${configNext(names.join("."), true)}(없으면 기본값을 쓴다)`)
         console.log(JSON.stringify(value))
       }
       return 0
@@ -202,7 +216,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
         if (verb === "set") {
           const known = schema.knownPath(names)
           if (known === "removed") throw removed()
-          if (known === "unknown") throw new ConfigError(`모르는 키: ${text}`)
+          if (known === "unknown") throw new ConfigError(`모르는 키: ${text}. 다음: ${configNext(text, false)}`)
         } else if (
           before.some((problem) => problem.kind === "removed" && within(problem.path, text)) ||
           REMOVED_CONFIG_KEYS.some((entry) => within(text, `${entry.section}.${entry.key}`) && getAt(raw, [entry.section, entry.key]) !== undefined)
@@ -230,7 +244,13 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
               /* JSON 로 읽을 수 없는 글자는 타입 안내를 더하지 않는다. */
             }
           }
-        throw new ConfigError(rejected.map((problem) => `${problem.path}: ${problem.reason}`).join("\n") + (hint ? "\n숫자·참거짓·목록·객체 값은 --json 을 붙인다" : ""))
+        const actions = rejected.map((problem) => configNext(problem.path.replace(/\[.*$/, ""), problem.kind !== "unknown"))
+        const lines = [
+          ...rejected.map((problem) => `${problem.path}: ${problem.reason}`),
+          ...(hint ? ["숫자·참거짓·목록·객체 값은 --json 을 붙인다"] : []),
+          `다음: ${[...new Set(actions)].join(", ")}`,
+        ]
+        throw new ConfigError(lines.join("\n"))
       }
       created = !exists
       return next
@@ -265,6 +285,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     if (error instanceof UsageError) {
       warn(error.message)
       process.stderr.write(`${USAGE}\n`)
+      const help = Object.hasOwn(HELPS, argv[0]) ? `orch config ${argv[0]} --help` : "orch config --help"
+      process.stderr.write(`다음: \`${help}\` 로 옵션과 인자를 확인한다\n`)
       return 2
     }
     warn((error as Error).message)

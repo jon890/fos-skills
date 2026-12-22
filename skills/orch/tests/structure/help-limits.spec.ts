@@ -94,6 +94,10 @@ const SCRIPT_OPTIONS: Record<string, object> = {
   "queue overlap": flags(parsed("queue/overlap_units.ts")),
   "queue reserve": flags(parsed("queue/reserve-migration.ts").filter((name) => name !== "prune")),
   "queue reserve prune": flags(["repo", "not-main"]),
+  "config show": flags(["all", "repo", "machine"]),
+  "config get": flags(["repo", "machine"]),
+  "config set": flags(["json", "repo", "machine"]),
+  "config unset": flags(["repo", "machine"]),
 }
 
 export function overLimit(doc: HelpDoc, limit: number): string | null {

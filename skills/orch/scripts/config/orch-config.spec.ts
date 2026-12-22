@@ -351,3 +351,16 @@ test("board.task 는 짝 키를 함께 받고 모르는 어댑터를 저장하�
   assert.match((await ok(["set", "board.task.adapter", "dooray", "board.task.web_url", "https://x.dooray.com", "board.task.project", "P"])).stdout, /CONFIG-SET/)
   await refused(["set", "board.task.adapter", "jira"], /board.task/)
 })
+
+test("키 하나를 고르면 그 키의 타입과 조건까지 보이고 모르는 키는 거절하며 볼 명령을 알린다", async () => {
+  const one = await run(["show", "--all", "queue.required_rules"])
+  assert.equal(one.status, 0, one.stderr)
+  assert.equal(one.stdout.trim().split("\n").length, 3)
+  assert.match(one.stdout, /queue\.required_rules.*when/)
+  const unknown = await run(["show", "--all", "queue.nope"])
+  assert.equal(unknown.status, 1)
+  assert.match(unknown.stderr, /다음: `orch config show --all queue`/)
+  const paired = await run(["set", "contracts.paths", "x"])
+  assert.equal(paired.status, 1)
+  assert.match(paired.stderr, /둘 다 있거나.*\n다음: `orch config show --all contracts\.merge_command`/)
+})
