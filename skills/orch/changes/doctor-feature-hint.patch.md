@@ -1,0 +1,1 @@
+- doctor 가 없는 기능 폴더를 찾으면 후보에 맞춰 `orch board set --feature` 명령을 안내한다.

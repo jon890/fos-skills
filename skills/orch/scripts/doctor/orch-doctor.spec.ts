@@ -265,9 +265,9 @@ test("doctor 는 설정이 가리키는 보드 파일이 없으면 알린다", a
 
 describe("없는 기능 폴더", () => {
   const args = () => ["--skip-version", "--skip-questions", "--repo", tmp]
-  const featureLines = (stdout: string) => stdout.split("\n").filter((line) => line.startsWith("BOARD-FEATURE-MISSING") || line.startsWith("  고칠 명령 없음:") || line.startsWith("  후보:"))
+  const featureLines = (stdout: string) => stdout.split("\n").filter((line) => line.startsWith("BOARD-FEATURE-MISSING") || line.startsWith("  후보:"))
 
-  test("없는 feature 경로를 알리고 후보가 하나면 고칠 명령이 없다고 적는다", async () => {
+  test("없는 feature 경로를 알리고 후보가 하나면 실행할 명령을, 여럿이면 고르는 방법을 보인다", async () => {
     git("init", "-q", tmp)
     write(join(tmp, "docs/features/area/shared-trajectory/.keep"), "")
     write(join(tmp, "docs/features/kept/.keep"), "")
@@ -297,22 +297,19 @@ describe("없는 기능 폴더", () => {
         ],
       }),
     )
-    const got = await doctor(args())
+    const got = await doctorRaw(args())
     assert.equal(got.code, 0, got.stdout + got.stderr)
     assert.deepEqual(featureLines(got.stdout), [
-      "BOARD-FEATURE-MISSING moved docs/features/agent/shared-trajectory",
-      "  고칠 명령 없음: feature 경로를 바꾸는 orch board 명령이 없다",
-      "  후보: docs/features/area/shared-trajectory",
+      `BOARD-FEATURE-MISSING moved docs/features/agent/shared-trajectory. 다음: orch board set moved --repo ${tmp} --feature docs/features/area/shared-trajectory`,
       "BOARD-FEATURE-MISSING none docs/features/missing-feature",
-      "BOARD-FEATURE-MISSING many docs/features/missing/dup",
+      `BOARD-FEATURE-MISSING many docs/features/missing/dup. 다음: 후보 가운데 하나를 골라 orch board set many --repo ${tmp} --feature <폴더> 를 부른다`,
       "  후보: docs/features/more/dup",
       "  후보: docs/features/old/dup",
       "  후보: docs/features/other/dup",
       "BOARD-FEATURE-MISSING waiting docs/features/gone",
       "BOARD-FEATURE-MISSING fileitem docs/features/not-dir",
     ])
-    assert.doesNotMatch(featureLines(got.stdout).join("\n"), /orch board set/)
-    const brief = await doctor(args(), { env: { ORCH_OUTPUT: "short" } })
+    const brief = await doctorRaw(args(), { env: { ORCH_OUTPUT: "short" } })
     assert.equal(brief.code, 0, brief.stdout + brief.stderr)
     assert.deepEqual(featureLines(brief.stdout), featureLines(got.stdout))
   })
@@ -324,16 +321,28 @@ describe("없는 기능 폴더", () => {
     write(join(other, "docs/features/area/shared-trajectory/.keep"), "")
     const board = (items: unknown[]) => write(join(tmp, ".orch/board.json"), JSON.stringify({ items }))
     board([{ id: "gone", status: "doing", feature: "docs/features/missing/shared-trajectory", "feature-repo": join(tmp, "missing-checkout") }])
-    const missing = await doctor(args())
+    const missing = await doctorRaw(args())
     assert.equal(missing.code, 0, missing.stdout + missing.stderr)
     assert.deepEqual(featureLines(missing.stdout), ["BOARD-FEATURE-MISSING gone docs/features/missing/shared-trajectory"])
     board([{ id: "other", status: "doing", feature: "docs/features/missing/shared-trajectory", "feature-repo": other }])
-    const found = await doctor(args())
+    const found = await doctorRaw(args())
     assert.equal(found.code, 0, found.stdout + found.stderr)
     assert.deepEqual(featureLines(found.stdout), [
-      "BOARD-FEATURE-MISSING other docs/features/missing/shared-trajectory",
-      "  고칠 명령 없음: feature 경로를 바꾸는 orch board 명령이 없다",
-      "  후보: docs/features/area/shared-trajectory",
+      `BOARD-FEATURE-MISSING other docs/features/missing/shared-trajectory. 다음: orch board set other --repo ${tmp} --feature docs/features/area/shared-trajectory`,
+    ])
+  })
+
+  test("기능 저장소 밖으로 이어진 후보는 빼고 공백이 든 실제 후보는 셸에서 실행할 수 있게 감싼다", async () => {
+    git("init", "-q", tmp)
+    const other = join(tmp, "feature-repo")
+    write(join(other, "docs/features/area with space/feature/.keep"), "")
+    write(join(tmp, "outside/feature/.keep"), "")
+    symlinkSync(join(tmp, "outside"), join(other, "docs/features/outside"))
+    write(join(tmp, ".orch/board.json"), JSON.stringify({ items: [{ id: "moved", status: "doing", feature: "docs/features/missing/feature", "feature-repo": other }] }))
+    const got = await doctorRaw(args())
+    assert.equal(got.code, 0, got.stdout + got.stderr)
+    assert.deepEqual(featureLines(got.stdout), [
+      `BOARD-FEATURE-MISSING moved docs/features/missing/feature. 다음: orch board set moved --repo ${tmp} --feature 'docs/features/area with space/feature'`,
     ])
   })
 
