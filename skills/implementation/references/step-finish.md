@@ -18,14 +18,14 @@ git rev-list --count "HEAD..origin/$BASE_BRANCH"   # 0 이면 갱신하지 않�
 
 레포 설정의 통합 검증 명령을 실행한다. 변경이 두 하위 프로젝트에 걸치면 각 오버레이의 검증 명령을 모두 실행한다.
 
-- 이번 plan 이 바꾼 파일에서 실패하면 묻지 않고 그 phase 의 executor 로 고친다.
+- 이번 plan 이 바꾼 파일에서 실패하면 묻지 않고 고친다.
 - 기준 브랜치와의 3-dot diff 에 실패한 파일의 변경이 없으면 plan 범위 밖이다. 이 PR 에 고침을 함께 담을지, 별도 hotfix PR 을 만든 뒤 rebase 할지, 그대로 PR 하고 의존 관계를 밝힐지 사용자에게 묻고 고른 것을 PR 설명에 남긴다.
 
-**같은 기준 브랜치로 가는 다른 plan 의 PR 이 열려 있으면, 둘을 합친 임시 사본에서 통합 검증을 한 번 더 돌린다.**
-각자 통과해도 같은 시각 접두사의 DB migration 이나 겹친 `docs/` 때문에 합치면 깨질 수 있다.
+**같은 기준 브랜치로 가는 열린 PR 과 같은 파일을 고치거나 양쪽 모두 DB migration 을 더했을 때만, 둘을 합친 임시 사본에서 통합 검증을 한 번 더 돌린다(사용자 결정 2026-12-22).**
+각자 통과해도 겹친 파일이나 같은 시각 접두사의 migration 때문에 합치면 깨질 수 있다. 겹치지 않으면 건너뛴다.
 
 ```bash
-gh pr list --base "$BASE_BRANCH" --state open --json number,headRefName
+gh pr list --base "$BASE_BRANCH" --state open --json number,headRefName,files
 ```
 
 임시 사본은 오버레이가 정한 작업 공간 위치에 만들고 확인이 끝나면 지운다. 저장소 hook 이 정해진 위치 밖의 worktree 를 막을 수 있다. 합치다 충돌하면 어느 파일인지 사용자에게 올린다. 합친 결과는 plan 브랜치에 커밋하지 않는다.
