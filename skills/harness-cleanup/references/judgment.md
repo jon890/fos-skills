@@ -42,6 +42,7 @@
 ## 모델에 맞춘다
 
 - 그 지침을 읽는 모델을 모두 찾는다(하네스 설정, 역할 정의, worker 배정 표). 여러 모델이 함께 읽으면 가장 약한 모델에게 필요한 문장은 남긴다.
+- 스킬이 많으면 `scripts/model_fit_signals.ts` 의 수치로 읽을 순서를 정한다.
 - 대상 모델의 공식 문서에서 아래 부분만 읽는다. 문서가 제안만 하라고 해도 고치는 범위는 이 스킬을 따른다.
   - Claude: `claude-api` 스킬의 `shared/prompt-audit.md` 의 Group 1, 2 와 `shared/model-migration.md` 에서 대상 모델의 Behavioral shifts
   - OpenAI: [최신 모델 안내](https://developers.openai.com/api/docs/guides/latest-model)와 [스킬과 프롬프트 다시 쓰기](https://developers.openai.com/blog/rethinking-skills-and-prompts-for-gpt-6-astra)
