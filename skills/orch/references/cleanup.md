@@ -1,33 +1,18 @@
 # 7. 머지와 정리
 
-**worker 가 일하는 중인지, 끝났는지, 사용자가 넘겨받았는지는 `scripts/lib/worker/worker-state.ts` 한 곳이 정한다.** `cleanup-sweep.ts`, `orch-doctor.ts`, `lib/worker/lost-workers.ts` 가 같은 판정을 쓰고, 입력과 판정 순서는 그 파일 머리 주석이 소유한다. 끝난 dispatch 위에 PR 이 MERGED 이거나, PR 이 없고 base 보다 앞선 커밋이 0 개면 치워도 된다. `user_takeover` 표시라도 화면이 에이전트 작업 중이면 일하는 중으로 본다.
-
-`cleanup-sweep.ts` 와 `remove-worktree.ts` 는 삭제 전에 그 경로와 하위 경로의 터미널 소유 상태를 확인한다. 소유 상태를 읽는 범위와 방법, 끝난 dispatch 터미널의 `남김` 사유는 `scripts/lib/cleanup/ownership.ts` 머리 주석이 소유한다. 터미널 목록이나 소유 상태를 읽지 못하면 빈 셸도 닫지 않고 남긴다.
-
-`user_takeover` 는 사용자가 의도해 넘겨받은 터미널과, worker 의 claude 가 끝난 뒤 그 셸에 입력이 들어가 자동으로 기록된 터미널을 구분하지 못한다. 사용자 터미널을 잘못 닫는 것이 남기는 것보다 나쁘므로 기본은 남긴다.
-
 ## worker 터미널을 닫는 기본 경로
 
 **worker 터미널을 닫는 기본 경로는 `orca orchestration worker-release --dispatch <id>` 다.** 이 문서가 소유하고, 다른 문서는 가리키기만 한다.
-`worker-release` 는 끝난 worker 의 터미널 하나만 닫고 출력 보관본을 남긴다. 결과가 `retained` 이면 먼저 `worker-show --full` 의 `retainedReason` 으로 이유를 구분한다.
-사용자가 Keep open(`worker-keep-open`, `--keep-open`)으로 남겼거나 사용자가 넘겨받은 터미널은 닫지 않는다. 직접 닫는 것은 신원 미확인(`identity_unproven`)처럼 Orca 가 소유를 증명하지 못했고, 사용자 보존이 아님이 확인된 터미널뿐이다.
-그때만 아래 세 조건을 모두 확인한 뒤 `orca terminal close --terminal <handle>` 로 닫는다.
+끝난 worker 의 터미널 하나만 닫고 출력 보관본을 남긴다. 결과가 `retained` 이면 `worker-show --full` 의 `retainedReason` 으로 이유를 구분한다.
+사용자가 Keep open(`worker-keep-open`, `--keep-open`)으로 남겼거나 넘겨받은 터미널은 닫지 않는다.
+직접 닫는 것은 신원 미확인(`identity_unproven`)처럼 Orca 가 소유를 증명하지 못했고 사용자 보존이 아닌 터미널뿐이다.
+그때만 아래를 모두 확인한 뒤 `orca terminal close --terminal <handle>` 로 닫는다.
 
 - 띄움 기록: 이 세션의 `launch-worker` 가 띄운 dispatch 이고 `worker-show` 의 `agentTerminalHandle` 이 그 터미널이다.
 - 화면: `orca terminal read` 로 읽어 에이전트가 일하는 중이 아니고 사용자가 쓰는 흔적이 없다.
-- 프로세스: 그 터미널에서 도는 프로세스가 worker 의 claude·codex 가 아니고 빈 셸이다.
+- 프로세스: 그 터미널에서 도는 프로세스가 worker 의 claude, codex 가 아니고 빈 셸이다.
 
-Orca 의 판정을 그대로 믿지 않는다. Orca 가 새 세션에서 띄운 worker 를 `user_takeover` 로 적기도 한다(`scripts/cleanup/steps/worktrees.ts` 파일 맨 위 설명).
-worker_done 을 받은 뒤 Orca 가 약 2분 뒤 자동으로 release 한다(`worker-show` 의 `autoReleaseAt`). 바로 정리할 때만 `worker-release` 를 부른다.
-PR 이 머지될 때까지 같은 worker 가 이어 받아야 하면 자동 release 를 막는다. 띄울 때 `worker-start --keep-open` 을 주거나 이미 뜬 worker 에 `worker-keep-open --dispatch <id>` 를 부른다. 머지 뒤 `worker-release` 가 그 보존을 풀고 닫는다. 새 워크트리(`new-child`, `new-top-level`)에 띄운 worker 는 처음부터 열려 있다.
-
-## 코디네이터가 띄운 터미널 정리
-
-**`launch-worker.ts` 로 띄운 worker 의 끝난 터미널은 옵션 없이 알아본다.** 기록이 없는 터미널(사람이 연 것)은 그대로 남긴다. 조건은 `scripts/cleanup/steps/worktrees.ts` 파일 맨 위 설명의 「코디네이터가 띄운 터미널」 과 「PR 없이 끝난 워크트리」 가 소유한다.
-
-**코디네이터가 그 워크트리가 자기 worker 것이고 사용자가 쓰지 않는다는 것을 알면 `orch cleanup sweep --run "$RUN_ID" --close-own-taken-over --apply` 로 닫는다.**
-옵션은 `--run` 과 함께 줄 때만 동작하고, 소유 확인에서 빼는 조건은 `scripts/cleanup/steps/worktrees.ts` 파일 맨 위 설명의 「넘겨받은 터미널」 이 소유한다.
-`finish-pr.ts` 와 `merge-with-finish.ts` 는 스스로 이 옵션을 더하지 않는다. `queue.sweep_args` 에 두면 머지 큐의 정리에 넘어가고, Run 이 없으면 옵션을 빼고 경고한다.
+PR 이 머지될 때까지 같은 worker 가 이어 받아야 하면 자동 release(`worker_done` 약 2분 뒤)를 `--keep-open` 이나 `worker-keep-open` 으로 막는다. 머지 뒤 `worker-release` 가 풀고 닫는다.
 
 ## 머지
 
@@ -399,59 +384,48 @@ orch followup done "$PR" --note "$NOTE"
 
 ## 정리
 
-**정리는 `cleanup-sweep.ts` 가 한다.** 머지 큐가 끝날 때 `--apply` 로 부르고, 상주 루프가 틱마다 `--remote-branches` 와 함께 부른다. `--stop-on-hold` 로 큐가 중단되면 완료 시 정리는 다음 실행에 맡긴다.
-**사용자가 정리하라고 말하지 않아도 상주 루프가 돈다.** 끝난 워크트리, 터미널과 Dispatch, 로컬 브랜치를 사용자 지시를 기다리며 남겨 두지 않는다.
-로컬 브랜치가 없는 원격 브랜치는 `--remote-branches` 로 지운다. 직접 머지한 PR 과 다른 PR 에 합쳐 닫힌 PR 의 원격 브랜치가 여기 든다.
-`orch cleanup sweep` 은 마지막 수정 시각부터 보존 기한이 지난 파일을 보여 준다. `--apply` 를 주면 `--trash` 로 지정한 휴지통 폴더로 옮긴다. 상주 루프도 같은 명령으로 정리한다.
+**정리는 `orch cleanup sweep` 이 한다.** 머지 큐와 상주 루프가 스스로 부른다. 옵션은 `orch cleanup sweep --help` 처럼 동작마다 본다.
+**머지나 완료를 확인하면 사용자 지시를 기다리지 않고 worker 의 워크트리, 로컬 브랜치, 터미널을 정리한다.** 다른 저장소에 맡긴 작업도 같다.
+같은 워크트리에서 후속 작업을 하는 worker 가 있으면 끝날 때까지 남긴다.
+worker 터미널은 `worker_done` 뒤에도 PR 이 머지되거나 닫힐 때까지 남긴다([`replying.md`](replying.md) 의 「충돌과 리뷰 반영은 만든 worker 가 이어 받는다」).
+진행 보드 항목은 마무리와 `board-sync` 가 done 으로 바꾸므로 직접 바꾸지 않는다([`board.md`](board.md)).
+
+머지 큐가 부르는 정리의 인자는 설정 `queue.sweep_args` 에 두고, `--sweep-arg` 로도 준다(`orch queue merge --sweep-arg --kill-holders 101`).
+**명령줄에 `--sweep-arg` 를 하나라도 주면 설정의 `queue.sweep_args` 를 통째로 쓰지 않는다.** 설정에 둔 `--specs-dir` 도 `--sweep-arg --specs-dir --sweep-arg "$SPECS_DIR"` 로 다시 준다.
+
+**산출물은 묻지 않고 `orch cleanup handoff --apply` 로 옮긴다.** 휴지통 폴더라 되살릴 수 있다.
+공통 지시서, 결정 기록, 인수인계 문서, 진행 중 작업의 문서는 남긴다.
 
 | 대상 | 기본 보존 기한 | 바꿀 설정 |
 | --- | --- | --- |
-| `.orch/queue` 의 끝난 머지 큐 로그와 마무리 로그·pid 파일 | 1일 | `cleanup.queue_days` |
-| `.orch/state/launched-workers` 의 끝났거나 Orca 가 잊은 dispatch 기록(브랜치 칸 없는 옛 기록 포함), `finish-started` 의 마무리 표시, `auto-merge` 의 자동 머지 로그 | 3일 | `cleanup.state_days` |
-| `.orch/state/gh/logs` 의 날짜별 GitHub 조회 로그 | 1일 | `cleanup.gh_log_days` |
+| `.orch/queue` 의 끝난 머지 큐 로그와 마무리 로그 | 1일 | `cleanup.queue_days` |
+| `.orch/state` 의 띄우기 기록, 마무리 표시, 자동 머지 로그 | 3일 | `cleanup.state_days` |
+| `.orch/state/gh/logs` | 1일 | `cleanup.gh_log_days` |
 | `.orch/from-workers`, `.orch/data`, `.orch/specs` | [`overlay.md`](overlay.md) 의 「작업 산출물의 자리와 지우는 때」 | `cleanup.handoff_days`, `cleanup.specs_days` |
 
-열린 PR 의 파일, 실행 중인 큐나 마무리의 로그, 살아 있는 dispatch 의 기록은 기한이 지나도 남긴다. 워크트리가 남은 dispatch 의 기록은 작업을 재개하거나 지시서를 찾을 때 쓴다. 이 기록도 보존한다.
-워크트리가 없는 기록은 Orca 가 그 dispatch 를 목록에서 잊었어도 옮긴다. 재개와 후속 보내기는 Orca 가 아는 dispatch 에만 쓰고, 리뷰와 다시 띄우기는 영구 이력(`launch-history.jsonl`)에서 찾는다. PR 이나 dispatch 의 상태를 확인하지 못했을 때도 남긴다. 실패한 마무리 로그와 중간에 멈춘 마무리 로그는 설정을 줄여도 최소 1시간 동안 남긴다. 자동 머지의 종료 알림이 읽을 로그, 워크트리가 남아 있어 마무리 여부를 확인하는 데 필요한 표시, UTC 기준 당일 GitHub 조회 로그도 남긴다.
+### 워크트리 지우기
 
-실측 기록(`routing-log.jsonl`, `launch-history.jsonl`), 보드, 배포 뒤 할 일 목록, 요청 기록과 위 표에 없는 파일은 보존 기한 정리 대상에서 제외한다. 실측 기록은 배정 통계와 다시 띄우기가 처음부터 읽어 줄을 자르지 않는다. GitHub 응답 캐시(`state/gh/cache`)는 쓰기 호출마다 통째로 비워져 정리하지 않는다. `loop.log` 는 1 MiB 를 넘으면 다음 줄을 쓰기 전에 `loop.log.1` 로 옮긴다. 새로 돌릴 때 이전 `loop.log.1` 을 교체한다.
-작업이 띄운 Docker 컨테이너, 쌓은 이미지와 만든 볼륨도 반납한다. 무엇을 지우고 남기는지는 아래 「Docker 자원 반납」 이 소유한다.
-상세 규칙은 `scripts/cleanup/steps/` 의 해당 단계 파일 맨 위 설명을 따른다.
+**끝난 워크트리는 `orch cleanup sweep` 이나 `orch cleanup worktree` 로만 지운다.** `git worktree remove` 를 바로 쓰지 않는다.
+squash 머지라 거부되면 PR 이 `MERGED` 인 것을 확인하고 `--merged-head` 를 준다. 사용자에게 묻지 않는다.
+검증 하위 에이전트의 워크트리(`orch worktree verify-add`)는 `orch worktree verify-remove --name <이름>` 으로 지운다. 끊겨 남으면 sweep 이 6시간 뒤 지운다.
+`orca worktree rm` 을 썼으면 디렉터리가 사라진 것을 `ls -d` 로 확인한 뒤 `git -C "$REPO" worktree prune` 을 돌린다. 응답 직후에는 아직 남아 있고, 로컬 브랜치는 함께 지워진다.
 
-**코디네이터가 worker 에게 맡긴 작업은 그 PR 이 머지되면 그 자리에서 정리한다.** 작업을 맡긴 저장소가 코디네이터의 저장소가 아니어도 같다.
-대상은 worker 터미널, 워크트리, 로컬 브랜치다(원격 브랜치는 위 조건을 따른다). 지시한 쪽이 정리하지 않으면 아무도 정리하지 않는다.
-절차는 아래 「다른 저장소에 맡긴 PR 을 직접 머지했을 때」 가 소유한다.
-**다른 Run 에서 작업 중인 워크트리는 남긴다.** 이 Run 의 worker 행이 없어도 orch 띄우기 기록이 있으면 모든 Run 에서 그 경로나 dispatch 를 쓰는 worker 가 있는지 확인한다.
-PR 이 MERGED 이거나 브랜치가 `origin/<기준>` 에 들어갔고, 미커밋 변경이 없으면 정리 후보로 본다.
-터미널, 프로세스, 실행 중인 Docker 컨테이너 가운데 경로를 쓰는 것이 있으면 남긴다. 워크트리를 지운 뒤 라벨 회수가 지울 컨테이너는 이 이유에서 뺀다(아래 「Docker 자원 반납」).
-사람이 직접 만든 것처럼 띄우기 기록이 없는 워크트리와 조회에 실패한 워크트리는 남긴다.
-워크트리 없는 worker 검사용 브랜치는 띄우기 기록의 브랜치 이름에 `-clean` 을 붙인 이름이고, 원격·워크트리 없이 모든 변경의 patch 가 기준 브랜치에 들어간 경우에만 후보로 지운다. 조건과 실행 순서는 `scripts/cleanup/steps/`의 해당 단계 설명을 따른다. 지시서 폴더 같은 정리 인자는 설정 `queue.sweep_args` 에 두는 것이 기본이다. Run 은 `--run` 으로 준 값이 자동으로 정리에 넘어간다.
+### Docker 자원 반납
 
-```bash
-orch queue merge --sweep-arg --kill-holders 101 102
+작업이 띄운 컨테이너, 이미지, 볼륨은 정리가 귀속을 확인한 것만 지운다. 판정과 남기는 것은 `scripts/lib/cleanup/docker.ts` 머리 주석이 소유한다.
+검사 스크립트가 컨테이너를 띄우는 저장소는 표식과 `<이름>-<PID>` 이름을 함께 붙이고 그 둘을 `config.json` 의 `docker` 절 규칙으로 선언한다(칸은 [`overlay.md`](overlay.md)).
+이름에 PID 를 넣어야 띄운 셸이 살아 있는 동안의 컨테이너를 지우지 않는다.
+늘 돌려 쓰는 compose 프로젝트는 `docker.shared_projects` 에 정확한 이름을 적는다. 적지 않으면 그 프로젝트를 만든 워크트리의 정리가 컨테이너를 지울 수 있다.
+
+```json
+{
+  "docker": {
+    "containers": [{ "label": "fos-assistant.temp", "name": "mysql-migration-check-(?<pid>\\d+)" }],
+    "images": [{ "repository": "fos-synthetic-(loopback|chrome)-test", "keep": 1 }],
+    "shared_projects": ["fos-local"]
+  }
+}
 ```
-
-**`--sweep-arg` 를 명령줄에 하나라도 주면 설정의 `queue.sweep_args` 를 통째로 쓰지 않는다.** `--specs-dir` 처럼 설정에 둔 인자도 `--sweep-arg --specs-dir --sweep-arg "$SPECS_DIR"` 로 다시 준다.
-
-**`scripts/cleanup/steps/`의 설명이 다루는 경우는 코디네이터가 직접 지우지 않는다.** squash 머지, 로컬과 PR 의 브랜치 이름 차이, 빈 셸 터미널, 살아 있는 dispatch 의 지시서 보호, 남은 프로세스가 대표적이다.
-저장소가 여럿이면 `--repo` 를 저장소마다 준다.
-
-스크립트가 건너뛴 항목은 기본 출력의 `KEPT <대상> <이유>` 줄(`--full` 과 루프 로그는 `건너뜀` 줄)로 읽는다. 지운 것은 `REMOVED`, 실패는 `FAILED` 이고 끝 줄이 `SWEEP <지운 수> <남긴 수>` 다.
-
-**머지나 완료를 확인하면 사용자 지시를 기다리지 않고 worker 의 워크트리, 브랜치, 터미널을 정리한다.**
-같은 워크트리에서 후속 작업을 하는 worker 가 있으면 그 worker 가 끝날 때까지 남긴다.
-
-**worker 터미널은 `worker_done` 뒤에도 PR 이 머지되거나 닫힐 때까지 남긴다.** 충돌과 리뷰 반영을 그 PR 을 만든 worker 가 이어 받기 때문이다([`replying.md`](replying.md) 의 「충돌과 리뷰 반영은 만든 worker 가 이어 받는다」).
-머지 뒤에는 그 터미널을 바로 정리한다. `cleanup-sweep.ts` 가 PR 이 MERGED 일 때 닫는다.
-머지 없이 닫힌 PR 의 터미널도 `--run` 을 주면 `cleanup-sweep.ts` 가 닫는다. 대상은 내 PR 의 끝난 dispatch 터미널이다.
-다른 사람의 PR 이거나 `--run` 이 없으면 코디네이터가 이 세션이 띄운 worker 의 터미널만 `worker-release` 로 닫는다(기본 경로는 위 문단이 소유한다).
-
-스크립트가 하지 않아 직접 하는 일은 그 작업만의 문서 정리다. 진행 보드 항목은 마무리(`finish-pr`)와 `board-sync` 가 done 으로 바꾸므로 직접 바꾸지 않는다([`board.md`](board.md)).
-
-- 그 작업만의 문서(지시서 사본, 설계 메모, PR 본문, 리뷰 회신 사본)를 정리한다.
-   `.orch/` 에 둔 지시서, 조사 보고, 큐 로그, 임시 계획도 작업이 끝나면 휴지통 폴더로 옮긴다(`orch cleanup handoff`, 아래 「작업 산출물 정리」).
-   공통 지시서, 결정 기록, 인수인계 문서, 진행 중 작업의 문서는 남긴다.
-   사용자 미리보기 폴더(`.orch/previews/`)는 정기 정리와 `orch cleanup handoff` 가 같은 기한 규칙으로 옮긴다. 눌린 뒤 기한이 지난 승인 카드는 이때 닫히고 `APPROVAL-EXPIRED <카드 id> <Run> <제목>` 줄이 나온다. 상주 루프는 이 줄을 그 카드의 Run 에 모아 보내는 알림으로 옮긴다. 이름이 끝나지 않은 보드 항목(done 이 아닌 항목)의 id 로 시작하는 `.orch` 바로 아래 파일과 미리보기 폴더는 두 정리 모두 옮기지 않는다. 규칙은 [`overlay.md`](overlay.md) 의 「작업 산출물의 자리와 지우는 때」 가 소유한다
 
 ### 다음 PR 은 새 worker 로 띄운다
 
@@ -496,140 +470,4 @@ if [ "$(cd "$OTHER_REPO" && gh pr view "$PR" --json state --jq .state)" = MERGED
     git -C "$OTHER_REPO" push origin --delete "$BRANCH"
   fi
 fi
-```
-
-### 워크트리 지우기
-
-**작업이 끝난 워크트리는 `remove-worktree.ts` 로만 지운다.** `git worktree remove` 를 바로 쓰지 않는다.
-거부하는 경우와 전제는 스크립트 머리 주석이 소유한다. squash 머지로 거부되면 `--merged-head` 를 주고(아래), PR 이 `MERGED` 인 것을 확인했으면 사용자에게 묻지 않고 지운다.
-**워크트리를 쥔 것이 자식 없는 Orca 기본 셸(「Terminal 1」 같은 에이전트 없는 로그인 셸)뿐이면 스스로 그 터미널을 닫고 지운다.** 끝난 worker 의 워크트리에서만 닫고, 에이전트 터미널, 살아 있는 dispatch 의 터미널, 자식이 있는 셸, worker 기록이 없는 워크트리의 셸(사람이 연 셸일 수 있다)은 남긴다. 커밋 안 된 변경처럼 어차피 거부할 워크트리면 셸을 닫기 전에 거부한다. 판정은 `scripts/lib/cleanup/idle-shells.ts` 한 곳이 소유하고 `cleanup-sweep.ts` 도 같은 판정을 쓴다.
-거부되면 먼저 그 worker 터미널을 닫고 `--wait 30` 을 붙여 다시 돌린다.
-거부 줄의 pid 가 끝난 dispatch 의 것이면 `orch cleanup sweep --kill-holders --apply` 로 끈다. 위 판정이 「끝남」 인 워크트리(PR MERGED, PR 없이 끝남)의 남은 프로세스만 끈다.
-
-```bash
-orch cleanup worktree "$WORKTREE" --delete-branch
-```
-
-squash 머지된 PR 이면 `--merged-head "$PR_HEAD"` 를 더한다. `cleanup-sweep.ts` 는 이 값을 스스로 넘긴다.
-브랜치에 연결된 워크트리는 삭제한 뒤 열린 PR 을 조회한다. PR 이 열려 있거나 조회에 실패하면 브랜치를 남긴다.
-짧은 출력에는 각각 `KEPT branch:<브랜치> PR 이 열려 있다` 와 `KEPT branch:<브랜치> PR 을 읽지 못했다` 가 나온다.
-리뷰 worker 의 워크트리처럼 PR head 에 detached 로 놓인 워크트리도 같은 명령으로 지운다. `--delete-branch` 는 PR 이 닫히고 그 리뷰가 끝났을 때 그 워크트리를 만든 `review/pr-<N>` 브랜치를 함께 지운다.
-
-**검증 하위 에이전트의 워크트리는 `orch worktree verify-remove --name <이름>` 으로 지운다.** `orch worktree verify-add` 가 만든 것이다([`verification.md`](verification.md) 의 「검증 하위 에이전트의 워크트리」).
-하위 에이전트가 끊겨 남긴 것은 `orch cleanup sweep` 이 만든 지 6시간이 지났고 그 경로를 작업 폴더로 쓰는 프로세스가 없으면 지운다.
-생성 기록이 없는 옛 `verify-*` detached 워크트리는 지우지 않고 정리 출력에 `옛 검증 워크트리 <경로>` 줄로 알린다. 쓰는 곳이 없는 것을 확인한 뒤 `git worktree remove` 로 지운다.
-워크트리를 지운 뒤 Gradle 같은 빌드 도구가 같은 자리에 다시 써서 git 워크트리도 검증 기록도 아닌 폴더가 남으면, 빌드 산출물(`.gradle`, `build`, `node_modules`)만 든 것은 휴지통으로 옮기고 그 밖의 것은 `남김 <경로>: 워크트리 자리에 남은 폴더다` 줄로 알린다.
-조건과 출력 줄은 `scripts/cleanup/steps/worktrees.ts` 머리 주석의 「기록한 검증 워크트리」, 「옛 검증 워크트리」, 「워크트리 자리에 남은 폴더」 가 소유한다.
-
-- Orca 가 만든 워크트리를 `orca worktree rm` 으로 지울 때는 뒤에 `git -C "$REPO" worktree prune` 을 돌린다.
-  디렉터리만 지우고 git 의 워크트리 기록이 남아, 그대로면 브랜치 삭제가 `used by worktree` 로 거절된다
-- **`orca worktree rm` 이 `ok` 를 돌려줘도 디렉터리는 뒤이어 지워진다.** 응답 직후의 `git worktree list` 에는 아직 남아 있다.
-  이때 `git worktree remove` 를 덧붙이면 `is not a working tree` 로 실패한다. 손대지 말고 `ls -d "$WORKTREE"` 로 디렉터리가 사라졌는지 확인한 뒤 `prune` 한다
-- `orca worktree rm` 은 그 워크트리의 로컬 브랜치까지 지우므로, 이어서 `git branch -d` 가 `not found` 로 끝나면 이미 지워진 것이다
-
-지우기 전에 미커밋 변경과 stash 를 확인한다. `.omc/` 처럼 추적되지 않는 디렉터리만 남은 것은 지워도 된다.
-
-### Docker 자원 반납
-
-**작업이 띄운 컨테이너, 쌓은 이미지, 만든 볼륨도 정리가 반납한다.** 검사 스크립트의 trap 은 셸이 신호로 죽으면 돌지 않아, 끊긴 worker 의 컨테이너가 남는다.
-**귀속을 확인한 것만 지운다.** 같은 PC 에 다른 프로젝트의 Testcontainers, compose 컨테이너와 볼륨이 함께 있다.
-판정과 출력 줄은 `scripts/lib/cleanup/docker.ts` 머리 주석이 소유한다. 설계 근거는 [자원 회수 설계](../../../docs/features/resource-reclaim/design.md) 다.
-
-**worker 가 만든 자원에는 dispatch 라벨이 붙는다.** `orch doctor install-cli` 가 docker 래퍼(`skills/orch/bin/docker-label`)를 `~/.local/bin/docker` 로 복사한다.
-래퍼는 orch 워크트리 안에서 부른 `docker run`, `create`, `build`, `buildx build`, `volume create` 에 라벨 `orch.dispatch=<dispatch id>` 를 붙인다.
-`run` 과 `create` 에는 컨테이너 전용 라벨 `orch.created` 도 붙인다. 만든 ID 는 생성 인덱스(`~/.config/orch/docker-created/<dispatch>.json`)에 적는다.
-`docker compose` 는 인자를 바꾸지 않고 환경 변수 `ORCH_DISPATCH_ID` 만 넘긴다. compose 파일의 라벨 줄은 공통 지시서 틀(`templates/spec-common.md` 의 `docker-labels`)이 안내한다.
-워크트리 밖과 dispatch 를 하나로 정하지 못한 명령은 그대로 실행한다. 동작은 `scripts/lib/launch/docker-wrapper.ts` 머리 주석이 소유한다.
-
-| 언제 | 지우는 것 | 근거 |
-| --- | --- | --- |
-| `remove-worktree.ts` 가 워크트리를 지운 직후 | `com.docker.compose.project.working_dir` 가 그 워크트리이거나 그 아래인 컨테이너 | compose 가 붙인 표식 |
-| 같은 때 | 위 컨테이너의 compose 프로젝트 네트워크. 그 프로젝트의 컨테이너가 모두 그 워크트리 것일 때만 | 같은 프로젝트 이름을 다른 체크아웃이 쓰면 남긴다 |
-| 같은 때, 그리고 `cleanup-sweep.ts` 의 저장소마다(상주 루프의 틱마다) | 끝난 dispatch 의 라벨 자원. 컨테이너는 `orch.created` 가 그 dispatch 이거나 인덱스에 ID 가 있는 것, 이미지는 인덱스에 ID 가 있고 라벨이 같은 것, 볼륨은 라벨이 같은 것. 남은 컨테이너가 쓰는 이미지와 볼륨은 남긴다 | 래퍼가 붙인 라벨과 생성 인덱스. 끝난 dispatch 는 워크트리가 없고 살아 있지 않은 것이다 |
-| `cleanup-sweep.ts` 의 저장소마다(상주 루프의 틱마다) | `config.json` 의 `docker.containers` 규칙에 맞는 컨테이너 가운데, 이름의 PID 가 없는 것. 이름에 PID 가 없는 규칙은 멈춘 것만 | 저장소가 선언한 표식과 이름 |
-| 같은 때 | `docker.images` 규칙에 맞는 이미지 태그 가운데 저장소 이름마다 최근 `keep` 개와 컨테이너가 쓰는 것을 뺀 나머지 | 저장소가 선언한 이미지 이름 |
-
-컨테이너는 `docker rm -f -v` 로 지운다. 실행 중이면 멈추고 지운다. 익명 볼륨만 함께 지워진다.
-
-**여러 작업이 돌려 쓰는 compose 프로젝트의 컨테이너는 남긴다.** 이어받은 worker 가 다시 올려도 바뀌지 않은 컨테이너에는 처음 만든 워크트리의 `working_dir` 표식이 남아, 그 표식으로는 지금 누가 쓰는지 알 수 없다.
-위 표의 워크트리 귀속과 라벨 회수는 아래 가운데 하나면 컨테이너를 지우지 않고 `Docker 컨테이너 남김` 줄에 이유를 낸다.
-
-- 같은 compose 프로젝트에, 폴더가 있는 다른 `working_dir` 의 실행 중인 컨테이너가 있다(이번에 지울 대상은 세지 않는다).
-- 프로젝트 이름이 `config.json` 의 `docker.shared_projects` 에 있다. 이때 네트워크도 남는다.
-
-첫 조건은 쓰고 있는 작업이 컨테이너를 하나도 새로 만들지 않았으면 알아채지 못한다. 늘 돌려 쓰는 프로젝트는 `shared_projects` 에 적는다.
-정확한 이름만 맞으므로 `fos-local` 을 적어도 `fos-local-<슬롯>` 은 지운다. 설정을 읽지 못하면 그 워크트리의 Docker 정리를 하지 않는다.
-남긴 라벨 컨테이너는 워크트리 파일을 마운트할 때만 워크트리 삭제를 막는다.
-
-```json
-{ "docker": { "shared_projects": ["fos-local"] } }
-```
-
-인덱스에는 자원을 만든 Docker 데몬의 ID 가 있다. 지금 데몬과 다른 인덱스는 `Docker 인덱스 남김` 줄을 내고 그대로 둔다.
-라벨 회수는 `docker` 절이 없는 저장소에서도 매번 돈다. Docker 가 꺼져 있었거나 삭제가 실패한 자원은 인덱스에 남아 다음 정리가 다시 회수한다.
-워크트리가 남은 dispatch(끊긴 worker 처럼 남긴 워크트리)와 아직 일하는 dispatch 의 자원은 지우지 않는다.
-지운 것과 남긴 것(규칙에 맞았지만 PID 가 살아 있다, 최근 `keep` 개 안이다, 남은 컨테이너가 쓴다 같은 까닭)을 한 줄씩 낸다. `cleanup-sweep.ts` 는 `--apply` 가 없으면 지울 것만 낸다.
-워크트리나 라벨로 지운 자원이 있으면 `Docker 회수 요약:` 줄에 종류별 개수와 크기를 낸다. 지워도 Docker VM 디스크 파일은 줄지 않는다. 그 공간 회수는 `machine-cleanup` 이 맡는다.
-지운 워크트리 컨테이너가 쓰던 이미지 가운데 이 머신에서 빌드했는데 라벨이 없는 것은 `라벨 없어 남김 <이름> (<id>) <크기>` 로 낸다. compose 파일에 라벨 줄이 빠진 저장소를 찾는 줄이다.
-Docker 실행 파일이나 데몬 소켓이 없거나 데몬 연결이 거부되면 컨테이너 0개로 보고 정리를 계속한다. 이유는 `Docker 정리 건너뜀: <이유>`(기본 출력은 `KEPT docker <이유>`)로 낸다.
-다른 Run 이 띄운 워크트리를 정리할 때 컨테이너 목록이나 상세 정보를 읽지 못하면 해당 경로를 남기고 이유를 낸다.
-
-**아래는 orch 가 지우지 않는다.** 귀속을 알 수 없거나 운영 데이터일 수 있다.
-
-- 라벨 없는 이름 있는 볼륨. compose 가 만든 데이터 볼륨과 `docker run -v <이름>:<경로>` 로 저절로 생긴 볼륨도 여기 든다
-- 라벨 없는 이미지와 컨테이너, 빈 값 라벨이 붙은 자원, 받아 온(pull) 이미지, 이미지에서 라벨만 물려받은 바깥 컨테이너와 자식 이미지
-- build cache, `docker system prune`, 귀속 없는 dangling 이미지와 볼륨. `machine-cleanup` 스킬이 맡는다
-- 규칙에 맞지 않는 컨테이너와 이미지. 줄도 내지 않는다
-
-규칙 칸의 형식은 [`overlay.md`](overlay.md) 의 「마무리 설정 파일」 표가 소유한다.
-검사 스크립트가 컨테이너를 띄우는 저장소는 표식과 `<이름>-<PID>` 이름을 함께 붙이고 그 둘을 규칙으로 선언한다.
-이름에 PID 를 넣어야 띄운 셸이 살아 있는 동안의 컨테이너를 지우지 않는다.
-
-```json
-{
-  "docker": {
-    "containers": [{ "label": "fos-assistant.temp", "name": "mysql-migration-check-(?<pid>\\d+)" }],
-    "images": [{ "repository": "fos-synthetic-(loopback|chrome)-test", "keep": 1 }]
-  }
-}
-```
-
-### 남기는 것
-
-- PR 이 열려 있는 워크트리. 리뷰 반영에 필요하고, 머지된 뒤에 지운다
-- `release/*` 브랜치. 머지 여부와 무관하게 릴리스 이력이다
-- 재부팅이나 Orca 재시작으로 끊긴 worker 의 워크트리, 터미널, 지시서. PR 이 MERGED 여도 남긴다. 코디네이터가 `orch worker resume` 으로 이어 간다
-- 배포 뒤 할 일 목록에 끝나지 않은 항목이 있는 머지된 PR 의 지시서. 워크트리는 남기지 않는다
-
-끊김인지 오류인지, 어느 dispatch 를 볼지는 `scripts/lib/worker/worker-state.ts` 머리 주석의 「failed 의 이유」 가, 남기는 조건과 줄은 `scripts/cleanup/steps/worktrees.ts` 머리 주석의 「남기는 워크트리」 가 소유한다.
-**다시 띄우지 않기로 정한 워크트리는 `--remove-kept` 로 지운다.** 커밋 안 된 변경과 원격에 없는 커밋은 그래도 막는다. 그 워크트리만 지우는 옵션이 아니라, 다른 정리 대상도 평소처럼 함께 정리한다.
-끊긴 지 하루가 넘으면 `orch doctor` 가 `KEPT-LOST` 줄과 이 명령을 낸다. 자동으로 지우지 않는다.
-
-```bash
-orch cleanup sweep --repo "$REPO" --run "$RUN_ID" --remove-kept "$WORKTREE" --apply
-```
-
-### 작업 산출물 정리
-
-`orch cleanup handoff` 는 정리 대상 파일을 되살릴 수 있는 휴지통 폴더로 옮긴다. 큐의 `.out` 로그와 짝인 pid 에는 위 보존 기한과 상태 확인 규칙을 적용한다. 이 명령의 `--queue-days` 는 `cleanup.queue_days` 보다 우선한다.
-`from-workers/` 에는 worker 가 돌려주는 파일만 둔다(자리는 [`replying.md`](replying.md) 의 「인계 파일을 둔다」). 명령 이름 `orch cleanup handoff` 와 설정 키 `cleanup.handoff_days` 는 바꾸지 않았고 이 폴더를 본다. PR별 산출물은 `from-workers/pr-<PR 번호>/` 에 둔다. `orch queue finish` 가 MERGED 를 확인하면 그 폴더를 바로 휴지통으로 옮긴다. 휴지통 이동만 실패하면 원본을 남기고 경고한 뒤 다른 마무리는 계속한다.
-코디네이터 터미널에서 `orch cleanup handoff --apply` 를 부르면 현재 Run 을 자동으로 채워 그 Run 의 지시서, PR 본문과 정리할 미리보기를 옮긴다. 핸들러에서 부를 때는 입력의 `run` 을 `--run` 으로 넘긴다.
-**사용자에게 묻지 않고 `--apply` 로 옮긴다.** 휴지통 폴더라 되살릴 수 있다. 판정 조건과 옵션은 스크립트 머리 주석이 소유한다.
-Run 범위의 명령은 `from-workers/` 와 큐 로그를 남긴다. 상주 루프의 정기 정리가 이 둘과 `data/` 의 보존 기한을 확인한다. 지난 CSV 와 TSV 는 Run 없이 실행한 `orch cleanup handoff --apply` 가 옮긴다. 자세한 기준은 [작업 산출물의 자리와 지우는 때](overlay.md#작업-산출물의-자리와-지우는-때)를 따른다.
-최근 dispatch 가 성공으로 끝나지 않아 다시 쓸 지시서와 띄우기 대기열의 지시서는 PR 본문과 함께 남긴다.
-
-#### 옛 handoff 폴더 옮기기
-
-worker 반환 자리를 `handoff/` 에서 `from-workers/` 로 바꾼 뒤로 어떤 명령도 옛 폴더를 읽지 않는다.
-`--apply` 로 도는 정리(정기 정리와 `orch cleanup handoff`, Run 과 상관없음)가 먼저 옛 폴더를 옮긴다. 미리 보기는 옮길 목록만 낸다.
-
-- 지금 규칙으로 정리할 것(머지되거나 닫힌 PR 의 폴더, 기한이 지난 것)은 휴지통으로, 나머지는 `from-workers/` 의 같은 상대 경로로 옮긴다. PR 상태를 읽지 못하면 휴지통으로 보내지 않고 모두 새 자리로 옮긴다.
-- 새 자리에 같은 이름이 있으면 확장자 앞에 번호를 넣는다(`body.2.md`).
-- 파일마다 `옛 handoff 옮김 <옛 경로> -> <새 경로>`(짧은 출력 `MOVED <옛> <새>`)를 내고 대응을 `state/from-workers-moves.json` 에 남긴다. 새 자리 파일이 없어지면 그 대응도 정리 끝에 지운다.
-- 옮긴 뒤 옛 폴더가 다시 생기면 같은 방법으로 옮기고 `LEGACY-HANDOFF-REAPPEARED` 경고 한 줄을 낸다. 옛 공통 지시서로 띄운 worker 가 옛 자리에 쓴 경우다. 옮기지 못한 파일이 남은 경우는 경고 없이 다음 정리가 다시 옮긴다.
-- 이미 보낸 질문이나 PR 이 가리키는 옛 경로를 `board approval add --preview`, `worker report`, `worker ask`, `request send --body-file` 에 주면, 남긴 대응으로 새 경로를 알리며 2 로 끝난다.
-- 저장소의 공통 지시서 파일과 오버레이에 옛 `handoff/` 줄이 남으면 `orch doctor` 가 `HANDOFF-RETIRED` 로 알린다. 옛 사본이면 [정리 절차](overlay.md#공통-지시서-사본-정리)를 따르고, 저장소가 적은 줄이면 `from-workers/` 로 고친다.
-
-```bash
-orch cleanup handoff --apply
 ```
