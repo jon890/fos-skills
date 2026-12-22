@@ -2,9 +2,6 @@
 //
 // 기본은 옮길 후보만 보인다. `--apply` 를 주면 옮긴다. 몇 번을 돌려도 같은 상태에서는 같은 결과다.
 //
-// 사용법:
-//     handoff-cleanup.ts [--repo DIR] [--config FILE] [--apply] [옵션...]
-//
 // 옮기는 것 (<orch> 는 orch 작업 폴더다. lib/paths.ts 의 orchDir 이 정한다):
 //     - <orch>/handoff/(옛 worker 반환 자리): --run 과 상관없이 가장 먼저 본다. 정리할 것은 휴지통, 나머지는 <orch>/from-workers/ 의 같은 상대 경로로
 //       파일마다 옮기고 대응을 남긴다(lib/cleanup/legacy-handoff.ts). --orch-dir 로 다른 폴더를 주면 보지 않는다. 짧은 줄은 MOVED, WOULD-MOVE, TRASHED, WOULD-TRASH,
@@ -57,27 +54,13 @@
 //     (`지시서를 휴지통으로 옮길 것 …`, `지시서 옮김 … -> …`, `지시서를 남긴다 …: <이유>`. 남긴다 줄은 stderr 다).
 //     줄은 후보의 깊이 순이고 지시서 줄도 그 차례에 섞인다. --apply 이면 끝에 `휴지통 폴더: <--trash 에 준 경로>` 를 낸다
 //
-// 옵션 (저장소마다 다른 값이다. --config 의 JSON 키는 옵션 이름의 하이픈을 밑줄로 바꾼 것이다. 옵션은 고유 접두로 줄여 쓸 수 있다):
-//     --repo DIR         대상 저장소. 기본은 현재 디렉터리. git 과 gh 를 여기서 돌린다
-//     --config FILE      옵션 값을 담은 JSON. 「cleanup」 절을 읽는다. 없으면 <orch>/config.json 이 있을 때 쓴다. 명령줄이 우선한다
-//     --gh-host HOST     gh 에 줄 GH_HOST
-//     --run RUN          이 Run 의 지시서와 PR 본문만 옮기고, 살아 있는 dispatch 도 이 Run 에서 찾는다(위 「Run 범위」).
-//                        없으면 저장소 전체를 보고 살아 있는 dispatch 는 모든 Run 에서 찾는다
-//     --orch-dir DIR     orch 작업 폴더. 기본은 lib/paths.ts 가 정한 곳(<주 checkout>/.orch). 상대경로면 주 checkout 기준
-//     --previews DIR     미리보기 폴더. 기본은 <orch>/previews(lib/paths.ts 의 previews). 상대경로면 주 checkout 기준
-//     --board FILE       보드 파일. 기본은 work-board 의 board.ts 가 정한 위치. 상대경로면 주 checkout 기준
-//     --trash DIR        휴지통 폴더. 기본 ~/.Trash/orch-cleanup-<날짜>
-//     --queue-days N     기본 1
-//     --folder-days N    기본 3
-//     --data-days N      기본 1
-//     --data-ext LIST    쉼표로 이은 확장자. 기본 csv,tsv
-//     --apply            실제로 옮긴다
+// 옵션의 뜻, 기본값, 종료 코드는 lib/help/cleanup.ts 의 HANDOFF 가 소유한다(`orch cleanup handoff --help`).
+// --config 의 JSON 은 「cleanup」 절을 읽고 키는 옵션 이름의 하이픈을 밑줄로 바꾼 것이다. 명령줄이 우선한다. 옵션은 고유 접두로 줄여 쓸 수 있다.
 //
 // GH, GIT, ORCA 환경 변수로 실행 파일을 바꾼다.
 //
 // 짧은 출력(진입점의 orch cleanup handoff, lib/output.ts): WOULD-TRASH <파일>(dry-run), TRASHED <파일>, TRASH-DIR <폴더> 다. 지시서 줄도 같은 낱말이다.
-// 종료 코드: 0 돌았다(후보가 없어도 0), 2 사용법 오류이거나 orch 작업 폴더를 옮기기 전이다(lib/paths.ts 「옛 구조」)
-//   1 보드가 옛 형식(items 객체, status goal)이라 살아 있는 항목을 가리지 못해 아무것도 옮기지 않았다
+// 1 은 보드가 옛 형식(items 객체, status goal)이라 살아 있는 항목을 가리지 못할 때다. 2 는 orch 작업 폴더를 옮기기 전(lib/paths.ts 「옛 구조」)도 든다
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { gitBin } from "../lib/git.ts"
@@ -110,11 +93,11 @@ import { shQuote } from "../lib/py.ts"
 import { boardIdOf, branchesOf, deleteSpecs, liveSpecPaths, runSpecPaths, specCandidates } from "../lib/spec/spec.ts"
 import { readSpecFrontmatter } from "../lib/spec/spec-frontmatter.ts"
 import { emit } from "../lib/output.ts"
+import { HANDOFF } from "../lib/help/cleanup.ts"
+import { renderHelp, usageError } from "../lib/help/format.ts"
 import { boardFormatProblem } from "../../../../modules/work-board/format.ts"
 import type { Rule } from "../lib/output.ts"
 
-const USAGE =
-  "사용법: handoff-cleanup.ts [--repo DIR] [--config FILE] [--apply] [--gh-host HOST] [--run RUN] [--orch-dir DIR] [--previews DIR] [--board FILE] [--trash DIR] [--queue-days N] [--folder-days N] [--data-days N] [--data-ext LIST]"
 const BOARD_ID_LINE = /^\s*(?:[-*]\s+)?(?:\*\*)?보드 항목 id(?:\*\*)?:(?:\*\*)?\s*`([^`]+)`/m
 // from-workers(NAMES 에 있다), 옛 handoff, data 는 폴더 기한 규칙과 csv 규칙에서 뺀다. from-workers 는 lib/cleanup/folder-retention.ts 의 판정으로 따로 옮기고,
 // 옛 handoff 는 lib/cleanup/legacy-handoff.ts 의 옮기기 단계만 다룬다.
@@ -129,7 +112,7 @@ const RESERVED = new Set([
 const DAY = 86400
 const RUN_TIMEOUT_MS = 120_000
 
-const OPTIONS = {
+export const OPTIONS = {
   ...MAIN_GUARD_OPTIONS,
   repo: { type: "string" },
   config: { type: "string" },
@@ -631,11 +614,11 @@ export async function main(argv: string[]): Promise<number> {
     args = parse(argv)
   } catch (e) {
     if (!(e instanceof Usage || e instanceof ConfigError)) throw e
-    err(e instanceof ConfigError ? `handoff-cleanup: ${e.message.replace(/\s+/g, " ")}` : `${USAGE}\nhandoff-cleanup: ${e.message}`)
+    err(e instanceof ConfigError ? `handoff-cleanup: ${e.message.replace(/\s+/g, " ")}` : usageError(HANDOFF, `handoff-cleanup: ${e.message}`))
     return 2
   }
   if (args === null) {
-    out(USAGE)
+    process.stdout.write(`${renderHelp(HANDOFF)}\n`)
     return 0
   }
   if (!(args.config || args.orchDir) && !requireMigrated(args.repo, "handoff-cleanup", "설정 파일을 --config 로 직접 주거나 --orch-dir 로 폴더를 준다")) return 2
@@ -710,6 +693,9 @@ export async function main(argv: string[]): Promise<number> {
   if (args.apply) {
     pruneMoves(repo)
     out(`휴지통 폴더: ${shownTrash}`)
+  } else if (found.targets.length > 0) {
+    // stdout 은 판정 줄만 내므로 안내는 stderr 다
+    err("다음: 후보를 확인하고 같은 명령에 --apply 를 붙이면 휴지통 폴더로 옮긴다\n")
   }
   return 0
 }

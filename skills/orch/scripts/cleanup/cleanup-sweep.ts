@@ -15,6 +15,7 @@ import { cleanupState } from "./steps/state.ts"
 import { cleanupWorktrees } from "./steps/worktrees.ts"
 import { fire } from "../lib/coordinator/events.ts"
 import { prepare } from "./steps/prepare.ts"
+import { withNext } from "../lib/help/next.ts"
 import { prepareSession } from "./steps/cli.ts"
 import { forgetLookups } from "./steps/prs.ts"
 import { forgetReleased } from "./steps/terminals.ts"
@@ -99,7 +100,10 @@ async function executeMain(argv: string[]): Promise<number> {
       code = 2
     }
   }
-  if (brief) process.stdout.write(`${args.apply ? "SWEEP" : "SWEEP-DRY"} ${tally.removed} ${tally.kept}\n`)
+  if (brief) {
+    const next = !args.apply && tally.removed > 0 ? "지울 것을 확인하고 같은 명령에 --apply 를 붙인다" : null
+    process.stdout.write(`${withNext(`${args.apply ? "SWEEP" : "SWEEP-DRY"} ${tally.removed} ${tally.kept}`, next)}\n`)
+  }
   return code
 }
 

@@ -357,7 +357,7 @@ describe("인자", () => {
     rmSync(wt, { recursive: true, force: true })
     const r = await removeWorktree({})
     assert.equal(r.code, 1, r.out)
-    assert.equal(r.stdout, `없음: ${wt}\n`)
+    assert.equal(r.stdout, `없음: ${wt}. 다음: \`git worktree list\` 로 경로를 확인한다\n`)
   })
 })
 
@@ -377,7 +377,7 @@ describe("짧은 출력", () => {
       )
       const again = await removeWorktree({})
       assert.equal(again.code, 1, again.out)
-      assert.equal(again.stdout, `ABSENT ${wt}\n`)
+      assert.equal(again.stdout, `ABSENT ${wt}. 다음: \`git worktree list\` 로 경로를 확인한다\n`)
     } finally {
       delete env.ORCH_OUTPUT
     }
@@ -443,7 +443,7 @@ describe("터미널 소유 상태", () => {
   test("사용자 보유 터미널이 있으면 남긴다", async () => {
     const r = await removeWorktree({ terminals: [{ handle: "t", worktreePath: wt }], workers: owned("user_owned") })
     assert.equal(r.code, 1, r.out)
-    assert.equal(r.stdout, `남김: 사용자 보유 터미널 (${wt})\n`)
+    assert.ok(r.stdout.startsWith(`남김: 사용자 보유 터미널 (${wt}). 다음: `), r.stdout)
     assert.equal(existsSync(wt), true)
   })
 
