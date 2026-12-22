@@ -16,7 +16,7 @@
 
 결과: 요구사항별 해결 방법과 검증 전략이 담긴 `design.md` 를 받아요. 작은 변경이면 스펙의 기술 설계 절에 짧게 남겨요.
 
-장기 결정은 [ADR 작성 기준](references/adr-rules.md)으로 가리고 [세 종류의 샘플](references/adr-examples.md)처럼 이유와 현재 원본을 연결해요.
+장기 결정은 [ADR 작성 기준](references/adr-rules.md)으로 고르고 [결정 기록 샘플](references/adr-examples.md)처럼 이유와 현재 원본을 연결해요.
 
 ## 받는 것
 
