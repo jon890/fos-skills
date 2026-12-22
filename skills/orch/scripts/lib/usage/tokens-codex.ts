@@ -1,11 +1,14 @@
 // Codex worker 의 토큰 판독. 각 Codex 홈의 sessions/<날짜>/rollout-*.jsonl 가운데 session_meta.cwd 가 워크트리이고 기간 안에 시작한
 // rollout 마다 until 앞 마지막 누적값(total_token_usage)을 더한다. 입력은 캐시 읽기를 뺀 값으로 맞추고 캐시 쓰기는 0 이다.
+// 모델별 토큰은 turn_context 의 model 을 따라 누적값의 늘어난 몫을 나눈다. 하위 에이전트 rollout(session_meta.source 가 객체)의 모델은
+// models 에 넣지 않는다.
 // 홈은 CODEX_HOME, ~/.codex, Orca Codex 계정의 home 이다. 이 홈들의 sessions 가 같은 실제 폴더를 가리킬 수 있어
 // rollout 은 실제 경로로 한 번만 센다(smart-routing 스펙 DECISION39. 고치기 전에는 홈 수만큼 같은 파일을 더했다).
 import { readdirSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
-import type { TokenReader, Tokens, Window } from "../../core/token-reader.ts"
+import type { SessionUsage, TokenReader, Tokens, Window } from "../../core/token-reader.ts"
+import { usageOf, type UsageTurn } from "./session-usage.ts"
 import { readSessionFile, type SessionFileReader } from "./session-files.ts"
 
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0)
@@ -35,25 +38,30 @@ function parseRollout(text: string) {
   const cwd = meta?.payload?.cwd
   const start = Date.parse(meta?.payload?.timestamp ?? meta?.timestamp)
   if (meta?.type !== "session_meta" || typeof cwd !== "string" || !Number.isFinite(start)) return null
-  const turns: Array<{ at: number; tokens: Tokens }> = []
+  const turns: Array<{ at: number; model: string | null; tokens: Tokens }> = []
+  let model: string | null = null
   for (const line of lines) {
-    if (!line.includes('"total_token_usage"')) continue
+    const context = line.includes('"turn_context"')
+    if (!context && !line.includes('"total_token_usage"')) continue
     try {
       const row = JSON.parse(line)
+      if (context && row?.type === "turn_context") {
+        if (typeof row.payload?.model === "string") model = row.payload.model
+        continue
+      }
       const usage = row?.payload?.info?.total_token_usage
       if (!usage) continue
       const cached = num(usage.cached_input_tokens)
-      turns.push({ at: Date.parse(row.timestamp), tokens: { input: Math.max(0, num(usage.input_tokens) - cached), output: num(usage.output_tokens), cache_read: cached, cache_write: 0 } })
+      turns.push({ at: Date.parse(row.timestamp), model, tokens: { input: Math.max(0, num(usage.input_tokens) - cached), output: num(usage.output_tokens), cache_read: cached, cache_write: 0 } })
     } catch {
       continue
     }
   }
-  return { cwd: resolve(cwd), start, turns }
+  return { cwd: resolve(cwd), start, sub: typeof meta.payload.source === "object" && meta.payload.source !== null, turns }
 }
 
-export function codexTokens(w: Window, readFile: SessionFileReader = readSessionFile): Tokens | null {
-  const total = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
-  let found = false
+export function codexUsage(w: Window, readFile: SessionFileReader = readSessionFile): SessionUsage | null {
+  const spent: UsageTurn[] = []
   const read = new Set<string>()
   const worktree = resolve(w.worktree)
   // 날짜 폴더 기준이 UTC 인지 로컬인지 알 수 없어 하루 앞뒤도 본다.
@@ -80,16 +88,23 @@ export function codexTokens(w: Window, readFile: SessionFileReader = readSession
           continue
         }
         if (!rollout || rollout.cwd !== worktree || !(rollout.start >= w.from && rollout.start < w.until)) continue
-        // 집계를 끝낼 시각 뒤의 누적값은 다른 일의 토큰이라 until 앞의 마지막 token_count 를 쓴다.
-        const last = rollout.turns.findLast((turn) => turn.at < w.until)?.tokens
-        if (!last) continue
-        total.input += last.input ?? 0
-        total.output += last.output ?? 0
-        total.cache_read += last.cache_read ?? 0
-        found = true
+        // 집계를 끝낼 시각 뒤의 누적값은 다른 일의 토큰이라 until 앞의 token_count 까지만 센다.
+        let before = { input: 0, output: 0, cache_read: 0 }
+        for (const turn of rollout.turns) {
+          if (!(turn.at < w.until)) continue
+          const now = { input: turn.tokens.input ?? 0, output: turn.tokens.output ?? 0, cache_read: turn.tokens.cache_read ?? 0 }
+          spent.push({
+            model: turn.model,
+            sub: rollout.sub,
+            tokens: { input: now.input - before.input, output: now.output - before.output, cache_read: now.cache_read - before.cache_read, cache_write: 0 },
+          })
+          before = now
+        }
       }
     }
-  return found ? total : null
+  return usageOf(spent)
 }
 
-export const codexReader = { dispatch: codexTokens } satisfies TokenReader
+export const codexTokens = (w: Window, readFile?: SessionFileReader): Tokens | null => codexUsage(w, readFile)?.tokens ?? null
+
+export const codexReader = { dispatch: codexTokens, usage: codexUsage } satisfies TokenReader

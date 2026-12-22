@@ -18,14 +18,14 @@
 | `impl-planned` | 계획서가 수정 위치와 검증 명령을 정한 구현 | `codex` `gpt-6.2-sol` `medium` | $4.28, CI 실패 0.27회. Codex low $8.80, Claude $12.77 |
 | `impl-explore` | 저장소를 탐색해야 하는 여러 파일 구현 | `codex` `gpt-6.2-sol` `medium` | $5.36 대 Claude $8.68, 첫 리뷰 심각 지적 0 대 0.35회 |
 | `small-fix` | 수정 위치가 정해진 작은 코드 수정. 분기나 상태가 있는 것 | `codex` `gpt-6.2-sol` `low` | $1.79 대 Claude $2.88, Grok $7.69 |
-| `simple-apply` | 정해진 문구나 줄만 바꾸는 문서 수정, 설정 한 줄, 리뷰 지적 단순 반영 | `claude` `claude-haiku-5-5` `기본` | $0.05 |
+| `simple-apply` | 정해진 문구나 줄만 바꾸는 문서 수정, 설정 한 줄, 리뷰 지적 단순 반영 | `claude` `claude-sonnet-5-6` `low` | 사용자 결정(2026-12-22), 성능이 낮은 모델을 뺐다 |
 | `design` | 일반 기능의 technical-design, spec 인터뷰, 문단이나 규칙을 새로 쓰는 문서 일 | `codex` `gpt-6.2-sol` `medium` | $3.56 대 Claude $6.65. Claude 는 품질 하한 미달 |
 | `hard-design` | 어려운 디버깅, 계약 설계, 데이터 마이그레이션 | `codex` `gpt-6.3-astra` `medium` | 사용자 결정(2026-12-16) |
 | `impl-hard` | 여러 모듈에 걸친 큰 구조 정리처럼 정말 어려운 구현 | `codex` `gpt-6.3-astra` `medium` | 사용자 결정(2026-12-16) |
-| `visual` | 화면이나 이미지를 보고 판정, 브라우저나 앱 조작 | `claude` `claude-sonnet-5-5` `low` | 실측 없음. 기존 1순위 유지 |
-| `ui-design` | 화면과 보고서의 UI 시안, 화면 구성 설계 | `claude` `claude-opus-5-5` `high` | 머지율과 비용으로 디자인 품질을 재기 어려워 사용자 결정(2026-12-16) |
-| `review` | 리뷰와 검증 | `claude` `claude-sonnet-5-5` `high` / `codex` `gpt-6.2-sol` `medium` | 구현한 쪽과 다른 제공자를 고르고, 구현 모델보다 낮으면 [등급 표](#모델-등급)에서 올린다 |
-| `security-review` | 공격 경로를 재현하는 보안 리뷰 | `claude` `claude-sonnet-5-5` `high` | Claude 만 고르고, 구현 모델보다 낮으면 [등급 표](#모델-등급)의 Claude 로 올린다 |
+| `visual` | 화면이나 이미지를 보고 판정, 브라우저나 앱 조작 | `claude` `claude-sonnet-5-6` `low` | 실측 없음. 기존 1순위 유지 |
+| `ui-design` | 화면과 보고서의 UI 시안, 화면 구성 설계 | `claude` `claude-opus-5-6` `high` | 머지율과 비용으로 디자인 품질을 재기 어려워 사용자 결정(2026-12-16) |
+| `review` | 리뷰와 검증 | `claude` `claude-sonnet-5-6` `high` / `codex` `gpt-6.2-sol` `medium` | 구현한 쪽과 다른 제공자를 고르고, 구현 모델보다 낮으면 [등급 표](#모델-등급)에서 올린다 |
+| `security-review` | 공격 경로를 재현하는 보안 리뷰 | `claude` `claude-sonnet-5-6` `high` | Claude 만 고르고, 구현 모델보다 낮으면 [등급 표](#모델-등급)의 Claude 로 올린다 |
 
 - `spec-lint`와 `launch-worker`는 제목이나 할 일에서 화면 시안 제작을 직접 요청하면 `ui-design` 행을 요구한다. 기존 시안을 보고 판정하거나 배경에서 언급하는 일은 이 검사에 걸리지 않는다.
 - 다른 행, 에이전트, 모델, effort 를 쓸 이유가 있으면 프론트매터에 `worker.outside: "<이유>"` 를 적는다. 옛 형식은 `worker 선택:` 줄에 `후보 밖: <이유>` 를 적는다.
@@ -51,6 +51,7 @@
 
 리뷰 worker 는 결과를 만든 worker 와 다른 제공자 하나로 정한다. 문서 일의 리뷰도 같다. 보안 리뷰는 구현 제공자와 관계없이 Claude 로 한다.
 **리뷰 모델은 구현 모델과 같은 등급 이상이다(사용자 결정 2026-12-18).** 등급은 [모델 등급](#모델-등급) 표가 정하고, 다른 제공자를 먼저 고르는 규칙은 그 안에서 지킨다.
+예외로 4등급 구현의 리뷰는 3등급인 Claude Opus 5.6 `high` 도 받는다(사용자 결정 2026-12-22).
 `orch spec review <PR>` 가 PR 브랜치의 구현 이력으로 제공자를 찾는다. 구현이 Codex 면 Claude, Claude 면 Codex 후보로 채우고, Grok 이면 Grok 이 아닌 첫 후보로 채운다. review 행의 후보가 구현 모델보다 낮으면 등급 표의 리뷰 후보로 올린다.
 일반 선택 검사는 review 행이나 등급 표의 리뷰 후보인지 확인한다. 등급 표의 후보에는 `outside` 이유가 필요 없다.
 `orch worker launch` 는 리뷰 PR 이 있는 지시서의 모델이 구현 모델보다 낮으면 거절하고 고칠 조합을 알린다. 일부러 낮출 때만 `--grade-ack "<이유>"` 를 준다. 한도 대체와 `orch worker relaunch` 도 낮은 후보를 건너뛰고, 남는 후보가 없으면 띄우지 않는다.
@@ -61,19 +62,19 @@ plan 의 critic 과 준비됨 전의 [독립 리뷰](independent-review.md) 하�
 
 리뷰 모델이 구현 모델보다 낮은지 이 표로 정한다. 숫자가 클수록 높고, `scripts/lib/accounts/model-grade.ts` 가 이 표를 읽는다.
 effort 를 적은 모델은 그 effort 이상일 때 그 등급이다. 같은 계열의 새 세대는 같은 등급으로 본다. 새 계열을 다른 표에 넣을 때 이 표에도 넣는다.
+「리뷰 후보」 칸의 모델은 그 줄 등급 구현의 리뷰에서 등급이 낮아도 거절하지 않는다. 시작 전 검사, 한도 대체, 다시 띄우기가 같은 규칙을 쓴다.
 
 | 등급 | 모델 | 리뷰 후보 |
 | --- | --- | --- |
-| 4 | Claude Fable 5.2, `gpt-6.3-astra` | `claude` `claude-fable-5-2` `medium` / `codex` `gpt-6.3-astra` `medium` |
-| 3 | Claude Opus 5.5, `gpt-6.2-sol` `high`, `grok` `grok-4.7` `high` | `claude` `claude-opus-5-5` `high` / `codex` `gpt-6.2-sol` `high` |
-| 2 | Claude Sonnet 5.5, `gpt-6.2-sol`, `gpt-6.1-terra` | `claude` `claude-sonnet-5-5` `high` / `codex` `gpt-6.2-sol` `medium` |
-| 1 | Claude Haiku 5.5, `gpt-6-luna` | 2등급의 후보를 쓴다 |
+| 4 | Claude Fable 5.2, `gpt-6.3-astra` | `claude` `claude-opus-5-6` `high` / `codex` `gpt-6.3-astra` `medium` |
+| 3 | Claude Opus 5.6, `gpt-6.2-sol` `high`, `grok` `grok-4.7` `high` | `claude` `claude-opus-5-6` `high` / `codex` `gpt-6.2-sol` `high` |
+| 2 | Claude Sonnet 5.6, `gpt-6.2-sol` | `claude` `claude-sonnet-5-6` `high` / `codex` `gpt-6.2-sol` `medium` |
 
 아래 한도 표의 같은 등급 대응은 한도에 걸렸을 때 볼 순서라 이 표보다 낮은 모델도 들어 있다. 리뷰를 바꿔 띄울 때는 그 순서에서 구현 모델보다 낮은 것을 뺀다.
 
 ### 사용 한도에 걸렸을 때
 
-**한도 때문에 사용자에게 묻지 않는다. 다음 제공자로 띄우고 결과만 알린다(사용자 결정 2026-12-18).** 기본 순서는 Codex, Grok, Claude 다.
+**한도 때문에 사용자에게 묻지 않는다. 다음 제공자로 띄우고 결과만 알린다(사용자 결정 2026-12-18).** 기본 순서는 Codex, Claude, Grok 이다. Grok 은 Codex 와 Claude 가 모두 한도일 때만 쓰는 마지막 대체이고, 비교 후보와 추첨에는 넣지 않는다(사용자 결정 2026-12-22).
 지시서와 오버레이에는 한도 사정을 적지 않는다. 지시서에는 일에 맞는 행의 후보를 적고, 소진된 제공자를 건너뛰는 일은 띄우기가 맡는다.
 
 실행 중인 worker 가 한도에 걸리면(`WORKER-LIMITED`) 아래 차례로 넘긴다.
@@ -93,16 +94,14 @@ worker 가 저장소의 로컬 실제 검증 단계(실제 모델을 부르는 �
 
 | 걸린 모델 | 같은 등급 대응 | 한 단계 아래 |
 | --- | --- | --- |
-| Claude Opus 5.5 | `gpt-6.2-sol` `high`, `gpt-6.2-sol` `medium`, `grok` `grok-4.7` `high` | Claude Sonnet 5.5 |
-| `gpt-6.2-sol` `high` | `grok` `grok-4.7` `high`, Claude Opus 5.5 | `gpt-6.2-sol` `medium` |
-| `gpt-6.2-sol` `medium` | `grok` `grok-4.7` `high`, Claude Opus 5.5 `medium` | Claude Sonnet 5.5 |
-| Claude Sonnet 5.5 | `gpt-6.2-sol`, `gpt-6.1-terra`, `grok` `grok-4.7` `high` | Claude Haiku 5.5 |
-| `gpt-6.2-sol` `low` | `grok` `grok-4.7` `high`, Claude Sonnet 5.5 | `gpt-6-luna` |
-| `gpt-6.2-sol` | `grok` `grok-4.7` `high`, Claude Sonnet 5.5 | `gpt-6-luna` |
-| Claude Fable 5.2 | `gpt-6.3-astra` `medium`, `gpt-6.2-sol` `medium`, `grok` `grok-4.7` `high`, Claude Opus 5.5 `medium` | Claude Sonnet 5.5 |
-| `gpt-6.3-astra` | `grok` `grok-4.7` `high`, Claude Fable 5.2 | Claude Opus 5.5 |
-| Claude Haiku 5.5 | `gpt-6-luna`, `grok` `grok-4.7` `high` | 없음. 한도가 풀릴 때까지 기다린다 |
-| `gpt-6-luna` | `grok` `grok-4.7` `high`, Claude Haiku 5.5 | 없음. 한도가 풀릴 때까지 기다린다 |
+| Claude Opus 5.6 | `gpt-6.2-sol` `high`, `gpt-6.2-sol` `medium`, `grok` `grok-4.7` `high` | Claude Sonnet 5.6 |
+| `gpt-6.2-sol` `high` | Claude Opus 5.6, `grok` `grok-4.7` `high` | `gpt-6.2-sol` `medium` |
+| `gpt-6.2-sol` `medium` | Claude Opus 5.6 `medium`, `grok` `grok-4.7` `high` | Claude Sonnet 5.6 |
+| Claude Sonnet 5.6 | `gpt-6.2-sol`, `grok` `grok-4.7` `high` | 없음. 한도가 풀릴 때까지 기다린다 |
+| `gpt-6.2-sol` `low` | Claude Sonnet 5.6, `grok` `grok-4.7` `high` | 없음. 한도가 풀릴 때까지 기다린다 |
+| `gpt-6.2-sol` | Claude Sonnet 5.6, `grok` `grok-4.7` `high` | 없음. 한도가 풀릴 때까지 기다린다 |
+| Claude Fable 5.2 | `gpt-6.3-astra` `medium`, `gpt-6.2-sol` `medium`, Claude Opus 5.6 `medium`, `grok` `grok-4.7` `high` | Claude Sonnet 5.6 |
+| `gpt-6.3-astra` | Claude Fable 5.2, `grok` `grok-4.7` `high` | Claude Opus 5.6 |
 
 `orch worker relaunch` 에 조합을 직접 줄 때만 그 값을 지시서의 `worker` 칸에 반영하고 `outside` 에 이유를 적는다. 칸과 띄우는 값이 다르면 시작 전에 거부한다.
 
@@ -126,7 +125,8 @@ Grok 과 다른 모델은 서로 대체한다. 행 후보로 바꿀 때 effort �
 ### 새 모델과 새 세대
 
 **표의 모델은 계열을 가리킨다. 같은 계열의 새 세대가 나오면 표를 고치기 전부터 `launch-worker` 가 새 세대로 띄운다.**
-계열은 Codex 가 `gpt-<세대>-<계열>` 의 계열(`sol`, `terra`, `luna`, `astra`), Claude 가 `opus`, `sonnet`, `haiku`, `fable` 이다. 코디네이터는 지시서에 표의 값을 그대로 적는다. 옛 세대가 적힌 지시서도 거절하지 않는다.
+계열은 Codex 가 `gpt-<세대>-<계열>` 의 계열(`sol`, `astra` 등), Claude 가 `opus`, `sonnet`, `fable` 등이다.
+Haiku, `luna`, `terra` 계열은 성능이 낮아 표와 비교 후보군에서 뺐다(사용자 결정 2026-12-22). `outside` 로 직접 고르는 것은 막지 않는다. 코디네이터는 지시서에 표의 값을 그대로 적는다. 옛 세대가 적힌 지시서도 거절하지 않는다.
 
 - Codex: 띄울 때 Orca 가 새 worker 에 쓸 계정의 `codex debug models` 에 같은 계열의 더 높은 세대가 그 effort 를 지원하면 그 세대로, 적힌 모델을 받지 못하면 받을 수 있는 같은 계열 최신으로 그 띄우기만 바꾼다. effort 는 행의 값 그대로다.
 - `outside` 로 모델을 정한 지시서는 세대를 바꾸지 않는다. 다만 고른 Codex 모델에 같은 계열의 새 세대가 있으면 `MODEL-OUTDATED <옛> → <새>` 로 거절한다. 지시서를 새 세대로 고친다. worker 계정이 새 세대를 받지 못할 때만 옛 세대를 고를 수 있고, 그 이유가 `effective.generation` 에 남는다. 모델 목록을 읽지 못해도 감지 기록이 새 세대를 알면 거절한다.

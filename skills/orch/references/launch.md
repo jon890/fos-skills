@@ -64,7 +64,7 @@ orch worker launch --spec "$SPEC_FILE" --name "$NAME" --base "$BASE" \
 orch worker launch --spec "$SPEC_FILE" --name "$NAME" --base "$BASE"
 ```
 
-직접 줄 때 넘길 조합의 effort가 `기본`이면(예: Haiku 등급) `--effort "$EFFORT"` 를 통째로 뺀다. 지시서의 `worker` 칸과 다른 인자를 주면 같은 행의 후보라도 `launch-worker`가 종료 코드 1로 거부한다. 이 절 아래와 다른 절의 같은 꼴 블록도 같다.
+직접 줄 때 넘길 조합의 effort가 `기본`이면(지시서 `worker` 칸에 `기본` 이라 적은 경우) `--effort "$EFFORT"` 를 통째로 뺀다. 지시서의 `worker` 칸과 다른 인자를 주면 같은 행의 후보라도 `launch-worker`가 종료 코드 1로 거부한다. 이 절 아래와 다른 절의 같은 꼴 블록도 같다.
 
 스냅샷으로 추첨할 때는 원래 요청과 지시서 검사를 마치고 작업의 첫 선택을 저장한 뒤, 저장한 조합으로 사용 한도와 실행 환경을 확인한다. 같은 작업의 재시도는 최초 선택을 보존한다. `--preflight`는 기존 배정이 있으면 읽고, 새 추첨이나 배정 기록을 만들지 않는다. 실제 실행 설정과 변경 이유는 작업 상세에서 조회한다.
 

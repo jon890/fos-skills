@@ -18,6 +18,7 @@
 // 리뷰 등급: 리뷰 모델은 구현 모델과 같은 등급 이상이다(사용자 결정 2026-12-18). 등급은 agent-selection.md 「모델 등급」 표가 정한다.
 //     review 행의 후보가 구현보다 낮으면 그 표의 리뷰 후보 가운데 낮지 않은 첫 후보로 올린다. 같은 브랜치를 여러 모델이 만들었으면 가장 높은 등급에 맞춘다.
 //     작은 후속 수정을 낮은 모델이 맡았다고 앞 구현의 등급이 내려가지 않게 하려는 것이다.
+//     예외: 그 등급 줄의 「리뷰 후보」 에 적힌 모델은 등급이 낮아도 받는다(model-grade.ts 의 reviewsAt).
 // 구현 worker: 영구 이력(lib/launch/launch-history.ts)에서 브랜치가 PR head 인 행 가운데 가장 늦은 것이다. 리뷰 브랜치(`review/pr-N`)는 뺀다.
 
 import { basename, join } from "node:path"
@@ -25,7 +26,8 @@ import type { LaunchHistory } from "../launch/launch-history.ts"
 import { reviewPrOfBranch } from "./review.ts"
 import { reviewCandidates } from "../spec/selection.ts"
 import { readSelectionTable } from "../accounts/limit-table.ts"
-import { gradeOf } from "../accounts/model-grade.ts"
+import { gradeOf, reviewsAt } from "../accounts/model-grade.ts"
+import { CURRENT_FAMILY_IDS } from "../../core/model-names.ts"
 import { readSpecFrontmatter, specDiagnostics } from "../spec/spec-frontmatter.ts"
 
 export type Implementer = { agent: string; model: string | null; effort: string | null; dispatch: string }
@@ -66,7 +68,7 @@ const choiceText = (worker: Choice) => `${worker.agent} ${worker.model}${worker.
 // 고른 리뷰 모델이 구현 모델보다 낮으면 그 이유, 아니면 null 이다. 등급 표에 없는 모델은 같은 등급인지 알 수 없어 낮은 것으로 본다
 export function belowReviewFloor(worker: Choice, floor: ReviewFloor, table: string): string | null {
   const grade = gradeOf(table, worker)
-  if (grade !== null && grade >= floor.grade) return null
+  if (grade !== null && (grade >= floor.grade || reviewsAt(table, floor.grade, worker))) return null
   const built = `구현 모델 ${choiceText(floor.worker)}(${floor.grade}등급)`
   return grade === null ? `리뷰 모델 ${choiceText(worker)} 는 모델 등급 표에 없어 ${built} 이상인지 알 수 없다` : `리뷰 모델 ${choiceText(worker)}(${grade}등급)가 ${built}보다 낮다`
 }
@@ -76,7 +78,7 @@ export function belowReviewFloor(worker: Choice, floor: ReviewFloor, table: stri
 // 모델과 effort 는 모델 표(agent-selection.md)의 review 행 후보에서 읽는다. 표가 새 세대로 바뀌면 리뷰 지시서도 따라간다. 표를 읽지 못하면 아래 기본값이다
 const NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", grok: "Grok" }
 const FALLBACK: Record<string, { model: string; effort: string }> = {
-  claude: { model: "claude-sonnet-5-5", effort: "high" },
+  claude: { model: CURRENT_FAMILY_IDS.sonnet, effort: "high" },
   codex: { model: "gpt-6.2-sol", effort: "medium" },
 }
 export function reviewerFor(agent: string, table: string | null = null, floor: ReviewFloor | null = null, rowId: "review" | "security-review" = "review"): Reviewer | null {

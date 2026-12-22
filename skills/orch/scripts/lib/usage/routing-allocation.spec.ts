@@ -6,6 +6,7 @@ import type { PolicyCandidate, Snapshot, StoredCandidate, StoredRow } from "./ro
 const sonnet = { agent: "claude", model: "claude-sonnet-5-5", effort: "high" }
 const sol = { agent: "codex", model: "gpt-6.2-sol", effort: "medium" }
 const grok = { agent: "grok", model: "grok-4.7", effort: "high" }
+const astra = { ...sol, model: "gpt-6.3-astra" }
 const oldSol = { ...sol, model: "gpt-6.1-sol" }
 
 function candidate(worker: PolicyCandidate, ratio: number | null, rank: number | null) {
@@ -55,7 +56,7 @@ test("결제 제약으로 Grok을 빼면 남은 순위의 역수로 90%를 다�
 })
 
 test("리뷰에서 구현 제공자를 제외하면 순위가 없는 새 기본 조합에 90%를 준다", () => {
-  const input = setup([candidate(sonnet, 0.9, 1), candidate(sol, 0.05, null), candidate(grok, 0.05, null), candidate(oldSol, null, null)])
+  const input = setup([candidate(sonnet, 0.9, 1), candidate(sol, 0.05, null), candidate(astra, 0.05, null), candidate(oldSol, null, null)])
   const result = allocateRouting({ ...input, eligible: ({ agent }) => agent !== "claude", fallback: () => sol, random: () => 0.5 })
   assert.equal(result.kind, "weighted")
   assert.equal(result.reason, "filtered")
@@ -64,7 +65,7 @@ test("리뷰에서 구현 제공자를 제외하면 순위가 없는 새 기본 
   assert.deepEqual(result.default, sonnet)
   assert.deepEqual(result.shares, [
     { ...sol, ratio: 0.9500000000000001 },
-    { ...grok, ratio: 0.05 },
+    { ...astra, ratio: 0.05 },
   ])
 })
 
@@ -76,4 +77,13 @@ test("남은 후보나 90%를 받을 조합이 없으면 추첨 없이 원래 �
     assert.equal(result.reason, "default_not_allowed")
     assert.deepEqual(result.selected, sonnet)
   }
+})
+
+test("옛 스냅샷에 남은 Haiku 와 Grok 의 비율은 뽑지 않고 남은 후보로 다시 나눈다", () => {
+  const haiku = { agent: "claude", model: "claude-haiku-5-5", effort: null }
+  const input = setup([candidate(haiku, 0.6, 1), candidate(grok, 0.3, 2), candidate(sol, 0.1, 3)])
+  const result = allocateRouting({ ...input, random: () => 0.99 })
+  assert.equal(result.kind, "weighted")
+  assert.deepEqual(result.shares, [{ ...sol, ratio: 1 }])
+  assert.deepEqual(result.selected, sol)
 })

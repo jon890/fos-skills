@@ -9,7 +9,7 @@ import { parseArgs } from "node:util"
 import { statSync } from "node:fs"
 import { expandArgs } from "../lib/args.ts"
 import { routingRecords, type RoutingRecord } from "../lib/usage/routing-log.ts"
-import { reportable, reportRows, type ReportRow } from "../lib/usage/routing-report.ts"
+import { mixedCount, reportable, reportRows, type ReportRow } from "../lib/usage/routing-report.ts"
 import { readModelPrices } from "../lib/usage/model-prices.ts"
 import { codexTokenFactor } from "../lib/usage/codex-token-factor.ts"
 import { fullAsked } from "../lib/output.ts"
@@ -124,6 +124,9 @@ function report(argv: string[]): number {
   }
   const rows = reportRows([...records.values()], readModelPrices(), { bySize: args["by-size"] || args.compare, codexFactor: codexTokenFactor([...repos][0]) })
   const full = args.full || fullAsked()
+  const mixed = mixedCount([...records.values()])
+  // --json 은 행 배열이라 건수는 stderr 로만 낸다
+  if (mixed) process.stderr.write(`ROUTING-MIXED excluded=${mixed} 모델이 섞인 PR 은 집계에서 뺐다\n`)
   if (args.compare) {
     const groups = compare(rows)
     if (args.json) process.stdout.write(`${JSON.stringify(groups, null, 2)}\n`)

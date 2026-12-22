@@ -69,6 +69,7 @@ export function main(argv: string[]): number {
       weights ? `입력 크기 비중 ${SIZE_BUCKETS.map((size) => `${size} ${number(weights[size] * 100)}%`).join(", ")}` : "판단 보류 · 크기 비중 없음",
       `현재 기본 후보 ${got.default_candidate ? workerName(got.default_candidate) : "없음"}`,
       ...(got.distribution === "withheld" ? ["배정 비율 없음"] : []),
+      ...(got.excluded_mixed ? [`모델이 섞여 비교에서 뺀 PR ${got.excluded_mixed}건`] : []),
       ...got.candidates.flatMap((c) => lines(row, c)),
       ...(got.history ?? []).map(
         ({ at, from, to, reason }) => `기본 후보 변경 ${new Date(at).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" })} ${workerName(from)} → ${workerName(to)} (${reason})`,

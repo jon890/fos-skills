@@ -14,6 +14,8 @@
 
 | 모델 id | 입력 | 출력 | 캐시 읽기 | 캐시 쓰기 | 확인한 날 | 출처 |
 | --- | --- | --- | --- | --- | --- | --- |
+| `claude-opus-5-6` | 4 | 20 | 0.2 | 5 | 2026-12-22 | https://platform.claude.com/docs/en/about-claude/pricing (캐시 쓰기는 5분 기준 추정) |
+| `claude-sonnet-5-6` | 2 | 10 | 0.1 | 2.5 | 2026-12-22 | https://platform.claude.com/docs/en/about-claude/pricing (캐시 쓰기는 5분 기준 추정) |
 | `claude-opus-5-5` | 4 | 20 | 0.2 | 5 | 2026-11-06 | https://platform.claude.com/docs/en/about-claude/pricing (캐시 쓰기는 5분 기준 추정) |
 | `claude-sonnet-5-5` | 2 | 10 | 0.1 | 2.5 | 2026-11-06 | https://platform.claude.com/docs/en/about-claude/pricing (캐시 쓰기는 5분 기준 추정) |
 | `claude-haiku-5-5` | 0.1 | 0.5 | 0.01 | 0.125 | 2026-11-06 | https://platform.claude.com/docs/en/about-claude/pricing (캐시 쓰기는 5분 기준 추정) |

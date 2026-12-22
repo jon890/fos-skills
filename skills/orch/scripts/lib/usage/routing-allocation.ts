@@ -1,4 +1,4 @@
-import { sameCandidate } from "../../core/model-names.ts"
+import { outOfCandidates, sameCandidate } from "../../core/model-names.ts"
 import type { Worker } from "../../core/routing-candidates.ts"
 import { isPolicyCandidate, type PolicyCandidate, type Snapshot, type StoredRow } from "./routing-snapshot.ts"
 
@@ -80,7 +80,7 @@ export function allocateRouting({
     if (row.distribution === "ready") return typeof candidate.ratio === "number" && candidate.ratio > 0
     return (row.id !== "security-review" || (current && sameCandidate(candidate, current))) && snapshot.catalog.some((allowed) => sameCandidate(candidate, allowed))
   })
-  const remaining = eligible ? active.filter(eligible) : active
+  const remaining = active.filter((candidate) => !outOfCandidates(candidate) && (eligible?.(candidate) ?? true))
   const filtered = remaining.length !== active.length
   const inRemaining = (candidate: PolicyCandidate | null) => candidate && remaining.some((allowed) => sameCandidate(candidate, allowed))
   const receiver = filtered && !remaining.some(({ rank }) => isRanked(rank)) ? (inRemaining(current) ? current : (fallback?.() ?? null)) : current

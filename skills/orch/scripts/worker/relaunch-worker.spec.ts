@@ -438,7 +438,7 @@ describe("띄우기 전 확인", () => {
       const r = await relaunch([], ["--agent", "codex", "--model", "gpt-6.2-sol", "--effort", "medium"])
       assert.equal(r.code, 0, r.out)
       const started = orcaCalls().find((line) => line.includes("worker-start")) ?? ""
-      assert.match(started, used === 100 ? /--agent grok --model grok-4\.7/ : /--agent codex --model gpt-6\.2-sol/)
+      assert.match(started, used === 100 ? /--agent claude --model opus/ : /--agent codex --model gpt-6\.2-sol/)
       assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { opus: "claude" })
       const effective = readLaunch(repo, "ctx_new")?.effective
       assert.equal(effective?.alternation, undefined)
@@ -518,22 +518,21 @@ describe("띄우기 전 확인", () => {
   }
   const startedLine = () => orcaCalls().find((line) => line.includes("worker-start")) ?? ""
 
-  test("조합을 주지 않으면 방금 한도에 걸린 Codex 를 건너뛰고 다음 제공자 Grok 으로 띄우며 지시서를 고치지 않는다", async () => {
+  test("조합을 주지 않으면 방금 한도에 걸린 Codex 를 건너뛰고 다음 제공자 Claude 로 띄우며 지시서를 고치지 않는다", async () => {
     state({ accounts: codexLooksFine() })
     const before = readFileSync(spec, "utf8")
     const r = await relaunch([], [])
     assert.equal(r.code, 0, r.out)
-    assert.match(startedLine(), /--agent grok --model grok-4\.7 --effort high/)
+    assert.match(startedLine(), /--agent claude --model opus --effort medium/)
     assert.equal(readLaunch(repo, "ctx_new")?.effective?.candidateOverride?.reason, "한도: gpt-6.2-sol 실행 중 한도 소진, 풀리는 시각 모름")
     assert.equal(readFileSync(spec, "utf8"), before)
   })
 
-  test("조합을 주지 않고 Grok 도 소진이면 세 번째 제공자 Claude 로 띄운다", async () => {
-    exhaustGrok()
-    state({ accounts: codexLooksFine() })
+  test("조합을 주지 않고 Claude 도 소진이면 세 번째 제공자 Grok 으로 띄운다", async () => {
+    state({ accounts: codexLooksFine(100) })
     const r = await relaunch([], [])
     assert.equal(r.code, 0, r.out)
-    assert.match(startedLine(), /--agent claude --model opus --effort medium/)
+    assert.match(startedLine(), /--agent grok --model grok-4\.7 --effort high/)
   })
 
   test("쓸 제공자가 하나도 없으면 옛 worker 를 건드리지 않고 사용자에게 알리라고 안내한다", async () => {
@@ -546,12 +545,12 @@ describe("띄우기 전 확인", () => {
     assert.deepEqual(touched(orcaCalls()), [])
   })
 
-  test("Codex 뒤에 Grok 까지 실행 중에 걸리면 한도 기록이 정상으로 보여도 Codex 로 되돌아가지 않고 Claude 로 띄운다", async () => {
+  test("Codex 뒤에 Claude 까지 실행 중에 걸리면 한도 기록이 정상으로 보여도 Codex 로 되돌아가지 않고 Grok 으로 띄운다", async () => {
     const accounts = codexLooksFine()
     state({ accounts })
     const first = await relaunch([], [])
     assert.equal(first.code, 0, first.out)
-    assert.match(startedLine(), /--agent grok /)
+    assert.match(startedLine(), /--agent claude /)
     rmSync(log)
     state({
       accounts,
@@ -565,7 +564,7 @@ describe("띄우기 전 확인", () => {
     const second = await inRelaunch(() => main(["--dispatch", "ctx_new", "--run", "run_1"], execute))
     assert.equal(second.code, 0, second.stdout + second.stderr)
     assert.match(second.stdout, /^RELAUNCHED ctx_new ctx_third$/m)
-    assert.match(startedLine(), /--agent claude --model opus --effort medium/)
+    assert.match(startedLine(), /--agent grok --model grok-4\.7 --effort high/)
   })
 
   test("limit-clear 로 푼 제공자는 다음 다시 띄우기에서 다시 후보가 된다", async () => {
@@ -574,12 +573,12 @@ describe("띄우기 전 확인", () => {
     const file = join(env.ORCH_MACHINE_DIR!, "worker-limited.json")
     const at = Date.now()
     const check = (provider: string) => [JSON.stringify(["run_1", provider]), { run: "run_1", provider, at }]
-    writeFileSync(file, JSON.stringify({ at, checks: Object.fromEntries([check("codex"), check("grok")]) }))
-    await callIn(async () => limitClear(["grok", "--run", "run_1"]), env)
+    writeFileSync(file, JSON.stringify({ at, checks: Object.fromEntries([check("codex"), check("claude")]) }))
+    await callIn(async () => limitClear(["claude", "--run", "run_1"]), env)
     state({ accounts })
     const r = await relaunch([], [])
     assert.equal(r.code, 0, r.out)
-    assert.match(startedLine(), /--agent grok /)
+    assert.match(startedLine(), /--agent claude /)
   })
 
   test("조합을 직접 주면 한도에 걸렸던 제공자라도 건너뛰지 않는다", async () => {

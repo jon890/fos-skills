@@ -165,10 +165,10 @@ test("구현 worker 가 Codex 면 Claude 리뷰이고 가장 늦은 구현 행�
   recordHistory(repo, row("rv", "review/pr-262", "claude", "2026-11-10T00:09:00Z"))
   const r = await make("#262")
   assert.equal(r.code, 0, r.stdout + r.stderr)
-  assert.match(r.stdout, /review=claude\/claude-sonnet-5-5\/high/)
+  assert.match(r.stdout, /review=claude\/claude-sonnet-5-6\/high/)
   assert.match(r.stdout, /^REVIEW-SPEC-WARN 구현 이력의 제공자가 둘 이상이다\(claude, codex\)/m)
   const [choice] = selectionsOf(readFileSync(file(), "utf8"))
-  assert.deepEqual([choice.agent, choice.model, choice.effort], ["claude", "claude-sonnet-5-5", "high"])
+  assert.deepEqual([choice.agent, choice.model, choice.effort], ["claude", "claude-sonnet-5-6", "high"])
 })
 test("REQ6: 리뷰는 지시서나 차례의 제공자 대신 실제 구현 제공자의 반대쪽을 고른다", async () => {
   const from = { agent: "codex", model: "gpt-6.2-sol", effort: "medium" }
@@ -196,9 +196,9 @@ test("REQ7: Grok 이 만든 PR 은 같은 등급 이상의 Grok 이 아닌 첫 �
   recordHistory(repo, row("d1", "fix/precommit", "grok", "2026-11-10T00:00:00Z", { model: "grok-4.7", effort: "high" }))
   const r = await make("262")
   assert.equal(r.code, 0, r.stdout + r.stderr)
-  assert.match(r.stdout, /impl=grok\/grok-4\.7 review=claude\/claude-opus-5-5\/high/)
+  assert.match(r.stdout, /impl=grok\/grok-4\.7 review=claude\/claude-opus-5-6\/high/)
   const [choice] = selectionsOf(readFileSync(file(), "utf8"))
-  assert.deepEqual([choice.agent, choice.model, choice.effort, choice.row], ["claude", "claude-opus-5-5", "high", "review"])
+  assert.deepEqual([choice.agent, choice.model, choice.effort, choice.row], ["claude", "claude-opus-5-6", "high", "review"])
   const checked = await lint(file())
   assert.equal(checked.status, 0, checked.stdout + checked.stderr)
 })
@@ -216,9 +216,9 @@ test("구현 모델마다 다른 제공자의 같은 등급 이상인 리뷰 모
   const cases = [
     ["claude", "claude-opus-5-5", "high", "codex", "gpt-6.2-sol", "high"],
     ["claude", "claude-fable-5-2", "medium", "codex", "gpt-6.3-astra", "medium"],
-    ["codex", "gpt-6.3-astra", "medium", "claude", "claude-fable-5-2", "medium"],
-    ["codex", "gpt-6.2-sol", "high", "claude", "claude-opus-5-5", "high"],
-    ["codex", "gpt-6.2-sol", "medium", "claude", "claude-sonnet-5-5", "high"],
+    ["codex", "gpt-6.3-astra", "medium", "claude", "claude-opus-5-6", "high"],
+    ["codex", "gpt-6.2-sol", "high", "claude", "claude-opus-5-6", "high"],
+    ["codex", "gpt-6.2-sol", "medium", "claude", "claude-sonnet-5-6", "high"],
     ["claude", "claude-haiku-5-5", null, "codex", "gpt-6.2-sol", "medium"],
   ] as const
   for (const [index, [agent, model, effort, ...expected]] of cases.entries()) {
@@ -243,7 +243,7 @@ test("높은 모델이 만든 뒤 낮은 모델이 고친 PR 은 높은 모델�
 test("구현 모델을 모르면 review 행의 후보로 만들고 등급을 확인하라고 알린다", async () => {
   const r = await make("262", "--impl-agent", "codex")
   assert.equal(r.code, 0, r.stdout + r.stderr)
-  assert.match(r.stdout, /review=claude\/claude-sonnet-5-5\/high/)
+  assert.match(r.stdout, /review=claude\/claude-sonnet-5-6\/high/)
   assert.match(r.stdout, /^REVIEW-SPEC-WARN 구현 모델의 등급을 몰라/m)
 })
 test("같은 등급 이상의 후보가 없으면 고르지 않고, 보안 리뷰는 구현 제공자와 같아도 Claude 에서 고른다", () => {
@@ -252,9 +252,9 @@ test("같은 등급 이상의 후보가 없으면 고르지 않고, 보안 리�
   const noAstra = table.replace(" / `codex` `gpt-6.3-astra` `medium` |", " |")
   assert.equal(reviewerFor("claude", noAstra, floorOf("claude", "claude-fable-5-2", "medium")), null)
   const security = (agent: string, model: string, effort: string | null) => reviewerFor(agent, table, floorOf(agent, model, effort), "security-review")
-  assert.equal(security("claude", "claude-sonnet-5-5", "high")?.model, "claude-sonnet-5-5")
-  assert.equal(security("claude", "claude-opus-5-5", "high")?.model, "claude-opus-5-5")
-  assert.equal(security("codex", "gpt-6.3-astra", "medium")?.model, "claude-fable-5-2")
+  assert.equal(security("claude", "claude-sonnet-5-5", "high")?.model, "claude-sonnet-5-6")
+  assert.equal(security("claude", "claude-opus-5-5", "high")?.model, "claude-opus-5-6")
+  assert.equal(security("codex", "gpt-6.3-astra", "medium")?.model, "claude-opus-5-6")
 })
 test("만든 지시서는 spec-lint 가 막지 않고 남은 자리표시는 채움 경고로 알린다", async () => {
   recordHistory(repo, row("d1", "fix/precommit", "claude", "2026-11-10T00:00:00Z"))
