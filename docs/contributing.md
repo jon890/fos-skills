@@ -36,7 +36,7 @@ npx -y oxlint@1.97.0 --deny-warnings
 
 ### Oxfmt 포맷
 
-저장소 루트에서 TypeScript와 JavaScript 파일을 포맷하거나 CI와 같은 명령으로 검사해요. 대상은 `.oxfmtrc.json`이 정해요. Markdown, 테스트 입력과 골든 결과, kit 원본과 복사본은 제외해요.
+저장소 루트에서 TypeScript와 JavaScript 파일을 포맷하거나 CI와 같은 명령으로 검사해요. 대상은 `.oxfmtrc.json`이 정해요. 문자열의 기본 따옴표는 큰따옴표예요. Markdown, 테스트 입력과 골든 결과, kit 원본과 복사본은 제외해요.
 
 ```bash
 npx -y oxfmt@0.82.0 --write
