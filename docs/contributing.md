@@ -145,7 +145,7 @@ ORCH_SCRIPTS_DIR="$(git rev-parse --show-toplevel)/skills/orch/scripts" orch loo
 폴더마다 어떤 파일을 두는지는 [코드 구조의 「디렉터리 배치」](code-architecture.md#디렉터리-배치)에 있어요.
 
 - 스킬 전용 훅과 스크립트는 그 스킬 안에 둬요. Git 훅과 Claude 실행 훅을 같은 폴더에 모으지 않아요.
-- 스킬 이름과 호출 명령은 유지돼요. 플러그인은 갱신하면 새 배치를 받고, 직접 걸었던 개인 심볼릭 링크는 새 경로로 바꿔요.
+- 스킬 이름과 호출 명령은 유지돼요. 플러그인은 갱신하면 새 배치를 받아요.
 - 옛 경로의 스킬 사본이나 호환 링크는 저장소에 남기지 않아요. 팀 내보내기는 팀의 `skills/<이름>/` 구조를 유지하고 상대 참조도 맞춰요.
 
 ## 공용 도구
@@ -340,23 +340,6 @@ main 에 머지될 때마다 `.github/workflows/plugin-version.yml` 이 등급�
 
 - 저장소 루트에는 CHANGELOG 를 두지 않아요. 갱신 지점이 갈려 한쪽이 먼저 낡아요. 플러그인 이력은 workflow 만 쓰는 `.claude-plugin/CHANGELOG.md` 에 둬요.
 - git 태그는 만들지 않아요. 설치한 쪽이 main 의 최신 version 을 받으므로 태그가 아무것도 고정하지 못해요.
-
-## 링크로 설치
-
-플러그인 시스템이 없는 에이전트에서는 스킬 디렉터리를 글로벌 스킬 디렉터리에 심링크해요.
-
-```bash
-ln -sfn ~/personal/fos-skills/skills/plan ~/.claude/skills/plan
-```
-
-플러그인과 같은 이름의 링크를 함께 두면 스킬이 둘씩 떠요.
-링크에서 플러그인으로 옮기는 순서는 [링크 설치에서 옮기기](flow.md#링크-설치에서-옮기기) 를 따라요.
-
-공용 도구를 전역에서도 부르려면 함께 걸어요.
-
-```bash
-ln -sfn ~/personal/fos-skills/skills/browser/browser-driver/browser_driver.ts ~/.claude/scripts/browser-driver
-```
 
 ## 단계 이름 변경
 

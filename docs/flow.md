@@ -126,13 +126,7 @@ PR 본문에 현재 HEAD, 인수 검증, 문서 대조, 독립 리뷰와 해당�
 
 ## 설치
 
-사람이 터미널에서 시작한다. 이 머신과 사외 머신이 같은 명령을 쓴다.
-
-```bash
-claude plugin marketplace add jon890/fos-skills
-claude plugin install fos-skills@fos-skills
-claude plugin details fos-skills@fos-skills
-```
+사람이 터미널에서 시작한다. 이 머신과 사외 머신이 같은 명령을 쓴다. 명령은 [README 「설치와 갱신」](../README.md#설치와-갱신) 에 있다.
 
 이 설치로 매니페스트의 skills 배열에 등록한 스킬을 받는다.
 `content-preview` 와 `korean-check` 는 원본을 `export-only-skills/` 에 두고 이 플러그인의 스킬로도 등록한다([ADR-034](adr/034-export-only-skills-registered.md)).
@@ -162,12 +156,9 @@ flowchart TD
 
 설치한 쪽은 main 의 최신 버전을 받는다. workflow 가 머지마다 플러그인 버전을 올리고, 변경 이력 조각으로 스킬 버전도 올린다. [버전과 변경 이력](contributing.md#버전과-변경-이력)
 
-```bash
-claude plugin marketplace update fos-skills
-claude plugin update fos-skills@fos-skills
-```
+갱신 명령은 [README 「설치와 갱신」](../README.md#설치와-갱신) 에 있다.
 
-예전 버전 체계의 설치본에서 `0.21.0` 이후 버전으로 처음 옮길 때는 위 명령을 실행하고, 실행 중인 Claude 세션에서 `/reload-plugins` 를 실행한다. 옛 설치본에서 실행 중인 루프는 기존 숫자 순서로 버전을 비교한다. 새 설치 기록을 읽은 루프는 새 번들로 이어간다.
+예전 버전 체계의 설치본에서 `0.21.0` 이후 버전으로 처음 옮길 때는 갱신 명령을 실행하고, 실행 중인 Claude 세션에서 `/reload-plugins` 를 실행한다. 옛 설치본에서 실행 중인 루프는 기존 숫자 순서로 버전을 비교한다. 새 설치 기록을 읽은 루프는 새 번들로 이어간다.
 
 이전 캐시는 실행 중인 세션이 계속 사용할 수 있다. 버전 `1.0.0` 을 다시 쓰기 전에 옛 배포판 캐시와 버전 비교의 전환 규칙을 정리한다.
 
@@ -219,45 +210,6 @@ flowchart TD
 
 스크립트만 고쳤으면 세션 없이 작업 트리의 스크립트와 테스트를 직접 실행한다.
 `~/.claude/scripts/` 의 훅 링크와 `~/.claude/rules/korean-style.md` 는 체크아웃을 가리키므로, 체크아웃에서 고친 내용은 push 하지 않아도 바로 반영된다.
-
-## 링크 설치에서 옮기기
-
-`~/.claude/skills/<이름>` 링크로 쓰던 머신을 플러그인으로 옮기는 순서다.
-매니페스트가 main 에 머지된 뒤에 한 번에 진행한다.
-
-```mermaid
-flowchart TD
-    A[매니페스트가 main 에 있다] --> B[marketplace add 와 plugin install]
-    B --> C{details 의 등록한 Skills 가 모두 보이는가}
-    C -- 아니오 --> C1[링크를 지우지 않고 멈춘다]
-    C -- 예 --> D[저장소 밖의 참조를 찾는다]
-    D --> E[전역 지침의 경로를 체크아웃 경로로 고친다]
-    E --> F{다른 저장소가 링크 경로를 직접 쓰는가}
-    F -- 예 --> G[그 스킬의 링크만 남기고 나머지를 지운다]
-    F -- 아니오 --> H[전환 대상 링크를 지운다]
-    G --> I[세션을 새로 열어 목록을 확인한다]
-    H --> I
-```
-
-1. 설치하고 `claude plugin details fos-skills@fos-skills` 가 `.claude-plugin/plugin.json` 의 `skills` 에 등록한 스킬을 모두 보여 주는지 확인한다. 빠진 스킬이 있으면 링크를 지우지 않는다.
-2. 저장소 밖에서 링크 경로를 적은 곳을 찾는다.
-
-   ```bash
-   grep -rnE '\.claude/skills/' \
-     ~/.claude/CLAUDE.md ~/.claude/references ~/.claude/rules
-   ```
-
-3. 찾은 경로의 `~/.claude/skills/<스킬>/` 을 `~/personal/fos-skills/skills/<스킬>/` 또는 `~/personal/fos-skills/export-only-skills/<스킬>/` 중 원본이 있는 경로로 고친다. 캐시 경로는 갱신할 때마다 바뀌므로 적지 않는다.
-4. 다른 저장소의 스킬이나 오버레이가 `~/.claude/skills/<스킬>/` 아래 파일을 실행하면 그 스킬의 링크는 그 저장소를 고칠 때까지 남긴다. 설명으로만 적은 경로는 링크를 남길 이유가 아니다.
-5. 나머지 링크를 지운다. `~/.claude/scripts/` 와 `~/.claude/rules/` 의 링크는 지우지 않는다. 스킬 링크가 아니라 체크아웃 안의 파일을 가리킨다.
-6. 세션을 새로 열어 `fos-skills:` 접두사가 붙은 `plugin.json` 에 등록한 스킬이 모두 뜨는지 확인한다.
-
-| 상황 | 동작 |
-| --- | --- |
-| 설치한 뒤 링크를 지우기 전 | 같은 스킬이 접두사 있는 것과 없는 것으로 둘씩 뜬다. 1번에서 5번까지를 이어서 진행해 이 기간을 짧게 둔다 |
-| 링크를 지우기 전에 열어 둔 세션 | 옛 목록을 그대로 쓴다. 세션을 새로 연다 |
-| 링크를 먼저 지우고 설치한다 | 설치가 실패하면 스킬이 하나도 없는 상태가 된다. 그래서 설치를 먼저 한다 |
-| 4번 때문에 링크가 하나 남는다 | 그 스킬만 둘로 뜬다. 내용은 체크아웃과 설치본이 같은 저장소에서 온 것이다 |
 
 ## orch 이벤트
 

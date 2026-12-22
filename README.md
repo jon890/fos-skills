@@ -96,11 +96,12 @@ flowchart TD
 ```bash
 claude plugin marketplace add jon890/fos-skills
 claude plugin install fos-skills@fos-skills
+claude plugin details fos-skills@fos-skills  # 설치한 스킬 확인
 claude plugin marketplace update fos-skills
 claude plugin update fos-skills@fos-skills   # 새 버전 받기
 ```
 
-플러그인 시스템이 없는 에이전트에서 쓰는 방법과 옛 이름으로 부르던 단계는 [docs/contributing.md](docs/contributing.md) 의 "링크로 설치", "단계 이름 변경" 에 있어요.
+옛 이름으로 부르던 단계는 [docs/contributing.md](docs/contributing.md) 의 "단계 이름 변경" 에 있어요.
 
 ## 처음 써 보기
 
