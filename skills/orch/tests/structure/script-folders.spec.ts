@@ -49,6 +49,18 @@ function marked(rows: string[], i: number): boolean {
   return rows[i].includes("orch-compat") || (i > 0 && rows[i - 1].includes("orch-compat"))
 }
 
+function missingScriptPaths(file: string, text: string): string[] {
+  const paths = [...text.matchAll(/\$\{HERE\}\/([^`'"\s]+)/g)].map((m) => m[1])
+  for (const form of [/resolve\(HERE,\s*(["'])([^'"]+)\1\)/g, /new URL\((["'])(\.[^'"]+)\1,\s*import\.meta\.url\)/g, /^import [^'"\n]*(["'])(\.\.?\/[^'"\n]+)\1/gm]) {
+    for (const match of text.matchAll(form)) paths.push(match[2])
+  }
+  // join(dirname(fileURLToPath(import.meta.url)), "..", "templates", ...)처럼 조각으로 적은 경로
+  for (const match of text.matchAll(/(?:join|resolve)\(dirname\(fileURLToPath\(import\.meta\.url\)\),\s*((?:(["'])[^'"]+\2\s*,?\s*)+)\)/g)) {
+    paths.push(join(...[...match[1].matchAll(/(["'])([^'"]+)\1/g)].map((part) => part[2])))
+  }
+  return paths.filter((path) => !existsSync(resolve(SCRIPTS, dirname(file), path))).map((path) => `${file}: ${path}`)
+}
+
 // 절은 맨 위의 연속된 // 주석에서만 찾는다. 본문이나 옮긴 곳을 안내하는 문장으로 통과시키지 않는다.
 function headerSections(text: string): string[] {
   const rows = text.replace(/^#![^\n]*\n/, "").split("\n")
@@ -151,25 +163,24 @@ describe("스크립트 폴더", () => {
 
   test("옮긴 스크립트가 자기 위치 기준으로 적은 파일 경로가 모두 있다", () => {
     // 테스트는 다른 스크립트 경로를 환경 변수로 덮어 이 경로를 실행하지 않는다. 묶음이 다른 스크립트와 다른 스킬 파일을 여기서 본다
-    const forms = [
-      /\$\{HERE\}\/([^`'"\s]+)/g,
-      /resolve\(HERE,\s*'([^']+)'\)/g,
-      /new URL\('(\.[^']+)',\s*import\.meta\.url\)/g,
-      /^import [^'\n]*'(\.\.?\/[^']+)'/gm,
-      // join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'templates', …) 처럼 조각을 나열한 꼴
-      /(?:join|resolve)\(dirname\(fileURLToPath\(import\.meta\.url\)\),\s*((?:'[^']+'\s*,?\s*)+)\)/g,
-    ]
-    const missing: string[] = []
-    for (const file of [...FILES, ...readdirSync(join(SCRIPTS, "handlers")).map((n) => `handlers/${n}`)]) {
-      const text = readFileSync(join(SCRIPTS, file), "utf8")
-      for (const form of forms) {
-        for (const m of text.matchAll(form)) {
-          const rel = m[1].startsWith("'") ? join(...[...m[1].matchAll(/'([^']+)'/g)].map((p) => p[1])) : m[1]
-          if (!existsSync(resolve(SCRIPTS, dirname(file), rel))) missing.push(`${file}: ${m[1]}`)
-        }
-      }
-    }
-    assert.deepEqual(missing, [])
+    const files = [...FILES, ...readdirSync(join(SCRIPTS, "handlers")).map((n) => `handlers/${n}`)]
+    assert.deepEqual(
+      files.flatMap((file) => missingScriptPaths(file, readFileSync(join(SCRIPTS, file), "utf8"))),
+      [],
+    )
+  })
+
+  test("따옴표 종류에 관계없이 실제 파일은 허용하고 없는 경로를 알린다", () => {
+    const file = "dashboard/orch-dashboard.ts"
+    const source = [
+      "import './task-tokens.ts'",
+      'import "./missing-import.ts"',
+      'new URL("./page.html", import.meta.url)',
+      'new URL("./missing-page.html", import.meta.url)',
+      'resolve(HERE, "missing-resolve.ts")',
+      'join(dirname(fileURLToPath(import.meta.url)), \'..\', "dashboard", "missing-join.ts")',
+    ].join("\n")
+    assert.deepEqual(missingScriptPaths(file, source).sort(), [`${file}: ../dashboard/missing-join.ts`, `${file}: ./missing-import.ts`, `${file}: ./missing-page.html`, `${file}: missing-resolve.ts`])
   })
 
   test("저장소의 코드와 문서가 옛 배치 경로(scripts/<파일>.ts)를 가리키지 않는다", () => {
