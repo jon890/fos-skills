@@ -154,6 +154,7 @@ const RULES: NextRule[] = [
     (m) =>
       `본문을 content-preview 의 GitHub 미리보기로 HTML 로 만들고 orch board approval add ${m[2] ?? `knowledge-${m[1]}`} --kind post --preview <HTML> --title "지식 묶음 ${m[1]}" --then "빼지 않은 후보를 맥락 문서 저장소로 보낸다" 로 올린다. 같은 카드가 이미 있으면 --replace 를 붙인다. 채팅에는 개수만 알리고, 뺄 후보는 set --status 뺌 뒤 bundle --rebuild, 승인 뒤에는 orch knowledge send 로 보낸다`,
   ],
+  [/^KNOWLEDGE-REPLY-UNKNOWN /, "상태는 그대로다. 다음 아침에 다시 읽는다"],
   [/^KNOWLEDGE-REPLY /, "사용자에게 한 줄로 보고한다"],
   [/^KNOWLEDGE-REPLY-MISMATCH R(\d+)/, (m) => `orch request get ${m[1]} 의 결과를 사용자에게 보이고 후보마다 확인받아 orch knowledge set 으로 적는다`],
   [/^KNOWLEDGE-REBUILD-REFUSED /, "새 후보가 있으면 --rebuild 없이 orch knowledge bundle 로 추가 묶음을 만든다"],
