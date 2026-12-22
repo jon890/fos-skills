@@ -110,7 +110,7 @@ export function main(argv: string[]): number {
     const scripts = scope !== null ? countScripts(scope) : 0
     if (scripts) {
       write(2, `Markdown 대상은 없고 스크립트 ${scripts}개가 있다.\n`)
-      write(2, "저장소 루트는 맞다. references/script-audit.md 의 절차로 스크립트를 감사한다.\n")
+      write(2, "저장소 루트는 맞다. 스크립트마다 부르는 곳을 찾고, 머리 주석의 전제를 재현하고, 테스트를 돌린다. 부르는 곳이 없으면 지우기 전에 묻는다.\n")
     } else {
       write(2, "대상 파일을 찾지 못했다. 저장소 루트를 확인한다.\n")
     }

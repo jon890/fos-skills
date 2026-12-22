@@ -202,7 +202,7 @@ describe("범위와 인자", () => {
     const done = r.run("collect_targets", [r.root, "--scope", ".claude/scripts"])
     assert.equal(done.code, 2)
     assert.ok(done.stderr.includes("Markdown 대상은 없고 스크립트 4개가 있다.\n"), done.stderr)
-    assert.ok(done.stderr.includes("references/script-audit.md"))
+    assert.ok(done.stderr.includes("스크립트마다 부르는 곳을 찾고"))
     assert.ok(!done.stderr.includes("저장소 루트를 확인한다"))
     assert.ok(done.stdout.includes("감사 대상 (범위: .claude/scripts)\n"))
     assert.ok(done.stdout.includes("합계: 0개 파일, 0줄"))
