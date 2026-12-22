@@ -1,7 +1,6 @@
 # 코드 구조
 
-이 저장소는 스킬을 두 가지 방식으로 제공한다.
-하나는 저장소를 Claude Code 플러그인 `fos-skills` 로 설치하는 것이고, 다른 하나는 스킬 디렉터리를 `~/.claude/skills/<이름>` 에 심볼릭 링크로 거는 것이다.
+이 저장소의 스킬은 Claude Code 플러그인 `fos-skills` 로 설치한다([README 「설치와 갱신」](../README.md#설치와-갱신)).
 이 문서는 플러그인 배포의 구조와 orch 의 코어와 핸들러 경계를 소유한다.
 기능 개발은 [orch 의 기능 루프](../skills/orch/references/feature-loop.md)가 연결하고 문서 소유권은 [기능 문서 계약](../skills/spec/references/feature-docs.md)이 소유한다. 스킬 각각의 절차는 그 스킬의 `SKILL.md` 가 소유한다.
 
@@ -96,7 +95,7 @@
 
 루트 `bin/` 에는 orch 실행기 `orch` 하나만 둔다. 설치 기록에서 번들을 골라 `skills/orch/bin/orch.ts` 에 넘기기만 한다. 번들 고르기의 원본은 `skills/orch/scripts/lib/install-record.ts` 이고, 실행기 머리 주석이 그 사본임을 적는다. `browser-driver` 명령은 팀 저장소의 플러그인이 PATH 에 추가한다. docker 래퍼의 원본은 루트가 아니라 `skills/orch/bin/docker` 에 두고 `orch doctor install-cli` 가 `~/.local/bin/docker` 로 복사한다. 근거는 [ADR-004](adr/004-no-plugin-bin.md) 와 [자원 회수 설계](features/resource-reclaim/design.md) 가 소유한다.
 
-스킬 문서에서 다른 스킬의 경로를 구할 때는 `$SKILL_DIR` 을 쓴다. 플러그인 설치와 링크 설치에서 같은 방식으로 얻을 수 있다.
+스킬 문서에서 다른 스킬의 경로를 구할 때는 `$SKILL_DIR` 을 쓴다.
 훅 설정 파일인 `hooks.json` 에서는 `${CLAUDE_PLUGIN_ROOT}` 로 훅 경로를 찾는다.
 
 ## 저장소 밖에서 이 저장소를 가리키는 경로
@@ -110,8 +109,6 @@
 | `~/.claude/scripts/browser-driver` 링크 | 새로 거는 링크는 체크아웃의 `skills/browser/browser-driver/browser_driver.ts` 이다. 옛 `tools/browser-driver/browser_driver.py` 진입은 browser 3.0.0 에서 지웠다 | 옛 링크는 `install` 로 다시 건다 |
 | `~/.claude/rules/korean-style.md` 링크 | 체크아웃의 `export-only-skills/korean-check/references/korean-style.md` | 그대로 둔다 |
 | `~/.claude/settings.json` 의 `PostToolUse` 훅 | `~/.claude/scripts/` 의 링크 | 플러그인이 같은 편집 훅을 걸므로 지운다. 두면 같은 알림이 두 번 온다 |
-| 전역 지침과 `~/.claude/references/` 가 적은 `~/.claude/skills/<스킬>/` 아래 경로 | 스킬 링크 | `~/personal/fos-skills/<스킬>/` 로 고친다 |
-| 다른 저장소의 오버레이와 스킬이 적은 `~/.claude/skills/<스킬>` 경로 | 스킬 링크 | 그 저장소에서 고친다. 고치기 전에는 그 스킬의 링크를 남긴다 |
 
 링크가 체크아웃을 가리키므로 훅과 규칙은 체크아웃의 현재 내용을 읽는다.
 설치된 스킬은 main 에 push 한 내용을 읽는다. push 하기 전에는 두 내용이 다를 수 있다.
@@ -120,7 +117,6 @@
 
 플러그인 스킬은 `fos-skills:plan` 처럼 불린다.
 `~/.claude/skills/plan` 같은 같은 이름의 링크와 함께 두면 둘 다 목록에 뜨고 어느 쪽도 다른 쪽을 가리지 않는다.
-전환할 때 링크를 지우는 순서는 [flow.md](flow.md) 의 "링크 설치에서 옮기기" 가 소유한다.
 
 이 플러그인은 `content-preview` 와 `korean-check` 의 원본을 `skills` 배열에 등록한다([ADR-034](adr/034-export-only-skills-registered.md)). 팀 플러그인도 설치하면 두 스킬과 `browser` 가 접두사만 다르게 두 번 보인다.
 
@@ -153,7 +149,6 @@
 
 플러그인은 `export-only-skills/korean-check/hooks/hooks.json` 으로 `korean-style-check.ts --hook` 을 `PostToolUse` 에 건다. 설치만으로 `.md` 편집 직후 한국어 검사가 켜진다.
 배치는 [ADR-005](adr/005-plugin-hooks-under-skill.md) 를 따른다. 훅은 편집을 막지 않고 바꾼 줄의 발견만 알린다. 알리는 범위는 korean-check 의 `references/markdown-readability.md` 가 소유한다.
-링크 설치만 쓰는 머신은 korean-check `README.md` 의 "훅 설정" 절을 따라 `settings.json` 에 건다.
 
 ## 저장소 실행 규칙
 
