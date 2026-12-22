@@ -614,6 +614,8 @@ test("worker-start 중 끊긴 실행이라도 그 워크트리에 살아 있는 
   assert.match(notices[0], /^LAUNCH-WAIT-STARTED /)
   assert.match(notices[0], new RegExp(`LAUNCHED ctx_live term_live ${worktree}`))
   assert.match(notices[0], /종료 코드 143\(신호 SIGTERM\)/)
+  // 띄운 기록에 설정이 없으면 지어내지 않고 모른다고 적는다
+  assert.match(notices[0], /실제 실행: agent=모름 model=모름 effort=모름/)
   assert.deepEqual(launchWaits(repo), [])
   const history = launchHistory(repo)
   assert.equal(history.length, 1)

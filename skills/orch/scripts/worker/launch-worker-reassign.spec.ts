@@ -1,0 +1,213 @@
+// 지시서의 worker 값을 고치고 다시 띄울 때 저장된 최초 배정과 지시서 중 무엇을 따르는지 가짜 orca 로 본다. Orca 에는 닿지 않는다.
+
+import assert from "node:assert/strict"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { describe, test } from "node:test"
+import { test as lockTest } from "../../tests/helpers/lock-test.ts"
+import { retryLaunchWaits } from "../loop/steps/launch-queue.ts"
+import { launchHistory } from "../lib/launch/launch-history.ts"
+import { editLaunchWaits, launchWaits, REPLAY_ID } from "../lib/launch/launch-queue.ts"
+import { both, env, gitCommand, gitRepo, launch, lines, shown, spec, state, useLaunchWorld, withWorldGit, worktree } from "../../tests/helpers/launch-worker-world.ts"
+
+useLaunchWorld()
+
+type Choice = { agent: string; model: string; effort: string }
+const astra: Choice = { agent: "codex", model: "gpt-6.3-astra", effort: "medium" }
+const sol: Choice = { agent: "codex", model: "gpt-6.2-sol", effort: "medium" }
+const opus: Choice = { agent: "claude", model: "claude-opus-5-5", effort: "medium" }
+
+// 행의 후보가 아닌 조합(Claude 로 바꾼 지시서)은 `후보 밖:` 이유가 있어야 검사를 통과한다
+const writeSpec = ({ agent, model, effort }: Choice, outside = "") =>
+  writeFileSync(
+    spec,
+    ["# 설계 작업", "허락: push", `worker 선택: \`${agent}\` \`${model}\` effort \`${effort}\`. 행: hard-design. 이유: 테스트. ${outside}`, "담당: `src/a.ts`", "## 할 일", "1. 한 가지 일"].join("\n"),
+  )
+
+const weightedPolicy = (first: Choice, current: Choice) => {
+  mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
+  writeFileSync(
+    join(env.ORCH_MACHINE_DIR!, "routing-policy.json"),
+    JSON.stringify({
+      recalculated_at: Date.now(),
+      catalog: [first],
+      rows: [{ id: "hard-design", default_candidate: current, policy_version: first.model, distribution: "ready", candidates: [{ ...first, rank: 1, ratio: 1 }] }],
+    }),
+  )
+}
+
+const prepare = () => {
+  gitRepo(worktree)
+  gitCommand(["-C", worktree, "checkout", "-qb", "feat/a"])
+}
+const nextStart = (dispatch: string) => state({ next_ids: [dispatch], dispatches: { [dispatch]: shown("input_accepted") } })
+const firstArgs = () => ["--worktree", worktree, "--run", "run_a", "--dirty-ack", "임시 설정"]
+const retryArgs = () => ["--repo", worktree, "--task", "task_1", "--retry-of", "ctx_first", "--run", "run_a", "--dirty-ack", "임시 설정"]
+const starts = () => lines("orca orchestration worker-start")
+const history = () => withWorldGit(() => launchHistory(worktree))
+const effectiveLine = (stdout: string) =>
+  JSON.parse(
+    stdout
+      .split("\n")
+      .find((row) => row.startsWith("LAUNCH-EFFECTIVE "))!
+      .slice("LAUNCH-EFFECTIVE ".length),
+  )
+
+async function launchFirst() {
+  prepare()
+  nextStart("ctx_first")
+  const first = await launch(firstArgs(), false)
+  assert.equal(first.code, 0, both(first))
+  nextStart("ctx_next")
+}
+
+describe("지시서를 고치고 다시 띄우기", () => {
+  test("첫 배정이 Codex 인 작업의 지시서를 Claude 로 고치면 Claude 로 띄우고 바꾼 이유를 남긴다", async () => {
+    writeSpec(astra)
+    await launchFirst()
+    writeSpec(opus, "후보 밖: 직접 지정.")
+    const retried = await launch(retryArgs(), false)
+    assert.equal(retried.code, 0, both(retried))
+    assert.match(starts().at(-1)!, /--agent claude --model claude-opus-5-5 --effort medium/)
+    assert.deepEqual(effectiveLine(retried.stdout).selection_changes.includes("spec_changed"), true, both(retried))
+    assert.ok(history().at(-1)!.effective?.selection_changes?.includes("spec_changed"))
+  })
+
+  test("지시서를 고치지 않은 재시도는 최초 배정을 그대로 쓰고 바꾼 이유를 남기지 않는다", async () => {
+    writeSpec(astra)
+    await launchFirst()
+    const retried = await launch(retryArgs(), false)
+    assert.equal(retried.code, 0, both(retried))
+    assert.match(starts().at(-1)!, /--agent codex --model gpt-6\.3-astra/)
+    assert.equal(history().at(-1)!.effective?.selection_changes, undefined)
+  })
+
+  test("추첨 배정은 지시서가 그대로면 다시 추첨하지 않고 추첨 결과를 지키며 이유를 남긴다", async (t) => {
+    writeSpec(opus)
+    weightedPolicy(sol, opus)
+    const draw = t.mock.method(Math, "random", () => 0)
+    await launchFirst()
+    assert.match(starts()[0], /--agent codex --model gpt-6\.2-sol/)
+    weightedPolicy(astra, opus)
+    const retried = await launch(retryArgs(), false)
+    assert.equal(retried.code, 0, both(retried))
+    assert.equal(draw.mock.callCount(), 1)
+    assert.match(starts().at(-1)!, /--agent codex --model gpt-6\.2-sol/)
+    assert.ok(history().at(-1)!.effective?.selection_changes?.includes("weighted_assignment"))
+  })
+
+  test("추첨 배정이라도 지시서를 고치면 추첨 결과 대신 지시서를 따른다", async (t) => {
+    writeSpec(opus)
+    weightedPolicy(sol, opus)
+    t.mock.method(Math, "random", () => 0)
+    await launchFirst()
+    writeSpec(astra)
+    const retried = await launch(retryArgs(), false)
+    assert.equal(retried.code, 0, both(retried))
+    assert.match(starts().at(-1)!, /--agent codex --model gpt-6\.3-astra/)
+    assert.ok(history().at(-1)!.effective?.selection_changes?.includes("spec_changed"))
+  })
+
+  const rejectStart = async () => {
+    prepare()
+    state({ start_error_obj: { code: "invalid_argument", message: "거절" } })
+    const rejected = await launch(firstArgs(), false)
+    assert.notEqual(rejected.code, 0, both(rejected))
+    nextStart("ctx_next")
+  }
+
+  test("시작이 거절된 추첨 배정은 지시서가 그대로면 다시 추첨하지 않고 추첨 결과를 지킨다", async (t) => {
+    writeSpec(opus)
+    weightedPolicy(sol, opus)
+    const draw = t.mock.method(Math, "random", () => 0)
+    await rejectStart()
+    const unchanged = await launch(firstArgs(), false)
+    assert.equal(unchanged.code, 0, both(unchanged))
+    assert.equal(draw.mock.callCount(), 1)
+    assert.match(starts().at(-1)!, /--agent codex --model gpt-6\.2-sol/)
+  })
+
+  test("시작이 거절된 추첨 배정의 지시서를 고쳐 새로 띄우면 고친 값으로 띄운다", async (t) => {
+    writeSpec(opus)
+    weightedPolicy(sol, opus)
+    t.mock.method(Math, "random", () => 0)
+    await rejectStart()
+    writeSpec(astra)
+    const edited = await launch(firstArgs(), false)
+    assert.equal(edited.code, 0, both(edited))
+    assert.match(starts().at(-1)!, /--agent codex --model gpt-6\.3-astra/)
+    assert.ok(history().at(-1)!.effective?.selection_changes?.includes("spec_changed"))
+  })
+
+  test("첫 실행 기록에 실행 값이 없어도 추첨 배정의 고친 지시서를 따른다", async (t) => {
+    writeSpec(opus)
+    weightedPolicy(sol, opus)
+    t.mock.method(Math, "random", () => 0)
+    await launchFirst()
+    // 판정 줄 없이 끊겨 대기열이 복구한 기록에는 effective 가 없다
+    const strip = (file: string) => {
+      const rows = readFileSync(file, "utf8").trim().split("\n")
+      writeFileSync(file, rows.map((row) => JSON.stringify({ ...JSON.parse(row), effective: undefined })).join("\n") + "\n")
+    }
+    strip(join(worktree, ".orch/state/launch-history.jsonl"))
+    const launched = join(worktree, ".orch/state/launched-workers/ctx_first.json")
+    writeFileSync(launched, JSON.stringify({ ...JSON.parse(readFileSync(launched, "utf8")), effective: undefined }))
+    writeSpec(astra)
+    const retried = await launch(retryArgs(), false)
+    assert.equal(retried.code, 0, both(retried))
+    assert.match(starts().at(-1)!, /--agent codex --model gpt-6\.3-astra/)
+  })
+
+  test("requested 칸이 없는 옛 추첨 배정도 시작에 실패한 기록의 요청값으로 고친 지시서를 따른다", async (t) => {
+    writeSpec(opus)
+    weightedPolicy(sol, opus)
+    t.mock.method(Math, "random", () => 0)
+    prepare()
+    state({ start_fail_receipt: { error: { code: "start_failed" }, dispatchId: "ctx_first", taskId: "task_1", failedStage: "agent_readiness" } })
+    const failed = await launch(firstArgs(), false)
+    assert.notEqual(failed.code, 0, both(failed))
+    const file = join(worktree, ".orch/state/work-assignments.json")
+    const rows = JSON.parse(readFileSync(file, "utf8"))
+    delete rows[0].allocation.requested
+    writeFileSync(file, JSON.stringify(rows))
+    nextStart("ctx_next")
+    writeSpec(astra)
+    const edited = await launch(firstArgs(), false)
+    assert.equal(edited.code, 0, both(edited))
+    assert.match(starts().at(-1)!, /--agent codex --model gpt-6\.3-astra/)
+  })
+
+  lockTest("대기열에서 다시 부른 재시도도 고친 지시서로 띄우고 알림에 실제 에이전트, 모델, effort 를 보인다", async () => {
+    writeSpec(astra)
+    await launchFirst()
+    writeSpec(opus, "후보 밖: 직접 지정.")
+    env.ORCH_CAPACITY_FORCE = "cpu"
+    const queued = await launch(retryArgs(), false)
+    assert.match(queued.stdout, /^LAUNCH-QUEUED /m, both(queued))
+    env.ORCH_CAPACITY_FORCE = "open"
+    state({ next_ids: ["ctx_next"], dispatches: { ctx_next: shown("input_accepted") }, effective: opus })
+    const notices: string[] = []
+    await withWorldGit(() =>
+      retryLaunchWaits(worktree, "run_a", {
+        observe: async () => ({ open: true }) as never,
+        notify: (_run, kind, content) => {
+          notices.push(`${kind} ${content}`)
+          return { ok: true as const, id: "sent" }
+        },
+        replay: async (row) => {
+          env[REPLAY_ID] = row.id
+          env.ORCH_OUTPUT = "short"
+          // launch 도우미가 `--spec <지시서>` 를 앞에 붙이므로 저장한 인자에서는 그 두 낱말을 뺀다
+          const done = await launch(row.args.slice(2), false)
+          // 실제 재실행은 자식 프로세스라 끝나면 선점이 풀린다. 같은 프로세스에서 돌렸으므로 끝난 pid 로 바꾼다
+          await editLaunchWaits(worktree, (rows) => Object.assign(rows[0], { claimedBy: 999999999 }))
+          return { code: done.code ?? 1, stdout: done.stdout, stderr: done.stderr, timedOut: false }
+        },
+      }),
+    )
+    assert.match(starts().at(-1)!, /--agent claude --model claude-opus-5-5/)
+    assert.deepEqual(launchWaits(worktree), [])
+    assert.match(notices.join("\n"), /^LAUNCH-WAIT-STARTED [\s\S]*LAUNCHED ctx_next[\s\S]*agent=claude model=claude-opus-5-5 effort=medium/)
+    assert.equal(JSON.parse(readFileSync(join(worktree, ".orch/state/work-assignments.json"), "utf8")).length, 1)
+  })
+})
