@@ -158,6 +158,25 @@ describe("지시서를 고치고 다시 띄우기", () => {
     assert.match(starts().at(-1)!, /--agent codex --model gpt-6\.3-astra/)
   })
 
+  test("requested 칸이 없는 옛 추첨 배정도 시작에 실패한 기록의 요청값으로 고친 지시서를 따른다", async (t) => {
+    writeSpec(opus)
+    weightedPolicy(sol, opus)
+    t.mock.method(Math, "random", () => 0)
+    prepare()
+    state({ start_fail_receipt: { error: { code: "start_failed" }, dispatchId: "ctx_first", taskId: "task_1", failedStage: "agent_readiness" } })
+    const failed = await launch(firstArgs(), false)
+    assert.notEqual(failed.code, 0, both(failed))
+    const file = join(worktree, ".orch/state/work-assignments.json")
+    const rows = JSON.parse(readFileSync(file, "utf8"))
+    delete rows[0].allocation.requested
+    writeFileSync(file, JSON.stringify(rows))
+    nextStart("ctx_next")
+    writeSpec(astra)
+    const edited = await launch(firstArgs(), false)
+    assert.equal(edited.code, 0, both(edited))
+    assert.match(starts().at(-1)!, /--agent codex --model gpt-6\.3-astra/)
+  })
+
   lockTest("대기열에서 다시 부른 재시도도 고친 지시서로 띄우고 알림에 실제 에이전트, 모델, effort 를 보인다", async () => {
     writeSpec(astra)
     await launchFirst()

@@ -45,7 +45,7 @@
 //        이어 띄울 때 저장한 최초 배정과 지시서(또는 인자)의 조합이 다르면 지시서를 따른다. 최초 요청과 같으면 최초 배정을 그대로 쓰고, 추첨 배정은 다시 추첨하지 않는다.
 //        최초 요청은 배정에 requested 로 함께 저장한다. 그 칸이 없는 옛 추첨 배정은 추첨 결과가 아니라 첫 실행 기록의 요청값이다. 시작하지 못한 배정도 추첨이 아니면 같은 규칙을 새 띄우기에 적용한다.
 //        요청과 배정이 어긋나면 LAUNCH-EFFECTIVE 와 실행 이력의 selection_changes 에 이유를 남긴다: spec_changed(지시서를 고쳐 배정을 버림),
-//        explicit_selection(인자로 고름), review_floor(리뷰 등급에 못 미쳐 버림), weighted_assignment(추첨 배정이 지시서와 다른 조합으로 띄움).
+//        explicit_selection(인자로 고름), assignment_skipped(원격이나 고정 설정처럼 지시서 변경 없이 배정을 쓰지 않음), review_floor(리뷰 등급에 못 미쳐 버림), weighted_assignment(추첨 배정이 지시서와 다른 조합으로 띄움).
 //     0-0-0. `리뷰 PR:` 이 있는 지시서는 리뷰 모델이 구현 모델보다 낮은 등급이면 거부한다(사용자 결정 2026-12-18). 구현 모델은 그 PR 브랜치의 띄우기 이력에 남은
 //        실제 실행 설정이고, 등급은 references/agent-selection.md 「모델 등급」 표다. 같은 브랜치를 여러 모델이 만들었으면 가장 높은 등급과 대조한다.
 //        추첨과 한도 대체도 낮은 후보를 뺀다. 남는 후보가 없으면 띄우지 않는다. --grade-ack 이 있으면 대조하지 않는다.
@@ -1758,7 +1758,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     saved = work?.allocation
     // 시작에 실패한 실행만 있으면 first_dispatch 가 없어 가장 앞 dispatch 를 본다
     const firstDispatch = work?.first_dispatch ?? work?.dispatches[0]
-    if (continuing && saved?.kind === "weighted" && firstDispatch) {
+    if (saved?.kind === "weighted" && firstDispatch) {
       const first = priorSelection?.dispatch === firstDispatch ? priorSelection : (launchHistory(retryRepo).find((entry) => entry.dispatch === firstDispatch) ?? readLaunch(retryRepo, firstDispatch))
       // requested 칸은 요청과 다르게 띄운 기록에만 있다. 칸이 없으면 추첨 결과가 곧 최초 요청이다
       if (first?.effective) firstRequested = first.effective.requested ?? saved.selected
@@ -2062,7 +2062,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       ...(reusedTerminal && allocation ? ["terminal_reused"] : []),
       // 요청한 조합이 저장한 배정과 달라 요청을 따른 이유와, 배정이 요청을 바꾼 이유
       ...(!reusedTerminal && allocation && !selected && !sameCandidate(requested, allocation.selected)
-        ? [belowFloor?.(allocation.selected) ? "review_floor" : !explicitSelection && differsFromFirst(allocation) ? "spec_changed" : "explicit_selection"]
+        ? [belowFloor?.(allocation.selected) ? "review_floor" : explicitSelection ? "explicit_selection" : differsFromFirst(allocation) ? "spec_changed" : "assignment_skipped"]
         : []),
       ...(selected && !sameCandidate(selected, requested) ? ["weighted_assignment"] : []),
       ...(limitOverride ? [limitOverride.reason] : []),
