@@ -40,7 +40,7 @@
 
 import { readdirSync } from "node:fs"
 import { capture, isMain, readTextReplace, write } from "./io.ts"
-import { pyPathCompare, pySplitLines, pyStrCompare, pyStrip } from "./kit/py.ts"
+import { pyPathCompare, pySplitLines, pyStrCompare, pyStrip } from "../../../modules/kit/py.ts"
 import { exists, isDir, isFile, pathName, pathParent, pathParts, pjoin, pyPath, pyResolve, relativeTo, walk } from "./pylike.ts"
 import { resolveScope, takeScope, ValueError } from "./target_files.ts"
 

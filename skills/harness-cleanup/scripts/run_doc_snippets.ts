@@ -30,7 +30,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { capture, isMain, readTextReplace, which, write } from "./io.ts"
-import { pyHead, pySplitLines, pyStrip } from "./kit/py.ts"
+import { pyHead, pySplitLines, pyStrip } from "../../../modules/kit/py.ts"
 import { escapeRegExp, isFile, NOT_WORD_AFTER, NOT_WORD_BEFORE as B, parsePyInt, pyPath, pyre, WORD } from "./pylike.ts"
 
 const USAGE = `문서에 적힌 bash 코드 블록을 그대로 추출해 bash 와 zsh 양쪽에서 돌린다.

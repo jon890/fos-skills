@@ -25,7 +25,7 @@
 // 지금은 손보지 않은 스킬이 많아 경고만 낸다. 실패로 올리는 것은 스킬을 고친 뒤 따로 정한다.
 
 import { isMain, readTextReplace, write } from "./io.ts"
-import { PY_SPACE, pyHead, pyLen, pySplitLines, pyStrip } from "./kit/py.ts"
+import { PY_SPACE, pyHead, pyLen, pySplitLines, pyStrip } from "../../../modules/kit/py.ts"
 import { pathName, pyPath, pyResolve, relativeTo } from "./pylike.ts"
 import { iterTargets, resolveScope, takeScope, ValueError } from "./target_files.ts"
 

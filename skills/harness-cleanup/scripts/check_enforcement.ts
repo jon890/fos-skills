@@ -22,7 +22,7 @@
 
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { capture, isMain, readTextReplace, write } from "./io.ts"
-import { pySplitLines, pyStrip } from "./kit/py.ts"
+import { pySplitLines, pyStrip } from "../../../modules/kit/py.ts"
 import { isDir, isFile, NOT_WORD_AFTER, NOT_WORD_BEFORE, pathParent, pjoin, pyPath, pyre } from "./pylike.ts"
 
 const USAGE = `지침이 금지하는 대상을 다른 수단이 실제로 막는지 판정한다.

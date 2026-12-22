@@ -33,6 +33,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { loadavg, tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { isMain } from "../../../modules/kit/is-main.ts"
 
 export type Side = "before" | "after"
 export type RunResult = { index: number; side: Side; seconds: number; load: number; passed: number | null; code: number }
@@ -251,4 +252,4 @@ export async function main(given: string[], deps: MainDeps = {}): Promise<number
   return code
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await main(process.argv.slice(2))
+if (isMain(import.meta.url, import.meta.main)) process.exitCode = await main(process.argv.slice(2))

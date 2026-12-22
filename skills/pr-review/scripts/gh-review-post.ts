@@ -33,10 +33,10 @@
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { spawnSync, write } from "../../../modules/kit/io.ts"
+import { PY_SPACE, pyInt, pyJson, pyReadText, pyStr } from "../../../modules/kit/py.ts"
+import { isMain } from "../../../modules/kit/is-main.ts"
 import { detectHost, HostError } from "./gh-host.ts"
-import { spawnSync, write } from "./io.ts"
-import { PY_SPACE, pyInt, pyJson, pyReadText, pyStr } from "./kit/py.ts"
-import { isMainModule } from "./is-main.ts"
 
 const GRADE_RE = /^(🔴 \*\*P1 치명|🟠 \*\*P2 높음|🟡 \*\*P3 보통|🔵 \*\*P4 낮음|⚪ \*\*P5 참고)\*\*$/
 const SAME_PROVIDER_NOTICE = "같은 제공자 리뷰(한도)"
@@ -338,5 +338,4 @@ export function main(argv: string[]): number {
   }
 }
 
-const isMain = isMainModule(import.meta.url, import.meta.main)
-if (isMain) process.exitCode = main(process.argv.slice(2))
+if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))

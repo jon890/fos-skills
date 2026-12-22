@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { tempDir } from "../../../modules/testkit/temp.ts"
-import { useIo } from "../scripts/io.ts"
+import { useIo } from "../../../modules/kit/io.ts"
 import { main } from "../scripts/render-mermaid.ts"
 
 const code = (source: string) => `<pre><code class='language-mermaid'>${source}</code></pre>`
