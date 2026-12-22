@@ -21,18 +21,19 @@ git rev-list --count "HEAD..origin/$BASE_BRANCH"   # 0 이면 갱신하지 않�
 - 이번 plan 이 바꾼 파일에서 실패하면 묻지 않고 고친다.
 - 기준 브랜치와의 3-dot diff 에 실패한 파일의 변경이 없으면 plan 범위 밖이다. 이 PR 에 고침을 함께 담을지, 별도 hotfix PR 을 만든 뒤 rebase 할지, 그대로 PR 하고 의존 관계를 밝힐지 사용자에게 묻고 고른 것을 PR 설명에 남긴다.
 
-**같은 기준 브랜치로 가는 열린 PR 과 같은 파일을 고치거나 양쪽 모두 DB migration 을 더했을 때만, 둘을 합친 임시 사본에서 통합 검증을 한 번 더 돌린다(사용자 결정 2026-12-22).**
-각자 통과해도 겹친 파일이나 같은 시각 접두사의 migration 때문에 합치면 깨질 수 있다. 겹치지 않으면 건너뛴다.
+**같은 기준 브랜치로 가는 다른 열린 PR 과 같은 파일을 고치거나 양쪽 모두 DB migration 을 더했을 때만, 둘을 합친 임시 사본에서 통합 검증을 한 번 더 돌린다(사용자 결정 2026-12-22).**
+각자 통과해도 겹친 파일이나 같은 시각 접두사의 migration 때문에 합치면 깨질 수 있다. 겹치지 않으면 건너뛴다. 이 plan 의 PR 은 비교에서 뺀다.
+`files` 는 PR 마다 100개까지만 나온다. `changedFiles` 보다 적으면 `gh pr diff <번호> --name-only` 로 다시 보고, 그래도 확인하지 못하면 겹친 것으로 본다.
 
 ```bash
-gh pr list --base "$BASE_BRANCH" --state open --json number,headRefName,files
+gh pr list --base "$BASE_BRANCH" --state open --limit 200 --json number,headRefName,changedFiles,files
 ```
 
 임시 사본은 오버레이가 정한 작업 공간 위치에 만들고 확인이 끝나면 지운다. 저장소 hook 이 정해진 위치 밖의 worktree 를 막을 수 있다. 합치다 충돌하면 어느 파일인지 사용자에게 올린다. 합친 결과는 plan 브랜치에 커밋하지 않는다.
 
 ## 원격 검증 목록
 
-계획서를 지우기 전에 plan 디렉터리의 `remote-verification.md`, 4단계에서 phase 「검증」 절에서 뺀 명령, executor 가 「미검증」 에 적은 원격 명령을 모은다. 없으면 건너뛴다.
+계획서를 지우기 전에 plan 디렉터리의 `remote-verification.md`, 4단계에서 phase 「검증」 절에서 뺀 명령, 구현한 쪽이 「미검증」 에 적은 원격 명령을 모은다. 없으면 건너뛴다.
 
 - `PR 전` 항목은 통합 검증이 통과한 뒤 PR 을 만들기 전에 team-lead 가 돌린다. 선행 조건이 `push` 면 plan 브랜치를 먼저 push 한다.
   접속할 수 없거나 실패하면 고치는 phase 를 더하거나 사용자에게 올린다. 결과 없이 PR 을 만들지 않는다.
@@ -106,7 +107,7 @@ gh pr edit "$NEXT_PR" --base "$BASE_BRANCH"
 PR #<번호> 생성 완료: 리뷰 반영은 `review-fix` 스킬로 <번호>
 
 특이사항:
-- pre-existing: <executor 들이 보고한 것을 모은다> | 없음
+- pre-existing: <phase 마다 적어 둔 것을 모은다> | 없음
 - 신규 deprecation: <같음> | 없음
 - 미검증: <같음> | 없음
 - 범위 외 발견: <같음> | 없음

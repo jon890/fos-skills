@@ -91,7 +91,7 @@ node "$PLAN_SKILL_DIR/scripts/verify_task.ts" "$PLAN" --tasks-dir "${TASKS_DIR:-
 
 `index.json` 의 `current_phase` 부터 순서대로 돈다. 나란히 돌리는 조건은 [실행 등급](executor-routing.md#phase-를-나란히-돌리는-조건)에 있다.
 
-- 직접 구현하면 [executor 계약](role-executor.md)의 구현 범위, 테스트, 중단 조건을 따른다.
+- 직접 구현하면 [executor 계약](role-executor.md)의 구현 범위, 테스트, 중단 조건을 따른다. phase 마다 그 회신 형식의 검증과 특이사항을 적어 두었다가 code-reviewer 와 마감 보고에 넘긴다.
 - 맡기면 이름은 `executor-p{N}`, 등급은 [실행 등급](executor-routing.md)으로 정한다. phase 파일 절대경로, 실행 형태, `critic minor notes` 를 넘기고, 그 executor 는 리뷰 판정까지 남겨 두고 재사용한다.
 - team-lead 가 아래 「커밋 전 대조」 를 통과한 그 phase 의 파일만 커밋한다.
 - phase 「검증」 절에 push, 배포, 원격 접속이 필요한 명령이 있으면 실행하지 않고(맡겼으면 executor 에게 그렇게 적고), 선행 조건과 시점을 붙여 [원격 검증 목록](../../plan/references/task-create.md#원격-검증-목록)에 더한다. 6단계에서 다룬다.

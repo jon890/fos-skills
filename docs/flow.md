@@ -47,7 +47,7 @@
 기준은 [orch 의 기능 루프](../skills/orch/references/feature-loop.md#루프를-쓸지-정한다)에 있다.
 
 spec 은 묻기 전에 코드를 읽는다. 첫 라운드는 열린 질문으로, 이후 결정은 4개씩 선택지와 권장안으로 묻는다.
-결정이 닫히면 대화를 모르는 검토자가 빠진 결정을 찾는다. 절차는 [인터뷰 절차](../skills/spec/references/interview.md)에 있다.
+결정이 닫히면 대화를 모르는 검토자가 빠진 결정을 찾는다. 결정이 하나뿐인 작은 스펙은 생략한다. 절차는 [인터뷰 절차](../skills/spec/references/interview.md)에 있다.
 
 ### 문서는 기능별로 나눈다
 

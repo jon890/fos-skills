@@ -45,6 +45,9 @@ node "$PLAN_SKILL_DIR/scripts/verify_task.ts" "$PLAN" --tasks-dir "$TASKS_DIR"
 
 - [나란히 돌리는 조건](references/executor-routing.md#phase-를-나란히-돌리는-조건)을 채운 phase 들을 동시에 돌린다.
 - 읽고 고칠 양이 커서 이 세션의 대화에 다 담기지 않는다.
+- 사용자가 이 세션과 다른 모델이나 등급을 지정했다. 지정한 대로 띄운다.
+
+직접 구현할 때도 [실행 형태](references/executor-routing.md#1-실행-형태를-판정한다)를 판정한다. `HIGH_RISK` phase 인데 이 세션의 모델이 `deep` 등급이 아니면 위험을 한 줄로 알린다.
 
 executor 는 플러그인 에이전트 타입이 없다. `oh-my-claudecode:executor` 를 고르지 않는다. [executor 계약](references/role-executor.md)을 넘기고 등급은 [실행 등급](references/executor-routing.md)으로 정한다.
 plan 의 critic 결과를 실행 형태의 근거로 쓴다. 없으면 구현 전에 plan 에서 검토하게 한다.
