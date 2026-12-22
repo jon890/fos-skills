@@ -213,6 +213,7 @@ import { emit, oneLine, short } from "../lib/output.ts"
 import type { Rule } from "../lib/output.ts"
 import { orchWord, scriptPath } from "../lib/commands.ts"
 import { sendToWorker } from "../worker/send-to-worker.ts"
+import { liveOrQueuedSpecs } from "../cleanup/steps/specs.ts"
 
 const CLEANUP_TRIES = 5
 const KEPT_ON_PURPOSE = /끊긴 worker |끊김인지 확인하지 못한 /
@@ -959,8 +960,9 @@ async function finish(args: Args, repo: string): Promise<number> {
     handoffProblem = true
   } else {
     try {
-      const handoff = cleanupPrHandoff(repo, args.pr)
+      const handoff = cleanupPrHandoff(repo, args.pr, () => liveOrQueuedSpecs(repo))
       if (handoff.moved) log(`PR ${args.pr} from-workers 산출물을 휴지통으로 옮김: ${handoff.trash}`)
+      if (handoff.held) log(`PR ${args.pr} from-workers 산출물 유지: ${handoff.held}. 그 작업이 끝나면 다음 정리가 옮긴다`)
       if (handoff.legacy > 0) log(`규칙 밖의 옛 from-workers 파일 ${handoff.legacy}개는 남김`)
     } catch (e) {
       log(`PR ${args.pr} from-workers 산출물 정리 실패: ${(e as Error).message}`)

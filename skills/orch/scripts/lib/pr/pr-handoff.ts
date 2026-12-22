@@ -3,9 +3,11 @@
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
+import { liveSpecHold } from "../cleanup/folder-retention.ts"
 import { pathOf } from "../paths.ts"
 
-export type PrHandoffResult = { moved: boolean; legacy: number; trash: string | null }
+// held 는 진행 중인 지시서가 가리켜 남긴 이유다. 남긴 폴더는 그 작업이 끝난 뒤의 정기 정리가 옮긴다
+export type PrHandoffResult = { moved: boolean; legacy: number; trash: string | null; held?: string }
 
 function taken(target: string): boolean {
   try {
@@ -17,7 +19,8 @@ function taken(target: string): boolean {
   }
 }
 
-export function cleanupPrHandoff(repo: string, pr: string, trashRoot?: string): PrHandoffResult {
+// live 는 지시서 목록을 읽는 함수다. 옮길 폴더가 있을 때만 부른다
+export function cleanupPrHandoff(repo: string, pr: string, live: () => ReadonlySet<string> | null, trashRoot?: string): PrHandoffResult {
   if (!/^[1-9]\d*$/.test(pr)) throw new Error(`PR 번호가 아니다: ${pr}`)
   const handoff = pathOf("from-workers", repo)
   if (!existsSync(handoff)) return { moved: false, legacy: 0, trash: null }
@@ -28,6 +31,8 @@ export function cleanupPrHandoff(repo: string, pr: string, trashRoot?: string): 
   }).length
   const source = join(handoff, `pr-${pr}`)
   if (!existsSync(source) || !lstatSync(source).isDirectory()) return { moved: false, legacy, trash: null }
+  const held = liveSpecHold({ path: source, rel: `pr-${pr}` }, live())
+  if (held) return { moved: false, legacy, trash: null, held }
   const day = new Date()
   const stamp = `${day.getFullYear()}${String(day.getMonth() + 1).padStart(2, "0")}${String(day.getDate()).padStart(2, "0")}`
   const root = trashRoot ?? join(homedir(), ".Trash", `orch-cleanup-${stamp}`)

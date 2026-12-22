@@ -869,6 +869,17 @@ describe("handoff-cleanup", () => {
       assert.match(again.stdout, /^LEGACY-HANDOFF-REAPPEARED$/m)
     })
 
+    test("진행 중이거나 띄우기를 기다리는 지시서가 가리키는 PR 폴더는 남기고 이유를 알린다", async () => {
+      const review = make(".orch/from-workers/pr-77/review.md", "검토")
+      const merged = make(".orch/from-workers/pr-79/body.md", "머지된 PR")
+      const follow = make(".orch/specs/spec-follow.md", "검토: `.orch/from-workers/pr-77/review.md`\n")
+      const tasks = [{ id: "t1", status: "dispatched", spec: `지시서 ${follow} 를 끝까지 읽고 수행한다.` }]
+      const r = await ok(["--apply"], { FAKE_TASKS: JSON.stringify(tasks) }, { states: { "77": "MERGED", "79": "MERGED" } })
+      assert.match(r.stderr, /남긴다 \.orch\/from-workers\/pr-77: 진행 중인 지시서 spec-follow\.md/)
+      assert.equal(existsSync(review), true)
+      assert.equal(existsSync(merged), false)
+    })
+
     test("CLOSED, MERGED PR 폴더만 옮기고 OPEN, 비슷한 번호와 다른 자료는 남긴다", async () => {
       const closed = make(".orch/from-workers/pr-77/body.md", "닫힌 PR")
       const open = make(".orch/from-workers/pr-78/body.md", "열린 PR")
