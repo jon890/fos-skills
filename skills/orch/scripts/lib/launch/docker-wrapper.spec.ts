@@ -1,4 +1,4 @@
-// docker 래퍼 본체(docker-wrapper.ts)와 실행기(skills/orch/bin/docker)를 본다. 프로세스를 띄우지 않는다.
+// docker 래퍼 본체(docker-wrapper.ts)와 실행기(skills/orch/bin/docker-label)를 본다. 프로세스를 띄우지 않는다.
 // docker 실행, docker 조회, Orca 조회, 인덱스 쓰기는 인자로 넣고, 실행기는 import 해 판단 함수만 부른다.
 import assert from "node:assert/strict"
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
@@ -271,8 +271,8 @@ describe("main", () => {
   })
 })
 
-describe("실행기 skills/orch/bin/docker", () => {
-  const LAUNCHER = fileURLToPath(new URL("../../../bin/docker", import.meta.url))
+describe("실행기 skills/orch/bin/docker-label", () => {
+  const LAUNCHER = fileURLToPath(new URL("../../../bin/docker-label", import.meta.url))
   type Launcher = {
     realDocker: (self: string, pathValue: string) => string | null
     entryOf: (self: string) => string | null

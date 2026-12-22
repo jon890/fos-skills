@@ -1,4 +1,4 @@
-// worker 워크트리에서 부른 docker 명령에 그 dispatch 의 라벨을 붙이는 래퍼의 본체. 실행기 skills/orch/bin/docker 가
+// worker 워크트리에서 부른 docker 명령에 그 dispatch 의 라벨을 붙이는 래퍼의 본체. 실행기 skills/orch/bin/docker-label 가
 // 라벨을 붙일 수 있는 명령일 때 진입점 skills/orch/bin/docker.ts 를 거쳐 부른다. 그 밖의 명령은 실행기가 바로 진짜 docker 를 부른다.
 // 정리는 이 라벨과 생성 인덱스로 끝난 dispatch 의 자원을 회수한다(lib/cleanup/docker.ts, 설계 docs/features/resource-reclaim/design.md).
 //

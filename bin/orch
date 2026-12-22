@@ -196,7 +196,7 @@ function resolveEntry() {
   return { entry: picked.entry }
 }
 
-// docker 래퍼(skills/orch/bin/docker 의 사본)가 옆의 이 실행기를 require 해 부른다. 같은 규칙으로 고른 진입점 경로이고,
+// docker 래퍼(skills/orch/bin/docker-label 의 사본)가 옆의 이 실행기를 require 해 부른다. 같은 규칙으로 고른 진입점 경로이고,
 // 고르지 못하면 null 이다. 래퍼는 docker 의 출력을 바꾸면 안 되므로 stdout 과 stderr 에 아무것도 쓰지 않는다
 function quietEntry() {
   const picked = pickEntry()

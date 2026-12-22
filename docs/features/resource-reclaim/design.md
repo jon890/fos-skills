@@ -43,7 +43,7 @@ Docker 회수는 `skills/orch/scripts/lib/cleanup/docker.ts` 가 맡는다.
 저장소 설정의 `docker.containers` 와 `docker.images` 규칙은 그대로 둔다.
 
 라벨을 붙이는 래퍼는 `~/.local/bin/docker` 다.
-원본은 `skills/orch/bin/docker` 이고, `bin/orch` 와 같이 타입 문법이 없는 실행기다.
+원본은 `skills/orch/bin/docker-label` 이고, `bin/orch` 와 같이 타입 문법이 없는 실행기다.
 플러그인 루트 `bin/` 에 두지 않는다. [ADR-004](../../adr/004-no-plugin-bin.md) 가 그 폴더에 `orch` 하나만 두고, 그 폴더는 이 플러그인을 켠 모든 Claude 세션의 PATH 에 들어가기 때문이다(코디네이터 결정 2026-12-18).
 설치 기록의 번들 진입점으로 인자를 넘긴다. 사본은 옆의 `~/.local/bin/orch` 사본이 고른 번들의 `skills/orch/bin/docker.ts` 를 부른다.
 `orch doctor install-cli` 가 이 파일을 `~/.local/bin/docker` 로 복사한다.
@@ -423,7 +423,7 @@ worker 셸의 PATH 에 래퍼가 실제로 보이는지는 구현 PR 의 확인 
 | --- | --- | --- | --- | --- |
 | DECISION1 | 라벨 키와 환경 변수 | `orch.dispatch`, 컨테이너 전용 `orch.created`, 환경 변수 `ORCH_DISPATCH_ID` | 작성자 | 이미지 라벨은 자식에게 복사된다. 컨테이너에만 붙는 키로 사람이 밖에서 띄운 컨테이너를 구분한다. 빈 값은 삭제하지 않는다 |
 | DECISION2 | 생성 인덱스 위치 | 머신 설정 디렉터리의 `docker-created/<dispatch>.json` | 작성자 | 저장소 `launched-workers` 는 `cleanup.state_days` 로 옮겨져 Docker 가 오래 꺼지면 REQ8 의 이미지 근거가 사라진다. 캐시 폴더는 지워져도 되는 값만 둔다 |
-| DECISION3 | 래퍼 위치와 해석 실패 | `~/.local/bin/docker`. 원본은 `skills/orch/bin/docker`. 인자 경계를 모르면 라벨 없이 통과 | 코디네이터 대리 2026-12-18 | `install-cli` 와 같은 폴더와 `~/.zshenv` 안내를 쓴다. 원본 위치는 구현 중 코디네이터가 정했다. 원본을 플러그인 루트 `bin/` 에 두면 ADR-004 를 바꿔야 하고 모든 Claude 세션의 docker 가 래퍼를 거친다. 잘못된 라벨은 회수 대상이 되고, 빠뜨린 자원은 삭제되지 않는다 |
+| DECISION3 | 래퍼 위치와 해석 실패 | `~/.local/bin/docker`. 원본은 `skills/orch/bin/docker-label`. 인자 경계를 모르면 라벨 없이 통과 | 코디네이터 대리 2026-12-18 | `install-cli` 와 같은 폴더와 `~/.zshenv` 안내를 쓴다. 원본 위치는 구현 중 코디네이터가 정했다. 원본을 플러그인 루트 `bin/` 에 두면 ADR-004 를 바꿔야 하고 모든 Claude 세션의 docker 가 래퍼를 거친다. 잘못된 라벨은 회수 대상이 되고, 빠뜨린 자원은 삭제되지 않는다 |
 | DECISION4 | 이미지와 볼륨의 삭제 근거 | 이미지는 인덱스 ID 와 비어 있지 않은 라벨이 둘 다 있을 때만 지운다. 볼륨은 비어 있지 않은 라벨이면 지운다 | 작성자 | 이미지는 라벨이 복사되고 볼륨은 복사되지 않는다. 인덱스만 믿으면 조회 실패 자원을 지우고, 라벨만 믿으면 자식 이미지를 지운다 |
 | DECISION5 | 끝난 dispatch | 워크트리가 없고 `isLive` 가 아니면 회수한다. judge 는 보지 않는다 | 작성자 | 정리 도구가 이미 `worker-state.ts` 로 일함과 끝남을 나눈다. 워크트리를 남기는 끊김은 디렉터리가 있어 회수되지 않는다 |
 | DECISION6 | 루프 단계 자리 | 대화 기록은 느린 틱, 디스크 알림은 빠른 틱. 삭제는 머신 잠금 하나 | 작성자 | 기록 폴더 탐색은 질문 확인을 늦춘다. 디스크 측정은 가볍다. 기록 폴더와 디스크는 머신에 하나다 |

@@ -20,7 +20,7 @@ import { throughEntry } from "../helpers/entry-start.ts"
 import { inProcess } from "../helpers/in-process.ts"
 
 const LAUNCHER = fileURLToPath(new URL("../../../../bin/orch", import.meta.url))
-const WRAPPER = fileURLToPath(new URL("../../bin/docker", import.meta.url))
+const WRAPPER = fileURLToPath(new URL("../../bin/docker-label", import.meta.url))
 const OVERLAY = fileURLToPath(new URL("../../references/overlay.md", import.meta.url))
 const requireLauncher = createRequire(import.meta.url)
 
