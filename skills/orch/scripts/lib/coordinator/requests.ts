@@ -14,12 +14,13 @@ import { withFileLock } from "../../../../../modules/file-lock.ts"
 import type { LockOptions } from "../../../../../modules/file-lock.ts"
 import { lineBody, lineProblem, MAX_BODY } from "../../../../../extensions/work-board/hooks/line-rules.js"
 import { requestDisplayName } from "../../../../../extensions/work-board/hooks/request-tag.js"
+import { itemObject, readBoard, stepsOf } from "../../../../../modules/work-board/store.ts"
 import { prNumbers } from "../../core/board.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
 import { boardIds, canFinishScope, isClosed, nextRequestState, replyKind, replyTarget, REQUEST_STATES } from "../../core/main-coordinator.ts"
 import type { RequestAction, RequestState } from "../../core/main-coordinator.ts"
 import { orchWord } from "../commands.ts"
-import { boardItemObject, boardSteps } from "../board/board.ts"
+import { boardItemObject } from "../board/board.ts"
 import { boardPath, writeBoard } from "../board/board-file.ts"
 import type { Fields } from "../../../../../modules/work-board/ops.ts"
 import { realPath } from "../fs.ts"
@@ -691,7 +692,8 @@ function answerLocked(repo: string, number: number, action: RequestAction, reaso
     if (checked) return checked
     if (record.delivery_id !== undefined) {
       if (isClosed(next) && requestIsClosing(record)) return completionRefusal(record, "REQUEST-FINISHING")
-      if (action === "done" && !directWorkFinished(record)) return { ok: false, code: 3, line: `REQUEST-WORK-REMAINING ${record.id}` }
+      const remaining = action === "done" ? directWorkProblem(record) : null
+      if (remaining) return { ok: false, code: 3, line: `REQUEST-WORK-REMAINING ${record.id} ${remaining}` }
       return answerDelivery(record, next, reason, by, now, completion.result, completion.knowledge)
     }
   }
@@ -1068,19 +1070,24 @@ export function startRequestFinish(snapshot: RequestRecord, final: boolean) {
   })
 }
 
-function directWorkFinished(record: RequestRecord): boolean {
+function directWorkProblem(record: RequestRecord): string | null {
   const prs = new Set((record.pr_evidence ?? []).map((pr) => Number(pr.url.split("/").at(-1))))
-  if (loadFollowups(record.repo).some((item) => prs.has(item.pr) && item.done_at === null)) return false
+  if (loadFollowups(record.repo).some((item) => prs.has(item.pr) && item.done_at === null)) return "후속 작업이 남아 있다"
   // 공개 지식 요청은 보드 항목이 없다. 후보별 종결은 lib/records/knowledge-public-store.ts 가 본다
-  if (isPublicDelivery(record.delivery_id)) return true
+  if (isPublicDelivery(record.delivery_id)) return null
   const file = realPath(boardPath(record.repo))
-  if (!existsSync(file)) return true
-  const item = boardItemObject(file, record.board.to)
-  // 첫 보드 반영이 남아 있으면 알려진 계획이 없다. 이미 만든 항목을 읽지 못하면 완료를 미룬다.
-  if (item === null) return record.board.pending?.includes("to") ?? false
-  if ([...prNumbers(item.pr)].some((pr) => !prs.has(Number(pr))) || boardWorkerRows(item).some((row) => row.status === "working")) return false
-  const steps = boardSteps(record.board.to, file)
-  return steps !== null && steps.every((step) => step.done)
+  let item
+  try {
+    item = readBoard(file).items.find((row) => row.id === record.board.to)
+  } catch {
+    return "보드를 읽지 못했다"
+  }
+  // 첫 보드 반영을 기다리는 요청에는 아직 알려진 계획이 없다.
+  if (!item) return prs.size || record.board.pending?.includes("to") ? null : "머지된 PR 근거가 없다"
+  if (boardWorkerRows(itemObject(item)).some((row) => row.status === "working")) return "작업 중인 worker가 있다"
+  if (stepsOf(item).steps.some((step) => !step.done)) return "끝나지 않은 보드 단계가 있다"
+  if ([...prNumbers(item.pr)].some((pr) => !prs.has(Number(pr)))) return "연결된 PR의 머지 근거가 없다"
+  return null
 }
 
 // 보드 최종 갱신과 완료를 같은 요청 잠금 안에서 수행한다. 둘 사이에 새 범위를 수락할 수 없다.

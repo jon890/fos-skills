@@ -20,7 +20,7 @@
 //     JOB <job 이름> <결론> <job 주소> [(필수 아님)]   실패 job 마다 머리 줄. 아래에 두 칸 들여 쓴 고른 줄이 온다
 //       (고를 줄이 없어 끝 <n>줄)                       고른 줄이 없을 때 끝 줄 앞에 한 줄
 //     LOG <파일>                 제어 문자를 지운 전체 로그. <최상위>/.orch/scratch/ci-log/<job>.log, Git 이 무시하지 않으면 시스템 임시 폴더
-//     EXTERNAL <이름> <주소>      Actions job 이 아닌 실패(외부 CI 의 커밋 상태, 다른 앱의 체크). 로그를 받지 않는다
+//     EXTERNAL <이름> <주소>      Actions job 이 아닌 실패. GitHub 체크에 요약이나 본문이 있으면 아래에 짧게 보인다
 //     PENDING <이름>             아직 끝나지 않은 체크나 job
 //     NO-FAILED <대상> 진행 중 <n>  실패한 job 도 외부 실패도 없다
 //     RERUN <실행 주소> <job 이름, 쉼표로>   다시 돌리기를 요청했다
@@ -53,7 +53,9 @@ import { readLaunch } from "../lib/launch/launched.ts"
 import { orcaJson } from "../lib/orca.ts"
 import { allows, readSpecFrontmatter, specDiagnostics } from "../lib/spec/spec-frontmatter.ts"
 import { cleanLog, parseTarget, pickLines, splitChecks } from "../core/ci-log.ts"
-import type { FailedJob } from "../core/ci-log.ts"
+import type { FailedJob, Split } from "../core/ci-log.ts"
+import { currentChecks, FAILED_CONCLUSIONS } from "../core/checks.ts"
+import { findSecret } from "../core/knowledge-secrets.ts"
 
 const OPTIONS = {
   job: { type: "string" },
@@ -72,6 +74,8 @@ type Run = { status: string; run_attempt?: number; html_url: string }
 type Pr = { number: number; url: string; headRefOid: string; baseRefName: string; headRefName?: string; isCrossRepository?: boolean; statusCheckRollup: unknown }
 type Where = { host: string; slug: string }
 type RerunScope = { dispatch: string; branch?: string; pr?: number }
+type External = Split["external"][number]
+type CheckRunOutput = { name: string; details_url: string | null; conclusion: string | null; output?: { summary?: string; text?: string } | null }
 
 const out = (line: string) => process.stdout.write(line + "\n")
 const err = (line: string) => process.stderr.write(line + "\n")
@@ -86,6 +90,43 @@ function usage(reason: string): number {
 
 function api<T>(where: Where, path: string, cwd: string) {
   return ghJson<T>(["api", "--hostname", where.host, `repos/${where.slug}/${path}`], { cwd, cache: false })
+}
+
+function externalOutputLines(value: unknown): string[] {
+  if (typeof value !== "string") return []
+  const clean = cleanLog(value).trim()
+  // 비밀값 탐지는 값을 어디까지 가려야 하는지 알려 주지 않는다. 따옴표나 줄바꿈 뒤의 값도 새지 않게 필드 전체를 가린다.
+  if (findSecret(clean)) return ["(비밀값이 감지되어 출력을 가렸다)"]
+  const lines = clean
+    .slice(0, 1200)
+    .split("\n")
+    .filter((line) => line.trim())
+  return clean.length > 1200 || lines.length > 12 ? [...lines.slice(0, 12), "…"] : lines
+}
+
+function externalOutputs(pr: Pr, external: External[], where: Where, cwd: string): Map<External, string[]> {
+  const outputs = new Map<External, string[]>()
+  if (external.length === 0 || !pr.headRefOid) return outputs
+  const rows = currentChecks(pr.statusCheckRollup, pr.headRefOid)
+  const checkRows = external.flatMap((row) => {
+    const matches = rows.filter((raw) => (raw.name ?? raw.context) === row.name && (raw.detailsUrl ?? raw.targetUrl ?? "") === row.url)
+    const [check] = matches
+    return matches.length === 1 && check.__typename === "CheckRun" && typeof check.conclusion === "string" && FAILED_CONCLUSIONS.includes(check.conclusion)
+      ? [{ row, conclusion: check.conclusion.toLowerCase() }]
+      : []
+  })
+  if (checkRows.length === 0) return outputs
+  const path = `repos/${where.slug}/commits/${encodeURIComponent(pr.headRefOid)}/check-runs?per_page=100`
+  const got = ghJson<Array<{ check_runs: CheckRunOutput[] }>>(["api", "--hostname", where.host, "--paginate", "--slurp", path], { cwd, cache: false })
+  if (!got.ok || !Array.isArray(got.data)) return outputs
+  const runs = got.data.flatMap((page) => (Array.isArray(page?.check_runs) ? page.check_runs : []))
+  for (const { row, conclusion } of checkRows) {
+    const matches = runs.filter((run) => run?.name === row.name && (run.details_url ?? "") === row.url && run.conclusion === conclusion)
+    if (matches.length !== 1) continue
+    const output = matches[0].output
+    outputs.set(row, [...externalOutputLines(output?.summary), ...externalOutputLines(output?.text)])
+  }
+  return outputs
 }
 
 function sleep(ms: number): void {
@@ -167,7 +208,8 @@ export function main(argv: string[]): number {
   // 대상을 실패 job 목록으로 푼다
   let where: Where
   let jobs: FailedJob[] = []
-  let external: { name: string; url: string }[] = []
+  let external: External[] = []
+  let prForExternal: Pr | undefined
   let pending: string[] = []
   let label: string
   let required: string[] | null = null
@@ -195,6 +237,7 @@ export function main(argv: string[]): number {
     }
     where = at
     label = `#${pr.data.number}`
+    prForExternal = pr.data
     ;({ failedJobs: jobs, external, pending } = splitChecks(pr.data.statusCheckRollup, pr.data.headRefOid, where.host, where.slug))
     if (target.kind === "job" || target.kind === "job-id") {
       jobs = jobs.filter(({ job, run }) => job === target.job && (target.kind === "job-id" || (target.host === where.host && target.slug === where.slug && target.run === run)))
@@ -259,7 +302,11 @@ export function main(argv: string[]): number {
       fail("로그 저장", (e as Error).message)
     }
   }
-  for (const row of external) out(`EXTERNAL ${row.name} ${row.url}`)
+  const outputs = prForExternal && externalOutputs(prForExternal, external, where, top)
+  for (const row of external) {
+    out(`EXTERNAL ${row.name} ${row.url}`)
+    for (const line of outputs?.get(row) ?? []) out(`  ${line}`)
+  }
   for (const name of pending) out(`PENDING ${name}`)
   if (jobs.length === 0 && external.length === 0) {
     out(`NO-FAILED ${label} 진행 중 ${pending.length}`)

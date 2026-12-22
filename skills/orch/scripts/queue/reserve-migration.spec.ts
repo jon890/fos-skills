@@ -128,7 +128,7 @@ function writeMemory(): void {
   rmSync(join(tmp, "memory-calls"), { force: true })
 }
 
-async function reserve(args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; afterGit?: (args: string[]) => void } = {}): Promise<Result> {
+async function reserve(args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; afterGit?: (args: string[], env?: NodeJS.ProcessEnv) => void } = {}): Promise<Result> {
   writeMemory()
   const runner: InProcessOptions["runner"] = (argv, options, refuse) => {
     if (argv[0] !== "git") return refuse(argv, options)
@@ -167,7 +167,7 @@ async function reserve(args: string[], opts: { cwd?: string; env?: NodeJS.Proces
         )
       result = { ...matches, stdout: lines.join("") }
     } else result = memoryGit.run(gitArgs, options)
-    opts.afterGit?.(gitArgs)
+    opts.afterGit?.(gitArgs, { ...process.env, ...options.env })
     return result
   }
   const givenEnv = { ...env, ...opts.env }
@@ -175,6 +175,37 @@ async function reserve(args: string[], opts: { cwd?: string; env?: NodeJS.Proces
   assert.deepEqual(result.spawned, [], result.stderr)
   return { status: result.code, stdout: result.stdout, stderr: result.stderr }
 }
+
+test("번호 예약의 fetch와 ls-remote는 호출한 워크트리의 SSH 명령을 쓰고 환경에 지정된 값이 우선한다", async () => {
+  const worktree = join(tmp, "worker")
+  git(["worktree", "add", "-b", "worker", worktree])
+  git(["config", "extensions.worktreeConfig", "true"])
+  const command = "ssh -o IdentityAgent=/tmp/worker.sock"
+  git(["config", "--worktree", "core.sshCommand", command], worktree)
+  const observe = async (gitSshCommand: string | undefined, expected: string | undefined, cwd = worktree) => {
+    seed([entry("old-branch", "V5", OLD)])
+    const calls = new Map<string, string | undefined>()
+    const done = await reserve(["--module", "api", "--name", "new_index", "--branch", "worker"], {
+      cwd,
+      env: { GIT_SSH_COMMAND: gitSshCommand },
+      afterGit: (args, env) => {
+        const verb = args[2]
+        if (verb === "fetch" || verb === "ls-remote") calls.set(verb, env?.GIT_SSH_COMMAND)
+      },
+    })
+    assert.equal(done.status, 0, done.stdout + done.stderr)
+    assert.deepEqual(
+      calls,
+      new Map([
+        ["ls-remote", expected],
+        ["fetch", expected],
+      ]),
+    )
+  }
+  await observe(undefined, command)
+  await observe("ssh -F /tmp/override", "ssh -F /tmp/override")
+  await observe(undefined, undefined, repo)
+})
 
 function ok(done: Result): string {
   assert.equal(done.status, 0, `종료 코드 ${done.status}\n${done.stdout}${done.stderr}`)

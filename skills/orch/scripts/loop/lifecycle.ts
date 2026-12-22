@@ -145,6 +145,7 @@ import { busyReason, decide, HANDOVER_ENV, handOver, heirEntry, newSelfUpdate, o
 import { watchModels } from "./model-watch.ts"
 import { refreshRoutingPolicy } from "../lib/usage/routing-policy.ts"
 import { readUpdateReport, updatePlugins, updateStateDir, updateSummary, type UpdateReport } from "./plugin-auto-update.ts"
+import { watchPluginHookTrust } from "./plugin-hook-trust.ts"
 import { readKeys } from "../core/config-zone.ts"
 import { loadConfig } from "../lib/config.ts"
 import type { Context, TickResult } from "./steps/context.ts"
@@ -1232,6 +1233,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       .finally(() => {
         slow = null
       })
+  const pluginHooks = once ? null : watchPluginHookTrust(ctx.repo, log)
   try {
     for (let n = 1; ; n++) {
       if (missingRepo(ctx.repo)) return signalCode(stopping() ?? "SIGTERM")
@@ -1281,6 +1283,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
         } catch (e) {
           log(`PLUGIN-UPDATE-FAIL ${oneLine(e)}`)
         }
+        pluginHooks?.tick()
         // 하루 한 번 새 모델과 같은 계열의 새 세대를 본다(model-watch.ts 머리 주석). 알림은 등록된 Run 모두에 보낸다
         try {
           watchModels(ctx.repo, {
@@ -1376,6 +1379,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       await sleep(ctx.tickSec * 1000)
     }
   } finally {
+    pluginHooks?.close()
     stopTimer()
   }
 }

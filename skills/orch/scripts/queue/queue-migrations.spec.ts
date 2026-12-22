@@ -10,6 +10,7 @@ import { identity } from "../lib/process.ts"
 import { withRun } from "../lib/proc.ts"
 import type { RunResult } from "../lib/proc.ts"
 import { FAKE_GIT } from "../../tests/fixtures/queue-fake-git.ts"
+import { runBody } from "../../tests/fixtures/node-body.ts"
 import { fakePs } from "../../tests/helpers/fake-ps.ts"
 import { gateIn, queueIn, shell } from "../../tests/helpers/queue-world.ts"
 import type { Bins } from "../../tests/helpers/queue-world.ts"
@@ -149,6 +150,34 @@ test("base 파일을 읽지 못하면 번호 검사를 건너뛰지 않고 보�
   assert.equal(result.code, 1, result.stdout + result.stderr)
   assert.match(result.stdout, /base 마이그레이션 파일 조회 실패/)
   assert.doesNotMatch(c.log(), /^pulls\.merge /m)
+})
+
+test("머지 전 검사는 워크트리의 SSH 명령을 쓰고 fetch의 오류 이유를 보인다", async (t) => {
+  const c = setup(t)
+  const worker = join(c.dir, "worker")
+  const command = "ssh -o IdentityAgent=/tmp/worker.sock"
+  mkdirSync(join(c.dir, ".git"))
+  mkdirSync(worker)
+  writeFileSync(join(worker, ".git"), "gitdir: ../.git/worktrees/worker\n")
+  delete c.env.GIT_SSH_COMMAND
+  c.env.GATE_REAL_GIT = "1"
+  c.write({ 1: c.pr(7) })
+  const calls: (string | undefined)[] = []
+  const reply = (code: number, stdout = "", stderr = "") => ({ code, stdout, stderr, timedOut: false })
+  c.bins.git = (argv, opts) => {
+    const [, ...args] = argv
+    if (args.includes("--git-common-dir")) return reply(0, join(c.dir, ".git") + "\n")
+    if (args.includes("core.sshCommand")) return reply(0, command + "\n")
+    if (args.includes("fetch")) {
+      calls.push(opts.env?.GIT_SSH_COMMAND)
+      return reply(128, "", "Permission denied (publickey).\nfatal: Could not read from remote repository.\n")
+    }
+    return runBody(FAKE_GIT, argv, opts)
+  }
+  const result = await gateIn(["--repo", c.dir, "--threads-cmd", "echo 0", "1"], c.env, c.bins, { cwd: worker })
+  assert.equal(result.code, 1, result.stdout + result.stderr)
+  assert.match(result.stdout, /fetch 실패.*Permission denied \(publickey\)/u)
+  assert.deepEqual(calls, [command])
 })
 
 test("머지 전 명령이 실행되는 동안 base 가 바뀌어도 다시 번호를 확인한다", async (t) => {

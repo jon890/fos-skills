@@ -33,7 +33,7 @@ import { acceptsVerifiedCommit } from "./feature-evidence.ts"
 import { apiTarget, checkSnapshot, ghRepoVisibility, readHeadRuns } from "../github/gh.ts"
 import { github, renderShape } from "../github/port.ts"
 import type { PrTextKind } from "../github/port.ts"
-import { git as repoGit, mainCheckout } from "../git.ts"
+import { callerGitSshEnv, git as repoGit, mainCheckout } from "../git.ts"
 import { orcaJson } from "../orca.ts"
 import { oneLine } from "../output.ts"
 import { findingsText, mask, readPrivateWords, repoVisibility, textFindings } from "../private-words.ts"
@@ -65,6 +65,7 @@ export type ReadOptions = {
   known?: Known
   // gh 조회의 cwd. 머지 큐는 --repo 값을 그대로 넘긴다. 없으면 target.repo 다
   ghRepo?: string
+  gitCaller?: string
   threadsCmd?: string
   required?: string[]
   allowFail?: string[]
@@ -109,7 +110,9 @@ const MIGRATION_FILES_ERROR = "마이그레이션 검사에 필요한 전체 PR 
 const fail = (error: string, wait?: string): { ok: false; error: string; wait?: string } => (wait === undefined ? { ok: false, error } : { ok: false, error, wait })
 const nap = (read: ReadOptions, seconds: number): Promise<void> => (read.nap ?? ((s: number) => new Promise((resolve) => setTimeout(resolve, s * 1000))))(seconds)
 const chomp = (text: string): string => text.replace(/\n+$/, "")
-const git = (...args: string[]): RunResult => run(["git", ...args], { timeoutMs: NO_LIMIT_MS })
+const git = (c: ReadContext, ...args: string[]): RunResult => run(["git", ...args], { cwd: c.target.repo, timeoutMs: NO_LIMIT_MS, ...(args[0] === "fetch" ? { env: sshEnv(c) } : {}) })
+const sshEnv = (c: ReadContext) => (c.read.gitCaller === undefined ? undefined : callerGitSshEnv(c.target.repo, c.read.gitCaller))
+const gitError = (done: RunResult) => oneLine(done.stderr) || `종료 코드 ${done.code}`
 
 // 질문과 같은 Run, 스레드, 받는 쪽의 가장 최근 회신을 본다.
 export function declinedAnswer(records: Record<string, unknown>[], coordinator: string, url: string, decision: DeclinedBotDecision): string | null {
@@ -432,7 +435,7 @@ function apiChangedFiles(c: ReadContext): PrFile[] | null {
 // 옛 경로(previous_filename)가 필요해 completePullFiles 가 아니라 readDiffNameStatus 를 쓴다.
 function diffChangedFiles(c: ReadContext): PrFile[] | null {
   const { repo, base, head, number, branch, cross } = c.target
-  return readDiffNameStatus({ repo, base, head, branch, number, ...(cross === undefined ? {} : { cross }) })
+  return readDiffNameStatus({ repo, base, head, branch, number, ...(cross === undefined ? {} : { cross }) }, sshEnv(c))
 }
 
 // 계획 폴더를 찾는 규칙은 plan 스킬의 planFolderCandidates 하나다. implementation 이 PR 전에 돌리는 plan_folders.ts 도 같은 함수를 쓴다.
@@ -448,12 +451,15 @@ async function planCandidates(repo: string, files: PrFile[]): Promise<string[]> 
 }
 
 // 단일 브랜치 clone 이어도 origin/BASE 가 갱신되도록 대상 ref 를 명시한다
-function fetchPrRefs(target: PrTarget): boolean {
-  if (git("fetch", "-q", "origin", `+refs/heads/${target.base}:refs/remotes/origin/${target.base}`).code !== 0) return false
-  if (git("cat-file", "-e", `${target.head}^{commit}`).code !== 0) {
-    git("fetch", "-q", "origin", target.cross ? `refs/pull/${target.number}/head` : target.branch)
+function fetchPrRefs(c: ReadContext): string | null {
+  const { target } = c
+  const base = git(c, "fetch", "-q", "origin", `+refs/heads/${target.base}:refs/remotes/origin/${target.base}`)
+  if (base.code !== 0) return gitError(base)
+  if (git(c, "cat-file", "-e", `${target.head}^{commit}`).code !== 0) {
+    const head = git(c, "fetch", "-q", "origin", target.cross ? `refs/pull/${target.number}/head` : target.branch)
+    if (head.code !== 0) return gitError(head)
   }
-  return git("cat-file", "-e", `${target.head}^{commit}`).code === 0
+  return git(c, "cat-file", "-e", `${target.head}^{commit}`).code === 0 ? null : "HEAD 커밋을 찾지 못했다"
 }
 
 const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<Fact<Facts[K]>> } = {
@@ -608,7 +614,8 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     const candidates = await planCandidates(repo, files)
     if (candidates.length === 0) return { ok: true, value: [] }
     const ref = `refs/remotes/origin/${base}`
-    if (repoGit(repo, ["fetch", "-q", "origin", `+refs/heads/${base}:${ref}`]).code !== 0) return fail("계획 폴더 검사에 필요한 base 를 받지 못했다")
+    const fetched = repoGit(repo, ["fetch", "-q", "origin", `+refs/heads/${base}:${ref}`], { env: sshEnv(c) })
+    if (fetched.code !== 0) return fail(`계획 폴더 검사에 필요한 base 를 받지 못했다: ${gitError(fetched)}`)
     const listed = repoGit(repo, ["--literal-pathspecs", "ls-tree", "-z", "-d", "--full-tree", "--name-only", ref, "--", ...candidates])
     if (listed.code !== 0) return fail("base 의 계획 폴더를 읽지 못했다")
     const existing = new Set(listed.stdout.split("\0"))
@@ -617,13 +624,14 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
   // 통합 테스트 기록의 커밋은 그 뒤에 base 만 합친 merge, 계획 폴더 삭제, 규칙의 paths 밖 변경만 있으면 받는다
   acceptedCommits(c) {
     const rules = c.policy.integrationRules
-    const accepted = acceptedCandidates(c.snapshot, c.policy).filter((commit) => fetchPrRefs(c.target) && acceptsVerifiedCommit(c.target.repo, c.target.head, commit, c.target.base, { rules }))
+    const accepted = acceptedCandidates(c.snapshot, c.policy).filter((commit) => fetchPrRefs(c) === null && acceptsVerifiedCommit(c.target.repo, c.target.head, commit, c.target.base, { rules }))
     return { ok: true, value: accepted }
   },
   // 공개 지식 경로를 바꾼 PR 만 읽는다. 최신 base 를 받아 그 커밋과 HEAD 를 합친 결과를 검사한다
   publicMerge(c) {
-    if (!fetchPrRefs(c.target)) return fail("공개 지식 검사에 필요한 base 나 HEAD 를 받지 못했다")
-    const base = git("rev-parse", "-q", "--verify", `refs/remotes/origin/${c.target.base}^{commit}`).stdout.trim()
+    const problem = fetchPrRefs(c)
+    if (problem) return fail(`공개 지식 검사에 필요한 base 나 HEAD 를 받지 못했다: ${problem}`)
+    const base = git(c, "rev-parse", "-q", "--verify", `refs/remotes/origin/${c.target.base}^{commit}`).stdout.trim()
     if (!base) return fail("공개 지식 검사에 필요한 base 커밋을 읽지 못했다")
     return { ok: true, value: mergeProblem(checkPublicMerge(c.target.repo, base, c.target.head)), head: c.target.head }
   },
@@ -643,7 +651,7 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
       headRefName: c.target.branch,
     }
     if (c.target.cross !== undefined) row.isCrossRepository = c.target.cross
-    const completed = completePullFiles(c.target.repo, row, { current: { slug: c.target.slug, host: c.target.host } })
+    const completed = completePullFiles(c.target.repo, row, { current: { slug: c.target.slug, host: c.target.host } }, sshEnv(c))
     if (!completed.ok) {
       if (completed.capped) {
         c.filesCapped = true
@@ -655,8 +663,9 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
   },
   baseMigrations(c) {
     const base = c.target.base
-    if (git("fetch", "--quiet", "origin", base).code !== 0) return fail(`마이그레이션 검사: origin/${base} fetch 실패`)
-    const listed = git("ls-tree", "-r", "--name-only", `origin/${base}`, "--", ...new Set(Object.values(c.policy.migrationDirs).flat()))
+    const fetched = git(c, "fetch", "--quiet", "origin", base)
+    if (fetched.code !== 0) return fail(`마이그레이션 검사: origin/${base} fetch 실패: ${gitError(fetched)}`)
+    const listed = git(c, "ls-tree", "-r", "--name-only", `origin/${base}`, "--", ...new Set(Object.values(c.policy.migrationDirs).flat()))
     if (listed.code !== 0) return fail("base 마이그레이션 파일 조회 실패")
     return { ok: true, value: listed.stdout.trim().split("\n") }
   },

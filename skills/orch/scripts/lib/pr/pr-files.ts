@@ -11,6 +11,7 @@ import { git } from "../git.ts"
 import { apiTarget } from "../github/gh.ts"
 import { failureText, github } from "../github/port.ts"
 import { NO_LIMIT_MS } from "../proc.ts"
+import type { RunOptions } from "../proc.ts"
 import { pullRequestFiles } from "./reservations.ts"
 
 export const PR_FILES_CAP = 100
@@ -69,8 +70,8 @@ export type DiffRef = {
 
 // PR head 를 받은 뒤 origin/<base>...<head> 의 전체 목록. 명령이 실패하거나, 한 줄이라도 깨지거나, 상한보다 짧으면 null.
 // 짧은 diff 는 ref 가 달라 변경이 빠진 것이다. 그 목록으로 통과시키면 3000개 너머의 파일을 놓친다.
-export function readDiffNameStatus(ref: DiffRef): NameStatusFile[] | null {
-  const run = (...args: string[]) => git(ref.repo, args, { timeoutMs: NO_LIMIT_MS })
+export function readDiffNameStatus(ref: DiffRef, env?: RunOptions["env"]): NameStatusFile[] | null {
+  const run = (...args: string[]) => git(ref.repo, args, { timeoutMs: NO_LIMIT_MS, ...(args[0] === "fetch" && env ? { env } : {}) })
   if (run("fetch", "-q", "origin", `+refs/heads/${ref.base}:refs/remotes/origin/${ref.base}`).code !== 0) return null
   const hasHead = (): boolean => run("cat-file", "-e", `${ref.head}^{commit}`).code === 0
   if (!hasHead()) {
@@ -130,7 +131,12 @@ function cappedFilesError(number: number): string {
 
 // files 가 PR_FILES_CAP 개 미만이면 받은 목록을 그대로 돌려준다.
 // 그 개수 이상이면 pulls files API 로 다시 읽는다. 그 목록이 GITHUB_PR_FILES_MAX 개 이상이면 git diff 로 전체를 읽는다.
-export function completePullFiles(repo: string, row: Record<string, unknown>, slug: { current: RepoSlug | null }): { ok: true; files: unknown } | { ok: false; error: string; capped?: boolean } {
+export function completePullFiles(
+  repo: string,
+  row: Record<string, unknown>,
+  slug: { current: RepoSlug | null },
+  env?: RunOptions["env"],
+): { ok: true; files: unknown } | { ok: false; error: string; capped?: boolean } {
   const files = row.files
   if (!Array.isArray(files) || files.length < PR_FILES_CAP) return { ok: true, files }
   const number = row.number
@@ -150,7 +156,7 @@ export function completePullFiles(repo: string, row: Record<string, unknown>, sl
   }
   if (listed.data.length < GITHUB_PR_FILES_MAX) return { ok: true, files: pullRequestFiles(listed.data) }
   const ref = diffRef(repo, row, number)
-  const parsed = ref ? readDiffNameStatus(ref) : null
+  const parsed = ref ? readDiffNameStatus(ref, env) : null
   if (!parsed) return { ok: false, error: cappedFilesError(number), capped: true }
   return { ok: true, files: pullRequestFiles(parsed) }
 }

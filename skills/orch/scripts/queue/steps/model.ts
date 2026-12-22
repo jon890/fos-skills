@@ -152,6 +152,7 @@ export type Pr = {
 
 export class StepState {
   o: Options
+  readonly caller = process.cwd()
   sweepBase = ""
   // [번호, code|docs]. after-queue 입력을 만들 때 읽는다
   merged: [string, "code" | "docs"][] = []

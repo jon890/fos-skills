@@ -10,6 +10,14 @@ export function git(repo: string, args: string[], opts?: RunOptions): RunResult 
   return run(["git", "-C", repo, ...args], opts)
 }
 
+// 다른 저장소의 설정을 가져오지 않는다. 같은 저장소의 호출 워크트리에서만 SSH 명령을 읽고 자식 git 환경으로 넘긴다.
+export function callerGitSshEnv(repo: string, caller: string): RunOptions["env"] {
+  if (process.env.GIT_SSH_COMMAND !== undefined || real(repo) === real(caller) || mainCheckout(repo) !== mainCheckout(caller)) return undefined
+  const config = git(caller, ["config", "--get", "core.sshCommand"])
+  const command = config.stdout.replace(/\r?\n$/u, "")
+  return config.code === 0 && command ? { GIT_SSH_COMMAND: command } : undefined
+}
+
 // git 이 dir 에서 저장소를 찾을 수도 있는지. GIT_DIR 이 있거나 dir 이나 그 조상에 .git(파일이나 폴더)이 있으면 true 다.
 // 없는 폴더도 받는다. git 탐색의 ceiling 과 파일시스템 경계는 보지 않는다. git 보다 넓게 잡아, 아래 기억을 덜 쓸 뿐 틀린 값을 내지 않는다.
 export function gitMayFind(dir: string): boolean {

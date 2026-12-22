@@ -137,6 +137,7 @@ describe("스크립트 폴더", () => {
       "dashboard/task-tokens.ts": "orch-dashboard 가 작업과 코디네이터 토큰을 별도 스레드에서 읽을 때 부른다. 직접 실행하지 않는다",
       "loop/completion-watch.ts": "orch-loop 가 완료 보고를 확인할 때 부르는 단계다. 직접 실행하지 않는다",
       "loop/plugin-auto-update.ts": "orch-loop 부모가 설치본을 확인하고 갱신할 때 쓰는 모듈이다. 직접 실행하지 않는다",
+      "loop/plugin-hook-trust.ts": "orch-loop 부모가 Codex 설치본의 변경을 감지하고 훅 신뢰를 갱신할 때 쓴다",
       "loop/self-update.ts": "orch-loop 의 부모가 옛 번들 판정과 다시 뜨기에 쓰는 모듈이다. 직접 실행하지 않는다",
       "loop/takeover.ts": "orch-loop --start 의 메인 넘겨받기가 쓰는 worker 옮기기 모듈이다. 직접 실행하지 않는다",
       "loop/model-watch.ts": "orch-loop 부모가 하루 한 번 새 모델과 새 세대를 보는 모듈이다. 직접 실행하지 않는다",

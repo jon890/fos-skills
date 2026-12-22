@@ -138,7 +138,8 @@ import type { Migration } from "../lib/pr/auto-merge.ts"
 import { ConfigError, loadConfig } from "../lib/config.ts"
 import { acquireLock, ownsLock, releaseLock } from "../lib/coordinator/events.ts"
 import { failureText, github } from "../lib/github/port.ts"
-import { defaultBase, git, mainCheckout, repoArgProblem } from "../lib/git.ts"
+import { callerGitSshEnv, defaultBase, git, mainCheckout, repoArgProblem } from "../lib/git.ts"
+import type { RunOptions } from "../lib/proc.ts"
 import { rateLimitedAt, rateLimitedLine } from "../lib/github/gh-rate-limit.ts"
 import { makeParent } from "../lib/paths.ts"
 import { completePullFiles } from "../lib/pr/pr-files.ts"
@@ -237,9 +238,12 @@ function verdictKey(store: ReservationStore, r: Reservation): string {
   return JSON.stringify([store, r.branch, r.module, r.name, r.at])
 }
 
-function remoteBranch(repo: string, branch: string): Presence {
-  const done = git(repo, ["ls-remote", "--heads", "origin", branch])
-  if (done.code !== 0) return null
+function remoteBranch(repo: string, branch: string, env: RunOptions["env"]): Presence {
+  const done = git(repo, ["ls-remote", "--heads", "origin", branch], { env })
+  if (done.code !== 0) {
+    if (done.stderr.trim()) process.stderr.write(`reserve-migration: ${branch} 원격 브랜치를 확인하지 못했다: ${oneLine(done.stderr)}\n`)
+    return null
+  }
   // ls-remote 의 패턴은 끝이 맞는 ref 도 낸다(x/<branch>). 그 브랜치 줄만 센다
   return done.stdout.split("\n").some((line) => line.endsWith(`\trefs/heads/${branch}`)) ? "present" : "absent"
 }
@@ -251,7 +255,7 @@ function localBranch(repo: string, branch: string): Presence {
 }
 
 // 예약마다의 정리 판정. merged 와 gone 은 지움(근거), false 남김, null 판정 못 함(남김). 같은 브랜치의 조회는 한 번만 한다
-function pruneJudge(repo: string): (r: Reservation) => Verdict {
+function pruneJudge(repo: string, env: RunOptions["env"]): (r: Reservation) => Verdict {
   const prs = new Map<string, Record<string, unknown>[] | null>()
   const branches = new Map<string, Presence>()
   const time = (value: unknown) => (typeof value === "string" ? Date.parse(value) : Number.NaN)
@@ -267,7 +271,7 @@ function pruneJudge(repo: string): (r: Reservation) => Verdict {
     const at = Date.parse(r.at)
     if (rows.some((row) => time(row.mergedAt) > at)) return "merged"
     if (!branches.has(r.branch)) {
-      const remote = remoteBranch(repo, r.branch)
+      const remote = remoteBranch(repo, r.branch, env)
       const local = localBranch(repo, r.branch)
       branches.set(r.branch, remote === "present" || local === "present" ? "present" : remote === "absent" && local === "absent" ? "absent" : null)
     }
@@ -282,9 +286,10 @@ function pruneJudge(repo: string): (r: Reservation) => Verdict {
 function lookupNumbers(
   repo: string,
   target: Target,
+  env: RunOptions["env"],
 ): { ok: true; baseMax: Migration | null; baseFiles: Migration[]; open: { branch: string; migrations: Migration[] }[] } | { ok: false; error: string } {
   const { base, module, numberOf } = target
-  const fetched = git(repo, ["fetch", "--quiet", "origin", base])
+  const fetched = git(repo, ["fetch", "--quiet", "origin", base], { env })
   if (fetched.code !== 0) return { ok: false, error: `origin ${base} 를 받지 못했다(종료 코드 ${fetched.code}): ${fetched.stderr}` }
   let baseMax: Migration | null = null
   const baseFiles: Migration[] = []
@@ -306,7 +311,7 @@ function lookupNumbers(
   const open: { branch: string; migrations: Migration[] }[] = []
   const slug = { current: null as { slug: string; host: string } | null }
   for (const row of got.data.filter(isObject)) {
-    const read = completePullFiles(repo, row, slug)
+    const read = completePullFiles(repo, row, slug, env)
     if (!read.ok) return read
     // 브랜치를 모르는 행은 다른 브랜치로 센다. 빼는 것보다 피하는 쪽이 겹치지 않는다
     open.push({
@@ -612,7 +617,8 @@ async function lookup(argv: string[]): Promise<number> {
 
   // 1. 잠금 밖의 조회. 예약하면 그 종류의 파일만, --prune 이면 두 파일을 본다(머리 주석의 「예약 파일」)
   const stores = target ? [storeOf(target.kind)] : STORES
-  const judge = pruneJudge(repo)
+  const env = callerGitSshEnv(repo, process.cwd())
+  const judge = pruneJudge(repo, env)
   const verdicts = new Map<string, Verdict>()
   for (const store of stores) {
     let first
@@ -623,7 +629,7 @@ async function lookup(argv: string[]): Promise<number> {
     }
     for (const r of first.list) verdicts.set(verdictKey(store, r), judge(r))
   }
-  const lookup = target ? lookupNumbers(repo, target) : null
+  const lookup = target ? lookupNumbers(repo, target, env) : null
   if (lookup && !lookup.ok) return lookupFail(lookup.error)
 
   // 2. 잠금

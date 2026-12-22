@@ -42,6 +42,8 @@ import type { FireContext } from "../coordinator/events.ts"
 import { loadConfig } from "../config.ts"
 import { contractSettings, mergeContracts, onlyContracts } from "./contract-merge.ts"
 import { conflicts, git } from "../git.ts"
+import { oneLine } from "../output.ts"
+import type { RunOptions } from "../proc.ts"
 import { github, jsonResult } from "../github/port.ts"
 import { makeParent, pathOf } from "../paths.ts"
 import { LIVE_DISPATCH } from "../worker/workers.ts"
@@ -67,8 +69,9 @@ const PR_FIELDS = "number,title,headRefName,headRefOid,isCrossRepository,isDraft
 export const ORPHAN = "orphan"
 
 // origin 을 받고 origin/<base> 의 SHA 를 낸다.
-export function baseHead(repo: string, base: string): { ok: true; sha: string } | Failure {
-  if (git(repo, ["fetch", "-q", "origin"]).code !== 0) return { ok: false, error: "git fetch origin 실패" }
+export function baseHead(repo: string, base: string, env?: RunOptions["env"]): { ok: true; sha: string } | Failure {
+  const fetched = git(repo, ["fetch", "-q", "origin"], { env })
+  if (fetched.code !== 0) return { ok: false, error: `git fetch origin 실패: ${oneLine(fetched.stderr) || `종료 코드 ${fetched.code}`}` }
   const done = git(repo, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${base}`])
   const sha = done.stdout.trim()
   if (done.code !== 0 || !sha) return { ok: false, error: `origin/${base} 가 없다` }
@@ -77,11 +80,11 @@ export function baseHead(repo: string, base: string): { ok: true; sha: string } 
 
 // PR HEAD 커밋을 로컬에 둔다. 이미 있으면 받지 않는다. cross repo PR 은 refs/pull/<번호>/head 를, 아니면 headRefName 을 origin 에서 받는다.
 // 받은 뒤에도 그 커밋이 없으면 ok: false 다.
-export function fetchPrHead(repo: string, pr: Pick<OpenPr, "number" | "headRefName" | "headRefOid" | "isCrossRepository">): { ok: true } | Failure {
+export function fetchPrHead(repo: string, pr: Pick<OpenPr, "number" | "headRefName" | "headRefOid" | "isCrossRepository">, env?: RunOptions["env"]): { ok: true } | Failure {
   const has = () => git(repo, ["cat-file", "-e", `${pr.headRefOid}^{commit}`]).code === 0
   if (has()) return { ok: true }
   const ref = pr.isCrossRepository ? `refs/pull/${pr.number}/head` : pr.headRefName
-  const done = git(repo, ["fetch", "-q", "origin", ref])
+  const done = git(repo, ["fetch", "-q", "origin", ref], { env })
   if (has()) return { ok: true }
   const why = done.code !== 0 ? `: ${done.stderr.trim() || `종료 코드 ${done.code}`}` : ""
   return { ok: false, error: `#${pr.number} 의 HEAD ${pr.headRefOid} 를 받지 못했다(origin ${ref})${why}` }
