@@ -59,20 +59,14 @@ Node 24 이상이 필요하다. 검사기는 Node 내장 모듈만 쓴다.
 금지어를 품은 고유명사가 있는 저장소는 `.claude/korean-check-allow.txt` 에 한 줄에 하나씩 적는다.
 검사기는 그 문자열 안의 발견을 건너뛰고, 문자열 밖의 금지어는 그대로 잡는다.
 
-### 링크 설치
+### 전역 링크
 
-스킬을 글로벌 스킬 디렉터리에 심링크한다. `$CHECKOUT` 은 이 저장소를 체크아웃한 경로다.
-
-```bash
-ln -sfn "$CHECKOUT"/korean-check ~/.claude/skills/korean-check
-```
-
-편집 훅에서 부르려면 검사기 둘도 함께 건다.
+`~/.claude/scripts/` 에서 검사기를 부르려면 둘을 심링크한다. `$CHECKOUT` 은 이 저장소를 체크아웃한 경로다.
 심링크로 걸면 스킬을 고칠 때 훅 설정을 다시 손대지 않는다.
 
 ```bash
-ln -sfn "$CHECKOUT"/korean-check/scripts/korean-style-check.ts ~/.claude/scripts/korean-style-check.ts
-ln -sfn "$CHECKOUT"/korean-check/scripts/check-readability.ts ~/.claude/scripts/check-readability.ts
+ln -sfn "$CHECKOUT"/export-only-skills/korean-check/scripts/korean-style-check.ts ~/.claude/scripts/korean-style-check.ts
+ln -sfn "$CHECKOUT"/export-only-skills/korean-check/scripts/check-readability.ts ~/.claude/scripts/check-readability.ts
 ```
 
 `korean-style-check.ts` 는 심링크를 실체까지 따라가 매핑 표를 찾는다.
@@ -83,7 +77,7 @@ ln -sfn "$CHECKOUT"/korean-check/scripts/check-readability.ts ~/.claude/scripts/
 그러면 스킬이 발동하지 않아도 판정 기준이 올라온다.
 
 ```bash
-ln -sfn "$CHECKOUT"/korean-check/references/korean-style.md ~/.claude/rules/korean-style.md
+ln -sfn "$CHECKOUT"/export-only-skills/korean-check/references/korean-style.md ~/.claude/rules/korean-style.md
 ```
 
 **`korean-style.md` 하나만 건다.** 어휘와 문장 구성, 짧은 글 규칙은 채팅 답변에도 적용되므로 항상 로드되어야 한다.
@@ -94,7 +88,7 @@ ln -sfn "$CHECKOUT"/korean-check/references/korean-style.md ~/.claude/rules/kore
 
 플러그인에 편집 훅이 들어 있으면 이미 걸려 있다. 아래 설정을 더하지 않는다. 함께 걸면 같은 알림이 두 번 온다.
 
-링크 설치만 쓰면 Claude Code 의 `~/.claude/settings.json` 의 `hooks` 에 아래를 넣는다.
+플러그인에 편집 훅이 들어 있지 않으면 위 검사기 링크를 걸고 Claude Code 의 `~/.claude/settings.json` 의 `hooks` 에 아래를 넣는다.
 `korean-style-check.ts --hook` 하나가 금지어와 가독성 검사(낫표, 가운뎃점, 엠대시, 물결표)를 함께 돌린다. 예전처럼 `check-readability.ts --hook` 을 따로 걸면 가독성 발견이 두 번 온다.
 
 ```json
