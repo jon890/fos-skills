@@ -467,6 +467,10 @@ async function joinQueue(wrapper: Wrapper, pr: PrArg): Promise<number> {
 
 // 테스트는 withLaunch 로 머지 큐 실행과 마무리 띄우기를 바꿔 같은 프로세스에서 부른다
 export async function main(argv: string[]): Promise<number> {
+  if (argv[0] === "--help" || argv[0] === "-h") {
+    out(usageText())
+    return 0
+  }
   let parsed: ReturnType<typeof splitArgs>
   try {
     parsed = splitArgs(argv)

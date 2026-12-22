@@ -1,0 +1,56 @@
+// `--help` 가 어느 명령에서나 0 으로 끝나는지 진입점 main 을 함수로 불러 본다. 스크립트 자식은 띄우지 않고 받은 인자만 기록한다.
+import assert from "node:assert/strict"
+import { dirname, join } from "node:path"
+import { describe, test } from "node:test"
+import { fileURLToPath } from "node:url"
+import { main } from "../../bin/orch.ts"
+import { inProcess } from "../helpers/in-process.ts"
+
+const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), "../../scripts")
+
+async function help(argv: string[]) {
+  const started: string[][] = []
+  const r = await inProcess(
+    () =>
+      main(argv, async (_file, args) => {
+        started.push(args)
+        return 0
+      }),
+    { env: { ORCH_SCRIPTS_DIR: SCRIPTS } },
+  )
+  return { ...r, started }
+}
+
+describe("명령 도움말 진입", () => {
+  test("cleanup 의 --help 와 -h 는 스크립트를 띄우지 않고 표준 출력에 도움말을 낸다", async () => {
+    for (const argv of [
+      ["cleanup", "sweep", "--help"],
+      ["cleanup", "worktree", "-h"],
+      ["cleanup", "handoff", "--help"],
+    ]) {
+      const r = await help(argv)
+      assert.equal(r.code, 0, r.stderr)
+      assert.ok(r.stdout.includes(`사용법: orch ${argv[0]} ${argv[1]}`), r.stdout)
+      assert.deepEqual(r.started, [])
+    }
+  })
+
+  test("위치 인자가 필수인 명령도 -h 를 --help 로 바꿔 스크립트에 넘긴다", async () => {
+    const r = await help(["worker", "screen", "-h"])
+    assert.equal(r.code, 0, r.stderr)
+    assert.deepEqual(r.started, [["--state", "--help"]])
+  })
+
+  test("스크립트가 --help 를 받지 못하는 config 는 사용법을 내고 0 으로 끝난다", async () => {
+    const r = await help(["config", "show", "--help"])
+    assert.equal(r.code, 0, r.stderr)
+    assert.match(r.stdout, /^사용법: orch config show/)
+    assert.deepEqual(r.started, [])
+  })
+
+  test("은퇴한 명령의 --help 는 지금처럼 대신 쓸 것을 안내하고 2 로 끝난다", async () => {
+    const r = await help(["queue", "ready", "--help"])
+    assert.equal(r.code, 2)
+    assert.match(r.stderr, /Ready/)
+  })
+})
