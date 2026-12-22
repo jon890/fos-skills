@@ -290,8 +290,8 @@ describe("spec-lint 검사", () => {
 
   test("「전환」 경고(막지 않는 발견)는 거부 근거로 세지 않고, 막는 「전환」 만 --lint-ack 을 막는다", async () => {
     const warning: Finding = { kind: "전환", blocking: false, file: "a.md", line: 1, text: "줄 형식 지시서는 계속 읽는다" }
-    assert.equal(unackableRefusal([blocking("겹침", "x", 3), warning], "이유"), null)
-    assert.match(unackableRefusal([blocking("전환", "처음 띄우는 지시서")], null) ?? "", /orch spec migrate/)
+    assert.equal(unackableRefusal([blocking("겹침", "x", 3), warning], "이유", false), null)
+    assert.match(unackableRefusal([blocking("전환", "처음 띄우는 지시서")], null, false) ?? "", /orch spec migrate/)
   })
 
   test("launch 가 보이는 spec-lint 줄은 막는 발견과 띄우는 지시서만 남기고 나머지는 한 줄로 묶는다", async () => {
@@ -321,8 +321,9 @@ describe("spec-lint 검사", () => {
 
   test("「보드」 경고(id 뒤 설명)는 --lint-ack 을 막지 않고, 막는 「보드」 발견만 막는다", async () => {
     const note: Finding = { kind: "보드", blocking: false, file: "a.md", line: 2, text: "id 뒤 설명" }
-    assert.equal(unackableRefusal([blocking("겹침", "x", 3), note], "이유"), null)
-    assert.match(unackableRefusal([blocking("보드", "못 찾음"), note], "이유") ?? "", /보드 항목을 정하지 못한 지시서.*\(받은 --lint-ack: 이유\)/)
+    assert.equal(unackableRefusal([blocking("겹침", "x", 3), note], "이유", false), null)
+    assert.match(unackableRefusal([blocking("보드", "못 찾음"), note], "이유", false) ?? "", /`보드 항목 id: <id>`.*\(받은 --lint-ack: 이유\)/)
+    assert.match(unackableRefusal([blocking("보드", "못 찾음"), note], null, true) ?? "", /`board\.id`.*`board\.new: true`.*`board\.none`/)
   })
 
   test("이유가 빈 --lint-ack 은 사용법 오류다", async () => {

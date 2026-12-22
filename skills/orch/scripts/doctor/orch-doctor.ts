@@ -860,7 +860,7 @@ export function distributeLines(repo: string): string[] {
 // 머리 주석의 UNATTENDED, UNATTENDED-NO-WORDS
 export function unattendedLines(): string[] {
   if (!unattended()) return []
-  const lines = ["UNATTENDED 이 머신은 사람이 없는 인스턴스다. 사용자 결정 질문이 생기면 skills/orch/references/unattended.md 대로 넘긴 맥으로 되돌린다"]
+  const lines = ["UNATTENDED 이 머신은 사람이 없는 인스턴스다. 사용자 결정 질문은 skills/orch/references/unattended.md 에 따라 orch relay ask 로 기능을 넘긴 인스턴스에 전한다"]
   if (readListedWords().length === 0)
     lines.push(`UNATTENDED-NO-WORDS ${privateWordsPath()}`, "  비공개 낱말 목록이 없어 되돌림의 push 와 인계 요약, 이슈 만들기를 하지 않는다. 넘긴 맥의 목록과 같은 내용으로 둔다")
   return lines

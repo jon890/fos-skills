@@ -77,9 +77,9 @@
   - 돌리지 못하면 이유를 준비됨의 `--body` 에 적는다.
 - PR 리뷰는 `review-fix` 로 반영하고, 그 스킬의 `skills/review-fix/references/finish.md` 에 있는 재리뷰 절에 따라 요청과 결과 확인을 마친다. <!-- orch-rule: review-once -->
   - 리뷰 지적은 회차와 등급에 관계없이 모두 검토하고, 가능한 범위에서 이 PR 에 반영한다(사용자 결정 2026-12-18). 근거 회신으로 스레드를 닫는 것은 지적의 사실이 틀렸거나, 그 지적이 이미 정한 다른 결정과 부딪칠 때뿐이다. 다음 작업으로 미룬다는 회신으로 스레드를 닫지 않는다. 기준은 `skills/review-fix/references/severity.md` 가 정한다.
-  - P1 이나 P2 를 고쳐 push 하면 새 HEAD 에서 재리뷰를 받는다. 재리뷰에서 P1, P2 가 또 나오면 고치고 다시 받는다. 문서만 바꾼 PR(바뀐 파일이 모두 Markdown)과 loop none 작은 고침 PR 도 같다. P3 이하만 고쳐 push 한 경우에는 재리뷰를 다시 요청하지 않는다.
+  - P0, P1, P2 지적을 고쳐 push 하면 새 HEAD 에서 재리뷰를 받는다. 재리뷰에서 같은 등급의 지적이 또 나오면 고치고 다시 받는다. 문서만 바꾼 PR(바뀐 파일이 모두 Markdown)과 loop none 작은 고침 PR 도 같다. P3 이하만 고쳐 push 한 경우에는 재리뷰를 다시 요청하지 않는다.
   - 재리뷰의 기본 범위는 앞 지적의 반영 여부와 그 뒤 바뀐 줄이다. 재리뷰를 요청하는 댓글에도 이 범위를 적는다. 전체를 다시 보는 재리뷰는 코디네이터가 지시서에 고를 때만 한다.
-  - 재리뷰 회차는 믿는 봇 영수증이 가리키는 서로 다른 커밋 수이고 상한은 `queue.auto_review.max_rounds`(기본 5, 첫 리뷰 포함)다. 상한에 이르면 `orch queue review-request` 가 `REVIEW-CAP` 으로 요청을 막고, 마지막 회차에 새 지적이 있으면 고치지 않고 코디네이터에게 넘긴다. 상한 뒤 판단은 worker가 스스로 정하지 않는다. 코디네이터 답이 없으면 기다린다. 단, `orch config get queue.auto_review.on_cap` 이 `coordinator` 면 그 지적을 고치고 스레드를 해결한다. 재리뷰는 요청하지 않고, `orch queue gate` 가 `코디네이터 확인 필요` 로 멈추면 그 줄을 `orch worker report --body` 로 보낸다. 확인 댓글은 코디네이터가 단다.
+  - 재리뷰 회차는 믿는 봇 영수증이 가리키는 서로 다른 커밋 수이고 상한은 `queue.auto_review.max_rounds`(기본 5, 첫 리뷰 포함)다. 상한에 이르면 `orch queue review-request` 가 `REVIEW-CAP` 으로 요청을 막고, 마지막 회차에 새 지적이 있으면 고치지 않고 코디네이터에게 넘긴다. 상한 뒤 판단은 worker가 스스로 정하지 않는다. 코디네이터 답이 없으면 기다린다. 단, `orch config get queue.auto_review.on_cap` 이 `coordinator` 면 그 지적을 고치고 스레드를 해결한다. 재리뷰는 요청하지 않고, `orch queue gate` 가 `코디네이터 확인 필요` 로 멈추면 `orch worker report --ready <PR> --body "<그 줄>"` 로 알린다. 확인 댓글은 코디네이터가 단다.
   - 회신 기준은 `skills/orch/references/replying.md` 를 따른다.
   - 스레드 회신과 해결은 `orch pr reply --pr <PR> <회신 map> [--resolve --fix-commit <SHA>]` 로 한다. 워크트리 권한 설정이 이 명령을 허용해 `gh api` 를 직접 부를 때처럼 권한 검사에 막히지 않는다.
   - 사실이 틀리거나 이미 정한 결정과 부딪쳐 고치지 않고 닫는 스레드는 그 근거를 회신 본문에 적고 `--resolve --no-fix` 로 닫는다. 고친 스레드와 map 을 나눠 따로 부른다.
@@ -100,8 +100,8 @@
 ### 안전과 권한
 
 - 원격 명령은 `orch config get worker.readonly_tools` 에 나온 도구의 읽기 전용 호출만 직접 한다. <!-- orch-rule: coordinator-commands -->
-  - 이 규칙은 ssh 같은 서버 원격 명령에만 쓴다. GitHub 의 push, PR, 리뷰 회신, 댓글은 `허락:` 줄이 정한다.
-  - 목록 밖 서버 원격 명령, 서버 쓰기, auto mode 가 막을 수 있는 대량 삭제는 `허락:` 줄에 있어도 `orch worker ask` 로 맡긴다.
+  - 이 규칙은 ssh 같은 서버 원격 명령에만 쓴다. GitHub 의 push, PR, 리뷰 회신, 댓글은 `permissions`(기존 줄 형식은 `허락:`)가 정한다.
+  - 목록 밖 서버 원격 명령, 서버 쓰기, auto mode 가 막을 수 있는 대량 삭제는 지시서에 요청이 있어도 `orch worker ask` 로 맡긴다.
 - 삭제처럼 되돌리기 어려운 쓰기는 하위 에이전트에 맡기지 않고 본체가 한다. <!-- orch-rule: no-delegated-delete -->
 - 권한 확인 창이나 거부로 막히면 우회하지 말고 ask 로 알린다. <!-- orch-rule: permission-denied -->
   - 터미널에만 적고 기다리지 않는다.
@@ -181,6 +181,7 @@
    - `gh pr create` 나 `orch pr reply` 가 거부되거나, 지금 실행의 지시가 GitHub 게시를 막는다고 판단될 때다.
    - 회신이면 스레드 id 와 회신 파일 경로를 보낸다. 코디네이터가 그 파일로 연다.
 5. 리뷰 지적 처리를 마치고 `orch queue gate` 가 `GATE-OK` 로 통과하면 `orch worker report --ready <PR 번호>` 로 `준비됨 #<PR 번호>, head <40자리 SHA>` 를 보낸다. <!-- orch-rule: ready-status -->
+   - 재리뷰 상한 정책이 `coordinator` 이고 `코디네이터 확인 필요` 가 남았으면 위 `review-once` 규칙대로 `--ready` 에 사유를 붙여 보고한다.
    - 이 명령은 `merge_ready` 메일로 코디네이터를 깨운다.
    - status 로 보내지 않는다. Orca 가 진행 메모로만 남겨 코디네이터가 깨어나지 않는다.
    - `PASSIVE` 와 4 로 끝나면 같은 줄을 `orch worker ask` 로 보낸다.
@@ -222,15 +223,13 @@
   - 두 스킬은 사용자와 대화하는 세션을 전제로 하지만 worker 는 사용자에게 묻지 못한다.
   - 기술 판단은 권장안으로 진행하고, ask 대상만 `worker-ask` 로 묻는다.
   - `AskUserQuestion` 은 쓰지 않는다.
-- 루프를 쓰면 첫 절 앞에 `skills/orch/references/spec-writing.md` 의 "기능 단계"를 적는다. <!-- orch-rule: feature-stage-section -->
-- 지시서 머리에 `보드 항목 id:` 가 없으면 띄우기가 `skills/orch/references/spec-writing.md` 의 "붙일 보드 항목"을 찾는다. 찾지 못하면 머리에 아래 세 줄 가운데 하나를 적어야 띄운다. `--lint-ack` 으로는 넘기지 못한다. <!-- orch-rule: board-item -->
-  - `보드 항목 id: <id>`: 그 항목에 붙인다.
-  - `보드 항목: 새로`: 새 항목을 만든다.
-  - `보드 항목 없음: <이유>`: 보드 항목 없이 띄운다.
-- 지시서 "할 일" 첫 줄이 `루프를 쓴다(스펙: <경로>)` 면 확인된 스펙으로 보고 technical-design 을 거쳐 plan 으로 간다. <!-- orch-rule: loop-with-spec -->
+- 루프를 쓰는 지시서는 `loop.stages` 에서 맡은 단계를 확인한다(기존 줄 형식은 `기능 단계:`). 지시서 형식은 `skills/orch/references/spec-writing.md` 를 따른다. <!-- orch-rule: feature-stage-section -->
+- 맡은 보드 항목은 지시서의 `board.id` 에서 확인한다(기존 줄 형식은 `보드 항목 id:`). <!-- orch-rule: board-item -->
+- 프론트매터에 `loop.spec` 이 있으면 확인된 스펙으로 보고 technical-design 을 거쳐 plan 으로 간다. <!-- orch-rule: loop-with-spec -->
+  - 기존 줄 형식 지시서의 루프 선택은 `## 할 일` 아래 첫 줄에서 확인한다.
   - 기존 설계가 있으면 그 유효성과 독립 검토를 확인한다.
-  - `루프를 쓴다(스펙: 새로 쓴다)` 면 spec 인터뷰부터 하고, 사용자가 확인하기 전에는 plan 과 구현을 하지 않는다.
-- 지시서 "할 일" 첫 줄이 `루프 없이: <이유>` 면 spec 과 plan 없이 바로 구현한다. <!-- orch-rule: loop-none -->
+  - `loop.new: true` 면 spec 인터뷰부터 하고, 사용자가 확인하기 전에는 plan 과 구현을 하지 않는다.
+- `loop.none` 이 있으면 spec 과 plan 없이 바로 구현한다. <!-- orch-rule: loop-none -->
   - 제품·도메인 의미와 계약을 바꾸지 않는 버그 수정, 정리·삭제, 설정 값 조정 같은 작은 일이다.
   - PR 본문에 확인한 방법과 결과, 필요한 독립 검토를 적는다.
   - 사용자 동작·권한·데이터 보존을 바꾸는 선택이 생기면 그 결정만 `--decision` 으로 묻는다.

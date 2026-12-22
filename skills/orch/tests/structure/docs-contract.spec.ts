@@ -31,17 +31,7 @@ test("자동 진행 표시와 거절 이유, 코디네이터의 다음 단계 �
   ])
     assert.ok(featureLoop.includes(word), word)
   const reply = section(read("references", "replying.md"), "## 다음 단계 이어 가기").join("\n")
-  for (const word of [
-    "STEP-READY auto",
-    "STEP-READY ask",
-    "orch board auto-check",
-    "다음 단계 자동 진행:",
-    "보드 항목 id:",
-    "board.auto_advance",
-    "WORKER-LIMITED",
-    "--on",
-    ...Object.values(ADVANCE_REASONS),
-  ])
+  for (const word of ["STEP-READY auto", "STEP-READY ask", "orch board auto-check", "다음 단계 자동 진행:", "board.id", "board.step", "board.auto_advance", "--on", ...Object.values(ADVANCE_REASONS)])
     assert.ok(reply.includes(word), word)
   const waiting = read("references", "waiting.md")
   for (const word of ["STEP-READY auto", "STEP-READY ask", "다음 단계 이어 가기"]) assert.ok(waiting.includes(word), word)

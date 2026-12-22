@@ -7,7 +7,7 @@
 - **diff 검증은 `준비됨 #PR, head SHA` 보고를 받은 때 한다.** PR 을 여는 일에서 `worker_done` 은 머지 뒤에 오므로 그때는 머지 결과를 대조한다. PR 을 열지 않는 예외는 [`spec-writing.md`](spec-writing.md) 의 「넣을 것」 이 정한다.
 - `worker_done` 을 확인 처리하기 전에 지시서의 완료 기준을 git 으로 대조한다. 커밋 목록, 미커밋 변경, 원격 브랜치 HEAD 다.
   어긋나면 그 보고는 완료가 아니다. 해제하지 않고 아래 「완료 전에 온 worker_done」 을 따른다
-- push 한 원격 브랜치가 지시서의 `브랜치:` 값과 같은지 아래 명령으로 본다(`MATCH`/`MISMATCH` 판정은 `make-worktree.ts` 머리 주석이 소유한다).
+- push 한 원격 브랜치가 지시서의 `branch` 값과 같은지 아래 명령으로 본다(`MATCH`/`MISMATCH` 판정은 `make-worktree.ts` 머리 주석이 소유한다).
   다른 이름으로 올렸으면 PR 과 정리 스크립트가 그 브랜치를 찾지 못한다. 지시서 이름으로 다시 push 하게 하고, 잘못 만든 원격 브랜치는 지우게 한다
 
 ```bash
@@ -89,12 +89,12 @@ PR 준비 보고가 필요 없는 dispatch 는 알리지 않는다. 제외 기�
 판단은 터미널과 git 으로 한다.
 
 1. `worker-show --dispatch "$DISPATCH_ID"` 의 `terminal.title` 이 `Working` 이면 해제하지 않고 기다린다. 커밋 목록과 원격 HEAD 가 바뀌는지 본다
-2. 제목이 `Ready` 인데 완료 기준에 못 미치면 같은 터미널에 남은 일을 새 dispatch 로 준다
+2. 제목이 `Ready` 이고 `DONE-RETURNED` 가 왔으면 이어 맡은 worker 를 기다린다. `DONE-SUSPECT` 에서 처음 지시서로 충분하면 `orch worker continue --dispatch "$DISPATCH_ID"` 로 이어 맡긴다
 
-`$SPEC_FILE` 은 남은 일만 적은 지시서다. `send-to-worker` 가 끝난 dispatch 의 남은 터미널에 새 Task 로 띄운다.
+할 일이 바뀌면 남은 일만 새 지시서 `$SPEC_FILE` 에 적어 아래처럼 보낸다. `send-to-worker` 가 끝난 dispatch 의 남은 터미널에 새 Task 로 띄운다.
 
 ```bash
-orch worker send --dispatch "$DISPATCH_ID" --body "남은 일" --spec "$SPEC_FILE"
+orch worker send --dispatch "$DISPATCH_ID" --spec "$SPEC_FILE"
 ```
 
 기능 PR 은 PR 본문에 적은 verify 결과(현재 HEAD 의 인수 검증, 문서 대조, 독립 리뷰)를 실제 증거와 대조한다. 머지 전 검사는 이 글을 읽지 않는다. PR 자동 리뷰가 대기면 PR 은 열 수 있지만 머지하지 않는다. 기능 완료와 배포 뒤 확인의 판단은 [기능 검증과 완료](feature-loop.md#기능-검증과-완료)를 따른다.

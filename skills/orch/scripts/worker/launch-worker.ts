@@ -4,7 +4,7 @@
 //     launch-worker.ts --spec FILE (--repo DIR --name NAME | --worktree DIR | --repo DIR --task ID)
 //         [--task ID [--retry-of DISPATCH] [--preflight]] [--base BRANCH] [--resume-remote] [--run ID] [--watch SEC] [--lint-ack REASON] [--dirty-ack REASON] [--grade-ack REASON] -- WORKER_ARGS...
 //
-//     --spec           지시서. spec-line 으로 첫 지시 줄을 만든다. `허락:` 줄이 없으면 거부한다.
+//     --spec           지시서. spec-line 으로 첫 지시 줄을 만든다. 허락 범위(`permissions`, 기존 줄 형식은 `허락:`)가 없으면 거부한다.
 //                      `worker 선택:` 줄(형식은 lib/spec/spec.ts 의 selectionsOf)이 없거나 빠진 요소가 있거나, 그 줄의 에이전트, 모델, effort 가
 //                      WORKER_ARGS 의 --agent, --model, --effort 와 다르면 거부한다. effort `기본` 은 옵션을 주지 않는다.
 //                      --terminal 도 선택 정책은 검사한다. --lint-ack 으로 넘길 수 없다.
@@ -87,7 +87,7 @@
 //        새 워크트리면 origin/<base>, --resume-remote 면 --spec-ref origin/<지시서 브랜치>, --worktree 면 --spec-root <그 워크트리> 다.
 //        첫 줄 검사(spec-lint 의 「루프」)에 걸려도 같은 5 다. 확인받은 스펙 없이 기능 worker 를 띄우지 않게 한다
 //        지시서에 보드 항목 id 가 없는데 붙일 항목을 찾지 못해도(spec-lint 의 「보드」) 같은 5 다. --worktree 면 그 워크트리를 --worktree 로 넘긴다
-//        「보드」 발견은 --lint-ack 이 있어도 5 로 멈춘다. 넘기면 워크트리 이름으로 따로 항목이 생겨, 지시서 머리의 `보드 항목 id:`, `보드 항목: 새로`, `보드 항목 없음: <이유>` 가운데 하나로 고친다
+//        「보드」 발견은 --lint-ack 이 있어도 5 로 멈춘다. 지시서 형식에 맞게 보드 항목을 명시하고 다시 띄운다.
 //        저장소 설정 worker.require_frontmatter 를 켠 뒤 처음 띄우는 줄 형식 지시서(spec-lint 의 「전환」 막을 발견)도 --lint-ack 으로 넘기지 못하고 5 다
 //        「원격」 발견도 --lint-ack 으로 넘기지 못하고 5 로 멈춘다.
 //        spec-lint 에 앞서 스냅샷에서 그 행의 공동 1등을 읽어 검사에 넘긴다. 원격 띄우기는 추천 안내를 생략한다.
@@ -703,11 +703,13 @@ export function lintLaunchLines(findings: Finding[], specPath: string): string {
 }
 
 // --lint-ack 으로도 넘기지 못하는 막을 발견의 종류와 거부 글. 머리 주석의 「1-1」. 앞의 것부터 본다
-const UNACKABLE: [kind: string, refusal: (ack: string | null) => string][] = [
+const UNACKABLE: [kind: string, refusal: (ack: string | null, yaml: boolean) => string][] = [
   [
     "보드",
-    (ack) =>
-      `거부: 보드 항목을 정하지 못한 지시서는 --lint-ack 으로도 넘기지 못한다. 넘기면 워크트리 이름으로 따로 항목이 생긴다. 지시서 머리에 \`보드 항목 id: <id>\`, \`보드 항목: 새로\`, \`보드 항목 없음: <이유>\` 가운데 하나를 적는다${ack === null ? "" : `(받은 --lint-ack: ${ack})`}`,
+    (ack, yaml) => {
+      const fields = yaml ? "`board.id`, `board.new: true`, `board.none`" : "`보드 항목 id: <id>`, `보드 항목: 새로`, `보드 항목 없음: <이유>`"
+      return `거부: 보드 항목을 정하지 못한 지시서는 --lint-ack 으로도 넘기지 못한다. ${fields} 가운데 하나를 적는다${ack === null ? "" : ` (받은 --lint-ack: ${ack})`}`
+    },
   ],
   [
     "전환",
@@ -718,9 +720,9 @@ const UNACKABLE: [kind: string, refusal: (ack: string | null) => string][] = [
 ]
 
 // 넘기지 못하는 막을 발견이 있으면 그 거부 글, 없으면 null
-export function unackableRefusal(findings: Finding[], ack: string | null): string | null {
+export function unackableRefusal(findings: Finding[], ack: string | null, yaml: boolean): string | null {
   for (const [kind, refusal] of UNACKABLE) {
-    if (findings.some((f) => f.blocking && f.kind === kind)) return refusal(ack)
+    if (findings.some((f) => f.blocking && f.kind === kind)) return refusal(ack, yaml)
   }
   return null
 }
@@ -776,7 +778,14 @@ export function itemFinishRunning(repo: string, specPath: string, worktree: stri
 // spec-lint 로 이 지시서를 검사한다. 머리 주석의 「1-1」. 막으면 종료 코드, 통과하거나 넘기면 null 이다.
 // acked 는 --lint-ack 으로 넘긴 발견의 이유다. 넘길 발견이 없으면 null 이라 기록에 남지 않는다.
 // deferFinish 는 단계 불일치만 있고 같은 항목의 정리가 도는 때다. 발견 줄을 내지 않고 부르는 쪽이 대기열에 넣는다.
-function lintGate(a: Args, continuation: boolean, lint: SpecLint, allowFinishWait: boolean, recommendations: Worker[]): { stop: number | null; acked: string | null; deferFinish: boolean } {
+function lintGate(
+  a: Args,
+  continuation: boolean,
+  lint: SpecLint,
+  allowFinishWait: boolean,
+  recommendations: Worker[],
+  yaml: boolean,
+): { stop: number | null; acked: string | null; deferFinish: boolean } {
   const specPath = resolve(a.spec)
   const repo = a.repo || mainCheckout(realPath(a.worktree.replace(/^path:/, "")))
   const live = liveSpecPaths(a.run || null)
@@ -806,7 +815,7 @@ function lintGate(a: Args, continuation: boolean, lint: SpecLint, allowFinishWai
   const shown = lintLaunchLines(done.findings, specPath)
   if (shown) err(shown)
   if (done.problem) err(done.problem)
-  const refusal = unackableRefusal(done.findings, a.lintAck)
+  const refusal = unackableRefusal(done.findings, a.lintAck, yaml)
   if (refusal !== null) {
     err(refusal)
     return { stop: 5, acked: null, deferFinish: false }
@@ -842,7 +851,8 @@ export function fillSelectionDefaults(specPath: string, passthru: string[]): str
   if (!selection?.agent || !selection.model || !selection.effort) return null
   const filled = ["--agent", selection.agent, "--model", selection.model, ...(selection.effort === "기본" ? [] : ["--effort", selection.effort])]
   passthru.push(...filled)
-  return `지시서 ${selection.no}번 줄의 \`worker 선택:\` 값으로 띄운다: ${filled.join(" ")}`
+  const field = readSpecFrontmatter(text).format === "frontmatter" ? "`worker`" : "`worker 선택:`"
+  return `지시서 ${selection.no}번 줄의 ${field} 값으로 띄운다: ${filled.join(" ")}`
 }
 
 // 지시서의 worker 선택 줄과 WORKER_ARGS 를 대조한다. 머리 주석의 「0」. 어긋나면 거부 문구, 맞으면 null 이다.
@@ -1594,6 +1604,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   }
   let retryRepo = a.repo || process.cwd()
   const specExists = isFile(a.spec)
+  let yaml = false
   if (!a.task && !specExists) {
     err(missingSpecMessage(a.spec))
     return 1
@@ -1605,6 +1616,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       return 5
     }
     if (spec.format === "frontmatter") {
+      yaml = true
       const findings = specOutputPaths(spec)
       if (findings.length) {
         for (const { line, message } of findings) err(`${a.spec}:${line}: 작업 경로: ${message}`)
@@ -1804,7 +1816,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
 
   const recommendations = pin ? [] : snapshotTop(policyRow)
   const recommended = recommendations[0] ?? null
-  const gate = lintGate(a, continuation, lint, local && !a.preflight, recommendations)
+  const gate = lintGate(a, continuation, lint, local && !a.preflight, recommendations, yaml)
   if (gate.stop !== null) return gate.stop
   if (gate.deferFinish) {
     const queued = await deferLaunch(retryRepo, launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun))

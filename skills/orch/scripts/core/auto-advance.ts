@@ -44,7 +44,6 @@ export const ADVANCE_REASONS = {
   busy: "worker 나 열린 PR 이 있다",
   unknownBusy: "worker 나 PR 을 확인하지 못했다",
   launched: "이미 한 번 띄웠다",
-  limited: "사용 한도 알림 뒤 30분이 지나지 않았다",
   noEvidence: "근거가 없다",
   noSpec: "스펙 파일이 없다",
   unconfirmed: "스펙에 확인 줄이 없다",
@@ -58,7 +57,6 @@ export type AdvanceInput = {
   step: { number: number; mark: "auto" | "ask" | "wait" | null } | null
   busy: boolean | null
   launched: boolean
-  limited?: boolean
   evidence: Array<{ text: string; problem: string | null }>
 }
 export type AdvanceVerdict = { ok: true; number: number; evidence: string } | { ok: false; number: number | null; reason: string }
@@ -75,7 +73,6 @@ export function judgeAdvance(input: AdvanceInput): AdvanceVerdict {
   if (!input.evidence.length) return reject(ADVANCE_REASONS.noEvidence)
   const bad = input.evidence.find((row) => row.problem !== null)
   if (bad) return reject(bad.problem!)
-  if (input.limited) return reject(ADVANCE_REASONS.limited)
   return { ok: true, number: input.step.number, evidence: input.evidence.map((row) => row.text).join(", ") }
 }
 

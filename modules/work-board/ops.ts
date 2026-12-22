@@ -928,7 +928,7 @@ function warnMissingEvent(item: Item, id: string, number: number, text: string, 
   if (!pr || !MERGE_WORDS.test(body)) return
   warn(
     "missing-event",
-    `${id} 의 ${number} 번 단계 글에 #${pr[1]} 와 머지·배포·릴리스 낱말이 있지만 --event 가 없어 PR 이 머지돼도 자동으로 끝나지 않는다. 자동으로 끝내려면 --event "${pr[1]} merge" 처럼 사건을 준다(사건은 pr, merge, deploy, release)`,
+    `${id} 의 ${number} 번 단계 글에 #${pr[1]} 와 머지·배포·릴리스 낱말이 있지만 사건 꼬리표가 없다. 자동으로 끝내려면 orch board 에서는 --on "${pr[1]} merge", board.ts 에서는 --event "${pr[1]} merge" 를 쓴다(사건은 pr, merge, deploy, release)`,
   )
 }
 

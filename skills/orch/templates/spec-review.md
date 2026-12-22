@@ -47,7 +47,7 @@ permissions: [review-comment]
    ```
 
 5. 표 아래에 지적을 등급 순으로 쓴다. 지적마다 파일과 줄, 실패 시나리오, 고칠 방향을 적는다. P1, P2 는 차단이다.
-6. 결과 status 를 보낸다. 첫 줄은 아래 꼴이다. 앞에 다른 말을 붙이지 않는다.
+6. `worker_done` 본문 첫 줄에 아래 꼴로 판정을 적는다. 앞에 다른 말을 붙이지 않는다.
 
    ```text
    판정: 머지 가능, 차단 0건, 권장 2건
@@ -57,4 +57,4 @@ permissions: [review-comment]
 
 ## 완료 기준
 
-- PR #{{N}} 에 COMMENT 리뷰를 등록하고, 첫 줄이 `판정:` 으로 시작하는 결과 status 를 보낸다. 그 뒤 `worker_done` 을 보낸다. 리뷰 PR 은 이 worker 가 머지하지 않는다.
+- PR #{{N}} 에 COMMENT 리뷰를 등록하고, 첫 줄이 `판정:` 으로 시작하는 `worker_done` 을 보낸다. 리뷰 PR 은 이 worker 가 머지하지 않는다.

@@ -51,7 +51,7 @@
 //   step-add 는 이미 있는 번호와 done 항목을 거절한다. 두 동작은 결과 JSON 에 number 를 넣는다.
 //   step-add, set --detail, set --next 로 단계 줄이 progress 의 전체 값(N/M 의 M)보다 많아지면 progress 를 지우고 단계 줄로 센다(같은 set 이 --progress 를 주면 그 값을 따른다).
 //   step-edit, set 으로 stages 가 가리키는 단계 줄의 글이 바뀌면 stderr 로 경고한다.
-//   step-edit, step-add 의 글에 「#번호」 와 머지·배포·릴리스 낱말이 있는데 --event 도 꼬리표도 없으면 stderr 로 경고한다(자동으로 끝나지 않는다).
+//   step-edit, step-add 의 글에 「#번호」 와 머지·배포·릴리스 낱말이 있는데 --event 도 꼬리표도 없으면 stderr 로 사건 꼬리표를 안내한다.
 //   board.ts step-mark <id> <번호> <auto|ask|wait|plain> [<조건>] (번호 뒤의 자동 진행 표시만 바꾼다. plain 은 지운다)
 //   step-edit, step-add, detail-edit, detail-add 는 줄 규칙(hooks/line-rules.js)을 어기는 글을 거절한다: 본문 80자 초과, 확인·경과 기록 줄, 기다림 조건의 이유·계획. step-mark wait 의 조건도 같다.
 //   `남은 일:`, `중간 과정:` 줄과 set --detail, --next 의 통째 저장은 검사하지 않는다.

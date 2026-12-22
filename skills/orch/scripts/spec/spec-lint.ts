@@ -679,9 +679,8 @@ function readOverlay(path: string | null): { coordinator: string[]; owners: [str
 }
 
 // 제목 경고의 본문. 고르는 순서는 lib/board/board.ts 의 specTitle 이 소유한다
-const TITLE_HINT =
-  "`# ` 제목 줄도 `보드 항목 id:` 도 없다. 보드 항목 제목은 `# ` 제목 줄, `보드 항목 id` 의 기존 항목 제목, 업무 연결 줄의 제목, " +
-  "`## 목표` 첫 문장, id 순으로 고른다. 첫 줄 예: `# 보드 항목이 업무의 목적을 보이게 한다`"
+const titleHint = (idField: string) =>
+  `\`# \` 제목 줄도 ${idField} 도 없다. 보드 항목 제목은 제목 줄, 기존 항목 제목, 업무 연결 줄의 제목, ` + "`## 목표` 첫 문장, id 순으로 고른다. 첫 줄 예: `# 보드 항목이 업무의 목적을 보이게 한다`"
 
 // 지시서 머리에서 보드 항목을 정하는 세 줄. 붙일 항목을 찾지 못하면 이 가운데 하나가 있어야 띄운다(launch-worker 의 --lint-ack 으로 넘기지 못한다)
 const BOARD_HEADS = "`보드 항목 id: <id>`, `보드 항목: 새로`, `보드 항목 없음: <이유>`"
@@ -1139,6 +1138,9 @@ function featureStageErrors(spec: Spec): Draft[] {
 function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree: string): Draft[] {
   const { text, document } = spec
   if (reviewPrOfSpec(text) !== null || interimOf(text) !== null) return []
+  const yaml = document.format === "frontmatter"
+  const idField = yaml ? "`board.id`" : "`보드 항목 id:`"
+  const rowField = yaml ? "`board.pr_row`" : "`PR 줄:`"
   const board = (no: number, text: string) => draft(spec.name, no, "보드", text)
   const given = boardIdOf(text)
   const none = boardNoneOf(text)
@@ -1160,7 +1162,9 @@ function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree:
     const ids = new Set(items.map((item) => item?.id))
     const words = none.reason.match(/[\p{L}\p{M}\p{N}_/-]+(?:\.[\p{L}\p{M}\p{N}_/-]+)*/gu) ?? []
     const id = words.find((word) => ids.has(word))
-    return id ? [board(none.line, `\`보드 항목 없음:\` 이유에 기존 항목 ${id} 가 있다. 지시서 머리에 \`보드 항목 id: ${id}\` 를 적는다`)] : []
+    if (!id) return []
+    const fix = yaml ? `\`board.none\` 대신 \`board.id: ${id}\` 를 적는다` : `지시서 머리에 \`보드 항목 id: ${id}\` 를 적는다`
+    return [board(none.line, `${yaml ? "`board.none`" : "`보드 항목 없음:`"} 이유에 기존 항목 ${id} 가 있다. ${fix}`)]
   }
   const query = boardQuery(repoRoot, text, worktree ? basename(worktree) : "")
   const found = findBoardItem(items, { ...query, explicit: given?.id })
@@ -1169,12 +1173,16 @@ function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree:
     const other = items.find((item) => item.id === found.conflict)?.feature
     return [board(idLine, `항목 ${found.conflict} 는 다른 기능 폴더 ${other} 를 따라간다. 이 기능의 항목 id 를 적는다`)]
   }
-  if ("many" in found) return [board(1, `붙일 보드 항목이 둘 이상이다(${found.many.join(", ")}). 지시서 머리에 \`보드 항목 id: <id>\` 를 적는다`)]
+  if ("many" in found) {
+    const fix = yaml ? `${idField} 에 붙일 항목을 적는다` : "지시서 머리에 `보드 항목 id: <id>` 를 적는다"
+    return [board(1, `붙일 보드 항목이 둘 이상이다(${found.many.join(", ")}). ${fix}`)]
+  }
   if ("none" in found && !given) {
     const where = `브랜치 ${query.branch || "없음"}, 업무 ${query.ref ?? "없음"}, 기능 폴더 ${query.feature?.path ?? "없음"}`
     const like = similarItems(items, { title: text.match(/^#\s+(.+)$/m)?.[1], branch: query.branch, worktree: query.worktree })
     const hint = like.length > 0 ? `. 비슷한 열린 항목: ${like.map((item) => `${item.id}(${typeof item.title === "string" ? item.title : "제목 없음"})`).join(", ")}` : ""
-    return [board(1, `붙일 보드 항목을 찾지 못했다(${where}). 지시서 머리에 ${BOARD_HEADS} 가운데 하나를 적는다${hint}`)]
+    const fields = yaml ? "`board.id`, `board.new: true`, `board.none`" : `지시서 머리에 ${BOARD_HEADS}`
+    return [board(1, `붙일 보드 항목을 찾지 못했다(${where}). ${fields} 가운데 하나를 적는다${hint}`)]
   }
   const stages = featureStagesOf(text)
   const target = featureSpecOf(text)
@@ -1203,7 +1211,7 @@ function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree:
       .map((row) => `${row.number} ${row.name}`)
       .join(", ")
     const picked = rows.find((row) => String(row.number) === rowLine.text)
-    if (!/^[1-9]\d*$/.test(rowLine.text)) problems.push(board(rowLine.line, `\`PR 줄:\` 에는 PR 줄 번호 하나를 적는다: ${rowLine.text || "빈 값"}`))
+    if (!/^[1-9]\d*$/.test(rowLine.text)) problems.push(board(rowLine.line, `${rowField} 에는 PR 줄 번호 하나를 적는다: ${rowLine.text || "빈 값"}`))
     else if (rows.length === 0) problems.push(board(rowLine.line, `항목 ${id} 에 PR 줄이 없다. PR 줄은 PR 나눔 표가 있는 설계 PR 이 머지될 때 생긴다`))
     else if (!picked) problems.push(board(rowLine.line, `항목 ${id} 에 PR 줄 ${rowLine.text} 가 없다. 있는 줄: ${listed}`))
     else if (rowMerged(picked)) problems.push(board(rowLine.line, `항목 ${id} 의 PR 줄 ${rowLine.text} ${picked.name} 은 이미 머지됐다`))
@@ -1312,7 +1320,7 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
       }
     }
     if (!(document.format === "frontmatter" ? document.title || document.meta.board.id : spec.lines.some((line) => /^#\s+\S/.test(line) || field(line, "보드 항목 id") !== null))) {
-      warnings.push(draft(spec.name, 1, "제목", TITLE_HINT))
+      warnings.push(draft(spec.name, 1, "제목", titleHint(document.format === "frontmatter" ? "`board.id`" : "`보드 항목 id:`")))
     }
     spec.lines.forEach((line, index) => {
       const given = boardIdOfLine(line)
