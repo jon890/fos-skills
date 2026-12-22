@@ -2127,7 +2127,7 @@ describe("발견 목록(lintSpecs)", () => {
 
 describe("공동 1등 읽기", () => {
   const first = { agent: "codex", model: "gpt-6.2-sol", effort: "medium" }
-  const second = { agent: "claude", model: "claude-sonnet-5-5", effort: "high" }
+  const second = { agent: "claude", model: "claude-sonnet-5-6", effort: "high" }
   test("표에서 허용한 공동 1등 가운데 하나를 고르면 안내를 생략한다", () => {
     const file = spec("recommend-joint", "보드 항목 없음: 테스트")
     const old = readFileSync(file, "utf8").replace("impl-planned", "review")
@@ -2135,7 +2135,7 @@ describe("공동 1등 읽기", () => {
     const lookup = fixedRecommend([first, second])
     const prior = runInProcess(["--repo", repo, file], undefined, lookup)
     assert.equal(prior.code, 0, prior.stdout + prior.stderr)
-    assert.match(prior.stdout, /공동 1등.*gpt-6\.2-sol medium.*claude-sonnet-5-5 high/)
+    assert.match(prior.stdout, /공동 1등.*gpt-6\.2-sol medium.*claude-sonnet-5-6 high/)
     write(file, old.replace("gpt-6.1-sol", "gpt-6.2-sol"))
     assert.doesNotMatch(runInProcess(["--repo", repo, file], undefined, lookup).stdout, /추천:/)
   })
