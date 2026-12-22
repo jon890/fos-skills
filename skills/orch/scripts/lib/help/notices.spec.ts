@@ -42,6 +42,18 @@ test("고칠 CI 실패가 리뷰 한도와 섞여 worker 에게 가지 못했으
   }
 })
 
+test("worker 가 고칠 일은 살아 있는 worker 와 끝난 worker 에게 보내는 명령을 나눠 준다", () => {
+  for (const [kind, text] of [
+    ["CI-FAILED", "#7 test: 보내지 못했다(종료 코드 5)"],
+    ["QUEUE-CONFLICT", "7 update-branch 가 충돌로 실패했다"],
+    ["CONFLICT-ORPHAN", "7 worker 를 찾지 못했다"],
+  ]) {
+    const next = noticeNext(kind, text) ?? ""
+    assert.match(next, /살아 있으면 `orch worker send --dispatch <id> --no-reply --body /, kind)
+    assert.match(next, /끝났으면 `orch worker send --dispatch <id> --spec /, kind)
+  }
+})
+
 test("이슈를 항목에 붙이지 못했으면 새 이슈를 만들 수 있는 명령 대신 붙이는 명령을 준다", () => {
   assert.equal(noticeNext("ISSUE-ORPHAN", "item-a #3: 다시 띄우거나 orch board issue item-a --attach 로 붙인다") ?? "", "")
   assert.match(noticeNext("ISSUE-ATTACH-REFUSED", "item-a: 이슈가 닫혔다") ?? "", /orch board issue <항목> --attach <번호>/)

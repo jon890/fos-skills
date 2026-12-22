@@ -5,7 +5,7 @@
 import { nextAction } from "./next.ts"
 import type { NextRule } from "./next.ts"
 
-const FOLLOW_UP = "그 PR 의 worker 에게 후속 지시서를 보낸다(`orch worker send --dispatch <id> --spec <지시서>`)"
+const FOLLOW_UP = '그 PR 의 worker 에게 고칠 일을 보낸다. 살아 있으면 `orch worker send --dispatch <id> --no-reply --body "<고칠 일>"`, 끝났으면 `orch worker send --dispatch <id> --spec <지시서>`'
 const LOST =
   "워크트리에서 git status 와 git log 로 남은 커밋과 변경을 확인한다(변경은 버리지 않는다). 본문에 PID 가 있으면 그 PID 만 끈다. 그 뒤 `orch worker resume --dispatch <id>`, 이어지지 않으면 지시서에 이어서 할 일을 적고 `orch worker launch` 로 다시 띄운다"
 const STALLED_ITEM = '`orch board show <항목>` 과 `orch worker wait-list` 로 확인하고, worker 차례면 띄운다. 기다릴 일이면 `orch board step <항목> <번호> wait "<조건>"`, 사용자 몫이면 ask 로 바꾼다'
