@@ -22,6 +22,8 @@ import { mainCheckout } from "../lib/git.ts"
 import { real } from "../lib/fs.ts"
 import { canonicalModel } from "../core/model-names.ts"
 import { NO_TOKENS, recordCost, recordTokens } from "../core/task-cost.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { ROUTING_TASKS } from "../lib/help/tools.ts"
 
 const USAGE = "orch routing tasks [--repo DIR]... [--since YYYY-MM-DD] [--json]"
 const options = { repo: { type: "string", multiple: true }, since: { type: "string" }, json: { type: "boolean" }, help: { type: "boolean", short: "h" } } as const
@@ -33,11 +35,11 @@ export function main(argv: string[]): number {
     if (args.since && (!/^\d{4}-\d{2}-\d{2}$/.test(args.since) || !Number.isFinite(Date.parse(args.since)) || new Date(args.since).toISOString().slice(0, 10) !== args.since))
       throw new Error("--since 는 YYYY-MM-DD 날짜다")
   } catch (e) {
-    process.stderr.write(`${USAGE}\n${(e as Error).message}\n`)
+    process.stderr.write(`${USAGE}\n${(e as Error).message}\n다음: orch routing tasks --help 로 옵션을 확인한다\n`)
     return 2
   }
   if (args.help) {
-    process.stdout.write(`${USAGE}\n`)
+    process.stdout.write(`${renderHelp(ROUTING_TASKS)}\n`)
     return 0
   }
   const repos = [...new Set((args.repo ?? [process.cwd()]).map((repo) => mainCheckout(real(repo))))]
@@ -90,7 +92,7 @@ if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realp
   try {
     process.exitCode = main(process.argv.slice(2))
   } catch (e) {
-    process.stderr.write(`ROUTING-TASKS-FAIL ${(e as Error).message}\n`)
+    process.stderr.write(`ROUTING-TASKS-FAIL ${(e as Error).message}. 다음: 메시지가 가리키는 파일을 확인하고 다시 부른다\n`)
     process.exitCode = 1
   }
 }

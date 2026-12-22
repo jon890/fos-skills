@@ -3,8 +3,10 @@
 import { BOARD_HELP } from "./board.ts"
 import { HANDOFF, SWEEP, WORKTREE } from "./cleanup.ts"
 import * as config from "./config.ts"
+import * as doctor from "./doctor.ts"
 import type { HelpDoc } from "./format.ts"
 import * as queue from "./queue.ts"
+import * as tools from "./tools.ts"
 
 export { renderHelp } from "./format.ts"
 
@@ -27,37 +29,41 @@ export const HELP: Record<string, HelpDoc> = {
   "queue overlap": queue.OVERLAP,
   "queue reserve": queue.RESERVE,
   "queue reserve prune": queue.RESERVE_PRUNE,
+  doctor: doctor.DOCTOR,
+  "doctor migrate-hooks": doctor.MIGRATE_HOOKS,
+  "doctor gh-usage": doctor.GH_USAGE,
+  "doctor install-cli": doctor.INSTALL_CLI,
+  "doctor trust-hooks": doctor.TRUST_HOOKS,
+  "question close": tools.QUESTION_CLOSE,
+  init: tools.INIT,
+  "routing report": tools.ROUTING_REPORT,
+  "routing tasks": tools.ROUTING_TASKS,
+  "routing recommend": tools.ROUTING_RECOMMEND,
+  dashboard: tools.DASHBOARD,
+  "relay ask": tools.RELAY_ASK,
+  "relay close": tools.RELAY_CLOSE,
+  "relay answer": tools.RELAY_ANSWER,
+  "relay show": tools.RELAY_SHOW,
+  "relay status": tools.RELAY_STATUS,
+  "test-times record": tools.TEST_TIMES_RECORD,
+  "test-times top": tools.TEST_TIMES_TOP,
+  "test-times check": tools.TEST_TIMES_CHECK,
+  "distribute status": tools.DISTRIBUTE_STATUS,
+  "fragments sync": tools.FRAGMENTS_SYNC,
+  paths: tools.PATHS,
+  status: tools.STATUS,
+  "session wrapup": tools.SESSION_WRAPUP,
+  "ci log": tools.CI_LOG,
+  "pr reply": tools.PR_REPLY,
+  "worktree verify-add": tools.VERIFY_ADD,
+  "worktree verify-remove": tools.VERIFY_REMOVE,
+  "slot heavy": tools.SLOT_HEAVY,
+  "slot mem": tools.SLOT_MEM,
+  "slot docker": tools.SLOT_DOCKER,
 }
 
 // 아직 옮기지 않은 묶음. 줄이기만 한다. 새 묶음은 처음부터 HELP 에 글을 둔다
-export const UNMIGRATED_GROUPS = [
-  "wait",
-  "loop",
-  "question",
-  "worker",
-  "init",
-  "routing",
-  "dashboard",
-  "relay",
-  "request",
-  "feedback",
-  "followup",
-  "study",
-  "night",
-  "knowledge",
-  "test-times",
-  "distribute",
-  "spec",
-  "fragments",
-  "doctor",
-  "paths",
-  "status",
-  "session",
-  "ci",
-  "pr",
-  "worktree",
-  "slot",
-]
+export const UNMIGRATED_GROUPS = ["loop", "worker", "request", "feedback", "followup", "study", "night", "knowledge", "spec"]
 
 export function helpDoc(group: string, verb: string | null): HelpDoc | undefined {
   return HELP[verb === null ? group : `${group} ${verb}`]

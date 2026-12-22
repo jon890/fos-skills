@@ -5,6 +5,8 @@ import { describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { main } from "../../bin/orch.ts"
 import { inProcess } from "../helpers/in-process.ts"
+import { helpRequest } from "../../scripts/lib/commands.ts"
+import { HELP, renderHelp } from "../../scripts/lib/help/index.ts"
 
 const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), "../../scripts")
 
@@ -59,5 +61,19 @@ describe("명령 도움말 진입", () => {
     const r = await help(["queue", "ready", "--help"])
     assert.equal(r.code, 2)
     assert.match(r.stderr, /Ready/)
+  })
+
+  test("옮긴 모든 명령의 --help 는 스크립트를 띄우지 않고 자기 도움말을 내고 0 으로 끝난다", async () => {
+    for (const [name, doc] of Object.entries(HELP)) {
+      const r = await help([...name.split(" "), "--help"])
+      assert.equal(r.code, 0, `${name}: ${r.stderr}`)
+      assert.equal(r.stdout, `${renderHelp(doc)}\n`, name)
+      assert.deepEqual(r.started, [], name)
+    }
+  })
+
+  test("slot 의 `--` 뒤 --help 는 감싼 명령의 것이라 orch 도움말 요청으로 보지 않는다", () => {
+    for (const verb of ["heavy", "mem", "docker"]) assert.equal(helpRequest(["slot", verb, "--", "npm", "--help"]), null, verb)
+    assert.equal(helpRequest(["slot", "heavy", "--help"])?.command.verb, "heavy")
   })
 })

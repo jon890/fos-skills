@@ -26,6 +26,8 @@ import { locked } from "../lib/flock.ts"
 import { lockFile } from "../lib/distribution/handoff-records.ts"
 import { answerRelay, askRelay, closeRelay, noticeWorker, type Result } from "../lib/distribution/relay.ts"
 import { readRelay, readRelays, writeRelay } from "../lib/distribution/relay-records.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { next, RELAY_ANSWER, RELAY_ASK, RELAY_CLOSE, RELAY_NEXT, RELAY_SHOW, RELAY_STATUS } from "../lib/help/tools.ts"
 
 const USAGE = [
   "사용법: orch relay ask <항목> [--kind decision|confirm] (--question <글> | --question-file <파일>) [--dispatch <d> --message <질문 id>]",
@@ -65,7 +67,7 @@ function text(inline: string | undefined, file: string | undefined, what: string
 }
 
 function print(result: Result): number {
-  for (const line of result.lines) console.log(line)
+  for (const line of result.lines) console.log(next(line, RELAY_NEXT))
   return result.code
 }
 
@@ -74,12 +76,13 @@ export async function main(argv: string[]): Promise<number> {
   try {
     parsed = parseArgs({ args: argv, allowPositionals: true, options: OPTIONS })
   } catch (e) {
-    console.error(`${(e as Error).message}\n${USAGE}`)
+    console.error(`${(e as Error).message}\n${USAGE}\n다음: orch relay <동작> --help 로 옵션을 확인한다`)
     return 2
   }
   const { values, positionals } = parsed
   if (values.help) {
-    console.log(USAGE)
+    const doc = { ask: RELAY_ASK, close: RELAY_CLOSE, answer: RELAY_ANSWER, show: RELAY_SHOW, status: RELAY_STATUS }[positionals[0] ?? ""]
+    console.log(doc ? renderHelp(doc) : USAGE)
     return 0
   }
   // orch 실행기는 위치 인자를 ask 는 --item, 나머지는 --id 로 넘긴다. 스크립트를 직접 부를 때는 위치 인자도 받는다
@@ -102,12 +105,12 @@ export async function main(argv: string[]): Promise<number> {
       return await locked(lockFile(repo), () => {
         const rec = readRelay(repo, target)
         if (!rec) {
-          console.log(`RELAY-REFUSED ${target} 질문 기록이 없다`)
+          console.log(next(`RELAY-REFUSED ${target} 질문 기록이 없다`, RELAY_NEXT))
           return 1
         }
         if (values.delivered) {
           if (rec.role !== "ask") {
-            console.log(`RELAY-REFUSED ${target} --delivered 는 원격 인스턴스의 질문 기록에만 쓴다`)
+            console.log(next(`RELAY-REFUSED ${target} --delivered 는 원격 인스턴스의 질문 기록에만 쓴다`, RELAY_NEXT))
             return 1
           }
           rec.deliveredAt ??= new Date().toISOString()
@@ -152,11 +155,11 @@ export async function main(argv: string[]): Promise<number> {
     throw new Usage(`모르는 동사다: ${verb ?? "(없음)"}`)
   } catch (e) {
     if (e instanceof Usage) {
-      console.error(`${e.message}\n${USAGE}`)
+      console.error(`${e.message}\n${USAGE}\n다음: orch relay <동작> --help 로 옵션을 확인한다`)
       return 2
     }
     if (e instanceof Refused || e instanceof ClaimError) {
-      console.log(`RELAY-REFUSED - ${e.message}`)
+      console.log(next(`RELAY-REFUSED - ${e.message}`, RELAY_NEXT))
       return 1
     }
     throw e

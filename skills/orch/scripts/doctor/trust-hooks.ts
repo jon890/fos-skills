@@ -15,6 +15,8 @@ import { fileURLToPath } from "node:url"
 import { expandArgs } from "../lib/args.ts"
 import { codexHomes, keepHookTrust } from "../lib/accounts/codex-hook-trust.ts"
 import { findCodex } from "./codex-version.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { TRUST_HOOKS } from "../lib/help/doctor.ts"
 
 const USAGE = "usage: orch doctor trust-hooks [--dry-run] [--cwd <폴더>]"
 
@@ -36,11 +38,11 @@ function main(argv: string[]): number {
     const options = { "dry-run": { type: "boolean", default: false }, cwd: { type: "string" }, help: { type: "boolean", short: "h" } } as const
     values = parseArgs({ args: expandArgs(argv, options), options }).values
   } catch (e) {
-    process.stderr.write(`${USAGE}\ntrust-hooks: ${(e as Error).message}\n`)
+    process.stderr.write(`${USAGE}\ntrust-hooks: ${(e as Error).message}\n다음: orch doctor trust-hooks --help 로 옵션을 확인한다\n`)
     return 2
   }
   if (values.help) {
-    process.stdout.write(`${USAGE}\n`)
+    process.stdout.write(`${renderHelp(TRUST_HOOKS)}\n`)
     return 0
   }
   const lines = hookTrustLines(values.cwd ?? process.cwd(), { dryRun: values["dry-run"] })

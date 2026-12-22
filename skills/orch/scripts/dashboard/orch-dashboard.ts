@@ -22,6 +22,8 @@ import { createPrTitleReader } from "../lib/usage/dashboard-pr-titles.ts"
 import { diagnosisJson, overviewJson, PERIODS, READING, reposJson, snapshot, taskCardsJson, taskLogJson, tasksJson, tasksReading, type Context, type Period } from "../lib/usage/dashboard-data.ts"
 import { readRoutingPolicy, routingRecommendation } from "../lib/usage/routing-policy.ts"
 import type { TaskTokenRequest, TaskTokenResult } from "./task-tokens.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { DASHBOARD } from "../lib/help/tools.ts"
 
 const USAGE = "orch dashboard [--port N]"
 const PAGE = fileURLToPath(new URL("./page.html", import.meta.url))
@@ -60,13 +62,13 @@ export function main(argv: string[], onStop: OnStop = onSignals, currentTime = D
   try {
     const { values } = parseArgs({ args: argv, options: { port: { type: "string" }, help: { type: "boolean", short: "h" } } })
     if (values.help) {
-      process.stdout.write(`${USAGE}\n`)
+      process.stdout.write(`${renderHelp(DASHBOARD)}\n`)
       return 0
     }
     port = values.port === undefined ? 7788 : Number(values.port)
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("--port 는 1~65535 정수다")
   } catch (e) {
-    process.stderr.write(`${USAGE}\n${(e as Error).message}\n`)
+    process.stderr.write(`${USAGE}\n${(e as Error).message}\n다음: orch dashboard --help 로 옵션을 확인한다\n`)
     return 2
   }
 

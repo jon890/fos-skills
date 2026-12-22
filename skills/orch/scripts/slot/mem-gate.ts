@@ -23,13 +23,8 @@ import { existsSync, realpathSync, writeSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { readMemory } from "../lib/machine/memory.ts"
 import { execCommand, NO_LIMIT_MS, run } from "../lib/proc.ts"
-
-const HELP = `메모리에 여유가 생길 때까지 기다린 뒤 명령을 실행한다.
-
-사용: mem-gate.ts [-- 명령...]
-기본값: EASY_FREE_PCT=37, MIN_FREE_PCT=35, MAX_SWAP_MB=10240,
-MAX_WAIT=3600초, POLL=30초. free가 충분하면 남은 swap 사용량과 무관하게 통과한다.
-종료: 명령의 종료 코드, 1 시간 초과·조회 실패. 실패하면 명령을 실행하지 않는다.`
+import { renderHelp } from "../lib/help/format.ts"
+import { next, SLOT_MEM, SLOT_NEXT } from "../lib/help/tools.ts"
 
 const DEFAULTS: ReadonlyArray<readonly [string, string]> = [
   ["EASY_FREE_PCT", "37"],
@@ -56,7 +51,7 @@ export type GateDeps = { exec: (argv: string[], label: string) => number; say: (
 
 export function main(argv: string[], deps: GateDeps = { exec: execCommand, say }): number {
   if (argv.length === 1 && (argv[0] === "--help" || argv[0] === "-h")) {
-    process.stdout.write(`${HELP}\n`)
+    process.stdout.write(`${renderHelp(SLOT_MEM)}\n`)
     return 0
   }
   const command = argv[0] === "--" ? argv.slice(1) : []
@@ -65,7 +60,7 @@ export function main(argv: string[], deps: GateDeps = { exec: execCommand, say }
   for (;;) {
     const memory = readMemory()
     if (!memory) {
-      deps.say("mem-gate: memory probe failed")
+      deps.say(next("mem-gate: memory probe failed", SLOT_NEXT))
       return 1
     }
     const { freePct, swapMb } = memory
@@ -74,7 +69,7 @@ export function main(argv: string[], deps: GateDeps = { exec: execCommand, say }
       return command.length > 0 ? deps.exec(command, "mem-gate") : 0
     }
     if (waited >= limit) {
-      deps.say(`mem-gate: timeout free=${freePct}% swap=${swapMb}MB`)
+      deps.say(next(`mem-gate: timeout free=${freePct}% swap=${swapMb}MB`, SLOT_NEXT))
       return 1
     }
     deps.say(`mem-gate: waiting free=${freePct}% swap=${swapMb}MB (need >=${minimum}% and <=${maximum}MB)`)

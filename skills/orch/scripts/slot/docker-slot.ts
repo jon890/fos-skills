@@ -22,6 +22,8 @@ import { machineDir } from "../lib/machine/machine.ts"
 import { execCommand } from "../lib/proc.ts"
 import type { GateSettings } from "./docker-gate.ts"
 import { main as heavySlot } from "./heavy-slot.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { SLOT_DOCKER } from "../lib/help/tools.ts"
 
 const USAGE = "사용법: docker-slot.ts [--min-disk GB] [--min-mem GB] [--wait 초] -- 명령..."
 const HELD = "ORCH_DOCKER_SLOT_HELD"
@@ -55,7 +57,7 @@ export type DockerSlotDeps = { slot: (argv: string[]) => Promise<number>; exec: 
 
 export async function main(argv: string[], deps: DockerSlotDeps = { slot: heavySlot, exec: execCommand }): Promise<number> {
   if (argv.length === 1 && (argv[0] === "--help" || argv[0] === "-h")) {
-    process.stdout.write(`${USAGE}\n`)
+    process.stdout.write(`${renderHelp(SLOT_DOCKER)}\n`)
     return 0
   }
   let parsed: ReturnType<typeof parse>
@@ -63,7 +65,7 @@ export async function main(argv: string[], deps: DockerSlotDeps = { slot: heavyS
     parsed = parse(argv)
   } catch (e) {
     if (!(e instanceof Usage)) throw e
-    process.stderr.write(`${USAGE}\ndocker-slot: ${e.message}\n`)
+    process.stderr.write(`${USAGE}\ndocker-slot: ${e.message}\n다음: orch slot docker --help 로 옵션을 확인한다\n`)
     return 2
   }
   if (process.env[HELD]) return deps.exec(parsed.command, "docker-slot")

@@ -334,6 +334,8 @@ import { github, jsonResult } from "../lib/github/port.ts"
 import { processes } from "../lib/queue/queue-process.ts"
 import type { Proc } from "../lib/queue/queue-process.ts"
 import { queueTree, readTurns, stuckLine, stuckTurn } from "../lib/queue/queue-turn.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { DOCTOR, doctorNext } from "../lib/help/doctor.ts"
 
 const USAGE = "사용법: orch-doctor.ts [--skill-dir DIR] [--remote URL] [--branch main] [--skip-version] [--run ID] [--skip-questions] [--repo DIR] [--dry-run | --apply]"
 const SHA = /^[0-9a-f]{7,40}$/
@@ -1479,11 +1481,11 @@ async function executeMain(argv: string[]): Promise<number> {
     values = parseArgs({ args: expandArgs(argv, options), options }).values
     if (values.apply && values["dry-run"]) throw new Error("--apply 와 --dry-run 은 함께 쓰지 않는다")
   } catch (e) {
-    process.stderr.write(`${USAGE}\norch-doctor: ${(e as Error).message}\n`)
+    process.stderr.write(`${USAGE}\norch-doctor: ${(e as Error).message}\n다음: orch doctor --help 로 옵션을 확인한다\n`)
     return 2
   }
   if (values.help) {
-    process.stdout.write(`${USAGE}\n`)
+    process.stdout.write(`${renderHelp(DOCTOR)}\n`)
     return 0
   }
   const skillDir = real(values["skill-dir"] ?? fileURLToPath(new URL("../..", import.meta.url)))
@@ -1549,7 +1551,7 @@ async function executeMain(argv: string[]): Promise<number> {
   const codexLines = [...(await codexOutdatedLines()), ...codexArgsLines(), ...hookTrustLines(repo, { dryRun: values["dry-run"], quietOk: true })]
   // 짧은 출력(진입점의 orch doctor)은 판정 줄과 들여 쓴 고칠 줄만 낸다. `  안내:` 줄은 --full 이다(lib/output.ts 의 emit)
   emit(
-    `${[...version.lines, ...scripts.lines, ...installLines, ...checkCli(skillDir), ...repoLines, ...questions.lines, ...loopLines, ...staleLoops(configDir), ...staleWaiters(configDir), ...workerLines, ...shapeLines, ...codexLines].join("\n")}`,
+    `${doctorNext([...version.lines, ...scripts.lines, ...installLines, ...checkCli(skillDir), ...repoLines, ...questions.lines, ...loopLines, ...staleLoops(configDir), ...staleWaiters(configDir), ...workerLines, ...shapeLines, ...codexLines]).join("\n")}`,
     [],
     { fix: true },
   )

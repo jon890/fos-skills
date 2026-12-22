@@ -691,7 +691,7 @@ describe("wait_idle", () => {
       ps: () => table([process.pid, 1, "node heavy-slot.ts"], [4242, 1, `docker build ${MARK}`]),
     })
     assert.equal(r.code, 124, r.stdout + r.stderr)
-    assert.match(r.stdout, new RegExp(`^heavy-slot: wait_idle 대기가 0.1초를 넘었다: docker build ${MARK}$`, "m"))
+    assert.match(r.stdout, new RegExp(`^heavy-slot: wait_idle 대기가 0.1초를 넘었다: docker build ${MARK}\\. 다음: 그 프로세스가 끝난 뒤`, "m"))
     assert.deepEqual(r.started.spawned, [])
     assert.deepEqual(entries(), [])
   })

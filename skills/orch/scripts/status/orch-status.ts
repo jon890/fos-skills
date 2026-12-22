@@ -61,13 +61,15 @@ import { pauseReason, readPause } from "../lib/worker/pause.ts"
 import { workerRows } from "../lib/worker/workers.ts"
 import { ownWorktree } from "../lib/worker/worktree-scope.ts"
 import { oldWorkerReports } from "../loop/takeover.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { next, STATUS, STATUS_NEXT } from "../lib/help/tools.ts"
 
 const USAGE = "사용법: orch-status.ts --repo DIR [--run ID]..."
 
 class Usage extends Error {}
 
 function out(line: string): void {
-  process.stdout.write(`${line}\n`)
+  process.stdout.write(`${next(line, STATUS_NEXT)}\n`)
 }
 
 function runsOf(repo: string, given: string[]): string[] {
@@ -84,15 +86,15 @@ export function main(argv: string[]): number {
   try {
     ;({ values } = parseArgs({ args: expandArgs(argv, options, ["repo", "run"]), options, allowPositionals: false }))
   } catch (e) {
-    process.stderr.write(`${USAGE}\norch-status: ${(e as Error).message}\n`)
+    process.stderr.write(`${USAGE}\norch-status: ${(e as Error).message}\n다음: orch status --help 로 옵션을 확인한다\n`)
     return 2
   }
   if (values.help) {
-    out(USAGE)
+    process.stdout.write(`${renderHelp(STATUS)}\n`)
     return 0
   }
   if (!values.repo) {
-    process.stderr.write(`${USAGE}\norch-status: --repo 가 필요하다\n`)
+    process.stderr.write(`${USAGE}\norch-status: --repo 가 필요하다\n다음: orch status --help 로 옵션을 확인한다\n`)
     return 2
   }
   const repo = mainCheckout(real(values.repo))

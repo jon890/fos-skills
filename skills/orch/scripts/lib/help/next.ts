@@ -11,7 +11,10 @@ export function splitNext(line: string): { head: string; action: string | null }
 }
 
 export function withNext(line: string, action: string | null): string {
-  return action === null ? line : `${line.replace(/\.$/, "")}.${MARK}${action}`
+  if (action === null) return line
+  const head = line.replace(/\.$/, "")
+  // 판정 낱말 하나뿐인 줄과 주소로 끝나는 줄에는 마침표를 붙이지 않는다. 낱말이나 주소가 달라진다
+  return `${head}${/\s/.test(head) && !/https?:\/\/\S+$/.test(head) ? "." : ""}${MARK}${action}`
 }
 
 // 처음 맞는 규칙의 할 일. 없거나 이미 `다음:` 이 있으면 null 이다

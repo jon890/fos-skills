@@ -165,7 +165,7 @@ describe("보내기 전 검사", () => {
     ok(await syncA(w))
     const missing = await relay(w.a, "answer", id, "--answer", "D1=1시간")
     assert.equal(missing.status, 1)
-    assert.match(missing.stdout, /^MISSING D2$/m)
+    assert.match(missing.stdout, /^MISSING D2\. 다음: 빠진 결정의 답/m)
     assert.match((await relay(w.a, "answer", id, "--answer", "D1=secretword\nD2=작게")).stdout, new RegExp(`^RELAY-PRIVATE ${id} `, "m"))
     assert.match((await relay(w.a, "answer", id, "--answer", "D1=secretword\nD2=작게")).stdout, new RegExp(`^RELAY-ANSWER-BLOCKED ${id} 원격 인스턴스 세션에서 답한다$`, "m"))
     assert.equal(cards(w.a)[0].state, "open", "걸린 답은 카드를 닫지 않는다")

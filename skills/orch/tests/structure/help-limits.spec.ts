@@ -106,8 +106,50 @@ const BOARD_OPTIONS: Record<string, object> = {
   "board auto-check": flags(parsed("board/auto-check.ts")),
 }
 
+// 여러 동작이 옵션 표 하나를 함께 쓰는 스크립트. 동작마다 받는 것을 적고 아래 테스트가 합이 파서의 표와 같은지 본다
+const RELAY_COMMON = ["repo", "board", "run"]
+const SHARED: Record<string, Record<string, string[]>> = {
+  "relay/orch-relay.ts": {
+    "relay ask": ["kind", "question", "question-file", "dispatch", "message", "revise", "fallback", ...RELAY_COMMON],
+    "relay close": ["by", "answer", "answer-file", ...RELAY_COMMON],
+    "relay answer": ["answer", "answer-file", "followup", "via", ...RELAY_COMMON],
+    "relay show": ["delivered", ...RELAY_COMMON],
+    "relay status": RELAY_COMMON,
+  },
+  "test-times/orch-test-times.ts": {
+    "test-times record": ["probe", "source", "summary", "machine", "run-id", "sha", "at", "format", "repo"],
+    "test-times top": ["limit", "repo"],
+    "test-times check": ["repo"],
+  },
+  "worktree/verify-worktree.ts": { "worktree verify-add": ["name", "sha", "repo"], "worktree verify-remove": ["name", "repo"] },
+}
+// 위치 인자를 진입점이 바꿔 넘기는 옵션. 사람이 직접 쓰지 않아 도움말에 적지 않는다
+const POSITIONAL = ["item", "id"]
+
 const SCRIPT_OPTIONS: Record<string, object> = {
   ...BOARD_OPTIONS,
+  ...Object.fromEntries(Object.values(SHARED).flatMap((table) => Object.entries(table).map(([name, names]) => [name, flags(names)]))),
+  doctor: flags(parsed("doctor/orch-doctor.ts")),
+  "doctor migrate-hooks": flags(parsed("doctor/migrate-hooks.ts")),
+  "doctor gh-usage": flags(["repo"]),
+  "doctor install-cli": flags(parsed("doctor/install-cli.ts")),
+  "doctor trust-hooks": flags(parsed("doctor/trust-hooks.ts")),
+  "question close": flags(parsed("question/close-question.ts").filter((name) => !POSITIONAL.includes(name))),
+  init: flags(parsed("init/orch-init.ts")),
+  "routing report": flags(parsed("routing/routing-report.ts")),
+  "routing tasks": flags(parsed("routing/routing-tasks.ts")),
+  "routing recommend": flags(parsed("routing/routing-recommend.ts")),
+  dashboard: flags(["port"]),
+  "distribute status": flags(parsed("distribute/distribute-status.ts")),
+  "fragments sync": flags(parsed("fragments/sync.ts")),
+  paths: flags(parsed("paths/orch_paths.ts")),
+  status: flags(parsed("status/orch-status.ts")),
+  "session wrapup": flags(parsed("session/session-wrapup.ts")),
+  "ci log": flags(parsed("ci/ci-log.ts")),
+  "pr reply": flags(parsed("pr/pr-reply.ts")),
+  "slot heavy": flags(["exclusive", "slot-dir", "slots"]),
+  "slot mem": {},
+  "slot docker": flags(["min-disk", "min-mem", "wait"]),
   "cleanup sweep": SWEEP_OPTIONS,
   "cleanup worktree": WORKTREE_OPTIONS,
   "cleanup handoff": HANDOFF_OPTIONS,
@@ -168,7 +210,7 @@ describe("명령 도움말", () => {
       const accepted = Object.keys(SCRIPT_OPTIONS[name] ?? {})
         .filter((key) => key !== "help")
         .map((key) => `--${key}`)
-      assert.ok(accepted.length > 0, `${name}: SCRIPT_OPTIONS 에 옵션 표를 더한다`)
+      assert.ok(SCRIPT_OPTIONS[name], `${name}: SCRIPT_OPTIONS 에 옵션 표를 더한다`)
       assert.deepEqual(missingOptions(doc, accepted), [], `${name} 도움말에 옵션 설명이 빠졌다`)
     }
   })
@@ -181,6 +223,17 @@ describe("명령 도움말", () => {
       const union = new Set(Object.values(table).flat())
       assert.deepEqual(
         parsed(file).filter((name) => name !== "help" && !union.has(name)),
+        [],
+        `${file}: 새 옵션을 동작별 목록과 도움말에 더한다`,
+      )
+    }
+  })
+
+  test("relay, test-times, worktree 의 동작별 옵션 목록은 파서가 받는 옵션을 빠뜨리지 않는다", () => {
+    for (const [file, table] of Object.entries(SHARED)) {
+      const union = new Set(Object.values(table).flat())
+      assert.deepEqual(
+        parsed(file).filter((name) => name !== "help" && !POSITIONAL.includes(name) && !union.has(name)),
         [],
         `${file}: 새 옵션을 동작별 목록과 도움말에 더한다`,
       )

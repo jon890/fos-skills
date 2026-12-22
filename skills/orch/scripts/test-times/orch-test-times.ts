@@ -28,6 +28,8 @@ import { real } from "../lib/fs.ts"
 import { mainCheckout, repoArgProblem } from "../lib/git.ts"
 import { observe } from "../lib/machine/machine-capacity.ts"
 import { appendRecord, readNotified, readRecords, readShards, recordLocal } from "../lib/records/test-times.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { next, TEST_TIMES_CHECK, TEST_TIMES_NEXT, TEST_TIMES_RECORD, TEST_TIMES_TOP } from "../lib/help/tools.ts"
 
 const USAGE = `사용법:
   orch test-times record --probe [--repo DIR]
@@ -73,7 +75,7 @@ async function record(repo: string, v: Record<string, unknown>): Promise<number>
   if (v.source === "local") {
     if (summaries.length !== 1) throw new Usage("--source local 은 --summary 하나만 받는다")
     const got = recordLocal(repo, summaries[0], machineOf(v.machine as string | undefined))
-    console.log(got === "recorded" ? "TEST-TIMES-RECORDED local" : "TEST-TIMES-INCOMPLETE")
+    console.log(next(got === "recorded" ? "TEST-TIMES-RECORDED local" : "TEST-TIMES-INCOMPLETE", TEST_TIMES_NEXT))
     return got === "recorded" ? 0 : 1
   }
   if (v.source !== "ci") throw new Usage("--source 는 local 이나 ci 다")
@@ -83,7 +85,7 @@ async function record(repo: string, v: Record<string, unknown>): Promise<number>
   if (format !== "run-tests" && format !== "junit") throw new Usage("--format 은 run-tests 나 junit 이다")
   const shards = readShards(summaries, format)
   if (!allShards(shards)) {
-    console.log("TEST-TIMES-INCOMPLETE")
+    console.log(next("TEST-TIMES-INCOMPLETE", TEST_TIMES_NEXT))
     return 1
   }
   const at = (v.at as string | undefined) ?? new Date().toISOString()
@@ -105,7 +107,7 @@ function top(repo: string, limitText: string | undefined): number {
       : settings.workflow
         ? (readNotified(repo).empty_reason ?? "아직 CI 수집 결과가 없다")
         : "test_times.workflow 설정이 없다"
-    console.log(`TEST-TIMES-NONE ${reason.replace(/\s+/g, " ")}`)
+    console.log(next(`TEST-TIMES-NONE ${reason.replace(/\s+/g, " ")}`, TEST_TIMES_NEXT))
   }
   for (const row of rows) console.log(`${row.medianSec}s ${row.path} (${row.count}회)`)
   return 0
@@ -115,8 +117,8 @@ function check(repo: string): number {
   const s = testTimesSettings(loadConfig(repo))
   const j = judge(readRecords(repo), s, Date.now())
   const why = (reasons: Parameters<typeof reasonText>[0][]) => reasons.map((r) => reasonText(r, s)).join(", ")
-  if (j.total) console.log(`TEST-TIMES-SLOW 전체 ${j.total.medianSec}s ${why(j.total.reasons)}`)
-  for (const file of j.files) console.log(`TEST-TIMES-SLOW ${file.path} ${file.medianSec}s ${why(file.reasons)}`)
+  if (j.total) console.log(next(`TEST-TIMES-SLOW 전체 ${j.total.medianSec}s ${why(j.total.reasons)}`, TEST_TIMES_NEXT))
+  for (const file of j.files) console.log(next(`TEST-TIMES-SLOW ${file.path} ${file.medianSec}s ${why(file.reasons)}`, TEST_TIMES_NEXT))
   if (!j.total && !j.files.length) console.log(`${j.recent < s.minSamples ? "TEST-TIMES-PENDING" : "TEST-TIMES-OK"} 최근 ${j.recent}회`)
   return 0
 }
@@ -126,12 +128,13 @@ export async function main(argv: string[]): Promise<number> {
   try {
     parsed = parseArgs({ args: expandArgs(argv, OPTIONS), options: OPTIONS, allowPositionals: true })
   } catch (e) {
-    process.stderr.write(`orch-test-times: ${(e as Error).message}\n${USAGE}\n`)
+    process.stderr.write(`orch-test-times: ${(e as Error).message}\n${USAGE}\n다음: orch test-times <동작> --help 로 옵션을 확인한다\n`)
     return 2
   }
   const { values, positionals } = parsed
   if (values.help) {
-    console.log(USAGE)
+    const doc = { record: TEST_TIMES_RECORD, top: TEST_TIMES_TOP, check: TEST_TIMES_CHECK }[positionals[0] ?? ""]
+    console.log(doc ? renderHelp(doc) : USAGE)
     return 0
   }
   const repoArg = values.repo ?? "."
@@ -149,7 +152,7 @@ export async function main(argv: string[]): Promise<number> {
     if (verb === "check") return check(repo)
     throw new Usage(`모르는 동작: ${verb ?? "(없음)"}`)
   } catch (e) {
-    process.stderr.write(`orch-test-times: ${(e as Error).message.replace(/\s+/g, " ")}\n${e instanceof Usage ? `${USAGE}\n` : ""}`)
+    process.stderr.write(`orch-test-times: ${(e as Error).message.replace(/\s+/g, " ")}\n${e instanceof Usage ? `${USAGE}\n다음: orch test-times <동작> --help 로 옵션을 확인한다\n` : ""}`)
     return 2
   }
 }

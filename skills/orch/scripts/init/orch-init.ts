@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url"
 import { inside, realPath } from "../lib/fs.ts"
 import { requireMigrated } from "../lib/paths.ts"
 import { LockTimeout } from "../../../../modules/file-lock.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { INIT, INIT_NEXT, next } from "../lib/help/tools.ts"
 
 const USAGE = "사용법: orch init [--repo DIR] [--json] [--out <확인 파일>] | orch init [--repo DIR] --apply <확인 파일>"
 const SCRIPTS = resolve(fileURLToPath(new URL("..", import.meta.url)))
@@ -23,15 +25,15 @@ export async function main(argv: string[]): Promise<number> {
       options: { repo: { type: "string" }, json: { type: "boolean" }, out: { type: "string" }, apply: { type: "string" }, help: { type: "boolean", short: "h" } },
     }).values
   } catch (e) {
-    process.stderr.write(`orch init: ${(e as Error).message}\n${USAGE}\n`)
+    process.stderr.write(`orch init: ${(e as Error).message}\n${USAGE}\n다음: orch init --help 로 옵션을 확인한다\n`)
     return 2
   }
   if (values.help) {
-    console.log(USAGE)
+    console.log(renderHelp(INIT))
     return 0
   }
   if (values.apply !== undefined && (values.out !== undefined || values.json)) {
-    process.stderr.write(`orch init: --apply 는 --out, --json 과 함께 쓰지 않는다\n${USAGE}\n`)
+    process.stderr.write(`orch init: --apply 는 --out, --json 과 함께 쓰지 않는다\n${USAGE}\n다음: orch init --help 로 옵션을 확인한다\n`)
     return 2
   }
   const dir = resolve(values.repo ?? process.cwd())
@@ -66,7 +68,7 @@ export async function main(argv: string[]): Promise<number> {
       writeFileSync(out, `${JSON.stringify(core.confirmDraft(proposal), null, 2)}\n`)
     }
     process.stdout.write(values.json ? `${JSON.stringify({ proposal, draft: core.confirmDraft(proposal) }, null, 2)}\n` : core.renderProposal(proposal))
-    if (values.out !== undefined && !values.json) console.log(`INIT-DRAFT ${resolve(values.out)}`)
+    if (values.out !== undefined && !values.json) console.log(next(`INIT-DRAFT ${resolve(values.out)}`, INIT_NEXT))
     return 0
   }
 
@@ -80,7 +82,7 @@ export async function main(argv: string[]): Promise<number> {
   }
   const { plan, errors } = core.planOf(input, { repo: ev.repo, orchRoot: ev.orchRoot })
   if (errors.length > 0) {
-    for (const error of errors) console.log(`INIT-INVALID ${error}`)
+    for (const error of errors) console.log(next(`INIT-INVALID ${error}`, INIT_NEXT))
     return 2
   }
   const apply = await import("../lib/setup/init-apply.ts")
@@ -100,7 +102,7 @@ export async function main(argv: string[]): Promise<number> {
     process.stdout.write(core.renderProposal(core.propose(evidence.gatherEvidence(dir))))
     return 1
   }
-  for (const line of result.lines) console.log(line)
+  for (const line of result.lines) console.log(next(line, INIT_NEXT))
   // 참고 파일은 설정 잠금을 쓰므로 적용의 잠금을 놓은 뒤 맞춘다. 실패해도 적용 결과는 그대로다
   try {
     const reference = await import("../lib/setup/config-reference.ts")

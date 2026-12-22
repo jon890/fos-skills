@@ -26,6 +26,8 @@ import { parseArgs } from "node:util"
 import { rateLimitOutput } from "../lib/github/gh-rate-limit.ts"
 import { oneLine } from "../lib/output.ts"
 import { REPLY_MAP_FORMAT, replyMapExamples } from "../../../review-fix/scripts/review-map-help.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { PR_REPLY } from "../lib/help/tools.ts"
 
 export const USAGE = `사용법: orch pr reply --pr <N> <회신 map> [--resolve (--fix-commit <SHA> | --no-fix)] [--dry-run] [--repo <owner>/<repo>]
 받는 꼴: ${REPLY_MAP_FORMAT}
@@ -119,7 +121,7 @@ const realDeps: ReplyDeps = {
 
 export function main(argv: string[], script = THREADS_SCRIPT, deps: ReplyDeps = realDeps): number {
   if (argv.length === 1 && (argv[0] === "--help" || argv[0] === "-h")) {
-    console.log(USAGE)
+    console.log(renderHelp(PR_REPLY))
     return 0
   }
   let args: string[]
@@ -129,6 +131,7 @@ export function main(argv: string[], script = THREADS_SCRIPT, deps: ReplyDeps = 
     if (!(error instanceof Usage)) throw error
     console.error(`orch pr reply: ${error.message}`)
     console.error(USAGE)
+    console.error("다음: orch pr reply --help 로 옵션을 확인한다")
     return 2
   }
   if (!existsSync(script)) {
