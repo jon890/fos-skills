@@ -24,30 +24,30 @@ const BASE: Record<string, [number, number]> = {
   "references/cleanup.md": [9227, 1],
   "references/doctor.md": [4334, 0],
   "references/feature-loop.md": [7877, 6],
-  "references/feedback-review.md": [3696, 4],
+  "references/feedback-review.md": [1310, 0],
   "references/gh-call-budget.md": [7260, 4],
   "references/heavy-checks.md": [7425, 4],
   "references/hooks.md": [11954, 8],
   "references/independent-review.md": [3029, 0],
   "references/instance-distribution.md": [9495, 4],
-  "references/knowledge-candidates.md": [11602, 5],
+  "references/knowledge-candidates.md": [2298, 0],
   "references/launch.md": [28279, 23],
   "references/model-compare.md": [5295, 2],
   "references/model-prices.md": [2371, 0],
-  "references/night-log.md": [2412, 1],
+  "references/night-log.md": [936, 0],
   "references/onboarding.md": [2646, 1],
   "references/overlay.md": [17065, 3],
   "references/replying.md": [29009, 37],
   "references/requests.md": [16230, 18],
   "references/shared-fragments.md": [1708, 1],
   "references/spec-writing.md": [22101, 17],
-  "references/study-candidates.md": [4869, 0],
+  "references/study-candidates.md": [1203, 0],
   "references/unattended.md": [4367, 1],
   "references/user-report.md": [2335, 0],
   "references/verification.md": [5849, 1],
   "references/waiting.md": [15480, 0],
 }
-const BASE_TOTAL: [number, number] = [271539, 167]
+const BASE_TOTAL: [number, number] = [254707, 157]
 const RAISED: Record<string, { chars: number; long: number; reason: string }> = {}
 
 export function measure(text: string): Size {
