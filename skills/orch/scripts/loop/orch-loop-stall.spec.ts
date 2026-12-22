@@ -4,6 +4,7 @@
 // 가짜 orca 는 orca.json 의 workers_by_run(Run 마다의 worker-list 행), screens(터미널마다의 화면 문자열. 문자열이 아니면 tail 에 그대로 둔다),
 // questions_by_run(Run 마다의 미답변 질문), shows(dispatch 마다의 worker-show 결과)로 답하고 받은 인자를 orca-calls.jsonl 에 적는다. terminal send 에는 턴이 시작됐다고 답한다.
 
+import { splitNext } from "../lib/help/next.ts"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
@@ -1030,7 +1031,11 @@ describe("움직임 확인", () => {
     const notices = () =>
       sentRunEvents("A")
         .filter((row) => row.kind === "IDLE-ITEM")
-        .map((row) => row.text)
+        .map((row) => {
+          // 판정 글은 `다음:` 앞까지다. 뒤에는 할 일이 붙는다
+          assert.match(row.text, /\. 다음: worker 를 띄운다/)
+          return splitNext(row.text).head
+        })
     const step = "2. 변경 구현"
     board("doing", step)
     orca({ workers_by_run: { A: [] } })

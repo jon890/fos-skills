@@ -20,8 +20,10 @@ import { boardPath } from "../lib/board/board-file.ts"
 import { readBoard } from "../lib/board/board.ts"
 import { claimContext, claimIssue, claimText, ClaimError, readClaims, releaseIssue, syncClaim as syncClaimLines, type ClaimState } from "../lib/distribution/claims.ts"
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
+import { boardHelp, boardUsage, CLAIM_NEXT } from "../lib/help/board.ts"
+import { withNext } from "../lib/help/next.ts"
 
-const USAGE = "사용법: board-claim.ts (claim <항목> [--check] | unclaim <항목>) [--repo DIR] [--board PATH]"
+const usage = (action: string | undefined) => `사용법: ${boardUsage(action) || ["claim", "unclaim"].map(boardUsage).join("\n        ")}`
 
 function syncClaim(board: string, id: string, item: Record<string, unknown>, state: Pick<ClaimState, "holder" | "pending">): void {
   for (const line of syncClaimLines(board, id, item, state)) process.stdout.write(line + "\n")
@@ -36,17 +38,17 @@ export function main(argv: string[]): number {
       options: { ...MAIN_GUARD_OPTIONS, repo: { type: "string" }, board: { type: "string" }, check: { type: "boolean" }, help: { type: "boolean", short: "h" } },
     })
   } catch (e) {
-    process.stderr.write(`${(e as Error).message}\n${USAGE}\n`)
+    process.stderr.write(`${(e as Error).message}\n${usage(undefined)}\n`)
     return 2
   }
   const { values, positionals } = parsed
   if (values.help) {
-    process.stdout.write(`${USAGE}\n`)
+    process.stdout.write(`${boardHelp(positionals[0], ["claim", "unclaim"])}\n`)
     return 0
   }
   const [action, id] = positionals
   if (!["claim", "unclaim"].includes(action) || !id || positionals.length > 2 || (values.check && action !== "claim")) {
-    process.stderr.write(`${USAGE}\n`)
+    process.stderr.write(`${usage(action)}\n`)
     return 2
   }
   const repo = resolve(values.repo ?? ".")
@@ -68,13 +70,13 @@ export function main(argv: string[]): number {
     const result = action === "claim" ? claimIssue(ctx) : releaseIssue(ctx)
     syncClaim(board, id, item, result.state)
     if (!result.ok) {
-      process.stdout.write(`CLAIM-REFUSED ${id} ${result.reason}\n`)
+      process.stdout.write(`${withNext(`CLAIM-REFUSED ${id} ${result.reason}`, CLAIM_NEXT)}\n`)
       return 1
     }
     process.stdout.write(action === "claim" ? `CLAIM ${id} ${claimText(result.state)}${result.note ? ` (${result.note})` : ""}\n` : `RELEASED ${id}\n`)
     return 0
   } catch (e) {
-    process.stdout.write(`CLAIM-REFUSED ${id} ${(e as Error).message}\n`)
+    process.stdout.write(`${withNext(`CLAIM-REFUSED ${id} ${(e as Error).message}`, CLAIM_NEXT)}\n`)
     return 1
   }
 }

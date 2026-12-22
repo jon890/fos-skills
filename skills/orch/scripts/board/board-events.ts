@@ -3,6 +3,7 @@
 // 출력: 사건마다 `BOARD-EVENT <항목> <종류> <사건> → <고칠 명령>`, 최근 사건이 위다. 없으면 BOARD-EVENTS-NONE. --json 은 사건 목록 JSON 이다.
 // --run 이 없으면 worker 보고는 보지 않는다(진입점이 지금 Run 을 채운다). 종료 코드: 0 성공, 1 읽기 실패, 2 사용법 오류.
 import { parseArgs } from "node:util"
+import { boardHelp } from "../lib/help/board.ts"
 import { unreflectedEvents } from "../lib/board/board-events.ts"
 import { completionMessages } from "../loop/completion-watch.ts"
 
@@ -27,7 +28,7 @@ function main(argv: string[]): number {
     return 2
   }
   if (values.help) {
-    console.log(USAGE)
+    console.log(boardHelp("events", []))
     return 0
   }
   const run = values.run

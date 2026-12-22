@@ -2,6 +2,7 @@
 // Orca 는 규칙 표로 답하는 메모리 가짜(orca 실행기)이고, 저장소 위치를 묻는 git 은 repo-git.ts 가 답한다.
 // 신호 조회 중의 경쟁(다른 세션이 다시 올리거나 미리보기를 고침)은 가짜 Orca 가 inbox 에 답하기 전에 그 변경을 직접 일으켜 본다.
 
+import { splitNext } from "../lib/help/next.ts"
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -176,7 +177,11 @@ test("거절은 전체 이력에만 남고 게시 확인은 외부 조회 전에
     assert.match((await f.run(["list", "--full"])).out, /declined v1/)
     rmSync(f.preview)
     const calls = f.fake.calls().length
-    assert.deepEqual(await f.run(["check", "demo", "--version", "1"]), { code: 1, out: "APPROVAL-REJECT demo 보내지 않음", err: "" })
+    assert.deepEqual(await f.run(["check", "demo", "--version", "1"]), {
+      code: 1,
+      out: "APPROVAL-REJECT demo 보내지 않음. 다음: 게시하지 않는다. 마무리는 orch board approval decline-check demo --help",
+      err: "",
+    })
     assert.ok(
       !f.fake
         .calls()
@@ -557,7 +562,7 @@ test("다시 올리기, 끝난 기록 보존, keep-open, list 와 cancel", async
     assert.match((await f.add()).out, /2 replaced$/)
     f.approve()
     assert.equal((await f.add()).code, 0)
-    assert.match((await f.run(["check", "demo"])).out, /아직 누르지 않음$/)
+    assert.match((await f.run(["check", "demo"])).out, /아직 누르지 않음\. 다음: /)
     assert.equal(f.read().entries[1].state, "approved")
     const file = f.read()
     file.entries.at(-1)!.state = "revise"
@@ -681,15 +686,15 @@ test("열린 real 대기가 있는 항목에 post 를 올리면 거절하고, --
 test("check 는 승인 신호·미리보기·버전을 대조하고 승인 한 번만 사용한다", async () => {
   const f = fixture()
   try {
-    assert.equal((await f.run(["check", "missing"])).out, "APPROVAL-REJECT missing 기록 없음")
+    assert.equal(splitNext((await f.run(["check", "missing"])).out).head, "APPROVAL-REJECT missing 기록 없음")
     await f.add()
-    assert.match((await f.run(["check", "demo"])).out, /아직 누르지 않음$/)
+    assert.match((await f.run(["check", "demo"])).out, /아직 누르지 않음\. 다음: /)
     f.approve()
-    assert.match((await f.run(["check", "demo", "--version", "2"])).out, /버전이 다름$/)
-    assert.match((await f.run(["check", "demo", "--peek", "--version", "2"])).out, /버전이 다름$/)
+    assert.match((await f.run(["check", "demo", "--version", "2"])).out, /버전이 다름\. 다음: /)
+    assert.match((await f.run(["check", "demo", "--peek", "--version", "2"])).out, /버전이 다름\. 다음: /)
     assert.equal((await f.orch(["board", "approval", "check", "demo", "--version", "1"])).out, "APPROVAL-OK demo")
     assert.equal(f.read().entries[0].state, "used")
-    assert.match((await f.run(["check", "demo"])).out, /이미 사용함$/)
+    assert.match((await f.run(["check", "demo"])).out, /이미 사용함\. 다음: /)
     for (const [state, reason] of [
       ["revise", "고쳐 달라"],
       ["cancelled", "취소됨"],
@@ -697,17 +702,17 @@ test("check 는 승인 신호·미리보기·버전을 대조하고 승인 한 �
       const data = f.read()
       data.entries[0].state = state
       f.write(data)
-      assert.match((await f.run(["check", "demo"])).out, new RegExp(reason + "$"))
+      assert.match((await f.run(["check", "demo"])).out, new RegExp(reason + "\\. 다음: "))
     }
     const payload = f.approve()
     f.fake.setRules([{ args: ["inbox"], stdout: envelope({ messages: [{ from_handle: "worker", payload }] }) }, { args: ["released"], stdout: workers(["worker"]) }, { stdout: workers() }])
-    assert.match((await f.run(["check", "demo"])).out, /worker 가 보냄$/)
-    assert.match((await f.run(["check", "demo", "--peek"])).out, /worker 가 보냄$/)
+    assert.match((await f.run(["check", "demo"])).out, /worker 가 보냄\. 다음: /)
+    assert.match((await f.run(["check", "demo", "--peek"])).out, /worker 가 보냄\. 다음: /)
     f.fake.setRules([{ args: ["inbox"], stdout: envelope({ messages: [{ payload: { ...payload, nonce: "other" } }] }) }, { stdout: workers() }])
-    assert.match((await f.run(["check", "demo"])).out, /신호를 읽지 못함$/)
+    assert.match((await f.run(["check", "demo"])).out, /신호를 읽지 못함\. 다음: /)
     writeFileSync(f.preview, "바뀜")
-    assert.match((await f.run(["check", "demo"])).out, /미리보기가 바뀜$/)
-    assert.match((await f.run(["check", "demo", "--peek"])).out, /미리보기가 바뀜$/)
+    assert.match((await f.run(["check", "demo"])).out, /미리보기가 바뀜\. 다음: /)
+    assert.match((await f.run(["check", "demo", "--peek"])).out, /미리보기가 바뀜\. 다음: /)
   } finally {
     f.clean()
   }
@@ -723,7 +728,7 @@ test("승인을 미리 확인하면 승인 파일을 그대로 두고 다음 확
     assert.deepEqual(f.read(), before)
     assert.equal((await f.run(["check", "demo", "--version", "1"])).out, "APPROVAL-OK demo")
     assert.equal(f.read().entries[0].state, "used")
-    assert.match((await f.run(["check", "demo", "--peek"])).out, /이미 사용함$/)
+    assert.match((await f.run(["check", "demo", "--peek"])).out, /이미 사용함\. 다음: /)
   } finally {
     f.clean()
   }
@@ -763,10 +768,10 @@ test("check 호출자가 worker 이면 다른 세션의 승인을 소모하지 �
     f.fake.setRules([{ args: ["inbox"], stdout: envelope({ messages: [{ from_handle: "term_sender", payload }] }) }, { stdout: workers(["term_worker"]) }])
     const result = await f.run(["check", "demo"], { ORCA_TERMINAL_HANDLE: "term_worker" })
     assert.equal(result.code, 1)
-    assert.match(result.out, /worker 가 보냄$/)
+    assert.match(result.out, /worker 가 보냄\. 다음: /)
     assert.equal(f.read().entries[0].state, "approved")
     f.fake.setRules([{ args: ["inbox"], stdout: envelope({ messages: [{ from_handle: "term_sender", payload }] }) }, { code: 1 }])
-    assert.match((await f.run(["check", "demo"], { ORCA_TERMINAL_HANDLE: "term_worker" })).out, /신호를 읽지 못함$/)
+    assert.match((await f.run(["check", "demo"], { ORCA_TERMINAL_HANDLE: "term_worker" })).out, /신호를 읽지 못함\. 다음: /)
     assert.equal(f.read().entries[0].state, "approved")
   } finally {
     f.clean()
@@ -833,7 +838,7 @@ test("신호 조회 중 같은 id 로 다시 올리면 이전 승인을 쓰지 �
     f.fake.setRules([{ args: ["inbox"], stdout: envelope({ messages: [{ from_handle: "term_c", payload }] }) }, { stdout: workers() }])
     const result = await f.run(["check", "demo"])
     assert.equal(result.code, 1, result.err)
-    assert.match(result.out, /아직 누르지 않음$/)
+    assert.match(result.out, /아직 누르지 않음\. 다음: /)
     assert.deepEqual(
       f.read().entries.map((e) => e.state),
       ["approved", "open"],
@@ -851,7 +856,7 @@ test("신호 조회 중 미리보기가 바뀌면 승인을 소모하지 않는�
     f.fake.onInbox(() => writeFileSync(f.preview, "바뀐 내용"))
     const result = await f.run(["check", "demo"])
     assert.equal(result.code, 1)
-    assert.match(result.out, /미리보기가 바뀜$/)
+    assert.match(result.out, /미리보기가 바뀜\. 다음: /)
     assert.equal(f.read().entries[0].state, "approved")
   } finally {
     f.clean()
@@ -906,7 +911,7 @@ test("previews 폴더 밖의 미리보기는 본문과 함께 복사본을 기�
     assert.ok(existsSync(v1.preview!.path))
     f.approve()
     writeFileSync(next.preview!.path, "바뀜")
-    assert.match((await f.run(["check", "cab"])).out, /미리보기가 바뀜$/)
+    assert.match((await f.run(["check", "cab"])).out, /미리보기가 바뀜\. 다음: /)
     // 카드가 모두 닫히면 정기 정리가 previews/cab/ 를 통째로 옮길 후보로 낸다. 열려 있으면 남긴다
     const previews = join(f.root, ".orch/previews")
     const host = { now: Date.now(), graceMs: PREVIEW_GRACE_MS, folderDays: FOLDER_DAYS }

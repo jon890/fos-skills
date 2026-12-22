@@ -10,6 +10,8 @@ import { parseEventTag } from "../../../../../extensions/work-board/hooks/event-
 import type { BoardStep } from "../../core/board.ts"
 import { makeParent, pathOf } from "../paths.ts"
 import { notifyRun } from "../coordinator/run-notice.ts"
+import { unmatchedNext } from "../help/board.ts"
+import { withNext } from "../help/next.ts"
 
 export type Entry = { at: string; notified: string | null }
 type Store = { items: Record<string, Record<string, Entry>> }
@@ -21,7 +23,7 @@ export const eventReferences = (steps: BoardStep[]) =>
 export function unmatchedResolved(steps: BoardStep[], pr: string): boolean {
   return resolved(steps, pr, eventReferences(steps))
 }
-export const unmatchedLine = (id: string, pr: string): string => `BOARD-UNMATCHED ${id} PR #${pr}`
+export const unmatchedLine = (id: string, pr: string): string => withNext(`BOARD-UNMATCHED ${id} PR #${pr}`, unmatchedNext(id, pr))
 const fileOf = (repo: string) => join(pathOf("state", repo), "board-unmatched.json")
 
 function access<T>(repo: string, write: boolean, work: (data: Store) => T): T | undefined {

@@ -75,6 +75,7 @@ import { readFileSync, writeFileSync } from "node:fs"
 import { isAbsolute, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { boardPath, writeBoard } from "../lib/board/board-file.ts"
+import { boardHelp } from "../lib/help/board.ts"
 import { readBoard, seedDefaultSteps } from "../lib/board/board.ts"
 import type { BoardOp, Fields, RefusalKind } from "../../../../modules/work-board/ops.ts"
 import { assignee, claimContext, claimIssue, claimText, ClaimError, handOverIssue, issueTitle, parseIssueUrl, readClaims, sameSide, selfMac, type ClaimContext } from "../lib/distribution/claims.ts"
@@ -1123,7 +1124,7 @@ export async function main(argv: string[]): Promise<number> {
   }
   const { values, positionals } = parsed
   if (values.help) {
-    say(USAGE)
+    say(boardHelp("handoff", []))
     return 0
   }
   const returning =
