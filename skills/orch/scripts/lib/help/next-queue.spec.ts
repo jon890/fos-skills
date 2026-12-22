@@ -9,7 +9,7 @@ import { queueEndLine } from "../../loop/steps/auto-merge.ts"
 import { queueRows } from "../board-queries/board-merge-queue.ts"
 import { queueLogCandidates } from "../queue/queue-logs.ts"
 import { splitNext } from "./next.ts"
-import { addNext, gateNext, MERGE_NEXT, RESERVE_NEXT } from "./queue.ts"
+import { addNext, gateNext, MERGE_NEXT, mergeNext, RESERVE_NEXT } from "./queue.ts"
 
 const PLAIN = [
   "QUEUE-DUP 9 이미 진행 중이다: pid 1 2026-12-22T00:00:00Z queue merge",
@@ -97,5 +97,23 @@ describe("queue 출력의 다음 할 일", () => {
     ]) {
       assert.equal(splitNext(gateNext(["GATE-FAIL 7", reason])[1]).action, null)
     }
+  })
+})
+
+describe("보류에서 멈추는 큐의 안내", () => {
+  const stops = ["STOP 101 실패한 체크: Tests", "STOP 101 미해결 리뷰 스레드 1 개", "STOP 101 state=CLOSED", "STOP 101 HOOK-REJECT", "STOP 101 머지 실패"]
+
+  test("--stop-on-hold 로 멈추면 STOP 줄이 뒤 PR 도 원래 순서와 --chain 으로 다시 걸라고 알린다", () => {
+    for (const line of stops) {
+      const { head, action } = splitNext(addNext(line, mergeNext(true)))
+      assert.equal(head, line)
+      assert.match(action ?? "", /뒤 PR.*원래 순서.*--chain/, line)
+      assert.doesNotMatch(action ?? "", /그 PR 만/, line)
+    }
+  })
+
+  test("기본값(다음 PR 로 넘어감)의 안내는 그대로다", () => {
+    assert.equal(mergeNext(false), MERGE_NEXT)
+    for (const line of stops) assert.doesNotMatch(addNext(line, mergeNext(false)), /뒤 PR/, line)
   })
 })

@@ -10,7 +10,7 @@ import type { Attempt, Mode, SelectionResult, StepContext, StepResult } from "./
 import { Conflict, Deferred, HeadChanged, NotReady, Stop, WorkerFix } from "./model.ts"
 import type { StepState } from "./model.ts"
 import { turn } from "./pr.ts"
-import { log, out } from "./runtime.ts"
+import { log, out, stopOnHold } from "./runtime.ts"
 import { dropCopy } from "./setup.ts"
 
 // 묶음 안에서 n 보다 앞에 있고 머지되지 않고 빠진 PR. 없으면 null
@@ -164,6 +164,7 @@ export function hold(stepContext: StepContext, state: StepState, n: string, reas
 // 차례 선택과 보류 재판정을 끝내고, 마무리할 방법을 진입 파일에 돌려준다.
 export async function selectQueue(stepContext: StepContext, state: StepState): Promise<SelectionResult> {
   const o = state.o
+  stopOnHold(!o.continueOnHold)
   // 앞지르기로 이미 처리한 자리
   const handled = new Set<number>()
   for (const [i, item] of o.items.entries()) {
