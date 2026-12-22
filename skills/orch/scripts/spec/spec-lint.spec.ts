@@ -2226,7 +2226,15 @@ describe("먼저 띄운 worker 가 고친 파일과의 겹침", () => {
     const tree = join(tmp, "wt-active")
     git("-C", repo, "worktree", "add", "-q", "-b", "active", tree)
     const file = write(join(specs, "spec-old.md"), `# 앞 일\n${body}`)
-    write(join(orchDir(repo), "state", "launched-workers", "ctx_old.json"), JSON.stringify({ dispatch: "ctx_old", worktree: tree, spec: file }))
+    write(
+      join(
+        withFake(() => orchDir(repo)),
+        "state",
+        "launched-workers",
+        "ctx_old.json",
+      ),
+      JSON.stringify({ dispatch: "ctx_old", worktree: tree, spec: file }),
+    )
     return { file, tree }
   }
 
