@@ -280,7 +280,8 @@ import { isObject } from '../../core/json.ts'
 import { liveReviewPrs, liveVerify, originBranch, reviewPrOf, reviewPrOfBranch, verifyOriginKept, verifySpecOf } from '../../lib/review/review.ts'
 import { blocker as ownershipBlocker, LookupError, rowHandles, workerWorktree } from '../../lib/cleanup/ownership.ts'
 import { realPath } from '../../lib/fs.ts'
-import { dockerWorktreeBlocker, finishedReclaims, reclaimCandidates } from '../../lib/cleanup/docker.ts'
+import { dockerWorktreeBlocker, finishedReclaims, reclaimCandidates, sharedProjects } from '../../lib/cleanup/docker.ts'
+import { ConfigError, loadConfig } from '../../lib/config.ts'
 import type { Reclaim } from '../../lib/cleanup/docker.ts'
 import { cwdHolders } from '../../lib/process.ts'
 import { launchWaits } from '../../lib/launch/launch-queue.ts'
@@ -832,7 +833,15 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
         if (!(e instanceof LookupError)) throw e
       }
     }
-    const reason = dockerWorktreeBlocker(target, log, own)
+    // 설정을 읽지 못하면 남길 프로젝트를 알 수 없어 라벨 컨테이너도 빼지 않고 막는다. 설정 오류는 Docker 단계가 알린다
+    let shared: string[] = []
+    try {
+      shared = sharedProjects(loadConfig(repo))
+    } catch (e) {
+      if (!(e instanceof ConfigError)) throw e
+      own = []
+    }
+    const reason = dockerWorktreeBlocker(target, log, own, undefined, { sharedProjects: shared })
     if (reason) return keep(reason, `남김 ${path}: ${reason}`)
   }
   const alive = new Set(terminals.map((t) => t.handle ?? null))

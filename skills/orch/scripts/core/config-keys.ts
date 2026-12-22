@@ -630,9 +630,21 @@ const imageRules = rulesOf<ImageRule>(['repository', 'keep'], (raw) => {
   return ok({ repository: repository.value, keep, source: String(raw.repository) })
 })
 
+// compose 프로젝트 이름만 받는다. 정규식이나 glob 을 쓰면 설정 오류로 알린다
+const composeProjectNames: Form<string[]> = (raw) =>
+  Array.isArray(raw) && raw.every((name) => typeof name === 'string' && /^[a-z0-9][a-z0-9_-]*$/.test(name))
+    ? ok([...raw] as string[])
+    : fail('compose 프로젝트 이름(영문 소문자, 숫자, 밑줄, 하이픈) 목록이어야 한다')
+
 export const DOCKER = {
   containers: valued(containerRules, [] as ContainerRule[], '정리가 지울 임시 컨테이너 규칙 목록({label, name})', nullMeans('빈 목록과 같다')),
   images: valued(imageRules, [] as ImageRule[], `정리가 지울 쌓인 이미지 규칙 목록({repository, keep}). keep 기본은 ${DEFAULT_KEEP}`, nullMeans('빈 목록과 같다')),
+  shared_projects: valued(
+    composeProjectNames,
+    [] as string[],
+    '여러 작업이 돌려 써서 머지 뒤 정리가 컨테이너와 네트워크를 지우지 않는 compose 프로젝트 이름 목록. 정확한 이름만 맞춘다',
+    nullMeans('빈 목록과 같다'),
+  ),
 } as const satisfies SectionKeys
 
 // 읽는 곳: core/test-times.ts 의 testTimesSettings(orch test-times, 상주 루프의 기록 단계). min_samples 와 samples 의 비교는 그 함수가 본다
