@@ -1,1 +1,2 @@
-- worker 의 Docker 자원에 이름표를 붙이는 실행 파일의 원본 이름을 `docker` 에서 `docker-label` 로 바꾼다. 이미 깔린 `~/.local/bin/docker` 는 그대로 동작한다.
+- worker 의 Docker 자원에 이름표를 붙이는 실행 파일의 원본 이름을 `docker` 에서 `docker-label` 로 바꿔요. 이미 깔린 `~/.local/bin/docker` 는 그대로 동작해요.
+- `orch doctor` 가 `CLI-STALE` 을 내면 `orch doctor install-cli` 를 한 번 돌리면 돼요. `orch` 실행 파일의 설명 한 줄만 바뀌어 동작은 같아요.
