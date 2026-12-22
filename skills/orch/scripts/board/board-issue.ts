@@ -16,6 +16,7 @@ import { boardPath } from "../lib/board/board-file.ts"
 import { readBoard } from "../lib/board/board.ts"
 import { attachIssue, ensureIssue, featureRepoOf, issueCreationBlockedByStatus, issuesConfig, readIssues } from "../lib/board/issues.ts"
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
+import { boardHelp } from "../lib/help/board.ts"
 
 const USAGE = "사용법: board-issue.ts <항목> [--attach <번호 또는 주소>] [--repo DIR]"
 
@@ -29,7 +30,7 @@ export async function main(argv: string[]): Promise<number> {
   }
   const { values, positionals } = parsed
   if (values.help) {
-    process.stdout.write(`${USAGE}\n`)
+    process.stdout.write(`${boardHelp("issue", [])}\n`)
     return 0
   }
   const [id] = positionals

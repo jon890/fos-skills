@@ -6,6 +6,7 @@
 //       쓰기는 임시 파일 뒤 rename 이다. 여러 worker 가 같은 주제를 함께 적어도 사실 줄이 차례로 더해진다.
 // 설정: knowledge.layers 가 있으면 층 값이 그 안에 있어야 한다. 설정이 없거나 설정 파일을 읽지 못하면 층 값을 보지 않는다(스펙 DECISION12, REQ12).
 
+import { splitNext } from "../help/next.ts"
 import { spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
@@ -788,7 +789,13 @@ const checkCardDefault =
     if (done.status === 0 && /APPROVAL-OK/.test(done.stdout ?? "")) return { ok: true }
     const text = `${done.stdout ?? ""}\n${done.stderr ?? ""}`
     const line = text.split("\n").find((l) => l.includes("APPROVAL-REJECT")) ?? text.trim().split("\n").pop() ?? `종료 코드 ${done.status}`
-    return { ok: false, reason: line.replace(/^.*APPROVAL-REJECT\s*/, "").trim() || `종료 코드 ${done.status}` }
+    return {
+      ok: false,
+      reason:
+        splitNext(line)
+          .head.replace(/^.*APPROVAL-REJECT\s*/, "")
+          .trim() || `종료 코드 ${done.status}`,
+    }
   }
 
 const deliverDefault: Deliver = (q) => {

@@ -209,7 +209,7 @@ describe("갱신 필요 알림", () => {
     writeFileSync(board, JSON.stringify({ items: [{ id: "a", status: "doing", details: ["1. 릴리스 #481 반영"] }] }))
     const r = await run(["--board", board, "--repo", tmp], { env: { ORCH_OUTPUT: "short" } })
     assert.equal(r.code, 0, r.stderr)
-    assert.deepEqual(r.stdout.trim().split("\n"), ["BOARD a update-needed 1 PR #481", "BOARD-SYNC 0"])
+    assert.deepEqual(r.stdout.trim().split("\n"), ["BOARD a update-needed 1 PR #481. 다음: 일이 끝났으면 orch board step a 1 done, 아니면 그대로 둔다", "BOARD-SYNC 0"])
   })
 
   test("열린 PR 이나 사건 꼬리표, 자동 진행 표시, 이 틱이 끝내는 단계, done 항목은 알리지 않는다", async () => {

@@ -66,7 +66,48 @@ const flags = (options: string[]) => Object.fromEntries(options.map((name) => [n
 const MERGE_OWN = matched("queue/merge-with-finish.ts", /(?:name|arg) === "(--[a-z-]+)"/g).filter((name) => name !== "--repo")
 const RUN_OWN = [...QUEUE_VALUE_OPTIONS, "--declined-bot", ...matched("queue/steps/options.ts", /arg === "(--[a-z-]+)"/g).filter((name) => !["--help", "--max-wait", "--wait"].includes(name))]
 
+// board-edit 는 동작들이 옵션 표 하나를 함께 쓴다. 동작마다 받는 것을 적고, 아래 테스트가 합이 파서의 표와 같은지 본다
+const EDIT = ["repo", "board", "not-main"]
+const BOARD_EDIT: Record<string, string[]> = {
+  set: ["title", "reason", "priority", "feature", "task", "task-ref", ...EDIT],
+  step: ["on", ...EDIT],
+  "add-step": ["on", ...EDIT],
+  show: ["json", ...EDIT],
+  del: ["force", "done", ...EDIT],
+  "clear-done": ["all", ...EDIT],
+  undo: EDIT,
+  "worker-dismiss": EDIT,
+  "pr-row": ["row-id", "progress", "wait", "assign", "detach", "move", "merged", "drop", ...EDIT],
+  ignore: EDIT,
+  check: ["command", "expect", "pr", "clear", ...EDIT],
+  get: ["json", ...EDIT],
+  list: ["status", "json", ...EDIT],
+}
+const APPROVAL: Record<string, string[]> = {
+  add: ["title", "kind", "preview", "item", "step", "then", "link", "target", "change", "rollback", "command", "keep-open", "replace", "replace-kind", "run", "repo", "full", "not-main"],
+  list: ["full", "repo"],
+  cancel: ["reason", "repo", "not-main"],
+  check: ["version", "peek", "repo", "not-main"],
+  "decline-check": ["version", "message-id", "finish", "step-text", "close-item", "item-fingerprint", "repo"],
+}
+// 상주 루프만 넘기는 옵션은 board sync 도움말에 적지 않는다
+const SYNC_INTERNAL = ["worker-ends", "worker-revivals", "worker-steps", "open-prs", "completed-reviews", "completed-items"]
+const BOARD_OPTIONS: Record<string, object> = {
+  ...Object.fromEntries(Object.entries(BOARD_EDIT).map(([verb, names]) => [`board ${verb}`, flags(names)])),
+  ...Object.fromEntries(Object.entries(APPROVAL).map(([verb, names]) => [`board approval ${verb}`, flags(names)])),
+  "board claim": flags(parsed("board/board-claim.ts")),
+  "board unclaim": flags(parsed("board/board-claim.ts").filter((name) => name !== "check")),
+  "board issue": flags(parsed("board/board-issue.ts")),
+  "board handoff": flags(parsed("board/board-handoff.ts")),
+  "board sync": flags(parsed("board/board-sync.ts").filter((name) => !SYNC_INTERNAL.includes(name))),
+  "board release": flags(parsed("board/board-release.ts")),
+  "board follow": flags(parsed("board/board-follow.ts")),
+  "board events": flags(parsed("board/board-events.ts")),
+  "board auto-check": flags(parsed("board/auto-check.ts")),
+}
+
 const SCRIPT_OPTIONS: Record<string, object> = {
+  ...BOARD_OPTIONS,
   "cleanup sweep": SWEEP_OPTIONS,
   "cleanup worktree": WORKTREE_OPTIONS,
   "cleanup handoff": HANDOFF_OPTIONS,
@@ -129,6 +170,20 @@ describe("명령 도움말", () => {
         .map((key) => `--${key}`)
       assert.ok(accepted.length > 0, `${name}: SCRIPT_OPTIONS 에 옵션 표를 더한다`)
       assert.deepEqual(missingOptions(doc, accepted), [], `${name} 도움말에 옵션 설명이 빠졌다`)
+    }
+  })
+
+  test("board-edit 와 board-approval 의 동작별 옵션 목록은 파서가 받는 옵션을 빠뜨리지 않는다", () => {
+    for (const [file, table] of [
+      ["board/board-edit.ts", BOARD_EDIT],
+      ["board/board-approval.ts", APPROVAL],
+    ] as const) {
+      const union = new Set(Object.values(table).flat())
+      assert.deepEqual(
+        parsed(file).filter((name) => name !== "help" && !union.has(name)),
+        [],
+        `${file}: 새 옵션을 동작별 목록과 도움말에 더한다`,
+      )
     }
   })
 

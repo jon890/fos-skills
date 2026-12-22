@@ -30,6 +30,7 @@ import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/ma
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { parseArgs } from "node:util"
+import { boardHelp } from "../lib/help/board.ts"
 import { expandArgs } from "../lib/args.ts"
 import { taggedBoardSteps, boardSteps, prNumbers, linesRev } from "../lib/board/board.ts"
 import { mergedOps, opArgs, rewriteFirst, sameLinesPlan } from "../lib/board/board-ops.ts"
@@ -110,7 +111,7 @@ export function main(argv: string[]): number {
     return 2
   }
   if (values.help) {
-    out(USAGE)
+    out(boardHelp("release", []))
     return 0
   }
   const given = values.pr ?? []

@@ -29,6 +29,8 @@ import { checkSelfWorkerRetrying, keepPreview, previewSha, readApprovals, readSi
 import { checkDecline, DeclineUsageError } from "../lib/board/approval-decline.ts"
 import { fullAsked } from "../lib/output.ts"
 import { postPreviewHint } from "../lib/board/preview-generators.ts"
+import { APPROVAL_REJECT_NEXT, boardHelp, boardUsage } from "../lib/help/board.ts"
+import { withNext } from "../lib/help/next.ts"
 const OPTIONS = {
   ...MAIN_GUARD_OPTIONS,
   repo: { type: "string" },
@@ -65,13 +67,12 @@ function madeByContentPreview(path: string): boolean {
   const end = html.indexOf("</head>")
   return end >= 0 && html.slice(0, end).includes(CONTENT_PREVIEW_MARK)
 }
-const USAGE =
-  "사용법: board-approval.ts add|list|cancel|check [id] [--kind 종류 --title 제목 --preview 파일 --run Run] [--keep-open] [--replace] [--replace-kind]\n        board-approval.ts check <id> [--version <버전>] [--peek]"
-const DECLINE_USAGE = "사용법: board-approval.ts decline-check <id> --version <버전> --message-id <메시지 ID> [--finish [--step-text <단계 원문>] [--close-item] [--item-fingerprint <지문>]]"
+const APPROVAL_VERBS = ["add", "list", "cancel", "check", "decline-check"].map((verb) => `approval ${verb}`)
+const usage = (action: string | undefined) => boardUsage(action && `approval ${action}`) || boardHelp(undefined, APPROVAL_VERBS)
 const out = (line: string) => process.stdout.write(line + "\n")
 const err = (line: string) => process.stderr.write(line + "\n")
 const reject = (id: string, reason: CheckReason) => {
-  out(`APPROVAL-REJECT ${id} ${reason}`)
+  out(withNext(`APPROVAL-REJECT ${id} ${reason}`, APPROVAL_REJECT_NEXT[reason](id)))
   return 1
 }
 const kindRefusal = (openKind: string, next: string) => `열린 ${openKind} 대기가 있다. 다른 종류(${next})로 바꾸려면 --replace-kind 를 준다`
@@ -98,12 +99,12 @@ async function run(argv: string[]): Promise<number> {
   }
   const { values: v, positionals } = parsed
   if (v.help) {
-    out(positionals[0] === "decline-check" ? DECLINE_USAGE : USAGE)
+    out(boardHelp(positionals[0] && `approval ${positionals[0]}`, APPROVAL_VERBS))
     return 0
   }
   const [action, id] = positionals
   if (!["add", "list", "cancel", "check", "decline-check"].includes(action) || (action === "list" ? positionals.length !== 1 : positionals.length !== 2 || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id))) {
-    err(USAGE)
+    err(`사용법:\n${usage(action)}`)
     return 2
   }
   if (v.peek && action !== "check") {
@@ -128,7 +129,7 @@ async function run(argv: string[]): Promise<number> {
       (fingerprint !== undefined && !boardChange) ||
       (v["step-text"] !== undefined && !v["step-text"].trim())
     ) {
-      err(DECLINE_USAGE)
+      err(`사용법: ${usage("decline-check")}`)
       return 2
     }
     out(
@@ -147,7 +148,7 @@ async function run(argv: string[]): Promise<number> {
     return 0
   }
   if (["message-id", "finish", "step-text", "item-fingerprint", "close-item"].some((key) => key in v)) {
-    err(DECLINE_USAGE)
+    err(`사용법: ${usage("decline-check")}`)
     return 2
   }
   if (action !== "list") {
