@@ -81,7 +81,7 @@ node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --scope "$SCOPE" --docs-audit
 | 문서 검사 제외 폴더 | `vendor`, `archive` |
 
 하위 프로젝트 오버레이의 값이 루트보다 우선한다. 루트에서 켠 검사는 하위 프로젝트에서 `끄기` 로 덮을 수 있다.
-제외 값은 경로의 어느 층에서나 일치하는 폴더 이름이다. Git 이 무시하는 문서와 `.claude`, `.codex`, `.agents`, `node_modules` 아래 문서는 적지 않아도 빠진다.
+제외 값은 경로의 어느 층에서나 일치하는 폴더 이름이다. 두 선택 검사에서는 Git 이 무시하는 문서와 `.claude`, `.codex`, `.agents`, `node_modules` 아래 문서는 적지 않아도 빠진다.
 
 걸린 줄은 이렇게 처리한다.
 
