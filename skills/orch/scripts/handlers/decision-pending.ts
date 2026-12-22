@@ -15,7 +15,8 @@ export function main(raw: string): number {
   const text = [
     `Run ${input.run} 에 사용자 결정이 남아 있다. ${questionLocations(input.questions || [])}`,
     ...board,
-    "fos-skills:orch 의 replying 절차로 미답변 결정 질문과 보드 decide 항목을 다시 조회하고, 배경과 권장안을 붙여 사용자에게 물어라.",
+    "미답변 결정 질문과 보드 decide 항목을 다시 조회하고, 결정 블록은 그대로 옮기고 블록이 없으면 배경과 권장안을 붙여 사용자에게 물어라. 대신 정하지 않는다.",
+    '[만료됨] 이 붙은 질문은 옮기지 말고 "만료됐다. 준비 신호부터 다시 묻는다" 로 답한다.',
     "이미 물어 답을 기다리는 결정은 다시 묻지 말고, 받은 답은 원래 질문에 --reply-to 로 보낸다.",
   ].join("\n")
   const sent = notifyRun(input.run, "DECISION-PENDING", text)

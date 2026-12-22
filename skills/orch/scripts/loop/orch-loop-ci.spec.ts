@@ -23,6 +23,7 @@ import { memoryLoopRepo, must, tickCall } from "../../tests/helpers/loop-tick.ts
 import { runBody } from "../../tests/fixtures/node-body.ts"
 import type { TickOptions } from "../../tests/helpers/loop-tick.ts"
 import type { TickRunner } from "./lifecycle.ts"
+import { noticeHead } from "../../tests/helpers/notice-head.ts"
 
 const HEAD_A = "a".repeat(40)
 const HEAD_B = "b".repeat(40)
@@ -190,7 +191,7 @@ function jsonl(file: string): Json[] {
 function events(): Json[] {
   const sent = jsonl(join(tmp, "orca-calls.jsonl")).flatMap((args: any) => {
     if (args[1] !== "send" || !args.includes("--payload")) return []
-    return [{ ...JSON.parse(args[args.indexOf("--payload") + 1]), text: args[args.indexOf("--body") + 1] }]
+    return [{ ...JSON.parse(args[args.indexOf("--payload") + 1]), text: noticeHead(args[args.indexOf("--body") + 1]) }]
   })
   return [...sent, ...queuedNotices(orchFile())]
 }

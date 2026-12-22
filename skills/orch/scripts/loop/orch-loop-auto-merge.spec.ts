@@ -18,6 +18,7 @@ import { withDetached } from "../lib/proc.ts"
 import type { DetachedLauncher, RunResult, Runner } from "../lib/proc.ts"
 import { memoryLoopRepo, must, tickCall } from "../../tests/helpers/loop-tick.ts"
 import { BOT, BOT_SETTING, receipt } from "../../tests/fixtures/codex-review.ts"
+import { noticeHead } from "../../tests/helpers/notice-head.ts"
 
 const RUN = "run_t"
 const HEAD_A = "a".repeat(40)
@@ -301,7 +302,9 @@ async function once(extra: TickSetup = {}): Promise<string> {
 }
 
 function events(kind?: string): Json[] {
-  const rows = orcaCalls.flatMap((args) => (args[1] === "send" && args.includes("--payload") ? [{ ...JSON.parse(args[args.indexOf("--payload") + 1]), text: args[args.indexOf("--body") + 1] }] : []))
+  const rows = orcaCalls.flatMap((args) =>
+    args[1] === "send" && args.includes("--payload") ? [{ ...JSON.parse(args[args.indexOf("--payload") + 1]), text: noticeHead(args[args.indexOf("--body") + 1]) }] : [],
+  )
   const all = [...rows, ...queuedNotices(orchFile())]
   return kind ? all.filter((row) => row.kind === kind) : all
 }

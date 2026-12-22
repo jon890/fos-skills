@@ -22,6 +22,7 @@ import { main as notifyConflicts } from "../queue/notify-conflicts.ts"
 import type { TickRunner } from "./lifecycle.ts"
 import type { RunResult, Runner } from "../lib/proc.ts"
 import { withoutFollowUpTurn } from "../core/follow-up-turn.ts"
+import { noticeHead } from "../../tests/helpers/notice-head.ts"
 
 // 질문 조회와 worker-list 에 답하는 가짜 orca. orca.json 의 workers 를 내고, workers_fail 이면 worker-list 만 실패한다.
 // worker 에게 보내는 일은 진짜 send-to-worker 함수가 한다. 그 함수가 부르는 명령은 send.json 으로 움직인다.
@@ -250,7 +251,7 @@ function jsonl(file: string): Json[] {
 function events(): Json[] {
   const sent = jsonl(join(tmp, "orca-calls.jsonl")).flatMap((args: any) => {
     if (args[1] !== "send" || !args.includes("--payload")) return []
-    return [{ ...JSON.parse(args[args.indexOf("--payload") + 1]), text: args[args.indexOf("--body") + 1] }]
+    return [{ ...JSON.parse(args[args.indexOf("--payload") + 1]), text: noticeHead(args[args.indexOf("--body") + 1]) }]
   })
   return [...sent, ...queuedNotices(orchFile())]
 }

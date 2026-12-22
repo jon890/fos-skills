@@ -1,0 +1,45 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { splitNext } from "./next.ts"
+import { hasNotice, noticeBody, noticeNext } from "./notices.ts"
+
+test("한 줄 알림은 원래 글 뒤에 할 일을 붙이고 떼면 원래 글이 나온다", () => {
+  const body = noticeBody("WORKER-STALLED", "ctx_1 45분 움직임 없음")
+  assert.equal(splitNext(body).head, "ctx_1 45분 움직임 없음")
+  assert.match(body, / 다음: .*orch worker send --dispatch ctx_1 --no-reply/)
+})
+
+test("여러 줄 알림은 할 일을 마지막 줄에 따로 둔다", () => {
+  const lines = noticeBody("WORKER-LOST", "사라진 worker\n- ctx_1 feat/a").split("\n")
+  assert.deepEqual(lines.slice(0, 2), ["사라진 worker", "- ctx_1 feat/a"])
+  assert.match(lines[2], /^다음: .*orch worker resume/)
+})
+
+test("주소로 끝나는 알림은 주소에 마침표를 붙이지 않는다", () => {
+  assert.match(noticeBody("EXTERNAL-PR-REPLY", "#7 https://github.example/o/r/pull/7"), /pull\/7 다음: /)
+})
+
+test("할 일이 없는 알림은 본문을 그대로 보낸다", () => {
+  assert.equal(noticeBody("BOT-PR-QUEUED", "#7 넣었다"), "#7 넣었다")
+})
+
+test("본문에 이미 할 일이 있으면 다시 붙이지 않는다", () => {
+  const text = "a 2. 구현. 다음: worker 를 띄운다"
+  assert.equal(noticeBody("IDLE-ITEM", text), text)
+})
+
+test("저장소 전체의 CI 실패나 리뷰 한도는 worker 에게 고치라고 하지 않는다", () => {
+  assert.match(noticeNext("CI-FAILED", "#7 test: 취소만 있음") ?? "", /worker 에게 고치라고 하지 않/)
+  assert.match(noticeNext("CI-FAILED", "#7 review: 리뷰 한도") ?? "", /worker 에게 고치라고 하지 않/)
+  assert.match(noticeNext("CI-FAILED", "#7 test: 실패") ?? "", /orch worker send/)
+})
+
+test("자동 진행 단계는 확인 명령을, 물어볼 단계는 승인 카드를 할 일로 준다", () => {
+  assert.match(noticeNext("STEP-READY", "item-a auto 2. [auto] 배포") ?? "", /orch board auto-check item-a/)
+  assert.match(noticeNext("STEP-READY", "item-a ask 3. [ask] 배포") ?? "", /orch board approval add step-item-a-3 .*--step 3/)
+})
+
+test("모르는 알림 이름은 규칙이 없다고 답한다", () => {
+  assert.equal(hasNotice("CI-FAILED"), true)
+  assert.equal(hasNotice("NO-SUCH-NOTICE"), false)
+})

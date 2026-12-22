@@ -39,6 +39,7 @@ import type { TickRunner } from "../../scripts/loop/lifecycle.ts"
 import { repoGit } from "./repo-git.ts"
 import { LoopWorld } from "./loop-host.ts"
 import type { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
+import { noticeHead } from "./notice-head.ts"
 
 export type Json = Record<string, unknown>
 export type Result = { code: number | null; stdout: string; stderr: string; spawned: string[][] }
@@ -367,7 +368,7 @@ export function events(): Json[] {
 
 export function sentEvents(): Json[] {
   return orcaCalls().flatMap((args) =>
-    args[1] === "send" && args.includes("--payload") ? [{ ...(JSON.parse(args[args.indexOf("--payload") + 1]) as Json), text: args[args.indexOf("--body") + 1] }] : [],
+    args[1] === "send" && args.includes("--payload") ? [{ ...(JSON.parse(args[args.indexOf("--payload") + 1]) as Json), text: noticeHead(args[args.indexOf("--body") + 1]) }] : [],
   )
 }
 
