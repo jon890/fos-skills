@@ -19,6 +19,7 @@ import { throughEntry } from "../../tests/helpers/entry-start.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
 import { repoGit, repoRunner } from "../../tests/helpers/repo-git.ts"
 import { main as testTimes } from "./orch-test-times.ts"
+import { splitNext } from "../lib/help/next.ts"
 
 const NOW = Date.parse("2026-12-06T12:00:00Z")
 const dirs: string[] = []
@@ -92,7 +93,7 @@ describe("기록 파일", () => {
 describe("orch test-times 명령", () => {
   const fixture = (name: string) => new URL(`../../tests/fixtures/test-times/${name}`, import.meta.url).pathname
   const cli = (dir: string, ...args: string[]) => inProcess(() => testTimes([...args, "--repo", dir]), { env: { ORCH_DIR: join(dir, ".orch") }, runner: repoRunner })
-  const out = async (dir: string, ...args: string[]) => (await cli(dir, ...args)).stdout.trim()
+  const out = async (dir: string, ...args: string[]) => splitNext((await cli(dir, ...args)).stdout.trim()).head
 
   test("record 로 CI 결과 파일을 더하면 top 이 최근 중앙값 순서로 내고 check 는 기록이 모자라 판단을 미룬다", async () => {
     const dir = repo()
@@ -110,7 +111,7 @@ describe("orch test-times 명령", () => {
     const dir = repo()
     const cut = await cli(dir, "record", "--source", "ci", "--run-id", "1", "--summary", fixture("summary-cut.txt"))
     assert.equal(cut.code, 1)
-    assert.equal(cut.stdout.trim(), "TEST-TIMES-INCOMPLETE")
+    assert.equal(splitNext(cut.stdout.trim()).head, "TEST-TIMES-INCOMPLETE")
     assert.equal((await cli(dir, "nope")).code, 2)
   })
 

@@ -1,0 +1,344 @@
+// init, routing, dashboard, relay, test-times, distribute, fragments, paths, status, session, ci, pr, worktree, slot, question 묶음의
+// 도움말과 `다음:` 규칙. 동작과 판정은 각 스크립트의 머리 주석이 설명한다.
+import { REPLY_MAP_FORMAT, replyMapExamples } from "../../../../review-fix/scripts/review-map-help.ts"
+import type { HelpDoc } from "./format.ts"
+import { nextAction, withNext } from "./next.ts"
+import { NAMES } from "../paths.ts"
+import { shQuote } from "../py.ts"
+import type { NextRule } from "./next.ts"
+
+const REPO: [string, string] = ["--repo", "대상 저장소(기본 작업 폴더)"]
+const RUN: [string, string] = ["--run", "코디네이터 Run(orch 실행기가 채운다)"]
+const BOARD: [string, string] = ["--board", "보드 파일"]
+
+export const QUESTION_CLOSE: HelpDoc = {
+  command: "orch question close",
+  purpose: "이미 답한 질문을 닫아 미답변 알림이 다시 나오지 않게 한다. 다른 맥의 질문에 답했을 때처럼 여기서 답을 확인할 수 없을 때 쓴다.",
+  args: "<질문 id> --reason <이유>",
+  options: [["--reason", "닫는 이유(필수)"]],
+  exit: "0 닫았다, 1 저장 실패, 2 사용법 오류",
+}
+
+export const INIT: HelpDoc = {
+  command: "orch init",
+  purpose:
+    "저장소를 읽어 orch 설정을 제안하고, 확인받은 변경만 적용한다. 순서: --out 으로 확인 파일 초안을 만들고, 사용자에게 확인받아 고치고, --apply 로 쓴다. 확인 파일 형식은 references/onboarding.md 에 있다.",
+  args: "[--repo DIR] [--json] [--out 파일] | [--repo DIR] --apply <확인 파일>",
+  options: [REPO, ["--json", "제안과 초안을 JSON 으로"], ["--out", "확인 파일 초안을 저장소 밖에 쓴다"], ["--apply", "만든 뒤 설정과 공통 지시서가 안 바뀌었을 때만 쓴다"]],
+  exit: "0 제안이나 적용 성공, 1 적용하지 않았거나 일부 거절, 2 사용법이나 파일 오류",
+}
+
+export const ROUTING_REPORT: HelpDoc = {
+  command: "orch routing report",
+  purpose: "PR 실측 기록을 에이전트, 모델, 지침 행으로 묶어 시간, 재작업, 비용 추정을 낸다. 모델 표를 고칠 근거로 본다.",
+  args: "[--repo DIR]... [--since YYYY-MM-DD] [--by-size | --compare] [--json | --full]",
+  options: [
+    ["--repo", "합칠 저장소. 여러 번 줄 수 있다"],
+    ["--since", "PR 종료일(UTC)부터"],
+    ["--by-size", "크기 구간으로도 묶는다"],
+    ["--compare", "지침 행과 크기마다 모델을 나란히 낸다"],
+    ["--json", "행 배열"],
+    ["--full", "표로 낸다"],
+  ],
+  exit: "0 성공, 1 읽기 실패, 2 사용법 오류",
+}
+
+export const ROUTING_TASKS: HelpDoc = {
+  command: "orch routing tasks",
+  purpose: "PR 마다 토큰과 API 환산 비용을 한 줄씩 낸다. 읽기만 한다. 값이 없으면 이유를 적는다.",
+  args: "[--repo DIR]... [--since YYYY-MM-DD] [--json]",
+  options: [
+    ["--repo", "합칠 저장소. 여러 번 줄 수 있다"],
+    ["--since", "PR 종료일(UTC)부터"],
+    ["--json", "JSON"],
+  ],
+  exit: "0 성공, 1 읽기 실패, 2 사용법 오류",
+}
+
+export const ROUTING_RECOMMEND: HelpDoc = {
+  command: "orch routing recommend",
+  purpose: "모델 표의 한 행에 대해 하루 스냅샷의 후보 순위와 근거를 낸다. 모델 표를 바꾸지 않는다.",
+  args: "--row <행> [--json]",
+  options: [
+    ["--row", "references/agent-selection.md 모델 표의 행"],
+    ["--json", "JSON"],
+  ],
+  exit: "0 조회 성공(판단 보류 포함), 1 조회 실패, 2 사용법 오류",
+}
+
+export const DASHBOARD: HelpDoc = {
+  command: "orch dashboard",
+  purpose: "실측 기록을 읽는 로컬 화면을 127.0.0.1 에 띄운다. 터미널을 차지하며 Ctrl+C 로 끈다.",
+  args: "[--port N]",
+  options: [["--port", "포트(기본 7788)"]],
+  exit: "0 Ctrl+C 로 끔, 1 포트 사용 중이나 시작 실패, 2 사용법 오류",
+}
+
+export const RELAY_ASK: HelpDoc = {
+  command: "orch relay ask",
+  purpose: "원격 인스턴스의 사용자 질문을 그 기능을 넘긴 맥으로 보낸다. 원격 인스턴스에서 부른다. 언제 쓰는지는 references/unattended.md 에 있다.",
+  args: "<항목> [--kind decision|confirm] (--question 글 | --question-file 파일) [--dispatch d --message id] | <항목> --fallback | --revise <번호> (--question 글 | --question-file 파일)",
+  options: [
+    ["--kind", "decision(기본) 또는 confirm"],
+    ["--question, --question-file", "질문 본문"],
+    ["--dispatch, --message", "답을 전할 worker 와 그 질문 id. 함께 준다"],
+    ["--fallback", "비공개 낱말에 두 번 걸렸을 때 고정 문장만 보낸다"],
+    ["--revise", "열린 질문의 본문을 고친다"],
+    REPO,
+    BOARD,
+    RUN,
+  ],
+  exit: "0 성공, 1 거절, 2 사용법 오류",
+}
+
+export const RELAY_CLOSE: HelpDoc = {
+  command: "orch relay close",
+  purpose: "원격 인스턴스에서 직접 받은 답으로 질문을 닫는다. 답을 적용하기 전에 부르고, RELAY-CLOSED-HERE 가 나온 뒤에만 그 답으로 진행한다.",
+  args: "<번호> [--by session|worker] (--answer 글 | --answer-file 파일)",
+  options: [["--by", "session(기본) 또는 worker"], ["--answer, --answer-file", "받은 답"], REPO, BOARD, RUN],
+  exit: "0 성공, 1 거절, 2 사용법 오류",
+}
+
+export const RELAY_ANSWER: HelpDoc = {
+  command: "orch relay answer",
+  purpose: "맥에서 받은 원격 질문에 답을 보낸다.",
+  args: "<번호> (--answer 글 | --answer-file 파일) [--followup] [--via chat|card]",
+  options: [["--answer, --answer-file", "답"], ["--followup", "질문을 열어 둔 채 보내는 추가 답"], ["--via", "답을 받은 곳(chat 또는 card)"], REPO, BOARD, RUN],
+  exit: "0 성공, 1 거절, 2 사용법 오류",
+}
+
+export const RELAY_SHOW: HelpDoc = {
+  command: "orch relay show",
+  purpose: "질문 기록 하나를 JSON 한 줄로 낸다.",
+  args: "<번호> [--delivered]",
+  options: [["--delivered", "원격 인스턴스에서 답을 worker 에게 직접 전했다고 적는다"], REPO, BOARD, RUN],
+  exit: "0 성공, 1 기록 없음, 2 사용법 오류",
+}
+
+export const RELAY_STATUS: HelpDoc = {
+  command: "orch relay status",
+  purpose: "끝나지 않은 질문 기록을 한 줄씩 낸다.",
+  args: "",
+  options: [REPO, BOARD, RUN],
+  exit: "0 성공, 2 사용법 오류",
+}
+
+export const TEST_TIMES_RECORD: HelpDoc = {
+  command: "orch test-times record",
+  purpose: "테스트 시간 기록을 더한다. 로컬 전체 실행기(scripts/run-tests.ts)가 부르므로 사람이 부를 일은 드물다. CI 결과를 직접 더할 때는 --source ci 를 쓴다.",
+  args: "--probe | --source local --summary 파일 [--machine JSON] | --source ci --run-id ID --summary 파일… [--format run-tests|junit] [--sha SHA] [--at ISO] [--repo DIR]",
+  options: [
+    ["--probe", "지금 맥 상태를 JSON 으로"],
+    ["--source", "local 또는 ci"],
+    ["--summary", "요약 파일. ci 는 shard 마다 여러 번"],
+    ["--machine", "--probe 가 낸 JSON"],
+    ["--run-id", "CI 실행 id"],
+    ["--format", "run-tests 또는 junit(기본 설정 test_times.format)"],
+    ["--sha", "커밋"],
+    ["--at", "ISO 시각"],
+    REPO,
+  ],
+  exit: "0 성공, 1 끊긴 요약, 2 사용법이나 설정 오류",
+}
+
+export const TEST_TIMES_TOP: HelpDoc = {
+  command: "orch test-times top",
+  purpose: "CI 기록의 최근 중앙값이 큰 테스트를 낸다. 느린 테스트 줄이기는 test-speed 스킬이 맡는다.",
+  args: "[--limit N] [--repo DIR]",
+  options: [["--limit", "줄 수"], REPO],
+  exit: "0 성공, 2 사용법이나 설정 오류",
+}
+
+export const TEST_TIMES_CHECK: HelpDoc = {
+  command: "orch test-times check",
+  purpose: "상주 루프와 같은 느린 테스트 판단을 낸다. 보드와 알림은 건드리지 않는다.",
+  args: "[--repo DIR]",
+  options: [REPO],
+  exit: "0 성공, 2 사용법이나 설정 오류",
+}
+
+export const DISTRIBUTE_STATUS: HelpDoc = {
+  command: "orch distribute status",
+  purpose: "이 맥이 다른 인스턴스로 넘겨 두고 끝나지 않은 기능을 인스턴스마다 낸다. 읽기만 한다. 넘기기는 상주 루프가 한다.",
+  args: "[--json]",
+  options: [["--json", "JSON"]],
+  exit: "0 성공, 2 사용법 오류",
+}
+
+export const FRAGMENTS_SYNC: HelpDoc = {
+  command: "orch fragments sync",
+  purpose: "워크트리의 AGENTS.md 와 표지가 든 추적 Markdown 에 공통 지침 조각을 맞춘다. 기본은 차이 미리보기다.",
+  args: "[--repo DIR] [--apply]",
+  options: [
+    ["--repo", "대상 워크트리(기본 작업 폴더)"],
+    ["--apply", "파일을 고친다"],
+  ],
+  exit: "0 성공, 2 오류",
+}
+
+export const PATHS: HelpDoc = {
+  command: "orch paths",
+  purpose: `orch 작업 폴더의 절대경로 한 줄을 낸다. 이름: root, board, tmp, ${Object.keys(NAMES).join(", ")}. tmp 는 터미널마다 같은 임시 폴더다. check 는 옛 구조가 남았는지 본다.`,
+  args: "<이름> [--repo DIR] [--ensure]",
+  options: [REPO, ["--ensure", "폴더를 만들고 git 이 루트를 무시하게 한다"]],
+  exit: "0 냈다, 2 사용법 오류이거나 옛 구조가 남았다",
+}
+
+export const STATUS: HelpDoc = {
+  command: "orch status",
+  purpose: "상주 루프, 메인 Run, worker, 보드를 판정 줄로 낸다. 읽기만 한다. STALLED 와 STAGE 는 멈춘 worker 와 멈춘 보드 단계다.",
+  args: "[--repo DIR] [--run ID]...",
+  options: [REPO, ["--run", "볼 Run. 여러 번 줄 수 있다(기본 루프에 등록된 Run)"]],
+  exit: "0 읽었다, 1 일부를 읽지 못했다, 2 사용법이나 설정 오류",
+}
+
+export const SESSION_WRAPUP: HelpDoc = {
+  command: "orch session wrapup",
+  purpose: "세션 마무리. 끝난 워크트리와 브랜치를 정리하고, 부른 Run 에 남은 일이 없으면 상주 루프를 끄고, 보고 묶음을 낸다.",
+  args: "[--repo DIR] [--force]",
+  options: [REPO, ["--force", "남은 일이 있어도 루프를 끈다. worker 와 큐는 멈추지 않는다"]],
+  exit: "0 루프를 껐거나 없거나 다른 Run 때문에 남겨 뒀다, 1 일부 실패, 2 사용법 오류, 3 남은 일이 있어 끄지 않았다, 4 Run 에 묶이지 않았다",
+}
+
+export const CI_LOG: HelpDoc = {
+  command: "orch ci log",
+  purpose:
+    "실패한 CI job 의 로그에서 실패 줄을 보인다. 실행이 끝나기 전에도 된다. 인자가 없으면 지금 브랜치의 PR 이다. --rerun 은 실행이 끝나기를 기다렸다가 실패 job 을 다시 돌린다. 워크트리에서는 지시서의 ci-rerun 허락이 있어야 한다.",
+  args: "[<PR> | <job 주소>] [--job <job 번호 또는 주소>] [--rerun [--max-wait 초]]",
+  options: [
+    ["--job", "job 번호는 이 옵션으로만 받는다"],
+    ["--rerun", "실패 job 을 다시 돌린다"],
+    ["--max-wait", "--rerun 이 기다리는 한도(기본 540초). 넘으면 WAITING 과 NEXT 를 내고 3"],
+  ],
+  exit: "0 보였거나 다시 돌렸다, 1 조회나 재실행 실패 또는 거절, 2 사용법 오류, 3 실패가 없음(NO-FAILED), 아직 진행 중, --rerun 대기 한도 초과",
+}
+
+export const PR_REPLY: HelpDoc = {
+  command: "orch pr reply",
+  purpose: `자기 PR 의 리뷰 스레드에 회신하고 해결한다.\n받는 꼴: ${REPLY_MAP_FORMAT}\n${replyMapExamples("orch pr reply")}`,
+  args: "--pr <N> <회신 map> [--resolve (--fix-commit SHA | --no-fix)] [--dry-run] [--repo owner/repo]",
+  options: [
+    ["--pr", "PR 번호"],
+    ["--map", "회신 map 파일(위치 인자로도 준다. - 는 표준 입력)"],
+    ["--resolve", "스레드를 해결한다"],
+    ["--fix-commit", "고친 커밋의 40자리 SHA"],
+    ["--no-fix", "고치지 않고 근거만 회신해 닫는다"],
+    ["--dry-run", "달지 않고 확인한다"],
+    ["--repo", "owner/repo"],
+  ],
+  exit: "0 성공, 1 GitHub 호출 실패, 2 사용법 오류, 3 확인이 필요해 아무것도 달지 않았다(코디네이터에게 묻는다)",
+}
+
+export const VERIFY_ADD: HelpDoc = {
+  command: "orch worktree verify-add",
+  purpose: "검증 하위 에이전트가 볼 detached 워크트리를 만들고 기록한다. 의존성은 그 워크트리에서 따로 설치한다. 끝나면 verify-remove 로 지운다.",
+  args: "--name <이름> --sha <커밋> [--repo DIR]",
+  options: [["--name", "워크트리 이름"], ["--sha", "커밋이나 브랜치"], REPO],
+  exit: "0 만들었다, 1 만들지 못했다, 2 사용법 오류",
+}
+
+export const VERIFY_REMOVE: HelpDoc = {
+  command: "orch worktree verify-remove",
+  purpose: "verify-add 가 만든 워크트리를 지운다. 기록이 없거나 HEAD 가 움직였으면 거부한다.",
+  args: "--name <이름> [--repo DIR]",
+  options: [["--name", "워크트리 이름"], REPO],
+  exit: "0 지웠거나 이미 없다, 1 거부하거나 실패, 2 사용법 오류",
+}
+
+export const SLOT_HEAVY: HelpDoc = {
+  command: "orch slot heavy",
+  purpose: "빌드, 전체 테스트, 브라우저 검사 같은 무거운 명령을 맥 공용 FIFO 대기열에서 돈다. 스스로 대기열을 거치는 명령은 다시 감싸지 않는다. `--` 뒤의 옵션은 감싼 명령의 것이다.",
+  args: "[--exclusive] [--slot-dir DIR] [--slots N] -- <명령>",
+  options: [
+    ["--exclusive", "혼자 돈다"],
+    ["--slot-dir", "맥 공용이 아닌 대기열(테스트와 진단)"],
+    ["--slots", "--slot-dir 대기열의 자리 수"],
+  ],
+  exit: "명령의 종료 코드, 1 대기열이나 메모리 실패, 2 인자 오류, 124 대기 초과, 127 명령 없음",
+}
+
+export const SLOT_MEM: HelpDoc = {
+  command: "orch slot mem",
+  purpose:
+    "메모리에 여유가 생길 때까지 기다린 뒤 명령을 돈다. slot heavy 가 자동으로 부르므로 따로 부를 일은 드물다. 기준 환경 변수(기본값): EASY_FREE_PCT(37), MIN_FREE_PCT(35), MAX_SWAP_MB(10240), MAX_WAIT(3600초), POLL(30초).",
+  args: "-- <명령>",
+  options: [],
+  exit: "명령의 종료 코드, 1 시간 초과나 조회 실패, 126 명령 실행 불가, 127 명령 없음",
+}
+
+export const SLOT_DOCKER: HelpDoc = {
+  command: "orch slot docker",
+  purpose: "큰 이미지 빌드를 한 번에 하나씩, Docker VM 에 디스크와 메모리 여유가 있을 때 시작한다. 오래 걸리니 백그라운드로 띄운다.",
+  args: "[--min-disk GB] [--min-mem GB] [--wait 초] -- <빌드 명령>",
+  options: [
+    ["--min-disk", "VM 여유 디스크 GiB(기본 20)"],
+    ["--min-mem", "VM 여유 메모리 GiB(기본 2)"],
+    ["--wait", "기다리는 한도 초(기본 1800)"],
+  ],
+  exit: "명령의 종료 코드, 1 VM 을 읽지 못함, 2 인자 오류, 124 시간 초과",
+}
+
+// 거절이나 사람이 이어서 할 일이 있는 줄의 할 일. 줄이 이미 말하는 것은 넣지 않는다
+export const INIT_NEXT: NextRule[] = [
+  [/^INIT-DRAFT (.+)$/, (m) => `사용자에게 확인받아 파일을 고친 뒤 \`orch init --apply ${shQuote(m[1])}\``],
+  [/^INIT-INVALID /, "확인 파일을 고쳐 --apply 를 다시 부른다"],
+  [/^INIT-REJECTED /, "이유를 해결하고 `orch init` 으로 새 제안을 받는다"],
+  [/^INIT-MISSING /, "그 값을 확인받아 확인 파일에 채운다"],
+  [/^INIT-MANUAL /, "그 파일을 직접 고친다"],
+]
+
+export const RELAY_NEXT: NextRule[] = [
+  [/^RELAY-REFUSED /, "이유를 해결한다. 기록은 `orch relay status` 로 본다"],
+  [/^MISSING /, "빠진 결정의 답을 모두 적어 다시 보낸다"],
+]
+
+export const TEST_TIMES_NEXT: NextRule[] = [
+  [/^TEST-TIMES-INCOMPLETE/, "끝 줄까지 있는 요약을 shard 마다 모두 주어 다시 부른다"],
+  [/^TEST-TIMES-SLOW /, "test-speed 스킬로 줄인다"],
+  [/^TEST-TIMES-NONE test_times\.workflow/, "코디네이터가 `orch config set test_times.workflow <workflow 파일 이름>` 을 정한다"],
+]
+
+export const FRAGMENT_NEXT: NextRule[] = [
+  [/^FRAGMENT-PREVIEW /, "차이를 보고 `orch fragments sync --apply` 를 부른다"],
+  [/^FRAGMENT-INVALID /, "그 파일의 조각 표지를 고친다"],
+]
+
+export const STATUS_NEXT: NextRule[] = [
+  [/^LOOP-DEAD /, "메인 터미널에서 `orch loop start` 를 부른다"],
+  [/^LOOP-STALE /, "`orch doctor` 가 낸 명령을 따른다"],
+  [/^MAIN-UNKNOWN /, "Orca 가 켜져 있는지 확인하고 다시 부른다"],
+  [/^SKIP-(?:WORKERS|STAGES) /, "Orca 가 켜져 있는지 확인하고 다시 부른다"],
+  [/^SKIP-(?:BOARD|FOLLOWUPS) /, "이유가 가리키는 파일을 고친다"],
+  [/^FOLLOWUPS open=/, "아래 항목을 처리하고 `orch followup done <PR>` 로 닫는다"],
+]
+
+export const WRAPUP_NEXT: NextRule[] = [
+  [/^BUSY /, "[남은 일]을 끝내고 다시 부른다. 그대로 끄려면 --force"],
+  [/^UNBOUND /, "Run 에 묶인 터미널에서 다시 부르거나 `orch loop stop --all` 로 끈다"],
+  [/^FAILED /, "이유를 해결하고 `orch session wrapup` 을 다시 부른다"],
+]
+
+export const CI_NEXT: NextRule[] = [
+  [/^ERROR /, "원인을 해결하고 같은 명령을 다시 부른다. 로그인 오류면 `gh auth status` 를 본다"],
+  [/^NO-FAILED .*진행 중 [1-9]/, "CI 가 끝난 뒤 다시 부른다"],
+  [/^EXTERNAL /, "그 주소에서 실패 이유를 본다. orch 는 다시 돌리지 못한다"],
+]
+
+export const WORKTREE_NEXT: NextRule[] = [
+  [/^VERIFY-WORKTREE-UNRECORDED /, "`git worktree list` 로 누가 쓰는지 확인한다"],
+  [/워크트리를 (?:만들지|지우지) 못했다/, "`git worktree list` 로 상태를 확인하고 다시 부른다"],
+]
+
+export const SLOT_NEXT: NextRule[] = [
+  [/wait_idle 대기가 /, "그 프로세스가 끝난 뒤 같은 명령을 다시 부른다"],
+  [/^mem-gate: (?:timeout|memory probe failed)/, "메모리를 쓰는 다른 일이 끝난 뒤 다시 부른다"],
+]
+
+// 규칙에 맞는 줄에 `다음:` 을 붙인다. 들여 쓴 줄은 그대로 둔다
+export function next(line: string, rules: NextRule[]): string {
+  if (/^\s/.test(line)) return line
+  const action = nextAction(line, rules)
+  // 판정 낱말 하나뿐인 줄과 주소로 끝나는 줄에는 마침표를 붙이지 않는다. 낱말이나 주소가 달라진다
+  if (action !== null && (!/\s/.test(line) || /https?:\/\/\S+$/.test(line))) return `${line} 다음: ${action}`
+  return withNext(line, action)
+}

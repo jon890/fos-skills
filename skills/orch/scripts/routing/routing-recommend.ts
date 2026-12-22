@@ -6,6 +6,8 @@ import { expandArgs } from "../lib/args.ts"
 import { readRoutingPolicy, routingRecommendation, type StoredCandidate } from "../lib/usage/routing-policy.ts"
 import { workerName } from "../core/routing-score.ts"
 import { SIZE_BUCKETS, type Metric } from "../core/routing-candidates.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { ROUTING_RECOMMEND } from "../lib/help/tools.ts"
 
 const USAGE = "orch routing recommend --row <행> [--json]"
 const options = { row: { type: "string" }, json: { type: "boolean" }, help: { type: "boolean", short: "h" } } as const
@@ -41,15 +43,15 @@ export function main(argv: string[]): number {
   try {
     args = parseArgs({ args: expandArgs(argv, options), options }).values
   } catch (e) {
-    process.stderr.write(`${USAGE}\n${(e as Error).message}\n`)
+    process.stderr.write(`${USAGE}\n${(e as Error).message}\n다음: orch routing recommend --help 로 옵션을 확인한다\n`)
     return 2
   }
   if (args.help) {
-    process.stdout.write(`${USAGE}\n`)
+    process.stdout.write(`${renderHelp(ROUTING_RECOMMEND)}\n`)
     return 0
   }
   if (!args.row) {
-    process.stderr.write(`${USAGE}\n--row 가 필요하다\n`)
+    process.stderr.write(`${USAGE}\n--row 가 필요하다\n다음: orch routing recommend --help 로 옵션을 확인한다\n`)
     return 2
   }
 
@@ -79,7 +81,7 @@ export function main(argv: string[]): number {
     process.stdout.write(`${output.join("\n")}\n`)
     return 0
   } catch (e) {
-    process.stderr.write(`ROUTING-RECOMMEND-FAIL ${(e as Error).message}\n`)
+    process.stderr.write(`ROUTING-RECOMMEND-FAIL ${(e as Error).message}. 다음: 메시지가 가리키는 파일을 확인하고 다시 부른다\n`)
     return 1
   }
 }

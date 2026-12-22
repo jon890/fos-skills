@@ -6,6 +6,8 @@
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { dismissQuestion } from "../lib/coordinator/questions.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { QUESTION_CLOSE } from "../lib/help/tools.ts"
 
 const USAGE = "사용법: orch question close <질문 id> --reason <이유>"
 
@@ -14,21 +16,23 @@ export function main(args: string[]): number {
     const options = { id: { type: "string" }, reason: { type: "string" }, help: { type: "boolean", short: "h" } } as const
     const { values } = parseArgs({ args: expandArgs(args, options), options })
     if (values.help) {
-      console.log(USAGE)
+      console.log(renderHelp(QUESTION_CLOSE))
       return 0
     }
     const id = values.id?.trim()
     const reason = values.reason?.trim()
     if (!id || !reason) {
-      console.error(USAGE)
+      console.error(`${USAGE}\n다음: orch question close --help 로 옵션을 확인한다`)
       return 2
     }
     dismissQuestion(id, reason)
     console.log(`QUESTION-CLOSED ${id}`)
     return 0
   } catch (error) {
-    console.error(`question close: ${(error as Error).message}`)
-    return error instanceof TypeError ? 2 : 1
+    const usage = error instanceof TypeError
+    const action = usage ? "orch question close --help 로 옵션을 확인한다" : "저장 오류를 고친 뒤 다시 부른다"
+    console.error(`question close: ${(error as Error).message}. 다음: ${action}`)
+    return usage ? 2 : 1
   }
 }
 if (import.meta.main) process.exitCode = main(process.argv.slice(2))

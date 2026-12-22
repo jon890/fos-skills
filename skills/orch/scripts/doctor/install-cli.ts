@@ -27,6 +27,8 @@ import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { LAUNCHER_MARK as MARK } from "../lib/commands.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { INSTALL_CLI } from "../lib/help/doctor.ts"
 
 const USAGE = "사용법: install-cli.ts [--target FILE]"
 const LAUNCHER = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "bin", "orch")
@@ -95,11 +97,11 @@ export function main(argv: string[]): number {
     const options = { target: { type: "string" }, help: { type: "boolean", short: "h" } } as const
     values = parseArgs({ args: expandArgs(argv, options), options }).values
   } catch (e) {
-    process.stderr.write(`${USAGE}\ninstall-cli: ${(e as Error).message}\n`)
+    process.stderr.write(`${USAGE}\ninstall-cli: ${(e as Error).message}\n다음: orch doctor install-cli --help 로 옵션을 확인한다\n`)
     return 2
   }
   if (values.help) {
-    process.stdout.write(`${USAGE}\n`)
+    process.stdout.write(`${renderHelp(INSTALL_CLI)}\n`)
     return 0
   }
   if (!existsSync(LAUNCHER)) {

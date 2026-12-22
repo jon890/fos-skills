@@ -249,7 +249,10 @@ export async function main(argv: string[], start: EntryStart = run, hopTo: Entry
   }
   if (commands.isGroup(first)) {
     if (rest[0] === "--help" || rest[0] === "-h") {
-      process.stdout.write(commands.helpText(first))
+      // 동작 없는 명령(init, status 처럼 묶음이 곧 명령)은 자기 도움말을 낸다
+      const help = (await import(pathToFileURL(join(OWN_SCRIPTS, "lib", "help", "index.ts")).href)) as Help
+      const doc = commands.COMMANDS.some((c) => c.group === first && c.verb === null && !c.retired) ? help.helpDoc(first, null) : undefined
+      process.stdout.write(doc ? `${help.renderHelp(doc)}\n` : commands.helpText(first))
       return 0
     }
     if (

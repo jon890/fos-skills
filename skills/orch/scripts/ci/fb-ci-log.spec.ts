@@ -12,6 +12,7 @@ import { callIn } from "../../tests/helpers/queue-world.ts"
 import { freshReference, startScript, throughEntry } from "../../tests/helpers/entry-start.ts"
 import { main as ciLog } from "./ci-log.ts"
 import { cleanLog, parseTarget, pickLines, splitChecks } from "../core/ci-log.ts"
+import { splitNext } from "../lib/help/next.ts"
 
 const ESC = "\x1b"
 const CONTROL = /[\x00-\x08\x0b-\x1f\x7f]/u
@@ -248,7 +249,14 @@ function entrySetup(t: { after(fn: () => void): void }, { ignoreOrch = true } = 
       { cwd },
     )
     const result = { status: done.code, stdout: done.stdout, stderr: done.stderr }
-    return { ...result, lines: result.stdout.trim().split("\n") }
+    // lines 는 `다음:` 안내를 뗀 앞부분이다. 판정 낱말과 자리가 전과 같은지 본다
+    return {
+      ...result,
+      lines: result.stdout
+        .trim()
+        .split("\n")
+        .map((line) => splitNext(line).head),
+    }
   }
   // ORCH_DIR 의 설정 파일이 queue.required 를 준다. 진입점이 설정 참고 파일을 새로 만들지 않게 지금 것을 둔다
   freshReference(join(root, "orch"))

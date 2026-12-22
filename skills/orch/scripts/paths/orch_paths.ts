@@ -25,6 +25,8 @@ import { expandArgs } from "../lib/args.ts"
 import { boardPath } from "../lib/board/board-file.ts"
 import { ConfigError } from "../lib/config.ts"
 import { ensure, ensureIgnored, NAMES, orchDir, pathOf, requireMigrated } from "../lib/paths.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { PATHS } from "../lib/help/tools.ts"
 
 const CHOICES = ["root", "board", "check", "tmp", ...Object.keys(NAMES)]
 const USAGE = `사용법: orch_paths.ts [--repo DIR] [--ensure] {${CHOICES.join(",")}}`
@@ -55,16 +57,16 @@ export function main(argv: string[]): number {
   try {
     ;({ values, positionals } = parseArgs({ args: expandArgs(argv, OPTIONS, ["repo"]), options: OPTIONS, allowPositionals: true }))
   } catch (e) {
-    process.stderr.write(`${USAGE}\norch_paths: error: ${(e as Error).message}\n`)
+    process.stderr.write(`${USAGE}\norch_paths: error: ${(e as Error).message}\n다음: orch paths --help 로 옵션을 확인한다\n`)
     return 2
   }
   if (values.help) {
-    process.stdout.write(`${USAGE}\n`)
+    process.stdout.write(`${renderHelp(PATHS)}\n`)
     return 0
   }
   if (positionals.length !== 1 || !CHOICES.includes(positionals[0])) {
     const given = positionals.length === 0 ? "이름이 없다" : `모르는 이름: ${positionals.join(" ")}`
-    process.stderr.write(`${USAGE}\norch_paths: error: ${given}. ${CHOICES.join(", ")} 중 하나다\n`)
+    process.stderr.write(`${USAGE}\norch_paths: error: ${given}. ${CHOICES.join(", ")} 중 하나다\n다음: orch paths --help 로 옵션을 확인한다\n`)
     return 2
   }
   const name = positionals[0]

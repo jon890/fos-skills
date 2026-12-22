@@ -2,10 +2,14 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { orchDir } from "../lib/paths.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { GH_USAGE } from "../lib/help/doctor.ts"
 
 const repoAt = process.argv.indexOf("--repo")
 const repo = repoAt >= 0 ? process.argv[repoAt + 1] : process.cwd()
-if (!repo) {
+if (process.argv.includes("--help") || process.argv.includes("-h")) {
+  process.stdout.write(`${renderHelp(GH_USAGE)}\n`)
+} else if (!repo) {
   process.stderr.write("usage: gh-usage.ts [--repo DIR]\n")
   process.exitCode = 2
 } else {

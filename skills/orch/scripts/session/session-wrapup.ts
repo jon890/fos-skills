@@ -49,6 +49,8 @@ import { stopRun, type RunStopResult } from "../loop/lifecycle.ts"
 import { SWEEP_TIMEOUT_MS } from "../loop/steps/shared.ts"
 import { procText, processWork, runWork, workerText, type OpenBranches, type ProcLine } from "./remaining.ts"
 import { DONE_TODAY_TITLE, doneTodaySection, readReport, type ReportSection } from "./report.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { next, SESSION_WRAPUP, WRAPUP_NEXT } from "../lib/help/tools.ts"
 
 const USAGE = "사용법: session-wrapup.ts --repo DIR [--force]"
 
@@ -189,15 +191,15 @@ export async function main(argv: string[], deps: Deps = {}): Promise<number> {
   try {
     ;({ values } = parseArgs({ args: expandArgs(argv, options, ["repo"]), options, allowPositionals: false }))
   } catch (e) {
-    process.stderr.write(`${USAGE}\nsession-wrapup: ${(e as Error).message}\n`)
+    process.stderr.write(`${USAGE}\nsession-wrapup: ${(e as Error).message}\n다음: orch session wrapup --help 로 옵션을 확인한다\n`)
     return 2
   }
   if (values.help) {
-    process.stdout.write(`${USAGE}\n`)
+    process.stdout.write(`${renderHelp(SESSION_WRAPUP)}\n`)
     return 0
   }
   if (!values.repo) {
-    process.stderr.write(`${USAGE}\nsession-wrapup: --repo 가 필요하다\n`)
+    process.stderr.write(`${USAGE}\nsession-wrapup: --repo 가 필요하다\n다음: orch session wrapup --help 로 옵션을 확인한다\n`)
     return 2
   }
   const repo = mainCheckout(real(values.repo))
@@ -242,7 +244,7 @@ export async function main(argv: string[], deps: Deps = {}): Promise<number> {
   section("남은 일", own)
   section("오류, 끊김 worker", stopped)
   section("정리 결과", sweepLines)
-  section("루프 상태", [loop.line])
+  section("루프 상태", [next(loop.line, WRAPUP_NEXT)])
   for (const one of report) section(one.title, one.items)
   section("다른 Run의 남은 일", others)
   section(today.title, today.items)
