@@ -19,6 +19,7 @@ import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { lastJson, memoryLoopRepo, must, tickCall } from "../../tests/helpers/loop-tick.ts"
 import type { HookExec } from "../lib/coordinator/events.ts"
 import type { RunResult } from "../lib/proc.ts"
+import { CODEX_APPROVAL, CODEX_LIMIT_REQUEST } from "../../tests/fixtures/worker-screens.ts"
 import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
 
 const SCRIPT = fileURLToPath(new URL("./orch-loop.ts", import.meta.url))
@@ -868,6 +869,40 @@ describe("움직임 확인", () => {
     await tick()
     assert.deepEqual(idleNudges(), [])
     assert.deepEqual(idleEvents("A"), [])
+  })
+
+  test("한도 증액 요청 창에서 멈춘 worker 는 재촉하지도 WORKER-IDLE 로 알리지도 않고 WORKER-LIMITED 만 한 번 알린다", async () => {
+    orca({ workers_by_run: { A: [moving("d1", "tA", worktree("wt-a", 45))] }, screens: { tA: CODEX_LIMIT_REQUEST } })
+    sameScreenSince("d1", CODEX_LIMIT_REQUEST, 40)
+    await tick()
+    await tick()
+    await tick()
+    assert.deepEqual(sends(), [])
+    assert.deepEqual(idleEvents("A"), [])
+    assert.equal(runEvents("A").filter((row) => row.kind === "WORKER-LIMITED").length, 1)
+  })
+
+  test("한도를 알린 worker 가 회복한 뒤 다시 멈추면 재촉한다", async () => {
+    const workers = { A: [moving("d1", "tA", worktree("wt-a", 45))] }
+    orca({ workers_by_run: workers, screens: { tA: CODEX_LIMIT_REQUEST } })
+    sameScreenSince("d1", CODEX_LIMIT_REQUEST, 40)
+    await tick()
+    assert.deepEqual(idleNudges(), [])
+    orca({ workers_by_run: workers, screens: { tA: CLAUDE_IDLE } })
+    sameScreenSince("d1", CLAUDE_IDLE, 40)
+    await tick()
+    assert.equal(idleNudges().length, 1)
+  })
+
+  test("명령 승인 창에서 멈춘 worker 는 재촉하지 않고 다음 틱에 WORKER-IDLE 로 코디네이터에게 한 번 알린다", async () => {
+    orca({ workers_by_run: { A: [moving("d1", "tA", worktree("wt-a", 45))] }, screens: { tA: CODEX_APPROVAL } })
+    sameScreenSince("d1", CODEX_APPROVAL, 40)
+    await tick()
+    assert.deepEqual(idleEvents("A"), [])
+    await tick()
+    await tick()
+    assert.deepEqual(sends(), [])
+    assert.deepEqual(idleEvents("A"), ["d1 idle N분 wt-a tA"])
   })
 
   test("일시 중지한 worker 는 오래 움직이지 않아도 재촉하거나 알리지 않고, 표시를 지우면 다시 재촉한다", async () => {
