@@ -39,6 +39,15 @@ describe("글의 PR 번호로 저절로 끝나는 단계", () => {
     assert.match(edited.err, AUTO)
   })
 
+  test("번호가 여럿이면 번호마다 근거 괄호를 만들고, 안내대로 적으면 더 알리지 않는다", async () => {
+    save([plain])
+    const got = await orch(["add-step", "x", "#5 와 #6 뒤 확인"])
+    const advised = /"((?:\(앞 사건: #\d+ merge\) ?)+)" 로 옮겨/.exec(got.err)?.[1]
+    assert.equal(advised, "(앞 사건: #5 merge) (앞 사건: #6 merge)")
+    const moved = await orch(["step", "x", "2", "text", `뒤 확인 ${advised}`])
+    assert.doesNotMatch(moved.err, AUTO)
+  })
+
   test("근거 괄호, wait 조건, 꼬리표나 stages 가 있는 항목, 이미 머지한 PR 에는 알리지 않는다", async () => {
     for (const [extra, text] of [
       [{}, "전달 (앞 사건: #1391 merge)"],

@@ -574,7 +574,7 @@ function noteAutoEnd(file: string, id: string, number: number): void {
   if (ending.length === 0) return
   const prs = ending.map((pr) => `#${pr}`).join(", ")
   process.stderr.write(
-    `${withNext(`${id} 의 ${number} 번 단계는 이 항목의 PR 이 ${prs} 이면 그 머지로 저절로 끝난다`, `머지 뒤에도 할 일이 남으면 번호를 "(앞 사건: ${ending.map((pr) => `#${pr} merge`).join(", ")})" 로 옮겨 적는다`)}\n`,
+    `${withNext(`${id} 의 ${number} 번 단계는 이 항목의 PR 이 ${prs} 이면 그 머지로 저절로 끝난다`, `머지 뒤에도 할 일이 남으면 번호를 "${ending.map((pr) => `(앞 사건: #${pr} merge)`).join(" ")}" 로 옮겨 적는다`)}\n`,
   )
 }
 

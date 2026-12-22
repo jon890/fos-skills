@@ -9,7 +9,7 @@ work-board 형식의 `board.json` 으로 worker 와 PR 현황을 보여 주는 �
 **worker 는 보드를 고치지 않는다.** 보드 명령은 스크립트와 코디네이터만 쓴다. worker 가 단계를 체크하면 PR 전인데 100% 로 보인다.
 
 **하위 줄은 사용자 마일스톤 단계만 둔다.** 지시서 "할 일" 의 구현 세부는 올리지 않는다. 구현 세부는 머지와 배포로 끝낼 수 없어 진행률이 멈춘다.
-줄 규칙(80자 안, 상태와 확인 기록을 적지 않기, 기다림은 `[wait: 누구/무엇]`)은 보드 명령이 지킨다. `set --detail`, `--next` 는 검사하지 않으므로 규칙을 우회하는 데 쓰지 않는다. 규칙의 원본은 `extensions/work-board/hooks/line-rules.js` 다.
+**줄 규칙** 은 긴 줄과 확인 기록이 쌓이면 보드를 읽을 수 없어서 둔다. 규칙(80자 안, 상태와 확인 기록을 적지 않기, 기다림은 `[wait: 누구/무엇]`)은 보드 명령이 지킨다. `set --detail`, `--next` 는 검사하지 않으므로 규칙을 우회하는 데 쓰지 않는다. 규칙의 원본은 `extensions/work-board/hooks/line-rules.js` 다.
 
 ### 수정 요청 중 Draft 전환
 
@@ -18,7 +18,7 @@ work-board 형식의 `board.json` 으로 worker 와 PR 현황을 보여 주는 �
 
 ## 승인 대기
 
-승인 대기는 보드 파일이 아니라 별도 승인 파일에 있다. `orch board approval add|list|check|cancel|decline-check` 만 읽고 쓴다(옵션과 출력은 각 `--help`). 같은 일에는 같은 id 를 쓰고, 신호를 받은 뒤 실행하기 직전에 `check` 한다.
+승인 대기는 보드 파일이 아니라 별도 승인 파일에 있다. `orch board approval add|list|check|cancel|decline-check` 만 읽고 쓴다(옵션은 각 `--help`). 출력은 `APPROVAL-ADD`, `APPROVAL-CANCEL`, `APPROVAL-OK`, `APPROVAL-REJECT` 줄이고 `decline-check` 는 JSON 한 줄이다. 같은 일에는 같은 id 를 쓰고, 신호를 받은 뒤 실행하기 직전에 `check` 한다.
 종류별 필수 값, `post` 미리보기를 `content-preview` 로 만드는 규칙, 채팅 승인, 거절 처리의 절차는 [`replying.md` 「보드 승인」](replying.md#보드-승인)이 소유한다.
 미리보기는 `$(orch paths previews)/<보드 항목 id>/` 에 둔다. 보존 기한 뒤 정리는 [작업 산출물의 자리와 지우는 때](overlay.md#작업-산출물의-자리와-지우는-때)를 따른다.
 
@@ -73,7 +73,9 @@ worker 가 맡은 기능 단계는 `N. 기능 <단계>` 번호 줄이다. 머지
 단계는 지시서의 `## 보드 단계` 절(번호 줄만), `.orch/config.json` 의 `board.steps`, 기본값 `[merge] PR 머지` 순으로 처음 있는 것을 쓴다. 항목을 새로 만들거나 done 항목을 다시 열 때만 정한다. 배포와 릴리스 단계는 그 흐름이 있는 저장소가 `board.steps` 로 둔다.
 done 으로 바꾸는 때는 `board.done_after`(`merge` 기본, `deploy`, `release`)가 정한다. 그 지점 뒤의 수동 단계나 열린 `[wait]` 가 있으면 done 으로 바꾸지 않는다.
 
-`permissions` 에 `pr-create` 가 없는 PR 없는 일은 지시서 `## 할 일` 의 번호 줄이 단계다. 성공한 `worker_done` 의 `steps=2,3` 이 그 번호를 끝낸다. 사건 단계와 `[wait]` 는 보고로 끝내지 않는다. 앞 PR 이 열린 항목에 후속 브랜치 worker 를 붙이면 `PR 머지 (<워크트리>)` 줄이 더해지고, 각 PR 의 머지가 자기 단계만 끝낸다(`core/milestones.ts` 머리 설명).
+### worker 보고로 단계 끝내기
+
+`permissions` 에 `pr-create` 가 없는 PR 없는 일은 지시서 `## 할 일` 의 번호 줄이 단계다. 성공한 `worker_done` 의 `steps=2,3` 이 그 번호를 끝낸다. 사건 단계와 `[wait]` 는 보고로 끝내지 않는다. 번호 없는 보고는 그 worker 가 맡은 단계만 끝내고, 남은 단계가 있으면 항목은 doing 이다. 앞 PR 이 열린 항목에 후속 브랜치 worker 를 붙이면 `PR 머지 (<워크트리>)` 줄이 더해지고, 각 PR 의 머지가 자기 단계만 끝낸다(`core/milestones.ts` 머리 설명).
 
 ```json
 {
@@ -116,7 +118,7 @@ PR 머지 반영은 `board-sync.ts` 가 맡는다. 코디네이터는 결정과 
 
 | 누가 | 갱신하는 것 |
 | --- | --- |
-| 띄우기(`launch-worker.ts`) | 항목을 찾거나 만들어 doing 으로 두고 `stages` 를 정한다. 있는 항목의 제목과 단계는 바꾸지 않는다 |
+| 띄우기(`launch-worker.ts`) | 항목을 찾거나 만들어 doing 으로 두고 `stages` 를 정한다. 있는 항목의 제목과 단계는 바꾸지 않는다. `kind: pr` 지시서는 그 PR 의 기존 항목에 worker 줄 하나만 남긴다 |
 | 루프(`orch-loop.ts`, `board-sync.ts`, `finish-pr.ts`) | PR 연결과 업무 번호, `[pr]`, `[merge]`, `[deploy]` 단계, 머지와 보고로 끝나는 단계, 끊긴 worker 줄, 사람 차례만 남은 항목의 doing/wait 전환, done |
 | 저장소 절차 | `[release]` 단계(`orch board release`) |
 | `orch followup done` | 배포 뒤 할 일의 확인 단계 |

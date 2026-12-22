@@ -30,7 +30,7 @@ export const SET: HelpDoc = {
 export const STEP: HelpDoc = {
   command: "orch board step",
   purpose:
-    "번호가 붙은 단계를 고친다. auto, ask, wait, plain 은 번호 뒤 자동 진행 표시만 바꾼다. [auto] 묻지 않고 worker 를 띄운다, [ask] 사용자에게 묻는다, [wait] 기다린다(조건이 `YYYY-MM-DD HH:MM`, `사건 <이름>`, `PR #N 머지`면 저절로 끝난다). 사건 단계([pr] PR 열림, [merge] 머지, [deploy] 배포, [release] 릴리스, 줄 끝 `(#N merge)`)는 그 사건이 끝낸다.",
+    "번호가 붙은 단계를 고친다. auto, ask, wait, plain 은 번호 뒤 자동 진행 표시만 바꾼다. [auto] 묻지 않고 worker 를 띄운다, [ask] 사용자에게 묻는다, [wait] 기다린다(외부 일정은 `누구/무엇` 40자 안, 사람이 끝낸다. `YYYY-MM-DD HH:MM`, `PR #N 머지`, 설정 board.wait_events 에 등록한 이름의 `사건 <이름>` 은 저절로 끝난다). 사건 단계([pr] PR 열림, [merge] 머지, [deploy] 배포, [release] 릴리스, 줄 끝 `(#N merge)`)는 그 사건이 끝낸다.",
   args: '<항목> <번호> done|undo | text "<글>" [--on "<PR> <사건>"] | auto|ask|plain | wait ["<조건>"]',
   options: [["--on", "text 와만. 줄 끝에 (#PR 사건)을 단다. 사건은 pr, merge, deploy, release"], ...COMMON],
   exit: EXIT,
@@ -39,7 +39,7 @@ export const STEP: HelpDoc = {
 export const ADD_STEP: HelpDoc = {
   command: "orch board add-step",
   purpose:
-    "단계를 더한다. 사용자 마일스톤만 80자 안으로 적는다(구현 세부는 넣지 않는다). 표시: [auto] 묻지 않고 worker 를 띄움, [ask] 사용자에게 물음, [wait] 기다림(외부 일정은 `[wait: 조건]`, `step <번호> wait` 도 같다). 줄 끝 `(#N merge)` 나 --on 은 그 사건이 끝낸다. 표시 없는 줄은 코디네이터가 끝낸다. 단, stages 와 사건 꼬리표가 없는 항목은 글에 적은 #N PR 이 머지되면 저절로 끝난다. 단계 정의의 [pr], [merge], [deploy], [release] 줄은 그 사건이 끝낸다.",
+    "단계를 더한다. 사용자 마일스톤만 80자 안으로 적는다(구현 세부는 넣지 않는다). 표시: [auto] 묻지 않고 worker 를 띄움, [ask] 사용자에게 물음, [wait] 기다림(외부 일정은 `[wait: 누구/무엇]`. `사건 <이름>` 은 설정에 등록한 사건에만 쓴다). 줄 끝 `(#N merge)` 나 --on 은 그 사건이 끝낸다. 표시 없는 줄은 코디네이터가 끝낸다. 단, stages 와 사건 꼬리표가 없는 항목은 글에 적은 #N PR 이 머지되면 저절로 끝난다. 단계 정의의 [pr], [merge], [deploy], [release] 줄은 그 사건이 끝낸다.",
   args: '<항목> "<글>" [--on "<PR> <사건>"]',
   options: [["--on", "줄 끝에 (#PR 사건)을 단다. 사건은 pr, merge, deploy, release"], ...COMMON],
   exit: EXIT,
@@ -147,13 +147,14 @@ const APPROVAL_ADD_OPTIONS: [string, string][] = [
   ["--keep-open", "열린 대기를 그대로 둔다"],
   ["--replace, --replace-kind", "제목이나 미리보기가, 종류가 다른 열린 대기를 바꾼다"],
   ["--run", "Run(기본 지금 Run)"],
-  REPO,
-  FULL,
+  ["--repo", "대상 저장소(기본 작업 폴더)"],
+  ["--full", "approval list 의 끝난 기록 표시. add 에는 영향 없다"],
   NOT_MAIN,
 ]
 export const APPROVAL_ADD: HelpDoc = {
   command: "orch board approval add",
-  purpose: "사용자 승인 대기를 올린다. 외부에 보이는 글, 새 단계, real 작업, 직접 실행할 명령이 대상이다. 같은 일은 같은 id 를 쓴다. worker 는 올리지 못한다.",
+  purpose:
+    "사용자 승인 대기를 올린다. 외부에 보이는 글, 새 단계, real 작업, 직접 실행할 명령이 대상이다. 같은 일은 같은 id 를 쓴다. worker 는 올리지 못한다. 출력: APPROVAL-ADD <id> <kind> <version> [replaced|kept].",
   args: "<id> --title 제목 --kind post|spec|step|real|command [옵션]",
   options: APPROVAL_ADD_OPTIONS,
   exit: EXIT,
@@ -189,7 +190,7 @@ export const APPROVAL_CHECK: HelpDoc = {
 export const APPROVAL_DECLINE: HelpDoc = {
   command: "orch board approval decline-check",
   purpose:
-    "사용자가 게시를 거절한 카드를 마무리한다. 먼저 --finish 없이 부르면 JSON 의 connection(항목, 단계)을 보고, 그 값으로 --finish 를 다시 부른다. 그 게시만 남은 요청은 --close-item. 단계 연결이 없으면 --step-text 를 빼고 --close-item 과 --item-fingerprint.",
+    "사용자가 게시를 거절한 카드를 마무리한다. 먼저 --finish 없이 부르면 JSON 의 connection(항목, 단계)을 보고, 그 값으로 --finish 를 다시 부른다. 그 게시만 남은 요청은 --close-item. 단계 연결이 없으면 --step-text 를 빼고 --close-item 과 --item-fingerprint. JSON 칸: id version item step title then links handled connection. 항목을 못 찾으면 connection 은 null, 단계가 하나로 안 정해지면 stepText, stepDone 이 null.",
   args: "<id> --version 버전 --message-id ID [--finish [--step-text 단계] [--close-item] [--item-fingerprint 지문]] [옵션]",
   options: [
     ["--version", "받은 신호의 버전"],
@@ -363,7 +364,7 @@ export const unmatchedNext = (id: string, pr: string): string =>
 
 export const idleNext = (id: string, step: string): string => {
   const number = /^(\d+)[.)]/.exec(step)?.[1] ?? "<번호>"
-  return `worker 를 띄운다. 사람이 정할 일이면 orch board step ${id} ${number} ask, 기다리는 일이면 wait "<조건>"`
+  return `worker 를 띄운다. 이미 PR 이 있으면 상태를 본다. 사건 단계가 아니고 사람 몫이면 orch board step ${id} ${number} ask 나 wait "<조건>"`
 }
 
 export const DISMISS_NEXT = "orch board show <항목> --json 으로 줄과 단계를 보고, 끝낼 일이면 단계나 항목을 먼저 고친다"

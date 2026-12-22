@@ -23,7 +23,7 @@ import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/ma
 import { boardHelp, boardUsage, CLAIM_NEXT } from "../lib/help/board.ts"
 import { withNext } from "../lib/help/next.ts"
 
-const usage = (action: string | undefined) => `사용법: ${boardUsage(action) || boardHelp(undefined, ["claim", "unclaim"])}`
+const usage = (action: string | undefined) => `사용법: ${boardUsage(action) || ["claim", "unclaim"].map(boardUsage).join("\n        ")}`
 
 function syncClaim(board: string, id: string, item: Record<string, unknown>, state: Pick<ClaimState, "holder" | "pending">): void {
   for (const line of syncClaimLines(board, id, item, state)) process.stdout.write(line + "\n")

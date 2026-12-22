@@ -68,7 +68,7 @@ function madeByContentPreview(path: string): boolean {
   return end >= 0 && html.slice(0, end).includes(CONTENT_PREVIEW_MARK)
 }
 const APPROVAL_VERBS = ["add", "list", "cancel", "check", "decline-check"].map((verb) => `approval ${verb}`)
-const usage = (action: string | undefined) => boardUsage(action && `approval ${action}`) || boardHelp(undefined, APPROVAL_VERBS)
+const usage = (action: string | undefined) => boardUsage(action && `approval ${action}`) || APPROVAL_VERBS.map(boardUsage).join("\n")
 const out = (line: string) => process.stdout.write(line + "\n")
 const err = (line: string) => process.stderr.write(line + "\n")
 const reject = (id: string, reason: CheckReason) => {
