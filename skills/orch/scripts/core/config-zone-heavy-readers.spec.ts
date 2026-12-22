@@ -11,7 +11,7 @@ import { CONFIG_KEYS } from './config-keys.ts'
 import { docOf, knownPath } from './config-schema.ts'
 import type { Section } from './config.ts'
 import { contractSettings } from './contracts.ts'
-import { dockerRules } from './docker.ts'
+import { dockerRules, sharedProjects } from './docker.ts'
 import { compileHeavy } from './heavy.ts'
 import { remoteSettings } from './remote.ts'
 import { adrDirs } from './reservations.ts'
@@ -71,6 +71,7 @@ test('show --all 의 value 기본값은 판정 함수가 빈 설정에서 쓰는
     'migrations.blocked_after_sec': merge.blockedAfterSec,
     'docker.containers': dockerRules({}).containers,
     'docker.images': dockerRules({}).images,
+    'docker.shared_projects': sharedProjects({}),
     'test_times.artifact': times.artifact,
     'test_times.format': times.format,
     'test_times.file_sec': times.fileSec,
@@ -103,6 +104,7 @@ test('틀린 값은 한 꼴 문구로 거절하고 하위 경로와 그 값을 �
   throwsAt(() => dockerRules({ docker: { containers: [{ label: 'k' }, { label: '=v' }] } }), 'docker.containers[1].label', '"=v"')
   throwsAt(() => dockerRules({ docker: { images: [{ repository: 'x', tag: 1 }] } }), 'docker.images[0].tag', '1')
   throwsAt(() => testTimesSettings({ test_times: { samples: 3, min_samples: 4 } }), 'test_times.min_samples', '4')
+  throwsAt(() => sharedProjects({ docker: { shared_projects: ['fos-local', 'fos-local*'] } }), 'docker.shared_projects', '["fos-local","fos-local*"]')
 })
 
 test('빠진 짝 키와 모르는 키는 옮기기 전 순서대로 첫 하나를 알린다', () => {
@@ -139,6 +141,7 @@ test('show --all 과 참고 파일이 읽는 설명과 기본값은 옮기기 �
     'migrations.blocked_after_sec': '기본값을 쓴다',
     'docker.containers': '빈 목록과 같다',
     'docker.images': '빈 목록과 같다',
+    'docker.shared_projects': '빈 목록과 같다',
     'test_times.workflow': '기록 단계가 꺼진다',
     'test_times.branch': '저장소 기본 브랜치를 쓴다',
     'test_times.artifact': '기본값을 쓴다',

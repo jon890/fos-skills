@@ -120,6 +120,7 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
   docker: {
     containers: { good: [[], [{ label: 'a=b' }, { name: 'job-(?<pid>\\d+)' }]], bad: ['x', [{}], [{ label: 'x', extra: 1 }], [{ name: '(' }]] },
     images: { good: [[], [{ repository: 'app/.*', keep: 2 }]], bad: [[{ repository: '(' }], [{ repository: 'a', keep: -1 }], 'x'] },
+    shared_projects: { good: [[], ['fos-local', 'app_1']], bad: ['fos-local', ['fos-local*'], [''], ['A'], [1]] },
   },
   finish: {
     repo: textOrNull,

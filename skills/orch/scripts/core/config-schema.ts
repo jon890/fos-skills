@@ -321,7 +321,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     ),
     usage_boost: null,
   }),
-  docker: fromKeys('docker', DOCKER, { containers: null, images: null }),
+  docker: fromKeys('docker', DOCKER, { containers: null, images: null, shared_projects: null }),
   finish: fromKeys('finish', FINISH, {
     repo: textOrNull,
     gh_host: textOrNull,

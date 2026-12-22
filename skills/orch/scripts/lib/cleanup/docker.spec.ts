@@ -59,7 +59,7 @@ function fakeDocker(state: State) {
           Image: c.image,
           State: { Running: c.running },
           Config: { Labels: c.labels },
-          Mounts: (c.volumes ?? []).map((name) => ({ Type: 'volume', Name: name })),
+          Mounts: [...(c.volumes ?? []).map((name) => ({ Type: 'volume', Name: name })), ...((c as { mounts?: string[] }).mounts ?? []).map((source) => ({ Type: 'bind', Source: source }))],
           ...(args.includes('--size') && state.sizes?.[c.id] !== undefined ? { SizeRw: state.sizes[c.id] } : {}),
         }))
       return ok(JSON.stringify(rows))
@@ -367,6 +367,75 @@ describe('dockerCleanup', () => {
     const { runner, calls } = fakeDocker({ containers: [] })
     dockerCleanup({ apply: true, log: () => {}, runner })
     assert.deepEqual(calls, [])
+  })
+})
+
+describe('여러 작업이 돌려 쓰는 compose 프로젝트', () => {
+  const OTHER = '/repo/worktrees/feat-b'
+  // 지운 WT 만 없는 폴더다
+  const gone = (path: string) => path === WT
+  const run = (state: State, extra: Partial<Parameters<typeof dockerCleanup>[0]> = {}) => {
+    const { runner, calls } = fakeDocker(state)
+    const lines: string[] = []
+    dockerCleanup({ worktrees: [WT], apply: true, log: (l) => lines.push(l), runner, gone, ...extra })
+    return { lines, removed: calls.filter((c) => c[0] === 'rm').map((c) => c.at(-1)), calls }
+  }
+
+  test('살아 있는 다른 워크트리가 실행 중으로 쓰는 프로젝트의 컨테이너는 지우지 않고 이유를 낸다', () => {
+    const { lines, removed, calls } = run({
+      containers: [compose('hermes', 'fos-local', WT), compose('mysql', 'fos-local', OTHER)],
+      networks: [{ id: 'n1', name: 'fos-local_default', project: 'fos-local' }],
+    })
+    assert.deepEqual(removed, [])
+    assert.ok(!calls.some((c) => c[0] === 'network' && c[1] === 'rm'))
+    assert.match(lines.join('\n'), /Docker 컨테이너 남김 fos-local-hermes .*다른 체크아웃 \/repo\/worktrees\/feat-b .*fos-local-mysql/)
+  })
+
+  test('한 워크트리만 쓰는 프로젝트는 모두 지운다', () => {
+    const { removed } = run({ containers: [compose('a', 'solo', WT), compose('b', 'solo', `${WT}/infra`)] })
+    assert.deepEqual(removed, ['a', 'b'])
+  })
+
+  test('다른 체크아웃의 컨테이너가 멈췄거나 그 폴더가 없으면 지운다', () => {
+    const { removed } = run({ containers: [compose('a', 'p', WT), compose('b', 'p', OTHER, { running: false }), compose('c', 'q', WT), compose('d', 'q', WT)] })
+    assert.deepEqual(removed, ['a', 'c', 'd'])
+  })
+
+  test('선언한 프로젝트는 지우지 않고, 이름이 비슷한 프로젝트는 지운다', () => {
+    const { lines, removed, calls } = run(
+      {
+        containers: [compose('a', 'fos-local', WT), compose('b', 'fos-local-slot1', WT), compose('c', 'fos-loca', WT)],
+        networks: [{ id: 'n1', name: 'fos-local_default', project: 'fos-local' }],
+      },
+      { sharedProjects: ['fos-local'] },
+    )
+    assert.deepEqual(removed, ['b', 'c'])
+    assert.ok(!calls.some((c) => c[0] === 'network' && c[1] === 'rm'))
+    assert.match(lines.join('\n'), /Docker 컨테이너 남김 fos-local-a .*docker\.shared_projects/)
+  })
+
+  test('라벨 회수도 돌려 쓰는 프로젝트의 컨테이너를 남기고, 지워진 워크트리를 가리키는 컨테이너는 다음 회수에도 남는다', () => {
+    const labels = (project: string, dir: string) => ({ 'com.docker.compose.project': project, 'com.docker.compose.project.working_dir': dir, 'orch.dispatch': 'd1' })
+    const state: State = {
+      containers: [box('h', 'fos-local-h', { labels: labels('fos-local', WT) }), compose('m', 'fos-local', OTHER), box('s', 'shared-s', { labels: labels('kept', WT) })],
+    }
+    const index: DockerIndex = { dispatch: 'd1', repo: '/repo', worktree: WT, daemon: DAEMON, resources: { containers: ['h', 's'], images: [], volumes: [] } }
+    const reclaim: Reclaim[] = [{ dispatch: 'd1', repo: '/repo', worktree: WT, index }]
+    for (let i = 0; i < 2; i++) {
+      let saved: DockerIndex | null = index
+      const { removed } = run(state, { worktrees: [], reclaim, sharedProjects: ['kept'], updateIndex: (_d, fn) => void (saved = fn(saved)) })
+      assert.deepEqual(removed, [])
+      assert.deepEqual(saved?.resources.containers, ['h', 's'])
+    }
+  })
+
+  test('남길 라벨 컨테이너는 워크트리 파일을 마운트할 때만 워크트리 삭제를 막는다', () => {
+    const labeled = (mounts: string[]) =>
+      box('h', 'fos-local-h', { labels: { 'com.docker.compose.project': 'fos-local', 'com.docker.compose.project.working_dir': WT, 'orch.created': 'd1' }, mounts } as Partial<Container>)
+    const own: Reclaim[] = [{ dispatch: 'd1', repo: '/repo', worktree: WT, index: null }]
+    const blocker = (mounts: string[]) => dockerWorktreeBlocker(WT, () => {}, own, fakeDocker({ containers: [labeled(mounts), compose('m', 'fos-local', OTHER)] }).runner, { gone })
+    assert.equal(blocker([]), null)
+    assert.match(String(blocker([`${WT}/conf`])), /fos-local-h/)
   })
 })
 

@@ -13,3 +13,8 @@ export type DockerRules = { containers: ContainerRule[]; images: ImageRule[] }
 export function dockerRules(config: Config): DockerRules {
   return readKeys(config, 'docker', ['containers', 'images'])
 }
+
+// 머지 뒤 정리가 지우지 않을 compose 프로젝트 이름. 형식이 틀리면 ConfigError 다
+export function sharedProjects(config: Config): string[] {
+  return readKeys(config, 'docker', ['shared_projects']).shared_projects
+}

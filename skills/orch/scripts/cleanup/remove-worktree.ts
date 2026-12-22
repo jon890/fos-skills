@@ -42,7 +42,8 @@ import { dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { orchWord } from '../lib/commands.ts'
-import { dockerCleanup, dockerShortLine, finishedReclaims, reclaimCandidates } from '../lib/cleanup/docker.ts'
+import { dockerCleanup, dockerShortLine, finishedReclaims, reclaimCandidates, sharedProjects } from '../lib/cleanup/docker.ts'
+import { loadConfig } from '../lib/config.ts'
 import type { Reclaim } from '../lib/cleanup/docker.ts'
 import { realPath } from '../lib/fs.ts'
 import { git as gitIn } from '../lib/git.ts'
@@ -370,7 +371,9 @@ async function executeMain(argv: string[]): Promise<number> {
   }
   // 워크트리는 이미 지웠다. Docker 정리가 무엇으로 실패해도 종료 코드를 바꾸지 않는다
   try {
-    dockerCleanup({ worktrees: [...new Set([target, resolve(positionals[0])])], apply: true, log: out, reclaim: await reclaimAt(repo, target) })
+    // 설정을 읽지 못하면 남길 프로젝트를 알 수 없으므로 Docker 정리를 하지 않는다
+    const shared = sharedProjects(loadConfig(repo))
+    dockerCleanup({ worktrees: [...new Set([target, resolve(positionals[0])])], sharedProjects: shared, apply: true, log: out, reclaim: await reclaimAt(repo, target) })
   } catch (e) {
     out(`Docker 정리 건너뜀: ${(e as Error)?.message ?? String(e)}`)
   }

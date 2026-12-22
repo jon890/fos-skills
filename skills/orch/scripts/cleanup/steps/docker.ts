@@ -12,7 +12,7 @@ import { existsSync } from 'node:fs'
 import { ConfigError, loadConfig } from '../../lib/config.ts'
 import type { Log } from './shared.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
-import { dockerCleanup, dockerRules, finishedReclaims, reclaimCandidates } from '../../lib/cleanup/docker.ts'
+import { dockerCleanup, dockerRules, finishedReclaims, reclaimCandidates, sharedProjects } from '../../lib/cleanup/docker.ts'
 import { LookupError } from '../../lib/cleanup/ownership.ts'
 import type { Reclaim } from '../../lib/cleanup/docker.ts'
 import { err } from './shared.ts'
@@ -20,14 +20,17 @@ import { err } from './shared.ts'
 // 머리 주석의 「Docker 자원」. docker 절이 틀렸으면 false 다
 function sweepDocker(repo: string, apply: boolean, log: Log, reclaim: Reclaim[]): boolean {
   let rules
+  let shared
   try {
-    rules = dockerRules(loadConfig(repo))
+    const config = loadConfig(repo)
+    rules = dockerRules(config)
+    shared = sharedProjects(config)
   } catch (e) {
     if (!(e instanceof ConfigError)) throw e
     err(`cleanup-sweep: ${repo}: Docker 정리를 하지 않는다: ${e.message}`)
     return false
   }
-  dockerCleanup({ rules, apply, log, reclaim })
+  dockerCleanup({ rules, sharedProjects: shared, apply, log, reclaim })
   return true
 }
 

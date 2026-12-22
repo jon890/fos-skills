@@ -10,6 +10,9 @@
 //     reclaim 의 생성 인덱스가 가리키는 워크트리도 그 경로가 없으면 같게 본다.
 //     그 컨테이너가 속한 compose 프로젝트의 컨테이너가 모두 그 워크트리 것이면 프로젝트의 네트워크도 지운다.
 //     같은 프로젝트 이름을 다른 체크아웃이 쓰면 네트워크를 남긴다
+//   - 돌려 쓰는 compose 프로젝트(keptContainers): 워크트리 귀속과 라벨 귀속 컨테이너라도 아래면 남긴다.
+//     프로젝트 이름이 config.json 의 `docker.shared_projects` 에 그대로 있거나, 같은 프로젝트에 실행 중이고
+//     working_dir 폴더가 있는 다른 체크아웃의 컨테이너(이번 귀속 대상이 아닌 것)가 있을 때다. containers 규칙은 남긴 컨테이너를 보지 않는다
 //   - 라벨(reclaim): docker 래퍼(lib/launch/docker-wrapper.ts)가 붙인 `orch.dispatch`, `orch.created` 와 생성 인덱스(docker-index.ts)다.
 //     컨테이너는 `orch.created` 가 그 dispatch 이거나, 인덱스에 ID 가 있고 `orch.dispatch` 가 그 dispatch 일 때 지운다.
 //     이미지는 인덱스에 ID 가 있고 `orch.dispatch` 가 그 dispatch 이며 남은 컨테이너가 쓰지 않을 때 지운다.
@@ -48,7 +51,7 @@
 
 import { alive as pidAlive } from '../process.ts'
 import { isObject } from '../../core/json.ts'
-import { dockerRules, DEFAULT_KEEP } from '../../core/docker.ts'
+import { dockerRules, sharedProjects, DEFAULT_KEEP } from '../../core/docker.ts'
 import type { ContainerRule, DockerRules, ImageRule } from '../../core/docker.ts'
 import { run } from '../proc.ts'
 import type { RunResult } from '../proc.ts'
@@ -66,7 +69,7 @@ export const DISPATCH_LABEL = 'orch.dispatch'
 export const CREATED_LABEL = 'orch.created'
 const TIMEOUT_MS = 60_000
 
-export { dockerRules, DEFAULT_KEEP }
+export { dockerRules, sharedProjects, DEFAULT_KEEP }
 export type { ContainerRule, DockerRules, ImageRule }
 
 export type Container = {
@@ -111,6 +114,28 @@ export function worktreeContainers(containers: Container[], worktrees: string[])
     const dir = container.labels[WORKING_DIR]
     const owner = dir ? worktrees.find((tree) => under(dir, tree)) : undefined
     if (owner) out.push({ container, remove: true, reason: `compose working_dir 이 지운 워크트리 ${owner} 아래다` })
+  }
+  return out
+}
+
+// 귀속된 컨테이너(owned) 가운데 여러 작업이 돌려 써서 남길 것의 ID 와 이유. trees 는 지운(지울) 워크트리다.
+// 먼저 만든 워크트리의 working_dir 표식이 바뀌지 않은 컨테이너에 그대로 남아, 귀속만으로는 지금 누가 쓰는지 알 수 없다
+export function keptContainers(containers: Container[], owned: Container[], trees: string[], shared: string[], gone: (path: string) => boolean): Map<string, string> {
+  const ownedIds = new Set(owned.map((c) => c.id))
+  const others = containers.filter((c) => {
+    const dir = c.labels[WORKING_DIR]
+    return c.running && !ownedIds.has(c.id) && !!dir && !trees.some((tree) => under(dir, tree)) && !gone(dir)
+  })
+  const out = new Map<string, string>()
+  for (const container of owned) {
+    const project = container.labels[PROJECT]
+    if (!project) continue
+    if (shared.includes(project)) {
+      out.set(container.id, `compose 프로젝트 ${project} 는 config.json 의 docker.shared_projects 에 있다`)
+      continue
+    }
+    const other = others.find((c) => c.labels[PROJECT] === project)
+    if (other) out.set(container.id, `compose 프로젝트 ${project} 를 다른 체크아웃 ${other.labels[WORKING_DIR]} 의 실행 중인 컨테이너 ${other.name} 가 쓴다`)
   }
   return out
 }
@@ -298,21 +323,30 @@ function readContainers(runner: Runner, log: Log): (Container & { mounts: string
 }
 
 // own 은 이 워크트리를 지운 뒤 라벨 회수가 맡을 dispatch 다. 회수가 `docker rm -f` 로 지울 컨테이너(labeledContainers)는 막는 이유에서 뺀다.
-// 라벨이 없거나 이미지에서 복사된 orch.dispatch 만 있는 컨테이너는 지우지 않으므로 지금처럼 막는다
-export function dockerWorktreeBlocker(worktree: string, log: Log, own: Reclaim[] = [], runner: Runner = defaultRunner): string | null {
+// 라벨이 없거나 이미지에서 복사된 orch.dispatch 만 있는 컨테이너는 지우지 않으므로 지금처럼 막는다.
+// 돌려 써서 남길 라벨 컨테이너(keptContainers)는 워크트리 파일을 마운트할 때만 막는다. 표식만으로는 막지 않는다
+export function dockerWorktreeBlocker(
+  worktree: string,
+  log: Log,
+  own: Reclaim[] = [],
+  runner: Runner = defaultRunner,
+  opts: { sharedProjects?: string[]; gone?: (path: string) => boolean } = {},
+): string | null {
   try {
     const containers = readContainers(runner, log) ?? []
-    const reclaimed = new Set(labeledContainers(containers, own).map((v) => v.container.id))
+    const labeled = labeledContainers(containers, own).map((v) => v.container)
+    const reclaimed = new Set(labeled.map((c) => c.id))
+    const owned = [...labeled, ...worktreeContainers(containers, [worktree]).map((v) => v.container)]
+    const kept = keptContainers(containers, owned, [worktree], opts.sharedProjects ?? [], opts.gone ?? ((path) => !existsSync(path)))
     const holder = containers.find((container) => {
-      if (!container.running || reclaimed.has(container.id)) return false
+      if (!container.running) return false
+      const mounted = container.mounts.some((source) => {
+        const mount = realPath(source)
+        return under(mount, worktree) || under(worktree, mount)
+      })
+      if (reclaimed.has(container.id)) return kept.has(container.id) && mounted
       const composeDir = container.labels[WORKING_DIR]
-      return (
-        (composeDir && under(realPath(composeDir), worktree)) ||
-        container.mounts.some((source) => {
-          const mount = realPath(source)
-          return under(mount, worktree) || under(worktree, mount)
-        })
-      )
+      return (composeDir && under(realPath(composeDir), worktree)) || mounted
     })
     return holder ? `Docker 컨테이너 ${holder.name} 가 경로를 쓴다` : null
   } catch (e) {
@@ -347,6 +381,8 @@ export type CleanupOptions = {
   rules?: DockerRules
   // 라벨 회수를 맡길 끝난 dispatch(finishedReclaims 의 결과)
   reclaim?: Reclaim[]
+  // 컨테이너와 네트워크를 지우지 않을 compose 프로젝트 이름(config.json 의 docker.shared_projects)
+  sharedProjects?: string[]
   apply: boolean
   log: Log
   runner?: Runner
@@ -536,9 +572,19 @@ export function dockerCleanup(opts: CleanupOptions): void {
       owned.push(v)
       seen.add(v.container.id)
     }
-    const verdicts = [...owned]
+    const kept = keptContainers(
+      containers,
+      owned.map((v) => v.container),
+      trees,
+      opts.sharedProjects ?? [],
+      gone,
+    )
+    const verdicts = owned.map((v) => {
+      const why = kept.get(v.container.id)
+      return why ? { ...v, remove: false, reason: why } : v
+    })
     for (const v of ruleContainers(containers, rules.containers, opts.alive)) if (!seen.has(v.container.id)) verdicts.push(v)
-    const reclaimIds = new Set(owned.map((v) => v.container.id))
+    const reclaimIds = new Set(owned.map((v) => v.container.id).filter((id) => !kept.has(id)))
     const sizes = containerSizes(runner, [...reclaimIds])
     const tally: Tally = { containers: [], images: [], volumes: [] }
     const removedIds = new Set<string>()
