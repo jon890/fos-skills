@@ -53,9 +53,15 @@ describe("스킬 목록", () => {
 })
 
 describe("보드 단축키", () => {
-  const keys = boardHotkeys("Button({ hotkey: 's' }), Button({ hotkey: 'q' }), Button({ hotkey: String(index + 1) })")
+  const keys = boardHotkeys("Button({ hotkey: 's' }), Button({ hotkey: \"q\" }), Button({ hotkey: String(index + 1) })")
 
-  test("register.js 의 글자 hotkey 만 모은다", () => assert.deepEqual([...keys], ["s", "q"]))
+  test("작은따옴표와 큰따옴표로 적은 단축키를 모은다", () => assert.deepEqual([...keys], ["s", "q"]))
+
+  test("현재 보드 소스의 단축키가 README와 일치한다", () => {
+    const source = readFileSync(join(ROOT, "extensions/work-board/hooks/register.js"), "utf8")
+    const readme = readFileSync(join(ROOT, "extensions/work-board/README.md"), "utf8")
+    assert.deepEqual(checkBoardHotkeys(readme, boardHotkeys(source)), [])
+  })
 
   test("표에 없는 키와 본문의 없는 키를 알린다", () => {
     const readme = "`c` 를 누르면 번호가 붙어요.\n## 단축키\n\n| 키 | 하는 일 |\n| --- | --- |\n| `s` | 시작 |\n"
@@ -106,6 +112,12 @@ describe("orch 명령", () => {
 
 describe("이벤트 목록", () => {
   const events = eventSpecs("export const EVENTS = Object.freeze({\n  'before-merge': spec(true, LONG),\n  tick: spec(false),\n})\n")
+
+  test("현재 이벤트 소스에서 큰따옴표로 적힌 이름과 거부 여부를 읽는다", async () => {
+    const source = readFileSync(join(ROOT, "skills/orch/scripts/lib/coordinator/events.ts"), "utf8")
+    const { EVENTS } = await import("../../../../skills/orch/scripts/lib/coordinator/events.ts")
+    assert.deepEqual(eventSpecs(source), new Map(Object.entries(EVENTS).map(([name, event]) => [name, event.rejectable])))
+  })
 
   test("events.ts 의 이름과 거부 여부를 읽는다", () =>
     assert.deepEqual(

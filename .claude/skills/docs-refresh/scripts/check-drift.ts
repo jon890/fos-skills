@@ -83,7 +83,7 @@ export function checkSkillList(readme: string, manifestSkills: string[]): Omit<D
 
 // 2. 보드 README 의 단축키와 register.js 의 Button hotkey
 export function boardHotkeys(registerJs: string): Set<string> {
-  return new Set([...registerJs.matchAll(/hotkey:\s*'([^']+)'/g)].map((m) => m[1]))
+  return new Set([...registerJs.matchAll(/hotkey:\s*(["'])([^'"]+)\1/g)].map((m) => m[2]))
 }
 
 export function checkBoardHotkeys(readme: string, hotkeys: Set<string>): Omit<Drift, "doc">[] {
@@ -138,7 +138,7 @@ export function eventSpecs(eventsTs: string): Map<string, boolean> {
   const block = eventsTs.slice(eventsTs.indexOf("export const EVENTS"))
   const end = block.indexOf("})")
   const out = new Map<string, boolean>()
-  for (const m of block.slice(0, end).matchAll(/^\s*'?([a-z-]+)'?:\s*spec\((true|false)/gm)) out.set(m[1], m[2] === "true")
+  for (const m of block.slice(0, end).matchAll(/^\s*(["']?)([a-z-]+)\1:\s*spec\((true|false)/gm)) out.set(m[2], m[3] === "true")
   return out
 }
 
