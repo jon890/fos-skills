@@ -51,7 +51,7 @@ PR 이 머지되지 않았는데 가장 최근 dispatch 가 성공으로 끝나�
 단계가 맞지 않는 보드 발견만 있고 그 항목의 정리(finish)가 돌고 있으면 종료 코드 5 로 막지 않고 아래 띄우기 대기 목록에 넣는다. `--preflight` 와 원격 띄우기는 그대로 종료 코드 5 다. 정리가 돌지 않으면 발견 줄에 정리가 끝났는지 확인하라고 안내한다.
 담당 경로 겹침은 두 지시서가 같은 파일을 구체 경로로 적었거나 먼저 띄운 worker 가 실제로 고친 파일이 새 담당 경로에 들 때 막고, 폴더나 glob 만 겹치면 경고하고 띄운다(판정은 `spec-lint.ts` 머리 주석).
 의도한 겹침처럼 막을 발견을 알고 넘길 때만 `--lint-ack "<이유>"` 를 쓴다. 이유 없이 끄는 옵션은 없다. effort 가 `기본` 이면 `--effort` 를 주지 않는다.
-`$SPEC_FILE` 은 3단계의 지시서 경로, `$NAME` 은 새 worktree 이름이다. `$AGENT`, `$MODEL`, `$EFFORT` 는 2단계에서 고른 값이다. `--` 뒤는 `worker-start` 에 그대로 간다.
+`$SPEC_FILE` 은 3단계의 지시서 경로, `$NAME` 은 새 worktree 이름이다. `$AGENT`, `$MODEL`, `$EFFORT` 는 2단계에서 고른 값이다. `--` 뒤는 `worker-start` 에 그대로 간다. `--lint-ack` 같은 launch 옵션은 `--` 앞에 적는다.
 
 ```bash
 orch worker launch --spec "$SPEC_FILE" --name "$NAME" --base "$BASE" \

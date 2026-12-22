@@ -347,6 +347,24 @@ describe("spec-lint 검사", () => {
     assert.equal("lint_ack" in record, false)
   })
 
+  for (const wrong of [["--lint-ack", "이유"], ["--dirty-ack=이유"], ["--grade-ack", "이유"], ["--preflight"]]) {
+    test(`-- 뒤에 적은 launch 옵션 ${wrong[0]} 는 검사와 워크트리 생성 전에 종료 코드 2 로 거절한다`, async () => {
+      fakeLint(0)
+      const r = await launch(["--repo", tmp, "--name", "x", "--", ...CLAUDE, ...wrong])
+      assert.equal(r.code, 2, both(r))
+      assert.match(r.stderr, new RegExp(`${wrong[0].split("=")[0]}.*-- 앞으로`))
+      assert.deepEqual(lines("lint "), [])
+      assert.deepEqual(lines("make "), [])
+    })
+  }
+
+  test("-- 뒤의 worker-start 도 받는 이름은 그대로 통과한다", async () => {
+    fakeLint(0)
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--worktree", worktree, "--", ...CLAUDE, "--task-title", "제목", "--run", "run_1"])
+    assert.equal(r.code, 0, both(r))
+  })
+
   test("spec-lint 가 검사하지 못하면(2) 경고만 내고 띄운다", async () => {
     fakeLint(2)
     state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })

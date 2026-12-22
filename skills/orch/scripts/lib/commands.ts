@@ -165,7 +165,7 @@ const ROWS: Row[] = [
     context: ["run", "repo"],
     skip: (a) => (hasFlag(a, "worktree") ? ["repo"] : []),
     legacy: { name: "launch-worker", flags: [] },
-    usage: "orch worker launch --spec <지시서> --name <이름> [-- <worker 인자>]",
+    usage: "orch worker launch --spec <지시서> --name <이름> [launch 옵션] [-- <worker 인자>]",
   },
   {
     group: "worker",
