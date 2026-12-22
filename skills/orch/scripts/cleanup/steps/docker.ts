@@ -5,7 +5,7 @@
 //     docker 절이 없어도 끝난 dispatch(워크트리가 없고 살아 있지 않다)의 라벨 자원을 매번 다시 회수한다.
 //     후보는 이 저장소의 생성 인덱스와 띄우기 기록이다(lib/cleanup/docker.ts 의 reclaimCandidates, finishedReclaims).
 //     살아 있는지는 모든 Run 의 worker 행으로 본다. 그 목록을 읽지 못하면 라벨 회수만 건너뛰고 `Docker 정리 건너뜀: <이유>` 를 낸다.
-//     판정과 출력 줄은 lib/cleanup/docker.ts 머리 주석이, 무엇을 남기는지는 skills/orch/references/cleanup.md 의 「Docker 자원 반납」 이 소유한다.
+//     판정, 남기는 것, 출력 줄은 lib/cleanup/docker.ts 머리 주석이 소유한다.
 //     docker 절이 틀렸으면(ConfigError) stderr 에 이유를 내고 종료 코드를 2 로 둔다. Docker 를 쓸 수 없으면 경고 한 줄만 낸다.
 
 import { existsSync } from "node:fs"

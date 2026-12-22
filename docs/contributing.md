@@ -271,6 +271,9 @@ SVG 를 함께 저장해 GitHub 에서도 같은 손그림 모양으로 볼 수 
 실행 절차는 `SKILL.md`, 스크립트 동작은 각 파일의 docstring 과 `--help` 가 소유해요. README 에 한 벌 더 두면 한쪽만 고쳐져요.
 테스트 실행 명령은 이 문서의 「테스트」 에 둬요.
 
+orch 명령의 사용법은 `skills/orch/scripts/lib/help/` 에 두고, 이어서 할 일은 출력의 `다음:` 줄이 알려요. 참조 문서에는 옮겨 적지 않아요.
+도움말은 명령마다 1,000자까지이고, `skills/orch` 의 참조 문서에도 글자 수 상한이 있어요(`skills/orch/tests/structure/` 의 `help-limits.spec.ts`, `docs-size.spec.ts`). 문서를 줄였으면 상한도 함께 내려요.
+
 ## 버전과 변경 이력
 
 각 스킬은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 디렉터리의 `CHANGELOG.md` 로 이력을 남겨요.

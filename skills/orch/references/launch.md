@@ -172,7 +172,7 @@ worker 는 `orch config get worker.readonly_tools` 에서 결과를 읽고 이�
 
 ### worker 의 docker 라벨
 
-worker 워크트리에서 만든 Docker 자원에는 그 dispatch 의 라벨이 붙어, 머지 뒤 정리가 회수한다([정리](cleanup.md) 의 「Docker 자원 반납」).
+worker 워크트리에서 만든 Docker 자원에는 그 dispatch 의 라벨이 붙어, 머지 뒤 정리가 회수한다([`docker.ts`](../scripts/lib/cleanup/docker.ts) 머리 주석).
 라벨은 `orch doctor install-cli` 가 `~/.local/bin/docker` 로 복사한 docker 래퍼가 붙인다. worker 를 띄울 때 환경 변수를 넘기지 못해 래퍼가 작업 폴더로 dispatch 를 찾는다.
 worker 셸에서 래퍼가 진짜 docker 보다 먼저 잡혀야 한다. 로그인 셸(`zsh -lc 'command -v docker'`)이 `~/.local/bin/docker` 를 내지 않으면 `~/.zshenv` 에서 `~/.local/bin` 을 docker 가 든 폴더보다 앞에 둔다. install-cli 가 이 경우 한 줄 안내를 낸다.
 래퍼가 없는 머신에서도 worker 는 그대로 돈다. 라벨이 붙지 않아 자원이 남고, 정리 출력의 `라벨 없어 남김` 줄로 보인다.
