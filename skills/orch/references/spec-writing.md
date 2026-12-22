@@ -57,7 +57,7 @@ worker 가 고친 orch 명령을 실제 데이터에 돌리게 하는 지시서�
 | 작업과 범위 | `version: 1`과 `kind`를 적는다. 기본은 `work`다. 기존 PR의 후속 작업은 `kind: pr`과 `pr` 번호를 적는다. `branch`, `paths`, 공통 지시서의 절대 경로인 `common`을 채운다 |
 | 에이전트와 보드 | `worker`에 선택 표의 에이전트, 모델, effort, 행과 이유를 적는다. 행의 후보 밖이면 `outside`에 이유를 적는다. `board`에는 `id`, `new: true`, `none: <이유>` 가운데 하나를 적는다. 이미 있는 항목의 자동 진행 단계는 `step`에 적는다 |
 | 기능 단계 | 기존 스펙 경로는 `loop.spec`에 둔다. 새로 쓰면 `loop.new: true`, 루프 없이 가면 `loop.none`에 이유를 적는다. 루프가 있으면 작업 단계는 `loop.stages`에 적는다. 계획을 다음 작업에 넘기면 `loop.plan_handoff: true`를 적는다 |
-| 외부 쓰기 | `permissions`에 허락한 동작만 적는다. 값은 `push`, `pr-create`, `pr-ready`, `ci-rerun`, `review-comment`, `pr-comment`다. `pr-ready` 는 `merge.ready_when` 이 있을 때만 적고, worker 가 `gh pr ready` 를 부를 수 있다. 허락이 없으면 `[]`를 쓴다. 완료 기준이 PR 을 연다고 적거나("PR 하나에 고침이 있다", "PR 이 머지됐다" 처럼 PR 을 결과물로 적은 줄도 같다) `loop.stages`에 implementation 이 있는 work 지시서는 `push`, `pr-create`, `review-comment`가 모두 있어야 하고, 빠지면 spec-lint 가 `허락` 발견으로 막으며 고칠 줄을 함께 낸다. 작업 틀은 이 셋을 기본값으로 둔다. PR 생성의 기준 브랜치는 `pr_base`에 적는다 |
+| 외부 쓰기 | `permissions`에 허락한 동작만 적는다. 값은 `push`, `pr-create`, `pr-ready`, `ci-rerun`, `review-comment`, `pr-comment`다. `pr-create` 는 그 worker 가 자기가 연 PR 의 본문을 고치는 것까지 허락한다. 다른 PR 의 본문은 고치지 못하고, 댓글과 리뷰 허락은 그대로 따로 적는다. `pr-ready` 는 `merge.ready_when` 이 있을 때만 적고, worker 가 `gh pr ready` 를 부를 수 있다. 허락이 없으면 `[]`를 쓴다. 완료 기준이 PR 을 연다고 적거나("PR 하나에 고침이 있다", "PR 이 머지됐다" 처럼 PR 을 결과물로 적은 줄도 같다) `loop.stages`에 implementation 이 있는 work 지시서는 `push`, `pr-create`, `review-comment`가 모두 있어야 하고, 빠지면 spec-lint 가 `허락` 발견으로 막으며 고칠 줄을 함께 낸다. 작업 틀은 이 셋을 기본값으로 둔다. PR 생성의 기준 브랜치는 `pr_base`에 적는다 |
 | 머지와 남은 PR | Draft 로 여는 보류 이유는 `merge.draft`, Ready 전 확인 조건은 `merge.ready_when` 이다. `merge.ready_when` 은 `merge.draft` 가 있을 때만 적는다. `pr-ready` 와 `merge.ready_when` 이 함께 있을 때만 worker 가 조건의 근거를 확인해 Ready 로 바꾼다. 옛 칸 `merge.hold` 나 본문의 옛 보류 줄이 남아 있으면 `merge.draft` 로 옮기라고 경고한다. 사람이 머지하면 `merge.by: human` 을 적는다. 같은 브랜치에 후속 PR 이 남았으면 `follow_up: true` 를 적는다 |
 | 번호 예약 | `reserve.requests`의 항목마다 `kind`, `module`, `name`을 적는다. 시작 명령이 잡은 번호와 파일 위치를 `reserve.results`에 기록한다 |
 
@@ -92,7 +92,7 @@ permissions: [push, pr-create, review-comment]
 
 작업 지시서에는 만들 파일의 목적이나 이름을 적는다. 자동으로 배정하는 출력 위치를 직접 정하면 새 형식은 검사에서 멈추고 기존 형식은 경고가 나온다. 이미 있는 계획을 읽기 위한 경로와 코디네이터가 읽을 [인계 파일](replying.md#인계-파일을-둔다)은 계속 안내할 수 있다.
 
-- 계획을 넘길 때는 본문에 `tasks/<계획>/` 또는 해당 phase 문서 경로를 적는다. `spec-lint` 는 `변경 파일` 표에서 `paths` 또는 `담당` 범위 밖인 경로를 경고한다. 신규 파일도 대조하므로 빌드 결과나 책임 문서가 빠졌으면 띄우기 전에 보완한다.
+- 계획을 넘길 때는 본문에 `tasks/<계획>/` 또는 해당 phase 문서 경로를 적는다. `spec-lint` 는 `변경 파일` 표에서 `paths` 또는 `담당` 범위 밖인 경로를 경고한다. 신규 파일도 대조하므로 빌드 결과나 책임 문서가 빠졌으면 띄우기 전에 보완한다. 계획을 같은 worker 가 쓰면 띄울 때 표가 없으므로, worker 가 계획 검사 뒤 `orch spec lint --plan` 으로 대조한다.
 - 설계가 이번 PR 의 `PR N 시작 전 실측` 을 요구하면 `## 배경` 에 `PR N 시작 전 실측 결과: …` 형식으로 측정값과 결론을 적는다. `spec-lint` 는 본문에서 가리킨 설계나 구현 단계의 스펙 옆 `design.md` 를 읽고 같은 PR 번호의 결과 줄이 빠지면 경고한다. PR 번호는 보드 줄, 브랜치의 `-prN`, 구현 단계 순으로 찾는다. 번호를 알 수 없고 실측을 요구한 PR 이 하나면 그 PR 을 확인한다.
 - `handoff/` 또는 orch 루트 아래의 `handoff/` 를 옛 인계 자리로 검사한다. `src/handoff/` 같은 하위 폴더와 Git 이 추적하는 경로는 이 판정에서 뺀다.
 

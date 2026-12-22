@@ -66,6 +66,8 @@ export type Launch = {
   // PR 준비 보고를 요구하지 않는 dispatch. --no-pr, 리뷰 행, 머지하지 않는 지시서에서 정한다.
   completion?: "none" | null
   branch?: string | null
+  // 띄울 때 준 --base. spec-lint 가 이 worker 가 고친 파일을 셀 때 쓴다. 주지 않았거나 옛 기록이면 없다
+  base?: string
   dispatch: string
   work_id?: string
   task?: string | null
@@ -129,6 +131,7 @@ export function readLaunch(repo: string, dispatch: string): Launch | null {
       ...(invalidStamp || v.invalid_main_guard === true ? { invalid_main_guard: true as const } : stamp ? { main_guard: stamp } : {}),
       ...(typeof v.not_main === "string" ? { not_main: v.not_main } : {}),
       ...(typeof v.work_id === "string" ? { work_id: v.work_id } : {}),
+      ...(typeof v.base === "string" && v.base ? { base: v.base } : {}),
     }
     const raw = typeof v.effective === "object" && v.effective !== null ? (v.effective as Effective) : null
     const override = raw?.candidateOverride

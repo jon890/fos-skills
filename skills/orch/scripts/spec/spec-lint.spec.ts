@@ -272,6 +272,54 @@ test("계획의 변경 파일 중 담당 범위 밖에 있는 신규 파일만 �
   )
 })
 
+describe("계획을 쓴 뒤 담당 경로 대조(--plan)", () => {
+  const plan = (rows: string) => write(join(repo, "tasks/plan1/phase-01.md"), `## 변경 파일\n| 파일 | 변경 |\n| --- | --- |\n${rows}`)
+  const check = (body: string) => run(["--repo", repo, "--plan", join(repo, "tasks/plan1"), write(join(specs, "plan-check.md"), body)])
+
+  test("담당 경로 밖의 변경 파일을 한 번에 모아 내고 종료 코드 1 이다", () => {
+    plan("| `src/net/retry.ts` | 수정 |\n| `src/ui/panel.ts` | 수정 |\n| `src/new.ts` | 신규 |\n")
+    const r = check("# 일\n담당: `src/net/**`\n")
+    assert.equal(r.code, 1, r.stdout)
+    assert.match(r.stdout, /PLAN-PATHS-MISSING `src\/ui\/panel\.ts`/)
+    assert.match(r.stdout, /PLAN-PATHS-MISSING `src\/new\.ts`/)
+    assert.doesNotMatch(r.stdout, /retry\.ts/)
+  })
+
+  test("모두 담당 경로 안이면 통과한다", () => {
+    plan("| `src/net/retry.ts` | 수정 |\n")
+    const r = check("# 일\n담당: `src/net/**`\n")
+    assert.equal(r.code, 0, r.stdout)
+    assert.match(r.stdout, /PLAN-PATHS-OK/)
+  })
+
+  test("담당 경로가 없는 지시서는 대조하지 않는다", () => {
+    plan("| `src/net/retry.ts` | 수정 |\n")
+    assert.equal(check("# 일\n").code, 0)
+  })
+
+  test("파일 칸에 설명이 붙은 행도 읽는다", () => {
+    plan("| `src/ui/panel.ts` (패널) | 수정 |\n| `src/net/retry.ts` | 수정 |\n")
+    const r = check("# 일\n담당: `src/net/**`\n")
+    assert.equal(r.code, 1, r.stdout)
+    assert.match(r.stdout, /PLAN-PATHS-MISSING `src\/ui\/panel\.ts`/)
+  })
+
+  test("경로를 하나로 읽지 못하는 행이 있으면 통과로 내지 않는다", () => {
+    plan("| `src/net/client.ts`, `src/ui/panel.ts` | 수정 |\n| `src/net/retry.ts` | 수정 |\n")
+    const r = check("# 일\n담당: `src/net/**`\n")
+    assert.equal(r.code, 2, r.stdout)
+    assert.match(r.stdout, /PLAN-PATHS-UNREAD/)
+    assert.doesNotMatch(r.stdout, /PLAN-PATHS-OK/)
+  })
+
+  test("변경 파일 표를 읽지 못하면 대조하지 못했다고 알리고 종료 코드 2 다", () => {
+    plan("")
+    const r = check("# 일\n담당: `src/net/**`\n")
+    assert.equal(r.code, 2, r.stdout)
+    assert.match(r.stderr, /변경 파일 표/)
+  })
+})
+
 test("인계 폴더의 index를 가리킨 지시서도 변경 파일의 담당 범위를 검사한다", () => {
   const plan = join(repo, ".orch", "data/inbox/plan/pr-1")
   write(join(plan, "index.json"), JSON.stringify({ phases: [{ file: "phase-01.md" }] }))
@@ -429,15 +477,15 @@ function count(text: string, needle: string): number {
 
 describe("지시서 검사", () => {
   test("겹치는 담당 경로를 잡는다", () => {
-    const a = spec("spec-net", "담당: `src/net/**`\n")
+    const a = spec("spec-net", "담당: `src/net/retry.ts`\n")
     const b = spec("spec-retry", "- 담당: `src/net/retry.ts`\n")
     const r = lint([a, b])
     assert.equal(r.code, 1, r.stdout)
-    assert.match(r.stdout, /spec-net\.md:1: 겹침: `src\/net\/\*\*` 와 spec-retry\.md 의 `src\/net\/retry\.ts`/)
+    assert.match(r.stdout, /spec-net\.md:1: 겹침: `src\/net\/retry\.ts` 와 spec-retry\.md 의 `src\/net\/retry\.ts`/)
   })
 
   test("짧은 출력은 막을 발견에 SPEC-ERROR 를 붙인다", async () => {
-    const a = spec("spec-net", "담당: `src/net/**`\n")
+    const a = spec("spec-net", "담당: `src/net/retry.ts`\n")
     const b = spec("spec-retry", "- 담당: `src/net/retry.ts`\n")
     // 진입 신호(ORCH_OUTPUT)는 모듈을 읽을 때 정해지므로 inProcess 가 호출마다 다시 읽힌다
     const done = await inProcess(() => withGitExec(fake.exec, () => main(["--repo", repo, a, b], fixedRecommend(null))), {
@@ -487,8 +535,8 @@ describe("지시서 검사", () => {
 
     const broad = spec("spec-broad", "담당: `skills/demo/**`\n")
     const broadAndFile = lint([broad, sameA])
-    assert.equal(broadAndFile.code, 1, broadAndFile.stdout)
-    assert.match(broadAndFile.stdout, /겹침: `skills\/demo\/\*\*` 와 spec-same-a\.md 의 `skills\/demo\/changes\/same\.patch\.md`/)
+    assert.equal(broadAndFile.code, 0, broadAndFile.stdout)
+    assert.match(broadAndFile.stdout, /겹침 경고: `skills\/demo\/\*\*` 와 spec-same-a\.md 의 `skills\/demo\/changes\/same\.patch\.md`/)
     const broadAndFolder = lint([broad, folder])
     assert.equal(broadAndFolder.code, 0, broadAndFolder.stdout)
   })
@@ -502,8 +550,8 @@ describe("지시서 검사", () => {
     assert.doesNotMatch(passed.stdout, /겹침|경로:/)
 
     const without = lint([folderA, folderB])
-    assert.equal(without.code, 1, without.stdout)
-    assert.match(without.stdout, /겹침: `\.changelog\/fragments\/`/)
+    assert.equal(without.code, 0, without.stdout)
+    assert.match(without.stdout, /겹침 경고: `\.changelog\/fragments\/`/)
 
     const sameA = spec("spec-frag-same-a", "담당: `.changelog/fragments/same.md`\n")
     const sameB = spec("spec-frag-same-b", "담당: `.changelog/fragments/same.md`\n")
@@ -2092,7 +2140,7 @@ test("추천: --recommended 를 읽지 못하면 사용법 오류로 끝내지 �
 
 describe("발견 목록(lintSpecs)", () => {
   test("겹침은 막는 발견, 추천은 경고로 종류와 파일, 줄을 담아 돌려주고 추천 1등은 받은 조회기에 행을 물어 얻는다", () => {
-    const a = spec("spec-net", "담당: `src/net/**`\n")
+    const a = spec("spec-net", "담당: `src/net/retry.ts`\n")
     const b = spec("spec-retry", "- 담당: `src/net/retry.ts`\n")
     const asked: string[] = []
     const recommend: Recommend = (root, row) => {
@@ -2183,4 +2231,124 @@ test("정리한 공통 지시서가 옛 handoff/ 자리를 적으면 줄마다 �
   assert.equal(r.stdout.split(": 인계: ").length, 2, "코드 블록 안의 예시는 보지 않는다")
   write(common, readFileSync(common, "utf8").replace("`handoff/", "`from-workers/"))
   assert.equal(run(["--repo", repo, a]).code, 0)
+})
+
+describe("먼저 띄운 worker 가 고친 파일과의 겹침", () => {
+  const yaml = (fields: string) =>
+    `---\nversion: 1\n${fields}\ncommon: /tmp/spec-common.md\nworker: {agent: codex, model: gpt-6.1-sol, effort: medium, row: impl-planned, reason: 테스트}\nboard: {none: 테스트}\nloop: {none: 테스트}\n---\n# 앞 일\n`
+  // 활성 지시서와 그 worker 의 워크트리(origin/main 에서 시작)를 만들고 띄운 기록을 남긴다
+  function launched(body: string, record: Record<string, string> = {}, name = "spec-old"): { file: string; tree: string } {
+    if (!fake.run(["-C", repo, "rev-parse", "--verify", "-q", "refs/remotes/origin/main"]).stdout) {
+      git("-C", repo, "commit", "-q", "-m", "base")
+      git("-C", repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    }
+    const tree = join(tmp, "wt-active")
+    git("-C", repo, "worktree", "add", "-q", "-b", "active", tree)
+    const file = write(join(specs, `${name}.md`), body.startsWith("---") ? body : `# 앞 일\n${body}`)
+    write(
+      join(
+        withFake(() => orchDir(repo)),
+        "state",
+        "launched-workers",
+        "ctx_old.json",
+      ),
+      JSON.stringify({ dispatch: "ctx_old", worktree: tree, spec: file, ...record }),
+    )
+    return { file, tree }
+  }
+
+  test("폴더만 겹치면 경고하고 통과한다", () => {
+    const { file } = launched("담당: `src/net/**`\n")
+    const r = run(["--repo", repo, "--active", file, spec("spec-new", "담당: `src/net/`\n")])
+    assert.equal(r.code, 0, r.stdout)
+    assert.match(r.stdout, /겹침 경고: `src\/net\/` 와 spec-old\.md 의 `src\/net\/\*\*`/)
+  })
+
+  test("함께 넘긴 새 지시서끼리의 폴더 겹침은 경고다", () => {
+    const r = lint([spec("spec-a", "담당: `src/net/**`\n"), spec("spec-b", "담당: `src/net/retry.ts`\n")])
+    assert.equal(r.code, 0, r.stdout)
+    assert.match(r.stdout, /겹침 경고/)
+  })
+
+  test("같은 파일을 구체 경로로 적었으면 고치기 전이라도 막는다", () => {
+    const { file } = launched("담당: `src/net/retry.ts`\n")
+    const r = run(["--repo", repo, "--active", file, spec("spec-new", "담당: `src/net/retry.ts`\n")])
+    assert.equal(r.code, 1, r.stdout)
+    assert.match(r.stdout, /겹침: `src\/net\/retry\.ts`/)
+  })
+
+  for (const [name, change] of [
+    [
+      "커밋한 변경",
+      (tree: string) => {
+        write(join(tree, "src/net/retry.ts"), "export const retry = 2\n")
+        git("-C", tree, "add", "-A")
+        git("-C", tree, "commit", "-q", "-m", "change")
+      },
+    ],
+    ["커밋하지 않은 변경", (tree: string) => write(join(tree, "src/net/retry.ts"), "export const retry = 3\n")],
+    ["추적하지 않는 새 파일", (tree: string) => write(join(tree, "src/net/fresh.ts"), "export const fresh = 1\n")],
+  ] as const) {
+    test(`먼저 띄운 worker 의 ${name}이 담당 경로에 들면 선언이 겹치지 않아도 막는다`, () => {
+      const { file, tree } = launched("담당: `src/ui/**`\n")
+      change(tree)
+      const r = run(["--repo", repo, "--active", file, spec("spec-new", "담당: `src/net/**`\n")])
+      assert.equal(r.code, 1, r.stdout)
+      assert.match(r.stdout, /겹침: `src\/net\/\*\*` 와 spec-old\.md 의 worker 가 고친 `src\/net\/(retry|fresh)\.ts`/)
+    })
+  }
+
+  for (const [name, body, specName] of [
+    ["리뷰 줄", "리뷰 PR: #7\n담당: `src/ui/**`\n", "spec-old"],
+    ["리뷰 지시서 이름", "담당: `src/ui/**`\n", "spec-review-pr-7"],
+    ["검증 역할", "worker 역할: 검증\n담당: `src/ui/**`\n", "spec-old"],
+    ["kind: verify", yaml("kind: verify\npr: 7\npaths: [src/ui/panel.ts]\npermissions: []"), "spec-old"],
+  ] as const) {
+    test(`${name} 지시서의 worker 워크트리에 든 PR 변경은 고친 파일로 보지 않는다`, () => {
+      const { file, tree } = launched(body, {}, specName)
+      write(join(tree, "src/net/retry.ts"), "export const retry = 9\n")
+      const r = run(["--repo", repo, "--active", file, spec("spec-new", "담당: `src/net/**`\n")])
+      assert.equal(r.code, 0, r.stdout)
+    })
+  }
+
+  // 첫 커밋은 release, 남의 커밋을 더한 것이 main 이다
+  function mergedByOthers(): void {
+    git("-C", repo, "commit", "-q", "-m", "base")
+    git("-C", repo, "update-ref", "refs/remotes/origin/release", "HEAD")
+    write(join(repo, "src/net/client.ts"), "export function connect() { return 1 }\n")
+    git("-C", repo, "add", "-A")
+    git("-C", repo, "commit", "-q", "-m", "others")
+    git("-C", repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+  }
+
+  test("새 지시서의 --base 가 달라도 활성 worker 는 자기 기준 브랜치로 고친 파일을 센다", () => {
+    mergedByOthers()
+    const { file } = launched("담당: `src/ui/**`\n")
+    const r = run(["--repo", repo, "--base", "release", "--active", file, spec("spec-new", "담당: `src/net/**`\n")])
+    assert.equal(r.code, 0, r.stdout)
+  })
+
+  for (const [name, body, record] of [
+    ["띄운 기록의 base", "담당: `src/ui/**`\n", { base: "release" }],
+    ["지시서의 pr_base", yaml("kind: work\nbranch: feat/old\npr_base: release\npaths: [src/ui/panel.ts]\npermissions: [push, pr-create]"), {}],
+  ] as const) {
+    test(`${name} 가 release 면 release 와 견줘 그 worker 의 변경만 센다`, () => {
+      mergedByOthers()
+      // release 가 main 보다 앞선 꼴로 바꾼다. main 과 견주면 release 에 든 남의 변경이 잡힌다
+      git("-C", repo, "update-ref", "refs/remotes/origin/release", "HEAD")
+      git("-C", repo, "update-ref", "refs/remotes/origin/main", "HEAD~1")
+      const { file } = launched(body, record)
+      const r = run(["--repo", repo, "--active", file, spec("spec-new", "담당: `src/net/**`\n")])
+      assert.equal(r.code, 0, r.stdout)
+    })
+  }
+
+  test("워크트리를 읽지 못하면 선언한 폴더 겹침을 막는다", () => {
+    const { file, tree } = launched("담당: `src/net/**`\n")
+    rmSync(tree, { recursive: true, force: true })
+    const r = run(["--repo", repo, "--active", file, spec("spec-new", "담당: `src/net/`\n")])
+    assert.equal(r.code, 1, r.stdout)
+    assert.match(r.stdout, /겹침: /)
+  })
 })

@@ -64,13 +64,16 @@ function copyTree(dest: string): void {
   }
 }
 
-function links(dir: string): string[] {
+// 설치 캐시에서 이 저장소가 넣은 심볼릭 링크를 찾는다.
+// 루트의 node_modules 는 Claude Code 가 npm 으로 설치한 것이고 .bin 에 링크를 만들므로 보지 않는다
+function links(cache: string, dir = cache): string[] {
   const found: string[] = []
   for (const name of readdirSync(dir)) {
+    if (dir === cache && name === "node_modules") continue
     const path = join(dir, name)
     const stat = lstatSync(path)
     if (stat.isSymbolicLink()) found.push(path)
-    else if (stat.isDirectory()) found.push(...links(path))
+    else if (stat.isDirectory()) found.push(...links(cache, path))
   }
   return found
 }

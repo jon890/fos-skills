@@ -199,6 +199,23 @@ for (const [label, edit, want] of [
     for (const file of [w.file, w.configFile]) assert.equal(after[file], before[file])
   })
 
+test("설정에 있는 값과 사본의 값이 다르면 칸 이름과 두 값을 알리고 적용을 막는다", () => {
+  const w = copyWorld()
+  writeFileSync(w.configFile, JSON.stringify({ ...BASE, worker: { common: { verify_command: "make other" } } }))
+  const before = snapshot(w.dir)
+  const plan = w.plan()
+  const reason = plan.blocked.find((row) => row.startsWith("값 verify_command:")) ?? ""
+  assert.ok(reason.includes("make other") && reason.includes("npm run check"), plan.blocked.join("\n"))
+  assert.equal(w.apply(plan.fingerprint).backup, null)
+  for (const file of [w.file, w.configFile]) assert.equal(snapshot(w.dir)[file], before[file])
+})
+
+test("설정의 값을 사본과 같게 맞추면 막지 않는다", () => {
+  const w = copyWorld()
+  writeFileSync(w.configFile, JSON.stringify({ ...BASE, worker: { common: { verify_command: "npm run check" } } }))
+  assert.deepEqual(w.plan().blocked, [])
+})
+
 test("지문이 없거나 다르면 쓰지 않고, 미리보기 뒤 사본이나 설정이 바뀌어도 쓰지 않는다", () => {
   const w = copyWorld()
   const { fingerprint } = w.plan()

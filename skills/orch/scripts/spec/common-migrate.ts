@@ -4,6 +4,7 @@
 //   미리보기가 낸 지문을 --confirm 으로 줘야 적용한다. 지문은 사본, 설정, 틀의 내용으로 만들어 그 사이 하나라도 바뀌면 맞지 않는다.
 // 분류(설계의 「정리 명령」 표): keep 이 붙은 규칙, 스킬이 없앤 규칙 가운데 문장이 다른 것, 모르는 줄이 하나라도 있는 항목은 남긴다.
 //   이름이 붙은 지금 규칙은 문장이 달라도 지우고(최신 문장을 쓴다) 지워질 문장을 MIGRATE-CHANGED 로 보인다.
+//   설정에 이미 있는 값과 사본에서 읽은 값이 다르면 두 값을 MIGRATE-BLOCKED 로 보이고 적용을 막는다.
 //   지난 틀의 문장은 common-history.json 이다. 틀의 Git 이력에서 한 번 뽑았고, 사본이 더 생기지 않아 갱신하지 않는다.
 // 출력: MIGRATE-REMOVE/CHANGED/KEEP 줄, MIGRATE-VALUE 설정으로 옮길 값, MIGRATE-NEW 새로 받는 규칙, MIGRATE-MISSING 빠진 값, MIGRATE-BLOCKED 막는 이유,
 //   합친 문서, MIGRATE-FINGERPRINT, 마지막에 MIGRATE-PREVIEW/APPLIED/UNCHANGED/STALE.
@@ -194,9 +195,19 @@ export function planMigration(repo: string, opts: { file?: string; template?: st
   const now = slotValues(main, config, configured)
   const values: CommonValues = {}
   const unset: CommonValueName[] = []
+  // 원격 접속 규칙은 값이 다르면 위에서 사본의 문장을 남겨 잃지 않는다. 그 밖의 값은 줄째 지워지므로 어느 쪽을 쓸지 정하기 전에는 막는다
+  const bare = (value: unknown) => String(value).replace(/^`|`$/g, "")
   for (const name of Object.keys(COMMON_VALUES) as CommonValueName[]) {
-    if (configured[name] !== undefined) continue
     const candidates = [...(found.get(COMMON_VALUES[name]) ?? [])]
+    const set = configured[name]
+    if (set !== undefined) {
+      const others = candidates.filter((value) => bare(value) !== bare(set))
+      if (name !== "remote_access" && others.length)
+        blocked.push(
+          `값 ${name}: 설정의 값(${set})과 사본의 값(${others.join(" / ")})이 다르다. 사본의 값을 쓰려면 orch config set worker.common.${name} "<값>" --repo ${shQuote(main)} 로 설정을 고치고, 설정의 값을 쓰려면 사본의 그 값을 설정과 같게 고친다`,
+        )
+      continue
+    }
     if (candidates.length !== 1) unset.push(name)
     else if (candidates[0] !== defaults[name]) values[name] = candidates[0]
   }

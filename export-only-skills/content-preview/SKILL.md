@@ -1,7 +1,7 @@
 ---
 name: content-preview
 metadata:
-  version: "0.6.15"
+  version: "0.6.16"
 description: |
   게시할 본문과 사내 서식에 채울 값을 등록 전에 렌더링해 사용자에게 보여준다.
   Dooray 댓글과 업무·메신저, GitHub 이슈와 PR, 메일, 슬랙 메시지, 위키가 대상이다.
@@ -15,18 +15,12 @@ description: |
 
 **목표: 게시할 본문과 서식에 채울 값을 등록 전에 렌더링해 보여주고, 사용자가 확인한 뒤에 등록한다.**
 
-임시 파일에만 저장하면 사용자 화면에는 도구 호출만 보이고 내용이 숨겨져, 검토와 수정 지시를 할 수 없다.
-그래서 본문을 실제 렌더링 HTML 로 띄워 눈으로 볼 수 있게 한다.
-
-사용자는 렌더링된 쪽을 읽고, 등록은 사용자가 응답한 다음 턴에 한다. 보고 방식은 6단계가 정한다.
+임시 파일에만 저장하면 사용자 화면에는 도구 호출만 보인다. 그래서 실제 렌더링에 가까운 HTML 을 띄우고, 등록은 사용자가 응답한 다음 턴에 한다.
 
 **본문이나 서식 값을 등록하기 전에 무엇을 보여주고 언제 승인을 받는지는 이 스킬이 소유한다. 다만 등록하는 스킬이 승인 방식을 정하면 그것을 따른다.**
-본문을 외부에 등록하는 스킬과 레포 오버레이는 여기를 가리키고
-자기 쪽에 확인 절차를 다시 적지 않는다. 두 곳에 적으면 한쪽만 고쳐져 서로 다른 지시가 남는다.
+본문을 외부에 등록하는 스킬과 레포 오버레이는 여기를 가리키고 자기 쪽에 확인 절차를 다시 적지 않는다.
 
 ## 실행 절차
-
-각 단계는 진입 시 해당 reference 를 읽고 수행한다. 통과 조건을 확인한 뒤 다음으로 간다.
 
 | 단계 | 이름 | 통과 조건 | reference |
 | --- | --- | --- | --- |
@@ -39,8 +33,8 @@ description: |
 
 이 세션이 에이전트 조율 도구의 dispatch 로 일을 받았으면 5단계와 6단계는 「보는 사람이 없는 세션에서 등록할 때」 를 따른다.
 
-본문과 미리보기를 둘 자리를 하나 정해 `PREVIEW_DIR` 에 담는다.
-하네스가 알려주는 임시 디렉터리가 있으면 아래 값을 그것으로 바꾼다. 없으면 아래처럼 저장소 밖의 임시 경로를 쓴다.
+`$SKILL_DIR` 은 이 `SKILL.md` 가 있는 폴더의 절대 경로다. 스크립트는 어느 cwd 에서나 돈다.
+`$PREVIEW_DIR` 은 본문과 미리보기를 둘 자리다. 하네스가 알려주는 임시 디렉터리가 있으면 그것을 쓰고, 없으면 아래처럼 저장소 밖의 임시 경로를 쓴다.
 
 ```bash
 PREVIEW_DIR="${TMPDIR:-/tmp}/content-preview"
@@ -52,68 +46,36 @@ mkdir -p "$PREVIEW_DIR"
 **누가 읽는지 먼저 정한다.** 읽는 사람이 문체와 분량 구간을 정한다.
 
 본인 명의로 나가는 글이면 `~/.config/ai-context/personal/work-writing-persona.md` 를 **본문을 쓰기 전에** 읽는다.
-없으면 옛 자리 `~/.claude/references/work-writing-persona.md` 를 읽는다. 둘 다 없으면 이 단계를 건너뛴다.
-개인이 만들어 두는 파일이다. 만드는 방법은 `references/persona.md` 가 소유한다.
+없으면 옛 자리 `~/.claude/references/work-writing-persona.md` 를 읽는다. 둘 다 없으면 이 단계를 건너뛴다. 새로 만드는 방법은 `references/persona.md` 에 있다.
 
 ### 2. 본문 작성
 
-본문을 `$PREVIEW_DIR/body.md` 에 쓴다.
+본문을 `$PREVIEW_DIR/body.md` 에 쓰고 **첫 줄을 확인해 새 내용으로 갱신됐는지 본다.**
+같은 경로에 다시 쓸 때 `rm -f` 로 먼저 지우지 않는다. 자동 승인 검토에서 거부된다. 본문을 고쳤으면 생성기를 다시 실행한다.
 
-**수정본을 같은 경로에 다시 쓸 때는 생성기를 다시 실행한다.** `rm -f` 는 자동 승인 검토에서 거부된다.
-
-```bash
-cat > "$PREVIEW_DIR/body.md" <<'EOF'
-...
-EOF
-head -3 "$PREVIEW_DIR/body.md"
-```
-
-**첫 줄을 확인해 갱신됐는지 본다.** 이것이 이 단계의 통과 조건이다.
-
-매체마다 다르게 렌더되는 패턴과 그 대응은 [`references/render-traps.md`](references/render-traps.md) 가 소유한다.
-표기와 문장 구성의 판정 기준은 `korean-check` 가 소유한다.
+매체마다 다르게 렌더되는 패턴과 그 대응은 [`references/render-traps.md`](references/render-traps.md) 에, 표기와 문장 구성의 판정 기준은 `korean-check` 에 있다.
 
 사내 서식을 확인받을 때는 채울 칸의 이름과 실제 값을 본문 파일에 표나 목록으로 적는다.
 서식에 제목이나 상세내용처럼 작성한 글이 있으면 3단계와 4단계에서 그 글을 검사한다.
 
 ### 3. 표기 검사
 
-본문 파일에 검사기를 돌린다. 판정 기준과 검사기는 `korean-check` 스킬이 소유한다.
-`$SKILL_DIR` 은 이 `SKILL.md` 가 있는 폴더의 절대 경로다. **스크립트는 스킬 번들에 있고 cwd 는 어디든 된다.**
+본문과 제목의 표기, 본문에 남은 고침 지시 문구를 검사한다. 편집 훅은 셸로 만든 파일과 제목을 보지 않으므로 만든 방법과 무관하게 직접 돌린다.
 
 ```bash
-# cwd: 아무 곳
 node "$SKILL_DIR/scripts/style-check.ts" "$PREVIEW_DIR/body.md"
+node "$SKILL_DIR/scripts/style-check.ts" --text "$TITLE"
+node "$SKILL_DIR/scripts/leak-check.ts" "$PREVIEW_DIR/body.md"
 ```
 
 두레이 업무와 댓글의 표기 검사에는 각각 `--mode task`, `--mode comment` 를 붙인다. 업무 링크는 `[프로젝트/번호 제목](dooray://ORG_ID/tasks/POST_ID "working")` 인라인 꼴만 쓴다.
 표기 검사와 미리보기 생성에서 다른 링크 꼴, 표시 글에 남은 대괄호, 프로젝트와 번호가 없거나 실제 업무와 다른 경우를 막는다. 실제 업무를 조회할 수 없으면 경고를 남기고 형식 검사는 계속한다.
 인라인 코드와 들여쓴 코드에도 같은 링크 규칙을 적용한다. 검사에서 뺄 업무 링크 예시는 펜스 코드 블록에 쓴다.
 
-| 코드 | 무엇을 한다 |
-| --- | --- |
-| 0 | 다음 단계로 간다 |
-| 1 | 걸린 자리를 고치고 다시 돌린다 |
-| 2 | 검사기가 돌지 못한 것이다. stderr 가 원인을 말한다. 사용자에게 알리고 그것을 먼저 해소한다 |
+종료 코드 1 이면 걸린 자리를 고치고 다시 돌린다. `leak-check.ts` 에 걸린 본문은 「지금 본문 그대로」 처럼 바뀐 곳만 적은 초안이다. 등록하지 않고 본문 전체로 다시 쓴다.
+종료 코드 2 는 검사기가 돌지 못한 것이다. stderr 의 원인을 사용자에게 알리고 그것을 먼저 해소한다.
 
-5단계 생성기도 본문에 같은 표기 검사를 돌린다. 이 단계를 건너뛰고 생성기만 불러도 표기 검사에 걸린 본문의 HTML 은 만들어지지 않는다. 제목 검사와 고침 지시 검사는 생성기가 하지 않으므로 여기서 그대로 돌린다.
-
-**만든 방법과 무관하게 이 자리에서 직접 돌린다.**
-편집 훅이 어떤 파일을 놓치는지는
-[`../korean-check/references/markdown-readability.md`](../korean-check/references/markdown-readability.md) 의
-「훅이 잡지 못하는 것」 이 소유한다.
-
-**고침 지시 문구도 이 자리에서 검사한다.** 「지금 본문 그대로」, 「표를 아래로 바꾼다」 처럼 바뀐 곳만 적은 초안의 표시가 남아 있으면 종료 코드 1 로 걸린 줄을 보인다. 걸리면 등록하지 않고 본문 전체로 다시 쓴다.
-
-```bash
-node "$SKILL_DIR/scripts/leak-check.ts" "$PREVIEW_DIR/body.md"
-```
-
-제목도 함께 검사한다.
-
-```bash
-node "$SKILL_DIR/scripts/style-check.ts" --text "$TITLE"
-```
+5단계 생성기도 본문에 같은 표기 검사를 돌려, 걸리면 HTML 을 만들지 않는다. 제목 검사와 고침 지시 검사는 생성기가 하지 않는다.
 
 ### 4. 검토
 
@@ -143,15 +105,15 @@ Dooray 업무와 댓글·메신저, GitHub issue 와 PR 본문은 실제 렌더�
 **대상과 생성기를 바꿔 쓰지 않는다.** marked 는 한 문장마다 줄을 나눈 본문을 한 문단으로 붙이고
 물결표를 취소선으로 읽는다. TOAST UI 는 둘 다 살린다.
 
-인자는 각 생성기의 `--help` 가 소유한다.
+인자는 각 생성기의 `--help` 에 있다.
 Dooray 의 `--mode comment` 는 댓글과 진행 기록, 주간보고에, GitHub 의 `--type pr` 은 PR 본문과 리뷰 응답에 쓴다.
 
-메신저 본문을 쓰기 전과 미리볼 때 [`references/messenger-rendering.md`](references/messenger-rendering.md) 의 확인 범위를 읽는다. 굵게, 제목, 표, 목록, 코드 블록은 기호가 그대로 보인다. 멘션 링크는 제목이 없으면 깨지므로 `--mode messenger` 가 실패로 막고, 제목이 `"member"` 가 아니면 확인되지 않았다고 경고한다.
+메신저 본문을 쓰기 전과 미리볼 때 [`references/messenger-rendering.md`](references/messenger-rendering.md) 의 확인 범위를 읽는다. 굵게, 제목, 표, 목록, 코드 블록은 기호가 그대로 보이고, 제목이 없는 멘션 링크는 깨진다.
 
 `$AUTHOR` 는 Dooray 에 표시되는 작성자 이름이다. OS 계정명(`$USER`)과 다를 수 있다.
 
 ```bash
-# cwd: 아무 곳. $REPO 는 owner/repo 형태다
+# $REPO 는 owner/repo 형태다
 node "$SKILL_DIR/scripts/dooray-preview/generate.ts" \
   --mode comment --author "$AUTHOR" \
   --title "주간보고 2026년 8월 4주차" \
@@ -165,20 +127,15 @@ node "$SKILL_DIR/scripts/github-preview/generate.ts" \
 node "$SKILL_DIR/scripts/show-preview.ts" "$PREVIEW_DIR/preview.html"
 ```
 
-생성기는 HTML 을 쓰기 전에 본문에 `scripts/style-check.ts` 와 같은 표기 검사를 돌린다. Dooray 업무는 task, 댓글은 comment 로 검사한다. 메신저와 GitHub 는 모드 없이 본문만 검사한다. 검사에 걸리면 HTML 을 만들지 않고 걸린 줄을 stderr 에 내며 종료 코드 1 로 끝난다. 검사기가 돌지 못하면 stderr 에 그 사실을 알리고 종료 코드 2 로 끝나며 HTML 을 만들지 않는다. 검사를 끄는 옵션은 없다. 검사에서 빼야 할 예시는 코드 블록에 둔다.
+생성기의 표기 검사를 끄는 옵션은 없다. 검사에서 빼야 할 예시는 코드 블록에 둔다.
 
-**`show-preview.ts` 로 띄운다. 브라우저를 직접 열지 않는다.**
-어느 브라우저에 띄울지, 기존 탭을 어떻게 다시 쓰는지, 그렇게 하는 이유는
-그 스크립트가 소유한다.
-
+**`show-preview.ts` 로 띄운다. 브라우저를 직접 열지 않는다.** 어느 브라우저에 띄울지와 기존 탭을 다시 쓰는 일을 그 스크립트가 맡는다.
 **재생성인데 `새로 열었다` 가 나오면 사용자가 보던 탭이 닫힌 것이다.**
-출력의 나머지와 워크트리 대조는 그 스크립트가 소유한다.
 
 조사하느라 다른 저장소로 `cd` 한 채 띄우면 사용자가 보는 곳이 아닌 워크트리에 탭이 생긴다.
 사용자의 작업 경로에서 띄우거나 그 경로를 환경 변수로 고정한다.
 
 ```bash
-# cwd: 아무 곳
 ORCA_WORKTREE="path:$HOME/projects/MyRepo" node "$SKILL_DIR/scripts/show-preview.ts" "$PREVIEW_DIR/preview.html"
 ```
 
