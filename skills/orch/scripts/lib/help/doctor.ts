@@ -80,7 +80,7 @@ export const DOCTOR_NEXT: NextRule[] = [
   [/^LOOP-STALE /, "아래 명령을 따른다. `request send` 면 다른 Run 의 루프라 직접 멈추지 않는다"],
   [/^WAIT-STALE (\d+)/, (m) => `그 대기의 코디네이터 세션에서 \`kill ${m[1]}\` 로 끝낸다`],
   [/^ORCA-SHAPE /, "orch 를 갱신한다. 최신에도 나오면 사용자에게 알린다"],
-  [/^UNANSWERED (\S+)/, (m) => `그 질문에 답한다. 답할 곳이 없으면 \`orch question close ${m[1]} --reason <이유>\` 로 닫는다`],
+  [/^UNANSWERED (\S+)/, (m) => `\`orch worker send --dispatch <dispatch> --reply-to ${m[1]} --body <답>\` 로 답한다. 답할 곳이 없으면 \`orch question close ${m[1]} --reason <이유>\` 로 닫는다`],
   [/^SKIP-(?:WORKERS|QUESTIONS|MAIN|MAIN-WORKERS) /, "Orca 가 켜져 있는지 확인하고 다시 부른다"],
   [/^HOOK-(?:KEPT|TRUST-FAIL) /, "Codex 를 열어 그 hook 을 직접 확인한다"],
   [/^FEEDBACK-OPEN-DELEGATED /, "담당이 판정한다. 들어온 반영 요청만 PR 로 처리한다(references/feedback-review.md)"],
