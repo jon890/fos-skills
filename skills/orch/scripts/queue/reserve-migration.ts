@@ -148,7 +148,8 @@ import { completePullFiles } from "../lib/pr/pr-files.ts"
 import { adrDirs, adrOf, addedPaths, choose, lockFile, migrationName, ownReservation, prune, readReservations, ReserveRejected, writeReservations } from "../lib/pr/reservations.ts"
 import type { Reservation, ReservationStore, ReserveKind } from "../lib/pr/reservations.ts"
 
-const USAGE = `${usageLine(RESERVE)}\n${usageLine(RESERVE_PRUNE)}`
+// 사용법 오류에도 결과 줄의 뜻과 실패 처리가 보이게 도움말을 함께 낸다. 공통 지시서의 번호 예약 항목이 여기에 기댄다
+const USAGE = `${renderHelp(RESERVE)}\n${usageLine(RESERVE_PRUNE)}`
 const LOCK_WAIT_MS = 10_000
 // 브랜치가 없어도 예약을 남기는 예약 뒤 유예(머리 주석의 「정리 판정」). worker 를 띄워 브랜치를 만들기까지 하루를 넘기지 않는다고 본다
 const GONE_GRACE_MS = 86_400_000

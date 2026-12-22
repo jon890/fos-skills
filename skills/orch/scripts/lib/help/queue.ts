@@ -95,7 +95,7 @@ export const GATE: HelpDoc = {
     ["--declined-bot", "PR:지적ID:RunID:질문ID"],
     ["--review-cap-ack", "이유. 재리뷰 상한 판정을 건너뜀"],
   ],
-  exit: "0 GATE-OK 나 이미 머지, 1 GATE-FAIL, 2 사용법 오류, 3 GATE-PENDING(같은 명령을 다시)",
+  exit: "0 GATE-OK 나 이미 머지, 1 GATE-FAIL(이유를 고친 뒤 다시 검사), 2 사용법 오류, 3 GATE-PENDING(같은 명령을 다시)",
 }
 
 export const REVIEW_REQUEST: HelpDoc = {
@@ -148,7 +148,7 @@ export const OVERLAP: HelpDoc = {
 export const RESERVE: HelpDoc = {
   command: "orch queue reserve",
   purpose:
-    "마이그레이션이나 ADR 의 다음 번호를 예약한다. 지시서에 orch-reserved 경로가 있으면 그것을 쓴다. 파일은 RESERVED 줄의 경로로 만들고 그 줄이 없으면 만들지 않는다. 줄 끝 reused, same 은 같은 번호다. renewed, new <옛 번호> 면 파일 이름과 번호를 인용한 곳을 고친다.",
+    "마이그레이션이나 ADR 의 다음 번호를 예약한다. 지시서에 orch-reserved 경로가 있으면 그것을 쓴다. 파일은 RESERVED 줄의 경로로 만들고 그 줄이 없으면 만들지 않는다. 줄 끝 reused, same 은 같은 번호다. renewed, new <옛 번호> 면 기존 파일과 번호를 인용한 곳을 고친다.",
   args: "--module M --name TEXT [옵션]",
   options: [
     ["--module", "migrations.dirs(java 는 watch, adr 은 adr.dirs)의 이름"],

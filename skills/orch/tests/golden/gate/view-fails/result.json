@@ -1,5 +1,5 @@
 {
-  "stdout": "GATE-FAIL 1\n  PR 상태 조회 실패\n",
+  "stdout": "GATE-FAIL 1\n  PR 상태 조회 실패. 다음: 잠시 뒤 다시 검사한다\n",
   "stderr": "경고: 리뷰 영수증 검사가 꺼져 있다. 검사하려면 queue.auto_review 에 trusted_bots 또는 review_checks 를 설정한다.\n",
   "code": 1,
   "states": {
