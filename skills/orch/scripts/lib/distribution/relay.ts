@@ -27,11 +27,11 @@
 //   RELAY-CLOSED <번호> <설명>, RELAY-LATE <번호>, RELAY-RESENT <번호> <무엇>, RELAY-UNREACHABLE <번호> <항목>, RELAY-UNACKED <번호> <무엇>,
 //   HANDOFF-PULL <항목> <인계> <환경>, HANDOFF-PULL-RECEIVED <항목> <인계>, HANDOFF-PULL-RESENT <항목> <인계>, HANDOFF-PULL-UNANSWERED <항목> <인계>
 
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { parseStepMark } from '../../../../../extensions/work-board/hooks/step-marks.js'
-import { applyAdd, applyCancel } from '../../core/approvals.ts'
-import { missingAnswers } from '../../core/decision-blocks.ts'
+import { mkdirSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { parseStepMark } from "../../../../../extensions/work-board/hooks/step-marks.js"
+import { applyAdd, applyCancel } from "../../core/approvals.ts"
+import { missingAnswers } from "../../core/decision-blocks.ts"
 import {
   answerVerdict,
   askProblems,
@@ -54,27 +54,27 @@ import {
   type QuestionMessage,
   type RelayKind,
   type RelayMessage,
-} from '../../core/relay.ts'
-import { previewSha, updateApprovals } from '../board/approvals.ts'
-import { boardSteps, readBoard } from '../board/board.ts'
-import { writeBoard } from '../board/board-file.ts'
-import type { BoardOp } from '../../../../../modules/work-board/ops.ts'
-import { issueTitle, parseIssueUrl } from './claims.ts'
-import { lockFile, readRecord, readRecords, recordedAtOf, writeRecord, type Env, type HandoffRecord, type Peer } from './handoff-records.ts'
-import { unattended } from '../machine/machine-config.ts'
-import { orcaJson } from '../orca.ts'
-import { pathOf } from '../paths.ts'
-import { findingsText, readListedWords, readPrivateWords, textFindings } from '../private-words.ts'
-import { locked } from '../flock.ts'
-import { dismissQuestion } from '../coordinator/questions.ts'
-import { readRelay, readRelays, writeRelay, type RelayRecord } from './relay-records.ts'
-import { sendToWorker } from '../../worker/send-to-worker.ts'
+} from "../../core/relay.ts"
+import { previewSha, updateApprovals } from "../board/approvals.ts"
+import { boardSteps, readBoard } from "../board/board.ts"
+import { writeBoard } from "../board/board-file.ts"
+import type { BoardOp } from "../../../../../modules/work-board/ops.ts"
+import { issueTitle, parseIssueUrl } from "./claims.ts"
+import { lockFile, readRecord, readRecords, recordedAtOf, writeRecord, type Env, type HandoffRecord, type Peer } from "./handoff-records.ts"
+import { unattended } from "../machine/machine-config.ts"
+import { orcaJson } from "../orca.ts"
+import { pathOf } from "../paths.ts"
+import { findingsText, readListedWords, readPrivateWords, textFindings } from "../private-words.ts"
+import { locked } from "../flock.ts"
+import { dismissQuestion } from "../coordinator/questions.ts"
+import { readRelay, readRelays, writeRelay, type RelayRecord } from "./relay-records.ts"
+import { sendToWorker } from "../../worker/send-to-worker.ts"
 
 export type Lines = string[]
 export type Result = { code: number; lines: Lines }
 
 // 잠금 밖에서 할 일. 질문한 worker 에게 맥의 답을 전한다. 가져오기의 되돌림은 받은 기록이 소유한다(board-handoff.ts 의 runRelayFollowups)
-export type FollowUp = { kind: 'deliver'; id: string; dispatch: string; message: string; answer: string }
+export type FollowUp = { kind: "deliver"; id: string; dispatch: string; message: string; answer: string }
 let pending: FollowUp[] = []
 export function takeFollowups(): FollowUp[] {
   const out = pending
@@ -84,7 +84,7 @@ export function takeFollowups(): FollowUp[] {
 
 const iso = (ms = Date.now()) => new Date(ms).toISOString()
 const time = (value: string | undefined) => (value ? Date.parse(value) : null)
-const oneLine = (text: string) => text.replace(/\s*\n\s*/g, ' ').trim()
+const oneLine = (text: string) => text.replace(/\s*\n\s*/g, " ").trim()
 
 // ---- 보내기 ----
 
@@ -96,34 +96,34 @@ export function sendRelay(env: Env, peerId: string, m: RelayMessage): { ok: true
   const peer = peerById(env, peerId)
   if (!peer) return { ok: false, error: `상대 ${peerId} 가 저장소 경계 설정에 없다` }
   const { subject, body } = formatRelay(m)
-  const done = orcaJson(['orchestration', 'send', '--on', peer.environment, '--to', peer.coordinator, '--subject', subject, '--body', body])
-  return done.ok ? { ok: true } : { ok: false, error: oneLine(done.error.split(body).join('<본문>')) }
+  const done = orcaJson(["orchestration", "send", "--on", peer.environment, "--to", peer.coordinator, "--subject", subject, "--body", body])
+  return done.ok ? { ok: true } : { ok: false, error: oneLine(done.error.split(body).join("<본문>")) }
 }
 
-function ack(env: Env, rec: { id: string; rev: number; peer: string }, of: AckMessage['of'], result: AckResult): void {
+function ack(env: Env, rec: { id: string; rev: number; peer: string }, of: AckMessage["of"], result: AckResult): void {
   // 받음을 보내지 못해도 보낸 쪽이 다시 보내므로 같은 받음을 그때 다시 보낸다
-  sendRelay(env, rec.peer, { type: 'ack', id: rec.id, rev: rec.rev, from: env.selfId, to: rec.peer, of, result })
+  sendRelay(env, rec.peer, { type: "ack", id: rec.id, rev: rec.rev, from: env.selfId, to: rec.peer, of, result })
 }
 
 function questionMessage(env: Env, rec: RelayRecord): QuestionMessage {
-  return { type: 'question', id: rec.id, rev: rec.rev, handoff: rec.handoff, issue: rec.issue, from: env.selfId, to: rec.peer, kind: rec.kind, hash: rec.hash, body: rec.body }
+  return { type: "question", id: rec.id, rev: rec.rev, handoff: rec.handoff, issue: rec.issue, from: env.selfId, to: rec.peer, kind: rec.kind, hash: rec.hash, body: rec.body }
 }
 
 function answerMessage(env: Env, rec: RelayRecord): AnswerMessage {
   return {
-    type: 'answer',
+    type: "answer",
     id: rec.id,
     rev: rec.rev,
     from: env.selfId,
     to: rec.peer,
-    answerType: rec.answerType ?? 'answer',
-    hash: rec.answerHash ?? bodyHash(rec.answer ?? ''),
-    body: rec.answer ?? '',
+    answerType: rec.answerType ?? "answer",
+    hash: rec.answerHash ?? bodyHash(rec.answer ?? ""),
+    body: rec.answer ?? "",
   }
 }
 
 function closedMessage(env: Env, rec: RelayRecord): ClosedMessage {
-  return { type: 'closed', id: rec.id, from: env.selfId, to: rec.peer, by: rec.closedBy ?? 'session' }
+  return { type: "closed", id: rec.id, from: env.selfId, to: rec.peer, by: rec.closedBy ?? "session" }
 }
 
 function privateFindings(text: string, label: string): string | null {
@@ -144,27 +144,27 @@ function firstOpenStep(env: Env, item: string): { number: number; text: string }
 
 function markStep(env: Env, rec: RelayRecord, condition: string): Lines {
   if (!rec.item) return []
-  const holder = readRelays(env.repo).find((r) => r.role === 'ask' && r.item === rec.item && r.stepMark)
+  const holder = readRelays(env.repo).find((r) => r.role === "ask" && r.item === rec.item && r.stepMark)
   const mark = holder?.stepMark
   const step = mark ? { number: mark.number } : firstOpenStep(env, rec.item)
   if (!step) return []
-  if (!mark && 'text' in step) {
-    const parsed = parseStepMark(step.text) as { mark: 'auto' | 'ask' | 'wait' | null; condition: string | null } | null
+  if (!mark && "text" in step) {
+    const parsed = parseStepMark(step.text) as { mark: "auto" | "ask" | "wait" | null; condition: string | null } | null
     rec.stepMark = { number: step.number, mark: parsed?.mark ?? null, condition: parsed?.condition ?? null }
   }
-  const done = boardCall(env, { kind: 'step-mark', id: rec.item, number: String(step.number), mark: 'wait', condition })
+  const done = boardCall(env, { kind: "step-mark", id: rec.item, number: String(step.number), mark: "wait", condition })
   return done.ok ? [] : [`RELAY-WAIT ${rec.id} 보드 단계 표시를 바꾸지 못했다: ${oneLine(done.error)}`]
 }
 
 // 항목의 열린 질문이 없으면 단계 표시를 원래대로 돌린다. 표시를 가진 기록이 닫혔는데 다른 질문이 열려 있으면 표시를 그 기록으로 옮긴다
 function settleStep(env: Env, item: string | undefined): Lines {
   if (!item) return []
-  const all = readRelays(env.repo).filter((r) => r.role === 'ask' && r.item === item)
+  const all = readRelays(env.repo).filter((r) => r.role === "ask" && r.item === item)
   const holder = all.find((r) => r.stepMark)
   if (!holder?.stepMark) return []
-  const open = all.filter((r) => r.state === 'open')
+  const open = all.filter((r) => r.state === "open")
   if (open.length > 0) {
-    if (holder.state !== 'open') {
+    if (holder.state !== "open") {
       open[0].stepMark = holder.stepMark
       delete holder.stepMark
       writeRelay(env.repo, open[0])
@@ -173,7 +173,7 @@ function settleStep(env: Env, item: string | undefined): Lines {
     return []
   }
   const { number, mark, condition } = holder.stepMark
-  const done = boardCall(env, { kind: 'step-mark', id: item, number: String(number), mark: mark ?? 'plain', ...(mark === 'wait' && condition ? { condition } : {}) })
+  const done = boardCall(env, { kind: "step-mark", id: item, number: String(number), mark: mark ?? "plain", ...(mark === "wait" && condition ? { condition } : {}) })
   delete holder.stepMark
   writeRelay(env.repo, holder)
   return done.ok ? [] : [`RELAY-WAIT ${holder.id} 보드 단계 표시를 되돌리지 못했다: ${oneLine(done.error)}`]
@@ -184,12 +184,12 @@ function settleStep(env: Env, item: string | undefined): Lines {
 const cardId = (id: string) => `relay-${id}`
 
 function cardPreview(repo: string, rec: RelayRecord, environment: string): string {
-  const file = join(pathOf('previews', repo), cardId(rec.id), `r${rec.rev}.md`)
+  const file = join(pathOf("previews", repo), cardId(rec.id), `r${rec.rev}.md`)
   mkdirSync(dirname(file), { recursive: true })
-  const how = rec.kind === 'notice' ? '원격 인스턴스 세션에서 답한다. 맥에서 답을 보내지 않는다.' : `답은 \`orch relay answer ${rec.id} --answer <답>\` 으로 보낸다.`
+  const how = rec.kind === "notice" ? "원격 인스턴스 세션에서 답한다. 맥에서 답을 보내지 않는다." : `답은 \`orch relay answer ${rec.id} --answer <답>\` 으로 보낸다.`
   writeFileSync(
     file,
-    [`# [원격 ${environment}] ${rec.title ?? rec.issue} 질문`, '', `- 질문 번호: ${rec.id} (버전 ${rec.rev})`, `- 이슈: ${rec.issue}`, `- 종류: ${rec.kind}`, '', rec.body, '', how, ''].join('\n'),
+    [`# [원격 ${environment}] ${rec.title ?? rec.issue} 질문`, "", `- 질문 번호: ${rec.id} (버전 ${rec.rev})`, `- 이슈: ${rec.issue}`, `- 종류: ${rec.kind}`, "", rec.body, "", how, ""].join("\n"),
   )
   return file
 }
@@ -198,7 +198,7 @@ function cardAdd(repo: string, rec: RelayRecord, environment: string, runId: str
   const preview = cardPreview(repo, rec, environment)
   const sha256 = previewSha(preview)
   if (!sha256) throw new Error(`미리보기를 읽지 못했다: ${preview}`)
-  const then = rec.kind === 'notice' ? '원격 인스턴스 세션에서 답한다' : `orch relay answer ${rec.id}`
+  const then = rec.kind === "notice" ? "원격 인스턴스 세션에서 답한다" : `orch relay answer ${rec.id}`
   const added = updateApprovals(
     repo,
     (file, now) => {
@@ -207,7 +207,7 @@ function cardAdd(repo: string, rec: RelayRecord, environment: string, runId: str
         {
           id: cardId(rec.id),
           title: `[원격 ${environment}] ${rec.title ?? rec.issue} 질문`,
-          kind: 'spec',
+          kind: "spec",
           run: runId,
           terminal: null,
           preview: { path: preview, sha256 },
@@ -227,7 +227,7 @@ function cardAdd(repo: string, rec: RelayRecord, environment: string, runId: str
     },
     { recoverBroken: true },
   )
-  if ('error' in added) throw new Error(`카드 ${cardId(rec.id)} 를 올리지 못했다(열린 ${added.openKind} 대기)`)
+  if ("error" in added) throw new Error(`카드 ${cardId(rec.id)} 를 올리지 못했다(열린 ${added.openKind} 대기)`)
   rec.card = cardId(rec.id)
   rec.run = runId
 }
@@ -237,7 +237,7 @@ function cardClose(repo: string, rec: RelayRecord, reason: string): void {
   try {
     updateApprovals(repo, (file, now) => {
       const next = applyCancel(file, rec.card!, reason, now)
-      return { file: 'file' in next ? next.file : file, result: null }
+      return { file: "file" in next ? next.file : file, result: null }
     })
   } catch {
     // 카드 파일을 고치지 못해도 기록은 닫는다. 카드는 정기 정리와 사람이 거둔다
@@ -250,10 +250,10 @@ export type AskOptions = { item?: string; body?: string; kind: RelayKind; dispat
 
 function receivedOf(env: Env, item: string): HandoffRecord | null {
   const row = readBoard(env.board).find((r) => r.id === item) as Record<string, unknown> | undefined
-  const issue = typeof row?.issue === 'string' ? row.issue : ''
+  const issue = typeof row?.issue === "string" ? row.issue : ""
   return (
     readRecords(env.repo)
-      .filter((r) => r.role === 'receive' && (r.item === item || (issue !== '' && r.issue === issue)))
+      .filter((r) => r.role === "receive" && (r.item === item || (issue !== "" && r.issue === issue)))
       .sort((a, b) => recordedAtOf(b) - recordedAtOf(a))[0] ?? null
   )
 }
@@ -265,22 +265,22 @@ export function askRelay(env: Env, opts: AskOptions): Result & { notify?: { disp
   let previous: RelayRecord | null = null
   if (opts.revise) {
     previous = readRelay(env.repo, opts.revise)
-    if (!previous || previous.role !== 'ask') return refuse(opts.revise, '이 인스턴스가 보낸 질문 기록이 없다')
-    if (previous.state !== 'open') return refuse(opts.revise, '이미 닫힌 질문이다. 새 질문으로 보낸다')
+    if (!previous || previous.role !== "ask") return refuse(opts.revise, "이 인스턴스가 보낸 질문 기록이 없다")
+    if (previous.state !== "open") return refuse(opts.revise, "이미 닫힌 질문이다. 새 질문으로 보낸다")
   }
   const item = previous?.item ?? opts.item
-  if (!item) return refuse('-', '항목이 없다')
+  if (!item) return refuse("-", "항목이 없다")
   if (!readBoard(env.board).some((r) => r.id === item)) return refuse(item, `보드에 항목이 없다`)
   const received = receivedOf(env, item)
-  if (!received) return refuse(item, '넘겨받은 기능이 아니다(받은 인계 기록이 없다). 이 머신에서 사용자에게 직접 묻는다')
+  if (!received) return refuse(item, "넘겨받은 기능이 아니다(받은 인계 기록이 없다). 이 머신에서 사용자에게 직접 묻는다")
   const peer = peerById(env, received.peer.id)
   if (!peer) return refuse(item, `받은 인계 ${received.id} 의 상대(${received.peer.id})가 저장소 경계 설정에 없다`)
-  if (unattended() && readListedWords().length === 0) return refuse(item, '사람 없는 인스턴스인데 비공개 낱말 목록이 없어 질문을 보내지 않는다')
-  const kind: RelayKind = opts.fallback ? 'notice' : opts.kind
-  const body = opts.fallback ? FALLBACK_TEXT : (opts.body ?? '').trim()
+  if (unattended() && readListedWords().length === 0) return refuse(item, "사람 없는 인스턴스인데 비공개 낱말 목록이 없어 질문을 보내지 않는다")
+  const kind: RelayKind = opts.fallback ? "notice" : opts.kind
+  const body = opts.fallback ? FALLBACK_TEXT : (opts.body ?? "").trim()
   const problems = opts.fallback ? [] : askProblems(kind, body)
   if (problems.length > 0) return { code: 1, lines: problems.map((p) => `RELAY-REFUSED ${previous?.id ?? item} ${p}`) }
-  const hit = privateFindings(body, '질문')
+  const hit = privateFindings(body, "질문")
   if (hit) return { code: 1, lines: [`RELAY-PRIVATE ${previous?.id ?? item} ${hit}. 뜻을 바꾸지 않고 풀어 써 다시 부른다. 다시 걸리면 --fallback 으로 고정 문장만 보낸다`] }
   const hash = bodyHash(body)
   const all = readRelays(env.repo)
@@ -288,9 +288,9 @@ export function askRelay(env: Env, opts: AskOptions): Result & { notify?: { disp
   let rec: RelayRecord
   if (previous) {
     rec = { ...previous, kind, rev: previous.rev + 1, body, hash, ...(worker ? { worker } : {}) }
-    for (const key of ['sentAt', 'retriedAt', 'ackedAt', 'unreachableAt', 'followup', 'followupHash', 'resendDue'] as const) delete rec[key]
+    for (const key of ["sentAt", "retriedAt", "ackedAt", "unreachableAt", "followup", "followupHash", "resendDue"] as const) delete rec[key]
   } else {
-    const same = all.find((r) => r.role === 'ask' && r.item === item && r.state === 'open' && r.hash === hash)
+    const same = all.find((r) => r.role === "ask" && r.item === item && r.state === "open" && r.hash === hash)
     if (same) {
       // 다시 띄운 worker 가 같은 결정을 다시 물었다. 번호를 새로 만들지 않고 질문한 worker 만 바꾼다
       if (worker) same.worker = worker
@@ -305,7 +305,7 @@ export function askRelay(env: Env, opts: AskOptions): Result & { notify?: { disp
         received.id,
       ),
     )
-    rec = { version: 1, id, role: 'ask', handoff: received.id, issue: received.issue, item, peer: peer.id, kind, rev: 1, body, hash, state: 'open', ...(worker ? { worker } : {}), updatedAt: '' }
+    rec = { version: 1, id, role: "ask", handoff: received.id, issue: received.issue, item, peer: peer.id, kind, rev: 1, body, hash, state: "open", ...(worker ? { worker } : {}), updatedAt: "" }
   }
   rec.sentAt = iso()
   const sent = sendRelay(env, peer.id, questionMessage(env, rec))
@@ -315,7 +315,7 @@ export function askRelay(env: Env, opts: AskOptions): Result & { notify?: { disp
   }
   writeRelay(env.repo, rec)
   if (opts.message) dismissQuestion(opts.message, `relayed ${rec.id}`)
-  const openOfItem = readRelays(env.repo).filter((r) => r.role === 'ask' && r.item === item && r.state === 'open')
+  const openOfItem = readRelays(env.repo).filter((r) => r.role === "ask" && r.item === item && r.state === "open")
   if (!previous && openOfItem.length === 1) {
     lines.push(...markStep(env, rec, WAIT_ASKED))
     writeRelay(env.repo, rec)
@@ -325,12 +325,12 @@ export function askRelay(env: Env, opts: AskOptions): Result & { notify?: { disp
 }
 
 // 원격 세션이나 worker 세션이 직접 받은 답을 적용하기 전에 부른다. 기록을 먼저 바꾼 쪽만 적용한다
-export function closeRelay(env: Env, id: string, by: 'session' | 'worker', answer: string): Result {
+export function closeRelay(env: Env, id: string, by: "session" | "worker", answer: string): Result {
   const rec = readRelay(env.repo, id)
-  if (!rec || rec.role !== 'ask') return { code: 1, lines: [`RELAY-REFUSED ${id} 이 인스턴스가 보낸 질문 기록이 없다`] }
-  if (rec.state === 'answered') return { code: 1, lines: [`RELAY-ALREADY-CLOSED ${id} 맥의 답을 이미 적용했다. 그 답을 따르고 사용자에게 세션의 답은 적용하지 않았다고 알린다`] }
-  if (rec.state === 'closed') return { code: 1, lines: [`RELAY-ALREADY-CLOSED ${id} 이미 닫힌 질문이다`] }
-  rec.state = 'closed'
+  if (!rec || rec.role !== "ask") return { code: 1, lines: [`RELAY-REFUSED ${id} 이 인스턴스가 보낸 질문 기록이 없다`] }
+  if (rec.state === "answered") return { code: 1, lines: [`RELAY-ALREADY-CLOSED ${id} 맥의 답을 이미 적용했다. 그 답을 따르고 사용자에게 세션의 답은 적용하지 않았다고 알린다`] }
+  if (rec.state === "closed") return { code: 1, lines: [`RELAY-ALREADY-CLOSED ${id} 이미 닫힌 질문이다`] }
+  rec.state = "closed"
   rec.answeredBy = by
   rec.closedBy = by
   rec.answer = answer
@@ -348,18 +348,18 @@ export function closeRelay(env: Env, id: string, by: 'session' | 'worker', answe
 
 // ---- 맥 쪽: 답 보내기 ----
 
-export function answerRelay(env: Env, id: string, answer: string, opts: { followup?: boolean; via?: 'chat' | 'card' } = {}): Result {
+export function answerRelay(env: Env, id: string, answer: string, opts: { followup?: boolean; via?: "chat" | "card" } = {}): Result {
   const rec = readRelay(env.repo, id)
-  if (!rec || rec.role !== 'relay') return { code: 1, lines: [`RELAY-REFUSED ${id} 이 맥이 받은 질문 기록이 없다`] }
-  if (rec.kind === 'notice') return { code: 1, lines: [`RELAY-REFUSED ${id} 알림 종류는 원격 인스턴스 세션에서 답한다`] }
-  if (rec.state !== 'open') return { code: 1, lines: [`RELAY-REFUSED ${id} 이미 닫힌 질문이다`] }
+  if (!rec || rec.role !== "relay") return { code: 1, lines: [`RELAY-REFUSED ${id} 이 맥이 받은 질문 기록이 없다`] }
+  if (rec.kind === "notice") return { code: 1, lines: [`RELAY-REFUSED ${id} 알림 종류는 원격 인스턴스 세션에서 답한다`] }
+  if (rec.state !== "open") return { code: 1, lines: [`RELAY-REFUSED ${id} 이미 닫힌 질문이다`] }
   const text = answer.trim()
   if (!text) return { code: 2, lines: [`RELAY-REFUSED ${id} 답이 비었다`] }
-  if (rec.kind === 'decision' && !opts.followup) {
+  if (rec.kind === "decision" && !opts.followup) {
     const missing = missingAnswers(rec.body, text)
-    if (missing.length > 0) return { code: 1, lines: [`MISSING ${missing.join(',')}`] }
+    if (missing.length > 0) return { code: 1, lines: [`MISSING ${missing.join(",")}`] }
   }
-  const hit = privateFindings(text, '답')
+  const hit = privateFindings(text, "답")
   if (hit) {
     rec.blocked = (rec.blocked ?? 0) + 1
     writeRelay(env.repo, rec)
@@ -367,9 +367,9 @@ export function answerRelay(env: Env, id: string, answer: string, opts: { follow
   }
   rec.answer = text
   rec.answerHash = bodyHash(text)
-  rec.answerType = opts.followup ? 'followup' : 'answer'
+  rec.answerType = opts.followup ? "followup" : "answer"
   rec.answerSentAt = iso()
-  for (const key of ['answerRetriedAt', 'answerAckedAt', 'answerNoticedAt', 'resendDue'] as const) delete rec[key]
+  for (const key of ["answerRetriedAt", "answerAckedAt", "answerNoticedAt", "resendDue"] as const) delete rec[key]
   const lines: Lines = []
   const sent = sendRelay(env, rec.peer, answerMessage(env, rec))
   if (!sent.ok) {
@@ -377,9 +377,9 @@ export function answerRelay(env: Env, id: string, answer: string, opts: { follow
     lines.push(`RELAY-WAIT ${id} 답을 보내지 못했다: ${sent.error}. 다음 틱에 다시 보낸다`)
   }
   if (!opts.followup) {
-    rec.state = 'answered'
-    rec.answeredBy = 'mac'
-    cardClose(env.repo, rec, opts.via === 'card' ? 'done' : 'chat')
+    rec.state = "answered"
+    rec.answeredBy = "mac"
+    cardClose(env.repo, rec, opts.via === "card" ? "done" : "chat")
   }
   writeRelay(env.repo, rec)
   lines.push(`RELAY-ANSWERED ${id}`)
@@ -389,42 +389,42 @@ export function answerRelay(env: Env, id: string, answer: string, opts: { follow
 // ---- 받은 메시지 ----
 
 export type Incoming = { messageId: string; message: RelayMessage; peer: Peer; runId: string; offline: boolean }
-export type Outcome = { outcome: 'done' | 'retry'; lines: Lines }
+export type Outcome = { outcome: "done" | "retry"; lines: Lines }
 
-const skip = (messageId: string, why: string): Outcome => ({ outcome: 'done', lines: [`HANDOFF-SKIP ${messageId} ${why}`] })
+const skip = (messageId: string, why: string): Outcome => ({ outcome: "done", lines: [`HANDOFF-SKIP ${messageId} ${why}`] })
 
 // --sync 가 질문 전달 제목의 메시지를 넘긴다. 보낸 쪽 장치나 터미널은 --sync 가 이미 등록한 상대(peer)로 확인했다
 export function handleRelayMessage(env: Env, input: Incoming): Outcome {
   const { message: m, peer, messageId } = input
-  if (m.from !== peer.id || m.to !== env.selfId) return skip(messageId, '질문 전달의 보낸 맥이나 받는 맥이 등록한 값과 다르다')
+  if (m.from !== peer.id || m.to !== env.selfId) return skip(messageId, "질문 전달의 보낸 맥이나 받는 맥이 등록한 값과 다르다")
   switch (m.type) {
-    case 'question':
+    case "question":
       return receiveQuestion(env, m, input)
-    case 'answer':
+    case "answer":
       return receiveAnswer(env, m, peer, messageId)
-    case 'ack':
+    case "ack":
       return receiveAck(env, m, peer, messageId)
-    case 'closed':
+    case "closed":
       return receiveClosed(env, m, peer, messageId)
-    case 'pull':
+    case "pull":
       return receivePull(env, m, peer, messageId)
   }
 }
 
 function receiveQuestion(env: Env, m: QuestionMessage, input: Incoming): Outcome {
   const sent = readRecord(env.repo, m.handoff)
-  if (!sent || sent.role !== 'send' || sent.peer.id !== input.peer.id) return skip(input.messageId, `이 맥이 그 상대로 보낸 인계 ${m.handoff} 의 기록이 없다`)
+  if (!sent || sent.role !== "send" || sent.peer.id !== input.peer.id) return skip(input.messageId, `이 맥이 그 상대로 보낸 인계 ${m.handoff} 의 기록이 없다`)
   const rec = readRelay(env.repo, m.id)
-  if (rec && (rec.role !== 'relay' || rec.peer !== input.peer.id)) return skip(input.messageId, `질문 ${m.id} 의 기록이 그 상대의 것이 아니다`)
+  if (rec && (rec.role !== "relay" || rec.peer !== input.peer.id)) return skip(input.messageId, `질문 ${m.id} 의 기록이 그 상대의 것이 아니다`)
   const verdict = questionVerdict(rec, m)
   const environment = input.peer.environment
-  if (verdict === 'duplicate') {
-    ack(env, rec!, 'question', rec!.state === 'closed' ? 'already-closed' : 'open')
-    return { outcome: 'done', lines: [] }
+  if (verdict === "duplicate") {
+    ack(env, rec!, "question", rec!.state === "closed" ? "already-closed" : "open")
+    return { outcome: "done", lines: [] }
   }
-  if (verdict === 'stale' || verdict === 'closed') {
-    ack(env, { ...rec!, rev: m.rev }, 'question', verdict === 'stale' ? 'stale' : 'already-closed')
-    return { outcome: 'done', lines: [] }
+  if (verdict === "stale" || verdict === "closed") {
+    ack(env, { ...rec!, rev: m.rev }, "question", verdict === "stale" ? "stale" : "already-closed")
+    return { outcome: "done", lines: [] }
   }
   let title = rec?.title
   if (!title) {
@@ -439,57 +439,57 @@ function receiveQuestion(env: Env, m: QuestionMessage, input: Incoming): Outcome
     }
   }
   const next: RelayRecord = rec
-    ? { ...rec, kind: m.kind, rev: m.rev, body: m.body, hash: m.hash, state: 'open' }
-    : { version: 1, id: m.id, role: 'relay', handoff: m.handoff, issue: m.issue, peer: input.peer.id, kind: m.kind, rev: m.rev, body: m.body, hash: m.hash, title, state: 'open', updatedAt: '' }
-  for (const key of ['answer', 'answerHash', 'answerType', 'answeredBy', 'answerSentAt', 'answerRetriedAt', 'answerAckedAt', 'answerNoticedAt', 'blocked', 'resendDue'] as const) delete next[key]
+    ? { ...rec, kind: m.kind, rev: m.rev, body: m.body, hash: m.hash, state: "open" }
+    : { version: 1, id: m.id, role: "relay", handoff: m.handoff, issue: m.issue, peer: input.peer.id, kind: m.kind, rev: m.rev, body: m.body, hash: m.hash, title, state: "open", updatedAt: "" }
+  for (const key of ["answer", "answerHash", "answerType", "answeredBy", "answerSentAt", "answerRetriedAt", "answerAckedAt", "answerNoticedAt", "blocked", "resendDue"] as const) delete next[key]
   try {
-    cardAdd(env.repo, next, environment, input.runId, verdict === 'newer')
+    cardAdd(env.repo, next, environment, input.runId, verdict === "newer")
   } catch (e) {
-    return { outcome: 'retry', lines: [`RELAY-WAIT ${m.id} 승인 카드를 올리지 못해 받음을 보내지 않았다: ${oneLine((e as Error).message)}. 다음 --sync 에서 다시 본다`] }
+    return { outcome: "retry", lines: [`RELAY-WAIT ${m.id} 승인 카드를 올리지 못해 받음을 보내지 않았다: ${oneLine((e as Error).message)}. 다음 --sync 에서 다시 본다`] }
   }
   writeRelay(env.repo, next)
-  ack(env, next, 'question', 'open')
-  return { outcome: 'done', lines: [`RELAY-QUESTION ${m.id} ${environment} ${m.issue}`] }
+  ack(env, next, "question", "open")
+  return { outcome: "done", lines: [`RELAY-QUESTION ${m.id} ${environment} ${m.issue}`] }
 }
 
 function receiveAnswer(env: Env, m: AnswerMessage, peer: Peer, messageId: string): Outcome {
   const rec = readRelay(env.repo, m.id)
-  if (!rec || rec.role !== 'ask' || rec.peer !== peer.id) return skip(messageId, `이 인스턴스가 그 상대로 보낸 질문 ${m.id} 의 기록이 없다`)
+  if (!rec || rec.role !== "ask" || rec.peer !== peer.id) return skip(messageId, `이 인스턴스가 그 상대로 보낸 질문 ${m.id} 의 기록이 없다`)
   const verdict = answerVerdict(rec, m)
-  const reply = (result: AckResult) => ack(env, { ...rec, rev: m.rev }, 'answer', result)
-  if (verdict === 'again') {
-    reply('applied')
-    return { outcome: 'done', lines: [] }
+  const reply = (result: AckResult) => ack(env, { ...rec, rev: m.rev }, "answer", result)
+  if (verdict === "again") {
+    reply("applied")
+    return { outcome: "done", lines: [] }
   }
-  if (verdict === 'already-closed') {
-    reply('already-closed')
-    return { outcome: 'done', lines: [] }
+  if (verdict === "already-closed") {
+    reply("already-closed")
+    return { outcome: "done", lines: [] }
   }
-  if (verdict === 'stale') {
-    reply('stale')
-    return { outcome: 'done', lines: [] }
+  if (verdict === "stale") {
+    reply("stale")
+    return { outcome: "done", lines: [] }
   }
-  if (verdict === 'followup-again') {
-    reply('open')
-    return { outcome: 'done', lines: [] }
+  if (verdict === "followup-again") {
+    reply("open")
+    return { outcome: "done", lines: [] }
   }
-  if (verdict === 'followup') {
+  if (verdict === "followup") {
     rec.followup = m.body
     rec.followupHash = m.hash
     writeRelay(env.repo, rec)
-    reply('open')
-    return { outcome: 'done', lines: [`RELAY-FOLLOWUP ${m.id} ${rec.item ?? '-'}`] }
+    reply("open")
+    return { outcome: "done", lines: [`RELAY-FOLLOWUP ${m.id} ${rec.item ?? "-"}`] }
   }
-  rec.state = 'answered'
-  rec.answeredBy = 'mac'
+  rec.state = "answered"
+  rec.answeredBy = "mac"
   rec.answer = m.body
   rec.answerHash = m.hash
   writeRelay(env.repo, rec)
   const lines = settleStep(env, rec.item)
-  reply('applied')
-  if (rec.worker) pending.push({ kind: 'deliver', id: rec.id, dispatch: rec.worker.dispatch, message: rec.worker.message, answer: m.body })
-  else lines.push(`RELAY-ANSWER ${rec.id} ${rec.item ?? '-'}`)
-  return { outcome: 'done', lines }
+  reply("applied")
+  if (rec.worker) pending.push({ kind: "deliver", id: rec.id, dispatch: rec.worker.dispatch, message: rec.worker.message, answer: m.body })
+  else lines.push(`RELAY-ANSWER ${rec.id} ${rec.item ?? "-"}`)
+  return { outcome: "done", lines }
 }
 
 function receiveAck(env: Env, m: AckMessage, peer: Peer, messageId: string): Outcome {
@@ -497,48 +497,48 @@ function receiveAck(env: Env, m: AckMessage, peer: Peer, messageId: string): Out
   if (!rec || rec.peer !== peer.id) return skip(messageId, `질문 ${m.id} 의 기록이 그 상대의 것이 아니다`)
   const at = iso()
   const lines: Lines = []
-  if (m.of === 'question' && rec.role === 'ask') {
-    if (m.rev < rec.rev) return { outcome: 'done', lines: [] }
+  if (m.of === "question" && rec.role === "ask") {
+    if (m.rev < rec.rev) return { outcome: "done", lines: [] }
     rec.ackedAt ??= at
     if (rec.unreachableAt) {
       delete rec.unreachableAt
-      if (rec.state === 'open') lines.push(...markStep(env, rec, WAIT_ASKED))
+      if (rec.state === "open") lines.push(...markStep(env, rec, WAIT_ASKED))
     }
-  } else if (m.of === 'answer' && rec.role === 'relay') {
-    if (m.rev < rec.rev) return { outcome: 'done', lines: [] }
+  } else if (m.of === "answer" && rec.role === "relay") {
+    if (m.rev < rec.rev) return { outcome: "done", lines: [] }
     // 받음 open 은 되물음에만 온다. 되물음 뒤 보낸 최종 답을 늦게 읽은 되물음의 받음으로 확인 처리하면 최종 답을 다시 보내지 않는다
-    if ((m.result === 'open') !== (rec.answerType === 'followup')) return { outcome: 'done', lines: [] }
+    if ((m.result === "open") !== (rec.answerType === "followup")) return { outcome: "done", lines: [] }
     // 원격이 먼저 닫혀 맥의 답을 적용하지 않았다. 닫힘 알림이 먼저 왔어도 늦은 답이라는 사실은 한 번 알린다
-    if (m.result === 'already-closed' && !rec.answerAckedAt) {
-      rec.state = 'closed'
-      cardClose(env.repo, rec, 'late')
+    if (m.result === "already-closed" && !rec.answerAckedAt) {
+      rec.state = "closed"
+      cardClose(env.repo, rec, "late")
       lines.push(`RELAY-LATE ${m.id}`)
     }
     rec.answerAckedAt ??= at
-  } else if (m.of === 'closed' && rec.role === 'ask') {
+  } else if (m.of === "closed" && rec.role === "ask") {
     rec.closedAckedAt ??= at
   } else return skip(messageId, `받음 ${m.of} 이 질문 ${m.id} 의 역할과 맞지 않는다`)
   writeRelay(env.repo, rec)
-  return { outcome: 'done', lines }
+  return { outcome: "done", lines }
 }
 
-const CLOSED_TEXT: Record<ClosedBy, string> = { session: '원격 세션에서 답했다', worker: '원격 세션에서 답했다', pull: '맥으로 가져왔다' }
+const CLOSED_TEXT: Record<ClosedBy, string> = { session: "원격 세션에서 답했다", worker: "원격 세션에서 답했다", pull: "맥으로 가져왔다" }
 
 function receiveClosed(env: Env, m: ClosedMessage, peer: Peer, messageId: string): Outcome {
   const found = readRelay(env.repo, m.id)
-  if (found && (found.role !== 'relay' || found.peer !== peer.id)) return skip(messageId, `질문 ${m.id} 의 기록이 그 상대의 것이 아니다`)
+  if (found && (found.role !== "relay" || found.peer !== peer.id)) return skip(messageId, `질문 ${m.id} 의 기록이 그 상대의 것이 아니다`)
   const rec = found ?? closedBeforeQuestion(env, m, peer)
   if (!rec) return skip(messageId, `이 맥이 그 상대로 보낸 인계의 질문 ${m.id} 이 아니다`)
   const lines: Lines = []
-  if (rec.state !== 'closed') {
-    rec.state = 'closed'
+  if (rec.state !== "closed") {
+    rec.state = "closed"
     rec.closedBy = m.by
-    cardClose(env.repo, rec, 'closed')
+    cardClose(env.repo, rec, "closed")
     writeRelay(env.repo, rec)
     lines.push(`RELAY-CLOSED ${m.id} ${CLOSED_TEXT[m.by]}`)
   }
-  ack(env, rec, 'closed', 'applied')
-  return { outcome: 'done', lines }
+  ack(env, rec, "closed", "applied")
+  return { outcome: "done", lines }
 }
 
 // 질문보다 닫힘 알림을 먼저 처리했다(승인 카드를 올리지 못해 질문이 다음 --sync 로 미뤄진 경우). 그 상대로 보낸 인계의 질문이면
@@ -546,19 +546,19 @@ function receiveClosed(env: Env, m: ClosedMessage, peer: Peer, messageId: string
 function closedBeforeQuestion(env: Env, m: ClosedMessage, peer: Peer): RelayRecord | null {
   const handoff = splitRelayId(m.id)?.handoff
   const sent = handoff ? readRecord(env.repo, handoff) : null
-  if (!handoff || !sent || sent.role !== 'send' || sent.peer.id !== peer.id) return null
-  return { version: 1, id: m.id, role: 'relay', handoff, issue: sent.issue, peer: peer.id, kind: 'decision', rev: 0, body: '', hash: '', state: 'open', updatedAt: '' }
+  if (!handoff || !sent || sent.role !== "send" || sent.peer.id !== peer.id) return null
+  return { version: 1, id: m.id, role: "relay", handoff, issue: sent.issue, peer: peer.id, kind: "decision", rev: 0, body: "", hash: "", state: "open", updatedAt: "" }
 }
 
 // 원격 쪽이 가져오기 요청을 받았다. 열린 질문을 닫아 알리고 되돌림은 잠금 밖에서 한다. 되돌림을 마친 뒤 온 요청은 무시한다
 function receivePull(env: Env, m: PullMessage, peer: Peer, messageId: string): Outcome {
   const received = readRecord(env.repo, m.id)
-  if (!received || received.role !== 'receive' || received.peer.id !== peer.id) return skip(messageId, `이 인스턴스가 그 상대에게서 받은 인계 ${m.id} 의 기록이 없다`)
-  if (received.pullDoneAt) return { outcome: 'done', lines: [] }
+  if (!received || received.role !== "receive" || received.peer.id !== peer.id) return skip(messageId, `이 인스턴스가 그 상대에게서 받은 인계 ${m.id} 의 기록이 없다`)
+  if (received.pullDoneAt) return { outcome: "done", lines: [] }
   received.pullRequestedAt ??= iso()
   writeRecord(env.repo, received)
   // 되돌림은 잠금 밖에서 board-handoff.ts 의 runRelayFollowups 가 받은 기록의 pullRequestedAt 을 보고 한다
-  return { outcome: 'done', lines: [`HANDOFF-PULL-RECEIVED ${received.item} ${received.id}`, ...closeOpenForPull(env, received.id)] }
+  return { outcome: "done", lines: [`HANDOFF-PULL-RECEIVED ${received.item} ${received.id}`, ...closeOpenForPull(env, received.id)] }
 }
 
 // 가져오기로 넘어가는 기능의 열린 질문을 닫고 맥에 알린다
@@ -566,10 +566,10 @@ export function closeOpenForPull(env: Env, handoff: string): Lines {
   const lines: Lines = []
   let item: string | undefined
   for (const rec of readRelays(env.repo)) {
-    if (rec.role !== 'ask' || rec.handoff !== handoff || rec.state !== 'open') continue
-    rec.state = 'closed'
-    rec.answeredBy = 'pull'
-    rec.closedBy = 'pull'
+    if (rec.role !== "ask" || rec.handoff !== handoff || rec.state !== "open") continue
+    rec.state = "closed"
+    rec.answeredBy = "pull"
+    rec.closedBy = "pull"
     rec.closedSentAt = iso()
     const sent = sendRelay(env, rec.peer, closedMessage(env, rec))
     if (!sent.ok) rec.resendDue = true
@@ -584,11 +584,11 @@ export function closeOpenForPull(env: Env, handoff: string): Lines {
 export function closeRelaysOfHandoff(env: Env, handoff: string): Lines {
   const lines: Lines = []
   for (const rec of readRelays(env.repo)) {
-    if (rec.role !== 'relay' || rec.handoff !== handoff || rec.state === 'closed') continue
-    const wasOpen = rec.state === 'open'
-    rec.state = 'closed'
-    rec.closedBy ??= 'pull'
-    cardClose(env.repo, rec, 'returned')
+    if (rec.role !== "relay" || rec.handoff !== handoff || rec.state === "closed") continue
+    const wasOpen = rec.state === "open"
+    rec.state = "closed"
+    rec.closedBy ??= "pull"
+    cardClose(env.repo, rec, "returned")
     writeRelay(env.repo, rec)
     if (wasOpen) lines.push(`RELAY-CLOSED ${rec.id} ${CLOSED_TEXT.pull}`)
   }
@@ -600,9 +600,9 @@ export function markResend(env: Env, peerId: string): void {
   for (const rec of readRelays(env.repo)) {
     if (rec.peer !== peerId) continue
     const due =
-      (rec.role === 'ask' && rec.state === 'open' && !rec.ackedAt) ||
-      (rec.role === 'ask' && rec.state === 'closed' && rec.closedSentAt !== undefined && !rec.closedAckedAt) ||
-      (rec.role === 'relay' && rec.answerSentAt !== undefined && !rec.answerAckedAt)
+      (rec.role === "ask" && rec.state === "open" && !rec.ackedAt) ||
+      (rec.role === "ask" && rec.state === "closed" && rec.closedSentAt !== undefined && !rec.closedAckedAt) ||
+      (rec.role === "relay" && rec.answerSentAt !== undefined && !rec.answerAckedAt)
     if (due && !rec.resendDue) {
       rec.resendDue = true
       writeRelay(env.repo, rec)
@@ -614,7 +614,7 @@ export function markResend(env: Env, peerId: string): void {
 
 export function pullHandoff(env: Env, id: string, openHandoffs: Set<string>): Result {
   const record = readRecord(env.repo, id)
-  if (!record || record.role !== 'send') return { code: 1, lines: [`HANDOFF-REFUSED ${id} 는 이 맥이 보낸 인계가 아니다`] }
+  if (!record || record.role !== "send") return { code: 1, lines: [`HANDOFF-REFUSED ${id} 는 이 맥이 보낸 인계가 아니다`] }
   if (!openHandoffs.has(id)) return { code: 1, lines: [`HANDOFF-REFUSED 넘김 장부에서 인계 ${id} 의 줄이 이미 끝났다(이슈가 닫혔거나 되돌아왔다)`] }
   const peer = peerById(env, record.peer.id)
   if (!peer) return { code: 1, lines: [`HANDOFF-REFUSED 인계 ${id} 의 상대(${record.peer.id})가 저장소 경계 설정에 없다`] }
@@ -625,7 +625,7 @@ export function pullHandoff(env: Env, id: string, openHandoffs: Set<string>): Re
   delete record.pullNoticedAt
   delete record.pullSettledAt
   writeRecord(env.repo, record)
-  const sent = sendRelay(env, peer.id, { type: 'pull', id, from: env.selfId, to: peer.id })
+  const sent = sendRelay(env, peer.id, { type: "pull", id, from: env.selfId, to: peer.id })
   if (!sent.ok) return { code: 1, lines: [`HANDOFF-REFUSED 가져오기 요청을 보내지 못했다: ${sent.error}. 30분 뒤 루프가 다시 보낸다`] }
   return { code: 0, lines: [`HANDOFF-PULL ${record.item} ${id} ${peer.environment}`] }
 }
@@ -633,8 +633,8 @@ export function pullHandoff(env: Env, id: string, openHandoffs: Set<string>): Re
 // ---- 틱마다의 다시 보내기 ----
 
 type Clock = { sent: string | undefined; retried: string | undefined; acked: string | undefined; noticed: string | undefined }
-function next(c: Clock, due: boolean | undefined, now: number): 'now' | 'resend' | 'notice' | null {
-  if (due) return 'now'
+function next(c: Clock, due: boolean | undefined, now: number): "now" | "resend" | "notice" | null {
+  if (due) return "now"
   return resendAction({ sentAt: time(c.sent), retriedAt: time(c.retried), ackedAt: time(c.acked), noticedAt: time(c.noticed) }, now)
 }
 
@@ -643,15 +643,15 @@ export function relayTick(env: Env, now: number): Lines {
   const lines: Lines = []
   const stamp = iso(now)
   for (const rec of readRelays(env.repo)) {
-    if (rec.role === 'ask' && rec.state === 'open') {
+    if (rec.role === "ask" && rec.state === "open") {
       const action = next({ sent: rec.sentAt, retried: rec.retriedAt, acked: rec.ackedAt, noticed: rec.unreachableAt }, rec.resendDue, now)
       if (!action) continue
-      if (action === 'notice') {
+      if (action === "notice") {
         rec.unreachableAt = stamp
-        lines.push(...markStep(env, rec, WAIT_UNREACHABLE), `RELAY-UNREACHABLE ${rec.id} ${rec.item ?? '-'} 맥이 다시 보낸 질문에도 받음을 보내지 않았다. 기다림은 계속한다`)
+        lines.push(...markStep(env, rec, WAIT_UNREACHABLE), `RELAY-UNREACHABLE ${rec.id} ${rec.item ?? "-"} 맥이 다시 보낸 질문에도 받음을 보내지 않았다. 기다림은 계속한다`)
       } else {
         const sent = sendRelay(env, rec.peer, questionMessage(env, rec))
-        if (action === 'now') {
+        if (action === "now") {
           // 주소가 바뀌어 새 주소로 보낸다. 무응답 시각은 지금부터 다시 센다
           rec.sentAt = stamp
           delete rec.retriedAt
@@ -661,15 +661,15 @@ export function relayTick(env: Env, now: number): Lines {
         lines.push(sent.ok ? `RELAY-RESENT ${rec.id} 질문` : `RELAY-WAIT ${rec.id} 질문을 다시 보내지 못했다: ${sent.error}`)
       }
       writeRelay(env.repo, rec)
-    } else if (rec.role === 'ask' && rec.state === 'closed' && rec.closedSentAt) {
+    } else if (rec.role === "ask" && rec.state === "closed" && rec.closedSentAt) {
       const action = next({ sent: rec.closedSentAt, retried: rec.closedRetriedAt, acked: rec.closedAckedAt, noticed: rec.closedNoticedAt }, rec.resendDue, now)
       if (!action) continue
-      if (action === 'notice') {
+      if (action === "notice") {
         rec.closedNoticedAt = stamp
         lines.push(`RELAY-UNACKED ${rec.id} 닫힘 알림`)
       } else {
         const sent = sendRelay(env, rec.peer, closedMessage(env, rec))
-        if (action === 'now') {
+        if (action === "now") {
           rec.closedSentAt = stamp
           delete rec.closedRetriedAt
           // 보내지 못해도 바로 다시 보내기는 한 번뿐이다. 그 뒤는 30분 다시 보내기와 무응답 알림 규칙을 따른다
@@ -678,15 +678,15 @@ export function relayTick(env: Env, now: number): Lines {
         lines.push(sent.ok ? `RELAY-RESENT ${rec.id} 닫힘 알림` : `RELAY-WAIT ${rec.id} 닫힘 알림을 다시 보내지 못했다: ${sent.error}`)
       }
       writeRelay(env.repo, rec)
-    } else if (rec.role === 'relay' && rec.answerSentAt) {
+    } else if (rec.role === "relay" && rec.answerSentAt) {
       const action = next({ sent: rec.answerSentAt, retried: rec.answerRetriedAt, acked: rec.answerAckedAt, noticed: rec.answerNoticedAt }, rec.resendDue, now)
       if (!action) continue
-      if (action === 'notice') {
+      if (action === "notice") {
         rec.answerNoticedAt = stamp
         lines.push(`RELAY-UNACKED ${rec.id} 답`)
       } else {
         const sent = sendRelay(env, rec.peer, answerMessage(env, rec))
-        if (action === 'now') {
+        if (action === "now") {
           rec.answerSentAt = stamp
           delete rec.answerRetriedAt
           // 보내지 못해도 바로 다시 보내기는 한 번뿐이다. 그 뒤는 30분 다시 보내기와 무응답 알림 규칙을 따른다
@@ -699,14 +699,14 @@ export function relayTick(env: Env, now: number): Lines {
   }
   // 맥의 가져오기 요청. 되돌아온 인계를 받거나 되돌림 실패를 받으면 끝난 것이다(pullSettledAt)
   for (const record of readRecords(env.repo)) {
-    if (record.role !== 'send' || !record.pullRequestedAt || record.pullSettledAt) continue
+    if (record.role !== "send" || !record.pullRequestedAt || record.pullSettledAt) continue
     const action = resendAction({ sentAt: time(record.pullRequestedAt), retriedAt: time(record.pullRetriedAt), ackedAt: null, noticedAt: time(record.pullNoticedAt) }, now)
     if (!action) continue
-    if (action === 'notice') {
+    if (action === "notice") {
       record.pullNoticedAt = stamp
       lines.push(`HANDOFF-PULL-UNANSWERED ${record.item} ${record.id} 가져오기 요청에 답이 없다. 원격 인스턴스 세션을 확인한다`)
     } else {
-      const sent = sendRelay(env, record.peer.id, { type: 'pull', id: record.id, from: env.selfId, to: record.peer.id })
+      const sent = sendRelay(env, record.peer.id, { type: "pull", id: record.id, from: env.selfId, to: record.peer.id })
       record.pullRetriedAt = stamp
       lines.push(sent.ok ? `HANDOFF-PULL-RESENT ${record.item} ${record.id}` : `RELAY-WAIT ${record.id} 가져오기 요청을 다시 보내지 못했다: ${sent.error}`)
     }
@@ -721,7 +721,7 @@ export function renotice(env: Env, runId: string, told: Set<string> = new Set())
   for (const rec of readRelays(env.repo)) {
     // 이번 틱의 --sync 가 방금 받아 알린 질문은 다시 알리지 않는다
     if (told.has(rec.id)) continue
-    if (rec.role === 'relay' && rec.state === 'open' && !rec.answerSentAt) {
+    if (rec.role === "relay" && rec.state === "open" && !rec.answerSentAt) {
       const peer = peerById(env, rec.peer)
       if (rec.run !== runId && rec.card) {
         try {
@@ -732,8 +732,8 @@ export function renotice(env: Env, runId: string, told: Set<string> = new Set())
         }
       }
       lines.push(`RELAY-QUESTION ${rec.id} ${peer?.environment ?? rec.peer} ${rec.issue}`)
-    } else if (rec.role === 'ask' && rec.state === 'answered' && rec.answeredBy === 'mac' && !rec.deliveredAt) {
-      lines.push(`RELAY-ANSWER ${rec.id} ${rec.item ?? '-'}`)
+    } else if (rec.role === "ask" && rec.state === "answered" && rec.answeredBy === "mac" && !rec.deliveredAt) {
+      lines.push(`RELAY-ANSWER ${rec.id} ${rec.item ?? "-"}`)
     }
   }
   return lines
@@ -749,17 +749,17 @@ export async function workerSend(args: string[]): Promise<{ code: number; out: s
 
 // 짧은 출력이 REPLIED(깨운 것)나 SENT 일 때만 전한 것으로 본다. no-wake 나 ENDED 는 끝난 dispatch 라 코디네이터가 다시 띄운 worker 에게 전한다
 export function delivered(out: string): boolean {
-  const first = out.split('\n').find((line) => /^(REPLIED|SENT|ENDED|NOTE|FAIL|DELIVERED|RESUMED|RESTARTED|FOLLOW-UP)\b/.test(line)) ?? ''
+  const first = out.split("\n").find((line) => /^(REPLIED|SENT|ENDED|NOTE|FAIL|DELIVERED|RESUMED|RESTARTED|FOLLOW-UP)\b/.test(line)) ?? ""
   return (/^REPLIED\b/.test(first) && !/\bno-wake\b/.test(first)) || /^SENT\b/.test(first)
 }
 
 // 맥의 답을 질문한 worker 에게 전한다. 잠금 밖에서 보내고, 전했으면 잠금 안에서 deliveredAt 을 적는다
 export async function deliverAnswer(env: Env, f: FollowUp, runId: string): Promise<Lines> {
   const body = `질문 ${f.id} 에 맥에서 사용자가 답했다.\n\n${f.answer}`
-  const sent = await workerSend(['--dispatch', f.dispatch, '--body', body, '--reply-to', f.message, '--run', runId])
+  const sent = await workerSend(["--dispatch", f.dispatch, "--body", body, "--reply-to", f.message, "--run", runId])
   if (!delivered(sent.out))
     return [
-      `RELAY-ANSWER ${f.id} ${readRelay(env.repo, f.id)?.item ?? '-'} worker 에게 전하지 못했다(${oneLine(sent.out) || `종료 ${sent.code}`}). 코디네이터가 다시 띄운 worker 에게 전하고 \`orch relay show ${f.id} --delivered\` 를 부른다`,
+      `RELAY-ANSWER ${f.id} ${readRelay(env.repo, f.id)?.item ?? "-"} worker 에게 전하지 못했다(${oneLine(sent.out) || `종료 ${sent.code}`}). 코디네이터가 다시 띄운 worker 에게 전하고 \`orch relay show ${f.id} --delivered\` 를 부른다`,
     ]
   await locked(lockFile(env.repo), () => {
     const rec = readRelay(env.repo, f.id)
@@ -773,7 +773,7 @@ export async function deliverAnswer(env: Env, f: FollowUp, runId: string): Promi
 
 // 질문한 worker 에게 맥에 전했다는 안내를 보낸다. 실패해도 질문은 이미 보냈으니 줄만 낸다
 export async function noticeWorker(dispatch: string, id: string, runId: string): Promise<Lines> {
-  const sent = await workerSend(['--dispatch', dispatch, '--body', askNotice(id), '--no-reply', '--run', runId])
+  const sent = await workerSend(["--dispatch", dispatch, "--body", askNotice(id), "--no-reply", "--run", runId])
   return sent.code === 0 ? [] : [`RELAY-WAIT ${id} worker 에게 안내를 보내지 못했다: ${oneLine(sent.out) || `종료 ${sent.code}`}`]
 }
 

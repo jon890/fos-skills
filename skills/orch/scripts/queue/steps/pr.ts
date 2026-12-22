@@ -1,19 +1,19 @@
 // PR 조회, 이벤트 입력과 큐 차례 기록.
 
-import type { HeadRun } from '../../core/checks.ts'
-import type { FireContext } from '../../lib/coordinator/events.ts'
-import { baseHead, fetchPrHead } from '../../lib/pr/conflicts.ts'
-import { baseMergesOnly } from '../../lib/pr/feature-evidence.ts'
-import { git as gitIn } from '../../lib/git.ts'
-import { checkSnapshot, currentChecks } from '../../lib/github/gh.ts'
-import { github, renderShape } from '../../lib/github/port.ts'
-import { TURN_PHASES, writeTurn, writeTurnAt } from '../../lib/queue/queue-turn.ts'
-import type { QueueTurn } from '../../lib/queue/queue-turn.ts'
-import type { StepContext } from './model.ts'
-import { HeadChanged } from './model.ts'
-import type { StepState } from './model.ts'
-import { sweepRun } from './options.ts'
-import { chomp, nap, stop } from './runtime.ts'
+import type { HeadRun } from "../../core/checks.ts"
+import type { FireContext } from "../../lib/coordinator/events.ts"
+import { baseHead, fetchPrHead } from "../../lib/pr/conflicts.ts"
+import { baseMergesOnly } from "../../lib/pr/feature-evidence.ts"
+import { git as gitIn } from "../../lib/git.ts"
+import { checkSnapshot, currentChecks } from "../../lib/github/gh.ts"
+import { github, renderShape } from "../../lib/github/port.ts"
+import { TURN_PHASES, writeTurn, writeTurnAt } from "../../lib/queue/queue-turn.ts"
+import type { QueueTurn } from "../../lib/queue/queue-turn.ts"
+import type { StepContext } from "./model.ts"
+import { HeadChanged } from "./model.ts"
+import type { StepState } from "./model.ts"
+import { sweepRun } from "./options.ts"
+import { chomp, nap, stop } from "./runtime.ts"
 
 // PR 하나의 필드. 호출이 실패하면 ghRetries 번까지 다시 부르고, 그래도 실패하면 빈 문자열이다
 export async function field(stepContext: StepContext, state: StepState, n: string, jsonField: string, jq: string): Promise<string> {
@@ -21,8 +21,8 @@ export async function field(stepContext: StepContext, state: StepState, n: strin
     const got = github().pulls.view(n, jsonField, { shape: jq })
     if (got.ok) return chomp(renderShape(jq, got.value))
     // 종료 코드 0 인데 꼴을 읽지 못한 출력은 옛 명령처럼 그대로 돌려준다
-    if (got.failure.kind === 'parse') return chomp(got.failure.stdout)
-    if (attempt >= state.ghRetries) return ''
+    if (got.failure.kind === "parse") return chomp(got.failure.stdout)
+    if (attempt >= state.ghRetries) return ""
     await nap(stepContext, state.ghRetrySeconds)
   }
 }
@@ -38,7 +38,7 @@ export type GatePr = {
 
 // 대기 앞뒤로 상태와 HEAD 를 같은 응답에서 읽는다. 공유 캐시는 쓰지 않는다.
 export async function gatePr(stepContext: StepContext, state: StepState, n: string): Promise<GatePr> {
-  const raw = await field(stepContext, state, n, 'state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit', '.')
+  const raw = await field(stepContext, state, n, "state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit", ".")
   let pr: GatePr | undefined
   try {
     pr = JSON.parse(raw) as GatePr
@@ -62,7 +62,7 @@ export function followedBaseMerge(state: StepState, pr: GatePr): boolean {
 }
 
 // GitHub 가 PR 의 update-branch 로 만든 커밋의 committer 다(web-flow)
-export const GITHUB_COMMITTER = 'noreply@github.com'
+export const GITHUB_COMMITTER = "noreply@github.com"
 
 // 검사한 HEAD 뒤에 들어온 커밋이 모두 GitHub 가 만든 기준 브랜치 합치기인지. 머지 큐 차례나 상주 루프 최신화의 update-branch 가
 // 이렇게 만든다. 다른 맥의 상주 루프가 건 것도 같다. worker 나 사람이 push 한 커밋(로컬에서 만든 merge 커밋 포함)은 committer 가 달라 false 다.
@@ -70,8 +70,8 @@ export const GITHUB_COMMITTER = 'noreply@github.com'
 export function githubBaseMerge(state: StepState, pr: GatePr): boolean {
   if (!followedBaseMerge(state, pr)) return false
   // base 쪽에서 들어온 커밋은 빼고 PR 브랜치 줄(첫째 부모)에 새로 생긴 커밋만 본다
-  const done = gitIn(state.repoDir, ['log', '--first-parent', '--format=%ce', `${state.p.ph}..${pr.headRefOid}`])
-  const committers = done.stdout.split('\n').filter(Boolean)
+  const done = gitIn(state.repoDir, ["log", "--first-parent", "--format=%ce", `${state.p.ph}..${pr.headRefOid}`])
+  const committers = done.stdout.split("\n").filter(Boolean)
   return done.code === 0 && committers.length > 0 && committers.every((email) => email === GITHUB_COMMITTER)
 }
 
@@ -84,7 +84,7 @@ export async function checkRows(stepContext: StepContext, state: StepState, fres
     if (got.ok) {
       const pr = got.data
       if (pr === null) return null
-      if (!pr.headRefOid || pr.headRefOid !== ph) throw new HeadChanged(`${n} 검사 중 HEAD 가 바뀌었다 checked=${ph.slice(0, 8)} now=${pr.headRefOid?.slice(0, 8) || '?'}`)
+      if (!pr.headRefOid || pr.headRefOid !== ph) throw new HeadChanged(`${n} 검사 중 HEAD 가 바뀌었다 checked=${ph.slice(0, 8)} now=${pr.headRefOid?.slice(0, 8) || "?"}`)
       return currentChecks(pr.statusCheckRollup, pr.headRefOid, runs)
     }
     if (attempt >= state.ghRetries) return null

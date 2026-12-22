@@ -18,26 +18,26 @@
 //
 // 종료 코드: 0 조사 완료, 2 인자나 CONFIG 오류.
 
-import { lstatSync, readdirSync, readFileSync, readlinkSync, statfsSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { createHash } from 'node:crypto'
-import { DatabaseSync } from 'node:sqlite'
-import { parseArgs } from 'node:util'
-import { isMain, runText, write } from './io.ts'
-import { DEFAULT_GH_TIMEOUT, surveyRepo } from './lib/git_survey.ts'
-import { claudeProjectsDir, dirSizes, expandLogDirs, findOrphanSessions, isAgent, parsePs } from './lib/session_survey.ts'
+import { lstatSync, readdirSync, readFileSync, readlinkSync, statfsSync } from "node:fs"
+import { homedir } from "node:os"
+import { createHash } from "node:crypto"
+import { DatabaseSync } from "node:sqlite"
+import { parseArgs } from "node:util"
+import { isMain, runText, write } from "./io.ts"
+import { DEFAULT_GH_TIMEOUT, surveyRepo } from "./lib/git_survey.ts"
+import { claudeProjectsDir, dirSizes, expandLogDirs, findOrphanSessions, isAgent, parsePs } from "./lib/session_survey.ts"
 
 type Json = Record<string, any>
 
 export const LOCK_FAILED = 75
-export const LOG_DIRS = ['~/.claude/projects', '~/.codex/sessions']
+export const LOG_DIRS = ["~/.claude/projects", "~/.codex/sessions"]
 const SWAP_TOP = 10
 const AGENT_OLD_HOURS = 24
 
 // 환경 변수는 부를 때 읽는다. 테스트가 main 을 같은 프로세스에서 환경을 바꿔 가며 부른다
 const homeDir = (): string => process.env.HOME || homedir()
-export const expandHome = (path: string, home = homeDir()): string => (path === '~' ? home : path.startsWith('~/') ? `${home}/${path.slice(2)}` : path)
-const sys = (path: string): string => `${process.env.HS_ROOT ?? ''}${path}`
+export const expandHome = (path: string, home = homeDir()): string => (path === "~" ? home : path.startsWith("~/") ? `${home}/${path.slice(2)}` : path)
+const sys = (path: string): string => `${process.env.HS_ROOT ?? ""}${path}`
 
 const run = (argv: string[], timeoutSec = 60): string | null => {
   const done = runText(argv, { timeoutSec, closeStdin: true })
@@ -48,13 +48,13 @@ const run = (argv: string[], timeoutSec = 60): string | null => {
 
 // `이름[:태그][@digest]` 를 [이름, 태그, digest] 로 나눈다. 레지스트리 포트의 콜론은 태그로 읽지 않는다
 export function parseRef(ref: string): [string, string | null, string | null] {
-  const at = ref.indexOf('@')
+  const at = ref.indexOf("@")
   let name = at < 0 ? ref : ref.slice(0, at)
   const digest = at < 0 ? null : ref.slice(at + 1) || null
   let tag: string | null = null
-  const last = name.split('/').pop()!
-  if (last.includes(':')) {
-    const colon = name.lastIndexOf(':')
+  const last = name.split("/").pop()!
+  if (last.includes(":")) {
+    const colon = name.lastIndexOf(":")
     tag = name.slice(colon + 1)
     name = name.slice(0, colon)
   }
@@ -63,15 +63,15 @@ export function parseRef(ref: string): [string, string | null, string | null] {
 
 export function envFile(text: string): Record<string, string> {
   const values: Record<string, string> = {}
-  for (const line of text.split('\n')) {
-    const eq = line.indexOf('=')
+  for (const line of text.split("\n")) {
+    const eq = line.indexOf("=")
     if (eq < 0) continue
     const key = line.slice(0, eq).trim()
     if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(key))
       values[key] = line
         .slice(eq + 1)
         .trim()
-        .replace(/^["']+|["']+$/g, '')
+        .replace(/^["']+|["']+$/g, "")
   }
   return values
 }
@@ -81,9 +81,9 @@ export function expandVars(value: string, env: Record<string, string>): string |
   let failed = false
   const out = value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(:-|-|:\?|\?)?([^}]*)\}/g, (_m, name: string, op: string | undefined, def: string) => {
     if (env[name]) return env[name]
-    if (op === ':-' || op === '-') return def
+    if (op === ":-" || op === "-") return def
     failed = true
-    return ''
+    return ""
   })
   return failed ? null : out
 }
@@ -91,17 +91,17 @@ export function expandVars(value: string, env: Record<string, string>): string |
 // checkout 기준 상대 glob(`*` 는 경로 한 마디)을 파일 목록으로 푼다
 export function globFiles(root: string, pattern: string): string[] {
   let found = [root]
-  const parts = pattern.split('/').filter(Boolean)
+  const parts = pattern.split("/").filter(Boolean)
   for (const [i, part] of parts.entries()) {
     const next: string[] = []
     const re = new RegExp(
       `^${part
-        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-        .replace(/\*/g, '[^/]*')
-        .replace(/\?/g, '[^/]')}$`,
+        .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+        .replace(/\*/g, "[^/]*")
+        .replace(/\?/g, "[^/]")}$`,
     )
     for (const base of found) {
-      if (!part.includes('*') && !part.includes('?')) {
+      if (!part.includes("*") && !part.includes("?")) {
         next.push(`${base}/${part}`)
         continue
       }
@@ -129,7 +129,7 @@ const isFile = (path: string): boolean => {
 
 export const readText = (path: string): string | null => {
   try {
-    return readFileSync(path, 'utf8')
+    return readFileSync(path, "utf8")
   } catch {
     return null
   }
@@ -137,7 +137,7 @@ export const readText = (path: string): string | null => {
 
 // 내용 해시로 태그를 정하는 이미지의 지금 태그. 파일이 하나라도 없으면 null
 export function contentTag(name: string, files: string[], length: number): string | null {
-  const hash = createHash('sha256')
+  const hash = createHash("sha256")
   for (const file of files) {
     let data: Buffer
     try {
@@ -147,7 +147,7 @@ export function contentTag(name: string, files: string[], length: number): strin
     }
     hash.update(data)
   }
-  return `${name}:${hash.digest('hex').slice(0, length)}`
+  return `${name}:${hash.digest("hex").slice(0, length)}`
 }
 
 // Compose 의 image, Dockerfile 의 FROM, settings 의 image, 내용 해시 태그가 지금 쓰도록 정한 이미지다
@@ -155,8 +155,8 @@ export function configuredRefs(checkout: string, spec: Json): Set<string> {
   const refs = new Set<string>()
   for (const pattern of spec.compose) {
     for (const file of globFiles(checkout, pattern)) {
-      const env = envFile(readText(`${file.slice(0, file.lastIndexOf('/'))}/.env`) ?? '')
-      for (const m of (readText(file) ?? '').matchAll(/^\s*image:\s*["']?([^\s"'#]+)/gm)) {
+      const env = envFile(readText(`${file.slice(0, file.lastIndexOf("/"))}/.env`) ?? "")
+      for (const m of (readText(file) ?? "").matchAll(/^\s*image:\s*["']?([^\s"'#]+)/gm)) {
         const resolved = expandVars(m[1], env)
         if (resolved) refs.add(resolved)
       }
@@ -164,14 +164,14 @@ export function configuredRefs(checkout: string, spec: Json): Set<string> {
   }
   for (const pattern of spec.dockerfile) {
     for (const file of globFiles(checkout, pattern)) {
-      for (const m of (readText(file) ?? '').matchAll(/^\s*FROM\s+(?:--\S+\s+)*(\S+)/gm)) refs.add(m[1])
+      for (const m of (readText(file) ?? "").matchAll(/^\s*FROM\s+(?:--\S+\s+)*(\S+)/gm)) refs.add(m[1])
     }
   }
   for (const pattern of spec.settings) {
     for (const file of globFiles(checkout, pattern)) {
       try {
-        const image = JSON.parse(readText(file) ?? '{}').image
-        if (typeof image === 'string') refs.add(image)
+        const image = JSON.parse(readText(file) ?? "{}").image
+        if (typeof image === "string") refs.add(image)
       } catch {
         continue
       }
@@ -185,43 +185,43 @@ export function configuredRefs(checkout: string, spec: Json): Set<string> {
     )
     if (ref) refs.add(ref)
   }
-  return new Set([...refs].filter((r) => !r.includes('$')))
+  return new Set([...refs].filter((r) => !r.includes("$")))
 }
 
 export function isConfigured(tags: string[], digests: string[], refs: Iterable<string>): boolean {
   for (const ref of refs) {
     const [name, tag, digest] = parseRef(ref)
     if (digest && digests.includes(`${name}@${digest}`)) return true
-    if (!digest && tags.includes(`${name}:${tag ?? 'latest'}`)) return true
+    if (!digest && tags.includes(`${name}:${tag ?? "latest"}`)) return true
   }
   return false
 }
 
 function dockerSection(refs: Set<string>): Json {
-  if (run(['docker', 'info', '--format', '{{.ServerVersion}}']) === null) return { error: 'docker 에 닿지 못했다' }
-  const summary = (run(['docker', 'system', 'df', '--format', '{{json .}}']) ?? '')
-    .split('\n')
+  if (run(["docker", "info", "--format", "{{.ServerVersion}}"]) === null) return { error: "docker 에 닿지 못했다" }
+  const summary = (run(["docker", "system", "df", "--format", "{{json .}}"]) ?? "")
+    .split("\n")
     .filter(Boolean)
     .map((l) => JSON.parse(l))
-  const ps = run(['docker', 'ps', '-aq', '--no-trunc'])
-  if (ps === null) return { error: 'docker ps 가 실패했다' }
+  const ps = run(["docker", "ps", "-aq", "--no-trunc"])
+  if (ps === null) return { error: "docker ps 가 실패했다" }
   const ids = ps.split(/\s+/).filter(Boolean)
   const inUse = new Map<string, string>()
   if (ids.length) {
     // 그 사이 사라진 컨테이너가 있으면 inspect 가 1 로 끝나도 남은 결과는 낸다
-    const done = runText(['docker', 'inspect', '--format', '{{.Image}} {{.Config.Image}}', ...ids], { timeoutSec: 120, closeStdin: true })
-    for (const line of done.stdout.split('\n').filter(Boolean)) {
-      const sp = line.indexOf(' ')
+    const done = runText(["docker", "inspect", "--format", "{{.Image}} {{.Config.Image}}", ...ids], { timeoutSec: 120, closeStdin: true })
+    for (const line of done.stdout.split("\n").filter(Boolean)) {
+      const sp = line.indexOf(" ")
       inUse.set(line.slice(0, sp), parseRef(line.slice(sp + 1))[0])
     }
     if (inUse.size === 0) return { error: `docker inspect 가 실패했다: ${done.stderr.trim()}` }
   }
-  const ls = run(['docker', 'image', 'ls', '-q', '--no-trunc'])
-  if (ls === null) return { error: 'docker image ls 가 실패했다' }
+  const ls = run(["docker", "image", "ls", "-q", "--no-trunc"])
+  if (ls === null) return { error: "docker image ls 가 실패했다" }
   const imageIds = [...new Set(ls.split(/\s+/).filter(Boolean))].sort()
   // 그 사이 지워진 이미지가 있으면 1 로 끝나도 남은 것은 낸다. 하나도 못 읽으면 실패다
-  const inspected = imageIds.length ? runText(['docker', 'image', 'inspect', ...imageIds], { timeoutSec: 120, closeStdin: true }) : null
-  const details: Json[] = inspected ? JSON.parse(inspected.stdout.trim() || '[]') : []
+  const inspected = imageIds.length ? runText(["docker", "image", "inspect", ...imageIds], { timeoutSec: 120, closeStdin: true }) : null
+  const details: Json[] = inspected ? JSON.parse(inspected.stdout.trim() || "[]") : []
   if (inspected && details.length === 0) return { error: `docker image inspect 가 실패했다: ${inspected.stderr.trim()}` }
   const runningRepos = new Set(inUse.values())
   const unused = details
@@ -240,7 +240,7 @@ function dockerSection(refs: Set<string>): Json {
         running_other_version: repos.some((r) => runningRepos.has(r)),
       }
     })
-  const volumes = run(['docker', 'volume', 'ls', '-q', '--filter', 'dangling=true'])
+  const volumes = run(["docker", "volume", "ls", "-q", "--filter", "dangling=true"])
   return { summary, unused_images: unused, dangling_volumes: volumes === null ? null : volumes.split(/\s+/).filter(Boolean).length, containers_in_use: ids.length }
 }
 
@@ -251,23 +251,23 @@ export type BackupRule = { key: string; re: RegExp; keep: string }
 // 보관 규칙 문서의 `## SECTION` 절 표를 읽는다. 첫 칸이 `용도/` 인 줄만 규칙이고 마지막 칸이 보관 규칙이다.
 // `{서비스}` 같은 자리는 아무 이름과 맞는다. 자리가 없는 용도를 먼저 본다. 절이 없으면 빈 목록이다
 export function backupRules(markdown: string, section: string): BackupRule[] {
-  const lines = markdown.split('\n')
+  const lines = markdown.split("\n")
   const start = lines.indexOf(`## ${section}`)
   if (start < 0) return []
   const rules: BackupRule[] = []
   for (const line of lines.slice(start + 1)) {
-    if (line.startsWith('## ')) break
+    if (line.startsWith("## ")) break
     const cells = line
       .trim()
-      .replace(/^\||\|$/g, '')
-      .split('|')
+      .replace(/^\||\|$/g, "")
+      .split("|")
       .map((c) => c.trim())
     const m = cells.length >= 4 ? /^`([^`]+)\/`$/.exec(cells[0]) : null
     if (!m) continue
-    const pattern = m[1].replace(/[.+^$()|[\]\\*?]/g, '\\$&').replace(/\{[^}]+\}/g, '.+')
+    const pattern = m[1].replace(/[.+^$()|[\]\\*?]/g, "\\$&").replace(/\{[^}]+\}/g, ".+")
     rules.push({ key: m[1], re: new RegExp(`^${pattern}$`), keep: cells[cells.length - 1] })
   }
-  return rules.sort((a, b) => Number(a.key.includes('{')) - Number(b.key.includes('{')))
+  return rules.sort((a, b) => Number(a.key.includes("{")) - Number(b.key.includes("{")))
 }
 
 export const ruleFor = (label: string, rules: BackupRule[]): BackupRule | null => rules.find((r) => r.re.test(label)) ?? null
@@ -344,8 +344,8 @@ function backupsSection(cfg: Json): Json {
 
 // ---------- 경로, 휴지통, journal, snap ----------
 
-export const SYSTEM_PATHS = ['/tmp', '/var/tmp', '/var/cache/apt', '/var/log']
-export const HOME_PATHS = ['~/.local/share/Trash', '~/.npm', '~/.local/share/pnpm', '~/.cache']
+export const SYSTEM_PATHS = ["/tmp", "/var/tmp", "/var/cache/apt", "/var/log"]
+export const HOME_PATHS = ["~/.local/share/Trash", "~/.npm", "~/.local/share/pnpm", "~/.cache"]
 
 function pathsSection(cfg: Json): Json[] {
   const items = [
@@ -366,7 +366,7 @@ export const HOME_TOP = 10
 // `du -sk` 출력(`KB<탭>경로` 줄)을 [경로, 바이트] 로 읽는다
 export function parseDu(text: string): Map<string, number> {
   const out = new Map<string, number>()
-  for (const line of text.split('\n')) {
+  for (const line of text.split("\n")) {
     const m = /^(\d+)\t(.+)$/.exec(line)
     if (m) out.set(m[2], Number(m[1]) * 1024)
   }
@@ -376,7 +376,7 @@ export function parseDu(text: string): Map<string, number> {
 // 홈 바로 아래 폴더의 크기. 큰 순서로 HOME_TOP 개와, 순위와 관계없이 사본 이름에 맞는 것을 모두 낸다.
 // 읽지 못한 곳이 있으면 du 가 0 이 아닌 코드로 끝나고, 그때는 complete 가 false 다(sudo 없이 본 크기다)
 function homeDirs(): Json {
-  const home = expandHome('~')
+  const home = expandHome("~")
   const names = readdirSync(home)
     .filter((n) => {
       try {
@@ -388,7 +388,7 @@ function homeDirs(): Json {
     })
     .sort()
   if (!names.length) return { complete: true, rows: [] }
-  const done = runText(['du', '-sk', '-x', ...names.map((n) => `${home}/${n}`)], { timeoutSec: 600, closeStdin: true })
+  const done = runText(["du", "-sk", "-x", ...names.map((n) => `${home}/${n}`)], { timeoutSec: 600, closeStdin: true })
   if (done.failure) return { error: `du 가 돌지 않았다: ${done.message}` }
   const sizes = parseDu(done.stdout)
   const rows = names.map((name) => ({ name, size: sizes.get(`${home}/${name}`) ?? null, copy: COPY_NAME.test(name) })).sort((a, b) => (b.size ?? 0) - (a.size ?? 0))
@@ -396,7 +396,7 @@ function homeDirs(): Json {
 }
 
 function cacheDirs(): Json[] {
-  const base = expandHome('~/.cache')
+  const base = expandHome("~/.cache")
   let names: string[]
   try {
     names = readdirSync(base)
@@ -407,20 +407,20 @@ function cacheDirs(): Json[] {
 }
 
 function trashSection(): Json[] {
-  const base = expandHome('~/.local/share/Trash')
+  const base = expandHome("~/.local/share/Trash")
   let infos: string[]
   try {
     infos = readdirSync(`${base}/info`)
-      .filter((n) => n.endsWith('.trashinfo'))
+      .filter((n) => n.endsWith(".trashinfo"))
       .sort()
   } catch {
     return []
   }
   return infos
     .map((info) => {
-      const name = info.slice(0, -'.trashinfo'.length)
-      const moved = /^DeletionDate=(\S+)/m.exec(readText(`${base}/info/${info}`) ?? '')
-      return { name, moved: moved ? moved[1] : '', ...treeSize(`${base}/files/${name}`) }
+      const name = info.slice(0, -".trashinfo".length)
+      const moved = /^DeletionDate=(\S+)/m.exec(readText(`${base}/info/${info}`) ?? "")
+      return { name, moved: moved ? moved[1] : "", ...treeSize(`${base}/files/${name}`) }
     })
     .sort((a, b) => (b.size ?? 0) - (a.size ?? 0))
 }
@@ -432,15 +432,15 @@ export function parseJournal(text: string): string | null {
 
 export function parseSnaps(text: string): { name: string; revision: string }[] {
   return text
-    .split('\n')
+    .split("\n")
     .slice(1)
     .map((l) => l.split(/\s+/).filter(Boolean))
-    .filter((f) => f.length >= 6 && f[f.length - 1].includes('disabled'))
+    .filter((f) => f.length >= 6 && f[f.length - 1].includes("disabled"))
     .map((f) => ({ name: f[0], revision: f[2] }))
 }
 
 function snapsSection(): Json[] {
-  return parseSnaps(run(['snap', 'list', '--all']) ?? '').map((s) => {
+  return parseSnaps(run(["snap", "list", "--all"]) ?? "").map((s) => {
     let size: number | null = null
     try {
       size = lstatSync(sys(`/var/lib/snapd/snaps/${s.name}_${s.revision}.snap`)).size
@@ -455,12 +455,12 @@ function snapsSection(): Json[] {
 
 export function parseMeminfo(text: string): Json {
   const kib = (key: string): number | null => {
-    const m = new RegExp(`^${key}:\\s+(\\d+)`, 'm').exec(text)
+    const m = new RegExp(`^${key}:\\s+(\\d+)`, "m").exec(text)
     return m ? Number(m[1]) * 1024 : null
   }
-  const swapTotal = kib('SwapTotal')
-  const swapFree = kib('SwapFree')
-  return { mem_total: kib('MemTotal'), mem_available: kib('MemAvailable'), swap_total: swapTotal, swap_used: swapTotal !== null && swapFree !== null ? swapTotal - swapFree : null }
+  const swapTotal = kib("SwapTotal")
+  const swapFree = kib("SwapFree")
+  return { mem_total: kib("MemTotal"), mem_available: kib("MemAvailable"), swap_total: swapTotal, swap_used: swapTotal !== null && swapFree !== null ? swapTotal - swapFree : null }
 }
 
 const UNITS: Record<string, number> = { B: 1, KB: 1e3, KIB: 1024, MB: 1e6, MIB: 1024 ** 2, GB: 1e9, GIB: 1024 ** 3, TB: 1e12, TIB: 1024 ** 4 }
@@ -476,16 +476,16 @@ export function parseDockerSize(text: string): number | null {
 // docker stats 줄과 inspect 의 한도를 컨테이너 이름으로 합친다
 export function containerMemory(statsJsonLines: string, inspectLines: string): Json[] {
   const limits = new Map<string, [number, number]>()
-  for (const line of inspectLines.split('\n').filter(Boolean)) {
+  for (const line of inspectLines.split("\n").filter(Boolean)) {
     const [name, mem, swap] = line.trim().split(/\s+/)
-    limits.set(name.replace(/^\//, ''), [Number(mem), Number(swap)])
+    limits.set(name.replace(/^\//, ""), [Number(mem), Number(swap)])
   }
   return statsJsonLines
-    .split('\n')
+    .split("\n")
     .filter(Boolean)
     .map((l) => JSON.parse(l))
     .map((s) => {
-      const usage = parseDockerSize(String(s.MemUsage ?? '').split('/')[0] ?? '')
+      const usage = parseDockerSize(String(s.MemUsage ?? "").split("/")[0] ?? "")
       const [limit, swapLimit] = limits.get(s.Name) ?? [0, 0]
       return { name: s.Name, usage, limit: limit || null, swap_limit: swapLimit || null }
     })
@@ -495,7 +495,7 @@ export function containerMemory(statsJsonLines: string, inspectLines: string): J
 // /proc 의 pid 목록. 읽지 못하면 null 이다. 빈 목록으로 다루면 「쓰는 프로세스 없음」 으로 잘못 읽힌다
 const procPids = (): string[] | null => {
   try {
-    return readdirSync(sys('/proc')).filter((n) => /^\d+$/.test(n))
+    return readdirSync(sys("/proc")).filter((n) => /^\d+$/.test(n))
   } catch {
     return null
   }
@@ -507,19 +507,19 @@ export function swapTop(limit = SWAP_TOP): Json[] {
     const status = readText(sys(`/proc/${pid}/status`))
     if (!status) continue
     const swap = /^VmSwap:\s+(\d+)\s*kB/m.exec(status)
-    if (!swap || swap[1] === '0') continue
-    rows.push({ pid: Number(pid), name: /^Name:\s*(.*)$/m.exec(status)?.[1] ?? '?', swap: Number(swap[1]) * 1024 })
+    if (!swap || swap[1] === "0") continue
+    rows.push({ pid: Number(pid), name: /^Name:\s*(.*)$/m.exec(status)?.[1] ?? "?", swap: Number(swap[1]) * 1024 })
   }
   return rows.sort((a, b) => b.swap - a.swap).slice(0, limit)
 }
 
 function memorySection(): Json {
-  const out: Json = { ...parseMeminfo(readText(sys('/proc/meminfo')) ?? ''), swap_top: swapTop() }
-  const stats = run(['docker', 'stats', '--no-stream', '--format', '{{json .}}'], 120)
-  if (stats === null) out.containers_error = 'docker stats 를 읽지 못했다'
+  const out: Json = { ...parseMeminfo(readText(sys("/proc/meminfo")) ?? ""), swap_top: swapTop() }
+  const stats = run(["docker", "stats", "--no-stream", "--format", "{{json .}}"], 120)
+  if (stats === null) out.containers_error = "docker stats 를 읽지 못했다"
   else {
-    const ids = (run(['docker', 'ps', '-q']) ?? '').split(/\s+/).filter(Boolean)
-    const inspect = ids.length ? runText(['docker', 'inspect', '--format', '{{.Name}} {{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}', ...ids], { timeoutSec: 60, closeStdin: true }).stdout : ''
+    const ids = (run(["docker", "ps", "-q"]) ?? "").split(/\s+/).filter(Boolean)
+    const inspect = ids.length ? runText(["docker", "inspect", "--format", "{{.Name}} {{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}", ...ids], { timeoutSec: 60, closeStdin: true }).stdout : ""
     out.containers = containerMemory(stats, inspect)
   }
   return out
@@ -534,7 +534,7 @@ export function procCwds(uid: number): { cwds: Set<string>; unreadable: number; 
   let unreadable = 0
   const unreadableNames: string[] = []
   const pids = procPids()
-  if (pids === null) return { cwds, unreadable: 1, unreadableNames: ['/proc 목록'] }
+  if (pids === null) return { cwds, unreadable: 1, unreadableNames: ["/proc 목록"] }
   for (const pid of pids) {
     const status = readText(sys(`/proc/${pid}/status`))
     if (status === null) {
@@ -551,9 +551,9 @@ export function procCwds(uid: number): { cwds: Set<string>; unreadable: number; 
       cwds.add(readlinkSync(sys(`/proc/${pid}/cwd`)))
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code
-      if (code !== 'ENOENT' && code !== 'ESRCH') {
+      if (code !== "ENOENT" && code !== "ESRCH") {
         unreadable += 1
-        unreadableNames.push(/^Name:\s*(.*)$/m.exec(status!)?.[1] ?? '?')
+        unreadableNames.push(/^Name:\s*(.*)$/m.exec(status!)?.[1] ?? "?")
       }
     }
   }
@@ -563,49 +563,49 @@ export function procCwds(uid: number): { cwds: Set<string>; unreadable: number; 
 function gitSection(cfg: Json, opts: { fetch: boolean; checkPrs: boolean; ghTimeout: number }): Json {
   const uid = process.getuid?.() ?? -1
   const { cwds, unreadable, unreadableNames } = procCwds(uid)
-  const checkout = expandHome(cfg.checkout).replace(/\/+$/, '')
+  const checkout = expandHome(cfg.checkout).replace(/\/+$/, "")
   const repos: Json[] = []
   for (const r of cfg.repos) {
-    const path = expandHome(r.path).replace(/\/+$/, '')
+    const path = expandHome(r.path).replace(/\/+$/, "")
     const entry: Json = { path: r.path, survey_only: Boolean(r.survey_only), build_worktrees: r.build_worktrees ?? [], ops: path === checkout }
     if (mtimeOf(`${path}/.git`) === null) {
-      repos.push({ ...entry, error: 'git 저장소가 아니다' })
+      repos.push({ ...entry, error: "git 저장소가 아니다" })
       continue
     }
     if (opts.fetch) {
-      const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' }
-      const argv = ['git', '-C', path, 'fetch', '--prune', 'origin']
-      const done = runText(entry.ops ? ['flock', '-E', String(LOCK_FAILED), '-w', '300', expandHome(cfg.lock), ...argv] : argv, { timeoutSec: 360, env, closeStdin: true })
-      entry.fetch = done.code === 0 ? '완료' : entry.ops && done.code === LOCK_FAILED ? '잠금 실패' : `실패: ${done.stderr.trim().slice(0, 120) || done.message}`
-    } else entry.fetch = '하지 않음'
+      const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" }
+      const argv = ["git", "-C", path, "fetch", "--prune", "origin"]
+      const done = runText(entry.ops ? ["flock", "-E", String(LOCK_FAILED), "-w", "300", expandHome(cfg.lock), ...argv] : argv, { timeoutSec: 360, env, closeStdin: true })
+      entry.fetch = done.code === 0 ? "완료" : entry.ops && done.code === LOCK_FAILED ? "잠금 실패" : `실패: ${done.stderr.trim().slice(0, 120) || done.message}`
+    } else entry.fetch = "하지 않음"
     const result = surveyRepo(path, unreadable ? null : cwds, null, opts.checkPrs, opts.ghTimeout)
     if (!result) {
-      repos.push({ ...entry, error: '기준 브랜치를 찾지 못했다' })
+      repos.push({ ...entry, error: "기준 브랜치를 찾지 못했다" })
       continue
     }
     if (!entry.survey_only) {
-      result.worktrees = result.worktrees.filter((w: Json) => w.class !== '유지' || w.pr_state === 'error')
-      result.branches = result.branches.filter((b: Json) => b.class !== '유지' || b.pr_state === 'error')
+      result.worktrees = result.worktrees.filter((w: Json) => w.class !== "유지" || w.pr_state === "error")
+      result.branches = result.branches.filter((b: Json) => b.class !== "유지" || b.pr_state === "error")
     }
     repos.push({ ...entry, ...result, path: r.path, repo: path })
   }
   // 같은 uid 라도 다른 namespace(컨테이너 안)나 dumpable 이 꺼진 프로세스는 cwd 를 읽지 못한다. 이름을 보여 사람이 판단하게 한다
-  const names = [...new Set(unreadableNames)].slice(0, 5).join(', ')
-  return { cwd_check: unreadable ? `확인하지 못함(같은 사용자 프로세스 ${unreadable}개의 cwd 를 읽지 못함: ${names}. 컨테이너 안 프로세스일 수 있다)` : '완료', repos }
+  const names = [...new Set(unreadableNames)].slice(0, 5).join(", ")
+  return { cwd_check: unreadable ? `확인하지 못함(같은 사용자 프로세스 ${unreadable}개의 cwd 를 읽지 못함: ${names}. 컨테이너 안 프로세스일 수 있다)` : "완료", repos }
 }
 
 // ---------- 대화 기록 ----------
 
 function sessionsSection(): Json {
-  const rows = parsePs(run(['ps', '-axo', 'pid=,ppid=,etime=,tty=,rss=,pcpu=,command=']) ?? '')
+  const rows = parsePs(run(["ps", "-axo", "pid=,ppid=,etime=,tty=,rss=,pcpu=,command="]) ?? "")
   const agents = rows
     .filter((r) => isAgent(r.command))
     .map((r) => {
-      let cwd = '?'
+      let cwd = "?"
       try {
         cwd = readlinkSync(sys(`/proc/${r.pid}/cwd`))
       } catch {
-        cwd = '?'
+        cwd = "?"
       }
       return { ...r, cwd, old: r.hours >= AGENT_OLD_HOURS, protected: r.pid === process.pid || r.pid === process.ppid }
     })
@@ -627,10 +627,10 @@ export type HermesSession = { id: string; parent: string | null; source: string;
 export function readHermesDb(path: string): HermesSession[] {
   const db = new DatabaseSync(path, { readOnly: true })
   try {
-    const cols = new Set((db.prepare('PRAGMA table_info(sessions)').all() as Json[]).map((c) => c.name))
-    const activity = ['started_at', 'ended_at', 'last_activity_at'].filter((c) => cols.has(c))
-    const rows = db.prepare(`SELECT id, parent_session_id, source, ${activity.join(', ')} FROM sessions`).all() as Json[]
-    return rows.map((r) => ({ id: String(r.id), parent: r.parent_session_id ?? null, source: String(r.source ?? ''), activity: Math.max(...activity.map((c) => Number(r[c]) || 0)) }))
+    const cols = new Set((db.prepare("PRAGMA table_info(sessions)").all() as Json[]).map((c) => c.name))
+    const activity = ["started_at", "ended_at", "last_activity_at"].filter((c) => cols.has(c))
+    const rows = db.prepare(`SELECT id, parent_session_id, source, ${activity.join(", ")} FROM sessions`).all() as Json[]
+    return rows.map((r) => ({ id: String(r.id), parent: r.parent_session_id ?? null, source: String(r.source ?? ""), activity: Math.max(...activity.map((c) => Number(r[c]) || 0)) }))
   } finally {
     db.close()
   }
@@ -639,7 +639,7 @@ export function readHermesDb(path: string): HermesSession[] {
 // Hermes 데이터 폴더의 profile 과 state.db. 루트의 것은 default profile 이다
 export function hermesDbs(data: string): { profile: string; db: string }[] {
   const out: { profile: string; db: string }[] = []
-  if (isFile(`${data}/state.db`)) out.push({ profile: 'default', db: `${data}/state.db` })
+  if (isFile(`${data}/state.db`)) out.push({ profile: "default", db: `${data}/state.db` })
   let names: string[] = []
   try {
     names = readdirSync(`${data}/profiles`).sort()
@@ -652,7 +652,7 @@ export function hermesDbs(data: string): { profile: string; db: string }[] {
 
 // assistant 연결 세션 조회 명령의 출력에서 세션 id 를 모은다. NULL 과 빈 칸은 뺀다
 export function parseLinked(text: string): string[] {
-  return [...new Set(text.split(/\s+/).filter((t) => t && t !== 'NULL'))].sort()
+  return [...new Set(text.split(/\s+/).filter((t) => t && t !== "NULL"))].sort()
 }
 
 export function readLinked(argv: string[]): { ids: string[] } | { error: string } {
@@ -672,14 +672,14 @@ export function hermesSnapshot(cfg: Json): Json {
     }
   }
   const linked = readLinked(cfg.hermes.linked)
-  return { profiles, ...('ids' in linked ? { linked: linked.ids } : { linked_error: linked.error }) }
+  return { profiles, ...("ids" in linked ? { linked: linked.ids } : { linked_error: linked.error }) }
 }
 
 // ---------- 공통 ----------
 
 // 가장 최근에 지난 매일 정리 시각(이 머신 현지 시각 "HH:MM")의 epoch 초
 export function lastDailyPrune(now: Date, hhmm: string): number {
-  const [h, m] = hhmm.split(':').map(Number)
+  const [h, m] = hhmm.split(":").map(Number)
   const at = new Date(now)
   at.setHours(h, m, 0, 0)
   if (at.getTime() > now.getTime()) at.setDate(at.getDate() - 1)
@@ -699,25 +699,25 @@ export function main(argv: string[]): number {
   try {
     values = parseArgs({
       args: argv,
-      options: { config: { type: 'string' }, 'no-fetch': { type: 'boolean' }, 'no-check-prs': { type: 'boolean' }, 'gh-timeout': { type: 'string' }, json: { type: 'boolean' } },
+      options: { config: { type: "string" }, "no-fetch": { type: "boolean" }, "no-check-prs": { type: "boolean" }, "gh-timeout": { type: "string" }, json: { type: "boolean" } },
     }).values
   } catch (error) {
     write(2, `usage: hs_survey.ts --config FILE [--no-fetch] [--no-check-prs] [--gh-timeout SEC]\n${(error as Error).message}\n`)
     return 2
   }
   if (!values.config) {
-    write(2, 'usage: hs_survey.ts --config FILE [--no-fetch] [--no-check-prs] [--gh-timeout SEC]\n')
+    write(2, "usage: hs_survey.ts --config FILE [--no-fetch] [--no-check-prs] [--gh-timeout SEC]\n")
     return 2
   }
   let cfg: Json
   try {
-    cfg = JSON.parse(readFileSync(values.config, 'utf8'))
+    cfg = JSON.parse(readFileSync(values.config, "utf8"))
   } catch (error) {
     write(2, `CONFIG 를 읽지 못했다: ${(error as Error).message}\n`)
     return 2
   }
   const now = new Date()
-  const disk = statfsSync('/')
+  const disk = statfsSync("/")
   const data = {
     now: now.getTime() / 1000,
     last_daily_prune: lastDailyPrune(now, cfg.daily_prune),
@@ -730,9 +730,9 @@ export function main(argv: string[]): number {
     cache_dirs: section(cacheDirs),
     home_dirs: section(homeDirs),
     trash: section(trashSection),
-    journal: section(() => parseJournal(run(['journalctl', '--disk-usage']) ?? '')),
+    journal: section(() => parseJournal(run(["journalctl", "--disk-usage"]) ?? "")),
     snaps: section(snapsSection),
-    git: section(() => gitSection(cfg, { fetch: !values['no-fetch'], checkPrs: !values['no-check-prs'], ghTimeout: values['gh-timeout'] ? Number(values['gh-timeout']) : DEFAULT_GH_TIMEOUT })),
+    git: section(() => gitSection(cfg, { fetch: !values["no-fetch"], checkPrs: !values["no-check-prs"], ghTimeout: values["gh-timeout"] ? Number(values["gh-timeout"]) : DEFAULT_GH_TIMEOUT })),
     sessions: section(sessionsSection),
     hermes: section(() => hermesSnapshot(cfg)),
   }

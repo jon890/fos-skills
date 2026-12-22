@@ -34,34 +34,34 @@
 //
 // 종료 코드: 0 통과, 1 위반, 2 검사기가 돌지 못함 (인자가 틀렸거나 파일이 없음, --korean 에서 korean-check 를 못 찾음)
 
-import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { HTML5 } from './entities.ts'
-import { spawnSync, write } from './io.ts'
-import { PY_SPACE, pyReadText } from './kit/py.ts'
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
+import { basename, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { HTML5 } from "./entities.ts"
+import { spawnSync, write } from "./io.ts"
+import { PY_SPACE, pyReadText } from "./kit/py.ts"
 
-const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'])
+const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"])
 // 태그별로 불러오는 자원을 가리키는 속성
 const RESOURCE_ATTRS: Record<string, string[]> = {
-  script: ['src'],
-  link: ['href'],
-  img: ['src', 'srcset'],
-  iframe: ['src'],
-  source: ['src', 'srcset'],
-  video: ['src', 'poster'],
-  audio: ['src'],
-  embed: ['src'],
-  object: ['data'],
-  track: ['src'],
-  image: ['href', 'xlink:href'],
-  use: ['href', 'xlink:href'],
-  base: ['href'],
-  body: ['background'],
-  table: ['background'],
-  td: ['background'],
-  th: ['background'],
+  script: ["src"],
+  link: ["href"],
+  img: ["src", "srcset"],
+  iframe: ["src"],
+  source: ["src", "srcset"],
+  video: ["src", "poster"],
+  audio: ["src"],
+  embed: ["src"],
+  object: ["data"],
+  track: ["src"],
+  image: ["href", "xlink:href"],
+  use: ["href", "xlink:href"],
+  base: ["href"],
+  body: ["background"],
+  table: ["background"],
+  td: ["background"],
+  th: ["background"],
 }
 const CSS_URL = /url\(\s*['"]?([^'")\s]*)/gi
 const CSS_IMPORT = /@import\s+(?:url\(\s*)?['"]?([^'")\s;]*)/gi
@@ -69,52 +69,52 @@ const CSS_COMMENT = /\/\*[\s\S]*?\*\//g
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*\.html$/
 // --text 에서 줄을 나누는 요소
 const BLOCK = new Set([
-  'address',
-  'article',
-  'aside',
-  'blockquote',
-  'caption',
-  'dd',
-  'details',
-  'div',
-  'dl',
-  'dt',
-  'figcaption',
-  'footer',
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-  'header',
-  'li',
-  'main',
-  'nav',
-  'ol',
-  'p',
-  'section',
-  'summary',
-  'table',
-  'td',
-  'th',
-  'tr',
-  'ul',
-  'br',
+  "address",
+  "article",
+  "aside",
+  "blockquote",
+  "caption",
+  "dd",
+  "details",
+  "div",
+  "dl",
+  "dt",
+  "figcaption",
+  "footer",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "header",
+  "li",
+  "main",
+  "nav",
+  "ol",
+  "p",
+  "section",
+  "summary",
+  "table",
+  "td",
+  "th",
+  "tr",
+  "ul",
+  "br",
 ])
-const HIDDEN = new Set(['script', 'style', 'code', 'pre', 'template'])
+const HIDDEN = new Set(["script", "style", "code", "pre", "template"])
 // 안쪽을 태그로 읽지 않는 요소. script, style, xmp, iframe, noembed, noframes 는 원문 그대로, title, textarea 는 문자 참조만 푼다.
 // plaintext 는 시작 태그 뒤 파일 끝까지가 원문이다
-const RAW_TEXT = new Set(['script', 'style', 'xmp', 'iframe', 'noembed', 'noframes'])
-const RCDATA = new Set(['title', 'textarea'])
+const RAW_TEXT = new Set(["script", "style", "xmp", "iframe", "noembed", "noframes"])
+const RCDATA = new Set(["title", "textarea"])
 // 한 파일에 한 번만 나와야 하는 요소
-const ONCE = new Set(['html', 'head', 'body', 'main'])
+const ONCE = new Set(["html", "head", "body", "main"])
 // 틀의 예시 본문에만 있는 문구. 틀을 고치면 tests/check-report.spec.ts 가 이 문구가 아직 틀에 있는지 본다
 export const TEMPLATE_SAMPLES = [
-  '상품 조회 캐시의 만료 정책: 고정 TTL 과 이벤트 무효화 비교',
-  '고정 TTL 5분을 유지하고, 가격이 바뀔 때만 이벤트로 지운다.',
-  '캐시 적중률 대시보드 (예시)',
-  '가격 변경 이벤트 명세 (예시)',
+  "상품 조회 캐시의 만료 정책: 고정 TTL 과 이벤트 무효화 비교",
+  "고정 TTL 5분을 유지하고, 가격이 바뀔 때만 이벤트로 지운다.",
+  "캐시 적중률 대시보드 (예시)",
+  "가격 변경 이벤트 명세 (예시)",
 ]
 
 const SPACES = new RegExp(`${PY_SPACE}+`)
@@ -141,13 +141,13 @@ function invalidCodepoint(num: number): boolean {
 // html.unescape. 숫자 참조와 HTML5 이름 참조를 푼다. 이름은 정확히 맞는 것을 먼저, 없으면 가장 긴 앞부분(;없는 옛 이름)을 푼다
 export function unescape(text: string): string {
   return text.replace(/&(#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[^\t\n\f <&#;]{1,32};?)/g, (all, s: string) => {
-    if (s[0] === '#') {
-      const num = s[1] === 'x' || s[1] === 'X' ? Number.parseInt(s.slice(2).replace(/;$/, ''), 16) : Number.parseInt(s.slice(1).replace(/;$/, ''), 10)
-      if (num === 0) return '\ufffd'
-      if (num === 0x0d) return '\r'
+    if (s[0] === "#") {
+      const num = s[1] === "x" || s[1] === "X" ? Number.parseInt(s.slice(2).replace(/;$/, ""), 16) : Number.parseInt(s.slice(1).replace(/;$/, ""), 10)
+      if (num === 0) return "\ufffd"
+      if (num === 0x0d) return "\r"
       if (num >= 0x80 && num <= 0x9f) return String.fromCodePoint(CP1252[num - 0x80])
-      if ((num >= 0xd800 && num <= 0xdfff) || num > 0x10ffff) return '\ufffd'
-      if (invalidCodepoint(num)) return ''
+      if ((num >= 0xd800 && num <= 0xdfff) || num > 0x10ffff) return "\ufffd"
+      if (invalidCodepoint(num)) return ""
       return String.fromCodePoint(num)
     }
     if (Object.hasOwn(HTML5, s)) return HTML5[s]
@@ -178,19 +178,19 @@ function readStartTag(text: string, from: number): { tag: string; attrs: Attrs; 
   const tag = text.slice(nameStart, i).toLowerCase()
   const attrs: Attrs = []
   for (;;) {
-    while (i < n && (isTagSpace(text[i]) || (text[i] === '/' && text[i + 1] !== '>'))) i++
+    while (i < n && (isTagSpace(text[i]) || (text[i] === "/" && text[i + 1] !== ">"))) i++
     if (i >= n) return null
-    if (text[i] === '>') return { tag, attrs, end: i + 1, selfClosing: false }
-    if (text[i] === '/') return { tag, attrs, end: i + 2, selfClosing: true }
+    if (text[i] === ">") return { tag, attrs, end: i + 1, selfClosing: false }
+    if (text[i] === "/") return { tag, attrs, end: i + 2, selfClosing: true }
     const attrStart = i
     i++
-    while (i < n && !isTagSpace(text[i]) && !'/=>'.includes(text[i])) i++
+    while (i < n && !isTagSpace(text[i]) && !"/=>".includes(text[i])) i++
     const name = text.slice(attrStart, i).toLowerCase()
     let j = i
     while (j < n && isTagSpace(text[j])) j++
     let value: string | null = null
-    if (text[j] === '=') {
-      while (text[j] === '=') j++
+    if (text[j] === "=") {
+      while (text[j] === "=") j++
       while (j < n && isTagSpace(text[j])) j++
       if (text[j] === '"' || text[j] === "'") {
         const close = text.indexOf(text[j], j + 1)
@@ -199,7 +199,7 @@ function readStartTag(text: string, from: number): { tag: string; attrs: Attrs; 
         i = close + 1
       } else {
         const valueStart = j
-        while (j < n && text[j] !== '>' && !isTagSpace(text[j])) j++
+        while (j < n && text[j] !== ">" && !isTagSpace(text[j])) j++
         value = unescape(text.slice(valueStart, j))
         i = j
       }
@@ -214,30 +214,30 @@ export function parseHtml(text: string, handlers: Handlers): void {
   let countedTo = 0
   let line = 1
   const lineAt = (index: number) => {
-    for (; countedTo < index; countedTo++) if (text[countedTo] === '\n') line++
+    for (; countedTo < index; countedTo++) if (text[countedTo] === "\n") line++
     return line
   }
   let i = 0
   let raw: string | null = null
-  let rawKind: 'raw' | 'rcdata' = 'raw'
+  let rawKind: "raw" | "rcdata" = "raw"
   while (i < n) {
     if (raw !== null) {
-      const close = new RegExp(`</${raw}(?=[\\t\\n\\r\\f />])`, 'i').exec(text.slice(i))
+      const close = new RegExp(`</${raw}(?=[\\t\\n\\r\\f />])`, "i").exec(text.slice(i))
       const stop = close ? i + close.index : n
       if (stop > i) {
         const chunk = text.slice(i, stop)
-        handlers.data(rawKind === 'rcdata' ? unescape(chunk) : chunk, lineAt(i))
+        handlers.data(rawKind === "rcdata" ? unescape(chunk) : chunk, lineAt(i))
       }
       i = stop
       if (!close) break
-      const gt = text.indexOf('>', i)
+      const gt = text.indexOf(">", i)
       if (gt < 0) break
       handlers.end(raw, lineAt(i), gt + 1)
       raw = null
       i = gt + 1
       continue
     }
-    const lt = text.indexOf('<', i)
+    const lt = text.indexOf("<", i)
     const stop = lt < 0 ? n : lt
     if (stop > i) handlers.data(unescape(text.slice(i, stop)), lineAt(i))
     i = stop
@@ -251,44 +251,44 @@ export function parseHtml(text: string, handlers: Handlers): void {
         handlers.startend(parsed.tag, parsed.attrs, at)
       } else {
         handlers.start(parsed.tag, parsed.attrs, at, i)
-        if (parsed.tag === 'plaintext') {
+        if (parsed.tag === "plaintext") {
           if (parsed.end < n) handlers.data(text.slice(parsed.end), lineAt(parsed.end))
           break
         }
         if (RAW_TEXT.has(parsed.tag) || RCDATA.has(parsed.tag)) {
           raw = parsed.tag
-          rawKind = RAW_TEXT.has(parsed.tag) ? 'raw' : 'rcdata'
+          rawKind = RAW_TEXT.has(parsed.tag) ? "raw" : "rcdata"
         }
       }
       i = parsed.end
-    } else if (next === '/') {
-      const gt = text.indexOf('>', i)
+    } else if (next === "/") {
+      const gt = text.indexOf(">", i)
       if (gt < 0) {
         // 끝에서 잘린 `</` 는 글이고, `</p` 처럼 글자가 이어지면 버린다
-        if (i + 2 === n) handlers.data('</', lineAt(i))
+        if (i + 2 === n) handlers.data("</", lineAt(i))
         break
       }
       const named = /^<\/([a-zA-Z][^\t\n\r\f />\0]*)/.exec(text.slice(i, gt + 1))
       // `</` 뒤에 글자가 없으면 주석처럼 읽어 건너뛴다
       if (named) handlers.end(named[1].toLowerCase(), lineAt(i), gt + 1)
       i = gt + 1
-    } else if (text.startsWith('<!--', i)) {
+    } else if (text.startsWith("<!--", i)) {
       // 닫는 꼴은 `-->` 와 `--!>` 다. 뒤에 그런 꼴이 없을 때만 `<!-->`, `<!--->` 가 빈 주석으로 닫힌다
       const close = /--!?>/.exec(text.slice(i + 4))
       if (close) i = i + 4 + close.index + close[0].length
-      else if (text[i + 4] === '>') i += 5
-      else if (text.startsWith('->', i + 4)) i += 6
+      else if (text[i + 4] === ">") i += 5
+      else if (text.startsWith("->", i + 4)) i += 6
       else i = n
-    } else if (text.startsWith('<![CDATA[', i)) {
-      const close = text.indexOf(']]>', i + 9)
+    } else if (text.startsWith("<![CDATA[", i)) {
+      const close = text.indexOf("]]>", i + 9)
       if (close < 0) break
       i = close + 3
-    } else if (next === '!' || next === '?') {
-      const gt = text.indexOf('>', i)
+    } else if (next === "!" || next === "?") {
+      const gt = text.indexOf(">", i)
       if (gt < 0) break
       i = gt + 1
     } else {
-      handlers.data('<', lineAt(i))
+      handlers.data("<", lineAt(i))
       i += 1
     }
   }
@@ -304,22 +304,22 @@ type Element = {
   caption: boolean
   hasCaption: boolean
 }
-const SVG_CSS_ATTRS = new Set(['clip-path', 'cursor', 'fill', 'filter', 'marker', 'marker-end', 'marker-mid', 'marker-start', 'mask', 'stroke'])
+const SVG_CSS_ATTRS = new Set(["clip-path", "cursor", "fill", "filter", "marker", "marker-end", "marker-mid", "marker-start", "mask", "stroke"])
 const allowed = (url: string) => {
-  const trimmed = url.replace(new RegExp(`^${PY_SPACE}+|${PY_SPACE}+$`, 'g'), '')
-  return trimmed === '' || trimmed.startsWith('data:') || trimmed.startsWith('#')
+  const trimmed = url.replace(new RegExp(`^${PY_SPACE}+|${PY_SPACE}+$`, "g"), "")
+  return trimmed === "" || trimmed.startsWith("data:") || trimmed.startsWith("#")
 }
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
 function readExternalStylesheets(): ReadonlySet<string> {
-  const path = join(homedir(), '.claude', 'overlays', 'report.md')
+  const path = join(homedir(), ".claude", "overlays", "report.md")
   const urls = new Set<string>()
   try {
     const entry = lstatSync(path, { throwIfNoEntry: false })
     if (!entry) return urls
     const file = entry.isSymbolicLink() ? statSync(path) : entry
-    if (!file.isFile()) throw new Error('일반 파일이 아니다')
-    const body = readFileSync(path, 'utf8')
+    if (!file.isFile()) throw new Error("일반 파일이 아니다")
+    const body = readFileSync(path, "utf8")
     for (const line of body.split(/\r?\n/)) {
       const match = /^- external-stylesheet:[ \t]+(https:\/\/\S+)[ \t]*$/.exec(line)
       if (match && URL.canParse(match[1])) urls.add(match[1])
@@ -348,47 +348,47 @@ class Checker {
   }
 
   checkCss(css: string, line: number): void {
-    const stripped = css.replace(CSS_COMMENT, '')
+    const stripped = css.replace(CSS_COMMENT, "")
     for (const pattern of [CSS_URL, CSS_IMPORT]) {
       for (const m of stripped.matchAll(pattern)) {
-        if (!allowed(m[1])) this.add('external', `CSS 가 밖의 자원을 불러온다: ${m[1]}`, line)
+        if (!allowed(m[1])) this.add("external", `CSS 가 밖의 자원을 불러온다: ${m[1]}`, line)
       }
     }
   }
 
   attrs(tag: string, attrs: Attrs, line: number): void {
     const a = new Map<string, string>()
-    for (const [key, value] of attrs) a.set(key, value ?? '')
+    for (const [key, value] of attrs) a.set(key, value ?? "")
     let names = RESOURCE_ATTRS[tag] ?? []
-    const inSvg = tag === 'svg' || this.stack.some((element) => element.tag === 'svg')
-    const stylesheetLink = tag === 'link' && !inSvg && /^[\t\n\r\f ]*stylesheet[\t\n\r\f ]*$/i.test(a.get('rel') ?? '') && attrs.filter(([name]) => name === 'href' || name === 'rel').length === 2
-    if (inSvg && tag !== 'a') names = [...new Set([...names, 'href', 'xlink:href'])]
-    if (tag === 'input' && (a.get('type') ?? '').toLowerCase() === 'image') names = ['src']
-    if (tag === 'meta' && (a.get('http-equiv') ?? '').toLowerCase() === 'refresh' && (a.get('content') ?? '').toLowerCase().includes('url=')) {
-      this.add('external', '<meta http-equiv=refresh> 가 다른 주소로 넘긴다', line)
+    const inSvg = tag === "svg" || this.stack.some((element) => element.tag === "svg")
+    const stylesheetLink = tag === "link" && !inSvg && /^[\t\n\r\f ]*stylesheet[\t\n\r\f ]*$/i.test(a.get("rel") ?? "") && attrs.filter(([name]) => name === "href" || name === "rel").length === 2
+    if (inSvg && tag !== "a") names = [...new Set([...names, "href", "xlink:href"])]
+    if (tag === "input" && (a.get("type") ?? "").toLowerCase() === "image") names = ["src"]
+    if (tag === "meta" && (a.get("http-equiv") ?? "").toLowerCase() === "refresh" && (a.get("content") ?? "").toLowerCase().includes("url=")) {
+      this.add("external", "<meta http-equiv=refresh> 가 다른 주소로 넘긴다", line)
     }
     for (const name of names) {
       const value = a.get(name)
       if (value === undefined) continue
-      const urls = name === 'srcset' ? value.split(',').map((part) => part.replace(new RegExp(`^${PY_SPACE}+|${PY_SPACE}+$`, 'g'), '').split(' ')[0]) : [value]
+      const urls = name === "srcset" ? value.split(",").map((part) => part.replace(new RegExp(`^${PY_SPACE}+|${PY_SPACE}+$`, "g"), "").split(" ")[0]) : [value]
       for (const url of urls) {
-        if (stylesheetLink && name === 'href' && this.externalStylesheets.has(url)) continue
-        if (!allowed(url)) this.add('external', `<${tag} ${name}> 가 밖의 자원을 불러온다: ${url}`, line)
+        if (stylesheetLink && name === "href" && this.externalStylesheets.has(url)) continue
+        if (!allowed(url)) this.add("external", `<${tag} ${name}> 가 밖의 자원을 불러온다: ${url}`, line)
       }
     }
-    if (a.has('style')) this.checkCss(a.get('style') as string, line)
+    if (a.has("style")) this.checkCss(a.get("style") as string, line)
     if (inSvg) {
       for (const [name, value] of a) {
         if (SVG_CSS_ATTRS.has(name)) this.checkCss(value, line)
       }
     }
-    if (a.has('id')) {
-      const id = a.get('id') as string
-      if (this.ids.has(id)) this.add('id', `id "${id}" 가 ${this.ids.get(id)}줄에도 있다`, line)
+    if (a.has("id")) {
+      const id = a.get("id") as string
+      if (this.ids.has(id)) this.add("id", `id "${id}" 가 ${this.ids.get(id)}줄에도 있다`, line)
       else this.ids.set(id, line)
     }
-    const href = a.get('href') ?? ''
-    if (tag === 'a' && href.startsWith('#') && href.length > 1) this.links.push([href.slice(1), line])
+    const href = a.get("href") ?? ""
+    if (tag === "a" && href.startsWith("#") && href.length > 1) this.links.push([href.slice(1), line])
   }
 
   start(tag: string, attrs: Attrs, line: number): void {
@@ -396,15 +396,15 @@ class Checker {
     if (ONCE.has(tag)) {
       const first = this.seen.get(tag)
       if (first === undefined) this.seen.set(tag, line)
-      else this.add('once', `<${tag}> 가 ${first}줄에 이미 있다. 한 파일에 한 번만 쓴다`, line)
+      else this.add("once", `<${tag}> 가 ${first}줄에 이미 있다. 한 파일에 한 번만 쓴다`, line)
     }
     const parent = this.stack.at(-1)
-    const elementClass = attrs.find(([name]) => name === 'class')?.[1] ?? ''
-    const diagram = tag === 'figure' && elementClass.split(/\s+/).includes('diagram')
-    const caption = tag === 'figcaption' && parent?.diagram === true
+    const elementClass = attrs.find(([name]) => name === "class")?.[1] ?? ""
+    const diagram = tag === "figure" && elementClass.split(/\s+/).includes("diagram")
+    const caption = tag === "figcaption" && parent?.diagram === true
     if (parent?.diagram) parent.hasCaption = false
     if (!VOID.has(tag)) this.stack.push({ tag, line, diagram, caption, hasCaption: false })
-    if (tag === 'style') this.inStyle = true
+    if (tag === "style") this.inStyle = true
   }
 
   startend(tag: string, attrs: Attrs, line: number): void {
@@ -416,16 +416,16 @@ class Checker {
   close(): void {
     const element = this.stack.pop()!
     if (element.diagram && !element.hasCaption) {
-      this.add('diagram', '흐름도 아래에 <figcaption> 으로 한 줄 설명을 쓴다', element.line)
+      this.add("diagram", "흐름도 아래에 <figcaption> 으로 한 줄 설명을 쓴다", element.line)
     }
     if (element.caption) this.stack.at(-1)!.hasCaption = element.hasCaption
   }
 
   end(tag: string, line: number): void {
-    if (tag === 'style') this.inStyle = false
+    if (tag === "style") this.inStyle = false
     if (VOID.has(tag)) return
     if (!this.stack.length) {
-      this.add('tag', `여는 태그 없이 </${tag}> 가 나온다`, line)
+      this.add("tag", `여는 태그 없이 </${tag}> 가 나온다`, line)
       return
     }
     if (this.stack.at(-1)!.tag === tag) {
@@ -436,12 +436,12 @@ class Checker {
       // 사이에 닫히지 않은 태그를 모두 보고하고 짝을 맞춘다
       while (this.stack.at(-1)!.tag !== tag) {
         const element = this.stack.at(-1)!
-        this.add('tag', `<${element.tag}> 가 닫히지 않고 </${tag}> 를 만났다`, element.line)
+        this.add("tag", `<${element.tag}> 가 닫히지 않고 </${tag}> 를 만났다`, element.line)
         this.close()
       }
       this.close()
     } else {
-      this.add('tag', `여는 태그 없이 </${tag}> 가 나온다`, line)
+      this.add("tag", `여는 태그 없이 </${tag}> 가 나온다`, line)
     }
   }
 
@@ -454,13 +454,13 @@ class Checker {
   }
 
   finish(): Problem[] {
-    for (const element of this.stack) this.add('tag', `<${element.tag}> 가 닫히지 않았다`, element.line)
+    for (const element of this.stack) this.add("tag", `<${element.tag}> 가 닫히지 않았다`, element.line)
     const targets = new Set(this.links.map(([target]) => target))
     for (const [target, line] of this.links) {
-      if (!this.ids.has(target)) this.add('ref', `#${target} 를 가리키지만 그 id 가 없다`, line)
+      if (!this.ids.has(target)) this.add("ref", `#${target} 를 가리키지만 그 id 가 없다`, line)
     }
     for (const [ident, line] of this.ids) {
-      if (ident.startsWith('src-') && !targets.has(ident)) this.add('source', `출처 ${ident} 를 가리키는 본문 링크가 없다`, line)
+      if (ident.startsWith("src-") && !targets.has(ident)) this.add("source", `출처 ${ident} 를 가리키는 본문 링크가 없다`, line)
     }
     return this.problems.sort((a, b) => a[0] - b[0] || compare(a[1], b[1]) || compare(a[2], b[2]))
   }
@@ -472,7 +472,7 @@ class TextExtractor {
   buf: string[] = []
 
   flush(): void {
-    const text = this.buf.join('').split(SPACES).filter(Boolean).join(' ')
+    const text = this.buf.join("").split(SPACES).filter(Boolean).join(" ")
     if (text) this.lines.push(text)
     this.buf = []
   }
@@ -501,11 +501,11 @@ export function check(path: string, body: string, externalStylesheets: ReadonlyS
     data: (text, line) => checker.data(text, line),
   })
   const problems = checker.finish()
-  const shown = extractText(body).join(' ')
+  const shown = extractText(body).join(" ")
   const samples = TEMPLATE_SAMPLES.filter((sample) => shown.includes(sample))
-  problems.unshift(...samples.map((sample): Problem => [1, 'template', `틀의 예시 문구가 남았다: ${sample}`]))
-  if (!body.toLowerCase().includes('<html')) problems.unshift([1, 'tag', '<html> 요소가 없다. 틀을 복사해 채운 보고서가 아니다'])
-  if (!SLUG.test(basename(path))) problems.unshift([1, 'name', `파일 이름 ${basename(path)} 이 슬러그(영문 소문자, 숫자, -)가 아니다`])
+  problems.unshift(...samples.map((sample): Problem => [1, "template", `틀의 예시 문구가 남았다: ${sample}`]))
+  if (!body.toLowerCase().includes("<html")) problems.unshift([1, "tag", "<html> 요소가 없다. 틀을 복사해 채운 보고서가 아니다"])
+  if (!SLUG.test(basename(path))) problems.unshift([1, "name", `파일 이름 ${basename(path)} 이 슬러그(영문 소문자, 숫자, -)가 아니다`])
   return problems
 }
 
@@ -524,18 +524,18 @@ export function extractText(body: string): string[] {
 
 // 줄 머리가 마크다운의 표 행, 제목, HTML 로 읽혀 korean-check 가 건너뛰지 않게 한다.
 export function mdSafe(line: string): string {
-  return '<|#'.includes(line.slice(0, 1)) && line !== '' ? `\\${line}` : line
+  return "<|#".includes(line.slice(0, 1)) && line !== "" ? `\\${line}` : line
 }
 
 function findKoreanCheck(): string | null {
-  const here = resolve(import.meta.dirname, '..')
+  const here = resolve(import.meta.dirname, "..")
   for (const base of [
-    process.env.KOREAN_CHECK ?? '',
-    join(here, '..', 'korean-check'),
-    join(here, '..', '..', 'export-only-skills', 'korean-check'),
-    join(homedir(), '.claude', 'skills', 'korean-check'),
+    process.env.KOREAN_CHECK ?? "",
+    join(here, "..", "korean-check"),
+    join(here, "..", "..", "export-only-skills", "korean-check"),
+    join(homedir(), ".claude", "skills", "korean-check"),
   ]) {
-    const script = join(base, 'scripts', 'check.ts')
+    const script = join(base, "scripts", "check.ts")
     if (base && existsSync(script) && statSync(script).isFile()) return script
   }
   return null
@@ -544,19 +544,19 @@ function findKoreanCheck(): string | null {
 function korean(path: string, shown: string): number {
   const checkTs = findKoreanCheck()
   if (!checkTs) {
-    write(2, 'check-report: korean-check 를 찾지 못했다. KOREAN_CHECK 로 그 스킬 경로를 준다\n')
+    write(2, "check-report: korean-check 를 찾지 못했다. KOREAN_CHECK 로 그 스킬 경로를 준다\n")
     return 2
   }
-  const dir = mkdtempSync(join(tmpdir(), 'check-report-'))
+  const dir = mkdtempSync(join(tmpdir(), "check-report-"))
   try {
-    const stem = basename(path).replace(/(?<=.)\.[^.]*$/, '')
+    const stem = basename(path).replace(/(?<=.)\.[^.]*$/, "")
     const md = join(dir, `${stem}.md`)
-    writeFileSync(md, `${extractText(pyReadText(path)).map(mdSafe).join('\n')}\n`)
-    const result = spawnSync(process.execPath, [checkTs, md], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+    writeFileSync(md, `${extractText(pyReadText(path)).map(mdSafe).join("\n")}\n`)
+    const result = spawnSync(process.execPath, [checkTs, md], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 })
     // 임시 파일 이름 대신 보고서 이름으로 알린다. 줄 번호는 --text 출력의 줄이다
-    write(1, (result.stdout ?? '').replaceAll(md, `${shown} (--text 줄)`))
-    write(2, result.stderr ?? '')
-    if (result.status === 0) write(1, '다음 단계: korean-check 의 references/review-axes.md 로 의미를 직접 점검한다.\n')
+    write(1, (result.stdout ?? "").replaceAll(md, `${shown} (--text 줄)`))
+    write(2, result.stderr ?? "")
+    if (result.status === 0) write(1, "다음 단계: korean-check 의 references/review-axes.md 로 의미를 직접 점검한다.\n")
     return result.status ?? 1
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -565,14 +565,14 @@ function korean(path: string, shown: string): number {
 
 // pathlib.Path 로 쓴 경로의 글자. 앞의 ./ 와 겹친 /, 끝의 / 를 정리한다
 function pyPath(path: string): string {
-  const parts = path.split('/').filter((part) => part !== '' && part !== '.')
-  return (path.startsWith('/') ? '/' : '') + (parts.join('/') || (path.startsWith('/') ? '' : '.'))
+  const parts = path.split("/").filter((part) => part !== "" && part !== ".")
+  return (path.startsWith("/") ? "/" : "") + (parts.join("/") || (path.startsWith("/") ? "" : "."))
 }
 
 export function main(argv: string[]): number {
-  const mode = argv[0] === '--text' || argv[0] === '--korean' ? argv[0] : ''
+  const mode = argv[0] === "--text" || argv[0] === "--korean" ? argv[0] : ""
   const args = mode ? argv.slice(1) : argv
-  if (args.length !== 1 || args[0].startsWith('-')) {
+  if (args.length !== 1 || args[0].startsWith("-")) {
     write(2, USAGE)
     return 2
   }
@@ -581,11 +581,11 @@ export function main(argv: string[]): number {
     write(2, `check-report: 파일이 없다: ${shown}\n`)
     return 2
   }
-  if (mode === '--text') {
+  if (mode === "--text") {
     for (const line of extractText(pyReadText(args[0]))) write(1, `${mdSafe(line)}\n`)
     return 0
   }
-  if (mode === '--korean') return korean(args[0], shown)
+  if (mode === "--korean") return korean(args[0], shown)
   const problems = check(args[0], pyReadText(args[0]), readExternalStylesheets())
   for (const [line, kind, msg] of problems) write(1, `${shown}:${line}: ${kind}: ${msg}\n`)
   if (problems.length) {

@@ -13,13 +13,13 @@
 // 큐가 넘김을 보는 때(머리 주석의 「넘김」, merge_queue.ts): 차례 PR 의 체크를 기다리는 동안(checks.ts 의 waitChecks)만 본다.
 //   기다리지 않는 큐에 PR 을 덧붙이면 큐 순서와 묶음을 다시 맞춰야 한다(ADR-020 의 「도는 큐에 넘긴 PR」 예외).
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { isObject } from '../../core/json.ts'
-import { alive } from '../../lib/process.ts'
-import type { StepState } from './model.ts'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { isObject } from "../../core/json.ts"
+import { alive } from "../../lib/process.ts"
+import type { StepState } from "./model.ts"
 
-export type JoinStatus = 'pending' | 'merged' | 'declined' | 'held'
+export type JoinStatus = "pending" | "merged" | "declined" | "held"
 
 export type JoinEntry = {
   pr: number
@@ -33,12 +33,12 @@ export type JoinEntry = {
   reason?: string
 }
 
-export const JOIN_DIR_ENV = 'ORCH_QUEUE_JOIN_DIR'
+export const JOIN_DIR_ENV = "ORCH_QUEUE_JOIN_DIR"
 
-const STATUSES: readonly JoinStatus[] = ['pending', 'merged', 'declined', 'held']
+const STATUSES: readonly JoinStatus[] = ["pending", "merged", "declined", "held"]
 
 export function joinDir(stateDir: string, wrapperPid: number): string {
-  return join(stateDir, 'queue-join', String(wrapperPid))
+  return join(stateDir, "queue-join", String(wrapperPid))
 }
 
 export function joinFile(dir: string, pr: number | string): string {
@@ -48,23 +48,23 @@ export function joinFile(dir: string, pr: number | string): string {
 function parseEntry(value: unknown): JoinEntry | null {
   if (!isObject(value)) return null
   const { pr, item, head, run, last, pid, at, status, reason } = value
-  if (!Number.isInteger(pr) || !Number.isInteger(pid) || typeof item !== 'string' || typeof head !== 'string') return null
-  if (typeof run !== 'string' || typeof at !== 'string' || typeof last !== 'boolean') return null
+  if (!Number.isInteger(pr) || !Number.isInteger(pid) || typeof item !== "string" || typeof head !== "string") return null
+  if (typeof run !== "string" || typeof at !== "string" || typeof last !== "boolean") return null
   if (!STATUSES.includes(status as JoinStatus)) return null
-  return { pr: pr as number, item, head, run, last, pid: pid as number, at, status: status as JoinStatus, ...(typeof reason === 'string' ? { reason } : {}) }
+  return { pr: pr as number, item, head, run, last, pid: pid as number, at, status: status as JoinStatus, ...(typeof reason === "string" ? { reason } : {}) }
 }
 
 // 없거나 깨졌으면 null 이다
 export function readJoin(file: string): JoinEntry | null {
   try {
-    return parseEntry(JSON.parse(readFileSync(file, 'utf8')))
+    return parseEntry(JSON.parse(readFileSync(file, "utf8")))
   } catch {
     return null
   }
 }
 
 export function writeJoin(file: string, entry: JoinEntry): void {
-  mkdirSync(join(file, '..'), { recursive: true })
+  mkdirSync(join(file, ".."), { recursive: true })
   const temporary = `${file}.${process.pid}.tmp`
   writeFileSync(temporary, `${JSON.stringify(entry)}\n`)
   renameSync(temporary, file)
@@ -74,14 +74,14 @@ export function writeJoin(file: string, entry: JoinEntry): void {
 // --stop-on-hold 는 앞지르지 않고, --up-to-date-when always 는 앞질러 머지하면 차례 PR 이 다시 뒤처져 update-branch 와 CI 를 한 번 더 한다
 export function joinable(state: StepState): boolean {
   const o = state.o
-  return state.joinDir !== '' && o.continueOnHold && (!o.upToDate || o.upToDateWhen === 'overlap') && !state.rechecking
+  return state.joinDir !== "" && o.continueOnHold && (!o.upToDate || o.upToDateWhen === "overlap") && !state.rechecking
 }
 
 // 이 큐의 Run(정리 인자의 --run). 없으면 빈 문자열이다
 export function queueRun(state: StepState): string {
   const args = state.o.sweepArgs
-  const at = args.lastIndexOf('--run')
-  return at >= 0 && at + 1 < args.length ? args[at + 1] : ''
+  const at = args.lastIndexOf("--run")
+  return at >= 0 && at + 1 < args.length ? args[at + 1] : ""
 }
 
 // 아직 보지 않은 기다리는 넘김. 번호 순서다
@@ -97,22 +97,22 @@ export function pendingJoins(state: StepState): JoinEntry[] {
   for (const name of names) {
     if (!/^\d+\.json$/.test(name)) continue
     const entry = readJoin(join(state.joinDir, name))
-    if (entry && entry.status === 'pending' && !state.joinSeen.has(entry.pr)) found.push(entry)
+    if (entry && entry.status === "pending" && !state.joinSeen.has(entry.pr)) found.push(entry)
   }
   return found.sort((a, b) => a.pr - b.pr)
 }
 
 // 받지 않을 이유. 받으면 null 이다. 큐가 이미 든 PR 이나 다른 Run 의 PR, 실행권을 쥔 쪽이 죽은 PR 은 받지 않는다
 export function refuseJoin(state: StepState, entry: JoinEntry): string | null {
-  if (state.o.items.some((item) => item.split(':')[0] === String(entry.pr))) return '이미 이 큐에 든 PR 이다'
+  if (state.o.items.some((item) => item.split(":")[0] === String(entry.pr))) return "이미 이 큐에 든 PR 이다"
   const run = queueRun(state)
-  if (!run || run !== entry.run) return `큐의 Run(${run || '없음'}) 과 넘긴 PR 의 Run(${entry.run}) 이 다르다`
+  if (!run || run !== entry.run) return `큐의 Run(${run || "없음"}) 과 넘긴 PR 의 Run(${entry.run}) 이 다르다`
   if (!alive(entry.pid)) return `넘긴 프로세스(pid ${entry.pid}) 가 끝났다`
   return null
 }
 
 // 결과를 적는다. 쓰지 못하면 경고를 내고 넘긴 쪽은 큐가 끝날 때 끝난다
-export function settleJoin(state: StepState, entry: JoinEntry, status: Exclude<JoinStatus, 'pending'>, reason?: string): void {
+export function settleJoin(state: StepState, entry: JoinEntry, status: Exclude<JoinStatus, "pending">, reason?: string): void {
   state.joinSeen.add(entry.pr)
   try {
     writeJoin(joinFile(state.joinDir, entry.pr), { ...entry, status, ...(reason ? { reason } : {}) })
@@ -125,5 +125,5 @@ export function settleJoin(state: StepState, entry: JoinEntry, status: Exclude<J
 export function closeJoins(state: StepState, reason: string): void {
   if (!state.joinDir) return
   state.joinSeen.clear()
-  for (const entry of pendingJoins(state)) settleJoin(state, entry, 'declined', reason)
+  for (const entry of pendingJoins(state)) settleJoin(state, entry, "declined", reason)
 }

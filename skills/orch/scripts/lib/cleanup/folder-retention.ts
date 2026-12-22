@@ -29,15 +29,15 @@
 //     발표 자료나 보고서는 아직 쓰는 중일 수 있다(2026-12-07 doing 항목의 previews/<항목 id>/ 가 승인 카드가 닫힌 뒤 옮겨졌다)
 // 폴더는 안의 가장 늦은 수정 시각으로 본다. 심볼릭 링크와 파일·폴더가 아닌 것은 건드리지 않는다.
 
-import { DEFAULT_FOLDER_DAYS } from '../../core/config-keys.ts'
-import { cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
-import { basename, dirname, join, resolve, sep } from 'node:path'
-import { applyExpire, pressExpired } from '../../core/approvals.ts'
-import type { Approval } from '../../core/approvals.ts'
-import { updateApprovals } from '../board/approvals.ts'
-import { realPath } from '../fs.ts'
+import { DEFAULT_FOLDER_DAYS } from "../../core/config-keys.ts"
+import { cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs"
+import { basename, dirname, join, resolve, sep } from "node:path"
+import { applyExpire, pressExpired } from "../../core/approvals.ts"
+import type { Approval } from "../../core/approvals.ts"
+import { updateApprovals } from "../board/approvals.ts"
+import { realPath } from "../fs.ts"
 
-export type RetentionReason = 'pr-closed' | 'stale' | 'nonconforming' | 'data-stale' | 'approval-closed' | 'preview-stale'
+export type RetentionReason = "pr-closed" | "stale" | "nonconforming" | "data-stale" | "approval-closed" | "preview-stale"
 export type RetentionCandidate = { path: string; rel: string; reason: RetentionReason; pr: number | null }
 export type HandoffHost = {
   now: number
@@ -77,10 +77,10 @@ const DAY_MS = 86_400_000
 const PR_DIR = /^pr-([1-9]\d*)$/
 const PR_NUMBER = /(?:^|[^a-z0-9])pr-([1-9]\d*)(?![0-9])/i
 
-function kind(path: string): 'file' | 'dir' | null {
+function kind(path: string): "file" | "dir" | null {
   try {
     const stat = lstatSync(path)
-    return stat.isFile() ? 'file' : stat.isDirectory() ? 'dir' : null
+    return stat.isFile() ? "file" : stat.isDirectory() ? "dir" : null
   } catch {
     return null
   }
@@ -113,7 +113,7 @@ export function prNumberOf(name: string): number | null {
 }
 
 export function handoffCandidates(dir: string, host: HandoffHost): RetentionCandidate[] {
-  if (kind(dir) !== 'dir') return []
+  if (kind(dir) !== "dir") return []
   const cutoff = host.now - host.days * DAY_MS
   const stale = (path: string) => newestMtime(path) < cutoff
   const found: RetentionCandidate[] = []
@@ -124,48 +124,48 @@ export function handoffCandidates(dir: string, host: HandoffHost): RetentionCand
     const path = join(dir, name)
     const type = kind(path)
     if (!type) continue
-    if (name === 'pending' && type === 'dir') {
+    if (name === "pending" && type === "dir") {
       if (!host.worktrees) continue
       for (const child of list(path)) {
         const entry = join(path, child)
-        if (kind(entry) && !host.worktrees.has(child) && stale(entry)) found.push({ path: entry, rel: `pending/${child}`, reason: 'stale', pr: null })
+        if (kind(entry) && !host.worktrees.has(child) && stale(entry)) found.push({ path: entry, rel: `pending/${child}`, reason: "stale", pr: null })
       }
       continue
     }
-    const exact = type === 'dir' ? PR_DIR.exec(name) : null
+    const exact = type === "dir" ? PR_DIR.exec(name) : null
     const pr = exact ? Number(exact[1]) : prNumberOf(name)
     if (pr !== null) owned.push({ path, name, pr, conforming: exact !== null })
-    else if (stale(path)) found.push({ path, rel: name, reason: 'nonconforming', pr: null })
+    else if (stale(path)) found.push({ path, rel: name, reason: "nonconforming", pr: null })
   }
 
   if (owned.length) {
     const states = host.prStates([...new Set(owned.map(({ pr }) => pr))])
     for (const { path, name, pr, conforming } of owned) {
       const state = states.get(pr)
-      if (state === 'MERGED' || state === 'CLOSED') found.push({ path, rel: name, reason: 'pr-closed', pr })
-      else if (!conforming && stale(path)) found.push({ path, rel: name, reason: 'nonconforming', pr })
+      if (state === "MERGED" || state === "CLOSED") found.push({ path, rel: name, reason: "pr-closed", pr })
+      else if (!conforming && stale(path)) found.push({ path, rel: name, reason: "nonconforming", pr })
     }
   }
   return found.sort((a, b) => a.rel.localeCompare(b.rel))
 }
 
 export function dataCandidates(dir: string, host: DataHost): RetentionCandidate[] {
-  if (kind(dir) !== 'dir') return []
+  if (kind(dir) !== "dir") return []
   const cutoff = host.now - host.days * DAY_MS
   const found: RetentionCandidate[] = []
   for (const name of list(dir)) {
     const path = join(dir, name)
     const type = kind(path)
-    if (type === 'dir') {
-      if (host.protectedNames && !host.protectedNames.has(name) && newestMtime(path) < cutoff) found.push({ path, rel: name, reason: 'data-stale', pr: null })
-    } else if (type === 'file' && newestMtime(path) < cutoff) {
-      found.push({ path, rel: name, reason: 'nonconforming', pr: null })
+    if (type === "dir") {
+      if (host.protectedNames && !host.protectedNames.has(name) && newestMtime(path) < cutoff) found.push({ path, rel: name, reason: "data-stale", pr: null })
+    } else if (type === "file" && newestMtime(path) < cutoff) {
+      found.push({ path, rel: name, reason: "nonconforming", pr: null })
     }
   }
   return found
 }
 
-const CLOSED = new Set<Approval['state']>(['used', 'cancelled', 'replaced'])
+const CLOSED = new Set<Approval["state"]>(["used", "cancelled", "replaced"])
 
 // 카드가 닫힌 뒤 미리보기를 옮기기까지 기다리는 시간. 확인(approval check)을 통과한 코디네이터가 그 폴더의 본문으로 등록할 시간이다
 export const PREVIEW_GRACE_MS = 30 * 60_000
@@ -190,21 +190,21 @@ function previewNames(dir: string, path: string): Map<string, boolean> {
   return names
 }
 
-type Hold = 'hold' | 'closed'
+type Hold = "hold" | "closed"
 
 // 카드가 그 미리보기를 지키는지(머리 주석의 previews/ 1). 닫힌 시각이 없거나 읽지 못하는 닫힌 카드는 지킨다
 function holdOf(entry: Approval, host: PreviewHost): Hold {
-  if (pressExpired(entry, host.now, host.folderDays)) return 'closed'
-  if (!CLOSED.has(entry.state) || !entry.closedAt) return 'hold'
+  if (pressExpired(entry, host.now, host.folderDays)) return "closed"
+  if (!CLOSED.has(entry.state) || !entry.closedAt) return "hold"
   const closedAt = Date.parse(entry.closedAt)
-  return !Number.isFinite(closedAt) || host.now - closedAt < host.graceMs ? 'hold' : 'closed'
+  return !Number.isFinite(closedAt) || host.now - closedAt < host.graceMs ? "hold" : "closed"
 }
 
 // 사용 중인 미리보기 파일이 들어 있는 data/ 직계 폴더 이름을 모은다
 export function heldDataFolderNames(dir: string, entries: readonly Approval[], host: PreviewHost): Set<string> {
   const held = new Set<string>()
   for (const entry of entries) {
-    if (!entry.preview || holdOf(entry, host) !== 'hold') continue
+    if (!entry.preview || holdOf(entry, host) !== "hold") continue
     for (const [name, nested] of previewNames(dir, entry.preview.path)) {
       if (nested) held.add(name)
     }
@@ -217,9 +217,9 @@ export function heldDataFolderNames(dir: string, entries: readonly Approval[], h
 export function keepNames(dir: string): Set<string> {
   let text: string
   try {
-    text = readFileSync(join(dir, '.keep'), 'utf8')
+    text = readFileSync(join(dir, ".keep"), "utf8")
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return new Set()
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return new Set()
     throw e
   }
   return new Set(
@@ -243,19 +243,19 @@ export function previewCandidates(dir: string, entries: readonly Approval[], sta
     // 공유 승인 파일에서는 이 저장소 previews 안의 미리보기를 가진 카드만 이 저장소의 보존 기간으로 닫는다
     if (entry.preview && pressExpired(entry, host.now, host.folderDays) && (names.size > 0 || !host.sharedApprovals)) expired.push({ entry, names: [...names.keys()] })
     for (const [name, nested] of names) {
-      if (hold === 'hold') held.add(name)
+      if (hold === "hold") held.add(name)
       else if (nested) closed.add(name)
     }
   }
   const result: PreviewResult = { candidates: [], live: [], expired }
-  if (statuses === null || (kind(dir) !== 'dir' && kind(realPath(dir)) !== 'dir')) return result
+  if (statuses === null || (kind(dir) !== "dir" && kind(realPath(dir)) !== "dir")) return result
   const cutoff = host.now - host.folderDays * DAY_MS
   for (const name of list(dir)) {
-    if (name === '.keep' || held.has(name) || keep.has(name)) continue
+    if (name === ".keep" || held.has(name) || keep.has(name)) continue
     const path = join(dir, name)
     const type = kind(path)
     if (!type) continue
-    const reason = closed.has(name) && type === 'dir' ? 'approval-closed' : newestMtime(path) < cutoff ? 'preview-stale' : null
+    const reason = closed.has(name) && type === "dir" ? "approval-closed" : newestMtime(path) < cutoff ? "preview-stale" : null
     if (!reason) continue
     const id = liveItemOf(name, statuses)
     if (id !== null) result.live.push({ path, rel: name, id, status: statuses.get(id) })
@@ -271,7 +271,7 @@ export function previewCandidates(dir: string, entries: readonly Approval[], sta
 export function expireApprovals(repo: string, expired: readonly ExpiredCard[], failed: ReadonlySet<string>, days: number, apply: boolean, log: (line: string) => void): void {
   const targets = expired.filter(({ names }) => !names.some((name) => failed.has(name))).map(({ entry }) => entry)
   if (!targets.length) return
-  const line = (entry: Approval) => log(`APPROVAL-EXPIRED ${entry.id} ${entry.run} ${entry.title.replace(/\s+/g, ' ').trim()}`)
+  const line = (entry: Approval) => log(`APPROVAL-EXPIRED ${entry.id} ${entry.run} ${entry.title.replace(/\s+/g, " ").trim()}`)
   if (!apply) {
     targets.forEach(line)
     return
@@ -283,7 +283,7 @@ export function expireApprovals(repo: string, expired: readonly ExpiredCard[], f
       return { file: next.file, result: next.expired }
     }).forEach(line)
   } catch (e) {
-    log(`승인 카드를 닫지 못했다: ${(e as Error).message.replace(/\s+/g, ' ')}`)
+    log(`승인 카드를 닫지 못했다: ${(e as Error).message.replace(/\s+/g, " ")}`)
   }
 }
 
@@ -293,7 +293,7 @@ export function expireApprovals(repo: string, expired: readonly ExpiredCard[], f
 // 이름이 어느 항목과도 맞지 않으면 null 이다. 그때는 다른 판정이 옮길지 정한다
 export function liveItemOf(name: string, statuses: ReadonlyMap<unknown, unknown>): string | null {
   for (const [id, status] of statuses) {
-    if (typeof id !== 'string' || !id || status === 'done') continue
+    if (typeof id !== "string" || !id || status === "done") continue
     if (name === id || (name.startsWith(id) && /^[-._]/.test(name.slice(id.length)))) return id
   }
   return null
@@ -317,7 +317,7 @@ export function moveRetained(candidate: RetentionCandidate, trash: string, folde
   try {
     renameSync(candidate.path, target)
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e
+    if ((e as NodeJS.ErrnoException).code !== "EXDEV") throw e
     cpSync(candidate.path, target, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true })
     rmSync(candidate.path, { recursive: true })
   }
@@ -326,15 +326,15 @@ export function moveRetained(candidate: RetentionCandidate, trash: string, folde
 
 export function reasonText(candidate: RetentionCandidate, days: number): string {
   switch (candidate.reason) {
-    case 'pr-closed':
+    case "pr-closed":
       return `PR #${candidate.pr} 이 머지되거나 닫혔다`
-    case 'stale':
+    case "stale":
       return `그 워크트리가 없고 ${days}일 넘게 바뀌지 않았다`
-    case 'data-stale':
+    case "data-stale":
       return `보호 대상이 아니고 ${days}일 넘게 바뀌지 않았다`
-    case 'approval-closed':
-      return '그 폴더를 가리키는 승인 카드가 모두 쓰였거나 닫혔다'
-    case 'preview-stale':
+    case "approval-closed":
+      return "그 폴더를 가리키는 승인 카드가 모두 쓰였거나 닫혔다"
+    case "preview-stale":
       return `그 미리보기를 지키는 승인 카드가 없고 ${days}일 넘게 바뀌지 않았다`
     default:
       return `정한 이름 꼴 밖이고 ${days}일 넘게 바뀌지 않았다`

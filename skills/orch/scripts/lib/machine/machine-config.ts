@@ -8,11 +8,11 @@
 // machine.session_keep_days 는 sessionKeepDays() 로, machine.disk_free_gb 는 diskFreeGb() 로 읽는다.
 // 그 두 키는 절이 틀리면 ConfigError 를 그대로 던진다. unattended() 의 거짓 폴백을 따르지 않는다.
 
-import { existsSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
-import { ConfigError } from '../../core/config.ts'
-import { machineDistribute, type MachineDistribute } from '../../core/distribute.ts'
+import { existsSync, readFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { ConfigError } from "../../core/config.ts"
+import { machineDistribute, type MachineDistribute } from "../../core/distribute.ts"
 import {
   capacityPairProblem,
   DEFAULT_DISK_FREE_GB,
@@ -23,16 +23,16 @@ import {
   DEFAULT_WORKER_MAX,
   machineSectionProblems,
   machineValueProblems,
-} from '../../core/machine-config.ts'
-import { isObject } from '../../core/json.ts'
+} from "../../core/machine-config.ts"
+import { isObject } from "../../core/json.ts"
 
 export function machineConfigPath(): string {
-  return process.env.ORCH_MACHINE_CONFIG || join(homedir(), '.config', 'orch', 'config.json')
+  return process.env.ORCH_MACHINE_CONFIG || join(homedir(), ".config", "orch", "config.json")
 }
 
 function parse(file: string): unknown {
   try {
-    return JSON.parse(readFileSync(file, 'utf8'))
+    return JSON.parse(readFileSync(file, "utf8"))
   } catch (e) {
     throw new ConfigError(`머신 설정을 읽지 못했다: ${file}: ${(e as Error).message}`)
   }
@@ -42,7 +42,7 @@ export function loadMachineConfig(file = machineConfigPath()): Record<string, Re
   if (!existsSync(file)) return {}
   const parsed = parse(file)
   const problems = machineValueProblems(parsed)
-  if (problems.length > 0) throw new ConfigError(`머신 설정 ${file} 이 틀렸다: ${problems.join('; ')}`)
+  if (problems.length > 0) throw new ConfigError(`머신 설정 ${file} 이 틀렸다: ${problems.join("; ")}`)
   return parsed as Record<string, Record<string, unknown>>
 }
 
@@ -51,43 +51,43 @@ export function loadMachineSection(section: string, file = machineConfigPath()):
   if (!existsSync(file)) return undefined
   const parsed = parse(file)
   const problems = machineSectionProblems(parsed, section)
-  if (problems.length > 0) throw new ConfigError(`머신 설정 ${file} 이 틀렸다: ${problems.join('; ')}`)
+  if (problems.length > 0) throw new ConfigError(`머신 설정 ${file} 이 틀렸다: ${problems.join("; ")}`)
   return (parsed as Record<string, unknown>)[section]
 }
 
 // 머신 설정의 분배 절. 틀리면 ConfigError 를 던진다. 부르는 쪽(lib/distribution/distribute.ts)이 그 절만 쓰지 않고 이유를 알린다
 export function distributeSettings(): MachineDistribute {
-  return machineDistribute(loadMachineSection('distribute'))
+  return machineDistribute(loadMachineSection("distribute"))
 }
 
 function capacity(key: string, fallback: number): number {
-  const body = loadMachineSection('capacity')
+  const body = loadMachineSection("capacity")
   const value = isObject(body) ? body[key] : undefined
-  return typeof value === 'number' ? value : fallback
+  return typeof value === "number" ? value : fallback
 }
 
 export function slotMax(): number {
-  return capacity('slot_max', DEFAULT_SLOT_MAX)
+  return capacity("slot_max", DEFAULT_SLOT_MAX)
 }
 
 // 이 머신이 사람 없는 원격 인스턴스인지. machine 절이 틀리면 그 절만 쓰지 않아 거짓이다(doctor 가 INVALID-CONFIG 로 알린다)
 // 대화 기록 보관 일수. 키가 없으면 기본 일수다. JSON false 면 지우지 않는다. 절이 틀리면 ConfigError 를 던진다
 export function sessionKeepDays(): number | false {
-  const body = loadMachineSection('machine')
-  if (!isObject(body) || !Object.hasOwn(body, 'session_keep_days')) return DEFAULT_SESSION_KEEP_DAYS
+  const body = loadMachineSection("machine")
+  if (!isObject(body) || !Object.hasOwn(body, "session_keep_days")) return DEFAULT_SESSION_KEEP_DAYS
   return body.session_keep_days as number | false
 }
 
 // 홈 폴더 여유 알림 기준(GB). 키가 없으면 기본 GB 다. 0 이면 알림이 나가지 않는다. 절이 틀리면 ConfigError 를 던진다
 export function diskFreeGb(): number {
-  const body = loadMachineSection('machine')
-  if (!isObject(body) || !Object.hasOwn(body, 'disk_free_gb')) return DEFAULT_DISK_FREE_GB
+  const body = loadMachineSection("machine")
+  if (!isObject(body) || !Object.hasOwn(body, "disk_free_gb")) return DEFAULT_DISK_FREE_GB
   return body.disk_free_gb as number
 }
 
 export function unattended(): boolean {
   try {
-    const body = loadMachineSection('machine')
+    const body = loadMachineSection("machine")
     return isObject(body) && body.unattended === true
   } catch (e) {
     if (e instanceof ConfigError) return false
@@ -97,18 +97,18 @@ export function unattended(): boolean {
 
 // 설정에 값이 있으면 그 값이다. 없으면 사람이 없는 인스턴스는 DEFAULT_UNATTENDED_WORKER_MAX, 그 밖은 DEFAULT_WORKER_MAX 다
 export function workerMax(): number {
-  return capacity('worker_max', unattended() ? DEFAULT_UNATTENDED_WORKER_MAX : DEFAULT_WORKER_MAX)
+  return capacity("worker_max", unattended() ? DEFAULT_UNATTENDED_WORKER_MAX : DEFAULT_WORKER_MAX)
 }
 
 // 맥 전체 worker 수를 늘린 뒤 다음 증원까지 기다리는 초
 export function growIntervalSec(): number {
-  return capacity('grow_interval_sec', DEFAULT_GROW_INTERVAL_SEC)
+  return capacity("grow_interval_sec", DEFAULT_GROW_INTERVAL_SEC)
 }
 
 // 머신 설정의 CPU 여유 기준. 없으면 undefined 다. 파일이 틀렸거나 닫힘이 열림 이상이면 ConfigError 를 던진다
 export function cpuLimits(): { open: number | undefined; close: number | undefined } {
-  const open = capacity('open_cpu', Number.NaN)
-  const close = capacity('close_cpu', Number.NaN)
+  const open = capacity("open_cpu", Number.NaN)
+  const close = capacity("close_cpu", Number.NaN)
   const pair = capacityPairProblem(Number.isNaN(open) ? undefined : open, Number.isNaN(close) ? undefined : close)
   if (pair) throw new ConfigError(`머신 설정 ${machineConfigPath()} 이 틀렸다: ${pair}`)
   return { open: Number.isNaN(open) ? undefined : open, close: Number.isNaN(close) ? undefined : close }

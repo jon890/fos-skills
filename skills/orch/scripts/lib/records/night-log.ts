@@ -15,19 +15,19 @@
 //   records         기록 날짜마다 { summary: 요약 id 또는 null, asks: { <항목 해시>: <결정 항목 또는 옛 질문 카드 id> } }
 //   같은 이름 옆 .lock(withFileLock)을 잡고 임시 파일을 쓴 뒤 이름을 바꾼다. 훅과 루프 단계는 알린 날짜 칸만 바꾼다.
 //   진행 표시는 사람 없는 원격 인스턴스에서는 쓰지 않는다(instance-distribution 설계 DECISION29).
-import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { withFileLock } from '../../../../../modules/file-lock.ts'
-import { isObject } from '../../core/json.ts'
-import { pathOf } from '../paths.ts'
+import { createHash } from "node:crypto"
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { withFileLock } from "../../../../../modules/file-lock.ts"
+import { isObject } from "../../core/json.ts"
+import { pathOf } from "../paths.ts"
 
-export const NIGHT_TIME_ZONE = 'Asia/Seoul'
+export const NIGHT_TIME_ZONE = "Asia/Seoul"
 export const NIGHT_BOUNDARY_HOUR = 6
-export const SECTIONS = { decided: '대신 정한 결정', handled: '처리한 알림과 막힘', ask: '아침에 물을 것' } as const
+export const SECTIONS = { decided: "대신 정한 결정", handled: "처리한 알림과 막힘", ask: "아침에 물을 것" } as const
 export type Section = keyof typeof SECTIONS
-export const SECTION_ORDER: readonly Section[] = ['decided', 'handled', 'ask']
-const TITLE = '밤사이 기록'
+export const SECTION_ORDER: readonly Section[] = ["decided", "handled", "ask"]
+const TITLE = "밤사이 기록"
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const FILE_RE = /^(\d{4}-\d{2}-\d{2})\.md$/
 const ITEM_RE = /^- ([01]\d|2[0-3]):([0-5]\d) (\S.*)$/
@@ -36,14 +36,14 @@ export type Item = { time: string; text: string }
 export type NightRecord = { date: string } & Record<Section, Item[]>
 export type Parsed = { ok: true; record: NightRecord } | { ok: false; reason: string }
 
-const seoul = new Intl.DateTimeFormat('en-CA', {
+const seoul = new Intl.DateTimeFormat("en-CA", {
   timeZone: NIGHT_TIME_ZONE,
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
 })
 
 function seoulParts(at: Date): { date: string; time: string } {
@@ -67,7 +67,7 @@ export function recordDue(date: string, now: Date): boolean {
 }
 
 export function nightDir(repo: string): string {
-  return pathOf('night-log', repo)
+  return pathOf("night-log", repo)
 }
 
 export function recordPath(repo: string, date: string): string {
@@ -80,13 +80,13 @@ export function emptyRecord(date: string): NightRecord {
 }
 
 export function parseRecord(source: string, date: string): Parsed {
-  const lines = source.split('\n')
+  const lines = source.split("\n")
   const record = emptyRecord(date)
   let section: Section | null = null
   let next = 0
   let titled = false
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].replace(/\r$/, '')
+    const line = lines[i].replace(/\r$/, "")
     const at = `${i + 1}번 줄`
     if (!line.trim()) continue
     if (!titled) {
@@ -94,7 +94,7 @@ export function parseRecord(source: string, date: string): Parsed {
       titled = true
       continue
     }
-    if (line.startsWith('#')) {
+    if (line.startsWith("#")) {
       const expected = SECTION_ORDER[next]
       if (!expected) return { ok: false, reason: `${at}: 세 절 뒤에 제목이 더 있다` }
       if (line !== `## ${SECTIONS[expected]}`) return { ok: false, reason: `${at}: "## ${SECTIONS[expected]}" 절이 올 자리다` }
@@ -107,19 +107,19 @@ export function parseRecord(source: string, date: string): Parsed {
     if (!m) return { ok: false, reason: `${at}: "- HH:MM <글>" 한 줄 항목이 아니다` }
     record[section].push({ time: `${m[1]}:${m[2]}`, text: m[3] })
   }
-  if (!titled) return { ok: false, reason: '제목 줄이 없다' }
+  if (!titled) return { ok: false, reason: "제목 줄이 없다" }
   if (next < SECTION_ORDER.length) return { ok: false, reason: `"## ${SECTIONS[SECTION_ORDER[next]]}" 절이 없다` }
   return { ok: true, record }
 }
 
 export function renderRecord(record: NightRecord): string {
-  const out = [`# ${TITLE} ${record.date}`, '']
+  const out = [`# ${TITLE} ${record.date}`, ""]
   for (const section of SECTION_ORDER) {
-    out.push(`## ${SECTIONS[section]}`, '')
+    out.push(`## ${SECTIONS[section]}`, "")
     for (const item of record[section]) out.push(`- ${item.time} ${item.text}`)
-    if (record[section].length) out.push('')
+    if (record[section].length) out.push("")
   }
-  return out.join('\n')
+  return out.join("\n")
 }
 
 export function itemLine(item: Item): string {
@@ -127,11 +127,11 @@ export function itemLine(item: Item): string {
 }
 
 export function hash12(text: string): string {
-  return createHash('sha256').update(text).digest('hex').slice(0, 12)
+  return createHash("sha256").update(text).digest("hex").slice(0, 12)
 }
 
 export function summaryId(dates: readonly string[]): string {
-  return `summary-${hash12([...dates].sort().join(','))}`
+  return `summary-${hash12([...dates].sort().join(","))}`
 }
 
 export function askKey(item: Item): string {
@@ -167,7 +167,7 @@ export type DueRecords = { ok: Array<NightRecord & { path: string }>; broken: Br
 export function readRecordFile(file: RecordFile): (NightRecord & { path: string }) | Broken {
   let source: string
   try {
-    source = readFileSync(file.path, 'utf8')
+    source = readFileSync(file.path, "utf8")
   } catch (e) {
     return { path: file.path, date: file.date, reason: `읽지 못했다(${(e as NodeJS.ErrnoException).code ?? (e as Error).message})` }
   }
@@ -181,7 +181,7 @@ export function dueRecords(repo: string, now: Date): DueRecords {
   for (const file of listRecords(repo)) {
     if (!recordDue(file.date, now)) continue
     const read = readRecordFile(file)
-    if ('reason' in read) out.broken.push(read)
+    if ("reason" in read) out.broken.push(read)
     else out.ok.push(read)
   }
   return out
@@ -200,11 +200,11 @@ export function emptyProgress(): Progress {
 }
 
 export function progressFile(repo: string): string {
-  return join(pathOf('state', repo), 'night-log.json')
+  return join(pathOf("state", repo), "night-log.json")
 }
 
 function text(value: unknown): string | null {
-  return typeof value === 'string' && value ? value : null
+  return typeof value === "string" && value ? value : null
 }
 
 // 진행 표시를 읽는다. 파일이 없으면 빈 표시다. JSON 이 깨졌으면 예외를 던진다(같은 질문을 두 번 올리지 않으려고 추측하지 않는다)
@@ -212,9 +212,9 @@ export function readProgress(repo: string): Progress {
   const file = progressFile(repo)
   let source: string
   try {
-    source = readFileSync(file, 'utf8')
+    source = readFileSync(file, "utf8")
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return emptyProgress()
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return emptyProgress()
     throw e
   }
   let body: unknown
@@ -230,14 +230,14 @@ export function readProgress(repo: string): Progress {
   const pending = body.pendingSummary
   if (isObject(pending) && Array.isArray(pending.dates)) {
     // 옛 카드 id 에서 같은 보고서 이름을 복원한다.
-    const id = text(pending.id) ?? text(pending.card)?.replace(/^night-/, '')
-    if (id && /^summary-[0-9a-f]{12}$/.test(id)) progress.pendingSummary = { dates: pending.dates.filter((d): d is string => typeof d === 'string' && DATE_RE.test(d)), id }
+    const id = text(pending.id) ?? text(pending.card)?.replace(/^night-/, "")
+    if (id && /^summary-[0-9a-f]{12}$/.test(id)) progress.pendingSummary = { dates: pending.dates.filter((d): d is string => typeof d === "string" && DATE_RE.test(d)), id }
   }
   if (isObject(body.records)) {
     for (const [date, value] of Object.entries(body.records)) {
       if (!DATE_RE.test(date) || !isObject(value)) continue
       const asks: Record<string, string> = {}
-      if (isObject(value.asks)) for (const [key, card] of Object.entries(value.asks)) if (typeof card === 'string') asks[key] = card
+      if (isObject(value.asks)) for (const [key, card] of Object.entries(value.asks)) if (typeof card === "string") asks[key] = card
       progress.records[date] = { summary: text(value.summary), asks }
     }
   }
@@ -249,7 +249,7 @@ function writeProgressFile(repo: string, progress: Progress): void {
   mkdirSync(dirname(file), { recursive: true })
   const tmp = `${file}.${process.pid}.tmp`
   try {
-    writeFileSync(tmp, JSON.stringify(progress, null, 2) + '\n')
+    writeFileSync(tmp, JSON.stringify(progress, null, 2) + "\n")
     renameSync(tmp, file)
   } finally {
     if (existsSync(tmp)) unlinkSync(tmp)

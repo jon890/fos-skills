@@ -9,25 +9,25 @@
 //     시작하면 `DASHBOARD http://127.0.0.1:<포트>/` 한 줄을 낸다.
 //     포트가 이미 쓰이면 다른 포트를 고르지 않고 `DASHBOARD-PORT-BUSY <포트>` 와 --port 안내를 내고 1 로 끝난다.
 // 종료 코드: 0 Ctrl+C 로 끔, 1 포트 사용 중이나 시작 실패, 2 사용법 오류.
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
-import { Worker } from 'node:worker_threads'
-import { readModelPrices } from '../lib/usage/model-prices.ts'
-import { mainCheckout } from '../lib/git.ts'
-import { createCoordinatorReader } from '../lib/usage/coordinator-tokens.ts'
-import { createSessionFileReader } from '../lib/usage/session-files.ts'
-import { createPrTitleReader } from '../lib/usage/dashboard-pr-titles.ts'
-import { diagnosisJson, overviewJson, PERIODS, READING, reposJson, snapshot, taskCardsJson, taskLogJson, tasksJson, tasksReading, type Context, type Period } from '../lib/usage/dashboard-data.ts'
-import { readRoutingPolicy, routingRecommendation } from '../lib/usage/routing-policy.ts'
-import type { TaskTokenRequest, TaskTokenResult } from './task-tokens.ts'
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+import { readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+import { Worker } from "node:worker_threads"
+import { readModelPrices } from "../lib/usage/model-prices.ts"
+import { mainCheckout } from "../lib/git.ts"
+import { createCoordinatorReader } from "../lib/usage/coordinator-tokens.ts"
+import { createSessionFileReader } from "../lib/usage/session-files.ts"
+import { createPrTitleReader } from "../lib/usage/dashboard-pr-titles.ts"
+import { diagnosisJson, overviewJson, PERIODS, READING, reposJson, snapshot, taskCardsJson, taskLogJson, tasksJson, tasksReading, type Context, type Period } from "../lib/usage/dashboard-data.ts"
+import { readRoutingPolicy, routingRecommendation } from "../lib/usage/routing-policy.ts"
+import type { TaskTokenRequest, TaskTokenResult } from "./task-tokens.ts"
 
-const USAGE = 'orch dashboard [--port N]'
-const PAGE = fileURLToPath(new URL('./page.html', import.meta.url))
+const USAGE = "orch dashboard [--port N]"
+const PAGE = fileURLToPath(new URL("./page.html", import.meta.url))
 const SNAPSHOT_TTL_MS = 30_000
 
-const API_PATHS = new Set(['/api/repos', '/api/overview', '/api/candidates', '/api/tasks', '/api/tasks/cards', '/api/tasks/log', '/api/diagnosis'])
+const API_PATHS = new Set(["/api/repos", "/api/overview", "/api/candidates", "/api/tasks", "/api/tasks/cards", "/api/tasks/log", "/api/diagnosis"])
 const DIAGNOSIS_READ_BUDGET_MS = 5_000
 
 type DashboardSnapshot = {
@@ -39,8 +39,8 @@ type DashboardSnapshot = {
   tokenError?: Error
 }
 
-function send(res: ServerResponse, status: number, body: string, type = 'application/json; charset=utf-8'): void {
-  res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
+function send(res: ServerResponse, status: number, body: string, type = "application/json; charset=utf-8"): void {
+  res.writeHead(status, { "content-type": type, "cache-control": "no-store", "x-content-type-options": "nosniff" })
   res.end(body)
 }
 
@@ -51,20 +51,20 @@ export function allowedHost(host: string | undefined, port: number): boolean {
 // 서버를 끄는 함수를 받는 자리. 기본은 Ctrl+C(SIGINT)와 SIGTERM 에 건다. 테스트는 받은 함수를 직접 부른다
 export type OnStop = (stop: () => void) => void
 const onSignals: OnStop = (stop) => {
-  process.once('SIGINT', stop)
-  process.once('SIGTERM', stop)
+  process.once("SIGINT", stop)
+  process.once("SIGTERM", stop)
 }
 
 export function main(argv: string[], onStop: OnStop = onSignals, currentTime = Date.now): Promise<number> | number {
   let port: number
   try {
-    const { values } = parseArgs({ args: argv, options: { port: { type: 'string' }, help: { type: 'boolean', short: 'h' } } })
+    const { values } = parseArgs({ args: argv, options: { port: { type: "string" }, help: { type: "boolean", short: "h" } } })
     if (values.help) {
       process.stdout.write(`${USAGE}\n`)
       return 0
     }
     port = values.port === undefined ? 7788 : Number(values.port)
-    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('--port 는 1~65535 정수다')
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("--port 는 1~65535 정수다")
   } catch (e) {
     process.stderr.write(`${USAGE}\n${(e as Error).message}\n`)
     return 2
@@ -80,7 +80,7 @@ export function main(argv: string[], onStop: OnStop = onSignals, currentTime = D
   const readSessionFile = createSessionFileReader()
   const readPrTitles = createPrTitleReader()
   const memo = new Map<string, { at: number; value: unknown }>()
-  const page = readFileSync(PAGE, 'utf8')
+  const page = readFileSync(PAGE, "utf8")
   let recommendationCache: { readAt: number; data: ReturnType<typeof readRoutingPolicy> } | undefined
   let cached: DashboardSnapshot | null = null
   let snapshotId = 0
@@ -90,14 +90,14 @@ export function main(argv: string[], onStop: OnStop = onSignals, currentTime = D
     if (current.tokensStarted) return
     current.tokensStarted = true
     if (!tokenWorker) {
-      const worker = new Worker(new URL('./task-tokens.ts', import.meta.url))
+      const worker = new Worker(new URL("./task-tokens.ts", import.meta.url))
       tokenWorker = worker
-      worker.on('message', ({ id, active, coordinatorTurns }: TaskTokenResult) => {
+      worker.on("message", ({ id, active, coordinatorTurns }: TaskTokenResult) => {
         if (cached?.id !== id) return
         cached.data.setActiveRecords(active)
         for (const [repo, turns] of coordinatorTurns) cached.ctx.coordinatorTurns!.set(repo, turns)
       })
-      worker.on('error', (error) => {
+      worker.on("error", (error) => {
         if (cached?.tokensStarted) cached.tokenError = error
         tokenWorker = undefined
       })
@@ -107,25 +107,25 @@ export function main(argv: string[], onStop: OnStop = onSignals, currentTime = D
   }
 
   const handle = (req: IncomingMessage, res: ServerResponse) => {
-    if (!allowedHost(req.headers.host, port)) return send(res, 403, JSON.stringify({ error: 'Host 머리가 이 맥 주소가 아니다' }))
-    if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, JSON.stringify({ error: 'GET 과 HEAD 만 받는다' }))
-    const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`)
-    if (url.pathname === '/') return send(res, 200, page, 'text/html; charset=utf-8')
-    if (!API_PATHS.has(url.pathname)) return send(res, 404, JSON.stringify({ error: '없는 경로' }))
-    const repo = url.searchParams.get('repo') || 'all'
-    const periodArg = url.searchParams.get('period') || 'this-week'
-    if (!PERIODS.includes(periodArg as Period)) return send(res, 400, JSON.stringify({ error: `period 는 ${PERIODS.join(', ')} 중 하나다` }))
+    if (!allowedHost(req.headers.host, port)) return send(res, 403, JSON.stringify({ error: "Host 머리가 이 맥 주소가 아니다" }))
+    if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, JSON.stringify({ error: "GET 과 HEAD 만 받는다" }))
+    const url = new URL(req.url ?? "/", `http://127.0.0.1:${port}`)
+    if (url.pathname === "/") return send(res, 200, page, "text/html; charset=utf-8")
+    if (!API_PATHS.has(url.pathname)) return send(res, 404, JSON.stringify({ error: "없는 경로" }))
+    const repo = url.searchParams.get("repo") || "all"
+    const periodArg = url.searchParams.get("period") || "this-week"
+    if (!PERIODS.includes(periodArg as Period)) return send(res, 400, JSON.stringify({ error: `period 는 ${PERIODS.join(", ")} 중 하나다` }))
     const period = periodArg as Period
     try {
       const now = currentTime()
-      if (url.pathname === '/api/candidates') {
+      if (url.pathname === "/api/candidates") {
         if (!recommendationCache || now - recommendationCache.readAt >= SNAPSHOT_TTL_MS) {
           recommendationCache = { readAt: now, data: readRoutingPolicy() }
         }
         const { readAt, data } = recommendationCache
-        const result = routingRecommendation(data, url.searchParams.get('row'), undefined, true)
-        res.setHeader('x-orch-read-at', new Date(readAt).toISOString())
-        return send(res, 200, JSON.stringify({ ...result, note: '하루 스냅샷은 등록 저장소의 최근 4주 기록과 같은 입력 크기 비중으로 후보를 비교해요.' }))
+        const result = routingRecommendation(data, url.searchParams.get("row"), undefined, true)
+        res.setHeader("x-orch-read-at", new Date(readAt).toISOString())
+        return send(res, 200, JSON.stringify({ ...result, note: "하루 스냅샷은 등록 저장소의 최근 4주 기록과 같은 입력 크기 비중으로 후보를 비교해요." }))
       }
       if (!cached || now - cached.ctx.now >= SNAPSHOT_TTL_MS) {
         const ctx: Context = { now, prices: readModelPrices(), home, coordinator, memo, readSessionFile, coordinatorTurns: new Map() }
@@ -134,33 +134,33 @@ export function main(argv: string[], onStop: OnStop = onSignals, currentTime = D
       }
       const { readAt, ctx, data: s } = cached
       let body: unknown
-      if (url.pathname === '/api/repos') body = reposJson(s)
-      else if (url.pathname === '/api/overview') body = overviewJson(s, ctx, repo, period)
-      else if (url.pathname === '/api/tasks') {
+      if (url.pathname === "/api/repos") body = reposJson(s)
+      else if (url.pathname === "/api/overview") body = overviewJson(s, ctx, repo, period)
+      else if (url.pathname === "/api/tasks") {
         if (cached.tokenError) throw cached.tokenError
         const groups = tasksJson(s, ctx, repo, period, 0)
-        if (req.method === 'GET') {
+        if (req.method === "GET") {
           const reading = tasksReading(groups)
           if (reading) startTaskTokens(cached)
           const readingTitles = readPrTitles(groups.flatMap(({ active, done }) => [...active, ...done]))
-          if (reading || readingTitles) res.setHeader('x-orch-tasks-reading', '1')
+          if (reading || readingTitles) res.setHeader("x-orch-tasks-reading", "1")
         }
         body = groups
-      } else if (url.pathname === '/api/tasks/cards') {
+      } else if (url.pathname === "/api/tasks/cards") {
         if (cached.tokenError) throw cached.tokenError
-        const cards = taskCardsJson(s, ctx, repo, period, url.searchParams.get('row'), 0)
-        if (req.method === 'GET') {
-          const reading = cards.active.some((task) => 'reason' in task.cost && task.cost.reason === READING)
+        const cards = taskCardsJson(s, ctx, repo, period, url.searchParams.get("row"), 0)
+        if (req.method === "GET") {
+          const reading = cards.active.some((task) => "reason" in task.cost && task.cost.reason === READING)
           if (reading) startTaskTokens(cached)
           const readingTitles = readPrTitles([...cards.active, ...cards.cards.flatMap(({ tasks }) => tasks)])
-          if (reading || readingTitles) res.setHeader('x-orch-tasks-reading', '1')
+          if (reading || readingTitles) res.setHeader("x-orch-tasks-reading", "1")
         }
         body = cards
-      } else if (url.pathname === '/api/tasks/log') body = taskLogJson(s, url.searchParams.get('repo') ?? '', url.searchParams.get('key') ?? '', ctx, req.method === 'HEAD' ? 0 : undefined)
-      else if (url.pathname === '/api/diagnosis') body = diagnosisJson(s, ctx, repo, period, Date.now() + DIAGNOSIS_READ_BUDGET_MS)
-      else return send(res, 404, JSON.stringify({ error: '없는 경로' }))
-      if (body === null) return send(res, 404, JSON.stringify({ error: '기록 없음' }))
-      res.setHeader('x-orch-read-at', new Date(readAt).toISOString())
+      } else if (url.pathname === "/api/tasks/log") body = taskLogJson(s, url.searchParams.get("repo") ?? "", url.searchParams.get("key") ?? "", ctx, req.method === "HEAD" ? 0 : undefined)
+      else if (url.pathname === "/api/diagnosis") body = diagnosisJson(s, ctx, repo, period, Date.now() + DIAGNOSIS_READ_BUDGET_MS)
+      else return send(res, 404, JSON.stringify({ error: "없는 경로" }))
+      if (body === null) return send(res, 404, JSON.stringify({ error: "기록 없음" }))
+      res.setHeader("x-orch-read-at", new Date(readAt).toISOString())
       return send(res, 200, JSON.stringify(body))
     } catch (e) {
       return send(res, 500, JSON.stringify({ error: String((e as Error).message) }))
@@ -169,12 +169,12 @@ export function main(argv: string[], onStop: OnStop = onSignals, currentTime = D
 
   const server = createServer(handle)
   return new Promise<number>((resolveCode) => {
-    server.once('error', (e: NodeJS.ErrnoException) => {
-      if (e.code === 'EADDRINUSE') process.stderr.write(`DASHBOARD-PORT-BUSY ${port}\n다른 프로그램이 포트 ${port} 를 쓴다. --port 로 다른 포트를 준다: ${USAGE}\n`)
+    server.once("error", (e: NodeJS.ErrnoException) => {
+      if (e.code === "EADDRINUSE") process.stderr.write(`DASHBOARD-PORT-BUSY ${port}\n다른 프로그램이 포트 ${port} 를 쓴다. --port 로 다른 포트를 준다: ${USAGE}\n`)
       else process.stderr.write(`DASHBOARD-FAIL ${e.message}\n`)
       resolveCode(1)
     })
-    server.listen(port, '127.0.0.1', () => {
+    server.listen(port, "127.0.0.1", () => {
       process.stdout.write(`DASHBOARD http://127.0.0.1:${port}/\n`)
       const stop = () => {
         server.close()

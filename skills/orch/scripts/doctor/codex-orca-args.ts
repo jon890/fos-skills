@@ -10,21 +10,21 @@
 //     DB 파일이 없으면 orca-data.json 의 settings 를 읽는다. agentDefaultArgs.codex 의 값이 없으면 빈 인자로 본다.
 // 파일을 읽지 못하거나 JSON 이 깨졌으면 줄을 내지 않는다. 파일은 고치지 않는다. 켜진 Orca 가 직접 고친 파일을 덮어쓸 수 있어 설정 화면에서 고치게 안내한다.
 // 종료 코드에 영향이 없는 경고다.
-import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
-import { findCodex } from './codex-version.ts'
+import { readdirSync, readFileSync, statSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import { findCodex } from "./codex-version.ts"
 
-export const HOOK_TRUST_FLAG = '--dangerously-bypass-hook-trust'
+export const HOOK_TRUST_FLAG = "--dangerously-bypass-hook-trust"
 
 export function orcaDataDir(env: NodeJS.ProcessEnv = process.env): string {
-  return env.ORCA_USER_DATA_PATH || join(homedir(), 'Library', 'Application Support', 'orca')
+  return env.ORCA_USER_DATA_PATH || join(homedir(), "Library", "Application Support", "orca")
 }
 
 function readJson(file: string): unknown {
   try {
-    return JSON.parse(readFileSync(file, 'utf8'))
+    return JSON.parse(readFileSync(file, "utf8"))
   } catch {
     return null
   }
@@ -32,10 +32,10 @@ function readJson(file: string): unknown {
 
 // 지금 쓰는 프로필 id. 모르면 null
 export function activeProfile(dataDir: string): string | null {
-  const index = readJson(join(dataDir, 'orca-profile-index.json')) as { activeProfileId?: unknown } | null
-  if (typeof index?.activeProfileId === 'string' && index.activeProfileId) return index.activeProfileId
+  const index = readJson(join(dataDir, "orca-profile-index.json")) as { activeProfileId?: unknown } | null
+  if (typeof index?.activeProfileId === "string" && index.activeProfileId) return index.activeProfileId
   try {
-    const dirs = readdirSync(join(dataDir, 'profiles')).filter((name) => statSync(join(dataDir, 'profiles', name)).isDirectory())
+    const dirs = readdirSync(join(dataDir, "profiles")).filter((name) => statSync(join(dataDir, "profiles", name)).isDirectory())
     return dirs.length === 1 ? dirs[0] : null
   } catch {
     return null
@@ -47,13 +47,13 @@ function readSqliteSettings(file: string): unknown {
   try {
     statSync(file)
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : null
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : null
   }
   try {
     const db = new DatabaseSync(file, { readOnly: true })
     try {
-      const row = db.prepare('SELECT payload FROM profile_state_documents WHERE domain = ?').get('settings')
-      return typeof row?.payload === 'string' ? JSON.parse(row.payload) : null
+      const row = db.prepare("SELECT payload FROM profile_state_documents WHERE domain = ?").get("settings")
+      return typeof row?.payload === "string" ? JSON.parse(row.payload) : null
     } finally {
       db.close()
     }
@@ -67,21 +67,21 @@ export function codexArgsLines(env: NodeJS.ProcessEnv = process.env): string[] {
   const dataDir = orcaDataDir(env)
   const profile = activeProfile(dataDir)
   if (!profile) return []
-  const dir = join(dataDir, 'profiles', profile)
-  const dbFile = join(dir, 'profile-state.db')
+  const dir = join(dataDir, "profiles", profile)
+  const dbFile = join(dir, "profile-state.db")
   const dbSettings = readSqliteSettings(dbFile)
   let file = dbFile
   let settings = dbSettings
   if (dbSettings === undefined) {
-    file = join(dir, 'orca-data.json')
+    file = join(dir, "orca-data.json")
     const legacy = readJson(file) as { settings?: unknown } | null
-    if (!legacy || typeof legacy !== 'object') return []
+    if (!legacy || typeof legacy !== "object") return []
     settings = legacy.settings
-  } else if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+  } else if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
     return []
   }
   const args = (settings as { agentDefaultArgs?: { codex?: unknown } } | null)?.agentDefaultArgs?.codex
-  const words = typeof args === 'string' ? args.split(/\s+/) : []
+  const words = typeof args === "string" ? args.split(/\s+/) : []
   if (words.includes(HOOK_TRUST_FLAG)) return []
   return [`CODEX-HOOK-TRUST-ARG-MISSING ${file}`, `  고칠 것: Orca 설정 화면의 Codex 기본 인자에 ${HOOK_TRUST_FLAG} 를 더한다. 켜진 Orca 가 파일을 덮어쓰므로 파일을 직접 고치지 않는다`]
 }

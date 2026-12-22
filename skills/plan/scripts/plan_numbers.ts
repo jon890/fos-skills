@@ -11,10 +11,10 @@
 //
 // 종료 코드: 0 성공, 2 인자 오류 또는 tasks 이력의 이름을 하나도 해석하지 못함.
 
-import { pyInt, pyLen, pySplitLines, pyStrCompare, pyStrip } from './kit/py.ts'
-import { stripChars } from './pylike.ts'
+import { pyInt, pyLen, pySplitLines, pyStrCompare, pyStrip } from "./kit/py.ts"
+import { stripChars } from "./pylike.ts"
 
-const PR_WARNING = 'PR 이력을 보지 못했다 (gh 미설치 또는 인증 실패). squash 머지 후 브랜치를 지운 번호는 빠졌을 수 있다.'
+const PR_WARNING = "PR 이력을 보지 못했다 (gh 미설치 또는 인증 실패). squash 머지 후 브랜치를 지운 번호는 빠졌을 수 있다."
 const STATUS_LINE = /^([A-Z])\p{Nd}*\t(.+)$/u
 
 export type History = Map<string, [alive: boolean, sources: string[]]>
@@ -23,21 +23,21 @@ export type History = Map<string, [alive: boolean, sources: string[]]>
 function dirOf(path: string, tasksDir: string): string | null {
   const prefix = `${tasksDir}/`
   if (!path.startsWith(prefix)) return null
-  const parts = path.slice(prefix.length).split('/')
+  const parts = path.slice(prefix.length).split("/")
   return parts.length >= 2 ? parts[0] : null
 }
 
 // 디렉터리 이름마다 [지금 살아 있는지, 살아 있는 쪽의 ref 목록] 을 낸다.
 // log 는 최신 커밋부터 나온다. 파일마다 처음 만난 상태가 마지막 상태다. 디렉터리는 살아 있는 파일이 하나라도 있으면 살아 있다
 export function parseLog(lines: string[], tasksDir: string): History {
-  let source = ''
+  let source = ""
   const last = new Map<string, string>()
   const sources = new Map<string, string[]>()
   for (const line of lines) {
-    if (line.startsWith('\x01')) {
+    if (line.startsWith("\x01")) {
       source = line.slice(1)
-      if (source.startsWith('refs/heads/')) source = source.slice('refs/heads/'.length)
-      if (source.startsWith('refs/remotes/')) source = source.slice('refs/remotes/'.length)
+      if (source.startsWith("refs/heads/")) source = source.slice("refs/heads/".length)
+      if (source.startsWith("refs/remotes/")) source = source.slice("refs/remotes/".length)
       continue
     }
     const found = STATUS_LINE.exec(line)
@@ -45,7 +45,7 @@ export function parseLog(lines: string[], tasksDir: string): History {
     const name = dirOf(found[2], tasksDir)
     if (name === null || last.has(`${name}\0${found[2]}`)) continue
     last.set(`${name}\0${found[2]}`, found[1])
-    if (found[1] !== 'D') {
+    if (found[1] !== "D") {
       if (!sources.has(name)) sources.set(name, [])
       if (source && !sources.get(name)!.includes(source)) sources.get(name)!.push(source)
     }
@@ -53,16 +53,16 @@ export function parseLog(lines: string[], tasksDir: string): History {
   const alive = new Set<string>()
   const names = new Set<string>()
   for (const [key, status] of last) {
-    const name = key.split('\0')[0]
+    const name = key.split("\0")[0]
     names.add(name)
-    if (status !== 'D') alive.add(name)
+    if (status !== "D") alive.add(name)
   }
   return new Map([...names].map((name) => [name, [alive.has(name), sources.get(name) ?? []] as [boolean, string[]]]))
 }
 
 function mainNames(lines: string[], tasksDir: string): Set<string> {
   const prefix = `${tasksDir}/`
-  return new Set(lines.filter((line) => pyStrip(line)).map((line) => stripChars(line.startsWith(prefix) ? line.slice(prefix.length) : line, '/')))
+  return new Set(lines.filter((line) => pyStrip(line)).map((line) => stripChars(line.startsWith(prefix) ? line.slice(prefix.length) : line, "/")))
 }
 
 const LEADING_DIGITS = /^(\p{Nd}+)(.*)$/u
@@ -72,7 +72,7 @@ function numberAfter(marker: string, text: string): number | null {
   if (!text.startsWith(marker)) return null
   const found = LEADING_DIGITS.exec(text.slice(marker.length))
   if (!found) return null
-  if (found[2] !== '' && !found[2].startsWith('-')) return null
+  if (found[2] !== "" && !found[2].startsWith("-")) return null
   return pyInt(found[1])
 }
 
@@ -81,7 +81,7 @@ function directoryNumber(name: string, prefix: string): number | null {
   const marker = `${prefix}plan`
   if (!name.startsWith(marker)) return null
   const found = LEADING_DIGITS.exec(name.slice(marker.length))
-  if (!found || !found[2].startsWith('-')) return null
+  if (!found || !found[2].startsWith("-")) return null
   return pyInt(found[1])
 }
 
@@ -92,7 +92,7 @@ function branchNumbersFromPrefix(head: string, prefix: string): number[] {
   const marker = `${prefix}plan`
   let end = head.length
   while (end >= 0) {
-    const slash = head.lastIndexOf('/', end - 1)
+    const slash = head.lastIndexOf("/", end - 1)
     const suffix = slash < 0 ? head : head.slice(slash + 1)
     const found = numberAfter(marker, suffix)
     if (found !== null) {
@@ -116,10 +116,10 @@ function branchNumbers(heads: string[], nameRegex: RegExp | null, prefix: string
       for (const number of branchNumbersFromPrefix(head, prefix)) numbers.add(number)
       continue
     }
-    const pieces = head.split('/')
+    const pieces = head.split("/")
     for (let i = 0; i < pieces.length; i++) {
-      const found = matchAtStart(nameRegex, pieces.slice(i).join('/'))
-      if (found && /^\p{Nd}+$/u.test(found[1] ?? '')) {
+      const found = matchAtStart(nameRegex, pieces.slice(i).join("/"))
+      if (found && /^\p{Nd}+$/u.test(found[1] ?? "")) {
         numbers.add(pyInt(found[1]))
         break
       }
@@ -146,26 +146,26 @@ export type Input = {
 }
 export type Output = { code: number; stdout: string; stderr: string }
 
-const fail = (message: string): Output => ({ code: 2, stdout: '', stderr: `plan_numbers: error: ${message}\n` })
+const fail = (message: string): Output => ({ code: 2, stdout: "", stderr: `plan_numbers: error: ${message}\n` })
 
 export function planNumbers(input: Input): Output {
   let regex: RegExp | null = null
   if (input.nameRegex !== null) {
-    if (input.prefix) return fail('--name-regex 와 --prefix 는 함께 쓰지 않는다. 접두사는 정규식에 넣는다')
+    if (input.prefix) return fail("--name-regex 와 --prefix 는 함께 쓰지 않는다. 접두사는 정규식에 넣는다")
     try {
       // 이 명령을 실행하는 사람이 넘긴 이름 형식이다. 웹 요청으로 들어오지 않는다.
-      regex = new RegExp(input.nameRegex, 'y') // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
+      regex = new RegExp(input.nameRegex, "y") // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
     } catch (error) {
       return fail(`--name-regex 가 정규식이 아니다: ${(error as Error).message}`)
     }
     // 캡처 그룹이 하나인지 빈 문자열로 센다. 형식 문자열은 위와 같은 입력이다.
     const counter = new RegExp(`${input.nameRegex}|`) // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
-    if (counter.exec('')!.length - 1 !== 1) return fail("--name-regex 에는 번호를 잡는 캡처 그룹이 하나여야 한다. 예: 'area-(\\d{3})-'")
+    if (counter.exec("")!.length - 1 !== 1) return fail("--name-regex 에는 번호를 잡는 캡처 그룹이 하나여야 한다. 예: 'area-(\\d{3})-'")
   }
   const numberOf = (name: string): number | null => {
     if (regex === null) return directoryNumber(name, input.prefix)
     const found = matchAtStart(regex, name)
-    return found && /^\p{Nd}+$/u.test(found[1] ?? '') ? pyInt(found[1]) : null
+    return found && /^\p{Nd}+$/u.test(found[1] ?? "") ? pyInt(found[1]) : null
   }
   const history = parseLog(pySplitLines(input.log), input.tasksDir)
   const inMain = mainNames(pySplitLines(input.mainTree), input.tasksDir)
@@ -187,9 +187,9 @@ export function planNumbers(input: Input): Output {
     if (relevant.length > 0) {
       return {
         code: 2,
-        stdout: '',
+        stdout: "",
         stderr:
-          `tasks 이력에 계획 디렉터리 ${relevant.length}개가 있는데 이름 형식으로 해석한 번호가 0개다: ${relevant.slice(0, 5).join(', ')}\n` +
+          `tasks 이력에 계획 디렉터리 ${relevant.length}개가 있는데 이름 형식으로 해석한 번호가 0개다: ${relevant.slice(0, 5).join(", ")}\n` +
           "저장소의 이름 형식을 --name-regex 로 준다. 예: --name-regex 'area-(\\d{3})-' (캡처 그룹이 번호). 다른 형식의 계획만 있는 정상 상태면 --allow-empty 를 준다\n",
       }
     }
@@ -201,18 +201,18 @@ export function planNumbers(input: Input): Output {
 
   const out: string[] = []
   if (all.length === 0) {
-    out.push('쓰인 번호가 없다')
+    out.push("쓰인 번호가 없다")
     if (!prSeen) out.push(PR_WARNING)
-    out.push('다음 번호: 1')
-    return { code: 0, stdout: `${out.join('\n')}\n`, stderr: '' }
+    out.push("다음 번호: 1")
+    return { code: 0, stdout: `${out.join("\n")}\n`, stderr: "" }
   }
 
-  out.push('쓰인 번호:')
-  const mainLabels = new Set([input.mainRef, input.mainRef.startsWith('origin/') ? input.mainRef.slice('origin/'.length) : input.mainRef])
+  out.push("쓰인 번호:")
+  const mainLabels = new Set([input.mainRef, input.mainRef.startsWith("origin/") ? input.mainRef.slice("origin/".length) : input.mainRef])
   for (const number of all) {
     const dirs = numbers.get(number) ?? []
-    const label = input.nameRegex === null ? `${input.prefix}plan${number}` : dirs.slice(0, 2).join(', ') || `번호 ${number}`
-    const padded = `${label}${' '.repeat(Math.max(0, 12 - pyLen(label)))}`
+    const label = input.nameRegex === null ? `${input.prefix}plan${number}` : dirs.slice(0, 2).join(", ") || `번호 ${number}`
+    const padded = `${label}${" ".repeat(Math.max(0, 12 - pyLen(label)))}`
     if (dirs.some((d) => inMain.has(d))) {
       out.push(`  ${padded} ${input.mainRef} 안에 있다`)
       continue
@@ -223,11 +223,11 @@ export function planNumbers(input: Input): Output {
       const entry = history.get(d) ?? [false, []]
       if (entry[0]) for (const src of entry[1]) if (!mainLabels.has(src)) outside.push(src)
     }
-    if (outside.length > 0) out.push(`  ${padded} ${input.mainRef} 밖에만 있다: ${[...new Set(outside)].join(' ')}`)
+    if (outside.length > 0) out.push(`  ${padded} ${input.mainRef} 밖에만 있다: ${[...new Set(outside)].join(" ")}`)
     else if (dirs.length > 0) out.push(`  ${padded} 지워졌고 git 이력에만 있다`)
     else out.push(`  ${padded} PR 브랜치 이름에만 있다`)
   }
   if (!prSeen) out.push(PR_WARNING)
   out.push(`다음 번호: ${all.at(-1)! + 1}`)
-  return { code: 0, stdout: `${out.join('\n')}\n`, stderr: '' }
+  return { code: 0, stdout: `${out.join("\n")}\n`, stderr: "" }
 }

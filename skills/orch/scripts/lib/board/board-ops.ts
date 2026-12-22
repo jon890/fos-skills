@@ -1,21 +1,21 @@
 // orch 가 보드 저장소에 넘기는 보드 동작(BoardOp)을 만든다. 예전에는 core 의 함수가 board.ts 명령 인자를 만들었다.
 // 보드 저장소의 동작 타입과 단계 표시 파서를 쓰는 코드는 여기 둔다.
 // 설계: docs/features/board-store/design.md 「orch 호출부가 바뀌는 꼴」.
-import { linesRev, prRowsRev } from '../../../../../modules/work-board/item.ts'
-import { find, type AutoFlag, type BoardOp } from '../../../../../modules/work-board/ops.ts'
-import type { PurePlan } from '../../../../../modules/work-board/store.ts'
-import { detailLines, detailText, prNumbers, prSteps, withNote, type BoardDetail, type BoardItem, type BoardStep } from '../../core/board.ts'
-import type { WorkerRow } from '../../core/board-workers.ts'
-import { advanceSteps, mergedList, prMergeEditLines } from '../../core/milestones.ts'
-import type { StageKind, Stages } from '../../core/board-pr-stages.ts'
-import type { LinkPlan } from '../../core/feature-link.ts'
-import { parseStepMark } from '../../../../../extensions/work-board/hooks/step-marks.js'
+import { linesRev, prRowsRev } from "../../../../../modules/work-board/item.ts"
+import { find, type AutoFlag, type BoardOp } from "../../../../../modules/work-board/ops.ts"
+import type { PurePlan } from "../../../../../modules/work-board/store.ts"
+import { detailLines, detailText, prNumbers, prSteps, withNote, type BoardDetail, type BoardItem, type BoardStep } from "../../core/board.ts"
+import type { WorkerRow } from "../../core/board-workers.ts"
+import { advanceSteps, mergedList, prMergeEditLines } from "../../core/milestones.ts"
+import type { StageKind, Stages } from "../../core/board-pr-stages.ts"
+import type { LinkPlan } from "../../core/feature-link.ts"
+import { parseStepMark } from "../../../../../extensions/work-board/hooks/step-marks.js"
 
 // 조건 전체가 그 PR 의 머지인 wait 단계. `PR #N 머지`, `#N merge` 만 맞는다
 export function mergeWaitStep(step: BoardStep, pr: string): boolean {
   const mark = parseStepMark(step.text)
-  if (mark?.mark !== 'wait') return false
-  const merge = /^(?:PR\s+)?#([1-9]\d*)\s+(?:머지|merge)$/i.exec(mark.condition ?? '')
+  if (mark?.mark !== "wait") return false
+  const merge = /^(?:PR\s+)?#([1-9]\d*)\s+(?:머지|merge)$/i.exec(mark.condition ?? "")
   return merge?.[1] === pr
 }
 
@@ -27,7 +27,7 @@ export function mergePrSteps(steps: BoardStep[], pr: string): number[] {
     .filter((step) => {
       if (step.done) return false
       const mark = parseStepMark(step.text)
-      if (mark?.mark !== 'wait') return numbered.has(step.number)
+      if (mark?.mark !== "wait") return numbered.has(step.number)
       return mergeWaitStep(step, pr)
     })
     .map((step) => step.number)
@@ -36,18 +36,18 @@ export function mergePrSteps(steps: BoardStep[], pr: string): number[] {
 // 끊김 줄 하나를 끝남으로 접는 동작. 같은 dispatch 로 다시 쓰고(배정 시각을 지킨다) 끝낸다.
 // 줄이 대표 칸이면 끝낼 때 대표 칸을 비우고, 아니면 대표 칸과 브랜치를 원래대로 되돌린다
 export function foldLostOps(id: string, item: Record<string, unknown>, row: WorkerRow & { dispatch: string }): BoardOp[] {
-  const representative = typeof item.worktree === 'string' ? item.worktree : ''
+  const representative = typeof item.worktree === "string" ? item.worktree : ""
   const own = !representative || representative === row.worktree
   return [
-    { kind: 'worker-add', id, role: row.role, fields: { worktree: row.worktree }, dispatch: row.dispatch },
-    { kind: 'worker-end', id, result: 'done', dispatch: row.dispatch, ...(own ? { clear: true } : {}) },
-    ...(own ? [] : [{ kind: 'set', id, fields: { worktree: representative, branch: typeof item.branch === 'string' ? item.branch : '' } } as BoardOp]),
+    { kind: "worker-add", id, role: row.role, fields: { worktree: row.worktree }, dispatch: row.dispatch },
+    { kind: "worker-end", id, result: "done", dispatch: row.dispatch, ...(own ? { clear: true } : {}) },
+    ...(own ? [] : [{ kind: "set", id, fields: { worktree: representative, branch: typeof item.branch === "string" ? item.branch : "" } } as BoardOp]),
   ]
 }
 
 // 머지 반영 묶음 전체에 붙이는 되돌리기 표시. flag 는 `merge:77` 꼴이다
 export function autoFlag(flag: string, extend = false): AutoFlag {
-  const at = flag.indexOf(':')
+  const at = flag.indexOf(":")
   return { kind: flag.slice(0, at), pr: flag.slice(at + 1), extend }
 }
 
@@ -57,10 +57,10 @@ export function withAutoOps(ops: BoardOp[], flag: string): BoardOp[] {
 
 // 반영 다음 틱의 상태 맞추기로 기록에 더할 수 있는 동작. set 에 상태 하나나 worktree 칸 하나만 있다
 export function autoExtendable(op: BoardOp): boolean {
-  if (op.kind !== 'set' || op.auto) return false
+  if (op.kind !== "set" || op.auto) return false
   const fields = Object.keys(op.fields ?? {})
   const extra = [op.priority, op.detail, op.next, op.exact, op.createOnly, op.fill, op.ifTaskRef].some((value) => value !== undefined && value !== false)
-  if (extra || fields.some((name) => name !== 'worktree')) return false
+  if (extra || fields.some((name) => name !== "worktree")) return false
   return op.status !== undefined || fields.length > 0
 }
 
@@ -69,7 +69,7 @@ export function rewriteFirst(ops: BoardOp[]): BoardOp[] {
   let rewrite: BoardOp | undefined
   const rest: BoardOp[] = []
   for (const op of ops) {
-    if (op.kind === 'set' && op.detail !== undefined) rewrite = op
+    if (op.kind === "set" && op.detail !== undefined) rewrite = op
     else rest.push(op)
   }
   return rewrite ? [rewrite, ...rest] : rest
@@ -81,16 +81,16 @@ export function sameLinesPlan(id: string, rev: string, ops: BoardOp[], prRev?: s
   return (board) => {
     const item = find(board, id)
     const same = item && linesRev(item) === rev && (prRev === undefined || prRowsRev(item) === prRev)
-    return same ? ops : { refuse: { kind: 'retry-later', message: `읽은 뒤 ${id} 의 줄이 바뀌어 저장하지 않았다. 다시 읽어 판정한다` } }
+    return same ? ops : { refuse: { kind: "retry-later", message: `읽은 뒤 ${id} 의 줄이 바뀌어 저장하지 않았다. 다시 읽어 판정한다` } }
   }
 }
 
 // 사건 하나로 끝낼 동작(core/milestones.ts 의 advanceSteps). done 이면 단계를 끝낸 뒤 done 으로 바꾸고 worktree 칸을 비운다
 export function advanceOps(id: string, steps: BoardStep[], stages: Stages, reached: StageKind, opts: Parameters<typeof advanceSteps>[3]): { ops: BoardOp[]; done: boolean } {
   // 확인 대기([wait]) 판정은 단계 표시 파서가 있는 이쪽이 맡는다. core 는 호출자가 알린 줄만 남긴다
-  const plan = advanceSteps(steps, stages, reached, { ...opts, holdWait: (step) => parseStepMark(step.text)?.mark === 'wait' })
-  const ops: BoardOp[] = plan.steps.map((number) => ({ kind: 'step', id, number: String(number) }))
-  if (plan.done) ops.push({ kind: 'set', id, status: 'done', fields: { worktree: '' } })
+  const plan = advanceSteps(steps, stages, reached, { ...opts, holdWait: (step) => parseStepMark(step.text)?.mark === "wait" })
+  const ops: BoardOp[] = plan.steps.map((number) => ({ kind: "step", id, number: String(number) }))
+  if (plan.done) ops.push({ kind: "set", id, status: "done", fields: { worktree: "" } })
   return { ops, done: plan.done }
 }
 
@@ -118,20 +118,20 @@ export function mergedOps(
     kinds: opts.kinds,
     releaseWait: (step) => mergeWaitStep(step, pr),
   })
-  const merged = mergedList(item['merged-pr'], pr)
+  const merged = mergedList(item["merged-pr"], pr)
   return {
     ops: [
-      ...(same ? [] : [{ kind: 'set', id, detail: detailLines(next) } as BoardOp]),
+      ...(same ? [] : [{ kind: "set", id, detail: detailLines(next) } as BoardOp]),
       ...advanced.ops,
-      opts.last ? { kind: 'set', id, fields: { 'merged-pr': merged } } : { kind: 'set', id, fields: { pr: (opts.remaining ?? []).join(', '), 'merged-pr': merged } },
+      opts.last ? { kind: "set", id, fields: { "merged-pr": merged } } : { kind: "set", id, fields: { pr: (opts.remaining ?? []).join(", "), "merged-pr": merged } },
     ],
     done: advanced.done,
   }
 }
 
 // [pr] 단계가 없는 묶음의 머지 줄에 그 PR 번호를 적는 step-edit 동작(core/milestones.ts 의 prMergeEditLines)
-export function prMergeOps(item: BoardItem | Record<string, unknown>, prs: string[]): Extract<BoardOp, { kind: 'step-edit' }>[] {
-  return prMergeEditLines(item, prs).map((edit) => ({ kind: 'step-edit', id: String(item.id), number: String(edit.number), text: edit.text }))
+export function prMergeOps(item: BoardItem | Record<string, unknown>, prs: string[]): Extract<BoardOp, { kind: "step-edit" }>[] {
+  return prMergeEditLines(item, prs).map((edit) => ({ kind: "step-edit", id: String(item.id), number: String(edit.number), text: edit.text }))
 }
 
 // 중간 PR 을 옛 단계 항목(stages 칸이 없다)에 반영하는 동작. 남은 일 줄을 바꾸고, 그 PR 의 단계를 끝내고, pr 칸을 비우고 merged-pr 에 쌓는다.
@@ -141,9 +141,9 @@ export function intermediateOps(id: string, details: BoardDetail[], steps: Board
   const next = withNote(details, note)
   const same = next.length === details.length && next.every((d, i) => d === details[i])
   return [
-    ...(same ? [] : [{ kind: 'set', id, detail: detailLines(next) } as BoardOp]),
-    ...mergePrSteps(steps, pr).map((n): BoardOp => ({ kind: 'step', id, number: String(n) })),
-    { kind: 'set', id, fields: { pr: '', 'merged-pr': [...new Set([...prNumbers(merged), pr])].join(', ') } },
+    ...(same ? [] : [{ kind: "set", id, detail: detailLines(next) } as BoardOp]),
+    ...mergePrSteps(steps, pr).map((n): BoardOp => ({ kind: "step", id, number: String(n) })),
+    { kind: "set", id, fields: { pr: "", "merged-pr": [...new Set([...prNumbers(merged), pr])].join(", ") } },
   ]
 }
 
@@ -151,13 +151,13 @@ export function intermediateOps(id: string, details: BoardDetail[], steps: Board
 // table 은 설계 머지의 PR 나눔 표다. 주면 다음 단계 줄을 더하지 않고 같은 동작으로 PR 줄을 만든다. 줄 지문은 계획 함수(linkPlan)가 본다
 export function featureLinkOp(id: string, pr: string, plan: LinkPlan, table?: { rows: unknown[]; commit: string }): BoardOp {
   const auto = autoFlag(`link:${pr}`)
-  if (table) return { kind: 'feature-advance', id, pr, done: plan.done.join(','), status: 'doing', prRows: table.rows, design: table.commit, guard: {}, auto }
-  return { kind: 'feature-advance', id, pr, done: plan.done.join(','), status: plan.status, ...(plan.add ? { add: plan.add } : {}), ...(plan.lastStage ? { final: true } : {}), guard: {}, auto }
+  if (table) return { kind: "feature-advance", id, pr, done: plan.done.join(","), status: "doing", prRows: table.rows, design: table.commit, guard: {}, auto }
+  return { kind: "feature-advance", id, pr, done: plan.done.join(","), status: plan.status, ...(plan.add ? { add: plan.add } : {}), ...(plan.lastStage ? { final: true } : {}), guard: {}, auto }
 }
 
 // 재설계 머지의 쓰기(board-follow.ts). 적용 설계 커밋은 계획 함수(redesignPlan)가 본다
 export function redesignOp(id: string, pr: string, table: { rows: unknown[]; commit: string }): BoardOp {
-  return { kind: 'pr-rows-apply', id, prRows: table.rows, design: table.commit, pr, auto: autoFlag(`link:${pr}`) }
+  return { kind: "pr-rows-apply", id, prRows: table.rows, design: table.commit, pr, auto: autoFlag(`link:${pr}`) }
 }
 
 // 동작을 board.ts 명령 꼴 글로 보인다. dry-run 출력과 테스트의 기대값이 쓴다. 이 글로 board.ts 를 띄우지 않는다.
@@ -165,113 +165,113 @@ export function redesignOp(id: string, pr: string, table: { rows: unknown[]; com
 export function opArgs(op: BoardOp): string[] {
   const out: string[] = [op.kind, ...(op.id === undefined ? [] : [op.id])]
   const flag = (name: string, value: unknown) => {
-    if (value !== undefined && value !== false) out.push(`--${name}`, ...(value === true ? [] : [typeof value === 'string' ? value : JSON.stringify(value)]))
+    if (value !== undefined && value !== false) out.push(`--${name}`, ...(value === true ? [] : [typeof value === "string" ? value : JSON.stringify(value)]))
   }
   const fields = (values: Record<string, unknown> | undefined) => {
     for (const [name, value] of Object.entries(values ?? {})) flag(name, value)
   }
   switch (op.kind) {
-    case 'set':
+    case "set":
       if (op.status !== undefined) out.push(op.status)
-      flag('exact', op.exact)
-      flag('create-only', op.createOnly)
+      flag("exact", op.exact)
+      flag("create-only", op.createOnly)
       fields(op.fields)
-      flag('priority', op.priority)
-      for (const line of op.detail ?? []) flag('detail', line)
-      for (const line of op.next ?? []) flag('next', line)
-      flag('fill', op.fill)
-      flag('if-task-ref', op.ifTaskRef)
+      flag("priority", op.priority)
+      for (const line of op.detail ?? []) flag("detail", line)
+      for (const line of op.next ?? []) flag("next", line)
+      flag("fill", op.fill)
+      flag("if-task-ref", op.ifTaskRef)
       break
-    case 'step':
+    case "step":
       out.push(String(op.number))
-      flag('exact', op.exact)
-      flag('undo', op.undo)
+      flag("exact", op.exact)
+      flag("undo", op.undo)
       break
-    case 'mark':
+    case "mark":
       out.push(String(op.number))
-      flag('undo', op.undo)
+      flag("undo", op.undo)
       break
-    case 'step-edit':
+    case "step-edit":
       out.push(String(op.number), op.text)
-      flag('event', op.event)
+      flag("event", op.event)
       break
-    case 'step-add':
+    case "step-add":
       out.push(op.text)
-      flag('event', op.event)
+      flag("event", op.event)
       break
-    case 'detail-add':
+    case "detail-add":
       out.push(op.text)
       break
-    case 'detail-edit':
+    case "detail-edit":
       out.push(String(op.number), op.text)
       break
-    case 'step-mark':
+    case "step-mark":
       out.push(String(op.number), op.mark, ...(op.condition === undefined ? [] : [op.condition]))
       break
-    case 'worker-add':
+    case "worker-add":
       out.push(op.role)
       fields(op.fields)
-      flag('dispatch', op.dispatch)
-      flag('keep-current', op.keepCurrent)
-      flag('keep-dispatch', op.keepDispatch)
-      flag('feature-steps', op.featureSteps)
-      flag('todo-steps', op.todoSteps)
-      for (const stage of op.featureStages ?? []) flag('feature-stage', stage)
-      flag('feature-report', op.featureReport)
-      flag('pr-row', op.prRow)
-      flag('row-pr', op.rowPr)
-      flag('repo', op.repo)
+      flag("dispatch", op.dispatch)
+      flag("keep-current", op.keepCurrent)
+      flag("keep-dispatch", op.keepDispatch)
+      flag("feature-steps", op.featureSteps)
+      flag("todo-steps", op.todoSteps)
+      for (const stage of op.featureStages ?? []) flag("feature-stage", stage)
+      flag("feature-report", op.featureReport)
+      flag("pr-row", op.prRow)
+      flag("row-pr", op.rowPr)
+      flag("repo", op.repo)
       break
-    case 'worker-end':
+    case "worker-end":
       out.push(op.result)
-      flag('dispatch', op.dispatch)
-      flag('worktree', op.worktree)
-      flag('clear', op.clear)
+      flag("dispatch", op.dispatch)
+      flag("worktree", op.worktree)
+      flag("clear", op.clear)
       break
-    case 'worker-set':
-      flag('worktree', op.worktree)
-      flag('pr', op.pr)
+    case "worker-set":
+      flag("worktree", op.worktree)
+      flag("pr", op.pr)
       break
-    case 'worker-link':
-      flag('worktree', op.worktree)
-      flag('pr', op.pr)
-      flag('repo', op.repo)
+    case "worker-link":
+      flag("worktree", op.worktree)
+      flag("pr", op.pr)
+      flag("repo", op.repo)
       break
-    case 'feature-advance':
-      flag('pr', op.pr)
-      flag('report', op.report)
-      flag('done', op.done)
-      flag('status', op.status)
-      flag('add', op.add)
-      flag('final', op.final)
-      flag('feature', op.feature)
-      flag('feature-repo', op.featureRepo)
-      flag('pr-rows', op.prRows)
-      flag('design', op.design)
-      flag('pr-row', op.prRow)
-      flag('repo', op.repo)
+    case "feature-advance":
+      flag("pr", op.pr)
+      flag("report", op.report)
+      flag("done", op.done)
+      flag("status", op.status)
+      flag("add", op.add)
+      flag("final", op.final)
+      flag("feature", op.feature)
+      flag("feature-repo", op.featureRepo)
+      flag("pr-rows", op.prRows)
+      flag("design", op.design)
+      flag("pr-row", op.prRow)
+      flag("repo", op.repo)
       break
-    case 'pr-rows-apply':
-      flag('pr-rows', op.prRows)
-      flag('design', op.design)
-      flag('pr', op.pr)
-      flag('links', op.links)
+    case "pr-rows-apply":
+      flag("pr-rows", op.prRows)
+      flag("design", op.design)
+      flag("pr", op.pr)
+      flag("links", op.links)
       break
-    case 'pr-row-merge':
-      flag('pr', op.pr)
-      flag('repo', op.repo)
-      flag('pr-row', op.row)
+    case "pr-row-merge":
+      flag("pr", op.pr)
+      flag("repo", op.repo)
+      flag("pr-row", op.row)
       break
-    case 'pr-row-sync':
-      flag('facts', op.facts)
+    case "pr-row-sync":
+      flag("facts", op.facts)
       break
-    case 'del':
-      flag('exact', op.exact)
-      flag('if-handoff', op.ifHandoff)
+    case "del":
+      flag("exact", op.exact)
+      flag("if-handoff", op.ifHandoff)
       break
     default:
       break
   }
-  if (op.auto) out.push(op.auto.extend ? '--auto-extend' : '--auto', `${op.auto.kind}:${op.auto.pr}`)
+  if (op.auto) out.push(op.auto.extend ? "--auto-extend" : "--auto", `${op.auto.kind}:${op.auto.pr}`)
   return out
 }

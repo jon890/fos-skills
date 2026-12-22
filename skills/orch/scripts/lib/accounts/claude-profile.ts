@@ -12,25 +12,25 @@
 //     건너뛴다. 옮기면 실행 중인 세션의 셸 스냅숏과 이어 열기가 깨진다. 그 계정의 세션을 모두 끈 뒤 includeState 로 다시 돌린다.
 // 바꿀 때: 이미 있는 것은 지우지 않고 `<이름>.bak-<YYYYMMDDHHMMSS>` 로 옮긴 뒤 링크하거나 복사한다.
 
-import { copyFileSync, existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, renameSync, statSync, symlinkSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import { inside, isFile } from '../fs.ts'
+import { copyFileSync, existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, renameSync, statSync, symlinkSync } from "node:fs"
+import { homedir } from "node:os"
+import { basename, dirname, isAbsolute, join, resolve } from "node:path"
+import { inside, isFile } from "../fs.ts"
 
 // 계정마다 같아도 되는 설정 파일. 로그인 정보와 세션 상태는 넣지 않는다.
 // browser.config.json 과 machine-cleanup 오버레이는 넣지 않는다. 둘 다 프로필이 아니라 실제 홈(~/.claude, ~/.config)을 읽어 복사본이 쓰이지 않는다
-export const COPY_FILES = ['settings.json', 'settings.local.json', 'CLAUDE.md', 'CLAUDE-omc.md', 'keybindings.json']
-export const STATE_ITEMS = ['projects', 'history.jsonl', 'session-env', 'shell-snapshots', 'file-history']
+export const COPY_FILES = ["settings.json", "settings.local.json", "CLAUDE.md", "CLAUDE-omc.md", "keybindings.json"]
+export const STATE_ITEMS = ["projects", "history.jsonl", "session-env", "shell-snapshots", "file-history"]
 
-export type Step = { kind: 'link' | 'copy'; name: string; origin: string; replaces: boolean }
+export type Step = { kind: "link" | "copy"; name: string; origin: string; replaces: boolean }
 export type Plan = { steps: Step[]; skipped: string[] }
 
 export function profilesRoot(): string {
-  return process.env.ORCA_CLAUDE_PROFILES || join(homedir(), 'Library/Application Support/orca/claude-profiles')
+  return process.env.ORCA_CLAUDE_PROFILES || join(homedir(), "Library/Application Support/orca/claude-profiles")
 }
 
 export function homeOf(root: string, id: string): string {
-  return join(root, id, 'home')
+  return join(root, id, "home")
 }
 
 function isLink(target: string): boolean {
@@ -52,31 +52,31 @@ function linkTarget(link: string): string {
 // 준비되지 않은 이유. 비었으면 준비됐다
 export function missingItems(home: string): string[] {
   const missing: string[] = []
-  if (!isLink(join(home, 'plugins'))) missing.push('plugins 링크')
-  if (!isFile(join(home, 'settings.json'))) missing.push('settings.json')
+  if (!isLink(join(home, "plugins"))) missing.push("plugins 링크")
+  if (!isFile(join(home, "settings.json"))) missing.push("settings.json")
   return missing
 }
 
 // 지금 선택된 프로필의 id. Orca 를 쓰지 않으면(프로필 폴더나 selected-host 가 없으면) null,
 // 선택된 home 이 프로필 폴더 밖이면(Orca 가 기본 설정 폴더를 쓰면) 'outside' 다
-export function selectedProfile(root: string): string | null | 'outside' {
+export function selectedProfile(root: string): string | null | "outside" {
   let text: string
   try {
-    text = readFileSync(join(root, 'selected-host'), 'utf8').trim()
+    text = readFileSync(join(root, "selected-host"), "utf8").trim()
   } catch {
     return null
   }
   if (!text) return null
   if (!isAbsolute(text)) return text
   const home = resolve(text)
-  if (!inside(home, resolve(root)) || basename(home) !== 'home') return 'outside'
+  if (!inside(home, resolve(root)) || basename(home) !== "home") return "outside"
   return basename(dirname(home))
 }
 
 // 띄우기 전 판정. Orca 를 쓰지 않거나 선택된 home 이 프로필 폴더 밖이면 판정할 것이 없어 null 이다
 export function selectedReadiness(root: string): { id: string; missing: string[] } | null {
   const id = selectedProfile(root)
-  if (id === null || id === 'outside') return null
+  if (id === null || id === "outside") return null
   return { id, missing: missingItems(homeOf(root, id)) }
 }
 
@@ -89,14 +89,14 @@ export function pickSource(root: string, target: string): string | null {
   }
   const ready = ids.filter((id) => id !== target && missingItems(homeOf(root, id)).length === 0)
   if (ready.length === 0) return null
-  const mtime = (id: string) => statSync(join(homeOf(root, id), 'settings.json')).mtimeMs
+  const mtime = (id: string) => statSync(join(homeOf(root, id), "settings.json")).mtimeMs
   return ready.reduce((best, id) => (mtime(id) > mtime(best) ? id : best))
 }
 
 export function plan(source: string, target: string, includeState: boolean): Plan {
   const steps: Step[] = []
   const skipped: string[] = []
-  const configHome = dirname(linkTarget(join(source, 'plugins')))
+  const configHome = dirname(linkTarget(join(source, "plugins")))
   for (const name of readdirSync(source).sort()) {
     const entry = join(source, name)
     const dest = join(target, name)
@@ -108,17 +108,17 @@ export function plan(source: string, target: string, includeState: boolean): Pla
         skipped.push(name)
         continue
       }
-      steps.push({ kind: 'link', name, origin: to, replaces: present(dest) })
+      steps.push({ kind: "link", name, origin: to, replaces: present(dest) })
     } else if (COPY_FILES.includes(name) && isFile(entry)) {
       if (isFile(dest) && !isLink(dest) && readFileSync(dest).equals(readFileSync(entry))) continue
-      steps.push({ kind: 'copy', name, origin: entry, replaces: present(dest) })
+      steps.push({ kind: "copy", name, origin: entry, replaces: present(dest) })
     }
   }
   return { steps, skipped }
 }
 
 export function stamp(now = new Date()): string {
-  const two = (n: number) => String(n).padStart(2, '0')
+  const two = (n: number) => String(n).padStart(2, "0")
   return `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`
 }
 
@@ -132,7 +132,7 @@ export function apply(target: string, steps: Step[], when: string): string[] {
       renameSync(dest, backup)
       backups.push(backup)
     }
-    if (step.kind === 'link') symlinkSync(step.origin, dest)
+    if (step.kind === "link") symlinkSync(step.origin, dest)
     else copyFileSync(step.origin, dest)
   }
   return backups

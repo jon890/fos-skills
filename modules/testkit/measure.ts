@@ -11,11 +11,11 @@
 // 표 위에 두 커밋의 짧은 SHA 와 load average 를 적는다. 부하가 높으면 시간은 비율로 본다. 기동 수는 부하와 무관하다.
 // stdout 에 node:test 요약이 붙지 않도록 temp.ts, git.ts 를 거치지 않고 command.ts 만 쓴다.
 
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { loadavg, tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { runCommand } from './command.ts'
+import { spawnSync } from "node:child_process"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { loadavg, tmpdir } from "node:os"
+import { join } from "node:path"
+import { runCommand } from "./command.ts"
 
 const RUN_TIMEOUT_MS = 600_000
 const NODE_OPTIONS_LINE = /^\s*delete\s+[\w.]+\.NODE_OPTIONS\s*;?\s*$/m
@@ -48,41 +48,41 @@ class UsageError extends Error {}
 type Args = { before: string; after: string; runs: number; files: string[] }
 
 function parseArgs(argv: string[]): Args {
-  let before = ''
-  let after = ''
+  let before = ""
+  let after = ""
   let runs = 3
   const files: string[] = []
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
-    if (arg === '--before' || arg === '--after' || arg === '--runs') {
+    if (arg === "--before" || arg === "--after" || arg === "--runs") {
       const value = argv[++i]
       if (value === undefined) throw new UsageError(`${arg} 에 값이 없다`)
-      if (arg === '--before') before = value
-      else if (arg === '--after') after = value
+      if (arg === "--before") before = value
+      else if (arg === "--after") after = value
       else {
         runs = Number(value)
         if (!Number.isInteger(runs) || runs < 1) throw new UsageError(`--runs 는 1 이상의 정수다: ${value}`)
       }
-    } else if (arg.startsWith('-')) {
+    } else if (arg.startsWith("-")) {
       throw new UsageError(`모르는 옵션: ${arg}`)
     } else files.push(arg)
   }
-  if (!before || !after) throw new UsageError('--before 와 --after 가 필요하다')
-  if (!files.length) throw new UsageError('테스트 파일이 없다')
+  if (!before || !after) throw new UsageError("--before 와 --after 가 필요하다")
+  if (!files.length) throw new UsageError("테스트 파일이 없다")
   return { before, after, runs, files }
 }
 
 function gitOut(args: string[]): string {
-  const done = spawnSync('git', args, { encoding: 'utf8' })
-  if (done.status !== 0) throw new Error(`git ${args.join(' ')} 실패: ${done.stderr}`)
+  const done = spawnSync("git", args, { encoding: "utf8" })
+  if (done.status !== 0) throw new Error(`git ${args.join(" ")} 실패: ${done.stderr}`)
   return done.stdout.trim()
 }
 
 function extract(commit: string, dest: string): void {
   mkdirSync(dest, { recursive: true })
-  const archive = spawnSync('git', ['archive', commit], { maxBuffer: 1 << 30 })
+  const archive = spawnSync("git", ["archive", commit], { maxBuffer: 1 << 30 })
   if (archive.status !== 0) throw new Error(`git archive ${commit} 실패: ${archive.stderr}`)
-  const untar = spawnSync('tar', ['-x', '-C', dest], { input: archive.stdout })
+  const untar = spawnSync("tar", ["-x", "-C", dest], { input: archive.stdout })
   if (untar.status !== 0) throw new Error(`tar 실패: ${untar.stderr}`)
 }
 
@@ -91,9 +91,9 @@ function stripNodeOptionsDeletes(dir: string): void {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(entry.parentPath ?? dir, entry.name)
     if (entry.isDirectory()) stripNodeOptionsDeletes(path)
-    else if (entry.name.endsWith('.ts')) {
-      const text = readFileSync(path, 'utf8')
-      if (NODE_OPTIONS_LINE.test(text)) writeFileSync(path, text.replace(new RegExp(NODE_OPTIONS_LINE, 'gm'), ''))
+    else if (entry.name.endsWith(".ts")) {
+      const text = readFileSync(path, "utf8")
+      if (NODE_OPTIONS_LINE.test(text)) writeFileSync(path, text.replace(new RegExp(NODE_OPTIONS_LINE, "gm"), ""))
     }
   }
 }
@@ -107,39 +107,39 @@ function median(values: number[]): number | null {
 
 function timeRun(copy: string, file: string): { seconds: number; ok: boolean } {
   const start = process.hrtime.bigint()
-  const done = runCommand([process.execPath, '--test', file], { cwd: copy, timeoutMs: RUN_TIMEOUT_MS })
+  const done = runCommand([process.execPath, "--test", file], { cwd: copy, timeoutMs: RUN_TIMEOUT_MS })
   const seconds = Number(process.hrtime.bigint() - start) / 1e9
   return { seconds, ok: done.code === 0 && !done.timedOut }
 }
 
 function countSpawns(copy: string, file: string, preload: string, log: string): { count: number; ok: boolean } {
   rmSync(log, { force: true })
-  const done = runCommand([process.execPath, '--test', file], {
+  const done = runCommand([process.execPath, "--test", file], {
     cwd: copy,
     env: { ...process.env, NODE_OPTIONS: `--import=${preload}`, TESTKIT_MEASURE_LOG: log },
     timeoutMs: RUN_TIMEOUT_MS,
   })
-  const count = existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).length : 0
+  const count = existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean).length : 0
   return { count, ok: done.code === 0 && !done.timedOut }
 }
 
 function main(argv: string[]): number {
   const args = parseArgs(argv)
-  const shortBefore = gitOut(['rev-parse', '--short', args.before])
-  const shortAfter = gitOut(['rev-parse', '--short', args.after])
-  const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'testkit-measure-')))
+  const shortBefore = gitOut(["rev-parse", "--short", args.before])
+  const shortAfter = gitOut(["rev-parse", "--short", args.after])
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "testkit-measure-")))
   try {
-    const sides = { before: join(tmp, 'before'), after: join(tmp, 'after') }
-    const counted = { before: join(tmp, 'before-count'), after: join(tmp, 'after-count') }
-    for (const side of ['before', 'after'] as const) {
-      const commit = side === 'before' ? args.before : args.after
+    const sides = { before: join(tmp, "before"), after: join(tmp, "after") }
+    const counted = { before: join(tmp, "before-count"), after: join(tmp, "after-count") }
+    for (const side of ["before", "after"] as const) {
+      const commit = side === "before" ? args.before : args.after
       extract(commit, sides[side])
       extract(commit, counted[side])
       stripNodeOptionsDeletes(counted[side])
     }
-    const preload = join(tmp, 'preload.mjs')
+    const preload = join(tmp, "preload.mjs")
     writeFileSync(preload, PRELOAD)
-    const log = join(tmp, 'spawns.jsonl')
+    const log = join(tmp, "spawns.jsonl")
 
     const rows: string[] = []
     let failed = false
@@ -147,7 +147,7 @@ function main(argv: string[]): number {
       const times = { before: [] as number[], after: [] as number[] }
       const fails = { before: 0, after: 0 }
       for (let i = 0; i < args.runs; i++) {
-        for (const side of ['before', 'after'] as const) {
+        for (const side of ["before", "after"] as const) {
           const r = timeRun(sides[side], file)
           if (r.ok) times[side].push(r.seconds)
           else fails[side]++
@@ -156,20 +156,20 @@ function main(argv: string[]): number {
       const spawns = { before: countSpawns(counted.before, file, preload, log), after: countSpawns(counted.after, file, preload, log) }
       const countFailed = !spawns.before.ok || !spawns.after.ok
       if (fails.before || fails.after || countFailed) failed = true
-      const fmt = (v: number | null) => (v === null ? '-' : v.toFixed(2))
+      const fmt = (v: number | null) => (v === null ? "-" : v.toFixed(2))
       const parts: string[] = []
       if (fails.before || fails.after) parts.push(`전 ${fails.before}/${args.runs}, 후 ${fails.after}/${args.runs}`)
-      if (countFailed) parts.push(`기동 수 계측 실패(${[!spawns.before.ok && '전', !spawns.after.ok && '후'].filter(Boolean).join(', ')})`)
-      const failCell = parts.length ? parts.join('; ') : '0'
+      if (countFailed) parts.push(`기동 수 계측 실패(${[!spawns.before.ok && "전", !spawns.after.ok && "후"].filter(Boolean).join(", ")})`)
+      const failCell = parts.length ? parts.join("; ") : "0"
       rows.push(`| ${file} | ${fmt(median(times.before))} | ${fmt(median(times.after))} | ${spawns.before.count} | ${spawns.after.count} | ${failCell} |`)
     }
     const load = loadavg()
       .map((v) => v.toFixed(2))
-      .join(' ')
+      .join(" ")
     console.log(`전 ${shortBefore}, 후 ${shortAfter}, load average ${load}, 실행 ${args.runs}회`)
-    console.log('')
-    console.log('| 파일 | 전 시간(s) | 후 시간(s) | 전 기동 수 | 후 기동 수 | 실패 |')
-    console.log('| --- | --- | --- | --- | --- | --- |')
+    console.log("")
+    console.log("| 파일 | 전 시간(s) | 후 시간(s) | 전 기동 수 | 후 기동 수 | 실패 |")
+    console.log("| --- | --- | --- | --- | --- | --- |")
     for (const row of rows) console.log(row)
     return failed ? 1 : 0
   } finally {

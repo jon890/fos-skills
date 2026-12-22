@@ -26,34 +26,34 @@
 // 짧은 출력(진입점의 orch board release, lib/output.ts): 항목마다 `BOARD <id> release PR <N>[ done]`(dry-run 은 would-release), 끝 줄 `BOARD-RELEASE <바뀐 항목 수>` 다.
 // 종료 코드: 0 반영했다(또는 --dry-run, 대상 없음), 1 보드나 gh 를 읽지 못했거나 보드 명령이 실패했다, 2 사용법 오류(설정 파일 오류 포함)
 
-import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { taggedBoardSteps, boardSteps, prNumbers, linesRev } from '../lib/board/board.ts'
-import { mergedOps, opArgs, rewriteFirst, sameLinesPlan } from '../lib/board/board-ops.ts'
-import type { BoardOp } from '../../../../modules/work-board/ops.ts'
-import { boardFormatProblem } from '../../../../modules/work-board/format.ts'
-import { ConfigError } from '../lib/config.ts'
-import { git } from '../lib/git.ts'
-import { github, jsonResult } from '../lib/github/port.ts'
-import { boardSettings, eventKinds, stagesOf } from '../lib/board/milestones.ts'
-import { boardPath, writeBoard } from '../lib/board/board-file.ts'
-import { parseEventTag } from '../../../../extensions/work-board/hooks/event-tags.js'
-import { emit, short } from '../lib/output.ts'
+import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { taggedBoardSteps, boardSteps, prNumbers, linesRev } from "../lib/board/board.ts"
+import { mergedOps, opArgs, rewriteFirst, sameLinesPlan } from "../lib/board/board-ops.ts"
+import type { BoardOp } from "../../../../modules/work-board/ops.ts"
+import { boardFormatProblem } from "../../../../modules/work-board/format.ts"
+import { ConfigError } from "../lib/config.ts"
+import { git } from "../lib/git.ts"
+import { github, jsonResult } from "../lib/github/port.ts"
+import { boardSettings, eventKinds, stagesOf } from "../lib/board/milestones.ts"
+import { boardPath, writeBoard } from "../lib/board/board-file.ts"
+import { parseEventTag } from "../../../../extensions/work-board/hooks/event-tags.js"
+import { emit, short } from "../lib/output.ts"
 
-const USAGE = '사용법: board-release.ts (--release PR | --pr N [--pr N ...]) [--repo DIR] [--board PATH] [--dry-run]'
-const SKIP_STATUS = new Set(['done'])
+const USAGE = "사용법: board-release.ts (--release PR | --pr N [--pr N ...]) [--repo DIR] [--board PATH] [--dry-run]"
+const SKIP_STATUS = new Set(["done"])
 
 const OPTIONS = {
   ...MAIN_GUARD_OPTIONS,
-  release: { type: 'string' },
-  pr: { type: 'string', multiple: true },
-  repo: { type: 'string' },
-  board: { type: 'string' },
-  'dry-run': { type: 'boolean' },
-  help: { type: 'boolean', short: 'h' },
+  release: { type: "string" },
+  pr: { type: "string", multiple: true },
+  repo: { type: "string" },
+  board: { type: "string" },
+  "dry-run": { type: "boolean" },
+  help: { type: "boolean", short: "h" },
 } as const
 
 type Pr = { state?: unknown; mergeCommit?: { oid?: unknown } | null; headRefOid?: unknown }
@@ -72,7 +72,7 @@ function err(line: string): void {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
+  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function number(value: string): string | null {
@@ -81,21 +81,21 @@ function number(value: string): string | null {
 }
 
 function view(repo: string, pr: string): Pr | null {
-  const got = jsonResult<Pr>(github().pulls.viewJson(pr, 'state,mergeCommit,headRefOid', { cwd: repo, killSignal: 'SIGKILL' }))
+  const got = jsonResult<Pr>(github().pulls.viewJson(pr, "state,mergeCommit,headRefOid", { cwd: repo, killSignal: "SIGKILL" }))
   return got.ok && isRecord(got.data) ? got.data : null
 }
 
 function oidOf(value: unknown): string {
-  return typeof value === 'string' && /^[0-9a-f]{7,64}$/.test(value) ? value : ''
+  return typeof value === "string" && /^[0-9a-f]{7,64}$/.test(value) ? value : ""
 }
 
 // 커밋이 로컬에 있는지. 없으면 origin 을, 그래도 없으면 그 PR 의 head 를 받아 온다
 function ensureCommit(repo: string, oid: string, pr: string): boolean {
-  const has = () => git(repo, ['cat-file', '-e', `${oid}^{commit}`], { killSignal: 'SIGKILL' }).code === 0
+  const has = () => git(repo, ["cat-file", "-e", `${oid}^{commit}`], { killSignal: "SIGKILL" }).code === 0
   if (has()) return true
-  git(repo, ['fetch', '-q', 'origin'], { killSignal: 'SIGKILL' })
+  git(repo, ["fetch", "-q", "origin"], { killSignal: "SIGKILL" })
   if (has()) return true
-  git(repo, ['fetch', '-q', 'origin', `refs/pull/${pr}/head`], { killSignal: 'SIGKILL' })
+  git(repo, ["fetch", "-q", "origin", `refs/pull/${pr}/head`], { killSignal: "SIGKILL" })
   return has()
 }
 
@@ -121,29 +121,29 @@ export function main(argv: string[]): number {
   const release = values.release ? number(values.release) : null
   const prs = given.map(number)
   if ((values.release && !release) || prs.some((pr) => pr === null)) {
-    err(`board-release: PR 번호가 아니다: ${[values.release, ...given].filter(Boolean).join(' ')}`)
+    err(`board-release: PR 번호가 아니다: ${[values.release, ...given].filter(Boolean).join(" ")}`)
     return 2
   }
-  const repo = resolve(values.repo ?? '.')
+  const repo = resolve(values.repo ?? ".")
   let board: string
-  const dryRun = values['dry-run'] === true
+  const dryRun = values["dry-run"] === true
   let doneAfter
   try {
     board = values.board ? resolve(values.board) : boardPath(repo)
     doneAfter = boardSettings(repo).doneAfter
   } catch (e) {
     if (!(e instanceof ConfigError)) throw e
-    err(`board-release: ${e.message.replace(/\s+/g, ' ')}`)
+    err(`board-release: ${e.message.replace(/\s+/g, " ")}`)
     return 2
   }
-  if (!values['dry-run']) {
-    const mainGuard = guardWrite(boardRepo(repo, board), 'board release', values['not-main'])
+  if (!values["dry-run"]) {
+    const mainGuard = guardWrite(boardRepo(repo, board), "board release", values["not-main"])
     if (mainGuard.code !== 0) return mainGuard.code
   }
 
   let items: Record<string, unknown>[]
   try {
-    const parsed = JSON.parse(readFileSync(board, 'utf8')) as { items?: unknown }
+    const parsed = JSON.parse(readFileSync(board, "utf8")) as { items?: unknown }
     const problem = boardFormatProblem(parsed)
     if (problem) throw new Error(problem)
     items = (Array.isArray(parsed.items) ? parsed.items : []).filter(isRecord)
@@ -153,7 +153,7 @@ export function main(argv: string[]): number {
   }
 
   // 기준 커밋. --pr 로 줬으면 쓰지 않는다
-  let target = ''
+  let target = ""
   const views = new Map<string, Pr | null>()
   if (release) {
     err(`board-release: 릴리스 PR ${release} 확인 중`)
@@ -165,7 +165,7 @@ export function main(argv: string[]): number {
     }
     target = oidOf(got.mergeCommit?.oid) || oidOf(got.headRefOid)
     if (!target || !ensureCommit(repo, target, release)) {
-      err(`board-release: 릴리스 PR ${release} 의 커밋을 찾지 못했다: ${target || '없음'}`)
+      err(`board-release: 릴리스 PR ${release} 의 커밋을 찾지 못했다: ${target || "없음"}`)
       return 1
     }
   }
@@ -178,12 +178,12 @@ export function main(argv: string[]): number {
     const got = views.get(pr)
     if (!got) return null
     const merge = oidOf(got.mergeCommit?.oid)
-    if (got.state !== 'MERGED' || !merge) return false
-    if (!ancestors.has(merge)) ancestors.set(merge, git(repo, ['merge-base', '--is-ancestor', merge, target], { killSignal: 'SIGKILL' }).code === 0)
+    if (got.state !== "MERGED" || !merge) return false
+    if (!ancestors.has(merge)) ancestors.set(merge, git(repo, ["merge-base", "--is-ancestor", merge, target], { killSignal: "SIGKILL" }).code === 0)
     return ancestors.get(merge)!
   }
   for (const item of items) {
-    if (item.status === 'done') continue
+    if (item.status === "done") continue
     err(`board-release: ${item.id} 확인 중`)
     const tagged = taggedBoardSteps(String(item.id), board, item)
     if (tagged === null) {
@@ -193,7 +193,7 @@ export function main(argv: string[]): number {
     if (tagged.length > 0) {
       for (const step of tagged.filter((step) => !step.done)) {
         const tag = parseEventTag(step.text)!
-        if (tag.event !== 'release') continue
+        if (tag.event !== "release") continue
         if (release) {
           const found = included(tag.pr)
           if (found === null) {
@@ -202,10 +202,10 @@ export function main(argv: string[]): number {
           }
           if (!found) continue
         } else if (!prs.includes(tag.pr)) continue
-        const op: BoardOp = { kind: 'step', id: String(item.id), number: String(step.number) }
+        const op: BoardOp = { kind: "step", id: String(item.id), number: String(step.number) }
         if (dryRun) {
           if (short()) brief(`BOARD ${item.id} would-release PR ${tag.pr}`)
-          else out(`${item.id} (PR #${tag.pr})\n  ${opArgs(op).join(' ')}`)
+          else out(`${item.id} (PR #${tag.pr})\n  ${opArgs(op).join(" ")}`)
         } else {
           const done = writeBoard(board, [op])
           if (done.code !== 0) {
@@ -234,12 +234,12 @@ export function main(argv: string[]): number {
       }
       if (!found) continue
     } else {
-      pr = [...own, ...prNumbers(item['merged-pr'])].find((n) => prs.includes(n))
+      pr = [...own, ...prNumbers(item["merged-pr"])].find((n) => prs.includes(n))
       if (!pr) continue
     }
     // pr 칸에 아직 반영하지 않은 다른 PR(열린 후속 PR 등)이 남았으면 릴리스 대상에 든 PR 만으로 항목 전체를 끝내지 않는다.
     // 남은 PR 도 모두 이번 릴리스에 들었을 때만 끝낸다(core/milestones.ts 의 「PR 묶음」)
-    const reflected = prNumbers(item['merged-pr'])
+    const reflected = prNumbers(item["merged-pr"])
     let waiting = false
     for (const other of own.filter((n) => n !== pr && !reflected.has(n))) {
       const found = release ? included(other) : prs.includes(other)
@@ -257,17 +257,17 @@ export function main(argv: string[]): number {
     }
     if (steps.some((step) => step.number === stages.release && step.done)) continue
     // 릴리스 단계는 항목에 하나라 묶음은 항목 stages 그대로다. kinds 로 후속 묶음의 사건 단계를 수동 단계로 세지 않는다
-    const made = mergedOps(item, steps, stages, pr, 'release', { last: true, doneAfter, note: null, kinds: eventKinds(item) })
+    const made = mergedOps(item, steps, stages, pr, "release", { last: true, doneAfter, note: null, kinds: eventKinds(item) })
     const ops = rewriteFirst(made.ops)
     if (dryRun) {
       changed.push(id)
-      if (short()) brief(`BOARD ${id} would-release PR ${pr}${made.done ? ' done' : ''}`)
-      else out([`${id}${made.done ? ' -> done' : ''} (PR #${pr})`, ...ops.map((op) => opArgs(op).join(' '))].join('\n  '))
+      if (short()) brief(`BOARD ${id} would-release PR ${pr}${made.done ? " done" : ""}`)
+      else out([`${id}${made.done ? " -> done" : ""} (PR #${pr})`, ...ops.map((op) => opArgs(op).join(" "))].join("\n  "))
       continue
     }
     // 항목의 동작을 한 트랜잭션으로 쓴다. 읽은 뒤 줄이 바뀌었으면 아무것도 쓰지 않고 다시 실행을 알린다
     const done = writeBoard(board, sameLinesPlan(id, linesRev(item), ops))
-    if (!done.result.ok && done.result.refusal.kind === 'retry-later') {
+    if (!done.result.ok && done.result.refusal.kind === "retry-later") {
       stale = true
       err(`board-release: ${id} 의 줄이 바뀌어 다시 실행해야 한다`)
       brief(`BOARD ${id} stale`)
@@ -279,11 +279,11 @@ export function main(argv: string[]): number {
       return 1
     }
     changed.push(id)
-    out(`board-release: ${id} 의 [release] 단계를 끝냈다 (PR #${pr})${made.done ? ', done' : ''}`)
-    brief(`BOARD ${id} release PR ${pr}${made.done ? ' done' : ''}`)
+    out(`board-release: ${id} 의 [release] 단계를 끝냈다 (PR #${pr})${made.done ? ", done" : ""}`)
+    brief(`BOARD ${id} release PR ${pr}${made.done ? " done" : ""}`)
   }
   if (short()) brief(`BOARD-RELEASE ${changed.length}`)
-  else out(`board-release: ${changed.join(', ') || '바뀐 항목 없음'}`)
+  else out(`board-release: ${changed.join(", ") || "바뀐 항목 없음"}`)
   return stale ? 1 : 0
 }
 

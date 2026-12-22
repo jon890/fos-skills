@@ -1,8 +1,8 @@
 // PreToolUse(Bash): gh pr create(new)/edit 에서 공유 임시 폴더 바로 아래의 본문 파일을 거부한다.
-import { realpathSync, statSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, resolve } from 'node:path'
-import { directRun, hookInvocation, mask, pieces, stripHeredocs } from './shell-text.ts'
+import { realpathSync, statSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, resolve } from "node:path"
+import { directRun, hookInvocation, mask, pieces, stripHeredocs } from "./shell-text.ts"
 
 const REPO_OPTION = /(?:(?:--repo(?:=|\s+)|-R(?:=|\s+)?)\S+\s+)*/
 const PR_COMMAND = new RegExp(/^\s*(?:(?:\w+=\S+|command|env)\s+)*(?:\S*\/)?gh\s+/.source + REPO_OPTION.source + /pr\s+/.source + REPO_OPTION.source + /(?:create|new|edit)(?=\s|$)/.source)
@@ -23,7 +23,7 @@ function literalPath(argument: string): string | null {
   const expand = (value: string) => value.replace(/^\$(?:\{TMPDIR\}|TMPDIR(?!\w))(?=\/|$)/, () => root)
   // "$TMPDIR/file" 과 "${TMPDIR}"/file 모두 받는다. 작은따옴표 안의 변수는 셸도 펼치지 않는다.
   const file = argument.replace(/^"([^"]*)"|^'([^']*)'|^[^'"]+/, (part, double, single) => single ?? expand(double ?? part))
-  if (file === '-' || /[$`]/.test(file)) return null
+  if (file === "-" || /[$`]/.test(file)) return null
   return file
 }
 
@@ -32,7 +32,7 @@ function inSharedRoot(argument: string, cwd: string): boolean {
   if (!file) return false
   const root = tmpdir()
   const parent = canonical(dirname(resolve(cwd, file)))
-  return [root, '/tmp', '/var/tmp'].some((directory) => canonical(directory) === parent)
+  return [root, "/tmp", "/var/tmp"].some((directory) => canonical(directory) === parent)
 }
 
 function changedDirectory(argument: string, cwd: string): string {
@@ -55,8 +55,8 @@ function unsafeBody(command: string, cwd: string): boolean {
     const cd = CD.exec(segment)
     if (cd) {
       const next = segments[index + 1]?.join
-      if (next === '&&' || next === ';' || next === '\n') {
-        const argumentStart = start + segment.indexOf(cd[1], cd[0].indexOf('cd') + 2)
+      if (next === "&&" || next === ";" || next === "\n") {
+        const argumentStart = start + segment.indexOf(cd[1], cd[0].indexOf("cd") + 2)
         cwd = changedDirectory(text.slice(argumentStart, argumentStart + cd[1].length), cwd)
       }
       continue
@@ -76,11 +76,11 @@ export function main(readInput?: () => string): number {
   const invocation = hookInvocation(readInput?.())
   if (invocation && unsafeBody(invocation.command, invocation.cwd)) {
     const decision = {
-      hookEventName: 'PreToolUse',
-      permissionDecision: 'deny',
-      permissionDecisionReason: 'orch: 공유 임시 폴더 바로 아래에 둔 PR 본문은 다른 세션이 덮어쓸 수 있다. `orch paths tmp` 로 고유 폴더를 만들고 그 안의 파일을 --body-file 로 넘긴다.',
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: "orch: 공유 임시 폴더 바로 아래에 둔 PR 본문은 다른 세션이 덮어쓸 수 있다. `orch paths tmp` 로 고유 폴더를 만들고 그 안의 파일을 --body-file 로 넘긴다.",
     }
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + '\n')
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + "\n")
   }
   return 0
 }

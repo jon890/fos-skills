@@ -21,8 +21,8 @@
 //
 // 종료 코드: 0 호스트를 냈다, 1 origin 주소에서 호스트를 읽지 못했다, 그 밖에는 git remote get-url 이 낸 코드(origin 이 없으면 2)
 
-import { spawnSync, write } from './io.ts'
-import { isMainModule } from './is-main.ts'
+import { spawnSync, write } from "./io.ts"
+import { isMainModule } from "./is-main.ts"
 
 export class HostError extends Error {
   code: number
@@ -34,16 +34,16 @@ export class HostError extends Error {
 
 export function detectHost(env: NodeJS.ProcessEnv = process.env): string {
   if (env.GH_HOST) return env.GH_HOST
-  const remote = spawnSync('git', ['remote', 'get-url', 'origin'], { encoding: 'utf8', env, stdio: ['inherit', 'pipe', 'inherit'] })
-  if (remote.status !== 0) throw new HostError('', remote.status ?? 1)
+  const remote = spawnSync("git", ["remote", "get-url", "origin"], { encoding: "utf8", env, stdio: ["inherit", "pipe", "inherit"] })
+  if (remote.status !== 0) throw new HostError("", remote.status ?? 1)
   // 명령 치환처럼 끝의 줄바꿈을 뗀다
-  const url = remote.stdout.replace(/\n+$/, '')
-  const host = url.replace(/^[^@/]*@([^:/]+)[:/].*/, '$1').replace(/^[a-z]+:\/\/([^/]+)\/.*/, '$1')
+  const url = remote.stdout.replace(/\n+$/, "")
+  const host = url.replace(/^[^@/]*@([^:/]+)[:/].*/, "$1").replace(/^[a-z]+:\/\/([^/]+)\/.*/, "$1")
   if (!host) throw new HostError(`origin 리모트에서 호스트를 읽지 못했다: ${url}`, 1)
-  const ssh = spawnSync('ssh', ['-G', host], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'ignore'] })
-  const resolved = (ssh.stdout ?? '')
-    .split('\n')
-    .find((line) => line.startsWith('hostname '))
+  const ssh = spawnSync("ssh", ["-G", host], { encoding: "utf8", env, stdio: ["ignore", "pipe", "ignore"] })
+  const resolved = (ssh.stdout ?? "")
+    .split("\n")
+    .find((line) => line.startsWith("hostname "))
     ?.split(/\s+/)[1]
   return resolved || host
 }

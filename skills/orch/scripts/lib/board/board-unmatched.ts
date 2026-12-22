@@ -1,13 +1,13 @@
 // 못 맞춘 머지 기록. 모든 읽기·갱신은 파일 옆 잠금으로 보호한다.
 // 기록 실패는 머지 마무리를 실패로 바꾸지 않는다. 성공한 전송만 notified 에 남긴다.
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { LockTimeout, withFileLock } from '../../../../../modules/file-lock.ts'
-import { unmatchedMerge, unmatchedResolved as resolved } from '../../core/board.ts'
-import { parseEventTag } from '../../../../../extensions/work-board/hooks/event-tags.js'
-import type { BoardStep } from '../../core/board.ts'
-import { makeParent, pathOf } from '../paths.ts'
-import { notifyRun } from '../coordinator/run-notice.ts'
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { LockTimeout, withFileLock } from "../../../../../modules/file-lock.ts"
+import { unmatchedMerge, unmatchedResolved as resolved } from "../../core/board.ts"
+import { parseEventTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
+import type { BoardStep } from "../../core/board.ts"
+import { makeParent, pathOf } from "../paths.ts"
+import { notifyRun } from "../coordinator/run-notice.ts"
 
 export type Entry = { at: string; notified: string | null }
 type Store = { items: Record<string, Record<string, Entry>> }
@@ -20,7 +20,7 @@ export function unmatchedResolved(steps: BoardStep[], pr: string): boolean {
   return resolved(steps, pr, eventReferences(steps))
 }
 export const unmatchedLine = (id: string, pr: string): string => `BOARD-UNMATCHED ${id} PR #${pr}`
-const fileOf = (repo: string) => join(pathOf('state', repo), 'board-unmatched.json')
+const fileOf = (repo: string) => join(pathOf("state", repo), "board-unmatched.json")
 
 function access<T>(repo: string, write: boolean, work: (data: Store) => T): T | undefined {
   try {
@@ -28,8 +28,8 @@ function access<T>(repo: string, write: boolean, work: (data: Store) => T): T | 
     if (!write && !existsSync(file)) return undefined
     makeParent(file, repo)
     return withFileLock(file, () => {
-      const data: Store = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { items: {} }
-      if (!data.items || typeof data.items !== 'object' || Array.isArray(data.items)) throw new Error('items 가 객체가 아니다')
+      const data: Store = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : { items: {} }
+      if (!data.items || typeof data.items !== "object" || Array.isArray(data.items)) throw new Error("items 가 객체가 아니다")
       const result = work(data)
       if (write) {
         const tmp = `${file}.${process.pid}.tmp`
@@ -39,12 +39,12 @@ function access<T>(repo: string, write: boolean, work: (data: Store) => T): T | 
       return result
     })
   } catch (e) {
-    console.error(`board-unmatched: 기록을 읽거나 쓰지 못했다: ${(e as Error).message.replace(/\s+/g, ' ')}`)
+    console.error(`board-unmatched: 기록을 읽거나 쓰지 못했다: ${(e as Error).message.replace(/\s+/g, " ")}`)
     return undefined
   }
 }
 
-export function unmatchedRecords(repo: string): Store['items'] {
+export function unmatchedRecords(repo: string): Store["items"] {
   return access(repo, false, (data) => data.items) ?? {}
 }
 
@@ -88,7 +88,7 @@ export function notifyUnmatched(repo: string, run: string | null, send = notifyR
           () => {
             const entry = access(repo, false, (data) => data.items[id]?.[pr])
             if (!entry || entry.notified) return
-            const sent = send(run, 'BOARD-UNMATCHED', unmatchedLine(id, pr), Number(pr))
+            const sent = send(run, "BOARD-UNMATCHED", unmatchedLine(id, pr), Number(pr))
             if (!sent.ok) {
               console.error(`NOTICE-FAIL BOARD-UNMATCHED ${sent.error}`)
               return

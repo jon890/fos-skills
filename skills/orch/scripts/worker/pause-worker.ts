@@ -20,28 +20,28 @@
 //     PAUSE-FAIL, UNPAUSE-FAIL <dispatch> <이유>   조회나 전송이 실패했다. 종료 코드 1
 // 사용법 오류는 2 다.
 
-import { parseArgs } from 'node:util'
-import { objectOr } from '../core/json.ts'
-import { LIVE_DISPATCH } from '../core/workers.ts'
-import { expandArgs } from '../lib/args.ts'
-import { dispatchRepo, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
-import { mainCheckout } from '../lib/git.ts'
-import { readLaunch } from '../lib/launch/launched.ts'
-import { orcaJson } from '../lib/orca.ts'
-import { oneLine } from '../lib/output.ts'
-import { clearPause, readPause, writePause } from '../lib/worker/pause.ts'
-import { sendToWorker } from './send-to-worker.ts'
+import { parseArgs } from "node:util"
+import { objectOr } from "../core/json.ts"
+import { LIVE_DISPATCH } from "../core/workers.ts"
+import { expandArgs } from "../lib/args.ts"
+import { dispatchRepo, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
+import { mainCheckout } from "../lib/git.ts"
+import { readLaunch } from "../lib/launch/launched.ts"
+import { orcaJson } from "../lib/orca.ts"
+import { oneLine } from "../lib/output.ts"
+import { clearPause, readPause, writePause } from "../lib/worker/pause.ts"
+import { sendToWorker } from "./send-to-worker.ts"
 
-const USAGE = '사용법: orch worker pause --dispatch <id> --reason <이유>\n        orch worker unpause --dispatch <id>'
+const USAGE = "사용법: orch worker pause --dispatch <id> --reason <이유>\n        orch worker unpause --dispatch <id>"
 const SEND_MS = 60_000
 
 const pauseBody = (reason: string) =>
   [
     `일시 중지한다. 이유: ${reason}`,
-    '지금 하던 변경은 잃지 않게 커밋하고 멈춘다. 새 작업을 시작하거나 PR 을 열지 않는다. 완료 기준을 채우지 않은 채 worker_done 을 보내지 않는다.',
-    '「일시 중지를 푼다」 는 메시지가 올 때까지 기다린다. 그 사이에 오는 CI, 충돌, 머지 알림은 재개 지시가 아니다.',
-  ].join('\n')
-const UNPAUSE_BODY = '일시 중지를 푼다. 지시서의 남은 일을 이어서 한다.\n멈춘 사이에 온 CI, 충돌, 머지 알림이 있으면 그것부터 처리한다.'
+    "지금 하던 변경은 잃지 않게 커밋하고 멈춘다. 새 작업을 시작하거나 PR 을 열지 않는다. 완료 기준을 채우지 않은 채 worker_done 을 보내지 않는다.",
+    "「일시 중지를 푼다」 는 메시지가 올 때까지 기다린다. 그 사이에 오는 CI, 충돌, 머지 알림은 재개 지시가 아니다.",
+  ].join("\n")
+const UNPAUSE_BODY = "일시 중지를 푼다. 지시서의 남은 일을 이어서 한다.\n멈춘 사이에 온 CI, 충돌, 머지 알림이 있으면 그것부터 처리한다."
 
 const out = (line: string) => process.stdout.write(`${line}\n`)
 function usage(message: string): number {
@@ -51,17 +51,17 @@ function usage(message: string): number {
 
 // 보냈으면 null, 아니면 실패 이유
 async function tell(dispatch: string, body: string, notMain: string | undefined): Promise<string | null> {
-  const sent = await sendToWorker(['--dispatch', dispatch, '--no-reply', '--body', body, ...(notMain === undefined ? [] : ['--not-main', notMain])], { timeoutMs: SEND_MS, short: true })
+  const sent = await sendToWorker(["--dispatch", dispatch, "--no-reply", "--body", body, ...(notMain === undefined ? [] : ["--not-main", notMain])], { timeoutMs: SEND_MS, short: true })
   if (sent.code === 0) return null
-  if (sent.timedOut) return '시간 안에 보내지 못했다. 메시지가 갔을 수 있으니 worker 화면을 확인한다'
+  if (sent.timedOut) return "시간 안에 보내지 못했다. 메시지가 갔을 수 있으니 worker 화면을 확인한다"
   return `worker send 가 ${sent.code} 로 끝났다: ${oneLine(sent.stderr || sent.stdout)}`
 }
 
 export async function main([command, ...argv]: string[]): Promise<number> {
-  const options = { ...MAIN_GUARD_OPTIONS, dispatch: { type: 'string' }, reason: { type: 'string' }, help: { type: 'boolean', short: 'h' } } as const
+  const options = { ...MAIN_GUARD_OPTIONS, dispatch: { type: "string" }, reason: { type: "string" }, help: { type: "boolean", short: "h" } } as const
   let values
   try {
-    values = parseArgs({ args: expandArgs(argv, options, ['dispatch', 'reason']), options, allowPositionals: false }).values
+    values = parseArgs({ args: expandArgs(argv, options, ["dispatch", "reason"]), options, allowPositionals: false }).values
   } catch (e) {
     return usage((e as Error).message)
   }
@@ -69,20 +69,20 @@ export async function main([command, ...argv]: string[]): Promise<number> {
     out(USAGE)
     return 0
   }
-  if (command !== 'pause' && command !== 'unpause') return usage('pause 나 unpause 를 준다')
+  if (command !== "pause" && command !== "unpause") return usage("pause 나 unpause 를 준다")
   const { dispatch } = values
-  if (!dispatch) return usage('--dispatch 가 필요하다')
-  const reason = (values.reason ?? '').replace(/\s+/g, ' ').trim()
-  if (command === 'pause' && !reason) return usage('--reason 에 왜 멈추는지 적는다')
-  if (command === 'unpause' && values.reason !== undefined) return usage('unpause 에는 --reason 을 주지 않는다')
+  if (!dispatch) return usage("--dispatch 가 필요하다")
+  const reason = (values.reason ?? "").replace(/\s+/g, " ").trim()
+  if (command === "pause" && !reason) return usage("--reason 에 왜 멈추는지 적는다")
+  if (command === "unpause" && values.reason !== undefined) return usage("unpause 에는 --reason 을 주지 않는다")
 
   const word = command.toUpperCase()
   const before = readPause(dispatch)
-  if (command === 'unpause' && !before) {
+  if (command === "unpause" && !before) {
     out(`${word}-SKIP ${dispatch} 일시 중지 표시가 없다`)
     return 3
   }
-  const got = orcaJson<{ dispatch?: { id?: string; runId?: string; status?: string } }>(['orchestration', 'worker-show', '--dispatch', dispatch])
+  const got = orcaJson<{ dispatch?: { id?: string; runId?: string; status?: string } }>(["orchestration", "worker-show", "--dispatch", dispatch])
   if (!got.ok) {
     out(`${word}-FAIL ${dispatch} ${oneLine(got.error)}`)
     return 1
@@ -90,15 +90,15 @@ export async function main([command, ...argv]: string[]): Promise<number> {
   const shown = objectOr(objectOr(got.data).dispatch)
   if (!LIVE_DISPATCH.has(String(shown.status))) {
     clearPause(dispatch)
-    out(`${word}-SKIP ${dispatch} 끝난 dispatch 다(${shown.status ?? '-'})`)
+    out(`${word}-SKIP ${dispatch} 끝난 dispatch 다(${shown.status ?? "-"})`)
     return 3
   }
 
-  if (command === 'pause') {
+  if (command === "pause") {
     const here = mainCheckout(process.cwd())
-    const repo = readLaunch(here, dispatch) ? here : (dispatchRepo(here, dispatch, got) ?? '')
-    writePause({ dispatch, run: String(shown.runId ?? ''), repo, reason, at: new Date().toISOString() })
-    const failed = await tell(dispatch, pauseBody(reason), values['not-main'])
+    const repo = readLaunch(here, dispatch) ? here : (dispatchRepo(here, dispatch, got) ?? "")
+    writePause({ dispatch, run: String(shown.runId ?? ""), repo, reason, at: new Date().toISOString() })
+    const failed = await tell(dispatch, pauseBody(reason), values["not-main"])
     if (failed !== null) {
       if (before) writePause(before)
       else clearPause(dispatch)
@@ -108,7 +108,7 @@ export async function main([command, ...argv]: string[]): Promise<number> {
     out(`PAUSED ${dispatch} ${reason}`)
     return 0
   }
-  const failed = await tell(dispatch, UNPAUSE_BODY, values['not-main'])
+  const failed = await tell(dispatch, UNPAUSE_BODY, values["not-main"])
   if (failed !== null) {
     out(`UNPAUSE-FAIL ${dispatch} ${failed}`)
     return 1

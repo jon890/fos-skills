@@ -14,27 +14,27 @@
 // 놓은 실행권은 지우지 않고 묘비 이름으로 옮겨 둔다. 늦게 회수하려는 쪽의 rename 이 새 주인의 실행권을 옮기지 못하게 한다
 // 남은 것: 죽은 실행권과 묘비는 한 시간이 지나면 다음 잡기가 같은 폴더에서 치운다(sweepClaims).
 
-import { randomBytes } from 'node:crypto'
-import { mkdirSync, readdirSync, rmdirSync, rmSync, statSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { LEFTOVER, LEFTOVER_MS, peek, reclaimDead, tryTake } from '../owner-lock.ts'
-import type { Seen } from '../owner-lock.ts'
-import { makeParent, pathOf } from '../paths.ts'
-import { alive, identity } from '../process.ts'
+import { randomBytes } from "node:crypto"
+import { mkdirSync, readdirSync, rmdirSync, rmSync, statSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { LEFTOVER, LEFTOVER_MS, peek, reclaimDead, tryTake } from "../owner-lock.ts"
+import type { Seen } from "../owner-lock.ts"
+import { makeParent, pathOf } from "../paths.ts"
+import { alive, identity } from "../process.ts"
 
-export type ClaimKind = 'queue' | 'finish'
+export type ClaimKind = "queue" | "finish"
 export type Holder = { pid: number; at: string; note: string }
 export type Claim = { file: string; owner: string; token: string }
 export type Take =
-  | { kind: 'taken'; claim: Claim }
+  | { kind: "taken"; claim: Claim }
   // 내 token 이나 물려받은 token 의 실행권이 이미 있다. 놓는 것은 처음 잡은 쪽이다
-  | { kind: 'mine' }
-  | { kind: 'held'; holder: Holder }
-  | { kind: 'unknown'; reason: string }
+  | { kind: "mine" }
+  | { kind: "held"; holder: Holder }
+  | { kind: "unknown"; reason: string }
 
 // 난수는 randomUUID 를 쓰지 않는다. 고정 입력 실행기(tests/fixtures/fixed-clock.ts)가 randomUUID 를 차례 번호로 바꿔 두어, 같은 값이 겹친다
 export function newToken(): string {
-  return randomBytes(16).toString('hex')
+  return randomBytes(16).toString("hex")
 }
 
 // 회수 경합에서 다시 보는 횟수. 넘으면 unknown 이다
@@ -47,7 +47,7 @@ export function prNumber(pr: string | number): string {
 }
 
 export function claimFile(repo: string, kind: ClaimKind, pr: string | number): string {
-  return join(pathOf('state', repo), 'pr-claims', `${kind}-${prNumber(pr)}`)
+  return join(pathOf("state", repo), "pr-claims", `${kind}-${prNumber(pr)}`)
 }
 
 type Owner = { pid: number; identity: string; token: string; at: string; note: string }
@@ -59,10 +59,10 @@ function parseOwner(text: string): Owner | null {
   } catch {
     return null
   }
-  if (typeof raw !== 'object' || raw === null) return null
+  if (typeof raw !== "object" || raw === null) return null
   const row = raw as Record<string, unknown>
-  if (!Number.isInteger(row.pid) || Number(row.pid) < 1 || typeof row.identity !== 'string' || typeof row.token !== 'string') return null
-  return { pid: row.pid as number, identity: row.identity, token: row.token, at: typeof row.at === 'string' ? row.at : '', note: typeof row.note === 'string' ? row.note : '' }
+  if (!Number.isInteger(row.pid) || Number(row.pid) < 1 || typeof row.identity !== "string" || typeof row.token !== "string") return null
+  return { pid: row.pid as number, identity: row.identity, token: row.token, at: typeof row.at === "string" ? row.at : "", note: typeof row.note === "string" ? row.note : "" }
 }
 
 // 쥔 프로세스가 살아 있는지 묻는 두 함수. 기본은 lib/process.ts 의 alive 와 identity 다
@@ -70,22 +70,22 @@ export type HolderProbe = { alive: (pid: number) => boolean; identity: (pid: num
 const REAL_PROBE: HolderProbe = { alive, identity }
 
 // 깨진 owner 는 죽은 것이다. 잡기가 내용을 다 쓴 디렉터리를 rename 하므로 반쯤 쓴 owner 는 보이지 않는다
-function liveness(owner: Owner | null, probe: HolderProbe = REAL_PROBE): 'live' | 'dead' | { unknown: string } {
-  if (owner === null || !probe.alive(owner.pid)) return 'dead'
+function liveness(owner: Owner | null, probe: HolderProbe = REAL_PROBE): "live" | "dead" | { unknown: string } {
+  if (owner === null || !probe.alive(owner.pid)) return "dead"
   let now: string | null
   try {
     now = probe.identity(owner.pid)
   } catch (e) {
     return { unknown: (e as Error).message }
   }
-  return now === owner.identity ? 'live' : 'dead'
+  return now === owner.identity ? "live" : "dead"
 }
 
 // owner 파일 내용으로 쥔 쪽이 살아 있는지 정한다. takeClaim 이 회수할지 정하는 판단과 같다.
 //   live     pid 가 살아 있고 시작 시각과 명령줄이 owner 의 identity 와 같다
 //   dead     owner 가 깨졌거나, pid 가 죽었거나, pid 가 다른 프로세스에 다시 쓰였다
 //   unknown  pid 는 살아 있는데 시작 시각과 명령줄을 읽지 못했다(ps 실패)
-export function holderLiveness(ownerText: string, probe: HolderProbe = REAL_PROBE): 'live' | 'dead' | { unknown: string } {
+export function holderLiveness(ownerText: string, probe: HolderProbe = REAL_PROBE): "live" | "dead" | { unknown: string } {
   return liveness(parseOwner(ownerText), probe)
 }
 
@@ -95,28 +95,28 @@ export function takeClaim(file: string, opts: { note?: string; token?: string; i
   try {
     own = identity(process.pid)
   } catch (e) {
-    return { kind: 'unknown', reason: (e as Error).message }
+    return { kind: "unknown", reason: (e as Error).message }
   }
-  if (!own) return { kind: 'unknown', reason: '이 프로세스의 시작 시각과 명령줄을 읽지 못했다' }
+  if (!own) return { kind: "unknown", reason: "이 프로세스의 시작 시각과 명령줄을 읽지 못했다" }
   const token = opts.token ?? newToken()
-  const owner = JSON.stringify({ pid: process.pid, identity: own, token, at: new Date().toISOString(), note: opts.note ?? '' })
+  const owner = JSON.stringify({ pid: process.pid, identity: own, token, at: new Date().toISOString(), note: opts.note ?? "" })
   mkdirSync(dirname(file), { recursive: true })
   for (let i = 0; i < TAKE_TRIES; i++) {
     if (tryTake(file, owner, newToken())) {
       sweepClaims(dirname(file))
-      return { kind: 'taken', claim: { file, owner, token } }
+      return { kind: "taken", claim: { file, owner, token } }
     }
     const seen = peek(file)
     if (seen === null) continue
     const holder = parseOwner(seen.owner)
-    if (holder && (holder.token === token || holder.token === opts.inherit)) return { kind: 'mine' }
+    if (holder && (holder.token === token || holder.token === opts.inherit)) return { kind: "mine" }
     const state = liveness(holder)
-    if (state === 'live') return { kind: 'held', holder: { pid: holder!.pid, at: holder!.at, note: holder!.note } }
-    if (state !== 'dead') return { kind: 'unknown', reason: state.unknown }
+    if (state === "live") return { kind: "held", holder: { pid: holder!.pid, at: holder!.at, note: holder!.note } }
+    if (state !== "dead") return { kind: "unknown", reason: state.unknown }
     // 내가 옮기지 못했으면 다른 쪽이 먼저 회수했다. 다시 보면 새 주인이 보인다
     reclaimDead(file, seen)
   }
-  return { kind: 'unknown', reason: `실행권을 잡지도 쥔 쪽을 확인하지도 못했다: ${file}` }
+  return { kind: "unknown", reason: `실행권을 잡지도 쥔 쪽을 확인하지도 못했다: ${file}` }
 }
 
 // 놓을 때는 다른 쪽이 죽은 실행권을 회수할 때 쓸 묘비 이름과 같은 이름으로 옮기고 바로 지우지 않는다.
@@ -173,7 +173,7 @@ export function sweepClaims(dir: string, now: number = Date.now()): void {
   }
 }
 
-export type Claimed = { kind: 'ok'; claims: Claim[] } | { kind: 'held'; held: { pr: string; holder: Holder }[] } | { kind: 'unknown'; reason: string }
+export type Claimed = { kind: "ok"; claims: Claim[] } | { kind: "held"; held: { pr: string; holder: Holder }[] } | { kind: "unknown"; reason: string }
 
 // PR 여럿을 모두 잡거나 하나도 잡지 않는다. 일부만 잡고 이어 가면 묶음(--chain)과 순서가 깨진다.
 // 번호가 낮은 PR 부터 잡고, 다른 쪽이 쥐었거나 확인하지 못한 첫 PR 에서 멈춰 이번에 잡은 것을 놓는다.
@@ -184,15 +184,15 @@ export function claimPrs(repo: string, kind: ClaimKind, prs: string[], opts: { n
   const claims: Claim[] = []
   const ordered = [...new Set(prs.map(prNumber))].sort((a, b) => Number(a) - Number(b))
   // 폴더를 만들고 git 이 orch 루트를 무시하게 한다
-  makeParent(claimFile(repo, kind, ordered[0] ?? '0'), repo)
+  makeParent(claimFile(repo, kind, ordered[0] ?? "0"), repo)
   for (const pr of ordered) {
     const taken = takeClaim(claimFile(repo, kind, pr), { ...opts, token })
-    if (taken.kind === 'taken') claims.push(taken.claim)
-    if (taken.kind === 'taken' || taken.kind === 'mine') continue
+    if (taken.kind === "taken") claims.push(taken.claim)
+    if (taken.kind === "taken" || taken.kind === "mine") continue
     for (const claim of claims) releaseClaim(claim)
-    return taken.kind === 'held' ? { kind: 'held', held: [{ pr, holder: taken.holder }] } : { kind: 'unknown', reason: `#${pr}: ${taken.reason}` }
+    return taken.kind === "held" ? { kind: "held", held: [{ pr, holder: taken.holder }] } : { kind: "unknown", reason: `#${pr}: ${taken.reason}` }
   }
-  return { kind: 'ok', claims }
+  return { kind: "ok", claims }
 }
 
 // 머지 큐 실행권을 잡지 못했을 때 낼 줄과 종료 코드. merge-with-finish.ts 와 merge_queue.ts 가 같은 줄을 낸다.
@@ -201,8 +201,8 @@ export function claimPrs(repo: string, kind: ClaimKind, prs: string[], opts: { n
 //     쥔 쪽이나 이 프로세스의 시작 시각을 읽지 못했거나(ps 실패), 회수 경합이 TAKE_TRIES 번을 넘었을 때다
 export const QUEUE_DUP_CODE = 4
 
-export function refusal(claimed: Exclude<Claimed, { kind: 'ok' }>): { lines: string[]; code: number } {
-  if (claimed.kind === 'unknown') {
+export function refusal(claimed: Exclude<Claimed, { kind: "ok" }>): { lines: string[]; code: number } {
+  if (claimed.kind === "unknown") {
     return { lines: [`QUEUE-CLAIM-FAIL 다른 머지 큐가 이 PR 을 맡았는지 확인하지 못해 아무것도 걸지 않았다. 다시 부른다: ${claimed.reason}`], code: 1 }
   }
   return {

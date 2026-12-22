@@ -1,6 +1,6 @@
 // JSON 객체의 형태와 기본값. 호출자의 null 과 빈 객체 차이를 지킨다.
 export function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
+  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 export function objectOr(value: unknown): Record<string, any>
 export function objectOr<T>(value: unknown, fallback: T): Record<string, any> | T

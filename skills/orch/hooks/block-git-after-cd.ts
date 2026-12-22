@@ -23,7 +23,7 @@
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
 // hooks.json 은 이 파일을 PATH 의 `node` 로 부른다. node 를 찾지 못하면 Claude Code 는 오류를 보이고 막지 않는다.
 
-import { directRun, hookCommand, mask, pieces, stripHeredocs } from './shell-text.ts'
+import { directRun, hookCommand, mask, pieces, stripHeredocs } from "./shell-text.ts"
 
 const GIT_WRITE = /(?:^|[\s(])git\s+(?:-c\s+\S+\s+)*(?:merge|commit|push|reset|rebase)(?![\w-])/
 const CD = /^\s*(?:(?:do|then|else)\s+)?(?:cd|pushd)(?:\s|$)/
@@ -32,16 +32,16 @@ const ERREXIT = /^\s*set\s+(?:-[a-zA-Z]*e[a-zA-Z]*|-o\s+errexit)\b/
 // `|| { echo 실패; exit 1; }` 는 `|| exit` 와 같다
 const BRACE_GUARD = /\|\|\s*\{[^{}]*\b(?:exit|return)\b[^{}]*\}/g
 const SUBSHELL = /\$?\(([^()]*)\)/
-const PIPE = new Set(['|', '|&'])
+const PIPE = new Set(["|", "|&"])
 
 const REASON =
-  'orch: `cd X;` 나 줄바꿈 뒤에 git 쓰기 명령(merge, commit, push, reset, rebase)을 두지 않는다. ' +
-  'cd 가 실패해도 다음 명령이 돌아 다른 체크아웃에 쓴다. ' +
-  '`cd X && git ...` 로 잇거나 `git -C X ...` 로 쓴다.'
+  "orch: `cd X;` 나 줄바꿈 뒤에 git 쓰기 명령(merge, commit, push, reset, rebase)을 두지 않는다. " +
+  "cd 가 실패해도 다음 명령이 돌아 다른 체크아웃에 쓴다. " +
+  "`cd X && git ...` 로 잇거나 `git -C X ...` 로 쓴다."
 
 // 괄호가 없는 가린 글 한 덩어리를 판정한다.
 function unsafeFlat(input: string): boolean {
-  const text = input.replace(BRACE_GUARD, '|| exit')
+  const text = input.replace(BRACE_GUARD, "|| exit")
   let afterCd = false
   let unsafe = false
   let errexit = false
@@ -51,12 +51,12 @@ function unsafeFlat(input: string): boolean {
     const segment = text.slice(start, end)
     const cdPiped = justCd
     justCd = false
-    if (afterCd && join === '||' && GUARD.test(segment) && !unsafe) {
+    if (afterCd && join === "||" && GUARD.test(segment) && !unsafe) {
       // `cd X || exit` 뒤에는 cd 가 성공했거나 이미 멈췄다
       afterCd = false
       continue
     }
-    const chained = join === '&&' || (join !== null && PIPE.has(join) && !cdPiped)
+    const chained = join === "&&" || (join !== null && PIPE.has(join) && !cdPiped)
     if (afterCd && join !== null && !chained) unsafe = true
     if (ERREXIT.test(segment)) errexit = true
     if (CD.test(segment)) {
@@ -76,7 +76,7 @@ function unsafeGitAfterCd(command: string): boolean {
   // 안쪽 괄호부터 따로 판정한다. 바깥에서는 그 안의 cd 를 지우고 git 쓰기가 있었다는 것만 남긴다
   for (let m = SUBSHELL.exec(text); m; m = SUBSHELL.exec(text)) {
     if (unsafeFlat(m[1])) return true
-    const standIn = GIT_WRITE.test(' ' + m[1]) ? 'git commit' : 'true'
+    const standIn = GIT_WRITE.test(" " + m[1]) ? "git commit" : "true"
     text = text.slice(0, m.index) + standIn + text.slice(m.index + m[0].length)
   }
   return unsafeFlat(text)
@@ -86,8 +86,8 @@ function unsafeGitAfterCd(command: string): boolean {
 export function main(readInput?: () => string): number {
   const command = hookCommand(readInput?.())
   if (command !== null && unsafeGitAfterCd(command)) {
-    const decision = { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: REASON }
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + '\n')
+    const decision = { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: REASON }
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + "\n")
   }
   return 0
 }

@@ -1,9 +1,9 @@
-import { prNumbers, stagesOf } from '../../skills/orch/scripts/core/board-pr-stages.ts'
+import { prNumbers, stagesOf } from "../../skills/orch/scripts/core/board-pr-stages.ts"
 
 type Worker = { id?: string; worktree: string; terminal: string; host?: string; activity?: string }
 type Terminal = { host: string; handle: string; lastOutputAt: number | null }
 type PrStages = { pr?: unknown; stages?: unknown }
-type WorkerRow = PrStages & { status: string; dispatch?: string | null; worktree: string; at?: string; 'feature-steps'?: string; 'todo-steps'?: string; 'pr-row'?: string }
+type WorkerRow = PrStages & { status: string; dispatch?: string | null; worktree: string; at?: string; "feature-steps"?: string; "todo-steps"?: string; "pr-row"?: string }
 // 기능 항목의 PR 줄. open 은 아직 머지되지 않았는지, prs 는 줄에 걸린 미머지 PR 가운데 이 창의 저장소 것이다(다른 저장소의 같은 번호는 부르는 쪽이 뺀다)
 type PrRowRef = { id: string; open: boolean; prs: readonly number[] }
 type Step = { number?: number | null; state: string; counted: boolean }
@@ -17,14 +17,14 @@ function assignedWorker(row: WorkerRow, workers: readonly Worker[]): Worker | un
 }
 
 function assignedStep(row: WorkerRow, steps: readonly Step[]): number | undefined {
-  const feature = (row['feature-steps'] || '').split(',')
-  const todo = (row['todo-steps'] || '').split(',').map((pair) => pair.split('=')[1] || '')
+  const feature = (row["feature-steps"] || "").split(",")
+  const todo = (row["todo-steps"] || "").split(",").map((pair) => pair.split("=")[1] || "")
   const numbers = new Set([...feature, ...todo].filter((n) => /^[1-9]\d*$/.test(n)).map(Number))
   return uniquePendingStep(steps, numbers)
 }
 
 function uniquePendingStep(steps: readonly Step[], numbers: ReadonlySet<number>): number | undefined {
-  const candidates = steps.flatMap((step, index) => (step.counted && step.state !== 'done' && numbers.has(step.number ?? 0) ? [index] : []))
+  const candidates = steps.flatMap((step, index) => (step.counted && step.state !== "done" && numbers.has(step.number ?? 0) ? [index] : []))
   return candidates.length === 1 ? candidates[0] : undefined
 }
 
@@ -60,17 +60,17 @@ function queueActivity(item: PrStages, rows: readonly WorkerRow[], steps: readon
 export function answeringDispatches(run: string, questions: ReadonlyMap<string, string>, asking: readonly string[], approvals: readonly { id: string; run?: string }[]): Set<string> {
   const answering = new Set(asking)
   for (const approval of approvals) {
-    if (approval.run !== run || !approval.id.startsWith('decision-')) continue
-    const dispatch = questions.get(approval.id.slice('decision-'.length))
+    if (approval.run !== run || !approval.id.startsWith("decision-")) continue
+    const dispatch = questions.get(approval.id.slice("decision-".length))
     if (dispatch) answering.add(dispatch)
   }
   return answering
 }
 
 function relativeOutput(at: number | null | undefined, assignedAt: string | undefined, now: number): string {
-  if (at == null || at > now || (assignedAt && !(at >= Date.parse(assignedAt)))) return ''
+  if (at == null || at > now || (assignedAt && !(at >= Date.parse(assignedAt)))) return ""
   const minutes = Math.floor((now - at) / 60000)
-  if (minutes === 0) return '방금 전'
+  if (minutes === 0) return "방금 전"
   if (minutes < 60) return `${minutes}분 전`
   if (minutes < 1440) return `${Math.floor(minutes / 60)}시간 전`
   return `${Math.floor(minutes / 1440)}일 전`
@@ -99,19 +99,19 @@ export function boardActivity(
     return row
   }
   for (const row of rows) {
-    if (row.status !== 'working') continue
+    if (row.status !== "working") continue
     const worker = assignedWorker(row, input.workers)
     if (!worker) continue
     const terminal = input.terminals.find((t) => t.host === worker.host && t.handle === worker.terminal)
-    const answering = (worker.id !== undefined && input.answering?.has(worker.id) === true) || worker.activity === 'needs-input' || worker.activity === 'needs-you' || worker.activity === 'permission'
-    const gateKnown = worker.host !== 'local' || input.gateWaits !== null
-    const gateWaiting = worker.host === 'local' && input.gateWaits?.has(worker.terminal)
-    const working = !answering && input.answering !== null && gateKnown && !gateWaiting && worker.activity === 'working'
+    const answering = (worker.id !== undefined && input.answering?.has(worker.id) === true) || worker.activity === "needs-input" || worker.activity === "needs-you" || worker.activity === "permission"
+    const gateKnown = worker.host !== "local" || input.gateWaits !== null
+    const gateWaiting = worker.host === "local" && input.gateWaits?.has(worker.terminal)
+    const working = !answering && input.answering !== null && gateKnown && !gateWaiting && worker.activity === "working"
     const activity = { working, answering, terminal, relativeTime: relativeOutput(terminal?.lastOutputAt, row.at, input.now) }
     byWorker.set(row, activity)
     if (!working && !answering) continue
     // PR 줄에 배정된 worker 는 단계가 아니라 그 줄에 붙인다
-    const prRow = row['pr-row'] ? openRows.find((one) => one.id === row['pr-row']) : undefined
+    const prRow = row["pr-row"] ? openRows.find((one) => one.id === row["pr-row"]) : undefined
     if (prRow) {
       const target = rowOf(prRow.id)
       if (working) target.workers.set(worker, activity)

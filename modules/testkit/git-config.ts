@@ -1,4 +1,4 @@
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath } from "node:url"
 
 // 테스트가 띄우는 git 이 이 기계의 전역·시스템 설정을 읽지 않고, 자동 정리를 백그라운드로 돌리지 않게 하는 값이다.
 // 전역 설정은 이 폴더의 gitconfig 하나로 바꾼다. 그 파일이 `maintenance.autoDetach=false` 를 갖는다.
@@ -8,21 +8,21 @@ import { fileURLToPath } from 'node:url'
 //   `objects/maintenance.lock` 을 쥐고 있다가 지운다. 그사이 폴더를 복사하면 목록의 파일이 사라져 cpSync 가 ENOENT 로 실패할 수 있다.
 //   CI 에서 본 rmSync 의 ENOTEMPTY 도 같은 원인으로 보지만 재현하지 못한 가설이다.
 // 작성자는 테스트마다 다를 수 있어 넣지 않는다. git 을 띄우는 테스트는 이 값을 env 에 펼친다
-export const GIT_CONFIG_FILE = fileURLToPath(new URL('./gitconfig', import.meta.url))
+export const GIT_CONFIG_FILE = fileURLToPath(new URL("./gitconfig", import.meta.url))
 
 export const GIT_ISOLATION: Record<string, string> = {
   GIT_CONFIG_GLOBAL: GIT_CONFIG_FILE,
-  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_NOSYSTEM: "1",
 }
 
 export function gitEnv(base: NodeJS.ProcessEnv = process.env, opts: { ceiling?: string } = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     ...base,
     ...GIT_ISOLATION,
-    GIT_AUTHOR_NAME: 't',
-    GIT_AUTHOR_EMAIL: 't@example.com',
-    GIT_COMMITTER_NAME: 't',
-    GIT_COMMITTER_EMAIL: 't@example.com',
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@example.com",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@example.com",
   }
   if (opts.ceiling) env.GIT_CEILING_DIRECTORIES = opts.ceiling
   return env

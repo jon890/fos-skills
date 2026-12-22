@@ -8,44 +8,44 @@
 //     로컬에만 있는 커밋이 있거나 다른 브랜치가 체크아웃돼 있으면 건드리지 않고 이유를 낸다.
 //     기준 브랜치가 뒤처지면 그 위에서 계획한 worker 가 옛 코드를 본다.
 //
-import type { Args, Log, Report } from './shared.ts'
-import { RepoError, err, git, lines, worktrees } from './shared.ts'
-import type { StepContext, StepResult, StepState } from './context.ts'
-import { defaultBase } from '../../lib/git.ts'
-import { followBase } from '../../lib/queue/follow-base.ts'
-import { isAbsolute, join } from 'node:path'
-import { isLive } from '../../lib/worker/worker-state.ts'
-import { ownersOf, prefetchPrs } from './prs.ts'
-import { requireMigrated } from '../../lib/paths.ts'
-import { sweepRouting } from '../../lib/usage/routing-log.ts'
-import { workersAt } from './terminals.ts'
+import type { Args, Log, Report } from "./shared.ts"
+import { RepoError, err, git, lines, worktrees } from "./shared.ts"
+import type { StepContext, StepResult, StepState } from "./context.ts"
+import { defaultBase } from "../../lib/git.ts"
+import { followBase } from "../../lib/queue/follow-base.ts"
+import { isAbsolute, join } from "node:path"
+import { isLive } from "../../lib/worker/worker-state.ts"
+import { ownersOf, prefetchPrs } from "./prs.ts"
+import { requireMigrated } from "../../lib/paths.ts"
+import { sweepRouting } from "../../lib/usage/routing-log.ts"
+import { workersAt } from "./terminals.ts"
 
 // 기본 체크아웃이 기준 브랜치에 있으면 origin/<기준> 으로 fast-forward 한다. 판단은 lib/queue/follow-base.ts 가 한다
 function followRepoBase(repo: string, base: string, apply: boolean, log: Log): void {
   const got = followBase((args) => git(repo, ...args), base, apply)
-  if (got.kind === 'ahead' || got.kind === 'diverged') log(`기준 브랜치를 맞추지 않는다: ${base} 에 origin/${base} 에 없는 커밋이 있다`)
-  else if (got.kind === 'would-update') log(`기준 브랜치를 fast-forward 할 것 ${base} ${got.range}`)
-  else if (got.kind === 'updated') log(`기준 브랜치 fast-forward ${base} ${got.range}`)
-  else if (got.kind === 'failed') log(`기준 브랜치 fast-forward 실패 ${base}: ${got.error}`)
+  if (got.kind === "ahead" || got.kind === "diverged") log(`기준 브랜치를 맞추지 않는다: ${base} 에 origin/${base} 에 없는 커밋이 있다`)
+  else if (got.kind === "would-update") log(`기준 브랜치를 fast-forward 할 것 ${base} ${got.range}`)
+  else if (got.kind === "updated") log(`기준 브랜치 fast-forward ${base} ${got.range}`)
+  else if (got.kind === "failed") log(`기준 브랜치 fast-forward 실패 ${base}: ${got.error}`)
 }
 
 export async function prepare(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { repo, workers, log } = ctx
   const given = ctx.args
-  const base = given.base || (defaultBase(repo) ?? 'main')
+  const base = given.base || (defaultBase(repo) ?? "main")
   const args: Args = { ...given, base }
   ctx.args = args
-  if (!args.specsDir && !requireMigrated(repo, 'cleanup-sweep', '지시서 폴더를 --specs-dir 로 직접 준다')) {
+  if (!args.specsDir && !requireMigrated(repo, "cleanup-sweep", "지시서 폴더를 --specs-dir 로 직접 준다")) {
     throw new RepoError(`${repo}: orch 작업 폴더를 옮기기 전이라 건너뛴다`)
   }
   const specsDir = args.specsDir ? (isAbsolute(args.specsDir) ? args.specsDir : join(repo, args.specsDir)) : null
   const scoped = args.guardWorktrees?.get(repo)
-  if (!scoped) git(repo, 'fetch', '-q', '--prune', 'origin')
-  log(`cleanup-sweep ${args.apply ? 'apply' : 'dry-run'}: ${repo} (base ${base})`)
+  if (!scoped) git(repo, "fetch", "-q", "--prune", "origin")
+  log(`cleanup-sweep ${args.apply ? "apply" : "dry-run"}: ${repo} (base ${base})`)
   if (!scoped) followRepoBase(repo, base, args.apply, log)
   // 폴더가 이미 없는 워크트리 등록을 먼저 지운다. 남으면 그 브랜치 삭제가 `used by worktree` 로 거절된다
   // -v 의 목록은 stderr 로 나온다
-  const pruned = scoped ? '' : git(repo, 'worktree', 'prune', '-v', ...(args.apply ? [] : ['-n'])).err
+  const pruned = scoped ? "" : git(repo, "worktree", "prune", "-v", ...(args.apply ? [] : ["-n"])).err
   for (const line of lines(pruned)) log(`prune: ${line}`)
   const report: Report = { removed: [], skipped: [] }
   const owners = ownersOf(repo, (why) => {
@@ -55,11 +55,11 @@ export async function prepare(ctx: StepContext, state: StepState): Promise<StepR
   if (args.apply && !scoped) await sweepRouting(repo)
   const listed = worktrees(repo).filter(([worktree]) => !scoped || scoped.has(worktree))
   // PR 을 찾을 브랜치(살아 있는 worker 의 워크트리를 뺀 것과 워크트리 없는 로컬 브랜치)의 이름을 한 번에 읽어 둔다(lib/pr/pr-lookup.ts)
-  const locals = lines(git(repo, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/').out)
-  const checkedOut = new Set([...listed.map(([, branch]) => branch), git(repo, 'branch', '--show-current').out])
+  const locals = lines(git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/").out)
+  const checkedOut = new Set([...listed.map(([, branch]) => branch), git(repo, "branch", "--show-current").out])
   prefetchPrs(repo, [
     ...listed.filter(([path, branch]) => branch && !workersAt(workers, path).some(isLive)).map(([, branch]) => branch),
-    ...(scoped ? [] : locals.filter((branch) => !checkedOut.has(branch) && branch !== base && !branch.startsWith('release/'))),
+    ...(scoped ? [] : locals.filter((branch) => !checkedOut.has(branch) && branch !== base && !branch.startsWith("release/"))),
   ])
   return { report, listed, specsDir, owners }
 }

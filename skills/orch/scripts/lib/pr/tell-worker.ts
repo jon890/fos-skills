@@ -3,19 +3,19 @@
 // 프로세스를 띄우지 않고 send-to-worker 함수(sendToWorker)로 보낸다.
 // send-to-worker 의 0, 1, 4 는 보낸 것으로 본다(살아 있는 dispatch 에 1 은 깨우지 못한 것이다. notify-conflicts.ts 머리 주석의 표).
 
-import { SEND_MS } from './conflicts.ts'
-import { sendToWorker } from '../../worker/send-to-worker.ts'
-import { LIVE_DISPATCH, workerFor, workerRows, worktreePaths } from '../worker/workers.ts'
+import { SEND_MS } from "./conflicts.ts"
+import { sendToWorker } from "../../worker/send-to-worker.ts"
+import { LIVE_DISPATCH, workerFor, workerRows, worktreePaths } from "../worker/workers.ts"
 
 export async function tellBranchWorker(repo: string, branch: string, run: string, body: string): Promise<{ sent: string } | { skipped: string }> {
   const path = worktreePaths(repo).get(branch)
-  if (!path) return { skipped: '워크트리 없음' }
+  if (!path) return { skipped: "워크트리 없음" }
   const rows = workerRows(run)
-  if (!rows.ok) return { skipped: `worker 목록을 읽지 못했다: ${rows.error.replaceAll('\n', ' ')}` }
+  if (!rows.ok) return { skipped: `worker 목록을 읽지 못했다: ${rows.error.replaceAll("\n", " ")}` }
   const row = workerFor(rows.rows, path)
-  if (!row || !LIVE_DISPATCH.has(String(row.dispatchStatus))) return { skipped: '살아 있는 dispatch 없음' }
+  if (!row || !LIVE_DISPATCH.has(String(row.dispatchStatus))) return { skipped: "살아 있는 dispatch 없음" }
   const dispatch = String(row.dispatchId)
-  const sent = await sendToWorker(['--dispatch', dispatch, '--body', body, '--no-reply', '--run', run], { cwd: repo, timeoutMs: SEND_MS })
+  const sent = await sendToWorker(["--dispatch", dispatch, "--body", body, "--no-reply", "--run", run], { cwd: repo, timeoutMs: SEND_MS })
   if (sent.code === 0 || sent.code === 1 || sent.code === 4) return { sent: dispatch }
   return { skipped: `${dispatch} 에 보내지 못했다(send-to-worker 종료 코드 ${sent.code})` }
 }

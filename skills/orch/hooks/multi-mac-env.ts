@@ -11,16 +11,16 @@
 //   ORCH_SESSION_ROOT_ID 에 이 세션의 id 를 함께 적는다. 이 hook 이 돌지 않은 하위 세션이 부모의 값을 물려받아도 id 가 달라 쓰지 않는다(lib/board/board-window.ts).
 //   폴더나 id 를 모르면 물려받은 값을 지운다
 
-import { appendFileSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { appendFileSync, readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 
-export const GUARD_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'lib', 'multi-mac')
+export const GUARD_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "lib", "multi-mac")
 
 const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
 
 // 래퍼 폴더의 꼴이다. 플러그인 버전마다 설치 경로가 달라 이 꼴로 다른 버전의 래퍼 폴더를 찾는다
-export const GUARD_SUFFIX = '/skills/orch/scripts/lib/multi-mac'
+export const GUARD_SUFFIX = "/skills/orch/scripts/lib/multi-mac"
 
 // PATH 에서 모든 버전의 래퍼 폴더를 빼고 지금 버전 폴더 하나만 맨 앞에 둔다.
 // 옛 세션과 resume 이 남긴 옛 버전 래퍼가 앞에 있으면 옛 래퍼가 옛 정책 파일 이름을 읽어 교차 맥 send 를 모두 막는다(2026-12-07 실측).
@@ -31,7 +31,7 @@ export function envLines(cwd: string | null, dir = GUARD_DIR, start: SessionStar
     `while [ -n "$__orch_rest" ]; do __orch_dir="\${__orch_rest%%:*}"; __orch_rest="\${__orch_rest#*:}"; ` +
     `case "$__orch_dir" in ''|*${GUARD_SUFFIX}|*${GUARD_SUFFIX}/) ;; *) __orch_keep="\${__orch_keep:+$__orch_keep:}$__orch_dir" ;; esac; done\n` +
     `export PATH=${quote(dir)}\${__orch_keep:+:$__orch_keep}; unset __orch_rest __orch_keep __orch_dir\n`
-  const root = start ? `export ORCH_SESSION_ROOT=${quote(start.root)} ORCH_SESSION_ROOT_ID=${quote(start.id)}\n` : 'unset ORCH_SESSION_ROOT ORCH_SESSION_ROOT_ID\n'
+  const root = start ? `export ORCH_SESSION_ROOT=${quote(start.root)} ORCH_SESSION_ROOT_ID=${quote(start.id)}\n` : "unset ORCH_SESSION_ROOT ORCH_SESSION_ROOT_ID\n"
   return cwd ? `${path}${root}export ORCH_SESSION_CWD=${quote(cwd)}\n` : `${path}${root}`
 }
 
@@ -41,7 +41,7 @@ export type SessionStart = { root: string; id: string }
 function sessionStart(input: string, root: string | undefined): SessionStart | null {
   try {
     const id = (JSON.parse(input) as { session_id?: unknown }).session_id
-    return root && typeof id === 'string' && id ? { root, id } : null
+    return root && typeof id === "string" && id ? { root, id } : null
   } catch {
     return null
   }
@@ -50,7 +50,7 @@ function sessionStart(input: string, root: string | undefined): SessionStart | n
 function sessionCwd(input: string): string | null {
   try {
     const data = JSON.parse(input) as { cwd?: unknown }
-    return typeof data.cwd === 'string' && data.cwd ? data.cwd : null
+    return typeof data.cwd === "string" && data.cwd ? data.cwd : null
   } catch {
     return null
   }
@@ -69,9 +69,9 @@ export function writeEnvFile(input?: string, target = process.env.CLAUDE_ENV_FIL
 
 function readStdin(): string {
   try {
-    return readFileSync(0, 'utf8')
+    return readFileSync(0, "utf8")
   } catch {
-    return ''
+    return ""
   }
 }
 

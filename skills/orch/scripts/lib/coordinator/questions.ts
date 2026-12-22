@@ -34,8 +34,8 @@
 //
 // 오류는 모두 Error 로 던진다. 부르는 쪽이 조회 실패로 다룬다.
 
-import { objectOr } from '../../core/json.ts'
-import { isDecisionAck, isUserDecision } from '../../core/decisions.ts'
+import { objectOr } from "../../core/json.ts"
+import { isDecisionAck, isUserDecision } from "../../core/decisions.ts"
 import {
   approvalOf,
   closedNotice,
@@ -50,41 +50,41 @@ import {
   dispatchOf,
   EXPIRED_MARK,
   isExpired,
-} from '../../core/questions.ts'
-import { limitResetsAt, stopDispatch, stopReason } from '../../core/stop-reports.ts'
-import { limitedDispatches } from '../worker/worker-limited.ts'
-import type { Message, Notice } from '../../core/questions.ts'
-import { createHash } from 'node:crypto'
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
-import { context, isReport, readyOf, REPORT_TYPES } from '../spec/completion.ts'
-import { envMs } from '../env.ts'
-import { fire } from './events.ts'
-import { github, jsonResult } from '../github/port.ts'
-import { defaultBase, mainCheckout } from '../git.ts'
-import { orcaJson } from '../orca.ts'
-import { readLaunch } from '../launch/launched.ts'
-import type { Launch } from '../launch/launched.ts'
-import { machineDir } from '../machine/machine.ts'
-import { makeParent } from '../paths.ts'
-import { pyJson, pyStr as text } from '../py.ts'
-import { workerRows, worktreePaths } from '../worker/workers.ts'
-import { recipientOf, senderOf, threadOf } from '../../core/message-fields.ts'
+} from "../../core/questions.ts"
+import { limitResetsAt, stopDispatch, stopReason } from "../../core/stop-reports.ts"
+import { limitedDispatches } from "../worker/worker-limited.ts"
+import type { Message, Notice } from "../../core/questions.ts"
+import { createHash } from "node:crypto"
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
+import { context, isReport, readyOf, REPORT_TYPES } from "../spec/completion.ts"
+import { envMs } from "../env.ts"
+import { fire } from "./events.ts"
+import { github, jsonResult } from "../github/port.ts"
+import { defaultBase, mainCheckout } from "../git.ts"
+import { orcaJson } from "../orca.ts"
+import { readLaunch } from "../launch/launched.ts"
+import type { Launch } from "../launch/launched.ts"
+import { machineDir } from "../machine/machine.ts"
+import { makeParent } from "../paths.ts"
+import { pyJson, pyStr as text } from "../py.ts"
+import { workerRows, worktreePaths } from "../worker/workers.ts"
+import { recipientOf, senderOf, threadOf } from "../../core/message-fields.ts"
 
 export const HISTORY_LIMIT = 100
 export const REPLY_LIMIT = 200
 
 function orca(args: string[]): Record<string, unknown> {
-  const got = orcaJson<unknown>(['orchestration', ...args], { timeoutMs: envMs('ORCH_QUESTIONS_TIMEOUT_SEC', 30) })
+  const got = orcaJson<unknown>(["orchestration", ...args], { timeoutMs: envMs("ORCH_QUESTIONS_TIMEOUT_SEC", 30) })
   if (!got.ok) throw new Error(got.error)
-  if (typeof got.data !== 'object' || got.data === null || Array.isArray(got.data)) throw new Error('Orca result 가 객체가 아니다')
+  if (typeof got.data !== "object" || got.data === null || Array.isArray(got.data)) throw new Error("Orca result 가 객체가 아니다")
   return got.data as Record<string, unknown>
 }
 
 function messages(data: Record<string, unknown>): Message[] {
   const rows = data.messages
-  if (!Array.isArray(rows) || !rows.every((m) => typeof m === 'object' && m !== null && !Array.isArray(m))) {
-    throw new Error('질문 기록을 읽지 못했다')
+  if (!Array.isArray(rows) || !rows.every((m) => typeof m === "object" && m !== null && !Array.isArray(m))) {
+    throw new Error("질문 기록을 읽지 못했다")
   }
   return rows as Message[]
 }
@@ -95,16 +95,16 @@ export type TaskStates = ReadonlyMap<string, string>
 function readTaskStates(run: string, cache?: Map<string, TaskStates | null>): TaskStates | null {
   if (cache?.has(run)) return cache.get(run) ?? null
   try {
-    const tasks = orca(['task-list', '--run', run, '--brief']).tasks
-    if (!Array.isArray(tasks) || tasks.some((task) => typeof task !== 'object' || task === null || Array.isArray(task) || typeof task.id !== 'string' || typeof task.status !== 'string')) {
-      throw new Error('Task 종료 상태를 읽지 못했다')
+    const tasks = orca(["task-list", "--run", run, "--brief"]).tasks
+    if (!Array.isArray(tasks) || tasks.some((task) => typeof task !== "object" || task === null || Array.isArray(task) || typeof task.id !== "string" || typeof task.status !== "string")) {
+      throw new Error("Task 종료 상태를 읽지 못했다")
     }
     const states: TaskStates = new Map(tasks.map((task) => [task.id, task.status]))
     cache?.set(run, states)
     return states
   } catch (e) {
     cache?.set(run, null)
-    process.stderr.write(`Task 종료 상태를 확인하지 못해 질문을 남긴다: ${String((e as Error)?.message ?? e).replace(/\s+/g, ' ')}\n`)
+    process.stderr.write(`Task 종료 상태를 확인하지 못해 질문을 남긴다: ${String((e as Error)?.message ?? e).replace(/\s+/g, " ")}\n`)
     return null
   }
 }
@@ -113,9 +113,9 @@ function readTaskStates(run: string, cache?: Map<string, TaskStates | null>): Ta
 // status 는 최근 100건까지만 나와 그보다 오래된 결과는 찾지 못하고 그 요청은 계속 알린다.
 function readStatuses(run: string): Message[] {
   try {
-    return messages(orca(['check', '--run', run, '--all', '--types', 'status'])).filter((m) => m.run_id === run)
+    return messages(orca(["check", "--run", run, "--all", "--types", "status"])).filter((m) => m.run_id === run)
   } catch (e) {
-    process.stderr.write(`권한 요청 결과를 확인하지 못해 요청을 남긴다: ${String((e as Error)?.message ?? e).replace(/\s+/g, ' ')}\n`)
+    process.stderr.write(`권한 요청 결과를 확인하지 못해 요청을 남긴다: ${String((e as Error)?.message ?? e).replace(/\s+/g, " ")}\n`)
     return []
   }
 }
@@ -134,7 +134,7 @@ function limitedAlerts(run: string, messages: Message[], now: number): (m: Messa
   try {
     limited = limitedDispatches(run, now)
   } catch (e) {
-    process.stderr.write(`한도 기록을 읽지 못해 한도 경보를 질문으로 센다: ${String((e as Error)?.message ?? e).replace(/\s+/g, ' ')}\n`)
+    process.stderr.write(`한도 기록을 읽지 못해 한도 경보를 질문으로 센다: ${String((e as Error)?.message ?? e).replace(/\s+/g, " ")}\n`)
     return () => null
   }
   if (limited.size === 0) return () => null
@@ -155,14 +155,14 @@ function limitedAlerts(run: string, messages: Message[], now: number): (m: Messa
 
 export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { run: string; pending: Message[]; acknowledged: Set<string>; limited: LimitedAlert[] } {
   if (!run) {
-    const current = (orca(['run-current']).run ?? {}) as Record<string, unknown>
-    run = typeof current.id === 'string' ? current.id : ''
+    const current = (orca(["run-current"]).run ?? {}) as Record<string, unknown>
+    run = typeof current.id === "string" ? current.id : ""
   }
-  if (!run) throw new Error('현재 Run 이 없다. --run 으로 지정한다')
-  const history = messages(orca(['check', '--run', run, '--all', '--types', 'question,escalation']))
-  const unread = messages(orca(['check', '--run', run, '--peek', '--types', 'question,escalation']))
+  if (!run) throw new Error("현재 Run 이 없다. --run 으로 지정한다")
+  const history = messages(orca(["check", "--run", run, "--all", "--types", "question,escalation"]))
+  const unread = messages(orca(["check", "--run", run, "--peek", "--types", "question,escalation"]))
   if (history.length >= HISTORY_LIMIT || unread.length >= HISTORY_LIMIT) {
-    process.stderr.write('질문 조회 범위: 최근 질문 100건과 읽지 않은 질문 최대 100건; 더 오래된 미답변은 빠질 수 있다\n')
+    process.stderr.write("질문 조회 범위: 최근 질문 100건과 읽지 않은 질문 최대 100건; 더 오래된 미답변은 빠질 수 있다\n")
   }
   // 같은 id 는 뒤의 것(읽지 않은 질문)으로 덮되 처음 나온 자리를 지킨다
   const candidates = new Map<unknown, Message>()
@@ -173,16 +173,16 @@ export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { ru
       .filter(
         (row) =>
           SETTLED.has(String(row.dispatchStatus)) ||
-          row.dispatchStatus === 'released' ||
-          row.dispatchStatus === 'dispatch_inactive' ||
-          row.terminalState === 'released' ||
-          objectOr(row.resource).ownershipState === 'released' ||
-          objectOr(row.resource).releaseState === 'released',
+          row.dispatchStatus === "released" ||
+          row.dispatchStatus === "dispatch_inactive" ||
+          row.terminalState === "released" ||
+          objectOr(row.resource).ownershipState === "released" ||
+          objectOr(row.resource).releaseState === "released",
       )
       .map((row) => String(row.dispatchId)),
   )
   for (const message of lookup.done ?? []) {
-    if (message.type === 'worker_done' && (message.run_id ?? message.runId) === run && dispatchOf(message)) ended.add(String(dispatchOf(message)))
+    if (message.type === "worker_done" && (message.run_id ?? message.runId) === run && dispatchOf(message)) ended.add(String(dispatchOf(message)))
   }
   const limitedOf = limitedAlerts(run, [...history, ...unread], lookup.now ?? Date.now())
   const limited = new Map<string, LimitedAlert>()
@@ -231,7 +231,7 @@ export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { ru
   }
   // 질문마다 답이 올 수 있는 handle 이다. 보낸 쪽과 그 질문의 dispatch 다
   const handlesOf = (m: Message): string[] => {
-    if (!senderOf(m)) throw new Error('질문 발신자가 없다')
+    if (!senderOf(m)) throw new Error("질문 발신자가 없다")
     const dispatch = dispatchOf(m)
     return [...new Set([senderOf(m), ...(dispatch ? [`dispatch:${dispatch}`] : [])])]
   }
@@ -239,7 +239,7 @@ export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { ru
   const replies: Message[] = []
   const full = new Set<string>()
   for (const handle of new Set([...candidates.values()].flatMap(handlesOf))) {
-    const rows = messages(orca(['inbox', '--terminal', handle, '--limit', String(REPLY_LIMIT)]))
+    const rows = messages(orca(["inbox", "--terminal", handle, "--limit", String(REPLY_LIMIT)]))
     if (rows.length >= REPLY_LIMIT) full.add(handle)
     replies.push(...rows.filter((m) => threads.has(threadOf(m))))
   }
@@ -255,7 +255,7 @@ export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { ru
   const pending = withoutDismissed(unanswered([...candidates.values(), ...answers], run), dismissed).filter((m) => !sharedClosedReason(run, String(m.id), refreshClosed))
   // 다른 handle 에서 답이 확인되면 한도에 닿은 handle 의 질문이라도 오류가 아니다
   if (pending.some((m) => handlesOf(m).some((h) => full.has(h)))) {
-    throw new Error('답변 기록 한도에 닿아 질문의 답변 여부를 확인할 수 없다')
+    throw new Error("답변 기록 한도에 닿아 질문의 답변 여부를 확인할 수 없다")
   }
   return { run, pending, acknowledged, limited: [...limited.values()] }
 }
@@ -273,14 +273,14 @@ function exists(file: string): boolean {
 
 // 살아 있는(끝나지 않은) Orca 터미널 핸들. 목록을 읽지 못하거나 잘렸으면 null 이다
 export function liveTerminalHandles(): Set<string> | null {
-  const got = orcaJson<{ terminals?: Record<string, unknown>[]; truncated?: boolean }>(['terminal', 'list', '--limit', '10000'])
+  const got = orcaJson<{ terminals?: Record<string, unknown>[]; truncated?: boolean }>(["terminal", "list", "--limit", "10000"])
   if (!got.ok || !Array.isArray(got.data?.terminals) || got.data.truncated) return null
-  return new Set(got.data.terminals.filter((row) => typeof row?.handle === 'string' && row.connected !== false && row.status !== 'exited').map((row) => String(row.handle)))
+  return new Set(got.data.terminals.filter((row) => typeof row?.handle === "string" && row.connected !== false && row.status !== "exited").map((row) => String(row.handle)))
 }
 
 // 이 맥의 터미널이 보낸 질문이 있을 때만 터미널 목록을 읽는다
 export function liveSendersFor(messages: Message[]): Set<string> | null {
-  return messages.some((m) => senderOf(m).startsWith('term_') && !isRemoteQuestion(m)) ? liveTerminalHandles() : null
+  return messages.some((m) => senderOf(m).startsWith("term_") && !isRemoteQuestion(m)) ? liveTerminalHandles() : null
 }
 
 // now 는 epoch 초다. 알릴 줄을 정하고 알린 시각을 state 에 적는다.
@@ -289,12 +289,12 @@ export function liveSendersFor(messages: Message[]): Set<string> | null {
 // pending 은 알릴지와 무관한 미답변 질문 전부다. 상주 루프가 질문을 기다리는 worker 를 멈춘 것으로 보지 않는 데 쓴다.
 export function poll(run: string | null, state: string, now: number, remindAfter: number, repo: string, lookup: QuestionLookup = {}): ReturnType<typeof snapshot> & { notices: Notice[] } {
   const found = snapshot(run, { now: now * 1000, ...lookup })
-  const seen = (exists(state) ? JSON.parse(readFileSync(state, 'utf8')) : {}) as Seen
-  const isMap = (value: unknown) => typeof value === 'object' && value !== null && !Array.isArray(value)
+  const seen = (exists(state) ? JSON.parse(readFileSync(state, "utf8")) : {}) as Seen
+  const isMap = (value: unknown) => typeof value === "object" && value !== null && !Array.isArray(value)
   const malformed = () => new Error(`알림 기록 형식이 잘못됐다: ${state}`)
   if (!isMap(seen) || (Object.hasOwn(seen, found.run) && !isMap(seen[found.run]))) throw malformed()
   const notified = (seen[found.run] ??= {})
-  const key = (m: Message): [string, string] => [String(m.created_at ?? ''), String(m.id)]
+  const key = (m: Message): [string, string] => [String(m.created_at ?? ""), String(m.id)]
   const ordered = [...found.pending].sort((a, b) => {
     const [x, y] = [key(a), key(b)]
     return x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : 0
@@ -305,12 +305,12 @@ export function poll(run: string | null, state: string, now: number, remindAfter
     const id = String(message.id)
     const previous: unknown = notified[id]
     // 옛 명령은 수가 아닌 값에서 뺄셈이 TypeError 로 실패해 조회 실패로 끝났다. 문자열 "1000" 을 수로 읽어 넘기지 않는다
-    if (previous !== undefined && previous !== null && (typeof previous !== 'number' || !Number.isFinite(previous))) throw malformed()
-    if (typeof previous === 'number' && now - previous < remindAfter) continue
+    if (previous !== undefined && previous !== null && (typeof previous !== "number" || !Number.isFinite(previous))) throw malformed()
+    if (typeof previous === "number" && now - previous < remindAfter) continue
     const reminder = previous !== undefined && previous !== null
-    if (live === undefined && senderOf(message).startsWith('term_') && !isRemoteQuestion(message)) live = liveTerminalHandles()
+    if (live === undefined && senderOf(message).startsWith("term_") && !isRemoteQuestion(message)) live = liveTerminalHandles()
     notices.push({
-      line: `${reminder ? 'REMINDER' : 'QUESTION'} ${id} ${text(message.type)} from=${text(senderOf(message))}: ${isExpired(message, now) ? `${EXPIRED_MARK} ` : ''}${brief(message.body)}${closeHint(message, live ?? null)}`,
+      line: `${reminder ? "REMINDER" : "QUESTION"} ${id} ${text(message.type)} from=${text(senderOf(message))}: ${isExpired(message, now) ? `${EXPIRED_MARK} ` : ""}${brief(message.body)}${closeHint(message, live ?? null)}`,
       message,
       reminder,
     })
@@ -318,7 +318,7 @@ export function poll(run: string | null, state: string, now: number, remindAfter
   }
   makeParent(state, repo)
   // 쓰는 도중에 끊겨도 앞 기록이 깨지지 않게 옆 파일에 쓰고 바꾼다
-  const temporary = state.replace(/\.json$/, '') + '.tmp'
+  const temporary = state.replace(/\.json$/, "") + ".tmp"
   writeFileSync(temporary, `${pyJson(seen)}\n`)
   renameSync(temporary, state)
   return { ...found, notices }
@@ -333,14 +333,14 @@ export async function notifyQuestion(notice: Notice, repo: string, run: string |
   const root = mainCheckout(repo)
   try {
     await fire(
-      'worker-question',
+      "worker-question",
       {
         worker: { task, dispatch, terminal: senderOf(message) || null, worktree: null, spec: null },
         message: { id: message.id ?? null, type: message.type ?? null, subject: message.subject ?? null, body: message.body ?? null },
         reminder: notice.reminder,
         age_sec: Math.trunc(ageSeconds(message, Date.now() / 1000)),
       },
-      { repo: root, base: defaultBase(root) ?? '', run },
+      { repo: root, base: defaultBase(root) ?? "", run },
     )
   } catch (e) {
     // 질문 줄은 이미 냈다. 이벤트 실행기의 오류(설정 파일 오류 포함)로 감시를 멈추면 다음 질문을 알리지 못한다
@@ -362,8 +362,8 @@ export async function notifyQuestion(notice: Notice, repo: string, run: string |
 // 종료 근거는 머신 폴더 questions-closed/ 에 질문별로 공유한다. snapshot 이 다른 저장소에서도 미답변에서 뺀다.
 // 저장소의 옛 기록은 읽을 때 공유 기록으로 옮긴다. 미답변 목록에서 빠진 옛 기록은 지운다.
 
-export const SETTLED = new Set(['completed', 'failed', 'abandoned', 'canceled', 'cancelled'])
-const CLOSED_PR = new Set(['MERGED', 'CLOSED'])
+export const SETTLED = new Set(["completed", "failed", "abandoned", "canceled", "cancelled"])
+const CLOSED_PR = new Set(["MERGED", "CLOSED"])
 
 // 틱 안에서 Run 마다 한 번만 읽는 worker 행과 status 메시지
 export type ClosedLookup = { rows?: ReturnType<typeof workerRows>; reports?: Message[] | null; branches?: Map<string, string>; launches?: Map<string, Launch | null> }
@@ -375,11 +375,11 @@ export function closedReason(message: Message, run: string, repo: string, lookup
   lookup.rows ??= workerRows(run)
   if (!lookup.rows.ok) return null
   const row = lookup.rows.rows.find((r) => r.dispatchId === dispatch)
-  const status = String(row?.dispatchStatus ?? '')
+  const status = String(row?.dispatchStatus ?? "")
   if (!SETTLED.has(status)) return null
   if (lookup.reports === undefined) {
     try {
-      lookup.reports = messages(orca(['check', '--run', run, '--all', '--types', [...REPORT_TYPES].join(',')]))
+      lookup.reports = messages(orca(["check", "--run", run, "--all", "--types", [...REPORT_TYPES].join(",")]))
     } catch {
       lookup.reports = null
     }
@@ -395,9 +395,9 @@ export function closedReason(message: Message, run: string, repo: string, lookup
   if (heads.size === 0) {
     // Task 를 새로 만든 재시작도 있다. worker 의 worktreeId 와 git 의 브랜치 관계를 대조한다.
     const resource = row?.resource as { worktreeId?: unknown } | undefined
-    const id = typeof resource?.worktreeId === 'string' ? resource.worktreeId : ''
-    const at = id.indexOf('::')
-    let worktree = at >= 0 && id.slice(at + 2) ? resolve(id.slice(at + 2)) : ''
+    const id = typeof resource?.worktreeId === "string" ? resource.worktreeId : ""
+    const at = id.indexOf("::")
+    let worktree = at >= 0 && id.slice(at + 2) ? resolve(id.slice(at + 2)) : ""
     lookup.branches ??= worktreePaths(repo)
     let branch = worktree ? [...lookup.branches].find(([, directory]) => resolve(directory) === worktree)?.[0] : undefined
     if (!branch) {
@@ -412,43 +412,43 @@ export function closedReason(message: Message, run: string, repo: string, lookup
         try {
           statSync(worktree)
         } catch (e) {
-          if ((e as NodeJS.ErrnoException).code === 'ENOENT') return `dispatch ${dispatch} ${status}, recorded worktree removed ${worktree}`
+          if ((e as NodeJS.ErrnoException).code === "ENOENT") return `dispatch ${dispatch} ${status}, recorded worktree removed ${worktree}`
         }
       }
     }
     if (!branch) return null
     const got = jsonResult<{ number: number; state: string; headRefName: string }[]>(
-      github().pulls.list({ state: 'all', head: branch, fields: 'number,state,headRefName', limit: 100, order: ['state', 'head', 'json', 'limit'] }, { cwd: repo }),
+      github().pulls.list({ state: "all", head: branch, fields: "number,state,headRefName", limit: 100, order: ["state", "head", "json", "limit"] }, { cwd: repo }),
     )
     if (!got.ok || !Array.isArray(got.data) || got.data.length === 0 || got.data.length >= 100) return null
     if (!got.data.every((pr) => pr.headRefName === branch && CLOSED_PR.has(pr.state))) return null
-    return `dispatch ${dispatch} ${status}, branch ${branch}, PR ${got.data.map((pr) => `#${pr.number} ${pr.state}`).join(', ')}`
+    return `dispatch ${dispatch} ${status}, branch ${branch}, PR ${got.data.map((pr) => `#${pr.number} ${pr.state}`).join(", ")}`
   }
   const states: string[] = []
   for (const [pr, head] of heads) {
-    const got = jsonResult<{ state?: unknown; headRefOid?: unknown; commits?: { oid?: unknown }[] }>(github().pulls.viewJson(String(pr), 'state,headRefOid,commits', { cwd: repo }))
+    const got = jsonResult<{ state?: unknown; headRefOid?: unknown; commits?: { oid?: unknown }[] }>(github().pulls.viewJson(String(pr), "state,headRefOid,commits", { cwd: repo }))
     if (!got.ok) return null
-    const state = String(got.data.state ?? '')
-    const ours = String(got.data.headRefOid ?? '').toLowerCase() === head || (got.data.commits ?? []).some((c) => String(c.oid ?? '').toLowerCase() === head)
+    const state = String(got.data.state ?? "")
+    const ours = String(got.data.headRefOid ?? "").toLowerCase() === head || (got.data.commits ?? []).some((c) => String(c.oid ?? "").toLowerCase() === head)
     if (!CLOSED_PR.has(state) || !ours) return null
     states.push(`#${pr} ${state}`)
   }
-  return `dispatch ${dispatch} ${status}, PR ${states.join(', ')}`
+  return `dispatch ${dispatch} ${status}, PR ${states.join(", ")}`
 }
 
 // 질문별 파일로 써서 다른 저장소 루프의 동시 쓰기가 다른 질문의 종료 근거를 덮지 않게 한다.
 function sharedClosedFile(run: string, id: string): string {
-  const key = createHash('sha256')
+  const key = createHash("sha256")
     .update(JSON.stringify([run, id]))
-    .digest('hex')
-  return join(machineDir(), 'questions-closed', `${key}.json`)
+    .digest("hex")
+  return join(machineDir(), "questions-closed", `${key}.json`)
 }
 
 export function sharedClosedReason(run: string, id: string, refresh = false): string | null {
   try {
     const file = sharedClosedFile(run, id)
-    const data = JSON.parse(readFileSync(file, 'utf8'))
-    if (data?.run !== run || data?.id !== id || typeof data.reason !== 'string') return null
+    const data = JSON.parse(readFileSync(file, "utf8"))
+    if (data?.run !== run || data?.id !== id || typeof data.reason !== "string") return null
     if (refresh) {
       try {
         const now = new Date()
@@ -465,12 +465,12 @@ export function sharedClosedReason(run: string, id: string, refresh = false): st
 
 // 마지막 조회나 저장 뒤 30일이 지난 캐시만 회수한다. 계속 관측되는 질문은 snapshot 이 시각을 갱신한다.
 export function pruneSharedClosed(now = Date.now()): void {
-  const directory = join(machineDir(), 'questions-closed')
+  const directory = join(machineDir(), "questions-closed")
   let entries
   try {
     entries = readdirSync(directory, { withFileTypes: true })
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return
     throw e
   }
   for (const entry of entries) {
@@ -479,7 +479,7 @@ export function pruneSharedClosed(now = Date.now()): void {
     try {
       if (now - statSync(file).mtimeMs > 30 * 24 * 60 * 60 * 1000) rmSync(file, { force: true })
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
     }
   }
 }
@@ -497,12 +497,12 @@ type Closed = Record<string, Record<string, string>>
 // 닫힌 기록을 읽는다. 없거나 형식이 다르면 빈 기록이다. 잘못 지워져도 다시 판정할 뿐이다
 export function readClosed(file: string): Closed {
   try {
-    const data: unknown = JSON.parse(readFileSync(file, 'utf8'))
-    if (typeof data !== 'object' || data === null || Array.isArray(data)) return {}
+    const data: unknown = JSON.parse(readFileSync(file, "utf8"))
+    if (typeof data !== "object" || data === null || Array.isArray(data)) return {}
     const closed: Closed = {}
     for (const [run, entries] of Object.entries(data)) {
-      if (typeof entries !== 'object' || entries === null || Array.isArray(entries)) continue
-      closed[run] = Object.fromEntries(Object.entries(entries).filter(([, reason]) => typeof reason === 'string')) as Record<string, string>
+      if (typeof entries !== "object" || entries === null || Array.isArray(entries)) continue
+      closed[run] = Object.fromEntries(Object.entries(entries).filter(([, reason]) => typeof reason === "string")) as Record<string, string>
     }
     return closed
   } catch {
@@ -512,7 +512,7 @@ export function readClosed(file: string): Closed {
 
 export function writeClosed(file: string, closed: Closed, repo: string): void {
   makeParent(file, repo)
-  const temporary = file.replace(/\.json$/, '') + '.tmp'
+  const temporary = file.replace(/\.json$/, "") + ".tmp"
   writeFileSync(temporary, `${JSON.stringify(closed)}\n`)
   renameSync(temporary, file)
 }
@@ -525,14 +525,14 @@ export function writeClosed(file: string, closed: Closed, repo: string): void {
 // 루프와 doctor 가 미답변 질문에서 뺀다. 루프는 이 파일을 쓰지 않는다(위 닫힌 기록은 루프가 틱마다 다시 쓴다).
 
 export function dismissedFile(): string {
-  return join(machineDir(), 'questions-dismissed.json')
+  return join(machineDir(), "questions-dismissed.json")
 }
 
 export function readDismissed(): Record<string, string> {
   try {
-    const data: unknown = JSON.parse(readFileSync(dismissedFile(), 'utf8'))
-    if (typeof data !== 'object' || data === null || Array.isArray(data)) return {}
-    return Object.fromEntries(Object.entries(data).filter(([, reason]) => typeof reason === 'string')) as Record<string, string>
+    const data: unknown = JSON.parse(readFileSync(dismissedFile(), "utf8"))
+    if (typeof data !== "object" || data === null || Array.isArray(data)) return {}
+    return Object.fromEntries(Object.entries(data).filter(([, reason]) => typeof reason === "string")) as Record<string, string>
   } catch {
     return {}
   }
@@ -552,5 +552,5 @@ export function withoutDismissed(pending: Message[], dismissed = readDismissed()
   return pending.filter((m) => !Object.hasOwn(dismissed, String(m.id)))
 }
 
-export { KINDS, unanswered, ageSeconds, brief, questionLocations, dispatchOf } from '../../core/questions.ts'
-export type { Message, Notice } from '../../core/questions.ts'
+export { KINDS, unanswered, ageSeconds, brief, questionLocations, dispatchOf } from "../../core/questions.ts"
+export type { Message, Notice } from "../../core/questions.ts"

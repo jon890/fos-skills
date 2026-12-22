@@ -25,10 +25,10 @@
 //
 // 종료 코드: 0 냈다(worker 목록을 못 읽어도 error 에 이유를 두고 0), 1 예기치 못한 오류, 2 사용법이나 설정 오류(stderr 에 이유)
 
-import { parseArgs } from 'node:util'
-import { readBoardWorkerMarks } from '../../../skills/orch/scripts/lib/board-queries/board-worker-marks.ts'
+import { parseArgs } from "node:util"
+import { readBoardWorkerMarks } from "../../../skills/orch/scripts/lib/board-queries/board-worker-marks.ts"
 
-const USAGE = '사용법: worker-marks.ts --repo DIR [--run ID] [--asking ID]... [--merging ID]... [--questions-unknown]'
+const USAGE = "사용법: worker-marks.ts --repo DIR [--run ID] [--asking ID]... [--merging ID]... [--questions-unknown]"
 
 // 테스트가 같은 프로세스에서 부를 수 있게 출력을 받는다. 반환은 종료 코드다
 export type MarksIo = { stdout(text: string): void; stderr(text: string): void }
@@ -43,12 +43,12 @@ const processIo: MarksIo = {
 
 export function main(argv: string[], io: MarksIo = processIo): number {
   const options = {
-    repo: { type: 'string' },
-    run: { type: 'string' },
-    asking: { type: 'string', multiple: true },
-    merging: { type: 'string', multiple: true },
-    'questions-unknown': { type: 'boolean', default: false },
-    help: { type: 'boolean', short: 'h' },
+    repo: { type: "string" },
+    run: { type: "string" },
+    asking: { type: "string", multiple: true },
+    merging: { type: "string", multiple: true },
+    "questions-unknown": { type: "boolean", default: false },
+    help: { type: "boolean", short: "h" },
   } as const
   let values
   try {
@@ -70,7 +70,7 @@ export function main(argv: string[], io: MarksIo = processIo): number {
     run: values.run,
     asking: values.asking,
     merging: values.merging,
-    questionsUnknown: values['questions-unknown'],
+    questionsUnknown: values["questions-unknown"],
   })
   if (!result.ok) {
     io.stderr(`worker-marks: ${result.error}\n`)

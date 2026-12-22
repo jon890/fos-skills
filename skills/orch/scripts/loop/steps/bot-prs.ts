@@ -21,22 +21,22 @@
 //        알리지 못하면 announced 를 false 로 두고 다음 틱이 다시 알린다.
 //     오류 이유는 `; ` 로 이어 errors 의 bot-prs 에 둔다. 바꿀 수 있는 명령은 orch-loop.ts 머리 주석의 「환경 변수」 의 MERGE_WITH_FINISH, PS 다.
 
-import { closeSync, existsSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { dueBotPrs, heldReason, matchesRule } from '../../core/bot-prs.ts'
-import { isObject } from '../../core/json.ts'
-import { sweepArgs } from '../../lib/pr/auto-merge.ts'
-import { scriptPath } from '../../lib/commands.ts'
-import { makeParent, pathOf } from '../../lib/paths.ts'
-import { launchDetached, scriptCommand } from '../../lib/proc.ts'
-import { repoQueues } from '../../lib/queue/queue-process.ts'
-import { sendNotice } from '../../lib/coordinator/run-notice.ts'
-import type { StepContext, StepResult, StepState } from './context.ts'
-import { reporter } from './errors.ts'
-import { processes } from './queue-turns.ts'
-import type { Proc } from './queue-turns.ts'
-import { iso, log, oneLine } from './shared.ts'
-import type { OtherPr } from './shared.ts'
+import { closeSync, existsSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { dueBotPrs, heldReason, matchesRule } from "../../core/bot-prs.ts"
+import { isObject } from "../../core/json.ts"
+import { sweepArgs } from "../../lib/pr/auto-merge.ts"
+import { scriptPath } from "../../lib/commands.ts"
+import { makeParent, pathOf } from "../../lib/paths.ts"
+import { launchDetached, scriptCommand } from "../../lib/proc.ts"
+import { repoQueues } from "../../lib/queue/queue-process.ts"
+import { sendNotice } from "../../lib/coordinator/run-notice.ts"
+import type { StepContext, StepResult, StepState } from "./context.ts"
+import { reporter } from "./errors.ts"
+import { processes } from "./queue-turns.ts"
+import type { Proc } from "./queue-turns.ts"
+import { iso, log, oneLine } from "./shared.ts"
+import type { OtherPr } from "./shared.ts"
 
 type Entry = { pid: number; log: string; at: string; end: string | null; announced: boolean }
 
@@ -46,24 +46,24 @@ type BotPrState = { entries: Record<string, Entry> }
 const NOT_ADMITTED = /^(QUEUE-DUP|QUEUE-CLAIM-FAIL)\b/m
 
 function stateFile(repo: string): string {
-  return join(pathOf('state', repo), 'bot-prs.json')
+  return join(pathOf("state", repo), "bot-prs.json")
 }
 
 function isEntry(value: unknown): value is Entry {
   return (
     isObject(value) &&
     Number.isInteger(value.pid) &&
-    typeof value.log === 'string' &&
-    typeof value.at === 'string' &&
-    (value.end === null || typeof value.end === 'string') &&
-    typeof value.announced === 'boolean'
+    typeof value.log === "string" &&
+    typeof value.at === "string" &&
+    (value.end === null || typeof value.end === "string") &&
+    typeof value.announced === "boolean"
   )
 }
 
 function readState(file: string): BotPrState {
   let parsed: unknown = null
   try {
-    parsed = JSON.parse(readFileSync(file, 'utf8'))
+    parsed = JSON.parse(readFileSync(file, "utf8"))
   } catch {
     // 없거나 깨졌다
   }
@@ -81,7 +81,7 @@ function writeState(file: string, repo: string, state: BotPrState): void {
 
 // 주 Run 에 쓰고 같은 줄을 로그에 쓴다. 쓰지 못하면 false 다
 function notify(ctx: StepContext, kind: string, pr: number | null, text: string): boolean {
-  log(`${kind} ${pr === null ? '' : `#${pr} `}${text}`)
+  log(`${kind} ${pr === null ? "" : `#${pr} `}${text}`)
   try {
     sendNotice(kind, pr, text, ctx.primary, ctx.repo)
     return true
@@ -92,12 +92,12 @@ function notify(ctx: StepContext, kind: string, pr: number | null, text: string)
 }
 
 function running(entry: Entry, list: Proc[]): boolean {
-  return list.some((p) => p.pid === entry.pid && p.command.includes('merge-with-finish.'))
+  return list.some((p) => p.pid === entry.pid && p.command.includes("merge-with-finish."))
 }
 
 function readLog(file: string): string | null {
   try {
-    return readFileSync(file, 'utf8')
+    return readFileSync(file, "utf8")
   } catch {
     return null
   }
@@ -112,13 +112,13 @@ function settle(ctx: StepContext, state: BotPrState, list: Proc[]): void {
       delete state.entries[key]
       continue
     }
-    const pr = Number(key.slice(0, key.indexOf('@')))
-    const reason = text === null ? '로그 없음' : heldReason(text, pr)
+    const pr = Number(key.slice(0, key.indexOf("@")))
+    const reason = text === null ? "로그 없음" : heldReason(text, pr)
     if (reason === null) {
-      entry.end = 'merged'
+      entry.end = "merged"
       continue
     }
-    if (notify(ctx, 'BOT-PR-HELD', pr, `${reason} log=${entry.log}`)) entry.end = reason
+    if (notify(ctx, "BOT-PR-HELD", pr, `${reason} log=${entry.log}`)) entry.end = reason
   }
 }
 
@@ -128,11 +128,11 @@ function announce(ctx: StepContext, state: BotPrState, rows: Map<number, { row: 
   for (const [key, entry] of Object.entries(state.entries)) if (!entry.announced) byLog.set(entry.log, [...(byLog.get(entry.log) ?? []), key])
   for (const [file, keys] of byLog) {
     const names = keys.map((key) => {
-      const n = Number(key.slice(0, key.indexOf('@')))
+      const n = Number(key.slice(0, key.indexOf("@")))
       const found = rows.get(n)
       return found ? `#${n}(${found.row.author}, 열린 지 ${found.openMin}분)` : `#${n}`
     })
-    if (notify(ctx, 'BOT-PR-QUEUED', null, `${names.join(' ')} 를 머지 큐에 넣었다. log=${file}`)) for (const key of keys) state.entries[key].announced = true
+    if (notify(ctx, "BOT-PR-QUEUED", null, `${names.join(" ")} 를 머지 큐에 넣었다. log=${file}`)) for (const key of keys) state.entries[key].announced = true
   }
 }
 
@@ -145,7 +145,7 @@ async function botPrStep(ctx: StepContext, others: OtherPr[], state: BotPrState,
   // 2. 끝난 큐
   const listed = processes()
   if (!listed) {
-    errors.add('프로세스 목록을 읽지 못했다')
+    errors.add("프로세스 목록을 읽지 못했다")
     return
   }
   settle(ctx, state, listed)
@@ -157,27 +157,27 @@ async function botPrStep(ctx: StepContext, others: OtherPr[], state: BotPrState,
   const fresh = due.filter((d) => !Object.hasOwn(state.entries, `${d.row.number}@${d.row.head}`))
   if (fresh.length === 0) return
   if (Object.values(state.entries).some((entry) => entry.end === null) || repoQueues(listed, ctx.repo).length > 0) {
-    log(`BOT-PR-WAIT ${fresh.map((d) => `#${d.row.number}`).join(' ')} 도는 머지 큐가 끝나기를 기다린다`)
+    log(`BOT-PR-WAIT ${fresh.map((d) => `#${d.row.number}`).join(" ")} 도는 머지 큐가 끝나기를 기다린다`)
     return
   }
 
   // 리뷰 설정이 없으면 머지 큐의 검사가 리뷰 조건을 건너뛴다. 자동 머지처럼 리뷰 없는 머지를 막으려고 넣지 않는다
   if (!ctx.autoMerge.review) {
-    log(`BOT-PR-WAIT ${fresh.map((d) => `#${d.row.number}`).join(' ')} queue.auto_review 가 없어 넣지 않는다`)
-    errors.add('queue.bot_prs 를 쓰려면 queue.auto_review 가 있어야 한다')
+    log(`BOT-PR-WAIT ${fresh.map((d) => `#${d.row.number}`).join(" ")} queue.auto_review 가 없어 넣지 않는다`)
+    errors.add("queue.bot_prs 를 쓰려면 queue.auto_review 가 있어야 한다")
     return
   }
 
   // 4. 띄우기
-  const args = ['--repo', ctx.repo, ...(ctx.primary ? ['--run', ctx.primary] : []), '--continue-on-hold']
-  if (ctx.primary) for (const arg of sweepArgs(ctx.sweepArgs, ctx.primary) ?? []) args.push('--sweep-arg', arg)
+  const args = ["--repo", ctx.repo, ...(ctx.primary ? ["--run", ctx.primary] : []), "--continue-on-hold"]
+  if (ctx.primary) for (const arg of sweepArgs(ctx.sweepArgs, ctx.primary) ?? []) args.push("--sweep-arg", arg)
   for (const d of fresh) args.push(`${d.row.number}~`)
-  const queueLog = join(pathOf('state', ctx.repo), 'bot-prs', `${iso().replace(/[-:]/g, '').replace(/\.\d+/, '')}.log`)
+  const queueLog = join(pathOf("state", ctx.repo), "bot-prs", `${iso().replace(/[-:]/g, "").replace(/\.\d+/, "")}.log`)
   makeParent(queueLog, ctx.repo)
-  const fd = openSync(queueLog, 'a')
+  const fd = openSync(queueLog, "a")
   let launched: Awaited<ReturnType<typeof launchDetached>>
   try {
-    launched = await launchDetached(scriptCommand(process.env.MERGE_WITH_FINISH || scriptPath('merge-with-finish'), args), ctx.repo, fd)
+    launched = await launchDetached(scriptCommand(process.env.MERGE_WITH_FINISH || scriptPath("merge-with-finish"), args), ctx.repo, fd)
   } finally {
     closeSync(fd)
   }
@@ -208,6 +208,6 @@ export async function runBotPrs(ctx: StepContext, state: StepState): Promise<Ste
       found.add(`state/bot-prs.json 을 쓰지 못했다: ${oneLine(e)}`)
     }
   }
-  report('bot-prs', found.size > 0 ? [...found].join('; ') : null)
+  report("bot-prs", found.size > 0 ? [...found].join("; ") : null)
   return { errors }
 }

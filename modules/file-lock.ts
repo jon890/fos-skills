@@ -4,22 +4,22 @@
 // <lock>.claim.<key> 를 wx 로 만든 하나만 다시 key 를 확인하고 임시 파일을 rename 해 덮는다.
 // 남은 권리 파일은 저절로 풀지 않는다. 놓을 때 자기 표지가 남아 있을 때만 권리 파일, 잠금 순으로 지운다.
 // 잠금이 필요한 이유와 감당하는 한계: docs/adr/029-board-write-lock.md.
-import { createHash, randomBytes } from 'node:crypto'
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { createHash, randomBytes } from "node:crypto"
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs"
+import { dirname } from "node:path"
 
 export class LockTimeout extends Error {}
 // pause 는 다시 시도하기 전에 기다리는 함수다. 테스트가 기다리는 사이에 다른 쓰기를 넣는 자리이고, 기본은 스레드를 재운다
 export type LockOptions = { waitMs?: number; staleMs?: number; pollMs?: number; pause?: (ms: number) => void }
 export type Lock = { file: string; held(): boolean }
 export type Seen = { key: string; stale: boolean; text: string; mtimeMs: number }
-const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
+const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT"
 
 export function peekLock(lock: string, staleMs: number): Seen | null {
   try {
-    const text = readFileSync(lock, 'utf8')
+    const text = readFileSync(lock, "utf8")
     const { mtimeMs } = statSync(lock)
-    const key = createHash('sha1').update(`${text}\0${mtimeMs}`).digest('hex').slice(0, 12)
+    const key = createHash("sha1").update(`${text}\0${mtimeMs}`).digest("hex").slice(0, 12)
     return { key, stale: Date.now() - mtimeMs > staleMs, text, mtimeMs }
   } catch (error) {
     if (missing(error)) return null
@@ -32,7 +32,7 @@ export function claimFile(lock: string, key: string): string {
 }
 
 function exclusive(file: string, token: string): void {
-  const fd = openSync(file, 'wx')
+  const fd = openSync(file, "wx")
   try {
     writeFileSync(fd, token)
   } finally {
@@ -45,7 +45,7 @@ export function claimStale(lock: string, seen: Seen, token: string): boolean {
     exclusive(claimFile(lock, seen.key), token)
     return true
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false
     throw error
   }
 }
@@ -77,7 +77,7 @@ function sleepFor(ms: number): void {
 export function withFileLock<T>(target: string, work: (lock: Lock) => T, opts: LockOptions = {}): T {
   const { waitMs = 5000, staleMs = 30000, pollMs = 50, pause = sleepFor } = opts
   const file = `${target}.lock`
-  const token = `${process.pid}-${randomBytes(8).toString('hex')}`
+  const token = `${process.pid}-${randomBytes(8).toString("hex")}`
   const started = Date.now()
   let claim: string | undefined
   for (;;) {
@@ -89,7 +89,7 @@ export function withFileLock<T>(target: string, work: (lock: Lock) => T, opts: L
         mkdirSync(dirname(file), { recursive: true })
         continue
       }
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
     }
     const seen = peekLock(file, staleMs)
     if (!seen) continue
@@ -115,7 +115,7 @@ export function withFileLock<T>(target: string, work: (lock: Lock) => T, opts: L
     file,
     held() {
       try {
-        return readFileSync(file, 'utf8') === token
+        return readFileSync(file, "utf8") === token
       } catch {
         return false
       }

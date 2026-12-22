@@ -19,30 +19,30 @@
 //     verifyRecords      모든 기록. 읽지 못한 파일은 건너뛴다
 //     verifyRecordAt     그 경로(실경로로 비교)의 기록. 없으면 null
 
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { basename, join } from 'node:path'
-import { realPath } from '../fs.ts'
-import { mainCheckout } from '../git.ts'
-import { ensure, pathOf } from '../paths.ts'
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { basename, join } from "node:path"
+import { realPath } from "../fs.ts"
+import { mainCheckout } from "../git.ts"
+import { ensure, pathOf } from "../paths.ts"
 
 export type VerifyRecord = { name: string; path: string; sha: string; at: string; session: string | null }
 
-const DIR = 'verify-worktrees'
+const DIR = "verify-worktrees"
 export const VERIFY_TTL_MS = 6 * 60 * 60 * 1000
 
 export function verifyName(name: string): string | null {
-  if (!name) return '이름이 비었다'
-  if (!/^[\w.-]+$/.test(name) || name.startsWith('.')) return `이름은 영문, 숫자, '.', '_', '-' 로만 쓰고 '.' 으로 시작하지 않는다: ${name}`
+  if (!name) return "이름이 비었다"
+  if (!/^[\w.-]+$/.test(name) || name.startsWith(".")) return `이름은 영문, 숫자, '.', '_', '-' 로만 쓰고 '.' 으로 시작하지 않는다: ${name}`
   return null
 }
 
 export function verifyPath(repo: string, name: string): string {
   const main = mainCheckout(repo)
-  return join(main, 'worktrees', basename(main), name.startsWith('verify-') ? name : `verify-${name}`)
+  return join(main, "worktrees", basename(main), name.startsWith("verify-") ? name : `verify-${name}`)
 }
 
 function fileOf(repo: string, name: string, create = false): string {
-  return join(create ? ensure('state', repo) : pathOf('state', repo), DIR, `${name}.json`)
+  return join(create ? ensure("state", repo) : pathOf("state", repo), DIR, `${name}.json`)
 }
 
 export function sessionId(env: NodeJS.ProcessEnv = process.env): string | null {
@@ -51,9 +51,9 @@ export function sessionId(env: NodeJS.ProcessEnv = process.env): string | null {
 
 export function writeVerifyRecord(repo: string, record: VerifyRecord): void {
   const file = fileOf(repo, record.name, true)
-  mkdirSync(join(file, '..'), { recursive: true })
+  mkdirSync(join(file, ".."), { recursive: true })
   const tmp = `${file}.${process.pid}.tmp`
-  writeFileSync(tmp, `${JSON.stringify({ ...record, path: realPath(record.path) })}\n`, 'utf8')
+  writeFileSync(tmp, `${JSON.stringify({ ...record, path: realPath(record.path) })}\n`, "utf8")
   renameSync(tmp, file)
 }
 
@@ -64,16 +64,16 @@ function parse(text: string): VerifyRecord | null {
   } catch {
     return null
   }
-  if (typeof data !== 'object' || data === null) return null
+  if (typeof data !== "object" || data === null) return null
   const r = data as Record<string, unknown>
-  if (typeof r.name !== 'string' || typeof r.path !== 'string' || typeof r.sha !== 'string' || typeof r.at !== 'string') return null
-  return { name: r.name, path: r.path, sha: r.sha, at: r.at, session: typeof r.session === 'string' ? r.session : null }
+  if (typeof r.name !== "string" || typeof r.path !== "string" || typeof r.sha !== "string" || typeof r.at !== "string") return null
+  return { name: r.name, path: r.path, sha: r.sha, at: r.at, session: typeof r.session === "string" ? r.session : null }
 }
 
 export function readVerifyRecord(repo: string, name: string): VerifyRecord | null {
   if (verifyName(name)) return null
   try {
-    return parse(readFileSync(fileOf(repo, name), 'utf8'))
+    return parse(readFileSync(fileOf(repo, name), "utf8"))
   } catch {
     return null
   }
@@ -87,14 +87,14 @@ export function dropVerifyRecord(repo: string, name: string): void {
 export function verifyRecords(repo: string): VerifyRecord[] {
   let names: string[]
   try {
-    names = readdirSync(join(pathOf('state', repo), DIR))
+    names = readdirSync(join(pathOf("state", repo), DIR))
   } catch {
     return []
   }
   const out: VerifyRecord[] = []
   for (const file of names.sort()) {
-    if (!file.endsWith('.json')) continue
-    const record = readVerifyRecord(repo, file.slice(0, -'.json'.length))
+    if (!file.endsWith(".json")) continue
+    const record = readVerifyRecord(repo, file.slice(0, -".json".length))
     if (record) out.push(record)
   }
   return out

@@ -1,5 +1,5 @@
-import { apiTarget } from '../github/gh.ts'
-import { github } from '../github/port.ts'
+import { apiTarget } from "../github/gh.ts"
+import { github } from "../github/port.ts"
 
 type Pull = { number: number; title: string }
 type Lookup = number | string
@@ -12,7 +12,7 @@ const FAILED_TTL_MS = 5 * 60_000
 
 function pullOf(value: unknown): Pull | null {
   const p = value as Partial<Pull> | null
-  if (!p || typeof p.title !== 'string' || !p.title.trim() || typeof p.number !== 'number' || !Number.isInteger(p.number) || p.number < 1) return null
+  if (!p || typeof p.title !== "string" || !p.title.trim() || typeof p.number !== "number" || !Number.isInteger(p.number) || p.number < 1) return null
   return { number: p.number, title: p.title.trim() }
 }
 
@@ -28,7 +28,7 @@ async function fetchBatch(repo: string, target: Target | null, keys: Lookup[]): 
   const nodes = await github().pulls.titlesAsync(target, keys, repo)
   return keys.map((key, i) => {
     const pull = pullOf(nodes?.[i] ?? null)
-    return typeof key === 'number' && pull?.number !== key ? null : pull
+    return typeof key === "number" && pull?.number !== key ? null : pull
   })
 }
 
@@ -40,7 +40,7 @@ export function createPrTitleReader() {
     let reading = false
     const byRepo = new Map<string, Array<{ key: Lookup; task: TitleTarget }>>()
     for (const task of tasks) {
-      const key = task.status === '진행 중' ? task.branch : task.pr_title ? null : task.pr
+      const key = task.status === "진행 중" ? task.branch : task.pr_title ? null : task.pr
       if (!key) continue
       const targets = byRepo.get(task.repo) ?? []
       targets.push({ key, task })
@@ -75,7 +75,7 @@ export function createPrTitleReader() {
             const at = Date.now()
             batch.forEach((key, index) => {
               const pull = pulls[index]
-              const ttl = typeof key === 'string' ? ACTIVE_TTL_MS : pull ? Infinity : FAILED_TTL_MS
+              const ttl = typeof key === "string" ? ACTIVE_TTL_MS : pull ? Infinity : FAILED_TTL_MS
               cache.set(key, { pull, until: at + ttl })
               pending.delete(key)
             })

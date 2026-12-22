@@ -15,43 +15,43 @@
 // GitHub 는 env.GITHUB_MEMORY 의 명세(fixtures/github-spec.ts)를 메모리 모델로 바꿔 끼운다.
 // 저장소 핸들러(<orch 루트>/hooks/<이벤트>.ts)는 opts.hook 이 같은 프로세스에서 답한다. 파일은 있어야 핸들러로 찾는다.
 
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
-import type { HookExec } from '../../scripts/lib/coordinator/events.ts'
-import { withHookExec } from '../../scripts/lib/coordinator/events.ts'
-import type { RunOptions, RunResult, Runner } from '../../scripts/lib/proc.ts'
-import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
-import { withMemorySpec } from '../fixtures/github-spec.ts'
-import { inprocAsyncRunner } from '../fixtures/orch-script-inproc.ts'
-import { inProcessTick, loopCall } from './loop-inproc.ts'
-import type { TickRunner } from '../../scripts/loop/lifecycle.ts'
-import type { InProcessResult } from './in-process.ts'
+import { mkdirSync, writeFileSync } from "node:fs"
+import { basename, dirname, join } from "node:path"
+import type { HookExec } from "../../scripts/lib/coordinator/events.ts"
+import { withHookExec } from "../../scripts/lib/coordinator/events.ts"
+import type { RunOptions, RunResult, Runner } from "../../scripts/lib/proc.ts"
+import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
+import { withMemorySpec } from "../fixtures/github-spec.ts"
+import { inprocAsyncRunner } from "../fixtures/orch-script-inproc.ts"
+import { inProcessTick, loopCall } from "./loop-inproc.ts"
+import type { TickRunner } from "../../scripts/loop/lifecycle.ts"
+import type { InProcessResult } from "./in-process.ts"
 
 export type Repo = { origin: string; dir: string }
 
-const done = (code: number, stdout = '', stderr = ''): RunResult => ({ code, stdout, stderr, timedOut: false })
+const done = (code: number, stdout = "", stderr = ""): RunResult => ({ code, stdout, stderr, timedOut: false })
 
 // 메모리 git 에 bare origin 과 그 clone 을 만든다. files 는 첫 커밋에 넣는 파일이다(없으면 빈 커밋)
 export function memoryLoopRepo(git: MemoryGit, dest: string, files: Record<string, string> = {}): Repo {
   const origin = `${dest}-origin.git`
   const seed = `${dest}-seed`
-  must(git, ['init', '-q', '--bare', '-b', 'main', origin])
-  must(git, ['clone', '-q', origin, seed])
+  must(git, ["init", "-q", "--bare", "-b", "main", origin])
+  must(git, ["clone", "-q", origin, seed])
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(seed, name)), { recursive: true })
     writeFileSync(join(seed, name), text)
   }
-  if (Object.keys(files).length > 0) must(git, ['add', '-A'], seed)
-  must(git, ['commit', '-q', ...(Object.keys(files).length > 0 ? [] : ['--allow-empty']), '-m', 'init'], seed)
-  must(git, ['push', '-q', 'origin', 'HEAD:refs/heads/main'], seed)
-  must(git, ['clone', '-q', origin, dest])
+  if (Object.keys(files).length > 0) must(git, ["add", "-A"], seed)
+  must(git, ["commit", "-q", ...(Object.keys(files).length > 0 ? [] : ["--allow-empty"]), "-m", "init"], seed)
+  must(git, ["push", "-q", "origin", "HEAD:refs/heads/main"], seed)
+  must(git, ["clone", "-q", origin, dest])
   return { origin, dir: dest }
 }
 
 // 실패하면 던지는 git 호출. 출력을 낸다
 export function must(git: MemoryGit, args: string[], cwd?: string, env?: Record<string, string>): string {
   const result = git.run(args, { cwd, env })
-  if (result.code !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`)
+  if (result.code !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`)
   return result.stdout
 }
 
@@ -77,20 +77,20 @@ export function tickCall(git: MemoryGit, argv: string[], opts: TickOptions): Pro
   const env = opts.env
   const runner = (args: string[], runOpts: RunOptions, refuse: Runner): RunResult => {
     if (env.ORCA && args[0] === env.ORCA) return opts.orca?.(args.slice(1)) ?? refuse(args, runOpts)
-    if (basename(args[0]) === 'git') return opts.gitRunner ? opts.gitRunner(args, runOpts) : git.run(args.slice(1), { cwd: runOpts.cwd })
-    if (args[0] === 'ps' || (env.PS && args[0] === env.PS)) return done(0, opts.ps?.() ?? '')
+    if (basename(args[0]) === "git") return opts.gitRunner ? opts.gitRunner(args, runOpts) : git.run(args.slice(1), { cwd: runOpts.cwd })
+    if (args[0] === "ps" || (env.PS && args[0] === env.PS)) return done(0, opts.ps?.() ?? "")
     if (args[0] === process.execPath) {
-      const bin = args.findIndex((a) => a.endsWith('/bin/orch.ts'))
-      if (bin > 0 && args[bin + 1] === 'worker' && args[bin + 2] === 'send' && opts.workerSend) return opts.workerSend(args.slice(bin + 3))
-      const file = args.find((a, i) => i > 0 && !a.startsWith('-'))
-      if (file && ([env.CLEANUP_SWEEP, env.BOARD_SYNC].includes(file) || file.endsWith('/config/config-reference.ts'))) {
+      const bin = args.findIndex((a) => a.endsWith("/bin/orch.ts"))
+      if (bin > 0 && args[bin + 1] === "worker" && args[bin + 2] === "send" && opts.workerSend) return opts.workerSend(args.slice(bin + 3))
+      const file = args.find((a, i) => i > 0 && !a.startsWith("-"))
+      if (file && ([env.CLEANUP_SWEEP, env.BOARD_SYNC].includes(file) || file.endsWith("/config/config-reference.ts"))) {
         opts.scripts?.push(args.slice(1))
         return done(0)
       }
     }
     return opts.extra?.(args, runOpts) ?? refuse(args, runOpts)
   }
-  const hook: HookExec = opts.hook ?? (async (args) => ({ code: 127, stdout: '', stderr: `핸들러를 띄우지 않는다: ${args.join(' ')}\n` }))
+  const hook: HookExec = opts.hook ?? (async (args) => ({ code: 127, stdout: "", stderr: `핸들러를 띄우지 않는다: ${args.join(" ")}\n` }))
   const asyncRunner = (args: string[], runOpts: RunOptions, sync: Runner) => inprocAsyncRunner(async (a, o) => sync(a, o))(args, runOpts)
   return withMemorySpec(env, () => withHookExec(hook, () => loopCall(argv, { env: envOverlay(env), cwd: opts.cwd, now: opts.now, runner, asyncRunner, tick: opts.tick ?? inProcessTick })))
 }
@@ -98,11 +98,11 @@ export function tickCall(git: MemoryGit, argv: string[], opts: TickOptions): Pro
 // loopCall 의 env 는 지금 환경 위에 덮는다. 테스트가 지운 키(ORCH_DIR 처럼)는 undefined 로 넘겨 지운다
 function envOverlay(env: NodeJS.ProcessEnv): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = { ...env }
-  for (const key of ['ORCH_DIR', 'ORCH_REAL_ORCA', 'NODE_OPTIONS', 'GH_REPO', 'ORCA_TERMINAL_HANDLE']) if (!(key in env)) out[key] = undefined
+  for (const key of ["ORCH_DIR", "ORCH_REAL_ORCA", "NODE_OPTIONS", "GH_REPO", "ORCA_TERMINAL_HANDLE"]) if (!(key in env)) out[key] = undefined
   return out
 }
 
 // 출력의 마지막 줄을 JSON 으로 읽는다
 export function lastJson(result: { stdout: string }): Record<string, unknown> {
-  return JSON.parse(result.stdout.trim().split('\n').at(-1) ?? '') as Record<string, unknown>
+  return JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "") as Record<string, unknown>
 }

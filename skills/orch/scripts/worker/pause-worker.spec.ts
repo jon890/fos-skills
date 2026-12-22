@@ -1,38 +1,38 @@
 // orch worker pause, unpause: 살아 있는 worker 의 일시 중지 표시를 쓰고 지우는 명령을 가짜 orca 로 본다.
 // 메시지는 진짜 send-to-worker 함수가 보내고, 그 Orca 호출은 send-orca-fake 가 받는다. 프로세스를 띄우지 않는다.
 // 루프가 표시를 보고 멈추는 일은 loop/orch-loop-stall.spec.ts 와 loop/completion-watch.spec.ts, 상태 출력은 status/orch-status.spec.ts 가 본다.
-import assert from 'node:assert/strict'
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { beforeEach } from 'node:test'
-import { test } from '../../tests/helpers/repo-path-test.ts'
-import { tempDir } from '../../../../modules/testkit/temp.ts'
-import { fakeRun } from '../../../../modules/testkit/fake-run.ts'
-import { main as orch } from '../../bin/orch.ts'
-import { throughEntry } from '../../tests/helpers/entry-start.ts'
-import { inProcess } from '../../tests/helpers/in-process.ts'
-import { repoGit } from '../../tests/helpers/repo-git.ts'
-import { sendOrcaRun, type FakeDispatch, type SendOrcaRun } from '../../tests/helpers/send-orca-fake.ts'
-import type { RunOptions, Runner } from '../lib/proc.ts'
-import { ownMark } from '../lib/spec/common-document.ts'
-import { main as pauseMain } from './pause-worker.ts'
-import { main as sendMain } from './send-to-worker.ts'
+import assert from "node:assert/strict"
+import { readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { beforeEach } from "node:test"
+import { test } from "../../tests/helpers/repo-path-test.ts"
+import { tempDir } from "../../../../modules/testkit/temp.ts"
+import { fakeRun } from "../../../../modules/testkit/fake-run.ts"
+import { main as orch } from "../../bin/orch.ts"
+import { throughEntry } from "../../tests/helpers/entry-start.ts"
+import { inProcess } from "../../tests/helpers/in-process.ts"
+import { repoGit } from "../../tests/helpers/repo-git.ts"
+import { sendOrcaRun, type FakeDispatch, type SendOrcaRun } from "../../tests/helpers/send-orca-fake.ts"
+import type { RunOptions, Runner } from "../lib/proc.ts"
+import { ownMark } from "../lib/spec/common-document.ts"
+import { main as pauseMain } from "./pause-worker.ts"
+import { main as sendMain } from "./send-to-worker.ts"
 
 let repo: string, bins: ReturnType<typeof fakeRun>, send: SendOrcaRun, env: Record<string, string | undefined>
 
 beforeEach((t) => {
-  repo = tempDir('pause-worker-', t)
+  repo = tempDir("pause-worker-", t)
   bins = fakeRun({ orca: [], gh: [] })
   send = sendOrcaRun()
-  env = { ORCH_DIR: join(repo, '.orch'), GIT_CEILING_DIRECTORIES: repo, ORCA: 'orca', GH: 'gh', ORCH_MACHINE_DIR: join(repo, 'machine'), ORCA_TERMINAL_HANDLE: undefined }
+  env = { ORCH_DIR: join(repo, ".orch"), GIT_CEILING_DIRECTORIES: repo, ORCA: "orca", GH: "gh", ORCH_MACHINE_DIR: join(repo, "machine"), ORCA_TERMINAL_HANDLE: undefined }
   worker()
 })
 
 function worker(extra: FakeDispatch = {}): void {
-  send.set({ dispatches: { d1: { status: 'running', run: 'R', worktree: repo, handle: 'term1', ...extra }, d2: { status: 'running', run: 'R', worktree: repo, handle: 'term2' } } })
+  send.set({ dispatches: { d1: { status: "running", run: "R", worktree: repo, handle: "term1", ...extra }, d2: { status: "running", run: "R", worktree: repo, handle: "term2" } } })
 }
 
-const runner = (argv: string[], opts: RunOptions, refuse: Runner) => send.runner((args, o) => (args[0] === 'orca' || args[0] === 'gh' ? bins.run(args, o) : repoGit(refuse)(args, o)))(argv, opts)
+const runner = (argv: string[], opts: RunOptions, refuse: Runner) => send.runner((args, o) => (args[0] === "orca" || args[0] === "gh" ? bins.run(args, o) : repoGit(refuse)(args, o)))(argv, opts)
 async function call(main: (argv: string[]) => Promise<number>, args: string[]) {
   const done = await inProcess(() => main(args), { cwd: repo, env, runner })
   return { code: done.code, stdout: done.stdout.trim(), stderr: done.stderr }
@@ -42,40 +42,40 @@ const run = (...args: string[]) => call(pauseMain, args)
 // 남은 표시. 머신 폴더는 테스트마다 다르다
 function marks(): string[] {
   try {
-    return readdirSync(join(repo, 'machine', 'worker-pauses'))
+    return readdirSync(join(repo, "machine", "worker-pauses"))
   } catch {
     return []
   }
 }
 
-test('일시 중지하면 이유를 worker 에게 알리고, 다른 메시지를 더 보내도 표시가 남는다', async () => {
-  const paused = await run('pause', '--dispatch', 'd1', '--reason', ' 취약점 대응에만\n집중 ')
+test("일시 중지하면 이유를 worker 에게 알리고, 다른 메시지를 더 보내도 표시가 남는다", async () => {
+  const paused = await run("pause", "--dispatch", "d1", "--reason", " 취약점 대응에만\n집중 ")
   assert.equal(paused.code, 0, paused.stdout + paused.stderr)
-  assert.equal(paused.stdout, 'PAUSED d1 취약점 대응에만 집중')
+  assert.equal(paused.stdout, "PAUSED d1 취약점 대응에만 집중")
   const [message] = send.sent()
-  assert.deepEqual([message.kind, message.to, message.run], ['send', 'dispatch:d1', 'R'])
+  assert.deepEqual([message.kind, message.to, message.run], ["send", "dispatch:d1", "R"])
   assert.match(message.body, /^일시 중지한다\. 이유: 취약점 대응에만 집중\n/)
   assert.equal(marks().length, 1)
-  const { dispatch, run: owner, repo: marked } = JSON.parse(readFileSync(join(repo, 'machine', 'worker-pauses', marks()[0]), 'utf8'))
-  assert.deepEqual([dispatch, owner, marked], ['d1', 'R', repo], '표시를 지울 저장소를 적는다')
+  const { dispatch, run: owner, repo: marked } = JSON.parse(readFileSync(join(repo, "machine", "worker-pauses", marks()[0]), "utf8"))
+  assert.deepEqual([dispatch, owner, marked], ["d1", "R", repo], "표시를 지울 저장소를 적는다")
 
-  const more = await call(sendMain, ['--dispatch', 'd1', '--no-reply', '--body', '일시 중지 확인했다'])
+  const more = await call(sendMain, ["--dispatch", "d1", "--no-reply", "--body", "일시 중지 확인했다"])
   assert.equal(more.code, 0, more.stdout + more.stderr)
-  assert.equal(marks().length, 1, '코디네이터의 다음 메시지가 일시 중지를 풀었다')
+  assert.equal(marks().length, 1, "코디네이터의 다음 메시지가 일시 중지를 풀었다")
 })
 
-test('일시 중지를 풀면 이어 하라고 알리고 표시를 지운다', async () => {
-  await run('pause', '--dispatch', 'd1', '--reason', '이유')
-  const resumed = await run('unpause', '--dispatch', 'd1')
+test("일시 중지를 풀면 이어 하라고 알리고 표시를 지운다", async () => {
+  await run("pause", "--dispatch", "d1", "--reason", "이유")
+  const resumed = await run("unpause", "--dispatch", "d1")
   assert.equal(resumed.code, 0, resumed.stdout + resumed.stderr)
-  assert.equal(resumed.stdout, 'UNPAUSED d1')
+  assert.equal(resumed.stdout, "UNPAUSED d1")
   assert.match(send.sent()[1].body, /^일시 중지를 푼다\./)
   assert.deepEqual(marks(), [])
 })
 
-test('이유가 없거나 비면 거절하고 worker 에게 아무것도 보내지 않는다', async () => {
-  for (const args of [[], ['--reason', ''], ['--reason', ' \n ']]) {
-    const refused = await run('pause', '--dispatch', 'd1', ...args)
+test("이유가 없거나 비면 거절하고 worker 에게 아무것도 보내지 않는다", async () => {
+  for (const args of [[], ["--reason", ""], ["--reason", " \n "]]) {
+    const refused = await run("pause", "--dispatch", "d1", ...args)
     assert.equal(refused.code, 2, JSON.stringify(args))
     assert.match(refused.stderr, /--reason/)
   }
@@ -83,63 +83,63 @@ test('이유가 없거나 비면 거절하고 worker 에게 아무것도 보내�
   assert.deepEqual(marks(), [])
 })
 
-test('중지 메시지를 보내지 못하면 표시를 남기지 않고, 이미 멈춰 있었으면 앞 이유로 되돌린다', async () => {
+test("중지 메시지를 보내지 못하면 표시를 남기지 않고, 이미 멈춰 있었으면 앞 이유로 되돌린다", async () => {
   worker({ sendFail: true })
-  const failed = await run('pause', '--dispatch', 'd1', '--reason', '새 이유')
+  const failed = await run("pause", "--dispatch", "d1", "--reason", "새 이유")
   assert.equal(failed.code, 1)
   assert.match(failed.stdout, /^PAUSE-FAIL d1 /)
   assert.deepEqual(marks(), [])
 
   worker()
-  await run('pause', '--dispatch', 'd1', '--reason', '앞 이유')
+  await run("pause", "--dispatch", "d1", "--reason", "앞 이유")
   worker({ sendFail: true })
-  assert.equal((await run('pause', '--dispatch', 'd1', '--reason', '새 이유')).code, 1)
-  const unpause = await run('unpause', '--dispatch', 'd1')
+  assert.equal((await run("pause", "--dispatch", "d1", "--reason", "새 이유")).code, 1)
+  const unpause = await run("unpause", "--dispatch", "d1")
   assert.equal(unpause.code, 1)
   assert.match(unpause.stdout, /^UNPAUSE-FAIL d1 /)
-  assert.equal(marks().length, 1, '재개를 알리지 못했는데 표시를 지웠다')
+  assert.equal(marks().length, 1, "재개를 알리지 못했는데 표시를 지웠다")
 })
 
-test('끝난 worker 는 일시 중지하지 않고, 남은 표시는 푸는 명령이 지운다', async () => {
-  await run('pause', '--dispatch', 'd1', '--reason', '이유')
-  worker({ status: 'completed' })
-  const ended = await run('unpause', '--dispatch', 'd1')
+test("끝난 worker 는 일시 중지하지 않고, 남은 표시는 푸는 명령이 지운다", async () => {
+  await run("pause", "--dispatch", "d1", "--reason", "이유")
+  worker({ status: "completed" })
+  const ended = await run("unpause", "--dispatch", "d1")
   assert.equal(ended.code, 3)
   assert.match(ended.stdout, /^UNPAUSE-SKIP d1 끝난 dispatch 다/)
   assert.deepEqual(marks(), [])
-  const refused = await run('pause', '--dispatch', 'd1', '--reason', '이유')
+  const refused = await run("pause", "--dispatch", "d1", "--reason", "이유")
   assert.equal(refused.code, 3)
   assert.deepEqual(marks(), [])
-  assert.equal(send.sent().length, 1, '끝난 worker 에게 메시지를 보냈다')
+  assert.equal(send.sent().length, 1, "끝난 worker 에게 메시지를 보냈다")
 })
 
-test('일시 중지하지 않은 worker 를 풀려고 하면 worker 를 건드리지 않고 알린다', async () => {
-  const skipped = await run('unpause', '--dispatch', 'd1')
+test("일시 중지하지 않은 worker 를 풀려고 하면 worker 를 건드리지 않고 알린다", async () => {
+  const skipped = await run("unpause", "--dispatch", "d1")
   assert.equal(skipped.code, 3)
-  assert.equal(skipped.stdout, 'UNPAUSE-SKIP d1 일시 중지 표시가 없다')
+  assert.equal(skipped.stdout, "UNPAUSE-SKIP d1 일시 중지 표시가 없다")
   assert.deepEqual(send.sent(), [])
 })
 
-test('멈춘 worker 가 끝난 뒤 후속 지시로 이어진 새 dispatch 는 일시 중지를 물려받지 않는다', async () => {
-  await run('pause', '--dispatch', 'd1', '--reason', '이유')
-  worker({ status: 'completed', receipt: { delivery: 'follow_up', dispatchId: 'd2', taskId: 'task2' } })
-  const spec = join(repo, 'spec-x.md')
-  writeFileSync(join(repo, 'spec-common.md'), `${ownMark()}\n`)
-  writeFileSync(spec, '# 작업\n\n브랜치: `feat/x`\n허락: PR 생성까지 허락했다.\nworker 선택: `claude` `claude-sonnet-5-5` effort `high`. 행: impl-planned. 이유: 이어 간다.\n')
-  const followed = await call(sendMain, ['--dispatch', 'd1', '--spec', spec])
+test("멈춘 worker 가 끝난 뒤 후속 지시로 이어진 새 dispatch 는 일시 중지를 물려받지 않는다", async () => {
+  await run("pause", "--dispatch", "d1", "--reason", "이유")
+  worker({ status: "completed", receipt: { delivery: "follow_up", dispatchId: "d2", taskId: "task2" } })
+  const spec = join(repo, "spec-x.md")
+  writeFileSync(join(repo, "spec-common.md"), `${ownMark()}\n`)
+  writeFileSync(spec, "# 작업\n\n브랜치: `feat/x`\n허락: PR 생성까지 허락했다.\nworker 선택: `claude` `claude-sonnet-5-5` effort `high`. 행: impl-planned. 이유: 이어 간다.\n")
+  const followed = await call(sendMain, ["--dispatch", "d1", "--spec", spec])
   assert.equal(followed.code, 0, followed.stdout + followed.stderr)
-  const skipped = await run('unpause', '--dispatch', 'd2')
-  assert.equal(skipped.stdout, 'UNPAUSE-SKIP d2 일시 중지 표시가 없다')
+  const skipped = await run("unpause", "--dispatch", "d2")
+  assert.equal(skipped.stdout, "UNPAUSE-SKIP d2 일시 중지 표시가 없다")
 })
 
-test('orch worker pause 와 unpause 는 이 스크립트로 풀린다', async () => {
-  const paused = await throughEntry((start) => orch(['worker', 'pause', '--dispatch', 'd1', '--reason', '이유'], start), repo)
-  const unpaused = await throughEntry((start) => orch(['worker', 'unpause', '--dispatch', 'd1'], start), repo)
+test("orch worker pause 와 unpause 는 이 스크립트로 풀린다", async () => {
+  const paused = await throughEntry((start) => orch(["worker", "pause", "--dispatch", "d1", "--reason", "이유"], start), repo)
+  const unpaused = await throughEntry((start) => orch(["worker", "unpause", "--dispatch", "d1"], start), repo)
   assert.deepEqual(
     [...paused.started, ...unpaused.started].map((s) => [s.script, s.args]),
     [
-      ['worker/pause-worker.ts', ['pause', '--dispatch', 'd1', '--reason', '이유']],
-      ['worker/pause-worker.ts', ['unpause', '--dispatch', 'd1']],
+      ["worker/pause-worker.ts", ["pause", "--dispatch", "d1", "--reason", "이유"]],
+      ["worker/pause-worker.ts", ["unpause", "--dispatch", "d1"]],
     ],
   )
 })

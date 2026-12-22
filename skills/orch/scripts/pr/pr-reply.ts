@@ -18,41 +18,41 @@
 // 종료 코드: reply-batch 의 종료 코드를 그대로 낸다(0 성공, 1 GitHub 호출 실패, 2 사용법 오류, 3 확인이 필요해 멈췄다).
 // 이 명령의 인자가 틀리면 2, review-fix 스크립트를 찾지 못하면 3 이다.
 
-import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
-import { rateLimitOutput } from '../lib/github/gh-rate-limit.ts'
-import { oneLine } from '../lib/output.ts'
-import { REPLY_MAP_FORMAT, replyMapExamples } from '../../../review-fix/scripts/review-map-help.ts'
+import { spawnSync } from "node:child_process"
+import { existsSync, readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+import { rateLimitOutput } from "../lib/github/gh-rate-limit.ts"
+import { oneLine } from "../lib/output.ts"
+import { REPLY_MAP_FORMAT, replyMapExamples } from "../../../review-fix/scripts/review-map-help.ts"
 
 export const USAGE = `사용법: orch pr reply --pr <N> <회신 map> [--resolve (--fix-commit <SHA> | --no-fix)] [--dry-run] [--repo <owner>/<repo>]
 받는 꼴: ${REPLY_MAP_FORMAT}
-${replyMapExamples('orch pr reply')}`
+${replyMapExamples("orch pr reply")}`
 const SHA = /^[0-9a-fA-F]{40}$/
 // 플러그인 번들에서 orch 와 review-fix 는 같은 skills 폴더 아래에 있다(lib/pr/merge-readiness.ts 의 threadsScript 와 같은 자리)
-export const THREADS_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'review-fix', 'scripts', 'review_threads.ts')
+export const THREADS_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "review-fix", "scripts", "review_threads.ts")
 
 export class Usage extends Error {}
 
 // 이 명령의 인자를 reply-batch 인자로 바꾼다. 틀리면 Usage 를 던진다
 export function replyBatchArgs(argv: string[]): string[] {
   if (argv.some((arg) => /^--(with-pending|allow-refs)(=|$)/.test(arg))) {
-    throw new Usage('--with-pending 과 --allow-refs 는 사용자 확인이 필요해 받지 않는다. 종료 코드 3 으로 멈춘 내용을 코디네이터에게 묻는다')
+    throw new Usage("--with-pending 과 --allow-refs 는 사용자 확인이 필요해 받지 않는다. 종료 코드 3 으로 멈춘 내용을 코디네이터에게 묻는다")
   }
   let parsed
   try {
     parsed = parseArgs({
       args: argv,
       options: {
-        pr: { type: 'string' },
-        map: { type: 'string' },
-        resolve: { type: 'boolean' },
-        'fix-commit': { type: 'string' },
-        'no-fix': { type: 'boolean' },
-        'dry-run': { type: 'boolean' },
-        repo: { type: 'string' },
+        pr: { type: "string" },
+        map: { type: "string" },
+        resolve: { type: "boolean" },
+        "fix-commit": { type: "string" },
+        "no-fix": { type: "boolean" },
+        "dry-run": { type: "boolean" },
+        repo: { type: "string" },
       },
       allowPositionals: true,
       strict: true,
@@ -61,27 +61,27 @@ export function replyBatchArgs(argv: string[]): string[] {
     throw new Usage(oneLine((error as Error).message))
   }
   const { values, positionals } = parsed
-  if (!values.pr || !/^\d+$/.test(values.pr)) throw new Usage('--pr 에 회신할 PR 번호를 준다')
+  if (!values.pr || !/^\d+$/.test(values.pr)) throw new Usage("--pr 에 회신할 PR 번호를 준다")
   const maps = [...(values.map === undefined ? [] : [values.map]), ...positionals]
-  if (maps.length !== 1) throw new Usage('회신 map 파일을 하나 준다(위치 인자나 --map)')
-  const fixCommit = values['fix-commit']
-  const noFix = values['no-fix'] === true
-  if (noFix && fixCommit !== undefined) throw new Usage('--fix-commit 과 --no-fix 는 함께 주지 않는다. 고친 스레드와 고치지 않은 스레드는 map 을 나눠 따로 부른다')
+  if (maps.length !== 1) throw new Usage("회신 map 파일을 하나 준다(위치 인자나 --map)")
+  const fixCommit = values["fix-commit"]
+  const noFix = values["no-fix"] === true
+  if (noFix && fixCommit !== undefined) throw new Usage("--fix-commit 과 --no-fix 는 함께 주지 않는다. 고친 스레드와 고치지 않은 스레드는 map 을 나눠 따로 부른다")
   if (values.resolve && fixCommit === undefined && !noFix) {
-    throw new Usage('--resolve 로 닫으려면 --fix-commit 에 push 한 수정 커밋의 40자리 SHA 를 준다. 고치지 않고 근거를 회신해 닫을 때는 --no-fix 를 준다')
+    throw new Usage("--resolve 로 닫으려면 --fix-commit 에 push 한 수정 커밋의 40자리 SHA 를 준다. 고치지 않고 근거를 회신해 닫을 때는 --no-fix 를 준다")
   }
-  if (fixCommit !== undefined && !values.resolve) throw new Usage('--fix-commit 은 --resolve 와 함께 준다')
-  if (noFix && !values.resolve) throw new Usage('--no-fix 는 --resolve 와 함께 준다')
+  if (fixCommit !== undefined && !values.resolve) throw new Usage("--fix-commit 은 --resolve 와 함께 준다")
+  if (noFix && !values.resolve) throw new Usage("--no-fix 는 --resolve 와 함께 준다")
   if (fixCommit !== undefined && !SHA.test(fixCommit)) throw new Usage(`--fix-commit 은 40자리 커밋 SHA 다: ${fixCommit}`)
   if (values.repo !== undefined && !/^[^/\s]+\/[^/\s]+$/.test(values.repo)) throw new Usage(`--repo 는 <owner>/<repo> 꼴이다: ${values.repo}`)
   return [
-    'reply-batch',
-    '--pr',
+    "reply-batch",
+    "--pr",
     values.pr,
-    ...(values.resolve && fixCommit ? ['--resolve', '--fix-commit', fixCommit] : []),
-    ...(values.resolve && noFix ? ['--resolve', '--no-fix'] : []),
-    ...(values['dry-run'] ? ['--dry-run'] : []),
-    ...(values.repo ? ['--repo', values.repo] : []),
+    ...(values.resolve && fixCommit ? ["--resolve", "--fix-commit", fixCommit] : []),
+    ...(values.resolve && noFix ? ["--resolve", "--no-fix"] : []),
+    ...(values["dry-run"] ? ["--dry-run"] : []),
+    ...(values.repo ? ["--repo", values.repo] : []),
     maps[0],
   ]
 }
@@ -105,20 +105,20 @@ export function rateLimitWaitSeconds(k: number): number {
 
 const realDeps: ReplyDeps = {
   runBatch: (args, input) => {
-    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', ...args], {
+    const done = spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", ...args], {
       input,
-      stdio: [input === undefined ? 'inherit' : 'pipe', 'inherit', 'pipe'],
-      encoding: 'utf8',
+      stdio: [input === undefined ? "inherit" : "pipe", "inherit", "pipe"],
+      encoding: "utf8",
     })
-    return { status: done.status, stderr: done.stderr ?? '', error: done.error }
+    return { status: done.status, stderr: done.stderr ?? "", error: done.error }
   },
   sleep: (seconds) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, seconds * 1000),
-  readStdin: () => readFileSync(0, 'utf8'),
+  readStdin: () => readFileSync(0, "utf8"),
   writeErr: (text) => process.stderr.write(text),
 }
 
 export function main(argv: string[], script = THREADS_SCRIPT, deps: ReplyDeps = realDeps): number {
-  if (argv.length === 1 && (argv[0] === '--help' || argv[0] === '-h')) {
+  if (argv.length === 1 && (argv[0] === "--help" || argv[0] === "-h")) {
     console.log(USAGE)
     return 0
   }
@@ -135,8 +135,8 @@ export function main(argv: string[], script = THREADS_SCRIPT, deps: ReplyDeps = 
     console.error(`orch pr reply: review-fix 스크립트가 없다: ${script}. fos-skills 플러그인에 review-fix 스킬이 함께 설치돼야 한다`)
     return 3
   }
-  const pr = args[args.indexOf('--pr') + 1]
-  const input = args.at(-1) === '-' ? deps.readStdin() : undefined
+  const pr = args[args.indexOf("--pr") + 1]
+  const input = args.at(-1) === "-" ? deps.readStdin() : undefined
   for (let retry = 0; ; retry++) {
     const done = deps.runBatch([script, ...args], input)
     if (done.stderr) deps.writeErr(done.stderr)

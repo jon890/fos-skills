@@ -1,35 +1,35 @@
 // 옛 wait 의 끊김 판정을 루프에서 재사용한다. 일부러 끝낸 작업, 끝난 task, 해제된 dispatch, 작업 중인 화면은 알리지 않는다.
 // 그 Run 의 기록이 없으면 이미 끊긴 dispatch 를 기록만 하고 보내지 않는다. 같은 틱의 새 끊김은 WORKER-LOST 하나로 보낸다.
 
-import { objectOr } from '../../core/json.ts'
-import { lostWorkers, retriedLost, deliberateEnd, taskClosed } from '../../core/lost-workers.ts'
-import type { Json, Lost } from '../../core/lost-workers.ts'
-import { readFileSync, writeFileSync, renameSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
-import { orcaJson } from '../orca.ts'
-import { workerRows } from './workers.ts'
-import { judge, readScreens, screenHandles } from './worker-state.ts'
-import { makeParent, pathOf } from '../paths.ts'
-import { fire } from '../coordinator/events.ts'
-import { notifyRun } from '../coordinator/run-notice.ts'
-import { lostNotice } from '../coordinator/notice-digest.ts'
-import { orphanNote, orphansAt } from '../cleanup/orphans.ts'
-import { RunDeadline } from '../proc.ts'
+import { objectOr } from "../../core/json.ts"
+import { lostWorkers, retriedLost, deliberateEnd, taskClosed } from "../../core/lost-workers.ts"
+import type { Json, Lost } from "../../core/lost-workers.ts"
+import { readFileSync, writeFileSync, renameSync } from "node:fs"
+import { basename, dirname, join } from "node:path"
+import { orcaJson } from "../orca.ts"
+import { workerRows } from "./workers.ts"
+import { judge, readScreens, screenHandles } from "./worker-state.ts"
+import { makeParent, pathOf } from "../paths.ts"
+import { fire } from "../coordinator/events.ts"
+import { notifyRun } from "../coordinator/run-notice.ts"
+import { lostNotice } from "../coordinator/notice-digest.ts"
+import { orphanNote, orphansAt } from "../cleanup/orphans.ts"
+import { RunDeadline } from "../proc.ts"
 
 const err = (line: string) => console.error(line)
 function orcaResult(args: string[]): Json | null {
-  const got = orcaJson<Json>(['orchestration', ...args])
+  const got = orcaJson<Json>(["orchestration", ...args])
   if (!got.ok) throw new Error(got.error)
   return got.data
 }
 
 function latestDispatch(taskId: unknown): Json {
-  return objectOr(orcaResult(['dispatch-show', '--task', String(taskId)])?.dispatch)
+  return objectOr(orcaResult(["dispatch-show", "--task", String(taskId)])?.dispatch)
 }
 
 function loadState(file: string): Json {
   try {
-    const data: unknown = JSON.parse(readFileSync(file, 'utf8'))
+    const data: unknown = JSON.parse(readFileSync(file, "utf8"))
     return objectOr(data)
   } catch {
     return {}
@@ -43,11 +43,11 @@ function loadReported(file: string, runId: string): Json {
 function saveReported(file: string, runId: string, kinds: Record<string, string>, repo: string, touch = false): boolean {
   if (Object.keys(kinds).length === 0 && !touch) return true
   const data = loadState(file)
-  const now = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
+  const now = new Date().toISOString().replace(/\.\d{3}Z$/, "Z")
   const entry = objectOr(data[runId])
   data[runId] = entry
   for (const [dispatch, kind] of Object.entries(kinds)) {
-    if (kind === 'handled' || !Object.hasOwn(entry, dispatch)) entry[dispatch] = `${kind} ${now}`
+    if (kind === "handled" || !Object.hasOwn(entry, dispatch)) entry[dispatch] = `${kind} ${now}`
   }
   try {
     makeParent(file, repo)
@@ -67,7 +67,7 @@ function unhandledLost(runId: string, rows: Json[], ignore: Set<unknown>): { fou
   const retried = retriedLost(rows, lost)
   const candidates = lost.filter(([d]) => !retried.has(d))
   if (candidates.length === 0) return { found: [], deliberate: {} }
-  const tasks = orcaResult(['task-list', '--run', runId])?.tasks
+  const tasks = orcaResult(["task-list", "--run", runId])?.tasks
   if (!Array.isArray(tasks)) return { found: [], deliberate: {} }
   const byTask = new Map(tasks.map((value) => objectOr(value)).map((t) => [t.id, t]))
   const taskOf = new Map(rows.map((w) => [w.dispatchId, w.taskId]))
@@ -95,15 +95,15 @@ function dropWorking(rows: Json[], lost: Lost[]): Lost[] {
     if (!row) return true
     const handles = new Set([row.agentTerminalHandle, objectOr(row.resource).terminalHandle].filter(Boolean))
     // 프로세스가 끝난 열린 dispatch 는 행만으로는 살아 있어 judge 가 늘 working 이다. 화면만 본다
-    if (stage === 'liveness_exited') {
+    if (stage === "liveness_exited") {
       const screens = readScreens([...handles])
-      const busy = [...screens].find(([, state]) => state === 'working' || state === 'permission')
+      const busy = [...screens].find(([, state]) => state === "working" || state === "permission")
       if (!busy) return true
       err(`wait-important: ${dispatch} 는 ${String(stage)} 로 보이지만 끊긴 것으로 보지 않는다: 화면이 작업 중이다(${String(busy[0])} ${busy[1]})`)
       return false
     }
     const verdict = judge({ rows: [row], screens: readScreens(screenHandles([row], new Set(), handles)) })
-    if (verdict.state !== 'working') return true
+    if (verdict.state !== "working") return true
     err(`wait-important: ${dispatch} 는 ${String(stage)} 로 보이지만 끊긴 것으로 보지 않는다: ${verdict.reason}`)
     return false
   })
@@ -111,10 +111,10 @@ function dropWorking(rows: Json[], lost: Lost[]): Lost[] {
 
 // 끊긴 worker 의 워크트리에 남은 부모 없는 프로세스(lib/cleanup/orphans.ts). 워크트리를 모르면 빈 문자열이다
 function leftovers(row: Json): string {
-  const id = String(objectOr(row.resource).worktreeId ?? '')
-  const at = id.indexOf('::')
-  const dir = at < 0 ? '' : id.slice(at + 2)
-  if (!dir) return ''
+  const id = String(objectOr(row.resource).worktreeId ?? "")
+  const at = id.indexOf("::")
+  const dir = at < 0 ? "" : id.slice(at + 2)
+  if (!dir) return ""
   try {
     return orphanNote(orphansAt(dir))
   } catch (e) {
@@ -125,7 +125,7 @@ function leftovers(row: Json): string {
 }
 
 export async function watchLost(repo: string, run: string, base: string, workers?: ReturnType<typeof workerRows>): Promise<void> {
-  const file = join(pathOf('state', repo), 'wait-important-lost.json')
+  const file = join(pathOf("state", repo), "wait-important-lost.json")
   const got = workers ?? workerRows(run)
   if (!got.ok) throw new Error(got.error)
   // 기록이 없는 Run 은 처음 보는 것이다. 이미 끊긴 이력은 알리지 않고 적기만 한다.
@@ -133,10 +133,10 @@ export async function watchLost(repo: string, run: string, base: string, workers
   const reported = loadReported(file, run)
   const found = unhandledLost(run, got.rows, new Set(Object.keys(reported)))
   const lost = dropWorking(got.rows, found.found)
-  if (!saveReported(file, run, found.deliberate, repo)) throw new Error('끊김 기록 저장 실패')
+  if (!saveReported(file, run, found.deliberate, repo)) throw new Error("끊김 기록 저장 실패")
   if (first) {
-    const history = Object.fromEntries(lost.map(([dispatch]) => [dispatch, 'history']))
-    if (!saveReported(file, run, history, repo, true)) throw new Error('끊김 기록 저장 실패')
+    const history = Object.fromEntries(lost.map(([dispatch]) => [dispatch, "history"]))
+    if (!saveReported(file, run, history, repo, true)) throw new Error("끊김 기록 저장 실패")
     return
   }
   if (lost.length === 0) return
@@ -144,20 +144,20 @@ export async function watchLost(repo: string, run: string, base: string, workers
     const row = got.rows.find((row) => row.dispatchId === dispatch) ?? {}
     return `${dispatch} stage=${String(stage)}${leftovers(row)}`
   })
-  const sent = notifyRun(run, 'WORKER-LOST', lostNotice(lines))
+  const sent = notifyRun(run, "WORKER-LOST", lostNotice(lines))
   if (!sent.ok) throw new Error(`NOTICE-FAIL WORKER-LOST ${sent.error}`)
   // 이벤트 설정 오류가 이미 전송한 메시지의 중복 전송으로 이어지지 않게 먼저 기록한다.
-  const recorded = Object.fromEntries(lost.map(([dispatch]) => [dispatch, 'lost']))
-  if (!saveReported(file, run, recorded, repo)) throw new Error('끊김 기록 저장 실패')
+  const recorded = Object.fromEntries(lost.map(([dispatch]) => [dispatch, "lost"]))
+  if (!saveReported(file, run, recorded, repo)) throw new Error("끊김 기록 저장 실패")
   for (const [dispatch, stage] of lost) {
     const row = got.rows.find((row) => row.dispatchId === dispatch) ?? {}
     try {
-      await fire('worker-lost', { worker: { task: row.taskId ?? null, dispatch, terminal: row.agentTerminalHandle ?? null, worktree: null, spec: null }, stage }, { repo, run, base })
+      await fire("worker-lost", { worker: { task: row.taskId ?? null, dispatch, terminal: row.agentTerminalHandle ?? null, worktree: null, spec: null }, stage }, { repo, run, base })
     } catch (error) {
       err(`worker-lost 이벤트 실패: ${String(error)}`)
     }
   }
 }
 
-export { LIVE_STATUSES, LOST_WORKER_STATES, lostWorkers, retriedLost, deliberateEnd, taskClosed } from '../../core/lost-workers.ts'
-export type { Json, Lost } from '../../core/lost-workers.ts'
+export { LIVE_STATUSES, LOST_WORKER_STATES, lostWorkers, retriedLost, deliberateEnd, taskClosed } from "../../core/lost-workers.ts"
+export type { Json, Lost } from "../../core/lost-workers.ts"

@@ -22,15 +22,15 @@
 //     홈 목록(codexHomes): Orca 의 codex-accounts/<계정>/home(ORCA_CODEX_ACCOUNTS, 없으면 Orca 데이터 폴더 아래),
 //     codex-runtime-home/home(Orca 데이터 폴더 아래), 기본 홈(ORCH_SYSTEM_CODEX_HOME, 없으면 ~/.codex). config.toml 이 있는 홈만 본다.
 //     Orca 데이터 폴더는 ORCA_USER_DATA_PATH, 없으면 ~/Library/Application Support/orca 다.
-import { spawn } from 'node:child_process'
-import { copyFileSync, existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { real } from '../fs.ts'
-import { codexBin, type WorkerHome } from './model-generation.ts'
-import { OwnerLockBusy, withOwnerLock } from '../owner-lock.ts'
-import { run, scriptCommand } from '../proc.ts'
+import { spawn } from "node:child_process"
+import { copyFileSync, existsSync, readdirSync, readFileSync, realpathSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { real } from "../fs.ts"
+import { codexBin, type WorkerHome } from "./model-generation.ts"
+import { OwnerLockBusy, withOwnerLock } from "../owner-lock.ts"
+import { run, scriptCommand } from "../proc.ts"
 
 // key, hash(currentHash), sourcePath 는 응답에 없으면 null 이다. 그런 hook 은 자동 신뢰하지 않는다
 export type PendingHook = {
@@ -46,7 +46,7 @@ export type PendingHook = {
 export type HookTrust = { pending: PendingHook[]; failure: string | null }
 
 const TIMEOUT_MS = 20_000
-const PENDING = new Set(['untrusted', 'modified'])
+const PENDING = new Set(["untrusted", "modified"])
 const cache = new Map<string, HookTrust>()
 
 // hooks/list 응답(JSON-RPC 한 줄)에서 신뢰를 기다리는 hook 을 고른다. 꺼진 hook 은 묻지 않으므로 뺀다
@@ -55,23 +55,23 @@ export function parseHookTrust(line: string): HookTrust {
   try {
     message = JSON.parse(line)
   } catch {
-    return { pending: [], failure: 'hooks/list 응답이 JSON 이 아니다' }
+    return { pending: [], failure: "hooks/list 응답이 JSON 이 아니다" }
   }
-  if (message.error) return { pending: [], failure: `hooks/list 오류: ${message.error.message ?? '이유 없음'}` }
+  if (message.error) return { pending: [], failure: `hooks/list 오류: ${message.error.message ?? "이유 없음"}` }
   const data = message.result?.data
-  if (!Array.isArray(data)) return { pending: [], failure: 'hooks/list 응답에 data 목록이 없다' }
+  if (!Array.isArray(data)) return { pending: [], failure: "hooks/list 응답에 data 목록이 없다" }
   const pending: PendingHook[] = []
   for (const entry of data as { hooks?: unknown }[]) {
     for (const hook of Array.isArray(entry?.hooks) ? (entry.hooks as Record<string, unknown>[]) : []) {
       if (hook?.enabled === false || !PENDING.has(String(hook?.trustStatus))) continue
       pending.push({
         status: String(hook.trustStatus),
-        source: typeof hook.source === 'string' ? hook.source : 'unknown',
-        plugin: typeof hook.pluginId === 'string' ? hook.pluginId : null,
-        command: typeof hook.command === 'string' ? hook.command : '',
-        key: typeof hook.key === 'string' && hook.key ? hook.key : null,
-        hash: typeof hook.currentHash === 'string' && hook.currentHash ? hook.currentHash : null,
-        sourcePath: typeof hook.sourcePath === 'string' && hook.sourcePath ? hook.sourcePath : null,
+        source: typeof hook.source === "string" ? hook.source : "unknown",
+        plugin: typeof hook.pluginId === "string" ? hook.pluginId : null,
+        command: typeof hook.command === "string" ? hook.command : "",
+        key: typeof hook.key === "string" && hook.key ? hook.key : null,
+        hash: typeof hook.currentHash === "string" && hook.currentHash ? hook.currentHash : null,
+        sourcePath: typeof hook.sourcePath === "string" && hook.sourcePath ? hook.sourcePath : null,
       })
     }
   }
@@ -88,7 +88,7 @@ export function pendingSummary(pending: PendingHook[]): string {
     group.statuses.add(hook.status)
     groups.set(name, group)
   }
-  return [...groups].map(([name, group]) => `${name} ${group.count}개(${[...group.statuses].join(', ')})`).join(', ')
+  return [...groups].map(([name, group]) => `${name} ${group.count}개(${[...group.statuses].join(", ")})`).join(", ")
 }
 
 // 계정 홈과 작업 폴더에서 hook 신뢰 상태를 읽는다. 같은 실행 파일, 홈, 폴더는 한 번만 읽는다
@@ -96,11 +96,11 @@ export function readHookTrust(worker: WorkerHome, cwd: string): HookTrust {
   if (worker.failure) return { pending: [], failure: worker.failure }
   const bin = codexBin()
   // 경로로 준 실행 파일이 없으면 자식 프로세스를 띄우지 않는다(테스트의 없는 codex)
-  if (bin.includes('/') && !existsSync(bin)) return { pending: [], failure: `${bin} 이 없다` }
-  const key = `${bin}\0${worker.home ?? ''}\0${cwd}`
+  if (bin.includes("/") && !existsSync(bin)) return { pending: [], failure: `${bin} 이 없다` }
+  const key = `${bin}\0${worker.home ?? ""}\0${cwd}`
   const hit = cache.get(key)
   if (hit) return hit
-  const done = callServer(worker.home, ['--list', cwd])
+  const done = callServer(worker.home, ["--list", cwd])
   const trust = done.line !== null ? parseHookTrust(done.line) : { pending: [], failure: done.failure }
   cache.set(key, trust)
   return trust
@@ -118,20 +118,20 @@ function callServer(home: string | null, args: string[]): ServerReply {
     timeoutMs: TIMEOUT_MS + 5_000,
     ...(home ? { env: { CODEX_HOME: home } } : {}),
   })
-  const line = done.stdout.trim().split('\n').at(-1) ?? ''
-  if (done.code === 0 && line) return { line, failure: '' }
-  return { line: null, failure: done.stderr.trim().split('\n').at(-1) || `종료 코드 ${done.code}` }
+  const line = done.stdout.trim().split("\n").at(-1) ?? ""
+  if (done.code === 0 && line) return { line, failure: "" }
+  return { line: null, failure: done.stderr.trim().split("\n").at(-1) || `종료 코드 ${done.code}` }
 }
 
 // 신뢰할 hook 의 기록 값. hooks.state 표 아래 key 마다 넣는다
 export function trustEntry(hash: string): { trusted_hash: string; trusted_content_hash?: string } {
-  const at = hash.indexOf('/')
+  const at = hash.indexOf("/")
   return at < 0 ? { trusted_hash: hash } : { trusted_hash: hash.slice(0, at), trusted_content_hash: hash.slice(at + 1) }
 }
 
 // 출력 줄에 쓰는 해시 앞 12자. 플러그인 갱신 때 바뀌는 끝 조각(내용 해시)을 보인다
 export function shortHash(hash: string): string {
-  return (hash.split('/').at(-1) ?? hash).replace(/^sha256:/, '').slice(0, 12)
+  return (hash.split("/").at(-1) ?? hash).replace(/^sha256:/, "").slice(0, 12)
 }
 
 // config.toml 의 플러그인 설치 기록. `[plugins."<id>"]` 표 머리만 본다(하위 표 `[plugins."<id>".mcp_servers...]` 는 같은 id 다)
@@ -145,29 +145,29 @@ export type TrustDecision = { trust: true } | { trust: false; reason: string }
 
 // 자동으로 신뢰할 hook 인지 정한다. 머리 주석의 「자동으로 신뢰하는 hook」 이다
 export function trustDecision(hook: PendingHook, home: string, installed: Set<string>): TrustDecision {
-  if (!hook.key || !hook.hash) return { trust: false, reason: 'hooks/list 가 key 나 currentHash 를 주지 않았다' }
-  if (hook.source === 'plugin') {
+  if (!hook.key || !hook.hash) return { trust: false, reason: "hooks/list 가 key 나 currentHash 를 주지 않았다" }
+  if (hook.source === "plugin") {
     if (hook.plugin && installed.has(hook.plugin)) return { trust: true }
-    return { trust: false, reason: `설치 기록에 없는 플러그인이다(${hook.plugin ?? 'pluginId 없음'})` }
+    return { trust: false, reason: `설치 기록에 없는 플러그인이다(${hook.plugin ?? "pluginId 없음"})` }
   }
-  if (hook.sourcePath && real(hook.sourcePath) === real(join(home, 'hooks.json'))) return { trust: true }
+  if (hook.sourcePath && real(hook.sourcePath) === real(join(home, "hooks.json"))) return { trust: true }
   return { trust: false, reason: `자동 신뢰하지 않는 출처다(${hook.sourcePath ?? hook.source}). 사람이 CODEX_HOME="${home}" codex 를 열어 검토한다` }
 }
 
 // Codex 가 쓰는 홈 목록. 머리 주석의 「홈 목록」 이다
 export function codexHomes(env: NodeJS.ProcessEnv = process.env): string[] {
-  const orca = env.ORCA_USER_DATA_PATH || join(homedir(), 'Library', 'Application Support', 'orca')
-  const accounts = env.ORCA_CODEX_ACCOUNTS || join(orca, 'codex-accounts')
+  const orca = env.ORCA_USER_DATA_PATH || join(homedir(), "Library", "Application Support", "orca")
+  const accounts = env.ORCA_CODEX_ACCOUNTS || join(orca, "codex-accounts")
   const homes: string[] = []
   try {
-    for (const id of readdirSync(accounts).sort()) homes.push(join(accounts, id, 'home'))
+    for (const id of readdirSync(accounts).sort()) homes.push(join(accounts, id, "home"))
   } catch {
     /* 계정 폴더가 없다 */
   }
-  homes.push(join(orca, 'codex-runtime-home', 'home'), env.ORCH_SYSTEM_CODEX_HOME || join(homedir(), '.codex'))
+  homes.push(join(orca, "codex-runtime-home", "home"), env.ORCH_SYSTEM_CODEX_HOME || join(homedir(), ".codex"))
   const seen = new Set<string>()
   return homes.filter((home) => {
-    if (!existsSync(join(home, 'config.toml'))) return false
+    if (!existsSync(join(home, "config.toml"))) return false
     const key = real(home)
     if (seen.has(key)) return false
     seen.add(key)
@@ -178,23 +178,23 @@ export function codexHomes(env: NodeJS.ProcessEnv = process.env): string[] {
 const LOCK_WAIT_MS = 30_000
 
 function stamp(now: Date): string {
-  const two = (n: number) => String(n).padStart(2, '0')
+  const two = (n: number) => String(n).padStart(2, "0")
   return `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`
 }
 
 // app-server 의 config/batchWrite 로 hooks.state 에 기록한다. 실패면 이유, 성공이면 null
 function writeHookTrust(home: string, hooks: PendingHook[]): string | null {
   const state = Object.fromEntries(hooks.map((hook) => [hook.key as string, trustEntry(hook.hash as string)]))
-  const done = callServer(home, ['--write', JSON.stringify(state)])
+  const done = callServer(home, ["--write", JSON.stringify(state)])
   if (done.line === null) return done.failure
   let message: { result?: { status?: unknown }; error?: { message?: string } }
   try {
     message = JSON.parse(done.line)
   } catch {
-    return 'config/batchWrite 응답이 JSON 이 아니다'
+    return "config/batchWrite 응답이 JSON 이 아니다"
   }
-  if (message.error) return `config/batchWrite 오류: ${message.error.message ?? '이유 없음'}`
-  if (message.result?.status !== 'ok') return `config/batchWrite 상태가 ok 가 아니다(${String(message.result?.status)})`
+  if (message.error) return `config/batchWrite 오류: ${message.error.message ?? "이유 없음"}`
+  if (message.result?.status !== "ok") return `config/batchWrite 상태가 ok 가 아니다(${String(message.result?.status)})`
   return null
 }
 
@@ -204,13 +204,13 @@ export type KeepResult = { lines: string[]; after: HookTrust }
 //     home 이 null 이면 부른 셸의 CODEX_HOME, 없으면 ~/.codex 다(launch 의 ORCH_WORKER_CODEX_HOME 이 빈 값일 때)
 export function keepHookTrust(worker: WorkerHome, cwd: string, opts: { dryRun?: boolean; now?: Date } = {}): KeepResult {
   const before = readHookTrust(worker, cwd)
-  const home = worker.home ?? (process.env.CODEX_HOME || join(homedir(), '.codex'))
+  const home = worker.home ?? (process.env.CODEX_HOME || join(homedir(), ".codex"))
   if (before.failure) return { lines: [`HOOK-TRUST-FAIL ${home} ${before.failure}`], after: before }
   if (before.pending.length === 0) return { lines: [], after: before }
-  const config = join(home, 'config.toml')
-  let text = ''
+  const config = join(home, "config.toml")
+  let text = ""
   try {
-    text = readFileSync(config, 'utf8')
+    text = readFileSync(config, "utf8")
   } catch {
     /* 설치 기록이 없어 플러그인 hook 은 신뢰하지 않는다 */
   }
@@ -250,25 +250,25 @@ export function keepHookTrust(worker: WorkerHome, cwd: string, opts: { dryRun?: 
 //     --write <JSON>     config/batchWrite 로 hooks.state 표에 upsert 한다. JSON 은 key 별 기록 값이다
 function probe(request: { method: string; params: unknown }): Promise<number> {
   return new Promise((resolve) => {
-    const child = spawn(codexBin(), ['app-server'], { stdio: ['pipe', 'pipe', 'ignore'] })
-    let buffer = ''
+    const child = spawn(codexBin(), ["app-server"], { stdio: ["pipe", "pipe", "ignore"] })
+    let buffer = ""
     let settled = false
     const finish = (code: number, text: string, stream: NodeJS.WriteStream) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
       stream.write(`${text}\n`)
-      child.kill('SIGKILL')
+      child.kill("SIGKILL")
       resolve(code)
     }
     const timer = setTimeout(() => finish(1, `codex app-server 가 ${TIMEOUT_MS / 1000}초 안에 ${request.method} 에 답하지 않았다`, process.stderr), TIMEOUT_MS)
-    child.on('error', (e) => finish(1, `codex app-server 를 띄우지 못했다: ${e.message}`, process.stderr))
-    child.on('exit', (code) => finish(1, `codex app-server 가 답하기 전에 종료 코드 ${code} 로 끝났다`, process.stderr))
-    child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (chunk: string) => {
+    child.on("error", (e) => finish(1, `codex app-server 를 띄우지 못했다: ${e.message}`, process.stderr))
+    child.on("exit", (code) => finish(1, `codex app-server 가 답하기 전에 종료 코드 ${code} 로 끝났다`, process.stderr))
+    child.stdout.setEncoding("utf8")
+    child.stdout.on("data", (chunk: string) => {
       buffer += chunk
       let at: number
-      while ((at = buffer.indexOf('\n')) >= 0) {
+      while ((at = buffer.indexOf("\n")) >= 0) {
         const line = buffer.slice(0, at)
         buffer = buffer.slice(at + 1)
         let id: unknown
@@ -280,7 +280,7 @@ function probe(request: { method: string; params: unknown }): Promise<number> {
         if (id === 2) finish(0, line, process.stdout)
       }
     })
-    child.stdin.on('error', () => {})
+    child.stdin.on("error", () => {})
     for (const message of serverMessages(request)) child.stdin.write(`${JSON.stringify(message)}\n`)
   })
 }
@@ -296,15 +296,15 @@ function isEntry(): boolean {
 
 // app-server 에 보내는 차례. 응답은 id 2 의 한 줄이다. 테스트가 같은 차례를 가짜 codex 에 넘기려고 내보낸다
 export function serverMessages(request: { method: string; params: unknown }): Record<string, unknown>[] {
-  return [{ id: 1, method: 'initialize', params: { clientInfo: { name: 'orch-launch', version: '0' } } }, { method: 'initialized' }, { id: 2, ...request }]
+  return [{ id: 1, method: "initialize", params: { clientInfo: { name: "orch-launch", version: "0" } } }, { method: "initialized" }, { id: 2, ...request }]
 }
 
 // 자식 쪽 인자(--list <cwd>, --write <JSON>)의 요청
 export function hookRequest(argv: string[]): { method: string; params: unknown } {
-  if (argv[0] === '--write') {
-    return { method: 'config/batchWrite', params: { edits: [{ keyPath: 'hooks.state', mergeStrategy: 'upsert', value: JSON.parse(argv[1]) }] } }
+  if (argv[0] === "--write") {
+    return { method: "config/batchWrite", params: { edits: [{ keyPath: "hooks.state", mergeStrategy: "upsert", value: JSON.parse(argv[1]) }] } }
   }
-  return { method: 'hooks/list', params: { cwds: [argv[1] || process.cwd()] } }
+  return { method: "hooks/list", params: { cwds: [argv[1] || process.cwd()] } }
 }
 
 if (isEntry()) process.exitCode = await probe(hookRequest(process.argv.slice(2)))

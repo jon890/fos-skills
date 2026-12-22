@@ -249,25 +249,25 @@
 //
 // MERGE_QUEUE_SLEEP_SCALE 는 모든 대기 시간에 곱할 배율이다(기본 1). tests 가 0 으로 둔다.
 
-import { guardWrite } from '../lib/coordinator/main-guard.ts'
-import { existsSync, realpathSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { ConfigError } from '../lib/config.ts'
-import { repoArgProblem } from '../lib/git.ts'
-import { claimPrs, refusal, releaseClaim } from '../lib/queue/pr-claim.ts'
-import type { Claim } from '../lib/queue/pr-claim.ts'
-import { run, signalCode, stopChildren, withRun } from '../lib/proc.ts'
-import { TURN_PHASES } from '../lib/queue/queue-turn.ts'
-import { afterQueue, stopOnConfig, sweep } from './steps/finish.ts'
-import { closeJoins, JOIN_DIR_ENV } from './steps/join.ts'
-import type { StepContext } from './steps/model.ts'
-import { StepState, Usage } from './steps/model.ts'
-import { parseArgs, sweepRun, usageText } from './steps/options.ts'
-import { endTurn, turn } from './steps/pr.ts'
-import { out } from './steps/runtime.ts'
-import { selectQueue } from './steps/select.ts'
-import { dropCopy, setup, unlockQueue } from './steps/setup.ts'
+import { guardWrite } from "../lib/coordinator/main-guard.ts"
+import { existsSync, realpathSync, writeFileSync } from "node:fs"
+import { dirname } from "node:path"
+import { fileURLToPath } from "node:url"
+import { ConfigError } from "../lib/config.ts"
+import { repoArgProblem } from "../lib/git.ts"
+import { claimPrs, refusal, releaseClaim } from "../lib/queue/pr-claim.ts"
+import type { Claim } from "../lib/queue/pr-claim.ts"
+import { run, signalCode, stopChildren, withRun } from "../lib/proc.ts"
+import { TURN_PHASES } from "../lib/queue/queue-turn.ts"
+import { afterQueue, stopOnConfig, sweep } from "./steps/finish.ts"
+import { closeJoins, JOIN_DIR_ENV } from "./steps/join.ts"
+import type { StepContext } from "./steps/model.ts"
+import { StepState, Usage } from "./steps/model.ts"
+import { parseArgs, sweepRun, usageText } from "./steps/options.ts"
+import { endTurn, turn } from "./steps/pr.ts"
+import { out } from "./steps/runtime.ts"
+import { selectQueue } from "./steps/select.ts"
+import { dropCopy, setup, unlockQueue } from "./steps/setup.ts"
 
 const SCRIPT = fileURLToPath(import.meta.url)
 const stepContext: StepContext = { script: SCRIPT, here: dirname(SCRIPT), sleepScale: 1 }
@@ -275,17 +275,17 @@ const stepContext: StepContext = { script: SCRIPT, here: dirname(SCRIPT), sleepS
 async function runQueue(stepContext: StepContext, state: StepState): Promise<number> {
   const selected = await selectQueue(stepContext, state)
   Object.assign(state, selected.changes)
-  if (selected.kind === 'config') return await stopOnConfig(stepContext, state, selected.error)
+  if (selected.kind === "config") return await stopOnConfig(stepContext, state, selected.error)
   turn(stepContext, state, TURN_PHASES.after, null)
-  if (selected.kind === 'done') {
-    if (state.conflicted.length > 0) out(`QUEUE-CONFLICT ${state.conflicted.join(' ')}`)
-    out(state.held.length > 0 ? `QUEUE-HELD ${state.held.join(' ')}` : 'QUEUE-DONE')
+  if (selected.kind === "done") {
+    if (state.conflicted.length > 0) out(`QUEUE-CONFLICT ${state.conflicted.join(" ")}`)
+    out(state.held.length > 0 ? `QUEUE-HELD ${state.held.join(" ")}` : "QUEUE-DONE")
   }
   // 보류로 멈춰도 앞에서 머지한 PR 의 머지 뒤 명령은 돌린다.
   const after = await afterQueue(stepContext, state)
   Object.assign(state, after.changes)
-  if (after.kind === 'config') throw after.error
-  if (selected.kind === 'held') return 1
+  if (after.kind === "config") throw after.error
+  if (selected.kind === "held") return 1
   if (state.o.sweep) Object.assign(state, (await sweep(stepContext, state)).changes)
   if (state.held.length > 0) return 1
   return state.afterFailed || state.notifyFailed ? 3 : 0
@@ -350,38 +350,38 @@ async function mainImpl(argv: string[]): Promise<number> {
 async function claimedMain(argv: string[]): Promise<number> {
   let queue: StepState
   try {
-    const scale = process.env.MERGE_QUEUE_SLEEP_SCALE ?? '1'
+    const scale = process.env.MERGE_QUEUE_SLEEP_SCALE ?? "1"
     stepContext.sleepScale = Number(scale)
     // 옛 명령은 float() 로 읽지 못하면 시작하지 못했다. 빈 값을 0 으로 읽으면 모든 대기가 사라져 체크 대기가 바로 끝난다
     if (!scale.trim() || !Number.isFinite(stepContext.sleepScale) || stepContext.sleepScale < 0) throw new Usage(`MERGE_QUEUE_SLEEP_SCALE 는 0 이상의 수다: ${scale}`)
     const opts = parseArgs(argv)
     const repoProblem = repoArgProblem(opts.repo)
     if (repoProblem) throw new Usage(repoProblem)
-    const mainGuard = guardWrite(opts.repo, 'queue run', opts.notMain, { prs: opts.items.map((item) => item.split(':')[0]) })
+    const mainGuard = guardWrite(opts.repo, "queue run", opts.notMain, { prs: opts.items.map((item) => item.split(":")[0]) })
     if (mainGuard.code !== 0) return mainGuard.code
     if (mainGuard.ownerRun) {
       const scoped: string[] = []
       for (let i = 0; i < opts.sweepArgs.length; i++) {
-        if (opts.sweepArgs[i] === '--run') {
+        if (opts.sweepArgs[i] === "--run") {
           i++
           continue
         }
-        if (!opts.sweepArgs[i].startsWith('--run=')) scoped.push(opts.sweepArgs[i])
+        if (!opts.sweepArgs[i].startsWith("--run=")) scoped.push(opts.sweepArgs[i])
       }
-      opts.sweepArgs = [...scoped, '--run', mainGuard.ownerRun]
+      opts.sweepArgs = [...scoped, "--run", mainGuard.ownerRun]
     }
-    if (opts.notMain !== undefined) opts.sweepArgs.push('--not-main', opts.notMain)
+    if (opts.notMain !== undefined) opts.sweepArgs.push("--not-main", opts.notMain)
     // 머리 주석의 「PR 실행권」. 자식 명령이 물려받지 않게 환경에서 지운다
     const inherit = process.env.ORCH_QUEUE_CLAIM_TOKEN
     delete process.env.ORCH_QUEUE_CLAIM_TOKEN
     const run = sweepRun(opts.sweepArgs)
     const claimed = claimPrs(
       opts.repo,
-      'queue',
-      opts.items.map((item) => item.split(':')[0]),
-      { inherit, note: `queue run${run ? ` run=${run}` : ''}` },
+      "queue",
+      opts.items.map((item) => item.split(":")[0]),
+      { inherit, note: `queue run${run ? ` run=${run}` : ""}` },
     )
-    if (claimed.kind !== 'ok') {
+    if (claimed.kind !== "ok") {
       const refused = refusal(claimed)
       for (const line of refused.lines) out(line)
       return refused.code
@@ -389,15 +389,15 @@ async function claimedMain(argv: string[]): Promise<number> {
     claims = claimed.claims
     queue = new StepState(opts)
     // 머리 주석의 「넘김」. 자식 명령이 물려받지 않게 환경에서 지운다
-    queue.joinDir = process.env[JOIN_DIR_ENV] ?? ''
+    queue.joinDir = process.env[JOIN_DIR_ENV] ?? ""
     delete process.env[JOIN_DIR_ENV]
     queue.claimTokens = [...new Set([inherit, ...claims.map((claim) => claim.token)].filter((t): t is string => Boolean(t)))]
     active = queue
     const prepared = await setup(stepContext, queue)
     Object.assign(queue, prepared.changes)
-    if (prepared.kind === 'error') throw prepared.error
+    if (prepared.kind === "error") throw prepared.error
     // 래퍼가 시작 전 거절과 머지 도중 설정 오류를 구분한다. 파일은 래퍼가 임시 폴더에서 만들고 지운다.
-    if (process.env.MERGE_QUEUE_ACCEPTED_FILE) writeFileSync(process.env.MERGE_QUEUE_ACCEPTED_FILE, '1')
+    if (process.env.MERGE_QUEUE_ACCEPTED_FILE) writeFileSync(process.env.MERGE_QUEUE_ACCEPTED_FILE, "1")
   } catch (e) {
     if (e instanceof ConfigError) {
       process.stderr.write(`${e.message}\n`)
@@ -415,7 +415,7 @@ async function claimedMain(argv: string[]): Promise<number> {
     process.stderr.write(`${e.message}\n`)
     return 2
   } finally {
-    closeJoins(queue, '큐가 끝났다')
+    closeJoins(queue, "큐가 끝났다")
     dropCopy(stepContext, queue)
     endTurn(stepContext, queue)
     unlockQueue(queue)
@@ -428,8 +428,8 @@ export function directRun(entry: string | undefined, flag: boolean | undefined):
 }
 
 if (directRun(process.argv[1], import.meta.main)) {
-  process.on('SIGTERM', onSignal)
-  process.on('SIGINT', onSignal)
+  process.on("SIGTERM", onSignal)
+  process.on("SIGINT", onSignal)
   main(process.argv.slice(2)).then(
     (code) => {
       process.exitCode = code

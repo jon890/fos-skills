@@ -18,10 +18,10 @@
 //
 // 종료 코드: 0 실패 없음, 1 실패가 하나라도 있음, 2 입력 오류.
 
-import { readArgs, type Entry } from './cli.ts'
-import { gitRun, isMain, readInput, rstrip, write } from './io.ts'
-import { pyHead, pyStrCompare } from './kit/py.ts'
-import { abspath, loadJson } from './pylike.ts'
+import { readArgs, type Entry } from "./cli.ts"
+import { gitRun, isMain, readInput, rstrip, write } from "./io.ts"
+import { pyHead, pyStrCompare } from "./kit/py.ts"
+import { abspath, loadJson } from "./pylike.ts"
 
 const USAGE = `usage: delete_branches.ts [-h]
                           [--only {merged,pr-merged} [{merged,pr-merged} ...]]
@@ -43,37 +43,37 @@ options:
   --apply
 `
 
-const CLASS_BY_OPTION: Record<string, string> = { merged: '삭제 후보(-d)', 'pr-merged': 'PR 머지됨(-D)' }
+const CLASS_BY_OPTION: Record<string, string> = { merged: "삭제 후보(-d)", "pr-merged": "PR 머지됨(-D)" }
 
 const ENTRY: Entry = {
-  prog: 'delete_branches.ts',
+  prog: "delete_branches.ts",
   usage: USAGE,
   help: HELP,
   spec: {
     options: [
-      { name: 'only', value: true, plus: true, choices: Object.keys(CLASS_BY_OPTION).sort(pyStrCompare) },
-      { name: 'branch', value: true, append: true },
-      { name: 'apply', value: false },
+      { name: "only", value: true, plus: true, choices: Object.keys(CLASS_BY_OPTION).sort(pyStrCompare) },
+      { name: "branch", value: true, append: true },
+      { name: "apply", value: false },
     ],
-    positionals: [{ name: 'survey_json', nargs: 1 }],
+    positionals: [{ name: "survey_json", nargs: 1 }],
   },
 }
 
 type Json = Record<string, any>
 export type Result = { repo: string; branch: string; status: string; detail: string }
 
-const result = (repo: string, branch: string, status: string, detail = ''): Result => ({ repo, branch, status, detail })
+const result = (repo: string, branch: string, status: string, detail = ""): Result => ({ repo, branch, status, detail })
 
 const git = (repo: string, ...args: string[]) => gitRun(repo, args, { timeoutSec: 60 })
 
 // `-d` 가 거절된 뒤 -D 로 갈 수 있는지 본다. [가능 여부, 이유] 를 돌려준다
 export function canForce(repo: string, base: string, br: Json): [boolean, string] {
-  const head = git(repo, 'rev-parse', `refs/heads/${br.name}`)
-  if (head.code !== 0) return [false, '브랜치가 없다']
+  const head = git(repo, "rev-parse", `refs/heads/${br.name}`)
+  if (head.code !== 0) return [false, "브랜치가 없다"]
   if (head.stdout.trim() !== br.tip) return [false, `tip 불일치(조사 ${pyHead(br.tip, 8)}, 지금 ${pyHead(head.stdout.trim(), 8)})`]
-  const anc = git(repo, 'merge-base', '--is-ancestor', `refs/heads/${br.name}`, base)
+  const anc = git(repo, "merge-base", "--is-ancestor", `refs/heads/${br.name}`, base)
   if (anc.code !== 0) return [false, `${base} 에 포함되지 않음`]
-  return [true, '']
+  return [true, ""]
 }
 
 // 브랜치 하나를 처리한다. status: 삭제, 삭제 예정, 유지, 건드리지 않음, 실패
@@ -81,39 +81,39 @@ export function processBranch(repo: string, base: string, br: Json, only: string
   const name = br.name
   const cls = br.class
   const selected = new Set(only.map((o) => CLASS_BY_OPTION[o]))
-  if (br.pr_state === 'error') return result(repo, name, '건드리지 않음', 'gh 확인 실패')
-  if (!selected.has(cls)) return result(repo, name, '건드리지 않음', `분류 ${cls ?? 'None'}`)
-  if (!br.tip) return result(repo, name, '유지', '조사 JSON 에 tip 이 없다')
+  if (br.pr_state === "error") return result(repo, name, "건드리지 않음", "gh 확인 실패")
+  if (!selected.has(cls)) return result(repo, name, "건드리지 않음", `분류 ${cls ?? "None"}`)
+  if (!br.tip) return result(repo, name, "유지", "조사 JSON 에 tip 이 없다")
 
-  if (cls === 'PR 머지됨(-D)') {
-    const head = git(repo, 'rev-parse', `refs/heads/${name}`)
-    if (head.code !== 0) return result(repo, name, '유지', '브랜치가 없다')
-    if (head.stdout.trim() !== br.tip) return result(repo, name, '유지', `tip 불일치(조사 ${pyHead(br.tip, 8)}, 지금 ${pyHead(head.stdout.trim(), 8)})`)
-    if (!apply) return result(repo, name, '삭제 예정', '-D (PR 머지됨, tip 일치)')
-    const done = git(repo, 'branch', '-D', name)
-    return result(repo, name, done.code === 0 ? '삭제' : '실패', done.code === 0 ? '-D' : done.stderr.trim())
+  if (cls === "PR 머지됨(-D)") {
+    const head = git(repo, "rev-parse", `refs/heads/${name}`)
+    if (head.code !== 0) return result(repo, name, "유지", "브랜치가 없다")
+    if (head.stdout.trim() !== br.tip) return result(repo, name, "유지", `tip 불일치(조사 ${pyHead(br.tip, 8)}, 지금 ${pyHead(head.stdout.trim(), 8)})`)
+    if (!apply) return result(repo, name, "삭제 예정", "-D (PR 머지됨, tip 일치)")
+    const done = git(repo, "branch", "-D", name)
+    return result(repo, name, done.code === 0 ? "삭제" : "실패", done.code === 0 ? "-D" : done.stderr.trim())
   }
 
   // 삭제 후보(-d). 조사 뒤 커밋이 올라간 브랜치는 -d 가 추적 브랜치 기준으로 성공할 수 있어 처음부터 tip 을 맞춘다
-  const now = git(repo, 'rev-parse', `refs/heads/${name}`)
-  if (now.code !== 0) return result(repo, name, '유지', '브랜치가 없다')
-  if (now.stdout.trim() !== br.tip) return result(repo, name, '유지', `tip 불일치(조사 ${pyHead(br.tip, 8)}, 지금 ${pyHead(now.stdout.trim(), 8)})`)
+  const now = git(repo, "rev-parse", `refs/heads/${name}`)
+  if (now.code !== 0) return result(repo, name, "유지", "브랜치가 없다")
+  if (now.stdout.trim() !== br.tip) return result(repo, name, "유지", `tip 불일치(조사 ${pyHead(br.tip, 8)}, 지금 ${pyHead(now.stdout.trim(), 8)})`)
   if (!apply) {
     const [ok, why] = canForce(repo, base, br)
-    return result(repo, name, '삭제 예정', `-d${ok ? '' : ` (거절되면 유지: ${why})`}`)
+    return result(repo, name, "삭제 예정", `-d${ok ? "" : ` (거절되면 유지: ${why})`}`)
   }
-  let done = git(repo, 'branch', '-d', name)
-  if (done.code === 0) return result(repo, name, '삭제', '-d')
-  if (!done.stderr.includes('not fully merged')) return result(repo, name, '실패', done.stderr.trim())
+  let done = git(repo, "branch", "-d", name)
+  if (done.code === 0) return result(repo, name, "삭제", "-d")
+  if (!done.stderr.includes("not fully merged")) return result(repo, name, "실패", done.stderr.trim())
   const [ok, why] = canForce(repo, base, br)
-  if (!ok) return result(repo, name, '유지', `-d 거절, ${why}`)
-  done = git(repo, 'branch', '-D', name)
-  return result(repo, name, done.code === 0 ? '삭제' : '실패', done.code === 0 ? '-d 거절 뒤 -D (tip 일치, base 에 포함)' : done.stderr.trim())
+  if (!ok) return result(repo, name, "유지", `-d 거절, ${why}`)
+  done = git(repo, "branch", "-D", name)
+  return result(repo, name, done.code === 0 ? "삭제" : "실패", done.code === 0 ? "-d 거절 뒤 -D (tip 일치, base 에 포함)" : done.stderr.trim())
 }
 
 // `REPO:NAME` 을 [저장소, 브랜치] 로 쪼갠다. 마지막 `:` 에서 가른다. 형식이 틀리면 null 이다
 export function parseBranchArg(text: string): [string, string] | null {
-  const at = text.lastIndexOf(':')
+  const at = text.lastIndexOf(":")
   if (at <= 0 || at === text.length - 1) return null
   return [text.slice(0, at), text.slice(at + 1)]
 }
@@ -131,14 +131,14 @@ export function run(survey: Json[], only: string[], apply: boolean, pairs?: [str
       results.push(processBranch(repo.repo, repo.base, br, only, apply))
     }
   }
-  if (pairs) for (const [r, n] of pairs) if (!seen.has(key(r, n))) results.push(result(r, n, '유지', '조사 JSON 에 없다(후보가 아니거나 다른 워크트리가 체크아웃 중이다)'))
+  if (pairs) for (const [r, n] of pairs) if (!seen.has(key(r, n))) results.push(result(r, n, "유지", "조사 JSON 에 없다(후보가 아니거나 다른 워크트리가 체크아웃 중이다)"))
   return results
 }
 
 export function main(argv: string[]): number {
   const args = readArgs(argv, ENTRY)
-  if (typeof args === 'number') return args
-  const only = (args.options.only as string[] | undefined) ?? ['merged']
+  if (typeof args === "number") return args
+  const only = (args.options.only as string[] | undefined) ?? ["merged"]
   const apply = args.options.apply === true
   const branchArgs = args.options.branch as string[] | undefined
   const pairs = branchArgs?.map((text) => ({ text, pair: parseBranchArg(text) }))
@@ -155,27 +155,27 @@ export function main(argv: string[]): number {
       loaded.some(
         (r) =>
           r === null ||
-          typeof r !== 'object' ||
-          !('repo' in r) ||
-          !('base' in r) ||
-          !('branches' in r) ||
-          typeof r.repo !== 'string' ||
-          typeof r.base !== 'string' ||
+          typeof r !== "object" ||
+          !("repo" in r) ||
+          !("base" in r) ||
+          !("branches" in r) ||
+          typeof r.repo !== "string" ||
+          typeof r.base !== "string" ||
           !Array.isArray(r.branches) ||
           r.branches.some(
             (b: unknown) =>
-              b === null || typeof b !== 'object' || typeof (b as Json).name !== 'string' || ((b as Json).tip !== undefined && (b as Json).tip !== null && typeof (b as Json).tip !== 'string'),
+              b === null || typeof b !== "object" || typeof (b as Json).name !== "string" || ((b as Json).tip !== undefined && (b as Json).tip !== null && typeof (b as Json).tip !== "string"),
           ),
       )
     )
-      throw new Error('survey_git.ts --json 형식이 아니다')
+      throw new Error("survey_git.ts --json 형식이 아니다")
     survey = loaded
   } catch (error) {
     write(2, `입력을 읽을 수 없다: ${(error as Error).message}\n`)
     return 2
   }
 
-  write(1, apply ? '## 실행\n' : '## dry-run (변경 없음, 실제 삭제는 --apply)\n')
+  write(1, apply ? "## 실행\n" : "## dry-run (변경 없음, 실제 삭제는 --apply)\n")
   const results = run(
     survey,
     only,
@@ -185,9 +185,9 @@ export function main(argv: string[]): number {
   for (const r of results) write(1, `${rstrip(`[${r.status}] ${r.repo}  ${r.branch}  ${r.detail}`)}\n`)
   const counts = new Map<string, number>()
   for (const r of results) counts.set(r.status, (counts.get(r.status) ?? 0) + 1)
-  write(1, '\n## 합계\n')
+  write(1, "\n## 합계\n")
   for (const key of [...counts.keys()].sort(pyStrCompare)) write(1, `${String(counts.get(key)).padStart(4)}  ${key}\n`)
-  return counts.get('실패') ? 1 : 0
+  return counts.get("실패") ? 1 : 0
 }
 
 if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))

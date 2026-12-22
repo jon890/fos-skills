@@ -34,23 +34,23 @@
 //     4  UNBOUND. 루프가 도는데 세션이 Run 에 묶이지 않았다
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { scriptPath } from '../lib/commands.ts'
-import { callerRun } from '../lib/coordinator/main-guard.ts'
-import { isLoopProcess, isRegistered, loopStatus, readLoop, registeredRuns } from '../lib/coordinator/loop.ts'
-import { real } from '../lib/fs.ts'
-import { mainCheckout } from '../lib/git.ts'
-import { github, jsonResult } from '../lib/github/port.ts'
-import { allLaunches } from '../lib/launch/launched.ts'
-import { runAsync, scriptCommand } from '../lib/proc.ts'
-import { processes } from '../lib/queue/queue-process.ts'
-import { stopRun, type RunStopResult } from '../loop/lifecycle.ts'
-import { SWEEP_TIMEOUT_MS } from '../loop/steps/shared.ts'
-import { procText, processWork, runWork, workerText, type OpenBranches, type ProcLine } from './remaining.ts'
-import { DONE_TODAY_TITLE, doneTodaySection, readReport, type ReportSection } from './report.ts'
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { scriptPath } from "../lib/commands.ts"
+import { callerRun } from "../lib/coordinator/main-guard.ts"
+import { isLoopProcess, isRegistered, loopStatus, readLoop, registeredRuns } from "../lib/coordinator/loop.ts"
+import { real } from "../lib/fs.ts"
+import { mainCheckout } from "../lib/git.ts"
+import { github, jsonResult } from "../lib/github/port.ts"
+import { allLaunches } from "../lib/launch/launched.ts"
+import { runAsync, scriptCommand } from "../lib/proc.ts"
+import { processes } from "../lib/queue/queue-process.ts"
+import { stopRun, type RunStopResult } from "../loop/lifecycle.ts"
+import { SWEEP_TIMEOUT_MS } from "../loop/steps/shared.ts"
+import { procText, processWork, runWork, workerText, type OpenBranches, type ProcLine } from "./remaining.ts"
+import { DONE_TODAY_TITLE, doneTodaySection, readReport, type ReportSection } from "./report.ts"
 
-const USAGE = '사용법: session-wrapup.ts --repo DIR [--force]'
+const USAGE = "사용법: session-wrapup.ts --repo DIR [--force]"
 
 export type SweepResult = { code: number; stdout: string; stderr: string }
 // 테스트가 정리, 루프 종료, 보고를 바꿔 끼운다. 없으면 실제 명령, stopRun, readReport 다
@@ -62,23 +62,23 @@ export type Deps = {
   doneToday?: (repo: string) => ReportSection
 }
 
-const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim()
 
 async function realSweep(repo: string, run: string | null): Promise<SweepResult> {
-  const args = ['--repo', repo, '--kill-holders', '--apply', ...(run ? ['--run', run] : [])]
+  const args = ["--repo", repo, "--kill-holders", "--apply", ...(run ? ["--run", run] : [])]
   try {
-    return await runAsync(scriptCommand(process.env.CLEANUP_SWEEP || scriptPath('cleanup-sweep'), args), { cwd: repo, timeoutMs: SWEEP_TIMEOUT_MS })
+    return await runAsync(scriptCommand(process.env.CLEANUP_SWEEP || scriptPath("cleanup-sweep"), args), { cwd: repo, timeoutMs: SWEEP_TIMEOUT_MS })
   } catch (e) {
-    return { code: 1, stdout: '', stderr: (e as Error).message }
+    return { code: 1, stdout: "", stderr: (e as Error).message }
   }
 }
 
 function openBranches(repo: string): OpenBranches {
   return () => {
-    const got = jsonResult<unknown>(github().pulls.list({ state: 'open', limit: 1000, fields: 'headRefName' }, { cwd: repo, cache: false }))
+    const got = jsonResult<unknown>(github().pulls.list({ state: "open", limit: 1000, fields: "headRefName" }, { cwd: repo, cache: false }))
     if (!got.ok) return { ok: false, error: oneLine(got.error) }
-    if (!Array.isArray(got.data)) return { ok: false, error: 'gh pr list 의 출력이 목록이 아니다' }
-    return { ok: true, branches: new Set(got.data.flatMap((row) => (typeof row?.headRefName === 'string' ? [row.headRefName] : []))) }
+    if (!Array.isArray(got.data)) return { ok: false, error: "gh pr list 의 출력이 목록이 아니다" }
+    return { ok: true, branches: new Set(got.data.flatMap((row) => (typeof row?.headRefName === "string" ? [row.headRefName] : []))) }
   }
 }
 
@@ -95,10 +95,10 @@ function otherRuns(repo: string, own: string | null, procs: ProcLine[]): string[
 // 루프가 돌고 있으면 pid 와 Run(등록, 없으면 옛 루프의 run, 그것도 없으면 -)을 붙인다
 function runningLoop(repo: string): string {
   const status = loopStatus(repo, Date.now())
-  if (!status.alive) return ''
+  if (!status.alive) return ""
   const runs = registeredRuns(repo).map((e) => e.run)
-  const shown = runs.length > 0 ? runs.join(',') : status.state.run || '-'
-  return ` pid=${status.state.pid ?? '-'} runs=${shown}`
+  const shown = runs.length > 0 ? runs.join(",") : status.state.run || "-"
+  return ` pid=${status.state.pid ?? "-"} runs=${shown}`
 }
 
 // 이 Run 이 끌 루프를 가졌는가. 등록이 있거나, Run 등록을 모르는 옛 루프가 이 Run 으로 살아 있다
@@ -112,24 +112,24 @@ type Loop = { line: string; code: 0 | 1 | 3 | 4 }
 
 function stopLine(result: RunStopResult, repo: string): Loop {
   switch (result.kind) {
-    case 'stopped':
+    case "stopped":
       return { line: `STOPPED 이 Run의 루프를 껐다 pid=${result.pid}`, code: 0 }
-    case 'left':
-      return { line: `LEFT 이 Run은 뺐지만 다른 Run 때문에 루프는 계속 돈다 pid=${result.pid ?? '-'} runs=${result.runs.join(',')}`, code: 0 }
-    case 'not-registered':
+    case "left":
+      return { line: `LEFT 이 Run은 뺐지만 다른 Run 때문에 루프는 계속 돈다 pid=${result.pid ?? "-"} runs=${result.runs.join(",")}`, code: 0 }
+    case "not-registered":
       return {
-        line: `ABSENT 끌 루프 없음${result.legacy ? ` pid=${String(result.legacy.pid ?? '-')} runs=${String(result.legacy.run || '-')}` : runningLoop(repo)}`,
+        line: `ABSENT 끌 루프 없음${result.legacy ? ` pid=${String(result.legacy.pid ?? "-")} runs=${String(result.legacy.run || "-")}` : runningLoop(repo)}`,
         code: 0,
       }
-    case 'not-running':
-      return { line: 'ABSENT 끌 루프 없음', code: 0 }
-    case 'foreign':
-      return { line: `FAILED 루프가 다른 Run(${result.runs.join(',')})의 것으로 보여 끄지 않았다 pid=${result.pid ?? '-'}`, code: 1 }
-    case 'unknown-process':
+    case "not-running":
+      return { line: "ABSENT 끌 루프 없음", code: 0 }
+    case "foreign":
+      return { line: `FAILED 루프가 다른 Run(${result.runs.join(",")})의 것으로 보여 끄지 않았다 pid=${result.pid ?? "-"}`, code: 1 }
+    case "unknown-process":
       return { line: `FAILED ps 로 루프 프로세스인지 확인하지 못해 신호를 보내지 않았다 pid=${result.pid}`, code: 1 }
-    case 'timeout':
+    case "timeout":
       return { line: `FAILED 종료 신호를 보냈지만 루프가 끝나지 않았다 pid=${result.pid}`, code: 1 }
-    case 'busy':
+    case "busy":
       return { line: `FAILED 등록 잠금을 얻지 못해 등록도 루프도 건드리지 않았다 lock=${result.lock}`, code: 1 }
   }
 }
@@ -139,16 +139,16 @@ type Remaining = { own: string[]; stopped: string[]; ownFailed: string | null; o
 
 // 부른 Run 의 남은 일과 다른 Run 의 남은 일(머리 주석 2, 4). 읽기만 한다
 function collectRemaining(repo: string, caller: Caller): Remaining {
-  const run = caller.kind === 'caller' ? caller.run : null
+  const run = caller.kind === "caller" ? caller.run : null
   const own: string[] = []
   const stopped: string[] = []
   let ownFailed: string | null = null
   const procs = processes()
   const procWork = procs === null ? null : processWork(repo, procs)
-  if (procWork === null) ownFailed = 'ps 로 머지 큐와 마무리 프로세스를 읽지 못했다'
+  if (procWork === null) ownFailed = "ps 로 머지 큐와 마무리 프로세스를 읽지 못했다"
   const unknown = (procWork ?? []).filter((p) => p.run === null)
   for (const p of unknown) own.push(`${procText(p)} Run 을 확인하지 못했다`)
-  if (unknown.length > 0) ownFailed ??= `소유 Run 을 확인하지 못한 ${unknown.map(procText).join(', ')}`
+  if (unknown.length > 0) ownFailed ??= `소유 Run 을 확인하지 못한 ${unknown.map(procText).join(", ")}`
   const branches = openBranches(repo)
   if (run) {
     const work = runWork(repo, run, branches)
@@ -158,7 +158,7 @@ function collectRemaining(repo: string, caller: Caller): Remaining {
     } else ownFailed ??= work.error
     for (const p of procWork ?? []) if (p.run === run) own.push(procText(p))
   }
-  if (caller.kind === 'unknown') ownFailed ??= `이 세션의 Run 을 읽지 못했다: ${oneLine(caller.error)}`
+  if (caller.kind === "unknown") ownFailed ??= `이 세션의 Run 을 읽지 못했다: ${oneLine(caller.error)}`
 
   const others: string[] = []
   let otherFailed = false
@@ -174,20 +174,20 @@ function collectRemaining(repo: string, caller: Caller): Remaining {
     for (const p of procWork ?? []) if (p.run === other) others.push(`Run ${other} ${procText(p)}`)
   }
 
-  if (ownFailed !== null && !own.some((line) => line.startsWith('확인 실패'))) own.push(`확인 실패: ${ownFailed}`)
+  if (ownFailed !== null && !own.some((line) => line.startsWith("확인 실패"))) own.push(`확인 실패: ${ownFailed}`)
   return { own, stopped, ownFailed, others, otherFailed }
 }
 
 function section(title: string, items: string[]): void {
   process.stdout.write(`[${title}]\n`)
-  for (const item of items.length > 0 ? items : ['없음']) process.stdout.write(`- ${oneLine(item)}\n`)
+  for (const item of items.length > 0 ? items : ["없음"]) process.stdout.write(`- ${oneLine(item)}\n`)
 }
 
 export async function main(argv: string[], deps: Deps = {}): Promise<number> {
-  const options = { repo: { type: 'string' }, force: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } as const
+  const options = { repo: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" } } as const
   let values
   try {
-    ;({ values } = parseArgs({ args: expandArgs(argv, options, ['repo']), options, allowPositionals: false }))
+    ;({ values } = parseArgs({ args: expandArgs(argv, options, ["repo"]), options, allowPositionals: false }))
   } catch (e) {
     process.stderr.write(`${USAGE}\nsession-wrapup: ${(e as Error).message}\n`)
     return 2
@@ -202,14 +202,14 @@ export async function main(argv: string[], deps: Deps = {}): Promise<number> {
   }
   const repo = mainCheckout(real(values.repo))
   const caller = callerRun()
-  const run = caller.kind === 'caller' ? caller.run : null
+  const run = caller.kind === "caller" ? caller.run : null
 
   // 2. 남은 일 조회. 결과는 정리에 넘기지 않는다(머리 주석 2)
   collectRemaining(repo, caller)
 
   // 3. 정리
   const swept = await (deps.sweep ?? realSweep)(repo, run)
-  const sweepLines = `${swept.stdout}${swept.code !== 0 ? swept.stderr : ''}`.split('\n').filter((line) => line.trim())
+  const sweepLines = `${swept.stdout}${swept.code !== 0 ? swept.stderr : ""}`.split("\n").filter((line) => line.trim())
   if (swept.code !== 0) sweepLines.push(`확인 실패: 정리 명령이 종료 코드 ${swept.code} 로 끝났다`)
 
   // 4. 남은 일 재확인. 루프 판정은 이 결과로 한다
@@ -219,14 +219,14 @@ export async function main(argv: string[], deps: Deps = {}): Promise<number> {
   // 5. 루프
   let loop: Loop
   if (swept.code !== 0) loop = { line: `FAILED 정리가 실패해 루프 종료를 시작하지 않았다${runningLoop(repo)}`, code: 1 }
-  else if (caller.kind === 'unknown' || run === null) {
+  else if (caller.kind === "unknown" || run === null) {
     const alive = runningLoop(repo)
-    if (!alive) loop = { line: 'ABSENT 끌 루프 없음', code: 0 }
-    else if (caller.kind === 'unknown') loop = { line: `FAILED ${ownFailed}${alive}`, code: 1 }
+    if (!alive) loop = { line: "ABSENT 끌 루프 없음", code: 0 }
+    else if (caller.kind === "unknown") loop = { line: `FAILED ${ownFailed}${alive}`, code: 1 }
     else loop = { line: `UNBOUND 세션이 Run에 묶이지 않아 끄지 못했다${alive}`, code: 4 }
   } else if (!ownsLoop(repo, run)) loop = { line: `ABSENT 끌 루프 없음${runningLoop(repo)}`, code: 0 }
   else if (ownFailed !== null) loop = { line: `FAILED ${ownFailed}`, code: 1 }
-  else if (ownBusy && !values.force) loop = { line: 'BUSY 남은 일 때문에 루프를 끄지 않았다', code: 3 }
+  else if (ownBusy && !values.force) loop = { line: "BUSY 남은 일 때문에 루프를 끄지 않았다", code: 3 }
   else loop = stopLine(await (deps.stop ?? stopRun)(repo, run), repo)
 
   // 6. 보고. 정리와 루프 종료 뒤 상태를 읽는다. 오늘 끝낸 일은 실패해도 종료 코드를 바꾸지 않는다
@@ -239,12 +239,12 @@ export async function main(argv: string[], deps: Deps = {}): Promise<number> {
     today = { title: DONE_TODAY_TITLE, items: [`확인 실패: ${oneLine((error as Error).message)}`], failed: false }
   }
 
-  section('남은 일', own)
-  section('오류, 끊김 worker', stopped)
-  section('정리 결과', sweepLines)
-  section('루프 상태', [loop.line])
+  section("남은 일", own)
+  section("오류, 끊김 worker", stopped)
+  section("정리 결과", sweepLines)
+  section("루프 상태", [loop.line])
   for (const one of report) section(one.title, one.items)
-  section('다른 Run의 남은 일', others)
+  section("다른 Run의 남은 일", others)
   section(today.title, today.items)
   if (loop.code === 1 || ownFailed !== null || otherFailed || swept.code !== 0 || reportFailed) return 1
   return loop.code

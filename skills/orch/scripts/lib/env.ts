@@ -17,5 +17,5 @@ export function envMs(name: string, defaultSec: number): number {
 }
 
 export function killGraceMs(): number {
-  return envMs('ORCH_KILL_GRACE_SEC', 10)
+  return envMs("ORCH_KILL_GRACE_SEC", 10)
 }

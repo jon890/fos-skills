@@ -1,28 +1,28 @@
 // orch config show/get/set/unset. 값 검사는 이 명령과 doctor 만 검사표를 동적으로 읽어 쓴다.
 // 짧은 출력도 JSON 과 CONFIG-SET/UNSET 을 그대로 낸다. 경고·거절·재시작 안내는 stderr 다.
 // -- 로 시작하는 값은 -- 뒤에 둔다. 그때 --json 은 -- 앞에 둔다.
-import { existsSync, mkdirSync, realpathSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { ConfigError, REMOVED_CONFIG_KEYS, SECTIONS } from '../core/config.ts'
-import type { Section } from '../core/config.ts'
-import { distinctPaths, getAt, parsePath, rejectedProblems, setAt, touched, unsetAt, within } from '../core/config-edit.ts'
-import { isObject, jsonEqual } from '../core/json.ts'
-import { readConfigFile, updateConfig } from '../lib/config.ts'
-import { loadMachineConfig, machineConfigPath } from '../lib/machine/machine-config.ts'
-import { MACHINE_SECTIONS, machineKnown, machineProblems } from '../core/machine-config.ts'
-import { orchContext } from '../lib/bundle.ts'
-import { loopStatus } from '../lib/coordinator/loop.ts'
-import { requireMigrated } from '../lib/paths.ts'
+import { existsSync, mkdirSync, realpathSync } from "node:fs"
+import { dirname, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { ConfigError, REMOVED_CONFIG_KEYS, SECTIONS } from "../core/config.ts"
+import type { Section } from "../core/config.ts"
+import { distinctPaths, getAt, parsePath, rejectedProblems, setAt, touched, unsetAt, within } from "../core/config-edit.ts"
+import { isObject, jsonEqual } from "../core/json.ts"
+import { readConfigFile, updateConfig } from "../lib/config.ts"
+import { loadMachineConfig, machineConfigPath } from "../lib/machine/machine-config.ts"
+import { MACHINE_SECTIONS, machineKnown, machineProblems } from "../core/machine-config.ts"
+import { orchContext } from "../lib/bundle.ts"
+import { loopStatus } from "../lib/coordinator/loop.ts"
+import { requireMigrated } from "../lib/paths.ts"
 
 const USAGE =
-  '사용법: orch config show [--all] [<절>] | get <절.키> | set <절.키> <값> [<절.키> <값>...] [--json] | unset <경로>... [--repo <폴더> | --machine]\n--machine 은 저장소 대신 이 맥의 머신 설정(ORCH_MACHINE_CONFIG, 기본 ~/.config/orch/config.json)을 읽고 쓴다.\nshow --all 은 저장소의 모든 활성 키를 설정 키, 현재 값, 기본값, 재정의 여부, 설명 열로 보인다.\n-- 로 시작하는 값은 -- 뒤에 둔다. 그때 --json 은 -- 앞에 둔다.'
+  "사용법: orch config show [--all] [<절>] | get <절.키> | set <절.키> <값> [<절.키> <값>...] [--json] | unset <경로>... [--repo <폴더> | --machine]\n--machine 은 저장소 대신 이 맥의 머신 설정(ORCH_MACHINE_CONFIG, 기본 ~/.config/orch/config.json)을 읽고 쓴다.\nshow --all 은 저장소의 모든 활성 키를 설정 키, 현재 값, 기본값, 재정의 여부, 설명 열로 보인다.\n-- 로 시작하는 값은 -- 뒤에 둔다. 그때 --json 은 -- 앞에 둔다."
 const warn = (text: string) => process.stderr.write(`orch config: ${text}\n`)
 class UsageError extends Error {}
 
 function parse(args: string[]) {
   const [verb, ...rest] = args
-  if (!['show', 'get', 'set', 'unset'].includes(verb)) throw new UsageError('동작은 show, get, set, unset 중 하나다')
+  if (!["show", "get", "set", "unset"].includes(verb)) throw new UsageError("동작은 show, get, set, unset 중 하나다")
   let repo = process.cwd(),
     json = false,
     literal = false,
@@ -33,28 +33,28 @@ function parse(args: string[]) {
   for (let i = 0; i < rest.length; i++) {
     const word = rest[i]
     if (literal) values.push(word)
-    else if (word === '--') literal = true
-    else if (word === '--json' && verb === 'set') json = true
-    else if (word === '--machine') machine = true
-    else if (word === '--all' && verb === 'show') all = true
-    else if (word === '--repo' || word.startsWith('--repo=')) {
-      const value = word === '--repo' ? rest[++i] : word.slice(7)
-      if (!value || value.startsWith('--')) throw new UsageError('--repo 에 폴더를 준다')
+    else if (word === "--") literal = true
+    else if (word === "--json" && verb === "set") json = true
+    else if (word === "--machine") machine = true
+    else if (word === "--all" && verb === "show") all = true
+    else if (word === "--repo" || word.startsWith("--repo=")) {
+      const value = word === "--repo" ? rest[++i] : word.slice(7)
+      if (!value || value.startsWith("--")) throw new UsageError("--repo 에 폴더를 준다")
       repo = resolve(value)
       repoGiven = true
-    } else if (word.startsWith('--')) throw new UsageError(`모르는 옵션이다: ${word}`)
+    } else if (word.startsWith("--")) throw new UsageError(`모르는 옵션이다: ${word}`)
     else values.push(word)
   }
   // 진입점이 작업 폴더로 채운 --repo(ORCH_CONTEXT 의 repo=cwd)는 사람이 준 값이 아니라 --machine 이면 무시한다.
   // 진입점은 사람이 --repo 를 주면 채우지 않으므로, 이 신호가 있으면 받은 --repo 는 모두 진입점이 붙인 것이다
-  if (machine && repoGiven && orchContext().repo !== 'cwd') throw new UsageError('--machine 과 --repo 는 함께 쓰지 않는다')
-  if (machine && all) throw new UsageError('--all 은 저장소 설정에만 쓴다')
-  if (verb === 'show' ? values.length > 1 : verb === 'get' ? values.length !== 1 : verb === 'set' ? values.length < 2 || values.length % 2 !== 0 : values.length < 1)
-    throw new UsageError('동작에 맞는 인자를 준다')
-  const texts = verb === 'set' ? values.filter((_, i) => i % 2 === 0) : verb === 'show' ? [] : values
+  if (machine && repoGiven && orchContext().repo !== "cwd") throw new UsageError("--machine 과 --repo 는 함께 쓰지 않는다")
+  if (machine && all) throw new UsageError("--all 은 저장소 설정에만 쓴다")
+  if (verb === "show" ? values.length > 1 : verb === "get" ? values.length !== 1 : verb === "set" ? values.length < 2 || values.length % 2 !== 0 : values.length < 1)
+    throw new UsageError("동작에 맞는 인자를 준다")
+  const texts = verb === "set" ? values.filter((_, i) => i % 2 === 0) : verb === "show" ? [] : values
   let paths: string[][]
   try {
-    paths = texts.map((text) => parsePath(text, verb === 'unset' ? 1 : 2))
+    paths = texts.map((text) => parsePath(text, verb === "unset" ? 1 : 2))
     distinctPaths(paths)
   } catch (error) {
     throw new UsageError((error as Error).message)
@@ -65,18 +65,18 @@ function parse(args: string[]) {
 // --machine: 이 맥의 머신 설정. 검사는 core/machine-config.ts 가 한다. 상주 루프 재시작 안내는 내지 않는다(읽는 쪽이 부를 때마다 읽는다)
 function runMachine(verb: string, values: string[], paths: string[][], json: boolean): number {
   const file = machineConfigPath()
-  if (verb === 'show' || verb === 'get') {
+  if (verb === "show" || verb === "get") {
     const raw = loadMachineConfig(file)
-    if (verb === 'show') {
+    if (verb === "show") {
       const name = values[0]
-      if (name !== undefined && !MACHINE_SECTIONS.includes(name)) throw new ConfigError(`모르는 절이다: ${name}. ${MACHINE_SECTIONS.join(', ')} 중 하나다`)
+      if (name !== undefined && !MACHINE_SECTIONS.includes(name)) throw new ConfigError(`모르는 절이다: ${name}. ${MACHINE_SECTIONS.join(", ")} 중 하나다`)
       const value = name === undefined ? raw : getAt(raw, [name])
       console.log(JSON.stringify(value === undefined ? {} : value, null, 2))
     } else {
       const names = paths[0]
-      if (!machineKnown(names)) throw new ConfigError(`모르는 키: ${names.join('.')}`)
+      if (!machineKnown(names)) throw new ConfigError(`모르는 키: ${names.join(".")}`)
       const value = getAt(raw, names)
-      if (value === undefined) throw new ConfigError(`머신 설정에 없다: ${names.join('.')}`)
+      if (value === undefined) throw new ConfigError(`머신 설정에 없다: ${names.join(".")}`)
       console.log(JSON.stringify(value))
     }
     return 0
@@ -87,15 +87,15 @@ function runMachine(verb: string, values: string[], paths: string[][], json: boo
   updateConfig(
     dirname(file),
     (raw, exists) => {
-      if (!isObject(raw)) throw new ConfigError('머신 설정의 최상위는 객체여야 한다')
+      if (!isObject(raw)) throw new ConfigError("머신 설정의 최상위는 객체여야 한다")
       const next = structuredClone(raw)
       for (const [i, names] of paths.entries()) {
-        if (!machineKnown(names)) throw new ConfigError(`모르는 키: ${names.join('.')}`)
+        if (!machineKnown(names)) throw new ConfigError(`모르는 키: ${names.join(".")}`)
         const old = getAt(raw, names)
-        if (verb === 'set') {
+        if (verb === "set") {
           const text = values[i * 2 + 1]
           let input: unknown = text
-          if (json || /^\d+$/.test(text) || text === 'true' || text === 'false') {
+          if (json || /^\d+$/.test(text) || text === "true" || text === "false") {
             try {
               input = JSON.parse(text)
             } catch (error) {
@@ -107,34 +107,34 @@ function runMachine(verb: string, values: string[], paths: string[][], json: boo
         changes.push({ names, old, value: getAt(next, names) })
       }
       const problems = machineProblems(next)
-      if (problems.length > 0) throw new ConfigError(problems.join('\n'))
-      if (verb === 'unset' && changes.every((change) => jsonEqual(change.old, change.value))) return
+      if (problems.length > 0) throw new ConfigError(problems.join("\n"))
+      if (verb === "unset" && changes.every((change) => jsonEqual(change.old, change.value))) return
       created = !exists
       return next
     },
     { file },
   )
   for (const change of changes) {
-    const old = change.old === undefined ? '없음' : JSON.stringify(change.old)
-    console.log(verb === 'set' ? `CONFIG-SET ${change.names.join('.')} ${JSON.stringify(change.value)} (이전: ${old})` : `CONFIG-UNSET ${change.names.join('.')} (이전: ${old})`)
+    const old = change.old === undefined ? "없음" : JSON.stringify(change.old)
+    console.log(verb === "set" ? `CONFIG-SET ${change.names.join(".")} ${JSON.stringify(change.value)} (이전: ${old})` : `CONFIG-UNSET ${change.names.join(".")} (이전: ${old})`)
   }
   if (created) warn(`머신 설정 파일을 새로 만듦: ${file}`)
   return 0
 }
 
 // show --all 은 참고 파일도 지금 번들의 기본값에 맞춘다. orch 루트가 없으면 만들지 않는다. 실패해도 표는 이미 냈으므로 경고만 한다
-function refreshQuietly(reference: typeof import('../lib/setup/config-reference.ts'), repo: string): void {
+function refreshQuietly(reference: typeof import("../lib/setup/config-reference.ts"), repo: string): void {
   try {
-    const result = reference.refreshReference(repo, { scriptsDir: resolve(fileURLToPath(new URL('..', import.meta.url))) })
+    const result = reference.refreshReference(repo, { scriptsDir: resolve(fileURLToPath(new URL("..", import.meta.url))) })
     const kept = reference.keptMessage(result.status, result.file)
-    if (kept) warn(kept.replace(/^orch: /, ''))
+    if (kept) warn(kept.replace(/^orch: /, ""))
   } catch (error) {
     warn(`설정 참고 파일을 갱신하지 못했다: ${(error as Error).message}. 다음 orch 실행에서 다시 시도한다`)
   }
 }
 
 // 검사표(core/config-schema.ts)는 zod 를 읽는다. 의존 설치가 실패한 머신에서는 설치 안내로 거절한다. load 는 테스트가 읽기 실패를 넣는 자리다
-export async function loadSchema(load: () => Promise<typeof import('../core/config-schema.ts')> = () => import('../core/config-schema.ts')): Promise<typeof import('../core/config-schema.ts')> {
+export async function loadSchema(load: () => Promise<typeof import("../core/config-schema.ts")> = () => import("../core/config-schema.ts")): Promise<typeof import("../core/config-schema.ts")> {
   try {
     return await load()
   } catch (error) {
@@ -147,22 +147,22 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     const options = parse(argv)
     const { verb, repo, values, paths, json } = options
     if (options.machine) return runMachine(verb, values, paths, json)
-    if (!requireMigrated(repo, 'orch-config')) return 2
+    if (!requireMigrated(repo, "orch-config")) return 2
     const schema = await loadSchema()
     const report = (issues: ReturnType<typeof schema.problems>) => {
       for (const problem of issues) warn(`설정 문제 ${problem.path}: ${problem.reason}`)
     }
     const removed = () => new ConfigError(`옛 설정 칸은 지우거나 바꾸지 않는다. orch doctor migrate-hooks --repo ${JSON.stringify(repo)} --apply 로 핸들러에 옮긴다`)
-    if (verb === 'show' || verb === 'get') {
+    if (verb === "show" || verb === "get") {
       const read = readConfigFile(repo)
       if (read.error) throw new ConfigError(`설정 파일을 읽지 못했다: ${read.file}: ${read.error}`)
       const raw = read.exists ? read.value : {}
       report(schema.problems(raw))
-      if (verb === 'show') {
+      if (verb === "show") {
         const name = values[0]
-        if (name !== undefined && !(SECTIONS as readonly string[]).includes(name)) throw new ConfigError(`모르는 절이다: ${name}. ${SECTIONS.join(', ')} 중 하나다`)
+        if (name !== undefined && !(SECTIONS as readonly string[]).includes(name)) throw new ConfigError(`모르는 절이다: ${name}. ${SECTIONS.join(", ")} 중 하나다`)
         if (options.all) {
-          const reference = await import('../lib/setup/config-reference.ts')
+          const reference = await import("../lib/setup/config-reference.ts")
           process.stdout.write(reference.showAllTable(reference.showAllRows(raw, name as Section | undefined)))
           refreshQuietly(reference, repo)
           return 0
@@ -171,15 +171,15 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
         console.log(JSON.stringify(value === undefined ? {} : value, null, 2))
       } else {
         const names = paths[0]
-        if (schema.knownPath(names) === 'unknown') throw new ConfigError(`모르는 키: ${names.join('.')}`)
+        if (schema.knownPath(names) === "unknown") throw new ConfigError(`모르는 키: ${names.join(".")}`)
         const value = getAt(raw, names)
-        if (value === undefined) throw new ConfigError(`설정 파일에 없다: ${names.join('.')}`)
+        if (value === undefined) throw new ConfigError(`설정 파일에 없다: ${names.join(".")}`)
         console.log(JSON.stringify(value))
       }
       return 0
     }
     const inputs =
-      verb === 'set'
+      verb === "set"
         ? paths.map((_, i) => {
             if (!json) return values[i * 2 + 1]
             try {
@@ -193,71 +193,71 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     let created = false
     let existing: ReturnType<typeof schema.problems> = []
     updateConfig(repo, (raw, exists) => {
-      if (!isObject(raw)) throw new ConfigError('설정 파일의 최상위는 객체여야 한다')
+      if (!isObject(raw)) throw new ConfigError("설정 파일의 최상위는 객체여야 한다")
       const before = schema.problems(raw)
       existing = before.filter((problem) => !touched(problem, paths, schema.PAIRS))
       const next = structuredClone(raw)
       for (const [i, names] of paths.entries()) {
-        const text = names.join('.')
-        if (verb === 'set') {
+        const text = names.join(".")
+        if (verb === "set") {
           const known = schema.knownPath(names)
-          if (known === 'removed') throw removed()
-          if (known === 'unknown') throw new ConfigError(`모르는 키: ${text}`)
+          if (known === "removed") throw removed()
+          if (known === "unknown") throw new ConfigError(`모르는 키: ${text}`)
         } else if (
-          before.some((problem) => problem.kind === 'removed' && within(problem.path, text)) ||
+          before.some((problem) => problem.kind === "removed" && within(problem.path, text)) ||
           REMOVED_CONFIG_KEYS.some((entry) => within(text, `${entry.section}.${entry.key}`) && getAt(raw, [entry.section, entry.key]) !== undefined)
         )
           throw removed()
         const old = getAt(raw, names)
-        if (verb === 'set') setAt(next, names, inputs[i])
+        if (verb === "set") setAt(next, names, inputs[i])
         else unsetAt(next, names)
         const value = getAt(next, names)
         changes.push({ names, old, value, changed: !jsonEqual(old, value) })
       }
-      if (verb === 'unset' && changes.every((change) => !change.changed)) return
+      if (verb === "unset" && changes.every((change) => !change.changed)) return
       const rejected = rejectedProblems(before, schema.problems(next), paths, schema.PAIRS)
       if (rejected.length > 0) {
         let hint = false
-        if (verb === 'set' && !json)
+        if (verb === "set" && !json)
           for (const [i, names] of paths.entries()) {
-            if (!rejected.some((problem) => problem.kind !== 'pair' && within(problem.path, names.slice(0, 2).join('.')))) continue
+            if (!rejected.some((problem) => problem.kind !== "pair" && within(problem.path, names.slice(0, 2).join(".")))) continue
             try {
               const alternative = structuredClone(next)
               setAt(alternative, names, JSON.parse(values[i * 2 + 1]))
               const key = names[1]
-              if (!schema.problems({ [names[0]]: { [key]: getAt(alternative, names.slice(0, 2)) } }).some((problem) => problem.kind !== 'pair')) hint = true
+              if (!schema.problems({ [names[0]]: { [key]: getAt(alternative, names.slice(0, 2)) } }).some((problem) => problem.kind !== "pair")) hint = true
             } catch {
               /* JSON 로 읽을 수 없는 글자는 타입 안내를 더하지 않는다. */
             }
           }
-        throw new ConfigError(rejected.map((problem) => `${problem.path}: ${problem.reason}`).join('\n') + (hint ? '\n숫자·참거짓·목록·객체 값은 --json 을 붙인다' : ''))
+        throw new ConfigError(rejected.map((problem) => `${problem.path}: ${problem.reason}`).join("\n") + (hint ? "\n숫자·참거짓·목록·객체 값은 --json 을 붙인다" : ""))
       }
       created = !exists
       return next
     })
     for (const change of changes) {
-      const old = change.old === undefined ? '없음' : JSON.stringify(change.old)
-      console.log(verb === 'set' ? `CONFIG-SET ${change.names.join('.')} ${JSON.stringify(change.value)} (이전: ${old})` : `CONFIG-UNSET ${change.names.join('.')} (이전: ${old})`)
+      const old = change.old === undefined ? "없음" : JSON.stringify(change.old)
+      console.log(verb === "set" ? `CONFIG-SET ${change.names.join(".")} ${JSON.stringify(change.value)} (이전: ${old})` : `CONFIG-UNSET ${change.names.join(".")} (이전: ${old})`)
     }
     report(existing)
-    if (created) warn('설정 파일을 새로 만듦')
+    if (created) warn("설정 파일을 새로 만듦")
     // 이슈 기능을 켜는 순간의 기능 항목은 기존 항목으로 남겨 자동으로 만들지 않는다(docs/features/issue-tracking/design.md 의 baseline)
-    const issueChange = changes.find((change) => change.changed && within('issues.enabled', change.names.join('.')))
+    const issueChange = changes.find((change) => change.changed && within("issues.enabled", change.names.join(".")))
     if (issueChange) {
-      const issues = await import('../lib/board/issues.ts')
-      const enabled = issueChange.names.length === 1 ? getAt(issueChange.value, ['enabled']) : issueChange.value
-      const before = issueChange.names.length === 1 ? getAt(issueChange.old, ['enabled']) : issueChange.old
+      const issues = await import("../lib/board/issues.ts")
+      const enabled = issueChange.names.length === 1 ? getAt(issueChange.value, ["enabled"]) : issueChange.value
+      const before = issueChange.names.length === 1 ? getAt(issueChange.old, ["enabled"]) : issueChange.old
       if (enabled === true && before !== true) {
         const count = await issues.recordBaseline(repo)
         warn(`지금 있는 기능 항목 ${count}개는 기존 항목으로 보고 이슈를 자동으로 만들지 않는다. 필요하면 orch board issue <항목> 로 만든다`)
       } else if (enabled !== true) await issues.dropBaseline(repo)
     }
-    const restart = schema.RESTART_KEYS.filter((key) => changes.some((change) => change.changed && within(key, change.names.join('.'))))
+    const restart = schema.RESTART_KEYS.filter((key) => changes.some((change) => change.changed && within(key, change.names.join("."))))
     if (restart.length > 0) {
       const status = loopStatus(repo, Date.now())
       if (status.alive || status.recheck) {
-        const condition = restart.includes('pipeline.tick_sec') || restart.includes('pipeline.slow_sec') ? '' : '루프를 --run 없이 띄웠다면 '
-        warn(`${restart.join(', ')}: ${condition}루프를 다시 띄워야 반영된다(orch loop stop 뒤 orch loop start)`)
+        const condition = restart.includes("pipeline.tick_sec") || restart.includes("pipeline.slow_sec") ? "" : "루프를 --run 없이 띄웠다면 "
+        warn(`${restart.join(", ")}: ${condition}루프를 다시 띄워야 반영된다(orch loop stop 뒤 orch loop start)`)
       }
     }
     return 0

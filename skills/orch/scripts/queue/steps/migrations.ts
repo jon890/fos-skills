@@ -1,15 +1,15 @@
 // 코디네이터의 큐도 자동 머지와 같은 번호 순서와 base 최고 번호 검사를 쓴다.
 // files 가 100개면 lib/pr/pr-files.ts 가 나머지를 다시 읽는다. 3000개에서 잘리면 같은 함수가 git diff 로 전체를 읽는다.
 // 다시 읽지 못하면 그 PR 을 머지하지 않는다.
-import { autoMergeConfig, migrationOf, queueOrder, watchedDirs } from '../../lib/pr/auto-merge.ts'
-import type { Migration, QueueItem } from '../../lib/pr/auto-merge.ts'
-import { loadConfig } from '../../lib/config.ts'
-import { github } from '../../lib/github/port.ts'
-import { completePullFiles } from '../../lib/pr/pr-files.ts'
-import { addedPaths } from '../../lib/pr/reservations.ts'
-import { Usage } from './model.ts'
-import type { StepState } from './model.ts'
-import { out } from './runtime.ts'
+import { autoMergeConfig, migrationOf, queueOrder, watchedDirs } from "../../lib/pr/auto-merge.ts"
+import type { Migration, QueueItem } from "../../lib/pr/auto-merge.ts"
+import { loadConfig } from "../../lib/config.ts"
+import { github } from "../../lib/github/port.ts"
+import { completePullFiles } from "../../lib/pr/pr-files.ts"
+import { addedPaths } from "../../lib/pr/reservations.ts"
+import { Usage } from "./model.ts"
+import type { StepState } from "./model.ts"
+import { out } from "./runtime.ts"
 
 function migrationDirs(repo: string): Record<string, string[]> {
   const config = loadConfig(repo)
@@ -28,7 +28,7 @@ function migrations(files: unknown, dirs: Record<string, string[]>): Migration[]
 // 순서 제약을 합쳐 위상 정렬한다. 수동 묶음은 유지하고, 자동 묶음과 모순되면 시작 전에 거절한다.
 export function orderedMigrations(items: QueueItem[], manual: number[][]): { order: number[]; chains: number[][] } {
   const automatic = queueOrder(items)
-  if (automatic.order.length !== items.length) throw new Usage('마이그레이션 모듈 사이의 번호 순서가 모순된다. PR 을 나누거나 번호를 다시 받는다')
+  if (automatic.order.length !== items.length) throw new Usage("마이그레이션 모듈 사이의 번호 순서가 모순된다. PR 을 나누거나 번호를 다시 받는다")
   const chains = [...manual, ...automatic.chains]
   const edges = new Map(automatic.order.map((pr) => [pr, new Set<number>()]))
   for (const chain of chains) for (let i = 1; i < chain.length; i++) edges.get(chain[i - 1])!.add(chain[i])
@@ -36,7 +36,7 @@ export function orderedMigrations(items: QueueItem[], manual: number[][]): { ord
   const remaining = new Set(automatic.order)
   while (remaining.size) {
     const next = automatic.order.find((pr) => remaining.has(pr) && ![...remaining].some((before) => edges.get(before)!.has(pr)))
-    if (next === undefined) throw new Usage('--chain 과 마이그레이션 번호 순서가 모순된다. 낮은 번호 PR 이 먼저 오도록 묶음을 고친다')
+    if (next === undefined) throw new Usage("--chain 과 마이그레이션 번호 순서가 모순된다. 낮은 번호 PR 이 먼저 오도록 묶음을 고친다")
     order.push(next)
     remaining.delete(next)
   }
@@ -58,11 +58,11 @@ export function orderQueueMigrations(state: StepState): void {
   if (!Object.keys(dirs).length) return
   const slug = { current: null as { slug: string; host: string } | null }
   const items = state.o.items.map((item, i) => {
-    const pr = Number(item.split(':')[0])
-    const read = github().pulls.view(pr, 'files,state', { cwd: state.repoDir })
+    const pr = Number(item.split(":")[0])
+    const read = github().pulls.view(pr, "files,state", { cwd: state.repoDir })
     if (!read.ok) throw new Usage(`#${pr} 마이그레이션 파일을 읽지 못했다`)
     const data = read.value as { files: unknown; state: string }
-    if (data.state === 'MERGED') return { pr, readyAt: new Date(i).toISOString(), migrations: [] }
+    if (data.state === "MERGED") return { pr, readyAt: new Date(i).toISOString(), migrations: [] }
     const completed = completePullFiles(state.repoDir, { number: pr, files: data.files }, slug)
     if (!completed.ok) throw new Usage(`#${pr} 마이그레이션 파일을 읽지 못했다: ${completed.error}`)
     return { pr, readyAt: new Date(i).toISOString(), migrations: migrations(completed.files, dirs) }
@@ -71,9 +71,9 @@ export function orderQueueMigrations(state: StepState): void {
     items,
     state.o.chains.map((chain) => chain.map(Number)),
   )
-  const byPr = new Map(state.o.items.map((item) => [Number(item.split(':')[0]), item]))
+  const byPr = new Map(state.o.items.map((item) => [Number(item.split(":")[0]), item]))
   const ordered = result.order.map((pr) => byPr.get(pr)!)
-  if (ordered.some((item, i) => item !== state.o.items[i])) out(`QUEUE-ORDER ${result.order.join(' ')}: 마이그레이션 번호가 낮은 PR 부터, --chain 순서를 지켜 머지한다`)
+  if (ordered.some((item, i) => item !== state.o.items[i])) out(`QUEUE-ORDER ${result.order.join(" ")}: 마이그레이션 번호가 낮은 PR 부터, --chain 순서를 지켜 머지한다`)
   state.o.items = ordered
   state.o.chains = result.chains.map((chain) => chain.map(String))
 }

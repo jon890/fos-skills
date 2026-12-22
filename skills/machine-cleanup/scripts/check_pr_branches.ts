@@ -12,10 +12,10 @@
 // gh 는 저장소 cwd 에서 부르고, 실패하면 그 브랜치만 표시하고 계속한다. 브랜치를 지우지 않는다.
 // 종료 코드: 0 확인 완료, 2 입력 파일 오류.
 
-import { readArgs, type Entry } from './cli.ts'
-import { pyStr } from './kit/py.ts'
-import { gitRun, isMain, readTextStrict, runText, write } from './io.ts'
-import { dumpJson, loadJson, parsePyInt } from './pylike.ts'
+import { readArgs, type Entry } from "./cli.ts"
+import { pyStr } from "./kit/py.ts"
+import { gitRun, isMain, readTextStrict, runText, write } from "./io.ts"
+import { dumpJson, loadJson, parsePyInt } from "./pylike.ts"
 
 const USAGE = `usage: check_pr_branches.ts [-h] [--pr-limit PR_LIMIT] [--gh-timeout SEC]
                             [--json]
@@ -37,20 +37,20 @@ options:
 `
 
 const ENTRY: Entry = {
-  prog: 'check_pr_branches.ts',
+  prog: "check_pr_branches.ts",
   usage: USAGE,
   help: HELP,
   spec: {
     options: [
-      { name: 'pr-limit', value: true, int: true },
-      { name: 'gh-timeout', value: true, int: true },
-      { name: 'json', value: false },
+      { name: "pr-limit", value: true, int: true },
+      { name: "gh-timeout", value: true, int: true },
+      { name: "json", value: false },
     ],
-    positionals: [{ name: 'survey', nargs: 1 }],
+    positionals: [{ name: "survey", nargs: 1 }],
   },
 }
 
-export const CLASS = 'PR 확인 필요(-D)'
+export const CLASS = "PR 확인 필요(-D)"
 const DEFAULT_GH_TIMEOUT = 20
 const DEFAULT_PR_LIMIT = 5
 
@@ -59,7 +59,7 @@ export type PrFetcher = (repo: string, branch: string, limit: number, timeout: n
 
 // 브랜치의 PR 목록(최근 limit 건, 상태 무관). 실패하면 null. 표준 입력을 닫지 않으면 gh 가 셸 반복문의 입력을 읽는다
 export const ghPrs: PrFetcher = (repo, branch, limit, timeout) => {
-  const done = runText(['gh', 'pr', 'list', '--head', branch, '--state', 'all', '--limit', String(limit), '--json', 'number,state,headRefOid,mergedAt'], {
+  const done = runText(["gh", "pr", "list", "--head", branch, "--state", "all", "--limit", String(limit), "--json", "number,state,headRefOid,mergedAt"], {
     cwd: repo,
     timeoutSec: timeout,
     closeStdin: true,
@@ -75,10 +75,10 @@ export const ghPrs: PrFetcher = (repo, branch, limit, timeout) => {
 
 // 판정 한 줄. 지금 tip 이 없거나 조사 때와 다르면 커밋 수를 믿을 수 없으므로 다시 조사하게 한다
 export function verdict(surveyedTip: string | null | undefined, currentTip: string | null, localOnly: number | null): string {
-  if (!currentTip) return '브랜치 없음, 다시 조사'
-  if (surveyedTip && currentTip !== surveyedTip) return 'tip 바뀜, 다시 조사'
-  if (localOnly === null) return '로컬 커밋 수 확인 실패, 사용자 판단'
-  if (localOnly === 0) return '잃는 커밋 없음'
+  if (!currentTip) return "브랜치 없음, 다시 조사"
+  if (surveyedTip && currentTip !== surveyedTip) return "tip 바뀜, 다시 조사"
+  if (localOnly === null) return "로컬 커밋 수 확인 실패, 사용자 판단"
+  if (localOnly === 0) return "잃는 커밋 없음"
   return `로컬 커밋 ${localOnly}개, 사용자 판단`
 }
 
@@ -88,11 +88,11 @@ export function summarizePrs(prs: Json[], currentTip: string | null) {
 
 export function checkBranch(repo: string, br: Json, prLimit = DEFAULT_PR_LIMIT, ghTimeout = DEFAULT_GH_TIMEOUT, fetchPrs: PrFetcher = ghPrs) {
   const name = br.name
-  const done = gitRun(repo, ['rev-parse', '--verify', '-q', `refs/heads/${name}`])
+  const done = gitRun(repo, ["rev-parse", "--verify", "-q", `refs/heads/${name}`])
   const current = done.code === 0 ? done.stdout.trim() : null
   let localOnly: number | null = null
   if (current) {
-    const counted = gitRun(repo, ['rev-list', '--count', `refs/heads/${name}`, '--not', '--remotes'])
+    const counted = gitRun(repo, ["rev-list", "--count", `refs/heads/${name}`, "--not", "--remotes"])
     if (counted.code === 0 && /^\p{Nd}+$/u.test(counted.stdout.trim())) localOnly = parsePyInt(counted.stdout.trim())
   }
   const prs = fetchPrs(repo, name, prLimit, ghTimeout)
@@ -115,17 +115,17 @@ export function checkSurvey(survey: Json[], prLimit = DEFAULT_PR_LIMIT, ghTimeou
   return results
 }
 
-const short = (tip: string | null) => (tip ? Array.from(tip).slice(0, 8).join('') : '-')
+const short = (tip: string | null) => (tip ? Array.from(tip).slice(0, 8).join("") : "-")
 
 export function printText(results: ReturnType<typeof checkSurvey>): string {
-  let out = ''
+  let out = ""
   for (const r of results) {
     out += `${r.repo}  ${r.name}\n`
-    out += `  tip: 조사=${short(r.surveyed_tip)} 지금=${short(r.current_tip)} ${r.tip_same ? '같음' : '다름'}\n`
-    out += `  원격에 없는 로컬 커밋: ${r.local_only_commits === null ? '?' : r.local_only_commits}\n`
-    if (r.gh_error) out += '  PR: gh 확인 실패\n'
-    else if (r.prs.length === 0) out += '  PR: 없음\n'
-    for (const pr of r.prs) out += `  PR #${pyStr(pr.number)} ${pyStr(pr.state)} head=tip:${pr.head_is_tip ? '예' : '아니오'} 머지=${pr.merged_at || '-'}\n`
+    out += `  tip: 조사=${short(r.surveyed_tip)} 지금=${short(r.current_tip)} ${r.tip_same ? "같음" : "다름"}\n`
+    out += `  원격에 없는 로컬 커밋: ${r.local_only_commits === null ? "?" : r.local_only_commits}\n`
+    if (r.gh_error) out += "  PR: gh 확인 실패\n"
+    else if (r.prs.length === 0) out += "  PR: 없음\n"
+    for (const pr of r.prs) out += `  PR #${pyStr(pr.number)} ${pyStr(pr.state)} head=tip:${pr.head_is_tip ? "예" : "아니오"} 머지=${pr.merged_at || "-"}\n`
     out += `  판정: ${r.verdict}\n`
   }
   return `${out}\n${results.length}개 확인\n`
@@ -133,18 +133,18 @@ export function printText(results: ReturnType<typeof checkSurvey>): string {
 
 export function main(argv: string[]): number {
   const args = readArgs(argv, ENTRY)
-  if (typeof args === 'number') return args
+  if (typeof args === "number") return args
   let survey: Json[]
   try {
     const loaded = loadJson(readTextStrict(args.positionals.survey as string))
-    if (!Array.isArray(loaded)) throw new Error('최상위가 목록이 아니다')
+    if (!Array.isArray(loaded)) throw new Error("최상위가 목록이 아니다")
     survey = loaded
   } catch (error) {
     write(2, `조사 JSON 을 읽을 수 없다: ${(error as Error).message}\n`)
     return 2
   }
-  const prLimit = args.options['pr-limit'] === undefined ? DEFAULT_PR_LIMIT : parsePyInt(args.options['pr-limit'] as string)
-  const ghTimeout = args.options['gh-timeout'] === undefined ? DEFAULT_GH_TIMEOUT : parsePyInt(args.options['gh-timeout'] as string)
+  const prLimit = args.options["pr-limit"] === undefined ? DEFAULT_PR_LIMIT : parsePyInt(args.options["pr-limit"] as string)
+  const ghTimeout = args.options["gh-timeout"] === undefined ? DEFAULT_GH_TIMEOUT : parsePyInt(args.options["gh-timeout"] as string)
   const results = checkSurvey(survey, prLimit, ghTimeout)
   write(1, args.options.json ? `${dumpJson(results)}\n` : printText(results))
   return 0

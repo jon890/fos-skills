@@ -1,10 +1,10 @@
 // 백엔드 프로세스를 부르고 반환값을 정규화하는 공통 도구.
 
-import { constants } from 'node:os'
-import { WAIT_INTERVAL } from './config.ts'
-import { DriverError } from './errors.ts'
-import { dumpJson, normalizeNewlines, pyDecode, pySplitLines, pyStrip } from './pylike.ts'
-import { runtimeSpawnSync, runtimeEnv } from './runtime.ts'
+import { constants } from "node:os"
+import { WAIT_INTERVAL } from "./config.ts"
+import { DriverError } from "./errors.ts"
+import { dumpJson, normalizeNewlines, pyDecode, pySplitLines, pyStrip } from "./pylike.ts"
+import { runtimeSpawnSync, runtimeEnv } from "./runtime.ts"
 
 // 외부 명령을 돌리고 stdout+stderr 를 한 덩어리로 돌려준다.
 //
@@ -13,18 +13,18 @@ import { runtimeSpawnSync, runtimeEnv } from './runtime.ts'
 // checkExit 가 참이면 0 이 아닌 종료 코드를 실패로 판정한다.
 export function run(argv: string[], opts: { checkMarker?: string; stdinText?: string; checkExit?: boolean; timeoutMs?: number } = {}): string {
   // subprocess 는 문자열이 아닌 인자를 TypeError 로 거절한다
-  for (const arg of argv) if (typeof arg !== 'string') throw new TypeError(`expected str, bytes or os.PathLike object, not ${typeof arg}`)
+  for (const arg of argv) if (typeof arg !== "string") throw new TypeError(`expected str, bytes or os.PathLike object, not ${typeof arg}`)
   const done = runtimeSpawnSync(argv[0], argv.slice(1), {
     input: opts.stdinText,
-    stdio: [opts.stdinText === undefined ? 'inherit' : 'pipe', 'pipe', 'pipe'],
+    stdio: [opts.stdinText === undefined ? "inherit" : "pipe", "pipe", "pipe"],
     maxBuffer: 1 << 30,
     env: runtimeEnv(),
     timeout: opts.timeoutMs,
     // SIGTERM 을 무시하는 자식도 동기 호출을 계속 붙잡지 못하게 한다.
-    killSignal: opts.timeoutMs === undefined ? undefined : 'SIGKILL',
+    killSignal: opts.timeoutMs === undefined ? undefined : "SIGKILL",
   })
   if (done.error) {
-    if ('code' in done.error && done.error.code === 'ETIMEDOUT') {
+    if ("code" in done.error && done.error.code === "ETIMEDOUT") {
       throw new DriverError(`${argv[0]} 프로세스가 ${opts.timeoutMs}ms 안에 끝나지 않아 실행한 자식 프로세스를 종료했다. 페이지 안에서는 계속 돌고 있을 수 있다`)
     }
     throw done.error
@@ -46,7 +46,7 @@ export function run(argv: string[], opts: { checkMarker?: string; stdinText?: st
 // 구분자에 여백을 두지 않는다. orca 는 객체를 여백 없는 JSON 문자열로 돌려주므로 (실측)
 // 기본 구분자를 쓰면 같은 표현식이 백엔드마다 다른 바이트로 나온다.
 export function jsValue(value: unknown): string {
-  if (typeof value === 'string') return value
+  if (typeof value === "string") return value
   return dumpJson(value, { compact: true })
 }
 

@@ -48,46 +48,46 @@
 //                  날짜 꼴이면 위 날짜 규칙을 따르고 nextVersion 으로 내려가지 않는다. 같은 날의 같은 설명이면 ReserveRejected 다.
 //   - prune        gone 이 true 인 항목만 지운다. null(판정 못 함)과 false 는 남긴다. 지우면 그 번호가 다시 나가기 때문이다
 
-import { isObject } from '../../core/json.ts'
-import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { compareVersion } from './auto-merge.ts'
-import type { Migration } from './auto-merge.ts'
-import { adrDateName, adrDirs, adrFileNumber } from '../../core/reservations.ts'
-import { makeParent, pathOf } from '../paths.ts'
+import { isObject } from "../../core/json.ts"
+import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { compareVersion } from "./auto-merge.ts"
+import type { Migration } from "./auto-merge.ts"
+import { adrDateName, adrDirs, adrFileNumber } from "../../core/reservations.ts"
+import { makeParent, pathOf } from "../paths.ts"
 
 export type Reservation = { module: string; version: number[]; label: string; branch: string; name: string; path: string; at: string }
 
 // gh 의 files 행 가운데 더한 파일로 보는 changeType. 없는 행도 더한 파일로 본다
-const ADDED_CHANGES: ReadonlySet<string> = new Set(['ADDED', 'RENAMED', 'COPIED'])
+const ADDED_CHANGES: ReadonlySet<string> = new Set(["ADDED", "RENAMED", "COPIED"])
 
 // 예약 파일의 종류. 마이그레이션 예약은 자동 머지가 읽고, ADR 예약은 reserve-migration.ts 만 읽는다
-export type ReservationStore = 'migration' | 'adr'
+export type ReservationStore = "migration" | "adr"
 
-const STORE_FILES: Record<ReservationStore, string> = { migration: 'migration-reservations.json', adr: 'adr-reservations.json' }
+const STORE_FILES: Record<ReservationStore, string> = { migration: "migration-reservations.json", adr: "adr-reservations.json" }
 
-export function reservationsFile(repo: string, store: ReservationStore = 'migration'): string {
-  return join(pathOf('state', repo), STORE_FILES[store])
+export function reservationsFile(repo: string, store: ReservationStore = "migration"): string {
+  return join(pathOf("state", repo), STORE_FILES[store])
 }
 
 export function lockFile(repo: string): string {
-  return join(dirname(reservationsFile(repo)), 'migration-reservations.lock')
+  return join(dirname(reservationsFile(repo)), "migration-reservations.lock")
 }
 
 function isReservation(value: unknown): value is Reservation {
   if (!isObject(value)) return false
-  const text = (key: string) => typeof value[key] === 'string' && value[key] !== ''
+  const text = (key: string) => typeof value[key] === "string" && value[key] !== ""
   const version = value.version
-  return ['module', 'label', 'branch', 'name', 'path', 'at'].every(text) && Array.isArray(version) && version.length > 0 && version.every((n) => Number.isInteger(n) && n >= 0)
+  return ["module", "label", "branch", "name", "path", "at"].every(text) && Array.isArray(version) && version.length > 0 && version.every((n) => Number.isInteger(n) && n >= 0)
 }
 
-export function readReservations(repo: string, store: ReservationStore = 'migration'): { list: Reservation[]; skipped: number } {
+export function readReservations(repo: string, store: ReservationStore = "migration"): { list: Reservation[]; skipped: number } {
   const file = reservationsFile(repo, store)
   let text: string
   try {
-    text = readFileSync(file, 'utf8')
+    text = readFileSync(file, "utf8")
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { list: [], skipped: 0 }
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { list: [], skipped: 0 }
     throw e
   }
   let parsed: unknown
@@ -101,12 +101,12 @@ export function readReservations(repo: string, store: ReservationStore = 'migrat
   return { list, skipped: parsed.reservations.length - list.length }
 }
 
-export function writeReservations(repo: string, list: Reservation[], store: ReservationStore = 'migration'): void {
+export function writeReservations(repo: string, list: Reservation[], store: ReservationStore = "migration"): void {
   const file = reservationsFile(repo, store)
   makeParent(file, repo)
   const tmp = `${file}.${process.pid}.tmp`
   try {
-    writeFileSync(tmp, `${JSON.stringify({ reservations: list }, null, 2)}\n`, 'utf8')
+    writeFileSync(tmp, `${JSON.stringify({ reservations: list }, null, 2)}\n`, "utf8")
     renameSync(tmp, file)
   } catch (e) {
     try {
@@ -122,8 +122,8 @@ export function addedPaths(files: unknown): string[] {
   const found: string[] = []
   if (!Array.isArray(files)) return found
   for (const file of files) {
-    if (!isObject(file) || typeof file.path !== 'string') continue
-    if (typeof file.changeType === 'string' && !ADDED_CHANGES.has(file.changeType)) continue
+    if (!isObject(file) || typeof file.path !== "string") continue
+    if (typeof file.changeType === "string" && !ADDED_CHANGES.has(file.changeType)) continue
     found.push(file.path)
   }
   return found
@@ -132,31 +132,31 @@ export function addedPaths(files: unknown): string[] {
 // gh api repos/.../pulls/N/files 의 status(소문자)를 gh pr list --json files 의 changeType 으로 맞춘다.
 // 모르거나 없는 status 는 changeType 을 두지 않는다. addedPaths 가 그 행을 더한 파일로 본다.
 const REST_STATUS: Record<string, string> = {
-  added: 'ADDED',
-  renamed: 'RENAMED',
-  copied: 'COPIED',
-  modified: 'MODIFIED',
-  removed: 'REMOVED',
-  changed: 'CHANGED',
-  unchanged: 'UNCHANGED',
+  added: "ADDED",
+  renamed: "RENAMED",
+  copied: "COPIED",
+  modified: "MODIFIED",
+  removed: "REMOVED",
+  changed: "CHANGED",
+  unchanged: "UNCHANGED",
 }
 
 export function pullRequestFiles(rows: unknown): { path: string; changeType?: string }[] {
   const found: { path: string; changeType?: string }[] = []
   if (!Array.isArray(rows)) return found
   for (const row of rows) {
-    if (!isObject(row) || typeof row.filename !== 'string') continue
-    const status = typeof row.status === 'string' ? REST_STATUS[row.status.toLowerCase()] : undefined
+    if (!isObject(row) || typeof row.filename !== "string") continue
+    const status = typeof row.status === "string" ? REST_STATUS[row.status.toLowerCase()] : undefined
     found.push(status ? { path: row.filename, changeType: status } : { path: row.filename })
   }
   return found
 }
 
-export type MigrationKind = 'sql' | 'java'
+export type MigrationKind = "sql" | "java"
 // 예약 종류. adr 은 마이그레이션이 아니라 ADR 문서 번호다
-export type ReserveKind = MigrationKind | 'adr'
+export type ReserveKind = MigrationKind | "adr"
 
-const EXTENSIONS: Record<MigrationKind, string> = { sql: '.sql', java: '.java' }
+const EXTENSIONS: Record<MigrationKind, string> = { sql: ".sql", java: ".java" }
 const ADR_WIDTH = 3
 // Java 마이그레이션의 설명 조각. 파일 이름이 클래스 이름(V<버전>__<이름>)이라 ASCII Java 식별자만 받는다
 const JAVA_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -165,10 +165,10 @@ const JAVA_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 export function slug(name: string): string {
   const out = name
     .toLowerCase()
-    .replace(/[\s-]/g, '_')
-    .replace(/[^a-z0-9_]/g, '')
-    .replace(/_+/g, '_')
-    .replace(/^_|_$/g, '')
+    .replace(/[\s-]/g, "_")
+    .replace(/[^a-z0-9_]/g, "")
+    .replace(/_+/g, "_")
+    .replace(/^_|_$/g, "")
   if (!out) throw new Error(`설명을 파일 이름 조각으로 바꾸면 빈다: ${JSON.stringify(name)}. 영문이나 숫자로 준다`)
   return out
 }
@@ -177,18 +177,18 @@ export function slug(name: string): string {
 export function adrSlug(name: string): string {
   const out = name
     .toLowerCase()
-    .replace(/[\s_]/g, '-')
-    .replace(/[^a-z0-9-]/g, '')
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '')
+    .replace(/[\s_]/g, "-")
+    .replace(/[^a-z0-9-]/g, "")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
   if (!out) throw new Error(`설명을 파일 이름 조각으로 바꾸면 빈다: ${JSON.stringify(name)}. 영문이나 숫자로 준다`)
   return out
 }
 
 // SQL 은 slug 로 바꾸고, Java 는 대소문자를 지킨 채 식별자인지만 보고, ADR 은 adrSlug 로 바꾼다. 아니면 Error
 export function migrationName(name: string, kind: ReserveKind): string {
-  if (kind === 'sql') return slug(name)
-  if (kind === 'adr') return adrSlug(name)
+  if (kind === "sql") return slug(name)
+  if (kind === "adr") return adrSlug(name)
   if (!JAVA_NAME.test(name)) {
     throw new Error(`Java 마이그레이션 이름은 영문자나 _ 로 시작하고 영문자, 숫자, _ 만 쓰는 Java 식별자여야 한다: ${JSON.stringify(name)}. 예: GroupSettingBackfill`)
   }
@@ -196,18 +196,18 @@ export function migrationName(name: string, kind: ReserveKind): string {
 }
 
 export function migrationPath(dir: string, label: string, name: string, kind: ReserveKind, keepAdrPrefix = /^ADR-[A-Za-z]/.test(label)): string {
-  if (kind === 'adr') return `${dir}/${keepAdrPrefix ? label : label.slice('ADR-'.length)}-${name}.md`
+  if (kind === "adr") return `${dir}/${keepAdrPrefix ? label : label.slice("ADR-".length)}-${name}.md`
   return `${dir}/${label}__${name}${EXTENSIONS[kind]}`
 }
 
 // ADR 폴더 바로 아래의 번호 붙은 ADR. dirs 는 모듈 이름에서 폴더로 간다. 머리 주석의 「ADR 번호」
 export function adrOf(path: string, dirs: Record<string, string>): Migration | null {
-  const slash = path.lastIndexOf('/')
-  const parent = slash < 0 ? '' : path.slice(0, slash)
+  const slash = path.lastIndexOf("/")
+  const parent = slash < 0 ? "" : path.slice(0, slash)
   for (const [module, dir] of Object.entries(dirs)) {
     if (parent !== dir) continue
     const number = adrFileNumber(path)
-    return number ? { module, version: [Number(number.digits)], label: `${number.prefix || 'ADR-'}${number.digits}`, path } : null
+    return number ? { module, version: [Number(number.digits)], label: `${number.prefix || "ADR-"}${number.digits}`, path } : null
   }
   return null
 }
@@ -227,7 +227,7 @@ function adrFormat(module: string, taken: Migration[], base: Migration | null, m
   // 비어 있던 폴더에서도 접두사가 붙은 옛 예약을 다시 잡을 때는 그 형식을 이어 쓴다
   const previous = mine ? adrFileNumber(mine.path) : null
   const format = source ? adrFileNumber(source.path) : previous?.prefix ? previous : null
-  const prefix = format?.prefix ?? ''
+  const prefix = format?.prefix ?? ""
   return { prefix, width: widths.get(prefix) ?? format?.digits.length ?? ADR_WIDTH }
 }
 
@@ -325,26 +325,26 @@ function sameLabel(stored: string, given: string): boolean {
   const bare = (text: string) =>
     text
       .trim()
-      .replace(/^(V|ADR-)/i, '')
+      .replace(/^(V|ADR-)/i, "")
       .toLowerCase()
   return stored === given.trim() || bare(stored) === bare(given)
 }
 
 function candidates(slot: Reservation[]): string {
-  if (slot.length === 0) return '후보 없음'
+  if (slot.length === 0) return "후보 없음"
   const sorted = [...slot].sort((a, b) => compareVersion(a.version, b.version) || a.path.localeCompare(b.path))
-  return `후보: ${sorted.map((r) => `${r.label} ${r.path}`).join(', ')}`
+  return `후보: ${sorted.map((r) => `${r.label} ${r.path}`).join(", ")}`
 }
 
 function reservationDir(path: string): string {
-  const slash = path.lastIndexOf('/')
-  return slash < 0 ? '' : path.slice(0, slash)
+  const slash = path.lastIndexOf("/")
+  return slash < 0 ? "" : path.slice(0, slash)
 }
 
 function sameFileKind(path: string, kind: ReserveKind): boolean {
-  if (kind === 'adr') return path.endsWith('.md')
-  if (kind === 'java') return path.endsWith('.java')
-  return path.endsWith('.sql')
+  if (kind === "adr") return path.endsWith(".md")
+  if (kind === "java") return path.endsWith(".java")
+  return path.endsWith(".sql")
 }
 
 // 날짜 꼴이 아니라서, 또는 같은 날의 같은 설명이라 예약하지 않는다. reserve-migration.ts 가 사용법 오류(2)로 돌린다.
@@ -354,8 +354,8 @@ export class ReserveRejected extends Error {}
 export function localDateDigits(at: string): string {
   const date = new Date(at)
   if (Number.isNaN(date.getTime())) throw new ReserveRejected(`예약 시각을 날짜로 읽지 못했다: ${at}`)
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
+  const month = String(date.getMonth() + 1).padStart(2, "0")
+  const day = String(date.getDate()).padStart(2, "0")
   return `${date.getFullYear()}${month}${day}`
 }
 
@@ -440,23 +440,23 @@ export function choose(input: {
   reservations: Reservation[]
 }): { reservation: Reservation; reused: boolean; renewed: boolean; list: Reservation[] } {
   const { module, branch, baseMax, open, reservations } = input
-  const kind = input.kind ?? 'sql'
+  const kind = input.kind ?? "sql"
   const name = migrationName(input.name, kind)
   const mine = ownReservation(reservations, branch, module, name, input.again, input.againLabel)
   const rest = reservations.filter((r) => r !== mine)
   const base = baseMax && baseMax.module === module ? baseMax : null
   const baseFiles = input.baseFiles ?? (base ? [base] : [])
-  const dateMode = kind === 'adr' && dateFolder(module, base, open, reservations)
+  const dateMode = kind === "adr" && dateFolder(module, base, open, reservations)
   if (input.decided !== undefined && !/^\d{8}$/.test(input.decided)) {
     throw new ReserveRejected(`결정한 날은 YYYYMMDD 여덟 자리여야 한다: ${input.decided}`)
   }
   if (input.decided !== undefined && !dateMode) {
-    throw new ReserveRejected('이 폴더는 번호로 이름을 짓는다. --date 는 ADR-YYYYMMDD-<설명>.md 꼴에서만 쓴다.')
+    throw new ReserveRejected("이 폴더는 번호로 이름을 짓는다. --date 는 ADR-YYYYMMDD-<설명>.md 꼴에서만 쓴다.")
   }
   // 날짜 꼴은 번호 비교로 낡았다고 보지 않는다. 나중 날짜가 base 에 있어도 저장된 날을 유지한다.
   if (dateMode) {
     const explicit = input.decided
-    const ownFile = mine !== null && reservationDir(mine.path) === input.dir.replace(/\/+$/, '') && sameFileKind(mine.path, 'adr')
+    const ownFile = mine !== null && reservationDir(mine.path) === input.dir.replace(/\/+$/, "") && sameFileKind(mine.path, "adr")
     const stored = mine && ownFile ? storedYmd(mine) : null
     if (mine && stored && !input.again && (explicit === undefined || explicit === stored)) {
       if (dateTaken(module, stored, mine.name, mine.path, branch, baseFiles, open, rest)) rejectSameDate(stored, mine.name)
@@ -471,7 +471,7 @@ export function choose(input: {
         name,
         label,
         version: [Number(stored)],
-        path: migrationPath(input.dir, label, name, 'adr', true),
+        path: migrationPath(input.dir, label, name, "adr", true),
       }
       return { reservation, reused: false, renewed: false, list: [...rest, reservation] }
     }
@@ -484,17 +484,17 @@ export function choose(input: {
       label,
       branch,
       name,
-      path: migrationPath(input.dir, label, name, 'adr', true),
+      path: migrationPath(input.dir, label, name, "adr", true),
       at: input.at,
     }
     return { reservation, reused: false, renewed: mine !== null && !input.again, list: [...rest, reservation] }
   }
   // 설명만 바뀐 --again. 번호가 아직 이 브랜치 것이면 유지하고 경로의 설명만 바꾼다. 무효면 아래 재배정으로 내려간다.
-  if (mine && input.again && mine.name !== name && reservationDir(mine.path) === input.dir.replace(/\/+$/, '') && sameFileKind(mine.path, kind)) {
+  if (mine && input.again && mine.name !== name && reservationDir(mine.path) === input.dir.replace(/\/+$/, "") && sameFileKind(mine.path, kind)) {
     const stale = base !== null && compareVersion(mine.version, base.version) <= 0
     const clash = open.some((o) => o.branch !== branch && o.migrations.some((m) => same(m, mine))) || rest.some((r) => same(r, mine))
     if (!stale && !clash) {
-      const keepAdrPrefix = kind === 'adr' ? Boolean(adrFileNumber(mine.path)?.prefix) : undefined
+      const keepAdrPrefix = kind === "adr" ? Boolean(adrFileNumber(mine.path)?.prefix) : undefined
       const reservation: Reservation = { ...mine, name, path: migrationPath(input.dir, mine.label, name, kind, keepAdrPrefix) }
       return { reservation, reused: false, renewed: false, list: [...rest, reservation] }
     }
@@ -502,7 +502,7 @@ export function choose(input: {
 
   if (mine && !input.again) {
     const stale = base !== null && compareVersion(mine.version, base.version) <= 0
-    const keepAdrPrefix = kind === 'adr' ? Boolean(adrFileNumber(mine.path)?.prefix) : undefined
+    const keepAdrPrefix = kind === "adr" ? Boolean(adrFileNumber(mine.path)?.prefix) : undefined
     const moved = mine.path !== migrationPath(input.dir, mine.label, name, kind, keepAdrPrefix)
     const clash = open.some((o) => o.branch !== branch && o.migrations.some((m) => same(m, mine))) || rest.some((r) => same(r, mine))
     if (!stale && !clash && !moved) return { reservation: mine, reused: true, renewed: false, list: reservations }
@@ -512,7 +512,7 @@ export function choose(input: {
   let skippedOwn = false
   for (const o of open) {
     for (const m of o.migrations) {
-      if (!skippedOwn && mine && o.branch === branch && (kind === 'adr' ? m.path === mine.path : same(m, mine))) {
+      if (!skippedOwn && mine && o.branch === branch && (kind === "adr" ? m.path === mine.path : same(m, mine))) {
         skippedOwn = true
         continue
       }
@@ -521,8 +521,8 @@ export function choose(input: {
   }
   taken.push(...rest)
   const next = nextVersion(module, taken)
-  const format = kind === 'adr' ? adrFormat(module, taken, base, mine) : null
-  const label = format ? `${format.prefix || 'ADR-'}${String(next.version[0]).padStart(format.width, '0')}` : next.label
+  const format = kind === "adr" ? adrFormat(module, taken, base, mine) : null
+  const label = format ? `${format.prefix || "ADR-"}${String(next.version[0]).padStart(format.width, "0")}` : next.label
   const reservation: Reservation = {
     module,
     version: next.version,

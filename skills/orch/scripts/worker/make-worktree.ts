@@ -23,20 +23,20 @@
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
-import { basename, isAbsolute, join, relative, resolve } from 'node:path'
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { isFile, real } from '../lib/fs.ts'
-import { defaultBase, git, mainCheckout } from '../lib/git.ts'
-import { repoVisibility, repoVisibilityActions } from '../lib/orca.ts'
-import { run } from '../lib/proc.ts'
-import { launchBranch } from '../lib/spec/spec.ts'
-import { short } from '../lib/output.ts'
-import { addDenyRules } from './worktree-deny.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs"
+import { basename, isAbsolute, join, relative, resolve } from "node:path"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { isFile, real } from "../lib/fs.ts"
+import { defaultBase, git, mainCheckout } from "../lib/git.ts"
+import { repoVisibility, repoVisibilityActions } from "../lib/orca.ts"
+import { run } from "../lib/proc.ts"
+import { launchBranch } from "../lib/spec/spec.ts"
+import { short } from "../lib/output.ts"
+import { addDenyRules } from "./worktree-deny.ts"
 
-const USAGE = ['사용법: make-worktree.ts --repo DIR --spec FILE --name NAME [--base BRANCH] [--resume-remote]', '        make-worktree.ts --check DIR --spec FILE'].join('\n')
+const USAGE = ["사용법: make-worktree.ts --repo DIR --spec FILE --name NAME [--base BRANCH] [--resume-remote]", "        make-worktree.ts --check DIR --spec FILE"].join("\n")
 // fetch 와 worktree add 는 큰 저장소에서 기본 60초를 넘길 수 있다
 const GIT_LONG_MS = 600_000
 
@@ -53,7 +53,7 @@ function err(line: string): void {
 // 작업 폴더가 연결된 워크트리 안이면 주 checkout 의 같은 자리에서 푼다. 주 checkout 과 git 밖에서는 작업 폴더 기준 그대로다
 function repoFrom(value: string, cwd: string): string {
   if (isAbsolute(value)) return value
-  const top = git(cwd, ['rev-parse', '--show-toplevel'])
+  const top = git(cwd, ["rev-parse", "--show-toplevel"])
   if (top.code !== 0) return resolve(cwd, value)
   const topDir = real(top.stdout.trim())
   return resolve(mainCheckout(topDir), relative(topDir, real(cwd)), value)
@@ -61,15 +61,15 @@ function repoFrom(value: string, cwd: string): string {
 
 function check(worktree: string, branch: string): number {
   const read = (args: string[]) => git(worktree, args).stdout.trim()
-  const head = read(['rev-parse', 'HEAD'])
+  const head = read(["rev-parse", "HEAD"])
   const checks: [string, string, string][] = [
-    ['브랜치', read(['branch', '--show-current']), branch],
-    ['upstream', read(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']), `origin/${branch}`],
-    ['원격 끝', read(['ls-remote', 'origin', `refs/heads/${branch}`]).split('\t')[0], head],
+    ["브랜치", read(["branch", "--show-current"]), branch],
+    ["upstream", read(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]), `origin/${branch}`],
+    ["원격 끝", read(["ls-remote", "origin", `refs/heads/${branch}`]).split("\t")[0], head],
   ]
   for (const [label, actual, expected] of checks) {
     // 짧은 출력(진입점의 orch worker check)은 판정 낱말 줄이다. 항목 이름의 빈칸은 하이픈으로 잇는다
-    if (actual !== expected) out(short() ? `MISMATCH ${label.replaceAll(' ', '-')} ${actual || '-'} ${expected}` : `불일치: ${label} ${actual || '(없음)'}, 지시서 ${expected}`)
+    if (actual !== expected) out(short() ? `MISMATCH ${label.replaceAll(" ", "-")} ${actual || "-"} ${expected}` : `불일치: ${label} ${actual || "(없음)"}, 지시서 ${expected}`)
   }
   if (checks.every(([, actual, expected]) => actual === expected)) {
     out(short() ? `MATCH ${branch} ${head}` : `일치: ${branch} (HEAD ${head})`)
@@ -80,29 +80,29 @@ function check(worktree: string, branch: string): number {
 
 function create(opts: { repo: string; name: string; base: string; resumeRemote: boolean; branch: string }): number {
   const { name, resumeRemote, branch } = opts
-  const top = git(opts.repo, ['rev-parse', '--show-toplevel'])
+  const top = git(opts.repo, ["rev-parse", "--show-toplevel"])
   if (top.code !== 0) throw new UsageError(`git 저장소가 아니다: ${opts.repo}`)
   const repo = real(top.stdout.trim())
   const g = (args: string[], timeoutMs?: number) => git(repo, args, { timeoutMs })
-  if (repoVisibility(repo) === 'hide') {
+  if (repoVisibility(repo) === "hide") {
     err(
-      '거부: 이 저장소는 externalWorktreeVisibility 가 hide 라 git worktree add 로 만든 워크트리를 Orca 가 숨긴다. ' +
+      "거부: 이 저장소는 externalWorktreeVisibility 가 hide 라 git worktree add 로 만든 워크트리를 Orca 가 숨긴다. " +
         `워크트리를 만들기 전에 사용자가 아래 중 하나를 한다(스크립트는 설정을 바꾸지 않는다)\n${repoVisibilityActions(repo)}`,
     )
     return 1
   }
-  if (g(['fetch', '-q', 'origin'], GIT_LONG_MS).code !== 0) {
-    err('git fetch origin 실패')
+  if (g(["fetch", "-q", "origin"], GIT_LONG_MS).code !== 0) {
+    err("git fetch origin 실패")
     return 1
   }
-  const base = opts.base ? opts.base.replace(/^origin\//, '') : (defaultBase(repo) ?? 'main')
-  const exists = (ref: string) => g(['rev-parse', '--verify', '-q', ref]).code === 0
+  const base = opts.base ? opts.base.replace(/^origin\//, "") : (defaultBase(repo) ?? "main")
+  const exists = (ref: string) => g(["rev-parse", "--verify", "-q", ref]).code === 0
   if (!exists(`refs/remotes/origin/${base}`) && !resumeRemote) {
     err(`origin/${base} 가 없다`)
     return 1
   }
-  const wt = join(repo, 'worktrees', basename(repo), name)
-  let reason = ''
+  const wt = join(repo, "worktrees", basename(repo), name)
+  let reason = ""
   if (existsSync(wt)) reason = `경로가 이미 있다: ${wt}. 이어서 하는 일이면 --worktree path: 로 띄운다`
   else if (exists(`refs/heads/${branch}`)) reason = `로컬 브랜치 ${branch} 가 이미 있다. 이어서 하는 일이면 그 워크트리에 띄운다`
   const remoteExists = exists(`refs/remotes/origin/${branch}`)
@@ -116,28 +116,28 @@ function create(opts: { repo: string; name: string; base: string; resumeRemote: 
   if (resumeRemote) {
     // 일반 fetch 는 삭제된 원격 브랜치의 tracking ref 를 남길 수 있다.
     // 브랜치를 명시해 다시 받아 서버의 존재 여부와 현재 tip 을 확인한다.
-    const got = g(['fetch', '-q', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`], GIT_LONG_MS)
+    const got = g(["fetch", "-q", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], GIT_LONG_MS)
     if (got.code !== 0) {
       err(`거부: 이어 받을 원격 브랜치 origin/${branch} 를 받지 못했다\n${got.stderr}`)
       return 1
     }
   }
-  const added = g(['worktree', 'add', '-q', resumeRemote ? '--track' : '--no-track', '-b', branch, wt, `origin/${resumeRemote ? branch : base}`], GIT_LONG_MS)
+  const added = g(["worktree", "add", "-q", resumeRemote ? "--track" : "--no-track", "-b", branch, wt, `origin/${resumeRemote ? branch : base}`], GIT_LONG_MS)
   if (added.code !== 0) {
     err(added.stderr)
     return 1
   }
-  if (g(['check-ignore', '-q', relative(repo, wt)]).code !== 0) {
-    const common = g(['rev-parse', '--path-format=absolute', '--git-common-dir']).stdout.trim()
-    const exclude = join(common, 'info/exclude')
-    mkdirSync(join(common, 'info'), { recursive: true })
-    const text = existsSync(exclude) ? readFileSync(exclude, 'utf8') : ''
-    appendFileSync(exclude, `${!text || text.endsWith('\n') ? '' : '\n'}/worktrees/\n`, 'utf8')
+  if (g(["check-ignore", "-q", relative(repo, wt)]).code !== 0) {
+    const common = g(["rev-parse", "--path-format=absolute", "--git-common-dir"]).stdout.trim()
+    const exclude = join(common, "info/exclude")
+    mkdirSync(join(common, "info"), { recursive: true })
+    const text = existsSync(exclude) ? readFileSync(exclude, "utf8") : ""
+    appendFileSync(exclude, `${!text || text.endsWith("\n") ? "" : "\n"}/worktrees/\n`, "utf8")
   }
-  const settings = join(repo, '.claude/settings.local.json')
+  const settings = join(repo, ".claude/settings.local.json")
   if (isFile(settings)) {
-    mkdirSync(join(wt, '.claude'), { recursive: true })
-    copyFileSync(settings, join(wt, '.claude/settings.local.json'))
+    mkdirSync(join(wt, ".claude"), { recursive: true })
+    copyFileSync(settings, join(wt, ".claude/settings.local.json"))
   }
   // 자식 프로세스로 부를 때는 파일 쓰기 오류(EACCES 같은 것)도 종료 코드였다. 예외도 같은 경고로 바꾼다
   let denied: number
@@ -156,13 +156,13 @@ export function main(argv: string[]): number {
   try {
     const options = {
       ...MAIN_GUARD_OPTIONS,
-      repo: { type: 'string', default: '' },
-      name: { type: 'string', default: '' },
-      base: { type: 'string', default: '' },
-      check: { type: 'string', default: '' },
-      spec: { type: 'string' },
-      'resume-remote': { type: 'boolean', default: false },
-      help: { type: 'boolean', short: 'h' },
+      repo: { type: "string", default: "" },
+      name: { type: "string", default: "" },
+      base: { type: "string", default: "" },
+      check: { type: "string", default: "" },
+      spec: { type: "string" },
+      "resume-remote": { type: "boolean", default: false },
+      help: { type: "boolean", short: "h" },
     } as const
     values = parseArgs({ args: expandArgs(argv, options), options }).values
   } catch (e) {
@@ -174,23 +174,23 @@ export function main(argv: string[]): number {
     return 0
   }
   try {
-    if (!values.spec) throw new UsageError('--spec 이 필요하다')
+    if (!values.spec) throw new UsageError("--spec 이 필요하다")
     let text: string
     try {
-      text = readFileSync(values.spec, 'utf8')
+      text = readFileSync(values.spec, "utf8")
     } catch {
       throw new UsageError(`지시서가 없다: ${values.spec}`)
     }
     const parsed = launchBranch(text)
-    if ('error' in parsed) throw new UsageError(parsed.error)
+    if ("error" in parsed) throw new UsageError(parsed.error)
     const { branch } = parsed
-    if (run(['git', 'check-ref-format', '--branch', branch]).code !== 0) throw new UsageError(`브랜치 이름이 올바르지 않다: ${branch}`)
+    if (run(["git", "check-ref-format", "--branch", branch]).code !== 0) throw new UsageError(`브랜치 이름이 올바르지 않다: ${branch}`)
     if (values.check) return check(values.check, branch)
-    if (!values.repo || !values.name) throw new UsageError('--repo 와 --name 이 필요하다')
+    if (!values.repo || !values.name) throw new UsageError("--repo 와 --name 이 필요하다")
     const repo = repoFrom(values.repo, process.cwd())
-    const mainGuard = guardWrite(repo, 'worker worktree', values['not-main'])
+    const mainGuard = guardWrite(repo, "worker worktree", values["not-main"])
     if (mainGuard.code !== 0) return mainGuard.code
-    return create({ repo, name: values.name, base: values.base as string, resumeRemote: values['resume-remote'] as boolean, branch })
+    return create({ repo, name: values.name, base: values.base as string, resumeRemote: values["resume-remote"] as boolean, branch })
   } catch (e) {
     if (!(e instanceof UsageError)) throw e
     err(`${USAGE}\nmake-worktree: ${e.message}`)

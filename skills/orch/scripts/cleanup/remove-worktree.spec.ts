@@ -6,26 +6,26 @@
 // 가짜 sleep 은 부를 때마다 시계(slept)를 1 올리고, gone 에 이른 프로세스를 지운다.
 // takeoverAt 에 이르면 worker 행의 소유 상태를 user_owned 로 바꾼다. 기다리는 사이에 사용자가 터미널을 넘겨받은 것이다.
 
-import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { basename, delimiter, dirname, join } from 'node:path'
-import { afterEach, beforeEach, describe } from 'node:test'
-import { test } from '../../tests/helpers/repo-path-test.ts'
-import { fileURLToPath } from 'node:url'
-import { withGitExec } from '../../../../modules/kit/git-exec.ts'
-import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
-import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
-import { evalNodeBin, isNodeBin } from '../../../../modules/testkit/inproc-bin.ts'
-import { recordLaunch } from '../lib/launch/launched.ts'
-import { withGitHub } from '../lib/github/port.ts'
-import type { PrFacts } from '../lib/github/types.ts'
-import { withRun, withRunAsync, type RunOptions, type RunResult } from '../lib/proc.ts'
-import { MemoryGitHub, portCallLine } from '../../tests/fixtures/github-memory-model.ts'
-import { callMain } from '../../tests/fixtures/in-process.ts'
+import assert from "node:assert/strict"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { basename, delimiter, dirname, join } from "node:path"
+import { afterEach, beforeEach, describe } from "node:test"
+import { test } from "../../tests/helpers/repo-path-test.ts"
+import { fileURLToPath } from "node:url"
+import { withGitExec } from "../../../../modules/kit/git-exec.ts"
+import { linkBin } from "../../../../modules/testkit/fake-bin.ts"
+import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
+import { evalNodeBin, isNodeBin } from "../../../../modules/testkit/inproc-bin.ts"
+import { recordLaunch } from "../lib/launch/launched.ts"
+import { withGitHub } from "../lib/github/port.ts"
+import type { PrFacts } from "../lib/github/types.ts"
+import { withRun, withRunAsync, type RunOptions, type RunResult } from "../lib/proc.ts"
+import { MemoryGitHub, portCallLine } from "../../tests/fixtures/github-memory-model.ts"
+import { callMain } from "../../tests/fixtures/in-process.ts"
 
-const SCRIPT = fileURLToPath(new URL('./remove-worktree.ts', import.meta.url))
-const HOOK = 'node /x/oh-my-claudecode/dist/hooks/session-end/worker.js --omc-session-end-worker {}'
+const SCRIPT = fileURLToPath(new URL("./remove-worktree.ts", import.meta.url))
+const HOOK = "node /x/oh-my-claudecode/dist/hooks/session-end/worker.js --omc-session-end-worker {}"
 
 // terminal 은 그 프로세스를 띄운 Orca 터미널이다. 가짜 orca 가 그 터미널을 닫으면 프로세스도 끝난다
 type Proc = { pid: number; cwd: string; command: string; gone?: number; ppid?: number; terminal?: string }
@@ -41,7 +41,7 @@ type State = {
   takeoverOnList?: boolean
   // 리뷰 브랜치 판정이 읽는 것. 메모리 모델의 PR 사실(PR 번호에서)과 task-list 의 Task
   prViews?: Record<string, unknown>
-  prListFailure?: Parameters<MemoryGitHub['failNext']>[1]
+  prListFailure?: Parameters<MemoryGitHub["failNext"]>[1]
   tasks?: unknown[]
   tasksFail?: boolean
   // 가짜 docker 가 답할 컨테이너(docker container inspect 의 행)와 데몬이 꺼졌는지. 부른 인자는 dockerCalls 에 쌓인다
@@ -62,7 +62,7 @@ let ghCalls: string[]
 // 테스트가 git 을 직접 부르는 자리. 메모리 가짜에 보낸다
 function git(...args: string[]): string {
   const done = memoryGit.run(args)
-  assert.equal(done.code, 0, `git ${args.join(' ')} 실패: ${done.stderr}`)
+  assert.equal(done.code, 0, `git ${args.join(" ")} 실패: ${done.stderr}`)
   return done.stdout.trim()
 }
 
@@ -77,49 +77,49 @@ const argv = process.argv.slice(2)
 
 // 이 테스트의 외부 명령. git 은 메모리 가짜, 가짜 폴더의 실행 파일과 ORCA, DOCKER 경로는 평가, gh 는 기록만 하고 97 로 끝낸다
 function route(argv: string[], opts: RunOptions = {}): RunResult {
-  if (argv[0] === 'git') return memoryGit.run(argv.slice(1), { cwd: opts.cwd })
-  if (basename(argv[0]) === 'gh' || argv[0] === process.env.GH) {
-    ghCalls.push(argv.slice(1).join(' '))
-    return { code: 97, stdout: '', stderr: `이 테스트는 gh 를 띄우지 않는다: ${argv.slice(1).join(' ')}\n`, timedOut: false }
+  if (argv[0] === "git") return memoryGit.run(argv.slice(1), { cwd: opts.cwd })
+  if (basename(argv[0]) === "gh" || argv[0] === process.env.GH) {
+    ghCalls.push(argv.slice(1).join(" "))
+    return { code: 97, stdout: "", stderr: `이 테스트는 gh 를 띄우지 않는다: ${argv.slice(1).join(" ")}\n`, timedOut: false }
   }
-  const file = argv[0].includes('/') ? argv[0] : join(bin, argv[0])
-  if (file.startsWith(bin + '/') && existsSync(file) && isNodeBin(file)) return evalNodeBin([file, ...argv.slice(1)], { cwd: opts.cwd, env: opts.env, input: opts.input })
-  throw new Error(`remove-worktree 테스트가 모르는 명령: ${argv.join(' ')}`)
+  const file = argv[0].includes("/") ? argv[0] : join(bin, argv[0])
+  if (file.startsWith(bin + "/") && existsSync(file) && isNodeBin(file)) return evalNodeBin([file, ...argv.slice(1)], { cwd: opts.cwd, env: opts.env, input: opts.input })
+  throw new Error(`remove-worktree 테스트가 모르는 명령: ${argv.join(" ")}`)
 }
 
 beforeEach(() => {
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'remove-worktree-')))
-  stateFile = join(tmp, 'state.json')
-  bin = join(tmp, 'bin')
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), "remove-worktree-")))
+  stateFile = join(tmp, "state.json")
+  bin = join(tmp, "bin")
   mkdirSync(bin)
   memoryGit = new MemoryGit()
   ghCalls = []
   env = {
     ...process.env,
-    PATH: [bin, dirname(process.execPath), process.env.PATH ?? ''].join(delimiter),
+    PATH: [bin, dirname(process.execPath), process.env.PATH ?? ""].join(delimiter),
     FAKE_STATE: stateFile,
-    ORCA: join(bin, 'orca'),
-    GH: join(bin, 'gh'),
-    DOCKER: join(bin, 'docker'),
-    ORCH_GH_CACHE: '0',
+    ORCA: join(bin, "orca"),
+    GH: join(bin, "gh"),
+    DOCKER: join(bin, "docker"),
+    ORCH_GH_CACHE: "0",
   }
   // Orca 터미널 안에서 돌려도 이 변수가 가짜 orca 로 새지 않게 한다. 대기 시간은 테스트가 직접 정한다
   delete env.ORCA_TERMINAL_HANDLE
   delete env.ORCH_HOOK_WAIT
   delete env.GIT_DIR
-  repo = join(tmp, 'repo')
+  repo = join(tmp, "repo")
   const origin = `${repo}-origin.git`
-  git('init', '-q', '--bare', '-b', 'main', origin)
-  git('init', '-q', '-b', 'main', repo)
-  git('-C', repo, 'remote', 'add', 'origin', origin)
-  git('-C', repo, 'commit', '-q', '--allow-empty', '-m', 'init')
-  git('-C', repo, 'push', '-q', '-u', 'origin', 'main')
-  wt = join(tmp, 'wt')
-  git('-C', repo, 'worktree', 'add', '-q', '-b', 'feat', wt, 'origin/main')
-  git('-C', wt, 'push', '-q', '-u', 'origin', 'feat')
+  git("init", "-q", "--bare", "-b", "main", origin)
+  git("init", "-q", "-b", "main", repo)
+  git("-C", repo, "remote", "add", "origin", origin)
+  git("-C", repo, "commit", "-q", "--allow-empty", "-m", "init")
+  git("-C", repo, "push", "-q", "-u", "origin", "main")
+  wt = join(tmp, "wt")
+  git("-C", repo, "worktree", "add", "-q", "-b", "feat", wt, "origin/main")
+  git("-C", wt, "push", "-q", "-u", "origin", "feat")
   fake(
     bin,
-    'orca',
+    "orca",
     `if (st.orcaFail) process.exit(1)
 if (argv.includes('terminal') && argv.includes('list')) {
   console.log(JSON.stringify({ result: { terminals: st.terminals || [] } }))
@@ -145,7 +145,7 @@ else console.log(JSON.stringify({ ok: true, result: {} }))
   )
   fake(
     bin,
-    'docker',
+    "docker",
     `st.dockerCalls = [...(st.dockerCalls || []), argv.join(' ')]
 fs.writeFileSync(file, JSON.stringify(st))
 const rows = (st.docker || { containers: [] }).containers
@@ -158,11 +158,11 @@ else if (argv[0] === 'ps') console.log(rows.map((c) => c.Id).join('\\n'))
 else if (argv[0] === 'container' && argv[1] === 'inspect') console.log(JSON.stringify(rows))
 `,
   )
-  fake(bin, 'lsof', `for (const q of st.procs || []) console.log('p' + q.pid + '\\nn' + q.cwd)\n`)
-  fake(bin, 'ps', `for (const q of st.procs || []) console.log(q.pid + ' ' + (q.ppid ?? 1) + ' ' + q.command)\n`)
+  fake(bin, "lsof", `for (const q of st.procs || []) console.log('p' + q.pid + '\\nn' + q.cwd)\n`)
+  fake(bin, "ps", `for (const q of st.procs || []) console.log(q.pid + ' ' + (q.ppid ?? 1) + ' ' + q.command)\n`)
   fake(
     bin,
-    'sleep',
+    "sleep",
     `st.slept += 1
 st.procs = (st.procs || []).filter((q) => q.gone == null || q.gone > st.slept)
 if (st.takeoverAt === st.slept) for (const w of st.workers || []) w.resource.ownershipState = 'user_owned'
@@ -181,7 +181,7 @@ function proc(pid: number, command: string, opts: { gone?: number; ppid?: number
 async function removeWorktree(state: State, args: string[] = [], opts: { hookWait?: number; env?: NodeJS.ProcessEnv } = {}) {
   writeFileSync(stateFile, JSON.stringify({ slept: 0, ...state }))
   const memory = new MemoryGitHub({ prs: (state.prViews ?? {}) as Record<string, PrFacts> })
-  if (state.prListFailure) memory.failNext('pulls.list', state.prListFailure)
+  if (state.prListFailure) memory.failNext("pulls.list", state.prListFailure)
   const runEnv = { ...env, ...opts.env }
   if (opts.hookWait !== undefined) runEnv.ORCH_HOOK_WAIT = String(opts.hookWait)
   const done = await withRun(route, () =>
@@ -190,8 +190,8 @@ async function removeWorktree(state: State, args: string[] = [], opts: { hookWai
       () => withGitExec(memoryGit.exec, () => withGitHub(memory, () => callMain(SCRIPT, [wt, ...args], { env: runEnv, cwd: tmp }))),
     ),
   )
-  assert.deepEqual(ghCalls, [], '포트를 거치지 않은 gh 호출')
-  const after = JSON.parse(readFileSync(stateFile, 'utf8')) as { slept: number; closed?: string[] }
+  assert.deepEqual(ghCalls, [], "포트를 거치지 않은 gh 호출")
+  const after = JSON.parse(readFileSync(stateFile, "utf8")) as { slept: number; closed?: string[] }
   const portCalls = memory.calls.map((call) => portCallLine(call))
   return { code: done.status, stdout: done.stdout, out: done.stdout + done.stderr, slept: after.slept, closed: after.closed ?? [], portCalls }
 }
@@ -204,60 +204,60 @@ function lacks(text: string, part: string): void {
   assert.ok(!text.includes(part), `출력에 「${part}」 가 있으면 안 된다:\n${text}`)
 }
 
-describe('작업 디렉터리를 쥔 프로세스 대기', () => {
-  test('OMC session-end hook 이 끝나기를 기다려 지운다', async () => {
+describe("작업 디렉터리를 쥔 프로세스 대기", () => {
+  test("OMC session-end hook 이 끝나기를 기다려 지운다", async () => {
     const r = await removeWorktree({ procs: [proc(41, HOOK, { gone: 3 })] })
     assert.equal(r.code, 0, r.out)
-    has(r.out, 'OMC session-end hook 41')
+    has(r.out, "OMC session-end hook 41")
     assert.equal(r.slept, 3)
     assert.equal(existsSync(wt), false)
   })
 
-  test('끝나지 않는 hook 은 ORCH_HOOK_WAIT 뒤에 거부한다', async () => {
+  test("끝나지 않는 hook 은 ORCH_HOOK_WAIT 뒤에 거부한다", async () => {
     const r = await removeWorktree({ procs: [proc(41, HOOK)] }, [], { hookWait: 2 })
     assert.equal(r.code, 1, r.out)
-    has(r.out, '2초 기다림')
-    has(r.out, 'session-end hook 41 는 스스로 끝난다')
+    has(r.out, "2초 기다림")
+    has(r.out, "session-end hook 41 는 스스로 끝난다")
     assert.equal(r.slept, 2)
     assert.equal(existsSync(wt), true)
   })
 
-  test('hook 이 아닌 프로세스는 기다리지 않고 거부한다', async () => {
-    const r = await removeWorktree({ procs: [proc(42, 'node server.js', { gone: 1 })] })
+  test("hook 이 아닌 프로세스는 기다리지 않고 거부한다", async () => {
+    const r = await removeWorktree({ procs: [proc(42, "node server.js", { gone: 1 })] })
     assert.equal(r.code, 1, r.out)
-    has(r.out, 'pid 42')
-    lacks(r.out, 'session-end')
+    has(r.out, "pid 42")
+    lacks(r.out, "session-end")
     assert.equal(r.slept, 0)
     assert.equal(existsSync(wt), true)
   })
 
-  test('hook 옆에 다른 프로세스가 있으면 hook 대기 시간으로 늘리지 않는다', async () => {
-    const r = await removeWorktree({ procs: [proc(41, HOOK, { gone: 2 }), proc(42, '-/bin/zsh')] })
+  test("hook 옆에 다른 프로세스가 있으면 hook 대기 시간으로 늘리지 않는다", async () => {
+    const r = await removeWorktree({ procs: [proc(41, HOOK, { gone: 2 }), proc(42, "-/bin/zsh")] })
     assert.equal(r.code, 1, r.out)
     assert.equal(r.slept, 0)
-    has(r.out, 'pid 41, 42')
+    has(r.out, "pid 41, 42")
   })
 
-  test('hook 과 그 자식은 --wait 가 아니라 hook 대기 시간까지 기다린다', async () => {
+  test("hook 과 그 자식은 --wait 가 아니라 hook 대기 시간까지 기다린다", async () => {
     // 대기 도중 hook 의 자식(42)이 생겨도 hook 대기 시간까지 기다린다
-    const procs = [proc(41, HOOK, { gone: 5 }), proc(42, 'node child.js', { gone: 4, ppid: 41 })]
-    const r = await removeWorktree({ procs }, ['--wait', '1'], { hookWait: 10 })
+    const procs = [proc(41, HOOK, { gone: 5 }), proc(42, "node child.js", { gone: 4, ppid: 41 })]
+    const r = await removeWorktree({ procs }, ["--wait", "1"], { hookWait: 10 })
     assert.equal(r.code, 0, r.out)
     assert.equal(r.slept, 5)
     assert.equal(existsSync(wt), false)
   })
 
-  test('hook 옆의 관계없는 프로세스는 --wait 뒤에 거부한다', async () => {
-    const procs = [proc(41, HOOK, { gone: 5 }), proc(50, 'node other.js', { ppid: 7 })]
-    const r = await removeWorktree({ procs }, ['--wait', '1'], { hookWait: 10 })
+  test("hook 옆의 관계없는 프로세스는 --wait 뒤에 거부한다", async () => {
+    const procs = [proc(41, HOOK, { gone: 5 }), proc(50, "node other.js", { ppid: 7 })]
+    const r = await removeWorktree({ procs }, ["--wait", "1"], { hookWait: 10 })
     assert.equal(r.code, 1, r.out)
     assert.equal(r.slept, 1)
-    has(r.out, 'pid 41, 50')
+    has(r.out, "pid 41, 50")
     assert.equal(existsSync(wt), true)
   })
 
-  test('--wait 를 주면 다른 프로세스도 기다린다', async () => {
-    const r = await removeWorktree({ procs: [proc(42, 'node server.js', { gone: 2 })] }, ['--wait', '5'])
+  test("--wait 를 주면 다른 프로세스도 기다린다", async () => {
+    const r = await removeWorktree({ procs: [proc(42, "node server.js", { gone: 2 })] }, ["--wait", "5"])
     assert.equal(r.code, 0, r.out)
     assert.equal(r.slept, 2)
     assert.equal(existsSync(wt), false)
@@ -265,48 +265,48 @@ describe('작업 디렉터리를 쥔 프로세스 대기', () => {
 })
 
 // Orca 가 워크트리를 화면에서 열 때 띄운 「Terminal 1」(에이전트 없는 `zsh -l`)이 워크트리를 쥔 경우(2026-11-04 ai-analysis)
-describe('Orca 기본 셸', () => {
-  const shell = (handle = 'term_1') => ({ handle, worktreePath: wt, title: 'Terminal 1' })
+describe("Orca 기본 셸", () => {
+  const shell = (handle = "term_1") => ({ handle, worktreePath: wt, title: "Terminal 1" })
   // 이 워크트리에서 일하고 끝난 worker 의 행. 그 worker 의 터미널(term_w)은 이미 닫혔고 Orca 가 기본 셸(term_1)을 다시 띄웠다
   const done = () => [
-    { dispatchId: 'ctx_w', dispatchStatus: 'completed', agentTerminalHandle: 'term_w', resource: { worktreeId: `repo-id::${wt}`, terminalHandle: 'term_w', ownershipState: 'owned' } },
+    { dispatchId: "ctx_w", dispatchStatus: "completed", agentTerminalHandle: "term_w", resource: { worktreeId: `repo-id::${wt}`, terminalHandle: "term_w", ownershipState: "owned" } },
   ]
 
-  test('끝난 worker 의 워크트리를 자식 없는 로그인 셸만 쥐었으면 그 터미널을 닫고 지운다', async () => {
-    const r = await removeWorktree({ procs: [proc(42, '-zsh', { terminal: 'term_1' })], terminals: [shell()], workers: done() })
+  test("끝난 worker 의 워크트리를 자식 없는 로그인 셸만 쥐었으면 그 터미널을 닫고 지운다", async () => {
+    const r = await removeWorktree({ procs: [proc(42, "-zsh", { terminal: "term_1" })], terminals: [shell()], workers: done() })
     assert.equal(r.code, 0, r.out)
-    has(r.out, '유휴 셸 터미널 닫음 term_1')
-    assert.deepEqual(r.closed, ['term_1'])
+    has(r.out, "유휴 셸 터미널 닫음 term_1")
+    assert.deepEqual(r.closed, ["term_1"])
     assert.equal(existsSync(wt), false)
   })
 
-  test('자식이 있는 셸은 닫지 않고 거부한다', async () => {
-    const procs = [proc(42, '-zsh', { terminal: 'term_1' }), { pid: 43, cwd: tmp, command: 'vim', ppid: 42 }]
+  test("자식이 있는 셸은 닫지 않고 거부한다", async () => {
+    const procs = [proc(42, "-zsh", { terminal: "term_1" }), { pid: 43, cwd: tmp, command: "vim", ppid: 42 }]
     const r = await removeWorktree({ procs, terminals: [shell()], workers: done() })
     assert.equal(r.code, 1, r.out)
-    has(r.out, '유휴 셸 터미널을 닫지 않는다: 자식이 있는 셸 42')
+    has(r.out, "유휴 셸 터미널을 닫지 않는다: 자식이 있는 셸 42")
     assert.deepEqual(r.closed, [])
     assert.equal(existsSync(wt), true)
   })
 
-  test('에이전트 터미널은 닫지 않는다', async () => {
-    const r = await removeWorktree({ procs: [proc(42, '-zsh', { terminal: 'term_1' })], terminals: [{ ...shell(), agentIdentity: { agent: 'claude' } }], workers: done() })
+  test("에이전트 터미널은 닫지 않는다", async () => {
+    const r = await removeWorktree({ procs: [proc(42, "-zsh", { terminal: "term_1" })], terminals: [{ ...shell(), agentIdentity: { agent: "claude" } }], workers: done() })
     assert.equal(r.code, 1, r.out)
-    has(r.out, '유휴 셸 터미널을 닫지 않는다: 에이전트 터미널 term_1')
+    has(r.out, "유휴 셸 터미널을 닫지 않는다: 에이전트 터미널 term_1")
     assert.deepEqual(r.closed, [])
   })
 
-  test('살아 있는 dispatch 의 터미널은 닫지 않는다', async () => {
-    const workers = [...done(), { dispatchId: 'ctx_r', dispatchStatus: 'running', agentTerminalHandle: 'term_1', resource: { terminalHandle: 'term_1', ownershipState: 'owned' } }]
-    const r = await removeWorktree({ procs: [proc(42, '-zsh', { terminal: 'term_1' })], terminals: [shell()], workers })
+  test("살아 있는 dispatch 의 터미널은 닫지 않는다", async () => {
+    const workers = [...done(), { dispatchId: "ctx_r", dispatchStatus: "running", agentTerminalHandle: "term_1", resource: { terminalHandle: "term_1", ownershipState: "owned" } }]
+    const r = await removeWorktree({ procs: [proc(42, "-zsh", { terminal: "term_1" })], terminals: [shell()], workers })
     assert.equal(r.code, 1, r.out)
-    has(r.out, '유휴 셸 터미널을 닫지 않는다: worker 터미널 term_1')
+    has(r.out, "유휴 셸 터미널을 닫지 않는다: worker 터미널 term_1")
     assert.deepEqual(r.closed, [])
   })
 
-  test('닫기 바로 앞에 사용자가 넘겨받았으면 닫지 않고 남긴다', async () => {
-    const workers = [{ dispatchId: 'ctx_w', dispatchStatus: 'completed', agentTerminalHandle: 'term_1', resource: { worktreeId: `repo-id::${wt}`, terminalHandle: 'term_1', ownershipState: 'owned' } }]
-    const r = await removeWorktree({ procs: [proc(42, '-zsh', { terminal: 'term_1' })], terminals: [shell()], workers, takeoverOnList: true })
+  test("닫기 바로 앞에 사용자가 넘겨받았으면 닫지 않고 남긴다", async () => {
+    const workers = [{ dispatchId: "ctx_w", dispatchStatus: "completed", agentTerminalHandle: "term_1", resource: { worktreeId: `repo-id::${wt}`, terminalHandle: "term_1", ownershipState: "owned" } }]
+    const r = await removeWorktree({ procs: [proc(42, "-zsh", { terminal: "term_1" })], terminals: [shell()], workers, takeoverOnList: true })
     assert.equal(r.code, 1, r.out)
     has(r.out, `남김: 사용자 보유 터미널 (${wt})`)
     assert.deepEqual(r.closed, [])
@@ -314,46 +314,46 @@ describe('Orca 기본 셸', () => {
   })
 
   // 사람이 연 셸도 자식 없는 로그인 셸이다. worker 기록이 없는 워크트리의 셸은 닫지 않는다(2026-11-04 PR #337 독립 리뷰의 재현)
-  test('끝난 worker 기록이 없는 워크트리의 셸은 사람이 연 것일 수 있어 닫지 않는다', async () => {
-    const human = { handle: 'human', worktreePath: wt, title: 'My interactive terminal' }
-    const r = await removeWorktree({ procs: [proc(42, '-zsh', { terminal: 'human' })], terminals: [human], workers: [] })
+  test("끝난 worker 기록이 없는 워크트리의 셸은 사람이 연 것일 수 있어 닫지 않는다", async () => {
+    const human = { handle: "human", worktreePath: wt, title: "My interactive terminal" }
+    const r = await removeWorktree({ procs: [proc(42, "-zsh", { terminal: "human" })], terminals: [human], workers: [] })
     assert.equal(r.code, 1, r.out)
-    has(r.out, '유휴 셸 터미널을 닫지 않는다: 이 워크트리에 끝난 worker dispatch 기록이 없다')
+    has(r.out, "유휴 셸 터미널을 닫지 않는다: 이 워크트리에 끝난 worker dispatch 기록이 없다")
     assert.deepEqual(r.closed, [])
     assert.equal(existsSync(wt), true)
   })
 
-  test('어차피 거부할 워크트리면 셸을 닫기 전에 거부한다', async () => {
-    writeFileSync(join(wt, 'draft.txt'), 'wip\n')
-    const r = await removeWorktree({ procs: [proc(42, '-zsh', { terminal: 'term_1' })], terminals: [shell()], workers: done() })
+  test("어차피 거부할 워크트리면 셸을 닫기 전에 거부한다", async () => {
+    writeFileSync(join(wt, "draft.txt"), "wip\n")
+    const r = await removeWorktree({ procs: [proc(42, "-zsh", { terminal: "term_1" })], terminals: [shell()], workers: done() })
     assert.equal(r.code, 1, r.out)
     has(r.out, `거부: ${wt} 에 커밋 안 된 변경`)
     assert.deepEqual(r.closed, [])
-    assert.equal(existsSync(join(wt, 'draft.txt')), true)
+    assert.equal(existsSync(join(wt, "draft.txt")), true)
   })
 
-  test('그 경로에 Orca 터미널이 없으면 닫지 않고 판정 줄도 내지 않는다', async () => {
-    const r = await removeWorktree({ procs: [proc(42, '-zsh')] })
+  test("그 경로에 Orca 터미널이 없으면 닫지 않고 판정 줄도 내지 않는다", async () => {
+    const r = await removeWorktree({ procs: [proc(42, "-zsh")] })
     assert.equal(r.code, 1, r.out)
-    lacks(r.out, '유휴 셸')
+    lacks(r.out, "유휴 셸")
     assert.deepEqual(r.closed, [])
   })
 })
 
-describe('인자', () => {
-  test('--wait 는 정수여야 한다', async () => {
-    const r = await removeWorktree({}, ['--wait', 'soon'])
+describe("인자", () => {
+  test("--wait 는 정수여야 한다", async () => {
+    const r = await removeWorktree({}, ["--wait", "soon"])
     assert.equal(r.code, 2, r.out)
     assert.equal(existsSync(wt), true)
   })
 
-  test('ORCH_HOOK_WAIT 도 정수여야 한다', async () => {
-    const done = await removeWorktree({}, [], { env: { ORCH_HOOK_WAIT: '-1' } })
+  test("ORCH_HOOK_WAIT 도 정수여야 한다", async () => {
+    const done = await removeWorktree({}, [], { env: { ORCH_HOOK_WAIT: "-1" } })
     assert.equal(done.code, 2, done.out)
     assert.equal(existsSync(wt), true)
   })
 
-  test('디렉터리가 아니면 없음 줄을 내고 1 이다', async () => {
+  test("디렉터리가 아니면 없음 줄을 내고 1 이다", async () => {
     rmSync(wt, { recursive: true, force: true })
     const r = await removeWorktree({})
     assert.equal(r.code, 1, r.out)
@@ -361,16 +361,16 @@ describe('인자', () => {
   })
 })
 
-describe('짧은 출력', () => {
-  test('지우면 REMOVED, 없으면 ABSENT 판정 줄이다', async () => {
-    env.ORCH_OUTPUT = 'short'
+describe("짧은 출력", () => {
+  test("지우면 REMOVED, 없으면 ABSENT 판정 줄이다", async () => {
+    env.ORCH_OUTPUT = "short"
     try {
       const r = await removeWorktree({})
       assert.equal(r.code, 0, r.out)
-      assert.match(r.stdout, new RegExp(`^REMOVED ${wt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'))
+      assert.match(r.stdout, new RegExp(`^REMOVED ${wt.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"))
       assert.ok(
         r.stdout
-          .split('\n')
+          .split("\n")
           .filter(Boolean)
           .every((l) => /^[A-Z]/.test(l)),
         r.stdout,
@@ -384,81 +384,81 @@ describe('짧은 출력', () => {
   })
 })
 
-describe('원격에 없는 커밋', () => {
-  test('원격에 같은 제목의 커밋이 있으면 rebase 된 것으로 보고 지운다', async () => {
-    writeFileSync(join(wt, 'a.txt'), 'a')
-    git('-C', wt, 'add', 'a.txt')
-    git('-C', wt, 'commit', '-q', '-m', 'fix(x): 같은 제목 (#1)')
+describe("원격에 없는 커밋", () => {
+  test("원격에 같은 제목의 커밋이 있으면 rebase 된 것으로 보고 지운다", async () => {
+    writeFileSync(join(wt, "a.txt"), "a")
+    git("-C", wt, "add", "a.txt")
+    git("-C", wt, "commit", "-q", "-m", "fix(x): 같은 제목 (#1)")
     // 원격의 다른 브랜치에 같은 제목으로 다른 해시의 커밋을 올린다
-    git('-C', repo, 'checkout', '-q', '-b', 'rebased', 'origin/main')
-    git('-C', repo, 'commit', '-q', '--allow-empty', '-m', 'fix(x): 같은 제목 (#1)')
-    git('-C', repo, 'push', '-q', 'origin', 'rebased')
+    git("-C", repo, "checkout", "-q", "-b", "rebased", "origin/main")
+    git("-C", repo, "commit", "-q", "--allow-empty", "-m", "fix(x): 같은 제목 (#1)")
+    git("-C", repo, "push", "-q", "origin", "rebased")
     const r = await removeWorktree({})
     assert.equal(r.code, 0, r.out)
     assert.equal(existsSync(wt), false)
   })
 
-  test('squash 머지는 제목이 달라 --merged-head 없이는 거부하고, 주면 지운다', async () => {
-    writeFileSync(join(wt, 'a.txt'), 'a')
-    git('-C', wt, 'add', 'a.txt')
-    git('-C', wt, 'commit', '-q', '-m', '작업 내용')
-    const head = git('-C', wt, 'rev-parse', 'HEAD')
+  test("squash 머지는 제목이 달라 --merged-head 없이는 거부하고, 주면 지운다", async () => {
+    writeFileSync(join(wt, "a.txt"), "a")
+    git("-C", wt, "add", "a.txt")
+    git("-C", wt, "commit", "-q", "-m", "작업 내용")
+    const head = git("-C", wt, "rev-parse", "HEAD")
     // 원격 main 에 같은 변경을 PR 제목으로 한 커밋으로 올린다
-    writeFileSync(join(repo, 'a.txt'), 'a')
-    git('-C', repo, 'add', 'a.txt')
-    git('-C', repo, 'commit', '-q', '-m', 'feat: PR 제목 (#2)')
-    git('-C', repo, 'push', '-q', 'origin', 'main')
+    writeFileSync(join(repo, "a.txt"), "a")
+    git("-C", repo, "add", "a.txt")
+    git("-C", repo, "commit", "-q", "-m", "feat: PR 제목 (#2)")
+    git("-C", repo, "push", "-q", "origin", "main")
     const refused = await removeWorktree({})
     assert.equal(refused.code, 1, refused.out)
     has(refused.out, `거부: ${wt} 에 원격에 없는 커밋 1 개`)
     assert.equal(existsSync(wt), true)
-    const removed = await removeWorktree({}, ['--merged-head', head])
+    const removed = await removeWorktree({}, ["--merged-head", head])
     assert.equal(removed.code, 0, removed.out)
     assert.equal(existsSync(wt), false)
   })
 
-  test('HEAD 가 --merged-head 의 조상이 아니면 거부한다', async () => {
-    const other = git('-C', repo, 'rev-parse', 'HEAD')
-    writeFileSync(join(wt, 'a.txt'), 'a')
-    git('-C', wt, 'add', 'a.txt')
-    git('-C', wt, 'commit', '-q', '-m', '작업 내용')
-    const r = await removeWorktree({}, ['--merged-head', other])
+  test("HEAD 가 --merged-head 의 조상이 아니면 거부한다", async () => {
+    const other = git("-C", repo, "rev-parse", "HEAD")
+    writeFileSync(join(wt, "a.txt"), "a")
+    git("-C", wt, "add", "a.txt")
+    git("-C", wt, "commit", "-q", "-m", "작업 내용")
+    const r = await removeWorktree({}, ["--merged-head", other])
     assert.equal(r.code, 1, r.out)
-    has(r.out, '조상도 아니다')
+    has(r.out, "조상도 아니다")
     assert.equal(existsSync(wt), true)
   })
 
-  test('커밋 안 된 변경이 있으면 거부한다', async () => {
-    writeFileSync(join(wt, 'a.txt'), 'a')
+  test("커밋 안 된 변경이 있으면 거부한다", async () => {
+    writeFileSync(join(wt, "a.txt"), "a")
     const r = await removeWorktree({})
     assert.equal(r.code, 1, r.out)
-    has(r.out, '커밋 안 된 변경')
+    has(r.out, "커밋 안 된 변경")
     assert.equal(existsSync(wt), true)
   })
 })
 
-describe('터미널 소유 상태', () => {
-  const owned = (state: string) => [{ agentTerminalHandle: 't', resource: { terminalHandle: 't', ownershipState: state } }]
+describe("터미널 소유 상태", () => {
+  const owned = (state: string) => [{ agentTerminalHandle: "t", resource: { terminalHandle: "t", ownershipState: state } }]
 
-  test('사용자 보유 터미널이 있으면 남긴다', async () => {
-    const r = await removeWorktree({ terminals: [{ handle: 't', worktreePath: wt }], workers: owned('user_owned') })
+  test("사용자 보유 터미널이 있으면 남긴다", async () => {
+    const r = await removeWorktree({ terminals: [{ handle: "t", worktreePath: wt }], workers: owned("user_owned") })
     assert.equal(r.code, 1, r.out)
     assert.equal(r.stdout, `남김: 사용자 보유 터미널 (${wt})\n`)
     assert.equal(existsSync(wt), true)
   })
 
-  test('소유 상태를 읽지 못하면 남긴다', async () => {
+  test("소유 상태를 읽지 못하면 남긴다", async () => {
     const r = await removeWorktree({ orcaFail: true })
     assert.equal(r.code, 1, r.out)
     has(r.out, `남김: 터미널 소유 상태 조회 실패 (${wt})`)
     assert.equal(existsSync(wt), true)
   })
 
-  test('기다리는 사이에 사용자가 넘겨받은 터미널은 삭제 직전 확인으로 남긴다', async () => {
+  test("기다리는 사이에 사용자가 넘겨받은 터미널은 삭제 직전 확인으로 남긴다", async () => {
     const r = await removeWorktree({
       procs: [proc(41, HOOK, { gone: 2 })],
-      terminals: [{ handle: 't', worktreePath: wt }],
-      workers: owned('owned'),
+      terminals: [{ handle: "t", worktreePath: wt }],
+      workers: owned("owned"),
       takeoverAt: 1,
     })
     assert.equal(r.code, 1, r.out)
@@ -467,215 +467,215 @@ describe('터미널 소유 상태', () => {
     assert.equal(existsSync(wt), true)
   })
 
-  test('owned 터미널만 있으면 지우고 --delete-branch 로 브랜치도 지운다', async () => {
-    const r = await removeWorktree({ terminals: [{ handle: 't', worktreePath: wt }], workers: owned('owned') }, ['--delete-branch'])
+  test("owned 터미널만 있으면 지우고 --delete-branch 로 브랜치도 지운다", async () => {
+    const r = await removeWorktree({ terminals: [{ handle: "t", worktreePath: wt }], workers: owned("owned") }, ["--delete-branch"])
     assert.equal(r.code, 0, r.out)
     has(r.out, `removed ${wt}`)
-    has(r.out, 'deleted branch feat')
+    has(r.out, "deleted branch feat")
     assert.equal(existsSync(wt), false)
-    assert.equal(memoryGit.run(['-C', repo, 'rev-parse', '--verify', '-q', 'refs/heads/feat']).code, 1)
+    assert.equal(memoryGit.run(["-C", repo, "rev-parse", "--verify", "-q", "refs/heads/feat"]).code, 1)
   })
-  test('브랜치에 열린 PR 이 있으면 워크트리만 지운다', async () => {
-    env.ORCH_OUTPUT = 'short'
-    const r = await removeWorktree({ prViews: { 7: { state: 'OPEN', headRefName: 'feat' } } }, ['--delete-branch'])
+  test("브랜치에 열린 PR 이 있으면 워크트리만 지운다", async () => {
+    env.ORCH_OUTPUT = "short"
+    const r = await removeWorktree({ prViews: { 7: { state: "OPEN", headRefName: "feat" } } }, ["--delete-branch"])
     assert.equal(r.code, 0, r.out)
     has(r.out, `REMOVED ${wt}`)
-    has(r.out, 'KEPT branch:feat PR 이 열려 있다')
+    has(r.out, "KEPT branch:feat PR 이 열려 있다")
     assert.equal(existsSync(wt), false)
-    git('-C', repo, 'rev-parse', '--verify', 'refs/heads/feat')
+    git("-C", repo, "rev-parse", "--verify", "refs/heads/feat")
   })
 
-  test('열린 PR 목록 조회가 실패하면 워크트리만 지운다', async () => {
-    env.ORCH_OUTPUT = 'short'
-    const r = await removeWorktree({ prListFailure: { kind: 'exit' } }, ['--delete-branch'])
+  test("열린 PR 목록 조회가 실패하면 워크트리만 지운다", async () => {
+    env.ORCH_OUTPUT = "short"
+    const r = await removeWorktree({ prListFailure: { kind: "exit" } }, ["--delete-branch"])
     assert.equal(r.code, 0, r.out)
     has(r.out, `REMOVED ${wt}`)
-    has(r.out, 'KEPT branch:feat PR 을 읽지 못했다')
-    git('-C', repo, 'rev-parse', '--verify', 'refs/heads/feat')
+    has(r.out, "KEPT branch:feat PR 을 읽지 못했다")
+    git("-C", repo, "rev-parse", "--verify", "refs/heads/feat")
   })
 })
 
-describe('detached 워크트리의 브랜치', () => {
+describe("detached 워크트리의 브랜치", () => {
   function branchExists(name: string): boolean {
-    return memoryGit.run(['-C', repo, 'rev-parse', '--verify', '-q', `refs/heads/${name}`]).code === 0
+    return memoryGit.run(["-C", repo, "rev-parse", "--verify", "-q", `refs/heads/${name}`]).code === 0
   }
 
   // 리뷰 worker 처럼 review/pr-7 브랜치로 만든 워크트리에서 PR head 를 detached 로 꺼낸다. PR head 는 원격의 다른 브랜치(topic)에도 있다
-  function detachToPrHead(branch = 'review/pr-7'): void {
-    git('-C', wt, 'branch', '-m', branch)
-    const other = join(tmp, 'other')
-    git('clone', '-q', git('-C', repo, 'remote', 'get-url', 'origin'), other)
-    git('-C', other, 'commit', '-q', '--allow-empty', '-m', 'pr head')
-    git('-C', other, 'push', '-q', 'origin', 'HEAD:refs/heads/topic')
-    git('-C', other, 'push', '-q', 'origin', 'HEAD:refs/pull/7/head')
-    git('-C', wt, 'fetch', '-q', 'origin')
-    git('-C', wt, 'fetch', '-q', 'origin', 'refs/pull/7/head')
-    git('-C', wt, 'checkout', '-q', '--detach', 'FETCH_HEAD')
+  function detachToPrHead(branch = "review/pr-7"): void {
+    git("-C", wt, "branch", "-m", branch)
+    const other = join(tmp, "other")
+    git("clone", "-q", git("-C", repo, "remote", "get-url", "origin"), other)
+    git("-C", other, "commit", "-q", "--allow-empty", "-m", "pr head")
+    git("-C", other, "push", "-q", "origin", "HEAD:refs/heads/topic")
+    git("-C", other, "push", "-q", "origin", "HEAD:refs/pull/7/head")
+    git("-C", wt, "fetch", "-q", "origin")
+    git("-C", wt, "fetch", "-q", "origin", "refs/pull/7/head")
+    git("-C", wt, "checkout", "-q", "--detach", "FETCH_HEAD")
   }
 
-  const merged = { prViews: { 7: { state: 'MERGED', headRefOid: 'x' } } }
+  const merged = { prViews: { 7: { state: "MERGED", headRefOid: "x" } } }
 
-  test('--delete-branch 는 PR 이 닫히고 리뷰가 끝났으면 detached 워크트리를 만든 리뷰 브랜치를 지운다', async () => {
+  test("--delete-branch 는 PR 이 닫히고 리뷰가 끝났으면 detached 워크트리를 만든 리뷰 브랜치를 지운다", async () => {
     detachToPrHead()
-    const r = await removeWorktree(merged, ['--delete-branch'])
+    const r = await removeWorktree(merged, ["--delete-branch"])
     assert.equal(r.code, 0, r.out)
-    has(r.out, 'deleted branch review/pr-7')
+    has(r.out, "deleted branch review/pr-7")
     assert.ok(
-      r.portCalls.some((line) => line.startsWith('pulls.viewJson 7 state,headRefOid ')),
-      `PR 7 의 상태를 포트로 읽는다:\n${r.portCalls.join('\n')}`,
+      r.portCalls.some((line) => line.startsWith("pulls.viewJson 7 state,headRefOid ")),
+      `PR 7 의 상태를 포트로 읽는다:\n${r.portCalls.join("\n")}`,
     )
-    assert.equal(branchExists('review/pr-7'), false)
+    assert.equal(branchExists("review/pr-7"), false)
   })
 
-  test('--delete-branch 가 없으면 detached 워크트리를 만든 브랜치를 남긴다', async () => {
+  test("--delete-branch 가 없으면 detached 워크트리를 만든 브랜치를 남긴다", async () => {
     detachToPrHead()
     const r = await removeWorktree(merged)
     assert.equal(r.code, 0, r.out)
-    lacks(r.out, 'deleted branch')
-    assert.equal(branchExists('review/pr-7'), true)
+    lacks(r.out, "deleted branch")
+    assert.equal(branchExists("review/pr-7"), true)
   })
 
-  test('PR 이 열려 있으면 리뷰 브랜치를 남긴다', async () => {
+  test("PR 이 열려 있으면 리뷰 브랜치를 남긴다", async () => {
     detachToPrHead()
-    const r = await removeWorktree({ prViews: { 7: { state: 'OPEN' } } }, ['--delete-branch'])
+    const r = await removeWorktree({ prViews: { 7: { state: "OPEN" } } }, ["--delete-branch"])
     assert.equal(r.code, 0, r.out)
     has(r.out, `removed ${wt}`)
-    has(r.out, '브랜치 남김 review/pr-7: PR 이 열려 있다')
-    assert.equal(branchExists('review/pr-7'), true)
+    has(r.out, "브랜치 남김 review/pr-7: PR 이 열려 있다")
+    assert.equal(branchExists("review/pr-7"), true)
   })
 
-  test('PR 을 읽지 못하면 리뷰 브랜치를 남긴다', async () => {
+  test("PR 을 읽지 못하면 리뷰 브랜치를 남긴다", async () => {
     detachToPrHead()
-    const r = await removeWorktree({}, ['--delete-branch'])
-    has(r.out, '브랜치 남김 review/pr-7: PR 을 읽지 못했다')
+    const r = await removeWorktree({}, ["--delete-branch"])
+    has(r.out, "브랜치 남김 review/pr-7: PR 을 읽지 못했다")
     assert.ok(
-      r.portCalls.some((line) => line.startsWith('pulls.viewJson 7 state,headRefOid ')),
-      r.portCalls.join('\n'),
+      r.portCalls.some((line) => line.startsWith("pulls.viewJson 7 state,headRefOid ")),
+      r.portCalls.join("\n"),
     )
-    assert.equal(branchExists('review/pr-7'), true)
+    assert.equal(branchExists("review/pr-7"), true)
   })
 
-  test('살아 있는 dispatch 가 그 PR 의 리뷰 지시서를 쓰면 리뷰 브랜치를 남긴다', async () => {
+  test("살아 있는 dispatch 가 그 PR 의 리뷰 지시서를 쓰면 리뷰 브랜치를 남긴다", async () => {
     detachToPrHead()
-    const spec = join(tmp, 'spec-review-pr-7-2.md')
-    writeFileSync(spec, '# 다시 리뷰\n')
-    const state = { ...merged, workers: [{ taskId: 'task_r', dispatchStatus: 'running', resource: { ownershipState: 'owned' } }], tasks: [{ id: 'task_r', status: 'running', spec: `지시서 ${spec}` }] }
-    const r = await removeWorktree(state, ['--delete-branch'])
-    has(r.out, '브랜치 남김 review/pr-7: 리뷰 dispatch 가 살아 있다')
-    assert.equal(branchExists('review/pr-7'), true)
+    const spec = join(tmp, "spec-review-pr-7-2.md")
+    writeFileSync(spec, "# 다시 리뷰\n")
+    const state = { ...merged, workers: [{ taskId: "task_r", dispatchStatus: "running", resource: { ownershipState: "owned" } }], tasks: [{ id: "task_r", status: "running", spec: `지시서 ${spec}` }] }
+    const r = await removeWorktree(state, ["--delete-branch"])
+    has(r.out, "브랜치 남김 review/pr-7: 리뷰 dispatch 가 살아 있다")
+    assert.equal(branchExists("review/pr-7"), true)
   })
 
-  test('살아 있는 지시서 목록을 읽지 못하면 리뷰 브랜치를 남긴다', async () => {
+  test("살아 있는 지시서 목록을 읽지 못하면 리뷰 브랜치를 남긴다", async () => {
     detachToPrHead()
-    const r = await removeWorktree({ ...merged, tasksFail: true }, ['--delete-branch'])
-    has(r.out, '브랜치 남김 review/pr-7: 살아 있는 지시서 목록을 읽지 못했다')
-    assert.equal(branchExists('review/pr-7'), true)
+    const r = await removeWorktree({ ...merged, tasksFail: true }, ["--delete-branch"])
+    has(r.out, "브랜치 남김 review/pr-7: 살아 있는 지시서 목록을 읽지 못했다")
+    assert.equal(branchExists("review/pr-7"), true)
   })
 
-  test('리뷰 브랜치 이름이 아니면 남긴다', async () => {
-    detachToPrHead('feat')
-    const r = await removeWorktree(merged, ['--delete-branch'])
-    has(r.out, '브랜치 남김 feat: 리뷰 브랜치 이름이 아니다')
-    assert.equal(branchExists('feat'), true)
+  test("리뷰 브랜치 이름이 아니면 남긴다", async () => {
+    detachToPrHead("feat")
+    const r = await removeWorktree(merged, ["--delete-branch"])
+    has(r.out, "브랜치 남김 feat: 리뷰 브랜치 이름이 아니다")
+    assert.equal(branchExists("feat"), true)
   })
 
-  test('리뷰 브랜치 이름이 아니어도 띄우기 기록의 지시서가 PR 전 검증 지시서면 끝난 검증의 브랜치를 지운다', async () => {
-    detachToPrHead('verify/impl')
-    const spec = join(tmp, 'spec-verify-impl.md')
-    writeFileSync(spec, '# 인수 검증\n\nworker 역할: 검증\n브랜치: `verify/impl`\n')
-    recordLaunch(repo, { dispatch: 'ctx_v', terminal: null, worktree: realpathSync(wt), run: null, spec })
-    const live = { workers: [{ taskId: 'task_v', dispatchStatus: 'running', resource: { ownershipState: 'owned' } }], tasks: [{ id: 'task_v', status: 'running', spec: `지시서 ${spec}` }] }
-    const kept = await removeWorktree(live, ['--delete-branch'])
-    has(kept.out, '브랜치 남김 verify/impl: 검증 dispatch 가 살아 있다')
-    assert.equal(branchExists('verify/impl'), true)
+  test("리뷰 브랜치 이름이 아니어도 띄우기 기록의 지시서가 PR 전 검증 지시서면 끝난 검증의 브랜치를 지운다", async () => {
+    detachToPrHead("verify/impl")
+    const spec = join(tmp, "spec-verify-impl.md")
+    writeFileSync(spec, "# 인수 검증\n\nworker 역할: 검증\n브랜치: `verify/impl`\n")
+    recordLaunch(repo, { dispatch: "ctx_v", terminal: null, worktree: realpathSync(wt), run: null, spec })
+    const live = { workers: [{ taskId: "task_v", dispatchStatus: "running", resource: { ownershipState: "owned" } }], tasks: [{ id: "task_v", status: "running", spec: `지시서 ${spec}` }] }
+    const kept = await removeWorktree(live, ["--delete-branch"])
+    has(kept.out, "브랜치 남김 verify/impl: 검증 dispatch 가 살아 있다")
+    assert.equal(branchExists("verify/impl"), true)
   })
 
-  test('끝난 PR 전 검증의 브랜치는 upstream 과 원격에 없는 커밋이 없으면 지운다', async () => {
-    detachToPrHead('verify/impl')
+  test("끝난 PR 전 검증의 브랜치는 upstream 과 원격에 없는 커밋이 없으면 지운다", async () => {
+    detachToPrHead("verify/impl")
     // make-worktree 는 --no-track 으로 만든다. 이 픽스처의 브랜치는 origin/main 을 따라가므로 그 상태로 맞춘다
-    git('-C', repo, 'branch', '--unset-upstream', 'verify/impl')
-    const spec = join(tmp, 'spec-verify-impl.md')
-    writeFileSync(spec, '# 인수 검증\n\nworker 역할: 검증\n브랜치: `verify/impl`\n')
-    recordLaunch(repo, { dispatch: 'ctx_v', terminal: null, worktree: realpathSync(wt), run: null, spec })
-    const r = await removeWorktree({}, ['--delete-branch'])
+    git("-C", repo, "branch", "--unset-upstream", "verify/impl")
+    const spec = join(tmp, "spec-verify-impl.md")
+    writeFileSync(spec, "# 인수 검증\n\nworker 역할: 검증\n브랜치: `verify/impl`\n")
+    recordLaunch(repo, { dispatch: "ctx_v", terminal: null, worktree: realpathSync(wt), run: null, spec })
+    const r = await removeWorktree({}, ["--delete-branch"])
     assert.equal(r.code, 0, r.out)
-    has(r.out, 'deleted branch verify/impl')
-    assert.equal(branchExists('verify/impl'), false)
+    has(r.out, "deleted branch verify/impl")
+    assert.equal(branchExists("verify/impl"), false)
   })
 
-  test('그 브랜치에 원격에 없는 커밋이 있으면 남기고 이유를 낸다', async () => {
-    git('-C', wt, 'commit', '-q', '--allow-empty', '-m', 'local only')
+  test("그 브랜치에 원격에 없는 커밋이 있으면 남기고 이유를 낸다", async () => {
+    git("-C", wt, "commit", "-q", "--allow-empty", "-m", "local only")
     detachToPrHead()
-    const r = await removeWorktree(merged, ['--delete-branch'])
+    const r = await removeWorktree(merged, ["--delete-branch"])
     assert.equal(r.code, 0, r.out)
     has(r.out, `removed ${wt}`)
-    has(r.out, '브랜치 남김 review/pr-7: 원격에 없는 커밋 1 개')
-    assert.equal(branchExists('review/pr-7'), true)
+    has(r.out, "브랜치 남김 review/pr-7: 원격에 없는 커밋 1 개")
+    assert.equal(branchExists("review/pr-7"), true)
   })
 
-  test('처음부터 detached 로 만든 워크트리는 지울 브랜치가 없다', async () => {
-    git('-C', repo, 'worktree', 'remove', wt)
-    git('-C', repo, 'worktree', 'add', '-q', '--detach', wt, 'origin/main')
-    const r = await removeWorktree(merged, ['--delete-branch'])
+  test("처음부터 detached 로 만든 워크트리는 지울 브랜치가 없다", async () => {
+    git("-C", repo, "worktree", "remove", wt)
+    git("-C", repo, "worktree", "add", "-q", "--detach", wt, "origin/main")
+    const r = await removeWorktree(merged, ["--delete-branch"])
     assert.equal(r.code, 0, r.out)
-    lacks(r.out, 'deleted branch')
-    lacks(r.out, '브랜치 남김')
+    lacks(r.out, "deleted branch")
+    lacks(r.out, "브랜치 남김")
   })
 })
 
-describe('Docker 자원', () => {
+describe("Docker 자원", () => {
   function box(id: string, dir: string) {
-    return { Id: id, Name: `/${id}`, Image: 'sha256:x', State: { Running: true }, Config: { Labels: { 'com.docker.compose.project.working_dir': dir } } }
+    return { Id: id, Name: `/${id}`, Image: "sha256:x", State: { Running: true }, Config: { Labels: { "com.docker.compose.project.working_dir": dir } } }
   }
   function dockerCalls(): string[] {
-    return (JSON.parse(readFileSync(stateFile, 'utf8')) as { dockerCalls?: string[] }).dockerCalls ?? []
+    return (JSON.parse(readFileSync(stateFile, "utf8")) as { dockerCalls?: string[] }).dockerCalls ?? []
   }
 
-  test('워크트리를 지운 뒤 그 아래에서 띄운 compose 컨테이너만 지운다', async () => {
-    const r = await removeWorktree({ docker: { containers: [box('mine', join(wt, 'infra')), box('other', join(tmp, 'company'))] } })
+  test("워크트리를 지운 뒤 그 아래에서 띄운 compose 컨테이너만 지운다", async () => {
+    const r = await removeWorktree({ docker: { containers: [box("mine", join(wt, "infra")), box("other", join(tmp, "company"))] } })
     assert.equal(r.code, 0, r.out)
     has(r.out, `removed ${wt}`)
-    has(r.out, 'Docker 컨테이너 삭제 mine (mine)')
+    has(r.out, "Docker 컨테이너 삭제 mine (mine)")
     const calls = dockerCalls()
-    assert.ok(calls.includes('rm -f -v mine'), calls.join('\n'))
-    assert.ok(!calls.some((c) => c.startsWith('rm') && c.includes('other')), calls.join('\n'))
+    assert.ok(calls.includes("rm -f -v mine"), calls.join("\n"))
+    assert.ok(!calls.some((c) => c.startsWith("rm") && c.includes("other")), calls.join("\n"))
   })
 
-  test('REQ3: 워크트리를 지운 뒤 그 워크트리를 쓰던 끝난 dispatch 의 라벨 컨테이너만 회수한다', async () => {
+  test("REQ3: 워크트리를 지운 뒤 그 워크트리를 쓰던 끝난 dispatch 의 라벨 컨테이너만 회수한다", async () => {
     const labeled = (id: string, dispatch: string) => ({
       Id: id,
       Name: `/${id}`,
-      Image: 'sha256:x',
+      Image: "sha256:x",
       State: { Running: false },
-      Config: { Labels: { 'orch.dispatch': dispatch, 'orch.created': dispatch } },
+      Config: { Labels: { "orch.dispatch": dispatch, "orch.created": dispatch } },
     })
-    const machine = join(tmp, 'machine')
-    mkdirSync(join(machine, 'docker-created'), { recursive: true })
-    const index = { dispatch: 'done-9', repo: realpathSync(repo), worktree: realpathSync(wt), daemon: 'daemon-1', resources: { containers: [], images: [], volumes: [] } }
-    writeFileSync(join(machine, 'docker-created', 'done-9.json'), JSON.stringify(index))
-    const r = await removeWorktree({ docker: { containers: [labeled('mine-job', 'done-9'), labeled('other-job', 'other-dispatch')] } }, [], {
-      env: { ORCH_MACHINE_CONFIG: join(machine, 'config.json') },
+    const machine = join(tmp, "machine")
+    mkdirSync(join(machine, "docker-created"), { recursive: true })
+    const index = { dispatch: "done-9", repo: realpathSync(repo), worktree: realpathSync(wt), daemon: "daemon-1", resources: { containers: [], images: [], volumes: [] } }
+    writeFileSync(join(machine, "docker-created", "done-9.json"), JSON.stringify(index))
+    const r = await removeWorktree({ docker: { containers: [labeled("mine-job", "done-9"), labeled("other-job", "other-dispatch")] } }, [], {
+      env: { ORCH_MACHINE_CONFIG: join(machine, "config.json") },
     })
     assert.equal(r.code, 0, r.out)
-    has(r.out, 'Docker 컨테이너 삭제 mine-job (mine-job): docker 래퍼가 dispatch done-9 에서 만들었다')
+    has(r.out, "Docker 컨테이너 삭제 mine-job (mine-job): docker 래퍼가 dispatch done-9 에서 만들었다")
     const calls = dockerCalls()
-    assert.ok(calls.includes('rm -f -v mine-job'), calls.join('\n'))
-    assert.ok(!calls.some((c) => c.startsWith('rm') && c.includes('other-job')), calls.join('\n'))
+    assert.ok(calls.includes("rm -f -v mine-job"), calls.join("\n"))
+    assert.ok(!calls.some((c) => c.startsWith("rm") && c.includes("other-job")), calls.join("\n"))
   })
 
-  test('Docker 데몬이 꺼져 있으면 경고 한 줄을 내고 0 이다', async () => {
+  test("Docker 데몬이 꺼져 있으면 경고 한 줄을 내고 0 이다", async () => {
     const r = await removeWorktree({ dockerDown: true })
     assert.equal(r.code, 0, r.out)
-    has(r.out, 'Docker 정리 건너뜀: 데몬에 연결할 수 없어 컨테이너 0개로 본다')
+    has(r.out, "Docker 정리 건너뜀: 데몬에 연결할 수 없어 컨테이너 0개로 본다")
     assert.equal(existsSync(wt), false)
   })
 
-  test('거부하면 docker 를 부르지 않는다', async () => {
-    writeFileSync(join(wt, 'dirty.txt'), 'x')
-    const r = await removeWorktree({ docker: { containers: [box('mine', wt)] } })
+  test("거부하면 docker 를 부르지 않는다", async () => {
+    writeFileSync(join(wt, "dirty.txt"), "x")
+    const r = await removeWorktree({ docker: { containers: [box("mine", wt)] } })
     assert.equal(r.code, 1, r.out)
     assert.deepEqual(dockerCalls(), [])
   })
 })
 
-describe('옛 경로', () => {})
+describe("옛 경로", () => {})

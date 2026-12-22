@@ -25,10 +25,10 @@
 // accept 는 기록 커밋 뒤의 예외(base 만 합친 merge, 계획 폴더 삭제, 규칙의 paths 밖만 바꾼 커밋.
 //   lib/pr/feature-evidence.ts 의 acceptsVerifiedCommit)를 받는다.
 
-import { readKeys } from './config-zone.ts'
-import type { Config } from './config.ts'
-import { MODULE_MARK } from './config-keys.ts'
-import type { IntegrationRule } from './config-keys.ts'
+import { readKeys } from "./config-zone.ts"
+import type { Config } from "./config.ts"
+import { MODULE_MARK } from "./config-keys.ts"
+import type { IntegrationRule } from "./config-keys.ts"
 
 // 규칙의 꼴과 판정은 키 정의 표(config-keys.ts 의 QUEUE.integration_tests)가 갖는다
 export { MODULE_MARK }
@@ -37,7 +37,7 @@ export type IntegrationNeed = { module: string; command: string }
 
 // 규칙 목록. 꼴이 틀리면 ConfigError 다
 export function integrationRules(config: Config): IntegrationRule[] {
-  return readKeys(config, 'queue', ['integration_tests']).integration_tests ?? []
+  return readKeys(config, "queue", ["integration_tests"]).integration_tests ?? []
 }
 
 // 바뀐 파일이 맞는 (모듈, 명령). 모듈 이름 순서이고 겹치지 않는다
@@ -58,12 +58,12 @@ export function integrationNeeds(files: readonly string[], rules: readonly Integ
 
 // 코드 블록(``` 나 ~~~)과 HTML 주석 밖의 줄. 닫는 줄은 여는 줄과 같은 글자로 그 길이 이상이고 뒤에 글이 없어야 한다(CommonMark)
 function plainLines(body: string): string[] {
-  let fence = ''
-  const text = body.replace(/<!--[\s\S]*?(?:-->|$)/g, (comment) => comment.replace(/[^\r\n]/g, ''))
+  let fence = ""
+  const text = body.replace(/<!--[\s\S]*?(?:-->|$)/g, (comment) => comment.replace(/[^\r\n]/g, ""))
   return text.split(/\r\n|\n|\r/).filter((line) => {
     if (fence) {
       const close = /^\s*(`{3,}|~{3,})\s*$/.exec(line)?.[1]
-      if (close && close[0] === fence[0] && close.length >= fence.length) fence = ''
+      if (close && close[0] === fence[0] && close.length >= fence.length) fence = ""
       return false
     }
     const open = /^\s*(`{3,}|~{3,})/.exec(line)?.[1]
@@ -82,7 +82,7 @@ function verificationLines(lines: string[]): { line: string; inside: boolean }[]
     const heading = /^(#{1,6})\s+(.*)$/.exec(line)
     if (heading) {
       if (level && heading[1].length <= level) level = 0
-      if (!level && heading[2].replace(/[*_]/g, '').trim().startsWith('검증')) {
+      if (!level && heading[2].replace(/[*_]/g, "").trim().startsWith("검증")) {
         level = heading[1].length
       }
     }
@@ -96,7 +96,7 @@ const LIST = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[ xX]\]\s+)?/
 const cell = (text: string): string =>
   text
     .trim()
-    .replace(/^`+|`+$/g, '')
+    .replace(/^`+|`+$/g, "")
     .trim()
 
 // 본문의 생략 줄, 검증 절의 통과 기록, 검증 절에서 통과 접두만 맞고 꼴이 틀린 줄

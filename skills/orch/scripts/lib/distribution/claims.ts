@@ -10,12 +10,12 @@
 //   넘기는 중에는 받는 맥의 맡음(인계 번호가 있으면 같아야 한다)만 유효하다. 그 밖의 맡음은 진 맡음(lost)이다.
 // GitHub 호출은 lib/github/gh.ts 의 gh 를 캐시 없이 쓴다. GH 환경 변수로 대역 실행 파일을 준다.
 
-import { writeBoard } from '../board/board-file.ts'
-import { github } from '../github/port.ts'
-import type { GhFailure, Got } from '../github/port.ts'
-import { loadMachinePolicy, type SelfMac } from './multi-mac-policy.ts'
+import { writeBoard } from "../board/board-file.ts"
+import { github } from "../github/port.ts"
+import type { GhFailure, Got } from "../github/port.ts"
+import { loadMachinePolicy, type SelfMac } from "./multi-mac-policy.ts"
 
-export type ClaimKind = 'claim' | 'release' | 'handoff'
+export type ClaimKind = "claim" | "release" | "handoff"
 export type Marker = { kind: ClaimKind; mac: string; name?: string; to?: string; toName?: string; handoff?: string; yield?: boolean }
 export type Side = { login: string; mac: string; name: string }
 export type IssueComment = { id: number; login: string; body: string }
@@ -24,11 +24,11 @@ export type ClaimState = { holder: Side | null; holderComment: number | null; pe
 export type IssueRef = { repo: string; number: number; url: string }
 
 const MARK = /^<!-- orch-claim v1 (\{.*?\}) -->/
-const KINDS: readonly string[] = ['claim', 'release', 'handoff']
-const WRITE: readonly string[] = ['admin', 'maintain', 'write']
+const KINDS: readonly string[] = ["claim", "release", "handoff"]
+const WRITE: readonly string[] = ["admin", "maintain", "write"]
 
 export function parseIssueUrl(url: unknown): IssueRef | null {
-  if (typeof url !== 'string') return null
+  if (typeof url !== "string") return null
   const m = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/([1-9]\d*)$/.exec(url.trim())
   return m ? { repo: m[1], number: Number(m[2]), url: url.trim() } : null
 }
@@ -42,29 +42,29 @@ export function parseMarker(body: string): Marker | null {
   } catch {
     return null
   }
-  if (typeof data !== 'object' || data === null) return null
+  if (typeof data !== "object" || data === null) return null
   const v = data as Record<string, unknown>
-  const text = (x: unknown) => typeof x === 'string' && x.trim() !== ''
+  const text = (x: unknown) => typeof x === "string" && x.trim() !== ""
   if (!KINDS.includes(v.kind as string) || !text(v.mac)) return null
-  if (v.kind === 'handoff' && (!text(v.to) || !text(v.handoff))) return null
+  if (v.kind === "handoff" && (!text(v.to) || !text(v.handoff))) return null
   return v as Marker
 }
 
-const sideText = (side: Pick<Side, 'login' | 'name'>) => `${side.login} / ${side.name}`
+const sideText = (side: Pick<Side, "login" | "name">) => `${side.login} / ${side.name}`
 
 export function claimBody(marker: Marker, login: string): string {
   const name = marker.name ?? marker.mac
   const line =
-    marker.kind === 'claim'
-      ? `**맡음** ${sideText({ login, name })}${marker.handoff ? ` (인계 ${marker.handoff})` : ''}`
-      : marker.kind === 'release'
+    marker.kind === "claim"
+      ? `**맡음** ${sideText({ login, name })}${marker.handoff ? ` (인계 ${marker.handoff})` : ""}`
+      : marker.kind === "release"
         ? `**놓음** ${sideText({ login, name })}`
         : `**넘김** ${sideText({ login, name })} → ${marker.toName ?? marker.to} (인계 ${marker.handoff})`
-  const tail = marker.yield ? '\n\n먼저 맡은 쪽이 있어 양보한다. 이 댓글은 맡음으로 세지 않는다.' : ''
+  const tail = marker.yield ? "\n\n먼저 맡은 쪽이 있어 양보한다. 이 댓글은 맡음으로 세지 않는다." : ""
   return `<!-- orch-claim v1 ${JSON.stringify(marker)} -->\n${line}${tail}`
 }
 
-export const sameSide = (a: Pick<Side, 'login' | 'mac'> | null, b: Pick<Side, 'login' | 'mac'> | null): boolean => Boolean(a && b && a.login.toLowerCase() === b.login.toLowerCase() && a.mac === b.mac)
+export const sameSide = (a: Pick<Side, "login" | "mac"> | null, b: Pick<Side, "login" | "mac"> | null): boolean => Boolean(a && b && a.login.toLowerCase() === b.login.toLowerCase() && a.mac === b.mac)
 
 export function judgeClaims(comments: IssueComment[], canWrite: (login: string) => boolean): ClaimState {
   const state: ClaimState = { holder: null, holderComment: null, pending: null, lost: [] }
@@ -72,7 +72,7 @@ export function judgeClaims(comments: IssueComment[], canWrite: (login: string) 
     const marker = parseMarker(c.body)
     if (!marker || marker.yield || !canWrite(c.login)) continue
     const side: Side = { login: c.login, mac: marker.mac, name: marker.name ?? marker.mac }
-    if (marker.kind === 'claim') {
+    if (marker.kind === "claim") {
       if (state.pending) {
         if (marker.mac === state.pending.to && (!marker.handoff || marker.handoff === state.pending.handoff)) {
           state.holder = side
@@ -83,7 +83,7 @@ export function judgeClaims(comments: IssueComment[], canWrite: (login: string) 
         state.holder = side
         state.holderComment = c.id
       } else if (!sameSide(state.holder, side)) state.lost.push({ comment: c.id, side })
-    } else if (marker.kind === 'release') {
+    } else if (marker.kind === "release") {
       if (sameSide(state.holder, side) && !state.pending) {
         state.holder = null
         state.holderComment = null
@@ -96,10 +96,10 @@ export function judgeClaims(comments: IssueComment[], canWrite: (login: string) 
 }
 
 // 보드 claim 칸과 명령 출력에 쓰는 표시 글
-export function claimText(state: Pick<ClaimState, 'holder' | 'pending'>): string {
+export function claimText(state: Pick<ClaimState, "holder" | "pending">): string {
   if (state.pending) return `넘기는 중: ${state.pending.from.name} → ${state.pending.toName}`
   if (state.holder) return `맡음: ${sideText(state.holder)}`
-  return '맡은 쪽 없음'
+  return "맡은 쪽 없음"
 }
 
 // ---- GitHub ----
@@ -112,48 +112,48 @@ const read = (cwd: string) => ({ cwd, cache: false, timeoutMs: 30_000 }) as cons
 // 실패면 ClaimError 다. 글의 명령줄은 댓글 본문(body= 값)을 뺀 gh 인자다
 function need<T>(got: Got<T>): T {
   if (got.ok) return got.value
-  throw new ClaimError(`${withoutBody(got.failure.command)} 가 실패했다: ${(got.failure.stderr || got.failure.stdout).trim().split('\n')[0]}`)
+  throw new ClaimError(`${withoutBody(got.failure.command)} 가 실패했다: ${(got.failure.stderr || got.failure.stdout).trim().split("\n")[0]}`)
 }
 
 // 맡음의 gh 인자에서 body= 값을 뺀다. 본문은 늘 --jq 앞에 온다
 function withoutBody(command: string): string {
-  return command.replace(/ body=[\s\S]*?(?= --jq |$)/u, '')
+  return command.replace(/ body=[\s\S]*?(?= --jq |$)/u, "")
 }
 
 // 옛 호출부의 실패 글과 같은 첫 줄
-const failLine = (f: GhFailure): string => (f.stderr || f.stdout).trim().split('\n')[0]
+const failLine = (f: GhFailure): string => (f.stderr || f.stdout).trim().split("\n")[0]
 
 export type ClaimContext = { cwd: string; issue: IssueRef; self: SelfMac; login: string }
 
 export function currentLogin(cwd: string): string {
   const login = need(github().repos.currentUser(undefined, read(cwd))).trim()
-  if (!login) throw new ClaimError('gh 로그인 계정을 읽지 못했다')
+  if (!login) throw new ClaimError("gh 로그인 계정을 읽지 못했다")
   return login
 }
 
 export function selfMac(): SelfMac {
   const policy = loadMachinePolicy()
   if (!policy.ok) throw new ClaimError(`${policy.error}. 맡음과 인계는 머신 정책의 self 칸이 필요하다(skills/orch/references/instance-distribution.md)`)
-  if (!policy.value.self) throw new ClaimError('머신 정책에 self 칸(이 인스턴스의 id, name)이 없다. skills/orch/references/instance-distribution.md 「설정」 을 따라 더한다')
+  if (!policy.value.self) throw new ClaimError("머신 정책에 self 칸(이 인스턴스의 id, name)이 없다. skills/orch/references/instance-distribution.md 「설정」 을 따라 더한다")
   return policy.value.self
 }
 
 export function claimContext(cwd: string, issueUrl: unknown): ClaimContext {
   const issue = parseIssueUrl(issueUrl)
-  if (!issue) throw new ClaimError(`보드 항목에 이슈 링크가 없거나 꼴이 틀렸다: ${String(issueUrl ?? '없음')}`)
+  if (!issue) throw new ClaimError(`보드 항목에 이슈 링크가 없거나 꼴이 틀렸다: ${String(issueUrl ?? "없음")}`)
   return { cwd, issue, self: selfMac(), login: currentLogin(cwd) }
 }
 
-export function readComments(ctx: Pick<ClaimContext, 'cwd' | 'issue'>): IssueComment[] {
+export function readComments(ctx: Pick<ClaimContext, "cwd" | "issue">): IssueComment[] {
   const got = github().issues.comments(ctx.issue.repo, ctx.issue.number, read(ctx.cwd))
   // 옛 호출부는 꼴이 틀린 줄에서 JSON.parse 의 예외를 그대로 던졌다
-  if (!got.ok && got.failure.kind === 'parse') throw got.failure.error
+  if (!got.ok && got.failure.kind === "parse") throw got.failure.error
   return need(got)
 }
 
 // 작성자마다 한 번만 묻는다. 협업자가 아니라는 응답(404)과 읽기 권한은 세지 않는다.
 // 그 밖의 조회 실패(네트워크, 요청 한도)는 판정을 멈춘다. 지금 맡은 쪽을 없는 것으로 잘못 보면 두 쪽이 함께 맡았다고 믿게 된다
-export function permissionReader(ctx: Pick<ClaimContext, 'cwd' | 'issue'>): (login: string) => boolean {
+export function permissionReader(ctx: Pick<ClaimContext, "cwd" | "issue">): (login: string) => boolean {
   const known = new Map<string, boolean>()
   return (login) => {
     if (!known.has(login)) {
@@ -167,14 +167,14 @@ export function permissionReader(ctx: Pick<ClaimContext, 'cwd' | 'issue'>): (log
   }
 }
 
-export function readClaims(ctx: Pick<ClaimContext, 'cwd' | 'issue'>): { state: ClaimState; comments: IssueComment[] } {
+export function readClaims(ctx: Pick<ClaimContext, "cwd" | "issue">): { state: ClaimState; comments: IssueComment[] } {
   const comments = readComments(ctx)
   return { state: judgeClaims(comments, permissionReader(ctx)), comments }
 }
 
 function post(ctx: ClaimContext, marker: Marker): number {
   const id = Number(need(github().issues.comment(ctx.issue.repo, ctx.issue.number, claimBody(marker, ctx.login), read(ctx.cwd))).trim())
-  if (!Number.isSafeInteger(id)) throw new ClaimError('댓글을 달았지만 댓글 id 를 읽지 못했다')
+  if (!Number.isSafeInteger(id)) throw new ClaimError("댓글을 달았지만 댓글 id 를 읽지 못했다")
   return id
 }
 
@@ -191,12 +191,12 @@ export type ClaimResult = { ok: true; state: ClaimState; posted: boolean; note?:
 export function claimIssue(ctx: ClaimContext, handoff?: string): ClaimResult {
   const self = me(ctx)
   const before = readClaims(ctx).state
-  if (sameSide(before.holder, self) && !before.pending) return { ok: true, state: before, posted: false, note: '이미 맡았다' }
+  if (sameSide(before.holder, self) && !before.pending) return { ok: true, state: before, posted: false, note: "이미 맡았다" }
   if (before.pending) {
     if (before.pending.to !== ctx.self.id) return { ok: false, state: before, reason: `${claimText(before)}. 받는 쪽만 맡을 수 있다` }
     if (handoff && before.pending.handoff !== handoff) return { ok: false, state: before, reason: `넘기는 중인 인계 번호가 ${before.pending.handoff} 라 ${handoff} 로 맡지 않는다` }
   } else if (before.holder) return { ok: false, state: before, reason: `이미 맡은 쪽이 있다(${claimText(before)})` }
-  const marker: Marker = { kind: 'claim', mac: ctx.self.id, name: ctx.self.name, ...(handoff ? { handoff } : {}) }
+  const marker: Marker = { kind: "claim", mac: ctx.self.id, name: ctx.self.name, ...(handoff ? { handoff } : {}) }
   const comment = post(ctx, marker)
   const after = readClaims(ctx).state
   if (sameSide(after.holder, self) && !after.pending) {
@@ -211,7 +211,7 @@ export function releaseIssue(ctx: ClaimContext): ClaimResult {
   const state = readClaims(ctx).state
   if (state.pending) return { ok: false, state, reason: `${claimText(state)}. 넘기는 중에는 놓지 않는다` }
   if (!sameSide(state.holder, me(ctx))) return { ok: false, state, reason: `이 맥이 맡은 이슈가 아니다(${claimText(state)})` }
-  post(ctx, { kind: 'release', mac: ctx.self.id, name: ctx.self.name })
+  post(ctx, { kind: "release", mac: ctx.self.id, name: ctx.self.name })
   assignee(ctx, false)
   return { ok: true, state: readClaims(ctx).state, posted: true }
 }
@@ -220,16 +220,16 @@ export function releaseIssue(ctx: ClaimContext): ClaimResult {
 export function handOverIssue(ctx: ClaimContext, to: { id: string; name: string }, handoff: string): ClaimResult {
   const state = readClaims(ctx).state
   if (state.pending) {
-    if (sameSide(state.pending.from, me(ctx)) && state.pending.handoff === handoff && state.pending.to === to.id) return { ok: true, state, posted: false, note: '같은 인계의 넘김 댓글이 이미 있다' }
+    if (sameSide(state.pending.from, me(ctx)) && state.pending.handoff === handoff && state.pending.to === to.id) return { ok: true, state, posted: false, note: "같은 인계의 넘김 댓글이 이미 있다" }
     return { ok: false, state, reason: claimText(state) }
   }
   if (!sameSide(state.holder, me(ctx))) return { ok: false, state, reason: `이 맥이 맡은 이슈가 아니다(${claimText(state)})` }
-  post(ctx, { kind: 'handoff', mac: ctx.self.id, name: ctx.self.name, to: to.id, toName: to.name, handoff })
+  post(ctx, { kind: "handoff", mac: ctx.self.id, name: ctx.self.name, to: to.id, toName: to.name, handoff })
   return { ok: true, state: readClaims(ctx).state, posted: true }
 }
 
 export function issueTitle(cwd: string, issue: IssueRef): string {
-  return String(need(github().issues.view(issue.repo, issue.number, read(cwd), 'title'))).trim()
+  return String(need(github().issues.view(issue.repo, issue.number, read(cwd), "title"))).trim()
 }
 
 // ---- worker 시작 전 확인 ----
@@ -238,14 +238,14 @@ export type StartVerdict = ({ ok: true; skipped?: string } | { ok: false; reason
 
 // 이슈를 연결한 항목은 이 맥이 맡았고 넘기는 중이 아닐 때만 시작한다. activeHandoff 는 끝나지 않은 이 항목의 인계 기록이다
 export function startCheck(cwd: string, item: Record<string, unknown> | undefined, activeHandoff: string | null = null): StartVerdict {
-  if (!item || item.issue === undefined || item.issue === '') return { ok: true, skipped: '이슈를 연결하지 않은 항목이다' }
+  if (!item || item.issue === undefined || item.issue === "") return { ok: true, skipped: "이슈를 연결하지 않은 항목이다" }
   const id = String(item.id)
   if (activeHandoff) return { ok: false, reason: `${id} 는 맥 사이 인계(${activeHandoff})가 끝나지 않아 새 작업을 보류한다. orch board handoff --sync 로 이어 간다` }
   try {
     const ctx = claimContext(cwd, item.issue)
     const { state } = readClaims(ctx)
     if (sameSide(state.holder, me(ctx)) && !state.pending) return { ok: true, state }
-    const next = state.pending || state.holder ? '맡은 쪽과 정한 뒤 다시 띄운다' : `orch board claim ${id} 로 맡겠다고 알린 뒤 다시 띄운다`
+    const next = state.pending || state.holder ? "맡은 쪽과 정한 뒤 다시 띄운다" : `orch board claim ${id} 로 맡겠다고 알린 뒤 다시 띄운다`
     return { ok: false, state, reason: `${id} 의 이슈 ${ctx.issue.url} 를 이 맥(${ctx.self.name})이 맡지 않았다(${claimText(state)}). ${next}` }
   } catch (e) {
     return { ok: false, reason: `${id} 의 맡음을 확인하지 못해 시작하지 않는다: ${(e as Error).message}` }
@@ -255,11 +255,11 @@ export function startCheck(cwd: string, item: Record<string, unknown> | undefine
 // ---- 보드 표시 ----
 
 // 보드의 claim 칸을 판정 글로 맞춘다. 보드 값이 있었고 달랐으면 CLAIM-DIFF 줄을 돌려준다
-export function syncClaim(board: string, id: string, item: Record<string, unknown>, state: Pick<ClaimState, 'holder' | 'pending'>): string[] {
+export function syncClaim(board: string, id: string, item: Record<string, unknown>, state: Pick<ClaimState, "holder" | "pending">): string[] {
   const text = claimText(state)
-  const old = typeof item.claim === 'string' ? item.claim : ''
+  const old = typeof item.claim === "string" ? item.claim : ""
   if (old === text) return []
-  const done = writeBoard(board, [{ kind: 'set', id, fields: { claim: text } }])
+  const done = writeBoard(board, [{ kind: "set", id, fields: { claim: text } }])
   if (done.code !== 0) throw new ClaimError(`보드 표시를 고치지 못했다: ${done.stderr.trim()}`)
   return old ? [`CLAIM-DIFF ${id} 보드 "${old}" → 이슈 "${text}"`] : []
 }

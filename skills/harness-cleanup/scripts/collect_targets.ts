@@ -11,19 +11,19 @@
 //        범위에 Markdown 은 없고 스크립트만 있으면 그 수를 표준 오류로 알린다
 // 1 은 내지 않는다. 판정은 출력의 대상 파일 수로 한다.
 
-import { readdirSync } from 'node:fs'
-import { isMain, ljust, readTextReplace, rjust, spawn, write } from './io.ts'
-import { pyPathCompare, pySplitLines } from './kit/py.ts'
-import { isDir, isRelativeTo, isSymlink, pjoin, pyPath, pyResolve, relativeTo, exists } from './pylike.ts'
-import { countScripts, iterTargets, resolveScope, takeScope, ValueError } from './target_files.ts'
+import { readdirSync } from "node:fs"
+import { isMain, ljust, readTextReplace, rjust, spawn, write } from "./io.ts"
+import { pyPathCompare, pySplitLines } from "./kit/py.ts"
+import { isDir, isRelativeTo, isSymlink, pjoin, pyPath, pyResolve, relativeTo, exists } from "./pylike.ts"
+import { countScripts, iterTargets, resolveScope, takeScope, ValueError } from "./target_files.ts"
 
 // plugins/*/skills 를 이름순으로 찾는다. pathlib 의 glob 처럼 숨은 폴더 이름도 `*` 에 든다
 function pluginSkillRoots(root: string): string[] {
-  const plugins = pjoin(root, 'plugins')
+  const plugins = pjoin(root, "plugins")
   if (!isDir(plugins)) return []
   return readdirSync(plugins)
     .filter((name) => isDir(pjoin(plugins, name)))
-    .map((name) => pjoin(plugins, name, 'skills'))
+    .map((name) => pjoin(plugins, name, "skills"))
     .filter((path) => exists(path))
     .sort(pyPathCompare)
 }
@@ -32,7 +32,7 @@ function pluginSkillRoots(root: string): string[] {
 // `__pycache__` 와 `.omc` 만 남은 옛 스킬 폴더가 여기 해당한다. git 저장소가 아니거나 git 이 없으면 비운다.
 // `--scope` 가 스킬 하나를 가리키면 그 스킬만 본다
 function straySkillDirs(root: string, scope: string | null): string[] {
-  const roots = [pjoin(root, 'skills'), ...pluginSkillRoots(root)]
+  const roots = [pjoin(root, "skills"), ...pluginSkillRoots(root)]
   const found: string[] = []
   for (const skillRoot of roots) {
     if (!isDir(skillRoot)) continue
@@ -45,13 +45,13 @@ function straySkillDirs(root: string, scope: string | null): string[] {
       if (scope !== null && isRelativeTo(scope, skillRoot) && scope !== skillRoot) {
         if (!(isRelativeTo(scope, directory) || isRelativeTo(directory, scope))) continue
       }
-      if (exists(pjoin(directory, 'SKILL.md'))) continue
-      const done = spawn('git', ['-C', root, 'ls-files', '--', relativeTo(directory, root)], { encoding: 'utf8' })
+      if (exists(pjoin(directory, "SKILL.md"))) continue
+      const done = spawn("git", ["-C", root, "ls-files", "--", relativeTo(directory, root)], { encoding: "utf8" })
       if (done.error) {
-        if ((done.error as NodeJS.ErrnoException).code === 'ENOENT') return []
+        if ((done.error as NodeJS.ErrnoException).code === "ENOENT") return []
         throw done.error
       }
-      if (done.status === 0 && done.stdout.trim() === '') found.push(directory)
+      if (done.status === 0 && done.stdout.trim() === "") found.push(directory)
     }
   }
   return found
@@ -67,7 +67,7 @@ export function main(argv: string[]): number {
     write(2, `${error.message}\n`)
     return 2
   }
-  const root = pyResolve(pyPath(rest.length ? rest[0] : '.'))
+  const root = pyResolve(pyPath(rest.length ? rest[0] : "."))
   if (!isDir(root)) {
     write(2, `대상 저장소를 찾을 수 없다: ${root}\n`)
     return 2
@@ -88,7 +88,7 @@ export function main(argv: string[]): number {
   let count = 0
   let lines = 0
   let external = 0
-  let out = scope === null ? '감사 대상\n' : `감사 대상 (범위: ${relativeTo(scope, root)})\n`
+  let out = scope === null ? "감사 대상\n" : `감사 대상 (범위: ${relativeTo(scope, root)})\n`
   for (const path of iterTargets(root, false, scope)) {
     const relative = relativeTo(path, root)
     const resolved = pyResolve(path)
@@ -110,9 +110,9 @@ export function main(argv: string[]): number {
     const scripts = scope !== null ? countScripts(scope) : 0
     if (scripts) {
       write(2, `Markdown 대상은 없고 스크립트 ${scripts}개가 있다.\n`)
-      write(2, '저장소 루트는 맞다. references/script-audit.md 의 절차로 스크립트를 감사한다.\n')
+      write(2, "저장소 루트는 맞다. references/script-audit.md 의 절차로 스크립트를 감사한다.\n")
     } else {
-      write(2, '대상 파일을 찾지 못했다. 저장소 루트를 확인한다.\n')
+      write(2, "대상 파일을 찾지 못했다. 저장소 루트를 확인한다.\n")
     }
     return 2
   }

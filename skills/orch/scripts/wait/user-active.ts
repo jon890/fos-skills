@@ -1,2 +1,2 @@
-import { retiredMain } from '../lib/retired.ts'
-retiredMain('user-active')
+import { retiredMain } from "../lib/retired.ts"
+retiredMain("user-active")

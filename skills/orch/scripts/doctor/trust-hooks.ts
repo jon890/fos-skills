@@ -9,14 +9,14 @@
 // lib/accounts/codex-hook-trust.ts 머리 주석이 소유한다.
 // `codex` 명령이 없으면 아무 줄도 내지 않는다. 모두 신뢰돼 있으면 홈마다 HOOK-TRUST-OK <홈> 을 낸다(doctor 에서는 내지 않는다).
 // 종료 코드: 0 늘(HOOK-KEPT, HOOK-TRUST-FAIL 이 있어도 경고다), 2 사용법 오류
-import { existsSync, realpathSync } from 'node:fs'
-import { parseArgs } from 'node:util'
-import { fileURLToPath } from 'node:url'
-import { expandArgs } from '../lib/args.ts'
-import { codexHomes, keepHookTrust } from '../lib/accounts/codex-hook-trust.ts'
-import { findCodex } from './codex-version.ts'
+import { existsSync, realpathSync } from "node:fs"
+import { parseArgs } from "node:util"
+import { fileURLToPath } from "node:url"
+import { expandArgs } from "../lib/args.ts"
+import { codexHomes, keepHookTrust } from "../lib/accounts/codex-hook-trust.ts"
+import { findCodex } from "./codex-version.ts"
 
-const USAGE = 'usage: orch doctor trust-hooks [--dry-run] [--cwd <폴더>]'
+const USAGE = "usage: orch doctor trust-hooks [--dry-run] [--cwd <폴더>]"
 
 export function hookTrustLines(cwd: string, opts: { dryRun?: boolean; quietOk?: boolean; env?: NodeJS.ProcessEnv } = {}): string[] {
   const env = opts.env ?? process.env
@@ -33,7 +33,7 @@ export function hookTrustLines(cwd: string, opts: { dryRun?: boolean; quietOk?: 
 function main(argv: string[]): number {
   let values
   try {
-    const options = { 'dry-run': { type: 'boolean', default: false }, cwd: { type: 'string' }, help: { type: 'boolean', short: 'h' } } as const
+    const options = { "dry-run": { type: "boolean", default: false }, cwd: { type: "string" }, help: { type: "boolean", short: "h" } } as const
     values = parseArgs({ args: expandArgs(argv, options), options }).values
   } catch (e) {
     process.stderr.write(`${USAGE}\ntrust-hooks: ${(e as Error).message}\n`)
@@ -43,8 +43,8 @@ function main(argv: string[]): number {
     process.stdout.write(`${USAGE}\n`)
     return 0
   }
-  const lines = hookTrustLines(values.cwd ?? process.cwd(), { dryRun: values['dry-run'] })
-  if (lines.length) process.stdout.write(`${lines.join('\n')}\n`)
+  const lines = hookTrustLines(values.cwd ?? process.cwd(), { dryRun: values["dry-run"] })
+  if (lines.length) process.stdout.write(`${lines.join("\n")}\n`)
   return 0
 }
 

@@ -1,42 +1,42 @@
 // CI 롤업에서 지금 실행을 고르고 실패, 진행 중, 미등장 체크를 판단한다.
 
-import type { RequiredRule } from './config-keys.ts'
+import type { RequiredRule } from "./config-keys.ts"
 
 // 실패로 보는 체크 실행의 결론과 커밋 상태 값이다.
-export const FAILED_CONCLUSIONS: readonly string[] = ['FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'STALE']
-export const FAILED_STATES: readonly string[] = ['FAILURE', 'ERROR']
+export const FAILED_CONCLUSIONS: readonly string[] = ["FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"]
+export const FAILED_STATES: readonly string[] = ["FAILURE", "ERROR"]
 
 export type CiCheck = { name: string; status: string | null; conclusion: string | null; url: string | null }
-export type CiState = { state: 'passed' | 'failed' | 'pending'; checks: CiCheck[] }
+export type CiState = { state: "passed" | "failed" | "pending"; checks: CiCheck[] }
 
 function field(row: Record<string, unknown>, key: string): string | null {
   const value = row[key]
-  return typeof value === 'string' ? value : null
+  return typeof value === "string" ? value : null
 }
 
 // 롤업 행의 이름. 체크 실행은 name, 커밋 상태는 context 다.
 export function checkName(row: Record<string, unknown>): string | null {
-  return field(row, 'name') ?? field(row, 'context')
+  return field(row, "name") ?? field(row, "context")
 }
 
 function failedRow(row: Record<string, unknown>): boolean {
-  return FAILED_CONCLUSIONS.includes(field(row, 'conclusion') ?? '') || FAILED_STATES.includes(field(row, 'state') ?? '')
+  return FAILED_CONCLUSIONS.includes(field(row, "conclusion") ?? "") || FAILED_STATES.includes(field(row, "state") ?? "")
 }
 
 // 체크 실행은 status 가 COMPLETED 가 아니면, 커밋 상태는 state 가 PENDING 이나 EXPECTED 면 아직이다
 function pendingRow(row: Record<string, unknown>): boolean {
-  const state = field(row, 'state')
-  return (field(row, 'status') ?? 'COMPLETED') !== 'COMPLETED' || state === 'PENDING' || state === 'EXPECTED'
+  const state = field(row, "state")
+  return (field(row, "status") ?? "COMPLETED") !== "COMPLETED" || state === "PENDING" || state === "EXPECTED"
 }
 
 // ciState 가 낸 체크가 실패인가. status 는 체크 실행의 status 나 커밋 상태의 state 다. 체크 실행의 status 에는 FAILURE, ERROR 가 없다
 export function failedCheck(check: CiCheck): boolean {
-  return FAILED_CONCLUSIONS.includes(check.conclusion ?? '') || FAILED_STATES.includes(check.status ?? '')
+  return FAILED_CONCLUSIONS.includes(check.conclusion ?? "") || FAILED_STATES.includes(check.status ?? "")
 }
 
 // 실패한 체크가 모두 CANCELLED 인가. 코디네이터가 CI 를 일부러 취소하면 코드 실패가 아니라서 worker 에게 고치라고 보내지 않는다
 export function cancelledOnly(failed: readonly CiCheck[]): boolean {
-  return failed.length > 0 && failed.every((check) => check.conclusion === 'CANCELLED' && !FAILED_STATES.includes(check.status ?? ''))
+  return failed.length > 0 && failed.every((check) => check.conclusion === "CANCELLED" && !FAILED_STATES.includes(check.status ?? ""))
 }
 
 // gh 는 commits(last:1) 의 롤업을 낸다. HEAD 와 같은 응답에서 읽고 도중의 push 는 호출자가 막는다.
@@ -47,20 +47,20 @@ export function cancelledOnly(failed: readonly CiCheck[]): boolean {
 export function currentChecks(rollup: unknown, head?: string, runs: readonly HeadRun[] = []): Record<string, unknown>[] {
   const rows = headCheckRows(rollup, head)
   const workflow = (row: Record<string, unknown>): string | null => {
-    const flat = field(row, 'workflowName')
+    const flat = field(row, "workflowName")
     if (flat) return flat
     const suite = row.checkSuite as { workflowRun?: { workflow?: { name?: unknown } } } | null
     const name = suite?.workflowRun?.workflow?.name
-    return typeof name === 'string' && name ? name : null
+    return typeof name === "string" && name ? name : null
   }
   const sameSource = (a: Record<string, unknown>, b: Record<string, unknown>): boolean => {
     const left = workflow(a),
       right = workflow(b)
-    return (left !== null && left === right) || (left === null && right === null && !!field(a, 'context') && !!field(b, 'context'))
+    return (left !== null && left === right) || (left === null && right === null && !!field(a, "context") && !!field(b, "context"))
   }
   const started = (row: Record<string, unknown>): number => {
-    const value = field(row, 'startedAt') ?? ''
-    return value.startsWith('0001-') ? Number.NaN : Date.parse(value)
+    const value = field(row, "startedAt") ?? ""
+    return value.startsWith("0001-") ? Number.NaN : Date.parse(value)
   }
   const superseded = (row: Record<string, unknown>): boolean => cancelledRow(row, runs) && newerRuns(row, runs).length > 0
   const latest = rows.filter((row) => !rows.some((newer) => sameSource(row, newer) && !!checkName(row) && checkName(newer) === checkName(row) && started(newer) > started(row) && !superseded(newer)))
@@ -69,8 +69,8 @@ export function currentChecks(rollup: unknown, head?: string, runs: readonly Hea
 
 export function headCheckRows(rollup: unknown, head?: string): Record<string, unknown>[] {
   return (Array.isArray(rollup) ? rollup : [])
-    .filter((row): row is Record<string, unknown> => typeof row === 'object' && row !== null && !Array.isArray(row))
-    .filter((row) => !head || !field(row, 'headSha') || field(row, 'headSha') === head)
+    .filter((row): row is Record<string, unknown> => typeof row === "object" && row !== null && !Array.isArray(row))
+    .filter((row) => !head || !field(row, "headSha") || field(row, "headSha") === head)
 }
 
 // 같은 HEAD 의 Actions 워크플로 실행이다. GET repos/<slug>/actions/runs?head_sha=<HEAD> 의 workflow_runs 에서 읽는다.
@@ -79,7 +79,7 @@ export type HeadRun = { id: number; workflowId: number; status: string; conclusi
 
 // 체크의 Actions run id 와 job id. URL 이 Actions 실행이 아니면 null 이다
 export function actionsIds(url: string | null): { run: number; job: number | null } | null {
-  const match = /\/actions\/runs\/([0-9]+)(?:\/job\/([0-9]+))?/u.exec(url ?? '')
+  const match = /\/actions\/runs\/([0-9]+)(?:\/job\/([0-9]+))?/u.exec(url ?? "")
   return match ? { run: Number(match[1]), job: match[2] ? Number(match[2]) : null } : null
 }
 
@@ -90,10 +90,10 @@ export function hasCancelled(rows: unknown): boolean {
     Array.isArray(rows) &&
     rows.some(
       (row) =>
-        typeof row === 'object' &&
+        typeof row === "object" &&
         row !== null &&
-        FAILED_CONCLUSIONS.includes(field(row as Record<string, unknown>, 'conclusion') ?? '') &&
-        actionsIds(field(row as Record<string, unknown>, 'detailsUrl')) !== null,
+        FAILED_CONCLUSIONS.includes(field(row as Record<string, unknown>, "conclusion") ?? "") &&
+        actionsIds(field(row as Record<string, unknown>, "detailsUrl")) !== null,
     )
   )
 }
@@ -109,9 +109,9 @@ export function parseHeadRuns(data: unknown): HeadRun[] | null {
           {
             id: Number(run.id),
             workflowId: Number(run.workflow_id),
-            status: typeof run.status === 'string' ? run.status : '',
-            conclusion: typeof run.conclusion === 'string' ? run.conclusion : null,
-            ...(typeof run.updated_at === 'string' ? { updatedAt: run.updated_at } : {}),
+            status: typeof run.status === "string" ? run.status : "",
+            conclusion: typeof run.conclusion === "string" ? run.conclusion : null,
+            ...(typeof run.updated_at === "string" ? { updatedAt: run.updated_at } : {}),
           },
         ]
       : [],
@@ -120,7 +120,7 @@ export function parseHeadRuns(data: unknown): HeadRun[] | null {
 
 // 이 체크가 속한 실행. Actions 체크가 아니거나 실행 목록에 없으면 undefined 다
 function ownRun(row: Record<string, unknown>, runs: readonly HeadRun[]): HeadRun | undefined {
-  const ids = actionsIds(field(row, 'detailsUrl'))
+  const ids = actionsIds(field(row, "detailsUrl"))
   return ids ? runs.find((run) => run.id === ids.run) : undefined
 }
 
@@ -133,13 +133,13 @@ function newerRuns(row: Record<string, unknown>, runs: readonly HeadRun[]): Head
 
 // 체크 자체가 취소됐거나, 체크가 속한 실행이 취소됐는가. 취소된 실행의 always() 후속 job 은 체크 결론이 FAILURE 라도 실행 결론은 cancelled 다
 function cancelledRow(row: Record<string, unknown>, runs: readonly HeadRun[]): boolean {
-  return field(row, 'conclusion') === 'CANCELLED' || ownRun(row, runs)?.conclusion === 'cancelled'
+  return field(row, "conclusion") === "CANCELLED" || ownRun(row, runs)?.conclusion === "cancelled"
 }
 
 function seenRunIds(rows: readonly Record<string, unknown>[]): Set<number> {
   const seen = new Set<number>()
   for (const row of rows) {
-    const id = actionsIds(field(row, 'detailsUrl'))?.run
+    const id = actionsIds(field(row, "detailsUrl"))?.run
     if (id !== undefined) seen.add(id)
   }
   return seen
@@ -149,7 +149,7 @@ function seenRunIds(rows: readonly Record<string, unknown>[]): Set<number> {
 export function rollupMissesCompletedRun(rows: readonly Record<string, unknown>[], runs: readonly HeadRun[]): boolean {
   if (runs.length === 0) return false
   const seen = seenRunIds(rows)
-  return rows.some((row) => cancelledRow(row, runs) && newerRuns(row, runs).some((run) => run.status === 'completed' && !seen.has(run.id)))
+  return rows.some((row) => cancelledRow(row, runs) && newerRuns(row, runs).some((run) => run.status === "completed" && !seen.has(run.id)))
 }
 
 // 취소된 Actions 체크가 같은 워크플로의 더 새 실행(run id 가 더 큰 실행)에 밀렸으면 실패로 세지 않는다.
@@ -164,14 +164,14 @@ export function supersedeCancelled(rows: readonly Record<string, unknown>[], run
     if (!cancelledRow(row, runs)) return [row]
     const newer = newerRuns(row, runs)
     if (newer.length === 0) return [row]
-    const waiting = newer.some((run) => run.status !== 'completed' || !seen.has(run.id))
-    return waiting ? [{ ...row, status: 'QUEUED', conclusion: null }] : []
+    const waiting = newer.some((run) => run.status !== "completed" || !seen.has(run.id))
+    return waiting ? [{ ...row, status: "QUEUED", conclusion: null }] : []
   })
 }
 
 // 막는 SKIPPED 인가. skippedFails 는 SKIPPED 를 통과로 보지 않을 체크 이름이다(requiredFor 가 정한다)
 function skippedBlocked(name: string | null, conclusion: string | null, skippedFails: readonly string[]): boolean {
-  return conclusion === 'SKIPPED' && name !== null && skippedFails.includes(name)
+  return conclusion === "SKIPPED" && name !== null && skippedFails.includes(name)
 }
 
 // 실패 줄에 붙이는 체크 이름과 결론. 예: `size-label(CANCELLED), merge-hold(FAILURE)`. 이름이 없는 체크는 적지 않는다.
@@ -179,15 +179,15 @@ function skippedBlocked(name: string | null, conclusion: string | null, skippedF
 export function failedNames(checks: readonly CiCheck[], allowFail: readonly string[] = [], skippedFails: readonly string[] = []): string {
   return checks
     .filter((check) => check.name && (failedCheck(check) || skippedBlocked(check.name, check.conclusion, skippedFails)) && !allowFail.includes(check.name))
-    .map((check) => `${check.name}(${check.conclusion ?? check.status ?? '?'})`)
-    .join(', ')
+    .map((check) => `${check.name}(${check.conclusion ?? check.status ?? "?"})`)
+    .join(", ")
 }
 
 // 체크 실패 이유 줄. 머지 전 검사와 머지 큐가 같은 문구를 낸다. 끝에 실패 job 로그의 오류 줄을 볼 명령을 안내한다.
 // 예: `실패한 체크 1 개: size-label(CANCELLED). 실패 로그는 orch ci log 12 로 본다`
 export function failedChecksText(count: number, checks: readonly CiCheck[] | null, allowFail: readonly string[] | undefined, pr: string | number, skippedFails: readonly string[] = []): string {
-  const names = checks ? failedNames(checks, allowFail, skippedFails) : ''
-  return `실패한 체크 ${count} 개${names ? `: ${names}` : ''}. 실패 로그는 orch ci log ${pr} 로 본다`
+  const names = checks ? failedNames(checks, allowFail, skippedFails) : ""
+  return `실패한 체크 ${count} 개${names ? `: ${names}` : ""}. 실패 로그는 orch ci log ${pr} 로 본다`
 }
 
 type CheckOptions = {
@@ -231,23 +231,23 @@ export function judgeChecks(rows: readonly Record<string, unknown>[], options: C
   let pending = 0
   const checks = rows.map((row) => {
     const name = checkName(row)
-    const conclusion = field(row, 'conclusion')
+    const conclusion = field(row, "conclusion")
     if (name !== null) seen.add(name)
     if (failedRow(row) || skippedBlocked(name, conclusion, skippedFails)) {
       if (name !== null && allowFail?.includes(name)) allowedFailed.push(name)
-      else failed.push(name ?? '')
+      else failed.push(name ?? "")
     }
     if (pendingRow(row)) pending++
     return {
-      name: name ?? '',
-      status: field(row, 'status') ?? field(row, 'state'),
+      name: name ?? "",
+      status: field(row, "status") ?? field(row, "state"),
       conclusion,
-      url: field(row, 'detailsUrl') ?? field(row, 'targetUrl'),
+      url: field(row, "detailsUrl") ?? field(row, "targetUrl"),
     }
   })
   const missing = required.filter((name) => !seen.has(name))
   const none = rows.length === 0
-  const state: CiState['state'] = failed.length > 0 ? 'failed' : pending > 0 || missing.length > 0 || (none && !allowNoChecks) ? 'pending' : 'passed'
+  const state: CiState["state"] = failed.length > 0 ? "failed" : pending > 0 || missing.length > 0 || (none && !allowNoChecks) ? "pending" : "passed"
   return { state, failed, allowedFailed, pending, missing, none, checks }
 }
 
@@ -259,9 +259,9 @@ export function ciState(rollup: unknown, required: readonly string[], head?: str
 }
 
 // 루프의 최신화는 필수 체크만 본다. 필수 체크 이름이 비면 나타난 체크를 모두 본다.
-export function requiredCiState(rollup: unknown, required: readonly string[], head?: string, allowNoChecks = false, runs: readonly HeadRun[] = []): CiState['state'] {
+export function requiredCiState(rollup: unknown, required: readonly string[], head?: string, allowNoChecks = false, runs: readonly HeadRun[] = []): CiState["state"] {
   const rows = currentChecks(rollup, head, runs)
   const wanted = new Set(required)
-  const selected = wanted.size === 0 ? rows : rows.filter((row) => wanted.has(checkName(row) ?? ''))
+  const selected = wanted.size === 0 ? rows : rows.filter((row) => wanted.has(checkName(row) ?? ""))
   return judgeChecks(selected, { required, allowNoChecks }).state
 }

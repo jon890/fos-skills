@@ -34,13 +34,13 @@
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { basename, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { ensure, pathOf } from '../lib/paths.ts'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { basename, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { ensure, pathOf } from "../lib/paths.ts"
 import {
   type Candidate,
   type Field,
@@ -58,33 +58,33 @@ import {
   statusOf,
   validSlug,
   withField,
-} from '../lib/records/study.ts'
+} from "../lib/records/study.ts"
 
 const USAGE = [
-  '사용법: orch study list [--open] [--today | --date YYYY-MM-DD] [--repo DIR]',
-  '        orch study add --slug SLUG --topic 주제 --question 질문 --origin 생긴곳 [--ref 참고] [--memo 메모] [--repo DIR]',
-  '        orch study set --slug SLUG --status 상태 --note 메모 [--repo DIR]',
-  '        orch study migrate --slug N=SLUG [--slug N=SLUG ...] [--trash DIR] [--repo DIR]',
-  '--slug 는 영문 소문자, 숫자, 하이픈으로 짓는다. 내부 이름과 식별자는 일반 개념과 질문으로 바꿔 적는다.',
-  '--memo 에는 저장소 밖에서도 통하고 실제 선택을 바꿨으며, 더 읽을 자료가 있고 한두 문장 설명으로 끝나지 않는다는 근거를 적는다.',
-  '후보는 주 checkout 의 orch 루트에 쌓인다. 중복으로 1 이면 기존 후보를 쓰고, 2 면 빠진 인자나 사용법을 확인한다.',
-].join('\n')
+  "사용법: orch study list [--open] [--today | --date YYYY-MM-DD] [--repo DIR]",
+  "        orch study add --slug SLUG --topic 주제 --question 질문 --origin 생긴곳 [--ref 참고] [--memo 메모] [--repo DIR]",
+  "        orch study set --slug SLUG --status 상태 --note 메모 [--repo DIR]",
+  "        orch study migrate --slug N=SLUG [--slug N=SLUG ...] [--trash DIR] [--repo DIR]",
+  "--slug 는 영문 소문자, 숫자, 하이픈으로 짓는다. 내부 이름과 식별자는 일반 개념과 질문으로 바꿔 적는다.",
+  "--memo 에는 저장소 밖에서도 통하고 실제 선택을 바꿨으며, 더 읽을 자료가 있고 한두 문장 설명으로 끝나지 않는다는 근거를 적는다.",
+  "후보는 주 checkout 의 orch 루트에 쌓인다. 중복으로 1 이면 기존 후보를 쓰고, 2 면 빠진 인자나 사용법을 확인한다.",
+].join("\n")
 
 const OPTIONS = {
-  open: { type: 'boolean' },
-  today: { type: 'boolean' },
-  date: { type: 'string' },
-  slug: { type: 'string', multiple: true },
-  topic: { type: 'string' },
-  question: { type: 'string' },
-  origin: { type: 'string' },
-  ref: { type: 'string' },
-  memo: { type: 'string' },
-  status: { type: 'string' },
-  note: { type: 'string' },
-  trash: { type: 'string' },
-  repo: { type: 'string' },
-  help: { type: 'boolean', short: 'h' },
+  open: { type: "boolean" },
+  today: { type: "boolean" },
+  date: { type: "string" },
+  slug: { type: "string", multiple: true },
+  topic: { type: "string" },
+  question: { type: "string" },
+  origin: { type: "string" },
+  ref: { type: "string" },
+  memo: { type: "string" },
+  status: { type: "string" },
+  note: { type: "string" },
+  trash: { type: "string" },
+  repo: { type: "string" },
+  help: { type: "boolean", short: "h" },
 } as const
 
 type Values = {
@@ -112,13 +112,13 @@ function save(file: string, text: string): void {
 }
 
 function need(value: string | undefined, name: string): string {
-  if (value === undefined || value.trim() === '') throw new Usage(`--${name} 를 준다`)
+  if (value === undefined || value.trim() === "") throw new Usage(`--${name} 를 준다`)
   return value
 }
 
 function oneSlug(values: Values): string {
   const slugs = values.slug ?? []
-  if (slugs.length !== 1) throw new Usage('--slug 를 하나 준다')
+  if (slugs.length !== 1) throw new Usage("--slug 를 하나 준다")
   const slug = slugs[0]
   if (!validSlug(slug)) throw new Usage(`--slug 는 영문 소문자, 숫자, 하이픈으로 80자 안이다: ${slug}`)
   return slug
@@ -131,61 +131,61 @@ function warnLegacy(dir: string): void {
 }
 
 function list(dir: string, values: Values): void {
-  if (values.today && values.date) throw new Usage('--today 와 --date 는 함께 주지 않는다')
+  if (values.today && values.date) throw new Usage("--today 와 --date 는 함께 주지 않는다")
   if (values.date !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(values.date)) throw new Usage(`--date 는 YYYY-MM-DD 다: ${values.date}`)
   const date = values.today ? localDate() : values.date
   for (const c of scan(dir).candidates) {
     if (values.open && !isOpen(c)) continue
-    if (date !== undefined && c.values['적은 날'] !== date) continue
-    process.stdout.write(`${c.slug}\t${c.values['적은 날'] ?? ''}\t${c.values['상태'] ?? ''}\t${c.values['주제'] ?? ''}\n`)
+    if (date !== undefined && c.values["적은 날"] !== date) continue
+    process.stdout.write(`${c.slug}\t${c.values["적은 날"] ?? ""}\t${c.values["상태"] ?? ""}\t${c.values["주제"] ?? ""}\n`)
   }
 }
 
 // 같은 후보를 찾는다. slug 가 같거나 주제가 같다
 function clash(candidates: readonly Candidate[], slug: string, topic: string): Candidate | undefined {
-  return candidates.find((c) => c.slug === slug || sameTopic(c.values['주제'] ?? '', topic))
+  return candidates.find((c) => c.slug === slug || sameTopic(c.values["주제"] ?? "", topic))
 }
 
 function add(dir: string, repo: string, values: Values): void {
   const slug = oneSlug(values)
   const fields: Record<Field, string> = {
-    주제: oneLine(need(values.topic, 'topic')),
-    질문: oneLine(need(values.question, 'question')),
-    '생긴 곳': oneLine(need(values.origin, 'origin')),
-    참고: oneLine(values.ref ?? ''),
-    상태: '후보',
-    '적은 날': localDate(),
+    주제: oneLine(need(values.topic, "topic")),
+    질문: oneLine(need(values.question, "question")),
+    "생긴 곳": oneLine(need(values.origin, "origin")),
+    참고: oneLine(values.ref ?? ""),
+    상태: "후보",
+    "적은 날": localDate(),
   }
   const file = join(dir, `${slug}.md`)
-  const found = clash(scan(dir).candidates, slug, fields['주제'])
-  if (found) throw new Refused(`같은 후보가 이미 있다(${found.values['상태'] ?? '상태 모름'}): ${found.file}`)
+  const found = clash(scan(dir).candidates, slug, fields["주제"])
+  if (found) throw new Refused(`같은 후보가 이미 있다(${found.values["상태"] ?? "상태 모름"}): ${found.file}`)
   if (existsSync(file)) throw new Refused(`파일이 이미 있다: ${file}`)
-  ensure('study', repo)
-  save(file, render(fields, values.memo ?? ''))
+  ensure("study", repo)
+  save(file, render(fields, values.memo ?? ""))
   process.stdout.write(`ADDED ${slug} ${file}\n`)
 }
 
 function set(dir: string, values: Values): void {
   const slug = oneSlug(values)
-  const status = need(values.status, 'status')
-  if (!(STATUSES as readonly string[]).includes(status) || status === '후보') throw new Usage(`--status 는 리뷰함, 뺌, 글 씀 가운데 하나다: ${status}`)
-  const note = oneLine(need(values.note, 'note'))
+  const status = need(values.status, "status")
+  if (!(STATUSES as readonly string[]).includes(status) || status === "후보") throw new Usage(`--status 는 리뷰함, 뺌, 글 씀 가운데 하나다: ${status}`)
+  const note = oneLine(need(values.note, "note"))
   const c = scan(dir).candidates.find((x) => x.slug === slug)
   if (!c) throw new Refused(`${slug} 후보가 없다. list 로 slug 를 본다`)
-  if (c.status === null) throw new Refused(`${slug} 의 상태를 모른다: ${c.values['상태'] ?? ''}`)
+  if (c.status === null) throw new Refused(`${slug} 의 상태를 모른다: ${c.values["상태"] ?? ""}`)
   if (!NEXT[c.status].includes(status as Status)) {
-    const allowed = NEXT[c.status].join(', ') || '없다'
+    const allowed = NEXT[c.status].join(", ") || "없다"
     throw new Refused(`${slug} 는 ${c.status} 에서 ${status} 로 바꿀 수 없다. 바꿀 수 있는 상태: ${allowed}`)
   }
   const value = `${status}: ${note}`
-  save(c.file, withField(c, '상태', value))
+  save(c.file, withField(c, "상태", value))
   process.stdout.write(`SET ${slug} ${value}\n`)
 }
 
 function migrate(dir: string, values: Values): void {
   const legacy = join(dir, LEGACY_FILE)
   if (!existsSync(legacy)) throw new Refused(`옮길 옛 파일이 없다: ${legacy}`)
-  const rows = parseLegacy(readFileSync(legacy, 'utf8'))
+  const rows = parseLegacy(readFileSync(legacy, "utf8"))
   if (rows === null) throw new Refused(`옛 파일에서 표 머리를 찾지 못했다: ${legacy}`)
   const given = new Map<number, string>()
   for (const pair of values.slug ?? []) {
@@ -216,12 +216,12 @@ function migrate(dir: string, values: Values): void {
     else if (twin) problems.push(`${row.index} 번이 앞 줄과 slug 나 주제가 겹친다: ${twin.slug}`)
     else if (existsSync(file)) problems.push(`${row.index} 번의 파일이 이미 있다: ${file}`)
     if (statusOf(state) === null) process.stderr.write(`study-candidates: ${row.index} 번의 상태를 모른다. 그대로 옮긴다: ${state}\n`)
-    planned.push({ file, slug, topic, text: render({ 주제: topic, 질문: question, '생긴 곳': origin, 참고: ref, 상태: state, '적은 날': localDate(added) }) })
+    planned.push({ file, slug, topic, text: render({ 주제: topic, 질문: question, "생긴 곳": origin, 참고: ref, 상태: state, "적은 날": localDate(added) }) })
   }
-  if (problems.length > 0) throw new Refused(`옮기지 않았다.\n${problems.join('\n')}`)
+  if (problems.length > 0) throw new Refused(`옮기지 않았다.\n${problems.join("\n")}`)
   for (const p of planned) save(p.file, p.text)
   process.stdout.write(`MIGRATED ${planned.length} ${dir}\n`)
-  const trash = values.trash ?? join(homedir(), '.Trash', `orch-study-${localDate()}`)
+  const trash = values.trash ?? join(homedir(), ".Trash", `orch-study-${localDate()}`)
   mkdirSync(trash, { recursive: true })
   let dest = join(trash, basename(legacy))
   if (existsSync(dest)) dest = join(trash, `candidates-${process.pid}-${Date.now()}.md`)
@@ -232,7 +232,7 @@ function migrate(dir: string, values: Values): void {
 export function main(argv: string[]): number {
   let parsed
   try {
-    parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ['topic', 'question', 'origin', 'ref', 'memo', 'note']), options: OPTIONS, allowPositionals: true })
+    parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ["topic", "question", "origin", "ref", "memo", "note"]), options: OPTIONS, allowPositionals: true })
   } catch (e) {
     process.stderr.write(`${USAGE}\nstudy-candidates: ${(e as Error).message}\n`)
     return 2
@@ -244,17 +244,17 @@ export function main(argv: string[]): number {
     return 0
   }
   const [command, ...rest] = positionals
-  if (!['list', 'add', 'set', 'migrate'].includes(command ?? '') || rest.length > 0) {
+  if (!["list", "add", "set", "migrate"].includes(command ?? "") || rest.length > 0) {
     process.stderr.write(`${USAGE}\nstudy-candidates: 명령은 list, add, set, migrate 가운데 하나다\n`)
     return 2
   }
   const repo = values.repo ?? process.cwd()
-  const dir = pathOf('study', repo)
+  const dir = pathOf("study", repo)
   try {
-    if (command !== 'migrate') warnLegacy(dir)
-    if (command === 'list') list(dir, values)
-    else if (command === 'add') add(dir, repo, values)
-    else if (command === 'set') set(dir, values)
+    if (command !== "migrate") warnLegacy(dir)
+    if (command === "list") list(dir, values)
+    else if (command === "add") add(dir, repo, values)
+    else if (command === "set") set(dir, values)
     else migrate(dir, values)
   } catch (e) {
     if (e instanceof Usage) {

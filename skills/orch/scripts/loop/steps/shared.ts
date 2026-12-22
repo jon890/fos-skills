@@ -16,11 +16,11 @@
 //     틱 자식은 stdout 에만 쓴다. 부모가 그 줄을 loop.log 로 옮기므로 두 번 쓰이지 않는다.
 //     잡지 않은 예외와 거부된 promise 는 스택을 로그에 남기고 1 로 끝난다.
 
-import { appendFileSync, renameSync, statSync } from 'node:fs'
-import { isObject } from '../../core/json.ts'
-import { emit } from '../../lib/output.ts'
-import type { RunResult } from '../../lib/proc.ts'
-import { LIVE_DISPATCH, workerFor, workerRows } from '../../lib/worker/workers.ts'
+import { appendFileSync, renameSync, statSync } from "node:fs"
+import { isObject } from "../../core/json.ts"
+import { emit } from "../../lib/output.ts"
+import type { RunResult } from "../../lib/proc.ts"
+import { LIVE_DISPATCH, workerFor, workerRows } from "../../lib/worker/workers.ts"
 
 const LOG_LIMIT = 1_048_576
 
@@ -29,11 +29,11 @@ export const SWEEP_TIMEOUT_MS = 600_000
 
 // required 는 필수 체크만으로 정한 상태다(lib/github/gh.ts 의 requiredCiState). state 와 다를 때만 있고 최신화가 쓴다
 // 옛 상태의 holdOnly 는 같은 HEAD 의 실패를 한 번 다시 알리는 데만 쓴다. peerSkipped 는 다른 인스턴스 담당, quotaOnly 는 리뷰 계정 한도 실패만 있을 때 둔다
-export type CiEntry = { head: string; state: 'passed' | 'failed' | 'pending'; required?: 'passed' | 'failed' | 'pending'; holdOnly?: true; peerSkipped?: true; quotaOnly?: true }
+export type CiEntry = { head: string; state: "passed" | "failed" | "pending"; required?: "passed" | "failed" | "pending"; holdOnly?: true; peerSkipped?: true; quotaOnly?: true }
 
-export type StallState = 'error' | 'idle'
+export type StallState = "error" | "idle"
 
-export type Stall = { run: string; terminal: string; state: StallState | 'limited'; hash: string; errors: number; since: string; ticks: number; fired: boolean; limitedNotified?: boolean }
+export type Stall = { run: string; terminal: string; state: StallState | "limited"; hash: string; errors: number; since: string; ticks: number; fired: boolean; limitedNotified?: boolean }
 
 // 틱 자식은 stdout 에만 쓴다(머리 주석의 「로그」)
 let logFile: string | null = null
@@ -56,7 +56,7 @@ export function log(line: string): void {
 }
 
 export function oneLine(value: unknown): string {
-  return String((value as Error)?.message ?? value).replace(/\r?\n|\r/g, ' ')
+  return String((value as Error)?.message ?? value).replace(/\r?\n|\r/g, " ")
 }
 
 export function iso(): string {
@@ -64,7 +64,7 @@ export function iso(): string {
 }
 
 export function lines(text: string): string[] {
-  return text.split(/\r?\n/).filter((line) => line !== '')
+  return text.split(/\r?\n/).filter((line) => line !== "")
 }
 
 // 내 열린 PR 의 행. CI 감시가 쓰는 필드를 함께 읽는다
@@ -93,15 +93,15 @@ export function ciEntries(value: unknown): Record<string, CiEntry> {
   const entries: Record<string, CiEntry> = {}
   if (!isObject(value)) return entries
   for (const [number, entry] of Object.entries(value)) {
-    if (isObject(entry) && typeof entry.head === 'string' && (entry.state === 'passed' || entry.state === 'failed' || entry.state === 'pending')) {
-      const required = entry.required === 'passed' || entry.required === 'failed' || entry.required === 'pending' ? { required: entry.required as CiEntry['state'] } : {}
+    if (isObject(entry) && typeof entry.head === "string" && (entry.state === "passed" || entry.state === "failed" || entry.state === "pending")) {
+      const required = entry.required === "passed" || entry.required === "failed" || entry.required === "pending" ? { required: entry.required as CiEntry["state"] } : {}
       entries[number] = {
         head: entry.head,
         state: entry.state,
         ...required,
-        ...(entry.state === 'failed' && entry.holdOnly === true ? { holdOnly: true } : {}),
-        ...(entry.state === 'failed' && entry.peerSkipped === true ? { peerSkipped: true } : {}),
-        ...(entry.state === 'failed' && entry.quotaOnly === true ? { quotaOnly: true } : {}),
+        ...(entry.state === "failed" && entry.holdOnly === true ? { holdOnly: true } : {}),
+        ...(entry.state === "failed" && entry.peerSkipped === true ? { peerSkipped: true } : {}),
+        ...(entry.state === "failed" && entry.quotaOnly === true ? { quotaOnly: true } : {}),
       }
     }
   }
@@ -122,7 +122,7 @@ export function ownerOf(path: string, lookup: Lookup): { ok: true; found: Owner 
   let error: string | null = null
   let ended: Owner | null = null
   for (const { run } of lookup.runs) {
-    const rows = rowsOf(run ?? '', lookup)
+    const rows = rowsOf(run ?? "", lookup)
     if (!rows.ok) {
       error ??= rows.error
       continue
@@ -149,11 +149,11 @@ export function stallEntries(value: unknown): Record<string, Stall> {
   const entries: Record<string, Stall> = {}
   if (!isObject(value)) return entries
   for (const [dispatch, e] of Object.entries(value)) {
-    if (!isObject(e) || (e.state !== 'error' && e.state !== 'idle' && e.state !== 'limited')) continue
-    if (typeof e.run !== 'string' || typeof e.terminal !== 'string' || typeof e.hash !== 'string' || typeof e.since !== 'string') continue
-    if (typeof e.ticks !== 'number' || !Number.isInteger(e.ticks) || e.ticks < 0 || typeof e.fired !== 'boolean') continue
+    if (!isObject(e) || (e.state !== "error" && e.state !== "idle" && e.state !== "limited")) continue
+    if (typeof e.run !== "string" || typeof e.terminal !== "string" || typeof e.hash !== "string" || typeof e.since !== "string") continue
+    if (typeof e.ticks !== "number" || !Number.isInteger(e.ticks) || e.ticks < 0 || typeof e.fired !== "boolean") continue
     // errors 가 없는 항목은 오류 줄 수를 모른다. 0 으로 두어 다음 hash 변화에서 다시 센다
-    const errors = typeof e.errors === 'number' && Number.isInteger(e.errors) && e.errors >= 0 ? e.errors : 0
+    const errors = typeof e.errors === "number" && Number.isInteger(e.errors) && e.errors >= 0 ? e.errors : 0
     entries[dispatch] = {
       run: e.run,
       terminal: e.terminal,

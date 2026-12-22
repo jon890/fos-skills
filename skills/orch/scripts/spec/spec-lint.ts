@@ -193,35 +193,35 @@
 // 「추천」 의 1등 조회는 recommend 인자로 받는다. liveRecommend 는 머신 스냅샷을 읽고,
 // fixedRecommend 는 정해 둔 값(--recommended, launch-worker 가 읽은 1등, 테스트)을 돌려준다.
 
-import { confirmProblem, splitLines } from '../lib/spec/spec-confirm.ts'
-import { commonRefOf, isOwn, missingText, readCommonDocument } from '../lib/spec/common-document.ts'
-import { nameIssues, outsideFences } from '../lib/spec/common-rules.ts'
-import { featureStageLineHead, featureStageText, ORDER, parseFeatureStages, parseFeatureStagesWithError, prlessStages } from '../core/feature-stages.ts'
-import { featureSpecOf, featureSpecTarget, featureStageLine, prRowLine, prRowOf, taskFirstLine } from '../lib/spec/spec.ts'
-import { legacyMergeHoldLines, readSpecFrontmatter, specOutputPaths, type FrontmatterRead } from '../lib/spec/spec-frontmatter.ts'
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { basename, dirname, extname, isAbsolute, join, normalize, relative } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { changeFiles, dispatchReferences, ownedPaths, phasePaths, readDispatchDocument, type LoopSource } from '../lib/spec/dispatch-plan.ts'
-import { isFile, realPath } from '../lib/fs.ts'
-import { readKeys } from '../core/config-zone.ts'
-import { loadConfig } from '../lib/config.ts'
-import { allLaunches } from '../lib/launch/launched.ts'
-import { launchHistory } from '../lib/launch/launch-history.ts'
-import { defaultBase, git } from '../lib/git.ts'
-import { orchDir, pathOf, requireMigrated } from '../lib/paths.ts'
-import { readMoves } from '../lib/cleanup/legacy-handoff.ts'
-import { reviewPrOfSpec } from '../lib/review/review.ts'
-import { prDecisionOf } from '../lib/spec/completion.ts'
-import { boardPath } from '../lib/board/board-file.ts'
-import { boardQuery, readBoard } from '../lib/board/board.ts'
-import { findBoardItem, similarItems, startStageProblem } from '../core/board-find.ts'
-import { adoptsAskStage, stepSource } from '../../../../modules/work-board/item.ts'
-import { branchRowNumber, hiddenStageLine, prRowsOf, rowMerged } from '../../../../modules/work-board/pr-rows.ts'
-import { sections } from '../../../../modules/kit/markdown-tables.ts'
+import { confirmProblem, splitLines } from "../lib/spec/spec-confirm.ts"
+import { commonRefOf, isOwn, missingText, readCommonDocument } from "../lib/spec/common-document.ts"
+import { nameIssues, outsideFences } from "../lib/spec/common-rules.ts"
+import { featureStageLineHead, featureStageText, ORDER, parseFeatureStages, parseFeatureStagesWithError, prlessStages } from "../core/feature-stages.ts"
+import { featureSpecOf, featureSpecTarget, featureStageLine, prRowLine, prRowOf, taskFirstLine } from "../lib/spec/spec.ts"
+import { legacyMergeHoldLines, readSpecFrontmatter, specOutputPaths, type FrontmatterRead } from "../lib/spec/spec-frontmatter.ts"
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { homedir } from "node:os"
+import { basename, dirname, extname, isAbsolute, join, normalize, relative } from "node:path"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { changeFiles, dispatchReferences, ownedPaths, phasePaths, readDispatchDocument, type LoopSource } from "../lib/spec/dispatch-plan.ts"
+import { isFile, realPath } from "../lib/fs.ts"
+import { readKeys } from "../core/config-zone.ts"
+import { loadConfig } from "../lib/config.ts"
+import { allLaunches } from "../lib/launch/launched.ts"
+import { launchHistory } from "../lib/launch/launch-history.ts"
+import { defaultBase, git } from "../lib/git.ts"
+import { orchDir, pathOf, requireMigrated } from "../lib/paths.ts"
+import { readMoves } from "../lib/cleanup/legacy-handoff.ts"
+import { reviewPrOfSpec } from "../lib/review/review.ts"
+import { prDecisionOf } from "../lib/spec/completion.ts"
+import { boardPath } from "../lib/board/board-file.ts"
+import { boardQuery, readBoard } from "../lib/board/board.ts"
+import { findBoardItem, similarItems, startStageProblem } from "../core/board-find.ts"
+import { adoptsAskStage, stepSource } from "../../../../modules/work-board/item.ts"
+import { branchRowNumber, hiddenStageLine, prRowsOf, rowMerged } from "../../../../modules/work-board/pr-rows.ts"
+import { sections } from "../../../../modules/kit/markdown-tables.ts"
 import {
   assignsMergeToHuman,
   autoStepNumberOf,
@@ -236,41 +236,41 @@ import {
   remoteWithCodex,
   SELECTION_FORMAT,
   selectionsOf,
-} from '../lib/spec/spec.ts'
-import { computedDefault, modelPolicies, riskyGrokChoice, routingPin, selectionVerdict } from '../lib/spec/selection.ts'
-import { readSelectionTable } from '../lib/accounts/limit-table.ts'
-import { canonicalEffort, canonicalModel, sameCandidate } from '../core/model-names.ts'
-import { readRoutingSnapshot, snapshotTop } from '../lib/usage/routing-snapshot.ts'
-import { workerName } from '../core/routing-score.ts'
-import type { Worker } from '../core/routing-candidates.ts'
-import { short } from '../lib/output.ts'
-import { TEMP_PATH } from '../lib/spec/temp-path.ts'
-import { COMMANDS, GROUPS } from '../lib/commands.ts'
+} from "../lib/spec/spec.ts"
+import { computedDefault, modelPolicies, riskyGrokChoice, routingPin, selectionVerdict } from "../lib/spec/selection.ts"
+import { readSelectionTable } from "../lib/accounts/limit-table.ts"
+import { canonicalEffort, canonicalModel, sameCandidate } from "../core/model-names.ts"
+import { readRoutingSnapshot, snapshotTop } from "../lib/usage/routing-snapshot.ts"
+import { workerName } from "../core/routing-score.ts"
+import type { Worker } from "../core/routing-candidates.ts"
+import { short } from "../lib/output.ts"
+import { TEMP_PATH } from "../lib/spec/temp-path.ts"
+import { COMMANDS, GROUPS } from "../lib/commands.ts"
 
 const USAGE = [
-  '사용법: spec-lint.ts --repo DIR [--overlay FILE] [--base BRANCH] [--spec-ref REF | --spec-root DIR] [--worktree DIR] [--active FILE ...] [--recommended JSON|none] [--json] SPEC [SPEC ...]',
-  '        spec-lint.ts --repo DIR [--overlay FILE] --check-overlay [--base main] [SPEC ...]',
-].join('\n')
+  "사용법: spec-lint.ts --repo DIR [--overlay FILE] [--base BRANCH] [--spec-ref REF | --spec-root DIR] [--worktree DIR] [--active FILE ...] [--recommended JSON|none] [--json] SPEC [SPEC ...]",
+  "        spec-lint.ts --repo DIR [--overlay FILE] --check-overlay [--base main] [SPEC ...]",
+].join("\n")
 
-const DEFAULT_FORBIDDEN = ['--no-verify', 'push --force', 'push -f ', 'reset --hard', 'pkill', 'killall']
-const NEGATION = ['않', '말고', '대신', '금지', '없이']
+const DEFAULT_FORBIDDEN = ["--no-verify", "push --force", "push -f ", "reset --hard", "pkill", "killall"]
+const NEGATION = ["않", "말고", "대신", "금지", "없이"]
 const TICK = /`([^`]+)`/g
 // 낱말 글자는 Python 의 \w 처럼 한글을 포함한 유니코드 글자와 숫자, 밑줄이다. JavaScript 의 \w 는 ASCII 만 본다.
-const W = '\\p{L}\\p{N}_'
-const CALL = new RegExp(`^(?:[A-Za-z_][${W}]*\\.)*([A-Za-z_][${W}]*)\\(\\)$`, 'u')
+const W = "\\p{L}\\p{N}_"
+const CALL = new RegExp(`^(?:[A-Za-z_][${W}]*\\.)*([A-Za-z_][${W}]*)\\(\\)$`, "u")
 // 마지막 마디에 확장자가 있는 것만 경로로 본다. `mac/battle-join` 같은 브랜치 이름과 `feature/` 같은 접두를 빼려는 것이다
-const PATHLIKE = new RegExp(`^(?:[${W}.\\-]+/)*[${W}\\-]+(?:\\.[${W}\\-]+)*\\.[A-Za-z]{1,5}$`, 'u')
+const PATHLIKE = new RegExp(`^(?:[${W}.\\-]+/)*[${W}\\-]+(?:\\.[${W}\\-]+)*\\.[A-Za-z]{1,5}$`, "u")
 // `/` 로 끝나는 상대 폴더 경로. 첫 마디가 저장소 최상위 항목일 때만 본다(`feature/` 같은 접두와 `.orch/` 같은 로컬 폴더를 빼려는 것이다)
-const FOLDER_LIKE = new RegExp(`^(?:[${W}.\\-]+/)+$`, 'u')
+const FOLDER_LIKE = new RegExp(`^(?:[${W}.\\-]+/)+$`, "u")
 // 같은 줄에 이 말이 있으면 새로 만들 경로라 「경로」 경고를 내지 않는다
 const NEW_PATH_MARK = /새로\s*(?:만들|만든|만드|생성)/
 
-const COMMON = 'spec-common.md'
+const COMMON = "spec-common.md"
 // 개별 지시서 머리에서 공통 지시서를 가리키는 경로 낱말
 const COMMON_REF = /(?:^|[\s`'"(<[:])([^\s`'"()<>[\]]*spec-common\.md)(?![\w.-])/g
 // PR 본문 파일 이름이 작업 이름 없이 고정된 공용 이름. 세션 임시 폴더를 여럿이 나눠 쓰면 다른 PR 의 본문이 덮이거나 올라간다
 const BODY_NAME = /(?:^|[\s`'"(/=])((?:pr[-_]?body|pr[-_]?description|body)\.md)(?![\w-])/g
-const BODY_HINT = '고정된 공용 이름이라 다른 작업의 PR 본문과 섞인다. 파일 이름에 작업(워크트리) 이름을 넣는다(예: pr-body-<워크트리 이름>.md)'
+const BODY_HINT = "고정된 공용 이름이라 다른 작업의 PR 본문과 섞인다. 파일 이름에 작업(워크트리) 이름을 넣는다(예: pr-body-<워크트리 이름>.md)"
 // handoff/ 뒤 파일은 자리표시(`<워크트리 이름>`)도 받는다. 실제 인계 자리인지는 legacyHandoffs 가 확인한다
 const HANDOFF_PATH = /(?<![\w-])handoff\/((?:<[^>\n]*>|[^\s`'"()<])+)?/g
 // worker 반환 자리 from-workers/ 아래 경로. 두 꼴(`pr-<번호>/`, `pending/`)은 이름 자리표시(`<PR 번호>`, `<번호>`, `<N>`)도 받는다
@@ -278,14 +278,14 @@ const FROM_WORKERS_PATH = /(?<![\w-])from-workers\/((?:<[^>\n]*>|[^\s`'"()<])+)/
 // 지시서 첨부를 셸 치환으로 적은 경로. worker 사본 복사기(lib/launch/worker-spec-copy.ts)가 풀지 못한다
 const SHELL_SPECS_PATH = /\$\(\s*orch paths root\s*\)["']?\/specs\/[^\s`'"()<]*/g
 // orch scripts 바로 아래에 둘 수 있는 묶음 밖 폴더. 묶음은 tests/structure/script-folders.spec.ts 와 같이 명령 표의 GROUPS 에서 읽는다
-export const SCRIPT_BASE_DIRS = ['core', 'handlers', 'lib']
-const ORCH_SCRIPTS = 'skills/orch/scripts/'
+export const SCRIPT_BASE_DIRS = ["core", "handlers", "lib"]
+const ORCH_SCRIPTS = "skills/orch/scripts/"
 
 // 담당 경로가 orch scripts 폴더 규칙 밖의 폴더를 가리키면 그 폴더 이름. 규칙 안이거나 판단할 수 없으면 null
 export function scriptFolderOutsideRule(glob: string): string | null {
-  const rest = removePrefix(glob.replace(/^\.\//, ''), ORCH_SCRIPTS)
-  if (rest === glob.replace(/^\.\//, '')) return null
-  const slash = rest.indexOf('/')
+  const rest = removePrefix(glob.replace(/^\.\//, ""), ORCH_SCRIPTS)
+  if (rest === glob.replace(/^\.\//, "")) return null
+  const slash = rest.indexOf("/")
   if (slash <= 0) return null
   const folder = rest.slice(0, slash)
   if (/[*?[\]<>{}]/.test(folder)) return null
@@ -293,14 +293,14 @@ export function scriptFolderOutsideRule(glob: string): string | null {
 }
 
 // 새 orch 명령을 더하는 지시서가 담당으로 가져야 할 명령 표. 진입 스크립트는 `skills/orch/scripts/<묶음>/` 에 둔다(lib/commands.ts 의 SCRIPTS_DIR)
-export const COMMAND_TABLE = 'skills/orch/scripts/lib/commands.ts'
+export const COMMAND_TABLE = "skills/orch/scripts/lib/commands.ts"
 // 본문의 `orch <묶음> <동작>`. 앞이 경로나 낱말의 일부(`.orch`, `fos-orch`)면 명령이 아니다
 const ORCH_FORM = /(?<![\w./-])orch\s+([a-z][a-z0-9-]*)\s+([a-z][a-z0-9-]*)/g
 
 // glob 이 그 파일을 덮는가. 담당은 폴더(`a/`, `a`)나 fnmatch glob 이다
 function covers(glob: string, file: string): boolean {
-  const p = glob.trim().replace(/^\.\//, '').replace(/\/+$/, '')
-  return p !== '' && (fnmatch(file, p) || file.startsWith(`${p}/`))
+  const p = glob.trim().replace(/^\.\//, "").replace(/\/+$/, "")
+  return p !== "" && (fnmatch(file, p) || file.startsWith(`${p}/`))
 }
 
 // 명령 표에 없는 `orch <묶음> <동작>` 이면 true. 동작 없는 행이 있는 묶음(`orch status`)은 뒤 낱말이 인자라 새 명령으로 보지 않는다
@@ -308,7 +308,7 @@ function newCommandForm(group: string, verb: string): boolean {
   const rows = COMMANDS.filter((c) => c.group === group)
   if (rows.length === 0) return true
   if (rows.some((c) => c.verb === null)) return false
-  return !rows.some((c) => (c.verb as string).split(' ')[0] === verb)
+  return !rows.some((c) => (c.verb as string).split(" ")[0] === verb)
 }
 
 // 본문(코드 블록 밖, `예외:` `담당:` 줄 제외)의 새 orch 명령마다, 담당이 덮지 못한 명령 표와 진입 폴더.
@@ -317,8 +317,8 @@ export function newCommandGaps(lines: string[], owned: string[]): { no: number; 
   const found: { no: number; form: string; missing: string[] }[] = []
   const seen = new Set<string>()
   outsideFences(lines).forEach((line, index) => {
-    if (field(line, '예외') !== null || field(line, '담당') !== null) return
-    for (const m of line.replace(/[`*]/g, '').matchAll(ORCH_FORM)) {
+    if (field(line, "예외") !== null || field(line, "담당") !== null) return
+    for (const m of line.replace(/[`*]/g, "").matchAll(ORCH_FORM)) {
       const [, group, verb] = m
       const form = `orch ${group} ${verb}`
       if (seen.has(form) || !newCommandForm(group, verb)) continue
@@ -338,13 +338,13 @@ const HANDOFF_FORM = /^(?:pr-(?:[1-9]\d*|<[^>]+>)|pending)\//
 function ownReturn(spec: Spec, rest: string): boolean {
   const pending = /^pending\/([^/]+)/.exec(rest)?.[1]
   const pr = /^pr-([1-9]\d*)(?:\/|$)/.exec(rest)?.[1]
-  const meta = spec.document.format === 'frontmatter' ? spec.document.meta : null
+  const meta = spec.document.format === "frontmatter" ? spec.document.meta : null
   if (pr !== undefined) return meta?.pr !== undefined && String(meta.pr) === pr
   if (pending === undefined) return false
-  const names = new Set([removePrefix(spec.stem, 'spec-')])
+  const names = new Set([removePrefix(spec.stem, "spec-")])
   for (const branch of branchesOf(spec.text)) {
-    const slash = branch.indexOf('/')
-    names.add(branch.replaceAll('/', '-'))
+    const slash = branch.indexOf("/")
+    names.add(branch.replaceAll("/", "-"))
     names.add(slash < 0 ? branch : branch.slice(slash + 1))
   }
   return names.has(pending)
@@ -359,8 +359,8 @@ function pathBefore(line: string, at: number): string {
   let i = at
   while (i > 0) {
     const ch = line[i - 1]
-    if (ch === ')') depth += 1
-    else if (ch === '(') {
+    if (ch === ")") depth += 1
+    else if (ch === "(") {
       if (depth === 0) break
       depth -= 1
     } else if (depth === 0 && /[\s`'"]/.test(ch)) break
@@ -370,11 +370,11 @@ function pathBefore(line: string, at: number): string {
 }
 
 function orchRootPrefix(repoRoot: string): string {
-  return `${orchDir(repoRoot).replace(/\/+$/, '')}/`
+  return `${orchDir(repoRoot).replace(/\/+$/, "")}/`
 }
 
 function orchHandoffPrefix(prefix: string, repoRoot: string): boolean {
-  if (prefix === '' || prefix === '.orch/' || prefix.endsWith('/.orch/') || ORCH_HANDOFF_PREFIX.test(prefix)) return true
+  if (prefix === "" || prefix === ".orch/" || prefix.endsWith("/.orch/") || ORCH_HANDOFF_PREFIX.test(prefix)) return true
   const root = orchRootPrefix(repoRoot)
   return prefix === root || prefix.endsWith(root)
 }
@@ -397,27 +397,27 @@ function legacyHandoffs(repo: Repo, line: string): string[] {
   for (const match of line.matchAll(HANDOFF_PATH)) {
     const at = match.index
     const prefix = pathBefore(line, at)
-    const rest = (match[1] ?? '').replace(/[.,;:]+$/, '')
-    const knownRoot = lineHasOrchRoot(line, at, repo.root) || quotedOrchHandoff(line, at) || (prefix !== '' && orchHandoffPrefix(prefix, repo.root))
-    if (line[at - 1] === '/' && prefix !== './' && !knownRoot) continue
+    const rest = (match[1] ?? "").replace(/[.,;:]+$/, "")
+    const knownRoot = lineHasOrchRoot(line, at, repo.root) || quotedOrchHandoff(line, at) || (prefix !== "" && orchHandoffPrefix(prefix, repo.root))
+    if (line[at - 1] === "/" && prefix !== "./" && !knownRoot) continue
     const path = `${prefix}handoff/${rest}`
-    const absolute = path.startsWith('~/') ? join(homedir(), path.slice(2)) : path
-    const tracked = (isAbsolute(absolute) ? relative(repo.root, absolute) : normalize(absolute)).replace(/\/$/, '')
+    const absolute = path.startsWith("~/") ? join(homedir(), path.slice(2)) : path
+    const tracked = (isAbsolute(absolute) ? relative(repo.root, absolute) : normalize(absolute)).replace(/\/$/, "")
     if (!repo.files.some((file) => file === tracked || file.startsWith(`${tracked}/`))) found.push(rest)
   }
   return found
 }
 const DATA_PATH = /(?:\.orch|paths root\)"?)\/data\/((?:<[^>\n]*>|[^\s`'"()/<])+)/g
-const TEMP_HINT = '임시 폴더라 세션이 끝나거나 재부팅하면 사라진다. 내용을 지시서 본문에 옮기거나 저장소나 orch 폴더에 둔다'
-const GROK_HINT = '결제와 잠금 경로의 일에는 Grok 을 고르지 않는다. 그 행의 Codex 나 Claude 후보로 바꾼다(references/agent-selection.md)'
-const REMOTE_HINT = 'Codex worker 는 ssh 가 권한 거부로 막힌다. worker 선택을 claude 로 바꾸고 `이유: 후보 밖: 원격 조회` 를 적는다(references/agent-selection.md)'
+const TEMP_HINT = "임시 폴더라 세션이 끝나거나 재부팅하면 사라진다. 내용을 지시서 본문에 옮기거나 저장소나 orch 폴더에 둔다"
+const GROK_HINT = "결제와 잠금 경로의 일에는 Grok 을 고르지 않는다. 그 행의 Codex 나 Claude 후보로 바꾼다(references/agent-selection.md)"
+const REMOTE_HINT = "Codex worker 는 ssh 가 권한 거부로 막힌다. worker 선택을 claude 로 바꾸고 `이유: 후보 밖: 원격 조회` 를 적는다(references/agent-selection.md)"
 // 공통 지시서의 백틱 안 낱말 가운데 디스크에서 확인할 절대경로와 홈 경로. 자리표시와 변수, glob 이 든 낱말은 뺀다
 // 홈 경로나 파일시스템 뿌리로 시작하는 것만 본다. `/v1/runs`, `/orch` 같은 API 주소와 명령 이름을 빼려는 것이다
-const FS_ROOTS = ['Users', 'home', 'root', 'opt', 'usr', 'etc', 'var', 'private', 'Volumes', 'Applications', 'Library', 'System', 'srv', 'mnt']
-const ABS_WORD = new RegExp(`^(?:~/|/(?:${FS_ROOTS.join('|')})/)[^\\s<>{}$*?\\[\\]]+$`)
+const FS_ROOTS = ["Users", "home", "root", "opt", "usr", "etc", "var", "private", "Volumes", "Applications", "Library", "System", "srv", "mnt"]
+const ABS_WORD = new RegExp(`^(?:~/|/(?:${FS_ROOTS.join("|")})/)[^\\s<>{}$*?\\[\\]]+$`)
 // 이 낱말 뒤의 경로는 명령이 새로 만들 출력 파일이라 보지 않는다
-const OUTPUT_FLAGS = new Set(['>', '>>', '2>', '&>', '--out', '--output', '-o'])
-const RESUME_TEMP_HINT = '임시 폴더라 PC 를 다시 켜면 사라진다. 재개 절에는 회신과 측정 결과를 본문에 옮겨 적고 임시 경로를 가리키지 않는다'
+const OUTPUT_FLAGS = new Set([">", ">>", "2>", "&>", "--out", "--output", "-o"])
+const RESUME_TEMP_HINT = "임시 폴더라 PC 를 다시 켜면 사라진다. 재개 절에는 회신과 측정 결과를 본문에 옮겨 적고 임시 경로를 가리키지 않는다"
 
 // 저장소, 지시서, origin/<base>, config.json 을 읽지 못했다. CLI 는 종료 코드 2 로 바꾼다
 export class UsageError extends Error {}
@@ -425,7 +425,7 @@ export class UsageError extends Error {}
 // 발견 하나. kind 는 머리 주석 「검사」 의 종류 이름(겹침, 보드, 전환 같은 것)이고 blocking 이면 종료 코드 1 이다.
 // 파일과 줄이 없는 발견(설정을 읽지 못한 경고)은 file 과 line 이 null 이다
 export type Finding = { kind: string; blocking: boolean; file: string | null; line: number | null; text: string }
-type Draft = Omit<Finding, 'blocking'>
+type Draft = Omit<Finding, "blocking">
 
 function draft(file: string, line: number, kind: string, text: string): Draft {
   return { kind, file, line, text }
@@ -433,7 +433,7 @@ function draft(file: string, line: number, kind: string, text: string): Draft {
 
 // 발견 한 줄. `<파일>:<줄>: <종류>: <글>` 이고, 파일이 없으면 `<종류>: <글>` 이다
 export function renderFinding(finding: Finding): string {
-  const head = finding.file === null ? '' : `${finding.file}:${finding.line}: `
+  const head = finding.file === null ? "" : `${finding.file}:${finding.line}: `
   return `${head}${finding.kind}: ${finding.text}`
 }
 
@@ -455,8 +455,8 @@ function removePrefix(text: string, prefix: string): string {
 
 // `이름:` 으로 시작하는 줄이면 그 뒤 글. 목록 기호와 굵게는 무시한다. 아니면 null.
 function field(line: string, name: string): string | null {
-  let stripped = removePrefix(removePrefix(line.trim(), '- '), '* ').trim()
-  stripped = stripped.replace(/^\*\*([^*]+?)\*\*/, '$1')
+  let stripped = removePrefix(removePrefix(line.trim(), "- "), "* ").trim()
+  stripped = stripped.replace(/^\*\*([^*]+?)\*\*/, "$1")
   if (!stripped.startsWith(`${name}:`)) return null
   return stripped.slice(name.length + 1)
 }
@@ -466,36 +466,36 @@ const PATTERNS = new Map<string, RegExp>()
 const NEVER = /(?!)/
 
 function translate(pattern: string): RegExp {
-  let out = ''
+  let out = ""
   let i = 0
   while (i < pattern.length) {
     const c = pattern[i]
     i += 1
-    if (c === '*') {
-      out += '.*'
-      while (pattern[i] === '*') i += 1
-    } else if (c === '?') {
-      out += '.'
-    } else if (c === '[') {
+    if (c === "*") {
+      out += ".*"
+      while (pattern[i] === "*") i += 1
+    } else if (c === "?") {
+      out += "."
+    } else if (c === "[") {
       let j = i
-      if (pattern[j] === '!') j += 1
-      if (pattern[j] === ']') j += 1
-      while (j < pattern.length && pattern[j] !== ']') j += 1
+      if (pattern[j] === "!") j += 1
+      if (pattern[j] === "]") j += 1
+      while (j < pattern.length && pattern[j] !== "]") j += 1
       if (j >= pattern.length) {
-        out += '\\['
+        out += "\\["
       } else {
-        let stuff = pattern.slice(i, j).replaceAll('\\', '\\\\')
+        let stuff = pattern.slice(i, j).replaceAll("\\", "\\\\")
         i = j + 1
-        if (stuff.startsWith('!')) stuff = `^${stuff.slice(1)}`
-        else if (stuff.startsWith('^')) stuff = `\\${stuff}`
+        if (stuff.startsWith("!")) stuff = `^${stuff.slice(1)}`
+        else if (stuff.startsWith("^")) stuff = `\\${stuff}`
         out += `[${stuff}]`
       }
     } else {
-      out += c.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+      out += c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
     }
   }
   try {
-    return new RegExp(`^(?:${out})$`, 's')
+    return new RegExp(`^(?:${out})$`, "s")
   } catch {
     // `[z-a]` 처럼 범위가 거꾸로 된 패턴이다. Python 은 이것을 아무것과도 맞지 않는 패턴으로 바꾼다
     return NEVER
@@ -517,30 +517,30 @@ class Repo {
 
   constructor(root: string) {
     this.root = root
-    const done = git(root, ['ls-files', '-z'])
+    const done = git(root, ["ls-files", "-z"])
     if (done.code !== 0) throw new UsageError(`git 저장소가 아니다: ${root}`)
-    this.files = done.stdout.split('\0').filter(Boolean)
+    this.files = done.stdout.split("\0").filter(Boolean)
   }
 
   expand(pattern: string): Set<string> {
-    const p = pattern.replace(/\/+$/, '')
+    const p = pattern.replace(/\/+$/, "")
     const hits = new Set(this.files.filter((f) => fnmatch(f, p) || f.startsWith(`${p}/`)))
     return hits.size > 0 ? hits : new Set([p])
   }
 
   exists(target: string): boolean {
-    const p = target.replace(/\/+$/, '')
+    const p = target.replace(/\/+$/, "")
     // 파일 이름만 적은 것은 어느 폴더에든 있으면 있다고 본다
-    if (!p.includes('/')) return this.files.some((f) => f === p || f.endsWith(`/${p}`))
+    if (!p.includes("/")) return this.files.some((f) => f === p || f.endsWith(`/${p}`))
     return existsSync(join(this.root, p)) || this.files.some((f) => f === p || f.startsWith(`${p}/`))
   }
 
   // 담당 경로에 맞는 파일이 있는가. 상대 경로는 저장소 파일 목록과 디스크에서, 절대경로와 홈 경로는 디스크에서 본다.
   // 자리표시와 변수가 든 것, glob 이 든 절대경로는 풀지 못해 있다고 본다
   owns(pattern: string): boolean {
-    const p = pattern.trim().replace(/\/+$/, '')
+    const p = pattern.trim().replace(/\/+$/, "")
     if (!p || /[<{$]/.test(p)) return true
-    const absolute = p.startsWith('~/') ? join(homedir(), p.slice(2)) : isAbsolute(p) ? p : null
+    const absolute = p.startsWith("~/") ? join(homedir(), p.slice(2)) : isAbsolute(p) ? p : null
     if (absolute !== null) return /[*?[]/.test(absolute) || existsSync(absolute)
     if (/[*?[]/.test(p)) return this.files.some((f) => fnmatch(f, p))
     return this.exists(p)
@@ -552,7 +552,7 @@ class Repo {
   }
 
   hasName(name: string): boolean {
-    return git(this.root, ['grep', '-qw', name]).code === 0
+    return git(this.root, ["grep", "-qw", name]).code === 0
   }
 }
 
@@ -560,17 +560,17 @@ class Repo {
 function pathWords(value: string): string[] {
   const found: string[] = []
   for (const raw of value.split(/\s+/)) {
-    const word = removePrefix(stripChars(raw, `"'(),;`), './')
-    if (!word.includes('/') || /^[/~-]/.test(word) || /[$*?<>{}[\]=]/.test(word)) continue
+    const word = removePrefix(stripChars(raw, `"'(),;`), "./")
+    if (!word.includes("/") || /^[/~-]/.test(word) || /[$*?<>{}[\]=]/.test(word)) continue
     if (PATHLIKE.test(word)) found.push(word)
   }
   return found
 }
 
 function* strings(node: unknown): Generator<string> {
-  if (typeof node === 'string') yield node
+  if (typeof node === "string") yield node
   else if (Array.isArray(node)) for (const value of node) yield* strings(value)
-  else if (typeof node === 'object' && node !== null) for (const value of Object.values(node)) yield* strings(value)
+  else if (typeof node === "object" && node !== null) for (const value of Object.values(node)) yield* strings(value)
 }
 
 type Ref = { file: string; no: number; word: string }
@@ -579,14 +579,14 @@ type Ref = { file: string; no: number; word: string }
 function overlayRefs(repoRoot: string, overlay: string | null): Ref[] {
   const refs: Ref[] = []
   if (overlay && isFile(overlay)) {
-    splitLines(readFileSync(overlay, 'utf8')).forEach((line, index) => {
-      if (field(line, '예외') !== null) return
+    splitLines(readFileSync(overlay, "utf8")).forEach((line, index) => {
+      if (field(line, "예외") !== null) return
       for (const tok of ticks(line)) for (const word of pathWords(tok)) refs.push({ file: overlay, no: index + 1, word })
     })
   }
-  const config = pathOf('config', repoRoot)
+  const config = pathOf("config", repoRoot)
   if (isFile(config)) {
-    const text = readFileSync(config, 'utf8')
+    const text = readFileSync(config, "utf8")
     const lines = splitLines(text)
     let parsed: unknown
     try {
@@ -607,18 +607,18 @@ function overlayRefs(repoRoot: string, overlay: string | null): Ref[] {
 // origin/<base> 에 없는 오버레이 경로마다 한 줄.
 function checkOverlay(repoRoot: string, overlay: string | null, base: string): Draft[] {
   const ref = `origin/${base}`
-  const done = git(repoRoot, ['ls-tree', '-r', '--name-only', ref])
+  const done = git(repoRoot, ["ls-tree", "-r", "--name-only", ref])
   if (done.code !== 0) throw new UsageError(`${ref} 를 읽지 못했다`)
   const files = new Set(splitLines(done.stdout))
-  const top = new Set([...files].map((f) => f.split('/', 1)[0]))
+  const top = new Set([...files].map((f) => f.split("/", 1)[0]))
   const errors: Draft[] = []
   for (const { file, no, word } of overlayRefs(repoRoot, overlay)) {
     // 다른 저장소나 스킬 쪽 경로일 수 있다. 이 저장소의 경로인지 알 수 없으면 막지 않는다
-    if (!top.has(word.split('/', 1)[0])) continue
-    const dir = `${word.replace(/\/+$/, '')}/`
+    if (!top.has(word.split("/", 1)[0])) continue
+    const dir = `${word.replace(/\/+$/, "")}/`
     if (files.has(word) || [...files].some((f) => f.startsWith(dir))) continue
-    if (git(repoRoot, ['check-ignore', '-q', '--no-index', word]).code === 0) continue
-    errors.push(draft(basename(file), no, '오버레이', `\`${word}\` 가 ${ref} 에 없다`))
+    if (git(repoRoot, ["check-ignore", "-q", "--no-index", word]).code === 0) continue
+    errors.push(draft(basename(file), no, "오버레이", `\`${word}\` 가 ${ref} 에 없다`))
   }
   return errors
 }
@@ -634,9 +634,9 @@ function overlap(repo: Repo, a: string, b: string): boolean {
 function bareFolder(pattern: string): string {
   return pattern
     .trim()
-    .replace(/\/+$/, '')
-    .replace(/\/\*\*$/, '')
-    .replace(/\/\*$/, '')
+    .replace(/\/+$/, "")
+    .replace(/\/\*\*$/, "")
+    .replace(/\/\*$/, "")
 }
 
 // 담당에 적은 변경 조각 폴더. 끝의 / 와 /* 와 /** 를 벗기면 changes 로 끝나거나 오버레이의 추가 전용 폴더와 같다.
@@ -653,21 +653,21 @@ function readOverlay(path: string | null): { coordinator: string[]; owners: [str
   const appendOnly: string[] = []
   if (!path || !isFile(path)) return { coordinator, owners, forbidden, appendOnly }
   let inSection = false
-  for (const line of splitLines(readFileSync(path, 'utf8'))) {
-    if (line.startsWith('## ')) {
-      inSection = line.slice(3).trim() === 'spec-lint'
+  for (const line of splitLines(readFileSync(path, "utf8"))) {
+    if (line.startsWith("## ")) {
+      inSection = line.slice(3).trim() === "spec-lint"
       continue
     }
     if (!inSection) continue
     let rest: string | null
-    if ((rest = field(line, '코디네이터 소유')) !== null) {
+    if ((rest = field(line, "코디네이터 소유")) !== null) {
       coordinator.push(...ticks(rest))
-    } else if ((rest = field(line, '소유')) !== null) {
-      const owner = rest.replace(TICK, '').trim()
+    } else if ((rest = field(line, "소유")) !== null) {
+      const owner = rest.replace(TICK, "").trim()
       if (owner) for (const glob of ticks(rest)) owners.push([glob, owner])
-    } else if ((rest = field(line, '금지 문구')) !== null) {
+    } else if ((rest = field(line, "금지 문구")) !== null) {
       forbidden.push(...ticks(rest))
-    } else if ((rest = field(line, '추가 전용 폴더')) !== null) {
+    } else if ((rest = field(line, "추가 전용 폴더")) !== null) {
       appendOnly.push(
         ...ticks(rest)
           .map(bareFolder)
@@ -680,25 +680,25 @@ function readOverlay(path: string | null): { coordinator: string[]; owners: [str
 
 // 제목 경고의 본문. 고르는 순서는 lib/board/board.ts 의 specTitle 이 소유한다
 const TITLE_HINT =
-  '`# ` 제목 줄도 `보드 항목 id:` 도 없다. 보드 항목 제목은 `# ` 제목 줄, `보드 항목 id` 의 기존 항목 제목, 업무 연결 줄의 제목, ' +
-  '`## 목표` 첫 문장, id 순으로 고른다. 첫 줄 예: `# 보드 항목이 업무의 목적을 보이게 한다`'
+  "`# ` 제목 줄도 `보드 항목 id:` 도 없다. 보드 항목 제목은 `# ` 제목 줄, `보드 항목 id` 의 기존 항목 제목, 업무 연결 줄의 제목, " +
+  "`## 목표` 첫 문장, id 순으로 고른다. 첫 줄 예: `# 보드 항목이 업무의 목적을 보이게 한다`"
 
 // 지시서 머리에서 보드 항목을 정하는 세 줄. 붙일 항목을 찾지 못하면 이 가운데 하나가 있어야 띄운다(launch-worker 의 --lint-ack 으로 넘기지 못한다)
-const BOARD_HEADS = '`보드 항목 id: <id>`, `보드 항목: 새로`, `보드 항목 없음: <이유>`'
+const BOARD_HEADS = "`보드 항목 id: <id>`, `보드 항목: 새로`, `보드 항목 없음: <이유>`"
 
 // 머리 주석의 「보드」. 고치는 방법을 함께 적는다
-const BOARD_HINT = '`보드 항목 id:` 뒤에 설명이 붙었다. id 만 적고 설명은 다른 줄로 옮긴다(그대로면 id 는 첫 토큰으로 읽고, 보드에 없으면 항목을 만들지 않는다)'
+const BOARD_HINT = "`보드 항목 id:` 뒤에 설명이 붙었다. id 만 적고 설명은 다른 줄로 옮긴다(그대로면 id 는 첫 토큰으로 읽고, 보드에 없으면 항목을 만들지 않는다)"
 
 // 머리 주석의 「완료」. 완료 기준 절에서 PR 이 둘 이상인 근거를 찾는다
 const PR_NUMBER = /\bPR\s*#?(\d+)/gi
 const PR_RANGE = /\bPR\s*#?\d+\s*[~\-–]\s*(?:PR\s*)?#?\d+/i
 const PR_COUNT = /\bPR\s*(?:[2-9]|\d{2,}|두|세|네|여러)\s*(?:개|건)/i
 const DONE_HINT =
-  '완료 기준에 PR 이 둘 이상 보인다. 지시서 하나의 완료 기준은 PR 하나의 MERGED 다. ' +
-  '이 지시서는 PR1 만 맡는다고 적고, 뒤 PR 은 코디네이터가 앞 PR 이 머지된 뒤 새 지시서로 띄운다. 뒤 PR 목록은 참고 절에만 둔다'
-const NO_PR_DONE_HINT = 'PR 을 열지 않는 지시서는 완료 기준에 `worker_done` 첫 줄을 `완료:`로 쓴다고 적는다'
+  "완료 기준에 PR 이 둘 이상 보인다. 지시서 하나의 완료 기준은 PR 하나의 MERGED 다. " +
+  "이 지시서는 PR1 만 맡는다고 적고, 뒤 PR 은 코디네이터가 앞 PR 이 머지된 뒤 새 지시서로 띄운다. 뒤 PR 목록은 참고 절에만 둔다"
+const NO_PR_DONE_HINT = "PR 을 열지 않는 지시서는 완료 기준에 `worker_done` 첫 줄을 `완료:`로 쓴다고 적는다"
 // PR 을 여는 work 지시서에 필요한 허락. ci-rerun, pr-comment 는 그 작업이 쓸 때만 더한다
-const PR_FLOW_PERMISSIONS = ['push', 'pr-create', 'review-comment'] as const
+const PR_FLOW_PERMISSIONS = ["push", "pr-create", "review-comment"] as const
 // 「PR 을 연다」, 「PR 을 하나 열고」, 「PR 을 연 뒤」, 「PR 을 Ready 로 열고」. 「PR 을 열지 않는다」, 「열 필요가 없다」, 「열 수 없다」 는 빠진다
 const OPENS_PR = /(?<![A-Za-z])PR(?:\s*(?:을|를))?(?:\s*하나(?:를|을)?)?(?:\s*[\w가-힣]+(?:\s+[\w가-힣]+)?\s*(?:으로|로)(?=\s))?\s*(?:열(?!지|\s*(?:필요|일|수\s*없))|엽니다|연(?:다|다고|\s*뒤))/
 // 완료 기준이 PR 을 결과물로 적은 꼴. 「PR 하나에 고침과 테스트가 있다」, 「PR 이 머지됐다」, 「PR 이 MERGED 다」, 「PR 이 열리고 CI 가 통과했다」.
@@ -712,8 +712,8 @@ function opensPrText(text: string): boolean {
   return !/없|않|아니/.test(sentence)
 }
 const PR_DECISION_HINT =
-  '허락 줄에서 PR 을 여는지 읽지 못했다. `PR 생성(base main)은 사용자가 허락했다` 나 `PR 은 열지 않는다` 를 적는다. ' +
-  '둘 다 없으면 완료 판정이 준비됨 status 를 기다려 PR 없는 worker_done 을 DONE-SUSPECT 로 알린다'
+  "허락 줄에서 PR 을 여는지 읽지 못했다. `PR 생성(base main)은 사용자가 허락했다` 나 `PR 은 열지 않는다` 를 적는다. " +
+  "둘 다 없으면 완료 판정이 준비됨 status 를 기다려 PR 없는 worker_done 을 DONE-SUSPECT 로 알린다"
 
 // 완료 기준(코드 블록 밖)의 줄. `## 완료 기준` 절 안의 줄과 `완료 기준:` 한 줄의 뒤쪽이다. no 는 1부터 센다
 function completionLines(lines: string[]): { no: number; text: string }[] {
@@ -726,7 +726,7 @@ function completionLines(lines: string[]): { no: number; text: string }[] {
       if (/^완료 기준(?:\s|$)/.test(heading[2])) level = heading[1].length
       return
     }
-    const rest = field(line, '완료 기준')
+    const rest = field(line, "완료 기준")
     if (rest !== null) found.push({ no: index + 1, text: rest })
     else if (level > 0) found.push({ no: index + 1, text: line })
   })
@@ -741,9 +741,9 @@ function completionOpensPr(lines: string[]): boolean {
 // 머리 주석의 「완료 시점」. 완료 기준이 PR 을 여는 데서 끝나고 머지 확인도, 사람이 머지한다는 표시도 없으면 PR 을 연다고 적은 줄 번호
 const MERGED_DONE = /MERGED|머지(?:되|된|될|까지|\s*확인|를\s*확인|한\s*뒤|한\s*것)/i
 const OPEN_PR_DONE_HINT =
-  '완료 기준이 PR 을 여는 데서 끝나고 머지 확인도, 사람이 머지한다는 표시도 없다. ' +
-  'dispatch 머리말은 CI 나 리뷰를 기다리면 바로 worker_done 을 보내라 하고 공통 지시서는 MERGED 를 확인한 뒤 보내라 해서 worker 가 완료 시점을 헷갈린다. ' +
-  '사람이 머지하면 `merge.by: human`(줄 형식은 `머지는 사람이 한다`)을 적고, 아니면 완료 기준에 MERGED 확인을 적는다'
+  "완료 기준이 PR 을 여는 데서 끝나고 머지 확인도, 사람이 머지한다는 표시도 없다. " +
+  "dispatch 머리말은 CI 나 리뷰를 기다리면 바로 worker_done 을 보내라 하고 공통 지시서는 MERGED 를 확인한 뒤 보내라 해서 worker 가 완료 시점을 헷갈린다. " +
+  "사람이 머지하면 `merge.by: human`(줄 형식은 `머지는 사람이 한다`)을 적고, 아니면 완료 기준에 MERGED 확인을 적는다"
 function openPrDoneProblem(spec: Spec): number | null {
   const rows = completionLines(spec.lines)
   const opens = rows.find(({ text }) => opensPrText(text))
@@ -759,31 +759,31 @@ function openPrDoneProblem(spec: Spec): number | null {
 
 // 프론트매터 work 가 구현 단계를 맡는지. 완료 기준 문장과 함께 PR 흐름 허락을 요구하는 조건이다
 function implementationWork(spec: Spec): boolean {
-  return spec.document.format === 'frontmatter' && spec.document.meta.kind === 'work' && (featureStagesOf(spec.text) ?? []).some((stage) => stage.name === 'implementation')
+  return spec.document.format === "frontmatter" && spec.document.meta.kind === "work" && (featureStagesOf(spec.text) ?? []).some((stage) => stage.name === "implementation")
 }
 
 // 머리 주석의 「허락」. 검사 대상 프론트매터 work 만. 빠진 값과 permissions 줄을 돌려준다
 function missingPrPermissions(spec: Spec): { line: number; missing: string[]; why: string } | null {
   const { document } = spec
-  if (document.format !== 'frontmatter' || document.meta.kind !== 'work') return null
+  if (document.format !== "frontmatter" || document.meta.kind !== "work") return null
   const completion = completionOpensPr(spec.lines)
   const implementation = implementationWork(spec)
   if (!completion && !implementation) return null
   const granted = document.meta.permissions
   const missing = PR_FLOW_PERMISSIONS.filter((name) => !granted.includes(name))
   if (missing.length === 0) return null
-  const why = completion && implementation ? '완료 기준이 PR 을 연다고 적었고 구현 단계인데' : completion ? '완료 기준이 PR 을 연다고 적었는데' : '구현 단계인데'
-  return { line: document.line(['permissions']), missing: [...missing], why }
+  const why = completion && implementation ? "완료 기준이 PR 을 연다고 적었고 구현 단계인데" : completion ? "완료 기준이 PR 을 연다고 적었는데" : "구현 단계인데"
+  return { line: document.line(["permissions"]), missing: [...missing], why }
 }
 
 // PR 을 열지 않는 지시서(core/completion.ts 의 prDecisionOf 가 'no-pr')인데 완료 기준에 `완료:` 첫 줄 규칙이 없으면 그 허락 줄 번호.
 // 완료 기준이 PR 을 연다고 적거나 구현 단계면 PR 없는 일이 아니므로 경고하지 않는다
 function noPrDoneProblem(spec: Spec): number | null {
   const { text, lines, document } = spec
-  if (document.format === 'frontmatter' && document.meta.kind === 'review') return null
+  if (document.format === "frontmatter" && document.meta.kind === "review") return null
   if (completionOpensPr(lines) || implementationWork(spec)) return null
   const decided = prDecisionOf(text)
-  if (decided.decision !== 'no-pr' || decided.line === null) return null
+  if (decided.decision !== "no-pr" || decided.line === null) return null
   const visible = outsideFences(lines)
   let completionLevel = 0
   let hasMarker = false
@@ -791,7 +791,7 @@ function noPrDoneProblem(spec: Spec): number | null {
     const heading = /^\s*(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line)
     if (heading) {
       if (completionLevel && heading[1].length <= completionLevel) completionLevel = 0
-      if (heading[2] === '완료 기준') completionLevel = heading[1].length
+      if (heading[2] === "완료 기준") completionLevel = heading[1].length
     }
     if (completionLevel && /`?worker_done`?\s+첫 줄.*완료\s*:`?/i.test(line)) hasMarker = true
   })
@@ -802,7 +802,7 @@ function noPrDoneProblem(spec: Spec): number | null {
 function prDecisionProblem(text: string): number | null {
   if (reviewPrOfSpec(text) !== null) return null
   const decided = prDecisionOf(text)
-  return decided.decision === 'unknown' ? decided.line : null
+  return decided.decision === "unknown" ? decided.line : null
 }
 
 function doneProblem(lines: string[]): { no: number; found: string } | null {
@@ -825,20 +825,20 @@ function doneProblem(lines: string[]): { no: number; found: string } | null {
     const no = index + 1
     if (/^#{1,6}\s/.test(line)) inSection = /^#{1,6}\s*완료 기준/.test(line)
     else if (inSection) scan(line, no)
-    const rest = field(line, '완료 기준')
+    const rest = field(line, "완료 기준")
     if (rest !== null) scan(rest, no)
   })
   if (numbers.size < 2 && loose === null) return null
-  const found = loose ?? [...numbers.keys()].map((n) => `PR${n}`).join(', ')
+  const found = loose ?? [...numbers.keys()].map((n) => `PR${n}`).join(", ")
   return { no: first, found }
 }
 
 type Spec = { path: string; name: string; stem: string; owned: [string, number][]; lines: string[]; text: string; document: FrontmatterRead }
 
 function readSpec(path: string): Spec {
-  const text = readFileSync(path, 'utf8')
+  const text = readFileSync(path, "utf8")
   const document = readSpecFrontmatter(text)
-  const lines = document.format === 'frontmatter' ? [...Array<string>(document.bodyLine - 1).fill(''), ...document.body.split(/\r?\n/)] : splitLines(text)
+  const lines = document.format === "frontmatter" ? [...Array<string>(document.bodyLine - 1).fill(""), ...document.body.split(/\r?\n/)] : splitLines(text)
   const owned = ownedPaths(lines, document)
   const name = basename(path)
   return { path: normalize(path), name, stem: basename(path, extname(path)), owned, lines, text, document }
@@ -850,16 +850,16 @@ function commonRefWarnings(spec: Spec): Draft[] {
   const end = head.findIndex((line, index) => index > 0 && /^##\s/.test(line))
   const common = join(dirname(spec.path), COMMON)
   const example = existsSync(common) ? common : `$(orch paths root)/specs/${COMMON} 의 절대 경로`
-  if (spec.document.format === 'frontmatter') {
+  if (spec.document.format === "frontmatter") {
     const { common } = spec.document.meta
     if (isAbsolute(common)) return []
-    return [draft(spec.name, spec.document.line(['common']), '공통 참조', `\`${common}\` 는 상대 경로라 워크트리에서 열지 못할 수 있다. 절대 경로를 적는다(예: ${example})`)]
+    return [draft(spec.name, spec.document.line(["common"]), "공통 참조", `\`${common}\` 는 상대 경로라 워크트리에서 열지 못할 수 있다. 절대 경로를 적는다(예: ${example})`)]
   }
   const found: Draft[] = []
   head.slice(0, end < 0 ? head.length : end).forEach((line, index) => {
     for (const m of line.matchAll(COMMON_REF)) {
-      if (m[1].startsWith('/') || m[1].startsWith('~/')) continue
-      found.push(draft(spec.name, index + 1, '공통 참조', `\`${m[1]}\` 는 상대 경로라 워크트리의 worker 가 열지 못한다(.orch/ 는 git 이 무시해 워크트리에 없다). 절대 경로로 적는다(예: ${example})`))
+      if (m[1].startsWith("/") || m[1].startsWith("~/")) continue
+      found.push(draft(spec.name, index + 1, "공통 참조", `\`${m[1]}\` 는 상대 경로라 워크트리의 worker 가 열지 못한다(.orch/ 는 git 이 무시해 워크트리에 없다). 절대 경로로 적는다(예: ${example})`))
     }
   })
   return found
@@ -874,7 +874,7 @@ function commonHandoff(repo: Repo, common: string, text: string, fromWorkers: st
       draft(
         common,
         index + 1,
-        '인계',
+        "인계",
         `공통 지시서가 옛 \`handoff/\` 자리를 가리킨다. 아무도 읽지 않아 worker 가 그대로 둔 파일이 코디네이터에게 닿지 않는다. ` + `worker 가 돌려줄 파일의 자리를 \`${fromWorkers}/\` 로 고친다`,
       ),
     )
@@ -887,17 +887,17 @@ function commonFindings(specs: string[], repo: Repo): { errors: Draft[]; warning
   const errors: Draft[] = []
   const warnings: Draft[] = []
   for (const common of new Set(specs.map((spec) => commonRefOf(spec, repo.root)))) {
-    const text = isFile(common) ? readFileSync(common, 'utf8') : null
+    const text = isFile(common) ? readFileSync(common, "utf8") : null
     if (text !== null) warnings.push(...commonPaths(common, text))
     if (text !== null && isOwn(text)) {
-      errors.push(...commonHandoff(repo, common, text, join(orchDir(repo.root), 'from-workers')))
+      errors.push(...commonHandoff(repo, common, text, join(orchDir(repo.root), "from-workers")))
       const issues = nameIssues(text)
-      for (const issue of [...issues.errors, ...issues.warnings]) warnings.push(draft(common, issue.no, '공통', issue.message))
+      for (const issue of [...issues.errors, ...issues.warnings]) warnings.push(draft(common, issue.no, "공통", issue.message))
       if (issues.errors.length) continue
     }
     const done = readCommonDocument(repo.root, { file: common })
     const rest = done.missing.length ? missingText(done.missing) : done.errors
-    for (const message of rest) warnings.push(draft(common, 1, '공통', message))
+    for (const message of rest) warnings.push(draft(common, 1, "공통", message))
   }
   return { errors, warnings }
 }
@@ -912,11 +912,11 @@ function missingDiskWords(tok: string): string[] {
     if (/^(?:\d?>>?|&>)\S/.test(raw)) return
     // 줄 번호(`:12`, `:12-20`, `:12:3`)와 앵커(`#L3`)를 뗀다
     const word = stripChars(raw, `"'(),;:`)
-      .replace(/[.。]+$/, '')
-      .replace(/#.*$/, '')
-      .replace(/(?::\d+(?:[-:]\d+)?)+$/, '')
+      .replace(/[.。]+$/, "")
+      .replace(/#.*$/, "")
+      .replace(/(?::\d+(?:[-:]\d+)?)+$/, "")
     if (!ABS_WORD.test(word) || new RegExp(TEMP_PATH.source).test(word)) return
-    const abs = word.startsWith('~/') ? join(homedir(), word.slice(2)) : word
+    const abs = word.startsWith("~/") ? join(homedir(), word.slice(2)) : word
     if (!existsSync(abs)) found.push(word)
   })
   return found
@@ -930,7 +930,7 @@ function commonPaths(common: string, text: string): Draft[] {
     if (/^(?: {4}|\t)/.test(line)) continue
     for (const tok of ticks(line)) {
       for (const word of missingDiskWords(tok)) {
-        found.push(draft(common, index + 1, '경로', `\`${word}\` 가 없다. 공통 지시서의 명령이 없는 파일을 가리키면 worker 마다 같은 실패를 되풀이한다`))
+        found.push(draft(common, index + 1, "경로", `\`${word}\` 가 없다. 공통 지시서의 명령이 없는 파일을 가리키면 worker 마다 같은 실패를 되풀이한다`))
       }
     }
   }
@@ -949,7 +949,7 @@ function bodyPathWarnings(repo: Repo, line: string): string[] {
       if (!/[*<{]/.test(tok) && !repo.exists(tok)) found.push(`\`${tok}\` 가 저장소에 없다(새 파일이면 무시)`)
       continue
     }
-    if (FOLDER_LIKE.test(tok) && repo.topLevel(tok.slice(0, tok.indexOf('/'))) && !repo.exists(tok)) {
+    if (FOLDER_LIKE.test(tok) && repo.topLevel(tok.slice(0, tok.indexOf("/"))) && !repo.exists(tok)) {
       found.push(`폴더 \`${tok}\` 가 저장소에 없다(새로 만들 폴더면 같은 줄에 새로 만든다고 적는다)`)
       continue
     }
@@ -988,14 +988,14 @@ function recommendWarnings(spec: Spec, repo: string, recommend: Recommend): Draf
   const allowed = [...(modelPolicies(table).get(row)?.workers ?? []), ...(current ? [current] : [])]
   const suggested = tops.filter((top) => allowed.some((worker) => sameCandidate(worker, top)))
   if (!suggested.length) return []
-  const names = suggested.map((worker) => `\`${workerName(worker)}\``).join(', ')
+  const names = suggested.map((worker) => `\`${workerName(worker)}\``).join(", ")
   const chosen = { ...selection, model: canonicalModel(selection.model), effort: canonicalEffort(selection.effort) }
   return [
     draft(
       spec.name,
       selection.no,
-      '추천',
-      `행 ${row} 의 ${suggested.length > 1 ? '공동 1등' : '1등'}은 ${names} (orch routing recommend --row ${row}). 고른 \`${workerName(chosen)}\` 로 띄우려면 worker 선택의 이유 칸에 선택한 이유를 적는다`,
+      "추천",
+      `행 ${row} 의 ${suggested.length > 1 ? "공동 1등" : "1등"}은 ${names} (orch routing recommend --row ${row}). 고른 \`${workerName(chosen)}\` 로 띄우려면 worker 선택의 이유 칸에 선택한 이유를 적는다`,
     ),
   ]
 }
@@ -1003,42 +1003,42 @@ function recommendWarnings(spec: Spec, repo: string, recommend: Recommend): Draf
 // 머리 주석의 「선택」. 줄이 없으면 1번 줄에 낸다
 function selectionErrors(spec: Spec, repo: string): Draft[] {
   const { document } = spec
-  const line = document.format === 'frontmatter' ? document.line(['worker']) : 1
-  const format = document.format === 'frontmatter' ? '프론트매터의 worker' : SELECTION_FORMAT
-  return selectionVerdict(spec.text, repo).map((error) => draft(spec.name, line, '선택', `${error}. 형식: ${format}`))
+  const line = document.format === "frontmatter" ? document.line(["worker"]) : 1
+  const format = document.format === "frontmatter" ? "프론트매터의 worker" : SELECTION_FORMAT
+  return selectionVerdict(spec.text, repo).map((error) => draft(spec.name, line, "선택", `${error}. 형식: ${format}`))
 }
 
 // 머리 주석의 「루프」. 첫 줄 꼴과 스펙 확인 줄 규칙은 기능 루프(references/feature-loop.md)와 plan 의 check_feature.ts 를 따른다
-const LOOP_FORMAT = '`루프를 쓴다(스펙: <경로>)`, `루프를 쓴다(스펙: 새로 쓴다)`, `루프 없이: <이유>`'
+const LOOP_FORMAT = "`루프를 쓴다(스펙: <경로>)`, `루프를 쓴다(스펙: 새로 쓴다)`, `루프 없이: <이유>`"
 const LOOP_NONE = /^루프 없이\s*:(.*)$/
-const LOOP_NEW = '새로 쓴다'
+const LOOP_NEW = "새로 쓴다"
 
 // 상대경로 스펙을 읽을 곳. 기본은 origin/<base> 이고, launch-worker 가 worker 가 실제로 일할 곳을 준다
 // 스펙 경로를 읽는다. 절대경로(`~/` 는 홈)는 디스크에서, 상대경로는 source 에서 읽는다. 못 읽으면 이유
 function readLoopSpec(repoRoot: string, source: LoopSource, target: string): { text: string } | { why: string } {
-  const abs = target.startsWith('~/') ? join(homedir(), target.slice(2)) : target
-  const disk = (file: string, shown: string) => (isFile(file) ? { text: readFileSync(file, 'utf8') } : { why: `스펙 \`${shown}\` 을 파일로 읽지 못했다` })
+  const abs = target.startsWith("~/") ? join(homedir(), target.slice(2)) : target
+  const disk = (file: string, shown: string) => (isFile(file) ? { text: readFileSync(file, "utf8") } : { why: `스펙 \`${shown}\` 을 파일로 읽지 못했다` })
   if (isAbsolute(abs)) return disk(abs, target)
-  const rel = removePrefix(target, './')
-  if ('root' in source) return disk(join(source.root, rel), target)
+  const rel = removePrefix(target, "./")
+  if ("root" in source) return disk(join(source.root, rel), target)
   const { ref } = source
-  if (git(repoRoot, ['rev-parse', '--verify', '-q', `${ref}^{commit}`]).code !== 0) {
+  if (git(repoRoot, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]).code !== 0) {
     return { why: `${ref} 가 없어 상대경로 스펙 \`${target}\` 을 읽지 못했다. 기준 브랜치를 --base 로 주거나 스펙을 절대경로로 적는다` }
   }
-  const kind = git(repoRoot, ['cat-file', '-t', `${ref}:${rel}`])
+  const kind = git(repoRoot, ["cat-file", "-t", `${ref}:${rel}`])
   if (kind.code !== 0) return { why: `스펙 \`${target}\` 이 ${ref} 에 없다. 상대경로는 기준 브랜치에 커밋된 스펙만 받는다. 커밋하지 않은 스펙은 절대경로로 적는다` }
-  if (kind.stdout.trim() !== 'blob') return { why: `스펙 \`${target}\` 이 ${ref} 에서 파일이 아니다` }
-  return { text: git(repoRoot, ['show', `${ref}:${rel}`]).stdout }
+  if (kind.stdout.trim() !== "blob") return { why: `스펙 \`${target}\` 이 ${ref} 에서 파일이 아니다` }
+  return { text: git(repoRoot, ["show", `${ref}:${rel}`]).stdout }
 }
 
 const PREMEASURE = /^\s*(?:[-*+]\s+)?PR\s+([1-9]\d*)\s+시작 전 실측(?:\s*\(\d{4}-\d{2}-\d{2}\))?\s*:\s*\S/
 const PREMEASURE_RESULT = /^\s*(?:[-*+]\s+)?PR\s+([1-9]\d*)\s+시작 전 실측 결과\s*:[ \t]*[^\s<{]/
 
 function dispatchDocumentWarnings(spec: Spec, repo: Repo, source: LoopSource): Draft[] {
-  if (spec.document.format === 'frontmatter' && spec.document.meta.kind !== 'work') return []
+  if (spec.document.format === "frontmatter" && spec.document.meta.kind !== "work") return []
   if (reviewPrOfSpec(spec.text) !== null || interimOf(spec.text) !== null) return []
-  const body = spec.document.format === 'frontmatter' ? spec.document.body : spec.text
-  const offset = spec.document.format === 'frontmatter' ? spec.document.bodyLine - 1 : 0
+  const body = spec.document.format === "frontmatter" ? spec.document.body : spec.text
+  const offset = spec.document.format === "frontmatter" ? spec.document.bodyLine - 1 : 0
   const { plans, designs } = dispatchReferences(body, offset)
 
   const warnings: Draft[] = []
@@ -1051,17 +1051,17 @@ function dispatchDocumentWarnings(spec: Spec, repo: Repo, source: LoopSource): D
       if (doc === null) continue
       for (const path of changeFiles(doc)) {
         if (!spec.owned.some(([glob]) => covers(glob, path))) {
-          warnings.push(draft(spec.name, line, '계획 경로', `\`${phase}\` 의 변경 파일 \`${path}\` 가 담당 경로 밖에 있다. paths 또는 담당에 넣거나 계획을 고친다`))
+          warnings.push(draft(spec.name, line, "계획 경로", `\`${phase}\` 의 변경 파일 \`${path}\` 가 담당 경로 밖에 있다. paths 또는 담당에 넣거나 계획을 고친다`))
         }
       }
     }
   }
 
-  const implementation = featureStagesOf(spec.text)?.find((stage) => stage.name === 'implementation')
+  const implementation = featureStagesOf(spec.text)?.find((stage) => stage.name === "implementation")
   const feature = featureSpecOf(spec.text)
-  if (!designs.size && implementation && feature && feature !== LOOP_NEW) designs.set(join(dirname(feature), 'design.md'), featureStageLine(spec.text)?.line ?? 1)
+  if (!designs.size && implementation && feature && feature !== LOOP_NEW) designs.set(join(dirname(feature), "design.md"), featureStageLine(spec.text)?.line ?? 1)
   const pr = prRowOf(spec.text) ?? branchRowNumber(branchesOf(spec.text)[0]) ?? implementation?.part
-  const background = sections(body).get('배경') ?? ''
+  const background = sections(body).get("배경") ?? ""
   const results = new Set(splitLines(background).flatMap((line) => PREMEASURE_RESULT.exec(line)?.[1] ?? []))
   for (const [path, line] of designs) {
     const doc = readDispatchDocument(repo.root, source, path)
@@ -1069,7 +1069,7 @@ function dispatchDocumentWarnings(spec: Spec, repo: Repo, source: LoopSource): D
     const required = new Set(outsideFences(splitLines(doc)).flatMap((line) => PREMEASURE.exec(line)?.[1] ?? []))
     for (const number of required) {
       if ((pr === undefined ? required.size === 1 : Number(number) === pr) && !results.has(number)) {
-        warnings.push(draft(spec.name, line, '시작 전 실측', `\`${path}\` 의 PR ${number} 시작 전 실측 결과가 배경 절에 없다. \`PR ${number} 시작 전 실측 결과: <측정한 값과 결론>\` 을 붙인다`))
+        warnings.push(draft(spec.name, line, "시작 전 실측", `\`${path}\` 의 PR ${number} 시작 전 실측 결과가 배경 절에 없다. \`PR ${number} 시작 전 실측 결과: <측정한 값과 결론>\` 을 붙인다`))
       }
     }
   }
@@ -1079,26 +1079,26 @@ function dispatchDocumentWarnings(spec: Spec, repo: Repo, source: LoopSource): D
 function loopErrors(spec: Spec, repoRoot: string, source: LoopSource): Draft[] {
   const { text, document } = spec
   if (reviewPrOfSpec(text) !== null || interimOf(text) !== null) return []
-  if (document.format === 'frontmatter') {
+  if (document.format === "frontmatter") {
     const target = document.meta.loop.spec
     if (!target) return []
     const got = readLoopSpec(repoRoot, source, target)
-    const problem = 'why' in got ? got.why : confirmProblem(got.text)
-    return problem ? [draft(spec.name, document.line(['loop', 'spec']), '루프', problem)] : []
+    const problem = "why" in got ? got.why : confirmProblem(got.text)
+    return problem ? [draft(spec.name, document.line(["loop", "spec"]), "루프", problem)] : []
   }
   const task = taskFirstLine(text)
-  if (!task) return [draft(spec.name, 1, '루프', `\`## 할 일\` 제목이 없다. 제목 아래 첫 줄에 ${LOOP_FORMAT} 가운데 하나를 적는다`)]
+  if (!task) return [draft(spec.name, 1, "루프", `\`## 할 일\` 제목이 없다. 제목 아래 첫 줄에 ${LOOP_FORMAT} 가운데 하나를 적는다`)]
   const first = task.text
   const no = task.line
-  const loop = (text: string) => draft(spec.name, no, '루프', text)
+  const loop = (text: string) => draft(spec.name, no, "루프", text)
   const none = LOOP_NONE.exec(first)
   if (none) return none[1].trim() ? [] : [loop(`\`루프 없이:\` 뒤에 이유가 없다. 루프 없이 가는 이유를 한 줄로 적는다`)]
   const target = featureSpecTarget(first)
-  if (target === null) return [loop(`\`## 할 일\` 아래 첫 줄이 ${LOOP_FORMAT} 가운데 하나가 아니다${first ? `: ${first.slice(0, 60)}` : '(첫 줄이 없다)'}`)]
+  if (target === null) return [loop(`\`## 할 일\` 아래 첫 줄이 ${LOOP_FORMAT} 가운데 하나가 아니다${first ? `: ${first.slice(0, 60)}` : "(첫 줄이 없다)"}`)]
   if (target === LOOP_NEW) return []
   if (!target) return [loop(`\`스펙:\` 뒤에 경로가 없다. 스펙이 아직 없으면 \`루프를 쓴다(스펙: 새로 쓴다)\` 를 쓴다`)]
   const got = readLoopSpec(repoRoot, source, target)
-  if ('why' in got) return [loop(got.why)]
+  if ("why" in got) return [loop(got.why)]
   const problem = confirmProblem(got.text)
   return problem ? [loop(`스펙 \`${target}\`: ${problem}`)] : []
 }
@@ -1108,29 +1108,29 @@ function featureStageErrors(spec: Spec): Draft[] {
   if (reviewPrOfSpec(text) !== null || interimOf(text) !== null) return []
   if (featureSpecOf(text) === null) return []
   const stage = featureStageLine(text)
-  const parsed = parseFeatureStagesWithError(stage?.text ?? '')
-  if ('stages' in parsed) {
-    if (!prlessStages(parsed.stages) || prDecisionOf(text).decision !== 'pr') return []
+  const parsed = parseFeatureStagesWithError(stage?.text ?? "")
+  if ("stages" in parsed) {
+    if (!prlessStages(parsed.stages) || prDecisionOf(text).decision !== "pr") return []
     const line = stage?.line ?? 1
-    const fix = document.format === 'frontmatter' ? '`permissions` 에서 `pr-create` 를 빼고' : '허락 줄에 `PR 은 열지 않는다` 를 적고'
+    const fix = document.format === "frontmatter" ? "`permissions` 에서 `pr-create` 를 빼고" : "허락 줄에 `PR 은 열지 않는다` 를 적고"
     return [
       draft(
         spec.name,
         line,
-        '단계',
-        `${parsed.stages.map(featureStageText).join(' ')} 단계는 PR 없이 끝나는데 지시서가 PR 을 연다. ${fix} 완료 기준에 \`worker_done\` 첫 줄 \`완료:\` 보고와 계획 경로를 적는다`,
+        "단계",
+        `${parsed.stages.map(featureStageText).join(" ")} 단계는 PR 없이 끝나는데 지시서가 PR 을 연다. ${fix} 완료 기준에 \`worker_done\` 첫 줄 \`완료:\` 보고와 계획 경로를 적는다`,
       ),
     ]
   }
-  const invalid = parsed.invalidToken ? ` \`${parsed.invalidToken}\`에서 막혔다.` : ''
-  const line = stage?.line ?? (document.format === 'frontmatter' ? document.line(['loop']) : (taskFirstLine(text)?.line ?? 1))
-  const where = document.format === 'frontmatter' ? '프론트매터의 loop.stages' : '지시서 머리의 기능 단계 줄'
+  const invalid = parsed.invalidToken ? ` \`${parsed.invalidToken}\`에서 막혔다.` : ""
+  const line = stage?.line ?? (document.format === "frontmatter" ? document.line(["loop"]) : (taskFirstLine(text)?.line ?? 1))
+  const where = document.format === "frontmatter" ? "프론트매터의 loop.stages" : "지시서 머리의 기능 단계 줄"
   return [
     draft(
       spec.name,
       line,
-      '단계',
-      `${invalid ? `${invalid.trim()} ` : ''}허용하는 단계 이름은 ${ORDER.join(', ')}이다. ${where}에 PR이 맡는 단계를 순서대로 적고 공백으로 구분한다. 예) \`implementation 1/1 verify\`, 계획만 맡으면 \`plan\``,
+      "단계",
+      `${invalid ? `${invalid.trim()} ` : ""}허용하는 단계 이름은 ${ORDER.join(", ")}이다. ${where}에 PR이 맡는 단계를 순서대로 적고 공백으로 구분한다. 예) \`implementation 1/1 verify\`, 계획만 맡으면 \`plan\``,
     ),
   ]
 }
@@ -1139,7 +1139,7 @@ function featureStageErrors(spec: Spec): Draft[] {
 function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree: string): Draft[] {
   const { text, document } = spec
   if (reviewPrOfSpec(text) !== null || interimOf(text) !== null) return []
-  const board = (no: number, text: string) => draft(spec.name, no, '보드', text)
+  const board = (no: number, text: string) => draft(spec.name, no, "보드", text)
   const given = boardIdOf(text)
   const none = boardNoneOf(text)
   if (none) {
@@ -1162,27 +1162,27 @@ function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree:
     const id = words.find((word) => ids.has(word))
     return id ? [board(none.line, `\`보드 항목 없음:\` 이유에 기존 항목 ${id} 가 있다. 지시서 머리에 \`보드 항목 id: ${id}\` 를 적는다`)] : []
   }
-  const query = boardQuery(repoRoot, text, worktree ? basename(worktree) : '')
+  const query = boardQuery(repoRoot, text, worktree ? basename(worktree) : "")
   const found = findBoardItem(items, { ...query, explicit: given?.id })
-  const idLine = document.format === 'frontmatter' ? document.line(['board', 'id']) : spec.lines.findIndex((line) => boardIdOfLine(line)) + 1
-  if ('conflict' in found) {
+  const idLine = document.format === "frontmatter" ? document.line(["board", "id"]) : spec.lines.findIndex((line) => boardIdOfLine(line)) + 1
+  if ("conflict" in found) {
     const other = items.find((item) => item.id === found.conflict)?.feature
     return [board(idLine, `항목 ${found.conflict} 는 다른 기능 폴더 ${other} 를 따라간다. 이 기능의 항목 id 를 적는다`)]
   }
-  if ('many' in found) return [board(1, `붙일 보드 항목이 둘 이상이다(${found.many.join(', ')}). 지시서 머리에 \`보드 항목 id: <id>\` 를 적는다`)]
-  if ('none' in found && !given) {
-    const where = `브랜치 ${query.branch || '없음'}, 업무 ${query.ref ?? '없음'}, 기능 폴더 ${query.feature?.path ?? '없음'}`
+  if ("many" in found) return [board(1, `붙일 보드 항목이 둘 이상이다(${found.many.join(", ")}). 지시서 머리에 \`보드 항목 id: <id>\` 를 적는다`)]
+  if ("none" in found && !given) {
+    const where = `브랜치 ${query.branch || "없음"}, 업무 ${query.ref ?? "없음"}, 기능 폴더 ${query.feature?.path ?? "없음"}`
     const like = similarItems(items, { title: text.match(/^#\s+(.+)$/m)?.[1], branch: query.branch, worktree: query.worktree })
-    const hint = like.length > 0 ? `. 비슷한 열린 항목: ${like.map((item) => `${item.id}(${typeof item.title === 'string' ? item.title : '제목 없음'})`).join(', ')}` : ''
+    const hint = like.length > 0 ? `. 비슷한 열린 항목: ${like.map((item) => `${item.id}(${typeof item.title === "string" ? item.title : "제목 없음"})`).join(", ")}` : ""
     return [board(1, `붙일 보드 항목을 찾지 못했다(${where}). 지시서 머리에 ${BOARD_HEADS} 가운데 하나를 적는다${hint}`)]
   }
   const stages = featureStagesOf(text)
   const target = featureSpecOf(text)
   if (!stages?.length || target === null) return []
-  const item = 'item' in found ? found.item : undefined
+  const item = "item" in found ? found.item : undefined
   const id = item?.id ?? given!.id
   const designAt = target && target !== LOOP_NEW ? `${dirname(target)}/design.md` : null
-  const hasDesign = !!designAt && !('why' in readLoopSpec(repoRoot, source, designAt))
+  const hasDesign = !!designAt && !("why" in readLoopSpec(repoRoot, source, designAt))
   const rows = prRowsOf(item)
   // PR 줄이 있는 항목은 숨긴 구현 이후 단계 줄을 빼고 보고, 뺀 줄은 PR 줄이 모두 머지된 뒤의 verify, docs-consolidate 판정에 따로 넘긴다
   const allLines = item ? stepSource(item)[1] : []
@@ -1201,9 +1201,9 @@ function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree:
     const listed = rows
       .filter((row) => row.number !== null)
       .map((row) => `${row.number} ${row.name}`)
-      .join(', ')
+      .join(", ")
     const picked = rows.find((row) => String(row.number) === rowLine.text)
-    if (!/^[1-9]\d*$/.test(rowLine.text)) problems.push(board(rowLine.line, `\`PR 줄:\` 에는 PR 줄 번호 하나를 적는다: ${rowLine.text || '빈 값'}`))
+    if (!/^[1-9]\d*$/.test(rowLine.text)) problems.push(board(rowLine.line, `\`PR 줄:\` 에는 PR 줄 번호 하나를 적는다: ${rowLine.text || "빈 값"}`))
     else if (rows.length === 0) problems.push(board(rowLine.line, `항목 ${id} 에 PR 줄이 없다. PR 줄은 PR 나눔 표가 있는 설계 PR 이 머지될 때 생긴다`))
     else if (!picked) problems.push(board(rowLine.line, `항목 ${id} 에 PR 줄 ${rowLine.text} 가 없다. 있는 줄: ${listed}`))
     else if (rowMerged(picked)) problems.push(board(rowLine.line, `항목 ${id} 의 PR 줄 ${rowLine.text} ${picked.name} 은 이미 머지됐다`))
@@ -1214,9 +1214,9 @@ function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree:
 // 머리 주석의 「전환」. 설정 worker.require_frontmatter 가 켜졌는지. 설정을 읽지 못하면 막지 않고 경고로 남긴다
 function requiresFrontmatter(root: string, warnings: Draft[]): boolean {
   try {
-    return readKeys(loadConfig(root), 'worker', ['require_frontmatter']).require_frontmatter
+    return readKeys(loadConfig(root), "worker", ["require_frontmatter"]).require_frontmatter
   } catch (e) {
-    warnings.push({ kind: '설정', file: null, line: null, text: `worker.require_frontmatter 를 읽지 못해 줄 형식 지시서를 막지 않는다: ${(e as Error).message}` })
+    warnings.push({ kind: "설정", file: null, line: null, text: `worker.require_frontmatter 를 읽지 못해 줄 형식 지시서를 막지 않는다: ${(e as Error).message}` })
     return false
   }
 }
@@ -1232,7 +1232,7 @@ function launchedBefore(root: string, path: string, warnings: Draft[]): boolean 
     const born = statSync(path).birthtimeMs || 0
     return launchHistory(root).some((launch) => same(launch.spec) && Date.parse(launch.at) >= born - 1000)
   } catch (e) {
-    warnings.push({ kind: '설정', file: null, line: null, text: `띄운 기록을 읽지 못해 줄 형식 지시서를 막지 않는다: ${(e as Error).message}` })
+    warnings.push({ kind: "설정", file: null, line: null, text: `띄운 기록을 읽지 못해 줄 형식 지시서를 막지 않는다: ${(e as Error).message}` })
     return true
   }
 }
@@ -1257,7 +1257,7 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
           if (changesDirClaim(ga, appendOnly) || changesDirClaim(gb, appendOnly)) continue
           if (overlap(repo, ga, gb)) {
             const blocking = targets.has(a.path) || targets.has(b.path)
-            const kind = blocking ? '겹침' : '겹침 경고'
+            const kind = blocking ? "겹침" : "겹침 경고"
             const findings = blocking ? errors : warnings
             findings.push(draft(a.name, na, kind, `\`${ga}\` 와 ${b.name} 의 \`${gb}\``))
           }
@@ -1268,194 +1268,194 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
 
   for (const spec of parsed) {
     const { text, document } = spec
-    if (document.format === 'invalid') {
-      const diagnostics = document.errors.map(({ line, message }) => draft(spec.name, line, '프론트매터', message))
+    if (document.format === "invalid") {
+      const diagnostics = document.errors.map(({ line, message }) => draft(spec.name, line, "프론트매터", message))
       if (targets.has(spec.path)) errors.push(...diagnostics)
       else warnings.push(...diagnostics)
       continue
     }
-    if (document.format === 'legacy' && targets.has(spec.path)) {
+    if (document.format === "legacy" && targets.has(spec.path)) {
       required ??= requiresFrontmatter(repo.root, warnings)
       if (required && !launched.has(spec.path) && !launchedBefore(repo.root, spec.path, warnings)) {
         errors.push(
-          draft(spec.name, 1, '전환', `저장소 설정 worker.require_frontmatter 가 켜져 처음 띄우는 지시서는 YAML 프론트매터를 쓴다. \`orch spec migrate ${spec.path}\` 로 미리 본 뒤 --write 로 바꾼다`),
+          draft(spec.name, 1, "전환", `저장소 설정 worker.require_frontmatter 가 켜져 처음 띄우는 지시서는 YAML 프론트매터를 쓴다. \`orch spec migrate ${spec.path}\` 로 미리 본 뒤 --write 로 바꾼다`),
         )
-      } else warnings.push(draft(spec.name, 1, '전환', `줄 형식 지시서는 계속 읽는다. 새 지시서는 YAML 프론트매터를 쓴다`))
+      } else warnings.push(draft(spec.name, 1, "전환", `줄 형식 지시서는 계속 읽는다. 새 지시서는 YAML 프론트매터를 쓴다`))
     }
-    const pathFindings = specOutputPaths(document).map(({ line, message }) => draft(spec.name, line, '작업 경로', message))
-    if (document.format === 'frontmatter' && targets.has(spec.path)) errors.push(...pathFindings)
+    const pathFindings = specOutputPaths(document).map(({ line, message }) => draft(spec.name, line, "작업 경로", message))
+    if (document.format === "frontmatter" && targets.has(spec.path)) errors.push(...pathFindings)
     else warnings.push(...pathFindings)
     if (targets.has(spec.path) && !launched.has(spec.path) && reviewPrOfSpec(text) === null && interimOf(text) === null) {
       const branch = launchBranch(text)
-      if ('error' in branch) errors.push(draft(spec.name, branch.no, '브랜치', branch.error))
+      if ("error" in branch) errors.push(draft(spec.name, branch.no, "브랜치", branch.error))
     }
     if (boardNewOf(text) && boardIdOf(text)) {
       const no = spec.lines.findIndex((line) => /^\s*(?:[-*]\s*)?보드 항목\s*:\s*새로\s*$/.test(line)) + 1
-      errors.push(draft(spec.name, no, '보드', `\`보드 항목: 새로\` 와 \`보드 항목 id:\` 를 함께 쓰지 않는다. 하나만 남긴다`))
+      errors.push(draft(spec.name, no, "보드", `\`보드 항목: 새로\` 와 \`보드 항목 id:\` 를 함께 쓰지 않는다. 하나만 남긴다`))
     }
     try {
       autoStepNumberOf(text)
     } catch (e) {
-      errors.push(draft(spec.name, 1, '보드 자동 단계', (e as Error).message))
+      errors.push(draft(spec.name, 1, "보드 자동 단계", (e as Error).message))
     }
     if (!launched.has(spec.path))
       errors.push(...selectionErrors(spec, repo.root), ...loopErrors(spec, repo.root, source), ...featureStageErrors(spec), ...boardErrors(spec, repo.root, source, worktree))
     if (targets.has(spec.path) && !launched.has(spec.path)) warnings.push(...commonRefWarnings(spec), ...recommendWarnings(spec, repo.root, recommend))
     const remote = targets.has(spec.path) ? remoteWithCodex(text) : null
-    if (remote) errors.push(draft(spec.name, remote.no, '원격', `허락 줄의 \`${remote.phrase}\` 와 codex 선택이 함께 있다. ${REMOTE_HINT}`))
+    if (remote) errors.push(draft(spec.name, remote.no, "원격", `허락 줄의 \`${remote.phrase}\` 와 codex 선택이 함께 있다. ${REMOTE_HINT}`))
     const risky = targets.has(spec.path) ? riskyGrokChoice(text) : null
-    if (risky) warnings.push(draft(spec.name, risky.no, 'Grok', `본문의 \`${risky.word}\` 는 결제나 잠금 경로의 일로 보인다. ${GROK_HINT}`))
-    if (targets.has(spec.path) && selectionsOf(text)[0]?.agent === 'grok') {
+    if (risky) warnings.push(draft(spec.name, risky.no, "Grok", `본문의 \`${risky.word}\` 는 결제나 잠금 경로의 일로 보인다. ${GROK_HINT}`))
+    if (targets.has(spec.path) && selectionsOf(text)[0]?.agent === "grok") {
       const stage = featureStageLine(text)
-      if (stage && parseFeatureStages(stage.text)?.some(({ name }) => name === 'spec')) {
-        warnings.push(draft(spec.name, stage.line, 'Grok', '사용자 인터뷰와 스펙을 쓰는 spec 단계에는 Grok 을 고르지 않는다. 그 단계의 모델 후보로 바꾼다(references/agent-selection.md)'))
+      if (stage && parseFeatureStages(stage.text)?.some(({ name }) => name === "spec")) {
+        warnings.push(draft(spec.name, stage.line, "Grok", "사용자 인터뷰와 스펙을 쓰는 spec 단계에는 Grok 을 고르지 않는다. 그 단계의 모델 후보로 바꾼다(references/agent-selection.md)"))
       }
     }
-    if (!(document.format === 'frontmatter' ? document.title || document.meta.board.id : spec.lines.some((line) => /^#\s+\S/.test(line) || field(line, '보드 항목 id') !== null))) {
-      warnings.push(draft(spec.name, 1, '제목', TITLE_HINT))
+    if (!(document.format === "frontmatter" ? document.title || document.meta.board.id : spec.lines.some((line) => /^#\s+\S/.test(line) || field(line, "보드 항목 id") !== null))) {
+      warnings.push(draft(spec.name, 1, "제목", TITLE_HINT))
     }
     spec.lines.forEach((line, index) => {
       const given = boardIdOfLine(line)
-      if (given?.note) warnings.push(draft(spec.name, index + 1, '보드', `${BOARD_HINT}(${given.id})`))
+      if (given?.note) warnings.push(draft(spec.name, index + 1, "보드", `${BOARD_HINT}(${given.id})`))
     })
-    const hasDraft = document.format === 'frontmatter' && document.meta.merge?.draft !== undefined
-    const retiredHold = '옛 보류는 읽지 않는다. Draft 로 열려면 보류 이유를 merge.draft 에 적는다'
-    if (document.format === 'frontmatter' && Object.hasOwn(document.meta.merge ?? {}, 'hold')) {
-      warnings.push(draft(spec.name, document.line(['merge', 'hold']), '머지 보류', `merge.hold: ${retiredHold}`))
+    const hasDraft = document.format === "frontmatter" && document.meta.merge?.draft !== undefined
+    const retiredHold = "옛 보류는 읽지 않는다. Draft 로 열려면 보류 이유를 merge.draft 에 적는다"
+    if (document.format === "frontmatter" && Object.hasOwn(document.meta.merge ?? {}, "hold")) {
+      warnings.push(draft(spec.name, document.line(["merge", "hold"]), "머지 보류", `merge.hold: ${retiredHold}`))
     }
-    const legacyHolds = document.format === 'frontmatter' ? legacyMergeHoldLines(document.body, document.bodyLine) : legacyMergeHoldLines(text, 1)
-    for (const { line } of legacyHolds) warnings.push(draft(spec.name, line, '머지 보류', retiredHold))
-    if (hasDraft && !document.meta.permissions.includes('pr-create')) {
-      warnings.push(draft(spec.name, document.line(['merge', 'draft']), '머지 보류', 'merge.draft 를 적었지만 permissions 에 pr-create 가 없다. 코디네이터가 대신 PR 을 열 때는 Draft 로 연다'))
+    const legacyHolds = document.format === "frontmatter" ? legacyMergeHoldLines(document.body, document.bodyLine) : legacyMergeHoldLines(text, 1)
+    for (const { line } of legacyHolds) warnings.push(draft(spec.name, line, "머지 보류", retiredHold))
+    if (hasDraft && !document.meta.permissions.includes("pr-create")) {
+      warnings.push(draft(spec.name, document.line(["merge", "draft"]), "머지 보류", "merge.draft 를 적었지만 permissions 에 pr-create 가 없다. 코디네이터가 대신 PR 을 열 때는 Draft 로 연다"))
     }
     if (!hasDraft) {
       for (const [index, line] of outsideFences(spec.lines).entries()) {
         const no = index + 1
-        const plain = line.replace(/\*\*|`/g, '')
+        const plain = line.replace(/\*\*|`/g, "")
         // 「머지를 확인한 뒤」는 완료 확인이다. 머지를 주제로 쓴 조건과 명시적인 금지만 본다.
         // 담당/금지 문장 뒤에 이어지는 후속 작업의 시간 조건은 같은 조건으로 읽지 않는다.
         const clauses = plain.split(/[,。.!?\n]|(?:하고|않고|말고)(?:\s|$)/)
         if (clauses.some((clause) => /머지는\s*.*(?:뒤에|이후에|후에|전에는|전까지|때까지)/.test(clause) || /(?:전에는|전까지|때까지).*머지(?:하지|하지는|를\s*하지|\s*금지)/.test(clause))) {
-          warnings.push(draft(spec.name, no, '머지 보류', '머지 조건을 적었지만 merge.draft 가 없다. 자동 머지를 막으려면 보류 이유를 merge.draft 에 적는다'))
+          warnings.push(draft(spec.name, no, "머지 보류", "머지 조건을 적었지만 merge.draft 가 없다. 자동 머지를 막으려면 보류 이유를 merge.draft 에 적는다"))
         }
       }
     }
     const done = doneProblem(spec.lines)
-    if (done) warnings.push(draft(spec.name, done.no, '완료', `${DONE_HINT}(${done.found})`))
+    if (done) warnings.push(draft(spec.name, done.no, "완료", `${DONE_HINT}(${done.found})`))
     for (const [index, line] of outsideFences(spec.lines).entries()) {
-      if (/\{\{채울 것:/.test(line)) warnings.push(draft(spec.name, index + 1, '채움', `자리표시가 남았다. 채운 뒤에 띄운다`))
+      if (/\{\{채울 것:/.test(line)) warnings.push(draft(spec.name, index + 1, "채움", `자리표시가 남았다. 채운 뒤에 띄운다`))
     }
     if (targets.has(spec.path)) {
       const gap = missingPrPermissions(spec)
       if (gap) {
-        const names = gap.missing.map((name) => `\`${name}\``).join(', ')
-        errors.push(draft(spec.name, gap.line, '허락', `${gap.why} ${names} 가 없다. ${gap.line}줄 permissions 에 넣는다`))
+        const names = gap.missing.map((name) => `\`${name}\``).join(", ")
+        errors.push(draft(spec.name, gap.line, "허락", `${gap.why} ${names} 가 없다. ${gap.line}줄 permissions 에 넣는다`))
       }
     }
     const openPrDone = targets.has(spec.path) && !launched.has(spec.path) ? openPrDoneProblem(spec) : null
-    if (openPrDone !== null) warnings.push(draft(spec.name, openPrDone, '완료 시점', OPEN_PR_DONE_HINT))
+    if (openPrDone !== null) warnings.push(draft(spec.name, openPrDone, "완료 시점", OPEN_PR_DONE_HINT))
     const noPrDone = noPrDoneProblem(spec)
-    if (noPrDone !== null) warnings.push(draft(spec.name, noPrDone, '완료 보고', NO_PR_DONE_HINT))
+    if (noPrDone !== null) warnings.push(draft(spec.name, noPrDone, "완료 보고", NO_PR_DONE_HINT))
     const prDecision = prDecisionProblem(text)
-    if (prDecision !== null) warnings.push(draft(spec.name, prDecision, 'PR 여부', PR_DECISION_HINT))
+    if (prDecision !== null) warnings.push(draft(spec.name, prDecision, "PR 여부", PR_DECISION_HINT))
     if (targets.has(spec.path) && !launched.has(spec.path)) {
       warnings.push(...dispatchDocumentWarnings(spec, repo, source))
       for (const gap of newCommandGaps(
         spec.lines,
         spec.owned.map(([glob]) => glob),
       )) {
-        const names = gap.missing.map((m) => `\`${m}\``).join(', ')
-        warnings.push(draft(spec.name, gap.no, '새 명령', `\`${gap.form}\` 는 명령 표에 없다. 새 명령이면 담당에 ${names} 를 넣는다(명령 표에 행을 더하고 진입 스크립트를 그 묶음 폴더에 둔다)`))
+        const names = gap.missing.map((m) => `\`${m}\``).join(", ")
+        warnings.push(draft(spec.name, gap.no, "새 명령", `\`${gap.form}\` 는 명령 표에 없다. 새 명령이면 담당에 ${names} 를 넣는다(명령 표에 행을 더하고 진입 스크립트를 그 묶음 폴더에 둔다)`))
       }
     }
     for (const [glob, no] of spec.owned) {
       // 조각 폴더는 릴리스 뒤 비어 있을 수 있어 보지 않는다
       if (targets.has(spec.path) && !changesDirClaim(glob, appendOnly) && !repo.owns(glob)) {
-        warnings.push(draft(spec.name, no, '경로', `담당 \`${glob}\` 에 맞는 파일이 저장소에 없다(새 파일이면 무시)`))
+        warnings.push(draft(spec.name, no, "경로", `담당 \`${glob}\` 에 맞는 파일이 저장소에 없다(새 파일이면 무시)`))
       }
       const folder = targets.has(spec.path) ? scriptFolderOutsideRule(glob) : null
       if (folder !== null) {
-        const allowed = [...GROUPS, ...SCRIPT_BASE_DIRS].sort().join(', ')
+        const allowed = [...GROUPS, ...SCRIPT_BASE_DIRS].sort().join(", ")
         warnings.push(
-          draft(spec.name, no, '폴더', `담당 \`${glob}\` 의 \`${folder}\` 는 ${ORCH_SCRIPTS} 폴더 규칙 밖이라 전체 테스트(script-folders)가 실패한다. 허용 폴더 아래에 둔다(허용: ${allowed})`),
+          draft(spec.name, no, "폴더", `담당 \`${glob}\` 의 \`${folder}\` 는 ${ORCH_SCRIPTS} 폴더 규칙 밖이라 전체 테스트(script-folders)가 실패한다. 허용 폴더 아래에 둔다(허용: ${allowed})`),
         )
       }
       for (const c of coordinator) {
-        if (overlap(repo, glob, c)) errors.push(draft(spec.name, no, '코디네이터', `\`${glob}\` 가 코디네이터 소유 \`${c}\` 와 겹친다`))
+        if (overlap(repo, glob, c)) errors.push(draft(spec.name, no, "코디네이터", `\`${glob}\` 가 코디네이터 소유 \`${c}\` 와 겹친다`))
       }
       for (const [g, owner] of owners) {
-        if (owner !== spec.stem && owner !== removePrefix(spec.stem, 'spec-') && overlap(repo, glob, g)) {
-          errors.push(draft(spec.name, no, '소유', `\`${glob}\` 는 ${owner} 소유 \`${g}\` 와 겹친다`))
+        if (owner !== spec.stem && owner !== removePrefix(spec.stem, "spec-") && overlap(repo, glob, g)) {
+          errors.push(draft(spec.name, no, "소유", `\`${glob}\` 는 ${owner} 소유 \`${g}\` 와 겹친다`))
         }
       }
     }
     let inResume = false
-    const boardId = boardIdOf(text)?.id ?? ''
-    const fromWorkers = join(orchDir(repo.root), 'from-workers')
-    const attachName = removePrefix(spec.stem, 'spec-')
-    const attachDir = join(orchDir(repo.root), 'specs', attachName)
+    const boardId = boardIdOf(text)?.id ?? ""
+    const fromWorkers = join(orchDir(repo.root), "from-workers")
+    const attachName = removePrefix(spec.stem, "spec-")
+    const attachDir = join(orchDir(repo.root), "specs", attachName)
     const movedTo = new Map((readMoves(repo.root)?.moves ?? []).map((move) => [move.from, move.to]))
     const lineFindings = targets.has(spec.path) ? errors : warnings
     const visible = outsideFences(spec.lines)
     spec.lines.forEach((line, index) => {
       const no = index + 1
       if (/^#{1,6}\s/.test(line)) inResume = /^#{1,6}\s*재개/.test(line)
-      if (field(line, '예외') !== null || field(line, '담당') !== null) return
+      if (field(line, "예외") !== null || field(line, "담당") !== null) return
       for (const m of line.matchAll(TEMP_PATH)) {
-        const path = m[1].replace(/[.,;:]+$/, '')
-        warnings.push(draft(spec.name, no, '임시', `\`${path}\` 는 ${inResume ? RESUME_TEMP_HINT : TEMP_HINT}`))
+        const path = m[1].replace(/[.,;:]+$/, "")
+        warnings.push(draft(spec.name, no, "임시", `\`${path}\` 는 ${inResume ? RESUME_TEMP_HINT : TEMP_HINT}`))
       }
-      if (document.format === 'legacy') {
-        for (const m of line.matchAll(BODY_NAME)) warnings.push(draft(spec.name, no, '본문', `\`${m[1]}\` 는 ${BODY_HINT}`))
+      if (document.format === "legacy") {
+        for (const m of line.matchAll(BODY_NAME)) warnings.push(draft(spec.name, no, "본문", `\`${m[1]}\` 는 ${BODY_HINT}`))
       }
       for (const rest of legacyHandoffs(repo, line)) {
-        const moved = movedTo.get(join(orchDir(repo.root), 'handoff', rest))
-        const hint = moved && existsSync(moved) && !ownReturn(spec, rest) ? `. 옮긴 곳 \`${moved}\` 은 코디네이터 입력이라 \`${attachDir}/\` 에 둔다` : moved ? `. 옮긴 곳: \`${moved}\`` : ''
-        lineFindings.push(draft(spec.name, no, '인계', `\`handoff/${rest}\` 는 옛 자리라 아무도 읽지 않는다. worker 가 돌려줄 파일은 \`${fromWorkers}/${rest}\` 에 둔다${hint}`))
+        const moved = movedTo.get(join(orchDir(repo.root), "handoff", rest))
+        const hint = moved && existsSync(moved) && !ownReturn(spec, rest) ? `. 옮긴 곳 \`${moved}\` 은 코디네이터 입력이라 \`${attachDir}/\` 에 둔다` : moved ? `. 옮긴 곳: \`${moved}\`` : ""
+        lineFindings.push(draft(spec.name, no, "인계", `\`handoff/${rest}\` 는 옛 자리라 아무도 읽지 않는다. worker 가 돌려줄 파일은 \`${fromWorkers}/${rest}\` 에 둔다${hint}`))
       }
       for (const m of line.matchAll(FROM_WORKERS_PATH)) {
-        const rest = m[1].replace(/[.,;:]+$/, '')
+        const rest = m[1].replace(/[.,;:]+$/, "")
         const at = m.index ?? 0
         const prefix = pathBefore(line, at)
         if (!lineHasOrchRoot(line, at, repo.root) && !quotedOrchHandoff(line, at) && !orchHandoffPrefix(prefix, repo.root)) {
           const shown = `${prefix}from-workers/${rest}`
-          lineFindings.push(draft(spec.name, no, '인계', `\`${shown}\` 는 orch 루트 밖에 있다. \`${fromWorkers}/\` 아래에 둔다`))
+          lineFindings.push(draft(spec.name, no, "인계", `\`${shown}\` 는 orch 루트 밖에 있다. \`${fromWorkers}/\` 아래에 둔다`))
           continue
         }
-        if (!HANDOFF_FORM.test(rest)) lineFindings.push(draft(spec.name, no, '인계', `\`from-workers/${rest}\` 는 \`pr-<번호>/\` 나 \`pending/<워크트리 이름>/\` 아래에만 둔다`))
-        else if (ONE_TIME_FILE.test(rest)) lineFindings.push(draft(spec.name, no, '인계', `\`from-workers/${rest}\` 는 한 번 쓰는 파일이라 세션 임시 폴더에 둔다`))
+        if (!HANDOFF_FORM.test(rest)) lineFindings.push(draft(spec.name, no, "인계", `\`from-workers/${rest}\` 는 \`pr-<번호>/\` 나 \`pending/<워크트리 이름>/\` 아래에만 둔다`))
+        else if (ONE_TIME_FILE.test(rest)) lineFindings.push(draft(spec.name, no, "인계", `\`from-workers/${rest}\` 는 한 번 쓰는 파일이라 세션 임시 폴더에 둔다`))
         // 이미 있는 파일이고 자기 반환 자리 밖이며 재개 절 밖이면 코디네이터가 준 입력이다(설계 DECISION3). worker 가 돌려줄 파일은 띄우기 전에 없다
-        else if (!inResume && !rest.includes('<') && existsSync(join(fromWorkers, rest)) && !ownReturn(spec, rest)) {
+        else if (!inResume && !rest.includes("<") && existsSync(join(fromWorkers, rest)) && !ownReturn(spec, rest)) {
           lineFindings.push(
             draft(
               spec.name,
               no,
-              '인계',
+              "인계",
               `\`from-workers/${rest}\` 는 이미 있는 파일이라 코디네이터 입력으로 본다. worker 에게 줄 입력은 \`${attachDir}/\` 에 두고 \`.orch/specs/${attachName}/\` 나 절대경로로 적는다`,
             ),
           )
         }
       }
       for (const m of line.matchAll(SHELL_SPECS_PATH)) {
-        lineFindings.push(draft(spec.name, no, '첨부', `\`${m[0]}\` 는 worker 사본 복사기가 풀지 못한다. \`.orch/specs/${attachName}/\` 나 절대경로로 적는다`))
+        lineFindings.push(draft(spec.name, no, "첨부", `\`${m[0]}\` 는 worker 사본 복사기가 풀지 못한다. \`.orch/specs/${attachName}/\` 나 절대경로로 적는다`))
       }
-      if (boardId && document.format === 'legacy') {
+      if (boardId && document.format === "legacy") {
         for (const m of line.matchAll(DATA_PATH)) {
-          if (m[1] !== boardId && !/^<[^>]+>$/.test(m[1])) lineFindings.push(draft(spec.name, no, '자료', `\`data/${m[1]}\` 는 \`data/${boardId}/\` 로 둔다(보드 항목 id)`))
+          if (m[1] !== boardId && !/^<[^>]+>$/.test(m[1])) lineFindings.push(draft(spec.name, no, "자료", `\`data/${m[1]}\` 는 \`data/${boardId}/\` 로 둔다(보드 항목 id)`))
         }
       }
       for (const phrase of forbidden) {
         if (line.includes(phrase) && !NEGATION.some((n) => line.includes(n))) {
-          lineFindings.push(draft(spec.name, no, '금지', `\`${phrase.trim()}\` 를 요구한다`))
+          lineFindings.push(draft(spec.name, no, "금지", `\`${phrase.trim()}\` 를 요구한다`))
         }
       }
       for (const raw of ticks(line)) {
         const call = CALL.exec(raw.trim())
-        if (call && !repo.hasName(call[1])) lineFindings.push(draft(spec.name, no, '없음', `\`${raw.trim()}\` 를 저장소에서 찾지 못했다`))
+        if (call && !repo.hasName(call[1])) lineFindings.push(draft(spec.name, no, "없음", `\`${raw.trim()}\` 를 저장소에서 찾지 못했다`))
       }
       // 코드 블록 안 줄은 예시라 경로를 보지 않는다
-      if (visible[index] !== '') {
-        for (const found of bodyPathWarnings(repo, line)) warnings.push(draft(spec.name, no, '경로', found))
+      if (visible[index] !== "") {
+        for (const found of bodyPathWarnings(repo, line)) warnings.push(draft(spec.name, no, "경로", found))
       }
     })
   }
@@ -1484,20 +1484,20 @@ export type LintOptions = {
 // 저장소, origin/<base>, config.json 을 읽지 못하면 UsageError 를 던진다. 지시서 파일이 있는지와 orch 폴더 이전은 부르는 쪽이 본다
 export function lintSpecs(options: LintOptions): Finding[] {
   const repo = new Repo(options.repo)
-  const overlay = options.overlay ?? pathOf('overlay', options.repo)
+  const overlay = options.overlay ?? pathOf("overlay", options.repo)
   // 루프 검사의 기준 브랜치는 --base, 없으면 origin/HEAD 의 브랜치, 그것도 없으면 main 이다. --check-overlay 의 기본은 지금처럼 main 이다
-  const loopBase = (options.base ?? defaultBase(options.repo) ?? 'main').replace(/^origin\//, '')
+  const loopBase = (options.base ?? defaultBase(options.repo) ?? "main").replace(/^origin\//, "")
   const source: LoopSource = options.specRoot ? { root: options.specRoot } : { ref: options.specRef ?? `origin/${loopBase}` }
   const { errors, warnings } =
-    options.specs.length > 0 ? lint(repo, options.specs, overlay, options.active ?? [], source, options.worktree ?? '', options.recommend ?? liveRecommend()) : { errors: [], warnings: [] }
-  if (options.checkOverlay) errors.push(...checkOverlay(options.repo, overlay, options.base ?? 'main'))
+    options.specs.length > 0 ? lint(repo, options.specs, overlay, options.active ?? [], source, options.worktree ?? "", options.recommend ?? liveRecommend()) : { errors: [], warnings: [] }
+  if (options.checkOverlay) errors.push(...checkOverlay(options.repo, overlay, options.base ?? "main"))
   return [...errors.map((d) => ({ ...d, blocking: true })), ...warnings.map((d) => ({ ...d, blocking: false }))]
 }
 
 // stderr 요약에서 따로 세는 경고 종류와 순서. 여기 없고 아래 FORMAT_KINDS 도 아닌 경고는 「경로 경고」 로 센다
-const COUNTED_KINDS = ['겹침 경고', '제목', '공통', '보드', '완료', '임시', '본문', '공통 참조', 'Grok', '폴더', '새 명령', '추천', '머지 보류', '계획 경로', '시작 전 실측']
+const COUNTED_KINDS = ["겹침 경고", "제목", "공통", "보드", "완료", "임시", "본문", "공통 참조", "Grok", "폴더", "새 명령", "추천", "머지 보류", "계획 경로", "시작 전 실측"]
 // 요약에 세지 않는 형식 경고
-const FORMAT_KINDS = new Set(['전환', '프론트매터', '작업 경로'])
+const FORMAT_KINDS = new Set(["전환", "프론트매터", "작업 경로"])
 
 // stderr 의 요약 한 줄(끝 줄바꿈 없이)
 export function lintSummary(findings: Finding[]): string {
@@ -1505,8 +1505,8 @@ export function lintSummary(findings: Finding[]): string {
   const count = (kind: string) => warnings.filter((f) => f.kind === kind).length
   const tail = COUNTED_KINDS.map((kind) => [kind, count(kind)] as const)
     .filter(([, n]) => n > 0)
-    .map(([kind, n]) => `, ${kind === '겹침 경고' ? kind : `${kind} 경고`} ${n}건`)
-    .join('')
+    .map(([kind, n]) => `, ${kind === "겹침 경고" ? kind : `${kind} 경고`} ${n}건`)
+    .join("")
   const paths = warnings.filter((f) => !COUNTED_KINDS.includes(f.kind) && !FORMAT_KINDS.has(f.kind)).length
   return `spec-lint: 막을 발견 ${findings.length - warnings.length}건, 경로 경고 ${paths}건${tail}`
 }
@@ -1514,7 +1514,7 @@ export function lintSummary(findings: Finding[]): string {
 // --recommended 값. 없으면 undefined(조회한다), none 이나 읽지 못한 값이면 null, 아니면 {agent, model, effort} JSON
 function recommendedArg(value: string | undefined): Worker | null | undefined {
   if (value === undefined) return undefined
-  if (value === 'none') return null
+  if (value === "none") return null
   let got: Partial<Worker> | null
   try {
     got = JSON.parse(value)
@@ -1522,25 +1522,25 @@ function recommendedArg(value: string | undefined): Worker | null | undefined {
     got = null
   }
   // 1등 계산은 경고만 내므로 읽지 못한 값은 사용법 오류로 끝내지 않고 추천 검사만 건너뛴다(design 「실패와 일관성」)
-  if (typeof got?.agent !== 'string' || typeof got.model !== 'string') return null
-  return { agent: got.agent, model: got.model, effort: typeof got.effort === 'string' ? got.effort : null }
+  if (typeof got?.agent !== "string" || typeof got.model !== "string") return null
+  return { agent: got.agent, model: got.model, effort: typeof got.effort === "string" ? got.effort : null }
 }
 
 export function main(argv: string[], recommend?: Recommend): number {
   let parsed
   try {
     const options = {
-      repo: { type: 'string' },
-      overlay: { type: 'string' },
-      'check-overlay': { type: 'boolean' },
-      base: { type: 'string' },
-      'spec-root': { type: 'string' },
-      'spec-ref': { type: 'string' },
-      worktree: { type: 'string' },
-      active: { type: 'string', multiple: true },
-      recommended: { type: 'string' },
-      json: { type: 'boolean' },
-      help: { type: 'boolean', short: 'h' },
+      repo: { type: "string" },
+      overlay: { type: "string" },
+      "check-overlay": { type: "boolean" },
+      base: { type: "string" },
+      "spec-root": { type: "string" },
+      "spec-ref": { type: "string" },
+      worktree: { type: "string" },
+      active: { type: "string", multiple: true },
+      recommended: { type: "string" },
+      json: { type: "boolean" },
+      help: { type: "boolean", short: "h" },
     } as const
     parsed = parseArgs({ args: expandArgs(argv, options), options, allowPositionals: true })
   } catch (e) {
@@ -1556,18 +1556,18 @@ export function main(argv: string[], recommend?: Recommend): number {
     process.stderr.write(`${USAGE}\nspec-lint: --repo 가 필요하다\n`)
     return 2
   }
-  if (specs.length === 0 && !values['check-overlay']) {
-    process.stderr.write('spec-lint: 지시서를 하나 이상 주거나 --check-overlay 를 준다\n')
+  if (specs.length === 0 && !values["check-overlay"]) {
+    process.stderr.write("spec-lint: 지시서를 하나 이상 주거나 --check-overlay 를 준다\n")
     return 2
   }
   const active = values.active ?? []
   const missing = [...specs, ...active].filter((s) => !isFile(s))
   if (missing.length > 0) {
-    process.stderr.write(`spec-lint: 지시서를 읽지 못했다: ${missing.join(', ')}\n`)
+    process.stderr.write(`spec-lint: 지시서를 읽지 못했다: ${missing.join(", ")}\n`)
     return 2
   }
   try {
-    if (!values.overlay && !requireMigrated(values.repo, 'spec-lint', '오버레이를 --overlay 로 직접 준다')) return 2
+    if (!values.overlay && !requireMigrated(values.repo, "spec-lint", "오버레이를 --overlay 로 직접 준다")) return 2
     // --recommended 가 있으면 그 값을 쓰고, 없으면 부르는 쪽이 준 조회기(테스트), 그것도 없으면 실제 조회기다
     const given = recommendedArg(values.recommended)
     const findings = lintSpecs({
@@ -1576,16 +1576,16 @@ export function main(argv: string[], recommend?: Recommend): number {
       active,
       overlay: values.overlay,
       base: values.base,
-      specRoot: values['spec-root'],
-      specRef: values['spec-ref'],
+      specRoot: values["spec-root"],
+      specRef: values["spec-ref"],
       worktree: values.worktree,
-      checkOverlay: values['check-overlay'],
+      checkOverlay: values["check-overlay"],
       recommend: given !== undefined ? fixedRecommend(given) : recommend,
     })
     // 짧은 출력(진입점의 orch spec lint)은 발견마다 판정 낱말을 붙인다
     const brief = short()
     if (values.json) process.stdout.write(`${JSON.stringify({ findings })}\n`)
-    else for (const finding of findings) process.stdout.write(`${brief ? (finding.blocking ? 'SPEC-ERROR ' : 'SPEC-WARN ') : ''}${renderFinding(finding)}\n`)
+    else for (const finding of findings) process.stdout.write(`${brief ? (finding.blocking ? "SPEC-ERROR " : "SPEC-WARN ") : ""}${renderFinding(finding)}\n`)
     process.stderr.write(`${lintSummary(findings)}\n`)
     return findings.some((f) => f.blocking) ? 1 : 0
   } catch (e) {

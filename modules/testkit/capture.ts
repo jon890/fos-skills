@@ -5,20 +5,20 @@
 export type Captured<T> = { result: T; stdout: string; stderr: string }
 
 export function captureOutput<T>(fn: () => T): Captured<T> {
-  const out = { stdout: '', stderr: '' }
+  const out = { stdout: "", stderr: "" }
   const original = { stdout: process.stdout.write, stderr: process.stderr.write }
-  const sink = (name: 'stdout' | 'stderr') =>
+  const sink = (name: "stdout" | "stderr") =>
     ((chunk: string | Uint8Array, ...rest: unknown[]) => {
-      out[name] += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8')
-      const done = rest.find((arg) => typeof arg === 'function') as (() => void) | undefined
+      out[name] += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8")
+      const done = rest.find((arg) => typeof arg === "function") as (() => void) | undefined
       done?.()
       return true
     }) as typeof process.stdout.write
-  process.stdout.write = sink('stdout')
-  process.stderr.write = sink('stderr')
+  process.stdout.write = sink("stdout")
+  process.stderr.write = sink("stderr")
   try {
     const result = fn()
-    if (result instanceof Promise) throw new Error('captureOutput 은 동기 함수만 받는다')
+    if (result instanceof Promise) throw new Error("captureOutput 은 동기 함수만 받는다")
     return { result, ...out }
   } finally {
     process.stdout.write = original.stdout

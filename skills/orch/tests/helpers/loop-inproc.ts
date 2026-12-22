@@ -7,30 +7,30 @@
 // fakeOrca 는 루프가 부르는 orca 하위 명령에 상태로 답하는 runner 조각이다. 받은 argv 는 calls 에 남는다.
 // tickOf 는 틱 자식을 이 프로세스에서 main(--tick) 으로 돌리는 TickRunner 다. 출력을 받아 결과로 낸다.
 
-import { basename } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { orchContext, orchOutput, takeEntrySignals } from '../../scripts/lib/bundle.ts'
-import { withReferenceSpawn } from '../../scripts/lib/config-reference-stamp.ts'
-import { withProbe } from '../../scripts/lib/distribution/multi-mac-policy.ts'
-import { run } from '../../scripts/lib/proc.ts'
-import { withGitExec } from '../../../../modules/kit/git-exec.ts'
-import type { RunOptions, RunResult, Runner } from '../../scripts/lib/proc.ts'
-import type { TickRunner } from '../../scripts/loop/lifecycle.ts'
-import { main, reportError } from '../../scripts/loop/orch-loop.ts'
-import { setLogFile } from '../../scripts/loop/steps/shared.ts'
-import { inProcess, testReport } from './in-process.ts'
-import type { InProcessOptions, InProcessResult } from './in-process.ts'
-import { repoGit } from './repo-git.ts'
+import { basename } from "node:path"
+import { fileURLToPath } from "node:url"
+import { orchContext, orchOutput, takeEntrySignals } from "../../scripts/lib/bundle.ts"
+import { withReferenceSpawn } from "../../scripts/lib/config-reference-stamp.ts"
+import { withProbe } from "../../scripts/lib/distribution/multi-mac-policy.ts"
+import { run } from "../../scripts/lib/proc.ts"
+import { withGitExec } from "../../../../modules/kit/git-exec.ts"
+import type { RunOptions, RunResult, Runner } from "../../scripts/lib/proc.ts"
+import type { TickRunner } from "../../scripts/loop/lifecycle.ts"
+import { main, reportError } from "../../scripts/loop/orch-loop.ts"
+import { setLogFile } from "../../scripts/loop/steps/shared.ts"
+import { inProcess, testReport } from "./in-process.ts"
+import type { InProcessOptions, InProcessResult } from "./in-process.ts"
+import { repoGit } from "./repo-git.ts"
 
-export const LOOP_SCRIPT = fileURLToPath(new URL('../../scripts/loop/orch-loop.ts', import.meta.url))
+export const LOOP_SCRIPT = fileURLToPath(new URL("../../scripts/loop/orch-loop.ts", import.meta.url))
 
-const PROCESS_EVENTS = ['exit', 'SIGTERM', 'SIGINT', 'SIGHUP', 'uncaughtException', 'unhandledRejection'] as const
+const PROCESS_EVENTS = ["exit", "SIGTERM", "SIGINT", "SIGHUP", "uncaughtException", "unhandledRejection"] as const
 
 export type Json = Record<string, unknown>
-export type CallRunner = NonNullable<InProcessOptions['runner']>
+export type CallRunner = NonNullable<InProcessOptions["runner"]>
 
-const reply = (result: unknown): RunResult => ({ code: 0, stdout: `${JSON.stringify({ ok: true, result })}\n`, stderr: '', timedOut: false })
-const fail = (stderr: string, stdout = ''): RunResult => ({ code: 1, stdout, stderr, timedOut: false })
+const reply = (result: unknown): RunResult => ({ code: 0, stdout: `${JSON.stringify({ ok: true, result })}\n`, stderr: "", timedOut: false })
+const fail = (stderr: string, stdout = ""): RunResult => ({ code: 1, stdout, stderr, timedOut: false })
 
 // orca 가짜의 상태. 빠진 칸은 빈 목록으로 답한다. fail 이면 모든 호출이 실패한다
 export type OrcaState = {
@@ -56,28 +56,28 @@ export function fakeOrca(state: OrcaState = {}): FakeOrca {
     runner:
       (refuse) =>
       (argv, opts = {}) => {
-        if (basename(argv[0]) !== 'orca' && argv[0] !== process.env.ORCA) return refuse(argv, opts)
+        if (basename(argv[0]) !== "orca" && argv[0] !== process.env.ORCA) return refuse(argv, opts)
         const args = argv.slice(1)
         calls.push(args)
         const st = fake.state
-        if (st.fail) return fail('offline\n')
+        if (st.fail) return fail("offline\n")
         const sub = args[1]
-        if (sub === 'send') return st.send_fail ? fail('send offline\n') : reply({ message: { id: 'notice' } })
-        if (sub === 'run-current') return reply({ run: st.bound ? { id: st.bound } : null })
-        if (sub === 'check' && args.includes('--all') && args.some((a) => a.split(',').includes('status'))) return reply({ messages: st.statuses ?? [] })
-        if (sub === 'check' && args.includes('--all')) return reply({ messages: st.messages ?? [] })
-        if (sub === 'check') return reply({ messages: [] })
-        if (sub === 'task-list') return reply({ tasks: st.tasks ?? [] })
-        if (sub === 'worker-list') return reply({ workers: st.workers ?? [], page: {} })
-        if (sub === 'run-list') return reply({ runs: st.runs ?? [] })
-        if (args[0] === 'repo' && sub === 'list') return reply({ repos: st.repos ?? [] })
-        if (args[0] === 'terminal' && sub === 'list') return reply({ terminals: st.terminals ?? [] })
+        if (sub === "send") return st.send_fail ? fail("send offline\n") : reply({ message: { id: "notice" } })
+        if (sub === "run-current") return reply({ run: st.bound ? { id: st.bound } : null })
+        if (sub === "check" && args.includes("--all") && args.some((a) => a.split(",").includes("status"))) return reply({ messages: st.statuses ?? [] })
+        if (sub === "check" && args.includes("--all")) return reply({ messages: st.messages ?? [] })
+        if (sub === "check") return reply({ messages: [] })
+        if (sub === "task-list") return reply({ tasks: st.tasks ?? [] })
+        if (sub === "worker-list") return reply({ workers: st.workers ?? [], page: {} })
+        if (sub === "run-list") return reply({ runs: st.runs ?? [] })
+        if (args[0] === "repo" && sub === "list") return reply({ repos: st.repos ?? [] })
+        if (args[0] === "terminal" && sub === "list") return reply({ terminals: st.terminals ?? [] })
         return reply({})
       },
     // orca send 로 보낸 알림. payload 의 kind 와 본문
     sent: () =>
       calls.flatMap((args) =>
-        args[1] === 'send' && args.includes('--payload') ? [{ kind: (JSON.parse(args[args.indexOf('--payload') + 1]) as Json).kind, text: args[args.indexOf('--body') + 1] }] : [],
+        args[1] === "send" && args.includes("--payload") ? [{ kind: (JSON.parse(args[args.indexOf("--payload") + 1]) as Json).kind, text: args[args.indexOf("--body") + 1] }] : [],
       ),
   }
   return fake
@@ -92,7 +92,7 @@ export function chain(...parts: ((refuse: Runner) => Runner)[]): CallRunner {
 function viaRun<T>(action: () => T): T {
   const reference = ((command: string, args: readonly string[]) => {
     const done = run([command, ...args])
-    return { pid: 0, output: [], stdout: '', stderr: '', status: done.code, signal: null }
+    return { pid: 0, output: [], stdout: "", stderr: "", status: done.code, signal: null }
   }) as unknown as Parameters<typeof withReferenceSpawn>[0]
   return withProbe(
     (command, args, opts) => {
@@ -101,7 +101,7 @@ function viaRun<T>(action: () => T): T {
     },
     () =>
       withGitExec(
-        (args, opts) => run(['git', ...args], { cwd: opts.cwd, input: opts.input }),
+        (args, opts) => run(["git", ...args], { cwd: opts.cwd, input: opts.input }),
         () => withReferenceSpawn(reference, action),
       ),
   )
@@ -112,16 +112,16 @@ function viaRun<T>(action: () => T): T {
 // argv 대신 함수를 주면 그 함수를 같은 감싸기 안에서 부른다. 여러 세션의 main 을 함께 돌리는 경합 테스트가 쓴다(loop-harness.ts 의 sessions)
 export async function loopCall(
   argv: string[] | (() => Promise<number>),
-  opts: { env?: InProcessOptions['env']; cwd?: string; runner?: CallRunner; asyncRunner?: InProcessOptions['asyncRunner']; tick?: TickRunner; now?: number; passOutput?: boolean } = {},
+  opts: { env?: InProcessOptions["env"]; cwd?: string; runner?: CallRunner; asyncRunner?: InProcessOptions["asyncRunner"]; tick?: TickRunner; now?: number; passOutput?: boolean } = {},
 ): Promise<InProcessResult> {
   const before = new Map(PROCESS_EVENTS.map((event) => [event, new Set(process.listeners(event))]))
   try {
-    const call = typeof argv === 'function' ? argv : () => main(argv, undefined, LOOP_SCRIPT, opts.tick)
+    const call = typeof argv === "function" ? argv : () => main(argv, undefined, LOOP_SCRIPT, opts.tick)
     return await inProcess(() => viaRun(call), {
       env: opts.env,
       cwd: opts.cwd,
       now: opts.now,
-      passOutput: opts.passOutput ?? (Array.isArray(argv) && argv.includes('--foreground') && !argv.includes('--once')),
+      passOutput: opts.passOutput ?? (Array.isArray(argv) && argv.includes("--foreground") && !argv.includes("--once")),
       runner: opts.runner ?? ((args, runOpts, refuse) => repoGit(refuse)(args, runOpts)),
       asyncRunner: opts.asyncRunner,
     })
@@ -130,7 +130,7 @@ export async function loopCall(
       for (const listener of process.listeners(event)) {
         if (before.get(event)!.has(listener)) continue
         process.removeListener(event, listener as (...args: unknown[]) => void)
-        if (event === 'exit') (listener as (code: number) => void)(0)
+        if (event === "exit") (listener as (code: number) => void)(0)
       }
     }
     setLogFile(null)
@@ -146,11 +146,11 @@ export const inProcessTick: TickRunner = async (args) => {
   takeEntrySignals()
   const out = process.stdout.write
   const err = process.stderr.write
-  let stdout = ''
-  let stderr = ''
-  const text = (data: string | Uint8Array) => (typeof data === 'string' ? data : Buffer.from(data).toString())
+  let stdout = ""
+  let stderr = ""
+  const text = (data: string | Uint8Array) => (typeof data === "string" ? data : Buffer.from(data).toString())
   const done = (rest: unknown[]) => {
-    const callback = rest.find((value) => typeof value === 'function') as (() => void) | undefined
+    const callback = rest.find((value) => typeof value === "function") as (() => void) | undefined
     if (callback) queueMicrotask(callback)
   }
   process.stdout.write = ((data: string | Uint8Array, ...rest: unknown[]) => {
@@ -179,7 +179,7 @@ export const inProcessTick: TickRunner = async (args) => {
     setLogFile(savedLog)
     process.env.ORCH_CONTEXT = Object.entries(savedContext)
       .map(([key, value]) => `${key}=${value}`)
-      .join(' ')
+      .join(" ")
     process.env.ORCH_OUTPUT = savedOutput
     takeEntrySignals()
   }
@@ -188,5 +188,5 @@ export const inProcessTick: TickRunner = async (args) => {
 
 // 정해 둔 결과를 내는 틱. 틱 자식의 출력 해석과 알림 판단만 볼 때 쓴다
 export function scriptedTick(next: (args: string[], opts: RunOptions) => Partial<RunResult>): TickRunner {
-  return async (args, opts) => ({ code: 0, stdout: '', stderr: '', timedOut: false, ...next(args, opts) })
+  return async (args, opts) => ({ code: 0, stdout: "", stderr: "", timedOut: false, ...next(args, opts) })
 }

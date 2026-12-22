@@ -2,12 +2,12 @@
 // 공통 worker 지시서는 항목별 예외를 해석하고, 여기서는 표지로 정한 문서 범위를 통째로 비교한다.
 // AGENTS.md 가 심볼릭 링크면 링크를 따라 표지 개수만 센다. 표지가 없으면 줄을 내지 않고 파일을 쓰지 않는다.
 // 표지가 있거나 표지가 깨졌으면 일반 파일이 아니라는 오류로 두고, 링크가 가리키는 파일은 그대로 둔다.
-import { constants, lstatSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { bundleRoot } from '../bundle.ts'
-import { orchWord } from '../commands.ts'
-import { git } from '../git.ts'
-import { shQuote } from '../py.ts'
+import { constants, lstatSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import { bundleRoot } from "../bundle.ts"
+import { orchWord } from "../commands.ts"
+import { git } from "../git.ts"
+import { shQuote } from "../py.ts"
 
 const MARKER = /^<!-- orch-fragment: ([a-z][a-z0-9-]*) (begin|end) -->$/
 const MARKER_PREFIX = /^<!--\s*orch-fragment\b/
@@ -21,16 +21,16 @@ type Edit = Fragment & { before: string; after: string }
 function fragments(text: string): Fragment[] {
   const result: Fragment[] = []
   const seen = new Set<string>()
-  let open: Omit<Fragment, 'end'> | undefined
+  let open: Omit<Fragment, "end"> | undefined
   let fence: { token: string; listIndent: number } | undefined
   let line = 0
   for (const row of text.matchAll(/[^\r\n]*(?:\r\n|\r|\n|$)/g)) {
     const [raw] = row
     line++
-    const eol = EOL.exec(raw)?.[0] ?? ''
+    const eol = EOL.exec(raw)?.[0] ?? ""
     let body = raw.slice(0, raw.length - eol.length)
-    if (line === 1) body = body.replace(/^\uFEFF/, '')
-    if (fence?.listIndent && body.trim() && !body.startsWith(' '.repeat(fence.listIndent))) fence = undefined
+    if (line === 1) body = body.replace(/^\uFEFF/, "")
+    if (fence?.listIndent && body.trim() && !body.startsWith(" ".repeat(fence.listIndent))) fence = undefined
     if (fence) {
       const close = FENCE.exec(body.slice(fence.listIndent))
       if (close?.[1][0] === fence.token[0] && close[1].length >= fence.token.length && !close[2].trim()) fence = undefined
@@ -38,7 +38,7 @@ function fragments(text: string): Fragment[] {
     }
     const listIndent = LIST_PREFIX.exec(body)?.[0].length ?? 0
     const delimiter = FENCE.exec(body.slice(listIndent))
-    if (delimiter && (delimiter[1][0] === '~' || !delimiter[2].includes('`'))) {
+    if (delimiter && (delimiter[1][0] === "~" || !delimiter[2].includes("`"))) {
       fence = { token: delimiter[1], listIndent }
       continue
     }
@@ -46,7 +46,7 @@ function fragments(text: string): Fragment[] {
     const marker = MARKER.exec(body)
     if (!marker) throw new Error(`${line}줄 표지 형식이 잘못됐다`)
     const [, name, kind] = marker
-    if (kind === 'begin') {
+    if (kind === "begin") {
       if (open || seen.has(name)) throw new Error(`${line}줄 ${name} 시작 표지가 중첩되거나 중복됐다`)
       open = { name, start: row.index + raw.length, line, eol }
     } else {
@@ -62,28 +62,28 @@ function fragments(text: string): Fragment[] {
 
 type Inspection = { text: string | null; edits: Edit[] }
 
-export function inspectFragments(file: string, sources = join(bundleRoot(), 'fragments')): Inspection {
+export function inspectFragments(file: string, sources = join(bundleRoot(), "fragments")): Inspection {
   let stat
   try {
     stat = lstatSync(file)
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { text: null, edits: [] }
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { text: null, edits: [] }
     throw err
   }
   if (stat.isSymbolicLink()) return inspectLinkedAgents(file)
-  if (!stat.isFile()) throw new Error('AGENTS.md 는 일반 파일이어야 한다')
+  if (!stat.isFile()) throw new Error("AGENTS.md 는 일반 파일이어야 한다")
   const bytes = readFileSync(file, { flag: constants.O_RDONLY | constants.O_NOFOLLOW })
-  const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes)
   const edits = fragments(text).map((fragment) => {
     const { name, line, start, end, eol } = fragment
     const before = text.slice(start, end)
     let source: string
     try {
-      source = readFileSync(join(sources, `${name}.md`), 'utf8')
+      source = readFileSync(join(sources, `${name}.md`), "utf8")
     } catch (err) {
-      throw new Error(`${line}줄 ${name} 원본을 읽을 수 없다 (${(err as NodeJS.ErrnoException).code ?? '읽기 오류'})`)
+      throw new Error(`${line}줄 ${name} 원본을 읽을 수 없다 (${(err as NodeJS.ErrnoException).code ?? "읽기 오류"})`)
     }
-    const after = source ? source.split(EOL).join('\n').replace(/\n?$/, '\n').replaceAll('\n', eol) : ''
+    const after = source ? source.split(EOL).join("\n").replace(/\n?$/, "\n").replaceAll("\n", eol) : ""
     return { ...fragment, before, after }
   })
   return { text, edits }
@@ -93,16 +93,16 @@ export function inspectFragments(file: string, sources = join(bundleRoot(), 'fra
 function inspectLinkedAgents(file: string): Inspection {
   let text: string
   try {
-    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(file))
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(file))
   } catch {
-    throw new Error('AGENTS.md 는 일반 파일이어야 한다')
+    throw new Error("AGENTS.md 는 일반 파일이어야 한다")
   }
   try {
     if (fragments(text).length === 0) return { text, edits: [] }
   } catch {
     /* 깨진 표지도 표지가 있는 문서로 본다 */
   }
-  throw new Error('AGENTS.md 는 일반 파일이어야 한다')
+  throw new Error("AGENTS.md 는 일반 파일이어야 한다")
 }
 
 export function updatedText(text: string, edits: Edit[]): string {
@@ -116,8 +116,8 @@ export function updatedText(text: string, edits: Edit[]): string {
 }
 
 export function worktreeRoot(dir: string): string | null {
-  const result = git(dir, ['rev-parse', '--show-toplevel'])
-  return result.code === 0 ? result.stdout.replace(/\r?\n$/, '') : null
+  const result = git(dir, ["rev-parse", "--show-toplevel"])
+  return result.code === 0 ? result.stdout.replace(/\r?\n$/, "") : null
 }
 
 export function fragmentLocation(file: string, fragment: Fragment): string {
@@ -131,7 +131,7 @@ export function fragmentError(file: string, error: unknown): string {
 export function fragmentDoctorLines(dir: string): string[] {
   const root = worktreeRoot(dir)
   if (!root) return []
-  const file = join(root, 'AGENTS.md')
+  const file = join(root, "AGENTS.md")
   try {
     const { text, edits } = inspectFragments(file)
     if (text !== null) updatedText(text, edits)

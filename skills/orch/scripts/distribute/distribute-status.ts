@@ -9,21 +9,21 @@
 //       --json 이면 { problem, instances: [{ id, open, max, rows }] } 하나를 낸다.
 // 종료 코드: 0, 2 사용법 오류
 
-import { parseArgs } from 'node:util'
-import { distributeStatus } from '../lib/distribution/distribute.ts'
+import { parseArgs } from "node:util"
+import { distributeStatus } from "../lib/distribution/distribute.ts"
 
-const USAGE = '사용법: distribute-status.ts [--json]'
+const USAGE = "사용법: distribute-status.ts [--json]"
 
 export function main(argv: string[]): number {
   let values
   try {
-    values = parseArgs({ args: argv, options: { json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } }).values
+    values = parseArgs({ args: argv, options: { json: { type: "boolean" }, help: { type: "boolean", short: "h" } } }).values
   } catch (e) {
     process.stderr.write(`${(e as Error).message}\n${USAGE}\n`)
     return 2
   }
   const out = (line: string) => {
-    process.stdout.write(line + '\n')
+    process.stdout.write(line + "\n")
   }
   if (values.help) {
     out(USAGE)
@@ -35,12 +35,12 @@ export function main(argv: string[]): number {
     return 0
   }
   if (status.problem) out(`DISTRIBUTE-CONFIG ${status.problem}`)
-  if (status.instances.length === 0) out('DISTRIBUTE-NONE')
+  if (status.instances.length === 0) out("DISTRIBUTE-NONE")
   for (const instance of status.instances) {
-    out(`DISTRIBUTE ${instance.id} ${instance.open}/${instance.max ?? '?'}`)
+    out(`DISTRIBUTE ${instance.id} ${instance.open}/${instance.max ?? "?"}`)
     for (const row of instance.rows) {
-      const reply = !row.handoff ? '예약' : row.replied === null ? '기록 없음' : row.replied ? '회신함' : '회신 없음'
-      out(`  ${row.repo} ${row.item} ${row.issue ?? '-'} ${row.recordedAt} ${reply}`)
+      const reply = !row.handoff ? "예약" : row.replied === null ? "기록 없음" : row.replied ? "회신함" : "회신 없음"
+      out(`  ${row.repo} ${row.item} ${row.issue ?? "-"} ${row.recordedAt} ${reply}`)
     }
   }
   return 0

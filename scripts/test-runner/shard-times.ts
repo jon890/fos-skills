@@ -9,14 +9,14 @@
 //
 // 종료 코드: 0 썼다, 1 gh 조회나 다운로드가 실패했거나 기록을 하나도 읽지 못했다, 2 사용법 오류
 
-import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { isMainModule } from '../lib/is-main.ts'
-import { TEST_FILE } from './test-select.ts'
+import { spawnSync } from "node:child_process"
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { isMainModule } from "../lib/is-main.ts"
+import { TEST_FILE } from "./test-select.ts"
 
-export const SHARD_TIMES = 'scripts/test-runner/shard-times.json'
+export const SHARD_TIMES = "scripts/test-runner/shard-times.json"
 // 테스트를 옮기면 그 파일 시간이 한 번에 크게 준다. 5회 중앙값은 옮긴 뒤 3회가 쌓일 때까지 옛 값을 내 갈래 파일 시간 합이 928초와 1368초로 벌어졌다(#1175 첫 CI).
 // 3회면 실행 한 번이 튀어도 버티면서 옮긴 뒤 2회면 새 값을 낸다
 const DEFAULT_RUNS = 3
@@ -27,10 +27,10 @@ export type Times = Record<string, number>
 export function parseSummaryTimes(text: string): Times {
   const times: Times = {}
   const failed = new Set<string>()
-  for (const raw of text.split('\n')) {
+  for (const raw of text.split("\n")) {
     const m = /^(통과|실패) (\S+) ([\d.]+)s\b/.exec(raw.trim())
     if (!m || !TEST_FILE.test(m[2])) continue
-    if (m[1] === '통과') times[m[2]] = Number(m[3])
+    if (m[1] === "통과") times[m[2]] = Number(m[3])
     else failed.add(m[2])
   }
   for (const name of failed) delete times[name]
@@ -55,7 +55,7 @@ export function medianTimes(runs: Times[]): Times {
 // 긴 파일부터 지금 합이 가장 작은 갈래에 넣는다(같으면 앞 갈래). 갈래 안 순서도 긴 파일부터라 동시 실행의 끝이 덜 늘어진다.
 // 같은 입력이면 늘 같은 몫이 나온다. 기록 없는 파일은 기록된 시간의 중앙값, 기록이 하나도 없으면 1초로 친다
 export function splitByTime(files: string[], times: Times, count: number): string[][] {
-  const known = files.map((f) => times[f]).filter((sec): sec is number => typeof sec === 'number')
+  const known = files.map((f) => times[f]).filter((sec): sec is number => typeof sec === "number")
   const fallback = known.length ? median(known) : 1
   const weight = (f: string) => times[f] ?? fallback
   const order = [...files].sort((a, b) => weight(b) - weight(a) || (a < b ? -1 : a > b ? 1 : 0))
@@ -72,9 +72,9 @@ export function splitByTime(files: string[], times: Times, count: number): strin
 // 시간 파일을 읽는다. 없거나 꼴이 틀리면 빈 기록이다(개수로 나눈다)
 export function loadShardTimes(cwd: string): Times {
   try {
-    const data = JSON.parse(readFileSync(join(cwd, SHARD_TIMES), 'utf8')) as { files?: unknown }
+    const data = JSON.parse(readFileSync(join(cwd, SHARD_TIMES), "utf8")) as { files?: unknown }
     const out: Times = {}
-    if (data.files && typeof data.files === 'object') for (const [name, sec] of Object.entries(data.files)) if (typeof sec === 'number' && sec >= 0) out[name] = sec
+    if (data.files && typeof data.files === "object") for (const [name, sec] of Object.entries(data.files)) if (typeof sec === "number" && sec >= 0) out[name] = sec
     return out
   } catch {
     return {}
@@ -82,11 +82,11 @@ export function loadShardTimes(cwd: string): Times {
 }
 
 export function formatShardTimes(runs: string[], times: Times): string {
-  return JSON.stringify({ note: `node scripts/test-runner/shard-times.ts 가 main CI 최근 ${runs.length}회의 중앙값으로 쓴다`, runs, files: times }, null, 2) + '\n'
+  return JSON.stringify({ note: `node scripts/test-runner/shard-times.ts 가 main CI 최근 ${runs.length}회의 중앙값으로 쓴다`, runs, files: times }, null, 2) + "\n"
 }
 
 function gh(args: string[]) {
-  return spawnSync('gh', args, { encoding: 'utf8' })
+  return spawnSync("gh", args, { encoding: "utf8" })
 }
 
 function summaries(dir: string): string[] {
@@ -94,7 +94,7 @@ function summaries(dir: string): string[] {
   for (const name of readdirSync(dir)) {
     const full = join(dir, name)
     if (statSync(full).isDirectory()) found.push(...summaries(full))
-    else if (name === 'summary.txt') found.push(full)
+    else if (name === "summary.txt") found.push(full)
   }
   return found
 }
@@ -102,42 +102,42 @@ function summaries(dir: string): string[] {
 function main(argv: string[]): number {
   let runs = DEFAULT_RUNS
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--runs' && /^[1-9]\d*$/.test(argv[i + 1] ?? '')) runs = Number(argv[++i])
+    if (argv[i] === "--runs" && /^[1-9]\d*$/.test(argv[i + 1] ?? "")) runs = Number(argv[++i])
     else {
       process.stderr.write(`사용법: node scripts/test-runner/shard-times.ts [--runs N]\n`)
       return 2
     }
   }
-  const listed = gh(['run', 'list', '--workflow', 'ci.yml', '--branch', 'main', '--status', 'success', '--limit', String(runs), '--json', 'databaseId'])
+  const listed = gh(["run", "list", "--workflow", "ci.yml", "--branch", "main", "--status", "success", "--limit", String(runs), "--json", "databaseId"])
   if (listed.status !== 0) {
     process.stderr.write(`gh run list 실패: ${listed.stderr || listed.error?.message}\n`)
     return 1
   }
   const ids = (JSON.parse(listed.stdout) as { databaseId: number }[]).map((row) => String(row.databaseId))
-  const tmp = mkdtempSync(join(tmpdir(), 'shard-times-'))
+  const tmp = mkdtempSync(join(tmpdir(), "shard-times-"))
   try {
     const per: Times[] = []
     const used: string[] = []
     for (const id of ids) {
       const dir = join(tmp, id)
-      const got = gh(['run', 'download', id, '--pattern', 'test-times-*', '--dir', dir])
+      const got = gh(["run", "download", id, "--pattern", "test-times-*", "--dir", dir])
       if (got.status !== 0) {
         process.stderr.write(`실행 ${id} 의 artifact 를 받지 못해 건너뛴다: ${got.stderr.trim()}\n`)
         continue
       }
       const merged: Times = {}
-      for (const file of summaries(dir)) Object.assign(merged, parseSummaryTimes(readFileSync(file, 'utf8')))
+      for (const file of summaries(dir)) Object.assign(merged, parseSummaryTimes(readFileSync(file, "utf8")))
       if (!Object.keys(merged).length) continue
       per.push(merged)
       used.push(id)
     }
     if (!per.length) {
-      process.stderr.write('읽은 기록이 없다\n')
+      process.stderr.write("읽은 기록이 없다\n")
       return 1
     }
     const times = medianTimes(per)
     writeFileSync(SHARD_TIMES, formatShardTimes(used, times))
-    process.stdout.write(`${SHARD_TIMES} 에 파일 ${Object.keys(times).length}개, 실행 ${used.join(', ')} 의 중앙값을 썼다\n`)
+    process.stdout.write(`${SHARD_TIMES} 에 파일 ${Object.keys(times).length}개, 실행 ${used.join(", ")} 의 중앙값을 썼다\n`)
     return 0
   } finally {
     rmSync(tmp, { recursive: true, force: true })

@@ -13,22 +13,22 @@
 //     옮기기 전 `워크트리 없는 지시서 판정 <경로>: <근거>` 한 줄을 낸다.
 //     남기는 이유는 `워크트리 없는 지시서 남김 <경로>: <이유>` 로 낸다(기한 안이라 남기는 지시서는 줄 없이 남긴다)
 //
-import type { Args, Log, Pr, Sweep } from './shared.ts'
-import type { StepContext, StepResult, StepState } from './context.ts'
-import { branchTip, prList } from './prs.ts'
-import { allLiveSpecPaths, branchesOf, deleteSpecs, specCandidates, specsOnBranch } from '../../lib/spec/spec.ts'
-import { basename, dirname, join, resolve } from 'node:path'
-import { launchesAt, allLaunches } from '../../lib/launch/launched.ts'
-import { launchWaits } from '../../lib/launch/launch-queue.ts'
-import { readText, truthy } from './shared.ts'
-import { readdirSync, statSync } from 'node:fs'
-import { loadConfig } from '../../lib/config.ts'
-import { readKeys } from '../../core/config-zone.ts'
-import { loadFollowups } from '../../lib/advance/followups.ts'
-import { inside, realPath } from '../../lib/fs.ts'
-import { mainCheckout } from '../../lib/git.ts'
-import { unsuccessfulEnd } from '../../lib/worker/worker-state.ts'
-import { allWorkers, runWorkers, workerWorktree, type WorkerRow } from '../../lib/cleanup/ownership.ts'
+import type { Args, Log, Pr, Sweep } from "./shared.ts"
+import type { StepContext, StepResult, StepState } from "./context.ts"
+import { branchTip, prList } from "./prs.ts"
+import { allLiveSpecPaths, branchesOf, deleteSpecs, specCandidates, specsOnBranch } from "../../lib/spec/spec.ts"
+import { basename, dirname, join, resolve } from "node:path"
+import { launchesAt, allLaunches } from "../../lib/launch/launched.ts"
+import { launchWaits } from "../../lib/launch/launch-queue.ts"
+import { readText, truthy } from "./shared.ts"
+import { readdirSync, statSync } from "node:fs"
+import { loadConfig } from "../../lib/config.ts"
+import { readKeys } from "../../core/config-zone.ts"
+import { loadFollowups } from "../../lib/advance/followups.ts"
+import { inside, realPath } from "../../lib/fs.ts"
+import { mainCheckout } from "../../lib/git.ts"
+import { unsuccessfulEnd } from "../../lib/worker/worker-state.ts"
+import { allWorkers, runWorkers, workerWorktree, type WorkerRow } from "../../lib/cleanup/ownership.ts"
 
 export function queuedSpecPaths(repo: string): string[] {
   return launchWaits(repo).flatMap((row) => (row.spec && !row.outcome ? [realPath(resolve(row.cwd, row.spec))] : []))
@@ -61,7 +61,7 @@ export async function unsuccessfulSpecPaths(repo: string, specsDir: string, run:
   }
   const branches = new Set<string>()
   for (const launch of launches) {
-    if (!unsuccessful.has(worktreeByDispatch.get(launch.dispatch) ?? '')) continue
+    if (!unsuccessful.has(worktreeByDispatch.get(launch.dispatch) ?? "")) continue
     if (launch.spec) kept.add(realPath(launch.spec))
     if (launch.branch) branches.add(launch.branch)
   }
@@ -100,7 +100,7 @@ export function trashLaunchedSpecs(repo: string, specsDir: string | null, path: 
 // PR 본문의 기능 완료 근거 글은 보지 않는다(사용자 결정 2026-11-24)
 export function specsKept(s: Sweep, pr: Pr | null): boolean {
   const { repo, specsDir, log } = s
-  if (!specsDir || pr?.state !== 'MERGED') return false
+  if (!specsDir || pr?.state !== "MERGED") return false
   const pending = followupPending(repo, pr)
   if (pending) log(`  지시서 남김: ${pending}`)
   return pending !== null
@@ -126,7 +126,7 @@ async function sweepStaleSpecs(repo: string, args: Args, checkedOut: Set<string>
   let names: string[] = []
   try {
     names = readdirSync(dir)
-      .filter((name) => name.endsWith('.md') && name !== 'spec-common.md')
+      .filter((name) => name.endsWith(".md") && name !== "spec-common.md")
       .sort()
   } catch {
     return
@@ -154,11 +154,11 @@ async function sweepStaleSpecs(repo: string, args: Args, checkedOut: Set<string>
   }
   for (const name of names) {
     const file = join(dir, name)
-    const branches = [...new Set(branchesOf(readText(file) ?? ''))]
+    const branches = [...new Set(branchesOf(readText(file) ?? ""))]
     const proofs: string[] = []
-    let keep = ''
+    let keep = ""
     // 열린 PR 에도 머지에도 속하지 않는다(브랜치 줄 없음, PR 없음, 닫힌 PR 뿐). 기한이 지나야 옮긴다
-    let orphan = branches.length === 0 ? '`브랜치:` 줄이 없다' : ''
+    let orphan = branches.length === 0 ? "`브랜치:` 줄이 없다" : ""
     let last: Pr | null = null
     for (const branch of branches) {
       if (checkedOut.has(branch)) {
@@ -168,11 +168,11 @@ async function sweepStaleSpecs(repo: string, args: Args, checkedOut: Set<string>
       const listed = prList(repo, branch)
       const prs = listed.prs.filter((p) => !truthy(p.isCrossRepository) && p.headRefName === branch)
       if (!listed.ok) keep = `브랜치 ${branch} 의 PR 조회 실패`
-      else if (prs.some((p) => p.state === 'OPEN')) keep = `브랜치 ${branch} 에 열린 PR 이 있다`
+      else if (prs.some((p) => p.state === "OPEN")) keep = `브랜치 ${branch} 에 열린 PR 이 있다`
       if (keep) break
       // PR 목록은 만든 시각 역순이라 맨 앞이 최신이다. 배포 뒤 할 일은 가장 최근에 머지된 PR 기준으로 본다.
       // 옛 CLOSED PR 과 새 MERGED PR 이 섞여도 머지된 PR 의 배포 뒤 할 일을 먼저 본다(머지된 PR 이 없을 때만 기한 판정으로 간다)
-      const merged = prs.filter((p) => p.state === 'MERGED')
+      const merged = prs.filter((p) => p.state === "MERGED")
       if (merged.length === 0) {
         orphan ||= prs.length === 0 ? `브랜치 ${branch} 의 PR 이 없다` : `브랜치 ${branch} 의 PR 이 닫혔다`
         continue
@@ -200,16 +200,16 @@ async function sweepStaleSpecs(repo: string, args: Args, checkedOut: Set<string>
       }
     }
     if (orphan) {
-      if (old(file)) await trash(file, `${[...proofs, orphan].join(', ')}, ${specsDays}일 넘게 바뀌지 않았다`)
+      if (old(file)) await trash(file, `${[...proofs, orphan].join(", ")}, ${specsDays}일 넘게 바뀌지 않았다`)
       continue
     }
-    await trash(file, `${proofs.join(', ')}, 그 브랜치의 워크트리 없음`)
+    await trash(file, `${proofs.join(", ")}, 그 브랜치의 워크트리 없음`)
   }
 }
 
 export async function cleanupSpecs(ctx: StepContext, state: StepState): Promise<StepResult> {
   // 값 꼴(Number() 로 0 이상)과 기본값은 키 정의 표(core/config-keys.ts 의 CLEANUP)가 정한다
-  const days = readKeys(loadConfig(ctx.repo), 'cleanup', ['specs_days']).specs_days
+  const days = readKeys(loadConfig(ctx.repo), "cleanup", ["specs_days"]).specs_days
   await sweepStaleSpecs(ctx.repo, ctx.args, state.remaining, state.specsDir, ctx.log, days, Date.now())
   return {}
 }

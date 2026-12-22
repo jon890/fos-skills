@@ -270,72 +270,72 @@
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
-import { shellSshAgentLines, worktreeSshAgentLines } from '../lib/launch/ssh-agent.ts'
-import { callerRun, mainDoctorLines } from '../lib/coordinator/main-guard.ts'
-import { BOARD_FILE, boardRoot, defaultBoardPath, legacyBoardIn } from '../../../../modules/work-board/path.ts'
-import { boardFormatProblem } from '../../../../modules/work-board/format.ts'
-import { legacyBoardRoot, resolveBoardSetting } from '../lib/board/board-file.ts'
-import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync } from 'node:fs'
-import { bundleRoot, installLayout, staleBundle, staleLoopBundles } from '../lib/coordinator/loop-bundle.ts'
-import { homedir, tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { setTimeout as sleep } from 'node:timers/promises'
-import { fileURLToPath, pathToFileURL } from 'node:url'
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { isFeedbackReviewer, RETIRED_DRAFT_CI_EVENTS } from '../core/config.ts'
-import { isObject } from '../core/json.ts'
-import { machineProblems } from '../core/machine-config.ts'
-import { machineConfigPath, unattended } from '../lib/machine/machine-config.ts'
-import { bundleDue } from '../lib/records/knowledge-due.ts'
-import { dueRecords, nightDir } from '../lib/records/night-log.ts'
-import { autoMergeConfig, LEGACY_REVIEW_KEYS } from '../core/auto-merge.ts'
-import { remoteSettings } from '../core/remote.ts'
-import { sshHostname } from '../slot/remote-run.ts'
-import { integrationNeeds, integrationRules } from '../core/integration-evidence.ts'
-import { COMMANDS, isGroup, LAUNCHER_MARK, legacyNames, orchWord, resolveLegacy, resolveNew, scriptIn, SCRIPTS_DIR } from '../lib/commands.ts'
-import { readConfigFile } from '../lib/config.ts'
-import { distributePlan } from '../lib/distribution/distribute.ts'
-import type { Config } from '../lib/config.ts'
-import { fire, unknownHandlers } from '../lib/coordinator/events.ts'
-import { isFile, real, realPath } from '../lib/fs.ts'
-import { defaultBase, mainCheckout } from '../lib/git.ts'
-import { orchContext } from '../lib/bundle.ts'
-import { fragmentDoctorLines } from '../lib/setup/shared-fragments.ts'
-import { isRegistered, loopStatus, readLoop, recheckMs, registeredRuns } from '../lib/coordinator/loop.ts'
-import { orchDir, pathOf } from '../lib/paths.ts'
-import { acceptedPr, isCore, isOpen as feedbackOpen, scan as scanFeedback } from '../lib/records/feedback.ts'
-import { feedbackRepos, prResult, sentMarker } from '../lib/records/feedback-loop.ts'
-import { moveToTrash } from '../lib/spec/spec.ts'
-import { isOpen, scan as scanStudy } from '../lib/records/study.ts'
-import { run, withRun } from '../lib/proc.ts'
-import type { Runner } from '../lib/proc.ts'
-import { shQuote } from '../lib/py.ts'
-import { ownerNotice } from '../lib/coordinator/run-guidance.ts'
-import { checkWorkerOrch } from '../lib/launch/worker-path.ts'
-import { ageSeconds, closedReason, snapshot } from '../lib/coordinator/questions.ts'
-import { waiterPids as findWaiters } from '../lib/coordinator/waiters.ts'
-import { missingRowKeys, workerRows, worktreePaths } from '../lib/worker/workers.ts'
-import { orcaJson } from '../lib/orca.ts'
-import { senderOf } from '../core/message-fields.ts'
-import { remoteSender } from '../lib/distribution/handoff-records.ts'
-import { environmentPeers, loadMachinePolicy, loadRepoConfig, machinePolicyPath, repoConfigPath, repoIdentity } from '../lib/distribution/multi-mac-policy.ts'
-import { adoptHint } from '../lib/worker/sessions.ts'
-import { heldDispatch, heldSince, isLive, judge, readScreens, screenHandles } from '../lib/worker/worker-state.ts'
-import { emit } from '../lib/output.ts'
-import { checkInstallPaths } from '../lib/install-record.ts'
-import { codexOutdatedLines } from './codex-version.ts'
-import { codexArgsLines } from './codex-orca-args.ts'
-import { hookTrustLines } from './trust-hooks.ts'
-import type { Visibility } from '../lib/private-words.ts'
-import { privateWordsPath, readListedWords, repoVisibility } from '../lib/private-words.ts'
-import { ghRepoVisibility } from '../lib/github/gh.ts'
-import { github, jsonResult } from '../lib/github/port.ts'
-import { processes } from '../lib/queue/queue-process.ts'
-import type { Proc } from '../lib/queue/queue-process.ts'
-import { queueTree, readTurns, stuckLine, stuckTurn } from '../lib/queue/queue-turn.ts'
+import { shellSshAgentLines, worktreeSshAgentLines } from "../lib/launch/ssh-agent.ts"
+import { callerRun, mainDoctorLines } from "../lib/coordinator/main-guard.ts"
+import { BOARD_FILE, boardRoot, defaultBoardPath, legacyBoardIn } from "../../../../modules/work-board/path.ts"
+import { boardFormatProblem } from "../../../../modules/work-board/format.ts"
+import { legacyBoardRoot, resolveBoardSetting } from "../lib/board/board-file.ts"
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync } from "node:fs"
+import { bundleRoot, installLayout, staleBundle, staleLoopBundles } from "../lib/coordinator/loop-bundle.ts"
+import { homedir, tmpdir } from "node:os"
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import { setTimeout as sleep } from "node:timers/promises"
+import { fileURLToPath, pathToFileURL } from "node:url"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { isFeedbackReviewer, RETIRED_DRAFT_CI_EVENTS } from "../core/config.ts"
+import { isObject } from "../core/json.ts"
+import { machineProblems } from "../core/machine-config.ts"
+import { machineConfigPath, unattended } from "../lib/machine/machine-config.ts"
+import { bundleDue } from "../lib/records/knowledge-due.ts"
+import { dueRecords, nightDir } from "../lib/records/night-log.ts"
+import { autoMergeConfig, LEGACY_REVIEW_KEYS } from "../core/auto-merge.ts"
+import { remoteSettings } from "../core/remote.ts"
+import { sshHostname } from "../slot/remote-run.ts"
+import { integrationNeeds, integrationRules } from "../core/integration-evidence.ts"
+import { COMMANDS, isGroup, LAUNCHER_MARK, legacyNames, orchWord, resolveLegacy, resolveNew, scriptIn, SCRIPTS_DIR } from "../lib/commands.ts"
+import { readConfigFile } from "../lib/config.ts"
+import { distributePlan } from "../lib/distribution/distribute.ts"
+import type { Config } from "../lib/config.ts"
+import { fire, unknownHandlers } from "../lib/coordinator/events.ts"
+import { isFile, real, realPath } from "../lib/fs.ts"
+import { defaultBase, mainCheckout } from "../lib/git.ts"
+import { orchContext } from "../lib/bundle.ts"
+import { fragmentDoctorLines } from "../lib/setup/shared-fragments.ts"
+import { isRegistered, loopStatus, readLoop, recheckMs, registeredRuns } from "../lib/coordinator/loop.ts"
+import { orchDir, pathOf } from "../lib/paths.ts"
+import { acceptedPr, isCore, isOpen as feedbackOpen, scan as scanFeedback } from "../lib/records/feedback.ts"
+import { feedbackRepos, prResult, sentMarker } from "../lib/records/feedback-loop.ts"
+import { moveToTrash } from "../lib/spec/spec.ts"
+import { isOpen, scan as scanStudy } from "../lib/records/study.ts"
+import { run, withRun } from "../lib/proc.ts"
+import type { Runner } from "../lib/proc.ts"
+import { shQuote } from "../lib/py.ts"
+import { ownerNotice } from "../lib/coordinator/run-guidance.ts"
+import { checkWorkerOrch } from "../lib/launch/worker-path.ts"
+import { ageSeconds, closedReason, snapshot } from "../lib/coordinator/questions.ts"
+import { waiterPids as findWaiters } from "../lib/coordinator/waiters.ts"
+import { missingRowKeys, workerRows, worktreePaths } from "../lib/worker/workers.ts"
+import { orcaJson } from "../lib/orca.ts"
+import { senderOf } from "../core/message-fields.ts"
+import { remoteSender } from "../lib/distribution/handoff-records.ts"
+import { environmentPeers, loadMachinePolicy, loadRepoConfig, machinePolicyPath, repoConfigPath, repoIdentity } from "../lib/distribution/multi-mac-policy.ts"
+import { adoptHint } from "../lib/worker/sessions.ts"
+import { heldDispatch, heldSince, isLive, judge, readScreens, screenHandles } from "../lib/worker/worker-state.ts"
+import { emit } from "../lib/output.ts"
+import { checkInstallPaths } from "../lib/install-record.ts"
+import { codexOutdatedLines } from "./codex-version.ts"
+import { codexArgsLines } from "./codex-orca-args.ts"
+import { hookTrustLines } from "./trust-hooks.ts"
+import type { Visibility } from "../lib/private-words.ts"
+import { privateWordsPath, readListedWords, repoVisibility } from "../lib/private-words.ts"
+import { ghRepoVisibility } from "../lib/github/gh.ts"
+import { github, jsonResult } from "../lib/github/port.ts"
+import { processes } from "../lib/queue/queue-process.ts"
+import type { Proc } from "../lib/queue/queue-process.ts"
+import { queueTree, readTurns, stuckLine, stuckTurn } from "../lib/queue/queue-turn.ts"
 
-const USAGE = '사용법: orch-doctor.ts [--skill-dir DIR] [--remote URL] [--branch main] [--skip-version] [--run ID] [--skip-questions] [--repo DIR] [--dry-run | --apply]'
+const USAGE = "사용법: orch-doctor.ts [--skill-dir DIR] [--remote URL] [--branch main] [--skip-version] [--run ID] [--skip-questions] [--repo DIR] [--dry-run | --apply]"
 const SHA = /^[0-9a-f]{7,40}$/
 const REF = /(?:\$(?:(?<sibling>[A-Z][A-Z0-9_]*)_)?SKILL_DIR\/|\]\((?<up>(?:\.\.\/)*))scripts\/(?<name>[A-Za-z0-9_.-]+)/g
 // 진입점(bin/orch.ts)이 부르는 스크립트. `"$SKILL_DIR/bin/orch.ts" wait-important --run ...` 의 이름을 명령 표가 scripts/<묶음>/ 의 .ts 로 푼다
@@ -354,22 +354,22 @@ function git(args: string[], opts: { cwd?: string; env?: Record<string, string |
   // ls-remote 가 ssh 나 인증을 표준 입력으로 물으면 스킬을 열 때 멈춘다. 입력을 막고 시간을 제한한다
   const env = {
     ...opts.env,
-    GIT_TERMINAL_PROMPT: '0',
-    GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || 'ssh -o BatchMode=yes',
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || "ssh -o BatchMode=yes",
   }
-  const done = run(['git', ...args], { cwd: opts.cwd, env, input: '', timeoutMs: GIT_TIMEOUT_MS })
+  const done = run(["git", ...args], { cwd: opts.cwd, env, input: "", timeoutMs: GIT_TIMEOUT_MS })
   return { code: done.code, out: done.stdout.trim() }
 }
 
 // 디렉터리 내용의 git tree hash. 임시 저장소에 쓰므로 원본과 clone 을 건드리지 않는다.
 function treeHash(directory: string, excludes: string): string | null {
-  const tmp = mkdtempSync(join(tmpdir(), 'orch-doctor-'))
+  const tmp = mkdtempSync(join(tmpdir(), "orch-doctor-"))
   try {
-    const env = { GIT_DIR: join(tmp, 'git'), GIT_INDEX_FILE: join(tmp, 'index'), GIT_WORK_TREE: directory }
-    git(['init', '-q'], { env })
-    const config = isFile(excludes) ? ['-c', `core.excludesFile=${excludes}`] : []
-    if (git([...config, 'add', '-A', '.'], { env, cwd: directory }).code !== 0) return null
-    const written = git(['write-tree'], { env })
+    const env = { GIT_DIR: join(tmp, "git"), GIT_INDEX_FILE: join(tmp, "index"), GIT_WORK_TREE: directory }
+    git(["init", "-q"], { env })
+    const config = isFile(excludes) ? ["-c", `core.excludesFile=${excludes}`] : []
+    if (git([...config, "add", "-A", "."], { env, cwd: directory }).code !== 0) return null
+    const written = git(["write-tree"], { env })
     return written.code === 0 ? written.out : null
   } finally {
     rmSync(tmp, { recursive: true, force: true })
@@ -379,14 +379,14 @@ function treeHash(directory: string, excludes: string): string | null {
 function marketplaceClone(plugins: string, marketplace: string): string | null {
   let location: unknown
   try {
-    const known = JSON.parse(readFileSync(join(plugins, 'known_marketplaces.json'), 'utf8')) as Record<string, { installLocation?: unknown }>
+    const known = JSON.parse(readFileSync(join(plugins, "known_marketplaces.json"), "utf8")) as Record<string, { installLocation?: unknown }>
     location = known[marketplace].installLocation
   } catch {
     return null
   }
-  if (typeof location !== 'string') return null
+  if (typeof location !== "string") return null
   try {
-    statSync(join(location, '.git'))
+    statSync(join(location, ".git"))
     return location
   } catch {
     return null
@@ -401,7 +401,7 @@ function checkVersion(skillDir: string, remote: string | undefined, branch: stri
   if (!SHA.test(folder)) {
     let entries: unknown
     try {
-      entries = (JSON.parse(readFileSync(join(configDir, 'plugins', 'installed_plugins.json'), 'utf8')) as { plugins?: Record<string, unknown> }).plugins?.[`${plugin}@${marketplace}`]
+      entries = (JSON.parse(readFileSync(join(configDir, "plugins", "installed_plugins.json"), "utf8")) as { plugins?: Record<string, unknown> }).plugins?.[`${plugin}@${marketplace}`]
     } catch {
       return { lines: [`SKIP-VERSION 버전 설치 기록을 읽지 못했다: ${plugin}@${marketplace}`], code: 0 }
     }
@@ -409,12 +409,12 @@ function checkVersion(skillDir: string, remote: string | undefined, branch: stri
       return { lines: [`SKIP-VERSION 설치 기록에서 ${plugin}@${marketplace} 항목을 찾지 못했다`], code: 0 }
     }
     const bundle = real(bundleRoot(skillDir))
-    const matching = (entries as { installPath?: unknown; gitCommitSha?: unknown }[]).filter((entry) => typeof entry?.installPath === 'string' && real(entry.installPath) === bundle)
+    const matching = (entries as { installPath?: unknown; gitCommitSha?: unknown }[]).filter((entry) => typeof entry?.installPath === "string" && real(entry.installPath) === bundle)
     if (matching.length === 0) {
       return { lines: [`SKIP-VERSION 설치 기록에서 현재 설치 경로를 찾지 못했다: ${bundle}`], code: 0 }
     }
-    const sha = matching.find((entry) => typeof entry.gitCommitSha === 'string' && SHA.test(entry.gitCommitSha))?.gitCommitSha
-    if (typeof sha !== 'string') {
+    const sha = matching.find((entry) => typeof entry.gitCommitSha === "string" && SHA.test(entry.gitCommitSha))?.gitCommitSha
+    if (typeof sha !== "string") {
       return { lines: [`SKIP-VERSION 현재 설치 경로의 gitCommitSha 가 없거나 SHA 형식이 아니다: ${bundle}`], code: 0 }
     }
     // SHA 폴더 이름과 같은 출력 형식을 유지한다.
@@ -422,18 +422,18 @@ function checkVersion(skillDir: string, remote: string | undefined, branch: stri
   }
   const clone = marketplaceClone(plugins, marketplace)
   let found: { code: number; out: string }
-  if (remote) found = git(['ls-remote', remote, `refs/heads/${branch}`])
-  else if (clone) found = git(['-C', clone, 'ls-remote', 'origin', `refs/heads/${branch}`])
+  if (remote) found = git(["ls-remote", remote, `refs/heads/${branch}`])
+  else if (clone) found = git(["-C", clone, "ls-remote", "origin", `refs/heads/${branch}`])
   else return { lines: [`SKIP-VERSION 마켓플레이스 clone 을 찾지 못했다: ${marketplace}`], code: 0 }
-  const latest = found.code === 0 && found.out ? found.out.split(/\s+/)[0] : ''
+  const latest = found.code === 0 && found.out ? found.out.split(/\s+/)[0] : ""
   if (!latest) return { lines: [`SKIP-VERSION 원본 ${branch} 의 커밋을 읽지 못했다(오프라인이면 그대로 진행한다)`], code: 0 }
   if (latest.startsWith(installed) || installed.startsWith(latest)) return { lines: [`OK-VERSION ${installed}`], code: 0 }
   if (clone) {
     const name = basename(skillDir)
     const candidates = new Set([relative(bundleRoot(skillDir), skillDir), `skills/${name}`, `export-only-skills/${name}`, name])
-    const current = treeHash(skillDir, join(clone, '.gitignore'))
+    const current = treeHash(skillDir, join(clone, ".gitignore"))
     for (const path of candidates) {
-      const upstream = git(['-C', clone, 'rev-parse', '--verify', '-q', `${latest}:${path}`])
+      const upstream = git(["-C", clone, "rev-parse", "--verify", "-q", `${latest}:${path}`])
       if (upstream.code === 0 && upstream.out === current) return { lines: [`OK-VERSION ${installed}`], code: 0 }
     }
   }
@@ -450,13 +450,13 @@ function markdownFiles(skillDir: string): string[] {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name)
       if (entry.isDirectory()) walk(full)
-      else if (entry.name.endsWith('.md') && isFile(full)) found.push(full)
+      else if (entry.name.endsWith(".md") && isFile(full)) found.push(full)
     }
   }
   walk(skillDir)
   const parts = (file: string) => relative(skillDir, file).split(sep)
   return found
-    .filter((file) => !parts(file).slice(0, -1).includes('tests'))
+    .filter((file) => !parts(file).slice(0, -1).includes("tests"))
     .sort((a, b) => {
       const [x, y] = [parts(a), parts(b)]
       for (let i = 0; i < Math.min(x.length, y.length); i++) {
@@ -479,14 +479,14 @@ export function checkScripts(skillDir: string): Checked {
   const lines: string[] = []
   const seen = new Set<string>()
   for (const doc of markdownFiles(skillDir)) {
-    const rows = readFileSync(doc, 'utf8').split(/\r\n|\r|\n/)
+    const rows = readFileSync(doc, "utf8").split(/\r\n|\r|\n/)
     lines.push(...newFormMissing(doc, rows, skillDir, seen))
     rows.forEach((text, index) => {
       const entry = [
-        ...[...text.matchAll(BIN_REF)].map((m) => ['bin', `bin/${m.groups?.name}`] as const),
+        ...[...text.matchAll(BIN_REF)].map((m) => ["bin", `bin/${m.groups?.name}`] as const),
         // 옛 꼴 이름은 명령 표가 묶음 폴더 아래 파일로 푼다. 표에 없는 이름은 scripts 바로 아래 같은 이름이다
         ...[...text.matchAll(VIA_ENTRY)].map(
-          (m) => ['scripts', relative(skillDir, scriptIn(join(skillDir, 'scripts'), m.groups?.name ?? '') ?? join(skillDir, 'scripts', `${m.groups?.name}.ts`))] as const,
+          (m) => ["scripts", relative(skillDir, scriptIn(join(skillDir, "scripts"), m.groups?.name ?? "") ?? join(skillDir, "scripts", `${m.groups?.name}.ts`))] as const,
         ),
       ]
       for (const [, shown] of entry) {
@@ -497,9 +497,9 @@ export function checkScripts(skillDir: string): Checked {
       for (const m of text.matchAll(REF)) {
         const { sibling, up, name } = m.groups as { sibling?: string; up?: string; name: string }
         let target: string
-        if (sibling) target = join(dirname(skillDir), sibling === 'PLANNING' ? 'plan' : sibling.toLowerCase().replaceAll('_', '-'), 'scripts', name)
-        else if (up === undefined) target = join(skillDir, 'scripts', name)
-        else target = realPath(resolve(dirname(doc), up, 'scripts', name))
+        if (sibling) target = join(dirname(skillDir), sibling === "PLANNING" ? "plan" : sibling.toLowerCase().replaceAll("_", "-"), "scripts", name)
+        else if (up === undefined) target = join(skillDir, "scripts", name)
+        else target = realPath(resolve(dirname(doc), up, "scripts", name))
         seen.add(target)
         if (!exists(target)) {
           const shown = sibling ? relative(dirname(skillDir), target) : `scripts/${name}`
@@ -509,26 +509,26 @@ export function checkScripts(skillDir: string): Checked {
     })
   }
   if (lines.length === 0) lines.push(`OK-SCRIPTS ${seen.size}`)
-  return { lines, code: lines.some((line) => line.startsWith('MISSING')) ? 1 : 0 }
+  return { lines, code: lines.some((line) => line.startsWith("MISSING")) ? 1 : 0 }
 }
 
 // 설정 검사표(core/config-schema.ts)를 불러온다. zod 를 쓰는 유일한 모듈이라 의존 설치가 실패한 머신에서는 못 불러온다.
 // 그때도 나머지 doctor 검사는 돌아야 하므로 정적으로 import 하지 않고 이유를 돌려준다.
 // ORCH_CONFIG_SCHEMA 는 테스트 전용이다. 검사표 모듈 대신 그 경로의 파일을 불러와 불러오기 실패를 흉내 낸다.
-type Schema = typeof import('../core/config-schema.ts')
+type Schema = typeof import("../core/config-schema.ts")
 
 async function loadSchema(): Promise<{ schema: Schema | null; problem: string | null }> {
-  const target = process.env.ORCH_CONFIG_SCHEMA ? pathToFileURL(resolve(process.env.ORCH_CONFIG_SCHEMA)).href : new URL('../core/config-schema.ts', import.meta.url).href
+  const target = process.env.ORCH_CONFIG_SCHEMA ? pathToFileURL(resolve(process.env.ORCH_CONFIG_SCHEMA)).href : new URL("../core/config-schema.ts", import.meta.url).href
   try {
     return { schema: (await import(target)) as Schema, problem: null }
   } catch (e) {
-    const why = String((e as Error)?.message ?? e).split('\n')[0]
+    const why = String((e as Error)?.message ?? e).split("\n")[0]
     return { schema: null, problem: `의존을 읽지 못했다(${why}). 플러그인을 다시 설치하거나 플러그인 폴더에서 npm ci 를 돈다` }
   }
 }
 
 async function checkRepo(repo: string, schema: Schema | null, read: ReturnType<typeof readConfigFile>): Promise<string[]> {
-  const lines = unknownHandlers(repo).map((file) => (RETIRED_DRAFT_CI_EVENTS.includes(basename(file, '.ts')) ? `DRAFT-CI-RETIRED ${file}` : `UNKNOWN-HOOK ${file}`))
+  const lines = unknownHandlers(repo).map((file) => (RETIRED_DRAFT_CI_EVENTS.includes(basename(file, ".ts")) ? `DRAFT-CI-RETIRED ${file}` : `UNKNOWN-HOOK ${file}`))
   if (schema) {
     // 깨진 JSON, 모르는 절과 키, 틀린 값, 짝 규칙 위반, 옛 칸이 모두 INVALID-CONFIG 다(종료 코드 1). 검사표를 못 불러왔으면 건너뛴다
     if (read.error !== undefined) lines.push(`INVALID-CONFIG config.json ${read.error}`)
@@ -536,8 +536,8 @@ async function checkRepo(repo: string, schema: Schema | null, read: ReturnType<t
       const migrate = `${orchWord()} doctor migrate-hooks --repo ${shQuote(repo)} --apply`
       const problems = schema.problems(read.value)
       for (const problem of problems) {
-        const reason = problem.kind === 'removed' ? problem.reason.replace('orch doctor migrate-hooks --apply', migrate) : problem.reason
-        lines.push(`INVALID-CONFIG ${problem.path} ${reason.replace(/\s*\n\s*/g, ' ')}`)
+        const reason = problem.kind === "removed" ? problem.reason.replace("orch doctor migrate-hooks --apply", migrate) : problem.reason
+        lines.push(`INVALID-CONFIG ${problem.path} ${reason.replace(/\s*\n\s*/g, " ")}`)
       }
       if (problems.length === 0) lines.push(...missingIntegrationModules(repo, read.value as Config))
     }
@@ -545,7 +545,7 @@ async function checkRepo(repo: string, schema: Schema | null, read: ReturnType<t
   const config = (isObject(read.value) ? read.value : {}) as Config
   if (!read.error) {
     const setting = config.finish?.board
-    if (setting === undefined || typeof setting === 'string') {
+    if (setting === undefined || typeof setting === "string") {
       // 옛 위치의 보드는 읽지 않는다. finish.board 가 옛 경로를 적었거나, 설정 없이 기본 루트에 옛 파일만 남았으면 옮길 자리를 알린다
       const configured = setting ? resolveBoardSetting(repo, setting) : null
       const board = configured ? (legacyBoardRoot(configured) ? configured : null) : legacyBoardIn(boardRoot(repo))
@@ -563,9 +563,9 @@ async function checkRepo(repo: string, schema: Schema | null, read: ReturnType<t
   if (!read.error) lines.push(...(await reviewCiUnset(repo, config)))
   if (!read.error) lines.push(...(await noCiRepo(repo, config)))
   lines.push(...remoteLines(repo, config))
-  if (Object.hasOwn(config.queue ?? {}, 'hold_check')) lines.push(`HOLD-CHECK-RETIRED queue.hold_check 고칠 명령: ${orchWord()} config unset queue.hold_check`)
-  if (Object.hasOwn(config.queue ?? {}, 'skipped_is_missing')) lines.push('DRAFT-CI-RETIRED queue.skipped_is_missing')
-  if (Object.hasOwn(config.pipeline ?? {}, 'ready_slots')) lines.push('DRAFT-CI-RETIRED pipeline.ready_slots')
+  if (Object.hasOwn(config.queue ?? {}, "hold_check")) lines.push(`HOLD-CHECK-RETIRED queue.hold_check 고칠 명령: ${orchWord()} config unset queue.hold_check`)
+  if (Object.hasOwn(config.queue ?? {}, "skipped_is_missing")) lines.push("DRAFT-CI-RETIRED queue.skipped_is_missing")
+  if (Object.hasOwn(config.pipeline ?? {}, "ready_slots")) lines.push("DRAFT-CI-RETIRED pipeline.ready_slots")
   const timeouts = config.hooks?.timeouts
   if (isObject(timeouts)) {
     for (const event of RETIRED_DRAFT_CI_EVENTS) {
@@ -591,20 +591,20 @@ export function remoteLines(repo: string, config: Config, hostnameOf: (alias: st
   if (hostname === null || hostname.toLowerCase() === alias.toLowerCase()) {
     lines.push(`REMOTE-ALIAS-MISSING ${alias}: ssh 설정(~/.ssh/config)에 이 별칭이 없다. Host ${alias} 를 더하거나 remote.host 를 고친다. 그 전까지 원격 검사는 접속에 실패해 맥에서 돈다`)
   }
-  const lock = existsSync(join(repo, 'package-lock.json'))
+  const lock = existsSync(join(repo, "package-lock.json"))
   lines.push(
     `REMOTE-READY ${alias}(${hostname ?? alias}) 원격 인스턴스 준비 목록. 인스턴스를 맡은 저장소의 메인 세션에 요청한다`,
     `  접속: 이 맥에서 ssh -o BatchMode=yes ${alias} true 가 비밀번호 없이 된다. 원격에 sh, tar, mktemp, find 가 있다`,
-    `  node: ${remote.node ? `${remote.node} 로 시작하는 버전이 PATH 에 있다` : 'remote.node 가 없어 버전을 보지 않는다. PATH 에 node 가 있다'}`,
-    `  의존성: ${lock ? 'package-lock.json 으로 원격에서 npm ci --ignore-scripts 가 된다. 캐시는 원격 ~/.cache/orch-remote/deps/ 에 남는다' : '저장소 루트에 package-lock.json 이 없어 설치하지 않는다'}`,
-    `  비밀값: ${remote.secrets.length ? `${remote.secrets.join(', ')} 가 원격 환경에 있다(값은 보내지 않는다)` : 'remote.secrets 가 없어 필요 없다'}`,
-    `  대상 명령: ${remote.commands.map((pattern) => pattern.source).join(', ')} (when ${remote.when}, 자리 ${remote.slots})`,
+    `  node: ${remote.node ? `${remote.node} 로 시작하는 버전이 PATH 에 있다` : "remote.node 가 없어 버전을 보지 않는다. PATH 에 node 가 있다"}`,
+    `  의존성: ${lock ? "package-lock.json 으로 원격에서 npm ci --ignore-scripts 가 된다. 캐시는 원격 ~/.cache/orch-remote/deps/ 에 남는다" : "저장소 루트에 package-lock.json 이 없어 설치하지 않는다"}`,
+    `  비밀값: ${remote.secrets.length ? `${remote.secrets.join(", ")} 가 원격 환경에 있다(값은 보내지 않는다)` : "remote.secrets 가 없어 필요 없다"}`,
+    `  대상 명령: ${remote.commands.map((pattern) => pattern.source).join(", ")} (when ${remote.when}, 자리 ${remote.slots})`,
     // 아래 셋은 docs/features/instance-distribution/spec.md REQ10 이 더했다
-    `  JDK: ${remote.jdk ? `주 버전 ${remote.jdk} 의 java 가 JAVA_HOME 이나 PATH 에 있다` : 'remote.jdk 가 없어 JDK 버전을 보지 않는다'}`,
-    `  브라우저: ${remote.browsers.length ? `${remote.browsers.join(', ')} 가 의존성의 Playwright 리비전대로 ~/.cache/ms-playwright 에 있고 시스템 라이브러리가 있다(npx playwright install --with-deps ${remote.browsers.join(' ')})` : 'remote.browsers 가 없어 브라우저를 보지 않는다'}`,
+    `  JDK: ${remote.jdk ? `주 버전 ${remote.jdk} 의 java 가 JAVA_HOME 이나 PATH 에 있다` : "remote.jdk 가 없어 JDK 버전을 보지 않는다"}`,
+    `  브라우저: ${remote.browsers.length ? `${remote.browsers.join(", ")} 가 의존성의 Playwright 리비전대로 ~/.cache/ms-playwright 에 있고 시스템 라이브러리가 있다(npx playwright install --with-deps ${remote.browsers.join(" ")})` : "remote.browsers 가 없어 브라우저를 보지 않는다"}`,
   )
-  if (existsSync(join(repo, 'gradlew'))) {
-    lines.push('  Gradle: 원격 ~/.cache/orch-remote/gradle/ 에 빌드 설정별 캐시가 남는다(14일 안 쓰면 지운다). 사설 저장소를 쓰면 원격 계정의 ~/.gradle/gradle.properties 에 자격 증명이 있다')
+  if (existsSync(join(repo, "gradlew"))) {
+    lines.push("  Gradle: 원격 ~/.cache/orch-remote/gradle/ 에 빌드 설정별 캐시가 남는다(14일 안 쓰면 지운다). 사설 저장소를 쓰면 원격 계정의 ~/.gradle/gradle.properties 에 자격 증명이 있다")
   }
   return lines
 }
@@ -616,7 +616,7 @@ function missingFeatureLines(repo: string, config: Config): string[] {
   if (!file) return []
   let items: Record<string, unknown>[]
   try {
-    const parsed = JSON.parse(readFileSync(file, 'utf8')) as { items?: unknown }
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as { items?: unknown }
     const problem = boardFormatProblem(parsed)
     if (problem) return [`BOARD-OLD-FORMAT ${file}`, `  ${problem}`]
     const rows: unknown[] = Array.isArray(parsed.items) ? parsed.items : []
@@ -626,17 +626,17 @@ function missingFeatureLines(repo: string, config: Config): string[] {
   }
   const lines: string[] = []
   for (const item of items) {
-    if (item.status === 'done') continue
-    const feature = typeof item.feature === 'string' ? item.feature.trim() : ''
-    const id = typeof item.id === 'string' ? item.id.trim() : ''
+    if (item.status === "done") continue
+    const feature = typeof item.feature === "string" ? item.feature.trim() : ""
+    const id = typeof item.id === "string" ? item.id.trim() : ""
     if (!feature || !id || /[\r\n\s]/.test(feature) || /[\r\n\s]/.test(id)) continue
     const checkout = featureCheckout(repo, item)
     if (featureDirExists(checkout, feature)) continue
     lines.push(`BOARD-FEATURE-MISSING ${id} ${feature}`)
     const name = featureId(feature)
-    const candidates = checkout && name && name !== '.' && name !== '..' ? featureCandidates(checkout, name, feature) : []
+    const candidates = checkout && name && name !== "." && name !== ".." ? featureCandidates(checkout, name, feature) : []
     if (candidates.length === 1) {
-      lines.push('  고칠 명령 없음: feature 경로를 바꾸는 orch board 명령이 없다')
+      lines.push("  고칠 명령 없음: feature 경로를 바꾸는 orch board 명령이 없다")
       lines.push(`  후보: ${candidates[0]}`)
     } else {
       for (const candidate of candidates) lines.push(`  후보: ${candidate}`)
@@ -649,20 +649,20 @@ function missingFeatureLines(repo: string, config: Config): string[] {
 // 문자열이 아니면 건너뛴다. git 밖이면 홈 보드를 읽지 않는다.
 function featureBoardFile(repo: string, config: Config): string | null {
   const setting = config.finish?.board
-  if (setting !== undefined && typeof setting !== 'string') return null
-  if (typeof setting === 'string' && setting) {
+  if (setting !== undefined && typeof setting !== "string") return null
+  if (typeof setting === "string" && setting) {
     const board = resolveBoardSetting(repo, setting)
     return isFile(board) ? board : null
   }
-  const top = run(['git', '-C', repo, 'rev-parse', '--show-toplevel'], { timeoutMs: GIT_TIMEOUT_MS })
+  const top = run(["git", "-C", repo, "rev-parse", "--show-toplevel"], { timeoutMs: GIT_TIMEOUT_MS })
   if (top.code !== 0 || !top.stdout.trim()) return null
   const board = defaultBoardPath(repo)
   return isFile(board) ? board : null
 }
 
 function featureCheckout(repo: string, item: Record<string, unknown>): string | null {
-  const named = item['feature-repo']
-  if (typeof named === 'string' && named.trim()) {
+  const named = item["feature-repo"]
+  if (typeof named === "string" && named.trim()) {
     try {
       return statSync(named).isDirectory() ? named : null
     } catch {
@@ -673,12 +673,12 @@ function featureCheckout(repo: string, item: Record<string, unknown>): string | 
 }
 
 function featureId(feature: string): string {
-  const parts = feature.replace(/\\/g, '/').replace(/\/+$/, '').split('/')
-  return parts[parts.length - 1] ?? ''
+  const parts = feature.replace(/\\/g, "/").replace(/\/+$/, "").split("/")
+  return parts[parts.length - 1] ?? ""
 }
 
 function featureDirExists(checkout: string | null, feature: string): boolean {
-  const target = isAbsolute(feature) ? feature : checkout ? join(checkout, feature) : ''
+  const target = isAbsolute(feature) ? feature : checkout ? join(checkout, feature) : ""
   if (!target) return false
   try {
     return statSync(target).isDirectory()
@@ -689,13 +689,13 @@ function featureDirExists(checkout: string | null, feature: string): boolean {
 
 // docs/features 아래 마지막 폴더 이름이 id 인 디렉터리. 기록된 경로와 같으면 뺀다.
 function featureCandidates(checkout: string, id: string, recorded: string): string[] {
-  const root = join(checkout, 'docs', 'features')
+  const root = join(checkout, "docs", "features")
   try {
     if (!statSync(root).isDirectory()) return []
   } catch {
     return []
   }
-  const recordedRel = isAbsolute(recorded) ? '' : recorded.replace(/\\/g, '/').replace(/\/+$/, '').replace(/^\.\//, '')
+  const recordedRel = isAbsolute(recorded) ? "" : recorded.replace(/\\/g, "/").replace(/\/+$/, "").replace(/^\.\//, "")
   const found: string[] = []
   const seen = new Set<string>()
   const stack = [root]
@@ -727,16 +727,16 @@ function featureCandidates(checkout: string, id: string, recorded: string): stri
     }
   }
   return found
-    .map((dir) => relative(checkout, dir).split(sep).join('/'))
-    .filter((rel) => rel !== '' && rel !== recordedRel && !rel.startsWith('..'))
+    .map((dir) => relative(checkout, dir).split(sep).join("/"))
+    .filter((rel) => rel !== "" && rel !== recordedRel && !rel.startsWith(".."))
     .sort()
 }
 
 function missingBoardFiles(repo: string, config: Config): string[] {
   const lines: string[] = []
-  for (const section of ['finish', 'cleanup'] as const) {
+  for (const section of ["finish", "cleanup"] as const) {
     const value = config[section]?.board
-    if (typeof value !== 'string' || !value) continue
+    if (typeof value !== "string" || !value) continue
     const board = resolveBoardSetting(repo, value)
     if (!isFile(board)) lines.push(`MISSING-BOARD ${section}.board ${board}: 그 파일이 없다. 보드 파일 경로로 고치거나 키를 지운다(기본 ${defaultBoardPath(repo)})`)
   }
@@ -765,9 +765,9 @@ async function reviewCiUnset(repo: string, config: Config): Promise<string[]> {
   } catch {
     return []
   }
-  let evidence: typeof import('../lib/setup/init-evidence.ts')
+  let evidence: typeof import("../lib/setup/init-evidence.ts")
   try {
-    evidence = await import('../lib/setup/init-evidence.ts')
+    evidence = await import("../lib/setup/init-evidence.ts")
   } catch {
     // 근거 모듈을 못 읽으면 이 경고만 건너뛴다. 나머지 doctor 검사는 그대로 돈다
     return []
@@ -776,9 +776,9 @@ async function reviewCiUnset(repo: string, config: Config): Promise<string[]> {
   const flows = trackedFiles(repo)
     .filter((file) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(file))
     .flatMap((file) => {
-      let text = ''
+      let text = ""
       try {
-        text = readFileSync(join(repo, file), 'utf8')
+        text = readFileSync(join(repo, file), "utf8")
       } catch {
         // init 과 같이 읽지 못한 파일은 빈 글로 본다
       }
@@ -789,7 +789,7 @@ async function reviewCiUnset(repo: string, config: Config): Promise<string[]> {
   const checks = [...new Set(flows.flatMap((flow) => flow.jobs))]
   const set = checks.length > 0 ? `${orchWord()} config set queue.auto_review --json ${shQuote(JSON.stringify({ review_checks: checks }))}` : null
   const fix = set ? `${orchWord()} init 또는 ${set}` : `${orchWord()} init`
-  return [`REVIEW-CI-UNSET ${flows.map((flow) => flow.file).join(', ')} 리뷰 워크플로가 있는데 queue.auto_review 가 비어 있다. 고칠 명령: ${fix}`]
+  return [`REVIEW-CI-UNSET ${flows.map((flow) => flow.file).join(", ")} 리뷰 워크플로가 있는데 queue.auto_review 가 비어 있다. 고칠 명령: ${fix}`]
 }
 
 // 머리 주석의 NO-CI-REPO. 워크플로가 없고 queue.allow_no_checks 가 꺼진 저장소를 머지 큐가 멈추기 전에 알린다. 종료 코드에는 영향이 없다.
@@ -799,10 +799,10 @@ async function noCiRepo(repo: string, config: Config): Promise<string[]> {
   const queue = isObject(config.queue) ? (config.queue as Record<string, unknown>) : {}
   if (queue.allow_no_checks === true) return []
   const required = queue.required
-  if (typeof required === 'string' ? required !== '' : Array.isArray(required) && required.length > 0) return []
-  let evidence: typeof import('../lib/setup/init-evidence.ts')
+  if (typeof required === "string" ? required !== "" : Array.isArray(required) && required.length > 0) return []
+  let evidence: typeof import("../lib/setup/init-evidence.ts")
   try {
-    evidence = await import('../lib/setup/init-evidence.ts')
+    evidence = await import("../lib/setup/init-evidence.ts")
   } catch {
     return []
   }
@@ -817,9 +817,9 @@ async function noCiRepo(repo: string, config: Config): Promise<string[]> {
 function missingIntegrationModules(repo: string, config: Config): string[] {
   const rules = integrationRules(config)
   if (!rules.some((rule) => rule.modules)) return []
-  const tracked = run(['git', 'ls-files', '-z'], { cwd: repo, timeoutMs: GIT_TIMEOUT_MS })
+  const tracked = run(["git", "ls-files", "-z"], { cwd: repo, timeoutMs: GIT_TIMEOUT_MS })
   if (tracked.code !== 0) return []
-  const files = tracked.stdout.split('\0')
+  const files = tracked.stdout.split("\0")
   const lines: string[] = []
   for (const [i, rule] of rules.entries()) {
     if (!rule.modules) continue
@@ -836,11 +836,11 @@ export function machineConfigLines(file = machineConfigPath()): string[] {
   if (!existsSync(file)) return []
   let parsed: unknown
   try {
-    parsed = JSON.parse(readFileSync(file, 'utf8'))
+    parsed = JSON.parse(readFileSync(file, "utf8"))
   } catch (e) {
-    return [`INVALID-CONFIG ${file} ${(e as Error).message.replace(/\s*\n\s*/g, ' ')}`]
+    return [`INVALID-CONFIG ${file} ${(e as Error).message.replace(/\s*\n\s*/g, " ")}`]
   }
-  return machineProblems(parsed).map((problem) => `INVALID-CONFIG ${file} ${problem.replace(/\s*\n\s*/g, ' ')}`)
+  return machineProblems(parsed).map((problem) => `INVALID-CONFIG ${file} ${problem.replace(/\s*\n\s*/g, " ")}`)
 }
 
 // 분배를 켠 저장소(설정 distribute.enabled)의 분배 설정 문제와 후보에서 빠진 인스턴스를 낸다. 끈 저장소는 아무것도 내지 않는다.
@@ -850,19 +850,19 @@ export function distributeLines(repo: string): string[] {
   try {
     plan = distributePlan(repo)
   } catch (e) {
-    return [`DISTRIBUTE-CONFIG ${(e as Error).message.replace(/\s*\n\s*/g, ' ')}`]
+    return [`DISTRIBUTE-CONFIG ${(e as Error).message.replace(/\s*\n\s*/g, " ")}`]
   }
-  if (plan.state === 'off') return []
-  if (plan.state === 'problem') return [`DISTRIBUTE-CONFIG ${plan.text}`]
-  return plan.dropped.map((row) => `DISTRIBUTE-INSTANCE-SKIPPED ${row.id} ${row.why.replace(/\s*\n\s*/g, ' ')}`)
+  if (plan.state === "off") return []
+  if (plan.state === "problem") return [`DISTRIBUTE-CONFIG ${plan.text}`]
+  return plan.dropped.map((row) => `DISTRIBUTE-INSTANCE-SKIPPED ${row.id} ${row.why.replace(/\s*\n\s*/g, " ")}`)
 }
 
 // 머리 주석의 UNATTENDED, UNATTENDED-NO-WORDS
 export function unattendedLines(): string[] {
   if (!unattended()) return []
-  const lines = ['UNATTENDED 이 머신은 사람이 없는 인스턴스다. 사용자 결정 질문이 생기면 skills/orch/references/unattended.md 대로 넘긴 맥으로 되돌린다']
+  const lines = ["UNATTENDED 이 머신은 사람이 없는 인스턴스다. 사용자 결정 질문이 생기면 skills/orch/references/unattended.md 대로 넘긴 맥으로 되돌린다"]
   if (readListedWords().length === 0)
-    lines.push(`UNATTENDED-NO-WORDS ${privateWordsPath()}`, '  비공개 낱말 목록이 없어 되돌림의 push 와 인계 요약, 이슈 만들기를 하지 않는다. 넘긴 맥의 목록과 같은 내용으로 둔다')
+    lines.push(`UNATTENDED-NO-WORDS ${privateWordsPath()}`, "  비공개 낱말 목록이 없어 되돌림의 push 와 인계 요약, 이슈 만들기를 하지 않는다. 넘긴 맥의 목록과 같은 내용으로 둔다")
   return lines
 }
 
@@ -875,12 +875,12 @@ export function peerDeviceLines(repo: string, runId: string | null): string[] {
   // 터미널 주소로 대조하는 상대는 devices 를 적지 않는다. 그 주소에서 온 메시지는 --sync 가 처리하므로 세지 않는다
   const config = loadRepoConfig(repoConfigPath(repo))
   const addressed = new Set(config.ok ? config.value.peers.filter((peer) => !byEnvironment.has(peer.id)).map((peer) => peer.coordinator) : [])
-  const inbox = orcaJson<{ messages?: Array<Record<string, unknown>> }>(['orchestration', 'inbox', '--terminal', `run:${runId}`, '--limit', '500'])
+  const inbox = orcaJson<{ messages?: Array<Record<string, unknown>> }>(["orchestration", "inbox", "--terminal", `run:${runId}`, "--limit", "500"])
   if (!inbox.ok) return []
   const known = new Set(policy.value.peers.flatMap((peer) => peer.devices ?? []))
   const unknown = new Set<string>()
   for (const row of inbox.data.messages ?? []) {
-    if (!String(row.subject ?? '').startsWith('[orch ')) continue
+    if (!String(row.subject ?? "").startsWith("[orch ")) continue
     const sender = remoteSender(senderOf(row))
     if (sender && !known.has(sender.device) && !addressed.has(sender.terminal)) unknown.add(sender.device)
   }
@@ -893,28 +893,28 @@ export function peerDeviceLines(repo: string, runId: string | null): string[] {
 // 머리 주석의 「비공개 낱말 목록 판정」. lookup 은 테스트가 공개 여부를 바꾸는 자리다
 export function privateWordsLines(repo: string, lookup: (cwd: string) => Visibility = ghRepoVisibility): string[] {
   if (readListedWords().length > 0) return []
-  if (repoVisibility(repo, lookup) !== 'public') return []
+  if (repoVisibility(repo, lookup) !== "public") return []
   return [
     `PRIVATE-WORDS-MISSING ${privateWordsPath()}`,
-    '  공개 저장소라 worker 커밋과 머지 전 검사가 비공개 낱말을 검사해야 하는데 목록이 없다. 한 줄에 낱말 하나씩 적으면 검사한다(# 줄과 빈 줄은 건너뛴다)',
+    "  공개 저장소라 worker 커밋과 머지 전 검사가 비공개 낱말을 검사해야 하는데 목록이 없다. 한 줄에 낱말 하나씩 적으면 검사한다(# 줄과 빈 줄은 건너뛴다)",
   ]
 }
 
-const ADR_WALK_SKIP = new Set(['node_modules', 'worktrees', 'dist', 'target', 'build', 'coverage'])
+const ADR_WALK_SKIP = new Set(["node_modules", "worktrees", "dist", "target", "build", "coverage"])
 const ADR_NUMBERED = /^\d+[-_].+\.md$/i
 const ADR_DEPTH = 12
 
 function adrTokens(cell: string): string[] {
-  const coded = [...cell.matchAll(/`([^`]+)`/g)].map((match) => match[1].trim()).filter((token) => token !== '')
-  return coded.length > 0 ? coded : [cell.trim()].filter((token) => token !== '')
+  const coded = [...cell.matchAll(/`([^`]+)`/g)].map((match) => match[1].trim()).filter((token) => token !== "")
+  return coded.length > 0 ? coded : [cell.trim()].filter((token) => token !== "")
 }
 
 function safeAdrPath(token: string): string | null {
-  const trimmed = token.trim().replace(/^\.\//, '').replace(/\/+$/, '')
-  if (!trimmed || trimmed.startsWith('/')) return null
-  const parts = trimmed.split('/')
-  if (parts.some((part) => part === '' || part === '.' || part === '..')) return null
-  return parts.join('/')
+  const trimmed = token.trim().replace(/^\.\//, "").replace(/\/+$/, "")
+  if (!trimmed || trimmed.startsWith("/")) return null
+  const parts = trimmed.split("/")
+  if (parts.some((part) => part === "" || part === "." || part === "..")) return null
+  return parts.join("/")
 }
 
 function isRealDir(dir: string): boolean {
@@ -926,16 +926,16 @@ function isRealDir(dir: string): boolean {
 }
 
 function expandAdrGlob(repo: string, glob: string): string[] {
-  const parts = glob.split('/')
-  let current = ['']
+  const parts = glob.split("/")
+  let current = [""]
   for (const part of parts) {
     const next: string[] = []
     for (const base of current) {
-      if (!part.includes('*')) {
+      if (!part.includes("*")) {
         next.push(base ? `${base}/${part}` : part)
         continue
       }
-      const re = new RegExp(`^${part.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*')}$`)
+      const re = new RegExp(`^${part.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*")}$`)
       let entries
       try {
         entries = readdirSync(join(repo, base), { withFileTypes: true })
@@ -943,13 +943,13 @@ function expandAdrGlob(repo: string, glob: string): string[] {
         continue
       }
       for (const entry of entries) {
-        if (entry.name.startsWith('.') || ADR_WALK_SKIP.has(entry.name) || !entry.isDirectory()) continue
+        if (entry.name.startsWith(".") || ADR_WALK_SKIP.has(entry.name) || !entry.isDirectory()) continue
         if (re.test(entry.name)) next.push(base ? `${base}/${entry.name}` : entry.name)
       }
     }
     current = next
   }
-  return current.filter((rel) => rel !== '' && isRealDir(join(repo, rel)))
+  return current.filter((rel) => rel !== "" && isRealDir(join(repo, rel)))
 }
 
 function declaredAdrDirs(repo: string, text: string): string[] {
@@ -959,7 +959,7 @@ function declaredAdrDirs(repo: string, text: string): string[] {
   for (const token of adrTokens(found[1])) {
     const path = safeAdrPath(token)
     if (!path) continue
-    if (path.includes('*')) dirs.push(...expandAdrGlob(repo, path))
+    if (path.includes("*")) dirs.push(...expandAdrGlob(repo, path))
     else dirs.push(path)
   }
   return dirs
@@ -975,13 +975,13 @@ function adrDirsOnDisk(repo: string): string[] {
       return
     }
     for (const entry of entries) {
-      if (entry.name.startsWith('.') || ADR_WALK_SKIP.has(entry.name) || !entry.isDirectory()) continue
+      if (entry.name.startsWith(".") || ADR_WALK_SKIP.has(entry.name) || !entry.isDirectory()) continue
       const child = rel ? `${rel}/${entry.name}` : entry.name
-      if (child === 'docs/adr' || child.endsWith('/docs/adr')) found.push(child)
+      if (child === "docs/adr" || child.endsWith("/docs/adr")) found.push(child)
       if (depth + 1 < ADR_DEPTH) walk(join(dir, entry.name), child, depth + 1)
     }
   }
-  walk(repo, '', 0)
+  walk(repo, "", 0)
   return found
 }
 
@@ -994,14 +994,14 @@ function adrDirHasNumbered(repo: string, rel: string): boolean {
 }
 
 function adrDirKey(rel: string): string {
-  const parts = rel.split('/')
-  if (parts.at(-1) === 'adr') parts.pop()
-  if (parts.at(-1) === 'docs') parts.pop()
-  return parts.at(-1) || 'docs'
+  const parts = rel.split("/")
+  if (parts.at(-1) === "adr") parts.pop()
+  if (parts.at(-1) === "docs") parts.pop()
+  return parts.at(-1) || "docs"
 }
 
 function adrDirsJson(dirs: string[]): string {
-  const unique = [...new Set(dirs)].sort((a, b) => (a === 'docs/adr' ? -1 : b === 'docs/adr' ? 1 : a < b ? -1 : a > b ? 1 : 0))
+  const unique = [...new Set(dirs)].sort((a, b) => (a === "docs/adr" ? -1 : b === "docs/adr" ? 1 : a < b ? -1 : a > b ? 1 : 0))
   if (unique.length === 0) return '{"docs":"docs/adr"}'
   const taken = new Set<string>()
   const out: Record<string, string> = {}
@@ -1021,9 +1021,9 @@ function adrDirsJson(dirs: string[]): string {
 
 function missingAdrReservation(repo: string, config: Config): string[] {
   if (config.adr?.dirs !== undefined) return []
-  let overlay = ''
+  let overlay = ""
   try {
-    overlay = readFileSync(join(repo, '.claude', 'plan-overlay.md'), 'utf8')
+    overlay = readFileSync(join(repo, ".claude", "plan-overlay.md"), "utf8")
   } catch {
     /* 오버레이가 없으면 ADR 폴더만 본다 */
   }
@@ -1031,20 +1031,20 @@ function missingAdrReservation(repo: string, config: Config): string[] {
   const onDisk = adrDirsOnDisk(repo)
   if (!indexEnabled && !onDisk.some((rel) => adrDirHasNumbered(repo, rel))) return []
   const json = adrDirsJson([...declaredAdrDirs(repo, overlay), ...onDisk])
-  return ['ADR-RESERVE-MISSING ADR 색인 생성 또는 번호 붙은 docs/adr 파일이 있는데 adr.dirs 설정이 없다', `  고칠 명령: ${orchWord()} config set adr.dirs '${json}' --json`]
+  return ["ADR-RESERVE-MISSING ADR 색인 생성 또는 번호 붙은 docs/adr 파일이 있는데 adr.dirs 설정이 없다", `  고칠 명령: ${orchWord()} config set adr.dirs '${json}' --json`]
 }
 
 function checkFeedback(repo: string, config: unknown): string[] {
-  const dir = pathOf('feedback', repo)
+  const dir = pathOf("feedback", repo)
   const found = scanFeedback(dir)
   if (found.legacy.length) process.stderr.write(`orch-doctor: 옛 개선 후보 메모 ${found.legacy.length}개는 feedback migrate 로 미리 본다: ${dir}\n`)
-  const coreRepo = basename(repo) === 'fos-skills'
+  const coreRepo = basename(repo) === "fos-skills"
   let count = found.candidates.filter((candidate) => feedbackOpen(candidate) && (coreRepo || !isCore(candidate))).length + (coreRepo ? found.legacy.length : 0)
   if (coreRepo) {
     try {
       for (const other of feedbackRepos()) {
         if (mainCheckout(other.path) === repo) continue
-        const remote = scanFeedback(pathOf('feedback', other.path))
+        const remote = scanFeedback(pathOf("feedback", other.path))
         count += remote.candidates.filter((candidate) => feedbackOpen(candidate) && isCore(candidate)).length + remote.legacy.length
       }
     } catch (error) {
@@ -1056,14 +1056,14 @@ function checkFeedback(repo: string, config: unknown): string[] {
   if (count > 0) {
     lines.push(isFeedbackReviewer(reviewer) ? `FEEDBACK-OPEN-DELEGATED ${count} reviewer=${reviewer}` : `FEEDBACK-OPEN ${count} ${dir}`)
   }
-  const trash = process.env.ORCH_FEEDBACK_TRASH || join(homedir(), '.Trash', 'orch-feedback')
+  const trash = process.env.ORCH_FEEDBACK_TRASH || join(homedir(), ".Trash", "orch-feedback")
   for (const candidate of found.candidates) {
     const status = candidate.values.상태
     const sent = existsSync(sentMarker(candidate.file))
     const accepted = !isCore(candidate) ? acceptedPr(candidate) : null
-    const merged = accepted ? prResult(repo, accepted).state === 'merged' : false
-    if (!status.startsWith('반영됨 ') && !status.startsWith('기각(') && !merged) continue
-    if (isCore(candidate) && status.startsWith('기각(중복:')) continue
+    const merged = accepted ? prResult(repo, accepted).state === "merged" : false
+    if (!status.startsWith("반영됨 ") && !status.startsWith("기각(") && !merged) continue
+    if (isCore(candidate) && status.startsWith("기각(중복:")) continue
     const detail = merged ? `저장소 PR #${accepted} 머지됨` : status
     if (!sent) lines.push(`FEEDBACK-NOTICE ${candidate.title}: ${detail}`)
     try {
@@ -1082,12 +1082,12 @@ export function checkQueueStuck(
   nowMs = Date.now(),
   list: Proc[] | null = processes(),
   isMerged = (pr: number) => {
-    const read = jsonResult<{ state?: unknown }>(github().pulls.viewJson(String(pr), 'state', { cwd: repo }))
-    return read.ok && read.data?.state === 'MERGED'
+    const read = jsonResult<{ state?: unknown }>(github().pulls.viewJson(String(pr), "state", { cwd: repo }))
+    return read.ok && read.data?.state === "MERGED"
   },
 ): string[] {
   if (!list) return []
-  const turns = readTurns(repo, (pid) => list.some((p) => p.pid === pid && p.command.includes('merge_queue.')))
+  const turns = readTurns(repo, (pid) => list.some((p) => p.pid === pid && p.command.includes("merge_queue.")))
   return turns.flatMap((turn) => {
     const stuck = stuckTurn(turn, nowMs, isMerged)
     if (!stuck) return []
@@ -1100,12 +1100,12 @@ export function nightLogLines(repo: string, now = new Date()): string[] {
   if (unattended()) return []
   const due = existsSync(nightDir(repo)) ? dueRecords(repo, now) : { ok: [], broken: [] }
   const knowledge = bundleDue(repo, now)
-  const what = [...(due.ok.length ? [due.ok.map((r) => r.date).join(',')] : []), ...(knowledge ? ['지식묶음'] : [])].join(' ')
+  const what = [...(due.ok.length ? [due.ok.map((r) => r.date).join(",")] : []), ...(knowledge ? ["지식묶음"] : [])].join(" ")
   return [...(what ? [`NIGHT-LOG ${what}`, `  ${orchWord()} night morning`] : []), ...due.broken.map((b) => `NIGHT-BROKEN ${b.path} ${b.reason}`)]
 }
 
 function checkStudy(repo: string): string[] {
-  const dir = pathOf('study', repo)
+  const dir = pathOf("study", repo)
   const found = scanStudy(dir)
   if (found.legacy) process.stderr.write(`orch-doctor: 옛 공부 후보 표 파일이 남아 있다. ${orchWord()} study migrate 로 옮긴다: ${found.legacy}\n`)
   for (const file of found.broken) process.stderr.write(`orch-doctor: 공부 후보 파일의 머리를 읽지 못했다: ${file}\n`)
@@ -1118,7 +1118,7 @@ function checkQuestions(runId: string | null, repo: string): Checked & { pending
   try {
     found = snapshot(runId)
   } catch (e) {
-    const reason = String((e as Error)?.message ?? e).replace(/\r?\n|\r/g, ' ')
+    const reason = String((e as Error)?.message ?? e).replace(/\r?\n|\r/g, " ")
     return { lines: [`SKIP-QUESTIONS ${reason}`], code: 0, pending: [] }
   }
   // 조회를 마친 뒤의 시각으로 잰다. 조회가 오래 걸려도 그만큼 질문이 덜 늦은 것으로 보이지 않게 한다
@@ -1145,26 +1145,26 @@ function staleLoops(configDir: string): string[] {
   const lines: string[] = []
   let caller: ReturnType<typeof callerRun> | undefined
   for (const { pid, repo, sha } of staleLoopBundles(configDir)) {
-    const state = repo === '<repo>' ? null : readLoop(repo)
-    const named = typeof state?.bound_run === 'string' && state.bound_run ? state.bound_run : state?.run
-    const runId = typeof named === 'string' && named ? named : '<Run>'
+    const state = repo === "<repo>" ? null : readLoop(repo)
+    const named = typeof state?.bound_run === "string" && state.bound_run ? state.bound_run : state?.run
+    const runId = typeof named === "string" && named ? named : "<Run>"
     lines.push(`LOOP-STALE ${repo} ${pid} ${sha}`)
-    const registered = repo === '<repo>' ? [] : registeredRuns(repo).map((e) => e.run)
-    const owners = registered.length > 0 ? registered : runId === '<Run>' ? [] : [runId]
+    const registered = repo === "<repo>" ? [] : registeredRuns(repo).map((e) => e.run)
+    const owners = registered.length > 0 ? registered : runId === "<Run>" ? [] : [runId]
     caller ??= owners.length > 0 ? callerRun() : undefined
-    const mine = caller?.kind === 'caller' ? caller.run : null
+    const mine = caller?.kind === "caller" ? caller.run : null
     const own = owners.length === 0 || (mine !== null && owners.every((r) => r === mine))
     if (!own) {
       lines.push(
-        `  안내: 이 루프는 설치되지 않은 번들(${sha})로 돈다. 이 루프는 Run ${owners.join(', ')} 의 것이라 이 세션에서 멈추거나 띄우지 않는다. ` +
-          '아래 명령으로 그 Run 의 코디네이터에게 다시 띄워 달라고 알린다',
-        `  ${ownerNotice(repo, owners[0], '상주 루프를 새 번들로 다시 띄워 주세요', `doctor 가 루프(pid ${pid})를 LOOP-STALE ${sha} 로 봤다. orch loop stop 뒤 orch loop start 로 다시 띄운다`, mine !== null)}`,
+        `  안내: 이 루프는 설치되지 않은 번들(${sha})로 돈다. 이 루프는 Run ${owners.join(", ")} 의 것이라 이 세션에서 멈추거나 띄우지 않는다. ` +
+          "아래 명령으로 그 Run 의 코디네이터에게 다시 띄워 달라고 알린다",
+        `  ${ownerNotice(repo, owners[0], "상주 루프를 새 번들로 다시 띄워 주세요", `doctor 가 루프(pid ${pid})를 LOOP-STALE ${sha} 로 봤다. orch loop stop 뒤 orch loop start 로 다시 띄운다`, mine !== null)}`,
       )
       continue
     }
     lines.push(
       `  안내: 이 루프는 설치되지 않은 번들(${sha})로 돈다. 아래 두 명령은 그 루프의 Run(${runId}) 코디네이터 세션에서 돌린다. ` +
-        '다른 세션에서 띄우면 새 루프가 그 세션의 Run 명의를 물려받아 원래 Run 의 질문을 읽지 못한다',
+        "다른 세션에서 띄우면 새 루프가 그 세션의 Run 명의를 물려받아 원래 Run 의 질문을 읽지 못한다",
       `  ${orchWord()} loop stop --repo ${shQuote(repo)} --all`,
       `  ${orchWord()} loop start --repo ${shQuote(repo)} --run ${shQuote(runId)}`,
     )
@@ -1174,15 +1174,15 @@ function staleLoops(configDir: string): string[] {
 
 // 머리 주석의 「Orca 형식 판정」. 읽지 못했거나 행이 없으면 빈 목록이다
 function checkOrcaShape(): string[] {
-  const got = orcaJson<{ workers?: unknown }>(['orchestration', 'worker-list', '--limit', '1'], { timeoutMs: SHAPE_TIMEOUT_MS })
+  const got = orcaJson<{ workers?: unknown }>(["orchestration", "worker-list", "--limit", "1"], { timeoutMs: SHAPE_TIMEOUT_MS })
   if (!got.ok || !Array.isArray(got.data?.workers)) return []
   const row = got.data.workers[0]
-  if (typeof row !== 'object' || row === null || Array.isArray(row)) return []
+  if (typeof row !== "object" || row === null || Array.isArray(row)) return []
   const missing = missingRowKeys(row as Record<string, unknown>)
   if (missing.length === 0) return []
   return [
-    `ORCA-SHAPE worker-list ${missing.join(',')}`,
-    '  안내: Orca 출력 형식이 바뀌어 orch 가 읽는 키가 없다. worker 판정, 정리, 질문 감시가 빈 값으로 엇나갈 수 있다. orch 를 갱신하고, 최신에도 나오면 사용자에게 알린다',
+    `ORCA-SHAPE worker-list ${missing.join(",")}`,
+    "  안내: Orca 출력 형식이 바뀌어 orch 가 읽는 키가 없다. worker 판정, 정리, 질문 감시가 빈 값으로 엇나갈 수 있다. orch 를 갱신하고, 최신에도 나오면 사용자에게 알린다",
   ]
 }
 
@@ -1193,12 +1193,12 @@ function checkWorkers(runId: string, repo: string): string[] {
   const lines: string[] = []
   let disconnected = false
   for (const row of got.rows) {
-    if (row.dispatchStatus === 'failed' || ['failed', 'stopped', 'abandoned'].includes(String(row.workerState))) disconnected = true
+    if (row.dispatchStatus === "failed" || ["failed", "stopped", "abandoned"].includes(String(row.workerState))) disconnected = true
     const resource = row.resource as Record<string, unknown> | undefined
-    if (!isLive(row) || resource?.ownershipState !== 'user_owned') continue
+    if (!isLive(row) || resource?.ownershipState !== "user_owned") continue
     const verdict = judge({ rows: [row], screens: readScreens(screenHandles([row])) })
-    lines.push(`WORKER-STATE ${String(row.dispatchId ?? '?')} ${verdict.state} ${verdict.reason}`)
-    if (verdict.state !== 'working') disconnected = true
+    lines.push(`WORKER-STATE ${String(row.dispatchId ?? "?")} ${verdict.state} ${verdict.reason}`)
+    if (verdict.state !== "working") disconnected = true
   }
   if (disconnected) lines.push(adoptHint(repo))
   return lines
@@ -1213,23 +1213,23 @@ export function checkHeldWorktrees(runId: string | null, repo: string, now = Dat
     const target = realPath(path)
     if (target === realPath(repo)) continue
     const rows = got.rows.filter((row) => {
-      const id = String(isObject(row.resource) ? (row.resource.worktreeId ?? '') : '')
-      const at = id.indexOf('::')
+      const id = String(isObject(row.resource) ? (row.resource.worktreeId ?? "") : "")
+      const at = id.indexOf("::")
       return at >= 0 && realPath(id.slice(at + 2)) === target
     })
     const held = heldDispatch(rows)
     if (!held) continue
     let since = heldSince(held.row)
     if (since === null) {
-      const shown = orcaJson<{ dispatch?: { completedAt?: unknown } }>(['orchestration', 'worker-show', '--dispatch', held.dispatch], { timeoutMs: WORKERS_TIMEOUT_MS })
-      const at = shown.ok && typeof shown.data?.dispatch?.completedAt === 'string' ? Date.parse(shown.data.dispatch.completedAt) : Number.NaN
+      const shown = orcaJson<{ dispatch?: { completedAt?: unknown } }>(["orchestration", "worker-show", "--dispatch", held.dispatch], { timeoutMs: WORKERS_TIMEOUT_MS })
+      const at = shown.ok && typeof shown.data?.dispatch?.completedAt === "string" ? Date.parse(shown.data.dispatch.completedAt) : Number.NaN
       since = Number.isFinite(at) ? at : null
     }
     if (since === null || now - since <= HELD_NOTICE_MS) continue
-    const run = typeof held.row.runId === 'string' && held.row.runId ? held.row.runId : runId
+    const run = typeof held.row.runId === "string" && held.row.runId ? held.row.runId : runId
     lines.push(
-      `KEPT-LOST ${path} ${held.dispatch} ${new Date(since).toISOString().replace(/\.\d{3}Z$/, 'Z')}`,
-      `  고칠 명령: ${orchWord()} cleanup sweep --repo ${shQuote(repo)}${run ? ` --run ${shQuote(run)}` : ''} --remove-kept ${shQuote(path)} --apply`,
+      `KEPT-LOST ${path} ${held.dispatch} ${new Date(since).toISOString().replace(/\.\d{3}Z$/, "Z")}`,
+      `  고칠 명령: ${orchWord()} cleanup sweep --repo ${shQuote(repo)}${run ? ` --run ${shQuote(run)}` : ""} --remove-kept ${shQuote(path)} --apply`,
       `  안내: 다시 띄우려면 ${orchWord()} worker resume --dispatch ${shQuote(held.dispatch)}. 다시 띄우지 않을 것이면 위 명령으로 지운다`,
     )
   }
@@ -1239,19 +1239,19 @@ export function checkHeldWorktrees(runId: string | null, repo: string, now = Dat
 // 머리 주석의 「orch 명령 판정」. Claude 세션의 Bash 는 플러그인 bin/ 이 PATH 에 있어 사람 셸의 PATH 를 볼 수 없다.
 // 그래서 ~/.local/bin/orch 사본이 있는지, 지금 실행기와 같은지, 플러그인 bin/ 을 뺀 PATH 에 그 폴더가 있는지를 본다
 function checkCli(skillDir: string): string[] {
-  const launcher = join(bundleRoot(skillDir), 'bin', 'orch')
+  const launcher = join(bundleRoot(skillDir), "bin", "orch")
   if (!isFile(launcher)) return []
-  const file = join(homedir(), '.local', 'bin', 'orch')
+  const file = join(homedir(), ".local", "bin", "orch")
   const fix = `  고칠 명령: ${orchWord()} doctor install-cli`
-  let body = ''
+  let body = ""
   try {
-    body = readFileSync(file, 'utf8')
+    body = readFileSync(file, "utf8")
   } catch {
     // 없거나 읽지 못하면 깔리지 않은 것이다
   }
   if (!body.slice(0, 400).includes(LAUNCHER_MARK)) return [`CLI-MISSING ${file}`, fix]
   const lines: string[] = []
-  if (body !== readFileSync(launcher, 'utf8')) lines.push(`CLI-STALE ${file}`, fix)
+  if (body !== readFileSync(launcher, "utf8")) lines.push(`CLI-STALE ${file}`, fix)
   // launch 가 worker 를 띄우기 전에 보는 것과 같은 판정이다(lib/launch/worker-path.ts). 프로세스의 PATH 는 플러그인 bin/ 이 들어 있어 보지 않는다
   const worker = checkWorkerOrch()
   if (!worker.ok) lines.push(`CLI-NOT-ON-PATH ${dirname(file)}`, ...worker.fix.map((line) => `  ${line}`))
@@ -1260,10 +1260,10 @@ function checkCli(skillDir: string): string[] {
 
 // 머리 주석의 「대기 번들 판정」. 루프 번들 판정과 같은 규칙을 wait-important 프로세스에 쓴다
 function staleWaiters(configDir: string): string[] {
-  const done = run([process.env.PS || 'ps', '-axo', 'pid=,command='], { env: { LC_ALL: 'C' } })
+  const done = run([process.env.PS || "ps", "-axo", "pid=,command="], { env: { LC_ALL: "C" } })
   if (done.code !== 0) return []
   const lines: string[] = []
-  for (const row of done.stdout.split('\n')) {
+  for (const row of done.stdout.split("\n")) {
     const m = /^\s*(\d+)\s+(\S+)\s+(.*)$/.exec(row)
     if (!m || /\borchestration\s+check\b/.test(m[3])) continue
     const found = /(?:^|\s)(\/.*?wait-important\.ts)(?=\s|$)/.exec(m[3])
@@ -1290,97 +1290,97 @@ function callFiles(repo: string): string[] {
     for (const entry of entries) {
       const full = join(dir, entry.name)
       // __pycache__ 와 *.pyc 는 파이썬이 만든 옛 바이트코드라 소스에 없는 호출이 남아 있다. 보지 않는다
-      if (entry.name === '__pycache__' || entry.name.endsWith('.pyc')) continue
-      if (entry.isDirectory() && depth > 0 && entry.name !== 'node_modules') walk(full, depth - 1)
+      if (entry.name === "__pycache__" || entry.name.endsWith(".pyc")) continue
+      if (entry.isDirectory() && depth > 0 && entry.name !== "node_modules") walk(full, depth - 1)
       else if (entry.isFile()) files.push(full)
     }
   }
-  for (const name of ['overlay.md', 'config.json', join('specs', 'spec-common.md')]) {
+  for (const name of ["overlay.md", "config.json", join("specs", "spec-common.md")]) {
     if (isFile(join(orch, name))) files.push(join(orch, name))
   }
-  walk(join(orch, 'bin'), 0)
-  walk(join(orch, 'hooks'), 0)
-  walk(join(root, '.claude', 'skills'), 6)
+  walk(join(orch, "bin"), 0)
+  walk(join(orch, "hooks"), 0)
+  walk(join(root, ".claude", "skills"), 6)
   return files
 }
 
 function escapeRe(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
 // 옛 이름과 스크립트 파일 이름. 긴 이름부터 맞춘다(merge_queue 와 merge-with-finish, orch-doctor 와 orch)
-const LEGACY = [...legacyNames(), 'orch-doctor'].filter((n, i, a) => a.indexOf(n) === i).sort((a, b) => b.length - a.length)
-const SCRIPTS = [...new Set(COMMANDS.map((c) => basename(c.script, '.ts')))].sort((a, b) => b.length - a.length)
+const LEGACY = [...legacyNames(), "orch-doctor"].filter((n, i, a) => a.indexOf(n) === i).sort((a, b) => b.length - a.length)
+const SCRIPTS = [...new Set(COMMANDS.map((c) => basename(c.script, ".ts")))].sort((a, b) => b.length - a.length)
 // 스크립트 폴더 아래의 묶음 폴더. 지금 배치(`scripts/<묶음>/<파일>.ts`)의 직접 경로도 직접 경로 호출이다
-const FOLDERS = [...new Set(COMMANDS.map((c) => dirname(c.script)))].map(escapeRe).join('|')
-const OLD_CALL = new RegExp(`(?:orch\\.m?ts['"]?|"\\$ORCH"|\\$ORCH|\\$\\{ORCH\\})\\s+(?:--path\\s+)?(${LEGACY.map(escapeRe).join('|')})(?:\\.ts)?(?![\\w-])|(orch-doctor)\\.py`)
+const FOLDERS = [...new Set(COMMANDS.map((c) => dirname(c.script)))].map(escapeRe).join("|")
+const OLD_CALL = new RegExp(`(?:orch\\.m?ts['"]?|"\\$ORCH"|\\$ORCH|\\$\\{ORCH\\})\\s+(?:--path\\s+)?(${LEGACY.map(escapeRe).join("|")})(?:\\.ts)?(?![\\w-])|(orch-doctor)\\.py`)
 const DIRECT_PATH = new RegExp(
-  `(?:orch/scripts/|\\$SKILL_DIR/scripts/|\\$\\{?ORCH_SCRIPTS\\}?/)(?:(?:${FOLDERS})/)?(${SCRIPTS.map(escapeRe).join('|')})\\.ts|` +
-    `join\\(\\s*ORCH_SCRIPTS\\s*,\\s*(?:['"](?:${FOLDERS})['"]\\s*,\\s*)?['"](?:(?:${FOLDERS})/)?(${SCRIPTS.map(escapeRe).join('|')})\\.ts['"]`,
+  `(?:orch/scripts/|\\$SKILL_DIR/scripts/|\\$\\{?ORCH_SCRIPTS\\}?/)(?:(?:${FOLDERS})/)?(${SCRIPTS.map(escapeRe).join("|")})\\.ts|` +
+    `join\\(\\s*ORCH_SCRIPTS\\s*,\\s*(?:['"](?:${FOLDERS})['"]\\s*,\\s*)?['"](?:(?:${FOLDERS})/)?(${SCRIPTS.map(escapeRe).join("|")})\\.ts['"]`,
 )
 
 function hintFor(name: string, rest: string): string {
   // 경로를 감싼 따옴표와 괄호의 닫는 글자가 남으면 동작 낱말을 읽지 못한다
   const tokens = rest
-    .replace(/^["')]+/, '')
+    .replace(/^["')]+/, "")
     .split(/\s+/)
     .filter(Boolean)
   const legacy = resolveLegacy(name, tokens) ?? resolveLegacy(name, [])
   const row = legacy?.command ?? COMMANDS.find((c) => basename(c.script) === `${name}.ts`)
-  return row ? `  새 꼴: ${legacy?.hint ?? ['orch', row.group, ...(row.verb ? [row.verb] : [])].join(' ')}` : ''
+  return row ? `  새 꼴: ${legacy?.hint ?? ["orch", row.group, ...(row.verb ? [row.verb] : [])].join(" ")}` : ""
 }
 
-const WAIT_READER_FIX = '  고칠 것: orch wait 은 없어졌다. Orca 깨움으로 바꾸고 references/waiting.md 를 읽는다'
+const WAIT_READER_FIX = "  고칠 것: orch wait 은 없어졌다. Orca 깨움으로 바꾸고 references/waiting.md 를 읽는다"
 
 // 틀에서 은퇴한 문구. 오버레이와 저장소 공통 지시서 사본(specs/spec-common.md)에 남으면 worker 가 그대로 따른다.
 // 정리하지 않은 사본과 저장소 고유 규칙의 문장은 spec-lint 가 은퇴 문구로 알리지 않으므로 doctor 가 본다
 const DRAFT_CI_TEXT = /\borch\s+queue\s+ready(?![\w-])/
-const DRAFT_CI_FIX = '  고칠 것: 이 줄을 지운다. 보류가 없으면 Ready 로 연다. 준비됨은 orch worker report --ready 로 알린다'
+const DRAFT_CI_FIX = "  고칠 것: 이 줄을 지운다. 보류가 없으면 Ready 로 연다. 준비됨은 orch worker report --ready 로 알린다"
 // worker 반환 자리가 옛 handoff/ 인 줄(docs/features/orch-folder-roles/spec.md 의 REQ5). 옛 폴더는 아무도 읽지 않아
 // 그 줄대로 쓴 파일은 다음 정리가 옮길 때까지 코디네이터에게 닿지 않는다. 지시서 검사도 이 줄이 든 공통 지시서로 띄우기를 막는다
 const HANDOFF_RETIRED_TEXT = /(?<![\w-])handoff\//
-const HANDOFF_RETIRED_FIX = '  고칠 것: worker 가 돌려주는 파일 자리는 from-workers/ 다. 공통 지시서는 orch spec common-migrate 로 정리하고, 오버레이의 옛 줄은 from-workers/ 로 고친다'
+const HANDOFF_RETIRED_FIX = "  고칠 것: worker 가 돌려주는 파일 자리는 from-workers/ 다. 공통 지시서는 orch spec common-migrate 로 정리하고, 오버레이의 옛 줄은 from-workers/ 로 고친다"
 const RETIRED_TEXTS: { kind: string; test: (text: string) => boolean; fix: string }[] = [
   {
     // 옛 틀의 `command -v orch >/dev/null || orch() { ... }` 함수 정의. 셸 함수 정의 꼴(`orch() {`)만 본다
-    kind: 'orch-function',
+    kind: "orch-function",
     test: (text) => /(?:^|[\s;|&`])orch\s*\(\)\s*\{/.test(text),
-    fix: '  고칠 것: 이 줄을 지운다. orch 는 PATH 의 실행기로 부른다(orch doctor 의 CLI-* 줄을 본다)',
+    fix: "  고칠 것: 이 줄을 지운다. orch 는 PATH 의 실행기로 부른다(orch doctor 의 CLI-* 줄을 본다)",
   },
   {
     // 공유 임시 폴더 바로 아래의 PR 본문. PR 본문 뒤 같은 문장의 80자 안에 임시 폴더가 오거나, 임시 폴더 경로에 pr-body 가 든 줄만 본다.
     // 같은 줄에 `orch paths tmp` 가 있으면 새 규칙을 설명하는 줄로 본다
-    kind: 'tmpdir-pr-body',
+    kind: "tmpdir-pr-body",
     test: (text) =>
       (/(?:PR\s*본문|pr-body)(?:(?!\.\s).){0,80}?(?:\$\{?TMPDIR\b|(?<![\w/.-])\/tmp\/)/i.test(text) || /(?:\$\{?TMPDIR\}?|(?<![\w/.-])\/tmp)\/[^\s`'"]*pr-body/i.test(text)) &&
       !/orch\s+paths\s+tmp/.test(text),
-    fix: '  고칠 것: PR 본문은 `orch paths tmp` 로 만든 고유 임시 폴더에 쓴다. 틀의 handoff-path 와 「끝내기」 3 을 옮긴다',
+    fix: "  고칠 것: PR 본문은 `orch paths tmp` 로 만든 고유 임시 폴더에 쓴다. 틀의 handoff-path 와 「끝내기」 3 을 옮긴다",
   },
   {
     // 준비됨을 status 로 보내라는 옛 문장. 준비됨이 orch worker report 와 가까우면 지금 규칙이다.
     // `보내지 않` 은 금지를 설명하는 줄이라 보지 않는다. status 가 준비됨보다 앞에만 있는 줄도 보지 않는다.
-    kind: 'ready-via-status',
+    kind: "ready-via-status",
     test: (text) => {
-      if (!text.includes('준비됨') || /보내지\s*않/.test(text)) return false
-      const ready = text.indexOf('준비됨')
-      const report = text.indexOf('orch worker report')
+      if (!text.includes("준비됨") || /보내지\s*않/.test(text)) return false
+      const ready = text.indexOf("준비됨")
+      const report = text.indexOf("orch worker report")
       if (report >= 0 && Math.abs(ready - report) <= 80) return false
       return /준비됨[^.\n]{0,60}status\s*(?:메시지|로)/.test(text) || /「준비됨」\s*status\s*로/.test(text) || /「준비됨\s*status」/.test(text)
     },
-    fix: '  고칠 것: 준비됨은 status 로 보내지 않는다. orch worker report --ready 로 보낸다',
+    fix: "  고칠 것: 준비됨은 status 로 보내지 않는다. orch worker report --ready 로 보낸다",
   },
 ]
 
 function checkCalls(repo: string): string[] {
   const root = mainCheckout(repo)
-  const overlay = join(orchDir(root), 'overlay.md')
-  const common = join(orchDir(root), 'specs', 'spec-common.md')
+  const overlay = join(orchDir(root), "overlay.md")
+  const common = join(orchDir(root), "specs", "spec-common.md")
   const lines: string[] = []
   for (const file of callFiles(root)) {
     const script = !/\.(?:md|json)$/i.test(file)
     let rows: string[]
     try {
-      rows = readFileSync(file, 'utf8').split(/\r\n|\r|\n/)
+      rows = readFileSync(file, "utf8").split(/\r\n|\r|\n/)
     } catch {
       continue
     }
@@ -1393,7 +1393,7 @@ function checkCalls(repo: string): string[] {
           if (retired.test(text)) lines.push(`RETIRED-TEXT ${where} ${retired.kind}`, retired.fix)
         }
       }
-      if (text.includes('orch-compat') || (i > 0 && rows[i - 1].includes('orch-compat'))) return
+      if (text.includes("orch-compat") || (i > 0 && rows[i - 1].includes("orch-compat"))) return
       const old = OLD_CALL.exec(text)
       if (old) {
         const name = old[1] ?? old[2]
@@ -1410,7 +1410,7 @@ function checkCalls(repo: string): string[] {
         if (hint) lines.push(hint)
         return
       }
-      if (script && text.includes('LAST_DELIVERY')) lines.push(`WAIT-READER ${where}`, WAIT_READER_FIX)
+      if (script && text.includes("LAST_DELIVERY")) lines.push(`WAIT-READER ${where}`, WAIT_READER_FIX)
     })
   }
   return lines
@@ -1436,16 +1436,16 @@ function codeParts(rows: string[]): { index: number; text: string }[] {
 function newFormMissing(doc: string, rows: string[], skillDir: string, seen: Set<string>): string[] {
   const lines: string[] = []
   for (const { index, text } of codeParts(rows)) {
-    if (rows[index].includes('orch-compat') || (index > 0 && rows[index - 1].includes('orch-compat'))) continue
+    if (rows[index].includes("orch-compat") || (index > 0 && rows[index - 1].includes("orch-compat"))) continue
     for (const m of text.matchAll(NEW_FORM)) {
       const tokens = m[1].split(/\s+/)
-      const shown = `orch ${tokens.slice(0, 2).join(' ')}`
+      const shown = `orch ${tokens.slice(0, 2).join(" ")}`
       if (!isGroup(tokens[0])) {
         lines.push(`MISSING ${relative(skillDir, doc)}:${index + 1} ${shown}`)
         continue
       }
       const resolved = resolveNew(tokens)
-      if ('error' in resolved) {
+      if ("error" in resolved) {
         lines.push(`MISSING ${relative(skillDir, doc)}:${index + 1} ${shown}`)
         continue
       }
@@ -1465,19 +1465,19 @@ async function executeMain(argv: string[]): Promise<number> {
   let values
   try {
     const options = {
-      'skill-dir': { type: 'string' },
-      remote: { type: 'string' },
-      branch: { type: 'string', default: 'main' },
-      'skip-version': { type: 'boolean', default: false },
-      run: { type: 'string' },
-      'skip-questions': { type: 'boolean', default: false },
-      'dry-run': { type: 'boolean', default: false },
-      apply: { type: 'boolean', default: false },
-      repo: { type: 'string' },
-      help: { type: 'boolean', short: 'h' },
+      "skill-dir": { type: "string" },
+      remote: { type: "string" },
+      branch: { type: "string", default: "main" },
+      "skip-version": { type: "boolean", default: false },
+      run: { type: "string" },
+      "skip-questions": { type: "boolean", default: false },
+      "dry-run": { type: "boolean", default: false },
+      apply: { type: "boolean", default: false },
+      repo: { type: "string" },
+      help: { type: "boolean", short: "h" },
     } as const
     values = parseArgs({ args: expandArgs(argv, options), options }).values
-    if (values.apply && values['dry-run']) throw new Error('--apply 와 --dry-run 은 함께 쓰지 않는다')
+    if (values.apply && values["dry-run"]) throw new Error("--apply 와 --dry-run 은 함께 쓰지 않는다")
   } catch (e) {
     process.stderr.write(`${USAGE}\norch-doctor: ${(e as Error).message}\n`)
     return 2
@@ -1486,17 +1486,17 @@ async function executeMain(argv: string[]): Promise<number> {
     process.stdout.write(`${USAGE}\n`)
     return 0
   }
-  const skillDir = real(values['skill-dir'] ?? fileURLToPath(new URL('../..', import.meta.url)))
-  if (!isFile(join(skillDir, 'SKILL.md'))) {
+  const skillDir = real(values["skill-dir"] ?? fileURLToPath(new URL("../..", import.meta.url)))
+  if (!isFile(join(skillDir, "SKILL.md"))) {
     process.stderr.write(`orch-doctor: SKILL.md 가 없다: ${skillDir}\n`)
     return 2
   }
   const repo = mainCheckout(values.repo ?? process.cwd())
-  const fragmentDir = orchContext().repo === 'cwd' ? process.cwd() : (values.repo ?? process.cwd())
+  const fragmentDir = orchContext().repo === "cwd" ? process.cwd() : (values.repo ?? process.cwd())
   const runId = values.run ?? null
 
-  const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
-  const version = values['skip-version'] ? { lines: [], code: 0 } : checkVersion(skillDir, values.remote, values.branch as string, configDir)
+  const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")
+  const version = values["skip-version"] ? { lines: [], code: 0 } : checkVersion(skillDir, values.remote, values.branch as string, configDir)
   const scripts = checkScripts(skillDir)
   const { lines: installLines } = checkInstallPaths(configDir)
   const { schema, problem: schemaProblem } = await loadSchema()
@@ -1519,20 +1519,20 @@ async function executeMain(argv: string[]): Promise<number> {
     ...checkCalls(repo),
     ...fragmentDoctorLines(fragmentDir),
   ]
-  const hookDir = join(pathOf('hooks', repo))
+  const hookDir = join(pathOf("hooks", repo))
   if (existsSync(hookDir)) {
     for (const name of readdirSync(hookDir)) {
       const file = join(hookDir, name)
       if (!isFile(file)) continue
-      const text = readFileSync(file, 'utf8')
+      const text = readFileSync(file, "utf8")
       if (/(?:worker[\s'",]+nudge|nudge-worker)/.test(text)) repoLines.push(`NUDGE-HANDLER ${file}: orch worker send 로 바꾼다`)
       // 옛 문서의 예시 핸들러는 코어 기본(pipeline.stall_error_retries)과 같은 일만 한다
-      if (name.startsWith('worker-stalled.') && text.includes('stall-retries.json'))
+      if (name.startsWith("worker-stalled.") && text.includes("stall-retries.json"))
         repoLines.push(`STALL-RETRY-HANDLER ${file}: 코어 기본과 같은 일만 하면 지워도 된다(pipeline.stall_error_retries). 달리 하는 일이 있으면 둔다`)
     }
   }
   if (runId) for (const pid of waiterPids(runId)) repoLines.push(`WAITER-LEFT ${pid}: 옛 대기를 직접 종료한다: kill ${pid}`)
-  const questions = values['skip-questions'] ? { lines: [], code: 0, pending: [] } : checkQuestions(runId, repo)
+  const questions = values["skip-questions"] ? { lines: [], code: 0, pending: [] } : checkQuestions(runId, repo)
   let loop = runId ? loopStatus(repo, Date.now()) : null
   if (loop && !loop.alive && loop.recheck) {
     await sleep(recheckMs())
@@ -1546,10 +1546,10 @@ async function executeMain(argv: string[]): Promise<number> {
       : []
   const workerLines = [...(runId ? checkWorkers(runId, repo) : []), ...checkHeldWorktrees(runId, repo)]
   const shapeLines = checkOrcaShape()
-  const codexLines = [...(await codexOutdatedLines()), ...codexArgsLines(), ...hookTrustLines(repo, { dryRun: values['dry-run'], quietOk: true })]
+  const codexLines = [...(await codexOutdatedLines()), ...codexArgsLines(), ...hookTrustLines(repo, { dryRun: values["dry-run"], quietOk: true })]
   // 짧은 출력(진입점의 orch doctor)은 판정 줄과 들여 쓴 고칠 줄만 낸다. `  안내:` 줄은 --full 이다(lib/output.ts 의 emit)
   emit(
-    `${[...version.lines, ...scripts.lines, ...installLines, ...checkCli(skillDir), ...repoLines, ...questions.lines, ...loopLines, ...staleLoops(configDir), ...staleWaiters(configDir), ...workerLines, ...shapeLines, ...codexLines].join('\n')}`,
+    `${[...version.lines, ...scripts.lines, ...installLines, ...checkCli(skillDir), ...repoLines, ...questions.lines, ...loopLines, ...staleLoops(configDir), ...staleWaiters(configDir), ...workerLines, ...shapeLines, ...codexLines].join("\n")}`,
     [],
     { fix: true },
   )
@@ -1557,16 +1557,16 @@ async function executeMain(argv: string[]): Promise<number> {
   if (runId) {
     try {
       await fire(
-        'session-resume',
+        "session-resume",
         { loop_alive: (loop?.alive ?? false) && !unregistered, waiters: waiterPids(runId), unanswered: questions.pending },
-        { repo, base: defaultBase(repo) ?? '', run: runId },
+        { repo, base: defaultBase(repo) ?? "", run: runId },
       )
     } catch (e) {
       // 진단 줄은 이미 냈다. 이벤트 실행기의 오류(설정 파일 오류 포함)로 진단 결과의 종료 코드를 바꾸지 않는다
       process.stderr.write(`orch-doctor: session-resume 을 내지 못했다: ${(e as Error)?.message ?? String(e)}\n`)
     }
   }
-  return Math.max(version.code, scripts.code, questions.code, repoLines.some((line) => line.startsWith('INVALID-CONFIG')) ? 1 : 0)
+  return Math.max(version.code, scripts.code, questions.code, repoLines.some((line) => line.startsWith("INVALID-CONFIG")) ? 1 : 0)
 }
 
 export function reportError(e: unknown): void {

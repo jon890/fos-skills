@@ -2,18 +2,18 @@
 // 사용법: auto-check.ts <항목 id> [--repo DIR] [--run ID] [--board FILE]
 // 출력: AUTO-OK <항목> <번호> <근거>, AUTO-REJECT <항목> <번호 또는 -> <이유>.
 // 종료 코드: 0 통과, 1 거절이나 읽기 실패, 2 사용법·설정 오류. 보드와 상태는 쓰지 않는다.
-import { existsSync, realpathSync } from 'node:fs'
-import { parseArgs } from 'node:util'
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { expandArgs } from '../lib/args.ts'
-import { checkAdvance } from '../lib/advance/auto-advance.ts'
-import { ConfigError } from '../lib/config.ts'
-import { mainCheckout } from '../lib/git.ts'
-import { emit } from '../lib/output.ts'
+import { existsSync, realpathSync } from "node:fs"
+import { parseArgs } from "node:util"
+import { resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { expandArgs } from "../lib/args.ts"
+import { checkAdvance } from "../lib/advance/auto-advance.ts"
+import { ConfigError } from "../lib/config.ts"
+import { mainCheckout } from "../lib/git.ts"
+import { emit } from "../lib/output.ts"
 
-const USAGE = '사용법: auto-check.ts <항목 id> [--repo DIR] [--run ID] [--board FILE]'
-const OPTIONS = { repo: { type: 'string' }, run: { type: 'string' }, board: { type: 'string' }, help: { type: 'boolean', short: 'h' } } as const
+const USAGE = "사용법: auto-check.ts <항목 id> [--repo DIR] [--run ID] [--board FILE]"
+const OPTIONS = { repo: { type: "string" }, run: { type: "string" }, board: { type: "string" }, help: { type: "boolean", short: "h" } } as const
 
 export function main(argv: string[] = process.argv.slice(2)): number {
   let args
@@ -35,9 +35,9 @@ export function main(argv: string[] = process.argv.slice(2)): number {
   try {
     const repo = args.values.repo ? resolve(args.values.repo) : mainCheckout(process.cwd())
     const { verdict, step, checks } = checkAdvance(repo, id, args.values)
-    emit(verdict.ok ? `AUTO-OK ${id} ${verdict.number} ${verdict.evidence}` : `AUTO-REJECT ${id} ${verdict.number ?? '-'} ${verdict.reason}`)
+    emit(verdict.ok ? `AUTO-OK ${id} ${verdict.number} ${verdict.evidence}` : `AUTO-REJECT ${id} ${verdict.number ?? "-"} ${verdict.reason}`)
     if (step) emit(`단계: ${step.text}`)
-    for (const row of checks) emit(`근거: ${row.text} ${row.problem ?? '통과'}`)
+    for (const row of checks) emit(`근거: ${row.text} ${row.problem ?? "통과"}`)
     if (verdict.ok) emit(`안내: 지시서 머리에 「보드 항목 id: ${id}」와 「자동 진행 단계: ${verdict.number}」 줄을 적고 띄운다`)
     return verdict.ok ? 0 : 1
   } catch (e) {

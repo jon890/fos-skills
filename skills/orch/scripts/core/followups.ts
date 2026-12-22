@@ -21,10 +21,10 @@
 //
 // 끝난 항목은 DONE_KEEP_DAYS(30일) 동안 남긴다. 그 안에 마무리를 다시 돌려도 후속 검증을 끝난 것으로 본다.
 
-import { stepChecksOf } from './step-check.ts'
+import { stepChecksOf } from "./step-check.ts"
 
-export type FollowupDeploy = 'success' | 'none' | 'failure' | 'timeout'
-export const FOLLOWUP_DEPLOYS: readonly FollowupDeploy[] = ['success', 'none', 'failure', 'timeout']
+export type FollowupDeploy = "success" | "none" | "failure" | "timeout"
+export const FOLLOWUP_DEPLOYS: readonly FollowupDeploy[] = ["success", "none", "failure", "timeout"]
 export const DONE_KEEP_DAYS = 30
 
 export type Followup = {
@@ -42,18 +42,18 @@ export type Followup = {
   board_item?: string
 }
 
-const str = (value: unknown): string => (typeof value === 'string' ? value : '')
-const optional = (value: unknown): string | null => (typeof value === 'string' && value ? value : null)
+const str = (value: unknown): string => (typeof value === "string" ? value : "")
+const optional = (value: unknown): string | null => (typeof value === "string" && value ? value : null)
 
 // 파일의 값을 항목 목록으로 읽는다. 형식이 틀린 항목은 버린다
 export function parseFollowups(data: unknown): Followup[] {
-  const items = data && typeof data === 'object' && Array.isArray((data as { items?: unknown }).items) ? (data as { items: unknown[] }).items : []
+  const items = data && typeof data === "object" && Array.isArray((data as { items?: unknown }).items) ? (data as { items: unknown[] }).items : []
   return items.flatMap((raw) => {
-    if (!raw || typeof raw !== 'object') return []
+    if (!raw || typeof raw !== "object") return []
     const row = raw as Record<string, unknown>
     const pr = Number(row.pr)
     if (!Number.isInteger(pr) || pr < 1 || !str(row.text)) return []
-    const deploy = FOLLOWUP_DEPLOYS.includes(row.deploy as FollowupDeploy) ? (row.deploy as FollowupDeploy) : 'timeout'
+    const deploy = FOLLOWUP_DEPLOYS.includes(row.deploy as FollowupDeploy) ? (row.deploy as FollowupDeploy) : "timeout"
     return [
       {
         pr,
@@ -65,23 +65,23 @@ export function parseFollowups(data: unknown): Followup[] {
         notified_at: optional(row.notified_at),
         done_at: optional(row.done_at),
         note: optional(row.note),
-        finish_args: Array.isArray(row.finish_args) ? row.finish_args.filter((arg): arg is string => typeof arg === 'string') : [],
+        finish_args: Array.isArray(row.finish_args) ? row.finish_args.filter((arg): arg is string => typeof arg === "string") : [],
         pid_file: optional(row.pid_file),
-        ...(typeof row.board_item === 'string' && row.board_item ? { board_item: row.board_item } : {}),
+        ...(typeof row.board_item === "string" && row.board_item ? { board_item: row.board_item } : {}),
       },
     ]
   })
 }
 
-export type Upsert = { items: Followup[]; result: 'added' | 'updated' | 'done' }
+export type Upsert = { items: Followup[]; result: "added" | "updated" | "done" }
 
 // 마무리가 옮긴 항목을 더한다. 같은 PR 이 이미 끝났으면 그대로 두고 done 이다.
 // 끝나지 않은 같은 PR 은 글과 배포 결과만 새로 쓰고 알림 기록은 지킨다. 같은 PR 의 마무리를 다시 돌려도 알림이 되풀이되지 않는다
-export type Entry = Omit<Followup, 'added_at' | 'notified_at' | 'done_at' | 'note' | 'finish_args' | 'pid_file'> & { finish_args?: string[]; pid_file?: string | null }
+export type Entry = Omit<Followup, "added_at" | "notified_at" | "done_at" | "note" | "finish_args" | "pid_file"> & { finish_args?: string[]; pid_file?: string | null }
 
 export function upsertFollowup(items: Followup[], entry: Entry, at: string): Upsert {
   const found = items.find((item) => item.pr === entry.pr)
-  if (found?.done_at) return { items, result: 'done' }
+  if (found?.done_at) return { items, result: "done" }
   if (found) {
     return {
       items: items.map((item) =>
@@ -89,15 +89,15 @@ export function upsertFollowup(items: Followup[], entry: Entry, at: string): Ups
           ? { ...item, ...entry, finish_args: entry.finish_args ?? item.finish_args, pid_file: entry.pid_file ?? item.pid_file, deploy: deployedValue(item.deploy) ? item.deploy : entry.deploy }
           : item,
       ),
-      result: 'updated',
+      result: "updated",
     }
   }
-  return { items: [...items, { ...entry, finish_args: entry.finish_args ?? [], pid_file: entry.pid_file ?? null, added_at: at, notified_at: null, done_at: null, note: null }], result: 'added' }
+  return { items: [...items, { ...entry, finish_args: entry.finish_args ?? [], pid_file: entry.pid_file ?? null, added_at: at, notified_at: null, done_at: null, note: null }], result: "added" }
 }
 
 // 배포를 확인한 값인가. 배포 설정이 없으면(none) 머지 즉시 확인한 것으로 본다
 export function deployedValue(deploy: FollowupDeploy): boolean {
-  return deploy === 'success' || deploy === 'none'
+  return deploy === "success" || deploy === "none"
 }
 
 export function openFollowups(items: Followup[]): Followup[] {
@@ -121,13 +121,13 @@ export function followupStepPr(text: string): number | null {
 
 // board.json 의 줄 값(문자열 또는 { text, done })을 앞 표시를 뗀 글과 끝냄으로 읽는다
 function boardLines(value: unknown): { text: string; done: boolean }[] {
-  const lines = Array.isArray(value) ? value : typeof value === 'string' ? value.split('\n') : []
+  const lines = Array.isArray(value) ? value : typeof value === "string" ? value.split("\n") : []
   return lines.flatMap((line) => {
-    if (line !== null && typeof line === 'object' && typeof (line as { text?: unknown }).text === 'string')
-      return [{ text: String((line as { text: string }).text).replace(/^\s*(✓|\[[xX ]\]|▶|◇)\s*/, ''), done: (line as { done?: unknown }).done === true }]
-    if (typeof line !== 'string') return []
+    if (line !== null && typeof line === "object" && typeof (line as { text?: unknown }).text === "string")
+      return [{ text: String((line as { text: string }).text).replace(/^\s*(✓|\[[xX ]\]|▶|◇)\s*/, ""), done: (line as { done?: unknown }).done === true }]
+    if (typeof line !== "string") return []
     const mark = /^\s*(✓|\[[xX ]\]|▶|◇)\s*/.exec(line)
-    return [{ text: line.replace(/^\s*(✓|\[[xX ]\]|▶|◇)\s*/, ''), done: Boolean(mark && ['✓', '[x]', '[X]'].includes(mark[1])) }]
+    return [{ text: line.replace(/^\s*(✓|\[[xX ]\]|▶|◇)\s*/, ""), done: Boolean(mark && ["✓", "[x]", "[X]"].includes(mark[1])) }]
   })
 }
 
@@ -135,7 +135,7 @@ function boardLines(value: unknown): { text: string; done: boolean }[] {
 export function checkedFollowups(items: Record<string, unknown>[]): Set<string> {
   const prs = new Set<string>()
   for (const item of items) {
-    if (item.status === 'done') continue
+    if (item.status === "done") continue
     const checks = new Set(stepChecksOf(item).map((one) => one.step))
     if (!checks.size) continue
     // core 는 보드 모듈을 읽지 않아 details 와 next 를 모두 본다. 번호와 미러 글이 함께 맞아야 하므로 다른 줄을 잘못 잡지 않는다
@@ -154,20 +154,20 @@ export function undeployedFollowups(items: Followup[]): Followup[] {
 }
 
 export function markDeployed(items: Followup[], prs: number[]): Followup[] {
-  return items.map((item) => (prs.includes(item.pr) ? { ...item, deploy: 'success' as const } : item))
+  return items.map((item) => (prs.includes(item.pr) ? { ...item, deploy: "success" as const } : item))
 }
 
 export function markNotified(items: Followup[], prs: number[], at: string): Followup[] {
   return items.map((item) => (prs.includes(item.pr) && !item.notified_at ? { ...item, notified_at: at } : item))
 }
 
-export type Done = { items: Followup[]; result: 'done' | 'already' | 'missing' }
+export type Done = { items: Followup[]; result: "done" | "already" | "missing" }
 
 export function markDone(items: Followup[], pr: number, at: string, note: string | null): Done {
   const found = items.find((item) => item.pr === pr)
-  if (!found) return { items, result: 'missing' }
-  if (found.done_at) return { items, result: 'already' }
-  return { items: items.map((item) => (item.pr === pr ? { ...item, done_at: at, note } : item)), result: 'done' }
+  if (!found) return { items, result: "missing" }
+  if (found.done_at) return { items, result: "already" }
+  return { items: items.map((item) => (item.pr === pr ? { ...item, done_at: at, note } : item)), result: "done" }
 }
 
 // 끝난 지 DONE_KEEP_DAYS 가 지난 항목을 뺀다. now 는 밀리초다
@@ -177,26 +177,26 @@ export function pruneFollowups(items: Followup[], now: number): Followup[] {
 }
 
 const flat = (text: string, max = 120): string => {
-  const one = text.replace(/\s+/g, ' ').trim()
+  const one = text.replace(/\s+/g, " ").trim()
   return one.length > max ? `${one.slice(0, max - 1)}…` : one
 }
 
 // 루프가 코디네이터에게 한 번 보내는 묶은 알림. 항목마다 한 줄이다
 export function noticeText(items: Followup[]): string {
-  const lines = items.map((item) => `- #${item.pr} ${flat(item.title, 60)}${item.deploy === 'none' ? '(머지됨, 배포는 확인하지 않음: 배포 설정 없음)' : ''}: ${flat(item.text)}`)
-  const unchecked = items.filter((item) => item.deploy === 'none').length
+  const lines = items.map((item) => `- #${item.pr} ${flat(item.title, 60)}${item.deploy === "none" ? "(머지됨, 배포는 확인하지 않음: 배포 설정 없음)" : ""}: ${flat(item.text)}`)
+  const unchecked = items.filter((item) => item.deploy === "none").length
   const head =
     unchecked === 0
       ? `배포 뒤 할 일 ${items.length}건이 배포까지 끝났다.`
       : unchecked === items.length
         ? `배포 뒤 할 일 ${items.length}건이 머지됐다. 배포 설정이 없어 배포는 확인하지 않았다.`
         : `배포 뒤 할 일 ${items.length}건이 머지됐다. ${items.length - unchecked}건은 배포까지 끝났고 ${unchecked}건은 배포 설정이 없어 배포를 확인하지 않았다.`
-  return [`${head} 확인한 뒤 PR 마다 orch followup done <PR> 로 끝내면 업무 완료와 보드 done 이 이어서 돈다.`, ...lines].join('\n')
+  return [`${head} 확인한 뒤 PR 마다 orch followup done <PR> 로 끝내면 업무 완료와 보드 done 이 이어서 돈다.`, ...lines].join("\n")
 }
 
 // orch status 와 orch followup list 의 한 줄
 export function followupLine(item: Followup): string {
-  const state = item.done_at ? '끝남' : !deployedValue(item.deploy) ? `배포 확인 전(${item.deploy})` : item.notified_at ? '알림 보냄' : '배포 확인'
+  const state = item.done_at ? "끝남" : !deployedValue(item.deploy) ? `배포 확인 전(${item.deploy})` : item.notified_at ? "알림 보냄" : "배포 확인"
   return `FOLLOWUP #${item.pr} ${state} ${flat(item.text)}`
 }
 

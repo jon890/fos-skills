@@ -1,39 +1,39 @@
-import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { fx, runSweepFull } from '../../tests/fixtures/cleanup-sweep.ts'
-import { afterEach, beforeEach, mock, type TestContext } from 'node:test'
-import { test } from '../../tests/helpers/command-test.ts'
-import { recordRouting, storeFollowUps, sweepRouting } from '../lib/usage/routing-log.ts'
-import { FOLLOW_UP_MS } from '../lib/usage/routing-follow-up.ts'
-import { QUIET_TTL } from '../lib/usage/closed-prs.ts'
-import { markFinishStarted } from '../lib/queue/finish-marks.ts'
-import { fixture, launch, PR } from '../../tests/fixtures/routing-fakes.ts'
+import assert from "node:assert/strict"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { fx, runSweepFull } from "../../tests/fixtures/cleanup-sweep.ts"
+import { afterEach, beforeEach, mock, type TestContext } from "node:test"
+import { test } from "../../tests/helpers/command-test.ts"
+import { recordRouting, storeFollowUps, sweepRouting } from "../lib/usage/routing-log.ts"
+import { FOLLOW_UP_MS } from "../lib/usage/routing-follow-up.ts"
+import { QUIET_TTL } from "../lib/usage/closed-prs.ts"
+import { markFinishStarted } from "../lib/queue/finish-marks.ts"
+import { fixture, launch, PR } from "../../tests/fixtures/routing-fakes.ts"
 
 let f: ReturnType<typeof fixture>
 beforeEach(() => {
   f = fixture()
 })
 afterEach(() => f.close())
-const NOW = Date.parse('2026-11-06T03:00:00Z')
+const NOW = Date.parse("2026-11-06T03:00:00Z")
 
-test('같은 브랜치와 시각에 시작한 작업도 실행이 다르면 종료 PR을 각각 기록한다', async () => {
-  for (const state of ['CLOSED', 'MERGED']) {
-    Object.assign(f.state.pr, { ...PR, state, number: state === 'CLOSED' ? 7 : 8, mergedAt: state === 'CLOSED' ? null : PR.mergedAt, closedAt: state === 'CLOSED' ? PR.mergedAt : null })
+test("같은 브랜치와 시각에 시작한 작업도 실행이 다르면 종료 PR을 각각 기록한다", async () => {
+  for (const state of ["CLOSED", "MERGED"]) {
+    Object.assign(f.state.pr, { ...PR, state, number: state === "CLOSED" ? 7 : 8, mergedAt: state === "CLOSED" ? null : PR.mergedAt, closedAt: state === "CLOSED" ? PR.mergedAt : null })
     f.history(launch({ dispatch: `ctx_${state}` }))
     f.save()
     await sweepRouting(f.dir, NOW)
   }
   assert.deepEqual(
     f.rows().map((row) => row.outcome),
-    ['closed', 'merged'],
+    ["closed", "merged"],
   )
 })
 
 // 응답 캐시를 켠다. 다른 테스트 묶음(tests/fixtures/fake-bin.ts)이 ORCH_GH_CACHE=0 으로 끈다
 function cacheOn(t: TestContext) {
   const previous = { ORCH_GH_CACHE: process.env.ORCH_GH_CACHE, ORCH_GH_CACHE_TTL_SECONDS: process.env.ORCH_GH_CACHE_TTL_SECONDS }
-  process.env.ORCH_GH_CACHE = '1'
+  process.env.ORCH_GH_CACHE = "1"
   delete process.env.ORCH_GH_CACHE_TTL_SECONDS
   t.after(() => {
     for (const [key, value] of Object.entries(previous)) {
@@ -43,13 +43,13 @@ function cacheOn(t: TestContext) {
   })
 }
 const sweepCalls = (calls: string[][]) =>
-  calls.filter((args) => args[0] === 'repo' || (args[0] === 'api' && args[1] === 'graphql') || (args[0] === 'pr' && args[1] === 'list' && args.includes('closed')))
+  calls.filter((args) => args[0] === "repo" || (args[0] === "api" && args[1] === "graphql") || (args[0] === "pr" && args[1] === "list" && args.includes("closed")))
 
-test('이전 작업의 종료 PR만 있으면 조용한 캐시 시간이 지난 뒤 새 작업의 종료 PR을 다시 조회한다', async (t) => {
+test("이전 작업의 종료 PR만 있으면 조용한 캐시 시간이 지난 뒤 새 작업의 종료 PR을 다시 조회한다", async (t) => {
   cacheOn(t)
   let now = NOW
-  t.mock.method(Date, 'now', () => now)
-  f.history(launch({ at: '2026-11-06T02:05:00Z' }))
+  t.mock.method(Date, "now", () => now)
+  f.history(launch({ at: "2026-11-06T02:05:00Z" }))
   await sweepRouting(f.dir, now)
   assert.deepEqual(f.rows(), [])
   const calls = f.calls().length
@@ -57,11 +57,11 @@ test('이전 작업의 종료 PR만 있으면 조용한 캐시 시간이 지난 
   assert.equal(f.calls().length, calls)
 
   now += 61_000
-  Object.assign(f.state.pr, { number: 8, createdAt: '2026-11-06T02:15:00Z', mergedAt: '2026-11-06T02:55:00Z' })
+  Object.assign(f.state.pr, { number: 8, createdAt: "2026-11-06T02:15:00Z", mergedAt: "2026-11-06T02:55:00Z" })
   f.state.siblings = [f.state.pr, PR]
   f.save()
   await sweepRouting(f.dir, now)
-  assert.deepEqual(f.rows(), [], '조용한 캐시 시간 안에는 다시 조회하지 않는다')
+  assert.deepEqual(f.rows(), [], "조용한 캐시 시간 안에는 다시 조회하지 않는다")
   now += QUIET_TTL * 1000
   await sweepRouting(f.dir, now)
   assert.deepEqual(
@@ -70,37 +70,37 @@ test('이전 작업의 종료 PR만 있으면 조용한 캐시 시간이 지난 
   )
 })
 
-test('닫힌 PR 이 없는 브랜치 셋을 한 번의 묶음 조회로 읽고 캐시 시간 안에는 다시 부르지 않는다', async (t) => {
+test("닫힌 PR 이 없는 브랜치 셋을 한 번의 묶음 조회로 읽고 캐시 시간 안에는 다시 부르지 않는다", async (t) => {
   cacheOn(t)
-  f.history(...['feat/x', 'feat/y', 'feat/z'].map((branch, i) => launch({ dispatch: `ctx_${i}`, branch })))
+  f.history(...["feat/x", "feat/y", "feat/z"].map((branch, i) => launch({ dispatch: `ctx_${i}`, branch })))
   await sweepRouting(f.dir, NOW)
   const first = sweepCalls(f.calls())
   // 고치기 전에는 브랜치마다 gh pr list --head 를 불러 셋이었다
   assert.deepEqual(
-    first.map((args) => args.slice(0, 2).join(' ')),
-    ['repo view', 'api graphql'],
+    first.map((args) => args.slice(0, 2).join(" ")),
+    ["repo view", "api graphql"],
     JSON.stringify(first),
   )
-  assert.equal(first.filter((args) => args[0] === 'pr').length, 0)
+  assert.equal(first.filter((args) => args[0] === "pr").length, 0)
   await sweepRouting(f.dir, NOW + 60_000)
-  assert.equal(sweepCalls(f.calls()).length, first.length, '닫힌 PR 이 없어도 캐시해 다시 부르지 않는다')
+  assert.equal(sweepCalls(f.calls()).length, first.length, "닫힌 PR 이 없어도 캐시해 다시 부르지 않는다")
 })
 
-test('캐시 시간을 0 으로 주면 남아 있던 훑기 캐시를 읽지 않고 다시 조회한다', async (t) => {
+test("캐시 시간을 0 으로 주면 남아 있던 훑기 캐시를 읽지 않고 다시 조회한다", async (t) => {
   cacheOn(t)
-  f.history(launch({ dispatch: 'ctx_x', branch: 'feat/x' }))
+  f.history(launch({ dispatch: "ctx_x", branch: "feat/x" }))
   await sweepRouting(f.dir, NOW)
   const calls = sweepCalls(f.calls()).length
-  process.env.ORCH_GH_CACHE_TTL_SECONDS = '0'
+  process.env.ORCH_GH_CACHE_TTL_SECONDS = "0"
   await sweepRouting(f.dir, NOW)
-  assert.ok(sweepCalls(f.calls()).length > calls, '캐시를 끈 설정에서는 다시 조회한다')
+  assert.ok(sweepCalls(f.calls()).length > calls, "캐시를 끈 설정에서는 다시 조회한다")
 })
 
-test('오래된 이력과 이미 기록한 이력은 종료 PR을 다시 찾지 않는다', async () => {
-  f.history(launch({ at: '2026-09-01T00:00:00Z' }))
+test("오래된 이력과 이미 기록한 이력은 종료 PR을 다시 찾지 않는다", async () => {
+  f.history(launch({ at: "2026-09-01T00:00:00Z" }))
   await sweepRouting(f.dir, NOW)
   assert.deepEqual(f.rows(), [])
-  f.history(launch({ dispatch: 'ctx_new' }))
+  f.history(launch({ dispatch: "ctx_new" }))
   await sweepRouting(f.dir, NOW)
   await sweepRouting(f.dir, NOW)
   const count = f.calls().length
@@ -108,68 +108,68 @@ test('오래된 이력과 이미 기록한 이력은 종료 PR을 다시 찾지 
   assert.equal(f.calls().length, count)
 })
 
-test('cleanup CLI가 apply일 때만 run 없이 routing을 쓴다', async () => {
-  const state = join(fx.repo, '.orch/state')
+test("cleanup CLI가 apply일 때만 run 없이 routing을 쓴다", async () => {
+  const state = join(fx.repo, ".orch/state")
   mkdirSync(state, { recursive: true })
-  writeFileSync(join(state, 'launch-history.jsonl'), JSON.stringify(launch({ at: new Date(Date.now() - 3600_000).toISOString() })) + '\n')
-  const pr = { ...PR, state: 'CLOSED', createdAt: new Date(Date.now() - 3000_000).toISOString(), mergedAt: null, closedAt: new Date(Date.now() - 1000).toISOString() }
-  fx.ghRaw['feat/a'] = JSON.stringify([pr])
-  fx.prViews['7'] = pr
-  fx.env.ORCA_USAGE_DIR = join(fx.tmp, 'missing-usage')
+  writeFileSync(join(state, "launch-history.jsonl"), JSON.stringify(launch({ at: new Date(Date.now() - 3600_000).toISOString() })) + "\n")
+  const pr = { ...PR, state: "CLOSED", createdAt: new Date(Date.now() - 3000_000).toISOString(), mergedAt: null, closedAt: new Date(Date.now() - 1000).toISOString() }
+  fx.ghRaw["feat/a"] = JSON.stringify([pr])
+  fx.prViews["7"] = pr
+  fx.env.ORCA_USAGE_DIR = join(fx.tmp, "missing-usage")
   await runSweepFull([])
-  assert.throws(() => readFileSync(join(state, 'routing-log.jsonl')))
-  const done = await runSweepFull(['--apply'])
-  assert.ok(!done.stderr.includes('ROUTING-LOG-FAIL'), done.stderr)
-  const recorded = JSON.parse(readFileSync(join(state, 'routing-log.jsonl'), 'utf8'))
+  assert.throws(() => readFileSync(join(state, "routing-log.jsonl")))
+  const done = await runSweepFull(["--apply"])
+  assert.ok(!done.stderr.includes("ROUTING-LOG-FAIL"), done.stderr)
+  const recorded = JSON.parse(readFileSync(join(state, "routing-log.jsonl"), "utf8"))
   assert.equal(recorded.pr, 7)
-  assert.equal(recorded.outcome, 'closed')
+  assert.equal(recorded.outcome, "closed")
 })
 
-test('finish가 worker 종료를 기다리는 동안 sweep이 먼저 값을 굳히지 않는다', async () => {
+test("finish가 worker 종료를 기다리는 동안 sweep이 먼저 값을 굳히지 않는다", async () => {
   f.history(launch())
   markFinishStarted(f.dir, 7)
-  f.usage('codex', [{ firstTimestamp: '2026-11-06T01:01:00Z', primaryWorktreeId: 'wt_a', totalInputTokens: 100, totalCachedInputTokens: 40, totalOutputTokens: 30 }])
+  f.usage("codex", [{ firstTimestamp: "2026-11-06T01:01:00Z", primaryWorktreeId: "wt_a", totalInputTokens: 100, totalCachedInputTokens: 40, totalOutputTokens: 30 }])
   await sweepRouting(f.dir, NOW)
   assert.deepEqual(f.rows(), [])
   // worker가 끝난 뒤 사용량이 늘어난 상태에서 finish가 기록한다.
-  f.usage('codex', [{ firstTimestamp: '2026-11-06T01:01:00Z', primaryWorktreeId: 'wt_a', totalInputTokens: 1000, totalCachedInputTokens: 400, totalOutputTokens: 300 }])
-  await recordRouting(f.dir, 7, 'merged')
+  f.usage("codex", [{ firstTimestamp: "2026-11-06T01:01:00Z", primaryWorktreeId: "wt_a", totalInputTokens: 1000, totalCachedInputTokens: 400, totalOutputTokens: 300 }])
+  await recordRouting(f.dir, 7, "merged")
   assert.equal(f.rows().length, 1)
   assert.equal(f.rows()[0].tokens?.input, 600)
 })
 
-test('마무리 표시가 있어도 머지 없이 닫힌 PR은 sweep이 기록한다', async () => {
+test("마무리 표시가 있어도 머지 없이 닫힌 PR은 sweep이 기록한다", async () => {
   f.history(launch())
   markFinishStarted(f.dir, 7)
-  Object.assign(f.state.pr, { state: 'CLOSED', mergedAt: null, closedAt: PR.mergedAt })
+  Object.assign(f.state.pr, { state: "CLOSED", mergedAt: null, closedAt: PR.mergedAt })
   f.save()
   await sweepRouting(f.dir, NOW)
-  assert.equal(f.rows()[0].outcome, 'closed')
+  assert.equal(f.rows()[0].outcome, "closed")
 })
 
-test('묶음 조회의 한 쪽을 넘긴 브랜치는 따로 읽고, 그 조회가 실패해도 다음 브랜치를 기록한다', async () => {
-  f.history(launch(), launch({ dispatch: 'ctx_b', branch: 'feat/b' }))
-  Object.assign(f.state.pr, { number: 8, headRefName: 'feat/b' })
-  f.state.paged = ['feat/a']
-  f.state.fail = '--head feat/a'
+test("묶음 조회의 한 쪽을 넘긴 브랜치는 따로 읽고, 그 조회가 실패해도 다음 브랜치를 기록한다", async () => {
+  f.history(launch(), launch({ dispatch: "ctx_b", branch: "feat/b" }))
+  Object.assign(f.state.pr, { number: 8, headRefName: "feat/b" })
+  f.state.paged = ["feat/a"]
+  f.state.fail = "--head feat/a"
   f.save()
   const errors = await sweepErrors()
   assert.ok(
-    f.calls().some((args) => args.join(' ').includes('--head feat/a --state closed --limit 1000')),
-    '다음 쪽이 있는 브랜치는 예전처럼 따로 읽는다',
+    f.calls().some((args) => args.join(" ").includes("--head feat/a --state closed --limit 1000")),
+    "다음 쪽이 있는 브랜치는 예전처럼 따로 읽는다",
   )
   assert.ok(
-    errors.some((line) => line.startsWith('ROUTING-LOG-FAIL feat/a ')),
-    errors.join(''),
+    errors.some((line) => line.startsWith("ROUTING-LOG-FAIL feat/a ")),
+    errors.join(""),
   )
   assert.equal(f.rows().length, 1)
   assert.equal(f.rows()[0].pr, 8)
-  assert.equal(f.rows()[0].branch, 'feat/b')
+  assert.equal(f.rows()[0].branch, "feat/b")
 })
 
 async function sweepErrors(): Promise<string[]> {
   const errors: string[] = []
-  const mocked = mock.method(process.stderr, 'write', (chunk: string) => {
+  const mocked = mock.method(process.stderr, "write", (chunk: string) => {
     errors.push(String(chunk))
     return true
   })
@@ -181,44 +181,44 @@ async function sweepErrors(): Promise<string[]> {
   return errors
 }
 
-test('묶음 조회가 GitHub API 한도에 걸리면 브랜치마다 다시 부르지 않고 한 줄만 알린다', async () => {
-  f.history(launch(), launch({ dispatch: 'ctx_b', branch: 'feat/b' }))
-  f.state.limit = 'graphql'
+test("묶음 조회가 GitHub API 한도에 걸리면 브랜치마다 다시 부르지 않고 한 줄만 알린다", async () => {
+  f.history(launch(), launch({ dispatch: "ctx_b", branch: "feat/b" }))
+  f.state.limit = "graphql"
   f.save()
   const errors = await sweepErrors()
-  assert.deepEqual(errors, ['ROUTING-LOG-FAIL sweep GitHub API 한도에 걸려 훑기를 멈췄다. 남은 브랜치 2개는 다음 훑기에서 읽는다\n'])
-  assert.equal(f.calls().filter((args) => args[0] === 'pr').length, 0)
+  assert.deepEqual(errors, ["ROUTING-LOG-FAIL sweep GitHub API 한도에 걸려 훑기를 멈췄다. 남은 브랜치 2개는 다음 훑기에서 읽는다\n"])
+  assert.equal(f.calls().filter((args) => args[0] === "pr").length, 0)
   assert.deepEqual(f.rows(), [])
 })
 
-test('기록 중 GitHub API 한도에 걸리면 남은 브랜치를 기록하지 않고 한 줄만 알린다', async () => {
-  f.history(launch(), launch({ dispatch: 'ctx_b', branch: 'feat/b' }))
-  f.state.siblings = [PR, { ...PR, number: 8, headRefName: 'feat/b' }]
-  f.state.limit = 'pr view'
+test("기록 중 GitHub API 한도에 걸리면 남은 브랜치를 기록하지 않고 한 줄만 알린다", async () => {
+  f.history(launch(), launch({ dispatch: "ctx_b", branch: "feat/b" }))
+  f.state.siblings = [PR, { ...PR, number: 8, headRefName: "feat/b" }]
+  f.state.limit = "pr view"
   f.save()
   const errors = await sweepErrors()
-  assert.deepEqual(errors, ['ROUTING-LOG-FAIL sweep GitHub API 한도에 걸려 훑기를 멈췄다. 남은 브랜치 2개는 다음 훑기에서 읽는다\n'])
-  assert.equal(f.calls().filter((args) => args[0] === 'pr' && args[1] === 'view').length, 1)
+  assert.deepEqual(errors, ["ROUTING-LOG-FAIL sweep GitHub API 한도에 걸려 훑기를 멈췄다. 남은 브랜치 2개는 다음 훑기에서 읽는다\n"])
+  assert.equal(f.calls().filter((args) => args[0] === "pr" && args[1] === "view").length, 1)
 })
 
-test('새 브랜치 없이 관찰을 보강하고 늦게 끝난 예전 조회는 최신 관측을 덮지 않는다', async () => {
+test("새 브랜치 없이 관찰을 보강하고 늦게 끝난 예전 조회는 최신 관측을 덮지 않는다", async () => {
   f.history(launch())
-  await recordRouting(f.dir, 7, 'merged')
+  await recordRouting(f.dir, 7, "merged")
   const before = f.rows()[0]
   const now = Date.parse(PR.mergedAt) + FOLLOW_UP_MS
-  assert.equal(before.follow_up?.state, 'observing')
+  assert.equal(before.follow_up?.state, "observing")
   await sweepRouting(f.dir, now)
-  assert.deepEqual(f.rows()[0].follow_up, { state: 'complete', checked_at: new Date(now).toISOString(), prs: [] })
+  assert.deepEqual(f.rows()[0].follow_up, { state: "complete", checked_at: new Date(now).toISOString(), prs: [] })
   await storeFollowUps(f.dir, [
     {
       original: before,
       merge_sha: before.merge_sha,
-      follow_up: { state: 'unavailable', checked_at: new Date(now - 1).toISOString(), prs: [9] },
+      follow_up: { state: "unavailable", checked_at: new Date(now - 1).toISOString(), prs: [9] },
     },
   ])
   const after = f.rows()
   assert.equal(after.length, 1)
   assert.deepEqual(after[0].follow_up?.prs, [])
-  assert.equal(after[0].follow_up?.state, 'complete')
+  assert.equal(after[0].follow_up?.state, "complete")
   assert.deepEqual(after[0].dispatches, before.dispatches)
 })

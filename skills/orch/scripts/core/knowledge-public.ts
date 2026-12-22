@@ -22,42 +22,42 @@
 //
 // 판정 결과에는 검출한 값을 담지 않는다. 정해진 사유 낱말만 돌려준다(스펙 REQ3).
 
-import { deliveryBundleKey, parseBundleKey } from './knowledge-bundle-key.ts'
-import { createHash } from 'node:crypto'
-import { findSecret } from './knowledge-secrets.ts'
-import { normTopic } from './topic.ts'
+import { deliveryBundleKey, parseBundleKey } from "./knowledge-bundle-key.ts"
+import { createHash } from "node:crypto"
+import { findSecret } from "./knowledge-secrets.ts"
+import { normTopic } from "./topic.ts"
 
-export const PUBLIC_LAYER = '공개'
-export const PUBLIC_DIR = 'docs/knowledge/public'
-export const PAYLOAD_KIND = 'orch-knowledge-public'
+export const PUBLIC_LAYER = "공개"
+export const PUBLIC_DIR = "docs/knowledge/public"
+export const PAYLOAD_KIND = "orch-knowledge-public"
 export const PAYLOAD_VERSION = 1
 // 게시 모듈이 여는 브랜치의 접두. 머지 큐와 상주 루프의 자동 최신화가 이 접두로 공개 PR 을 알아본다
-export const PUBLIC_BRANCH_PREFIX = 'knowledge-public/'
+export const PUBLIC_BRANCH_PREFIX = "knowledge-public/"
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const KEY_RE = /^[a-z0-9가-힣][a-z0-9가-힣-]{0,79}$/
 
 export function isDate(value: string | null | undefined): value is string {
-  if (typeof value !== 'string' || !DATE_RE.test(value)) return false
+  if (typeof value !== "string" || !DATE_RE.test(value)) return false
   return !Number.isNaN(Date.parse(`${value}T00:00:00Z`))
 }
 
 export function sha256(text: string): string {
-  return createHash('sha256').update(text).digest('hex')
+  return createHash("sha256").update(text).digest("hex")
 }
 
 // ── 전송 식별자 ──
 
-export function publicDeliveryId(date: string, version: number | 'chat'): string {
+export function publicDeliveryId(date: string, version: number | "chat"): string {
   return `knowledge-public-${date}-${version}`
 }
 
 export function isPublicDelivery(id: string | null | undefined): boolean {
-  return deliveryBundleKey(id, 'knowledge-public-') !== null
+  return deliveryBundleKey(id, "knowledge-public-") !== null
 }
 
 export function isPublicBranch(branch: string | null | undefined): boolean {
-  return typeof branch === 'string' && branch.startsWith(PUBLIC_BRANCH_PREFIX)
+  return typeof branch === "string" && branch.startsWith(PUBLIC_BRANCH_PREFIX)
 }
 
 // ── 주제 키 ──
@@ -66,11 +66,11 @@ export function isPublicBranch(branch: string | null | undefined): boolean {
 // 남는 글자가 없으면 주제의 해시를 쓴다. 기존 문서를 갱신할 때는 이 값 대신 기존 키를 그대로 쓴다
 export function topicKey(topic: string): string {
   const slug = normTopic(topic)
-    .replace(/[^a-z0-9가-힣]+/g, '-')
-    .replace(/^-+|-+$/g, '')
+    .replace(/[^a-z0-9가-힣]+/g, "-")
+    .replace(/^-+|-+$/g, "")
     .slice(0, 60)
-    .replace(/-+$/, '')
-  return slug === '' ? `topic-${sha256(normTopic(topic)).slice(0, 8)}` : slug
+    .replace(/-+$/, "")
+  return slug === "" ? `topic-${sha256(normTopic(topic)).slice(0, 8)}` : slug
 }
 
 export function docPath(key: string): string {
@@ -88,33 +88,33 @@ export function underPublic(path: string): boolean {
 }
 
 // 주제가 같거나 한쪽이 다른 쪽을 품으면 맞는 문서다. 파일 이름(주제 키)도 같은 기준으로 본다
-export function matchesTopic(file: { key: string; doc: Pick<PublicDoc, 'topic'> | null }, topic: string): boolean {
+export function matchesTopic(file: { key: string; doc: Pick<PublicDoc, "topic"> | null }, topic: string): boolean {
   const want = normTopic(topic)
   if (!want) return false
-  const have = file.doc ? normTopic(file.doc.topic) : ''
+  const have = file.doc ? normTopic(file.doc.topic) : ""
   if (have && (have === want || have.includes(want) || want.includes(have))) return true
   return file.key === topicKey(topic)
 }
 
 // ── 근거 ──
 
-export type Evidence = { kind: 'link'; url: string; note: string } | { kind: 'screen'; date: string; how: string } | { kind: 'repo'; path: string }
+export type Evidence = { kind: "link"; url: string; note: string } | { kind: "screen"; date: string; how: string } | { kind: "repo"; path: string }
 
 // 후보 사실 줄의 출처나 문서의 근거 줄을 읽는다. 세 꼴이 아니면 null 이다
 export function parseEvidence(text: string): Evidence | null {
   const value = text.trim()
   const link = /^(https?:\/\/\S+)(?:\s+(.*))?$/.exec(value)
-  if (link) return { kind: 'link', url: link[1], note: (link[2] ?? '').trim() }
+  if (link) return { kind: "link", url: link[1], note: (link[2] ?? "").trim() }
   const screen = /^공개 화면\s+(\d{4}-\d{2}-\d{2})\s*[:：]\s*(.+)$/.exec(value)
-  if (screen) return { kind: 'screen', date: screen[1], how: screen[2].trim() }
+  if (screen) return { kind: "screen", date: screen[1], how: screen[2].trim() }
   const repo = /^원본 문서\s*[:：]\s*(\S.*)$/.exec(value)
-  if (repo) return { kind: 'repo', path: repo[1].trim() }
+  if (repo) return { kind: "repo", path: repo[1].trim() }
   return null
 }
 
 export function evidenceLine(e: Evidence): string {
-  if (e.kind === 'link') return e.note ? `${e.url} ${e.note}` : e.url
-  if (e.kind === 'screen') return `공개 화면 ${e.date}: ${e.how}`
+  if (e.kind === "link") return e.note ? `${e.url} ${e.note}` : e.url
+  if (e.kind === "screen") return `공개 화면 ${e.date}: ${e.how}`
   return `원본 문서: ${e.path}`
 }
 
@@ -122,51 +122,51 @@ export function evidenceLine(e: Evidence): string {
 
 export type PublicDoc = { topic: string; verified: string | null; context: string[]; evidence: string[] }
 
-const SECTION_CONTEXT = '## 작업 맥락'
-const SECTION_EVIDENCE = '## 근거'
+const SECTION_CONTEXT = "## 작업 맥락"
+const SECTION_EVIDENCE = "## 근거"
 
 // 꼴이 다르면 null 이다. 마지막 확인 날짜가 없거나 날짜 꼴이 아니면 verified 는 null(날짜 모름)이다
 export function parseDoc(text: string): PublicDoc | null {
   const lines = text.split(/\r?\n/)
-  if (lines[0]?.trim() !== '---') return null
-  const end = lines.findIndex((line, i) => i > 0 && line.trim() === '---')
+  if (lines[0]?.trim() !== "---") return null
+  const end = lines.findIndex((line, i) => i > 0 && line.trim() === "---")
   if (end < 0) return null
   let topic: string | null = null
   let verified: string | null = null
   for (const line of lines.slice(1, end)) {
     const m = /^([^:]+):(.*)$/.exec(line)
     if (!m) continue
-    if (m[1].trim() === '주제') topic = m[2].trim()
-    if (m[1].trim() === '마지막 확인') verified = isDate(m[2].trim()) ? m[2].trim() : null
+    if (m[1].trim() === "주제") topic = m[2].trim()
+    if (m[1].trim() === "마지막 확인") verified = isDate(m[2].trim()) ? m[2].trim() : null
   }
   if (!topic) return null
   const context: string[] = []
   const evidence: string[] = []
   let into: string[] | null = null
   for (const line of lines.slice(end + 1)) {
-    if (line.startsWith('## ')) into = line.trim() === SECTION_CONTEXT ? context : line.trim() === SECTION_EVIDENCE ? evidence : null
-    else if (into && line.startsWith('- ')) into.push(line.slice(2).trim())
+    if (line.startsWith("## ")) into = line.trim() === SECTION_CONTEXT ? context : line.trim() === SECTION_EVIDENCE ? evidence : null
+    else if (into && line.startsWith("- ")) into.push(line.slice(2).trim())
   }
   return { topic, verified, context, evidence }
 }
 
 export function renderDoc(doc: PublicDoc): string {
   return [
-    '---',
+    "---",
     `주제: ${doc.topic}`,
-    `마지막 확인: ${doc.verified ?? ''}`.trimEnd(),
-    '---',
+    `마지막 확인: ${doc.verified ?? ""}`.trimEnd(),
+    "---",
     `# ${doc.topic}`,
-    '',
+    "",
     SECTION_CONTEXT,
-    '',
+    "",
     ...doc.context.map((line) => `- ${line}`),
-    '',
+    "",
     SECTION_EVIDENCE,
-    '',
+    "",
     ...doc.evidence.map((line) => `- ${line}`),
-    '',
-  ].join('\n')
+    "",
+  ].join("\n")
 }
 
 // 정해진 칸만 있는 문서만 받는다. parseDoc 이 버리는 줄(다른 절, 일반 문단, 머리의 다른 키)이 있으면 null 이다.
@@ -174,22 +174,22 @@ export function renderDoc(doc: PublicDoc): string {
 export function strictDoc(text: string): PublicDoc | null {
   const doc = parseDoc(text)
   if (!doc) return null
-  const norm = text.replace(/\r\n/g, '\n').replace(/\n*$/, '\n')
+  const norm = text.replace(/\r\n/g, "\n").replace(/\n*$/, "\n")
   return renderDoc(doc) === norm ? doc : null
 }
 
 // 파일 하나를 공개 문서로 검사한다. 원문 전체의 비밀값 검사도 함께 한다
 export function checkDocFile(text: string, path: string): Verdict {
   const doc = strictDoc(text)
-  if (!doc) return { verdict: 'blocked', reasons: ['문서 꼴'] }
+  if (!doc) return { verdict: "blocked", reasons: ["문서 꼴"] }
   const auto = checkAutomatic({ ...doc, path })
   const raw = checkText(text)
-  const reasons = uniq([...(auto.verdict === 'blocked' ? auto.reasons : []), ...(raw.verdict === 'blocked' ? raw.reasons : [])])
-  if (reasons.length) return { verdict: 'blocked', reasons }
+  const reasons = uniq([...(auto.verdict === "blocked" ? auto.reasons : []), ...(raw.verdict === "blocked" ? raw.reasons : [])])
+  if (reasons.length) return { verdict: "blocked", reasons }
   return auto
 }
 
-const squash = (line: string) => line.normalize('NFC').replace(/\s+/g, ' ').trim()
+const squash = (line: string) => line.normalize("NFC").replace(/\s+/g, " ").trim()
 
 // 본문과 근거가 같으면 같은 내용이다. 마지막 확인 날짜는 보지 않는다(날짜만 바뀐 원고로 새 변경을 만들지 않는다)
 export function sameContent(a: PublicDoc, b: PublicDoc): boolean {
@@ -218,7 +218,7 @@ export function mergeDoc(base: PublicDoc | null, topic: string, context: readonl
 
 // ── 공개 가능 판정 ──
 
-export type Verdict = { verdict: 'pass' } | { verdict: 'blocked'; reasons: string[] } | { verdict: 'unknown'; reasons: string[] }
+export type Verdict = { verdict: "pass" } | { verdict: "blocked"; reasons: string[] } | { verdict: "unknown"; reasons: string[] }
 
 // 받는 쪽 원고 확인 담당자가 남긴 확인. 자동으로 정할 수 없는 두 가지(공식 공개 출처인지, 본문에 개인 정보와 설정 값이 남지 않았는지)를 사람이 확인한다
 export type ReviewNote = { by: string; note: string; at: string }
@@ -226,15 +226,15 @@ export type ReviewNote = { by: string; note: string; at: string }
 const INTERNAL_SUFFIX = /\.(local|internal|corp|lan|intra|intranet|home|localdomain)$/i
 
 export function privateHost(host: string): boolean {
-  const h = host.toLowerCase().replace(/^\[|\]$/g, '')
-  if (h === 'localhost' || INTERNAL_SUFFIX.test(h)) return true
-  if (!h.includes('.') && !h.includes(':')) return true
+  const h = host.toLowerCase().replace(/^\[|\]$/g, "")
+  if (h === "localhost" || INTERNAL_SUFFIX.test(h)) return true
+  if (!h.includes(".") && !h.includes(":")) return true
   const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h)
   if (v4) {
     const [a, b] = [Number(v4[1]), Number(v4[2])]
     return a === 10 || a === 127 || a === 0 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127)
   }
-  return h === '::1' || /^f[cd]/.test(h) || h.startsWith('fe80')
+  return h === "::1" || /^f[cd]/.test(h) || h.startsWith("fe80")
 }
 
 const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s)>\]]+/gi
@@ -247,12 +247,12 @@ export function linkProblems(raw: string): string[] {
   try {
     url = new URL(raw)
   } catch {
-    return ['링크 꼴']
+    return ["링크 꼴"]
   }
   const out: string[] = []
-  if (url.protocol !== 'https:') out.push('비공개 목적지')
-  if (url.username || url.password) out.push('URL 인증 정보')
-  if (privateHost(url.hostname)) out.push('사내 주소')
+  if (url.protocol !== "https:") out.push("비공개 목적지")
+  if (url.username || url.password) out.push("URL 인증 정보")
+  if (privateHost(url.hostname)) out.push("사내 주소")
   const secret = findSecret(`${url.search}${url.hash}`)
   if (secret) out.push(`비밀값 꼴(${secret})`)
   return out
@@ -264,11 +264,11 @@ export function textProblems(text: string): string[] {
   const secret = findSecret(text)
   if (secret) out.push(`비밀값 꼴(${secret})`)
   for (const m of text.matchAll(URL_IN_TEXT)) {
-    for (const p of linkProblems(m[0])) if (p !== '링크 꼴') out.push(p)
+    for (const p of linkProblems(m[0])) if (p !== "링크 꼴") out.push(p)
   }
-  if (/\b(?:localhost|(?:10|127)\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})\b/.test(text) || /\b[\w-]+\.(?:local|internal|corp|intranet)\b/i.test(text)) out.push('사내 주소')
-  if (ACCOUNT.test(text)) out.push('계정 이름')
-  if (CONFIG_VALUE.some((re) => re.test(text))) out.push('설정 값')
+  if (/\b(?:localhost|(?:10|127)\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})\b/.test(text) || /\b[\w-]+\.(?:local|internal|corp|intranet)\b/i.test(text)) out.push("사내 주소")
+  if (ACCOUNT.test(text)) out.push("계정 이름")
+  if (CONFIG_VALUE.some((re) => re.test(text))) out.push("설정 값")
   return out
 }
 
@@ -281,41 +281,41 @@ export type CheckInput = { topic: string; context: readonly string[]; evidence: 
 // 자동 규칙만 본다. 머지할 내용과 게시할 커밋 문구는 이 판정을 쓴다(사람 확인은 게시 승인 전에 끝났다)
 export function checkAutomatic(input: CheckInput): Verdict {
   const reasons: string[] = []
-  if (input.path !== undefined && keyOfPath(input.path) === null) reasons.push('파일 경로')
+  if (input.path !== undefined && keyOfPath(input.path) === null) reasons.push("파일 경로")
   for (const p of textProblems(input.topic)) reasons.push(p)
   for (const line of input.context) for (const p of textProblems(line)) reasons.push(p)
-  if (input.evidence.length === 0) reasons.push('근거 없음')
+  if (input.evidence.length === 0) reasons.push("근거 없음")
   for (const line of input.evidence) {
     const e = parseEvidence(line)
     if (e === null) {
-      reasons.push('근거 꼴')
+      reasons.push("근거 꼴")
       continue
     }
-    if (e.kind === 'link') {
+    if (e.kind === "link") {
       for (const p of linkProblems(e.url)) reasons.push(p)
       for (const p of textProblems(e.note)) reasons.push(p)
-    } else if (e.kind === 'screen') {
-      if (!isDate(e.date)) reasons.push('확인 날짜 없음')
-      if (e.how.trim() === '') reasons.push('공개 재현 방법 없음')
+    } else if (e.kind === "screen") {
+      if (!isDate(e.date)) reasons.push("확인 날짜 없음")
+      if (e.how.trim() === "") reasons.push("공개 재현 방법 없음")
       for (const p of textProblems(e.how)) reasons.push(p)
-    } else reasons.push('원본 문서')
+    } else reasons.push("원본 문서")
   }
-  return reasons.length ? { verdict: 'blocked', reasons: uniq(reasons) } : { verdict: 'pass' }
+  return reasons.length ? { verdict: "blocked", reasons: uniq(reasons) } : { verdict: "pass" }
 }
 
 // 게시 전 판정. 자동 규칙에 걸리면 blocked, 통과했어도 사람 확인이 없으면 unknown 이다(스펙 DECISION24).
 // 확인이 없으면 승인 카드를 만들지 않는다. 확인 담당자는 공식 공개 링크 또는 공개 화면의 확인 근거와 값이 제거됐다는 확인을 남긴다
 export function checkPublic(input: CheckInput, review: ReviewNote | null): Verdict {
   const auto = checkAutomatic(input)
-  if (auto.verdict !== 'pass') return auto
-  if (review === null || review.by.trim() === '' || review.note.trim() === '') return { verdict: 'unknown', reasons: ['원고 확인 필요'] }
-  return { verdict: 'pass' }
+  if (auto.verdict !== "pass") return auto
+  if (review === null || review.by.trim() === "" || review.note.trim() === "") return { verdict: "unknown", reasons: ["원고 확인 필요"] }
+  return { verdict: "pass" }
 }
 
 // 공개 쓰기로 나가는 짧은 글(커밋 메시지, PR 제목과 본문). 자동 규칙의 본문 검사만 본다
 export function checkText(text: string): Verdict {
   const reasons = uniq(text.split(/\r?\n/).flatMap(textProblems))
-  return reasons.length ? { verdict: 'blocked', reasons } : { verdict: 'pass' }
+  return reasons.length ? { verdict: "blocked", reasons } : { verdict: "pass" }
 }
 
 // ── 공개 전송 데이터 ──
@@ -334,42 +334,42 @@ export function candidateHash(c: PayloadCandidate): string {
   return candidatesHash([c])
 }
 
-const FENCE = '```orch-knowledge-public'
+const FENCE = "```orch-knowledge-public"
 
 export function payloadBody(p: Payload): string {
-  return [`# 공개 지식 묶음 ${p.bundle}`, '', '받는 fos-skills 메인의 공개 지식 처리가 이 요청을 맡는다. 일반 업무로 옮기지 않는다.', '', FENCE, JSON.stringify(p), '```', ''].join('\n')
+  return [`# 공개 지식 묶음 ${p.bundle}`, "", "받는 fos-skills 메인의 공개 지식 처리가 이 요청을 맡는다. 일반 업무로 옮기지 않는다.", "", FENCE, JSON.stringify(p), "```", ""].join("\n")
 }
 
 export type PayloadRead = { ok: true; payload: Payload } | { ok: false; reason: string }
 
-const isStr = (v: unknown): v is string => typeof v === 'string'
+const isStr = (v: unknown): v is string => typeof v === "string"
 
 // 본문의 공개 데이터 블록을 읽는다. 버전이 낯설거나 꼴이 깨졌으면 사유를 돌려준다(공개 처리를 보류한다)
 export function readPayload(body: string): PayloadRead {
   const start = body.indexOf(`${FENCE}\n`)
-  if (start < 0) return { ok: false, reason: '공개 데이터 블록이 없다' }
+  if (start < 0) return { ok: false, reason: "공개 데이터 블록이 없다" }
   const rest = body.slice(start + FENCE.length + 1)
-  const end = rest.indexOf('\n```')
-  if (end < 0) return { ok: false, reason: '공개 데이터 블록이 닫히지 않았다' }
+  const end = rest.indexOf("\n```")
+  if (end < 0) return { ok: false, reason: "공개 데이터 블록이 닫히지 않았다" }
   let value: unknown
   try {
     value = JSON.parse(rest.slice(0, end))
   } catch {
-    return { ok: false, reason: '공개 데이터가 JSON 이 아니다' }
+    return { ok: false, reason: "공개 데이터가 JSON 이 아니다" }
   }
   const p = value as Partial<Payload> | null
-  if (!p || typeof p !== 'object' || p.kind !== PAYLOAD_KIND) return { ok: false, reason: '공개 데이터 종류가 다르다' }
+  if (!p || typeof p !== "object" || p.kind !== PAYLOAD_KIND) return { ok: false, reason: "공개 데이터 종류가 다르다" }
   if (p.version !== PAYLOAD_VERSION) return { ok: false, reason: `모르는 공개 데이터 버전 ${String(p.version)}` }
-  const okFact = (f: unknown) => !!f && typeof f === 'object' && isStr((f as PayloadFact).date) && isStr((f as PayloadFact).fact) && isStr((f as PayloadFact).source)
+  const okFact = (f: unknown) => !!f && typeof f === "object" && isStr((f as PayloadFact).date) && isStr((f as PayloadFact).fact) && isStr((f as PayloadFact).source)
   const okCandidate = (c: unknown) => {
     const x = c as PayloadCandidate
-    return !!x && typeof x === 'object' && isStr(x.id) && isStr(x.layer) && isStr(x.topic) && isStr(x.kind) && isStr(x.fix) && Array.isArray(x.facts) && x.facts.every(okFact)
+    return !!x && typeof x === "object" && isStr(x.id) && isStr(x.layer) && isStr(x.topic) && isStr(x.kind) && isStr(x.fix) && Array.isArray(x.facts) && x.facts.every(okFact)
   }
   if (!isStr(p.bundle) || !isStr(p.deliveryId) || !isStr(p.hash) || !p.source || !isStr(p.source.repo) || !isStr(p.source.run) || !Array.isArray(p.candidates) || !p.candidates.every(okCandidate)) {
-    return { ok: false, reason: '공개 데이터 꼴이 깨졌다' }
+    return { ok: false, reason: "공개 데이터 꼴이 깨졌다" }
   }
-  if (!parseBundleKey(p.bundle) || deliveryBundleKey(p.deliveryId, 'knowledge-public-') !== p.bundle) return { ok: false, reason: '공개 묶음과 전송 ID가 다르다' }
-  if (candidatesHash(p.candidates) !== p.hash) return { ok: false, reason: '공개 데이터 지문이 맞지 않는다' }
+  if (!parseBundleKey(p.bundle) || deliveryBundleKey(p.deliveryId, "knowledge-public-") !== p.bundle) return { ok: false, reason: "공개 묶음과 전송 ID가 다르다" }
+  if (candidatesHash(p.candidates) !== p.hash) return { ok: false, reason: "공개 데이터 지문이 맞지 않는다" }
   return { ok: true, payload: p as Payload }
 }
 
@@ -379,12 +379,12 @@ export function readPayload(body: string): PayloadRead {
 // existing   내용이 이미 머지돼 있다. note 는 기존 문서나 기존 반영 PR
 // excluded   공개 검사에 걸렸거나 사용자가 뺐다. note 는 값 없는 이유
 // unmerged   문서 PR 이 머지 없이 닫혔다. note 는 이유
-export type ResultStatus = 'merged' | 'existing' | 'excluded' | 'unmerged'
+export type ResultStatus = "merged" | "existing" | "excluded" | "unmerged"
 export type CandidateResult = { status: ResultStatus; note: string }
 
 // 받는 쪽 회신 요약 한 줄. 보내는 쪽 parseReplySummary 가 넘김, 뺌을 읽고 공개 요청에서만 미반영을 더 읽는다
 export function replyLine(id: string, r: CandidateResult): string {
-  const word = r.status === 'merged' || r.status === 'existing' ? '넘김' : r.status === 'excluded' ? '뺌' : '미반영'
-  const note = r.status === 'existing' ? `이미 반영: ${r.note}` : r.note
-  return `${id}\t${word}\t${note.replace(/[\t\r\n]+/g, ' ')}`
+  const word = r.status === "merged" || r.status === "existing" ? "넘김" : r.status === "excluded" ? "뺌" : "미반영"
+  const note = r.status === "existing" ? `이미 반영: ${r.note}` : r.note
+  return `${id}\t${word}\t${note.replace(/[\t\r\n]+/g, " ")}`
 }

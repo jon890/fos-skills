@@ -95,36 +95,36 @@
 //           옮기기 전이라는 뜻이기도 하다. 1 은 마무리를 띄우지 못했거나 실행권을 확인하지 못해(QUEUE-CLAIM-FAIL) 머지 큐를 걸지 않았다는 뜻이기도 하다.
 //           4 는 같은 PR 을 다른 머지 큐가 이미 맡았다(QUEUE-DUP)
 
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
-import { AsyncLocalStorage } from 'node:async_hooks'
-import { spawn } from 'node:child_process'
-import type { ChildProcess } from 'node:child_process'
-import { setTimeout as sleep } from 'node:timers/promises'
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { extname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { ConfigError, loadConfig } from '../lib/config.ts'
-import type { Config } from '../lib/config.ts'
-import { eventTimeoutSec, handlerFile } from '../lib/coordinator/events.ts'
-import { FINISH_OPTIONS } from '../core/finish-options.ts'
-import { readKeys } from '../core/config-zone.ts'
-import { isFile, real } from '../lib/fs.ts'
-import { repoArgProblem } from '../lib/git.ts'
-import { makeParent, pathOf, requireMigrated } from '../lib/paths.ts'
-import { claimPrs, newToken, refusal, releaseClaim } from '../lib/queue/pr-claim.ts'
-import type { Claim } from '../lib/queue/pr-claim.ts'
-import { NO_LIMIT_MS, runInherit, scriptCommand, signalCode, stopChildren } from '../lib/proc.ts'
-import { alive, pidFileAlive, signal as sendSignal } from '../lib/process.ts'
-import { queueDefaults } from '../lib/queue/queue-defaults.ts'
-import { QUEUE_VALUE_OPTIONS } from '../core/queue-options.ts'
-import { emit, shortEnv } from '../lib/output.ts'
-import type { Rule } from '../lib/output.ts'
-import { scriptPath } from '../lib/commands.ts'
-import { joinDir, joinFile, JOIN_DIR_ENV, readJoin, writeJoin } from './steps/join.ts'
-import { DECLINED_BOT_OPTION } from './steps/options.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
+import { AsyncLocalStorage } from "node:async_hooks"
+import { spawn } from "node:child_process"
+import type { ChildProcess } from "node:child_process"
+import { setTimeout as sleep } from "node:timers/promises"
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { extname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { ConfigError, loadConfig } from "../lib/config.ts"
+import type { Config } from "../lib/config.ts"
+import { eventTimeoutSec, handlerFile } from "../lib/coordinator/events.ts"
+import { FINISH_OPTIONS } from "../core/finish-options.ts"
+import { readKeys } from "../core/config-zone.ts"
+import { isFile, real } from "../lib/fs.ts"
+import { repoArgProblem } from "../lib/git.ts"
+import { makeParent, pathOf, requireMigrated } from "../lib/paths.ts"
+import { claimPrs, newToken, refusal, releaseClaim } from "../lib/queue/pr-claim.ts"
+import type { Claim } from "../lib/queue/pr-claim.ts"
+import { NO_LIMIT_MS, runInherit, scriptCommand, signalCode, stopChildren } from "../lib/proc.ts"
+import { alive, pidFileAlive, signal as sendSignal } from "../lib/process.ts"
+import { queueDefaults } from "../lib/queue/queue-defaults.ts"
+import { QUEUE_VALUE_OPTIONS } from "../core/queue-options.ts"
+import { emit, shortEnv } from "../lib/output.ts"
+import type { Rule } from "../lib/output.ts"
+import { scriptPath } from "../lib/commands.ts"
+import { joinDir, joinFile, JOIN_DIR_ENV, readJoin, writeJoin } from "./steps/join.ts"
+import { DECLINED_BOT_OPTION } from "./steps/options.ts"
 
 const SCRIPT = fileURLToPath(import.meta.url)
 const PR_SPEC = /^(\d+)([!~]?)(:.*)?$/s
@@ -145,7 +145,7 @@ type Wrapper = {
 }
 
 // mark 는 `!`(마지막), `~`(중간), 없으면 null(마무리가 판정한다)이다
-type PrArg = { number: string; mark: '!' | '~' | null; queueArg: string }
+type PrArg = { number: string; mark: "!" | "~" | null; queueArg: string }
 
 // 짧은 출력(진입점의 orch queue merge)의 줄 규칙. 마무리 로그(finish-<PR>.out)는 신호 없이 띄워 지금 출력 그대로다
 const SHORT_RULES: Rule[] = [
@@ -159,46 +159,46 @@ function out(line: string): void {
 
 function usageText(): string {
   const lines: string[] = []
-  for (const line of readFileSync(SCRIPT, 'utf8').split('\n')) {
-    if (!line.startsWith('//')) break
-    lines.push(line.replace(/^\/\/ ?/, ''))
+  for (const line of readFileSync(SCRIPT, "utf8").split("\n")) {
+    if (!line.startsWith("//")) break
+    lines.push(line.replace(/^\/\/ ?/, ""))
   }
-  return lines.join('\n')
+  return lines.join("\n")
 }
 
 // `번호[!|~][:머지 전 명령]` 을 (번호, 표시, 머지 큐에 넘길 인자) 로 나눈다. PR 인자가 아니면 null 이다
-function parseQueueSpec(arg: string): { number: string; mark: PrArg['mark']; queueArg: string } | null {
+function parseQueueSpec(arg: string): { number: string; mark: PrArg["mark"]; queueArg: string } | null {
   const found = PR_SPEC.exec(arg)
   if (!found) return null
-  const mark = found[2] === '!' || found[2] === '~' ? found[2] : null
-  return { number: found[1], mark, queueArg: found[1] + (found[3] ?? '') }
+  const mark = found[2] === "!" || found[2] === "~" ? found[2] : null
+  return { number: found[1], mark, queueArg: found[1] + (found[3] ?? "") }
 }
 
 // `name VALUE` 쌍의 VALUE. 없으면 null 이고, 쌍의 값이 서로 다르면 Usage 다
 function pairValue(args: string[], name: string): string | null {
   const values = new Set<string>()
   for (let i = 0; i < args.length - 1; i++) if (args[i] === name) values.add(args[i + 1])
-  if (values.size > 1) throw new Usage(`${name} 의 값이 서로 다르다: ${[...values].sort().join(', ')}`)
+  if (values.size > 1) throw new Usage(`${name} 의 값이 서로 다르다: ${[...values].sort().join(", ")}`)
   return values.size === 1 ? [...values][0] : null
 }
 
 // Run 을 알아야 하는 정리 옵션. Run 없이 넘기면 cleanup-sweep 이 사용법 오류로 끝난다
-const RUN_ONLY_SWEEP_ARGS: readonly string[] = ['--close-own-taken-over']
+const RUN_ONLY_SWEEP_ARGS: readonly string[] = ["--close-own-taken-over"]
 
 // 머지 큐의 정리 단계를 Run 으로 한정하는 인자를 더한 머지 큐 인자. 명령줄에 Run 이 없으면 설정의 finish.run(configRun)을 쓴다.
 // Run 이 어디에도 없으면 경고를 내고, Run 이 있어야 하는 정리 옵션을 뺀 인자를 돌려준다. 명령줄의 Run 이 서로 다르면 Usage 다
 function scopeSweep(wrapper: Wrapper, queue: string[], configRun: string | null): string[] {
-  if (queue.includes('--no-sweep')) return queue
+  if (queue.includes("--no-sweep")) return queue
   const sweepRun = sweepArgRun(queue)
-  const runs = new Set([wrapper.run, pairValue(wrapper.finishArg, '--run'), sweepRun].filter((v): v is string => Boolean(v)))
-  if (runs.size > 1) throw new Usage(`--run 의 값이 서로 다르다: ${[...runs].sort().join(', ')}`)
+  const runs = new Set([wrapper.run, pairValue(wrapper.finishArg, "--run"), sweepRun].filter((v): v is string => Boolean(v)))
+  if (runs.size > 1) throw new Usage(`--run 의 값이 서로 다르다: ${[...runs].sort().join(", ")}`)
   const run = runs.size === 1 ? [...runs][0] : configRun
   if (!run) {
-    process.stderr.write('경고: 정리 단계가 Run 으로 한정되지 않는다. --run RUN_ID 를 주면 다른 Run 의 worker 터미널을 건너뛴다\n')
+    process.stderr.write("경고: 정리 단계가 Run 으로 한정되지 않는다. --run RUN_ID 를 주면 다른 Run 의 worker 터미널을 건너뛴다\n")
     const kept: string[] = []
     const dropped = new Set<string>()
     for (let i = 0; i < queue.length; i++) {
-      if (queue[i] === '--sweep-arg' && i + 1 < queue.length && RUN_ONLY_SWEEP_ARGS.includes(queue[i + 1])) {
+      if (queue[i] === "--sweep-arg" && i + 1 < queue.length && RUN_ONLY_SWEEP_ARGS.includes(queue[i + 1])) {
         dropped.add(queue[i + 1])
         i += 1
       } else {
@@ -208,15 +208,15 @@ function scopeSweep(wrapper: Wrapper, queue: string[], configRun: string | null)
     for (const name of dropped) process.stderr.write(`경고: Run 을 몰라 정리 단계에서 ${name} 를 뺀다. --run RUN_ID 를 주면 넘긴다\n`)
     return kept
   }
-  if (sweepRun === null) return ['--sweep-arg', '--run', '--sweep-arg', run, ...queue]
+  if (sweepRun === null) return ["--sweep-arg", "--run", "--sweep-arg", run, ...queue]
   return queue
 }
 
 // 머지 큐 인자의 정리 인자(--sweep-arg)에 든 Run. 없으면 null 이다
 function sweepArgRun(queue: string[]): string | null {
   const sweep: string[] = []
-  for (let i = 0; i < queue.length - 1; i++) if (queue[i] === '--sweep-arg') sweep.push(queue[i + 1])
-  return pairValue(sweep, '--run')
+  for (let i = 0; i < queue.length - 1; i++) if (queue[i] === "--sweep-arg") sweep.push(queue[i + 1])
+  return pairValue(sweep, "--run")
 }
 
 // 마무리 인자에 더할 Run. 명령줄 --run 이 먼저고, 마무리 인자와 정리 인자에 Run 이 없을 때만 설정의 finish.run 을 쓴다.
@@ -224,31 +224,31 @@ function sweepArgRun(queue: string[]): string | null {
 // `--run=값` 꼴도 Run 이 있는 것으로 본다. 마무리(parseArgs)와 정리는 그 꼴도 읽으므로 놓치면 설정 값이 뒤에 붙어 Run 이 바뀐다
 function finishRun(wrapper: Wrapper, queue: string[], configRun: string | null): string | null {
   const sweep: string[] = []
-  for (let i = 0; i < queue.length - 1; i++) if (queue[i] === '--sweep-arg') sweep.push(queue[i + 1])
+  for (let i = 0; i < queue.length - 1; i++) if (queue[i] === "--sweep-arg") sweep.push(queue[i + 1])
   if (hasRun(wrapper.finishArg)) return null
   if (wrapper.run) return wrapper.run
   return hasRun(sweep) ? null : configRun
 }
 
 function hasRun(args: readonly string[]): boolean {
-  return args.some((arg, i) => (arg === '--run' && i + 1 < args.length) || arg.startsWith('--run='))
+  return args.some((arg, i) => (arg === "--run" && i + 1 < args.length) || arg.startsWith("--run="))
 }
 
 // 설정 파일의 finish.run. 없거나 빈 문자열이면 null 이고, 문자열이 아니면 ConfigError 다(키 정의 표의 값 꼴)
 function configRun(config: Config): string | null {
-  return readKeys(config, 'finish', ['run']).run || null
+  return readKeys(config, "finish", ["run"]).run || null
 }
 
 // (래퍼 옵션, 머지 큐 인자 목록, PR 목록). 모르는 래퍼 옵션 값이면 Usage
 function splitArgs(argv: string[]): { wrapper: Wrapper; queue: string[]; prs: PrArg[] } {
-  const wrapper: Wrapper = { finishConfig: null, finishArg: [], logDir: null, noFinish: false, boardItems: new Map(), run: null, repo: '.', join: null, joinHead: null }
+  const wrapper: Wrapper = { finishConfig: null, finishArg: [], logDir: null, noFinish: false, boardItems: new Map(), run: null, repo: ".", join: null, joinHead: null }
   const queue: string[] = []
   const prs: PrArg[] = []
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
-    const eq = arg.indexOf('=')
+    const eq = arg.indexOf("=")
     const name = eq >= 0 ? arg.slice(0, eq) : arg
-    if (['--before', '--verify-merged', '--after-merged'].includes(name)) {
+    if (["--before", "--verify-merged", "--after-merged"].includes(name)) {
       throw new Usage(`${name} 은 orch 5.2.0 에서 삭제했다. hooks/ 의 이벤트 핸들러로 옮긴다`)
     }
     const inline = eq >= 0 ? arg.slice(eq + 1) : null
@@ -258,43 +258,43 @@ function splitArgs(argv: string[]): { wrapper: Wrapper; queue: string[]; prs: Pr
       if (i + 1 < argv.length) return argv[++i]
       return null
     }
-    if (name === '--finish-config' || name === '--finish-arg' || name === '--finish-log-dir') {
+    if (name === "--finish-config" || name === "--finish-arg" || name === "--finish-log-dir") {
       const got = value()
       if (got === null) throw new Usage(`${name} 에 값이 없다`)
-      if (name === '--finish-arg') wrapper.finishArg.push(got)
-      else if (name === '--finish-config') wrapper.finishConfig = got
+      if (name === "--finish-arg") wrapper.finishArg.push(got)
+      else if (name === "--finish-config") wrapper.finishConfig = got
       else wrapper.logDir = got
-    } else if (name === '--not-main') {
+    } else if (name === "--not-main") {
       const got = value()
-      if (got === null) throw new Usage('--not-main 에 이유가 없다')
+      if (got === null) throw new Usage("--not-main 에 이유가 없다")
       wrapper.notMain = got
-    } else if (name === '--join') {
+    } else if (name === "--join") {
       const got = value()
-      if (!got || !/^\d+$/.test(got) || Number(got) < 1) throw new Usage('--join 은 머지 큐를 띄운 merge-with-finish 의 pid 다')
+      if (!got || !/^\d+$/.test(got) || Number(got) < 1) throw new Usage("--join 은 머지 큐를 띄운 merge-with-finish 의 pid 다")
       wrapper.join = Number(got)
-    } else if (name === '--join-head') {
+    } else if (name === "--join-head") {
       const got = value()
-      if (!got || !/^[0-9a-f]{7,40}$/.test(got)) throw new Usage('--join-head 는 커밋 SHA 다')
+      if (!got || !/^[0-9a-f]{7,40}$/.test(got)) throw new Usage("--join-head 는 커밋 SHA 다")
       wrapper.joinHead = got
-    } else if (name === '--run') {
+    } else if (name === "--run") {
       const got = value()
-      if (!got) throw new Usage('--run 에 값이 없다')
+      if (!got) throw new Usage("--run 에 값이 없다")
       wrapper.run = got
-    } else if (name === '--board-item') {
-      const got = value() ?? ''
-      const sep = got.indexOf('=')
+    } else if (name === "--board-item") {
+      const got = value() ?? ""
+      const sep = got.indexOf("=")
       const number = sep >= 0 ? got.slice(0, sep) : got
-      const item = sep >= 0 ? got.slice(sep + 1) : ''
-      if (!(/^\d+$/.test(number) && sep >= 0 && item)) throw new Usage('--board-item 은 PR번호=항목id 형식이다')
+      const item = sep >= 0 ? got.slice(sep + 1) : ""
+      if (!(/^\d+$/.test(number) && sep >= 0 && item)) throw new Usage("--board-item 은 PR번호=항목id 형식이다")
       wrapper.boardItems.set(number, item)
-    } else if (arg === '--no-finish') {
+    } else if (arg === "--no-finish") {
       wrapper.noFinish = true
     } else if (arg === DECLINED_BOT_OPTION || QUEUE_VALUE_OPTIONS.includes(arg)) {
       if (i + 1 >= argv.length) throw new Usage(`${arg} 에 값이 없다`)
       queue.push(arg, argv[i + 1])
-      if (arg === '--repo') wrapper.repo = argv[i + 1]
+      if (arg === "--repo") wrapper.repo = argv[i + 1]
       i += 1
-    } else if (arg.startsWith('-')) {
+    } else if (arg.startsWith("-")) {
       queue.push(arg)
     } else {
       const spec = parseQueueSpec(arg)
@@ -304,11 +304,11 @@ function splitArgs(argv: string[]): { wrapper: Wrapper; queue: string[]; prs: Pr
     }
   }
   if (wrapper.join !== null) {
-    if (wrapper.joinHead === null) throw new Usage('--join 에는 --join-head 가 있어야 한다')
-    if (wrapper.run === null) throw new Usage('--join 에는 --run 이 있어야 한다')
-    if (prs.length !== 1) throw new Usage('--join 은 PR 하나만 넘긴다')
+    if (wrapper.joinHead === null) throw new Usage("--join 에는 --join-head 가 있어야 한다")
+    if (wrapper.run === null) throw new Usage("--join 에는 --run 이 있어야 한다")
+    if (prs.length !== 1) throw new Usage("--join 은 PR 하나만 넘긴다")
   } else if (wrapper.joinHead !== null) {
-    throw new Usage('--join-head 는 --join 과 함께 쓴다')
+    throw new Usage("--join-head 는 --join 과 함께 쓴다")
   }
   return { wrapper, queue, prs }
 }
@@ -338,9 +338,9 @@ export function launcher(): Launcher {
 // 새 세션으로 띄워 이 명령이 끝나도 마무리가 이어 돌게 한다. 프로세스가 시작되면 null, 띄우지 못하면 이유다
 function launch(cmd: string[], fd: number): Promise<ChildProcess | string> {
   return new Promise((resolve) => {
-    const child = spawn(cmd[0], cmd.slice(1), { stdio: ['ignore', fd, fd], detached: true })
-    child.once('error', (e) => resolve(`${cmd[0]} 를 실행하지 못했다: ${e.message}`))
-    child.once('spawn', () => {
+    const child = spawn(cmd[0], cmd.slice(1), { stdio: ["ignore", fd, fd], detached: true })
+    child.once("error", (e) => resolve(`${cmd[0]} 를 실행하지 못했다: ${e.message}`))
+    child.once("spawn", () => {
       child.unref()
       resolve(child)
     })
@@ -350,40 +350,40 @@ function launch(cmd: string[], fd: number): Promise<ChildProcess | string> {
 // 마무리를 걸었거나 이미 돌고 있으면 true. 띄우지 못하면 이유를 stderr 에 내고 false 다
 async function startFinish(wrapper: Wrapper, pr: PrArg, started: StartedFinish[]): Promise<boolean> {
   const repo = real(wrapper.repo)
-  const logDir = wrapper.logDir ?? pathOf('queue', repo)
-  makeParent(join(logDir, 'x'), repo)
+  const logDir = wrapper.logDir ?? pathOf("queue", repo)
+  makeParent(join(logDir, "x"), repo)
   const pidFile = join(logDir, `finish-${pr.number}.pid`)
   if (pidFileAlive(pidFile)) {
     out(`마무리는 이미 돌고 있다: PR ${pr.number} (${pidFile})`)
     return true
   }
-  const script = process.env.FINISH_PR || scriptPath('finish-pr')
+  const script = process.env.FINISH_PR || scriptPath("finish-pr")
   // 인터프리터는 없는 스크립트도 띄운 뒤 실패로 끝나, 띄우기 결과만으로는 알 수 없다
   if (!isFile(script)) {
     process.stderr.write(`merge-with-finish: 마무리를 띄우지 못했다: PR ${pr.number}: 마무리 스크립트가 없다: ${script}\n`)
     return false
   }
-  const args = [pr.number, '--repo', repo, '--pid-file', pidFile]
-  if (wrapper.finishConfig) args.push('--config', wrapper.finishConfig)
-  if (pr.mark === '!') args.push('--complete')
-  else if (pr.mark === '~') args.push('--intermediate')
+  const args = [pr.number, "--repo", repo, "--pid-file", pidFile]
+  if (wrapper.finishConfig) args.push("--config", wrapper.finishConfig)
+  if (pr.mark === "!") args.push("--complete")
+  else if (pr.mark === "~") args.push("--intermediate")
   const boardId = wrapper.boardItems.get(pr.number)
-  if (boardId) args.push('--board-id', boardId)
+  if (boardId) args.push("--board-id", boardId)
   args.push(...wrapper.finishArg)
   const outFile = join(logDir, `finish-${pr.number}.out`)
-  const fd = openSync(outFile, 'w')
+  const fd = openSync(outFile, "w")
   let launched: ChildProcess | string
   try {
     launched = await launcher().launch(scriptCommand(script, args), fd)
   } finally {
     closeSync(fd)
   }
-  if (typeof launched === 'string') {
+  if (typeof launched === "string") {
     process.stderr.write(`merge-with-finish: 마무리를 띄우지 못했다: PR ${pr.number}: ${launched}\n`)
     return false
   }
   started.push({ child: launched })
-  const note = pr.mark === '!' ? '업무의 마지막 PR' : pr.mark === '~' ? '중간 PR' : '마지막 PR 인지는 배포 뒤 판정'
+  const note = pr.mark === "!" ? "업무의 마지막 PR" : pr.mark === "~" ? "중간 PR" : "마지막 PR 인지는 배포 뒤 판정"
   out(`마무리 시작: PR ${pr.number} (${note}) -> ${outFile}`)
   return true
 }
@@ -396,18 +396,18 @@ async function stopFinishes(started: StartedFinish[]): Promise<void> {
     started.map(async ({ child }) => {
       const pid = child.pid!
       if (child.exitCode === null && child.signalCode === null) {
-        const ended = new Promise<void>((resolve) => child.once('exit', () => resolve()))
+        const ended = new Promise<void>((resolve) => child.once("exit", () => resolve()))
         const signal = (name: NodeJS.Signals) => {
           try {
             sendSignal(-pid, name)
           } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+            if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error
           }
         }
-        signal('SIGTERM')
+        signal("SIGTERM")
         await Promise.race([ended, sleep(1000)])
         if (child.exitCode === null && child.signalCode === null) {
-          signal('SIGKILL')
+          signal("SIGKILL")
           await ended
         }
       }
@@ -417,9 +417,9 @@ async function stopFinishes(started: StartedFinish[]): Promise<void> {
 
 // MERGE_QUEUE 의 명령줄. 옛 명령은 `.py` 면 python3, 그 밖은 bash 로 띄웠고 여기에 `.ts` 를 더했다(머리 주석)
 function queueCommand(script: string, args: string[]): string[] {
-  if (extname(script) === '.ts') return [process.execPath, '--disable-warning=ExperimentalWarning', script, ...args]
-  if (extname(script) === '.py') return ['python3', script, ...args]
-  return ['bash', script, ...args]
+  if (extname(script) === ".ts") return [process.execPath, "--disable-warning=ExperimentalWarning", script, ...args]
+  if (extname(script) === ".py") return ["python3", script, ...args]
+  return ["bash", script, ...args]
 }
 
 // 받은 신호. --join 의 대기가 보고 끝낸다
@@ -428,7 +428,7 @@ let signalled: NodeJS.Signals | null = null
 // --join(머리 주석). 도는 큐에 넘김을 쓰고 큐가 결과를 적을 때까지 기다린다
 async function joinQueue(wrapper: Wrapper, pr: PrArg): Promise<number> {
   const target = wrapper.join as number
-  const dir = joinDir(pathOf('state', wrapper.repo), target)
+  const dir = joinDir(pathOf("state", wrapper.repo), target)
   const file = joinFile(dir, pr.number)
   const declined = (reason: string) => {
     out(`JOIN-DECLINED ${pr.number} ${reason}`)
@@ -441,26 +441,26 @@ async function joinQueue(wrapper: Wrapper, pr: PrArg): Promise<number> {
     item: pr.queueArg,
     head: wrapper.joinHead as string,
     run: wrapper.run as string,
-    last: pr.mark === '!',
+    last: pr.mark === "!",
     pid: process.pid,
     at: new Date().toISOString(),
-    status: 'pending',
+    status: "pending",
   })
   out(`JOIN-WAIT ${pr.number} pid ${target}`)
   const pollMs = Number(process.env.ORCH_JOIN_POLL_MS || 5000)
   for (;;) {
     if (signalled) return signalCode(signalled)
     const entry = readJoin(file)
-    if (entry && entry.status === 'merged') {
+    if (entry && entry.status === "merged") {
       out(`JOIN-MERGED ${pr.number}`)
       return 0
     }
-    if (entry && entry.status === 'held') {
-      out(`JOIN-HELD ${pr.number} ${entry.reason ?? ''}`.trimEnd())
+    if (entry && entry.status === "held") {
+      out(`JOIN-HELD ${pr.number} ${entry.reason ?? ""}`.trimEnd())
       return 1
     }
-    if (entry && entry.status === 'declined') return declined(entry.reason ?? '큐가 받지 않았다')
-    if (!entry || gone()) return declined('큐가 끝났다')
+    if (entry && entry.status === "declined") return declined(entry.reason ?? "큐가 받지 않았다")
+    if (!entry || gone()) return declined("큐가 끝났다")
     await launcher().pause(pollMs)
   }
 }
@@ -486,7 +486,7 @@ export async function main(argv: string[]): Promise<number> {
     process.stderr.write(`merge-with-finish: ${repoProblem}\n`)
     return 2
   }
-  if (!wrapper.finishConfig && !requireMigrated(wrapper.repo, 'merge-with-finish', '설정 파일을 --finish-config 로 직접 준다')) return 2
+  if (!wrapper.finishConfig && !requireMigrated(wrapper.repo, "merge-with-finish", "설정 파일을 --finish-config 로 직접 준다")) return 2
   let config: Config
   let queue: string[]
   try {
@@ -494,45 +494,45 @@ export async function main(argv: string[]): Promise<number> {
     if (!wrapper.noFinish) {
       validateFinishArgs(wrapper)
       // 마무리는 배포를 기다린 뒤에야 after-deploy 를 낸다. 시간 제한 값이 틀린 것을 머지 큐를 걸기 전에 알린다
-      if (handlerFile('after-deploy', wrapper.repo)) eventTimeoutSec('after-deploy', wrapper.repo)
+      if (handlerFile("after-deploy", wrapper.repo)) eventTimeoutSec("after-deploy", wrapper.repo)
     }
-    const lastOfTask = prs.filter((pr) => pr.mark === '!').flatMap((pr) => ['--last-of-task', pr.number])
+    const lastOfTask = prs.filter((pr) => pr.mark === "!").flatMap((pr) => ["--last-of-task", pr.number])
     const queueArgs = [...queueDefaults(parsed.queue, config), ...parsed.queue]
     queue = [...lastOfTask, ...scopeSweep(wrapper, queueArgs, configRun(config))]
     const runForFinish = finishRun(wrapper, queueArgs, configRun(config))
-    if (runForFinish) wrapper.finishArg.push('--run', runForFinish)
+    if (runForFinish) wrapper.finishArg.push("--run", runForFinish)
   } catch (e) {
     if (!(e instanceof Usage) && !(e instanceof ConfigError)) throw e
     process.stderr.write(`merge-with-finish: ${e.message}\n`)
     return 2
   }
-  const mainGuard = guardWrite(wrapper.repo, 'queue merge', wrapper.notMain, { prs: prs.map((pr) => pr.number) })
+  const mainGuard = guardWrite(wrapper.repo, "queue merge", wrapper.notMain, { prs: prs.map((pr) => pr.number) })
   if (mainGuard.code !== 0) return mainGuard.code
   if (wrapper.notMain !== undefined) {
-    wrapper.finishArg.push('--not-main', wrapper.notMain)
-    queue.push('--not-main', wrapper.notMain)
+    wrapper.finishArg.push("--not-main", wrapper.notMain)
+    queue.push("--not-main", wrapper.notMain)
   }
   // 머리 주석의 0. 마무리를 띄우기 전에 잡는다. 실행권 없이 띄운 마무리를 거절 뒤에 끝내면 진행 중인 쪽의 마무리를 끝낼 수 있다
   const token = newToken()
-  const run = wrapper.run ?? pairValue(wrapper.finishArg, '--run')
+  const run = wrapper.run ?? pairValue(wrapper.finishArg, "--run")
   const claimed = claimPrs(
     wrapper.repo,
-    'queue',
+    "queue",
     prs.map((pr) => pr.number),
-    { token, note: `queue merge${run ? ` run=${run}` : ''}` },
+    { token, note: `queue merge${run ? ` run=${run}` : ""}` },
   )
-  if (claimed.kind !== 'ok') {
+  if (claimed.kind !== "ok") {
     const refused = refusal(claimed)
     for (const line of refused.lines) out(line)
     return refused.code
   }
   claims = claimed.claims
-  const admissionDir = mkdtempSync(join(tmpdir(), 'merge-queue-admission-'))
-  const accepted = join(admissionDir, 'accepted')
+  const admissionDir = mkdtempSync(join(tmpdir(), "merge-queue-admission-"))
+  const accepted = join(admissionDir, "accepted")
   const started: StartedFinish[] = []
   let keepFinishes = false
   // 머지 큐 머리 주석의 「넘김」. 상주 루프가 이 큐에 PR 을 넘기는 폴더다
-  const joins = wrapper.join === null ? joinDir(pathOf('state', wrapper.repo), process.pid) : null
+  const joins = wrapper.join === null ? joinDir(pathOf("state", wrapper.repo), process.pid) : null
   try {
     if (!wrapper.noFinish) {
       for (const pr of prs) if (!(await startFinish(wrapper, pr, started))) return 1
@@ -542,9 +542,9 @@ export async function main(argv: string[]): Promise<number> {
       keepFinishes = true
       return await joinQueue(wrapper, prs[0])
     }
-    if (joins) makeParent(join(joins, 'x'), wrapper.repo)
+    if (joins) makeParent(join(joins, "x"), wrapper.repo)
     // 코드 2 여도 큐가 이미 시작됐으면 머지된 PR 의 마무리를 남긴다.
-    const done = await launcher().runInherit(queueCommand(process.env.MERGE_QUEUE || scriptPath('merge_queue'), queue), {
+    const done = await launcher().runInherit(queueCommand(process.env.MERGE_QUEUE || scriptPath("merge_queue"), queue), {
       timeoutMs: NO_LIMIT_MS,
       env: { ...shortEnv(), MERGE_QUEUE_ACCEPTED_FILE: accepted, ORCH_QUEUE_CLAIM_TOKEN: token, ...(joins ? { [JOIN_DIR_ENV]: joins } : {}) },
     })
@@ -577,9 +577,9 @@ export function forwardQueueSignal(signal: NodeJS.Signals, stop = stopChildren):
   return stop(signal, QUEUE_STOP_GRACE_MS)
 }
 if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === SCRIPT)) {
-  process.on('SIGTERM', onSignal)
-  process.on('SIGINT', onSignal)
-  process.on('SIGHUP', onSignal)
+  process.on("SIGTERM", onSignal)
+  process.on("SIGINT", onSignal)
+  process.on("SIGHUP", onSignal)
 
   main(process.argv.slice(2)).then(
     (code) => {

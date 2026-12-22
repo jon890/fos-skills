@@ -6,10 +6,10 @@
 // `TESTKIT_KEEP=1` 이면 지우지 않고 경로를 stderr 에 낸다.
 // node:test 를 import 하는 testkit 파일은 이것 하나다. 일반 스크립트가 이 파일을 import 하면 stdout 끝에 node:test 요약이 붙는다.
 
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { after } from 'node:test'
+import { mkdtempSync, realpathSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { after } from "node:test"
 
 const folders: string[] = []
 
@@ -19,7 +19,7 @@ export function cleanupAll(): void {
 }
 
 function removeOrKeep(dir: string): void {
-  if (process.env.TESTKIT_KEEP === '1') {
+  if (process.env.TESTKIT_KEEP === "1") {
     process.stderr.write(`testkit: 남긴 폴더 ${dir}\n`)
     return
   }
@@ -27,9 +27,9 @@ function removeOrKeep(dir: string): void {
 }
 
 after(cleanupAll)
-process.on('exit', cleanupAll)
+process.on("exit", cleanupAll)
 
-export function tempDir(prefix = 'testkit-', t?: { after(fn: () => void): void }): string {
+export function tempDir(prefix = "testkit-", t?: { after(fn: () => void): void }): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)))
   folders.push(dir) // t 가 있어도 목록에 둔다. 테스트가 process.exit 로 끝나도 exit 정리가 지운다
   if (t) {

@@ -1,6 +1,6 @@
 // 백엔드 공통 계약. 새 백엔드는 이것을 상속한다.
 
-import { which } from '../pylike.ts'
+import { which } from "../pylike.ts"
 
 export abstract class Backend {
   abstract readonly name: string
@@ -24,7 +24,7 @@ export abstract class Backend {
 
   // 쓰기 전에 사람이 해둬야 하는 것. 없으면 빈 문자열
   prepareNote(): string {
-    return ''
+    return ""
   }
 
   // args 는 정규화된 위치 인자다. 반환값은 없으면 null, 있으면 문자열이나 JSON 값이다

@@ -1,26 +1,26 @@
 // 틱 안에서 gh 연결 실패가 한 번 나면 그 틱의 다음 gh() 는 실행 없이 건너뜀 표시(skipped)로 끝난다.
 // GitHub 포트의 gh 구현은 이 표시를 실패 종류 skipped 로 읽는다(lib/github/gh-port.ts 의 failureOf).
 
-import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { test } from 'node:test'
-import { gh, GH_TICK_SKIPPED, ghBin } from './gh.ts'
-import { ghTickStart, withGhTick, withGhTickChild } from './gh-tick.ts'
-import { failureOf } from './gh-port.ts'
-import { withRun } from '../proc.ts'
-import type { RunResult } from '../proc.ts'
+import assert from "node:assert/strict"
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { test } from "node:test"
+import { gh, GH_TICK_SKIPPED, ghBin } from "./gh.ts"
+import { ghTickStart, withGhTick, withGhTickChild } from "./gh-tick.ts"
+import { failureOf } from "./gh-port.ts"
+import { withRun } from "../proc.ts"
+import type { RunResult } from "../proc.ts"
 
-process.env.ORCH_GH_CACHE = '0'
+process.env.ORCH_GH_CACHE = "0"
 // gh() 가 쓰는 호출 기록(state/gh/logs)을 임시 폴더에 둔다. git 이 저장소 밖으로 답해 작업 폴더 아래 .orch 에 쓰지 않게 한다
-process.env.ORCH_DIR = mkdtempSync(join(tmpdir(), 'gh-log-'))
+process.env.ORCH_DIR = mkdtempSync(join(tmpdir(), "gh-log-"))
 
-const OFFLINE = { code: 1, stdout: '', stderr: 'error connecting to api.github.com\n', timedOut: false }
+const OFFLINE = { code: 1, stdout: "", stderr: "error connecting to api.github.com\n", timedOut: false }
 // gh 가 저장소 위치를 묻는 git 에는 저장소 밖이라고 답한다. 프로세스를 띄우지 않는다
-const OUTSIDE: RunResult = { code: 128, stdout: '', stderr: 'fatal: not a git repository (or any of the parent directories): .git\n', timedOut: false }
+const OUTSIDE: RunResult = { code: 128, stdout: "", stderr: "fatal: not a git repository (or any of the parent directories): .git\n", timedOut: false }
 
-test('틱 안에서 연결 실패 뒤 다음 gh() 는 실행 없이 skipped 로 끝나고 gh 구현은 이를 건너뜀으로 읽는다', async () => {
+test("틱 안에서 연결 실패 뒤 다음 gh() 는 실행 없이 skipped 로 끝나고 gh 구현은 이를 건너뜀으로 읽는다", async () => {
   const ran: string[][] = []
   const results = await withGhTick(async () =>
     withRun(
@@ -29,17 +29,17 @@ test('틱 안에서 연결 실패 뒤 다음 gh() 는 실행 없이 skipped 로 
         ran.push(argv)
         return OFFLINE
       },
-      () => [gh(['pr', 'view', '5'], { cache: false }), gh(['pr', 'view', '6'], { cache: false })],
+      () => [gh(["pr", "view", "5"], { cache: false }), gh(["pr", "view", "6"], { cache: false })],
     ),
   )
-  assert.equal(ran.length, 1, '연결 실패 뒤의 gh 를 실행했다')
+  assert.equal(ran.length, 1, "연결 실패 뒤의 gh 를 실행했다")
   assert.equal(results[0].skipped, undefined)
-  assert.deepEqual(results[1], { code: 1, stdout: '', stderr: GH_TICK_SKIPPED, timedOut: false, skipped: true })
-  assert.equal(failureOf(['pr', 'view', '6'], results[1])?.kind, 'skipped')
-  assert.equal(failureOf(['pr', 'view', '5'], results[0])?.kind, 'exit')
+  assert.deepEqual(results[1], { code: 1, stdout: "", stderr: GH_TICK_SKIPPED, timedOut: false, skipped: true })
+  assert.equal(failureOf(["pr", "view", "6"], results[1])?.kind, "skipped")
+  assert.equal(failureOf(["pr", "view", "5"], results[0])?.kind, "exit")
 })
 
-test('틱 밖에서는 연결 실패 뒤에도 다음 gh() 를 실행한다', () => {
+test("틱 밖에서는 연결 실패 뒤에도 다음 gh() 를 실행한다", () => {
   let ran = 0
   withRun(
     (argv: string[]) => {
@@ -47,15 +47,15 @@ test('틱 밖에서는 연결 실패 뒤에도 다음 gh() 를 실행한다', ()
       ran++
       return OFFLINE
     },
-    () => [gh(['pr', 'view', '5'], { cache: false }), gh(['pr', 'view', '6'], { cache: false })],
+    () => [gh(["pr", "view", "5"], { cache: false }), gh(["pr", "view", "6"], { cache: false })],
   )
   assert.equal(ran, 2)
 })
 
-test('틱 시작 시각은 틱 안에서 읽히고 자식에게 넘기는 환경 변수에도 같은 틱 폴더가 실리며 틱 밖에서는 없다', async () => {
+test("틱 시작 시각은 틱 안에서 읽히고 자식에게 넘기는 환경 변수에도 같은 틱 폴더가 실리며 틱 밖에서는 없다", async () => {
   const before = Date.now()
   const seen = await withGhTick(async () => ({ own: ghTickStart(), child: await withGhTickChild(async () => process.env.ORCH_GH_TICK_FAILURE) }))
-  assert.ok(seen.own !== undefined && seen.own >= before, '틱 시작 시각을 읽지 못했다')
-  assert.ok(seen.child?.endsWith('/offline'), '자식 환경에 틱 표시 경로가 없다')
+  assert.ok(seen.own !== undefined && seen.own >= before, "틱 시작 시각을 읽지 못했다")
+  assert.ok(seen.child?.endsWith("/offline"), "자식 환경에 틱 표시 경로가 없다")
   assert.equal(ghTickStart(), undefined)
 })

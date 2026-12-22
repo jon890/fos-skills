@@ -15,15 +15,15 @@
 // 머신 폴더는 잃어도 되는 값을 두는 곳이다. 장부가 사라지면 각 저장소 루프가 끝나지 않은 보낸 기록으로 줄을 다시 만든다(lib/distribution/distribute.ts 의 rebuildLedger).
 // 이 모듈은 lib/distribution/distribute.ts 와 board/board-handoff.ts 가 함께 부르고, 둘을 부르지 않는다.
 
-import { randomUUID } from 'node:crypto'
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
-import { join } from 'node:path'
-import { machineDir } from '../machine/machine.ts'
-import { reclaim } from '../coordinator/events.ts'
-import { identity } from '../process.ts'
-import { ownsQueueLock, releaseQueueLock } from '../queue/queue-lock.ts'
+import { randomUUID } from "node:crypto"
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs"
+import { join } from "node:path"
+import { machineDir } from "../machine/machine.ts"
+import { reclaim } from "../coordinator/events.ts"
+import { identity } from "../process.ts"
+import { ownsQueueLock, releaseQueueLock } from "../queue/queue-lock.ts"
 
-export type EndReason = 'issue-closed' | 'returned' | 'record-gone'
+export type EndReason = "issue-closed" | "returned" | "record-gone"
 export type LedgerRow = {
   instance: string
   repo: string
@@ -44,26 +44,26 @@ const LOCK_STALE_MS = 10_000
 const ENDED_KEEP = 50
 
 export function ledgerDir(): string {
-  return join(machineDir(), 'distribute')
+  return join(machineDir(), "distribute")
 }
 
 function ledgerFile(): string {
-  return join(ledgerDir(), 'ledger.json')
+  return join(ledgerDir(), "ledger.json")
 }
 
 function isRow(value: unknown): value is LedgerRow {
   const row = value as LedgerRow
-  return typeof row === 'object' && row !== null && typeof row.instance === 'string' && typeof row.repo === 'string' && typeof row.item === 'string' && typeof row.recordedAt === 'string'
+  return typeof row === "object" && row !== null && typeof row.instance === "string" && typeof row.repo === "string" && typeof row.item === "string" && typeof row.recordedAt === "string"
 }
 
 // 깨진 장부는 빈 장부로 읽는다. 잃어도 되는 값이라 저장소 루프가 인계 기록으로 다시 만든다
 export function readLedger(): Ledger {
   try {
-    const data = JSON.parse(readFileSync(ledgerFile(), 'utf8')) as Partial<Ledger>
+    const data = JSON.parse(readFileSync(ledgerFile(), "utf8")) as Partial<Ledger>
     const rows = Array.isArray(data?.rows) ? data.rows.filter(isRow) : []
-    return { id: typeof data?.id === 'string' ? data.id : '', rows, ...(typeof data?.checkedAt === 'string' ? { checkedAt: data.checkedAt } : {}) }
+    return { id: typeof data?.id === "string" ? data.id : "", rows, ...(typeof data?.checkedAt === "string" ? { checkedAt: data.checkedAt } : {}) }
   } catch {
-    return { id: '', rows: [] }
+    return { id: "", rows: [] }
   }
 }
 
@@ -77,7 +77,7 @@ function writeLedger(ledger: Ledger): void {
   const file = ledgerFile()
   const temporary = `${file}.${randomUUID()}.tmp`
   try {
-    writeFileSync(temporary, JSON.stringify({ ...ledger, rows }, null, 1) + '\n', { flag: 'wx' })
+    writeFileSync(temporary, JSON.stringify({ ...ledger, rows }, null, 1) + "\n", { flag: "wx" })
     renameSync(temporary, file)
   } finally {
     rmSync(temporary, { force: true })
@@ -91,21 +91,21 @@ function sleepSync(ms: number): void {
 // 기다리지 않고 한 번 잡는다. 잡지 못하면 null 이다
 function acquireLedgerLock(lock: string): string | null {
   const own = identity(process.pid)
-  if (!own) throw new Error('현재 프로세스 정보를 읽지 못했다')
+  if (!own) throw new Error("현재 프로세스 정보를 읽지 못했다")
   const token = JSON.stringify({ pid: process.pid, identity: own, token: randomUUID() })
   for (;;) {
     let fd: number
     try {
-      fd = openSync(lock, 'wx')
+      fd = openSync(lock, "wx")
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
       let age: number
       let seen: string
       try {
         age = Date.now() - statSync(lock).mtimeMs
-        seen = readFileSync(lock, 'utf8')
+        seen = readFileSync(lock, "utf8")
       } catch (e) {
-        if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") continue
         throw e
       }
       if (age < LOCK_STALE_MS) return null
@@ -115,8 +115,8 @@ function acquireLedgerLock(lock: string): string | null {
       } catch {
         /* 깨진 내용은 죽은 잠금으로 본다 */
       }
-      if (saved && Number.isInteger(saved.pid) && Number(saved.pid) > 0 && typeof saved.identity === 'string' && identity(Number(saved.pid)) === saved.identity) return null
-      if (reclaim(lock, seen) === 'retry') continue
+      if (saved && Number.isInteger(saved.pid) && Number(saved.pid) > 0 && typeof saved.identity === "string" && identity(Number(saved.pid)) === saved.identity) return null
+      if (reclaim(lock, seen) === "retry") continue
       return null
     }
     try {
@@ -132,7 +132,7 @@ function acquireLedgerLock(lock: string): string | null {
 // 쓰기 직전에 잠금을 잃었으면(다른 실행이 회수했다) 쓰지 않고 처음부터 다시 한다. 그래서 edit 은 장부만 고치고 다른 일을 하지 않는다
 export function editLedger<T>(edit: (ledger: Ledger) => T): T {
   mkdirSync(ledgerDir(), { recursive: true })
-  const lock = join(ledgerDir(), 'lock')
+  const lock = join(ledgerDir(), "lock")
   const deadline = Date.now() + LOCK_WAIT_MS
   for (;;) {
     let token = acquireLedgerLock(lock)

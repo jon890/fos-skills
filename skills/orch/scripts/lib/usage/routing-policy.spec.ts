@@ -1,33 +1,33 @@
-import assert from 'node:assert/strict'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { test } from 'node:test'
-import { tempDir } from '../../../../../modules/testkit/temp.ts'
-import { collectCandidateObservations, type CandidateRecord, type RoutingCohorts } from '../../core/routing-candidates.ts'
-import type { Prices } from '../../core/task-cost.ts'
-import { WATCH_MS } from '../../loop/model-watch.ts'
-import { loadModelPrices } from './model-prices.ts'
-import { assignRatios, buildCatalog, claudeMembership, collectStarts, nextDefault, refreshRoutingPolicy, type PolicyCandidate, type RankedShare, type StartRow } from './routing-policy.ts'
+import assert from "node:assert/strict"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { test } from "node:test"
+import { tempDir } from "../../../../../modules/testkit/temp.ts"
+import { collectCandidateObservations, type CandidateRecord, type RoutingCohorts } from "../../core/routing-candidates.ts"
+import type { Prices } from "../../core/task-cost.ts"
+import { WATCH_MS } from "../../loop/model-watch.ts"
+import { loadModelPrices } from "./model-prices.ts"
+import { assignRatios, buildCatalog, claudeMembership, collectStarts, nextDefault, refreshRoutingPolicy, type PolicyCandidate, type RankedShare, type StartRow } from "./routing-policy.ts"
 
 const close = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) <= 1e-10, `${actual} 와 ${expected} 의 차가 1e-10 보다 크다`)
 
 const share = (agent: string, model: string, effort: string | null, rank: number | null): RankedShare => ({ agent, model, effort, rank })
 
-test('허용 후보 넷의 순위 1, 2, 없음, 없음은 0.625, 0.325, 0.025, 0.025 이고 키 순서로 나온다', () => {
-  const first = share('claude', 'claude-haiku-5-5', 'high', 1)
-  const second = share('claude', 'claude-opus-5-5', 'high', 2)
-  const unranked = share('claude', 'claude-sonnet-5-5', 'high', null)
-  const other = share('codex', 'gpt-6.3-sol', 'medium', null)
+test("허용 후보 넷의 순위 1, 2, 없음, 없음은 0.625, 0.325, 0.025, 0.025 이고 키 순서로 나온다", () => {
+  const first = share("claude", "claude-haiku-5-5", "high", 1)
+  const second = share("claude", "claude-opus-5-5", "high", 2)
+  const unranked = share("claude", "claude-sonnet-5-5", "high", null)
+  const other = share("codex", "gpt-6.3-sol", "medium", null)
   const row = assignRatios([other, unranked, first, second], null)
-  assert.equal(row.status, 'ready')
-  if (row.status !== 'ready') return
+  assert.equal(row.status, "ready")
+  if (row.status !== "ready") return
   assert.deepEqual(
     row.shares.map((candidate) => [candidate.agent, candidate.model, candidate.effort, candidate.rank]),
     [
-      ['claude', 'claude-haiku-5-5', 'high', 1],
-      ['claude', 'claude-opus-5-5', 'high', 2],
-      ['claude', 'claude-sonnet-5-5', 'high', null],
-      ['codex', 'gpt-6.3-sol', 'medium', null],
+      ["claude", "claude-haiku-5-5", "high", 1],
+      ["claude", "claude-opus-5-5", "high", 2],
+      ["claude", "claude-sonnet-5-5", "high", null],
+      ["codex", "gpt-6.3-sol", "medium", null],
     ],
   )
   const expected = [0.625, 0.325, 0.025, 0.025]
@@ -38,69 +38,69 @@ test('허용 후보 넷의 순위 1, 2, 없음, 없음은 0.625, 0.325, 0.025, 0
   )
 })
 
-test('같은 모델의 effort 없음은 high 보다 뒤에 온다', () => {
-  const row = assignRatios([share('claude', 'claude-sonnet-5-5', null, null), share('codex', 'gpt-6.3-sol', 'medium', 1), share('claude', 'claude-sonnet-5-5', 'high', null)], null)
-  assert.equal(row.status, 'ready')
-  if (row.status !== 'ready') return
+test("같은 모델의 effort 없음은 high 보다 뒤에 온다", () => {
+  const row = assignRatios([share("claude", "claude-sonnet-5-5", null, null), share("codex", "gpt-6.3-sol", "medium", 1), share("claude", "claude-sonnet-5-5", "high", null)], null)
+  assert.equal(row.status, "ready")
+  if (row.status !== "ready") return
   assert.deepEqual(
     row.shares.map((candidate) => [candidate.agent, candidate.model, candidate.effort]),
     [
-      ['claude', 'claude-sonnet-5-5', 'high'],
-      ['claude', 'claude-sonnet-5-5', null],
-      ['codex', 'gpt-6.3-sol', 'medium'],
+      ["claude", "claude-sonnet-5-5", "high"],
+      ["claude", "claude-sonnet-5-5", null],
+      ["codex", "gpt-6.3-sol", "medium"],
     ],
   )
 })
 
-test('순위 1 이 둘이면 두 비율이 같고 순위 2 보다 크다', () => {
-  const row = assignRatios([share('claude', 'claude-opus-5-5', 'high', 1), share('claude', 'claude-sonnet-5-5', 'high', 1), share('codex', 'gpt-6.3-sol', 'medium', 2)], null)
-  assert.equal(row.status, 'ready')
-  if (row.status !== 'ready') return
+test("순위 1 이 둘이면 두 비율이 같고 순위 2 보다 크다", () => {
+  const row = assignRatios([share("claude", "claude-opus-5-5", "high", 1), share("claude", "claude-sonnet-5-5", "high", 1), share("codex", "gpt-6.3-sol", "medium", 2)], null)
+  assert.equal(row.status, "ready")
+  if (row.status !== "ready") return
   const [first, tied, second] = row.shares
   close(first.ratio, tied.ratio)
   assert.ok(first.ratio > second.ratio, `${first.ratio} 가 ${second.ratio} 보다 커야 한다`)
 })
 
-test('순위가 없고 수신자가 허용 집합에 있으면 그 후보만 0.90 을 더 받는다', () => {
-  const receiver = share('claude', 'claude-sonnet-5-5', '기본', null)
-  const other = share('codex', 'gpt-6.3-sol', 'medium', null)
+test("순위가 없고 수신자가 허용 집합에 있으면 그 후보만 0.90 을 더 받는다", () => {
+  const receiver = share("claude", "claude-sonnet-5-5", "기본", null)
+  const other = share("codex", "gpt-6.3-sol", "medium", null)
   const row = assignRatios([other, receiver], { agent: receiver.agent, model: receiver.model, effort: null })
-  assert.equal(row.status, 'ready')
-  if (row.status !== 'ready') return
-  const found = row.shares.find((candidate) => candidate.agent === 'claude')
-  const rest = row.shares.find((candidate) => candidate.agent === 'codex')
+  assert.equal(row.status, "ready")
+  if (row.status !== "ready") return
+  const found = row.shares.find((candidate) => candidate.agent === "claude")
+  const rest = row.shares.find((candidate) => candidate.agent === "codex")
   assert.ok(found && rest)
   close(found.ratio, 0.1 / 2 + 0.9)
   close(rest.ratio, 0.1 / 2)
   close(found.ratio + rest.ratio, 1)
 })
 
-test('순위가 없고 수신자가 없거나 허용 집합에 없으면 비율을 만들지 않는다', () => {
-  const candidates = [share('claude', 'claude-sonnet-5-5', 'high', null)]
-  assert.equal(assignRatios(candidates, null).status, 'withheld')
-  assert.equal(assignRatios(candidates, share('codex', 'gpt-6.3-sol', 'medium', null)).status, 'withheld')
-  assert.equal(assignRatios([], share('claude', 'claude-sonnet-5-5', 'high', null)).status, 'withheld')
+test("순위가 없고 수신자가 없거나 허용 집합에 없으면 비율을 만들지 않는다", () => {
+  const candidates = [share("claude", "claude-sonnet-5-5", "high", null)]
+  assert.equal(assignRatios(candidates, null).status, "withheld")
+  assert.equal(assignRatios(candidates, share("codex", "gpt-6.3-sol", "medium", null)).status, "withheld")
+  assert.equal(assignRatios([], share("claude", "claude-sonnet-5-5", "high", null)).status, "withheld")
 })
 
-test('후보가 하나이고 순위가 1 이면 비율은 1 이다', () => {
-  const row = assignRatios([share('claude', 'claude-sonnet-5-5', 'high', 1)], null)
-  assert.equal(row.status, 'ready')
-  if (row.status !== 'ready') return
+test("후보가 하나이고 순위가 1 이면 비율은 1 이다", () => {
+  const row = assignRatios([share("claude", "claude-sonnet-5-5", "high", 1)], null)
+  assert.equal(row.status, "ready")
+  if (row.status !== "ready") return
   close(row.shares[0].ratio, 1)
 })
 
-test('단독 1위가 현재 기본 후보와 다르면 기본 후보와 변경 기록이 바뀐다', () => {
-  const current = share('claude', 'claude-sonnet-5-5', 'high', null)
-  const next = share('codex', 'gpt-6.3-sol', 'medium', 1)
+test("단독 1위가 현재 기본 후보와 다르면 기본 후보와 변경 기록이 바뀐다", () => {
+  const current = share("claude", "claude-sonnet-5-5", "high", null)
+  const next = share("codex", "gpt-6.3-sol", "medium", 1)
   const at = 1_700_000_000_000
   const changed = nextDefault(current, next, at)
   assert.deepEqual(changed.default, next)
-  assert.deepEqual(changed.changed, { from: current, to: next, at, reason: '품질 기준을 통과한 단독 1위' })
+  assert.deepEqual(changed.changed, { from: current, to: next, at, reason: "품질 기준을 통과한 단독 1위" })
 })
 
-test('단독 1위가 이미 기본 후보이거나 없으면 기본 후보를 유지한다', () => {
-  const current = share('claude', 'claude-sonnet-5-5', '기본', null)
-  const same = share('claude', 'claude-sonnet-5-5', null, 1)
+test("단독 1위가 이미 기본 후보이거나 없으면 기본 후보를 유지한다", () => {
+  const current = share("claude", "claude-sonnet-5-5", "기본", null)
+  const same = share("claude", "claude-sonnet-5-5", null, 1)
   assert.equal(nextDefault(current, same, 10).changed, null)
   assert.deepEqual(nextDefault(current, same, 10).default, current)
   assert.equal(nextDefault(current, null, 10).changed, null)
@@ -111,17 +111,17 @@ const tokens = { input: 1_000_000, output: null, cache_read: null, cache_write: 
 const NOW = 1_700_000_000_000
 
 function selectionTable(rows: string[]): string {
-  return ['## 모델', '| id | 성격 | 후보 | 기준 |', '| --- | --- | --- | --- |', ...rows].join('\n')
+  return ["## 모델", "| id | 성격 | 후보 | 기준 |", "| --- | --- | --- | --- |", ...rows].join("\n")
 }
 
-function listed(slug: string, efforts: string[], description = 'Current.', visibility: string | null = 'list') {
+function listed(slug: string, efforts: string[], description = "Current.", visibility: string | null = "list") {
   return { slug, visibility, description, efforts }
 }
 
-function stamp(input: RoutingCohorts, rankOf: (candidate: RoutingCohorts['candidates'][number]) => number | null) {
+function stamp(input: RoutingCohorts, rankOf: (candidate: RoutingCohorts["candidates"][number]) => number | null) {
   const candidates = input.candidates.map((candidate) => {
     const rank = rankOf(candidate)
-    return { ...candidate, rank, verdict: rank === null ? '판단 보류' : null, issues: [], weighted_cost: rank === null ? null : 1, weighted_minutes: null }
+    return { ...candidate, rank, verdict: rank === null ? "판단 보류" : null, issues: [], weighted_cost: rank === null ? null : 1, weighted_minutes: null }
   })
   return { ...input, candidates, recommendations: candidates.filter((candidate) => candidate.rank === 1) }
 }
@@ -158,15 +158,15 @@ function runPolicy(opts: {
   startsThrow?: boolean
   snapshot?: { records: CandidateRecord[]; assignments: []; factor: null }
   accountId?: string | null
-  selectedAccount?: (agent: 'claude' | 'grok') => string | null
-  rankOf?: (rowId: string, candidate: RoutingCohorts['candidates'][number]) => number | null
+  selectedAccount?: (agent: "claude" | "grok") => string | null
+  rankOf?: (rowId: string, candidate: RoutingCohorts["candidates"][number]) => number | null
   rankThrow?: string
   pricesThrow?: boolean
   tableThrow?: boolean
   snapshotThrow?: boolean
   priceFile?: string
 }) {
-  const file = opts.file ?? join(tempDir('routing-policy-'), 'routing-policy.json')
+  const file = opts.file ?? join(tempDir("routing-policy-"), "routing-policy.json")
   const calls = { codex: 0, prices: 0, starts: 0, snapshot: 0, table: 0, account: 0, selected: 0, reset: 0 }
   const order: string[] = []
   const lines: string[] = []
@@ -176,492 +176,492 @@ function runPolicy(opts: {
     log: (line) => lines.push(line),
     resetCodex: () => {
       calls.reset++
-      order.push('reset')
+      order.push("reset")
     },
     codexList: () => {
       calls.codex++
-      order.push('list')
+      order.push("list")
       if (opts.codexFailure !== undefined) return { models: null, failure: opts.codexFailure }
-      return { models: opts.models ?? [listed('gpt-6.3-sol', ['medium'])], failure: null }
+      return { models: opts.models ?? [listed("gpt-6.3-sol", ["medium"])], failure: null }
     },
     table: () => {
       calls.table++
-      if (opts.tableThrow) throw new Error('모델 표를 읽지 못했다')
-      return opts.table ?? selectionTable(['| `work` | 구현 | `claude` `claude-opus-5-5` `high` / `claude` `claude-haiku-5-5` `high` | 기준 |'])
+      if (opts.tableThrow) throw new Error("모델 표를 읽지 못했다")
+      return opts.table ?? selectionTable(["| `work` | 구현 | `claude` `claude-opus-5-5` `high` / `claude` `claude-haiku-5-5` `high` | 기준 |"])
     },
     ...(opts.priceFile
       ? { priceFile: opts.priceFile }
       : {
           prices: () => {
             calls.prices++
-            if (opts.pricesThrow) throw new Error('단가를 읽지 못했다')
+            if (opts.pricesThrow) throw new Error("단가를 읽지 못했다")
             return new Map() as Prices
           },
         }),
     starts: () => {
       calls.starts++
-      if (opts.startsThrow) throw new Error('시작 기록을 읽지 못했다')
+      if (opts.startsThrow) throw new Error("시작 기록을 읽지 못했다")
       return opts.starts === undefined ? [] : opts.starts
     },
     snapshot: () => {
       calls.snapshot++
-      if (opts.snapshotThrow) throw new Error('순위 스냅샷을 읽지 못했다')
+      if (opts.snapshotThrow) throw new Error("순위 스냅샷을 읽지 못했다")
       return opts.snapshot ?? { records: [], assignments: [], factor: null }
     },
     accountId: () => {
       calls.account++
-      return opts.accountId === undefined ? 'acct' : opts.accountId
+      return opts.accountId === undefined ? "acct" : opts.accountId
     },
     selectedAccount: (agent) => {
       calls.selected++
-      return opts.selectedAccount ? opts.selectedAccount(agent) : 'system-default'
+      return opts.selectedAccount ? opts.selectedAccount(agent) : "system-default"
     },
     rank: (rowId, input) => {
-      if (opts.rankThrow === rowId) throw new Error('이 행의 순위를 만들지 못했다')
+      if (opts.rankThrow === rowId) throw new Error("이 행의 순위를 만들지 못했다")
       return stamp(input, (candidate) => (opts.rankOf ? opts.rankOf(rowId, candidate) : null))
     },
   })
-  const snap = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Saved) : null
+  const snap = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Saved) : null
   return { file, calls, lines, snap, order }
 }
 
-test('Claude 관측의 다른 세대는 정식 id 후보에 비용을 붙이고 Codex 관측은 같은 slug 에만 붙는다', () => {
-  const prices: Prices = new Map([['claude-opus-5-6', { input: 3 }]])
+test("Claude 관측의 다른 세대는 정식 id 후보에 비용을 붙이고 Codex 관측은 같은 slug 에만 붙는다", () => {
+  const prices: Prices = new Map([["claude-opus-5-6", { input: 3 }]])
   const record: CandidateRecord = {
-    repo: 'repo',
+    repo: "repo",
     pr: 7,
-    outcome: 'merged',
-    merged_at: '2026-12-01T00:00:00.000Z',
+    outcome: "merged",
+    merged_at: "2026-12-01T00:00:00.000Z",
     closed_at: null,
-    dispatches: [{ dispatch: 'd1', at: '2026-12-01T00:00:00.000Z', agent: 'claude', model: 'claude-opus-5-6', effort: 'high', opened_pr: true, tokens }],
+    dispatches: [{ dispatch: "d1", at: "2026-12-01T00:00:00.000Z", agent: "claude", model: "claude-opus-5-6", effort: "high", opened_pr: true, tokens }],
   }
-  const eligible = [{ agent: 'claude', model: 'claude-opus-5-5', effort: 'high' }]
+  const eligible = [{ agent: "claude", model: "claude-opus-5-5", effort: "high" }]
   const bound = collectCandidateObservations([record], eligible, { prices, factor: null }, () => true, claudeMembership)
-  const hit = bound.find((candidate) => candidate.model === 'claude-opus-5-5')
-  assert.equal(hit?.model, 'claude-opus-5-5')
+  const hit = bound.find((candidate) => candidate.model === "claude-opus-5-5")
+  assert.equal(hit?.model, "claude-opus-5-5")
   assert.equal(hit?.prs, 1)
-  assert.equal(typeof hit?.cost_per_pr.value, 'number')
+  assert.equal(typeof hit?.cost_per_pr.value, "number")
   const plain = collectCandidateObservations([record], eligible, { prices, factor: null })
-  assert.equal(plain.find((candidate) => candidate.model === 'claude-opus-5-5')?.prs, 0)
+  assert.equal(plain.find((candidate) => candidate.model === "claude-opus-5-5")?.prs, 0)
 
-  const codexPrices: Prices = new Map([['gpt-6.2-sol', { input: 3 }]])
+  const codexPrices: Prices = new Map([["gpt-6.2-sol", { input: 3 }]])
   const codexRecord: CandidateRecord = {
     ...record,
-    dispatches: [{ dispatch: 'd2', at: record.dispatches[0].at, agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium', opened_pr: true, tokens }],
+    dispatches: [{ dispatch: "d2", at: record.dispatches[0].at, agent: "codex", model: "gpt-6.2-sol", effort: "medium", opened_pr: true, tokens }],
   }
-  const crossed = collectCandidateObservations([codexRecord], [{ agent: 'codex', model: 'gpt-6.3-sol', effort: 'medium' }], { prices: codexPrices, factor: null }, () => true, claudeMembership)
-  assert.equal(crossed.find((candidate) => candidate.model === 'gpt-6.3-sol')?.prs, 0)
-  const same = collectCandidateObservations([codexRecord], [{ agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }], { prices: codexPrices, factor: null }, () => true, claudeMembership)
-  assert.equal(same.find((candidate) => candidate.model === 'gpt-6.2-sol')?.prs, 1)
+  const crossed = collectCandidateObservations([codexRecord], [{ agent: "codex", model: "gpt-6.3-sol", effort: "medium" }], { prices: codexPrices, factor: null }, () => true, claudeMembership)
+  assert.equal(crossed.find((candidate) => candidate.model === "gpt-6.3-sol")?.prs, 0)
+  const same = collectCandidateObservations([codexRecord], [{ agent: "codex", model: "gpt-6.2-sol", effort: "medium" }], { prices: codexPrices, factor: null }, () => true, claudeMembership)
+  assert.equal(same.find((candidate) => candidate.model === "gpt-6.2-sol")?.prs, 1)
 })
 
-test('Codex 카탈로그는 현재 세대 가운데 effort 를 지원하는 가장 새 slug 만 남긴다', () => {
+test("Codex 카탈로그는 현재 세대 가운데 effort 를 지원하는 가장 새 slug 만 남긴다", () => {
   const got = buildCatalog({
-    table: '## 모델\n',
+    table: "## 모델\n",
     codex: {
       failure: null,
       models: [
-        listed('gpt-6.3-sol', ['medium', 'high']),
-        listed('gpt-6.2-sol', ['medium', 'low']),
-        listed('gpt-6.1-sol', ['medium'], 'Legacy model'),
-        listed('gpt-6.4-sol', ['medium'], 'Hidden.', 'hidden'),
-        listed('codex-auto-review', ['medium']),
-        listed('codex-empty', []),
+        listed("gpt-6.3-sol", ["medium", "high"]),
+        listed("gpt-6.2-sol", ["medium", "low"]),
+        listed("gpt-6.1-sol", ["medium"], "Legacy model"),
+        listed("gpt-6.4-sol", ["medium"], "Hidden.", "hidden"),
+        listed("codex-auto-review", ["medium"]),
+        listed("codex-empty", []),
       ],
     },
     starts: [],
     previous: [],
-    selectedAccount: () => 'system-default',
+    selectedAccount: () => "system-default",
   })
-  assert.equal(got.status, 'ready')
-  if (got.status !== 'ready') return
+  assert.equal(got.status, "ready")
+  if (got.status !== "ready") return
   assert.deepEqual(
-    got.catalog.filter((candidate) => candidate.agent === 'codex'),
+    got.catalog.filter((candidate) => candidate.agent === "codex"),
     [
-      { agent: 'codex', model: 'codex-auto-review', effort: 'medium' },
-      { agent: 'codex', model: 'gpt-6.2-sol', effort: 'low' },
-      { agent: 'codex', model: 'gpt-6.3-sol', effort: 'high' },
-      { agent: 'codex', model: 'gpt-6.3-sol', effort: 'medium' },
+      { agent: "codex", model: "codex-auto-review", effort: "medium" },
+      { agent: "codex", model: "gpt-6.2-sol", effort: "low" },
+      { agent: "codex", model: "gpt-6.3-sol", effort: "high" },
+      { agent: "codex", model: "gpt-6.3-sol", effort: "medium" },
     ],
   )
   assert.deepEqual(
-    got.catalog.filter((candidate) => candidate.agent === 'grok'),
-    [{ agent: 'grok', model: 'grok-4.7', effort: 'high' }],
+    got.catalog.filter((candidate) => candidate.agent === "grok"),
+    [{ agent: "grok", model: "grok-4.7", effort: "high" }],
   )
 })
 
-test('보안 리뷰 행은 Sonnet high 하나의 비율이 1 이고 다른 행은 세 에이전트를 본다', () => {
+test("보안 리뷰 행은 Sonnet high 하나의 비율이 1 이고 다른 행은 세 에이전트를 본다", () => {
   const got = runPolicy({
     table: selectionTable([
-      '| `review` | 리뷰 | `claude` `claude-haiku-5-5` `high` / `codex` `gpt-6.3-sol` `medium` | 기준 |',
-      '| `security-review` | 보안 | `claude` `claude-sonnet-5-5` `high` | Claude |',
+      "| `review` | 리뷰 | `claude` `claude-haiku-5-5` `high` / `codex` `gpt-6.3-sol` `medium` | 기준 |",
+      "| `security-review` | 보안 | `claude` `claude-sonnet-5-5` `high` | Claude |",
     ]),
   })
-  const security = got.snap?.rows.find((row) => row.id === 'security-review')
-  const review = got.snap?.rows.find((row) => row.id === 'review')
+  const security = got.snap?.rows.find((row) => row.id === "security-review")
+  const review = got.snap?.rows.find((row) => row.id === "review")
   assert.equal(security?.candidates?.length, 1)
-  assert.equal(security?.candidates?.[0].model, 'claude-sonnet-5-5')
-  assert.equal(security?.candidates?.[0].effort, 'high')
+  assert.equal(security?.candidates?.[0].model, "claude-sonnet-5-5")
+  assert.equal(security?.candidates?.[0].effort, "high")
   close(security?.candidates?.[0].ratio ?? NaN, 1)
-  assert.equal(security?.distribution, 'ready')
-  assert.deepEqual([...new Set(review?.candidates?.map((candidate) => candidate.agent) ?? [])].sort(), ['claude', 'codex', 'grok'])
+  assert.equal(security?.distribution, "ready")
+  assert.deepEqual([...new Set(review?.candidates?.map((candidate) => candidate.agent) ?? [])].sort(), ["claude", "codex", "grok"])
 })
 
-test('Claude 시작 기록의 다른 세대는 정식 id 로 더해지고 계열 밖 이름과 Grok 꼬리는 빠진다', () => {
+test("Claude 시작 기록의 다른 세대는 정식 id 로 더해지고 계열 밖 이름과 Grok 꼬리는 빠진다", () => {
   const got = runPolicy({
-    table: selectionTable(['| `work` | 구현 | `codex` `gpt-6.3-sol` `medium` | 기준 |']),
+    table: selectionTable(["| `work` | 구현 | `codex` `gpt-6.3-sol` `medium` | 기준 |"]),
     starts: [
-      { agent: 'claude', model: 'claude-opus-5-6', effort: 'high', account: null },
-      { agent: 'claude', model: 'not-a-family', effort: 'high', account: null },
-      { agent: 'grok', model: 'grok-4.7-build', effort: 'high', account: null },
-      { agent: 'grok', model: 'grok-4.6', effort: 'high', account: null },
+      { agent: "claude", model: "claude-opus-5-6", effort: "high", account: null },
+      { agent: "claude", model: "not-a-family", effort: "high", account: null },
+      { agent: "grok", model: "grok-4.7-build", effort: "high", account: null },
+      { agent: "grok", model: "grok-4.6", effort: "high", account: null },
     ],
   })
   const models = got.snap?.catalog.map((candidate) => `${candidate.agent} ${candidate.model} ${candidate.effort}`)
-  assert.ok(models?.includes('claude claude-opus-5-5 high'))
-  assert.equal(models?.includes('claude claude-opus-5-6 high'), false)
+  assert.ok(models?.includes("claude claude-opus-5-5 high"))
+  assert.equal(models?.includes("claude claude-opus-5-6 high"), false)
   assert.equal(
-    models?.some((item) => item.includes('not-a-family')),
+    models?.some((item) => item.includes("not-a-family")),
     false,
   )
-  assert.ok(models?.includes('grok grok-4.7 high'))
-  assert.ok(models?.includes('grok grok-4.6 high'))
-  assert.equal(models?.filter((item) => item === 'grok grok-4.7 high').length, 1)
+  assert.ok(models?.includes("grok grok-4.7 high"))
+  assert.ok(models?.includes("grok grok-4.6 high"))
+  assert.equal(models?.filter((item) => item === "grok grok-4.7 high").length, 1)
 })
 
-test('Codex 목록을 읽지 못하면 기존 파일을 유지하고 파일이 없으면 만들지 않으며 다른 읽기를 하지 않는다', () => {
-  const missing = runPolicy({ codexFailure: '목록 실패' })
+test("Codex 목록을 읽지 못하면 기존 파일을 유지하고 파일이 없으면 만들지 않으며 다른 읽기를 하지 않는다", () => {
+  const missing = runPolicy({ codexFailure: "목록 실패" })
   assert.equal(missing.snap, null)
-  assert.deepEqual(missing.order, ['reset', 'list'])
+  assert.deepEqual(missing.order, ["reset", "list"])
   assert.equal(missing.calls.prices, 0)
   assert.equal(missing.calls.starts, 0)
   assert.equal(missing.calls.snapshot, 0)
   assert.equal(missing.calls.table, 0)
-  assert.match(missing.lines[0] ?? '', /^ROUTING-POLICY-FAIL /)
+  assert.match(missing.lines[0] ?? "", /^ROUTING-POLICY-FAIL /)
 
   const first = runPolicy({})
   assert.ok(first.snap)
-  const text = readFileSync(first.file, 'utf8')
-  const again = runPolicy({ file: first.file, now: NOW + WATCH_MS, codexFailure: '목록 실패' })
-  assert.equal(readFileSync(again.file, 'utf8'), text)
+  const text = readFileSync(first.file, "utf8")
+  const again = runPolicy({ file: first.file, now: NOW + WATCH_MS, codexFailure: "목록 실패" })
+  assert.equal(readFileSync(again.file, "utf8"), text)
   assert.equal(again.calls.prices, 0)
-  assert.match(again.lines[0] ?? '', /^ROUTING-POLICY-FAIL /)
+  assert.match(again.lines[0] ?? "", /^ROUTING-POLICY-FAIL /)
 })
 
-test('단가, 모델 표, 순위 스냅샷을 읽지 못하면 파일을 만들지 않는다', () => {
-  for (const key of ['pricesThrow', 'tableThrow', 'snapshotThrow'] as const) {
+test("단가, 모델 표, 순위 스냅샷을 읽지 못하면 파일을 만들지 않는다", () => {
+  for (const key of ["pricesThrow", "tableThrow", "snapshotThrow"] as const) {
     const got = runPolicy({ [key]: true })
     assert.equal(got.snap, null, key)
-    assert.match(got.lines.join('\n'), /ROUTING-POLICY-FAIL/, key)
+    assert.match(got.lines.join("\n"), /ROUTING-POLICY-FAIL/, key)
   }
 })
 
-test('단가 파일이 없으면 읽기 실패로 보고 이전 스냅샷을 유지한다', () => {
+test("단가 파일이 없으면 읽기 실패로 보고 이전 스냅샷을 유지한다", () => {
   const first = runPolicy({})
   assert.ok(first.snap)
-  const text = readFileSync(first.file, 'utf8')
-  const missing = join(tempDir('routing-policy-'), 'missing-prices.md')
+  const text = readFileSync(first.file, "utf8")
+  const missing = join(tempDir("routing-policy-"), "missing-prices.md")
   const loaded = loadModelPrices(missing)
   assert.equal(loaded.ok, false)
   const again = runPolicy({ file: first.file, now: NOW + WATCH_MS, priceFile: missing })
-  assert.equal(readFileSync(again.file, 'utf8'), text)
+  assert.equal(readFileSync(again.file, "utf8"), text)
   assert.equal(again.calls.snapshot, 0)
   assert.equal(again.calls.prices, 0)
-  assert.equal(again.lines[0], 'ROUTING-POLICY-FAIL 단가표를 읽지 못했다')
+  assert.equal(again.lines[0], "ROUTING-POLICY-FAIL 단가표를 읽지 못했다")
 })
 
-test('시작 이력은 홈이 아닌 저장소에서 ORCH_DIR 을 지운 뒤에 읽고 끝나면 되돌린다', () => {
+test("시작 이력은 홈이 아닌 저장소에서 ORCH_DIR 을 지운 뒤에 읽고 끝나면 되돌린다", () => {
   const saved = process.env.ORCH_DIR
-  process.env.ORCH_DIR = '/tmp/shared-orch'
+  process.env.ORCH_DIR = "/tmp/shared-orch"
   const seen: Array<{ path: string; dir: string | undefined }> = []
   try {
     const rows = collectStarts(
       [
-        { path: '/repos/a', home: false },
-        { path: '/repos/b', home: true },
+        { path: "/repos/a", home: false },
+        { path: "/repos/b", home: true },
       ],
       (repo) => {
         seen.push({ path: repo, dir: process.env.ORCH_DIR })
-        if (repo === '/repos/a') {
+        if (repo === "/repos/a") {
           return [
-            { effective: { agent: 'claude', model: 'claude-opus-5-6', effort: 'high' }, account: 'acct-1' },
-            { effective: { agent: 'codex', model: 'gpt-6.3-sol', effort: 'medium' }, account: null },
-            { effective: { agent: 'claude', model: 'claude-haiku-5-5', effort: 'high', model_unverified: true }, account: null },
+            { effective: { agent: "claude", model: "claude-opus-5-6", effort: "high" }, account: "acct-1" },
+            { effective: { agent: "codex", model: "gpt-6.3-sol", effort: "medium" }, account: null },
+            { effective: { agent: "claude", model: "claude-haiku-5-5", effort: "high", model_unverified: true }, account: null },
           ]
         }
-        return [{ effective: { agent: 'grok', model: 'grok-4.7-build', effort: 'high' }, account: null }]
+        return [{ effective: { agent: "grok", model: "grok-4.7-build", effort: "high" }, account: null }]
       },
     )
     assert.deepEqual(seen, [
-      { path: '/repos/a', dir: undefined },
-      { path: '/repos/b', dir: '/tmp/shared-orch' },
+      { path: "/repos/a", dir: undefined },
+      { path: "/repos/b", dir: "/tmp/shared-orch" },
     ])
     assert.deepEqual(
       rows.map((row) => `${row.agent} ${row.model} ${row.effort} ${row.account}`),
-      ['claude claude-opus-5-6 high acct-1', 'grok grok-4.7-build high null'],
+      ["claude claude-opus-5-6 high acct-1", "grok grok-4.7-build high null"],
     )
     assert.throws(
       () =>
-        collectStarts([{ path: '/repos/a', home: false }], () => {
-          throw new Error('시작 이력을 읽지 못했다')
+        collectStarts([{ path: "/repos/a", home: false }], () => {
+          throw new Error("시작 이력을 읽지 못했다")
         }),
       /시작 이력을 읽지 못했다/,
     )
-    assert.equal(process.env.ORCH_DIR, '/tmp/shared-orch')
+    assert.equal(process.env.ORCH_DIR, "/tmp/shared-orch")
   } finally {
     if (saved === undefined) delete process.env.ORCH_DIR
     else process.env.ORCH_DIR = saved
   }
 })
 
-test('단가 절이 없는 파일은 읽기 실패가 아니어서 빈 단가로 스냅샷을 쓴다', () => {
-  const dir = tempDir('routing-policy-')
-  const priceFile = join(dir, 'prices.md')
-  writeFileSync(priceFile, '# 제목\n')
+test("단가 절이 없는 파일은 읽기 실패가 아니어서 빈 단가로 스냅샷을 쓴다", () => {
+  const dir = tempDir("routing-policy-")
+  const priceFile = join(dir, "prices.md")
+  writeFileSync(priceFile, "# 제목\n")
   const loaded = loadModelPrices(priceFile)
   assert.equal(loaded.ok, true)
   if (!loaded.ok) return
   assert.equal(loaded.prices.size, 0)
-  const got = runPolicy({ file: join(dir, 'routing-policy.json'), priceFile })
+  const got = runPolicy({ file: join(dir, "routing-policy.json"), priceFile })
   assert.equal(got.snap?.recalculated_at, NOW)
   assert.equal(got.calls.snapshot, 1)
   assert.deepEqual(got.lines, [])
 })
 
-test('시작 기록을 읽지 못하면 이전 Claude 를 유지하고 Grok 시드와 이전 Grok 을 남기며 Codex 는 갱신한다', () => {
+test("시작 기록을 읽지 못하면 이전 Claude 를 유지하고 Grok 시드와 이전 Grok 을 남기며 Codex 는 갱신한다", () => {
   const first = runPolicy({
-    table: selectionTable(['| `work` | 구현 | `claude` `claude-haiku-5-5` `high` | 기준 |']),
-    models: [listed('gpt-6.2-sol', ['medium'])],
+    table: selectionTable(["| `work` | 구현 | `claude` `claude-haiku-5-5` `high` | 기준 |"]),
+    models: [listed("gpt-6.2-sol", ["medium"])],
     starts: [
-      { agent: 'claude', model: 'claude-opus-5-6', effort: 'high', account: null },
-      { agent: 'grok', model: 'grok-4.6', effort: 'high', account: null },
+      { agent: "claude", model: "claude-opus-5-6", effort: "high", account: null },
+      { agent: "grok", model: "grok-4.6", effort: "high", account: null },
     ],
   })
   const second = runPolicy({
     file: first.file,
     now: NOW + WATCH_MS,
-    table: selectionTable(['| `work` | 구현 | `claude` `claude-sonnet-5-5` `high` | 기준 |']),
-    models: [listed('gpt-6.3-sol', ['medium'])],
+    table: selectionTable(["| `work` | 구현 | `claude` `claude-sonnet-5-5` `high` | 기준 |"]),
+    models: [listed("gpt-6.3-sol", ["medium"])],
     startsThrow: true,
   })
   const models = second.snap?.catalog.map((candidate) => `${candidate.agent} ${candidate.model}`)
-  assert.ok(models?.includes('claude claude-haiku-5-5'))
-  assert.ok(models?.includes('claude claude-opus-5-5'))
-  assert.equal(models?.includes('claude claude-sonnet-5-5'), false)
-  assert.ok(models?.includes('grok grok-4.7'))
-  assert.ok(models?.includes('grok grok-4.6'))
-  assert.ok(models?.includes('codex gpt-6.3-sol'))
-  assert.equal(models?.includes('codex gpt-6.2-sol'), false)
+  assert.ok(models?.includes("claude claude-haiku-5-5"))
+  assert.ok(models?.includes("claude claude-opus-5-5"))
+  assert.equal(models?.includes("claude claude-sonnet-5-5"), false)
+  assert.ok(models?.includes("grok grok-4.7"))
+  assert.ok(models?.includes("grok grok-4.6"))
+  assert.ok(models?.includes("codex gpt-6.3-sol"))
+  assert.equal(models?.includes("codex gpt-6.2-sol"), false)
   assert.equal(second.calls.selected, 0)
   assert.equal(second.snap?.recalculated_at, NOW + WATCH_MS)
 })
 
-test('시작 기록이 비어 있으면 실패가 아니어서 표의 Claude 시드를 쓰고 이전만 있던 Claude 는 빠진다', () => {
+test("시작 기록이 비어 있으면 실패가 아니어서 표의 Claude 시드를 쓰고 이전만 있던 Claude 는 빠진다", () => {
   const first = runPolicy({
-    table: selectionTable(['| `work` | 구현 | `claude` `claude-haiku-5-5` `high` | 기준 |']),
-    starts: [{ agent: 'claude', model: 'claude-opus-5-6', effort: 'high', account: null }],
+    table: selectionTable(["| `work` | 구현 | `claude` `claude-haiku-5-5` `high` | 기준 |"]),
+    starts: [{ agent: "claude", model: "claude-opus-5-6", effort: "high", account: null }],
   })
   const second = runPolicy({
     file: first.file,
     now: NOW + WATCH_MS,
-    table: selectionTable(['| `work` | 구현 | `claude` `claude-sonnet-5-5` `high` | 기준 |']),
+    table: selectionTable(["| `work` | 구현 | `claude` `claude-sonnet-5-5` `high` | 기준 |"]),
     starts: [],
   })
   const models = second.snap?.catalog.map((candidate) => candidate.model)
-  assert.ok(models?.includes('claude-sonnet-5-5'))
-  assert.equal(models?.includes('claude-opus-5-5'), false)
-  assert.equal(models?.includes('claude-haiku-5-5'), false)
+  assert.ok(models?.includes("claude-sonnet-5-5"))
+  assert.equal(models?.includes("claude-opus-5-5"), false)
+  assert.equal(models?.includes("claude-haiku-5-5"), false)
 })
 
-test('선택 계정이 특정 id 이면 계정 칸이 없거나 다른 시작 행은 빠지고 system-default 는 계정 칸이 없는 행을 남긴다', () => {
+test("선택 계정이 특정 id 이면 계정 칸이 없거나 다른 시작 행은 빠지고 system-default 는 계정 칸이 없는 행을 남긴다", () => {
   const starts: StartRow[] = [
-    { agent: 'claude', model: 'claude-opus-5-6', effort: 'high', account: 'acct-1' },
-    { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'high', account: null },
-    { agent: 'claude', model: 'claude-haiku-5-5', effort: 'high', account: 'acct-2' },
+    { agent: "claude", model: "claude-opus-5-6", effort: "high", account: "acct-1" },
+    { agent: "claude", model: "claude-sonnet-5-5", effort: "high", account: null },
+    { agent: "claude", model: "claude-haiku-5-5", effort: "high", account: "acct-2" },
   ]
-  const table = selectionTable(['| `work` | 구현 | `codex` `gpt-6.3-sol` `medium` | 기준 |'])
-  const picked = runPolicy({ table, starts, selectedAccount: (agent) => (agent === 'claude' ? 'acct-1' : 'system-default') })
-  const pickedModels = picked.snap?.catalog.filter((candidate) => candidate.agent === 'claude').map((candidate) => candidate.model)
-  assert.deepEqual(pickedModels, ['claude-opus-5-5'])
+  const table = selectionTable(["| `work` | 구현 | `codex` `gpt-6.3-sol` `medium` | 기준 |"])
+  const picked = runPolicy({ table, starts, selectedAccount: (agent) => (agent === "claude" ? "acct-1" : "system-default") })
+  const pickedModels = picked.snap?.catalog.filter((candidate) => candidate.agent === "claude").map((candidate) => candidate.model)
+  assert.deepEqual(pickedModels, ["claude-opus-5-5"])
 
   const system = runPolicy({
     table,
     starts: [
-      { agent: 'claude', model: 'claude-opus-5-6', effort: 'high', account: null },
-      { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'high', account: 'system-default' },
-      { agent: 'claude', model: 'claude-haiku-5-5', effort: 'high', account: 'acct-2' },
+      { agent: "claude", model: "claude-opus-5-6", effort: "high", account: null },
+      { agent: "claude", model: "claude-sonnet-5-5", effort: "high", account: "system-default" },
+      { agent: "claude", model: "claude-haiku-5-5", effort: "high", account: "acct-2" },
     ],
   })
   assert.deepEqual(
-    system.snap?.catalog.filter((candidate) => candidate.agent === 'claude').map((candidate) => candidate.model),
-    ['claude-opus-5-5', 'claude-sonnet-5-5'],
+    system.snap?.catalog.filter((candidate) => candidate.agent === "claude").map((candidate) => candidate.model),
+    ["claude-opus-5-5", "claude-sonnet-5-5"],
   )
 })
 
-test('Claude 계정을 확인하지 못하면 이전 Claude 만 유지하고 시작 행과 표 시드는 더하지 않는다', () => {
-  const first = runPolicy({ table: selectionTable(['| `work` | 구현 | `claude` `claude-haiku-5-5` `high` | 기준 |']) })
+test("Claude 계정을 확인하지 못하면 이전 Claude 만 유지하고 시작 행과 표 시드는 더하지 않는다", () => {
+  const first = runPolicy({ table: selectionTable(["| `work` | 구현 | `claude` `claude-haiku-5-5` `high` | 기준 |"]) })
   const second = runPolicy({
     file: first.file,
     now: NOW + WATCH_MS,
-    table: selectionTable(['| `work` | 구현 | `claude` `claude-sonnet-5-5` `high` | 기준 |']),
-    starts: [{ agent: 'claude', model: 'claude-opus-5-6', effort: 'high', account: 'acct-1' }],
-    selectedAccount: (agent) => (agent === 'claude' ? null : 'system-default'),
+    table: selectionTable(["| `work` | 구현 | `claude` `claude-sonnet-5-5` `high` | 기준 |"]),
+    starts: [{ agent: "claude", model: "claude-opus-5-6", effort: "high", account: "acct-1" }],
+    selectedAccount: (agent) => (agent === "claude" ? null : "system-default"),
   })
-  const models = second.snap?.catalog.filter((candidate) => candidate.agent === 'claude').map((candidate) => candidate.model)
-  assert.deepEqual(models, ['claude-haiku-5-5'])
-  assert.ok(second.snap?.catalog.some((candidate) => candidate.agent === 'grok' && candidate.model === 'grok-4.7'))
+  const models = second.snap?.catalog.filter((candidate) => candidate.agent === "claude").map((candidate) => candidate.model)
+  assert.deepEqual(models, ["claude-haiku-5-5"])
+  assert.ok(second.snap?.catalog.some((candidate) => candidate.agent === "grok" && candidate.model === "grok-4.7"))
 })
 
-test('한 행의 순위만 실패하면 그 행의 해시와 시각을 유지하고 다른 행의 비율은 갱신한다', () => {
-  const table = selectionTable(['| `work` | 구현 | `claude` `claude-opus-5-5` `high` / `claude` `claude-haiku-5-5` `high` | 기준 |', '| `other` | 다른 | `claude` `claude-opus-5-5` `high` | 기준 |'])
-  const rankOf = (rowId: string, candidate: RoutingCohorts['candidates'][number]) => {
-    if (rowId !== 'work') return null
-    if (candidate.model === 'claude-haiku-5-5') return 1
-    if (candidate.model === 'claude-opus-5-5') return 2
+test("한 행의 순위만 실패하면 그 행의 해시와 시각을 유지하고 다른 행의 비율은 갱신한다", () => {
+  const table = selectionTable(["| `work` | 구현 | `claude` `claude-opus-5-5` `high` / `claude` `claude-haiku-5-5` `high` | 기준 |", "| `other` | 다른 | `claude` `claude-opus-5-5` `high` | 기준 |"])
+  const rankOf = (rowId: string, candidate: RoutingCohorts["candidates"][number]) => {
+    if (rowId !== "work") return null
+    if (candidate.model === "claude-haiku-5-5") return 1
+    if (candidate.model === "claude-opus-5-5") return 2
     return null
   }
   const first = runPolicy({ table, rankOf })
-  const workBefore = first.snap?.rows.find((row) => row.id === 'work')
-  const otherBefore = first.snap?.rows.find((row) => row.id === 'other')
+  const workBefore = first.snap?.rows.find((row) => row.id === "work")
+  const otherBefore = first.snap?.rows.find((row) => row.id === "other")
   assert.ok(workBefore?.policy_version && otherBefore?.policy_version)
   const second = runPolicy({
     file: first.file,
     now: NOW + WATCH_MS,
     table,
     rankOf: (rowId, candidate) => {
-      if (rowId !== 'work') return null
-      if (candidate.model === 'claude-opus-5-5') return 1
-      if (candidate.model === 'claude-haiku-5-5') return 2
+      if (rowId !== "work") return null
+      if (candidate.model === "claude-opus-5-5") return 1
+      if (candidate.model === "claude-haiku-5-5") return 2
       return null
     },
-    rankThrow: 'other',
+    rankThrow: "other",
   })
-  const work = second.snap?.rows.find((row) => row.id === 'work')
-  const other = second.snap?.rows.find((row) => row.id === 'other')
+  const work = second.snap?.rows.find((row) => row.id === "work")
+  const other = second.snap?.rows.find((row) => row.id === "other")
   assert.equal(other?.policy_version, otherBefore?.policy_version)
   assert.equal(other?.calculated_at, otherBefore?.calculated_at)
-  assert.equal(other?.held_reason, '이 행의 순위를 만들지 못했다')
+  assert.equal(other?.held_reason, "이 행의 순위를 만들지 못했다")
   assert.notEqual(work?.policy_version, workBefore?.policy_version)
   assert.equal(work?.calculated_at, NOW + WATCH_MS)
-  close(byModel(work?.candidates).get('claude-opus-5-5') ?? NaN, 0.625)
-  close(byModel(work?.candidates).get('claude-haiku-5-5') ?? NaN, 0.325)
+  close(byModel(work?.candidates).get("claude-opus-5-5") ?? NaN, 0.625)
+  close(byModel(work?.candidates).get("claude-haiku-5-5") ?? NaN, 0.325)
   assert.equal(second.snap?.recalculated_at, NOW + WATCH_MS)
 })
 
-test('재계산 시각부터 24시간이 지나기 전에는 단가와 목록과 시작 기록과 순위 스냅샷을 읽지 않고 파일을 한 번만 쓴다', () => {
-  const first = runPolicy({ now: NOW, accountId: 'acct-a' })
-  const text = readFileSync(first.file, 'utf8')
-  const inside = runPolicy({ file: first.file, now: NOW + WATCH_MS - 1, accountId: 'acct-b' })
+test("재계산 시각부터 24시간이 지나기 전에는 단가와 목록과 시작 기록과 순위 스냅샷을 읽지 않고 파일을 한 번만 쓴다", () => {
+  const first = runPolicy({ now: NOW, accountId: "acct-a" })
+  const text = readFileSync(first.file, "utf8")
+  const inside = runPolicy({ file: first.file, now: NOW + WATCH_MS - 1, accountId: "acct-b" })
   assert.equal(inside.calls.codex, 0)
   assert.equal(inside.calls.prices, 0)
   assert.equal(inside.calls.starts, 0)
   assert.equal(inside.calls.snapshot, 0)
   assert.equal(inside.calls.account, 0)
-  assert.equal(readFileSync(inside.file, 'utf8'), text)
-  const due = runPolicy({ file: first.file, now: NOW + WATCH_MS, accountId: 'acct-c' })
+  assert.equal(readFileSync(inside.file, "utf8"), text)
+  const due = runPolicy({ file: first.file, now: NOW + WATCH_MS, accountId: "acct-c" })
   assert.equal(due.calls.codex, 1)
   assert.equal(due.calls.reset, 1)
   assert.equal(inside.calls.reset, 0)
-  assert.equal(due.snap?.account_id, 'acct-c')
+  assert.equal(due.snap?.account_id, "acct-c")
   assert.equal(due.snap?.recalculated_at, NOW + WATCH_MS)
 })
 
-test('재계산 시점이 되면 Codex 목록 캐시를 비운 뒤에 목록을 읽는다', () => {
+test("재계산 시점이 되면 Codex 목록 캐시를 비운 뒤에 목록을 읽는다", () => {
   const first = runPolicy({})
-  assert.deepEqual(first.order, ['reset', 'list'])
+  assert.deepEqual(first.order, ["reset", "list"])
   const inside = runPolicy({ file: first.file, now: NOW + WATCH_MS - 1 })
   assert.deepEqual(inside.order, [])
   const due = runPolicy({ file: first.file, now: NOW + WATCH_MS })
-  assert.deepEqual(due.order, ['reset', 'list'])
+  assert.deepEqual(due.order, ["reset", "list"])
   assert.equal(due.calls.reset, 1)
   assert.equal(due.calls.codex, 1)
 })
 
-test('네 후보의 저장 비율은 0.625, 0.325, 0.025, 0.025 이고 단독 1위는 기본 후보와 이력을 바꾼다', () => {
+test("네 후보의 저장 비율은 0.625, 0.325, 0.025, 0.025 이고 단독 1위는 기본 후보와 이력을 바꾼다", () => {
   const record: CandidateRecord = {
-    repo: 'repo',
+    repo: "repo",
     pr: 3,
-    outcome: 'merged',
+    outcome: "merged",
     merged_at: new Date(NOW - 1_000).toISOString(),
     closed_at: null,
-    task_row: 'work',
-    dispatches: [{ dispatch: 'old', at: new Date(NOW - 2_000).toISOString(), agent: 'codex', model: 'gpt-6.0-sol', effort: 'medium', opened_pr: true, tokens }],
+    task_row: "work",
+    dispatches: [{ dispatch: "old", at: new Date(NOW - 2_000).toISOString(), agent: "codex", model: "gpt-6.0-sol", effort: "medium", opened_pr: true, tokens }],
   }
   const got = runPolicy({
     snapshot: { records: [record], assignments: [], factor: null },
     rankOf: (_rowId, candidate) => {
-      if (candidate.model === 'claude-haiku-5-5') return 1
-      if (candidate.model === 'claude-opus-5-5') return 2
+      if (candidate.model === "claude-haiku-5-5") return 1
+      if (candidate.model === "claude-opus-5-5") return 2
       return null
     },
   })
-  const row = got.snap?.rows.find((item) => item.id === 'work')
+  const row = got.snap?.rows.find((item) => item.id === "work")
   const ratios = byModel(row?.candidates)
-  close(ratios.get('claude-haiku-5-5') ?? NaN, 0.625)
-  close(ratios.get('claude-opus-5-5') ?? NaN, 0.325)
-  close(ratios.get('gpt-6.3-sol') ?? NaN, 0.025)
-  close(ratios.get('grok-4.7') ?? NaN, 0.025)
-  assert.equal(ratios.get('gpt-6.0-sol'), null)
+  close(ratios.get("claude-haiku-5-5") ?? NaN, 0.625)
+  close(ratios.get("claude-opus-5-5") ?? NaN, 0.325)
+  close(ratios.get("gpt-6.3-sol") ?? NaN, 0.025)
+  close(ratios.get("grok-4.7") ?? NaN, 0.025)
+  assert.equal(ratios.get("gpt-6.0-sol"), null)
   const known = [...ratios.values()].filter((ratio): ratio is number => ratio !== null)
   close(
     known.reduce((sum, ratio) => sum + ratio, 0),
     1,
   )
-  assert.equal(row?.distribution, 'ready')
-  assert.equal(row?.default_candidate?.model, 'claude-haiku-5-5')
-  assert.equal(row?.previous_default?.model, 'claude-opus-5-5')
-  assert.equal(row?.change_reason, '품질 기준을 통과한 단독 1위')
+  assert.equal(row?.distribution, "ready")
+  assert.equal(row?.default_candidate?.model, "claude-haiku-5-5")
+  assert.equal(row?.previous_default?.model, "claude-opus-5-5")
+  assert.equal(row?.change_reason, "품질 기준을 통과한 단독 1위")
   assert.equal(row?.history?.length, 1)
-  assert.equal(row?.history?.[0].reason, '품질 기준을 통과한 단독 1위')
-  assert.equal(row?.history?.[0].from.model, 'claude-opus-5-5')
-  assert.equal(row?.history?.[0].to.model, 'claude-haiku-5-5')
-  assert.match(row?.policy_version ?? '', /^[0-9a-f]{64}$/)
+  assert.equal(row?.history?.[0].reason, "품질 기준을 통과한 단독 1위")
+  assert.equal(row?.history?.[0].from.model, "claude-opus-5-5")
+  assert.equal(row?.history?.[0].to.model, "claude-haiku-5-5")
+  assert.match(row?.policy_version ?? "", /^[0-9a-f]{64}$/)
 })
 
-test('공동 1위와 순위 없음은 기본 후보 이력을 늘리지 않는다', () => {
+test("공동 1위와 순위 없음은 기본 후보 이력을 늘리지 않는다", () => {
   const tie = runPolicy({
-    rankOf: (_rowId, candidate) => (candidate.model === 'claude-haiku-5-5' || candidate.model === 'claude-opus-5-5' ? 1 : null),
+    rankOf: (_rowId, candidate) => (candidate.model === "claude-haiku-5-5" || candidate.model === "claude-opus-5-5" ? 1 : null),
   })
   const tied = tie.snap?.rows[0]
   assert.equal(tied?.history?.length, 0)
-  assert.equal(tied?.default_candidate?.model, 'claude-opus-5-5')
+  assert.equal(tied?.default_candidate?.model, "claude-opus-5-5")
   assert.equal(tied?.change_reason, null)
 
   const none = runPolicy({})
   const unranked = none.snap?.rows[0]
   assert.equal(unranked?.history?.length, 0)
-  assert.equal(unranked?.default_candidate?.model, 'claude-opus-5-5')
-  close(byModel(unranked?.candidates).get('claude-opus-5-5') ?? NaN, 0.1 / 4 + 0.9)
-  close(byModel(unranked?.candidates).get('grok-4.7') ?? NaN, 0.1 / 4)
+  assert.equal(unranked?.default_candidate?.model, "claude-opus-5-5")
+  close(byModel(unranked?.candidates).get("claude-opus-5-5") ?? NaN, 0.1 / 4 + 0.9)
+  close(byModel(unranked?.candidates).get("grok-4.7") ?? NaN, 0.1 / 4)
 })
 
-test('Codex 수신자는 세대 선택이 가리키는 slug 이고 그 slug 가 허용 집합에 없으면 비율을 만들지 않는다', () => {
+test("Codex 수신자는 세대 선택이 가리키는 slug 이고 그 slug 가 허용 집합에 없으면 비율을 만들지 않는다", () => {
   const upgraded = runPolicy({
-    table: selectionTable(['| `work` | 구현 | `codex` `gpt-6.2-sol` `medium` | 기준 |']),
-    models: [listed('gpt-6.2-sol', ['medium']), listed('gpt-6.3-sol', ['medium'])],
+    table: selectionTable(["| `work` | 구현 | `codex` `gpt-6.2-sol` `medium` | 기준 |"]),
+    models: [listed("gpt-6.2-sol", ["medium"]), listed("gpt-6.3-sol", ["medium"])],
   })
   const up = upgraded.snap?.rows[0]
-  assert.equal(up?.default_candidate?.model, 'gpt-6.3-sol')
-  assert.equal(up?.distribution, 'ready')
+  assert.equal(up?.default_candidate?.model, "gpt-6.3-sol")
+  assert.equal(up?.distribution, "ready")
   assert.equal(
-    upgraded.snap?.catalog.some((candidate) => candidate.model === 'gpt-6.2-sol'),
+    upgraded.snap?.catalog.some((candidate) => candidate.model === "gpt-6.2-sol"),
     false,
   )
 
   const current = runPolicy({
-    table: selectionTable(['| `work` | 구현 | `codex` `gpt-6.3-sol` `medium` | 기준 |']),
-    models: [listed('gpt-6.3-sol', ['medium'])],
+    table: selectionTable(["| `work` | 구현 | `codex` `gpt-6.3-sol` `medium` | 기준 |"]),
+    models: [listed("gpt-6.3-sol", ["medium"])],
   })
-  assert.equal(current.snap?.rows[0].default_candidate?.model, 'gpt-6.3-sol')
-  assert.equal(current.snap?.rows[0].distribution, 'ready')
+  assert.equal(current.snap?.rows[0].default_candidate?.model, "gpt-6.3-sol")
+  assert.equal(current.snap?.rows[0].distribution, "ready")
 
   const withheld = runPolicy({
-    table: selectionTable(['| `work` | 구현 | `codex` `gpt-6.2-sol` `medium` | 기준 |']),
-    models: [listed('gpt-6.1-sol', ['medium'], 'Previous generation model')],
+    table: selectionTable(["| `work` | 구현 | `codex` `gpt-6.2-sol` `medium` | 기준 |"]),
+    models: [listed("gpt-6.1-sol", ["medium"], "Previous generation model")],
   })
   const held = withheld.snap?.rows[0]
-  assert.equal(held?.distribution, 'withheld')
-  assert.equal(held?.default_candidate?.model, 'gpt-6.1-sol')
+  assert.equal(held?.distribution, "withheld")
+  assert.equal(held?.default_candidate?.model, "gpt-6.1-sol")
   assert.ok(held?.candidates?.every((candidate) => candidate.ratio === null))
   assert.equal(held?.history?.length, 0)
 })

@@ -4,22 +4,22 @@
 //
 // 실행: node --test extensions/work-board/tests/directory-update.spec.ts
 
-import assert from 'node:assert/strict'
-import { test } from 'node:test'
-import { installOf, updatePlugin } from '../hooks/register.js'
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { installOf, updatePlugin } from "../hooks/register.js"
 
-const DIR = '/plugins/fos-skills'
-const manifest = (v: string) => JSON.stringify({ name: 'fos-skills', version: v, repository: '' })
+const DIR = "/plugins/fos-skills"
+const manifest = (v: string) => JSON.stringify({ name: "fos-skills", version: v, repository: "" })
 
 // 시나리오마다 git 이 돌려줄 답. ancestor 는 `merge-base --is-ancestor HEAD FETCH_HEAD` 의 종료 코드다
 type GitState = { branch: string; status: string; ancestor: number }
-const CLEAN: GitState = { branch: 'main\n', status: '', ancestor: 0 }
+const CLEAN: GitState = { branch: "main\n", status: "", ancestor: 0 }
 const STATES: Record<string, GitState> = {
   success: CLEAN,
-  dirty: { ...CLEAN, status: ' M tracked.txt\n' },
-  staged: { ...CLEAN, status: 'M  tracked.txt\n' },
-  branch: { ...CLEAN, branch: 'feat/test\n' },
-  detached: { ...CLEAN, branch: 'HEAD\n' },
+  dirty: { ...CLEAN, status: " M tracked.txt\n" },
+  staged: { ...CLEAN, status: "M  tracked.txt\n" },
+  branch: { ...CLEAN, branch: "feat/test\n" },
+  detached: { ...CLEAN, branch: "HEAD\n" },
   // 로컬 커밋이 있어 main 이 원격의 조상이 아니다
   diverged: { ...CLEAN, ancestor: 1 },
   ahead: { ...CLEAN, ancestor: 1 },
@@ -40,24 +40,24 @@ function fakeHost(dir: string, state: GitState) {
   const fills: string[] = []
   const toasts: string[] = []
   const answer = (argv: string[]) => {
-    if (argv[0] !== 'git' || argv[1] !== '-C' || argv[2] !== dir) return { exitCode: 1, stdout: '', stderr: 'unknown' }
-    const sub = argv.slice(3).join(' ')
-    if (sub === 'rev-parse --abbrev-ref HEAD') return { exitCode: 0, stdout: state.branch, stderr: '' }
-    if (sub === 'status --porcelain --untracked-files=no') return { exitCode: 0, stdout: state.status, stderr: '' }
-    if (sub === 'fetch origin main') return { exitCode: 0, stdout: '', stderr: '' }
-    if (sub === 'merge-base --is-ancestor HEAD FETCH_HEAD') return { exitCode: state.ancestor, stdout: '', stderr: '' }
-    if (sub === 'pull --ff-only origin main') return { exitCode: 0, stdout: '', stderr: '' }
-    return { exitCode: 1, stdout: '', stderr: 'unknown' }
+    if (argv[0] !== "git" || argv[1] !== "-C" || argv[2] !== dir) return { exitCode: 1, stdout: "", stderr: "unknown" }
+    const sub = argv.slice(3).join(" ")
+    if (sub === "rev-parse --abbrev-ref HEAD") return { exitCode: 0, stdout: state.branch, stderr: "" }
+    if (sub === "status --porcelain --untracked-files=no") return { exitCode: 0, stdout: state.status, stderr: "" }
+    if (sub === "fetch origin main") return { exitCode: 0, stdout: "", stderr: "" }
+    if (sub === "merge-base --is-ancestor HEAD FETCH_HEAD") return { exitCode: state.ancestor, stdout: "", stderr: "" }
+    if (sub === "pull --ff-only origin main") return { exitCode: 0, stdout: "", stderr: "" }
+    return { exitCode: 1, stdout: "", stderr: "unknown" }
   }
   const $ = {
-    plugin: { root: dir, name: 'fos-skills' },
+    plugin: { root: dir, name: "fos-skills" },
     process: {
       run: async (argv: string[]) => {
         calls.push(argv)
         return answer(argv)
       },
     },
-    fs: { read: async () => manifest('1.5.0') },
+    fs: { read: async () => manifest("1.5.0") },
     prompt: {
       fill: async ({ text }: { text: string }) => {
         fills.push(text)
@@ -70,35 +70,35 @@ function fakeHost(dir: string, state: GitState) {
       invalidate: () => {},
     },
   }
-  const pulled = () => calls.some((argv) => argv[3] === 'pull')
+  const pulled = () => calls.some((argv) => argv[3] === "pull")
   return { $, calls, fills, toasts, pulled }
 }
 
 for (const name of Object.keys(STATES)) {
-  test('directory 설치본 ' + name + ': ' + (name === 'success' ? 'main 을 fast-forward 로 받고 /reload-plugins 를 채운다' : '받지 않고 이유를 알린다'), async () => {
+  test("directory 설치본 " + name + ": " + (name === "success" ? "main 을 fast-forward 로 받고 /reload-plugins 를 채운다" : "받지 않고 이유를 알린다"), async () => {
     const host = fakeHost(DIR, STATES[name])
-    await updatePlugin(host.$, { kind: 'directory', version: '1.4.0', dir: DIR, commit: 'old' } as never)
-    if (name === 'success') {
+    await updatePlugin(host.$, { kind: "directory", version: "1.4.0", dir: DIR, commit: "old" } as never)
+    if (name === "success") {
       assert.ok(
-        host.calls.some((argv) => argv.join(' ') === `git -C ${DIR} pull --ff-only origin main`),
+        host.calls.some((argv) => argv.join(" ") === `git -C ${DIR} pull --ff-only origin main`),
         JSON.stringify(host.calls),
       )
-      assert.deepEqual(host.fills, ['/reload-plugins'])
+      assert.deepEqual(host.fills, ["/reload-plugins"])
     } else {
       assert.equal(host.pulled(), false)
       assert.deepEqual(host.fills, [])
-      assert.match(host.toasts.at(-1) || '', REFUSAL[name])
+      assert.match(host.toasts.at(-1) || "", REFUSAL[name])
     }
   })
 }
 
-test('등록된 폴더를 --plugin-dir 로 읽어도 directory 이고, 변경이 있으면 받지 않는다', async () => {
-  const known = { market: { source: { source: 'directory', path: DIR } } }
-  const install = installOf(DIR, null, { version: '1.4.0' }, 'fos-skills', known)
-  assert.equal(install?.kind, 'directory')
+test("등록된 폴더를 --plugin-dir 로 읽어도 directory 이고, 변경이 있으면 받지 않는다", async () => {
+  const known = { market: { source: { source: "directory", path: DIR } } }
+  const install = installOf(DIR, null, { version: "1.4.0" }, "fos-skills", known)
+  assert.equal(install?.kind, "directory")
   const host = fakeHost(DIR, STATES.dirty)
   await updatePlugin(host.$, install as never)
   assert.equal(host.pulled(), false)
   assert.deepEqual(host.fills, [])
-  assert.match(host.toasts.at(-1) || '', /고치는 중인 파일/)
+  assert.match(host.toasts.at(-1) || "", /고치는 중인 파일/)
 })

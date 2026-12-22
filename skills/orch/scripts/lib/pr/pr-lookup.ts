@@ -14,20 +14,20 @@
 //
 // 조회 결과의 PR 은 `gh pr list --json` 과 같은 꼴(author 는 { login })이다. 판정은 부르는 쪽이 한다.
 
-import { github, jsonResult } from '../github/port.ts'
-import { isObject } from '../../core/json.ts'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { apiTarget } from '../github/gh.ts'
-import { PR_STATES, validPrs } from '../github/pr-queries.ts'
-import { ensure, pathOf } from '../paths.ts'
+import { github, jsonResult } from "../github/port.ts"
+import { isObject } from "../../core/json.ts"
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { apiTarget } from "../github/gh.ts"
+import { PR_STATES, validPrs } from "../github/pr-queries.ts"
+import { ensure, pathOf } from "../paths.ts"
 
 export type Pr = Record<string, unknown> & { number: number; state: string }
 export type Listed = { ok: boolean; prs: Pr[] }
 
 export const BATCH = 40
 export const OPEN_LIMIT = 1000
-const MERGED_FILE = 'merged-prs.json'
+const MERGED_FILE = "merged-prs.json"
 
 export class PrLookup {
   private readonly heads = new Map<string, Listed>()
@@ -45,9 +45,9 @@ export class PrLookup {
 
   private repoTarget(): { host: string; owner: string; name: string } | null {
     if (this.target !== undefined) return this.target
-    const view = jsonResult<{ url?: unknown }>(github().repos.info(null, 'url', { cwd: this.repo }))
-    const found = view.ok && isObject(view.data) && typeof view.data.url === 'string' ? apiTarget(view.data.url) : null
-    const [owner, name] = found ? found.slug.split('/') : []
+    const view = jsonResult<{ url?: unknown }>(github().repos.info(null, "url", { cwd: this.repo }))
+    const found = view.ok && isObject(view.data) && typeof view.data.url === "string" ? apiTarget(view.data.url) : null
+    const [owner, name] = found ? found.slug.split("/") : []
     this.target = found && owner && name ? { host: found.host, owner, name } : null
     return this.target
   }
@@ -73,10 +73,10 @@ export class PrLookup {
   list(name: string): Listed {
     const known = this.heads.get(name)
     if (known) return known
-    const done = github().pulls.list({ state: 'all', head: name, limit: 5, fields: this.fields, order: ['head', 'state', 'limit', 'json'] }, { cwd: this.repo })
+    const done = github().pulls.list({ state: "all", head: name, limit: 5, fields: this.fields, order: ["head", "state", "limit", "json"] }, { cwd: this.repo })
     let listed: Listed = { ok: false, prs: [] }
     // 빈 출력은 빈 목록이다. 포트는 빈 출력을 해석 실패로 돌려주므로 그 출력을 보고 가린다
-    const value = done.ok ? done.value : done.failure.kind === 'parse' && !done.failure.stdout.trim() ? [] : undefined
+    const value = done.ok ? done.value : done.failure.kind === "parse" && !done.failure.stdout.trim() ? [] : undefined
     if (value !== undefined) {
       const prs = validPrs(value)
       if (prs) listed = { ok: true, prs }
@@ -96,7 +96,7 @@ export class PrLookup {
     const found = new Map<number, { state: string; head: string | null }>()
     const save = (n: number, node: unknown) => {
       if (isObject(node) && PR_STATES.has(node.state as string)) {
-        found.set(n, { state: node.state as string, head: typeof node.headRefName === 'string' ? node.headRefName : null })
+        found.set(n, { state: node.state as string, head: typeof node.headRefName === "string" ? node.headRefName : null })
       }
     }
     const todo = [...new Set(numbers)].filter((n) => Number.isInteger(n) && n > 0)
@@ -108,7 +108,7 @@ export class PrLookup {
     }
     for (const n of todo) {
       if (found.has(n)) continue
-      const done = jsonResult<{ state?: unknown }>(github().pulls.viewJson(String(n), includeHead ? 'state,headRefName' : 'state', { cwd: this.repo, refresh: true }))
+      const done = jsonResult<{ state?: unknown }>(github().pulls.viewJson(String(n), includeHead ? "state,headRefName" : "state", { cwd: this.repo, refresh: true }))
       if (done.ok) save(n, done.data)
     }
     return found
@@ -117,9 +117,9 @@ export class PrLookup {
   // 열린 PR 의 base 와 head 를 한 번 읽는다. 읽지 못했거나 목록이 잘렸으면 null 이다
   private openPrs(refresh = false) {
     if (!refresh && this.open !== undefined) return this.open
-    const done = jsonResult<unknown>(github().pulls.list({ state: 'open', limit: OPEN_LIMIT, fields: 'baseRefName,headRefName' }, { cwd: this.repo, cache: false }))
+    const done = jsonResult<unknown>(github().pulls.list({ state: "open", limit: OPEN_LIMIT, fields: "baseRefName,headRefName" }, { cwd: this.repo, cache: false }))
     this.open = null
-    if (done.ok && Array.isArray(done.data) && done.data.length < OPEN_LIMIT && done.data.every((pr) => isObject(pr) && typeof pr.baseRefName === 'string')) {
+    if (done.ok && Array.isArray(done.data) && done.data.length < OPEN_LIMIT && done.data.every((pr) => isObject(pr) && typeof pr.baseRefName === "string")) {
       this.open = done.data
     }
     return this.open
@@ -132,21 +132,21 @@ export class PrLookup {
 
   openHeads(): Set<string> | null {
     const prs = this.openPrs(true)
-    return prs && prs.every((pr) => typeof pr.headRefName === 'string') ? new Set(prs.map((pr) => pr.headRefName!)) : null
+    return prs && prs.every((pr) => typeof pr.headRefName === "string") ? new Set(prs.map((pr) => pr.headRefName!)) : null
   }
 }
 
 type MergedEntry = { tip: string; pr: Pr }
 
 function mergedFile(repo: string): string {
-  return join(pathOf('state', repo), MERGED_FILE)
+  return join(pathOf("state", repo), MERGED_FILE)
 }
 
 function readMerged(repo: string): Record<string, MergedEntry> {
   try {
     const file = mergedFile(repo)
     if (!existsSync(file)) return {}
-    const data: unknown = JSON.parse(readFileSync(file, 'utf8'))
+    const data: unknown = JSON.parse(readFileSync(file, "utf8"))
     return isObject(data) ? (data as Record<string, MergedEntry>) : {}
   } catch {
     return {}
@@ -155,7 +155,7 @@ function readMerged(repo: string): Record<string, MergedEntry> {
 
 function writeMerged(repo: string, entries: Record<string, MergedEntry>): void {
   try {
-    const dir = ensure('state', repo)
+    const dir = ensure("state", repo)
     mkdirSync(dir, { recursive: true })
     const file = join(dir, MERGED_FILE)
     const temporary = `${file}.${process.pid}.tmp`
@@ -169,12 +169,12 @@ function writeMerged(repo: string, entries: Record<string, MergedEntry>): void {
 // 그 브랜치의 끝 커밋이 tip 일 때 남긴 MERGED PR. 없거나 끝 커밋이 다르면 null 이다
 export function cachedMerged(repo: string, branch: string, tip: string): Pr | null {
   const entry = readMerged(repo)[branch]
-  if (!entry || entry.tip !== tip || !isObject(entry.pr) || entry.pr.state !== 'MERGED' || !Number.isInteger(entry.pr.number)) return null
+  if (!entry || entry.tip !== tip || !isObject(entry.pr) || entry.pr.state !== "MERGED" || !Number.isInteger(entry.pr.number)) return null
   return entry.pr
 }
 
 export function rememberMerged(repo: string, branch: string, tip: string, pr: Pr): void {
-  if (pr.state !== 'MERGED' || !tip) return
+  if (pr.state !== "MERGED" || !tip) return
   const entries = readMerged(repo)
   if (entries[branch]?.tip === tip) return
   // 본문은 크고 판정에 쓰지 않는다. 필요한 쪽이 새로 읽는다

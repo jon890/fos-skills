@@ -46,14 +46,14 @@
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
 // hooks.json 은 이 파일을 PATH 의 `node` 로 부른다. node 를 찾지 못하면 Claude Code 는 오류를 보이고 막지 않는다.
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { activeWorkers, remainingWorkers, LIVE_STATES, type LookupStats } from '../scripts/lib/worker/worker-terminal.ts'
-import { machineDir } from '../scripts/lib/machine/machine.ts'
-import { orcaBin, withFull } from '../scripts/lib/orca.ts'
-import { runAsync } from '../scripts/lib/proc.ts'
-import type { RunResult } from '../scripts/lib/proc.ts'
-import { directRun, hookCommand, mask, pieces, stripHeredocs } from './shell-text.ts'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { activeWorkers, remainingWorkers, LIVE_STATES, type LookupStats } from "../scripts/lib/worker/worker-terminal.ts"
+import { machineDir } from "../scripts/lib/machine/machine.ts"
+import { orcaBin, withFull } from "../scripts/lib/orca.ts"
+import { runAsync } from "../scripts/lib/proc.ts"
+import type { RunResult } from "../scripts/lib/proc.ts"
+import { directRun, hookCommand, mask, pieces, stripHeredocs } from "./shell-text.ts"
 
 const SEND = /\borca\s+terminal\s+send\b/
 const TARGET_FLAG = /--terminal(?:\s+|=)/g
@@ -67,22 +67,22 @@ const FIRST_SCREEN = /agent-(?:trust-workspace|update-prompt|cwd-prompt|hooks-re
 
 const DEFAULT_BUDGET_MS = 7_000
 
-const SEND_TO_WORKER = '`orch worker send --dispatch <id> --body ...` 로 보낸다.'
-const RESEND = 'worker 가 아니면 `--terminal term_...` 처럼 handle 을 그대로 적어 다시 부른다.'
+const SEND_TO_WORKER = "`orch worker send --dispatch <id> --body ...` 로 보낸다."
+const RESEND = "worker 가 아니면 `--terminal term_...` 처럼 handle 을 그대로 적어 다시 부른다."
 const REASON = {
   worker: (handle: string) =>
     `orch: worker 터미널(${handle})에 \`orca terminal send\` 로 직접 쓰지 않는다. ` +
-    '작업 중이면 입력이 섞이고, 끝난 dispatch 면 지시가 어느 Task 에도 묶이지 않는다. ' +
+    "작업 중이면 입력이 섞이고, 끝난 dispatch 면 지시가 어느 Task 에도 묶이지 않는다. " +
     `${SEND_TO_WORKER} 깨우기만 하려면 \`orch worker nudge\` 를 쓴다. 끝난 dispatch 는 \`orch worker adopt\` 로 이어 붙인다.`,
   firstScreen: (handle: string, why: string) =>
     `orch: worker 터미널(${handle})이 첫 화면 대기가 아니라 \`--enter\` 를 보내지 않는다(${why}). ` + `${SEND_TO_WORKER} 첫 화면 승인이면 handle 을 그대로 적어 다시 부른다.`,
   variable:
-    'orch: `orca terminal send` 의 `--terminal` 값이 `term_` 로 시작하는 handle 글자가 아니라(변수나 명령 치환) ' +
+    "orch: `orca terminal send` 의 `--terminal` 값이 `term_` 로 시작하는 handle 글자가 아니라(변수나 명령 치환) " +
     `worker 터미널인지 확인할 수 없다. worker 면 ${SEND_TO_WORKER} ` +
-    'worker 가 아니거나 첫 화면 승인이면 `--terminal term_...` 처럼 handle 을 그대로 적어 다시 부른다.',
-  noTarget: 'orch: `--terminal` 이 없는 `orca terminal send` 는 대상을 알 수 없다. `--terminal term_...` 처럼 handle 을 그대로 적는다.',
+    "worker 가 아니거나 첫 화면 승인이면 `--terminal term_...` 처럼 handle 을 그대로 적어 다시 부른다.",
+  noTarget: "orch: `--terminal` 이 없는 `orca terminal send` 는 대상을 알 수 없다. `--terminal term_...` 처럼 handle 을 그대로 적는다.",
   remote:
-    'orch: `--environment` 나 `--pairing-code` 로 원격 서버의 터미널에 보내는 `orca terminal send` 는 ' +
+    "orch: `--environment` 나 `--pairing-code` 로 원격 서버의 터미널에 보내는 `orca terminal send` 는 " +
     `이 hook 이 worker 터미널인지 확인할 수 없다. worker 면 ${SEND_TO_WORKER} 아니면 그 서버의 셸에서 보낸다.`,
   failed: (why: string) => `orch: worker 터미널인지 확인하는 orca 조회가 실패했다: ${why}. ${RESEND}`,
   timeout: (ms: number) =>
@@ -128,7 +128,7 @@ function staticTargets(command: string): Static {
 
 function budgetMs(): number {
   const raw = process.env.ORCH_SEND_HOOK_BUDGET_MS
-  const value = raw === undefined || raw === '' ? NaN : Number(raw)
+  const value = raw === undefined || raw === "" ? NaN : Number(raw)
   return Number.isFinite(value) && value >= 0 ? value : DEFAULT_BUDGET_MS
 }
 
@@ -136,10 +136,10 @@ function budgetMs(): number {
 let budget = budgetMs()
 let startedAt = Date.now()
 let deadline = startedAt + budget
-const TIMEOUT = Symbol('timeout')
+const TIMEOUT = Symbol("timeout")
 let queries = 0
 let completed = 0
-let lastQuery = '-'
+let lastQuery = "-"
 let runTotal = 0
 let runsRead = 0
 
@@ -149,7 +149,7 @@ function startLookup(): void {
   deadline = startedAt + budget
   queries = 0
   completed = 0
-  lastQuery = '-'
+  lastQuery = "-"
   runTotal = 0
   runsRead = 0
 }
@@ -165,8 +165,8 @@ function addStats(stats: LookupStats): void {
 // orca 를 한 번 부르고 봉투의 result 객체를 낸다. 남은 시간이 없거나 넘기면 시간 초과, 그 밖의 문제는 조회 실패다.
 async function orcaResult(args: string[]): Promise<Record<string, unknown>> {
   const left = deadline - Date.now()
-  if (left <= 0) throw new LookupFailure('시간 초과', true)
-  const label = `orca ${args.join(' ')}`
+  if (left <= 0) throw new LookupFailure("시간 초과", true)
+  const label = `orca ${args.join(" ")}`
   queries++
   lastQuery = label
   let timer: NodeJS.Timeout | undefined
@@ -176,11 +176,11 @@ async function orcaResult(args: string[]): Promise<Record<string, unknown>> {
   })
   let done: RunResult | typeof TIMEOUT
   try {
-    done = await Promise.race([runAsync([orcaBin(), ...withFull(args), '--json'], { timeoutMs: left }), limit])
+    done = await Promise.race([runAsync([orcaBin(), ...withFull(args), "--json"], { timeoutMs: left }), limit])
   } finally {
     clearTimeout(timer)
   }
-  if (done === TIMEOUT || done.timedOut) throw new LookupFailure('시간 초과', true)
+  if (done === TIMEOUT || done.timedOut) throw new LookupFailure("시간 초과", true)
   completed++
   if (done.code !== 0) throw new LookupFailure(`${label} 가 종료 코드 ${done.code} 로 끝났다`)
   let envelope: unknown
@@ -190,23 +190,23 @@ async function orcaResult(args: string[]): Promise<Record<string, unknown>> {
     throw new LookupFailure(`${label} 의 출력이 JSON 이 아니다`)
   }
   const result = (envelope as { result?: unknown } | null)?.result
-  if (typeof result !== 'object' || result === null || Array.isArray(result)) {
+  if (typeof result !== "object" || result === null || Array.isArray(result)) {
     throw new LookupFailure(`${label} 의 응답에 result 객체가 없다`)
   }
   return result as Record<string, unknown>
 }
 
 async function hasAgent(handle: string): Promise<boolean> {
-  const result = await orcaResult(['terminal', 'show', '--terminal', handle])
+  const result = await orcaResult(["terminal", "show", "--terminal", handle])
   const terminal = result.terminal
-  if (typeof terminal !== 'object' || terminal === null) throw new LookupFailure('terminal show 응답에 result.terminal 이 없다')
+  if (typeof terminal !== "object" || terminal === null) throw new LookupFailure("terminal show 응답에 result.terminal 이 없다")
   const identity = (terminal as { agentIdentity?: unknown }).agentIdentity
-  return identity !== undefined && identity !== null && identity !== ''
+  return identity !== undefined && identity !== null && identity !== ""
 }
 
 // 머리 주석의 「판정 기억」
 function cacheFile(): string {
-  return join(machineDir(), 'send-hook-cache.json')
+  return join(machineDir(), "send-hook-cache.json")
 }
 
 function cacheMs(): number {
@@ -216,9 +216,9 @@ function cacheMs(): number {
 
 function readCache(): Record<string, number> {
   try {
-    const data: unknown = JSON.parse(readFileSync(cacheFile(), 'utf8'))
-    if (typeof data !== 'object' || data === null || Array.isArray(data)) return {}
-    return Object.fromEntries(Object.entries(data).filter(([, at]) => typeof at === 'number' && Number.isFinite(at))) as Record<string, number>
+    const data: unknown = JSON.parse(readFileSync(cacheFile(), "utf8"))
+    if (typeof data !== "object" || data === null || Array.isArray(data)) return {}
+    return Object.fromEntries(Object.entries(data).filter(([, at]) => typeof at === "number" && Number.isFinite(at))) as Record<string, number>
   } catch {
     return {}
   }
@@ -265,22 +265,22 @@ async function lookupWorkers(handles: string[]): Promise<Map<string, Worker>> {
 
 // 그 dispatch 가 첫 화면(신뢰, 업데이트 안내 같은)에서 사람을 기다리는가. 아니면 그 이유를 낸다.
 async function firstScreenProblem(dispatchId: string | null): Promise<string | null> {
-  if (!dispatchId) return 'worker-list 행에 dispatchId 가 없다'
+  if (!dispatchId) return "worker-list 행에 dispatchId 가 없다"
   let shown: Record<string, unknown>
   try {
-    shown = await orcaResult(['orchestration', 'worker-show', '--dispatch', dispatchId])
+    shown = await orcaResult(["orchestration", "worker-show", "--dispatch", dispatchId])
   } catch (err) {
     if (err instanceof LookupFailure && err.timeout) throw err
     return err instanceof Error ? err.message : String(err)
   }
   const wait = (shown.observation as { agentWait?: unknown } | undefined)?.agentWait
   const detail = (shown.projection as { stage?: { detail?: unknown } } | undefined)?.stage?.detail
-  return FIRST_SCREEN.test(JSON.stringify([wait ?? null, detail ?? null])) ? null : '일하는 단계다'
+  return FIRST_SCREEN.test(JSON.stringify([wait ?? null, detail ?? null])) ? null : "일하는 단계다"
 }
 
 async function decide(command: string): Promise<string | null> {
   const parsed = staticTargets(command)
-  if ('deny' in parsed) return parsed.deny
+  if ("deny" in parsed) return parsed.deny
   if (parsed.targets.size === 0) return null
   try {
     const workers = await lookupWorkers([...parsed.targets.keys()])
@@ -310,8 +310,8 @@ export async function main(readInput?: () => string): Promise<number> {
   startLookup()
   const command = hookCommand(readInput?.())
   const reason = command === null ? null : await decideClosed(command)
-  const decision = { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason }
-  await new Promise<void>((resolve) => process.stdout.write(reason === null ? '' : JSON.stringify({ hookSpecificOutput: decision }) + '\n', () => resolve()))
+  const decision = { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason }
+  await new Promise<void>((resolve) => process.stdout.write(reason === null ? "" : JSON.stringify({ hookSpecificOutput: decision }) + "\n", () => resolve()))
   return 0
 }
 

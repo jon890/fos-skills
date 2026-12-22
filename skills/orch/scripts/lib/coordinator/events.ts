@@ -111,26 +111,26 @@
 //   기록은 사후 확인용이라, 그 실패로 핸들러의 거부나 실패가 부르는 명령에 전해지지 않으면 안 되기 때문이다.
 //
 
-import { AsyncLocalStorage } from 'node:async_hooks'
-import { spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import { accessSync, appendFileSync, closeSync, constants as fsConstants, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs'
-import { basename, delimiter, dirname, join, resolve } from 'node:path'
-import { StringDecoder } from 'node:string_decoder'
-import { setTimeout as sleep } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
-import { loadConfig } from '../config.ts'
-import { RETIRED_DRAFT_CI_EVENTS } from '../../core/config.ts'
-import { positiveNumber } from '../../core/config-keys.ts'
-import { configError, readKeys } from '../../core/config-zone.ts'
-import { inside, isFile, real } from '../fs.ts'
-import { mainCheckout } from '../git.ts'
-import { ghBin } from '../github/gh.ts'
-import { orcaBin } from '../orca.ts'
-import { ensureIgnored, NAMES, orchDir, pathOf } from '../paths.ts'
-import { killGraceMs } from '../env.ts'
-import { groupAlive, killGroup, signalCode, stoppedReason, stopping, trackChild } from '../proc.ts'
-import { alive } from '../process.ts'
+import { AsyncLocalStorage } from "node:async_hooks"
+import { spawn } from "node:child_process"
+import { randomUUID } from "node:crypto"
+import { accessSync, appendFileSync, closeSync, constants as fsConstants, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs"
+import { basename, delimiter, dirname, join, resolve } from "node:path"
+import { StringDecoder } from "node:string_decoder"
+import { setTimeout as sleep } from "node:timers/promises"
+import { fileURLToPath } from "node:url"
+import { loadConfig } from "../config.ts"
+import { RETIRED_DRAFT_CI_EVENTS } from "../../core/config.ts"
+import { positiveNumber } from "../../core/config-keys.ts"
+import { configError, readKeys } from "../../core/config-zone.ts"
+import { inside, isFile, real } from "../fs.ts"
+import { mainCheckout } from "../git.ts"
+import { ghBin } from "../github/gh.ts"
+import { orcaBin } from "../orca.ts"
+import { ensureIgnored, NAMES, orchDir, pathOf } from "../paths.ts"
+import { killGraceMs } from "../env.ts"
+import { groupAlive, killGroup, signalCode, stoppedReason, stopping, trackChild } from "../proc.ts"
+import { alive } from "../process.ts"
 
 // updatable: 종료 코드 11 을 base 합치기 요청(update)으로 읽는지. 다른 이벤트로 넓힐 때 이 칸만 바꾼다
 type EventSpec = { rejectable: boolean; timeoutSec: number; updatable: boolean }
@@ -143,30 +143,30 @@ function spec(rejectable: boolean, timeoutSec: number = SHORT, updatable = false
 }
 
 export const EVENTS: Readonly<Record<string, EventSpec>> = Object.freeze({
-  'before-launch': spec(true),
-  'worker-launched': spec(false),
-  'worker-question': spec(false),
-  'decision-pending': spec(false),
-  'worker-done': spec(false),
-  'worker-lost': spec(false),
+  "before-launch": spec(true),
+  "worker-launched": spec(false),
+  "worker-question": spec(false),
+  "decision-pending": spec(false),
+  "worker-done": spec(false),
+  "worker-lost": spec(false),
   // 거부는 넘김이다. 핸들러가 처리하지 않고 코디네이터에게 넘긴다(loop/steps/stalls.ts 의 「멈춤 확인」)
-  'worker-stalled': spec(true),
-  'ci-passed': spec(false),
-  'ci-failed': spec(false),
-  'ci-missing': spec(false),
-  'pr-conflict': spec(false),
-  'before-merge': spec(true, LONG, true),
-  'verify-merged': spec(true, LONG),
-  'after-merge': spec(false),
-  'after-queue': spec(false, LONG),
-  'after-deploy': spec(false, LONG),
-  'before-cleanup': spec(true),
-  'after-cleanup': spec(false),
+  "worker-stalled": spec(true),
+  "ci-passed": spec(false),
+  "ci-failed": spec(false),
+  "ci-missing": spec(false),
+  "pr-conflict": spec(false),
+  "before-merge": spec(true, LONG, true),
+  "verify-merged": spec(true, LONG),
+  "after-merge": spec(false),
+  "after-queue": spec(false, LONG),
+  "after-deploy": spec(false, LONG),
+  "before-cleanup": spec(true),
+  "after-cleanup": spec(false),
   tick: spec(false),
-  'session-resume': spec(false),
+  "session-resume": spec(false),
 })
 
-export type FireResult = { result: 'none' | 'pass' | 'reject' | 'update' | 'fail' | 'timeout'; code: number | null; reason: string; durationMs: number }
+export type FireResult = { result: "none" | "pass" | "reject" | "update" | "fail" | "timeout"; code: number | null; reason: string; durationMs: number }
 export type FireContext = {
   repo: string
   base: string
@@ -180,15 +180,15 @@ const REJECT_CODE = 10
 export const UPDATE_CODE = 11
 // 핸들러가 끝난 뒤 출력 파이프가 닫히기를 기다리는 시간. 넘으면 그룹에 TERM, 같은 시간을 더 기다려 KILL 이다.
 const PIPE_GRACE_MS = 2_000
-const NO_REASON = '(이유 없음)'
+const NO_REASON = "(이유 없음)"
 const LOCK_POLL_MS = 500
 // wx 로 만든 직후 pid 를 쓰기 전의 빈 파일을 깨진 잠금으로 회수하지 않게, 이 시간 안의 빈 파일은 쥔 것으로 본다.
 const EMPTY_LOCK_GRACE_MS = 2_000
 const LOG_LIMIT = 1_048_576
 
-const GUARD_DIR = fileURLToPath(new URL('../guard', import.meta.url))
-const SCRIPTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
-const ORCH_BIN = resolve(SCRIPTS_DIR, '..', 'bin', 'orch.ts')
+const GUARD_DIR = fileURLToPath(new URL("../guard", import.meta.url))
+const SCRIPTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..")
+const ORCH_BIN = resolve(SCRIPTS_DIR, "..", "bin", "orch.ts")
 
 function insideGuard(target: string): boolean {
   return inside(real(target), real(GUARD_DIR))
@@ -205,13 +205,13 @@ function executable(file: string): boolean {
 
 // 가드 폴더를 PATH 에 넣기 전에 진짜 실행 파일의 절대경로를 찾는다. 찾지 못하면 null.
 function realBin(value: string, name: string): string | null {
-  if (value.includes('/')) {
+  if (value.includes("/")) {
     const full = resolve(value)
     if (!insideGuard(full)) return full
     // 바깥 fire 의 핸들러가 다시 코어 명령을 불러 ORCA 가 shim 을 가리키는 경우다. shim 을 넘기면 126 으로 거부되므로 이름으로 찾는다.
     value = name
   }
-  for (const dir of (process.env.PATH ?? '').split(delimiter)) {
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
     if (!dir) continue
     const full = resolve(dir, value)
     if (insideGuard(full)) continue
@@ -221,8 +221,8 @@ function realBin(value: string, name: string): string | null {
 }
 
 function handlerEnv(event: string, repo: string, root: string, checkout: string): NodeJS.ProcessEnv {
-  const realOrca = realBin(orcaBin(), 'orca')
-  const realGh = realBin(ghBin(), 'gh')
+  const realOrca = realBin(orcaBin(), "orca")
+  const realGh = realBin(ghBin(), "gh")
   const env: NodeJS.ProcessEnv = { ...process.env }
   delete env.ORCH_REAL_ORCA
   delete env.ORCH_REAL_GH
@@ -235,29 +235,29 @@ function handlerEnv(event: string, repo: string, root: string, checkout: string)
   env.ORCH_SCRIPTS = SCRIPTS_DIR
   env.ORCH_BIN = ORCH_BIN
   env.PATH = process.env.PATH ? `${GUARD_DIR}${delimiter}${process.env.PATH}` : GUARD_DIR
-  env.ORCA = join(GUARD_DIR, 'orca')
-  env.GH = join(GUARD_DIR, 'gh')
+  env.ORCA = join(GUARD_DIR, "orca")
+  env.GH = join(GUARD_DIR, "gh")
   return env
 }
 
 function timeoutSec(event: string, repo: string, root: string): number {
   // 표(core/config-keys.ts 의 HOOKS)는 객체인지만 본다. 모르는 이벤트와 이 이벤트의 값은 여기서 판정한다(표 밖 판정)
-  const { timeouts } = readKeys(loadConfig(repo, { file: join(root, NAMES.config) }), 'hooks', ['timeouts'])
+  const { timeouts } = readKeys(loadConfig(repo, { file: join(root, NAMES.config) }), "hooks", ["timeouts"])
   if (timeouts === undefined) return EVENTS[event].timeoutSec
   const unknown = Object.keys(timeouts)
     .filter((key) => !Object.hasOwn(EVENTS, key) && !RETIRED_DRAFT_CI_EVENTS.includes(key))
     .sort()
-  if (unknown.length > 0) throw configError(`hooks.timeouts.${unknown[0]}`, '모르는 이벤트다', timeouts[unknown[0]])
+  if (unknown.length > 0) throw configError(`hooks.timeouts.${unknown[0]}`, "모르는 이벤트다", timeouts[unknown[0]])
   const value = timeouts[event]
   if (value === undefined) return EVENTS[event].timeoutSec
   const judged = positiveNumber(value)
-  if (!judged.ok) throw configError(`hooks.timeouts.${event}`, '양수(초)여야 한다', value)
+  if (!judged.ok) throw configError(`hooks.timeouts.${event}`, "양수(초)여야 한다", value)
   return judged.value
 }
 
 // 이벤트의 시간 제한(초). fire 가 쓰는 값과 같고, config.json 의 hooks.timeouts 가 틀리면 같은 ConfigError 다
 export function eventTimeoutSec(event: string, repo: string): number {
-  if (!Object.hasOwn(EVENTS, event)) throw new Error(`모르는 이벤트: ${event}. ${Object.keys(EVENTS).join(', ')} 중 하나다`)
+  if (!Object.hasOwn(EVENTS, event)) throw new Error(`모르는 이벤트: ${event}. ${Object.keys(EVENTS).join(", ")} 중 하나다`)
   const main = mainCheckout(repo)
   return timeoutSec(event, main, orchDir(main))
 }
@@ -267,9 +267,9 @@ export function eventTimeoutSec(event: string, repo: string): number {
 function createLock(lock: string): boolean {
   let fd: number
   try {
-    fd = openSync(lock, 'wx')
+    fd = openSync(lock, "wx")
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") return false
     throw e
   }
   try {
@@ -283,16 +283,16 @@ function createLock(lock: string): boolean {
 // 잠금 파일의 내용. 없으면 null.
 function readLock(lock: string): string | null {
   try {
-    return readFileSync(lock, 'utf8')
+    return readFileSync(lock, "utf8")
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null
     throw e
   }
 }
 
 function held(lock: string, content: string): boolean {
   const text = content.trim()
-  if (text === '') {
+  if (text === "") {
     try {
       return Date.now() - statSync(lock).mtimeMs < EMPTY_LOCK_GRACE_MS
     } catch {
@@ -317,12 +317,12 @@ function held(lock: string, content: string): boolean {
 // seen 은 부르는 쪽이 처음 읽은 내용이다.
 // 사용처: 이 모듈의 핸들러 잠금(acquireLock)과 loop/lifecycle.ts 의 state/loop.lock. 루프의 잠금도 같은 wx 와 pid 방식이라 회수를 한 벌로 둔다.
 // 테스트도 import 한다. 읽은 뒤 잠금이 바뀐 경합을 seen 으로 흉내 낸다.
-export function reclaim(lock: string, seen: string): 'retry' | 'wait' {
+export function reclaim(lock: string, seen: string): "retry" | "wait" {
   const moved = `${lock}.reclaim-${process.pid}-${randomUUID()}`
   try {
     renameSync(lock, moved)
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return 'retry'
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return "retry"
     throw e
   }
   const now = readLock(moved)
@@ -330,7 +330,7 @@ export function reclaim(lock: string, seen: string): 'retry' | 'wait' {
     try {
       linkSync(moved, lock)
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e
     }
   }
   try {
@@ -338,7 +338,7 @@ export function reclaim(lock: string, seen: string): 'retry' | 'wait' {
   } catch {
     // 떼어 낸 파일은 이 실행만 아는 이름이다. 지우지 못해도 잠금 판정에는 영향이 없다.
   }
-  return now === seen ? 'retry' : 'wait'
+  return now === seen ? "retry" : "wait"
 }
 
 // deadline(epoch ms)까지 잠금을 얻으려 한다. 다시 읽기에서 잠금을 잃어 다시 부를 때도 처음 정한 기한을 쓴다.
@@ -348,14 +348,14 @@ export async function acquireLock(lock: string, deadline: number): Promise<boole
     if (createLock(lock)) return true
     const seen = readLock(lock)
     if (seen === null) continue
-    if (!held(lock, seen) && reclaim(lock, seen) === 'retry') continue
+    if (!held(lock, seen) && reclaim(lock, seen) === "retry") continue
     if (Date.now() >= deadline) return false
     await sleep(LOCK_POLL_MS)
   }
 }
 
 export function ownsLock(lock: string): boolean {
-  return (readLock(lock) ?? '').trim() === String(process.pid)
+  return (readLock(lock) ?? "").trim() === String(process.pid)
 }
 
 export function releaseLock(lock: string): void {
@@ -368,8 +368,8 @@ export function releaseLock(lock: string): void {
 
 // 기록 ------------------------------------------------------------------
 
-function record(root: string, entry: { event: string; handler: string; exit: number | null; result: FireResult['result']; durationMs: number; reason: string }): void {
-  const file = join(root, NAMES.state, 'hooks.jsonl')
+function record(root: string, entry: { event: string; handler: string; exit: number | null; result: FireResult["result"]; durationMs: number; reason: string }): void {
+  const file = join(root, NAMES.state, "hooks.jsonl")
   const line = {
     time: new Date().toISOString(),
     event: entry.event,
@@ -384,9 +384,9 @@ function record(root: string, entry: { event: string; handler: string; exit: num
     try {
       if (statSync(file).size > LOG_LIMIT) renameSync(file, `${file}.1`)
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
     }
-    appendFileSync(file, `${JSON.stringify(line)}\n`, 'utf8')
+    appendFileSync(file, `${JSON.stringify(line)}\n`, "utf8")
   } catch (e) {
     process.stderr.write(`orch 이벤트 기록을 쓰지 못했다(${entry.event} ${entry.result}): ${file}: ${(e as Error).message}\n`)
   }
@@ -395,23 +395,23 @@ function record(root: string, entry: { event: string; handler: string; exit: num
 // 실행 ------------------------------------------------------------------
 
 function lines(emit: (line: string) => void): { push: (chunk: Buffer) => void; end: () => void } {
-  const decoder = new StringDecoder('utf8')
-  let rest = ''
-  const flush = (text: string) => emit(text.endsWith('\r') ? text.slice(0, -1) : text)
+  const decoder = new StringDecoder("utf8")
+  let rest = ""
+  const flush = (text: string) => emit(text.endsWith("\r") ? text.slice(0, -1) : text)
   return {
     push(chunk) {
       rest += decoder.write(chunk)
-      let at = rest.indexOf('\n')
+      let at = rest.indexOf("\n")
       while (at >= 0) {
         flush(rest.slice(0, at))
         rest = rest.slice(at + 1)
-        at = rest.indexOf('\n')
+        at = rest.indexOf("\n")
       }
     },
     end() {
       rest += decoder.end()
       if (rest) flush(rest)
-      rest = ''
+      rest = ""
     },
   }
 }
@@ -437,7 +437,7 @@ async function executeInjected(
   opts: { cwd: string; env: NodeJS.ProcessEnv; input: string; timeoutMs: number; prefix: string; out: (line: string) => void },
 ): Promise<Outcome> {
   const done = await exec(argv, { cwd: opts.cwd, env: opts.env, input: opts.input, timeoutMs: opts.timeoutMs })
-  let lastLine = ''
+  let lastLine = ""
   const outLines = lines((line) => {
     if (line.trim()) lastLine = line
     opts.out(`${opts.prefix}${line}`)
@@ -454,7 +454,7 @@ type Ended = { status: number | null; signal: NodeJS.Signals | null }
 
 // 파이프가 닫혔을 때의 판정. 시간 제한으로 끝냈으면 timeout 이다. 핸들러가 먼저 끝났으면(exit) 손자가 파이프를 쥐고 있었어도
 // 그 종료로 판정하고, 아니면 close 가 받은 종료로 판정한다. 신호로 끝났으면 128 + 신호 번호, 종료 코드가 없으면 1 이다
-export function closedOutcome(timedOut: boolean, exited: Ended | null, closed: Ended): Omit<Outcome, 'lastLine'> {
+export function closedOutcome(timedOut: boolean, exited: Ended | null, closed: Ended): Omit<Outcome, "lastLine"> {
   if (timedOut) return { timedOut: true, code: null, error: null }
   const end = exited ?? closed
   if (end.signal) return { timedOut: false, code: signalCode(end.signal), error: null }
@@ -462,24 +462,24 @@ export function closedOutcome(timedOut: boolean, exited: Ended | null, closed: E
 }
 
 // 핸들러를 띄우지 못했을 때의 판정. 실행 파일이나 작업 폴더가 없으면(ENOENT) 셸처럼 127, 그 밖은 1 이다
-export function spawnFailed(command: string, e: NodeJS.ErrnoException): Omit<Outcome, 'lastLine'> {
-  return { timedOut: false, code: e.code === 'ENOENT' ? 127 : 1, error: `${command} 를 실행하지 못했다: ${e.message}` }
+export function spawnFailed(command: string, e: NodeJS.ErrnoException): Omit<Outcome, "lastLine"> {
+  return { timedOut: false, code: e.code === "ENOENT" ? 127 : 1, error: `${command} 를 실행하지 못했다: ${e.message}` }
 }
 
 function execute(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; input: string; timeoutMs: number; prefix: string; out: (line: string) => void }): Promise<Outcome> {
   const injected = hookExecs.getStore()
   if (injected) return executeInjected(injected, argv, opts)
   const signal = stopping()
-  if (signal) return Promise.resolve({ timedOut: false, code: signalCode(signal), error: stoppedReason(argv, signal), lastLine: '' })
+  if (signal) return Promise.resolve({ timedOut: false, code: signalCode(signal), error: stoppedReason(argv, signal), lastLine: "" })
   return new Promise((done) => {
     let settled = false
     let timedOut = false
-    let lastLine = ''
+    let lastLine = ""
     let timer: NodeJS.Timeout | undefined
     let killTimer: NodeJS.Timeout | undefined
     let pipeTimer: NodeJS.Timeout | undefined
     let exited: Ended | null = null
-    const child = spawn(argv[0], argv.slice(1), { cwd: opts.cwd, env: opts.env, stdio: ['pipe', 'pipe', 'pipe'], detached: true })
+    const child = spawn(argv[0], argv.slice(1), { cwd: opts.cwd, env: opts.env, stdio: ["pipe", "pipe", "pipe"], detached: true })
     trackChild(child, true)
     const outLines = lines((line) => {
       if (line.trim()) lastLine = line
@@ -487,7 +487,7 @@ function execute(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; in
     })
     const errLines = lines((line) => opts.out(`${opts.prefix}${line}`))
 
-    const finish = (outcome: Omit<Outcome, 'lastLine'>) => {
+    const finish = (outcome: Omit<Outcome, "lastLine">) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
@@ -498,13 +498,13 @@ function execute(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; in
       done({ ...outcome, lastLine })
     }
 
-    child.stdout.on('data', (chunk: Buffer) => outLines.push(chunk))
-    child.stderr.on('data', (chunk: Buffer) => errLines.push(chunk))
+    child.stdout.on("data", (chunk: Buffer) => outLines.push(chunk))
+    child.stderr.on("data", (chunk: Buffer) => errLines.push(chunk))
     // 핸들러가 stdin 을 읽기 전에 끝나면 EPIPE 가 난다. 결과는 종료 코드로 판정하므로 무시한다. 무시하지 않으면 코어가 죽는다.
-    child.stdin.on('error', () => {})
+    child.stdin.on("error", () => {})
     child.stdin.end(opts.input)
 
-    child.on('error', (e: NodeJS.ErrnoException) => {
+    child.on("error", (e: NodeJS.ErrnoException) => {
       // 띄우지 못한 경우만 여기서 끝낸다(node 가 없거나 작업 디렉터리가 없다). 띄운 뒤의 오류는 close 에서 판정한다.
       if (child.pid === undefined) finish(spawnFailed(argv[0], e))
     })
@@ -514,29 +514,29 @@ function execute(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; in
     //   다시 PIPE_GRACE_MS 뒤에도 없으면 그룹이 살아 있을 때 KILL 을 보내고 파이프를 닫는다. 종료 코드는 exit 에서 받은 값이다.
     //   시간 제한으로 끝낸 경우는 시간 제한 경로가 TERM, KILL 을 보내고 파이프를 닫는다.
     // 그룹을 벗어난 손자(setsid)가 파이프를 쥐고 있어도 마지막에 파이프를 닫으므로 close 가 온다.
-    child.on('exit', (status: number | null, signal: NodeJS.Signals | null) => {
+    child.on("exit", (status: number | null, signal: NodeJS.Signals | null) => {
       if (timedOut || child.pid === undefined) return
       const pid = child.pid
       exited = { status, signal }
       clearTimeout(timer)
       pipeTimer = setTimeout(() => {
-        killGroup(pid, 'SIGTERM')
+        killGroup(pid, "SIGTERM")
         pipeTimer = setTimeout(() => {
-          if (groupAlive(pid)) killGroup(pid, 'SIGKILL')
+          if (groupAlive(pid)) killGroup(pid, "SIGKILL")
           child.stdout.destroy()
           child.stderr.destroy()
         }, PIPE_GRACE_MS)
       }, PIPE_GRACE_MS)
     })
-    child.on('close', (status: number | null, signal: NodeJS.Signals | null) => finish(closedOutcome(timedOut, exited, { status, signal })))
+    child.on("close", (status: number | null, signal: NodeJS.Signals | null) => finish(closedOutcome(timedOut, exited, { status, signal })))
 
     timer = setTimeout(() => {
       if (child.pid === undefined) return
       const pid = child.pid
       timedOut = true
-      killGroup(pid, 'SIGTERM')
+      killGroup(pid, "SIGTERM")
       killTimer = setTimeout(() => {
-        if (groupAlive(pid)) killGroup(pid, 'SIGKILL')
+        if (groupAlive(pid)) killGroup(pid, "SIGKILL")
         child.stdout.destroy()
         child.stderr.destroy()
       }, killGraceMs())
@@ -549,7 +549,7 @@ function execute(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; in
 export function handlerFile(event: string, repo: string): string | null {
   const file = handlerPath(event, orchDir(repo))
   if (isFile(file)) return file
-  return event === 'decision-pending' ? fileURLToPath(new URL('../../handlers/decision-pending.ts', import.meta.url)) : null
+  return event === "decision-pending" ? fileURLToPath(new URL("../../handlers/decision-pending.ts", import.meta.url)) : null
 }
 
 function handlerPath(event: string, root: string): string {
@@ -557,11 +557,11 @@ function handlerPath(event: string, root: string): string {
 }
 
 function emptyResult(): FireResult {
-  return { result: 'none', code: null, reason: '', durationMs: 0 }
+  return { result: "none", code: null, reason: "", durationMs: 0 }
 }
 
 export async function fire(event: string, input: Record<string, unknown>, ctx: FireContext): Promise<FireResult> {
-  if (!Object.hasOwn(EVENTS, event)) throw new Error(`모르는 이벤트: ${event}. ${Object.keys(EVENTS).join(', ')} 중 하나다`)
+  if (!Object.hasOwn(EVENTS, event)) throw new Error(`모르는 이벤트: ${event}. ${Object.keys(EVENTS).join(", ")} 중 하나다`)
   // 주 checkout 과 orch 루트를 한 번만 구해 아래에 넘긴다. pathOf, ensure, loadConfig 가 저마다 구하면 git 을 여러 번 부른다.
   const repo = mainCheckout(ctx.repo)
   const root = orchDir(repo)
@@ -573,20 +573,20 @@ export async function fire(event: string, input: Record<string, unknown>, ctx: F
   const seconds = timeoutSec(event, repo, root)
   const out = ctx.out ?? ((line: string) => void process.stdout.write(`${line}\n`))
   const handler = file
-  const argv = [process.execPath, '--disable-warning=ExperimentalWarning', file]
+  const argv = [process.execPath, "--disable-warning=ExperimentalWarning", file]
   const started = Date.now()
-  const finish = (result: FireResult['result'], code: number | null, reason: string): FireResult => {
+  const finish = (result: FireResult["result"], code: number | null, reason: string): FireResult => {
     const durationMs = Date.now() - started
     record(root, { event, handler, exit: code, result, durationMs, reason })
-    if (result === 'reject') out(`HOOK-REJECT ${event} ${reason}`)
-    else if (result === 'update') out(`HOOK-UPDATE ${event} ${reason}`)
-    else if (result === 'fail') out(`HOOK-FAIL ${event} ${code ?? 'lock'}`)
-    else if (result === 'timeout') out(`HOOK-FAIL ${event} timeout`)
+    if (result === "reject") out(`HOOK-REJECT ${event} ${reason}`)
+    else if (result === "update") out(`HOOK-UPDATE ${event} ${reason}`)
+    else if (result === "fail") out(`HOOK-FAIL ${event} ${code ?? "lock"}`)
+    else if (result === "timeout") out(`HOOK-FAIL ${event} timeout`)
     return { result, code, reason, durationMs }
   }
 
   const checkout = real(ctx.repo)
-  const lockDir = join(root, NAMES['hooks-state'])
+  const lockDir = join(root, NAMES["hooks-state"])
   mkdirSync(lockDir, { recursive: true })
   ensureIgnored(repo)
   const lock = join(lockDir, `${event}.lock`)
@@ -598,7 +598,7 @@ export async function fire(event: string, input: Record<string, unknown>, ctx: F
     let payload: Record<string, unknown>
     for (;;) {
       if (!(await acquireLock(lock, deadline))) {
-        return finish('fail', null, `잠금을 얻지 못했다: ${lock} 를 쥔 실행이 ${seconds + lockExtraMs / 1000}초 안에 끝나지 않았다`)
+        return finish("fail", null, `잠금을 얻지 못했다: ${lock} 를 쥔 실행이 ${seconds + lockExtraMs / 1000}초 안에 끝나지 않았다`)
       }
       env = handlerEnv(event, repo, root, checkout)
       payload = { ...input, version: CONTRACT_VERSION, event, repo, base: ctx.base, run: ctx.run, time: new Date().toISOString() }
@@ -614,12 +614,12 @@ export async function fire(event: string, input: Record<string, unknown>, ctx: F
       prefix: `[hook ${event}] `,
       out,
     })
-    if (outcome.timedOut) return finish('timeout', null, `시간 제한 ${seconds}초를 넘겼다`)
-    if (outcome.error) return finish('fail', outcome.code, outcome.error)
-    if (outcome.code === 0) return finish('pass', 0, '')
-    if (outcome.code === REJECT_CODE && spec.rejectable) return finish('reject', REJECT_CODE, outcome.lastLine || NO_REASON)
-    if (outcome.code === UPDATE_CODE && spec.updatable) return finish('update', UPDATE_CODE, outcome.lastLine || NO_REASON)
-    return finish('fail', outcome.code, `종료 코드 ${outcome.code}`)
+    if (outcome.timedOut) return finish("timeout", null, `시간 제한 ${seconds}초를 넘겼다`)
+    if (outcome.error) return finish("fail", outcome.code, outcome.error)
+    if (outcome.code === 0) return finish("pass", 0, "")
+    if (outcome.code === REJECT_CODE && spec.rejectable) return finish("reject", REJECT_CODE, outcome.lastLine || NO_REASON)
+    if (outcome.code === UPDATE_CODE && spec.updatable) return finish("update", UPDATE_CODE, outcome.lastLine || NO_REASON)
+    return finish("fail", outcome.code, `종료 코드 ${outcome.code}`)
   } finally {
     releaseLock(lock)
   }
@@ -628,7 +628,7 @@ export async function fire(event: string, input: Record<string, unknown>, ctx: F
 // hooks/ 바로 아래의 .ts 파일 가운데 이름이 EVENTS 에 없는 것의 경로. doctor 가 UNKNOWN-HOOK 경고에 쓴다.
 // 하위 폴더는 보지 않는다. 핸들러가 import 하는 모듈을 두는 자리(예: hooks/lib/)라 경고하면 안 된다.
 export function unknownHandlers(repo: string): string[] {
-  const dir = pathOf('hooks', repo)
+  const dir = pathOf("hooks", repo)
   let entries
   try {
     entries = readdirSync(dir, { withFileTypes: true })
@@ -636,8 +636,8 @@ export function unknownHandlers(repo: string): string[] {
     return []
   }
   return entries
-    .filter((entry) => entry.name.endsWith('.ts') && isFile(join(dir, entry.name)))
-    .filter((entry) => !Object.hasOwn(EVENTS, basename(entry.name, '.ts')))
+    .filter((entry) => entry.name.endsWith(".ts") && isFile(join(dir, entry.name)))
+    .filter((entry) => !Object.hasOwn(EVENTS, basename(entry.name, ".ts")))
     .map((entry) => join(dir, entry.name))
     .sort()
 }

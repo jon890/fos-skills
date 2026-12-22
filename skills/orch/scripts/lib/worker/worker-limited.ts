@@ -1,12 +1,12 @@
 // 사용 한도 알림 시각은 머신 전체가 공유한다. 별도 파일 잠금 안에서 최신 시각만 남긴다.
-import { randomUUID } from 'node:crypto'
-import type { Lock } from '../../../../../modules/file-lock.ts'
-import { readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { withFileLock } from '../../../../../modules/file-lock.ts'
-import { machineDir } from '../machine/machine.ts'
+import { randomUUID } from "node:crypto"
+import type { Lock } from "../../../../../modules/file-lock.ts"
+import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { withFileLock } from "../../../../../modules/file-lock.ts"
+import { machineDir } from "../machine/machine.ts"
 
-const fileOf = () => join(machineDir(), 'worker-limited.json')
+const fileOf = () => join(machineDir(), "worker-limited.json")
 // dispatches 는 그 제공자로 한도에 걸린 것을 orch 가 본 dispatch 다. 이 기록이 있는 동안 그 dispatch 의 Orca 멈춤 경보는 질문이 아니다(lib/coordinator/questions.ts)
 type Check = { run: string; provider: string; at: number; checkedAt?: number; claim?: { id: string; at: number }; dispatches?: string[] }
 type Limited = { at: number; checks?: Record<string, Check> }
@@ -14,11 +14,11 @@ export const LIMIT_CHECK_MS = 60 * 60_000
 export const LIMIT_CHECK_TTL_MS = 24 * LIMIT_CHECK_MS
 function readLimited(): Limited | null {
   try {
-    const value = JSON.parse(readFileSync(fileOf(), 'utf8'))
-    if (typeof value?.at !== 'number' || !Number.isFinite(value.at)) throw new Error('한도 알림 시각이 숫자가 아니다')
+    const value = JSON.parse(readFileSync(fileOf(), "utf8"))
+    if (typeof value?.at !== "number" || !Number.isFinite(value.at)) throw new Error("한도 알림 시각이 숫자가 아니다")
     return value
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
     throw error
   }
 }
@@ -42,7 +42,7 @@ export function recordWorkerLimited(at: number, event?: { run: string; provider:
     }
     if (!event && (previous?.at ?? -Infinity) >= at) return
     const tmp = `${file}.${process.pid}.tmp`
-    writeFileSync(tmp, JSON.stringify({ at: Math.max(previous?.at ?? -Infinity, at), ...(Object.keys(checks).length ? { checks } : {}) }) + '\n')
+    writeFileSync(tmp, JSON.stringify({ at: Math.max(previous?.at ?? -Infinity, at), ...(Object.keys(checks).length ? { checks } : {}) }) + "\n")
     if (!lock.held()) throw new Error(`한도 알림 파일 잠금을 잃었다: ${file}`)
     renameSync(tmp, file)
   })
@@ -98,7 +98,7 @@ export function notifyLimitChecks(runs: string[], now: number, notify: (check: C
 function saveLimited(value: Limited, lock: Lock): void {
   const file = fileOf()
   const tmp = `${file}.${process.pid}.tmp`
-  writeFileSync(tmp, JSON.stringify(value) + '\n')
+  writeFileSync(tmp, JSON.stringify(value) + "\n")
   if (!lock.held()) throw new Error(`한도 알림 파일 잠금을 잃었다: ${file}`)
   renameSync(tmp, file)
 }
@@ -121,7 +121,7 @@ export function limitedDispatches(run: string, now: number): Set<string> {
   const found = new Set<string>()
   for (const check of Object.values(readLimited()?.checks ?? {})) {
     if (check.run !== run || now - check.at >= LIMIT_CHECK_TTL_MS || !Array.isArray(check.dispatches)) continue
-    for (const dispatch of check.dispatches) if (typeof dispatch === 'string' && dispatch) found.add(dispatch)
+    for (const dispatch of check.dispatches) if (typeof dispatch === "string" && dispatch) found.add(dispatch)
   }
   return found
 }
@@ -142,7 +142,7 @@ export function clearLimitCheck(run: string, provider: string): void {
     if (!value?.checks?.[key]) return
     delete value.checks[key]
     const tmp = `${file}.${process.pid}.tmp`
-    writeFileSync(tmp, JSON.stringify(value) + '\n')
+    writeFileSync(tmp, JSON.stringify(value) + "\n")
     if (!lock.held()) throw new Error(`한도 알림 파일 잠금을 잃었다: ${file}`)
     renameSync(tmp, file)
   })

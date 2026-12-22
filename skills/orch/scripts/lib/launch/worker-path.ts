@@ -12,32 +12,32 @@
 // ORCH_WORKER_PATH 가 있으면 셸을 열지 않고 그 값을 worker 의 PATH 로 본다(테스트 대용).
 // Claude worker 는 플러그인 bin/ 이 PATH 에 들어가므로 부르는 쪽(launch, resume)이 확인하지 않는다.
 
-import { spawnSync } from 'node:child_process'
-import { accessSync, constants, readFileSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { basename, delimiter, dirname, join } from 'node:path'
-import { LAUNCHER_MARK, launcherOnPath } from '../commands.ts'
+import { spawnSync } from "node:child_process"
+import { accessSync, constants, readFileSync, statSync } from "node:fs"
+import { homedir } from "node:os"
+import { basename, delimiter, dirname, join } from "node:path"
+import { LAUNCHER_MARK, launcherOnPath } from "../commands.ts"
 
 const PROBE_MS = 10_000
-const PATH_MARK = '__ORCH_PATH__'
+const PATH_MARK = "__ORCH_PATH__"
 
 type ProbeShell = (shell: string, args: string[], env: NodeJS.ProcessEnv) => { status: number | null; stdout: string }
 
-const probeShell: ProbeShell = (shell, args, env) => spawnSync(shell, args, { env, encoding: 'utf8', timeout: PROBE_MS })
+const probeShell: ProbeShell = (shell, args, env) => spawnSync(shell, args, { env, encoding: "utf8", timeout: PROBE_MS })
 
 export type WorkerOrch = { ok: true; file: string } | { ok: false; reason: string; fix: string[] }
 
 // worker 의 셸이 갖는 PATH 값. 셸을 열지 못했거나 값이 비면 null
 export function workerShellPath(env: NodeJS.ProcessEnv = process.env, probe: ProbeShell = probeShell): string | null {
   if (env.ORCH_WORKER_PATH !== undefined) return env.ORCH_WORKER_PATH
-  const shell = env.ORCH_WORKER_SHELL || env.SHELL || '/bin/zsh'
+  const shell = env.ORCH_WORKER_SHELL || env.SHELL || "/bin/zsh"
   const probeEnv = { ...env }
   delete probeEnv.PATH
-  const done = probe(shell, ['-lc', `printf '\\n${PATH_MARK}%s' "$PATH"`], probeEnv)
+  const done = probe(shell, ["-lc", `printf '\\n${PATH_MARK}%s' "$PATH"`], probeEnv)
   if (done.status !== 0) return null
   const at = done.stdout.lastIndexOf(PATH_MARK)
-  const value = at < 0 ? '' : done.stdout.slice(at + PATH_MARK.length)
-  return value === '' ? null : value
+  const value = at < 0 ? "" : done.stdout.slice(at + PATH_MARK.length)
+  return value === "" ? null : value
 }
 
 // PATH 값 안의 실행 파일. 링크는 따라간다
@@ -58,9 +58,9 @@ function executableOn(pathValue: string, name: string): string | null {
 
 // ~/.local/bin/orch 가 표지 있는 실행기인가
 function installedCopy(home: string): string | null {
-  const file = join(home, '.local', 'bin', 'orch')
+  const file = join(home, ".local", "bin", "orch")
   try {
-    return readFileSync(file, 'utf8').slice(0, 400).includes(LAUNCHER_MARK) ? file : null
+    return readFileSync(file, "utf8").slice(0, 400).includes(LAUNCHER_MARK) ? file : null
   } catch {
     return null
   }
@@ -69,12 +69,12 @@ function installedCopy(home: string): string | null {
 export function checkWorkerOrch(env: NodeJS.ProcessEnv = process.env, home: string = homedir(), probe: ProbeShell = probeShell): WorkerOrch {
   const workerPath = workerShellPath(env, probe)
   const found = workerPath === null ? null : launcherOnPath(workerPath)
-  if (found && workerPath !== null && executableOn(workerPath, 'node')) return { ok: true, file: found }
-  const shell = env.ORCH_WORKER_SHELL || env.SHELL || '/bin/zsh'
-  const zsh = basename(shell) === 'zsh'
-  const rc = zsh ? '~/.zshenv' : '로그인 셸 설정 파일'
+  if (found && workerPath !== null && executableOn(workerPath, "node")) return { ok: true, file: found }
+  const shell = env.ORCH_WORKER_SHELL || env.SHELL || "/bin/zsh"
+  const zsh = basename(shell) === "zsh"
+  const rc = zsh ? "~/.zshenv" : "로그인 셸 설정 파일"
   const copy = installedCopy(home)
-  const dir = copy ? dirname(copy) : join(home, '.local', 'bin')
+  const dir = copy ? dirname(copy) : join(home, ".local", "bin")
   if (found) {
     return {
       ok: false,
@@ -84,9 +84,9 @@ export function checkWorkerOrch(env: NodeJS.ProcessEnv = process.env, home: stri
   }
   const reason = workerPath === null ? `셸 ${shell} 을 로그인 셸로 열어 PATH 를 읽지 못했다` : `셸 ${shell} 의 PATH 에서 orch 실행기를 찾지 못했다(PATH=${workerPath})`
   const fix = [
-    ...(copy ? [] : ['orch doctor install-cli']),
+    ...(copy ? [] : ["orch doctor install-cli"]),
     `${rc}에 export PATH="${dir}:$PATH" 를 더한다(비대화형 로그인 셸이 읽는 파일이어야 한다)`,
-    ...(zsh ? ['~/.zshrc 에만 있는 PATH 설정은 읽지 않는다. 위 파일(~/.zshenv 나 ~/.zprofile)로 옮긴다'] : []),
+    ...(zsh ? ["~/.zshrc 에만 있는 PATH 설정은 읽지 않는다. 위 파일(~/.zshenv 나 ~/.zprofile)로 옮긴다"] : []),
   ]
   return { ok: false, reason, fix }
 }

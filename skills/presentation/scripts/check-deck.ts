@@ -10,13 +10,13 @@
 //
 // 종료 코드: 0 통과, 1 위반, 2 검사기가 돌지 못함
 
-import { accessSync, constants, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
-import { isMain, spawnSync, write } from './io.ts'
+import { accessSync, constants, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
+import { basename, join, resolve } from "node:path"
+import { isMain, spawnSync, write } from "./io.ts"
 
 // 발표 고유 금지어. 전역 매핑 표에 없고 덱에서만 문제가 되는 것만 둔다.
-export const DECK_BANNED = ['굳혔다', '굳혀', '띄울 곳', '확인할 방법이 없', '당연히 된다', '정직하게', '솔직히 말하면'] as const
+export const DECK_BANNED = ["굳혔다", "굳혀", "띄울 곳", "확인할 방법이 없", "당연히 된다", "정직하게", "솔직히 말하면"] as const
 
 // 전역 금지어의 단일 소스는 korean-check 스킬의 「어색한 말 매핑 표」 다.
 // 표를 읽는 규칙과 매칭 규칙(한글 조사, 영문 단어 경계, 낱말 시작 예외)도 그 스킬 검사기가 소유한다.
@@ -25,44 +25,44 @@ export const DECK_BANNED = ['굳혔다', '굳혀', '띄울 곳', '확인할 방�
 // 팀 배치의 형제 korean-check 또는 이 저장소의 내보내기 전용 원본을 쓴다.
 // 다른 위치에 있으면 KOREAN_CHECK_DIR 로 그 스킬 디렉터리를 준다.
 // 홈은 env 의 HOME 을 먼저 본다(os.homedir 와 같다). 테스트가 env 로 임시 홈을 준다
-const expandUser = (path: string, env: NodeJS.ProcessEnv) => (path === '~' || path.startsWith('~/') ? (env.HOME || homedir()) + path.slice(1) : path)
+const expandUser = (path: string, env: NodeJS.ProcessEnv) => (path === "~" || path.startsWith("~/") ? (env.HOME || homedir()) + path.slice(1) : path)
 
 // 스킬 폴더에서 저장소 루트와 korean-check 위치를 정한다. 테스트는 main 의 opts 로 임시 스킬 폴더와 env 를 준다
 type Paths = { root: string; env: NodeJS.ProcessEnv; koreanCheck: string; rules: string; styleCheckers: [string, string[]][] }
 function paths(skill: string, env: NodeJS.ProcessEnv): Paths {
-  const parent = resolve(skill, '..')
-  const root = ['skills', 'export-only-skills'].includes(basename(parent)) ? resolve(parent, '..') : parent
-  const sibling = join(parent, 'korean-check')
-  const koreanCheck = expandUser(env.KOREAN_CHECK_DIR ?? (existsSync(sibling) && statSync(sibling).isDirectory() ? sibling : join(root, 'export-only-skills', 'korean-check')), env)
-  return { root, env, koreanCheck, rules: join(koreanCheck, 'references', 'korean-style.md'), styleCheckers: [[join(koreanCheck, 'scripts', 'korean-style-check.ts'), [process.execPath]]] }
+  const parent = resolve(skill, "..")
+  const root = ["skills", "export-only-skills"].includes(basename(parent)) ? resolve(parent, "..") : parent
+  const sibling = join(parent, "korean-check")
+  const koreanCheck = expandUser(env.KOREAN_CHECK_DIR ?? (existsSync(sibling) && statSync(sibling).isDirectory() ? sibling : join(root, "export-only-skills", "korean-check")), env)
+  return { root, env, koreanCheck, rules: join(koreanCheck, "references", "korean-style.md"), styleCheckers: [[join(koreanCheck, "scripts", "korean-style-check.ts"), [process.execPath]]] }
 }
 
 const isFile = (path: string) => existsSync(path) && statSync(path).isFile()
-const head = (text: string, n: number) => Array.from(text).slice(0, n).join('')
+const head = (text: string, n: number) => Array.from(text).slice(0, n).join("")
 // Python str.strip() 이 공백으로 보는 글자
-const SPACE = '[\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]'
-const STRIP = new RegExp(`^${SPACE}+|${SPACE}+$`, 'g')
-const strip = (text: string) => text.replace(STRIP, '')
+const SPACE = "[\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]"
+const STRIP = new RegExp(`^${SPACE}+|${SPACE}+$`, "g")
+const strip = (text: string) => text.replace(STRIP, "")
 const LINES = /\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/
 const splitLines = (text: string) => {
   const parts = text.split(LINES)
-  if (parts.at(-1) === '') parts.pop()
+  if (parts.at(-1) === "") parts.pop()
   return parts
 }
 
 // Python repr(str) 의 글자. 작은따옴표를 우선하고, 출력할 수 없는 글자(제어·서식·공백류 글자)는 이스케이프한다
 export function pyRepr(text: string): string {
   const quote = text.includes("'") && !text.includes('"') ? '"' : "'"
-  let out = ''
+  let out = ""
   for (const ch of text) {
     const code = ch.codePointAt(0) as number
-    if (ch === '\\') out += '\\\\'
+    if (ch === "\\") out += "\\\\"
     else if (ch === quote) out += `\\${quote}`
-    else if (ch === '\n') out += '\\n'
-    else if (ch === '\r') out += '\\r'
-    else if (ch === '\t') out += '\\t'
-    else if (ch !== ' ' && /[\p{C}\p{Z}]/u.test(ch)) {
-      out += code < 0x100 ? `\\x${code.toString(16).padStart(2, '0')}` : code < 0x10000 ? `\\u${code.toString(16).padStart(4, '0')}` : `\\U${code.toString(16).padStart(8, '0')}`
+    else if (ch === "\n") out += "\\n"
+    else if (ch === "\r") out += "\\r"
+    else if (ch === "\t") out += "\\t"
+    else if (ch !== " " && /[\p{C}\p{Z}]/u.test(ch)) {
+      out += code < 0x100 ? `\\x${code.toString(16).padStart(2, "0")}` : code < 0x10000 ? `\\u${code.toString(16).padStart(4, "0")}` : `\\U${code.toString(16).padStart(8, "0")}`
     } else out += ch
   }
   return `${quote}${out}${quote}`
@@ -73,20 +73,20 @@ export function pyRepr(text: string): string {
 function globalBanned(prose: string, p: Paths): string[] | null {
   const checker = p.styleCheckers.find(([path]) => isFile(path))
   if (!isFile(p.rules) || !checker) return null
-  const dir = mkdtempSync(join(tmpdir(), 'check-deck-'))
+  const dir = mkdtempSync(join(tmpdir(), "check-deck-"))
   try {
-    const md = join(dir, 'prose.md')
+    const md = join(dir, "prose.md")
     // 줄마다 역슬래시를 붙여 표 행, 펜스, 제목, 링크 정의로 읽혀 검사에서 빠지지 않게 한다
     writeFileSync(
       md,
       `${splitLines(prose)
         .map((line) => `\\${line}`)
-        .join('\n')}\n`,
+        .join("\n")}\n`,
     )
-    const done = spawnSync(checker[1][0], [...checker[1].slice(1), checker[0], md], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, env: { ...process.env, KOREAN_STYLE_RULES: p.rules } })
+    const done = spawnSync(checker[1][0], [...checker[1].slice(1), checker[0], md], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, env: { ...process.env, KOREAN_STYLE_RULES: p.rules } })
     if (done.status !== 0 && done.status !== 1) throw new Error(`매핑 표에서 금지어를 추출하지 못했다: ${p.rules}`)
     const terms: string[] = []
-    for (const line of splitLines(done.stdout ?? '')) {
+    for (const line of splitLines(done.stdout ?? "")) {
       const m = /금지어 "(.*)" \(열 \d+/.exec(line)
       if (m && !terms.includes(m[1])) terms.push(m[1])
     }
@@ -98,17 +98,17 @@ function globalBanned(prose: string, p: Paths): string[] | null {
 
 // 파일을 UTF-8 로 읽고 줄바꿈을 \n 으로 바꾼다. UTF-8 이 아니면 옛 명령처럼 오류로 멈춘다
 function readText(path: string): string {
-  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path)).replace(/\r\n?/g, '\n')
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(path)).replace(/\r\n?/g, "\n")
 }
 
-const WORD = '[\\p{L}\\p{N}_]'
+const WORD = "[\\p{L}\\p{N}_]"
 
 export function main(argv: string[], opts: { skill?: string; env?: NodeJS.ProcessEnv } = {}): number {
-  const p = paths(opts.skill ?? resolve(import.meta.dirname, '..'), opts.env ?? process.env)
-  const args = argv.filter((a) => !a.startsWith('--'))
-  const useBrowser = argv.includes('--browser')
+  const p = paths(opts.skill ?? resolve(import.meta.dirname, ".."), opts.env ?? process.env)
+  const args = argv.filter((a) => !a.startsWith("--"))
+  const useBrowser = argv.includes("--browser")
   if (!args.length) {
-    write(2, '사용법: check-deck.ts <deck.html> [--browser]\n')
+    write(2, "사용법: check-deck.ts <deck.html> [--browser]\n")
     return 2
   }
   const path = args[0]
@@ -123,7 +123,7 @@ export function main(argv: string[], opts: { skill?: string; env?: NodeJS.Proces
 
   // 속성 순서를 고정하지 않는다. data-title 이 먼저 오면 장이 0개로 세어져
   // "장 주석 개수가 다르다" 라는 엉뚱한 지적으로 나온다.
-  const sectionTag = new RegExp(`<section(?!${WORD})[^>]*(?<!${WORD})class="slide[^"]*"[^>]*>`, 'gu')
+  const sectionTag = new RegExp(`<section(?!${WORD})[^>]*(?<!${WORD})class="slide[^"]*"[^>]*>`, "gu")
   const tags = src.match(sectionTag) ?? []
   const sections: string[] = []
   for (const tag of tags) {
@@ -137,25 +137,25 @@ export function main(argv: string[], opts: { skill?: string; env?: NodeJS.Proces
   if (comments.length !== sections.length) {
     bad.push(`장 주석 ${comments.length}개와 section ${sections.length}개가 다르다`)
   } else {
-    const want = comments.map((_, n) => String(n + 1).padStart(2, '0'))
+    const want = comments.map((_, n) => String(n + 1).padStart(2, "0"))
     const first = comments.findIndex((c, i) => c !== want[i])
     if (first >= 0) bad.push(`장 주석 번호가 어긋난다: ${first + 1}번째가 <!-- ${comments[first]} -->`)
   }
 
-  const nActive = (src.match(new RegExp(`class="slide[^"]*(?<!${WORD})active(?!${WORD})`, 'gu')) ?? []).length
+  const nActive = (src.match(new RegExp(`class="slide[^"]*(?<!${WORD})active(?!${WORD})`, "gu")) ?? []).length
   if (nActive !== 1) bad.push(`active 장이 ${nActive}개다. 정확히 1개여야 한다`)
 
-  const emptyTitles = sections.flatMap((t, i) => (strip(t) === '' ? [i + 1] : []))
-  if (emptyTitles.length) bad.push(`data-title 이 빈 장: [${emptyTitles.join(', ')}]`)
+  const emptyTitles = sections.flatMap((t, i) => (strip(t) === "" ? [i + 1] : []))
+  if (emptyTitles.length) bad.push(`data-title 이 빈 장: [${emptyTitles.join(", ")}]`)
 
   const nNote = src.split('<template class="note">').length - 1
   if (nNote !== sections.length) bad.push(`노트가 ${nNote}개, 장이 ${sections.length}개다. 장마다 노트가 있어야 한다`)
 
   // 이전 버전에서 남은 하드코딩 값. JS 가 매번 채우므로 파일에 값이 남으면 낡은 것이다.
   for (const [elId, label] of [
-    ['pageno', '쪽 표시'],
-    ['ovgrid', '개요 버튼'],
-    ['sv-body', '스크립트 패널'],
+    ["pageno", "쪽 표시"],
+    ["ovgrid", "개요 버튼"],
+    ["sv-body", "스크립트 패널"],
   ]) {
     const m = new RegExp(`id="${elId}"[^>]*>([\\s\\S]*?)</`).exec(src)
     if (m && strip(m[1])) bad.push(`${label}(${elId}) 에 옛 내용이 박혀 있다: ${pyRepr(head(m[1], 40))}`)
@@ -166,12 +166,12 @@ export function main(argv: string[], opts: { skill?: string; env?: NodeJS.Proces
     // script 글자는 오류 문에 적는 태그 이름이다. 개수는 이 검사가 센 숫자이고 HTML 로 넣지 않는다.
     bad.push(`<script> 블록이 ${scripts.length}개다. 1개여야 한다`) // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag
   } else {
-    const dir = mkdtempSync(join(tmpdir(), 'check-deck-'))
+    const dir = mkdtempSync(join(tmpdir(), "check-deck-"))
     try {
-      const tmp = join(dir, 'deck.js')
+      const tmp = join(dir, "deck.js")
       writeFileSync(tmp, scripts[0])
-      const r = spawnSync(process.execPath, ['--check', tmp], { encoding: 'utf8' })
-      if (r.status !== 0) bad.push(`JS 문법 오류: ${splitLines(strip(r.stderr ?? ''))[0]}`)
+      const r = spawnSync(process.execPath, ["--check", tmp], { encoding: "utf8" })
+      if (r.status !== 0) bad.push(`JS 문법 오류: ${splitLines(strip(r.stderr ?? ""))[0]}`)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -179,9 +179,9 @@ export function main(argv: string[], opts: { skill?: string; env?: NodeJS.Proces
 
   // 산문만 남긴다. 전역 검사기가 코드 블록과 코드 스팬을 빼는 것과 같은 이유다.
   // style 과 script 는 코드라 CSS 의 baseline·clamp 이 금지어로 걸린다 (실측).
-  let prose = src.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
-  prose = prose.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
-  prose = prose.replace(/data:image\/[a-z]+;base64,[A-Za-z0-9+/=]+/g, '')
+  let prose = src.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+  prose = prose.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+  prose = prose.replace(/data:image\/[a-z]+;base64,[A-Za-z0-9+/=]+/g, "")
   let terms: string[] | null
   try {
     terms = globalBanned(prose, p)
@@ -199,17 +199,17 @@ export function main(argv: string[], opts: { skill?: string; env?: NodeJS.Proces
   for (const line of note) write(1, `· ${line}\n`)
   if (useBrowser) bad.push(...browserOverflow(path, p))
   if (bad.length) {
-    write(1, '\n')
+    write(1, "\n")
     for (const line of bad) write(1, `✗ ${line}\n`)
     return 1
   }
-  write(1, '통과\n')
+  write(1, "통과\n")
   return 0
 }
 
 // 플러그인 래퍼, 스킬 안의 드라이버, 개인 링크 순으로 찾는다.
 function findDriver(p: Paths): string | null {
-  for (const candidate of [join(p.root, 'bin', 'browser-driver'), join(p.root, 'skills', 'browser', 'browser-driver', 'browser_driver.ts'), expandUser('~/.claude/scripts/browser-driver', p.env)]) {
+  for (const candidate of [join(p.root, "bin", "browser-driver"), join(p.root, "skills", "browser", "browser-driver", "browser_driver.ts"), expandUser("~/.claude/scripts/browser-driver", p.env)]) {
     try {
       if (!isFile(candidate)) continue
       accessSync(candidate, constants.X_OK)
@@ -222,12 +222,12 @@ function findDriver(p: Paths): string | null {
 }
 
 function drive(driver: string, args: string[], seconds: number): { status: number | null; stdout: string; stderr: string } {
-  const done = spawnSync(driver, args, { encoding: 'utf8', timeout: seconds * 1000, maxBuffer: 64 * 1024 * 1024 })
+  const done = spawnSync(driver, args, { encoding: "utf8", timeout: seconds * 1000, maxBuffer: 64 * 1024 * 1024 })
   if (done.error) {
     const code = (done.error as NodeJS.ErrnoException).code
-    throw new Error(code === 'ETIMEDOUT' ? `Command '[${[driver, ...args].map(pyRepr).join(', ')}]' timed out after ${seconds} seconds` : done.error.message)
+    throw new Error(code === "ETIMEDOUT" ? `Command '[${[driver, ...args].map(pyRepr).join(", ")}]' timed out after ${seconds} seconds` : done.error.message)
   }
-  return { status: done.status, stdout: done.stdout ?? '', stderr: done.stderr ?? '' }
+  return { status: done.status, stdout: done.stdout ?? "", stderr: done.stderr ?? "" }
 }
 
 // 세로 넘침을 잰다.
@@ -238,13 +238,13 @@ function drive(driver: string, args: string[], seconds: number): { status: numbe
 function browserOverflow(path: string, p: Paths): string[] {
   const driver = findDriver(p)
   if (!driver) {
-    write(1, '· browser-driver 가 없어 넘침을 못 봤다\n')
+    write(1, "· browser-driver 가 없어 넘침을 못 봤다\n")
     return []
   }
   const url = `file://${resolve(path)}`
-  let handle = ''
+  let handle = ""
   try {
-    const page = drive(driver, ['open', url, '20000'], 90)
+    const page = drive(driver, ["open", url, "20000"], 90)
     const lines = splitLines(strip(page.stdout))
     if (page.status !== 0 || !lines.length) return [`브라우저 검사: 탭을 열지 못했다 ${head(strip(page.stderr), 80)}`]
     handle = lines.at(-1) as string
@@ -254,11 +254,11 @@ function browserOverflow(path: string, p: Paths): string[] {
       's.style.display="flex";var o=s.scrollHeight-s.clientHeight;' +
       'if(o>2)r.push((k+1)+" "+s.dataset.title+" +"+o+"px");' +
       'if(!w)s.style.display="";}r.join(" | ")'
-    const out = drive(driver, ['js', handle, js], 90)
+    const out = drive(driver, ["js", handle, js], 90)
     if (out.status !== 0) return [`브라우저 검사: 측정에 실패했다 ${head(strip(out.stderr), 80)}`]
     const found = strip(out.stdout)
     if (found) return [`세로 넘침: ${found}`]
-    write(1, '· 세로 넘침 없음\n')
+    write(1, "· 세로 넘침 없음\n")
     return []
   } catch (error) {
     return [`브라우저 검사가 돌지 못했다: ${(error as Error).message}`]
@@ -266,7 +266,7 @@ function browserOverflow(path: string, p: Paths): string[] {
     // 예외로 빠져나가도 탭을 남기지 않는다.
     if (handle) {
       try {
-        drive(driver, ['close', handle], 30)
+        drive(driver, ["close", handle], 30)
       } catch {
         // 닫기 실패는 알릴 수 없다. 결과는 이미 정해졌다
       }

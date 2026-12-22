@@ -1,10 +1,10 @@
 // pid 생존 확인과 작업 디렉터리 점유 프로세스 찾기의 한 벌이다.
 // 생존 확인(alive)과 신호(signal)는 테스트가 withPidTable 로 가짜 프로세스 표를 끼울 수 있다(테스트에서 프로세스를 띄우지 않는다, 사용자 결정 2026-12-14).
 
-import { AsyncLocalStorage } from 'node:async_hooks'
-import { readFileSync } from 'node:fs'
-import { inside, real } from './fs.ts'
-import { run } from './proc.ts'
+import { AsyncLocalStorage } from "node:async_hooks"
+import { readFileSync } from "node:fs"
+import { inside, real } from "./fs.ts"
+import { run } from "./proc.ts"
 
 // EPERM 은 그 pid 의 프로세스가 있지만 신호를 보낼 권한이 없다는 뜻이라 살아 있다고 본다.
 // EPERM 을 죽음으로 읽으면 같은 PR 의 마무리를 겹쳐 걸 수 있었다.
@@ -19,7 +19,7 @@ export function alive(pid: number, options: { keepOnUnknownError?: boolean } = {
     return true
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code
-    return code === 'EPERM' || (options.keepOnUnknownError === true && code !== 'ESRCH')
+    return code === "EPERM" || (options.keepOnUnknownError === true && code !== "ESRCH")
   }
 }
 
@@ -42,7 +42,7 @@ export function signal(pid: number, sig: NodeJS.Signals | 0): void {
 // 죽었으면 null 이고, 살아 있는데 읽지 못하면 던진다. 읽지 못한 것을 죽음으로 보면 살아 있는 쪽의 잠금을 회수한다
 export function identity(pid: number): string | null {
   if (!alive(pid)) return null
-  const read = run([process.env.PS || 'ps', '-p', String(pid), '-o', 'lstart=', '-o', 'command='], { env: { LC_ALL: 'C' } })
+  const read = run([process.env.PS || "ps", "-p", String(pid), "-o", "lstart=", "-o", "command="], { env: { LC_ALL: "C" } })
   if (read.code !== 0 || !read.stdout.trim()) {
     if (!alive(pid)) return null
     throw new Error(`pid ${pid} 의 시작 시각과 명령줄을 읽지 못했다`)
@@ -54,7 +54,7 @@ export function identity(pid: number): string | null {
 export function pidFileAlive(file: string): boolean {
   let text: string
   try {
-    text = readFileSync(file, 'utf8').trim()
+    text = readFileSync(file, "utf8").trim()
   } catch {
     return false
   }
@@ -67,17 +67,17 @@ export function pidFileAlive(file: string): boolean {
 export function cwdHolders(dir: string): { ok: true; holders: { pid: number; cwd: string }[] } | { ok: false; error: string } {
   // macOS 의 임시 폴더는 /var 와 /private/var 로 갈리고 lsof 는 실경로를 내므로 dir 을 실경로로 바꿔 비교한다.
   const target = real(dir)
-  const done = run(['lsof', '-d', 'cwd', '-Fpn'])
+  const done = run(["lsof", "-d", "cwd", "-Fpn"])
   // lsof 는 맞는 프로세스가 없으면 1 로 끝난다. 그 밖의 종료 코드는 안전을 증명하지 못한다.
   if (done.code !== 0 && done.code !== 1) {
     return { ok: false, error: `작업 디렉터리 점유 프로세스를 조회하지 못했다(lsof 종료 코드 ${done.code}): ${done.stderr.trim()}` }
   }
   const holders: { pid: number; cwd: string }[] = []
   let pid: number | null = null
-  for (const line of done.stdout.split('\n')) {
-    if (line.startsWith('p')) {
+  for (const line of done.stdout.split("\n")) {
+    if (line.startsWith("p")) {
       pid = Number(line.slice(1))
-    } else if (line.startsWith('n') && pid !== null && Number.isInteger(pid)) {
+    } else if (line.startsWith("n") && pid !== null && Number.isInteger(pid)) {
       const cwd = line.slice(1)
       if (inside(cwd, target)) holders.push({ pid, cwd })
     }

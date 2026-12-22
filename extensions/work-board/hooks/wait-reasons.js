@@ -1,22 +1,22 @@
 // 보드 항목의 단계 줄과 대기 사유. 보드 창(register.js)과 orch 의 세션 마무리(skills/orch/scripts/session/report.ts)가 같은 판정을 쓴다.
 // 훅이 불러오므로 Node 내장 모듈을 불러오지 않는다.
-import { STEP, hideEventTag, parseEventTag, stageTag } from './event-tags.js'
-import { parseStepMark } from './step-marks.js'
-import { hiddenStageLine, prRowsOf, rowMerged, rowText } from '../../../modules/work-board/pr-rows.ts'
+import { STEP, hideEventTag, parseEventTag, stageTag } from "./event-tags.js"
+import { parseStepMark } from "./step-marks.js"
+import { hiddenStageLine, prRowsOf, rowMerged, rowText } from "../../../modules/work-board/pr-rows.ts"
 
-const DONE_MARKS = ['✓', '[x]', '[X]']
+const DONE_MARKS = ["✓", "[x]", "[X]"]
 const LEAD_MARK = /^\s*(✓|\[[xX ]\]|▶|◇)\s*/
 
 // 옛 문자열의 앞 표시를 떼고 객체의 done 값은 그대로 쓴다.
 function normalizeLine(line) {
-  const object = line && typeof line === 'object'
-  const text = object ? String(line.text || '') : String(line)
+  const object = line && typeof line === "object"
+  const text = object ? String(line.text || "") : String(line)
   const mark = LEAD_MARK.exec(text)
-  return { text: text.replace(LEAD_MARK, ''), done: object ? line.done === true : Boolean(mark && DONE_MARKS.includes(mark[1])) }
+  return { text: text.replace(LEAD_MARK, ""), done: object ? line.done === true : Boolean(mark && DONE_MARKS.includes(mark[1])) }
 }
 
 export function normalizeLines(value) {
-  return (Array.isArray(value) ? value : String(value || '').split('\n')).map(normalizeLine)
+  return (Array.isArray(value) ? value : String(value || "").split("\n")).map(normalizeLine)
 }
 
 // 단계 줄이면 { number, done } 을, 아니면 null 을 돌려준다.
@@ -31,32 +31,32 @@ export function stepProgress(lines) {
   if (!Array.isArray(lines)) return null
   const steps = lines.map(parseStep).filter(Boolean)
   if (steps.length === 0) return null
-  return steps.filter((step) => step.done).length + '/' + steps.length
+  return steps.filter((step) => step.done).length + "/" + steps.length
 }
 
 export function stepBody(text) {
-  return String(text).replace(LEAD_MARK, '')
+  return String(text).replace(LEAD_MARK, "")
 }
 
 // stepRows 의 줄에 사건 꼬리표를 떼기 전 글(raw)을 붙인 것. 외부 대기 판정이 꼬리표를 본다
 function stepRowsWithRaw(item) {
   const shown = (lines) => lines.filter((line) => !hiddenStageLine(item, line.text.trim(), line.done))
   const details = shown(normalizeLines(item.details))
-  const counted = stepProgress(details) ? 'details' : 'next'
+  const counted = stepProgress(details) ? "details" : "next"
   const checked = new Set((Array.isArray(item.checks) ? item.checks : []).map((one) => one && one.step))
-  const rows = [...details.map((line) => ({ ...line, from: 'details' })), ...shown(normalizeLines(item.next)).map((line) => ({ ...line, from: 'next' }))]
+  const rows = [...details.map((line) => ({ ...line, from: "details" })), ...shown(normalizeLines(item.next)).map((line) => ({ ...line, from: "next" }))]
     .filter((row) => row.text.trim())
     .map((row) => {
       const text = row.text.trim()
       const parsed = parseStep(text)
       const step = Boolean(parsed)
       const check = !row.done && row.from === counted && parsed !== null && checked.has(parsed.number)
-      return { text: hideEventTag(text), state: row.done ? 'done' : step ? 'todo' : 'note', step, counted: row.from === counted, ...(check ? { check } : {}), raw: text }
+      return { text: hideEventTag(text), state: row.done ? "done" : step ? "todo" : "note", step, counted: row.from === counted, ...(check ? { check } : {}), raw: text }
     })
-  let current = rows.findIndex((row) => row.state === 'todo' && row.counted)
-  if (current < 0) current = rows.findIndex((row) => row.state === 'todo')
-  if (current < 0 && !rows.some((row) => row.step)) current = rows.findIndex((row) => row.state === 'note')
-  return rows.map((row, i) => (i === current ? { ...row, state: 'now' } : row))
+  let current = rows.findIndex((row) => row.state === "todo" && row.counted)
+  if (current < 0) current = rows.findIndex((row) => row.state === "todo")
+  if (current < 0 && !rows.some((row) => row.step)) current = rows.findIndex((row) => row.state === "note")
+  return rows.map((row, i) => (i === current ? { ...row, state: "now" } : row))
 }
 
 // 항목의 details 와 next 를 줄마다 나눠 상태를 붙인다. 빈 줄은 뺀다
@@ -80,7 +80,7 @@ export function openPrRowTexts(item) {
 
 // 대기 사유로 보는 줄. 끝나지 않은 단계와, 끝나지 않은 참고 줄 가운데 기다림을 적은 줄이다
 const WAIT_WORDS = /대기|기다|회신/
-const waitRow = (row) => row.state === 'now' || row.state === 'todo' || (row.state === 'note' && WAIT_WORDS.test(row.text))
+const waitRow = (row) => row.state === "now" || row.state === "todo" || (row.state === "note" && WAIT_WORDS.test(row.text))
 export function waitReasons(item) {
   return [
     ...stepRows(item)
@@ -99,12 +99,12 @@ export function waitReasons(item) {
 const EXTERNAL_WORDS = /답|회신|배포|릴리스|외부/
 const INTERNAL_WORDS = /큐|체크|CI|차례|승인/i
 const external = (text) => EXTERNAL_WORDS.test(text) && !INTERNAL_WORDS.test(text)
-const DEPLOY_EVENTS = ['deploy', 'release']
+const DEPLOY_EVENTS = ["deploy", "release"]
 function externalStep(row) {
   const event = parseEventTag(row.raw)
   if ((event && DEPLOY_EVENTS.includes(event.event)) || DEPLOY_EVENTS.includes(stageTag(row.raw))) return true
   const mark = parseStepMark(row.raw)
-  if (mark && mark.mark === 'wait') return external(mark.condition ?? mark.body)
+  if (mark && mark.mark === "wait") return external(mark.condition ?? mark.body)
   return WAIT_WORDS.test(row.text) && external(row.text)
 }
 export function externalWaitReasons(item) {
@@ -112,7 +112,7 @@ export function externalWaitReasons(item) {
     .filter((row) => waitRow(row) && externalStep(row))
     .map((row) => stepBody(row.text))
   const prs = prRowsOf(item)
-    .filter((row) => !rowMerged(row) && external(String(row['wait-note'] ?? row.wait ?? '')))
+    .filter((row) => !rowMerged(row) && external(String(row["wait-note"] ?? row.wait ?? "")))
     .map(rowText)
   return [...steps, ...prs]
 }

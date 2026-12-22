@@ -27,15 +27,15 @@
 // 읽기 정규화: details 와 next 의 줄은 {text, done} 으로 바꾼다.
 // 옛 형식(items 객체, status 'goal')은 읽지 않고 format.ts 의 안내로 예외를 던진다.
 
-import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
-import { LockTimeout, withFileLock, type Lock } from '../file-lock.ts'
-import { boardFormatProblem } from './format.ts'
-import { applyOp, autoRefusal, backsUp, find, localIso, normalizeItem, recordAuto, snapshot, stepKey, type Board, type BoardOp, type Item, type OpValue, type Refusal, type Warning } from './ops.ts'
+import { createHash } from "node:crypto"
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs"
+import { dirname } from "node:path"
+import { LockTimeout, withFileLock, type Lock } from "../file-lock.ts"
+import { boardFormatProblem } from "./format.ts"
+import { applyOp, autoRefusal, backsUp, find, localIso, normalizeItem, recordAuto, snapshot, stepKey, type Board, type BoardOp, type Item, type OpValue, type Refusal, type Warning } from "./ops.ts"
 
-export { fieldOf, itemObject, itemView, stepsOf } from './ops.ts'
-export type { Board, BoardOp, Item, OpValue, Refusal, RefusalKind, Warning, WarningKind } from './ops.ts'
+export { fieldOf, itemObject, itemView, stepsOf } from "./ops.ts"
+export type { Board, BoardOp, Item, OpValue, Refusal, RefusalKind, Warning, WarningKind } from "./ops.ts"
 
 export type Plan = BoardOp[] | { refuse: Refusal }
 // 같은 트랜잭션에서 여러 번 불릴 수 있다. 바깥 상태를 바꾸지 않는다(머리 주석)
@@ -50,7 +50,7 @@ const RETRIES = 2
 
 function parseBoard(text: string, file: string): Board {
   const board = JSON.parse(text) as Record<string, unknown>
-  const problem = board.items === undefined ? '보드 items 가 목록이 아니다' : boardFormatProblem(board)
+  const problem = board.items === undefined ? "보드 items 가 목록이 아니다" : boardFormatProblem(board)
   if (problem) throw new Error(`${problem}: ${file}`)
   const items = board.items as Item[]
   for (const item of items) normalizeItem(item)
@@ -59,7 +59,7 @@ function parseBoard(text: string, file: string): Board {
 
 // 잠그지 않는다. 파일이 없으면 예외다
 export function readBoard(file: string): Board {
-  return parseBoard(readFileSync(file, 'utf8'), file)
+  return parseBoard(readFileSync(file, "utf8"), file)
 }
 
 // 파일이 없으면 빈 보드다. CLI 의 읽기 명령이 쓴다
@@ -71,13 +71,13 @@ function bytesOf(file: string): Buffer | null {
   try {
     return readFileSync(file)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
     throw error
   }
 }
-const hashOf = (bytes: Buffer | null): string => (bytes === null ? '없음' : createHash('sha256').update(bytes).digest('hex'))
+const hashOf = (bytes: Buffer | null): string => (bytes === null ? "없음" : createHash("sha256").update(bytes).digest("hex"))
 
-const AGAIN = Symbol('again')
+const AGAIN = Symbol("again")
 
 export function transact(file: string, plan: PurePlan, opts: TxOptions = {}): TxResult {
   const recompute = opts.recompute ?? true
@@ -92,14 +92,14 @@ export function transact(file: string, plan: PurePlan, opts: TxOptions = {}): Tx
         result = withFileLock(file, (lock) => once(file, lock, plan, recompute, now), { waitMs: opts.waitMs ?? 5000, ...(opts.pause ? { pause: opts.pause } : {}) })
       } catch (error) {
         if (!(error instanceof LockTimeout)) throw error
-        return { ok: false, refusal: { kind: 'busy', message: error.message }, warnings: [] }
+        return { ok: false, refusal: { kind: "busy", message: error.message }, warnings: [] }
       }
       if (result !== AGAIN) {
         saved = result.ok && result.saved
         return result
       }
       if (attempt >= RETRIES) {
-        return { ok: false, refusal: { kind: 'conflict', message: `보드 파일이 저장 직전에 계속 바뀌어 저장하지 않았다: ${file}` }, warnings: [] }
+        return { ok: false, refusal: { kind: "conflict", message: `보드 파일이 저장 직전에 계속 바뀌어 저장하지 않았다: ${file}` }, warnings: [] }
       }
     }
   } finally {
@@ -122,7 +122,7 @@ export function transact(file: string, plan: PurePlan, opts: TxOptions = {}): Tx
 function once(file: string, lock: Lock, plan: PurePlan, recompute: boolean, now: () => Date): TxResult | typeof AGAIN {
   const bytes = bytesOf(file)
   const hash = hashOf(bytes)
-  const board: Board = bytes === null ? { items: [] } : parseBoard(bytes.toString('utf8'), file)
+  const board: Board = bytes === null ? { items: [] } : parseBoard(bytes.toString("utf8"), file)
   const planned = plan(structuredClone(board))
   if (!Array.isArray(planned)) return { ok: false, refusal: planned.refuse, warnings: [] }
   const warnings: Warning[] = []
@@ -150,7 +150,7 @@ function once(file: string, lock: Lock, plan: PurePlan, recompute: boolean, now:
   }
   if (!saveBoard(file, board, lock, backup, onWarning)) {
     if (recompute) return AGAIN
-    return { ok: false, refusal: { kind: 'lost', message: `보드 잠금을 다른 프로세스가 넘겨받아 쓰지 않았다: ${lock.file}` }, warnings }
+    return { ok: false, refusal: { kind: "lost", message: `보드 잠금을 다른 프로세스가 넘겨받아 쓰지 않았다: ${lock.file}` }, warnings }
   }
   return { ok: true, saved: true, outcomes, warnings }
 }
@@ -170,7 +170,7 @@ export function saveBoard(path: string, board: unknown, lock: { held(): boolean 
       try {
         renameSync(backupTmp, `${path}.bak`)
       } catch (error) {
-        onWarning({ kind: 'backup', message: `보드는 저장했지만 사본을 옮기지 못했다: ${(error as Error).message}` })
+        onWarning({ kind: "backup", message: `보드는 저장했지만 사본을 옮기지 못했다: ${(error as Error).message}` })
       }
     }
     return true
@@ -180,7 +180,7 @@ export function saveBoard(path: string, board: unknown, lock: { held(): boolean 
         unlinkSync(one)
       } catch (error) {
         // oxlint-disable-next-line eslint/no-unsafe-finally -- 임시 파일 삭제 실패는 호출자에게 알려야 한다.
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
       }
     }
   }

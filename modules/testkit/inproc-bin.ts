@@ -8,11 +8,11 @@
 //   - 타이머나 Promise 로 출력을 미루는 원본, 자식에게 stdio 를 물려주는 원본은 평가하지 않는다. 그런 가짜는 프로세스로 띄운다.
 // 프로세스 경계(인자 전달, 종료 코드, stdout 꼴)는 평가로 확인하지 못한다. 그 확인은 가짜를 실제로 띄우는 테스트가 맡는다.
 
-import fs from 'node:fs'
-import { Console } from 'node:console'
-import { Writable } from 'node:stream'
-import { createRequire } from 'node:module'
-import { resolve } from 'node:path'
+import fs from "node:fs"
+import { Console } from "node:console"
+import { Writable } from "node:stream"
+import { createRequire } from "node:module"
+import { resolve } from "node:path"
 
 export type InprocResult = { code: number; stdout: string; stderr: string; timedOut: false }
 export type InprocOptions = { cwd?: string; env?: Record<string, string | undefined>; input?: string }
@@ -32,19 +32,19 @@ const compiled = new Map<string, Compiled>()
 // 첫 줄이 node shebang 인 파일이면 true. 읽지 못하면 false 다
 export function isNodeBin(file: string): boolean {
   try {
-    return NODE_SHEBANG.test(fs.readFileSync(file, 'utf8').slice(0, 200))
+    return NODE_SHEBANG.test(fs.readFileSync(file, "utf8").slice(0, 200))
   } catch {
     return false
   }
 }
 
 function compile(file: string): Compiled {
-  const source = fs.readFileSync(file, 'utf8')
+  const source = fs.readFileSync(file, "utf8")
   const key = `${file}\0${source}`
   let fn = compiled.get(key)
   if (!fn) {
     // shebang 줄은 빈 줄로 바꿔 오류 줄 번호를 원본과 맞춘다
-    fn = new Function('require', 'process', 'module', 'exports', 'console', source.replace(NODE_SHEBANG, '\n')) as Compiled
+    fn = new Function("require", "process", "module", "exports", "console", source.replace(NODE_SHEBANG, "\n")) as Compiled
     compiled.set(key, fn)
   }
   return fn
@@ -55,10 +55,10 @@ export function evalNodeBin(argv: string[], opts: InprocOptions = {}): InprocRes
   const file = resolve(argv[0])
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries({ ...process.env, ...opts.env })) if (value !== undefined) env[key] = value
-  let stdout = ''
-  let stderr = ''
+  let stdout = ""
+  let stderr = ""
   const write = (fd: unknown, text: unknown): boolean => {
-    const chunk = typeof text === 'string' ? text : Buffer.from(text as Uint8Array).toString('utf8')
+    const chunk = typeof text === "string" ? text : Buffer.from(text as Uint8Array).toString("utf8")
     if (fd === 1) stdout += chunk
     else stderr += chunk
     return true
@@ -68,21 +68,21 @@ export function evalNodeBin(argv: string[], opts: InprocOptions = {}): InprocRes
       // 쓴 바이트 수를 돌려준다. 가짜가 바이트 단위로 나눠 쓰는 꼴(buf.subarray(writeSync(fd, buf)))이면 글자 수로는 한글을 다시 쓴다
       value: (fd: number, data: unknown, ...rest: unknown[]) =>
         fd === 1 || fd === 2
-          ? (write(fd, data), typeof data === 'string' ? Buffer.byteLength(data) : (data as Uint8Array).byteLength)
+          ? (write(fd, data), typeof data === "string" ? Buffer.byteLength(data) : (data as Uint8Array).byteLength)
           : (fs.writeSync as (...a: unknown[]) => number)(fd, data, ...rest),
     },
     readFileSync: {
-      value: (target: unknown, ...rest: unknown[]) => (target === 0 || target === '/dev/stdin' ? (opts.input ?? '') : (fs.readFileSync as (...a: unknown[]) => unknown)(target, ...rest)),
+      value: (target: unknown, ...rest: unknown[]) => (target === 0 || target === "/dev/stdin" ? (opts.input ?? "") : (fs.readFileSync as (...a: unknown[]) => unknown)(target, ...rest)),
     },
   })
   const realRequire = createRequire(file)
-  const fakeRequire = Object.assign((id: string) => (id === 'node:fs' || id === 'fs' ? fakeFs : realRequire(id)), realRequire) as NodeJS.Require
+  const fakeRequire = Object.assign((id: string) => (id === "node:fs" || id === "fs" ? fakeFs : realRequire(id)), realRequire) as NodeJS.Require
   // 원본이 등록한 표준 입력 이벤트. 평가가 끝난 뒤 input 으로 부른다
   const listeners: { data: ((chunk: string) => void)[]; end: (() => void)[] } = { data: [], end: [] }
   const fakeStdin = {
     on(event: string, listener: (chunk: string) => void) {
-      if (event === 'data') listeners.data.push(listener)
-      else if (event === 'end') listeners.end.push(listener as () => void)
+      if (event === "data") listeners.data.push(listener)
+      else if (event === "end") listeners.end.push(listener as () => void)
       return fakeStdin
     },
     setEncoding: () => fakeStdin,
@@ -116,7 +116,7 @@ export function evalNodeBin(argv: string[], opts: InprocOptions = {}): InprocRes
     const fakeConsole = new Console({ stdout: stream(1), stderr: stream(2), colorMode: false })
     compile(file)(fakeRequire, fakeProcess, module, module.exports, fakeConsole)
     if (listeners.data.length || listeners.end.length) {
-      for (const listener of listeners.data) listener(opts.input ?? '')
+      for (const listener of listeners.data) listener(opts.input ?? "")
       for (const listener of listeners.end) listener()
     }
     code = fakeProcess.exitCode ?? 0

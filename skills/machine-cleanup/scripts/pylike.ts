@@ -34,74 +34,74 @@
 //     splitWhitespace  str.split(None, maxsplit)
 //     osErrorMessage   OSError 의 str(). `[Errno 2] No such file or directory: 'path'`
 
-import { lstatSync, readdirSync, readlinkSync, statSync, type BigIntStats } from 'node:fs'
-import { homedir } from 'node:os'
-import { dirname as nodeDirname } from 'node:path'
-import { PY_SPACE, pyInt } from './kit/py.ts'
+import { lstatSync, readdirSync, readlinkSync, statSync, type BigIntStats } from "node:fs"
+import { homedir } from "node:os"
+import { dirname as nodeDirname } from "node:path"
+import { PY_SPACE, pyInt } from "./kit/py.ts"
 
 // os.path
 
 export function osJoin(base: string, name: string): string {
-  if (name.startsWith('/')) return name
-  if (base === '' || base.endsWith('/')) return base + name
+  if (name.startsWith("/")) return name
+  if (base === "" || base.endsWith("/")) return base + name
   return `${base}/${name}`
 }
 
 export function normpath(path: string): string {
-  if (path === '') return '.'
-  let initialSlashes = path.startsWith('/') ? 1 : 0
-  if (initialSlashes && path.startsWith('//') && !path.startsWith('///')) initialSlashes = 2
+  if (path === "") return "."
+  let initialSlashes = path.startsWith("/") ? 1 : 0
+  if (initialSlashes && path.startsWith("//") && !path.startsWith("///")) initialSlashes = 2
   const parts: string[] = []
-  for (const comp of path.split('/')) {
-    if (comp === '' || comp === '.') continue
-    if (comp !== '..' || (!initialSlashes && parts.length === 0) || (parts.length > 0 && parts[parts.length - 1] === '..')) parts.push(comp)
+  for (const comp of path.split("/")) {
+    if (comp === "" || comp === ".") continue
+    if (comp !== ".." || (!initialSlashes && parts.length === 0) || (parts.length > 0 && parts[parts.length - 1] === "..")) parts.push(comp)
     else if (parts.length > 0) parts.pop()
   }
-  return '/'.repeat(initialSlashes) + parts.join('/') || '.'
+  return "/".repeat(initialSlashes) + parts.join("/") || "."
 }
 
 export function abspath(path: string): string {
-  return normpath(path.startsWith('/') ? path : osJoin(process.cwd(), path))
+  return normpath(path.startsWith("/") ? path : osJoin(process.cwd(), path))
 }
 
 export function dirname(path: string): string {
-  const head = path.slice(0, path.lastIndexOf('/') + 1)
-  return head && head !== '/'.repeat(head.length) ? head.replace(/\/+$/, '') : head
+  const head = path.slice(0, path.lastIndexOf("/") + 1)
+  return head && head !== "/".repeat(head.length) ? head.replace(/\/+$/, "") : head
 }
 
 export function basename(path: string): string {
-  return path.slice(path.lastIndexOf('/') + 1)
+  return path.slice(path.lastIndexOf("/") + 1)
 }
 
 export function expanduser(path: string): string {
-  if (!path.startsWith('~')) return path
-  const i = path.indexOf('/', 1)
+  if (!path.startsWith("~")) return path
+  const i = path.indexOf("/", 1)
   const end = i < 0 ? path.length : i
   if (end !== 1) return path
-  const home = (process.env.HOME ?? homedir()).replace(/\/+$/, '')
-  return home + path.slice(end) || '/'
+  const home = (process.env.HOME ?? homedir()).replace(/\/+$/, "")
+  return home + path.slice(end) || "/"
 }
 
-const pieces = (text: string) => text.split('/').filter((part) => part !== '' && part !== '.')
+const pieces = (text: string) => text.split("/").filter((part) => part !== "" && part !== ".")
 
 export function pyPath(text: string): string {
-  const joined = pieces(text).join('/')
-  if (text.startsWith('/')) return `/${joined}`
-  return joined === '' ? '.' : joined
+  const joined = pieces(text).join("/")
+  if (text.startsWith("/")) return `/${joined}`
+  return joined === "" ? "." : joined
 }
 
 // 구성 요소를 앞에서부터 하나씩 풀어, 심볼릭 링크를 따라간 뒤에 `..` 를 처리한다. 없는 뒷부분은 그대로 붙인다
 export function pyResolve(path: string): string {
-  const queue = pieces(path.startsWith('/') ? path : `${process.cwd()}/${path}`)
-  let resolved = '/'
+  const queue = pieces(path.startsWith("/") ? path : `${process.cwd()}/${path}`)
+  let resolved = "/"
   let links = 0
   while (queue.length) {
     const part = queue.shift()!
-    if (part === '..') {
+    if (part === "..") {
       resolved = nodeDirname(resolved)
       continue
     }
-    const candidate = resolved === '/' ? `/${part}` : `${resolved}/${part}`
+    const candidate = resolved === "/" ? `/${part}` : `${resolved}/${part}`
     // 읽을 수 없거나(EACCES) 폴더가 아닌(ENOTDIR) 경로는 풀지 못한 채 남기고 계속한다(os.path.realpath 의 strict=False)
     let target: string | null = null
     try {
@@ -110,7 +110,7 @@ export function pyResolve(path: string): string {
       target = null
     }
     if (target !== null) {
-      if (target.startsWith('/')) resolved = '/'
+      if (target.startsWith("/")) resolved = "/"
       queue.unshift(...pieces(target))
     } else resolved = candidate
   }
@@ -194,22 +194,22 @@ function scaledInteger(x: number, digits: number): bigint {
   return quotient
 }
 
-const signOf = (x: number) => (x < 0 || Object.is(x, -0) ? '-' : '')
+const signOf = (x: number) => (x < 0 || Object.is(x, -0) ? "-" : "")
 
 export function pyFixed(x: number, digits: number): string {
-  if (Number.isNaN(x)) return 'nan'
-  if (!Number.isFinite(x)) return x < 0 ? '-inf' : 'inf'
+  if (Number.isNaN(x)) return "nan"
+  if (!Number.isFinite(x)) return x < 0 ? "-inf" : "inf"
   const text = scaledInteger(x, digits)
     .toString()
-    .padStart(digits + 1, '0')
+    .padStart(digits + 1, "0")
   const body = digits === 0 ? text : `${text.slice(0, -digits)}.${text.slice(-digits)}`
   return signOf(x) + body
 }
 
 // `{x:g}`. 유효숫자 6자리, 끝의 0 은 지우고 지수가 -4 보다 작거나 6 이상이면 지수 꼴이다
 export function pyG(x: number): string {
-  if (Number.isNaN(x)) return 'nan'
-  if (!Number.isFinite(x)) return x < 0 ? '-inf' : 'inf'
+  if (Number.isNaN(x)) return "nan"
+  if (!Number.isFinite(x)) return x < 0 ? "-inf" : "inf"
   if (x === 0) return `${signOf(x)}0`
   const P = 6
   let exponent = Math.floor(Math.log10(Math.abs(x)))
@@ -222,42 +222,42 @@ export function pyG(x: number): string {
     digits = scaledInteger(x, P - 1 - exponent).toString()
   }
   if (exponent < -4 || exponent >= P) {
-    const mantissa = digits.replace(/0+$/, '')
+    const mantissa = digits.replace(/0+$/, "")
     const body = mantissa.length > 1 ? `${mantissa[0]}.${mantissa.slice(1)}` : mantissa
-    const sign = exponent < 0 ? '-' : '+'
-    return `${signOf(x)}${body}e${sign}${String(Math.abs(exponent)).padStart(2, '0')}`
+    const sign = exponent < 0 ? "-" : "+"
+    return `${signOf(x)}${body}e${sign}${String(Math.abs(exponent)).padStart(2, "0")}`
   }
   let text: string
   if (exponent >= 0) {
     const whole = digits.slice(0, exponent + 1)
-    const fraction = digits.slice(exponent + 1).replace(/0+$/, '')
+    const fraction = digits.slice(exponent + 1).replace(/0+$/, "")
     text = fraction ? `${whole}.${fraction}` : whole
   } else {
-    const fraction = `${'0'.repeat(-exponent - 1)}${digits}`.replace(/0+$/, '')
+    const fraction = `${"0".repeat(-exponent - 1)}${digits}`.replace(/0+$/, "")
     text = `0.${fraction}`
   }
   return signOf(x) + text
 }
 
 export function pyFloatRepr(x: number): string {
-  if (Number.isNaN(x)) return 'NaN'
-  if (!Number.isFinite(x)) return x < 0 ? '-Infinity' : 'Infinity'
-  if (x === 0) return Object.is(x, -0) ? '-0.0' : '0.0'
-  const [mantissa, exp] = Math.abs(x).toExponential().split('e')
-  const digits = mantissa.replace('.', '')
+  if (Number.isNaN(x)) return "NaN"
+  if (!Number.isFinite(x)) return x < 0 ? "-Infinity" : "Infinity"
+  if (x === 0) return Object.is(x, -0) ? "-0.0" : "0.0"
+  const [mantissa, exp] = Math.abs(x).toExponential().split("e")
+  const digits = mantissa.replace(".", "")
   const exponent = Number(exp)
   let body: string
   if (exponent < -4 || exponent >= 16) {
-    const frac = digits.length > 1 ? `.${digits.slice(1)}` : ''
-    body = `${digits[0]}${frac}e${exponent < 0 ? '-' : '+'}${String(Math.abs(exponent)).padStart(2, '0')}`
+    const frac = digits.length > 1 ? `.${digits.slice(1)}` : ""
+    body = `${digits[0]}${frac}e${exponent < 0 ? "-" : "+"}${String(Math.abs(exponent)).padStart(2, "0")}`
   } else if (exponent >= 0) {
-    const whole = digits.padEnd(exponent + 1, '0').slice(0, exponent + 1)
-    const fraction = digits.slice(exponent + 1) || '0'
+    const whole = digits.padEnd(exponent + 1, "0").slice(0, exponent + 1)
+    const fraction = digits.slice(exponent + 1) || "0"
     body = `${whole}.${fraction}`
   } else {
-    body = `0.${'0'.repeat(-exponent - 1)}${digits}`
+    body = `0.${"0".repeat(-exponent - 1)}${digits}`
   }
-  return (x < 0 ? '-' : '') + body
+  return (x < 0 ? "-" : "") + body
 }
 
 // round(x, ndigits) 는 정확한 십진 값을 짝수 쪽으로 반올림한 뒤 다시 실수로 읽는다
@@ -278,15 +278,15 @@ export function pyFloorDiv(a: number, b: number): number {
 // repr(str)
 export function pyRepr(text: string): string {
   const quote = text.includes("'") && !text.includes('"') ? '"' : "'"
-  let out = ''
+  let out = ""
   for (const ch of text) {
     const code = ch.codePointAt(0)!
-    if (ch === '\\') out += '\\\\'
+    if (ch === "\\") out += "\\\\"
     else if (ch === quote) out += `\\${quote}`
-    else if (ch === '\n') out += '\\n'
-    else if (ch === '\r') out += '\\r'
-    else if (ch === '\t') out += '\\t'
-    else if (code < 0x20 || code === 0x7f) out += `\\x${code.toString(16).padStart(2, '0')}`
+    else if (ch === "\n") out += "\\n"
+    else if (ch === "\r") out += "\\r"
+    else if (ch === "\t") out += "\\t"
+    else if (code < 0x20 || code === 0x7f) out += `\\x${code.toString(16).padStart(2, "0")}`
     else out += ch
   }
   return `${quote}${out}${quote}`
@@ -304,27 +304,27 @@ function digitValue(ch: string): number {
   return (start - cp) % 10
 }
 
-const toAscii = (text: string) => Array.from(text, (ch) => (DIGIT.test(ch) ? String(digitValue(ch)) : ch)).join('')
+const toAscii = (text: string) => Array.from(text, (ch) => (DIGIT.test(ch) ? String(digitValue(ch)) : ch)).join("")
 
-const STRIP = new RegExp(`^${PY_SPACE}+|${PY_SPACE}+$`, 'g')
+const STRIP = new RegExp(`^${PY_SPACE}+|${PY_SPACE}+$`, "g")
 
 // int(text). 앞뒤 공백과 부호와 밑줄 구분을 받고, 그 밖이면 던진다. 유니코드 십진 숫자도 값으로 읽는다
 export function parsePyInt(text: string): number {
-  const m = new RegExp(`^${PY_SPACE}*([+-]?)(\\p{Nd}+(?:_\\p{Nd}+)*)${PY_SPACE}*$`, 'u').exec(text)
+  const m = new RegExp(`^${PY_SPACE}*([+-]?)(\\p{Nd}+(?:_\\p{Nd}+)*)${PY_SPACE}*$`, "u").exec(text)
   if (!m) throw new Error(`invalid literal for int() with base 10: ${pyRepr(text)}`)
-  const value = pyInt(m[2].replaceAll('_', ''))
-  return m[1] === '-' ? -value : value
+  const value = pyInt(m[2].replaceAll("_", ""))
+  return m[1] === "-" ? -value : value
 }
 
 // float(text). 앞뒤 공백과 숫자 사이 밑줄을 받고, 그 밖이면 던진다
 export function parsePyFloat(text: string): number {
-  const stripped = text.replace(STRIP, '')
+  const stripped = text.replace(STRIP, "")
   const special = /^([+-]?)(inf|infinity|nan)$/i.exec(stripped)
-  if (special) return special[2].toLowerCase() === 'nan' ? NaN : special[1] === '-' ? -Infinity : Infinity
-  const digits = '\\p{Nd}+(?:_\\p{Nd}+)*'
-  const re = new RegExp(`^[+-]?(?:${digits}(?:\\.(?:${digits})?)?|\\.${digits})(?:[eE][+-]?${digits})?$`, 'u')
+  if (special) return special[2].toLowerCase() === "nan" ? NaN : special[1] === "-" ? -Infinity : Infinity
+  const digits = "\\p{Nd}+(?:_\\p{Nd}+)*"
+  const re = new RegExp(`^[+-]?(?:${digits}(?:\\.(?:${digits})?)?|\\.${digits})(?:[eE][+-]?${digits})?$`, "u")
   if (!re.test(stripped)) throw new Error(`could not convert string to float: ${pyRepr(text)}`)
-  return Number(toAscii(stripped).replaceAll('_', ''))
+  return Number(toAscii(stripped).replaceAll("_", ""))
 }
 
 const isLeap = (year: number) => (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
@@ -337,7 +337,7 @@ const OFFSET = /^(?:Z|([+-])(\d{2})(?::?(\d{2})(?::?(\d{2})(?:[.,]\d{1,6})?)?)?)
 // datetime.fromisoformat(text).timestamp(). 날짜는 YYYY-MM-DD 와 YYYYMMDD, 구분 글자는 아무거나 하나, 시각은 HH[:MM[:SS[.ffffff]]],
 // 시간대는 Z 나 ±HH[:MM[:SS]] 다. 시간대가 없으면 지역 시각이다. ISO 주(YYYY-Www-D) 꼴은 알아보지 못해 null 이다
 export function fromIsoFormat(text: unknown): number | null {
-  if (typeof text !== 'string') return null
+  if (typeof text !== "string") return null
   const chars = Array.from(text)
   let dateText: string
   let rest: string | null = null
@@ -345,8 +345,8 @@ export function fromIsoFormat(text: unknown): number | null {
     dateText = text
   } else if (chars.length > 10) {
     const dateLen = /^\d{4}-\d{2}-\d{2}/.test(text) ? 10 : 8
-    dateText = chars.slice(0, dateLen).join('')
-    rest = chars.slice(dateLen + 1).join('')
+    dateText = chars.slice(0, dateLen).join("")
+    rest = chars.slice(dateLen + 1).join("")
   } else return null
   const dm = YMD.exec(dateText)
   if (!dm) return null
@@ -364,9 +364,9 @@ export function fromIsoFormat(text: unknown): number | null {
       timeText = rest.slice(0, tz.index)
       const om = OFFSET.exec(tz[1])
       if (!om) return null
-      if (tz[1] === 'Z') offsetSeconds = 0
+      if (tz[1] === "Z") offsetSeconds = 0
       else {
-        const sign = om[1] === '-' ? -1 : 1
+        const sign = om[1] === "-" ? -1 : 1
         const oh = Number(om[2])
         const omin = Number(om[3] ?? 0)
         const osec = Number(om[4] ?? 0)
@@ -379,7 +379,7 @@ export function fromIsoFormat(text: unknown): number | null {
     hour = Number(tm[1])
     minute = Number(tm[2] ?? 0)
     second = Number(tm[3] ?? 0)
-    micro = Number((tm[4] ?? '').padEnd(6, '0') || 0)
+    micro = Number((tm[4] ?? "").padEnd(6, "0") || 0)
     if (hour > 23 || minute > 59 || second > 59) return null
   }
   const seconds = second + micro / 1e6
@@ -400,7 +400,7 @@ export function mktimeLocal(text: string): number {
 // datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
 export function formatLocal(timestamp: number): string {
   const d = new Date(timestamp * 1000)
-  const p = (n: number, width = 2) => String(n).padStart(width, '0')
+  const p = (n: number, width = 2) => String(n).padStart(width, "0")
   return `${p(d.getFullYear(), 4)}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
@@ -423,20 +423,20 @@ export class PyFloat {
 }
 
 function dump(value: unknown, level: number, indent: number): string {
-  if (value === null || value === undefined) return 'null'
+  if (value === null || value === undefined) return "null"
   if (value instanceof PyFloat) return pyFloatRepr(value.value)
-  if (typeof value === 'number') return String(value)
-  if (typeof value === 'boolean') return value ? 'true' : 'false'
-  if (typeof value === 'string') return JSON.stringify(value)
-  const pad = ' '.repeat(indent * (level + 1))
-  const close = ' '.repeat(indent * level)
+  if (typeof value === "number") return String(value)
+  if (typeof value === "boolean") return value ? "true" : "false"
+  if (typeof value === "string") return JSON.stringify(value)
+  const pad = " ".repeat(indent * (level + 1))
+  const close = " ".repeat(indent * level)
   if (Array.isArray(value)) {
-    if (value.length === 0) return '[]'
-    return `[\n${value.map((item) => pad + dump(item, level + 1, indent)).join(',\n')}\n${close}]`
+    if (value.length === 0) return "[]"
+    return `[\n${value.map((item) => pad + dump(item, level + 1, indent)).join(",\n")}\n${close}]`
   }
   const entries = Object.entries(value as object)
-  if (entries.length === 0) return '{}'
-  return `{\n${entries.map(([key, item]) => `${pad}${JSON.stringify(key)}: ${dump(item, level + 1, indent)}`).join(',\n')}\n${close}}`
+  if (entries.length === 0) return "{}"
+  return `{\n${entries.map(([key, item]) => `${pad}${JSON.stringify(key)}: ${dump(item, level + 1, indent)}`).join(",\n")}\n${close}}`
 }
 
 // json.dump(value, ensure_ascii=False, indent=2). 끝에 줄바꿈이 없다
@@ -449,7 +449,7 @@ export function loadJson(text: string): unknown {
   try {
     return JSON.parse(text)
   } catch (error) {
-    const replaced = text.replace(/"(?:[^"\\]|\\.)*"|-?Infinity|NaN/g, (token) => (token.startsWith('"') ? token : 'null'))
+    const replaced = text.replace(/"(?:[^"\\]|\\.)*"|-?Infinity|NaN/g, (token) => (token.startsWith('"') ? token : "null"))
     if (replaced === text) throw error
     return JSON.parse(replaced)
   }
@@ -462,28 +462,28 @@ export function splitWhitespace(text: string, maxsplit = -1): string[] {
   const out: string[] = []
   const space = new RegExp(`^${PY_SPACE}+`)
   const word = new RegExp(`^(?:(?!${PY_SPACE})[^])+`)
-  let rest = text.replace(space, '')
-  while (rest !== '') {
+  let rest = text.replace(space, "")
+  while (rest !== "") {
     if (maxsplit >= 0 && out.length === maxsplit) {
       out.push(rest)
       return out
     }
     const m = word.exec(rest)!
     out.push(m[0])
-    rest = rest.slice(m[0].length).replace(space, '')
+    rest = rest.slice(m[0].length).replace(space, "")
   }
   return out
 }
 
 const ERRNO: Record<string, [number, string]> = {
-  ENOENT: [2, 'No such file or directory'],
-  EACCES: [13, 'Permission denied'],
-  EEXIST: [17, 'File exists'],
-  ENOTDIR: [20, 'Not a directory'],
-  EISDIR: [21, 'Is a directory'],
-  ENOTEMPTY: [66, 'Directory not empty'],
-  EPERM: [1, 'Operation not permitted'],
-  EBUSY: [16, 'Resource busy'],
+  ENOENT: [2, "No such file or directory"],
+  EACCES: [13, "Permission denied"],
+  EEXIST: [17, "File exists"],
+  ENOTDIR: [20, "Not a directory"],
+  EISDIR: [21, "Is a directory"],
+  ENOTEMPTY: [66, "Directory not empty"],
+  EPERM: [1, "Operation not permitted"],
+  EBUSY: [16, "Resource busy"],
 }
 
 // OSError 의 str(). 원인 코드를 모르면 Node 의 문장을 그대로 쓴다
@@ -491,5 +491,5 @@ export function osErrorMessage(error: unknown, path?: string): string {
   const code = (error as NodeJS.ErrnoException).code
   const known = code ? ERRNO[code] : undefined
   if (!known) return error instanceof Error ? error.message : String(error)
-  return `[Errno ${known[0]}] ${known[1]}${path === undefined ? '' : `: ${pyRepr(path)}`}`
+  return `[Errno ${known[0]}] ${known[1]}${path === undefined ? "" : `: ${pyRepr(path)}`}`
 }

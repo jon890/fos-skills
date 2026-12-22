@@ -4,10 +4,10 @@
 //                목록이 100개를 넘거나 비었으면 아니다
 //   - loop-none  PR 브랜치의 지시서 프론트매터에 loop.none 이 있다. 지시서를 찾지 못하거나 읽지 못하면 아니다
 // 어느 쪽도 확인하지 못하면 보통 PR 로 본다. 재리뷰를 한 번 더 받는 쪽이 안전하다
-import { readSpecFrontmatter } from '../spec/spec-frontmatter.ts'
-import { specTargets } from '../pr/spec-targets.ts'
+import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
+import { specTargets } from "../pr/spec-targets.ts"
 
-export type FirstReviewOnly = 'docs' | 'loop-none'
+export type FirstReviewOnly = "docs" | "loop-none"
 
 // 바뀐 파일 경로 목록. total 은 GitHub 가 센 전체 파일 수다
 export type PrFiles = { total: number; paths: string[] }
@@ -20,9 +20,9 @@ export function docsOnly(files: PrFiles | undefined): boolean {
 // 프론트매터 loop.none 이 비어 있지 않은 지시서만 작은 고침이다. 옛 형식과 깨진 프론트매터는 아니다
 export function isLoopNone(text: string): boolean {
   const read = readSpecFrontmatter(text)
-  if (read.format !== 'frontmatter') return false
+  if (read.format !== "frontmatter") return false
   const none = read.meta.loop.none
-  return typeof none === 'string' && none.trim() !== ''
+  return typeof none === "string" && none.trim() !== ""
 }
 
 function loopNoneBranch(repo: string, branch: string | undefined): boolean {
@@ -36,7 +36,7 @@ function loopNoneBranch(repo: string, branch: string | undefined): boolean {
 }
 
 export function firstReviewOnly(repo: string, branch: string | undefined, files: PrFiles | undefined): FirstReviewOnly | undefined {
-  if (docsOnly(files)) return 'docs'
-  if (loopNoneBranch(repo, branch)) return 'loop-none'
+  if (docsOnly(files)) return "docs"
+  if (loopNoneBranch(repo, branch)) return "loop-none"
   return undefined
 }

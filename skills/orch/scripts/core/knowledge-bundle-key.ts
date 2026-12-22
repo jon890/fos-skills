@@ -18,7 +18,7 @@ export function bundleKeyFromCard(id: string): string | null {
 
 export function deliveryBundleKey(id: string | null | undefined, prefix: string): string | null {
   if (!id?.startsWith(prefix)) return null
-  const tail = id.lastIndexOf('-')
+  const tail = id.lastIndexOf("-")
   const key = id.slice(prefix.length, tail)
   return /^(?:\d+|chat)$/.test(id.slice(tail + 1)) && parseBundleKey(key) ? key : null
 }

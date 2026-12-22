@@ -1,13 +1,13 @@
 // 하네스 감사 대상 파일 선택을 한곳에서 관리한다.
 // 감사 대상 확장자 목록(SCRIPT_SUFFIXES)과 판정은 옛 Python 구현 그대로다. 다른 저장소의 .py, .sh 를 감사하는 판정을 바꾸지 않는다.
 
-import { realpathSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { readTextReplace, spawn, write } from './io.ts'
-import { exists, isDir, isFile, isRelativeTo, pathName, pathParents, pathParent, pathParts, pathSuffix, pjoin, pyPath, pyResolve, relativeTo, walk } from './pylike.ts'
-import { pyStrCompare } from './kit/py.ts'
+import { realpathSync } from "node:fs"
+import { homedir } from "node:os"
+import { readTextReplace, spawn, write } from "./io.ts"
+import { exists, isDir, isFile, isRelativeTo, pathName, pathParents, pathParent, pathParts, pathSuffix, pjoin, pyPath, pyResolve, relativeTo, walk } from "./pylike.ts"
+import { pyStrCompare } from "./kit/py.ts"
 
-export const SKIP_PARTS = new Set(['.git', '.omx', '.venv', 'node_modules', 'applications', 'cache', 'data', 'logs', 'private', 'reports', 'sources', 'tasks', 'worktrees'])
+export const SKIP_PARTS = new Set([".git", ".omx", ".venv", "node_modules", "applications", "cache", "data", "logs", "private", "reports", "sources", "tasks", "worktrees"])
 
 export class ValueError extends Error {}
 
@@ -26,20 +26,20 @@ function inside(path: string, ...parts: string[]): boolean {
 }
 
 const GUIDE_PREFIXES: string[][] = [
-  ['.claude', 'agents'],
-  ['.claude', 'overlays'],
-  ['.claude', 'references'],
-  ['.claude', 'rules'],
-  ['.agents', 'roles'],
-  ['.claude', 'skills', '_shared'],
+  [".claude", "agents"],
+  [".claude", "overlays"],
+  [".claude", "references"],
+  [".claude", "rules"],
+  [".agents", "roles"],
+  [".claude", "skills", "_shared"],
 ]
 
-const ORCH_COMMON_SPEC = '.orch/specs/spec-common.md'
-const LOCAL_ORCH_GUIDES = new Set([ORCH_COMMON_SPEC, '.orch/overlay.md'])
+const ORCH_COMMON_SPEC = ".orch/specs/spec-common.md"
+const LOCAL_ORCH_GUIDES = new Set([ORCH_COMMON_SPEC, ".orch/overlay.md"])
 
 function isInstruction(path: string): boolean {
   const name = pathName(path)
-  return name === 'AGENTS.md' || name === 'CLAUDE.md'
+  return name === "AGENTS.md" || name === "CLAUDE.md"
 }
 
 export function isTarget(path: string, root: string, includeReadme = false): boolean {
@@ -47,19 +47,19 @@ export function isTarget(path: string, root: string, includeReadme = false): boo
   const name = pathName(path)
   const parts = pathParts(path)
   if (isInstruction(path)) return true
-  if (includeReadme && name === 'README.md' && pathParent(path) === root) return true
-  if (name.endsWith('-overlay.md') && parts.includes('.claude')) return true
-  if (name === 'overlay.md' && parts.includes('.orch')) return true
+  if (includeReadme && name === "README.md" && pathParent(path) === root) return true
+  if (name.endsWith("-overlay.md") && parts.includes(".claude")) return true
+  if (name === "overlay.md" && parts.includes(".orch")) return true
   // 모든 worker 가 읽는 orch 공통 지시서다. 개별 지시서(spec-<이름>.md)는 일회성이라 뺀다.
   if (relativeTo(path, root) === ORCH_COMMON_SPEC) return true
-  if (name === 'SKILL.md') return true
+  if (name === "SKILL.md") return true
   const suffix = pathSuffix(path)
-  if (suffix === '.toml' && inside(path, '.codex', 'agents')) return true
-  if (suffix !== '.md') return false
+  if (suffix === ".toml" && inside(path, ".codex", "agents")) return true
+  if (suffix !== ".md") return false
   if (GUIDE_PREFIXES.some((prefix) => inside(path, ...prefix))) return true
   for (const parent of pathParents(path)) {
     if (parent === root) break
-    if (isFile(pjoin(parent, 'SKILL.md')) && pathParts(relativeTo(path, parent)).includes('references')) return true
+    if (isFile(pjoin(parent, "SKILL.md")) && pathParts(relativeTo(path, parent)).includes("references")) return true
   }
   return false
 }
@@ -71,21 +71,21 @@ function* importedGuides(guide: string, root: string): Generator<string> {
   } catch {
     return
   }
-  let fence = ''
-  for (const line of text.split('\n')) {
+  let fence = ""
+  for (const line of text.split("\n")) {
     const marker = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1]
     if (marker && !fence) {
       fence = marker
       continue
     }
     if (fence) {
-      if (marker?.startsWith(fence) && line.trim() === marker) fence = ''
+      if (marker?.startsWith(fence) && line.trim() === marker) fence = ""
       continue
     }
     if (/^( {4}|\t)/.test(line)) continue
-    const prose = line.replace(/(`+).*?\1/g, '')
+    const prose = line.replace(/(`+).*?\1/g, "")
     for (const [, reference] of prose.matchAll(/(?:^|\s)@([^\s`<>]+?\.md)(?=[.,;:!?)]?(?:\s|$))/g)) {
-      const candidate = reference.startsWith('~/') ? pjoin(homedir(), reference.slice(2)) : pjoin(pathParent(guide), reference)
+      const candidate = reference.startsWith("~/") ? pjoin(homedir(), reference.slice(2)) : pjoin(pathParent(guide), reference)
       const resolved = existingPath(candidate)
       if (resolved && isRelativeTo(resolved, root) && !isSkipped(resolved, root) && isFile(resolved)) yield resolved
     }
@@ -104,7 +104,7 @@ function existingPath(path: string): string | undefined {
 export function resolveScope(root: string, scope: string | null): string | null {
   if (scope === null) return null
   let path = pyPath(scope)
-  if (!path.startsWith('/')) path = pjoin(root, path)
+  if (!path.startsWith("/")) path = pjoin(root, path)
   path = pyResolve(path)
   if (!exists(path)) throw new ValueError(`범위 경로가 없다: ${scope}`)
   if (path !== root && !isRelativeTo(path, root)) throw new ValueError(`범위가 저장소 밖을 가리킨다: ${scope}`)
@@ -118,14 +118,14 @@ export function takeScope(argv: string[]): [string[], string | null] {
   let index = 0
   while (index < argv.length) {
     const item = argv[index]
-    if (item === '--scope') {
-      if (index + 1 >= argv.length) throw new ValueError('--scope 에 경로가 없다')
+    if (item === "--scope") {
+      if (index + 1 >= argv.length) throw new ValueError("--scope 에 경로가 없다")
       scope = argv[index + 1]
       index += 2
       continue
     }
-    if (item.startsWith('--scope=')) {
-      scope = item.slice(item.indexOf('=') + 1)
+    if (item.startsWith("--scope=")) {
+      scope = item.slice(item.indexOf("=") + 1)
       index += 1
       continue
     }
@@ -135,7 +135,7 @@ export function takeScope(argv: string[]): [string[], string | null] {
   return [rest, scope]
 }
 
-const SCRIPT_SUFFIXES = new Set(['.py', '.sh', '.bash', '.zsh'])
+const SCRIPT_SUFFIXES = new Set([".py", ".sh", ".bash", ".zsh"])
 
 // start 아래(또는 파일 하나)의 실행 파일 수를 센다. 건너뛰는 디렉터리는 대상과 같다
 export function countScripts(start: string): number {
@@ -152,17 +152,17 @@ function ignoredTargets(root: string, candidates: Iterable<string>): Set<string>
   // 공통 지시서와 오버레이는 .git/info/exclude 에 두어도 사용한다.
   const relative = [...candidates].map((path) => relativeTo(path, root)).filter((path) => !LOCAL_ORCH_GUIDES.has(path))
   // ./ 를 붙여 콜론으로 시작하는 파일 이름도 Git 경로 패턴으로 해석되지 않게 한다.
-  const done = spawn('git', ['-C', root, 'check-ignore', '-z', '--stdin'], {
-    encoding: 'utf8',
-    input: relative.map((path) => `./${path}\0`).join(''),
+  const done = spawn("git", ["-C", root, "check-ignore", "-z", "--stdin"], {
+    encoding: "utf8",
+    input: relative.map((path) => `./${path}\0`).join(""),
   })
   if (done.error || (done.status !== 0 && done.status !== 1)) {
-    write(2, '경고: Git 무시 규칙을 확인할 수 없어 기존 방식으로 감사 대상을 고릅니다.\n')
+    write(2, "경고: Git 무시 규칙을 확인할 수 없어 기존 방식으로 감사 대상을 고릅니다.\n")
     return new Set()
   }
   return new Set(
     done.stdout
-      .split('\0')
+      .split("\0")
       .filter(Boolean)
       .map((path) => pjoin(root, path)),
   )

@@ -9,13 +9,13 @@
 //
 // 대화 기록에는 비밀값이 섞인다. 발췌를 내는 곳은 `redact` 를 거치고, 출력은 세션 임시 폴더에만 둔다.
 
-import { statSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { iterTextLinesReplace, spawn } from './io.ts'
-import { pyHead, pyPathCompare } from './kit/py.ts'
-import { exists, isDir, pathName, pathParent, pathParts, pathStem, pjoin, pyRepr, pyre, walk } from './pylike.ts'
+import { statSync } from "node:fs"
+import { homedir } from "node:os"
+import { iterTextLinesReplace, spawn } from "./io.ts"
+import { pyHead, pyPathCompare } from "./kit/py.ts"
+import { exists, isDir, pathName, pathParent, pathParts, pathStem, pjoin, pyRepr, pyre, walk } from "./pylike.ts"
 
-export const MESSAGE_TYPES = ['user', 'assistant']
+export const MESSAGE_TYPES = ["user", "assistant"]
 // JSON 을 해석하기 전에 거르는 빠른 검사. 최종 판정은 해석한 type 으로 한다
 const MESSAGE_LINE = pyre(/"type":\s*"(?:user|assistant)"/)
 
@@ -28,7 +28,7 @@ export type Message = Record<string, any>
 
 export function defaultProjectsDir(): string {
   const base = process.env.CLAUDE_CONFIG_DIR || `${process.env.HOME ?? homedir()}/.claude`
-  return pjoin(base, 'projects')
+  return pjoin(base, "projects")
 }
 
 export class DateError extends Error {}
@@ -62,7 +62,7 @@ export function iterSessionFiles(root: string, since: number | null = null): str
   const out: string[] = []
   for (const step of walk(root)) {
     for (const name of step.filenames) {
-      if (!name.endsWith('.jsonl')) continue
+      if (!name.endsWith(".jsonl")) continue
       const path = pjoin(step.current, name)
       if (since !== null && statSync(path).mtimeMs / 1000 < since) continue
       out.push(path)
@@ -81,11 +81,11 @@ export function* iterMessages(path: string): Generator<Message> {
     } catch {
       continue
     }
-    if (typeof record === 'object' && record !== null && !Array.isArray(record) && MESSAGE_TYPES.includes((record as Message).type)) yield record as Message
+    if (typeof record === "object" && record !== null && !Array.isArray(record) && MESSAGE_TYPES.includes((record as Message).type)) yield record as Message
   }
 }
 
-export const isSubagent = (path: string): boolean => pathParts(path).includes('subagents')
+export const isSubagent = (path: string): boolean => pathParts(path).includes("subagents")
 
 // 하위 에이전트 기록도 주 세션 id 로 묶는다
 export function sessionId(path: string, record?: Message | null): string {
@@ -97,15 +97,15 @@ export function sessionId(path: string, record?: Message | null): string {
 // 판정표에 적는 세션 표기. 앞 8자만 쓴다
 export const shortId = (sid: string): string => pyHead(sid, 8)
 
-export const redact = (text: string): string => text.replace(SECRET, '[가림]')
+export const redact = (text: string): string => text.replace(SECRET, "[가림]")
 
 // 발췌가 커밋될 수 있는 자리인지 본다
 export function insideGitWorktree(path: string): boolean {
   let probe = isDir(path) ? path : pathParent(path)
   while (!exists(probe)) probe = pathParent(probe)
-  const done = spawn('git', ['-C', probe, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8' })
+  const done = spawn("git", ["-C", probe, "rev-parse", "--is-inside-work-tree"], { encoding: "utf8" })
   if (done.error) throw done.error
-  return done.status === 0 && done.stdout.trim() === 'true'
+  return done.status === 0 && done.stdout.trim() === "true"
 }
 
 // 세션 id 앞부분으로 주 세션 파일을 찾는다

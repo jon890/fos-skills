@@ -6,25 +6,25 @@
 // 지운 개수와 바이트가 있을 때만 `SESSION-RECLAIM 지움 N개 M바이트` 를 남긴다. 실패는 `SESSION-RECLAIM-FAIL` 한 줄이고 state.errors 에 넣지 않는다.
 // 기록 폴더가 없어 realpath 가 실패하면 로그 없이 돌아간다.
 
-import { realpathSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { ConfigError } from '../../core/config.ts'
-import { machineDir } from '../../lib/machine/machine.ts'
-import { sessionKeepDays } from '../../lib/machine/machine-config.ts'
-import { gitExec } from '../../../../../modules/kit/git-exec.ts'
-import { LockTimeout, withFileLock } from '../../../../../modules/file-lock.ts'
-import { processItem, type Remover } from '../../../../machine-cleanup/scripts/delete_sessions.ts'
-import { claudeProjectsDir, findOrphanSessions, type Orphan } from '../../../../machine-cleanup/scripts/lib/session_survey.ts'
-import type { StepContext, StepResult, StepState } from './context.ts'
-import { log, oneLine } from './shared.ts'
+import { realpathSync, statSync } from "node:fs"
+import { homedir } from "node:os"
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import { ConfigError } from "../../core/config.ts"
+import { machineDir } from "../../lib/machine/machine.ts"
+import { sessionKeepDays } from "../../lib/machine/machine-config.ts"
+import { gitExec } from "../../../../../modules/kit/git-exec.ts"
+import { LockTimeout, withFileLock } from "../../../../../modules/file-lock.ts"
+import { processItem, type Remover } from "../../../../machine-cleanup/scripts/delete_sessions.ts"
+import { claudeProjectsDir, findOrphanSessions, type Orphan } from "../../../../machine-cleanup/scripts/lib/session_survey.ts"
+import type { StepContext, StepResult, StepState } from "./context.ts"
+import { log, oneLine } from "./shared.ts"
 
 export type WorktreeProbe = {
   gitCommon(dir: string): string | null
   existsDir(path: string): boolean
 }
 
-type Classify = (cwd: string) => 'delete' | 'skip'
+type Classify = (cwd: string) => "delete" | "skip"
 
 type ReclaimDeps = {
   orphans: Orphan[]
@@ -49,8 +49,8 @@ export type SessionReclaimIo = {
 }
 
 function expandUser(value: string): string {
-  if (value === '~') return homedir()
-  return value.startsWith('~/') ? join(homedir(), value.slice(2)) : value
+  if (value === "~") return homedir()
+  return value.startsWith("~/") ? join(homedir(), value.slice(2)) : value
 }
 
 // 사라진 cwd 의 부모부터 올라 첫 존재 조상. 루트까지 없으면 null
@@ -66,30 +66,30 @@ function existingAncestor(start: string, existsDir: (path: string) => boolean): 
 
 // .orch 디렉터리가 있거나 ORCH_DIR 이 주 checkout 안(자기 자신은 아님)이면 orch 저장소다
 function usesOrch(root: string, env: NodeJS.ProcessEnv, existsDir: (path: string) => boolean): boolean {
-  if (existsDir(join(root, '.orch'))) return true
+  if (existsDir(join(root, ".orch"))) return true
   const configured = env.ORCH_DIR
   if (!configured) return false
   const expanded = expandUser(configured)
   const abs = isAbsolute(expanded) ? expanded : resolve(root, expanded)
   const rel = relative(root, abs)
-  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return false
+  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return false
   return true
 }
 
-export function classifyOrchWorktree(cwd: string, env: NodeJS.ProcessEnv, probe: WorktreeProbe): 'delete' | 'skip' {
+export function classifyOrchWorktree(cwd: string, env: NodeJS.ProcessEnv, probe: WorktreeProbe): "delete" | "skip" {
   const dir = existingAncestor(dirname(cwd), probe.existsDir)
-  if (!dir) return 'skip'
+  if (!dir) return "skip"
   const common = probe.gitCommon(dir)
-  if (!common || !common.endsWith('/.git')) return 'skip'
+  if (!common || !common.endsWith("/.git")) return "skip"
   const main = dirname(common)
   const rel = relative(main, cwd)
-  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return 'skip'
+  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return "skip"
   const parts = rel.split(sep)
-  if (parts[0] !== 'worktrees' || parts[1] !== basename(main) || !parts[2]) return 'skip'
-  const worktree = join(main, 'worktrees', basename(main), parts[2])
-  if (probe.existsDir(worktree)) return 'skip'
-  if (!usesOrch(main, env, probe.existsDir)) return 'skip'
-  return 'delete'
+  if (parts[0] !== "worktrees" || parts[1] !== basename(main) || !parts[2]) return "skip"
+  const worktree = join(main, "worktrees", basename(main), parts[2])
+  if (probe.existsDir(worktree)) return "skip"
+  if (!usesOrch(main, env, probe.existsDir)) return "skip"
+  return "delete"
 }
 
 export function reclaimOrchSessions(deps: ReclaimDeps): { deleted: number; bytes: number; failures: number } {
@@ -98,12 +98,12 @@ export function reclaimOrchSessions(deps: ReclaimDeps): { deleted: number; bytes
   let bytes = 0
   let failures = 0
   for (const item of deps.orphans) {
-    if (deps.classify(item.cwd) !== 'delete') continue
+    if (deps.classify(item.cwd) !== "delete") continue
     const outcome = deps.remove ? deps.processItem(item, deps.base, deps.keepDays, true, deps.surveyedAt, deps.remove) : deps.processItem(item, deps.base, deps.keepDays, true, deps.surveyedAt)
-    if (outcome.status === '삭제') {
+    if (outcome.status === "삭제") {
       deleted += 1
       bytes += outcome.size_bytes
-    } else if (outcome.status === '실패') {
+    } else if (outcome.status === "실패") {
       failures += 1
       deps.log(`SESSION-RECLAIM-FAIL ${outcome.path} ${outcome.detail}`)
     }
@@ -146,7 +146,7 @@ export function runSessionReclaim(io: SessionReclaimIo): StepResult {
     })
   } catch (error) {
     if (error instanceof LockTimeout) {
-      io.log('SESSION-RECLAIM-SKIP lock')
+      io.log("SESSION-RECLAIM-SKIP lock")
       return {}
     }
     io.log(`SESSION-RECLAIM-SKIP ${oneLine(error)}`)
@@ -164,7 +164,7 @@ function existsDir(path: string): boolean {
 
 function gitCommon(dir: string): string | null {
   // 틱 테스트는 gitExec 만 허용한다. 실패하면 그 기록은 지우지 않는다.
-  const done = gitExec(['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: dir })
+  const done = gitExec(["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: dir })
   if (done.code !== 0) return null
   return done.stdout.trim() || null
 }
@@ -172,7 +172,7 @@ function gitCommon(dir: string): string | null {
 export function reclaimSessions(_ctx: StepContext, _state: StepState): StepResult {
   return runSessionReclaim({
     keepDays: () => sessionKeepDays(),
-    lock: (work) => withFileLock(join(machineDir(), 'session-reclaim'), work, { waitMs: 0 }),
+    lock: (work) => withFileLock(join(machineDir(), "session-reclaim"), work, { waitMs: 0 }),
     projectsDir: () => realpathSync(claudeProjectsDir()),
     nowSec: () => Date.now() / 1000,
     findOrphans: (base) => findOrphanSessions(base),

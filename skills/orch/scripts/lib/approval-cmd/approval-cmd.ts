@@ -14,19 +14,19 @@
 //
 // 종료 코드: orch 의 종료 코드를 그대로 낸다. 1 은 Orca 터미널이 아닌 add, 2 는 사용법 오류, 126 은 orch 를 띄우지 못했을 때다.
 
-import { spawnSync } from 'node:child_process'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { spawnSync } from "node:child_process"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 
-export const ORCH_ENTRY = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'bin', 'orch.ts')
-const VERBS = ['add', 'check', 'cancel']
-const USAGE = '사용법: approval add <ID> --kind <spec|post> --title <제목> --preview <파일> [--then <글>] | check <ID> --version <판> | cancel <ID> --reason chat'
+export const ORCH_ENTRY = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "bin", "orch.ts")
+const VERBS = ["add", "check", "cancel"]
+const USAGE = "사용법: approval add <ID> --kind <spec|post> --title <제목> --preview <파일> [--then <글>] | check <ID> --version <판> | cancel <ID> --reason chat"
 
 export function orchArgs(argv: string[], env: NodeJS.ProcessEnv): { args: string[] } | { code: number; message: string } {
   const [verb, id] = argv
-  if (!verb || !VERBS.includes(verb) || !id || id.startsWith('-')) return { code: 2, message: USAGE }
-  if (verb === 'add' && !env.ORCA_TERMINAL_HANDLE) return { code: 1, message: 'Orca 터미널이 아니라 보드 승인 결과를 이 세션에 보낼 수 없다. 채팅으로 확인받는다' }
-  return { args: ['board', 'approval', ...argv] }
+  if (!verb || !VERBS.includes(verb) || !id || id.startsWith("-")) return { code: 2, message: USAGE }
+  if (verb === "add" && !env.ORCA_TERMINAL_HANDLE) return { code: 1, message: "Orca 터미널이 아니라 보드 승인 결과를 이 세션에 보낼 수 없다. 채팅으로 확인받는다" }
+  return { args: ["board", "approval", ...argv] }
 }
 
 // orch 를 args 로 부르고 그 종료 코드를 낸다. 테스트는 진입점의 main 을 같은 프로세스에서 부르는 것으로 바꾼다
@@ -34,7 +34,7 @@ export type OrchStart = (args: string[], env: NodeJS.ProcessEnv) => number | Pro
 
 // 같은 번들의 진입점을 자식 프로세스로 띄우고 출력은 그대로 물려준다. 띄우지 못하면 126 이다
 function spawnOrch(args: string[], env: NodeJS.ProcessEnv): number {
-  const result = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', ORCH_ENTRY, ...args], { stdio: 'inherit', env })
+  const result = spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", ORCH_ENTRY, ...args], { stdio: "inherit", env })
   if (result.error) {
     process.stderr.write(`orch 를 띄우지 못했다: ${result.error.message}\n`)
     return 126
@@ -44,8 +44,8 @@ function spawnOrch(args: string[], env: NodeJS.ProcessEnv): number {
 
 export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env, start: OrchStart = spawnOrch): Promise<number> {
   const planned = orchArgs(argv, env)
-  if ('code' in planned) {
-    process.stderr.write(planned.message + '\n')
+  if ("code" in planned) {
+    process.stderr.write(planned.message + "\n")
     return planned.code
   }
   return start(planned.args, env)

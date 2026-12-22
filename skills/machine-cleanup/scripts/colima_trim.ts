@@ -17,12 +17,12 @@
 //
 // 종료 코드: 0 차이가 기준값 이하, 1 Colima 가 떠 있지 않거나 측정 실패, 2 재시도 횟수나 시간 상한까지 차이가 남음.
 
-import { statfsSync } from 'node:fs'
-import { readArgs, type Entry } from './cli.ts'
-import { clock as hostClock, isMain, runText, sleep, write } from './io.ts'
-import { expanduser, osJoin, parsePyFloat, parsePyInt, pyFixed, pyPath } from './pylike.ts'
-import { pySplitLines } from './kit/py.ts'
-import { splitWhitespace } from './pylike.ts'
+import { statfsSync } from "node:fs"
+import { readArgs, type Entry } from "./cli.ts"
+import { clock as hostClock, isMain, runText, sleep, write } from "./io.ts"
+import { expanduser, osJoin, parsePyFloat, parsePyInt, pyFixed, pyPath } from "./pylike.ts"
+import { pySplitLines } from "./kit/py.ts"
+import { splitWhitespace } from "./pylike.ts"
 
 const USAGE = `usage: colima_trim.ts [-h] [--profile PROFILE] [--disk DISK]
                       [--threshold-gib THRESHOLD_GIB]
@@ -46,17 +46,17 @@ options:
 `
 
 const ENTRY: Entry = {
-  prog: 'colima_trim.ts',
+  prog: "colima_trim.ts",
   usage: USAGE,
   help: HELP,
   spec: {
     options: [
-      { name: 'profile', value: true },
-      { name: 'disk', value: true },
-      { name: 'threshold-gib', value: true, float: true },
-      { name: 'max-attempts', value: true, int: true },
-      { name: 'interval', value: true, float: true },
-      { name: 'max-seconds', value: true, float: true },
+      { name: "profile", value: true },
+      { name: "disk", value: true },
+      { name: "threshold-gib", value: true, float: true },
+      { name: "max-attempts", value: true, int: true },
+      { name: "interval", value: true, float: true },
+      { name: "max-seconds", value: true, float: true },
     ],
     positionals: [],
   },
@@ -67,7 +67,7 @@ const TRIM_RE = /\((\p{Nd}+) bytes\) trimmed/gu
 
 // default 프로필의 VM 마운트는 /mnt/lima-colima 이고, 다른 프로필은 /mnt/lima-colima-<프로필> 이다
 export function mountPath(profile: string): string {
-  return profile === 'default' ? '/mnt/lima-colima' : `/mnt/lima-colima-${profile}`
+  return profile === "default" ? "/mnt/lima-colima" : `/mnt/lima-colima-${profile}`
 }
 
 class MeasureError extends Error {}
@@ -75,20 +75,20 @@ class MeasureError extends Error {}
 // `fstrim -v` 출력에서 trim 한 바이트 수의 합을 낸다. 알아볼 수 없으면 0 이다
 export function parseTrimBytes(output: string | null): number {
   let sum = 0
-  for (const m of (output ?? '').matchAll(TRIM_RE)) sum += parsePyInt(m[1])
+  for (const m of (output ?? "").matchAll(TRIM_RE)) sum += parsePyInt(m[1])
   return sum
 }
 
 // `df -B1 --output=used` 출력의 마지막 숫자 줄을 바이트로 바꾼다. 없으면 null 이다
 export function parseUsedBytes(output: string | null): number | null {
-  const lines = pySplitLines((output ?? '').trim())
+  const lines = pySplitLines((output ?? "").trim())
   for (const line of lines.reverse()) if (/^\p{Nd}+$/u.test(line.trim())) return parsePyInt(line.trim())
   return null
 }
 
 // `du -sk` 출력의 첫 열(KiB)을 바이트로 바꾼다. 알아볼 수 없으면 null 이다
 export function parseDuBytes(output: string | null): number | null {
-  const head = splitWhitespace(output ?? '')
+  const head = splitWhitespace(output ?? "")
   return head.length && /^\p{Nd}+$/u.test(head[0]) ? parsePyInt(head[0]) * 1024 : null
 }
 
@@ -103,8 +103,8 @@ export function shouldRetry(gap: number, threshold: number, attempt: number, max
 
 export function diskPath(profile: string, override?: string): string {
   if (override) return pyPath(expanduser(override))
-  const name = profile === 'default' ? 'colima' : `colima-${profile}`
-  return osJoin(osJoin(osJoin(osJoin(pyPath(expanduser('~')), '.colima'), '_lima'), '_disks'), `${name}/datadisk`)
+  const name = profile === "default" ? "colima" : `colima-${profile}`
+  return osJoin(osJoin(osJoin(osJoin(pyPath(expanduser("~")), ".colima"), "_lima"), "_disks"), `${name}/datadisk`)
 }
 
 export const fmt = (num: number): string => `${pyFixed(num / GIB, 1)}GiB`
@@ -116,7 +116,7 @@ const run = (argv: string[]) => {
 }
 
 function colimaRunning(profile: string): boolean {
-  const done = runText(['colima', 'status', '-p', profile])
+  const done = runText(["colima", "status", "-p", profile])
   return done.failure === null && done.code === 0
 }
 
@@ -125,17 +125,17 @@ export type Measure = [number, number, number]
 // [디스크 파일 점유, VM 안 사용량, 호스트 여유] 를 바이트로 잰다. 실패하면 MeasureError 다
 function measure(profile: string, disk: string): Measure {
   const mount = mountPath(profile)
-  const du = parseDuBytes(run(['du', '-sk', disk]).stdout)
-  const df = run(['colima', 'ssh', '-p', profile, '--', 'df', '-B1', '--output=used', mount])
+  const du = parseDuBytes(run(["du", "-sk", disk]).stdout)
+  const df = run(["colima", "ssh", "-p", profile, "--", "df", "-B1", "--output=used", mount])
   const used = parseUsedBytes(df.stdout)
-  if (du === null || used === null) throw new MeasureError(`측정 실패: du=${du === null ? 'None' : du} df=${df.stderr.trim() || df.stdout.trim()}`)
-  const stats = statfsSync(pyPath(expanduser('~')))
+  if (du === null || used === null) throw new MeasureError(`측정 실패: du=${du === null ? "None" : du} df=${df.stderr.trim() || df.stdout.trim()}`)
+  const stats = statfsSync(pyPath(expanduser("~")))
   return [du, used, stats.bavail * stats.bsize]
 }
 
 // sync 뒤에 fstrim -v 를 돌려 trim 한 바이트 수를 낸다
 function trim(profile: string): number {
-  const done = run(['colima', 'ssh', '-p', profile, '--', 'sh', '-c', `sync && sudo fstrim -v ${mountPath(profile)}`])
+  const done = run(["colima", "ssh", "-p", profile, "--", "sh", "-c", `sync && sudo fstrim -v ${mountPath(profile)}`])
   if (done.code !== 0) throw new MeasureError(`fstrim 실패: ${done.stderr.trim() || done.stdout.trim()}`)
   return parseTrimBytes(done.stdout + done.stderr)
 }
@@ -158,7 +158,7 @@ export function trimUntilDone(trimFn: () => number, measureFn: () => Measure, th
     const trimmed = trimFn()
     const after = measureFn()
     out(`시도 ${attempt}: trim ${fmt(trimmed)}`)
-    out(`  ${line('측정', ...after)}`)
+    out(`  ${line("측정", ...after)}`)
     const gap = gapBytes(after[0], after[1])
     if (!shouldRetry(gap, threshold, attempt, maxAttempts, clock() - start, interval, clock() - began, maxSeconds)) return [attempt, after]
     out(`  차이가 기준값 ${fmt(threshold)} 보다 커 ${pyFixed(interval, 0)}초 뒤 다시 돈다`)
@@ -168,12 +168,12 @@ export function trimUntilDone(trimFn: () => number, measureFn: () => Measure, th
 
 export function main(argv: string[]): number {
   const args = readArgs(argv, ENTRY)
-  if (typeof args === 'number') return args
-  const profile = (args.options.profile as string | undefined) ?? 'default'
-  const thresholdGib = args.options['threshold-gib'] === undefined ? 4.0 : parsePyFloat(args.options['threshold-gib'] as string)
-  const maxAttempts = args.options['max-attempts'] === undefined ? 4 : parsePyInt(args.options['max-attempts'] as string)
+  if (typeof args === "number") return args
+  const profile = (args.options.profile as string | undefined) ?? "default"
+  const thresholdGib = args.options["threshold-gib"] === undefined ? 4.0 : parsePyFloat(args.options["threshold-gib"] as string)
+  const maxAttempts = args.options["max-attempts"] === undefined ? 4 : parsePyInt(args.options["max-attempts"] as string)
   const interval = args.options.interval === undefined ? 60.0 : parsePyFloat(args.options.interval as string)
-  const maxSeconds = args.options['max-seconds'] === undefined ? 100.0 : parsePyFloat(args.options['max-seconds'] as string)
+  const maxSeconds = args.options["max-seconds"] === undefined ? 100.0 : parsePyFloat(args.options["max-seconds"] as string)
 
   if (!colimaRunning(profile)) {
     write(2, `Colima 프로필 ${profile} 가 떠 있지 않다. 아무것도 하지 않았다.\n`)
@@ -186,7 +186,7 @@ export function main(argv: string[]): number {
   let after: Measure
   try {
     before = measure(profile, disk)
-    write(1, `${line('전', ...before)}\n`)
+    write(1, `${line("전", ...before)}\n`)
     ;[attempt, after] = trimUntilDone(
       () => trim(profile),
       () => measure(profile, disk),
@@ -201,7 +201,7 @@ export function main(argv: string[]): number {
     return 1
   }
 
-  write(1, `${line('후', ...after)}\n`)
+  write(1, `${line("후", ...after)}\n`)
   write(1, `디스크 파일 ${fmt(before[0])} -> ${fmt(after[0])}, 호스트 확보 ${fmt(after[2] - before[2])}\n`)
   const gap = gapBytes(after[0], after[1])
   if (gap > threshold) {

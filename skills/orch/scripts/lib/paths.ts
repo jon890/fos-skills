@@ -34,51 +34,51 @@
 // /<루트>/ 한 줄을 더한다. 저장소의 .gitignore 는 바꾸지 않는다. 그 파일은 워크트리끼리 함께 쓴다.
 // 같은 프로세스에서 무시됨을 확인한 루트와 저장소가 아님을 확인한 주 checkout 은 다시 git 에 묻지 않는다(ensureIgnored 위 주석).
 
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { orchWord } from './commands.ts'
-import { inside, real } from './fs.ts'
-import { git, gitMemoKey, gitMayFind, mainCheckout } from './git.ts'
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { homedir } from "node:os"
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import { orchWord } from "./commands.ts"
+import { inside, real } from "./fs.ts"
+import { git, gitMemoKey, gitMayFind, mainCheckout } from "./git.ts"
 
-const DEFAULT_ROOT = '.orch'
+const DEFAULT_ROOT = ".orch"
 
 export const NAMES: Readonly<Record<string, string>> = Object.freeze({
-  overlay: 'overlay.md',
-  config: 'config.json',
-  reference: 'config.reference.jsonc',
-  specs: 'specs',
-  queue: 'queue',
-  state: 'state',
-  'heavy-slot': 'state/heavy-slot',
-  hooks: 'hooks',
-  'hooks-state': 'state/hooks',
-  bin: 'bin',
-  feedback: 'feedback',
-  study: 'study',
-  knowledge: 'knowledge',
-  previews: 'previews',
-  'from-workers': 'from-workers',
-  'night-log': 'night-log',
+  overlay: "overlay.md",
+  config: "config.json",
+  reference: "config.reference.jsonc",
+  specs: "specs",
+  queue: "queue",
+  state: "state",
+  "heavy-slot": "state/heavy-slot",
+  hooks: "hooks",
+  "hooks-state": "state/hooks",
+  bin: "bin",
+  feedback: "feedback",
+  study: "study",
+  knowledge: "knowledge",
+  previews: "previews",
+  "from-workers": "from-workers",
+  "night-log": "night-log",
 })
 
 // 폴더가 아니라 파일인 이름. ensure 가 그 부모 폴더만 만든다.
-export const FILES: ReadonlySet<string> = new Set(['overlay', 'config', 'reference'])
+export const FILES: ReadonlySet<string> = new Set(["overlay", "config", "reference"])
 
 // 남아 있으면 명령을 막는 옛 위치(주 checkout 기준)와 옮길 새 자리(루트 기준, 빈 문자열은 루트 자신).
 // 옛 보드는 명령을 막지 않고 doctor 의 OLD-BOARD 가 따로 알린다.
 export const LEGACY_MOVES: ReadonlyArray<readonly [string, string]> = [
-  ['.claude/orch-overlay.md', 'overlay.md'],
-  ['.claude/orch-finish.json', 'config.json'],
-  ['.omc/orch', ''],
-  ['.omc/handoffs/specs', 'specs'],
+  [".claude/orch-overlay.md", "overlay.md"],
+  [".claude/orch-finish.json", "config.json"],
+  [".omc/orch", ""],
+  [".omc/handoffs/specs", "specs"],
 ]
 
-const DEFAULT_BYPASS = '설정 파일을 --config 로 직접 준다'
+const DEFAULT_BYPASS = "설정 파일을 --config 로 직접 준다"
 
 export function expandUser(value: string): string {
-  if (value === '~') return homedir()
-  return value.startsWith('~/') ? join(homedir(), value.slice(2)) : value
+  if (value === "~") return homedir()
+  return value.startsWith("~/") ? join(homedir(), value.slice(2)) : value
 }
 
 export function orchDir(repo: string, env = process.env.ORCH_DIR): string {
@@ -89,11 +89,11 @@ export function orchDir(repo: string, env = process.env.ORCH_DIR): string {
 }
 
 export function pathOf(name: string, repo: string, override?: string): string {
-  if (!Object.hasOwn(NAMES, name)) throw new Error(`모르는 이름: ${name}. ${Object.keys(NAMES).join(', ')} 중 하나다`)
+  if (!Object.hasOwn(NAMES, name)) throw new Error(`모르는 이름: ${name}. ${Object.keys(NAMES).join(", ")} 중 하나다`)
   return join(orchDir(repo, override), NAMES[name])
 }
 
-const ignoredMemo = new Map<string, 'ignored' | 'no-git'>()
+const ignoredMemo = new Map<string, "ignored" | "no-git">()
 
 // 루트를 git 이 무시하게 한다. 더한 줄이 있으면 그 줄, 없으면 null.
 // 같은 프로세스에서 같은 주 checkout 과 루트를 다시 받으면 git 을 띄우지 않고 null 이다. 앞 결과를 쓰는 조건은 둘이다.
@@ -105,32 +105,32 @@ export function ensureIgnored(repo: string, override?: string): string | null {
   const top = mainCheckout(repo)
   const rel = relative(top, root)
   // 루트가 저장소 밖이면 무시할 것이 없다. 루트가 주 checkout 자신이면 저장소 전체를 무시하게 되므로 더하지 않는다.
-  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null
+  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null
   const key = gitMemoKey(top, root)
   const memo = ignoredMemo.get(key)
-  if (memo && (memo === 'ignored' ? existsSync(top) : !gitMayFind(top))) return null
+  if (memo && (memo === "ignored" ? existsSync(top) : !gitMayFind(top))) return null
   ignoredMemo.delete(key)
-  const relPosix = rel.split(sep).join('/')
-  if (git(top, ['rev-parse', '--git-dir']).code !== 0) {
-    if (!gitMayFind(top)) ignoredMemo.set(key, 'no-git')
+  const relPosix = rel.split(sep).join("/")
+  if (git(top, ["rev-parse", "--git-dir"]).code !== 0) {
+    if (!gitMayFind(top)) ignoredMemo.set(key, "no-git")
     return null
   }
-  if (git(top, ['check-ignore', '-q', '--no-index', `${relPosix}/`]).code === 0) {
-    ignoredMemo.set(key, 'ignored')
+  if (git(top, ["check-ignore", "-q", "--no-index", `${relPosix}/`]).code === 0) {
+    ignoredMemo.set(key, "ignored")
     return null
   }
-  const found = git(top, ['rev-parse', '--path-format=absolute', '--git-path', 'info/exclude'])
+  const found = git(top, ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"])
   const exclude = found.stdout.trim()
   if (found.code !== 0 || !exclude) return null
   const line = `/${relPosix}/`
   mkdirSync(dirname(exclude), { recursive: true })
-  const text = existsSync(exclude) && statSync(exclude).isFile() ? readFileSync(exclude, 'utf8') : ''
+  const text = existsSync(exclude) && statSync(exclude).isFile() ? readFileSync(exclude, "utf8") : ""
   if (text.split(/\r\n|\r|\n/).includes(line)) {
-    ignoredMemo.set(key, 'ignored')
+    ignoredMemo.set(key, "ignored")
     return null
   }
-  appendFileSync(exclude, `${!text || text.endsWith('\n') ? '' : '\n'}${line}\n`, 'utf8')
-  ignoredMemo.set(key, 'ignored')
+  appendFileSync(exclude, `${!text || text.endsWith("\n") ? "" : "\n"}${line}\n`, "utf8")
+  ignoredMemo.set(key, "ignored")
   return line
 }
 
@@ -182,8 +182,8 @@ export function legacyPaths(repo: string): string[] {
 function moveLines(repo: string, left: string[]): string[] {
   const root = orchDir(repo)
   return left.map((old) => {
-    const target = LEGACY_MOVES.find(([from]) => from === old)?.[1] ?? ''
-    const note = old === '.omc/orch' ? ` (scripts 폴더는 ${join(root, NAMES.bin)} 로)` : ''
+    const target = LEGACY_MOVES.find(([from]) => from === old)?.[1] ?? ""
+    const note = old === ".omc/orch" ? ` (scripts 폴더는 ${join(root, NAMES.bin)} 로)` : ""
     return `    ${join(mainCheckout(repo), old)} -> ${target ? join(root, target) : root}${note}`
   })
 }
@@ -194,13 +194,13 @@ export function requireMigrated(repo: string, script: string, bypass: string | n
   const left = legacyPaths(repo)
   if (left.length === 0) return true
   const lines = [
-    `${script}: 옛 위치가 남아 있다: ${left.join(', ')}`,
+    `${script}: 옛 위치가 남아 있다: ${left.join(", ")}`,
     `  새 위치(${orchDir(repo)})의 설정과 지시서만 읽으므로 이대로 돌면 저장소 값이 빠진다.`,
-    '  옮기는 명령은 없다. 머지 큐와 worker 가 돌지 않을 때 아래 자리로 직접 옮긴다(폴더는 안의 항목을 합친다).',
+    "  옮기는 명령은 없다. 머지 큐와 worker 가 돌지 않을 때 아래 자리로 직접 옮긴다(폴더는 안의 항목을 합친다).",
     ...moveLines(repo, left),
   ]
   if (bypass) lines.push(`  옮기기 전에 꼭 돌려야 하면 ${bypass}.`)
-  process.stderr.write(`${lines.join('\n')}\n`)
+  process.stderr.write(`${lines.join("\n")}\n`)
   return false
 }
 
@@ -208,5 +208,5 @@ export function requireMigrated(repo: string, script: string, bypass: string | n
 export function warnLegacy(repo: string, script: string): void {
   const left = legacyPaths(repo)
   if (left.length === 0) return
-  process.stderr.write(`${script}: 옛 위치가 남아 있다(${left.join(', ')}). 대기가 끝나면 ${orchWord()} paths check 가 알리는 자리로 직접 옮긴다\n`)
+  process.stderr.write(`${script}: 옛 위치가 남아 있다(${left.join(", ")}). 대기가 끝나면 ${orchWord()} paths check 가 알리는 자리로 직접 옮긴다\n`)
 }

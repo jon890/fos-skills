@@ -30,11 +30,11 @@
 // tool_name 은 Bash, exec_command, shell_command 만 본다. command 가 빈 문자열이면 cmd 를 본다.
 // hooks.json 은 이 파일을 PATH 의 node 로 부른다.
 
-import { readFileSync } from 'node:fs'
-import { judge } from './lib/worktree-path.ts'
-import { directRun } from './shell-text.ts'
+import { readFileSync } from "node:fs"
+import { judge } from "./lib/worktree-path.ts"
+import { directRun } from "./shell-text.ts"
 
-const SHELL_TOOLS = new Set(['Bash', 'exec_command', 'shell_command'])
+const SHELL_TOOLS = new Set(["Bash", "exec_command", "shell_command"])
 
 type Shell = { command: string; cwd: string }
 
@@ -45,35 +45,35 @@ function shellCommand(text: string): Shell | null {
   } catch {
     return null
   }
-  if (typeof data !== 'object' || data === null || Array.isArray(data)) return null
+  if (typeof data !== "object" || data === null || Array.isArray(data)) return null
   const payload = data as Record<string, unknown>
-  const event = Object.hasOwn(payload, 'hook_event_name') ? payload.hook_event_name : 'PreToolUse'
-  if (event !== 'PreToolUse') return null
-  const tool = Object.hasOwn(payload, 'tool_name') ? payload.tool_name : 'Bash'
-  if (typeof tool !== 'string' || !SHELL_TOOLS.has(tool)) return null
+  const event = Object.hasOwn(payload, "hook_event_name") ? payload.hook_event_name : "PreToolUse"
+  if (event !== "PreToolUse") return null
+  const tool = Object.hasOwn(payload, "tool_name") ? payload.tool_name : "Bash"
+  if (typeof tool !== "string" || !SHELL_TOOLS.has(tool)) return null
   let toolInput = payload.tool_input
-  if (typeof toolInput === 'string') {
+  if (typeof toolInput === "string") {
     try {
       toolInput = JSON.parse(toolInput) as unknown
     } catch {
       toolInput = { command: toolInput }
     }
   }
-  if (typeof toolInput !== 'object' || toolInput === null || Array.isArray(toolInput)) return null
+  if (typeof toolInput !== "object" || toolInput === null || Array.isArray(toolInput)) return null
   const input = toolInput as Record<string, unknown>
-  const command = input.command || input.cmd || ''
-  if (typeof command !== 'string' || !command.includes('worktree')) return null
+  const command = input.command || input.cmd || ""
+  if (typeof command !== "string" || !command.includes("worktree")) return null
   let cwd = payload.cwd
-  if (cwd == null || cwd === '') cwd = process.cwd()
-  if (typeof cwd !== 'string') return null
+  if (cwd == null || cwd === "") cwd = process.cwd()
+  if (typeof cwd !== "string") return null
   return { command, cwd }
 }
 
 // 훅 입력을 읽어 막을 때만 거절 JSON 을 낸다. 늘 0 이다. 테스트는 readInput 으로 입력을 넘겨 이 프로세스에서 부른다.
 export function main(readInput?: () => string): number {
-  let text = ''
+  let text = ""
   try {
-    text = readInput ? readInput() : readFileSync(0, 'utf8')
+    text = readInput ? readInput() : readFileSync(0, "utf8")
   } catch {
     return 0
   }
@@ -81,7 +81,7 @@ export function main(readInput?: () => string): number {
   if (!shell) return 0
   const reason = judge(shell.command, shell.cwd)
   if (!reason) return 0
-  const decision = { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason }
+  const decision = { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason }
   process.stdout.write(`${JSON.stringify({ hookSpecificOutput: decision })}\n`)
   return 0
 }

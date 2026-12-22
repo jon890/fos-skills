@@ -15,26 +15,26 @@
 export type GitRun = (args: string[]) => { code: number; out: string; err: string }
 
 export type FollowBase =
-  | { kind: 'other-branch'; current: string }
-  | { kind: 'no-ref' }
-  | { kind: 'current' }
-  | { kind: 'ahead' | 'diverged' | 'would-update' | 'updated'; range: string }
-  | { kind: 'failed'; range: string; error: string }
+  | { kind: "other-branch"; current: string }
+  | { kind: "no-ref" }
+  | { kind: "current" }
+  | { kind: "ahead" | "diverged" | "would-update" | "updated"; range: string }
+  | { kind: "failed"; range: string; error: string }
 
 export function followBase(git: GitRun, base: string, apply: boolean): FollowBase {
-  const current = git(['branch', '--show-current']).out.trim()
-  if (current !== base) return { kind: 'other-branch', current }
-  const head = git(['rev-parse', 'HEAD'])
-  const remote = git(['rev-parse', '--verify', '-q', `refs/remotes/origin/${base}`])
+  const current = git(["branch", "--show-current"]).out.trim()
+  if (current !== base) return { kind: "other-branch", current }
+  const head = git(["rev-parse", "HEAD"])
+  const remote = git(["rev-parse", "--verify", "-q", `refs/remotes/origin/${base}`])
   const headSha = head.out.trim()
   const remoteSha = remote.out.trim()
-  if (head.code || remote.code || !headSha || !remoteSha) return { kind: 'no-ref' }
-  if (headSha === remoteSha) return { kind: 'current' }
+  if (head.code || remote.code || !headSha || !remoteSha) return { kind: "no-ref" }
+  if (headSha === remoteSha) return { kind: "current" }
   const range = `${headSha.slice(0, 8)}..${remoteSha.slice(0, 8)}`
-  if (git(['merge-base', '--is-ancestor', headSha, remoteSha]).code !== 0) {
-    return { kind: git(['merge-base', '--is-ancestor', remoteSha, headSha]).code === 0 ? 'ahead' : 'diverged', range }
+  if (git(["merge-base", "--is-ancestor", headSha, remoteSha]).code !== 0) {
+    return { kind: git(["merge-base", "--is-ancestor", remoteSha, headSha]).code === 0 ? "ahead" : "diverged", range }
   }
-  if (!apply) return { kind: 'would-update', range }
-  const done = git(['merge', '--ff-only', '-q', `origin/${base}`])
-  return done.code === 0 ? { kind: 'updated', range } : { kind: 'failed', range, error: done.err.trim() || done.out.trim() || `git 종료 코드 ${done.code}` }
+  if (!apply) return { kind: "would-update", range }
+  const done = git(["merge", "--ff-only", "-q", `origin/${base}`])
+  return done.code === 0 ? { kind: "updated", range } : { kind: "failed", range, error: done.err.trim() || done.out.trim() || `git 종료 코드 ${done.code}` }
 }

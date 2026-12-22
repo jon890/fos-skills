@@ -1,8 +1,8 @@
 // 파일 경로 판정의 한 벌이다. 실경로, 파일 여부, 하위 경로 판정을 orch 모듈이 같은 규칙으로 쓰게 한다.
 
-import { chmodSync, lstatSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { randomUUID } from 'node:crypto'
-import { basename, dirname, join, resolve, sep } from 'node:path'
+import { chmodSync, lstatSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { randomUUID } from "node:crypto"
+import { basename, dirname, join, resolve, sep } from "node:path"
 
 // 실경로. 없거나 읽지 못하면 절대경로로만 바꾼다.
 export function real(target: string): string {
@@ -46,7 +46,7 @@ export function atomicWrite(target: string, text: string, rename: typeof renameS
   const temporary = join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`)
   const mode = stat.mode & 0o7777
   try {
-    writeFileSync(temporary, text, { flag: 'wx', mode })
+    writeFileSync(temporary, text, { flag: "wx", mode })
     chmodSync(temporary, mode)
     rename(temporary, target)
   } finally {

@@ -1,38 +1,38 @@
 // ego-browser 백엔드. 사용자가 쓰는 Chromium 의 로그인 세션을 그대로 쓴다.
 
-import { READY_TIMEOUT_DEFAULT, WAIT_TIMEOUT_DEFAULT, configValue, profileConfigGuidance } from '../config.ts'
-import { DriverError, UsageError } from '../errors.ts'
-import { eprint } from '../io.ts'
-import { JsonDecodeError, PyFloat, dumpJson, isDigit, loadJson, parsePyInt, pyFloatStr, pySplitLines, pyStrCompare, pyStrOf, pyStrip, pyTruthy } from '../pylike.ts'
-import { jsValue, run } from '../shell.ts'
-import { Backend } from './base.ts'
-import { runtimeEnv } from '../runtime.ts'
-import { randomBytes } from 'node:crypto'
+import { READY_TIMEOUT_DEFAULT, WAIT_TIMEOUT_DEFAULT, configValue, profileConfigGuidance } from "../config.ts"
+import { DriverError, UsageError } from "../errors.ts"
+import { eprint } from "../io.ts"
+import { JsonDecodeError, PyFloat, dumpJson, isDigit, loadJson, parsePyInt, pyFloatStr, pySplitLines, pyStrCompare, pyStrOf, pyStrip, pyTruthy } from "../pylike.ts"
+import { jsValue, run } from "../shell.ts"
+import { Backend } from "./base.ts"
+import { runtimeEnv } from "../runtime.ts"
+import { randomBytes } from "node:crypto"
 
 // TaskSpace 이름의 앞부분. 뒤에 프로필 id 를 붙여 `browser-driver/Profile 2` 로 쓴다.
 // 여러 번 open 해도 같은 프로필의 호출은 한 공간에 모이고, 프로필이 다르면 공간도 갈린다.
 // 사용자가 그 공간을 가져가면 `browser-driver/Profile 2 #2` 처럼 번호를 붙여 새로 만든다.
-const SPACE_PREFIX = 'browser-driver'
+const SPACE_PREFIX = "browser-driver"
 
-const SPACE_ENV = 'BROWSER_EGO_SPACE'
+const SPACE_ENV = "BROWSER_EGO_SPACE"
 
 // 쓸 프로필을 정하는 환경변수. 프로필 id 와 이름을 모두 받는다.
 // 비어 있으면 아래 해석 순서의 다음 자리로 넘어간다.
-const PROFILE_ENV = 'BROWSER_EGO_PROFILE'
+const PROFILE_ENV = "BROWSER_EGO_PROFILE"
 
 // 용도로 프로필을 고르는 환경변수. 설정의 `egoProfiles` 에서 키를 찾는다.
 // 프로필 id 는 머신마다 다르므로 호출자가 그것을 몰라도 되게 하는 자리다.
-const PURPOSE_ENV = 'BROWSER_EGO_PURPOSE'
+const PURPOSE_ENV = "BROWSER_EGO_PURPOSE"
 
 // 용도 이름과 프로필을 잇는 설정 키. `{"work": "Profile 2", "personal": "Default"}` 모양이다.
-const PROFILES_KEY = 'egoProfiles'
+const PROFILES_KEY = "egoProfiles"
 
 // 용도를 고르지 않았을 때 `egoProfiles` 에서 찾는 키.
-const DEFAULT_PURPOSE = 'default'
+const DEFAULT_PURPOSE = "default"
 
 // 아직 아무 곳도 열지 않은 페이지의 주소. 새 공간은 p1 을 이 상태로 들고 시작한다 (실측).
 // open 은 이 주소를 `task.tabs()` 가 실어 주는 url 필드로 본다.
-const BLANK_URLS = ['about:blank', 'chrome://new-tab-page/']
+const BLANK_URLS = ["about:blank", "chrome://new-tab-page/"]
 
 // 반환값을 다른 출력과 나누는 표식. ego 는 업데이트 알림 같은 줄을 같은 stdout 에 섞는다.
 // 반환값이 끝난 자리도 표식으로 막는다. ego 0.6.5 는 page 를 쓴 스크립트의 출력 뒤에 공간 상태 줄
@@ -40,26 +40,26 @@ const BLANK_URLS = ['about:blank', 'chrome://new-tab-page/']
 // 반환값과 상태 줄의 탭 제목은 웹 페이지가 정하므로, 페이지가 흉내 내지 못하게 실행마다 무작위 값을 붙인다.
 // BROWSER_EGO_MARK_NONCE 는 테스트가 스크립트를 글자까지 비교하려고 값을 고정할 때만 쓴다.
 const markers = (): { start: string; end: string } => {
-  const nonce = runtimeEnv().BROWSER_EGO_MARK_NONCE || randomBytes(8).toString('hex')
+  const nonce = runtimeEnv().BROWSER_EGO_MARK_NONCE || randomBytes(8).toString("hex")
   return { start: `<<<browser-driver-result:${nonce}>>>`, end: `<<<browser-driver-result-end:${nonce}>>>` }
 }
 
 // ego 가 업데이트를 알리려고 stdout 끝에 줄바꿈 없이 붙이는 표식 (실측).
 // 반환값에 섞이면 소비자가 결과를 못 읽으므로 떼어 stderr 로 보낸다.
-const NOTICE = '[ego-browser:notice]'
+const NOTICE = "[ego-browser:notice]"
 
 // json.dumps(값). 스크립트에 값을 넣는 모든 자리가 쓴다
 const jd = (value: unknown): string => dumpJson(value, { ascii: true })
 
 // 결과 표식 바로 뒤에 JSON.stringify 가 한 줄로 값을 쓴다. 이후 줄은 ego 의 진단 출력이다.
 function jsonResultLine(output: string): string {
-  return output.split('\n', 1)[0]
+  return output.split("\n", 1)[0]
 }
 
 // 공간의 기준 이름을 검증한다. 없거나 빈 값이면 기존 이름을 쓴다
 export function resolveSpace(): string | null {
   const raw = runtimeEnv()[SPACE_ENV]
-  if (raw === undefined || raw === '') return null
+  if (raw === undefined || raw === "") return null
   const name = pyStrip(raw)
   const lines = pySplitLines(raw)
   if (!name || lines.length !== 1 || lines[0] !== raw) throw new UsageError(`${SPACE_ENV} 는 공백뿐이거나 줄바꿈이 든 이름을 받을 수 없다`)
@@ -90,8 +90,8 @@ export function resolveProfile(): [unknown, string | null] {
   if (purpose) {
     const value = table.get(purpose)
     if (!pyTruthy(value)) {
-      const known = [...table.keys()].sort(pyStrCompare).join(', ') || '(설정에 egoProfiles 가 없다)'
-      const guidance = table.size === 0 ? profileConfigGuidance() : ''
+      const known = [...table.keys()].sort(pyStrCompare).join(", ") || "(설정에 egoProfiles 가 없다)"
+      const guidance = table.size === 0 ? profileConfigGuidance() : ""
       throw new UsageError(`${PURPOSE_ENV}=${purpose} 에 해당하는 프로필이 설정에 없다. 쓸 수 있는 용도: ${known}${guidance}`)
     }
     return [value, `${PURPOSE_ENV}=${purpose} → ${PROFILES_KEY}.${purpose}`]
@@ -100,7 +100,7 @@ export function resolveProfile(): [unknown, string | null] {
   const fallback = table.get(DEFAULT_PURPOSE)
   if (pyTruthy(fallback)) return [fallback, `${PROFILES_KEY}.${DEFAULT_PURPOSE}`]
 
-  return ['', null]
+  return ["", null]
 }
 
 // ego-browser CLI.
@@ -118,18 +118,18 @@ export function resolveProfile(): [unknown, string | null] {
 // 그래서 개인 작업과 회사 자동화를 나누는 수단은 프로필이고, `BROWSER_EGO_PROFILE` 이
 // 그것을 정한다.
 export class EgoBackend extends Backend {
-  readonly name = 'ego'
-  readonly binary = 'ego-browser'
-  readonly supported = new Set(['open', 'nav', 'js', 'waitjs', 'ready', 'url', 'snap', 'shot', 'close', 'pages', 'spaces', 'reset', 'click', 'drag', 'hover', 'upload', 'drop-file'])
+  readonly name = "ego"
+  readonly binary = "ego-browser"
+  readonly supported = new Set(["open", "nav", "js", "waitjs", "ready", "url", "snap", "shot", "close", "pages", "spaces", "reset", "click", "drag", "hover", "upload", "drop-file"])
   override readonly jsTimeout = true
   override readonly shotSize = true
 
   override prepareNote(): string {
     const head =
-      '사용자가 로그인해 둔 세션을 그대로 쓴다 (실측). 로그인 세션은 프로필 단위로 ' +
+      "사용자가 로그인해 둔 세션을 그대로 쓴다 (실측). 로그인 세션은 프로필 단위로 " +
       `갈리므로 개인 작업과 회사 자동화를 나눌 때 ${PROFILE_ENV} 이나 ${PURPOSE_ENV} 로 ` +
-      '프로필을 정한다. 탭은 프로필마다 다른 TaskSpace 에 모이고, 사용자가 그 공간의 ' +
-      '제어권을 가져가면 다음 open 이 번호를 붙여 새로 만든다'
+      "프로필을 정한다. 탭은 프로필마다 다른 TaskSpace 에 모이고, 사용자가 그 공간의 " +
+      "제어권을 가져가면 다음 open 이 번호를 붙여 새로 만든다"
     // 돌리기 전에 어디로 갈지 보이게 한다. 설정과 환경변수를 둘 다 보므로
     // 사람이 머릿속에서 순서를 되짚지 않아도 된다.
     const space = resolveSpace()
@@ -141,9 +141,9 @@ export class EgoBackend extends Backend {
       if (error instanceof UsageError) return `${head}\n프로필 해석: 정하지 못했다. ${error.message}`
       throw error
     }
-    const spaceNote = space ? `\n공간 해석: ${space} (${SPACE_ENV}, 사용 중이면 번호를 붙인다)` : '\n공간 해석: browser-driver/<해석된 프로필 id> (사용 중이면 번호를 붙인다)'
+    const spaceNote = space ? `\n공간 해석: ${space} (${SPACE_ENV}, 사용 중이면 번호를 붙인다)` : "\n공간 해석: browser-driver/<해석된 프로필 id> (사용 중이면 번호를 붙인다)"
     if (source) return `${head}\n프로필 해석: ${pyStrOf(want)} (${source})${spaceNote}`
-    return head + '\n프로필 해석: 정해진 것이 없어 ego 의 기본 프로필로 돈다. ' + `${PROFILE_ENV} 이나 ${PURPOSE_ENV} 로 정하거나 설정에 ` + `${PROFILES_KEY}.${DEFAULT_PURPOSE} 를 둔다` + spaceNote
+    return head + "\n프로필 해석: 정해진 것이 없어 ego 의 기본 프로필로 돈다. " + `${PROFILE_ENV} 이나 ${PURPOSE_ENV} 로 정하거나 설정에 ` + `${PROFILES_KEY}.${DEFAULT_PURPOSE} 를 둔다` + spaceNote
   }
 
   // Node 스크립트를 stdin 으로 넘기고 표식 뒤의 반환값만 돌려준다.
@@ -157,44 +157,44 @@ export class EgoBackend extends Backend {
     const script =
       `const __mark = ${jd(MARKER)};\n` +
       `const __end = ${jd(END_MARKER)};\n` +
-      'const __out = (v) => process.stdout.write(' +
+      "const __out = (v) => process.stdout.write(" +
       "'\\n' + __mark + '\\n' + (v === undefined || v === null ? '' : String(v)) + '\\n' + __end + '\\n');\n" +
       body
     let out: string
     try {
       // 내부 API 가 응답하지 않아도 실행한 ego 만 제한 시간에 종료한다.
       const timeoutMs = Math.min(Number(waitTimeout > 0n ? waitTimeout : READY_TIMEOUT_DEFAULT) + 5000, Number.MAX_SAFE_INTEGER)
-      out = run([this.binary, 'nodejs'], { stdinText: script, checkExit: true, timeoutMs })
+      out = run([this.binary, "nodejs"], { stdinText: script, checkExit: true, timeoutMs })
     } catch (error) {
       if (!(error instanceof DriverError)) throw error
       // 사용자가 TaskSpace 의 제어권을 가져가면 그 공간의 모든 호출이 거절된다 (실측).
       // ego 는 여기서 스택 추적까지 내므로, 무엇을 해야 하는지 첫 줄에 적는다.
-      if (error.message.includes('taken control')) {
-        throw new DriverError('사용자가 이 TaskSpace 의 제어권을 가지고 있어 조작이 거절됐다. ' + '브라우저에서 제어권을 돌려주거나, open 을 다시 불러 새 공간을 만든다.\n' + error.message)
+      if (error.message.includes("taken control")) {
+        throw new DriverError("사용자가 이 TaskSpace 의 제어권을 가지고 있어 조작이 거절됐다. " + "브라우저에서 제어권을 돌려주거나, open 을 다시 불러 새 공간을 만든다.\n" + error.message)
       }
       // page 수 한도는 살아 있는 page 수로 센다. 닫으면 회복된다 (실측).
       // 닫지 않으면 open 이 계속 막히므로 회복 방법을 첫 줄에 적는다.
-      if (error.message.includes('PageBudget')) {
+      if (error.message.includes("PageBudget")) {
         throw new DriverError(
-          '이 공간의 page 수가 한도에 찼다. pages 로 무엇이 열려 있는지 보고 ' +
-            'close 로 골라 닫는다. BROWSER_EGO_SPACE 로 이름 준 공간이면 ' +
-            'reset 으로 에이전트가 연 page 를 한 번에 닫을 수도 있다.\n' +
+          "이 공간의 page 수가 한도에 찼다. pages 로 무엇이 열려 있는지 보고 " +
+            "close 로 골라 닫는다. BROWSER_EGO_SPACE 로 이름 준 공간이면 " +
+            "reset 으로 에이전트가 연 page 를 한 번에 닫을 수도 있다.\n" +
             error.message,
         )
       }
       throw error
     }
     if (!out.includes(MARKER)) {
-      throw new DriverError('ego 스크립트가 끝까지 돌지 않았다. 브라우저 서비스에 붙지 못했을 수 있다.\n' + (pyStrip(out) || '(출력이 없다)'))
+      throw new DriverError("ego 스크립트가 끝까지 돌지 않았다. 브라우저 서비스에 붙지 못했을 수 있다.\n" + (pyStrip(out) || "(출력이 없다)"))
     }
     // out.rpartition(MARKER + "\n"): 표식 뒤에 줄바꿈이 없으면 나누지 못하고 전체가 반환값이다
     const sep = `${MARKER}\n`
     const at = out.lastIndexOf(sep)
-    const head = at < 0 ? '' : out.slice(0, at)
+    const head = at < 0 ? "" : out.slice(0, at)
     let result = at < 0 ? out : out.slice(at + sep.length)
     // 끝 표식 뒤에 ego 가 붙인 글(공간 상태 줄, 업데이트 알림)은 반환값이 아니다. stderr 로 보낸다.
     // 끝 표식이 없으면 예전처럼 표식 뒤 전체를 반환값으로 읽는다.
-    let tail = ''
+    let tail = ""
     const end = result.lastIndexOf(`\n${END_MARKER}`)
     if (end >= 0) {
       tail = pyStrip(result.slice(end + END_MARKER.length + 1))
@@ -208,15 +208,15 @@ export class EgoBackend extends Backend {
     }
     if (result.includes(NOTICE)) result = result.slice(0, result.indexOf(NOTICE))
     if (tail) notices.push(tail)
-    if (notices.length) eprint(notices.join('\n'))
+    if (notices.length) eprint(notices.join("\n"))
     return result
   }
 
   // 핸들에서 TaskSpace 를 잡고 page 를 여는 스크립트 앞부분을 만든다
   private page(handle: string): string {
-    const colon = handle.indexOf(':')
+    const colon = handle.indexOf(":")
     const space = colon < 0 ? handle : handle.slice(0, colon)
-    const label = colon < 0 ? '' : handle.slice(colon + 1)
+    const label = colon < 0 ? "" : handle.slice(colon + 1)
     if (!isDigit(space) || !label) {
       throw new UsageError(`ego 핸들 형식이 아니다: ${handle}. open 이 낸 '<spaceId>:<pageLabel>' 을 그대로 넘긴다`)
     }
@@ -229,33 +229,33 @@ export class EgoBackend extends Backend {
   // `task` 가 null 로 남는다. 조회와 정리는 공간을 만들 이유가 없기 때문이다.
   private spaceJs(want: unknown, create: boolean): string {
     const space = resolveSpace()
-    const profileMatch = space !== null ? 's.profileId === prof.id' : '(!s.profileId || s.profileId === prof.id)'
+    const profileMatch = space !== null ? "s.profileId === prof.id" : "(!s.profileId || s.profileId === prof.id)"
     const make = create
-      ? 'if (!task) {\n' +
-        '  const taken = new Set(spaces.map((s) => s.name));\n' +
-        '  let name = base;\n' +
+      ? "if (!task) {\n" +
+        "  const taken = new Set(spaces.map((s) => s.name));\n" +
+        "  let name = base;\n" +
         "  for (let n = 2; taken.has(name); n += 1) name = base + ' #' + n;\n" +
-        '  task = await taskSpace(name, { profileId: prof.id });\n' +
-        '  spaceName = name;\n' +
-        '}\n'
-      : ''
+        "  task = await taskSpace(name, { profileId: prof.id });\n" +
+        "  spaceName = name;\n" +
+        "}\n"
+      : ""
     return (
       `const prefix = ${jd(SPACE_PREFIX)};\n` +
       `const customSpace = ${jd(space)};\n` +
       `const want = ${jd(want)};\n` +
       // 프로필 id 는 계정을 말하지 않는다. 'Default' 가 기본 계정이라는 보장이 없어
       // id 와 이름을 모두 받는다.
-      'const list = await profiles();\n' +
-      'let prof;\n' +
-      'if (want) {\n' +
-      '  prof = list.find((p) => p.id === want) || list.find((p) => p.name === want);\n' +
+      "const list = await profiles();\n" +
+      "let prof;\n" +
+      "if (want) {\n" +
+      "  prof = list.find((p) => p.id === want) || list.find((p) => p.name === want);\n" +
       "  if (!prof) throw new Error('프로필을 찾지 못했다: ' + want + '. 쓸 수 있는 것: '\n" +
       "    + list.map((p) => p.id + ' (' + p.name + ')').join(', '));\n" +
-      '} else {\n' +
-      '  prof = list.find((p) => p.isDefault) || list[0];\n' +
-      '}\n' +
+      "} else {\n" +
+      "  prof = list.find((p) => p.isDefault) || list[0];\n" +
+      "}\n" +
       "const base = customSpace === null ? prefix + '/' + prof.id : customSpace;\n" +
-      'const spaces = await listTaskSpaces();\n' +
+      "const spaces = await listTaskSpaces();\n" +
       // 이름만으로 잡으면 사용자가 제어권을 가져간 공간에 걸려 그 뒤로 계속 거절된다
       // (실측). 그래서 에이전트가 가진 공간만 골라 다시 쓰고, 없으면 겹치지 않는
       // 이름으로 새로 만든다.
@@ -265,15 +265,15 @@ export class EgoBackend extends Backend {
       "const mine = spaces.find((s) => s.ownership === 'agent'\n" +
       `  && ${profileMatch}\n` +
       "  && (s.name === base || s.name.startsWith(base + ' #')));\n" +
-      'let task = mine ? await taskSpace(mine.id) : null;\n' +
-      'let spaceName = mine ? mine.name : base;\n' +
+      "let task = mine ? await taskSpace(mine.id) : null;\n" +
+      "let spaceName = mine ? mine.name : base;\n" +
       make
     )
   }
 
   // 명령이 받은 프로필 인자를 해석 순서보다 앞에 둔다
   private want(args: any[]): unknown {
-    return (args.length > 0 ? args[0] : '') || resolveProfile()[0]
+    return (args.length > 0 ? args[0] : "") || resolveProfile()[0]
   }
 
   // 공간에서 에이전트가 연 page 를 닫고 공간까지 닫는다.
@@ -286,7 +286,7 @@ export class EgoBackend extends Backend {
   // finish 는 공간을 닫지 못한다 (실측). finish 는 관리 중인 page 를 스스로 닫는다.
   // 사용자가 연 탭과 ego 가 소유를 판정하지 못한 탭은 finish 가 지키므로 공간이 남는다.
   private reset(args: any[]): string | null {
-    const profile: string = args.length > 0 ? args[0] : ''
+    const profile: string = args.length > 0 ? args[0] : ""
     const spaceId: string | null = args.length > 1 ? args[1] : null
 
     let pick: string
@@ -296,11 +296,11 @@ export class EgoBackend extends Backend {
       // 이름은 resolve_space 가 검증하므로 공백뿐이거나 줄바꿈이 든 값은 거기서 거절된다.
       if (resolveSpace() === null) {
         throw new UsageError(
-          '기본 공간에서는 reset 하지 않는다. 같은 프로필의 다른 호출자가 연 탭까지 닫기 때문이다. ' +
+          "기본 공간에서는 reset 하지 않는다. 같은 프로필의 다른 호출자가 연 탭까지 닫기 때문이다. " +
             `${SPACE_ENV} 에 이 작업만의 이름을 주고 다시 부른다. ` +
             `예: ${SPACE_ENV}='<저장소> <용도>' browser-driver reset. ` +
-            '남은 공간은 spaces 로 찾아 reset --space-id <id> 로 닫는다. ' +
-            '기본 공간의 탭은 pages 로 핸들을 보고 close 로 골라 닫는다',
+            "남은 공간은 spaces 로 찾아 reset --space-id <id> 로 닫는다. " +
+            "기본 공간의 탭은 pages 로 핸들을 보고 close 로 골라 닫는다",
         )
       }
       // 되돌릴 수 없는 명령이라 어디에 대고 도는지 먼저 알린다. 인자를 생략하면
@@ -310,73 +310,73 @@ export class EgoBackend extends Backend {
       let source: string | null
       if (profile) {
         want = profile
-        source = '인자'
+        source = "인자"
       } else {
         ;[want, source] = resolveProfile()
       }
-      eprint(`reset 대상 프로필: ${pyTruthy(want) ? pyStrOf(want) : '(ego 의 기본 프로필)'} — ${source || '아무 호출자도 정하지 않았다'}`)
-      pick = 'let refused = null;\n' + this.spaceJs(want, false)
+      eprint(`reset 대상 프로필: ${pyTruthy(want) ? pyStrOf(want) : "(ego 의 기본 프로필)"} — ${source || "아무 호출자도 정하지 않았다"}`)
+      pick = "let refused = null;\n" + this.spaceJs(want, false)
     } else {
       // id 로 고르면 이름과 프로필 해석을 거치지 않는다. 사용자가 제어권을 가져간 공간과
       // 기본 공간은 닫지 않는다. 판정은 이 id 의 공간 하나를 보고 그 결과를 돌려준다.
       pick =
         `const targetId = ${parsePyInt(spaceId)};\n` +
         `const prefix = ${jd(SPACE_PREFIX)};\n` +
-        'const target = (await listTaskSpaces()).find((s) => s.id === targetId);\n' +
-        'let refused = null;\n' +
+        "const target = (await listTaskSpaces()).find((s) => s.id === targetId);\n" +
+        "let refused = null;\n" +
         "if (!target) refused = 'missing';\n" +
         "else if (target.ownership !== 'agent') refused = 'not-agent';\n" +
         "else if (target.name.startsWith(prefix + '/')) refused = 'default';\n" +
-        'let task = refused ? null : await taskSpace(targetId);\n'
+        "let task = refused ? null : await taskSpace(targetId);\n"
     }
 
     const raw = this.run(
       pick +
-        'const closing = [];\n' +
-        'const keep = [];\n' +
-        'if (task) for (const t of await task.tabs()) {\n' +
-        '  if (!t.label) continue;\n' +
+        "const closing = [];\n" +
+        "const keep = [];\n" +
+        "if (task) for (const t of await task.tabs()) {\n" +
+        "  if (!t.label) continue;\n" +
         "  if (t.openedBy === 'agent') closing.push([t.label, task.spaceId + ':' + t.label + '\\t' + (t.url || '')]);\n" +
-        '  else keep.push(t.label);\n' +
-        '}\n' +
-        'const res = task ? await task.finish({ keep }) : null;\n' +
-        '__out(JSON.stringify({ space: task ? task.spaceId : null,\n' +
-        '  refused, res, closing }));\n',
+        "  else keep.push(t.label);\n" +
+        "}\n" +
+        "const res = task ? await task.finish({ keep }) : null;\n" +
+        "__out(JSON.stringify({ space: task ? task.spaceId : null,\n" +
+        "  refused, res, closing }));\n",
     )
     const result = loadJson(jsonResultLine(raw)) as Map<string, any>
-    const refused = result.get('refused')
+    const refused = result.get("refused")
     if (refused) {
       const reasons: Record<string, string> = {
         missing: `공간 ${spaceId} 가 없다. spaces 로 남은 공간을 다시 본다`,
-        'not-agent': `공간 ${spaceId} 는 에이전트가 가진 공간이 아니다. 사용자가 제어권을 가져간 공간은 닫지 않는다`,
-        default: `공간 ${spaceId} 는 기본 공간이라 닫지 않는다. 같은 프로필의 다른 호출자가 나눠 쓴다. ` + 'pages 로 핸들을 보고 close 로 골라 닫는다',
+        "not-agent": `공간 ${spaceId} 는 에이전트가 가진 공간이 아니다. 사용자가 제어권을 가져간 공간은 닫지 않는다`,
+        default: `공간 ${spaceId} 는 기본 공간이라 닫지 않는다. 같은 프로필의 다른 호출자가 나눠 쓴다. ` + "pages 로 핸들을 보고 close 로 골라 닫는다",
       }
       throw new UsageError(reasons[refused])
     }
 
-    const res = result.get('res') as Map<string, any> | null
+    const res = result.get("res") as Map<string, any> | null
     if (res === null) {
-      eprint('reset 대상 공간: (공간 없음)')
+      eprint("reset 대상 공간: (공간 없음)")
       return null
     }
-    const space = pyStrOf(result.get('space'))
+    const space = pyStrOf(result.get("space"))
     eprint(`reset 대상 공간: ${space}`)
-    const closed = new Set<string>(res.get('closedManagedLabels') || [])
-    if (pyTruthy(res.get('closedSpace'))) {
+    const closed = new Set<string>(res.get("closedManagedLabels") || [])
+    if (pyTruthy(res.get("closedSpace"))) {
       eprint(`공간 ${space} 를 닫았다`)
     } else {
       // 닫지 못한 것은 오류가 아니다. 사용자의 탭이 남아 있으면 ego 가 공간을 지킨다.
       const left: string[] = []
-      if (pyTruthy(res.get('preservedUnmanagedCount'))) left.push(`사용자 탭 ${pyStrOf(res.get('preservedUnmanagedCount'))}개`)
-      if (pyTruthy(res.get('keptManagedLabels'))) left.push('소유를 판정하지 못한 page ' + (res.get('keptManagedLabels') as string[]).join(', '))
-      eprint(`공간 ${space} 는 닫지 않았다: ${left.join(', ') || '남은 탭이 있다'}.` + ' 에이전트가 연 page 만 닫았다. 남은 탭은 사용자가 닫는다')
+      if (pyTruthy(res.get("preservedUnmanagedCount"))) left.push(`사용자 탭 ${pyStrOf(res.get("preservedUnmanagedCount"))}개`)
+      if (pyTruthy(res.get("keptManagedLabels"))) left.push("소유를 판정하지 못한 page " + (res.get("keptManagedLabels") as string[]).join(", "))
+      eprint(`공간 ${space} 는 닫지 않았다: ${left.join(", ") || "남은 탭이 있다"}.` + " 에이전트가 연 page 만 닫았다. 남은 탭은 사용자가 닫는다")
     }
-    const lines = (result.get('closing') as [string, string][]).filter(([label]) => closed.has(label)).map(([, line]) => line)
-    return lines.join('\n') || null
+    const lines = (result.get("closing") as [string, string][]).filter(([label]) => closed.has(label)).map(([, line]) => line)
+    return lines.join("\n") || null
   }
 
   dispatch(cmd: string, args: any[]): unknown {
-    if (cmd === 'open') {
+    if (cmd === "open") {
       const url = args[0]
       const timeout = args.length > 1 ? parsePyInt(args[1]) : READY_TIMEOUT_DEFAULT
       // 새 공간은 빈 p1 을 들고 시작하므로, 늘 newPage() 하면 그 p1 이 빈 채로 남는다 (실측).
@@ -389,40 +389,40 @@ export class EgoBackend extends Backend {
         // 그 예외가 open 전체를 끝낸다 (실측). tabs() 는 url 을 필드로 실어 주므로
         // evaluate 를 거치지 않는다. 빈 page 재사용은 편의이므로, 훑기가 실패하면
         // 새로 만든다.
-        'let page = null;\n' +
-        'try {\n' +
-        '  for (const t of await task.tabs()) {\n' +
-        '    if (t.label && blank.includes(t.url)) { page = task.page(t.label); break; }\n' +
-        '  }\n' +
-        '} catch (e) { page = null; }\n' +
-        'if (!page) page = await task.newPage();\n' +
+        "let page = null;\n" +
+        "try {\n" +
+        "  for (const t of await task.tabs()) {\n" +
+        "    if (t.label && blank.includes(t.url)) { page = task.page(t.label); break; }\n" +
+        "  }\n" +
+        "} catch (e) { page = null; }\n" +
+        "if (!page) page = await task.newPage();\n" +
         `await page.goto(${jd(url)});\n` +
         `await page.waitForLoadState('load', { timeout: ${timeout} });\n` +
         "__out(task.spaceId + ':' + page.label + '\\t' + prof.id + '\\t' + prof.name\n" +
         "  + '\\t' + spaceName);\n"
       const stripped = pyStrip(this.run(body, timeout))
-      const tab = stripped.indexOf('\t')
+      const tab = stripped.indexOf("\t")
       const handle = tab < 0 ? stripped : stripped.slice(0, tab)
-      const profile = tab < 0 ? '' : stripped.slice(tab + 1)
-      if (!handle) throw new DriverError('ego 가 핸들을 내지 않았다')
+      const profile = tab < 0 ? "" : stripped.slice(tab + 1)
+      if (!handle) throw new DriverError("ego 가 핸들을 내지 않았다")
       // 어느 프로필에서 열렸는지 알린다. 정한 호출과 정하지 않은 호출의 문구를 갈라,
       // 지정을 빠뜨린 것이 출력 목록에서 눈에 띄게 한다.
       const [profId, profName, spaceName] = splitTabs(profile, 2)
       if (profId && source) {
         eprint(`프로필: ${profId} (${profName}) — ${source}; 공간: ${spaceName}`)
       } else if (profId) {
-        eprint('경고: 프로필을 정하지 않아 ego 의 기본 프로필로 돈다 ' + `(${profId} / ${profName}); 공간: ${spaceName}`)
+        eprint("경고: 프로필을 정하지 않아 ego 의 기본 프로필로 돈다 " + `(${profId} / ${profName}); 공간: ${spaceName}`)
       }
       return handle
     }
 
-    if (cmd === 'nav') {
+    if (cmd === "nav") {
       const timeout = args.length > 2 ? parsePyInt(args[2]) : READY_TIMEOUT_DEFAULT
       this.run(this.page(args[0]) + `await page.goto(${jd(args[1])});\n` + `await page.waitForLoadState('load', { timeout: ${timeout} });\n` + "__out('');\n", timeout)
       return null
     }
 
-    if (cmd === 'js') {
+    if (cmd === "js") {
       const code: string = args[1]
       const timeout: bigint | null = args.length > 2 ? args[2] : null
       // 값을 JSON 으로 받아 js_value 로 넘긴다. orca 는 문자열을 따옴표 없이,
@@ -438,14 +438,14 @@ export class EgoBackend extends Backend {
       // 판정은 이 Node 안에서 문법만 본다. 페이지에서 한 번 돌려 보고 되풀이하면 부수효과가 겹친다.
       let body =
         `const code = ${jd(code)};\n` +
-        'const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;\n' +
-        'let asExpression = true;\n' +
+        "const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;\n" +
+        "let asExpression = true;\n" +
         "try { new AsyncFunction('return (' + code + '\\n)'); } catch (e) { asExpression = false; }\n" +
         "const inner = asExpression ? '(' + code + '\\n)' : '(0, eval)(' + JSON.stringify(code) + ')';\n" +
         "const wrapped = '(async () => { const __v = await ' + inner + ';" +
         " return __v === undefined ? { u: true } : { u: false, v: __v }; })()';\n"
       if (timeout === null) {
-        body += 'const r = await page.evaluate(wrapped);\n'
+        body += "const r = await page.evaluate(wrapped);\n"
       } else {
         // evaluate 에는 시간 제한 옵션이 없어 15초에 끝난다 (실측). 페이지 안에서 시작만 해 두고
         // 결과가 올 때까지 waitForFunction 으로 기다리면 제한을 우리가 정한다.
@@ -460,43 +460,43 @@ export class EgoBackend extends Backend {
           `{ timeout: ${timeout} });\n` +
           "const d = await page.evaluate('(() => { const d = window[' + JSON.stringify(key) + '];" +
           " delete window[' + JSON.stringify(key) + ']; return d; })()');\n" +
-          'if (!d.ok) throw new Error(d.e);\n' +
-          'const r = d.r;\n'
+          "if (!d.ok) throw new Error(d.e);\n" +
+          "const r = d.r;\n"
       }
       let raw: string
       try {
         raw = this.run(this.page(args[0]) + body + "__out(r.u ? '' : JSON.stringify(r.v));\n", timeout ?? 15000n)
       } catch (error) {
         if (error instanceof DriverError) {
-          if (timeout === null && error.message.includes('page.evaluate timed out')) {
-            throw new DriverError('표현식이 15초 안에 끝나지 않았다. 더 걸리는 비동기 표현식은 ' + '--timeout <ms> 를 준다.\n' + error.message)
+          if (timeout === null && error.message.includes("page.evaluate timed out")) {
+            throw new DriverError("표현식이 15초 안에 끝나지 않았다. 더 걸리는 비동기 표현식은 " + "--timeout <ms> 를 준다.\n" + error.message)
           }
-          if (timeout !== null && error.message.includes('timed out')) {
-            throw new DriverError(`표현식이 --timeout ${timeout}ms 안에 끝나지 않았다. ` + '페이지 안에서는 계속 돌고 있을 수 있다.\n' + error.message)
+          if (timeout !== null && error.message.includes("timed out")) {
+            throw new DriverError(`표현식이 --timeout ${timeout}ms 안에 끝나지 않았다. ` + "페이지 안에서는 계속 돌고 있을 수 있다.\n" + error.message)
           }
         }
         throw error
       }
       const result = jsonResultLine(raw)
-      if (!result) return ''
+      if (!result) return ""
       try {
         return jsValue(loadJson(result))
       } catch (error) {
-        if (error instanceof JsonDecodeError) return raw.replace(/\n+$/, '')
+        if (error instanceof JsonDecodeError) return raw.replace(/\n+$/, "")
         throw error
       }
     }
 
-    if (cmd === 'click' || cmd === 'hover' || cmd === 'drag') {
+    if (cmd === "click" || cmd === "hover" || cmd === "drag") {
       // 합성 이벤트가 아니라 CDP 입력이라 setPointerCapture 와 자동 재생 제한이 그대로 통한다.
       // 좌표는 CSS 픽셀이다.
       const coords: PyFloat[] = args.slice(1, -1)
       const button: string = args[args.length - 1]
       const c = coords.map((v) => pyFloatStr(v.value))
       let action: string
-      if (cmd === 'click') {
+      if (cmd === "click") {
         action = `await page.mouse.click(${c[0]}, ${c[1]}, ` + `{ button: ${jd(button)} });\n`
-      } else if (cmd === 'hover') {
+      } else if (cmd === "hover") {
         action = `await page.mouse.move(${c[0]}, ${c[1]});\n`
       } else {
         const b = jd(button)
@@ -510,26 +510,26 @@ export class EgoBackend extends Backend {
       return null
     }
 
-    if (cmd === 'upload') {
+    if (cmd === "upload") {
       const [handle, selector, files] = args
       this.run(this.page(handle) + `await page.setInputFiles(${jd(selector)}, ${jd(files)});\n` + "__out('');\n")
       return null
     }
 
-    if (cmd === 'drop-file') {
+    if (cmd === "drop-file") {
       const [handle, x, y, files] = args
       this.run(
         this.page(handle) +
           `const params = { x: ${x}, y: ${y}, data: { items: [], files: ${jd(files)}, dragOperationsMask: 1 } };\n` +
           'for (const type of ["dragEnter", "dragOver", "drop"]) {\n' +
           '  await page.cdp("Input.dispatchDragEvent", { ...params, type });\n' +
-          '}\n' +
+          "}\n" +
           "__out('');\n",
       )
       return null
     }
 
-    if (cmd === 'waitjs') {
+    if (cmd === "waitjs") {
       const timeout = args.length > 2 ? parsePyInt(args[2]) : WAIT_TIMEOUT_DEFAULT
       // 폴링으로 대신하지 않고 ego 의 대기 API 를 쓴다. 인자 순서는 Playwright 와 같아
       // 페이지 인자가 없으면 undefined 를 먼저 넘긴다.
@@ -537,67 +537,67 @@ export class EgoBackend extends Backend {
       return null
     }
 
-    if (cmd === 'ready') {
+    if (cmd === "ready") {
       const timeout = args.length > 1 ? parsePyInt(args[1]) : READY_TIMEOUT_DEFAULT
       this.run(this.page(args[0]) + `await page.waitForLoadState('load', { timeout: ${timeout} });\n` + "__out('');\n", timeout)
       return null
     }
 
-    if (cmd === 'url') return pyStrip(this.run(this.page(args[0]) + '__out(await page.url());\n'))
+    if (cmd === "url") return pyStrip(this.run(this.page(args[0]) + "__out(await page.url());\n"))
 
-    if (cmd === 'snap') return this.run(this.page(args[0]) + '__out(await page.snapshot());\n').replace(/\n+$/, '')
+    if (cmd === "snap") return this.run(this.page(args[0]) + "__out(await page.snapshot());\n").replace(/\n+$/, "")
 
-    if (cmd === 'shot') {
-      const out: string = args[1] ?? '/tmp/ego-shot.png'
+    if (cmd === "shot") {
+      const out: string = args[1] ?? "/tmp/ego-shot.png"
       // --size 는 같은 스크립트 안에서 CDP 로 크기를 건 뒤 찍는다. 호출이 끝나면 풀리므로 되돌리지 않는다
-      const size = args[2] ? `await page.cdp("Emulation.setDeviceMetricsOverride", { width: ${args[2][0]}, height: ${args[2][1]}, deviceScaleFactor: 1, mobile: false });\n` : ''
+      const size = args[2] ? `await page.cdp("Emulation.setDeviceMetricsOverride", { width: ${args[2][0]}, height: ${args[2][1]}, deviceScaleFactor: 1, mobile: false });\n` : ""
       this.run(this.page(args[0]) + size + `await page.screenshot({ path: ${jd(out)} });\n` + "__out('');\n")
       return out
     }
 
-    if (cmd === 'close') {
-      this.run(this.page(args[0]) + 'await page.close();\n' + "__out('');\n")
+    if (cmd === "close") {
+      this.run(this.page(args[0]) + "await page.close();\n" + "__out('');\n")
       return null
     }
 
-    if (cmd === 'pages') {
+    if (cmd === "pages") {
       // 핸들은 open 만 낸다. budget 이 차면 open 이 막히므로 닫을 것을 고르려면
       // 핸들이 따로 필요하다. 여기서 같은 형식의 핸들을 내 close, nav, js 에 그대로 쓴다.
       // url 은 tabs() 가 필드로 실어 주므로 멈춘 page 도 걸리지 않는다.
       // openedBy 를 함께 내, reset 이 무엇을 닫을지 실행 전에 이 목록으로 본다.
       const out = this.run(
         this.spaceJs(this.want(args), false) +
-          'const out = [];\n' +
-          'if (task) for (const t of await task.tabs()) {\n' +
-          '  if (!t.label) continue;\n' +
+          "const out = [];\n" +
+          "if (task) for (const t of await task.tabs()) {\n" +
+          "  if (!t.label) continue;\n" +
           "  out.push(task.spaceId + ':' + t.label + '\\t' + (t.openedBy || 'unknown')\n" +
           "    + '\\t' + (t.url || ''));\n" +
-          '}\n' +
+          "}\n" +
           "__out(out.join('\\n'));\n",
-      ).replace(/\n+$/, '')
+      ).replace(/\n+$/, "")
       return out || null
     }
 
-    if (cmd === 'spaces') {
+    if (cmd === "spaces") {
       // 작업이 끝났는데 남은 공간을 찾는 명령이다. 에이전트가 가진 공간만 낸다.
       // 사용자가 제어권을 가져간 공간(ownership 이 agent 가 아닌 것)은 닫을 수 없으므로 뺀다.
       // page 수는 tabs() 로 센다. 이 값은 evaluate 를 거치지 않아 멈춘 page 가 있어도 걸리지 않는다.
-      const prefix: string = args.length > 0 ? args[0] : ''
+      const prefix: string = args.length > 0 ? args[0] : ""
       const out = this.run(
         `const prefix = ${jd(prefix)};\n` +
-          'const out = [];\n' +
-          'for (const s of await listTaskSpaces()) {\n' +
+          "const out = [];\n" +
+          "for (const s of await listTaskSpaces()) {\n" +
           "  if (s.ownership !== 'agent' || !s.name.startsWith(prefix)) continue;\n" +
           "  let count = '?';\n" +
-          '  try { count = String((await (await taskSpace(s.id)).tabs()).length); } catch (e) {}\n' +
+          "  try { count = String((await (await taskSpace(s.id)).tabs()).length); } catch (e) {}\n" +
           "  out.push(s.id + '\\t' + s.name + '\\t' + count);\n" +
-          '}\n' +
+          "}\n" +
           "__out(out.join('\\n'));\n",
-      ).replace(/\n+$/, '')
+      ).replace(/\n+$/, "")
       return out || null
     }
 
-    if (cmd === 'reset') return this.reset(args)
+    if (cmd === "reset") return this.reset(args)
 
     throw new UsageError(`ego 백엔드가 '${cmd}' 를 다루지 않는다`)
   }
@@ -608,12 +608,12 @@ function splitTabs(text: string, maxsplit: number): string[] {
   const parts: string[] = []
   let rest = text
   for (let i = 0; i < maxsplit; i++) {
-    const at = rest.indexOf('\t')
+    const at = rest.indexOf("\t")
     if (at < 0) break
     parts.push(rest.slice(0, at))
     rest = rest.slice(at + 1)
   }
   parts.push(rest)
-  if (parts.length !== maxsplit + 1) throw new Error('not enough values to unpack')
+  if (parts.length !== maxsplit + 1) throw new Error("not enough values to unpack")
   return parts
 }

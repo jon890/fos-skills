@@ -2,16 +2,16 @@
 // 기본: 공개 저장소 jon890/fos-skills, 기본 브랜치 main 에 기능 스펙 docs/features/a/spec.md, 보드 기능 항목 feat-a(doing, 이슈 없음),
 //   설정 issues.enabled true, 낱말 목록 한 줄(secret-word), self 가 있는 머신 정책.
 
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { claimFixture, inClaim, withClaimPorts, type ClaimFixture } from './claims-fixture.ts'
-import { callMain } from '../fixtures/in-process.ts'
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { claimFixture, inClaim, withClaimPorts, type ClaimFixture } from "./claims-fixture.ts"
+import { callMain } from "../fixtures/in-process.ts"
 
-export const SLUG = 'jon890/fos-skills'
-export const FOLDER = 'docs/features/a'
-export const SPEC_TEXT = '# 기능 A 를 만든다\n\n확인: 2026-12-07\n\n## 목표\n\n기능 A 의 목표 첫 문장이다. 둘째 문장이다. 셋째 문장이다.\n\n## 범위\n\n범위\n'
-export const SCRIPTS = fileURLToPath(new URL('../../scripts/', import.meta.url))
+export const SLUG = "jon890/fos-skills"
+export const FOLDER = "docs/features/a"
+export const SPEC_TEXT = "# 기능 A 를 만든다\n\n확인: 2026-12-07\n\n## 목표\n\n기능 A 의 목표 첫 문장이다. 둘째 문장이다. 셋째 문장이다.\n\n## 범위\n\n범위\n"
+export const SCRIPTS = fileURLToPath(new URL("../../scripts/", import.meta.url))
 
 export type IssueFixture = ClaimFixture & { config: string; words: string }
 
@@ -27,27 +27,27 @@ export type IssueOptions = {
 
 export function issueFixture(opts: IssueOptions = {}): IssueFixture {
   const f = claimFixture([], {}, null)
-  const items = opts.items ?? [{ id: 'feat-a', title: '기능 A', status: 'doing', feature: FOLDER, 'feature-repo': f.repo, details: ['1. 기능 technical-design'] }]
+  const items = opts.items ?? [{ id: "feat-a", title: "기능 A", status: "doing", feature: FOLDER, "feature-repo": f.repo, details: ["1. 기능 technical-design"] }]
   writeFileSync(f.board, JSON.stringify({ items }))
-  const config = join(f.repo, '.orch', 'config.json')
+  const config = join(f.repo, ".orch", "config.json")
   if (opts.config !== null) writeFileSync(config, JSON.stringify(opts.config ?? { issues: { enabled: true } }))
-  const words = join(f.root, 'private-words.txt')
-  if (opts.words !== null) writeFileSync(words, (opts.words ?? ['secret-word']).join('\n') + '\n')
-  const state = JSON.parse(readFileSync(f.state, 'utf8'))
+  const words = join(f.root, "private-words.txt")
+  if (opts.words !== null) writeFileSync(words, (opts.words ?? ["secret-word"]).join("\n") + "\n")
+  const state = JSON.parse(readFileSync(f.state, "utf8"))
   state.issues = {}
-  state.repos = opts.repo === null ? {} : { [SLUG]: opts.repo ?? { visibility: 'public', owner: 'jon890', default_branch: 'main' } }
+  state.repos = opts.repo === null ? {} : { [SLUG]: opts.repo ?? { visibility: "public", owner: "jon890", default_branch: "main" } }
   state.files = opts.spec === null ? {} : { [`${SLUG}:main:${FOLDER}/spec.md`]: opts.spec ?? SPEC_TEXT }
   Object.assign(state, opts.gh ?? {})
   writeFileSync(f.state, JSON.stringify(state))
   if (opts.self === false) {
     const policyFile = f.env.ORCH_MULTI_MAC_POLICY!
-    const policy = JSON.parse(readFileSync(policyFile, 'utf8'))
+    const policy = JSON.parse(readFileSync(policyFile, "utf8"))
     delete policy.self
     writeFileSync(policyFile, JSON.stringify(policy))
   }
   f.env.ORCH_PRIVATE_WORDS = words
-  f.env.ORCH_GH_CACHE = '0'
-  mkdirSync(join(f.repo, '.orch', 'state'), { recursive: true })
+  f.env.ORCH_GH_CACHE = "0"
+  mkdirSync(join(f.repo, ".orch", "state"), { recursive: true })
   return { ...f, config, words }
 }
 
@@ -56,20 +56,20 @@ export function ghState(f: ClaimFixture): {
   issues: Record<string, { title: string; body?: string; state?: string; comments: Array<{ id: number; login: string; body: string }>; assignees: string[]; reason?: string }>
   projects?: string[]
 } {
-  return JSON.parse(readFileSync(f.state, 'utf8'))
+  return JSON.parse(readFileSync(f.state, "utf8"))
 }
 
 export function patchGh(f: ClaimFixture, patch: Record<string, unknown>): void {
-  writeFileSync(f.state, JSON.stringify({ ...JSON.parse(readFileSync(f.state, 'utf8')), ...patch }))
+  writeFileSync(f.state, JSON.stringify({ ...JSON.parse(readFileSync(f.state, "utf8")), ...patch }))
 }
 
 export function boardItems(f: ClaimFixture): Array<Record<string, unknown>> {
-  return JSON.parse(readFileSync(f.board, 'utf8')).items
+  return JSON.parse(readFileSync(f.board, "utf8")).items
 }
 
 export function issueRecords(f: ClaimFixture): { baseline: Record<string, string[]>; items: Record<string, Record<string, unknown>>; closures: Record<string, Record<string, unknown>> } {
   try {
-    return JSON.parse(readFileSync(join(f.repo, '.orch', 'state', 'issues.json'), 'utf8'))
+    return JSON.parse(readFileSync(join(f.repo, ".orch", "state", "issues.json"), "utf8"))
   } catch {
     return { baseline: {}, items: {}, closures: {} }
   }
@@ -81,13 +81,13 @@ export async function orch(f: ClaimFixture, script: string, args: string[], env:
   return { code: done.status, stdout: done.stdout, stderr: done.stderr }
 }
 
-export const boardIssue = (f: ClaimFixture, ...args: string[]) => orch(f, 'board/board-issue.ts', [...args, '--repo', f.repo])
+export const boardIssue = (f: ClaimFixture, ...args: string[]) => orch(f, "board/board-issue.ts", [...args, "--repo", f.repo])
 
-export const creates = (f: ClaimFixture): string[] => ghState(f).calls.filter((call) => call.includes(' issue create '))
+export const creates = (f: ClaimFixture): string[] => ghState(f).calls.filter((call) => call.includes(" issue create "))
 
 // 설정을 켠 뒤 올린 항목처럼 기존 항목 목록을 비워 둔다
 export function emptyBaseline(f: ClaimFixture): void {
-  writeFileSync(join(f.repo, '.orch', 'state', 'issues.json'), JSON.stringify({ baseline: { [realpathSync(f.repo)]: [] }, items: {} }))
+  writeFileSync(join(f.repo, ".orch", "state", "issues.json"), JSON.stringify({ baseline: { [realpathSync(f.repo)]: [] }, items: {} }))
 }
 
 export const inIssues = inClaim

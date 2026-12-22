@@ -10,20 +10,20 @@
 // 적용은 설정 잠금, 저장소 파일 잠금 순서로 잡고(orch init --apply 와 같다) 원본 보관, 설정, 저장소 파일 순서로 쓴다.
 //   중간에 끝나면 정리 표시가 없어 계속 정리 안 함이고, 다시 부르면 남은 일을 한다.
 // 종료 코드: 0 적용할 수 있는 미리보기, 적용함, 바꿀 것 없음. 1 막는 이유가 있거나 지문이 맞지 않는다. 2 인자나 파일 오류.
-import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
-import { COMMON_VALUES, type CommonValueName, type CommonValues } from '../core/config-keys.ts'
-import { readKeys } from '../core/config-zone.ts'
-import { isObject } from '../core/json.ts'
-import { expandArgs } from '../lib/args.ts'
-import { loadConfig } from '../lib/config.ts'
-import { atomicWrite, real } from '../lib/fs.ts'
-import { mainCheckout } from '../lib/git.ts'
-import { ensure, pathOf, requireMigrated } from '../lib/paths.ts'
-import { shQuote } from '../lib/py.ts'
+import { createHash } from "node:crypto"
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+import { COMMON_VALUES, type CommonValueName, type CommonValues } from "../core/config-keys.ts"
+import { readKeys } from "../core/config-zone.ts"
+import { isObject } from "../core/json.ts"
+import { expandArgs } from "../lib/args.ts"
+import { loadConfig } from "../lib/config.ts"
+import { atomicWrite, real } from "../lib/fs.ts"
+import { mainCheckout } from "../lib/git.ts"
+import { ensure, pathOf, requireMigrated } from "../lib/paths.ts"
+import { shQuote } from "../lib/py.ts"
 import {
   commonFile,
   commonState,
@@ -38,11 +38,11 @@ import {
   valueDefaults,
   withoutEmptyHeadings,
   type MissingValue,
-} from '../lib/spec/common-document.ts'
-import { CONDITIONAL_RULES, nameIssues, outsideFences, RULE_NAMES, ruleMarks, splitRuleLines, topItems, type TopItem } from '../lib/spec/common-rules.ts'
-import { withFileLock } from '../../../../modules/file-lock.ts'
+} from "../lib/spec/common-document.ts"
+import { CONDITIONAL_RULES, nameIssues, outsideFences, RULE_NAMES, ruleMarks, splitRuleLines, topItems, type TopItem } from "../lib/spec/common-rules.ts"
+import { withFileLock } from "../../../../modules/file-lock.ts"
 
-const USAGE = '사용법: orch spec common-migrate [--repo DIR] [--file FILE] [--apply --confirm <지문>]'
+const USAGE = "사용법: orch spec common-migrate [--repo DIR] [--file FILE] [--apply --confirm <지문>]"
 
 // ---- 문장 비교 --------------------------------------------------------------------------------------------------
 
@@ -50,27 +50,27 @@ const SLOT = /\{\{([A-Z_]+)\}\}/g
 // 목록 기호, 들여쓰기, 이름 표시는 저장소의 문맥이라 비교에서 뺀다
 const sentence = (line: string): string =>
   line
-    .replace(/<!--\s*orch-rule:[^>]*-->/g, '')
+    .replace(/<!--\s*orch-rule:[^>]*-->/g, "")
     .trim()
-    .replace(/^(?:[-*+]|\d+[.)])\s+/, '')
+    .replace(/^(?:[-*+]|\d+[.)])\s+/, "")
     .trim()
 
 type Pattern = { expression: RegExp; slots: { name: string; quoted: boolean }[]; size: number }
 type Known = { exact: Set<string>; patterns: Pattern[] }
 
 function knownSentences(template: string): Known {
-  const history = JSON.parse(readFileSync(new URL('./common-history.json', import.meta.url), 'utf8')) as { lines: string[] }
+  const history = JSON.parse(readFileSync(new URL("./common-history.json", import.meta.url), "utf8")) as { lines: string[] }
   const exact = new Set<string>()
   const patterns: Pattern[] = []
   for (const text of new Set([...splitRuleLines(template), ...history.lines].map(sentence))) {
     if (!text) continue
     exact.add(text)
-    const slots = [...text.matchAll(SLOT)].map((match) => ({ name: match[1], quoted: text[match.index - 1] === '`' && text[match.index + match[0].length] === '`' }))
+    const slots = [...text.matchAll(SLOT)].map((match) => ({ name: match[1], quoted: text[match.index - 1] === "`" && text[match.index + match[0].length] === "`" }))
     const parts = text.split(/\{\{[A-Z_]+\}\}/)
-    const size = parts.join('').trim().length
+    const size = parts.join("").trim().length
     // 칸만 있는 줄은 어떤 문장과도 맞아 비교에 쓰지 않는다
     if (slots.length === 0 || size === 0) continue
-    patterns.push({ expression: new RegExp(`^${parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('(.+?)')}$`), slots, size })
+    patterns.push({ expression: new RegExp(`^${parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("(.+?)")}$`), slots, size })
   }
   return { exact, patterns: patterns.sort((a, b) => b.size - a.size) }
 }
@@ -80,7 +80,7 @@ function knownSentences(template: string): Known {
 function quotedValue(value: string): string {
   const padded = /^` (.+) `$/.exec(value)
   if (padded) return padded[1]
-  return value.includes('`') && !value.startsWith('`') ? `\`${value}\`` : value
+  return value.includes("`") && !value.startsWith("`") ? `\`${value}\`` : value
 }
 
 // 틀의 문장이면 그 줄에 채워져 있던 값, 아니면 null 이다
@@ -98,7 +98,7 @@ function matchKnown(line: string, known: Known): Record<string, string> | null {
 export type Row = { no: number; text: string }
 export type MigrationPlan = {
   file: string
-  state: 'copy' | 'own' | 'absent'
+  state: "copy" | "own" | "absent"
   remove: Row[]
   // 지우는 줄 가운데 지난 틀에도 없는 문장. 저장소가 고쳤거나 추가한 것이다
   changed: Row[]
@@ -117,7 +117,7 @@ export type MigrationPlan = {
 function classify(copy: string, known: Known): { drop: Set<number>; items: TopItem[] } {
   const lines = splitRuleLines(copy)
   const items = topItems(copy)
-  const isKnown = (index: number) => lines[index].trim() === '' || matchKnown(lines[index], known) !== null
+  const isKnown = (index: number) => lines[index].trim() === "" || matchKnown(lines[index], known) !== null
   const drop = new Set<number>()
   const span = (head: number, end: number) => Array.from({ length: end - head }, (_, offset) => head + offset)
   const marks = ruleMarks(copy)
@@ -132,7 +132,7 @@ function classify(copy: string, known: Known): { drop: Set<number>; items: TopIt
   // 항목 밖의 줄. 제목과 주석은 한 줄씩, 나머지는 문단이나 코드 블록마다 본다. 여는 줄만 지워져 코드 블록이 깨지지 않게 하려는 것이다
   const inItem = (index: number) => items.some((item) => index >= item.head && index < item.end)
   for (let index = 0; index < lines.length;) {
-    if (inItem(index) || lines[index].trim() === '') {
+    if (inItem(index) || lines[index].trim() === "") {
       index++
       continue
     }
@@ -142,7 +142,7 @@ function classify(copy: string, known: Known): { drop: Set<number>; items: TopIt
     if (fence) {
       while (end < lines.length && !lines[end].trim().startsWith(fence)) end++
       end = Math.min(end + 1, lines.length)
-    } else if (!single) while (end < lines.length && lines[end].trim() !== '' && !inItem(end) && !/^(?:#{1,6}\s|<!--|\s*(?:```|~~~))/.test(lines[end])) end++
+    } else if (!single) while (end < lines.length && lines[end].trim() !== "" && !inItem(end) && !/^(?:#{1,6}\s|<!--|\s*(?:```|~~~))/.test(lines[end])) end++
     const rows = span(index, end)
     if (rows.every(isKnown)) for (const row of rows) drop.add(row)
     index = end
@@ -158,9 +158,9 @@ export function planMigration(repo: string, opts: { file?: string; template?: st
   const raw = readMaybe(file)
   if (opts.file && raw === null) throw new Error(`공통 지시서 파일이 없다: ${file}`)
   const state = commonState(raw)
-  const configured = readKeys(config, 'worker', ['common']).common
-  const base: MigrationPlan = { file, state, remove: [], changed: [], keep: [], values: {}, added: [], missing: [], blocked: [], warnings: [], text: '', own: '', fingerprint: '' }
-  if (state !== 'copy') {
+  const configured = readKeys(config, "worker", ["common"]).common
+  const base: MigrationPlan = { file, state, remove: [], changed: [], keep: [], values: {}, added: [], missing: [], blocked: [], warnings: [], text: "", own: "", fingerprint: "" }
+  if (state !== "copy") {
     const done = readCommonDocument(main, { file, template })
     return { ...base, text: done.text, missing: done.missing, blocked: done.errors, warnings: done.warnings }
   }
@@ -179,12 +179,12 @@ export function planMigration(repo: string, opts: { file?: string; template?: st
   // 칸만 있는 틀의 줄(서버 접속 규칙)은 바로 앞 틀 항목에 맞는 사본 항목의 다음 항목에서만 찾는다
   const templateItems = topItems(template)
   const at = templateItems.findIndex((item) => /^\{\{REMOTE_ACCESS_RULE\}\}$/.test(sentence(item.lines[0])))
-  const before = sentence(templateItems[at - 1]?.lines[0] ?? '')
+  const before = sentence(templateItems[at - 1]?.lines[0] ?? "")
   items.forEach((item, index) => {
     const next = items[index + 1]
     if (!before || sentence(item.lines[0]) !== before || !next || next.name !== null || next.lines.length > 1 || drop.has(next.head)) return
     const value = sentence(next.lines[0])
-    put('REMOTE_ACCESS_RULE', value)
+    put("REMOTE_ACCESS_RULE", value)
     // 설정에 다른 값이 있으면 사본의 문장을 남긴다. 같은 값은 앞선 적용이 중간에 끝나 이미 옮긴 것이다
     if (configured.remote_access === undefined || configured.remote_access === value) drop.add(next.head)
   })
@@ -200,19 +200,19 @@ export function planMigration(repo: string, opts: { file?: string; template?: st
     if (candidates.length !== 1) unset.push(name)
     else if (candidates[0] !== defaults[name]) values[name] = candidates[0]
   }
-  const same = (slot: string, a: string, b: string) => a === b || (slot === 'REPO' && real(a) === real(b))
-  for (const slot of ['REPO', 'BASE'] as const) {
+  const same = (slot: string, a: string, b: string) => a === b || (slot === "REPO" && real(a) === real(b))
+  for (const slot of ["REPO", "BASE"] as const) {
     for (const value of found.get(slot) ?? []) {
-      const mine = value.replace(/^`|`$/g, '')
+      const mine = value.replace(/^`|`$/g, "")
       const want = now[slot]
-      if (typeof want === 'string' && !same(slot, mine, want))
-        blocked.push(`사본의 ${slot === 'REPO' ? '저장소 경로' : '기준 브랜치'}(${mine})가 orch 가 읽은 값(${want})과 다르다. 맞는 쪽으로 고친다`)
+      if (typeof want === "string" && !same(slot, mine, want))
+        blocked.push(`사본의 ${slot === "REPO" ? "저장소 경로" : "기준 브랜치"}(${mine})가 orch 가 읽은 값(${want})과 다르다. 맞는 쪽으로 고친다`)
     }
   }
 
   // 이름 문제는 남는 줄만 본다. 줄 번호가 사본과 같도록 지운 줄은 빈 줄로 둔다
-  const rest = lines.map((line, index) => (drop.has(index) ? '' : line))
-  for (const { no, message } of nameIssues(rest.join('\n')).errors) blocked.push(`${no}줄: ${message}`)
+  const rest = lines.map((line, index) => (drop.has(index) ? "" : line))
+  for (const { no, message } of nameIssues(rest.join("\n")).errors) blocked.push(`${no}줄: ${message}`)
 
   // 아래에 남는 줄이 없는 틀의 제목은 이미 지웠다. 남는 줄이 있으면 그 제목을 되살린다
   const visible = outsideFences(lines)
@@ -220,7 +220,7 @@ export function planMigration(repo: string, opts: { file?: string; template?: st
   for (let index = lines.length - 1; index >= 0; index--) {
     const heading = /^(#{1,6})\s/.exec(visible[index])?.[1].length
     if (!heading) {
-      if (rest[index].trim() !== '') depth = 7
+      if (rest[index].trim() !== "") depth = 7
       continue
     }
     const below = withoutEmptyHeadings(lines.map((line, row) => (row === index ? line : rest[row])).slice(index))
@@ -232,10 +232,10 @@ export function planMigration(repo: string, opts: { file?: string; template?: st
   }
   const body = lines
     .filter((_, index) => !drop.has(index))
-    .filter((line, index, all) => line.trim() !== '' || (index > 0 && all[index - 1].trim() !== ''))
-    .join('\n')
+    .filter((line, index, all) => line.trim() !== "" || (index > 0 && all[index - 1].trim() !== ""))
+    .join("\n")
     .trim()
-  const own = body ? `\n${body}\n` : ''
+  const own = body ? `\n${body}\n` : ""
   const slots = slotValues(main, config, { ...configured, ...values })
   const merge = (over: Record<string, null> = {}) => compose({ template, own: `${ownMark()}\n${own}`, values: { ...slots, ...over }, repo: main })
   const composed = merge()
@@ -245,17 +245,17 @@ export function planMigration(repo: string, opts: { file?: string; template?: st
   for (const name of unset) {
     if (composed.missing.some((row) => row.name === name) || !used(name)) continue
     const candidates = [...(found.get(COMMON_VALUES[name]) ?? [])]
-    const why = candidates.length ? `사본에 후보가 여럿이다(${candidates.join(' / ')})` : '사본에서 값의 자리를 찾지 못했다'
+    const why = candidates.length ? `사본에 후보가 여럿이다(${candidates.join(" / ")})` : "사본에서 값의 자리를 찾지 못했다"
     blocked.push(`값 ${name}: ${why}. 기본값(${defaults[name]})을 쓰려면 그 글을, 아니면 이 저장소의 값을 orch config set worker.common.${name} "<값>" --repo ${shQuote(main)} 로 정한다`)
   }
   const row = (index: number): Row => ({ no: index + 1, text: lines[index] })
-  const pick = (test: (index: number) => boolean) => lines.flatMap((line, index) => (line.trim() !== '' && test(index) ? [row(index)] : []))
+  const pick = (test: (index: number) => boolean) => lines.flatMap((line, index) => (line.trim() !== "" && test(index) ? [row(index)] : []))
   const heads = new Set(items.map((item) => sentence(item.lines[0])))
   const fits = (name: string, head: string) => items.some((item) => item.name === name) || heads.has(sentence(head)) || lines.some((line) => sentence(line) === sentence(head))
   return {
     ...base,
     remove: pick((index) => drop.has(index)),
-    changed: pick((index) => drop.has(index) && matchKnown(lines[index], known) === null && !found.get('REMOTE_ACCESS_RULE')?.has(sentence(lines[index]))),
+    changed: pick((index) => drop.has(index) && matchKnown(lines[index], known) === null && !found.get("REMOTE_ACCESS_RULE")?.has(sentence(lines[index]))),
     keep: pick((index) => !drop.has(index)),
     values,
     added: templateItems
@@ -266,9 +266,9 @@ export function planMigration(repo: string, opts: { file?: string; template?: st
     warnings: composed.warnings,
     text: composed.text,
     own,
-    fingerprint: createHash('sha256')
-      .update(JSON.stringify([realpathSync(file), copy, readMaybe(pathOf('config', main)), template]))
-      .digest('hex')
+    fingerprint: createHash("sha256")
+      .update(JSON.stringify([realpathSync(file), copy, readMaybe(pathOf("config", main)), template]))
+      .digest("hex")
       .slice(0, 16),
   }
 }
@@ -277,8 +277,8 @@ export function planMigration(repo: string, opts: { file?: string; template?: st
 function matchedSlots(head: string, lines: string[]): boolean {
   const text = sentence(head)
   const parts = text.split(/\{\{[A-Z_]+\}\}/)
-  if (parts.length === 1 || parts.join('').trim() === '') return parts.length > 1
-  const expression = new RegExp(`^${parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.+?')}$`)
+  if (parts.length === 1 || parts.join("").trim() === "") return parts.length > 1
+  const expression = new RegExp(`^${parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".+?")}$`)
   return lines.some((line) => expression.test(sentence(line)))
 }
 
@@ -293,7 +293,7 @@ function writeConfig(file: string, values: CommonValues): void {
   if (before !== null) return atomicWrite(realpathSync(file), text)
   const temp = `${file}.${process.pid}.tmp`
   try {
-    writeFileSync(temp, text, { flag: 'wx' })
+    writeFileSync(temp, text, { flag: "wx" })
     renameSync(temp, file)
   } finally {
     rmSync(temp, { force: true })
@@ -307,18 +307,18 @@ export function applyMigration(repo: string, confirm: string, opts: { file?: str
   const main = mainCheckout(repo)
   const writes = opts.writes ?? { config: writeConfig, file: atomicWrite }
   const first = planMigration(main, opts)
-  if (first.state !== 'copy') return { plan: first, backup: null, stale: false }
+  if (first.state !== "copy") return { plan: first, backup: null, stale: false }
   const lockedFile = realpathSync(first.file)
-  const config = ensure('config', main)
+  const config = ensure("config", main)
   return withFileLock(config, () =>
     withFileLock(lockedFile, () => {
       const plan = planMigration(main, opts)
       if (plan.fingerprint !== confirm || realpathSync(plan.file) !== lockedFile) return { plan, backup: null, stale: true }
-      if (plan.state !== 'copy' || plan.blocked.length) return { plan, backup: null, stale: false }
-      const dir = join(ensure('state', main), 'common-rules')
+      if (plan.state !== "copy" || plan.blocked.length) return { plan, backup: null, stale: false }
+      const dir = join(ensure("state", main), "common-rules")
       mkdirSync(dir, { recursive: true })
-      const backup = join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}-spec-common.md`)
-      writeFileSync(backup, readFileSync(lockedFile), { flag: 'wx' })
+      const backup = join(dir, `${new Date().toISOString().replace(/[:.]/g, "-")}-spec-common.md`)
+      writeFileSync(backup, readFileSync(lockedFile), { flag: "wx" })
       if (Object.keys(plan.values).length) writes.config(config, plan.values)
       writes.file(lockedFile, `${ownMark(backup)}\n${plan.own}`)
       return { plan, backup, stale: false }
@@ -330,9 +330,9 @@ export function applyMigration(repo: string, confirm: string, opts: { file?: str
 
 function print(plan: MigrationPlan): void {
   const rows = (label: string, list: Row[]) => list.forEach(({ no, text }) => console.log(`${label} ${no}줄: ${text}`))
-  rows('MIGRATE-REMOVE', plan.remove)
-  rows('MIGRATE-CHANGED', plan.changed)
-  rows('MIGRATE-KEEP', plan.keep)
+  rows("MIGRATE-REMOVE", plan.remove)
+  rows("MIGRATE-CHANGED", plan.changed)
+  rows("MIGRATE-KEEP", plan.keep)
   for (const [name, value] of Object.entries(plan.values)) console.log(`MIGRATE-VALUE worker.common.${name} ${JSON.stringify(value)}`)
   for (const { text } of plan.added) console.log(`MIGRATE-NEW ${text}`)
   for (const { name } of plan.missing) console.log(`MIGRATE-MISSING ${name}`)
@@ -344,9 +344,9 @@ function print(plan: MigrationPlan): void {
 export function main(argv: string[]): number {
   let values
   try {
-    const options = { repo: { type: 'string' }, file: { type: 'string' }, apply: { type: 'boolean' }, confirm: { type: 'string' }, help: { type: 'boolean', short: 'h' } } as const
+    const options = { repo: { type: "string" }, file: { type: "string" }, apply: { type: "boolean" }, confirm: { type: "string" }, help: { type: "boolean", short: "h" } } as const
     values = parseArgs({ args: expandArgs(argv, options), options }).values
-    if (values.confirm !== undefined && !values.apply) throw new Error('--confirm 은 --apply 와 함께 쓴다')
+    if (values.confirm !== undefined && !values.apply) throw new Error("--confirm 은 --apply 와 함께 쓴다")
   } catch (e) {
     process.stderr.write(`${USAGE}\ncommon-migrate: ${(e as Error).message}\n`)
     return 2
@@ -356,30 +356,30 @@ export function main(argv: string[]): number {
     return 0
   }
   const repo = mainCheckout(resolve(values.repo ?? process.cwd()))
-  if (!requireMigrated(repo, 'common-migrate', null)) return 2
+  if (!requireMigrated(repo, "common-migrate", null)) return 2
   try {
     const file = values.file === undefined ? undefined : resolve(values.file)
     const opts = { file }
-    const result = values.apply ? applyMigration(repo, values.confirm ?? '', opts) : { plan: planMigration(repo, opts), backup: null, stale: false }
+    const result = values.apply ? applyMigration(repo, values.confirm ?? "", opts) : { plan: planMigration(repo, opts), backup: null, stale: false }
     const { plan, backup } = result
     const at = `--repo ${shQuote(repo)}`
     print(plan)
-    if (plan.state !== 'copy') {
-      console.log(`MIGRATE-UNCHANGED ${plan.file}: ${plan.state === 'own' ? '이미 정리했다' : '저장소 파일이 없어 정리할 사본이 없다'}`)
+    if (plan.state !== "copy") {
+      console.log(`MIGRATE-UNCHANGED ${plan.file}: ${plan.state === "own" ? "이미 정리했다" : "저장소 파일이 없어 정리할 사본이 없다"}`)
       return plan.blocked.length ? 1 : 0
     }
     if (backup) {
       console.log(`MIGRATE-APPLIED ${plan.file}`)
       console.log(`원본을 보관했다: ${backup}`)
-      console.log('되돌릴 때는 아래를 차례로 실행한 뒤 스킬을 이전 버전으로 내린다.')
+      console.log("되돌릴 때는 아래를 차례로 실행한 뒤 스킬을 이전 버전으로 내린다.")
       console.log(`  orch config unset worker.common ${at}`)
       console.log(`  cp ${shQuote(backup)} ${shQuote(plan.file)}`)
       return 0
     }
     console.log(`MIGRATE-FINGERPRINT ${plan.fingerprint}`)
     if (result.stale) console.log(`MIGRATE-STALE 지문이 없거나 맞지 않아 아무것도 쓰지 않았다. 위 새 미리보기를 확인한다`)
-    if (plan.blocked.length) console.log('위 MIGRATE-BLOCKED 를 풀어야 적용할 수 있다')
-    else console.log(`남길 줄을 확인했으면 적용한다: orch spec common-migrate ${at}${file ? ` --file ${shQuote(file)}` : ''} --apply --confirm ${plan.fingerprint}`)
+    if (plan.blocked.length) console.log("위 MIGRATE-BLOCKED 를 풀어야 적용할 수 있다")
+    else console.log(`남길 줄을 확인했으면 적용한다: orch spec common-migrate ${at}${file ? ` --file ${shQuote(file)}` : ""} --apply --confirm ${plan.fingerprint}`)
     console.log(`MIGRATE-PREVIEW ${plan.file}`)
     return result.stale || plan.blocked.length ? 1 : 0
   } catch (e) {

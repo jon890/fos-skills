@@ -12,16 +12,16 @@
 // 버전 이름이 다른 버전을 가리키는 링크이면 그 링크가 가리키는 폴더도 지킨다.
 // 설치 기록 파일을 읽지 못하거나 ps 가 실패하면 던진다. 쓰는 버전을 모르면 후보를 만들지 않는다.
 
-import { lstatSync, readdirSync } from 'node:fs'
-import { runText } from '../io.ts'
-import { pySplitLines, pyStrCompare } from '../kit/py.ts'
-import { exists, expanduser, isDir, isSymlink, loadJson, mtimeSeconds, osJoin, pyResolve, pyTime, splitWhitespace } from '../pylike.ts'
-import { entryId } from '../survey_system.ts'
-import { expandLogDirs, folderStats, groupByRealpath } from './session_survey.ts'
+import { lstatSync, readdirSync } from "node:fs"
+import { runText } from "../io.ts"
+import { pySplitLines, pyStrCompare } from "../kit/py.ts"
+import { exists, expanduser, isDir, isSymlink, loadJson, mtimeSeconds, osJoin, pyResolve, pyTime, splitWhitespace } from "../pylike.ts"
+import { entryId } from "../survey_system.ts"
+import { expandLogDirs, folderStats, groupByRealpath } from "./session_survey.ts"
 
-const PROFILE_PLUGINS = '~/Library/Application Support/orca/claude-profiles/*/home/plugins'
+const PROFILE_PLUGINS = "~/Library/Application Support/orca/claude-profiles/*/home/plugins"
 // 실패한 설치가 남긴 임시 폴더 이름의 표지
-export const TMP_MARK = '.tmp~'
+export const TMP_MARK = ".tmp~"
 // 최근에 바뀐 임시 폴더는 설치가 진행 중일 수 있어 후보에 넣지 않는다
 export const TMP_MIN_AGE_SEC = 3600
 const CACHE_KEY = /plugins\/cache\/([^/\s'"]+)\/([^/\s'"]+)\/([^/\s'"]+)/g
@@ -30,14 +30,14 @@ export type Env = Record<string, string | undefined>
 
 // 존재하는 `<plugins>` 폴더 목록(링크 포함, 중복 그대로)
 export function pluginRoots(environ: Env = process.env): string[] {
-  const patterns = ['~/.claude/plugins', PROFILE_PLUGINS]
-  if (environ.CLAUDE_CONFIG_DIR) patterns.splice(1, 0, osJoin(expanduser(environ.CLAUDE_CONFIG_DIR), 'plugins'))
+  const patterns = ["~/.claude/plugins", PROFILE_PLUGINS]
+  if (environ.CLAUDE_CONFIG_DIR) patterns.splice(1, 0, osJoin(expanduser(environ.CLAUDE_CONFIG_DIR), "plugins"))
   return expandLogDirs(patterns)
 }
 
 // 실제 경로 기준으로 합친 캐시 폴더. dir 은 실제 경로, links 는 같은 곳을 가리키는 다른 경로다
 export function pluginCaches(roots: string[]): { dir: string; links: string[] }[] {
-  const groups = groupByRealpath(roots.map((r) => osJoin(r, 'cache')).filter(isDir))
+  const groups = groupByRealpath(roots.map((r) => osJoin(r, "cache")).filter(isDir))
   return groups.map(({ dir, links }) => {
     const real = pyResolve(dir)
     return { dir: real, links: [dir, ...links].filter((p) => p !== real) }
@@ -48,20 +48,20 @@ export function pluginCaches(roots: string[]): { dir: string; links: string[] }[
 export function recordFiles(roots: string[]): string[] {
   const seen = new Set<string>()
   for (const root of roots) {
-    const file = osJoin(root, 'installed_plugins.json')
+    const file = osJoin(root, "installed_plugins.json")
     if (exists(file)) seen.add(pyResolve(file))
   }
   return [...seen].sort(pyStrCompare)
 }
 
-const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
 // 텍스트 안의 `plugins/cache/<마켓>/<플러그인>/<버전>` 을 `<마켓>/<플러그인>/<버전>` 키로 모은다.
 // prefixes 는 찾은 캐시의 실제 경로와 링크 경로다. 캐시가 `plugins/cache` 가 없는 경로로 연결돼 있어도 그 경로 아래를 잡는다
 export function cacheKeys(text: string, prefixes: string[] = []): string[] {
   const keys = [...text.matchAll(CACHE_KEY)].map((m) => `${m[1]}/${m[2]}/${m[3]}`)
   for (const prefix of prefixes) {
-    const re = new RegExp(`${escapeRe(prefix.replace(/\/+$/, ''))}/([^/\\s'"]+)/([^/\\s'"]+)/([^/\\s'"]+)`, 'g')
+    const re = new RegExp(`${escapeRe(prefix.replace(/\/+$/, ""))}/([^/\\s'"]+)/([^/\\s'"]+)/([^/\\s'"]+)`, "g")
     for (const m of text.matchAll(re)) keys.push(`${m[1]}/${m[2]}/${m[3]}`)
   }
   return [...new Set(keys)]
@@ -70,17 +70,17 @@ export function cacheKeys(text: string, prefixes: string[] = []): string[] {
 // 설치 기록 본문에서 가리키는 버전 키를 모은다. 형식이 아니면 던진다
 export function recordKeys(text: string, prefixes: string[] = []): Set<string> {
   const data = loadJson(text) as Record<string, unknown> | null
-  const plugins = data && typeof data === 'object' && !Array.isArray(data) ? data.plugins : undefined
-  if (!plugins || typeof plugins !== 'object' || Array.isArray(plugins)) throw new Error('installed_plugins.json 형식이 아니다(plugins 가 없다)')
+  const plugins = data && typeof data === "object" && !Array.isArray(data) ? data.plugins : undefined
+  if (!plugins || typeof plugins !== "object" || Array.isArray(plugins)) throw new Error("installed_plugins.json 형식이 아니다(plugins 가 없다)")
   const keys = new Set<string>()
   for (const [id, list] of Object.entries(plugins as Record<string, unknown>)) {
     if (!Array.isArray(list)) throw new Error(`installed_plugins.json 형식이 아니다(${id} 가 목록이 아니다)`)
-    const at = id.lastIndexOf('@')
+    const at = id.lastIndexOf("@")
     for (const rec of list) {
-      if (!rec || typeof rec !== 'object') continue
+      if (!rec || typeof rec !== "object") continue
       const { installPath, version } = rec as Record<string, unknown>
-      if (typeof installPath === 'string') for (const key of cacheKeys(installPath, prefixes)) keys.add(key)
-      if (at > 0 && typeof version === 'string' && version) keys.add(`${id.slice(at + 1)}/${id.slice(0, at)}/${version}`)
+      if (typeof installPath === "string") for (const key of cacheKeys(installPath, prefixes)) keys.add(key)
+      if (at > 0 && typeof version === "string" && version) keys.add(`${id.slice(at + 1)}/${id.slice(0, at)}/${version}`)
     }
   }
   return keys
@@ -116,7 +116,7 @@ export function runningKeys(psOutput: string, prefixes: string[] = []): Map<stri
 
 // 실행 중 프로세스의 명령줄을 읽는다. 실패하면 던진다
 export function readPs(): string {
-  const done = runText(['ps', '-axww', '-o', 'pid=,command='], { timeoutSec: 30 })
+  const done = runText(["ps", "-axww", "-o", "pid=,command="], { timeoutSec: 30 })
   if (done.failure || done.code !== 0) throw new Error(`ps 를 실행하지 못했다: ${done.failure ?? `종료 코드 ${done.code}`} ${done.stderr.trim()}`.trim())
   return done.stdout
 }
@@ -135,7 +135,7 @@ export function sessionStarts(psOutput: string, now: number): number[] {
   for (const line of pySplitLines(psOutput)) {
     const [pidText, etime, comm] = splitWhitespace(line, 2)
     if (!comm || !Number.isInteger(Number(pidText))) continue
-    if (comm.trim().split('/').at(-1) !== 'claude') continue
+    if (comm.trim().split("/").at(-1) !== "claude") continue
     const elapsed = parseEtime(etime)
     if (elapsed === null) throw new Error(`Claude 세션 ${pidText} 의 경과 시간을 읽지 못했다: ${etime}`)
     out.push(now - elapsed)
@@ -145,7 +145,7 @@ export function sessionStarts(psOutput: string, now: number): number[] {
 
 // 실행 중인 Claude 세션의 시작 시각을 읽는다. 실패하면 던진다
 export function readSessionStarts(now: number = pyTime()): number[] {
-  const done = runText(['ps', '-axww', '-o', 'pid=,etime=,comm='], { timeoutSec: 30 })
+  const done = runText(["ps", "-axww", "-o", "pid=,etime=,comm="], { timeoutSec: 30 })
   if (done.failure || done.code !== 0) throw new Error(`ps 로 Claude 세션을 읽지 못했다: ${done.failure ?? `종료 코드 ${done.code}`} ${done.stderr.trim()}`.trim())
   return sessionStarts(done.stdout, now)
 }
@@ -182,7 +182,7 @@ export function protectedPaths(caches: string[], keys: Iterable<string>): Set<st
   return out
 }
 
-export type Kind = 'version' | 'tmp' | 'link'
+export type Kind = "version" | "tmp" | "link"
 export type CacheEntry = {
   path: string
   cache: string
@@ -195,12 +195,12 @@ export type CacheEntry = {
 }
 
 // 이름이 폴더 이름 하나인가(`/`, `..`, 빈 이름이 아니다)
-export const plainName = (name: string): boolean => name !== '' && name !== '.' && name !== '..' && !name.includes('/') && !name.includes('\0')
+export const plainName = (name: string): boolean => name !== "" && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\0")
 
 const subdirs = (dir: string): string[] => {
   try {
     return readdirSync(dir)
-      .filter((n) => plainName(n) && !n.startsWith('.'))
+      .filter((n) => plainName(n) && !n.startsWith("."))
       .sort(pyStrCompare)
   } catch {
     return []
@@ -238,12 +238,12 @@ export function scanCache(cache: string): CacheEntry[] {
         const path = osJoin(pdir, name)
         const base = { path, cache, marketplace, plugin, name }
         if (isSymlink(path)) {
-          out.push({ ...base, kind: 'link', size_bytes: 0, newest_mtime: null })
+          out.push({ ...base, kind: "link", size_bytes: 0, newest_mtime: null })
           continue
         }
         if (!isDir(path)) continue
         const [size, latest] = sizeAndLatest(path)
-        out.push({ ...base, kind: name.includes(TMP_MARK) ? 'tmp' : 'version', size_bytes: size, newest_mtime: latest })
+        out.push({ ...base, kind: name.includes(TMP_MARK) ? "tmp" : "version", size_bytes: size, newest_mtime: latest })
       }
     }
   }
@@ -252,9 +252,9 @@ export function scanCache(cache: string): CacheEntry[] {
 
 // 정리 후보인가. 링크는 지워도 공간이 늘지 않아 넣지 않는다
 export function isCandidate(entry: CacheEntry, guarded: Set<string>, now: number = pyTime()): boolean {
-  if (entry.kind === 'link') return false
+  if (entry.kind === "link") return false
   if (guarded.has(pyResolve(entry.path))) return false
-  if (entry.kind === 'tmp' && recentTmp(entry.newest_mtime, now)) return false
+  if (entry.kind === "tmp" && recentTmp(entry.newest_mtime, now)) return false
   return true
 }
 

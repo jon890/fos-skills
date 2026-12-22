@@ -1,10 +1,10 @@
-import { parseIssueUrl, readClaims } from '../lib/distribution/claims.ts'
-import { readRecords, recordedAtOf } from '../lib/distribution/handoff-records.ts'
-import { launchHistory } from '../lib/launch/launch-history.ts'
-import { allLaunches } from '../lib/launch/launched.ts'
-import { readReadinessBoard } from '../lib/pr/merge-readiness.ts'
-import { loadMachinePolicy, loadRepoConfig, repoConfigPath } from '../lib/distribution/multi-mac-policy.ts'
-import { log } from './steps/shared.ts'
+import { parseIssueUrl, readClaims } from "../lib/distribution/claims.ts"
+import { readRecords, recordedAtOf } from "../lib/distribution/handoff-records.ts"
+import { launchHistory } from "../lib/launch/launch-history.ts"
+import { allLaunches } from "../lib/launch/launched.ts"
+import { readReadinessBoard } from "../lib/pr/merge-readiness.ts"
+import { loadMachinePolicy, loadRepoConfig, repoConfigPath } from "../lib/distribution/multi-mac-policy.ts"
+import { log } from "./steps/shared.ts"
 
 function localBranches(repo: string): (branch: string) => boolean {
   const config = loadRepoConfig(repoConfigPath(repo))
@@ -27,7 +27,7 @@ function localBranches(repo: string): (branch: string) => boolean {
   return (branch) => {
     // 인계는 이전 띄우기 기록보다 우선한다.
     const handoff = handoffs.get(branch)
-    if (handoff) return handoff.role === 'receive' && (handoff.state === 'claimed' || handoff.state === 'replied')
+    if (handoff) return handoff.role === "receive" && (handoff.state === "claimed" || handoff.state === "replied")
     if (launches.has(branch)) return true
     if (!self) return false
 

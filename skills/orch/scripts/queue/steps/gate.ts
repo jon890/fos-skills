@@ -3,30 +3,30 @@
 // 걸린 이유는 첫 이유에서 멈추지 않고 모두 모은다. 고친 뒤 다시 걸었을 때 다음 이유로 또 멈추는 일을 줄이려는 것이다.
 // PR 본문의 기능 완료 근거 블록은 판정에 쓰지 않는다. worker 가 적은 글이 아니라 이미 있는 사실만 본다(사용자 결정 2026-11-24).
 
-import { baseHead, fetchPrHead } from '../../lib/pr/conflicts.ts'
-import { conflicts } from '../../lib/git.ts'
-import { checkReadiness } from '../../lib/pr/merge-readiness.ts'
-import type { ConditionKind, PrTarget, ReadinessAsk, ReadOptions } from '../../lib/pr/merge-readiness.ts'
-import { requiredChecks } from './checks.ts'
-import type { Pr, StepContext } from './model.ts'
-import { Conflict, HeadChanged, Stop, WorkerFix } from './model.ts'
-import type { GateReason, StepState } from './model.ts'
-import { field } from './pr.ts'
-import type { GatePr } from './pr.ts'
-import { log, nap, out, stop } from './runtime.ts'
+import { baseHead, fetchPrHead } from "../../lib/pr/conflicts.ts"
+import { conflicts } from "../../lib/git.ts"
+import { checkReadiness } from "../../lib/pr/merge-readiness.ts"
+import type { ConditionKind, PrTarget, ReadinessAsk, ReadOptions } from "../../lib/pr/merge-readiness.ts"
+import { requiredChecks } from "./checks.ts"
+import type { Pr, StepContext } from "./model.ts"
+import { Conflict, HeadChanged, Stop, WorkerFix } from "./model.ts"
+import type { GateReason, StepState } from "./model.ts"
+import { field } from "./pr.ts"
+import type { GatePr } from "./pr.ts"
+import { log, nap, out, stop } from "./runtime.ts"
 
 // PR 하나의 값을 읽어 state.pr 과 필수 체크 목록을 채운다. 이미 MERGED 면 merged, OPEN 이 아니면 멈춘다
-export async function loadPr(stepContext: StepContext, state: StepState, n: string, snapshot?: GatePr): Promise<'open' | 'merged'> {
+export async function loadPr(stepContext: StepContext, state: StepState, n: string, snapshot?: GatePr): Promise<"open" | "merged"> {
   const o = state.o
   const p: Pr = (state.pr = {
     n,
-    ph: '',
-    branch: '',
+    ph: "",
+    branch: "",
     cross: false,
-    apiHost: '',
-    owner: '',
-    repo: '',
-    base: '',
+    apiHost: "",
+    owner: "",
+    repo: "",
+    base: "",
     beforeHead: null,
     judgments: 0,
     judgedBase: null,
@@ -37,46 +37,46 @@ export async function loadPr(stepContext: StepContext, state: StepState, n: stri
     title: null,
     author: null,
     draft: false,
-    url: '',
+    url: "",
   })
 
-  const st = snapshot?.state ?? (await field(stepContext, state, n, 'state', '.state'))
-  if (st === 'MERGED') {
+  const st = snapshot?.state ?? (await field(stepContext, state, n, "state", ".state"))
+  if (st === "MERGED") {
     log(`${n} 이미 MERGED`)
-    state.sweepBase = state.sweepBase || (await field(stepContext, state, n, 'baseRefName', '.baseRefName'))
-    return 'merged'
+    state.sweepBase = state.sweepBase || (await field(stepContext, state, n, "baseRefName", ".baseRefName"))
+    return "merged"
   }
-  if (st !== 'OPEN') stop(`${n} state=${st || '조회 실패'}`)
+  if (st !== "OPEN") stop(`${n} state=${st || "조회 실패"}`)
 
   // 검사 대상 HEAD 를 체크를 보기 전에 고정한다
-  p.ph = snapshot?.headRefOid ?? (await field(stepContext, state, n, 'headRefOid', '.headRefOid'))
-  p.branch = snapshot?.headRefName ?? (await field(stepContext, state, n, 'headRefName', '.headRefName'))
-  const cross = await field(stepContext, state, n, 'isCrossRepository', '.isCrossRepository')
+  p.ph = snapshot?.headRefOid ?? (await field(stepContext, state, n, "headRefOid", ".headRefOid"))
+  p.branch = snapshot?.headRefName ?? (await field(stepContext, state, n, "headRefName", ".headRefName"))
+  const cross = await field(stepContext, state, n, "isCrossRepository", ".isCrossRepository")
   if (!p.ph) stop(`${n} headRefOid 조회 실패`)
   if (!p.branch) stop(`${n} headRefName 조회 실패`)
-  if (cross !== 'true' && cross !== 'false') stop(`${n} isCrossRepository 조회 실패`)
-  p.cross = cross === 'true'
+  if (cross !== "true" && cross !== "false") stop(`${n} isCrossRepository 조회 실패`)
+  p.cross = cross === "true"
 
   // https://<호스트>/<owner>/<repo>/pull/<번호>. `://` 가 없으면 호스트가 비어 조회 실패다
-  const url = await field(stepContext, state, n, 'url', '.url')
-  const scheme = url.indexOf('://')
-  const [host, owner, repo] = (scheme >= 0 ? url.slice(scheme + 3) : '').split('/')
-  p.apiHost = host ?? ''
-  p.owner = owner ?? ''
-  p.repo = repo ?? ''
+  const url = await field(stepContext, state, n, "url", ".url")
+  const scheme = url.indexOf("://")
+  const [host, owner, repo] = (scheme >= 0 ? url.slice(scheme + 3) : "").split("/")
+  p.apiHost = host ?? ""
+  p.owner = owner ?? ""
+  p.repo = repo ?? ""
   if (!(p.owner && p.repo && p.apiHost)) stop(`${n} url 조회 실패`)
   p.url = url
   // 이벤트 입력의 pr 을 채운다. 조회하지 못했으면 핸들러에 틀린 값을 넘기지 않도록 멈춘다
-  const info = await field(stepContext, state, n, 'title,author,isDraft', '{title, author: .author.login, isDraft} | tojson')
+  const info = await field(stepContext, state, n, "title,author,isDraft", "{title, author: .author.login, isDraft} | tojson")
   try {
     const parsed = JSON.parse(info) as { title: unknown; author: unknown; isDraft: unknown }
-    p.title = typeof parsed.title === 'string' ? parsed.title : null
-    p.author = typeof parsed.author === 'string' ? parsed.author : null
+    p.title = typeof parsed.title === "string" ? parsed.title : null
+    p.author = typeof parsed.author === "string" ? parsed.author : null
     p.draft = parsed.isDraft === true
   } catch {
     stop(`${n} title, author, isDraft 조회 실패`)
   }
-  p.base = snapshot?.baseRefName ?? (await field(stepContext, state, n, 'baseRefName', '.baseRefName'))
+  p.base = snapshot?.baseRefName ?? (await field(stepContext, state, n, "baseRefName", ".baseRefName"))
   if (!p.base) stop(`${n} baseRefName 조회 실패`)
   state.sweepBase = p.base
 
@@ -85,7 +85,7 @@ export async function loadPr(stepContext: StepContext, state: StepState, n: stri
     if (req.includes(name)) stop(`${n} --allow-fail 의 ${name} 는 필수 체크다. 필수 체크의 실패는 허용할 수 없다`)
   }
   state.requiredChecks = req
-  return 'open'
+  return "open"
 }
 
 // 머지 전 검사와 머지 큐의 판단 대상
@@ -110,11 +110,11 @@ export function readOptions(stepContext: StepContext, state: StepState): ReadOpt
 }
 
 // 머지 전 조건을 묻는다. 어느 값을 읽다 HEAD 가 바뀌었든 head 이유는 머지 큐가 다시 시도하는 HeadChanged 로 던진다
-export async function askReadiness(stepContext: StepContext, state: StepState, ask: Omit<ReadinessAsk, 'scope'>) {
+export async function askReadiness(stepContext: StepContext, state: StepState, ask: Omit<ReadinessAsk, "scope">) {
   const n = state.p.n
   const declinedBot = state.o.declinedBot.filter((decision) => decision.pr === n)
-  const readiness = await checkReadiness(readinessTarget(state), { scope: 'full', declinedBot, reviewCapAck: state.o.reviewCapAck, ...ask }, readOptions(stepContext, state))
-  const head = readiness.reasons.find((r) => r.kind === 'head')
+  const readiness = await checkReadiness(readinessTarget(state), { scope: "full", declinedBot, reviewCapAck: state.o.reviewCapAck, ...ask }, readOptions(stepContext, state))
+  const head = readiness.reasons.find((r) => r.kind === "head")
   if (head) throw new HeadChanged(`${n} ${head.text}`)
   return readiness
 }
@@ -122,8 +122,8 @@ export async function askReadiness(stepContext: StepContext, state: StepState, a
 // 머지 전 조건에 걸린 이유를 모두 모은다. summary 는 로그에 남길 `fails=0 threads=0 mergeable=MERGEABLE` 꼴이다.
 // notes 는 막지 않고 보이기만 하는 `통합 테스트 생략 <모듈>: <이유>` 줄이다
 // 지금 HEAD 를 기준으로 본다. 조회 실패는 lookup 이유로 모으고, 검사하는 사이 HEAD 가 바뀌면 HeadChanged 를 던진다
-export function gateReasons(stepContext: StepContext, state: StepState, checks: 'none' | 'all') {
-  const skip: ConditionKind[] = checks === 'none' ? ['ci'] : []
+export function gateReasons(stepContext: StepContext, state: StepState, checks: "none" | "all") {
+  const skip: ConditionKind[] = checks === "none" ? ["ci"] : []
   return askReadiness(stepContext, state, { skip })
 }
 
@@ -132,22 +132,22 @@ export function gateConflict(state: StepState): GateReason {
   const p = state.p
   const reason = `기준 브랜치 ${p.base} 와 충돌한다`
   const base = baseHead(state.repoDir, p.base)
-  if (!base.ok) return { kind: 'conflict', stage: 'ready', text: `${reason}. 충돌 파일을 읽지 못했다: ${base.error}` }
+  if (!base.ok) return { kind: "conflict", stage: "ready", text: `${reason}. 충돌 파일을 읽지 못했다: ${base.error}` }
   const head = fetchPrHead(state.repoDir, { number: Number(p.n), headRefName: p.branch, headRefOid: p.ph, isCrossRepository: p.cross })
-  if (!head.ok) return { kind: 'conflict', stage: 'ready', text: `${reason}. 충돌 파일을 읽지 못했다: ${head.error}` }
+  if (!head.ok) return { kind: "conflict", stage: "ready", text: `${reason}. 충돌 파일을 읽지 못했다: ${head.error}` }
   const found = conflicts(state.repoDir, base.sha, p.ph)
-  const detail = !found.ok ? `충돌 파일을 읽지 못했다: ${found.error}` : found.files.length > 0 ? `충돌 파일: ${found.files.join(', ')}` : '현재 기준 브랜치에서 충돌 파일을 찾지 못했다'
-  return { kind: 'conflict', stage: 'ready', text: `${reason}. ${detail}` }
+  const detail = !found.ok ? `충돌 파일을 읽지 못했다: ${found.error}` : found.files.length > 0 ? `충돌 파일: ${found.files.join(", ")}` : "현재 기준 브랜치에서 충돌 파일을 찾지 못했다"
+  return { kind: "conflict", stage: "ready", text: `${reason}. ${detail}` }
 }
 
 // 큐 차례 시작과 실제 머지 직전에 Draft 인지 확인한다
 export async function refuseMergeHold(stepContext: StepContext, state: StepState, { refreshDraft = false } = {}): Promise<void> {
   if (refreshDraft) {
-    const draft = await field(stepContext, state, state.p.n, 'isDraft', '.isDraft')
-    if (draft !== 'true' && draft !== 'false') stop(`${state.p.n} isDraft 조회 실패`)
-    state.p.draft = draft === 'true'
+    const draft = await field(stepContext, state, state.p.n, "isDraft", ".isDraft")
+    if (draft !== "true" && draft !== "false") stop(`${state.p.n} isDraft 조회 실패`)
+    state.p.draft = draft === "true"
   }
-  const readiness = await askReadiness(stepContext, state, { only: ['draft'] })
+  const readiness = await askReadiness(stepContext, state, { only: ["draft"] })
   if (readiness.reasons.length > 0) holdWith(state, readiness.reasons)
 }
 
@@ -157,15 +157,15 @@ export async function refuseMergeHold(stepContext: StepContext, state: StepState
 // 리뷰 판정 대기와 보류는 일반 보류다. 리뷰 봇 재실행과 worker 수정 중 어느 쪽이 필요한지 알 수 없어 자동 알림을 보내지 않는다
 export function holdWith(state: StepState, reasons: GateReason[]): never {
   const n = state.p.n
-  for (const r of reasons) if (r.kind === 'draft') out(`GATE-HOLD ${r.text}`)
-  const joined = reasons.map((r) => r.text).join('; ')
-  if (reasons.some((r) => r.kind === 'conflict')) throw new Conflict(`${n} ${joined}`)
-  if (reasons.some((r) => r.kind === 'threads' || r.kind === 'evidence' || r.kind === 'migration' || r.kind === 'private' || r.kind === 'plan')) {
+  for (const r of reasons) if (r.kind === "draft") out(`GATE-HOLD ${r.text}`)
+  const joined = reasons.map((r) => r.text).join("; ")
+  if (reasons.some((r) => r.kind === "conflict")) throw new Conflict(`${n} ${joined}`)
+  if (reasons.some((r) => r.kind === "threads" || r.kind === "evidence" || r.kind === "migration" || r.kind === "private" || r.kind === "plan")) {
     // 스레드는 worker 가 고치는 동안 다른 PR 을 먼저 처리하고 정리 전에 한 번 다시 본다
     throw new WorkerFix(
       `${n} ${joined}`,
       joined,
-      reasons.some((r) => r.kind === 'threads'),
+      reasons.some((r) => r.kind === "threads"),
     )
   }
   throw new Stop(`${n} ${joined}`)

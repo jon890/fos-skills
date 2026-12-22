@@ -4,12 +4,12 @@
 export type Literal = { value: string; start: number; end: number }
 
 // `/` 앞에 이 글자나 낱말이 오면 나눗셈이 아니라 정규식 리터럴의 시작이다. test-select.ts 의 extractRefs 와 같은 기준이다
-const REGEX_AFTER_CHAR = new Set('(,=:[!&|?{};+-*%<>~^')
+const REGEX_AFTER_CHAR = new Set("(,=:[!&|?{};+-*%<>~^")
 const REGEX_AFTER_WORD = /(?:^|[^\w$])(?:return|typeof|case|in|of|void|yield|await|delete|throw|new|else|do)$/
 
 // 위치 i 의 `/` 가 정규식 리터럴을 여는지. prev 는 주석과 공백이 아닌 앞 글자다(문자열 뒤면 따옴표, 맨 앞이면 빈 글자)
 function opensRegex(source: string, i: number, prev: string): boolean {
-  if (prev === '' || REGEX_AFTER_CHAR.has(prev)) return true
+  if (prev === "" || REGEX_AFTER_CHAR.has(prev)) return true
   return /[\w$]/.test(prev) && REGEX_AFTER_WORD.test(source.slice(Math.max(0, i - 12), i).trimEnd())
 }
 
@@ -18,12 +18,12 @@ function opensRegex(source: string, i: number, prev: string): boolean {
 function skipRegex(source: string, i: number): number {
   let j = i + 1
   let inClass = false
-  while (j < source.length && source[j] !== '\n') {
+  while (j < source.length && source[j] !== "\n") {
     const c = source[j]
-    if (c === '\\') j++
-    else if (c === '[') inClass = true
-    else if (c === ']') inClass = false
-    else if (c === '/' && !inClass) {
+    if (c === "\\") j++
+    else if (c === "[") inClass = true
+    else if (c === "]") inClass = false
+    else if (c === "/" && !inClass) {
       j++
       while (j < source.length && /[a-z]/.test(source[j])) j++
       return j
@@ -40,15 +40,15 @@ export function scanLiterals(source: string): Literal[] {
   const templates: number[] = []
   let i = 0
   // 주석과 공백이 아닌 마지막 글자. 정규식과 나눗셈을 가린다
-  let prev = ''
+  let prev = ""
   const template = (from: number): number => {
     // from 은 템플릿 본문의 첫 글자. 끝 백틱 다음이나 `${` 다음 위치를 낸다
     let j = from
     while (j < source.length) {
       const c = source[j]
-      if (c === '\\') j += 2
-      else if (c === '`') return j + 1
-      else if (c === '$' && source[j + 1] === '{') {
+      if (c === "\\") j += 2
+      else if (c === "`") return j + 1
+      else if (c === "$" && source[j + 1] === "{") {
         templates.push(0)
         return j + 2
       } else j++
@@ -57,40 +57,40 @@ export function scanLiterals(source: string): Literal[] {
   }
   while (i < source.length) {
     const c = source[i]
-    if (c === '/' && source[i + 1] === '/') {
-      const nl = source.indexOf('\n', i)
+    if (c === "/" && source[i + 1] === "/") {
+      const nl = source.indexOf("\n", i)
       i = nl < 0 ? source.length : nl
-    } else if (c === '/' && source[i + 1] === '*') {
-      const close = source.indexOf('*/', i + 2)
+    } else if (c === "/" && source[i + 1] === "*") {
+      const close = source.indexOf("*/", i + 2)
       i = close < 0 ? source.length : close + 2
-    } else if (c === '/' && opensRegex(source, i, prev)) {
+    } else if (c === "/" && opensRegex(source, i, prev)) {
       i = skipRegex(source, i)
-      prev = '/'
+      prev = "/"
     } else if (c === "'" || c === '"') {
       let j = i + 1
-      while (j < source.length && source[j] !== c && source[j] !== '\n') j += source[j] === '\\' ? 2 : 1
+      while (j < source.length && source[j] !== c && source[j] !== "\n") j += source[j] === "\\" ? 2 : 1
       out.push({ value: source.slice(i + 1, j), start: i, end: j + 1 })
       i = j + 1
       prev = c
-    } else if (c === '`') {
+    } else if (c === "`") {
       const before = templates.length
       const next = template(i + 1)
       if (templates.length === before) {
         out.push({ value: source.slice(i + 1, next - 1), start: i, end: next })
-        prev = '`'
-      } else prev = '{'
+        prev = "`"
+      } else prev = "{"
       i = next
-    } else if (templates.length > 0 && c === '{') {
+    } else if (templates.length > 0 && c === "{") {
       templates[templates.length - 1]++
       prev = c
       i++
-    } else if (templates.length > 0 && c === '}') {
+    } else if (templates.length > 0 && c === "}") {
       if (templates[templates.length - 1] === 0) {
         templates.pop()
         const before = templates.length
         i = template(i + 1)
         // 템플릿이 끝났으면 값 뒤, 다음 `${` 로 들어갔으면 식의 처음이다
-        prev = templates.length > before ? '{' : '`'
+        prev = templates.length > before ? "{" : "`"
       } else {
         templates[templates.length - 1]--
         prev = c

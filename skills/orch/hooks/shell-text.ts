@@ -17,8 +17,8 @@
 //                    command 가 문자열이 아니면 빈 문자열이다. hook 은 null 이면 통과시킨다. 테스트는 text 로 입력을 넘긴다
 //     directRun      hook 파일을 node 로 바로 띄웠는가. 테스트가 import 할 때는 false 라 main 을 부르지 않는다
 
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { existsSync, readFileSync, realpathSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 
 // `<<<` here-string, `$((1<<2))` 같은 시프트는 heredoc 이 아니다
 const HEREDOC = /(?<![<\w])<<(?!<)-?\s*(['"]?)([A-Za-z_]\w*)\1/
@@ -37,7 +37,7 @@ export type Piece = { join: string | null; start: number; end: number }
 export function stripHeredocs(command: string): string {
   const out: string[] = []
   let end: string | null = null
-  for (const line of command.replaceAll('\\\n', ' ').split('\n')) {
+  for (const line of command.replaceAll("\\\n", " ").split("\n")) {
     if (end !== null) {
       if (line.trim() === end) end = null
       continue
@@ -46,21 +46,21 @@ export function stripHeredocs(command: string): string {
     const m = HEREDOC.exec(line)
     if (m) end = m[2]
   }
-  return out.join('\n')
+  return out.join("\n")
 }
 
 export function stripRedirects(text: string): string {
-  return text.replace(REDIRECTION, (found) => (/^['"\\]/.test(found) ? found : ' '.repeat(found.length)))
+  return text.replace(REDIRECTION, (found) => (/^['"\\]/.test(found) ? found : " ".repeat(found.length)))
 }
 
 export function mask(text: string): string {
-  const blank = (s: string) => s[0] + '_'.repeat(s.length - 2) + s[s.length - 1]
-  const spaces = (s: string) => ' '.repeat(s.length)
+  const blank = (s: string) => s[0] + "_".repeat(s.length - 2) + s[s.length - 1]
+  const spaces = (s: string) => " ".repeat(s.length)
   let masked = text.replace(QUOTED, blank)
   masked = masked.replace(COMMENT, spaces)
   masked = masked.replace(REDIRECT, spaces)
   // 연산자 뒤 줄바꿈은 같은 길이의 공백으로 바꿔 한 명령으로 잇는다
-  return masked.replace(CONTINUED, (all: string, op: string) => op + ' '.repeat(all.length - op.length))
+  return masked.replace(CONTINUED, (all: string, op: string) => op + " ".repeat(all.length - op.length))
 }
 
 export function pieces(masked: string): Piece[] {
@@ -76,18 +76,18 @@ export function pieces(masked: string): Piece[] {
   return out
 }
 
-const PREFIXES = new Set(['(', ')', '{', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', '!', 'time', 'env', 'command', 'exec'])
+const PREFIXES = new Set(["(", ")", "{", "if", "then", "elif", "else", "while", "until", "do", "!", "time", "env", "command", "exec"])
 
 // 감싸는 명령의 옵션 가운데 다음 낱말을 값으로 받는 것. 값을 실행 명령으로 읽지 않게 함께 뺀다
 const PREFIX_VALUE_FLAGS: Record<string, readonly string[]> = {
-  env: ['-u', '--unset', '-C', '--chdir', '-S', '--split-string'],
-  exec: ['-a'],
+  env: ["-u", "--unset", "-C", "--chdir", "-S", "--split-string"],
+  exec: ["-a"],
 }
 
 export function commandCall(piece: string): { words: string[]; chdirs: string[] } {
   const chdirs: string[] = []
   const words = (piece.match(/[()]|(?:[^\s()"'\\]|\\.|"(?:\\.|[^"\\])*"|'[^']*')+/g) ?? []).map((word) =>
-    word.replace(/'([^']*)'|"((?:\\.|[^"\\])*)"/g, (_, single, double) => single ?? double).replace(/\\(.)/g, '$1'),
+    word.replace(/'([^']*)'|"((?:\\.|[^"\\])*)"/g, (_, single, double) => single ?? double).replace(/\\(.)/g, "$1"),
   )
   while (words.length) {
     if (/^[A-Za-z_]\w*=/.test(words[0])) {
@@ -95,12 +95,12 @@ export function commandCall(piece: string): { words: string[]; chdirs: string[] 
       continue
     }
     if (!PREFIXES.has(words[0])) break
-    const prefix = words.shift() ?? ''
+    const prefix = words.shift() ?? ""
     const valued = PREFIX_VALUE_FLAGS[prefix] ?? []
-    while (words[0]?.startsWith('-')) {
+    while (words[0]?.startsWith("-")) {
       const [flag, value] = words.splice(0, valued.includes(words[0]) ? 2 : 1)
-      if (prefix !== 'env') continue
-      const chdir = flag === '-C' || flag === '--chdir' ? value : /^(?:--chdir=|-C)(.+)$/.exec(flag)?.[1]
+      if (prefix !== "env") continue
+      const chdir = flag === "-C" || flag === "--chdir" ? value : /^(?:--chdir=|-C)(.+)$/.exec(flag)?.[1]
       if (chdir) chdirs.push(chdir)
     }
   }
@@ -130,16 +130,16 @@ export function directRun(meta: { main?: boolean; url: string }): boolean {
 export function hookInvocation(text?: string): { command: string; cwd: string } | null {
   let data: unknown
   try {
-    data = JSON.parse(text ?? readFileSync(0, 'utf8'))
+    data = JSON.parse(text ?? readFileSync(0, "utf8"))
   } catch {
     return null
   }
-  if (typeof data !== 'object' || data === null) return null
+  if (typeof data !== "object" || data === null) return null
   const hook = data as { cwd?: unknown; tool_name?: unknown; tool_input?: { command?: unknown } | null }
-  if (hook.tool_name !== 'Bash') return null
+  if (hook.tool_name !== "Bash") return null
   const command = hook.tool_input?.command
   return {
-    command: typeof command === 'string' ? command : '',
-    cwd: typeof hook.cwd === 'string' ? hook.cwd : process.cwd(),
+    command: typeof command === "string" ? command : "",
+    cwd: typeof hook.cwd === "string" ? hook.cwd : process.cwd(),
   }
 }

@@ -2,13 +2,13 @@
 // rollout 마다 until 앞 마지막 누적값(total_token_usage)을 더한다. 입력은 캐시 읽기를 뺀 값으로 맞추고 캐시 쓰기는 0 이다.
 // 홈은 CODEX_HOME, ~/.codex, Orca Codex 계정의 home 이다. 이 홈들의 sessions 가 같은 실제 폴더를 가리킬 수 있어
 // rollout 은 실제 경로로 한 번만 센다(smart-routing 스펙 DECISION39. 고치기 전에는 홈 수만큼 같은 파일을 더했다).
-import { readdirSync, realpathSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
-import type { TokenReader, Tokens, Window } from '../../core/token-reader.ts'
-import { readSessionFile, type SessionFileReader } from './session-files.ts'
+import { readdirSync, realpathSync } from "node:fs"
+import { homedir } from "node:os"
+import { join, resolve } from "node:path"
+import type { TokenReader, Tokens, Window } from "../../core/token-reader.ts"
+import { readSessionFile, type SessionFileReader } from "./session-files.ts"
 
-const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
+const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0)
 const names = (dir: string): string[] => {
   try {
     return readdirSync(dir)
@@ -18,14 +18,14 @@ const names = (dir: string): string[] => {
 }
 
 export function codexHomes(): string[] {
-  const homes = [process.env.CODEX_HOME, join(homedir(), '.codex')]
-  const accounts = process.env.ORCA_CODEX_ACCOUNTS || join(homedir(), 'Library/Application Support/Orca/codex-accounts')
-  for (const id of names(accounts)) homes.push(join(accounts, id, 'home'))
+  const homes = [process.env.CODEX_HOME, join(homedir(), ".codex")]
+  const accounts = process.env.ORCA_CODEX_ACCOUNTS || join(homedir(), "Library/Application Support/Orca/codex-accounts")
+  for (const id of names(accounts)) homes.push(join(accounts, id, "home"))
   return [...new Set(homes.filter((h): h is string => !!h))]
 }
 
 function parseRollout(text: string) {
-  const lines = text.split('\n')
+  const lines = text.split("\n")
   let meta: any
   try {
     meta = JSON.parse(lines[0])
@@ -34,7 +34,7 @@ function parseRollout(text: string) {
   }
   const cwd = meta?.payload?.cwd
   const start = Date.parse(meta?.payload?.timestamp ?? meta?.timestamp)
-  if (meta?.type !== 'session_meta' || typeof cwd !== 'string' || !Number.isFinite(start)) return null
+  if (meta?.type !== "session_meta" || typeof cwd !== "string" || !Number.isFinite(start)) return null
   const turns: Array<{ at: number; tokens: Tokens }> = []
   for (const line of lines) {
     if (!line.includes('"total_token_usage"')) continue
@@ -59,12 +59,12 @@ export function codexTokens(w: Window, readFile: SessionFileReader = readSession
   // 날짜 폴더 기준이 UTC 인지 로컬인지 알 수 없어 하루 앞뒤도 본다.
   const days = new Set<string>()
   for (let t = w.from - 86400_000; t <= Math.min(w.until, Date.now()) + 86400_000; t += 86400_000) {
-    days.add(new Date(t).toISOString().slice(0, 10).split('-').join('/'))
+    days.add(new Date(t).toISOString().slice(0, 10).split("-").join("/"))
   }
   for (const home of codexHomes())
     for (const day of days) {
-      const dir = join(home, 'sessions', day)
-      for (const file of names(dir).filter((n) => n.startsWith('rollout-') && n.endsWith('.jsonl'))) {
+      const dir = join(home, "sessions", day)
+      for (const file of names(dir).filter((n) => n.startsWith("rollout-") && n.endsWith(".jsonl"))) {
         let real: string
         try {
           real = realpathSync(join(dir, file))

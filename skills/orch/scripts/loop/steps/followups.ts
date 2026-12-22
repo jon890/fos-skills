@@ -4,18 +4,18 @@
 //     로그: 배포를 새로 확인한 PR 은 `FOLLOWUP-DEPLOYED #a #b`, 알린 PR 은 `FOLLOWUP-READY #a #b`, 보내지 못하면 `NOTICE-FAIL FOLLOWUP-READY <이유>`.
 //     읽기·쓰기나 보내기에 실패하면 errors 의 followups 에 이유를 둔다. 다음 틱이 다시 한다
 
-import { loadConfig } from '../../lib/config.ts'
-import { rawSection } from '../../core/config-zone.ts'
-import { followupTick } from '../../lib/advance/followups.ts'
-import type { DeploySettings } from '../../lib/advance/followups.ts'
-import { notifyRun } from '../../lib/coordinator/run-notice.ts'
-import type { StepContext, StepResult, StepState } from './context.ts'
-import { log, oneLine } from './shared.ts'
+import { loadConfig } from "../../lib/config.ts"
+import { rawSection } from "../../core/config-zone.ts"
+import { followupTick } from "../../lib/advance/followups.ts"
+import type { DeploySettings } from "../../lib/advance/followups.ts"
+import { notifyRun } from "../../lib/coordinator/run-notice.ts"
+import type { StepContext, StepResult, StepState } from "./context.ts"
+import { log, oneLine } from "./shared.ts"
 
 function deploySettings(repo: string): DeploySettings | null {
-  const finish = rawSection(loadConfig(repo), 'finish')
-  const workflow = typeof finish.deploy_workflow === 'string' ? finish.deploy_workflow : ''
-  const branch = typeof finish.deploy_branch === 'string' ? finish.deploy_branch : ''
+  const finish = rawSection(loadConfig(repo), "finish")
+  const workflow = typeof finish.deploy_workflow === "string" ? finish.deploy_workflow : ""
+  const branch = typeof finish.deploy_branch === "string" ? finish.deploy_branch : ""
   return workflow && branch ? { workflow, branch } : null
 }
 
@@ -26,16 +26,16 @@ export async function notifyFollowups(ctx: StepContext, _state: StepState): Prom
       deploy: deploySettings(ctx.repo),
       run: ctx.primary,
       notify: (run, text) => {
-        const sent = notifyRun(run, 'FOLLOWUP-READY', text, null, { repo: ctx.repo, subject: `FOLLOWUP-READY 배포 뒤 할 일` })
+        const sent = notifyRun(run, "FOLLOWUP-READY", text, null, { repo: ctx.repo, subject: `FOLLOWUP-READY 배포 뒤 할 일` })
         return sent.ok ? { ok: true } : sent
       },
     })
-    if (got.deployed.length > 0) log(`FOLLOWUP-DEPLOYED ${got.deployed.map((pr) => `#${pr}`).join(' ')}`)
-    if (got.notified.length > 0) log(`FOLLOWUP-READY ${got.notified.map((pr) => `#${pr}`).join(' ')}`)
+    if (got.deployed.length > 0) log(`FOLLOWUP-DEPLOYED ${got.deployed.map((pr) => `#${pr}`).join(" ")}`)
+    if (got.notified.length > 0) log(`FOLLOWUP-READY ${got.notified.map((pr) => `#${pr}`).join(" ")}`)
     if (got.error) {
       log(`NOTICE-FAIL FOLLOWUP-READY ${oneLine(got.error)}`)
       errors.followups = oneLine(got.error)
-    } else if (typeof ctx.previous?.followups === 'string') {
+    } else if (typeof ctx.previous?.followups === "string") {
       errors.followups = null
     }
   } catch (e) {

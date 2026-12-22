@@ -1,6 +1,6 @@
 // 공통 지시서의 항목과 이름 표시를 읽는 규칙, 이름 표, 조건부 규칙. 합치기(common-document.ts), 정리, lint 가 함께 쓴다.
-import { ConfigError, loadConfig } from '../config.ts'
-import { integrationRules } from '../../core/integration-evidence.ts'
+import { ConfigError, loadConfig } from "../config.ts"
+import { integrationRules } from "../../core/integration-evidence.ts"
 
 const RULE_MARK = /<!--\s*orch-rule:\s*([A-Za-z0-9_-]+)([^>]*?)-->/g
 const FENCE = /^\s*(```|~~~)/
@@ -12,9 +12,9 @@ export function outsideFences(lines: string[]): string[] {
     if (m) {
       if (fence === null) fence = m[1]
       else if (fence === m[1]) fence = null
-      return ''
+      return ""
     }
-    return fence === null ? line : ''
+    return fence === null ? line : ""
   })
 }
 
@@ -32,99 +32,99 @@ export function ruleMarks(text: string): RuleMark[] {
 // 이름 표. 틀(templates/spec-common.md)의 Git 이력에 한 번이라도 있던 이름은 아래 둘 중 한 곳에 있다.
 // 규칙을 없애면 이름을 RETIRED_RULES 로 옮긴다. 지우기만 하면 그 이름을 적은 저장소가 모르는 이름으로 막힌다.
 export const RULE_NAMES: readonly string[] = [
-  'assigned-worktree',
-  'branch-push',
-  'read-first',
-  'dependencies',
-  'no-early-base-merge',
-  'no-board-edit',
-  'spec-scope',
-  'commit-format',
-  'commit-attribution',
-  'git-safety',
-  'docs-with-code',
-  'migration',
-  'verify',
-  'heavy-queue',
-  'wait-for-checks',
-  'integration-evidence',
-  'pr-permission',
-  'draft-ready',
-  'pr-attribution',
-  'trusted-review-bot',
-  'review-workflow',
-  'independent-review',
-  'review-once',
-  'own-until-merged',
-  'base-conflict',
-  'status-only',
-  'status-not-escalation',
-  'coordinator-commands',
-  'no-delegated-delete',
-  'permission-denied',
-  'no-config-edit',
-  'secrets',
-  'shared-db-migration',
-  'remote-access',
-  'own-processes',
-  'file-edit-tool',
-  'no-timeout-command',
-  'subagent-no-orca',
-  'browser-space',
-  'docker-labels',
-  'docker-build-slot',
-  'tool-output',
-  'handoff-path',
-  'run-to-completion',
-  'technical-decisions',
-  'no-reconfirm',
-  'ask-only',
-  'worker-ask',
-  'provider-limit-fallback',
-  'launch-effective-pr-body',
-  'finish-verify',
-  'finish-push',
-  'pr-body-path',
-  'post-blocked',
-  'ready-status',
-  'finish-own',
-  'done-after-merged',
-  'remaining-prs',
-  'wait-in-turn',
-  'worker-done-once',
-  'feature-loop',
-  'spec-interview',
-  'implementation-no-pr',
-  'skill-confirm-steps',
-  'feature-stage-section',
-  'board-item',
-  'loop-with-spec',
-  'loop-none',
-  'feature-evidence',
-  'implementation-only',
-  'design-docs',
-  'plan-per-pr',
-  'design-pr-no-plan',
-  'next-plan-path',
-  'resumable-plan',
-  'plan-overlay',
-  'phase-naming',
-  'review-in-worker',
-  'subagent-parallel-only',
-  'subagent-unnamed',
-  'feedback-add',
-  'skill-feedback',
-  'no-skill-edit',
-  'study-candidates',
-  'knowledge-candidates',
+  "assigned-worktree",
+  "branch-push",
+  "read-first",
+  "dependencies",
+  "no-early-base-merge",
+  "no-board-edit",
+  "spec-scope",
+  "commit-format",
+  "commit-attribution",
+  "git-safety",
+  "docs-with-code",
+  "migration",
+  "verify",
+  "heavy-queue",
+  "wait-for-checks",
+  "integration-evidence",
+  "pr-permission",
+  "draft-ready",
+  "pr-attribution",
+  "trusted-review-bot",
+  "review-workflow",
+  "independent-review",
+  "review-once",
+  "own-until-merged",
+  "base-conflict",
+  "status-only",
+  "status-not-escalation",
+  "coordinator-commands",
+  "no-delegated-delete",
+  "permission-denied",
+  "no-config-edit",
+  "secrets",
+  "shared-db-migration",
+  "remote-access",
+  "own-processes",
+  "file-edit-tool",
+  "no-timeout-command",
+  "subagent-no-orca",
+  "browser-space",
+  "docker-labels",
+  "docker-build-slot",
+  "tool-output",
+  "handoff-path",
+  "run-to-completion",
+  "technical-decisions",
+  "no-reconfirm",
+  "ask-only",
+  "worker-ask",
+  "provider-limit-fallback",
+  "launch-effective-pr-body",
+  "finish-verify",
+  "finish-push",
+  "pr-body-path",
+  "post-blocked",
+  "ready-status",
+  "finish-own",
+  "done-after-merged",
+  "remaining-prs",
+  "wait-in-turn",
+  "worker-done-once",
+  "feature-loop",
+  "spec-interview",
+  "implementation-no-pr",
+  "skill-confirm-steps",
+  "feature-stage-section",
+  "board-item",
+  "loop-with-spec",
+  "loop-none",
+  "feature-evidence",
+  "implementation-only",
+  "design-docs",
+  "plan-per-pr",
+  "design-pr-no-plan",
+  "next-plan-path",
+  "resumable-plan",
+  "plan-overlay",
+  "phase-naming",
+  "review-in-worker",
+  "subagent-parallel-only",
+  "subagent-unnamed",
+  "feedback-add",
+  "skill-feedback",
+  "no-skill-edit",
+  "study-candidates",
+  "knowledge-candidates",
 ]
 
 export const RETIRED_RULES: Readonly<Record<string, string>> = {
-  adr: 'migration 의 번호 예약 규칙에 합쳤다',
-  'review-subagents': '검토는 worker 가 직접 한다(review-in-worker)',
-  'wait-subagent': '검토는 worker 가 직접 한다(review-in-worker)',
-  'study-add': 'study-candidates 로 이름을 바꿨다',
-  'verify-provider-limit': 'provider-limit-fallback 으로 이름을 바꿨다',
+  adr: "migration 의 번호 예약 규칙에 합쳤다",
+  "review-subagents": "검토는 worker 가 직접 한다(review-in-worker)",
+  "wait-subagent": "검토는 worker 가 직접 한다(review-in-worker)",
+  "study-add": "study-candidates 로 이름을 바꿨다",
+  "verify-provider-limit": "provider-limit-fallback 으로 이름을 바꿨다",
 }
 
 const LINE_BREAK = /\r\n|[\n\r\u2028\u2029]/
@@ -144,11 +144,11 @@ export function topItems(text: string): TopItem[] {
     while (end < lines.length) {
       const line = lines[end]
       // 들여쓴 코드 블록 안에서는 들여쓰지 않은 줄도 항목의 내용이다
-      if (!fence && line.trim() !== '' && !/^\s/.test(line)) break
+      if (!fence && line.trim() !== "" && !/^\s/.test(line)) break
       if (FENCE.test(line)) fence = !fence
       end++
     }
-    while (lines[end - 1].trim() === '') end--
+    while (lines[end - 1].trim() === "") end--
     items.push({ head, end, lines: lines.slice(head, end), name: ruleMarks(visible[head])[0]?.name ?? null })
     head = end - 1
   }
@@ -165,7 +165,7 @@ export function nameIssues(text: string): { errors: NameIssue[]; warnings: NameI
   const misplaced: TopItem[] = []
   for (const name of new Set(marks.map((mark) => mark.name))) {
     const rows = marks.filter((mark) => mark.name === name)
-    if (rows.length > 1) errors.push({ no: rows[0].no, message: `같은 규칙 이름 ${name} 이 둘 이상 있다: ${rows.map((mark) => mark.no).join(', ')}줄` })
+    if (rows.length > 1) errors.push({ no: rows[0].no, message: `같은 규칙 이름 ${name} 이 둘 이상 있다: ${rows.map((mark) => mark.no).join(", ")}줄` })
     if (Object.hasOwn(RETIRED_RULES, name)) warnings.push({ no: rows[0].no, message: `${name} 은 스킬이 없앤 규칙 이름이다. ${RETIRED_RULES[name]}. 문장은 저장소 규칙으로 남긴다` })
     else if (!RULE_NAMES.includes(name)) errors.push({ no: rows[0].no, message: `공통 규칙에 없는 이름이다: ${name}` })
   }
@@ -179,15 +179,15 @@ export function nameIssues(text: string): { errors: NameIssue[]; warnings: NameI
   }
   for (const item of items) {
     const own = marks.filter((mark) => mark.no - 1 >= item.head && mark.no - 1 < item.end)
-    if (item.name !== null && own.length > 1) errors.push({ no: item.head + 1, message: `한 항목에 규칙 이름이 둘 이상 있다: ${own.map((mark) => mark.name).join(', ')}` })
+    if (item.name !== null && own.length > 1) errors.push({ no: item.head + 1, message: `한 항목에 규칙 이름이 둘 이상 있다: ${own.map((mark) => mark.name).join(", ")}` })
   }
   return { errors: errors.sort((a, b) => a.no - b.no), warnings, misplaced }
 }
 
 // 조건부 규칙. 조건이 거짓인 저장소의 합친 문서에는 넣지 않는다. 저장소가 바꿔 쓴 규칙은 조건과 관계없이 넣는다
 export const CONDITIONAL_RULES: Record<string, (repoRoot: string) => boolean> = {
-  migration: (repoRoot) => configured(repoRoot, 'migrations', ['dirs', 'watch']) || configured(repoRoot, 'adr', ['dirs']),
-  'integration-evidence': (repoRoot) => {
+  migration: (repoRoot) => configured(repoRoot, "migrations", ["dirs", "watch"]) || configured(repoRoot, "adr", ["dirs"]),
+  "integration-evidence": (repoRoot) => {
     try {
       return integrationRules(loadConfig(repoRoot)).length > 0
     } catch (e) {
@@ -198,7 +198,7 @@ export const CONDITIONAL_RULES: Record<string, (repoRoot: string) => boolean> = 
 }
 
 // 설정 절의 keys 가운데 하나라도 비지 않은 객체인지. 설정을 읽지 못하면 거짓이다
-function configured(repoRoot: string, name: 'migrations' | 'adr', keys: string[]): boolean {
+function configured(repoRoot: string, name: "migrations" | "adr", keys: string[]): boolean {
   let body: unknown
   try {
     body = loadConfig(repoRoot)[name]
@@ -206,8 +206,8 @@ function configured(repoRoot: string, name: 'migrations' | 'adr', keys: string[]
     if (e instanceof ConfigError) return false
     throw e
   }
-  if (typeof body !== 'object' || body === null) return false
-  const filled = (value: unknown) => typeof value === 'object' && value !== null && Object.keys(value).length > 0
+  if (typeof body !== "object" || body === null) return false
+  const filled = (value: unknown) => typeof value === "object" && value !== null && Object.keys(value).length > 0
   return keys.some((key) => filled((body as Record<string, unknown>)[key]))
 }
 
@@ -221,9 +221,9 @@ export function ruleBodies(text: string): Map<string, { no: number; body: string
         {
           no: item.head + 1,
           body: item.lines
-            .map((line, index) => (index === 0 ? line.replace(TOP_ITEM, '') : line).trimEnd())
-            .filter((line) => line !== '')
-            .join('\n'),
+            .map((line, index) => (index === 0 ? line.replace(TOP_ITEM, "") : line).trimEnd())
+            .filter((line) => line !== "")
+            .join("\n"),
         },
       ]),
   )

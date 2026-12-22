@@ -18,18 +18,18 @@
 //   70   홈서버 임시 폴더를 만들거나 풀지 못했다
 //   2    사용법 오류
 
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { basename, dirname, join, relative, resolve } from 'node:path'
-import { isMain, spawnProcess, write } from './io.ts'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { basename, dirname, join, relative, resolve } from "node:path"
+import { isMain, spawnProcess, write } from "./io.ts"
 
 export const LOCK_WAIT_SEC = 300
 export const LOCK_FAILED = 75
 export const SSH_FAILED = 255
 export const SETUP_FAILED = 70
 
-const SKILL_DIR = resolve(import.meta.dirname, '..')
-const USAGE = 'usage: remote.ts --host HOST [--lock PATH] [--input FILE]... [--json-out FILE] SCRIPT [ARG...]\n'
+const SKILL_DIR = resolve(import.meta.dirname, "..")
+const USAGE = "usage: remote.ts --host HOST [--lock PATH] [--input FILE]... [--json-out FILE] SCRIPT [ARG...]\n"
 
 const IMPORT_RE = /^\s*(?:import|export)\b[^'"]*?\sfrom\s+['"](\.{1,2}\/[^'"]+)['"]/gm
 
@@ -41,13 +41,13 @@ export function importClosure(entry: string, root = SKILL_DIR): string[] {
     const file = stack.pop()!
     if (seen.has(file)) continue
     seen.add(file)
-    const text = readFileSync(file, 'utf8')
+    const text = readFileSync(file, "utf8")
     for (const m of text.matchAll(IMPORT_RE)) stack.push(resolve(dirname(file), m[1]))
   }
   return [...seen]
     .map((f) => {
       const rel = relative(root, f)
-      if (rel.startsWith('..')) throw new Error(`스킬 폴더 밖의 import 는 보낼 수 없다: ${f}`)
+      if (rel.startsWith("..")) throw new Error(`스킬 폴더 밖의 import 는 보낼 수 없다: ${f}`)
       return rel
     })
     .sort()
@@ -57,30 +57,30 @@ export function importClosure(entry: string, root = SKILL_DIR): string[] {
 export const shq = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`
 
 // `~/` 로 시작하면 홈서버의 $HOME 아래로 푼다
-export const shPath = (path: string): string => (path.startsWith('~/') ? `"$HOME"/${shq(path.slice(2))}` : shq(path))
+export const shPath = (path: string): string => (path.startsWith("~/") ? `"$HOME"/${shq(path.slice(2))}` : shq(path))
 
 // 홈서버에서 돌 셸 본문
 export function remoteScript(script: string, args: string[], lock?: string): string {
-  const run = ['node', shq(`scripts/${script}`), ...args.map(shq)].join(' ')
+  const run = ["node", shq(`scripts/${script}`), ...args.map(shq)].join(" ")
   const wrapped = lock ? `flock -E ${LOCK_FAILED} -w ${LOCK_WAIT_SEC} ${shPath(lock)} env FOS_INFRA_LOCK_HELD=1 ${run}` : run
-  return [`d=$(mktemp -d) || exit ${SETUP_FAILED}`, `trap 'rm -rf "$d"' EXIT`, `tar -xf - -C "$d" || exit ${SETUP_FAILED}`, `cd "$d" || exit ${SETUP_FAILED}`, wrapped].join('\n')
+  return [`d=$(mktemp -d) || exit ${SETUP_FAILED}`, `trap 'rm -rf "$d"' EXIT`, `tar -xf - -C "$d" || exit ${SETUP_FAILED}`, `cd "$d" || exit ${SETUP_FAILED}`, wrapped].join("\n")
 }
 
-type Values = { host?: string; lock?: string; input?: string[]; 'json-out'?: string; help?: boolean }
+type Values = { host?: string; lock?: string; input?: string[]; "json-out"?: string; help?: boolean }
 
 // SCRIPT 앞의 옵션만 읽는다. SCRIPT 뒤는 모두 스크립트의 인자다. 틀리면 오류 문장을 돌려준다
 export function splitArgs(argv: string[]): { values: Values; positionals: string[] } | string {
   const values: Values = {}
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i]
-    if (a === '-h' || a === '--help') values.help = true
-    else if (a === '--host' || a === '--lock' || a === '--input' || a === '--json-out') {
+    if (a === "-h" || a === "--help") values.help = true
+    else if (a === "--host" || a === "--lock" || a === "--input" || a === "--json-out") {
       const v = argv[i + 1]
       if (v === undefined) return `${a} 에 값이 없다`
       i += 1
-      if (a === '--input') values.input = [...(values.input ?? []), v]
-      else values[a.slice(2) as 'host' | 'lock' | 'json-out'] = v
-    } else if (a.startsWith('-')) return `모르는 옵션: ${a}`
+      if (a === "--input") values.input = [...(values.input ?? []), v]
+      else values[a.slice(2) as "host" | "lock" | "json-out"] = v
+    } else if (a.startsWith("-")) return `모르는 옵션: ${a}`
     else return { values, positionals: argv.slice(i) }
   }
   return { values, positionals: [] }
@@ -88,7 +88,7 @@ export function splitArgs(argv: string[]): { values: Values; positionals: string
 
 export function main(argv: string[]): number {
   const parsed = splitArgs(argv)
-  if (typeof parsed === 'string') {
+  if (typeof parsed === "string") {
     write(2, `${USAGE}${parsed}\n`)
     return 2
   }
@@ -102,11 +102,11 @@ export function main(argv: string[]): number {
     return 2
   }
   const [script, ...rest] = positionals
-  if (script.includes('/') || !script.endsWith('.ts')) {
+  if (script.includes("/") || !script.endsWith(".ts")) {
     write(2, `${USAGE}SCRIPT 는 scripts 폴더의 .ts 파일 이름이다: ${script}\n`)
     return 2
   }
-  const entry = join(SKILL_DIR, 'scripts', script)
+  const entry = join(SKILL_DIR, "scripts", script)
   let files: string[]
   try {
     files = importClosure(entry)
@@ -115,19 +115,19 @@ export function main(argv: string[]): number {
     return 2
   }
 
-  const stage = mkdtempSync(join(tmpdir(), 'mc-remote-'))
+  const stage = mkdtempSync(join(tmpdir(), "mc-remote-"))
   try {
     for (const rel of files) {
       mkdirSync(dirname(join(stage, rel)), { recursive: true })
       copyFileSync(join(SKILL_DIR, rel), join(stage, rel))
     }
     // 저장소 루트의 package.json 이 없는 곳에서도 ES module 로 읽게 한다
-    writeFileSync(join(stage, 'package.json'), '{ "type": "module" }\n')
+    writeFileSync(join(stage, "package.json"), '{ "type": "module" }\n')
     const inputs = values.input ?? []
     const mapped = new Map<string, string>()
     for (const [i, local] of inputs.entries()) {
       const rel = `input/${i}-${basename(local)}`
-      mkdirSync(join(stage, 'input'), { recursive: true })
+      mkdirSync(join(stage, "input"), { recursive: true })
       try {
         copyFileSync(local, join(stage, rel))
       } catch (error) {
@@ -138,15 +138,15 @@ export function main(argv: string[]): number {
     }
     const args = rest.map((a) => mapped.get(a) ?? a)
     // ustar 는 확장 머리(xattr 등)를 담지 않아 GNU tar 가 경고하지 않는다. COPYFILE_DISABLE 는 macOS 의 ._ 파일을 막는다
-    const tar = spawnProcess('tar', ['--format', 'ustar', '-cf', '-', '-C', stage, '.'], { env: { ...process.env, COPYFILE_DISABLE: '1' }, maxBuffer: 256 * 1024 * 1024 })
+    const tar = spawnProcess("tar", ["--format", "ustar", "-cf", "-", "-C", stage, "."], { env: { ...process.env, COPYFILE_DISABLE: "1" }, maxBuffer: 256 * 1024 * 1024 })
     if (tar.status !== 0) {
       write(2, `tar 로 묶지 못했다: ${tar.stderr?.toString() ?? tar.error}\n`)
       return 2
     }
     const body = remoteScript(script, args, values.lock)
-    const ssh = spawnProcess('ssh', ['-o', 'BatchMode=yes', '-T', values.host, `sh -c ${shq(body)}`], {
+    const ssh = spawnProcess("ssh", ["-o", "BatchMode=yes", "-T", values.host, `sh -c ${shq(body)}`], {
       input: tar.stdout,
-      stdio: ['pipe', values['json-out'] ? 'pipe' : 'inherit', 'inherit'],
+      stdio: ["pipe", values["json-out"] ? "pipe" : "inherit", "inherit"],
       maxBuffer: 512 * 1024 * 1024,
     })
     // ssh 가 표준 입력을 읽기 전에 끝나면(접속 실패) EPIPE 가 함께 온다. 종료 코드가 있으면 그것으로 판단한다
@@ -163,8 +163,8 @@ export function main(argv: string[]): number {
       write(2, `운영 작업 잠금을 ${LOCK_WAIT_SEC}초 안에 얻지 못함(${values.lock}). 스크립트는 돌지 않았고 아무것도 지우지 않았다\n`)
       return code
     }
-    if (code === SETUP_FAILED) write(2, '홈서버 임시 폴더를 만들거나 풀지 못했다\n')
-    if (values['json-out']) writeFileSync(values['json-out'], ssh.stdout ?? '')
+    if (code === SETUP_FAILED) write(2, "홈서버 임시 폴더를 만들거나 풀지 못했다\n")
+    if (values["json-out"]) writeFileSync(values["json-out"], ssh.stdout ?? "")
     return code
   } finally {
     rmSync(stage, { recursive: true, force: true })

@@ -5,26 +5,26 @@
 // 보드 기본 위치를 찾는 git(modules/work-board/path.ts)도 withGitTop 으로 같은 답을 준다. git 밖으로 읽혀 사용자의 홈 보드를 쓰지 않게 한다.
 // 진입점이 설정 참고 파일을 갱신하려 생성기를 띄우지 않도록, orch 루트에 지금 번들의 참고 파일을 미리 둔다(entry-start.ts 의 freshReference).
 
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { afterEach, beforeEach } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import type { EntryStart } from '../../bin/orch.ts'
-import type { RunOptions, RunResult, Runner } from '../../scripts/lib/proc.ts'
-import { withGitTop } from '../../../../modules/work-board/path.ts'
-import { freshReference, startScript } from './entry-start.ts'
-import { inProcess } from './in-process.ts'
-import { repoRunner, repoTop } from './repo-git.ts'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { afterEach, beforeEach } from "node:test"
+import { fileURLToPath } from "node:url"
+import type { EntryStart } from "../../bin/orch.ts"
+import type { RunOptions, RunResult, Runner } from "../../scripts/lib/proc.ts"
+import { withGitTop } from "../../../../modules/work-board/path.ts"
+import { freshReference, startScript } from "./entry-start.ts"
+import { inProcess } from "./in-process.ts"
+import { repoRunner, repoTop } from "./repo-git.ts"
 
-export const SCRIPTS = fileURLToPath(new URL('../../scripts', import.meta.url))
+export const SCRIPTS = fileURLToPath(new URL("../../scripts", import.meta.url))
 export let repo: string
 export let file: string
 beforeEach(() => {
-  repo = realpathSync(mkdtempSync(join(tmpdir(), 'board-edit-')))
-  file = join(repo, '.orch/board.json')
-  mkdirSync(join(repo, '.git'))
-  freshReference(join(repo, '.orch'))
+  repo = realpathSync(mkdtempSync(join(tmpdir(), "board-edit-")))
+  file = join(repo, ".orch/board.json")
+  mkdirSync(join(repo, ".git"))
+  freshReference(join(repo, ".orch"))
 })
 afterEach(() => rmSync(repo, { recursive: true, force: true }))
 
@@ -34,20 +34,20 @@ export function save(items: unknown[], target = file) {
 }
 export function item(extra: Record<string, unknown> = {}) {
   return {
-    id: 'x',
-    status: 'doing',
-    title: '작업',
+    id: "x",
+    status: "doing",
+    title: "작업",
     details: [
-      { text: '1. 구현', done: true },
-      { text: '9) 리뷰', done: false },
-      { text: '참고', done: false },
+      { text: "1. 구현", done: true },
+      { text: "9) 리뷰", done: false },
+      { text: "참고", done: false },
     ],
     ...extra,
   }
 }
 export function config(board: unknown) {
-  mkdirSync(join(repo, '.orch'), { recursive: true })
-  writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board } }))
+  mkdirSync(join(repo, ".orch"), { recursive: true })
+  writeFileSync(join(repo, ".orch/config.json"), JSON.stringify({ finish: { board } }))
 }
 
 export type Ran = { code: number; out: string; err: string; spawned: string[][] }
@@ -59,7 +59,7 @@ export async function inEntry(call: (start: EntryStart) => Promise<number>, cwd 
   const result = await inProcess(
     () =>
       withGitTop(
-        (dir) => repoTop(dir) ?? '',
+        (dir) => repoTop(dir) ?? "",
         () => call(startScript),
       ),
     {
@@ -67,9 +67,9 @@ export async function inEntry(call: (start: EntryStart) => Promise<number>, cwd 
       runner,
       env: {
         ORCH_SCRIPTS_DIR: SCRIPTS,
-        ORCA: join(repo, 'no-orca'),
-        CLAUDE_CONFIG_DIR: join(repo, 'no-profile'),
-        HOME: join(repo, 'no-home'),
+        ORCA: join(repo, "no-orca"),
+        CLAUDE_CONFIG_DIR: join(repo, "no-profile"),
+        HOME: join(repo, "no-home"),
         ORCH_DIR: undefined,
         ORCH_CONTEXT: undefined,
         ORCH_OUTPUT: undefined,

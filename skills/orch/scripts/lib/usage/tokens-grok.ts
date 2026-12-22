@@ -5,11 +5,11 @@
 //     Grok 이 주지 않는 항목은 null 이다. 0 으로 적지 않는다.
 //     턴은 모델 호출 수십 번을 묶은 굵은 단위라 기간을 걸치는 턴은 endedAt 이 든 쪽에 통째로 넣는다. 끝나지 않은 턴은 usage.json 에 없다.
 // 맞는 턴이 하나도 없으면 null 이다(읽지 못함).
-import { readdirSync, realpathSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
-import type { TokenReader, Tokens, Window } from '../../core/token-reader.ts'
-import { readSessionFile, type SessionFileReader } from './session-files.ts'
+import { readdirSync, realpathSync } from "node:fs"
+import { homedir } from "node:os"
+import { join, resolve } from "node:path"
+import type { TokenReader, Tokens, Window } from "../../core/token-reader.ts"
+import { readSessionFile, type SessionFileReader } from "./session-files.ts"
 
 const names = (dir: string): string[] => {
   try {
@@ -18,7 +18,7 @@ const names = (dir: string): string[] => {
     return []
   }
 }
-const count = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null)
+const count = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null)
 const realOr = (path: string): string => {
   try {
     return realpathSync(path)
@@ -34,15 +34,15 @@ const decoded = (name: string): string | null => {
   }
 }
 function timeOf(v: unknown): number {
-  if (typeof v === 'number' && Number.isFinite(v)) return v
-  return typeof v === 'string' ? Date.parse(v) : NaN
+  if (typeof v === "number" && Number.isFinite(v)) return v
+  return typeof v === "string" ? Date.parse(v) : NaN
 }
 
-export const grokHome = (): string => process.env.GROK_HOME || join(homedir(), '.grok')
+export const grokHome = (): string => process.env.GROK_HOME || join(homedir(), ".grok")
 
 // 워크트리에 맞는 세션 폴더들
 export function grokSessionDirs(worktree: string, home = grokHome()): string[] {
-  const root = join(home, 'sessions')
+  const root = join(home, "sessions")
   const want = new Set([resolve(worktree), realOr(worktree)])
   const dirs: string[] = []
   for (const name of names(root)) {
@@ -74,13 +74,13 @@ function parseTurns(text: string): GrokTurn[] {
       cache_read: cached,
       cache_write: count(turn.cacheWriteTokens ?? turn.cachedWriteTokens ?? turn.cacheCreationTokens),
     }
-    return [{ at, model: typeof turn.model === 'string' ? turn.model : null, tokens }]
+    return [{ at, model: typeof turn.model === "string" ? turn.model : null, tokens }]
   })
 }
 
 export function grokTurns(dir: string, readFile: SessionFileReader = readSessionFile): GrokTurn[] {
   try {
-    return readFile(join(dir, 'usage.json'), parseTurns)
+    return readFile(join(dir, "usage.json"), parseTurns)
   } catch {
     return []
   }

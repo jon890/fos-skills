@@ -1,14 +1,14 @@
-import childProcess from 'node:child_process'
-import { syncBuiltinESMExports } from 'node:module'
-import { promisify } from 'node:util'
+import childProcess from "node:child_process"
+import { syncBuiltinESMExports } from "node:module"
+import { promisify } from "node:util"
 
-const SPAWNERS = ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'] as const
+const SPAWNERS = ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"] as const
 type Spawner = ((...args: unknown[]) => unknown) & { [promisify.custom]?: Spawner }
 
 // exec 은 명령 한 줄을 받고 나머지는 실행 파일과 인자 배열을 받는다.
 function command(name: string, [file, rest]: unknown[]): string[] {
   const head = String(file)
-  return name !== 'exec' && name !== 'execSync' && Array.isArray(rest) ? [head, ...rest.map(String)] : [head]
+  return name !== "exec" && name !== "execSync" && Array.isArray(rest) ? [head, ...rest.map(String)] : [head]
 }
 
 // 검사 함수가 예외를 던지면 실제 기동까지 가지 않는다.

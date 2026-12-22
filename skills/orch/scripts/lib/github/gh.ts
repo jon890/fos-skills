@@ -10,19 +10,19 @@
 //
 // 머지 큐와 상주 루프는 이 모듈에서 필수 체크 규칙을 조회하고 core/checks.ts 에서 롤업을 판단한다.
 
-import { loadConfig } from '../config.ts'
-import { readKeys } from '../../core/config-zone.ts'
-import type { RunResult } from '../proc.ts'
-import { run } from '../proc.ts'
-import { apiHostname, GhRateLimit, remoteHost } from './gh-call.ts'
-import { ghStateRoot } from './gh-budget.ts'
-import type { Slowdown } from './gh-rate-limit.ts'
-import { accountKey, readBudget, recordBudget, resourcesSlowdown } from './gh-rate-limit.ts'
-import { failureText, github } from './port.ts'
-import type { HeadRun } from '../../core/checks.ts'
-import { parseHeadRuns } from '../../core/checks.ts'
-import type { Visibility } from '../private-words.ts'
-import { parseVisibility } from '../private-words.ts'
+import { loadConfig } from "../config.ts"
+import { readKeys } from "../../core/config-zone.ts"
+import type { RunResult } from "../proc.ts"
+import { run } from "../proc.ts"
+import { apiHostname, GhRateLimit, remoteHost } from "./gh-call.ts"
+import { ghStateRoot } from "./gh-budget.ts"
+import type { Slowdown } from "./gh-rate-limit.ts"
+import { accountKey, readBudget, recordBudget, resourcesSlowdown } from "./gh-rate-limit.ts"
+import { failureText, github } from "./port.ts"
+import type { HeadRun } from "../../core/checks.ts"
+import { parseHeadRuns } from "../../core/checks.ts"
+import type { Visibility } from "../private-words.ts"
+import { parseVisibility } from "../private-words.ts"
 
 // gh() 한 벌의 몸통은 lib/github/gh-call.ts 에 있다. 호출부는 지금처럼 이 파일에서 import 한다
 export {
@@ -42,10 +42,10 @@ export {
   throwOnGhRateLimit,
   withGhRetryableErrors,
   withGhTrace,
-} from './gh-call.ts'
-export type { GhCallRecord, GhOptions, GhResult } from './gh-call.ts'
-export { FAILED_CONCLUSIONS, FAILED_STATES, cancelledOnly, ciState, currentChecks, failedCheck, requiredCiState } from '../../core/checks.ts'
-export type { CiCheck, CiState } from '../../core/checks.ts'
+} from "./gh-call.ts"
+export type { GhCallRecord, GhOptions, GhResult } from "./gh-call.ts"
+export { FAILED_CONCLUSIONS, FAILED_STATES, cancelledOnly, ciState, currentChecks, failedCheck, requiredCiState } from "../../core/checks.ts"
+export type { CiCheck, CiState } from "../../core/checks.ts"
 
 export function rateLimitReset(limit: GhRateLimit, cwd: string, now = Date.now()): number | undefined {
   if (limit.resetAt || limit.secondary) return limit.resetAt
@@ -59,10 +59,10 @@ export function rateLimitReset(limit: GhRateLimit, cwd: string, now = Date.now()
 // 같은 인증 주체와 호스트가 1분 안에 읽은 값이 있으면 그것을 쓰고, 없으면 한도를 쓰지 않는 `gh api rate_limit` 로 읽어 공유한다.
 // ORCH_GH_CACHE=0 이면 한도 초과 표시처럼 읽지 않고, 읽지 못하면 지금 간격(배수 1)이다
 export function ghBudgetSlowdown(cwd: string, now = Date.now()): Slowdown {
-  if (process.env.ORCH_GH_CACHE === '0') return { factor: 1 }
+  if (process.env.ORCH_GH_CACHE === "0") return { factor: 1 }
   try {
-    const origin = run(['git', 'remote', 'get-url', 'origin'], { cwd }).stdout.trim()
-    const host = apiHostname(process.env.GH_HOST || remoteHost(origin) || 'github.com', cwd)
+    const origin = run(["git", "remote", "get-url", "origin"], { cwd }).stdout.trim()
+    const host = apiHostname(process.env.GH_HOST || remoteHost(origin) || "github.com", cwd)
     const root = ghStateRoot(cwd)
     const account = accountKey(process.env)
     let resources = readBudget(root, account, host, now)
@@ -80,24 +80,24 @@ export function ghBudgetSlowdown(cwd: string, now = Date.now()): Slowdown {
 
 // 저장소의 공개 여부(lib/private-words.ts 의 Visibility). 읽지 못하면 unknown 이다. repo view 라 공유 캐시를 쓴다
 export function ghRepoVisibility(cwd: string): Visibility {
-  const got = github().repos.info(null, 'visibility', { cwd })
-  return got.ok ? parseVisibility((got.value as { visibility?: unknown } | null)?.visibility) : 'unknown'
+  const got = github().repos.info(null, "visibility", { cwd })
+  return got.ok ? parseVisibility((got.value as { visibility?: unknown } | null)?.visibility) : "unknown"
 }
 
 // 저장소의 공개 여부, 소유자, 기본 브랜치를 `gh api repos/<slug>` 한 번으로 읽는다. 공유 캐시를 쓴다. 읽지 못하면 visibility 가 unknown 이다.
 // 기능 이슈를 만들 수 있는 저장소인지 정할 때 쓴다(lib/board/issues.ts)
 export type RepoFacts = { visibility: Visibility; owner: string | null; ownerType: string | null; defaultBranch: string | null }
 export function ghRepoFacts(cwd: string, slug: string): RepoFacts {
-  const got = github().repos.info({ host: '', slug }, 'api', { cwd })
-  if (!got.ok || !got.value || typeof got.value !== 'object') return { visibility: 'unknown', owner: null, ownerType: null, defaultBranch: null }
+  const got = github().repos.info({ host: "", slug }, "api", { cwd })
+  if (!got.ok || !got.value || typeof got.value !== "object") return { visibility: "unknown", owner: null, ownerType: null, defaultBranch: null }
   const data = got.value as { visibility?: unknown; private?: unknown; owner?: { login?: unknown; type?: unknown }; default_branch?: unknown }
-  const word = typeof data.visibility === 'string' ? data.visibility.toUpperCase() : null
-  const visibility: Visibility = word ? parseVisibility(word) : typeof data.private === 'boolean' ? (data.private ? 'private' : 'public') : 'unknown'
+  const word = typeof data.visibility === "string" ? data.visibility.toUpperCase() : null
+  const visibility: Visibility = word ? parseVisibility(word) : typeof data.private === "boolean" ? (data.private ? "private" : "public") : "unknown"
   return {
     visibility,
-    owner: typeof data.owner?.login === 'string' ? data.owner.login : null,
-    ownerType: typeof data.owner?.type === 'string' ? data.owner.type : null,
-    defaultBranch: typeof data.default_branch === 'string' && data.default_branch ? data.default_branch : null,
+    owner: typeof data.owner?.login === "string" ? data.owner.login : null,
+    ownerType: typeof data.owner?.type === "string" ? data.owner.type : null,
+    defaultBranch: typeof data.default_branch === "string" && data.default_branch ? data.default_branch : null,
   }
 }
 
@@ -108,8 +108,8 @@ export function currentUser(host?: string, cwd?: string): string | null {
 
 // PR URL(https://<호스트>/<owner>/<repo>/pull/<번호>)의 호스트와 owner/repo. 앞 세 조각 중 빈 것이 있으면 null 이다.
 export function apiTarget(url: string): { host: string; slug: string } | null {
-  const at = (url || '').indexOf('://')
-  const parts = (at >= 0 ? url.slice(at + 3) : url || '').split('/')
+  const at = (url || "").indexOf("://")
+  const parts = (at >= 0 ? url.slice(at + 3) : url || "").split("/")
   if (parts.length < 3 || !parts.slice(0, 3).every((part) => part)) return null
   return { host: parts[0], slug: `${parts[1]}/${parts[2]}` }
 }
@@ -119,7 +119,7 @@ export function apiTarget(url: string): { host: string; slug: string } | null {
 // 부르는 쪽은 null 을 조회 실패로 다룬다. 누가 내 PR 인지 모른 채 다른 사람 PR 에 알리거나 ready 로 바꾸지 않는다.
 // authors 의 타입이 틀리면 ConfigError 다.
 export function ownAuthors(repo: string, host: string, config = loadConfig(repo)): string[] | null {
-  const { authors } = readKeys(config, 'pipeline', ['authors'])
+  const { authors } = readKeys(config, "pipeline", ["authors"])
   if (authors !== undefined && authors.length > 0) return authors
   const login = currentUser(host, repo)
   return login ? [login] : null
@@ -130,12 +130,12 @@ export function ownAuthors(repo: string, host: string, config = loadConfig(repo)
 // 정리, 머지, 충돌 알림의 대상(ownAuthors)은 넓히지 않는다. 쓰는 곳은 상주 루프의 외부 PR 감시(loop/steps/external-prs.ts)뿐이다.
 // 타입이 틀리면 ConfigError 다.
 export function watchAuthors(config: ReturnType<typeof loadConfig>): string[] {
-  return readKeys(config, 'pipeline', ['watch_authors']).watch_authors ?? []
+  return readKeys(config, "pipeline", ["watch_authors"]).watch_authors ?? []
 }
 
 // gh pr list 는 GitHub App 작성자를 `app/<이름>` 으로, REST 는 `<이름>[bot]` 으로 낸다
 export function isBotLogin(login: string): boolean {
-  return login.startsWith('app/') || login.endsWith('[bot]')
+  return login.startsWith("app/") || login.endsWith("[bot]")
 }
 
 // GitHub 로그인은 대소문자를 가리지 않으므로 소문자로 맞춰 비교한다.
@@ -153,19 +153,19 @@ export function isOwnPr(pr: { author: { login: string } }, authors: string[]): b
 export function updateBranch(
   repo: string,
   pr: { number: number; isDraft: boolean },
-  reason: 'merge-turn' | 'behind-draft' | 'refresh',
+  reason: "merge-turn" | "behind-draft" | "refresh",
   opts: { host?: string; expectedHead?: string } = {},
 ): RunResult {
-  if (reason === 'behind-draft' && !pr.isDraft) {
-    return { code: 2, stdout: '', stderr: `거부: ${repo}#${pr.number} 는 draft 가 아니라 behind-draft 로 base 를 합치지 않는다\n`, timedOut: false }
+  if (reason === "behind-draft" && !pr.isDraft) {
+    return { code: 2, stdout: "", stderr: `거부: ${repo}#${pr.number} 는 draft 가 아니라 behind-draft 로 base 를 합치지 않는다\n`, timedOut: false }
   }
-  if (reason === 'refresh' && pr.isDraft) {
-    return { code: 2, stdout: '', stderr: `거부: ${repo}#${pr.number} 는 draft 라 refresh 로 base 를 합치지 않는다\n`, timedOut: false }
+  if (reason === "refresh" && pr.isDraft) {
+    return { code: 2, stdout: "", stderr: `거부: ${repo}#${pr.number} 는 draft 라 refresh 로 base 를 합치지 않는다\n`, timedOut: false }
   }
   process.stderr.write(`update-branch ${repo}#${pr.number} 이유: ${reason}\n`)
   const got = github().pulls.updateBranch({ slug: repo, ...(opts.host ? { host: opts.host } : {}) }, pr.number, opts.expectedHead)
-  if (got.ok) return { code: 0, stdout: got.value, stderr: '', timedOut: false }
-  return { code: got.failure.code, stdout: got.failure.stdout, stderr: got.failure.stderr, timedOut: got.failure.kind === 'timeout' }
+  if (got.ok) return { code: 0, stdout: got.value, stderr: "", timedOut: false }
+  return { code: got.failure.code, stdout: got.failure.stdout, stderr: got.failure.stderr, timedOut: got.failure.kind === "timeout" }
 }
 
 // 필수 체크 판정 -----------------------------------------------------------------
@@ -182,7 +182,7 @@ export function ruleChecks(host: string, slug: string, base: string, { reportDet
     return { ok: true, names: got.value.names }
   }
   const failure = got.failure
-  if (failure.kind === 'parse') {
+  if (failure.kind === "parse") {
     const error = `gh api ${path} 의 출력을 읽지 못했다: ${(failure.error as Error).message}`
     return reportDetails ? { ok: false, error, parseError: failure.error } : { ok: false, error }
   }
@@ -193,9 +193,9 @@ export function ruleChecks(host: string, slug: string, base: string, { reportDet
 // 없으면 ruleChecks 다. 받는 꼴은 키 정의 표(core/config-keys.ts 의 QUEUE.required)의 required-names 꼴이고, 틀리면 ConfigError 다.
 export function requiredNames(repo: string, host: string, slug: string, base: string, config = loadConfig(repo)): Names {
   // 꼴은 키 정의 표의 required-names 꼴이다. 목록은 빈 이름을 뺀 이름이다
-  const value = readKeys(config, 'queue', ['required'], { reader: 'required-names' }).required
+  const value = readKeys(config, "queue", ["required"], { reader: "required-names" }).required
   if (value === undefined) return ruleChecks(host, slug, base)
-  return { ok: true, names: Array.isArray(value) ? value : value.split(',').filter((name) => name) }
+  return { ok: true, names: Array.isArray(value) ? value : value.split(",").filter((name) => name) }
 }
 
 export type CheckSnapshot = { headRefOid: string; statusCheckRollup: unknown }
@@ -214,4 +214,4 @@ export function readHeadRuns(cwd: string, host: string, slug: string, head: stri
 
 // 체크 이름이 같아도 다른 workflow 일 수 있다. Actions URL 의 run 으로 workflow ID 를 읽고,
 // base workflow 실패 조회는 포트 밖 직접 호출이라 lib/github/outside.ts 에 있다. 옛 import 를 위해 다시 내보낸다
-export { BASE_FAILURE_MAX_AGE_MS, baseWorkflowFailed } from './outside.ts'
+export { BASE_FAILURE_MAX_AGE_MS, baseWorkflowFailed } from "./outside.ts"

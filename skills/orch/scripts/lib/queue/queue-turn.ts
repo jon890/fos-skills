@@ -27,29 +27,29 @@
 // 쓰기 실패는 큐를 멈추지 않는다. 기록은 루프의 로그와 최신화 판정을 돕는 것이라, 쓰지 못해도 머지 결과는 같다.
 // 부르는 쪽(merge_queue.ts)이 첫 실패만 stderr 에 한 줄 남긴다.
 
-import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { makeParent, pathOf } from '../paths.ts'
-import { run } from '../proc.ts'
+import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { makeParent, pathOf } from "../paths.ts"
+import { run } from "../proc.ts"
 
 // 단계 이름. 루프 로그의 AUTO-MERGE-HELD 줄에 그대로 나온다
 export const TURN_PHASES = {
-  start: '차례 시작',
-  checks: '체크 대기',
-  updated: 'update-branch 뒤 체크 대기',
-  verify: '합친 사본 검사',
-  before: '머지 전 명령',
-  merge: '머지',
-  after: '머지 뒤 정리',
-  overtake: '앞지르기 확인',
-  end: '끝',
+  start: "차례 시작",
+  checks: "체크 대기",
+  updated: "update-branch 뒤 체크 대기",
+  verify: "합친 사본 검사",
+  before: "머지 전 명령",
+  merge: "머지",
+  after: "머지 뒤 정리",
+  overtake: "앞지르기 확인",
+  end: "끝",
 } as const
 
 export type Held = { pr: number; reason: string }
 export type QueueTurn = { pid: number; prs: number[]; pr: number | null; phase: string; since: string; held: Held[]; run?: string }
 
 export function turnDir(repo: string): string {
-  return join(pathOf('state', repo), 'queue-turn')
+  return join(pathOf("state", repo), "queue-turn")
 }
 
 export function turnFile(repo: string, pid: number): string {
@@ -66,7 +66,7 @@ export function writeTurn(repo: string, turn: QueueTurn): string {
 
 export function writeTurnAt(file: string, turn: QueueTurn): void {
   const temporary = `${file}.tmp`
-  writeFileSync(temporary, `${JSON.stringify(turn)}\n`, 'utf8')
+  writeFileSync(temporary, `${JSON.stringify(turn)}\n`, "utf8")
   renameSync(temporary, file)
 }
 
@@ -81,13 +81,13 @@ export function parseTurn(text: string): QueueTurn | null {
   } catch {
     return null
   }
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
   const row = raw as Record<string, unknown>
   if (!Number.isInteger(row.pid) || !Array.isArray(row.prs) || !row.prs.every((n) => Number.isInteger(n))) return null
-  if (!(row.pr === null || Number.isInteger(row.pr)) || typeof row.phase !== 'string' || typeof row.since !== 'string') return null
-  const held = Array.isArray(row.held) ? row.held.filter((h): h is Held => typeof h === 'object' && h !== null && Number.isInteger((h as Held).pr) && typeof (h as Held).reason === 'string') : []
+  if (!(row.pr === null || Number.isInteger(row.pr)) || typeof row.phase !== "string" || typeof row.since !== "string") return null
+  const held = Array.isArray(row.held) ? row.held.filter((h): h is Held => typeof h === "object" && h !== null && Number.isInteger((h as Held).pr) && typeof (h as Held).reason === "string") : []
   const turn: QueueTurn = { pid: row.pid as number, prs: row.prs as number[], pr: row.pr as number | null, phase: row.phase, since: row.since, held }
-  if (typeof row.run === 'string' && row.run) turn.run = row.run
+  if (typeof row.run === "string" && row.run) turn.run = row.run
   return turn
 }
 
@@ -107,11 +107,11 @@ export function finishedTurns(repo: string, isQueue: (pid: number) => boolean): 
   }
   const found: { file: string; turn: QueueTurn | null }[] = []
   for (const name of names.filter((n) => /^\d+\.json$/.test(n)).sort()) {
-    if (isQueue(Number(name.slice(0, -'.json'.length)))) continue
+    if (isQueue(Number(name.slice(0, -".json".length)))) continue
     const file = join(turnDir(repo), name)
-    let text = ''
+    let text = ""
     try {
-      text = readFileSync(file, 'utf8')
+      text = readFileSync(file, "utf8")
     } catch {
       continue
     }
@@ -132,7 +132,7 @@ function allTurns(repo: string): QueueTurn[] {
   for (const name of names.filter((n) => /^\d+\.json$/.test(n)).sort()) {
     let text: string
     try {
-      text = readFileSync(join(turnDir(repo), name), 'utf8')
+      text = readFileSync(join(turnDir(repo), name), "utf8")
     } catch {
       continue
     }
@@ -145,9 +145,9 @@ function allTurns(repo: string): QueueTurn[] {
 // 루프 로그의 한 줄 본문: `pid <pid> #<차례> <단계> <분>분 남은 #a #b`. 차례가 없으면 `차례 없음` 이다
 export function turnLine(turn: QueueTurn, nowMs: number): string {
   const since = Date.parse(turn.since)
-  const minutes = Number.isFinite(since) ? `${Math.max(0, Math.floor((nowMs - since) / 60_000))}분` : '?분'
-  const head = turn.pr === null ? '차례 없음' : `#${turn.pr}`
-  const left = turn.prs.length > 0 ? turn.prs.map((n) => `#${n}`).join(' ') : '없음'
+  const minutes = Number.isFinite(since) ? `${Math.max(0, Math.floor((nowMs - since) / 60_000))}분` : "?분"
+  const head = turn.pr === null ? "차례 없음" : `#${turn.pr}`
+  const left = turn.prs.length > 0 ? turn.prs.map((n) => `#${n}`).join(" ") : "없음"
   return `pid ${turn.pid} ${head} ${turn.phase} ${minutes} 남은 ${left}`
 }
 
@@ -177,15 +177,15 @@ export function stuckKey(stuck: StuckTurn): string {
 // 판정 줄의 본문: `pid <pid> #<PR> <단계> <분>분째 그대로다[(PR 은 이미 MERGED)]`
 export function stuckLine(stuck: StuckTurn): string {
   const { turn } = stuck
-  return `pid ${turn.pid} #${turn.pr} ${turn.phase} ${stuck.minutes}분째 그대로다${stuck.merged ? '(PR 은 이미 MERGED)' : ''}`
+  return `pid ${turn.pid} #${turn.pr} ${turn.phase} ${stuck.minutes}분째 그대로다${stuck.merged ? "(PR 은 이미 MERGED)" : ""}`
 }
 
 // 큐 프로세스와 그 자손의 `pid ppid 경과 명령줄` 줄. ps 를 읽지 못하면 빈 목록이다.
 // 프로세스 그룹(-g)이 아니라 부모 관계로 찾는다. 머지 큐가 detached 로 띄운 이벤트 핸들러는 다른 그룹이라 -g 로는 빠진다
 export function queueTree(pid: number): string[] {
-  const done = run([process.env.PS || 'ps', '-Ao', 'pid=,ppid=,etime=,command='], { env: { LC_ALL: 'C' } })
+  const done = run([process.env.PS || "ps", "-Ao", "pid=,ppid=,etime=,command="], { env: { LC_ALL: "C" } })
   if (done.code !== 0) return []
-  const rows = done.stdout.split('\n').flatMap((line) => {
+  const rows = done.stdout.split("\n").flatMap((line) => {
     const found = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line)
     return found ? [{ pid: Number(found[1]), ppid: Number(found[2]), line: `${found[1]} ${found[2]} ${found[3]} ${found[4].slice(0, 200)}` }] : []
   })
@@ -203,5 +203,5 @@ export function queueTree(pid: number): string[] {
 
 // Run 알림 본문. 첫 줄이 판정, 다음 줄이 멈추는 명령, 그 뒤가 프로세스 줄이다
 export function stuckText(stuck: StuckTurn, stopCommand: string, tree: string[]): string {
-  return [stuckLine(stuck), `멈추기: ${stopCommand}`, ...(tree.length > 0 ? ['프로세스(pid ppid 경과 명령줄):', ...tree.map((row) => `  ${row}`)] : [])].join('\n')
+  return [stuckLine(stuck), `멈추기: ${stopCommand}`, ...(tree.length > 0 ? ["프로세스(pid ppid 경과 명령줄):", ...tree.map((row) => `  ${row}`)] : [])].join("\n")
 }

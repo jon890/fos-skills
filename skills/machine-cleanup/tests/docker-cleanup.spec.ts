@@ -1,251 +1,251 @@
 // docker_cleanup 의 명령 경계 테스트(REQ2, REQ4). docker 는 가짜 실행 파일이라 실제 이미지와 빌드 캐시를 지우지 않는다.
 
-import assert from 'node:assert/strict'
-import { join } from 'node:path'
-import { describe, test } from 'node:test'
-import type { FakeRule } from '../../../modules/testkit/fake-bin.ts'
-import { Sandbox, write } from './helpers.ts'
-import { buildCacheBytes, settleBuilderPrune } from '../scripts/docker_cleanup.ts'
-import { makeRow, type Row } from './runtimes-helpers.ts'
+import assert from "node:assert/strict"
+import { join } from "node:path"
+import { describe, test } from "node:test"
+import type { FakeRule } from "../../../modules/testkit/fake-bin.ts"
+import { Sandbox, write } from "./helpers.ts"
+import { buildCacheBytes, settleBuilderPrune } from "../scripts/docker_cleanup.ts"
+import { makeRow, type Row } from "./runtimes-helpers.ts"
 
-const LOCAL = 'unix:///Users/x/.docker/run/docker.sock'
+const LOCAL = "unix:///Users/x/.docker/run/docker.sock"
 
 const ROWS: Row[] = [
-  makeRow('docker-desktop', 'docker-desktop', 'Docker Desktop', { context: 'desktop-linux' }),
-  makeRow('orbstack', 'orbstack', 'OrbStack', { context: 'orbstack' }),
-  makeRow('remote:prod', 'remote', '이 맥 밖의 엔진', { local: false, context: 'prod' }),
-  makeRow('docker-desktop-x', 'docker-desktop', 'Docker Desktop', { context: null }),
+  makeRow("docker-desktop", "docker-desktop", "Docker Desktop", { context: "desktop-linux" }),
+  makeRow("orbstack", "orbstack", "OrbStack", { context: "orbstack" }),
+  makeRow("remote:prod", "remote", "이 맥 밖의 엔진", { local: false, context: "prod" }),
+  makeRow("docker-desktop-x", "docker-desktop", "Docker Desktop", { context: null }),
 ]
 
-function setup(endpoints: Record<string, string> = { 'desktop-linux': LOCAL, orbstack: LOCAL, prod: 'ssh://deploy@prod.example.com' }, extra: FakeRule[] = []) {
+function setup(endpoints: Record<string, string> = { "desktop-linux": LOCAL, orbstack: LOCAL, prod: "ssh://deploy@prod.example.com" }, extra: FakeRule[] = []) {
   const box = new Sandbox()
   const rules: FakeRule[] = [
     ...extra,
-    ...Object.entries(endpoints).map(([name, host]) => ({ args: ['context', 'inspect', name], stdout: `${host}\n` })),
-    { args: ['builder', 'prune'], stdout: 'Total: 1GB\n' },
-    { args: ['rmi'] },
+    ...Object.entries(endpoints).map(([name, host]) => ({ args: ["context", "inspect", name], stdout: `${host}\n` })),
+    { args: ["builder", "prune"], stdout: "Total: 1GB\n" },
+    { args: ["rmi"] },
   ]
-  const docker = box.fake('docker', rules)
-  const file = write(join(box.root, 'r.json'), JSON.stringify({ runtimes: ROWS }))
+  const docker = box.fake("docker", rules)
+  const file = write(join(box.root, "r.json"), JSON.stringify({ runtimes: ROWS }))
   // 옵션은 위치 인자 앞에 둔다. rest 의 `--apply` 는 앞으로 옮긴다
-  const run = (id: string, rest: string[]) => box.run('docker_cleanup', ['--runtime', id, ...rest.filter((a) => a === '--apply'), file, ...rest.filter((a) => a !== '--apply')])
+  const run = (id: string, rest: string[]) => box.run("docker_cleanup", ["--runtime", id, ...rest.filter((a) => a === "--apply"), file, ...rest.filter((a) => a !== "--apply")])
   const sent = () =>
     docker
       .calls()
       .map((c) => c.argv)
-      .filter((a) => a[0] === '--context')
+      .filter((a) => a[0] === "--context")
   return { box, docker, file, run, sent }
 }
 
-describe('이미지와 빌드 캐시 삭제', () => {
-  test('dry-run 은 보낼 명령만 보이고 docker 삭제 명령을 부르지 않는다', () => {
+describe("이미지와 빌드 캐시 삭제", () => {
+  test("dry-run 은 보낼 명령만 보이고 docker 삭제 명령을 부르지 않는다", () => {
     const { run, sent } = setup()
-    const done = run('docker-desktop', ['rmi', 'alpine:3', 'abc123def456'])
+    const done = run("docker-desktop", ["rmi", "alpine:3", "abc123def456"])
     assert.equal(done.code, 0, done.stderr)
     assert.equal(
       done.stdout,
-      '## dry-run (변경 없음, 실제 삭제는 --apply)\n런타임: Docker Desktop(docker-desktop), context: desktop-linux\n[삭제 예정] docker --context desktop-linux rmi alpine:3\n[삭제 예정] docker --context desktop-linux rmi abc123def456\n',
+      "## dry-run (변경 없음, 실제 삭제는 --apply)\n런타임: Docker Desktop(docker-desktop), context: desktop-linux\n[삭제 예정] docker --context desktop-linux rmi alpine:3\n[삭제 예정] docker --context desktop-linux rmi abc123def456\n",
     )
     assert.deepEqual(sent(), [])
   })
 
-  test('--apply 는 REF 마다 따로, 승인한 런타임의 context 로만 rmi 를 보낸다', () => {
+  test("--apply 는 REF 마다 따로, 승인한 런타임의 context 로만 rmi 를 보낸다", () => {
     const { run, sent } = setup()
-    const done = run('orbstack', ['--apply', 'rmi', 'alpine:3', 'abc123def456'])
+    const done = run("orbstack", ["--apply", "rmi", "alpine:3", "abc123def456"])
     assert.equal(done.code, 0, done.stderr)
     assert.deepEqual(sent(), [
-      ['--context', 'orbstack', 'rmi', 'alpine:3'],
-      ['--context', 'orbstack', 'rmi', 'abc123def456'],
+      ["--context", "orbstack", "rmi", "alpine:3"],
+      ["--context", "orbstack", "rmi", "abc123def456"],
     ])
-    assert.ok(done.stdout.startsWith('## 실행\n'))
+    assert.ok(done.stdout.startsWith("## 실행\n"))
   })
 
-  test('builder-prune 은 -af 로 그 context 에 한 번 보낸다', () => {
+  test("builder-prune 은 -af 로 그 context 에 한 번 보낸다", () => {
     const { run, sent } = setup()
-    const done = run('docker-desktop', ['--apply', 'builder-prune'])
+    const done = run("docker-desktop", ["--apply", "builder-prune"])
     assert.equal(done.code, 0, done.stderr)
-    assert.deepEqual(sent(), [['--context', 'desktop-linux', 'builder', 'prune', '-af']])
-    assert.ok(done.stdout.includes('[삭제] docker --context desktop-linux builder prune -af\nTotal: 1GB\n'))
+    assert.deepEqual(sent(), [["--context", "desktop-linux", "builder", "prune", "-af"]])
+    assert.ok(done.stdout.includes("[삭제] docker --context desktop-linux builder prune -af\nTotal: 1GB\n"))
   })
 
-  test('명령이 실패하면 그 줄을 실패로 보이고 나머지를 계속하며 종료 코드 1 이다', () => {
-    const { run, sent } = setup(undefined, [{ args: ['rmi', 'bad:1'], stderr: 'Error: No such image: bad:1', code: 1 }])
-    const done = run('docker-desktop', ['--apply', 'rmi', 'bad:1', 'good:1'])
+  test("명령이 실패하면 그 줄을 실패로 보이고 나머지를 계속하며 종료 코드 1 이다", () => {
+    const { run, sent } = setup(undefined, [{ args: ["rmi", "bad:1"], stderr: "Error: No such image: bad:1", code: 1 }])
+    const done = run("docker-desktop", ["--apply", "rmi", "bad:1", "good:1"])
     assert.equal(done.code, 1)
-    assert.ok(done.stdout.includes('[실패] docker --context desktop-linux rmi bad:1  Error: No such image: bad:1\n'), done.stdout)
+    assert.ok(done.stdout.includes("[실패] docker --context desktop-linux rmi bad:1  Error: No such image: bad:1\n"), done.stdout)
     assert.equal(sent().length, 2)
   })
 })
 
-describe('이 맥 밖의 엔진은 거부한다', () => {
-  test('조사 파일에서 원격인 런타임은 dry-run 도 --apply 도 5 이고 docker 를 부르지 않는다', () => {
+describe("이 맥 밖의 엔진은 거부한다", () => {
+  test("조사 파일에서 원격인 런타임은 dry-run 도 --apply 도 5 이고 docker 를 부르지 않는다", () => {
     const { run, docker } = setup()
     for (const rest of [
-      ['rmi', 'a:1'],
-      ['--apply', 'rmi', 'a:1'],
-      ['--apply', 'builder-prune'],
+      ["rmi", "a:1"],
+      ["--apply", "rmi", "a:1"],
+      ["--apply", "builder-prune"],
     ]) {
-      const done = run('remote:prod', rest)
+      const done = run("remote:prod", rest)
       assert.equal(done.code, 5, done.stderr)
-      assert.ok(done.stderr.includes('이 맥 밖의 엔진이다'))
+      assert.ok(done.stderr.includes("이 맥 밖의 엔진이다"))
     }
     assert.deepEqual(docker.calls(), [])
   })
 
-  test('조사 뒤 context 가 ssh 나 tcp 엔진을 가리키게 바뀌었으면 5 이고 삭제 명령을 보내지 않는다', () => {
-    for (const host of ['ssh://deploy@prod.example.com', 'tcp://10.0.0.5:2376', '']) {
-      const { run, docker } = setup({ 'desktop-linux': host })
-      const done = run('docker-desktop', ['--apply', 'rmi', 'a:1'])
+  test("조사 뒤 context 가 ssh 나 tcp 엔진을 가리키게 바뀌었으면 5 이고 삭제 명령을 보내지 않는다", () => {
+    for (const host of ["ssh://deploy@prod.example.com", "tcp://10.0.0.5:2376", ""]) {
+      const { run, docker } = setup({ "desktop-linux": host })
+      const done = run("docker-desktop", ["--apply", "rmi", "a:1"])
       assert.equal(done.code, 5, `${host}: ${done.stderr}`)
-      assert.ok(done.stderr.includes('이 맥의 unix 소켓이 아니다'))
+      assert.ok(done.stderr.includes("이 맥의 unix 소켓이 아니다"))
       assert.ok(
-        docker.calls().every((c) => c.argv[0] === 'context'),
-        '엔드포인트를 읽는 호출 말고는 부르지 않는다',
+        docker.calls().every((c) => c.argv[0] === "context"),
+        "엔드포인트를 읽는 호출 말고는 부르지 않는다",
       )
     }
   })
 
-  test('엔드포인트를 읽지 못하면 4 로 닫는다', () => {
+  test("엔드포인트를 읽지 못하면 4 로 닫는다", () => {
     const { docker, run } = setup()
-    docker.setRules([{ args: ['context', 'inspect'], stderr: 'context not found', code: 1 }, { args: ['rmi'] }])
-    const done = run('docker-desktop', ['--apply', 'rmi', 'a:1'])
+    docker.setRules([{ args: ["context", "inspect"], stderr: "context not found", code: 1 }, { args: ["rmi"] }])
+    const done = run("docker-desktop", ["--apply", "rmi", "a:1"])
     assert.equal(done.code, 4)
-    assert.ok(done.stderr.startsWith('docker 를 쓸 수 없다: context not found'))
-    assert.ok(docker.calls().every((c) => c.argv[0] === 'context'))
+    assert.ok(done.stderr.startsWith("docker 를 쓸 수 없다: context not found"))
+    assert.ok(docker.calls().every((c) => c.argv[0] === "context"))
   })
 })
 
-describe('입력 오류는 docker 를 부르기 전에 2 다', () => {
-  test('없는 런타임, context 없는 런타임, 모르는 동작, REF 개수, -로 시작하는 REF', () => {
+describe("입력 오류는 docker 를 부르기 전에 2 다", () => {
+  test("없는 런타임, context 없는 런타임, 모르는 동작, REF 개수, -로 시작하는 REF", () => {
     const { run, docker } = setup()
     const cases: [string, string[], string][] = [
-      ['nope', ['builder-prune'], '런타임 nope 가 조사 파일에 없다'],
-      ['docker-desktop-x', ['builder-prune'], 'context 가 없어 대상 엔진을 정할 수 없다'],
-      ['orbstack', ['prune'], '동작은 builder-prune, rmi 중 하나다'],
-      ['orbstack', ['rmi'], 'rmi 는 REF 가 하나 이상 필요하다'],
-      ['orbstack', ['builder-prune', 'a:1'], 'builder-prune 은 REF 를 받지 않는다'],
-      ['orbstack', ['rmi', '--', '-f', 'a:1'], 'REF 가 -로 시작한다(-f)'],
+      ["nope", ["builder-prune"], "런타임 nope 가 조사 파일에 없다"],
+      ["docker-desktop-x", ["builder-prune"], "context 가 없어 대상 엔진을 정할 수 없다"],
+      ["orbstack", ["prune"], "동작은 builder-prune, rmi 중 하나다"],
+      ["orbstack", ["rmi"], "rmi 는 REF 가 하나 이상 필요하다"],
+      ["orbstack", ["builder-prune", "a:1"], "builder-prune 은 REF 를 받지 않는다"],
+      ["orbstack", ["rmi", "--", "-f", "a:1"], "REF 가 -로 시작한다(-f)"],
     ]
     for (const [id, rest, message] of cases) {
       const done = run(id, rest)
-      assert.equal(done.code, 2, `${id} ${rest.join(' ')}: ${done.stderr}`)
+      assert.equal(done.code, 2, `${id} ${rest.join(" ")}: ${done.stderr}`)
       assert.ok(done.stderr.includes(message), done.stderr)
     }
     assert.deepEqual(docker.calls(), [])
   })
 })
 
-describe('이미지 조사 파일로 rmi', () => {
+describe("이미지 조사 파일로 rmi", () => {
   const IMAGES = [
-    { class: '사용 중', size: '8MB', size_bytes: 8_000_000, ref: 'alpine:latest', rmi: 'alpine:latest', id: 'a'.repeat(12), created: '', created_since: '' },
-    { class: '미사용', size: '300MB', size_bytes: 300_000_000, ref: 'old:1.0', rmi: 'old:1.0', id: 'b'.repeat(12), created: '', created_since: '' },
-    { class: '확인 필요(최근 생성)', size: '1GB', size_bytes: 1_000_000_000, ref: 'mine:dev', rmi: 'mine:dev', id: 'c'.repeat(12), created: '', created_since: '' },
-    { class: '미사용', size: '1.2GB', size_bytes: 1_200_000_000, ref: '<none>', rmi: 'd'.repeat(12), id: 'd'.repeat(12), created: '', created_since: '' },
+    { class: "사용 중", size: "8MB", size_bytes: 8_000_000, ref: "alpine:latest", rmi: "alpine:latest", id: "a".repeat(12), created: "", created_since: "" },
+    { class: "미사용", size: "300MB", size_bytes: 300_000_000, ref: "old:1.0", rmi: "old:1.0", id: "b".repeat(12), created: "", created_since: "" },
+    { class: "확인 필요(최근 생성)", size: "1GB", size_bytes: 1_000_000_000, ref: "mine:dev", rmi: "mine:dev", id: "c".repeat(12), created: "", created_since: "" },
+    { class: "미사용", size: "1.2GB", size_bytes: 1_200_000_000, ref: "<none>", rmi: "d".repeat(12), id: "d".repeat(12), created: "", created_since: "" },
   ]
 
-  function withFile(context: string | null = 'desktop-linux', images: unknown[] = IMAGES) {
+  function withFile(context: string | null = "desktop-linux", images: unknown[] = IMAGES) {
     const s = setup()
-    const imagesFile = write(join(s.box.root, 'images.json'), JSON.stringify({ ...(context ? { context } : {}), recent_hours: 24, images }))
+    const imagesFile = write(join(s.box.root, "images.json"), JSON.stringify({ ...(context ? { context } : {}), recent_hours: 24, images }))
     // 옵션은 위치 인자(RUNTIMES_JSON, 동작) 앞에 둔다
-    const runOpts = (id: string, opts: string[], rest: string[]) => s.box.run('docker_cleanup', ['--runtime', id, ...opts, s.file, ...rest])
-    const runFile = (id: string, cls: string, opts: string[] = []) => runOpts(id, ['--images-json', imagesFile, '--class', cls, ...opts], ['rmi'])
+    const runOpts = (id: string, opts: string[], rest: string[]) => s.box.run("docker_cleanup", ["--runtime", id, ...opts, s.file, ...rest])
+    const runFile = (id: string, cls: string, opts: string[] = []) => runOpts(id, ["--images-json", imagesFile, "--class", cls, ...opts], ["rmi"])
     return { ...s, imagesFile, runFile, runOpts }
   }
 
-  test('dry-run 은 그 분류의 rmi 값만 명령으로 보이고 개수와 합계를 적는다', () => {
+  test("dry-run 은 그 분류의 rmi 값만 명령으로 보이고 개수와 합계를 적는다", () => {
     const { runFile, sent } = withFile()
-    const done = runFile('docker-desktop', '미사용')
+    const done = runFile("docker-desktop", "미사용")
     assert.equal(done.code, 0, done.stderr)
     assert.equal(
       done.stdout,
-      '## dry-run (변경 없음, 실제 삭제는 --apply)\n런타임: Docker Desktop(docker-desktop), context: desktop-linux\n' +
-        '대상: 이미지 조사 파일의 미사용 2개, 합계 최대 1.5GB\n' +
-        `[삭제 예정] docker --context desktop-linux rmi old:1.0\n[삭제 예정] docker --context desktop-linux rmi ${'d'.repeat(12)}\n`,
+      "## dry-run (변경 없음, 실제 삭제는 --apply)\n런타임: Docker Desktop(docker-desktop), context: desktop-linux\n" +
+        "대상: 이미지 조사 파일의 미사용 2개, 합계 최대 1.5GB\n" +
+        `[삭제 예정] docker --context desktop-linux rmi old:1.0\n[삭제 예정] docker --context desktop-linux rmi ${"d".repeat(12)}\n`,
     )
     assert.deepEqual(sent(), [])
   })
 
-  test('태그가 둘인 이미지는 dry-run 합계에서 한 번만 센다', () => {
-    const shared = 'e'.repeat(12)
+  test("태그가 둘인 이미지는 dry-run 합계에서 한 번만 센다", () => {
+    const shared = "e".repeat(12)
     const images = [
-      { class: '미사용', size: '300MB', size_bytes: 300_000_000, ref: 'app:1', rmi: 'app:1', id: shared, created: '', created_since: '' },
-      { class: '미사용', size: '300MB', size_bytes: 300_000_000, ref: 'app:latest', rmi: 'app:latest', id: shared, created: '', created_since: '' },
-      { class: '미사용', size: '1.2GB', size_bytes: 1_200_000_000, ref: 'other:1', rmi: 'other:1', id: 'f'.repeat(12), created: '', created_since: '' },
-      { class: '미사용', size: '10MB', size_bytes: 10_000_000, ref: 'no-id:1', rmi: 'no-id:1', created: '', created_since: '' },
-      { class: '미사용', size: '10MB', size_bytes: 10_000_000, ref: 'no-id:2', rmi: 'no-id:2', created: '', created_since: '' },
+      { class: "미사용", size: "300MB", size_bytes: 300_000_000, ref: "app:1", rmi: "app:1", id: shared, created: "", created_since: "" },
+      { class: "미사용", size: "300MB", size_bytes: 300_000_000, ref: "app:latest", rmi: "app:latest", id: shared, created: "", created_since: "" },
+      { class: "미사용", size: "1.2GB", size_bytes: 1_200_000_000, ref: "other:1", rmi: "other:1", id: "f".repeat(12), created: "", created_since: "" },
+      { class: "미사용", size: "10MB", size_bytes: 10_000_000, ref: "no-id:1", rmi: "no-id:1", created: "", created_since: "" },
+      { class: "미사용", size: "10MB", size_bytes: 10_000_000, ref: "no-id:2", rmi: "no-id:2", created: "", created_since: "" },
     ]
-    const { runFile } = withFile('desktop-linux', images)
-    const done = runFile('docker-desktop', '미사용')
+    const { runFile } = withFile("desktop-linux", images)
+    const done = runFile("docker-desktop", "미사용")
     assert.equal(done.code, 0, done.stderr)
     // 같은 id 300MB 는 한 번, 다른 이미지 1.2GB, id 없는 두 행은 각각 10MB. 300+1200+10+10 = 1520MB → 1.5GB
-    assert.ok(done.stdout.includes('대상: 이미지 조사 파일의 미사용 5개, 합계 최대 1.5GB\n'), done.stdout)
-    assert.ok(done.stdout.includes('rmi app:1\n') && done.stdout.includes('rmi app:latest\n'), done.stdout)
+    assert.ok(done.stdout.includes("대상: 이미지 조사 파일의 미사용 5개, 합계 최대 1.5GB\n"), done.stdout)
+    assert.ok(done.stdout.includes("rmi app:1\n") && done.stdout.includes("rmi app:latest\n"), done.stdout)
   })
 
-  test('--apply 는 그 분류의 이미지마다 rmi 를 따로 보낸다', () => {
+  test("--apply 는 그 분류의 이미지마다 rmi 를 따로 보낸다", () => {
     const { runFile, sent } = withFile()
-    const done = runFile('docker-desktop', '확인 필요(최근 생성)', ['--apply'])
+    const done = runFile("docker-desktop", "확인 필요(최근 생성)", ["--apply"])
     assert.equal(done.code, 0, done.stderr)
-    assert.deepEqual(sent(), [['--context', 'desktop-linux', 'rmi', 'mine:dev']])
+    assert.deepEqual(sent(), [["--context", "desktop-linux", "rmi", "mine:dev"]])
   })
 
-  test('--class 를 거듭 주면 두 분류를 한 번에 지운다', () => {
+  test("--class 를 거듭 주면 두 분류를 한 번에 지운다", () => {
     const { runOpts, imagesFile, sent } = withFile()
-    const opts = ['--images-json', imagesFile, '--class', '미사용', '--class', '확인 필요(최근 생성)']
-    const dry = runOpts('docker-desktop', opts, ['rmi'])
+    const opts = ["--images-json", imagesFile, "--class", "미사용", "--class", "확인 필요(최근 생성)"]
+    const dry = runOpts("docker-desktop", opts, ["rmi"])
     assert.equal(dry.code, 0, dry.stderr)
-    assert.ok(dry.stdout.includes('대상: 이미지 조사 파일의 미사용, 확인 필요(최근 생성) 3개, 합계 최대 2.5GB'), dry.stdout)
+    assert.ok(dry.stdout.includes("대상: 이미지 조사 파일의 미사용, 확인 필요(최근 생성) 3개, 합계 최대 2.5GB"), dry.stdout)
     assert.deepEqual(sent(), [])
-    const done = runOpts('docker-desktop', ['--apply', ...opts], ['rmi'])
+    const done = runOpts("docker-desktop", ["--apply", ...opts], ["rmi"])
     assert.equal(done.code, 0, done.stderr)
     assert.deepEqual(sent(), [
-      ['--context', 'desktop-linux', 'rmi', 'old:1.0'],
-      ['--context', 'desktop-linux', 'rmi', 'mine:dev'],
-      ['--context', 'desktop-linux', 'rmi', 'd'.repeat(12)],
+      ["--context", "desktop-linux", "rmi", "old:1.0"],
+      ["--context", "desktop-linux", "rmi", "mine:dev"],
+      ["--context", "desktop-linux", "rmi", "d".repeat(12)],
     ])
   })
 
-  test('--class 를 거듭 줄 때 `사용 중` 이 하나라도 섞이면 2 이고 docker 를 부르지 않는다', () => {
+  test("--class 를 거듭 줄 때 `사용 중` 이 하나라도 섞이면 2 이고 docker 를 부르지 않는다", () => {
     const { runOpts, imagesFile, docker } = withFile()
-    const done = runOpts('docker-desktop', ['--apply', '--images-json', imagesFile, '--class', '미사용', '--class', '사용 중'], ['rmi'])
+    const done = runOpts("docker-desktop", ["--apply", "--images-json", imagesFile, "--class", "미사용", "--class", "사용 중"], ["rmi"])
     assert.equal(done.code, 2, done.stderr)
-    assert.ok(done.stderr.includes('invalid choice'), done.stderr)
+    assert.ok(done.stderr.includes("invalid choice"), done.stderr)
     assert.deepEqual(docker.calls(), [])
   })
 
-  test('그 분류의 이미지가 없으면 docker 를 부르지 않고 0 이다', () => {
-    const { runFile, docker } = withFile('desktop-linux', [IMAGES[0]])
-    const done = runFile('docker-desktop', '미사용', ['--apply'])
+  test("그 분류의 이미지가 없으면 docker 를 부르지 않고 0 이다", () => {
+    const { runFile, docker } = withFile("desktop-linux", [IMAGES[0]])
+    const done = runFile("docker-desktop", "미사용", ["--apply"])
     assert.equal(done.code, 0, done.stderr)
-    assert.equal(done.stdout, '이미지 조사 파일에 미사용 이미지가 없다. 보낼 명령이 없다\n')
+    assert.equal(done.stdout, "이미지 조사 파일에 미사용 이미지가 없다. 보낼 명령이 없다\n")
     assert.deepEqual(docker.calls(), [])
   })
 
-  test('파일의 context 가 런타임의 context 와 다르면 2 이고 docker 를 부르지 않는다', () => {
-    for (const context of ['orbstack', null]) {
+  test("파일의 context 가 런타임의 context 와 다르면 2 이고 docker 를 부르지 않는다", () => {
+    for (const context of ["orbstack", null]) {
       const { runFile, docker } = withFile(context)
-      const done = runFile('docker-desktop', '미사용', ['--apply'])
+      const done = runFile("docker-desktop", "미사용", ["--apply"])
       assert.equal(done.code, 2, done.stderr)
-      assert.ok(done.stderr.includes('이미지 조사 파일의 context'), done.stderr)
+      assert.ok(done.stderr.includes("이미지 조사 파일의 context"), done.stderr)
       assert.deepEqual(docker.calls(), [])
     }
   })
 
-  test('조합이 맞지 않거나 형식이 틀리면 2 이고 docker 를 부르지 않는다', () => {
+  test("조합이 맞지 않거나 형식이 틀리면 2 이고 docker 를 부르지 않는다", () => {
     const { runOpts, imagesFile, box, docker } = withFile()
-    const broken = write(join(box.root, 'broken.json'), JSON.stringify({ images: [{ class: '미사용' }] }))
+    const broken = write(join(box.root, "broken.json"), JSON.stringify({ images: [{ class: "미사용" }] }))
     const cases: [string[], string[], string][] = [
-      [['--images-json', imagesFile], ['rmi'], '--images-json 과 --class 는 함께 준다'],
-      [['--class', '미사용'], ['rmi', 'a:1'], '--images-json 과 --class 는 함께 준다'],
-      [['--images-json', imagesFile, '--class', '미사용'], ['rmi', 'a:1'], 'REF 없이 rmi 에만 쓴다'],
-      [['--images-json', imagesFile, '--class', '미사용'], ['builder-prune'], 'REF 없이 rmi 에만 쓴다'],
-      [['--images-json', imagesFile, '--class', '사용 중'], ['rmi'], 'invalid choice'],
-      [['--images-json', broken, '--class', '미사용'], ['rmi'], 'docker_images.ts --json-out 형식이 아니다'],
-      [['--images-json', join(box.root, 'none.json'), '--class', '미사용'], ['rmi'], '입력을 읽을 수 없다'],
+      [["--images-json", imagesFile], ["rmi"], "--images-json 과 --class 는 함께 준다"],
+      [["--class", "미사용"], ["rmi", "a:1"], "--images-json 과 --class 는 함께 준다"],
+      [["--images-json", imagesFile, "--class", "미사용"], ["rmi", "a:1"], "REF 없이 rmi 에만 쓴다"],
+      [["--images-json", imagesFile, "--class", "미사용"], ["builder-prune"], "REF 없이 rmi 에만 쓴다"],
+      [["--images-json", imagesFile, "--class", "사용 중"], ["rmi"], "invalid choice"],
+      [["--images-json", broken, "--class", "미사용"], ["rmi"], "docker_images.ts --json-out 형식이 아니다"],
+      [["--images-json", join(box.root, "none.json"), "--class", "미사용"], ["rmi"], "입력을 읽을 수 없다"],
     ]
     for (const [opts, rest, message] of cases) {
-      const done = runOpts('docker-desktop', opts, rest)
-      const label = [...opts, ...rest].join(' ')
+      const done = runOpts("docker-desktop", opts, rest)
+      const label = [...opts, ...rest].join(" ")
       assert.equal(done.code, 2, `${label}: ${done.stderr}`)
       assert.ok(done.stderr.includes(message), `${label}: ${done.stderr}`)
     }
@@ -253,40 +253,40 @@ describe('이미지 조사 파일로 rmi', () => {
   })
 })
 
-describe('builder prune 의 시간 제한', () => {
-  const SHOWN = 'docker --context desktop-linux builder prune -af'
-  const timeout = { code: -9, stdout: '', stderr: '', failure: 'timeout' as const, message: 'timed out after 1800 seconds' }
-  const df = (size: string) => () => [JSON.stringify({ Type: 'Images', Size: '5GB' }), JSON.stringify({ Type: 'Build Cache', Size: size })].join('\n') + '\n'
+describe("builder prune 의 시간 제한", () => {
+  const SHOWN = "docker --context desktop-linux builder prune -af"
+  const timeout = { code: -9, stdout: "", stderr: "", failure: "timeout" as const, message: "timed out after 1800 seconds" }
+  const df = (size: string) => () => [JSON.stringify({ Type: "Images", Size: "5GB" }), JSON.stringify({ Type: "Build Cache", Size: size })].join("\n") + "\n"
 
-  test('시간 제한에 걸려도 다시 읽은 빌드 캐시가 0B 면 성공이다', () => {
-    const [ok, text] = settleBuilderPrune(SHOWN, timeout, df('0B'))
+  test("시간 제한에 걸려도 다시 읽은 빌드 캐시가 0B 면 성공이다", () => {
+    const [ok, text] = settleBuilderPrune(SHOWN, timeout, df("0B"))
     assert.equal(ok, true)
-    assert.ok(text.startsWith(`[삭제] ${SHOWN}\n`) && text.includes('0B 라 정리된 것으로 본다'), text)
+    assert.ok(text.startsWith(`[삭제] ${SHOWN}\n`) && text.includes("0B 라 정리된 것으로 본다"), text)
   })
 
-  test('남은 빌드 캐시가 있거나 다시 읽지 못하면 실패이고 이유를 적는다', () => {
-    const left = settleBuilderPrune(SHOWN, timeout, df('1.2GB'))
+  test("남은 빌드 캐시가 있거나 다시 읽지 못하면 실패이고 이유를 적는다", () => {
+    const left = settleBuilderPrune(SHOWN, timeout, df("1.2GB"))
     assert.equal(left[0], false)
     assert.ok(left[1].startsWith(`[실패] ${SHOWN}  timed out after 1800 seconds. 남은 빌드 캐시: 1.2GB`), left[1])
     const unread = settleBuilderPrune(SHOWN, timeout, () => {
-      throw new Error('daemon gone')
+      throw new Error("daemon gone")
     })
     assert.equal(unread[0], false)
-    assert.ok(unread[1].includes('남은 빌드 캐시를 다시 읽지 못했다: daemon gone'), unread[1])
-    const noRow = settleBuilderPrune(SHOWN, timeout, () => '')
-    assert.ok(!noRow[0] && noRow[1].includes('남은 빌드 캐시: 읽지 못함'), noRow[1])
+    assert.ok(unread[1].includes("남은 빌드 캐시를 다시 읽지 못했다: daemon gone"), unread[1])
+    const noRow = settleBuilderPrune(SHOWN, timeout, () => "")
+    assert.ok(!noRow[0] && noRow[1].includes("남은 빌드 캐시: 읽지 못함"), noRow[1])
   })
 
-  test('성공과 시간 초과가 아닌 실패는 다시 읽지 않는다', () => {
+  test("성공과 시간 초과가 아닌 실패는 다시 읽지 않는다", () => {
     const never = () => {
-      throw new Error('부르면 안 된다')
+      throw new Error("부르면 안 된다")
     }
-    assert.deepEqual(settleBuilderPrune(SHOWN, { ...timeout, code: 0, failure: null, stdout: 'Total: 1GB\n' }, never), [true, `[삭제] ${SHOWN}\nTotal: 1GB\n`])
-    assert.deepEqual(settleBuilderPrune(SHOWN, { ...timeout, code: 1, failure: null, stderr: 'boom\n' }, never), [false, `[실패] ${SHOWN}  boom\n`])
+    assert.deepEqual(settleBuilderPrune(SHOWN, { ...timeout, code: 0, failure: null, stdout: "Total: 1GB\n" }, never), [true, `[삭제] ${SHOWN}\nTotal: 1GB\n`])
+    assert.deepEqual(settleBuilderPrune(SHOWN, { ...timeout, code: 1, failure: null, stderr: "boom\n" }, never), [false, `[실패] ${SHOWN}  boom\n`])
   })
 
-  test('buildCacheBytes 는 Build Cache 줄의 크기를 바이트로 읽는다', () => {
-    assert.equal(buildCacheBytes(df('38.7GB')()), 38_700_000_000)
-    assert.equal(buildCacheBytes(''), null)
+  test("buildCacheBytes 는 Build Cache 줄의 크기를 바이트로 읽는다", () => {
+    assert.equal(buildCacheBytes(df("38.7GB")()), 38_700_000_000)
+    assert.equal(buildCacheBytes(""), null)
   })
 })

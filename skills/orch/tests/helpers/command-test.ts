@@ -1,15 +1,15 @@
-import { join, resolve } from 'node:path'
-import type { TestContext } from 'node:test'
-import { matchRule, type FakeRule, type FakeCall, type FakeBin } from '../../../../modules/testkit/fake-bin.ts'
-import { childEnv, currentRunner, runAsync, withRun, withRunAsync, type RunOptions, type Runner, type RunResult } from '../../scripts/lib/proc.ts'
-import { test as repoTest } from './repo-path-test.ts'
-import { runBody } from '../fixtures/node-body.ts'
+import { join, resolve } from "node:path"
+import type { TestContext } from "node:test"
+import { matchRule, type FakeRule, type FakeCall, type FakeBin } from "../../../../modules/testkit/fake-bin.ts"
+import { childEnv, currentRunner, runAsync, withRun, withRunAsync, type RunOptions, type Runner, type RunResult } from "../../scripts/lib/proc.ts"
+import { test as repoTest } from "./repo-path-test.ts"
+import { runBody } from "../fixtures/node-body.ts"
 
 const commands = new Map<string, Runner>()
 
 // 가짜 경로에 실행 파일을 만들지 않고, 명령을 받은 함수가 종료 코드와 출력을 돌려준다.
 export function fakeCommand(file: string, answer: (args: string[], opts?: RunOptions) => Partial<RunResult>): string {
-  commands.set(file, ([, ...args], opts) => ({ code: 0, stdout: '', stderr: '', timedOut: false, ...answer(args, opts) }))
+  commands.set(file, ([, ...args], opts) => ({ code: 0, stdout: "", stderr: "", timedOut: false, ...answer(args, opts) }))
   return file
 }
 
@@ -23,7 +23,7 @@ export function fakeCommandRules(dir: string, name: string, rules: FakeRule[], {
   const path = fakeCommand(join(dir, name), (argv, opts) => {
     const env = childEnv(opts?.env) ?? process.env
     calls.push({ argv, env: Object.fromEntries(recordEnv.map((key) => [key, env[key] ?? null])), cwd: resolve(opts?.cwd ?? process.cwd()) })
-    const { code = 0, stdout = '', stderr = '' } = matchRule(current, argv) ?? {}
+    const { code = 0, stdout = "", stderr = "" } = matchRule(current, argv) ?? {}
     return { code, stdout, stderr }
   })
   return {

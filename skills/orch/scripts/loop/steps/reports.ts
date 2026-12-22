@@ -3,14 +3,14 @@
 //     확인이 실패하면 errors 의 done@<Run>, lost@<Run> 에 이유를 둔다. 같은 틱에 그 Run 의 질문 확인도 실패했으면 로그에만 쓰고 비워 둔다. Orca 가 꺼진 틱에 같은 원인으로 두 번 깨우지 않는다.
 //     완료 보고를 확인한 Run 에서는 이 저장소가 맡은 끝난 dispatch 의 일시 중지 표시를 정리한다. 지우는 조건은 lib/worker/pause.ts 머리 주석이 소유한다.
 
-import { defaultBase } from '../../lib/git.ts'
-import { watchLost } from '../../lib/worker/lost-workers.ts'
-import { dropEndedPauses } from '../../lib/worker/pause.ts'
-import { flushDigest } from '../../lib/coordinator/notice-digest.ts'
-import { watchCompletions } from '../completion-watch.ts'
-import type { StepContext, StepResult, StepState } from './context.ts'
-import { reporter } from './errors.ts'
-import { log, oneLine, rowsOf } from './shared.ts'
+import { defaultBase } from "../../lib/git.ts"
+import { watchLost } from "../../lib/worker/lost-workers.ts"
+import { dropEndedPauses } from "../../lib/worker/pause.ts"
+import { flushDigest } from "../../lib/coordinator/notice-digest.ts"
+import { watchCompletions } from "../completion-watch.ts"
+import type { StepContext, StepResult, StepState } from "./context.ts"
+import { reporter } from "./errors.ts"
+import { log, oneLine, rowsOf } from "./shared.ts"
 
 export async function checkReports(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { runs } = ctx
@@ -25,14 +25,14 @@ export async function checkReports(ctx: StepContext, state: StepState): Promise<
     }
     const actions = [
       [
-        'done',
+        "done",
         async () => {
-          await watchCompletions(ctx.repo, run, defaultBase(ctx.repo) ?? '', ctx.completions.get(run))
+          await watchCompletions(ctx.repo, run, defaultBase(ctx.repo) ?? "", ctx.completions.get(run))
           const rows = rowsOf(run, ctx.lookup)
           if (rows.ok) dropEndedPauses(ctx.repo, run, rows.rows)
         },
       ],
-      ['lost', () => watchLost(ctx.repo, run, defaultBase(ctx.repo) ?? '', rowsOf(run, ctx.lookup))],
+      ["lost", () => watchLost(ctx.repo, run, defaultBase(ctx.repo) ?? "", rowsOf(run, ctx.lookup))],
     ] as const
     for (const [source, action] of actions) {
       try {

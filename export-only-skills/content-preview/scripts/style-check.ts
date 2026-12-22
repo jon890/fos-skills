@@ -21,12 +21,12 @@
 // 찾는 순서는 KOREAN_CHECK 환경 변수, 이 스킬의 형제 디렉터리, 개인 스킬 디렉터리(~/.claude/skills/korean-check)다.
 // korean-check 의 check.ts 를 node 로 부른다. 실행 권한은 필요 없다.
 
-import { mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { constants as osConstants, tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { reportTaskLinks } from './dooray-preview/task-links.ts'
-import { isMain, spawnSync, write } from './io.ts'
-import { pyReadText } from './kit/py.ts'
+import { mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { constants as osConstants, tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { reportTaskLinks } from "./dooray-preview/task-links.ts"
+import { isMain, spawnSync, write } from "./io.ts"
+import { pyReadText } from "./kit/py.ts"
 
 const isFile = (path: string) => {
   try {
@@ -37,26 +37,26 @@ const isFile = (path: string) => {
 }
 
 const MISSING_CHECK =
-  'korean-check 를 찾지 못해 표기 검사를 돌리지 못했다.\n' +
-  '찾은 곳은 셋이다. KOREAN_CHECK, 이 스킬의 형제 디렉터리, 개인 스킬 디렉터리다.\n' +
-  'korean-check 를 함께 받거나 KOREAN_CHECK 로 경로를 준다.\n'
+  "korean-check 를 찾지 못해 표기 검사를 돌리지 못했다.\n" +
+  "찾은 곳은 셋이다. KOREAN_CHECK, 이 스킬의 형제 디렉터리, 개인 스킬 디렉터리다.\n" +
+  "korean-check 를 함께 받거나 KOREAN_CHECK 로 경로를 준다.\n"
 
-const PREVIEW_BLOCKED = '표기 검사를 돌리지 못해 미리보기를 만들지 않는다.\n'
-const PREVIEW_REJECTED = '표기 검사에 걸려 미리보기를 만들지 않는다.\n'
+const PREVIEW_BLOCKED = "표기 검사를 돌리지 못해 미리보기를 만들지 않는다.\n"
+const PREVIEW_REJECTED = "표기 검사에 걸려 미리보기를 만들지 않는다.\n"
 
 // 스킬 디렉터리가 심링크라 논리 경로로는 저장소 밖으로 나가므로 실체 경로를 잡는다.
 // 순서는 KOREAN_CHECK, 이 스킬의 형제 디렉터리, 개인 스킬 디렉터리다. 없으면 빈 문자열이다.
 function findKoreanCheck(): string {
-  const skillDir = realpathSync(join(import.meta.dirname, '..'))
-  const sibling = join(dirname(skillDir), 'korean-check')
-  for (const cand of [`${process.env.KOREAN_CHECK ?? ''}/scripts/check.ts`, join(sibling, 'scripts/check.ts'), `${process.env.HOME ?? ''}/.claude/skills/korean-check/scripts/check.ts`]) {
-    if (cand === '/scripts/check.ts' || !isFile(cand)) continue
+  const skillDir = realpathSync(join(import.meta.dirname, ".."))
+  const sibling = join(dirname(skillDir), "korean-check")
+  for (const cand of [`${process.env.KOREAN_CHECK ?? ""}/scripts/check.ts`, join(sibling, "scripts/check.ts"), `${process.env.HOME ?? ""}/.claude/skills/korean-check/scripts/check.ts`]) {
+    if (cand === "/scripts/check.ts" || !isFile(cand)) continue
     return cand
   }
-  return ''
+  return ""
 }
 
-export type PreviewStyleMode = 'task' | 'comment' | 'messenger' | 'github'
+export type PreviewStyleMode = "task" | "comment" | "messenger" | "github"
 export type PreviewStyleGate = { code: number; warnings: string[] }
 
 // 미리보기 생성기가 HTML 을 만들기 전에 이 명령과 같은 검사를 본문에 돌린다.
@@ -64,17 +64,17 @@ export type PreviewStyleGate = { code: number; warnings: string[] }
 // 우회 옵션은 없다. 통과 안내는 내지 않는다. 생성기가 내는 성공 출력과 섞이지 않게 한다.
 // 종료 코드 0 은 통과, 1 은 위반이고 걸린 줄은 stderr, 2 는 검사기가 돌지 못함이다.
 export function gatePreviewBody(body: string, mode: PreviewStyleMode): PreviewStyleGate {
-  const dir = mkdtempSync(join(tmpdir(), 'content-preview-style-'))
-  const file = join(dir, 'body.md')
+  const dir = mkdtempSync(join(tmpdir(), "content-preview-style-"))
+  const file = join(dir, "body.md")
   const warnings: string[] = []
   const emit = (text: string) => {
-    const relabeled = text.split(file).join('(본문)')
+    const relabeled = text.split(file).join("(본문)")
     if (!relabeled) return
-    write(2, relabeled.endsWith('\n') ? relabeled : `${relabeled}\n`)
+    write(2, relabeled.endsWith("\n") ? relabeled : `${relabeled}\n`)
   }
   try {
     writeFileSync(file, body)
-    if (mode === 'task' || mode === 'comment') {
+    if (mode === "task" || mode === "comment") {
       const links = reportTaskLinks([body])
       warnings.push(...links.warnings)
       if (links.failed) return { code: 1, warnings }
@@ -87,7 +87,7 @@ export function gatePreviewBody(body: string, mode: PreviewStyleMode): PreviewSt
       return { code: 2, warnings }
     }
 
-    const done = spawnSync(process.execPath, [check, file], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
+    const done = spawnSync(process.execPath, [check, file], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] })
     if (done.error) {
       write(2, `${check}: ${done.error.message}\n`)
       write(2, PREVIEW_BLOCKED)
@@ -99,7 +99,7 @@ export function gatePreviewBody(body: string, mode: PreviewStyleMode): PreviewSt
     }
     const code = done.status ?? 2
     if (code === 0) return { code: 0, warnings }
-    emit(done.stdout ?? '')
+    emit(done.stdout ?? "")
     write(2, code === 1 ? PREVIEW_REJECTED : PREVIEW_BLOCKED)
     return { code: code === 1 ? 1 : 2, warnings }
   } finally {
@@ -109,17 +109,17 @@ export function gatePreviewBody(body: string, mode: PreviewStyleMode): PreviewSt
 
 export function main(argv: string[]): number {
   if (argv.length === 0) {
-    write(2, '검사할 파일이나 --text 가 필요하다\n')
+    write(2, "검사할 파일이나 --text 가 필요하다\n")
     return 2
   }
 
-  const modeIndex = argv[0]?.startsWith('-') && !argv[0].startsWith('--mode') ? -1 : argv.findIndex((arg) => arg === '--mode' || arg.startsWith('--mode='))
+  const modeIndex = argv[0]?.startsWith("-") && !argv[0].startsWith("--mode") ? -1 : argv.findIndex((arg) => arg === "--mode" || arg.startsWith("--mode="))
   if (modeIndex >= 0) {
     const option = argv[modeIndex]
-    const mode = option === '--mode' ? argv[modeIndex + 1] : option.slice('--mode='.length)
-    argv = [...argv.slice(0, modeIndex), ...argv.slice(modeIndex + (option === '--mode' ? 2 : 1))]
-    if ((mode !== 'task' && mode !== 'comment') || !argv.length || argv.some((arg) => arg.startsWith('-') || !arg.endsWith('.md'))) {
-      write(2, '--mode task 또는 --mode comment 뒤에 검사할 Markdown 파일을 넣으세요.\n')
+    const mode = option === "--mode" ? argv[modeIndex + 1] : option.slice("--mode=".length)
+    argv = [...argv.slice(0, modeIndex), ...argv.slice(modeIndex + (option === "--mode" ? 2 : 1))]
+    if ((mode !== "task" && mode !== "comment") || !argv.length || argv.some((arg) => arg.startsWith("-") || !arg.endsWith(".md"))) {
+      write(2, "--mode task 또는 --mode comment 뒤에 검사할 Markdown 파일을 넣으세요.\n")
       return 2
     }
     let bodies: string[]
@@ -139,7 +139,7 @@ export function main(argv: string[]): number {
     return 2
   }
 
-  const done = spawnSync(process.execPath, [check, ...argv], { stdio: 'inherit' })
+  const done = spawnSync(process.execPath, [check, ...argv], { stdio: "inherit" })
   if (done.error) {
     write(2, `${check}: ${done.error.message}\n`)
     return 126

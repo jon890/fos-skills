@@ -6,10 +6,10 @@
 //               killGroup 으로 TERM 을 받으면 신호로 끝난다. ignoreTerm 이면 TERM 을 무시하고 KILL 에만 끝난다
 //   signals     main 이 건 신호 처리기. send 로 신호가 온 것처럼 부른다
 
-import { EventEmitter } from 'node:events'
-import type { ChildProcess, SpawnOptions } from 'node:child_process'
-import type { LockStop } from '../../scripts/lib/flock.ts'
-import type { SlotDeps } from '../../scripts/slot/heavy-slot.ts'
+import { EventEmitter } from "node:events"
+import type { ChildProcess, SpawnOptions } from "node:child_process"
+import type { LockStop } from "../../scripts/lib/flock.ts"
+import type { SlotDeps } from "../../scripts/slot/heavy-slot.ts"
 
 export function memoryLock() {
   const held = new Map<string, Promise<void>>()
@@ -60,7 +60,7 @@ export function memoryLock() {
     }
   }
   return {
-    lock: lock as SlotDeps['lock'],
+    lock: lock as SlotDeps["lock"],
     // 테스트가 먼저 쥔다. 놓는 함수를 돌려준다
     hold: (file: string): (() => void) => acquire(file).release,
     // file 을 기다리는 호출 수
@@ -70,7 +70,7 @@ export function memoryLock() {
 
 export type Spawned = { command: string; args: string[]; options: SpawnOptions; pid: number; child: FakeChild }
 // 띄운 명령을 어떻게 끝낼지. 숫자면 그 종료 코드로 바로 끝나고, hold 면 finish 나 신호가 올 때까지 산다
-export type Decide = (call: Spawned) => number | 'hold' | 'ignore-term'
+export type Decide = (call: Spawned) => number | "hold" | "ignore-term"
 
 export class FakeChild extends EventEmitter {
   pid: number
@@ -86,8 +86,8 @@ export class FakeChild extends EventEmitter {
     this.exitCode = code
     this.signalCode = signal
     setImmediate(() => {
-      this.emit('exit', code, signal)
-      this.emit('close', code, signal)
+      this.emit("exit", code, signal)
+      this.emit("close", code, signal)
     })
   }
 }
@@ -101,15 +101,15 @@ export function children(decide: Decide = () => 0) {
     const call: Spawned = { command, args, options, pid: child.pid, child }
     spawned.push(call)
     const how = decide(call)
-    if (how === 'ignore-term') child.ignoreTerm = true
-    else if (how !== 'hold') child.finish(how)
+    if (how === "ignore-term") child.ignoreTerm = true
+    else if (how !== "hold") child.finish(how)
     return child as unknown as ChildProcess
   }
   const killGroup = (pid: number, signal: NodeJS.Signals): void => {
     sent.push(`${signal} ${pid}`)
     const call = spawned.find((s) => s.pid === pid)
     if (!call) return
-    if (signal === 'SIGTERM' && call.child.ignoreTerm) return
+    if (signal === "SIGTERM" && call.child.ignoreTerm) return
     call.child.finish(null, signal)
   }
   return { spawn, killGroup, spawned, sent }
@@ -127,7 +127,7 @@ export function signals() {
       handler = h
     },
     send: (signal: NodeJS.Signals) => {
-      if (!handler) throw new Error('main 이 신호 처리기를 걸지 않았다')
+      if (!handler) throw new Error("main 이 신호 처리기를 걸지 않았다")
       handler(signal)
     },
     armed: () => handler !== null,

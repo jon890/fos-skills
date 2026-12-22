@@ -1,40 +1,40 @@
 // 회신이 없는 인계의 다시 보내기, 전송 실패, 넘긴 수와 상태 명령, 장부 복구를 본다. 준비 도구는 distribute-tick-world.ts 에 있다.
 
-import assert from 'node:assert/strict'
-import { rmSync } from 'node:fs'
-import { join } from 'node:path'
-import { describe, test } from 'node:test'
-import { main as orch } from '../../../bin/orch.ts'
-import { freshReference, throughEntry } from '../../../tests/helpers/entry-start.ts'
-import { readRecords } from './handoff-records.ts'
-import { ISSUE } from '../../../tests/helpers/claims-fixture.ts'
-import { B, MIN, T0, world, tick, waits, enqueue, items, box, ledger, kinds, syncB, handoff, reserve, status } from '../../../tests/helpers/distribute-tick-world.ts'
+import assert from "node:assert/strict"
+import { rmSync } from "node:fs"
+import { join } from "node:path"
+import { describe, test } from "node:test"
+import { main as orch } from "../../../bin/orch.ts"
+import { freshReference, throughEntry } from "../../../tests/helpers/entry-start.ts"
+import { readRecords } from "./handoff-records.ts"
+import { ISSUE } from "../../../tests/helpers/claims-fixture.ts"
+import { B, MIN, T0, world, tick, waits, enqueue, items, box, ledger, kinds, syncB, handoff, reserve, status } from "../../../tests/helpers/distribute-tick-world.ts"
 
-describe('회신이 없는 인계와 넘긴 수', () => {
-  test('보낸 뒤 30분 동안 회신이 없으면 같은 인계를 한 번 다시 보내고, 다시 30분 뒤 한 번 알린다', async () => {
+describe("회신이 없는 인계와 넘긴 수", () => {
+  test("보낸 뒤 30분 동안 회신이 없으면 같은 인계를 한 번 다시 보내고, 다시 30분 뒤 한 번 알린다", async () => {
     const w = world()
-    enqueue(w.a, 'w1', 'feat-a')
-    assert.deepEqual(kinds(await tick(w.a, 10)), ['DISTRIBUTED'])
+    enqueue(w.a, "w1", "feat-a")
+    assert.deepEqual(kinds(await tick(w.a, 10)), ["DISTRIBUTED"])
     const sentAt = (Date.parse(readRecords(w.a.repo)[0].recordedAt!) - T0) / MIN
     assert.deepEqual((await tick(w.a, sentAt + 29)).notices, [])
     const again = await tick(w.a, sentAt + 30)
-    assert.deepEqual(kinds(again), ['DISTRIBUTE-RESENT'])
+    assert.deepEqual(kinds(again), ["DISTRIBUTE-RESENT"])
     assert.equal(box(w).length, 2)
-    assert.equal(box(w)[1].subject, box(w)[0].subject, '같은 번호로 다시 보낸다')
-    assert.equal(box(w)[1].body, box(w)[0].body, '같은 본문으로 다시 보낸다')
+    assert.equal(box(w)[1].subject, box(w)[0].subject, "같은 번호로 다시 보낸다")
+    assert.equal(box(w)[1].body, box(w)[0].body, "같은 본문으로 다시 보낸다")
     assert.deepEqual((await tick(w.a, sentAt + 59)).notices, [])
     const silent = await tick(w.a, sentAt + 60)
-    assert.deepEqual(kinds(silent), ['DISTRIBUTE-NO-REPLY'])
+    assert.deepEqual(kinds(silent), ["DISTRIBUTE-NO-REPLY"])
     assert.match(silent.notices[0].text, /^feat-a ho-\S+ mac-b /)
-    assert.deepEqual((await tick(w.a, sentAt + 200)).notices, [], '다시 보내기도 알림도 한 번뿐이다')
+    assert.deepEqual((await tick(w.a, sentAt + 200)).notices, [], "다시 보내기도 알림도 한 번뿐이다")
     assert.equal(box(w).length, 2)
-    assert.equal(readRecords(w.a.repo)[0].state, 'sent', '자동으로 인계를 거두지 않는다')
+    assert.equal(readRecords(w.a.repo)[0].state, "sent", "자동으로 인계를 거두지 않는다")
     assert.equal(items(w.a)[0].handoff, readRecords(w.a.repo)[0].id)
   })
 
-  test('사람이 직접 보낸 인계는 루프가 다시 보내지 않지만 넘긴 수에는 센다', async () => {
+  test("사람이 직접 보낸 인계는 루프가 다시 보내지 않지만 넘긴 수에는 센다", async () => {
     const w = world()
-    const sent = await handoff(w.a, 'feat-a', '--on', B.environment, '--summary', '사람이 직접 넘긴다.')
+    const sent = await handoff(w.a, "feat-a", "--on", B.environment, "--summary", "사람이 직접 넘긴다.")
     assert.equal(sent.status, 0, sent.stdout + sent.stderr)
     const sentAt = (Date.parse(readRecords(w.a.repo)[0].recordedAt!) - T0) / MIN
     assert.deepEqual((await tick(w.a, sentAt + 90)).notices, [])
@@ -43,56 +43,56 @@ describe('회신이 없는 인계와 넘긴 수', () => {
     assert.match(result.stdout, /^DISTRIBUTE env-b 1\/2$/m)
   })
 
-  test('전송에 실패한 인계는 기록을 남기고 대기 항목을 지운 뒤, 30분 뒤 같은 번호로 이어 보낸다', async () => {
+  test("전송에 실패한 인계는 기록을 남기고 대기 항목을 지운 뒤, 30분 뒤 같은 번호로 이어 보낸다", async () => {
     const w = world()
-    enqueue(w.a, 'w1', 'feat-a')
-    const failed = await tick(w.a, 10, { FAKE_ORCA_FAIL: '1' })
-    assert.deepEqual(kinds(failed), ['DISTRIBUTED'])
+    enqueue(w.a, "w1", "feat-a")
+    const failed = await tick(w.a, 10, { FAKE_ORCA_FAIL: "1" })
+    assert.deepEqual(kinds(failed), ["DISTRIBUTED"])
     assert.match(failed.notices[0].text, /보내지 못해 30분 뒤 다시 보낸다/)
     const [record] = readRecords(w.a.repo)
-    assert.equal(record.state, 'recorded')
-    assert.deepEqual(waits(w.a), [], '기록이 남은 기능은 이 맥에서 띄우지 않는다')
+    assert.equal(record.state, "recorded")
+    assert.deepEqual(waits(w.a), [], "기록이 남은 기능은 이 맥에서 띄우지 않는다")
     assert.equal(ledger(w.a)[0].handoff, record.id)
     const sentAt = (Date.parse(record.recordedAt!) - T0) / MIN
     const retried = await tick(w.a, sentAt + 30)
-    assert.deepEqual(kinds(retried), ['DISTRIBUTE-RESENT'])
-    assert.equal(readRecords(w.a.repo)[0].state, 'sent')
+    assert.deepEqual(kinds(retried), ["DISTRIBUTE-RESENT"])
+    assert.equal(readRecords(w.a.repo)[0].state, "sent")
     assert.equal(box(w).length, 1)
     assert.match(box(w)[0].subject, new RegExp(record.id))
   })
 
-  test('상태 명령은 인스턴스마다 넘겨 둔 기능 수와 상한, 기능마다 회신 여부를 보여 준다', async () => {
+  test("상태 명령은 인스턴스마다 넘겨 둔 기능 수와 상한, 기능마다 회신 여부를 보여 준다", async () => {
     const w = world()
     assert.match((await status(w.a)).stdout, /^DISTRIBUTE env-b 0\/2$/m)
-    enqueue(w.a, 'w1', 'feat-a')
+    enqueue(w.a, "w1", "feat-a")
     await tick(w.a, 10)
     const before = await status(w.a)
     assert.equal(before.status, 0, before.stderr)
     assert.match(before.stdout, /^DISTRIBUTE env-b 1\/2$/m)
-    assert.match(before.stdout, new RegExp(`^  ${w.a.repo} feat-a ${ISSUE} \\S+ 회신 없음$`, 'm'))
+    assert.match(before.stdout, new RegExp(`^  ${w.a.repo} feat-a ${ISSUE} \\S+ 회신 없음$`, "m"))
     await syncB(w)
     await tick(w.a, 11)
     assert.match((await status(w.a)).stdout, / 회신함$/m)
-    const json = JSON.parse((await status(w.a, '--json')).stdout)
+    const json = JSON.parse((await status(w.a, "--json")).stdout)
     assert.deepEqual([json.instances[0].id, json.instances[0].open, json.instances[0].max], [B.id, 1, 2])
   })
 
-  test('넘김 장부를 잃으면 끝나지 않은 보낸 기록으로 줄을 다시 만든다', async () => {
+  test("넘김 장부를 잃으면 끝나지 않은 보낸 기록으로 줄을 다시 만든다", async () => {
     const w = world()
-    enqueue(w.a, 'w1', 'feat-a')
+    enqueue(w.a, "w1", "feat-a")
     await tick(w.a, 10)
     const [record] = readRecords(w.a.repo)
-    rmSync(join(w.a.machine, 'distribute'), { recursive: true })
+    rmSync(join(w.a.machine, "distribute"), { recursive: true })
     await tick(w.a, 12)
     assert.deepEqual(
       ledger(w.a).map((row) => [row.instance, row.item, row.handoff, row.recordedAt]),
-      [[B.id, 'feat-a', record.id, record.recordedAt]],
+      [[B.id, "feat-a", record.id, record.recordedAt]],
     )
   })
 
-  test('루프가 죽어 남은 예약은 10분 뒤 인계 기록이 없으면 지운다', async () => {
+  test("루프가 죽어 남은 예약은 10분 뒤 인계 기록이 없으면 지운다", async () => {
     const w = world()
-    assert.deepEqual(await reserve(w.a, w.a.repo, 'feat-a', 2), { instance: { id: B.id, max: 2 } })
+    assert.deepEqual(await reserve(w.a, w.a.repo, "feat-a", 2), { instance: { id: B.id, max: 2 } })
     const reservedAt = (Date.parse(String(ledger(w.a)[0].recordedAt)) - T0) / MIN
     await tick(w.a, reservedAt + 5)
     assert.equal(ledger(w.a).length, 1)
@@ -101,17 +101,17 @@ describe('회신이 없는 인계와 넘긴 수', () => {
   })
 })
 
-test('진입점은 인계와 분배 상태 명령을 알맞은 스크립트에 전달한다', async () => {
+test("진입점은 인계와 분배 상태 명령을 알맞은 스크립트에 전달한다", async () => {
   const w = world()
-  freshReference(join(w.a.repo, '.orch'))
-  const sent = await throughEntry((start) => orch(['board', 'handoff', 'feat-a', '--on', 'mac-b', '--prepare'], start), w.a.repo)
-  const viewed = await throughEntry((start) => orch(['distribute', 'status', '--json'], start), w.a.repo)
+  freshReference(join(w.a.repo, ".orch"))
+  const sent = await throughEntry((start) => orch(["board", "handoff", "feat-a", "--on", "mac-b", "--prepare"], start), w.a.repo)
+  const viewed = await throughEntry((start) => orch(["distribute", "status", "--json"], start), w.a.repo)
   assert.deepEqual(
     sent.started.map(({ script, args }) => ({ script, args })),
-    [{ script: 'board/board-handoff.ts', args: ['feat-a', '--on', 'mac-b', '--prepare'] }],
+    [{ script: "board/board-handoff.ts", args: ["feat-a", "--on", "mac-b", "--prepare"] }],
   )
   assert.deepEqual(
     viewed.started.map(({ script, args }) => ({ script, args })),
-    [{ script: 'distribute/distribute-status.ts', args: ['--json'] }],
+    [{ script: "distribute/distribute-status.ts", args: ["--json"] }],
   )
 })

@@ -10,15 +10,15 @@
 // 사용처가 없는 dists 폴더(버전 이름을 읽지 못한 것)는 후보로 올리지 않는다. 옛 스크립트는 그런 폴더가 있으면
 // 버전이 빈 후보가 되어 `~/.gradle/caches/` 와 `~/.gradle/daemon/` 전체를 지우는 줄을 냈다.
 
-import { readdirSync, readFileSync } from 'node:fs'
-import { isMain, ljust, runText, write } from './io.ts'
-import { expanduser, isDir, isSymlink, osJoin } from './pylike.ts'
+import { readdirSync, readFileSync } from "node:fs"
+import { isMain, ljust, runText, write } from "./io.ts"
+import { expanduser, isDir, isSymlink, osJoin } from "./pylike.ts"
 
 // 홈은 부를 때 읽는다. 테스트가 main 을 같은 프로세스에서 HOME 을 바꿔 가며 부른다
-const home = (): string => expanduser('~')
-const gradleDir = (): string => osJoin(home(), '.gradle')
-const PRUNE = new Set(['node_modules', 'worktrees', '.orca-worktree-trash'])
-const WRAPPER_SUFFIX = '/gradle/wrapper/gradle-wrapper.properties'
+const home = (): string => expanduser("~")
+const gradleDir = (): string => osJoin(home(), ".gradle")
+const PRUNE = new Set(["node_modules", "worktrees", ".orca-worktree-trash"])
+const WRAPPER_SUFFIX = "/gradle/wrapper/gradle-wrapper.properties"
 const MAX_DEPTH = 6
 
 const byteCompare = (a: string, b: string) => Buffer.compare(Buffer.from(a), Buffer.from(b))
@@ -43,30 +43,30 @@ function findWrappers(root: string): string[] {
       } else if (depth + 1 <= MAX_DEPTH && path.endsWith(WRAPPER_SUFFIX)) found.push(path)
     }
   }
-  if (PRUNE.has(root.split('/').at(-1)!) && isDir(root)) return found
+  if (PRUNE.has(root.split("/").at(-1)!) && isDir(root)) return found
   if (!isDir(root) || isSymlink(root)) return found
   visit(root, 0)
   return found
 }
 
 // du -sh 가 낸 크기. 폴더가 여럿이면 옛 셸처럼 dists 는 마지막 줄(awk END), 그 밖은 첫 줄(head -1)이다. 폴더가 없으면 null
-function duSize(paths: string[], pick: 'first' | 'last' = 'first'): string | null {
+function duSize(paths: string[], pick: "first" | "last" = "first"): string | null {
   if (paths.length === 0) return null
-  const done = runText(['du', '-sh', ...paths], { timeoutSec: 600 })
+  const done = runText(["du", "-sh", ...paths], { timeoutSec: 600 })
   if (done.failure) return null
   // awk '{print $1}' 처럼 앞 공백(BSD du -h 는 크기를 오른쪽 맞춤한다)을 건너뛰고 첫 칸을 읽는다
   const rows = done.stdout
-    .split('\n')
+    .split("\n")
     .map((l) => l.split(/[ \t]+/).find(Boolean))
     .filter((cell): cell is string => cell !== undefined)
-  return (pick === 'last' ? rows.at(-1) : rows[0]) ?? null
+  return (pick === "last" ? rows.at(-1) : rows[0]) ?? null
 }
 
 const tilde = (path: string) => (path.startsWith(`${home()}/`) ? `~${path.slice(home().length)}` : path)
 
 // 셸 glob `$G/wrapper/dists/gradle-$version-*` 와 같다. 이름순이다
 function distsFor(version: string): string[] {
-  const dists = osJoin(gradleDir(), 'wrapper/dists')
+  const dists = osJoin(gradleDir(), "wrapper/dists")
   let names: string[]
   try {
     names = readdirSync(dists)
@@ -93,21 +93,21 @@ function subdirs(parent: string): string[] {
 }
 
 export function main(argv: string[]): number {
-  const roots = argv.length ? argv : [osJoin(home(), 'projects'), osJoin(home(), 'personal')]
+  const roots = argv.length ? argv : [osJoin(home(), "projects"), osJoin(home(), "personal")]
   const used: string[] = []
 
-  write(1, '## wrapper 버전과 사용처\n')
+  write(1, "## wrapper 버전과 사용처\n")
   const rows: string[] = []
   for (const root of roots) {
     for (const file of findWrappers(root)) {
       let text: string
       try {
-        text = readFileSync(file, 'latin1')
+        text = readFileSync(file, "latin1")
       } catch {
         continue
       }
       let first: string | undefined
-      for (const line of text.split('\n')) {
+      for (const line of text.split("\n")) {
         first = /gradle-[0-9.]+-(?:bin|all)/.exec(line)?.[0]
         if (first) break
       }
@@ -120,13 +120,13 @@ export function main(argv: string[]): number {
   }
   for (const row of rows.sort(byteCompare)) write(1, `${row}\n`)
 
-  write(1, '\n## 캐시된 배포판과 크기\n')
+  write(1, "\n## 캐시된 배포판과 크기\n")
   const cached = new Set<string>()
-  const distsDir = osJoin(gradleDir(), 'wrapper/dists')
+  const distsDir = osJoin(gradleDir(), "wrapper/dists")
   let distNames: string[] = []
   try {
     distNames = readdirSync(distsDir)
-      .filter((n) => n.startsWith('gradle-'))
+      .filter((n) => n.startsWith("gradle-"))
       .sort(byteCompare)
   } catch {
     distNames = []
@@ -136,20 +136,20 @@ export function main(argv: string[]): number {
     const v = versionIn(n)
     if (v) cached.add(v)
   }
-  for (const d of [...subdirs(osJoin(gradleDir(), 'caches')), ...subdirs(osJoin(gradleDir(), 'daemon'))]) cached.add(d.split('/').at(-1)!)
+  for (const d of [...subdirs(osJoin(gradleDir(), "caches")), ...subdirs(osJoin(gradleDir(), "daemon"))]) cached.add(d.split("/").at(-1)!)
   const sorted = [...cached].sort(byteCompare)
   for (const v of sorted) {
-    const dists = duSize(distsFor(v), 'last') ?? '-'
-    const caches = duSize(isDir(osJoin(gradleDir(), `caches/${v}`)) ? [osJoin(gradleDir(), `caches/${v}`)] : []) ?? '-'
-    const daemon = duSize(isDir(osJoin(gradleDir(), `daemon/${v}`)) ? [osJoin(gradleDir(), `daemon/${v}`)] : []) ?? '-'
+    const dists = duSize(distsFor(v), "last") ?? "-"
+    const caches = duSize(isDir(osJoin(gradleDir(), `caches/${v}`)) ? [osJoin(gradleDir(), `caches/${v}`)] : []) ?? "-"
+    const daemon = duSize(isDir(osJoin(gradleDir(), `daemon/${v}`)) ? [osJoin(gradleDir(), `daemon/${v}`)] : []) ?? "-"
     write(1, `${ljust(v, 8)} dists ${ljust(dists, 7)} caches ${ljust(caches, 7)} daemon ${ljust(daemon, 7)}\n`)
   }
 
-  write(1, '\n## 실행 중 데몬 버전\n')
+  write(1, "\n## 실행 중 데몬 버전\n")
   const running = new Set<string>()
-  const pgrep = runText(['pgrep', '-fl', 'GradleDaemon'], { timeoutSec: 60, closeStdin: true })
+  const pgrep = runText(["pgrep", "-fl", "GradleDaemon"], { timeoutSec: 60, closeStdin: true })
   if (!pgrep.failure) {
-    for (const line of pgrep.stdout.split('\n')) {
+    for (const line of pgrep.stdout.split("\n")) {
       for (const m of line.matchAll(/gradle-[0-9.]+/g)) {
         const v = versionIn(m[0])
         if (v) running.add(v)
@@ -157,26 +157,26 @@ export function main(argv: string[]): number {
     }
   }
   if (running.size) for (const v of [...running].sort(byteCompare)) write(1, `${v}\n`)
-  else write(1, '없음\n')
+  else write(1, "없음\n")
 
-  write(1, '\n## 삭제 후보 (사용처도 데몬도 없는 버전)\n')
+  write(1, "\n## 삭제 후보 (사용처도 데몬도 없는 버전)\n")
   // 경로는 한 줄에 하나씩, 실제로 있는 것만 낸다. 지우는 명령은 glob 반복문이 아니라 이 경로를 그대로 적은 한 줄이다
   const paths: string[] = []
   for (const v of sorted) {
     if (used.includes(v) || running.has(v)) continue
     for (const d of [...distsFor(v), osJoin(gradleDir(), `caches/${v}`), osJoin(gradleDir(), `daemon/${v}`)]) {
       if (!isDir(d)) continue
-      write(1, `${ljust(v, 8)} ${ljust(duSize([d]) ?? '', 7)} ${tilde(d)}\n`)
+      write(1, `${ljust(v, 8)} ${ljust(duSize([d]) ?? "", 7)} ${tilde(d)}\n`)
       paths.push(tilde(d))
     }
   }
   if (paths.length === 0) {
-    write(1, '없음\n')
+    write(1, "없음\n")
   } else {
-    write(1, '\n## 승인 뒤 돌릴 명령 (출력만 하고 돌리지 않는다)\n')
-    write(1, `rm -rf ${paths.join(' ')}\n`)
+    write(1, "\n## 승인 뒤 돌릴 명령 (출력만 하고 돌리지 않는다)\n")
+    write(1, `rm -rf ${paths.join(" ")}\n`)
   }
-  write(1, '지워도 wrapper 가 필요할 때 다시 받는다.\n')
+  write(1, "지워도 wrapper 가 필요할 때 다시 받는다.\n")
   return 0
 }
 

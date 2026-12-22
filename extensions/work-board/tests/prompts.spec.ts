@@ -2,128 +2,128 @@
 //
 // 실행: node --test extensions/work-board/tests/prompts.spec.ts
 
-import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { test } from 'node:test'
-import { START_PROMPT, DECIDE_PROMPT, NIGHT_PROMPT, FEEDBACK_PROMPT, WRAPUP_PROMPT } from '../hooks/register.js'
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { test } from "node:test"
+import { START_PROMPT, DECIDE_PROMPT, NIGHT_PROMPT, FEEDBACK_PROMPT, WRAPUP_PROMPT } from "../hooks/register.js"
 
-test('피드백 요청문은 기존 판정 절차를 가리키고 알림까지 잇는다', () => {
-  for (const text of ['orch feedback collect', 'references/feedback-review.md', 'core 에 필요한지', '사용자가 고른', 'worker', 'PR 머지', '플러그인 버전', 'orch feedback notify']) {
+test("피드백 요청문은 기존 판정 절차를 가리키고 알림까지 잇는다", () => {
+  for (const text of ["orch feedback collect", "references/feedback-review.md", "core 에 필요한지", "사용자가 고른", "worker", "PR 머지", "플러그인 버전", "orch feedback notify"]) {
     assert.ok(FEEDBACK_PROMPT.includes(text), text)
   }
   assert.doesNotMatch(FEEDBACK_PROMPT, /prompt\.submit/)
 })
 
-test('피드백 버튼은 개수가 있을 때만 보이고 f가 요청문을 채운다', () => {
-  const hook = read('extensions/work-board/hooks/register.js')
+test("피드백 버튼은 개수가 있을 때만 보이고 f가 요청문을 채운다", () => {
+  const hook = read("extensions/work-board/hooks/register.js")
   assert.match(hook, /feedbackCount\s*>\s*0\s*\?\s*\[\s*Button\(\{/)
-  assert.match(hook, /label: '피드백 반영 \(' \+ feedbackCount \+ '\)'/)
-  assert.match(hook, /key: 'feedback',[\s\S]*?hotkey: 'f',[\s\S]*?fillPrompt\(\$, FEEDBACK_PROMPT\)/)
+  assert.match(hook, /label: "피드백 반영 \(" \+ feedbackCount \+ "\)"/)
+  assert.match(hook, /key: "feedback",[\s\S]*?hotkey: "f",[\s\S]*?fillPrompt\(\$, FEEDBACK_PROMPT\)/)
   assert.match(hook, /every: FEEDBACK_MS, read: \(\) => loadFeedbackCount\(\$\)/)
 })
 
-const read = (path: string) => readFileSync(new URL('../../../' + path, import.meta.url), 'utf8')
+const read = (path: string) => readFileSync(new URL("../../../" + path, import.meta.url), "utf8")
 
-test('오늘 시작 요청문은 보드 갱신, 정리, 감시, 보고, 확인 단계 확인을 담는다', () => {
+test("오늘 시작 요청문은 보드 갱신, 정리, 감시, 보고, 확인 단계 확인을 담는다", () => {
   for (const text of [
-    'orch cleanup handoff --apply',
-    'done 항목은 orch board del --done 으로 비워',
-    'cleanup-sweep 이 맡는다',
-    'wait-important',
-    '정할 것은 바로 물어봐',
-    '확인 단계',
-    '사람이 할 확인만',
+    "orch cleanup handoff --apply",
+    "done 항목은 orch board del --done 으로 비워",
+    "cleanup-sweep 이 맡는다",
+    "wait-important",
+    "정할 것은 바로 물어봐",
+    "확인 단계",
+    "사람이 할 확인만",
   ]) {
     assert.ok(START_PROMPT.includes(text), text)
   }
 })
 
-test('오늘 시작 요청문은 전날 미룬 결정과 아침 확인 목록을 맨 앞 단계로 둔다', () => {
-  const lines = START_PROMPT.split('\n')
+test("오늘 시작 요청문은 전날 미룬 결정과 아침 확인 목록을 맨 앞 단계로 둔다", () => {
+  const lines = START_PROMPT.split("\n")
   assert.match(lines[1], /^1\. .*미룬 결정.*아침에 확인/)
   assert.match(lines[2], /^2\. .*orch cleanup handoff --apply/)
 })
 
-test('정할 것 묻기 요청문은 결정 모으기, 질문, 보드와 worker 반영을 담는다', () => {
-  for (const text of ['결정 필요(decide)', 'AskUserQuestion', '(Recommended)', 'board.ts mark', 'orch worker send']) {
+test("정할 것 묻기 요청문은 결정 모으기, 질문, 보드와 worker 반영을 담는다", () => {
+  for (const text of ["결정 필요(decide)", "AskUserQuestion", "(Recommended)", "board.ts mark", "orch worker send"]) {
     assert.ok(DECIDE_PROMPT.includes(text), text)
   }
 })
 
-test('시작과 결정 요청문은 질문 스레드 답장을 안내하고 별도 지시를 구분한다', () => {
+test("시작과 결정 요청문은 질문 스레드 답장을 안내하고 별도 지시를 구분한다", () => {
   for (const prompt of [START_PROMPT, DECIDE_PROMPT]) {
     assert.match(prompt, /orch worker send --dispatch <id> --reply-to <질문 id>/)
     assert.match(prompt, /보드가.*스레드.*답함/)
     assert.match(prompt, /--reply-to 없는 send.*질문이 없는 새 지시/)
     assert.match(prompt, /--no-reply/)
   }
-  const lines = DECIDE_PROMPT.split('\n')
+  const lines = DECIDE_PROMPT.split("\n")
   assert.match(
-    lines.find((line) => line.startsWith('4. '))!,
+    lines.find((line) => line.startsWith("4. "))!,
     /--reply-to <질문 id>/,
   )
   assert.match(
-    lines.find((line) => line.startsWith('8. '))!,
+    lines.find((line) => line.startsWith("8. "))!,
     /4번.*스레드/,
   )
 })
 
-test('정할 것 묻기 요청문은 직접 올린 막힘과 Orca 자동 알림을 다루는 방법을 담는다 (docs/features/board-decision-box R7)', () => {
-  for (const text of ['직접 올린 막힘', '사람이 정할 것만', '자동 알림', '한 줄로', '계정 한도', '터미널이 종료', '같은 워크트리', '깨워', '해제로 닫아']) {
+test("정할 것 묻기 요청문은 직접 올린 막힘과 Orca 자동 알림을 다루는 방법을 담는다 (docs/features/board-decision-box R7)", () => {
+  for (const text of ["직접 올린 막힘", "사람이 정할 것만", "자동 알림", "한 줄로", "계정 한도", "터미널이 종료", "같은 워크트리", "깨워", "해제로 닫아"]) {
     assert.ok(DECIDE_PROMPT.includes(text), text)
   }
 })
 
-test('오늘 마무리 요청문은 밤새 이어 가기, 대신 결정과 기록, 사람 결정 미루기, 승인 필요한 일 보류, 막힘 처리를 담는다', () => {
+test("오늘 마무리 요청문은 밤새 이어 가기, 대신 결정과 기록, 사람 결정 미루기, 승인 필요한 일 보류, 막힘 처리를 담는다", () => {
   for (const text of [
-    '자러 갈게',
-    '병렬로',
-    '오늘 내가 정한 원칙과 결정',
-    '근거와 함께 기록',
-    '사람만 정할 수 있는 결정',
-    '결정 필요(decide)',
-    '배경, 선택지, 권장안',
-    '오늘 시작',
-    '머지, 정리, 다음 PR 띄우기',
-    '운영 쓰기와 외부 게시',
-    '아침 목록',
+    "자러 갈게",
+    "병렬로",
+    "오늘 내가 정한 원칙과 결정",
+    "근거와 함께 기록",
+    "사람만 정할 수 있는 결정",
+    "결정 필요(decide)",
+    "배경, 선택지, 권장안",
+    "오늘 시작",
+    "머지, 정리, 다음 PR 띄우기",
+    "운영 쓰기와 외부 게시",
+    "아침 목록",
   ]) {
     assert.ok(NIGHT_PROMPT.includes(text), text)
   }
   assert.match(NIGHT_PROMPT, /orch worker send --dispatch <id> --reply-to <질문 id>/)
-  const lines = NIGHT_PROMPT.split('\n')
+  const lines = NIGHT_PROMPT.split("\n")
   assert.deepEqual(
     lines.slice(1, 9).map((line) => line.slice(0, 3)),
-    ['1. ', '2. ', '3. ', '4. ', '5. ', '6. ', '7. ', '8. '],
+    ["1. ", "2. ", "3. ", "4. ", "5. ", "6. ", "7. ", "8. "],
   )
 })
 
-test('오늘 마무리 요청문은 정할 것 묻기를 보내지 않은 대화에서도 막힘과 자동 알림 규칙을 그대로 담는다', () => {
-  for (const text of ['직접 올린 막힘', '자동 알림', '한 줄로', '계정 한도', '터미널이 종료', '같은 워크트리', '깨워', '해제로 닫아']) {
+test("오늘 마무리 요청문은 정할 것 묻기를 보내지 않은 대화에서도 막힘과 자동 알림 규칙을 그대로 담는다", () => {
+  for (const text of ["직접 올린 막힘", "자동 알림", "한 줄로", "계정 한도", "터미널이 종료", "같은 워크트리", "깨워", "해제로 닫아"]) {
     assert.ok(NIGHT_PROMPT.includes(text), text)
   }
   assert.doesNotMatch(NIGHT_PROMPT, /정할 것 묻기 요청문|5~8번/)
   assert.doesNotMatch(NIGHT_PROMPT, /결정으로 물어봐/)
-  const decide = DECIDE_PROMPT.split('\n').slice(6, 8)
+  const decide = DECIDE_PROMPT.split("\n").slice(6, 8)
   for (const line of decide) assert.ok(NIGHT_PROMPT.includes(line), line)
 })
 
-test('오늘 마무리 버튼은 n 이 요청문을 채운다', () => {
-  assert.match(read('extensions/work-board/hooks/register.js'), /key: 'wrap-up-night',[\s\S]*?hotkey: 'n',[\s\S]*?fillPrompt\(\$, NIGHT_PROMPT\)/)
+test("오늘 마무리 버튼은 n 이 요청문을 채운다", () => {
+  assert.match(read("extensions/work-board/hooks/register.js"), /key: "wrap-up-night",[\s\S]*?hotkey: "n",[\s\S]*?fillPrompt\(\$, NIGHT_PROMPT\)/)
 })
 
-test('세션 끝내기 요청문은 마무리 명령을 부르고, 보고 전에 대화의 지식을 점검하고, 한 번 보고하고, BUSY 면 묻고, 강제 종료는 사용자가 고른 뒤에만 한다', () => {
+test("세션 끝내기 요청문은 마무리 명령을 부르고, 보고 전에 대화의 지식을 점검하고, 한 번 보고하고, BUSY 면 묻고, 강제 종료는 사용자가 고른 뒤에만 한다", () => {
   for (const text of [
-    '보드를 연 이 저장소에서 orch session wrapup',
-    '처음에는 --force 를 붙이지 마',
-    '출력에 나온 묶음을 빠짐없이',
-    '짧게 한 번만 보고',
-    'BUSY',
-    '기다렸다 다시 부를지',
-    '나에게 물어봐',
-    '--force 는 내가 강제로 끄기를 고른 뒤에만',
-    'orch knowledge add',
-    '적을 것이 없다고',
+    "보드를 연 이 저장소에서 orch session wrapup",
+    "처음에는 --force 를 붙이지 마",
+    "출력에 나온 묶음을 빠짐없이",
+    "짧게 한 번만 보고",
+    "BUSY",
+    "기다렸다 다시 부를지",
+    "나에게 물어봐",
+    "--force 는 내가 강제로 끄기를 고른 뒤에만",
+    "orch knowledge add",
+    "적을 것이 없다고",
   ]) {
     assert.ok(WRAPUP_PROMPT.includes(text), text)
   }
@@ -133,13 +133,13 @@ test('세션 끝내기 요청문은 마무리 명령을 부르고, 보고 전에
   assert.doesNotMatch(WRAPUP_PROMPT, /아침까지|대신 결정/)
 })
 
-test('보드와 채팅 마무리는 대화에서 적은 후보로 승인 카드를 준비하고 루프 판정을 보존한다', () => {
-  const waiting = read('skills/orch/references/waiting.md')
-  const chat = waiting.slice(waiting.indexOf('세션을 끝낼 때는'), waiting.indexOf('WAITER-LEFT 는'))
+test("보드와 채팅 마무리는 대화에서 적은 후보로 승인 카드를 준비하고 루프 판정을 보존한다", () => {
+  const waiting = read("skills/orch/references/waiting.md")
+  const chat = waiting.slice(waiting.indexOf("세션을 끝낼 때는"), waiting.indexOf("WAITER-LEFT 는"))
   for (const text of [WRAPUP_PROMPT, chat]) {
-    const add = text.indexOf('orch knowledge add')
-    const bundle = text.indexOf('orch knowledge bundle')
-    const card = text.indexOf('KNOWLEDGE-BUNDLE')
+    const add = text.indexOf("orch knowledge add")
+    const bundle = text.indexOf("orch knowledge bundle")
+    const card = text.indexOf("KNOWLEDGE-BUNDLE")
     assert.ok(add >= 0 && add < bundle && bundle < card)
     assert.match(text, /승인한 뒤에만/)
     assert.match(text, /보류만.*카드 안내 없이/)
@@ -148,24 +148,24 @@ test('보드와 채팅 마무리는 대화에서 적은 후보로 승인 카드�
   }
 })
 
-test('세션 끝내기 버튼은 오늘 마무리 바로 뒤에서 e 가 요청문을 채운다', () => {
+test("세션 끝내기 버튼은 오늘 마무리 바로 뒤에서 e 가 요청문을 채운다", () => {
   assert.match(
-    read('extensions/work-board/hooks/register.js'),
-    /fillPrompt\(\$, NIGHT_PROMPT\)\s*\},\s*\}\),\s*(\/\/[^\n]*\n\s*)*Button\(\{\s*key: 'end-session',\s*label: '세션 끝내기',\s*hotkey: 'e',[\s\S]*?fillPrompt\(\$, WRAPUP_PROMPT\)/,
+    read("extensions/work-board/hooks/register.js"),
+    /fillPrompt\(\$, NIGHT_PROMPT\)\s*\},\s*\}\),\s*(\/\/[^\n]*\n\s*)*Button\(\{\s*key: "end-session",\s*label: "세션 끝내기",\s*hotkey: "e",[\s\S]*?fillPrompt\(\$, WRAPUP_PROMPT\)/,
   )
 })
 
-test('보드 스킬은 매니페스트에 없고 훅은 요청문을 직접 보내지 않는다', () => {
-  for (const file of ['.claude-plugin/plugin.json', '.codex-plugin/plugin.json']) {
+test("보드 스킬은 매니페스트에 없고 훅은 요청문을 직접 보내지 않는다", () => {
+  for (const file of [".claude-plugin/plugin.json", ".codex-plugin/plugin.json"]) {
     assert.doesNotMatch(read(file), /work-board\/board-/, file)
   }
-  assert.doesNotMatch(read('extensions/work-board/hooks/register.js'), /prompt\.submit\(|command: 'board-start'|command: 'board-decide'/)
+  assert.doesNotMatch(read("extensions/work-board/hooks/register.js"), /prompt\.submit\(|command: ["']board-start["']|command: ["']board-decide["']/)
 })
 
-test('시작 요청은 직접 JSON 수정 대신 보드 명령을 안내한다', () => {
-  assert.ok(START_PROMPT.includes('orch board'))
-  assert.ok(START_PROMPT.includes('orch board del --done'))
-  assert.ok(!START_PROMPT.includes('board.ts del'))
-  assert.ok(START_PROMPT.includes('board.json 은 직접 고치지 마'))
-  assert.ok(!START_PROMPT.includes('.omc/board.json 을 오늘 기준으로 갱신'))
+test("시작 요청은 직접 JSON 수정 대신 보드 명령을 안내한다", () => {
+  assert.ok(START_PROMPT.includes("orch board"))
+  assert.ok(START_PROMPT.includes("orch board del --done"))
+  assert.ok(!START_PROMPT.includes("board.ts del"))
+  assert.ok(START_PROMPT.includes("board.json 은 직접 고치지 마"))
+  assert.ok(!START_PROMPT.includes(".omc/board.json 을 오늘 기준으로 갱신"))
 })

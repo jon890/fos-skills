@@ -13,26 +13,26 @@
 //
 // 종료: 0 통과, 124 시간 초과, 1 설정이나 VM 을 읽지 못함. 0 이 아니면 heavy-slot 이 빌드를 시작하지 않는다
 
-import { basename } from 'node:path'
-import { globalCount } from '../lib/launch/docker-wrapper.ts'
-import { NO_LIMIT_MS, run } from '../lib/proc.ts'
+import { basename } from "node:path"
+import { globalCount } from "../lib/launch/docker-wrapper.ts"
+import { NO_LIMIT_MS, run } from "../lib/proc.ts"
 
 export type GateSettings = { minDiskGb: number; minMemGb: number; waitSec: number; globals: string[] }
 export type Room = { diskGb: number; memGb: number | null }
 
-const PROBE_IMAGE = 'alpine'
+const PROBE_IMAGE = "alpine"
 const POLL_SEC = 30
 const GIB_KB = 1024 * 1024
 // 값을 따로 받는 docker compose 전역 옵션
-const COMPOSE_VALUE_OPTIONS = new Set(['-f', '--file', '-p', '--project-name', '--profile', '--env-file', '--project-directory', '--ansi', '--parallel', '--progress'])
+const COMPOSE_VALUE_OPTIONS = new Set(["-f", "--file", "-p", "--project-name", "--profile", "--env-file", "--project-directory", "--ansi", "--parallel", "--progress"])
 
-const BUILDX_VALUE_OPTIONS = new Set(['--builder'])
+const BUILDX_VALUE_OPTIONS = new Set(["--builder"])
 
 // 플러그인 이름 뒤 인자에서 옵션을 건너뛴 첫 하위 명령
 function verb(args: string[], valueOptions: Set<string>): string {
   let i = 0
-  while (args[i]?.startsWith('-')) i += valueOptions.has(args[i]) ? 2 : 1
-  return args[i] ?? ''
+  while (args[i]?.startsWith("-")) i += valueOptions.has(args[i]) ? 2 : 1
+  return args[i] ?? ""
 }
 
 // 프로세스의 명령줄이 이미지 빌드인지. 셸이나 node 가 감싼 명령줄(차례를 기다리는 docker-slot 등)은 실행 파일 이름이 달라 빠진다
@@ -40,22 +40,22 @@ export function isBuild(commandLine: string): boolean {
   const [file, ...rest] = commandLine.trim().split(/\s+/)
   const name = basename(file)
   // 플러그인은 `docker-buildx buildx build` 처럼 하위 명령을 다시 받는다
-  const plugin = name === 'docker-buildx' ? 'buildx' : name === 'docker-compose' ? 'compose' : null
-  if (plugin === null && name !== 'docker') return false
+  const plugin = name === "docker-buildx" ? "buildx" : name === "docker-compose" ? "compose" : null
+  if (plugin === null && name !== "docker") return false
   const args = plugin !== null && rest[0] !== plugin ? [plugin, ...rest] : rest
   const count = globalCount(args)
   if (count === null) return false
   const [sub, ...tail] = args.slice(count)
-  if (sub === 'buildx') return ['build', 'b', 'bake'].includes(verb(tail, BUILDX_VALUE_OPTIONS))
-  if (sub === 'compose') return verb(tail, COMPOSE_VALUE_OPTIONS) === 'build'
-  return sub === 'build'
+  if (sub === "buildx") return ["build", "b", "bake"].includes(verb(tail, BUILDX_VALUE_OPTIONS))
+  if (sub === "compose") return verb(tail, COMPOSE_VALUE_OPTIONS) === "build"
+  return sub === "build"
 }
 
 // 돌고 있는 빌드 하나의 pid. 없으면 null 이다
 export function otherBuild(): number | null {
-  const done = run(['ps', '-axo', 'pid=,command='])
+  const done = run(["ps", "-axo", "pid=,command="])
   if (done.code !== 0) throw new Error(`프로세스 목록을 읽지 못했다(ps 종료 코드 ${done.code})`)
-  for (const line of done.stdout.split('\n')) {
+  for (const line of done.stdout.split("\n")) {
     const m = /^\s*(\d+)\s+(.+)$/.exec(line)
     if (m && isBuild(m[2])) return Number(m[1])
   }
@@ -64,31 +64,31 @@ export function otherBuild(): number | null {
 
 // VM 의 여유. 디스크가 가득 차 재지 못했으면 메모리는 null 이다
 export function readRoom(globals: string[]): Room {
-  const done = run(['docker', ...globals, 'run', '--rm', '--network', 'none', '--entrypoint', 'sh', PROBE_IMAGE, '-c', 'df -Pk / && cat /proc/meminfo'], { timeoutMs: 120_000 })
+  const done = run(["docker", ...globals, "run", "--rm", "--network", "none", "--entrypoint", "sh", PROBE_IMAGE, "-c", "df -Pk / && cat /proc/meminfo"], { timeoutMs: 120_000 })
   if (done.code !== 0) {
     if (/no space left on device/i.test(done.stderr)) return { diskGb: 0, memGb: null }
-    throw new Error(`Docker VM 의 여유를 읽지 못했다(종료 코드 ${done.code}): ${done.stderr.trim().split('\n')[0]}`)
+    throw new Error(`Docker VM 의 여유를 읽지 못했다(종료 코드 ${done.code}): ${done.stderr.trim().split("\n")[0]}`)
   }
   const disk = /^\S+\s+\d+\s+\d+\s+(\d+)\s+\d+%\s+\/$/m.exec(done.stdout)
   const mem = /^MemAvailable:\s*(\d+)\s*kB/m.exec(done.stdout)
-  if (!disk || !mem) throw new Error('Docker VM 의 여유를 읽지 못했다: df 나 /proc/meminfo 의 꼴이 다르다')
+  if (!disk || !mem) throw new Error("Docker VM 의 여유를 읽지 못했다: df 나 /proc/meminfo 의 꼴이 다르다")
   return { diskGb: Number(disk[1]) / GIB_KB, memGb: Number(mem[1]) / GIB_KB }
 }
 
 const gb = (value: number) => `${(Math.floor(value * 10) / 10).toFixed(1)}GB`
 
 export function main(text = process.env.ORCH_DOCKER_GATE): number {
-  if (!text) throw new Error('ORCH_DOCKER_GATE 가 없다. orch slot docker -- <빌드 명령> 으로 부른다')
+  if (!text) throw new Error("ORCH_DOCKER_GATE 가 없다. orch slot docker -- <빌드 명령> 으로 부른다")
   const { minDiskGb, minMemGb, waitSec, globals } = JSON.parse(text) as GateSettings
   const say = (line: string) => process.stderr.write(`docker-gate: ${line}\n`)
-  let said = ''
+  let said = ""
   for (let waited = 0; ; waited += POLL_SEC) {
     const pid = otherBuild()
     let reason: string
     if (pid !== null) reason = `다른 이미지 빌드가 돌고 있다(pid ${pid})`
     else {
       const room = readRoom(globals)
-      const state = `디스크 여유 ${gb(room.diskGb)}, 메모리 여유 ${room.memGb === null ? '모름' : gb(room.memGb)}`
+      const state = `디스크 여유 ${gb(room.diskGb)}, 메모리 여유 ${room.memGb === null ? "모름" : gb(room.memGb)}`
       if (room.diskGb >= minDiskGb && room.memGb !== null && room.memGb >= minMemGb) {
         say(`통과. ${state}`)
         return 0
@@ -101,7 +101,7 @@ export function main(text = process.env.ORCH_DOCKER_GATE): number {
     }
     if (reason !== said) say(`기다린다. ${reason}`)
     said = reason
-    const slept = run(['sleep', String(POLL_SEC)], { timeoutMs: NO_LIMIT_MS })
+    const slept = run(["sleep", String(POLL_SEC)], { timeoutMs: NO_LIMIT_MS })
     if (slept.code !== 0) throw new Error(`sleep 이 종료 코드 ${slept.code} 로 끝났다`)
   }
 }

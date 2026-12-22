@@ -14,10 +14,10 @@
 // tryTake, release, peek, reclaimDead 는 프로세스가 사는 동안 쥐는 PR 실행권(lib/queue/pr-claim.ts)도 쓴다. owner 의 내용과
 // 쥔 쪽이 살아 있는지의 판정은 부르는 쪽이 정하고, 디렉터리 rename 규칙만 여기 것을 쓴다.
 
-import { createHash, randomUUID } from 'node:crypto'
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
-import { alive } from './process.ts'
+import { createHash, randomUUID } from "node:crypto"
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
+import { basename, dirname, join } from "node:path"
+import { alive } from "./process.ts"
 
 export class OwnerLockBusy extends Error {}
 
@@ -34,7 +34,7 @@ export function peek(lock: string, afterStat?: () => void): Seen | null {
     try {
       return statSync(lock).ino
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return null
       throw e
     }
   }
@@ -46,7 +46,7 @@ export function peek(lock: string, afterStat?: () => void): Seen | null {
     afterStat = undefined
     let owner: string | null = null
     try {
-      owner = readFileSync(join(lock, 'owner'), 'utf8')
+      owner = readFileSync(join(lock, "owner"), "utf8")
     } catch {
       /* 깨졌거나 그 사이 놓였다 */
     }
@@ -59,10 +59,10 @@ export function peek(lock: string, afterStat?: () => void): Seen | null {
       continue
     }
     return {
-      owner: owner ?? '',
-      key: createHash('sha1')
-        .update(`${owner ?? ''}\0${before}`)
-        .digest('hex')
+      owner: owner ?? "",
+      key: createHash("sha1")
+        .update(`${owner ?? ""}\0${before}`)
+        .digest("hex")
         .slice(0, 16),
     }
   }
@@ -95,14 +95,14 @@ export function reclaimDead(lock: string, seen: Seen): boolean {
 export function tryTake(lock: string, token: string, id: string = randomUUID()): boolean {
   const fresh = `${lock}.new-${id}`
   mkdirSync(fresh, { recursive: true })
-  writeFileSync(join(fresh, 'owner'), token)
+  writeFileSync(join(fresh, "owner"), token)
   try {
     renameSync(fresh, lock)
     return true
   } catch (e) {
     rmSync(fresh, { recursive: true, force: true })
     const code = (e as NodeJS.ErrnoException).code
-    if (code === 'ENOTEMPTY' || code === 'EEXIST' || code === 'EISDIR' || code === 'ENOTDIR') return false
+    if (code === "ENOTEMPTY" || code === "EEXIST" || code === "EISDIR" || code === "ENOTDIR") return false
     throw e
   }
 }
@@ -155,7 +155,7 @@ export function withOwnerLock<T>(lock: string, work: () => T, opts: { waitMs?: n
     if (seen === null) continue
     if (!held(seen) && reclaimDead(lock, seen)) continue
     if (Date.now() - started >= waitMs) {
-      throw new OwnerLockBusy(`잠금을 ${waitMs / 1000}초 안에 잡지 못했다: ${lock} (쥔 쪽: ${seen.owner.trim() || '알 수 없음'})`)
+      throw new OwnerLockBusy(`잠금을 ${waitMs / 1000}초 안에 잡지 못했다: ${lock} (쥔 쪽: ${seen.owner.trim() || "알 수 없음"})`)
     }
     Atomics.wait(pause, 0, 0, pollMs)
   }
@@ -163,6 +163,6 @@ export function withOwnerLock<T>(lock: string, work: () => T, opts: { waitMs?: n
   try {
     return work()
   } finally {
-    release(lock, token, token.split(' ')[1])
+    release(lock, token, token.split(" ")[1])
   }
 }

@@ -1,11 +1,11 @@
 // 포트 밖에서 GitHub 를 직접 부르는 함수. 배포 조회와 base workflow 조회처럼 포트 메서드로 두지 않는 호출을 여기 모은다(설계의 "포트 밖 직접 호출").
 // 테스트는 withOutside 로 대신할 함수를 준다. 이름은 그 호출부를 옮기는 PR 이 더한다.
 
-import { AsyncLocalStorage } from 'node:async_hooks'
-import { gh, ghJson } from './gh-call.ts'
-import { NO_LIMIT_MS } from '../proc.ts'
-import type { RunResult } from '../proc.ts'
-import type { CiCheck } from '../../core/checks.ts'
+import { AsyncLocalStorage } from "node:async_hooks"
+import { gh, ghJson } from "./gh-call.ts"
+import { NO_LIMIT_MS } from "../proc.ts"
+import type { RunResult } from "../proc.ts"
+import type { CiCheck } from "../../core/checks.ts"
 
 export type Outside = {
   // 배포 workflow 의 최근 실행(머지 뒤 마무리 queue/finish-pr.ts, 보드 동기화, 후속 일). 출력은 gh 의 JSON 글 그대로다. timeoutMs 는 준 때만 넘긴다
@@ -18,13 +18,13 @@ export type Outside = {
 
 const real: Outside = {
   deployRuns: (q, read) =>
-    gh(['run', 'list', '--branch', q.branch, '--workflow', q.workflow, '--limit', '15', '--json', 'headSha,status,conclusion'], {
+    gh(["run", "list", "--branch", q.branch, "--workflow", q.workflow, "--limit", "15", "--json", "headSha,status,conclusion"], {
       cwd: read.cwd,
       ...(read.timeoutMs === undefined ? {} : { timeoutMs: read.timeoutMs }),
     }),
   baseWorkflowFailed,
   projectItemAdd: (project, url, read) =>
-    gh(['project', 'item-add', project.number, '--owner', project.owner, '--url', url, '--format', 'json'], { cwd: read.cwd, cache: false, timeoutMs: NO_LIMIT_MS }),
+    gh(["project", "item-add", project.number, "--owner", project.owner, "--url", url, "--format", "json"], { cwd: read.cwd, cache: false, timeoutMs: NO_LIMIT_MS }),
 }
 const stubs = new AsyncLocalStorage<Partial<Outside>>()
 
@@ -45,20 +45,20 @@ export function baseWorkflowFailed(repo: string, host: string, slug: string, bas
   return checks.every((check) => {
     let url: URL
     try {
-      url = new URL(check.url ?? '')
+      url = new URL(check.url ?? "")
     } catch {
       return false
     }
     const match = /^\/([^/]+\/[^/]+)\/actions\/runs\/([0-9]+)(?:\/|$)/u.exec(url.pathname)
     if (url.host !== host || !match || match[1] !== slug) return false
-    const run = read<{ workflow_id?: number }>(['api', '--hostname', host, `repos/${slug}/actions/runs/${match[2]}`], { cwd: repo })
+    const run = read<{ workflow_id?: number }>(["api", "--hostname", host, `repos/${slug}/actions/runs/${match[2]}`], { cwd: repo })
     if (!run.ok || !Number.isSafeInteger(run.data?.workflow_id) || Number(run.data.workflow_id) <= 0) return false
     const latest = read<{ workflow_runs?: { status?: string; conclusion?: string; updated_at?: string }[] }>(
-      ['api', '--hostname', host, `repos/${slug}/actions/workflows/${run.data.workflow_id}/runs?branch=${encodeURIComponent(base)}&event=push&status=completed&per_page=1`],
+      ["api", "--hostname", host, `repos/${slug}/actions/workflows/${run.data.workflow_id}/runs?branch=${encodeURIComponent(base)}&event=push&status=completed&per_page=1`],
       { cwd: repo },
     )
     const row = latest.ok ? latest.data?.workflow_runs?.[0] : null
-    const age = now - Date.parse(row?.updated_at ?? '')
-    return row?.status === 'completed' && age >= 0 && age <= BASE_FAILURE_MAX_AGE_MS && ['failure', 'timed_out', 'action_required', 'startup_failure', 'stale'].includes(row.conclusion ?? '')
+    const age = now - Date.parse(row?.updated_at ?? "")
+    return row?.status === "completed" && age >= 0 && age <= BASE_FAILURE_MAX_AGE_MS && ["failure", "timed_out", "action_required", "startup_failure", "stale"].includes(row.conclusion ?? "")
   })
 }

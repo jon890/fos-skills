@@ -26,39 +26,39 @@
 // 진짜 docker 는 표준 입출력을 물려받는다. SIGINT 와 SIGQUIT 는 터미널이 프로세스 묶음 전체에 보내므로 전하지 않고(compose 가 두 번 받으면 강제 종료한다)
 // 기다린다. SIGTERM 과 SIGHUP 은 docker 에 전한다. 종료 코드는 docker 의 것이고, 신호로 끝나면 128 + 신호 번호다.
 
-import { spawn } from 'node:child_process'
-import { constants } from 'node:os'
-import { addToIndex, readIndex } from '../cleanup/docker-index.ts'
-import type { DockerResources } from '../cleanup/docker-index.ts'
-import { isObject } from '../../core/json.ts'
-import { inside, realPath } from '../fs.ts'
-import { mainCheckout } from '../git.ts'
-import { orcaJson } from '../orca.ts'
-import { run } from '../proc.ts'
-import type { RunResult } from '../proc.ts'
-import { isLive } from '../worker/worker-state.ts'
-import { allLaunches } from './launched.ts'
+import { spawn } from "node:child_process"
+import { constants } from "node:os"
+import { addToIndex, readIndex } from "../cleanup/docker-index.ts"
+import type { DockerResources } from "../cleanup/docker-index.ts"
+import { isObject } from "../../core/json.ts"
+import { inside, realPath } from "../fs.ts"
+import { mainCheckout } from "../git.ts"
+import { orcaJson } from "../orca.ts"
+import { run } from "../proc.ts"
+import type { RunResult } from "../proc.ts"
+import { isLive } from "../worker/worker-state.ts"
+import { allLaunches } from "./launched.ts"
 
-export const DISPATCH_LABEL = 'orch.dispatch'
-export const CREATED_LABEL = 'orch.created'
-export const DISPATCH_ENV = 'ORCH_DISPATCH_ID'
+export const DISPATCH_LABEL = "orch.dispatch"
+export const CREATED_LABEL = "orch.created"
+export const DISPATCH_ENV = "ORCH_DISPATCH_ID"
 
-export type Kind = 'run' | 'create' | 'build' | 'buildx' | 'volume' | 'compose'
+export type Kind = "run" | "create" | "build" | "buildx" | "volume" | "compose"
 // globals 는 전역 옵션 인자 수(하위 명령의 위치), at 은 라벨을 넣을 위치다
 export type Command = { kind: Kind; globals: number; at: number }
 
 // 값을 받는 docker 전역 옵션과 값 없는 전역 옵션. 이 밖의 전역 옵션이 있으면 인자 경계를 모르는 것으로 본다
-const VALUE_OPTIONS = new Set(['--config', '-c', '--context', '-H', '--host', '-l', '--log-level', '--tlscacert', '--tlscert', '--tlskey'])
-const FLAG_OPTIONS = new Set(['-D', '--debug', '--tls', '--tlsverify'])
+const VALUE_OPTIONS = new Set(["--config", "-c", "--context", "-H", "--host", "-l", "--log-level", "--tlscacert", "--tlscert", "--tlskey"])
+const FLAG_OPTIONS = new Set(["-D", "--debug", "--tls", "--tlsverify"])
 
 // 하위 명령 앞에 있는 전역 옵션 인자 수. 모르는 전역 옵션이 있으면 null 이다
 export function globalCount(argv: string[]): number | null {
   let i = 0
-  while (i < argv.length && argv[i].startsWith('-')) {
+  while (i < argv.length && argv[i].startsWith("-")) {
     const arg = argv[i]
-    const eq = arg.indexOf('=')
+    const eq = arg.indexOf("=")
     if (FLAG_OPTIONS.has(arg)) i += 1
-    else if (arg.startsWith('--') && eq > 0 && VALUE_OPTIONS.has(arg.slice(0, eq))) i += 1
+    else if (arg.startsWith("--") && eq > 0 && VALUE_OPTIONS.has(arg.slice(0, eq))) i += 1
     else if (VALUE_OPTIONS.has(arg)) i += 2
     else return null
   }
@@ -69,16 +69,16 @@ export function parseCommand(argv: string[]): Command | null {
   const i = globalCount(argv)
   if (i === null) return null
   const sub = argv[i]
-  if (sub === 'run' || sub === 'create' || sub === 'build' || sub === 'compose') return { kind: sub, globals: i, at: i + 1 }
-  if (sub === 'buildx' && argv[i + 1] === 'build') return { kind: 'buildx', globals: i, at: i + 2 }
-  if (sub === 'volume' && argv[i + 1] === 'create') return { kind: 'volume', globals: i, at: i + 2 }
+  if (sub === "run" || sub === "create" || sub === "build" || sub === "compose") return { kind: sub, globals: i, at: i + 1 }
+  if (sub === "buildx" && argv[i + 1] === "build") return { kind: "buildx", globals: i, at: i + 2 }
+  if (sub === "volume" && argv[i + 1] === "create") return { kind: "volume", globals: i, at: i + 2 }
   return null
 }
 
 export function labelArgs(kind: Kind, dispatch: string): string[] {
-  if (kind === 'compose') return []
-  const labels = ['--label', `${DISPATCH_LABEL}=${dispatch}`]
-  return kind === 'run' || kind === 'create' ? [...labels, '--label', `${CREATED_LABEL}=${dispatch}`] : labels
+  if (kind === "compose") return []
+  const labels = ["--label", `${DISPATCH_LABEL}=${dispatch}`]
+  return kind === "run" || kind === "create" ? [...labels, "--label", `${CREATED_LABEL}=${dispatch}`] : labels
 }
 
 export type Owner = { dispatch: string; repo: string; worktree: string }
@@ -106,7 +106,7 @@ export function rowOfShown(shown: unknown): Row | null {
 }
 
 function showWorker(dispatch: string): Row | null {
-  const shown = orcaJson<unknown>(['orchestration', 'worker-show', '--dispatch', dispatch], { timeoutMs: 10_000 })
+  const shown = orcaJson<unknown>(["orchestration", "worker-show", "--dispatch", dispatch], { timeoutMs: 10_000 })
   return shown.ok ? rowOfShown(shown.data) : null
 }
 
@@ -122,7 +122,7 @@ export async function findOwner(cwd: string, lookup: Lookup = defaultLookup): Pr
   for (const dispatch of new Set(matches.map((launch) => launch.dispatch))) {
     const row = lookup.worker(dispatch)
     // 조회하지 못한 후보도 일하는 중일 수 있다. 남은 하나를 주인으로 보면 다른 작업의 자원에 이 작업의 삭제용 라벨이 붙는다
-    if (row === null || String(row.dispatchId ?? '') !== dispatch) return null
+    if (row === null || String(row.dispatchId ?? "") !== dispatch) return null
     if (isLive(row)) owners.push(dispatch)
   }
   if (owners.length !== 1) return null
@@ -140,26 +140,26 @@ export function snapshot(docker: Runner, kind: Kind, dispatch: string): DockerRe
     return [
       ...new Set(
         result.stdout
-          .split('\n')
+          .split("\n")
           .map((line) => line.trim())
           .filter(Boolean),
       ),
     ]
   }
   const out: DockerResources = { containers: [], images: [], volumes: [] }
-  if (kind === 'run' || kind === 'create' || kind === 'compose') {
-    const label = kind === 'compose' ? DISPATCH_LABEL : CREATED_LABEL
-    const got = list(['ps', '-aq', '--no-trunc', '--filter', `label=${label}=${dispatch}`])
+  if (kind === "run" || kind === "create" || kind === "compose") {
+    const label = kind === "compose" ? DISPATCH_LABEL : CREATED_LABEL
+    const got = list(["ps", "-aq", "--no-trunc", "--filter", `label=${label}=${dispatch}`])
     if (!got) return null
     out.containers = got
   }
-  if (kind === 'build' || kind === 'buildx' || kind === 'compose') {
-    const got = list(['image', 'ls', '-q', '--no-trunc', '--filter', `label=${DISPATCH_LABEL}=${dispatch}`])
+  if (kind === "build" || kind === "buildx" || kind === "compose") {
+    const got = list(["image", "ls", "-q", "--no-trunc", "--filter", `label=${DISPATCH_LABEL}=${dispatch}`])
     if (!got) return null
     out.images = got
   }
-  if (kind === 'volume' || kind === 'compose') {
-    const got = list(['volume', 'ls', '-q', '--filter', `label=${DISPATCH_LABEL}=${dispatch}`])
+  if (kind === "volume" || kind === "compose") {
+    const got = list(["volume", "ls", "-q", "--filter", `label=${DISPATCH_LABEL}=${dispatch}`])
     if (!got) return null
     out.volumes = got
   }
@@ -168,7 +168,7 @@ export function snapshot(docker: Runner, kind: Kind, dispatch: string): DockerRe
 
 export function added(before: DockerResources, after: DockerResources): DockerResources {
   const fresh = (kind: keyof DockerResources) => after[kind].filter((id) => !before[kind].includes(id))
-  return { containers: fresh('containers'), images: fresh('images'), volumes: fresh('volumes') }
+  return { containers: fresh("containers"), images: fresh("images"), volumes: fresh("volumes") }
 }
 
 export type Exec = (file: string, args: string[], env: NodeJS.ProcessEnv) => Promise<number>
@@ -177,26 +177,26 @@ export type Exec = (file: string, args: string[], env: NodeJS.ProcessEnv) => Pro
 export const execDocker: Exec = (file, args, env) =>
   new Promise((resolve) => {
     const ignore = () => {}
-    process.on('SIGINT', ignore)
-    process.on('SIGQUIT', ignore)
-    const child = spawn(file, args, { stdio: 'inherit', env })
+    process.on("SIGINT", ignore)
+    process.on("SIGQUIT", ignore)
+    const child = spawn(file, args, { stdio: "inherit", env })
     const forward = (signal: NodeJS.Signals) => () => child.kill(signal)
-    const term = forward('SIGTERM')
-    const hup = forward('SIGHUP')
-    process.on('SIGTERM', term)
-    process.on('SIGHUP', hup)
+    const term = forward("SIGTERM")
+    const hup = forward("SIGHUP")
+    process.on("SIGTERM", term)
+    process.on("SIGHUP", hup)
     const done = (code: number) => {
-      process.off('SIGINT', ignore)
-      process.off('SIGQUIT', ignore)
-      process.off('SIGTERM', term)
-      process.off('SIGHUP', hup)
+      process.off("SIGINT", ignore)
+      process.off("SIGQUIT", ignore)
+      process.off("SIGTERM", term)
+      process.off("SIGHUP", hup)
       resolve(code)
     }
-    child.on('error', (e) => {
+    child.on("error", (e) => {
       process.stderr.write(`docker 래퍼: ${file} 를 실행하지 못했다: ${e.message}\n`)
       done(127)
     })
-    child.on('close', (code, signal) => done(code ?? 128 + (signal ? (constants.signals[signal] ?? 0) : 0)))
+    child.on("close", (code, signal) => done(code ?? 128 + (signal ? (constants.signals[signal] ?? 0) : 0)))
   })
 
 export type WrapperDeps = {
@@ -228,7 +228,7 @@ export async function main(argv: string[], given: Partial<WrapperDeps> = {}): Pr
   const deps = { ...defaultDeps(), ...given }
   const [real, ...args] = argv
   if (!real) {
-    deps.warn('사용법: docker.ts <진짜 docker 경로> [docker 인자...]')
+    deps.warn("사용법: docker.ts <진짜 docker 경로> [docker 인자...]")
     return 2
   }
   const command = parseCommand(args)
@@ -245,9 +245,9 @@ export async function main(argv: string[], given: Partial<WrapperDeps> = {}): Pr
   const docker: Runner = (rest) => deps.capture(real, [...globals, ...rest])
   let daemon: string | null = null
   try {
-    const info = docker(['info', '--format', '{{.ID}}'])
+    const info = docker(["info", "--format", "{{.ID}}"])
     const known = deps.indexedDaemon(owner.dispatch)
-    const id = info.code === 0 ? info.stdout.trim() : ''
+    const id = info.code === 0 ? info.stdout.trim() : ""
     if (id && (known === null || known === id)) daemon = id
   } catch {
     daemon = null
@@ -255,7 +255,7 @@ export async function main(argv: string[], given: Partial<WrapperDeps> = {}): Pr
   if (!daemon) return deps.exec(real, args, deps.env)
   const creator = { ...owner, daemon }
   const labelled = [...args.slice(0, command.at), ...labelArgs(command.kind, owner.dispatch), ...args.slice(command.at)]
-  const env = command.kind === 'compose' ? { ...deps.env, [DISPATCH_ENV]: owner.dispatch } : deps.env
+  const env = command.kind === "compose" ? { ...deps.env, [DISPATCH_ENV]: owner.dispatch } : deps.env
   let before: DockerResources | null = null
   try {
     before = snapshot(docker, command.kind, owner.dispatch)

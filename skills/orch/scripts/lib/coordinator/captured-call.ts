@@ -9,9 +9,9 @@
 //
 // callCaptured 는 동기 스크립트용이고 callCapturedAsync 는 async 스크립트용이다. action 은 스크립트의 종료 코드를 낸다.
 // 스크립트의 마지막 예외 처리(stderr 한 줄과 1)는 action 안에 둔다. 스크립트마다 그 줄의 꼴이 다르다.
-import { AsyncLocalStorage } from 'node:async_hooks'
-import { RECEIPT_ENV, withInProcessChild } from './main-guard-context.ts'
-import { RunDeadline, type RunResult, withRunDeadline } from '../proc.ts'
+import { AsyncLocalStorage } from "node:async_hooks"
+import { RECEIPT_ENV, withInProcessChild } from "./main-guard-context.ts"
+import { RunDeadline, type RunResult, withRunDeadline } from "../proc.ts"
 
 type Capture = { stdout: string; stderr: string }
 const captures = new AsyncLocalStorage<Capture>()
@@ -21,15 +21,15 @@ function install(): void {
   if (installed) return
   installed = true
   for (const [stream, key] of [
-    [process.stdout, 'stdout'],
-    [process.stderr, 'stderr'],
+    [process.stdout, "stdout"],
+    [process.stderr, "stderr"],
   ] as const) {
     const write = stream.write.bind(stream) as (...args: unknown[]) => boolean
     stream.write = ((chunk: unknown, ...rest: unknown[]) => {
       const capture = captures.getStore()
       if (!capture) return write(chunk, ...rest)
-      capture[key] += typeof chunk === 'string' ? chunk : Buffer.from(chunk as Uint8Array).toString('utf8')
-      const done = rest.find((value) => typeof value === 'function') as (() => void) | undefined
+      capture[key] += typeof chunk === "string" ? chunk : Buffer.from(chunk as Uint8Array).toString("utf8")
+      const done = rest.find((value) => typeof value === "function") as (() => void) | undefined
       done?.()
       return true
     }) as typeof stream.write
@@ -40,7 +40,7 @@ type Started = { capture: Capture; deadline: number; receipt: string | undefined
 
 function start(timeoutMs: number): Started {
   install()
-  return { capture: { stdout: '', stderr: '' }, deadline: performance.now() + timeoutMs, receipt: process.env[RECEIPT_ENV] }
+  return { capture: { stdout: "", stderr: "" }, deadline: performance.now() + timeoutMs, receipt: process.env[RECEIPT_ENV] }
 }
 
 function restore(started: Started): void {

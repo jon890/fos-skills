@@ -20,14 +20,14 @@
 //
 // 종료 코드: 0 성공(self, where 는 늘 0), 1 거절이나 실패(stderr 에 이유 한 줄), 2 사용법 오류
 
-import { resolve } from 'node:path'
-import { parseArgs } from 'node:util'
-import { boardApprovalPath, checkSelfWorker, recordPress } from '../../../skills/orch/scripts/lib/board-queries/board-approvals.ts'
-import { checkLiveWorkerTerminal } from '../../../skills/orch/scripts/lib/board-queries/board-worker-terminal.ts'
+import { resolve } from "node:path"
+import { parseArgs } from "node:util"
+import { boardApprovalPath, checkSelfWorker, recordPress } from "../../../skills/orch/scripts/lib/board-queries/board-approvals.ts"
+import { checkLiveWorkerTerminal } from "../../../skills/orch/scripts/lib/board-queries/board-worker-terminal.ts"
 
-const USAGE = '사용법: approvals.ts where --repo DIR | self [--live] | press <id> <버전> approve|revise|decline [--note=글] --origin kind --repo DIR'
-const out = (line: string) => process.stdout.write(line + '\n')
-const err = (line: string) => process.stderr.write(line + '\n')
+const USAGE = "사용법: approvals.ts where --repo DIR | self [--live] | press <id> <버전> approve|revise|decline [--note=글] --origin kind --repo DIR"
+const out = (line: string) => process.stdout.write(line + "\n")
+const err = (line: string) => process.stderr.write(line + "\n")
 
 async function main(): Promise<number> {
   let parsed: ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>>
@@ -39,25 +39,25 @@ async function main(): Promise<number> {
   }
   const { values: v, positionals } = parsed
   const [verb, id, versionText, action] = positionals
-  if (verb === 'where' && positionals.length === 1 && v.repo) {
+  if (verb === "where" && positionals.length === 1 && v.repo) {
     out(boardApprovalPath(resolve(v.repo)))
     return 0
   }
-  if (verb === 'self' && positionals.length === 1) {
+  if (verb === "self" && positionals.length === 1) {
     const terminal = process.env.ORCA_TERMINAL_HANDLE || null
     const { worker, timeout } = !terminal ? { worker: false, timeout: false } : v.live ? await checkLiveWorkerTerminal(terminal) : await checkSelfWorker()
     out(JSON.stringify({ terminal, worker, timeout }))
     return 0
   }
   if (
-    verb === 'press' &&
+    verb === "press" &&
     positionals.length === 4 &&
     v.repo &&
     v.origin &&
     /^\d+$/.test(versionText) &&
     Number(versionText) > 0 &&
     Number.isSafeInteger(Number(versionText)) &&
-    (action === 'approve' || action === 'revise' || action === 'decline')
+    (action === "approve" || action === "revise" || action === "decline")
   ) {
     const done = await recordPress(resolve(v.repo), { id, version: Number(versionText), action, note: v.note ?? null, origin: v.origin })
     if (done.ok) {
@@ -70,7 +70,7 @@ async function main(): Promise<number> {
   err(USAGE)
   return 2
 }
-const OPTIONS = { repo: { type: 'string' }, live: { type: 'boolean' }, origin: { type: 'string' }, note: { type: 'string' } } as const
+const OPTIONS = { repo: { type: "string" }, live: { type: "boolean" }, origin: { type: "string" }, note: { type: "string" } } as const
 try {
   process.exitCode = await main()
 } catch (error) {

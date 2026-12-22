@@ -2,17 +2,17 @@
 // 초기화 시각이 있는 한도는 그 시각까지 그대로다.
 // 사용법: orch worker limit-clear <제공자> [--run ID]
 // 짧은 출력: LIMIT-CLEARED <제공자>. 종료 코드: 0 성공, 1 저장 오류, 2 사용법 오류.
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { recordLimitCleared } from '../lib/worker/limit-cleared.ts'
-import { clearLimitCheck } from '../lib/worker/worker-limited.ts'
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { recordLimitCleared } from "../lib/worker/limit-cleared.ts"
+import { clearLimitCheck } from "../lib/worker/worker-limited.ts"
 
 export function main(args: string[]): number {
   try {
-    const options = { run: { type: 'string' }, help: { type: 'boolean', short: 'h' } } as const
+    const options = { run: { type: "string" }, help: { type: "boolean", short: "h" } } as const
     const { values, positionals } = parseArgs({ args: expandArgs(args, options), allowPositionals: true, options })
     if (values.help) {
-      console.log('사용법: orch worker limit-clear <제공자> [--run ID]')
+      console.log("사용법: orch worker limit-clear <제공자> [--run ID]")
       return 0
     }
     if (!values.run || positionals.length !== 1 || !positionals[0].trim()) return 2

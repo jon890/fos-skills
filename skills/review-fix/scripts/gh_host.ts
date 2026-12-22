@@ -35,8 +35,8 @@
 //
 // 종료 코드: 0 호스트를 냈다, 1 origin 주소에서 호스트를 읽지 못했다, 2 사용법 오류
 
-import { capture, isMain, write } from './io.ts'
-import { pySplitLines, pyStrip } from './kit/py.ts'
+import { capture, isMain, write } from "./io.ts"
+import { pySplitLines, pyStrip } from "./kit/py.ts"
 
 const SCP_LIKE = /^[^@/]*@([^:/]+)[:/]/
 const URL_LIKE = /^[a-z]+:\/\/([^/]+)\//
@@ -62,15 +62,15 @@ function fromUrl(url: string): string {
     const m = pattern.exec(url)
     if (m) return m[1]
   }
-  return ''
+  return ""
 }
 
 // SSH config 별칭이면 실제 호스트로 되돌린다. 못 찾으면 그대로 둔다
 function viaSshConfig(host: string): string {
-  const out = run(['ssh', '-G', host])
+  const out = run(["ssh", "-G", host])
   if (!out) return host
   for (const line of pySplitLines(out)) {
-    if (line.startsWith('hostname ')) return pyStrip(line.slice('hostname '.length)) || host
+    if (line.startsWith("hostname ")) return pyStrip(line.slice("hostname ".length)) || host
   }
   return host
 }
@@ -80,7 +80,7 @@ function viaSshConfig(host: string): string {
 // github.com 은 로그인돼 있어도 다른 호스트의 timeout 때문에 1 이 나오므로
 // 종료 코드를 보지 않고 stdout 과 stderr 를 읽는다 (실측).
 export function loggedInHosts(): string[] {
-  const out = run(['gh', 'auth', 'status'], true) ?? ''
+  const out = run(["gh", "auth", "status"], true) ?? ""
   const hosts: string[] = []
   for (const line of pySplitLines(out)) {
     const m = HOSTNAME_LINE.exec(pyStrip(line))
@@ -90,11 +90,11 @@ export function loggedInHosts(): string[] {
 }
 
 function hasRepo(host: string, owner: string, repo: string): boolean {
-  return run(['gh', 'api', '--hostname', host, `repos/${owner}/${repo}`, '--jq', '.id']) !== null
+  return run(["gh", "api", "--hostname", host, `repos/${owner}/${repo}`, "--jq", ".id"]) !== null
 }
 
 function fromOrigin(): string {
-  const url = pyStrip(run(['git', 'remote', 'get-url', 'origin']) ?? '')
+  const url = pyStrip(run(["git", "remote", "get-url", "origin"]) ?? "")
   const host = fromUrl(url)
   if (!host) throw new HostError(`origin 리모트에서 호스트를 읽지 못했다: ${url}`)
   return viaSshConfig(host)
@@ -112,11 +112,11 @@ export function resolveHost(owner?: string, repo?: string, host?: string): strin
   if (owner && repo) {
     // 같은 저장소의 origin 이면 이미 호스트가 정해져 있다. 다른 저장소에서
     // 실행한 경우에는 origin 호스트를 쓰지 않고 기존 탐색을 이어 간다
-    const origin = pyStrip(run(['git', 'remote', 'get-url', 'origin']) ?? '')
-    const originRepo = origin.replace(/\/+$/, '').split(/[:/]/).slice(-2)
+    const origin = pyStrip(run(["git", "remote", "get-url", "origin"]) ?? "")
+    const originRepo = origin.replace(/\/+$/, "").split(/[:/]/).slice(-2)
     if (originRepo.length === 2) {
-      originRepo[1] = originRepo[1].replace(/\.git$/, '')
-      if (originRepo.map((part) => part.toLowerCase()).join('/') === `${owner.toLowerCase()}/${repo.toLowerCase()}`) {
+      originRepo[1] = originRepo[1].replace(/\.git$/, "")
+      if (originRepo.map((part) => part.toLowerCase()).join("/") === `${owner.toLowerCase()}/${repo.toLowerCase()}`) {
         const originHost = fromUrl(origin)
         if (originHost) return viaSshConfig(originHost)
       }
@@ -131,7 +131,7 @@ export function resolveHost(owner?: string, repo?: string, host?: string): strin
     // 조용히 넘어가면 호출자는 저장소 이름으로 정해진 줄 안다.
     // `gh auth status` 가 0 이 아닌 코드로 끝나면 로그인된 호스트가 빈 목록이 되어
     // 저장소 이름을 넘겨도 이 경로로 온다 (실측)
-    const reason = hosts.length === 0 ? '로그인된 호스트가 없다' : '로그인된 호스트에 그 저장소가 없다'
+    const reason = hosts.length === 0 ? "로그인된 호스트가 없다" : "로그인된 호스트에 그 저장소가 없다"
     write(2, `gh_host: ${reason}. ${owner}/${repo} 대신 현재 디렉터리의 origin 으로 정한다.\n`)
   }
 

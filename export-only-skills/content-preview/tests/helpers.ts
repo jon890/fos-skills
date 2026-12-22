@@ -2,19 +2,19 @@
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다. 실제 브라우저와 드라이버에는 닿지 않는다.
 // 명령은 프로세스를 띄우지 않고 inproc.ts 로 main 을 부른다. node 밖 명령은 아래 가짜가 받는다.
 
-import { accessSync, appendFileSync, chmodSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
-import { runInProcess, type CommandCall, type Commands, type Result } from './inproc.ts'
+import { accessSync, appendFileSync, chmodSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { basename, dirname, join } from "node:path"
+import { runInProcess, type CommandCall, type Commands, type Result } from "./inproc.ts"
 
-export type { Result } from './inproc.ts'
+export type { Result } from "./inproc.ts"
 type T = { after(fn: () => void): void }
 
-export const SKILL_DIR = join(import.meta.dirname, '..')
-export const SCRIPTS_DIR = join(SKILL_DIR, 'scripts')
+export const SKILL_DIR = join(import.meta.dirname, "..")
+export const SCRIPTS_DIR = join(SKILL_DIR, "scripts")
 
 const roots: string[] = []
-process.on('exit', () => roots.forEach((root) => rmSync(root, { recursive: true, force: true })))
+process.on("exit", () => roots.forEach((root) => rmSync(root, { recursive: true, force: true })))
 
 export function tempDir(prefix: string, t?: T): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)))
@@ -45,30 +45,30 @@ export type Fake = (args: string[], call: CommandCall) => Reply
 
 // 호출마다 `<이름> <인자들> BD=<BROWSER_DRIVER>` 를 남긴다. 이름은 불린 경로의 basename 이다
 function logCall(name: string, args: string[], call: CommandCall): void {
-  if (call.env.FAKE_LOG) appendFileSync(call.env.FAKE_LOG, `${basename(name)} ${args.join(' ')} BD=${call.env.BROWSER_DRIVER ?? ''}\n`)
+  if (call.env.FAKE_LOG) appendFileSync(call.env.FAKE_LOG, `${basename(name)} ${args.join(" ")} BD=${call.env.BROWSER_DRIVER ?? ""}\n`)
 }
 
 const APPS: [string, string][] = [
-  ['process "Google Chrome"', 'CHROME'],
-  ['process "Microsoft Edge"', 'EDGE'],
-  ['process "Brave Browser"', 'BRAVE'],
-  ['process "Safari"', 'SAFARI'],
+  ['process "Google Chrome"', "CHROME"],
+  ['process "Microsoft Edge"', "EDGE"],
+  ['process "Brave Browser"', "BRAVE"],
+  ['process "Safari"', "SAFARI"],
 ]
 
 const FAKES: Record<string, (name: string) => Fake> = {
   dooray: () => (args, call) => {
-    if (call.env.FAKE_LOG) appendFileSync(call.env.FAKE_LOG, `${args.join(' ')}\n`)
-    return { status: Number(call.env.FAKE_DOORAY_RC || 0), stdout: `${call.env.FAKE_DOORAY_JSON ?? ''}\n` }
+    if (call.env.FAKE_LOG) appendFileSync(call.env.FAKE_LOG, `${args.join(" ")}\n`)
+    return { status: Number(call.env.FAKE_DOORAY_RC || 0), stdout: `${call.env.FAKE_DOORAY_JSON ?? ""}\n` }
   },
   uname: (name) => (args, call) => {
     logCall(name, args, call)
-    return { status: 0, stdout: `${call.env.FAKE_UNAME || 'Darwin'}\n` }
+    return { status: 0, stdout: `${call.env.FAKE_UNAME || "Darwin"}\n` }
   },
   open: (name) => (args, call) => {
     logCall(name, args, call)
     return { status: Number(call.env.OPEN_RC || 0) }
   },
-  'xdg-open': (name) => (args, call) => {
+  "xdg-open": (name) => (args, call) => {
     logCall(name, args, call)
     return { status: Number(call.env.XDG_RC || 0) }
   },
@@ -77,14 +77,14 @@ const FAKES: Record<string, (name: string) => Fake> = {
     logCall(name, args, call)
     if (call.env.FAKE_OSA_IN) appendFileSync(call.env.FAKE_OSA_IN, `${call.input}\n=====\n`)
     const app = APPS.find(([needle]) => call.input.includes(needle))
-    return { status: 0, stdout: `${(app && call.env[app[1]]) || 'absent'}\n` }
+    return { status: 0, stdout: `${(app && call.env[app[1]]) || "absent"}\n` }
   },
 }
 
 // 자리 파일은 프로세스에서 한 번만 만들고 자리마다 심볼릭 링크로 놓는다
 let placeholder: string | undefined
 function placeholderFile(): string {
-  return (placeholder ??= write(join(tempDir('content-preview-fakes-'), 'fake'), '#!/bin/sh\nexit 0\n', 0o755))
+  return (placeholder ??= write(join(tempDir("content-preview-fakes-"), "fake"), "#!/bin/sh\nexit 0\n", 0o755))
 }
 
 // 경로로 정한 가짜(드라이버, 가짜 check.ts). 경로 그대로 찾는다
@@ -118,9 +118,9 @@ const isExecutable = (path: string) => {
 export function fakeCommands(extra: Record<string, Fake> = {}): Commands {
   return (command, env) => {
     if (extra[command]) return extra[command]
-    if (command.includes('/')) return existsSync(command) ? byPath.get(command) : undefined
-    for (const dir of (env.PATH ?? '').split(':')) {
-      const found = join(dir || '.', command)
+    if (command.includes("/")) return existsSync(command) ? byPath.get(command) : undefined
+    for (const dir of (env.PATH ?? "").split(":")) {
+      const found = join(dir || ".", command)
       if (isExecutable(found)) return byPath.get(found)
     }
     return undefined
@@ -128,13 +128,13 @@ export function fakeCommands(extra: Record<string, Fake> = {}): Commands {
 }
 
 export function lines(file: string): string[] {
-  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : []
+  return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : []
 }
 
 // 스킬의 scripts 폴더를 <root>/skills/content-preview/scripts 로 복사한다.
 // 스크립트가 자기 위치에서 위로 올라가며 tools/ 와 형제 스킬을 찾으므로 배치를 임시 폴더에 만든다
 export function copyScripts(root: string): string {
-  const dest = join(root, 'skills', 'content-preview', 'scripts')
-  cpSync(SCRIPTS_DIR, dest, { recursive: true, filter: (src) => !src.includes('__pycache__') })
+  const dest = join(root, "skills", "content-preview", "scripts")
+  cpSync(SCRIPTS_DIR, dest, { recursive: true, filter: (src) => !src.includes("__pycache__") })
   return dest
 }

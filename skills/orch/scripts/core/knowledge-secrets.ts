@@ -5,15 +5,15 @@
 export type SecretPattern = { name: string; pattern: RegExp }
 
 export const SECRET_PATTERNS: readonly SecretPattern[] = [
-  { name: 'email', pattern: /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/ },
-  { name: 'github-token', pattern: /\b(?:gh[pos]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,})/ },
-  { name: 'slack-token', pattern: /\bxox[abpr]-[A-Za-z0-9-]{8,}/ },
-  { name: 'aws-access-key', pattern: /\bAKIA[A-Z0-9]{16}\b/ },
-  { name: 'private-key', pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
-  { name: 'jwt', pattern: /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/ },
-  { name: 'api-key', pattern: /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}/ },
+  { name: "email", pattern: /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/ },
+  { name: "github-token", pattern: /\b(?:gh[pos]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,})/ },
+  { name: "slack-token", pattern: /\bxox[abpr]-[A-Za-z0-9-]{8,}/ },
+  { name: "aws-access-key", pattern: /\bAKIA[A-Z0-9]{16}\b/ },
+  { name: "private-key", pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
+  { name: "jwt", pattern: /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/ },
+  { name: "api-key", pattern: /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}/ },
   // 낱말 뒤에 = 나 : 가 오고, 빈칸을 지나 빈칸 없는 값이 오는 꼴. 평범한 낱말 token 만으로는 걸리지 않는다
-  { name: 'password', pattern: /(?:password|passwd|secret|token|비밀번호|암호)\s*[=:：]\s*\S/i },
+  { name: "password", pattern: /(?:password|passwd|secret|token|비밀번호|암호)\s*[=:：]\s*\S/i },
 ]
 
 // 처음 걸린 꼴의 이름. 없으면 null

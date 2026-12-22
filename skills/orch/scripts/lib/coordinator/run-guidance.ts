@@ -8,22 +8,22 @@
 //                   등록된 Run 이 있고 부른 세션이 Run 에 묶였으면 메인에게 가는 request send 다. 아니면 owner 에 orca orchestration send 로 바로 보낸다.
 //                   등록이 없는 옛 루프는 request send 가 메인을 찾지 못하고(REQUEST-NO-MAIN), Run 없는 세션도 request send 를 부를 수 있지만 답 알림을 받지 못하므로 owner 로 바로 보내는 쪽이 낫다
 
-import { orchWord } from '../commands.ts'
-import { registeredRuns } from './loop.ts'
-import { shQuote } from '../py.ts'
+import { orchWord } from "../commands.ts"
+import { registeredRuns } from "./loop.ts"
+import { shQuote } from "../py.ts"
 
-const NEW_RUN = '<만든 Run>'
+const NEW_RUN = "<만든 Run>"
 
 export function createSteps(repo: string | null, retry?: string): string {
-  const at = repo ? ` --repo ${shQuote(repo)}` : ''
-  const again = retry ? ` 뒤 ${retry} --run ${NEW_RUN}` : ''
+  const at = repo ? ` --repo ${shQuote(repo)}` : ""
+  const again = retry ? ` 뒤 ${retry} --run ${NEW_RUN}` : ""
   return `orca orchestration run-create --objective "<목표 한 문장>" 로 Run 을 만들고 ${orchWord()} loop start --run ${NEW_RUN}${at}${again}`
 }
 
 export function missingRun(repo: string | null, retry: string): string[] {
   const known = repo ? registeredRuns(repo).map((entry) => entry.run) : []
   const lines: string[] = []
-  if (known.length > 0) lines.push(`이 저장소 루프에 등록된 Run(${known.join(', ')}) 가운데 이 세션의 Run 이 있으면 그 Run 으로 다시 부른다: ${retry} --run ${known[0]}`)
+  if (known.length > 0) lines.push(`이 저장소 루프에 등록된 Run(${known.join(", ")}) 가운데 이 세션의 Run 이 있으면 그 Run 으로 다시 부른다: ${retry} --run ${known[0]}`)
   lines.push(`답을 받을 Run 이 없으면 만들고 루프에 묶는다: ${createSteps(repo, retry)}`)
   return lines
 }

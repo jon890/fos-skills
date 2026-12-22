@@ -9,15 +9,15 @@
 //     orchestration inbox --terminal dispatch:<d>    그 dispatch 의 답 메일함. 비어 있다
 //     orchestration run-current                      currentRun 을 적었을 때만 받는다
 //     terminal list                                   terminals 를 적었을 때만 받는다
-import { appendFileSync, chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { withoutFollowUpTurn } from '../../scripts/core/follow-up-turn.ts'
-import type { Runner } from '../../scripts/lib/proc.ts'
+import { appendFileSync, chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { withoutFollowUpTurn } from "../../scripts/core/follow-up-turn.ts"
+import type { Runner } from "../../scripts/lib/proc.ts"
 
 // show 가 false 면 worker-show 는 inner 가 받는다(테스트가 따로 정한 응답을 쓸 때). receipt 는 send 의 응답 result 다
 export type FakeDispatch = { status?: string; run?: string; worktree?: string; handle?: string; agent?: string; sendFail?: boolean; show?: boolean; receipt?: unknown }
 export type SendState = { dispatches: Record<string, FakeDispatch>; replyTo?: string[]; currentRun?: string | null; terminals?: string[] }
-export type Sent = { kind: 'send' | 'reply'; to: string; subject: string | null; body: string; run: string | null; from: string | null; id: string | null }
+export type Sent = { kind: "send" | "reply"; to: string; subject: string | null; body: string; run: string | null; from: string | null; id: string | null }
 
 const script = (state: string, log: string, inner: string | null) => `#!${process.execPath}
 const fs = require('node:fs')
@@ -83,21 +83,21 @@ export type SendOrca = {
 
 // dir 에 덧씌우기 orca 를 만든다. inner 는 테스트가 원래 쓰던 가짜 orca 경로다
 export function sendOrca(dir: string, inner: string | null, state: SendState = { dispatches: {} }): SendOrca {
-  const file = join(dir, 'send-orca-state.json')
-  const log = join(dir, 'send-orca-sent.jsonl')
-  const orca = join(dir, 'send-orca')
+  const file = join(dir, "send-orca-state.json")
+  const log = join(dir, "send-orca-sent.jsonl")
+  const orca = join(dir, "send-orca")
   writeFileSync(orca, script(file, log, inner))
   chmodSync(orca, 0o755)
   const set = (next: SendState) => writeFileSync(file, JSON.stringify(next))
   set(state)
   return {
     orca,
-    answer: (argv) => answer(JSON.parse(readFileSync(file, 'utf8')) as SendState, argv, (line) => appendFileSync(log, JSON.stringify(line) + '\n')),
+    answer: (argv) => answer(JSON.parse(readFileSync(file, "utf8")) as SendState, argv, (line) => appendFileSync(log, JSON.stringify(line) + "\n")),
     set,
     sent: () =>
       existsSync(log)
-        ? readFileSync(log, 'utf8')
-            .split('\n')
+        ? readFileSync(log, "utf8")
+            .split("\n")
             .filter(Boolean)
             .map((line) => JSON.parse(line) as Sent)
         : [],
@@ -111,41 +111,41 @@ export function bodyOf(sent: Sent): string {
 
 // 위 script 와 같은 뜻의 함수. 둘을 함께 고친다
 function answer(state: SendState, raw: string[], record: (sent: Sent) => void): { code: number; stdout: string; stderr: string; timedOut: false } | null {
-  const args = raw.filter((a) => a !== '--json' && a !== '--full')
+  const args = raw.filter((a) => a !== "--json" && a !== "--full")
   const opt = (name: string) => {
     const at = args.indexOf(name)
     return at >= 0 ? args[at + 1] : null
   }
   const is = (a: string, b: string) => args[0] === a && args[1] === b
-  const print = (body: unknown, code = 0) => ({ code, stdout: JSON.stringify(body) + '\n', stderr: '', timedOut: false as const })
-  const sent = (kind: Sent['kind'], to: string | null) => record({ kind, to: to ?? '', subject: opt('--subject'), body: opt('--body') ?? '', run: opt('--run'), from: opt('--from'), id: opt('--id') })
-  const dispatchOf = (to: string | null) => (to && to.startsWith('dispatch:') && state.dispatches[to.slice(9)] ? to.slice(9) : null)
-  const shown = opt('--dispatch')
-  if (is('orchestration', 'worker-show') && shown && state.dispatches[shown] && state.dispatches[shown].show !== false) {
+  const print = (body: unknown, code = 0) => ({ code, stdout: JSON.stringify(body) + "\n", stderr: "", timedOut: false as const })
+  const sent = (kind: Sent["kind"], to: string | null) => record({ kind, to: to ?? "", subject: opt("--subject"), body: opt("--body") ?? "", run: opt("--run"), from: opt("--from"), id: opt("--id") })
+  const dispatchOf = (to: string | null) => (to && to.startsWith("dispatch:") && state.dispatches[to.slice(9)] ? to.slice(9) : null)
+  const shown = opt("--dispatch")
+  if (is("orchestration", "worker-show") && shown && state.dispatches[shown] && state.dispatches[shown].show !== false) {
     const d = state.dispatches[shown]
     return print({
       ok: true,
       result: {
-        dispatch: { id: shown, status: d.status, runId: d.run || '', assigneeHandle: d.handle || '' },
-        worker: { worktreeId: d.worktree ? 'repo::' + d.worktree : '', agentTerminalHandle: d.handle || '', startOptions: { agent: d.agent || 'claude' } },
+        dispatch: { id: shown, status: d.status, runId: d.run || "", assigneeHandle: d.handle || "" },
+        worker: { worktreeId: d.worktree ? "repo::" + d.worktree : "", agentTerminalHandle: d.handle || "", startOptions: { agent: d.agent || "claude" } },
         terminalResource: {},
       },
     })
   }
-  const target = dispatchOf(opt('--to'))
-  if (is('orchestration', 'send') && target) {
+  const target = dispatchOf(opt("--to"))
+  if (is("orchestration", "send") && target) {
     const d = state.dispatches[target]
-    if (d.sendFail) return print({ ok: false, error: { code: 'send_failed', message: 'fake send failed' } }, 1)
-    sent('send', opt('--to'))
-    return print({ ok: true, result: d.receipt || { message: { id: 'msg_sent' } } })
+    if (d.sendFail) return print({ ok: false, error: { code: "send_failed", message: "fake send failed" } }, 1)
+    sent("send", opt("--to"))
+    return print({ ok: true, result: d.receipt || { message: { id: "msg_sent" } } })
   }
-  if (is('orchestration', 'reply') && (state.replyTo || []).some((id) => id === '*' || id === opt('--id'))) {
-    sent('reply', opt('--id'))
-    return print({ ok: true, result: { message: { id: 'msg_reply' } } })
+  if (is("orchestration", "reply") && (state.replyTo || []).some((id) => id === "*" || id === opt("--id"))) {
+    sent("reply", opt("--id"))
+    return print({ ok: true, result: { message: { id: "msg_reply" } } })
   }
-  if (is('orchestration', 'inbox') && dispatchOf(opt('--terminal'))) return print({ ok: true, result: { messages: [] } })
-  if (is('orchestration', 'run-current') && 'currentRun' in state) return print({ ok: true, result: { runId: state.currentRun } })
-  if (is('terminal', 'list') && Array.isArray(state.terminals)) return print({ ok: true, result: { terminals: state.terminals.map((handle) => ({ handle, connected: true })) } })
+  if (is("orchestration", "inbox") && dispatchOf(opt("--terminal"))) return print({ ok: true, result: { messages: [] } })
+  if (is("orchestration", "run-current") && "currentRun" in state) return print({ ok: true, result: { runId: state.currentRun } })
+  if (is("terminal", "list") && Array.isArray(state.terminals)) return print({ ok: true, result: { terminals: state.terminals.map((handle) => ({ handle, connected: true })) } })
   return null
 }
 
@@ -163,7 +163,7 @@ export function sendOrcaRun(state: SendState = { dispatches: {} }): SendOrcaRun 
   const runner =
     (inner: Runner): Runner =>
     (argv, opts) => {
-      if (argv[0] !== (process.env.ORCA || 'orca')) return inner(argv, opts)
+      if (argv[0] !== (process.env.ORCA || "orca")) return inner(argv, opts)
       return answer(current, argv.slice(1), (line) => log.push(line)) ?? inner(argv, opts)
     }
   return {

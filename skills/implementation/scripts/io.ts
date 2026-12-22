@@ -1,9 +1,9 @@
 // 이 폴더의 명령이 함께 쓰는 출력, 자식 프로세스 실행, 진입 판정. 자식 프로세스와 같은 fd 에 쓰는 일이 없어도 순서가 바뀌지 않게 동기로 쓴다.
 // 테스트는 useIo 로 출력과 자식 실행을 바꿔 끼워 프로세스 없이 main 을 부른다. 바꾸지 않으면 실제 fd 와 실제 프로세스를 쓴다.
 
-import * as childProcess from 'node:child_process'
-import { realpathSync, writeSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import * as childProcess from "node:child_process"
+import { realpathSync, writeSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 
 export type Io = {
   write?: (fd: 1 | 2, text: string) => void
@@ -31,7 +31,7 @@ export function write(fd: 1 | 2, text: string): void {
       buf = buf.subarray(writeSync(fd, buf))
     } catch (error) {
       // 파이프가 가득 찼다. 비워질 때까지 다시 쓴다
-      if ((error as NodeJS.ErrnoException).code !== 'EAGAIN') throw error
+      if ((error as NodeJS.ErrnoException).code !== "EAGAIN") throw error
     }
   }
 }

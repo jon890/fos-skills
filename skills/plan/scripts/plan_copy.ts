@@ -24,24 +24,24 @@
 //   1  원본에 index.json 이 없거나 읽지 못했다, 새 폴더가 이미 있다
 //   2  사용법 오류
 
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
-import { parseArgs } from 'node:util'
-import { isMain, write } from './io.ts'
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { basename, dirname, join, resolve } from "node:path"
+import { parseArgs } from "node:util"
+import { isMain, write } from "./io.ts"
 
 export class PlanCopyError extends Error {}
 
 // 계획 폴더의 index.json name 을 폴더 이름으로 맞춘다. 옛 name 을 돌려준다
 export function alignPlanName(folder: string): { before: unknown; after: string } {
-  const path = join(folder, 'index.json')
+  const path = join(folder, "index.json")
   if (!existsSync(path)) throw new PlanCopyError(`${path}: index.json 이 없다`)
   let data: unknown
   try {
-    data = JSON.parse(readFileSync(path, 'utf8'))
+    data = JSON.parse(readFileSync(path, "utf8"))
   } catch (error) {
     throw new PlanCopyError(`${path}: index.json 을 읽지 못했다: ${(error as Error).message}`)
   }
-  if (typeof data !== 'object' || data === null || Array.isArray(data)) throw new PlanCopyError(`${path}: index.json 이 객체가 아니다`)
+  if (typeof data !== "object" || data === null || Array.isArray(data)) throw new PlanCopyError(`${path}: index.json 이 객체가 아니다`)
   const record = data as Record<string, unknown>
   const after = basename(resolve(folder))
   const before = record.name
@@ -54,7 +54,7 @@ export function alignPlanName(folder: string): { before: unknown; after: string 
 
 // 원본 계획을 새 폴더로 복사하고(move 면 옮기고) name 을 맞춘다
 export function copyPlan(source: string, dest: string, move = false): { before: unknown; after: string } {
-  if (!existsSync(join(source, 'index.json'))) throw new PlanCopyError(`${source}: 계획 폴더가 아니다(index.json 이 없다)`)
+  if (!existsSync(join(source, "index.json"))) throw new PlanCopyError(`${source}: 계획 폴더가 아니다(index.json 이 없다)`)
   if (existsSync(dest)) throw new PlanCopyError(`${dest}: 이미 있다. 다른 이름을 주거나 --rename 으로 그 폴더의 name 만 고친다`)
   mkdirSync(dirname(resolve(dest)), { recursive: true })
   cpSync(source, dest, { recursive: true })
@@ -66,13 +66,13 @@ export function copyPlan(source: string, dest: string, move = false): { before: 
 export function main(argv: string[]): number {
   let parsed
   try {
-    parsed = parseArgs({ args: argv, allowPositionals: true, options: { move: { type: 'boolean' }, rename: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } })
+    parsed = parseArgs({ args: argv, allowPositionals: true, options: { move: { type: "boolean" }, rename: { type: "boolean" }, help: { type: "boolean", short: "h" } } })
   } catch (error) {
     write(2, `plan_copy: error: ${(error as Error).message}\n`)
     return 2
   }
   const { values, positionals } = parsed
-  const usage = 'usage: plan_copy.ts <원본 계획 폴더> <새 계획 폴더> [--move] | plan_copy.ts --rename <계획 폴더>\n'
+  const usage = "usage: plan_copy.ts <원본 계획 폴더> <새 계획 폴더> [--move] | plan_copy.ts --rename <계획 폴더>\n"
   if (values.help) {
     write(1, usage)
     return 0

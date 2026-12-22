@@ -1,16 +1,16 @@
 // lib/coordinator/loop.ts 의 생존 판정과 알림 파일, 커서를 임시 orch 루트(ORCH_DIR)로 본다. loop.json 은 테스트가 직접 쓴다.
 // 프로세스를 띄우지 않는다. pid 생존(process.kill 신호 0)은 t.mock 으로, ps 와 git 은 lib/proc 의 withRun 으로 답한다.
 
-import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, describe, test } from 'node:test'
-import type { TestContext } from 'node:test'
-import { isLoopProcess, loopFile, loopStatus, recheckMs, registerRun, registeredRuns } from './loop.ts'
-import { withRun } from '../proc.ts'
-import type { RunOptions, RunResult, Runner } from '../proc.ts'
-import { repoGit } from '../../../tests/helpers/repo-git.ts'
+import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { afterEach, beforeEach, describe, test } from "node:test"
+import type { TestContext } from "node:test"
+import { isLoopProcess, loopFile, loopStatus, recheckMs, registerRun, registeredRuns } from "./loop.ts"
+import { withRun } from "../proc.ts"
+import type { RunOptions, RunResult, Runner } from "../proc.ts"
+import { repoGit } from "../../../tests/helpers/repo-git.ts"
 
 let tmp: string
 let repo: string
@@ -27,24 +27,24 @@ let psFails = false
 const refused: string[][] = []
 const refuse: Runner = (argv) => {
   refused.push(argv)
-  return { code: 127, stdout: '', stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}\n`, timedOut: false }
+  return { code: 127, stdout: "", stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}\n`, timedOut: false }
 }
 // ps 는 표로, git 은 .git 없는 임시 폴더라 저장소 밖으로 답한다(repo-git.ts)
 const runner: Runner = (argv: string[], opts: RunOptions = {}): RunResult => {
-  if (argv[0] !== 'ps') return repoGit(refuse)(argv, opts)
-  if (psFails) return { code: 1, stdout: '', stderr: 'ps: 실패\n', timedOut: false }
-  const pid = Number(argv[argv.indexOf('-p') + 1])
+  if (argv[0] !== "ps") return repoGit(refuse)(argv, opts)
+  if (psFails) return { code: 1, stdout: "", stderr: "ps: 실패\n", timedOut: false }
+  const pid = Number(argv[argv.indexOf("-p") + 1])
   const line = commands.get(pid)
-  return line === undefined ? { code: 1, stdout: '', stderr: '', timedOut: false } : { code: 0, stdout: `${line}\n`, stderr: '', timedOut: false }
+  return line === undefined ? { code: 1, stdout: "", stderr: "", timedOut: false } : { code: 0, stdout: `${line}\n`, stderr: "", timedOut: false }
 }
 
 // 표에 있는 pid 와 이 프로세스만 살아 있게 process.kill(pid, 0) 을 바꾼다. 그 밖의 pid 는 ESRCH 다
 function fakeProcesses(t: TestContext, table: Record<number, string>): void {
   commands = new Map(Object.entries(table).map(([pid, line]) => [Number(pid), line]))
   if (!commands.has(process.pid)) commands.set(process.pid, `${process.execPath} --test loop.spec.ts`)
-  t.mock.method(process, 'kill', (pid: number) => {
+  t.mock.method(process, "kill", (pid: number) => {
     if (commands.has(pid)) return true
-    throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' })
+    throw Object.assign(new Error("ESRCH"), { code: "ESRCH" })
   })
 }
 const faked = <T>(action: () => T): T => withRun(runner, action)
@@ -53,15 +53,15 @@ beforeEach(() => {
   commands = new Map([[process.pid, `${process.execPath} --test loop.spec.ts`]])
   psFails = false
   refused.length = 0
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'lib-loop-')))
-  repo = join(tmp, 'repo')
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), "lib-loop-")))
+  repo = join(tmp, "repo")
   mkdirSync(repo)
-  process.env.ORCH_DIR = join(tmp, 'orch')
+  process.env.ORCH_DIR = join(tmp, "orch")
   // 임시 폴더 위의 git 저장소를 올라가 찾지 않게 막는다
   process.env.GIT_CEILING_DIRECTORIES = tmp
 })
 afterEach(() => {
-  assert.deepEqual(refused, [], '가짜가 답하지 않은 명령을 띄우려 했다')
+  assert.deepEqual(refused, [], "가짜가 답하지 않은 명령을 띄우려 했다")
   rmSync(tmp, { recursive: true, force: true })
   for (const [key, value] of Object.entries(saved)) {
     if (value === undefined) delete process.env[key]
@@ -69,15 +69,15 @@ afterEach(() => {
   }
 })
 
-const NOW = Date.parse('2026-10-25T12:00:00.000Z')
+const NOW = Date.parse("2026-10-25T12:00:00.000Z")
 
-test('Run 등록은 코디네이터 터미널을 보존하고 --start 재등록 때 갱신한다', () =>
+test("Run 등록은 코디네이터 터미널을 보존하고 --start 재등록 때 갱신한다", () =>
   faked(() => {
-    registerRun(repo, 'r', null, false, 'term_first')
-    registerRun(repo, 'r', 'specs', false)
-    assert.deepEqual(registeredRuns(repo), [{ run: 'r', specs_dir: 'specs', registered_at: registeredRuns(repo)[0].registered_at, coordinator_terminal: 'term_first' }])
-    registerRun(repo, 'r', null, false, 'term_current')
-    assert.equal(registeredRuns(repo)[0].coordinator_terminal, 'term_current')
+    registerRun(repo, "r", null, false, "term_first")
+    registerRun(repo, "r", "specs", false)
+    assert.deepEqual(registeredRuns(repo), [{ run: "r", specs_dir: "specs", registered_at: registeredRuns(repo)[0].registered_at, coordinator_terminal: "term_first" }])
+    registerRun(repo, "r", null, false, "term_current")
+    assert.equal(registeredRuns(repo)[0].coordinator_terminal, "term_current")
   }))
 
 function ago(seconds: number): string {
@@ -87,11 +87,11 @@ function ago(seconds: number): string {
 function writeState(fields: Record<string, unknown>): void {
   const file = loopFile(repo)
   mkdirSync(dirname(file), { recursive: true })
-  writeFileSync(file, JSON.stringify({ pid: process.pid, run: 'r', repo, tick_sec: 300, started_at: ago(7200), alive_at: ago(10), last_tick: ago(60), ticks: 1, errors: {}, ...fields }))
+  writeFileSync(file, JSON.stringify({ pid: process.pid, run: "r", repo, tick_sec: 300, started_at: ago(7200), alive_at: ago(10), last_tick: ago(60), ticks: 1, errors: {}, ...fields }))
 }
 
-describe('loopStatus', () => {
-  test('틱이 65분 걸려도 alive_at 이 새로우면 살아 있다', () =>
+describe("loopStatus", () => {
+  test("틱이 65분 걸려도 alive_at 이 새로우면 살아 있다", () =>
     faked(() => {
       // send-to-worker 가 끝난 dispatch 이어 쓰기를 기다리는 긴 틱이다
       writeState({ alive_at: ago(10), last_tick: ago(65 * 60), tick_sec: 300 })
@@ -99,7 +99,7 @@ describe('loopStatus', () => {
       assert.equal(status.alive, true, JSON.stringify(status))
     }))
 
-  test('alive_at 이 max(3 × tick_sec, 120) 초보다 오래되면 죽었다', () =>
+  test("alive_at 이 max(3 × tick_sec, 120) 초보다 오래되면 죽었다", () =>
     faked(() => {
       // tick_sec 10 이면 기준은 120초다. 119초 전은 살아 있고 121초 전은 죽었다
       writeState({ tick_sec: 10, alive_at: ago(119) })
@@ -113,7 +113,7 @@ describe('loopStatus', () => {
       assert.equal(loopStatus(repo, NOW).alive, true)
     }))
 
-  test('끝난 프로세스의 pid 면 죽었다', (t) =>
+  test("끝난 프로세스의 pid 면 죽었다", (t) =>
     faked(() => {
       fakeProcesses(t, {})
       const pid = 424242
@@ -121,7 +121,7 @@ describe('loopStatus', () => {
       assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: `pid ${pid} 종료` })
     }))
 
-  test('alive_at 만 오래됐고 pid 가 살아 있는 루프 프로세스면 recheck 를 붙이고, 루프가 아닌 프로세스면 붙이지 않는다', (t) =>
+  test("alive_at 만 오래됐고 pid 가 살아 있는 루프 프로세스면 recheck 를 붙이고, 루프가 아닌 프로세스면 붙이지 않는다", (t) =>
     faked(() => {
       // 명령줄에 orch-loop 가 든 살아 있는 프로세스다
       const loopPid = 424243
@@ -133,11 +133,11 @@ describe('loopStatus', () => {
       assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: `alive_at ${ago(121)} 이후 응답 없음` })
     }))
 
-  test('ps 가 실패하면 살아 있는 pid 는 판정할 수 없어(null) recheck 를 붙이고, 죽은 pid 는 루프가 아니다', (t) =>
+  test("ps 가 실패하면 살아 있는 pid 는 판정할 수 없어(null) recheck 를 붙이고, 죽은 pid 는 루프가 아니다", (t) =>
     faked(() => {
       // 명령줄에 orch-loop 가 없는 살아 있는 프로세스다. ps 가 성공하면 recheck 가 붙지 않는다
       const other = 424244
-      fakeProcesses(t, { [other]: 'sleep 60' })
+      fakeProcesses(t, { [other]: "sleep 60" })
       assert.equal(isLoopProcess(other), false)
       psFails = true
       assert.equal(isLoopProcess(other), null)
@@ -146,20 +146,20 @@ describe('loopStatus', () => {
       assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: `alive_at ${ago(121)} 이후 응답 없음`, recheck: true })
     }))
 
-  test('recheckMs 는 ORCH_LOOP_ALIVE_SEC 에 5초를 더하고, 값이 없거나 양수가 아니면 30초에 더한다', () => {
-    process.env.ORCH_LOOP_ALIVE_SEC = '0.5'
+  test("recheckMs 는 ORCH_LOOP_ALIVE_SEC 에 5초를 더하고, 값이 없거나 양수가 아니면 30초에 더한다", () => {
+    process.env.ORCH_LOOP_ALIVE_SEC = "0.5"
     assert.equal(recheckMs(), 5_500)
-    process.env.ORCH_LOOP_ALIVE_SEC = '0'
+    process.env.ORCH_LOOP_ALIVE_SEC = "0"
     assert.equal(recheckMs(), 35_000)
     delete process.env.ORCH_LOOP_ALIVE_SEC
     assert.equal(recheckMs(), 35_000)
   })
 
-  test('loop.json 이 없거나 깨졌으면 죽었고 이유는 없음이다', () =>
+  test("loop.json 이 없거나 깨졌으면 죽었고 이유는 없음이다", () =>
     faked(() => {
-      assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: '없음' })
+      assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: "없음" })
       writeState({})
-      writeFileSync(loopFile(repo), '{깨짐')
-      assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: '없음' })
+      writeFileSync(loopFile(repo), "{깨짐")
+      assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: "없음" })
     }))
 })

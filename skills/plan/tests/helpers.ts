@@ -4,12 +4,12 @@
 // 가짜가 지원하지 않는 명령은 129 로 끝난다. 필요한 명령은 원본의 표와 계약 기록에 더하고 sync-kit 으로 복사본을 맞춘다.
 // 상수나 임시 파일만 필요하면 test-data.ts, 커밋과 브랜치 없이 명령을 부르면 fixtures.ts 를 쓴다.
 
-import { MemoryGit } from '../scripts/kit/git-memory.ts'
-import { useIo } from '../scripts/io.ts'
-import { baseEnv, useGit } from './fixtures.ts'
-import { type Command, inProcessSpawn } from './inproc.ts'
+import { MemoryGit } from "../scripts/kit/git-memory.ts"
+import { useIo } from "../scripts/io.ts"
+import { baseEnv, useGit } from "./fixtures.ts"
+import { type Command, inProcessSpawn } from "./inproc.ts"
 
-export * from './fixtures.ts'
+export * from "./fixtures.ts"
 
 // 이 테스트 파일의 모든 저장소를 담는 git 메모리 가짜
 export const memoryGit = new MemoryGit()
@@ -22,10 +22,10 @@ export const memoryCommand: Command = (args, call) => {
 
 useGit(memoryCommand)
 // 스크립트의 함수를 main 없이 바로 부르는 사례(checkTestReferences 같은 것)도 git 을 띄우지 않고 가짜를 부르게 한다
-useIo({ spawnSync: inProcessSpawn((name) => (name === 'git' ? memoryCommand : undefined)) as never })
+useIo({ spawnSync: inProcessSpawn((name) => (name === "git" ? memoryCommand : undefined)) as never })
 
 export function git(cwd: string, ...args: string[]): string {
   const done = memoryGit.run(args, { cwd, env: baseEnv() })
-  if (done.code !== 0) throw new Error(`git ${args.join(' ')} 실패: ${done.stderr}`)
+  if (done.code !== 0) throw new Error(`git ${args.join(" ")} 실패: ${done.stderr}`)
   return done.stdout
 }

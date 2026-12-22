@@ -1,60 +1,60 @@
 // review-fix 의 review_threads 명령 경계 테스트. main 을 부르고, 가짜 gh 가 GraphQL 인자에 맞춰 JSON 을 내고, 받은 인자와 stdout 바이트, 종료 코드를 본다.
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
 
-import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { describe, test } from 'node:test'
-import { main } from '../scripts/review_threads.ts'
-import { setup, threadsResponse, type Rule } from './helpers.ts'
+import assert from "node:assert/strict"
+import { existsSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import { describe, test } from "node:test"
+import { main } from "../scripts/review_threads.ts"
+import { setup, threadsResponse, type Rule } from "./helpers.ts"
 
-const PLUGIN_MANIFEST = join(import.meta.dirname, '../../..', '.claude-plugin/plugin.json')
-const PLUGIN_VERSION = existsSync(PLUGIN_MANIFEST) ? (JSON.parse(readFileSync(PLUGIN_MANIFEST, 'utf8')).version as string | undefined) : undefined
-const USAGE_HEADER = PLUGIN_VERSION ? `review_threads.ts ${PLUGIN_VERSION}` : 'review_threads.ts'
+const PLUGIN_MANIFEST = join(import.meta.dirname, "../../..", ".claude-plugin/plugin.json")
+const PLUGIN_VERSION = existsSync(PLUGIN_MANIFEST) ? (JSON.parse(readFileSync(PLUGIN_MANIFEST, "utf8")).version as string | undefined) : undefined
+const USAGE_HEADER = PLUGIN_VERSION ? `review_threads.ts ${PLUGIN_VERSION}` : "review_threads.ts"
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
 const COMMAND = main
-const FIX = 'a'.repeat(40)
-const HEAD = 'b'.repeat(40)
+const FIX = "a".repeat(40)
+const HEAD = "b".repeat(40)
 // ──
 
 type S = ReturnType<typeof setup>
 
 // 호스트 탐색을 건너뛰도록 GH_HOST 를 준다
 function rt(s: S, args: string[], input?: string, env: NodeJS.ProcessEnv = {}) {
-  return s.exec(COMMAND, args, { GH_HOST: 'github.com', ...env }, input)
+  return s.exec(COMMAND, args, { GH_HOST: "github.com", ...env }, input)
 }
 
 function listRule(flags: boolean[], total?: number, patch?: (node: Record<string, unknown>, index: number) => void): Rule {
-  return { match: ['graphql', 'owner=o'], stdout: threadsResponse(flags, total, patch) }
+  return { match: ["graphql", "owner=o"], stdout: threadsResponse(flags, total, patch) }
 }
 
 function variable(argv: string[], name: string): string | undefined {
   return argv.find((a) => a.startsWith(`${name}=`))?.slice(name.length + 1)
 }
 
-describe('list', () => {
-  test('미해결 스레드만 한 줄 JSON 으로 낸다', (t) => {
+describe("list", () => {
+  test("미해결 스레드만 한 줄 JSON 으로 낸다", (t) => {
     const s = setup(t)
     s.gh.setRules([listRule([false, true])])
-    const done = rt(s, ['list', 'o', 'r', '1'])
+    const done = rt(s, ["list", "o", "r", "1"])
     assert.deepEqual([done.code, done.stdout], [0, '{"author":"bot","head":"x","id":"T0","line":0,"outdated":false,"path":"a.py","resolved":false}\n'])
     const [call] = s.gh.calls()
-    assert.deepEqual(call.argv.slice(0, 2), ['api', 'graphql'])
-    assert.deepEqual([variable(call.argv, 'owner'), variable(call.argv, 'repo'), variable(call.argv, 'num'), call.ghHost], ['o', 'r', '1', 'github.com'])
+    assert.deepEqual(call.argv.slice(0, 2), ["api", "graphql"])
+    assert.deepEqual([variable(call.argv, "owner"), variable(call.argv, "repo"), variable(call.argv, "num"), call.ghHost], ["o", "r", "1", "github.com"])
   })
 
-  test('list-all 은 resolve 된 것도 낸다', (t) => {
+  test("list-all 은 resolve 된 것도 낸다", (t) => {
     const s = setup(t)
     s.gh.setRules([listRule([false, true])])
-    const lines = rt(s, ['list-all', 'o', 'r', '1']).stdout.split('\n').filter(Boolean)
+    const lines = rt(s, ["list-all", "o", "r", "1"]).stdout.split("\n").filter(Boolean)
     assert.deepEqual(
       lines.map((l) => JSON.parse(l).resolved),
       [false, true],
     )
   })
 
-  test('outdated 스레드는 line 이 비면 originalLine 을 낸다', (t) => {
+  test("outdated 스레드는 line 이 비면 originalLine 을 낸다", (t) => {
     const s = setup(t)
     s.gh.setRules([
       listRule([false, false], undefined, (node, i) => {
@@ -62,8 +62,8 @@ describe('list', () => {
         else Object.assign(node, { line: 12, originalLine: 9 })
       }),
     ])
-    const lines = rt(s, ['list', 'o', 'r', '1'])
-      .stdout.split('\n')
+    const lines = rt(s, ["list", "o", "r", "1"])
+      .stdout.split("\n")
       .filter(Boolean)
       .map((l) => JSON.parse(l))
     assert.deepEqual(
@@ -73,79 +73,79 @@ describe('list', () => {
     assert.equal(lines[0].outdated, true)
   })
 
-  test('head 는 120자에서 잘리고 첫 댓글이 없으면 null 작성자와 빈 head', (t) => {
+  test("head 는 120자에서 잘리고 첫 댓글이 없으면 null 작성자와 빈 head", (t) => {
     const s = setup(t)
     s.gh.setRules([
       listRule([false, false], undefined, (node, i) => {
-        node.comments = { nodes: i === 0 ? [{ author: { login: 'bot' }, body: '가'.repeat(300) }] : [] }
+        node.comments = { nodes: i === 0 ? [{ author: { login: "bot" }, body: "가".repeat(300) }] : [] }
       }),
     ])
-    const lines = rt(s, ['list', 'o', 'r', '1'])
-      .stdout.split('\n')
+    const lines = rt(s, ["list", "o", "r", "1"])
+      .stdout.split("\n")
       .filter(Boolean)
       .map((l) => JSON.parse(l))
     assert.equal(Array.from(lines[0].head).length, 120)
-    assert.deepEqual([lines[1].author, lines[1].head], [null, ''])
+    assert.deepEqual([lines[1].author, lines[1].head], [null, ""])
   })
 
-  test('100건을 넘으면 첫 줄에 경고를 낸다', (t) => {
+  test("100건을 넘으면 첫 줄에 경고를 낸다", (t) => {
     const s = setup(t)
     s.gh.setRules([listRule([false], 150)])
-    const done = rt(s, ['list', 'o', 'r', '1'])
-    assert.equal(done.stdout.split('\n')[0], '경고: 스레드 150건 중 100건만 조회했다')
+    const done = rt(s, ["list", "o", "r", "1"])
+    assert.equal(done.stdout.split("\n")[0], "경고: 스레드 150건 중 100건만 조회했다")
     assert.equal(done.code, 0)
   })
 
-  test('gh 가 실패하면 1 과 gh 의 stderr', (t) => {
+  test("gh 가 실패하면 1 과 gh 의 stderr", (t) => {
     const s = setup(t)
-    s.gh.setRules([{ match: ['graphql'], stderr: 'boom\n', code: 1 }])
-    const done = rt(s, ['list', 'o', 'r', '1'])
-    assert.deepEqual([done.code, done.stdout, done.stderr], [1, '', 'boom\n'])
+    s.gh.setRules([{ match: ["graphql"], stderr: "boom\n", code: 1 }])
+    const done = rt(s, ["list", "o", "r", "1"])
+    assert.deepEqual([done.code, done.stdout, done.stderr], [1, "", "boom\n"])
   })
 
-  test('인자 수가 틀리면 2', (t) => {
+  test("인자 수가 틀리면 2", (t) => {
     const s = setup(t)
     for (const args of [
-      ['list', 'o', 'r'],
-      ['list-all', 'o', 'r', '1', '2'],
+      ["list", "o", "r"],
+      ["list-all", "o", "r", "1", "2"],
     ])
       assert.equal(rt(s, args).code, 2)
     assert.equal(s.gh.calls().length, 0)
   })
 })
 
-describe('list --count', () => {
-  test('미해결 수만 정수로 낸다', (t) => {
+describe("list --count", () => {
+  test("미해결 수만 정수로 낸다", (t) => {
     const s = setup(t)
     s.gh.setRules([listRule([false, true, false])])
-    const done = rt(s, ['list', '--count', 'o', 'r', '1'])
-    assert.deepEqual([done.code, done.stdout], [0, '2\n'])
+    const done = rt(s, ["list", "--count", "o", "r", "1"])
+    assert.deepEqual([done.code, done.stdout], [0, "2\n"])
   })
 
-  test('옵션은 어느 자리에 와도 된다', (t) => {
+  test("옵션은 어느 자리에 와도 된다", (t) => {
     const s = setup(t)
     s.gh.setRules([listRule([true, true])])
-    assert.deepEqual([rt(s, ['list', 'o', 'r', '1', '--count']).stdout, rt(s, ['--count', 'list', 'o', 'r', '1']).stdout], ['0\n', '0\n'])
+    assert.deepEqual([rt(s, ["list", "o", "r", "1", "--count"]).stdout, rt(s, ["--count", "list", "o", "r", "1"]).stdout], ["0\n", "0\n"])
   })
 
-  test('list-all 의 수는 resolve 된 것을 포함한다', (t) => {
+  test("list-all 의 수는 resolve 된 것을 포함한다", (t) => {
     const s = setup(t)
     s.gh.setRules([listRule([false, true])])
-    assert.equal(rt(s, ['list-all', '--count', 'o', 'r', '1']).stdout, '2\n')
+    assert.equal(rt(s, ["list-all", "--count", "o", "r", "1"]).stdout, "2\n")
   })
 
-  test('조회가 잘렸으면 수를 내지 않고 1', (t) => {
+  test("조회가 잘렸으면 수를 내지 않고 1", (t) => {
     const s = setup(t)
     s.gh.setRules([listRule([true], 150)])
-    const done = rt(s, ['list', '--count', 'o', 'r', '1'])
-    assert.deepEqual([done.code, done.stdout], [1, ''])
+    const done = rt(s, ["list", "--count", "o", "r", "1"])
+    assert.deepEqual([done.code, done.stdout], [1, ""])
     assert.match(done.stderr, /150/)
   })
 
-  test('옵션이 없으면 JSON 줄 하나다', (t) => {
+  test("옵션이 없으면 JSON 줄 하나다", (t) => {
     const s = setup(t)
     s.gh.setRules([listRule([false, true])])
-    const lines = rt(s, ['list', 'o', 'r', '1']).stdout.split('\n').filter(Boolean)
+    const lines = rt(s, ["list", "o", "r", "1"]).stdout.split("\n").filter(Boolean)
     assert.equal(lines.length, 1)
     assert.ok(lines[0].includes('"resolved":false'))
   })
@@ -156,10 +156,10 @@ function showResponse(comments: [string | null, string][], opts: { total?: numbe
     opts.thread === false
       ? {}
       : {
-          id: 'T1',
+          id: "T1",
           isResolved: false,
           isOutdated: true,
-          path: 'a.py',
+          path: "a.py",
           line: null,
           originalLine: 9,
           comments: { totalCount: opts.total ?? comments.length, nodes: comments.map(([login, body], i) => ({ author: login === null ? null : { login }, body, url: `u${i}` })) },
@@ -167,59 +167,59 @@ function showResponse(comments: [string | null, string][], opts: { total?: numbe
   return JSON.stringify({ data: { node } })
 }
 
-describe('show', () => {
-  test('첫 줄은 스레드 JSON 이고 댓글마다 머리줄과 본문 전체를 낸다', (t) => {
+describe("show", () => {
+  test("첫 줄은 스레드 JSON 이고 댓글마다 머리줄과 본문 전체를 낸다", (t) => {
     const s = setup(t)
-    const long = `${'근거 '.repeat(100)}\n둘째 줄`
+    const long = `${"근거 ".repeat(100)}\n둘째 줄`
     s.gh.setRules([
       {
-        match: ['graphql', 'id=T1'],
+        match: ["graphql", "id=T1"],
         stdout: showResponse([
-          ['bot', long],
-          ['me', '반영했다'],
+          ["bot", long],
+          ["me", "반영했다"],
         ]),
       },
     ])
-    const done = rt(s, ['show', 'T1'])
+    const done = rt(s, ["show", "T1"])
     assert.equal(done.code, 0)
     assert.equal(done.stdout, `{"comments":2,"id":"T1","line":9,"outdated":true,"path":"a.py","resolved":false}\n\n--- 1. bot u0\n${long}\n\n--- 2. me u1\n반영했다\n`)
-    assert.equal(variable(s.gh.calls()[0].argv, 'id'), 'T1')
+    assert.equal(variable(s.gh.calls()[0].argv, "id"), "T1")
   })
 
-  test('작성자나 본문이 없으면 None 과 빈 줄', (t) => {
+  test("작성자나 본문이 없으면 None 과 빈 줄", (t) => {
     const s = setup(t)
     s.gh.setRules([
       {
-        match: ['graphql'],
+        match: ["graphql"],
         stdout: JSON.stringify({
-          data: { node: { id: 'T1', isResolved: true, isOutdated: false, path: 'a', line: 1, comments: { totalCount: 1, nodes: [{ author: null, body: null, url: null }] } } },
+          data: { node: { id: "T1", isResolved: true, isOutdated: false, path: "a", line: 1, comments: { totalCount: 1, nodes: [{ author: null, body: null, url: null }] } } },
         }),
       },
     ])
-    const done = rt(s, ['show', 'T1'])
-    assert.equal(done.stdout.split('\n').slice(1).join('\n'), '\n--- 1. None\n\n')
+    const done = rt(s, ["show", "T1"])
+    assert.equal(done.stdout.split("\n").slice(1).join("\n"), "\n--- 1. None\n\n")
   })
 
-  test('스레드가 아닌 노드는 1', (t) => {
+  test("스레드가 아닌 노드는 1", (t) => {
     const s = setup(t)
     for (const body of [showResponse([], { thread: false }), JSON.stringify({ data: { node: null } })]) {
-      s.gh.setRules([{ match: ['graphql'], stdout: body }])
-      const done = rt(s, ['show', 'X'])
-      assert.deepEqual([done.code, done.stdout], [1, ''])
+      s.gh.setRules([{ match: ["graphql"], stdout: body }])
+      const done = rt(s, ["show", "X"])
+      assert.deepEqual([done.code, done.stdout], [1, ""])
       assert.match(done.stderr, /리뷰 스레드가 아니거나 찾을 수 없다: X/)
     }
   })
 
-  test('THREAD_ID 는 정확히 하나', (t) => {
+  test("THREAD_ID 는 정확히 하나", (t) => {
     const s = setup(t)
-    assert.equal(rt(s, ['show']).code, 2)
-    assert.equal(rt(s, ['show', 'A', 'B']).code, 2)
+    assert.equal(rt(s, ["show"]).code, 2)
+    assert.equal(rt(s, ["show", "A", "B"]).code, 2)
   })
 
-  test('댓글이 100건을 넘으면 stderr 에 경고한다', (t) => {
+  test("댓글이 100건을 넘으면 stderr 에 경고한다", (t) => {
     const s = setup(t)
-    s.gh.setRules([{ match: ['graphql'], stdout: showResponse([['bot', 'x']], { total: 150 }) }])
-    const done = rt(s, ['show', 'T1'])
+    s.gh.setRules([{ match: ["graphql"], stdout: showResponse([["bot", "x"]], { total: 150 }) }])
+    const done = rt(s, ["show", "T1"])
     assert.equal(done.code, 0)
     assert.match(done.stderr, /경고: 댓글 150건 중 100건만 조회했다/)
   })
@@ -229,66 +229,66 @@ function carriedResponse(threads: [string, boolean, string[]][]): string {
   const nodes = threads.map(([id, resolved, replies]) => ({
     id,
     isResolved: resolved,
-    path: 'a.py',
+    path: "a.py",
     line: 3,
-    comments: { nodes: [{ author: { login: 'bot' }, body: '지적', url: 'u0' }, ...replies.map((body, i) => ({ author: { login: 'me' }, body, url: `u${i + 1}` }))] },
+    comments: { nodes: [{ author: { login: "bot" }, body: "지적", url: "u0" }, ...replies.map((body, i) => ({ author: { login: "me" }, body, url: `u${i + 1}` }))] },
   }))
   return JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { totalCount: nodes.length, nodes } } } } })
 }
 
-describe('carried', () => {
-  test('회신에 표지 문구가 든 스레드만 resolve 된 것까지 낸다', (t) => {
+describe("carried", () => {
+  test("회신에 표지 문구가 든 스레드만 resolve 된 것까지 낸다", (t) => {
     const s = setup(t)
     s.gh.setRules([
       {
-        match: ['graphql'],
+        match: ["graphql"],
         stdout: carriedResponse([
-          ['T1', true, ['다음 PR 에서 반영한다']],
-          ['T2', false, ['반영했다']],
-          ['T3', false, []],
+          ["T1", true, ["다음 PR 에서 반영한다"]],
+          ["T2", false, ["반영했다"]],
+          ["T3", false, []],
         ]),
       },
     ])
-    const done = rt(s, ['carried', 'o', 'r', '7'])
+    const done = rt(s, ["carried", "o", "r", "7"])
     assert.deepEqual([done.code, done.stdout], [0, '{"author":"bot","head":"지적","id":"T1","line":3,"path":"a.py","pr":7,"reply_url":"u1","resolved":true}\n'])
   })
 
-  test('첫 댓글의 문구는 회신이 아니다', (t) => {
+  test("첫 댓글의 문구는 회신이 아니다", (t) => {
     const s = setup(t)
-    const data = JSON.parse(carriedResponse([['T1', false, []]]))
-    data.data.repository.pullRequest.reviewThreads.nodes[0].comments.nodes[0].body = '다음 PR'
-    s.gh.setRules([{ match: ['graphql'], stdout: JSON.stringify(data) }])
-    const done = rt(s, ['carried', 'o', 'r', '7'])
-    assert.deepEqual([done.code, done.stdout], [0, ''])
+    const data = JSON.parse(carriedResponse([["T1", false, []]]))
+    data.data.repository.pullRequest.reviewThreads.nodes[0].comments.nodes[0].body = "다음 PR"
+    s.gh.setRules([{ match: ["graphql"], stdout: JSON.stringify(data) }])
+    const done = rt(s, ["carried", "o", "r", "7"])
+    assert.deepEqual([done.code, done.stdout], [0, ""])
   })
 
-  test('--marker 로 문구를 바꾸고 마지막 일치 댓글의 url 을 낸다', (t) => {
+  test("--marker 로 문구를 바꾸고 마지막 일치 댓글의 url 을 낸다", (t) => {
     const s = setup(t)
-    s.gh.setRules([{ match: ['graphql'], stdout: carriedResponse([['T1', false, ['후속 처리 1', '무관', '후속 처리 2']]]) }])
-    const done = rt(s, ['carried', 'o', 'r', '7', '--marker', '후속'])
-    assert.equal(JSON.parse(done.stdout).reply_url, 'u3')
+    s.gh.setRules([{ match: ["graphql"], stdout: carriedResponse([["T1", false, ["후속 처리 1", "무관", "후속 처리 2"]]]) }])
+    const done = rt(s, ["carried", "o", "r", "7", "--marker", "후속"])
+    assert.equal(JSON.parse(done.stdout).reply_url, "u3")
   })
 
-  test('--marker 에 값이 없으면 2', (t) => {
+  test("--marker 에 값이 없으면 2", (t) => {
     const s = setup(t)
-    assert.equal(rt(s, ['carried', 'o', 'r', '7', '--marker']).code, 2)
+    assert.equal(rt(s, ["carried", "o", "r", "7", "--marker"]).code, 2)
   })
 
-  test('--marker 값이 하이픈으로 시작해도 모르는 옵션으로 거절하지 않는다', (t) => {
+  test("--marker 값이 하이픈으로 시작해도 모르는 옵션으로 거절하지 않는다", (t) => {
     const s = setup(t)
-    s.gh.setRules([{ match: ['graphql'], stdout: carriedResponse([['T1', false, ['- 다음 PR']]]) }])
-    const done = rt(s, ['carried', 'o', 'r', '7', '--marker', '- 다음 PR'])
+    s.gh.setRules([{ match: ["graphql"], stdout: carriedResponse([["T1", false, ["- 다음 PR"]]]) }])
+    const done = rt(s, ["carried", "o", "r", "7", "--marker", "- 다음 PR"])
     assert.equal(done.code, 0, done.stderr)
-    assert.equal(JSON.parse(done.stdout).id, 'T1')
+    assert.equal(JSON.parse(done.stdout).id, "T1")
     assert.ok(s.gh.calls().length > 0)
   })
 
-  test('스레드가 100건을 넘으면 첫 줄에 경고', (t) => {
+  test("스레드가 100건을 넘으면 첫 줄에 경고", (t) => {
     const s = setup(t)
-    const data = JSON.parse(carriedResponse([['T1', false, ['다음 PR']]]))
+    const data = JSON.parse(carriedResponse([["T1", false, ["다음 PR"]]]))
     data.data.repository.pullRequest.reviewThreads.totalCount = 150
-    s.gh.setRules([{ match: ['graphql'], stdout: JSON.stringify(data) }])
-    assert.equal(rt(s, ['carried', 'o', 'r', '7']).stdout.split('\n')[0], '경고: 스레드 150건 중 100건만 조회했다')
+    s.gh.setRules([{ match: ["graphql"], stdout: JSON.stringify(data) }])
+    assert.equal(rt(s, ["carried", "o", "r", "7"]).stdout.split("\n")[0], "경고: 스레드 150건 중 100건만 조회했다")
   })
 })
 
@@ -301,9 +301,9 @@ function replyRules(threads: Record<string, Thread>, opts: { pending?: { id: str
   const failing = (key: string, match: string[]): Rule[] => (fail.has(key) ? [{ match, stderr: `${key} boom\n`, code: 1 }] : [])
   for (const [id, th] of Object.entries(threads)) {
     const pr = th.pr ?? 7
-    const comments = [{ body: '지적', state: 'SUBMITTED', viewerDidAuthor: false }, ...(th.mine ?? []).map((c) => ({ ...c, viewerDidAuthor: true }))]
+    const comments = [{ body: "지적", state: "SUBMITTED", viewerDidAuthor: false }, ...(th.mine ?? []).map((c) => ({ ...c, viewerDidAuthor: true }))]
     rules.push({
-      match: ['comments(last:100,', `id=${id}`],
+      match: ["comments(last:100,", `id=${id}`],
       stdout: JSON.stringify({
         data: {
           node: {
@@ -315,44 +315,44 @@ function replyRules(threads: Record<string, Thread>, opts: { pending?: { id: str
         },
       }),
     })
-    rules.push(...failing(`reply:${id}`, ['addPullRequestReviewThreadReply', `threadId=${id}`]))
-    rules.push({ match: ['addPullRequestReviewThreadReply', `threadId=${id}`], stdout: JSON.stringify({ data: { addPullRequestReviewThreadReply: { comment: { url: `https://x/${id}` } } } }) })
-    rules.push(...failing(`resolve:${id}`, ['resolveReviewThread', `threadId=${id}`]))
-    rules.push({ match: ['resolveReviewThread', `threadId=${id}`], stdout: JSON.stringify({ data: { resolveReviewThread: { thread: { id, isResolved: true } } } }) })
+    rules.push(...failing(`reply:${id}`, ["addPullRequestReviewThreadReply", `threadId=${id}`]))
+    rules.push({ match: ["addPullRequestReviewThreadReply", `threadId=${id}`], stdout: JSON.stringify({ data: { addPullRequestReviewThreadReply: { comment: { url: `https://x/${id}` } } } }) })
+    rules.push(...failing(`resolve:${id}`, ["resolveReviewThread", `threadId=${id}`]))
+    rules.push({ match: ["resolveReviewThread", `threadId=${id}`], stdout: JSON.stringify({ data: { resolveReviewThread: { thread: { id, isResolved: true } } } }) })
   }
-  const pending = opts.pending ? [{ id: opts.pending.id, body: opts.pending.body ?? '', viewerDidAuthor: true, comments: { totalCount: opts.pending.comments } }] : []
-  rules.push({ match: ['states:[PENDING]'], stdout: JSON.stringify({ data: { node: { reviews: { nodes: pending } } } }) })
-  rules.push(...failing('add', ['addPullRequestReview(']))
-  rules.push({ match: ['addPullRequestReview('], stdout: JSON.stringify({ data: { addPullRequestReview: { pullRequestReview: { id: 'RV1' } } } }) })
-  rules.push(...failing('submit', ['submitPullRequestReview']))
-  rules.push({ match: ['submitPullRequestReview'], stdout: JSON.stringify({ data: { submitPullRequestReview: { pullRequestReview: { url: 'https://x/review' } } } }) })
-  rules.push(...failing('delete', ['deletePullRequestReview']))
-  rules.push({ match: ['deletePullRequestReview'], stdout: JSON.stringify({ data: { deletePullRequestReview: { pullRequestReview: { id: 'RV1' } } } }) })
+  const pending = opts.pending ? [{ id: opts.pending.id, body: opts.pending.body ?? "", viewerDidAuthor: true, comments: { totalCount: opts.pending.comments } }] : []
+  rules.push({ match: ["states:[PENDING]"], stdout: JSON.stringify({ data: { node: { reviews: { nodes: pending } } } }) })
+  rules.push(...failing("add", ["addPullRequestReview("]))
+  rules.push({ match: ["addPullRequestReview("], stdout: JSON.stringify({ data: { addPullRequestReview: { pullRequestReview: { id: "RV1" } } } }) })
+  rules.push(...failing("submit", ["submitPullRequestReview"]))
+  rules.push({ match: ["submitPullRequestReview"], stdout: JSON.stringify({ data: { submitPullRequestReview: { pullRequestReview: { url: "https://x/review" } } } }) })
+  rules.push(...failing("delete", ["deletePullRequestReview"]))
+  rules.push({ match: ["deletePullRequestReview"], stdout: JSON.stringify({ data: { deletePullRequestReview: { pullRequestReview: { id: "RV1" } } } }) })
   return rules
 }
 
 // 부른 GraphQL 문서를 이름으로 줄인다. 답글과 resolve 는 스레드 ID 를 붙인다
 function steps(s: S): string[] {
   return s.gh.calls().map(({ argv }) => {
-    if (argv.includes('.head.sha')) return 'head'
-    if (argv.includes('.status')) return 'compare'
-    const query = variable(argv, 'query') ?? ''
+    if (argv.includes(".head.sha")) return "head"
+    if (argv.includes(".status")) return "compare"
+    const query = variable(argv, "query") ?? ""
     const name =
-      ['addPullRequestReviewThreadReply', 'addPullRequestReview(', 'submitPullRequestReview', 'deletePullRequestReview', 'resolveReviewThread', 'states:[PENDING]', 'comments(last:100,'].find((n) =>
+      ["addPullRequestReviewThreadReply", "addPullRequestReview(", "submitPullRequestReview", "deletePullRequestReview", "resolveReviewThread", "states:[PENDING]", "comments(last:100,"].find((n) =>
         query.includes(n),
-      ) ?? '?'
+      ) ?? "?"
     const short =
       {
-        addPullRequestReviewThreadReply: 'reply',
-        'addPullRequestReview(': 'add',
-        submitPullRequestReview: 'submit',
-        deletePullRequestReview: 'delete',
-        resolveReviewThread: 'resolve',
-        'states:[PENDING]': 'pending',
-        'comments(last:100,': 'thread',
+        addPullRequestReviewThreadReply: "reply",
+        "addPullRequestReview(": "add",
+        submitPullRequestReview: "submit",
+        deletePullRequestReview: "delete",
+        resolveReviewThread: "resolve",
+        "states:[PENDING]": "pending",
+        "comments(last:100,": "thread",
       }[name] ?? name
-    const id = variable(argv, 'threadId') ?? variable(argv, 'id')
-    return short === 'reply' || short === 'resolve' || short === 'thread' ? `${short}:${id}` : short
+    const id = variable(argv, "threadId") ?? variable(argv, "id")
+    return short === "reply" || short === "resolve" || short === "thread" ? `${short}:${id}` : short
   })
 }
 
@@ -360,140 +360,140 @@ function mutations(s: S): string[] {
   return steps(s).filter((step) => !/^(thread|pending|head|compare)/.test(step))
 }
 
-describe('reply-batch', () => {
-  test('pending 리뷰를 만들고 답글을 붙인 뒤 COMMENT 로 한 번 낸다', (t) => {
+describe("reply-batch", () => {
+  test("pending 리뷰를 만들고 답글을 붙인 뒤 COMMENT 로 한 번 낸다", (t) => {
     const s = setup(t)
     s.gh.setRules(replyRules({ T1: {}, T2: {} }))
-    const map = s.write('map.json', JSON.stringify({ T1: '`코드` $HOME 반영', T2: '두 번째' }))
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', '--pr', '7', map])
+    const map = s.write("map.json", JSON.stringify({ T1: "`코드` $HOME 반영", T2: "두 번째" }))
+    const done = rt(s, ["reply-batch", "--repo", "o/r", "--pr", "7", map])
     assert.equal(done.code, 0, done.stderr)
-    assert.deepEqual(steps(s), ['thread:T1', 'thread:T2', 'pending', 'add', 'reply:T1', 'reply:T2', 'submit'])
+    assert.deepEqual(steps(s), ["thread:T1", "thread:T2", "pending", "add", "reply:T1", "reply:T2", "submit"])
     const calls = s.gh.calls()
-    assert.equal(variable(calls[3].argv, 'pr'), 'PR7')
-    assert.deepEqual([variable(calls[4].argv, 'review'), variable(calls[4].argv, 'body')], ['RV1', '`코드` $HOME 반영'])
-    assert.match(variable(calls[6].argv, 'query')!, /event:COMMENT/)
-    assert.equal(variable(calls[6].argv, 'review'), 'RV1')
+    assert.equal(variable(calls[3].argv, "pr"), "PR7")
+    assert.deepEqual([variable(calls[4].argv, "review"), variable(calls[4].argv, "body")], ["RV1", "`코드` $HOME 반영"])
+    assert.match(variable(calls[6].argv, "query")!, /event:COMMENT/)
+    assert.equal(variable(calls[6].argv, "review"), "RV1")
     assert.match(done.stdout, /리뷰를 냈다: https:\/\/x\/review\n$/)
   })
 
-  test('TSV map 은 본문 파일을 map 폴더 기준으로 읽는다', (t) => {
+  test("TSV map 은 본문 파일을 map 폴더 기준으로 읽는다", (t) => {
     const s = setup(t)
     s.gh.setRules(replyRules({ T1: {} }))
-    s.write('a.md', '본문 A\n')
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', s.write('map.tsv', '# 주석\n\nT1\ta.md\n')])
+    s.write("a.md", "본문 A\n")
+    const done = rt(s, ["reply-batch", "--repo", "o/r", s.write("map.tsv", "# 주석\n\nT1\ta.md\n")])
     assert.equal(done.code, 0, done.stderr)
-    assert.equal(variable(s.gh.calls().find((c) => variable(c.argv, 'threadId') === 'T1')!.argv, 'body'), '본문 A\n')
+    assert.equal(variable(s.gh.calls().find((c) => variable(c.argv, "threadId") === "T1")!.argv, "body"), "본문 A\n")
   })
 
-  test('- 는 표준 입력의 JSON 을 읽는다', (t) => {
+  test("- 는 표준 입력의 JSON 을 읽는다", (t) => {
     const s = setup(t)
     s.gh.setRules(replyRules({ T1: {} }))
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', '-'], JSON.stringify({ T1: '본문' }))
+    const done = rt(s, ["reply-batch", "--repo", "o/r", "-"], JSON.stringify({ T1: "본문" }))
     assert.equal(done.code, 0, done.stderr)
-    assert.deepEqual(mutations(s), ['add', 'reply:T1', 'submit'])
+    assert.deepEqual(mutations(s), ["add", "reply:T1", "submit"])
   })
 
-  test('내 pending 리뷰가 이미 있으면 새로 만들지 않고 그 리뷰에 붙인다', (t) => {
+  test("내 pending 리뷰가 이미 있으면 새로 만들지 않고 그 리뷰에 붙인다", (t) => {
     const s = setup(t)
-    s.gh.setRules(replyRules({ T1: {} }, { pending: { id: 'RV9', comments: 0 } }))
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', s.write('m.json', JSON.stringify({ T1: '본문' }))])
+    s.gh.setRules(replyRules({ T1: {} }, { pending: { id: "RV9", comments: 0 } }))
+    const done = rt(s, ["reply-batch", "--repo", "o/r", s.write("m.json", JSON.stringify({ T1: "본문" }))])
     assert.equal(done.code, 0, done.stderr)
-    assert.deepEqual(mutations(s), ['reply:T1', 'submit'])
+    assert.deepEqual(mutations(s), ["reply:T1", "submit"])
     assert.deepEqual(
       s.gh
         .calls()
         .slice(-2)
-        .map((c) => variable(c.argv, 'review')),
-      ['RV9', 'RV9'],
+        .map((c) => variable(c.argv, "review")),
+      ["RV9", "RV9"],
     )
-    assert.equal(done.stderr, '')
+    assert.equal(done.stderr, "")
   })
 
-  test('pending 리뷰에 다른 초안 댓글이 있으면 아무것도 달지 않고 3', (t) => {
+  test("pending 리뷰에 다른 초안 댓글이 있으면 아무것도 달지 않고 3", (t) => {
     const s = setup(t)
-    s.gh.setRules(replyRules({ T1: {} }, { pending: { id: 'RV9', comments: 2 } }))
-    const map = s.write('m.json', JSON.stringify({ T1: '본문' }))
-    for (const extra of [[], ['--dry-run']]) {
-      const done = rt(s, ['reply-batch', '--repo', 'o/r', ...extra, map])
+    s.gh.setRules(replyRules({ T1: {} }, { pending: { id: "RV9", comments: 2 } }))
+    const map = s.write("m.json", JSON.stringify({ T1: "본문" }))
+    for (const extra of [[], ["--dry-run"]]) {
+      const done = rt(s, ["reply-batch", "--repo", "o/r", ...extra, map])
       assert.equal(done.code, 3)
       assert.match(done.stderr, /초안 댓글 2건.*--with-pending/s)
     }
     assert.deepEqual(mutations(s), [])
   })
 
-  test('pending 리뷰에 총평만 있어도 확인 전에는 게시하지 않는다', (t) => {
+  test("pending 리뷰에 총평만 있어도 확인 전에는 게시하지 않는다", (t) => {
     const s = setup(t)
-    s.gh.setRules(replyRules({ T1: {} }, { pending: { id: 'RV9', comments: 0, body: '미공개 총평' } }))
-    const args = ['reply-batch', '--repo', 'o/r', s.write('m.json', JSON.stringify({ T1: '본문' }))]
+    s.gh.setRules(replyRules({ T1: {} }, { pending: { id: "RV9", comments: 0, body: "미공개 총평" } }))
+    const args = ["reply-batch", "--repo", "o/r", s.write("m.json", JSON.stringify({ T1: "본문" }))]
     const blocked = rt(s, args)
     assert.equal(blocked.code, 3)
     assert.match(blocked.stderr, /총평 본문.*--with-pending/s)
     assert.doesNotMatch(blocked.stderr, /미공개 총평/)
     assert.deepEqual(mutations(s), [])
 
-    const allowed = rt(s, [...args, '--with-pending'])
+    const allowed = rt(s, [...args, "--with-pending"])
     assert.equal(allowed.code, 0, allowed.stderr)
     assert.match(allowed.stderr, /함께 나간다.*총평 본문/)
-    assert.deepEqual(mutations(s), ['reply:T1', 'submit'])
+    assert.deepEqual(mutations(s), ["reply:T1", "submit"])
   })
 
-  test('--with-pending 이면 초안과 함께 내고 알린다', (t) => {
+  test("--with-pending 이면 초안과 함께 내고 알린다", (t) => {
     const s = setup(t)
-    s.gh.setRules(replyRules({ T1: {} }, { pending: { id: 'RV9', comments: 2 } }))
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', '--with-pending', s.write('m.json', JSON.stringify({ T1: '본문' }))])
+    s.gh.setRules(replyRules({ T1: {} }, { pending: { id: "RV9", comments: 2 } }))
+    const done = rt(s, ["reply-batch", "--repo", "o/r", "--with-pending", s.write("m.json", JSON.stringify({ T1: "본문" }))])
     assert.equal(done.code, 0, done.stderr)
-    assert.deepEqual(mutations(s), ['reply:T1', 'submit'])
+    assert.deepEqual(mutations(s), ["reply:T1", "submit"])
     assert.match(done.stderr, /함께 나간다.*다른 초안 댓글 2건/)
   })
 
-  test('리뷰를 내지 않으면 다른 초안이 있어도 멈추지도 알리지도 않는다', (t) => {
+  test("리뷰를 내지 않으면 다른 초안이 있어도 멈추지도 알리지도 않는다", (t) => {
     const s = setup(t)
-    s.gh.setRules(replyRules({ T1: { mine: [{ body: '본문', state: 'SUBMITTED' }] } }, { pending: { id: 'RV9', comments: 2 } }))
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', s.write('m.json', JSON.stringify({ T1: '본문' }))])
-    assert.deepEqual([done.code, done.stderr], [0, ''])
+    s.gh.setRules(replyRules({ T1: { mine: [{ body: "본문", state: "SUBMITTED" }] } }, { pending: { id: "RV9", comments: 2 } }))
+    const done = rt(s, ["reply-batch", "--repo", "o/r", s.write("m.json", JSON.stringify({ T1: "본문" }))])
+    assert.deepEqual([done.code, done.stderr], [0, ""])
     assert.deepEqual(mutations(s), [])
   })
 
-  test('본문에 재트리거 토큰이나 auto-link 가 있으면 gh 를 부르지 않고 3', (t) => {
+  test("본문에 재트리거 토큰이나 auto-link 가 있으면 gh 를 부르지 않고 3", (t) => {
     const s = setup(t)
     s.gh.setRules(replyRules({ T1: {}, T2: {} }))
-    const map = s.write('m.json', JSON.stringify({ T1: '반영 완료\n/review 다시', T2: '`#12` 는 괜찮다' }))
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', map])
+    const map = s.write("m.json", JSON.stringify({ T1: "반영 완료\n/review 다시", T2: "`#12` 는 괜찮다" }))
+    const done = rt(s, ["reply-batch", "--repo", "o/r", map])
     assert.equal(done.code, 3)
     assert.match(done.stderr, /^\[T1\]:2: 재트리거 토큰 `\/review`\n/)
     assert.doesNotMatch(done.stderr, /\[T2\]/)
     assert.equal(s.gh.calls().length, 0)
   })
 
-  test('--allow-refs 면 검사에 걸려도 단다', (t) => {
+  test("--allow-refs 면 검사에 걸려도 단다", (t) => {
     const s = setup(t)
     s.gh.setRules(replyRules({ T1: {} }))
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', '--allow-refs', s.write('m.json', JSON.stringify({ T1: '이슈로 등록 (#12)' }))])
+    const done = rt(s, ["reply-batch", "--repo", "o/r", "--allow-refs", s.write("m.json", JSON.stringify({ T1: "이슈로 등록 (#12)" }))])
     assert.equal(done.code, 0, done.stderr)
-    assert.deepEqual(mutations(s), ['add', 'reply:T1', 'submit'])
+    assert.deepEqual(mutations(s), ["add", "reply:T1", "submit"])
   })
 
-  test('같은 본문의 내 답글이 이미 있는 스레드는 건너뛴다', (t) => {
+  test("같은 본문의 내 답글이 이미 있는 스레드는 건너뛴다", (t) => {
     const s = setup(t)
-    s.gh.setRules(replyRules({ T1: { mine: [{ body: '본문 1\n', state: 'SUBMITTED' }] }, T2: {} }))
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', s.write('m.json', JSON.stringify({ T1: '본문 1', T2: '본문 2' }))])
+    s.gh.setRules(replyRules({ T1: { mine: [{ body: "본문 1\n", state: "SUBMITTED" }] }, T2: {} }))
+    const done = rt(s, ["reply-batch", "--repo", "o/r", s.write("m.json", JSON.stringify({ T1: "본문 1", T2: "본문 2" }))])
     assert.equal(done.code, 0, done.stderr)
-    assert.deepEqual(mutations(s), ['add', 'reply:T2', 'submit'])
+    assert.deepEqual(mutations(s), ["add", "reply:T2", "submit"])
     assert.match(done.stdout, /\[T1\] 같은 답글이 이미 있어 건너뛴다/)
   })
 
-  test('이전 페이지의 같은 답글을 찾아 중복 게시를 막는다', (t) => {
+  test("이전 페이지의 같은 답글을 찾아 중복 게시를 막는다", (t) => {
     const s = setup(t)
     const rules = replyRules({ T1: {} })
     const first = JSON.parse(rules[0].stdout!).data.node
     s.gh.setRules([
       {
-        match: ['comments(last:100,', 'id=T1', 'before=page1'],
+        match: ["comments(last:100,", "id=T1", "before=page1"],
         stdout: JSON.stringify({
           data: {
             node: {
               comments: {
-                nodes: [{ body: '본문', state: 'SUBMITTED', viewerDidAuthor: true }],
+                nodes: [{ body: "본문", state: "SUBMITTED", viewerDidAuthor: true }],
                 pageInfo: { hasPreviousPage: false },
               },
             },
@@ -506,365 +506,365 @@ describe('reply-batch', () => {
           data: {
             node: {
               ...first,
-              comments: { ...first.comments, pageInfo: { hasPreviousPage: true, startCursor: 'page1' } },
+              comments: { ...first.comments, pageInfo: { hasPreviousPage: true, startCursor: "page1" } },
             },
           },
         }),
       },
       ...rules.slice(1),
     ])
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', s.write('m.json', JSON.stringify({ T1: '본문' }))])
+    const done = rt(s, ["reply-batch", "--repo", "o/r", s.write("m.json", JSON.stringify({ T1: "본문" }))])
     assert.equal(done.code, 0, done.stderr)
-    assert.deepEqual(steps(s), ['thread:T1', 'thread:T1', 'pending'])
+    assert.deepEqual(steps(s), ["thread:T1", "thread:T1", "pending"])
   })
 
-  test('모두 이미 냈으면 리뷰를 만들지도 내지도 않는다', (t) => {
+  test("모두 이미 냈으면 리뷰를 만들지도 내지도 않는다", (t) => {
     const s = setup(t)
-    s.gh.setRules(replyRules({ T1: { mine: [{ body: '본문', state: 'SUBMITTED' }] } }))
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', s.write('m.json', JSON.stringify({ T1: '본문' }))])
+    s.gh.setRules(replyRules({ T1: { mine: [{ body: "본문", state: "SUBMITTED" }] } }))
+    const done = rt(s, ["reply-batch", "--repo", "o/r", s.write("m.json", JSON.stringify({ T1: "본문" }))])
     assert.equal(done.code, 0)
     assert.deepEqual(mutations(s), [])
   })
 
-  test('앞선 실행이 pending 리뷰에 붙이고 멈췄으면 이어서 붙이고 낸다', (t) => {
+  test("앞선 실행이 pending 리뷰에 붙이고 멈췄으면 이어서 붙이고 낸다", (t) => {
     const s = setup(t)
-    s.gh.setRules(replyRules({ T1: { mine: [{ body: '본문 1', state: 'PENDING' }] }, T2: {} }, { pending: { id: 'RV9', comments: 1 } }))
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', s.write('m.json', JSON.stringify({ T1: '본문 1', T2: '본문 2' }))])
+    s.gh.setRules(replyRules({ T1: { mine: [{ body: "본문 1", state: "PENDING" }] }, T2: {} }, { pending: { id: "RV9", comments: 1 } }))
+    const done = rt(s, ["reply-batch", "--repo", "o/r", s.write("m.json", JSON.stringify({ T1: "본문 1", T2: "본문 2" }))])
     assert.equal(done.code, 0, done.stderr)
-    assert.deepEqual(mutations(s), ['reply:T2', 'submit'])
-    assert.equal(done.stderr, '')
+    assert.deepEqual(mutations(s), ["reply:T2", "submit"])
+    assert.equal(done.stderr, "")
   })
 
-  test('pending 에만 붙어 있고 새 답글이 없어도 리뷰를 낸다', (t) => {
+  test("pending 에만 붙어 있고 새 답글이 없어도 리뷰를 낸다", (t) => {
     const s = setup(t)
-    s.gh.setRules(replyRules({ T1: { mine: [{ body: '본문', state: 'PENDING' }] } }, { pending: { id: 'RV9', comments: 1 } }))
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', s.write('m.json', JSON.stringify({ T1: '본문' }))])
+    s.gh.setRules(replyRules({ T1: { mine: [{ body: "본문", state: "PENDING" }] } }, { pending: { id: "RV9", comments: 1 } }))
+    const done = rt(s, ["reply-batch", "--repo", "o/r", s.write("m.json", JSON.stringify({ T1: "본문" }))])
     assert.equal(done.code, 0)
-    assert.deepEqual(mutations(s), ['submit'])
+    assert.deepEqual(mutations(s), ["submit"])
   })
 
-  test('답글이 중간에 실패하면 이번에 만든 pending 리뷰를 지우고 1', (t) => {
+  test("답글이 중간에 실패하면 이번에 만든 pending 리뷰를 지우고 1", (t) => {
     const s = setup(t)
-    s.gh.setRules(replyRules({ T1: {}, T2: {}, T3: {} }, { fail: ['reply:T2'] }))
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', s.write('m.json', JSON.stringify({ T1: 'a', T2: 'b', T3: 'c' }))])
+    s.gh.setRules(replyRules({ T1: {}, T2: {}, T3: {} }, { fail: ["reply:T2"] }))
+    const done = rt(s, ["reply-batch", "--repo", "o/r", s.write("m.json", JSON.stringify({ T1: "a", T2: "b", T3: "c" }))])
     assert.equal(done.code, 1)
-    assert.deepEqual(mutations(s), ['add', 'reply:T1', 'reply:T2', 'delete'])
-    assert.equal(variable(s.gh.calls().at(-1)!.argv, 'review'), 'RV1')
+    assert.deepEqual(mutations(s), ["add", "reply:T1", "reply:T2", "delete"])
+    assert.equal(variable(s.gh.calls().at(-1)!.argv, "review"), "RV1")
     assert.match(done.stderr, /reply:T2 boom\n.*pending 리뷰를 지웠다/s)
   })
 
-  test('리뷰 내기가 실패해도 이번에 만든 pending 리뷰를 지운다', (t) => {
+  test("리뷰 내기가 실패해도 이번에 만든 pending 리뷰를 지운다", (t) => {
     const s = setup(t)
-    s.gh.setRules(replyRules({ T1: {} }, { fail: ['submit'] }))
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', s.write('m.json', JSON.stringify({ T1: 'a' }))])
+    s.gh.setRules(replyRules({ T1: {} }, { fail: ["submit"] }))
+    const done = rt(s, ["reply-batch", "--repo", "o/r", s.write("m.json", JSON.stringify({ T1: "a" }))])
     assert.equal(done.code, 1)
-    assert.deepEqual(mutations(s), ['add', 'reply:T1', 'submit', 'delete'])
+    assert.deepEqual(mutations(s), ["add", "reply:T1", "submit", "delete"])
   })
 
-  test('지우기도 실패하면 다시 돌려 이어 가라고 알린다', (t) => {
+  test("지우기도 실패하면 다시 돌려 이어 가라고 알린다", (t) => {
     const s = setup(t)
-    s.gh.setRules(replyRules({ T1: {} }, { fail: ['submit', 'delete'] }))
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', s.write('m.json', JSON.stringify({ T1: 'a' }))])
+    s.gh.setRules(replyRules({ T1: {} }, { fail: ["submit", "delete"] }))
+    const done = rt(s, ["reply-batch", "--repo", "o/r", s.write("m.json", JSON.stringify({ T1: "a" }))])
     assert.equal(done.code, 1)
     assert.match(done.stderr, /RV1\)를 지우지 못했다.*이어서 단다/)
   })
 
-  test('원래 있던 pending 리뷰는 실패해도 지우지 않는다', (t) => {
+  test("원래 있던 pending 리뷰는 실패해도 지우지 않는다", (t) => {
     const s = setup(t)
-    s.gh.setRules(replyRules({ T1: {}, T2: {} }, { pending: { id: 'RV9', comments: 0 }, fail: ['reply:T2'] }))
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', s.write('m.json', JSON.stringify({ T1: 'a', T2: 'b' }))])
+    s.gh.setRules(replyRules({ T1: {}, T2: {} }, { pending: { id: "RV9", comments: 0 }, fail: ["reply:T2"] }))
+    const done = rt(s, ["reply-batch", "--repo", "o/r", s.write("m.json", JSON.stringify({ T1: "a", T2: "b" }))])
     assert.equal(done.code, 1)
-    assert.deepEqual(mutations(s), ['reply:T1', 'reply:T2'])
+    assert.deepEqual(mutations(s), ["reply:T1", "reply:T2"])
     assert.match(done.stderr, /다시 돌리면 이미 붙은 답글은 건너뛰고 이어서 단다/)
   })
 
-  test('--resolve 는 리뷰를 낸 뒤 미해결 스레드만 resolve 한다', (t) => {
+  test("--resolve 는 리뷰를 낸 뒤 미해결 스레드만 resolve 한다", (t) => {
     const s = setup(t)
     s.gh.setRules([
       ...replyRules({ T1: {}, T2: { resolved: true } }),
-      { match: ['repos/o/r/pulls/7', '.head.sha'], stdout: HEAD },
-      { match: [`repos/o/r/compare/${FIX}...${HEAD}`, '.status'], stdout: 'ahead' },
+      { match: ["repos/o/r/pulls/7", ".head.sha"], stdout: HEAD },
+      { match: [`repos/o/r/compare/${FIX}...${HEAD}`, ".status"], stdout: "ahead" },
     ])
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', '--resolve', '--fix-commit', FIX, s.write('m.json', JSON.stringify({ T1: 'a', T2: 'b' }))])
+    const done = rt(s, ["reply-batch", "--repo", "o/r", "--resolve", "--fix-commit", FIX, s.write("m.json", JSON.stringify({ T1: "a", T2: "b" }))])
     assert.equal(done.code, 0, done.stderr)
-    assert.deepEqual(steps(s).slice(-9), ['head', 'compare', 'add', 'reply:T1', 'reply:T2', 'submit', 'head', 'compare', 'resolve:T1'])
+    assert.deepEqual(steps(s).slice(-9), ["head", "compare", "add", "reply:T1", "reply:T2", "submit", "head", "compare", "resolve:T1"])
     assert.match(done.stdout, /T1 resolved=true\n$/)
   })
 
-  test('수정 커밋을 생략하면 GitHub 에 요청하지 않는다', (t) => {
+  test("수정 커밋을 생략하면 GitHub 에 요청하지 않는다", (t) => {
     const s = setup(t)
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', '--resolve', 'map.json'])
+    const done = rt(s, ["reply-batch", "--repo", "o/r", "--resolve", "map.json"])
     assert.equal(done.code, 2)
     assert.match(done.stderr, /--fix-commit.*push/)
     assert.equal(s.gh.calls().length, 0)
   })
 
-  test('수정 커밋이 PR 에 없거나 원격 조회가 실패하면 답글도 닫기도 실행하지 않는다', (t) => {
+  test("수정 커밋이 PR 에 없거나 원격 조회가 실패하면 답글도 닫기도 실행하지 않는다", (t) => {
     const s = setup(t)
-    const map = s.write('map.json', JSON.stringify({ T1: 'a' }))
-    for (const result of [{ stdout: 'behind' }, { stdout: 'diverged' }, { code: 1 }]) {
-      s.gh.setRules([...replyRules({ T1: {} }), { match: ['repos/o/r/pulls/7', '.head.sha'], stdout: HEAD }, { match: [`repos/o/r/compare/${FIX}...${HEAD}`, '.status'], ...result }])
-      const done = rt(s, ['reply-batch', '--repo', 'o/r', '--resolve', '--fix-commit', FIX, map])
+    const map = s.write("map.json", JSON.stringify({ T1: "a" }))
+    for (const result of [{ stdout: "behind" }, { stdout: "diverged" }, { code: 1 }]) {
+      s.gh.setRules([...replyRules({ T1: {} }), { match: ["repos/o/r/pulls/7", ".head.sha"], stdout: HEAD }, { match: [`repos/o/r/compare/${FIX}...${HEAD}`, ".status"], ...result }])
+      const done = rt(s, ["reply-batch", "--repo", "o/r", "--resolve", "--fix-commit", FIX, map])
       assert.equal(done.code, 1, done.stderr)
       assert.match(done.stderr, /push 한 뒤 PR head 를 확인/)
       assert.deepEqual(mutations(s), [])
     }
   })
 
-  test('답글을 낸 사이 원격 head 에서 수정 커밋이 빠지면 스레드를 닫지 않는다', (t) => {
+  test("답글을 낸 사이 원격 head 에서 수정 커밋이 빠지면 스레드를 닫지 않는다", (t) => {
     const s = setup(t)
     const rules = replyRules({ T1: {} })
-    const afterSubmit = [...rules, { match: ['.head.sha'], stdout: HEAD }, { match: [`repos/o/r/compare/${FIX}...${HEAD}`, '.status'], stdout: 'behind' }]
-    const submit = rules.find((rule) => rule.match?.includes('submitPullRequestReview'))!
+    const afterSubmit = [...rules, { match: [".head.sha"], stdout: HEAD }, { match: [`repos/o/r/compare/${FIX}...${HEAD}`, ".status"], stdout: "behind" }]
+    const submit = rules.find((rule) => rule.match?.includes("submitPullRequestReview"))!
     submit.then = () => s.gh.setRules(afterSubmit)
-    s.gh.setRules([...rules, { match: ['.head.sha'], stdout: FIX }])
-    const map = s.write('map.json', JSON.stringify({ T1: 'a' }))
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', '--resolve', '--fix-commit', FIX, map])
+    s.gh.setRules([...rules, { match: [".head.sha"], stdout: FIX }])
+    const map = s.write("map.json", JSON.stringify({ T1: "a" }))
+    const done = rt(s, ["reply-batch", "--repo", "o/r", "--resolve", "--fix-commit", FIX, map])
     assert.equal(done.code, 1, done.stderr)
-    assert.deepEqual(mutations(s), ['add', 'reply:T1', 'submit'])
+    assert.deepEqual(mutations(s), ["add", "reply:T1", "submit"])
     assert.match(done.stderr, /스레드는 닫지 않았다/)
   })
 
-  test('resolve 가 실패하면 답글은 그대로 두고 1', (t) => {
+  test("resolve 가 실패하면 답글은 그대로 두고 1", (t) => {
     const s = setup(t)
-    s.gh.setRules([...replyRules({ T1: {} }, { fail: ['resolve:T1'] }), { match: ['.head.sha'], stdout: FIX }])
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', '--resolve', '--fix-commit', FIX, s.write('m.json', JSON.stringify({ T1: 'a' }))])
+    s.gh.setRules([...replyRules({ T1: {} }, { fail: ["resolve:T1"] }), { match: [".head.sha"], stdout: FIX }])
+    const done = rt(s, ["reply-batch", "--repo", "o/r", "--resolve", "--fix-commit", FIX, s.write("m.json", JSON.stringify({ T1: "a" }))])
     assert.equal(done.code, 1)
-    assert.deepEqual(mutations(s), ['add', 'reply:T1', 'submit', 'resolve:T1'])
+    assert.deepEqual(mutations(s), ["add", "reply:T1", "submit", "resolve:T1"])
     assert.match(done.stderr, /답글은 모두 나갔다\. 같은 명령을 다시 돌리면/)
   })
 
-  test('--dry-run 은 읽기만 하고 할 일을 낸다', (t) => {
+  test("--dry-run 은 읽기만 하고 할 일을 낸다", (t) => {
     const s = setup(t)
-    s.gh.setRules([...replyRules({ T1: {}, T2: { mine: [{ body: 'b', state: 'SUBMITTED' }] } }), { match: ['.head.sha'], stdout: FIX }])
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', '--dry-run', '--resolve', '--fix-commit', FIX, s.write('m.json', JSON.stringify({ T1: 'a', T2: 'b' }))])
+    s.gh.setRules([...replyRules({ T1: {}, T2: { mine: [{ body: "b", state: "SUBMITTED" }] } }), { match: [".head.sha"], stdout: FIX }])
+    const done = rt(s, ["reply-batch", "--repo", "o/r", "--dry-run", "--resolve", "--fix-commit", FIX, s.write("m.json", JSON.stringify({ T1: "a", T2: "b" }))])
     assert.equal(done.code, 0, done.stderr)
     assert.deepEqual(mutations(s), [])
     assert.equal(
       done.stdout,
-      '할 일: PR #7 리뷰: 새 pending 리뷰를 만든다\n[T2] 같은 답글이 이미 있어 건너뛴다\n할 일: [T1] 답글을 단다\n할 일: 리뷰를 COMMENT 로 한 번 낸다\n할 일: [T1] resolve 한다\n할 일: [T2] resolve 한다\n',
+      "할 일: PR #7 리뷰: 새 pending 리뷰를 만든다\n[T2] 같은 답글이 이미 있어 건너뛴다\n할 일: [T1] 답글을 단다\n할 일: 리뷰를 COMMENT 로 한 번 낸다\n할 일: [T1] resolve 한다\n할 일: [T2] resolve 한다\n",
     )
   })
 
-  test('다른 PR 의 스레드가 섞이면 아무것도 달지 않고 2', (t) => {
+  test("다른 PR 의 스레드가 섞이면 아무것도 달지 않고 2", (t) => {
     const s = setup(t)
     s.gh.setRules(replyRules({ T1: {}, T2: { pr: 8 } }))
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', s.write('m.json', JSON.stringify({ T1: 'a', T2: 'b' }))])
+    const done = rt(s, ["reply-batch", "--repo", "o/r", s.write("m.json", JSON.stringify({ T1: "a", T2: "b" }))])
     assert.equal(done.code, 2)
     assert.deepEqual(mutations(s), [])
     assert.match(done.stderr, /PR #8/)
   })
 
-  test('--pr 와 스레드의 PR 이 다르면 2', (t) => {
+  test("--pr 와 스레드의 PR 이 다르면 2", (t) => {
     const s = setup(t)
     s.gh.setRules(replyRules({ T1: {} }))
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', '--pr', '9', s.write('m.json', JSON.stringify({ T1: 'a' }))])
+    const done = rt(s, ["reply-batch", "--repo", "o/r", "--pr", "9", s.write("m.json", JSON.stringify({ T1: "a" }))])
     assert.equal(done.code, 2)
     assert.deepEqual(mutations(s), [])
   })
 
-  test('스레드를 찾지 못하면 아무것도 달지 않고 2', (t) => {
+  test("스레드를 찾지 못하면 아무것도 달지 않고 2", (t) => {
     const s = setup(t)
-    s.gh.setRules([{ match: ['comments(last:100,'], stdout: '{"data":{"node":null}}' }])
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', s.write('m.json', JSON.stringify({ TX: 'a' }))])
+    s.gh.setRules([{ match: ["comments(last:100,"], stdout: '{"data":{"node":null}}' }])
+    const done = rt(s, ["reply-batch", "--repo", "o/r", s.write("m.json", JSON.stringify({ TX: "a" }))])
     assert.equal(done.code, 2)
     assert.match(done.stderr, /찾을 수 없다: TX\n아무것도 달지 않았다/)
     assert.deepEqual(mutations(s), [])
   })
 
-  test('map 이 틀리면 gh 를 부르지 않고 2', (t) => {
+  test("map 이 틀리면 gh 를 부르지 않고 2", (t) => {
     const s = setup(t)
-    s.write('a.md', 'x')
+    s.write("a.md", "x")
     const cases: [string, RegExp][] = [
-      ['T1 a.md\n', /줄 1: `THREAD_ID<탭>본문파일` 꼴이 아니다/],
-      ['T1\tnope.md\n', /줄 1: 본문 파일을 읽을 수 없다/],
-      ['# 비었다\n', /달 답글이 없다/],
-      ['T1\ta.md\nT1\ta.md\n', /T1 가 두 번 나온다/],
+      ["T1 a.md\n", /줄 1: `THREAD_ID<탭>본문파일` 꼴이 아니다/],
+      ["T1\tnope.md\n", /줄 1: 본문 파일을 읽을 수 없다/],
+      ["# 비었다\n", /달 답글이 없다/],
+      ["T1\ta.md\nT1\ta.md\n", /T1 가 두 번 나온다/],
       ['{"T1": ""}', /본문은 비지 않은 문자열/],
       ['{"T1": ', /JSON 을 읽지 못했다/],
     ]
     for (const [text, message] of cases) {
-      const done = rt(s, ['reply-batch', '--repo', 'o/r', s.write('m.txt', text)])
+      const done = rt(s, ["reply-batch", "--repo", "o/r", s.write("m.txt", text)])
       assert.equal(done.code, 2, text)
       assert.match(done.stderr, message)
-      assert.equal(done.stderr.split('\n')[0], USAGE_HEADER)
+      assert.equal(done.stderr.split("\n")[0], USAGE_HEADER)
       assert.match(done.stderr, /예시: node review_threads\.ts reply-batch --repo owner\/repo --pr 1 map\.json/)
       assert.match(done.stderr, /예시: node review_threads\.ts reply-batch --repo owner\/repo --pr 1 map\.tsv/)
     }
-    const missing = rt(s, ['reply-batch', '--repo', 'o/r', join(s.root, 'none.tsv')])
+    const missing = rt(s, ["reply-batch", "--repo", "o/r", join(s.root, "none.tsv")])
     assert.equal(missing.code, 2)
     assert.match(missing.stderr, /map 파일을 읽을 수 없다/)
     assert.match(missing.stderr, /map\.json/)
     assert.match(missing.stderr, /map\.tsv/)
-    assert.equal(rt(s, ['reply-batch', '--pr', 'x', 'm.txt']).code, 2)
+    assert.equal(rt(s, ["reply-batch", "--pr", "x", "m.txt"]).code, 2)
     assert.equal(s.gh.calls().length, 0)
   })
 })
 
-describe('reply', () => {
-  test('한 건도 같은 길로 리뷰 하나에 붙여 낸다', (t) => {
+describe("reply", () => {
+  test("한 건도 같은 길로 리뷰 하나에 붙여 낸다", (t) => {
     const s = setup(t)
     s.gh.setRules(replyRules({ T1: {} }))
-    const done = rt(s, ['reply', '--repo', 'o/r', 'T1', s.write('b.md', '`코드` $HOME')])
+    const done = rt(s, ["reply", "--repo", "o/r", "T1", s.write("b.md", "`코드` $HOME")])
     assert.equal(done.code, 0, done.stderr)
-    assert.deepEqual(mutations(s), ['add', 'reply:T1', 'submit'])
-    assert.equal(variable(s.gh.calls()[3].argv, 'body'), '`코드` $HOME')
+    assert.deepEqual(mutations(s), ["add", "reply:T1", "submit"])
+    assert.equal(variable(s.gh.calls()[3].argv, "body"), "`코드` $HOME")
   })
 
-  test('본문 파일이 없으면 gh 를 부르지 않고 2', (t) => {
+  test("본문 파일이 없으면 gh 를 부르지 않고 2", (t) => {
     const s = setup(t)
-    const done = rt(s, ['reply', 'T1', join(s.root, 'nope.md')])
+    const done = rt(s, ["reply", "T1", join(s.root, "nope.md")])
     assert.equal(done.code, 2)
     assert.match(done.stderr, /본문 파일을 읽을 수 없다: .*nope\.md/)
     assert.equal(s.gh.calls().length, 0)
   })
 
-  test('인자 수가 틀리면 2', (t) => {
+  test("인자 수가 틀리면 2", (t) => {
     const s = setup(t)
-    assert.equal(rt(s, ['reply', 'T1']).code, 2)
+    assert.equal(rt(s, ["reply", "T1"]).code, 2)
   })
 
-  test('답글 옵션을 다른 명령에 주면 gh 를 부르지 않고 2', (t) => {
+  test("답글 옵션을 다른 명령에 주면 gh 를 부르지 않고 2", (t) => {
     const s = setup(t)
     for (const args of [
-      ['resolve', '--dry-run', 'T1'],
-      ['list', '--resolve', 'o', 'r', '1'],
-      ['show', '--pr', '7', 'T1'],
+      ["resolve", "--dry-run", "T1"],
+      ["list", "--resolve", "o", "r", "1"],
+      ["show", "--pr", "7", "T1"],
     ]) {
       const done = rt(s, args)
-      assert.equal(done.code, 2, args.join(' '))
+      assert.equal(done.code, 2, args.join(" "))
       assert.match(done.stderr, /reply 와 reply-batch 에만 쓴다/)
     }
     assert.equal(s.gh.calls().length, 0)
   })
 })
 
-describe('resolve', () => {
-  function resolveIds(s: S, args: string[], input = '') {
-    s.gh.setRules(['T1', 'T2'].map((id): Rule => ({ match: [`threadId=${id}`], stdout: `${id} resolved=true\n` })))
-    const done = rt(s, ['resolve', '--repo', 'o/r', ...args], input)
-    return { ...done, ids: s.gh.calls().map((c) => variable(c.argv, 'threadId')) }
+describe("resolve", () => {
+  function resolveIds(s: S, args: string[], input = "") {
+    s.gh.setRules(["T1", "T2"].map((id): Rule => ({ match: [`threadId=${id}`], stdout: `${id} resolved=true\n` })))
+    const done = rt(s, ["resolve", "--repo", "o/r", ...args], input)
+    return { ...done, ids: s.gh.calls().map((c) => variable(c.argv, "threadId")) }
   }
 
-  test('인자를 하나씩 resolve 하고 결과 줄을 낸다', (t) => {
+  test("인자를 하나씩 resolve 하고 결과 줄을 낸다", (t) => {
     const s = setup(t)
-    const done = resolveIds(s, ['T1', 'T2'])
-    assert.deepEqual([done.code, done.ids, done.stdout], [0, ['T1', 'T2'], 'T1 resolved=true\nT2 resolved=true\n'])
+    const done = resolveIds(s, ["T1", "T2"])
+    assert.deepEqual([done.code, done.ids, done.stdout], [0, ["T1", "T2"], "T1 resolved=true\nT2 resolved=true\n"])
     assert.equal(s.gh.calls()[0].argv.at(-1), '.data.resolveReviewThread.thread | "\\(.id) resolved=\\(.isResolved)"')
   })
 
-  test('zsh 가 나누지 않은 변수는 인자 하나로 오지만 공백으로 나눈다', (t) => {
-    assert.deepEqual(resolveIds(setup(t), ['T1 T2']).ids, ['T1', 'T2'])
+  test("zsh 가 나누지 않은 변수는 인자 하나로 오지만 공백으로 나눈다", (t) => {
+    assert.deepEqual(resolveIds(setup(t), ["T1 T2"]).ids, ["T1", "T2"])
   })
 
-  test('- 는 표준 입력에서 읽는다', (t) => {
-    assert.deepEqual(resolveIds(setup(t), ['-'], 'T1\nT2\n\n').ids, ['T1', 'T2'])
+  test("- 는 표준 입력에서 읽는다", (t) => {
+    assert.deepEqual(resolveIds(setup(t), ["-"], "T1\nT2\n\n").ids, ["T1", "T2"])
   })
 
-  test('읽은 ID 가 없으면 2', (t) => {
-    const done = resolveIds(setup(t), ['-'], '\n')
+  test("읽은 ID 가 없으면 2", (t) => {
+    const done = resolveIds(setup(t), ["-"], "\n")
     assert.deepEqual([done.code, done.ids], [2, []])
   })
 
-  test('하나가 실패해도 나머지를 돌고 1', (t) => {
+  test("하나가 실패해도 나머지를 돌고 1", (t) => {
     const s = setup(t)
     s.gh.setRules([
-      { match: ['threadId=T1'], stderr: 'boom\n', code: 1 },
-      { match: ['threadId=T2'], stdout: 'T2 resolved=true\n' },
+      { match: ["threadId=T1"], stderr: "boom\n", code: 1 },
+      { match: ["threadId=T2"], stdout: "T2 resolved=true\n" },
     ])
-    const done = rt(s, ['resolve', 'T1', 'T2'])
-    assert.deepEqual([done.code, done.stdout, done.stderr], [1, 'T2 resolved=true\n', 'boom\n'])
+    const done = rt(s, ["resolve", "T1", "T2"])
+    assert.deepEqual([done.code, done.stdout, done.stderr], [1, "T2 resolved=true\n", "boom\n"])
   })
 })
 
-describe('--repo 와 호스트', () => {
-  test('--repo 는 어느 자리에 와도 되고 = 꼴도 받는다. origin 과 같은 저장소면 gh 로 호스트를 찾지 않는다', (t) => {
+describe("--repo 와 호스트", () => {
+  test("--repo 는 어느 자리에 와도 되고 = 꼴도 받는다. origin 과 같은 저장소면 gh 로 호스트를 찾지 않는다", (t) => {
     const s = setup(t)
-    s.gh.setRules([{ match: ['graphql'], stdout: 'T1 resolved=true\n' }])
+    s.gh.setRules([{ match: ["graphql"], stdout: "T1 resolved=true\n" }])
     for (const args of [
-      ['resolve', '--repo', 'o/r', 'T1'],
-      ['resolve', 'T1', '--repo=o/r'],
+      ["resolve", "--repo", "o/r", "T1"],
+      ["resolve", "T1", "--repo=o/r"],
     ]) {
       const done = s.exec(COMMAND, args)
-      assert.deepEqual([done.code, done.stdout], [0, 'T1 resolved=true\n'])
+      assert.deepEqual([done.code, done.stdout], [0, "T1 resolved=true\n"])
     }
     assert.deepEqual(
       s.gh.calls().map((c) => [c.argv[0], c.ghHost]),
       [
-        ['api', 'github.com'],
-        ['api', 'github.com'],
+        ["api", "github.com"],
+        ["api", "github.com"],
       ],
     )
   })
 
-  test('다른 저장소면 로그인 호스트로 정한다', (t) => {
+  test("다른 저장소면 로그인 호스트로 정한다", (t) => {
     const s = setup(t)
-    s.gh.setRules([{ match: ['auth', 'status'], stdout: 'ghe.example.com\n' }, ...replyRules({ T1: { url: 'https://ghe.example.com/x/y/pull/7' } })])
-    const done = s.exec(COMMAND, ['reply-batch', '--repo', 'x/y', s.write('m.json', JSON.stringify({ T1: 'a' }))])
+    s.gh.setRules([{ match: ["auth", "status"], stdout: "ghe.example.com\n" }, ...replyRules({ T1: { url: "https://ghe.example.com/x/y/pull/7" } })])
+    const done = s.exec(COMMAND, ["reply-batch", "--repo", "x/y", s.write("m.json", JSON.stringify({ T1: "a" }))])
     assert.equal(done.code, 0, done.stderr)
     assert.deepEqual(
       [
         ...new Set(
           s.gh
             .calls()
-            .filter((c) => c.argv[1] === 'graphql')
+            .filter((c) => c.argv[1] === "graphql")
             .map((c) => c.ghHost),
         ),
       ],
-      ['ghe.example.com'],
+      ["ghe.example.com"],
     )
   })
 
-  test('응답의 PR 이 다른 호스트나 저장소에 있으면 읽기만 하고 멈춘다', (t) => {
+  test("응답의 PR 이 다른 호스트나 저장소에 있으면 읽기만 하고 멈춘다", (t) => {
     const s = setup(t)
-    const map = s.write('m.json', JSON.stringify({ T1: '첫 답글', T2: '둘째 답글' }))
-    for (const url of ['https://github.com/o/r/pull/7', 'https://ghe.example.com/x/y/pull/7']) {
-      s.gh.setRules(replyRules({ T1: { url: 'https://ghe.example.com/o/r/pull/7' }, T2: { url } }))
+    const map = s.write("m.json", JSON.stringify({ T1: "첫 답글", T2: "둘째 답글" }))
+    for (const url of ["https://github.com/o/r/pull/7", "https://ghe.example.com/x/y/pull/7"]) {
+      s.gh.setRules(replyRules({ T1: { url: "https://ghe.example.com/o/r/pull/7" }, T2: { url } }))
       const before = s.gh.calls().length
-      const done = s.exec(COMMAND, ['reply-batch', '--repo', 'o/r', '--pr', '7', '--resolve', '--fix-commit', FIX, map], { GH_HOST: 'ghe.example.com' })
+      const done = s.exec(COMMAND, ["reply-batch", "--repo", "o/r", "--pr", "7", "--resolve", "--fix-commit", FIX, map], { GH_HOST: "ghe.example.com" })
       assert.equal(done.code, 2, done.stderr)
       const calls = s.gh.calls().slice(before)
       assert.equal(calls.length, 2)
-      assert.ok(calls.every(({ argv }) => variable(argv, 'query')?.includes('comments(last:100,')))
-      assert.ok(calls.every(({ argv }) => argv[argv.indexOf('--hostname') + 1] === 'ghe.example.com'))
+      assert.ok(calls.every(({ argv }) => variable(argv, "query")?.includes("comments(last:100,")))
+      assert.ok(calls.every(({ argv }) => argv[argv.indexOf("--hostname") + 1] === "ghe.example.com"))
     }
   })
 
-  test('list 는 받은 owner repo 로 호스트를 정한다', (t) => {
-    const s = setup(t, { origin: 'git@wrong.example:a/b.git' })
-    s.gh.setRules([{ match: ['auth', 'status'], stdout: 'ghe.example.com\n' }, listRule([false])])
-    const done = s.exec(COMMAND, ['list', 'o', 'r', '1'])
+  test("list 는 받은 owner repo 로 호스트를 정한다", (t) => {
+    const s = setup(t, { origin: "git@wrong.example:a/b.git" })
+    s.gh.setRules([{ match: ["auth", "status"], stdout: "ghe.example.com\n" }, listRule([false])])
+    const done = s.exec(COMMAND, ["list", "o", "r", "1"])
     assert.equal(done.code, 0)
-    assert.equal(s.gh.calls().at(-1)!.ghHost, 'ghe.example.com')
+    assert.equal(s.gh.calls().at(-1)!.ghHost, "ghe.example.com")
   })
 
-  test('--repo 에 / 가 없으면 2', (t) => {
+  test("--repo 에 / 가 없으면 2", (t) => {
     const s = setup(t)
     for (const args of [
-      ['show', 'T1', '--repo', 'bad'],
-      ['show', 'T1', '--repo=bad'],
+      ["show", "T1", "--repo", "bad"],
+      ["show", "T1", "--repo=bad"],
     ]) {
       const done = rt(s, args)
-      assert.deepEqual([done.code, done.stdout], [2, ''])
+      assert.deepEqual([done.code, done.stdout], [2, ""])
       assert.match(done.stderr, /--repo 는 <owner>\/<repo> 꼴이어야 한다: bad/)
     }
   })
 
-  test('호스트를 구하지 못하면 2', (t) => {
+  test("호스트를 구하지 못하면 2", (t) => {
     const s = setup(t, { origin: null })
-    const done = s.exec(COMMAND, ['show', 'T1'])
-    assert.deepEqual([done.code, done.stdout], [2, ''])
+    const done = s.exec(COMMAND, ["show", "T1"])
+    assert.deepEqual([done.code, done.stdout], [2, ""])
     assert.match(done.stderr, /origin 리모트에서 호스트를 읽지 못했다/)
   })
 })
 
-describe('사용법', () => {
-  test('인자가 없거나 모르는 명령이면 2 와 사용법', (t) => {
+describe("사용법", () => {
+  test("인자가 없거나 모르는 명령이면 2 와 사용법", (t) => {
     const s = setup(t)
-    for (const args of [[], ['frob']]) {
+    for (const args of [[], ["frob"]]) {
       const done = rt(s, args)
-      assert.deepEqual([done.code, done.stdout], [2, ''])
-      assert.equal(done.stderr.split('\n')[0], USAGE_HEADER)
+      assert.deepEqual([done.code, done.stdout], [2, ""])
+      assert.equal(done.stderr.split("\n")[0], USAGE_HEADER)
       assert.match(done.stderr, /list/)
       assert.match(done.stderr, /예시: node review_threads\.ts reply-batch /)
       assert.match(done.stderr, /예시: node review_threads\.ts reply /)
@@ -873,44 +873,44 @@ describe('사용법', () => {
     }
   })
 
-  test('모르는 옵션은 2 와 그 명령의 예시', (t) => {
+  test("모르는 옵션은 2 와 그 명령의 예시", (t) => {
     const s = setup(t)
     const cases: [string[], RegExp][] = [
-      [['reply-batch', '--nope', 'map.json'], /예시: node review_threads\.ts reply-batch /],
-      [['reply', '--nope', 'T1', 'body.md'], /예시: node review_threads\.ts reply /],
-      [['show', '--nope', 'T1'], /예시: node review_threads\.ts show /],
-      [['resolve', '--nope', 'T1'], /예시: node review_threads\.ts resolve /],
+      [["reply-batch", "--nope", "map.json"], /예시: node review_threads\.ts reply-batch /],
+      [["reply", "--nope", "T1", "body.md"], /예시: node review_threads\.ts reply /],
+      [["show", "--nope", "T1"], /예시: node review_threads\.ts show /],
+      [["resolve", "--nope", "T1"], /예시: node review_threads\.ts resolve /],
     ]
     for (const [args, example] of cases) {
       const done = rt(s, args)
-      assert.equal(done.code, 2, args.join(' '))
-      assert.equal(done.stdout, '')
-      assert.equal(done.stderr.split('\n')[0], USAGE_HEADER)
+      assert.equal(done.code, 2, args.join(" "))
+      assert.equal(done.stdout, "")
+      assert.equal(done.stderr.split("\n")[0], USAGE_HEADER)
       assert.match(done.stderr, /모르는 옵션: --nope/)
       assert.match(done.stderr, example)
     }
-    const batch = rt(s, ['reply-batch', '--nope', 'map.json'])
+    const batch = rt(s, ["reply-batch", "--nope", "map.json"])
     assert.match(batch.stderr, /map\.json/)
     assert.match(batch.stderr, /map\.tsv/)
     assert.equal(s.gh.calls().length, 0)
   })
 
-  test('빠진 인자는 2 와 그 명령의 예시', (t) => {
+  test("빠진 인자는 2 와 그 명령의 예시", (t) => {
     const s = setup(t)
     const cases: [string[], RegExp][] = [
-      [['reply-batch'], /예시: node review_threads\.ts reply-batch /],
-      [['reply', 'T1'], /예시: node review_threads\.ts reply /],
-      [['show'], /예시: node review_threads\.ts show /],
-      [['resolve'], /예시: node review_threads\.ts resolve /],
+      [["reply-batch"], /예시: node review_threads\.ts reply-batch /],
+      [["reply", "T1"], /예시: node review_threads\.ts reply /],
+      [["show"], /예시: node review_threads\.ts show /],
+      [["resolve"], /예시: node review_threads\.ts resolve /],
     ]
     for (const [args, example] of cases) {
       const done = rt(s, args)
-      assert.equal(done.code, 2, args.join(' '))
-      assert.equal(done.stdout, '')
-      assert.equal(done.stderr.split('\n')[0], USAGE_HEADER)
+      assert.equal(done.code, 2, args.join(" "))
+      assert.equal(done.stdout, "")
+      assert.equal(done.stderr.split("\n")[0], USAGE_HEADER)
       assert.match(done.stderr, example)
     }
-    const batch = rt(s, ['reply-batch'])
+    const batch = rt(s, ["reply-batch"])
     assert.match(batch.stderr, /map\.json/)
     assert.match(batch.stderr, /map\.tsv/)
     assert.equal(s.gh.calls().length, 0)
@@ -918,7 +918,7 @@ describe('사용법', () => {
 })
 
 // 리뷰 라운드 응답. reviews 는 [작성자, 커밋] 순서이고 threads 는 [리뷰 번호, 첫 줄, resolve 여부] 다
-function roundsResponse(reviews: [string, string][], threads: [number, string, boolean][], prAuthor = 'me', total?: number, reviewTotal?: number): string {
+function roundsResponse(reviews: [string, string][], threads: [number, string, boolean][], prAuthor = "me", total?: number, reviewTotal?: number): string {
   return JSON.stringify({
     data: {
       repository: {
@@ -930,7 +930,7 @@ function roundsResponse(reviews: [string, string][], threads: [number, string, b
               id: `R${i}`,
               author: { login: author },
               commit: { oid: commit },
-              submittedAt: `2026-12-10T00:${String(i).padStart(2, '0')}:00Z`,
+              submittedAt: `2026-12-10T00:${String(i).padStart(2, "0")}:00Z`,
             })),
           },
           reviewThreads: {
@@ -947,35 +947,35 @@ function roundsResponse(reviews: [string, string][], threads: [number, string, b
   })
 }
 
-const P1 = '**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  우회 꼴이 남았다**'
-const P3 = '**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-yellow?style=flat)</sub></sub>  이름 제안**'
+const P1 = "**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  우회 꼴이 남았다**"
+const P3 = "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-yellow?style=flat)</sub></sub>  이름 제안**"
 
 // 봇이 커밋 c0 에서 첫 리뷰를 하고 c1..cN 에서 재리뷰를 N 번 한 PR
 function botRounds(rereviews: number): [string, string][] {
-  return Array.from({ length: rereviews + 1 }, (_, i) => ['codex-bot', `c${i}`] as [string, string])
+  return Array.from({ length: rereviews + 1 }, (_, i) => ["codex-bot", `c${i}`] as [string, string])
 }
 
 function rounds(s: S, response: string, extra: string[] = []) {
-  s.gh.setRules([{ match: ['graphql', 'owner=o'], stdout: response }])
-  const done = rt(s, ['rounds', 'o', 'r', '1', ...extra])
+  s.gh.setRules([{ match: ["graphql", "owner=o"], stdout: response }])
+  const done = rt(s, ["rounds", "o", "r", "1", ...extra])
   return { ...done, json: done.code === 0 ? JSON.parse(done.stdout) : undefined }
 }
 
-describe('rounds', () => {
-  test('기본 상한(첫 리뷰 포함 5회)에서 재리뷰가 4번이면 마지막 라운드에 새 P1 이 있어도 묻지 않는다(ask false)', (t) => {
+describe("rounds", () => {
+  test("기본 상한(첫 리뷰 포함 5회)에서 재리뷰가 4번이면 마지막 라운드에 새 P1 이 있어도 묻지 않는다(ask false)", (t) => {
     const s = setup(t)
     const done = rounds(s, roundsResponse(botRounds(4), [[4, P1, false]]))
     assert.equal(done.code, 0)
-    assert.deepEqual(done.json, { ask: false, limit: 4, new_p12: 1, reviewer: 'codex-bot', rereviews: 4, rounds: 5 })
+    assert.deepEqual(done.json, { ask: false, limit: 4, new_p12: 1, reviewer: "codex-bot", rereviews: 4, rounds: 5 })
   })
 
-  test('재리뷰가 5번이고 마지막 라운드에 미해결 P1 이 있으면 코디네이터에게 묻는다(ask true)', (t) => {
+  test("재리뷰가 5번이고 마지막 라운드에 미해결 P1 이 있으면 코디네이터에게 묻는다(ask true)", (t) => {
     const s = setup(t)
     const done = rounds(s, roundsResponse(botRounds(5), [[5, P1, false]]))
     assert.deepEqual([done.json.rereviews, done.json.new_p12, done.json.ask], [5, 1, true])
   })
 
-  test('재리뷰가 상한을 넘어도 마지막 라운드의 지적이 P3 뿐이거나 앞 라운드 P1 만 남았으면 묻지 않는다', (t) => {
+  test("재리뷰가 상한을 넘어도 마지막 라운드의 지적이 P3 뿐이거나 앞 라운드 P1 만 남았으면 묻지 않는다", (t) => {
     const s = setup(t)
     const done = rounds(
       s,
@@ -988,45 +988,45 @@ describe('rounds', () => {
     assert.deepEqual([done.json.rereviews, done.json.new_p12, done.json.ask], [5, 0, false])
   })
 
-  test('같은 커밋에 남긴 리뷰 여러 개는 한 라운드로 세고, PR 작성자의 리뷰는 세지 않는다', (t) => {
+  test("같은 커밋에 남긴 리뷰 여러 개는 한 라운드로 세고, PR 작성자의 리뷰는 세지 않는다", (t) => {
     const s = setup(t)
     const reviews: [string, string][] = [
-      ['codex-bot', 'c0'],
-      ['codex-bot', 'c0'],
-      ['codex-bot', 'c1'],
-      ['me', 'c1'],
+      ["codex-bot", "c0"],
+      ["codex-bot", "c0"],
+      ["codex-bot", "c1"],
+      ["me", "c1"],
     ]
     const done = rounds(s, roundsResponse(reviews, [[2, P1, false]]))
-    assert.deepEqual([done.json.reviewer, done.json.rounds, done.json.rereviews], ['codex-bot', 2, 1])
+    assert.deepEqual([done.json.reviewer, done.json.rounds, done.json.rereviews], ["codex-bot", 2, 1])
   })
 
-  test('--reviewer 와 --limit 로 리뷰어와 묻지 않는 횟수를 바꾼다', (t) => {
+  test("--reviewer 와 --limit 로 리뷰어와 묻지 않는 횟수를 바꾼다", (t) => {
     const s = setup(t)
-    const reviews: [string, string][] = [...botRounds(2), ['human', 'c2']]
-    const done = rounds(s, roundsResponse(reviews, [[2, '🔴 **P1 치명**', false]]), ['--reviewer', 'codex-bot', '--limit', '3'])
-    assert.deepEqual([done.json.reviewer, done.json.rereviews, done.json.limit, done.json.ask], ['codex-bot', 2, 3, false])
+    const reviews: [string, string][] = [...botRounds(2), ["human", "c2"]]
+    const done = rounds(s, roundsResponse(reviews, [[2, "🔴 **P1 치명**", false]]), ["--reviewer", "codex-bot", "--limit", "3"])
+    assert.deepEqual([done.json.reviewer, done.json.rereviews, done.json.limit, done.json.ask], ["codex-bot", 2, 3, false])
   })
 
-  test('스레드가 100건을 넘어 잘리면 0 으로 내지 않고 1 로 실패한다', (t) => {
+  test("스레드가 100건을 넘어 잘리면 0 으로 내지 않고 1 로 실패한다", (t) => {
     const s = setup(t)
-    const done = rounds(s, roundsResponse(botRounds(4), [], 'me', 101))
+    const done = rounds(s, roundsResponse(botRounds(4), [], "me", 101))
     assert.equal(done.code, 1)
-    assert.equal(done.stdout, '')
+    assert.equal(done.stdout, "")
     assert.match(done.stderr, /101건/)
   })
 
-  test('리뷰가 100건을 넘어 앞 라운드가 잘리면 재리뷰 횟수를 줄여 내지 않고 1 로 실패한다', (t) => {
+  test("리뷰가 100건을 넘어 앞 라운드가 잘리면 재리뷰 횟수를 줄여 내지 않고 1 로 실패한다", (t) => {
     const s = setup(t)
-    const done = rounds(s, roundsResponse(botRounds(4), [[4, P1, false]], 'me', undefined, 101))
+    const done = rounds(s, roundsResponse(botRounds(4), [[4, P1, false]], "me", undefined, 101))
     assert.equal(done.code, 1)
-    assert.equal(done.stdout, '')
+    assert.equal(done.stdout, "")
     assert.match(done.stderr, /리뷰 101건/)
   })
 
-  test('--limit 가 정수가 아니거나 rounds 밖에서 쓰이면 gh 를 부르지 않고 2 로 멈춘다', (t) => {
+  test("--limit 가 정수가 아니거나 rounds 밖에서 쓰이면 gh 를 부르지 않고 2 로 멈춘다", (t) => {
     const s = setup(t)
-    assert.equal(rt(s, ['rounds', 'o', 'r', '1', '--limit', 'x']).code, 2)
-    assert.equal(rt(s, ['list', 'o', 'r', '1', '--limit', '3']).code, 2)
+    assert.equal(rt(s, ["rounds", "o", "r", "1", "--limit", "x"]).code, 2)
+    assert.equal(rt(s, ["list", "o", "r", "1", "--limit", "3"]).code, 2)
     assert.equal(s.gh.calls().length, 0)
   })
 })

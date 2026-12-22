@@ -14,8 +14,8 @@ export type TimelineItem = {
 
 // 그 항목이 PR 에 들인 커밋. 새 커밋 push 와 force push 만 커밋을 갖는다
 export function timelineCommit(item: TimelineItem): string | undefined {
-  if (item.__typename === 'PullRequestCommit') return item.commit?.oid
-  if (item.__typename === 'HeadRefForcePushedEvent') return item.afterCommit?.oid
+  if (item.__typename === "PullRequestCommit") return item.commit?.oid
+  if (item.__typename === "HeadRefForcePushedEvent") return item.afterCommit?.oid
   return undefined
 }
 
@@ -24,9 +24,9 @@ export function timelineCommit(item: TimelineItem): string | undefined {
 export function botReviewAssigned(items: readonly TimelineItem[], login: string): boolean {
   const assignment = items.findLast(
     (item) =>
-      (item.__typename === 'ReviewRequestedEvent' || item.__typename === 'ReviewRequestRemovedEvent') &&
-      item.requestedReviewer?.__typename === 'Bot' &&
+      (item.__typename === "ReviewRequestedEvent" || item.__typename === "ReviewRequestRemovedEvent") &&
+      item.requestedReviewer?.__typename === "Bot" &&
       item.requestedReviewer.login?.toLowerCase() === login,
   )
-  return assignment?.__typename === 'ReviewRequestedEvent'
+  return assignment?.__typename === "ReviewRequestedEvent"
 }

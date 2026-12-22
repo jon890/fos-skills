@@ -51,24 +51,24 @@
 //        그 동작만 하지 않고 2 다
 //
 // 테스트가 waitFree, stopHolders 를
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../../lib/coordinator/main-guard.ts'
-import type { Args, Log, Terminal } from './shared.ts'
-import { LookupError, runWorkers, workerSnapshot } from '../../lib/cleanup/ownership.ts'
-import type { SweepContext } from './output.ts'
-import type { WorkerRow } from '../../lib/cleanup/ownership.ts'
-import { err } from './shared.ts'
-import { expandArgs } from '../../lib/args.ts'
-import { liveTerminals } from './terminals.ts'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
-import { allLiveSpecPaths, liveSpecPaths } from '../../lib/spec/spec.ts'
-import { queuedSpecPaths } from './specs.ts'
-import { readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { parseArgs } from 'node:util'
-import { realPath } from '../../lib/fs.ts'
-import { short } from '../../lib/output.ts'
-import { isObject } from '../../core/json.ts'
-import { sweepLine } from './output.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from "../../lib/coordinator/main-guard.ts"
+import type { Args, Log, Terminal } from "./shared.ts"
+import { LookupError, runWorkers, workerSnapshot } from "../../lib/cleanup/ownership.ts"
+import type { SweepContext } from "./output.ts"
+import type { WorkerRow } from "../../lib/cleanup/ownership.ts"
+import { err } from "./shared.ts"
+import { expandArgs } from "../../lib/args.ts"
+import { liveTerminals } from "./terminals.ts"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { allLiveSpecPaths, liveSpecPaths } from "../../lib/spec/spec.ts"
+import { queuedSpecPaths } from "./specs.ts"
+import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import { parseArgs } from "node:util"
+import { realPath } from "../../lib/fs.ts"
+import { short } from "../../lib/output.ts"
+import { isObject } from "../../core/json.ts"
+import { sweepLine } from "./output.ts"
 
 const USAGE =
   "사용법: cleanup-sweep.ts --repo DIR [--repo DIR ...] [--base main] [--run RUN_ID] [--specs-dir DIR] [--kill-holders] [--agent-glob 'agent-*'] [--close-own-taken-over] [--remove-kept DIR ...] [--remote-branches] [--trash DIR] [--wait SEC] [--poll-interval SEC] [--apply]"
@@ -79,40 +79,40 @@ function parseFloatArg(text: string): number | null {
   if (/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(t)) return Number(t)
   const word = /^([+-]?)(inf|infinity|nan)$/i.exec(t)
   if (!word) return null
-  if (word[2].toLowerCase() === 'nan') return Number.NaN
-  return word[1] === '-' ? -Infinity : Infinity
+  if (word[2].toLowerCase() === "nan") return Number.NaN
+  return word[1] === "-" ? -Infinity : Infinity
 }
 
 // 휴지통 폴더. 안 주면 handoff-cleanup.ts 와 같은 ~/.Trash/orch-cleanup-<날짜> 다
 function trashDir(given: string | undefined): string {
-  if (given) return given === '~' ? homedir() : given.startsWith('~/') ? join(homedir(), given.slice(2)) : given
+  if (given) return given === "~" ? homedir() : given.startsWith("~/") ? join(homedir(), given.slice(2)) : given
   const day = new Date()
-  const stamp = `${day.getFullYear()}${String(day.getMonth() + 1).padStart(2, '0')}${String(day.getDate()).padStart(2, '0')}`
-  return join(homedir(), '.Trash', `orch-cleanup-${stamp}`)
+  const stamp = `${day.getFullYear()}${String(day.getMonth() + 1).padStart(2, "0")}${String(day.getDate()).padStart(2, "0")}`
+  return join(homedir(), ".Trash", `orch-cleanup-${stamp}`)
 }
 
 type Session = { repos: string[]; args: Args; workers: WorkerRow[]; terminals: Terminal[]; log: Log; brief: boolean; tally: { removed: number; kept: number } }
 export async function prepareSession(argv: string[]): Promise<Session | { code: number }> {
   const options = {
     ...MAIN_GUARD_OPTIONS,
-    repo: { type: 'string', multiple: true },
-    base: { type: 'string' },
-    run: { type: 'string' },
-    'specs-dir': { type: 'string' },
-    'kill-holders': { type: 'boolean', default: false },
-    'agent-glob': { type: 'string', default: 'agent-*' },
-    'close-own-taken-over': { type: 'boolean', default: false },
-    'remove-kept': { type: 'string', multiple: true },
-    'remote-branches': { type: 'boolean', default: false },
-    trash: { type: 'string' },
-    apply: { type: 'boolean', default: false },
-    wait: { type: 'string', default: '5' },
-    'poll-interval': { type: 'string', default: '1' },
-    help: { type: 'boolean', short: 'h' },
+    repo: { type: "string", multiple: true },
+    base: { type: "string" },
+    run: { type: "string" },
+    "specs-dir": { type: "string" },
+    "kill-holders": { type: "boolean", default: false },
+    "agent-glob": { type: "string", default: "agent-*" },
+    "close-own-taken-over": { type: "boolean", default: false },
+    "remove-kept": { type: "string", multiple: true },
+    "remote-branches": { type: "boolean", default: false },
+    trash: { type: "string" },
+    apply: { type: "boolean", default: false },
+    wait: { type: "string", default: "5" },
+    "poll-interval": { type: "string", default: "1" },
+    help: { type: "boolean", short: "h" },
   } as const
   let values
   try {
-    const expanded = expandArgs(argv, options, ['repo', 'base', 'run', 'specs-dir', 'agent-glob', 'remove-kept', 'trash', 'wait', 'poll-interval'])
+    const expanded = expandArgs(argv, options, ["repo", "base", "run", "specs-dir", "agent-glob", "remove-kept", "trash", "wait", "poll-interval"])
     ;({ values } = parseArgs({ args: expanded, options, allowPositionals: false }))
   } catch (e) {
     err(`${USAGE}\ncleanup-sweep: ${(e as Error).message}`)
@@ -127,30 +127,30 @@ export async function prepareSession(argv: string[]): Promise<Session | { code: 
     return { code: 2 }
   }
   const wait = parseFloatArg(values.wait)
-  const pollInterval = parseFloatArg(values['poll-interval'])
+  const pollInterval = parseFloatArg(values["poll-interval"])
   if (wait === null || pollInterval === null) {
     err(`${USAGE}\ncleanup-sweep: --wait 와 --poll-interval 은 수다`)
     return { code: 2 }
   }
   if (!(wait >= 0 && wait < Infinity) || !(pollInterval > 0 && pollInterval < Infinity)) {
-    err('cleanup-sweep: --wait 는 0 이상, --poll-interval 은 0 초과의 유한한 수다')
+    err("cleanup-sweep: --wait 는 0 이상, --poll-interval 은 0 초과의 유한한 수다")
     return { code: 2 }
   }
   let run = values.run || null
-  if (values['close-own-taken-over'] && !run) {
-    err('cleanup-sweep: --close-own-taken-over 는 --run 과 함께 쓴다')
+  if (values["close-own-taken-over"] && !run) {
+    err("cleanup-sweep: --close-own-taken-over 는 --run 과 함께 쓴다")
     return { code: 2 }
   }
-  const hookWait = process.env.ORCH_HOOK_WAIT ?? '180'
+  const hookWait = process.env.ORCH_HOOK_WAIT ?? "180"
   if (!/^\s*[+-]?\d+\s*$/.test(hookWait)) {
-    err('cleanup-sweep: ORCH_HOOK_WAIT 는 정수다')
+    err("cleanup-sweep: ORCH_HOOK_WAIT 는 정수다")
     return { code: 2 }
   }
   const repos = [...new Set<string>(values.repo.map((repo) => realPath(repo)))]
   const guardWorktrees = new Map<string, Set<string>>()
   if (values.apply)
     for (const repo of repos) {
-      const gate = guardWrite(repo, 'cleanup sweep', values['not-main'], { sweepRun: values.run })
+      const gate = guardWrite(repo, "cleanup sweep", values["not-main"], { sweepRun: values.run })
       if (gate.code !== 0) return { code: gate.code }
       if (gate.worktrees) guardWorktrees.set(repo, gate.worktrees)
       if (gate.ownerRun && !values.run) run = gate.ownerRun
@@ -164,21 +164,21 @@ export async function prepareSession(argv: string[]): Promise<Session | { code: 
       process.stdout.write(`${line}\n`)
       return
     }
-    for (const one of line.split('\n')) {
+    for (const one of line.split("\n")) {
       const made = sweepLine(one, sweepCtx)
       if (made === null) continue
       if (/^(?:REMOVED|WOULD-REMOVE) /.test(made)) tally.removed++
-      else if (made.startsWith('KEPT ')) tally.kept++
+      else if (made.startsWith("KEPT ")) tally.kept++
       process.stdout.write(`${made}\n`)
     }
   }
 
   const terminals = liveTerminals()
   if (terminals === null) {
-    err('cleanup-sweep: orca terminal list 를 읽지 못해 살아 있는 worker 를 판정할 수 없다')
+    err("cleanup-sweep: orca terminal list 를 읽지 못해 살아 있는 worker 를 판정할 수 없다")
     return { code: 2 }
   }
-  const specsDir = values['specs-dir'] || null
+  const specsDir = values["specs-dir"] || null
   let queued: string[] | null = null
   try {
     queued = repos.flatMap(queuedSpecPaths)
@@ -188,11 +188,11 @@ export async function prepareSession(argv: string[]): Promise<Session | { code: 
   const protectQueued = (live: Set<string> | null): Set<string> | null => (live === null || queued === null ? null : new Set([...live, ...queued]))
   // 루프가 만든 임시 폴더는 같은 틱의 Run 정리끼리만 공유한다. 삭제 직전 forWorktree 는 여전히 새로 조회한다.
   const cacheDir = process.env.ORCH_SWEEP_CACHE
-  const snapshot = workerSnapshot(cacheDir ? join(cacheDir, 'workers.json') : undefined)
+  const snapshot = workerSnapshot(cacheDir ? join(cacheDir, "workers.json") : undefined)
   let supplied: WorkerRow[] | undefined
   if (cacheDir) {
     try {
-      const known: unknown = JSON.parse(readFileSync(join(cacheDir, 'known-workers.json'), 'utf8'))
+      const known: unknown = JSON.parse(readFileSync(join(cacheDir, "known-workers.json"), "utf8"))
       if (isObject(known)) {
         for (const [id, rows] of Object.entries(known)) {
           if (Array.isArray(rows) && rows.every((row) => isObject(row) && (!row.runId || row.runId === id))) {
@@ -208,12 +208,12 @@ export async function prepareSession(argv: string[]): Promise<Session | { code: 
   let globalSpecs: Promise<Set<string> | null> | undefined
   const allLiveWorkerSpecs = () =>
     (globalSpecs ??= (async () => {
-      const file = cacheDir ? join(cacheDir, 'specs.json') : null
+      const file = cacheDir ? join(cacheDir, "specs.json") : null
       if (file) {
         try {
-          const value: unknown = JSON.parse(readFileSync(file, 'utf8'))
+          const value: unknown = JSON.parse(readFileSync(file, "utf8"))
           if (value === null) return null
-          if (Array.isArray(value) && value.every((path) => typeof path === 'string')) return new Set<string>(value)
+          if (Array.isArray(value) && value.every((path) => typeof path === "string")) return new Set<string>(value)
         } catch {
           /* 같은 틱에서 처음 확인한다 */
         }
@@ -234,16 +234,16 @@ export async function prepareSession(argv: string[]): Promise<Session | { code: 
       return live
     })())
   const args: Args = {
-    base: values.base ?? '',
+    base: values.base ?? "",
     guardWorktrees,
-    notMain: values['not-main'],
+    notMain: values["not-main"],
     run,
     specsDir,
-    killHolders: values['kill-holders'],
-    agentGlob: values['agent-glob'],
-    closeOwnTakenOver: values['close-own-taken-over'],
-    removeKept: new Set((values['remove-kept'] ?? []).map((path) => realPath(path))),
-    remoteBranches: values['remote-branches'],
+    killHolders: values["kill-holders"],
+    agentGlob: values["agent-glob"],
+    closeOwnTakenOver: values["close-own-taken-over"],
+    removeKept: new Set((values["remove-kept"] ?? []).map((path) => realPath(path))),
+    remoteBranches: values["remote-branches"],
     trash: trashDir(values.trash),
     apply: values.apply,
     wait,
@@ -271,6 +271,6 @@ export async function prepareSession(argv: string[]): Promise<Session | { code: 
   }
   const live = specsDir && workersKnown ? liveSpecPaths(run, run ? workers : undefined) : null
   args.liveSpecs = specsDir ? protectQueued(live) : new Set()
-  if (specsDir && live === null) err('cleanup-sweep: 살아 있는 dispatch 의 지시서 목록을 읽지 못해 지시서와 PR 본문은 지우지 않는다')
+  if (specsDir && live === null) err("cleanup-sweep: 살아 있는 dispatch 의 지시서 목록을 읽지 못해 지시서와 PR 본문은 지우지 않는다")
   return { repos, args, workers, terminals, log, brief, tally }
 }

@@ -35,34 +35,34 @@
 // 종료 코드: 0 읽었다(멈춘 것이 있어도 0. MAIN-UNKNOWN 도 0), 1 worker 목록이나 보드, 배포 뒤 할 일 목록을 하나라도 읽지 못했다, 2 사용법이나 설정 오류
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
-import { existsSync } from 'node:fs'
-import { basename } from 'node:path'
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { orchWord } from '../lib/commands.ts'
-import { shQuote } from '../lib/py.ts'
-import { followupLine, openFollowups } from '../core/followups.ts'
-import { loadFollowups } from '../lib/advance/followups.ts'
-import { readBoard } from '../lib/board/board.ts'
-import { distributeSummary } from '../lib/distribution/distribute.ts'
-import { ConfigError, loadConfig } from '../lib/config.ts'
-import { rawSection } from '../core/config-zone.ts'
-import { real } from '../lib/fs.ts'
-import { mainCheckout } from '../lib/git.ts'
-import { staleLoopBundles } from '../lib/coordinator/loop-bundle.ts'
-import { loopStatus, registeredRuns } from '../lib/coordinator/loop.ts'
-import { heldLoopUpdates } from '../lib/coordinator/notice-digest.ts'
-import { findMain } from '../lib/coordinator/main-coordinator.ts'
-import { readRebindRun, RUN_LOOKUP_NOTICE, runRebindCommand } from '../lib/coordinator/main-guard.ts'
-import { listRequests, openRequests } from '../lib/coordinator/requests.ts'
-import { collectStages, collectWorkers, movementSettings, screenMarks, stageLine, workerLine } from '../lib/advance/movement.ts'
-import { boardPath } from '../lib/board/board-file.ts'
-import { pauseReason, readPause } from '../lib/worker/pause.ts'
-import { workerRows } from '../lib/worker/workers.ts'
-import { ownWorktree } from '../lib/worker/worktree-scope.ts'
-import { oldWorkerReports } from '../loop/takeover.ts'
+import { existsSync } from "node:fs"
+import { basename } from "node:path"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { orchWord } from "../lib/commands.ts"
+import { shQuote } from "../lib/py.ts"
+import { followupLine, openFollowups } from "../core/followups.ts"
+import { loadFollowups } from "../lib/advance/followups.ts"
+import { readBoard } from "../lib/board/board.ts"
+import { distributeSummary } from "../lib/distribution/distribute.ts"
+import { ConfigError, loadConfig } from "../lib/config.ts"
+import { rawSection } from "../core/config-zone.ts"
+import { real } from "../lib/fs.ts"
+import { mainCheckout } from "../lib/git.ts"
+import { staleLoopBundles } from "../lib/coordinator/loop-bundle.ts"
+import { loopStatus, registeredRuns } from "../lib/coordinator/loop.ts"
+import { heldLoopUpdates } from "../lib/coordinator/notice-digest.ts"
+import { findMain } from "../lib/coordinator/main-coordinator.ts"
+import { readRebindRun, RUN_LOOKUP_NOTICE, runRebindCommand } from "../lib/coordinator/main-guard.ts"
+import { listRequests, openRequests } from "../lib/coordinator/requests.ts"
+import { collectStages, collectWorkers, movementSettings, screenMarks, stageLine, workerLine } from "../lib/advance/movement.ts"
+import { boardPath } from "../lib/board/board-file.ts"
+import { pauseReason, readPause } from "../lib/worker/pause.ts"
+import { workerRows } from "../lib/worker/workers.ts"
+import { ownWorktree } from "../lib/worker/worktree-scope.ts"
+import { oldWorkerReports } from "../loop/takeover.ts"
 
-const USAGE = '사용법: orch-status.ts --repo DIR [--run ID]...'
+const USAGE = "사용법: orch-status.ts --repo DIR [--run ID]..."
 
 class Usage extends Error {}
 
@@ -74,15 +74,15 @@ function runsOf(repo: string, given: string[]): string[] {
   if (given.length > 0) return [...new Set(given)]
   const registered = registeredRuns(repo).map((entry) => entry.run)
   if (registered.length > 0) return registered
-  const run = rawSection(loadConfig(repo), 'finish').run
-  return typeof run === 'string' && run ? [run] : []
+  const run = rawSection(loadConfig(repo), "finish").run
+  return typeof run === "string" && run ? [run] : []
 }
 
 export function main(argv: string[]): number {
-  const options = { repo: { type: 'string' }, run: { type: 'string', multiple: true }, help: { type: 'boolean', short: 'h' } } as const
+  const options = { repo: { type: "string" }, run: { type: "string", multiple: true }, help: { type: "boolean", short: "h" } } as const
   let values
   try {
-    ;({ values } = parseArgs({ args: expandArgs(argv, options, ['repo', 'run']), options, allowPositionals: false }))
+    ;({ values } = parseArgs({ args: expandArgs(argv, options, ["repo", "run"]), options, allowPositionals: false }))
   } catch (e) {
     process.stderr.write(`${USAGE}\norch-status: ${(e as Error).message}\n`)
     return 2
@@ -110,7 +110,7 @@ export function main(argv: string[]): number {
   const loop = loopStatus(repo, now)
   const registered = loop.alive ? registeredRuns(repo) : []
   if (loop.alive) {
-    out(`LOOP-ALIVE ${loop.state.pid} runs=${registered.map((entry) => entry.run).join(',') || '-'} last_tick=${loop.state.last_tick || '-'} bundle=${loop.state.bundle_version || '-'}`)
+    out(`LOOP-ALIVE ${loop.state.pid} runs=${registered.map((entry) => entry.run).join(",") || "-"} last_tick=${loop.state.last_tick || "-"} bundle=${loop.state.bundle_version || "-"}`)
     const stale = staleLoopBundles().find((entry) => entry.pid === Number(loop.state.pid))
     if (stale) out(`LOOP-STALE ${repo} ${stale.pid} ${stale.sha}`)
   } else {
@@ -118,7 +118,7 @@ export function main(argv: string[]): number {
   }
   let failed = false
   const main = findMain(repo)
-  if (main.kind === 'main') {
+  if (main.kind === "main") {
     out(`MAIN ${main.run} terminal=${main.terminal}`)
     const terminal = registered.find((entry) => entry.run === main.run)?.coordinator_terminal
     if (terminal && terminal !== main.terminal) {
@@ -126,16 +126,16 @@ export function main(argv: string[]): number {
         `LOOP-TERMINAL-MISMATCH ${main.run} registered=${shQuote(terminal)} MAIN=${shQuote(main.terminal)} 메인 터미널에서 다시 띄운다. ${orchWord()} loop start --repo ${shQuote(repo)} --run ${shQuote(main.run)}`,
       )
     }
-  } else if (main.kind === 'none') {
-    out(`MAIN-NONE stale=${main.stale.join(',') || '-'}`)
+  } else if (main.kind === "none") {
+    out(`MAIN-NONE stale=${main.stale.join(",") || "-"}`)
     const run = main.stale[0]
     if (run) {
       const shown = readRebindRun(run)
       out(`MAIN-REBIND ${run} ${runRebindCommand(repo, run, shown, process.env.ORCA_TERMINAL_HANDLE?.trim(), true)}`)
-      if (shown.kind === 'unknown') out(RUN_LOOKUP_NOTICE)
+      if (shown.kind === "unknown") out(RUN_LOOKUP_NOTICE)
     }
   } else {
-    out(`MAIN-UNKNOWN ${main.error.replace(/\s+/g, ' ').slice(0, 200)}`)
+    out(`MAIN-UNKNOWN ${main.error.replace(/\s+/g, " ").slice(0, 200)}`)
   }
   const old = oldWorkerReports(repo)
   for (const line of [...old.lines, ...old.errors]) out(line)
@@ -148,7 +148,7 @@ export function main(argv: string[]): number {
     for (const item of followups) out(followupLine(item))
   } catch (e) {
     failed = true
-    out(`SKIP-FOLLOWUPS ${(e as Error).message.replace(/\s+/g, ' ')}`)
+    out(`SKIP-FOLLOWUPS ${(e as Error).message.replace(/\s+/g, " ")}`)
   }
   // 이 저장소의 워크트리에 있는 worker 만 센다(ownWorktree)
   const rowsOf = (run: string) => {
@@ -160,7 +160,7 @@ export function main(argv: string[]): number {
     const reason = workers.errors.get(run)
     if (reason !== undefined) {
       failed = true
-      out(`SKIP-WORKERS ${run} ${reason.replace(/\s+/g, ' ')}`)
+      out(`SKIP-WORKERS ${run} ${reason.replace(/\s+/g, " ")}`)
       continue
     }
     const mine = workers.verdicts.filter((v) => v.run === run)
@@ -174,10 +174,10 @@ export function main(argv: string[]): number {
     const board = boardPath(repo)
     const items = existsSync(board) ? readBoard(board) : []
     const count = (status: string) => items.filter((item) => item.status === status).length
-    out(`BOARD doing=${count('doing')} decide=${count('decide')}`)
+    out(`BOARD doing=${count("doing")} decide=${count("decide")}`)
   } catch (e) {
     failed = true
-    out(`SKIP-BOARD ${(e as Error).message.replace(/\s+/g, ' ')}`)
+    out(`SKIP-BOARD ${(e as Error).message.replace(/\s+/g, " ")}`)
   }
   // 넘김 장부는 잃어도 되는 값이라 읽지 못해도 실패로 보지 않는다
   try {
@@ -188,14 +188,14 @@ export function main(argv: string[]): number {
   }
   for (const v of workers.verdicts) {
     const pause = readPause(v.dispatch)
-    if (pause) out(['PAUSED', v.dispatch, v.idleMin ?? '-', v.worktree ? basename(v.worktree) : '-', v.run, pause.reason].join('\t'))
+    if (pause) out(["PAUSED", v.dispatch, v.idleMin ?? "-", v.worktree ? basename(v.worktree) : "-", v.run, pause.reason].join("\t"))
     if (v.reason) out(workerLine(v))
   }
   try {
     for (const s of collectStages(repo, workers.live, settings, now)) out(stageLine(s))
   } catch (e) {
     failed = true
-    out(`SKIP-STAGES ${(e as Error).message.replace(/\s+/g, ' ')}`)
+    out(`SKIP-STAGES ${(e as Error).message.replace(/\s+/g, " ")}`)
   }
   return failed ? 1 : 0
 }

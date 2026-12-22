@@ -10,7 +10,7 @@
 // 공개 지식 요청(전송 식별자 knowledge-public-*)은 일반 알림, 보드, 자동 완료로 보내지 않는다. 이 저장소 요청을 다 돈 뒤
 // lib/records/knowledge-public-review.ts 의 publicTick 이 수신 검증, 원고와 카드, 게시, 후보별 회신을 맡는다(docs/features/knowledge-public-repo/design.md).
 
-import { ackOverdue, isClosed } from '../../core/main-coordinator.ts'
+import { ackOverdue, isClosed } from "../../core/main-coordinator.ts"
 import {
   answerRequest,
   boardLines,
@@ -23,12 +23,12 @@ import {
   requestNotice,
   markAckNoticed,
   retryDelivery,
-} from '../../lib/coordinator/requests.ts'
-import { publicTick } from '../../lib/records/knowledge-public-review.ts'
-import { localDate } from '../../lib/records/study.ts'
-import { coveredRepos, findMain, findReceivingMain, runAlive } from '../../lib/coordinator/main-coordinator.ts'
-import type { StepContext, StepResult, StepState } from './context.ts'
-import { log, oneLine } from './shared.ts'
+} from "../../lib/coordinator/requests.ts"
+import { publicTick } from "../../lib/records/knowledge-public-review.ts"
+import { localDate } from "../../lib/records/study.ts"
+import { coveredRepos, findMain, findReceivingMain, runAlive } from "../../lib/coordinator/main-coordinator.ts"
+import type { StepContext, StepResult, StepState } from "./context.ts"
+import { log, oneLine } from "./shared.ts"
 
 // 한 저장소의 요청 기록을 돈다. 맡은 저장소(설정 pipeline.main_repos)의 기록도 같은 길로 돈다
 // mine 이 있으면 그 판정이 참인 기록만 돈다(맡은 저장소에서 다른 메인에게 간 요청을 건드리지 않는다)
@@ -51,11 +51,11 @@ function sweepRepo(ctx: StepContext, repo: string, now: number, mine?: (toRun: s
     // 공개 지식 요청은 원문을 넣은 알림, 보드, 자동 완료 없이 publicTick 이 맡는다
     if (isPublicRequest(record)) continue
     if (record.delivery_id === undefined && record.pending_done && !isClosed(record.state)) {
-      const done = answerRequest(repo, record.number, 'done', record.pending_done.reason, ctx.primary, new Date(now).toISOString(), { knowledge: { mode: 'auto' } })
+      const done = answerRequest(repo, record.number, "done", record.pending_done.reason, ctx.primary, new Date(now).toISOString(), { knowledge: { mode: "auto" } })
       log(done.ok ? `REQUEST-DONE ${record.id} to=${done.target}` : `REQUEST-DONE-FAIL ${record.id} ${done.line}`)
       continue
     }
-    if (record.delivery_state === 'pending') continue
+    if (record.delivery_state === "pending") continue
     if (!ackOverdue(record.state, record.created_at, record.ack_notice_at, now, ctx.requestAckSec)) continue
     const target = replyRunOf(record)
     if (target === null) {
@@ -66,7 +66,7 @@ function sweepRepo(ctx: StepContext, repo: string, now: number, mine?: (toRun: s
     }
     const minutes = Math.floor((now - Date.parse(record.created_at)) / 60_000)
     const text = `${repoName(record.repo)} 에 보낸 ${requestName(record)}이 ${minutes}분째 받음·보류·거절 답이 없다. 받은 당시 메인 Run: ${record.to_run}. 다시 보낼지 정한다`
-    const sent = requestNotice(target, 'REQUEST-NO-ACK', record, text)
+    const sent = requestNotice(target, "REQUEST-NO-ACK", record, text)
     if (!sent.ok) {
       log(`NOTICE-FAIL REQUEST-NO-ACK ${record.id} ${oneLine(sent.error)}`)
       continue
@@ -82,7 +82,7 @@ export async function notifyUnacked(ctx: StepContext, _state: StepState): Promis
   try {
     sweepRepo(ctx, ctx.repo, now)
     // 앞 틱에 오류를 남겼을 때만 지운다. 오류가 없던 저장소의 결과 줄은 그대로다
-    if (typeof ctx.previous?.requests === 'string') errors.requests = null
+    if (typeof ctx.previous?.requests === "string") errors.requests = null
   } catch (e) {
     log(`orch-loop: 요청 기록을 읽지 못했다: ${oneLine(e)}`)
     errors.requests = oneLine(e)
@@ -98,12 +98,12 @@ export async function notifyUnacked(ctx: StepContext, _state: StepState): Promis
   // 같은 저장소를 여러 메인이 맡으면 요청을 받은 메인(to_run)만 돈다. 받은 메인이 끝났으면 저장소 자신에서 찾은 첫 메인(findReceivingMain)이 이어 맡는다
   for (const repo of coveredRepos(ctx.repo)) {
     try {
-      if (findMain(repo).kind !== 'none') continue
+      if (findMain(repo).kind !== "none") continue
       let heir: boolean | null = null
       const isHeir = () =>
         (heir ??= (() => {
           const chosen = findReceivingMain(repo, repo).main
-          return chosen.kind === 'main' && chosen.run === ctx.primary
+          return chosen.kind === "main" && chosen.run === ctx.primary
         })())
       sweepRepo(ctx, repo, now, (toRun) => toRun === ctx.primary || (runAlive(toRun) === false && isHeir()))
     } catch (e) {

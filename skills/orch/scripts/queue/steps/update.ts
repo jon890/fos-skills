@@ -4,35 +4,35 @@
 // 합치지 못하면 `CONTRACT-MERGE-FAIL` 을 로그에 쓰고 지금처럼 update-branch 를 부른다(충돌이면 Conflict 로 worker 에게 간다).
 // before-merge 핸들러의 합치기 요청(종료 코드 11)도 같은 합치기(mergeBaseOnce)를 쓴다. 횟수 한도와 보류는 mergeForHook 이 정한다.
 
-import { isPublicBranch } from '../../core/knowledge-public.ts'
-import { loadConfig } from '../../lib/config.ts'
-import { requestBaseMerge } from '../../lib/records/knowledge-public-store.ts'
-import { contractSettings, mergeContracts, onlyContracts } from '../../lib/pr/contract-merge.ts'
-import { updateBranch } from '../../lib/github/gh.ts'
-import { github } from '../../lib/github/port.ts'
-import { recordHookUpdateLimit } from '../../lib/queue/hook-update-limit.ts'
-import { conflicts, git as gitIn } from '../../lib/git.ts'
-import { TURN_PHASES } from '../../lib/queue/queue-turn.ts'
-import { waitChecks } from './checks.ts'
-import type { StepContext } from './model.ts'
-import { Conflict, Deferred, HOOK_UPDATE_LIMIT, NotReady, REJUDGE_LIMIT } from './model.ts'
-import type { StepState } from './model.ts'
-import { docsOnly, fetchPrRefs, needsUpdate, overlapFiles, prFiles } from './overlap.ts'
-import { field, turn } from './pr.ts'
-import { chomp, git, isDigits, log, nap, out, refuseWhenStopping, stop } from './runtime.ts'
+import { isPublicBranch } from "../../core/knowledge-public.ts"
+import { loadConfig } from "../../lib/config.ts"
+import { requestBaseMerge } from "../../lib/records/knowledge-public-store.ts"
+import { contractSettings, mergeContracts, onlyContracts } from "../../lib/pr/contract-merge.ts"
+import { updateBranch } from "../../lib/github/gh.ts"
+import { github } from "../../lib/github/port.ts"
+import { recordHookUpdateLimit } from "../../lib/queue/hook-update-limit.ts"
+import { conflicts, git as gitIn } from "../../lib/git.ts"
+import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
+import { waitChecks } from "./checks.ts"
+import type { StepContext } from "./model.ts"
+import { Conflict, Deferred, HOOK_UPDATE_LIMIT, NotReady, REJUDGE_LIMIT } from "./model.ts"
+import type { StepState } from "./model.ts"
+import { docsOnly, fetchPrRefs, needsUpdate, overlapFiles, prFiles } from "./overlap.ts"
+import { field, turn } from "./pr.ts"
+import { chomp, git, isDigits, log, nap, out, refuseWhenStopping, stop } from "./runtime.ts"
 
 // base 가 HEAD 보다 앞선 커밋 수(compare 의 behind_by). 조회하지 못하면 빈 글이라 호출부가 비교 실패로 멈춘다
 function behindBy(state: StepState): string {
   const p = state.p
   const compared = github().repos.behindBy({ host: p.apiHost, slug: `${p.owner}/${p.repo}` }, p.base, p.ph)
-  return compared.ok ? chomp(compared.value) : ''
+  return compared.ok ? chomp(compared.value) : ""
 }
 
 // 원격 base 의 지금 SHA. 조회하지 못하면 base 가 움직인 것으로 읽지 않고 멈춘다
 export function remoteBase(stepContext: StepContext, state: StepState): string {
   const p = state.p
-  const done = git('ls-remote', 'origin', `refs/heads/${p.base}`)
-  const sha = done.code === 0 ? done.stdout.split('\t')[0].trim() : ''
+  const done = git("ls-remote", "origin", `refs/heads/${p.base}`)
+  const sha = done.code === 0 ? done.stdout.split("\t")[0].trim() : ""
   if (!sha) stop(`${p.n} base 조회 실패`)
   return sha
 }
@@ -47,7 +47,7 @@ export function contractMerged(stepContext: StepContext, state: StepState): bool
     log(`${p.n} CONTRACT-MERGE-FAIL PR HEAD 나 base 를 받지 못했다`)
     return false
   }
-  const baseSha = gitIn(state.repoDir, ['rev-parse', '--verify', '-q', `refs/remotes/origin/${p.base}`]).stdout.trim()
+  const baseSha = gitIn(state.repoDir, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${p.base}`]).stdout.trim()
   const judged = baseSha ? conflicts(state.repoDir, baseSha, p.ph) : null
   if (!judged || !judged.ok) {
     log(`${p.n} CONTRACT-MERGE-FAIL base 와 합쳐 보지 못했다`)
@@ -55,12 +55,12 @@ export function contractMerged(stepContext: StepContext, state: StepState): bool
   }
   if (!judged.conflict || !onlyContracts(judged.files, settings)) return false
   const merged = mergeContracts(state.repoDir, { number: Number(p.n), branch: p.branch, head: p.ph, base: p.base, baseSha }, settings)
-  if (merged.kind === 'pushed') {
-    log(`${p.n} CONTRACT-MERGED ${merged.head.slice(0, 8)} 계약 머리만 충돌해 로컬에서 합쳐 push 했다: ${judged.files.join(', ')}`)
+  if (merged.kind === "pushed") {
+    log(`${p.n} CONTRACT-MERGED ${merged.head.slice(0, 8)} 계약 머리만 충돌해 로컬에서 합쳐 push 했다: ${judged.files.join(", ")}`)
     if (merged.output) log(merged.output)
     return true
   }
-  log(`${p.n} CONTRACT-MERGE-FAIL ${merged.kind === 'failed' ? merged.reason : merged.kind === 'other' ? `다른 파일도 충돌한다: ${merged.files.join(', ')}` : 'git 이 충돌 없이 합쳤다'}`)
+  log(`${p.n} CONTRACT-MERGE-FAIL ${merged.kind === "failed" ? merged.reason : merged.kind === "other" ? `다른 파일도 충돌한다: ${merged.files.join(", ")}` : "git 이 충돌 없이 합쳤다"}`)
   return false
 }
 
@@ -82,39 +82,39 @@ export async function bringUpToDate(stepContext: StepContext, state: StepState):
       const ov = overlapFiles(stepContext, state)
       if (ov === null) stop(`${n} 문서 PR 의 겹침 판정 실패`)
       if (ov.length > 0 && docsOnly(stepContext, state)) {
-        if (state.mode === 'quick') throw new NotReady('문서 PR 의 갱신이 필요하다')
-        const ms = await field(stepContext, state, n, 'mergeStateStatus', '.mergeStateStatus')
-        if (ms !== 'CLEAN') stop(`${n} 문서 PR 을 갱신하려면 GitHub CLEAN 이 필요하다(현재 ${ms})`)
+        if (state.mode === "quick") throw new NotReady("문서 PR 의 갱신이 필요하다")
+        const ms = await field(stepContext, state, n, "mergeStateStatus", ".mergeStateStatus")
+        if (ms !== "CLEAN") stop(`${n} 문서 PR 을 갱신하려면 GitHub CLEAN 이 필요하다(현재 ${ms})`)
         updateDocs = true
       }
     }
     if (!(o.upToDate || updateDocs)) return
     // 비교보다 먼저 읽는다. 그 사이 base 가 움직였으면 나중에 다른 값으로 보여 다시 판정한다
-    const baseAtCompare = o.upToDateWhen === 'overlap' ? remoteBase(stepContext, state) : null
+    const baseAtCompare = o.upToDateWhen === "overlap" ? remoteBase(stepContext, state) : null
     const behind = behindBy(state)
     if (!isDigits(behind)) stop(`${n} base 와 비교 실패`)
-    if (behind === '0') {
+    if (behind === "0") {
       // 최신이라 판정은 거치지 않는다. 이 뒤(스레드 조회, mergeable 재시도, 머지 전 명령)에 base 가
       // 움직이면 readyToMerge 가 다시 판정하도록 지금 base 를 적어 둔다
-      if (o.upToDateWhen === 'overlap') p.judgedBase = baseAtCompare
+      if (o.upToDateWhen === "overlap") p.judgedBase = baseAtCompare
       return
     }
     // 문서 PR 갱신(updateDocs)은 겹침을 이미 확인한 뒤의 결정이라 판정을 거치지 않는다
-    if (o.upToDateWhen === 'overlap' && !updateDocs) {
+    if (o.upToDateWhen === "overlap" && !updateDocs) {
       // 갱신하고 CI 를 기다리는 사이 base 가 또 움직였을 수 있어, 이 자리에 올 때마다 새로 판정한다
       p.judgments += 1
       if (p.judgments > REJUDGE_LIMIT + 1) stop(`${n} 다시 판정을 ${REJUDGE_LIMIT}번 했는데도 base(${p.base}) 가 계속 움직인다`)
       if (!needsUpdate(stepContext, state)) return
     }
-    if (state.mode === 'quick') throw new NotReady('base 최신화가 필요하다')
+    if (state.mode === "quick") throw new NotReady("base 최신화가 필요하다")
     rounds += 1
-    if (rounds > (o.upToDateWhen === 'overlap' ? REJUDGE_LIMIT + 1 : 3)) {
+    if (rounds > (o.upToDateWhen === "overlap" ? REJUDGE_LIMIT + 1 : 3)) {
       stop(`${n} base 를 ${rounds - 1}번 merge 해도 최신이 아니다. base 가 계속 움직인다`)
     }
     log(`${n} base(${p.base}) 보다 ${behind} 커밋 뒤처졌다. update-branch 후 체크를 다시 기다린다`)
     await mergeBaseOnce(stepContext, state)
     // 체크를 기다리는 동안 뒤 PR 을 먼저 머지할 수 있게 대기를 미룬다(머리 주석의 「앞지르기」). 바꾼 파일을 읽지 못하면 미루지 않는다
-    if (state.mode === 'defer') {
+    if (state.mode === "defer") {
       const files = prFiles(stepContext, state)
       if (files !== null) throw new Deferred(n, files)
     }
@@ -130,10 +130,10 @@ export async function mergeBaseOnce(stepContext: StepContext, state: StepState):
   // 공개 지식 PR 은 GitHub 의 update-branch 로 합치지 않는다. 게시 모듈이 합친 결과를 검사하고, 내용이 바뀌면 새 승인을 받아 같은 PR 에 올린다
   if (isPublicBranch(p.branch)) {
     const asked = requestBaseMerge(state.repoDir, p.branch)
-    stop(asked === 'unknown' ? `${n} 공개 지식 브랜치의 게시 기록이 없어 기준 브랜치를 합치지 않는다` : `${n} 공개 지식 PR 은 게시 모듈이 기준 브랜치를 합친 뒤 다시 머지한다`)
+    stop(asked === "unknown" ? `${n} 공개 지식 브랜치의 게시 기록이 없어 기준 브랜치를 합치지 않는다` : `${n} 공개 지식 PR 은 게시 모듈이 기준 브랜치를 합친 뒤 다시 머지한다`)
   }
   if (!contractMerged(stepContext, state)) {
-    const updated = updateBranch(`${p.owner}/${p.repo}`, { number: Number(n), isDraft: false }, 'merge-turn', {
+    const updated = updateBranch(`${p.owner}/${p.repo}`, { number: Number(n), isDraft: false }, "merge-turn", {
       host: p.apiHost,
       expectedHead: p.ph,
     })
@@ -143,10 +143,10 @@ export async function mergeBaseOnce(stepContext: StepContext, state: StepState):
     }
   }
   // update-branch 는 비동기라 PR HEAD 가 바뀔 때까지 기다린다. 계약 합치기의 push 도 GitHub 에 보이기까지 같은 방법으로 기다린다
-  let next = ''
+  let next = ""
   for (let i = 0; i < 12; i++) {
     await nap(stepContext, 5)
-    next = await field(stepContext, state, n, 'headRefOid', '.headRefOid')
+    next = await field(stepContext, state, n, "headRefOid", ".headRefOid")
     if (next && next !== p.ph) break
   }
   if (!next || next === p.ph) stop(`${n} update-branch 뒤 HEAD 가 바뀌지 않았다`)
@@ -163,7 +163,7 @@ export async function mergeBaseOnce(stepContext: StepContext, state: StepState):
 export async function mergeForHook(stepContext: StepContext, state: StepState, reason: string): Promise<void> {
   const p = state.p
   const n = p.n
-  if (state.mode === 'quick') throw new NotReady('훅이 base 합치기를 요청했다')
+  if (state.mode === "quick") throw new NotReady("훅이 base 합치기를 요청했다")
   const count = state.hookUpdates.get(n) ?? 0
   if (count >= HOOK_UPDATE_LIMIT) {
     try {
@@ -177,7 +177,7 @@ export async function mergeForHook(stepContext: StepContext, state: StepState, r
   }
   const behind = behindBy(state)
   if (!isDigits(behind)) stop(`${n} base 와 비교 실패`)
-  if (behind === '0') stop(`${n} 합치기 요청을 받았지만 base(${p.base}) 보다 뒤처지지 않았다: ${reason}`)
+  if (behind === "0") stop(`${n} 합치기 요청을 받았지만 base(${p.base}) 보다 뒤처지지 않았다: ${reason}`)
   state.hookUpdates.set(n, count + 1)
   log(`${n} before-merge 가 base 합치기를 요청했다(${count + 1}/${HOOK_UPDATE_LIMIT}). base(${p.base}) 보다 ${behind} 커밋 뒤처졌다. update-branch 후 체크를 다시 기다린다`)
   await mergeBaseOnce(stepContext, state)

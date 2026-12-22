@@ -15,16 +15,16 @@
 //     부모의 생존 타이머가 alive_at 을 쓴다.
 //     시작 확인 시간 초과는 action stalled 와 CONFLICT-STALLED 로 worker 의 Run 에 Orca 메시지로 쓰고 자동 재전송하지 않는다.
 
-import { concludeConflict, findConflicts, loadNotified, notifiedFile, notifiedKey, resolveConflict } from '../../lib/pr/conflicts.ts'
-import type { Found, OpenPr, WorkerFound } from '../../lib/pr/conflicts.ts'
-import { apiTarget, isOwnPr, ownAuthors } from '../../lib/github/gh.ts'
-import { defaultBase } from '../../lib/git.ts'
-import { sendNotice } from '../../lib/coordinator/run-notice.ts'
-import { worktreePaths } from '../../lib/worker/workers.ts'
-import type { StepContext, StepResult, StepState } from './context.ts'
-import { reporter } from './errors.ts'
-import { log, oneLine, ownerOf, primaryRun } from './shared.ts'
-import type { Lookup } from './shared.ts'
+import { concludeConflict, findConflicts, loadNotified, notifiedFile, notifiedKey, resolveConflict } from "../../lib/pr/conflicts.ts"
+import type { Found, OpenPr, WorkerFound } from "../../lib/pr/conflicts.ts"
+import { apiTarget, isOwnPr, ownAuthors } from "../../lib/github/gh.ts"
+import { defaultBase } from "../../lib/git.ts"
+import { sendNotice } from "../../lib/coordinator/run-notice.ts"
+import { worktreePaths } from "../../lib/worker/workers.ts"
+import type { StepContext, StepResult, StepState } from "./context.ts"
+import { reporter } from "./errors.ts"
+import { log, oneLine, ownerOf, primaryRun } from "./shared.ts"
+import type { Lookup } from "./shared.ts"
 
 // 충돌 처리(머리 주석의 「충돌 처리」). 결과는 errors.conflicts 에 둘 이유다
 async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, found: Found): Promise<string | null> {
@@ -39,7 +39,7 @@ async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, f
       if (!own) return `내 PR 의 작성자를 정하지 못했다(${host} 의 gh api user 실패). config.json 의 pipeline.authors 로 준다`
       authors.set(host, own)
     }
-    if (isOwnPr({ author: { login: item.pr.author?.login ?? '' } }, authors.get(host) ?? [])) mine.push(item)
+    if (isOwnPr({ author: { login: item.pr.author?.login ?? "" } }, authors.get(host) ?? [])) mine.push(item)
   }
   const statePath = notifiedFile(ctx.repo)
   const state = loadNotified(statePath)
@@ -48,14 +48,14 @@ async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, f
   for (const { pr, files } of mine) {
     if (ctx.skipPeerPr(pr.number, pr.headRefName)) continue
     if (Object.hasOwn(state, notifiedKey(pr.number, pr.headRefOid, files))) continue
-    log(`#${pr.number} CONFLICTING ${pr.headRefName}: ${files.join(' ')}`)
+    log(`#${pr.number} CONFLICTING ${pr.headRefName}: ${files.join(" ")}`)
     lookup.paths ??= worktreePaths(ctx.repo)
     const path = lookup.paths.get(pr.headRefName)
     let target: WorkerFound
     // 그 worker 를 띄운 Run. 모르면 주 Run 이다(ADR-012 가 들였고 지금 Run 규칙은 ADR-035)
     let run = primary
     if (!path) {
-      target = { orphan: '워크트리 없음. 새 worker 는 띄우지 않는다' }
+      target = { orphan: "워크트리 없음. 새 worker 는 띄우지 않는다" }
     } else {
       const owner = ownerOf(path, lookup)
       if (!owner.ok) {
@@ -64,19 +64,19 @@ async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, f
         continue
       }
       if (owner.found) run = owner.found.run ?? primary
-      target = owner.found ? { path, row: owner.found.row } : { orphan: '그 워크트리의 dispatch 없음. 새 worker 는 띄우지 않는다' }
+      target = owner.found ? { path, row: owner.found.row } : { orphan: "그 워크트리의 dispatch 없음. 새 worker 는 띄우지 않는다" }
     }
     const fireCtx = { repo: ctx.repo, base, run }
     const outcome = await resolveConflict({ repo: ctx.repo, base, baseSha, pr, files, found: target, run, dryRun: false, out: log })
-    if (outcome.kind === 'usage') {
-      errors.add('send-to-worker 사용법 오류')
+    if (outcome.kind === "usage") {
+      errors.add("send-to-worker 사용법 오류")
       break
     }
-    if (outcome.kind !== 'record') continue
-    if (outcome.action === 'orphan' || outcome.action === 'stalled') {
+    if (outcome.kind !== "record") continue
+    if (outcome.action === "orphan" || outcome.action === "stalled") {
       try {
-        if (outcome.action === 'stalled') sendNotice('CONFLICT-STALLED', pr.number, outcome.reason ?? '', run)
-        else sendNotice('CONFLICT-ORPHAN', pr.number, outcome.reason ?? '', run)
+        if (outcome.action === "stalled") sendNotice("CONFLICT-STALLED", pr.number, outcome.reason ?? "", run)
+        else sendNotice("CONFLICT-ORPHAN", pr.number, outcome.reason ?? "", run)
       } catch (e) {
         log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
         continue
@@ -84,7 +84,7 @@ async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, f
     }
     await concludeConflict(statePath, ctx.repo, fireCtx, pr, files, baseSha, outcome)
   }
-  return errors.size > 0 ? [...errors].join('; ') : null
+  return errors.size > 0 ? [...errors].join("; ") : null
 }
 
 export async function settleConflicts(ctx: StepContext, state: StepState): Promise<StepResult> {
@@ -93,18 +93,18 @@ export async function settleConflicts(ctx: StepContext, state: StepState): Promi
   if (!prs.ok) return {}
   const { report, errors } = reporter(ctx)
   // 9. 충돌 처리. 내 열린 PR 이 없으면 git fetch 없이 끝낸다. 열린 PR 을 읽지 못한 틱은 건너뛰고 errors.conflicts 를 그대로 둔다
-  const conflictBase = defaultBase(ctx.repo) ?? 'main'
+  const conflictBase = defaultBase(ctx.repo) ?? "main"
   let found: Found | null = null
   try {
     if (prs.mine.length > 0) {
       const got = findConflicts(ctx.repo, conflictBase)
       if (got.ok) found = got
-      report('conflicts', got.ok ? await handleConflicts(ctx, lookup, conflictBase, got) : oneLine(got.error))
+      report("conflicts", got.ok ? await handleConflicts(ctx, lookup, conflictBase, got) : oneLine(got.error))
     } else {
-      report('conflicts', null)
+      report("conflicts", null)
     }
   } catch (e) {
-    report('conflicts', oneLine(e))
+    report("conflicts", oneLine(e))
   }
   return { errors, conflictBase, found }
 }

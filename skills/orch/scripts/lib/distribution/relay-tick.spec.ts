@@ -1,168 +1,168 @@
 // 상주 루프의 질문 전달 틱(lib/distribution/distribute.ts 의 relaySyncTick)이 받음 없는 질문과 답을 다시 보내고, 그 뒤 한 번 알리며,
 // 주소 변경과 GitHub 에 닿지 않는 틱에도 질문 전달을 이어 가는지 본다. 시계는 틱의 지금 시각 인자로 바꾼다.
 // 스펙: docs/features/instance-distribution/spec.md 의 REQ20(다시 보내기), REQ23(무응답 표시), REQ24(루프에서 도는 자리).
-import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
-import { byEnvironment, notifyAddress, ok, syncA, syncB } from '../../../tests/helpers/handoff-world.ts'
-import { ask, board, DECISION, idOf, relay, relays, relayTick, relayWorld, subjects, workerState } from '../../../tests/helpers/relay-world.ts'
+import assert from "node:assert/strict"
+import { describe, test } from "node:test"
+import { byEnvironment, notifyAddress, ok, syncA, syncB } from "../../../tests/helpers/handoff-world.ts"
+import { ask, board, DECISION, idOf, relay, relays, relayTick, relayWorld, subjects, workerState } from "../../../tests/helpers/relay-world.ts"
 
 // 주 Run 에 알린 줄(notices)과 loop.log 에만 남는 줄(RELAY-RESENT 같은)을 함께 본다. 알림 줄은 log 에도 있다
 const kinds = (tick: { log: string[] }) => tick.log
 const told = (tick: { notices: Array<{ kind: string; text: string }> }) => tick.notices.map((n) => `${n.kind} ${n.text}`)
 
-describe('질문 전달의 다시 보내기', () => {
-  test('받음 없이 30분이면 질문을 다시 보내고, 다시 30분이면 보드 단계를 무응답으로 바꿔 한 번 알린다', async () => {
+describe("질문 전달의 다시 보내기", () => {
+  test("받음 없이 30분이면 질문을 다시 보내고, 다시 30분이면 보드 단계를 무응답으로 바꿔 한 번 알린다", async () => {
     const w = await relayWorld()
-    ok(await board(w.b, 'step-add', 'issue-7', '구현'))
+    ok(await board(w.b, "step-add", "issue-7", "구현"))
     const id = idOf((await ask(w)).stdout)
     assert.deepEqual(
-      kinds(await relayTick(w.b, 'run_b', 29)).filter((k) => k.startsWith('RELAY-')),
+      kinds(await relayTick(w.b, "run_b", 29)).filter((k) => k.startsWith("RELAY-")),
       [],
     )
-    assert.ok(kinds(await relayTick(w.b, 'run_b', 31)).includes(`RELAY-RESENT ${id} 질문`))
-    assert.equal(subjects(w, '[orch 질문] ').length, 2)
-    const unreachable = kinds(await relayTick(w.b, 'run_b', 62))
+    assert.ok(kinds(await relayTick(w.b, "run_b", 31)).includes(`RELAY-RESENT ${id} 질문`))
+    assert.equal(subjects(w, "[orch 질문] ").length, 2)
+    const unreachable = kinds(await relayTick(w.b, "run_b", 62))
     assert.ok(
       unreachable.some((k) => k.startsWith(`RELAY-UNREACHABLE ${id} issue-7 `)),
-      unreachable.join('\n'),
+      unreachable.join("\n"),
     )
-    assert.match((JSON.parse((await board(w.b, 'steps', 'issue-7')).stdout) as Array<{ text: string }>)[0].text, /\[wait: 맥이 응답하지 않아 답을 기다린다\]/)
+    assert.match((JSON.parse((await board(w.b, "steps", "issue-7")).stdout) as Array<{ text: string }>)[0].text, /\[wait: 맥이 응답하지 않아 답을 기다린다\]/)
     assert.deepEqual(
-      kinds(await relayTick(w.b, 'run_b', 120)).filter((k) => k.startsWith('RELAY-UNREACHABLE')),
+      kinds(await relayTick(w.b, "run_b", 120)).filter((k) => k.startsWith("RELAY-UNREACHABLE")),
       [],
-      '한 번만 알린다',
+      "한 번만 알린다",
     )
     // 늦게라도 맥이 받으면 기다림 표시를 질문 대기로 되돌린다
     ok(await syncA(w))
     ok(await syncB(w))
-    assert.match((JSON.parse((await board(w.b, 'steps', 'issue-7')).stdout) as Array<{ text: string }>)[0].text, /\[wait: 맥에 질문을 전하고 답을 기다린다\]/)
+    assert.match((JSON.parse((await board(w.b, "steps", "issue-7")).stdout) as Array<{ text: string }>)[0].text, /\[wait: 맥에 질문을 전하고 답을 기다린다\]/)
     assert.equal(relays(w.b)[0].unreachableAt, undefined)
   })
 
-  test('맥이 보낸 답에 받음이 없으면 30분 뒤 다시 보내고, 그 뒤 RELAY-UNACKED 로 한 번 알린다', async () => {
+  test("맥이 보낸 답에 받음이 없으면 30분 뒤 다시 보내고, 그 뒤 RELAY-UNACKED 로 한 번 알린다", async () => {
     const w = await relayWorld()
     const id = idOf((await ask(w)).stdout)
     ok(await syncA(w))
-    ok(await relay(w.a, 'answer', id, '--answer', '1시간'))
-    assert.ok(kinds(await relayTick(w.a, 'run_a', 31)).includes(`RELAY-RESENT ${id} 답`))
-    assert.equal(subjects(w, '[orch 답] ').length, 2)
-    assert.ok(kinds(await relayTick(w.a, 'run_a', 62)).includes(`RELAY-UNACKED ${id} 답`))
+    ok(await relay(w.a, "answer", id, "--answer", "1시간"))
+    assert.ok(kinds(await relayTick(w.a, "run_a", 31)).includes(`RELAY-RESENT ${id} 답`))
+    assert.equal(subjects(w, "[orch 답] ").length, 2)
+    assert.ok(kinds(await relayTick(w.a, "run_a", 62)).includes(`RELAY-UNACKED ${id} 답`))
   })
 
-  test('원격 세션이 닫은 질문의 닫힘 알림에 받음이 없으면 30분 뒤 다시 보내고 그 뒤 한 번 알린다', async () => {
+  test("원격 세션이 닫은 질문의 닫힘 알림에 받음이 없으면 30분 뒤 다시 보내고 그 뒤 한 번 알린다", async () => {
     const w = await relayWorld()
     const id = idOf((await ask(w)).stdout)
-    ok(await relay(w.b, 'close', id, '--answer', '1일'))
-    assert.ok(kinds(await relayTick(w.b, 'run_b', 31)).includes(`RELAY-RESENT ${id} 닫힘 알림`))
-    assert.equal(subjects(w, '[orch 질문 닫힘] ').length, 2)
-    assert.ok(told(await relayTick(w.b, 'run_b', 62)).includes(`RELAY-UNACKED ${id} 닫힘 알림`))
+    ok(await relay(w.b, "close", id, "--answer", "1일"))
+    assert.ok(kinds(await relayTick(w.b, "run_b", 31)).includes(`RELAY-RESENT ${id} 닫힘 알림`))
+    assert.equal(subjects(w, "[orch 질문 닫힘] ").length, 2)
+    assert.ok(told(await relayTick(w.b, "run_b", 62)).includes(`RELAY-UNACKED ${id} 닫힘 알림`))
   })
 
-  test('질문 둘이 엇갈린 순서로 닫혀도 마지막 질문이 닫힐 때 보드 단계를 원래 표시로 되돌린다', async () => {
+  test("질문 둘이 엇갈린 순서로 닫혀도 마지막 질문이 닫힐 때 보드 단계를 원래 표시로 되돌린다", async () => {
     const w = await relayWorld()
-    ok(await board(w.b, 'step-add', 'issue-7', '구현'))
+    ok(await board(w.b, "step-add", "issue-7", "구현"))
     const first = idOf((await ask(w)).stdout)
-    const second = idOf((await ask(w, DECISION.replace('캐시 만료 시간', '캐시 크기'))).stdout)
-    ok(await relay(w.b, 'close', first, '--answer', '1일'))
-    assert.match((JSON.parse((await board(w.b, 'steps', 'issue-7')).stdout) as Array<{ text: string }>)[0].text, /\[wait: 맥에 질문을 전하고 답을 기다린다\]/, '열린 질문이 남아 기다린다')
-    ok(await relay(w.b, 'close', second, '--answer', '작게'))
-    assert.doesNotMatch((JSON.parse((await board(w.b, 'steps', 'issue-7')).stdout) as Array<{ text: string }>)[0].text, /wait:/)
+    const second = idOf((await ask(w, DECISION.replace("캐시 만료 시간", "캐시 크기"))).stdout)
+    ok(await relay(w.b, "close", first, "--answer", "1일"))
+    assert.match((JSON.parse((await board(w.b, "steps", "issue-7")).stdout) as Array<{ text: string }>)[0].text, /\[wait: 맥에 질문을 전하고 답을 기다린다\]/, "열린 질문이 남아 기다린다")
+    ok(await relay(w.b, "close", second, "--answer", "작게"))
+    assert.doesNotMatch((JSON.parse((await board(w.b, "steps", "issue-7")).stdout) as Array<{ text: string }>)[0].text, /wait:/)
   })
 
-  test('보내지 못한 질문은 다음 틱에 바로 다시 보낸다', async () => {
+  test("보내지 못한 질문은 다음 틱에 바로 다시 보낸다", async () => {
     const w = await relayWorld()
     const failed = await relay(
-      { ...w.b, env: { ...w.b.env, FAKE_ORCA_FAIL: '1' } },
-      'ask',
-      'issue-7',
-      '--kind',
-      'confirm',
-      '--question',
-      '스펙을 확인해 달라: https://github.com/jon890/fos-skills/blob/feat/x/docs/spec.md',
+      { ...w.b, env: { ...w.b.env, FAKE_ORCA_FAIL: "1" } },
+      "ask",
+      "issue-7",
+      "--kind",
+      "confirm",
+      "--question",
+      "스펙을 확인해 달라: https://github.com/jon890/fos-skills/blob/feat/x/docs/spec.md",
     )
     ok(failed)
     const id = /^RELAY-WAIT (\S+) 질문을 보내지 못했다/m.exec(failed.stdout)?.[1]
     assert.ok(id, failed.stdout)
     assert.equal(relays(w.b)[0].resendDue, true)
-    assert.ok(kinds(await relayTick(w.b, 'run_b', 1)).includes(`RELAY-RESENT ${id} 질문`))
-    assert.equal(subjects(w, '[orch 질문] ').length, 1)
+    assert.ok(kinds(await relayTick(w.b, "run_b", 1)).includes(`RELAY-RESENT ${id} 질문`))
+    assert.equal(subjects(w, "[orch 질문] ").length, 1)
     assert.equal(relays(w.b)[0].resendDue, undefined)
   })
 
-  test('바로 다시 보내기도 실패하면 틱마다 되풀이하지 않고 30분 다시 보내기와 무응답 알림 규칙으로 넘어간다', async () => {
+  test("바로 다시 보내기도 실패하면 틱마다 되풀이하지 않고 30분 다시 보내기와 무응답 알림 규칙으로 넘어간다", async () => {
     const w = await relayWorld()
-    const fail = { FAKE_ORCA_FAIL: '1' }
-    const failed = await relay({ ...w.b, env: { ...w.b.env, ...fail } }, 'ask', 'issue-7', '--question', DECISION)
+    const fail = { FAKE_ORCA_FAIL: "1" }
+    const failed = await relay({ ...w.b, env: { ...w.b.env, ...fail } }, "ask", "issue-7", "--question", DECISION)
     const id = /^RELAY-WAIT (\S+) /m.exec(failed.stdout)![1]
-    assert.equal(told(await relayTick(w.b, 'run_b', 1, { env: fail })).filter((k) => k.startsWith(`RELAY-WAIT ${id} `)).length, 1)
+    assert.equal(told(await relayTick(w.b, "run_b", 1, { env: fail })).filter((k) => k.startsWith(`RELAY-WAIT ${id} `)).length, 1)
     assert.equal(relays(w.b)[0].resendDue, undefined)
     assert.deepEqual(
-      told(await relayTick(w.b, 'run_b', 2, { env: fail })).filter((k) => k.startsWith('RELAY-')),
+      told(await relayTick(w.b, "run_b", 2, { env: fail })).filter((k) => k.startsWith("RELAY-")),
       [],
-      '다음 틱은 조용하다',
+      "다음 틱은 조용하다",
     )
-    assert.equal(told(await relayTick(w.b, 'run_b', 32, { env: fail })).filter((k) => k.startsWith(`RELAY-WAIT ${id} `)).length, 1, '30분 뒤 한 번 다시 보낸다')
-    assert.ok(told(await relayTick(w.b, 'run_b', 63, { env: fail })).some((k) => k.startsWith(`RELAY-UNREACHABLE ${id} `)))
+    assert.equal(told(await relayTick(w.b, "run_b", 32, { env: fail })).filter((k) => k.startsWith(`RELAY-WAIT ${id} `)).length, 1, "30분 뒤 한 번 다시 보낸다")
+    assert.ok(told(await relayTick(w.b, "run_b", 63, { env: fail })).some((k) => k.startsWith(`RELAY-UNREACHABLE ${id} `)))
   })
 
-  test('맥의 주소가 바뀌면 받음을 받지 못한 질문을 새 주소로 바로 다시 보낸다', async () => {
+  test("맥의 주소가 바뀌면 받음을 받지 못한 질문을 새 주소로 바로 다시 보낸다", async () => {
     const w = await relayWorld()
     byEnvironment(w)
     const id = idOf((await ask(w)).stdout)
-    ok(await notifyAddress(w.a, 'term_a_new', { FAKE_ORCA_SELF: 'term_a_new' }))
+    ok(await notifyAddress(w.a, "term_a_new", { FAKE_ORCA_SELF: "term_a_new" }))
     ok(await syncB(w))
     assert.equal(relays(w.b)[0].resendDue, true)
-    assert.ok(kinds(await relayTick(w.b, 'run_b', 1)).includes(`RELAY-RESENT ${id} 질문`))
-    assert.equal(subjects(w, '[orch 질문] ').at(-1)!.target, 'term_a_new')
+    assert.ok(kinds(await relayTick(w.b, "run_b", 1)).includes(`RELAY-RESENT ${id} 질문`))
+    assert.equal(subjects(w, "[orch 질문] ").at(-1)!.target, "term_a_new")
   })
 })
 
-describe('루프에서 도는 자리', () => {
-  test('GitHub 에 닿지 않는 틱에도 질문 전달 메시지는 처리하고 인계 메시지는 미룬다', async () => {
+describe("루프에서 도는 자리", () => {
+  test("GitHub 에 닿지 않는 틱에도 질문 전달 메시지는 처리하고 인계 메시지는 미룬다", async () => {
     const w = await relayWorld()
     const id = idOf((await ask(w)).stdout)
-    const tick = await relayTick(w.a, 'run_a', 1, { offline: true })
+    const tick = await relayTick(w.a, "run_a", 1, { offline: true })
     assert.ok(
       told(tick).some((k) => k.startsWith(`RELAY-QUESTION ${id} mac-b `)),
-      kinds(tick).join('\n'),
+      kinds(tick).join("\n"),
     )
-    assert.ok(tick.log.includes('HANDOFF-SYNC 1'))
+    assert.ok(tick.log.includes("HANDOFF-SYNC 1"))
   })
 
-  test('분배를 켜지 않은 저장소도 질문 기록이 있으면 돌고, 주 Run 이 바뀌면 답하지 않은 질문을 다시 알린다', async () => {
+  test("분배를 켜지 않은 저장소도 질문 기록이 있으면 돌고, 주 Run 이 바뀌면 답하지 않은 질문을 다시 알린다", async () => {
     const w = await relayWorld()
     const id = idOf((await ask(w)).stdout)
-    const first = told(await relayTick(w.a, 'run_a', 1))
-    assert.equal(first.filter((k) => k.startsWith(`RELAY-QUESTION ${id} `)).length, 1, '받으며 한 번만 알린다')
+    const first = told(await relayTick(w.a, "run_a", 1))
+    assert.equal(first.filter((k) => k.startsWith(`RELAY-QUESTION ${id} `)).length, 1, "받으며 한 번만 알린다")
     assert.deepEqual(
-      told(await relayTick(w.a, 'run_a', 2)).filter((k) => k.startsWith('RELAY-QUESTION')),
+      told(await relayTick(w.a, "run_a", 2)).filter((k) => k.startsWith("RELAY-QUESTION")),
       [],
-      '같은 Run 에는 다시 알리지 않는다',
+      "같은 Run 에는 다시 알리지 않는다",
     )
-    const moved = told(await relayTick(w.a, 'run_a2', 3))
+    const moved = told(await relayTick(w.a, "run_a2", 3))
     assert.equal(moved.filter((k) => k.startsWith(`RELAY-QUESTION ${id} `)).length, 1)
-    assert.equal(relays(w.a)[0].run, 'run_a2', '카드를 지금 주 Run 으로 옮긴다')
+    assert.equal(relays(w.a)[0].run, "run_a2", "카드를 지금 주 Run 으로 옮긴다")
   })
 
-  test('worker 에게 전하지 못한 답은 주 Run 이 바뀌면 RELAY-ANSWER 로 다시 알린다', async () => {
+  test("worker 에게 전하지 못한 답은 주 Run 이 바뀌면 RELAY-ANSWER 로 다시 알린다", async () => {
     const w = await relayWorld()
     const id = idOf((await ask(w)).stdout)
     ok(await syncA(w))
-    ok(await relay(w.a, 'answer', id, '--answer', '1시간'))
+    ok(await relay(w.a, "answer", id, "--answer", "1시간"))
     // worker 가 끝났고 질문에도 답을 달 수 없다
     workerState(w, { ended: true, answerable: false })
-    const first = await relayTick(w.b, 'run_b', 1)
+    const first = await relayTick(w.b, "run_b", 1)
     assert.equal(told(first).filter((k) => k.startsWith(`RELAY-ANSWER ${id} `)).length, 1)
     assert.deepEqual(
-      told(await relayTick(w.b, 'run_b', 2)).filter((k) => k.startsWith('RELAY-ANSWER')),
+      told(await relayTick(w.b, "run_b", 2)).filter((k) => k.startsWith("RELAY-ANSWER")),
       [],
     )
-    assert.equal(told(await relayTick(w.b, 'run_b2', 3)).filter((k) => k.startsWith(`RELAY-ANSWER ${id} issue-7`)).length, 1)
+    assert.equal(told(await relayTick(w.b, "run_b2", 3)).filter((k) => k.startsWith(`RELAY-ANSWER ${id} issue-7`)).length, 1)
   })
 
-  test('질문 기록도 인계도 없는 저장소는 받은편지함을 읽지 않는다', async () => {
+  test("질문 기록도 인계도 없는 저장소는 받은편지함을 읽지 않는다", async () => {
     const w = await relayWorld()
-    const tick = await relayTick({ ...w.a, repo: w.root }, 'run_a', 1)
+    const tick = await relayTick({ ...w.a, repo: w.root }, "run_a", 1)
     assert.deepEqual(tick, { notices: [], log: [] })
   })
 })

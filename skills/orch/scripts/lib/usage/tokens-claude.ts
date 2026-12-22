@@ -2,14 +2,14 @@
 // <홈>/projects/<워크트리 이름>/<세션>/subagents/agent-*.jsonl 에서 기간 안의 assistant 응답 usage 를 더한다(smart-routing 스펙 DECISION40).
 // 홈은 CLAUDE_CONFIG_DIR, ~/.claude, Orca 프로필의 home 이다. 프로필의 projects 가 ~/.claude/projects 를 가리키는 링크라 같은 파일이
 // 여러 경로로 보인다. 파일은 실제 경로로 한 번만 읽고, 응답은 message.id 로 한 번만 센다(스트리밍으로 같은 id 가 여러 줄 남는다).
-import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { profilesRoot } from '../accounts/claude-profile.ts'
-import { readSessionFile, type SessionFileReader } from './session-files.ts'
-import type { TokenReader, Tokens, Window } from '../../core/token-reader.ts'
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { homedir } from "node:os"
+import { join, resolve } from "node:path"
+import { profilesRoot } from "../accounts/claude-profile.ts"
+import { readSessionFile, type SessionFileReader } from "./session-files.ts"
+import type { TokenReader, Tokens, Window } from "../../core/token-reader.ts"
 
-const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
+const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0)
 const names = (dir: string): string[] => {
   try {
     return readdirSync(dir)
@@ -26,12 +26,12 @@ function realPathOr(file: string): string {
 }
 
 // Claude 가 프로젝트 폴더 이름을 만드는 방식: 영숫자가 아닌 글자를 모두 -로 바꾼다.
-export const claudeProjectName = (worktree: string): string => resolve(worktree).replace(/[^A-Za-z0-9]/g, '-')
+export const claudeProjectName = (worktree: string): string => resolve(worktree).replace(/[^A-Za-z0-9]/g, "-")
 
 export function claudeHomes(): string[] {
-  const homes = [process.env.CLAUDE_CONFIG_DIR, join(homedir(), '.claude')]
+  const homes = [process.env.CLAUDE_CONFIG_DIR, join(homedir(), ".claude")]
   const root = profilesRoot()
-  for (const id of names(root)) homes.push(join(root, id, 'home'))
+  for (const id of names(root)) homes.push(join(root, id, "home"))
   return [...new Set(homes.filter((h): h is string => !!h))]
 }
 
@@ -40,10 +40,10 @@ export function claudeSessionFiles(dir: string): string[] {
   const files: string[] = []
   for (const name of names(dir)) {
     const path = join(dir, name)
-    if (name.endsWith('.jsonl')) files.push(path)
+    if (name.endsWith(".jsonl")) files.push(path)
     else {
-      const sub = join(path, 'subagents')
-      for (const agent of names(sub)) if (agent.startsWith('agent-') && agent.endsWith('.jsonl')) files.push(join(sub, agent))
+      const sub = join(path, "subagents")
+      for (const agent of names(sub)) if (agent.startsWith("agent-") && agent.endsWith(".jsonl")) files.push(join(sub, agent))
     }
   }
   return files
@@ -52,7 +52,7 @@ export function claudeSessionFiles(dir: string): string[] {
 type SessionTurn = { id: string; at: number; tokens: Tokens }
 function parseTurns(text: string): SessionTurn[] {
   const turns: SessionTurn[] = []
-  for (const line of text.split('\n')) {
+  for (const line of text.split("\n")) {
     if (!line.includes('"usage"')) continue
     let row: any
     try {
@@ -62,7 +62,7 @@ function parseTurns(text: string): SessionTurn[] {
     }
     const at = Date.parse(row?.timestamp)
     const usage = row?.message?.usage
-    if (row?.type !== 'assistant' || !usage || typeof row.message.id !== 'string' || !Number.isFinite(at)) continue
+    if (row?.type !== "assistant" || !usage || typeof row.message.id !== "string" || !Number.isFinite(at)) continue
     turns.push({
       id: row.message.id,
       at,
@@ -76,7 +76,7 @@ export function claudeTokens(w: Window, readFile: SessionFileReader = readSessio
   const seen = new Map<string, Tokens>()
   const read = new Set<string>()
   for (const home of claudeHomes()) {
-    const dir = join(home, 'projects', claudeProjectName(w.worktree))
+    const dir = join(home, "projects", claudeProjectName(w.worktree))
     for (const file of claudeSessionFiles(dir)) {
       const real = realPathOr(file)
       if (read.has(real)) continue
@@ -112,15 +112,15 @@ export function claudeModelOf(worktree: string, since: number): string | null {
   const sessions = new Map<string, string | null>()
   for (const home of claudeHomes())
     for (const project of projects) {
-      const dir = join(home, 'projects', project)
+      const dir = join(home, "projects", project)
       for (const name of names(dir)) {
-        if (!name.endsWith('.jsonl')) continue
+        if (!name.endsWith(".jsonl")) continue
         const file = join(dir, name)
         try {
           if (statSync(file).mtimeMs < since) continue
           let started: number | null = null
           let model: string | null = null
-          for (const line of readFileSync(file, 'utf8').split('\n')) {
+          for (const line of readFileSync(file, "utf8").split("\n")) {
             if (!line.trim()) continue
             let row: { type?: unknown; timestamp?: unknown; message?: { model?: unknown } }
             try {
@@ -128,9 +128,9 @@ export function claudeModelOf(worktree: string, since: number): string | null {
             } catch {
               continue
             }
-            const at = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : NaN
+            const at = typeof row.timestamp === "string" ? Date.parse(row.timestamp) : NaN
             if (started === null && Number.isFinite(at)) started = at
-            if (row.type === 'assistant' && Number.isFinite(at) && at >= since && typeof row.message?.model === 'string' && row.message.model.startsWith('claude-')) {
+            if (row.type === "assistant" && Number.isFinite(at) && at >= since && typeof row.message?.model === "string" && row.message.model.startsWith("claude-")) {
               model = row.message.model
               break
             }

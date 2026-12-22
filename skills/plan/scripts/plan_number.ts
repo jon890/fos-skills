@@ -41,9 +41,9 @@
 //   2  인자가 잘못됐거나, 저장소가 아니거나, fetch 가 실패했다.
 //      또는 tasks 이력에 계획 디렉터리가 있는데 이름 형식으로 해석한 번호가 0개다(형식이 저장소와 다르다)
 
-import { capture, isMain, spawnSync, write } from './io.ts'
-import { looksLikeOption } from './cli.ts'
-import { planNumbers } from './plan_numbers.ts'
+import { capture, isMain, spawnSync, write } from "./io.ts"
+import { looksLikeOption } from "./cli.ts"
+import { planNumbers } from "./plan_numbers.ts"
 
 const HELP = `원격 브랜치와 git 이력까지 훑어 이미 쓰인 plan 번호와 다음 번호를 낸다.
 
@@ -67,10 +67,10 @@ type Args = { tasksDir: string; prefix: string; nameRegex: string; allowEmpty: b
 
 // 셸의 case 문과 같은 순서로 읽는다. 옵션 이름은 줄여 쓰지 못한다. 종료 코드를 정했으면 그 값을 낸다
 function parseArgs(argv: string[]): Args | number {
-  const args: Args = { tasksDir: 'tasks', prefix: '', nameRegex: '', allowEmpty: false }
+  const args: Args = { tasksDir: "tasks", prefix: "", nameRegex: "", allowEmpty: false }
   const valueOf = (option: string, value: string | undefined): string | null => {
     // ${2:?} 는 값이 없거나 빈 문자열이면 멈춘다
-    if (value === undefined || value === '') {
+    if (value === undefined || value === "") {
       write(2, `plan_number.ts: 2: ${option} 에 값이 없다\n`)
       return null
     }
@@ -78,20 +78,20 @@ function parseArgs(argv: string[]): Args | number {
   }
   for (let i = 0; i < argv.length;) {
     const arg = argv[i]
-    if (arg === '--tasks-dir' || arg === '--prefix' || arg === '--name-regex') {
+    if (arg === "--tasks-dir" || arg === "--prefix" || arg === "--name-regex") {
       const value = valueOf(arg, argv[i + 1])
       if (value === null) return 1
-      if (arg === '--tasks-dir') args.tasksDir = value
-      else if (arg === '--prefix') args.prefix = value
+      if (arg === "--tasks-dir") args.tasksDir = value
+      else if (arg === "--prefix") args.prefix = value
       else args.nameRegex = value
       i += 2
-    } else if (arg === '--allow-empty') {
+    } else if (arg === "--allow-empty") {
       args.allowEmpty = true
       i += 1
-    } else if (arg === '-h' || arg === '--help') {
+    } else if (arg === "-h" || arg === "--help") {
       write(1, HELP)
       return 0
-    } else if (arg.startsWith('-')) {
+    } else if (arg.startsWith("-")) {
       write(2, `모르는 옵션: ${arg}\n`)
       return 2
     } else {
@@ -99,22 +99,22 @@ function parseArgs(argv: string[]): Args | number {
       i += 1
     }
   }
-  if (args.tasksDir.endsWith('/')) args.tasksDir = args.tasksDir.slice(0, -1)
+  if (args.tasksDir.endsWith("/")) args.tasksDir = args.tasksDir.slice(0, -1)
   return args
 }
 
 function gitOut(args: string[]): string {
-  const done = capture(['git', ...args])
-  return done.code === 0 ? done.stdout : ''
+  const done = capture(["git", ...args])
+  return done.code === 0 ? done.stdout : ""
 }
 
 export function main(argv: string[]): number {
   const parsed = parseArgs(argv)
-  if (typeof parsed === 'number') return parsed
+  if (typeof parsed === "number") return parsed
   const { tasksDir, prefix, nameRegex, allowEmpty } = parsed
 
-  if (nameRegex !== '' && prefix !== '') {
-    write(2, '--name-regex 와 --prefix 는 함께 쓰지 않는다. 접두사는 정규식에 넣는다\n')
+  if (nameRegex !== "" && prefix !== "") {
+    write(2, "--name-regex 와 --prefix 는 함께 쓰지 않는다. 접두사는 정규식에 넣는다\n")
     return 2
   }
   // 접두사는 정규식 안에서 escape 해 쓰지만 디렉터리 이름 규칙에 맞는 문자만 받는다
@@ -122,34 +122,34 @@ export function main(argv: string[]): number {
     write(2, `접두사는 영문, 숫자, -, _ 만 쓴다: ${prefix}\n`)
     return 2
   }
-  if (tasksDir === '' || /[^A-Za-z0-9_./-]/.test(tasksDir)) {
+  if (tasksDir === "" || /[^A-Za-z0-9_./-]/.test(tasksDir)) {
     write(2, `tasks 경로는 영문, 숫자, -, _, ., / 만 쓴다: ${tasksDir}\n`)
     return 2
   }
 
-  if (capture(['git', 'rev-parse', '--git-dir']).code !== 0) {
+  if (capture(["git", "rev-parse", "--git-dir"]).code !== 0) {
     write(2, `git 저장소가 아니다: ${process.cwd()}\n`)
     return 2
   }
 
   // fetch 없이 훑으면 다른 세션이 방금 올린 브랜치를 보지 못한다
-  if (spawnSync('git', ['fetch', '--all', '--quiet'], { stdio: 'inherit' }).status !== 0) {
-    write(2, 'git fetch 가 실패했다. 원격을 보지 못한 번호는 신뢰할 수 없다.\n')
+  if (spawnSync("git", ["fetch", "--all", "--quiet"], { stdio: "inherit" }).status !== 0) {
+    write(2, "git fetch 가 실패했다. 원격을 보지 못한 번호는 신뢰할 수 없다.\n")
     return 2
   }
 
   // 이력은 한 번만 읽는다. ref 마다 git 을 따로 부르지 않는다(원격 ref 가 수백 개인 저장소에서 수 분이 걸렸다).
   // --full-history: 머지 전후 경로가 모두 없어도 중간에 지운 계획서를 빠뜨리지 않는다
-  const log = gitOut(['-c', 'core.quotepath=off', 'log', '--all', '--full-history', '--no-renames', '--name-status', '--format=%x01%S', '--', tasksDir])
+  const log = gitOut(["-c", "core.quotepath=off", "log", "--all", "--full-history", "--no-renames", "--name-status", "--format=%x01%S", "--", tasksDir])
 
   // main 에 있는 번호는 머지됐지만 아직 지우지 않은 계획이다. 판단이 필요한 것은 main 밖에만 있는 번호다
-  const mainRef = capture(['git', 'rev-parse', '--verify', '--quiet', 'origin/main']).code === 0 ? 'origin/main' : 'HEAD'
-  const mainTree = gitOut(['-c', 'core.quotepath=off', 'ls-tree', '-d', '--name-only', mainRef, `${tasksDir}/`])
+  const mainRef = capture(["git", "rev-parse", "--verify", "--quiet", "origin/main"]).code === 0 ? "origin/main" : "HEAD"
+  const mainTree = gitOut(["-c", "core.quotepath=off", "ls-tree", "-d", "--name-only", mainRef, `${tasksDir}/`])
 
   // 브랜치 이름은 `fe-plan027-login` 이나 `plan/fe-027-login` 이다. 앞에 `feature/` 같은 디렉터리가 붙어도 읽는다
   let heads: string | null = null
   try {
-    const done = capture(['gh', 'pr', 'list', '--state', 'all', '--limit', '1000', '--json', 'headRefName', '--jq', '.[].headRefName'])
+    const done = capture(["gh", "pr", "list", "--state", "all", "--limit", "1000", "--json", "headRefName", "--jq", ".[].headRefName"])
     if (done.code === 0) heads = done.stdout
   } catch {
     heads = null
@@ -157,13 +157,13 @@ export function main(argv: string[]): number {
 
   // plan_numbers.py 는 argparse 가 값 자리의 `-` 로 시작하는 인자를 옵션으로 읽어 사용법 오류(2)로 끝났다
   for (const value of [tasksDir, prefix, nameRegex]) {
-    if (value !== '' && looksLikeOption(value)) {
+    if (value !== "" && looksLikeOption(value)) {
       write(2, `plan_numbers: error: expected one argument\n`)
       return 2
     }
   }
 
-  const result = planNumbers({ tasksDir, prefix, nameRegex: nameRegex === '' ? null : nameRegex, allowEmpty, log, mainTree, mainRef, heads })
+  const result = planNumbers({ tasksDir, prefix, nameRegex: nameRegex === "" ? null : nameRegex, allowEmpty, log, mainTree, mainRef, heads })
   if (result.stdout) write(1, result.stdout)
   if (result.stderr) write(2, result.stderr)
   return result.code

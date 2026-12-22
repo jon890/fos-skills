@@ -1,19 +1,19 @@
 // 틱과 그 틱이 기다리는 보드·정리 자식끼리 gh 전송 실패와 틱 시작 시각을 공유한다.
 // 틱 시작 시각(ghTickStart)은 캐시를 끈 열린 PR 목록 조회가 그 틱에 받은 공유 목록을 쓰게 한다(lib/github/gh-open-prs.ts 의 openPrSnapshotUse)
-import { AsyncLocalStorage } from 'node:async_hooks'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import type { RunResult } from '../proc.ts'
+import { AsyncLocalStorage } from "node:async_hooks"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import type { RunResult } from "../proc.ts"
 
-const ENV = 'ORCH_GH_TICK_FAILURE'
+const ENV = "ORCH_GH_TICK_FAILURE"
 const tickFailure = new AsyncLocalStorage<string>()
 
 export async function withGhTick<T>(action: () => Promise<T>): Promise<T> {
-  const dir = mkdtempSync(join(tmpdir(), 'orch-gh-tick-'))
-  writeFileSync(join(dir, 'start'), String(Date.now()))
+  const dir = mkdtempSync(join(tmpdir(), "orch-gh-tick-"))
+  writeFileSync(join(dir, "start"), String(Date.now()))
   try {
-    return await tickFailure.run(join(dir, 'offline'), action)
+    return await tickFailure.run(join(dir, "offline"), action)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -42,7 +42,7 @@ export function ghTickStart(): number | undefined {
   const marker = failureMarker()
   if (marker === undefined) return undefined
   try {
-    const start = Number(readFileSync(join(dirname(marker), 'start'), 'utf8'))
+    const start = Number(readFileSync(join(dirname(marker), "start"), "utf8"))
     return Number.isSafeInteger(start) && start > 0 ? start : undefined
   } catch {
     return undefined
@@ -76,9 +76,9 @@ export function ghNetworkObservations(): GhNetworkObservation[] {
   const marker = failureMarker()
   if (!marker) return []
   try {
-    return readFileSync(`${marker}.jsonl`, 'utf8')
+    return readFileSync(`${marker}.jsonl`, "utf8")
       .trimEnd()
-      .split('\n')
+      .split("\n")
       .map((line) => JSON.parse(line))
   } catch {
     return []
@@ -100,7 +100,7 @@ export function recordGhNetworkResult(result: RunResult, host: string): void {
   if (failed || result.code === 0 || serverResponse(error)) {
     const observation: GhNetworkObservation = { host: host.toLowerCase(), failed }
     try {
-      appendFileSync(`${marker}.jsonl`, JSON.stringify(observation) + '\n')
+      appendFileSync(`${marker}.jsonl`, JSON.stringify(observation) + "\n")
     } catch {
       /* 틱이 끝났다 */
     }

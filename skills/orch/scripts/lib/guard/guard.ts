@@ -25,42 +25,42 @@
 // 가드 폴더 안을 막는 것은 shim 이 자기 자신을 다시 불러 node 프로세스가 끝없이 생기지 않게 하기 위해서다.
 // 통과면 진짜 실행 파일을 같은 인자와 stdin 으로 실행하고 그 종료 코드를 낸다. 시그널로 죽으면 128 + 신호 번호다.
 
-import { spawnSync } from 'node:child_process'
-import { budgetGh } from '../github/gh-budget.ts'
-import { dirname, isAbsolute } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { inside, real } from '../fs.ts'
-import { signalCode } from '../proc.ts'
+import { spawnSync } from "node:child_process"
+import { budgetGh } from "../github/gh-budget.ts"
+import { dirname, isAbsolute } from "node:path"
+import { fileURLToPath } from "node:url"
+import { inside, real } from "../fs.ts"
+import { signalCode } from "../proc.ts"
 
-export type Tool = 'orca' | 'gh'
+export type Tool = "orca" | "gh"
 
 const GUARD_DIR = dirname(fileURLToPath(import.meta.url))
 const DENIED = 126
 
 const GH_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  '-R',
-  '--repo',
-  '--hostname',
-  '-X',
-  '--method',
-  '-H',
-  '--header',
-  '-f',
-  '--raw-field',
-  '-F',
-  '--field',
-  '-q',
-  '--jq',
-  '-t',
-  '--template',
-  '--input',
-  '-p',
-  '--preview',
-  '--cache',
+  "-R",
+  "--repo",
+  "--hostname",
+  "-X",
+  "--method",
+  "-H",
+  "--header",
+  "-f",
+  "--raw-field",
+  "-F",
+  "--field",
+  "-q",
+  "--jq",
+  "-t",
+  "--template",
+  "--input",
+  "-p",
+  "--preview",
+  "--cache",
 ])
-const GH_FIELD_FLAGS: ReadonlySet<string> = new Set(['-f', '-F', '--field', '--raw-field', '--input'])
-const GH_KEY_VALUE_FLAGS: ReadonlySet<string> = new Set(['-f', '-F', '--field', '--raw-field'])
-const GRAPHQL_DENIED: readonly string[] = ['mergePullRequest', 'updatePullRequestBranch', 'enablePullRequestAutoMerge']
+const GH_FIELD_FLAGS: ReadonlySet<string> = new Set(["-f", "-F", "--field", "--raw-field", "--input"])
+const GH_KEY_VALUE_FLAGS: ReadonlySet<string> = new Set(["-f", "-F", "--field", "--raw-field"])
+const GRAPHQL_DENIED: readonly string[] = ["mergePullRequest", "updatePullRequestBranch", "enablePullRequestAutoMerge"]
 
 type Flag = { name: string; value: string | null }
 type Parsed = { positionals: string[]; flags: Flag[] }
@@ -70,16 +70,16 @@ function parse(argv: string[], valueFlags: ReadonlySet<string>): Parsed {
   const flags: Flag[] = []
   for (let i = 0; i < argv.length; i++) {
     const word = argv[i]
-    if (word === '--') {
+    if (word === "--") {
       positionals.push(...argv.slice(i + 1))
       break
     }
-    if (!word.startsWith('-') || word === '-') {
+    if (!word.startsWith("-") || word === "-") {
       positionals.push(word)
       continue
     }
-    if (word.startsWith('--')) {
-      const eq = word.indexOf('=')
+    if (word.startsWith("--")) {
+      const eq = word.indexOf("=")
       if (eq >= 0) flags.push({ name: word.slice(0, eq), value: word.slice(eq + 1) })
       else if (valueFlags.has(word)) flags.push({ name: word, value: argv[++i] ?? null })
       else flags.push({ name: word, value: null })
@@ -89,7 +89,7 @@ function parse(argv: string[], valueFlags: ReadonlySet<string>): Parsed {
     if (valueFlags.has(short)) {
       // -XPUT 처럼 값이 붙은 꼴은 붙은 글자가 값이다. -f=x 꼴도 gh(pflag)는 = 뒤를 값으로 읽는다.
       const attached = word.slice(2)
-      if (attached) flags.push({ name: short, value: attached.startsWith('=') ? attached.slice(1) : attached })
+      if (attached) flags.push({ name: short, value: attached.startsWith("=") ? attached.slice(1) : attached })
       else flags.push({ name: short, value: argv[++i] ?? null })
     } else {
       flags.push({ name: word, value: null })
@@ -99,35 +99,35 @@ function parse(argv: string[], valueFlags: ReadonlySet<string>): Parsed {
 }
 
 function apiPath(raw: string): string {
-  let path = raw.split('?')[0]
-  while (path.startsWith('/')) path = path.slice(1)
-  while (path.endsWith('/')) path = path.slice(0, -1)
+  let path = raw.split("?")[0]
+  while (path.startsWith("/")) path = path.slice(1)
+  while (path.endsWith("/")) path = path.slice(0, -1)
   return path
 }
 
 function apiMethod(flags: Flag[]): string {
   let method: string | null = null
-  for (const flag of flags) if ((flag.name === '-X' || flag.name === '--method') && flag.value !== null) method = flag.value
+  for (const flag of flags) if ((flag.name === "-X" || flag.name === "--method") && flag.value !== null) method = flag.value
   if (method) return method.toUpperCase()
-  return flags.some((flag) => GH_FIELD_FLAGS.has(flag.name)) ? 'POST' : 'GET'
+  return flags.some((flag) => GH_FIELD_FLAGS.has(flag.name)) ? "POST" : "GET"
 }
 
 // key=@path 꼴이면 gh 가 값을 파일에서 읽는다. 키가 없는 꼴(@path)도 같이 막는다. -f 는 gh 가 파일을 읽지 않지만 함께 막는다.
 function fromFile(value: string | null): boolean {
   if (value === null) return false
-  const eq = value.indexOf('=')
-  return value.startsWith('@') || (eq >= 0 && value.slice(eq + 1).startsWith('@'))
+  const eq = value.indexOf("=")
+  return value.startsWith("@") || (eq >= 0 && value.slice(eq + 1).startsWith("@"))
 }
 
 function checkGh(argv: string[]): string | null {
   const { positionals, flags } = parse(argv, GH_VALUE_FLAGS)
   const [first, second] = positionals
-  if (first === 'pr' && (second === 'merge' || second === 'update-branch' || second === 'ready')) return `gh pr ${second} 는 핸들러에서 부를 수 없다`
-  if (first !== 'api' || second === undefined) return null
-  if (second === 'graphql') {
-    if (flags.some((flag) => flag.name === '--input')) return 'gh api graphql --input 은 내용을 확인할 수 없어 핸들러에서 부를 수 없다'
+  if (first === "pr" && (second === "merge" || second === "update-branch" || second === "ready")) return `gh pr ${second} 는 핸들러에서 부를 수 없다`
+  if (first !== "api" || second === undefined) return null
+  if (second === "graphql") {
+    if (flags.some((flag) => flag.name === "--input")) return "gh api graphql --input 은 내용을 확인할 수 없어 핸들러에서 부를 수 없다"
     if (flags.some((flag) => GH_KEY_VALUE_FLAGS.has(flag.name) && fromFile(flag.value))) {
-      return 'gh api graphql 의 @ 필드는 파일 내용을 확인할 수 없어 핸들러에서 부를 수 없다'
+      return "gh api graphql 의 @ 필드는 파일 내용을 확인할 수 없어 핸들러에서 부를 수 없다"
     }
     const found = GRAPHQL_DENIED.find((name) => argv.some((word) => word.includes(name)))
     return found ? `gh api graphql 의 ${found} 는 핸들러에서 부를 수 없다` : null
@@ -136,9 +136,9 @@ function checkGh(argv: string[]): string | null {
   if (/^repos\/[^/]+\/[^/]+\/pulls\/[^/]+\/update-branch$/.test(path)) return `gh api ${path} 는 핸들러에서 부를 수 없다(base 합치기)`
   if (/^repos\/[^/]+\/[^/]+\/pulls\/[^/]+\/merge$/.test(path)) {
     const method = apiMethod(flags)
-    if (method !== 'GET') return `gh api -X ${method} ${path} 는 핸들러에서 부를 수 없다(PR 머지)`
+    if (method !== "GET") return `gh api -X ${method} ${path} 는 핸들러에서 부를 수 없다(PR 머지)`
   }
-  if (path === 'merges' || path.endsWith('/merges')) return `gh api ${path} 는 핸들러에서 부를 수 없다(브랜치 merge)`
+  if (path === "merges" || path.endsWith("/merges")) return `gh api ${path} 는 핸들러에서 부를 수 없다(브랜치 merge)`
   return null
 }
 
@@ -146,21 +146,21 @@ function checkOrca(argv: string[]): string | null {
   // orca 의 값 받는 플래그 목록은 두지 않는다. 그래서 플래그 값이 위치 인자로 섞여 terminal 과 send 사이에 낄 수 있다
   // (orca terminal --x y send). 플래그를 건너뛴 낱말 열에서 terminal 뒤 어디든 send 가 나오면 거부한다. 막는 쪽으로 기운 규칙이다.
   const { positionals } = parse(argv, new Set())
-  const at = positionals.indexOf('terminal')
-  if (at >= 0 && positionals.indexOf('send', at + 1) > at) {
-    return 'orca terminal send 는 핸들러에서 부를 수 없다. worker 에게 보내는 일은 send-to-worker 가 한다'
+  const at = positionals.indexOf("terminal")
+  if (at >= 0 && positionals.indexOf("send", at + 1) > at) {
+    return "orca terminal send 는 핸들러에서 부를 수 없다. worker 에게 보내는 일은 send-to-worker 가 한다"
   }
   return null
 }
 
 // 거부 이유나 null.
 export function check(tool: Tool, argv: string[]): string | null {
-  return tool === 'orca' ? checkOrca(argv) : checkGh(argv)
+  return tool === "orca" ? checkOrca(argv) : checkGh(argv)
 }
 
 // 진짜 실행 파일의 경로나 거부 이유.
 function realBin(tool: Tool): { ok: true; path: string } | { ok: false; error: string } {
-  const key = tool === 'orca' ? 'ORCH_REAL_ORCA' : 'ORCH_REAL_GH'
+  const key = tool === "orca" ? "ORCH_REAL_ORCA" : "ORCH_REAL_GH"
   const value = process.env[key]
   if (!value) return { ok: false, error: `${key} 가 없어 진짜 ${tool} 를 찾지 못했다` }
   if (!isAbsolute(value)) return { ok: false, error: `${key} 가 절대경로가 아니다: ${value}` }
@@ -170,10 +170,10 @@ function realBin(tool: Tool): { ok: true; path: string } | { ok: false; error: s
 
 // 진짜 실행 파일을 같은 인자로 띄우고 stdin, stdout, stderr 를 물려준다. 종료 코드를 낸다
 function spawnInherit(tool: Tool, path: string, argv: string[]): number {
-  const done = spawnSync(path, argv, { stdio: 'inherit' })
+  const done = spawnSync(path, argv, { stdio: "inherit" })
   if (done.error) {
     process.stderr.write(`${tool} 가드: ${path} 를 실행하지 못했다: ${done.error.message}\n`)
-    return (done.error as NodeJS.ErrnoException).code === 'ENOENT' ? 127 : 1
+    return (done.error as NodeJS.ErrnoException).code === "ENOENT" ? 127 : 1
   }
   if (done.signal) return signalCode(done.signal)
   return done.status ?? 1
@@ -196,6 +196,6 @@ export function main(tool: Tool, argv: string[], deps: GuardDeps = {}): number {
   const exec = deps.exec ?? spawnInherit
   const execute = () => exec(tool, bin.path, argv)
   // 코어 gh() 에서 넘어온 shim 은 이미 측정 중이다. 핸들러의 직접 호출만 기록한다.
-  if (tool !== 'gh' || process.env.ORCH_GH_BUDGET_PARENT === String(deps.parentPid ?? process.ppid)) return execute()
-  return budgetGh(argv, process.env.ORCH_REPO ?? process.cwd(), bin.path, () => ({ code: execute(), stdout: '', stderr: '', timedOut: false }), { passthrough: true }).code
+  if (tool !== "gh" || process.env.ORCH_GH_BUDGET_PARENT === String(deps.parentPid ?? process.ppid)) return execute()
+  return budgetGh(argv, process.env.ORCH_REPO ?? process.cwd(), bin.path, () => ({ code: execute(), stdout: "", stderr: "", timedOut: false }), { passthrough: true }).code
 }

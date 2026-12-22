@@ -37,16 +37,16 @@
 //             origin/<baseRefName>` 가 0 이다(다른 PR 에 합쳐 닫혔다)        로 받는다. 받지 못하면 `head 커밋을 받지 못했다`,
 //                                                                          origin/<baseRefName> 이 없으면 `base 를 찾지 못했다` 로 남긴다
 //       10    그 밖(CLOSED 이고 head 가 base 에 없다. 버린 작업일 수 있다)  `CLOSED 이고 head 가 base 에 없다` 로 남긴다
-import type { Log, Owners } from './shared.ts'
-import type { StepContext, StepResult, StepState } from './context.ts'
-import type { PrListQuery } from '../../lib/github/types.ts'
-import { github, jsonResult } from '../../lib/github/port.ts'
-import { git, lines } from './shared.ts'
-import { hasCommit } from './prs.ts'
-import { isObject } from '../../core/json.ts'
+import type { Log, Owners } from "./shared.ts"
+import type { StepContext, StepResult, StepState } from "./context.ts"
+import type { PrListQuery } from "../../lib/github/types.ts"
+import { github, jsonResult } from "../../lib/github/port.ts"
+import { git, lines } from "./shared.ts"
+import { hasCommit } from "./prs.ts"
+import { isObject } from "../../core/json.ts"
 
 // --remote-branches 가 읽는 닫힌 PR 의 필드. --state closed 는 MERGED 와 CLOSED 를 함께 준다
-const CLOSED_FIELDS = 'number,state,headRefName,headRefOid,baseRefName,isCrossRepository,mergedAt,body'
+const CLOSED_FIELDS = "number,state,headRefName,headRefOid,baseRefName,isCrossRepository,mergedAt,body"
 
 const OPEN_PR_LIMIT = 1000
 
@@ -57,7 +57,7 @@ function ghList(repo: string, query: PrListQuery, apply: boolean): unknown[] | s
   const done = jsonResult<unknown>(github().pulls.list(query, { cwd: repo, cache: !apply }))
   if (!done.ok) return done.error
   if (Array.isArray(done.data)) return done.data
-  const author = query.author === undefined ? '' : ` --author ${query.author}`
+  const author = query.author === undefined ? "" : ` --author ${query.author}`
   return `gh pr list --state ${query.state}${author} --limit ${query.limit} --json ${query.fields} 의 출력이 목록이 아니다`
 }
 
@@ -65,13 +65,13 @@ function isClosedPr(pr: unknown): pr is ClosedPr {
   return (
     isObject(pr) &&
     Number.isInteger(pr.number) &&
-    (pr.state === 'MERGED' || pr.state === 'CLOSED') &&
-    typeof pr.headRefName === 'string' &&
-    pr.headRefName !== '' &&
-    typeof pr.headRefOid === 'string' &&
-    pr.headRefOid !== '' &&
-    typeof pr.baseRefName === 'string' &&
-    typeof pr.isCrossRepository === 'boolean'
+    (pr.state === "MERGED" || pr.state === "CLOSED") &&
+    typeof pr.headRefName === "string" &&
+    pr.headRefName !== "" &&
+    typeof pr.headRefOid === "string" &&
+    pr.headRefOid !== "" &&
+    typeof pr.baseRefName === "string" &&
+    typeof pr.isCrossRepository === "boolean"
   )
 }
 
@@ -79,8 +79,8 @@ function isClosedPr(pr: unknown): pr is ClosedPr {
 function closedPrs(repo: string, authors: string[], apply: boolean): ClosedPr[] | string {
   const prs: ClosedPr[] = []
   for (const author of authors) {
-    const listed = ghList(repo, { state: 'closed', author, limit: 100, fields: CLOSED_FIELDS }, apply)
-    if (typeof listed === 'string') return listed
+    const listed = ghList(repo, { state: "closed", author, limit: 100, fields: CLOSED_FIELDS }, apply)
+    if (typeof listed === "string") return listed
     for (const pr of listed) {
       if (!isClosedPr(pr)) return `gh pr list --author ${author} 의 PR 형식이 다르다`
       prs.push(pr)
@@ -91,12 +91,12 @@ function closedPrs(repo: string, authors: string[], apply: boolean): ClosedPr[] 
 
 // 원격 브랜치 이름에서 끝점으로
 function remoteHeads(repo: string): Map<string, string> | string {
-  const done = git(repo, 'ls-remote', '--heads', 'origin')
+  const done = git(repo, "ls-remote", "--heads", "origin")
   if (done.code !== 0) return `git ls-remote 실패: ${done.err}`
   const heads = new Map<string, string>()
   for (const line of lines(done.out)) {
     const [oid, ref] = line.split(/\s+/)
-    if (oid && ref?.startsWith('refs/heads/')) heads.set(ref.slice('refs/heads/'.length), oid)
+    if (oid && ref?.startsWith("refs/heads/")) heads.set(ref.slice("refs/heads/".length), oid)
   }
   return heads
 }
@@ -104,13 +104,13 @@ function remoteHeads(repo: string): Map<string, string> | string {
 // 열린 PR 의 base 와 head 이름. 열린 PR 의 head 는 지우면 그 PR 이 닫히므로 함께 남긴다
 // limit 만큼 읽혔으면 뒤가 잘렸을 수 있다. 잘린 목록으로는 열린 PR 의 base 와 head 를 지켜 주지 못한다
 function openRefs(repo: string, apply: boolean): { bases: Set<string>; heads: Set<string> } | string {
-  const listed = ghList(repo, { state: 'open', limit: OPEN_PR_LIMIT, fields: 'baseRefName,headRefName' }, apply)
-  if (typeof listed === 'string') return listed
+  const listed = ghList(repo, { state: "open", limit: OPEN_PR_LIMIT, fields: "baseRefName,headRefName" }, apply)
+  if (typeof listed === "string") return listed
   if (listed.length >= OPEN_PR_LIMIT) return `열린 PR 이 ${OPEN_PR_LIMIT} 개 이상이라 목록을 다 읽었는지 알 수 없다`
   const bases = new Set<string>()
   const heads = new Set<string>()
   for (const pr of listed) {
-    if (!isObject(pr) || typeof pr.baseRefName !== 'string' || typeof pr.headRefName !== 'string') return '열린 PR 목록의 형식이 다르다'
+    if (!isObject(pr) || typeof pr.baseRefName !== "string" || typeof pr.headRefName !== "string") return "열린 PR 목록의 형식이 다르다"
     bases.add(pr.baseRefName)
     heads.add(pr.headRefName)
   }
@@ -120,18 +120,18 @@ function openRefs(repo: string, apply: boolean): { bases: Set<string>; heads: Se
 // 남은 로컬 브랜치가 쓰는 원격 브랜치 이름에서 남길 이유로. worktreeBranches 는 정리 뒤 남은 워크트리의 브랜치다.
 // 워크트리의 브랜치는 이름 자체와 upstream 을, 워크트리 없는 로컬 브랜치는 upstream 만 본다. 읽지 못하면 이유 문자열이다
 function usedRemoteNames(repo: string, worktreeBranches: Set<string>): Map<string, string> | string {
-  const listed = git(repo, 'for-each-ref', '--format=%(refname:short)%00%(upstream)', 'refs/heads/')
+  const listed = git(repo, "for-each-ref", "--format=%(refname:short)%00%(upstream)", "refs/heads/")
   if (listed.code !== 0) return `로컬 브랜치를 읽지 못했다: ${listed.err}`
   const used = new Map<string, string>()
-  const remote = 'refs/remotes/origin/'
+  const remote = "refs/remotes/origin/"
   for (const line of lines(listed.out)) {
-    const [branch, upstream = ''] = line.split('\0')
-    const name = upstream.startsWith(remote) ? upstream.slice(remote.length) : ''
+    const [branch, upstream = ""] = line.split("\0")
+    const name = upstream.startsWith(remote) ? upstream.slice(remote.length) : ""
     if (worktreeBranches.has(branch)) {
-      used.set(branch, '워크트리가 쓴다')
-      if (name) used.set(name, '워크트리가 쓴다')
+      used.set(branch, "워크트리가 쓴다")
+      if (name) used.set(name, "워크트리가 쓴다")
     } else if (name && !used.has(name)) {
-      used.set(name, '로컬 브랜치가 쓴다')
+      used.set(name, "로컬 브랜치가 쓴다")
     }
   }
   return used
@@ -147,24 +147,24 @@ function remoteVerdict(
   open: { bases: Set<string>; heads: Set<string> },
   used: Map<string, string>,
 ): { pr: ClosedPr } | { keep: string } {
-  if (prs.some((pr) => pr.isCrossRepository)) return { keep: 'fork 의 브랜치다' }
-  if (name === base || name.startsWith('release/')) return { keep: '보호 브랜치다' }
+  if (prs.some((pr) => pr.isCrossRepository)) return { keep: "fork 의 브랜치다" }
+  if (name === base || name.startsWith("release/")) return { keep: "보호 브랜치다" }
   const user = used.get(name)
   if (user) return { keep: user }
   const same = prs.filter((pr) => pr.headRefOid === tip)
-  const pr = same.find((p) => p.state === 'MERGED') ?? same[0]
-  if (!pr) return { keep: '원격 끝점이 PR head 와 다르다' }
-  if (open.bases.has(name)) return { keep: '열린 PR 의 base 다' }
-  if (open.heads.has(name)) return { keep: '열린 PR 의 head 다' }
-  if (pr.state === 'MERGED') return { pr }
+  const pr = same.find((p) => p.state === "MERGED") ?? same[0]
+  if (!pr) return { keep: "원격 끝점이 PR head 와 다르다" }
+  if (open.bases.has(name)) return { keep: "열린 PR 의 base 다" }
+  if (open.heads.has(name)) return { keep: "열린 PR 의 head 다" }
+  if (pr.state === "MERGED") return { pr }
   if (!hasCommit(repo, tip)) {
-    git(repo, 'fetch', '-q', 'origin', pr.headRefName)
-    if (!hasCommit(repo, tip)) return { keep: 'head 커밋을 받지 못했다' }
+    git(repo, "fetch", "-q", "origin", pr.headRefName)
+    if (!hasCommit(repo, tip)) return { keep: "head 커밋을 받지 못했다" }
   }
   const target = `refs/remotes/origin/${pr.baseRefName}`
-  if (!pr.baseRefName || git(repo, 'rev-parse', '--verify', '-q', target).code !== 0) return { keep: 'base 를 찾지 못했다' }
-  if (git(repo, 'merge-base', '--is-ancestor', tip, target).code === 0) return { pr }
-  return { keep: 'CLOSED 이고 head 가 base 에 없다' }
+  if (!pr.baseRefName || git(repo, "rev-parse", "--verify", "-q", target).code !== 0) return { keep: "base 를 찾지 못했다" }
+  if (git(repo, "merge-base", "--is-ancestor", tip, target).code === 0) return { pr }
+  return { keep: "CLOSED 이고 head 가 base 에 없다" }
 }
 
 // --remote-branches. 후보를 모두 읽은 뒤에 지운다. 하나라도 읽지 못하면 아무것도 지우지 않고 false 다
@@ -175,22 +175,22 @@ function sweepRemoteBranches(repo: string, base: string, apply: boolean, owners:
     return false
   }
   const authors = owners()
-  if (!authors) return skipped('내 PR 의 작성자를 정하지 못했다')
+  if (!authors) return skipped("내 PR 의 작성자를 정하지 못했다")
   const prs = closedPrs(repo, authors, apply)
-  if (typeof prs === 'string') return skipped(prs)
+  if (typeof prs === "string") return skipped(prs)
   const heads = remoteHeads(repo)
-  if (typeof heads === 'string') return skipped(heads)
+  if (typeof heads === "string") return skipped(heads)
   const open = openRefs(repo, apply)
-  if (typeof open === 'string') return skipped(open)
+  if (typeof open === "string") return skipped(open)
   const used = usedRemoteNames(repo, worktreeBranches)
-  if (typeof used === 'string') return skipped(used)
+  if (typeof used === "string") return skipped(used)
   const byName = new Map<string, ClosedPr[]>()
   for (const pr of prs) byName.set(pr.headRefName, [...(byName.get(pr.headRefName) ?? []), pr])
   for (const [name, group] of byName) {
     const tip = heads.get(name)
     if (tip === undefined) continue
     const verdict = remoteVerdict(repo, name, tip, group, base, open, used)
-    if ('keep' in verdict) {
+    if ("keep" in verdict) {
       log(`원격 브랜치 남김 ${name}: ${verdict.keep}`)
       continue
     }
@@ -200,7 +200,7 @@ function sweepRemoteBranches(repo: string, base: string, apply: boolean, owners:
       continue
     }
     // 판정한 끝점일 때만 지운다. 그사이 push 된 커밋이 있으면 거부된다
-    const done = git(repo, 'push', '-q', `--force-with-lease=refs/heads/${name}:${tip}`, 'origin', '--delete', name)
+    const done = git(repo, "push", "-q", `--force-with-lease=refs/heads/${name}:${tip}`, "origin", "--delete", name)
     log(done.code === 0 ? `원격 브랜치 삭제 ${name} ${tag}` : `원격 브랜치 삭제 실패 ${name}: ${done.err}`)
   }
   return true

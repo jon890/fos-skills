@@ -2,11 +2,11 @@
 // 출력은 자식 프로세스와 같은 fd 에 쓰므로 순서가 바뀌지 않게 동기로 쓴다.
 // 테스트는 useIo 로 출력, 표준 입력, 자식 실행을 바꿔 끼워 프로세스 없이 main 을 부른다. 바꾸지 않으면 실제 fd 와 실제 프로세스를 쓴다.
 
-import * as childProcess from 'node:child_process'
-import { constants } from 'node:os'
-import { readSync, realpathSync, writeSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { normalizeNewlines, pyDecode, pyReadText } from './kit/py.ts'
+import * as childProcess from "node:child_process"
+import { constants } from "node:os"
+import { readSync, realpathSync, writeSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { normalizeNewlines, pyDecode, pyReadText } from "./kit/py.ts"
 
 export type Io = {
   write?: (fd: 1 | 2, text: string) => void
@@ -34,7 +34,7 @@ export function write(fd: 1 | 2, text: string): void {
       buf = buf.subarray(writeSync(fd, buf))
     } catch (error) {
       // 파이프가 가득 찼다. 비워질 때까지 다시 쓴다
-      if ((error as NodeJS.ErrnoException).code !== 'EAGAIN') throw error
+      if ((error as NodeJS.ErrnoException).code !== "EAGAIN") throw error
     }
   }
 }
@@ -62,8 +62,8 @@ export function readStdin(): string {
       n = readSync(0, buf, 0, buf.length, null)
     } catch (error) {
       // 비동기 파이프가 아직 비었다. 다시 읽는다
-      if ((error as NodeJS.ErrnoException).code === 'EAGAIN') continue
-      if ((error as NodeJS.ErrnoException).code === 'EOF') break
+      if ((error as NodeJS.ErrnoException).code === "EAGAIN") continue
+      if ((error as NodeJS.ErrnoException).code === "EOF") break
       throw error
     }
     if (n === 0) break
@@ -77,7 +77,7 @@ export type Captured = { code: number; stdout: string; stderr: string }
 // subprocess.run(capture_output=True, text=True) 와 같다. stdout 과 stderr 를 줄바꿈을 \n 으로 바꿔 읽는다.
 // 실행 파일을 띄우지 못하면 던진다. 신호로 끝난 자식은 0 이 아닌 코드로 센다
 export function capture(argv: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): Captured {
-  const done = spawnSync(argv[0], argv.slice(1), { cwd: opts.cwd, env: opts.env, stdio: ['inherit', 'pipe', 'pipe'], maxBuffer: 1 << 30 })
+  const done = spawnSync(argv[0], argv.slice(1), { cwd: opts.cwd, env: opts.env, stdio: ["inherit", "pipe", "pipe"], maxBuffer: 1 << 30 })
   if (done.error) throw done.error
   return {
     code: returncode(done),
@@ -96,12 +96,12 @@ export function returncode(done: { status: number | null; signal: NodeJS.Signals
 export class ValueError extends Error {}
 
 const ERRNO: Record<string, [number, string]> = {
-  ENOENT: [2, 'No such file or directory'],
-  EACCES: [13, 'Permission denied'],
-  ENOTDIR: [20, 'Not a directory'],
-  EISDIR: [21, 'Is a directory'],
-  EEXIST: [17, 'File exists'],
-  ELOOP: [40, 'Too many levels of symbolic links'],
+  ENOENT: [2, "No such file or directory"],
+  EACCES: [13, "Permission denied"],
+  ENOTDIR: [20, "Not a directory"],
+  EISDIR: [21, "Is a directory"],
+  EEXIST: [17, "File exists"],
+  ELOOP: [40, "Too many levels of symbolic links"],
 }
 
 // Python OSError 의 문구. 파일 이름을 따옴표로 둘러 붙인다
@@ -109,7 +109,7 @@ export function osErrorText(error: NodeJS.ErrnoException, path?: string): string
   const known = error.code ? ERRNO[error.code] : undefined
   if (!known) return error.message
   const target = path ?? error.path
-  return `[Errno ${known[0]}] ${known[1]}${target ? `: '${target}'` : ''}`
+  return `[Errno ${known[0]}] ${known[1]}${target ? `: '${target}'` : ""}`
 }
 
 // Path.read_text(encoding="utf-8"). 줄바꿈을 \n 으로 바꾸고 UTF-8 이 아니면 던진다. 파일 오류의 문구는 Python OSError 를 따른다
@@ -118,7 +118,7 @@ export function readTextFile(path: string): string {
     return pyReadText(path)
   } catch (error) {
     const failure = error as NodeJS.ErrnoException
-    if (typeof failure?.code === 'string' && failure.code in ERRNO) failure.message = osErrorText(failure, path)
+    if (typeof failure?.code === "string" && failure.code in ERRNO) failure.message = osErrorText(failure, path)
     throw error
   }
 }
@@ -128,5 +128,5 @@ export function isExpected(error: unknown): error is Error {
   if (error instanceof ValueError || error instanceof SyntaxError) return true
   if (!(error instanceof Error)) return false
   const code = (error as NodeJS.ErrnoException).code
-  return typeof code === 'string' && (code in ERRNO || code === 'ERR_ENCODING_INVALID_ENCODED_DATA' || code.startsWith('E'))
+  return typeof code === "string" && (code in ERRNO || code === "ERR_ENCODING_INVALID_ENCODED_DATA" || code.startsWith("E"))
 }

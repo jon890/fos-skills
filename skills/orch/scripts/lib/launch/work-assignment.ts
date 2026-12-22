@@ -1,21 +1,21 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { readFileSync, statSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { basename, isAbsolute, join, normalize, relative, resolve } from 'node:path'
-import { acquireLock, releaseLock } from '../coordinator/events.ts'
-import { atomicWrite, realPath } from '../fs.ts'
-import { ensure, pathOf } from '../paths.ts'
-import { outsideFences } from '../spec/common-rules.ts'
-import { changeFiles, ownedPaths, planDirectory, planReferences } from '../spec/dispatch-plan.ts'
-import { readSpecFrontmatter } from '../spec/spec-frontmatter.ts'
-import { autoStepNumberOf, boardIdOf, prRowOf, selectionsOf } from '../spec/spec.ts'
-import { git } from '../git.ts'
-import { launchHistory, recordHistory, type DocumentVersion, type HistoricalDocument, type LaunchHistory } from './launch-history.ts'
-import { launchesAt, readLaunch } from './launched.ts'
-import type { RoutingAllocation } from '../usage/routing-allocation.ts'
+import { createHash, randomUUID } from "node:crypto"
+import { readFileSync, statSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { basename, isAbsolute, join, normalize, relative, resolve } from "node:path"
+import { acquireLock, releaseLock } from "../coordinator/events.ts"
+import { atomicWrite, realPath } from "../fs.ts"
+import { ensure, pathOf } from "../paths.ts"
+import { outsideFences } from "../spec/common-rules.ts"
+import { changeFiles, ownedPaths, planDirectory, planReferences } from "../spec/dispatch-plan.ts"
+import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
+import { autoStepNumberOf, boardIdOf, prRowOf, selectionsOf } from "../spec/spec.ts"
+import { git } from "../git.ts"
+import { launchHistory, recordHistory, type DocumentVersion, type HistoricalDocument, type LaunchHistory } from "./launch-history.ts"
+import { launchesAt, readLaunch } from "./launched.ts"
+import type { RoutingAllocation } from "../usage/routing-allocation.ts"
 
 export const INPUT_SIZE_VERSION = 1
-export type SizeBucket = 'small' | 'medium' | 'large'
+export type SizeBucket = "small" | "medium" | "large"
 export type InputSize = {
   version: typeof INPUT_SIZE_VERSION
   todo_count: number | null
@@ -31,20 +31,20 @@ export function unmeasured(reason: string): InputSize {
 }
 
 export function inputBucket(todos: number, files: number): SizeBucket {
-  if (todos <= 4 && files <= 8) return 'small'
-  if (todos <= 5 && files <= 12) return 'medium'
-  return 'large'
+  if (todos <= 4 && files <= 8) return "small"
+  if (todos <= 5 && files <= 12) return "medium"
+  return "large"
 }
 
 export function hashDocument(text: string): string {
-  return createHash('sha256').update(text).digest('hex')
+  return createHash("sha256").update(text).digest("hex")
 }
 
 function fileName(raw: string, root: string): string | null {
-  const value = raw.trim().replace(/:\d+(?:-\d+)?$/, '')
+  const value = raw.trim().replace(/:\d+(?:-\d+)?$/, "")
   if (!value || /[<>*?{}]|:\/\//.test(value)) return null
   const name = relative(root, resolve(root, value))
-  return name && name !== '..' && !name.startsWith('../') ? name : null
+  return name && name !== ".." && !name.startsWith("../") ? name : null
 }
 
 function planFiles(root: string, dir: string, read: (path: string) => string): { files: Set<string>; evidence: DocumentVersion[] } {
@@ -54,19 +54,19 @@ function planFiles(root: string, dir: string, read: (path: string) => string): {
     evidence.push({ path, sha256: hashDocument(text) })
     return text
   }
-  const index = JSON.parse(capture(join(dir, 'index.json')))
-  if (!Array.isArray(index.phases) || index.total_phases !== index.phases.length) throw new Error('plan_index_incomplete')
+  const index = JSON.parse(capture(join(dir, "index.json")))
+  if (!Array.isArray(index.phases) || index.total_phases !== index.phases.length) throw new Error("plan_index_incomplete")
   const files = new Set<string>()
   const names = new Set<string>()
   for (const phase of index.phases) {
     const name = phase?.file
-    if (typeof name !== 'string' || basename(name) !== name || !/^phase[^/]*\.md$/.test(name) || names.has(name)) throw new Error('plan_index_incomplete')
+    if (typeof name !== "string" || basename(name) !== name || !/^phase[^/]*\.md$/.test(name) || names.has(name)) throw new Error("plan_index_incomplete")
     names.add(name)
     const text = capture(join(dir, name))
-    if (!outsideFences(text.split(/\r?\n/)).some((line) => /^#{2,6}\s+(?:변경 파일|Critical Files)\s*$/.test(line))) throw new Error('plan_files_missing')
+    if (!outsideFences(text.split(/\r?\n/)).some((line) => /^#{2,6}\s+(?:변경 파일|Critical Files)\s*$/.test(line))) throw new Error("plan_files_missing")
     for (const raw of changeFiles(text)) {
       const file = fileName(raw, root)
-      if (!file || raw.endsWith('/')) throw new Error('plan_files_invalid')
+      if (!file || raw.endsWith("/")) throw new Error("plan_files_invalid")
       files.add(file)
     }
   }
@@ -74,7 +74,7 @@ function planFiles(root: string, dir: string, read: (path: string) => string): {
 }
 
 function readDocument(root: string, path: string): string {
-  return readFileSync(resolve(root, path.startsWith('~/') ? join(homedir(), path.slice(2)) : path), 'utf8')
+  return readFileSync(resolve(root, path.startsWith("~/") ? join(homedir(), path.slice(2)) : path), "utf8")
 }
 
 export function measureInput(
@@ -82,31 +82,31 @@ export function measureInput(
   spec: string,
   text: string,
   read = (path: string) => readDocument(root, path),
-  fileKind = (path: string): 'file' | 'directory' | undefined => {
+  fileKind = (path: string): "file" | "directory" | undefined => {
     const info = statSync(join(root, path), { throwIfNoEntry: false })
-    return info?.isFile() ? 'file' : info?.isDirectory() ? 'directory' : undefined
+    return info?.isFile() ? "file" : info?.isDirectory() ? "directory" : undefined
   },
 ): InputSize {
-  const result = unmeasured('spec_unmeasurable')
+  const result = unmeasured("spec_unmeasurable")
   result.sources.spec = { path: spec, sha256: hashDocument(text) }
   const doc = readSpecFrontmatter(text)
-  const lines = (doc.format === 'frontmatter' ? doc.body : text).split(/\r?\n/)
+  const lines = (doc.format === "frontmatter" ? doc.body : text).split(/\r?\n/)
   const visible = outsideFences(lines)
   const start = visible.findIndex((line) => /^##\s+할 일\s*#*\s*$/.test(line))
   if (start >= 0) {
     const end = visible.findIndex((line, i) => i > start && /^#{1,2}\s/.test(line))
     result.todo_count = visible.slice(start + 1, end < 0 ? undefined : end).filter((line) => /^(?:\d+[.)]|[-*+])\s+/.test(line)).length
   }
-  if (doc.format === 'invalid') return result
+  if (doc.format === "invalid") return result
   const candidates = new Map<string, string>()
   for (const path of planReferences(text).keys()) {
     const dir = planDirectory(path)
-    const absolute = resolve(root, dir.startsWith('~/') ? join(homedir(), dir.slice(2)) : dir)
+    const absolute = resolve(root, dir.startsWith("~/") ? join(homedir(), dir.slice(2)) : dir)
     if (!candidates.has(absolute)) candidates.set(absolute, dir)
   }
   const dirs = [...candidates.values()]
   result.sources.plan_linked = dirs.length > 0
-  if (dirs.length > 1) return { ...result, reason: 'plan_ambiguous' }
+  if (dirs.length > 1) return { ...result, reason: "plan_ambiguous" }
   let planned: Set<string> | null = null
   if (dirs.length === 1) {
     try {
@@ -115,24 +115,24 @@ export function measureInput(
       result.planned_file_count = planned.size
       result.sources.plan = measured.evidence
     } catch {
-      return { ...result, reason: 'plan_unverified' }
+      return { ...result, reason: "plan_unverified" }
     }
   }
   const owned = new Set<string>()
   const declarations = ownedPaths(lines, doc)
-  if (doc.format === 'legacy' && !declarations.length && !visible.some((line) => /^\s*(?:[-*]\s+)?담당:/.test(line))) return result
-  if (doc.format === 'frontmatter' && !doc.meta.paths) return result
+  if (doc.format === "legacy" && !declarations.length && !visible.some((line) => /^\s*(?:[-*]\s+)?담당:/.test(line))) return result
+  if (doc.format === "frontmatter" && !doc.meta.paths) return result
   for (const [raw] of declarations) {
-    const directoryGlob = raw.endsWith('/**')
+    const directoryGlob = raw.endsWith("/**")
     const name = fileName(directoryGlob ? raw.slice(0, -2) : raw, root)
-    if (!name) return { ...result, reason: 'scope_unverified' }
+    if (!name) return { ...result, reason: "scope_unverified" }
     const kind = fileKind(name)
-    if (!directoryGlob && (kind === 'file' || (!kind && !raw.endsWith('/')))) {
+    if (!directoryGlob && (kind === "file" || (!kind && !raw.endsWith("/")))) {
       owned.add(name)
       continue
     }
     const covered = [...(planned ?? [])].filter((file) => file.startsWith(`${name}/`))
-    if (!covered.length) return { ...result, reason: 'scope_unverified' }
+    if (!covered.length) return { ...result, reason: "scope_unverified" }
     for (const file of covered) owned.add(file)
   }
   result.owned_file_count = owned.size
@@ -161,29 +161,29 @@ export type WorkAssignment = {
 
 export function workAssignments(repo: string): WorkAssignment[] {
   try {
-    const rows: unknown = JSON.parse(readFileSync(join(pathOf('state', repo), 'work-assignments.json'), 'utf8'))
-    if (!Array.isArray(rows) || rows.some((row) => !row || typeof row.work_id !== 'string' || !Array.isArray(row.tasks) || !Array.isArray(row.dispatches))) throw new Error('최초 배정 기록 형식 오류')
+    const rows: unknown = JSON.parse(readFileSync(join(pathOf("state", repo), "work-assignments.json"), "utf8"))
+    if (!Array.isArray(rows) || rows.some((row) => !row || typeof row.work_id !== "string" || !Array.isArray(row.tasks) || !Array.isArray(row.dispatches))) throw new Error("최초 배정 기록 형식 오류")
     return rows
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
     throw error
   }
 }
 
 async function update<T>(repo: string, change: (rows: WorkAssignment[]) => T): Promise<T> {
-  const dir = ensure('state', repo)
-  const lock = join(dir, 'work-assignments.lock')
-  if (!(await acquireLock(lock, Date.now() + 5000))) throw new Error('최초 배정 기록 잠금 시간 초과')
+  const dir = ensure("state", repo)
+  const lock = join(dir, "work-assignments.lock")
+  if (!(await acquireLock(lock, Date.now() + 5000))) throw new Error("최초 배정 기록 잠금 시간 초과")
   try {
     const rows = workAssignments(repo)
     const result = change(rows)
-    const file = join(dir, 'work-assignments.json')
+    const file = join(dir, "work-assignments.json")
     try {
-      writeFileSync(file, '[]\n', { flag: 'wx' })
+      writeFileSync(file, "[]\n", { flag: "wx" })
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
     }
-    atomicWrite(file, JSON.stringify(rows, null, 2) + '\n')
+    atomicWrite(file, JSON.stringify(rows, null, 2) + "\n")
     return result
   } finally {
     releaseLock(lock)
@@ -201,7 +201,7 @@ export function assignedWorkId(repo: string, dispatch: string | null, task: stri
 
 type Request = { spec: string; text: string; worktree: string; branch: string; task: string | null; previous: string | null; at: string; boardItem?: string | null }
 export type AssignmentClaim = { work_id: string; token: string; allocation?: RoutingAllocation }
-export async function claimAssignment(repo: string, request: Request, allocate?: (input: InputSize) => RoutingAllocation): Promise<AssignmentClaim | 'pending' | undefined> {
+export async function claimAssignment(repo: string, request: Request, allocate?: (input: InputSize) => RoutingAllocation): Promise<AssignmentClaim | "pending" | undefined> {
   const { text, branch, at, task, previous } = request
   const spec = relative(realPath(repo), realPath(request.spec))
   const item = boardIdOf(text)?.id ?? request.boardItem
@@ -211,7 +211,7 @@ export async function claimAssignment(repo: string, request: Request, allocate?:
   return update(repo, (rows) => {
     const priorKey = continuation ? assignedWorkId(repo, previous, task) : undefined
     const row = continuation ? rows.find((entry) => entry.work_id === priorKey) : rows.find(same)
-    if (row?.pending || (!continuation && (row?.first_started_at || row?.dispatches.some((id) => !row.failed_dispatches?.includes(id))))) return 'pending'
+    if (row?.pending || (!continuation && (row?.first_started_at || row?.dispatches.some((id) => !row.failed_dispatches?.includes(id))))) return "pending"
     const history = launchHistory(repo)
     const priorLaunches = launchesAt(repo, request.worktree)
     const earlierStart = [...history, ...priorLaunches].some(
@@ -230,7 +230,7 @@ export async function claimAssignment(repo: string, request: Request, allocate?:
       board,
       tasks: [],
       dispatches: [],
-      input_size: continuation || earlierStart ? unmeasured('first_dispatch_unverified') : measureInput(request.worktree, spec, text),
+      input_size: continuation || earlierStart ? unmeasured("first_dispatch_unverified") : measureInput(request.worktree, spec, text),
     }
     if (!row) {
       if (allocate) target.allocation = allocate(target.input_size)
@@ -259,7 +259,7 @@ function applyStart(row: WorkAssignment, evidence: StartEvidence): string {
     row.failed_dispatches ??= []
     if (!row.failed_dispatches.includes(evidence.dispatch)) row.failed_dispatches.push(evidence.dispatch)
   }
-  if (evidence.dispatch && evidence.startedAt && !row.first_started_at && row.input_size.reason !== 'first_dispatch_unverified') {
+  if (evidence.dispatch && evidence.startedAt && !row.first_started_at && row.input_size.reason !== "first_dispatch_unverified") {
     row.first_started_at = evidence.startedAt
     row.first_dispatch = evidence.dispatch
   }
@@ -304,8 +304,8 @@ export async function reconcileWaitingAssignments(repo: string, run: string, rea
       const saved = history.get(receipt.dispatch)
       const recordedStart = saved?.task === receipt.task && saved.work_id === workId
       const matches = worker?.taskId === receipt.task
-      const started = recordedStart || (matches && (['running', 'completed'].includes(String(worker.dispatchStatus)) || ['working', 'ready', 'succeeded'].includes(String(worker.workerState))))
-      const ended = matches && ['failed', 'canceled'].includes(String(worker.dispatchStatus))
+      const started = recordedStart || (matches && (["running", "completed"].includes(String(worker.dispatchStatus)) || ["working", "ready", "succeeded"].includes(String(worker.workerState))))
+      const ended = matches && ["failed", "canceled"].includes(String(worker.dispatchStatus))
       if (!started && !ended) continue
       if (started && !recordedStart) recordHistory(repo, receipt)
       applyStart(row, { task: receipt.task, dispatch: receipt.dispatch, startedAt: started ? receipt.at : null })
@@ -335,27 +335,27 @@ export async function recoverAssignment(
 }
 
 function readHistorical(repo: string, document: HistoricalDocument): string {
-  if ('commit' in document) {
-    if (!/^[a-f0-9]{40}$/.test(document.commit) || isAbsolute(document.path) || !fileName(document.path, repo)) throw new Error('문서 버전 형식 오류')
-    const found = git(repo, ['cat-file', 'blob', `${document.commit}:${document.path}`])
-    if (found.code !== 0) throw new Error('문서 버전 조회 실패')
+  if ("commit" in document) {
+    if (!/^[a-f0-9]{40}$/.test(document.commit) || isAbsolute(document.path) || !fileName(document.path, repo)) throw new Error("문서 버전 형식 오류")
+    const found = git(repo, ["cat-file", "blob", `${document.commit}:${document.path}`])
+    if (found.code !== 0) throw new Error("문서 버전 조회 실패")
     return found.stdout
   }
   const text = readDocument(repo, document.path)
-  if (hashDocument(text) !== document.sha256) throw new Error('문서 해시 불일치')
+  if (hashDocument(text) !== document.sha256) throw new Error("문서 해시 불일치")
   return text
 }
 
 export function restoreFirstInput(repo: string, first: LaunchHistory | undefined): InputSize {
-  if (!first) return unmeasured('first_dispatch_unverified')
+  if (!first) return unmeasured("first_dispatch_unverified")
   const proof = first.first_input
-  if (!proof || proof.dispatch !== first.dispatch || proof.version !== INPUT_SIZE_VERSION) return unmeasured('initial_version_missing')
-  if (typeof proof.plan_linked !== 'boolean') return unmeasured('plan_link_unknown')
-  if (proof.source === 'counts') {
+  if (!proof || proof.dispatch !== first.dispatch || proof.version !== INPUT_SIZE_VERSION) return unmeasured("initial_version_missing")
+  if (typeof proof.plan_linked !== "boolean") return unmeasured("plan_link_unknown")
+  if (proof.source === "counts") {
     const { todo_count, owned_file_count, planned_file_count } = proof
     const counted = (n: unknown) => Number.isSafeInteger(n) && Number(n) >= 0
-    if (proof.owned_rule !== 'declared-files' || !counted(todo_count) || !counted(owned_file_count) || (proof.plan_linked ? !counted(planned_file_count) : planned_file_count !== null)) {
-      return unmeasured('initial_counts_unverified')
+    if (proof.owned_rule !== "declared-files" || !counted(todo_count) || !counted(owned_file_count) || (proof.plan_linked ? !counted(planned_file_count) : planned_file_count !== null)) {
+      return unmeasured("initial_counts_unverified")
     }
     return {
       version: INPUT_SIZE_VERSION,
@@ -370,18 +370,18 @@ export function restoreFirstInput(repo: string, first: LaunchHistory | undefined
     const text = readHistorical(repo, proof.spec)
     const readPlan = (path: string) => {
       const document = proof.plan.find((file) => normalize(file.path) === normalize(path))
-      if (!document) throw new Error('계획 버전 누락')
+      if (!document) throw new Error("계획 버전 누락")
       return readHistorical(repo, document)
     }
     const result = measureInput(repo, proof.spec.path, text, readPlan, (path) => {
-      if (!('commit' in proof.spec)) return undefined
-      const kind = git(repo, ['cat-file', '-t', `${proof.spec.commit}:${path}`]).stdout.trim()
-      return kind === 'blob' ? 'file' : kind === 'tree' ? 'directory' : undefined
+      if (!("commit" in proof.spec)) return undefined
+      const kind = git(repo, ["cat-file", "-t", `${proof.spec.commit}:${path}`]).stdout.trim()
+      return kind === "blob" ? "file" : kind === "tree" ? "directory" : undefined
     })
-    if (result.sources.plan_linked !== proof.plan_linked) return unmeasured('plan_link_unknown')
-    return result.reason === 'plan_unverified' ? unmeasured('document_version_unverified') : result
+    if (result.sources.plan_linked !== proof.plan_linked) return unmeasured("plan_link_unknown")
+    return result.reason === "plan_unverified" ? unmeasured("document_version_unverified") : result
   } catch {
-    return unmeasured('document_version_unverified')
+    return unmeasured("document_version_unverified")
   }
 }
 

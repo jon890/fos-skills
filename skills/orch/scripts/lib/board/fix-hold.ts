@@ -1,12 +1,12 @@
-import { randomUUID } from 'node:crypto'
-import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { isObject } from '../../core/json.ts'
-import { apiTarget } from '../github/gh.ts'
-import { failureText, github, type RepoRef } from '../github/port.ts'
-import { git } from '../git.ts'
-import { withOwnerLock } from '../owner-lock.ts'
-import { makeParent, pathOf } from '../paths.ts'
+import { randomUUID } from "node:crypto"
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { isObject } from "../../core/json.ts"
+import { apiTarget } from "../github/gh.ts"
+import { failureText, github, type RepoRef } from "../github/port.ts"
+import { git } from "../git.ts"
+import { withOwnerLock } from "../owner-lock.ts"
+import { makeParent, pathOf } from "../paths.ts"
 
 const SHA = /^[a-f0-9]{40}$/i
 
@@ -20,22 +20,22 @@ function repositoryKey(ref: RepoRef, pr: string | number): string {
 }
 
 function draftFile(repo: string): string {
-  return join(pathOf('state', repo), 'fix-drafts.json')
+  return join(pathOf("state", repo), "fix-drafts.json")
 }
 
 function readDrafts(file: string): FixDrafts {
   let data: unknown
   try {
-    data = JSON.parse(readFileSync(file, 'utf8'))
+    data = JSON.parse(readFileSync(file, "utf8"))
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {}
     throw error
   }
   if (
     !isObject(data) ||
     Object.entries(data).some(
       ([key, row]) =>
-        !FIX_KEY.test(key) || !isObject(row) || typeof row.dispatch !== 'string' || typeof row.head !== 'string' || !SHA.test(row.head) || typeof row.nonce !== 'string' || typeof row.at !== 'string',
+        !FIX_KEY.test(key) || !isObject(row) || typeof row.dispatch !== "string" || typeof row.head !== "string" || !SHA.test(row.head) || typeof row.nonce !== "string" || typeof row.at !== "string",
     )
   )
     throw new Error(`수정 요청 Draft 기록을 읽지 못했다: ${file}`)
@@ -53,11 +53,11 @@ function writeDrafts(file: string, records: FixDrafts): void {
 }
 
 function openPr(repo: string, pr: string) {
-  const got = github().pulls.viewJson(pr, 'headRefName,headRefOid,state,url,isDraft', { cwd: repo, cache: false, repoFromCwd: true })
+  const got = github().pulls.viewJson(pr, "headRefName,headRefOid,state,url,isDraft", { cwd: repo, cache: false, repoFromCwd: true })
   if (!got.ok) throw new Error(failureText(got.failure))
   const { headRefName, headRefOid, state, url, isDraft } = got.value
-  const target = typeof url === 'string' ? apiTarget(url) : null
-  if (state !== 'OPEN' || typeof headRefName !== 'string' || !headRefName || typeof headRefOid !== 'string' || !SHA.test(headRefOid) || !target || typeof isDraft !== 'boolean') {
+  const target = typeof url === "string" ? apiTarget(url) : null
+  if (state !== "OPEN" || typeof headRefName !== "string" || !headRefName || typeof headRefOid !== "string" || !SHA.test(headRefOid) || !target || typeof isDraft !== "boolean") {
     throw new Error(`열린 PR #${pr} 의 저장소, 브랜치, head 와 Draft 상태를 확인하지 못했다`)
   }
   return { branch: headRefName, head: headRefOid.toLowerCase(), target, key: repositoryKey(target, pr), draft: isDraft }
@@ -73,7 +73,7 @@ export function holdForFix(repo: string, pr: string, dispatch: string, takeOver:
   makeParent(file, repo)
   return withOwnerLock(`${file}.lock`, () => {
     const remote = openPr(repo, pr)
-    const local = git(repo, ['branch', '--show-current'])
+    const local = git(repo, ["branch", "--show-current"])
     if (local.code !== 0 || local.stdout.trim() !== remote.branch) {
       throw new Error(`PR #${pr} 의 브랜치가 worker 워크트리의 브랜치와 다르다`)
     }
@@ -151,12 +151,12 @@ export function pruneFixDrafts(repo: string, openPrs: readonly { url: string; nu
   }
   const closed: string[] = []
   for (const [repository, prs] of candidates) {
-    const split = repository.indexOf('/')
+    const split = repository.indexOf("/")
     const ref = { host: repository.slice(0, split), slug: repository.slice(split + 1) }
     const got = github().pulls.byNumbers(ref, prs, false, { cwd: repo })
     if (!got.ok) throw new Error(failureText(got.failure))
     for (const [pr, facts] of got.value) {
-      if (facts.state === 'CLOSED' || facts.state === 'MERGED') closed.push(repositoryKey(ref, pr))
+      if (facts.state === "CLOSED" || facts.state === "MERGED") closed.push(repositoryKey(ref, pr))
     }
   }
   if (closed.length === 0) return

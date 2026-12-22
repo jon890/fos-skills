@@ -10,38 +10,38 @@
 // 확인 날짜가 없거나 날짜 꼴이 아니면 verified 는 null(날짜 모름)이다.
 // git 은 lib/proc.ts 의 run 으로 부른다. 테스트는 withRun 으로 가짜 실행 함수를 넣는다.
 
-import { existsSync, mkdirSync } from 'node:fs'
-import { join } from 'node:path'
-import { keyOfPath, parseDoc, PUBLIC_DIR, type PublicDoc } from '../../core/knowledge-public.ts'
-import { orchDir } from '../paths.ts'
-import { run } from '../proc.ts'
+import { existsSync, mkdirSync } from "node:fs"
+import { join } from "node:path"
+import { keyOfPath, parseDoc, PUBLIC_DIR, type PublicDoc } from "../../core/knowledge-public.ts"
+import { orchDir } from "../paths.ts"
+import { run } from "../proc.ts"
 
 export type PublicFile = { path: string; key: string; text: string; doc: PublicDoc | null; verified: string | null }
 export type PublicRead = { ok: true; commit: string; branch: string; files: PublicFile[] } | { ok: false; error: string }
 
 // 받는 쪽과 검색이 원격 객체를 받아 둘 bare 저장소. 저장소 checkout 의 작업 트리와 참조를 건드리지 않는다
 export function publicDataDir(repo: string): string {
-  return join(orchDir(repo), 'data', 'knowledge-public-repo')
+  return join(orchDir(repo), "data", "knowledge-public-repo")
 }
 
 export function publicCacheDir(repo: string): string {
-  return join(publicDataDir(repo), 'cache.git')
+  return join(publicDataDir(repo), "cache.git")
 }
 
-const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 200)
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 200)
 
 function gitIn(gitDir: string, args: string[], timeoutMs = 60_000) {
-  return run(['git', '--git-dir', gitDir, ...args], { timeoutMs })
+  return run(["git", "--git-dir", gitDir, ...args], { timeoutMs })
 }
 
 // 원격의 기본 브랜치와 그 커밋. 실패하면 이유다
 export function remoteHead(remote: string, cwd?: string): { branch: string; commit: string } | { error: string } {
-  const done = run(['git', 'ls-remote', '--symref', remote, 'HEAD'], { timeoutMs: 60_000, ...(cwd ? { cwd } : {}) })
-  if (done.timedOut) return { error: '원격 조회가 시간 한도를 넘겼다' }
+  const done = run(["git", "ls-remote", "--symref", remote, "HEAD"], { timeoutMs: 60_000, ...(cwd ? { cwd } : {}) })
+  if (done.timedOut) return { error: "원격 조회가 시간 한도를 넘겼다" }
   if (done.code !== 0) return { error: `원격 조회 실패: ${oneLine(done.stderr) || `종료 코드 ${done.code}`}` }
   const ref = /^ref:\s+refs\/heads\/(\S+)\s+HEAD$/m.exec(done.stdout)
   const sha = /^([0-9a-f]{40})\s+HEAD$/m.exec(done.stdout)
-  if (!ref || !sha) return { error: '원격 기본 브랜치를 읽지 못했다' }
+  if (!ref || !sha) return { error: "원격 기본 브랜치를 읽지 못했다" }
   return { branch: ref[1], commit: sha[1] }
 }
 
@@ -49,29 +49,29 @@ export function remoteHead(remote: string, cwd?: string): { branch: string; comm
 export function fetchCommit(gitDir: string, remote: string, branch: string, commit: string): string | null {
   if (!existsSync(gitDir)) {
     mkdirSync(gitDir, { recursive: true })
-    const init = run(['git', 'init', '--bare', '-q', gitDir], { timeoutMs: 30_000 })
+    const init = run(["git", "init", "--bare", "-q", gitDir], { timeoutMs: 30_000 })
     if (init.code !== 0) return `받을 저장소를 만들지 못했다: ${oneLine(init.stderr)}`
   }
-  if (gitIn(gitDir, ['cat-file', '-e', `${commit}^{commit}`]).code === 0) return null
-  const got = gitIn(gitDir, ['fetch', '-q', '--no-tags', remote, `refs/heads/${branch}`], 120_000)
+  if (gitIn(gitDir, ["cat-file", "-e", `${commit}^{commit}`]).code === 0) return null
+  const got = gitIn(gitDir, ["fetch", "-q", "--no-tags", remote, `refs/heads/${branch}`], 120_000)
   if (got.code !== 0) return `기본 브랜치를 받지 못했다: ${oneLine(got.stderr) || `종료 코드 ${got.code}`}`
-  if (gitIn(gitDir, ['cat-file', '-e', `${commit}^{commit}`]).code !== 0) return '고정한 커밋을 받지 못했다'
+  if (gitIn(gitDir, ["cat-file", "-e", `${commit}^{commit}`]).code !== 0) return "고정한 커밋을 받지 못했다"
   return null
 }
 
 // 고정 커밋 트리의 공개 문서. 일반 파일만 읽는다
 export function filesAt(gitDir: string, commit: string): PublicFile[] | { error: string } {
-  const listed = gitIn(gitDir, ['ls-tree', '-z', commit, '--', `${PUBLIC_DIR}/`])
+  const listed = gitIn(gitDir, ["ls-tree", "-z", commit, "--", `${PUBLIC_DIR}/`])
   if (listed.code !== 0) return { error: `공개 폴더를 읽지 못했다: ${oneLine(listed.stderr)}` }
   const files: PublicFile[] = []
-  for (const entry of listed.stdout.split('\0')) {
+  for (const entry of listed.stdout.split("\0")) {
     const m = /^(\d{6}) (\w+) ([0-9a-f]{40})\t(.+)$/.exec(entry)
     if (!m) continue
     const [, mode, type, object, path] = m
-    if (type !== 'blob' || (mode !== '100644' && mode !== '100755')) continue
+    if (type !== "blob" || (mode !== "100644" && mode !== "100755")) continue
     const key = keyOfPath(path)
     if (key === null) continue
-    const blob = gitIn(gitDir, ['cat-file', 'blob', object])
+    const blob = gitIn(gitDir, ["cat-file", "blob", object])
     if (blob.code !== 0) return { error: `${path} 를 읽지 못했다: ${oneLine(blob.stderr)}` }
     const doc = parseDoc(blob.stdout)
     files.push({ path, key, text: blob.stdout, doc, verified: doc?.verified ?? null })
@@ -82,10 +82,10 @@ export function filesAt(gitDir: string, commit: string): PublicFile[] | { error:
 // 원격 기본 브랜치를 고정하고 공개 문서를 읽는다. remote 는 원격 이름(cwd 의 저장소 기준)이나 주소, 경로다
 export function readPublicDocs(input: { remote: string; gitDir: string; cwd?: string }): PublicRead {
   const head = remoteHead(input.remote, input.cwd)
-  if ('error' in head) return { ok: false, error: head.error }
+  if ("error" in head) return { ok: false, error: head.error }
   const fetched = fetchCommit(input.gitDir, input.remote, head.branch, head.commit)
   if (fetched !== null) return { ok: false, error: fetched }
   const files = filesAt(input.gitDir, head.commit)
-  if ('error' in files) return { ok: false, error: files.error }
+  if ("error" in files) return { ok: false, error: files.error }
   return { ok: true, commit: head.commit, branch: head.branch, files }
 }

@@ -39,36 +39,36 @@
 //
 // 이 파일은 명령으로 실행될 때만 스스로 돈다.
 
-import { existsSync, realpathSync, statSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
-import { check as checkReadability, findingRows, isFailure } from './check-readability.ts'
-import { isMain, readStdin, spawnSync, write } from './io.ts'
-import { pyJson, pyLen, pyReadText, pySplitLines, pyStrCompare, pyStrip, PY_SPACE } from './kit/py.ts'
+import { existsSync, realpathSync, statSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
+import { check as checkReadability, findingRows, isFailure } from "./check-readability.ts"
+import { isMain, readStdin, spawnSync, write } from "./io.ts"
+import { pyJson, pyLen, pyReadText, pySplitLines, pyStrCompare, pyStrip, PY_SPACE } from "./kit/py.ts"
 
 // 금지어를 부분 문자열로 품고 있지만 그 자체로는 정당한 합성어.
 // 한국어 금지어는 조사가 붙어 「시험이」 처럼 쓰이므로 부분 문자열로 찾아야 한다.
 // 그래서 「시험적」(experimental) 처럼 다른 뜻의 낱말도 같이 걸린다.
 // 뒤 글자가 한글인지로는 조사와 합성어를 구분할 수 없어, 예외는 여기에 명시한다.
 // 검사 전에 이 낱말들을 줄에서 지우므로, 같은 줄에 맨 「시험」이 따로 있으면 그건 여전히 잡힌다.
-export const COMPOUND_ALLOW = ['시험적', '판이하', '줄이 선다', '줄이 서야', '판가름', '원천징수', '원천적', '원천 기술', '원천기술', '원천봉쇄', '실린더', '실어증', '잇자국']
+export const COMPOUND_ALLOW = ["시험적", "판이하", "줄이 선다", "줄이 서야", "판가름", "원천징수", "원천적", "원천 기술", "원천기술", "원천봉쇄", "실린더", "실어증", "잇자국"]
 
 // experiment 뜻이라 허용하는 구. 매핑 표는 부분 문자열만 막아서, 금지어를 「시험」으로 두면 이 구도 걸리고
 // 이 구만 금지어로 두면 「시험을 돌린다」 같은 test 뜻은 빠진다. 표에 예외 열이 없어 여기서 지운다.
 // 바로 앞 글자가 한글이면 「재시험 기능」처럼 test 뜻이라 지우지 않는다.
 // 앞 낱말이 시험 종류면 「단위 시험 기능」도 test 뜻이라 지우지 않는다. 종류는 이 집합이 전부다.
-const SIHEOM_EXPERIMENT = ['시험 기능', '시험 운영']
-const SIHEOM_KIND = new Set(['단위', '통합', '회귀', '성능', '부하'])
+const SIHEOM_EXPERIMENT = ["시험 기능", "시험 운영"]
+const SIHEOM_KIND = new Set(["단위", "통합", "회귀", "성능", "부하"])
 
 function previousToken(text: string, at: number): string {
   const head = text.slice(0, at).trimEnd()
-  const cut = Math.max(head.lastIndexOf(' '), head.lastIndexOf('\t'))
+  const cut = Math.max(head.lastIndexOf(" "), head.lastIndexOf("\t"))
   return head.slice(cut + 1)
 }
 
 function maskExperimentSiheom(line: string): string {
   let out = line
   for (const phrase of SIHEOM_EXPERIMENT) {
-    let next = ''
+    let next = ""
     let from = 0
     while (from < out.length) {
       const at = out.indexOf(phrase, from)
@@ -76,7 +76,7 @@ function maskExperimentSiheom(line: string): string {
         next += out.slice(from)
         break
       }
-      const before = at > 0 ? out[at - 1] : ''
+      const before = at > 0 ? out[at - 1] : ""
       const keep = /[가-힣]/.test(before) || SIHEOM_KIND.has(previousToken(out, at))
       next += out.slice(from, at)
       if (keep) next += phrase
@@ -91,8 +91,8 @@ function maskExperimentSiheom(line: string): string {
 // 금지어를 품은 고유명사(게임 콘텐츠 이름, 제품명, 인용한 원문 제목)는 이 스킬이 알 수 없어
 // 쓰는 저장소가 적는다. 줄에서 그 문자열을 지우고 검사하므로 문자열 밖의 금지어는 그대로 잡힌다.
 // 파일 하나가 COMPOUND_ALLOW 와 같은 효과를 낸다. 찾는 방법은 findAllowFile 이 소유한다.
-const ALLOW_FILE = join('.claude', 'korean-check-allow.txt')
-const ALLOW_ENV = 'KOREAN_CHECK_ALLOW'
+const ALLOW_FILE = join(".claude", "korean-check-allow.txt")
+const ALLOW_ENV = "KOREAN_CHECK_ALLOW"
 // 한 글자 항목은 줄의 거의 모든 곳을 지워 검사를 끄는 것과 같아 읽지 않는다.
 const ALLOW_MIN_LENGTH = 2
 
@@ -105,9 +105,9 @@ const ALLOW_MIN_LENGTH = 2
 // 「실」 은 「사실을」, 「결실을」 처럼 「실을」 을 품은 낱말이 많아 더했다. 「실린더」 같은 낱말은 COMPOUND_ALLOW 에 둔다.
 // 「걷」 은 「뒤걷어」 처럼 앞에 붙은 합성어를 건너뛰려고 더했다. 「걷잡」 은 등록한 꼴이 아니라 걸리지 않는다.
 // 「잇」 은 「뒤잇는」, 「줄잇는」 처럼 앞에 붙은 합성어가 비유가 아닌 낱말이라 더했다.
-export const WORD_START_PREFIXES = ['판', '날', '손', '거', '걸', '서', '갈', '실', '잇', '걷', '가르', '가를', '가름']
+export const WORD_START_PREFIXES = ["판", "날", "손", "거", "걸", "서", "갈", "실", "잇", "걷", "가르", "가를", "가름"]
 
-const CODE_PLACEHOLDER = '\x00'
+const CODE_PLACEHOLDER = "\x00"
 
 // Python 의 \s 와 같은 공백 글자(정규식 문자 클래스의 안쪽)
 const SPACE = PY_SPACE.slice(1, -1)
@@ -118,15 +118,15 @@ const SPACE = PY_SPACE.slice(1, -1)
 // 파일 이름 뒤의 「`remote.md` 표」 는 문서 표라서 확장자로 끝나는 코드 스팬은 뺀다.
 // 「DB 표준」, 「표시」 가 걸리지 않도록 뒤에 조사나 공백, 문장 부호가 올 때만 건다.
 const AFTER = `(?=[을를이가는은의에로와과도만]|[${SPACE}.,;:)]|$)`
-const IDENT = '`(?![^`]*\\.(?:md|py|sh|json|ya?ml|txt|toml|[jt]sx?)`)[^`]+`'
+const IDENT = "`(?![^`]*\\.(?:md|py|sh|json|ya?ml|txt|toml|[jt]sx?)`)[^`]+`"
 const DB_WORD = /(?:DB|SQL|테이블|컬럼)/i
 const DB_CONTEXT_PATTERNS: [string, RegExp][] = [
-  ['DB 표', new RegExp(`DB 표${AFTER}`)],
-  ['`식별자` 표', new RegExp(`${IDENT} 표${AFTER}`)],
-  ['`식별자` 칸', new RegExp(`${IDENT} 칸${AFTER}`)],
+  ["DB 표", new RegExp(`DB 표${AFTER}`)],
+  ["`식별자` 표", new RegExp(`${IDENT} 표${AFTER}`)],
+  ["`식별자` 칸", new RegExp(`${IDENT} 칸${AFTER}`)],
 ]
 
-const TABLE_HEADING = '## 어색한 말 매핑 표'
+const TABLE_HEADING = "## 어색한 말 매핑 표"
 const SECTION_HEADING = /^## /
 const TABLE_ROW = /^\| /
 const TABLE_RULE_ROW = new RegExp(`^\\|[${SPACE}]*-`)
@@ -148,7 +148,7 @@ const FENCE = /^[ \t]*```/
 const TABLE_LINE = /^[ \t]*\|/
 const LINK_DEFINITION = /^[ \t]*\[[^\]]+\]:/
 
-const INLINE_PLUS = new RegExp(`([^${SPACE}]+) \\+ ([^${SPACE}]+)`, 'g')
+const INLINE_PLUS = new RegExp(`([^${SPACE}]+) \\+ ([^${SPACE}]+)`, "g")
 // 코드 스팬이나 대문자 상수를 연결하는 `+` 는 항목 나열이 아니라 값의 조합이다.
 const CONSTANT = /^[A-Z][A-Z0-9_]*[,.;:)]*$/
 
@@ -161,7 +161,7 @@ export type Matcher = [string, (line: string) => RegExpExecArray | null]
 
 // ` + ` 양옆이 모두 코드 스팬이나 대문자 상수면 항목 이어 붙이기가 아니다.
 function joinsItems(match: RegExpMatchArray): boolean {
-  const left = match[1].replace(/^\(+/, '')
+  const left = match[1].replace(/^\(+/, "")
   const right = match[2]
   return ![left, right].every((side) => side.includes(CODE_PLACEHOLDER) || CONSTANT.test(side))
 }
@@ -174,7 +174,7 @@ function joinsItems(match: RegExpMatchArray): boolean {
 export function rulesPath(): string {
   const override = process.env.KOREAN_STYLE_RULES
   if (override) return override
-  return join(dirname(realpathSync(import.meta.dirname)), 'references', 'korean-style.md')
+  return join(dirname(realpathSync(import.meta.dirname)), "references", "korean-style.md")
 }
 
 const isFile = (path: string): boolean => {
@@ -210,14 +210,14 @@ function tableRows(rules: string): { terms: string[]; advice: string }[] {
     if (SECTION_HEADING.test(line)) break
     if (!TABLE_ROW.test(line)) continue
     if (TABLE_RULE_ROW.test(line) || TABLE_HEADER_ROW.test(line)) continue
-    const cells = line.split('|')
-    const column = cells[1].replace(PARENTHESIZED, ' ')
+    const cells = line.split("|")
+    const column = cells[1].replace(PARENTHESIZED, " ")
     rows.push({
       terms: column
-        .split('/')
+        .split("/")
         .map((part) => pyStrip(part))
         .filter(Boolean),
-      advice: pyStrip(cells[3] ?? ''),
+      advice: pyStrip(cells[3] ?? ""),
     })
   }
   return rows
@@ -246,7 +246,7 @@ const HANGUL = /[가-힣]/
 // 금지어를 글자 그대로 찾는다. 정규식으로 컴파일하지 않는다.
 // 앞쪽 일치가 경계에 걸리지 않으면 다음 일치를 본다.
 function findTerm(line: string, term: string, accept: (index: number) => boolean): RegExpExecArray | null {
-  if (term === '') return null
+  if (term === "") return null
   let from = 0
   while (from <= line.length) {
     const index = line.indexOf(term, from)
@@ -273,8 +273,8 @@ export function buildMatchers(terms: string[], prefixes: readonly string[] = WOR
     const prefixed = prefixes.some((prefix) => term.startsWith(prefix))
     const accept = (line: string, index: number): boolean => {
       if (ENGLISH_TERM.test(term)) {
-        const before = index > 0 ? line[index - 1] : ''
-        const after = line[index + term.length] ?? ''
+        const before = index > 0 ? line[index - 1] : ""
+        const after = line[index + term.length] ?? ""
         return !LATIN_WORD.test(before) && !LATIN_WORD.test(after)
       }
       if (prefixed) return index === 0 || !HANGUL.test(line[index - 1])
@@ -301,7 +301,7 @@ function locate(raw: string, text: string): number | null {
 function describe(path: string, n: number, raw: string, term: string, match: RegExpExecArray, advice: string): string {
   const text = match[0]
   const column = locate(raw, text)
-  const where = column ? `열 ${column}, ` : ''
+  const where = column ? `열 ${column}, ` : ""
   return `${path}:${n}: 금지어 "${term}" (${where}걸린 글자 "${text}") — ${advice}`
 }
 
@@ -311,14 +311,14 @@ function describe(path: string, n: number, raw: string, term: string, match: Reg
 function findTargetEnd(target: string): number | null {
   let depth = 1
   let escaped = false
-  let inAngle = target.startsWith('<')
+  let inAngle = target.startsWith("<")
   for (let i = 0; i < target.length; i++) {
     const ch = target[i]
     if (escaped) escaped = false
-    else if (ch === '\\') escaped = true
-    else if (inAngle) inAngle = ch !== '>'
-    else if (ch === '(') depth++
-    else if (ch === ')') {
+    else if (ch === "\\") escaped = true
+    else if (inAngle) inAngle = ch !== ">"
+    else if (ch === "(") depth++
+    else if (ch === ")") {
       depth--
       if (depth === 0) return i
     }
@@ -333,8 +333,8 @@ function findTargetEnd(target: string): number | null {
 // 짝이 맞는 괄호를 찾지 못하면 남은 부분을 손대지 않고 그대로 둔다.
 function stripLinkTargets(input: string): string {
   let line = input
-  let kept = ''
-  for (let mark = line.indexOf(']('); mark >= 0; mark = line.indexOf('](')) {
+  let kept = ""
+  for (let mark = line.indexOf("]("); mark >= 0; mark = line.indexOf("](")) {
     kept += line.slice(0, mark + 1) // 문구와 닫는 `]` 까지 남긴다
     const target = line.slice(mark + 2)
     const end = findTargetEnd(target)
@@ -356,7 +356,7 @@ function findAllowFile(path: string): string | null {
   for (;;) {
     const candidate = join(directory, ALLOW_FILE)
     if (isFile(candidate)) return candidate
-    if (existsSync(join(directory, '.git'))) return null
+    if (existsSync(join(directory, ".git"))) return null
     const parent = dirname(directory)
     if (parent === directory) return null
     directory = parent
@@ -373,7 +373,7 @@ function loadAllow(path: string): string[] {
     const entries = new Set<string>()
     for (const raw of pySplitLines(pyReadText(allowFile))) {
       const text = pyStrip(raw)
-      if (!text || text.startsWith('#')) continue
+      if (!text || text.startsWith("#")) continue
       if (pyLen(text) < ALLOW_MIN_LENGTH) {
         write(2, `korean-style-check: ${allowFile}: 너무 짧아 읽지 않는다: ${pyRepr(text)}\n`)
         continue
@@ -392,9 +392,9 @@ function loadAllow(path: string): string[] {
 // Python repr(str) 의 글자. 한 글자 항목만 찍으므로 작은따옴표와 역슬래시, 제어 문자만 다룬다
 function pyRepr(text: string): string {
   const quote = text.includes("'") && !text.includes('"') ? '"' : "'"
-  let out = ''
+  let out = ""
   for (const ch of text) {
-    if (ch === '\\') out += '\\\\'
+    if (ch === "\\") out += "\\\\"
     else if (ch === quote) out += `\\${quote}`
     else out += ch
   }
@@ -435,22 +435,22 @@ export function scan(path: string, matchers: Matcher[]): [string[], string[]] {
     if (TABLE_LINE.test(raw) || LINK_DEFINITION.test(raw)) return
 
     let line = stripLinkTargets(raw) // 링크 문구는 남기고 URL 제외
-    line = line.replace(AUTO_LINK, '') // 자동 링크 URL 제외
+    line = line.replace(AUTO_LINK, "") // 자동 링크 URL 제외
     let withSpans = line
-    for (const name of allowed) withSpans = withSpans.replaceAll(name, '') // 저장소 예외 파일의 고유명사. DB 문맥 검사에도 같이 적용한다
+    for (const name of allowed) withSpans = withSpans.replaceAll(name, "") // 저장소 예외 파일의 고유명사. DB 문맥 검사에도 같이 적용한다
     const plusLine = line.replace(CODE_SPAN, CODE_PLACEHOLDER) // + 판정은 코드 스팬 자리를 남긴다
-    line = line.replace(CODE_SPAN, '') // 코드 스팬 제외
-    for (const compound of allowed) line = line.replaceAll(compound, '') // 정당한 합성어와 저장소 예외 제외
+    line = line.replace(CODE_SPAN, "") // 코드 스팬 제외
+    for (const compound of allowed) line = line.replaceAll(compound, "") // 정당한 합성어와 저장소 예외 제외
     line = maskExperimentSiheom(line) // experiment 뜻의 「시험 기능」, 「시험 운영」
 
     for (const [term, search] of matchers) {
       const match = search(line)
-      if (match) found.push(describe(path, n, raw, term, match, 'korean-style 매핑 표의 권장 표현으로'))
+      if (match) found.push(describe(path, n, raw, term, match, "korean-style 매핑 표의 권장 표현으로"))
     }
     for (const [term, pattern] of DB_CONTEXT_PATTERNS) {
-      if (term !== 'DB 표' && !DB_WORD.test(withSpans)) continue
+      if (term !== "DB 표" && !DB_WORD.test(withSpans)) continue
       const match = pattern.exec(withSpans)
-      if (match) found.push(describe(path, n, raw, term, match, 'DB 의 표는 테이블, 칸은 컬럼으로'))
+      if (match) found.push(describe(path, n, raw, term, match, "DB 의 표는 테이블, 칸은 컬럼으로"))
     }
     if ([...plusLine.matchAll(INLINE_PLUS)].some(joinsItems)) warnings.push(`${path}:${n}: 경고: 인라인 + 연결 — 쉼표나 와/과, 또는 목록으로`)
   })
@@ -486,13 +486,13 @@ export function check(paths: string[], rules: string, matchers: Matcher[]): numb
     if (isFile(rules) && sameFile(path, rules)) continue
 
     const [found, warnings] = scan(path, matchers)
-    if (found.length || warnings.length) write(1, `${[...found, ...warnings].join('\n')}\n`)
+    if (found.length || warnings.length) write(1, `${[...found, ...warnings].join("\n")}\n`)
     if (found.length) status = Math.max(status, 1)
   }
   return status
 }
 
-const record = (value: unknown): Record<string, unknown> | null => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null)
+const record = (value: unknown): Record<string, unknown> | null => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null)
 
 // check-diff.ts addedLines 와 같은 hunk 머리. `@@ -이전 +시작,개수 @@` 에서 새 쪽 줄만 모은다.
 const DIFF_HUNK = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/
@@ -500,26 +500,26 @@ const DIFF_HUNK = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/
 // 훅이 이번 변경으로 볼 줄.
 // null 은 git 밖이거나 diff 를 구하지 못한 경우라 호출한 쪽이 파일 전체를 본다.
 // 'all' 은 추적하지 않는 파일이라 모든 줄이 이번 변경이다.
-function changedLineScope(path: string): Set<number> | 'all' | null {
+function changedLineScope(path: string): Set<number> | "all" | null {
   // 훅 입력은 docs/doc.md 같은 상대 경로일 수 있다. cwd 를 dirname 으로 두고 그 경로를 그대로 넘기면
   // docs/docs/doc.md 를 조회해, 추적 중인 파일도 새 파일로 보인다.
   const absolute = resolve(path)
   const cwd = dirname(absolute)
   const run = (args: string[]) => {
-    const done = spawnSync('git', args, { cwd, encoding: 'utf8' })
+    const done = spawnSync("git", args, { cwd, encoding: "utf8" })
     if (done.error || done.signal) return null
-    return { status: done.status ?? 1, stdout: String(done.stdout ?? '').replace(/\r\n?/g, '\n') }
+    return { status: done.status ?? 1, stdout: String(done.stdout ?? "").replace(/\r\n?/g, "\n") }
   }
-  const top = run(['rev-parse', '--show-toplevel'])
+  const top = run(["rev-parse", "--show-toplevel"])
   if (!top || top.status !== 0) return null
   // 인덱스에 없으면 새 파일이다. diff 는 추적하지 않는 파일을 빈 결과로 보이므로 모든 줄을 이번 변경으로 본다.
-  const listed = run(['ls-files', '--error-unmatch', '--', absolute])
+  const listed = run(["ls-files", "--error-unmatch", "--", absolute])
   if (!listed) return null
-  if (listed.status !== 0) return 'all'
-  const diff = run(['diff', '-U0', '--no-color', '--no-ext-diff', 'HEAD', '--', absolute])
+  if (listed.status !== 0) return "all"
+  const diff = run(["diff", "-U0", "--no-color", "--no-ext-diff", "HEAD", "--", absolute])
   if (!diff || diff.status !== 0) return null
   const lines = new Set<number>()
-  for (const row of diff.stdout.split('\n')) {
+  for (const row of diff.stdout.split("\n")) {
     const hunk = DIFF_HUNK.exec(row)
     if (!hunk) continue
     const start = Number(hunk[1])
@@ -543,7 +543,7 @@ const SUGGESTION_ROW = /^\d+  제안 \[/
 function hookRows(path: string, rows: string[]): string[] | null {
   if (!rows.length) return null
   const scope = changedLineScope(path)
-  if (scope === null || scope === 'all') return rows
+  if (scope === null || scope === "all") return rows
   const fresh: string[] = []
   let oldCount = 0
   for (const row of rows) {
@@ -568,8 +568,8 @@ export function runHook(input: string, rules: string, matchers: Matcher[]): obje
   const top = record(payload)
   if (!top) return null
   const field = (section: string, key: string) => record(top[section])?.[key]
-  const target = field('tool_input', 'file_path') || field('tool_response', 'filePath')
-  if (typeof target !== 'string' || !target.endsWith('.md') || !isFile(target)) return null
+  const target = field("tool_input", "file_path") || field("tool_response", "filePath")
+  if (typeof target !== "string" || !target.endsWith(".md") || !isFile(target)) return null
   if (isFile(rules) && sameFile(target, rules)) return null
 
   const [found, warnings] = scan(target, matchers)
@@ -580,8 +580,8 @@ export function runHook(input: string, rules: string, matchers: Matcher[]): obje
   const rows = hookRows(target, [...found, ...failed.flatMap((f) => findingRows(f)), ...warnings, ...rest.flatMap((f) => findingRows(f))])
   if (!rows) return null
 
-  const context = '한국어 표기 정책 점검 — 방금 편집한 파일에서 발견했다. 금지어와 실패는 지금 고치고(제안 줄이 있으면 참고한다), 경고는 문맥을 보고 판단한다.\n' + rows.join('\n')
-  return { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: context } }
+  const context = "한국어 표기 정책 점검 — 방금 편집한 파일에서 발견했다. 금지어와 실패는 지금 고치고(제안 줄이 있으면 참고한다), 경고는 문맥을 보고 판단한다.\n" + rows.join("\n")
+  return { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: context } }
 }
 
 // 명령 본체. stdout 과 stderr 에 직접 쓰고 종료 코드를 돌려준다. argv 는 명령 이름 뒤의 인자다.
@@ -592,12 +592,12 @@ export function main(argv: string[]): number {
     return 2
   }
 
-  if (argv[0] === '--hook') {
+  if (argv[0] === "--hook") {
     // 훅 모드는 늘 0 으로 끝난다. 편집을 막지 않고 결과만 알린다.
     // 금지어를 뽑지 못한 것도 stderr 로만 알리고 0 으로 끝낸다.
     const terms = loadTermsOrComplain(rules)
     if (!terms.length) return 0
-    let input = ''
+    let input = ""
     try {
       input = readStdin()
     } catch {
@@ -615,9 +615,9 @@ export function main(argv: string[]): number {
 
   // 이 검사기는 --text 를 받지 않는다. check 가 임시 파일로 바꿔 넘긴다.
   // 그대로 두면 옵션이 파일 경로로 읽혀 금지어가 있어도 통과로 끝난다 (실측).
-  const unknown = argv.filter((arg) => arg.startsWith('-'))
+  const unknown = argv.filter((arg) => arg.startsWith("-"))
   if (unknown.length) {
-    write(2, `korean-style-check: 다루지 않는 인자다: ${unknown.join(' ')}\n${USAGE}`)
+    write(2, `korean-style-check: 다루지 않는 인자다: ${unknown.join(" ")}\n${USAGE}`)
     return 2
   }
 

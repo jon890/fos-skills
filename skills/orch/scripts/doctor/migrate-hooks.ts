@@ -46,26 +46,26 @@
 //
 // GIT, PGREP 환경 변수로 실행 파일을 바꾼다.
 
-import { updateConfig } from '../lib/config.ts'
-import { gitBin, mainCheckout } from '../lib/git.ts'
-import { isObject } from '../core/json.ts'
-import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { isFile, realPath } from '../lib/fs.ts'
-import { ensureIgnored, NAMES, orchDir, requireMigrated } from '../lib/paths.ts'
-import { run } from '../lib/proc.ts'
-import { pyRegExp, shSplit } from '../lib/py.ts'
-import { emit } from '../lib/output.ts'
-import type { Rule as ShortRule } from '../lib/output.ts'
+import { updateConfig } from "../lib/config.ts"
+import { gitBin, mainCheckout } from "../lib/git.ts"
+import { isObject } from "../core/json.ts"
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { dirname, isAbsolute, join, relative } from "node:path"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { isFile, realPath } from "../lib/fs.ts"
+import { ensureIgnored, NAMES, orchDir, requireMigrated } from "../lib/paths.ts"
+import { run } from "../lib/proc.ts"
+import { pyRegExp, shSplit } from "../lib/py.ts"
+import { emit } from "../lib/output.ts"
+import type { Rule as ShortRule } from "../lib/output.ts"
 
 const SCRIPT = fileURLToPath(import.meta.url)
 // pgrep -f 의 확장 정규식이다. 옮긴 명령은 ps 의 명령줄이 `node … <이름>.ts` 이고, merge-queue.sh 는 남은 옛 경로다
-const BUSY = '(merge-queue|merge_queue|merge-with-finish|finish-pr)\\.(sh|py|ts)'
+const BUSY = "(merge-queue|merge_queue|merge-with-finish|finish-pr)\\.(sh|py|ts)"
 // finish-pr.ts 의 NUMBER_OK 와 같다. 만든 after-deploy.ts 에 그대로 적는다
-const NUMBER_OK = '^[A-Za-z0-9._/-]+$'
+const NUMBER_OK = "^[A-Za-z0-9._/-]+$"
 
 class Usage extends Error {}
 
@@ -77,7 +77,7 @@ const SHORT_RULES: ShortRule[] = [
   [/^만들 핸들러 (\S+)/, (m) => `WOULD-HANDLER ${m[1]}`],
   [/^설정에서 지움 (\S+)$/, (m) => `CONFIG-REMOVED ${m[1]}`],
   [/^설정에서 지울 키 (\S+)$/, (m) => `WOULD-CONFIG-REMOVE ${m[1]}`],
-  [/^옮길 칸이 없다$/, () => 'NOTHING'],
+  [/^옮길 칸이 없다$/, () => "NOTHING"],
   [/^추적 파일 (.*?) {2}\(/, (m) => `TRACKED ${m[1]}`],
 ]
 
@@ -90,11 +90,11 @@ function err(line: string): void {
 }
 
 function git(root: string, args: string[]): { code: number; stdout: string } {
-  return run([gitBin(), '-C', root, ...args])
+  return run([gitBin(), "-C", root, ...args])
 }
 
 function rel(target: string, root: string): string {
-  return relative(root, target) || '.'
+  return relative(root, target) || "."
 }
 
 function lexists(target: string): boolean {
@@ -111,8 +111,8 @@ function repoArg(command: string): string | null {
   const words = shSplit(command)
   let found: string | null = null
   for (let i = 0; i < words.length; i++) {
-    if (words[i] === '--repo' && i + 1 < words.length) found = words[++i]
-    else if (words[i].startsWith('--repo=')) found = words[i].slice('--repo='.length)
+    if (words[i] === "--repo" && i + 1 < words.length) found = words[++i]
+    else if (words[i].startsWith("--repo=")) found = words[i].slice("--repo=".length)
   }
   return found
 }
@@ -121,20 +121,20 @@ function repoArg(command: string): string | null {
 // --repo 가 없거나 상대경로면(옛 sh, py 큐는 작업 폴더로 저장소를 정한다) 어느 저장소인지 알 수 없어 막는다
 function processBlockers(root: string): string[] {
   const found: string[] = []
-  const done = run([process.env.PGREP || 'pgrep', '-fl', BUSY])
+  const done = run([process.env.PGREP || "pgrep", "-fl", BUSY])
   if (done.code === 0 && done.stdout.trim()) {
     const self = mainCheckout(root)
     const lines: string[] = []
     const skipped: string[] = []
-    for (const raw of done.stdout.split('\n')) {
+    for (const raw of done.stdout.split("\n")) {
       const line = raw.trim()
       if (!line) continue
-      const target = repoArg(line.replace(/^\d+\s+/, ''))
+      const target = repoArg(line.replace(/^\d+\s+/, ""))
       if (target !== null && isAbsolute(target) && mainCheckout(realPath(target)) !== self) skipped.push(line)
       else lines.push(line)
     }
-    if (lines.length > 0) found.push(`머지 큐나 마무리가 돌고 있다: ${lines.slice(0, 5).join('; ')}`)
-    if (skipped.length > 0) err(`다른 저장소의 머지 큐나 마무리는 막지 않는다: ${skipped.slice(0, 5).join('; ')}`)
+    if (lines.length > 0) found.push(`머지 큐나 마무리가 돌고 있다: ${lines.slice(0, 5).join("; ")}`)
+    if (skipped.length > 0) err(`다른 저장소의 머지 큐나 마무리는 막지 않는다: ${skipped.slice(0, 5).join("; ")}`)
   } else if (done.code !== 0 && done.code !== 1) {
     found.push(`pgrep 으로 머지 큐와 마무리 프로세스를 확인하지 못했다(종료 코드 ${done.code})`)
   }
@@ -156,24 +156,24 @@ const HANDLER_RUN = `function runOld(argv: string[], opts: { env?: NodeJS.Proces
   return done.status ?? 1
 }`
 
-function handlerHead(keys: string[], what: string, fsNames: string[] = ['readFileSync']): string {
+function handlerHead(keys: string[], what: string, fsNames: string[] = ["readFileSync"]): string {
   return [
-    `// orch doctor migrate-hooks 가 ${keys.map((k) => `\`${k}\``).join(', ')} 에서 만들었다.`,
+    `// orch doctor migrate-hooks 가 ${keys.map((k) => `\`${k}\``).join(", ")} 에서 만들었다.`,
     `// ${what}`,
-    '// 옛 칸을 돌리던 것과 같은 argv, 환경 변수, 작업 디렉터리로 옛 명령을 부르고 그 종료 코드로 끝난다. stdin 의 입력도 그대로 넘긴다.',
-    '// 이 파일은 저장소의 것이라 고쳐 써도 된다. 설치 캐시의 경로가 바뀌므로 orch 스킬의 모듈을 import 하지 않는다.',
-    '',
+    "// 옛 칸을 돌리던 것과 같은 argv, 환경 변수, 작업 디렉터리로 옛 명령을 부르고 그 종료 코드로 끝난다. stdin 의 입력도 그대로 넘긴다.",
+    "// 이 파일은 저장소의 것이라 고쳐 써도 된다. 설치 캐시의 경로가 바뀌므로 orch 스킬의 모듈을 import 하지 않는다.",
+    "",
     "import { spawnSync } from 'node:child_process'",
-    `import { ${fsNames.join(', ')} } from 'node:fs'`,
+    `import { ${fsNames.join(", ")} } from 'node:fs'`,
     "import { constants } from 'node:os'",
-    '',
+    "",
     "const raw = readFileSync(0, 'utf8')",
-    'const input = JSON.parse(raw)',
-    'const pr = input.pr ?? {}',
-    '',
+    "const input = JSON.parse(raw)",
+    "const pr = input.pr ?? {}",
+    "",
     HANDLER_RUN,
-    '',
-  ].join('\n')
+    "",
+  ].join("\n")
 }
 
 // 옛 칸이 돌던 작업 디렉터리. 이벤트 실행기가 부른 명령의 --repo 경로를 ORCH_CHECKOUT 으로 준다(lib/coordinator/events.ts 머리 주석)
@@ -186,7 +186,7 @@ const scheme = url.indexOf('://')
 const [host = '', owner = '', name = ''] = scheme >= 0 ? url.slice(scheme + 3).split('/') : []`
 
 function beforeMergeBody(command: string): string {
-  return `${handlerHead(['queue.before'], '머지 큐의 --before 와 같이 PR 마다 머지 직전에 bash -c 로 돈다. 10 으로 끝나면 거부, 그 밖의 실패도 멈춘다.')}
+  return `${handlerHead(["queue.before"], "머지 큐의 --before 와 같이 PR 마다 머지 직전에 bash -c 로 돈다. 10 으로 끝나면 거부, 그 밖의 실패도 멈춘다.")}
 // PR별 명령이나 빈 PR:은 옛 기본 before를 대체했다. 수동 핸들러의 실행 여부는 바꾸지 않는다.
 if (input.has_pr_command === true) process.exit(0)
 const COMMAND = ${JSON.stringify(command)}
@@ -198,7 +198,7 @@ process.exitCode = runOld(['bash', '-c', COMMAND], { env, cwd: checkout })
 }
 
 function verifyMergedBody(command: string): string {
-  return `${handlerHead(['queue.verify_merged'], '머지 큐의 --verify-merged 와 같이 base 와 합친 사본에서 bash -c 로 돈다. 첫 인자($1)와 MERGE_COPY 가 사본 경로다.', ['readFileSync', 'realpathSync'])}
+  return `${handlerHead(["queue.verify_merged"], "머지 큐의 --verify-merged 와 같이 base 와 합친 사본에서 bash -c 로 돈다. 첫 인자($1)와 MERGE_COPY 가 사본 경로다.", ["readFileSync", "realpathSync"])}
 const COMMAND = ${JSON.stringify(command)}
 ${URL_PARTS}
 const copy = String(input.copy ?? '')
@@ -229,7 +229,7 @@ process.exitCode = runOld(['bash', '-c', COMMAND, 'verify-merged', copy], { env,
 }
 
 function afterQueueBody(command: string): string {
-  return `${handlerHead(['queue.after_merged'], '머지 큐의 --after-merged 와 같이 PR 을 하나라도 머지한 큐가 끝난 뒤 한 번 bash -c 로 돈다.')}
+  return `${handlerHead(["queue.after_merged"], "머지 큐의 --after-merged 와 같이 PR 을 하나라도 머지한 큐가 끝난 뒤 한 번 bash -c 로 돈다.")}
 const COMMAND = ${JSON.stringify(command)}
 ${CHECKOUT}
 const join = (value: unknown): string => (Array.isArray(value) ? value.map(String).join(' ') : '')
@@ -239,7 +239,7 @@ process.exitCode = runOld(['bash', '-c', COMMAND], { env, cwd: checkout })
 }
 
 function afterDeployBody(argv: string[], pattern: RegExp): string {
-  return `${handlerHead(['finish.complete_cmd', 'finish.task_pattern'], 'finish-pr 의 업무 완료와 같이 업무의 마지막 PR 이고 배포가 성공했거나 배포 워크플로가 없을 때만 돈다.')}
+  return `${handlerHead(["finish.complete_cmd", "finish.task_pattern"], "finish-pr 의 업무 완료와 같이 업무의 마지막 PR 이고 배포가 성공했거나 배포 워크플로가 없을 때만 돈다.")}
 // 업무 완료 명령 틀을 shlex 처럼 나눈 인자 목록이다. 조각마다 {number} 를 업무 번호로 바꾸고 셸을 거치지 않는다
 const ARGV: string[] = ${JSON.stringify(argv)}
 // PR 제목에서 업무 번호를 뽑는 정규식. 첫 번째 그룹이 번호다
@@ -270,13 +270,13 @@ process.exitCode = main()
 
 // 정규식의 잡는 그룹 수. 빈 문자열에 늘 맞는 대안을 붙여 exec 결과의 길이로 센다(finish-pr.ts 와 같다)
 function groupCount(re: RegExp): number {
-  return (new RegExp(`(?:${re.source})|`).exec('') as RegExpExecArray).length - 1
+  return (new RegExp(`(?:${re.source})|`).exec("") as RegExpExecArray).length - 1
 }
 
 const QUEUE_HOOKS: ReadonlyArray<{ key: string; event: string; body: (command: string) => string }> = [
-  { key: 'before', event: 'before-merge', body: beforeMergeBody },
-  { key: 'verify_merged', event: 'verify-merged', body: verifyMergedBody },
-  { key: 'after_merged', event: 'after-queue', body: afterQueueBody },
+  { key: "before", event: "before-merge", body: beforeMergeBody },
+  { key: "verify_merged", event: "verify-merged", body: verifyMergedBody },
+  { key: "after_merged", event: "after-queue", body: afterQueueBody },
 ]
 
 function keyNames(w: HookWrite): string[] {
@@ -284,7 +284,7 @@ function keyNames(w: HookWrite): string[] {
 }
 
 function overlapLine(file: string, root: string, keys: string[]): string {
-  return `겹침 ${rel(file, root)} 이 이미 있다. ${keys.join(', ')} 를 옮기지 않았다. 둘을 비교해 하나만 남긴 뒤 다시 돌린다`
+  return `겹침 ${rel(file, root)} 이 이미 있다. ${keys.join(", ")} 를 옮기지 않았다. 둘을 비교해 하나만 남긴 뒤 다시 돌린다`
 }
 
 function hookFile(orch: string, event: string): string {
@@ -305,31 +305,31 @@ function hookPlan(config: Record<string, unknown>, root: string, orch: string): 
     problems.push(overlapLine(file, root, keys))
     return true
   }
-  const queue = sectionOf('queue')
+  const queue = sectionOf("queue")
   for (const { key, event, body } of QUEUE_HOOKS) {
     const value = queue[key]
     if (value === undefined) continue
     const name = `queue.${key}`
-    if (typeof value !== 'string' || !value) {
+    if (typeof value !== "string" || !value) {
       problems.push(`옮기지 못함 ${name}: 비지 않은 문자열이어야 한다`)
       continue
     }
     const file = hookFile(orch, event)
     if (conflict(file, [name])) continue
-    writes.push({ event, keys: [['queue', key]], file, body: body(value) })
+    writes.push({ event, keys: [["queue", key]], file, body: body(value) })
   }
 
-  const finishSection = sectionOf('finish')
+  const finishSection = sectionOf("finish")
   const command = finishSection.complete_cmd
   const pattern = finishSection.task_pattern
   // task_pattern 은 마지막 PR 판정(lib/pr/last-pr.ts)도 읽어 설정에 남긴다. 업무 완료 명령이 없으면 옮길 것이 없다
   if (command === undefined) return { writes, problems }
-  const names = ['finish.complete_cmd', 'finish.task_pattern']
-  const fail = (reason: string) => problems.push(`옮기지 못함 ${names.join(', ')}: ${reason}`)
+  const names = ["finish.complete_cmd", "finish.task_pattern"]
+  const fail = (reason: string) => problems.push(`옮기지 못함 ${names.join(", ")}: ${reason}`)
   if (pattern === undefined) {
-    fail('task_pattern 이 없다. PR 제목에서 업무 번호를 뽑을 정규식을 task_pattern 에 적고 다시 돌린다')
-  } else if (typeof command !== 'string' || !command || typeof pattern !== 'string' || !pattern) {
-    fail('둘 다 비지 않은 문자열이어야 한다')
+    fail("task_pattern 이 없다. PR 제목에서 업무 번호를 뽑을 정규식을 task_pattern 에 적고 다시 돌린다")
+  } else if (typeof command !== "string" || !command || typeof pattern !== "string" || !pattern) {
+    fail("둘 다 비지 않은 문자열이어야 한다")
   } else {
     let argv: string[] | null = null
     let regexp: RegExp | null = null
@@ -338,8 +338,8 @@ function hookPlan(config: Record<string, unknown>, root: string, orch: string): 
     } catch (e) {
       fail(`complete_cmd 를 나누지 못했다: ${(e as Error).message}`)
     }
-    if (argv !== null && !argv.some((part) => part.includes('{number}'))) {
-      fail('complete_cmd 에 {number} 가 없다')
+    if (argv !== null && !argv.some((part) => part.includes("{number}"))) {
+      fail("complete_cmd 에 {number} 가 없다")
       argv = null
     }
     if (argv !== null) {
@@ -350,13 +350,13 @@ function hookPlan(config: Record<string, unknown>, root: string, orch: string): 
       }
     }
     if (regexp !== null && groupCount(regexp) < 1) {
-      fail('task_pattern 에 업무 번호를 담을 그룹이 없다')
+      fail("task_pattern 에 업무 번호를 담을 그룹이 없다")
       regexp = null
     }
     if (argv !== null && regexp !== null) {
-      const file = hookFile(orch, 'after-deploy')
+      const file = hookFile(orch, "after-deploy")
       if (!conflict(file, names)) {
-        writes.push({ event: 'after-deploy', keys: [['finish', 'complete_cmd']], file, body: afterDeployBody(argv, regexp) })
+        writes.push({ event: "after-deploy", keys: [["finish", "complete_cmd"]], file, body: afterDeployBody(argv, regexp) })
       }
     }
   }
@@ -364,22 +364,22 @@ function hookPlan(config: Record<string, unknown>, root: string, orch: string): 
 }
 
 function trackedUnder(root: string, target: string): boolean {
-  const done = git(root, ['ls-files', '--', target])
-  return done.code === 0 && done.stdout.trim() !== ''
+  const done = git(root, ["ls-files", "--", target])
+  return done.code === 0 && done.stdout.trim() !== ""
 }
 
 function migrateHooks(repo: string, apply: boolean): number {
   const root = mainCheckout(repo)
-  if (!requireMigrated(root, 'migrate-hooks', null)) return 2
+  if (!requireMigrated(root, "migrate-hooks", null)) return 2
   const orch = orchDir(root)
   const configPath = join(orch, NAMES.config)
   if (!isFile(configPath)) {
-    out('옮길 칸이 없다')
+    out("옮길 칸이 없다")
     return 0
   }
   let config: unknown
   try {
-    config = JSON.parse(readFileSync(configPath, 'utf8'))
+    config = JSON.parse(readFileSync(configPath, "utf8"))
   } catch (e) {
     err(`설정 파일을 읽지 못했다: ${configPath}: ${(e as Error).message}`)
     return 2
@@ -390,23 +390,23 @@ function migrateHooks(repo: string, apply: boolean): number {
   }
   const { writes, problems } = hookPlan(config, root, orch)
   if (writes.length === 0 && problems.length === 0) {
-    out('옮길 칸이 없다')
+    out("옮길 칸이 없다")
     return 0
   }
   if (!apply) {
     for (const w of writes) {
-      out(`만들 핸들러 ${rel(w.file, root)} <- ${keyNames(w).join(', ')}`)
+      out(`만들 핸들러 ${rel(w.file, root)} <- ${keyNames(w).join(", ")}`)
       for (const key of keyNames(w)) out(`설정에서 지울 키 ${key}`)
     }
     for (const line of problems) out(line)
-    if (writes.length > 0) out('--apply 로 핸들러를 쓰고 설정에서 그 키를 지운다')
+    if (writes.length > 0) out("--apply 로 핸들러를 쓰고 설정에서 그 키를 지운다")
     return problems.length > 0 ? 1 : 0
   }
   if (writes.length > 0) {
     const found = processBlockers(root)
     if (found.length > 0) {
       for (const reason of found) err(`막음 ${reason}`)
-      err('머지 큐와 마무리 프로세스가 끝나고 pgrep 으로 확인할 수 있을 때 다시 돌린다')
+      err("머지 큐와 마무리 프로세스가 끝나고 pgrep 으로 확인할 수 있을 때 다시 돌린다")
       return 3
     }
   }
@@ -415,20 +415,20 @@ function migrateHooks(repo: string, apply: boolean): number {
     mkdirSync(dirname(w.file), { recursive: true })
     try {
       // 계획한 뒤 그 사이에 생긴 파일도 덮지 않는다
-      writeFileSync(w.file, w.body, { encoding: 'utf8', flag: 'wx' })
+      writeFileSync(w.file, w.body, { encoding: "utf8", flag: "wx" })
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e
       problems.push(overlapLine(w.file, root, keyNames(w)))
       continue
     }
     written.push(w)
-    out(`핸들러를 만듦 ${rel(w.file, root)} <- ${keyNames(w).join(', ')}`)
+    out(`핸들러를 만듦 ${rel(w.file, root)} <- ${keyNames(w).join(", ")}`)
   }
   if (written.length > 0) {
     ensureIgnored(root)
     // 잠금 밖의 config 를 쓰지 않고, 실제로 옮긴 키만 최신 객체에서 지운다.
     updateConfig(root, (raw) => {
-      if (!isObject(raw)) throw new Usage('설정 파일의 최상위는 객체여야 한다')
+      if (!isObject(raw)) throw new Usage("설정 파일의 최상위는 객체여야 한다")
       const fresh = structuredClone(raw)
       for (const w of written)
         for (const [s, k] of w.keys) {
@@ -442,7 +442,7 @@ function migrateHooks(repo: string, apply: boolean): number {
     const trackedConfig = trackedUnder(root, configPath)
     if (trackedConfig || trackedUnder(root, hooksDir)) {
       const paths = [...written.map((w) => rel(w.file, root)), ...(trackedConfig ? [rel(configPath, root)] : [])]
-      out(`추적 파일 git -C ${root} add -f ${paths.join(' ')}  (공개 저장소에 올리면 안 되는 값이 없는지 본 뒤 커밋한다)`)
+      out(`추적 파일 git -C ${root} add -f ${paths.join(" ")}  (공개 저장소에 올리면 안 되는 값이 없는지 본 뒤 커밋한다)`)
     }
   }
   for (const line of problems) out(line)
@@ -453,23 +453,23 @@ function migrateHooks(repo: string, apply: boolean): number {
 // 머리 주석이 사용법을 소유한다. -h 와 --help 가 그것을 찍는다
 function usageText(): string {
   const lines: string[] = []
-  for (const line of readFileSync(SCRIPT, 'utf8').split('\n')) {
-    if (!line.startsWith('//')) break
-    lines.push(line.replace(/^\/\/ ?/, ''))
+  for (const line of readFileSync(SCRIPT, "utf8").split("\n")) {
+    if (!line.startsWith("//")) break
+    lines.push(line.replace(/^\/\/ ?/, ""))
   }
-  return lines.join('\n')
+  return lines.join("\n")
 }
 
 export function main(argv: string[]): number {
   const options = {
-    repo: { type: 'string', default: '.' },
-    run: { type: 'string' },
-    apply: { type: 'boolean', default: false },
-    help: { type: 'boolean', short: 'h' },
+    repo: { type: "string", default: "." },
+    run: { type: "string" },
+    apply: { type: "boolean", default: false },
+    help: { type: "boolean", short: "h" },
   } as const
   let values
   try {
-    values = parseArgs({ args: expandArgs(argv, options, ['repo', 'run']), options }).values
+    values = parseArgs({ args: expandArgs(argv, options, ["repo", "run"]), options }).values
   } catch (e) {
     err(`migrate-hooks: ${(e as Error).message}. --help 로 사용법을 본다`)
     return 2

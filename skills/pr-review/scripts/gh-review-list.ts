@@ -8,10 +8,10 @@
 //
 // 종료 코드: 0 낸다, 1 인자 오류나 호스트를 못 찾음이나 gh 실패
 
-import { detectHost, HostError } from './gh-host.ts'
-import { spawnSync, write } from './io.ts'
-import { renderComments, type Comment } from './render-comments.ts'
-import { isMainModule } from './is-main.ts'
+import { detectHost, HostError } from "./gh-host.ts"
+import { spawnSync, write } from "./io.ts"
+import { renderComments, type Comment } from "./render-comments.ts"
+import { isMainModule } from "./is-main.ts"
 
 function die(message: string): number {
   write(2, `${message}\n`)
@@ -20,18 +20,18 @@ function die(message: string): number {
 
 export function main(argv: string[]): number {
   const [repo, pr] = argv
-  if (repo === undefined || repo === '') return die('gh-review-list: owner/repo')
-  if (pr === undefined || pr === '') return die('gh-review-list: PR 번호')
-  let thread = ''
+  if (repo === undefined || repo === "") return die("gh-review-list: owner/repo")
+  if (pr === undefined || pr === "") return die("gh-review-list: PR 번호")
+  let thread = ""
   let mine = false
   const rest = argv.slice(2)
   while (rest.length) {
     const option = rest[0]
-    if (option === '--thread') {
-      if (!rest[1]) return die('gh-review-list: root 댓글 id')
+    if (option === "--thread") {
+      if (!rest[1]) return die("gh-review-list: root 댓글 id")
       thread = rest[1]
       rest.splice(0, 2)
-    } else if (option === '--mine') {
+    } else if (option === "--mine") {
       mine = true
       rest.shift()
     } else {
@@ -45,20 +45,20 @@ export function main(argv: string[]): number {
   } catch (error) {
     if (!(error instanceof HostError)) throw error
     if (error.message) write(2, `${error.message}\n`)
-    return die('git remote 에서 호스트를 찾지 못했습니다. GH_HOST 를 지정하세요.')
+    return die("git remote 에서 호스트를 찾지 못했습니다. GH_HOST 를 지정하세요.")
   }
   const env = { ...process.env, GH_HOST: host }
-  let me = ''
+  let me = ""
   if (mine) {
-    const user = spawnSync('gh', ['api', 'user', '--jq', '.login'], { encoding: 'utf8', env, stdio: ['inherit', 'pipe', 'inherit'] })
+    const user = spawnSync("gh", ["api", "user", "--jq", ".login"], { encoding: "utf8", env, stdio: ["inherit", "pipe", "inherit"] })
     if (user.status !== 0) return user.status ?? 1
-    me = user.stdout.replace(/\n+$/, '')
+    me = user.stdout.replace(/\n+$/, "")
   }
-  const fetched = spawnSync('gh', ['api', '--paginate', '--slurp', `repos/${repo}/pulls/${pr}/comments?per_page=100`], {
-    encoding: 'utf8',
+  const fetched = spawnSync("gh", ["api", "--paginate", "--slurp", `repos/${repo}/pulls/${pr}/comments?per_page=100`], {
+    encoding: "utf8",
     env,
     maxBuffer: 256 * 1024 * 1024,
-    stdio: ['inherit', 'pipe', 'inherit'],
+    stdio: ["inherit", "pipe", "inherit"],
   })
   if (fetched.status !== 0) return 1
   let rows: Comment[]

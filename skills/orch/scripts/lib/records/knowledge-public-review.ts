@@ -9,11 +9,11 @@
 //   5. 승인   승인 소비 전에 예정 게시 버전과 해시를 적고 카드를 쓴다. 재시작하면 소비 기록과 미리보기 해시로 같은 작업만 잇는다
 // 원격 호출(git, GitHub, 카드)은 잠금 밖에서 하고, 결과는 처리 기록 잠금 안에서 rev 를 대조해 쓴다.
 
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { latest, stateReason } from '../../core/approvals.ts'
-import type { Approval } from '../../core/approvals.ts'
-import { normTopic } from '../../core/topic.ts'
+import { mkdirSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { latest, stateReason } from "../../core/approvals.ts"
+import type { Approval } from "../../core/approvals.ts"
+import { normTopic } from "../../core/topic.ts"
 import {
   type CandidateResult,
   checkAutomatic,
@@ -34,20 +34,20 @@ import {
   sameContent,
   sha256,
   topicKey,
-} from '../../core/knowledge-public.ts'
-import { readApprovals, previewSha } from '../board/approvals.ts'
-import { findPreviewGenerators } from '../board/preview-generators.ts'
-import { answerRequest, isPublicRequest, listRequests, type RequestRecord } from '../coordinator/requests.ts'
-import { isClosed } from '../../core/main-coordinator.ts'
-import { mainCheckout } from '../git.ts'
-import { pathOf } from '../paths.ts'
-import { real } from '../fs.ts'
-import { run } from '../proc.ts'
-import { boardApproval } from '../../board/board-approval.ts'
-import { type PublicDay, readKnowledgeState } from './knowledge-due.ts'
-import { publicSettings } from './knowledge.ts'
-import { type PublicFile, type PublicRead, readPublicDocs } from './knowledge-public-read.ts'
-import { collectPr, publishOne, publishPlace, replyAll } from './knowledge-public-publish.ts'
+} from "../../core/knowledge-public.ts"
+import { readApprovals, previewSha } from "../board/approvals.ts"
+import { findPreviewGenerators } from "../board/preview-generators.ts"
+import { answerRequest, isPublicRequest, listRequests, type RequestRecord } from "../coordinator/requests.ts"
+import { isClosed } from "../../core/main-coordinator.ts"
+import { mainCheckout } from "../git.ts"
+import { pathOf } from "../paths.ts"
+import { real } from "../fs.ts"
+import { run } from "../proc.ts"
+import { boardApproval } from "../../board/board-approval.ts"
+import { type PublicDay, readKnowledgeState } from "./knowledge-due.ts"
+import { publicSettings } from "./knowledge.ts"
+import { type PublicFile, type PublicRead, readPublicDocs } from "./knowledge-public-read.ts"
+import { collectPr, publishOne, publishPlace, replyAll } from "./knowledge-public-publish.ts"
 import {
   bundleKey,
   candidateKey,
@@ -61,7 +61,7 @@ import {
   type StoredBundle,
   type TopicPlan,
   updateStore,
-} from './knowledge-public-store.ts'
+} from "./knowledge-public-store.ts"
 
 // 외부와 닿는 곳. 테스트는 가짜를 넣는다. git 과 GitHub 은 lib/proc.ts 의 withRun 과 lib/github/port.ts 의 withGitHub 로 바꾼다
 export type ReviewPorts = {
@@ -71,7 +71,7 @@ export type ReviewPorts = {
   addCard: (input: { id: string; title: string; preview: string; then: string }) => Promise<{ version: number } | { error: string }>
   card: (id: string) => Approval | null
   consume: (id: string, version: number) => Promise<{ ok: true } | { ok: false; reason: string }>
-  answer: (number: number, action: 'accept' | 'reject' | 'hold', reason: string) => { ok: boolean; line?: string }
+  answer: (number: number, action: "accept" | "reject" | "hold", reason: string) => { ok: boolean; line?: string }
 }
 
 export type TickContext = { repo: string; main: string; today: string; now: string; ports?: Partial<ReviewPorts> }
@@ -83,38 +83,38 @@ export const cardId = (key: string) => `knowledge-public-${shortId(key)}`
 
 function sourceAllowed(sources: readonly string[], repo: string): boolean {
   const mine = real(repo)
-  const name = repo.split('/').filter(Boolean).at(-1) ?? ''
-  return sources.some((s) => (s.startsWith('/') ? real(s) === mine : s === name))
+  const name = repo.split("/").filter(Boolean).at(-1) ?? ""
+  return sources.some((s) => (s.startsWith("/") ? real(s) === mine : s === name))
 }
 
 export type Received =
-  | { action: 'registered'; bundle: string; fresh: number; referenced: number; conflicts: number }
-  | { action: 'rejected'; reason: string }
-  | { action: 'held'; reason: string }
-  | { action: 'known' }
+  | { action: "registered"; bundle: string; fresh: number; referenced: number; conflicts: number }
+  | { action: "rejected"; reason: string }
+  | { action: "held"; reason: string }
+  | { action: "known" }
 
 // 공개 요청 하나를 검증해 처리 기록에 넣는다. 받기 전에 거절하면 원고를 만들지 않는다
 export function receive(
   record: RequestRecord,
-  input: { sources: string[] | null; snapshot: PublicDay | null | 'error'; store: PublicStore },
+  input: { sources: string[] | null; snapshot: PublicDay | null | "error"; store: PublicStore },
 ): { verdict: Received; payload: Payload | null; excluded: Record<string, CandidateResult> } {
-  if (input.store.requests[String(record.number)]) return { verdict: { action: 'known' }, payload: null, excluded: {} }
-  if (input.sources === null) return { verdict: { action: 'held', reason: '받는 쪽 허용 목록(knowledge.public_sources)이 없다' }, payload: null, excluded: {} }
-  if (!sourceAllowed(input.sources, record.from.repo)) return { verdict: { action: 'rejected', reason: '공개 지식을 받도록 허용하지 않은 송신 저장소다' }, payload: null, excluded: {} }
+  if (input.store.requests[String(record.number)]) return { verdict: { action: "known" }, payload: null, excluded: {} }
+  if (input.sources === null) return { verdict: { action: "held", reason: "받는 쪽 허용 목록(knowledge.public_sources)이 없다" }, payload: null, excluded: {} }
+  if (!sourceAllowed(input.sources, record.from.repo)) return { verdict: { action: "rejected", reason: "공개 지식을 받도록 허용하지 않은 송신 저장소다" }, payload: null, excluded: {} }
   const read = readPayload(record.body)
-  if (!read.ok) return { verdict: { action: 'held', reason: read.reason }, payload: null, excluded: {} }
+  if (!read.ok) return { verdict: { action: "held", reason: read.reason }, payload: null, excluded: {} }
   const p = read.payload
   if (real(p.source.repo) !== real(record.from.repo) || p.source.run !== record.from.run || p.deliveryId !== record.delivery_id) {
-    return { verdict: { action: 'rejected', reason: '요청 기록의 출처와 공개 데이터의 출처가 다르다' }, payload: null, excluded: {} }
+    return { verdict: { action: "rejected", reason: "요청 기록의 출처와 공개 데이터의 출처가 다르다" }, payload: null, excluded: {} }
   }
-  if (input.snapshot === 'error') return { verdict: { action: 'held', reason: '보낸 쪽 승인 고정본을 읽지 못했다' }, payload: null, excluded: {} }
+  if (input.snapshot === "error") return { verdict: { action: "held", reason: "보낸 쪽 승인 고정본을 읽지 못했다" }, payload: null, excluded: {} }
   if (!input.snapshot || input.snapshot.hash !== p.hash || input.snapshot.deliveryId !== p.deliveryId) {
-    return { verdict: { action: 'rejected', reason: '보낸 쪽 승인 고정본과 공개 데이터가 다르다' }, payload: null, excluded: {} }
+    return { verdict: { action: "rejected", reason: "보낸 쪽 승인 고정본과 공개 데이터가 다르다" }, payload: null, excluded: {} }
   }
   const excluded: Record<string, CandidateResult> = {}
-  for (const c of p.candidates) if (c.layer !== PUBLIC_LAYER) excluded[c.id] = { status: 'excluded', note: '공개 층 후보가 아니다' }
+  for (const c of p.candidates) if (c.layer !== PUBLIC_LAYER) excluded[c.id] = { status: "excluded", note: "공개 층 후보가 아니다" }
   const normalized: Payload = { ...p, source: { repo: real(record.from.repo), run: p.source.run } }
-  return { verdict: { action: 'registered', bundle: '', fresh: 0, referenced: 0, conflicts: 0 }, payload: normalized, excluded }
+  return { verdict: { action: "registered", bundle: "", fresh: 0, referenced: 0, conflicts: 0 }, payload: normalized, excluded }
 }
 
 // ── 2. 원고 ──
@@ -136,7 +136,7 @@ export function contribution(c: PayloadCandidate): Contribution {
       continue
     }
     const e = parseEvidence(f.source)
-    if (e?.kind === 'repo') repoDoc ??= e.path
+    if (e?.kind === "repo") repoDoc ??= e.path
     context.push({ text: f.fact, date: f.date })
     if (f.source.trim()) evidence.push({ text: f.source.trim(), date: f.date })
   }
@@ -151,25 +151,25 @@ export function keyFor(c: PayloadCandidate, files: readonly PublicFile[]): strin
   return same?.key ?? topicKey(c.topic)
 }
 
-export type DraftBuild = { draft: Omit<Draft, 'version' | 'review' | 'card'>; closed: Array<{ id: string; result: CandidateResult }> }
+export type DraftBuild = { draft: Omit<Draft, "version" | "review" | "card">; closed: Array<{ id: string; result: CandidateResult }> }
 
 // 묶음의 열린 후보로 원고를 만든다. others 는 다른 묶음의 열린 공개 PR 이 바꾸는 경로와 그 PR 주소다
 export function buildDraft(open: readonly PayloadCandidate[], base: { commit: string; files: readonly PublicFile[] }, others: ReadonlyMap<string, string>): DraftBuild {
-  const closed: DraftBuild['closed'] = []
+  const closed: DraftBuild["closed"] = []
   const groups = new Map<string, { topic: string; members: Array<{ c: PayloadCandidate; part: Contribution }> }>()
   for (const c of open) {
     const part = contribution(c)
     if (part.repoDoc !== null) {
-      closed.push({ id: c.id, result: { status: 'excluded', note: `원본 문서 ${part.repoDoc} 에서 관리한다` } })
+      closed.push({ id: c.id, result: { status: "excluded", note: `원본 문서 ${part.repoDoc} 에서 관리한다` } })
       continue
     }
     if (part.staleOnly) {
-      closed.push({ id: c.id, result: { status: 'excluded', note: '다시 확인한 근거가 없다. 공개 화면에서 다시 확인한 날짜와 방법을 새 사실로 보낸다' } })
+      closed.push({ id: c.id, result: { status: "excluded", note: "다시 확인한 근거가 없다. 공개 화면에서 다시 확인한 날짜와 방법을 새 사실로 보낸다" } })
       continue
     }
     const own = checkAutomatic({ topic: c.topic, context: part.context.map((l) => l.text), evidence: part.evidence.map((l) => l.text) })
-    if (own.verdict === 'blocked') {
-      closed.push({ id: c.id, result: { status: 'excluded', note: `공개 검사: ${own.reasons.join(', ')}` } })
+    if (own.verdict === "blocked") {
+      closed.push({ id: c.id, result: { status: "excluded", note: `공개 검사: ${own.reasons.join(", ")}` } })
       continue
     }
     const key = keyFor(c, base.files)
@@ -178,19 +178,19 @@ export function buildDraft(open: readonly PayloadCandidate[], base: { commit: st
     groups.set(key, group)
   }
   const topics: TopicPlan[] = []
-  const files: Draft['files'] = []
+  const files: Draft["files"] = []
   for (const [key, group] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
     const path = docPath(key)
     const ids = group.members.map((m) => m.c.id)
     const waitPr = others.get(path)
     if (waitPr) {
-      topics.push({ key, topic: group.topic, path, candidates: ids, action: 'wait', note: waitPr })
+      topics.push({ key, topic: group.topic, path, candidates: ids, action: "wait", note: waitPr })
       continue
     }
     const current = base.files.find((f) => f.key === key)
     // 기본 브랜치의 문서 꼴을 읽지 못하면 덮어쓰지 않고, 그 문서가 고쳐질 때까지 기다린다
     if (current && !current.doc) {
-      topics.push({ key, topic: group.topic, path, candidates: ids, action: 'wait', note: `${path}@${base.commit.slice(0, 12)} 문서 꼴을 읽지 못했다` })
+      topics.push({ key, topic: group.topic, path, candidates: ids, action: "wait", note: `${path}@${base.commit.slice(0, 12)} 문서 꼴을 읽지 못했다` })
       continue
     }
     const existing = current?.doc ?? null
@@ -201,19 +201,19 @@ export function buildDraft(open: readonly PayloadCandidate[], base: { commit: st
       group.members.flatMap((m) => m.part.evidence),
     )
     if (existing && sameContent(existing, merged) && existing.verified === merged.verified) {
-      topics.push({ key, topic: group.topic, path, candidates: ids, action: 'existing', note: `${path}@${base.commit.slice(0, 12)}` })
+      topics.push({ key, topic: group.topic, path, candidates: ids, action: "existing", note: `${path}@${base.commit.slice(0, 12)}` })
       continue
     }
     const whole = checkAutomatic({ ...merged, path })
-    if (whole.verdict === 'blocked') {
-      for (const id of ids) closed.push({ id, result: { status: 'excluded', note: `공개 검사: ${whole.reasons.join(', ')}` } })
+    if (whole.verdict === "blocked") {
+      for (const id of ids) closed.push({ id, result: { status: "excluded", note: `공개 검사: ${whole.reasons.join(", ")}` } })
       continue
     }
-    topics.push({ key, topic: group.topic, path, candidates: ids, action: 'change', note: '' })
+    topics.push({ key, topic: group.topic, path, candidates: ids, action: "change", note: "" })
     files.push({ path, text: renderDoc(merged) })
   }
   const title = `docs(knowledge): 공개 지식 문서 ${files.length}건을 갱신한다`
-  const body = ['공개 지식 문서를 더하거나 고친다.', '', ...topics.filter((t) => t.action === 'change').map((t) => `- \`${t.path}\`: ${t.topic}`), ''].join('\n')
+  const body = ["공개 지식 문서를 더하거나 고친다.", "", ...topics.filter((t) => t.action === "change").map((t) => `- \`${t.path}\`: ${t.topic}`), ""].join("\n")
   const hash = sha256(JSON.stringify({ files, title, body }))
   return { draft: { hash, baseCommit: base.commit, topics, files, title, body }, closed }
 }
@@ -232,8 +232,8 @@ export function withOverrides(built: DraftBuild, overrides: Record<string, strin
 export function openPrPaths(store: PublicStore, except: string): Map<string, string> {
   const out = new Map<string, string>()
   for (const b of Object.values(store.bundles)) {
-    if (b.key === except || !b.publish || !b.draft || ['merged', 'closed'].includes(b.publish.state)) continue
-    if (b.publish.pr === null && !['pushed', 'open'].includes(b.publish.state)) continue
+    if (b.key === except || !b.publish || !b.draft || ["merged", "closed"].includes(b.publish.state)) continue
+    if (b.publish.pr === null && !["pushed", "open"].includes(b.publish.state)) continue
     for (const f of b.draft.files) out.set(f.path, b.publish.url ?? `${b.publish.branch} 브랜치`)
   }
   return out
@@ -242,42 +242,42 @@ export function openPrPaths(store: PublicStore, except: string): Map<string, str
 // ── 4. 카드 ──
 
 export function previewMarkdown(draft: Draft): string {
-  const lines = [`# ${draft.title}`, '', draft.body, '', '## 게시할 파일', '']
-  for (const f of draft.files) lines.push(`### ${f.path}`, '', '```markdown', f.text.trimEnd(), '```', '')
-  const kept = draft.topics.filter((t) => t.action !== 'change')
+  const lines = [`# ${draft.title}`, "", draft.body, "", "## 게시할 파일", ""]
+  for (const f of draft.files) lines.push(`### ${f.path}`, "", "```markdown", f.text.trimEnd(), "```", "")
+  const kept = draft.topics.filter((t) => t.action !== "change")
   if (kept.length) {
-    lines.push('## 게시하지 않는 주제', '')
-    for (const t of kept) lines.push(`- ${t.topic}: ${t.action === 'existing' ? `이미 반영 ${t.note}` : `열린 PR 을 기다린다 ${t.note}`}`)
-    lines.push('')
+    lines.push("## 게시하지 않는 주제", "")
+    for (const t of kept) lines.push(`- ${t.topic}: ${t.action === "existing" ? `이미 반영 ${t.note}` : `열린 PR 을 기다린다 ${t.note}`}`)
+    lines.push("")
   }
-  return lines.join('\n')
+  return lines.join("\n")
 }
 
 // ── 기본 포트 ──
 
 function defaultPorts(repo: string, main: string): ReviewPorts {
   return {
-    base: () => readPublicDocs({ remote: 'origin', gitDir: join(mainCheckout(repo), '.git'), cwd: mainCheckout(repo) }),
+    base: () => readPublicDocs({ remote: "origin", gitDir: join(mainCheckout(repo), ".git"), cwd: mainCheckout(repo) }),
     snapshot: (from, bundle) => readKnowledgeState(from).days[bundle]?.public ?? null,
     preview: ({ md, html, title }) => {
       const found = findPreviewGenerators()
-      if (!found) return 'content-preview 생성기를 찾지 못했다'
-      const done = run(['node', found.github, '--type', 'pr', '--repo', 'jon890/fos-skills', '--title', title, '--md-file', md, '--out', html], { timeoutMs: 120_000 })
-      return done.code === 0 ? null : `미리보기를 만들지 못했다: ${done.stderr.trim().split('\n').pop() ?? done.code}`
+      if (!found) return "content-preview 생성기를 찾지 못했다"
+      const done = run(["node", found.github, "--type", "pr", "--repo", "jon890/fos-skills", "--title", title, "--md-file", md, "--out", html], { timeoutMs: 120_000 })
+      return done.code === 0 ? null : `미리보기를 만들지 못했다: ${done.stderr.trim().split("\n").pop() ?? done.code}`
     },
     addCard: async ({ id, title, preview, then }) => {
-      const done = await boardApproval(['add', id, '--kind', 'post', '--title', title, '--preview', preview, '--run', main, '--then', then, '--replace', '--repo', repo], { timeoutMs: 120_000 })
+      const done = await boardApproval(["add", id, "--kind", "post", "--title", title, "--preview", preview, "--run", main, "--then", then, "--replace", "--repo", repo], { timeoutMs: 120_000 })
       const m = /APPROVAL-ADD \S+ post (\d+)/.exec(done.stdout)
-      return m ? { version: Number(m[1]) } : { error: (done.stdout + done.stderr).trim().split('\n').pop() || `종료 코드 ${done.code}` }
+      return m ? { version: Number(m[1]) } : { error: (done.stdout + done.stderr).trim().split("\n").pop() || `종료 코드 ${done.code}` }
     },
     card: (id) => latest(readApprovals(repo), id),
     consume: async (id, version) => {
-      const done = await boardApproval(['check', id, '--version', String(version), '--repo', repo], { timeoutMs: 120_000 })
+      const done = await boardApproval(["check", id, "--version", String(version), "--repo", repo], { timeoutMs: 120_000 })
       if (done.code === 0 && /APPROVAL-OK/.test(done.stdout)) return { ok: true }
-      return { ok: false, reason: (done.stdout + done.stderr).replace(/^[\s\S]*APPROVAL-REJECT\s*/, '').trim() || `종료 코드 ${done.code}` }
+      return { ok: false, reason: (done.stdout + done.stderr).replace(/^[\s\S]*APPROVAL-REJECT\s*/, "").trim() || `종료 코드 ${done.code}` }
     },
     answer: (number, action, reason) => {
-      const done = answerRequest(repo, number, action, reason, main, new Date().toISOString(), { knowledge: { mode: 'auto' } })
+      const done = answerRequest(repo, number, action, reason, main, new Date().toISOString(), { knowledge: { mode: "auto" } })
       return done.ok ? { ok: true } : { ok: false, line: done.line }
     },
   }
@@ -298,30 +298,30 @@ export function receiveAll(ctx: TickContext, ports: ReviewPorts, records: readon
     if (!isPublicRequest(record) || isClosed(record.state) || record.repo !== ctx.repo) continue
     const known = readStore(ctx.repo).requests[String(record.number)]
     if (known) continue
-    let snapshot: PublicDay | null | 'error' = null
+    let snapshot: PublicDay | null | "error" = null
     const peek = readPayload(record.body)
     if (peek.ok) {
       try {
         snapshot = ports.snapshot(record.from.repo, peek.payload.bundle)
       } catch {
-        snapshot = 'error'
+        snapshot = "error"
       }
     }
     const verdict = updateStore(ctx.repo, (store) => {
       const got = receive(record, { sources: settings.sources, snapshot, store })
-      if (got.verdict.action !== 'registered' || !got.payload) return got.verdict
+      if (got.verdict.action !== "registered" || !got.payload) return got.verdict
       const reg = registerRequest(store, { number: record.number, payload: got.payload, excluded: got.excluded })
-      if (reg.kind === 'existing') return { action: 'known' } as const
-      return { action: 'registered', bundle: reg.bundle, fresh: reg.fresh.length, referenced: reg.referenced.length, conflicts: reg.conflicts.length } as const
+      if (reg.kind === "existing") return { action: "known" } as const
+      return { action: "registered", bundle: reg.bundle, fresh: reg.fresh.length, referenced: reg.referenced.length, conflicts: reg.conflicts.length } as const
     })
-    if (verdict.action === 'rejected') {
-      const done = ports.answer(record.number, 'reject', verdict.reason)
-      lines.push(done.ok ? `KNOWLEDGE-PUBLIC-REJECT ${record.id} ${verdict.reason}` : `KNOWLEDGE-PUBLIC-REJECT-FAIL ${record.id} ${done.line ?? ''}`.trim())
-    } else if (verdict.action === 'held') {
-      if (record.state !== 'held') ports.answer(record.number, 'hold', verdict.reason)
+    if (verdict.action === "rejected") {
+      const done = ports.answer(record.number, "reject", verdict.reason)
+      lines.push(done.ok ? `KNOWLEDGE-PUBLIC-REJECT ${record.id} ${verdict.reason}` : `KNOWLEDGE-PUBLIC-REJECT-FAIL ${record.id} ${done.line ?? ""}`.trim())
+    } else if (verdict.action === "held") {
+      if (record.state !== "held") ports.answer(record.number, "hold", verdict.reason)
       lines.push(`KNOWLEDGE-PUBLIC-HOLD ${record.id} ${verdict.reason}`)
-    } else if (verdict.action === 'registered') {
-      if (record.state === 'sent') ports.answer(record.number, 'accept', '공개 지식 처리로 받았다')
+    } else if (verdict.action === "registered") {
+      if (record.state === "sent") ports.answer(record.number, "accept", "공개 지식 처리로 받았다")
       lines.push(`KNOWLEDGE-PUBLIC-RECEIVED ${record.id} 묶음 ${shortId(verdict.bundle)} 새 후보 ${verdict.fresh} 앞 처리 참조 ${verdict.referenced} 충돌 ${verdict.conflicts}`)
     }
   }
@@ -335,7 +335,7 @@ export function draftAll(ctx: TickContext, base: PublicRead, lines: string[]): v
   }
   updateStore(ctx.repo, (store) => {
     for (const bundle of Object.values(store.bundles)) {
-      if (bundle.publish && ['reserved', 'ready'].includes(bundle.publish.state)) continue
+      if (bundle.publish && ["reserved", "ready"].includes(bundle.publish.state)) continue
       const open = openCandidates(store, bundle)
       if (!open.length) continue
       const others = openPrPaths(store, bundle.key)
@@ -345,10 +345,10 @@ export function draftAll(ctx: TickContext, base: PublicRead, lines: string[]): v
         lines.push(`KNOWLEDGE-PUBLIC-EXCLUDED ${shortId(bundle.key)} ${c.id} ${c.result.note}`)
       }
       // 열린 PR 이 게시한 후보는 PR 결과(collectPr)로 닫는다. PR 상태를 읽지 못한 회차에 머지된 내용을 이미 반영으로 닫지 않는다
-      const inPr = new Set(bundle.publish && ['pushed', 'open'].includes(bundle.publish.state) ? (bundle.publish.candidates ?? []) : [])
+      const inPr = new Set(bundle.publish && ["pushed", "open"].includes(bundle.publish.state) ? (bundle.publish.candidates ?? []) : [])
       for (const t of built.draft.topics) {
-        if (t.action !== 'existing') continue
-        for (const id of t.candidates) if (!inPr.has(id)) closeCandidate(store, bundle, id, { status: 'existing', note: t.note })
+        if (t.action !== "existing") continue
+        for (const id of t.candidates) if (!inPr.has(id)) closeCandidate(store, bundle, id, { status: "existing", note: t.note })
       }
       const prev = bundle.draft
       if (prev && prev.hash === built.draft.hash) {
@@ -374,19 +374,19 @@ export async function cardAll(ctx: TickContext, ports: ReviewPorts, lines: strin
     if (!draft || !draft.files.length || draft.card) continue
     // 승인을 쓰기 전이거나, 열린 PR 의 내용이 바뀌어 새 승인이 필요할 때만 카드를 올린다
     const pub = bundle.publish
-    if (pub && !(pub.hash !== draft.hash && ['pushed', 'open'].includes(pub.state))) continue
+    if (pub && !(pub.hash !== draft.hash && ["pushed", "open"].includes(pub.state))) continue
     const verdicts = draft.files.map((f) => {
       const file = checkDocFile(f.text, f.path)
-      if (file.verdict === 'blocked') return file
+      if (file.verdict === "blocked") return file
       return checkPublic({ ...strictDoc(f.text)!, path: f.path }, draft.review)
     })
-    const blocked = verdicts.find((v) => v.verdict === 'blocked')
-    if (blocked && blocked.verdict === 'blocked') {
-      lines.push(`KNOWLEDGE-PUBLIC-HOLD ${shortId(bundle.key)} 공개 검사: ${blocked.reasons.join(', ')}`)
+    const blocked = verdicts.find((v) => v.verdict === "blocked")
+    if (blocked && blocked.verdict === "blocked") {
+      lines.push(`KNOWLEDGE-PUBLIC-HOLD ${shortId(bundle.key)} 공개 검사: ${blocked.reasons.join(", ")}`)
       continue
     }
-    if (verdicts.some((v) => v.verdict === 'unknown')) continue
-    const dir = join(pathOf('previews', ctx.repo), cardId(bundle.key))
+    if (verdicts.some((v) => v.verdict === "unknown")) continue
+    const dir = join(pathOf("previews", ctx.repo), cardId(bundle.key))
     mkdirSync(dir, { recursive: true })
     const md = join(dir, `draft-v${draft.version}.md`)
     const html = join(dir, `draft-v${draft.version}.html`)
@@ -401,8 +401,8 @@ export async function cardAll(ctx: TickContext, ports: ReviewPorts, lines: strin
       lines.push(`KNOWLEDGE-PUBLIC-WAIT ${shortId(bundle.key)} 미리보기 파일이 없다`)
       continue
     }
-    const added = await ports.addCard({ id: cardId(bundle.key), title: `공개 지식 게시 ${shortId(bundle.key)} v${draft.version}`, preview: html, then: '승인한 공개 문서를 PR 하나로 올린다' })
-    if ('error' in added) {
+    const added = await ports.addCard({ id: cardId(bundle.key), title: `공개 지식 게시 ${shortId(bundle.key)} v${draft.version}`, preview: html, then: "승인한 공개 문서를 PR 하나로 올린다" })
+    if ("error" in added) {
       lines.push(`KNOWLEDGE-PUBLIC-WAIT ${shortId(bundle.key)} 카드를 올리지 못했다: ${added.error}`)
       continue
     }
@@ -417,53 +417,53 @@ export async function cardAll(ctx: TickContext, ports: ReviewPorts, lines: strin
   }
 }
 
-export type ApprovalStep = { action: 'wait'; why: string } | { action: 'go'; version: number; hash: string } | { action: 'revise'; note: string }
+export type ApprovalStep = { action: "wait"; why: string } | { action: "go"; version: number; hash: string } | { action: "revise"; note: string }
 
 // 승인 단계. 승인 소비 전에 예정 게시 버전과 해시를 적는다. 재시작하면 이미 쓴 카드의 버전과 미리보기 해시를 다시 대조해 같은 작업만 잇는다
 export async function approveOne(ctx: TickContext, ports: ReviewPorts, key: string): Promise<ApprovalStep> {
   const bundle = readStore(ctx.repo).bundles[key]
   const draft = bundle?.draft
-  if (!bundle || !draft?.card) return { action: 'wait', why: '카드가 없다' }
-  const renew = bundle.publish && ['pushed', 'open'].includes(bundle.publish.state) && bundle.publish.hash !== draft.hash
-  if (bundle.publish && bundle.publish.state !== 'reserved' && !renew) return { action: 'wait', why: '이미 승인을 썼다' }
+  if (!bundle || !draft?.card) return { action: "wait", why: "카드가 없다" }
+  const renew = bundle.publish && ["pushed", "open"].includes(bundle.publish.state) && bundle.publish.hash !== draft.hash
+  if (bundle.publish && bundle.publish.state !== "reserved" && !renew) return { action: "wait", why: "이미 승인을 썼다" }
   const card = ports.card(draft.card.id)
-  if (!card) return { action: 'wait', why: '카드 기록이 없다' }
-  if (card.version !== draft.card.version) return { action: 'wait', why: '카드 버전이 원고와 다르다. 새 승인을 기다린다' }
-  if (card.preview?.sha256 !== draft.card.previewSha || previewSha(card.preview.path) !== draft.card.previewSha) return { action: 'wait', why: '미리보기가 바뀌었다. 새 승인을 기다린다' }
+  if (!card) return { action: "wait", why: "카드 기록이 없다" }
+  if (card.version !== draft.card.version) return { action: "wait", why: "카드 버전이 원고와 다르다. 새 승인을 기다린다" }
+  if (card.preview?.sha256 !== draft.card.previewSha || previewSha(card.preview.path) !== draft.card.previewSha) return { action: "wait", why: "미리보기가 바뀌었다. 새 승인을 기다린다" }
   const pressed = stateReason(card)
-  if (pressed === '고쳐 달라') return { action: 'revise', note: card.note ?? '' }
-  if (card.state === 'used' && bundle.publish?.state === 'reserved' && bundle.publish.version === draft.version && bundle.publish.hash === draft.hash) {
+  if (pressed === "고쳐 달라") return { action: "revise", note: card.note ?? "" }
+  if (card.state === "used" && bundle.publish?.state === "reserved" && bundle.publish.version === draft.version && bundle.publish.hash === draft.hash) {
     return markApproved(ctx, key, draft)
   }
-  if (pressed !== null) return { action: 'wait', why: `카드가 ${card.state} 상태다` }
+  if (pressed !== null) return { action: "wait", why: `카드가 ${card.state} 상태다` }
   const reserved = updateStore(ctx.repo, (s) => {
     const b = s.bundles[key]
     if (!b?.draft || b.draft.hash !== draft.hash || b.draft.version !== draft.version) return false
     b.publish ??= {
       version: draft.version,
       hash: draft.hash,
-      branch: `${PUBLIC_BRANCH_PREFIX}${shortId(key)}${(b.round ?? 1) > 1 ? `-${b.round}` : ''}`,
+      branch: `${PUBLIC_BRANCH_PREFIX}${shortId(key)}${(b.round ?? 1) > 1 ? `-${b.round}` : ""}`,
       baseCommit: draft.baseCommit,
       commit: null,
       pr: null,
       url: null,
-      state: 'reserved',
+      state: "reserved",
       mergeCommit: null,
       candidates: changedCandidates(draft),
     }
     // 열린 PR 의 새 버전이면 같은 브랜치와 PR 을 두고 커밋만 새로 만든다
-    if (b.publish.state === 'reserved' || (['pushed', 'open'].includes(b.publish.state) && b.publish.hash !== draft.hash)) {
-      const fresh = b.publish.state === 'reserved' && b.publish.pr === null
-      Object.assign(b.publish, { version: draft.version, hash: draft.hash, baseCommit: draft.baseCommit, commit: null, state: 'reserved', wantBase: false })
+    if (b.publish.state === "reserved" || (["pushed", "open"].includes(b.publish.state) && b.publish.hash !== draft.hash)) {
+      const fresh = b.publish.state === "reserved" && b.publish.pr === null
+      Object.assign(b.publish, { version: draft.version, hash: draft.hash, baseCommit: draft.baseCommit, commit: null, state: "reserved", wantBase: false })
       if (fresh) b.publish.candidates = changedCandidates(draft)
       else b.publish.next = changedCandidates(draft)
     }
     b.rev += 1
     return true
   })
-  if (!reserved) return { action: 'wait', why: '원고가 바뀌었다' }
+  if (!reserved) return { action: "wait", why: "원고가 바뀌었다" }
   const used = await ports.consume(draft.card.id, draft.card.version)
-  if (!used.ok) return { action: 'wait', why: `승인을 쓰지 못했다: ${used.reason}` }
+  if (!used.ok) return { action: "wait", why: `승인을 쓰지 못했다: ${used.reason}` }
   return markApproved(ctx, key, draft)
 }
 
@@ -471,11 +471,11 @@ function markApproved(ctx: TickContext, key: string, draft: Draft): ApprovalStep
   const ok = updateStore(ctx.repo, (s) => {
     const b = s.bundles[key]
     if (!b?.publish || b.publish.version !== draft.version || b.publish.hash !== draft.hash) return false
-    if (b.publish.state === 'reserved') b.publish.state = 'ready'
+    if (b.publish.state === "reserved") b.publish.state = "ready"
     b.rev += 1
     return true
   })
-  return ok ? { action: 'go', version: draft.version, hash: draft.hash } : { action: 'wait', why: '예정 게시 기록이 원고와 다르다' }
+  return ok ? { action: "go", version: draft.version, hash: draft.hash } : { action: "wait", why: "예정 게시 기록이 원고와 다르다" }
 }
 
 // 원고 확인과 제외(orch knowledge public). 확인 담당자가 남긴 확인이 있어야 카드를 만든다
@@ -485,27 +485,27 @@ export function confirmDraft(repo: string, short: string, input: ConfirmInput, n
   return updateStore(repo, (store) => {
     const bundle = Object.values(store.bundles).find((b) => shortId(b.key) === short)
     if (!bundle) return { ok: false, reason: `묶음 ${short} 이 없다` }
-    if ('edit' in input) {
+    if ("edit" in input) {
       if (!bundle.draft?.files.some((f) => f.path === input.edit)) return { ok: false, reason: `원고에 ${input.edit} 가 없다` }
       // 승인을 쓰고 push 를 기다리는 동안(ready)에는 원고를 바꾸지 않는다. 바꾸면 게시와 새 원고가 서로를 기다려 멈춘다
-      if (bundle.publish?.state === 'ready') return { ok: false, reason: '승인한 버전을 게시하는 중이다. PR 이 열린 뒤 고친다' }
-      if (strictDoc(input.text) === null) return { ok: false, reason: '고친 본문이 공개 문서 꼴이 아니다. 머리의 주제와 마지막 확인, 작업 맥락과 근거 절의 목록만 둔다' }
+      if (bundle.publish?.state === "ready") return { ok: false, reason: "승인한 버전을 게시하는 중이다. PR 이 열린 뒤 고친다" }
+      if (strictDoc(input.text) === null) return { ok: false, reason: "고친 본문이 공개 문서 꼴이 아니다. 머리의 주제와 마지막 확인, 작업 맥락과 근거 절의 목록만 둔다" }
       bundle.overrides = { ...bundle.overrides, [input.edit]: input.text }
-      bundle.draft.hash = ''
-      if (bundle.publish?.state === 'reserved') bundle.publish = null
+      bundle.draft.hash = ""
+      if (bundle.publish?.state === "reserved") bundle.publish = null
       bundle.rev += 1
       return { ok: true, line: `KNOWLEDGE-PUBLIC-EDITED ${short} ${input.edit}` }
     }
-    if ('exclude' in input) {
+    if ("exclude" in input) {
       if (!bundle.candidates.some((c) => c.id === input.exclude)) return { ok: false, reason: `묶음에 후보 ${input.exclude} 가 없다` }
-      if (bundle.publish && bundle.publish.state !== 'reserved') return { ok: false, reason: '이미 게시를 시작한 묶음이다. 열린 PR 에서 고친다' }
-      closeCandidate(store, bundle, input.exclude, { status: 'excluded', note: input.reason })
+      if (bundle.publish && bundle.publish.state !== "reserved") return { ok: false, reason: "이미 게시를 시작한 묶음이다. 열린 PR 에서 고친다" }
+      closeCandidate(store, bundle, input.exclude, { status: "excluded", note: input.reason })
       // 남은 후보로 원고를 다시 만들게 한다. 승인 소비 전의 예정 게시도 지운다
-      if (bundle.draft) bundle.draft.hash = ''
-      if (bundle.publish?.state === 'reserved') bundle.publish = null
+      if (bundle.draft) bundle.draft.hash = ""
+      if (bundle.publish?.state === "reserved") bundle.publish = null
       return { ok: true, line: `KNOWLEDGE-PUBLIC-EXCLUDED ${short} ${input.exclude} ${input.reason}` }
     }
-    if (!bundle.draft) return { ok: false, reason: '아직 원고가 없다' }
+    if (!bundle.draft) return { ok: false, reason: "아직 원고가 없다" }
     // 확인 담당자가 본 버전과 지금 원고가 다르면 남기지 않는다
     if (input.version !== undefined && input.version !== bundle.draft.version) return { ok: false, reason: `지금 원고는 v${bundle.draft.version} 이다. 그 버전을 다시 읽고 확인한다` }
     bundle.draft.review = { by: input.by, note: input.note, at: now }
@@ -519,7 +519,7 @@ export { bundleKey, candidateKey, listRequests }
 // ── 틱 ──
 
 function activeBundles(store: PublicStore): StoredBundle[] {
-  return Object.values(store.bundles).filter((b) => openCandidates(store, b).length > 0 || (b.publish !== null && !['merged', 'closed'].includes(b.publish.state)))
+  return Object.values(store.bundles).filter((b) => openCandidates(store, b).length > 0 || (b.publish !== null && !["merged", "closed"].includes(b.publish.state)))
 }
 
 // 받는 메인의 루프가 틱마다 부른다. 공개 요청이 없고 처리 기록도 비었으면 아무것도 부르지 않는다
@@ -534,7 +534,7 @@ export async function publicTick(ctx: TickContext): Promise<TickResult> {
   if (activeBundles(store).length) {
     const place = publishPlace(ctx.repo)
     // 열린 PR 의 결과를 원고 대조보다 먼저 읽는다. 머지된 내용이 기본 브랜치에 들어간 뒤 원고 단계가 그 후보를 이미 반영으로 닫지 않게 한다
-    if (!('error' in place)) {
+    if (!("error" in place)) {
       for (const bundle of activeBundles(store)) if (bundle.publish?.pr != null) lines.push(...collectPr(place, bundle.key).lines)
     }
     draftAll(ctx, ports.base(), lines)
@@ -542,9 +542,9 @@ export async function publicTick(ctx: TickContext): Promise<TickResult> {
     for (const bundle of activeBundles(readStore(ctx.repo))) {
       if (bundle.draft?.card) {
         const step = await approveOne(ctx, ports, bundle.key)
-        if (step.action === 'revise') lines.push(`KNOWLEDGE-PUBLIC-REVISE ${bundle.draft.card.id} ${step.note.replace(/\s+/g, ' ').trim()}`.trim())
+        if (step.action === "revise") lines.push(`KNOWLEDGE-PUBLIC-REVISE ${bundle.draft.card.id} ${step.note.replace(/\s+/g, " ").trim()}`.trim())
       }
-      if ('error' in place) {
+      if ("error" in place) {
         lines.push(`KNOWLEDGE-PUBLIC-WAIT ${place.error}`)
         continue
       }

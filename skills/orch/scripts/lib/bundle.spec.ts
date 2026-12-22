@@ -1,30 +1,30 @@
 // 임시 설치 기록과 캐시 폴더로 직접 호출 경고를 검증한다. 실제 플러그인 기록은 건드리지 않는다. 프로세스를 띄우지 않는다.
 // 모듈을 읽을 때 한 번 내는 경고는 그 판단(startupWarning)을 함수로 부른다. ESM 이 모듈을 한 번만 실행하는 것은 런타임이 맡는 것으로 본다.
-import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
-import { afterEach, beforeEach, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { COMMANDS } from './commands.ts'
-import { bundleOf, bundleVersion, currentBundle, orchContext, ownBundle, staleBundleWarning, startupWarning, takeEntrySignals } from './bundle.ts'
+import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join, resolve } from "node:path"
+import { afterEach, beforeEach, test } from "node:test"
+import { fileURLToPath } from "node:url"
+import { COMMANDS } from "./commands.ts"
+import { bundleOf, bundleVersion, currentBundle, orchContext, ownBundle, staleBundleWarning, startupWarning, takeEntrySignals } from "./bundle.ts"
 
-const SCRIPTS = fileURLToPath(new URL('..', import.meta.url))
+const SCRIPTS = fileURLToPath(new URL("..", import.meta.url))
 let root: string, config: string, old: string, current: string
 beforeEach(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), 'orch-bundle-')))
-  config = join(root, 'profile with space')
-  old = join(config, 'plugins', 'cache', 'fos-skills', 'fos-skills', 'old')
-  current = join(config, 'plugins', 'cache', 'fos-skills', 'fos-skills', 'new')
-  mkdirSync(join(current, 'skills', 'orch', 'scripts'), { recursive: true })
-  mkdirSync(dirname(join(config, 'plugins', 'installed_plugins.json')), { recursive: true })
+  root = realpathSync(mkdtempSync(join(tmpdir(), "orch-bundle-")))
+  config = join(root, "profile with space")
+  old = join(config, "plugins", "cache", "fos-skills", "fos-skills", "old")
+  current = join(config, "plugins", "cache", "fos-skills", "fos-skills", "new")
+  mkdirSync(join(current, "skills", "orch", "scripts"), { recursive: true })
+  mkdirSync(dirname(join(config, "plugins", "installed_plugins.json")), { recursive: true })
   writeFileSync(
-    join(config, 'plugins', 'installed_plugins.json'),
+    join(config, "plugins", "installed_plugins.json"),
     JSON.stringify({
       plugins: {
-        'fos-skills@fos-skills': [
-          { scope: 'project', installPath: '/missing' },
-          { scope: 'user', installPath: current },
+        "fos-skills@fos-skills": [
+          { scope: "project", installPath: "/missing" },
+          { scope: "user", installPath: current },
         ],
       },
     }),
@@ -33,66 +33,66 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
 function record(entries: { scope: string; installPath: string }[]): void {
-  writeFileSync(join(config, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'fos-skills@fos-skills': entries } }))
+  writeFileSync(join(config, "plugins", "installed_plugins.json"), JSON.stringify({ plugins: { "fos-skills@fos-skills": entries } }))
 }
 
-test('user 범위 항목이 있으면 같은 번들의 project 범위 항목이 있어도 user 와 다르면 경고한다', () => {
-  mkdirSync(join(old, 'skills', 'orch', 'scripts'), { recursive: true })
+test("user 범위 항목이 있으면 같은 번들의 project 범위 항목이 있어도 user 와 다르면 경고한다", () => {
+  mkdirSync(join(old, "skills", "orch", "scripts"), { recursive: true })
   record([
-    { scope: 'project', installPath: old },
-    { scope: 'user', installPath: current },
+    { scope: "project", installPath: old },
+    { scope: "user", installPath: current },
   ])
   assert.match(staleBundleWarning(old, config)!, /new\/skills\/orch\/bin\/orch\.ts/)
 })
 
-test('user 범위 설치본이 3.x 배치(orch/scripts)면 현재 설치본을 고르지 못해 경고하지 않는다', () => {
-  const legacy = join(config, 'plugins', 'cache', 'fos-skills', 'fos-skills', 'legacy')
-  mkdirSync(join(legacy, 'orch', 'scripts'), { recursive: true })
+test("user 범위 설치본이 3.x 배치(orch/scripts)면 현재 설치본을 고르지 못해 경고하지 않는다", () => {
+  const legacy = join(config, "plugins", "cache", "fos-skills", "fos-skills", "legacy")
+  mkdirSync(join(legacy, "orch", "scripts"), { recursive: true })
   record([
-    { scope: 'user', installPath: legacy },
-    { scope: 'project', installPath: current },
+    { scope: "user", installPath: legacy },
+    { scope: "project", installPath: current },
   ])
   assert.equal(staleBundleWarning(old, config), null)
 })
-test('다른 캐시이면 한 줄 경고하고 현재 설치본과 체크아웃은 조용하다', () => {
+test("다른 캐시이면 한 줄 경고하고 현재 설치본과 체크아웃은 조용하다", () => {
   const warning = staleBundleWarning(old, config)
   assert.match(warning!, /^STALE-BUNDLE orch: .*현재 진입점:/)
-  assert.equal(warning!.split('\n').length, 1)
+  assert.equal(warning!.split("\n").length, 1)
   assert.equal(staleBundleWarning(current, config), null)
-  assert.equal(staleBundleWarning(join(root, 'checkout'), config), null)
-  assert.equal(staleBundleWarning(old, '/missing'), null)
-  writeFileSync(join(config, 'plugins', 'installed_plugins.json'), '{broken')
+  assert.equal(staleBundleWarning(join(root, "checkout"), config), null)
+  assert.equal(staleBundleWarning(old, "/missing"), null)
+  writeFileSync(join(config, "plugins", "installed_plugins.json"), "{broken")
   assert.equal(staleBundleWarning(old, config), null)
 })
-test('진입점을 거치지 않은 스크립트 호출도 3.x 배치(orch/scripts)의 자기 번들을 현재 설치본과 대조해 한 줄 경고한다', () => {
+test("진입점을 거치지 않은 스크립트 호출도 3.x 배치(orch/scripts)의 자기 번들을 현재 설치본과 대조해 한 줄 경고한다", () => {
   // 모듈을 읽을 때 스킬 폴더(lib 의 두 단계 위)로 부른다. 3.x 배치는 <번들>/orch 다
-  mkdirSync(join(old, 'orch', 'scripts'), { recursive: true })
-  assert.equal(bundleOf(join(old, 'orch')), old)
-  const warning = startupWarning(join(old, 'orch'), { CLAUDE_CONFIG_DIR: config })
+  mkdirSync(join(old, "orch", "scripts"), { recursive: true })
+  assert.equal(bundleOf(join(old, "orch")), old)
+  const warning = startupWarning(join(old, "orch"), { CLAUDE_CONFIG_DIR: config })
   assert.match(warning!, /^STALE-BUNDLE orch: /)
-  assert.equal(warning!.split('\n').length, 1)
+  assert.equal(warning!.split("\n").length, 1)
   assert.match(warning!, /new\/skills\/orch\/bin\/orch\.ts/)
 })
-test('모든 직접 실행 스크립트가 공용 경고 모듈에 닿는다', () => {
+test("모든 직접 실행 스크립트가 공용 경고 모듈에 닿는다", () => {
   function reaches(file: string, visited = new Set<string>()): boolean {
-    if (file.endsWith('/lib/bundle.ts')) return true
+    if (file.endsWith("/lib/bundle.ts")) return true
     if (visited.has(file)) return false
     visited.add(file)
-    const source = readFileSync(file, 'utf8')
+    const source = readFileSync(file, "utf8")
     return [...source.matchAll(/^import\s+(?!type\b)(?:[^'"\n]*from\s*)?['"](\.[^'"]+)['"]/gm)].some((m) => reaches(resolve(dirname(file), m[1]), visited))
   }
   // 일부러 닿지 않는 스크립트와 이유
   const exempt: Record<string, string> = {
-    'worker/resume-exec.ts': '새 터미널에서 lib/launch/resume.ts 만으로 뜨는 실행기다. 경고 모듈과 orca 조회 없이 세션을 찾고 끝난다',
+    "worker/resume-exec.ts": "새 터미널에서 lib/launch/resume.ts 만으로 뜨는 실행기다. 경고 모듈과 orca 조회 없이 세션을 찾고 끝난다",
   }
   // 직접 실행 스크립트는 묶음 폴더 아래에 있다(core, lib, handlers 는 진입 스크립트가 아니다)
   const groups = readdirSync(SCRIPTS, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && !['core', 'lib', 'handlers'].includes(d.name))
+    .filter((d) => d.isDirectory() && !["core", "lib", "handlers"].includes(d.name))
     .map((d) => d.name)
   // 스크립트 옆에 둔 테스트(*.spec.ts)는 운영 스크립트가 아니라 번들 검사에서 뺀다
   const names = groups.flatMap((group) =>
     readdirSync(join(SCRIPTS, group))
-      .filter((name) => name.endsWith('.ts') && !name.endsWith('.spec.ts'))
+      .filter((name) => name.endsWith(".ts") && !name.endsWith(".spec.ts"))
       .map((name) => `${group}/${name}`),
   )
   assert.ok(names.length > 0)
@@ -102,20 +102,20 @@ test('모든 직접 실행 스크립트가 공용 경고 모듈에 닿는다', (
   for (const name of names.filter((name) => !(name in exempt) && !retired.has(name))) assert.ok(reaches(join(SCRIPTS, name)), name)
 })
 
-test('새 skills 배치의 직접 호출도 플러그인 루트와 현재 진입점을 대조한다', () => {
-  assert.equal(bundleOf(join(old, 'skills', 'orch')), old)
-  assert.equal(bundleOf(join(old, 'export-only-skills', 'orch')), old)
-  assert.match(startupWarning(join(old, 'skills', 'orch'), { CLAUDE_CONFIG_DIR: config })!, /new\/skills\/orch\/bin\/orch\.ts/)
-  assert.equal(startupWarning(join(current, 'skills', 'orch'), { CLAUDE_CONFIG_DIR: config }), null)
+test("새 skills 배치의 직접 호출도 플러그인 루트와 현재 진입점을 대조한다", () => {
+  assert.equal(bundleOf(join(old, "skills", "orch")), old)
+  assert.equal(bundleOf(join(old, "export-only-skills", "orch")), old)
+  assert.match(startupWarning(join(old, "skills", "orch"), { CLAUDE_CONFIG_DIR: config })!, /new\/skills\/orch\/bin\/orch\.ts/)
+  assert.equal(startupWarning(join(current, "skills", "orch"), { CLAUDE_CONFIG_DIR: config }), null)
   assert.equal(staleBundleWarning(current, config), null)
 })
 
-test('ORCH_CONTEXT 는 스크립트가 읽고 환경에서 지워 자식에 물려주지 않는다', () => {
+test("ORCH_CONTEXT 는 스크립트가 읽고 환경에서 지워 자식에 물려주지 않는다", () => {
   const saved = process.env.ORCH_CONTEXT
-  process.env.ORCH_CONTEXT = 'run=run-current loop-repo=registered'
+  process.env.ORCH_CONTEXT = "run=run-current loop-repo=registered"
   try {
     takeEntrySignals()
-    assert.deepEqual(orchContext(), { run: 'run-current', 'loop-repo': 'registered' })
+    assert.deepEqual(orchContext(), { run: "run-current", "loop-repo": "registered" })
     // 자식은 process.env 를 물려받으므로 여기서 지워졌으면 자식에도 없다
     assert.equal(process.env.ORCH_CONTEXT, undefined)
   } finally {
@@ -125,20 +125,20 @@ test('ORCH_CONTEXT 는 스크립트가 읽고 환경에서 지워 자식에 물�
   }
 })
 
-test('번들 helper 는 다른 설치본과 버전을 읽고 깨진 파일은 무시한다', () => {
+test("번들 helper 는 다른 설치본과 버전을 읽고 깨진 파일은 무시한다", () => {
   assert.equal(currentBundle(old, config), current)
   assert.equal(currentBundle(current, config), null)
   assert.equal(currentBundle(root, config), null)
-  assert.equal(currentBundle(old, '/missing'), null)
+  assert.equal(currentBundle(old, "/missing"), null)
   assert.ok(ownBundle())
-  const file = join(current, '.claude-plugin', 'plugin.json')
+  const file = join(current, ".claude-plugin", "plugin.json")
   mkdirSync(dirname(file), { recursive: true })
   assert.equal(bundleVersion(current), null)
   for (const [raw, expected] of [
-    ['{"version":"1.2.3"}', '1.2.3'],
+    ['{"version":"1.2.3"}', "1.2.3"],
     ['{"version":3}', null],
     ['{"version":" "}', null],
-    ['broken', null],
+    ["broken", null],
   ] as const) {
     writeFileSync(file, raw)
     assert.equal(bundleVersion(current), expected)

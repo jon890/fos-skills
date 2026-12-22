@@ -5,7 +5,7 @@
 // 공용 경로 정규식은 Python re 의 글자로 받는다(lib/py.ts 의 pyRegExp). 옛 overlap_units.py 를 부르던 설정이 그대로 통하게 하려는 것이다.
 // 문서 glob 은 Python fnmatch.fnmatchcase 와 같다. `*` 가 `/` 도 넘고 대소문자를 가린다.
 
-import { pyRegExp } from './regexp.ts'
+import { pyRegExp } from "./regexp.ts"
 
 // 이유에 이름을 적는 개수. 넘으면 「외 N」 으로 줄인다
 
@@ -15,12 +15,12 @@ export type Verdict = { update: boolean; reason: string }
 
 // 명령의 출력 한 줄. 옛 Verdict.__str__ 과 같다
 export function verdictText(verdict: Verdict): string {
-  return verdict.update ? `갱신 필요(${verdict.reason})` : '바로 머지'
+  return verdict.update ? `갱신 필요(${verdict.reason})` : "바로 머지"
 }
 
 // 접두는 폴더 경계로 끝나야 `modules` 가 `modules-old/` 와 맞지 않는다.
 export function normalizePrefix(prefix: string): string {
-  return !prefix || prefix.endsWith('/') ? prefix : `${prefix}/`
+  return !prefix || prefix.endsWith("/") ? prefix : `${prefix}/`
 }
 
 // 파일이 속한 단위. 접두 아래 폴더가 있으면 그 폴더 이름이고, 아니면 경로 자체다.
@@ -28,7 +28,7 @@ export function unitOf(path: string, unitPrefix: string): string {
   const prefix = normalizePrefix(unitPrefix)
   if (prefix && path.startsWith(prefix)) {
     const rest = path.slice(prefix.length)
-    const slash = rest.indexOf('/')
+    const slash = rest.indexOf("/")
     if (slash > 0) return rest.slice(0, slash)
   }
   return path
@@ -40,7 +40,7 @@ export function groupMap(groups: readonly (readonly string[])[]): Map<string, st
   const mapping = new Map<string, string>()
   for (const given of groups) {
     const members = given.filter((member) => member)
-    const label = members.join('+')
+    const label = members.join("+")
     for (const member of members) {
       const known = mapping.get(member)
       if (known !== undefined && known !== label) throw new Error(`단위 ${member} 가 묶음 둘에 들어 있다: ${known}, ${label}`)
@@ -52,28 +52,28 @@ export function groupMap(groups: readonly (readonly string[])[]): Map<string, st
 
 // Python fnmatch.translate 의 규칙으로 glob 을 정규식으로 바꾼다. 닫히지 않은 `[` 는 글자 그대로다.
 function globRegExp(pattern: string): RegExp {
-  let out = ''
+  let out = ""
   for (let i = 0; i < pattern.length; i++) {
     const ch = pattern[i]
-    if (ch === '*') out += '.*'
-    else if (ch === '?') out += '.'
-    else if (ch === '[') {
+    if (ch === "*") out += ".*"
+    else if (ch === "?") out += "."
+    else if (ch === "[") {
       let j = i + 1
-      if (pattern[j] === '!') j++
-      if (pattern[j] === ']') j++
-      while (j < pattern.length && pattern[j] !== ']') j++
+      if (pattern[j] === "!") j++
+      if (pattern[j] === "]") j++
+      while (j < pattern.length && pattern[j] !== "]") j++
       if (j >= pattern.length) {
-        out += '\\['
+        out += "\\["
         continue
       }
-      let stuff = pattern.slice(i + 1, j).replaceAll('\\', '\\\\')
-      if (stuff.startsWith('!')) stuff = `^${stuff.slice(1)}`
-      else if (stuff.startsWith('^') || stuff.startsWith('[')) stuff = `\\${stuff}`
+      let stuff = pattern.slice(i + 1, j).replaceAll("\\", "\\\\")
+      if (stuff.startsWith("!")) stuff = `^${stuff.slice(1)}`
+      else if (stuff.startsWith("^") || stuff.startsWith("[")) stuff = `\\${stuff}`
       out += `[${stuff}]`
       i = j
-    } else out += ch.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&')
+    } else out += ch.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&")
   }
-  return new RegExp(`^${out}$`, 's')
+  return new RegExp(`^${out}$`, "s")
 }
 
 export function isDoc(path: string, docsGlobs: readonly string[]): boolean {
@@ -82,12 +82,12 @@ export function isDoc(path: string, docsGlobs: readonly string[]): boolean {
 
 // 쉼표로 나눈 목록. 빈 조각은 버린다. --docs-glob 과 --unit-group 의 값을 읽는다.
 export function splitGlobs(text: string): string[] {
-  return (text || '').split(',').filter((part) => part)
+  return (text || "").split(",").filter((part) => part)
 }
 
 function names(items: Iterable<string>): string {
   const sorted = [...items].sort()
-  const shown = sorted.slice(0, SHOWN).join(', ')
+  const shown = sorted.slice(0, SHOWN).join(", ")
   return sorted.length > SHOWN ? `${shown} 외 ${sorted.length - SHOWN}` : shown
 }
 
@@ -104,9 +104,9 @@ export type JudgeOptions = {
 
 // `--shared-group 이름=정규식` 의 값 하나를 읽는다. 이름은 영문, 숫자, `_`, `-` 이고 정규식은 비지 않아야 한다. 틀리면 Error 다
 export function parseSharedGroup(text: string): SharedGroup {
-  const at = text.indexOf('=')
-  const name = at > 0 ? text.slice(0, at) : ''
-  const pattern = at > 0 ? text.slice(at + 1) : ''
+  const at = text.indexOf("=")
+  const name = at > 0 ? text.slice(0, at) : ""
+  const pattern = at > 0 ? text.slice(at + 1) : ""
   if (!/^[A-Za-z0-9_-]+$/.test(name) || !pattern) throw new Error(`공용 묶음은 이름=정규식 꼴이고 이름은 영문, 숫자, _, - 다: ${text}`)
   pyRegExp(pattern)
   return { name, pattern }
@@ -116,10 +116,10 @@ export function parseSharedGroup(text: string): SharedGroup {
 // 공용 경로(sharedPaths)는 어느 한쪽만 맞아도 겹침이다. 공용 묶음(sharedGroups)은 PR 과 base 가 같은 묶음의 파일을 둘 다 바꿨을 때만 겹침이다.
 export function judge(prFiles: readonly string[], baseFiles: readonly string[], opts: JudgeOptions = {}): Verdict {
   const docsGlobs = opts.docsGlobs ?? []
-  const unitPrefix = opts.unitPrefix ?? 'modules/'
+  const unitPrefix = opts.unitPrefix ?? "modules/"
   const pr = prFiles.filter((file) => file && !isDoc(file, docsGlobs))
   const base = baseFiles.filter((file) => file && !isDoc(file, docsGlobs))
-  if (base.length === 0 || pr.length === 0) return { update: false, reason: '' }
+  if (base.length === 0 || pr.length === 0) return { update: false, reason: "" }
   if (opts.sharedPaths) {
     const shared = pyRegExp(opts.sharedPaths)
     const hits = new Set([...pr, ...base].filter((file) => shared.test(file)))
@@ -136,5 +136,5 @@ export function judge(prFiles: readonly string[], baseFiles: readonly string[], 
   const theirs = units(base)
   const overlap = [...units(pr)].filter((unit) => theirs.has(unit))
   if (overlap.length > 0) return { update: true, reason: `단위 겹침: ${names(overlap)}` }
-  return { update: false, reason: '' }
+  return { update: false, reason: "" }
 }

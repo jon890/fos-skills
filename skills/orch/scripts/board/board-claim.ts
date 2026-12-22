@@ -14,17 +14,17 @@
 //   보드 표시가 이슈 판정과 달랐으면 `CLAIM-DIFF <항목> 보드 "<옛 글>" → 이슈 "<새 글>"` 을 먼저 낸다.
 // 종료 코드: 0 성공, 1 거절되거나 GitHub 나 보드를 읽고 쓰지 못했다, 2 사용법 오류
 
-import { resolve } from 'node:path'
-import { parseArgs } from 'node:util'
-import { boardPath } from '../lib/board/board-file.ts'
-import { readBoard } from '../lib/board/board.ts'
-import { claimContext, claimIssue, claimText, ClaimError, readClaims, releaseIssue, syncClaim as syncClaimLines, type ClaimState } from '../lib/distribution/claims.ts'
-import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
+import { resolve } from "node:path"
+import { parseArgs } from "node:util"
+import { boardPath } from "../lib/board/board-file.ts"
+import { readBoard } from "../lib/board/board.ts"
+import { claimContext, claimIssue, claimText, ClaimError, readClaims, releaseIssue, syncClaim as syncClaimLines, type ClaimState } from "../lib/distribution/claims.ts"
+import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 
-const USAGE = '사용법: board-claim.ts (claim <항목> [--check] | unclaim <항목>) [--repo DIR] [--board PATH]'
+const USAGE = "사용법: board-claim.ts (claim <항목> [--check] | unclaim <항목>) [--repo DIR] [--board PATH]"
 
-function syncClaim(board: string, id: string, item: Record<string, unknown>, state: Pick<ClaimState, 'holder' | 'pending'>): void {
-  for (const line of syncClaimLines(board, id, item, state)) process.stdout.write(line + '\n')
+function syncClaim(board: string, id: string, item: Record<string, unknown>, state: Pick<ClaimState, "holder" | "pending">): void {
+  for (const line of syncClaimLines(board, id, item, state)) process.stdout.write(line + "\n")
 }
 
 export function main(argv: string[]): number {
@@ -33,7 +33,7 @@ export function main(argv: string[]): number {
     parsed = parseArgs({
       args: argv,
       allowPositionals: true,
-      options: { ...MAIN_GUARD_OPTIONS, repo: { type: 'string' }, board: { type: 'string' }, check: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
+      options: { ...MAIN_GUARD_OPTIONS, repo: { type: "string" }, board: { type: "string" }, check: { type: "boolean" }, help: { type: "boolean", short: "h" } },
     })
   } catch (e) {
     process.stderr.write(`${(e as Error).message}\n${USAGE}\n`)
@@ -45,14 +45,14 @@ export function main(argv: string[]): number {
     return 0
   }
   const [action, id] = positionals
-  if (!['claim', 'unclaim'].includes(action) || !id || positionals.length > 2 || (values.check && action !== 'claim')) {
+  if (!["claim", "unclaim"].includes(action) || !id || positionals.length > 2 || (values.check && action !== "claim")) {
     process.stderr.write(`${USAGE}\n`)
     return 2
   }
-  const repo = resolve(values.repo ?? '.')
+  const repo = resolve(values.repo ?? ".")
   const board = values.board ? resolve(values.board) : boardPath(repo)
   if (!values.check) {
-    const guard = guardWrite(boardRepo(repo, board), `board ${action}`, values['not-main'])
+    const guard = guardWrite(boardRepo(repo, board), `board ${action}`, values["not-main"])
     if (guard.code !== 0) return guard.code
   }
   try {
@@ -65,13 +65,13 @@ export function main(argv: string[]): number {
       process.stdout.write(`CLAIM-CHECK ${id} ${claimText(state)}\n`)
       return 0
     }
-    const result = action === 'claim' ? claimIssue(ctx) : releaseIssue(ctx)
+    const result = action === "claim" ? claimIssue(ctx) : releaseIssue(ctx)
     syncClaim(board, id, item, result.state)
     if (!result.ok) {
       process.stdout.write(`CLAIM-REFUSED ${id} ${result.reason}\n`)
       return 1
     }
-    process.stdout.write(action === 'claim' ? `CLAIM ${id} ${claimText(result.state)}${result.note ? ` (${result.note})` : ''}\n` : `RELEASED ${id}\n`)
+    process.stdout.write(action === "claim" ? `CLAIM ${id} ${claimText(result.state)}${result.note ? ` (${result.note})` : ""}\n` : `RELEASED ${id}\n`)
     return 0
   } catch (e) {
     process.stdout.write(`CLAIM-REFUSED ${id} ${(e as Error).message}\n`)

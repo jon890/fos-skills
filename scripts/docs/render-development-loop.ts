@@ -10,22 +10,22 @@
 // 출력: 만든 SVG 의 저장소 상대 경로 한 줄.
 // 종료 코드: 0 만들었다, 1 mmdc 가 실패했거나 90초를 넘겼다, 2 사용법 오류나 README 에 Mermaid 원본이 없다
 
-import { spawnSync } from '../lib/spawn.ts'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../../modules/kit/args.ts'
-import { pyReadText } from '../../modules/kit/py.ts'
-import { isMainModule } from '../lib/is-main.ts'
+import { spawnSync } from "../lib/spawn.ts"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join, relative, resolve } from "node:path"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../../modules/kit/args.ts"
+import { pyReadText } from "../../modules/kit/py.ts"
+import { isMainModule } from "../lib/is-main.ts"
 
-const ROOT = join(import.meta.dirname, '..', '..')
-const USAGE = 'usage: render-development-loop.ts [-h] [--mmdc MMDC] [--puppeteer-config PUPPETEER_CONFIG] [--preview PREVIEW]'
+const ROOT = join(import.meta.dirname, "..", "..")
+const USAGE = "usage: render-development-loop.ts [-h] [--mmdc MMDC] [--puppeteer-config PUPPETEER_CONFIG] [--preview PREVIEW]"
 const OPTIONS = {
-  help: { type: 'boolean', short: 'h' },
-  mmdc: { type: 'string', default: 'mmdc' },
-  'puppeteer-config': { type: 'string' },
-  preview: { type: 'string' },
+  help: { type: "boolean", short: "h" },
+  mmdc: { type: "string", default: "mmdc" },
+  "puppeteer-config": { type: "string" },
+  preview: { type: "string" },
 } as const
 const TIMEOUT_MS = 90_000
 
@@ -35,7 +35,7 @@ function usageError(message: string): number {
 }
 
 function mmdc(argv: string[]): boolean {
-  const done = spawnSync(argv[0], argv.slice(1), { stdio: 'inherit', timeout: TIMEOUT_MS })
+  const done = spawnSync(argv[0], argv.slice(1), { stdio: "inherit", timeout: TIMEOUT_MS })
   if (done.error || done.status !== 0) {
     process.stderr.write(`render-development-loop: ${argv[0]} 가 실패했다 (${done.error?.message ?? `종료 코드 ${done.status ?? done.signal}`})\n`)
     return false
@@ -44,7 +44,7 @@ function mmdc(argv: string[]): boolean {
 }
 
 export function main(argv: string[], root: string = ROOT): number {
-  let values: { help?: boolean; mmdc: string; 'puppeteer-config'?: string; preview?: string }
+  let values: { help?: boolean; mmdc: string; "puppeteer-config"?: string; preview?: string }
   try {
     values = parseArgs({ args: expandArgs(argv, OPTIONS), options: OPTIONS, strict: true, allowPositionals: false }).values as typeof values
   } catch (error) {
@@ -55,18 +55,18 @@ export function main(argv: string[], root: string = ROOT): number {
     return 0
   }
   // re.M | re.S 의 ^ 다. JS 의 m 플래그는 \r, \u2028 도 줄 경계로 본다
-  const source = /(?<![^\n])```mermaid\n([\s\S]*?)\n```/.exec(pyReadText(join(root, 'README.md')))
-  if (!source) return usageError('README 에 Mermaid 원본이 없다')
-  const output = join(root, 'docs/images/development-loop.svg')
+  const source = /(?<![^\n])```mermaid\n([\s\S]*?)\n```/.exec(pyReadText(join(root, "README.md")))
+  if (!source) return usageError("README 에 Mermaid 원본이 없다")
+  const output = join(root, "docs/images/development-loop.svg")
   mkdirSync(dirname(output), { recursive: true })
-  const tmp = mkdtempSync(join(tmpdir(), 'render-loop-'))
+  const tmp = mkdtempSync(join(tmpdir(), "render-loop-"))
   try {
-    const diagram = join(tmp, 'development-loop.mmd')
+    const diagram = join(tmp, "development-loop.mmd")
     writeFileSync(diagram, `${source[1]}\n`)
-    const common = [values.mmdc, '-i', diagram, '-c', join(root, 'docs/diagrams/development-loop.config.json'), '-b', 'white', '--size', '1400']
-    if (values['puppeteer-config']) common.push('-p', resolve(values['puppeteer-config']))
-    if (!mmdc([...common, '-o', output])) return 1
-    if (values.preview && !mmdc([...common, '-o', resolve(values.preview)])) return 1
+    const common = [values.mmdc, "-i", diagram, "-c", join(root, "docs/diagrams/development-loop.config.json"), "-b", "white", "--size", "1400"]
+    if (values["puppeteer-config"]) common.push("-p", resolve(values["puppeteer-config"]))
+    if (!mmdc([...common, "-o", output])) return 1
+    if (values.preview && !mmdc([...common, "-o", resolve(values.preview)])) return 1
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }

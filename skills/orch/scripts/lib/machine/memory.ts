@@ -12,39 +12,39 @@
 // 그 밖: free 는 os.freemem() 을 os.totalmem() 으로 나눈 백분율(내림), swap 은 0 이다.
 // 읽지 못하면 null 이다.
 
-import { readFileSync } from 'node:fs'
-import { freemem, totalmem } from 'node:os'
-import { dirname, join } from 'node:path'
-import { run } from '../proc.ts'
+import { readFileSync } from "node:fs"
+import { freemem, totalmem } from "node:os"
+import { dirname, join } from "node:path"
+import { run } from "../proc.ts"
 
 export type Memory = { freePct: number; swapMb: number }
 
 function text(file: string): string | null {
   try {
-    return readFileSync(file, 'utf8')
+    return readFileSync(file, "utf8")
   } catch {
     return null
   }
 }
 
 // root 는 테스트가 고정본 폴더로 바꾼다. 읽지 못하면 null 이다
-export function linuxFreePct(root = process.env.ORCH_MEMORY_ROOT || '/'): number | null {
-  const meminfo = text(join(root, 'proc/meminfo'))
+export function linuxFreePct(root = process.env.ORCH_MEMORY_ROOT || "/"): number | null {
+  const meminfo = text(join(root, "proc/meminfo"))
   const kb = (name: string) => {
-    const found = new RegExp(`^${name}:\\s*(\\d+)\\s*kB`, 'm').exec(meminfo ?? '')
+    const found = new RegExp(`^${name}:\\s*(\\d+)\\s*kB`, "m").exec(meminfo ?? "")
     return found ? Number(found[1]) : null
   }
-  const total = kb('MemTotal')
-  const available = kb('MemAvailable')
+  const total = kb("MemTotal")
+  const available = kb("MemAvailable")
   if (total === null || available === null || total <= 0) return null
   const ratios = [available / total]
-  const own = /^0::(\/.*)$/m.exec(text(join(root, 'proc/self/cgroup')) ?? '')?.[1].trim()
+  const own = /^0::(\/.*)$/m.exec(text(join(root, "proc/self/cgroup")) ?? "")?.[1].trim()
   if (own) {
-    const top = join(root, 'sys/fs/cgroup')
+    const top = join(root, "sys/fs/cgroup")
     for (let dir = join(top, own); dir.startsWith(top); dir = dirname(dir)) {
-      const max = Number((text(join(dir, 'memory.max')) ?? '').trim() || NaN)
-      const current = Number((text(join(dir, 'memory.current')) ?? '').trim() || NaN)
-      const cache = Number(/^inactive_file\s+(\d+)$/m.exec(text(join(dir, 'memory.stat')) ?? '')?.[1] ?? 0)
+      const max = Number((text(join(dir, "memory.max")) ?? "").trim() || NaN)
+      const current = Number((text(join(dir, "memory.current")) ?? "").trim() || NaN)
+      const cache = Number(/^inactive_file\s+(\d+)$/m.exec(text(join(dir, "memory.stat")) ?? "")?.[1] ?? 0)
       if (Number.isFinite(max) && max > 0 && Number.isFinite(current)) ratios.push(Math.max(0, max - Math.max(0, current - cache)) / max)
       if (dir === top) break
     }
@@ -53,14 +53,14 @@ export function linuxFreePct(root = process.env.ORCH_MEMORY_ROOT || '/'): number
 }
 
 export function readMemory(platform: string = process.env.ORCH_MEMORY_PLATFORM || process.platform): Memory | null {
-  if (platform !== 'darwin') {
-    const linux = platform === 'linux' ? linuxFreePct() : null
+  if (platform !== "darwin") {
+    const linux = platform === "linux" ? linuxFreePct() : null
     if (linux !== null) return { freePct: linux, swapMb: 0 }
     const total = totalmem()
     return total > 0 ? { freePct: Math.floor((freemem() / total) * 100), swapMb: 0 } : null
   }
-  const free = run(['memory_pressure'])
-  const swap = run(['sysctl', '-n', 'vm.swapusage'])
+  const free = run(["memory_pressure"])
+  const swap = run(["sysctl", "-n", "vm.swapusage"])
   const f = /free percentage:\s*(\d+)%/.exec(free.stdout)
   const s = /used\s*=\s*([\d.]+)M/.exec(swap.stdout)
   if (free.code || swap.code || !f || !s) return null

@@ -2,14 +2,14 @@
 // local_only 는 원격 실행 대상이어도 맥에서만 돌릴 명령(macOS 전용 검사)의 정규식 목록이다(spec.md REQ12).
 // weights 는 { 정규식: 양의 정수 } 객체다. 맥 공용 대기열에서 그 명령이 쓰는 자리 수다(docs/features/machine-load/spec.md REQ15).
 
-import { readKeys } from './config-zone.ts'
-import type { Config } from './config.ts'
+import { readKeys } from "./config-zone.ts"
+import type { Config } from "./config.ts"
 
-export type Heavy = Record<'exclusive' | 'normal' | 'light' | 'wait_idle' | 'local_only', RegExp[]> & { slots?: number; weights: Array<[RegExp, number]> }
+export type Heavy = Record<"exclusive" | "normal" | "light" | "wait_idle" | "local_only", RegExp[]> & { slots?: number; weights: Array<[RegExp, number]> }
 
 // heavy 절(설정 파일의 heavy 값)을 정규식으로 바꾼다. 값의 꼴은 키 정의 표(config-keys.ts 의 HEAVY)가 판정하고, 틀리면 ConfigError 다
 export function compileHeavy(body: unknown): Heavy {
-  const read = readKeys({ heavy: body } as Config, 'heavy', ['slots', 'weights', 'exclusive', 'normal', 'light', 'wait_idle', 'local_only'])
+  const read = readKeys({ heavy: body } as Config, "heavy", ["slots", "weights", "exclusive", "normal", "light", "wait_idle", "local_only"])
   return {
     exclusive: read.exclusive,
     normal: read.normal,

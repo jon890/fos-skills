@@ -18,29 +18,29 @@
 //     addToIndex      자원을 더한다. 파일이 없으면 만든다. 이미 있는 인덱스의 데몬이 다르면 던진다
 //     updateIndex     잠금 안에서 인덱스를 고친다. 고친 결과가 null 이면 파일을 지운다
 
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { withFileLock } from '../../../../../modules/file-lock.ts'
-import { isObject } from '../../core/json.ts'
-import { machineConfigPath } from '../machine/machine-config.ts'
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { withFileLock } from "../../../../../modules/file-lock.ts"
+import { isObject } from "../../core/json.ts"
+import { machineConfigPath } from "../machine/machine-config.ts"
 
 export type DockerResources = { containers: string[]; images: string[]; volumes: string[] }
 export type DockerIndex = { dispatch: string; repo: string; worktree: string; daemon: string; resources: DockerResources }
 
-const KINDS = ['containers', 'images', 'volumes'] as const
+const KINDS = ["containers", "images", "volumes"] as const
 
 export function indexDir(): string {
-  return join(dirname(machineConfigPath()), 'docker-created')
+  return join(dirname(machineConfigPath()), "docker-created")
 }
 
 // dispatch id 가 파일 이름이 되므로 한 단계 이름일 때만 쓴다(lib/launch/launched.ts 와 같은 규칙)
 function fileOf(dispatch: string): string | null {
-  if (!/^[\w.-]+$/.test(dispatch) || dispatch.startsWith('.')) return null
+  if (!/^[\w.-]+$/.test(dispatch) || dispatch.startsWith(".")) return null
   return join(indexDir(), `${dispatch}.json`)
 }
 
 function strings(value: unknown): string[] {
-  return Array.isArray(value) ? [...new Set(value.filter((x): x is string => typeof x === 'string' && x !== ''))] : []
+  return Array.isArray(value) ? [...new Set(value.filter((x): x is string => typeof x === "string" && x !== ""))] : []
 }
 
 function parse(text: string, dispatch: string): DockerIndex | null {
@@ -50,8 +50,8 @@ function parse(text: string, dispatch: string): DockerIndex | null {
   } catch {
     return null
   }
-  if (!isObject(data) || data.dispatch !== dispatch || typeof data.repo !== 'string' || typeof data.worktree !== 'string') return null
-  if (typeof data.daemon !== 'string' || !data.daemon) return null
+  if (!isObject(data) || data.dispatch !== dispatch || typeof data.repo !== "string" || typeof data.worktree !== "string") return null
+  if (typeof data.daemon !== "string" || !data.daemon) return null
   const resources = isObject(data.resources) ? data.resources : {}
   return {
     dispatch,
@@ -66,7 +66,7 @@ export function readIndex(dispatch: string): DockerIndex | null {
   const file = fileOf(dispatch)
   if (!file) return null
   try {
-    return parse(readFileSync(file, 'utf8'), dispatch)
+    return parse(readFileSync(file, "utf8"), dispatch)
   } catch {
     return null
   }
@@ -80,9 +80,9 @@ export function allIndexes(): DockerIndex[] {
     return []
   }
   return names
-    .filter((name) => name.endsWith('.json') && !name.startsWith('.'))
+    .filter((name) => name.endsWith(".json") && !name.startsWith("."))
     .flatMap((name) => {
-      const index = readIndex(name.slice(0, -'.json'.length))
+      const index = readIndex(name.slice(0, -".json".length))
       return index ? [index] : []
     })
 }
@@ -91,7 +91,7 @@ function write(file: string, index: DockerIndex): void {
   mkdirSync(dirname(file), { recursive: true })
   const tmp = join(dirname(file), `.${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.tmp`)
   try {
-    writeFileSync(tmp, `${JSON.stringify(index)}\n`, 'utf8')
+    writeFileSync(tmp, `${JSON.stringify(index)}\n`, "utf8")
     renameSync(tmp, file)
   } finally {
     rmSync(tmp, { force: true })

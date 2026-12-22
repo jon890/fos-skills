@@ -6,40 +6,40 @@
 // PR 없는 지시서(core/completion.ts 의 noPrInstruction)만 「할 일」 의 번호 줄을 단계로 쓴다(todoSteps)
 // 이미 있는 항목의 제목은 바꾸지 않는다. 새 항목도 set --create-only 로 만들어 그 사이 생긴 같은 id 를 덮지 않는다
 
-import { normalizeRef, urlFromLine } from '../../core/task-adapters.ts'
-import type { TaskAdapter } from '../../core/task-adapters.ts'
-import { taskAdapter } from './task-adapters.ts'
-import { INTERIM, prNumbers, NOTE, detailText, detailLines, WORKER_REPORT_STEP } from '../../core/board.ts'
-import { linesRev } from '../../../../../modules/work-board/item.ts'
-import { hasPrRows, prRowsOf } from '../../../../../modules/work-board/pr-rows.ts'
-import { find, normalizeItem, stepsOf, type BoardOp, type Fields, type Item } from '../../../../../modules/work-board/ops.ts'
-import { itemObject, readBoard as readStoreBoard } from '../../../../../modules/work-board/store.ts'
-import type { BoardItem, BoardDetail, BoardStep } from '../../core/board.ts'
-import { parseEventTag } from '../../../../../extensions/work-board/hooks/event-tags.js'
-import { existsSync, readFileSync } from 'node:fs'
-import { basename } from 'node:path'
-import { mainCheckout } from '../git.ts'
-import { featureStageText, type FeatureStage } from '../../core/feature-stages.ts'
-import { boardSettings, DEFAULT_STEPS, DEFAULT_TASK_LINE, milestoneLines, specSteps, stagesOf, stagesText } from './milestones.ts'
-import type { MilestoneStep } from './milestones.ts'
-import { rawSection } from '../../core/config-zone.ts'
-import { rulesFrom } from '../pr/last-pr.ts'
-import { loadConfig } from '../config.ts'
-import { boardPath, writeBoard } from './board-file.ts'
-import { findBoardItem, hasTask, type BoardQuery } from '../../core/board-find.ts'
-import { boardIdOf, boardNewOf, boardNoneOf, branchesOf, featureFolderOf, featureSpecOf, featureStageLine, featureStagesOf, prRowOf, workerRoleOf, interimOf } from '../spec/spec.ts'
-import { readSpecFrontmatter, specDiagnostics } from '../spec/spec-frontmatter.ts'
-import { noPrInstruction } from '../spec/completion.ts'
-import { boardWorkerRows } from '../../core/board-workers.ts'
-import type { WorkerRole } from '../../core/board-workers.ts'
-import { reviewPrOfSpec, isReviewItem, reviewOriginsByItem } from '../review/review.ts'
-import { launchHistory } from '../launch/launch-history.ts'
-import { github, jsonResult } from '../github/port.ts'
-import { workerRows } from '../worker/workers.ts'
-import { isLive } from '../worker/worker-state.ts'
-import { workerEnds } from '../../core/board-workers.ts'
-import { matchBoardItems } from '../../core/merge-readiness.ts'
-import type { BoardMatch } from '../../core/merge-readiness.ts'
+import { normalizeRef, urlFromLine } from "../../core/task-adapters.ts"
+import type { TaskAdapter } from "../../core/task-adapters.ts"
+import { taskAdapter } from "./task-adapters.ts"
+import { INTERIM, prNumbers, NOTE, detailText, detailLines, WORKER_REPORT_STEP } from "../../core/board.ts"
+import { linesRev } from "../../../../../modules/work-board/item.ts"
+import { hasPrRows, prRowsOf } from "../../../../../modules/work-board/pr-rows.ts"
+import { find, normalizeItem, stepsOf, type BoardOp, type Fields, type Item } from "../../../../../modules/work-board/ops.ts"
+import { itemObject, readBoard as readStoreBoard } from "../../../../../modules/work-board/store.ts"
+import type { BoardItem, BoardDetail, BoardStep } from "../../core/board.ts"
+import { parseEventTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
+import { existsSync, readFileSync } from "node:fs"
+import { basename } from "node:path"
+import { mainCheckout } from "../git.ts"
+import { featureStageText, type FeatureStage } from "../../core/feature-stages.ts"
+import { boardSettings, DEFAULT_STEPS, DEFAULT_TASK_LINE, milestoneLines, specSteps, stagesOf, stagesText } from "./milestones.ts"
+import type { MilestoneStep } from "./milestones.ts"
+import { rawSection } from "../../core/config-zone.ts"
+import { rulesFrom } from "../pr/last-pr.ts"
+import { loadConfig } from "../config.ts"
+import { boardPath, writeBoard } from "./board-file.ts"
+import { findBoardItem, hasTask, type BoardQuery } from "../../core/board-find.ts"
+import { boardIdOf, boardNewOf, boardNoneOf, branchesOf, featureFolderOf, featureSpecOf, featureStageLine, featureStagesOf, prRowOf, workerRoleOf, interimOf } from "../spec/spec.ts"
+import { readSpecFrontmatter, specDiagnostics } from "../spec/spec-frontmatter.ts"
+import { noPrInstruction } from "../spec/completion.ts"
+import { boardWorkerRows } from "../../core/board-workers.ts"
+import type { WorkerRole } from "../../core/board-workers.ts"
+import { reviewPrOfSpec, isReviewItem, reviewOriginsByItem } from "../review/review.ts"
+import { launchHistory } from "../launch/launch-history.ts"
+import { github, jsonResult } from "../github/port.ts"
+import { workerRows } from "../worker/workers.ts"
+import { isLive } from "../worker/worker-state.ts"
+import { workerEnds } from "../../core/board-workers.ts"
+import { matchBoardItems } from "../../core/merge-readiness.ts"
+import type { BoardMatch } from "../../core/merge-readiness.ts"
 
 // 보드 저장소의 읽기와 같은 정규화다(줄을 {text, done} 으로, 옛 형식은 안내와 함께 예외). 읽기 모델을 하나로 둔다(스펙 DECISION7)
 export function readBoard(file: string): BoardItem[] {
@@ -47,15 +47,15 @@ export function readBoard(file: string): BoardItem[] {
 }
 
 function latest(items: BoardItem[]): BoardItem | undefined {
-  return items.reduce<BoardItem | undefined>((newest, item) => (!newest || String(newest.stepAt ?? '').localeCompare(String(item.stepAt ?? '')) <= 0 ? item : newest), undefined)
+  return items.reduce<BoardItem | undefined>((newest, item) => (!newest || String(newest.stepAt ?? "").localeCompare(String(item.stepAt ?? "")) <= 0 ? item : newest), undefined)
 }
 
 function newestWorktreeItem(items: BoardItem[], worktree: string): BoardItem | undefined {
-  return latest(items.filter((item) => item.worktree === worktree && !['done', 'decide'].includes(String(item.status)) && typeof item.id === 'string'))
+  return latest(items.filter((item) => item.worktree === worktree && !["done", "decide"].includes(String(item.status)) && typeof item.id === "string"))
 }
 
 // 새 항목 지시서를 시작하기 전에 registerBoard 에서 쓸 id 를 구한다.
-export function newBoardItemId(repo: string, worktree: string, name = ''): string | null {
+export function newBoardItemId(repo: string, worktree: string, name = ""): string | null {
   const fallback = name || basename(worktree) || null
   try {
     return newestWorktreeItem(readBoard(boardPath(repo)), basename(worktree))?.id ?? fallback
@@ -64,9 +64,9 @@ export function newBoardItemId(repo: string, worktree: string, name = ''): strin
   }
 }
 
-export function artifactBoardId(repo: string, text: string, worktree: string, name = ''): string | null {
+export function artifactBoardId(repo: string, text: string, worktree: string, name = ""): string | null {
   const document = readSpecFrontmatter(text)
-  if (document.format !== 'frontmatter' || document.meta.board.none) return null
+  if (document.format !== "frontmatter" || document.meta.board.none) return null
   const { id, new: fresh } = document.meta.board
   if (id) return id
   if (fresh) return newBoardItemId(repo, worktree, name)
@@ -75,8 +75,8 @@ export function artifactBoardId(repo: string, text: string, worktree: string, na
     if (document.meta.pr === undefined) return null
     const pr = String(document.meta.pr)
     return (
-      latest(items.filter((item) => item.status !== 'decide' && prNumbers(item.pr).has(pr)))?.id ??
-      latest(items.filter((item) => item.status !== 'decide' && prNumbers(item['merged-pr']).has(pr)))?.id ??
+      latest(items.filter((item) => item.status !== "decide" && prNumbers(item.pr).has(pr)))?.id ??
+      latest(items.filter((item) => item.status !== "decide" && prNumbers(item["merged-pr"]).has(pr)))?.id ??
       null
     )
   } catch {
@@ -121,7 +121,7 @@ const LEAD_MARK = /^\s*(?:✓|\[[xX ]\]|▶|◇)\s*/
 // 그 번호를 후속 줄의 stages 로 적는다(worker-add --stages). 순서는 단계 더하기, worker-add, set 이다. 규칙은 core/milestones.ts 의 「PR 묶음」 이다.
 // prRow 는 worker 줄이 붙은 PR 줄이다(PR 줄이 있는 기능 항목일 때). number 가 null 이면 표에서 빠진 줄이다
 export type BoardAttach = { item: string; role: WorkerRole; attached: boolean; prRow?: { number: number | null; name: string } }
-export function registerBoard(repo: string, spec: string, worktree: string, name: string, branch: string, dispatch = ''): BoardAttach | null {
+export function registerBoard(repo: string, spec: string, worktree: string, name: string, branch: string, dispatch = ""): BoardAttach | null {
   const remembered: { value?: BoardAttach } = {}
   for (let attempt = 0; ; attempt++) {
     try {
@@ -142,17 +142,17 @@ function targetItem(
   if (same || opts.freshOnly) return same
   const explicit = items.find((item) => item.id === opts.explicit)
   if (explicit) return explicit
-  const eligible = items.filter((item) => item.status !== 'decide')
-  const open = eligible.filter((item) => item.status !== 'done')
+  const eligible = items.filter((item) => item.status !== "decide")
+  const open = eligible.filter((item) => item.status !== "done")
   const byBranch = (branch: string) => (branch ? latest(open.filter((item) => item.branch === branch || boardWorkerRows(item).some((row) => row.branch === branch))) : undefined)
   if (opts.reviewPr) {
     const pr = String(opts.reviewPr)
-    const linked = latest(eligible.filter((item) => prNumbers(item.pr).has(pr))) ?? latest(eligible.filter((item) => prNumbers(item['merged-pr']).has(pr)))
+    const linked = latest(eligible.filter((item) => prNumbers(item.pr).has(pr))) ?? latest(eligible.filter((item) => prNumbers(item["merged-pr"]).has(pr)))
     if (linked) return linked
-    const head = jsonResult<{ headRefName?: string }>(github().pulls.viewJson(pr, 'headRefName', { cwd: opts.repo }))
-    return head.ok ? byBranch(head.data.headRefName ?? '') : undefined
+    const head = jsonResult<{ headRefName?: string }>(github().pulls.viewJson(pr, "headRefName", { cwd: opts.repo }))
+    return head.ok ? byBranch(head.data.headRefName ?? "") : undefined
   }
-  if (opts.verify) return byBranch(opts.branch) ?? (opts.ref ? latest(open.filter((item) => item['task-ref'] === opts.ref)) : undefined)
+  if (opts.verify) return byBranch(opts.branch) ?? (opts.ref ? latest(open.filter((item) => item["task-ref"] === opts.ref)) : undefined)
   return undefined
 }
 
@@ -160,41 +160,41 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
   const file = boardPath(repo)
   if (!existsSync(file)) {
     const config = loadConfig(repo)
-    const named = [config.finish?.board && 'finish.board', config.cleanup?.board && 'cleanup.board', config.board && 'board 절'].filter(Boolean)
-    if (named.length > 0) throw new Error(`설정 파일에 ${named.join(', ')} 이 있지만 보드 파일이 없다: ${file}. {"items":[]} 로 만들면 다음부터 항목을 만든다`)
+    const named = [config.finish?.board && "finish.board", config.cleanup?.board && "cleanup.board", config.board && "board 절"].filter(Boolean)
+    if (named.length > 0) throw new Error(`설정 파일에 ${named.join(", ")} 이 있지만 보드 파일이 없다: ${file}. {"items":[]} 로 만들면 다음부터 항목을 만든다`)
     return null
   }
-  const text = readFileSync(spec, 'utf8')
+  const text = readFileSync(spec, "utf8")
   const document = readSpecFrontmatter(text)
-  if (document.format === 'invalid') throw new Error(specDiagnostics(document, spec).join('\n'))
+  if (document.format === "invalid") throw new Error(specDiagnostics(document, spec).join("\n"))
   // 지시서가 보드 항목 없이 띄운다고 적었다. 이유가 빈 줄은 spec-lint 가 띄우기 전에 막는다
   if (boardNoneOf(text)) return null
   const items = readBoard(file)
   const { task, adapter, ref } = taskRefOf(repo, text)
   const url = task ? urlFromLine(adapter, task.line) : null
   // 업무 칸 채우기. fill 은 업무 칸이 모두 빌 때만 채운다(board.ts set --fill)
-  let taskFields: Fields = ref ? { 'task-ref': ref, ...(url ? { task: url } : {}) } : {}
+  let taskFields: Fields = ref ? { "task-ref": ref, ...(url ? { task: url } : {}) } : {}
   if (ref && /\s/.test(ref)) {
     taskFields = {}
-    process.stderr.write('보드: 업무 번호에 공백이 있어 업무 칸을 채우지 않는다\n')
+    process.stderr.write("보드: 업무 번호에 공백이 있어 업무 칸을 채우지 않는다\n")
   }
   const taskFill = Object.keys(taskFields).length > 0 ? true : undefined
-  const heading = document.format === 'frontmatter' ? document.title : text.match(/^#\s+(.+)$/m)?.[1].trim()
-  const lines = (value: unknown): BoardDetail[] => (Array.isArray(value) ? value : value ? String(value).split('\n') : [])
+  const heading = document.format === "frontmatter" ? document.title : text.match(/^#\s+(.+)$/m)?.[1].trim()
+  const lines = (value: unknown): BoardDetail[] => (Array.isArray(value) ? value : value ? String(value).split("\n") : [])
   // 옛 문자열 줄은 앞에 완료 표시(✓)가 붙어 있어 떼고 본다
-  const plain = (d: BoardDetail) => detailText(d).replace(LEAD_MARK, '')
+  const plain = (d: BoardDetail) => detailText(d).replace(LEAD_MARK, "")
   // 중간 과정과 다시 열기는 기존 항목을 고쳐, 브랜치를 읽지 못했으면 항목의 branch 칸을 지우지 않게 넘기지 않는다
   const branchFields: Fields = branch ? { branch } : {}
   const freshOnly = boardNewOf(text)
   const reviewPr = reviewPrOfSpec(text)
-  const reviewRole = workerRoleOf(text) ?? (reviewPr ? 'review' : null)
+  const reviewRole = workerRoleOf(text) ?? (reviewPr ? "review" : null)
   const wt = basename(worktree)
   const current = (item: BoardItem) => boardWorkerRows(item).find((row) => row.worktree === wt)
   const result = (item: BoardItem | undefined, id: string, role: WorkerRole): BoardAttach =>
     (remembered.value ??= { item: id, role: current(item ?? { id })?.role ?? role, attached: Boolean(item && !current(item) && item.worktree !== wt) })
   function keepArgs(item: BoardItem): { keepCurrent?: string; keepDispatch?: string } {
-    if ('workers' in item || typeof item.worktree !== 'string' || !item.worktree.trim()) return {}
-    const role = isReviewItem(item, reviewOriginsByItem(repo, [item], dispatch)) ? 'review' : 'impl'
+    if ("workers" in item || typeof item.worktree !== "string" || !item.worktree.trim()) return {}
+    const role = isReviewItem(item, reviewOriginsByItem(repo, [item], dispatch)) ? "review" : "impl"
     const prior = launchHistory(repo)
       .filter((row) => row.dispatch !== dispatch && basename(row.worktree) === item.worktree)
       .sort((a, b) => a.at.localeCompare(b.at))
@@ -208,18 +208,18 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
   // 보드 명령이 worker 줄을 PR 줄에 배정했으면 결과에 그 줄을 남긴다. 고를 근거가 없어 붙이지 않았으면 그 이유를 알린다
   function noteRow(stdout: string): void {
     try {
-      const result = JSON.parse(stdout.trim().split('\n').at(-1) || '{}')
-      const row = result['pr-row']
-      if (row && typeof row.name === 'string' && remembered.value) remembered.value.prRow = { number: typeof row.number === 'number' ? row.number : null, name: row.name }
-      if (typeof result['pr-row-unpicked'] === 'string') process.stderr.write(`BOARD-PR-ROW-UNPICKED ${result['pr-row-unpicked']}\n`)
+      const result = JSON.parse(stdout.trim().split("\n").at(-1) || "{}")
+      const row = result["pr-row"]
+      if (row && typeof row.name === "string" && remembered.value) remembered.value.prRow = { number: typeof row.number === "number" ? row.number : null, name: row.name }
+      if (typeof result["pr-row-unpicked"] === "string") process.stderr.write(`BOARD-PR-ROW-UNPICKED ${result["pr-row-unpicked"]}\n`)
     } catch {
       /* 결과 JSON 이 없는 명령이다 */
     }
   }
   // rowPr 은 이 worker 가 이어서 다루는 PR 이다. 그 PR 이 걸린 PR 줄의 배정을 유지한다
-  function add(item: BoardItem | undefined, id: string, role: WorkerRole, stages = '', todo = '', rowPr = ''): boolean {
+  function add(item: BoardItem | undefined, id: string, role: WorkerRole, stages = "", todo = "", rowPr = ""): boolean {
     const op: BoardOp = {
-      kind: 'worker-add',
+      kind: "worker-add",
       id,
       role,
       fields: { worktree: wt, ...branchFields, ...(reviewPr ? { pr: String(reviewPr) } : {}), ...(stages ? { stages } : {}) },
@@ -238,7 +238,7 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
     return false
   }
   if (reviewRole) {
-    const target = targetItem(items, { repo, worktree: wt, branch, explicit: boardIdOf(text)?.id, freshOnly, reviewPr, verify: reviewRole === 'verify', ref })
+    const target = targetItem(items, { repo, worktree: wt, branch, explicit: boardIdOf(text)?.id, freshOnly, reviewPr, verify: reviewRole === "verify", ref })
     if (target) {
       const r = result(target, target.id, reviewRole)
       // 리뷰·검증은 대표 칸이 같은 옛 항목에서도 줄 추가 여부로 출력한다.
@@ -250,24 +250,24 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
   const interim = interimOf(text)
   if (interim && !reviewRole) {
     // 결정 항목은 업무 항목이 아니라 중간 과정을 붙이지 않는다
-    const open = items.filter((row) => !['done', 'decide'].includes(String(row.status)) && typeof row.id === 'string')
+    const open = items.filter((row) => !["done", "decide"].includes(String(row.status)) && typeof row.id === "string")
     let found = interim.pr ? open.filter((row) => prNumbers(row.pr).has(interim.pr as string)) : []
     // CI 고침 worker 의 항목은 대개 pr 칸이 차 있어, pr 칸이 빈 항목만 보는 findBoardItems 를 쓰지 않는다
     if (found.length === 0) found = open.filter((row) => row.worktree === basename(worktree) || (branch && row.branch === branch))
     if (found.length !== 1) {
       const why =
         found.length === 0
-          ? `PR ${interim.pr ?? '번호 없음'}, 브랜치 ${branch || '없음'}, 워크트리 ${basename(worktree)} 의 항목이 없다`
-          : `항목이 둘 이상이다: ${found.map((row) => row.id).join(', ')}`
+          ? `PR ${interim.pr ?? "번호 없음"}, 브랜치 ${branch || "없음"}, 워크트리 ${basename(worktree)} 의 항목이 없다`
+          : `항목이 둘 이상이다: ${found.map((row) => row.id).join(", ")}`
       throw new Error(`중간 과정 지시서의 보드 항목을 찾지 못해 만들지 않는다: ${why}`)
     }
     const kept = lines(found[0].details).filter((d) => !plain(d).startsWith(INTERIM))
-    const r = result(found[0], found[0].id, 'follow')
-    const added = add(found[0], found[0].id, r.role, '', '', interim.pr ?? '')
+    const r = result(found[0], found[0].id, "follow")
+    const added = add(found[0], found[0].id, r.role, "", "", interim.pr ?? "")
     write(
       [
         {
-          kind: 'set',
+          kind: "set",
           id: found[0].id,
           fields: { ...(added ? {} : { worktree: wt, ...branchFields }), ...taskFields },
           detail: detailLines([...kept, INTERIM + (heading || basename(spec))]),
@@ -288,33 +288,33 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
   // 충돌 후속 지시서로 같은 워크트리에 다시 띄운 worker 가 항목을 하나 더 만들지 않고, 한 업무나 기능의 다음 PR 이 한 항목에 모인다.
   // 찾지 못했거나 둘 이상이면 spec-lint 가 띄우기 전에 막고 --lint-ack 으로도 넘기지 못한다. 그래도 못 찾으면(보드 파일 밖에서 띄움 같은 것) 워크트리 이름으로 만든다.
   // `보드 항목: 새로` 도 같은 규칙이다. 같은 워크트리의 열린 항목이 없으면 --name, 그다음 워크트리 이름이 id 다
-  const open = items.filter((row) => !['done', 'decide'].includes(String(row.status)) && typeof row.id === 'string')
+  const open = items.filter((row) => !["done", "decide"].includes(String(row.status)) && typeof row.id === "string")
   const findSame = () => {
     const found = findBoardItem(items, boardQuery(repo, text, wt, branch, { ref, task }))
-    return 'item' in found ? found.item : undefined
+    return "item" in found ? found.item : undefined
   }
   const same = explicit || reviewRole ? undefined : freshOnly ? newestWorktreeItem(open, wt) : findSame()
   const id = explicit || (same?.id as string | undefined) || name || basename(worktree)
   const title = specTitle(text, { items, explicit, task, id })
   const item = items.find((row) => row.id === id)
-  const r = result(item, id, reviewRole ?? (item ? 'follow' : 'impl'))
+  const r = result(item, id, reviewRole ?? (item ? "follow" : "impl"))
   const reportOnly = noPrInstruction(text)
   const featureStages = !reviewRole && featureSpecOf(text) !== null ? featureStagesOf(text) : null
   const prRow = prRowOf(text)
   // 차수를 생략한 implementation 은 파서가 1/1 로 채운다. PR 줄이 둘 이상이면 그 1 은 줄을 고를 근거가 아니라 차수 없이 넘긴다.
   // 채운 값을 넘기면 동시에 띄운 구현 worker 가 모두 1번 줄에 붙는다. 줄이 하나면 1/1 이 그 줄이라 그대로 둔다
-  const partUnknown = prRowsOf(item).length > 1 && !/(?:^|\s)implementation\s+\d+\/\d/.test(featureStageLine(text)?.text ?? '')
-  const stageText = (stage: FeatureStage) => `기능 ${partUnknown && stage.name === 'implementation' ? stage.name : featureStageText(stage)}`
+  const partUnknown = prRowsOf(item).length > 1 && !/(?:^|\s)implementation\s+\d+\/\d/.test(featureStageLine(text)?.text ?? "")
+  const stageText = (stage: FeatureStage) => `기능 ${partUnknown && stage.name === "implementation" ? stage.name : featureStageText(stage)}`
   if (featureStages) {
     const root = mainCheckout(repo)
     const feature = featureFolderOf(text, root)
     // 업무 칸은 fill 없이 넘긴다(worker-add 는 fill 을 받지 않는다)
     write([
       {
-        kind: 'worker-add',
+        kind: "worker-add",
         id,
         role: r.role,
-        fields: { worktree: wt, title, ...branchFields, ...(feature ? { feature, 'feature-repo': root } : {}), ...taskFields },
+        fields: { worktree: wt, title, ...branchFields, ...(feature ? { feature, "feature-repo": root } : {}), ...taskFields },
         ...(dispatch ? { dispatch } : {}),
         ...(reportOnly ? { featureReport: true } : {}),
         ...(item ? keepArgs(item) : {}),
@@ -339,14 +339,14 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
   }
   // 앞 PR 이 머지돼 단계가 모두 끝난 채 doing 으로 남은 항목에 새 브랜치의 worker 를 띄우면 그 PR 의 단계를 잇는다.
   // 같은 브랜치를 다시 띄우면(--resume-remote, 재시도) 더하지 않는다
-  const nextPr = !!item && item.status !== 'done' && !!branch && item.branch !== branch && prNumbers(item['merged-pr']).size > 0 && allStagesDone(item)
-  const reopen = !!item && ((explicit && item.status === 'done') || nextPr)
+  const nextPr = !!item && item.status !== "done" && !!branch && item.branch !== branch && prNumbers(item["merged-pr"]).size > 0 && allStagesDone(item)
+  const reopen = !!item && ((explicit && item.status === "done") || nextPr)
   const requestStart =
     item &&
     !reviewRole &&
     !reopen &&
-    item.status === 'wait' &&
-    item['request-from'] &&
+    item.status === "wait" &&
+    item["request-from"] &&
     !item.pr &&
     !item.stages &&
     !item.feature &&
@@ -355,8 +355,8 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
   const reopenStart = item && reopen ? Math.max(0, ...[...lines(item.details), ...lines(item.next)].map(plain).map((text) => Number(/^(\d+)[.)]?\s/.exec(text)?.[1] ?? 0))) + 1 : 1
   // PR 없는 일의 「할 일」 번호 → 보드 단계 번호(worker 줄의 todo-steps). worker_done 의 steps= 를 이 짝으로 옮긴다.
   // 새 단계를 만들지 않는 기존 항목에 붙으면 짝이 없다(빈 문자열)
-  const todoMap = (start: number): string => (reportOnly ? [...todoNumbered(text).keys()].map((n, i) => `${n}=${start + i}`).join(',') : '')
-  const added = item && !reviewRole ? add(item, id, r.role, !reopen && r.role === 'follow' ? followStages(item) : '', reopen || requestStart ? todoMap(reopenStart) : '') : false
+  const todoMap = (start: number): string => (reportOnly ? [...todoNumbered(text).keys()].map((n, i) => `${n}=${start + i}`).join(",") : "")
+  const added = item && !reviewRole ? add(item, id, r.role, !reopen && r.role === "follow" ? followStages(item) : "", reopen || requestStart ? todoMap(reopenStart) : "") : false
   const representative: Fields = added ? {} : { worktree: wt, ...branchFields }
   if (item && reopen) {
     const old = lines(item.details)
@@ -366,10 +366,10 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
     const added = milestoneLines(milestones(), reopenStart)
     // progress 칸에 옛 값(3/3)이 남아 있으면 단계 수보다 앞서 진행률이 100% 로 남아 지운다.
     // 제목은 사용자가 정한 마일스톤이라 이어 띄운 지시서의 머리줄로 바꾸지 않는다
-    const fields: Fields = { ...representative, progress: 'auto', stages: stagesText(added.stages) }
+    const fields: Fields = { ...representative, progress: "auto", stages: stagesText(added.stages) }
     const merged = [...prNumbers(item.pr)]
-    if (merged.length) Object.assign(fields, { pr: '', 'merged-pr': [...new Set([...merged, ...prNumbers(item['merged-pr'])])].join(', ') })
-    write([{ kind: 'set', id, status: 'doing', fields: { ...fields, ...taskFields }, detail: detailLines([...old, ...added.details]), fill: taskFill }], item)
+    if (merged.length) Object.assign(fields, { pr: "", "merged-pr": [...new Set([...merged, ...prNumbers(item["merged-pr"])])].join(", ") })
+    write([{ kind: "set", id, status: "doing", fields: { ...fields, ...taskFields }, detail: detailLines([...old, ...added.details]), fill: taskFill }], item)
     return r
   }
   if (item && requestStart) {
@@ -378,9 +378,9 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
     write(
       [
         {
-          kind: 'set',
+          kind: "set",
           id,
-          status: 'doing',
+          status: "doing",
           fields: { ...representative, ...(stages ? { stages } : {}), ...taskFields },
           detail: detailLines([...lines(item.details), ...fresh.details]),
           fill: taskFill,
@@ -394,8 +394,8 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
   // 이어 띄운 지시서(충돌 풀기, CI 고침)의 머리줄과 할 일이 마일스톤 제목과 단계를 덮지 않게 한다.
   // 단계도 progress 도 없는 항목을 doing 으로 두면 board.ts 가 거절해 status 도 그대로 둔다
   if (item) {
-    const ready = stepsOf(item as Item).steps.length > 0 || /^\s*\d+\s*\/\s*\d+\s*$/.test(String(item.progress ?? ''))
-    write([{ kind: 'set', id, ...(ready ? { status: 'doing' } : {}), fields: { ...representative, ...taskFields }, fill: taskFill }])
+    const ready = stepsOf(item as Item).steps.length > 0 || /^\s*\d+\s*\/\s*\d+\s*$/.test(String(item.progress ?? ""))
+    write([{ kind: "set", id, ...(ready ? { status: "doing" } : {}), fields: { ...representative, ...taskFields }, fill: taskFill }])
     return r
   }
   const fresh = milestoneLines(milestones())
@@ -403,42 +403,42 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
   // 새 항목만 만든다. 읽은 뒤 같은 id 가 생겼으면 덮지 않고 다시 읽어 기존 항목 규칙으로 붙인다(제목을 지시서 머리줄로 바꾸지 않는다)
   write([
     {
-      kind: 'set',
+      kind: "set",
       id,
-      status: 'doing',
+      status: "doing",
       createOnly: true,
       fields: { title, worktree: basename(worktree), branch, ...(stages ? { stages } : {}), ...taskFields },
       ...(fresh.details.length ? { detail: [...fresh.details] } : {}),
       fill: taskFill,
     },
   ])
-  add(undefined, id, r.role, '', todoMap(1))
+  add(undefined, id, r.role, "", todoMap(1))
   return r
   // 앞 PR 이 열려 있는 마일스톤 항목에 새 브랜치의 후속 줄이 붙을 때 더할 PR·머지 단계. 더한 번호를 `pr=N,merge=M` 로 돌려준다.
   // 앞 PR 이 아직 이어지지 않았거나 이미 머지됐으면, 같은 워크트리 재시도나 같은 브랜치이면, 단계 항목이 아니면 더하지 않는다(빈 문자열)
   function followStages(item: BoardItem): string {
-    if (reportOnly) return ''
-    const merged = prNumbers(item['merged-pr'])
+    if (reportOnly) return ""
+    const merged = prNumbers(item["merged-pr"])
     const known = new Set([
       item.branch,
       ...boardWorkerRows(item)
-        .filter((row) => row.role === 'impl' || row.role === 'follow')
+        .filter((row) => row.role === "impl" || row.role === "follow")
         .map((row) => row.branch),
     ])
-    if (!branch || known.has(branch) || current(item) || !stagesOf(item) || ![...prNumbers(item.pr)].some((pr) => !merged.has(pr))) return ''
+    if (!branch || known.has(branch) || current(item) || !stagesOf(item) || ![...prNumbers(item.pr)].some((pr) => !merged.has(pr))) return ""
     const defs = milestones()
     const numbers: number[] = []
     // 단계 정의에 [pr] 단계가 없으면(기본 「PR 머지」 한 줄) 머지 단계 하나만 더한다.
     // 항목이 옛 두 줄(stages 에 pr 이 있다)이면 그 꼴을 따라 PR·머지 두 줄을 더한다. 단계 정의에 [pr] 이 없으면 옛 글(PR, 머지)을 쓴다
-    const legacy = stagesOf(item)?.pr !== undefined && !defs.some((step) => step.kind === 'pr')
-    const kinds = legacy || defs.some((step) => step.kind === 'pr') ? (['pr', 'merge'] as const) : (['merge'] as const)
+    const legacy = stagesOf(item)?.pr !== undefined && !defs.some((step) => step.kind === "pr")
+    const kinds = legacy || defs.some((step) => step.kind === "pr") ? (["pr", "merge"] as const) : (["merge"] as const)
     for (const kind of kinds) {
       const base = legacy ? LEGACY_STEP_TEXT[kind] : (defs.find((step) => step.kind === kind) ?? DEFAULT_STEPS.find((step) => step.kind === kind) ?? { text: LEGACY_STEP_TEXT[kind] }).text
-      const done = writeBoard(file, [{ kind: 'step-add', id, text: `${base} (${wt})` }])
+      const done = writeBoard(file, [{ kind: "step-add", id, text: `${base} (${wt})` }])
       const number = done.result.ok ? Number(done.result.outcomes[0]?.value?.number) : NaN
       if (!Number.isInteger(number)) {
         process.stderr.write(`보드: 후속 worker 의 ${kind} 단계를 더하지 못해 단계 묶음 없이 붙인다: ${done.stderr.trim() || done.code}\n`)
-        return ''
+        return ""
       }
       numbers.push(number)
     }
@@ -453,17 +453,17 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
         ? ops
         : (board) => {
             const now = find(board, String(read!.id))
-            return now && linesRev(now) === rev ? ops : { refuse: { kind: 'retry-later', message: `읽은 뒤 ${String(read!.id)} 의 줄이 바뀌어 저장하지 않았다. 다시 읽어 판정한다` } }
+            return now && linesRev(now) === rev ? ops : { refuse: { kind: "retry-later", message: `읽은 뒤 ${String(read!.id)} 의 줄이 바뀌어 저장하지 않았다. 다시 읽어 판정한다` } }
           },
     )
-    if (!done.result.ok && ['retry-later', 'exists'].includes(done.result.refusal.kind)) throw new StaleBoardWrite(done.stderr)
+    if (!done.result.ok && ["retry-later", "exists"].includes(done.result.refusal.kind)) throw new StaleBoardWrite(done.stderr)
     if (done.code !== 0) throw new Error(done.stderr || `보드 명령 종료 코드 ${done.code}`)
     noteRow(done.stdout)
   }
 }
 
 // 옛 기본 단계(PR, 머지 두 줄)의 글. 옛 두 줄 항목에 후속 묶음을 더할 때 쓴다
-const LEGACY_STEP_TEXT = { pr: 'PR', merge: '머지' } as const
+const LEGACY_STEP_TEXT = { pr: "PR", merge: "머지" } as const
 
 // 지시서 「할 일」 절의 맨 앞 번호 줄 글. 들여 쓴 하위 줄과 예시 블록은 읽지 않는다. 굵게 표시와 코드 표시를 떼고
 // 첫 문장만 80자 안으로 줄인다(보드 줄 규칙). 절이 없거나 번호 줄이 없으면 빈 목록이다
@@ -474,7 +474,7 @@ export function todoSteps(text: string): string[] {
 // 「할 일」 번호 → 보드 단계 글. todoSteps 와 같은 줄을 읽고, worker_done 의 steps= 번호를 단계 글로 옮길 때 쓴다
 export function todoNumbered(text: string): Map<number, string> {
   let fence = false
-  const lines = text.split('\n').filter((line) => {
+  const lines = text.split("\n").filter((line) => {
     if (/^\s*(?:`{3,}|~{3,})/.test(line)) {
       fence = !fence
       return false
@@ -490,8 +490,8 @@ export function todoNumbered(text: string): Map<number, string> {
     if (!match) continue
     const body = match[2]
     const plain = body
-      .replaceAll('**', '')
-      .replace(/`([^`]*)`/g, '$1')
+      .replaceAll("**", "")
+      .replace(/`([^`]*)`/g, "$1")
       .trim()
     const sentence = plain.match(/^.+?[.!?](?=\s|$)/)?.[0] ?? plain
     if (!steps.has(Number(match[1]))) steps.set(Number(match[1]), sentence.length > 80 ? `${sentence.slice(0, 79)}…` : sentence)
@@ -501,8 +501,8 @@ export function todoNumbered(text: string): Map<number, string> {
 
 // 번호 단계가 하나 이상이고 모두 끝났는가. 번호 없는 줄(남은 일, 자동 줄)은 보지 않는다
 function allStagesDone(item: BoardItem): boolean {
-  const steps = (Array.isArray(item.details) ? item.details : []).filter((d) => /^\d+[.)]\s/.test(detailText(d).replace(LEAD_MARK, '')))
-  return steps.length > 0 && steps.every((d) => (typeof d === 'string' ? /^\s*(?:✓|\[[xX]\])/.test(d) : d.done === true))
+  const steps = (Array.isArray(item.details) ? item.details : []).filter((d) => /^\d+[.)]\s/.test(detailText(d).replace(LEAD_MARK, "")))
+  return steps.length > 0 && steps.every((d) => (typeof d === "string" ? /^\s*(?:✓|\[[xX]\])/.test(d) : d.done === true))
 }
 
 export type SpecTask = { number: string; title: string | null; line: string }
@@ -512,14 +512,14 @@ export type SpecTask = { number: string; title: string | null; line: string }
 // 이름 붙은 묶음 number 가 번호, title 이 제목이다. 제목 묶음이 없거나 비었으면 title 은 null 이다
 export function taskOf(text: string, pattern: RegExp | null = null): SpecTask | null {
   const p = pattern ?? DEFAULT_TASK_LINE
-  const match = new RegExp(p.source, p.flags.includes('d') ? p.flags : p.flags + 'd').exec(text)
+  const match = new RegExp(p.source, p.flags.includes("d") ? p.flags : p.flags + "d").exec(text)
   const groups = match?.groups
   const number = groups?.number?.trim()
   if (!number) return null
   // ^\s* 가 앞 빈 줄을 먹어도 number 묶음이 든 실제 줄을 고른다.
   const at = match?.indices?.groups?.number?.[0] ?? 0
-  const start = text.lastIndexOf('\n', at - 1) + 1
-  const end = text.indexOf('\n', at)
+  const start = text.lastIndexOf("\n", at - 1) + 1
+  const end = text.indexOf("\n", at)
   return { number, title: groups?.title?.trim() || null, line: text.slice(start, end < 0 ? undefined : end) }
 }
 
@@ -545,18 +545,18 @@ export function boardQuery(repo: string, text: string, worktree: string, branch?
   const { task, ref } = known ?? taskRefOf(repo, text)
   const root = mainCheckout(repo)
   const path = featureFolderOf(text, root)
-  return { worktree, branch: branch ?? branchesOf(text)[0] ?? '', ref, taskNumber: task?.number ?? null, feature: path ? { path, repo: root } : null }
+  return { worktree, branch: branch ?? branchesOf(text)[0] ?? "", ref, taskNumber: task?.number ?? null, feature: path ? { path, repo: root } : null }
 }
 
 // `## 목표` 절의 첫 문장. 목록 기호와 굵게 표시는 뗀다. 절이 없거나 비었으면 null 이다
 export function goalSentence(text: string): string | null {
   const body = text.match(/^##\s+목표[^\n]*\n([\s\S]*?)(?=^#{1,2}\s|$(?![\s\S]))/m)?.[1]
   const line = body
-    ?.split('\n')
+    ?.split("\n")
     .map((l) =>
       l
-        .replace(/^\s*(?:[-*]|\d+[.)])\s+/, '')
-        .replaceAll('**', '')
+        .replace(/^\s*(?:[-*]|\d+[.)])\s+/, "")
+        .replaceAll("**", "")
         .trim(),
     )
     .find(Boolean)
@@ -572,14 +572,14 @@ export function goalSentence(text: string): string | null {
 //   5. 항목 id
 export function specTitle(text: string, opts: { items: BoardItem[]; explicit?: string; task: SpecTask | null; id: string }): string {
   const spec = readSpecFrontmatter(text)
-  const heading = spec.format === 'frontmatter' ? spec.title : text.match(/^#\s+(.+)$/m)?.[1].trim()
+  const heading = spec.format === "frontmatter" ? spec.title : text.match(/^#\s+(.+)$/m)?.[1].trim()
   const existing = opts.explicit ? opts.items.find((row) => row.id === opts.explicit)?.title : undefined
-  if (!heading && typeof existing === 'string' && existing.trim()) return existing.trim()
+  if (!heading && typeof existing === "string" && existing.trim()) return existing.trim()
   const title = heading || opts.task?.title || goalSentence(text) || opts.id
   return title
 }
 
-export type { BoardMatch } from '../../core/merge-readiness.ts'
+export type { BoardMatch } from "../../core/merge-readiness.ts"
 
 // 머지한 PR 의 보드 항목. pr 칸에 그 PR 이 든 항목을 먼저 찾고, 없으면 아래 항목을 찾는다. 둘 다 done 항목과 merged-pr 에 이미 그 PR 이 든 항목은 뺀다.
 // 이미 처리한 머지 PR 을 다시 연결하지 않기 위해서다.
@@ -595,7 +595,7 @@ export function findBoardItems(file: string, pr: string, branch: string, worktre
   }
   if (repo) {
     const root = mainCheckout(repo)
-    items = items.filter((item) => !item['feature-repo'] || item['feature-repo'] === root)
+    items = items.filter((item) => !item["feature-repo"] || item["feature-repo"] === root)
   }
   return matchBoardItems(items, pr, branch, worktree)
 }
@@ -626,7 +626,7 @@ export function boardSteps(id: string, file: string): BoardStep[] | null {
 // 보드 연결 기능 때문에 마지막 PR 판정의 허용 문자를 넓히지 않는다.
 export function prTaskRef(repo: string, title: string): string | null {
   try {
-    const finish = rawSection(loadConfig(repo), 'finish')
+    const finish = rawSection(loadConfig(repo), "finish")
     const ref = rulesFrom(finish, repo).taskPattern?.exec(title)?.[1]
     return ref && /^[\p{L}\p{N}._/-]+$/u.test(ref) ? normalizeRef(taskAdapter(repo), ref) : null
   } catch {
@@ -639,14 +639,14 @@ export function prTaskRef(repo: string, title: string): string | null {
 // ref 를 주면 업무 번호도 빈 칸일 때만 함께 채운다.
 export function linkBoardPr(file: string, number: string, branch: string, ref?: string | null): string | null {
   const found = findBoardItems(file, number, branch, null)
-  if (!found || found.by !== 'branch' || found.ids.length !== 1) return null
+  if (!found || found.by !== "branch" || found.ids.length !== 1) return null
   const id = found.ids[0]
   const worktree = found.rows?.[id]
   // worker 줄로 찾았으면 줄의 pr 과 항목 pr 칸을 worker-link 하나로 함께 쓴다. 업무 번호 채우기도 같은 트랜잭션이라 둘 중 하나만 저장되지 않는다
   const ops: BoardOp[] =
     worktree === undefined
-      ? [{ kind: 'set', id, fields: { pr: number, ...(ref ? { 'task-ref': ref } : {}) }, fill: ref ? true : undefined }]
-      : [{ kind: 'worker-link', id, worktree, pr: number }, ...(ref ? [{ kind: 'set', id, fields: { 'task-ref': ref }, fill: true } as BoardOp] : [])]
+      ? [{ kind: "set", id, fields: { pr: number, ...(ref ? { "task-ref": ref } : {}) }, fill: ref ? true : undefined }]
+      : [{ kind: "worker-link", id, worktree, pr: number }, ...(ref ? [{ kind: "set", id, fields: { "task-ref": ref }, fill: true } as BoardOp] : [])]
   const done = writeBoard(file, ops)
   if (done.code !== 0) throw new Error(done.stderr.trim() || `보드 명령 종료 코드 ${done.code}`)
   return id
@@ -673,11 +673,11 @@ export function taggedBoardSteps(id: string, file: string, item: Record<string, 
 }
 
 export function hasEventTags(item: Record<string, unknown>): boolean {
-  const candidates = ['details', 'next'].flatMap((key) => (Array.isArray(item[key]) ? (item[key] as BoardDetail[]) : String(item[key] || '').split('\n')))
+  const candidates = ["details", "next"].flatMap((key) => (Array.isArray(item[key]) ? (item[key] as BoardDetail[]) : String(item[key] || "").split("\n")))
   return candidates.some((line) => parseEventTag(detailText(line)))
 }
 
-export { INTERIM, prNumbers, NOTE, detailText, detailLines, noteLine, withNote, prSteps } from '../../core/board.ts'
+export { INTERIM, prNumbers, NOTE, detailText, detailLines, noteLine, withNote, prSteps } from "../../core/board.ts"
 export { linesRev }
-export { GET_FIELDS, itemTitle } from '../../../../../modules/work-board/item.ts'
-export type { BoardItem, BoardDetail, BoardStep } from '../../core/board.ts'
+export { GET_FIELDS, itemTitle } from "../../../../../modules/work-board/item.ts"
+export type { BoardItem, BoardDetail, BoardStep } from "../../core/board.ts"

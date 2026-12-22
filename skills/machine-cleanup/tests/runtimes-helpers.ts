@@ -1,10 +1,10 @@
 // 컨테이너 런타임 테스트의 공용 helper. 가짜 홈에 런타임별 데이터 디렉터리, 소켓 파일, 디스크 파일을 만들고 가짜 docker 와 du 를 둔다.
 // 실제 런타임을 켜거나 끄지 않는다. 앱 번들 위치는 빈 임시 폴더로 돌려 이 머신의 /Applications 가 섞이지 않게 한다.
 
-import { mkdirSync, symlinkSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import type { FakeRule } from '../../../modules/testkit/fake-bin.ts'
-import { Sandbox, write } from './helpers.ts'
+import { mkdirSync, symlinkSync } from "node:fs"
+import { dirname, join } from "node:path"
+import type { FakeRule } from "../../../modules/testkit/fake-bin.ts"
+import { Sandbox, write } from "./helpers.ts"
 
 // 가짜 docker 가 아는 context 하나. responds 가 true 면 `docker --context 이름 info` 가 성공한다. df 는 `system df` 출력이다
 export type FakeContext = { name: string; endpoint: string; responds?: boolean; df?: string }
@@ -25,22 +25,22 @@ export type RuntimeFixture = {
 
 // 런타임 표의 경로(references/runtimes.md). 테스트가 구현의 상수를 가져다 쓰지 않도록 여기에 다시 적는다
 export const PATHS = {
-  dockerDesktopDisk: 'Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw',
-  dockerDesktopSocket: '.docker/run/docker.sock',
-  orbstackDisk: '.orbstack/data/data.img',
-  orbstackSocket: '.orbstack/run/docker.sock',
-  colimaDisk: (profile: string) => `.colima/_lima/_disks/${profile === 'default' ? 'colima' : `colima-${profile}`}/datadisk`,
+  dockerDesktopDisk: "Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw",
+  dockerDesktopSocket: ".docker/run/docker.sock",
+  orbstackDisk: ".orbstack/data/data.img",
+  orbstackSocket: ".orbstack/run/docker.sock",
+  colimaDisk: (profile: string) => `.colima/_lima/_disks/${profile === "default" ? "colima" : `colima-${profile}`}/datadisk`,
   colimaSocket: (profile: string) => `.colima/${profile}/docker.sock`,
 }
 
 export function runtimeBox(fixture: RuntimeFixture = {}) {
-  const box = new Sandbox('mc-', [])
+  const box = new Sandbox("mc-", [])
   const home = box.home
   const unix = (rel: string) => `unix://${join(home, rel)}`
   const duRules: FakeRule[] = []
   const disk = (rel: string, kb: number | undefined) => {
     const path = write(join(home, rel))
-    duRules.push({ args: ['-s', path], stdout: `${kb ?? 1024}\t${path}\n` })
+    duRules.push({ args: ["-s", path], stdout: `${kb ?? 1024}\t${path}\n` })
   }
   if (fixture.dockerDesktop) {
     disk(PATHS.dockerDesktopDisk, fixture.dockerDesktop.kb)
@@ -59,18 +59,18 @@ export function runtimeBox(fixture: RuntimeFixture = {}) {
     mkdirSync(dirname(join(home, l.from)), { recursive: true })
     symlinkSync(join(home, l.to), join(home, l.from))
   }
-  const dockerConfig = write(join(home, '.docker/config.json'), JSON.stringify({ currentContext: 'desktop-linux' }))
-  box.fake('du', duRules)
+  const dockerConfig = write(join(home, ".docker/config.json"), JSON.stringify({ currentContext: "desktop-linux" }))
+  box.fake("du", duRules)
 
   const contexts = fixture.contexts?.({ unix, home }) ?? []
   const rules: FakeRule[] = []
-  for (const c of contexts) rules.push({ args: ['--context', c.name, 'info'], code: c.responds ? 0 : 1 })
-  for (const c of contexts) if (c.df) rules.push({ args: ['--context', c.name, 'system', 'df'], stdout: c.df })
-  for (const c of contexts) rules.push({ args: ['context', 'inspect', c.name], stdout: `${c.endpoint}\n` })
-  rules.push({ args: ['context', 'ls'], stdout: contexts.map((c) => `${JSON.stringify({ Name: c.name, DockerEndpoint: c.endpoint, Current: false, Error: '' })}\n`).join('') })
-  rules.push({ args: ['info'], code: 1 })
-  const docker = box.fake('docker', rules)
-  const appsDir = join(box.root, 'apps')
+  for (const c of contexts) rules.push({ args: ["--context", c.name, "info"], code: c.responds ? 0 : 1 })
+  for (const c of contexts) if (c.df) rules.push({ args: ["--context", c.name, "system", "df"], stdout: c.df })
+  for (const c of contexts) rules.push({ args: ["context", "inspect", c.name], stdout: `${c.endpoint}\n` })
+  rules.push({ args: ["context", "ls"], stdout: contexts.map((c) => `${JSON.stringify({ Name: c.name, DockerEndpoint: c.endpoint, Current: false, Error: "" })}\n`).join("") })
+  rules.push({ args: ["info"], code: 1 })
+  const docker = box.fake("docker", rules)
+  const appsDir = join(box.root, "apps")
   mkdirSync(appsDir, { recursive: true })
   const env = (extra: Record<string, string | undefined> = {}) => box.env({ MAC_CLEANUP_APP_DIRS: appsDir, ...extra })
   return { box, docker, dockerConfig, appsDir, env, unix, home }
@@ -99,14 +99,14 @@ export function makeRow(id: string, kind: string, label: string, extra: Partial<
     id,
     kind,
     label,
-    state: 'running',
+    state: "running",
     local: true,
     context: id,
     contexts: [id],
     disk_path: null,
     disk_bytes: null,
     start_command: null,
-    reclaim: 'none',
+    reclaim: "none",
     profile: null,
     endpoint: null,
     ...extra,

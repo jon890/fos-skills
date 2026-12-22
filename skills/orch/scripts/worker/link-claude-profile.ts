@@ -20,24 +20,24 @@
 //
 // 종료 코드: 0 맞췄다(또는 dry-run, 바꿀 것 없음), 1 대상이나 기준 프로필이 없다, 2 사용법 오류
 
-import { existsSync, realpathSync, statSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
-import { expandArgs } from '../lib/args.ts'
-import { short } from '../lib/output.ts'
-import { apply, homeOf, pickSource, plan, profilesRoot, selectedProfile, stamp } from '../lib/accounts/claude-profile.ts'
+import { existsSync, realpathSync, statSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { short } from "../lib/output.ts"
+import { apply, homeOf, pickSource, plan, profilesRoot, selectedProfile, stamp } from "../lib/accounts/claude-profile.ts"
 
-const USAGE = '사용법: link-claude-profile.ts [TARGET] [--from ID] [--include-state] [--apply]'
+const USAGE = "사용법: link-claude-profile.ts [TARGET] [--from ID] [--include-state] [--apply]"
 
 const HELP_NOTE =
-  '자동 모드 허용 기준(autoMode.allow)은 워크트리의 .claude/settings.local.json 에서 먹지 않는다. push, PR, 리뷰 회신을 worker 에게 맡기는 저장소는\n' +
-  '대상 프로필의 사용자 settings.json 에 저장소를 한정한 허용 기준을 둔다(skills/orch/references/launch.md).'
+  "자동 모드 허용 기준(autoMode.allow)은 워크트리의 .claude/settings.local.json 에서 먹지 않는다. push, PR, 리뷰 회신을 worker 에게 맡기는 저장소는\n" +
+  "대상 프로필의 사용자 settings.json 에 저장소를 한정한 허용 기준을 둔다(skills/orch/references/launch.md)."
 
 const OPTIONS = {
-  from: { type: 'string' },
-  'include-state': { type: 'boolean', default: false },
-  apply: { type: 'boolean', default: false },
-  help: { type: 'boolean', short: 'h' },
+  from: { type: "string" },
+  "include-state": { type: "boolean", default: false },
+  apply: { type: "boolean", default: false },
+  help: { type: "boolean", short: "h" },
 } as const
 
 function out(line: string): void {
@@ -76,7 +76,7 @@ export function main(argv: string[]): number {
   }
   const root = profilesRoot()
   const selected = positionals[0] ?? selectedProfile(root)
-  if (selected === null || selected === 'outside') {
+  if (selected === null || selected === "outside") {
     err(`link-claude-profile: 선택된 Orca 프로필이 없다(${root}/selected-host). 대상 프로필 id 를 준다`)
     return 1
   }
@@ -87,7 +87,7 @@ export function main(argv: string[]): number {
   }
   const sourceId = values.from ?? pickSource(root, selected)
   if (!sourceId) {
-    err('link-claude-profile: 기준으로 쓸 프로필이 없다(settings.json 과 plugins 링크가 있는 프로필)')
+    err("link-claude-profile: 기준으로 쓸 프로필이 없다(settings.json 과 plugins 링크가 있는 프로필)")
     return 1
   }
   const source = homeOf(root, sourceId)
@@ -97,7 +97,7 @@ export function main(argv: string[]): number {
   }
   let result
   try {
-    result = plan(source, target, values['include-state'] as boolean)
+    result = plan(source, target, values["include-state"] as boolean)
   } catch (e) {
     err(`link-claude-profile: 기준 프로필에 plugins 링크가 없다: ${source} (${(e as Error).message})`)
     return 1
@@ -107,15 +107,15 @@ export function main(argv: string[]): number {
   if (!brief) out(`기준 ${sourceId} → 대상 ${selected}: ${result.steps.length}건`)
   for (const name of result.skipped) out(brief ? `SKIPPED ${name} state` : `  건너뜀 ${name}: 세션 상태가 있다. 그 계정의 세션을 끈 뒤 --include-state 로 다시 돌린다`)
   for (const step of result.steps) {
-    const word = `${values.apply ? '' : 'WOULD-'}${step.kind === 'link' ? 'LINK' : 'COPY'}`
-    out(brief ? `${word} ${step.name}` : `  ${step.kind === 'link' ? '링크' : '복사'} ${step.name} ← ${step.origin}${step.replaces ? ' (있던 것은 백업)' : ''}`)
+    const word = `${values.apply ? "" : "WOULD-"}${step.kind === "link" ? "LINK" : "COPY"}`
+    out(brief ? `${word} ${step.name}` : `  ${step.kind === "link" ? "링크" : "복사"} ${step.name} ← ${step.origin}${step.replaces ? " (있던 것은 백업)" : ""}`)
   }
   if (!values.apply) {
-    out(brief ? `PROFILE ${selected} ${result.steps.length} dry-run` : 'dry-run 이다. --apply 를 주면 바꾼다')
+    out(brief ? `PROFILE ${selected} ${result.steps.length} dry-run` : "dry-run 이다. --apply 를 주면 바꾼다")
     return 0
   }
   apply(target, result.steps, stamp())
-  out(brief ? `PROFILE ${selected} ${result.steps.length} applied` : '적용했다. 그 계정의 Claude 세션을 다시 시작하면 반영된다')
+  out(brief ? `PROFILE ${selected} ${result.steps.length} applied` : "적용했다. 그 계정의 Claude 세션을 다시 시작하면 반영된다")
   return 0
 }
 

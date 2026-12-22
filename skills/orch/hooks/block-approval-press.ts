@@ -11,16 +11,16 @@
 //
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
 
-import { directRun, hookCommand, mask, pieces, stripHeredocs } from './shell-text.ts'
+import { directRun, hookCommand, mask, pieces, stripHeredocs } from "./shell-text.ts"
 
 const SCRIPT = /\b(?:node|tsx|bun|deno)\b[^]*?approvals\.ts/d
 // press 낱말 하나. 따옴표 하나로 감싼 것도 낱말이다(`'press'`). 앞뒤 따옴표는 같아야 한다
 const VERB = /(?<![\w.-])(["']?)(press)\1(?![\w-])/g
 
 const REASON =
-  'orch: 보드 창 전용 스크립트 `approvals.ts press` 를 Bash 도구로 부르지 않는다. ' +
-  '승인과 고쳐 달라 기록은 사람이 보드 창에서 누른 버튼만 쓴다. ' +
-  '승인이 필요하면 `orch board approval add` 로 올리고 사용자가 보드에서 누르게 한다.'
+  "orch: 보드 창 전용 스크립트 `approvals.ts press` 를 Bash 도구로 부르지 않는다. " +
+  "승인과 고쳐 달라 기록은 사람이 보드 창에서 누른 버튼만 쓴다. " +
+  "승인이 필요하면 `orch board approval add` 로 올리고 사용자가 보드에서 누르게 한다."
 
 function callsPress(command: string): boolean {
   const text = stripHeredocs(command)
@@ -33,7 +33,7 @@ function callsPress(command: string): boolean {
     for (const m of piece.slice(from).matchAll(VERB)) {
       const at = start + from + m.index + m[1].length
       // 따옴표 없는 press 는 가린 글에서도 press 다. 따옴표 하나로만 감싼 press 는 가린 글에서 따옴표 안쪽이 지워져 있다
-      if (masked.slice(at, at + 5) === 'press' || (m[1] !== '' && /^_{5}$/.test(masked.slice(at, at + 5)) && masked[at - 1] === m[1] && masked[at + 5] === m[1])) return true
+      if (masked.slice(at, at + 5) === "press" || (m[1] !== "" && /^_{5}$/.test(masked.slice(at, at + 5)) && masked[at - 1] === m[1] && masked[at + 5] === m[1])) return true
     }
   }
   return false
@@ -43,8 +43,8 @@ function callsPress(command: string): boolean {
 export function main(readInput?: () => string): number {
   const command = hookCommand(readInput?.())
   if (command !== null && callsPress(command)) {
-    const decision = { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: REASON }
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + '\n')
+    const decision = { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: REASON }
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + "\n")
   }
   return 0
 }

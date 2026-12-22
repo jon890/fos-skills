@@ -1,9 +1,9 @@
 // GitHub 포트의 타입. port.ts 가 다시 내보낸다. 구현(gh-port.ts, 메모리 모델 tests/fixtures/github-memory-model.ts)은 port.ts 대신 이 파일에서 타입을 가져와
 // port.ts 가 기본 포트로 gh-port.ts 를 import 해도 순환이 생기지 않는다.
 
-import type { HeadRun } from '../../core/checks.ts'
-import type { ReviewPages } from './review-pages.ts'
-import type { GhOptions } from './gh-call.ts'
+import type { HeadRun } from "../../core/checks.ts"
+import type { ReviewPages } from "./review-pages.ts"
+import type { GhOptions } from "./gh-call.ts"
 
 export type { HeadRun }
 
@@ -15,7 +15,7 @@ export type Read = { cwd?: string; cache?: false }
 // 실패 값. kind 는 건너뜀(틱의 연결 실패 뒤), 시간 초과, 0 아닌 종료 코드, 출력 해석 실패 가운데 하나다.
 // command 는 `gh <인자>` 이고 error 는 해석 실패의 원래 예외다
 export type GhFailure = {
-  kind: 'skipped' | 'timeout' | 'exit' | 'parse'
+  kind: "skipped" | "timeout" | "exit" | "parse"
   code: number
   stdout: string
   stderr: string
@@ -30,19 +30,19 @@ export type PrFacts = Record<string, unknown>
 export type PrShape = string
 export type CheckSnapshot = { headRefOid: string; statusCheckRollup: unknown }
 export type RequiredChecks = { names: string[]; planLimited?: true }
-export type RepoInfoShape = 'visibility' | 'url' | 'api'
-export type PrFilesShape = 'lines' | 'all'
-export type PrTextKind = 'comments' | 'reviews' | 'lineComments'
+export type RepoInfoShape = "visibility" | "url" | "api"
+export type PrFilesShape = "lines" | "all"
+export type PrTextKind = "comments" | "reviews" | "lineComments"
 export type PrText = { id: string; body: string }
 export type RateLimits = Record<string, { remaining?: number; limit?: number; reset?: number }>
 // 옛 호출부가 gh() 에 그대로 넘기던 옵션. 준 칸만, 준 값 그대로 넘긴다(false 와 true 도 그대로다)
-export type CallRead = Pick<GhOptions, 'cwd' | 'cache' | 'timeoutMs' | 'killSignal' | 'repoFromCwd' | 'prHistory' | 'refresh' | 'host' | 'cacheKey' | 'ttlSeconds'>
+export type CallRead = Pick<GhOptions, "cwd" | "cache" | "timeoutMs" | "killSignal" | "repoFromCwd" | "prHistory" | "refresh" | "host" | "cacheKey" | "ttlSeconds">
 // pr view 를 옛 옵션 그대로 부른다. shape 가 있으면 --jq 꼴, repo 가 있으면 --repo 를 붙인다(repoFirst 면 --json 앞에)
 export type PrViewRead = CallRead & { shape?: PrShape; repo?: string; repoFirst?: true }
 // pr list 의 조건. order 는 옛 호출부의 인자 차례다. 낱말 목록이면 그 차례로 붙이고 값이 없는 낱말은 건너뛴다.
 //   state-first: --state, --head, --base, --search, --author, --limit, --json, --jq   head-first: --head, --state, --json, --limit, --jq
 // jq 는 --jq 식이다(옛 호출의 'length' 처럼). 열린 PR 묶기와 캐시 열쇠가 인자 꼴에 기대서 차례를 바꾸지 않는다
-export type ListFlag = 'state' | 'head' | 'base' | 'search' | 'author' | 'limit' | 'json' | 'jq'
+export type ListFlag = "state" | "head" | "base" | "search" | "author" | "limit" | "json" | "jq"
 export type PrListQuery = {
   state: string
   head?: string
@@ -52,7 +52,7 @@ export type PrListQuery = {
   limit?: number
   fields: string
   jq?: string
-  order?: 'state-first' | 'head-first' | readonly ListFlag[]
+  order?: "state-first" | "head-first" | readonly ListFlag[]
 }
 // 묶음 조회(GraphQL 별칭)의 PR 행. gh pr list --json 과 같은 꼴이다
 export type PrRow = Record<string, unknown> & { number: number; state: string }
@@ -61,7 +61,7 @@ export type PrNode = Record<string, unknown>
 // 대시보드 제목 조회의 열쇠. 숫자는 PR 번호, 글은 열린 PR 의 head 브랜치다
 export type TitleKey = number | string
 // 작성자 답글 조회의 대상. comments 는 PR 의 일반 댓글, lineComments 는 줄 댓글이다
-export type ReplyKind = 'comments' | 'lineComments'
+export type ReplyKind = "comments" | "lineComments"
 export type GhText = { stdout: string; stderr: string }
 // 이슈 댓글. 맡음 판정(lib/distribution/claims.ts)이 읽는 칸이다
 export type IssueComment = { id: number; login: string; body: string }
@@ -75,7 +75,7 @@ export interface GitHub {
     // base 의 저장소 규칙이 정한 필수 체크 이름. detail 이면 출력 끝 줄바꿈만 떼고 읽는다(머지 큐)
     requiredChecks(ref: RepoRef, base: string, opts?: { detail?: boolean }): Got<RequiredChecks>
     // 로그인한 계정. host 를 주면 그 호스트의 계정이다. read 의 cache, timeoutMs 는 준 때만 넘긴다(맡음)
-    currentUser(host: string | undefined, read?: { cwd?: string } & Pick<CallRead, 'cache' | 'timeoutMs'>): Got<string>
+    currentUser(host: string | undefined, read?: { cwd?: string } & Pick<CallRead, "cache" | "timeoutMs">): Got<string>
     // 계정의 저장소 권한(admin, write 같은 것). 응답에 없으면 null 이다
     permission(ref: RepoRef, login: string, read: { cwd: string }): Got<string | null>
     // 같은 권한을 맡음의 옛 꼴(--hostname 없이 --jq .permission)로 읽는다. 출력 글 그대로다
@@ -127,7 +127,7 @@ export interface GitHub {
   // 옵션은 옛 호출부가 준 값 그대로 넘긴다. 같은 메서드를 다른 옵션으로 부르는 호출부가 있어서다
   issues: {
     // api repos/<slug>/issues/<n> 의 JSON. shape 가 title 이면 --jq .title 의 출력 글이다
-    view(slug: string, n: number, read: CallRead, shape?: 'title'): Got<unknown>
+    view(slug: string, n: number, read: CallRead, shape?: "title"): Got<unknown>
     // 계정이 since 뒤에 만든 이슈(닫힌 것 포함)의 주소와 본문. JSON 이 아닌 줄은 건너뛴다
     byCreator(slug: string, login: string, since: string, read: CallRead): Got<IssueRow[]>
     // gh issue create 의 출력 글. 끝 줄이 이슈 주소다

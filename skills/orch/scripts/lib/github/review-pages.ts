@@ -2,15 +2,15 @@
 // 쪽을 넘기는 판단과 노드 해석만 여기 있고, 한 쪽을 받아 오는 일(fetchPage)은 포트 구현이 준다.
 // gh 구현(gh-port.ts)은 gh api graphql 로, 메모리 모델(tests/fixtures/github-memory-model.ts)은 저장한 노드로 쪽을 준다.
 
-import { isObject } from '../../core/json.ts'
-import { timelineCommit } from '../../core/review-timeline.ts'
+import { isObject } from "../../core/json.ts"
+import { timelineCommit } from "../../core/review-timeline.ts"
 
 // 봇 리뷰 판정(lib/review/review-bot.ts)이 읽는 GraphQL 노드의 꼴
 export type Actor = { __typename: string; login: string } | null
 export type Comment = { id?: string; author: Actor; body: string; createdAt: string; updatedAt?: string }
 export type Review = { id?: string; author: Actor; body: string; submittedAt: string | null; state: string; commit: { oid: string } | null; comments?: { totalCount: number } }
 // originalCommit 은 줄 댓글을 단 커밋이다. 지적이 인정하려는 리뷰의 커밋과 같거나 뒤인지 보는 데 쓴다
-export type ThreadComment = Pick<Comment, 'id' | 'author' | 'createdAt'> & {
+export type ThreadComment = Pick<Comment, "id" | "author" | "createdAt"> & {
   body?: string
   originalCommit?: { oid: string } | null
   pullRequestReview?: { id: string } | null
@@ -36,9 +36,9 @@ export type ReviewNodes = {
 export type PrFiles = { total: number; paths: string[] }
 export type ReviewTimelineItem = { __typename: string; id?: string; commit?: { oid: string }; afterCommit?: { oid: string } | null; requestedReviewer?: Actor }
 
-export type Connection = 'comments' | 'reviews' | 'reviewThreads' | 'timelineItems'
-export const CONNECTIONS: readonly Connection[] = ['comments', 'reviews', 'reviewThreads', 'timelineItems']
-export const REVIEW_LOOKUP_FAILURE = '믿는 리뷰 봇의 댓글, 리뷰 또는 줄 댓글 스레드를 읽지 못했다'
+export type Connection = "comments" | "reviews" | "reviewThreads" | "timelineItems"
+export const CONNECTIONS: readonly Connection[] = ["comments", "reviews", "reviewThreads", "timelineItems"]
+export const REVIEW_LOOKUP_FAILURE = "믿는 리뷰 봇의 댓글, 리뷰 또는 줄 댓글 스레드를 읽지 못했다"
 
 // 이번 쪽에서 읽을 연결과 그 커서. 커서가 없으면 첫 쪽이다(timelineItems 는 끝 쪽부터 거꾸로 읽는다)
 export type ReviewPageRequest = { read: Connection[]; cursors: Partial<Record<Connection, string>> }
@@ -53,7 +53,7 @@ export function readReviewPages(fetchPage: ReviewPageFetch, head: string): Revie
   const cursors = new Map<Connection, string | null>(CONNECTIONS.map((key) => [key, null]))
   let open = true
   let commits: string[] | undefined
-  let reactions: ReviewNodes['reactions']
+  let reactions: ReviewNodes["reactions"]
   let author: Actor | undefined
   let branch: string | undefined
   let files: PrFiles | undefined
@@ -62,48 +62,48 @@ export function readReviewPages(fetchPage: ReviewPageFetch, head: string): Revie
     for (const [key, cursor] of cursors) if (cursor) request.cursors[key] = cursor
     const pr = fetchPage(request)
     if (!pr) return { ok: false, wait: REVIEW_LOOKUP_FAILURE }
-    if (pr.headRefOid !== head) return { ok: false, wait: '믿는 리뷰 봇의 결과를 조회하는 동안 PR HEAD 가 바뀌었다' }
+    if (pr.headRefOid !== head) return { ok: false, wait: "믿는 리뷰 봇의 결과를 조회하는 동안 PR HEAD 가 바뀌었다" }
     if (commits === undefined && isObject(pr.commits) && Array.isArray(pr.commits.nodes)) {
-      commits = pr.commits.nodes.flatMap((node) => (isObject(node) && isObject(node.commit) && typeof node.commit.oid === 'string' ? [node.commit.oid.toLowerCase()] : []))
+      commits = pr.commits.nodes.flatMap((node) => (isObject(node) && isObject(node.commit) && typeof node.commit.oid === "string" ? [node.commit.oid.toLowerCase()] : []))
     }
     if (reactions === undefined && Array.isArray(pr.reactionGroups)) {
       reactions = pr.reactionGroups.flatMap((group) => {
-        if (!isObject(group) || typeof group.content !== 'string' || !isObject(group.reactors) || !Array.isArray(group.reactors.nodes)) return []
+        if (!isObject(group) || typeof group.content !== "string" || !isObject(group.reactors) || !Array.isArray(group.reactors.nodes)) return []
         const content = group.content
         return group.reactors.nodes.flatMap((node) =>
-          isObject(node) && typeof node.__typename === 'string' && typeof node.login === 'string' ? [{ content, reactor: { __typename: node.__typename, login: node.login } }] : [],
+          isObject(node) && typeof node.__typename === "string" && typeof node.login === "string" ? [{ content, reactor: { __typename: node.__typename, login: node.login } }] : [],
         )
       })
     }
-    if (branch === undefined && typeof pr.headRefName === 'string') branch = pr.headRefName
-    if (files === undefined && isObject(pr.files) && typeof pr.files.totalCount === 'number' && Array.isArray(pr.files.nodes)) {
-      files = { total: pr.files.totalCount, paths: pr.files.nodes.flatMap((node) => (isObject(node) && typeof node.path === 'string' ? [node.path] : [])) }
+    if (branch === undefined && typeof pr.headRefName === "string") branch = pr.headRefName
+    if (files === undefined && isObject(pr.files) && typeof pr.files.totalCount === "number" && Array.isArray(pr.files.nodes)) {
+      files = { total: pr.files.totalCount, paths: pr.files.nodes.flatMap((node) => (isObject(node) && typeof node.path === "string" ? [node.path] : [])) }
     }
-    if (author === undefined && isObject(pr.author) && typeof pr.author.__typename === 'string' && typeof pr.author.login === 'string') {
+    if (author === undefined && isObject(pr.author) && typeof pr.author.__typename === "string" && typeof pr.author.login === "string") {
       author = { __typename: pr.author.__typename, login: pr.author.login }
     }
-    open &&= pr.state === 'OPEN'
+    open &&= pr.state === "OPEN"
     for (const [key, previous] of cursors) {
       const page = pr[key]
       if (!isObject(page) || !Array.isArray(page.nodes) || !page.nodes.every(isObject) || !isObject(page.pageInfo)) {
         return { ok: false, wait: REVIEW_LOOKUP_FAILURE }
       }
-      if (key === 'timelineItems') {
+      if (key === "timelineItems") {
         // 현재 HEAD 가 들어온 뒤의 요청만 필요하다. 타임라인은 최신 쪽부터 읽는다.
         rows[key].unshift(...page.nodes)
         const { hasPreviousPage, startCursor } = page.pageInfo
         if (page.nodes.some((item) => timelineCommit(item as ReviewTimelineItem) === head) || hasPreviousPage === false) cursors.delete(key)
-        else if (hasPreviousPage === true && typeof startCursor === 'string' && startCursor && startCursor !== previous) cursors.set(key, startCursor)
+        else if (hasPreviousPage === true && typeof startCursor === "string" && startCursor && startCursor !== previous) cursors.set(key, startCursor)
         else return { ok: false, wait: REVIEW_LOOKUP_FAILURE }
         continue
       }
       const { hasNextPage, endCursor } = page.pageInfo
-      if (hasNextPage === true && typeof endCursor === 'string' && endCursor && endCursor !== previous) cursors.set(key, endCursor)
+      if (hasNextPage === true && typeof endCursor === "string" && endCursor && endCursor !== previous) cursors.set(key, endCursor)
       else if (hasNextPage === false) cursors.delete(key)
       else return { ok: false, wait: REVIEW_LOOKUP_FAILURE }
       rows[key].push(...page.nodes)
     }
   }
-  const data = { ...(rows as Omit<ReviewNodes, 'commits' | 'reactions'>), ...(author ? { author } : {}), ...(commits ? { commits } : {}), ...(reactions ? { reactions } : {}) }
+  const data = { ...(rows as Omit<ReviewNodes, "commits" | "reactions">), ...(author ? { author } : {}), ...(commits ? { commits } : {}), ...(reactions ? { reactions } : {}) }
   return { ok: true, data, open, ...(branch === undefined ? {} : { branch }), ...(files === undefined ? {} : { files }) }
 }

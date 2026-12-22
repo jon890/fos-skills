@@ -1,20 +1,20 @@
 // gh 실행 결과만 캐시한다. 인자와 응답은 호출 기록에 남기지 않는다.
 // 호출 기록 한 줄은 {time, command, durationMs, cacheHit, caller, rateLimited?} 다. caller 는 lib/github/gh-caller.ts, 한도 초과 공유 표시는 lib/github/gh-rate-limit.ts 가 정한다.
 
-import { alive } from '../process.ts'
-import { createHash, randomUUID } from 'node:crypto'
-import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { orchDir } from '../paths.ts'
-import type { RunResult } from '../proc.ts'
-import { runDeadlineLeft } from '../proc.ts'
-import { isObject } from '../../core/json.ts'
-import { ghCaller } from './gh-caller.ts'
-import { activeMark, exemptFromMark, headerResetAt, headerResource, markUntil, rateLimitedLine, rateLimitedResult, rateLimitOutput, readMarks, recordMark } from './gh-rate-limit.ts'
-import type { RateLimitedResult } from './gh-rate-limit.ts'
+import { alive } from "../process.ts"
+import { createHash, randomUUID } from "node:crypto"
+import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { orchDir } from "../paths.ts"
+import type { RunResult } from "../proc.ts"
+import { runDeadlineLeft } from "../proc.ts"
+import { isObject } from "../../core/json.ts"
+import { ghCaller } from "./gh-caller.ts"
+import { activeMark, exemptFromMark, headerResetAt, headerResource, markUntil, rateLimitedLine, rateLimitedResult, rateLimitOutput, readMarks, recordMark } from "./gh-rate-limit.ts"
+import type { RateLimitedResult } from "./gh-rate-limit.ts"
 
 function digest(value: unknown): string {
-  return createHash('sha256').update(JSON.stringify(value)).digest('hex')
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex")
 }
 
 function option(args: string[], ...names: string[]): string | undefined {
@@ -27,24 +27,24 @@ function option(args: string[], ...names: string[]): string | undefined {
   }
 }
 
-const READ_COMMANDS = new Set(['pr view', 'pr list', 'pr checks', 'run list', 'run view', 'repo view'])
+const READ_COMMANDS = new Set(["pr view", "pr list", "pr checks", "run list", "run view", "repo view"])
 // GitHub 의 상태를 바꾸지 않지만 결과를 캐시하지 않는 명령. 쓰기로 세지 않아 저장소 gh 캐시를 비우지 않는다(lib/records/test-times.ts 의 artifact 내려받기)
-const UNCACHED_READS = new Set(['run download'])
+const UNCACHED_READS = new Set(["run download"])
 
 // 기본 TTL 표는 references/gh-call-budget.md 에 있다.
 function defaultTtl(args: string[], result?: RunResult, prHistory = true): number {
   let seconds = 60
-  const command = args.slice(0, 2).join(' ')
+  const command = args.slice(0, 2).join(" ")
   if (READ_COMMANDS.has(command)) {
-    if (args.includes('--watch') || args.includes('--web')) return 0
-    if (args[0] === 'repo') seconds = 300
+    if (args.includes("--watch") || args.includes("--web")) return 0
+    if (args[0] === "repo") seconds = 300
     if (
-      command === 'pr list' &&
+      command === "pr list" &&
       prHistory &&
       result &&
-      option(args, '--json') &&
-      ['merged', 'closed'].includes(option(args, '--state', '-s') ?? '') &&
-      option(args, '--jq', '-q', '--template', '-t') === undefined
+      option(args, "--json") &&
+      ["merged", "closed"].includes(option(args, "--state", "-s") ?? "") &&
+      option(args, "--jq", "-q", "--template", "-t") === undefined
     ) {
       try {
         const rows: unknown = JSON.parse(result.stdout)
@@ -54,34 +54,34 @@ function defaultTtl(args: string[], result?: RunResult, prHistory = true): numbe
         return 0
       }
     }
-  } else if (args[0] === 'api') {
-    const method = option(args, '-X', '--method')?.toUpperCase()
-    const query = option(args, '-f', '-F', '--field', '--raw-field')
-    const graphql = args.includes('graphql')
-    if (args.some((arg) => arg === '--input' || arg.startsWith('--input='))) return 0
+  } else if (args[0] === "api") {
+    const method = option(args, "-X", "--method")?.toUpperCase()
+    const query = option(args, "-f", "-F", "--field", "--raw-field")
+    const graphql = args.includes("graphql")
+    if (args.some((arg) => arg === "--input" || arg.startsWith("--input="))) return 0
     if (graphql) {
       // query 파일, stdin, 축약 query, mutation 여부를 확신할 수 없으면 실행한다.
-      const fields = args.filter((arg) => arg.startsWith('query='))
+      const fields = args.filter((arg) => arg.startsWith("query="))
       if (fields.length !== 1 || !/^query=\s*(query\b|\{)/.test(fields[0]) || /\bmutation\b/.test(fields[0])) return 0
-      if (method && method !== 'POST' && method !== 'GET') return 0
-    } else if ((method && method !== 'GET') || (!method && query !== undefined) || args.includes('--input')) return 0
-    if (args.some((arg) => arg.includes('/rules/branches/'))) seconds = 300
+      if (method && method !== "POST" && method !== "GET") return 0
+    } else if ((method && method !== "GET") || (!method && query !== undefined) || args.includes("--input")) return 0
+    if (args.some((arg) => arg.includes("/rules/branches/"))) seconds = 300
   } else return 0
   return seconds
 }
 
 function readOnly(args: string[]): boolean {
-  if (READ_COMMANDS.has(args.slice(0, 2).join(' ')) || UNCACHED_READS.has(args.slice(0, 2).join(' '))) return true
-  if (args[0] !== 'api') return false
-  if (args.includes('graphql')) return defaultTtl(args) > 0
-  const method = option(args, '-X', '--method')?.toUpperCase()
-  const hasBody = option(args, '-f', '-F', '--field', '--raw-field', '--input') !== undefined
-  return (method ?? (hasBody ? 'POST' : 'GET')) === 'GET'
+  if (READ_COMMANDS.has(args.slice(0, 2).join(" ")) || UNCACHED_READS.has(args.slice(0, 2).join(" "))) return true
+  if (args[0] !== "api") return false
+  if (args.includes("graphql")) return defaultTtl(args) > 0
+  const method = option(args, "-X", "--method")?.toUpperCase()
+  const hasBody = option(args, "-f", "-F", "--field", "--raw-field", "--input") !== undefined
+  return (method ?? (hasBody ? "POST" : "GET")) === "GET"
 }
 
 export function readTtl(args: string[], result?: RunResult, prHistory = true): number {
   const seconds = defaultTtl(args, result, prHistory)
-  if (seconds === 0 || process.env.ORCH_GH_CACHE === '0') return 0
+  if (seconds === 0 || process.env.ORCH_GH_CACHE === "0") return 0
   const override = Number(process.env.ORCH_GH_CACHE_TTL_SECONDS)
   return process.env.ORCH_GH_CACHE_TTL_SECONDS !== undefined && Number.isFinite(override) && override >= 0 ? override : seconds
 }
@@ -113,7 +113,7 @@ function cacheRoot(repo: string): string {
   const key = JSON.stringify([repo, process.env.ORCH_DIR])
   let root = roots.get(key)
   if (!root) {
-    root = join(orchDir(repo), 'state', 'gh')
+    root = join(orchDir(repo), "state", "gh")
     roots.set(key, root)
   }
   return root
@@ -121,9 +121,9 @@ function cacheRoot(repo: string): string {
 
 function generation(root: string): string {
   try {
-    return readFileSync(join(root, 'generation'), 'utf8')
+    return readFileSync(join(root, "generation"), "utf8")
   } catch {
-    return ''
+    return ""
   }
 }
 
@@ -131,7 +131,7 @@ function invalidate(root: string): void {
   try {
     const temporary = join(root, `generation.${randomUUID()}.tmp`)
     writeFileSync(temporary, randomUUID(), { mode: 0o600 })
-    renameSync(temporary, join(root, 'generation'))
+    renameSync(temporary, join(root, "generation"))
   } catch {
     /* 캐시 폴더를 쓸 수 없어도 호출 결과를 유지한다. */
   }
@@ -155,48 +155,48 @@ export type BudgetOptions = {
 // 캐시 파일 한 개를 응답으로 쓸 수 있는가. 세대가 같고 만료 전이며, freshSince 를 주면 그 시각 뒤에 실행을 시작한 응답이어야 한다.
 // fetched 가 없는 옛 파일은 freshSince 를 채우지 못한다
 export function entryUsable(entry: Partial<Entry>, epoch: string, now: number, freshSince?: number): boolean {
-  if (entry.generation !== epoch || typeof entry.expires !== 'number' || entry.expires <= now) return false
-  if (!entry.result || typeof entry.result.stdout !== 'string' || typeof entry.result.code !== 'number') return false
-  return freshSince === undefined || (typeof entry.fetched === 'number' && entry.fetched >= freshSince)
+  if (entry.generation !== epoch || typeof entry.expires !== "number" || entry.expires <= now) return false
+  if (!entry.result || typeof entry.result.stdout !== "string" || typeof entry.result.code !== "number") return false
+  return freshSince === undefined || (typeof entry.fetched === "number" && entry.fetched >= freshSince)
 }
 
 export function budgetGh(args: string[], repo: string, identity: unknown, execute: () => RunResult, options: BudgetOptions = {}): RateLimitedResult {
   const start = Date.now()
   const root = cacheRoot(repo)
-  const limit = options.limit && process.env.ORCH_GH_CACHE !== '0' && !exemptFromMark(args) ? options.limit : undefined
+  const limit = options.limit && process.env.ORCH_GH_CACHE !== "0" && !exemptFromMark(args) ? options.limit : undefined
   let limited = false
   const writable = !readOnly(args)
   const configuredTtl = process.env.ORCH_GH_CACHE_TTL_SECONDS
-  const disabled = options.passthrough || process.env.ORCH_GH_CACHE === '0' || (configuredTtl !== undefined && Number(configuredTtl) === 0)
+  const disabled = options.passthrough || process.env.ORCH_GH_CACHE === "0" || (configuredTtl !== undefined && Number(configuredTtl) === 0)
   const ttl = disabled || writable ? 0 : options.cacheKey && options.ttlSeconds ? 60 : readTtl(args)
-  const key = digest(options.prHistory === false ? [identity, args, options.cacheKey, 'recent-pr'] : options.cacheKey ? [identity, args, options.cacheKey] : [identity, args])
-  const file = join(root, 'cache', `${key}.json`)
+  const key = digest(options.prHistory === false ? [identity, args, options.cacheKey, "recent-pr"] : options.cacheKey ? [identity, args, options.cacheKey] : [identity, args])
+  const file = join(root, "cache", `${key}.json`)
   // 같은 저장소의 읽기를 묶는다. 쓰기는 세대 번호로 진행 중 읽기와 옛 응답을 무효화한다.
-  const lock = join(root, 'lock')
+  const lock = join(root, "lock")
   let locked = false
   let hit = false
   let result: RateLimitedResult
-  let epoch = ''
+  let epoch = ""
   try {
-    mkdirSync(join(root, 'cache'), { recursive: true, mode: 0o700 })
+    mkdirSync(join(root, "cache"), { recursive: true, mode: 0o700 })
     const deadline = Date.now() + Math.min(options.lockWaitMs ?? 65_000, runDeadlineLeft() ?? Infinity)
     while (ttl > 0) {
       try {
         mkdirSync(lock)
         locked = true
-        writeFileSync(join(lock, 'pid'), String(process.pid))
+        writeFileSync(join(lock, "pid"), String(process.pid))
         break
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
         try {
-          const pid = Number(readFileSync(join(lock, 'pid'), 'utf8'))
+          const pid = Number(readFileSync(join(lock, "pid"), "utf8"))
           if (Number.isInteger(pid) && pid > 0) {
             if (!alive(pid, { keepOnUnknownError: true })) rmSync(lock, { recursive: true, force: true })
           }
         } catch {
           /* 잠금을 막 만든 프로세스가 pid 를 쓰기 전일 수 있다. */
         }
-        if (Date.now() >= deadline) throw new Error('gh cache lock timeout')
+        if (Date.now() >= deadline) throw new Error("gh cache lock timeout")
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25)
       }
     }
@@ -207,7 +207,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
     epoch = generation(root)
     if (locked && ttl > 0 && !options.refresh) {
       try {
-        const entry: Entry = JSON.parse(readFileSync(file, 'utf8'))
+        const entry: Entry = JSON.parse(readFileSync(file, "utf8"))
         if (entryUsable(entry, epoch, Date.now(), options.freshSince)) {
           hit = true
           return (result = entry.result)
@@ -226,8 +226,8 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
     if (writable) {
       invalidate(root)
       try {
-        rmSync(join(root, 'cache'), { recursive: true, force: true })
-        mkdirSync(join(root, 'cache'), { mode: 0o700 })
+        rmSync(join(root, "cache"), { recursive: true, force: true })
+        mkdirSync(join(root, "cache"), { mode: 0o700 })
       } catch {
         /* 저장소 쓰기 권한이 바뀌어도 gh 는 실행한다. */
       }
@@ -235,7 +235,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
     const fetched = Date.now()
     result = execute()
     if (limit && result.code !== 0) result = markRateLimit(root, limit, result)
-    if (locked && ttl > 0 && (result.code === 0 || (args[0] === 'pr' && args[1] === 'checks' && result.code === 8))) {
+    if (locked && ttl > 0 && (result.code === 0 || (args[0] === "pr" && args[1] === "checks" && result.code === 8))) {
       try {
         const seconds = options.ttlSeconds?.(result) ?? readTtl(args, result, options.prHistory)
         if (seconds <= 0) return result
@@ -259,11 +259,11 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
     }
     try {
       const now = new Date()
-      mkdirSync(join(root, 'logs'), { recursive: true, mode: 0o700 })
-      const command = args[0] === 'api' ? (args.includes('graphql') ? 'api graphql' : 'api') : args.slice(0, 2).join(' ')
+      mkdirSync(join(root, "logs"), { recursive: true, mode: 0o700 })
+      const command = args[0] === "api" ? (args.includes("graphql") ? "api graphql" : "api") : args.slice(0, 2).join(" ")
       appendFileSync(
-        join(root, 'logs', `${now.toISOString().slice(0, 10)}.jsonl`),
-        JSON.stringify({ time: now.toISOString(), command, durationMs: Date.now() - start, cacheHit: hit, caller: ghCaller(), ...(limited ? { rateLimited: true } : {}) }) + '\n',
+        join(root, "logs", `${now.toISOString().slice(0, 10)}.jsonl`),
+        JSON.stringify({ time: now.toISOString(), command, durationMs: Date.now() - start, cacheHit: hit, caller: ghCaller(), ...(limited ? { rateLimited: true } : {}) }) + "\n",
         { mode: 0o600 },
       )
     } catch {
@@ -273,7 +273,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
 }
 
 // 한도 초과로 끝난 호출이면 초기화 시각을 표시에 적고, 결과 첫 줄에 `RATE-LIMITED <시각>` 을 붙여 부른 쪽이 다시 시도할 시각을 알게 한다
-function markRateLimit(root: string, limit: NonNullable<BudgetOptions['limit']>, result: RunResult): RateLimitedResult {
+function markRateLimit(root: string, limit: NonNullable<BudgetOptions["limit"]>, result: RunResult): RateLimitedResult {
   const text = `${result.stderr}\n${result.stdout}`
   if (!rateLimitOutput(text)) return result
   const now = Date.now()

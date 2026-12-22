@@ -11,7 +11,7 @@
 
 export type OptionSpec = { name: string; value: boolean; required?: boolean; choices?: string[] }
 // nargs: 1 은 꼭 하나, '?' 는 없거나 하나, '*' 는 몇이든
-export type PositionalSpec = { name: string; nargs: 1 | '?' | '*' }
+export type PositionalSpec = { name: string; nargs: 1 | "?" | "*" }
 export type Spec = { options: OptionSpec[]; positionals: PositionalSpec[] }
 
 export type Parsed = {
@@ -26,36 +26,36 @@ const NEGATIVE_NUMBER = /^-\d+$|^-\d*\.\d+$/
 
 // argparse 가 옵션 값 자리의 인자를 옵션으로 읽는가. `-` 로 시작해도 음수 꼴이거나 공백이 든 인자는 값이다
 export function looksLikeOption(token: string): boolean {
-  return token.startsWith('-') && token !== '-' && !NEGATIVE_NUMBER.test(token) && !token.includes(' ')
+  return token.startsWith("-") && token !== "-" && !NEGATIVE_NUMBER.test(token) && !token.includes(" ")
 }
 
-type Token = { kind: 'positional' } | { kind: 'help'; explicit?: string } | { kind: 'option'; spec: OptionSpec; explicit?: string } | { kind: 'unknown' }
+type Token = { kind: "positional" } | { kind: "help"; explicit?: string } | { kind: "option"; spec: OptionSpec; explicit?: string } | { kind: "unknown" }
 
 function classify(token: string, spec: Spec): Token {
-  if (!token.startsWith('-')) return { kind: 'positional' }
-  if (token === '-h' || token === '--help') return { kind: 'help' }
-  if (token === '-') return { kind: 'positional' }
-  const longs = [...spec.options.map((option) => option.name), 'help']
-  if (token.startsWith('--')) {
-    const eq = token.indexOf('=')
+  if (!token.startsWith("-")) return { kind: "positional" }
+  if (token === "-h" || token === "--help") return { kind: "help" }
+  if (token === "-") return { kind: "positional" }
+  const longs = [...spec.options.map((option) => option.name), "help"]
+  if (token.startsWith("--")) {
+    const eq = token.indexOf("=")
     const given = eq >= 0 ? token.slice(2, eq) : token.slice(2)
     const explicit = eq >= 0 ? token.slice(eq + 1) : undefined
     const exact = longs.includes(given) ? [given] : longs.filter((name) => name.startsWith(given))
-    if (exact.length > 1) throw new UsageError(`ambiguous option: --${given} could match ${exact.map((name) => `--${name}`).join(', ')}`)
+    if (exact.length > 1) throw new UsageError(`ambiguous option: --${given} could match ${exact.map((name) => `--${name}`).join(", ")}`)
     if (exact.length === 1) {
-      if (exact[0] === 'help') return { kind: 'help', explicit }
-      return { kind: 'option', spec: spec.options.find((option) => option.name === exact[0])!, explicit }
+      if (exact[0] === "help") return { kind: "help", explicit }
+      return { kind: "option", spec: spec.options.find((option) => option.name === exact[0])!, explicit }
     }
-  } else if (token.startsWith('-h')) {
-    return { kind: 'help', explicit: token.slice(2) }
+  } else if (token.startsWith("-h")) {
+    return { kind: "help", explicit: token.slice(2) }
   }
-  if (NEGATIVE_NUMBER.test(token)) return { kind: 'positional' }
-  if (token.includes(' ')) return { kind: 'positional' }
-  return { kind: 'unknown' }
+  if (NEGATIVE_NUMBER.test(token)) return { kind: "positional" }
+  if (token.includes(" ")) return { kind: "positional" }
+  return { kind: "unknown" }
 }
 
 export function parseCli(argv: string[], spec: Spec): Parsed {
-  const options: Parsed['options'] = {}
+  const options: Parsed["options"] = {}
   const chunks: string[][] = []
   const unknown: string[] = []
   let chunk: string[] | null = null
@@ -68,21 +68,21 @@ export function parseCli(argv: string[], spec: Spec): Parsed {
   }
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i]
-    if (token === '--') {
+    if (token === "--") {
       for (const rest of argv.slice(i + 1)) addPositional(rest)
       break
     }
     const kind = classify(token, spec)
-    if (kind.kind === 'positional') {
+    if (kind.kind === "positional") {
       addPositional(token)
       continue
     }
     chunk = null
-    if (kind.kind === 'unknown') {
+    if (kind.kind === "unknown") {
       unknown.push(token)
       continue
     }
-    if (kind.kind === 'help') {
+    if (kind.kind === "help") {
       if (kind.explicit !== undefined) throw new UsageError(`argument -h/--help: ignored explicit argument '${kind.explicit}'`)
       return { help: true, options: {}, positionals: {} }
     }
@@ -94,32 +94,32 @@ export function parseCli(argv: string[], spec: Spec): Parsed {
       options[option.name] = kind.explicit
     } else {
       const value = argv[i + 1]
-      if (value === undefined || (value !== '--' && classify(value, spec).kind !== 'positional')) throw new UsageError(`argument --${option.name}: expected one argument`)
+      if (value === undefined || (value !== "--" && classify(value, spec).kind !== "positional")) throw new UsageError(`argument --${option.name}: expected one argument`)
       options[option.name] = value
       i++
     }
     const given = options[option.name]
-    if (option.choices && typeof given === 'string' && !option.choices.includes(given)) {
-      throw new UsageError(`argument --${option.name}: invalid choice: '${given}' (choose from ${option.choices.map((c) => `'${c}'`).join(', ')})`)
+    if (option.choices && typeof given === "string" && !option.choices.includes(given)) {
+      throw new UsageError(`argument --${option.name}: invalid choice: '${given}' (choose from ${option.choices.map((c) => `'${c}'`).join(", ")})`)
     }
   }
   const missing = spec.options.filter((option) => option.required && options[option.name] === undefined).map((option) => `--${option.name}`)
-  const positionals: Parsed['positionals'] = {}
+  const positionals: Parsed["positionals"] = {}
   const first = chunks.find((c) => c.length > 0) ?? []
   let at = 0
   for (const positional of spec.positionals) {
     if (positional.nargs === 1) {
       if (at < first.length) positionals[positional.name] = first[at++]
       else missing.push(positional.name)
-    } else if (positional.nargs === '?') {
+    } else if (positional.nargs === "?") {
       positionals[positional.name] = at < first.length ? first[at++] : undefined
     } else {
       positionals[positional.name] = first.slice(at)
       at = first.length
     }
   }
-  if (missing.length) throw new UsageError(`the following arguments are required: ${missing.join(', ')}`)
+  if (missing.length) throw new UsageError(`the following arguments are required: ${missing.join(", ")}`)
   const extras = [...unknown, ...first.slice(at), ...chunks.filter((c) => c !== first).flat()]
-  if (extras.length) throw new UsageError(`unrecognized arguments: ${extras.join(' ')}`)
+  if (extras.length) throw new UsageError(`unrecognized arguments: ${extras.join(" ")}`)
   return { help: false, options, positionals }
 }

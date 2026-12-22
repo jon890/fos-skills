@@ -29,12 +29,12 @@
 //     rowHandles     한 행이 가리키는 터미널 handle
 //     blocker        안전하면 빈 문자열, 남길 때는 이유
 
-import { isObject } from '../../core/json.ts'
-import { realPath, inside } from '../fs.ts'
-import { orcaBin, withFull } from '../orca.ts'
-import { runAsync } from '../proc.ts'
-import { WorkerRunCache, decideProbe, probeFromList, type RunInfo } from '../worker/worker-run-cache.ts'
-import { readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { isObject } from "../../core/json.ts"
+import { realPath, inside } from "../fs.ts"
+import { orcaBin, withFull } from "../orca.ts"
+import { runAsync } from "../proc.ts"
+import { WorkerRunCache, decideProbe, probeFromList, type RunInfo } from "../worker/worker-run-cache.ts"
+import { readFileSync, renameSync, writeFileSync } from "node:fs"
 
 // Run 마다 읽을 때 동시에 띄우는 orca 수. Run 251개 실측: 8 이면 30초, 16 이면 18초
 
@@ -53,8 +53,8 @@ export function workerWorktree(row: WorkerRow): string | null {
   const projection = isObject(row.projection) ? row.projection : {}
   const workspace = isObject(projection.workspace) ? projection.workspace.id : row.workspace
   for (const value of [id, workspace]) {
-    if (typeof value !== 'string') continue
-    const at = value.indexOf('::')
+    if (typeof value !== "string") continue
+    const at = value.indexOf("::")
     if (at >= 0 && value.slice(at + 2)) return realPath(value.slice(at + 2))
   }
   return null
@@ -62,19 +62,19 @@ export function workerWorktree(row: WorkerRow): string | null {
 
 // 값이 없거나 빈 문자열, 0, false 면 없는 것으로 본다. 옛 Python 의 `x or {}` 와 `if not x` 판정과 같다
 function given(value: unknown): boolean {
-  return value !== undefined && value !== null && value !== '' && value !== 0 && value !== false
+  return value !== undefined && value !== null && value !== "" && value !== 0 && value !== false
 }
 
 async function query(args: string[]): Promise<Record<string, unknown>> {
-  const done = await runAsync([orcaBin(), ...withFull(args), '--json'], { timeoutMs: QUERY_TIMEOUT_MS })
+  const done = await runAsync([orcaBin(), ...withFull(args), "--json"], { timeoutMs: QUERY_TIMEOUT_MS })
   let data: unknown
   try {
     data = JSON.parse(done.stdout)
   } catch {
-    throw new LookupError(`Orca 조회 실패: orca ${args.join(' ')} 의 출력이 JSON 이 아니다`)
+    throw new LookupError(`Orca 조회 실패: orca ${args.join(" ")} 의 출력이 JSON 이 아니다`)
   }
   if (done.code !== 0 || !isObject(data) || data.ok === false || !isObject(data.result)) {
-    throw new LookupError(`Orca 조회 실패: orca ${args.join(' ')}`)
+    throw new LookupError(`Orca 조회 실패: orca ${args.join(" ")}`)
   }
   return data.result
 }
@@ -83,7 +83,7 @@ async function query(args: string[]): Promise<Record<string, unknown>> {
 function resourceOf(row: WorkerRow): Record<string, unknown> {
   const resource = row.resource
   if (!given(resource)) return {}
-  if (!isObject(resource)) throw new LookupError('worker 행의 resource 형식 오류')
+  if (!isObject(resource)) throw new LookupError("worker 행의 resource 형식 오류")
   return resource
 }
 
@@ -93,22 +93,22 @@ async function workerPages(args: string[], scope: string): Promise<WorkerRow[] |
   const seen = new Set<string>()
   let cursor: string | null = null
   for (;;) {
-    const result = await query(['orchestration', 'worker-list', '--limit', '100', ...args, ...(cursor ? ['--cursor', cursor] : [])])
+    const result = await query(["orchestration", "worker-list", "--limit", "100", ...args, ...(cursor ? ["--cursor", cursor] : [])])
     if (!cursor) {
       const info = given(result.scope) ? result.scope : {}
-      if (!isObject(info)) throw new LookupError('worker 목록의 scope 형식 오류')
+      if (!isObject(info)) throw new LookupError("worker 목록의 scope 형식 오류")
       if (info.source !== scope) return null
     }
-    if (!Array.isArray(result.workers)) throw new LookupError('worker 목록 형식 오류')
+    if (!Array.isArray(result.workers)) throw new LookupError("worker 목록 형식 오류")
     for (const row of result.workers) {
-      if (!isObject(row)) throw new LookupError('worker 행 형식 오류')
+      if (!isObject(row)) throw new LookupError("worker 행 형식 오류")
       rows.push(row)
     }
     const page = given(result.page) ? result.page : {}
-    if (!isObject(page)) throw new LookupError('worker 목록의 page 형식 오류')
+    if (!isObject(page)) throw new LookupError("worker 목록의 page 형식 오류")
     const next = page.nextCursor
     if (!given(next) && !given(page.hasMore)) return rows
-    if (typeof next !== 'string' || !next || seen.has(next)) throw new LookupError('다음 페이지 확인 실패')
+    if (typeof next !== "string" || !next || seen.has(next)) throw new LookupError("다음 페이지 확인 실패")
     seen.add(next)
     cursor = next
   }
@@ -116,8 +116,8 @@ async function workerPages(args: string[], scope: string): Promise<WorkerRow[] |
 
 // 그 Run 의 worker 행 전부.
 export async function runWorkers(run: string): Promise<WorkerRow[]> {
-  const rows = await workerPages(['--run', run], 'flag')
-  if (rows === null) throw new LookupError('--run 범위가 아니다')
+  const rows = await workerPages(["--run", run], "flag")
+  if (rows === null) throw new LookupError("--run 범위가 아니다")
   return rows
 }
 
@@ -126,15 +126,15 @@ export async function workerRuns(): Promise<RunInfo[]> {
   const seen = new Set<string>()
   let cursor: string | null = null
   for (;;) {
-    const result = await query(['orchestration', 'run-list', '--limit', '100', ...(cursor ? ['--cursor', cursor] : [])])
-    if (!Array.isArray(result.runs)) throw new LookupError('Run 목록 형식 오류')
+    const result = await query(["orchestration", "run-list", "--limit", "100", ...(cursor ? ["--cursor", cursor] : [])])
+    if (!Array.isArray(result.runs)) throw new LookupError("Run 목록 형식 오류")
     for (const run of result.runs) {
-      if (!isObject(run) || typeof run.id !== 'string') throw new LookupError('Run 행 형식 오류')
+      if (!isObject(run) || typeof run.id !== "string") throw new LookupError("Run 행 형식 오류")
       ids.push({ id: run.id, updated_at: run.updated_at })
     }
     const next = result.nextCursor
     if (!given(next)) return ids
-    if (typeof next !== 'string' || seen.has(next)) throw new LookupError('다음 Run 페이지 확인 실패')
+    if (typeof next !== "string" || seen.has(next)) throw new LookupError("다음 Run 페이지 확인 실패")
     seen.add(next)
     cursor = next
   }
@@ -149,13 +149,13 @@ export async function allWorkers(onRuns?: (runs: RunInfo[]) => void, known: Read
   } catch (error) {
     if (!(error instanceof LookupError)) throw error
     // 옛 Orca 에서 run-list 를 못 읽어도 명시적으로 all 인 완전한 응답은 사용할 수 있다.
-    const rows = await workerPages([], 'all')
+    const rows = await workerPages([], "all")
     if (rows !== null) return rows
     throw error
   }
   onRuns?.(ids)
-  const terminals = (await query(['terminal', 'list'])).terminals
-  if (!Array.isArray(terminals)) throw new LookupError('터미널 목록 형식 오류')
+  const terminals = (await query(["terminal", "list"])).terminals
+  if (!Array.isArray(terminals)) throw new LookupError("터미널 목록 형식 오류")
   const live = new Set(terminals.map((t) => (isObject(t) ? t.handle : undefined)))
   const cache = new WorkerRunCache()
   return readRuns(ids, async (run) => {
@@ -180,15 +180,15 @@ export async function allWorkers(onRuns?: (runs: RunInfo[]) => void, known: Read
 async function reuseCached(run: RunInfo, cached: WorkerRow[]): Promise<WorkerRow[] | null> {
   let probe: ReturnType<typeof probeFromList>
   try {
-    probe = probeFromList(await query(['orchestration', 'worker-list', '--run', run.id, '--limit', '1']), 1)
+    probe = probeFromList(await query(["orchestration", "worker-list", "--run", run.id, "--limit", "1"]), 1)
   } catch (error) {
     if (!(error instanceof LookupError)) throw error
     return null
   }
   if (!probe) return null
   const decision = decideProbe(cached, probe)
-  if (decision.use === 'cache') return cached
-  if (decision.use === 'page') return decision.rows
+  if (decision.use === "cache") return cached
+  if (decision.use === "page") return decision.rows
   return null
 }
 
@@ -231,18 +231,18 @@ export function workerSnapshot(file?: string): {
     if (file) {
       let value: unknown
       try {
-        value = JSON.parse(readFileSync(file, 'utf8'))
+        value = JSON.parse(readFileSync(file, "utf8"))
       } catch {
         /* 이번 틱의 다른 정리에서 아직 쓰지 않았다 */
       }
       if (isObject(value)) {
-        if (typeof value.error === 'string') throw new LookupError(value.error)
+        if (typeof value.error === "string") throw new LookupError(value.error)
         if (
           Array.isArray(value.runs) &&
-          value.runs.every((r: unknown) => isObject(r) && typeof r.id === 'string') &&
+          value.runs.every((r: unknown) => isObject(r) && typeof r.id === "string") &&
           Array.isArray(value.rows) &&
           value.rows.every(isObject) &&
-          typeof value.listed === 'boolean'
+          typeof value.listed === "boolean"
         ) {
           runs = value.runs
           listed = value.listed
@@ -281,9 +281,9 @@ export function workerSnapshot(file?: string): {
     async forWorktree(path, related) {
       const rows = await all()
       const target = realPath(path)
-      const terminals = (await query(['terminal', 'list'])).terminals
-      if (!Array.isArray(terminals)) throw new LookupError('터미널 목록 형식 오류')
-      const handles = new Set(terminals.filter((t) => isObject(t) && typeof t.worktreePath === 'string' && inside(realPath(t.worktreePath), target)).map((t) => t.handle))
+      const terminals = (await query(["terminal", "list"])).terminals
+      if (!Array.isArray(terminals)) throw new LookupError("터미널 목록 형식 오류")
+      const handles = new Set(terminals.filter((t) => isObject(t) && typeof t.worktreePath === "string" && inside(realPath(t.worktreePath), target)).map((t) => t.handle))
       const relevant = new Set(
         rows
           .filter((row) => {
@@ -301,7 +301,7 @@ export function workerSnapshot(file?: string): {
       } catch (e) {
         if (!(e instanceof LookupError)) throw e
         // run-list 가 없는 옛 Orca 도 삭제 전에는 all 범위의 새 응답을 확인해야 한다.
-        const fresh = await workerPages([], 'all')
+        const fresh = await workerPages([], "all")
         if (fresh === null) throw e
         return fresh
       }
@@ -340,27 +340,27 @@ export function rowHandles(row: WorkerRow): Set<unknown> {
 export async function blocker(worktree: string, ignore: ReadonlySet<unknown> = new Set(), workers: () => Promise<WorkerRow[]> = allWorkers): Promise<string> {
   try {
     const target = realPath(worktree)
-    const terminals = (await query(['terminal', 'list'])).terminals
-    if (!Array.isArray(terminals)) throw new LookupError('터미널 목록 형식 오류')
+    const terminals = (await query(["terminal", "list"])).terminals
+    if (!Array.isArray(terminals)) throw new LookupError("터미널 목록 형식 오류")
     const handles = new Set<unknown>()
     for (const terminal of terminals) {
-      if (!isObject(terminal)) throw new LookupError('터미널 행 형식 오류')
+      if (!isObject(terminal)) throw new LookupError("터미널 행 형식 오류")
       const path = terminal.worktreePath
       if (!given(path)) continue
-      if (typeof path !== 'string') throw new LookupError('터미널 경로 형식 오류')
-      if (!('handle' in terminal)) throw new LookupError('터미널 handle 누락')
+      if (typeof path !== "string") throw new LookupError("터미널 경로 형식 오류")
+      if (!("handle" in terminal)) throw new LookupError("터미널 handle 누락")
       if (inside(realPath(path), target)) handles.add(terminal.handle)
     }
-    if (handles.size === 0) return ''
+    if (handles.size === 0) return ""
     for (const row of await workers()) {
       if (![...rowHandles(row)].some((handle) => handles.has(handle) && !ignore.has(handle))) continue
       const state = resourceOf(row).ownershipState
-      if (state === 'user_owned' || state === 'released') return '사용자 보유 터미널'
-      if (state !== 'owned') throw new LookupError('터미널 소유 상태 누락')
+      if (state === "user_owned" || state === "released") return "사용자 보유 터미널"
+      if (state !== "owned") throw new LookupError("터미널 소유 상태 누락")
     }
-    return ''
+    return ""
   } catch (e) {
-    if (e instanceof LookupError) return '터미널 소유 상태 조회 실패'
+    if (e instanceof LookupError) return "터미널 소유 상태 조회 실패"
     throw e
   }
 }

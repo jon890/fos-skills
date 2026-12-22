@@ -37,36 +37,36 @@
 //     같은 틱에 그 Run 의 질문 확인도 실패했으면 stalls@<Run> 은 로그에만 쓰고 비워 둔다. Orca 가 꺼진 틱에 같은 원인으로 두 번 깨우지 않는다.
 //     멈춤 확인 전체가 예외로 끝나면 주 Run 의 stalls 키에 이유를 둔다.
 
-import { appendFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { isObject } from '../../core/json.ts'
-import { orchWord } from '../../lib/commands.ts'
-import { fire } from '../../lib/coordinator/events.ts'
-import { defaultBase } from '../../lib/git.ts'
-import { orcaJson } from '../../lib/orca.ts'
-import { ensure } from '../../lib/paths.ts'
-import { run as runCommand } from '../../lib/proc.ts'
-import { shQuote } from '../../lib/py.ts'
-import { sendNotice } from '../../lib/coordinator/run-notice.ts'
-import { readPause } from '../../lib/worker/pause.ts'
-import { retryStalled } from '../../lib/worker/stall-retry.ts'
-import { backgroundWork, readScreen, screenLines, screenTail, stallHash } from '../../core/screen.ts'
-import { isStructured, limitedScreen, structuredScreen } from '../../lib/worker/sessions.ts'
-import { addLimitedDispatch, recordWorkerLimited } from '../../lib/worker/worker-limited.ts'
-import { LIVE_DISPATCH } from '../../lib/worker/workers.ts'
-import type { Context, StepContext, StepResult, StepState } from './context.ts'
-import { reporter } from './errors.ts'
-import { iso, log, oneLine, rowsOf, stallEntries } from './shared.ts'
-import type { Lookup, Stall, StallState, Waiting } from './shared.ts'
+import { appendFileSync } from "node:fs"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { isObject } from "../../core/json.ts"
+import { orchWord } from "../../lib/commands.ts"
+import { fire } from "../../lib/coordinator/events.ts"
+import { defaultBase } from "../../lib/git.ts"
+import { orcaJson } from "../../lib/orca.ts"
+import { ensure } from "../../lib/paths.ts"
+import { run as runCommand } from "../../lib/proc.ts"
+import { shQuote } from "../../lib/py.ts"
+import { sendNotice } from "../../lib/coordinator/run-notice.ts"
+import { readPause } from "../../lib/worker/pause.ts"
+import { retryStalled } from "../../lib/worker/stall-retry.ts"
+import { backgroundWork, readScreen, screenLines, screenTail, stallHash } from "../../core/screen.ts"
+import { isStructured, limitedScreen, structuredScreen } from "../../lib/worker/sessions.ts"
+import { addLimitedDispatch, recordWorkerLimited } from "../../lib/worker/worker-limited.ts"
+import { LIVE_DISPATCH } from "../../lib/worker/workers.ts"
+import type { Context, StepContext, StepResult, StepState } from "./context.ts"
+import { reporter } from "./errors.ts"
+import { iso, log, oneLine, rowsOf, stallEntries } from "./shared.ts"
+import type { Lookup, Stall, StallState, Waiting } from "./shared.ts"
 
-const ORCH_BIN = fileURLToPath(new URL('../../../bin/orch.ts', import.meta.url))
+const ORCH_BIN = fileURLToPath(new URL("../../../bin/orch.ts", import.meta.url))
 
 // 한도로 멈춘 dispatch 하나를 state/limit-stops.jsonl 에 남긴다(smart-routing 설계 「새 상태 파일」). 토큰 절약 진단의 「한도 멈춤 뒤 이어 받음」 이 읽는다.
 // 쓰기 실패는 LIMIT-STOPS-FAIL 한 줄만 남기고 알림을 막지 않는다
 export function recordLimitStop(repo: string, dispatch: string, provider: string | null, now = Date.now()): void {
   try {
-    appendFileSync(join(ensure('state', repo), 'limit-stops.jsonl'), `${JSON.stringify({ at: new Date(now).toISOString(), dispatch, provider })}\n`)
+    appendFileSync(join(ensure("state", repo), "limit-stops.jsonl"), `${JSON.stringify({ at: new Date(now).toISOString(), dispatch, provider })}\n`)
   } catch (e) {
     log(`LIMIT-STOPS-FAIL ${oneLine(e)}`)
   }
@@ -97,26 +97,26 @@ async function watchStalls(
     }
     const failed: string[] = []
     for (const row of rows.rows) {
-      const dispatch = String(row.dispatchId ?? '')
-      const terminal = String(row.agentTerminalHandle ?? '')
+      const dispatch = String(row.dispatchId ?? "")
+      const terminal = String(row.agentTerminalHandle ?? "")
       if (!dispatch || !terminal || !LIVE_DISPATCH.has(String(row.dispatchStatus))) continue
       let lines: string[]
       let limited: boolean
       let screen: ReturnType<typeof readScreen>
       if (isStructured(terminal, row.startOptions)) {
         // 구조화 worker 는 화면이 없다. worker-show 의 단계와 마지막 오류로 판정한다(lib/worker/sessions.ts 의 structuredScreen)
-        const shown = orcaJson<Record<string, unknown>>(['orchestration', 'worker-show', '--dispatch', dispatch])
+        const shown = orcaJson<Record<string, unknown>>(["orchestration", "worker-show", "--dispatch", dispatch])
         if (!shown.ok || !isObject(shown.data)) {
           keep(dispatch)
-          failed.push(`${dispatch} worker-show 를 읽지 못했다: ${oneLine(shown.ok ? '결과가 객체가 아니다' : shown.error)}`)
+          failed.push(`${dispatch} worker-show 를 읽지 못했다: ${oneLine(shown.ok ? "결과가 객체가 아니다" : shown.error)}`)
           continue
         }
         ;({ lines, limited, screen } = structuredScreen(shown.data))
       } else {
-        const read = orcaJson<Record<string, unknown>>(['terminal', 'read', '--terminal', terminal, '--screen'])
+        const read = orcaJson<Record<string, unknown>>(["terminal", "read", "--terminal", terminal, "--screen"])
         if (!read.ok || !isObject(read.data)) {
           keep(dispatch)
-          failed.push(`${terminal} 화면을 읽지 못했다: ${oneLine(read.ok ? '결과가 객체가 아니다' : read.error)}`)
+          failed.push(`${terminal} 화면을 읽지 못했다: ${oneLine(read.ok ? "결과가 객체가 아니다" : read.error)}`)
           continue
         }
         lines = screenLines(read.data)
@@ -129,10 +129,10 @@ async function watchStalls(
       let limitedNotified = previous[dispatch]?.limitedNotified === true
       if (limited && !limitedNotified) {
         const projection = isObject(row.projection) ? row.projection : {}
-        const provider = isObject(projection.provider) && typeof projection.provider.id === 'string' ? projection.provider.id.trim() : ''
+        const provider = isObject(projection.provider) && typeof projection.provider.id === "string" ? projection.provider.id.trim() : ""
         const text = `사용 한도 ${dispatch} ${terminal}: 사용자에게 묻지 않고 지시서에 재개 절을 쓴 뒤 ${orchWord()} worker relaunch --dispatch ${shQuote(dispatch)} 로 다음 제공자에 넘기고 결과만 알린다. 쓸 제공자가 없다고 거부할 때만 사용자에게 알린다. 절차는 references/agent-selection.md 의 「사용 한도에 걸렸을 때」`
         try {
-          sendNotice('WORKER-LIMITED', null, text, run)
+          sendNotice("WORKER-LIMITED", null, text, run)
           limitedNotified = true
           recordLimitStop(ctx.repo, dispatch, provider || null)
           if (provider) {
@@ -149,7 +149,7 @@ async function watchStalls(
       } else if (limited) {
         // dispatch 를 적지 않던 옛 버전에서 이미 알린 worker 도 한도 화면이면 기존 한도 기록에 보충한다
         const projection = isObject(row.projection) ? row.projection : {}
-        const provider = isObject(projection.provider) && typeof projection.provider.id === 'string' ? projection.provider.id.trim() : ''
+        const provider = isObject(projection.provider) && typeof projection.provider.id === "string" ? projection.provider.id.trim() : ""
         if (provider) {
           try {
             addLimitedDispatch(run, provider, dispatch)
@@ -160,14 +160,14 @@ async function watchStalls(
       }
       // 정상 화면으로 돌아와도 한도 알림 기록은 두되 일반 오류 감시는 계속한다.
       if (limited || limitedNotified) {
-        stalls[dispatch] = { run, terminal, state: 'limited', hash: '', errors: 0, since: iso(), ticks: 0, fired: limitedNotified, limitedNotified }
+        stalls[dispatch] = { run, terminal, state: "limited", hash: "", errors: 0, since: iso(), ticks: 0, fired: limitedNotified, limitedNotified }
       }
       if (limited) continue
-      if (screen.state !== 'error' && screen.state !== 'idle') continue
+      if (screen.state !== "error" && screen.state !== "idle") continue
       const state: StallState = screen.state
       const limit = ctx.stallTicks[state]
       if (limit === 0) continue
-      if (state === 'idle') {
+      if (state === "idle") {
         if (readPause(dispatch)) continue
         const asked = waiting.get(run) ?? null
         // 질문을 읽지 못했으면 질문을 기다리는지 모른다. 세지도 지우지도 않는다
@@ -201,7 +201,7 @@ async function watchStalls(
         entry.fired = true
       }
     }
-    errors.set(run, failed.length > 0 ? failed.join('; ') : null)
+    errors.set(run, failed.length > 0 ? failed.join("; ") : null)
   }
   return { stalls, errors }
 }
@@ -212,7 +212,7 @@ function coreRetry(ctx: Context, dispatch: string, entry: Stall, runId: string):
   if (readPause(dispatch)) return false
   try {
     return retryStalled(ctx.repo, { dispatch, state: entry.state, since: entry.since }, ctx.stallErrorRetries, (id, body) => {
-      const done = runCommand([process.execPath, '--disable-warning=ExperimentalWarning', ORCH_BIN, 'worker', 'send', '--dispatch', id, '--body', body])
+      const done = runCommand([process.execPath, "--disable-warning=ExperimentalWarning", ORCH_BIN, "worker", "send", "--dispatch", id, "--body", body])
       if (done.code !== 0) throw new Error(`worker send 가 ${done.code} 로 끝났다: ${oneLine(done.stderr || done.stdout)}`)
     })
   } catch (e) {
@@ -226,14 +226,14 @@ function coreRetry(ctx: Context, dispatch: string, entry: Stall, runId: string):
 async function notifyStall(ctx: Context, run: string, row: Record<string, unknown>, entry: Stall, lines: string[], base: string): Promise<boolean | null> {
   const dispatch = String(row.dispatchId)
   const resource = isObject(row.resource) ? row.resource : {}
-  const id = String(resource.worktreeId ?? '')
-  const worktree = id.includes('::') ? id.slice(id.indexOf('::') + 2) : null
+  const id = String(resource.worktreeId ?? "")
+  const worktree = id.includes("::") ? id.slice(id.indexOf("::") + 2) : null
   const text = `${dispatch} ${entry.state} ${entry.ticks}틱 ${entry.terminal}`
   log(`WORKER-STALLED ${text}`)
   let handled = false
   try {
     const fired = await fire(
-      'worker-stalled',
+      "worker-stalled",
       {
         worker: { task: row.taskId ?? null, dispatch, terminal: entry.terminal, worktree, spec: null },
         state: entry.state,
@@ -244,13 +244,13 @@ async function notifyStall(ctx: Context, run: string, row: Record<string, unknow
       { repo: ctx.repo, base, run },
     )
     // 'none' 은 핸들러가 없다는 뜻이다. 그때만 코어 기본이 다시 진행시킨다
-    handled = fired.result === 'pass' || (fired.result === 'none' && coreRetry(ctx, dispatch, entry, run))
+    handled = fired.result === "pass" || (fired.result === "none" && coreRetry(ctx, dispatch, entry, run))
   } catch (e) {
     log(`orch-loop: worker-stalled 를 내지 못했다: ${oneLine(e)}`)
   }
   if (handled) return true
   try {
-    sendNotice('WORKER-STALLED', null, text, run)
+    sendNotice("WORKER-STALLED", null, text, run)
   } catch (e) {
     log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
     entry.fired = false
@@ -264,7 +264,7 @@ export async function checkStalls(ctx: StepContext, state: StepState): Promise<S
   const { waiting } = state
   const { report, errors } = reporter(ctx)
   // 6. 멈춤 확인. Run 마다 그 Run 의 살아 있는 dispatch 화면만 본다. 실패하면 결과에 stalls 를 넣지 않아 부모가 이전 값을 둔다
-  const base = defaultBase(ctx.repo) ?? ''
+  const base = defaultBase(ctx.repo) ?? ""
   let stalls: Record<string, Stall> | undefined
   // 움직임 확인(6-1)이 화면이 바뀌었는지 보려고 받는다
   const tails = new Map<string, string[]>()
@@ -275,16 +275,16 @@ export async function checkStalls(ctx: StepContext, state: StepState): Promise<S
       // 같은 틱에 그 Run 의 질문 확인도 실패했으면(Orca 꺼짐) 그 알림 하나로 둔다. 질문 확인이 살아난 뒤에도 실패하면 그때 알린다
       if (reason !== null && waiting.get(run) === null) {
         log(`WATCH-ERROR stalls: ${reason}`)
-        report('stalls', null, { run })
+        report("stalls", null, { run })
       } else {
-        report('stalls', reason, { run })
+        report("stalls", reason, { run })
       }
     }
     // Run 없는 루프는 위에서 키를 쓰지 않는다. 아래 catch 가 남긴 이유를 지운다
-    if (!primary) report('stalls', null)
+    if (!primary) report("stalls", null)
   } catch (e) {
     // 조용히 멈춤 확인을 잃지 않게 주 Run 에 알린다
-    report('stalls', `멈춤 확인을 하지 못했다: ${oneLine(e)}`)
+    report("stalls", `멈춤 확인을 하지 못했다: ${oneLine(e)}`)
   }
   return { errors, base, ...(stalls ? { stalls } : {}), tails }
 }

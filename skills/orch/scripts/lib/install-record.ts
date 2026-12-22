@@ -12,14 +12,14 @@
 //     3. 그래도 없으면(기록이 없거나 깨졌다) 부르는 쪽이 든 번들(own)을 쓴다. own 에도 스크립트 폴더가 없으면 오류다.
 // 결과의 source 는 user, other, own 가운데 하나다.
 
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join, resolve, sep } from 'node:path'
-import { shQuote } from './py.ts'
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { homedir } from "node:os"
+import { join, resolve, sep } from "node:path"
+import { shQuote } from "./py.ts"
 
-export const PLUGIN = 'fos-skills@fos-skills'
+export const PLUGIN = "fos-skills@fos-skills"
 
-export type Selected = { bundle: string; source: 'user' | 'other' | 'own' }
+export type Selected = { bundle: string; source: "user" | "other" | "own" }
 export type SelectError = { error: string }
 
 export function canonical(value: string): string {
@@ -39,15 +39,15 @@ function isDir(path: string): boolean {
 }
 
 export function scriptsDirOf(bundle: string): string {
-  return join(bundle, 'skills', 'orch', 'scripts')
+  return join(bundle, "skills", "orch", "scripts")
 }
 
 export function entryOf(bundle: string): string {
-  return join(bundle, 'skills', 'orch', 'bin', 'orch.ts')
+  return join(bundle, "skills", "orch", "bin", "orch.ts")
 }
 
 export function recordFile(configDir: string): string {
-  return join(configDir, 'plugins', 'installed_plugins.json')
+  return join(configDir, "plugins", "installed_plugins.json")
 }
 
 function installPathAlternatives(configDir: string, installPath: string): [] | [string, string] {
@@ -55,16 +55,16 @@ function installPathAlternatives(configDir: string, installPath: string): [] | [
   const at = installPath.indexOf(marker)
   if (at < 0) return []
   const tail = installPath.slice(at + marker.length)
-  if (!tail || tail.split(sep).includes('..')) return []
-  return [join(configDir, 'plugins', tail), join(homedir(), '.claude', 'plugins', tail)]
+  if (!tail || tail.split(sep).includes("..")) return []
+  return [join(configDir, "plugins", tail), join(homedir(), ".claude", "plugins", tail)]
 }
 
 type Row = { scope?: unknown; installPath: string }
 
 function readInstallRecords(configDir: string): Record<string, unknown> {
   try {
-    const plugins: unknown = JSON.parse(readFileSync(recordFile(configDir), 'utf8'))?.plugins
-    if (plugins && typeof plugins === 'object' && !Array.isArray(plugins)) return plugins as Record<string, unknown>
+    const plugins: unknown = JSON.parse(readFileSync(recordFile(configDir), "utf8"))?.plugins
+    if (plugins && typeof plugins === "object" && !Array.isArray(plugins)) return plugins as Record<string, unknown>
   } catch {
     // 설치 기록이 없거나 읽을 수 없으면 기록 없이 계속한다.
   }
@@ -74,21 +74,21 @@ function readInstallRecords(configDir: string): Record<string, unknown> {
 function rows(configDir: string): Row[] {
   const entries = readInstallRecords(configDir)[PLUGIN]
   if (!Array.isArray(entries)) return []
-  return entries.filter((e): e is Row => typeof e?.installPath === 'string' && e.installPath !== '')
+  return entries.filter((e): e is Row => typeof e?.installPath === "string" && e.installPath !== "")
 }
 
 export function selectBundle(configDir: string, own: string): Selected | SelectError {
   const all = rows(configDir)
-  const users = all.filter((e) => e.scope === 'user')
+  const users = all.filter((e) => e.scope === "user")
   if (users.length > 0) {
     for (const { installPath } of users) {
-      if (isDir(scriptsDirOf(installPath))) return { bundle: installPath, source: 'user' }
+      if (isDir(scriptsDirOf(installPath))) return { bundle: installPath, source: "user" }
       if (existsSync(installPath)) continue
       const moved = installPathAlternatives(configDir, installPath).find((candidate) => isDir(scriptsDirOf(candidate)))
-      if (moved) return { bundle: moved, source: 'user' }
+      if (moved) return { bundle: moved, source: "user" }
     }
     const first = users[0].installPath
-    const old = isDir(join(first, 'orch', 'scripts')) ? ' 옛 배치(orch/scripts)의 번들이다.' : ''
+    const old = isDir(join(first, "orch", "scripts")) ? " 옛 배치(orch/scripts)의 번들이다." : ""
     return {
       error:
         `${recordFile(configDir)} 의 user 범위 설치본 ${first} 에 skills/orch/scripts 가 없다.${old} ` +
@@ -96,8 +96,8 @@ export function selectBundle(configDir: string, own: string): Selected | SelectE
     }
   }
   const other = all.find((e) => isDir(scriptsDirOf(e.installPath)))
-  if (other) return { bundle: other.installPath, source: 'other' }
-  if (isDir(scriptsDirOf(own))) return { bundle: own, source: 'own' }
+  if (other) return { bundle: other.installPath, source: "other" }
+  if (isDir(scriptsDirOf(own))) return { bundle: own, source: "own" }
   return { error: `${PLUGIN} 의 skills/orch/scripts 를 찾지 못했다. ${recordFile(configDir)} 를 확인하거나 claude plugin install ${PLUGIN} 을 한다` }
 }
 
@@ -110,10 +110,10 @@ export function checkInstallPaths(configDir: string, projectDirs?: string[]): { 
     if (!Array.isArray(entries)) continue
     for (const entry of entries as { installPath?: unknown; scope?: unknown; projectPath?: unknown }[]) {
       const target = entry?.installPath
-      if (typeof target !== 'string' || !target || existsSync(target)) continue
-      const scope = typeof entry.scope === 'string' ? entry.scope : '-'
-      const scoped = scope === 'project' || scope === 'local'
-      const project = typeof entry.projectPath === 'string' && entry.projectPath
+      if (typeof target !== "string" || !target || existsSync(target)) continue
+      const scope = typeof entry.scope === "string" ? entry.scope : "-"
+      const scoped = scope === "project" || scope === "local"
+      const project = typeof entry.projectPath === "string" && entry.projectPath
       if (projects && scoped && (!project || !projects.has(canonical(project)))) continue
       lines.push(`PLUGIN-PATH-MISSING ${name} ${scope} ${target}`)
       const [current, shared] = installPathAlternatives(configDir, target)
@@ -123,14 +123,14 @@ export function checkInstallPaths(configDir: string, projectDirs?: string[]): { 
         lines.push(`  기본 설정 폴더에 같은 경로가 있다: ${shared}`)
       } else {
         blocked = true
-        if (scope === 'user' || scope === 'project' || scope === 'local') {
+        if (scope === "user" || scope === "project" || scope === "local") {
           const claude = `CLAUDE_CONFIG_DIR=${shQuote(configDir)} claude plugin`
           const args = `--scope ${scope} -- ${shQuote(name)}`
           const reinstall = `${claude} uninstall --keep-data ${args} && ${claude} install ${args}`
           if (scoped && project) {
             lines.push(`  다시 설치: (cd -- ${shQuote(project)} && ${reinstall})`)
           } else {
-            const location = scope === 'user' ? '' : '해당 프로젝트 폴더에서 '
+            const location = scope === "user" ? "" : "해당 프로젝트 폴더에서 "
             lines.push(`  다시 설치: ${location}${reinstall}`)
           }
         }
@@ -139,9 +139,9 @@ export function checkInstallPaths(configDir: string, projectDirs?: string[]): { 
   }
   if (lines.length > 0) {
     lines.push(
-      '  끊긴 경로의 플러그인은 Claude Code 에서 빠질 수 있다',
+      "  끊긴 경로의 플러그인은 Claude Code 에서 빠질 수 있다",
       `  고치기: ${recordFile(configDir)} 을 백업한 뒤 찾은 경로로 installPath 를 고치거나 해당 범위에서 플러그인을 다시 설치한다`,
-      '  반영: /reload-plugins',
+      "  반영: /reload-plugins",
     )
   }
   return { lines, blocked }

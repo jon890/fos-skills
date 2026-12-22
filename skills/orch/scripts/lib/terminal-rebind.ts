@@ -9,27 +9,27 @@
 // Orca Run 에는 저장소가 없어, 목록만 보고 고르면 다른 저장소의 코디네이터를 맡게 된다.
 // 상주 루프 프로세스(ORCH_LOOP_BOUND)는 여기서 묶지 않는다. 루프의 호출 명의는 프로세스가 나온 터미널이라,
 // 루프가 run-use 로 Run 을 옮기면 루프 자신이 거절된다.
-import { appendFileSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
-import { isObject, objectOr } from '../core/json.ts'
-import { run, type RunOptions } from './proc.ts'
-import { shQuote } from './py.ts'
+import { appendFileSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { homedir } from "node:os"
+import { dirname, isAbsolute, join, resolve, sep } from "node:path"
+import { isObject, objectOr } from "../core/json.ts"
+import { run, type RunOptions } from "./proc.ts"
+import { shQuote } from "./py.ts"
 
-const REJECTED = new Set(['no_active_sender_terminal', 'consumer_fenced'])
+const REJECTED = new Set(["no_active_sender_terminal", "consumer_fenced"])
 
 export type ListedRun = { id: string; coordinator: string | null }
-export type HandlePick = { kind: 'replace' | 'match'; handle: string; via: 'pane' | 'worktree' } | { kind: 'ambiguous' | 'none' }
+export type HandlePick = { kind: "replace" | "match"; handle: string; via: "pane" | "worktree" } | { kind: "ambiguous" | "none" }
 
 // 실패 봉투의 코드다. 성공 본문에 그 낱말이 있어도 실패가 아니다.
 export function senderRejection(stdout: string, stderr: string, exitCode: number): string | null {
-  let code = ''
+  let code = ""
   let ok: unknown
   try {
     const body = objectOr(JSON.parse(stdout))
     ok = body.ok
     const errorCode = objectOr(body.error).code
-    if (typeof errorCode === 'string') code = errorCode
+    if (typeof errorCode === "string") code = errorCode
   } catch {
     ok = undefined
   }
@@ -37,8 +37,8 @@ export function senderRejection(stdout: string, stderr: string, exitCode: number
   if (REJECTED.has(code)) return code
   if (exitCode === 0) return null
   const blob = `${stdout}\n${stderr}`
-  if (/\bno_active_sender_terminal\b/.test(blob)) return 'no_active_sender_terminal'
-  if (/\bconsumer_fenced\b/.test(blob)) return 'consumer_fenced'
+  if (/\bno_active_sender_terminal\b/.test(blob)) return "no_active_sender_terminal"
+  if (/\bconsumer_fenced\b/.test(blob)) return "consumer_fenced"
   return null
 }
 
@@ -47,13 +47,13 @@ export function senderRejectedText(text: string): boolean {
 }
 
 export function hasFrom(args: string[]): boolean {
-  const end = args.indexOf('--')
+  const end = args.indexOf("--")
   const head = end === -1 ? args : args.slice(0, end)
-  return head.some((arg) => arg === '--from' || arg.startsWith('--from='))
+  return head.some((arg) => arg === "--from" || arg.startsWith("--from="))
 }
 
 function paneOf(row: Record<string, unknown>): string {
-  return typeof row.tabId === 'string' && typeof row.leafId === 'string' ? `${row.tabId}:${row.leafId}` : ''
+  return typeof row.tabId === "string" && typeof row.leafId === "string" ? `${row.tabId}:${row.leafId}` : ""
 }
 
 function covers(root: string, worktree: string): boolean {
@@ -61,34 +61,34 @@ function covers(root: string, worktree: string): boolean {
   return root === base || root.startsWith(base + sep)
 }
 
-function relate(handle: string, current: string | undefined, via: 'pane' | 'worktree'): HandlePick {
-  return { kind: handle === current ? 'match' : 'replace', handle, via }
+function relate(handle: string, current: string | undefined, via: "pane" | "worktree"): HandlePick {
+  return { kind: handle === current ? "match" : "replace", handle, via }
 }
 
 // rows 가 null 이면 목록을 믿지 않는다. pane 이 하나면 그 핸들, 없으면 작업 폴더 터미널이 하나일 때만 고른다.
 export function pickLiveHandle(rows: Record<string, unknown>[] | null, env: NodeJS.ProcessEnv, cwd: string): HandlePick {
-  if (!rows) return { kind: 'none' }
-  const pane = env.ORCA_AGENT_PANE || env.ORCA_PANE_KEY || ''
+  if (!rows) return { kind: "none" }
+  const pane = env.ORCA_AGENT_PANE || env.ORCA_PANE_KEY || ""
   if (pane) {
     const exact = rows.filter((row) => paneOf(row) === pane)
-    if (exact.length > 1) return { kind: 'ambiguous' }
-    if (exact.length === 1) return relate(String(exact[0].handle), env.ORCA_TERMINAL_HANDLE, 'pane')
+    if (exact.length > 1) return { kind: "ambiguous" }
+    if (exact.length === 1) return relate(String(exact[0].handle), env.ORCA_TERMINAL_HANDLE, "pane")
   }
   const root = resolve(cwd)
-  const candidates = rows.filter((row) => typeof row.worktreePath === 'string' && covers(root, row.worktreePath))
-  if (candidates.length > 1) return { kind: 'ambiguous' }
-  if (candidates.length === 1) return relate(String(candidates[0].handle), env.ORCA_TERMINAL_HANDLE, 'worktree')
-  return { kind: 'none' }
+  const candidates = rows.filter((row) => typeof row.worktreePath === "string" && covers(root, row.worktreePath))
+  if (candidates.length > 1) return { kind: "ambiguous" }
+  if (candidates.length === 1) return relate(String(candidates[0].handle), env.ORCA_TERMINAL_HANDLE, "worktree")
+  return { kind: "none" }
 }
 
 export function readConnected(opts?: RunOptions): Record<string, unknown>[] | null {
-  const listed = run([process.env.ORCA || 'orca', 'terminal', 'list', '--limit', '10000', '--json'], { ...opts, timeoutMs: 3_000 })
+  const listed = run([process.env.ORCA || "orca", "terminal", "list", "--limit", "10000", "--json"], { ...opts, timeoutMs: 3_000 })
   if (listed.code !== 0) return null
   try {
     const body = objectOr(JSON.parse(listed.stdout))
     const result = objectOr(body.result)
     if (body.ok !== true || !Array.isArray(result.terminals) || result.truncated) return null
-    return result.terminals.filter(isObject).filter((row) => typeof row.handle === 'string' && !!row.handle && row.connected === true && row.orphaned !== true)
+    return result.terminals.filter(isObject).filter((row) => typeof row.handle === "string" && !!row.handle && row.connected === true && row.orphaned !== true)
   } catch {
     return null
   }
@@ -97,17 +97,17 @@ export function readConnected(opts?: RunOptions): Record<string, unknown>[] | nu
 // 환경의 핸들과 다른 살아 있는 터미널이 하나일 때 그 핸들. 같거나 여럿이거나 목록을 모르면 null.
 export function replacementHandle(cwd: string, opts?: RunOptions): string | null {
   const pick = pickLiveHandle(readConnected(opts), process.env, cwd)
-  return pick.kind === 'replace' ? pick.handle : null
+  return pick.kind === "replace" ? pick.handle : null
 }
 
 function namedRun(args: string[]): string | null {
   const verb = args[1]
-  const flag = verb === 'run-show' || verb === 'run-use' ? '--id' : '--run'
-  const end = args.indexOf('--')
+  const flag = verb === "run-show" || verb === "run-use" ? "--id" : "--run"
+  const end = args.indexOf("--")
   const head = end === -1 ? args : args.slice(0, end)
   for (let index = 0; index < head.length; index++) {
-    if (head[index] === flag && head[index + 1] && !head[index + 1].startsWith('-')) return head[index + 1]
-    const assigned = head[index].startsWith(`${flag}=`) ? head[index].slice(flag.length + 1) : ''
+    if (head[index] === flag && head[index + 1] && !head[index + 1].startsWith("-")) return head[index + 1]
+    const assigned = head[index].startsWith(`${flag}=`) ? head[index].slice(flag.length + 1) : ""
     if (assigned) return assigned
   }
   return null
@@ -120,8 +120,8 @@ function reclaimable(coordinator: string | null, liveHandle: string, connected: 
 }
 
 function expandOrch(value: string): string {
-  if (value === '~') return homedir()
-  return value.startsWith('~/') ? join(homedir(), value.slice(2)) : value
+  if (value === "~") return homedir()
+  return value.startsWith("~/") ? join(homedir(), value.slice(2)) : value
 }
 
 // 주 checkout. git 을 띄우지 않는다. 거절을 복구하는 길이 테스트의 프로세스 금지를 깨지 않게 하려는 것이다.
@@ -130,13 +130,13 @@ function checkoutOf(start: string): string {
   let current = resolve(start)
   for (;;) {
     try {
-      const marker = join(current, '.git')
+      const marker = join(current, ".git")
       const info = statSync(marker)
       if (info.isDirectory()) return current
-      const line = readFileSync(marker, 'utf8').match(/^gitdir:\s*(.+)$/m)
+      const line = readFileSync(marker, "utf8").match(/^gitdir:\s*(.+)$/m)
       if (!line) return current
       const parts = resolve(current, line[1].trim()).split(sep)
-      const at = parts.lastIndexOf('.git')
+      const at = parts.lastIndexOf(".git")
       if (at > 0) return parts.slice(0, at).join(sep)
       return current
     } catch {
@@ -151,8 +151,8 @@ function checkoutOf(start: string): string {
 // loop-runs 자리. ORCH_DIR 이 있으면 paths.ts 의 orchDir 과 같이 그 폴더를 쓰고, 없으면 <주 checkout>/.orch 다.
 function loopRunsDir(cwd: string): string {
   const env = process.env.ORCH_DIR
-  const root = env ? expandOrch(env) : join(checkoutOf(cwd), '.orch')
-  return join(isAbsolute(root) ? root : join(checkoutOf(cwd), root), 'state', 'loop-runs')
+  const root = env ? expandOrch(env) : join(checkoutOf(cwd), ".orch")
+  return join(isAbsolute(root) ? root : join(checkoutOf(cwd), root), "state", "loop-runs")
 }
 
 // 이 저장소 루프에 등록된 Run. 폴더가 없거나 읽지 못하면 등록이 없다고 본다. 깨진 파일은 그 Run 만 빠진다.
@@ -161,10 +161,10 @@ function registeredHere(cwd: string): ReadonlySet<string> {
   try {
     const folder = loopRunsDir(cwd)
     for (const name of readdirSync(folder)) {
-      if (!name.endsWith('.json')) continue
+      if (!name.endsWith(".json")) continue
       try {
-        const parsed = JSON.parse(readFileSync(join(folder, name), 'utf8')) as { run?: unknown }
-        if (typeof parsed?.run === 'string' && parsed.run) ids.add(parsed.run)
+        const parsed = JSON.parse(readFileSync(join(folder, name), "utf8")) as { run?: unknown }
+        if (typeof parsed?.run === "string" && parsed.run) ids.add(parsed.run)
       } catch {
         // 깨진 등록은 이 저장소 Run 으로 세지 않는다
       }
@@ -188,9 +188,9 @@ export function runToRebind(runs: ListedRun[] | null, args: string[], liveHandle
     const row = runs.find((item) => item.id === named)
     return row && open(row) ? named : null
   }
-  const previous = scope.previous || ''
+  const previous = scope.previous || ""
   const registered = registeredHere(scope.cwd)
-  const ours = (row: ListedRun) => (previous !== '' && row.coordinator === previous) || registered.has(row.id)
+  const ours = (row: ListedRun) => (previous !== "" && row.coordinator === previous) || registered.has(row.id)
   const candidates = runs.filter(open).filter(ours)
   return candidates.length === 1 ? candidates[0].id : null
 }
@@ -210,8 +210,8 @@ export function rememberHandle(handle: string, target = process.env.CLAUDE_ENV_F
 // SessionStart 가 이후 Bash 에 남길 안내. 핸들을 바꿨을 때만 줄을 낸다.
 export function adoptSessionHandle(cwd: string, target = process.env.CLAUDE_ENV_FILE): string | null {
   const pick = pickLiveHandle(readConnected(), process.env, cwd)
-  if (pick.kind !== 'replace') return null
-  const previous = process.env.ORCA_TERMINAL_HANDLE || '-'
+  if (pick.kind !== "replace") return null
+  const previous = process.env.ORCA_TERMINAL_HANDLE || "-"
   rememberHandle(pick.handle, target)
   return `TERMINAL-REBOUND ${previous} ${pick.handle}`
 }

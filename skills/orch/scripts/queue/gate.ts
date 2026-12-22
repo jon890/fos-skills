@@ -85,38 +85,38 @@
 //
 // MERGE_QUEUE_GH_RETRIES, MERGE_QUEUE_GH_RETRY_SECONDS, MERGE_QUEUE_SLEEP_SCALE 는 머지 큐와 같다.
 
-import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { autoMergeConfig } from '../core/auto-merge.ts'
-import { allowNoChecksOf } from '../core/queue-settings.ts'
-import { ConfigError, loadConfig } from '../lib/config.ts'
-import { GhOffline, GhRateLimit, rateLimitReset, withGhRetryableErrors } from '../lib/github/gh.ts'
-import { repoArgProblem } from '../lib/git.ts'
-import { withOwnerLock } from '../lib/owner-lock.ts'
-import { makeParent, pathOf } from '../lib/paths.ts'
-import type { run } from '../lib/proc.ts'
-import { RunDeadline, withRun, withRunDeadline } from '../lib/proc.ts'
-import { queuePollSeconds } from '../lib/github/gh-budget.ts'
-import { queueDefaults } from '../lib/queue/queue-defaults.ts'
-import { QUEUE_VALUE_OPTIONS } from '../core/queue-options.ts'
-import { autoReviewHint } from '../lib/review/review-request.ts'
-import { activeReviewRuns } from '../lib/review/review-runs.ts'
-import { recordGateWait } from '../lib/queue/gate-activity.ts'
-import type { ReviewWaitResult } from './steps/review.ts'
-import { DEFAULT_MAX_WAIT, waitReview } from './steps/review.ts'
-import { WAIT_NOTE_SEC, waitChecks } from './steps/checks.ts'
-import { gateConflict, gateReasons, loadPr } from './steps/gate.ts'
-import type { GateReason, GateWait, StepContext } from './steps/model.ts'
-import { CheckPending, CheckStop, HeadChanged, Stop, StepState, Usage } from './steps/model.ts'
-import { DECLINED_BOT_OPTION, parseArgs, usageText } from './steps/options.ts'
-import { followedBaseMerge, gatePr } from './steps/pr.ts'
-import { log, nap, slowedPoll, stop } from './steps/runtime.ts'
-import { readQueueEnv } from './steps/setup.ts'
+import { createHash } from "node:crypto"
+import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { autoMergeConfig } from "../core/auto-merge.ts"
+import { allowNoChecksOf } from "../core/queue-settings.ts"
+import { ConfigError, loadConfig } from "../lib/config.ts"
+import { GhOffline, GhRateLimit, rateLimitReset, withGhRetryableErrors } from "../lib/github/gh.ts"
+import { repoArgProblem } from "../lib/git.ts"
+import { withOwnerLock } from "../lib/owner-lock.ts"
+import { makeParent, pathOf } from "../lib/paths.ts"
+import type { run } from "../lib/proc.ts"
+import { RunDeadline, withRun, withRunDeadline } from "../lib/proc.ts"
+import { queuePollSeconds } from "../lib/github/gh-budget.ts"
+import { queueDefaults } from "../lib/queue/queue-defaults.ts"
+import { QUEUE_VALUE_OPTIONS } from "../core/queue-options.ts"
+import { autoReviewHint } from "../lib/review/review-request.ts"
+import { activeReviewRuns } from "../lib/review/review-runs.ts"
+import { recordGateWait } from "../lib/queue/gate-activity.ts"
+import type { ReviewWaitResult } from "./steps/review.ts"
+import { DEFAULT_MAX_WAIT, waitReview } from "./steps/review.ts"
+import { WAIT_NOTE_SEC, waitChecks } from "./steps/checks.ts"
+import { gateConflict, gateReasons, loadPr } from "./steps/gate.ts"
+import type { GateReason, GateWait, StepContext } from "./steps/model.ts"
+import { CheckPending, CheckStop, HeadChanged, Stop, StepState, Usage } from "./steps/model.ts"
+import { DECLINED_BOT_OPTION, parseArgs, usageText } from "./steps/options.ts"
+import { followedBaseMerge, gatePr } from "./steps/pr.ts"
+import { log, nap, slowedPoll, stop } from "./steps/runtime.ts"
+import { readQueueEnv } from "./steps/setup.ts"
 
 const SCRIPT = fileURLToPath(import.meta.url)
-const NO_REVIEW_REQUEST = '--no-review-request'
+const NO_REVIEW_REQUEST = "--no-review-request"
 
 // gate 전용 플래그만 뺀다. --review-cap-ack 등 다른 옵션의 값은 그대로 공통 파서에 넘긴다.
 function gateArgs(argv: string[]): { args: string[]; requestReview: boolean } {
@@ -129,20 +129,20 @@ function gateArgs(argv: string[]): { args: string[]; requestReview: boolean } {
       continue
     }
     args.push(arg)
-    if (i + 1 < argv.length && (QUEUE_VALUE_OPTIONS.includes(arg) || arg === DECLINED_BOT_OPTION || arg === '--not-main' || arg === '--max-wait')) args.push(argv[++i])
+    if (i + 1 < argv.length && (QUEUE_VALUE_OPTIONS.includes(arg) || arg === DECLINED_BOT_OPTION || arg === "--not-main" || arg === "--max-wait")) args.push(argv[++i])
   }
   return { args, requestReview }
 }
 
 function print(lines: string[]): void {
-  process.stdout.write(`${lines.join('\n')}\n`)
+  process.stdout.write(`${lines.join("\n")}\n`)
 }
 
 // 판정 줄과 이유 줄. 이유가 없으면 통과다.
 // notes(통합 테스트 생략 줄)는 판정과 상관없이 그 뒤에 붙는다. pending 이 있으면 GATE-PENDING 이다
 export function gateLines(n: string, reasons: GateReason[], notes: string[] = [], pending?: string): string[] {
-  const ready = reasons.filter((r) => r.stage === 'ready')
-  const holds = reasons.filter((r) => r.stage === 'merge')
+  const ready = reasons.filter((r) => r.stage === "ready")
+  const holds = reasons.filter((r) => r.stage === "merge")
   const result = pending ? [`GATE-PENDING ${n}`, `  ${pending}`, ...ready.map((r) => `  ${r.text}`)] : ready.length === 0 ? [`GATE-OK ${n}`] : [`GATE-FAIL ${n}`, ...ready.map((r) => `  ${r.text}`)]
   return [...result, ...notes, ...holds.map((r) => `HOLD ${r.text}`)]
 }
@@ -160,11 +160,11 @@ type Checkpoint = { head: string; waited: GateWait }
 
 function readCheckpoint(file: string): Checkpoint | null {
   try {
-    const saved = JSON.parse(readFileSync(file, 'utf8')) as Checkpoint | null
-    if (saved && typeof saved.head === 'string' && saved.waited && [saved.waited.ci, saved.waited.idle, saved.waited.settle, saved.waited.review].every((n) => Number.isFinite(n) && n >= 0))
+    const saved = JSON.parse(readFileSync(file, "utf8")) as Checkpoint | null
+    if (saved && typeof saved.head === "string" && saved.waited && [saved.waited.ci, saved.waited.idle, saved.waited.settle, saved.waited.review].every((n) => Number.isFinite(n) && n >= 0))
       return saved
   } catch (error) {
-    if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error
   }
   return null
 }
@@ -172,10 +172,10 @@ function readCheckpoint(file: string): Checkpoint | null {
 function checkpointFile(state: StepState): string {
   const { apiHost, owner, repo, n } = state.p
   const decisions = state.o.declinedBot.filter((decision) => decision.pr === n)
-  const hash = createHash('sha256').update(`${apiHost}/${owner}/${repo}/${n}`)
+  const hash = createHash("sha256").update(`${apiHost}/${owner}/${repo}/${n}`)
   if (decisions.length > 0) hash.update(JSON.stringify(decisions))
-  const key = hash.digest('hex')
-  return join(pathOf('state', state.repoDir), 'gate-waits', `${key}.json`)
+  const key = hash.digest("hex")
+  return join(pathOf("state", state.repoDir), "gate-waits", `${key}.json`)
 }
 
 function saveCheckpoint(state: StepState, file: string, before: Checkpoint | null, resume: boolean): void {
@@ -210,8 +210,8 @@ async function waitReviewRuns(stepContext: StepContext, state: StepState, rememb
     const { runs, errors } = activeReviewRuns(state.repoDir, { host: p.apiHost, slug: `${p.owner}/${p.repo}` }, p.ph, p.title, workflows)
     for (const error of errors) process.stderr.write(`경고: #${p.n} 리뷰 워크플로 실행을 읽지 못해 기다리지 않는다: ${error}\n`)
     if (runs.length === 0) return null
-    const what = runs.map((run) => `${run.workflow} 실행 ${run.id ?? '?'} ${run.status}`).join(', ')
-    const reasons: GateReason[] = [{ kind: 'review', stage: 'ready', text: `리뷰 워크플로가 아직 돈다(${what})` }]
+    const what = runs.map((run) => `${run.workflow} 실행 ${run.id ?? "?"} ${run.status}`).join(", ")
+    const reasons: GateReason[] = [{ kind: "review", stage: "ready", text: `리뷰 워크플로가 아직 돈다(${what})` }]
     remember({ reasons, notes: [], pending: waitLimit(state), resume: true })
     if (waited >= limit) return { reasons, notes: [], pending: `리뷰 워크플로를 ${state.o.reviewTimeout}분 기다렸지만 끝나지 않았다` }
     const left = stepContext.waitLeft?.() ?? Infinity
@@ -238,20 +238,20 @@ async function gate(stepContext: StepContext, state: StepState, n: string, reque
   const inspect = async (): Promise<GateResult> => {
     if (!file) {
       const current = await gatePr(stepContext, state, n)
-      if (current.state === 'MERGED') merged(n, current.mergeCommit?.oid)
+      if (current.state === "MERGED") merged(n, current.mergeCommit?.oid)
       await loadPr(stepContext, state, n, current)
       if (autoMergeConfig(loadConfig(state.repoDir)).review === null) {
         const p = state.p
         for (const line of autoReviewHint(state.repoDir, { host: p.apiHost, slug: `${p.owner}/${p.repo}`, number: p.n }, p.ph)) process.stderr.write(`${line}\n`)
       }
-      if (!state.o.wait) return await gateReasons(stepContext, state, 'all')
+      if (!state.o.wait) return await gateReasons(stepContext, state, "all")
       file = checkpointFile(state)
       prior = readCheckpoint(file)
       if (prior?.head === state.p.ph) state.gateWait = { ...prior.waited }
     }
     for (;;) {
       try {
-        stepContext.recordWait = () => recordGateWait(state.repoDir, n, process.env.ORCA_TERMINAL_HANDLE || '')
+        stepContext.recordWait = () => recordGateWait(state.repoDir, n, process.env.ORCA_TERMINAL_HANDLE || "")
         try {
           return await waitGate(stepContext, state, remember, requestReview)
         } finally {
@@ -260,8 +260,8 @@ async function gate(stepContext: StepContext, state: StepState, n: string, reque
       } catch (error) {
         if (!(error instanceof HeadChanged)) throw error
         const current = await gatePr(stepContext, state, n)
-        if (current.state === 'MERGED') merged(n, current.mergeCommit?.oid)
-        if (current.state !== 'OPEN' || !followedBaseMerge(state, current)) throw error
+        if (current.state === "MERGED") merged(n, current.mergeCommit?.oid)
+        if (current.state !== "OPEN" || !followedBaseMerge(state, current)) throw error
         log(`${n} 기준 브랜치를 합친 HEAD ${current.headRefOid.slice(0, 8)} 에서 검사를 이어 간다`)
         state.p.ph = current.headRefOid
         state.gateWait = { ci: 0, idle: 0, settle: 0, review: 0 }
@@ -279,7 +279,7 @@ async function gate(stepContext: StepContext, state: StepState, n: string, reque
       } catch (error) {
         if (error instanceof GateMerged) return { reasons: [], notes: [], merged: error.message }
         if (error instanceof GhOffline) {
-          const pending = 'GitHub 에 연결하지 못했다. 같은 명령을 전경으로 다시 실행한다'
+          const pending = "GitHub 에 연결하지 못했다. 같은 명령을 전경으로 다시 실행한다"
           last = { reasons: [], notes: [], pending, resume: Boolean(file) }
           const seconds = queuePollSeconds(networkRetries++, Number(state.o.pollMinSec), Number(state.o.pollMaxSec))
           if (!state.o.wait || seconds >= (stepContext.waitLeft?.() ?? 0)) return last
@@ -314,7 +314,7 @@ async function gate(stepContext: StepContext, state: StepState, n: string, reque
     } catch (error) {
       if (!(error instanceof RunDeadline)) throw error
       result = last ?? {
-        reasons: [{ kind: 'ci', stage: 'ready', text: stepContext.checkProgress ?? 'PR 과 체크 상태를 읽는 중이다' }],
+        reasons: [{ kind: "ci", stage: "ready", text: stepContext.checkProgress ?? "PR 과 체크 상태를 읽는 중이다" }],
         notes: [],
         pending: waitLimit(state),
         resume: true,
@@ -325,22 +325,22 @@ async function gate(stepContext: StepContext, state: StepState, n: string, reque
   } catch (e) {
     if (!(e instanceof Stop)) throw e
     // 조회 실패와 HEAD 변경은 확인하지 못한 것이다. 통과로 보지 않고 이유로 낸다
-    return { reasons: [{ kind: 'lookup', stage: 'ready', text: e.message.startsWith(`${n} `) ? e.message.slice(n.length + 1) : e.message }], notes: [] }
+    return { reasons: [{ kind: "lookup", stage: "ready", text: e.message.startsWith(`${n} `) ? e.message.slice(n.length + 1) : e.message }], notes: [] }
   }
 }
 
 async function waitingPr(stepContext: StepContext, state: StepState) {
   const { n, ph } = state.p
   const pr = await gatePr(stepContext, state, n)
-  if (pr.state === 'MERGED') merged(n, pr.mergeCommit?.oid)
-  if (pr.state !== 'OPEN') stop(`${n} state=${pr.state}`)
+  if (pr.state === "MERGED") merged(n, pr.mergeCommit?.oid)
+  if (pr.state !== "OPEN") stop(`${n} state=${pr.state}`)
   if (!pr.headRefOid) stop(`${n} headRefOid 조회 실패`)
   if (pr.headRefOid !== ph) throw new HeadChanged(`${n} 검사 중 HEAD 가 바뀌었다 checked=${ph.slice(0, 8)} now=${pr.headRefOid.slice(0, 8)}`)
   return pr
 }
 
 async function waitGate(stepContext: StepContext, state: StepState, remember: (progress: GateResult) => void, requestReview: boolean): Promise<GateResult> {
-  if ((await waitingPr(stepContext, state)).mergeable === 'CONFLICTING') return { reasons: [gateConflict(state)], notes: [] }
+  if ((await waitingPr(stepContext, state)).mergeable === "CONFLICTING") return { reasons: [gateConflict(state)], notes: [] }
   const running = state.p.draft ? null : await waitReviewRuns(stepContext, state, remember)
   if (running) return running
   let ci: GateReason | null = null
@@ -354,12 +354,12 @@ async function waitGate(stepContext: StepContext, state: StepState, remember: (p
       throw e
     }
     ciPending = e instanceof CheckPending
-    ci = { kind: 'ci', stage: 'ready', text: e instanceof CheckStop ? e.reason : e.message }
+    ci = { kind: "ci", stage: "ready", text: e instanceof CheckStop ? e.reason : e.message }
     if (!ciPending) remember({ reasons: [ci], notes: [] })
   }
   const read = async () => {
     await waitingPr(stepContext, state)
-    return await gateReasons(stepContext, state, ci ? 'none' : 'all')
+    return await gateReasons(stepContext, state, ci ? "none" : "all")
   }
   const readiness = await read()
   if (!ci) {
@@ -368,7 +368,7 @@ async function waitGate(stepContext: StepContext, state: StepState, remember: (p
     return result
   }
   await waitingPr(stepContext, state)
-  const blocked = readiness.reasons.some((r) => r.stage === 'ready' && r.kind !== 'review')
+  const blocked = readiness.reasons.some((r) => r.stage === "ready" && r.kind !== "review")
   return { ...readiness, reasons: [ci, ...readiness.reasons], ...(ciPending && !blocked ? { pending: waitLimit(state), resume: true } : {}) }
 }
 
@@ -378,7 +378,7 @@ export function main(argv: string[], runner?: typeof run): Promise<number> {
 
 async function mainImpl(argv: string[]): Promise<number> {
   const stepContext: StepContext = { script: SCRIPT, here: dirname(SCRIPT), sleepScale: 1 }
-  if (argv[0] === '--help' || argv[0] === '-h') {
+  if (argv[0] === "--help" || argv[0] === "-h") {
     print([usageText(stepContext)])
     return 0
   }
@@ -386,17 +386,17 @@ async function mainImpl(argv: string[]): Promise<number> {
   let state: StepState
   let n: string
   try {
-    const scale = process.env.MERGE_QUEUE_SLEEP_SCALE ?? '1'
+    const scale = process.env.MERGE_QUEUE_SLEEP_SCALE ?? "1"
     stepContext.sleepScale = Number(scale)
     if (!scale.trim() || !Number.isFinite(stepContext.sleepScale) || stepContext.sleepScale < 0) throw new Usage(`MERGE_QUEUE_SLEEP_SCALE 는 0 이상의 수다: ${scale}`)
     // 명령줄에 없는 옵션은 머지 큐와 같은 길로 설정 파일의 queue 절에서 채운다(lib/queue/queue-defaults.ts). 명령줄이 우선한다
-    const repoAt = args.indexOf('--repo')
-    const repoArg = repoAt >= 0 && repoAt + 1 < args.length ? args[repoAt + 1] : '.'
+    const repoAt = args.indexOf("--repo")
+    const repoArg = repoAt >= 0 && repoAt + 1 < args.length ? args[repoAt + 1] : "."
     const repoPre = repoArgProblem(repoArg)
     if (repoPre) throw new Usage(repoPre)
     const config = loadConfig(repoArg)
-    const opts = parseArgs([...queueDefaults(args, config), ...args], 'gate')
-    if (opts.items.length !== 1 || opts.items[0].includes(':')) throw new Usage('PR 번호를 하나만 준다(PR:명령 꼴은 받지 않는다)')
+    const opts = parseArgs([...queueDefaults(args, config), ...args], "gate")
+    if (opts.items.length !== 1 || opts.items[0].includes(":")) throw new Usage("PR 번호를 하나만 준다(PR:명령 꼴은 받지 않는다)")
     n = opts.items[0]
     const repoProblem = repoArgProblem(opts.repo)
     if (repoProblem) throw new Usage(repoProblem)
@@ -410,7 +410,7 @@ async function mainImpl(argv: string[]): Promise<number> {
     state.repoDir = process.cwd()
     readQueueEnv(stepContext, state)
     if (autoMergeConfig(config).review === null) {
-      process.stderr.write('경고: 리뷰 영수증 검사가 꺼져 있다. 검사하려면 queue.auto_review 에 trusted_bots 또는 review_checks 를 설정한다.\n')
+      process.stderr.write("경고: 리뷰 영수증 검사가 꺼져 있다. 검사하려면 queue.auto_review 에 trusted_bots 또는 review_checks 를 설정한다.\n")
     }
   } catch (e) {
     if (e instanceof ConfigError) {
@@ -438,7 +438,7 @@ async function mainImpl(argv: string[]): Promise<number> {
     }
     print(gateLines(n, reasons, notes, pending))
     if (pending) return 3
-    return reasons.some((r) => r.stage === 'ready') ? 1 : 0
+    return reasons.some((r) => r.stage === "ready") ? 1 : 0
   } catch (e) {
     if (!(e instanceof ConfigError)) throw e
     process.stderr.write(`${e.message}\n`)

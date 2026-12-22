@@ -12,13 +12,13 @@
 //
 // 종료 코드: 0 조사 완료, 1 설치 기록이나 프로세스 목록을 읽지 못함(후보를 만들지 않는다), 2 인자 오류.
 
-import { readFileSync, writeFileSync } from 'node:fs'
-import { readArgs, type Entry } from './cli.ts'
-import { isMain, ljust, rjust, write } from './io.ts'
-import { pyStrCompare } from './kit/py.ts'
-import { dumpJson, osErrorMessage, PyFloat, pyTime } from './pylike.ts'
-import { installedKeys, isCandidate, pluginCaches, pluginRoots, protectedPaths, readPs, recordFiles, runningKeys, scanCache, toItem, type CacheEntry } from './lib/plugin_cache.ts'
-import { human } from './lib/session_survey.ts'
+import { readFileSync, writeFileSync } from "node:fs"
+import { readArgs, type Entry } from "./cli.ts"
+import { isMain, ljust, rjust, write } from "./io.ts"
+import { pyStrCompare } from "./kit/py.ts"
+import { dumpJson, osErrorMessage, PyFloat, pyTime } from "./pylike.ts"
+import { installedKeys, isCandidate, pluginCaches, pluginRoots, protectedPaths, readPs, recordFiles, runningKeys, scanCache, toItem, type CacheEntry } from "./lib/plugin_cache.ts"
+import { human } from "./lib/session_survey.ts"
 
 const USAGE = `usage: survey_plugin_cache.ts [-h] [--json] [--json-out FILE]
 `
@@ -33,13 +33,13 @@ options:
 `
 
 const ENTRY: Entry = {
-  prog: 'survey_plugin_cache.ts',
+  prog: "survey_plugin_cache.ts",
   usage: USAGE,
   help: HELP,
   spec: {
     options: [
-      { name: 'json', value: false },
-      { name: 'json-out', value: true },
+      { name: "json", value: false },
+      { name: "json-out", value: true },
     ],
     positionals: [],
   },
@@ -50,8 +50,8 @@ const versionsOf = (keys: Iterable<string>, plugin: string) => [...keys].filter(
 
 export function main(argv: string[]): number {
   const args = readArgs(argv, ENTRY)
-  if (typeof args === 'number') return args
-  const jsonOut = args.options['json-out'] as string | undefined
+  if (typeof args === "number") return args
+  const jsonOut = args.options["json-out"] as string | undefined
 
   const roots = pluginRoots()
   const caches = pluginCaches(roots)
@@ -60,7 +60,7 @@ export function main(argv: string[]): number {
   let running: Map<string, number[]>
   try {
     const prefixes = caches.flatMap((c) => [c.dir, ...c.links])
-    installed = installedKeys(files, (p) => readFileSync(p, 'utf8'), prefixes)
+    installed = installedKeys(files, (p) => readFileSync(p, "utf8"), prefixes)
     running = runningKeys(readPs(), prefixes)
   } catch (error) {
     write(2, `${(error as Error).message}\n쓰는 버전을 확인하지 못해 정리 후보를 만들지 않았다\n`)
@@ -85,7 +85,7 @@ export function main(argv: string[]): number {
   const plugins = [...new Set(entries.map(keyOf))].sort(pyStrCompare)
   const rows = plugins.map((plugin) => {
     const mine = entries.filter((e) => keyOf(e) === plugin)
-    const dirs = mine.filter((e) => e.kind !== 'link')
+    const dirs = mine.filter((e) => e.kind !== "link")
     const picked = candidates.filter((e) => keyOf(e) === plugin)
     const runningHere = versionsOf(running.keys(), plugin)
       .sort(pyStrCompare)
@@ -108,27 +108,27 @@ export function main(argv: string[]): number {
   }
 
   const width = Math.max(0, ...rows.map((r) => r.plugin.length))
-  write(1, '## 플러그인 캐시\n')
-  if (caches.length === 0) write(1, '없음\n')
-  for (const c of caches) write(1, `${c.dir}${c.links.length ? `  (링크 ${c.links.length}개가 같은 곳을 가리킴, 크기는 한 번만 셌다)` : ''}\n`)
-  write(1, `설치 기록 ${files.length}개: ${files.join(', ') || '없음'}\n`)
-  write(1, '\n## 플러그인별 버전 폴더\n')
+  write(1, "## 플러그인 캐시\n")
+  if (caches.length === 0) write(1, "없음\n")
+  for (const c of caches) write(1, `${c.dir}${c.links.length ? `  (링크 ${c.links.length}개가 같은 곳을 가리킴, 크기는 한 번만 셌다)` : ""}\n`)
+  write(1, `설치 기록 ${files.length}개: ${files.join(", ") || "없음"}\n`)
+  write(1, "\n## 플러그인별 버전 폴더\n")
   for (const r of rows) {
-    const runs = r.running.map((x) => `${x.version}(${x.pids})`).join(', ') || '없음'
-    const links = r.links ? `, 링크 ${r.links}개` : ''
-    write(1, `${ljust(r.plugin, width)} ${rjust(String(r.folders), 4)}개${links} ${rjust(human(r.size_bytes), 9)}  설치 기록: ${r.installed.join(', ') || '없음'}  실행 중(PID 수): ${runs}\n`)
+    const runs = r.running.map((x) => `${x.version}(${x.pids})`).join(", ") || "없음"
+    const links = r.links ? `, 링크 ${r.links}개` : ""
+    write(1, `${ljust(r.plugin, width)} ${rjust(String(r.folders), 4)}개${links} ${rjust(human(r.size_bytes), 9)}  설치 기록: ${r.installed.join(", ") || "없음"}  실행 중(PID 수): ${runs}\n`)
   }
-  if (rows.length === 0) write(1, '없음\n')
+  if (rows.length === 0) write(1, "없음\n")
 
-  write(1, '\n## 정리 후보 (설치 기록에도 없고 실행 중 프로세스도 쓰지 않는 버전 폴더, 실패한 설치의 임시 폴더)\n')
+  write(1, "\n## 정리 후보 (설치 기록에도 없고 실행 중 프로세스도 쓰지 않는 버전 폴더, 실패한 설치의 임시 폴더)\n")
   for (const r of rows.filter((x) => x.candidates)) {
-    const whole = r.installed.length === 0 && r.running.length === 0 && r.candidates === r.folders ? '  (설치 기록이 없어 플러그인의 버전 폴더가 모두 후보다)' : ''
+    const whole = r.installed.length === 0 && r.running.length === 0 && r.candidates === r.folders ? "  (설치 기록이 없어 플러그인의 버전 폴더가 모두 후보다)" : ""
     write(1, `${ljust(r.plugin, width)} ${rjust(String(r.candidates), 4)}개 ${rjust(human(r.candidate_bytes), 9)}${whole}\n`)
   }
-  const tmps = candidates.filter((e) => e.kind === 'tmp')
+  const tmps = candidates.filter((e) => e.kind === "tmp")
   for (const t of tmps) write(1, `  임시 폴더 ${rjust(human(t.size_bytes), 9)}  ${t.path}\n`)
   const total = candidates.reduce((s, e) => s + e.size_bytes, 0)
-  write(1, candidates.length ? `전체 ${candidates.length}개 ${human(total)} (임시 폴더 ${tmps.length}개 포함)\n` : '없음\n')
+  write(1, candidates.length ? `전체 ${candidates.length}개 ${human(total)} (임시 폴더 ${tmps.length}개 포함)\n` : "없음\n")
   return 0
 }
 

@@ -21,26 +21,26 @@
 //     1  발견이 있다
 //     2  실행 실패
 
-import { join } from 'node:path'
-import { isMain, rstrip, spawnSync, splitLines, strip, write } from './text.ts'
+import { join } from "node:path"
+import { isMain, rstrip, spawnSync, splitLines, strip, write } from "./text.ts"
 
-const STATIC_CHECK = join(import.meta.dirname, 'static_check.ts')
+const STATIC_CHECK = join(import.meta.dirname, "static_check.ts")
 
 export function verdict(code: number, out: string): string {
-  if (code === 1) return '발견'
-  if (code !== 0) return '실행 실패'
-  const warns = splitLines(out).filter((line) => line.includes(': WARN ')).length
-  return warns ? `통과 (경고 ${warns}줄)` : '통과'
+  if (code === 1) return "발견"
+  if (code !== 0) return "실행 실패"
+  const warns = splitLines(out).filter((line) => line.includes(": WARN ")).length
+  return warns ? `통과 (경고 ${warns}줄)` : "통과"
 }
 
 export function main(argv: string[]): number {
-  const done = spawnSync(process.execPath, [STATIC_CHECK, ...argv], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['inherit', 'pipe', 'pipe'] })
+  const done = spawnSync(process.execPath, [STATIC_CHECK, ...argv], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: ["inherit", "pipe", "pipe"] })
   const code = done.status ?? -1
-  const stdout = done.stdout ?? ''
-  const stderr = done.stderr ?? ''
-  let out = '| 검사 | 종료 코드 | 판정 | 출력 줄 수 |\n| --- | --- | --- | --- |\n'
+  const stdout = done.stdout ?? ""
+  const stderr = done.stderr ?? ""
+  let out = "| 검사 | 종료 코드 | 판정 | 출력 줄 수 |\n| --- | --- | --- | --- |\n"
   out += `| static_check | ${code} | ${verdict(code, stdout)} | ${splitLines(stdout).length} |\n\n`
-  out += `${rstrip(stdout) || '(표준 출력 없음)'}\n`
+  out += `${rstrip(stdout) || "(표준 출력 없음)"}\n`
   if (strip(stderr)) out += `\n표준 오류:\n${rstrip(stderr)}\n`
   write(1, out)
   return code === 0 || code === 1 ? code : 2

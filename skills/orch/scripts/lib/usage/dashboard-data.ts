@@ -13,26 +13,26 @@
 // 한도 멈춤 뒤 이어 받음: limit-stops 의 dispatch 가 작업에 있고 그 뒤 다른 후보 dispatch 가 있으면, 그 앞 dispatch 들의 비용이 더 든 비용이다.
 // 추천은 등록 저장소의 최초 배정과 종료 기록을 같은 시각으로 묶어 읽는다.
 // 작업 줄의 reason: dispatch 가 띄울 때의 1등(recommended)과 다른 후보로 떴으면 그 dispatch 의 이유(지시서 worker.reason)를 보인다(REQ20).
-import { existsSync, readFileSync, statSync } from 'node:fs'
-import { basename, join, resolve } from 'node:path'
-import { mainCheckout } from '../git.ts'
-import { orcaJson } from '../orca.ts'
-import { pathOf } from '../paths.ts'
-import { real } from '../fs.ts'
-import { launchNote, liveEvents, routingRecords, routingSettings, type RoutingRecord } from './routing-log.ts'
-import { launchHistory, type LaunchHistory } from '../launch/launch-history.ts'
-import { allLaunches, type Launch } from '../launch/launched.ts'
-import { combineCycles, isAccountCycle, readLimitCycles, type LimitCycle } from './limit-cycles.ts'
-import { readCodexFactor } from './codex-token-factor.ts'
-import { readModelPrices } from './model-prices.ts'
-import { workAssignments, type WorkAssignment } from '../launch/work-assignment.ts'
-import { readSelectionTable } from '../accounts/limit-table.ts'
-import { modelPolicies } from '../spec/selection.ts'
-import { SLACK_MS, sessionTokens } from './session-tokens.ts'
-import { createCoordinatorReader, type CoordinatorTurns, type Turn } from './coordinator-tokens.ts'
-import type { SessionFileReader } from './session-files.ts'
-import { canonicalModel, parseModel, sameCandidate, sameWorker } from '../../core/model-names.ts'
-import { NO_PRICE, NO_TOKENS, recordCost, recordTokens, tokenCost, type Prices, type Tokens } from '../../core/task-cost.ts'
+import { existsSync, readFileSync, statSync } from "node:fs"
+import { basename, join, resolve } from "node:path"
+import { mainCheckout } from "../git.ts"
+import { orcaJson } from "../orca.ts"
+import { pathOf } from "../paths.ts"
+import { real } from "../fs.ts"
+import { launchNote, liveEvents, routingRecords, routingSettings, type RoutingRecord } from "./routing-log.ts"
+import { launchHistory, type LaunchHistory } from "../launch/launch-history.ts"
+import { allLaunches, type Launch } from "../launch/launched.ts"
+import { combineCycles, isAccountCycle, readLimitCycles, type LimitCycle } from "./limit-cycles.ts"
+import { readCodexFactor } from "./codex-token-factor.ts"
+import { readModelPrices } from "./model-prices.ts"
+import { workAssignments, type WorkAssignment } from "../launch/work-assignment.ts"
+import { readSelectionTable } from "../accounts/limit-table.ts"
+import { modelPolicies } from "../spec/selection.ts"
+import { SLACK_MS, sessionTokens } from "./session-tokens.ts"
+import { createCoordinatorReader, type CoordinatorTurns, type Turn } from "./coordinator-tokens.ts"
+import type { SessionFileReader } from "./session-files.ts"
+import { canonicalModel, parseModel, sameCandidate, sameWorker } from "../../core/model-names.ts"
+import { NO_PRICE, NO_TOKENS, recordCost, recordTokens, tokenCost, type Prices, type Tokens } from "../../core/task-cost.ts"
 import {
   collectCandidateObservations,
   collectRoutingCohorts,
@@ -47,19 +47,19 @@ import {
   type CohortCandidate,
   type Value,
   type Worker,
-} from '../../core/routing-candidates.ts'
-import { timeline } from '../../core/task-timeline.ts'
-import { MIN_PRS, rankRoutingCohorts, workerName } from '../../core/routing-score.ts'
-import { diagnose, type DiagTask } from '../../core/token-diagnosis.ts'
+} from "../../core/routing-candidates.ts"
+import { timeline } from "../../core/task-timeline.ts"
+import { MIN_PRS, rankRoutingCohorts, workerName } from "../../core/routing-score.ts"
+import { diagnose, type DiagTask } from "../../core/token-diagnosis.ts"
 
-export const NO_RECORD = '기록 없음'
-export const PERIODS = ['this-week', 'last-week', '4-weeks', 'all'] as const
+export const NO_RECORD = "기록 없음"
+export const PERIODS = ["this-week", "last-week", "4-weeks", "all"] as const
 export type Period = (typeof PERIODS)[number]
 type Range = { from: number; until: number }
 type Repo = { path: string; name: string; home: boolean; exists: boolean }
 type Missing = { value: null; reason: string }
 const DAY = 86400_000
-const KEYS = ['input', 'output', 'cache_read', 'cache_write'] as const
+const KEYS = ["input", "output", "cache_read", "cache_write"] as const
 
 // 로컬 시간 월요일 0시
 export function weekStart(now: number): number {
@@ -75,9 +75,9 @@ export function periodRange(period: Period, now: number): { current: Range; prev
     d.setDate(d.getDate() - days)
     return d.getTime()
   }
-  if (period === 'this-week') return { current: { from: week, until: now }, previous: { from: back(week, 7), until: back(now, 7) } }
-  if (period === 'last-week') return { current: { from: back(week, 7), until: week }, previous: { from: back(week, 14), until: back(week, 7) } }
-  if (period === '4-weeks') return { current: { from: now - 28 * DAY, until: now }, previous: { from: now - 56 * DAY, until: now - 28 * DAY } }
+  if (period === "this-week") return { current: { from: week, until: now }, previous: { from: back(week, 7), until: back(now, 7) } }
+  if (period === "last-week") return { current: { from: back(week, 7), until: week }, previous: { from: back(week, 14), until: back(week, 7) } }
+  if (period === "4-weeks") return { current: { from: now - 28 * DAY, until: now }, previous: { from: now - 56 * DAY, until: now - 28 * DAY } }
   return { current: { from: -Infinity, until: now }, previous: null }
 }
 
@@ -97,9 +97,9 @@ function inRepo<T>(repo: Repo, fn: () => T): T {
   return withRepoEnv(repo.home, fn)
 }
 
-type RepoLookup = Pick<Context, 'memo'> & { deadline?: number }
+type RepoLookup = Pick<Context, "memo"> & { deadline?: number }
 function checkReadBudget(ctx?: RepoLookup) {
-  if (ctx?.deadline !== undefined && Date.now() >= ctx.deadline) throw new Error('추천 자료를 읽을 시간이 남지 않았다')
+  if (ctx?.deadline !== undefined && Date.now() >= ctx.deadline) throw new Error("추천 자료를 읽을 시간이 남지 않았다")
 }
 
 export function listRepos(home: string | null, ctx?: RepoLookup, strict = false): Repo[] {
@@ -107,20 +107,20 @@ export function listRepos(home: string | null, ctx?: RepoLookup, strict = false)
   let rows: Array<{ path: string; name: string }>
   if (fixed !== undefined)
     rows = fixed
-      .split('\n')
+      .split("\n")
       .map((s) => s.trim())
       .filter(Boolean)
       .map((p) => ({ path: p, name: basename(p) }))
   else {
     const left = ctx?.deadline === undefined ? 5_000 : Math.min(5_000, ctx.deadline - Date.now())
-    if (left <= 0) throw new Error('저장소 목록을 읽을 시간이 남지 않았다')
-    const got = orcaJson<{ repos?: Array<{ path?: unknown; displayName?: unknown }> }>(['repo', 'list'], { timeoutMs: left })
-    if (strict && (!got.ok || !Array.isArray(got.data.repos) || got.data.repos.some((repo) => typeof repo?.path !== 'string' || !repo.path.trim()))) {
-      throw new Error('등록 저장소 목록을 읽지 못했다')
+    if (left <= 0) throw new Error("저장소 목록을 읽을 시간이 남지 않았다")
+    const got = orcaJson<{ repos?: Array<{ path?: unknown; displayName?: unknown }> }>(["repo", "list"], { timeoutMs: left })
+    if (strict && (!got.ok || !Array.isArray(got.data.repos) || got.data.repos.some((repo) => typeof repo?.path !== "string" || !repo.path.trim()))) {
+      throw new Error("등록 저장소 목록을 읽지 못했다")
     }
     rows =
       got.ok && Array.isArray(got.data.repos)
-        ? got.data.repos.filter((r) => typeof r.path === 'string').map((r) => ({ path: r.path as string, name: typeof r.displayName === 'string' ? r.displayName : basename(r.path as string) }))
+        ? got.data.repos.filter((r) => typeof r.path === "string").map((r) => ({ path: r.path as string, name: typeof r.displayName === "string" ? r.displayName : basename(r.path as string) }))
         : []
   }
   const homeReal = home ? real(home) : null
@@ -140,11 +140,11 @@ export function listRepos(home: string | null, ctx?: RepoLookup, strict = false)
 function jsonLines<T>(file: string): T[] {
   let text: string
   try {
-    text = readFileSync(file, 'utf8')
+    text = readFileSync(file, "utf8")
   } catch {
     return []
   }
-  return text.split('\n').flatMap((line) => {
+  return text.split("\n").flatMap((line) => {
     try {
       return line.trim() ? [JSON.parse(line) as T] : []
     } catch {
@@ -189,7 +189,7 @@ function loadRepo(repo: Repo): RepoData {
       }
       const key = `${r.repo}#${r.pr}`
       const prev = byPr.get(key)
-      if (!prev || (prev.outcome !== 'merged' && r.outcome === 'merged')) byPr.set(key, r)
+      if (!prev || (prev.outcome !== "merged" && r.outcome === "merged")) byPr.set(key, r)
     }
     const records = [...byPr.values()]
     const recorded = new Set(records.flatMap((r) => r.dispatches.map((d) => d.dispatch)))
@@ -206,7 +206,7 @@ function loadRepo(repo: Repo): RepoData {
       /* 폴더를 못 읽으면 진행 중 작업이 없다 */
     }
     const active = launches
-      .filter((l) => l.completion !== 'none' && !recorded.has(l.dispatch))
+      .filter((l) => l.completion !== "none" && !recorded.has(l.dispatch))
       .flatMap((l) => {
         const row = history.find((h) => h.dispatch === l.dispatch)
         if (!row) return []
@@ -219,9 +219,9 @@ function loadRepo(repo: Repo): RepoData {
       const prev = latest.get(a.launch.worktree)
       if (!prev || Date.parse(prev.at) < Date.parse(a.at)) latest.set(a.launch.worktree, a)
     }
-    const state = pathOf('state', repo.path)
+    const state = pathOf("state", repo.path)
     const factor = readCodexFactor(repo.path)?.factor ?? null
-    let assignments: RepoData['assignments']
+    let assignments: RepoData["assignments"]
     if (latest.size) {
       try {
         assignments = new Map(workAssignments(repo.path).map((assignment) => [assignment.work_id, assignment]))
@@ -234,8 +234,8 @@ function loadRepo(repo: Repo): RepoData {
       records,
       corrupt,
       active: [...latest.values()],
-      checks: jsonLines<LocalCheck>(join(state, 'local-checks.jsonl')),
-      stops: new Set(jsonLines<{ dispatch: string }>(join(state, 'limit-stops.jsonl')).map((s) => s.dispatch)),
+      checks: jsonLines<LocalCheck>(join(state, "local-checks.jsonl")),
+      stops: new Set(jsonLines<{ dispatch: string }>(join(state, "limit-stops.jsonl")).map((s) => s.dispatch)),
       cycles: readLimitCycles(repo.path),
       factor,
       hasRecords: records.length > 0 || active.length > 0,
@@ -244,7 +244,7 @@ function loadRepo(repo: Repo): RepoData {
   })
 }
 
-const endOf = (r: RoutingRecord) => Date.parse(r.merged_at ?? r.closed_at ?? '')
+const endOf = (r: RoutingRecord) => Date.parse(r.merged_at ?? r.closed_at ?? "")
 const within = (t: number, range: Range) => t >= range.from && t < range.until
 const missing = (reason: string): Missing => ({ value: null, reason })
 
@@ -280,8 +280,8 @@ export type Context = {
   coordinatorTurns?: Map<string, CoordinatorTurns>
 }
 const LIVE_TOKEN_BUDGET_MS = 5_000
-export const READING = '읽는 중'
-function remember<T>(memo: Context['memo'], key: string, ttl: number, fn: () => T): T {
+export const READING = "읽는 중"
+function remember<T>(memo: Context["memo"], key: string, ttl: number, fn: () => T): T {
   const got = memo?.get(key)
   if (got && Date.now() - got.at < ttl) return got.value as T
   const value = fn()
@@ -294,7 +294,7 @@ export function snapshot(ctx: Context, data = listRepos(ctx.home, ctx).map(loadR
   const repos = data.map((d) => d.repo)
   const cycles = Object.values(combineCycles(data.map((d) => d.cycles)))
   const factor = data.find((d) => d.factor !== null)?.factor ?? null
-  const readDispatches = new Map<LaunchHistory, RoutingRecord['dispatches'][number]>()
+  const readDispatches = new Map<LaunchHistory, RoutingRecord["dispatches"][number]>()
   const readActive = (deadline: number) => data.flatMap((d) => d.active.map((a) => activeRecord(d, a, ctx, deadline, readDispatches)))
   let activeRecords: ReturnType<typeof readActive> | undefined
   return {
@@ -317,7 +317,7 @@ export function snapshot(ctx: Context, data = listRepos(ctx.home, ctx).map(loadR
 type Snapshot = ReturnType<typeof snapshot>
 
 // 진행 중인 작업을 기록 꼴로 만든다. 지금 닫혔다고 보고 지금까지 토큰을 dispatch 마다 읽는다.
-function activeRecord(d: RepoData, a: Active, ctx: Context, deadline: number, readDispatches: Map<LaunchHistory, RoutingRecord['dispatches'][number]>) {
+function activeRecord(d: RepoData, a: Active, ctx: Context, deadline: number, readDispatches: Map<LaunchHistory, RoutingRecord["dispatches"][number]>) {
   const now = ctx.now
   const workId = a.launch.work_id ?? a.rows.find((row) => row.dispatch === a.launch.dispatch)?.work_id
   const assignment = workId ? d.assignments?.get(workId) : undefined
@@ -361,10 +361,10 @@ function activeRecord(d: RepoData, a: Active, ctx: Context, deadline: number, re
     recorded_at: new Date(now).toISOString(),
     pr: 0,
     repo: d.repo.name,
-    branch: a.launch.branch ?? '',
+    branch: a.launch.branch ?? "",
     merged_at: null,
     closed_at: new Date(now).toISOString(),
-    outcome: 'closed',
+    outcome: "closed",
     dispatches,
     ...(workId ? { work_id: workId } : {}),
     ...(assignment?.allocation ? { allocation: assignment.allocation } : {}),
@@ -380,13 +380,13 @@ function activeRecord(d: RepoData, a: Active, ctx: Context, deadline: number, re
     minutes_waiting_user: null,
     tokens: all,
     tokens_reader: 2,
-    tokens_source: all ? 'session' : 'unavailable',
+    tokens_source: all ? "session" : "unavailable",
   } as unknown as RoutingRecord & { closed_at: string }
   return { repo: d.repo.path, active: a, pending, record }
 }
 
 function pick(s: Snapshot, repo: string): RepoData[] {
-  return repo === 'all' ? s.data : s.data.filter((d) => d.repo.path === repo)
+  return repo === "all" ? s.data : s.data.filter((d) => d.repo.path === repo)
 }
 
 export function reposJson(s: Snapshot) {
@@ -401,14 +401,14 @@ export function overviewJson(s: Snapshot, ctx: Context, repo: string, period: Pe
   const { current, previous } = periodRange(period, ctx.now)
   const pickRecords = (range: Range) => pick(s, repo).flatMap((d) => d.records.filter((r) => within(endOf(r), range)))
   const records = pickRecords(current)
-  const merged = records.filter((r) => r.outcome === 'merged')
+  const merged = records.filter((r) => r.outcome === "merged")
   const costs = records.map((r) => recordCost(r, s.factor, ctx.prices))
   const cost = sumValues(costs)
   const mergedCosts = sumValues(merged.map((r) => recordCost(r, s.factor, ctx.prices)))
   const med = (list: RoutingRecord[]) =>
     median(
       list
-        .filter((r) => r.outcome === 'merged')
+        .filter((r) => r.outcome === "merged")
         .map(minutesOf)
         .flatMap((v) => (v.value === null ? [] : [v.value])),
     )
@@ -425,17 +425,17 @@ export function overviewJson(s: Snapshot, ctx: Context, repo: string, period: Pe
     cost_total: cost.value === null ? { ...missing(cost.reason!), missing: cost.missing } : { value: cost.value, missing: cost.missing },
     cost_per_pr:
       mergedCosts.value === null
-        ? { ...missing(merged.length ? mergedCosts.reason! : '머지 없음'), missing: mergedCosts.missing }
+        ? { ...missing(merged.length ? mergedCosts.reason! : "머지 없음"), missing: mergedCosts.missing }
         : { value: mergedCosts.value / (merged.length - mergedCosts.missing), missing: mergedCosts.missing },
     merge_minutes_median: now === null ? missing(NO_RECORD) : { value: now },
-    merge_minutes_previous: previous === null ? missing('앞 기간 없음') : before === null ? missing(NO_RECORD) : { value: before },
-    limits: limits.length ? limits : missing('한도 모름'),
-    limits_note: '사용 한도는 계정 전체 값이라 저장소 고르기와 상관없이 같다.',
+    merge_minutes_previous: previous === null ? missing("앞 기간 없음") : before === null ? missing(NO_RECORD) : { value: before },
+    limits: limits.length ? limits : missing("한도 모름"),
+    limits_note: "사용 한도는 계정 전체 값이라 저장소 고르기와 상관없이 같다.",
     cache_read_ratio: totalTokens ? { value: (tokens.tokens.cache_read ?? 0) / totalTokens, missing: tokens.missing } : { ...missing(NO_TOKENS), missing: tokens.missing },
   }
 }
 
-type RecommendationContext = Pick<Context, 'now' | 'home' | 'prices' | 'table' | 'memo'> & RepoLookup
+type RecommendationContext = Pick<Context, "now" | "home" | "prices" | "table" | "memo"> & RepoLookup
 
 export function recommendationRows(table: string) {
   return [...modelPolicies(table).keys()]
@@ -446,7 +446,7 @@ export function recommendationSnapshot(ctx: RecommendationContext) {
     inRepo(repo, () => {
       checkReadBudget(ctx)
       const records = routingRecords(repo.path)
-      if (records.some((r) => typeof r.repo !== 'string' || !Array.isArray(r.dispatches) || !r.dispatches.length)) {
+      if (records.some((r) => typeof r.repo !== "string" || !Array.isArray(r.dispatches) || !r.dispatches.length)) {
         throw new Error(`종료 PR 기록 형식 오류: ${repo.name}`)
       }
       checkReadBudget(ctx)
@@ -482,7 +482,7 @@ export function candidatesJson(s: ReturnType<typeof recommendationSnapshot>, ctx
   const fallback = got.row === null && got.rows.length ? recommendation(s, ctx, null) : got
   return {
     ...fallback,
-    note: '등록 저장소의 최근 4주 기록으로 비교해요. 모든 후보에 같은 입력 크기 비중을 적용해요.',
+    note: "등록 저장소의 최근 4주 기록으로 비교해요. 모든 후보에 같은 입력 크기 비중을 적용해요.",
   }
 }
 
@@ -502,27 +502,27 @@ export function topFor(home: string, row: string, opts: { budgetMs?: number; tab
 }
 
 // 띄울 때의 1등과 다른 후보로 뜬 dispatch 의 이유. 머리 주석의 「작업 줄의 reason」
-export function reasonOf(dispatches: RoutingRecord['dispatches']): string | null {
+export function reasonOf(dispatches: RoutingRecord["dispatches"]): string | null {
   const notes = dispatches.flatMap((d) => {
     const rec = (d as { recommended?: Worker | null }).recommended
     const why = (d as { reason?: string | null }).reason
     if (!rec || sameCandidate(workerOf(d), rec)) return []
-    return [`${why ?? '이유 없음'} (띄울 때 1등: ${workerName(rec)})`]
+    return [`${why ?? "이유 없음"} (띄울 때 1등: ${workerName(rec)})`]
   })
-  return notes.length ? notes.join('; ') : null
+  return notes.length ? notes.join("; ") : null
 }
 
-function modelsOf(dispatches: RoutingRecord['dispatches']): string[] {
+function modelsOf(dispatches: RoutingRecord["dispatches"]): string[] {
   const out: string[] = []
   for (const d of [...dispatches].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
     const w = workerOf(d)
-    const name = [w.agent, w.model, w.effort].filter(Boolean).join(' ')
+    const name = [w.agent, w.model, w.effort].filter(Boolean).join(" ")
     if (out.at(-1) !== name) out.push(name)
   }
   return out
 }
 
-const titleText = (title: unknown) => (typeof title === 'string' ? title.trim() || null : null)
+const titleText = (title: unknown) => (typeof title === "string" ? title.trim() || null : null)
 
 function taskRow(s: Snapshot, ctx: Context, d: RepoData, r: RoutingRecord, status: string, minutes: Value, cost: Value = recordCost(r, s.factor, ctx.prices)) {
   const tokens = recordTokens(r, s.factor)
@@ -534,7 +534,7 @@ function taskRow(s: Snapshot, ctx: Context, d: RepoData, r: RoutingRecord, statu
     title: prTitle ?? (r.branch || `PR ${r.pr}`),
     pr_title: prTitle,
     branch: r.branch,
-    pr: typeof r.pr === 'number' && r.pr > 0 ? r.pr : null,
+    pr: typeof r.pr === "number" && r.pr > 0 ? r.pr : null,
     models: modelsOf(r.dispatches),
     status,
     minutes,
@@ -550,14 +550,14 @@ export function readCoordinatorTurns(ctx: Context, repo: Repo, deadline: number)
   if (!got) {
     if (Date.now() >= deadline) return { reason: READING }
     got = ctx.coordinator.turns(repo.path, 0, ctx.now, deadline)
-    if (!('reason' in got) || got.reason !== READING) ctx.coordinatorTurns?.set(repo.path, got)
+    if (!("reason" in got) || got.reason !== READING) ctx.coordinatorTurns?.set(repo.path, got)
   }
   return got
 }
 
 function coordinatorPart(ctx: Context, d: RepoData, range: Range, deadline: number) {
   const got = readCoordinatorTurns(ctx, d.repo, deadline)
-  if ('reason' in got) return { status: got.reason, turns: 0, tokens: missing(got.reason), cost: missing(got.reason) }
+  if ("reason" in got) return { status: got.reason, turns: 0, tokens: missing(got.reason), cost: missing(got.reason) }
   const turns = got.turns.filter((t) => within(t.at, range))
   const tokens = addTokens(turns.map((t: Turn) => t.tokens)).tokens
   let cost = 0,
@@ -578,7 +578,7 @@ function specTitle(a: Active): string | null {
   if (title) return title
   if (a.launch.spec) {
     try {
-      return titleText(/^#\s+(.+)$/m.exec(readFileSync(a.launch.spec, 'utf8'))?.[1])
+      return titleText(/^#\s+(.+)$/m.exec(readFileSync(a.launch.spec, "utf8"))?.[1])
     } catch {
       return null
     }
@@ -586,9 +586,9 @@ function specTitle(a: Active): string | null {
   return null
 }
 
-function activeTask(s: Snapshot, ctx: Context, d: RepoData, a: ReturnType<Snapshot['readActiveRecords']>[number]) {
+function activeTask(s: Snapshot, ctx: Context, d: RepoData, a: ReturnType<Snapshot["readActiveRecords"]>[number]) {
   return {
-    ...taskRow(s, ctx, d, a.record, '진행 중', { value: Math.max(0, (ctx.now - Date.parse(a.record.dispatches[0]?.at ?? '')) / 60_000) }),
+    ...taskRow(s, ctx, d, a.record, "진행 중", { value: Math.max(0, (ctx.now - Date.parse(a.record.dispatches[0]?.at ?? "")) / 60_000) }),
     ...(a.pending ? { tokens: missing(READING), cost: missing(READING) } : {}),
     key: a.active.launch.dispatch,
     title: specTitle(a.active) ?? (a.active.launch.branch || a.active.launch.task || a.active.launch.dispatch),
@@ -603,10 +603,10 @@ export function tasksJson(s: Snapshot, ctx: Context, repo: string, period: Perio
     const done = d.records
       .filter((r) => within(endOf(r), current))
       .sort((a, b) => endOf(b) - endOf(a))
-      .map((r) => taskRow(s, ctx, d, r, r.outcome === 'merged' ? '머지' : '닫힘', minutesOf(r)))
+      .map((r) => taskRow(s, ctx, d, r, r.outcome === "merged" ? "머지" : "닫힘", minutesOf(r)))
     const cost = sumValues(done.map((t) => t.cost))
-    const tokens = addTokens(done.map((t) => ('value' in t.tokens ? null : (t.tokens as Tokens))))
-    const med = median(done.filter((t) => t.status === '머지').flatMap((t) => (t.minutes.value === null ? [] : [t.minutes.value])))
+    const tokens = addTokens(done.map((t) => ("value" in t.tokens ? null : (t.tokens as Tokens))))
+    const med = median(done.filter((t) => t.status === "머지").flatMap((t) => (t.minutes.value === null ? [] : [t.minutes.value])))
     const coordinator = coordinatorPart(ctx, d, { from: Math.max(current.from, 0), until: current.until }, deadline)
     return {
       repo: d.repo.path,
@@ -629,24 +629,24 @@ export function tasksJson(s: Snapshot, ctx: Context, repo: string, period: Perio
 }
 
 export function tasksReading(groups: ReturnType<typeof tasksJson>): boolean {
-  return groups.some((g) => g.coordinator.status === READING || g.active.some((t) => 'reason' in t.tokens && t.tokens.reason === READING))
+  return groups.some((g) => g.coordinator.status === READING || g.active.some((t) => "reason" in t.tokens && t.tokens.reason === READING))
 }
 
 const workerKey = (worker: Worker) => JSON.stringify([worker.agent, worker.model, worker.effort])
 
 function shortWorkerName({ model, effort }: Worker, current: Set<string>) {
-  if (!model) return '모델 기록 없음'
+  if (!model) return "모델 기록 없음"
   const parsed = parseModel(model)
-  const generation = parsed?.generation?.join('.')
+  const generation = parsed?.generation?.join(".")
   let name = model
-  if (parsed?.provider === 'claude') name = [parsed.family[0].toUpperCase() + parsed.family.slice(1), generation].filter(Boolean).join(' ')
-  if (parsed?.provider === 'codex') name = ['Codex', parsed.family, current.has(model) ? null : generation].filter(Boolean).join(' ')
-  if (/^grok-\d/.test(model)) name = current.has(model) ? 'Grok' : model.replace('grok-', 'Grok ')
-  return [name, effort].filter(Boolean).join(' ')
+  if (parsed?.provider === "claude") name = [parsed.family[0].toUpperCase() + parsed.family.slice(1), generation].filter(Boolean).join(" ")
+  if (parsed?.provider === "codex") name = ["Codex", parsed.family, current.has(model) ? null : generation].filter(Boolean).join(" ")
+  if (/^grok-\d/.test(model)) name = current.has(model) ? "Grok" : model.replace("grok-", "Grok ")
+  return [name, effort].filter(Boolean).join(" ")
 }
 
 export function taskCardsJson(s: Snapshot, ctx: Context, repo: string, period: Period, rowFilter: string | null, deadline = Date.now() + LIVE_TOKEN_BUDGET_MS) {
-  const row = rowFilter && rowFilter !== 'all' ? rowFilter : null
+  const row = rowFilter && rowFilter !== "all" ? rowFilter : null
   const { current } = periodRange(period, ctx.now)
   const repos = new Map(pick(s, repo).map((d) => [d.repo.path, d]))
   const done = [...repos.values()].flatMap((d) => d.records.filter((r) => within(endOf(r), current)).map((r) => ({ d, r })))
@@ -661,7 +661,7 @@ export function taskCardsJson(s: Snapshot, ctx: Context, repo: string, period: P
       worker: Worker
       tasks: Array<ReturnType<typeof taskRow> & { input_size: string | null; row: string | null; ended_at: string }>
       active_count: number
-      cohorts: Array<{ row: string | null; by_size: CohortCandidate['by_size']; insufficient_metrics: Record<string, string[]> }>
+      cohorts: Array<{ row: string | null; by_size: CohortCandidate["by_size"]; insufficient_metrics: Record<string, string[]> }>
     }
   >()
   const cardFor = (worker: Worker) => {
@@ -681,7 +681,7 @@ export function taskCardsJson(s: Snapshot, ctx: Context, repo: string, period: P
     if (!opener) continue
     const cost = totalExecutionCost(r, executionCosts(r, opts))
     cardFor(workerOf(opener)).tasks.push({
-      ...taskRow(s, ctx, d, r, r.outcome === 'merged' ? '머지' : '닫힘', minutesOf(r), cost),
+      ...taskRow(s, ctx, d, r, r.outcome === "merged" ? "머지" : "닫힘", minutesOf(r), cost),
       input_size: r.input_size?.bucket ?? null,
       row: kind,
       ended_at: new Date(endOf(r)).toISOString(),
@@ -708,7 +708,7 @@ export function taskCardsJson(s: Snapshot, ctx: Context, repo: string, period: P
       const insufficientMetrics = Object.fromEntries(
         Object.entries(candidate.by_size).map(([size, cohort]) => [
           size,
-          Object.entries(cohort).flatMap(([name, metric]) => (typeof metric === 'object' && 'observed' in metric && metric.observed < MIN_PRS ? [name] : [])),
+          Object.entries(cohort).flatMap(([name, metric]) => (typeof metric === "object" && "observed" in metric && metric.observed < MIN_PRS ? [name] : [])),
         ]),
       )
       group.cohorts.push({ row: kind, by_size: candidate.by_size, insufficient_metrics: insufficientMetrics })
@@ -757,13 +757,13 @@ export function taskLogJson(s: Snapshot, repo: string, key: string, ctx?: Contex
     if (!ctx) return { steps }
     const executions = taskExecutions(record, s, ctx)
     const cost = totalExecutionCost(record, executionCosts(record, { factor: s.factor, prices: ctx.prices }))
-    const first = record.first_review ? [{ source: record.first_review_source ?? '출처 미기록', at: record.first_review_at ?? null, counts: record.first_review }] : []
+    const first = record.first_review ? [{ source: record.first_review_source ?? "출처 미기록", at: record.first_review_at ?? null, counts: record.first_review }] : []
     const reviews = record.review_observations?.length
       ? record.review_observations
       : (record.first_reviews?.length ? record.first_reviews : first).map((review) => ({
           ...review,
           provider: null,
-          relation: 'unknown' as const,
+          relation: "unknown" as const,
         }))
     return {
       steps,
@@ -777,16 +777,16 @@ export function taskLogJson(s: Snapshot, repo: string, key: string, ctx?: Contex
       reviews,
       follow_up: record.follow_up ?? null,
       exclusions: [
-        ...(!record.input_size?.bucket ? ['입력 크기 미기록'] : []),
+        ...(!record.input_size?.bucket ? ["입력 크기 미기록"] : []),
         ...(cost.value === null ? [cost.reason] : []),
-        ...(record.outcome === 'closed' ? ['닫힌 PR은 머지 기준 지표에서 제외'] : []),
-        ...(record.outcome === 'merged' && mergeMinutes(record).value === null ? ['머지 시간 미기록'] : []),
-        ...(record.ci_failures == null ? ['CI 실패 횟수 미기록'] : []),
-        ...(record.redispatched == null ? ['재실행 여부 미기록'] : []),
-        ...(record.human_questions == null ? ['사용자 질문 수 미기록'] : []),
-        ...(severeOf(record.first_review) === null ? ['심각 리뷰 지적 수 미기록'] : []),
-        ...(record.outcome === 'merged' && record.follow_up?.state !== 'complete'
-          ? [`재수정 ${record.follow_up?.state === 'observing' ? '관찰 중' : record.follow_up?.state === 'unavailable' ? '조회 불가' : '미기록'}`]
+        ...(record.outcome === "closed" ? ["닫힌 PR은 머지 기준 지표에서 제외"] : []),
+        ...(record.outcome === "merged" && mergeMinutes(record).value === null ? ["머지 시간 미기록"] : []),
+        ...(record.ci_failures == null ? ["CI 실패 횟수 미기록"] : []),
+        ...(record.redispatched == null ? ["재실행 여부 미기록"] : []),
+        ...(record.human_questions == null ? ["사용자 질문 수 미기록"] : []),
+        ...(severeOf(record.first_review) === null ? ["심각 리뷰 지적 수 미기록"] : []),
+        ...(record.outcome === "merged" && record.follow_up?.state !== "complete"
+          ? [`재수정 ${record.follow_up?.state === "observing" ? "관찰 중" : record.follow_up?.state === "unavailable" ? "조회 불가" : "미기록"}`]
           : []),
       ],
     }
@@ -798,7 +798,7 @@ export function taskLogJson(s: Snapshot, repo: string, key: string, ctx?: Contex
   return ctx
     ? {
         steps,
-        status: 'active',
+        status: "active",
         ...(active.record.allocation ? { allocation: active.record.allocation } : {}),
         executions: taskExecutions(active.record, s, ctx, active.pending),
         reason: reasonOf(active.record.dispatches),
@@ -818,7 +818,7 @@ export function diagnosisJson(s: Snapshot, ctx: Context, repo: string, period: P
       const cost = recordCost(r, s.factor, ctx.prices)
       const sorted = [...r.dispatches].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
       const opener = sorted.find((x) => x.opened_pr) ?? sorted[0]
-      const start = Date.parse(sorted[0]?.at ?? ''),
+      const start = Date.parse(sorted[0]?.at ?? ""),
         end = endOf(r)
       const checks = d.checks.filter((c) => c.branch === r.branch && Date.parse(c.at) >= start && Date.parse(c.at) <= end)
       const stopped = sorted.findIndex((x) => d.stops.has(x.dispatch))
@@ -827,11 +827,11 @@ export function diagnosisJson(s: Snapshot, ctx: Context, repo: string, period: P
         const before = sorted.slice(0, stopped + 1).map((x) => tokenCost(x.tokens, workerOf(x).model, ctx.prices))
         handoff = before.every((c) => c.value !== null) ? before.reduce((a, c) => a + c.value!, 0) : null
       }
-      const rate = ctx.prices.get(canonicalModel(workerOf(opener ?? sorted[0]).model) ?? '')?.cache_read
+      const rate = ctx.prices.get(canonicalModel(workerOf(opener ?? sorted[0]).model) ?? "")?.cache_read
       tasks.push({
         key: `${d.repo.path}#${r.pr}`,
         cache_read: tokens?.cache_read ?? null,
-        cache_read_rate: typeof rate === 'number' ? rate : null,
+        cache_read_rate: typeof rate === "number" ? rate : null,
         cost: cost.value,
         local_test_sec: checks.length ? checks.reduce((a, c) => a + (c.ran_sec ?? 0), 0) : null,
         review_rounds: r.review_rounds ?? null,
@@ -839,7 +839,7 @@ export function diagnosisJson(s: Snapshot, ctx: Context, repo: string, period: P
       })
     }
     const c = coordinatorPart(ctx, d, { from: Math.max(current.from, 0), until: current.until }, deadline)
-    const coordinatorTokens = 'value' in c.tokens ? null : KEYS.reduce((a, k) => a + ((c.tokens as Tokens)[k] ?? 0), 0)
+    const coordinatorTokens = "value" in c.tokens ? null : KEYS.reduce((a, k) => a + ((c.tokens as Tokens)[k] ?? 0), 0)
     shares.push({
       repo: d.repo.path,
       name: d.repo.name,

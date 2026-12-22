@@ -14,12 +14,12 @@
 // 종료 코드: 0 launch.sh 를 썼다, 2 사용법이나 request.json 오류, 3 세션이나 실행 인자를 찾지 못했다, 4 출발 신호 시한이 지났다.
 // 0 이 아니면 launch.sh 가 없어 셸이 에이전트를 띄우지 않는다.
 
-import { existsSync, realpathSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
-import { claudeResumeArgv, codexResumeArgv, findClaudeSession, findCodexSession, goFor, pickPluginDir, readRequest, writeFound, writeLaunch } from '../lib/launch/resume.ts'
-import type { ResumeRequest } from '../lib/launch/resume.ts'
+import { existsSync, realpathSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { claudeResumeArgv, codexResumeArgv, findClaudeSession, findCodexSession, goFor, pickPluginDir, readRequest, writeFound, writeLaunch } from "../lib/launch/resume.ts"
+import type { ResumeRequest } from "../lib/launch/resume.ts"
 
 const POLL_MS = 200
 
@@ -36,7 +36,7 @@ const sleep: Wait = (ms) => new Promise((done) => setTimeout(done, ms))
 export async function main(args: string[] = process.argv.slice(2), wait: Wait = sleep): Promise<number> {
   const dir = args[0]
   if (!dir || args.length !== 1) {
-    process.stderr.write('사용법: resume-exec.ts <요청 폴더>\n')
+    process.stderr.write("사용법: resume-exec.ts <요청 폴더>\n")
     return 2
   }
   let req: ResumeRequest
@@ -52,22 +52,22 @@ export async function main(args: string[] = process.argv.slice(2), wait: Wait = 
     process.stderr.write(`RESUME-EXEC-FAIL ${(error as Error).message}\n`)
     return 2
   }
-  const home = req.agent === 'claude' ? process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude') : process.env.CODEX_HOME || join(homedir(), '.codex')
-  const session = req.agent === 'claude' ? findClaudeSession(home, req.worktree, req.dispatch) : findCodexSession(home, req.worktree, req.dispatch)
+  const home = req.agent === "claude" ? process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude") : process.env.CODEX_HOME || join(homedir(), ".codex")
+  const session = req.agent === "claude" ? findClaudeSession(home, req.worktree, req.dispatch) : findCodexSession(home, req.worktree, req.dispatch)
   if (!session) return fail(dir, `${home} 에 ${req.worktree} 의 dispatch ${req.dispatch} 가 든 ${req.agent} 세션 기록이 없다`)
   let argv: string[] | null
-  if (req.agent === 'claude') {
+  if (req.agent === "claude") {
     const pluginDir = pickPluginDir(process.env.ORCA_CLAUDE_AGENT_VIEW_PLUGIN_DIR, req.pluginDir)
-    if (!pluginDir) return fail(dir, '--plugin-dir 을 정하지 못했다. ORCA_CLAUDE_AGENT_VIEW_PLUGIN_DIR 도, 옛 에이전트의 실행 줄 값도 없다')
+    if (!pluginDir) return fail(dir, "--plugin-dir 을 정하지 못했다. ORCA_CLAUDE_AGENT_VIEW_PLUGIN_DIR 도, 옛 에이전트의 실행 줄 값도 없다")
     argv = claudeResumeArgv(session, req, pluginDir)
   } else {
     argv = codexResumeArgv(session, req, process.env)
-    if (!argv) return fail(dir, 'Orca 가 Codex 에 넘길 ORCA_* 환경 변수가 이 터미널에 다 있지 않다')
+    if (!argv) return fail(dir, "Orca 가 Codex 에 넘길 ORCA_* 환경 변수가 이 터미널에 다 있지 않다")
   }
   writeFound(dir, { ok: true, session, home, terminal: process.env.ORCA_TERMINAL_HANDLE ?? null })
   while (!goFor(dir, req.nonce)) {
     if (Date.now() > req.goDeadline) {
-      process.stderr.write('RESUME-EXEC-FAIL 출발 신호를 시한 안에 받지 못했다. 에이전트를 띄우지 않는다\n')
+      process.stderr.write("RESUME-EXEC-FAIL 출발 신호를 시한 안에 받지 못했다. 에이전트를 띄우지 않는다\n")
       return 4
     }
     await wait(POLL_MS)

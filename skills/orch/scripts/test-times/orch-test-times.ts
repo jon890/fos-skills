@@ -17,17 +17,17 @@
 //
 // 종료 코드: 0 성공, 1 기록하지 못함(끊긴 요약), 2 사용법이나 설정 오류
 
-import { existsSync, realpathSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
-import { allShards, judge, mergeShards, reasonText, testTimesSettings, topFiles, TOP_LIMIT } from '../core/test-times.ts'
-import type { Machine } from '../core/test-times.ts'
-import { expandArgs } from '../lib/args.ts'
-import { loadConfig } from '../lib/config.ts'
-import { real } from '../lib/fs.ts'
-import { mainCheckout, repoArgProblem } from '../lib/git.ts'
-import { observe } from '../lib/machine/machine-capacity.ts'
-import { appendRecord, readNotified, readRecords, readShards, recordLocal } from '../lib/records/test-times.ts'
+import { existsSync, realpathSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+import { allShards, judge, mergeShards, reasonText, testTimesSettings, topFiles, TOP_LIMIT } from "../core/test-times.ts"
+import type { Machine } from "../core/test-times.ts"
+import { expandArgs } from "../lib/args.ts"
+import { loadConfig } from "../lib/config.ts"
+import { real } from "../lib/fs.ts"
+import { mainCheckout, repoArgProblem } from "../lib/git.ts"
+import { observe } from "../lib/machine/machine-capacity.ts"
+import { appendRecord, readNotified, readRecords, readShards, recordLocal } from "../lib/records/test-times.ts"
 
 const USAGE = `사용법:
   orch test-times record --probe [--repo DIR]
@@ -37,17 +37,17 @@ const USAGE = `사용법:
   orch test-times check [--repo DIR]`
 
 const OPTIONS = {
-  repo: { type: 'string' },
-  probe: { type: 'boolean' },
-  source: { type: 'string' },
-  summary: { type: 'string', multiple: true },
-  machine: { type: 'string' },
-  'run-id': { type: 'string' },
-  sha: { type: 'string' },
-  at: { type: 'string' },
-  format: { type: 'string' },
-  limit: { type: 'string' },
-  help: { type: 'boolean', short: 'h' },
+  repo: { type: "string" },
+  probe: { type: "boolean" },
+  source: { type: "string" },
+  summary: { type: "string", multiple: true },
+  machine: { type: "string" },
+  "run-id": { type: "string" },
+  sha: { type: "string" },
+  at: { type: "string" },
+  format: { type: "string" },
+  limit: { type: "string" },
+  help: { type: "boolean", short: "h" },
 } as const
 
 class Usage extends Error {}
@@ -56,7 +56,7 @@ function machineOf(text: string | undefined): Machine {
   if (!text) return null
   try {
     const data = JSON.parse(text)
-    return data && typeof data === 'object' && typeof data.open === 'boolean' ? (data as Machine) : null
+    return data && typeof data === "object" && typeof data.open === "boolean" ? (data as Machine) : null
   } catch {
     return null
   }
@@ -69,26 +69,26 @@ async function record(repo: string, v: Record<string, unknown>): Promise<number>
     return 0
   }
   const summaries = (v.summary as string[] | undefined) ?? []
-  if (!summaries.length) throw new Usage('--summary 가 필요하다')
-  if (v.source === 'local') {
-    if (summaries.length !== 1) throw new Usage('--source local 은 --summary 하나만 받는다')
+  if (!summaries.length) throw new Usage("--summary 가 필요하다")
+  if (v.source === "local") {
+    if (summaries.length !== 1) throw new Usage("--source local 은 --summary 하나만 받는다")
     const got = recordLocal(repo, summaries[0], machineOf(v.machine as string | undefined))
-    console.log(got === 'recorded' ? 'TEST-TIMES-RECORDED local' : 'TEST-TIMES-INCOMPLETE')
-    return got === 'recorded' ? 0 : 1
+    console.log(got === "recorded" ? "TEST-TIMES-RECORDED local" : "TEST-TIMES-INCOMPLETE")
+    return got === "recorded" ? 0 : 1
   }
-  if (v.source !== 'ci') throw new Usage('--source 는 local 이나 ci 다')
-  const runId = v['run-id'] as string | undefined
-  if (!runId) throw new Usage('--source ci 는 --run-id 가 필요하다')
+  if (v.source !== "ci") throw new Usage("--source 는 local 이나 ci 다")
+  const runId = v["run-id"] as string | undefined
+  if (!runId) throw new Usage("--source ci 는 --run-id 가 필요하다")
   const format = (v.format as string | undefined) ?? testTimesSettings(loadConfig(repo)).format
-  if (format !== 'run-tests' && format !== 'junit') throw new Usage('--format 은 run-tests 나 junit 이다')
+  if (format !== "run-tests" && format !== "junit") throw new Usage("--format 은 run-tests 나 junit 이다")
   const shards = readShards(summaries, format)
   if (!allShards(shards)) {
-    console.log('TEST-TIMES-INCOMPLETE')
+    console.log("TEST-TIMES-INCOMPLETE")
     return 1
   }
   const at = (v.at as string | undefined) ?? new Date().toISOString()
   if (Number.isNaN(Date.parse(at))) throw new Usage(`--at 은 ISO 시각이다: ${at}`)
-  const added = appendRecord(repo, mergeShards(shards, { source: 'ci', run: runId, sha: (v.sha as string | undefined) ?? null, at }))
+  const added = appendRecord(repo, mergeShards(shards, { source: "ci", run: runId, sha: (v.sha as string | undefined) ?? null, at }))
   console.log(added ? `TEST-TIMES-RECORDED ${runId}` : `TEST-TIMES-DUPLICATE ${runId}`)
   return 0
 }
@@ -100,12 +100,12 @@ function top(repo: string, limitText: string | undefined): number {
   const records = readRecords(repo)
   const rows = topFiles(records, settings, limit)
   if (!rows.length) {
-    const reason = records.some((r) => r.source === 'ci')
-      ? '최근 CI 기록에 통과한 테스트 묶음이 없다'
+    const reason = records.some((r) => r.source === "ci")
+      ? "최근 CI 기록에 통과한 테스트 묶음이 없다"
       : settings.workflow
-        ? (readNotified(repo).empty_reason ?? '아직 CI 수집 결과가 없다')
-        : 'test_times.workflow 설정이 없다'
-    console.log(`TEST-TIMES-NONE ${reason.replace(/\s+/g, ' ')}`)
+        ? (readNotified(repo).empty_reason ?? "아직 CI 수집 결과가 없다")
+        : "test_times.workflow 설정이 없다"
+    console.log(`TEST-TIMES-NONE ${reason.replace(/\s+/g, " ")}`)
   }
   for (const row of rows) console.log(`${row.medianSec}s ${row.path} (${row.count}회)`)
   return 0
@@ -114,10 +114,10 @@ function top(repo: string, limitText: string | undefined): number {
 function check(repo: string): number {
   const s = testTimesSettings(loadConfig(repo))
   const j = judge(readRecords(repo), s, Date.now())
-  const why = (reasons: Parameters<typeof reasonText>[0][]) => reasons.map((r) => reasonText(r, s)).join(', ')
+  const why = (reasons: Parameters<typeof reasonText>[0][]) => reasons.map((r) => reasonText(r, s)).join(", ")
   if (j.total) console.log(`TEST-TIMES-SLOW 전체 ${j.total.medianSec}s ${why(j.total.reasons)}`)
   for (const file of j.files) console.log(`TEST-TIMES-SLOW ${file.path} ${file.medianSec}s ${why(file.reasons)}`)
-  if (!j.total && !j.files.length) console.log(`${j.recent < s.minSamples ? 'TEST-TIMES-PENDING' : 'TEST-TIMES-OK'} 최근 ${j.recent}회`)
+  if (!j.total && !j.files.length) console.log(`${j.recent < s.minSamples ? "TEST-TIMES-PENDING" : "TEST-TIMES-OK"} 최근 ${j.recent}회`)
   return 0
 }
 
@@ -134,7 +134,7 @@ export async function main(argv: string[]): Promise<number> {
     console.log(USAGE)
     return 0
   }
-  const repoArg = values.repo ?? '.'
+  const repoArg = values.repo ?? "."
   const problem = repoArgProblem(repoArg)
   if (problem) {
     process.stderr.write(`orch-test-times: ${problem}\n`)
@@ -143,13 +143,13 @@ export async function main(argv: string[]): Promise<number> {
   const repo = mainCheckout(real(repoArg))
   const [verb, ...rest] = positionals
   try {
-    if (rest.length) throw new Usage(`모르는 인자: ${rest.join(' ')}`)
-    if (verb === 'record') return await record(repo, values)
-    if (verb === 'top') return top(repo, values.limit)
-    if (verb === 'check') return check(repo)
-    throw new Usage(`모르는 동작: ${verb ?? '(없음)'}`)
+    if (rest.length) throw new Usage(`모르는 인자: ${rest.join(" ")}`)
+    if (verb === "record") return await record(repo, values)
+    if (verb === "top") return top(repo, values.limit)
+    if (verb === "check") return check(repo)
+    throw new Usage(`모르는 동작: ${verb ?? "(없음)"}`)
   } catch (e) {
-    process.stderr.write(`orch-test-times: ${(e as Error).message.replace(/\s+/g, ' ')}\n${e instanceof Usage ? `${USAGE}\n` : ''}`)
+    process.stderr.write(`orch-test-times: ${(e as Error).message.replace(/\s+/g, " ")}\n${e instanceof Usage ? `${USAGE}\n` : ""}`)
     return 2
   }
 }

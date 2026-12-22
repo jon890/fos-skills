@@ -7,16 +7,16 @@
 //   - 옮기기는 휴지통뿐이다. 지시서 파일을 바로 지우는 모드는 없다. 잘못 옮겨도 되살릴 수 있다
 // 브랜치가 모두 머지됐다는 이유로 아직 일하는 worker 의 지시서를 지운 일이 있어, 부르는 쪽이 이 확인을 건너뛸 수 없게 했다.
 
-import { LINE_BREAK, taskFirstLine as markdownTaskFirstLine } from '../../core/text.ts'
-import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
-import { inside, isFile, realPath } from '../fs.ts'
-import { orcaJson } from '../orca.ts'
-import { orchDir } from '../paths.ts'
-import { parseFeatureStages } from '../../core/feature-stages.ts'
-import { outsideFences } from './common-rules.ts'
-import { allows, readSpecFrontmatter, specDiagnostics, specOutputPaths, type Permission } from './spec-frontmatter.ts'
+import { LINE_BREAK, taskFirstLine as markdownTaskFirstLine } from "../../core/text.ts"
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync } from "node:fs"
+import { homedir } from "node:os"
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path"
+import { inside, isFile, realPath } from "../fs.ts"
+import { orcaJson } from "../orca.ts"
+import { orchDir } from "../paths.ts"
+import { parseFeatureStages } from "../../core/feature-stages.ts"
+import { outsideFences } from "./common-rules.ts"
+import { allows, readSpecFrontmatter, specDiagnostics, specOutputPaths, type Permission } from "./spec-frontmatter.ts"
 
 // 줄 머리의 `브랜치: \`x\``. 목록 기호(-, *)와 굵은 글씨(**브랜치:**, **브랜치**:)를 모두 받는다.
 // 어느 꼴이라도 놓치면 그 지시서가 지워지지 않거나 워크트리가 만들어지지 않는다.
@@ -24,7 +24,7 @@ import { allows, readSpecFrontmatter, specDiagnostics, specOutputPaths, type Per
 // g 플래그를 두지 않는다. g 가 있으면 lastIndex 가 남아 같은 줄을 두 번 검사할 때 결과가 달라진다.
 
 const BRANCH_FIELD = /^\s*(?:[-*]\s+)?(?:\*\*)?브랜치(?:\*\*)?:(?:\*\*)?\s*/
-export const BRANCH_LINE = new RegExp(BRANCH_FIELD.source + '`([^`]+)`')
+export const BRANCH_LINE = new RegExp(BRANCH_FIELD.source + "`([^`]+)`")
 
 // 줄 머리의 `허락: ...`. 목록 기호와 굵은 글씨는 벗긴다. `- **허락:** ...` 도 같은 줄로 본다.
 const PERMISSION = /^\s*(?:[-*]\s+)?(?:\*\*)?허락\s*:\s*(?:\*\*)?\s*(.+?)\s*$/
@@ -40,14 +40,14 @@ export type Selection = { row: string | null; outsideReason: string | null; no: 
 // 형식 예: worker 선택: `codex` `gpt-6.1-sol` effort `low`. 행: impl-planned. 이유: ...
 // `effort` 뒤의 백틱 값이 effort 이고, 그 밖의 백틱 값 가운데 첫째가 에이전트, 둘째가 모델이다.
 // problems 에는 빠진 요소를 적는다. 옛 비교 칸은 읽기만 하고 새 지시서 거절은 selectionVerdict 가 맡는다.
-export const SELECTION_FORMAT = 'worker 선택: `<에이전트>` `<모델>` effort `<effort>`. 행: <id>. 이유: <고른 이유>.'
+export const SELECTION_FORMAT = "worker 선택: `<에이전트>` `<모델>` effort `<effort>`. 행: <id>. 이유: <고른 이유>."
 
 export function selectionsOf(text: string): Selection[] {
   const spec = readSpecFrontmatter(text)
-  if (spec.format === 'invalid') return []
-  if (spec.format === 'frontmatter') {
+  if (spec.format === "invalid") return []
+  if (spec.format === "frontmatter") {
     const { agent, model, effort, row, outside } = spec.meta.worker
-    return [{ agent, model, effort, row, outsideReason: outside ?? null, no: spec.line(['worker']), problems: [] }]
+    return [{ agent, model, effort, row, outsideReason: outside ?? null, no: spec.line(["worker"]), problems: [] }]
   }
   const found: Selection[] = []
   outsideFences(lines(text)).forEach((line, index) => {
@@ -60,13 +60,13 @@ export function selectionsOf(text: string): Selection[] {
     const row = /행:\s*([a-z][a-z0-9-]*)(?=\s|[.]|$)/.exec(body)?.[1] ?? null
     const problems: string[] = []
     const outside = /후보 밖:(.*?)(?=\s+(?:행|이유):|$)/.exec(body)
-    const outsideReason = outside?.[1].replace(/[.\s]+$/, '').trim() || null
-    if (outside && !outsideReason) problems.push('후보 밖 이유')
-    if (!row) problems.push('행')
-    if (values.length < 1) problems.push('에이전트')
-    if (values.length < 2) problems.push('모델')
-    if (!effortAt) problems.push('effort')
-    if (!/(?:^|[.\s])이유\s*:\s*[^.\s]/.test(body)) problems.push('이유')
+    const outsideReason = outside?.[1].replace(/[.\s]+$/, "").trim() || null
+    if (outside && !outsideReason) problems.push("후보 밖 이유")
+    if (!row) problems.push("행")
+    if (values.length < 1) problems.push("에이전트")
+    if (values.length < 2) problems.push("모델")
+    if (!effortAt) problems.push("effort")
+    if (!/(?:^|[.\s])이유\s*:\s*[^.\s]/.test(body)) problems.push("이유")
     found.push({ row, outsideReason, no: index + 1, agent: values[0] ?? null, model: values[1] ?? null, effort: effortAt?.[1].trim() ?? null, problems })
   })
   return found
@@ -78,14 +78,14 @@ const LIST_PREFIX = /^\s*(?:(?:[-*]|\d+[.)])\s+)?/
 function hasHumanMergeInstruction(visible: string[]): boolean {
   return visible.some((line) => {
     const permission = PERMISSION.exec(line)?.[1]
-    return HUMAN_MERGE.test(line.replace(LIST_PREFIX, '')) || (permission !== undefined && permission.split(/\.\s+/).some((sentence) => HUMAN_MERGE.test(sentence)))
+    return HUMAN_MERGE.test(line.replace(LIST_PREFIX, "")) || (permission !== undefined && permission.split(/\.\s+/).some((sentence) => HUMAN_MERGE.test(sentence)))
   })
 }
 
 export function assignsMergeToHuman(text: string): boolean {
   const spec = readSpecFrontmatter(text)
-  if (spec.format === 'invalid') throw new Error(specDiagnostics(spec).join('\n'))
-  if (spec.format === 'frontmatter') return spec.meta.merge?.by === 'human'
+  if (spec.format === "invalid") throw new Error(specDiagnostics(spec).join("\n"))
+  if (spec.format === "frontmatter") return spec.meta.merge?.by === "human"
   return hasHumanMergeInstruction(outsideFences(lines(text)))
 }
 
@@ -93,20 +93,20 @@ export function assignsMergeToHuman(text: string): boolean {
 // 배경 설명 속 인용이나 공통 지시서의 「머지는 코디네이터가 한다」 는 면제 근거로 삼지 않는다.
 export function skipsPrReady(text: string): boolean {
   const spec = readSpecFrontmatter(text)
-  if (spec.format === 'invalid') throw new Error(specDiagnostics(spec).join('\n'))
-  const visible = outsideFences(lines(spec.format === 'frontmatter' ? spec.body : text))
+  if (spec.format === "invalid") throw new Error(specDiagnostics(spec).join("\n"))
+  const visible = outsideFences(lines(spec.format === "frontmatter" ? spec.body : text))
   let completionLevel = 0
   for (const line of visible) {
     const heading = /^\s*(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line)
     if (heading) {
       if (completionLevel && heading[1].length <= completionLevel) completionLevel = 0
-      if (heading[2] === '완료 기준') completionLevel = heading[1].length
+      if (heading[2] === "완료 기준") completionLevel = heading[1].length
     }
     // 완료 기준이 준비 보고를 요구하면 자동 제외보다 그 요구가 우선한다.
-    if (completionLevel && line.includes('준비됨')) return false
+    if (completionLevel && line.includes("준비됨")) return false
   }
-  if (spec.format === 'frontmatter') return ['review', 'verify'].includes(spec.meta.kind) || spec.meta.merge?.by === 'human'
-  return selectionsOf(visible.join('\n'))[0]?.row === 'review' || visible.some((line) => /^머지하지 않는다(?:[.\s]|$)/.test(line.replace(LIST_PREFIX, ''))) || hasHumanMergeInstruction(visible)
+  if (spec.format === "frontmatter") return ["review", "verify"].includes(spec.meta.kind) || spec.meta.merge?.by === "human"
+  return selectionsOf(visible.join("\n"))[0]?.row === "review" || visible.some((line) => /^머지하지 않는다(?:[.\s]|$)/.test(line.replace(LIST_PREFIX, ""))) || hasHumanMergeInstruction(visible)
 }
 
 // no 는 줄 형식에서 `experiment:` 줄, 새 형식에서 프론트매터의 experiment 값이 시작하는 줄이다
@@ -115,11 +115,11 @@ export type Experiment = { no: number; name: string; candidates: Candidate[]; pr
 // 새 형식은 프론트매터 experiment 칸을 읽는다. 값 검사는 판독기가 끝냈으므로 problems 는 비어 있다
 export function experimentOf(text: string): Experiment | null {
   const spec = readSpecFrontmatter(text)
-  if (spec.format === 'frontmatter') {
+  if (spec.format === "frontmatter") {
     const found = spec.meta.experiment
-    return found ? { no: spec.line(['experiment']), name: found.name, candidates: found.candidates.map(({ agent, model, effort }) => ({ agent, model, effort })), problems: [] } : null
+    return found ? { no: spec.line(["experiment"]), name: found.name, candidates: found.candidates.map(({ agent, model, effort }) => ({ agent, model, effort })), problems: [] } : null
   }
-  if (spec.format !== 'legacy') return null
+  if (spec.format !== "legacy") return null
   const found = outsideFences(lines(text)).flatMap((line, index) => {
     const m = /^\s*(?:[-*]\s+)?experiment:\s*(.*)$/.exec(line)
     return m ? [{ no: index + 1, body: m[1] }] : []
@@ -129,29 +129,29 @@ export function experimentOf(text: string): Experiment | null {
   const head = /^([a-zA-Z0-9][\w-]*)\.\s*후보:\s*(.*?)\.?\s*$/.exec(body)
   const problems: string[] = []
   const candidates: Candidate[] = []
-  if (found.length > 1) problems.push('experiment 줄은 하나만 둔다')
-  if (!head) problems.push('experiment 이름과 후보 형식이 틀렸다')
-  for (const part of (head?.[2] ?? '').split('/')) {
+  if (found.length > 1) problems.push("experiment 줄은 하나만 둔다")
+  if (!head) problems.push("experiment 이름과 후보 형식이 틀렸다")
+  for (const part of (head?.[2] ?? "").split("/")) {
     const m = /^\s*`([^`]+)`\s+`([^`]+)`\s+effort\s+`([^`]+)`\s*$/.exec(part)
     if (!m) {
-      problems.push('experiment 후보 형식이 틀렸다')
+      problems.push("experiment 후보 형식이 틀렸다")
       continue
     }
     candidates.push({ agent: m[1], model: m[2], effort: m[3] })
   }
-  if (candidates.length < 2) problems.push('experiment 후보는 둘 이상이어야 한다')
-  if (new Set(candidates.map((c) => JSON.stringify(c))).size !== candidates.length) problems.push('experiment 후보가 겹친다')
-  return { no, name: head?.[1] ?? '', candidates, problems }
+  if (candidates.length < 2) problems.push("experiment 후보는 둘 이상이어야 한다")
+  if (new Set(candidates.map((c) => JSON.stringify(c))).size !== candidates.length) problems.push("experiment 후보가 겹친다")
+  return { no, name: head?.[1] ?? "", candidates, problems }
 }
 
 // spec 줄에서 / 로 시작하고 .md 로 끝나는 경로. 뒤에 글자나 점이 이어지면 경로의 끝이 아니다.
 // u 플래그로 글자를 유니코드로 본다. 옮기기 전 Python 의 \w 가 한글도 글자로 보았다.
 const SPEC_PATH = /(\/[^\s`'"]+?\.md)(?![\p{L}\p{N}\p{M}_.])/gu
 // 첫 지시 줄에는 합친 공통 지시서의 경로도 있다. 작업 지시서가 아니라서 뺀다
-const specPaths = (text: string): string[] => [...text.matchAll(SPEC_PATH)].filter((m) => basename(m[1]) !== 'spec-common.md').map((m) => realPath(m[1]))
+const specPaths = (text: string): string[] => [...text.matchAll(SPEC_PATH)].filter((m) => basename(m[1]) !== "spec-common.md").map((m) => realPath(m[1]))
 
-const ACTIVE = new Set(['pending', 'dispatched', 'running'])
-const PAGE_LIMIT = '100'
+const ACTIVE = new Set(["pending", "dispatched", "running"])
+const PAGE_LIMIT = "100"
 
 function lines(text: string): string[] {
   return text.split(LINE_BREAK)
@@ -165,23 +165,23 @@ function branchLines(text: string): { no: number; branch: string | null }[] {
 
 export function branchesOf(text: string): string[] {
   const spec = readSpecFrontmatter(text)
-  if (spec.format === 'frontmatter') return spec.meta.branch ? [spec.meta.branch] : []
-  if (spec.format === 'invalid') return []
+  if (spec.format === "frontmatter") return spec.meta.branch ? [spec.meta.branch] : []
+  if (spec.format === "invalid") return []
   return branchLines(text).flatMap(({ branch }) => (branch === null ? [] : [branch]))
 }
 
 export function launchBranch(text: string): { branch: string } | { no: number; error: string } {
   const spec = readSpecFrontmatter(text)
-  if (spec.format === 'invalid') return { no: spec.errors[0].line, error: spec.errors[0].message }
-  if (spec.format === 'frontmatter') return spec.meta.branch ? { branch: spec.meta.branch } : { no: spec.line(['kind']), error: '워크트리를 만들 브랜치를 프론트매터의 `branch` 에 적는다' }
+  if (spec.format === "invalid") return { no: spec.errors[0].line, error: spec.errors[0].message }
+  if (spec.format === "frontmatter") return spec.meta.branch ? { branch: spec.meta.branch } : { no: spec.line(["kind"]), error: "워크트리를 만들 브랜치를 프론트매터의 `branch` 에 적는다" }
   const found = branchLines(text)
   if (found.length > 1) {
     const labels = found.map(({ no, branch }) => branch ?? `${no}줄(백틱 필요)`)
-    return { no: found[1].no, error: `지시서에 줄 머리 \`브랜치:\` 줄이 둘 이상이다: ${labels.join(', ')}` }
+    return { no: found[1].no, error: `지시서에 줄 머리 \`브랜치:\` 줄이 둘 이상이다: ${labels.join(", ")}` }
   }
   const row = found[0]
-  if (!row) return { no: 1, error: '지시서에 줄 머리 `브랜치:` 줄이 없다. 브랜치 이름을 백틱으로 감싼다' }
-  if (!row.branch) return { no: row.no, error: '지시서의 `브랜치:` 줄에서 브랜치 이름을 백틱으로 감싼다' }
+  if (!row) return { no: 1, error: "지시서에 줄 머리 `브랜치:` 줄이 없다. 브랜치 이름을 백틱으로 감싼다" }
+  if (!row.branch) return { no: row.no, error: "지시서의 `브랜치:` 줄에서 브랜치 이름을 백틱으로 감싼다" }
   return { branch: row.branch }
 }
 
@@ -196,15 +196,15 @@ export function boardIdOfLine(line: string): { id: string; note: string } | null
   const ticked = /^`([^`]+)`\s*(.*)$/.exec(value)
   if (ticked) return { id: ticked[1].trim(), note: ticked[2] }
   const [id, ...rest] = value.split(/\s+/)
-  const bare = id.replaceAll('`', '')
-  return bare ? { id: bare, note: rest.join(' ') } : null
+  const bare = id.replaceAll("`", "")
+  return bare ? { id: bare, note: rest.join(" ") } : null
 }
 
 // 지시서의 첫 `보드 항목 id:` 줄. 없으면 null 이다
 export function boardIdOf(text: string): { id: string; note: string } | null {
   const spec = readSpecFrontmatter(text)
-  if (spec.format === 'frontmatter') return spec.meta.board.id ? { id: spec.meta.board.id, note: '' } : null
-  if (spec.format === 'invalid') return null
+  if (spec.format === "frontmatter") return spec.meta.board.id ? { id: spec.meta.board.id, note: "" } : null
+  if (spec.format === "invalid") return null
   for (const line of lines(text)) {
     const found = boardIdOfLine(line)
     if (found) return found
@@ -216,16 +216,16 @@ export function boardIdOf(text: string): { id: string; note: string } | null {
 // 머리의 새 항목 요청. 본문 예시는 읽지 않는다(references/spec-writing.md).
 export function boardNewOf(text: string): boolean {
   const spec = readSpecFrontmatter(text)
-  if (spec.format !== 'legacy') return spec.format === 'frontmatter' && spec.meta.board.new === true
+  if (spec.format !== "legacy") return spec.format === "frontmatter" && spec.meta.board.new === true
   return /^\s*(?:[-*]\s*)?보드 항목\s*:\s*새로\s*$/m.test(text.split(/^##\s/m)[0])
 }
 
 // 머리의 `보드 항목 없음: <이유>`. 보드 항목 없이 띄운다는 뜻이다(references/spec-writing.md). 줄이 없으면 null, 이유가 비면 reason 이 빈 글이다
 export function boardNoneOf(text: string): { reason: string; line: number } | null {
   const spec = readSpecFrontmatter(text)
-  if (spec.format === 'frontmatter') return spec.meta.board.none ? { reason: spec.meta.board.none, line: spec.line(['board', 'none']) } : null
-  if (spec.format === 'invalid') return null
-  const head = text.split(/^##\s/m)[0].split('\n')
+  if (spec.format === "frontmatter") return spec.meta.board.none ? { reason: spec.meta.board.none, line: spec.line(["board", "none"]) } : null
+  if (spec.format === "invalid") return null
+  const head = text.split(/^##\s/m)[0].split("\n")
   for (const [index, line] of head.entries()) {
     const match = /^\s*(?:[-*]\s*)?보드 항목 없음\s*:(.*)$/.exec(line)
     if (match) return { reason: match[1].trim(), line: index + 1 }
@@ -234,23 +234,23 @@ export function boardNoneOf(text: string): { reason: string; line: number } | nu
 }
 
 // 머리의 검증 worker 역할. 나머지 역할은 띄우기가 정한다(references/spec-writing.md).
-export function workerRoleOf(text: string): 'verify' | null {
+export function workerRoleOf(text: string): "verify" | null {
   const spec = readSpecFrontmatter(text)
-  if (spec.format !== 'legacy') return spec.format === 'frontmatter' && spec.meta.kind === 'verify' ? 'verify' : null
-  return /^\s*(?:[-*]\s*)?worker 역할\s*:\s*검증\s*$/m.test(text.split(/^##\s/m)[0]) ? 'verify' : null
+  if (spec.format !== "legacy") return spec.format === "frontmatter" && spec.meta.kind === "verify" ? "verify" : null
+  return /^\s*(?:[-*]\s*)?worker 역할\s*:\s*검증\s*$/m.test(text.split(/^##\s/m)[0]) ? "verify" : null
 }
 
 export function autoStepNumberOf(text: string): number | null {
   const spec = readSpecFrontmatter(text)
-  if (spec.format === 'frontmatter') return spec.meta.board.step ?? null
-  if (spec.format === 'invalid') throw new Error(specDiagnostics(spec).join('\n'))
+  if (spec.format === "frontmatter") return spec.meta.board.step ?? null
+  if (spec.format === "invalid") throw new Error(specDiagnostics(spec).join("\n"))
   const head = text.split(/^##\s/m)[0]
   const matches = [...head.matchAll(/^\s*(?:[-*]\s*)?자동 진행 단계\s*:\s*(.*?)\s*$/gm)]
   if (!matches.length) return null
   if (matches.length !== 1 || !/^[1-9]\d*$/.test(matches[0][1]) || !Number.isSafeInteger(Number(matches[0][1]))) {
-    throw new Error('자동 진행 단계는 양의 단계 번호 하나로 적는다')
+    throw new Error("자동 진행 단계는 양의 단계 번호 하나로 적는다")
   }
-  if (!boardIdOf(head)?.id) throw new Error('자동 진행 단계에는 지시서 머리의 보드 항목 id 줄이 필요하다')
+  if (!boardIdOf(head)?.id) throw new Error("자동 진행 단계에는 지시서 머리의 보드 항목 id 줄이 필요하다")
   return Number(matches[0][1])
 }
 
@@ -258,7 +258,7 @@ export function autoStepNumberOf(text: string): number | null {
 // 줄이 없으면 null 이고, 값에 PR 번호(#N 을 먼저, 없으면 첫 숫자)가 없으면 pr 이 null 이다
 export function interimOf(text: string): { pr: string | null } | null {
   const spec = readSpecFrontmatter(text)
-  if (spec.format !== 'legacy') return spec.format === 'frontmatter' && spec.meta.kind === 'pr' ? { pr: String(spec.meta.pr) } : null
+  if (spec.format !== "legacy") return spec.format === "frontmatter" && spec.meta.kind === "pr" ? { pr: String(spec.meta.pr) } : null
   const head = text.split(/^##\s/m)[0]
   const value = head.match(/^\s*(?:[-*]\s*)?중간 과정\s*:\s*(.+)$/m)?.[1]
   if (value === undefined) return null
@@ -268,27 +268,27 @@ export function interimOf(text: string): { pr: string | null } | null {
 // 허락 줄의 문구. 마침표로 끝나지 않으면 붙인다. 첫 지시 줄에 문장으로 이어 붙이기 때문이다.
 export function permissionsOf(text: string): string[] {
   const spec = readSpecFrontmatter(text)
-  if (spec.format === 'invalid') return []
-  if (spec.format === 'frontmatter') {
+  if (spec.format === "invalid") return []
+  if (spec.format === "frontmatter") {
     const { meta } = spec
-    const scope = meta.pr === undefined ? '이 작업의 PR 에' : `PR #${meta.pr} 에`
+    const scope = meta.pr === undefined ? "이 작업의 PR 에" : `PR #${meta.pr} 에`
     const phrases: Record<Permission, string> = {
-      push: '이 작업 브랜치의 push',
-      'pr-create': `이 작업의 PR 생성${meta.pr_base ? `(base ${meta.pr_base})` : ''}`,
-      'pr-ready': '이 작업의 PR Ready 전환',
-      'ci-rerun': '이 작업에서 실패한 CI 작업의 재실행',
-      'review-comment': `${scope} COMMENT 리뷰 등록과 리뷰 스레드 회신`,
-      'pr-comment': `${scope} 댓글 등록`,
+      push: "이 작업 브랜치의 push",
+      "pr-create": `이 작업의 PR 생성${meta.pr_base ? `(base ${meta.pr_base})` : ""}`,
+      "pr-ready": "이 작업의 PR Ready 전환",
+      "ci-rerun": "이 작업에서 실패한 CI 작업의 재실행",
+      "review-comment": `${scope} COMMENT 리뷰 등록과 리뷰 스레드 회신`,
+      "pr-comment": `${scope} 댓글 등록`,
     }
-    if (!meta.permissions.length) return ['이 지시서에서 허락한 외부 쓰기 동작은 없다.']
-    return [`사용자가 다음 동작을 허락했다. ${meta.permissions.map((permission) => phrases[permission]).join(', ')}. 이 허락은 해당 동작에 한해 dispatch 머리말의 GitHub 게시 금지보다 앞선다.`]
+    if (!meta.permissions.length) return ["이 지시서에서 허락한 외부 쓰기 동작은 없다."]
+    return [`사용자가 다음 동작을 허락했다. ${meta.permissions.map((permission) => phrases[permission]).join(", ")}. 이 허락은 해당 동작에 한해 dispatch 머리말의 GitHub 게시 금지보다 앞선다.`]
   }
   const found: string[] = []
   for (const line of lines(text)) {
     const m = PERMISSION.exec(line)
     if (m) {
       const phrase = m[1].trim()
-      found.push(phrase.endsWith('.') ? phrase : `${phrase}.`)
+      found.push(phrase.endsWith(".") ? phrase : `${phrase}.`)
     }
   }
   return found
@@ -296,31 +296,31 @@ export function permissionsOf(text: string): string[] {
 
 export function specInstruction(file: string, text: string, required = false): string {
   const spec = readSpecFrontmatter(text)
-  if (spec.format === 'invalid') throw new Error(specDiagnostics(spec, file).join('\n'))
-  if (spec.format === 'frontmatter') {
+  if (spec.format === "invalid") throw new Error(specDiagnostics(spec, file).join("\n"))
+  if (spec.format === "frontmatter") {
     const paths = specOutputPaths(spec)
-    if (paths.length) throw new Error(paths.map(({ line, message }) => `${file}:${line}: 작업 경로: ${message}`).join('\n'))
+    if (paths.length) throw new Error(paths.map(({ line, message }) => `${file}:${line}: 작업 경로: ${message}`).join("\n"))
   }
   const permissions = permissionsOf(text)
   if (required && permissions.length === 0) throw new Error(`지시서에 \`허락:\` 줄이 없다: ${file}`)
   return [
     `지시서 ${file} 를 끝까지 읽고 수행한다.`,
-    ...(spec.format === 'frontmatter' ? ['프론트매터의 common 이 가리키는 공통 지시서도 읽는다.'] : []),
+    ...(spec.format === "frontmatter" ? ["프론트매터의 common 이 가리키는 공통 지시서도 읽는다."] : []),
     ...permissions,
-    '못 읽으면 escalation 으로 알린다.',
-  ].join(' ')
+    "못 읽으면 escalation 으로 알린다.",
+  ].join(" ")
 }
 
 // 이름과 상대 위치를 시작 메시지에 싣고, 임시 폴더와 orch 루트는 worker 쪽에서 얻는다.
 export function artifactInstruction(text: string, repo: string, worktree: string, boardId: string | null): string {
   const spec = readSpecFrontmatter(text)
-  if (spec.format !== 'frontmatter') return ''
+  if (spec.format !== "frontmatter") return ""
   const name = basename(worktree)
-  const result = ['파일 경로 안내. 일회성 파일은 작업 환경에서 `orch paths tmp`를 한 번 실행해 받은 고유 폴더에 둔다.']
-  if (allows(spec.meta, 'pr-create')) {
-    result.push(`PR 본문은 그 폴더의 \`pr-body-${name.replace(/[^\p{L}\p{N}_.-]/gu, '-')}.md\`에 쓰고 PR을 열 때까지 보관한다.`)
+  const result = ["파일 경로 안내. 일회성 파일은 작업 환경에서 `orch paths tmp`를 한 번 실행해 받은 고유 폴더에 둔다."]
+  if (allows(spec.meta, "pr-create")) {
+    result.push(`PR 본문은 그 폴더의 \`pr-body-${name.replace(/[^\p{L}\p{N}_.-]/gu, "-")}.md\`에 쓰고 PR을 열 때까지 보관한다.`)
   }
-  const data = boardId && boardId !== '.' && boardId !== '..' && !/[/\\`\x00-\x1f\x7f]/.test(boardId) ? `data/${boardId}/` : null
+  const data = boardId && boardId !== "." && boardId !== ".." && !/[/\\`\x00-\x1f\x7f]/.test(boardId) ? `data/${boardId}/` : null
   if (data) {
     result.push(`여러 날 다시 쓸 자료는 작업 환경의 \`orch paths root\` 아래 \`${data}\`에 둔다.`)
   }
@@ -328,14 +328,14 @@ export function artifactInstruction(text: string, repo: string, worktree: string
   const stages = featureStagesOf(text) ?? []
   if (spec.meta.loop.plan_handoff) {
     if (data) result.push(`다음 작업에 넘길 계획은 그 아래 \`plan/${basename(spec.meta.branch ?? name)}/\`에 둔다.`)
-  } else if (feature && stages.some(({ name }) => name === 'implementation')) {
-    result.push(`같은 PR에서 쓸 계획은 워크트리의 \`${join(feature, 'tasks', basename(spec.meta.branch ?? name))}/\`에 둔다.`)
+  } else if (feature && stages.some(({ name }) => name === "implementation")) {
+    result.push(`같은 PR에서 쓸 계획은 워크트리의 \`${join(feature, "tasks", basename(spec.meta.branch ?? name))}/\`에 둔다.`)
     // 계획을 커밋한 채 PR 을 열면 머지 전 검사에 막혀 정리 커밋과 CI, 봇 리뷰를 한 번 더 기다린다. 준비됨 보고(worker-report --ready)도 같은 검사로 거절한다
-    result.push('구현과 검증을 마친 뒤 PR을 열기 전에 이 계획 폴더를 지우고 plan 스킬의 `scripts/plan_folders.ts --base <기준 브랜치>`로 남은 계획 폴더가 없는지 확인한다.')
+    result.push("구현과 검증을 마친 뒤 PR을 열기 전에 이 계획 폴더를 지우고 plan 스킬의 `scripts/plan_folders.ts --base <기준 브랜치>`로 남은 계획 폴더가 없는지 확인한다.")
     // 넘겨받은 계획이 없는 항목에 없는 폴더를 안내하면 worker 가 그 폴더를 찾다가 멈춘다
-    if (data && existsSync(join(orchDir(repo), data, 'plan'))) result.push(`넘겨받은 계획은 \`orch paths root\` 아래 \`${data}plan/\`에서 읽는다.`)
+    if (data && existsSync(join(orchDir(repo), data, "plan"))) result.push(`넘겨받은 계획은 \`orch paths root\` 아래 \`${data}plan/\`에서 읽는다.`)
   }
-  return result.join(' ')
+  return result.join(" ")
 }
 
 // 허락 줄이 원격 접속(ssh, 원격 조회, 머신 이름을 쓴 조회)을 허락하는데 worker 선택이 codex 인 곳. 없으면 null 이다.
@@ -349,7 +349,7 @@ const SHARED_DENIAL = /^(?!단\s|다만\s).*?(?:[은는을를]\s*|\s+)(?:하지\
 const LISTED_ACCESS = /(?:조회|접속|명령|읽기|실행|확인)\s*$/
 
 export function remoteWithCodex(text: string): { no: number; phrase: string } | null {
-  if (selectionsOf(text)[0]?.agent !== 'codex') return null
+  if (selectionsOf(text)[0]?.agent !== "codex") return null
   const all = lines(text)
   for (const [index, line] of outsideFences(all).entries()) {
     const m = PERMISSION.exec(line)
@@ -360,10 +360,10 @@ export function remoteWithCodex(text: string): { no: number; phrase: string } | 
         const clause = parts[at]
         const hit = REMOTE.exec(clause)
         if (!hit || !ACCESS.test(clause) || DENY.test(clause)) continue
-        if (/코디네이터\s*가$/.test(clause) && /^(?:worker|워커)\s*(?:은|는)\s*하지\s*않/i.test(parts[at + 2] ?? '')) continue
+        if (/코디네이터\s*가$/.test(clause) && /^(?:worker|워커)\s*(?:은|는)\s*하지\s*않/i.test(parts[at + 2] ?? "")) continue
         // 쉼표로 나열된 동작은 뒤의 금지 서술어를 공유할 수 있다.
         let end = at
-        while (parts[end + 1] === ',' && LISTED_ACCESS.test(parts[end])) end += 2
+        while (parts[end + 1] === "," && LISTED_ACCESS.test(parts[end])) end += 2
         if (end !== at && SHARED_DENIAL.test(parts[end])) continue
         return { no: index + 1, phrase: hit[0] }
       }
@@ -378,8 +378,8 @@ export function coordinatorCommandWarning(text: string): { no: number; command: 
   for (const [index, line] of outsideFences(lines(text)).entries()) {
     const permission = PERMISSION.exec(line)?.[1]
     if (!permission || /ask|코디네이터에게|금지|(?:실행|조회|접속)하지\s*않/.test(permission)) continue
-    if (/(?:\bssh\b|원격|홈\s*서버).*(?:조회|접속|명령|실행)/i.test(permission)) return { no: index + 1, command: 'ssh' }
-    if (/(?:git\s+rm\b|대량\s*삭제|일괄\s*삭제)/i.test(permission)) return { no: index + 1, command: '대량 삭제' }
+    if (/(?:\bssh\b|원격|홈\s*서버).*(?:조회|접속|명령|실행)/i.test(permission)) return { no: index + 1, command: "ssh" }
+    if (/(?:git\s+rm\b|대량\s*삭제|일괄\s*삭제)/i.test(permission)) return { no: index + 1, command: "대량 삭제" }
   }
   return null
 }
@@ -394,27 +394,27 @@ function readAll<K extends string>(args: string[], key: K, onFailure: (reason: s
   let source: unknown = undefined
   let cursor: string | null = null
   for (let first = true; first || cursor !== null; first = false) {
-    const got = orcaJson<Page<K>>(cursor === null ? args : [...args, '--cursor', cursor])
+    const got = orcaJson<Page<K>>(cursor === null ? args : [...args, "--cursor", cursor])
     if (!got.ok) {
       onFailure(got.error)
       return null
     }
-    if (typeof got.data !== 'object' || got.data === null) {
-      onFailure(`${args.join(' ')} 의 응답이 객체가 아니다`)
+    if (typeof got.data !== "object" || got.data === null) {
+      onFailure(`${args.join(" ")} 의 응답이 객체가 아니다`)
       return null
     }
     if (first) source = got.data.scope?.source
     const list = got.data[key]
     if (!Array.isArray(list)) {
-      onFailure(`${args.join(' ')} 의 ${key} 목록이 배열이 아니다`)
+      onFailure(`${args.join(" ")} 의 ${key} 목록이 배열이 아니다`)
       return null
     }
-    for (const row of list) if (typeof row === 'object' && row !== null) rows.push(row as Record<string, unknown>)
+    for (const row of list) if (typeof row === "object" && row !== null) rows.push(row as Record<string, unknown>)
     const next = got.data.page?.nextCursor
-    cursor = typeof next === 'string' && next ? next : null
+    cursor = typeof next === "string" && next ? next : null
     if (cursor !== null) {
       if (seen.has(cursor)) {
-        onFailure(`${args.join(' ')} 의 cursor 가 반복된다`)
+        onFailure(`${args.join(" ")} 의 cursor 가 반복된다`)
         return null
       }
       seen.add(cursor)
@@ -444,21 +444,21 @@ function readAll<K extends string>(args: string[], key: K, onFailure: (reason: s
 // 옮기기 전 live_specs.py 도 같았다.
 // 조회가 하나라도 실패하면(중간 페이지 실패 포함) null 이다.
 export function liveSpecPaths(run: string | null, knownWorkers?: Record<string, unknown>[], onFailure: (reason: string) => void = () => {}): Set<string> | null {
-  const scope = run === null ? [] : ['--run', run]
-  const workers = knownWorkers && run ? { rows: knownWorkers, source: 'flag' } : readAll(['orchestration', 'worker-list', ...scope, '--limit', PAGE_LIMIT], 'workers', onFailure)
+  const scope = run === null ? [] : ["--run", run]
+  const workers = knownWorkers && run ? { rows: knownWorkers, source: "flag" } : readAll(["orchestration", "worker-list", ...scope, "--limit", PAGE_LIMIT], "workers", onFailure)
   if (workers === null) return null
-  if (run === null && workers.source !== 'all') {
+  if (run === null && workers.source !== "all") {
     onFailure(`worker-list 가 전체 Run 범위가 아니다(scope.source=${String(workers.source)})`)
     return null
   }
-  const tasks = readAll(['orchestration', 'task-list', ...scope], 'tasks', onFailure)
+  const tasks = readAll(["orchestration", "task-list", ...scope], "tasks", onFailure)
   if (tasks === null) {
     if (run === null) return scanAllRuns(workers.rows, onFailure)
     return null
   }
   const activeTasks = new Set(workers.rows.filter((w) => ACTIVE.has(String(w.dispatchStatus))).map((w) => w.taskId))
   if (run === null) {
-    if (tasks.source !== undefined && tasks.source !== 'all') {
+    if (tasks.source !== undefined && tasks.source !== "all") {
       onFailure(`task-list 가 전체 Run 범위가 아니다(scope.source=${String(tasks.source)})`)
       return null
     }
@@ -472,7 +472,7 @@ export function liveSpecPaths(run: string | null, knownWorkers?: Record<string, 
   const paths = new Set<string>()
   for (const task of tasks.rows) {
     if (!ACTIVE.has(String(task.status)) && !activeTasks.has(task.id)) continue
-    const spec = typeof task.spec === 'string' ? task.spec : ''
+    const spec = typeof task.spec === "string" ? task.spec : ""
     for (const path of specPaths(spec)) paths.add(path)
   }
   return paths
@@ -486,7 +486,7 @@ function liveOf(workers: Record<string, unknown>[], tasks: Record<string, unknow
   const paths = new Set<string>()
   for (const task of tasks) {
     if (!ACTIVE.has(String(task.status)) && !activeTasks.has(task.id)) continue
-    const spec = typeof task.spec === 'string' ? task.spec : ''
+    const spec = typeof task.spec === "string" ? task.spec : ""
     for (const path of specPaths(spec)) paths.add(path)
   }
   return paths
@@ -504,7 +504,7 @@ export function allLiveSpecPaths(known?: { runs: string[]; workers: Record<strin
     if (known.workers.some((row) => !known.runs.includes(String(row.runId)))) return null
     for (const run of known.runs) {
       const workers = known.workers.filter((row) => row.runId === run)
-      const tasks = readAll(['orchestration', 'task-list', '--run', run], 'tasks')
+      const tasks = readAll(["orchestration", "task-list", "--run", run], "tasks")
       const live = tasks === null ? null : liveOf(workers, tasks.rows)
       if (live === null) return null
       for (const path of live) paths.add(path)
@@ -522,43 +522,43 @@ function scanAllRuns(knownWorkers?: Record<string, unknown>[], onFailure: (reaso
   const seen = new Set<string>()
   let cursor: string | null = null
   for (;;) {
-    const got = orcaJson<{ runs?: unknown; nextCursor?: unknown }>(['orchestration', 'run-list', '--limit', PAGE_LIMIT, ...(cursor ? ['--cursor', cursor] : [])])
+    const got = orcaJson<{ runs?: unknown; nextCursor?: unknown }>(["orchestration", "run-list", "--limit", PAGE_LIMIT, ...(cursor ? ["--cursor", cursor] : [])])
     if (!got.ok) {
       onFailure(got.error)
       return null
     }
-    if (typeof got.data !== 'object' || got.data === null || !Array.isArray(got.data.runs)) {
-      onFailure('run-list 의 runs 목록이 배열이 아니다')
+    if (typeof got.data !== "object" || got.data === null || !Array.isArray(got.data.runs)) {
+      onFailure("run-list 의 runs 목록이 배열이 아니다")
       return null
     }
     for (const row of got.data.runs) {
-      if (typeof row !== 'object' || row === null || typeof (row as { id?: unknown }).id !== 'string') {
-        onFailure('run-list 의 Run id 가 문자열이 아니다')
+      if (typeof row !== "object" || row === null || typeof (row as { id?: unknown }).id !== "string") {
+        onFailure("run-list 의 Run id 가 문자열이 아니다")
         return null
       }
       ids.push((row as { id: string }).id)
     }
     const next = got.data.nextCursor
-    if (next === undefined || next === null || next === '') break
-    if (typeof next !== 'string') {
-      onFailure('run-list 의 cursor 가 문자열이 아니다')
+    if (next === undefined || next === null || next === "") break
+    if (typeof next !== "string") {
+      onFailure("run-list 의 cursor 가 문자열이 아니다")
       return null
     }
     if (seen.has(next)) {
-      onFailure('run-list 의 cursor 가 반복된다')
+      onFailure("run-list 의 cursor 가 반복된다")
       return null
     }
     seen.add(next)
     cursor = next
   }
   if (knownWorkers?.some((row) => !ids.includes(String(row.runId)))) {
-    onFailure('worker 의 Run 이 Run 목록에 없다')
+    onFailure("worker 의 Run 이 Run 목록에 없다")
     return null
   }
   const paths = new Set<string>()
   for (const id of new Set(ids)) {
-    const workers = knownWorkers ? { rows: knownWorkers.filter((row) => row.runId === id) } : readAll(['orchestration', 'worker-list', '--run', id, '--limit', PAGE_LIMIT], 'workers', onFailure)
-    const tasks = workers === null ? null : readAll(['orchestration', 'task-list', '--run', id], 'tasks', (reason) => onFailure(`Run ${id}: ${reason}`))
+    const workers = knownWorkers ? { rows: knownWorkers.filter((row) => row.runId === id) } : readAll(["orchestration", "worker-list", "--run", id, "--limit", PAGE_LIMIT], "workers", onFailure)
+    const tasks = workers === null ? null : readAll(["orchestration", "task-list", "--run", id], "tasks", (reason) => onFailure(`Run ${id}: ${reason}`))
     if (tasks === null || workers === null) return null
     const live = liveOf(workers.rows, tasks.rows)
     if (live === null) {
@@ -573,11 +573,11 @@ function scanAllRuns(knownWorkers?: Record<string, unknown>[], onFailure: (reaso
 // 그 Run 의 Task 가 쓴 지시서의 실경로 집합. 상태와 상관없이 그 Run 의 모든 Task 를 본다. 조회가 실패하면 null 이다.
 // handoff-cleanup --run 이 그 Run 의 지시서만 옮기는 데 쓴다(ADR-012 가 들였고 지금 Run 규칙은 ADR-035).
 export function runSpecPaths(run: string, onFailure: (reason: string) => void = () => {}): Set<string> | null {
-  const tasks = readAll(['orchestration', 'task-list', '--run', run], 'tasks', onFailure)
+  const tasks = readAll(["orchestration", "task-list", "--run", run], "tasks", onFailure)
   if (tasks === null) return null
   const paths = new Set<string>()
   for (const task of tasks.rows) {
-    const spec = typeof task.spec === 'string' ? task.spec : ''
+    const spec = typeof task.spec === "string" ? task.spec : ""
     for (const path of specPaths(spec)) paths.add(path)
   }
   return paths
@@ -595,8 +595,8 @@ export function specCandidates(opts: { specsDir: string; name: string; branch?: 
   const specs = [join(specsDir, `${name}.md`), join(specsDir, `spec-${name}.md`)]
   const names = [name]
   if (branch) {
-    const slash = branch.indexOf('/')
-    names.push(branch.replaceAll('/', '-'), slash < 0 ? branch : branch.slice(slash + 1))
+    const slash = branch.indexOf("/")
+    names.push(branch.replaceAll("/", "-"), slash < 0 ? branch : branch.slice(slash + 1))
   }
   if (prNumber) names.push(String(prNumber))
   const parent = dirname(resolve(specsDir))
@@ -611,14 +611,14 @@ export function specsOnBranch(specsDir: string, branch: string): string[] {
   if (!branch) return []
   let names: string[]
   try {
-    names = readdirSync(specsDir).filter((name) => name.endsWith('.md'))
+    names = readdirSync(specsDir).filter((name) => name.endsWith(".md"))
   } catch {
     return []
   }
   return names.sort().flatMap((name) => {
     const file = join(specsDir, name)
     try {
-      return branchesOf(readFileSync(file, 'utf8')).includes(branch) ? [file] : []
+      return branchesOf(readFileSync(file, "utf8")).includes(branch) ? [file] : []
     } catch {
       return []
     }
@@ -646,7 +646,7 @@ function moveFile(from: string, to: string): void {
   try {
     renameSync(from, to)
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e
+    if ((e as NodeJS.ErrnoException).code !== "EXDEV") throw e
     copyFileSync(from, to)
     unlinkSync(from)
   }
@@ -661,15 +661,15 @@ export function moveToTrash(from: string, destDir: string): string {
 }
 
 const KIND = {
-  spec: { object: '지시서를', subject: '지시서' },
-  pr: { object: 'PR 본문을', subject: 'PR 본문' },
+  spec: { object: "지시서를", subject: "지시서" },
+  pr: { object: "PR 본문을", subject: "PR 본문" },
 } as const
 
 // 정리와 마무리가 같은 휴지통 폴더를 쓰게 하는 기본 경로. root 를 주면 그 아래, 없으면 ORCH_TRASH_ROOT,
 // 그것도 없으면 ~/.Trash 다. 날짜 폴더 이름은 cleanup-sweep 의 --trash 기본과 같다.
-export function cleanupTrashDir(root = process.env.ORCH_TRASH_ROOT || join(homedir(), '.Trash')): string {
+export function cleanupTrashDir(root = process.env.ORCH_TRASH_ROOT || join(homedir(), ".Trash")): string {
   const day = new Date()
-  const stamp = `${day.getFullYear()}${String(day.getMonth() + 1).padStart(2, '0')}${String(day.getDate()).padStart(2, '0')}`
+  const stamp = `${day.getFullYear()}${String(day.getMonth() + 1).padStart(2, "0")}${String(day.getDate()).padStart(2, "0")}`
   return join(root, `orch-cleanup-${stamp}`)
 }
 
@@ -696,28 +696,28 @@ export function deleteSpecs(opts: { root: string; specs: string[]; prBodies: str
     kept.push({ path: target, reason })
     log(`${KIND[kind].object} 남긴다 ${target}: ${reason}`)
   }
-  const items = [...opts.specs.map((target) => ({ target, kind: 'spec' as const })), ...opts.prBodies.map((target) => ({ target, kind: 'pr' as const }))]
+  const items = [...opts.specs.map((target) => ({ target, kind: "spec" as const })), ...opts.prBodies.map((target) => ({ target, kind: "pr" as const }))]
   for (const { target, kind } of items) {
     if (!isFile(target)) continue
     if (live === null) {
-      keep(target, kind, '살아 있는 지시서 목록을 읽지 못했다')
+      keep(target, kind, "살아 있는 지시서 목록을 읽지 못했다")
       continue
     }
     const real = realPath(target)
     if (live.has(real)) {
-      keep(target, kind, '살아 있는 dispatch 가 쓴다')
+      keep(target, kind, "살아 있는 dispatch 가 쓴다")
       continue
     }
     // root 자신은 안으로 치지 않는다. 지울 대상은 root 아래의 파일이다.
     if (real === rootReal || !inside(real, rootReal)) {
-      keep(target, kind, 'orch 루트 밖이다')
+      keep(target, kind, "orch 루트 밖이다")
       continue
     }
-    if (kind === 'spec') {
+    if (kind === "spec") {
       try {
-        const spec = readSpecFrontmatter(readFileSync(real, 'utf8'))
-        if (spec.format === 'invalid') {
-          keep(target, kind, specDiagnostics(spec).join('; '))
+        const spec = readSpecFrontmatter(readFileSync(real, "utf8"))
+        if (spec.format === "invalid") {
+          keep(target, kind, specDiagnostics(spec).join("; "))
           continue
         }
       } catch (error) {
@@ -729,7 +729,7 @@ export function deleteSpecs(opts: { root: string; specs: string[]; prBodies: str
     if (!apply) {
       log(`${KIND[kind].object} 휴지통으로 옮길 것 ${target}`)
       removed.push(target)
-      if (kind === 'spec' && existsSync(attachmentOf(real)) && lstatSync(attachmentOf(real)).isDirectory()) log(`지시서 첨부를 휴지통으로 옮길 것 ${attachmentOf(real)}`)
+      if (kind === "spec" && existsSync(attachmentOf(real)) && lstatSync(attachmentOf(real)).isDirectory()) log(`지시서 첨부를 휴지통으로 옮길 것 ${attachmentOf(real)}`)
       continue
     }
     const dest = uniqueDest(join(resolve(mode.trash), rel))
@@ -742,14 +742,14 @@ export function deleteSpecs(opts: { root: string; specs: string[]; prBodies: str
     }
     log(`${KIND[kind].subject} 옮김 ${target} -> ${dest}`)
     removed.push(target)
-    if (kind === 'spec') moveAttachment(real, rootReal, root, mode.trash, log)
+    if (kind === "spec") moveAttachment(real, rootReal, root, mode.trash, log)
   }
   return { removed, kept }
 }
 
 // 지시서에 딸린 코디네이터 입력 폴더. specs/<지시서 이름>/ 이고 지시서 이름은 파일 이름에서 .md 와 앞의 spec- 를 뗀 것이다
 export function attachmentOf(spec: string): string {
-  return join(dirname(spec), basename(spec, extname(spec)).replace(/^spec-/, ''))
+  return join(dirname(spec), basename(spec, extname(spec)).replace(/^spec-/, ""))
 }
 
 function moveAttachment(spec: string, rootReal: string, root: string, trash: string, log: (line: string) => void): void {
@@ -765,7 +765,7 @@ function moveAttachment(spec: string, rootReal: string, root: string, trash: str
     try {
       renameSync(dir, dest)
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e
+      if ((e as NodeJS.ErrnoException).code !== "EXDEV") throw e
       cpSync(dir, dest, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true })
       rmSync(dir, { recursive: true })
     }
@@ -781,12 +781,12 @@ export function taskFirstLine(text: string): { text: string; line: number } | nu
   return markdownTaskFirstLine(text)
 }
 
-export { LINE_BREAK } from '../../core/text.ts'
+export { LINE_BREAK } from "../../core/text.ts"
 
 export function featureStageLine(text: string): { text: string; line: number } | null {
   const spec = readSpecFrontmatter(text)
-  if (spec.format === 'frontmatter') return spec.meta.loop.stages ? { text: spec.meta.loop.stages, line: spec.line(['loop', 'stages']) } : null
-  if (spec.format === 'invalid') return null
+  if (spec.format === "frontmatter") return spec.meta.loop.stages ? { text: spec.meta.loop.stages, line: spec.line(["loop", "stages"]) } : null
+  if (spec.format === "invalid") return null
   const visible = outsideFences(lines(text))
   for (const [index, line] of visible.entries()) {
     if (/^##\s/.test(line)) break
@@ -800,16 +800,16 @@ export function featureStageLine(text: string): { text: string; line: number } |
 // 옛 변환기가 YAML 본문에 남긴 PR 줄도 첫 절 앞에서 읽는다
 export function prRowLine(text: string): { text: string; line: number } | null {
   const spec = readSpecFrontmatter(text)
-  if (spec.format === 'invalid') return null
-  if (spec.format === 'frontmatter' && spec.meta.board.pr_row !== undefined) {
-    return { text: String(spec.meta.board.pr_row), line: spec.line(['board', 'pr_row']) }
+  if (spec.format === "invalid") return null
+  if (spec.format === "frontmatter" && spec.meta.board.pr_row !== undefined) {
+    return { text: String(spec.meta.board.pr_row), line: spec.line(["board", "pr_row"]) }
   }
-  const offset = spec.format === 'frontmatter' ? spec.bodyLine - 1 : 0
-  const visible = outsideFences(lines(spec.format === 'frontmatter' ? spec.body : text))
+  const offset = spec.format === "frontmatter" ? spec.bodyLine - 1 : 0
+  const visible = outsideFences(lines(spec.format === "frontmatter" ? spec.body : text))
   for (const [index, line] of visible.entries()) {
     if (/^##\s/.test(line)) break
     const match = /^\s*(?:[-*]\s+)?PR 줄\s*:\s*(.*)$/.exec(line)
-    if (match) return { text: match[1].trim().replace(/^`+|`+$/g, ''), line: offset + index + 1 }
+    if (match) return { text: match[1].trim().replace(/^`+|`+$/g, ""), line: offset + index + 1 }
   }
   return null
 }
@@ -830,21 +830,21 @@ export function featureSpecTarget(first: string): string | null {
   return match
     ? match[1]
         .trim()
-        .replace(/^`+|`+$/g, '')
+        .replace(/^`+|`+$/g, "")
         .trim()
     : null
 }
 
 export function featureSpecOf(text: string): string | null {
   const spec = readSpecFrontmatter(text)
-  if (spec.format === 'frontmatter') return spec.meta.loop.spec ?? (spec.meta.loop.new ? '새로 쓴다' : null)
-  if (spec.format === 'invalid') return null
-  return featureSpecTarget(taskFirstLine(text)?.text ?? '')
+  if (spec.format === "frontmatter") return spec.meta.loop.spec ?? (spec.meta.loop.new ? "새로 쓴다" : null)
+  if (spec.format === "invalid") return null
+  return featureSpecTarget(taskFirstLine(text)?.text ?? "")
 }
 
 export function featureFolderOf(text: string, root: string): string | null {
   const target = featureSpecOf(text)
-  if (!target || target === '새로 쓴다') return null
+  if (!target || target === "새로 쓴다") return null
   const folder = relative(root, dirname(resolve(root, target)))
-  return !folder || folder === '..' || folder.startsWith('../') || isAbsolute(folder) ? null : folder
+  return !folder || folder === ".." || folder.startsWith("../") || isAbsolute(folder) ? null : folder
 }

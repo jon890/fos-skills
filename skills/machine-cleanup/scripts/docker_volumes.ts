@@ -18,11 +18,11 @@
 //
 // 종료 코드: 0 조사 완료, 1 docker 를 쓸 수 없음.
 
-import { writeFileSync } from 'node:fs'
-import { readArgs, type Entry } from './cli.ts'
-import { isMain, rjust, runText, write } from './io.ts'
-import { PY_SPACE, pyHead, pySplitLines, pyStrCompare, pyStrip } from './kit/py.ts'
-import { dumpJson, formatLocal, fromIsoFormat, loadJson, osErrorMessage, parsePyFloat, parsePyInt, PyFloat, pyFixed, pyG, pyTime, splitWhitespace } from './pylike.ts'
+import { writeFileSync } from "node:fs"
+import { readArgs, type Entry } from "./cli.ts"
+import { isMain, rjust, runText, write } from "./io.ts"
+import { PY_SPACE, pyHead, pySplitLines, pyStrCompare, pyStrip } from "./kit/py.ts"
+import { dumpJson, formatLocal, fromIsoFormat, loadJson, osErrorMessage, parsePyFloat, parsePyInt, PyFloat, pyFixed, pyG, pyTime, splitWhitespace } from "./pylike.ts"
 
 const USAGE = `usage: docker_volumes.ts [-h] [--context CONTEXT] [--recent-hours RECENT_HOURS]
                          [--peek N|all] [--peek-image PEEK_IMAGE] [--json]
@@ -43,24 +43,24 @@ options:
   --json-out FILE
 `
 
-export const KINDS = ['postgres', 'mysql', 'other']
+export const KINDS = ["postgres", "mysql", "other"]
 const UNITS: Record<string, number> = { B: 1, KB: 1000, MB: 1000 ** 2, GB: 1000 ** 3, TB: 1000 ** 4 }
 const SIZE_RE = new RegExp(`^([0-9.]+)${PY_SPACE}*([kKMGT]?B)(?=\\n?$)`)
-const PEEK_PREFERENCE = ['alpine', 'busybox', 'debian', 'ubuntu']
-const MYSQL_MARKERS = ['ibdata1', '#innodb_redo', 'mysql', 'auto.cnf']
+const PEEK_PREFERENCE = ["alpine", "busybox", "debian", "ubuntu"]
+const MYSQL_MARKERS = ["ibdata1", "#innodb_redo", "mysql", "auto.cnf"]
 
 const ENTRY: Entry = {
-  prog: 'docker_volumes.ts',
+  prog: "docker_volumes.ts",
   usage: USAGE,
   help: HELP,
   spec: {
     options: [
-      { name: 'context', value: true },
-      { name: 'recent-hours', value: true, float: true },
-      { name: 'peek', value: true, check: (text) => (peekCount(text) === null ? '정수 또는 all 이어야 한다' : null) },
-      { name: 'peek-image', value: true },
-      { name: 'json', value: false },
-      { name: 'json-out', value: true },
+      { name: "context", value: true },
+      { name: "recent-hours", value: true, float: true },
+      { name: "peek", value: true, check: (text) => (peekCount(text) === null ? "정수 또는 all 이어야 한다" : null) },
+      { name: "peek-image", value: true },
+      { name: "json", value: false },
+      { name: "json-out", value: true },
     ],
     positionals: [],
   },
@@ -76,7 +76,7 @@ export function useContext(name: string | null): void {
 }
 
 // docker 에 넘길 인자. context 를 골랐으면 맨 앞에 `--context NAME` 을 붙인다
-export const dockerArgv = (args: string[]): string[] => ['docker', ...(activeContext ? ['--context', activeContext] : []), ...args]
+export const dockerArgv = (args: string[]): string[] => ["docker", ...(activeContext ? ["--context", activeContext] : []), ...args]
 
 // docker 명령의 표준 출력. 실행하지 못하거나 시간이 넘거나 종료 코드가 0 이 아니면 DockerError 다(옛 구현의 RuntimeError, OSError, TimeoutExpired)
 export function docker(args: string[], timeoutSec = 120): string {
@@ -93,14 +93,14 @@ export function isAnonymous(name: string): boolean {
 
 // `256.6MB`, `0B`, `12kB` 를 바이트로 바꾼다. 알아볼 수 없으면 null 이다
 export function parseSize(text: string | null | undefined): number | null {
-  const m = SIZE_RE.exec(pyStrip(text ?? ''))
+  const m = SIZE_RE.exec(pyStrip(text ?? ""))
   if (!m) return null
   return Math.trunc(parsePyFloat(m[1]) * UNITS[m[2].toUpperCase()])
 }
 
 export function formatSize(num: number): string {
-  for (const unit of ['B', 'KB', 'MB', 'GB']) {
-    if (num < 1000) return unit === 'B' ? `${pyFixed(num, 0)}${unit}` : `${pyFixed(num, 1)}${unit}`
+  for (const unit of ["B", "KB", "MB", "GB"]) {
+    if (num < 1000) return unit === "B" ? `${pyFixed(num, 0)}${unit}` : `${pyFixed(num, 1)}${unit}`
     num /= 1000
   }
   return `${pyFixed(num, 1)}TB`
@@ -116,8 +116,8 @@ export type Volume = { name: string; created_ts: number | null; size_bytes: numb
 // 생성 시각을 모르거나 기준 시간 안이면 '최근', 아니면 '후보' 다
 export function classifyVolume(vol: { created_ts: number | null }, now: number, recentHours: number): string {
   const ts = vol.created_ts
-  if (ts === null || now - ts < recentHours * 3600) return '최근'
-  return '후보'
+  if (ts === null || now - ts < recentHours * 3600) return "최근"
+  return "후보"
 }
 
 // dangling volume 이름 목록과 생성 시각, 크기 표로 익명 volume 항목을 만든다. 큰 순서로 정렬한다
@@ -125,7 +125,7 @@ export function buildVolumes(names: string[], created: Map<string, number | null
   const items: Volume[] = []
   for (const name of names) {
     if (!isAnonymous(name)) continue
-    const vol: Volume = { name, created_ts: created.get(name) ?? null, size_bytes: sizes.get(name) ?? null, class: '' }
+    const vol: Volume = { name, created_ts: created.get(name) ?? null, size_bytes: sizes.get(name) ?? null, class: "" }
     vol.class = classifyVolume(vol, now, recentHours)
     items.push(vol)
   }
@@ -135,16 +135,16 @@ export function buildVolumes(names: string[], created: Map<string, number | null
 // 최상위 항목 이름 목록으로 내용 종류를 정한다. PG_VERSION 이 있으면 postgres, MySQL 표지가 있으면 mysql, 아니면 other 다
 export function classifyKind(entries: string[]): string {
   const names = new Set(entries)
-  if (names.has('PG_VERSION')) return 'postgres'
-  if (MYSQL_MARKERS.some((m) => names.has(m))) return 'mysql'
-  return 'other'
+  if (names.has("PG_VERSION")) return "postgres"
+  if (MYSQL_MARKERS.some((m) => names.has(m))) return "mysql"
+  return "other"
 }
 
 // 열어 본(kind 가 있는) 후보의 종류별 개수와 크기를 더한다
 export function summarizeKinds(items: Volume[]): Record<string, { count: number; size_bytes: number }> {
   const out: Record<string, { count: number; size_bytes: number }> = {}
   for (const vol of items) {
-    if (vol.class !== '후보' || vol.kind === null || vol.kind === undefined) continue
+    if (vol.class !== "후보" || vol.kind === null || vol.kind === undefined) continue
     const slot = (out[vol.kind] ??= { count: 0, size_bytes: 0 })
     slot.count += 1
     slot.size_bytes += vol.size_bytes ?? 0
@@ -154,7 +154,7 @@ export function summarizeKinds(items: Volume[]): Record<string, { count: number;
 
 // `--peek` 값. 정수 또는 `all` 이다. 알아볼 수 없으면 null
 export function peekCount(text: string): number | null {
-  if (text === 'all') return Infinity
+  if (text === "all") return Infinity
   try {
     return parsePyInt(text)
   } catch {
@@ -164,7 +164,7 @@ export function peekCount(text: string): number | null {
 
 export function summarize(items: Volume[]): Record<string, { count: number; size_bytes: number }> {
   const out: Record<string, { count: number; size_bytes: number }> = {}
-  for (const cls of ['후보', '최근']) {
+  for (const cls of ["후보", "최근"]) {
     const picked = items.filter((v) => v.class === cls)
     out[cls] = { count: picked.length, size_bytes: picked.reduce((sum, v) => sum + (v.size_bytes ?? 0), 0) }
   }
@@ -172,12 +172,12 @@ export function summarize(items: Volume[]): Record<string, { count: number; size
 }
 
 export function hasRyuk(imageLines: string[]): boolean {
-  return imageLines.some((line) => line.includes('ryuk'))
+  return imageLines.some((line) => line.includes("ryuk"))
 }
 
 export function pickPeekImage(refs: string[]): string | null {
   for (const pref of PEEK_PREFERENCE) {
-    for (const ref of refs) if (ref.split('/').at(-1)!.split(':')[0] === pref && !ref.endsWith(':<none>')) return ref
+    for (const ref of refs) if (ref.split("/").at(-1)!.split(":")[0] === pref && !ref.endsWith(":<none>")) return ref
   }
   return null
 }
@@ -185,7 +185,7 @@ export function pickPeekImage(refs: string[]): string | null {
 // volume 의 최상위 항목을 읽기 전용으로 본다. 실패하면 오류 문장을 돌려준다
 function peek(name: string, image: string): [string[] | null, string | null] {
   try {
-    const out = docker(['run', '--rm', '--pull=never', '--network', 'none', '-v', `${name}:/v:ro`, '--entrypoint', 'ls', image, '-A', '/v'], 60)
+    const out = docker(["run", "--rm", "--pull=never", "--network", "none", "-v", `${name}:/v:ro`, "--entrypoint", "ls", image, "-A", "/v"], 60)
     return [splitWhitespace(out), null]
   } catch (error) {
     return [null, pyHead((error as Error).message, 120)]
@@ -196,11 +196,11 @@ const lines = pySplitLines
 
 export function main(argv: string[]): number {
   const args = readArgs(argv, ENTRY)
-  if (typeof args === 'number') return args
-  const recentGiven = args.options['recent-hours'] as string | undefined
+  if (typeof args === "number") return args
+  const recentGiven = args.options["recent-hours"] as string | undefined
   const recentHours = recentGiven === undefined ? 24 : parsePyFloat(recentGiven)
   const peekN = args.options.peek === undefined ? 0 : peekCount(args.options.peek as string)!
-  const jsonOut = args.options['json-out'] as string | undefined
+  const jsonOut = args.options["json-out"] as string | undefined
   const context = (args.options.context as string | undefined) ?? null
   useContext(context)
   let names: string[]
@@ -209,14 +209,14 @@ export function main(argv: string[]): number {
   let running: string[]
   let refs: string[]
   try {
-    names = splitWhitespace(docker(['volume', 'ls', '-f', 'dangling=true', '-q']))
+    names = splitWhitespace(docker(["volume", "ls", "-f", "dangling=true", "-q"]))
     const anon = names.filter(isAnonymous)
     created = new Map()
-    if (anon.length) for (const entry of loadJson(docker(['volume', 'inspect', ...anon])) as Record<string, any>[]) created.set(entry.Name, parseCreated(entry.CreatedAt))
-    const df = loadJson(docker(['system', 'df', '-v', '--format', '{{json .Volumes}}'], 300) || '[]') as Record<string, any>[]
+    if (anon.length) for (const entry of loadJson(docker(["volume", "inspect", ...anon])) as Record<string, any>[]) created.set(entry.Name, parseCreated(entry.CreatedAt))
+    const df = loadJson(docker(["system", "df", "-v", "--format", "{{json .Volumes}}"], 300) || "[]") as Record<string, any>[]
     sizes = new Map(df.map((v) => [v.Name, parseSize(v.Size)]))
-    running = lines(docker(['ps', '--format', '{{.Image}}']))
-    refs = lines(docker(['images', '--format', '{{.Repository}}:{{.Tag}}']))
+    running = lines(docker(["ps", "--format", "{{.Image}}"]))
+    refs = lines(docker(["images", "--format", "{{.Repository}}:{{.Tag}}"]))
   } catch (error) {
     write(2, `docker 를 쓸 수 없다: ${(error as Error).message}\n`)
     return 1
@@ -227,10 +227,10 @@ export function main(argv: string[]): number {
   const totals = summarize(items)
   const ryuk = hasRyuk(running)
   const peeks = new Map<string, [string[] | null, string | null]>()
-  const image = (args.options['peek-image'] as string | undefined) ?? pickPeekImage(refs)
+  const image = (args.options["peek-image"] as string | undefined) ?? pickPeekImage(refs)
   if (peekN > 0) {
-    if (!image) write(2, '경고: 내용을 열 로컬 이미지가 없어 --peek 을 건너뛴다. --peek-image 로 지정한다\n')
-    else for (const vol of items.filter((v) => v.class === '후보').slice(0, peekN)) peeks.set(vol.name, peek(vol.name, image))
+    if (!image) write(2, "경고: 내용을 열 로컬 이미지가 없어 --peek 을 건너뛴다. --peek-image 로 지정한다\n")
+    else for (const vol of items.filter((v) => v.class === "후보").slice(0, peekN)) peeks.set(vol.name, peek(vol.name, image))
   }
 
   for (const vol of items) {
@@ -265,27 +265,27 @@ export function main(argv: string[]): number {
   }
 
   if (context) write(1, `## context: ${context}\n`)
-  if (ryuk) write(1, '경고: testcontainers ryuk 가 떠 있다. 다른 세션이 테스트 중이므로 지우기 전에 사용자에게 알린다\n')
-  for (const cls of ['후보', '최근']) {
-    const title = cls === '후보' ? '후보(하루 넘은 dangling 익명 volume)' : `최근(${pyG(recentHours)}시간 안, 후보에서 뺀다)`
+  if (ryuk) write(1, "경고: testcontainers ryuk 가 떠 있다. 다른 세션이 테스트 중이므로 지우기 전에 사용자에게 알린다\n")
+  for (const cls of ["후보", "최근"]) {
+    const title = cls === "후보" ? "후보(하루 넘은 dangling 익명 volume)" : `최근(${pyG(recentHours)}시간 안, 후보에서 뺀다)`
     write(1, `## ${title}\n`)
     for (const vol of items.filter((v) => v.class === cls)) {
-      const made = vol.created_ts ? formatLocal(vol.created_ts) : '-'
-      const size = vol.size_bytes !== null ? formatSize(vol.size_bytes) : '?'
+      const made = vol.created_ts ? formatLocal(vol.created_ts) : "-"
+      const size = vol.size_bytes !== null ? formatSize(vol.size_bytes) : "?"
       write(1, `${rjust(size, 9)}  ${made}  ${vol.name}\n`)
       const found = peeks.get(vol.name)
       if (found) {
         const [entries, err] = found
-        const shown = entries !== null ? `[${vol.kind}] ${entries.slice(0, 12).join(' ')}` : `열지 못함: ${err}`
+        const shown = entries !== null ? `[${vol.kind}] ${entries.slice(0, 12).join(" ")}` : `열지 못함: ${err}`
         write(1, `           내용: ${shown}\n`)
       }
     }
   }
-  write(1, '\n## 합계\n')
-  for (const cls of ['후보', '최근']) write(1, `${rjust(String(totals[cls].count), 4)}개 ${rjust(formatSize(totals[cls].size_bytes), 9)}  ${cls}\n`)
+  write(1, "\n## 합계\n")
+  for (const cls of ["후보", "최근"]) write(1, `${rjust(String(totals[cls].count), 4)}개 ${rjust(formatSize(totals[cls].size_bytes), 9)}  ${cls}\n`)
   const kinds = payload.kind_totals
   if (Object.keys(kinds).length) {
-    write(1, '\n## 열어 본 후보의 종류별 합계\n')
+    write(1, "\n## 열어 본 후보의 종류별 합계\n")
     for (const kind of KINDS) if (kind in kinds) write(1, `${rjust(String(kinds[kind].count), 4)}개 ${rjust(formatSize(kinds[kind].size_bytes), 9)}  ${kind}\n`)
   }
   return 0

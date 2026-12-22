@@ -16,63 +16,63 @@
 //     parsePyInt       int(str)
 //     escapeRegExp     re.escape 와 같은 뜻
 
-import { lstatSync, readdirSync, readlinkSync, statSync } from 'node:fs'
-import { dirname } from 'node:path'
-import { PY_SPACE, pyInt } from './kit/py.ts'
+import { lstatSync, readdirSync, readlinkSync, statSync } from "node:fs"
+import { dirname } from "node:path"
+import { PY_SPACE, pyInt } from "./kit/py.ts"
 
-export const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+export const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
 // \s, \S 를 Python re 의 공백 집합으로 바꾼다. JS 의 \s 는 U+FEFF 를 공백으로 보고 \x1c~\x1f, \x85 를 보지 않는다
 const SPACE_INNER = PY_SPACE.slice(1, -1)
 
 export function pyre(re: RegExp): RegExp {
-  const src = re.source.replaceAll('[\\s\\S]', '[^]')
-  let out = ''
+  const src = re.source.replaceAll("[\\s\\S]", "[^]")
+  let out = ""
   let inClass = false
   for (let i = 0; i < src.length; i++) {
     const ch = src[i]
-    if (ch === '\\') {
+    if (ch === "\\") {
       const next = src[++i]
-      if (next === 's') out += inClass ? SPACE_INNER : PY_SPACE
-      else if (next === 'S') out += inClass ? '\\S' : `[^${SPACE_INNER}]`
+      if (next === "s") out += inClass ? SPACE_INNER : PY_SPACE
+      else if (next === "S") out += inClass ? "\\S" : `[^${SPACE_INNER}]`
       else out += ch + next
       continue
     }
-    if (ch === '[' && !inClass) inClass = true
-    else if (ch === ']' && inClass) inClass = false
+    if (ch === "[" && !inClass) inClass = true
+    else if (ch === "]" && inClass) inClass = false
     out += ch
   }
   return new RegExp(out, re.flags)
 }
 
 // Python 3 의 \w. 영숫자(L, N 범주)와 밑줄이다. \b 는 이 클래스의 앞뒤 lookaround 로 쓴다
-export const WORD = '[\\p{L}\\p{N}_]'
+export const WORD = "[\\p{L}\\p{N}_]"
 export const NOT_WORD_BEFORE = `(?<!${WORD})`
 export const NOT_WORD_AFTER = `(?!${WORD})`
 
 // pathlib
 
-const pieces = (text: string) => text.split('/').filter((part) => part !== '' && part !== '.')
+const pieces = (text: string) => text.split("/").filter((part) => part !== "" && part !== ".")
 
 export function pyPath(text: string): string {
-  const joined = pieces(text).join('/')
-  if (text.startsWith('/')) return `/${joined}`
-  return joined === '' ? '.' : joined
+  const joined = pieces(text).join("/")
+  if (text.startsWith("/")) return `/${joined}`
+  return joined === "" ? "." : joined
 }
 
 export function pathParts(text: string): string[] {
-  return text.startsWith('/') ? ['/', ...pieces(text)] : pieces(text)
+  return text.startsWith("/") ? ["/", ...pieces(text)] : pieces(text)
 }
 
 export function pathName(text: string): string {
-  return pieces(text).at(-1) ?? ''
+  return pieces(text).at(-1) ?? ""
 }
 
 // Python 3.14 의 suffix 다. 앞의 점들을 뺀 이름에서 마지막 점부터이고, 끝의 점 하나도 suffix 다
 export function pathSuffix(text: string): string {
-  const stripped = pathName(text).replace(/^\.+/, '')
-  const i = stripped.lastIndexOf('.')
-  return i > 0 ? stripped.slice(i) : ''
+  const stripped = pathName(text).replace(/^\.+/, "")
+  const i = stripped.lastIndexOf(".")
+  return i > 0 ? stripped.slice(i) : ""
 }
 
 export function pathStem(text: string): string {
@@ -84,9 +84,9 @@ export function pathStem(text: string): string {
 export function pathParent(text: string): string {
   const parts = pieces(text)
   parts.pop()
-  const joined = parts.join('/')
-  if (text.startsWith('/')) return `/${joined}`
-  return joined === '' ? '.' : joined
+  const joined = parts.join("/")
+  if (text.startsWith("/")) return `/${joined}`
+  return joined === "" ? "." : joined
 }
 
 export function pathParents(text: string): string[] {
@@ -103,19 +103,19 @@ export function pathParents(text: string): string[] {
 
 // 그 폴더 아래에 있는가. 같은 경로도 true 다
 export function isRelativeTo(path: string, base: string): boolean {
-  return path === base || path.startsWith(base.endsWith('/') ? base : `${base}/`)
+  return path === base || path.startsWith(base.endsWith("/") ? base : `${base}/`)
 }
 
 export function relativeTo(path: string, base: string): string {
-  if (path === base) return '.'
-  return path.slice(base.endsWith('/') ? base.length : base.length + 1)
+  if (path === base) return "."
+  return path.slice(base.endsWith("/") ? base.length : base.length + 1)
 }
 
 export function pjoin(...parts: string[]): string {
   let path = parts[0]
   for (const b of parts.slice(1)) {
-    if (b.startsWith('/')) path = b
-    else if (path === '' || path.endsWith('/')) path += b
+    if (b.startsWith("/")) path = b
+    else if (path === "" || path.endsWith("/")) path += b
     else path += `/${b}`
   }
   return pyPath(path)
@@ -123,19 +123,19 @@ export function pjoin(...parts: string[]): string {
 
 // Path.resolve(). 구성 요소를 앞에서부터 하나씩 풀어, 심볼릭 링크를 따라간 뒤에 `..` 를 처리한다. 없는 뒷부분은 그대로 붙인다
 export function pyResolve(path: string): string {
-  const queue = pieces(path.startsWith('/') ? path : `${process.cwd()}/${path}`)
-  let resolved = '/'
+  const queue = pieces(path.startsWith("/") ? path : `${process.cwd()}/${path}`)
+  let resolved = "/"
   let links = 0
   while (queue.length) {
     const part = queue.shift()!
-    if (part === '..') {
+    if (part === "..") {
       resolved = dirname(resolved)
       continue
     }
-    const candidate = resolved === '/' ? `/${part}` : `${resolved}/${part}`
+    const candidate = resolved === "/" ? `/${part}` : `${resolved}/${part}`
     if (lstatSync(candidate, { throwIfNoEntry: false })?.isSymbolicLink() && links++ < 40) {
       const target = readlinkSync(candidate)
-      if (target.startsWith('/')) resolved = '/'
+      if (target.startsWith("/")) resolved = "/"
       queue.unshift(...pieces(target))
     } else resolved = candidate
   }
@@ -185,7 +185,7 @@ export function* walk(top: string): Generator<WalkStep> {
   const step = { current: top, directories, filenames }
   yield step
   for (const name of step.directories) {
-    const next = top === '/' ? `/${name}` : `${top}/${name}`
+    const next = top === "/" ? `/${name}` : `${top}/${name}`
     if (!isSymlink(next)) yield* walk(next)
   }
 }
@@ -194,15 +194,15 @@ export function* walk(top: string): Generator<WalkStep> {
 
 export function pyRepr(text: string): string {
   const quote = text.includes("'") && !text.includes('"') ? '"' : "'"
-  let out = ''
+  let out = ""
   for (const ch of text) {
     const code = ch.codePointAt(0)!
-    if (ch === '\\') out += '\\\\'
+    if (ch === "\\") out += "\\\\"
     else if (ch === quote) out += `\\${quote}`
-    else if (ch === '\n') out += '\\n'
-    else if (ch === '\r') out += '\\r'
-    else if (ch === '\t') out += '\\t'
-    else if (code < 0x20 || code === 0x7f) out += `\\x${code.toString(16).padStart(2, '0')}`
+    else if (ch === "\n") out += "\\n"
+    else if (ch === "\r") out += "\\r"
+    else if (ch === "\t") out += "\\t"
+    else if (code < 0x20 || code === 0x7f) out += `\\x${code.toString(16).padStart(2, "0")}`
     else out += ch
   }
   return `${quote}${out}${quote}`
@@ -210,8 +210,8 @@ export function pyRepr(text: string): string {
 
 // int(text). 앞뒤 공백과 부호와 밑줄 구분을 받고, 그 밖이면 던진다. 유니코드 십진 숫자도 값으로 읽는다
 export function parsePyInt(text: string): number {
-  const m = new RegExp(`^${PY_SPACE}*([+-]?)(\\p{Nd}+(?:_\\p{Nd}+)*)${PY_SPACE}*$`, 'u').exec(text)
+  const m = new RegExp(`^${PY_SPACE}*([+-]?)(\\p{Nd}+(?:_\\p{Nd}+)*)${PY_SPACE}*$`, "u").exec(text)
   if (!m) throw new Error(`invalid literal for int() with base 10: ${pyRepr(text)}`)
-  const value = pyInt(m[2].replaceAll('_', ''))
-  return m[1] === '-' ? -value : value
+  const value = pyInt(m[2].replaceAll("_", ""))
+  return m[1] === "-" ? -value : value
 }

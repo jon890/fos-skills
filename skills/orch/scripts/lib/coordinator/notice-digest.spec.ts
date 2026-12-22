@@ -1,18 +1,18 @@
-import assert from 'node:assert/strict'
-import { beforeEach, afterEach } from 'node:test'
-import { test } from '../../../tests/helpers/command-test.ts'
-import { join } from 'node:path'
-import { tempDir } from '../../../../../modules/testkit/temp.ts'
-import { fakeCommandRules, type FakeBin } from '../../../tests/fixtures/fake-bin.ts'
-import { deliverNotice, sendNotice, setNoticeOwner } from './run-notice.ts'
-import { digestBody, flushDigest, heldLoopUpdates, markStreakSent, RELOAD_HINT, reportNetworkChanges, watchStreak } from './notice-digest.ts'
+import assert from "node:assert/strict"
+import { beforeEach, afterEach } from "node:test"
+import { test } from "../../../tests/helpers/command-test.ts"
+import { join } from "node:path"
+import { tempDir } from "../../../../../modules/testkit/temp.ts"
+import { fakeCommandRules, type FakeBin } from "../../../tests/fixtures/fake-bin.ts"
+import { deliverNotice, sendNotice, setNoticeOwner } from "./run-notice.ts"
+import { digestBody, flushDigest, heldLoopUpdates, markStreakSent, RELOAD_HINT, reportNetworkChanges, watchStreak } from "./notice-digest.ts"
 let repo: string, bin: FakeBin
 const saved = { ...process.env }
 beforeEach((t) => {
-  repo = tempDir('notice-digest-', t)
-  process.env.ORCH_DIR = join(repo, '.orch')
+  repo = tempDir("notice-digest-", t)
+  process.env.ORCH_DIR = join(repo, ".orch")
   process.env.GIT_CEILING_DIRECTORIES = repo
-  bin = fakeCommandRules(repo, 'orca', [{ args: ['send'], stdout: JSON.stringify({ ok: true, result: { message: { id: 'notice' } } }) }])
+  bin = fakeCommandRules(repo, "orca", [{ args: ["send"], stdout: JSON.stringify({ ok: true, result: { message: { id: "notice" } } }) }])
   process.env.ORCA = bin.path
 })
 afterEach(() => {
@@ -22,178 +22,178 @@ afterEach(() => {
 const bodies = () =>
   bin
     .calls()
-    .filter((c) => c.argv.includes('send'))
-    .map((c) => c.argv[c.argv.indexOf('--body') + 1])
+    .filter((c) => c.argv.includes("send"))
+    .map((c) => c.argv[c.argv.indexOf("--body") + 1])
 const kinds = () =>
   bin
     .calls()
-    .filter((c) => c.argv.includes('send'))
-    .map((c) => c.argv[c.argv.indexOf('--subject') + 1].split(' ')[0])
-test('할 일이 있는 kind 는 그 틱에 바로 간다', () => {
-  for (const kind of ['CI-FAILED', 'WORKER-STALLED', 'UNANSWERED', 'FINISH-MISSING', 'HEAVY-SLOT-HELD']) sendNotice(kind, null, 'x', 'R', repo)
-  assert.deepEqual(kinds(), ['CI-FAILED', 'WORKER-STALLED', 'UNANSWERED', 'FINISH-MISSING', 'HEAVY-SLOT-HELD'])
+    .filter((c) => c.argv.includes("send"))
+    .map((c) => c.argv[c.argv.indexOf("--subject") + 1].split(" ")[0])
+test("할 일이 있는 kind 는 그 틱에 바로 간다", () => {
+  for (const kind of ["CI-FAILED", "WORKER-STALLED", "UNANSWERED", "FINISH-MISSING", "HEAVY-SLOT-HELD"]) sendNotice(kind, null, "x", "R", repo)
+  assert.deepEqual(kinds(), ["CI-FAILED", "WORKER-STALLED", "UNANSWERED", "FINISH-MISSING", "HEAVY-SLOT-HELD"])
 })
-test('안내성 kind 는 주기 전에는 가지 않고 주기에 DIGEST 하나로 묶여 간다', () => {
-  for (const kind of ['WATCH-ERROR', 'LEGACY-NOTICE', 'STAGE-STALLED', 'LOOP-RESTARTED']) sendNotice(kind, null, `${kind} 본문`, 'R', repo)
+test("안내성 kind 는 주기 전에는 가지 않고 주기에 DIGEST 하나로 묶여 간다", () => {
+  for (const kind of ["WATCH-ERROR", "LEGACY-NOTICE", "STAGE-STALLED", "LOOP-RESTARTED"]) sendNotice(kind, null, `${kind} 본문`, "R", repo)
   assert.deepEqual(kinds(), [])
-  assert.equal(flushDigest(repo, 'R', 1800), false)
+  assert.equal(flushDigest(repo, "R", 1800), false)
   assert.deepEqual(kinds(), [])
-  assert.equal(flushDigest(repo, 'R', 1800, Date.now() + 1801_000), true)
-  assert.deepEqual(kinds(), ['DIGEST'])
-  const body = bin.calls().at(-1)!.argv[bin.calls().at(-1)!.argv.indexOf('--body') + 1]
-  for (const kind of ['WATCH-ERROR', 'LEGACY-NOTICE', 'STAGE-STALLED', 'LOOP-RESTARTED']) assert.match(body, new RegExp(kind))
-  assert.equal(flushDigest(repo, 'R', 1800, Date.now() + 9000_000), false, '모을 것이 없으면 보내지 않는다')
+  assert.equal(flushDigest(repo, "R", 1800, Date.now() + 1801_000), true)
+  assert.deepEqual(kinds(), ["DIGEST"])
+  const body = bin.calls().at(-1)!.argv[bin.calls().at(-1)!.argv.indexOf("--body") + 1]
+  for (const kind of ["WATCH-ERROR", "LEGACY-NOTICE", "STAGE-STALLED", "LOOP-RESTARTED"]) assert.match(body, new RegExp(kind))
+  assert.equal(flushDigest(repo, "R", 1800, Date.now() + 9000_000), false, "모을 것이 없으면 보내지 않는다")
   assert.equal(kinds().length, 1)
 })
-test('DIGEST 전송이 실패하면 쌓아 둔 것을 지우지 않고 다음에 다시 보낸다', () => {
-  sendNotice('STAGE-STALLED', null, 'x', 'R', repo)
-  bin.setRules([{ args: ['send'], code: 1, stderr: 'offline' }])
-  assert.equal(flushDigest(repo, 'R', 1, Date.now() + 5000), false)
-  bin.setRules([{ args: ['send'], stdout: JSON.stringify({ ok: true, result: { message: { id: 'n' } } }) }])
-  assert.equal(flushDigest(repo, 'R', 1, Date.now() + 5000), true)
+test("DIGEST 전송이 실패하면 쌓아 둔 것을 지우지 않고 다음에 다시 보낸다", () => {
+  sendNotice("STAGE-STALLED", null, "x", "R", repo)
+  bin.setRules([{ args: ["send"], code: 1, stderr: "offline" }])
+  assert.equal(flushDigest(repo, "R", 1, Date.now() + 5000), false)
+  bin.setRules([{ args: ["send"], stdout: JSON.stringify({ ok: true, result: { message: { id: "n" } } }) }])
+  assert.equal(flushDigest(repo, "R", 1, Date.now() + 5000), true)
 })
-test('같은 WATCH-ERROR 가 연속 세 번째 틱에 한 번 바로 보내고 풀리면 다시 센다', () => {
+test("같은 WATCH-ERROR 가 연속 세 번째 틱에 한 번 바로 보내고 풀리면 다시 센다", () => {
   assert.deepEqual(
-    [1, 2, 3].map(() => watchStreak(repo, 'q@R', 'offline')),
+    [1, 2, 3].map(() => watchStreak(repo, "q@R", "offline")),
     [false, false, true],
   )
-  markStreakSent(repo, 'q@R')
-  assert.equal(watchStreak(repo, 'q@R', 'offline'), false)
-  assert.equal(watchStreak(repo, 'q@R', null), false)
+  markStreakSent(repo, "q@R")
+  assert.equal(watchStreak(repo, "q@R", "offline"), false)
+  assert.equal(watchStreak(repo, "q@R", null), false)
   assert.deepEqual(
-    [1, 2, 3].map(() => watchStreak(repo, 'q@R', 'offline')),
+    [1, 2, 3].map(() => watchStreak(repo, "q@R", "offline")),
     [false, false, true],
   )
 })
-test('한 Run 에 등록된 다른 저장소의 루프가 보낸 같은 알림은 보내지 않는다', (t) => {
-  process.env.ORCH_MACHINE_DIR = join(repo, 'machine')
+test("한 Run 에 등록된 다른 저장소의 루프가 보낸 같은 알림은 보내지 않는다", (t) => {
+  process.env.ORCH_MACHINE_DIR = join(repo, "machine")
   t.after(() => setNoticeOwner(null))
-  setNoticeOwner('/repo/a')
-  sendNotice('DECISION-PENDING', null, '같은 결정', 'R')
-  setNoticeOwner('/repo/b')
-  sendNotice('DECISION-PENDING', null, '같은 결정', 'R')
-  assert.equal(kinds().length, 1, '다른 저장소의 루프는 이미 보낸 같은 알림을 건너뛴다')
-  setNoticeOwner('/repo/a')
-  sendNotice('DECISION-PENDING', null, '같은 결정', 'R')
-  sendNotice('DECISION-PENDING', null, '다른 결정', 'R')
-  assert.equal(kinds().length, 3, '같은 저장소의 되풀이 억제는 호출한 쪽이 맡고 다른 본문은 보낸다')
+  setNoticeOwner("/repo/a")
+  sendNotice("DECISION-PENDING", null, "같은 결정", "R")
+  setNoticeOwner("/repo/b")
+  sendNotice("DECISION-PENDING", null, "같은 결정", "R")
+  assert.equal(kinds().length, 1, "다른 저장소의 루프는 이미 보낸 같은 알림을 건너뛴다")
+  setNoticeOwner("/repo/a")
+  sendNotice("DECISION-PENDING", null, "같은 결정", "R")
+  sendNotice("DECISION-PENDING", null, "다른 결정", "R")
+  assert.equal(kinds().length, 3, "같은 저장소의 되풀이 억제는 호출한 쪽이 맡고 다른 본문은 보낸다")
 })
-test('연속 오류의 바로 보내기가 실패하면 다음 틱도 다시 시도하고 성공을 확정한 뒤에는 멈춘다', () => {
-  const fires = () => watchStreak(repo, 'q@R', 'offline')
+test("연속 오류의 바로 보내기가 실패하면 다음 틱도 다시 시도하고 성공을 확정한 뒤에는 멈춘다", () => {
+  const fires = () => watchStreak(repo, "q@R", "offline")
   assert.deepEqual([fires(), fires(), fires()], [false, false, true])
-  assert.equal(fires(), true, '전송이 실패해 확정하지 않았으면 다시 낸다')
-  markStreakSent(repo, 'q@R')
+  assert.equal(fires(), true, "전송이 실패해 확정하지 않았으면 다시 낸다")
+  markStreakSent(repo, "q@R")
   assert.equal(fires(), false)
 })
 
-test('서로 다른 호스트나 틱 종류의 성공으로 진행 중인 연결 장애를 풀지 않고, 장애와 회복은 DIGEST 로 모은다', () => {
-  const report = (tick: 'fast' | 'slow', host: string, failed: boolean) => reportNetworkChanges(repo, 'R', tick, [{ host, failed }])
-  const host = 'github.example.com'
-  report('slow', host, true)
-  report('fast', host, false)
-  report('slow', 'github.com', false)
-  report('slow', host, true)
-  report('slow', host, false)
-  report('slow', host, false)
-  assert.deepEqual(kinds(), [], '연결 장애와 회복은 코디네이터를 깨우지 않는다')
-  assert.equal(flushDigest(repo, 'R', 1, Date.now() + 5000), true)
+test("서로 다른 호스트나 틱 종류의 성공으로 진행 중인 연결 장애를 풀지 않고, 장애와 회복은 DIGEST 로 모은다", () => {
+  const report = (tick: "fast" | "slow", host: string, failed: boolean) => reportNetworkChanges(repo, "R", tick, [{ host, failed }])
+  const host = "github.example.com"
+  report("slow", host, true)
+  report("fast", host, false)
+  report("slow", "github.com", false)
+  report("slow", host, true)
+  report("slow", host, false)
+  report("slow", host, false)
+  assert.deepEqual(kinds(), [], "연결 장애와 회복은 코디네이터를 깨우지 않는다")
+  assert.equal(flushDigest(repo, "R", 1, Date.now() + 5000), true)
   const body = bodies().at(-1)!
   assert.deepEqual(
     body
-      .split('\n')
+      .split("\n")
       .slice(1)
-      .map((line) => line.split(' ').slice(2).join(' ')),
+      .map((line) => line.split(" ").slice(2).join(" ")),
     [`NETWORK-DOWN ${host}`, `NETWORK-UP ${host}`],
   )
 })
 
-test('할 일 없는 루프 알림 일곱 종류는 바로 가지 않고 DIGEST 로 모인다', () => {
-  const quiet = ['LOOP-UPDATED', 'BOARD-AUTO', 'LAUNCH-WAIT-STARTED', 'LAUNCH-WAIT-LONG', 'LIMIT-CHECK', 'NETWORK-DOWN', 'NETWORK-UP']
-  for (const kind of quiet) sendNotice(kind, null, `${kind} 본문`, 'R', repo)
+test("할 일 없는 루프 알림 일곱 종류는 바로 가지 않고 DIGEST 로 모인다", () => {
+  const quiet = ["LOOP-UPDATED", "BOARD-AUTO", "LAUNCH-WAIT-STARTED", "LAUNCH-WAIT-LONG", "LIMIT-CHECK", "NETWORK-DOWN", "NETWORK-UP"]
+  for (const kind of quiet) sendNotice(kind, null, `${kind} 본문`, "R", repo)
   assert.deepEqual(kinds(), [])
-  for (const kind of ['LOOP-UPDATE-FAIL', 'LAUNCH-WAIT-FAILED', 'LAUNCH-WAIT-UNKNOWN']) sendNotice(kind, null, 'x', 'R', repo)
-  assert.deepEqual(kinds(), ['LOOP-UPDATE-FAIL', 'LAUNCH-WAIT-FAILED', 'LAUNCH-WAIT-UNKNOWN'], '실패와 결과 모름은 그대로 바로 간다')
-  assert.equal(flushDigest(repo, 'R', 1, Date.now() + 5000), true)
+  for (const kind of ["LOOP-UPDATE-FAIL", "LAUNCH-WAIT-FAILED", "LAUNCH-WAIT-UNKNOWN"]) sendNotice(kind, null, "x", "R", repo)
+  assert.deepEqual(kinds(), ["LOOP-UPDATE-FAIL", "LAUNCH-WAIT-FAILED", "LAUNCH-WAIT-UNKNOWN"], "실패와 결과 모름은 그대로 바로 간다")
+  assert.equal(flushDigest(repo, "R", 1, Date.now() + 5000), true)
   for (const kind of quiet) assert.match(bodies().at(-1)!, new RegExp(` ${kind} ${kind} 본문`))
 })
 
-test('루프가 새 설치본으로 다시 떴으면 DIGEST 맨 위 줄이 사람이 칠 /reload-plugins 안내다', () => {
-  sendNotice('STAGE-STALLED', null, 'x', 'R', repo)
-  sendNotice('LOOP-UPDATED', null, 'repo 루프: 1.0.0 → 2.0.0 으로 다시 떴다', 'R', repo)
-  assert.equal(flushDigest(repo, 'R', 1, Date.now() + 5000), true)
-  const lines = bodies().at(-1)!.split('\n')
+test("루프가 새 설치본으로 다시 떴으면 DIGEST 맨 위 줄이 사람이 칠 /reload-plugins 안내다", () => {
+  sendNotice("STAGE-STALLED", null, "x", "R", repo)
+  sendNotice("LOOP-UPDATED", null, "repo 루프: 1.0.0 → 2.0.0 으로 다시 떴다", "R", repo)
+  assert.equal(flushDigest(repo, "R", 1, Date.now() + 5000), true)
+  const lines = bodies().at(-1)!.split("\n")
   assert.equal(lines[0], RELOAD_HINT)
   assert.match(lines[0], /\/reload-plugins/)
-  assert.equal(lines[1], '2건')
-  sendNotice('STAGE-STALLED', null, 'y', 'R', repo)
-  assert.equal(flushDigest(repo, 'R', 1, Date.now() + 9000), true)
-  assert.equal(bodies().at(-1)!.split('\n')[0], '1건', 'LOOP-UPDATED 가 없는 묶음에는 안내를 붙이지 않는다')
+  assert.equal(lines[1], "2건")
+  sendNotice("STAGE-STALLED", null, "y", "R", repo)
+  assert.equal(flushDigest(repo, "R", 1, Date.now() + 9000), true)
+  assert.equal(bodies().at(-1)!.split("\n")[0], "1건", "LOOP-UPDATED 가 없는 묶음에는 안내를 붙이지 않는다")
 })
 
-test('deliverNotice 는 저장소가 주어진 모음 kind 를 쌓고 성공으로 돌려주며 나머지는 바로 보낸다', () => {
-  assert.deepEqual(deliverNotice('R', 'LAUNCH-WAIT-LONG', '대기 30분', null, { repo }), { ok: true, id: 'digest' })
+test("deliverNotice 는 저장소가 주어진 모음 kind 를 쌓고 성공으로 돌려주며 나머지는 바로 보낸다", () => {
+  assert.deepEqual(deliverNotice("R", "LAUNCH-WAIT-LONG", "대기 30분", null, { repo }), { ok: true, id: "digest" })
   assert.deepEqual(kinds(), [])
-  assert.equal(deliverNotice('R', 'LAUNCH-WAIT-LONG', '저장소 없음').ok, true)
-  assert.equal(deliverNotice('R', 'LAUNCH-WAIT-FAILED', '실패', null, { repo }).ok, true)
-  assert.deepEqual(kinds(), ['LAUNCH-WAIT-LONG', 'LAUNCH-WAIT-FAILED'])
+  assert.equal(deliverNotice("R", "LAUNCH-WAIT-LONG", "저장소 없음").ok, true)
+  assert.equal(deliverNotice("R", "LAUNCH-WAIT-FAILED", "실패", null, { repo }).ok, true)
+  assert.deepEqual(kinds(), ["LAUNCH-WAIT-LONG", "LAUNCH-WAIT-FAILED"])
 })
 
-test('LOOP-UPDATED 만 쌓였으면 주기가 지나도 DIGEST 를 보내지 않고 들고 있는다', () => {
-  sendNotice('LOOP-UPDATED', null, 'repo 루프: 1.0.0 → 2.0.0 으로 다시 떴다', 'R', repo)
-  sendNotice('LOOP-UPDATED', null, 'repo 루프: 2.0.0 → 3.0.0 으로 다시 떴다', 'R', repo)
-  assert.equal(flushDigest(repo, 'R', 1, Date.now() + 9000_000), false, '할 일 없는 알림이라 코디네이터를 깨우지 않는다')
+test("LOOP-UPDATED 만 쌓였으면 주기가 지나도 DIGEST 를 보내지 않고 들고 있는다", () => {
+  sendNotice("LOOP-UPDATED", null, "repo 루프: 1.0.0 → 2.0.0 으로 다시 떴다", "R", repo)
+  sendNotice("LOOP-UPDATED", null, "repo 루프: 2.0.0 → 3.0.0 으로 다시 떴다", "R", repo)
+  assert.equal(flushDigest(repo, "R", 1, Date.now() + 9000_000), false, "할 일 없는 알림이라 코디네이터를 깨우지 않는다")
   assert.deepEqual(kinds(), [])
-  const held = heldLoopUpdates(repo, 'R')
-  assert.equal(held?.count, 2, 'orch status 가 세션 시작 때 보일 묶은 줄이 있어야 한다')
+  const held = heldLoopUpdates(repo, "R")
+  assert.equal(held?.count, 2, "orch status 가 세션 시작 때 보일 묶은 줄이 있어야 한다")
   assert.match(held!.line, /\/reload-plugins/)
-  assert.match(held!.line, /3\.0\.0 으로 다시 떴다 \(2건 묶음\)$/, '마지막 갱신 한 줄에 건수를 붙인다')
+  assert.match(held!.line, /3\.0\.0 으로 다시 떴다 \(2건 묶음\)$/, "마지막 갱신 한 줄에 건수를 붙인다")
 })
 
-test('들고 있던 LOOP-UPDATED 는 다른 kind 가 섞인 다음 DIGEST 에 한 줄로 묶여 간다', () => {
-  sendNotice('LOOP-UPDATED', null, '1.0.0 → 2.0.0', 'R', repo)
-  sendNotice('LOOP-UPDATED', null, '2.0.0 → 3.0.0', 'R', repo)
-  assert.equal(flushDigest(repo, 'R', 1, Date.now() + 5000), false)
-  sendNotice('STAGE-STALLED', null, '단계 멈춤', 'R', repo)
-  assert.equal(flushDigest(repo, 'R', 1, Date.now() + 9000), true)
-  const lines = bodies().at(-1)!.split('\n')
+test("들고 있던 LOOP-UPDATED 는 다른 kind 가 섞인 다음 DIGEST 에 한 줄로 묶여 간다", () => {
+  sendNotice("LOOP-UPDATED", null, "1.0.0 → 2.0.0", "R", repo)
+  sendNotice("LOOP-UPDATED", null, "2.0.0 → 3.0.0", "R", repo)
+  assert.equal(flushDigest(repo, "R", 1, Date.now() + 5000), false)
+  sendNotice("STAGE-STALLED", null, "단계 멈춤", "R", repo)
+  assert.equal(flushDigest(repo, "R", 1, Date.now() + 9000), true)
+  const lines = bodies().at(-1)!.split("\n")
   assert.equal(lines[0], RELOAD_HINT)
-  assert.equal(lines[1], '3건')
-  assert.equal(lines.filter((line) => line.includes('LOOP-UPDATED')).length, 1, 'LOOP-UPDATED 는 한 줄로 묶는다')
+  assert.equal(lines[1], "3건")
+  assert.equal(lines.filter((line) => line.includes("LOOP-UPDATED")).length, 1, "LOOP-UPDATED 는 한 줄로 묶는다")
   assert.match(lines[2], /LOOP-UPDATED 2\.0\.0 → 3\.0\.0 \(2건 묶음\)$/)
   assert.match(lines[3], /STAGE-STALLED 단계 멈춤$/)
-  assert.equal(heldLoopUpdates(repo, 'R'), null, '보낸 뒤에는 들고 있는 것이 없다')
+  assert.equal(heldLoopUpdates(repo, "R"), null, "보낸 뒤에는 들고 있는 것이 없다")
 })
 
-test('들고 있던 LOOP-UPDATED 는 바로 보내는 다음 알림 끝 줄에 붙고, 보낸 뒤에만 지운다', () => {
-  sendNotice('LOOP-UPDATED', null, '1.0.0 → 2.0.0', 'R', repo)
-  bin.setRules([{ args: ['send'], code: 1, stderr: 'offline' }])
-  assert.throws(() => sendNotice('CI-FAILED', 7, 'CI 실패', 'R', repo))
-  assert.equal(heldLoopUpdates(repo, 'R')?.count, 1, '전송이 실패하면 들고 있던 것을 남긴다')
-  bin.setRules([{ args: ['send'], stdout: JSON.stringify({ ok: true, result: { message: { id: 'n' } } }) }])
-  sendNotice('CI-FAILED', 7, 'CI 실패', 'R', repo)
-  const lines = bodies().at(-1)!.split('\n')
-  assert.equal(lines[0], 'CI 실패', '원래 본문은 그대로 맨 앞에 둔다')
+test("들고 있던 LOOP-UPDATED 는 바로 보내는 다음 알림 끝 줄에 붙고, 보낸 뒤에만 지운다", () => {
+  sendNotice("LOOP-UPDATED", null, "1.0.0 → 2.0.0", "R", repo)
+  bin.setRules([{ args: ["send"], code: 1, stderr: "offline" }])
+  assert.throws(() => sendNotice("CI-FAILED", 7, "CI 실패", "R", repo))
+  assert.equal(heldLoopUpdates(repo, "R")?.count, 1, "전송이 실패하면 들고 있던 것을 남긴다")
+  bin.setRules([{ args: ["send"], stdout: JSON.stringify({ ok: true, result: { message: { id: "n" } } }) }])
+  sendNotice("CI-FAILED", 7, "CI 실패", "R", repo)
+  const lines = bodies().at(-1)!.split("\n")
+  assert.equal(lines[0], "CI 실패", "원래 본문은 그대로 맨 앞에 둔다")
   assert.match(lines[1], /\/reload-plugins.*LOOP-UPDATED 1\.0\.0 → 2\.0\.0$/)
-  assert.equal(heldLoopUpdates(repo, 'R'), null)
-  assert.equal(flushDigest(repo, 'R', 1, Date.now() + 9000), false, '이미 보인 갱신을 DIGEST 로 다시 보내지 않는다')
-  assert.equal(deliverNotice('R', 'STEP-READY', '단계 준비', null, { repo }).ok, true)
-  assert.equal(bodies().at(-1), '단계 준비', '들고 있는 것이 없으면 본문을 바꾸지 않는다')
+  assert.equal(heldLoopUpdates(repo, "R"), null)
+  assert.equal(flushDigest(repo, "R", 1, Date.now() + 9000), false, "이미 보인 갱신을 DIGEST 로 다시 보내지 않는다")
+  assert.equal(deliverNotice("R", "STEP-READY", "단계 준비", null, { repo }).ok, true)
+  assert.equal(bodies().at(-1), "단계 준비", "들고 있는 것이 없으면 본문을 바꾸지 않는다")
 })
 
-test('LOOP-UPDATED 가 한 건이면 DIGEST 줄 모양이 그대로다', () => {
+test("LOOP-UPDATED 가 한 건이면 DIGEST 줄 모양이 그대로다", () => {
   const items = [
-    { kind: 'LOOP-UPDATED', text: 'a', at: '2026-12-14T02:47:00.000Z' },
-    { kind: 'BOARD-AUTO', text: 'b', at: '2026-12-14T02:50:00.000Z' },
+    { kind: "LOOP-UPDATED", text: "a", at: "2026-12-14T02:47:00.000Z" },
+    { kind: "BOARD-AUTO", text: "b", at: "2026-12-14T02:50:00.000Z" },
   ]
-  assert.equal(digestBody(items), [RELOAD_HINT, '2건', '- 02:47 LOOP-UPDATED a', '- 02:50 BOARD-AUTO b'].join('\n'))
+  assert.equal(digestBody(items), [RELOAD_HINT, "2건", "- 02:47 LOOP-UPDATED a", "- 02:50 BOARD-AUTO b"].join("\n"))
 })
 
-test('repo 없이 부르는 바로 보내는 알림도 상주 루프의 저장소에서 들고 있던 LOOP-UPDATED 를 붙인다', (t) => {
-  process.env.ORCH_MACHINE_DIR = join(repo, 'machine')
+test("repo 없이 부르는 바로 보내는 알림도 상주 루프의 저장소에서 들고 있던 LOOP-UPDATED 를 붙인다", (t) => {
+  process.env.ORCH_MACHINE_DIR = join(repo, "machine")
   t.after(() => setNoticeOwner(null))
-  sendNotice('LOOP-UPDATED', null, '1.0.0 → 2.0.0', 'R', repo)
+  sendNotice("LOOP-UPDATED", null, "1.0.0 → 2.0.0", "R", repo)
   setNoticeOwner(repo)
-  sendNotice('CI-FAILED', 7, 'CI 실패', 'R')
-  assert.match(bodies().at(-1)!, /LOOP-UPDATED 1\.0\.0 → 2\.0\.0$/, 'CI 실패처럼 repo 를 넘기지 않는 호출자에서도 갱신 안내가 붙어야 한다')
-  assert.equal(heldLoopUpdates(repo, 'R'), null)
+  sendNotice("CI-FAILED", 7, "CI 실패", "R")
+  assert.match(bodies().at(-1)!, /LOOP-UPDATED 1\.0\.0 → 2\.0\.0$/, "CI 실패처럼 repo 를 넘기지 않는 호출자에서도 갱신 안내가 붙어야 한다")
+  assert.equal(heldLoopUpdates(repo, "R"), null)
 })

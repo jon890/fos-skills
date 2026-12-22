@@ -37,25 +37,25 @@
 //     여러 저장소가 기다리면 등록 시각이 이른 요청에 차례를 준다(lib/machine/launch-turn.ts). 다른 저장소의 더 이른 요청이 기다리면 이 요청은 양보한다.
 //     띄우지 못하면 { reason, cause } 를 낸다. 잠금 경쟁이나 증원 간격이면 다시 시도할 시각도 낸다.
 
-import { randomUUID } from 'node:crypto'
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { cpus, loadavg, uptime } from 'node:os'
-import { join } from 'node:path'
-import { objectOr } from '../../core/json.ts'
-import { locked } from '../flock.ts'
-import { machineDir } from './machine.ts'
-import { ConfigError } from '../../core/config.ts'
-import { DEFAULT_CLOSE_CPU, DEFAULT_OPEN_CPU } from '../../core/machine-config.ts'
-import { describeWaiter, earlierWaiter, type WaitCause } from './launch-turn.ts'
-import { cpuLimits, growIntervalSec, workerMax } from './machine-config.ts'
-import { readMemory } from './memory.ts'
-import { allWorkers, LookupError, rowHandles, type WorkerRow } from '../cleanup/ownership.ts'
-import { identity } from '../process.ts'
-import { acquireQueueLock, releaseQueueLock } from '../queue/queue-lock.ts'
-import { isLive } from '../worker/worker-state.ts'
-import { terminalFacts } from '../coordinator/main-coordinator.ts'
+import { randomUUID } from "node:crypto"
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { cpus, loadavg, uptime } from "node:os"
+import { join } from "node:path"
+import { objectOr } from "../../core/json.ts"
+import { locked } from "../flock.ts"
+import { machineDir } from "./machine.ts"
+import { ConfigError } from "../../core/config.ts"
+import { DEFAULT_CLOSE_CPU, DEFAULT_OPEN_CPU } from "../../core/machine-config.ts"
+import { describeWaiter, earlierWaiter, type WaitCause } from "./launch-turn.ts"
+import { cpuLimits, growIntervalSec, workerMax } from "./machine-config.ts"
+import { readMemory } from "./memory.ts"
+import { allWorkers, LookupError, rowHandles, type WorkerRow } from "../cleanup/ownership.ts"
+import { identity } from "../process.ts"
+import { acquireQueueLock, releaseQueueLock } from "../queue/queue-lock.ts"
+import { isLive } from "../worker/worker-state.ts"
+import { terminalFacts } from "../coordinator/main-coordinator.ts"
 
-export type Reason = 'cpu' | 'memory' | null
+export type Reason = "cpu" | "memory" | null
 export type State = { open: boolean; changedAt: number; reason: Reason; lastSampleAt: number }
 export type Sample = { at: number; boot: number; busy: number; idle: number }
 // shortCheck 는 60초 창 대신 짧은 두 번의 측정으로 판단했을 때만 true 로 붙는다
@@ -96,9 +96,9 @@ function configCpu(): { open: number | undefined; close: number | undefined } {
 export function thresholds() {
   const config = configCpu()
   return {
-    openCpu: threshold('ORCH_CAPACITY_OPEN_CPU', config.open ?? DEFAULT_OPEN_CPU),
-    closeCpu: threshold('ORCH_CAPACITY_CLOSE_CPU', config.close ?? DEFAULT_CLOSE_CPU),
-    mem: threshold('ORCH_CAPACITY_MEM', 35),
+    openCpu: threshold("ORCH_CAPACITY_OPEN_CPU", config.open ?? DEFAULT_OPEN_CPU),
+    closeCpu: threshold("ORCH_CAPACITY_CLOSE_CPU", config.close ?? DEFAULT_CLOSE_CPU),
+    mem: threshold("ORCH_CAPACITY_MEM", 35),
   }
 }
 
@@ -123,9 +123,9 @@ export function decide(prev: State | null, input: Input, now: number, limits = t
   let reason: Reason = null
   // 메모리를 먼저 본다. 메모리로 닫혔으면 30분 넘기기(heavy-slot)가 건너뛰지 않는다
   if (!open) {
-    if (memLow) reason = 'memory'
-    else if (input.cpuIdlePct < limits.openCpu) reason = 'cpu'
-    else reason = prev?.reason ?? 'cpu'
+    if (memLow) reason = "memory"
+    else if (input.cpuIdlePct < limits.openCpu) reason = "cpu"
+    else reason = prev?.reason ?? "cpu"
   }
   const changedAt = prev !== null && prev.open === open ? prev.changedAt : now
   return { open, changedAt, reason, lastSampleAt: now }
@@ -155,33 +155,33 @@ function cpuTimes(): { busy: number; idle: number } {
 
 function readJson<T>(file: string): T | null {
   try {
-    return JSON.parse(readFileSync(file, 'utf8')) as T
+    return JSON.parse(readFileSync(file, "utf8")) as T
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') rmSync(file, { force: true })
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") rmSync(file, { force: true })
     return null
   }
 }
 
 function validSamples(raw: unknown): Sample[] {
   if (!Array.isArray(raw)) return []
-  return raw.filter((s): s is Sample => s !== null && typeof s === 'object' && ['at', 'boot', 'busy', 'idle'].every((k) => typeof (s as Record<string, unknown>)[k] === 'number'))
+  return raw.filter((s): s is Sample => s !== null && typeof s === "object" && ["at", "boot", "busy", "idle"].every((k) => typeof (s as Record<string, unknown>)[k] === "number"))
 }
 
 function validState(raw: unknown): State | null {
-  if (raw === null || typeof raw !== 'object') return null
+  if (raw === null || typeof raw !== "object") return null
   const s = raw as Record<string, unknown>
-  if (typeof s.open !== 'boolean' || typeof s.changedAt !== 'number' || typeof s.lastSampleAt !== 'number') return null
-  const reason = s.reason === 'cpu' || s.reason === 'memory' ? s.reason : null
+  if (typeof s.open !== "boolean" || typeof s.changedAt !== "number" || typeof s.lastSampleAt !== "number") return null
+  const reason = s.reason === "cpu" || s.reason === "memory" ? s.reason : null
   return { open: s.open, changedAt: s.changedAt, reason, lastSampleAt: s.lastSampleAt }
 }
 
 export function capacityDir(dir?: string): string {
-  return dir ?? join(machineDir(), 'capacity')
+  return dir ?? join(machineDir(), "capacity")
 }
 
 // 표본을 더하고 저장한 표본 목록을 돌려준다. 잠금 아래에서만 부른다
 function addSample(dir: string, sample: Sample): Sample[] {
-  const file = join(dir, 'samples.json')
+  const file = join(dir, "samples.json")
   const kept = validSamples(readJson(file)).filter((s) => s.boot === sample.boot && sample.at - s.at <= KEEP_SEC * 1000 && s.at < sample.at)
   const all = [...kept, sample]
   writeFileSync(file, JSON.stringify(all))
@@ -190,20 +190,20 @@ function addSample(dir: string, sample: Sample): Sample[] {
 
 export async function observe(now = Date.now(), deps: Deps = {}): Promise<Observed> {
   const forced = process.env.ORCH_CAPACITY_FORCE
-  if (forced === 'open' || forced === 'cpu' || forced === 'memory') {
-    const isOpen = forced === 'open'
-    return { open: isOpen, reason: isOpen ? null : forced, cpuIdlePct: forced === 'cpu' ? 5 : 50, memFreePct: forced === 'memory' ? 10 : 50, load1: 0, windowSec: WINDOW_SEC }
+  if (forced === "open" || forced === "cpu" || forced === "memory") {
+    const isOpen = forced === "open"
+    return { open: isOpen, reason: isOpen ? null : forced, cpuIdlePct: forced === "cpu" ? 5 : 50, memFreePct: forced === "memory" ? 10 : 50, load1: 0, windowSec: WINDOW_SEC }
   }
   const dir = capacityDir(deps.dir)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const lock = join(dir, 'lock')
+  const lock = join(dir, "lock")
   const take = (at: number): Sample => {
     const t = (deps.cpuTimes ?? cpuTimes)()
     return { at, boot: (deps.boot ?? (() => Math.floor((Date.now() - uptime() * 1000) / 10_000) * 10))(), busy: t.busy, idle: t.idle }
   }
   // 대기 중인 검사 여럿이 짧은 간격으로 부르면 직전 판단을 그대로 쓴다. 기다리는 검사 수만큼 프로세스가 늘지 않게 한다
-  const recent = readJson<{ at: number; observed: Observed }>(join(dir, 'last.json'))
-  if (recent && typeof recent.at === 'number' && now >= recent.at && now - recent.at < REUSE_MS && recent.observed) return recent.observed
+  const recent = readJson<{ at: number; observed: Observed }>(join(dir, "last.json"))
+  if (recent && typeof recent.at === "number" && now >= recent.at && now - recent.at < REUSE_MS && recent.observed) return recent.observed
   let samples = await locked(lock, () => addSample(dir, take(now)))
   let at = now
   let idlePct: number
@@ -233,7 +233,7 @@ export async function observe(now = Date.now(), deps: Deps = {}): Promise<Observ
   const memFreePct = (deps.memory ?? (() => readMemory()?.freePct ?? null))() ?? 0
   const load1 = (deps.load ?? (() => loadavg()[0]))()
   return locked(lock, () => {
-    const stateFile = join(dir, 'state.json')
+    const stateFile = join(dir, "state.json")
     const prev = validState(readJson(stateFile))
     const lastSampleAgeSec = prev ? (at - prev.lastSampleAt) / 1000 : Infinity
     const next = decide(prev, { cpuIdlePct: idlePct, memFreePct, windowSec, lastSampleAgeSec, shortCheck }, at)
@@ -248,20 +248,20 @@ export async function observe(now = Date.now(), deps: Deps = {}): Promise<Observ
       ...(shortCheck ? { shortCheck: true } : {}),
     }
     writeLog(dir, at, observed)
-    writeFileSync(join(dir, 'last.json'), JSON.stringify({ at, observed }))
+    writeFileSync(join(dir, "last.json"), JSON.stringify({ at, observed }))
     return observed
   })
 }
 
 function writeLog(dir: string, at: number, observed: Observed): void {
-  const file = join(dir, 'log.jsonl')
+  const file = join(dir, "log.jsonl")
   appendFileSync(file, `${JSON.stringify({ at, ...observed })}\n`)
-  const marker = join(dir, 'log-pruned')
+  const marker = join(dir, "log-pruned")
   const last = Number(readJson<number>(marker) ?? 0)
   if (at - last < LOG_PRUNE_MS) return
   let lines: string[] = []
   try {
-    lines = readFileSync(file, 'utf8').split('\n').filter(Boolean)
+    lines = readFileSync(file, "utf8").split("\n").filter(Boolean)
   } catch {
     return
   }
@@ -272,7 +272,7 @@ function writeLog(dir: string, at: number, observed: Observed): void {
       return false
     }
   })
-  writeFileSync(file, kept.length > 0 ? `${kept.join('\n')}\n` : '')
+  writeFileSync(file, kept.length > 0 ? `${kept.join("\n")}\n` : "")
   writeFileSync(marker, JSON.stringify(at))
 }
 
@@ -300,7 +300,7 @@ export type WorkerLease = {
 function writeWorkerState(file: string, value: WorkerAllowance | WorkerStart): void {
   const temp = `${file}.${randomUUID()}.tmp`
   try {
-    writeFileSync(temp, JSON.stringify(value), { flag: 'wx', mode: 0o600 })
+    writeFileSync(temp, JSON.stringify(value), { flag: "wx", mode: 0o600 })
     renameSync(temp, file)
   } finally {
     rmSync(temp, { force: true })
@@ -311,9 +311,9 @@ function activeLocalWorkers(rows: WorkerRow[]): WorkerRow[] {
   return rows.filter((row) => {
     const projection = objectOr(row.projection)
     const host = objectOr(projection.host)
-    if (host.kind && host.kind !== 'local') return false
+    if (host.kind && host.kind !== "local") return false
     const verdict = objectOr(projection.liveness).verdict
-    return verdict === 'live' || (verdict !== 'exited' && isLive(row))
+    return verdict === "live" || (verdict !== "exited" && isLive(row))
   })
 }
 
@@ -342,42 +342,42 @@ export async function reserveWorker(
       if (active.some((row) => rowHandles(row).has(deps.reuseTerminal))) return { lease: null }
     } catch (error) {
       if (!(error instanceof LookupError)) throw error
-      return { reason: error.message, cause: 'other' }
+      return { reason: error.message, cause: "other" }
     }
   }
   const max = workerMax()
   const observed = await (deps.observe ?? observe)()
-  if (!observed.open) return { reason: describe(observed), cause: 'closed' }
+  if (!observed.open) return { reason: describe(observed), cause: "closed" }
   // 일반 요청은 양보 여부를 먼저 확인해 다른 저장소의 잠금 경쟁을 줄인다.
   // 교체는 실제로 이어 쓸 자리가 있는지 Orca 목록을 확인한 뒤 차례를 정한다.
   const ahead = !deps.replaceTerminal && !deps.reuseTerminal && deps.turn ? earlierWaiter(deps.turn, clock()) : null
-  if (ahead) return { reason: describeWaiter(ahead), cause: 'turn' }
-  const dir = join(machineDir(), 'worker-launch')
+  if (ahead) return { reason: describeWaiter(ahead), cause: "turn" }
+  const dir = join(machineDir(), "worker-launch")
   mkdirSync(dir, { recursive: true })
-  const lock = join(dir, 'launch.lock')
+  const lock = join(dir, "launch.lock")
   const token = acquireQueueLock(lock)
-  if (!token) return { reason: '다른 worker 띄우기를 확인 중이다', cause: 'busy', retryAt: clock() + LAUNCH_LOCK_RETRY_MS }
+  if (!token) return { reason: "다른 worker 띄우기를 확인 중이다", cause: "busy", retryAt: clock() + LAUNCH_LOCK_RETRY_MS }
   try {
     let rows
     try {
       rows = await workers()
     } catch (error) {
       if (!(error instanceof LookupError)) throw error
-      return { reason: error.message, cause: 'other' }
+      return { reason: error.message, cause: "other" }
     }
     const now = clock()
     const activeRows = activeLocalWorkers(rows)
     const active = new Set(activeRows.map((row) => row.agentTerminalHandle || row.dispatchId || row))
     const terminals = new Set(activeRows.flatMap((row) => [...rowHandles(row)]))
     const listed = new Set(rows.map((row) => row.dispatchId))
-    const allowanceFile = join(dir, 'allowance.json')
+    const allowanceFile = join(dir, "allowance.json")
     const saved = readJson<WorkerAllowance>(allowanceFile)
     let committed = saved && Number.isSafeInteger(saved.count) && Number.isFinite(saved.raisedAt) && saved.raisedAt <= now ? saved : { count: 0, raisedAt: 0 }
     let provisional = committed
     let pending = 0
     let terminalList: ReturnType<typeof terminalFacts> | undefined
     const replacing = new Set<string>()
-    for (const name of readdirSync(dir).filter((name) => name.startsWith('start-') && name.endsWith('.json'))) {
+    for (const name of readdirSync(dir).filter((name) => name.startsWith("start-") && name.endsWith(".json"))) {
       const file = join(dir, name)
       const start = readJson<WorkerStart>(file)
       if (!start) {
@@ -385,13 +385,13 @@ export async function reserveWorker(
         continue
       }
       const visible = (start.dispatch !== null && listed.has(start.dispatch)) || (start.terminal && terminals.has(start.terminal))
-      const running = typeof start.identity === 'string' && identity(start.pid) === start.identity
+      const running = typeof start.identity === "string" && identity(start.pid) === start.identity
       let pendingStart = running || now - Math.max(start.startedAt ?? 0, start.at) < WORKER_START_MS
       if (!visible && start.terminal) {
         terminalList ??= (deps.terminals ?? terminalFacts)(3_000)
         // 닫힘을 확인하거나 dispatch 목록에 들어오기 전에는 이미 실행 중인 에이전트의 자리를 지킨다.
-        pendingStart = typeof terminalList === 'string' || terminalList.has(start.terminal)
-        if (start.terminal === deps.reuseTerminal && typeof terminalList !== 'string' && terminalList.has(start.terminal)) return { lease: null }
+        pendingStart = typeof terminalList === "string" || terminalList.has(start.terminal)
+        if (start.terminal === deps.reuseTerminal && typeof terminalList !== "string" && terminalList.has(start.terminal)) return { lease: null }
       }
       // 준비 중에는 예약의 시각만 본다. 확정 거절로 예약을 지우면 이 시각도 사라진다.
       const raisedAt = start.startedAt ?? start.at
@@ -412,23 +412,23 @@ export async function reserveWorker(
     }
     const occupied = active.size + pending
     const replaces = deps.replaceTerminal
-    if (replaces && replacing.has(replaces)) return { reason: '같은 터미널을 다시 띄우는 중이다', cause: 'other' }
+    if (replaces && replacing.has(replaces)) return { reason: "같은 터미널을 다시 띄우는 중이다", cause: "other" }
     const replacement = replaces && terminals.has(replaces) ? replaces : undefined
-    if (occupied + (replacement ? 0 : 1) > max) return { reason: `맥 전체 worker 상한 ${occupied}/${max}`, cause: 'max' }
+    if (occupied + (replacement ? 0 : 1) > max) return { reason: `맥 전체 worker 상한 ${occupied}/${max}`, cause: "max" }
     const growSec = growIntervalSec()
     // Orca 목록을 읽는 동안 더 먼저 등록한 요청이 생겼을 수 있다.
     const earlier = !replacement && deps.turn ? earlierWaiter(deps.turn, now) : null
-    if (earlier) return { reason: describeWaiter(earlier), cause: 'turn' }
+    if (earlier) return { reason: describeWaiter(earlier), cause: "turn" }
     const allowance = committed.raisedAt >= provisional.raisedAt ? committed : provisional
     const growAt = allowance.raisedAt + growSec * 1000
     const cooling = allowance.raisedAt > 0 && now < growAt
     if (!replacement && cooling && occupied >= allowance.count) {
-      return { reason: `맥 전체 worker 수를 늘린 뒤 ${growWait(growSec)} 기다린다`, cause: 'cooling', retryAt: growAt }
+      return { reason: `맥 전체 worker 수를 늘린 뒤 ${growWait(growSec)} 기다린다`, cause: "cooling", retryAt: growAt }
     }
     if (deps.probe) return { lease: null }
     const file = join(dir, `start-${randomUUID()}.json`)
     const owner = identity(process.pid)
-    if (!owner) throw new Error('띄우기 프로세스를 확인하지 못했다')
+    if (!owner) throw new Error("띄우기 프로세스를 확인하지 못했다")
     const start: WorkerStart = {
       pid: process.pid,
       identity: owner,

@@ -1,8 +1,8 @@
 // 입력 크기별 후보 실측. 계약은 docs/features/fair-model-compare/design.md 의 「공통 실측과 순위 결과」다.
-import { canonicalEffort, canonicalModel, sameCandidate } from './model-names.ts'
-import { NO_TOKENS, recordCost, tokenCost, type Prices, type Tokens } from './task-cost.ts'
+import { canonicalEffort, canonicalModel, sameCandidate } from "./model-names.ts"
+import { NO_TOKENS, recordCost, tokenCost, type Prices, type Tokens } from "./task-cost.ts"
 
-export const NO_RECORD = '기록 없음'
+export const NO_RECORD = "기록 없음"
 export const WINDOW_MS = 28 * 86400_000
 export type Value = ({ value: number } | { value: null; reason: string }) & { missing?: number }
 export type Worker = { agent: string | null; model: string | null; effort: string | null }
@@ -20,7 +20,7 @@ type Dispatch = {
 export type CandidateRecord = {
   repo: string
   pr: number
-  outcome: 'merged' | 'closed'
+  outcome: "merged" | "closed"
   merged_at: string | null
   closed_at: string | null
   task_row?: string | null
@@ -32,15 +32,15 @@ export type CandidateRecord = {
   input_size?: { bucket?: string | null } | null
   redispatched?: boolean | null
   human_questions?: number | null
-  follow_up?: { state: 'observing' | 'complete' | 'unavailable'; prs: number[] } | null
-  review_observations?: Array<{ counts: Record<string, number>; relation: 'same' | 'different' | 'unknown' }> | null
+  follow_up?: { state: "observing" | "complete" | "unavailable"; prs: number[] } | null
+  review_observations?: Array<{ counts: Record<string, number>; relation: "same" | "different" | "unknown" }> | null
   ci_failures?: number | null
   first_review?: Record<string, number> | null
   minutes_waiting_user?: number | null
   minutes_waiting_user_to_end?: number | null
 }
-const ms = (v: string | null | undefined) => (typeof v === 'string' ? Date.parse(v) : NaN)
-const endOf = (r: CandidateRecord) => ms(r.outcome === 'merged' ? r.merged_at : r.closed_at)
+const ms = (v: string | null | undefined) => (typeof v === "string" ? Date.parse(v) : NaN)
+const endOf = (r: CandidateRecord) => ms(r.outcome === "merged" ? r.merged_at : r.closed_at)
 export function workerOf(d: Dispatch): Worker {
   return {
     agent: d.effective?.agent ?? d.agent ?? null,
@@ -56,10 +56,10 @@ export function mergeMinutes(r: CandidateRecord): Value {
   const end = endOf(r)
   if (!Number.isFinite(first) || !Number.isFinite(end)) return { value: null, reason: NO_RECORD }
   let wait = 0
-  if (Object.hasOwn(r, 'minutes_waiting_user_to_end')) {
+  if (Object.hasOwn(r, "minutes_waiting_user_to_end")) {
     if (r.minutes_waiting_user_to_end == null) return { value: null, reason: NO_RECORD }
     wait = r.minutes_waiting_user_to_end
-  } else if (typeof r.minutes_waiting_user === 'number') wait = r.minutes_waiting_user
+  } else if (typeof r.minutes_waiting_user === "number") wait = r.minutes_waiting_user
   return { value: Math.max(0, (end - first) / 60_000 - wait) }
 }
 
@@ -73,14 +73,14 @@ export function median(list: number[]): number | null {
 // 첫 리뷰 척도의 위 두 등급(DECISION30). 척도를 모르면 null
 export function severeOf(counts: Record<string, number> | null | undefined): number | null {
   if (!counts) return null
-  if (Object.hasOwn(counts, 'P5')) return (counts.P1 ?? 0) + (counts.P2 ?? 0)
-  if (Object.hasOwn(counts, 'P0')) return (counts.P0 ?? 0) + (counts.P1 ?? 0)
+  if (Object.hasOwn(counts, "P5")) return (counts.P1 ?? 0) + (counts.P2 ?? 0)
+  if (Object.hasOwn(counts, "P0")) return (counts.P0 ?? 0) + (counts.P1 ?? 0)
   return null
 }
 
 type Opts = { now: number; prices: Prices; factor: number | null }
 
-export const SIZE_BUCKETS = ['small', 'medium', 'large'] as const
+export const SIZE_BUCKETS = ["small", "medium", "large"] as const
 export type SizeBucket = (typeof SIZE_BUCKETS)[number]
 type BySize<T> = Record<SizeBucket, T>
 export type Assignment = { work_id: string; first_started_at?: string; task_row: string | null; input_size?: { bucket?: string | null } | null }
@@ -112,10 +112,10 @@ export type RoutingCohorts = {
   candidates: CohortCandidate[]
 }
 
-const bySize = <T>(value: (bucket: SizeBucket) => T): BySize<T> => ({ small: value('small'), medium: value('medium'), large: value('large') })
+const bySize = <T>(value: (bucket: SizeBucket) => T): BySize<T> => ({ small: value("small"), medium: value("medium"), large: value("large") })
 const isBucket = (bucket: unknown): bucket is SizeBucket => SIZE_BUCKETS.some((size) => size === bucket)
 const missing = (reason = NO_RECORD): Value => ({ value: null, reason })
-const numeric = (value: number | null | undefined): Value => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? { value } : missing())
+const numeric = (value: number | null | undefined): Value => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? { value } : missing())
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0)
 
 function measure(samples: Value[], aggregate: (values: number[]) => number | null): Metric {
@@ -137,8 +137,8 @@ type Observation = { pr: CandidateRecord; opened: boolean; cost: Value }
 
 function cohort(observations: Observation[]): Cohort {
   const opened = observations.filter((o) => o.opened).map((o) => o.pr)
-  const merged = opened.filter((r) => r.outcome === 'merged')
-  const costMerged = observations.filter((o) => o.opened && o.pr.outcome === 'merged' && o.cost.value !== null).length
+  const merged = opened.filter((r) => r.outcome === "merged")
+  const costMerged = observations.filter((o) => o.opened && o.pr.outcome === "merged" && o.cost.value !== null).length
   const byRelation: Record<string, number> = {}
   const counts: Record<string, number> = {}
   for (const pr of opened) {
@@ -161,14 +161,14 @@ function cohort(observations: Observation[]): Cohort {
       average,
     ),
     redispatch_ratio: measure(
-      opened.map((r) => (typeof r.redispatched === 'boolean' ? { value: Number(r.redispatched) } : missing())),
+      opened.map((r) => (typeof r.redispatched === "boolean" ? { value: Number(r.redispatched) } : missing())),
       average,
     ),
     follow_up_ratio: measure(
       merged.map((r) => {
-        if (r.follow_up?.state === 'complete') return { value: Number(r.follow_up.prs.length > 0) }
-        if (r.follow_up?.state === 'observing') return missing('관찰 중')
-        return missing(r.follow_up?.state === 'unavailable' ? '조회 불가' : NO_RECORD)
+        if (r.follow_up?.state === "complete") return { value: Number(r.follow_up.prs.length > 0) }
+        if (r.follow_up?.state === "observing") return missing("관찰 중")
+        return missing(r.follow_up?.state === "unavailable" ? "조회 불가" : NO_RECORD)
       }),
       average,
     ),
@@ -184,7 +184,7 @@ function cohort(observations: Observation[]): Cohort {
   }
 }
 
-export function executionCosts(pr: CandidateRecord, { prices, factor }: Pick<Opts, 'prices' | 'factor'>): Array<{ dispatch: Dispatch; cost: Value }> {
+export function executionCosts(pr: CandidateRecord, { prices, factor }: Pick<Opts, "prices" | "factor">): Array<{ dispatch: Dispatch; cost: Value }> {
   const opener = openerOf(pr)
   const each = pr.dispatches.map((dispatch) => ({ dispatch, cost: tokenCost(dispatch.tokens, workerOf(dispatch).model, prices) }))
   // 실행별 판독 이전의 PR 합산 토큰은 연 후보에 귀속한다.
@@ -195,14 +195,14 @@ export function executionCosts(pr: CandidateRecord, { prices, factor }: Pick<Opt
   return each
 }
 
-const usesAggregate = (pr: CandidateRecord) => pr.dispatches.every((d) => !Object.hasOwn(d, 'tokens')) && pr.tokens_reader == null && pr.tokens_source !== 'stale' && pr.tokens_source !== 'unavailable'
+const usesAggregate = (pr: CandidateRecord) => pr.dispatches.every((d) => !Object.hasOwn(d, "tokens")) && pr.tokens_reader == null && pr.tokens_source !== "stale" && pr.tokens_source !== "unavailable"
 
 export function totalExecutionCost(pr: CandidateRecord, parts: ReturnType<typeof executionCosts>): Value {
   if (usesAggregate(pr)) return parts.find(({ dispatch }) => dispatch === openerOf(pr))?.cost ?? missing(NO_TOKENS)
   return parts.find(({ cost }) => cost.value === null)?.cost ?? { value: sum(parts.map(({ cost }) => cost.value ?? 0)) }
 }
 
-function costsOf(pr: CandidateRecord, opener: Dispatch, opts: Pick<Opts, 'prices' | 'factor'>) {
+function costsOf(pr: CandidateRecord, opener: Dispatch, opts: Pick<Opts, "prices" | "factor">) {
   const parts = executionCosts(pr, opts)
   if (usesAggregate(pr)) return parts.filter(({ dispatch }) => dispatch === opener || !sameCandidate(workerOf(dispatch), workerOf(opener)))
   if (parts.some(({ cost }) => cost.value === null && cost.reason === NO_TOKENS)) {
@@ -241,7 +241,7 @@ export function collectRoutingCohorts(
 export function collectCandidateObservations(
   records: CandidateRecord[],
   eligible: Worker[],
-  opts: Pick<Opts, 'prices' | 'factor'>,
+  opts: Pick<Opts, "prices" | "factor">,
   include: (record: CandidateRecord) => boolean = () => true,
   bind: (worker: Worker) => Worker = (worker) => worker,
 ): CohortCandidate[] {
@@ -249,7 +249,7 @@ export function collectCandidateObservations(
   for (const pr of records) {
     const key = JSON.stringify([pr.repo, pr.pr])
     const previous = prs.get(key)
-    if (!previous || (previous.outcome !== 'merged' && pr.outcome === 'merged')) prs.set(key, pr)
+    if (!previous || (previous.outcome !== "merged" && pr.outcome === "merged")) prs.set(key, pr)
   }
 
   const workers: Array<{ worker: Worker; eligible: boolean; observations: Observation[] }> = []

@@ -19,10 +19,10 @@
 // 종료: 명령의 종료 코드, 0 통과(명령 없음), 1 시간 초과·조회 실패. 실패하면 명령을 실행하지 않는다.
 //       127 명령이 없다, 126 명령을 실행할 수 없다
 
-import { existsSync, realpathSync, writeSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { readMemory } from '../lib/machine/memory.ts'
-import { execCommand, NO_LIMIT_MS, run } from '../lib/proc.ts'
+import { existsSync, realpathSync, writeSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { readMemory } from "../lib/machine/memory.ts"
+import { execCommand, NO_LIMIT_MS, run } from "../lib/proc.ts"
 
 const HELP = `메모리에 여유가 생길 때까지 기다린 뒤 명령을 실행한다.
 
@@ -32,11 +32,11 @@ MAX_WAIT=3600초, POLL=30초. free가 충분하면 남은 swap 사용량과 무�
 종료: 명령의 종료 코드, 1 시간 초과·조회 실패. 실패하면 명령을 실행하지 않는다.`
 
 const DEFAULTS: ReadonlyArray<readonly [string, string]> = [
-  ['EASY_FREE_PCT', '37'],
-  ['MIN_FREE_PCT', '35'],
-  ['MAX_SWAP_MB', '10240'],
-  ['MAX_WAIT', '3600'],
-  ['POLL', '30'],
+  ["EASY_FREE_PCT", "37"],
+  ["MIN_FREE_PCT", "35"],
+  ["MAX_SWAP_MB", "10240"],
+  ["MAX_WAIT", "3600"],
+  ["POLL", "30"],
 ]
 
 // 명령으로 넘어가기 전에 쓰는 줄이라 동기로 쓴다. 파이프로 가는 비동기 쓰기는 exec 와 함께 사라진다
@@ -55,23 +55,23 @@ function integer(name: string, fallback: string): number {
 export type GateDeps = { exec: (argv: string[], label: string) => number; say: (line: string) => void }
 
 export function main(argv: string[], deps: GateDeps = { exec: execCommand, say }): number {
-  if (argv.length === 1 && (argv[0] === '--help' || argv[0] === '-h')) {
+  if (argv.length === 1 && (argv[0] === "--help" || argv[0] === "-h")) {
     process.stdout.write(`${HELP}\n`)
     return 0
   }
-  const command = argv[0] === '--' ? argv.slice(1) : []
+  const command = argv[0] === "--" ? argv.slice(1) : []
   const [easy, minimum, maximum, limit, poll] = DEFAULTS.map(([name, fallback]) => integer(name, fallback))
   let waited = 0
   for (;;) {
     const memory = readMemory()
     if (!memory) {
-      deps.say('mem-gate: memory probe failed')
+      deps.say("mem-gate: memory probe failed")
       return 1
     }
     const { freePct, swapMb } = memory
     if (freePct >= easy || (freePct >= minimum && swapMb <= maximum)) {
       deps.say(`mem-gate: ok free=${freePct}% swap=${swapMb}MB`)
-      return command.length > 0 ? deps.exec(command, 'mem-gate') : 0
+      return command.length > 0 ? deps.exec(command, "mem-gate") : 0
     }
     if (waited >= limit) {
       deps.say(`mem-gate: timeout free=${freePct}% swap=${swapMb}MB`)
@@ -79,7 +79,7 @@ export function main(argv: string[], deps: GateDeps = { exec: execCommand, say }
     }
     deps.say(`mem-gate: waiting free=${freePct}% swap=${swapMb}MB (need >=${minimum}% and <=${maximum}MB)`)
     // 따로 띄운 sleep 은 신호로 끊을 수 있고, 테스트가 가짜 실행기로 기다림을 센다
-    const slept = run(['sleep', String(poll)], { timeoutMs: NO_LIMIT_MS })
+    const slept = run(["sleep", String(poll)], { timeoutMs: NO_LIMIT_MS })
     if (slept.code !== 0) throw new Error(`sleep ${poll} 이 종료 코드 ${slept.code} 로 끝났다: ${slept.stderr.trim()}`)
     waited += poll
   }

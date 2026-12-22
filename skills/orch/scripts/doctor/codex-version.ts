@@ -10,22 +10,22 @@
 //     그 CODEX_HOME 에서는 codex update 가 설치 방식을 찾지 못해 실패한다. 이때는 링크 대상의 부모를 CODEX_HOME 으로 준
 //     `CODEX_HOME=<실제 설치 폴더> codex update` 를 낸다(updateCommand). 링크를 읽지 못하면 보통 명령을 낸다.
 // 종료 코드에 영향이 없는 경고다. 갱신은 하지 않는다(스펙 범위 밖).
-import { accessSync, constants, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
-import { delimiter, dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { machineDir } from '../lib/machine/machine.ts'
-import { run } from '../lib/proc.ts'
-import { shQuote } from '../lib/py.ts'
+import { accessSync, constants, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
+import { delimiter, dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { machineDir } from "../lib/machine/machine.ts"
+import { run } from "../lib/proc.ts"
+import { shQuote } from "../lib/py.ts"
 
-export const LATEST_URL = 'https://api.github.com/repos/openai/codex/releases/latest'
+export const LATEST_URL = "https://api.github.com/repos/openai/codex/releases/latest"
 const FETCH_MS = 5_000
 const CACHE_MS = 12 * 60 * 60 * 1000
 
 export function findCodex(env: NodeJS.ProcessEnv = process.env): string | null {
   if (env.CODEX_BIN) return executable(env.CODEX_BIN) ? env.CODEX_BIN : null
-  for (const dir of (env.PATH ?? '').split(delimiter)) {
+  for (const dir of (env.PATH ?? "").split(delimiter)) {
     if (!dir) continue
-    const file = join(dir, 'codex')
+    const file = join(dir, "codex")
     if (executable(file)) return file
   }
   return null
@@ -45,19 +45,19 @@ export function versionOf(text: string): string | null {
 }
 
 export function compareVersion(a: string, b: string): number {
-  const left = a.split('.').map(Number)
-  const right = b.split('.').map(Number)
+  const left = a.split(".").map(Number)
+  const right = b.split(".").map(Number)
   for (let i = 0; i < 3; i++) if (left[i] !== right[i]) return left[i] - right[i]
   return 0
 }
 
 async function fetchLatest(url: string): Promise<string | null> {
   try {
-    const body = url.startsWith('file:')
-      ? readFileSync(fileURLToPath(url), 'utf8')
-      : await (await fetch(url, { signal: AbortSignal.timeout(FETCH_MS), headers: { accept: 'application/vnd.github+json', 'user-agent': 'orch-doctor' } })).text()
+    const body = url.startsWith("file:")
+      ? readFileSync(fileURLToPath(url), "utf8")
+      : await (await fetch(url, { signal: AbortSignal.timeout(FETCH_MS), headers: { accept: "application/vnd.github+json", "user-agent": "orch-doctor" } })).text()
     const tag = (JSON.parse(body) as { tag_name?: unknown }).tag_name
-    return typeof tag === 'string' ? versionOf(tag) : null
+    return typeof tag === "string" ? versionOf(tag) : null
   } catch {
     return null
   }
@@ -65,7 +65,7 @@ async function fetchLatest(url: string): Promise<string | null> {
 
 async function latestVersion(now: number): Promise<string | null> {
   const url = process.env.ORCH_CODEX_LATEST_URL || LATEST_URL
-  const cache = join(machineDir(), 'codex-latest.json')
+  const cache = join(machineDir(), "codex-latest.json")
   // 테스트가 주소를 바꾸면 캐시를 쓰지 않는다
   const cached = url === LATEST_URL ? readCache(cache, now) : null
   if (cached) return cached
@@ -84,8 +84,8 @@ async function latestVersion(now: number): Promise<string | null> {
 
 function readCache(file: string, now: number): string | null {
   try {
-    const raw = JSON.parse(readFileSync(file, 'utf8')) as { version?: unknown; at?: unknown }
-    return typeof raw.version === 'string' && typeof raw.at === 'number' && now - raw.at < CACHE_MS ? raw.version : null
+    const raw = JSON.parse(readFileSync(file, "utf8")) as { version?: unknown; at?: unknown }
+    return typeof raw.version === "string" && typeof raw.at === "number" && now - raw.at < CACHE_MS ? raw.version : null
   } catch {
     return null
   }
@@ -94,20 +94,20 @@ function readCache(file: string, now: number): string | null {
 // CODEX_HOME/packages 가 링크면 실제 설치 폴더(링크 대상의 부모)를 CODEX_HOME 으로 준 갱신 명령이다
 export function updateCommand(env: NodeJS.ProcessEnv = process.env): string {
   const home = env.CODEX_HOME?.trim()
-  if (!home) return 'codex update'
+  if (!home) return "codex update"
   try {
-    const packages = join(home, 'packages')
-    if (!lstatSync(packages).isSymbolicLink()) return 'codex update'
+    const packages = join(home, "packages")
+    if (!lstatSync(packages).isSymbolicLink()) return "codex update"
     return `CODEX_HOME=${shQuote(dirname(realpathSync(packages)))} codex update`
   } catch {
-    return 'codex update'
+    return "codex update"
   }
 }
 
 export async function codexOutdatedLines(now = Date.now()): Promise<string[]> {
   const bin = findCodex()
   if (!bin) return []
-  const done = run([bin, '--version'], { timeoutMs: 10_000 })
+  const done = run([bin, "--version"], { timeoutMs: 10_000 })
   const installed = done.code === 0 ? versionOf(done.stdout) : null
   if (!installed) return []
   const latest = await latestVersion(now)

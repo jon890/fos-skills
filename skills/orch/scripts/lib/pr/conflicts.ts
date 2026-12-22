@@ -33,22 +33,22 @@
 //   원래 지시서가 새 형식이면 프론트매터 worker 의 세 칸을 바꾸고, 옛 형식이거나 없으면 본문에 `worker 선택:` 줄을 쓴다(행은 알 때만).
 //   셋 중 하나라도 채우지 못하면 지시서를 쓰지 않고 orphan 으로 기록해 CONFLICT-ORPHAN 을 한 번만 알린다.
 
-import { notifiedKey } from '../../core/conflicts.ts'
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { INTERIM } from '../board/board.ts'
-import { fire } from '../coordinator/events.ts'
-import type { FireContext } from '../coordinator/events.ts'
-import { loadConfig } from '../config.ts'
-import { contractSettings, mergeContracts, onlyContracts } from './contract-merge.ts'
-import { conflicts, git } from '../git.ts'
-import { github, jsonResult } from '../github/port.ts'
-import { makeParent, pathOf } from '../paths.ts'
-import { LIVE_DISPATCH } from '../worker/workers.ts'
-import { readLaunch, type Launch } from '../launch/launched.ts'
-import { selectionsOf } from '../spec/spec.ts'
-import { allows, readSpecFrontmatter, specDiagnostics, writeSpecFrontmatter, type SpecFrontmatter } from '../spec/spec-frontmatter.ts'
-import { sendToWorker } from '../../worker/send-to-worker.ts'
+import { notifiedKey } from "../../core/conflicts.ts"
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { INTERIM } from "../board/board.ts"
+import { fire } from "../coordinator/events.ts"
+import type { FireContext } from "../coordinator/events.ts"
+import { loadConfig } from "../config.ts"
+import { contractSettings, mergeContracts, onlyContracts } from "./contract-merge.ts"
+import { conflicts, git } from "../git.ts"
+import { github, jsonResult } from "../github/port.ts"
+import { makeParent, pathOf } from "../paths.ts"
+import { LIVE_DISPATCH } from "../worker/workers.ts"
+import { readLaunch, type Launch } from "../launch/launched.ts"
+import { selectionsOf } from "../spec/spec.ts"
+import { allows, readSpecFrontmatter, specDiagnostics, writeSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
+import { sendToWorker } from "../../worker/send-to-worker.ts"
 
 export type OpenPr = {
   number: number
@@ -63,13 +63,13 @@ export type OpenPr = {
 
 export type Failure = { ok: false; error: string }
 
-const PR_FIELDS = 'number,title,headRefName,headRefOid,isCrossRepository,isDraft,author,url'
-export const ORPHAN = 'orphan'
+const PR_FIELDS = "number,title,headRefName,headRefOid,isCrossRepository,isDraft,author,url"
+export const ORPHAN = "orphan"
 
 // origin 을 받고 origin/<base> 의 SHA 를 낸다.
 export function baseHead(repo: string, base: string): { ok: true; sha: string } | Failure {
-  if (git(repo, ['fetch', '-q', 'origin']).code !== 0) return { ok: false, error: 'git fetch origin 실패' }
-  const done = git(repo, ['rev-parse', '--verify', '-q', `refs/remotes/origin/${base}`])
+  if (git(repo, ["fetch", "-q", "origin"]).code !== 0) return { ok: false, error: "git fetch origin 실패" }
+  const done = git(repo, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${base}`])
   const sha = done.stdout.trim()
   if (done.code !== 0 || !sha) return { ok: false, error: `origin/${base} 가 없다` }
   return { ok: true, sha }
@@ -77,13 +77,13 @@ export function baseHead(repo: string, base: string): { ok: true; sha: string } 
 
 // PR HEAD 커밋을 로컬에 둔다. 이미 있으면 받지 않는다. cross repo PR 은 refs/pull/<번호>/head 를, 아니면 headRefName 을 origin 에서 받는다.
 // 받은 뒤에도 그 커밋이 없으면 ok: false 다.
-export function fetchPrHead(repo: string, pr: Pick<OpenPr, 'number' | 'headRefName' | 'headRefOid' | 'isCrossRepository'>): { ok: true } | Failure {
-  const has = () => git(repo, ['cat-file', '-e', `${pr.headRefOid}^{commit}`]).code === 0
+export function fetchPrHead(repo: string, pr: Pick<OpenPr, "number" | "headRefName" | "headRefOid" | "isCrossRepository">): { ok: true } | Failure {
+  const has = () => git(repo, ["cat-file", "-e", `${pr.headRefOid}^{commit}`]).code === 0
   if (has()) return { ok: true }
   const ref = pr.isCrossRepository ? `refs/pull/${pr.number}/head` : pr.headRefName
-  const done = git(repo, ['fetch', '-q', 'origin', ref])
+  const done = git(repo, ["fetch", "-q", "origin", ref])
   if (has()) return { ok: true }
-  const why = done.code !== 0 ? `: ${done.stderr.trim() || `종료 코드 ${done.code}`}` : ''
+  const why = done.code !== 0 ? `: ${done.stderr.trim() || `종료 코드 ${done.code}`}` : ""
   return { ok: false, error: `#${pr.number} 의 HEAD ${pr.headRefOid} 를 받지 못했다(origin ${ref})${why}` }
 }
 
@@ -94,9 +94,9 @@ export type Found = { ok: true; baseSha: string; found: { pr: OpenPr; files: str
 export function findConflicts(repo: string, base: string): Found | Failure {
   const head = baseHead(repo, base)
   if (!head.ok) return head
-  const listed = jsonResult<OpenPr[]>(github().pulls.list({ state: 'open', base: base, limit: 200, fields: PR_FIELDS }, { cwd: repo }))
+  const listed = jsonResult<OpenPr[]>(github().pulls.list({ state: "open", base: base, limit: 200, fields: PR_FIELDS }, { cwd: repo }))
   if (!listed.ok) return listed
-  if (!Array.isArray(listed.data)) return { ok: false, error: 'gh pr list 의 출력이 목록이 아니다' }
+  if (!Array.isArray(listed.data)) return { ok: false, error: "gh pr list 의 출력이 목록이 아니다" }
   const found: { pr: OpenPr; files: string[] }[] = []
   const clean: OpenPr[] = []
   for (const pr of listed.data) {
@@ -112,12 +112,12 @@ export function findConflicts(repo: string, base: string): Found | Failure {
 
 // PR 의 충돌 후속 지시서 경로(머리 주석의 「후속 지시서 이름」)
 export function conflictSpecPath(repo: string, pr: number): string {
-  return join(pathOf('specs', repo), `spec-conflict-${pr}.md`)
+  return join(pathOf("specs", repo), `spec-conflict-${pr}.md`)
 }
 
 // 지시서 폴더에서 그 PR 의 충돌 후속 지시서 경로들. 옛 이름(base SHA 앞 8자리를 붙인 것)도 든다. 폴더가 없으면 빈 목록이다
 export function conflictSpecFiles(repo: string, pr: number): string[] {
-  const dir = pathOf('specs', repo)
+  const dir = pathOf("specs", repo)
   let names: string[]
   try {
     names = readdirSync(dir)
@@ -132,17 +132,17 @@ export function conflictSpecFiles(repo: string, pr: number): string[] {
 }
 
 export function notifiedFile(repo: string): string {
-  return join(pathOf('state', repo), 'notify-conflicts.json')
+  return join(pathOf("state", repo), "notify-conflicts.json")
 }
 
 export function loadNotified(file: string): Record<string, string> {
   let data: unknown
   try {
-    data = JSON.parse(readFileSync(file, 'utf8'))
+    data = JSON.parse(readFileSync(file, "utf8"))
   } catch {
     return {}
   }
-  return typeof data === 'object' && data !== null && !Array.isArray(data) ? (data as Record<string, string>) : {}
+  return typeof data === "object" && data !== null && !Array.isArray(data) ? (data as Record<string, string>) : {}
 }
 
 // 기록에 key 를 더해 파일 전체를 다시 쓴다. 옛 명령과 같이 키를 정렬하고 두 칸 들여 쓴다.
@@ -155,7 +155,7 @@ export function recordNotified(file: string, repo: string, key: string, value: s
       .map((name) => [name, state[name]]),
   )
   makeParent(file, repo)
-  writeFileSync(file, `${JSON.stringify(sorted, null, 2)}\n`, 'utf8')
+  writeFileSync(file, `${JSON.stringify(sorted, null, 2)}\n`, "utf8")
 }
 
 // send-to-worker 는 끝난 dispatch 를 이어 쓸 때 launch-worker 를 1시간까지, 살아 있는 worker 를 깨울 때 5분까지 기다린다
@@ -163,7 +163,7 @@ export const SEND_MS = 3_900_000
 // 합친 뒤 마이그레이션 번호를 다시 받으라는 안내. 합친 base 에 같은 번호가 들어왔으면 머지 큐의 MIGRATION-CLASH 에서야 드러나
 // 검증을 한 바퀴 더 돌기 때문이다. 공통 지시서 틀(templates/spec-common.md)의 마이그레이션 예약 절과 같은 내용이다
 export const RESERVE_AGAIN =
-  '마이그레이션을 더한 PR 이면 합친 뒤 같은 모듈과 이름으로 `orch queue reserve --again --rename` 을 다시 부른다. 줄 끝이 `new <옛 번호>` 면 번호가 바뀐 것이니 파일 안과 참조의 번호도 새 번호로 고친다. `same` 이면 번호는 그대로다.'
+  "마이그레이션을 더한 PR 이면 합친 뒤 같은 모듈과 이름으로 `orch queue reserve --again --rename` 을 다시 부른다. 줄 끝이 `new <옛 번호>` 면 번호가 바뀐 것이니 파일 안과 참조의 번호도 새 번호로 고친다. `same` 이면 번호는 그대로다."
 // 본문에 이름을 적는 충돌 파일 수
 const SHOWN_FILES = 10
 // 끝난 dispatch 의 send-to-worker 1 에서 worker-start 가 성공했다는 표시(notify-conflicts.ts 머리 주석의 「끝난 dispatch 의 1」)
@@ -176,16 +176,16 @@ export type WorkerRow = Record<string, unknown>
 // 찾은 워크트리와 worker 행, 또는 orphan 이유
 export type WorkerFound = { path: string; row: WorkerRow } | { orphan: string }
 export type ConflictOutcome =
-  | { kind: 'record'; value: string; action: 'notified' | 'resumed' | 'orphan' | 'stalled'; worker: Worker | null; reason: string | null }
-  | { kind: 'skip' }
-  | { kind: 'usage' }
+  | { kind: "record"; value: string; action: "notified" | "resumed" | "orphan" | "stalled"; worker: Worker | null; reason: string | null }
+  | { kind: "skip" }
+  | { kind: "usage" }
 
 function err(line: string): void {
   process.stderr.write(`${line}\n`)
 }
 
 function message(number: number, base: string, baseSha: string, files: string[]): string {
-  const shown = files.slice(0, SHOWN_FILES).join(', ') + (files.length > SHOWN_FILES ? ` 외 ${files.length - SHOWN_FILES}개` : '')
+  const shown = files.slice(0, SHOWN_FILES).join(", ") + (files.length > SHOWN_FILES ? ` 외 ${files.length - SHOWN_FILES}개` : "")
   return (
     `PR #${number} 이 base ${base}(${baseSha.slice(0, 8)}) 와 충돌한다. 충돌 파일: ${shown}. ` +
     `origin/${base} 를 합쳐 충돌을 풀고 검사를 다시 돌린 뒤 push 한다. ${RESERVE_AGAIN} 머지 전 검사가 통과하면 orch worker report --ready ${number} 로 알린다.`
@@ -197,63 +197,63 @@ type WorkerChoice = { agent: string; model: string; effort: string; row: string 
 // 충돌 지시서에 쓸 worker 값(머리 주석의 「후속 지시서 이름」). 셋 중 하나라도 모르면 null 이다
 function workerChoice(launch: Launch | null, sourceText: string | null): WorkerChoice | null {
   const chosen = sourceText ? selectionsOf(sourceText)[0] : undefined
-  const pick = (key: 'agent' | 'model' | 'effort') => launch?.effective?.[key] || launch?.[key] || chosen?.[key] || null
-  const [agent, model, effort] = [pick('agent'), pick('model'), pick('effort')]
+  const pick = (key: "agent" | "model" | "effort") => launch?.effective?.[key] || launch?.[key] || chosen?.[key] || null
+  const [agent, model, effort] = [pick("agent"), pick("model"), pick("effort")]
   if (!agent || !model || !effort) return null
   return { agent, model, effort, row: chosen?.row ?? launch?.effective?.candidateOverride?.row ?? null }
 }
 
 function followUp(repo: string, pr: OpenPr, base: string, baseSha: string, files: string[], file: string, choice: WorkerChoice, dispatch: string, previous?: SpecFrontmatter): void {
-  const common = join(pathOf('specs', repo), 'spec-common.md')
+  const common = join(pathOf("specs", repo), "spec-common.md")
   const lines: string[] = []
   if (!previous) {
-    if (existsSync(common)) lines.push(`먼저 공통 지시서 ${common} 를 읽는다.`, '')
+    if (existsSync(common)) lines.push(`먼저 공통 지시서 ${common} 를 읽는다.`, "")
     else err(`notify-conflicts: 공통 지시서가 없어(${common}) 후속 지시서에 그 줄을 넣지 않는다`)
   }
-  lines.push(`# PR #${pr.number} 의 base 충돌 풀기`, '')
+  lines.push(`# PR #${pr.number} 의 base 충돌 풀기`, "")
   if (!previous)
     lines.push(
       `브랜치: \`${pr.headRefName}\``,
       `${INTERIM}PR #${pr.number}`,
-      '허락: push 는 허락됐다. PR 은 이미 있으므로 새로 열지 않는다',
-      `worker 선택: \`${choice.agent}\` \`${choice.model}\` effort \`${choice.effort}\`.${choice.row ? ` 행: ${choice.row}.` : ''} 이유: 원래 dispatch ${dispatch} 의 설정을 이어 쓴다.`,
-      '',
+      "허락: push 는 허락됐다. PR 은 이미 있으므로 새로 열지 않는다",
+      `worker 선택: \`${choice.agent}\` \`${choice.model}\` effort \`${choice.effort}\`.${choice.row ? ` 행: ${choice.row}.` : ""} 이유: 원래 dispatch ${dispatch} 의 설정을 이어 쓴다.`,
+      "",
     )
   lines.push(
     `PR #${pr.number}(${pr.url}) 이 base ${base}(${baseSha.slice(0, 8)}) 와 충돌한다. 같은 워크트리에서 이어 받는다.`,
-    '',
-    '## 할 일',
-    '',
+    "",
+    "## 할 일",
+    "",
     `1. \`origin/${base}\` 를 합쳐 아래 충돌 파일을 푼다`,
     `2. ${RESERVE_AGAIN}`,
-    '3. 저장소 검증 명령을 돌린다',
+    "3. 저장소 검증 명령을 돌린다",
     `4. push 한 뒤 머지 전 검사가 통과하면 orch worker report --ready ${pr.number} 로 알린다`,
-    '',
-    '## 충돌 파일',
-    '',
+    "",
+    "## 충돌 파일",
+    "",
     ...files.map((name) => `- ${name}`),
   )
-  const body = `${lines.join('\n')}\n`
+  const body = `${lines.join("\n")}\n`
   const text = previous
     ? writeSpecFrontmatter(
         {
           version: 1,
-          kind: 'pr',
+          kind: "pr",
           branch: pr.headRefName,
           pr: pr.number,
           common: previous.common,
           paths: files,
           worker: { ...previous.worker, agent: choice.agent, model: choice.model, effort: choice.effort },
           board: previous.board.none ? { none: previous.board.none } : {},
-          loop: { none: '이미 열린 PR 의 충돌을 해결한다' },
-          permissions: ['push'],
+          loop: { none: "이미 열린 PR 의 충돌을 해결한다" },
+          permissions: ["push"],
           ...(previous.merge ? { merge: previous.merge } : {}),
         },
         body,
       )
     : body
   makeParent(file, repo)
-  writeFileSync(file, text, 'utf8')
+  writeFileSync(file, text, "utf8")
 }
 
 function prInput(pr: OpenPr): Record<string, unknown> {
@@ -270,7 +270,7 @@ function prInput(pr: OpenPr): Record<string, unknown> {
 
 function orphaned(out: (line: string) => void, number: number, reason: string, worker: Worker | null, dryRun: boolean): ConflictOutcome {
   out(`CONFLICT-ORPHAN ${number} ${reason}`)
-  return dryRun ? { kind: 'skip' } : { kind: 'record', value: ORPHAN, action: 'orphan', worker, reason }
+  return dryRun ? { kind: "skip" } : { kind: "record", value: ORPHAN, action: "orphan", worker, reason }
 }
 
 // 충돌한 PR 하나를 찾은 worker 에게 보낸다(머리 주석의 「PR 하나의 처리」). found 는 찾은 워크트리와 worker 행, 또는 orphan 이유다.
@@ -291,20 +291,20 @@ export async function resolveConflict(args: {
   const contracts = pr.isCrossRepository ? null : contractSettings(loadConfig(repo))
   if (contracts && onlyContracts(files, contracts)) {
     if (dryRun) {
-      out(`CONTRACT-MERGE ${number} 합칠 것: ${files.join(', ')}`)
-      return { kind: 'skip' }
+      out(`CONTRACT-MERGE ${number} 합칠 것: ${files.join(", ")}`)
+      return { kind: "skip" }
     }
     const merged = mergeContracts(repo, { number, branch: pr.headRefName, head: pr.headRefOid, base, baseSha }, contracts)
-    if (merged.kind === 'pushed') {
+    if (merged.kind === "pushed") {
       out(`CONTRACT-MERGED ${number} ${merged.head.slice(0, 8)}`)
-      if (merged.output) out(`  ${merged.output.replaceAll('\n', '\n  ')}`)
-      return { kind: 'skip' }
+      if (merged.output) out(`  ${merged.output.replaceAll("\n", "\n  ")}`)
+      return { kind: "skip" }
     }
-    const why = merged.kind === 'failed' ? merged.reason : merged.kind === 'other' ? `다른 파일도 충돌한다: ${merged.files.join(', ')}` : 'git 이 충돌 없이 합쳤다'
+    const why = merged.kind === "failed" ? merged.reason : merged.kind === "other" ? `다른 파일도 충돌한다: ${merged.files.join(", ")}` : "git 이 충돌 없이 합쳤다"
     out(`CONTRACT-MERGE-FAIL ${number} ${why}`)
-    if (merged.kind === 'failed' && merged.output) out(`  ${merged.output.replaceAll('\n', '\n  ')}`)
+    if (merged.kind === "failed" && merged.output) out(`  ${merged.output.replaceAll("\n", "\n  ")}`)
   }
-  if ('orphan' in found) return orphaned(out, number, found.orphan, null, dryRun)
+  if ("orphan" in found) return orphaned(out, number, found.orphan, null, dryRun)
   const { path, row } = found
   const dispatch = String(row.dispatchId)
   const live = LIVE_DISPATCH.has(String(row.dispatchStatus))
@@ -314,70 +314,70 @@ export async function resolveConflict(args: {
   let previous: SpecFrontmatter | undefined
   let sourceText: string | null = null
   if (source && existsSync(source)) {
-    sourceText = readFileSync(source, 'utf8')
+    sourceText = readFileSync(source, "utf8")
     const spec = readSpecFrontmatter(sourceText)
-    if (spec.format === 'invalid') return orphaned(out, number, specDiagnostics(spec, source).join('; '), worker, dryRun)
-    if (spec.format === 'frontmatter') {
-      if (!allows(spec.meta, 'push') || spec.meta.branch !== pr.headRefName || (spec.meta.pr !== undefined && spec.meta.pr !== number)) {
-        return orphaned(out, number, '이 PR 브랜치의 push 허락을 지시서에서 확인하지 못했다', worker, dryRun)
+    if (spec.format === "invalid") return orphaned(out, number, specDiagnostics(spec, source).join("; "), worker, dryRun)
+    if (spec.format === "frontmatter") {
+      if (!allows(spec.meta, "push") || spec.meta.branch !== pr.headRefName || (spec.meta.pr !== undefined && spec.meta.pr !== number)) {
+        return orphaned(out, number, "이 PR 브랜치의 push 허락을 지시서에서 확인하지 못했다", worker, dryRun)
       }
       previous = spec.meta
     }
   }
-  const sendArgs = ['--dispatch', dispatch]
+  const sendArgs = ["--dispatch", dispatch]
   if (live) {
     const body = message(number, base, baseSha, files)
     if (dryRun) {
       out(`  ${dispatch} 에 알릴 것: ${body}`)
-      return { kind: 'skip' }
+      return { kind: "skip" }
     }
-    sendArgs.push('--body', body, '--no-reply')
+    sendArgs.push("--body", body, "--no-reply")
   } else {
     const choice = workerChoice(launch, sourceText)
     if (!choice) return orphaned(out, number, `원래 dispatch ${dispatch} 의 에이전트, 모델, effort 를 찾지 못해 충돌 지시서를 만들지 않았다`, worker, dryRun)
     worker.spec = conflictSpecPath(repo, number)
     if (dryRun) {
       out(`  ${dispatch} 에 이어 쓸 것: ${worker.spec}`)
-      return { kind: 'skip' }
+      return { kind: "skip" }
     }
     followUp(repo, pr, base, baseSha, files, worker.spec, choice, dispatch, previous)
-    sendArgs.push('--spec', worker.spec)
+    sendArgs.push("--spec", worker.spec)
   }
-  if (run) sendArgs.push('--run', run)
+  if (run) sendArgs.push("--run", run)
   const sent = await sendToWorker(sendArgs, { timeoutMs: SEND_MS })
   const shown = (sent.stdout + sent.stderr).trim()
-  if (shown) out(`  ${shown.replaceAll('\n', '\n  ')}`)
+  if (shown) out(`  ${shown.replaceAll("\n", "\n  ")}`)
   const verdict = sentVerdict(sent, live)
-  if (verdict.kind === 'usage') {
-    err('notify-conflicts: send-to-worker 가 사용법 오류(종료 코드 2)로 끝나 멈춘다')
-    return { kind: 'usage' }
+  if (verdict.kind === "usage") {
+    err("notify-conflicts: send-to-worker 가 사용법 오류(종료 코드 2)로 끝나 멈춘다")
+    return { kind: "usage" }
   }
-  if (verdict.kind === 'orphan') return orphaned(out, number, `${dispatch} 에 보낼 수 없다(send-to-worker 종료 코드 3). 새 worker 는 띄우지 않는다`, worker, false)
-  if (verdict.kind === 'stalled') {
-    const reason = `${verdict.line.replace(/^STALLED-START /, '')} 사용자 판단 필요`
+  if (verdict.kind === "orphan") return orphaned(out, number, `${dispatch} 에 보낼 수 없다(send-to-worker 종료 코드 3). 새 worker 는 띄우지 않는다`, worker, false)
+  if (verdict.kind === "stalled") {
+    const reason = `${verdict.line.replace(/^STALLED-START /, "")} 사용자 판단 필요`
     out(`CONFLICT-STALLED ${number} ${reason}`)
-    return { kind: 'record', value: dispatch, action: 'stalled', worker, reason }
+    return { kind: "record", value: dispatch, action: "stalled", worker, reason }
   }
-  if (verdict.kind === 'failed') {
+  if (verdict.kind === "failed") {
     out(`  ${dispatch} 에 보내지 못했다(send-to-worker 종료 코드 ${sent.code})`)
     err(`notify-conflicts: #${number} 를 ${dispatch} 에 보내지 못해 기록하지 않는다. 다음 실행이 다시 본다`)
-    return { kind: 'skip' }
+    return { kind: "skip" }
   }
   out(`  ${dispatch} 에 알렸다${verdict.note}`)
-  return { kind: 'record', value: dispatch, action: live ? 'notified' : 'resumed', worker, reason: null }
+  return { kind: "record", value: dispatch, action: live ? "notified" : "resumed", worker, reason: null }
 }
 
-export type SentVerdict = { kind: 'usage' } | { kind: 'orphan' } | { kind: 'stalled'; line: string } | { kind: 'failed' } | { kind: 'delivered'; note: string }
+export type SentVerdict = { kind: "usage" } | { kind: "orphan" } | { kind: "stalled"; line: string } | { kind: "failed" } | { kind: "delivered"; note: string }
 
 // send-to-worker 의 종료 코드와 stdout 을 notify-conflicts.ts 머리 주석의 표대로 나눈다. live 는 살아 있는 dispatch 에 보낸 것이다
 export function sentVerdict(sent: { code: number; stdout: string }, live: boolean): SentVerdict {
-  if (sent.code === 2) return { kind: 'usage' }
-  if (sent.code === 3) return { kind: 'orphan' }
+  if (sent.code === 2) return { kind: "usage" }
+  if (sent.code === 3) return { kind: "orphan" }
   const stalled = sent.code === 1 ? STALLED_START.exec(sent.stdout)?.[0] : null
-  if (stalled) return { kind: 'stalled', line: stalled }
+  if (stalled) return { kind: "stalled", line: stalled }
   const delivered = sent.code === 0 || sent.code === 4 || (sent.code === 1 && (live || RELAUNCHED.test(sent.stdout)))
-  if (!delivered) return { kind: 'failed' }
-  return { kind: 'delivered', note: sent.code === 0 ? '' : live || sent.code === 4 ? `(깨우지 못했다, 종료 코드 ${sent.code})` : '(다시 띄운 뒤 종료 코드 1 로 끝났다)' }
+  if (!delivered) return { kind: "failed" }
+  return { kind: "delivered", note: sent.code === 0 ? "" : live || sent.code === 4 ? `(깨우지 못했다, 종료 코드 ${sent.code})` : "(다시 띄운 뒤 종료 코드 1 로 끝났다)" }
 }
 
 // resolveConflict 의 record 를 기록하고 pr-conflict 를 낸다(머리 주석의 「PR 하나의 처리」).
@@ -388,15 +388,15 @@ export async function concludeConflict(
   pr: OpenPr,
   files: string[],
   baseSha: string,
-  outcome: Extract<ConflictOutcome, { kind: 'record' }>,
+  outcome: Extract<ConflictOutcome, { kind: "record" }>,
 ): Promise<void> {
   recordNotified(statePath, repo, notifiedKey(pr.number, pr.headRefOid, files), outcome.value)
   try {
-    await fire('pr-conflict', { pr: prInput(pr), base_head: baseSha, files, worker: outcome.worker, action: outcome.action }, ctx)
+    await fire("pr-conflict", { pr: prInput(pr), base_head: baseSha, files, worker: outcome.worker, action: outcome.action }, ctx)
   } catch (e) {
     // 알림과 기록은 이미 끝났다. 이벤트를 내지 못한 것은 결과를 바꾸지 않는다
     err(`notify-conflicts: pr-conflict 를 내지 못했다: ${(e as Error)?.message ?? String(e)}`)
   }
 }
 
-export { notifiedKey } from '../../core/conflicts.ts'
+export { notifiedKey } from "../../core/conflicts.ts"

@@ -1,15 +1,15 @@
 // scripts/test-runner/test-select.ts 의 경로 후보 모으기, 역방향 그래프, 고르기 규칙을 순수 함수와 임시 저장소로 본다.
 // 프로세스를 띄우지 않는다. 저장소의 git 은 git 메모리 가짜이고, 명령이 부르는 git 도 scripts/lib/spawn.ts 의 useSpawn 으로 같은 가짜에 보낸다.
 
-import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { after, before, describe, test } from 'node:test'
-import { MemoryGit } from '../../modules/testkit/git-memory.ts'
-import { useSpawn } from '../lib/spawn.ts'
-import { changedAction, parseArgs } from '../run-tests.ts'
-import { changedFiles, extractRefs, headline, isRuntime, isTestSide, knownFiles, needsHeavy, select, SELECT_HEAVY_MIN, selectInRepo, TEST_FILE, type Selection } from './test-select.ts'
+import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { after, before, describe, test } from "node:test"
+import { MemoryGit } from "../../modules/testkit/git-memory.ts"
+import { useSpawn } from "../lib/spawn.ts"
+import { changedAction, parseArgs } from "../run-tests.ts"
+import { changedFiles, extractRefs, headline, isRuntime, isTestSide, knownFiles, needsHeavy, select, SELECT_HEAVY_MIN, selectInRepo, TEST_FILE, type Selection } from "./test-select.ts"
 
 const roots: string[] = []
 after(() => {
@@ -21,7 +21,7 @@ const memory = new MemoryGit()
 // 명령의 git 호출을 가짜로 보낸다. 이 파일의 모든 테스트가 쓴다
 before(() => {
   useSpawn(((command: string, args: string[], opts?: { cwd?: string }) => {
-    assert.equal(command, 'git')
+    assert.equal(command, "git")
     const done = memory.run(args, { cwd: opts?.cwd })
     return { status: done.code, stdout: done.stdout, stderr: done.stderr }
   }) as never)
@@ -41,13 +41,13 @@ function write(root: string, file: string, body: string) {
 
 // 파일을 두고 첫 커밋을 만든다. 커밋 해시를 기준으로 돌려준다.
 function repo(files: Record<string, string>) {
-  const root = mkdtempSync(join(tmpdir(), 'test-select-spec-'))
+  const root = mkdtempSync(join(tmpdir(), "test-select-spec-"))
   roots.push(root)
-  git(root, 'init', '-q')
+  git(root, "init", "-q")
   for (const [file, body] of Object.entries(files)) write(root, file, body)
-  git(root, 'add', '-A')
-  git(root, 'commit', '-qm', 'init')
-  return { root, base: git(root, 'rev-parse', 'HEAD') }
+  git(root, "add", "-A")
+  git(root, "commit", "-qm", "init")
+  return { root, base: git(root, "rev-parse", "HEAD") }
 }
 
 function testsOf(root: string) {
@@ -60,125 +60,125 @@ function pick(root: string, base: string) {
 
 // 실제 저장소 꼴을 줄인 사례. a 스킬과 b 스킬이 따로 있다.
 const FILES = {
-  'package.json': '{}\n',
-  'skills/a/scripts/lib/util.ts': 'export const x = 1;\n',
-  'skills/a/scripts/tool.ts': 'import { x } from "./lib/util.ts";\nexport const y = x;\n',
-  'skills/a/scripts/cli.ts': "console.log('cli');\n",
-  'skills/a/scripts/preview/generate.ts': 'export {};\n',
-  'skills/a/references/rules.md': '# rules\n',
-  'skills/a/tests/tool.spec.ts': 'import { y } from "../scripts/tool.ts";\n',
-  'skills/a/tests/cli.spec.ts': 'const CLI = new URL("../scripts/cli.ts", import.meta.url);\n',
-  'skills/a/tests/doc.spec.ts': 'const ROOT = "x";\nreadFileSync(join(ROOT, "skills", "a", "references", "rules.md"));\n',
-  'skills/a/tests/preview.spec.ts': 'const SCRIPTS = "s";\nspawn(join(SCRIPTS, "preview", "generate.ts"));\n',
-  'skills/b/scripts/other.ts': 'export const z = 2;\n',
-  'skills/b/tests/other.spec.ts': 'import { z } from "../scripts/other.ts";\n',
+  "package.json": "{}\n",
+  "skills/a/scripts/lib/util.ts": "export const x = 1;\n",
+  "skills/a/scripts/tool.ts": 'import { x } from "./lib/util.ts";\nexport const y = x;\n',
+  "skills/a/scripts/cli.ts": "console.log('cli');\n",
+  "skills/a/scripts/preview/generate.ts": "export {};\n",
+  "skills/a/references/rules.md": "# rules\n",
+  "skills/a/tests/tool.spec.ts": 'import { y } from "../scripts/tool.ts";\n',
+  "skills/a/tests/cli.spec.ts": 'const CLI = new URL("../scripts/cli.ts", import.meta.url);\n',
+  "skills/a/tests/doc.spec.ts": 'const ROOT = "x";\nreadFileSync(join(ROOT, "skills", "a", "references", "rules.md"));\n',
+  "skills/a/tests/preview.spec.ts": 'const SCRIPTS = "s";\nspawn(join(SCRIPTS, "preview", "generate.ts"));\n',
+  "skills/b/scripts/other.ts": "export const z = 2;\n",
+  "skills/b/tests/other.spec.ts": 'import { z } from "../scripts/other.ts";\n',
 }
 
-describe('extractRefs', () => {
-  test('import, export from, 동적 import, new URL 의 문자열을 경로 후보로 낸다', () => {
-    const refs = extractRefs(['import a from "./a.ts";', "export { b } from '../b.ts';", 'const c = await import("./c.ts");', 'const d = new URL("../scripts/d.ts", import.meta.url);'].join('\n')).map(
+describe("extractRefs", () => {
+  test("import, export from, 동적 import, new URL 의 문자열을 경로 후보로 낸다", () => {
+    const refs = extractRefs(['import a from "./a.ts";', "export { b } from '../b.ts';", 'const c = await import("./c.ts");', 'const d = new URL("../scripts/d.ts", import.meta.url);'].join("\n")).map(
       (ref) => ref.text,
     )
-    for (const want of ['./a.ts', '../b.ts', './c.ts', '../scripts/d.ts']) assert.ok(refs.includes(want), `${want} 가 없다: ${refs}`)
+    for (const want of ["./a.ts", "../b.ts", "./c.ts", "../scripts/d.ts"]) assert.ok(refs.includes(want), `${want} 가 없다: ${refs}`)
   })
 
-  test('같은 호출 안의 문자열 조각을 / 로 이어 하나 더 낸다', () => {
+  test("같은 호출 안의 문자열 조각을 / 로 이어 하나 더 낸다", () => {
     const refs = extractRefs('join(ROOT, "skills", "orch", "SKILL.md")')
     assert.ok(
-      refs.some((ref) => ref.kind === 'joined' && ref.text === 'skills/orch/SKILL.md'),
+      refs.some((ref) => ref.kind === "joined" && ref.text === "skills/orch/SKILL.md"),
       JSON.stringify(refs),
     )
   })
 
-  test('안쪽 호출이 있어도 바깥 호출의 조각만 잇는다', () => {
+  test("안쪽 호출이 있어도 바깥 호출의 조각만 잇는다", () => {
     const refs = extractRefs('join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "a.json")')
     assert.ok(
-      refs.some((ref) => ref.kind === 'joined' && ref.text === '../fixtures/a.json'),
+      refs.some((ref) => ref.kind === "joined" && ref.text === "../fixtures/a.json"),
       JSON.stringify(refs),
     )
   })
 
-  test('템플릿 문자열은 식이 없으면 그대로, 있으면 마지막 / 까지의 앞부분을 폴더 후보로 낸다', () => {
-    const refs = extractRefs('const a = `../x/y.ts`;\nconst b = `../scripts/${name}.ts`;\nconst c = `${ROOT}/z`;')
+  test("템플릿 문자열은 식이 없으면 그대로, 있으면 마지막 / 까지의 앞부분을 폴더 후보로 낸다", () => {
+    const refs = extractRefs("const a = `../x/y.ts`;\nconst b = `../scripts/${name}.ts`;\nconst c = `${ROOT}/z`;")
     assert.deepEqual(
       refs.map((ref) => [ref.kind, ref.text]),
       [
-        ['literal', '../x/y.ts'],
-        ['prefix', '../scripts/'],
+        ["literal", "../x/y.ts"],
+        ["prefix", "../scripts/"],
       ],
     )
   })
 
-  test('템플릿의 ${...} 식 안에 있는 문자열과 호출 조각도 낸다', () => {
+  test("템플릿의 ${...} 식 안에 있는 문자열과 호출 조각도 낸다", () => {
     const refs = extractRefs("const env = { NODE_OPTIONS: `--import=${join(here, 'fixed-clock.ts')}` };").map((ref) => ref.text)
-    assert.ok(refs.includes('fixed-clock.ts'), JSON.stringify(refs))
+    assert.ok(refs.includes("fixed-clock.ts"), JSON.stringify(refs))
   })
 
-  test('백틱이 든 정규식 리터럴을 템플릿으로 읽지 않아 뒤 문자열을 잃지 않는다', () => {
+  test("백틱이 든 정규식 리터럴을 템플릿으로 읽지 않아 뒤 문자열을 잃지 않는다", () => {
     const refs = extractRefs('const re = /`([^`]+)`/g;\nconst n = a / 2 / b;\nconst f = "scripts/repo-checks/runtime-policy.json";').map((ref) => ref.text)
-    assert.deepEqual(refs, ['scripts/repo-checks/runtime-policy.json'])
+    assert.deepEqual(refs, ["scripts/repo-checks/runtime-policy.json"])
   })
 
-  test('주석 안의 경로는 내지 않는다', () => {
+  test("주석 안의 경로는 내지 않는다", () => {
     const refs = extractRefs('// "./line.ts"\n/* "./block.ts" */\nconst s = "a//b"; const t = "./real.ts";').map((ref) => ref.text)
-    assert.deepEqual(refs, ['a//b', './real.ts'])
+    assert.deepEqual(refs, ["a//b", "./real.ts"])
   })
 })
 
-describe('select', { concurrency: true }, () => {
-  test('간접 import: lib/util.ts 를 고치면 그것을 쓰는 tool.ts 를 거쳐 tool.spec.ts 만 고른다', () => {
+describe("select", { concurrency: true }, () => {
+  test("간접 import: lib/util.ts 를 고치면 그것을 쓰는 tool.ts 를 거쳐 tool.spec.ts 만 고른다", () => {
     const { root, base } = repo(FILES)
-    write(root, 'skills/a/scripts/lib/util.ts', 'export const x = 2;\n')
+    write(root, "skills/a/scripts/lib/util.ts", "export const x = 2;\n")
     const s = pick(root, base)
     assert.equal(s.full, false)
-    assert.deepEqual(s.tests, ['skills/a/tests/tool.spec.ts'])
+    assert.deepEqual(s.tests, ["skills/a/tests/tool.spec.ts"])
     assert.deepEqual(s.directTests, [])
     assert.equal(s.tsc, true)
     assert.equal(s.plugin, false)
   })
 
-  test('경로 참조: new URL 로 띄우는 스크립트를 고치면 그 테스트를 고른다', () => {
+  test("경로 참조: new URL 로 띄우는 스크립트를 고치면 그 테스트를 고른다", () => {
     const { root, base } = repo(FILES)
-    write(root, 'skills/a/scripts/cli.ts', "console.log('cli2');\n")
-    assert.deepEqual(pick(root, base).tests, ['skills/a/tests/cli.spec.ts'])
+    write(root, "skills/a/scripts/cli.ts", "console.log('cli2');\n")
+    assert.deepEqual(pick(root, base).tests, ["skills/a/tests/cli.spec.ts"])
   })
 
-  test('조각 경로: join 조각으로 루트 기준 문서를 읽는 테스트를 문서 변경에 고르고, tsc 는 돌지 않는다', () => {
+  test("조각 경로: join 조각으로 루트 기준 문서를 읽는 테스트를 문서 변경에 고르고, tsc 는 돌지 않는다", () => {
     const { root, base } = repo(FILES)
-    write(root, 'skills/a/references/rules.md', '# rules 2\n')
+    write(root, "skills/a/references/rules.md", "# rules 2\n")
     const s = pick(root, base)
-    assert.deepEqual(s.tests, ['skills/a/tests/doc.spec.ts'])
+    assert.deepEqual(s.tests, ["skills/a/tests/doc.spec.ts"])
     assert.equal(s.tsc, false)
   })
 
-  test('앞 조각이 변수인 조각 경로는 같은 스킬 안에서 끝이 같은 파일로 맞춘다', () => {
+  test("앞 조각이 변수인 조각 경로는 같은 스킬 안에서 끝이 같은 파일로 맞춘다", () => {
     const { root, base } = repo(FILES)
-    write(root, 'skills/a/scripts/preview/generate.ts', 'export const g = 1;\n')
-    assert.deepEqual(pick(root, base).tests, ['skills/a/tests/preview.spec.ts'])
+    write(root, "skills/a/scripts/preview/generate.ts", "export const g = 1;\n")
+    assert.deepEqual(pick(root, base).tests, ["skills/a/tests/preview.spec.ts"])
   })
 
-  test('지운 파일: 지운 스크립트를 옛 경로로 가리키던 테스트를 고르고 tsc 를 돈다', () => {
+  test("지운 파일: 지운 스크립트를 옛 경로로 가리키던 테스트를 고르고 tsc 를 돈다", () => {
     const { root, base } = repo(FILES)
-    rmSync(join(root, 'skills/b/scripts/other.ts'))
+    rmSync(join(root, "skills/b/scripts/other.ts"))
     const s = pick(root, base)
-    assert.deepEqual(s.tests, ['skills/b/tests/other.spec.ts'])
+    assert.deepEqual(s.tests, ["skills/b/tests/other.spec.ts"])
     assert.equal(s.tsc, true)
   })
 
-  test('커밋한 변경과 추적하지 않는 새 테스트도 바뀐 파일로 세고, 바뀐 테스트 자신을 고른다', () => {
+  test("커밋한 변경과 추적하지 않는 새 테스트도 바뀐 파일로 세고, 바뀐 테스트 자신을 고른다", () => {
     const { root, base } = repo(FILES)
-    write(root, 'skills/b/scripts/other.ts', 'export const z = 3;\n')
-    git(root, 'commit', '-qam', 'change')
-    write(root, 'skills/b/tests/new.spec.ts', 'export {};\n')
+    write(root, "skills/b/scripts/other.ts", "export const z = 3;\n")
+    git(root, "commit", "-qam", "change")
+    write(root, "skills/b/tests/new.spec.ts", "export {};\n")
     const changes = changedFiles(root, base)
-    assert.deepEqual(changes.changed, ['skills/b/scripts/other.ts', 'skills/b/tests/new.spec.ts'])
-    assert.deepEqual(pick(root, base).tests, ['skills/b/tests/new.spec.ts', 'skills/b/tests/other.spec.ts'])
+    assert.deepEqual(changes.changed, ["skills/b/scripts/other.ts", "skills/b/tests/new.spec.ts"])
+    assert.deepEqual(pick(root, base).tests, ["skills/b/tests/new.spec.ts", "skills/b/tests/other.spec.ts"])
   })
 
-  test('실행 설정(package.json, tsconfig*.json)이 바뀌면 전체를 돌고 까닭에 그 파일을 적는다', () => {
+  test("실행 설정(package.json, tsconfig*.json)이 바뀌면 전체를 돌고 까닭에 그 파일을 적는다", () => {
     const { root, base } = repo(FILES)
-    write(root, 'tsconfig.build.json', '{}\n')
-    write(root, 'package.json', '{"x":1}\n')
+    write(root, "tsconfig.build.json", "{}\n")
+    write(root, "package.json", '{"x":1}\n')
     const s = pick(root, base)
     assert.equal(s.full, true)
     assert.deepEqual(s.tests, testsOf(root))
@@ -186,16 +186,16 @@ describe('select', { concurrency: true }, () => {
     assert.match(headline(s), /실행 설정이 바뀌었다\(package\.json, tsconfig\.build\.json\)\. 전체를 돈다/)
   })
 
-  test('플러그인 테스트 파일만 바뀌어도 플러그인 테스트를 고른다', () => {
-    const file = 'extensions/work-board/tests/pane.test.ts'
-    const selection = select({ changes: { changed: [file], deleted: [] }, known: [file], tests: [], read: () => '' })
+  test("플러그인 테스트 파일만 바뀌어도 플러그인 테스트를 고른다", () => {
+    const file = "extensions/work-board/tests/pane.test.ts"
+    const selection = select({ changes: { changed: [file], deleted: [] }, known: [file], tests: [], read: () => "" })
     assert.equal(selection.plugin, true)
     assert.deepEqual(selection.tests, [])
   })
 
-  test('SKILL.md 나 .claude-plugin/ 이 바뀌면 플러그인 테스트를 돌고, 고른 테스트가 0 개여도 할 일이 있다', () => {
-    const { root, base } = repo({ ...FILES, 'skills/a/SKILL.md': '# a\n', '.claude-plugin/plugin.json': '{}\n' })
-    write(root, 'skills/a/SKILL.md', '# a 2\n')
+  test("SKILL.md 나 .claude-plugin/ 이 바뀌면 플러그인 테스트를 돌고, 고른 테스트가 0 개여도 할 일이 있다", () => {
+    const { root, base } = repo({ ...FILES, "skills/a/SKILL.md": "# a\n", ".claude-plugin/plugin.json": "{}\n" })
+    write(root, "skills/a/SKILL.md", "# a 2\n")
     const s = pick(root, base)
     assert.equal(s.plugin, true)
     assert.deepEqual(s.tests, [])
@@ -203,215 +203,215 @@ describe('select', { concurrency: true }, () => {
     assert.match(headline(s), /고른 테스트 0개$/)
   })
 
-  test('아무 테스트도 닿지 않는 변경은 고른 테스트 0개이고 CI 에 맡긴다고 쓴다', () => {
-    const { root, base } = repo({ ...FILES, 'docs/notes.md': 'x\n' })
-    write(root, 'docs/notes.md', 'y\n')
+  test("아무 테스트도 닿지 않는 변경은 고른 테스트 0개이고 CI 에 맡긴다고 쓴다", () => {
+    const { root, base } = repo({ ...FILES, "docs/notes.md": "x\n" })
+    write(root, "docs/notes.md", "y\n")
     const s = pick(root, base)
     assert.deepEqual(s.tests, [])
-    assert.equal(headline(s), '골라 돌리기: 고른 테스트 0개, CI 에 맡긴다')
+    assert.equal(headline(s), "골라 돌리기: 고른 테스트 0개, CI 에 맡긴다")
   })
 
-  test('파일을 읽다 실패하면 전체로 바꾸고 까닭을 낸다', () => {
+  test("파일을 읽다 실패하면 전체로 바꾸고 까닭을 낸다", () => {
     const s = select({
-      changes: { changed: ['a/x.ts'], deleted: [] },
-      known: ['a/x.ts', 'a/tests/x.spec.ts'],
-      tests: ['a/tests/x.spec.ts'],
+      changes: { changed: ["a/x.ts"], deleted: [] },
+      known: ["a/x.ts", "a/tests/x.spec.ts"],
+      tests: ["a/tests/x.spec.ts"],
       read: () => {
-        throw new Error('읽기 실패')
+        throw new Error("읽기 실패")
       },
     })
     assert.equal(s.full, true)
-    assert.deepEqual(s.tests, ['a/tests/x.spec.ts'])
-    assert.match(s.reason ?? '', /영향 계산이 실패했다\(읽기 실패\)/)
+    assert.deepEqual(s.tests, ["a/tests/x.spec.ts"])
+    assert.match(s.reason ?? "", /영향 계산이 실패했다\(읽기 실패\)/)
   })
 
-  test('tests/ 폴더 테스트와 스크립트 옆 테스트가 함께 있으면 바뀐 스크립트를 쓰는 테스트를 둘 다 고른다', () => {
+  test("tests/ 폴더 테스트와 스크립트 옆 테스트가 함께 있으면 바뀐 스크립트를 쓰는 테스트를 둘 다 고른다", () => {
     const { root, base } = repo({
-      'skills/a/scripts/lib/util.ts': 'export const x = 1;\n',
-      'skills/a/scripts/tool.ts': 'import { x } from "./lib/util.ts";\nexport const y = x;\n',
-      'skills/a/scripts/tool.spec.ts': 'import { y } from "./tool.ts";\n',
-      'skills/a/tests/tool.spec.ts': 'import { y } from "../scripts/tool.ts";\n',
-      'skills/a/scripts/other.ts': 'export const z = 1;\n',
-      'skills/a/scripts/other.spec.ts': 'import { z } from "./other.ts";\n',
+      "skills/a/scripts/lib/util.ts": "export const x = 1;\n",
+      "skills/a/scripts/tool.ts": 'import { x } from "./lib/util.ts";\nexport const y = x;\n',
+      "skills/a/scripts/tool.spec.ts": 'import { y } from "./tool.ts";\n',
+      "skills/a/tests/tool.spec.ts": 'import { y } from "../scripts/tool.ts";\n',
+      "skills/a/scripts/other.ts": "export const z = 1;\n",
+      "skills/a/scripts/other.spec.ts": 'import { z } from "./other.ts";\n',
     })
-    write(root, 'skills/a/scripts/lib/util.ts', 'export const x = 2;\n')
-    assert.deepEqual(pick(root, base).tests, ['skills/a/scripts/tool.spec.ts', 'skills/a/tests/tool.spec.ts'])
+    write(root, "skills/a/scripts/lib/util.ts", "export const x = 2;\n")
+    assert.deepEqual(pick(root, base).tests, ["skills/a/scripts/tool.spec.ts", "skills/a/tests/tool.spec.ts"])
   })
 
-  test('바뀐 <이름>.ts 옆의 <이름>.spec.ts 는 경로 참조가 없어도 직접 테스트로 고른다', () => {
+  test("바뀐 <이름>.ts 옆의 <이름>.spec.ts 는 경로 참조가 없어도 직접 테스트로 고른다", () => {
     const { root, base } = repo({
-      'scripts/release/bump.ts': 'export {};\n',
-      'scripts/release/bump.spec.ts': "const COMMAND = ['node', 'x'];\n",
-      'scripts/release/other.spec.ts': "const COMMAND = ['node', 'y'];\n",
+      "scripts/release/bump.ts": "export {};\n",
+      "scripts/release/bump.spec.ts": "const COMMAND = ['node', 'x'];\n",
+      "scripts/release/other.spec.ts": "const COMMAND = ['node', 'y'];\n",
     })
-    write(root, 'scripts/release/bump.ts', 'export const b = 1;\n')
+    write(root, "scripts/release/bump.ts", "export const b = 1;\n")
     const s = pick(root, base)
-    assert.deepEqual(s.tests, ['scripts/release/bump.spec.ts'])
-    assert.deepEqual(s.directTests, ['scripts/release/bump.spec.ts'])
+    assert.deepEqual(s.tests, ["scripts/release/bump.spec.ts"])
+    assert.deepEqual(s.directTests, ["scripts/release/bump.spec.ts"])
   })
 
-  test('스크립트 옆 테스트도 테스트 쪽 파일이라 템플릿 앞부분 폴더 참조를 센다', () => {
+  test("스크립트 옆 테스트도 테스트 쪽 파일이라 템플릿 앞부분 폴더 참조를 센다", () => {
     const { root, base } = repo({
-      'skills/o/scripts/steps/one.ts': 'export {};\n',
-      'skills/o/scripts/loop.spec.ts': 'const f = (n) => new URL(`./steps/${n}.ts`, import.meta.url);\n',
+      "skills/o/scripts/steps/one.ts": "export {};\n",
+      "skills/o/scripts/loop.spec.ts": "const f = (n) => new URL(`./steps/${n}.ts`, import.meta.url);\n",
     })
-    write(root, 'skills/o/scripts/steps/one.ts', 'export const o = 1;\n')
-    assert.deepEqual(pick(root, base).tests, ['skills/o/scripts/loop.spec.ts'])
-    assert.equal(isTestSide('skills/o/scripts/loop.spec.ts'), true)
-    assert.equal(isTestSide('skills/o/tests/fixtures/world.ts'), true)
-    assert.equal(isTestSide('skills/o/scripts/steps/one.ts'), false)
+    write(root, "skills/o/scripts/steps/one.ts", "export const o = 1;\n")
+    assert.deepEqual(pick(root, base).tests, ["skills/o/scripts/loop.spec.ts"])
+    assert.equal(isTestSide("skills/o/scripts/loop.spec.ts"), true)
+    assert.equal(isTestSide("skills/o/tests/fixtures/world.ts"), true)
+    assert.equal(isTestSide("skills/o/scripts/steps/one.ts"), false)
   })
 
-  test('제품 모듈이 늘어놓은 스크립트 이름은 끝 맞추기로 잇지 않는다(명령 표가 모든 테스트를 묶지 않게)', () => {
+  test("제품 모듈이 늘어놓은 스크립트 이름은 끝 맞추기로 잇지 않는다(명령 표가 모든 테스트를 묶지 않게)", () => {
     const { root, base } = repo({
-      'skills/o/scripts/lib/commands.ts': 'export const table = [{ script: "doctor/run.ts" }];\n',
-      'skills/o/scripts/lib/config.ts': 'import "./commands.ts";\n',
-      'skills/o/scripts/doctor/run.ts': 'export {};\n',
-      'skills/o/tests/config.spec.ts': 'import "../scripts/lib/config.ts";\n',
+      "skills/o/scripts/lib/commands.ts": 'export const table = [{ script: "doctor/run.ts" }];\n',
+      "skills/o/scripts/lib/config.ts": 'import "./commands.ts";\n',
+      "skills/o/scripts/doctor/run.ts": "export {};\n",
+      "skills/o/tests/config.spec.ts": 'import "../scripts/lib/config.ts";\n',
     })
-    write(root, 'skills/o/scripts/doctor/run.ts', 'export const r = 1;\n')
+    write(root, "skills/o/scripts/doctor/run.ts", "export const r = 1;\n")
     assert.deepEqual(pick(root, base).tests, [])
   })
 
-  test('테스트의 템플릿 앞부분 폴더 참조는 그 폴더 아래 변경에 고르고, 조상 폴더(..)는 참조로 치지 않는다', () => {
+  test("테스트의 템플릿 앞부분 폴더 참조는 그 폴더 아래 변경에 고르고, 조상 폴더(..)는 참조로 치지 않는다", () => {
     const { root, base } = repo({
-      'skills/o/scripts/steps/one.ts': 'export {};\n',
-      'skills/o/scripts/top.ts': 'export {};\n',
-      'skills/o/tests/steps.spec.ts': 'const f = (n) => new URL(`../scripts/steps/${n}.ts`, import.meta.url);\nconst up = `../${n}`;\n',
+      "skills/o/scripts/steps/one.ts": "export {};\n",
+      "skills/o/scripts/top.ts": "export {};\n",
+      "skills/o/tests/steps.spec.ts": "const f = (n) => new URL(`../scripts/steps/${n}.ts`, import.meta.url);\nconst up = `../${n}`;\n",
     })
-    write(root, 'skills/o/scripts/steps/one.ts', 'export const o = 1;\n')
-    assert.deepEqual(pick(root, base).tests, ['skills/o/tests/steps.spec.ts'])
-    git(root, 'checkout', '-q', '--', '.')
-    write(root, 'skills/o/scripts/top.ts', 'export const t = 1;\n')
+    write(root, "skills/o/scripts/steps/one.ts", "export const o = 1;\n")
+    assert.deepEqual(pick(root, base).tests, ["skills/o/tests/steps.spec.ts"])
+    git(root, "checkout", "-q", "--", ".")
+    write(root, "skills/o/scripts/top.ts", "export const t = 1;\n")
     assert.deepEqual(pick(root, base).tests, [])
   })
 
-  test('템플릿 식 안에서 쓰는 fixture 를 고치면 그 fixture 를 import 하는 테스트를 고른다', () => {
+  test("템플릿 식 안에서 쓰는 fixture 를 고치면 그 fixture 를 import 하는 테스트를 고른다", () => {
     const { root, base } = repo({
-      'skills/o/tests/fixtures/fixed-clock.ts': 'export {};\n',
-      'skills/o/tests/fixtures/run.ts': "const env = { NODE_OPTIONS: `--import=${join(here, 'fixed-clock.ts')}` };\n",
-      'skills/o/tests/golden.spec.ts': 'import "./fixtures/run.ts";\n',
+      "skills/o/tests/fixtures/fixed-clock.ts": "export {};\n",
+      "skills/o/tests/fixtures/run.ts": "const env = { NODE_OPTIONS: `--import=${join(here, 'fixed-clock.ts')}` };\n",
+      "skills/o/tests/golden.spec.ts": 'import "./fixtures/run.ts";\n',
     })
-    write(root, 'skills/o/tests/fixtures/fixed-clock.ts', 'export const now = 1;\n')
-    assert.deepEqual(pick(root, base).tests, ['skills/o/tests/golden.spec.ts'])
+    write(root, "skills/o/tests/fixtures/fixed-clock.ts", "export const now = 1;\n")
+    assert.deepEqual(pick(root, base).tests, ["skills/o/tests/golden.spec.ts"])
   })
 
-  test('기준 REF 가 없으면 changedFiles 가 던진다', () => {
+  test("기준 REF 가 없으면 changedFiles 가 던진다", () => {
     const { root } = repo(FILES)
-    assert.throws(() => changedFiles(root, 'origin/nope'), /git merge-base/)
+    assert.throws(() => changedFiles(root, "origin/nope"), /git merge-base/)
   })
 })
 
-describe('폴더를 훑는 검사 선택', () => {
-  const noProcess = 'scripts/test-runner/check-no-process-tests.spec.ts'
+describe("폴더를 훑는 검사 선택", () => {
+  const noProcess = "scripts/test-runner/check-no-process-tests.spec.ts"
 
-  test('새 spec 파일 하나만 추가하면 --changed --list 에 프로세스 금지 검사가 나온다', () => {
-    const added = 'skills/a/scripts/new.spec.ts'
+  test("새 spec 파일 하나만 추가하면 --changed --list 에 프로세스 금지 검사가 나온다", () => {
+    const added = "skills/a/scripts/new.spec.ts"
     const tests = [added, noProcess]
-    const selection = select({ changes: { changed: [added], deleted: [] }, known: tests, tests, read: () => '' })
-    const action = changedAction(selection, parseArgs(['--changed', '--list'], 1), {})
-    assert.equal(action.kind, 'list')
-    assert.deepEqual(action.lines.slice(1), [noProcess, added, 'tsc'])
+    const selection = select({ changes: { changed: [added], deleted: [] }, known: tests, tests, read: () => "" })
+    const action = changedAction(selection, parseArgs(["--changed", "--list"], 1), {})
+    assert.equal(action.kind, "list")
+    assert.deepEqual(action.lines.slice(1), [noProcess, added, "tsc"])
   })
 
-  test('테스트 도우미를 바꾸면 프로세스 금지 검사를 직접 검사로 고른다', () => {
-    const helper = 'skills/a/test/helpers/process.mjs'
+  test("테스트 도우미를 바꾸면 프로세스 금지 검사를 직접 검사로 고른다", () => {
+    const helper = "skills/a/test/helpers/process.mjs"
     const tests = [noProcess]
-    const selection = select({ changes: { changed: [helper], deleted: [] }, known: [helper, ...tests], tests, read: () => '' })
+    const selection = select({ changes: { changed: [helper], deleted: [] }, known: [helper, ...tests], tests, read: () => "" })
     assert.deepEqual(selection.directTests, [noProcess])
   })
 
-  const runtime = 'scripts/repo-checks/runtime-policy.spec.ts'
-  const core = 'skills/orch/tests/structure/core-boundary.spec.ts'
-  const steps = 'skills/orch/tests/structure/loop-steps.spec.ts'
-  const folders = 'skills/orch/tests/structure/script-folders.spec.ts'
-  const wording = 'scripts/team-export/exported-neutral-wording.spec.ts'
-  const dependency = 'skills/orch/tests/sample.spec.ts'
-  const guard = 'skills/machine-cleanup/tests/rm-guard.spec.ts'
-  const docs = 'scripts/docs/doc-script-refs.spec.ts'
+  const runtime = "scripts/repo-checks/runtime-policy.spec.ts"
+  const core = "skills/orch/tests/structure/core-boundary.spec.ts"
+  const steps = "skills/orch/tests/structure/loop-steps.spec.ts"
+  const folders = "skills/orch/tests/structure/script-folders.spec.ts"
+  const wording = "scripts/team-export/exported-neutral-wording.spec.ts"
+  const dependency = "skills/orch/tests/sample.spec.ts"
+  const guard = "skills/machine-cleanup/tests/rm-guard.spec.ts"
+  const docs = "scripts/docs/doc-script-refs.spec.ts"
   const tests = [wording, folders, steps, core, runtime, dependency, guard, docs]
   const cases = [
-    { name: '스킬 진입 스크립트를 고치면 실행 정책을 검사한다', changed: ['skills/plan/scripts/plan.ts'], expected: [runtime] },
-    { name: '스킬에 중첩 스크립트를 추가하면 실행 정책을 검사한다', changed: ['skills/plan/scripts/lib/nested/new.ts'], expected: [runtime] },
-    { name: 'orch 코어 스크립트를 지우면 실행 정책과 코어 경계를 검사한다', deleted: ['skills/orch/scripts/core/old.ts'], expected: [runtime, core] },
+    { name: "스킬 진입 스크립트를 고치면 실행 정책을 검사한다", changed: ["skills/plan/scripts/plan.ts"], expected: [runtime] },
+    { name: "스킬에 중첩 스크립트를 추가하면 실행 정책을 검사한다", changed: ["skills/plan/scripts/lib/nested/new.ts"], expected: [runtime] },
+    { name: "orch 코어 스크립트를 지우면 실행 정책과 코어 경계를 검사한다", deleted: ["skills/orch/scripts/core/old.ts"], expected: [runtime, core] },
     {
-      name: '루프 단계를 옮기면 실행 정책과 단계 순서와 파일 배치를 검사한다',
-      changed: ['skills/orch/scripts/loop/steps/new.ts'],
-      deleted: ['skills/orch/scripts/loop/steps/old.ts'],
+      name: "루프 단계를 옮기면 실행 정책과 단계 순서와 파일 배치를 검사한다",
+      changed: ["skills/orch/scripts/loop/steps/new.ts"],
+      deleted: ["skills/orch/scripts/loop/steps/old.ts"],
       expected: [runtime, steps, folders],
     },
-    { name: '내보내는 스킬의 문서를 고치면 중립 문구를 검사한다', changed: ['skills/plan/references/guide.md'], expected: [docs, wording] },
-    { name: '내보내기 전용 스킬의 문서를 지워도 중립 문구를 검사한다', deleted: ['export-only-skills/korean-check/README.md'], expected: [docs, wording] },
-    { name: '정리 스킬에서 중첩 문서를 지우면 삭제 명령 검사도 고른다', deleted: ['skills/machine-cleanup/references/nested/guide.md'], expected: [docs, wording, guard] },
-    { name: '기여 문서를 바꾸면 참조 경로와 스크립트 설명을 검사한다', changed: ['docs/contributing.md'], expected: [docs, folders] },
+    { name: "내보내는 스킬의 문서를 고치면 중립 문구를 검사한다", changed: ["skills/plan/references/guide.md"], expected: [docs, wording] },
+    { name: "내보내기 전용 스킬의 문서를 지워도 중립 문구를 검사한다", deleted: ["export-only-skills/korean-check/README.md"], expected: [docs, wording] },
+    { name: "정리 스킬에서 중첩 문서를 지우면 삭제 명령 검사도 고른다", deleted: ["skills/machine-cleanup/references/nested/guide.md"], expected: [docs, wording, guard] },
+    { name: "기여 문서를 바꾸면 참조 경로와 스크립트 설명을 검사한다", changed: ["docs/contributing.md"], expected: [docs, folders] },
     {
-      name: '이름이 비슷해도 검사 경로 밖의 파일이면 구조 검사를 고르지 않는다',
-      changed: ['misc/guide.md', 'skills/orch/scripts/loop-backup/README.txt', 'skills/orch/scripts/core-backup/README.txt', 'skills/plan/references/example.ts'],
+      name: "이름이 비슷해도 검사 경로 밖의 파일이면 구조 검사를 고르지 않는다",
+      changed: ["misc/guide.md", "skills/orch/scripts/loop-backup/README.txt", "skills/orch/scripts/core-backup/README.txt", "skills/plan/references/example.ts"],
       expected: [],
     },
   ]
   for (const { name, changed = [], deleted = [], expected } of cases) {
     test(name, () => {
-      const s = select({ changes: { changed, deleted }, known: [...tests, ...changed], tests, read: () => '' })
+      const s = select({ changes: { changed, deleted }, known: [...tests, ...changed], tests, read: () => "" })
       assert.equal(s.full, false)
       assert.deepEqual(s.tests, expected)
     })
   }
 
-  test('구조 검사와 직접 참조한 테스트를 함께 고르고 같은 검사는 한 번만 넣는다', () => {
-    const changed = 'skills/orch/scripts/core/sample.ts'
+  test("구조 검사와 직접 참조한 테스트를 함께 고르고 같은 검사는 한 번만 넣는다", () => {
+    const changed = "skills/orch/scripts/core/sample.ts"
     const available = [dependency, core]
     const s = select({
       changes: { changed: [changed], deleted: [] },
       known: [...available, changed],
       tests: available,
-      read: (file) => (available.includes(file) ? 'import "../scripts/core/sample.ts";' : ''),
+      read: (file) => (available.includes(file) ? 'import "../scripts/core/sample.ts";' : ""),
     })
     assert.deepEqual(s.tests, [dependency, core])
     assert.deepEqual(s.directTests, [dependency, core])
   })
 })
 
-describe('needsHeavy', () => {
+describe("needsHeavy", () => {
   const base: Selection = { full: false, changed: 1, tests: [], tsc: false, plugin: false }
-  test('전체, 플러그인 테스트, 고른 수가 기준 이상이면 대기열을 거친다', () => {
+  test("전체, 플러그인 테스트, 고른 수가 기준 이상이면 대기열을 거친다", () => {
     assert.equal(needsHeavy({ ...base, tests: Array.from({ length: SELECT_HEAVY_MIN - 1 }, (_, i) => `t${i}`) }), false)
     assert.equal(needsHeavy({ ...base, tests: Array.from({ length: SELECT_HEAVY_MIN }, (_, i) => `t${i}`) }), true)
-    assert.equal(needsHeavy({ ...base, full: true, reason: 'x' }), true)
+    assert.equal(needsHeavy({ ...base, full: true, reason: "x" }), true)
     assert.equal(needsHeavy({ ...base, plugin: true }), true)
   })
 })
 
-test('실행기와 고르기 모듈 자신, lock 파일, 루트의 tsconfig 는 실행 설정이고 하위 폴더의 같은 이름은 아니다', () => {
-  for (const file of ['scripts/run-tests.ts', 'scripts/test-runner/run-tests-reporter.ts', 'scripts/test-runner/test-select.ts', 'package-lock.json', 'tsconfig.json']) {
+test("실행기와 고르기 모듈 자신, lock 파일, 루트의 tsconfig 는 실행 설정이고 하위 폴더의 같은 이름은 아니다", () => {
+  for (const file of ["scripts/run-tests.ts", "scripts/test-runner/run-tests-reporter.ts", "scripts/test-runner/test-select.ts", "package-lock.json", "tsconfig.json"]) {
     assert.equal(isRuntime(file), true, file)
   }
-  assert.equal(isRuntime('bin/package.json'), false)
-  assert.equal(isRuntime('extensions/x/tsconfig.json'), false)
+  assert.equal(isRuntime("bin/package.json"), false)
+  assert.equal(isRuntime("extensions/x/tsconfig.json"), false)
 })
 
-describe('hooks 모듈이 불러오는 파일과 플러그인 테스트', () => {
+describe("hooks 모듈이 불러오는 파일과 플러그인 테스트", () => {
   // 프로세스 없이 select 에 메모리 파일을 준다. hooks 모듈은 플러그인 테스트에서만 읽혀 node: import 문제가 거기서만 드러난다(PR #1164)
   const files: Record<string, string> = {
-    'ext/board/hooks/hooks.json': '{"description":"board","modules":["./register.js"]}\n',
-    'ext/board/hooks/register.js': "import { ask } from '../../../skills/a/scripts/lib/questions.ts'\n",
-    'skills/a/scripts/lib/questions.ts': "import { team } from './workers.ts'\nexport const ask = team\n",
-    'skills/a/scripts/lib/workers.ts': 'export const team = 1\n',
-    'skills/a/scripts/lib/alone.ts': 'export const alone = 1\n',
-    'skills/a/hooks/hooks.json': '{"hooks":{"PreToolUse":[]}}\n',
+    "ext/board/hooks/hooks.json": '{"description":"board","modules":["./register.js"]}\n',
+    "ext/board/hooks/register.js": "import { ask } from '../../../skills/a/scripts/lib/questions.ts'\n",
+    "skills/a/scripts/lib/questions.ts": "import { team } from './workers.ts'\nexport const ask = team\n",
+    "skills/a/scripts/lib/workers.ts": "export const team = 1\n",
+    "skills/a/scripts/lib/alone.ts": "export const alone = 1\n",
+    "skills/a/hooks/hooks.json": '{"hooks":{"PreToolUse":[]}}\n',
   }
   const run = (changed: string[]) => select({ changes: { changed, deleted: [] }, known: Object.keys(files).sort(), tests: [], read: (file) => files[file] })
 
-  test('hooks 모듈이 거슬러 불러오는 core 파일이 바뀌면 플러그인 테스트를 고른다', () => {
-    assert.equal(run(['skills/a/scripts/lib/workers.ts']).plugin, true)
+  test("hooks 모듈이 거슬러 불러오는 core 파일이 바뀌면 플러그인 테스트를 고른다", () => {
+    assert.equal(run(["skills/a/scripts/lib/workers.ts"]).plugin, true)
   })
 
-  test('hooks 모듈 진입점과 hooks.json 이 바뀌어도 플러그인 테스트를 고른다', () => {
-    assert.equal(run(['ext/board/hooks/register.js']).plugin, true)
-    assert.equal(run(['skills/a/hooks/hooks.json']).plugin, true)
+  test("hooks 모듈 진입점과 hooks.json 이 바뀌어도 플러그인 테스트를 고른다", () => {
+    assert.equal(run(["ext/board/hooks/register.js"]).plugin, true)
+    assert.equal(run(["skills/a/hooks/hooks.json"]).plugin, true)
   })
 
-  test('hooks 모듈이 불러오지 않는 파일만 바뀌면 플러그인 테스트를 고르지 않는다', () => {
-    assert.equal(run(['skills/a/scripts/lib/alone.ts']).plugin, false)
+  test("hooks 모듈이 불러오지 않는 파일만 바뀌면 플러그인 테스트를 고르지 않는다", () => {
+    assert.equal(run(["skills/a/scripts/lib/alone.ts"]).plugin, false)
   })
 })

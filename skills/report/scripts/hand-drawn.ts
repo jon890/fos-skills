@@ -10,23 +10,23 @@
 export function classDefNames(source: string): Set<string> {
   const names = new Set<string>()
   for (const match of source.matchAll(/^\s*classDef\s+([^\s]+)/gm)) {
-    for (const name of match[1].split(',')) if (name) names.add(name)
+    for (const name of match[1].split(",")) if (name) names.add(name)
   }
   return names
 }
 
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
 export function dropClassPathStroke(svg: string, names: ReadonlySet<string>): string {
   if (names.size === 0) return svg
-  const alternatives = [...names].map(escapeRegExp).join('|')
-  const rule = new RegExp(`(#[\\w-]+ \\.(?:${alternatives}) path\\{)([^}]*)\\}`, 'g')
+  const alternatives = [...names].map(escapeRegExp).join("|")
+  const rule = new RegExp(`(#[\\w-]+ \\.(?:${alternatives}) path\\{)([^}]*)\\}`, "g")
   return svg.replace(/(<style[^>]*>)([\s\S]*?)(<\/style>)/g, (_all, open: string, css: string, close: string) => {
     const fixed = css.replace(rule, (_rule, selector: string, body: string) => {
       const kept = body
-        .split(';')
+        .split(";")
         .filter((declaration) => !/^\s*stroke\s*:/i.test(declaration))
-        .join(';')
+        .join(";")
       return `${selector}${kept}}`
     })
     return open + fixed + close

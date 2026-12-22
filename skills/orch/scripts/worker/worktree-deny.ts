@@ -24,25 +24,25 @@
 //
 // `--help` 는 고유 접두(`--he`)로 줄여 쓸 수 있다(lib/args.ts).
 
-import { isObject } from '../core/json.ts'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { dirname, join } from 'node:path'
-import { expandArgs } from '../lib/args.ts'
-import { isFile } from '../lib/fs.ts'
-import { git } from '../lib/git.ts'
+import { isObject } from "../core/json.ts"
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { dirname, join } from "node:path"
+import { expandArgs } from "../lib/args.ts"
+import { isFile } from "../lib/fs.ts"
+import { git } from "../lib/git.ts"
 
-const USAGE = '사용법: worktree-deny.ts <워크트리>'
-const DENY = ['Bash(pkill:*)', 'Bash(killall:*)', 'Bash(gh pr merge:*)']
-const ALLOW = ['Bash(orch pr reply:*)']
+const USAGE = "사용법: worktree-deny.ts <워크트리>"
+const DENY = ["Bash(pkill:*)", "Bash(killall:*)", "Bash(gh pr merge:*)"]
+const ALLOW = ["Bash(orch pr reply:*)"]
 // 이미 만들어진 워크트리 설정에 남은 낡은 규칙. 이름 준 공간의 reset 까지 막는다
-const STALE = ['Bash(browser-driver reset:*)']
-const REL = '.claude/settings.local.json'
+const STALE = ["Bash(browser-driver reset:*)"]
+const REL = ".claude/settings.local.json"
 
 export function main(raw: string[]): number {
   // 옵션이 --help 하나라 접두가 겹칠 일이 없다
-  const argv = expandArgs(raw, { help: { type: 'boolean' } })
-  if (argv.length === 1 && (argv[0] === '--help' || argv[0] === '-h')) {
+  const argv = expandArgs(raw, { help: { type: "boolean" } })
+  if (argv.length === 1 && (argv[0] === "--help" || argv[0] === "-h")) {
     process.stdout.write(`${USAGE}\n`)
     return 0
   }
@@ -55,7 +55,7 @@ export function main(raw: string[]): number {
 
 // 워크트리 wt 에 deny 규칙을 더한다. 종료 코드는 CLI 와 같고, 이유 한 줄은 err 로 낸다. make-worktree 가 같은 프로세스에서 부른다
 export function addDenyRules(wt: string, err: (line: string) => void): number {
-  if (git(wt, ['ls-files', '--error-unmatch', REL]).code === 0) {
+  if (git(wt, ["ls-files", "--error-unmatch", REL]).code === 0) {
     err(`worktree-deny: ${REL} 를 git 이 추적해 쓰지 않는다. deny 규칙은 저장소 설정에 둔다`)
     return 1
   }
@@ -63,7 +63,7 @@ export function addDenyRules(wt: string, err: (line: string) => void): number {
   let settings: unknown = {}
   if (isFile(file)) {
     try {
-      settings = JSON.parse(readFileSync(file, 'utf8'))
+      settings = JSON.parse(readFileSync(file, "utf8"))
     } catch (e) {
       err(`worktree-deny: ${file} 를 JSON 으로 읽지 못했다: ${(e as Error).message}`)
       return 2
@@ -95,16 +95,16 @@ export function addDenyRules(wt: string, err: (line: string) => void): number {
     permissions.deny = [...deny.filter((rule) => !STALE.includes(rule as string)), ...added]
     if (allowed.length > 0) permissions.allow = [...allow, ...allowed]
     mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`, 'utf8')
+    writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`, "utf8")
   }
-  if (git(wt, ['check-ignore', '-q', REL]).code !== 0) {
-    const common = git(wt, ['rev-parse', '--path-format=absolute', '--git-common-dir']).stdout.trim()
+  if (git(wt, ["check-ignore", "-q", REL]).code !== 0) {
+    const common = git(wt, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).stdout.trim()
     // git 밖이면 무시할 곳이 없다. 빈 값으로 상대경로 info/exclude 를 만들면 작업 디렉터리에 엉뚱한 파일이 생긴다
     if (!common) return 0
-    const exclude = join(common, 'info', 'exclude')
+    const exclude = join(common, "info", "exclude")
     mkdirSync(dirname(exclude), { recursive: true })
-    const text = existsSync(exclude) ? readFileSync(exclude, 'utf8') : ''
-    appendFileSync(exclude, `${!text || text.endsWith('\n') ? '' : '\n'}/${REL}\n`, 'utf8')
+    const text = existsSync(exclude) ? readFileSync(exclude, "utf8") : ""
+    appendFileSync(exclude, `${!text || text.endsWith("\n") ? "" : "\n"}/${REL}\n`, "utf8")
   }
   return 0
 }

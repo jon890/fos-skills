@@ -10,7 +10,7 @@ const OLD_TO = /^요청 R(\d+): (.+?)(?: \(([^()\s]+)\))?$/
 const OLD_FROM = /^(\S+) 요청 R(\d+) 기다림: (.+)$/
 
 function text(value) {
-  return typeof value === 'string' && value.trim() ? value.trim() : null
+  return typeof value === "string" && value.trim() ? value.trim() : null
 }
 
 /**
@@ -18,10 +18,10 @@ function text(value) {
  * @returns {{ tag: string | null, number: number | null, title: string } | null}
  */
 export function requestView(item) {
-  const id = typeof item.id === 'string' ? ID.exec(item.id) : null
-  const title = text(item.title) ?? ''
-  const from = text(item['request-from'])
-  const to = text(item['request-to'])
+  const id = typeof item.id === "string" ? ID.exec(item.id) : null
+  const title = text(item.title) ?? ""
+  const from = text(item["request-from"])
+  const to = text(item["request-to"])
   const oldTo = OLD_TO.exec(title)
   const oldFrom = oldTo ? null : OLD_FROM.exec(title)
   if (!id && !oldTo && !oldFrom) return null
@@ -32,12 +32,12 @@ export function requestView(item) {
 }
 
 function tagOf(from, to) {
-  if (from) return '[' + from + ' 요청]'
-  if (to) return '[' + to + ' 에 보낸 요청]'
+  if (from) return "[" + from + " 요청]"
+  if (to) return "[" + to + " 에 보낸 요청]"
   return null
 }
 
 // 사람이 읽는 요청 이름. 명령 줄, 알림, 보드 창이 이 문자열만 쓴다. 기록 파일 R<n>.json 과 항목 id 는 바꾸지 않는다.
 export function requestDisplayName(number, title) {
-  return 'REQ' + number + ' 「' + title + '」'
+  return "REQ" + number + " 「" + title + "」"
 }

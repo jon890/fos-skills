@@ -7,13 +7,13 @@
 // 플러그인을 다시 읽어 이 훅이 돌지 않아도, 캐시의 감싸기는 실행할 때 현재 설치 기록을 확인한다.
 // 이 hook 은 무엇이 실패해도 세션 시작을 막지 않는다.
 
-import { appendFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { appendFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 
-export const APPROVAL_CMD = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'lib', 'approval-cmd', 'approval')
+export const APPROVAL_CMD = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "lib", "approval-cmd", "approval")
 // 플러그인 버전마다 설치 경로가 달라 이 꼴로 옛 버전의 감싸기를 알아본다
-export const APPROVAL_CMD_SUFFIX = '/skills/orch/scripts/lib/approval-cmd/approval'
+export const APPROVAL_CMD_SUFFIX = "/skills/orch/scripts/lib/approval-cmd/approval"
 
 const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
 

@@ -19,42 +19,42 @@
 // 종료 코드: 0 성공, 1 없는 항목이나 마무리를 띄우지 못함, 2 사용법이나 설정 오류
 // FINISH_PR 환경 변수로 마무리 스크립트 경로를 바꾼다.
 
-import { existsSync, realpathSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
-import { followupLine, openFollowups } from '../core/followups.ts'
-import { expandArgs } from '../lib/args.ts'
-import { finishFollowup, loadFollowups } from '../lib/advance/followups.ts'
-import { real } from '../lib/fs.ts'
-import { mainCheckout, repoArgProblem } from '../lib/git.ts'
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
+import { existsSync, realpathSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+import { followupLine, openFollowups } from "../core/followups.ts"
+import { expandArgs } from "../lib/args.ts"
+import { finishFollowup, loadFollowups } from "../lib/advance/followups.ts"
+import { real } from "../lib/fs.ts"
+import { mainCheckout, repoArgProblem } from "../lib/git.ts"
+import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 
 const USAGE = `사용법:
   orch followup list [--all] [--repo DIR]
   orch followup done <PR> [--note 글] [--no-finish] [--run RUN] [--repo DIR]`
 const OPTIONS = {
   ...MAIN_GUARD_OPTIONS,
-  repo: { type: 'string' },
-  run: { type: 'string' },
-  note: { type: 'string' },
-  all: { type: 'boolean' },
-  'no-finish': { type: 'boolean' },
-  help: { type: 'boolean', short: 'h' },
+  repo: { type: "string" },
+  run: { type: "string" },
+  note: { type: "string" },
+  all: { type: "boolean" },
+  "no-finish": { type: "boolean" },
+  help: { type: "boolean", short: "h" },
 } as const
 
 function list(repo: string, all: boolean): number {
   const items = loadFollowups(repo)
   const shown = all ? items : openFollowups(items)
-  if (shown.length === 0) console.log('FOLLOWUP-NONE')
+  if (shown.length === 0) console.log("FOLLOWUP-NONE")
   for (const item of shown) console.log(followupLine(item))
   return 0
 }
 
-async function done(repo: string, pr: number, values: { note?: string; run?: string; 'no-finish'?: boolean; 'not-main'?: string }): Promise<number> {
-  const guard = guardWrite(repo, 'followup done', values['not-main'], { prs: [String(pr)] })
+async function done(repo: string, pr: number, values: { note?: string; run?: string; "no-finish"?: boolean; "not-main"?: string }): Promise<number> {
+  const guard = guardWrite(repo, "followup done", values["not-main"], { prs: [String(pr)] })
   if (guard.code !== 0) return guard.code
   // 끝내기와 마무리 다시 띄우기는 lib/advance/followups.ts 의 「끝내기」 가 맡는다. 배포 뒤 확인의 통과도 같은 함수를 부른다
-  const finished = await finishFollowup(repo, pr, { note: values.note, run: values.run, notMain: values['not-main'], noFinish: values['no-finish'] })
+  const finished = await finishFollowup(repo, pr, { note: values.note, run: values.run, notMain: values["not-main"], noFinish: values["no-finish"] })
   for (const line of finished.lines) console.log(line)
   return finished.ok ? 0 : 1
 }
@@ -62,7 +62,7 @@ async function done(repo: string, pr: number, values: { note?: string; run?: str
 export async function main(argv: string[]): Promise<number> {
   let parsed
   try {
-    parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ['note']), options: OPTIONS, allowPositionals: true })
+    parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ["note"]), options: OPTIONS, allowPositionals: true })
   } catch (e) {
     process.stderr.write(`orch-followup: ${(e as Error).message}\n${USAGE}\n`)
     return 2
@@ -72,7 +72,7 @@ export async function main(argv: string[]): Promise<number> {
     console.log(USAGE)
     return 0
   }
-  const repoArg = values.repo ?? '.'
+  const repoArg = values.repo ?? "."
   const problem = repoArgProblem(repoArg)
   if (problem) {
     process.stderr.write(`orch-followup: ${problem}\n`)
@@ -81,10 +81,10 @@ export async function main(argv: string[]): Promise<number> {
   const repo = mainCheckout(real(repoArg))
   const [verb, number, ...rest] = positionals
   try {
-    if (verb === 'list' && number === undefined) return list(repo, values.all ?? false)
-    if (verb === 'done' && /^\d+$/.test(number ?? '') && rest.length === 0) return await done(repo, Number(number), values)
+    if (verb === "list" && number === undefined) return list(repo, values.all ?? false)
+    if (verb === "done" && /^\d+$/.test(number ?? "") && rest.length === 0) return await done(repo, Number(number), values)
   } catch (e) {
-    process.stderr.write(`orch-followup: ${(e as Error).message.replace(/\s+/g, ' ')}\n`)
+    process.stderr.write(`orch-followup: ${(e as Error).message.replace(/\s+/g, " ")}\n`)
     return 2
   }
   process.stderr.write(`${USAGE}\n`)

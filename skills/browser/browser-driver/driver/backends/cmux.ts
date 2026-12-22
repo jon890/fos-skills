@@ -1,14 +1,14 @@
 // cmux 백엔드. 실패를 종료 코드로 정확히 알리는 유일한 백엔드다.
 
-import { READY_TIMEOUT_DEFAULT, WAIT_TIMEOUT_DEFAULT } from '../config.ts'
-import { DriverError, UsageError } from '../errors.ts'
-import { JsonDecodeError, loadJson, normalizeNewlines, parsePyInt, pyDecode, pySplitLines, pyStrip } from '../pylike.ts'
-import { jsValue, run } from '../shell.ts'
-import { Backend } from './base.ts'
-import { runtimeEnv } from '../runtime.ts'
-import { runtimeSpawnSync } from '../runtime.ts'
+import { READY_TIMEOUT_DEFAULT, WAIT_TIMEOUT_DEFAULT } from "../config.ts"
+import { DriverError, UsageError } from "../errors.ts"
+import { JsonDecodeError, loadJson, normalizeNewlines, parsePyInt, pyDecode, pySplitLines, pyStrip } from "../pylike.ts"
+import { jsValue, run } from "../shell.ts"
+import { Backend } from "./base.ts"
+import { runtimeEnv } from "../runtime.ts"
+import { runtimeSpawnSync } from "../runtime.ts"
 
-const rstripNewlines = (text: string) => text.replace(/\n+$/, '')
+const rstripNewlines = (text: string) => text.replace(/\n+$/, "")
 
 // cmux 내장 브라우저 (manaflow-ai/cmux).
 //
@@ -21,27 +21,27 @@ const rstripNewlines = (text: string) => text.replace(/\n+$/, '')
 // 기본값 `cmuxOnly`). 밖에서 부르면 `Access denied` 로 끝나므로, cmux 터미널에서 에이전트를
 // 돌리거나 `password` 모드로 바꾸고 CMUX_SOCKET_PASSWORD 를 넘긴다 (실측).
 export class CmuxBackend extends Backend {
-  readonly name = 'cmux'
-  readonly binary = 'cmux'
-  readonly supported = new Set(['open', 'nav', 'js', 'waitjs', 'ready', 'url', 'snap', 'shot', 'console', 'errors', 'close', 'upload'])
+  readonly name = "cmux"
+  readonly binary = "cmux"
+  readonly supported = new Set(["open", "nav", "js", "waitjs", "ready", "url", "snap", "shot", "console", "errors", "close", "upload"])
 
   override commandsForHelp(): ReadonlySet<string> {
     if (this.available()) {
       try {
         // 브라우저 도움말은 소켓에 연결하지 않고 설치된 CLI 의 명령을 보여 준다.
-        const help = run([this.binary, 'browser', '--help'], { checkExit: true, timeoutMs: 2000 })
+        const help = run([this.binary, "browser", "--help"], { checkExit: true, timeoutMs: 2000 })
         if (/^[ \t]*set-input-files[ \t]/m.test(help)) return this.supported
       } catch {
         // CLI 도움말을 읽지 못해도 드라이버 도움말은 표시한다.
       }
     }
     const commands = new Set(this.supported)
-    commands.delete('upload')
+    commands.delete("upload")
     return commands
   }
 
   private cmux(...args: string[]): string {
-    const done = runtimeSpawnSync(this.binary, args, { stdio: ['inherit', 'pipe', 'pipe'], maxBuffer: 1 << 30, env: runtimeEnv() })
+    const done = runtimeSpawnSync(this.binary, args, { stdio: ["inherit", "pipe", "pipe"], maxBuffer: 1 << 30, env: runtimeEnv() })
     if (done.error) throw done.error
     const decode = (bytes: Buffer | null) => normalizeNewlines(pyDecode(bytes ?? Buffer.alloc(0)))
     const out = decode(done.stdout) + decode(done.stderr)
@@ -50,28 +50,28 @@ export class CmuxBackend extends Backend {
   }
 
   private static surface(handle: string): string {
-    return handle.startsWith('surface:') ? handle : `surface:${handle}`
+    return handle.startsWith("surface:") ? handle : `surface:${handle}`
   }
 
   // 소켓에 실제로 붙는지 확인한다. 설치돼 있어도 밖에서는 거부되기 때문이다
   override prepareNote(): string {
     try {
-      this.cmux('ping')
+      this.cmux("ping")
     } catch (error) {
       if (!(error instanceof DriverError)) throw error
-      const first = error.message ? (pySplitLines(error.message)[0] ?? '') : '붙지 못했다'
+      const first = error.message ? (pySplitLines(error.message)[0] ?? "") : "붙지 못했다"
       return `소켓에 붙지 못한다 (${first}). cmux 터미널 안에서 에이전트를 돌리거나, cmux.json 의 automation.socketControlMode 를 password 로 두고 socketPassword 를 적는다`
     }
-    return ''
+    return ""
   }
 
   private ready(surface: string, timeout: bigint): void {
-    this.cmux('browser', surface, 'wait', '--load-state', 'complete', '--timeout-ms', String(timeout))
+    this.cmux("browser", surface, "wait", "--load-state", "complete", "--timeout-ms", String(timeout))
   }
 
   dispatch(cmd: string, args: any[]): unknown {
-    if (cmd === 'open') {
-      const out = this.cmux('browser', 'open', args[0])
+    if (cmd === "open") {
+      const out = this.cmux("browser", "open", args[0])
       const timeout = args.length > 1 ? parsePyInt(args[1]) : READY_TIMEOUT_DEFAULT
       const m = /surface=(surface:\p{Nd}+)/u.exec(out)
       let surface: string
@@ -87,31 +87,31 @@ export class CmuxBackend extends Backend {
 
     const surface = CmuxBackend.surface(args[0])
 
-    if (cmd === 'upload') {
+    if (cmd === "upload") {
       const selector: string = args[1]
       const files: string[] = args[2]
-      const fileArgs = files.flatMap((file) => ['--file', file])
+      const fileArgs = files.flatMap((file) => ["--file", file])
       try {
-        this.cmux('browser', surface, 'set-input-files', '--selector', selector, ...fileArgs)
+        this.cmux("browser", surface, "set-input-files", "--selector", selector, ...fileArgs)
       } catch (error) {
-        if (error instanceof DriverError && error.message.includes('Unsupported browser subcommand: set-input-files')) {
-          throw new UsageError('이 cmux 버전은 upload 에 필요한 set-input-files 를 지원하지 않는다.')
+        if (error instanceof DriverError && error.message.includes("Unsupported browser subcommand: set-input-files")) {
+          throw new UsageError("이 cmux 버전은 upload 에 필요한 set-input-files 를 지원하지 않는다.")
         }
         throw error
       }
       return null
     }
 
-    if (cmd === 'nav') {
+    if (cmd === "nav") {
       const timeout = args.length > 2 ? parsePyInt(args[2]) : READY_TIMEOUT_DEFAULT
-      this.cmux('browser', surface, 'goto', args[1])
+      this.cmux("browser", surface, "goto", args[1])
       this.ready(surface, timeout)
       return null
     }
 
-    if (cmd === 'js') {
+    if (cmd === "js") {
       // eval 은 Promise 를 기다린다 (실측). 객체는 여백을 넣어 내므로 파싱해 형식을 맞춘다.
-      const raw = rstripNewlines(this.cmux('browser', surface, 'eval', args[1]))
+      const raw = rstripNewlines(this.cmux("browser", surface, "eval", args[1]))
       try {
         return jsValue(loadJson(raw))
       } catch (error) {
@@ -120,35 +120,35 @@ export class CmuxBackend extends Backend {
       }
     }
 
-    if (cmd === 'ready') {
+    if (cmd === "ready") {
       this.ready(surface, args.length > 1 ? parsePyInt(args[1]) : READY_TIMEOUT_DEFAULT)
       return null
     }
 
-    if (cmd === 'waitjs') {
+    if (cmd === "waitjs") {
       // 조건 대기 명령이 있으므로 eval 폴링을 쓰지 않는다 (실측).
       const timeout = args.length > 2 ? parsePyInt(args[2]) : WAIT_TIMEOUT_DEFAULT
-      this.cmux('browser', surface, 'wait', '--function', args[1], '--timeout-ms', String(timeout))
+      this.cmux("browser", surface, "wait", "--function", args[1], "--timeout-ms", String(timeout))
       return null
     }
 
-    if (cmd === 'url') return rstripNewlines(this.cmux('browser', surface, 'url'))
+    if (cmd === "url") return rstripNewlines(this.cmux("browser", surface, "url"))
 
-    if (cmd === 'snap') return rstripNewlines(this.cmux('browser', surface, 'snapshot'))
+    if (cmd === "snap") return rstripNewlines(this.cmux("browser", surface, "snapshot"))
 
-    if (cmd === 'shot') {
+    if (cmd === "shot") {
       // screenshot 은 `OK <경로>` 를 낸다 (실측). 경로만 남겨 다른 백엔드와 형식을 맞춘다.
-      const out = args.length > 1 ? args[1] : '/tmp/cmux-shot.png'
-      this.cmux('browser', surface, 'screenshot', '--out', out)
+      const out = args.length > 1 ? args[1] : "/tmp/cmux-shot.png"
+      this.cmux("browser", surface, "screenshot", "--out", out)
       return out
     }
 
-    if (cmd === 'console') return rstripNewlines(this.cmux('browser', surface, 'console', 'list'))
+    if (cmd === "console") return rstripNewlines(this.cmux("browser", surface, "console", "list"))
 
-    if (cmd === 'errors') return rstripNewlines(this.cmux('browser', surface, 'errors', 'list'))
+    if (cmd === "errors") return rstripNewlines(this.cmux("browser", surface, "errors", "list"))
 
-    if (cmd === 'close') {
-      this.cmux('browser', surface, 'tab', 'close')
+    if (cmd === "close") {
+      this.cmux("browser", surface, "tab", "close")
       return null
     }
 

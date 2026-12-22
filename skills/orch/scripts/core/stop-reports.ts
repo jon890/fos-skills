@@ -18,59 +18,59 @@
 
 export type Message = Record<string, unknown>
 
-const PREFIXES = ['msg_stop_', 'msg_rest_']
+const PREFIXES = ["msg_stop_", "msg_rest_"]
 const SUBJECTS: Record<string, string> = {
-  'Worker stopped without reporting': 'finished',
-  'Worker stopped on an error without reporting': 'errored',
-  'Worker is waiting on a prompt': 'needs-input',
-  'Worker exited without reporting': 'exited',
-  'Worker lost without reporting': 'lost',
+  "Worker stopped without reporting": "finished",
+  "Worker stopped on an error without reporting": "errored",
+  "Worker is waiting on a prompt": "needs-input",
+  "Worker exited without reporting": "exited",
+  "Worker lost without reporting": "lost",
 }
 
 function payloadOf(m: Message): Record<string, unknown> {
   let value = m.payload
-  if (typeof value === 'string') {
+  if (typeof value === "string") {
     try {
       value = JSON.parse(value)
     } catch {
       return {}
     }
   }
-  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
 }
 
 // 보드도 같은 접두사로 Orca 멈춤 알림을 찾는다.
 export function hasStopReportId(value: unknown): boolean {
-  const id = String(value ?? '')
+  const id = String(value ?? "")
   return PREFIXES.some((prefix) => id.startsWith(prefix))
 }
 
 // Orca 가 만든 멈춤 보고의 이유다. payload 에 이유가 없으면 제목으로 정한다.
 export function stopReason(m: Message): string | null {
-  if (m.type !== 'escalation' || !hasStopReportId(m.id)) return null
+  if (m.type !== "escalation" || !hasStopReportId(m.id)) return null
   const reason = payloadOf(m).stopReason
-  if (typeof reason === 'string' && reason) return reason
-  const subject = String(m.subject ?? '')
-  return Object.hasOwn(SUBJECTS, subject) ? SUBJECTS[subject] : 'unknown'
+  if (typeof reason === "string" && reason) return reason
+  const subject = String(m.subject ?? "")
+  return Object.hasOwn(SUBJECTS, subject) ? SUBJECTS[subject] : "unknown"
 }
 
 export function isQuietStop(m: Message): boolean {
-  return stopReason(m) === 'finished'
+  return stopReason(m) === "finished"
 }
 
 // 멈춤 보고의 dispatch. payload 의 dispatchId 다. 없으면 빈 문자열
 export function stopDispatch(m: Message): string {
   const dispatch = payloadOf(m).dispatchId
-  return typeof dispatch === 'string' ? dispatch : ''
+  return typeof dispatch === "string" ? dispatch : ""
 }
 
-export const USAGE_LIMIT_KIND = 'usageLimitReached'
+export const USAGE_LIMIT_KIND = "usageLimitReached"
 
 // 사용 한도 경보가 알린 한도 해제 epoch 밀리초. 한도 경보가 아니거나 시각을 읽지 못하면 null
 export function limitResetsAt(m: Message): number | null {
   if (stopReason(m) === null) return null
   const payload = payloadOf(m)
-  if (payload.failureKind !== USAGE_LIMIT_KIND || typeof payload.resetsAt !== 'string') return null
+  if (payload.failureKind !== USAGE_LIMIT_KIND || typeof payload.resetsAt !== "string") return null
   const at = Date.parse(payload.resetsAt)
   return Number.isFinite(at) ? at : null
 }
@@ -78,21 +78,21 @@ export function limitResetsAt(m: Message): number | null {
 // Orca 가 worker 대신 만드는 자동 알림의 종류. id 접두로 가린다(보드 register.js 와 세션 마무리가 함께 쓴다).
 //   msg_stop_<hex>, msg_rest_<hex>  멈춤 보고(stop). msg_chaterr_<hex>  에이전트 오류(error).
 // worker 가 직접 보낸 메시지는 제목이 같아도 id 가 msg_<hex> 라 자동 알림이 아니다. 아니면 null 이다
-export function autoAlertKind(m: Message | null | undefined): 'stop' | 'error' | null {
-  const id = String(m?.id ?? '')
-  if (hasStopReportId(id)) return 'stop'
-  if (id.startsWith('msg_chaterr_')) return 'error'
+export function autoAlertKind(m: Message | null | undefined): "stop" | "error" | null {
+  const id = String(m?.id ?? "")
+  if (hasStopReportId(id)) return "stop"
+  if (id.startsWith("msg_chaterr_")) return "error"
   return null
 }
 
 // 멈춤 보고 이유마다 보드 worker 줄의 글. 턴만 끝낸 것(finished)과 모르는 이유는 글이 없다
-export const STOP_NOTES: Readonly<Record<string, string>> = { errored: '오류로 멈춤', 'needs-input': '입력 대기', exited: '종료 보고', lost: '연결 끊김' }
+export const STOP_NOTES: Readonly<Record<string, string>> = { errored: "오류로 멈춤", "needs-input": "입력 대기", exited: "종료 보고", lost: "연결 끊김" }
 
 // 루프 종료를 막지 않는 멈춤 알림의 글(보드의 「오류로 멈춤」, 「연결 끊김」). 에이전트 오류 알림도 오류로 멈춤이다. 아니면 null
 export function stoppedNote(m: Message): string | null {
   const kind = autoAlertKind(m)
-  if (kind === 'error') return STOP_NOTES.errored
-  if (kind !== 'stop') return null
+  if (kind === "error") return STOP_NOTES.errored
+  if (kind !== "stop") return null
   const reason = stopReason(m)
-  return reason === 'errored' || reason === 'lost' ? STOP_NOTES[reason] : null
+  return reason === "errored" || reason === "lost" ? STOP_NOTES[reason] : null
 }

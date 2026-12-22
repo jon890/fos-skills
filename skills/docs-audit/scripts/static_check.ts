@@ -19,8 +19,8 @@
 //
 // 검사 파일 수를 표준 오류로 낸다. 0 이면 통과가 아니라 종료 코드 2 다.
 
-import { existsSync, readFileSync, statSync } from 'node:fs'
-import { isMain, spawnSync, splitLines, strip, SPACE, write } from './text.ts'
+import { existsSync, readFileSync, statSync } from "node:fs"
+import { isMain, spawnSync, splitLines, strip, SPACE, write } from "./text.ts"
 
 const FENCE = new RegExp(`^${SPACE}*\`\`\``)
 const HEADING = new RegExp(`^(#+)${SPACE}+(.*)$`)
@@ -61,11 +61,11 @@ const LIST_SEP = /[,，、]/
 // 표의 셀 구분자. `\|` 는 셀 안의 문자다.
 const CELL_SEP = /(?<!\\)\|/
 // 트리를 그리는 코드 블록. 언어를 붙인 블록은 코드라 함수 호출의 인자 목록을 잡게 된다.
-const TREE_FENCE_LANGS = new Set(['', 'text', 'txt', 'plain', 'plaintext', 'tree'])
+const TREE_FENCE_LANGS = new Set(["", "text", "txt", "plain", "plaintext", "tree"])
 
 // git 을 돌려 표준 출력을 낸다. 실패하면 null 이다.
 function git(...args: string[]): Buffer | null {
-  const done = spawnSync('git', args, { maxBuffer: 256 * 1024 * 1024 })
+  const done = spawnSync("git", args, { maxBuffer: 256 * 1024 * 1024 })
   return done.status === 0 ? done.stdout : null
 }
 
@@ -78,16 +78,16 @@ function git(...args: string[]): Buffer | null {
 // 비ASCII 경로가 `"\354\235\264..."` 로 이스케이프되지 않는다.
 // 이스케이프된 경로는 존재하지 않는 파일이 되어 한글 이름 문서가 통째로 빠진다.
 export function mdFiles(scope: string): string[] {
-  const out = git('ls-files', '-co', '-z', '--exclude-standard', '--', scope !== '.' ? scope : '*.md')
+  const out = git("ls-files", "-co", "-z", "--exclude-standard", "--", scope !== "." ? scope : "*.md")
   if (out === null) return []
   return out
-    .toString('utf8')
-    .split('\0')
-    .filter((n) => n && n.endsWith('.md'))
+    .toString("utf8")
+    .split("\0")
+    .filter((n) => n && n.endsWith(".md"))
 }
 
 function readLines(path: string): string[] {
-  return splitLines(readFileSync(path).toString('utf8'))
+  return splitLines(readFileSync(path).toString("utf8"))
 }
 
 // 코드 블록 밖의 [줄번호, 줄] 만 낸다.
@@ -112,7 +112,7 @@ export function checkMarkdown(path: string, lines: string[]): string[] {
   for (const [lineno, line] of outsideFence(lines)) {
     if (TABLE_SEP.test(line)) continue // 구분선은 열 수 비교 대상이 아니지만 표를 끊지도 않는다
     if (TABLE_ROW.test(line)) {
-      const n = line.replace(ESCAPE, '').split('|').length - 1
+      const n = line.replace(ESCAPE, "").split("|").length - 1
       if (cols === null) cols = n
       else if (n !== cols) out.push(`${path}:${lineno}: 표 열 수 불일치 (헤더 ${cols - 1}칸, 이 행 ${n - 1}칸)`)
       continue
@@ -134,7 +134,7 @@ export function checkMarkdown(path: string, lines: string[]): string[] {
 // 기존 plan 접두사 규칙의 제외 범위다. 경로 조각이 PLAN_DIR 에 맞으면 검사하지 않는다.
 // 접두사 없는 이름의 제외 범위는 별도로 tasks/ 아래 자기 폴더 이름에만 적용한다.
 function inPlanDir(path: string): boolean {
-  return path.split('/').some((part) => PLAN_DIR.test(part))
+  return path.split("/").some((part) => PLAN_DIR.test(part))
 }
 
 // 문서가 계획서를 번호로 가리키는가.
@@ -145,8 +145,8 @@ function inPlanDir(path: string): boolean {
 export function checkPlanRef(path: string, lines: string[]): string[] {
   if (inPlanDir(path)) return []
   const out: string[] = []
-  const parents = path.split('/').slice(0, -1)
-  const tasksIndex = parents.indexOf('tasks')
+  const parents = path.split("/").slice(0, -1)
+  const tasksIndex = parents.indexOf("tasks")
   const ownNames = tasksIndex < 0 ? [] : parents.slice(tasksIndex + 1)
   for (const [lineno, line] of outsideFence(lines)) {
     const names = [...line.matchAll(PLAN_NAME)].filter((m) => {
@@ -184,8 +184,8 @@ function listedItems(text: string): string | null {
 // 상위 디렉터리를 `docs` 로 한정한다. 모노레포의 `frontend/docs/` 도 여기 든다.
 // 한정하지 않으면 그 규칙을 설명하는 예시 문서가 나쁜 예를 담고 있어 걸린다.
 function isCodeArchitecture(path: string): boolean {
-  const parts = path.split('/')
-  return parts.at(-1) === 'code-architecture.md' && (parts.at(-2) ?? '') === 'docs'
+  const parts = path.split("/")
+  return parts.at(-1) === "code-architecture.md" && (parts.at(-2) ?? "") === "docs"
 }
 
 // 책임 설명에 목록을 늘어놓았는가. 표는 첫 열을 뺀 칸을, 트리는 줄 전체를 본다.
@@ -195,7 +195,7 @@ export function checkListedItems(path: string, lines: string[]): string[] {
   for (const [lineno, line] of outsideFence(lines)) {
     if (TABLE_ROW.test(line) && !TABLE_SEP.test(line)) {
       const cells = strip(line).split(CELL_SEP).slice(1, -1)
-      const hit = listedItems(cells.slice(1).join('|'))
+      const hit = listedItems(cells.slice(1).join("|"))
       if (hit) found.push([lineno, hit])
     }
   }
@@ -210,21 +210,21 @@ export function checkListedItems(path: string, lines: string[]): string[] {
 }
 
 export function main(argv: string[]): number {
-  const adrDir = argv[0] ?? ''
-  const scope = argv[1] ?? '.'
+  const adrDir = argv[0] ?? ""
+  const scope = argv[1] ?? "."
 
-  if (git('rev-parse', '--show-toplevel') === null) {
-    write(2, '사용법 오류: Git 저장소 루트에서 실행해야 한다.\n')
+  if (git("rev-parse", "--show-toplevel") === null) {
+    write(2, "사용법 오류: Git 저장소 루트에서 실행해야 한다.\n")
     return 2
   }
-  if (!existsSync(scope === '' ? '.' : scope)) {
+  if (!existsSync(scope === "" ? "." : scope)) {
     write(2, `사용법 오류: 문서 범위를 찾을 수 없다: ${scope}\n`)
     return 2
   }
 
   const results: string[] = []
   const warnings: string[] = []
-  if (adrDir) write(2, '안내: ADR 검사는 plan 의 adr-docs.ts 가 맡는다. ADR_DIR 인자는 쓰지 않는다.\n')
+  if (adrDir) write(2, "안내: ADR 검사는 plan 의 adr-docs.ts 가 맡는다. ADR_DIR 인자는 쓰지 않는다.\n")
 
   let checked = 0
   for (const path of mdFiles(scope)) {
@@ -237,12 +237,12 @@ export function main(argv: string[]): number {
 
   write(2, `검사한 Markdown: ${checked}개 (scope: ${scope})\n`)
   if (checked === 0) {
-    write(2, '검사 오류: 범위 안에서 Markdown 파일을 찾지 못했다.\n')
+    write(2, "검사 오류: 범위 안에서 Markdown 파일을 찾지 못했다.\n")
     return 2
   }
 
   const lines = [...results, ...warnings]
-  if (lines.length) write(1, `${lines.join('\n')}\n`)
+  if (lines.length) write(1, `${lines.join("\n")}\n`)
   return results.length ? 1 : 0
 }
 

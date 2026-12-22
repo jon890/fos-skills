@@ -2,36 +2,36 @@
 // 원본 개인 훅의 입력 사례를 옮겼고, .orch 가 없는 저장소는 거부하지 않는 경우를 더했다.
 // hook 의 main 을 이 프로세스에서 부르고 stdin 대신 입력 글을 넘긴다. 워크트리와 git 프로세스는 만들지 않는다.
 
-import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
-import { after, describe, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { inProcess } from '../tests/helpers/in-process.ts'
-import { linkedWorktree, repoRunner } from '../tests/helpers/repo-git.ts'
-import { main as gitAfterCd } from './block-git-after-cd.ts'
-import { main } from './block-worktree-path.ts'
+import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { basename, dirname, join } from "node:path"
+import { after, describe, test } from "node:test"
+import { fileURLToPath } from "node:url"
+import { inProcess } from "../tests/helpers/in-process.ts"
+import { linkedWorktree, repoRunner } from "../tests/helpers/repo-git.ts"
+import { main as gitAfterCd } from "./block-git-after-cd.ts"
+import { main } from "./block-worktree-path.ts"
 
-const HOOKS_JSON = fileURLToPath(new URL('./hooks.json', import.meta.url))
+const HOOKS_JSON = fileURLToPath(new URL("./hooks.json", import.meta.url))
 
 type Decision = { hookSpecificOutput: { hookEventName: string; permissionDecision: string; permissionDecisionReason: string } }
 
-describe('block-worktree-path', () => {
+describe("block-worktree-path", () => {
   const trash: string[] = []
   after(() => {
     for (const dir of trash) rmSync(dir, { recursive: true, force: true })
   })
 
   function makeRepo(orch: boolean): string {
-    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'hook-guard-')))
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), "hook-guard-")))
     trash.push(repo)
-    mkdirSync(join(repo, '.git'))
-    if (orch) mkdirSync(join(repo, '.orch'))
+    mkdirSync(join(repo, ".git"))
+    if (orch) mkdirSync(join(repo, ".orch"))
     return repo
   }
 
-  const slot = (repo: string, leaf = 'probe') => join(repo, 'worktrees', basename(repo), leaf)
+  const slot = (repo: string, leaf = "probe") => join(repo, "worktrees", basename(repo), leaf)
 
   async function invoke(text: string, repo: string, env?: Record<string, string | undefined>) {
     return inProcess(() => main(() => text), { cwd: repo, env: { ORCH_DIR: undefined, ...env }, runner: repoRunner })
@@ -40,28 +40,28 @@ describe('block-worktree-path', () => {
   async function outcome(payload: unknown, repo: string, env?: Record<string, string | undefined>): Promise<Decision | null> {
     const r = await invoke(JSON.stringify(payload), repo, env)
     assert.equal(r.code, 0, r.stderr)
-    assert.equal(r.stderr, '')
-    assert.deepEqual(r.spawned, [], `예상 밖 프로세스: ${r.spawned.map((argv) => argv.join(' ')).join('\n')}`)
+    assert.equal(r.stderr, "")
+    assert.deepEqual(r.spawned, [], `예상 밖 프로세스: ${r.spawned.map((argv) => argv.join(" ")).join("\n")}`)
     if (!r.stdout.trim()) return null
     return JSON.parse(r.stdout) as Decision
   }
 
   function denied(output: Decision | null): boolean {
-    return output?.hookSpecificOutput.permissionDecision === 'deny'
+    return output?.hookSpecificOutput.permissionDecision === "deny"
   }
 
-  test('worktree 가 없는 명령은 출력을 내지 않는다', async () => {
+  test("worktree 가 없는 명령은 출력을 내지 않는다", async () => {
     const repo = makeRepo(true)
-    assert.equal(await outcome({ tool_input: JSON.stringify({ cmd: 'pwd' }) }, repo), null)
+    assert.equal(await outcome({ tool_input: JSON.stringify({ cmd: "pwd" }) }, repo), null)
   })
 
-  test('command 와 cmd, JSON 문자열과 객체에서 허용 경로는 통과하고 자리 밖은 거부한다', async () => {
+  test("command 와 cmd, JSON 문자열과 객체에서 허용 경로는 통과하고 자리 밖은 거부한다", async () => {
     const repo = makeRepo(true)
     const allowed = slot(repo)
-    for (const key of ['command', 'cmd'] as const) {
+    for (const key of ["command", "cmd"] as const) {
       for (const serialized of [false, true]) {
         for (const ok of [false, true]) {
-          const target = ok ? allowed : '.claude/worktrees/probe'
+          const target = ok ? allowed : ".claude/worktrees/probe"
           let toolInput: unknown = { [key]: `git worktree add ${target}` }
           if (serialized) toolInput = JSON.stringify(toolInput)
           const output = await outcome({ cwd: repo, tool_input: toolInput }, repo)
@@ -71,56 +71,56 @@ describe('block-worktree-path', () => {
     }
   })
 
-  test('JSON 이 아닌 셸 문자열도 자리 밖이면 거부한다', async () => {
+  test("JSON 이 아닌 셸 문자열도 자리 밖이면 거부한다", async () => {
     const repo = makeRepo(true)
-    const output = await outcome({ cwd: repo, tool_input: 'git worktree add .claude/worktrees/probe' }, repo)
+    const output = await outcome({ cwd: repo, tool_input: "git worktree add .claude/worktrees/probe" }, repo)
     assert.equal(denied(output), true)
   })
 
-  test('명령으로 읽을 수 없는 입력은 통과한다', async () => {
+  test("명령으로 읽을 수 없는 입력은 통과한다", async () => {
     const repo = makeRepo(true)
     const payloads = [
       null,
       [],
       42,
-      'text',
+      "text",
       {},
       { tool_input: [] },
       { tool_input: 42 },
-      { tool_input: '[]' },
+      { tool_input: "[]" },
       { tool_input: { command: 42 } },
-      { tool_input: { command: 'git worktree add x' }, cwd: [] },
+      { tool_input: { command: "git worktree add x" }, cwd: [] },
     ]
     for (const payload of payloads) assert.equal(await outcome(payload, repo), null, JSON.stringify(payload))
   })
 
-  test('같은 명령에서 대입한 변수로 만든 허용 경로는 통과한다', async () => {
+  test("같은 명령에서 대입한 변수로 만든 허용 경로는 통과한다", async () => {
     const repo = makeRepo(true)
     const parent = dirname(slot(repo))
     assert.equal(await outcome({ cwd: repo, tool_input: { command: `D=${parent}; git worktree add $D/probe` } }, repo), null)
   })
 
-  test('move 의 둘째 경로만 자리와 비교한다', async () => {
+  test("move 의 둘째 경로만 자리와 비교한다", async () => {
     const repo = makeRepo(true)
     for (const [target, reject] of [
       [slot(repo), false],
-      [join(repo, 'outside'), true],
+      [join(repo, "outside"), true],
     ] as const) {
       const output = await outcome({ cwd: repo, tool_input: JSON.stringify({ command: `git worktree move old ${target}` }) }, repo)
       assert.equal(denied(output), reject, target)
     }
   })
 
-  test('git 이 인자에만 있으면 거부하지 않는다', async () => {
+  test("git 이 인자에만 있으면 거부하지 않는다", async () => {
     const repo = makeRepo(true)
-    for (const command of ['echo git worktree add outside', 'ls git worktree add outside']) {
+    for (const command of ["echo git worktree add outside", "ls git worktree add outside"]) {
       assert.equal(await outcome({ cwd: repo, tool_input: { command } }, repo), null, command)
     }
   })
 
-  test('sudo 와 env 와 command 로 실행한 git worktree 는 자리 밖이면 거부한다', async () => {
+  test("sudo 와 env 와 command 로 실행한 git worktree 는 자리 밖이면 거부한다", async () => {
     const repo = makeRepo(true)
-    const outside = join(repo, 'outside')
+    const outside = join(repo, "outside")
     for (const command of [
       `sudo git worktree add ${outside}`,
       `sudo -u root git worktree add ${outside}`,
@@ -134,41 +134,41 @@ describe('block-worktree-path', () => {
       assert.equal(denied(output), true, command)
     }
     assert.equal(await outcome({ cwd: repo, tool_input: { command: `sudo git worktree add ${slot(repo)}` } }, repo), null)
-    assert.equal(await outcome({ cwd: repo, tool_input: { command: 'command -v git worktree add outside' } }, repo), null)
+    assert.equal(await outcome({ cwd: repo, tool_input: { command: "command -v git worktree add outside" } }, repo), null)
   })
 
-  test('here-document 본문의 git worktree 는 명령으로 보지 않는다', async () => {
+  test("here-document 본문의 git worktree 는 명령으로 보지 않는다", async () => {
     const repo = makeRepo(true)
-    for (const command of ["cat <<'EOF'\ngit worktree add outside\nEOF", 'cat <<EOF\ngit worktree add outside\nEOF', 'cat <<-EOF\n\tgit worktree add outside\n\tEOF']) {
+    for (const command of ["cat <<'EOF'\ngit worktree add outside\nEOF", "cat <<EOF\ngit worktree add outside\nEOF", "cat <<-EOF\n\tgit worktree add outside\n\tEOF"]) {
       assert.equal(await outcome({ cwd: repo, tool_input: { command } }, repo), null, command)
     }
   })
 
-  test('주석 안의 git worktree 는 명령으로 보지 않는다', async () => {
+  test("주석 안의 git worktree 는 명령으로 보지 않는다", async () => {
     const repo = makeRepo(true)
-    for (const command of ['# example; git worktree add outside\nprintf done', 'echo hi # ; git worktree add outside']) {
+    for (const command of ["# example; git worktree add outside\nprintf done", "echo hi # ; git worktree add outside"]) {
       assert.equal(await outcome({ cwd: repo, tool_input: { command } }, repo), null, command)
     }
   })
 
-  test('주석 다음 줄의 git worktree 는 자리 밖이면 거부한다', async () => {
+  test("주석 다음 줄의 git worktree 는 자리 밖이면 거부한다", async () => {
     const repo = makeRepo(true)
-    const output = await outcome({ cwd: repo, tool_input: { command: '# example; git worktree add inside\ngit worktree add outside' } }, repo)
+    const output = await outcome({ cwd: repo, tool_input: { command: "# example; git worktree add inside\ngit worktree add outside" } }, repo)
     assert.equal(denied(output), true)
-    const hashed = await outcome({ cwd: repo, tool_input: { command: 'echo foo#bar; git worktree add outside' } }, repo)
+    const hashed = await outcome({ cwd: repo, tool_input: { command: "echo foo#bar; git worktree add outside" } }, repo)
     assert.equal(denied(hashed), true)
   })
 
-  test('역슬래시로 이은 다음 줄의 경로를 자리와 비교한다', async () => {
+  test("역슬래시로 이은 다음 줄의 경로를 자리와 비교한다", async () => {
     const repo = makeRepo(true)
     const allowed = slot(repo)
-    const outside = join(repo, 'outside')
+    const outside = join(repo, "outside")
     assert.equal(await outcome({ cwd: repo, tool_input: { command: `git worktree add \\\n${allowed}` } }, repo), null)
     const output = await outcome({ cwd: repo, tool_input: { command: `git worktree add \\\n${outside}` } }, repo)
     assert.equal(denied(output), true)
   })
 
-  test('here-document 다음의 git worktree 는 자리 밖이면 거부한다', async () => {
+  test("here-document 다음의 git worktree 는 자리 밖이면 거부한다", async () => {
     const repo = makeRepo(true)
     for (const command of ["cat <<'EOF'\nbody\nEOF\ngit worktree add outside", "cat <<'EOF'; git worktree add outside\nbody\nEOF"]) {
       const output = await outcome({ cwd: repo, tool_input: { command } }, repo)
@@ -176,115 +176,115 @@ describe('block-worktree-path', () => {
     }
   })
 
-  test('따옴표 안의 git worktree 는 명령으로 나누지 않는다', async () => {
+  test("따옴표 안의 git worktree 는 명령으로 나누지 않는다", async () => {
     const repo = makeRepo(true)
     for (const command of ['git commit -q -m "feat: 설명\n\ngit worktree add 로 만든 워크트리는 숨는다"', "git commit -m 'a; git worktree add outside'", 'echo "x | git worktree add outside"']) {
       assert.equal(await outcome({ cwd: repo, tool_input: { command } }, repo), null, command)
     }
   })
 
-  test('따옴표 밖의 줄바꿈과 && 와 세미콜론은 명령을 나눈다', async () => {
+  test("따옴표 밖의 줄바꿈과 && 와 세미콜론은 명령을 나눈다", async () => {
     const repo = makeRepo(true)
-    for (const command of ['pwd\ngit worktree add outside', 'pwd && git worktree add outside', 'echo "a;b"; git worktree add outside']) {
+    for (const command of ["pwd\ngit worktree add outside", "pwd && git worktree add outside", 'echo "a;b"; git worktree add outside']) {
       const output = await outcome({ cwd: repo, tool_input: { command } }, repo)
       assert.equal(denied(output), true, command)
     }
   })
 
-  test('깨진 JSON 은 빈 출력으로 통과한다', async () => {
+  test("깨진 JSON 은 빈 출력으로 통과한다", async () => {
     const repo = makeRepo(true)
-    const r = await invoke('{', repo)
-    assert.deepEqual({ code: r.code, stdout: r.stdout, stderr: r.stderr }, { code: 0, stdout: '', stderr: '' })
+    const r = await invoke("{", repo)
+    assert.deepEqual({ code: r.code, stdout: r.stdout, stderr: r.stderr }, { code: 0, stdout: "", stderr: "" })
   })
 
-  test('Claude 와 Codex 입력에서 거부 JSON 은 hookSpecificOutput 만 가진다', async () => {
+  test("Claude 와 Codex 입력에서 거부 JSON 은 hookSpecificOutput 만 가진다", async () => {
     const repo = makeRepo(true)
     const common = {
-      session_id: 'test-session',
-      transcript_path: '/tmp/test-transcript',
+      session_id: "test-session",
+      transcript_path: "/tmp/test-transcript",
       cwd: repo,
-      hook_event_name: 'PreToolUse',
-      tool_name: 'Bash',
-      tool_use_id: 'test-call',
+      hook_event_name: "PreToolUse",
+      tool_name: "Bash",
+      tool_use_id: "test-call",
     }
-    for (const runtime of [{ permission_mode: 'default' }, { turn_id: 'test-turn' }]) {
+    for (const runtime of [{ permission_mode: "default" }, { turn_id: "test-turn" }]) {
       for (const [target, reject] of [
         [slot(repo), false],
-        [join(repo, 'outside'), true],
+        [join(repo, "outside"), true],
       ] as const) {
-        const output = await outcome({ ...common, ...runtime, tool_input: { command: `git worktree add ${target}`, description: 'test' } }, repo)
+        const output = await outcome({ ...common, ...runtime, tool_input: { command: `git worktree add ${target}`, description: "test" } }, repo)
         if (!reject) {
           assert.equal(output, null)
           continue
         }
         assert.ok(output)
-        assert.deepEqual(Object.keys(output).sort(), ['hookSpecificOutput'])
+        assert.deepEqual(Object.keys(output).sort(), ["hookSpecificOutput"])
         const specific = output.hookSpecificOutput
-        assert.deepEqual(Object.keys(specific).sort(), ['hookEventName', 'permissionDecision', 'permissionDecisionReason'])
-        assert.equal(specific.hookEventName, 'PreToolUse')
-        assert.equal(specific.permissionDecision, 'deny')
-        assert.equal(typeof specific.permissionDecisionReason, 'string')
+        assert.deepEqual(Object.keys(specific).sort(), ["hookEventName", "permissionDecision", "permissionDecisionReason"])
+        assert.equal(specific.hookEventName, "PreToolUse")
+        assert.equal(specific.permissionDecision, "deny")
+        assert.equal(typeof specific.permissionDecisionReason, "string")
         assert.match(specific.permissionDecisionReason, /워크트리 자리 밖입니다/)
       }
     }
   })
 
-  test('다른 도구와 PostToolUse 는 셸로 읽지 않는다', async () => {
+  test("다른 도구와 PostToolUse 는 셸로 읽지 않는다", async () => {
     const repo = makeRepo(true)
-    for (const fields of [{ tool_name: 'apply_patch' }, { tool_name: 'Write' }, { hook_event_name: 'PostToolUse' }]) {
-      assert.equal(await outcome({ cwd: repo, ...fields, tool_input: { command: 'git worktree add outside' } }, repo), null, JSON.stringify(fields))
+    for (const fields of [{ tool_name: "apply_patch" }, { tool_name: "Write" }, { hook_event_name: "PostToolUse" }]) {
+      assert.equal(await outcome({ cwd: repo, ...fields, tool_input: { command: "git worktree add outside" } }, repo), null, JSON.stringify(fields))
     }
   })
 
-  test('exec_command 와 shell_command 도 자리 밖을 거부한다', async () => {
+  test("exec_command 와 shell_command 도 자리 밖을 거부한다", async () => {
     const repo = makeRepo(true)
-    for (const tool of ['exec_command', 'shell_command']) {
-      const output = await outcome({ cwd: repo, tool_name: tool, tool_input: { command: 'git worktree add outside' } }, repo)
+    for (const tool of ["exec_command", "shell_command"]) {
+      const output = await outcome({ cwd: repo, tool_name: tool, tool_input: { command: "git worktree add outside" } }, repo)
       assert.equal(denied(output), true, tool)
     }
   })
 
-  test('remove 와 list 는 거부하지 않는다', async () => {
+  test("remove 와 list 는 거부하지 않는다", async () => {
     const repo = makeRepo(true)
-    for (const command of ['git worktree remove outside', 'git worktree list']) {
+    for (const command of ["git worktree remove outside", "git worktree list"]) {
       assert.equal(await outcome({ cwd: repo, tool_input: { command } }, repo), null, command)
     }
   })
 
-  test('-b 값은 경로로 보지 않고 이름만 같은 옆 폴더는 거부한다', async () => {
+  test("-b 값은 경로로 보지 않고 이름만 같은 옆 폴더는 거부한다", async () => {
     const repo = makeRepo(true)
     assert.equal(await outcome({ cwd: repo, tool_input: { command: `git worktree add -b branch ${slot(repo)}` } }, repo), null)
-    const cousin = join(repo, 'worktrees', `${basename(repo)}x`, 'probe')
+    const cousin = join(repo, "worktrees", `${basename(repo)}x`, "probe")
     const output = await outcome({ cwd: repo, tool_input: { command: `git worktree add -b branch ${cousin}` } }, repo)
     assert.equal(denied(output), true)
   })
 
-  test('풀 수 없는 변수가 있으면 뒤의 허용 경로가 있어도 거부한다', async () => {
+  test("풀 수 없는 변수가 있으면 뒤의 허용 경로가 있어도 거부한다", async () => {
     const repo = makeRepo(true)
     const output = await outcome({ cwd: repo, tool_input: { command: `git worktree add $NO_SUCH_WT_PATH; git worktree add ${slot(repo)}` } }, repo)
     assert.equal(denied(output), true)
-    assert.match(output?.hookSpecificOutput.permissionDecisionReason ?? '', /\$NO_SUCH_WT_PATH/)
+    assert.match(output?.hookSpecificOutput.permissionDecisionReason ?? "", /\$NO_SUCH_WT_PATH/)
   })
 
-  test('.orch 가 없으면 자리 밖 git worktree add 를 허용한다', async () => {
+  test(".orch 가 없으면 자리 밖 git worktree add 를 허용한다", async () => {
     const repo = makeRepo(false)
-    assert.equal(await outcome({ cwd: repo, tool_input: { command: 'git worktree add outside' } }, repo), null)
+    assert.equal(await outcome({ cwd: repo, tool_input: { command: "git worktree add outside" } }, repo), null)
   })
 
-  test('저장소 안 ORCH_DIR 은 .orch 폴더 없이도 자리를 검사한다', async () => {
+  test("저장소 안 ORCH_DIR 은 .orch 폴더 없이도 자리를 검사한다", async () => {
     const repo = makeRepo(false)
-    const output = await outcome({ cwd: repo, tool_input: { command: 'git worktree add outside' } }, repo, { ORCH_DIR: join(repo, 'custom-orch') })
+    const output = await outcome({ cwd: repo, tool_input: { command: "git worktree add outside" } }, repo, { ORCH_DIR: join(repo, "custom-orch") })
     assert.equal(denied(output), true)
   })
 
-  test('저장소 밖 ORCH_DIR 과 저장소 루트 자체는 자리 검사를 켜지 않는다', async () => {
+  test("저장소 밖 ORCH_DIR 과 저장소 루트 자체는 자리 검사를 켜지 않는다", async () => {
     const repo = makeRepo(false)
-    for (const dir of ['/tmp/other-orch', repo]) {
-      assert.equal(await outcome({ cwd: repo, tool_input: { command: 'git worktree add outside' } }, repo, { ORCH_DIR: dir }), null, dir)
+    for (const dir of ["/tmp/other-orch", repo]) {
+      assert.equal(await outcome({ cwd: repo, tool_input: { command: "git worktree add outside" } }, repo, { ORCH_DIR: dir }), null, dir)
     }
   })
 
-  test('cd 와 git -C 가 가리키는 저장소의 .orch 로 거부 여부를 정한다', async () => {
+  test("cd 와 git -C 가 가리키는 저장소의 .orch 로 거부 여부를 정한다", async () => {
     const orch = makeRepo(true)
     const plain = makeRepo(false)
     assert.equal(await outcome({ cwd: orch, tool_input: { command: `cd ${plain}; git worktree add outside` } }, orch), null)
@@ -293,31 +293,31 @@ describe('block-worktree-path', () => {
     assert.equal(denied(await outcome({ cwd: plain, tool_input: { command: `git -C ${orch} worktree add outside` } }, plain)), true)
   })
 
-  test('연결된 워크트리는 주 checkout 의 .orch 와 자리로 판정한다', async () => {
+  test("연결된 워크트리는 주 checkout 의 .orch 와 자리로 판정한다", async () => {
     const repo = makeRepo(true)
-    const linked = join(repo, 'linked')
+    const linked = join(repo, "linked")
     linkedWorktree(repo, linked)
-    assert.equal(denied(await outcome({ cwd: linked, tool_input: { command: 'git worktree add outside' } }, linked)), true)
+    assert.equal(denied(await outcome({ cwd: linked, tool_input: { command: "git worktree add outside" } }, linked)), true)
     assert.equal(await outcome({ cwd: linked, tool_input: { command: `git worktree add ${slot(repo)}` } }, linked), null)
   })
 
-  test('cd 뒤 worktree 는 이 훅만 거부하고 cd 뒤 commit 은 git 쓰기 훅만 거부한다', async () => {
+  test("cd 뒤 worktree 는 이 훅만 거부하고 cd 뒤 commit 은 git 쓰기 훅만 거부한다", async () => {
     const repo = makeRepo(true)
-    const worktree = JSON.stringify({ tool_name: 'Bash', cwd: repo, tool_input: { command: `cd ${repo}; git worktree add outside` } })
-    const commit = JSON.stringify({ tool_name: 'Bash', cwd: repo, tool_input: { command: `cd ${repo}; git commit -m x` } })
+    const worktree = JSON.stringify({ tool_name: "Bash", cwd: repo, tool_input: { command: `cd ${repo}; git worktree add outside` } })
+    const commit = JSON.stringify({ tool_name: "Bash", cwd: repo, tool_input: { command: `cd ${repo}; git commit -m x` } })
     const pathOnWorktree = await invoke(worktree, repo)
     const cdOnWorktree = await inProcess(() => gitAfterCd(() => worktree), { cwd: repo, env: { ORCH_DIR: undefined } })
-    assert.equal(JSON.parse(pathOnWorktree.stdout).hookSpecificOutput.permissionDecision, 'deny')
-    assert.equal(cdOnWorktree.stdout, '')
+    assert.equal(JSON.parse(pathOnWorktree.stdout).hookSpecificOutput.permissionDecision, "deny")
+    assert.equal(cdOnWorktree.stdout, "")
     const pathOnCommit = await invoke(commit, repo)
     const cdOnCommit = await inProcess(() => gitAfterCd(() => commit), { cwd: repo, env: { ORCH_DIR: undefined } })
-    assert.equal(pathOnCommit.stdout, '')
-    assert.equal(JSON.parse(cdOnCommit.stdout).hookSpecificOutput.permissionDecision, 'deny')
+    assert.equal(pathOnCommit.stdout, "")
+    assert.equal(JSON.parse(cdOnCommit.stdout).hookSpecificOutput.permissionDecision, "deny")
   })
 
-  test('hooks.json 의 Bash 훅이 이 파일을 node 로 부른다', () => {
-    const entries = JSON.parse(readFileSync(HOOKS_JSON, 'utf8')).hooks.PreToolUse as { matcher: string; hooks: { command: string }[] }[]
-    const commands = entries.filter((entry) => entry.matcher === 'Bash').flatMap((entry) => entry.hooks.map((hook) => hook.command))
+  test("hooks.json 의 Bash 훅이 이 파일을 node 로 부른다", () => {
+    const entries = JSON.parse(readFileSync(HOOKS_JSON, "utf8")).hooks.PreToolUse as { matcher: string; hooks: { command: string }[] }[]
+    const commands = entries.filter((entry) => entry.matcher === "Bash").flatMap((entry) => entry.hooks.map((hook) => hook.command))
     assert.ok(commands.includes('node --disable-warning=ExperimentalWarning "${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/block-worktree-path.ts"'))
   })
 })

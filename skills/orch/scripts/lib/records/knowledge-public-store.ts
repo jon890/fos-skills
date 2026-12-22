@@ -8,17 +8,17 @@
 // 종결한 후보와 결과는 아침 묶음 정리와 상관없이 지우지 않는다. 다른 날 같은 후보가 다시 와도 그 결과로 답한다.
 // 쓰기는 같은 폴더의 store.json.lock 잠금 안에서 임시 파일 뒤 rename 이다. 원격 호출은 잠금 밖에서 하고 결과를 쓸 때 rev 를 다시 대조한다.
 
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { withFileLock } from '../../../../../modules/file-lock.ts'
-import { isObject } from '../../core/json.ts'
-import { candidateHash, type CandidateResult, type Payload, type PayloadCandidate, type ReviewNote } from '../../core/knowledge-public.ts'
-import { publicDataDir } from './knowledge-public-read.ts'
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { join, resolve } from "node:path"
+import { withFileLock } from "../../../../../modules/file-lock.ts"
+import { isObject } from "../../core/json.ts"
+import { candidateHash, type CandidateResult, type Payload, type PayloadCandidate, type ReviewNote } from "../../core/knowledge-public.ts"
+import { publicDataDir } from "./knowledge-public-read.ts"
 
 export type StoredCandidate = { source: string; id: string; hash: string; bundle: string; request: number; result: CandidateResult | null }
 export type DraftFile = { path: string; text: string }
 // 주제 하나의 대조 결과. change 는 게시할 새 본문, existing 은 이미 반영, wait 는 같은 주제의 열린 PR 을 기다린다
-export type TopicPlan = { key: string; topic: string; path: string; candidates: string[]; action: 'change' | 'existing' | 'wait'; note: string }
+export type TopicPlan = { key: string; topic: string; path: string; candidates: string[]; action: "change" | "existing" | "wait"; note: string }
 export type Draft = {
   version: number
   hash: string
@@ -30,7 +30,7 @@ export type Draft = {
   review: ReviewNote | null
   card: { id: string; version: number; previewSha: string } | null
 }
-export type PublishState = 'reserved' | 'ready' | 'pushed' | 'open' | 'merged' | 'closed'
+export type PublishState = "reserved" | "ready" | "pushed" | "open" | "merged" | "closed"
 // wantBase 는 머지 큐가 기준 브랜치 합치기를 청한 표시다. 게시 모듈이 같은 PR 에서 합친다(queue/steps/update.ts)
 // candidates 는 원격 브랜치에 올린 버전이 바꾸는 주제의 후보 id 다. PR 이 머지되거나 닫히면 이 후보만 닫는다.
 // next 는 다시 승인했지만 아직 push 하지 않은 버전의 후보 id 다. push 가 끝나면 candidates 로 옮긴다
@@ -71,7 +71,7 @@ export function emptyStore(): PublicStore {
 }
 
 export function storeFile(repo: string): string {
-  return join(publicDataDir(repo), 'store.json')
+  return join(publicDataDir(repo), "store.json")
 }
 
 export const candidateKey = (source: string, id: string) => `${source}\0${id}`
@@ -82,9 +82,9 @@ export function readStore(repo: string): PublicStore {
   const file = storeFile(repo)
   let text: string
   try {
-    text = readFileSync(file, 'utf8')
+    text = readFileSync(file, "utf8")
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return emptyStore()
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return emptyStore()
     throw e
   }
   const body = JSON.parse(text) as unknown
@@ -94,7 +94,7 @@ export function readStore(repo: string): PublicStore {
 
 function writeStore(repo: string, store: PublicStore): void {
   const file = storeFile(repo)
-  mkdirSync(resolve(file, '..'), { recursive: true })
+  mkdirSync(resolve(file, ".."), { recursive: true })
   const tmp = `${file}.tmp-${process.pid}`
   try {
     writeFileSync(tmp, `${JSON.stringify(store, null, 2)}\n`)
@@ -107,7 +107,7 @@ function writeStore(repo: string, store: PublicStore): void {
 // 잠금 안에서 읽고 고친다. work 가 돌려준 값을 낸다. 기록이 바뀌었을 때만 쓴다
 export function updateStore<T>(repo: string, work: (store: PublicStore) => T): T {
   const file = storeFile(repo)
-  mkdirSync(resolve(file, '..'), { recursive: true })
+  mkdirSync(resolve(file, ".."), { recursive: true })
   return withFileLock(file, () => {
     const store = readStore(repo)
     const before = JSON.stringify(store)
@@ -119,7 +119,7 @@ export function updateStore<T>(repo: string, work: (store: PublicStore) => T): T
 
 // ── 수신 등록(순수 판정) ──
 
-export type Registered = { kind: 'created'; bundle: string; fresh: string[]; referenced: string[]; conflicts: string[] } | { kind: 'existing'; bundle: string }
+export type Registered = { kind: "created"; bundle: string; fresh: string[]; referenced: string[]; conflicts: string[] } | { kind: "existing"; bundle: string }
 
 // 받은 요청을 기록에 넣는다. excluded 는 받기 전에 닫은 후보(공개 층 아님 같은 것)다.
 //   같은 출처의 같은 후보가 같은 내용이면 앞 처리를 참조한다(새 PR 을 열지 않는다)
@@ -129,7 +129,7 @@ export function registerRequest(store: PublicStore, input: { number: number; pay
   const { payload } = input
   const source = payload.source.repo
   const key = bundleKey(source, payload.bundle)
-  if (store.requests[String(input.number)]) return { kind: 'existing', bundle: store.requests[String(input.number)].bundle }
+  if (store.requests[String(input.number)]) return { kind: "existing", bundle: store.requests[String(input.number)].bundle }
   const request: StoredRequest = { number: input.number, bundle: key, candidates: [], results: { ...input.excluded }, replied: false }
   const fresh: string[] = []
   const referenced: string[] = []
@@ -143,7 +143,7 @@ export function registerRequest(store: PublicStore, input: { number: number; pay
     request.candidates.push(ck)
     if (before && before.hash !== hash) {
       conflicts.push(c.id)
-      request.results[c.id] = { status: 'excluded', note: '같은 후보 id 의 내용이 앞 처리와 다르다. 새 후보로 다시 보낸다' }
+      request.results[c.id] = { status: "excluded", note: "같은 후보 id 의 내용이 앞 처리와 다르다. 새 후보로 다시 보낸다" }
       continue
     }
     if (before) {
@@ -163,7 +163,7 @@ export function registerRequest(store: PublicStore, input: { number: number; pay
     store.bundles[key] = { key, source, run: payload.source.run, bundle: payload.bundle, requests: [input.number], candidates: owned, draft: null, publish: null, rev: 1 }
   }
   store.requests[String(input.number)] = request
-  return { kind: 'created', bundle: key, fresh, referenced, conflicts }
+  return { kind: "created", bundle: key, fresh, referenced, conflicts }
 }
 
 // 요청의 후보마다 정해진 결과. 이 요청에서 닫은 결과가 앞서고, 없으면 후보 기록의 결과다. 아직 없으면 빠진다
@@ -202,18 +202,18 @@ export function closeCandidate(store: PublicStore, bundle: StoredBundle, id: str
 }
 
 // 머지 큐와 상주 루프의 자동 최신화가 공개 PR 을 직접 갱신하지 않고 게시 모듈에 맡긴다. 그 브랜치의 묶음이 없으면 false 다
-export function requestBaseMerge(repo: string, branch: string): 'requested' | 'pending' | 'unknown' {
+export function requestBaseMerge(repo: string, branch: string): "requested" | "pending" | "unknown" {
   return updateStore(repo, (store) => {
     const b = Object.values(store.bundles).find((x) => x.publish?.branch === branch)
-    if (!b?.publish) return 'unknown' as const
-    if (b.publish.wantBase) return 'pending' as const
+    if (!b?.publish) return "unknown" as const
+    if (b.publish.wantBase) return "pending" as const
     b.publish.wantBase = true
     b.rev += 1
-    return 'requested' as const
+    return "requested" as const
   })
 }
 
 // 원고가 바꾸는 주제의 후보 id
-export function changedCandidates(draft: Pick<Draft, 'topics'>): string[] {
-  return draft.topics.filter((t) => t.action === 'change').flatMap((t) => t.candidates)
+export function changedCandidates(draft: Pick<Draft, "topics">): string[] {
+  return draft.topics.filter((t) => t.action === "change").flatMap((t) => t.candidates)
 }

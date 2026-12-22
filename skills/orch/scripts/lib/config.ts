@@ -16,26 +16,26 @@
 //
 // REMOVED_CONFIG_KEYS 는 orch 5.2.0 에서 지운 키다. 실행 전에 거부하고 핸들러로 옮기는 명령을 알린다.
 
-import { isObject } from '../core/json.ts'
-import { SECTIONS } from '../core/config.ts'
-import { ConfigError, RemovedConfigError, REMOVED_CONFIG_KEYS, REMOVED_SECTIONS } from '../core/config.ts'
-import type { Config } from '../core/config.ts'
-import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { resolve } from 'node:path'
-import { orchWord } from './commands.ts'
-import { isFile } from './fs.ts'
-import { ensure, pathOf } from './paths.ts'
-import { shQuote } from './py.ts'
-import { withFileLock, type LockOptions } from '../../../../modules/file-lock.ts'
+import { isObject } from "../core/json.ts"
+import { SECTIONS } from "../core/config.ts"
+import { ConfigError, RemovedConfigError, REMOVED_CONFIG_KEYS, REMOVED_SECTIONS } from "../core/config.ts"
+import type { Config } from "../core/config.ts"
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { resolve } from "node:path"
+import { orchWord } from "./commands.ts"
+import { isFile } from "./fs.ts"
+import { ensure, pathOf } from "./paths.ts"
+import { shQuote } from "./py.ts"
+import { withFileLock, type LockOptions } from "../../../../modules/file-lock.ts"
 
 // opts.file 이 없으면 <orch 루트>/config.json 이다. 상대경로 file 은 작업 디렉터리 기준이다.
 
 export function loadConfig(repo: string, opts: { file?: string } = {}): Config {
-  const file = opts.file ? resolve(opts.file) : pathOf('config', repo)
+  const file = opts.file ? resolve(opts.file) : pathOf("config", repo)
   if (!isFile(file)) return {}
   let parsed: unknown
   try {
-    parsed = JSON.parse(readFileSync(file, 'utf8'))
+    parsed = JSON.parse(readFileSync(file, "utf8"))
   } catch (e) {
     throw new ConfigError(`설정 파일을 읽지 못했다: ${file}: ${(e as Error).message}`)
   }
@@ -43,18 +43,18 @@ export function loadConfig(repo: string, opts: { file?: string } = {}): Config {
   const gone = REMOVED_SECTIONS.filter(({ section }) => Object.hasOwn(parsed, section))
   if (gone.length > 0)
     throw new RemovedConfigError(
-      `${file} 에 지운 절이 있다: ${gone.map(({ section }) => section).join(', ')}. ${gone.map(({ section }) => `${orchWord()} config unset ${section} --repo ${shQuote(repo)}`).join(', ')} 로 지운다`,
+      `${file} 에 지운 절이 있다: ${gone.map(({ section }) => section).join(", ")}. ${gone.map(({ section }) => `${orchWord()} config unset ${section} --repo ${shQuote(repo)}`).join(", ")} 로 지운다`,
     )
   const unknown = Object.keys(parsed)
     .filter((key) => !(SECTIONS as readonly string[]).includes(key))
     .sort()
-  if (unknown.length > 0) throw new ConfigError(`${file} 에 모르는 절이 있다: ${unknown.join(', ')}. ${SECTIONS.join(', ')} 중 하나다`)
+  if (unknown.length > 0) throw new ConfigError(`${file} 에 모르는 절이 있다: ${unknown.join(", ")}. ${SECTIONS.join(", ")} 중 하나다`)
   for (const [name, value] of Object.entries(parsed)) {
     if (!isObject(value)) throw new ConfigError(`${file} 의 "${name}" 절은 객체여야 한다`)
   }
   const removed = REMOVED_CONFIG_KEYS.filter(({ section, key }) => Object.hasOwn((parsed[section] ?? {}) as object, key))
   if (removed.length > 0) {
-    const names = removed.map(({ section, key }) => `${section}.${key}`).join(', ')
+    const names = removed.map(({ section, key }) => `${section}.${key}`).join(", ")
     throw new RemovedConfigError(`orch 5.2.0 에서 삭제한 설정: ${names}. ${orchWord()} doctor migrate-hooks --repo ${shQuote(repo)} --apply 로 핸들러에 옮긴다`)
   }
   return parsed as Config
@@ -62,10 +62,10 @@ export function loadConfig(repo: string, opts: { file?: string } = {}): Config {
 
 // 검사 없이 읽는다. 파일이 없으면 exists false, JSON 이 깨졌거나 읽지 못했으면 error 에 이유, 아니면 value 다.
 // loadConfig 는 검사하며 읽어 던지지만, 설정 문제를 모두 알리는 곳(orch doctor)은 검사표(core/config-schema.ts)로 따로 본다.
-export function readConfigFile(repo: string, file = pathOf('config', repo)): { file: string; exists: boolean; value?: unknown; error?: string } {
+export function readConfigFile(repo: string, file = pathOf("config", repo)): { file: string; exists: boolean; value?: unknown; error?: string } {
   if (!isFile(file)) return { file, exists: false }
   try {
-    return { file, exists: true, value: JSON.parse(readFileSync(file, 'utf8')) }
+    return { file, exists: true, value: JSON.parse(readFileSync(file, "utf8")) }
   } catch (e) {
     return { file, exists: true, error: (e as Error).message }
   }
@@ -74,7 +74,7 @@ export function readConfigFile(repo: string, file = pathOf('config', repo)): { f
 // change 는 잠금 안에서 다시 읽은 값만 받는다. undefined 반환은 쓰지 않는다는 뜻이다.
 // 검사표를 import 하지 않아 기존 설정 읽기는 npm 의존 없이 계속 돈다.
 export function updateConfig(repo: string, change: (value: unknown, exists: boolean) => unknown, opts: LockOptions & { file?: string } = {}): void {
-  const file = opts.file ?? pathOf('config', repo)
+  const file = opts.file ?? pathOf("config", repo)
   withFileLock(
     file,
     (lock) => {
@@ -82,10 +82,10 @@ export function updateConfig(repo: string, change: (value: unknown, exists: bool
       if (read.error) throw new ConfigError(`설정 파일을 읽지 못했다: ${file}: ${read.error}`)
       const next = change(read.exists ? read.value : {}, read.exists)
       if (next === undefined) return
-      if (opts.file === undefined) ensure('config', repo)
+      if (opts.file === undefined) ensure("config", repo)
       const temp = `${file}.${process.pid}.tmp`
       try {
-        writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`, 'utf8')
+        writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`, "utf8")
         if (!lock.held()) throw new ConfigError(`설정 파일 잠금을 잃었다: ${file}. 다시 실행한다`)
         renameSync(temp, file)
       } finally {
@@ -96,5 +96,5 @@ export function updateConfig(repo: string, change: (value: unknown, exists: bool
   )
 }
 
-export { ConfigError, RemovedConfigError, CLEANUP_KEYS, HOOK_EVENT_NAMES, QUEUE_LOOP_KEYS, QUEUE_GATE_KEYS, REMOVED_CONFIG_KEYS, REMOVED_SECTIONS } from '../core/config.ts'
-export type { Section, Config } from '../core/config.ts'
+export { ConfigError, RemovedConfigError, CLEANUP_KEYS, HOOK_EVENT_NAMES, QUEUE_LOOP_KEYS, QUEUE_GATE_KEYS, REMOVED_CONFIG_KEYS, REMOVED_SECTIONS } from "../core/config.ts"
+export type { Section, Config } from "../core/config.ts"

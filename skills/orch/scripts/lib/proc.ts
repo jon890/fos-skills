@@ -47,15 +47,15 @@
 // 유예 동안에도 부른 쪽의 흐름은 이어 돌기 때문이다. 동기 실행(run)은 막지 않는다. 신호 처리기가 기다리는 동안 부른 쪽이
 // run 으로 쓰기 호출(머지 같은 것)을 할 수 있으므로, 그 자리는 부르는 쪽이 stopping() 을 보고 막는다.
 
-import './bundle.ts'
-import { AsyncLocalStorage } from 'node:async_hooks'
-import { spawn, spawnSync } from 'node:child_process'
-import type { ChildProcess } from 'node:child_process'
-import { accessSync, closeSync, constants as fsConstants, openSync, readSync, statSync } from 'node:fs'
-import { constants } from 'node:os'
-import { delimiter, extname, join } from 'node:path'
+import "./bundle.ts"
+import { AsyncLocalStorage } from "node:async_hooks"
+import { spawn, spawnSync } from "node:child_process"
+import type { ChildProcess } from "node:child_process"
+import { accessSync, closeSync, constants as fsConstants, openSync, readSync, statSync } from "node:fs"
+import { constants } from "node:os"
+import { delimiter, extname, join } from "node:path"
 
-import { killGraceMs } from './env.ts'
+import { killGraceMs } from "./env.ts"
 
 export type RunResult = { code: number; stdout: string; stderr: string; timedOut: boolean }
 export type RunOptions = {
@@ -83,7 +83,7 @@ const STOP_POLL_MS = 50
 export const NO_LIMIT_MS = 2 ** 31 - 1
 
 // 자식 환경. env 를 process.env 위에 덮고 값이 undefined 인 키는 지운다. env 가 없으면 undefined(물려받기)다
-export function childEnv(env: RunOptions['env']): NodeJS.ProcessEnv | undefined {
+export function childEnv(env: RunOptions["env"]): NodeJS.ProcessEnv | undefined {
   if (!env) return undefined
   const merged: NodeJS.ProcessEnv = { ...process.env }
   for (const [key, value] of Object.entries(env)) {
@@ -119,7 +119,7 @@ export function groupAlive(pid: number): boolean {
     process.kill(-pid, 0)
     return true
   } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'EPERM'
+    return (e as NodeJS.ErrnoException).code === "EPERM"
   }
 }
 
@@ -129,7 +129,7 @@ export function trackChild(child: ChildProcess, group: boolean): void {
   if (child.pid === undefined) return
   const entry = { child, group }
   tracked.add(entry)
-  child.once('close', () => tracked.delete(entry))
+  child.once("close", () => tracked.delete(entry))
 }
 
 // stopChildren 이 받은 신호. 부르기 전이면 null 이다. 띄우기 전과 쓰기 호출 전에 본다
@@ -154,12 +154,12 @@ function signalTracked(entry: Tracked, signal: NodeJS.Signals): void {
 export async function stopChildren(signal: NodeJS.Signals, graceMs = STOP_GRACE_MS): Promise<void> {
   stopSignal ??= signal
   const targets = [...tracked]
-  for (const entry of targets) signalTracked(entry, 'SIGTERM')
+  for (const entry of targets) signalTracked(entry, "SIGTERM")
   const deadline = Date.now() + graceMs
   while (targets.some(trackedAlive) && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, STOP_POLL_MS))
   }
-  for (const entry of targets) if (trackedAlive(entry)) signalTracked(entry, 'SIGKILL')
+  for (const entry of targets) if (trackedAlive(entry)) signalTracked(entry, "SIGKILL")
 }
 
 // stopChildren 뒤에 띄우지 않은 자식의 이유. lib/coordinator/events.ts 도 같은 문구를 낸다
@@ -169,8 +169,8 @@ export function stoppedReason(argv: string[], signal: NodeJS.Signals): string {
 
 // 띄우지 못한 자식의 결과. 실행 파일이 없으면(ENOENT) 127, 그 밖은 1 이고 이유를 stderr 끝에 붙인다
 export function spawnFailure(argv: string[], err: NodeJS.ErrnoException, stdout: string, stderr: string): RunResult {
-  const reason = `${argv[0]} 를 실행하지 못했다: ${err.code ?? ''} ${err.message}`.trim()
-  return { code: err.code === 'ENOENT' ? 127 : 1, stdout, stderr: stderr ? `${stderr}\n${reason}` : reason, timedOut: false }
+  const reason = `${argv[0]} 를 실행하지 못했다: ${err.code ?? ""} ${err.message}`.trim()
+  return { code: err.code === "ENOENT" ? 127 : 1, stdout, stderr: stderr ? `${stderr}\n${reason}` : reason, timedOut: false }
 }
 
 // 출력 한도를 넘은 자식의 결과. 1 이고 ENOBUFS 이유를 stderr 끝에 붙인다
@@ -240,11 +240,11 @@ export function launchDetached(argv: string[], cwd: string, fd: number): Promise
   const injected = detachedLaunchers.getStore()
   if (injected) return injected(argv, cwd, fd)
   return new Promise((resolve) => {
-    const child = spawn(argv[0], argv.slice(1), { cwd, stdio: ['ignore', fd, fd], detached: true })
-    child.once('error', (e) => resolve({ ok: false, error: e.message }))
-    child.once('spawn', () => {
+    const child = spawn(argv[0], argv.slice(1), { cwd, stdio: ["ignore", fd, fd], detached: true })
+    child.once("error", (e) => resolve({ ok: false, error: e.message }))
+    child.once("spawn", () => {
       child.unref()
-      resolve(child.pid === undefined ? { ok: false, error: 'pid 가 없다' } : { ok: true, pid: child.pid })
+      resolve(child.pid === undefined ? { ok: false, error: "pid 가 없다" } : { ok: true, pid: child.pid })
     })
   })
 }
@@ -259,7 +259,7 @@ export function run(argv: string[], given: RunOptions = {}): RunResult {
   const opts = withCwd(given)
   const timeoutMs = deadlineTimeout(opts)
   const runner = runners.getStore() ?? runProcess
-  const result = runner(argv, timeoutMs === undefined ? opts : { ...opts, timeoutMs, killSignal: 'SIGKILL' })
+  const result = runner(argv, timeoutMs === undefined ? opts : { ...opts, timeoutMs, killSignal: "SIGKILL" })
   if (timeoutMs !== undefined && result.timedOut) throw new RunDeadline()
   return result
 }
@@ -272,9 +272,9 @@ export function runProcess(argv: string[], opts: RunOptions = {}): RunResult {
     env: childEnv(opts.env),
     input: opts.input,
     timeout: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-    killSignal: opts.killSignal ?? 'SIGTERM',
+    killSignal: opts.killSignal ?? "SIGTERM",
     maxBuffer,
-    encoding: 'utf8',
+    encoding: "utf8",
   })
   return syncResult(argv, done, maxBuffer)
 }
@@ -286,12 +286,12 @@ export type SyncDone = { status: number | null; signal: NodeJS.Signals | null; e
 // signal 을 먼저 보면 124 와 1 이 143 으로 바뀐다(Node 22.18 실측).
 // 자식이 stdin 을 읽기 전에 끝나면 EPIPE 가 붙지만 status 는 채워진다. 결과는 종료 코드로 판정하므로 무시한다(runAsync 와 같다).
 export function syncResult(argv: string[], done: SyncDone, maxBuffer: number): RunResult {
-  const stdout = done.stdout ?? ''
-  const stderr = done.stderr ?? ''
+  const stdout = done.stdout ?? ""
+  const stderr = done.stderr ?? ""
   const err = done.error as NodeJS.ErrnoException | undefined
-  if (err && err.code !== 'EPIPE') {
-    if (err.code === 'ETIMEDOUT') return { code: 124, stdout, stderr, timedOut: true }
-    if (err.code === 'ENOBUFS') return overflow(stdout, stderr, maxBuffer)
+  if (err && err.code !== "EPIPE") {
+    if (err.code === "ETIMEDOUT") return { code: 124, stdout, stderr, timedOut: true }
+    if (err.code === "ENOBUFS") return overflow(stdout, stderr, maxBuffer)
     return spawnFailure(argv, err, stdout, stderr)
   }
   if (done.signal) return { code: signalCode(done.signal), stdout, stderr, timedOut: false }
@@ -323,7 +323,7 @@ export async function runAsync(argv: string[], given: RunOptions = {}): Promise<
 
 function runAsyncProcess(argv: string[], opts: RunOptions, stopAtDeadline: boolean): Promise<RunResult> {
   const maxBuffer = opts.maxBuffer ?? DEFAULT_MAX_BUFFER
-  if (stopSignal) return Promise.resolve({ code: signalCode(stopSignal), stdout: '', stderr: stoppedReason(argv, stopSignal), timedOut: false })
+  if (stopSignal) return Promise.resolve({ code: signalCode(stopSignal), stdout: "", stderr: stoppedReason(argv, stopSignal), timedOut: false })
   return new Promise((resolve) => {
     const out: Buffer[] = []
     const err: Buffer[] = []
@@ -336,19 +336,19 @@ function runAsyncProcess(argv: string[], opts: RunOptions, stopAtDeadline: boole
     let killTimer: NodeJS.Timeout | undefined
     let pipeTimer: NodeJS.Timeout | undefined
 
-    const text = () => ({ stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') })
+    const text = () => ({ stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") })
     const finish = (result: RunResult) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
       clearTimeout(killTimer)
       clearTimeout(pipeTimer)
-      opts.signal?.removeEventListener('abort', terminate)
+      opts.signal?.removeEventListener("abort", terminate)
       resolve(result)
     }
 
     const group = opts.group ?? false
-    const child = spawn(argv[0], argv.slice(1), { cwd: opts.cwd, env: childEnv(opts.env), stdio: ['pipe', 'pipe', 'pipe'], detached: group })
+    const child = spawn(argv[0], argv.slice(1), { cwd: opts.cwd, env: childEnv(opts.env), stdio: ["pipe", "pipe", "pipe"], detached: group })
     trackChild(child, group)
 
     // TERM 을 보내고 KILL 유예 뒤에도 끝나지 않았으면 KILL 을 보낸다. 그룹으로 띄웠으면 그룹 전체에 보낸다
@@ -356,12 +356,12 @@ function runAsyncProcess(argv: string[], opts: RunOptions, stopAtDeadline: boole
     const terminate = () => {
       if (terminating || child.pid === undefined) return
       terminating = true
-      signalTracked(entry, 'SIGTERM')
+      signalTracked(entry, "SIGTERM")
       killTimer = setTimeout(() => {
-        if (trackedAlive(entry)) signalTracked(entry, 'SIGKILL')
+        if (trackedAlive(entry)) signalTracked(entry, "SIGKILL")
       }, killGraceMs())
     }
-    const collect = (chunks: Buffer[], key: 'out' | 'err') => (chunk: Buffer) => {
+    const collect = (chunks: Buffer[], key: "out" | "err") => (chunk: Buffer) => {
       if (overflowed) return
       size[key] += chunk.length
       if (size[key] > maxBuffer) {
@@ -372,13 +372,13 @@ function runAsyncProcess(argv: string[], opts: RunOptions, stopAtDeadline: boole
       chunks.push(chunk)
     }
 
-    child.stdout.on('data', collect(out, 'out'))
-    child.stderr.on('data', collect(err, 'err'))
+    child.stdout.on("data", collect(out, "out"))
+    child.stderr.on("data", collect(err, "err"))
     // 자식이 stdin 을 읽기 전에 끝나면 EPIPE 가 난다. 결과는 종료 코드로 판정하므로 무시한다.
-    child.stdin.on('error', () => {})
-    child.stdin.end(opts.input ?? '')
+    child.stdin.on("error", () => {})
+    child.stdin.end(opts.input ?? "")
 
-    child.on('error', (e: NodeJS.ErrnoException) => {
+    child.on("error", (e: NodeJS.ErrnoException) => {
       // 띄우지 못한 경우만 여기서 끝낸다. 띄운 뒤의 오류(kill 실패 등)는 close 에서 판정한다.
       if (child.pid === undefined) {
         const { stdout, stderr } = text()
@@ -393,53 +393,53 @@ function runAsyncProcess(argv: string[], opts: RunOptions, stopAtDeadline: boole
       child.stdout.destroy()
       child.stderr.destroy()
     }
-    child.on('exit', (status: number | null, signal: NodeJS.Signals | null) => {
+    child.on("exit", (status: number | null, signal: NodeJS.Signals | null) => {
       exited = { status, signal }
       clearTimeout(timer)
       if (timedOut || overflowed || opts.signal?.aborted) closePipes()
       else pipeTimer = setTimeout(closePipes, PIPE_GRACE_MS)
     })
-    child.on('close', (status: number | null, signal: NodeJS.Signals | null) => finish(asyncResult({ timedOut, overflowed, exited, closed: { status, signal }, ...text(), maxBuffer })))
+    child.on("close", (status: number | null, signal: NodeJS.Signals | null) => finish(asyncResult({ timedOut, overflowed, exited, closed: { status, signal }, ...text(), maxBuffer })))
 
     timer = setTimeout(() => {
       timedOut = true
-      if (stopAtDeadline) signalTracked(entry, 'SIGKILL')
+      if (stopAtDeadline) signalTracked(entry, "SIGKILL")
       else terminate()
     }, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS)
     if (opts.signal?.aborted) terminate()
-    else opts.signal?.addEventListener('abort', terminate, { once: true })
+    else opts.signal?.addEventListener("abort", terminate, { once: true })
   })
 }
 
 // runGroup 의 결과 종류. exit 는 셸이 스스로 끝난 것이고, 나머지는 끝내지 못했거나 이 함수가 끝낸 것이다
-export type GroupOutcome = { kind: 'exit'; code: number } | { kind: 'timeout' | 'overflow' | 'spawn' | 'orphan'; reason: string }
+export type GroupOutcome = { kind: "exit"; code: number } | { kind: "timeout" | "overflow" | "spawn" | "orphan"; reason: string }
 export type GroupResult = { outcome: GroupOutcome; stdout: string; stderr: string }
-export type GroupOptions = Pick<RunOptions, 'cwd' | 'env' | 'maxBuffer'> & { timeoutMs: number }
+export type GroupOptions = Pick<RunOptions, "cwd" | "env" | "maxBuffer"> & { timeoutMs: number }
 
 const GROUP_POLL_MS = 50
 
 // 그룹이 다 끝난 뒤의 결과 종류. 끊은 까닭(stop)이 있으면 그것이고, 셸이 스스로 끝났으면 그 종료 코드(신호면 128 + 신호 번호)다.
 // 그룹이 남았을 때의 orphan 은 셸의 끝을 기다리지 않고 runGroup 이 먼저 낸다
-export function groupOutcome(stop: 'timeout' | 'overflow' | null, end: Ended, timeoutMs: number, maxBuffer: number): GroupOutcome {
-  if (stop === 'timeout') return { kind: 'timeout', reason: `${Math.round(timeoutMs / 1000)}초 안에 끝나지 않아 끊었다` }
-  if (stop === 'overflow') return { kind: 'overflow', reason: `출력이 한도 ${maxBuffer} 바이트를 넘어 끊었다` }
-  return { kind: 'exit', code: end.signal ? signalCode(end.signal) : (end.status ?? 1) }
+export function groupOutcome(stop: "timeout" | "overflow" | null, end: Ended, timeoutMs: number, maxBuffer: number): GroupOutcome {
+  if (stop === "timeout") return { kind: "timeout", reason: `${Math.round(timeoutMs / 1000)}초 안에 끝나지 않아 끊었다` }
+  if (stop === "overflow") return { kind: "overflow", reason: `출력이 한도 ${maxBuffer} 바이트를 넘어 끊었다` }
+  return { kind: "exit", code: end.signal ? signalCode(end.signal) : (end.status ?? 1) }
 }
 
 // ps -A -o pgid=,stat= 의 출력에서 그룹 pgid 에 좀비(stat 이 Z 로 시작)가 아닌 프로세스가 있는지 본다.
 // 고아를 거두지 않는 PID 1 아래(일부 Linux 컨테이너)에서는 끝낸 손자가 좀비로 남아 kill(-pgid, 0) 이 계속 성공한다
 export function liveInGroup(psOutput: string, pgid: number): boolean {
-  return psOutput.split('\n').some((line) => {
+  return psOutput.split("\n").some((line) => {
     const [group, stat] = line.trim().split(/\s+/)
-    return Number(group) === pgid && !!stat && !stat.startsWith('Z')
+    return Number(group) === pgid && !!stat && !stat.startsWith("Z")
   })
 }
 
 // 그룹에 실행 중인 프로세스가 남았는지. ps 를 읽지 못하면 kill(-pgid, 0) 의 판정을 그대로 쓴다
 export function groupLive(pid: number): boolean {
   if (!groupAlive(pid)) return false
-  const ps = spawnSync('ps', ['-A', '-o', 'pgid=,stat='], { encoding: 'utf8', timeout: 5_000 })
-  if (ps.status !== 0 || typeof ps.stdout !== 'string') return true
+  const ps = spawnSync("ps", ["-A", "-o", "pgid=,stat="], { encoding: "utf8", timeout: 5_000 })
+  if (ps.status !== 0 || typeof ps.stdout !== "string") return true
   return liveInGroup(ps.stdout, pid)
 }
 
@@ -460,23 +460,23 @@ async function waitGroupGone(pid: number, ms: number): Promise<boolean> {
 // 셸이 스스로 끝났는데 그룹에 남은 것이 있으면 같은 순서로 끝내고, 끝냈으면 셸의 종료 코드로 exit 를 낸다.
 export async function runGroup(argv: string[], opts: GroupOptions): Promise<GroupResult> {
   const maxBuffer = opts.maxBuffer ?? DEFAULT_MAX_BUFFER
-  if (stopSignal) return { outcome: { kind: 'spawn', reason: stoppedReason(argv, stopSignal) }, stdout: '', stderr: '' }
+  if (stopSignal) return { outcome: { kind: "spawn", reason: stoppedReason(argv, stopSignal) }, stdout: "", stderr: "" }
   const out: Buffer[] = []
   const err: Buffer[] = []
   const size = { out: 0, err: 0 }
-  let stop: 'timeout' | 'overflow' | null = null
+  let stop: "timeout" | "overflow" | null = null
   let child: ChildProcess
   try {
-    child = spawn(argv[0], argv.slice(1), { cwd: opts.cwd, env: childEnv(opts.env), stdio: ['ignore', 'pipe', 'pipe'], detached: true })
+    child = spawn(argv[0], argv.slice(1), { cwd: opts.cwd, env: childEnv(opts.env), stdio: ["ignore", "pipe", "pipe"], detached: true })
   } catch (e) {
-    return { outcome: { kind: 'spawn', reason: (e as Error).message }, stdout: '', stderr: '' }
+    return { outcome: { kind: "spawn", reason: (e as Error).message }, stdout: "", stderr: "" }
   }
-  const text = () => ({ stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') })
+  const text = () => ({ stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") })
   const spawned = await new Promise<NodeJS.ErrnoException | null>((resolve) => {
-    child.once('spawn', () => resolve(null))
-    child.once('error', (e: NodeJS.ErrnoException) => resolve(child.pid === undefined ? e : null))
+    child.once("spawn", () => resolve(null))
+    child.once("error", (e: NodeJS.ErrnoException) => resolve(child.pid === undefined ? e : null))
   })
-  if (spawned) return { outcome: { kind: 'spawn', reason: spawnFailure(argv, spawned, '', '').stderr }, ...text() }
+  if (spawned) return { outcome: { kind: "spawn", reason: spawnFailure(argv, spawned, "", "").stderr }, ...text() }
   const pid = child.pid as number
   // 셸이 끝나도(close) 그룹 정리가 끝날 때까지 진행 중인 자식으로 둔다. 그사이 stopChildren 이 불려도 남은 손자에 신호가 간다
   const entry: Tracked = { child, group: true }
@@ -486,23 +486,23 @@ export async function runGroup(argv: string[], opts: GroupOptions): Promise<Grou
     const stopped = new Promise<void>((resolve) => {
       stopNow = resolve
     })
-    const collect = (chunks: Buffer[], key: 'out' | 'err') => (chunk: Buffer) => {
+    const collect = (chunks: Buffer[], key: "out" | "err") => (chunk: Buffer) => {
       if (stop) return
       size[key] += chunk.length
       if (size[key] > maxBuffer) {
-        stop = 'overflow'
+        stop = "overflow"
         stopNow()
         return
       }
       chunks.push(chunk)
     }
-    child.stdout!.on('data', collect(out, 'out'))
-    child.stderr!.on('data', collect(err, 'err'))
+    child.stdout!.on("data", collect(out, "out"))
+    child.stderr!.on("data", collect(err, "err"))
     const exited = new Promise<{ status: number | null; signal: NodeJS.Signals | null }>((resolve) => {
-      child.once('exit', (status, signal) => resolve({ status, signal }))
+      child.once("exit", (status, signal) => resolve({ status, signal }))
     })
     const timer = setTimeout(() => {
-      stop ??= 'timeout'
+      stop ??= "timeout"
       stopNow()
     }, opts.timeoutMs)
     const first = await Promise.race([exited.then((end) => ({ end })), stopped.then(() => null)])
@@ -510,10 +510,10 @@ export async function runGroup(argv: string[], opts: GroupOptions): Promise<Grou
     // 셸이 스스로 끝났어도 그룹에 남은 것이 있으면 끝낸다. 끝내는 동안 쓴 출력은 버리지 않고 받는다
     let gone = !groupLive(pid)
     if (!gone) {
-      killGroup(pid, 'SIGTERM')
+      killGroup(pid, "SIGTERM")
       gone = await waitGroupGone(pid, killGraceMs())
       if (!gone) {
-        killGroup(pid, 'SIGKILL')
+        killGroup(pid, "SIGKILL")
         gone = await waitGroupGone(pid, killGraceMs())
       }
     }
@@ -521,7 +521,7 @@ export async function runGroup(argv: string[], opts: GroupOptions): Promise<Grou
     child.stderr!.destroy()
     const result = text()
     // 남은 그룹에 셸이 있으면 exit 가 오지 않으므로 기다리지 않는다
-    if (!gone) return { outcome: { kind: 'orphan', reason: `그룹 ${pid} 에 KILL 뒤에도 프로세스가 남았다` }, ...result }
+    if (!gone) return { outcome: { kind: "orphan", reason: `그룹 ${pid} 에 KILL 뒤에도 프로세스가 남았다` }, ...result }
     const end = first?.end ?? (await exited)
     return { outcome: groupOutcome(stop, end, opts.timeoutMs, maxBuffer), ...result }
   } finally {
@@ -538,11 +538,11 @@ export function inheritCode(timedOut: boolean, end: Ended): number {
 
 function flush(stream: NodeJS.WriteStream): Promise<void> {
   return new Promise((resolve) => {
-    stream.write('', () => resolve())
+    stream.write("", () => resolve())
   })
 }
 
-export type InheritRunner = (argv: string[], opts: Omit<RunOptions, 'input' | 'maxBuffer'>) => Promise<{ code: number; timedOut: boolean }>
+export type InheritRunner = (argv: string[], opts: Omit<RunOptions, "input" | "maxBuffer">) => Promise<{ code: number; timedOut: boolean }>
 const inheritRunners = new AsyncLocalStorage<InheritRunner>()
 
 // runInherit 용 주입이다. withRun 과 같게 이 호출에서 시작한 비동기 흐름에만 적용한다.
@@ -551,7 +551,7 @@ export function withRunInherit<T>(runner: InheritRunner, action: () => T): T {
   return inheritRunners.run(runner, action)
 }
 
-export async function runInherit(argv: string[], opts: Omit<RunOptions, 'input' | 'maxBuffer'> = {}): Promise<{ code: number; timedOut: boolean }> {
+export async function runInherit(argv: string[], opts: Omit<RunOptions, "input" | "maxBuffer"> = {}): Promise<{ code: number; timedOut: boolean }> {
   await Promise.all([flush(process.stdout), flush(process.stderr)])
   if (stopSignal) {
     process.stderr.write(`${stoppedReason(argv, stopSignal)}\n`)
@@ -571,20 +571,20 @@ export async function runInherit(argv: string[], opts: Omit<RunOptions, 'input' 
       clearTimeout(killTimer)
       resolve({ code, timedOut })
     }
-    const child = spawn(argv[0], argv.slice(1), { cwd: opts.cwd, env: childEnv(opts.env), stdio: 'inherit' })
+    const child = spawn(argv[0], argv.slice(1), { cwd: opts.cwd, env: childEnv(opts.env), stdio: "inherit" })
     trackChild(child, false)
-    child.on('error', (e: NodeJS.ErrnoException) => {
+    child.on("error", (e: NodeJS.ErrnoException) => {
       if (child.pid !== undefined) return
-      process.stderr.write(`${spawnFailure(argv, e, '', '').stderr}\n`)
-      finish(e.code === 'ENOENT' ? 127 : 1)
+      process.stderr.write(`${spawnFailure(argv, e, "", "").stderr}\n`)
+      finish(e.code === "ENOENT" ? 127 : 1)
     })
     // 파이프가 없어 손자가 출력을 쥐어도 기다릴 것이 없다. 자식이 끝나면 바로 판정한다
-    child.on('exit', (status: number | null, signal: NodeJS.Signals | null) => finish(inheritCode(timedOut, { status, signal })))
+    child.on("exit", (status: number | null, signal: NodeJS.Signals | null) => finish(inheritCode(timedOut, { status, signal })))
     timer = setTimeout(() => {
       timedOut = true
-      child.kill('SIGTERM')
+      child.kill("SIGTERM")
       killTimer = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
       }, killGraceMs())
     }, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS)
   })
@@ -599,14 +599,14 @@ export async function runInherit(argv: string[], opts: Omit<RunOptions, 'input' 
 //            SPEC_LINE, MAKE_WORKTREE, NUDGE_WORKER, LAUNCH_WORKER 로 바꾼 도구를 옛 명령과 같게 실행하려는 것이다
 export function scriptCommand(script: string, args: string[]): string[] {
   switch (extname(script)) {
-    case '.ts':
-      return [process.execPath, '--disable-warning=ExperimentalWarning', script, ...args]
-    case '.sh':
-      return ['bash', script, ...args]
-    case '.zsh':
-      return ['zsh', script, ...args]
+    case ".ts":
+      return [process.execPath, "--disable-warning=ExperimentalWarning", script, ...args]
+    case ".sh":
+      return ["bash", script, ...args]
+    case ".zsh":
+      return ["zsh", script, ...args]
     default:
-      return ['python3', script, ...args]
+      return ["python3", script, ...args]
   }
 }
 
@@ -619,7 +619,7 @@ function execFormat(path: string): boolean {
   const head = Buffer.alloc(4)
   let size: number
   try {
-    const fd = openSync(path, 'r')
+    const fd = openSync(path, "r")
     try {
       size = readSync(fd, head, 0, 4, 0)
     } finally {
@@ -639,10 +639,10 @@ function execFormat(path: string): boolean {
 //     127  아무것도 없다
 export function findExecutable(name: string): { path: string } | { code: 1 | 126 | 127 } {
   // PATH 가 없을 때 execvp 가 쓰는 기본값이다
-  const dirs = name.includes('/') ? [''] : (process.env.PATH ?? '/usr/bin:/bin').split(delimiter)
+  const dirs = name.includes("/") ? [""] : (process.env.PATH ?? "/usr/bin:/bin").split(delimiter)
   let failed: 1 | 126 | undefined
   for (const dir of dirs) {
-    const candidate = name.includes('/') ? name : join(dir || '.', name)
+    const candidate = name.includes("/") ? name : join(dir || ".", name)
     let stat
     try {
       stat = statSync(candidate)
@@ -650,7 +650,7 @@ export function findExecutable(name: string): { path: string } | { code: 1 | 126
       continue
     }
     try {
-      if (!stat.isFile()) throw new Error('not a file')
+      if (!stat.isFile()) throw new Error("not a file")
       accessSync(candidate, fsConstants.X_OK)
     } catch {
       failed ??= 126
@@ -671,8 +671,8 @@ export function findExecutable(name: string): { path: string } | { code: 1 | 126
 // 넘기기 전에 쓴 출력은 동기로 써야 한다. 파이프로 가는 비동기 쓰기는 exec 와 함께 사라진다.
 export function execCommand(argv: string[], label: string): number {
   const found = findExecutable(argv[0])
-  if ('code' in found) {
-    const reason = { 1: 'exec format error', 126: 'command is not executable', 127: 'command not found' }[found.code]
+  if ("code" in found) {
+    const reason = { 1: "exec format error", 126: "command is not executable", 127: "command not found" }[found.code]
     process.stderr.write(`${label}: ${reason}: ${argv[0]}\n`)
     return found.code
   }

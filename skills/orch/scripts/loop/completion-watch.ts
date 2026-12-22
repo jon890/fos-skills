@@ -24,54 +24,54 @@
 //   영구 이력에 없는 dispatch 는 띄운 기록 파일을 쓴 시각을 쓴다. worker-start 가 실패를 돌려줬지만 worker 가 뜬 띄우기는 띄운 기록만 남아
 //   머지된 PR 의 완료 보고를 DONE-SUSPECT 로 알렸다(2026-12-07 nhncloud-cli).
 //   머지 알림으로 열린 후속 Task 는 Orca 의 followUpOf 로 이전 준비 보고를 찾고, PR 의 브랜치·head·머지 커밋을 대조한다.
-import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { classify, context, isReport, noPrInstruction, payload, priorReadyOf, REPORT_TYPES } from '../lib/spec/completion.ts'
-import { senderOf } from '../core/message-fields.ts'
-import { mergeNotice } from '../core/merge-notice.ts'
-import { orcaJson } from '../lib/orca.ts'
-import { github, jsonResult } from '../lib/github/port.ts'
-import { linkBoardPr, prTaskRef } from '../lib/board/board.ts'
-import { boardPath } from '../lib/board/board-file.ts'
-import { makeParent, pathOf } from '../lib/paths.ts'
-import { isRegistered, loopStatus, runKey } from '../lib/coordinator/loop.ts'
-import { reviewPrOfDispatch } from '../lib/review/review.ts'
-import { readLaunch } from '../lib/launch/launched.ts'
-import { launchHistory, type LaunchHistory } from '../lib/launch/launch-history.ts'
-import { git, mainCheckout } from '../lib/git.ts'
-import { fire } from '../lib/coordinator/events.ts'
-import { notifyRun } from '../lib/coordinator/run-notice.ts'
-import { continueWorker, openPrOf } from '../lib/worker/continue-worker.ts'
-import { pauseReason } from '../lib/worker/pause.ts'
-import { handoffHold } from '../lib/distribution/handoff-hold.ts'
-import { dispatchRepo } from '../lib/coordinator/main-guard.ts'
-import { assignsMergeToHuman, branchesOf } from '../lib/spec/spec.ts'
+import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { classify, context, isReport, noPrInstruction, payload, priorReadyOf, REPORT_TYPES } from "../lib/spec/completion.ts"
+import { senderOf } from "../core/message-fields.ts"
+import { mergeNotice } from "../core/merge-notice.ts"
+import { orcaJson } from "../lib/orca.ts"
+import { github, jsonResult } from "../lib/github/port.ts"
+import { linkBoardPr, prTaskRef } from "../lib/board/board.ts"
+import { boardPath } from "../lib/board/board-file.ts"
+import { makeParent, pathOf } from "../lib/paths.ts"
+import { isRegistered, loopStatus, runKey } from "../lib/coordinator/loop.ts"
+import { reviewPrOfDispatch } from "../lib/review/review.ts"
+import { readLaunch } from "../lib/launch/launched.ts"
+import { launchHistory, type LaunchHistory } from "../lib/launch/launch-history.ts"
+import { git, mainCheckout } from "../lib/git.ts"
+import { fire } from "../lib/coordinator/events.ts"
+import { notifyRun } from "../lib/coordinator/run-notice.ts"
+import { continueWorker, openPrOf } from "../lib/worker/continue-worker.ts"
+import { pauseReason } from "../lib/worker/pause.ts"
+import { handoffHold } from "../lib/distribution/handoff-hold.ts"
+import { dispatchRepo } from "../lib/coordinator/main-guard.ts"
+import { assignsMergeToHuman, branchesOf } from "../lib/spec/spec.ts"
 
 type Json = Record<string, any>
 type Seen = { ids: string[]; last: string; suspects: string[]; events: string[]; returned?: string[]; returnNotes?: Record<string, string> }
-const PR_FIELDS = 'number,title,headRefName,headRefOid,author,isDraft,url,state'
+const PR_FIELDS = "number,title,headRefName,headRefOid,author,isDraft,url,state"
 function messages(args: string[]): Json[] {
-  const got = orcaJson<Json>(['orchestration', ...args])
+  const got = orcaJson<Json>(["orchestration", ...args])
   if (!got.ok) throw new Error(got.error)
-  if (!Array.isArray(got.data?.messages)) throw new Error('완료 보고 조회의 messages 가 목록이 아니다')
+  if (!Array.isArray(got.data?.messages)) throw new Error("완료 보고 조회의 messages 가 목록이 아니다")
   return got.data.messages
 }
-const time = (m: Json): string => String(m.created_at ?? m.createdAt ?? '')
+const time = (m: Json): string => String(m.created_at ?? m.createdAt ?? "")
 
 export function completionMessages(run: string): Json[] {
-  return messages(['check', '--run', run, '--all', '--types', 'worker_done']).filter((m) => m.type === 'worker_done')
+  return messages(["check", "--run", run, "--all", "--types", "worker_done"]).filter((m) => m.type === "worker_done")
 }
 
 // finish 가 워크트리를 지웠으면 worktreeId 의 앞부분(`<Orca 저장소 id>::<경로>`)으로 Orca 에 등록된 저장소를 찾는다. 모르면 null
 function orcaRepoOf(shown: ReturnType<typeof orcaJson<Json>>): string | null {
   const worker = shown.ok ? shown.data?.worker : null
-  const id = String(worker?.worktreeId ?? worker?.startOptions?.resolvedWorktreeId ?? '')
-  if (!id.includes('::')) return null
-  const repoId = id.slice(0, id.indexOf('::'))
-  const listed = orcaJson<Json>(['repo', 'list'])
+  const id = String(worker?.worktreeId ?? worker?.startOptions?.resolvedWorktreeId ?? "")
+  if (!id.includes("::")) return null
+  const repoId = id.slice(0, id.indexOf("::"))
+  const listed = orcaJson<Json>(["repo", "list"])
   const repos = listed.ok && Array.isArray(listed.data?.repos) ? listed.data.repos : []
   const found = repos.find((row: Json) => row?.id === repoId)?.path
-  return typeof found === 'string' && existsSync(found) ? mainCheckout(found) : null
+  return typeof found === "string" && existsSync(found) ? mainCheckout(found) : null
 }
 
 // Orca 의 worker 워크트리가 다른 저장소의 것이고 그 저장소에 이 Run 을 보는 살아 있는 루프가 있는지.
@@ -93,7 +93,7 @@ function branchMerged(repo: string, launch: { branch?: string | null; spec?: str
   let branch = launch?.branch ?? null
   if (!branch && launch?.spec) {
     try {
-      branch = branchesOf(readFileSync(launch.spec, 'utf8'))[0] ?? null
+      branch = branchesOf(readFileSync(launch.spec, "utf8"))[0] ?? null
     } catch {
       branch = null
     }
@@ -102,9 +102,9 @@ function branchMerged(repo: string, launch: { branch?: string | null; spec?: str
   // 열린 PR 은 따로 조회한다. 머지된 PR 이 많으면 한 번의 --state all 목록에서 열린 PR 이 밀려날 수 있다
   const open = openPrOf(repo, branch)
   if (!open.ok || open.pr) return false
-  const got = jsonResult<Json[]>(github().pulls.list({ state: 'merged', head: branch, limit: 5, fields: 'number,state,mergedAt', order: 'head-first' }, { cwd: repo, prHistory: false }))
+  const got = jsonResult<Json[]>(github().pulls.list({ state: "merged", head: branch, limit: 5, fields: "number,state,mergedAt", order: "head-first" }, { cwd: repo, prHistory: false }))
   if (!got.ok || !Array.isArray(got.data)) return false
-  return got.data.some((pr) => Date.parse(String(pr?.mergedAt ?? '')) >= after)
+  return got.data.some((pr) => Date.parse(String(pr?.mergedAt ?? "")) >= after)
 }
 
 // 띄운 시각. 이어 맡기기(origin returned, stopped)로 생긴 dispatch 는 retry_of 를 거슬러 처음 띄운 dispatch 의 시각이다.
@@ -123,20 +123,20 @@ export function launchedAt(history: ReadonlyMap<string, LaunchHistory>, dispatch
 // 영구 이력이 빠진 dispatch 의 띄운 시각을 대신한다. 기록이 없거나 읽지 못하면 null
 export function launchRecordedAt(repo: string, dispatch: string): string | null {
   if (!readLaunch(repo, dispatch)) return null
-  const at = statSync(join(pathOf('state', repo), 'launched-workers', `${dispatch}.json`), { throwIfNoEntry: false })?.mtimeMs
+  const at = statSync(join(pathOf("state", repo), "launched-workers", `${dispatch}.json`), { throwIfNoEntry: false })?.mtimeMs
   return at === undefined ? null : new Date(at).toISOString()
 }
 
 export async function watchCompletions(repo: string, run: string, base: string, completed?: Json[]): Promise<void> {
-  const file = join(pathOf('state', repo), 'done-seen', `${runKey(run)}.json`)
+  const file = join(pathOf("state", repo), "done-seen", `${runKey(run)}.json`)
   let before: Seen | null = null
-  if (existsSync(file)) before = JSON.parse(readFileSync(file, 'utf8'))
+  if (existsSync(file)) before = JSON.parse(readFileSync(file, "utf8"))
   let done = completed ?? completionMessages(run)
-  const oldest = (rows: Json[]) => rows.map(time).filter(Boolean).sort()[0] ?? ''
+  const oldest = (rows: Json[]) => rows.map(time).filter(Boolean).sort()[0] ?? ""
   if (done.length >= 100 && before && oldest(done) > before.last) {
-    const inbox = messages(['inbox', '--terminal', `run:${run}`, '--limit', '3000'])
-    const mine = inbox.filter((m) => m.type === 'worker_done' && (m.run_id ?? m.runId) === run)
-    if (!mine.length || oldest(mine) > before.last) throw new Error('완료 보고 일부를 읽지 못했다')
+    const inbox = messages(["inbox", "--terminal", `run:${run}`, "--limit", "3000"])
+    const mine = inbox.filter((m) => m.type === "worker_done" && (m.run_id ?? m.runId) === run)
+    if (!mine.length || oldest(mine) > before.last) throw new Error("완료 보고 일부를 읽지 못했다")
     done = [...new Map([...mine, ...done].map((m) => [String(m.id), m])).values()]
   }
   done.sort((a, b) => time(a).localeCompare(time(b)))
@@ -156,81 +156,81 @@ export async function watchCompletions(repo: string, run: string, base: string, 
   }
   const fresh = done.filter((m) => !seen.ids.includes(String(m.id)))
   if (!fresh.length) return
-  let statuses = messages(['check', '--run', run, '--all', '--types', [...REPORT_TYPES].join(',')])
+  let statuses = messages(["check", "--run", run, "--all", "--types", [...REPORT_TYPES].join(",")])
   const history = launchHistory(repo)
   const historyByDispatch = new Map(history.map((row) => [row.dispatch, row]))
   const launchOf = (dispatch: string) => readLaunch(repo, dispatch) ?? historyByDispatch.get(dispatch)
   const isReview = (dispatch: string) => reviewPrOfDispatch(repo, dispatch, historyByDispatch) !== null
   const launchedInOtherRepo = (worktree: string) => {
     if (!existsSync(repo) || !existsSync(worktree)) return false
-    const [current, target] = [repo, worktree].map((path) => git(path, ['rev-parse', '--show-toplevel']))
+    const [current, target] = [repo, worktree].map((path) => git(path, ["rev-parse", "--show-toplevel"]))
     return current.code === 0 && target.code === 0 && mainCheckout(repo) !== mainCheckout(worktree)
   }
   const options = {
     isReview,
-    isNoPr: (dispatch: string): boolean | 'unreadable' => {
+    isNoPr: (dispatch: string): boolean | "unreadable" => {
       if (isReview(dispatch)) return false
       const launch = launchOf(dispatch)
-      if (launch?.completion === 'none') return true
+      if (launch?.completion === "none") return true
       if (launch?.worktree && launchedInOtherRepo(launch.worktree)) return true
       if (!launch?.spec) return false
       try {
-        return noPrInstruction(readFileSync(launch.spec, 'utf8'))
+        return noPrInstruction(readFileSync(launch.spec, "utf8"))
       } catch {
-        return 'unreadable'
+        return "unreadable"
       }
     },
   }
   let classified = classify(fresh, statuses, options)
-  if (classified.some((m) => m.type === 'suspicious_worker_done')) {
-    const inbox = messages(['inbox', '--terminal', `run:${run}`, '--limit', '3000'])
+  if (classified.some((m) => m.type === "suspicious_worker_done")) {
+    const inbox = messages(["inbox", "--terminal", `run:${run}`, "--limit", "3000"])
     const mine = inbox.filter((m) => isReport(m) && (m.run_id ?? m.runId) === run)
     statuses = [...statuses, ...mine]
     classified = classify(fresh, statuses, options)
   }
   let tasks: Json[] | undefined
   function mergedFollowUp(message: Json, dispatch: string, task: unknown, prior: Json | null) {
-    if (typeof prior?.followUpOf !== 'string' || prior.runId !== run || prior.taskId !== task || prior.id !== dispatch) return null
+    if (typeof prior?.followUpOf !== "string" || prior.runId !== run || prior.taskId !== task || prior.id !== dispatch) return null
     const original = launchOf(prior.followUpOf)
     if (original?.run !== run || !original.task || original.task === task || !original.branch) return null
     const ready = priorReadyOf(statuses, message, original.task, prior.followUpOf)
     if (!ready) return null
     if (!tasks) {
-      const listed = orcaJson<Json>(['orchestration', 'task-list', '--run', run])
+      const listed = orcaJson<Json>(["orchestration", "task-list", "--run", run])
       tasks = listed.ok && Array.isArray(listed.data.tasks) ? listed.data.tasks : []
     }
     const spec = tasks.find((row) => row.id === task)?.spec
-    const firstLine = typeof spec === 'string' ? spec.split('\n', 1)[0] : ''
+    const firstLine = typeof spec === "string" ? spec.split("\n", 1)[0] : ""
     if (!firstLine.startsWith(`PR #${ready.pr} 이 MERGED 됐다`)) return null
     const got = jsonResult<Json>(github().pulls.viewJson(String(ready.pr), `${PR_FIELDS},mergeCommit`, { cwd: repo }))
     if (!got.ok) return null
     const { data } = got
     const commit = data.mergeCommit?.oid
-    if (data.state !== 'MERGED' || data.headRefName !== original.branch || data.headRefOid !== ready.head || typeof commit !== 'string' || !commit || firstLine !== mergeNotice(ready.pr, commit))
+    if (data.state !== "MERGED" || data.headRefName !== original.branch || data.headRefOid !== ready.head || typeof commit !== "string" || !commit || firstLine !== mergeNotice(ready.pr, commit))
       return null
-    return { data, verified: { status: 'ready', ...ready } }
+    return { data, verified: { status: "ready", ...ready } }
   }
 
   for (const message of classified) {
     const [task, dispatchValue] = context(message)
-    const dispatch = String(dispatchValue ?? '')
+    const dispatch = String(dispatchValue ?? "")
     const id = String(message.id)
     const launch = launchOf(dispatch)
     let verified = message.completionVerification as Json | undefined
-    const shown = !launch && dispatch && verified?.status === 'suspicious' ? orcaJson<Json>(['orchestration', 'worker-show', '--dispatch', dispatch]) : null
+    const shown = !launch && dispatch && verified?.status === "suspicious" ? orcaJson<Json>(["orchestration", "worker-show", "--dispatch", dispatch]) : null
     if (shown && foreignDispatch(repo, run, dispatch, shown)) {
       seen.ids.push(id)
       if (time(message) > seen.last) seen.last = time(message)
       save()
       continue
     }
-    if (launch?.completion !== 'none' && (verified?.status === 'ready' || verified?.status === 'suspicious')) {
+    if (launch?.completion !== "none" && (verified?.status === "ready" || verified?.status === "suspicious")) {
       let pr: Json | null = null
       let prState: string | null = null
       const followUp = shown?.ok ? mergedFollowUp(message, dispatch, task, shown.data.dispatch ?? null) : null
       let v = followUp?.data
       if (followUp) verified = followUp.verified
-      if (!v && verified.status === 'ready' && typeof verified.pr === 'number') {
+      if (!v && verified.status === "ready" && typeof verified.pr === "number") {
         const got = jsonResult<Json>(github().pulls.viewJson(String(verified.pr), PR_FIELDS, { cwd: repo }))
         // 이 저장소가 띄우지 않은 dispatch(기록 없음)의 PR 번호는 다른 저장소의 것일 수 있다. 여러 저장소의 루프가 한 Run 에 있으면
         // 남의 PR 번호로 조회가 실패하므로, 그 dispatch 는 건너뛰고 띄운 저장소의 루프가 맡는다
@@ -245,24 +245,24 @@ export async function watchCompletions(repo: string, run: string, base: string, 
       }
       if (v) {
         pr = { number: v.number, title: v.title, branch: v.headRefName, head: v.headRefOid, author: v.author?.login ?? null, draft: v.isDraft, url: v.url }
-        prState = typeof v.state === 'string' ? v.state : null
-        if (existsSync(boardPath(repo)) && typeof pr.branch === 'string') linkBoardPr(boardPath(repo), String(pr.number), pr.branch, prTaskRef(repo, String(pr.title ?? '')))
+        prState = typeof v.state === "string" ? v.state : null
+        if (existsSync(boardPath(repo)) && typeof pr.branch === "string") linkBoardPr(boardPath(repo), String(pr.number), pr.branch, prTaskRef(repo, String(pr.title ?? "")))
       }
       if (!seen.events.includes(id)) {
         await fire(
-          'worker-done',
+          "worker-done",
           { worker: { task, dispatch, terminal: senderOf(message) || null, worktree: null, spec: null }, outcome: message.outcome ?? payload(message).outcome ?? null, evidence: verified.status, pr },
           { repo, run, base },
         )
         seen.events.push(id)
         save()
       }
-      let notice = verified.status === 'suspicious' ? String(verified.reason) : ''
+      let notice = verified.status === "suspicious" ? String(verified.reason) : ""
       // 사람이 머지할 PR 은 worker 에게 되돌리지 않는다. 필요한 준비 보고가 없으면 알림만 보낸다.
-      let shouldReturn = verified.status === 'suspicious' || prState === 'OPEN'
+      let shouldReturn = verified.status === "suspicious" || prState === "OPEN"
       if (shouldReturn && launch?.spec) {
         try {
-          shouldReturn = !assignsMergeToHuman(readFileSync(launch.spec, 'utf8'))
+          shouldReturn = !assignsMergeToHuman(readFileSync(launch.spec, "utf8"))
         } catch {
           // 지시서를 확인하지 못하면 기존 절차를 따른다.
         }
@@ -270,54 +270,54 @@ export async function watchCompletions(repo: string, run: string, base: string, 
       // 인계하려고 표시했거나 넘기는 중인 기능의 worker 는 되돌리지 않는다(lib/distribution/handoff-hold.ts). 알림은 한 번만 보낸다
       const hold =
         shouldReturn && !seen.suspects.includes(dispatch) && !seen.returned?.includes(dispatch)
-          ? handoffHold(repo, { worktree: launch?.worktree, dispatch, branch: launch?.branch ?? (typeof pr?.branch === 'string' ? pr.branch : null) })
+          ? handoffHold(repo, { worktree: launch?.worktree, dispatch, branch: launch?.branch ?? (typeof pr?.branch === "string" ? pr.branch : null) })
           : null
       const paused = shouldReturn ? pauseReason(dispatch) : null
       if (hold) {
         const sent = notifyRun(
           run,
-          'DONE-HANDOFF',
+          "DONE-HANDOFF",
           `${dispatch} ${hold.item} 은 인계 준비 중이라(${hold.handoff}) 되돌리지 않았다. 인계를 거두려면 orch board handoff ${hold.item} --prepare --cancel 뒤 orch worker continue --dispatch ${dispatch}`,
         )
         if (!sent.ok) throw new Error(`NOTICE-FAIL DONE-HANDOFF ${sent.error}`)
         seen.suspects.push(dispatch)
-        notice = ''
+        notice = ""
       } else if (paused) {
-        const merged = verified.status === 'suspicious' && branchMerged(repo, launch, launchedAt(historyByDispatch, dispatch) ?? launchRecordedAt(repo, dispatch))
-        notice = merged ? '' : `${notice || 'PR 이 열린 채 완료 보고가 왔다'} (${paused}. 되돌리지 않았다. 이어 하려면 orch worker continue --dispatch ${dispatch})`
+        const merged = verified.status === "suspicious" && branchMerged(repo, launch, launchedAt(historyByDispatch, dispatch) ?? launchRecordedAt(repo, dispatch))
+        notice = merged ? "" : `${notice || "PR 이 열린 채 완료 보고가 왔다"} (${paused}. 되돌리지 않았다. 이어 하려면 orch worker continue --dispatch ${dispatch})`
       } else if (shouldReturn && !seen.suspects.includes(dispatch) && !seen.returned?.includes(dispatch)) {
         const exclude = (seen.returned ?? []).flatMap((key) => /^pr:(\d+)$/.exec(key)?.[1] ?? []).map(Number)
         const excludeBranches = (seen.returned ?? []).flatMap((key) => /^branch:(.+)$/.exec(key)?.[1] ?? [])
         // PR 을 열지 않는 지시서(허락 줄의 `PR 은 열지 않는다`)는 보고 형식만 틀려도 근거 없는 완료가 된다. PR 을 열라는 글로 되돌리지 않는다
-        const early = verified.status === 'suspicious' && options.isNoPr(dispatch) === false
-        const back = await continueWorker(repo, dispatch, { run, knownPr: typeof pr?.number === 'number' ? pr.number : null, exclude, excludeBranches, early })
-        if (back.kind === 'ok') {
+        const early = verified.status === "suspicious" && options.isNoPr(dispatch) === false
+        const back = await continueWorker(repo, dispatch, { run, knownPr: typeof pr?.number === "number" ? pr.number : null, exclude, excludeBranches, early })
+        if (back.kind === "ok") {
           // 되돌린 기록과 알릴 글을 함께 남긴다. 알림이 실패해도 다음 틱이 되돌리지 않고 알림만 다시 보낸다
           const opened = back.target.pr
           ;(seen.returned ??= []).push(dispatch, opened ? `pr:${opened.number}` : `branch:${back.target.branch}`)
           ;(seen.returnNotes ??= {})[dispatch] = opened
-            ? `${dispatch} PR #${opened.number} 이 아직 열려 있어 같은 워크트리의 worker 에게 되돌렸다(새 dispatch ${back.dispatch || '-'}). 머지될 때까지 맡는다`
-            : `${dispatch} ${back.target.branch} 의 PR 을 열기 전에 완료 보고가 와 같은 워크트리의 worker 에게 되돌렸다(새 dispatch ${back.dispatch || '-'}). 지시서의 완료 기준을 채울 때까지 맡는다`
+            ? `${dispatch} PR #${opened.number} 이 아직 열려 있어 같은 워크트리의 worker 에게 되돌렸다(새 dispatch ${back.dispatch || "-"}). 머지될 때까지 맡는다`
+            : `${dispatch} ${back.target.branch} 의 PR 을 열기 전에 완료 보고가 와 같은 워크트리의 worker 에게 되돌렸다(새 dispatch ${back.dispatch || "-"}). 지시서의 완료 기준을 채울 때까지 맡는다`
           save()
-          notice = ''
-        } else if (back.kind === 'fail') {
-          notice = `${notice || 'PR 이 열린 채 완료 보고가 왔다'} (이어 맡기지 못했다: ${back.reason}. 고친 뒤 orch worker continue --dispatch ${dispatch})`
-        } else if (verified.status === 'suspicious' && branchMerged(repo, launch, launchedAt(historyByDispatch, dispatch) ?? launchRecordedAt(repo, dispatch))) {
-          notice = ''
-        } else if (back.reason.includes('이미 한 번 되돌렸다')) {
+          notice = ""
+        } else if (back.kind === "fail") {
+          notice = `${notice || "PR 이 열린 채 완료 보고가 왔다"} (이어 맡기지 못했다: ${back.reason}. 고친 뒤 orch worker continue --dispatch ${dispatch})`
+        } else if (verified.status === "suspicious" && branchMerged(repo, launch, launchedAt(historyByDispatch, dispatch) ?? launchRecordedAt(repo, dispatch))) {
+          notice = ""
+        } else if (back.reason.includes("이미 한 번 되돌렸다")) {
           // 준비됨 뒤의 두 번째 조기 완료도 알린다. 근거 없는 보고의 이유가 없으면 PR 이 열려 있다는 사실이 이유다
-          notice = `${notice || 'PR 이 열린 채 완료 보고가 왔다'} (${back.reason})`
+          notice = `${notice || "PR 이 열린 채 완료 보고가 왔다"} (${back.reason})`
         }
       }
       const pending = seen.returnNotes?.[dispatch]
       if (pending) {
-        const sent = notifyRun(run, 'DONE-RETURNED', pending)
+        const sent = notifyRun(run, "DONE-RETURNED", pending)
         if (!sent.ok) throw new Error(`NOTICE-FAIL DONE-RETURNED ${sent.error}`)
         delete seen.returnNotes![dispatch]
         save()
       }
       if (notice && !seen.suspects.includes(dispatch) && !seen.returned?.includes(dispatch)) {
-        const sent = notifyRun(run, 'DONE-SUSPECT', `${dispatch} ${notice}`)
+        const sent = notifyRun(run, "DONE-SUSPECT", `${dispatch} ${notice}`)
         if (!sent.ok) throw new Error(`NOTICE-FAIL DONE-SUSPECT ${sent.error}`)
         seen.suspects.push(dispatch)
       }

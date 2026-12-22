@@ -1,31 +1,31 @@
 // 머신 설정(lib/machine/machine-config.ts)과 `orch config --machine` 을 진입점과 임시 파일로 확인한다. 프로세스를 띄우지 않는다.
 // 진입점(bin/orch.ts)의 main 을 함수로 불러, 진입점이 고른 config/orch-config.ts 의 main 까지 이 프로세스에서 돈다(entry-start.ts 의 startScript).
 // 저장소 위치를 묻는 git 은 repo-git.ts 가 답한다. git 저장소는 `.git` 폴더 하나로 만든다.
-import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, beforeEach, test } from 'node:test'
-import { main as orch } from '../../../bin/orch.ts'
-import { SCRIPTS, startScript, throughEntry } from '../../../tests/helpers/entry-start.ts'
-import { inProcess } from '../../../tests/helpers/in-process.ts'
-import { withInprocReference } from '../../../tests/helpers/reference-inproc.ts'
-import { repoGit } from '../../../tests/helpers/repo-git.ts'
-import type { RunOptions, RunResult, Runner } from '../proc.ts'
-import { machineProblems } from '../../core/machine-config.ts'
-import { diskFreeGb, distributeSettings, loadMachineConfig, sessionKeepDays, unattended, workerMax } from './machine-config.ts'
+import assert from "node:assert/strict"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, beforeEach, test } from "node:test"
+import { main as orch } from "../../../bin/orch.ts"
+import { SCRIPTS, startScript, throughEntry } from "../../../tests/helpers/entry-start.ts"
+import { inProcess } from "../../../tests/helpers/in-process.ts"
+import { withInprocReference } from "../../../tests/helpers/reference-inproc.ts"
+import { repoGit } from "../../../tests/helpers/repo-git.ts"
+import type { RunOptions, RunResult, Runner } from "../proc.ts"
+import { machineProblems } from "../../core/machine-config.ts"
+import { diskFreeGb, distributeSettings, loadMachineConfig, sessionKeepDays, unattended, workerMax } from "./machine-config.ts"
 
 let dir: string, repo: string, file: string, env: Record<string, string | undefined>
 beforeEach(() => {
-  dir = realpathSync(mkdtempSync(join(tmpdir(), 'machine-config-')))
-  repo = join(dir, 'repo')
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "machine-config-")))
+  repo = join(dir, "repo")
   mkdirSync(repo)
-  file = join(dir, 'conf', 'config.json')
+  file = join(dir, "conf", "config.json")
   env = {
     ORCH_SCRIPTS_DIR: SCRIPTS,
     ORCH_MACHINE_CONFIG: file,
-    CLAUDE_CONFIG_DIR: join(dir, 'claude'),
-    ORCA: join(dir, 'no-orca'),
+    CLAUDE_CONFIG_DIR: join(dir, "claude"),
+    ORCA: join(dir, "no-orca"),
     ORCH_DIR: undefined,
     ORCH_CONTEXT: undefined,
     ORCH_ENTRY_HOP: undefined,
@@ -36,93 +36,93 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 // 참고 파일 생성기가 묻는 ls-files 는 추적하지 않는다(1)로 답한다. 나머지는 저장소 위치를 묻는 git 만 답한다
 const runner = (argv: string[], opts: RunOptions, refuse: Runner): RunResult => {
-  if (argv[0] === 'git' && argv.includes('ls-files')) return { code: 1, stdout: '', stderr: '', timedOut: false }
+  if (argv[0] === "git" && argv.includes("ls-files")) return { code: 1, stdout: "", stderr: "", timedOut: false }
   return repoGit(refuse)(argv, opts)
 }
 async function run(args: string[]) {
-  const result = await withInprocReference(() => inProcess(() => orch(['config', ...args], startScript), { cwd: repo, env, runner }))
-  assert.deepEqual(result.spawned, [], '자식 프로세스를 띄우지 않는다')
+  const result = await withInprocReference(() => inProcess(() => orch(["config", ...args], startScript), { cwd: repo, env, runner }))
+  assert.deepEqual(result.spawned, [], "자식 프로세스를 띄우지 않는다")
   return { status: result.code, stdout: result.stdout, stderr: result.stderr }
 }
 // git init 대신 `.git` 폴더 하나로 저장소를 만든다
-const gitInit = () => mkdirSync(join(repo, '.git'))
+const gitInit = () => mkdirSync(join(repo, ".git"))
 
-test('--machine set 과 get 은 머신 설정 파일을 쓰고 읽고, 저장소 설정은 만들지 않는다', async () => {
-  const set = await run(['set', 'capacity.slot_max', '2', '--machine'])
+test("--machine set 과 get 은 머신 설정 파일을 쓰고 읽고, 저장소 설정은 만들지 않는다", async () => {
+  const set = await run(["set", "capacity.slot_max", "2", "--machine"])
   assert.equal(set.status, 0, set.stderr)
   assert.match(set.stdout, /^CONFIG-SET capacity\.slot_max 2 \(이전: 없음\)$/m)
-  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { capacity: { slot_max: 2 } })
-  assert.equal(existsSync(join(repo, '.orch')), false)
-  const get = await run(['get', 'capacity.slot_max', '--machine'])
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { capacity: { slot_max: 2 } })
+  assert.equal(existsSync(join(repo, ".orch")), false)
+  const get = await run(["get", "capacity.slot_max", "--machine"])
   assert.equal(get.status, 0, get.stderr)
-  assert.equal(get.stdout.trim(), '2')
-  const unset = await run(['unset', 'capacity.slot_max', '--machine'])
+  assert.equal(get.stdout.trim(), "2")
+  const unset = await run(["unset", "capacity.slot_max", "--machine"])
   assert.equal(unset.status, 0, unset.stderr)
   assert.match(unset.stdout, /CONFIG-UNSET capacity\.slot_max \(이전: 2\)/)
 })
 
-test('--machine 은 양의 정수가 아닌 값과 모르는 키를 거절하고 파일을 바꾸지 않는다', async () => {
+test("--machine 은 양의 정수가 아닌 값과 모르는 키를 거절하고 파일을 바꾸지 않는다", async () => {
   for (const [args, reason] of [
-    [['set', 'capacity.slot_max', '0', '--machine'], /양의 정수/],
-    [['set', 'capacity.worker_max', 'many', '--machine'], /양의 정수/],
-    [['set', 'capacity.nope', '1', '--machine'], /모르는 키: capacity\.nope/],
-    [['set', 'heavy.slots', '1', '--machine'], /모르는 키: heavy\.slots/],
+    [["set", "capacity.slot_max", "0", "--machine"], /양의 정수/],
+    [["set", "capacity.worker_max", "many", "--machine"], /양의 정수/],
+    [["set", "capacity.nope", "1", "--machine"], /모르는 키: capacity\.nope/],
+    [["set", "heavy.slots", "1", "--machine"], /모르는 키: heavy\.slots/],
   ] as const) {
     const result = await run([...args])
-    assert.equal(result.status, 1, `${args.join(' ')}\n${result.stderr}`)
+    assert.equal(result.status, 1, `${args.join(" ")}\n${result.stderr}`)
     assert.match(result.stderr, reason)
     assert.equal(existsSync(file), false)
   }
 })
 
-test('--machine 과 --repo 를 함께 주면 사용법 오류다', async () => {
-  const result = await run(['show', '--machine', '--repo', repo])
+test("--machine 과 --repo 를 함께 주면 사용법 오류다", async () => {
+  const result = await run(["show", "--machine", "--repo", repo])
   assert.equal(result.status, 2)
   assert.match(result.stderr, /--machine 과 --repo 는 함께 쓰지 않는다/)
 })
 
-test('git 저장소 안에서 진입점을 거친 --machine 의 get, set, unset, show 는 진입점이 붙인 --repo 를 무시한다', async () => {
+test("git 저장소 안에서 진입점을 거친 --machine 의 get, set, unset, show 는 진입점이 붙인 --repo 를 무시한다", async () => {
   // 진입점은 작업 폴더가 git 저장소면 문맥으로 --repo 를 붙인다. 사람이 주지 않은 그 값 때문에 --machine 을 거절하면 안 된다
   gitInit()
-  const entry = await throughEntry((start) => orch(['config', 'show', '--machine'], start), repo, runner)
+  const entry = await throughEntry((start) => orch(["config", "show", "--machine"], start), repo, runner)
   assert.deepEqual(
-    entry.started.map((s) => [s.script, s.args.includes('--repo')]),
-    [['config/orch-config.ts', true]],
-    '진입점이 문맥으로 --repo 를 붙인다',
+    entry.started.map((s) => [s.script, s.args.includes("--repo")]),
+    [["config/orch-config.ts", true]],
+    "진입점이 문맥으로 --repo 를 붙인다",
   )
-  const set = await run(['set', 'capacity.slot_max', '3', '--machine'])
+  const set = await run(["set", "capacity.slot_max", "3", "--machine"])
   assert.equal(set.status, 0, set.stderr)
-  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { capacity: { slot_max: 3 } })
-  const get = await run(['get', 'capacity.slot_max', '--machine'])
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { capacity: { slot_max: 3 } })
+  const get = await run(["get", "capacity.slot_max", "--machine"])
   assert.equal(get.status, 0, get.stderr)
-  assert.equal(get.stdout.trim(), '3')
-  const show = await run(['show', '--machine'])
+  assert.equal(get.stdout.trim(), "3")
+  const show = await run(["show", "--machine"])
   assert.equal(show.status, 0, show.stderr)
   assert.deepEqual(JSON.parse(show.stdout), { capacity: { slot_max: 3 } })
-  const unset = await run(['unset', 'capacity.slot_max', '--machine'])
+  const unset = await run(["unset", "capacity.slot_max", "--machine"])
   assert.equal(unset.status, 0, unset.stderr)
   assert.match(unset.stdout, /CONFIG-UNSET capacity\.slot_max \(이전: 3\)/)
-  assert.equal(existsSync(join(repo, '.orch')), false)
+  assert.equal(existsSync(join(repo, ".orch")), false)
 })
 
-test('git 저장소 안에서도 사람이 --repo 를 직접 주면 --machine 과 함께 쓸 수 없다', async () => {
+test("git 저장소 안에서도 사람이 --repo 를 직접 주면 --machine 과 함께 쓸 수 없다", async () => {
   gitInit()
-  const result = await run(['show', '--machine', '--repo', repo])
+  const result = await run(["show", "--machine", "--repo", repo])
   assert.equal(result.status, 2)
   assert.match(result.stderr, /--machine 과 --repo 는 함께 쓰지 않는다/)
 })
 
-test('loadMachineConfig 는 없는 파일을 빈 설정으로, 틀린 값을 오류로 본다', () => {
+test("loadMachineConfig 는 없는 파일을 빈 설정으로, 틀린 값을 오류로 본다", () => {
   assert.deepEqual(loadMachineConfig(file), {})
-  mkdirSync(join(dir, 'conf'), { recursive: true })
+  mkdirSync(join(dir, "conf"), { recursive: true })
   writeFileSync(file, JSON.stringify({ capacity: { slot_max: -1 } }))
   assert.throws(() => loadMachineConfig(file), /capacity\.slot_max: 양의 정수여야 한다/)
-  assert.deepEqual(machineProblems({ other: {} }), ['other: 모르는 절이다. capacity, distribute, machine 중 하나다'])
+  assert.deepEqual(machineProblems({ other: {} }), ["other: 모르는 절이다. capacity, distribute, machine 중 하나다"])
 })
 
-test('머신 설정의 distribute 절이 틀려도 worker 상한은 그대로 읽고, 분배 설정을 읽는 쪽만 오류를 받는다', (t) => {
-  mkdirSync(join(dir, 'conf'), { recursive: true })
-  writeFileSync(file, JSON.stringify({ capacity: { worker_max: 5 }, distribute: { instances: 'env-b' } }))
+test("머신 설정의 distribute 절이 틀려도 worker 상한은 그대로 읽고, 분배 설정을 읽는 쪽만 오류를 받는다", (t) => {
+  mkdirSync(join(dir, "conf"), { recursive: true })
+  writeFileSync(file, JSON.stringify({ capacity: { worker_max: 5 }, distribute: { instances: "env-b" } }))
   const saved = process.env.ORCH_MACHINE_CONFIG
   process.env.ORCH_MACHINE_CONFIG = file
   t.after(() => {
@@ -131,25 +131,25 @@ test('머신 설정의 distribute 절이 틀려도 worker 상한은 그대로 �
   })
   assert.equal(workerMax(), 5)
   assert.throws(() => distributeSettings(), /distribute\.instances: 배열이어야 한다/)
-  assert.throws(() => loadMachineConfig(file), /distribute\.instances/, '파일 전체 검사(orch config --machine)는 지금처럼 알린다')
-  writeFileSync(file, JSON.stringify({ capacity: { worker_max: 5 }, distribute: { instances: [{ id: 'env-b' }], wait_min: 3 } }))
-  assert.deepEqual(distributeSettings(), { instances: [{ id: 'env-b', max: 2 }], waitMin: 3 })
+  assert.throws(() => loadMachineConfig(file), /distribute\.instances/, "파일 전체 검사(orch config --machine)는 지금처럼 알린다")
+  writeFileSync(file, JSON.stringify({ capacity: { worker_max: 5 }, distribute: { instances: [{ id: "env-b" }], wait_min: 3 } }))
+  assert.deepEqual(distributeSettings(), { instances: [{ id: "env-b", max: 2 }], waitMin: 3 })
 })
 
-test('--machine set 은 distribute 절의 인스턴스 목록을 JSON 으로 받고 틀린 값은 거절한다', async () => {
-  const set = await run(['set', 'distribute.instances', '[{"id":"env-b","max":1}]', '--json', '--machine'])
+test("--machine set 은 distribute 절의 인스턴스 목록을 JSON 으로 받고 틀린 값은 거절한다", async () => {
+  const set = await run(["set", "distribute.instances", '[{"id":"env-b","max":1}]', "--json", "--machine"])
   assert.equal(set.status, 0, set.stderr)
-  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { distribute: { instances: [{ id: 'env-b', max: 1 }] } })
-  const wait = await run(['set', 'distribute.wait_min', '15', '--machine'])
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { distribute: { instances: [{ id: "env-b", max: 1 }] } })
+  const wait = await run(["set", "distribute.wait_min", "15", "--machine"])
   assert.equal(wait.status, 0, wait.stderr)
-  const bad = await run(['set', 'distribute.instances', '[{"id":"env-b","max":0}]', '--json', '--machine'])
+  const bad = await run(["set", "distribute.instances", '[{"id":"env-b","max":0}]', "--json", "--machine"])
   assert.equal(bad.status, 1)
   assert.match(bad.stderr, /distribute\.instances\[0\]\.max: 양의 정수여야 한다/)
-  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).distribute, { instances: [{ id: 'env-b', max: 1 }], wait_min: 15 })
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).distribute, { instances: [{ id: "env-b", max: 1 }], wait_min: 15 })
 })
 
-test('사람 없는 인스턴스로 적은 머신은 worker 상한 기본값이 3 이고, 설정에 적은 값이 있으면 그 값을 쓴다', (t) => {
-  mkdirSync(join(dir, 'conf'), { recursive: true })
+test("사람 없는 인스턴스로 적은 머신은 worker 상한 기본값이 3 이고, 설정에 적은 값이 있으면 그 값을 쓴다", (t) => {
+  mkdirSync(join(dir, "conf"), { recursive: true })
   const saved = process.env.ORCH_MACHINE_CONFIG
   process.env.ORCH_MACHINE_CONFIG = file
   t.after(() => {
@@ -158,18 +158,18 @@ test('사람 없는 인스턴스로 적은 머신은 worker 상한 기본값이 
   })
   writeFileSync(file, JSON.stringify({}))
   assert.equal(unattended(), false)
-  assert.equal(workerMax(), 10, '기본은 사람이 있는 맥이다')
+  assert.equal(workerMax(), 10, "기본은 사람이 있는 맥이다")
   writeFileSync(file, JSON.stringify({ machine: { unattended: true } }))
   assert.equal(unattended(), true)
   assert.equal(workerMax(), 3)
   writeFileSync(file, JSON.stringify({ machine: { unattended: true }, capacity: { worker_max: 6 } }))
   assert.equal(workerMax(), 6)
-  writeFileSync(file, JSON.stringify({ machine: { unattended: 'yes' }, capacity: { worker_max: 6 } }))
-  assert.equal(unattended(), false, 'machine 절이 틀리면 그 절만 쓰지 않는다')
-  assert.equal(workerMax(), 6, 'machine 절이 틀려도 capacity 는 그대로 읽는다')
-  assert.deepEqual(machineProblems({ machine: { unattended: 'yes', other: 1 } }), [
-    'machine.unattended: true 나 false 여야 한다',
-    'machine.other: 모르는 키다. unattended, session_keep_days, disk_free_gb 중 하나다',
+  writeFileSync(file, JSON.stringify({ machine: { unattended: "yes" }, capacity: { worker_max: 6 } }))
+  assert.equal(unattended(), false, "machine 절이 틀리면 그 절만 쓰지 않는다")
+  assert.equal(workerMax(), 6, "machine 절이 틀려도 capacity 는 그대로 읽는다")
+  assert.deepEqual(machineProblems({ machine: { unattended: "yes", other: 1 } }), [
+    "machine.unattended: true 나 false 여야 한다",
+    "machine.other: 모르는 키다. unattended, session_keep_days, disk_free_gb 중 하나다",
   ])
 })
 
@@ -182,61 +182,61 @@ function useMachineFile(t: { after: (fn: () => void) => void }) {
   })
 }
 
-test('설정 파일이 없으면 보관 일수는 14일이고 디스크 기준은 50GB 다', (t) => {
+test("설정 파일이 없으면 보관 일수는 14일이고 디스크 기준은 50GB 다", (t) => {
   useMachineFile(t)
   assert.equal(sessionKeepDays(), 14)
   assert.equal(diskFreeGb(), 50)
 })
 
-test('보관을 끄면 false 를 돌려주고, 디스크 기준 0 은 그대로 읽는다', (t) => {
+test("보관을 끄면 false 를 돌려주고, 디스크 기준 0 은 그대로 읽는다", (t) => {
   useMachineFile(t)
-  mkdirSync(join(dir, 'conf'), { recursive: true })
+  mkdirSync(join(dir, "conf"), { recursive: true })
   writeFileSync(file, JSON.stringify({ machine: { session_keep_days: false, disk_free_gb: 0 } }))
   assert.equal(sessionKeepDays(), false)
   assert.equal(diskFreeGb(), 0)
 })
 
-test('보관 일수 0 과 true, 디스크 기준 음수와 false 는 거절하고 허용 값은 문제를 내지 않는다', () => {
-  assert.deepEqual(machineProblems({ machine: { session_keep_days: 0 } }), ['machine.session_keep_days: 양의 정수이거나 false 여야 한다'])
-  assert.deepEqual(machineProblems({ machine: { session_keep_days: true } }), ['machine.session_keep_days: 양의 정수이거나 false 여야 한다'])
-  assert.deepEqual(machineProblems({ machine: { disk_free_gb: -1 } }), ['machine.disk_free_gb: 0 이상의 수여야 한다'])
-  assert.deepEqual(machineProblems({ machine: { disk_free_gb: false } }), ['machine.disk_free_gb: 0 이상의 수여야 한다'])
+test("보관 일수 0 과 true, 디스크 기준 음수와 false 는 거절하고 허용 값은 문제를 내지 않는다", () => {
+  assert.deepEqual(machineProblems({ machine: { session_keep_days: 0 } }), ["machine.session_keep_days: 양의 정수이거나 false 여야 한다"])
+  assert.deepEqual(machineProblems({ machine: { session_keep_days: true } }), ["machine.session_keep_days: 양의 정수이거나 false 여야 한다"])
+  assert.deepEqual(machineProblems({ machine: { disk_free_gb: -1 } }), ["machine.disk_free_gb: 0 이상의 수여야 한다"])
+  assert.deepEqual(machineProblems({ machine: { disk_free_gb: false } }), ["machine.disk_free_gb: 0 이상의 수여야 한다"])
   assert.deepEqual(machineProblems({ machine: { session_keep_days: 14 } }), [])
   assert.deepEqual(machineProblems({ machine: { session_keep_days: false } }), [])
   assert.deepEqual(machineProblems({ machine: { disk_free_gb: 0 } }), [])
   assert.deepEqual(machineProblems({ machine: { disk_free_gb: 50.5 } }), [])
 })
 
-test('보관 일수는 수와 false 로 저장하고 0 은 거절한다', async () => {
-  const days = await run(['set', 'machine.session_keep_days', '14', '--machine'])
+test("보관 일수는 수와 false 로 저장하고 0 은 거절한다", async () => {
+  const days = await run(["set", "machine.session_keep_days", "14", "--machine"])
   assert.equal(days.status, 0, days.stderr)
-  assert.equal(JSON.parse(readFileSync(file, 'utf8')).machine.session_keep_days, 14)
-  const off = await run(['set', 'machine.session_keep_days', 'false', '--machine'])
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).machine.session_keep_days, 14)
+  const off = await run(["set", "machine.session_keep_days", "false", "--machine"])
   assert.equal(off.status, 0, off.stderr)
-  assert.equal(JSON.parse(readFileSync(file, 'utf8')).machine.session_keep_days, false)
-  const zero = await run(['set', 'machine.session_keep_days', '0', '--machine'])
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).machine.session_keep_days, false)
+  const zero = await run(["set", "machine.session_keep_days", "0", "--machine"])
   assert.equal(zero.status, 1)
   assert.match(zero.stderr, /양의 정수이거나 false/)
-  assert.equal(JSON.parse(readFileSync(file, 'utf8')).machine.session_keep_days, false)
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).machine.session_keep_days, false)
 })
 
-test('디스크 기준의 소수는 --json 으로만 저장하고 음수는 거절한다', async () => {
-  const plain = await run(['set', 'machine.disk_free_gb', '50.5', '--machine'])
+test("디스크 기준의 소수는 --json 으로만 저장하고 음수는 거절한다", async () => {
+  const plain = await run(["set", "machine.disk_free_gb", "50.5", "--machine"])
   assert.equal(plain.status, 1, plain.stderr)
   assert.equal(existsSync(file), false)
-  const json = await run(['set', 'machine.disk_free_gb', '50.5', '--json', '--machine'])
+  const json = await run(["set", "machine.disk_free_gb", "50.5", "--json", "--machine"])
   assert.equal(json.status, 0, json.stderr)
-  assert.equal(JSON.parse(readFileSync(file, 'utf8')).machine.disk_free_gb, 50.5)
-  const negative = await run(['set', 'machine.disk_free_gb', '-1', '--machine'])
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).machine.disk_free_gb, 50.5)
+  const negative = await run(["set", "machine.disk_free_gb", "-1", "--machine"])
   assert.equal(negative.status, 1)
-  assert.equal(JSON.parse(readFileSync(file, 'utf8')).machine.disk_free_gb, 50.5)
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).machine.disk_free_gb, 50.5)
 })
 
-test('--machine set 은 machine.unattended 를 참, 거짓으로 받고 다른 값은 거절한다', async () => {
-  const set = await run(['set', 'machine.unattended', 'true', '--machine'])
+test("--machine set 은 machine.unattended 를 참, 거짓으로 받고 다른 값은 거절한다", async () => {
+  const set = await run(["set", "machine.unattended", "true", "--machine"])
   assert.equal(set.status, 0, set.stderr)
-  assert.equal(JSON.parse(readFileSync(file, 'utf8')).machine.unattended, true)
-  const bad = await run(['set', 'machine.unattended', 'maybe', '--machine'])
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).machine.unattended, true)
+  const bad = await run(["set", "machine.unattended", "maybe", "--machine"])
   assert.equal(bad.status, 1)
   assert.match(bad.stderr, /machine\.unattended: true 나 false 여야 한다/)
 })

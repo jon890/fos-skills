@@ -7,12 +7,12 @@
 // 판정 중 예외는 거부로 바꾼다. hook 이 죽으면 Claude Code 는 막지 않고 명령을 실행한다.
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
 
-import { judgeShell } from '../scripts/lib/distribution/multi-mac-policy.ts'
-import { hookInvocation } from './shell-text.ts'
+import { judgeShell } from "../scripts/lib/distribution/multi-mac-policy.ts"
+import { hookInvocation } from "./shell-text.ts"
 
 function decide(command: string, cwd: string): string | null {
   try {
-    const verdict = judgeShell(command, { cwd, agent: 'claude' })
+    const verdict = judgeShell(command, { cwd, agent: "claude" })
     return verdict.allow ? null : verdict.reason
   } catch (err) {
     return `orch 두 맥 경계: 판정하다 예상 밖 오류가 났다: ${err instanceof Error ? err.message : String(err)}`
@@ -23,9 +23,9 @@ function decide(command: string, cwd: string): string | null {
 export function hookOutput(input?: string): string {
   const hook = hookInvocation(input)
   const reason = hook === null ? null : decide(hook.command, hook.cwd)
-  if (reason === null) return ''
-  const decision = { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason }
-  return JSON.stringify({ hookSpecificOutput: decision }) + '\n'
+  if (reason === null) return ""
+  const decision = { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason }
+  return JSON.stringify({ hookSpecificOutput: decision }) + "\n"
 }
 
 if (import.meta.main) {

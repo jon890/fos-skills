@@ -17,12 +17,12 @@
 //     1  실패한 명령이 있다
 //     2  실행하지 못했다. 저장소 밖이다
 
-import { isMain, returncode, spawnSync, ValueError, write } from './io.ts'
-import { type Spec, parseCli, UsageError } from './cli.ts'
-import { codes, lookup, targets } from './overlay_values.ts'
-import { repoRoot } from './overlay_paths.ts'
+import { isMain, returncode, spawnSync, ValueError, write } from "./io.ts"
+import { type Spec, parseCli, UsageError } from "./cli.ts"
+import { codes, lookup, targets } from "./overlay_values.ts"
+import { repoRoot } from "./overlay_paths.ts"
 
-const NAME = '문서 검사 명령'
+const NAME = "문서 검사 명령"
 
 const USAGE = `usage: run_doc_checks.ts [-h] --skill {spec,technical-design} [paths ...]
 
@@ -38,13 +38,13 @@ options:
 `
 
 const SPEC: Spec = {
-  options: [{ name: 'skill', value: true, required: true, choices: ['spec', 'technical-design'] }],
-  positionals: [{ name: 'paths', nargs: '*' }],
+  options: [{ name: "skill", value: true, required: true, choices: ["spec", "technical-design"] }],
+  positionals: [{ name: "paths", nargs: "*" }],
 }
 
 // [명령, 찾은 파일] 목록이다. 같은 명령은 한 번만 낸다
 export function commands(root: string, skill: string, paths: string[]): [string, string][] {
-  const skills = skill === 'spec' ? [skill] : [skill, 'spec']
+  const skills = skill === "spec" ? [skill] : [skill, "spec"]
   const found: [string, string][] = []
   const seen = new Set<string>()
   for (const sub of targets(root, paths)) {
@@ -66,7 +66,7 @@ export function main(argv: string[]): number {
     parsed = parseCli(argv, SPEC)
   } catch (error) {
     if (!(error instanceof UsageError)) throw error
-    write(2, `${USAGE.split('\n')[0]}\nrun_doc_checks.ts: error: ${error.message}\n`)
+    write(2, `${USAGE.split("\n")[0]}\nrun_doc_checks.ts: error: ${error.message}\n`)
     return 2
   }
   if (parsed.help) {
@@ -89,8 +89,8 @@ export function main(argv: string[]): number {
   let failed = 0
   for (const [command, source] of found) {
     write(1, `실행: ${command} (출처: ${source})\n`)
-    const code = returncode(spawnSync('bash', ['-c', command], { cwd: root, stdio: 'inherit' }))
-    write(1, `${code === 0 ? '통과' : `실패(종료 코드 ${code})`}: ${command}\n`)
+    const code = returncode(spawnSync("bash", ["-c", command], { cwd: root, stdio: "inherit" }))
+    write(1, `${code === 0 ? "통과" : `실패(종료 코드 ${code})`}: ${command}\n`)
     if (code !== 0) failed++
   }
   write(1, `문서 검사 ${found.length}개 중 실패 ${failed}개\n`)

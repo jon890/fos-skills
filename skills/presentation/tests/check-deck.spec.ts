@@ -4,35 +4,35 @@
 // korean-check 검사기는 그 모듈의 main 을 같은 프로세스에서 부르고, `node --check` 는 vm 의 문법 검사로, 드라이버는 테스트가 정한 응답으로 대신한다.
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
 
-import assert from 'node:assert/strict'
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { after, describe, test } from 'node:test'
-import { pathToFileURL } from 'node:url'
-import { Script } from 'node:vm'
-import { DECK_BANNED, main } from '../scripts/check-deck.ts'
-import { useIo } from '../scripts/io.ts'
+import assert from "node:assert/strict"
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { after, describe, test } from "node:test"
+import { pathToFileURL } from "node:url"
+import { Script } from "node:vm"
+import { DECK_BANNED, main } from "../scripts/check-deck.ts"
+import { useIo } from "../scripts/io.ts"
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
-const SKILL = join(import.meta.dirname, '..')
-const SCRIPTS = ['check-deck.ts', 'io.ts']
+const SKILL = join(import.meta.dirname, "..")
+const SCRIPTS = ["check-deck.ts", "io.ts"]
 // ──
 
 // 전역 금지어 표를 가진 korean-check. 스크립트와 같은 순서로 찾는다: 팀 배치의 형제 korean-check, 없으면 저장소의 내보내기 전용 원본
-const SIBLING_CHECK = join(SKILL, '..', 'korean-check')
-const KOREAN_CHECK = existsSync(SIBLING_CHECK) ? SIBLING_CHECK : join(SKILL, '..', '..', 'export-only-skills', 'korean-check')
+const SIBLING_CHECK = join(SKILL, "..", "korean-check")
+const KOREAN_CHECK = existsSync(SIBLING_CHECK) ? SIBLING_CHECK : join(SKILL, "..", "..", "export-only-skills", "korean-check")
 // korean-check 검사기와 그 출력 자리. 명령이 부르는 검사기 경로는 따로 기록하고, 검사는 이 모듈로 한다
 type StyleCheck = { main: (argv: string[]) => number }
 type StyleIo = { useIo: (next: { write?: (fd: 1 | 2, text: string) => void }) => object }
-const styleCheck = (await import(pathToFileURL(join(KOREAN_CHECK, 'scripts', 'korean-style-check.ts')).href)) as StyleCheck
-const styleIo = (await import(pathToFileURL(join(KOREAN_CHECK, 'scripts', 'io.ts')).href)) as StyleIo
+const styleCheck = (await import(pathToFileURL(join(KOREAN_CHECK, "scripts", "korean-style-check.ts")).href)) as StyleCheck
+const styleIo = (await import(pathToFileURL(join(KOREAN_CHECK, "scripts", "io.ts")).href)) as StyleIo
 
 const roots: string[] = []
 after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })))
 
 const SLIDE = (n: number, active: boolean, title = `제목 ${n}`) =>
-  `<!-- ${String(n).padStart(2, '0')} -->\n<section class="slide${active ? ' active' : ''}" data-title="${title}"><h1>안녕 ${n}</h1></section>\n<template class="note">노트 ${n}</template>\n`
+  `<!-- ${String(n).padStart(2, "0")} -->\n<section class="slide${active ? " active" : ""}" data-title="${title}"><h1>안녕 ${n}</h1></section>\n<template class="note">노트 ${n}</template>\n`
 
 const DECK = `<!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8"><title>d</title><style>body{color:#000}</style></head>
@@ -49,17 +49,17 @@ type Driver = (argv: string[]) => Spawned
 // `node --check <파일>` 대신. 문법 오류면 node 처럼 첫 줄에 `<파일>:<줄>` 을 낸다
 function syntaxCheck(file: string): Spawned {
   try {
-    new Script(readFileSync(file, 'utf8'), { filename: file })
-    return { status: 0, stdout: '', stderr: '' }
+    new Script(readFileSync(file, "utf8"), { filename: file })
+    return { status: 0, stdout: "", stderr: "" }
   } catch (error) {
-    const line = /:(\d+)\n/.exec(String((error as Error).stack))?.[1] ?? '1'
-    return { status: 1, stdout: '', stderr: `${file}:${line}\n${(error as Error).message}\n` }
+    const line = /:(\d+)\n/.exec(String((error as Error).stack))?.[1] ?? "1"
+    return { status: 1, stdout: "", stderr: `${file}:${line}\n${(error as Error).message}\n` }
   }
 }
 
 // korean-check 검사기를 같은 프로세스에서 부른다. 명령이 준 KOREAN_STYLE_RULES 를 그동안만 쓴다
 function styleRun(args: string[], env: NodeJS.ProcessEnv | undefined): Spawned {
-  const out = { 1: '', 2: '' }
+  const out = { 1: "", 2: "" }
   const previousIo = styleIo.useIo({ write: (fd, text) => void (out[fd] += text) })
   const previousRules = process.env.KOREAN_STYLE_RULES
   process.env.KOREAN_STYLE_RULES = env?.KOREAN_STYLE_RULES
@@ -74,43 +74,43 @@ function styleRun(args: string[], env: NodeJS.ProcessEnv | undefined): Spawned {
 }
 
 function setup() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'check-deck-')))
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "check-deck-")))
   roots.push(root)
-  const skill = join(root, 'skills', 'presentation')
-  mkdirSync(join(skill, 'scripts'), { recursive: true })
-  const home = join(root, 'home')
+  const skill = join(root, "skills", "presentation")
+  mkdirSync(join(skill, "scripts"), { recursive: true })
+  const home = join(root, "home")
   mkdirSync(home)
   const drivers = new Map<string, Driver>()
   // 명령이 부른 korean-check 검사기 경로
   const checkers: string[] = []
-  const write = (body: string, name = 'deck.html') => {
+  const write = (body: string, name = "deck.html") => {
     const path = join(root, name)
     writeFileSync(path, body)
     return path
   }
   // 실행 파일 자리를 만들고 응답을 정한다. 명령은 실행 권한이 있는 파일만 드라이버로 고른다
-  const driver = (respond: Driver, relative = 'skills/browser/browser-driver/browser_driver.ts') => {
+  const driver = (respond: Driver, relative = "skills/browser/browser-driver/browser_driver.ts") => {
     const path = join(root, relative)
     mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, '#!/usr/bin/env node\n')
+    writeFileSync(path, "#!/usr/bin/env node\n")
     chmodSync(path, 0o755)
     drivers.set(path, respond)
     return path
   }
   const spawn = (command: string, args: string[], opts?: { env?: NodeJS.ProcessEnv }): Spawned => {
-    if (command === process.execPath && args[0] === '--check') return syntaxCheck(args[1])
-    if (command === process.execPath && args[0]?.endsWith('korean-style-check.ts')) {
+    if (command === process.execPath && args[0] === "--check") return syntaxCheck(args[1])
+    if (command === process.execPath && args[0]?.endsWith("korean-style-check.ts")) {
       checkers.push(args[0])
       return styleRun(args.slice(1), opts?.env)
     }
     const respond = drivers.get(command)
-    if (!respond) throw new Error(`테스트가 정하지 않은 실행: ${command} ${args.join(' ')}`)
+    if (!respond) throw new Error(`테스트가 정하지 않은 실행: ${command} ${args.join(" ")}`)
     return respond(args)
   }
   const run = (args: string[], env: Record<string, string | undefined> = {}) => {
     const merged: Record<string, string | undefined> = { ...process.env, HOME: home, KOREAN_CHECK_DIR: KOREAN_CHECK, ...env }
     for (const key of Object.keys(merged)) if (merged[key] === undefined) delete merged[key]
-    const out = { 1: '', 2: '' }
+    const out = { 1: "", 2: "" }
     const previous = useIo({ write: (fd, text) => void (out[fd] += text), spawnSync: spawn as never })
     try {
       const code = main(args, { skill, env: merged as NodeJS.ProcessEnv })
@@ -122,149 +122,149 @@ function setup() {
   return { root, write, driver, run, checkers }
 }
 
-const bad = (...lines: string[]) => `\n${lines.map((line) => `✗ ${line}\n`).join('')}`
+const bad = (...lines: string[]) => `\n${lines.map((line) => `✗ ${line}\n`).join("")}`
 
-describe('구조 검사', () => {
-  test('정상 덱은 통과', () => {
+describe("구조 검사", () => {
+  test("정상 덱은 통과", () => {
     const s = setup()
     const done = s.run([s.write(DECK)])
-    assert.deepEqual([done.code, done.stdout, done.stderr], [0, '· 장 2개\n통과\n', ''])
+    assert.deepEqual([done.code, done.stdout, done.stderr], [0, "· 장 2개\n통과\n", ""])
   })
 
-  test('공통 틀은 통과', () => {
+  test("공통 틀은 통과", () => {
     const s = setup()
-    const done = s.run([s.write(readFileSync(join(SKILL, 'assets', 'deck-template.html'), 'utf8'))])
-    assert.deepEqual([done.code, done.stdout], [0, '· 장 8개\n통과\n'])
+    const done = s.run([s.write(readFileSync(join(SKILL, "assets", "deck-template.html"), "utf8"))])
+    assert.deepEqual([done.code, done.stdout], [0, "· 장 8개\n통과\n"])
   })
 
-  test('속성 순서가 달라도 장을 센다', () => {
+  test("속성 순서가 달라도 장을 센다", () => {
     const s = setup()
     const reordered = DECK.replace('<section class="slide active" data-title="제목 1">', '<section data-title="제목 1" id="a" class="slide active">')
     assert.equal(s.run([s.write(reordered)]).code, 0)
   })
 
-  test('장 주석 개수가 다르다', () => {
+  test("장 주석 개수가 다르다", () => {
     const s = setup()
-    const done = s.run([s.write(DECK.replace('<!-- 02 -->\n', ''))])
-    assert.deepEqual([done.code, done.stdout], [1, `· 장 2개\n${bad('장 주석 1개와 section 2개가 다르다')}`])
+    const done = s.run([s.write(DECK.replace("<!-- 02 -->\n", ""))])
+    assert.deepEqual([done.code, done.stdout], [1, `· 장 2개\n${bad("장 주석 1개와 section 2개가 다르다")}`])
   })
 
-  test('장 주석 번호가 어긋난다', () => {
+  test("장 주석 번호가 어긋난다", () => {
     const s = setup()
-    const done = s.run([s.write(DECK.replace('<!-- 02 -->', '<!-- 03 -->'))])
-    assert.deepEqual([done.code, done.stdout], [1, `· 장 2개\n${bad('장 주석 번호가 어긋난다: 2번째가 <!-- 03 -->')}`])
+    const done = s.run([s.write(DECK.replace("<!-- 02 -->", "<!-- 03 -->"))])
+    assert.deepEqual([done.code, done.stdout], [1, `· 장 2개\n${bad("장 주석 번호가 어긋난다: 2번째가 <!-- 03 -->")}`])
   })
 
-  test('active 장이 둘이거나 없다', () => {
+  test("active 장이 둘이거나 없다", () => {
     const s = setup()
-    assert.equal(s.run([s.write(DECK.replace('class="slide" data-title="제목 2"', 'class="slide active" data-title="제목 2"'))]).stdout, `· 장 2개\n${bad('active 장이 2개다. 정확히 1개여야 한다')}`)
-    assert.equal(s.run([s.write(DECK.replace('slide active', 'slide'))]).stdout, `· 장 2개\n${bad('active 장이 0개다. 정확히 1개여야 한다')}`)
+    assert.equal(s.run([s.write(DECK.replace('class="slide" data-title="제목 2"', 'class="slide active" data-title="제목 2"'))]).stdout, `· 장 2개\n${bad("active 장이 2개다. 정확히 1개여야 한다")}`)
+    assert.equal(s.run([s.write(DECK.replace("slide active", "slide"))]).stdout, `· 장 2개\n${bad("active 장이 0개다. 정확히 1개여야 한다")}`)
   })
 
-  test('data-title 이 없거나 비었다', () => {
+  test("data-title 이 없거나 비었다", () => {
     const s = setup()
-    const missing = s.run([s.write(DECK.replace(' data-title="제목 2"', ''))])
-    assert.equal(missing.stdout, `· 장 1개\n${bad('data-title 이 없는 장이 1개다', '장 주석 2개와 section 1개가 다르다', '노트가 2개, 장이 1개다. 장마다 노트가 있어야 한다')}`)
+    const missing = s.run([s.write(DECK.replace(' data-title="제목 2"', ""))])
+    assert.equal(missing.stdout, `· 장 1개\n${bad("data-title 이 없는 장이 1개다", "장 주석 2개와 section 1개가 다르다", "노트가 2개, 장이 1개다. 장마다 노트가 있어야 한다")}`)
     const empty = s.run([s.write(DECK.replace('data-title="제목 2"', 'data-title=""'))])
-    assert.equal(empty.stdout, `· 장 2개\n${bad('data-title 이 빈 장: [2]')}`)
+    assert.equal(empty.stdout, `· 장 2개\n${bad("data-title 이 빈 장: [2]")}`)
   })
 
-  test('노트가 모자란다', () => {
+  test("노트가 모자란다", () => {
     const s = setup()
-    const done = s.run([s.write(DECK.replace('<template class="note">노트 2</template>\n', ''))])
-    assert.equal(done.stdout, `· 장 2개\n${bad('노트가 1개, 장이 2개다. 장마다 노트가 있어야 한다')}`)
+    const done = s.run([s.write(DECK.replace('<template class="note">노트 2</template>\n', ""))])
+    assert.equal(done.stdout, `· 장 2개\n${bad("노트가 1개, 장이 2개다. 장마다 노트가 있어야 한다")}`)
   })
 
-  test('옛 내용의 글자는 Python repr 로 낸다(출력할 수 없는 글자는 이스케이프)', () => {
+  test("옛 내용의 글자는 Python repr 로 낸다(출력할 수 없는 글자는 이스케이프)", () => {
     const s = setup()
     const done = s.run([s.write(DECK.replace('<div id="pageno"></div>', '<div id="pageno">a\u00a0b\u200bc\'d</div>'))])
     assert.equal(done.stdout, `· 장 2개\n${bad('쪽 표시(pageno) 에 옛 내용이 박혀 있다: "a\\xa0b\\u200bc\'d"')}`)
   })
 
-  test('BOM 뒤의 첫 줄 주석은 줄 머리가 아니라 세지 않는다', () => {
+  test("BOM 뒤의 첫 줄 주석은 줄 머리가 아니라 세지 않는다", () => {
     const s = setup()
     const done = s.run([s.write(`\ufeff<!-- 03 -->\n${DECK}`)])
-    assert.deepEqual([done.code, done.stdout], [0, '· 장 2개\n통과\n'])
+    assert.deepEqual([done.code, done.stdout], [0, "· 장 2개\n통과\n"])
   })
 
-  test('옛 하드코딩 값이 남았다', () => {
+  test("옛 하드코딩 값이 남았다", () => {
     const s = setup()
     const done = s.run([s.write(DECK.replace('<div id="pageno"></div>', '<div id="pageno">3 / 8</div>').replace('<div id="sv-body"></div>', '<div id="sv-body"><p>옛</p></div>'))])
     assert.equal(done.stdout, `· 장 2개\n${bad("쪽 표시(pageno) 에 옛 내용이 박혀 있다: '3 / 8'", "스크립트 패널(sv-body) 에 옛 내용이 박혀 있다: '<p>옛'")}`)
   })
 
-  test('script 블록은 하나여야 하고 문법이 맞아야 한다', () => {
+  test("script 블록은 하나여야 하고 문법이 맞아야 한다", () => {
     const s = setup()
-    assert.equal(s.run([s.write(DECK.replace('</body>', '<script>var b = 2;</script></body>'))]).stdout, `· 장 2개\n${bad('<script> 블록이 2개다. 1개여야 한다')}`)
-    assert.equal(s.run([s.write(DECK.replace('<script>var a = 1;</script>', ''))]).stdout, `· 장 2개\n${bad('<script> 블록이 0개다. 1개여야 한다')}`)
-    const syntax = s.run([s.write(DECK.replace('var a = 1;', 'var = ;'))])
+    assert.equal(s.run([s.write(DECK.replace("</body>", "<script>var b = 2;</script></body>"))]).stdout, `· 장 2개\n${bad("<script> 블록이 2개다. 1개여야 한다")}`)
+    assert.equal(s.run([s.write(DECK.replace("<script>var a = 1;</script>", ""))]).stdout, `· 장 2개\n${bad("<script> 블록이 0개다. 1개여야 한다")}`)
+    const syntax = s.run([s.write(DECK.replace("var a = 1;", "var = ;"))])
     assert.equal(syntax.code, 1)
     assert.match(syntax.stdout, /^· 장 2개\n\n✗ JS 문법 오류: .*\.js:1\n$/)
   })
 })
 
-describe('금지어', () => {
-  test('문서의 자동 검사 표와 덱 고유 금지어 목록이 일치한다', () => {
-    const rules = readFileSync(join(SKILL, 'references', 'slide-rules.md'), 'utf8')
+describe("금지어", () => {
+  test("문서의 자동 검사 표와 덱 고유 금지어 목록이 일치한다", () => {
+    const rules = readFileSync(join(SKILL, "references", "slide-rules.md"), "utf8")
     const section = rules.split(/^### 자동 검사\r?$/m)[1]?.split(/^#{1,3} /m)[0]
-    assert.ok(section, '자동 검사 절이 있어야 한다')
+    assert.ok(section, "자동 검사 절이 있어야 한다")
     const terms = [...section.matchAll(/^\| ([^|]+) \|/gm)].flatMap((row) => [...row[1].matchAll(/`([^`]+)`/g)].map((term) => term[1]))
     assert.deepEqual(new Set(terms), new Set(DECK_BANNED))
   })
 
-  test('전역 금지어는 korean-check 의 표에서 읽는다', () => {
+  test("전역 금지어는 korean-check 의 표에서 읽는다", () => {
     const s = setup()
-    const done = s.run([s.write(DECK.replace('안녕 1', '시험 결과'))])
-    assert.deepEqual([done.code, done.stdout], [1, `· 장 2개\n${bad('금지어: 시험')}`])
+    const done = s.run([s.write(DECK.replace("안녕 1", "시험 결과"))])
+    assert.deepEqual([done.code, done.stdout], [1, `· 장 2개\n${bad("금지어: 시험")}`])
   })
 
-  test('덱 고유 금지어', () => {
+  test("덱 고유 금지어", () => {
     const s = setup()
-    const done = s.run([s.write(DECK.replace('안녕 2', '결과를 굳혔다 정직하게'))])
-    assert.equal(done.stdout, `· 장 2개\n${bad('금지어: 굳혔다', '금지어: 정직하게')}`)
+    const done = s.run([s.write(DECK.replace("안녕 2", "결과를 굳혔다 정직하게"))])
+    assert.equal(done.stdout, `· 장 2개\n${bad("금지어: 굳혔다", "금지어: 정직하게")}`)
   })
 
-  test('지도와 축을 문맥에 맞게 쓰면 통과한다', () => {
+  test("지도와 축을 문맥에 맞게 쓰면 통과한다", () => {
     const s = setup()
-    const done = s.run([s.write(DECK.replace('안녕 2', '지도에서 가로축을 읽는다'))])
-    assert.deepEqual([done.code, done.stdout], [0, '· 장 2개\n통과\n'])
+    const done = s.run([s.write(DECK.replace("안녕 2", "지도에서 가로축을 읽는다"))])
+    assert.deepEqual([done.code, done.stdout], [0, "· 장 2개\n통과\n"])
   })
 
-  test('style 과 script 안의 낱말, 같은 낱말의 되풀이는 한 번만 센다', () => {
+  test("style 과 script 안의 낱말, 같은 낱말의 되풀이는 한 번만 센다", () => {
     const s = setup()
-    const done = s.run([s.write(DECK.replace('body{color:#000}', 'body{content:"시험"}').replace('var a = 1;', 'var 시험 = 1;').replace('안녕 1', '시험 시험').replace('안녕 2', '시험'))])
-    assert.equal(done.stdout, `· 장 2개\n${bad('금지어: 시험')}`)
+    const done = s.run([s.write(DECK.replace("body{color:#000}", 'body{content:"시험"}').replace("var a = 1;", "var 시험 = 1;").replace("안녕 1", "시험 시험").replace("안녕 2", "시험"))])
+    assert.equal(done.stdout, `· 장 2개\n${bad("금지어: 시험")}`)
   })
 
-  test('korean-check 가 없으면 건너뛰었다고 알리고 덱 고유 금지어는 본다', () => {
+  test("korean-check 가 없으면 건너뛰었다고 알리고 덱 고유 금지어는 본다", () => {
     const s = setup()
-    const missing = join(s.root, 'no-korean-check')
-    const done = s.run([s.write(DECK.replace('안녕 1', '시험 굳혔다'))], { KOREAN_CHECK_DIR: missing })
-    assert.equal(done.stdout, `· 장 2개\n· ${missing} 가 없어 전역 금지어를 못 봤다\n${bad('금지어: 굳혔다')}`)
+    const missing = join(s.root, "no-korean-check")
+    const done = s.run([s.write(DECK.replace("안녕 1", "시험 굳혔다"))], { KOREAN_CHECK_DIR: missing })
+    assert.equal(done.stdout, `· 장 2개\n· ${missing} 가 없어 전역 금지어를 못 봤다\n${bad("금지어: 굳혔다")}`)
   })
 
-  test('옆 폴더의 korean-check 를 먼저 찾는다', () => {
+  test("옆 폴더의 korean-check 를 먼저 찾는다", () => {
     const s = setup()
-    const sibling = join(s.root, 'skills', 'korean-check')
-    mkdirSync(join(sibling, 'references'), { recursive: true })
-    copyFileSync(join(KOREAN_CHECK, 'references', 'korean-style.md'), join(sibling, 'references', 'korean-style.md'))
-    cpSync(join(KOREAN_CHECK, 'scripts'), join(sibling, 'scripts'), { recursive: true, filter: (src) => !src.includes('__pycache__') })
+    const sibling = join(s.root, "skills", "korean-check")
+    mkdirSync(join(sibling, "references"), { recursive: true })
+    copyFileSync(join(KOREAN_CHECK, "references", "korean-style.md"), join(sibling, "references", "korean-style.md"))
+    cpSync(join(KOREAN_CHECK, "scripts"), join(sibling, "scripts"), { recursive: true, filter: (src) => !src.includes("__pycache__") })
     const env = { KOREAN_CHECK_DIR: undefined }
-    const done = s.run([s.write(DECK.replace('안녕 1', '시험 결과'))], env)
-    assert.equal(done.stdout, `· 장 2개\n${bad('금지어: 시험')}`)
-    assert.deepEqual(s.checkers, [join(sibling, 'scripts', 'korean-style-check.ts')])
+    const done = s.run([s.write(DECK.replace("안녕 1", "시험 결과"))], env)
+    assert.equal(done.stdout, `· 장 2개\n${bad("금지어: 시험")}`)
+    assert.deepEqual(s.checkers, [join(sibling, "scripts", "korean-style-check.ts")])
   })
 })
 
-describe('--browser', () => {
+describe("--browser", () => {
   // 인자를 기록하고 open 은 탭 이름을, js 는 넘침 문자열을 낸다
   const respond =
     (log: string[], opts: { open?: number; js?: string; jsCode?: number; openErr?: string } = {}): Driver =>
     (argv) => {
-      log.push(argv.slice(0, 2).join(' '))
-      if (argv[0] === 'open') return opts.open ? { status: opts.open, stdout: '', stderr: opts.openErr ?? '' } : { status: 0, stdout: 'warming\ntab-1\n', stderr: '' }
-      if (argv[0] === 'js') return opts.jsCode ? { status: opts.jsCode, stdout: '', stderr: 'boom' } : { status: 0, stdout: `${opts.js ?? ''}\n`, stderr: '' }
-      return { status: 0, stdout: '', stderr: '' }
+      log.push(argv.slice(0, 2).join(" "))
+      if (argv[0] === "open") return opts.open ? { status: opts.open, stdout: "", stderr: opts.openErr ?? "" } : { status: 0, stdout: "warming\ntab-1\n", stderr: "" }
+      if (argv[0] === "js") return opts.jsCode ? { status: opts.jsCode, stdout: "", stderr: "boom" } : { status: 0, stdout: `${opts.js ?? ""}\n`, stderr: "" }
+      return { status: 0, stdout: "", stderr: "" }
     }
 
   function withDriver(s: ReturnType<typeof setup>, opts?: Parameters<typeof respond>[1]) {
@@ -273,51 +273,51 @@ describe('--browser', () => {
     return () => [...log]
   }
 
-  test('넘침이 없으면 통과하고 탭을 닫는다', () => {
+  test("넘침이 없으면 통과하고 탭을 닫는다", () => {
     const s = setup()
     const calls = withDriver(s)
-    const done = s.run([s.write(DECK), '--browser'])
-    assert.deepEqual([done.code, done.stdout], [0, '· 장 2개\n· 세로 넘침 없음\n통과\n'])
-    assert.deepEqual(calls(), ['open file://' + join(s.root, 'deck.html'), 'js tab-1', 'close tab-1'])
+    const done = s.run([s.write(DECK), "--browser"])
+    assert.deepEqual([done.code, done.stdout], [0, "· 장 2개\n· 세로 넘침 없음\n통과\n"])
+    assert.deepEqual(calls(), ["open file://" + join(s.root, "deck.html"), "js tab-1", "close tab-1"])
   })
 
-  test('실행 가능한 플러그인 래퍼를 스킬 안의 드라이버보다 먼저 쓴다', () => {
+  test("실행 가능한 플러그인 래퍼를 스킬 안의 드라이버보다 먼저 쓴다", () => {
     const s = setup()
     const calls = withDriver(s)
-    const wrapper = s.driver(() => ({ status: 1, stdout: '', stderr: '플러그인 래퍼' }), 'bin/browser-driver')
+    const wrapper = s.driver(() => ({ status: 1, stdout: "", stderr: "플러그인 래퍼" }), "bin/browser-driver")
     const deck = s.write(DECK)
-    assert.match(s.run([deck, '--browser']).stdout, /탭을 열지 못했다 플러그인 래퍼/)
+    assert.match(s.run([deck, "--browser"]).stdout, /탭을 열지 못했다 플러그인 래퍼/)
     assert.deepEqual(calls(), [])
     chmodSync(wrapper, 0o644)
-    assert.equal(s.run([deck, '--browser']).code, 0)
-    assert.deepEqual(calls(), ['open file://' + deck, 'js tab-1', 'close tab-1'])
+    assert.equal(s.run([deck, "--browser"]).code, 0)
+    assert.deepEqual(calls(), ["open file://" + deck, "js tab-1", "close tab-1"])
   })
 
-  test('넘친 장을 알린다', () => {
+  test("넘친 장을 알린다", () => {
     const s = setup()
-    const calls = withDriver(s, { js: '2 제목 2 +40px' })
-    const done = s.run(['--browser', s.write(DECK)])
-    assert.deepEqual([done.code, done.stdout], [1, `· 장 2개\n${bad('세로 넘침: 2 제목 2 +40px')}`])
-    assert.equal(calls().at(-1), 'close tab-1')
+    const calls = withDriver(s, { js: "2 제목 2 +40px" })
+    const done = s.run(["--browser", s.write(DECK)])
+    assert.deepEqual([done.code, done.stdout], [1, `· 장 2개\n${bad("세로 넘침: 2 제목 2 +40px")}`])
+    assert.equal(calls().at(-1), "close tab-1")
   })
 
-  test('탭을 열지 못하거나 측정이 실패하면 위반이다', () => {
+  test("탭을 열지 못하거나 측정이 실패하면 위반이다", () => {
     const s = setup()
-    withDriver(s, { open: 1, openErr: '연결 안 됨' })
-    assert.equal(s.run([s.write(DECK), '--browser']).stdout, `· 장 2개\n${bad('브라우저 검사: 탭을 열지 못했다 연결 안 됨')}`)
+    withDriver(s, { open: 1, openErr: "연결 안 됨" })
+    assert.equal(s.run([s.write(DECK), "--browser"]).stdout, `· 장 2개\n${bad("브라우저 검사: 탭을 열지 못했다 연결 안 됨")}`)
     const calls = withDriver(s, { jsCode: 3 })
-    const measured = s.run([s.write(DECK), '--browser'])
-    assert.equal(measured.stdout, `· 장 2개\n${bad('브라우저 검사: 측정에 실패했다 boom')}`)
-    assert.equal(calls().at(-1), 'close tab-1')
+    const measured = s.run([s.write(DECK), "--browser"])
+    assert.equal(measured.stdout, `· 장 2개\n${bad("브라우저 검사: 측정에 실패했다 boom")}`)
+    assert.equal(calls().at(-1), "close tab-1")
   })
 
-  test('드라이버가 없으면 건너뛰고 통과한다', () => {
+  test("드라이버가 없으면 건너뛰고 통과한다", () => {
     const s = setup()
-    const done = s.run([s.write(DECK), '--browser'])
-    assert.deepEqual([done.code, done.stdout], [0, '· 장 2개\n· browser-driver 가 없어 넘침을 못 봤다\n통과\n'])
+    const done = s.run([s.write(DECK), "--browser"])
+    assert.deepEqual([done.code, done.stdout], [0, "· 장 2개\n· browser-driver 가 없어 넘침을 못 봤다\n통과\n"])
   })
 
-  test('--browser 가 없으면 드라이버를 부르지 않는다', () => {
+  test("--browser 가 없으면 드라이버를 부르지 않는다", () => {
     const s = setup()
     const calls = withDriver(s)
     assert.equal(s.run([s.write(DECK)]).code, 0)
@@ -325,23 +325,23 @@ describe('--browser', () => {
   })
 })
 
-describe('인자', () => {
-  test('덱 경로가 없으면 사용법과 2', () => {
+describe("인자", () => {
+  test("덱 경로가 없으면 사용법과 2", () => {
     const s = setup()
-    for (const args of [[], ['--browser']]) {
+    for (const args of [[], ["--browser"]]) {
       const done = s.run(args)
-      assert.deepEqual([done.code, done.stdout, done.stderr], [2, '', `사용법: ${SCRIPTS[0]} <deck.html> [--browser]\n`])
+      assert.deepEqual([done.code, done.stdout, done.stderr], [2, "", `사용법: ${SCRIPTS[0]} <deck.html> [--browser]\n`])
     }
   })
 
-  test('파일이 없으면 2', () => {
+  test("파일이 없으면 2", () => {
     const s = setup()
-    const done = s.run(['없는.html'])
-    assert.deepEqual([done.code, done.stdout, done.stderr], [2, '', '파일이 없다: 없는.html\n'])
+    const done = s.run(["없는.html"])
+    assert.deepEqual([done.code, done.stdout, done.stderr], [2, "", "파일이 없다: 없는.html\n"])
   })
 
-  test('모르는 -- 옵션은 무시한다', () => {
+  test("모르는 -- 옵션은 무시한다", () => {
     const s = setup()
-    assert.equal(s.run([s.write(DECK), '--whatever']).code, 0)
+    assert.equal(s.run([s.write(DECK), "--whatever"]).code, 0)
   })
 })

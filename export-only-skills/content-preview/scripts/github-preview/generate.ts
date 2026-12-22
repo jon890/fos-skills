@@ -29,21 +29,21 @@
 // - GitHub 고유 자동링크(#번호)·@mention·:emoji: 코드는 marked.js 가 GitHub 처럼 변환하지
 //   않는다 (유니코드 emoji 는 그대로 표시됨). 정확한 GFM 은 등록 후 GitHub 에서 확인.
 
-import { join } from 'node:path'
-import { parseCli, type Spec } from '../cli.ts'
-import { isMain, readStdin, write } from '../io.ts'
-import { pyReadText } from '../kit/py.ts'
-import { clearOutput, escapeHtml, writeOutput } from '../preview_output.ts'
-import { gatePreviewBody } from '../style-check.ts'
+import { join } from "node:path"
+import { parseCli, type Spec } from "../cli.ts"
+import { isMain, readStdin, write } from "../io.ts"
+import { pyReadText } from "../kit/py.ts"
+import { clearOutput, escapeHtml, writeOutput } from "../preview_output.ts"
+import { gatePreviewBody } from "../style-check.ts"
 
-const TEMPLATE = join(import.meta.dirname, 'template.html')
+const TEMPLATE = join(import.meta.dirname, "template.html")
 
 const TYPE_MAP: Record<string, [string, string]> = {
-  issue: ['issue', 'Issue'],
-  pr: ['pr', 'Pull Request'],
+  issue: ["issue", "Issue"],
+  pr: ["pr", "Pull Request"],
 }
 
-const PROG = 'generate.ts'
+const PROG = "generate.ts"
 const USAGE = `usage: ${PROG} [-h] [--type {issue,pr}] [--repo REPO] --title TITLE
                    --md-file MD_FILE --out OUT
 `
@@ -62,11 +62,11 @@ options:
   --out OUT          출력 HTML 경로
 `,
   options: {
-    type: { type: 'string', choices: ['issue', 'pr'] },
-    repo: { type: 'string' },
-    title: { type: 'string', required: true },
-    'md-file': { type: 'string', required: true },
-    out: { type: 'string', required: true },
+    type: { type: "string", choices: ["issue", "pr"] },
+    repo: { type: "string" },
+    title: { type: "string", required: true },
+    "md-file": { type: "string", required: true },
+    out: { type: "string", required: true },
   },
 }
 
@@ -75,29 +75,29 @@ const replaceAll = (text: string, from: string, to: string) => text.split(from).
 
 export function main(argv: string[]): number {
   const parsed = parseCli(argv, SPEC)
-  if ('exit' in parsed) return parsed.exit
-  const args = parsed.values as { type?: string; repo?: string; title: string; 'md-file': string; out: string }
+  if ("exit" in parsed) return parsed.exit
+  const args = parsed.values as { type?: string; repo?: string; title: string; "md-file": string; out: string }
   clearOutput(args.out)
 
-  const md = args['md-file'] === '-' ? readStdin() : pyReadText(args['md-file'])
+  const md = args["md-file"] === "-" ? readStdin() : pyReadText(args["md-file"])
 
-  const gated = gatePreviewBody(md, 'github')
+  const gated = gatePreviewBody(md, "github")
   if (gated.code !== 0) return gated.code
 
-  if (md.includes('</script>')) {
+  if (md.includes("</script>")) {
     write(2, "오류: 본문에 '</script>' 가 포함되어 미리보기가 깨진다. 본문을 수정하라.\n")
     return 1
   }
 
-  const [typeClass, typeLabel] = TYPE_MAP[args.type ?? 'issue']
+  const [typeClass, typeLabel] = TYPE_MAP[args.type ?? "issue"]
 
   // 앞 단계가 넣은 글자도 뒤 단계가 다시 바꾼다(옛 구현의 연쇄 replace). 본문은 마지막에 넣어 표기가 그대로 남는다
   let out = pyReadText(TEMPLATE)
-  out = replaceAll(out, '{{TITLE}}', escapeHtml(args.title))
-  out = replaceAll(out, '{{REPO}}', escapeHtml(args.repo ?? ''))
-  out = replaceAll(out, '{{TYPE_CLASS}}', typeClass)
-  out = replaceAll(out, '{{TYPE_LABEL}}', typeLabel)
-  out = replaceAll(out, '{{MD_BODY}}', md)
+  out = replaceAll(out, "{{TITLE}}", escapeHtml(args.title))
+  out = replaceAll(out, "{{REPO}}", escapeHtml(args.repo ?? ""))
+  out = replaceAll(out, "{{TYPE_CLASS}}", typeClass)
+  out = replaceAll(out, "{{TYPE_LABEL}}", typeLabel)
+  out = replaceAll(out, "{{MD_BODY}}", md)
   writeOutput(args.out, out)
   write(1, `생성 완료: ${args.out}\n`)
   return 0

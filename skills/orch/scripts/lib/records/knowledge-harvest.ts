@@ -4,11 +4,11 @@
 // 날짜 변환(이 머신의 달력 날짜, 한국 시간 06시 경계)은 여기서 하고 core 에는 날짜 문자열만 넘긴다.
 // 요청 모듈이 이 파일을 부르므로 lib/records/knowledge.ts, request/, lib/coordinator/requests.ts, lib/cleanup/ 을 import 하지 않는다(설계 「책임과 경계」).
 
-import { createHash } from 'node:crypto'
-import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative, resolve, sep } from 'node:path'
-import { withFileLock } from '../../../../../modules/file-lock.ts'
-import { boardWorkerRows } from '../../core/board-workers.ts'
+import { createHash } from "node:crypto"
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { dirname, join, relative, resolve, sep } from "node:path"
+import { withFileLock } from "../../../../../modules/file-lock.ts"
+import { boardWorkerRows } from "../../core/board-workers.ts"
 import {
   chosenLine,
   emptyHarvestRecord,
@@ -20,17 +20,17 @@ import {
   validSessionId,
   workerCandidateLines,
   type WorkerSpan,
-} from '../../core/knowledge-harvest.ts'
-import { boardItemObject } from '../board/board.ts'
-import { boardPath } from '../board/board-file.ts'
-import { realPath } from '../fs.ts'
-import { ensure, NAMES, orchDir } from '../paths.ts'
-import { knowledgeDir, scan } from './knowledge-read.ts'
-import { nightDate } from './night-log.ts'
-import { localDate } from './study.ts'
+} from "../../core/knowledge-harvest.ts"
+import { boardItemObject } from "../board/board.ts"
+import { boardPath } from "../board/board-file.ts"
+import { realPath } from "../fs.ts"
+import { ensure, NAMES, orchDir } from "../paths.ts"
+import { knowledgeDir, scan } from "./knowledge-read.ts"
+import { nightDate } from "./night-log.ts"
+import { localDate } from "./study.ts"
 
 function validDate(value: unknown): Date | null {
-  if (typeof value !== 'string' || value.trim() === '') return null
+  if (typeof value !== "string" || value.trim() === "") return null
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? null : date
 }
@@ -78,16 +78,16 @@ export function todayKnowledge(repo: string, now: Date): ReturnType<typeof today
 // 경로 함수는 orch 루트를 받는다. orch cleanup handoff --orch-dir 가 준 루트도 같은 규칙으로 본다
 
 export function knowledgeFilesDir(root: string): string {
-  return join(root, NAMES['from-workers'], 'knowledge')
+  return join(root, NAMES["from-workers"], "knowledge")
 }
 
 export function harvestRecordFile(root: string): string {
-  return join(root, NAMES.state, 'knowledge-harvest.json')
+  return join(root, NAMES.state, "knowledge-harvest.json")
 }
 
 export type KnowledgeFile = { rel: string; path: string; sha256: string }
 
-const sha256 = (data: Buffer | string) => createHash('sha256').update(data).digest('hex')
+const sha256 = (data: Buffer | string) => createHash("sha256").update(data).digest("hex")
 
 // 하위 폴더까지 일반 파일. 점으로 시작하는 이름과 심볼릭 링크는 뺀다. 폴더가 없으면 빈 목록이다
 export function listKnowledgeFiles(root: string): KnowledgeFile[] {
@@ -101,11 +101,11 @@ export function listKnowledgeFiles(root: string): KnowledgeFile[] {
       return
     }
     for (const name of names) {
-      if (name.startsWith('.')) continue
+      if (name.startsWith(".")) continue
       const path = join(dir, name)
       const stat = lstatSync(path)
       if (stat.isDirectory()) walk(path)
-      else if (stat.isFile()) out.push({ rel: relative(base, path).split(sep).join('/'), path, sha256: sha256(readFileSync(path)) })
+      else if (stat.isFile()) out.push({ rel: relative(base, path).split(sep).join("/"), path, sha256: sha256(readFileSync(path)) })
     }
   }
   walk(base)
@@ -116,9 +116,9 @@ export function listKnowledgeFiles(root: string): KnowledgeFile[] {
 export function readHarvestRecord(root: string): HarvestRecord {
   let text: string
   try {
-    text = readFileSync(harvestRecordFile(root), 'utf8')
+    text = readFileSync(harvestRecordFile(root), "utf8")
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return emptyHarvestRecord()
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return emptyHarvestRecord()
     throw e
   }
   return parseHarvestRecord(text)
@@ -140,9 +140,9 @@ export function unmovedKnowledgeFilesOf(repo: string): string[] {
 // 정리가 from-workers 에서 남길 이름. 옮기지 않은 파일이 있으면 knowledge 다. 기록이 깨졌으면 지금 규칙을 따르고 경고를 돌려준다
 export function harvestKeep(root: string): { keep: Set<string>; warning: string | null } {
   try {
-    return { keep: new Set(unmovedKnowledgeFiles(root).length > 0 ? ['knowledge'] : []), warning: null }
+    return { keep: new Set(unmovedKnowledgeFiles(root).length > 0 ? ["knowledge"] : []), warning: null }
   } catch (e) {
-    return { keep: new Set(), warning: `지식 파일 옮김 기록을 읽지 못해 from-workers/knowledge 를 지금 규칙으로 판정한다: ${(e as Error).message.replace(/\s+/g, ' ')}` }
+    return { keep: new Set(), warning: `지식 파일 옮김 기록을 읽지 못해 from-workers/knowledge 를 지금 규칙으로 판정한다: ${(e as Error).message.replace(/\s+/g, " ")}` }
   }
 }
 
@@ -179,9 +179,9 @@ export function markKnowledgeMoved(repo: string, file: string, opts: { ids: read
   }
   if (!real.startsWith(base + sep)) return { ok: false, reason: `지식 파일 폴더(${base}) 밖의 파일이다: ${given}` }
   const parts = relative(base, real).split(sep)
-  if (parts.some((part) => part.startsWith('.'))) return { ok: false, reason: `점으로 시작하는 이름은 거두지 않는다: ${given}` }
-  const rel = parts.join('/')
-  const dir = ensure('knowledge', repo)
+  if (parts.some((part) => part.startsWith("."))) return { ok: false, reason: `점으로 시작하는 이름은 거두지 않는다: ${given}` }
+  const rel = parts.join("/")
+  const dir = ensure("knowledge", repo)
   return withFileLock(`${dir}${sep}`, (): MoveResult => {
     if (opts.ids.length > 0) {
       const known = new Set(scan(dir).candidates.map((c) => c.id))
@@ -209,7 +209,7 @@ export type CompactMark = { version: 1; session_id: string; transcript_path: str
 const COMPACT_KEEP_MS = 7 * 86_400_000
 
 export function compactMarkDir(repo: string): string {
-  return join(orchDir(repo), NAMES.state, 'compact')
+  return join(orchDir(repo), NAMES.state, "compact")
 }
 
 // 세션 id 가 꼴에 맞지 않으면 null 이다
@@ -226,7 +226,7 @@ export function writeCompactMark(repo: string, input: { sessionId: string; trans
   const dir = compactMarkDir(repo)
   for (const name of readdirSync(dir)) {
     const path = join(dir, name)
-    if (path === file || !name.endsWith('.json')) continue
+    if (path === file || !name.endsWith(".json")) continue
     try {
       if (now.getTime() - statSync(path).mtimeMs > COMPACT_KEEP_MS) rmSync(path, { force: true })
     } catch {
@@ -241,15 +241,15 @@ export function readCompactMark(repo: string, sessionId: string): CompactMark | 
   const file = compactMarkFile(repo, sessionId)
   if (file === null) return null
   try {
-    const data = JSON.parse(readFileSync(file, 'utf8')) as Partial<CompactMark>
-    if (data.session_id !== sessionId || typeof data.transcript_path !== 'string') return null
+    const data = JSON.parse(readFileSync(file, "utf8")) as Partial<CompactMark>
+    if (data.session_id !== sessionId || typeof data.transcript_path !== "string") return null
     return {
       version: 1,
       session_id: sessionId,
       transcript_path: data.transcript_path,
-      trigger: typeof data.trigger === 'string' ? data.trigger : null,
-      size: typeof data.size === 'number' ? data.size : null,
-      at: String(data.at ?? ''),
+      trigger: typeof data.trigger === "string" ? data.trigger : null,
+      size: typeof data.size === "number" ? data.size : null,
+      at: String(data.at ?? ""),
     }
   } catch {
     return null

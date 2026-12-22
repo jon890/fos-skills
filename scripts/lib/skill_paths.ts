@@ -1,11 +1,11 @@
 // 스킬 원본의 위치. 설치 대상(skills/)과 내보내기 전용 원본(export-only-skills/)을 나누고 이름은 그대로 둔다.
 // 옛 커밋과 팀 배치는 저장소 루트에 스킬을 두었으므로, legacy 와 sourcePath 는 루트도 본다.
 
-import { readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
-import { pyStrCompare } from '../../modules/kit/py.ts'
+import { readdirSync, statSync } from "node:fs"
+import { join } from "node:path"
+import { pyStrCompare } from "../../modules/kit/py.ts"
 
-export const SKILL_ROOTS = ['skills', 'export-only-skills'] as const
+export const SKILL_ROOTS = ["skills", "export-only-skills"] as const
 
 export function isDir(path: string): boolean {
   try {
@@ -38,7 +38,7 @@ export function skillDirs(root: string, legacy = false): Map<string, string> {
   for (const parent of parents) {
     if (!isDir(parent)) continue
     for (const child of sortedChildren(parent)) {
-      if (!isFile(join(child, 'SKILL.md'))) continue
+      if (!isFile(join(child, "SKILL.md"))) continue
       const name = child.slice(parent.length + 1)
       if (found.has(name)) throw new Error(`스킬 원본이 둘이다: ${name}`)
       found.set(name, child)
@@ -49,7 +49,7 @@ export function skillDirs(root: string, legacy = false): Map<string, string> {
 
 // 내보내기의 옛 커밋과 팀 배치도 읽는다. 새 원본은 SKILL_ROOTS 아래에 둔다
 export function sourcePath(root: string, name: string): string {
-  for (const parent of [...SKILL_ROOTS, '']) {
+  for (const parent of [...SKILL_ROOTS, ""]) {
     const path = join(root, parent, name)
     if (isDir(path)) return path
   }

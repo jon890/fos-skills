@@ -26,12 +26,12 @@
 // 결과가 0건이면 음성 대조까지 해야 한다. 검사를 안 해서 0건일 수 있다.
 //
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { capture, isMain, readTextReplace, which, write } from './io.ts'
-import { pyHead, pySplitLines, pyStrip } from './kit/py.ts'
-import { escapeRegExp, isFile, NOT_WORD_AFTER, NOT_WORD_BEFORE as B, parsePyInt, pyPath, pyre, WORD } from './pylike.ts'
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { capture, isMain, readTextReplace, which, write } from "./io.ts"
+import { pyHead, pySplitLines, pyStrip } from "./kit/py.ts"
+import { escapeRegExp, isFile, NOT_WORD_AFTER, NOT_WORD_BEFORE as B, parsePyInt, pyPath, pyre, WORD } from "./pylike.ts"
 
 const USAGE = `문서에 적힌 bash 코드 블록을 그대로 추출해 bash 와 zsh 양쪽에서 돌린다.
 
@@ -60,8 +60,8 @@ const USAGE = `문서에 적힌 bash 코드 블록을 그대로 추출해 bash �
 결과가 0건이면 음성 대조까지 해야 한다. 검사를 안 해서 0건일 수 있다.
 `
 
-const RULE = '─'.repeat(37)
-const SHELLS = ['bash', 'zsh']
+const RULE = "─".repeat(37)
+const SHELLS = ["bash", "zsh"]
 
 const BLOCK = /```(?:bash|sh)\n(.*?)```/gsu
 
@@ -77,11 +77,11 @@ const RISKY = [
   `${B}rm\\s+-${WORD}*[rf]`,
   `${B}kill(?:all)?${E}`,
   `${B}pkill${E}`,
-].map((source) => pyre(new RegExp(source, 'u')))
+].map((source) => pyre(new RegExp(source, "u")))
 
 // 머리말 뒤 첫 bash 블록의 본문
 function extract(text: string, marker: string): string | null {
-  const m = new RegExp(`${escapeRegExp(marker)}.*?\`\`\`(?:bash|sh)\\n(.*?)\`\`\``, 'su').exec(text)
+  const m = new RegExp(`${escapeRegExp(marker)}.*?\`\`\`(?:bash|sh)\\n(.*?)\`\`\``, "su").exec(text)
   return m ? m[1] : null
 }
 
@@ -96,16 +96,16 @@ function listBlocks(text: string): Row[] {
   let number = 0
   for (const m of text.matchAll(BLOCK)) {
     number++
-    const line = text.slice(0, m.index).split('\n').length
+    const line = text.slice(0, m.index).split("\n").length
     const before = pySplitLines(text.slice(0, m.index))
       .map(pyStrip)
       .filter((x) => x)
-    const heading = before.length ? before[before.length - 1] : ''
+    const heading = before.length ? before[before.length - 1] : ""
     const body = m[1]
     const first =
       pySplitLines(body)
         .map(pyStrip)
-        .find((x) => x) ?? ''
+        .find((x) => x) ?? ""
     const risky = RISKY.map((p) => p.exec(body))
       .filter((hit) => hit)
       .map((hit) => pyStrip(hit![0]))
@@ -120,11 +120,11 @@ let noticedMissing = false
 function runIn(shell: string, path: string): string {
   if (!which(shell)) {
     // 셸이 없으면 한 번만 알리고 있는 셸만 돈다. zsh 가 없는 환경(CI 포함)에서도 bash 결과는 나온다
-    if (noticedMissing) return ''
+    if (noticedMissing) return ""
     noticedMissing = true
-    return `${shell} 없음, ${SHELLS.filter((s) => s !== shell).join(', ')} 만\n`
+    return `${shell} 없음, ${SHELLS.filter((s) => s !== shell).join(", ")} 만\n`
   }
-  const syntax = capture([shell, '-n', path])
+  const syntax = capture([shell, "-n", path])
   if (syntax.code !== 0) {
     let out = `[${shell}] 문법 오류\n`
     for (const line of pySplitLines(syntax.stdout + syntax.stderr)) out += `    ${line}\n`
@@ -139,8 +139,8 @@ function runIn(shell: string, path: string): string {
 }
 
 function runBlock(block: string, label: string): void {
-  const dir = mkdtempSync(join(tmpdir(), 'snippet-'))
-  const snippet = join(dir, 'snippet.sh')
+  const dir = mkdtempSync(join(tmpdir(), "snippet-"))
+  const snippet = join(dir, "snippet.sh")
   try {
     writeFileSync(snippet, block)
     write(1, `${label} (${pySplitLines(block).length}줄)\n${RULE}\n`)
@@ -155,16 +155,16 @@ export function main(argv: string[]): number {
   // 셸이 없다는 안내는 실행 한 번에 한 번이다. 같은 프로세스에서 main 을 다시 불러도 그렇다
   noticedMissing = false
   let args = [...argv]
-  const listOnly = args.includes('--list')
-  args = args.filter((a) => a !== '--list')
+  const listOnly = args.includes("--list")
+  args = args.filter((a) => a !== "--list")
   let blockNo: number | null = null
-  const at = args.indexOf('--block')
+  const at = args.indexOf("--block")
   if (at >= 0) {
     try {
-      if (at + 1 >= args.length) throw new Error('값 없음')
+      if (at + 1 >= args.length) throw new Error("값 없음")
       blockNo = parsePyInt(args[at + 1])
     } catch {
-      write(2, '--block 에 블록 번호가 필요하다\n')
+      write(2, "--block 에 블록 번호가 필요하다\n")
       return 2
     }
     args.splice(at, 2)
@@ -184,12 +184,12 @@ export function main(argv: string[]): number {
   if (listOnly) {
     const rows = listBlocks(text)
     if (!rows.length) {
-      write(2, 'bash 블록을 찾지 못했다\n')
+      write(2, "bash 블록을 찾지 못했다\n")
       return 3
     }
-    let out = ''
+    let out = ""
     for (const [number, line, heading, first, risky] of rows) {
-      const flag = risky.length ? `  [위험: ${risky.join(', ')}]` : ''
+      const flag = risky.length ? `  [위험: ${risky.join(", ")}]` : ""
       out += `${String(number).padStart(3)}  ${line}행  ${pyHead(heading, 50)}  |  ${pyHead(first, 70)}${flag}\n`
     }
     write(1, out)
@@ -205,7 +205,7 @@ export function main(argv: string[]): number {
   } else if (marker === null) {
     const blocks = extractAll(text)
     if (!blocks.length) {
-      write(2, 'bash 블록을 찾지 못했다\n')
+      write(2, "bash 블록을 찾지 못했다\n")
       return 3
     }
     write(1, `블록 ${blocks.length}개를 돈다\n`)
@@ -216,11 +216,11 @@ export function main(argv: string[]): number {
       write(2, `"${marker}" 뒤에서 bash 블록을 찾지 못했다\n`)
       return 3
     }
-    runBlock(block, '추출한 블록')
+    runBlock(block, "추출한 블록")
   }
 
-  write(1, '출력이 0줄이면 음성 대조를 하라 — 검사 대상 경로에 탐지 대상을 심고\n')
-  write(1, '같은 블록이 그것을 잡아내는지 확인한다. 잡지 못하면 검사가 도는 것이 아니다.\n')
+  write(1, "출력이 0줄이면 음성 대조를 하라 — 검사 대상 경로에 탐지 대상을 심고\n")
+  write(1, "같은 블록이 그것을 잡아내는지 확인한다. 잡지 못하면 검사가 도는 것이 아니다.\n")
   return 0
 }
 

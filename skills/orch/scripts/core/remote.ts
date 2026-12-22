@@ -17,11 +17,11 @@
 // 절이 없거나 빈 객체면 null(원격 실행 꺼짐)이다. 키가 하나라도 있으면 host 와 commands 가 있어야 한다.
 // core 경계: core 안의 상대 모듈만 import 한다.
 
-import { isObject } from './json.ts'
-import { ALIAS_RE, REMOTE_SLOTS_DEFAULT } from './config-keys.ts'
-import type { RemoteWhen } from './config-keys.ts'
-import { configError, readKeys } from './config-zone.ts'
-import type { Config } from './config.ts'
+import { isObject } from "./json.ts"
+import { ALIAS_RE, REMOTE_SLOTS_DEFAULT } from "./config-keys.ts"
+import type { RemoteWhen } from "./config-keys.ts"
+import { configError, readKeys } from "./config-zone.ts"
+import type { Config } from "./config.ts"
 
 export { ALIAS_RE, REMOTE_SLOTS_DEFAULT }
 export type { RemoteWhen }
@@ -32,10 +32,10 @@ export type Remote = { host: string; commands: RegExp[]; when: RemoteWhen; slots
 export function remoteSettings(body: unknown): Remote | null {
   if (body === undefined || (isObject(body) && Object.keys(body).length === 0)) return null
   const config = { remote: body } as Config
-  const { host } = readKeys(config, 'remote', ['host'])
-  if (host === undefined) throw configError('remote.host', 'remote 절을 두면 commands 와 함께 있어야 한다', body)
-  const read = readKeys(config, 'remote', ['commands', 'when', 'slots', 'node', 'secrets', 'jdk', 'browsers'])
-  if (read.commands === undefined) throw configError('remote.commands', 'remote 절을 두면 host 와 함께 있어야 한다', body)
+  const { host } = readKeys(config, "remote", ["host"])
+  if (host === undefined) throw configError("remote.host", "remote 절을 두면 commands 와 함께 있어야 한다", body)
+  const read = readKeys(config, "remote", ["commands", "when", "slots", "node", "secrets", "jdk", "browsers"])
+  if (read.commands === undefined) throw configError("remote.commands", "remote 절을 두면 host 와 함께 있어야 한다", body)
   return {
     host,
     commands: read.commands,
@@ -49,14 +49,14 @@ export function remoteSettings(body: unknown): Remote | null {
 }
 
 // 명령 조각(heavy-slot 의 분류와 같은 나누기)이 원격 대상인지. 이유는 기록과 출력에 쓴다
-export type Target = { remote: true } | { remote: false; why: 'off' | 'not-target' | 'local-only' | 'forced-local' }
+export type Target = { remote: true } | { remote: false; why: "off" | "not-target" | "local-only" | "forced-local" }
 
 // forceLocal 은 부른 쪽이 HEAVY_LOCAL=1 로 이 맥에서 돌라고 한 경우다(claude 가 필요한 플러그인 검사, 이 맥의 실측)
 export function remoteTarget(pieces: string[], remote: Remote | null, localOnly: RegExp[], forceLocal = false): Target {
-  if (!remote) return { remote: false, why: 'off' }
+  if (!remote) return { remote: false, why: "off" }
   const any = (patterns: RegExp[]) => pieces.some((piece) => patterns.some((pattern) => pattern.test(piece)))
-  if (!any(remote.commands)) return { remote: false, why: 'not-target' }
-  if (any(localOnly)) return { remote: false, why: 'local-only' }
-  if (forceLocal) return { remote: false, why: 'forced-local' }
+  if (!any(remote.commands)) return { remote: false, why: "not-target" }
+  if (any(localOnly)) return { remote: false, why: "local-only" }
+  if (forceLocal) return { remote: false, why: "forced-local" }
   return { remote: true }
 }
