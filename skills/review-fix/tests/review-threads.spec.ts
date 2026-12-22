@@ -975,6 +975,12 @@ describe("rounds", () => {
     assert.deepEqual([done.json.rereviews, done.json.new_p12, done.json.ask], [5, 1, true])
   })
 
+  test("마지막 라운드에 미해결 P0 만 있어도 P1 과 똑같이 코디네이터에게 묻는다(ask true)", (t) => {
+    const s = setup(t)
+    const done = rounds(s, roundsResponse(botRounds(5), [[5, "🔴 **P0 긴급**", false]]))
+    assert.deepEqual([done.json.new_p12, done.json.ask], [1, true])
+  })
+
   test("재리뷰가 상한을 넘어도 마지막 라운드의 지적이 P3 뿐이거나 앞 라운드 P1 만 남았으면 묻지 않는다", (t) => {
     const s = setup(t)
     const done = rounds(
