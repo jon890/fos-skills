@@ -22,6 +22,7 @@
 - worker 는 진행 보드(`board.json`)를 수정하거나 `orch board step`, `mark`, `set` 을 부르지 않는다. <!-- orch-rule: no-board-edit -->
 - 지시서 범위 밖의 파일은 고치지 않는다. <!-- orch-rule: spec-scope -->
   - 다른 worker 가 동시에 다른 일을 한다.
+  - 계획을 쓴 worker 는 계획 검사를 통과한 뒤 구현하기 전에 `orch spec lint --plan <계획 폴더> <지시서>` 를 돌린다. `PLAN-PATHS-MISSING` 파일은 한 번에 모아 `ask` 로 묻는다.
 
 ### 커밋과 문서
 

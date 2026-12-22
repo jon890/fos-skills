@@ -272,6 +272,39 @@ test("계획의 변경 파일 중 담당 범위 밖에 있는 신규 파일만 �
   )
 })
 
+describe("계획을 쓴 뒤 담당 경로 대조(--plan)", () => {
+  const plan = (rows: string) => write(join(repo, "tasks/plan1/phase-01.md"), `## 변경 파일\n| 파일 | 변경 |\n| --- | --- |\n${rows}`)
+  const check = (body: string) => run(["--repo", repo, "--plan", join(repo, "tasks/plan1"), write(join(specs, "plan-check.md"), body)])
+
+  test("담당 경로 밖의 변경 파일을 한 번에 모아 내고 종료 코드 1 이다", () => {
+    plan("| `src/net/retry.ts` | 수정 |\n| `src/ui/panel.ts` | 수정 |\n| `src/new.ts` | 신규 |\n")
+    const r = check("# 일\n담당: `src/net/**`\n")
+    assert.equal(r.code, 1, r.stdout)
+    assert.match(r.stdout, /PLAN-PATHS-MISSING `src\/ui\/panel\.ts`/)
+    assert.match(r.stdout, /PLAN-PATHS-MISSING `src\/new\.ts`/)
+    assert.doesNotMatch(r.stdout, /retry\.ts/)
+  })
+
+  test("모두 담당 경로 안이면 통과한다", () => {
+    plan("| `src/net/retry.ts` | 수정 |\n")
+    const r = check("# 일\n담당: `src/net/**`\n")
+    assert.equal(r.code, 0, r.stdout)
+    assert.match(r.stdout, /PLAN-PATHS-OK/)
+  })
+
+  test("담당 경로가 없는 지시서는 대조하지 않는다", () => {
+    plan("| `src/net/retry.ts` | 수정 |\n")
+    assert.equal(check("# 일\n").code, 0)
+  })
+
+  test("변경 파일 표를 읽지 못하면 대조하지 못했다고 알리고 종료 코드 2 다", () => {
+    plan("")
+    const r = check("# 일\n담당: `src/net/**`\n")
+    assert.equal(r.code, 2, r.stdout)
+    assert.match(r.stderr, /변경 파일 표/)
+  })
+})
+
 test("인계 폴더의 index를 가리킨 지시서도 변경 파일의 담당 범위를 검사한다", () => {
   const plan = join(repo, ".orch", "data/inbox/plan/pr-1")
   write(join(plan, "index.json"), JSON.stringify({ phases: [{ file: "phase-01.md" }] }))
