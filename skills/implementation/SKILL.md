@@ -5,7 +5,7 @@ description: |
   "task 실행해줘", "phase 실행", "agent team 으로 빌드", "implementation" 요청에 쓴다.
   기능 계획의 독립 리뷰와 인수 검증은 verify 가 맡고, PR 과 머지는 이 스킬을 부른 쪽이 정한다. 스펙 없는 계획은 리뷰와 PR 까지 맡는다.
 metadata:
-  version: "0.10.22"
+  version: "0.11.0"
 ---
 # implementation
 
@@ -19,7 +19,7 @@ metadata:
 | 단계 | 이름 | 통과 조건 | reference |
 | --- | --- | --- | --- |
 | 1 | 사전 확인 | 중복 실행이 없고, 계획 브랜치의 분리된 작업 공간이 있다 | `scripts/plan_precheck.ts` |
-| 2 | 읽기와 위임 | 스펙, 설계, phase 를 읽었고 executor 에게 맡길지 순차로 할지 정했다 | [`team-spawn.md`](references/team-spawn.md), [`role-executor.md`](references/role-executor.md), [`executor-routing.md`](references/executor-routing.md) |
+| 2 | 읽기와 실행 방식 | 스펙, 설계, phase 를 읽었고 직접 구현할지 맡길지 정했다 | [`team-spawn.md`](references/team-spawn.md), [`role-executor.md`](references/role-executor.md), [`executor-routing.md`](references/executor-routing.md) |
 | 3 | phase 구현 | phase 마다 테스트가 통과했고, `verify_task.ts --staged` 종료 코드가 0 이며, 한 커밋으로 끝났다 | |
 | 4 | 누적 개발 검증 | 누적 변경에 저장소의 개발 검증 명령 종료 코드가 0 이다 | |
 | 5 | 인계 | 아래 인계 블록의 항목이 모두 채워졌다 | |
@@ -38,9 +38,17 @@ node "$PLAN_SKILL_DIR/scripts/verify_task.ts" "$PLAN" --tasks-dir "$TASKS_DIR"
 일부 phase 가 이미 구현됐거나 verify 에서 돌아온 작업이면 첫 명령에 `--resume`, 둘째 명령에 `--audit` 를 붙인다.
 기존 커밋과 `current_phase` 를 대조해 남은 phase 나 지적받은 부분만 이어 간다. 완료, 중단, 삭제된 계획은 재개하지 않는다.
 
-## 2. 읽기와 위임
+## 2. 읽기와 실행 방식
 
-[팀원 위임 계약](references/team-spawn.md)에 따라 하위 에이전트가 있으면 executor 에게 phase 를 맡기고, 없으면 주 에이전트가 같은 계약으로 순차 구현한다.
+**기본은 이 세션이 직접 구현한다(사용자 결정 2026-12-22).** [executor 계약](references/role-executor.md)의 구현 범위, 테스트, 중단 조건을 그대로 따른다.
+아래 가운데 하나일 때만 하위 에이전트(executor)에게 phase 를 맡기고, 그때 [팀원 위임 계약](references/team-spawn.md)을 읽는다.
+
+- [나란히 돌리는 조건](references/executor-routing.md#phase-를-나란히-돌리는-조건)을 채운 phase 들을 동시에 돌린다.
+- 읽고 고칠 양이 커서 이 세션의 대화에 다 담기지 않는다.
+- 사용자가 이 세션과 다른 모델이나 등급을 지정했다. 지정한 대로 띄운다.
+
+직접 구현할 때도 [실행 형태](references/executor-routing.md#1-실행-형태를-판정한다)를 판정한다. `HIGH_RISK` phase 인데 이 세션의 모델이 `deep` 등급이 아니면 위험을 한 줄로 알린다.
+
 executor 는 플러그인 에이전트 타입이 없다. `oh-my-claudecode:executor` 를 고르지 않는다. [executor 계약](references/role-executor.md)을 넘기고 등급은 [실행 등급](references/executor-routing.md)으로 정한다.
 plan 의 critic 결과를 실행 형태의 근거로 쓴다. 없으면 구현 전에 plan 에서 검토하게 한다.
 
@@ -84,6 +92,6 @@ plan / 인수 검증 계획: <경로>, 요구사항: <ID 목록>
 ```
 
 - 저장소 규칙 후보의 기준은 [`step-finish.md`](references/step-finish.md) 의 「반복될 실패를 후보로 적는다」 가 소유한다.
-- 하위 에이전트에게 맡겼는지 순차로 했는지 함께 보고한다. 독립 검토를 실행하지 못한 것을 자기 점검으로 통과 처리하지 않는다.
+- 직접 구현했는지 하위 에이전트에게 맡겼는지 함께 보고한다. 독립 검토를 실행하지 못한 것을 자기 점검으로 통과 처리하지 않는다.
 - 실패하면 이유와 돌아갈 단계를 회신한다.
 - 코디네이터가 띄운 worker 는 이 결과를 중간 진행으로 보내고 검증, PR, 머지까지 코디네이터의 지시를 따른다.

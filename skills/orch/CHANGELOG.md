@@ -1,5 +1,9 @@
 # CHANGELOG: orch
 
+## 0.163.1 (2026-12-22)
+
+- 공통 지시서가 작은 설계에서 생략한 독립 검토를 누락으로 보지 않게 했어요. 설계 문서에 적은 생략 이유를 확인해요.
+
 ## 0.163.0 (2026-12-22)
 
 - 정리 명령 `orch cleanup sweep`, `orch cleanup worktree`, `orch cleanup handoff` 의 `--help` 가 옵션의 뜻, 기본값, 종료 코드를 보여 줘요.
