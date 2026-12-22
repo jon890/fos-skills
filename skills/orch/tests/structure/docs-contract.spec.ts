@@ -1,10 +1,10 @@
 // 문서의 표·목록이 코드의 원본과 같은지 본다.
-//   - waiting.md 종료 코드 7 의 LOOP-EVENT kind 목록과 코드가 알림 파일에 쓰는 kind
+//   - waiting.md 「루프 알림」 표와 스크립트가 Run 메시지로 보내는 알림 이름, 모아 보내는 알림(DIGEST_KINDS)의 표시
 //   - gh-call-budget.md 「공유 캐시」 TTL 표와 lib/github/gh-budget.ts 의 기본 TTL
 // 문서만 고치거나 코드만 고치면 코디네이터가 모르는 알림이 오거나 문서와 다른 시간 동안 캐시가 남는다.
 
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -12,6 +12,7 @@ import { readTtl } from "../../scripts/lib/github/gh-budget.ts"
 import { openPrSnapshotArgs } from "../../scripts/lib/github/gh-open-prs.ts"
 import { COMMANDS } from "../../scripts/lib/commands.ts"
 import { ADVANCE_REASONS } from "../../scripts/core/auto-advance.ts"
+import { DIGEST_KINDS } from "../../scripts/lib/coordinator/notice-digest.ts"
 
 const ORCH = fileURLToPath(new URL("../..", import.meta.url))
 const read = (...parts: string[]) => readFileSync(join(ORCH, ...parts), "utf8")
@@ -90,6 +91,38 @@ test("waiting.md 는 대기 종료 표지 WAITER-LEFT 와 UNANSWERED 를 설명�
   const doc = read("references", "waiting.md")
   assert.match(doc, /WAITER-LEFT/)
   assert.match(doc, /UNANSWERED/)
+})
+
+// 스크립트가 보내는 알림 이름. 이름을 글자 그대로 적은 호출만 찾는다. 줄에서 이름을 떼어 보내는 ISSUE-*, HANDOFF-*, RELAY-* 는 표의 묶음 줄이 맡는다
+function sentKinds(): Set<string> {
+  const scripts = join(ORCH, "scripts")
+  const files = readdirSync(scripts, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".ts") && !file.endsWith(".spec.ts"))
+  const kinds = new Set<string>()
+  for (const file of files) {
+    const text = readFileSync(join(scripts, file), "utf8")
+    for (const pattern of [/\b(?:sendNotice|notifyRun|notifyAutoMerge|queueDigest|requestNotice)\(\s*(?:[\w.!]+,\s*){0,2}"([A-Z][A-Z-]+)"/g, /\bkind: "([A-Z][A-Z-]+)"/g])
+      for (const found of text.matchAll(pattern)) kinds.add(found[1])
+  }
+  return kinds
+}
+
+test("waiting.md 의 루프 알림 표에는 스크립트가 보내는 알림이 모두 있고, 모아 보내는 알림만 (모음) 으로 표시한다", () => {
+  const rows = section(read("references", "waiting.md"), "## 루프 알림").filter((line) => line.startsWith("| "))
+  const names = new Map<string, boolean>()
+  for (const row of rows) {
+    const cell = row.split("|")[1]
+    for (const found of cell.matchAll(/`([A-Z][A-Z-]+\*?)[^`]*`/g)) names.set(found[1], cell.includes("(모음)"))
+  }
+  const listed = (kind: string) => names.has(kind) || [...names.keys()].some((name) => name.endsWith("*") && kind.startsWith(name.slice(0, -1)))
+  const sent = sentKinds()
+  assert.ok(sent.has("CI-FAILED") && sent.has("AUTO-MERGE-NO-REVIEW"), "알림을 보내는 호출을 찾지 못했다. 찾는 규칙을 고친다")
+  assert.deepEqual(
+    [...sent, ...DIGEST_KINDS].filter((kind) => !listed(kind)),
+    [],
+    "waiting.md 표에 없는 알림이 있다. 뜻과 할 일을 한 줄 더한다",
+  )
+  const marked = [...names].filter(([, digest]) => digest).map(([name]) => name)
+  assert.deepEqual(marked.sort(), [...DIGEST_KINDS].sort(), "(모음) 표시가 DIGEST_KINDS 와 다르다")
 })
 
 test("gh-call-budget.md 의 TTL 표는 gh-budget.ts 의 기본 TTL 과 같다", () => {
