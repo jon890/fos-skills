@@ -313,7 +313,7 @@ describe("Draft 보류와 Ready 전환", () => {
     const head = HEAD.map((line) => (line.startsWith("permissions") ? "permissions: [push, pr-create, pr-ready]" : line))
     const input = doc([...head, "merge:", "  draft: 배포 확인", "  ready_when: 배포 댓글"])
     const instruction = specInstruction("/spec.md", input, true)
-    assert.match(instruction, /이 작업의 PR 생성\(base main\)/)
+    assert.match(instruction, /이 작업의 PR 생성\(base main\)과 그 PR 본문 수정/)
     assert.match(instruction, /이 작업의 PR Ready 전환/)
     assert.doesNotMatch(instruction, /재실행|댓글/)
   })

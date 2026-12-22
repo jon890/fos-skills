@@ -274,7 +274,7 @@ export function permissionsOf(text: string): string[] {
     const scope = meta.pr === undefined ? "이 작업의 PR 에" : `PR #${meta.pr} 에`
     const phrases: Record<Permission, string> = {
       push: "이 작업 브랜치의 push",
-      "pr-create": `이 작업의 PR 생성${meta.pr_base ? `(base ${meta.pr_base})` : ""}`,
+      "pr-create": `이 작업의 PR 생성${meta.pr_base ? `(base ${meta.pr_base})` : ""}과 그 PR 본문 수정`,
       "pr-ready": "이 작업의 PR Ready 전환",
       "ci-rerun": "이 작업에서 실패한 CI 작업의 재실행",
       "review-comment": `${scope} COMMENT 리뷰 등록과 리뷰 스레드 회신`,

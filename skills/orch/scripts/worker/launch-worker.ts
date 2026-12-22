@@ -37,6 +37,8 @@
 //     --watch          띄운 뒤 worker-show 의 단계를 볼 초. 기본 90. 0 이면 보지 않는다
 //     WORKER_ARGS      worker-start 에 그대로 넘긴다(--agent, --model, --effort, --terminal 같은 것). 생략하면 지시서의 `worker 선택:` 값이다.
 //                      --terminal 은 --agent, --model, --effort 와 함께 쓰지 못한다
+//                      launch 의 옵션(--lint-ack 같은 것)이 -- 뒤에 있으면 대기열 등록과 워크트리 생성 전에 종료 코드 2 로 거절한다.
+//                      worker-start 도 받는 이름(ALSO_WORKER_START)은 통과한다
 //
 // 차례:
 //     0. 선택 인자가 모두 없으면 fillSelectionDefaults 가 지시서 값을 넣는다. 넣은 값은 직접 준 값과 같게 이어하기 판단과 기록을 거친다.
@@ -1258,6 +1260,9 @@ async function remoteProbe(
   }
 }
 
+// launch-worker 의 옵션 가운데 `orca orchestration worker-start` 도 받는 이름. -- 뒤에 있으면 worker-start 의 것이다
+const ALSO_WORKER_START = new Set(["spec", "task", "retry-of", "repo", "name", "worktree", "run", "help"])
+
 function parse(argv: string[]): Args | "help" {
   const split = argv.includes("--") ? argv.indexOf("--") : argv.length
   const passthru = argv.slice(split + 1)
@@ -1291,6 +1296,8 @@ function parse(argv: string[]): Args | "help" {
   }
   if (values.help) return "help"
   const usage = (message: string) => new Stop(`${USAGE}\nlaunch-worker: ${message}`, 2)
+  const misplaced = passthru.map((word) => word.split("=")[0]).filter((word) => word.startsWith("--") && Object.hasOwn(options, word.slice(2)) && !ALSO_WORKER_START.has(word.slice(2)))
+  if (misplaced.length) throw usage(`${misplaced.join(", ")} 는 launch 의 옵션이다. -- 뒤는 worker-start 에 그대로 넘어가므로 -- 앞으로 옮긴다`)
   if (!values.spec) throw usage("--spec 이 필요하다")
   const watch = values.watch as string
   if (!/^\d+$/.test(watch)) throw usage("--watch 는 초 단위 정수다")
@@ -2408,6 +2415,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       terminal: terminal || null,
       worktree,
       branch: launchFields.branch,
+      ...(a.base ? { base: a.base.replace(/^origin\//, "") } : priorSelection?.base ? { base: priorSelection.base } : {}),
       run: a.run || jget(result.stdout, "dispatch.runId|task.runId|run.id|worker.runId") || failed?.run || null,
       spec: resolve(a.spec),
       agent: reused ? (inherited?.agent ?? null) : launchFields.agent,

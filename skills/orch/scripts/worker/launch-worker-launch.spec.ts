@@ -857,7 +857,7 @@ describe("띄우기", () => {
     const r = await launch(["--repo", tmp, "--name", "feat", "--run", "run_x", "--", "--agent", "codex", "--model", "m"])
     assert.equal(r.code, 0, both(r))
     const start = lines("orca orchestration worker-start")[0]
-    assert.match(start, /사용자가 다음 동작을 허락했다\. 이 작업의 PR 생성\(base main\)/)
+    assert.match(start, /사용자가 다음 동작을 허락했다\. 이 작업의 PR 생성\(base main\)과 그 PR 본문 수정/)
     assert.match(start, /orch paths tmp.*pr-body-new\.md.*data\/work-board-id\//)
   })
 
