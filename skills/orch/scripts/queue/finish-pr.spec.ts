@@ -369,6 +369,23 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     assert.equal(existsSync(join(handoff, "body.md")), true)
   })
 
+  test("이 세션의 기준 폴더라 남긴 워크트리는 정리를 되풀이하지 않고, from-workers 가 있어도 마무리를 끝낸다", async (t) => {
+    for (const say of ["남김 <WT>: 이 세션의 기준 폴더라 지우지 않는다", "KEPT <WT> 이 세션의 기준 폴더라 지우지 않는다"]) {
+      const c = setup(t)
+      const handoff = join(c.repo, ".orch", "from-workers", "pr-77")
+      mkdirSync(handoff, { recursive: true })
+      writeFileSync(join(handoff, "body.md"), "본문")
+      const r = await c.finish(DEPLOY, { FAKE_SWEEP_REMOVES: "0", FAKE_SWEEP_SAY: say })
+      assert.equal(r.code, 0, both(r))
+      assert.equal(lastLine(r), "FINISH-DONE", both(r))
+      has(r.stdout, "정리 남음")
+      has(r.stdout, "이 세션이 다른 폴더로 옮기면")
+      assert.equal(starting(c.calls(), "sweep").length, 1)
+      assert.equal(existsSync(c.wt), true)
+      assert.equal(existsSync(handoff), false)
+    }
+  })
+
   test("worker 를 정리하고 배포를 기다리고 업무를 완료 처리하고 보드를 바꾼다", async (t) => {
     const c = setup(t)
     hook(c, taskCompleter())

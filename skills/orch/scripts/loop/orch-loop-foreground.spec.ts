@@ -56,6 +56,18 @@ describe("생존 타이머", () => {
   })
 })
 
+describe("루프가 띄운 명령의 표시", () => {
+  test("루프가 부른 정리는 루프에서 왔다는 표시를 받아, 띄운 세션의 옛 기준 폴더를 지금 세션의 것으로 보지 않는다", async () => {
+    let seen: string | undefined
+    const sweep = script("marked-sweep", async () => {
+      seen = process.env.ORCH_FROM_LOOP
+      return {}
+    })
+    assert.equal((await loop(["--run", "r", "--foreground", "--once"], { CLEANUP_SWEEP: sweep })).code, 0)
+    assert.equal(seen, "1")
+  })
+})
+
 describe("틱의 실패", () => {
   test("결과 줄 없이 3 으로 끝나면 errors.tick 과 WATCH-ERROR tick 한 줄이고 다음 틱은 그대로 돈다", async () => {
     config({ pipeline: { tick_sec: 0.2 } })

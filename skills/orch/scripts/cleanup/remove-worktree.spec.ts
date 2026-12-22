@@ -107,7 +107,7 @@ beforeEach(() => {
   delete env.ORCA_TERMINAL_HANDLE
   delete env.ORCH_HOOK_WAIT
   delete env.ORCH_SESSION_CWD
-  delete env.ORCH_SWEEP_CACHE
+  delete env.ORCH_FROM_LOOP
   delete env.GIT_DIR
   repo = join(tmp, "repo")
   const origin = `${repo}-origin.git`
@@ -226,7 +226,7 @@ describe("이 세션의 기준 폴더", () => {
   })
 
   test("상주 루프가 물려받은 기준 폴더 값은 지금 세션의 값이 아닐 수 있어 보지 않는다", async () => {
-    const r = await removeWorktree({}, [], { env: { ORCH_SESSION_CWD: wt, ORCH_SWEEP_CACHE: join(tmp, "sweep-cache") } })
+    const r = await removeWorktree({}, [], { env: { ORCH_SESSION_CWD: wt, ORCH_FROM_LOOP: "1" } })
     assert.equal(r.code, 0, r.out)
     assert.equal(existsSync(wt), false)
   })

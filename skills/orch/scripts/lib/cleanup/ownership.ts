@@ -336,10 +336,10 @@ export function rowHandles(row: WorkerRow): Set<unknown> {
 }
 
 // 두 맥 경계(lib/multi-mac/orca-wrapper.ts)가 저장소를 확인하는 폴더라, 지우면 이 세션이 상대 맥에 보내지 못한다.
-// 상주 루프(ORCH_SWEEP_CACHE 가 있다)는 띄운 세션의 옛 값을 물려받고 다른 세션의 값은 모른다. 옛 값 때문에 끝난 워크트리를
+// 상주 루프와 그 자식(자동 머지의 마무리도 든다. orch-loop.ts 가 ORCH_FROM_LOOP 를 남긴다)은 띄운 세션의 옛 값을 물려받고 다른 세션의 값은 모른다. 옛 값 때문에 끝난 워크트리를
 // 계속 남기지 않도록 루프에서는 보지 않는다. 그렇게 지워진 뒤의 확인은 경계 검사가 맡는다.
 export function sessionBase(worktree: string, env: NodeJS.ProcessEnv = process.env): string {
-  if (!env.ORCH_SESSION_CWD || env.ORCH_SWEEP_CACHE) return ""
+  if (!env.ORCH_SESSION_CWD || env.ORCH_FROM_LOOP) return ""
   return inside(realPath(env.ORCH_SESSION_CWD), realPath(worktree)) ? "이 세션의 기준 폴더라 지우지 않는다" : ""
 }
 

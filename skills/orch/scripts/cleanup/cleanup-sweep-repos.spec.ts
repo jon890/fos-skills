@@ -191,8 +191,7 @@ describe("저장소 밖 detached 워크트리", () => {
     const out = await runSweep(["--apply"])
     exists(merged, out)
     gone(free, out)
-    fx.env.ORCH_SWEEP_CACHE = join(fx.tmp, "sweep-cache")
-    mkdirSync(fx.env.ORCH_SWEEP_CACHE, { recursive: true })
+    fx.env.ORCH_FROM_LOOP = "1"
     gone(merged, await runSweep(["--apply"]))
   })
 
