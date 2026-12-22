@@ -43,6 +43,7 @@ import { boardSettings, eventKinds, stagesOf } from "../lib/board/milestones.ts"
 import { boardPath, writeBoard } from "../lib/board/board-file.ts"
 import { parseEventTag } from "../../../../extensions/work-board/hooks/event-tags.js"
 import { emit, short } from "../lib/output.ts"
+import { withNext } from "../lib/help/next.ts"
 
 const USAGE = "사용법: board-release.ts (--release PR | --pr N [--pr N ...]) [--repo DIR] [--board PATH] [--dry-run]"
 const SKIP_STATUS = new Set(["done"])
@@ -271,7 +272,7 @@ export function main(argv: string[]): number {
     if (!done.result.ok && done.result.refusal.kind === "retry-later") {
       stale = true
       err(`board-release: ${id} 의 줄이 바뀌어 다시 실행해야 한다`)
-      brief(`BOARD ${id} stale`)
+      brief(withNext(`BOARD ${id} stale`, "`orch board release` 를 같은 옵션으로 다시 부른다"))
       continue
     }
     if (done.code !== 0) {
