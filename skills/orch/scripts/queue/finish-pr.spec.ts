@@ -2139,6 +2139,17 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
     assert.ok(starting(c.calls(), "sweep ").length > 0, c.calls().join("\n"))
   })
 
+  test("머지를 끝내 알리지 못한 채 입력을 기다리는 worker 를 멈추면, 머지 알림 뒤가 아니라 알리지 못한 채 멈췄다고 남긴다", async (t) => {
+    const c = setup(t)
+    prompted(c, [CODEX_LIMIT_REQUEST])
+    Object.assign(c.state.orca as Json, { projections: { ctx_w: { stage: { activity: "done" } } } })
+    const r = await c.finish(["--run", "run_1", "--complete", "--worker-done-timeout", "0.001"])
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(starting(c.calls(), SEND), [])
+    has(r.stdout, "notify: worker 멈춤: ctx_w 에 머지를 알리지 못한 채")
+    lacks(r.stdout, "머지 알림 뒤")
+  })
+
   test("살아 있는 worker 가 없으면 알리지 않는다", async (t) => {
     const c = setup(t)
     live(c, "completed")
@@ -2172,7 +2183,7 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
     // 멈춤이 정리보다 먼저다. 다른 워크트리의 worker 는 건드리지 않는다
     assert.ok(stop < calls.findIndex((line) => line.startsWith("sweep ")), calls.join("\n"))
     lacks(calls.join("\n"), "ctx_other")
-    has(r.stdout, "notify: worker 멈춤: ctx_w")
+    has(r.stdout, "notify: worker 멈춤: ctx_w 가 머지 알림 뒤")
     has(r.stdout, "notify: worker 끝남: ctx_w (failed)")
   })
 

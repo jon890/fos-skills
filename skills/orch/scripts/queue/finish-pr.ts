@@ -23,7 +23,8 @@
 //        (worker-show 의 projection.stage.activity 가 done 이고 backgroundWait 가 없다) `worker-stop` 으로 멈추고
 //        `worker 멈춤: <dispatch> ...` 과 멈춘 상태의 `worker 끝남` 을 남긴다. 작업 중이거나 확인하지 못하면 멈추지 않고
 //        `worker 남음: <dispatch> 가 아직 살아 있다 ...` 를 남긴다. 어느 쪽이든 정리로 넘어간다.
-//        보내지 못했으면(send-to-worker 의 3, 5 같은 것) 기다리지 않는다. worker 목록을 읽지 못하면 알리지 않고 그 사실을 남긴다.
+//        보내지 못했으면(send-to-worker 의 3, 5 같은 것) 기다리지 않는다. 한도 화면이나 선택 창이라 보내지 않은 6 은 예외로, 같은 --worker-done-timeout 안에서
+//        보낼 수 있을 때까지 다시 보낸다. 시간이 지나도 6 이면 `머지를 알리지 못했다` 를 남기고, 알린 worker 와 같은 기준으로 멈추되 `worker 멈춤` 줄에 알리지 못했다고 적는다. worker 목록을 읽지 못하면 알리지 않고 그 사실을 남긴다.
 //        출력 줄은 `notify: ` 로 시작한다
 //     3. worker 종료 대기 뒤 lib/usage/routing-log.ts로 PR 관측값을 기록한다. 기록 실패는 정리를 막지 않는다.
 //     4. 그 PR 브랜치의 worker 를 정리한다. `cleanup-sweep.ts --apply` 가 dispatch 해제, 터미널 닫기,
@@ -621,7 +622,11 @@ async function tellMerged(args: Args, worktree: string, merge: string): Promise<
   if (afterNotice !== null) return exited(afterNotice)
   // 머지된 PR 의 worker 가 알림 뒤에도 worker_done 없이 입력을 기다린다. 완료 보고가 코디네이터에 닿지 않은 것이라(PR #1094) 멈춰야 정리가 워크트리를 지운다
   if (args.workerDoneTimeout > 0 && stopIdle(dispatch)) {
-    log(`notify: worker 멈춤: ${dispatch} 가 머지 알림 뒤 ${args.workerDoneTimeout}분 동안 worker_done 없이 입력을 기다려 멈췄다`)
+    log(
+      done.code === 6
+        ? `notify: worker 멈춤: ${dispatch} 에 머지를 알리지 못한 채 ${args.workerDoneTimeout}분이 지났고, 입력을 기다리고 있어 멈췄다`
+        : `notify: worker 멈춤: ${dispatch} 가 머지 알림 뒤 ${args.workerDoneTimeout}분 동안 worker_done 없이 입력을 기다려 멈췄다`,
+    )
     const rows = workerRows(runId)
     const status = rows.ok ? String(rows.rows.find((r) => r.dispatchId === dispatch)?.dispatchStatus ?? "") : ""
     return exited(status)
