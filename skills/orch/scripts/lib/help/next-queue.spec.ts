@@ -75,4 +75,20 @@ describe("queue 출력의 다음 할 일", () => {
     assert.deepEqual(gateNext(["GATE-PENDING 7", "  체크가 아직 끝나지 않았다"]), ["GATE-PENDING 7", "  체크가 아직 끝나지 않았다"])
     assert.deepEqual(gateNext(["GATE-OK 7"]), ["GATE-OK 7"])
   })
+
+  test("PR 셋 묶음의 SKIP 은 가운데 PR 을 빼는 명령을 만들지 않는다", () => {
+    const action = splitNext(addNext("SKIP 103 묶음의 앞 PR 101 가 머지되지 않았다", MERGE_NEXT)).action ?? ""
+    assert.match(action, /모두 같은 순서로/)
+    assert.doesNotMatch(action, /--chain 101,103/)
+  })
+
+  test("봇 지적이 남은 GATE-FAIL 은 리뷰를 기다리라고 하지 않고 고치라고 한다", () => {
+    for (const reason of [
+      "  codex 봇이 지적을 남겼다. 지적을 해결한 뒤 현재 HEAD 의 영수증을 다시 받아야 한다",
+      "  codex 봇이 재리뷰가 필요한 지적(P0·P1·P2)을 남겼다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다",
+    ]) {
+      const action = splitNext(gateNext(["GATE-FAIL 7", reason])[1]).action ?? ""
+      assert.match(action, /지적을 고쳐 push/)
+    }
+  })
 })

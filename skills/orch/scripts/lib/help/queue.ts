@@ -147,22 +147,23 @@ export const OVERLAP: HelpDoc = {
 
 export const RESERVE: HelpDoc = {
   command: "orch queue reserve",
-  purpose: "마이그레이션이나 ADR 의 다음 번호를 잠금을 걸고 예약한다. 파일은 만들지 않고 RESERVED 줄의 경로로 만든다. 지시서에 orch-reserved 경로가 있으면 그것을 쓴다.",
+  purpose:
+    "마이그레이션이나 ADR 의 다음 번호를 예약한다. 지시서에 orch-reserved 경로가 있으면 그것을 쓴다. 파일은 RESERVED 줄의 경로로 만들고 그 줄이 없으면 만들지 않는다. 줄 끝 reused, same 은 같은 번호다. renewed, new <옛 번호> 면 파일 이름과 번호를 인용한 곳을 고친다.",
   args: "--module M --name TEXT [옵션]",
   options: [
     ["--module", "migrations.dirs(java 는 watch, adr 은 adr.dirs)의 이름"],
     ["--name", "영문 설명. java 는 폴더의 파일명 형식(snake_case, PascalCase)"],
     ["--kind", "sql(기본), java, adr"],
-    ["--date", "YYYY-MM-DD. 날짜 꼴 ADR 만"],
+    ["--date", "YYYY-MM-DD. 날짜 꼴 ADR 만. 같은 날의 같은 설명은 거부"],
     ["--dir", "java 의 watch 폴더가 여럿일 때 고름"],
     ["--branch", "예약 브랜치(기본 현재 브랜치)"],
     ["--base", "기준 브랜치(기본 origin/HEAD, main)"],
-    ["--again", "[옛 번호]. 이 예약을 다시 정함"],
+    ["--again", "[옛 번호]. 이 예약을 다시 정함. 같은 모듈 예약이 여럿이면 옛 번호를 준다"],
     ["--rename", "--again 과 함께. 옛 파일 이름도 바꿈"],
     REPO,
     NOT_MAIN,
   ],
-  exit: "0 예약함, 1 LOOKUP-FAIL, 2 사용법이나 설정 오류, 4 잠금 실패",
+  exit: "0 예약함, 1 LOOKUP-FAIL, 2 사용법이나 설정 오류, 4 잠금 실패. 1 이나 4 면 한 번 다시 부르고, 또 실패하거나 2 면 출력과 함께 ask 한다",
 }
 
 export const RESERVE_PRUNE: HelpDoc = {
@@ -182,7 +183,7 @@ export const MERGE_NEXT: NextRule[] = [
   [/^QUEUE-CLAIM-FAIL/, "아무것도 걸지 않았다. 같은 명령을 다시 건다"],
   [/^QUEUE-CHECK-FAILED/, "`ps` 가 되는지 확인하고 같은 명령을 다시 건다"],
   [/^CONFLICT (\d+) /, (m) => `worker 가 base 를 합치게 하고(\`orch queue conflicts\`) 푼 뒤 \`orch queue merge ${m[1]}\``],
-  [/^SKIP (\d+) 묶음의 앞 PR (\d+) /, (m) => `#${m[2]} 를 고친 뒤 \`orch queue merge --chain ${m[2]},${m[1]} ${m[2]} ${m[1]}\``],
+  [/^SKIP (\d+) 묶음의 앞 PR (\d+) /, (m) => `#${m[2]} 를 고친 뒤 원래 \`--chain\` 묶음에서 머지되지 않은 PR 을 모두 같은 순서로 \`orch queue merge\` 로 다시 건다`],
   [/^STOP (\d+) .*?실패한 체크/, (m) => `\`orch ci log ${m[1]}\` 로 원인을 보고 고쳐 push 한 뒤 \`orch queue merge ${m[1]}\``],
   [/^STOP .*?미해결 리뷰 스레드/, "지적을 반영해 스레드를 해결한 뒤 그 PR 만 다시 건다"],
   [/^STOP (\d+) state=/, "PR 상태를 `gh pr view` 로 확인한다. 닫혔으면 큐에서 뺀다"],
@@ -202,6 +203,7 @@ const GATE_RULES: NextRule[] = [
   [/CI 체크가 하나도 없다/, "workflow 가 돌았는지 확인한다. CI 가 없는 저장소는 코디네이터가 queue.allow_no_checks 를 켠다"],
   [/체크가 아직 끝나지 않았다/, "`--wait` 를 붙여 다시 검사한다"],
   [/통합 테스트 (?:기록|통과)/, "통합 테스트를 돌려 지금 HEAD 의 통과 기록을 PR 본문에 남기거나 생략 이유를 적고 다시 검사한다"],
+  [/지적(?:\(P0·P1·P2\))?을 남겼다/, "지적을 고쳐 push 하고 스레드를 해결한 뒤 다시 검사한다"],
   [SAID, ""],
   [/리뷰|영수증/, "`--wait` 를 붙여 리뷰를 기다리거나 `orch queue review-request <PR>` 로 요청한다"],
   [/mergeable=|조회 실패|읽지 못/, "잠시 뒤 다시 검사한다"],
