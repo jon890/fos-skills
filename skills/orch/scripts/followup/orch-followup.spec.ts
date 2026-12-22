@@ -92,8 +92,11 @@ const saved = (c: Ctx) => JSON.parse(readFileSync(join(c.repo, ".orch", "state",
 
 test("list 는 끝나지 않은 항목만, --all 은 끝난 항목도 낸다", async (t) => {
   const c = setup(t)
-  assert.deepEqual((await c.run(["list"])).stdout.trim().split("\n"), ["FOLLOWUP #787 배포 확인 smoke 787"])
-  assert.deepEqual((await c.run(["list", "--all"])).stdout.trim().split("\n"), ["FOLLOWUP #787 배포 확인 smoke 787", "FOLLOWUP #789 끝남 smoke 789"])
+  assert.deepEqual((await c.run(["list"])).stdout.trim().split("\n"), ["FOLLOWUP #787 배포 확인 smoke 787. 다음: 배포 환경에서 확인한 뒤 orch followup done 787"])
+  assert.deepEqual((await c.run(["list", "--all"])).stdout.trim().split("\n"), [
+    "FOLLOWUP #787 배포 확인 smoke 787. 다음: 배포 환경에서 확인한 뒤 orch followup done 787",
+    "FOLLOWUP #789 끝남 smoke 789",
+  ])
 })
 
 test("done 은 항목을 끝내고 그 PR 의 마무리를 다시 띄운다", async (t) => {
@@ -217,7 +220,7 @@ test("--no-finish 면 마무리를 띄우지 않고, 이미 끝난 항목은 ALR
   assert.match((await c.run(["done", "789", "--no-finish", "--not-main", "테스트"])).stdout, /^FOLLOWUP-ALREADY #789$/m)
   const missing = await c.run(["done", "1", "--not-main", "테스트"])
   assert.equal(missing.code, 1)
-  assert.match(missing.stdout, /^FOLLOWUP-MISSING #1$/m)
+  assert.match(missing.stdout, /^FOLLOWUP-MISSING #1\. 다음: /m)
   assert.deepEqual(c.launches, [])
 })
 

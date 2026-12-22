@@ -16,6 +16,7 @@ import { inProcess } from "../../tests/helpers/in-process.ts"
 import { linkedWorktree, repoRunner, repoTop } from "../../tests/helpers/repo-git.ts"
 import { withGitTop } from "../../../../modules/work-board/path.ts"
 import { main } from "./knowledge-candidates.ts"
+import { splitNext } from "../lib/help/next.ts"
 import { PublicGit } from "../../tests/helpers/public-git.ts"
 import { dropRepeatSlug } from "../core/knowledge.ts"
 import { docPath, renderDoc } from "../core/knowledge-public.ts"
@@ -84,6 +85,13 @@ function feedbackFiles(): string[] {
   }
 }
 
+// `다음:` 을 뗀 판정 부분
+const heads = (text: string) =>
+  text
+    .split("\n")
+    .map((line) => splitNext(line).head)
+    .join("\n")
+
 describe("적기", () => {
   test("후보 하나를 적으면 지식 후보 자리에 파일 하나가 생기고 출처가 있으면 후보다", async () => {
     const r = await add("team", "배포 서버 DNS 변경", "운영 담당에게 요청해야 바뀐다", "--source", "변경 요청 메일 2026-12-01")
@@ -126,7 +134,10 @@ describe("적기", () => {
     assert.equal(r.code, 0, r.stderr)
     assert.deepEqual(seen, [...paths.keys()])
     assert.deepEqual(
-      r.stderr.trimEnd().split("\n"),
+      r.stderr
+        .trimEnd()
+        .split("\n")
+        .map((line) => splitNext(line).head),
       [...paths].map(([dir, file]) => `KNOWLEDGE-DOCUMENT-MATCH ${JSON.stringify(join(dir, file))}`),
     )
     assert.match(read(`${idOf(r.stdout)}.md`), /배포는 담당자가 직접 확인한다/)
@@ -155,7 +166,7 @@ describe("적기", () => {
     ] as const) {
       const r = await run(["add", ...args])
       assert.equal(r.code, 2, r.stderr)
-      assert.match(r.stdout, new RegExp(`^KNOWLEDGE-MISSING ${name}$`, "m"))
+      assert.match(r.stdout, new RegExp(`^KNOWLEDGE-MISSING ${name}\\. 다음: `, "m"))
     }
     assert.deepEqual(files(), [])
   })
@@ -170,11 +181,11 @@ describe("적기", () => {
     const token = `ghp_${"Z".repeat(36)}`
     const r = await add("team", "주제", `배포 토큰은 ${token} 이다`)
     assert.equal(r.code, 1)
-    assert.match(r.stdout, /^KNOWLEDGE-SECRET 사실 github-token$/m)
+    assert.match(r.stdout, /^KNOWLEDGE-SECRET 사실 github-token\. 다음: /m)
     assert.doesNotMatch(r.stdout + r.stderr, new RegExp(token))
     const mail = await add("team", "주제", "사실", "--source", "ops@example.com 의 답")
     assert.equal(mail.code, 1)
-    assert.match(mail.stdout, /^KNOWLEDGE-SECRET 출처 email$/m)
+    assert.match(mail.stdout, /^KNOWLEDGE-SECRET 출처 email\. 다음: /m)
     assert.doesNotMatch(mail.stdout + mail.stderr, /ops@example\.com/)
     assert.deepEqual(files(), [])
   })
@@ -184,7 +195,7 @@ describe("적는 기준", () => {
   test("두 조건을 확인했다는 표시가 없으면 저장하지 않고 두 조건을 보여 준 뒤 종료 코드 2로 끝난다", async () => {
     const r = await run(["add", "--layer", "team", "--topic", "배포 서버 DNS 변경", "--fact", "운영 담당에게 요청해야 바뀐다", "--source", "변경 요청 메일"])
     assert.equal(r.code, 2)
-    assert.match(r.stdout, /^KNOWLEDGE-UNCHECKED$/m)
+    assert.match(r.stdout, /^KNOWLEDGE-UNCHECKED\. 다음: /m)
     assert.match(r.stderr, /몇 달 뒤에도 맞는다/)
     assert.match(r.stderr, /소스코드, 설정, 저장소 문서, 그 서비스의 위키로 알 수 없다/)
     assert.deepEqual(files(), [])
@@ -207,7 +218,7 @@ describe("적는 기준", () => {
     for (const [fact, reason] of cases) {
       const r = await add("team", "조회 결과", fact, "--source", "사용자 확인")
       assert.equal(r.code, 1, fact)
-      assert.match(r.stdout, new RegExp(`^KNOWLEDGE-REFUSED ${reason}$`, "m"), fact)
+      assert.match(r.stdout, new RegExp(`^KNOWLEDGE-REFUSED ${reason}\\. 다음: `, "m"), fact)
     }
     assert.deepEqual(files(), [])
   })
@@ -264,7 +275,7 @@ describe("층 설정", () => {
     writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify({ knowledge: { layers: ["org", "team"] } }))
     const bad = await add("personal", "주제", "사실", "--source", "s")
     assert.equal(bad.code, 1)
-    assert.match(bad.stdout, /^KNOWLEDGE-LAYER personal org,team$/m)
+    assert.match(bad.stdout, /^KNOWLEDGE-LAYER personal org,team\. 다음: /m)
     assert.deepEqual(files(), [])
     assert.equal((await add("team", "주제", "사실", "--source", "s")).code, 0)
   })
@@ -321,7 +332,7 @@ describe("같은 주제 합치기", () => {
     await run(["set", "--id", id, "--status", "뺌", "--note", "이미 문서에 있다"])
     const again = await add("team", "주제", "뒤에 온 사실", "--source", "s")
     assert.equal(again.code, 1)
-    assert.equal(again.stdout, `KNOWLEDGE-DROPPED ${id} 이미 문서에 있다\n`)
+    assert.equal(heads(again.stdout), `KNOWLEDGE-DROPPED ${id} 이미 문서에 있다\n`)
     assert.doesNotMatch(read(`${id}.md`), /뒤에 온 사실/)
   })
 
@@ -497,7 +508,8 @@ describe("지식 파일 거두기", () => {
     note("deploy.md", "배포 절차")
     note("dns.md", "DNS 절차")
     const id = (await add("team", "배포 절차", "운영 담당에게 요청한다", "--source", "실측 2026-12-14")).stdout.trim().split(" ")[1]
-    assert.deepEqual(await run(["harvest"]), { code: 0, stdout: `KNOWLEDGE-FILE ${join(filesDir(), "deploy.md")}\nKNOWLEDGE-FILE ${join(filesDir(), "dns.md")}\n`, stderr: "" })
+    const found = await run(["harvest"])
+    assert.deepEqual({ ...found, stdout: heads(found.stdout) }, { code: 0, stdout: `KNOWLEDGE-FILE ${join(filesDir(), "deploy.md")}\nKNOWLEDGE-FILE ${join(filesDir(), "dns.md")}\n`, stderr: "" })
     const moved = await run(["moved", "--file", join(filesDir(), "deploy.md"), "--id", id])
     assert.equal(moved.code, 0, moved.stderr)
     assert.match(moved.stdout, /^KNOWLEDGE-MOVED deploy\.md [0-9a-f]{8}\n$/)
@@ -583,6 +595,6 @@ describe("공개 지식 검색과 원고 확인", () => {
     assert.equal((await run(["public", "--bundle", "ab12cd34", "--confirm", "공식 문서를 열어 확인했다"])).code, 2)
     assert.equal((await run(["public", "--bundle", "ab12cd34", "--confirm", "x", "--exclude", "a", "--version", "1"])).code, 2)
     const r = await run(["public", "--bundle", "ab12cd34", "--version", "1", "--confirm", "공식 문서를 열어 확인했다"])
-    assert.deepEqual([r.code, r.stdout.trim()], [1, "KNOWLEDGE-PUBLIC-REFUSED 묶음 ab12cd34 이 없다"])
+    assert.deepEqual([r.code, heads(r.stdout).trim()], [1, "KNOWLEDGE-PUBLIC-REFUSED 묶음 ab12cd34 이 없다"])
   })
 })

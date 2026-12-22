@@ -24,14 +24,13 @@ import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { followupLine, openFollowups } from "../core/followups.ts"
 import { expandArgs } from "../lib/args.ts"
+import { usageError } from "../lib/help/format.ts"
+import { FOLLOWUP_HELP, followupNext, recordHelp } from "../lib/help/records.ts"
 import { finishFollowup, loadFollowups } from "../lib/advance/followups.ts"
 import { real } from "../lib/fs.ts"
 import { mainCheckout, repoArgProblem } from "../lib/git.ts"
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 
-const USAGE = `사용법:
-  orch followup list [--all] [--repo DIR]
-  orch followup done <PR> [--note 글] [--no-finish] [--run RUN] [--repo DIR]`
 const OPTIONS = {
   ...MAIN_GUARD_OPTIONS,
   repo: { type: "string" },
@@ -46,30 +45,55 @@ function list(repo: string, all: boolean): number {
   const items = loadFollowups(repo)
   const shown = all ? items : openFollowups(items)
   if (shown.length === 0) console.log("FOLLOWUP-NONE")
-  for (const item of shown) console.log(followupLine(item))
+  for (const item of shown) console.log(followupNext(followupLine(item)))
   return 0
 }
 
-async function done(repo: string, pr: number, values: { note?: string; run?: string; "no-finish"?: boolean; "not-main"?: string }): Promise<number> {
-  const guard = guardWrite(repo, "followup done", values["not-main"], { prs: [String(pr)] })
+async function done(
+  repo: string,
+  pr: number,
+  values: {
+    note?: string
+    run?: string
+    "no-finish"?: boolean
+    "not-main"?: string
+  },
+): Promise<number> {
+  const guard = guardWrite(repo, "followup done", values["not-main"], {
+    prs: [String(pr)],
+  })
   if (guard.code !== 0) return guard.code
   // 끝내기와 마무리 다시 띄우기는 lib/advance/followups.ts 의 「끝내기」 가 맡는다. 배포 뒤 확인의 통과도 같은 함수를 부른다
-  const finished = await finishFollowup(repo, pr, { note: values.note, run: values.run, notMain: values["not-main"], noFinish: values["no-finish"] })
-  for (const line of finished.lines) console.log(line)
+  const finished = await finishFollowup(repo, pr, {
+    note: values.note,
+    run: values.run,
+    notMain: values["not-main"],
+    noFinish: values["no-finish"],
+  })
+  for (const line of finished.lines) console.log(followupNext(line))
   return finished.ok ? 0 : 1
+}
+
+function usageProblem(verb: string | undefined, problem: string): string {
+  const doc = FOLLOWUP_HELP[`followup ${verb}`]
+  return doc ? usageError(doc, problem) : `${problem}\n${recordHelp(FOLLOWUP_HELP, "followup", undefined)}`
 }
 
 export async function main(argv: string[]): Promise<number> {
   let parsed
   try {
-    parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ["note"]), options: OPTIONS, allowPositionals: true })
+    parsed = parseArgs({
+      args: expandArgs(argv, OPTIONS, ["note"]),
+      options: OPTIONS,
+      allowPositionals: true,
+    })
   } catch (e) {
-    process.stderr.write(`orch-followup: ${(e as Error).message}\n${USAGE}\n`)
+    process.stderr.write(`${usageProblem(argv[0], `orch-followup: ${(e as Error).message}`)}\n`)
     return 2
   }
   const { values, positionals } = parsed
   if (values.help) {
-    console.log(USAGE)
+    console.log(recordHelp(FOLLOWUP_HELP, "followup", positionals[0]))
     return 0
   }
   const repoArg = values.repo ?? "."
@@ -87,7 +111,7 @@ export async function main(argv: string[]): Promise<number> {
     process.stderr.write(`orch-followup: ${(e as Error).message.replace(/\s+/g, " ")}\n`)
     return 2
   }
-  process.stderr.write(`${USAGE}\n`)
+  process.stderr.write(`${usageProblem(verb, "orch-followup: 인자를 확인한다")}\n`)
   return 2
 }
 

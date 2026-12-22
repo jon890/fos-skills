@@ -1,6 +1,6 @@
 // 지식 후보(<orch 루트>/knowledge/<id>.md)를 적고, 고르고, 상태를 바꾼다.
 //
-// 파일 꼴과 판정은 core/knowledge.ts, 폴더와 잠금은 lib/records/knowledge.ts, 적는 기준과 상태의 뜻은 references/knowledge-candidates.md 가 소유한다.
+// 파일 꼴과 판정은 core/knowledge.ts, 폴더와 잠금은 lib/records/knowledge.ts, 적는 기준은 references/knowledge-candidates.md 가 소유한다.
 // 근거는 docs/features/knowledge-candidates/design.md 의 「명령」 이다. 묶음과 보내기, 회신 읽기도 lib/records/knowledge.ts 가 한다.
 //
 // 사용법:
@@ -25,7 +25,7 @@
 //            --fix 는 맥락 문서 저장소의 틀린 쪽(<층>/<층 안의 파일>)을 고칠 사실이다. 종류가 기존 쪽 고침이 된다. 둘은 함께 주지 않는다
 //     list   한 줄에 후보 하나를 `<id>\t<종류>\t<층>\t<상태 칸>\t<주제>` 로 id 순서대로 낸다. --open 이면 보류, 후보, 보냄만 낸다
 //     set    상태를 바꾼다. 보류와 후보와 보냄은 뺌으로, 보냄과 저장소 문서 후보, 자기 세션에서 직접 처리할 본문에 든 후보는 넘김으로 바꿀 수 있다. --note 는 이유나 PR 주소다.
-//            뺌의 이유가 이미 뺀 후보와 같으면 스킬 개선 후보를 하나 만든다. 같은 이유 비교는 references/knowledge-candidates.md 가 소유한다
+//            뺌의 이유가 이미 뺀 후보와 같으면 스킬 개선 후보를 하나 만든다. 같은 이유 비교는 core/knowledge.ts 의 repeatedDropReason 이 한다
 //     bundle 아침 처리(orch night morning)와 같은 묶음 단계를 혼자 돌린다. 보낸 결과를 먼저 읽고, 오늘(06시 경계) 묶음 본문을
 //            previews/knowledge-<날짜>/bundle.md 에 쓴다. --rebuild 는 오늘 묶음을 지금 후보로 다시 만든다. 메인 코디네이터만 부른다
 //     send   승인된 묶음 카드(KNOWLEDGE-BUNDLE 줄의 카드 id, 기본 knowledge-<날짜>)를 확인하고 빼지 않은 후보를 맥락 문서 저장소 메인에 요청 하나로 보낸다.
@@ -40,6 +40,15 @@
 //            확인을 남겨야 상주 루프가 승인 카드를 만든다(lib/records/knowledge-public-review.ts)
 //     harvest 옮기지 않은 지식 파일을 한 줄에 하나씩 낸다. 세션 마무리 보고와 압축 직후 안내도 같은 목록을 보인다
 //     --repo orch 루트를 찾을 저장소. 기본은 작업 디렉터리다. 워크트리에서 불러도 주 checkout 의 orch 루트에 쌓인다
+//
+// 상태(설계의 「후보 파일」):
+//     보류                출처가 없다. 넘기지 않는다. 출처가 있는 사실이 더해지면 후보가 된다
+//     후보                넘길 수 있다
+//     보냄: R<번호> <날짜>  맥락 문서 저장소 쪽 회신을 기다린다. 회신대로 넘김이나 뺌이 된다
+//     보냄: 직접 <날짜>     본문 파일을 만들어 적용할 차례다
+//     넘김: <PR 주소>       반영됐다
+//     뺌: <이유>            사용자가 뺐거나 받는 쪽이 거절했다. 같은 주제는 다시 적지 않는다
+//     사실은 보류와 후보에만 더한다. 보냈거나 넘긴 주제의 새 사실은 새 후보가 되고 `이전` 칸이 앞 후보를 가리킨다
 //
 // 출력:
 //     KNOWLEDGE-ADDED <id> <상태>              새 파일을 만들었다
@@ -87,6 +96,8 @@ import { parseArgs } from "node:util"
 import { findSecret } from "../core/knowledge-secrets.ts"
 import { textProblem } from "../core/knowledge.ts"
 import { expandArgs } from "../lib/args.ts"
+import { usageError } from "../lib/help/format.ts"
+import { documentMatchNext, KNOWLEDGE_HELP, knowledgeHelp, knowledgeNext } from "../lib/help/knowledge.ts"
 import { git } from "../lib/git.ts"
 import { harvestRecordFile, markKnowledgeMoved, unmovedKnowledgeFilesOf } from "../lib/records/knowledge-harvest.ts"
 import { addCandidate, bundleStep, configuredLayers, isOpen, knowledgeDir, scan, sendBundle, setStatus, writerOf } from "../lib/records/knowledge.ts"
@@ -95,31 +106,6 @@ import { confirmDraft, type ConfirmInput } from "../lib/records/knowledge-public
 import { searchPublic } from "../lib/records/knowledge-public-search.ts"
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { OPEN_MAIN_OPTIONS, openMainUsage, type OpenMainOptions } from "../lib/coordinator/open-main.ts"
-
-const CRITERIA_RULES = ["몇 달 뒤에도 맞는다. 날짜가 붙은 조사 결과, 실측 수치, 지금 상태는 아니다.", "소스코드, 설정, 저장소 문서, 그 서비스의 위키로 알 수 없다."]
-
-const USAGE = [
-  "사용법: orch knowledge add --criteria-checked --layer 층 --topic 주제 --fact 사실 [--source 출처] [--repo-doc 경로 | --fix 쪽 경로] [--repo DIR]",
-  "        orch knowledge list [--open] [--repo DIR]",
-  "        orch knowledge set --id ID --status 뺌|넘김 --note 글 [--repo DIR]",
-  "        orch knowledge bundle [--rebuild] [--repo DIR]",
-  "        orch knowledge send --card <카드 id> (--version V | --chat --version V) [--direct] [--repo DIR]",
-  "        orch knowledge send ... --open-main <사용자 답> [--agent claude|codex] [--model 이름] [--after-unknown <안내 시각>]",
-  "        orch knowledge moved --file <from-workers/knowledge 아래 파일> (--id 후보 id[,...] | --none 이유) [--repo DIR]",
-  "        orch knowledge harvest [--repo DIR]",
-  "        orch knowledge search --topic 주제 [--repo DIR]",
-  "        orch knowledge public --bundle 묶음 (--version V --confirm 확인 근거 [--by 역할] | --exclude 후보 id --reason 이유 | --edit 공개 문서 경로 --file 본문 파일) [--repo DIR]",
-  "--criteria-checked 는 아래 두 조건을 확인했다는 표시다. 없으면 저장하지 않는다.",
-  ...CRITERIA_RULES.map((rule) => `- ${rule}`),
-  "--source 에는 링크, 메일 제목, 날짜가 적힌 담당자 확인을 적는다.",
-  "사실은 12/17, 2026-12-17 같은 날짜나 조사에서, 실측 으로 시작하면 저장하지 않는다.",
-  "이 업무를 하려면 알아야 하는 핵심 사실만 적는다. 설정과 소스코드로 알 수 있는 것, 공개 도구의 사용법과 오류, 한 번의 장애 대응이나 일회성 조치는 적지 않는다.",
-  "출처가 실측이고 주제가 설정이나 명령이거나, 사실이 오류 코드나 HTTP 상태 코드이면 저장하되 KNOWLEDGE-SUSPECT 로 알린다.",
-  "출처가 비면 보류로 남고 넘기지 않는다. 비밀값과 이메일 주소는 적지 않는다. 사람 이름 대신 역할을 쓴다.",
-  "이 저장소 문서가 원본인 사실은 --repo-doc 에 그 문서 경로를 준다. 맥락 문서의 틀린 쪽은 --fix 에 그 쪽 경로를 주고 --fact 에 맞는 사실을 적는다.",
-  "후보는 주 checkout 의 orch 루트에 쌓인다.",
-  "뺌의 --note 가 이미 뺀 후보의 이유와 같으면 스킬 개선 후보를 하나 만든다. 비교는 references/knowledge-candidates.md 를 본다.",
-].join("\n")
 
 const OPTIONS = {
   "criteria-checked": { type: "boolean" },
@@ -187,7 +173,14 @@ type Values = OpenMainOptions & {
 class Usage extends Error {}
 
 function out(line: string): void {
-  process.stdout.write(`${line}\n`)
+  process.stdout.write(`${knowledgeNext(line)}\n`)
+}
+
+// add 는 거절할 때도 적는 기준을 보여야 해서 도움말 전체를 낸다
+function usageProblem(verb: string | undefined, problem: string): string {
+  const doc = KNOWLEDGE_HELP[`knowledge ${verb}`]
+  if (!doc) return `${knowledgeHelp(undefined)}\nknowledge: ${problem}`
+  return verb === "add" ? `${knowledgeHelp(verb)}\nknowledge: ${problem}` : usageError(doc, `knowledge: ${problem}`)
 }
 
 function warn(line: string): void {
@@ -347,7 +340,7 @@ function add(repo: string, values: Values): number {
     return 1
   }
   out(`KNOWLEDGE-${result.action === "added" ? "ADDED" : "MERGED"} ${result.id} ${result.status}`)
-  for (const file of matchingDocuments(repo, fact)) process.stderr.write(`KNOWLEDGE-DOCUMENT-MATCH ${JSON.stringify(file)}\n`)
+  for (const file of matchingDocuments(repo, fact)) process.stderr.write(`${documentMatchNext(`KNOWLEDGE-DOCUMENT-MATCH ${JSON.stringify(file)}`, result.id)}\n`)
   for (const kind of suspectKinds(topic, fact, source)) {
     process.stderr.write(`KNOWLEDGE-SUSPECT ${kind}\n`)
     warn(
@@ -396,7 +389,12 @@ function set(repo: string, values: Values): number {
 function bundle(repo: string, values: Values): number {
   const guard = guardWrite(repo, "knowledge bundle", values["not-main"])
   if (guard.code !== 0) return guard.code
-  return bundleStep(repo, { mode: "explicit", rebuild: values.rebuild === true, warn })
+  return bundleStep(repo, {
+    mode: "explicit",
+    rebuild: values.rebuild === true,
+    warn,
+    out,
+  })
 }
 
 async function send(repo: string, values: Values): Promise<number> {
@@ -412,7 +410,17 @@ async function send(repo: string, values: Values): Promise<number> {
   }
   const guard = guardWrite(repo, "knowledge send", values["not-main"])
   if (guard.code !== 0) return guard.code
-  const code = await sendBundle(repo, { card, version, chat: values.chat === true, direct: values.direct === true, run, openMain: values, notMain: values["not-main"], warn })
+  const code = await sendBundle(repo, {
+    card,
+    version,
+    chat: values.chat === true,
+    direct: values.direct === true,
+    run,
+    openMain: values,
+    notMain: values["not-main"],
+    warn,
+    out,
+  })
   if (code === 2) throw new Usage("카드 id 나 승인 인자를 확인한다")
   return code
 }
@@ -475,13 +483,20 @@ function publicDraft(repo: string, values: Values): number {
   if (values.confirm !== undefined) {
     const version = Number(values.version)
     if (!Number.isInteger(version) || version < 1) throw new Usage("--confirm 은 확인한 원고 버전 --version 이 필요하다")
-    input = { by: values.by?.trim() || "받는 메인 확인 담당", note: values.confirm, version }
+    input = {
+      by: values.by?.trim() || "받는 메인 확인 담당",
+      note: values.confirm,
+      version,
+    }
   } else if (values.exclude !== undefined) {
     if (!values.reason?.trim()) throw new Usage("--exclude 는 --reason 이 필요하다")
     input = { exclude: values.exclude, reason: values.reason }
   } else {
     if (!values.file) throw new Usage("--edit 는 --file 이 필요하다")
-    input = { edit: values.edit!, text: readFileSync(resolve(values.file), "utf8") }
+    input = {
+      edit: values.edit!,
+      text: readFileSync(resolve(values.file), "utf8"),
+    }
   }
   const done = confirmDraft(repo, short, input, new Date().toISOString())
   if (!done.ok) {
@@ -501,17 +516,17 @@ export async function main(argv: string[]): Promise<number> {
       allowPositionals: true,
     })
   } catch (e) {
-    process.stderr.write(`${USAGE}\nknowledge: ${(e as Error).message}\n`)
+    process.stderr.write(`${usageProblem(argv[0], (e as Error).message)}\n`)
     return 2
   }
   const values = parsed.values as Values
   if (values.help) {
-    out(USAGE)
+    process.stdout.write(`${knowledgeHelp(parsed.positionals[0])}\n`)
     return 0
   }
   const [command, ...rest] = parsed.positionals
   if (!["add", "list", "set", "bundle", "send", "moved", "harvest", "search", "public"].includes(command ?? "") || rest.length > 0) {
-    process.stderr.write(`${USAGE}\nknowledge: 명령은 add, list, set, bundle, send, moved, harvest, search, public 가운데 하나다\n`)
+    process.stderr.write(`${knowledgeHelp(undefined)}\nknowledge: 명령은 add, list, set, bundle, send, moved, harvest, search, public 가운데 하나다\n`)
     return 2
   }
   const repo = values.repo ?? process.cwd()
@@ -529,7 +544,7 @@ export async function main(argv: string[]): Promise<number> {
     return set(repo, values)
   } catch (e) {
     if (e instanceof Usage) {
-      process.stderr.write(`${USAGE}\nknowledge: ${e.message}\n`)
+      process.stderr.write(`${usageProblem(command, e.message)}\n`)
       return 2
     }
     throw e
