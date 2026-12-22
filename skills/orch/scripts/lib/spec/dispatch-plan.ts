@@ -84,18 +84,24 @@ export function dispatchReferences(body: string, offset: number): { plans: Map<s
   return { plans, designs }
 }
 
-export function changeFiles(doc: string): string[] {
+// 변경 파일 표의 첫 칸 판독은 plan 의 verify_task.ts manifest 와 같다. 백틱 경로가 하나면 설명이 붙어도 읽고,
+// 백틱이 든 행인데 첫 칸의 경로가 하나가 아니면 unread 에 넣는다
+export function changeRows(doc: string): { paths: string[]; unread: string[] } {
   const paths: string[] = []
+  const unread: string[] = []
   const parts = sections(doc)
   const files = parts.get("변경 파일") ?? parts.get("Critical Files") ?? ""
   for (const row of splitLines(files)) {
-    if (!row.trimStart().startsWith("|")) continue
-    const file = /^`([^`]+)`$/.exec(cellsOf(row)[0] ?? "")?.[1]
-    if (!file) continue
-    const path = removePrefix(file, "./")
-    paths.push(path)
+    if (!row.trimStart().startsWith("|") || !row.includes("`")) continue
+    const found = [...(cellsOf(row)[0] ?? "").matchAll(TICK)]
+    if (found.length === 1) paths.push(removePrefix(found[0][1], "./"))
+    else unread.push(row.trim())
   }
-  return paths
+  return { paths, unread }
+}
+
+export function changeFiles(doc: string): string[] {
+  return changeRows(doc).paths
 }
 
 export function planReferences(text: string): Map<string, number> {

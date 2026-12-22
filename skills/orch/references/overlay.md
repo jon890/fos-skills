@@ -176,6 +176,7 @@ ORCH=$(node -e 'const fs=require("node:fs"),os=require("node:os"),p=require("nod
    - `MIGRATE-KEEP` 은 저장소 파일에 남길 줄, `MIGRATE-CHANGED` 는 저장소가 고쳤지만 최신 공통 규칙으로 바뀌어 지워질 줄이다. 지키려면 사본의 이름 표시에 `keep` 을 붙이고 다시 본다.
    - 공통 규칙으로 옮긴 일반 규칙(대기열, 검사 기다리기, stash 와 강제 push)이 다른 문장으로 남아 있으면 적용 전에 사본에서 지우거나 이름을 붙인다.
    - `MIGRATE-BLOCKED` 가 있으면 안내한 명령으로 값을 정하거나 사본을 고친다.
+   - 설정의 값과 사본의 값이 다르면 두 값을 보이고 적용을 막는다. 쓸 값을 정해 설정이나 사본을 같게 맞춘다.
 5. 남길 줄을 확인했으면 미리보기가 낸 지문으로 적용한다. `orch spec common-migrate --repo <저장소> --apply --confirm <지문>`
 6. `common-check` 를 다시 돌려 0 으로 끝나는지 본다. 올리기 전에 기다리던 띄우기는 실패로 빠졌으니 다시 띄운다.
 

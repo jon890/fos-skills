@@ -22,6 +22,7 @@
 - worker 는 진행 보드(`board.json`)를 수정하거나 `orch board step`, `mark`, `set` 을 부르지 않는다. <!-- orch-rule: no-board-edit -->
 - 지시서 범위 밖의 파일은 고치지 않는다. <!-- orch-rule: spec-scope -->
   - 다른 worker 가 동시에 다른 일을 한다.
+  - 계획을 쓴 worker 는 계획 검사를 통과한 뒤 구현하기 전에 `orch spec lint --plan <계획 폴더> <지시서>` 를 돌린다. `PLAN-PATHS-MISSING` 파일은 한 번에 모아 `ask` 로 묻는다.
 
 ### 커밋과 문서
 
@@ -55,6 +56,8 @@
 ### PR과 리뷰
 
 - **PR 생성은 지시서가 허락한 경우에만 한다.** 새 지시서는 `permissions`의 `pr-create`, 기존 지시서는 `허락:` 줄을 본다. <!-- orch-rule: pr-permission -->
+  - 이 허락은 자기가 연 PR 의 본문 수정을 포함한다. 다른 PR 의 본문은 고치지 않는다. 댓글과 리뷰 허락은 따로 본다.
+  - 허락이 없는데 본문을 고쳐야 하면 고칠 본문 파일을 보고에 적는다.
   - 허락이 없으면 push 까지만 하고 `orch worker report --body` 로 알린다.
   - base 는 {{BASE}} 다.
   - 다른 PR 브랜치를 base 로 두지 않는다.

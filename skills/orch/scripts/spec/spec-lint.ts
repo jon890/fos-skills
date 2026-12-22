@@ -36,9 +36,13 @@
 // glob 은 Python 의 fnmatch 규칙이다. `*` 는 `/` 도 넘는다. 옮기기 전 spec-lint.py 와 판정이 같게 하려는 것이다.
 //
 // 검사 (발견마다 `<파일>:<줄>: <종류>: <내용>` 한 줄):
-//     겹침        두 지시서의 담당 경로가 같은 파일을 가리킨다. 둘 다 glob 이면 패턴끼리도 대조한다.
+//     겹침        두 지시서가 같은 파일을 구체 경로(glob 과 폴더가 아닌 것)로 적었거나, 먼저 띄운 worker 가 실제로 고친 파일이
+//                 새 지시서의 담당 경로에 든다. 고친 파일은 띄운 기록의 워크트리에서 그 worker 의 기준 브랜치와 갈라진 뒤의 커밋, 커밋하지 않은 변경,
+//                 추적하지 않는 새 파일을 모두 센다(lib/launch/worker-changes.ts). 리뷰와 검증 지시서의 워크트리는 세지 않는다. 선언이 겹치지 않아도 막는다.
+//                 폴더나 glob 만 겹치면 `겹침 경고` 로 알리고 통과한다. 아직 띄우지 않은 지시서끼리도 같다.
+//                 띄운 worker 의 워크트리를 읽지 못하면 선언이 겹치는 것만으로 막는다.
 //                 변경 조각 폴더(`*/changes`, 끝의 `/`, `/*`, `/**`)와 오버레이의 `추가 전용 폴더` 는 겹침으로 보지 않는다. 조각은 PR 마다 다른 파일이다.
-//                 같은 조각 파일 경로를 두 지시서가 적으면 지금처럼 겹침이다. 폴더가 아닌 더 넓은 glob 과 조각 파일도 겹침이다
+//                 같은 조각 파일 경로를 두 지시서가 적으면 지금처럼 겹침이다. 고친 파일 대조에서도 조각 파일은 담당에 그 경로를 적었을 때만 본다
 //     코디네이터  담당 경로가 코디네이터 소유 경로와 겹친다
 //     소유        담당 경로가 다른 지시서 소유로 정한 경로와 겹친다
 //     없음        백틱 안의 함수 호출 꼴(`name()`, `Class.method()`)이 저장소에 없다(`git grep -w`)
@@ -73,6 +77,8 @@
 //                 설계 문서의 예상 경로를 담당에 옮겨 worker 가 실제 위치를 다시 찾아야 했다(후보 spec-owned-path-missing)
 //     계획 경로   지시서가 가리키는 tasks/<계획>/ 의 phase 문서에서 변경 파일 표를 읽어 paths 나 담당에 없는 경로를 경고한다.
 //                 신규 파일도 경로 글자와 담당 glob 으로 대조한다. 계획 폴더나 index.json 을 가리키면 그 폴더 바로 아래 phase 를 본다.
+//                 --plan <계획 폴더> 지시서 는 이 대조만 한다. 빠진 파일을 `PLAN-PATHS-MISSING` 으로 모두 내고 1, 없으면 `PLAN-PATHS-OK` 와 0,
+//                 변경 파일 표를 읽지 못하거나 경로 하나를 읽지 못한 행(`PLAN-PATHS-UNREAD`)이 있으면 2 다. 담당 경로가 없는 지시서는 대조하지 않고 0 이다. worker 가 계획 검사를 통과한 뒤 부른다
 //     시작 전 실측 설계의 `PR N 시작 전 실측: …` 줄이 이번 PR 에 해당하는데 지시서의 `## 배경` 에 `PR N 시작 전 실측 결과: …` 줄이 없으면 경고한다.
 //                 지시서가 적은 설계와, 그 경로를 생략한 구현 단계의 스펙 옆 design.md 를 본다. PR 번호는 보드 줄, 브랜치, 구현 단계 순으로 고른다.
 //                 번호가 없고 설계에서 실측을 요구한 PR 이 하나면 그 PR 을 본다. 두 검사 모두 새 작업 지시서의 코드 블록 밖을 본다.
@@ -204,21 +210,22 @@ import { featureSpecOf, featureSpecTarget, featureStageLine, prRowLine, prRowOf,
 import { legacyMergeHoldLines, readSpecFrontmatter, specOutputPaths, type FrontmatterRead } from "../lib/spec/spec-frontmatter.ts"
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, dirname, extname, isAbsolute, join, normalize, relative } from "node:path"
+import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
-import { changeFiles, dispatchReferences, ownedPaths, phasePaths, readDispatchDocument, type LoopSource } from "../lib/spec/dispatch-plan.ts"
+import { changeFiles, changeRows, dispatchReferences, ownedPaths, phasePaths, readDispatchDocument, type LoopSource } from "../lib/spec/dispatch-plan.ts"
 import { isFile, realPath } from "../lib/fs.ts"
 import { readKeys } from "../core/config-zone.ts"
 import { loadConfig } from "../lib/config.ts"
 import { allLaunches } from "../lib/launch/launched.ts"
 import { besideWarnings } from "../lib/launch/worker-spec-copy.ts"
+import { launchedChanges } from "../lib/launch/worker-changes.ts"
 import { launchHistory } from "../lib/launch/launch-history.ts"
 import { defaultBase, git } from "../lib/git.ts"
 import { orchDir, pathOf, requireMigrated } from "../lib/paths.ts"
 import { readMoves } from "../lib/cleanup/legacy-handoff.ts"
-import { reviewPrOfSpec } from "../lib/review/review.ts"
+import { reviewPrOf, reviewPrOfSpec, verifySpecOf } from "../lib/review/review.ts"
 import { prDecisionOf } from "../lib/spec/completion.ts"
 import { boardPath } from "../lib/board/board-file.ts"
 import { boardQuery, readBoard } from "../lib/board/board.ts"
@@ -254,6 +261,7 @@ import { COMMANDS, GROUPS } from "../lib/commands.ts"
 const USAGE = [
   "사용법: spec-lint.ts --repo DIR [--overlay FILE] [--base BRANCH] [--spec-ref REF | --spec-root DIR] [--worktree DIR] [--active FILE ...] [--recommended JSON|none] [--json] SPEC [SPEC ...]",
   "        spec-lint.ts --repo DIR [--overlay FILE] --check-overlay [--base main] [SPEC ...]",
+  "        spec-lint.ts --repo DIR --plan <계획 폴더> SPEC",
 ].join("\n")
 
 const DEFAULT_FORBIDDEN = ["--no-verify", "push --force", "push -f ", "reset --hard", "pkill", "killall"]
@@ -652,6 +660,19 @@ function changesDirClaim(pattern: string, appendOnly: readonly string[] = []): b
   return /(?:^|\/)changes$/.test(bare) || appendOnly.includes(bare)
 }
 
+// glob 도 폴더도 아닌, 파일 하나를 가리키는 담당 경로
+function singleFile(repo: Repo, pattern: string): string | null {
+  const p = pattern.trim().replace(/^\.\//, "")
+  if (!p || /[*?[]/.test(p) || p.endsWith("/") || repo.files.some((f) => f.startsWith(`${p}/`))) return null
+  return p
+}
+
+// 담당 glob 에 드는 고친 파일. 변경 조각은 PR 마다 다른 파일이라 담당에 그 경로를 그대로 적었을 때만 센다
+function changedHits(repo: Repo, glob: string, changed: string[], appendOnly: readonly string[]): string[] {
+  const named = singleFile(repo, glob)
+  return changed.filter((file) => covers(glob, file) && (file === named || !(/(?:^|\/)changes\//.test(file) || appendOnly.some((dir) => file.startsWith(`${dir}/`)))))
+}
+
 function readOverlay(path: string | null): { coordinator: string[]; owners: [string, string][]; forbidden: string[]; appendOnly: string[] } {
   const coordinator: string[] = []
   const owners: [string, string][] = []
@@ -1046,6 +1067,35 @@ function readLoopSpec(repoRoot: string, source: LoopSource, target: string): { t
 const PREMEASURE = /^\s*(?:[-*+]\s+)?PR\s+([1-9]\d*)\s+시작 전 실측(?:\s*\(\d{4}-\d{2}-\d{2}\))?\s*:\s*\S/
 const PREMEASURE_RESULT = /^\s*(?:[-*+]\s+)?PR\s+([1-9]\d*)\s+시작 전 실측 결과\s*:[ \t]*[^\s<{]/
 
+// 계획 문서의 변경 파일 가운데 담당 경로 밖의 것. 띄울 때의 「계획 경로」 경고와 --plan 대조가 같이 쓴다
+function outsideOwned(doc: string, owned: [string, number][]): string[] {
+  return changeFiles(doc).filter((path) => !owned.some(([glob]) => covers(glob, path)))
+}
+
+// --plan. worker 가 계획 검사를 통과한 뒤 구현하기 전에 부른다. 띄울 때는 계획이 없어 빠진 담당 경로를 찾지 못한다
+function checkPlanPaths(repo: string, specPath: string, plan: string): number {
+  const spec = readSpec(specPath)
+  if (spec.owned.length === 0) {
+    process.stdout.write("PLAN-PATHS-OK 지시서에 담당 경로가 없어 대조하지 않았다\n")
+    return 0
+  }
+  const source: LoopSource = { root: repo }
+  const docs = phasePaths(repo, source, resolve(plan)).map((phase) => ({ phase, doc: readDispatchDocument(repo, source, phase) ?? "" }))
+  const unread = docs.flatMap(({ phase, doc }) => changeRows(doc).unread.map((row) => `PLAN-PATHS-UNREAD (${basename(phase)}) 첫 칸에서 경로 하나를 읽지 못했다: ${row}\n`))
+  process.stdout.write(unread.join(""))
+  if (unread.length === 0 && !docs.some(({ doc }) => changeFiles(doc).length > 0)) {
+    process.stderr.write(`spec-lint: ${plan} 의 phase 문서에서 변경 파일 표를 읽지 못해 대조하지 못했다\n`)
+    return 2
+  }
+  const missing = new Map<string, string>()
+  for (const { phase, doc } of docs) for (const path of outsideOwned(doc, spec.owned)) if (!missing.has(path)) missing.set(path, basename(phase))
+  for (const [path, phase] of missing) process.stdout.write(`PLAN-PATHS-MISSING \`${path}\` (${phase}) 담당 경로 밖이다\n`)
+  if (missing.size > 0) return 1
+  if (unread.length > 0) return 2
+  process.stdout.write("PLAN-PATHS-OK\n")
+  return 0
+}
+
 function dispatchDocumentWarnings(spec: Spec, repo: Repo, source: LoopSource): Draft[] {
   if (spec.document.format === "frontmatter" && spec.document.meta.kind !== "work") return []
   if (reviewPrOfSpec(spec.text) !== null || interimOf(spec.text) !== null) return []
@@ -1061,10 +1111,8 @@ function dispatchDocumentWarnings(spec: Spec, repo: Repo, source: LoopSource): D
       seenPhases.add(phase)
       const doc = readDispatchDocument(repo.root, source, phase)
       if (doc === null) continue
-      for (const path of changeFiles(doc)) {
-        if (!spec.owned.some(([glob]) => covers(glob, path))) {
-          warnings.push(draft(spec.name, line, "계획 경로", `\`${phase}\` 의 변경 파일 \`${path}\` 가 담당 경로 밖에 있다. paths 또는 담당에 넣거나 계획을 고친다`))
-        }
+      for (const path of outsideOwned(doc, spec.owned)) {
+        warnings.push(draft(spec.name, line, "계획 경로", `\`${phase}\` 의 변경 파일 \`${path}\` 가 담당 경로 밖에 있다. paths 또는 담당에 넣거나 계획을 고친다`))
       }
     }
   }
@@ -1258,7 +1306,23 @@ function launchedBefore(root: string, path: string, warnings: Draft[]): boolean 
   }
 }
 
-function lint(repo: Repo, specs: string[], overlay: string | null, active: string[], source: LoopSource, worktree: string, recommend: Recommend): { errors: Draft[]; warnings: Draft[] } {
+// 리뷰와 검증 지시서의 워크트리는 남의 PR head 를 꺼낸 것이라 그 차이가 그 worker 의 변경이 아니다
+function readsPr(spec: Spec): boolean {
+  const { document } = spec
+  if (document.format === "frontmatter" && ["review", "verify"].includes(document.meta.kind)) return true
+  return reviewPrOf(spec.name, spec.text) !== null || verifySpecOf(spec.text)
+}
+
+function lint(
+  repo: Repo,
+  specs: string[],
+  overlay: string | null,
+  active: string[],
+  source: LoopSource,
+  defaultBranch: string,
+  worktree: string,
+  recommend: Recommend,
+): { errors: Draft[]; warnings: Draft[] } {
   const { coordinator, owners, forbidden, appendOnly } = readOverlay(overlay)
   const errors: Draft[] = []
   const warnings: Draft[] = []
@@ -1268,21 +1332,44 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
   const parsed = [...new Map([...specs, ...active].map((s) => [normalize(s), s])).values()].map(readSpec)
   let required: boolean | undefined
 
+  // 새로 띄우는 지시서가 아닌, 이미 띄운 지시서만 고친 파일을 읽는다
+  const running = (spec: Spec) => launched.has(spec.path) && !targets.has(spec.path) && !readsPr(spec)
+  const changes = new Map(
+    parsed.filter(running).map((spec) => [spec.path, launchedChanges(repo.root, spec.path, spec.document.format === "frontmatter" ? spec.document.meta.pr_base : undefined, defaultBranch)]),
+  )
+
   for (let i = 0; i < parsed.length; i += 1) {
     for (const b of parsed.slice(i + 1)) {
       const a = parsed[i]
+      const fresh = targets.has(a.path) || targets.has(b.path)
+      const unread = fresh && [a, b].some((spec) => changes.get(spec.path) === null)
       for (const [ga, na] of a.owned) {
         for (const [gb] of b.owned) {
           // 조각 폴더는 PR 마다 다른 파일이라 폴더끼리, 폴더와 다른 경로를 겹침으로 보지 않는다.
           // 같은 조각 파일 경로와, 폴더가 아닌 glob 과 조각 파일은 overlap 이 그대로 본다.
           if (changesDirClaim(ga, appendOnly) || changesDirClaim(gb, appendOnly)) continue
-          if (overlap(repo, ga, gb)) {
-            const blocking = targets.has(a.path) || targets.has(b.path)
-            const kind = blocking ? "겹침" : "겹침 경고"
-            const findings = blocking ? errors : warnings
-            findings.push(draft(a.name, na, kind, `\`${ga}\` 와 ${b.name} 의 \`${gb}\``))
-          }
+          if (!overlap(repo, ga, gb)) continue
+          const file = singleFile(repo, ga)
+          const blocking = fresh && (unread || (file !== null && file === singleFile(repo, gb)))
+          const why = unread ? " (띄운 worker 의 워크트리를 읽지 못해 고친 파일을 확인하지 못했다)" : ""
+          const findings = blocking ? errors : warnings
+          findings.push(draft(a.name, na, blocking ? "겹침" : "겹침 경고", `\`${ga}\` 와 ${b.name} 의 \`${gb}\`${why}`))
         }
+      }
+    }
+  }
+
+  for (const spec of parsed.filter((s) => targets.has(s.path))) {
+    for (const other of parsed.filter(running)) {
+      for (const [glob, no] of spec.owned) {
+        const hits = changedHits(repo, glob, changes.get(other.path) ?? [], appendOnly)
+        if (hits.length === 0) continue
+        const shown = hits
+          .slice(0, 5)
+          .map((f) => `\`${f}\``)
+          .join(", ")
+        const more = hits.length > 5 ? ` 외 ${hits.length - 5}개` : ""
+        errors.push(draft(spec.name, no, "겹침", `\`${glob}\` 와 ${other.name} 의 worker 가 고친 ${shown}${more}`))
       }
     }
   }
@@ -1510,7 +1597,9 @@ export function lintSpecs(options: LintOptions): Finding[] {
   const loopBase = (options.base ?? defaultBase(options.repo) ?? "main").replace(/^origin\//, "")
   const source: LoopSource = options.specRoot ? { root: options.specRoot } : { ref: options.specRef ?? `origin/${loopBase}` }
   const { errors, warnings } =
-    options.specs.length > 0 ? lint(repo, options.specs, overlay, options.active ?? [], source, options.worktree ?? "", options.recommend ?? liveRecommend()) : { errors: [], warnings: [] }
+    options.specs.length > 0
+      ? lint(repo, options.specs, overlay, options.active ?? [], source, defaultBase(options.repo) ?? "main", options.worktree ?? "", options.recommend ?? liveRecommend())
+      : { errors: [], warnings: [] }
   if (options.checkOverlay) errors.push(...checkOverlay(options.repo, overlay, options.base ?? "main"))
   return [...errors.map((d) => ({ ...d, blocking: true })), ...warnings.map((d) => ({ ...d, blocking: false }))]
 }
@@ -1559,6 +1648,7 @@ export function main(argv: string[], recommend?: Recommend): number {
       "spec-ref": { type: "string" },
       worktree: { type: "string" },
       active: { type: "string", multiple: true },
+      plan: { type: "string" },
       recommended: { type: "string" },
       json: { type: "boolean" },
       help: { type: "boolean", short: "h" },
@@ -1580,6 +1670,13 @@ export function main(argv: string[], recommend?: Recommend): number {
   if (specs.length === 0 && !values["check-overlay"]) {
     process.stderr.write("spec-lint: 지시서를 하나 이상 주거나 --check-overlay 를 준다\n")
     return 2
+  }
+  if (values.plan !== undefined) {
+    if (specs.length !== 1 || !isFile(specs[0])) {
+      process.stderr.write(`${USAGE}\nspec-lint: --plan 은 읽을 수 있는 지시서 하나와 함께 준다\n`)
+      return 2
+    }
+    return checkPlanPaths(values.repo, specs[0], values.plan)
   }
   const active = values.active ?? []
   const missing = [...specs, ...active].filter((s) => !isFile(s))
