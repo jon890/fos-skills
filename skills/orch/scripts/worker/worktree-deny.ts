@@ -31,8 +31,9 @@ import { dirname, join } from "node:path"
 import { expandArgs } from "../lib/args.ts"
 import { isFile } from "../lib/fs.ts"
 import { git } from "../lib/git.ts"
+import { renderHelp, usageError } from "../lib/help/format.ts"
+import { DENY as HELP } from "../lib/help/worker.ts"
 
-const USAGE = "사용법: worktree-deny.ts <워크트리>"
 const DENY = ["Bash(pkill:*)", "Bash(killall:*)", "Bash(gh pr merge:*)"]
 const ALLOW = ["Bash(orch pr reply:*)"]
 // 이미 만들어진 워크트리 설정에 남은 낡은 규칙. 이름 준 공간의 reset 까지 막는다
@@ -43,11 +44,11 @@ export function main(raw: string[]): number {
   // 옵션이 --help 하나라 접두가 겹칠 일이 없다
   const argv = expandArgs(raw, { help: { type: "boolean" } })
   if (argv.length === 1 && (argv[0] === "--help" || argv[0] === "-h")) {
-    process.stdout.write(`${USAGE}\n`)
+    process.stdout.write(`${renderHelp(HELP)}\n`)
     return 0
   }
   if (argv.length !== 1) {
-    process.stderr.write(`${USAGE}\n`)
+    process.stderr.write(`${usageError(HELP, "worktree-deny: 워크트리 하나를 준다")}\n`)
     return 2
   }
   return addDenyRules(argv[0], (line) => process.stderr.write(`${line}\n`))

@@ -150,8 +150,13 @@ import { readKeys } from "../core/config-zone.ts"
 import { loadConfig } from "../lib/config.ts"
 import type { Context, TickResult } from "./steps/context.ts"
 import { dropStaleErrors } from "./steps/errors.ts"
-import { ciEntries, iso, lines, log, oneLine, setLogFile, stallEntries } from "./steps/shared.ts"
+import { ciEntries, iso, lines, log as writeLog, oneLine, setLogFile, stallEntries } from "./steps/shared.ts"
+import { LOOP_NEXT } from "../lib/help/loop.ts"
+import { next } from "../lib/help/tools.ts"
 import { worktreeSshAgentLines } from "../lib/launch/ssh-agent.ts"
+
+// 짧은 출력의 판정 줄에는 할 일을 붙인다(lib/help/loop.ts). 긴 출력과 loop.log 의 줄은 그대로다
+const log = (line: string): void => writeLog(short() ? next(line, LOOP_NEXT) : line)
 
 function startWaitMs(): number {
   return envMs("ORCH_LOOP_START_WAIT_SEC", 30)

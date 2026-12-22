@@ -79,6 +79,8 @@ import { pyStr as text } from "../lib/py.ts"
 import { senderOf } from "../core/message-fields.ts"
 import { EXPIRY_PREFIX, expiryTime } from "../core/questions.ts"
 import { decisionBlocks, decisionLines, decisionProblems as blockFormatProblems, LINE_BREAK, missingAnswers } from "../core/decision-blocks.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { ASK } from "../lib/help/worker.ts"
 
 const decisionProblems = (question: string): string[] => blockFormatProblems(question, { isFile })
 
@@ -93,26 +95,7 @@ function asked(id: string, output: string): void {
   process.stdout.write(short() ? `ASKED ${id}\n` : `ASKED ${id}\n${output}\n`)
 }
 
-const USAGE = [
-  "사용법: orch worker ask [--from HANDLE] (--question TEXT | --question-file FILE)",
-  "                        [--options CSV] [--run ID] [--force] [--decision] [--temp-ok] [--expires-at ISO]",
-  "        orch worker ask --check-answer TEXT (--question TEXT | --question-file FILE)",
-  "HANDLE 은 dispatch 머리말의 --from 값이고, 없으면 ORCA_TERMINAL_HANDLE 을 쓴다. 질문을 전경에서 보내고 긴 본문은 --question-file 로 준다.",
-  '질문에 세션 임시 폴더 경로가 있으면 거절한다. 코디네이터가 읽을 파일은 "$(orch paths root)/from-workers/" 에 두고, 기록용 경로면 --temp-ok 를 붙인다.',
-  "사용자가 정할 결정에만 --decision 을 붙인다. 한 질문에 결정 블록을 최대 4개 담는다.",
-  "  결정: 무엇을 정하는지 한 줄",
-  "  배경: 왜 지금 정해야 하는지",
-  "  선택지:",
-  "  - 선택지 이름: 고르면 생기는 결과",
-  "  - 선택지 이름: 고르면 생기는 결과",
-  "  권장: 선택지 이름. 이유",
-  "화면 결정은 블록에 `종류: 화면` 과 `시안: <HTML 파일 절대경로>` 를 한 줄씩 넣는다.",
-  "기기 코드처럼 시간 안에 써야 하는 값은 바로 보내지 않는다. 먼저 「준비되면 답해 달라」 는 준비 신호를 묻고,",
-  "답을 받은 뒤 새 값을 내 --expires-at <만료 시각, ISO 8601> 을 붙여 보낸다. 질문 끝에 `만료:` 줄이 붙고, 지난 시각이면 보내지 않는다.",
-  "0 ASKED 또는 3 SENT-RUN 이면 턴을 끝낸다. Orca 가 깨우면 orca orchestration check 로 답을 읽는다.",
-  "0 answer: 줄에 답이 있으면 적용한다. 5 면 출력된 미확인 메시지를 읽고, 질문이 여전히 필요하면 같은 명령을 다시 부른다.",
-  "2 면 오류 안내를 따른다. 질문이 닿았는지 알 수 없으면 다시 보내기 전에 orca orchestration check 로 확인한다.",
-].join("\n")
+const USAGE = renderHelp(ASK)
 // ask 가 바로 돌아오게 주는 --timeout-ms. 끝난 worker 의 ask 는 Orca 가 답이 올 때까지 막아 두므로 짧게 끊는다(머리 주석).
 // ORCH_ASK_RETURN_MS 는 이 값을 바꾼다. 테스트만 쓴다. 테스트가 main 을 같은 프로세스에서 부르므로 부를 때마다 읽는다
 const askReturnMs = (): number => Number(process.env.ORCH_ASK_RETURN_MS) || 5_000

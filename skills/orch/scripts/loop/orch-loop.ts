@@ -221,11 +221,19 @@ import { notifyFollowups } from "./steps/followups.ts"
 import { notifyNightLog } from "./steps/night-log.ts"
 import { recordTestTimes } from "./steps/test-times.ts"
 import { recordCycles } from "./steps/limit-cycles.ts"
+import { renderHelp, usageError } from "../lib/help/format.ts"
+import type { HelpDoc } from "../lib/help/format.ts"
+import { LOOP_HELP } from "../lib/help/loop.ts"
 
-const USAGE = [
-  "사용법: orch-loop.ts --repo DIR [--run ID] [--specs-dir DIR] (--start [--take-over [--confirmed TEXT]] | --stop [--all] [--force] | --status | --foreground) [--once]",
-  "        orch-loop.ts --repo DIR [--run ID] [--specs-dir DIR] --tick --tick-number N [--fast | --slow]",
-].join("\n")
+// --help 와 사용법 오류의 도움말. 사람은 `orch loop <동작>` 으로 부르므로 동작마다 그 도움말을 낸다
+const HELP: Record<Mode, HelpDoc> = {
+  start: LOOP_HELP["loop start"],
+  stop: LOOP_HELP["loop stop"],
+  status: LOOP_HELP["loop status"],
+  foreground: LOOP_HELP["loop run"],
+  tick: LOOP_HELP["loop run"],
+}
+const helpFor = (argv: string[]): HelpDoc => HELP[MODES.find((name) => argv.includes(`--${name}`)) ?? "start"]
 
 const SELF = fileURLToPath(import.meta.url)
 
@@ -370,7 +378,7 @@ async function executeMain(argv: string[], entrypoint: string, tickRunner?: Tick
     } as const
     values = parseArgs({ args: expandArgs(argv, options), options }).values
     if (values.help) {
-      process.stdout.write(`${USAGE}\n`)
+      process.stdout.write(`${renderHelp(helpFor(argv))}\n`)
       return 0
     }
     const chosen = MODES.filter((name) => values[name])
@@ -393,7 +401,7 @@ async function executeMain(argv: string[], entrypoint: string, tickRunner?: Tick
     }
     if (mode === "foreground") interval = aliveSec()
   } catch (e) {
-    process.stderr.write(`${USAGE}\norch-loop: ${(e as Error).message}\n`)
+    process.stderr.write(`${usageError(helpFor(argv), `orch-loop: ${(e as Error).message}`)}\n`)
     return 2
   }
   const repo = mainCheckout(resolve(values.repo as string))

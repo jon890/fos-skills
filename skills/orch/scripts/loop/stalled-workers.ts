@@ -34,8 +34,10 @@ import { collectStages, collectWorkers, movementSettings, screenMarks, stageLine
 import type { StageVerdict, WorkerVerdict } from "../lib/advance/movement.ts"
 import { short } from "../lib/output.ts"
 import { workerRows } from "../lib/worker/workers.ts"
+import { renderHelp, usageError } from "../lib/help/format.ts"
+import { LOOP_HELP } from "../lib/help/loop.ts"
 
-const USAGE = "사용법: stalled-workers.ts --repo DIR [--run ID]... [--idle-min N] [--json]"
+const HELP = LOOP_HELP["loop stalled"]
 
 class Usage extends Error {}
 
@@ -60,15 +62,15 @@ export function main(argv: string[]): number {
   try {
     ;({ values } = parseArgs({ args: expandArgs(argv, options, ["repo", "run", "idle-min"]), options, allowPositionals: false }))
   } catch (e) {
-    process.stderr.write(`${USAGE}\nstalled-workers: ${(e as Error).message}\n`)
+    process.stderr.write(`${usageError(HELP, `stalled-workers: ${(e as Error).message}`)}\n`)
     return 2
   }
   if (values.help) {
-    process.stdout.write(`${USAGE}\n`)
+    process.stdout.write(`${renderHelp(HELP)}\n`)
     return 0
   }
   if (!values.repo) {
-    process.stderr.write(`${USAGE}\nstalled-workers: --repo 가 필요하다\n`)
+    process.stderr.write(`${usageError(HELP, "stalled-workers: --repo 가 필요하다")}\n`)
     return 2
   }
   const repo = real(values.repo)
