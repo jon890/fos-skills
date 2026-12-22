@@ -4,9 +4,21 @@ worker 를 띄운 뒤 코디네이터가 무엇을 기다리고, 깨어나면 �
 알림을 받았으면 [루프 알림](#루프-알림) 표에서 제목의 첫 낱말을 찾는다.
 압축, 플러그인 갱신, 세션 마무리처럼 때가 정해진 일은 그 아래 절에 있다.
 
+| 낱말 | 뜻 |
+| --- | --- |
+| Orca, `orca` | 터미널과 메시지를 관리하는 앱과 그 명령이다. `orch` 는 그 위에서 도는 이 스킬의 명령이다 |
+| 코디네이터, worker | 일을 나눠 맡기고 머지까지 책임지는 세션과, 지시서를 받아 일하는 세션이다 |
+| 지시서, 후속 지시서 | worker 에게 넘기는 작업 파일과, 이미 띄운 worker 에게 더 보내는 작업 파일이다 |
+| Run | 코디네이터 하나와 그 worker 들을 묶는 단위다. 저장소에 쓰는 일은 메인 Run 하나가 맡는다 |
+| dispatch | worker 를 한 번 띄운 기록이다. 명령의 `<id>` 에는 알림 본문에 있는 이 번호를 넣는다 |
+| 상주 루프 | 저장소마다 하나 떠서 질문, CI, 머지, 정리를 지켜보는 프로세스다 |
+| 머지 큐 | PR 을 차례로 검사하고 머지하는 orch 명령이다. GitHub 의 merge queue 가 아니다 |
+| 보드 | 진행 항목과 단계, 승인 대기를 보여 주는 목록이다. `[auto]` 는 바로 띄울 단계, `[ask]` 는 사용자에게 물을 단계다 |
+| 인스턴스 | orch 를 돌리는 컴퓨터 하나다. 제공자는 Claude, Codex 같은 모델 회사다 |
+
 ## 기다리기 시작
 
-1. 저장소마다 `orch loop start` 를 한 번 부른다. 상주 루프가 떠서 질문, CI, 머지, 정리를 대신 지켜본다.
+1. 저장소마다 `orch loop start` 를 한 번 부른다. 상주 루프가 뜬다.
 2. 턴을 끝낸다. worker 의 질문과 보고, 루프의 알림이 오면 Orca 가 코디네이터를 깨운다. 따로 기다리는 명령은 없다.
 
 루프는 저장소의 메인 코디네이터 한 명이 맡는다. `orch loop start` 가 막히면 [`requests.md`](requests.md#orch-loop-start-가-막을-때) 를 따른다.
@@ -20,9 +32,9 @@ worker 를 띄운 뒤 코디네이터가 무엇을 기다리고, 깨어나면 �
 | --- | --- |
 | worker 의 질문 | [`replying.md`](replying.md) 대로 답하거나 사용자에게 묻는다 |
 | `준비됨 #<PR>, head <SHA>` | [완료 검증](verification.md)을 한다 |
-| `worker_done` | 이것만으로 완료로 보지 않는다. [완료 검증](verification.md)대로 PR 이 MERGED 인지와 근거를 확인한다 |
+| `worker_done` | 이것만으로 완료로 보지 않는다. [머지 전에 온 완료 보고](#머지-전에-온-완료-보고)가 아니면 [완료 검증](verification.md)을 한다 |
 | `APPROVED <id>`, `REVISE <id>`, `DECLINED <id>` | 사용자가 보드 창에서 누른 답이다. [보드 승인](replying.md#보드-승인)을 따른다 |
-| 그 밖의 대문자 제목 | [루프 알림](#루프-알림) 표에서 찾는다 |
+| 그 밖의 제목 | [루프 알림](#루프-알림) 표에서 찾는다 |
 
 `worker_done`, 머지, 배포를 확인했으면 그 보드 항목의 다음 단계도 본다.
 다음 단계가 `[auto]` 나 `[ask]` 면 [다음 단계 이어 가기](replying.md#다음-단계-이어-가기)를 따른다.
@@ -30,11 +42,9 @@ worker 를 띄운 뒤 코디네이터가 무엇을 기다리고, 깨어나면 �
 ## 루프 알림
 
 제목의 첫 낱말이 알림 이름이다. 제목이 한국어인 몇 가지는 표에 그 제목을 적었다. 할 일이 "없음" 이면 읽고 넘어간다.
-표에 없는 이름은 `skills/orch/scripts` 전체에서 그 낱말을 찾는다.
+표에 없는 이름은 orch 스킬 폴더의 `scripts/` 전체에서 그 낱말을 찾는다.
 
 - "(모음)" 이 붙은 알림은 급하지 않아 `DIGEST` 한 통으로 모아서 온다. 나머지는 바로 온다.
-- dispatch 는 worker 를 한 번 띄운 기록이고, 알림 본문의 `<dispatch>` 는 그 번호다.
-- Run 은 코디네이터 하나와 그 worker 들을 묶는 단위다.
 - HEAD 는 PR 의 마지막 커밋이다.
 
 | 알림 | 뜻 | 할 일 |
@@ -42,14 +52,14 @@ worker 를 띄운 뒤 코디네이터가 무엇을 기다리고, 깨어나면 �
 | **worker** | | |
 | `UNANSWERED` | 기술 질문에 10분 넘게 답하지 않았다 | 본문의 질문마다 답한다. [답하지 않은 질문](#답하지-않은-질문)을 본다 |
 | `DECISION-PENDING` | 사용자가 정할 질문이 왔다 | [결정 질문](user-report.md#결정-질문) 형식으로 묻고, 답을 원래 질문에 보낸다. 이미 물은 것은 다시 묻지 않는다 |
-| `WORKER-LOST` | 일이 남은 worker 의 터미널이나 연결이 사라졌다 | [끊긴 worker 다시 띄우기](launch.md#끊긴-worker-다시-띄우기)를 따른다. 커밋하지 않은 변경부터 확인한다 |
+| `WORKER-LOST` | 일이 남은 worker 의 터미널이나 연결이 사라졌다 | [사라진 worker](#사라진-worker)를 따른다 |
 | `WORKER-LIMITED` | worker 가 사용 한도에 걸렸다 | 사용자에게 묻지 않고 다음 제공자로 넘긴다. [사용 한도에 걸린 worker](#사용-한도에-걸린-worker)를 본다 |
 | `WORKER-STALLED` | worker 화면이 오류나 빈 입력란에서 멈췄다 | `orch worker screen <터미널>` 로 화면을 보고 `orch worker send` 로 이어 가게 한다 |
 | `WORKER-IDLE` | 움직임이 없거나(`idle`) 프로세스가 끝났다(`exited`) | `idle` 이면 `orch worker continue --dispatch <id>`, `exited` 면 `WORKER-LOST` 와 같다 |
 | `DONE-RETURNED` | 머지 전에 온 완료 보고를 루프가 worker 에게 되돌렸다 | 없음. 그 worker 를 완료로 보지 않는다 |
 | `DONE-SUSPECT` | 완료 보고에 근거가 없고, 루프가 되돌리지 못했다 | [머지 전에 온 완료 보고](#머지-전에-온-완료-보고)를 따른다 |
 | `DONE-HANDOFF` | 다른 인스턴스로 넘기는 중이라 완료 보고를 되돌리지 않았다 | 없음. 넘기기를 그만두려면 본문의 두 명령을 차례로 부른다 |
-| `OLD-RUN-WORKER` | 메인을 넘겨받은 뒤에도 옛 Run 에 worker 가 남았다 | 마지막 보고를 읽는다. worker 가 쉬면 `orch loop start --take-over` 로 옮긴다 |
+| `OLD-RUN-WORKER` | 메인을 넘겨받은 뒤에도 옛 Run 에 worker 가 남았다 | 마지막 보고를 읽는다. worker 의 턴이 끝났으면 `orch loop start --take-over` 로 옮긴다 |
 | **PR 과 CI** | | |
 | `CI-FAILED` | PR 의 검사가 실패했다. 본문 끝이 처리 결과다 | [CI 실패 알림](#ci-실패-알림)에서 처리 결과를 찾는다 |
 | `CONFLICT-STALLED` | 충돌을 풀 worker 를 띄웠지만 시작하다 멈췄다 | 화면을 확인하고 다시 띄울지 사용자에게 묻는다 |
@@ -102,11 +112,11 @@ worker 를 띄운 뒤 코디네이터가 무엇을 기다리고, 깨어나면 �
 | `LOOP-HANDLE-MOVED` | 다른 터미널이 이 Run 의 루프를 가져갔다 | 이 세션은 코디네이터 일을 멈춘다 |
 | `LOOP-QUESTION-FENCED` | 루프가 이 Run 의 질문을 읽지 못한다 | 지금 코디네이터 터미널에서 본문의 명령을 부른다 |
 | `MAIN-TAKEN` | 다른 Run 이 이 저장소의 메인을 넘겨받았다 | 이 세션은 그 저장소에 쓰는 명령을 멈춘다 |
-| `NOT-MAIN` | 메인이 아닌 Run 이 이유를 적고 이 저장소에 썼다 | 본문의 명령과 이유를 읽고 지금 하는 일과 겹치는지 본다 |
+| `NOT-MAIN` | 메인이 아닌 Run 이 이 저장소에 쓰는 orch 명령을 불렀다 | 본문의 명령과 이유를 읽고 지금 하는 일과 겹치는지 본다 |
 | `WATCH-ERROR` (모음) | 루프의 한 단계가 실패했다. 세 번 이어지면 바로 온다 | 모아서 왔으면 없음. 바로 왔으면 본문의 이유를 고친다 |
 | `HOOK-FAIL` | 저장소가 둔 `tick` 이벤트 핸들러가 실패했다 | [실패 줄 읽기](hooks.md#실패-줄-읽기)를 보고 핸들러를 고친다 |
 | `NETWORK-DOWN`, `NETWORK-UP` (모음) | GitHub 연결이 끊겼다가 돌아왔다 | 없음 |
-| `LEGACY-NOTICE` (모음) | 옛 버전이 남긴 알림이다 | 본문의 알림 이름을 이 표에서 찾는다 |
+| `LEGACY-NOTICE` (모음) | 옛 버전의 루프가 전하지 못한 알림이다 | 본문의 알림 이름을 이 표에서 찾는다 |
 | **기록과 모델** | | |
 | `NIGHT-LOG` | 처리하지 않은 밤사이 기록이 있다 | `orch night morning` 을 부르고 [아침 처리](night-log.md#아침-처리)를 따른다 |
 | `TEST-TIMES-SLOW` | 느린 테스트를 보드에 올렸다 | 항목 `test-speed-slow` 의 다음 단계를 정한다. 기록은 `orch test-times top` 으로 본다 |
@@ -137,12 +147,22 @@ worker 를 띄운 뒤 코디네이터가 무엇을 기다리고, 깨어나면 �
 
 ### 답하지 않은 질문
 
-`UNANSWERED` 본문의 질문마다 `orch worker send --reply-to <질문 id>` 로 답한다. 방법은 [질문과 막힘에 답하기](replying.md#질문과-막힘에-답하기)에 있다.
+`UNANSWERED` 본문의 질문마다 `orch worker send --dispatch <id> --reply-to <질문 id> --body "<답>"` 로 답한다.
+방법은 [질문과 막힘에 답하기](replying.md#질문과-막힘에-답하기)에 있다.
 
 아래 질문은 답해도 목록에 남는다. `orch question close <질문 id> --reason <이유>` 로 닫는다.
 
 - 답이 `terminal_not_found` 로 실패했다. 질문한 터미널이 사라져 답할 곳이 없다.
 - 다른 컴퓨터에서 온 질문에 이미 답했다. 이쪽에서는 답했는지 알 수 없다.
+
+### 사라진 worker
+
+1. 워크트리에서 `git status` 와 `git log` 로 끝난 커밋과 커밋하지 않은 변경을 확인한다. 변경은 버리지 않고 그대로 둔다.
+2. 본문에 남은 프로세스의 PID 와 `kill` 명령이 있으면 그 PID 만 끈다.
+3. `orch worker resume --dispatch <id>` 로 앞 세션을 이어 간다.
+4. 이어지지 않으면 [끊긴 worker 다시 띄우기](launch.md#끊긴-worker-다시-띄우기)대로 지시서에 이어서 할 일을 적고 새로 띄운다.
+
+같은 알림은 다시 오지 않으므로 받은 자리에서 처리한다.
 
 ### 사용 한도에 걸린 worker
 
@@ -162,9 +182,10 @@ PR 이 열려 있거나 아직 없는데 `worker_done` 이 오면, 루프가 같
 1. 본문의 이유와 PR 상태를 확인한다.
 2. 일이 남았으면 `orch worker continue --dispatch <id>` 를 부른다. 같은 지시서로 이어 맡는다.
 3. 일시 중지한 worker 라고 적혀 있으면 다시 시작할 때까지 그대로 둔다.
-4. 일이 끝났으면 [완료 검증](verification.md)을 한다.
+4. 일이 끝났으면 [완료 검증](verification.md)대로 PR 이 MERGED 인지와 근거를 확인한다.
 
-사람이 머지하는 PR 은 열린 채 `worker_done` 이 와도 정상이다. 루프가 되돌리지 않는다.
+지시서에 `merge.by: human` 을 적은 PR 은 사람이 머지한다. 열린 채 `worker_done` 이 와도 정상이고 루프가 되돌리지 않는다.
+그때는 MERGED 를 기다리지 않고 근거를 확인한 뒤 사용자에게 머지할 PR 을 알린다.
 이때도 완료 기준이 `준비됨` 보고를 요구했는데 그 보고가 없으면 `DONE-SUSPECT` 가 온다.
 
 PR 을 열지 않는 일은 지시서의 `permissions` 에 `pr-create` 를 적지 않는다.
@@ -196,7 +217,7 @@ worker 가 보고 없이 턴을 끝냈다는 Orca 메시지(`Worker stopped with
 | worker 가 할 차례다 | 같은 턴에 띄운다 |
 | 사건을 기다려야 한다 | `orch board step <항목> <번호> wait "<조건>"` 으로 이유를 남긴다 |
 | 사용자 승인이 필요하다 | 단계를 `[ask]` 로 바꾸고 [보드 승인](replying.md#보드-승인)을 따른다 |
-| 이미 끝났다 | 보드 상태를 맞춘다 |
+| 단계가 이미 끝났다 | 보드 상태를 맞춘다 |
 
 ## 못 맞춘 머지 알림
 
@@ -208,17 +229,17 @@ worker 가 보고 없이 턴을 끝냈다는 Orca 메시지(`Worker stopped with
 | 그런 단계가 없다 | `orch board add-step <항목> "<PR 이 한 일>" --on "<PR> merge"` |
 | `stages` 필드가 있는 마일스톤 항목이다 | `--on` 을 붙이지 않는다. 사건 단계가 지워졌는지 확인하고 남은 단계를 직접 끝낸다 |
 
-단계 글은 80자까지다. 넘는 옛 줄은 줄여서 보낸다. 다음 보드 동기화가 그 단계를 끝낸다.
+단계 글은 80자까지다. 이미 80자가 넘는 단계는 글을 줄여서 보낸다. 다음 보드 동기화가 그 단계를 끝낸다.
 
 ## 압축 뒤에 이어서 진행하기
 
 대화가 압축되면 Claude Code 훅이 "압축 직후 orch 상태" 목록을 보여 준다. 진행 중인 항목, 답하지 않은 질문, 열린 승인이 들어 있다.
 
-1. `orch status` 로 루프가 살아 있는지 본다. `LOOP-DEAD` 면 `orch loop start` 를 부른다.
+1. `orch status` 와 `orch doctor --run` 으로 루프가 살아 있는지 본다. `LOOP-DEAD` 면 `orch loop start` 를 부른다.
 2. 목록의 항목마다 `orch board show <항목>` 으로 단계와 기다리는 조건을 다시 읽는다.
 3. PR, worker, 답변의 지금 상태를 확인하고 다음 단계를 진행하거나 사용자에게 묻는다.
 
-"개 더" 가 보이면 그 줄의 명령으로 나머지를 본다. 목록이 비었으면 `orch board list` 와 `orch status` 로 이어갈 일을 찾는다.
+"개 더" 가 보이면 그 줄의 명령으로 나머지를 본다. 목록이 비었거나 나오지 않으면 `orch board list` 와 `orch status` 로 이어갈 일을 찾는다.
 
 ## 플러그인을 갱신한 뒤
 
@@ -276,7 +297,7 @@ worker 가 보고 없이 턴을 끝냈다는 Orca 메시지(`Worker stopped with
 코디네이터가 둘이면 질문을 놓치거나 답이 두 번 간다.
 터미널 기록이 없는 옛 루프는 `orch loop stop` 뒤 `orch loop start` 로 다시 띄운다.
 
-WAITER-LEFT 는 없어진 대기 명령의 프로세스가 남았다는 출력이다. pid 를 확인하고 출력이 안내한 `kill` 명령으로 끝낸다.
+WAITER-LEFT 는 `orch doctor` 와 `orch loop start` 의 출력이다. 없어진 대기 명령의 프로세스가 남았다는 뜻이다. pid 를 확인하고 출력이 안내한 `kill` 명령으로 끝낸다.
 
 `RETIRED` 와 종료 코드 2 가 나오면 없어진 명령이다. `orch wait` 는 부를 필요가 없다. Orca 가 깨운다.
 `orch worker nudge` 대신 `orch worker send` 를, 화면을 볼 때는 `orch worker screen <터미널>` 을 쓴다.
