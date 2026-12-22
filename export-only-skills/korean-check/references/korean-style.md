@@ -160,3 +160,4 @@ grep -rn "<후보 표기>" docs/ CLAUDE.md
 금지어 목록은 위 매핑 표 하나뿐이다.
 
 어색한 말 매핑 표에 항목을 더하거나 뺄 때는 [`checker-maintenance.md`](checker-maintenance.md)를 읽는다.
+이 정책의 뜻을 바꾸면 핵심만 옮긴 [`korean-core.md`](korean-core.md)도 함께 고친다.
