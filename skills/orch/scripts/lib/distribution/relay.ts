@@ -389,14 +389,15 @@ export function answerRelay(env: Env, id: string, answer: string, opts: { follow
 // ---- 받은 메시지 ----
 
 export type Incoming = { messageId: string; message: RelayMessage; peer: Peer; runId: string; offline: boolean }
-export type Outcome = { outcome: "done" | "retry"; lines: Lines }
+// held 는 상대 등록을 고치면 결과가 바뀌는 거절이다. 부르는 쪽이 읽은 것으로 적지 않고 알림은 한 번만 낸다
+export type Outcome = { outcome: "done" | "retry" | "held"; lines: Lines }
 
-const skip = (messageId: string, why: string): Outcome => ({ outcome: "done", lines: [`HANDOFF-SKIP ${messageId} ${why}`] })
+const skip = (messageId: string, why: string, held = false): Outcome => ({ outcome: held ? "held" : "done", lines: [`HANDOFF-SKIP ${messageId} ${why}`] })
 
 // --sync 가 질문 전달 제목의 메시지를 넘긴다. 보낸 쪽 장치나 터미널은 --sync 가 이미 등록한 상대(peer)로 확인했다
 export function handleRelayMessage(env: Env, input: Incoming): Outcome {
   const { message: m, peer, messageId } = input
-  if (m.from !== peer.id || m.to !== env.selfId) return skip(messageId, "질문 전달의 보낸 맥이나 받는 맥이 등록한 값과 다르다")
+  if (m.from !== peer.id || m.to !== env.selfId) return skip(messageId, "질문 전달의 보낸 맥이나 받는 맥이 등록한 값과 다르다", true)
   switch (m.type) {
     case "question":
       return receiveQuestion(env, m, input)
@@ -413,9 +414,9 @@ export function handleRelayMessage(env: Env, input: Incoming): Outcome {
 
 function receiveQuestion(env: Env, m: QuestionMessage, input: Incoming): Outcome {
   const sent = readRecord(env.repo, m.handoff)
-  if (!sent || sent.role !== "send" || sent.peer.id !== input.peer.id) return skip(input.messageId, `이 맥이 그 상대로 보낸 인계 ${m.handoff} 의 기록이 없다`)
+  if (!sent || sent.role !== "send" || sent.peer.id !== input.peer.id) return skip(input.messageId, `이 맥이 그 상대로 보낸 인계 ${m.handoff} 의 기록이 없다`, sent?.role === "send")
   const rec = readRelay(env.repo, m.id)
-  if (rec && (rec.role !== "relay" || rec.peer !== input.peer.id)) return skip(input.messageId, `질문 ${m.id} 의 기록이 그 상대의 것이 아니다`)
+  if (rec && (rec.role !== "relay" || rec.peer !== input.peer.id)) return skip(input.messageId, `질문 ${m.id} 의 기록이 그 상대의 것이 아니다`, rec.peer !== input.peer.id)
   const verdict = questionVerdict(rec, m)
   const environment = input.peer.environment
   if (verdict === "duplicate") {
@@ -454,7 +455,7 @@ function receiveQuestion(env: Env, m: QuestionMessage, input: Incoming): Outcome
 
 function receiveAnswer(env: Env, m: AnswerMessage, peer: Peer, messageId: string): Outcome {
   const rec = readRelay(env.repo, m.id)
-  if (!rec || rec.role !== "ask" || rec.peer !== peer.id) return skip(messageId, `이 인스턴스가 그 상대로 보낸 질문 ${m.id} 의 기록이 없다`)
+  if (!rec || rec.role !== "ask" || rec.peer !== peer.id) return skip(messageId, `이 인스턴스가 그 상대로 보낸 질문 ${m.id} 의 기록이 없다`, rec?.role === "ask")
   const verdict = answerVerdict(rec, m)
   const reply = (result: AckResult) => ack(env, { ...rec, rev: m.rev }, "answer", result)
   if (verdict === "again") {
@@ -494,7 +495,7 @@ function receiveAnswer(env: Env, m: AnswerMessage, peer: Peer, messageId: string
 
 function receiveAck(env: Env, m: AckMessage, peer: Peer, messageId: string): Outcome {
   const rec = readRelay(env.repo, m.id)
-  if (!rec || rec.peer !== peer.id) return skip(messageId, `질문 ${m.id} 의 기록이 그 상대의 것이 아니다`)
+  if (!rec || rec.peer !== peer.id) return skip(messageId, `질문 ${m.id} 의 기록이 그 상대의 것이 아니다`, Boolean(rec))
   const at = iso()
   const lines: Lines = []
   if (m.of === "question" && rec.role === "ask") {
@@ -526,7 +527,7 @@ const CLOSED_TEXT: Record<ClosedBy, string> = { session: "원격 세션에서 �
 
 function receiveClosed(env: Env, m: ClosedMessage, peer: Peer, messageId: string): Outcome {
   const found = readRelay(env.repo, m.id)
-  if (found && (found.role !== "relay" || found.peer !== peer.id)) return skip(messageId, `질문 ${m.id} 의 기록이 그 상대의 것이 아니다`)
+  if (found && (found.role !== "relay" || found.peer !== peer.id)) return skip(messageId, `질문 ${m.id} 의 기록이 그 상대의 것이 아니다`, found.peer !== peer.id)
   const rec = found ?? closedBeforeQuestion(env, m, peer)
   if (!rec) return skip(messageId, `이 맥이 그 상대로 보낸 인계의 질문 ${m.id} 이 아니다`)
   const lines: Lines = []
@@ -553,7 +554,7 @@ function closedBeforeQuestion(env: Env, m: ClosedMessage, peer: Peer): RelayReco
 // 원격 쪽이 가져오기 요청을 받았다. 열린 질문을 닫아 알리고 되돌림은 잠금 밖에서 한다. 되돌림을 마친 뒤 온 요청은 무시한다
 function receivePull(env: Env, m: PullMessage, peer: Peer, messageId: string): Outcome {
   const received = readRecord(env.repo, m.id)
-  if (!received || received.role !== "receive" || received.peer.id !== peer.id) return skip(messageId, `이 인스턴스가 그 상대에게서 받은 인계 ${m.id} 의 기록이 없다`)
+  if (!received || received.role !== "receive" || received.peer.id !== peer.id) return skip(messageId, `이 인스턴스가 그 상대에게서 받은 인계 ${m.id} 의 기록이 없다`, received?.role === "receive")
   if (received.pullDoneAt) return { outcome: "done", lines: [] }
   received.pullRequestedAt ??= iso()
   writeRecord(env.repo, received)

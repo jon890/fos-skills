@@ -194,6 +194,17 @@ export function writeSeen(repo: string, seen: Set<string>): void {
   replaceFile(join(handoffDir(repo), "seen.json"), JSON.stringify([...seen].slice(-1000)) + "\n")
 }
 
+// 거절했지만 읽은 것으로 적지 않은 메시지 가운데 이미 알린 것. seen.json 과 나눠 두어 옛 seen.json 을 그대로 읽는다
+export function readNoticed(repo: string): Set<string> {
+  const file = join(handoffDir(repo), "noticed.json")
+  return new Set(existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as string[]) : [])
+}
+
+export function writeNoticed(repo: string, noticed: Set<string>): void {
+  mkdirSync(handoffDir(repo), { recursive: true })
+  replaceFile(join(handoffDir(repo), "noticed.json"), JSON.stringify([...noticed].slice(-1000)) + "\n")
+}
+
 export const finished = (record: HandoffRecord): boolean => (record.role === "send" ? record.state === "done" : record.state === "replied")
 
 // worker 시작을 막는 이 항목의 끝나지 않은 인계 번호

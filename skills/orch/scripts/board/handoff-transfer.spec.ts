@@ -3,12 +3,24 @@
 
 import assert from "node:assert/strict"
 import { readFileSync, rmSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import { parseMarker } from "../lib/distribution/claims.ts"
-import { formatAddress, formatMessage, formatReturnFailed, parseAddress, parseMessage, parseReturnFailed, readRecords, remoteSender, summaryProblem } from "../lib/distribution/handoff-records.ts"
+import {
+  formatAddress,
+  formatMessage,
+  formatReturnFailed,
+  lockFile,
+  parseAddress,
+  parseMessage,
+  parseReturnFailed,
+  readRecords,
+  remoteSender,
+  summaryProblem,
+} from "../lib/distribution/handoff-records.ts"
+import { setRepoCoordinator } from "../lib/distribution/multi-mac-policy.ts"
 import { claimMarker, ISSUE, KEY } from "../../tests/helpers/claims-data.ts"
-import { A, B, SUMMARY, world, handoff, send, syncB, syncA, items, issue, box, ok, holder, gitIn } from "../../tests/helpers/handoff-world.ts"
+import { A, B, SUMMARY, asMac, world, handoff, send, syncB, syncA, items, issue, box, ok, holder, gitIn } from "../../tests/helpers/handoff-world.ts"
 
 describe("맥 사이 인계", () => {
   test("보내기, 받기, 회신, 원본 정리가 이어지고 다시 돌려도 바뀌지 않는다", async () => {
@@ -181,6 +193,36 @@ describe("맥 사이 인계", () => {
     const done = await syncB(w)
     ok(done)
     assert.match(String(done.stdout), /HANDOFF-SKIP msg_1 보낸 쪽\(term_stranger on DEVICE-A\)이 이 저장소에 등록한 상대 코디네이터가 아니다/)
+    assert.equal(items(w.b).length, 0)
+  })
+
+  test("상대 등록이 틀려 거절한 인계는 읽은 것으로 적지 않고, 알림은 한 번만 내며, 설정을 고치고 다시 --sync 하면 한 번 처리한다", async () => {
+    const w = world()
+    ok(await send(w))
+    const mail = JSON.parse(readFileSync(w.box, "utf8"))
+    mail.messages[0].from_handle = `term_new on ${A.device}`
+    writeFileSync(w.box, JSON.stringify(mail))
+    assert.match(String((await syncB(w)).stdout), /HANDOFF-SKIP msg_1 /)
+    const again = await syncB(w)
+    ok(again)
+    assert.doesNotMatch(String(again.stdout), /HANDOFF-SKIP/, "설정이 그대로면 알림을 되풀이하지 않는다")
+    assert.match(String(again.stdout), /^HANDOFF-SYNC 0$/m)
+    await asMac(w, w.b, () => assert.ok(setRepoCoordinator(w.b.repo, A.id, "term_new")))
+    const fixed = await syncB(w)
+    ok(fixed)
+    assert.match(String(fixed.stdout), /^HANDOFF-RECEIVED issue-7 /m)
+    assert.equal(items(w.b).length, 1)
+    assert.match(String((await syncB(w)).stdout), /^HANDOFF-SYNC 0$/m, "받은 뒤에는 다시 처리하지 않는다")
+  })
+
+  test("옛 seen.json 에 적힌 메시지는 그대로 읽은 것으로 본다", async () => {
+    const w = world()
+    ok(await send(w))
+    const dir = await asMac(w, w.b, () => dirname(lockFile(w.b.repo)))
+    writeFileSync(join(dir, "seen.json"), JSON.stringify(["msg_1"]) + "\n")
+    const done = await syncB(w)
+    ok(done)
+    assert.match(String(done.stdout), /^HANDOFF-SYNC 0$/m)
     assert.equal(items(w.b).length, 0)
   })
 
