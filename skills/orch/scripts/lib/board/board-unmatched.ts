@@ -1,5 +1,7 @@
 // 못 맞춘 머지 기록. 모든 읽기·갱신은 파일 옆 잠금으로 보호한다.
 // 기록 실패는 머지 마무리를 실패로 바꾸지 않는다. 성공한 전송만 notified 에 남긴다.
+// 기록을 지우는 때(pruneUnmatched): 항목이 없어졌거나, 끝나지 않은 단계가 없거나, 이 PR 의 꼬리표가 붙은 단계가 끝났을 때다.
+//   다른 PR 의 꼬리표가 붙은 단계가 끝나도 이 PR 의 기록은 남는다.
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { LockTimeout, withFileLock } from "../../../../../modules/file-lock.ts"

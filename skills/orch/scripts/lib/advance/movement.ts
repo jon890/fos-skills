@@ -13,7 +13,7 @@
 // 멈춤 판정(judgeWorker. 위에서부터 처음 걸린 것):
 //   1. Orca 의 liveness(projection.liveness.verdict)가 exited 이고 settings.exited 가 true 면 exited. 프로세스가 끝났는데 dispatch 가 열려 있다
 //   2. 부르는 쪽이 기다리는 이유(waiting)를 주면 멈춤이 아니다. 루프는 그 Run 의 질문을 읽지 못한 것, 그 dispatch 가 보낸 미답변 질문,
-//      그 워크트리 저장소의 열린 Ready PR 이 CI 를 통과했거나 루프에서 최신화한 뒤 CI 를 기다리는 것을 준다.
+//      그 워크트리 저장소의 열린 PR 이 CI 를 통과했거나(Draft 도 같다), Ready PR 이 루프에서 최신화한 뒤 CI 를 기다리는 것을 준다.
 //      이유가 없어도 화면 기록(screen.background)에 백그라운드 작업 표시가 있으면 `백그라운드 작업을 기다린다(<표시>)` 로 멈춤이 아니다.
 //      백그라운드 셸이나 모니터가 끝나면 하네스가 worker 의 턴을 깨운다(core/screen.ts 의 「백그라운드 작업」). 2026-11-04 에 멈춤 16건 가운데
 //      13건이 이런 worker 였다
