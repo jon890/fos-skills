@@ -88,7 +88,14 @@ describe("queue 출력의 다음 할 일", () => {
       "  codex 봇이 재리뷰가 필요한 지적(P0·P1·P2)을 남겼다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다",
     ]) {
       const action = splitNext(gateNext(["GATE-FAIL 7", reason])[1]).action ?? ""
-      assert.match(action, /지적을 고쳐 push/)
+      assert.match(action, /지적을 고쳐 push.*이미 push 했으면.*review-request/)
+    }
+    // 재리뷰 상한의 이유는 기다리거나 다시 요청해도 풀리지 않아 리뷰 안내를 붙이지 않는다
+    for (const reason of [
+      "  리뷰 5/5회차(상한)의 봇 지적 스레드가 남았다. 지적을 고치고 스레드를 해결한다",
+      "  리뷰 5/5회차(상한)의 마지막 지적을 고친 커밋이 없다. 고친 커밋을 push 하면 코디네이터가 diff 를 확인한다",
+    ]) {
+      assert.equal(splitNext(gateNext(["GATE-FAIL 7", reason])[1]).action, null)
     }
   })
 })
