@@ -27,7 +27,8 @@
 //              상태 칸만 바뀐 표 행의 옛 낫표가 여기 해당한다. 줄 수가 다른 hunk 의 더한 줄은 짝이 없어 모두 새 줄이다.
 //              짝이 되는 줄에 새로 생긴 발견은 그대로 막는다. 발견이 같은지는 금지어, 또는 실패·경고 코드로 본다.
 //              줄 집합은 한 번만 만든다. 첫 커밋(HEAD 없음)은 집합이 없어 모든 줄이 대상이다.
-//              이름만 바꾼 파일은 바뀐 줄만 본다(--base 모드는 모든 줄을 본다). 손대지 않은 줄의 금지어로 막히지 않게 하려는 것이다.
+//              이름을 바꾼 파일은 원본의 확장자와 관계없이 원본과 비교해 바뀐 줄만 본다(--base 모드도 같다). 손대지 않은 줄의 금지어로 막히지 않게 하려는 것이다.
+//              --staged 는 .md 가 아닌 원본에서 옮긴 파일이면 원본에 있던 줄도 옮긴 줄로 본다.
 //              --base 에는 이 판정을 쓰지 않는다. 옮긴 줄과 바꾸기 전 발견 모두 그 모드에는 없다. 그 모드는 이번 diff 에서 더한 줄을 본다.
 //              다른 파일에 같은 줄이 있다고 빼면, 방금 쓴 문장도 어디엔가 같은 줄이 있으면 이번 변경에서 빠진다.
 //              막히던 곳은 커밋 훅이라 --staged 만 바꾼다.
@@ -61,10 +62,11 @@
 
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join, relative } from "node:path"
+import { basename, dirname, join, relative, resolve } from "node:path"
 import { ExclusionError, isExcluded, readExclusions } from "./exclude.ts"
 import { isMain, spawnSync, write } from "./io.ts"
 import { loadAdvice, loadTerms, rulesPath } from "./korean-style-check.ts"
+import { renameSources } from "./renames.ts"
 import { normalizeNewlines, pyDecode, pySplitLines, pyStrCompare, pyStrip } from "./kit/py.ts"
 
 const STYLE = join(import.meta.dirname, "korean-style-check.ts")
@@ -107,8 +109,11 @@ function fail(message: string): number {
 }
 
 // 작업 트리의 그 파일에서 merge-base 이후 더하거나 바꾼 줄 번호 집합.
-function addedLines(mergeBase: string, path: string): Set<number> | null {
-  const done = git(["diff", "-U0", "--no-color", "--no-ext-diff", mergeBase, "--", path])
+// 옮긴 파일은 root 에서 원본 경로와 함께 물어야 git 이 이동으로 본다.
+function addedLines(mergeBase: string, path: string, moved?: { root: string; old: string; path: string }): Set<number> | null {
+  const done = moved
+    ? git(["--literal-pathspecs", "diff", "-U0", "-M", "--no-color", "--no-ext-diff", mergeBase, "--", moved.old, moved.path], moved.root)
+    : git(["diff", "-U0", "--no-color", "--no-ext-diff", mergeBase, "--", path])
   if (done.status !== 0) return null
   const lines = new Set<number>()
   for (const row of pySplitLines(done.stdout)) {
@@ -121,6 +126,9 @@ function addedLines(mergeBase: string, path: string): Set<number> | null {
   }
   return lines
 }
+
+// 인자로 받은 경로의 저장소 루트 기준 경로. 루트는 git 이 낸 실체 경로라 폴더의 링크를 풀어 맞춘다
+const fromRoot = (root: string, path: string): string => relative(root, join(realpathSync(dirname(resolve(path))), basename(path)))
 
 const isUntracked = (path: string): boolean => git(["ls-files", "--error-unmatch", "--", path]).status !== 0
 
@@ -251,13 +259,17 @@ export function main(argv: string[]): number {
     return 0
   }
 
+  const sources = renameSources(root, mergeBase)
+  if (sources === null) return fail("옮긴 파일을 읽지 못했다")
   const added = new Map<string, Set<number> | null>()
   for (const p of paths) {
     if (isUntracked(p)) {
       added.set(p, null) // null 은 모든 줄이 이번 변경이라는 뜻이다
       continue
     }
-    const lines = addedLines(mergeBase, p)
+    const path = fromRoot(root, p)
+    const old = sources.get(path)
+    const lines = addedLines(mergeBase, p, old === undefined ? undefined : { root, old, path })
     if (lines === null) return fail(`git diff 가 실패했다: ${p}`)
     added.set(p, lines)
   }
@@ -290,7 +302,7 @@ type Staged = { path: string; old: string | null; added: boolean }
 
 // 인덱스에 더했거나 바꿨거나 이름을 바꿨거나 종류가 바뀐 .md. 경로는 저장소 루트 기준이다. 읽지 못하면 null
 function stagedMarkdown(root: string): Staged[] | null {
-  const done = spawnSync("git", ["diff", "--cached", "--name-status", "-z", "-M", "--diff-filter=AMRT", "--", "*.md"], { cwd: root, encoding: "utf8", maxBuffer: MAX_BUFFER })
+  const done = spawnSync("git", ["diff", "--cached", "--name-status", "-z", "-M", "--diff-filter=AMRT"], { cwd: root, encoding: "utf8", maxBuffer: MAX_BUFFER })
   if (done.status !== 0) return null
   // -z 출력은 「상태\0경로\0」 이고, 이름을 바꾼 항목은 「R<점수>\0옛 경로\0새 경로\0」 다
   const tokens = (done.stdout ?? "").split("\0")
@@ -301,7 +313,8 @@ function stagedMarkdown(root: string): Staged[] | null {
     const old = status.startsWith("R") ? tokens[i++] : null
     const path = tokens[i++]
     // 종류가 바뀐 항목(T, 심볼릭 링크가 일반 파일이 된 것)은 새 파일처럼 모든 줄을 본다
-    if (path) found.push({ path, old, added: status.startsWith("A") || status.startsWith("T") })
+    // 옮긴 곳이 .md 인 것만 본다. pathspec 으로 좁히지 않는 이유는 renames.ts 가 적는다
+    if (path?.endsWith(".md")) found.push({ path, old, added: status.startsWith("A") || status.startsWith("T") })
   }
   return found
 }
@@ -395,6 +408,18 @@ function headMarkdownLines(root: string): Set<string> | "no-head" | null {
     }
   }
   return lines
+}
+
+// HEAD 에 있는 그 파일의 줄. 읽지 못하면 null. utf-8 이 아니면 빈 목록이다
+function headLines(root: string, path: string): string[] | null {
+  const hash = headBlobHash(root, path)
+  const blobs = hash === null ? null : readBlobs(root, [hash])
+  if (blobs === null) return null
+  try {
+    return pySplitLines(normalizeNewlines(pyDecode(blobs[0])))
+  } catch {
+    return []
+  }
 }
 
 // blob 줄 가운데 known 과 앞뒤 공백까지 같은 줄의 번호. 디코드하지 못하면 null.
@@ -614,7 +639,14 @@ function checkStaged(root: string): number {
       for (const item of items) {
         const scope = added.get(item.path)
         if (scope !== null && scope !== undefined && scope.size === 0) continue
-        const nums = copiedLineNumbers(blobOf.get(item.path) as Buffer, known)
+        // .md 가 아닌 원본의 줄은 HEAD 의 문서 줄 집합에 없다. 그 파일에만 더해 본다
+        let base = known
+        if (item.old !== null && !item.old.endsWith(".md")) {
+          const source = headLines(root, item.old)
+          if (source === null) return fail(`옮긴 원본을 읽지 못했다: ${item.old}`)
+          base = new Set([...known, ...source])
+        }
+        const nums = copiedLineNumbers(blobOf.get(item.path) as Buffer, base)
         if (nums === null) return fail(`문서 줄을 읽지 못했다: ${item.path}`)
         copiedLines.set(item.path, nums)
       }

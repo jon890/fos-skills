@@ -40,10 +40,11 @@
 // 이 파일은 명령으로 실행될 때만 스스로 돈다.
 
 import { existsSync, realpathSync, statSync } from "node:fs"
-import { dirname, join, resolve } from "node:path"
+import { basename, dirname, join, relative, resolve } from "node:path"
 import { check as checkReadability, findingRows, isFailure } from "./check-readability.ts"
 import { isMain, readStdin, spawnSync, write } from "./io.ts"
 import { pyJson, pyLen, pyReadText, pySplitLines, pyStrCompare, pyStrip, PY_SPACE } from "./kit/py.ts"
+import { renameSources } from "./renames.ts"
 
 // 금지어를 부분 문자열로 품고 있지만 그 자체로는 정당한 합성어.
 // 한국어 금지어는 조사가 붙어 「시험이」 처럼 쓰이므로 부분 문자열로 찾아야 한다.
@@ -516,7 +517,13 @@ function changedLineScope(path: string): Set<number> | "all" | null {
   const listed = run(["ls-files", "--error-unmatch", "--", absolute])
   if (!listed) return null
   if (listed.status !== 0) return "all"
-  const diff = run(["diff", "-U0", "--no-color", "--no-ext-diff", "HEAD", "--", absolute])
+  // 옮긴 파일은 원본 경로와 함께 물어야 바뀐 줄만 나온다
+  const root = pyStrip(top.stdout)
+  const old = renameSources(root, "HEAD")?.get(relative(root, join(realpathSync(cwd), basename(absolute))))
+  const diff =
+    old === undefined
+      ? run(["diff", "-U0", "--no-color", "--no-ext-diff", "HEAD", "--", absolute])
+      : run(["--literal-pathspecs", "diff", "-U0", "-M", "--no-color", "--no-ext-diff", "HEAD", "--", join(root, old), absolute])
   if (!diff || diff.status !== 0) return null
   const lines = new Set<number>()
   for (const row of diff.stdout.split("\n")) {

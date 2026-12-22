@@ -251,7 +251,7 @@ class MarkdownRepo {
             const now = after.get(path)!
             if (was?.oid === now.oid && was.mode === now.mode) return ""
             if (flags.includes("--name-only")) return `${path}\0`
-            if (old && before.has(old) && flags.includes("-M")) return `R100\0${old}\0${path}\0`
+            if (old && before.has(old) && flags.includes("-M") && select([old]).length) return `R100\0${old}\0${path}\0`
             return `${!was ? "A" : was.mode === now.mode ? "M" : "T"}\0${path}\0`
           })
           .join(""),
@@ -266,7 +266,9 @@ class MarkdownRepo {
     return ok(
       paths
         .map((path) => {
-          const old = staged && flags.includes("-M") ? (this.#moved.get(path) ?? path) : path
+          const source = this.#moved.get(path)
+          // 실제 git 처럼 pathspec 밖의 원본은 이동으로 보지 않는다
+          const old = flags.includes("-M") && source && select([source]).length ? source : path
           return hunks(text(before.get(old)), text(after.get(path)))
         })
         .join(""),

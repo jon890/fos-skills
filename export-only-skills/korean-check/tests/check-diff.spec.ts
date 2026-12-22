@@ -188,12 +188,12 @@ describe("이번 변경과 기존 줄", () => {
     rmSync(join(root, "doc.md"))
     assert.equal(diff(root).stdout, "통과: HEAD 이후 바뀐 .md 가 없다\n")
   })
-  test("이름을 바꾼 파일은 모든 줄이 이번 변경이다", () => {
+  test("이름만 바꾼 파일의 기존 줄은 참고로 둔다", () => {
     const root = makeRepo()
     git(root, "mv", "doc.md", "renamed.md")
     const done = diff(root)
-    assert.equal(done.code, 1, done.stdout)
-    assert.ok(sections(done.stdout)[0].includes("renamed.md:3"))
+    assert.equal(done.code, 0, done.stdout)
+    assert.ok(sections(done.stdout)[1].includes("renamed.md:3"), done.stdout)
   })
 })
 
@@ -719,6 +719,68 @@ describe("--staged", () => {
     }
     const outside = run(DIFF, { cwd: tempDir(), env: cleanEnv({ GIT_CEILING_DIRECTORIES: tempDir() }), args: ["--staged"] })
     assert.equal(outside.code, 2)
+  })
+})
+
+describe("확장자를 바꿔 옮긴 문서", () => {
+  const body = OLD + "\n셋째 단락이다.\n\n넷째 단락이다.\n"
+
+  function moved(text?: string) {
+    const root = initRepo(tempDir())
+    write(join(root, "prompt.txt"), body)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "init")
+    git(root, "mv", "prompt.txt", "prompt.md")
+    if (text !== undefined) {
+      write(join(root, "prompt.md"), text)
+      git(root, "add", "prompt.md")
+    }
+    return root
+  }
+
+  test("--staged: 내용 그대로 .txt 를 .md 로 옮기면 기존 금지어로 막지 않는다", () => {
+    const done = diff(moved(), "--staged")
+    assert.equal(done.code, 0, done.stdout + done.stderr)
+    assert.equal(done.stdout, "")
+  })
+
+  test("--staged: 옮기면서 더한 금지어 줄만 실패한다", () => {
+    const done = diff(moved(body + "\n새 스파이크다.\n"), "--staged")
+    assert.equal(done.code, 1, done.stdout + done.stderr)
+    assert.ok(done.stdout.includes("prompt.md:11"), done.stdout)
+    assert.ok(!done.stdout.includes("prompt.md:3"), done.stdout)
+  })
+
+  test("--staged: 옮기면서 순서만 바꾼 원본 줄은 새 글로 보지 않는다", () => {
+    const done = diff(moved(body.replace("장애를 트리아지한다.\n\n", "") + "\n장애를 트리아지한다.\n"), "--staged")
+    assert.equal(done.code, 0, done.stdout + done.stderr)
+  })
+
+  test("--staged: 원본 없이 새로 만든 .md 는 모든 줄을 검사한다", () => {
+    const root = makeRepo()
+    write(join(root, "new.md"), "새 스파이크다.\n")
+    git(root, "add", "new.md")
+    const done = diff(root, "--staged")
+    assert.equal(done.code, 1, done.stdout + done.stderr)
+    assert.ok(done.stdout.includes("new.md:1"), done.stdout)
+  })
+
+  for (const args of [[], ["prompt.md"]]) {
+    test(`--base: 옮긴 문서의 기존 줄은 참고로 두고 더한 줄만 실패한다 (${args.length ? "파일 지정" : "자동 탐색"})`, () => {
+      const clean = diff(moved(), ...args)
+      assert.equal(clean.code, 0, clean.stdout + clean.stderr)
+      const done = diff(moved(body + "\n새 스파이크다.\n"), ...args)
+      const [fresh, old] = sections(done.stdout)
+      assert.equal(done.code, 1, done.stdout + done.stderr)
+      assert.ok(fresh.includes("prompt.md:11") && !fresh.includes("prompt.md:3"), done.stdout)
+      assert.ok(old.includes("prompt.md:3"), done.stdout)
+    })
+  }
+
+  test("편집 훅: 옮긴 문서의 기존 금지어는 건수만 알린다", () => {
+    const root = moved(body + "\n새 스파이크다.\n")
+    const done = run(STYLE, { cwd: root, env: GIT_ENV, args: ["--hook"], input: JSON.stringify({ tool_input: { file_path: join(root, "prompt.md") } }) })
+    assert.ok(done.stdout.includes("기존 줄 발견 1건"), done.stdout)
   })
 })
 
