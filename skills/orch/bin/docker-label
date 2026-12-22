@@ -9,6 +9,7 @@
 //     3. 있으면 번들의 진입점 skills/orch/bin/docker.ts 에 진짜 docker 경로와 인자를 넘긴다. 라벨을 붙일지는 진입점이 정한다
 //        (../scripts/lib/launch/docker-wrapper.ts). 진입점은 이 파일 옆의 docker.ts(번들 안일 때)를, 없으면 옆 `orch` 실행기의
 //        quietEntry 가 고른 번들(설치 기록, bin/orch 머리 주석)의 것을 쓴다. 찾지 못하면 2 처럼 그대로 실행한다
+// 원본의 이름은 진짜 docker 와 헷갈리지 않게 docker-label 이다. 진입점 docker.ts 는 이미 깔린 사본이 그 이름으로 찾으므로 바꾸지 않는다.
 // 표준 출력에는 아무것도 쓰지 않는다. SIGINT 와 SIGQUIT 는 전하지 않고 기다리며(터미널이 프로세스 묶음 전체에 보낸다), SIGTERM 과 SIGHUP 은 자식에게 전한다.
 // 종료 코드는 자식의 것이고, 신호로 끝나면 128 + 신호 번호다.
 //

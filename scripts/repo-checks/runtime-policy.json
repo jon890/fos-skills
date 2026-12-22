@@ -14,7 +14,7 @@
     "extensions/work-board/hooks/request-tag.js",
     "extensions/work-board/hooks/schedules.js",
     "extensions/work-board/hooks/wait-reasons.js",
-    "skills/orch/bin/docker",
+    "skills/orch/bin/docker-label",
     "skills/orch/githooks/dispatch.mjs",
     "skills/orch/scripts/lib/approval-cmd/approval",
     "skills/orch/scripts/lib/guard/gh",

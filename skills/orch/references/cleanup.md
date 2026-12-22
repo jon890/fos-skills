@@ -535,7 +535,7 @@ squash 머지된 PR 이면 `--merged-head "$PR_HEAD"` 를 더한다. `cleanup-sw
 **귀속을 확인한 것만 지운다.** 같은 PC 에 다른 프로젝트의 Testcontainers, compose 컨테이너와 볼륨이 함께 있다.
 판정과 출력 줄은 `scripts/lib/cleanup/docker.ts` 머리 주석이 소유한다. 설계 근거는 [자원 회수 설계](../../../docs/features/resource-reclaim/design.md) 다.
 
-**worker 가 만든 자원에는 dispatch 라벨이 붙는다.** `orch doctor install-cli` 가 docker 래퍼(`skills/orch/bin/docker`)를 `~/.local/bin/docker` 로 복사한다.
+**worker 가 만든 자원에는 dispatch 라벨이 붙는다.** `orch doctor install-cli` 가 docker 래퍼(`skills/orch/bin/docker-label`)를 `~/.local/bin/docker` 로 복사한다.
 래퍼는 orch 워크트리 안에서 부른 `docker run`, `create`, `build`, `buildx build`, `volume create` 에 라벨 `orch.dispatch=<dispatch id>` 를 붙인다.
 `run` 과 `create` 에는 컨테이너 전용 라벨 `orch.created` 도 붙인다. 만든 ID 는 생성 인덱스(`~/.config/orch/docker-created/<dispatch>.json`)에 적는다.
 `docker compose` 는 인자를 바꾸지 않고 환경 변수 `ORCH_DISPATCH_ID` 만 넘긴다. compose 파일의 라벨 줄은 공통 지시서 틀(`templates/spec-common.md` 의 `docker-labels`)이 안내한다.

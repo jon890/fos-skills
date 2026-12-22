@@ -1,5 +1,5 @@
 // `orch doctor install-cli`. 이 번들의 플러그인 루트 실행기 `bin/orch` 를 `~/.local/bin/orch` 에 복사해, Claude 세션 밖의 셸(Codex, 사람)에서도
-// `orch` 를 부르게 한다. 같은 폴더에 docker 래퍼 `skills/orch/bin/docker` 도 `docker` 로 복사한다. 래퍼는 orch 워크트리 안의 docker 명령에
+// `orch` 를 부르게 한다. 같은 폴더에 docker 래퍼 `skills/orch/bin/docker-label` 도 `docker` 로 복사한다. 래퍼는 orch 워크트리 안의 docker 명령에
 // dispatch 라벨을 붙인다(lib/launch/docker-wrapper.ts). 래퍼 사본은 옆의 orch 사본으로 번들을 고르므로 둘을 함께 깐다. Claude 세션의 Bash 는 플러그인 bin/ 이 PATH 에 들어가 이 설치가 필요 없다.
 // worker 를 띄울 때(`orch worker launch`)는 worker 셸의 PATH 에 이 사본이 있어야 한다(lib/launch/worker-path.ts). PATH 에 그 폴더를 두는 설정은 비대화형 셸도 읽는 파일(zsh 는 ~/.zshenv)에 둔다.
 // 실행기는 설치 기록을 따라가므로 사본은 한 번만 깔면 된다. 실행기 자체가 바뀌면 doctor 가 CLI-STALE 로 다시 깔라고 알린다.
@@ -30,8 +30,8 @@ import { LAUNCHER_MARK as MARK } from "../lib/commands.ts"
 
 const USAGE = "사용법: install-cli.ts [--target FILE]"
 const LAUNCHER = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "bin", "orch")
-// docker 래퍼 원본(skills/orch/bin/docker). 둘째 줄 표지가 DOCKER_MARK 다
-const WRAPPER = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "bin", "docker")
+// docker 래퍼 원본(skills/orch/bin/docker-label). 둘째 줄 표지가 DOCKER_MARK 다
+const WRAPPER = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "bin", "docker-label")
 const DOCKER_MARK = "fos-skills docker wrapper"
 
 type Copy = { code: number; line: string; note?: string }
