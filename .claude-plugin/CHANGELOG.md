@@ -3,6 +3,10 @@
 버전은 `plugin.json`의 `version`과 같다. main에 머지될 때 GitHub Actions가 버전을 올리고 한 줄을 더한다.
 자동 올림 등급과 직접 번호를 정하는 경우는 [버전과 변경 이력](../docs/contributing.md#버전과-변경-이력)을 따른다.
 
+## 0.582.0 (2026-12-22)
+
+- orch 0.163.2 (#1389)
+
 ## 0.581.0 (2026-12-22)
 
 - implementation 0.11.0, orch 0.163.1, spec 0.8.0, technical-design 0.5.0 (#1385)
