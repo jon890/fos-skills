@@ -182,6 +182,7 @@ if(a[0]==='pr'&&a[1]==='view'){if(!s.pr)no('GraphQL: Could not resolve to a Pull
 if(a[0]==='repo'&&a[1]==='view')say({url:'https://github.com/o/r'});
 if(a[0]==='api'){const p=a[a.length-1];
  if(a.includes('POST')){if(s.postFail)no('HTTP 403');say('')}
+ if(p.includes('/commits/abc/check-runs?')){if(!s.checkRuns)no('HTTP 403');say([{check_runs:s.checkRuns}])}
  let m=p.match(/actions\\/jobs\\/(\\d+)\\/logs$/);if(m){const l=(s.logs||{})[m[1]];if(l===undefined)no('HTTP 404');say(l)}
  m=p.match(/actions\\/jobs\\/(\\d+)$/);if(m){const j=(s.jobs||{})[m[1]];if(!j)no('HTTP 404');say(j)}
  m=p.match(/actions\\/runs\\/(\\d+)$/);if(m){let r=(s.runs||{})[m[1]];if(Array.isArray(r)){const k='n'+m[1];const n=s[k]||0;s[k]=n+1;fs.writeFileSync(S,JSON.stringify(s));r=r[Math.min(n,r.length-1)]}if(!r)no('HTTP 404');say(r)}
@@ -291,6 +292,40 @@ test("외부 CI 의 실패만 있으면 이름과 주소를 보이고 0 으로 �
   const r = await c.run(["7"])
   assert.equal(r.status, 0, r.stderr)
   assert.deepEqual(r.lines, ["EXTERNAL jenkins https://ci.example.com/7"])
+  assert.ok(!c.gotCalls().some((line) => line.includes("/check-runs")))
+})
+
+const externalCheck = { __typename: "CheckRun", name: "jenkins", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://ci.example.com/7" }
+
+test("실패한 외부 체크의 요약과 본문을 길이 제한과 비밀값 가리기를 적용해 보인다", async (t) => {
+  const c = entrySetup(t)
+  const secret = `ghp_${"a".repeat(36)}`
+  c.setState({
+    pr: prWith([externalCheck]),
+    checkRuns: [
+      {
+        name: externalCheck.name,
+        details_url: externalCheck.detailsUrl,
+        conclusion: "failure",
+        output: { summary: "테스트가 실패했다", text: `ServiceTest FAILED\n${secret}\n${"x".repeat(6000)}\n숨겨질 끝` },
+      },
+    ],
+  })
+  const r = await c.run(["7"])
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(r.lines.slice(0, 3), ["EXTERNAL jenkins https://ci.example.com/7", "  테스트가 실패했다", "  ServiceTest FAILED"])
+  assert.ok(!r.stdout.includes(secret))
+  assert.ok(!r.stdout.includes("숨겨질 끝"))
+  assert.ok(r.stdout.length < 3000)
+})
+
+test("외부 체크 요약을 조회하지 못하면 주소를 보이고 종료 코드를 유지한다", async (t) => {
+  const c = entrySetup(t)
+  c.setState({ pr: prWith([externalCheck]) })
+  const r = await c.run(["7"])
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(r.lines, ["EXTERNAL jenkins https://ci.example.com/7"])
+  assert.ok(c.gotCalls().some((line) => line.includes("/check-runs")))
 })
 
 test("조회가 실패하면 ERROR 를 stderr 에 내고 1 로 끝난다", async (t) => {
