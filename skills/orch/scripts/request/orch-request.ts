@@ -9,11 +9,11 @@
 //     orch-request.ts list [--open] --repo <받는 저장소>
 //
 //     연동: send --delivery-id <식별자> --json, get --repo <저장소> --id <번호> --json.
-//     송신 조회는 --to 와 --run 을 붙이고 --delivery-id 로도 찾는다. --after-version 은 해당 버전 뒤의 변경을 조회한다.
+//     연동 전송, 송신 조회(--to), 범위 제안의 --run 은 선택이다. 송신 조회는 --delivery-id 로도 찾으며 --after-version 은 해당 버전 뒤의 변경을 조회한다.
 //     연동 계약과 종료 코드는 references/requests.md 를 따른다.
 //
 //     기존 send    --run 이 없으면(Run 없는 세션) from.run 을 null 로 기록해 그대로 보낸다. 답 알림을 받을 Run 이 없으므로
-//             REQUEST-SENT 줄 뒤에 받는 저장소의 요청 목록(list, get)으로 확인하라는 줄을 더한다. 연동 send(--json)는 여전히 --run 이 필요하다.
+//             REQUEST-SENT 줄 뒤에 받는 저장소의 요청 목록(list, get)으로 확인하라는 줄을 더한다.
 //             --to 가 있는 경로면 그 경로의 주 checkout 이다. 경로가 아니거나 없으면 마지막 이름 조각이다.
 //             슬래시가 있는 없는 경로도 그렇다. 지운 경로나 잘못 쓴 경로는 그 이름의 다른 저장소로 갈 수 있다.
 //             보낸 저장소 주 checkout 의 부모 아래 같은 이름 폴더와, Orca 에 등록된 같은 이름 경로를 찾는다
@@ -110,11 +110,11 @@ const USAGE = [
 const FULL_USAGE = [
   USAGE,
   "        orch-request.ts send ... --open-main <사용자 답> [--agent claude|codex] [--model <이름>] [--after-unknown <안내 시각>]",
-  "        orch-request.ts send --to <경로 또는 이름> --repo <원본> --run <Run> --title <제목> --body-file <파일> --delivery-id <ID> --json",
-  "        orch-request.ts get --to <경로 또는 이름> --repo <원본> --run <Run> (--id <번호> | --delivery-id <ID>) [--after-version <버전>] --json",
+  "        orch-request.ts send --to <경로 또는 이름> --repo <원본> [--run <Run>] --title <제목> --body-file <파일> --delivery-id <ID> --json",
+  "        orch-request.ts get --to <경로 또는 이름> --repo <원본> [--run <Run>] (--id <번호> | --delivery-id <ID>) [--after-version <버전>] --json",
   "        orch-request.ts get --repo <대상> --id <번호> --json",
   "        orch-request.ts (done | fail) --id <번호> [--scope-version <버전>] [--result-file <JSON>] [--json]",
-  "        orch-request.ts propose-scope --id <번호> --to <경로 또는 이름> --repo <원본> --run <Run> --proposal-id <ID> --scope-version <버전> --body-file <파일> --json",
+  "        orch-request.ts propose-scope --id <번호> --to <경로 또는 이름> --repo <원본> [--run <Run>] --proposal-id <ID> --scope-version <버전> --body-file <파일> --json",
   "        orch-request.ts answer-scope --id <번호> --repo <대상> --proposal-id <ID> --decision <accept|reject> --reason <이유> [--run <Run>] --json",
   "        orch-request.ts mark-scope-applied --id <번호> --repo <대상> --scope-version <버전>",
 ].join("\n")
@@ -207,6 +207,10 @@ function required(value: string | undefined, name: string): string {
   return value
 }
 
+function senderRun(run: string | undefined): string | null {
+  return run === undefined ? null : required(run, "run")
+}
+
 function checkOptions(values: Values, allowed: (keyof Values)[]): void {
   const unexpected = Object.keys(values).find((key) => !allowed.includes(key as keyof Values))
   if (unexpected) throw new Usage(`이 명령에서는 --${unexpected} 를 받지 않는다`)
@@ -283,7 +287,7 @@ function scope(verb: string, values: Values): number {
       scopeVersion: scopeVersion(values["scope-version"]),
       body: bodyOf(values).replace(/\r\n?/g, "\n").trim(),
       senderRepo: source,
-      senderRun: required(values.run, "run"),
+      senderRun: senderRun(values.run),
     }
   } else if (verb === "answer-scope") {
     checkOptions(values, ["id", "repo", "run", "proposal-id", "decision", "reason", "json"])
@@ -301,7 +305,7 @@ function scope(verb: string, values: Values): number {
 function sendDelivery(values: Values): number {
   checkOptions(values, ["to", "repo", "run", "title", "body", "body-file", "delivery-id", "json"])
   const deliveryId = required(values["delivery-id"], "delivery-id")
-  const run = required(values.run, "run")
+  const run = senderRun(values.run)
   const title = oneLine(required(values.title, "title"))
   const from = required(values.repo, "repo")
   const to = required(values.to, "to")
@@ -374,11 +378,11 @@ function get(values: Values): number {
     if (record?.repo !== repo) throw new RequestFailure(3, "REQUEST-UNKNOWN", "요청을 찾을 수 없다")
     return json({ ...requestResponse(record), title: record.title, body: record.body, applied_scope_version: record.applied_scope_version ?? 1 })
   }
-  const senderRun = required(run, "run")
+  const fromRun = senderRun(run)
   const sender = checkout(repoArg, "repo")
   const repo = checkout(receiverRepo(required(to, "to"), sender), "to")
-  const record = number === null ? readDelivery(repo, { repo: sender, run: senderRun, id: required(deliveryId, "delivery-id") }) : readRequestStrict(repo, number)
-  if (record?.repo !== repo || record.from.repo !== sender || record.from.run !== senderRun) throw new RequestFailure(3, "REQUEST-UNKNOWN", "요청을 찾을 수 없다")
+  const record = number === null ? readDelivery(repo, { repo: sender, run: fromRun, id: required(deliveryId, "delivery-id") }) : readRequestStrict(repo, number)
+  if (record?.repo !== repo || record.from.repo !== sender || record.from.run !== fromRun) throw new RequestFailure(3, "REQUEST-UNKNOWN", "요청을 찾을 수 없다")
   const result = requestResponse(record)
   if (version === result.response_version) return json({ id: result.id, response_version: version, changed: false })
   if (version !== null && version > result.response_version) {

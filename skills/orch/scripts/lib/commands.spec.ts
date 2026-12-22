@@ -10,6 +10,13 @@ import { COMMANDS, GROUPS, form, hasRequestJsonArgs, helpText, isGroup, orchWord
 
 const SCRIPTS = fileURLToPath(new URL("..", import.meta.url))
 
+test("요청 도움말은 연동 전송에서 Run 을 생략할 수 있다고 표시한다", () => {
+  const sendLine = helpText("request")
+    .split("\n")
+    .find((line) => line.includes("orch request send "))
+  assert.match(sendLine ?? "", /--delivery-id <ID> --repo <원본> \[--run <Run>\] --json/)
+})
+
 function argvOf(c: Command, extra: string[] = []): string[] {
   return [c.group, ...(c.verb ? c.verb.split(" ") : []), ...extra]
 }

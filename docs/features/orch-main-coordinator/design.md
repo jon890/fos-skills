@@ -158,7 +158,7 @@ PR2(메인이 아닌 세션의 쓰기 명령 거절과 우회 옵션)는 아래 
 
 | 꼴 | 문맥 |
 | --- | --- |
-| `orch request send --to <저장소> --title <제목> (--body <글> \| --body-file <파일>)` | repo, run(필수, run-current) |
+| `orch request send --to <저장소> --title <제목> (--body <글> \| --body-file <파일>)` | repo, run(run-current) |
 | `orch request accept <번호>` | repo, run |
 | `orch request hold <번호> --reason <이유>` | repo, run |
 | `orch request reject <번호> --reason <이유>` | repo, run |
@@ -166,7 +166,7 @@ PR2(메인이 아닌 세션의 쓰기 명령 거절과 우회 옵션)는 아래 
 | `orch request fail <번호> --reason <이유> (--knowledge <후보 id> \| --no-knowledge <이유>)` | repo, run |
 | `orch request list [--open]` | repo |
 
-연동용 `send --delivery-id <ID> --json`과 `get`에는 필요한 저장소와 송신 Run을 명시한다. [요청 사용법](../../../skills/orch/references/requests.md#연동에서-보내고-조회하기)에 호출 방법과 응답을 적었다.
+연동용 `send --delivery-id <ID> --json`, 송신 쪽 `get`, `propose-scope`는 필요한 저장소를 명시하고 선택 사항인 `--run`은 호출자가 준 값만 쓴다. 생략하면 송신 Run을 null로 다룬다. 받는 저장소, 원본 저장소, 송신 Run(null 포함), 전송 ID가 같으면 기존 요청 번호를 돌려준다. 번호 조회와 범위 제안도 최초 송신 저장소와 Run이 일치해야 한다. [요청 사용법](../../../skills/orch/references/requests.md#연동에서-보내고-조회하기)에 호출 방법과 응답을 적었다.
 
 `orch loop start` 는 `--take-over`, `--confirmed` 를 받는다.
 
@@ -179,7 +179,8 @@ PR2(메인이 아닌 세션의 쓰기 명령 거절과 우회 옵션)는 아래 
 - 번호 잡기는 파일 잠금 안에서만 한다. 두 세션이 동시에 보내도 번호가 겹치지 않는다.
 - 요청 기록은 받는 저장소 하나에만 있어 두 기록이 어긋날 일이 없다. 보낸 쪽 보드는 받는 쪽 명령이 고치는 사본이다. 보드 쓰기가 실패해도 기록과 메시지는 남기고 `BOARD-FAIL` 을 낸다.
 - 기존 요청은 답 메시지가 성공한 뒤 상태를 기록한다. 연동 요청은 원본과 미발송 알림을 먼저 기록하고 보드와 Orca 알림으로 반영한다. 발송 성공을 기록하기 전에 끊기면 같은 알림을 다시 보낼 수 있다. 메인과 송신자는 요청 번호와 응답 버전으로 상태를 확인한다.
-- Run 이 없는 세션이 보낸 요청은 `from.run` 이 null 이고 답 알림을 보낼 곳이 없다. `REQUEST-SENT` 줄 뒤에 받는 저장소의 요청 목록으로 확인하라는 줄을 더하고, 답은 `REQUEST-NOTIFY-SKIP` 경고와 `to=-` 로 끝나며 30분 알림은 알린 것으로만 표시한다.
+- Run 없이 보낸 기존 요청은 `from.run` 이 null 이고 답 알림을 보낼 곳이 없다. `REQUEST-SENT` 줄 뒤에 받는 저장소의 요청 목록으로 확인하라는 줄을 더하고, 답은 `REQUEST-NOTIFY-SKIP` 경고와 `to=-` 로 끝나며 30분 알림은 알린 것으로만 표시한다.
+- Run 없이 보낸 연동 요청은 답, 범위 변경 답, 답 없음 알림을 보낼 목록에 넣지 않는다. 받는 메인 알림, 상태 기록, 보드 반영과 루프의 재시도는 같은 흐름을 따른다. 보낸 쪽은 송신 조회로 답을 확인한다.
 - 기존 요청의 예외: 보낸 Run 이 끝난 것이 확실하고(`runAlive` 가 false) 보낸 저장소에 메인도 없으면 받을 곳이 없으므로 보내지 않고 기록과 보드를 쓴 뒤 `REQUEST-NOTIFY-SKIP <번호> <이유>` 경고와 0 이다. Orca 조회가 실패해 모르면 위 순서를 그대로 따른다.
 - 기존 `request send`는 번호를 잡은 뒤 요청 잠금 안에서 기록하고 메시지와 보드를 보낸다. Orca 가 ok: false 로 거절하면 기록을 지우고 번호는 다시 쓰지 않는다. 시간 초과나 영수증 id 가 없으면 `delivery_state` 를 pending 으로 남기고 `REQUEST-SEND-UNCONFIRMED` 를 낸다. 받는 저장소 루프가 다음 틱에 다시 확인한다. 연동 요청은 번호 잠금으로 원본을 만든 뒤 그 잠금을 놓고, 요청 잠금에서 보드와 메시지를 반영한다. 루프가 남은 반영도 같은 요청 잠금에서 처리한다.
 - 답 없음 알림은 `ack_notice_at` 을 보내기가 성공한 뒤에 잠금 안에서 다시 읽어 쓴다. 실패하면 다음 틱이 다시 한다.
