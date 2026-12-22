@@ -61,10 +61,10 @@
 
 | 칸 | 출처 |
 | --- | --- |
-| 리뷰 P1·P2 | `first_review` 의 P1, P2 |
+| 리뷰 P1, P2 | `first_review` 의 P1, P2 |
 | 첫 CI | `ci_failures` 가 0 이면 통과, 아니면 실패 |
 | 리뷰 뒤 고친 커밋 | `fix_commits_after_review` |
-| 막힘·재시도 | `escalations` 와 `retry_of` 가 있는 dispatch 수 |
+| 막힘, 재시도 | `escalations` 와 `retry_of` 가 있는 dispatch 수 |
 | 준비까지 분 | `minutes_to_ready` |
 | 토큰 | `tokens` 를 [`agent-selection.md`](agent-selection.md) 「실측 기록」 의 집계와 같은 가격으로 바꾼 값 |
 | 숨긴 리뷰 | 두 리뷰어의 선택과 순서 파일로 푼 결과(지금, 후보, 갈림) |

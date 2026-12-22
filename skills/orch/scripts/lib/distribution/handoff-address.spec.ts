@@ -58,6 +58,23 @@ describe("환경으로 알아보는 상대와 주소 변경", () => {
     assert.equal(items(w.b).length, 0)
   })
 
+  test("머신 정책에 장치 이름을 더하면 보류했던 인계를 다음 --sync 에서 한 번 받는다", async () => {
+    const w = world()
+    byEnvironment(w)
+    ok(await send(w, { FAKE_ORCA_DEVICE: "OTHER-DEVICE" }))
+    assert.match(String((await syncB(w)).stdout), /HANDOFF-SKIP msg_1 /)
+    assert.doesNotMatch(String((await syncB(w)).stdout), /HANDOFF-SKIP/)
+    const file = w.b.env.ORCH_MULTI_MAC_POLICY!
+    const policy = JSON.parse(readFileSync(file, "utf8"))
+    for (const peer of policy.peers) if (peer.id === A.id) peer.devices = [...(peer.devices ?? []), "OTHER-DEVICE"]
+    writeFileSync(file, JSON.stringify(policy))
+    const fixed = await syncB(w)
+    ok(fixed)
+    assert.match(String(fixed.stdout), /^HANDOFF-RECEIVED issue-7 /m)
+    assert.equal(items(w.b).length, 1)
+    assert.match(String((await syncB(w)).stdout), /^HANDOFF-SYNC 0$/m)
+  })
+
   test("doctor 는 환경으로 알아보는 상대가 있는 저장소의 받은편지함에서 등록되지 않은 장치 이름을 알린다", async () => {
     const lines = (mac: Mac) => asMac(worldOf(mac), mac, () => peerDeviceLines(mac.repo, "run_b"))
     const w = world()

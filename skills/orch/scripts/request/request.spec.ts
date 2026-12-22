@@ -711,8 +711,8 @@ test("다른 저장소의 메인에게 요청 번호를 붙여 보내고 양쪽 
   )
   assert.equal(mine[0].title, "로그인 고침")
   assert.equal(mine[0]["request-from"], "sender")
-  assert.equal(mine[0].stages, undefined)
-  assert.ok(!mine[0].details.some((line: { text: string }) => /^\d+\./.test(line.text)))
+  assert.equal(mine[0].stages, "merge=1", "받은 항목에 기본 단계를 넣는다")
+  assert.ok(mine[0].details.some((line: { text: string }) => line.text === "1. PR 머지"))
   const theirs = board(sender)
   assert.deepEqual(
     theirs.map((item) => [item.id, item.status]),
@@ -720,7 +720,7 @@ test("다른 저장소의 메인에게 요청 번호를 붙여 보내고 양쪽 
   )
   assert.equal(theirs[0].title, "로그인 고침")
   assert.equal(theirs[0]["request-to"], "receiver")
-  assert.equal(theirs[0].stages, undefined)
+  assert.equal(theirs[0].stages, "merge=1", "보낸 쪽 대기 항목도 「진행률 없음」 이 되지 않는다")
   // 알림 제목과 본문은 REQ<n> 「제목」 을 쓴다. payload 의 요청 식별자는 R1 그대로다
   const payload = JSON.parse(sent[0][sent[0].indexOf("--payload") + 1])
   assert.equal(payload.request, "R1")
@@ -1934,6 +1934,42 @@ test("사라진 보드 항목에 머지 근거가 없으면 이유를 알리고 
   assert.equal(done.code, 3)
   assert.match(done.lines[0], /^REQUEST-WORK-REMAINING R1 머지된 PR 근거가 없다/u)
 })
+
+// 요청이 만든 받는 쪽 항목(기본 단계 그대로)을 change 로 고친 뒤 PR 없이 닫는다
+async function doneAfterItemChange(change: (item: Json) => void = () => {}) {
+  assert.equal((await machine(sendArgs())).code, 0)
+  const file = join(receiver, ".orch/board.json")
+  const stored = JSON.parse(readFileSync(file, "utf8"))
+  change(stored.items[0])
+  writeFileSync(file, JSON.stringify(stored))
+  const result = join(tmp, "result.json")
+  writeFileSync(result, JSON.stringify({ merged_prs: [], deployment: "not_required", summary: "확인했다" }))
+  return request(["done", "--id", "R1", "--repo", receiver, "--scope-version", "1", "--result-file", result, "--no-knowledge", "점검했다"])
+}
+
+test("자동으로 넣은 기본 단계가 그대로이고 PR 이 없으면 요청을 닫고, 닫은 항목에 끝나지 않은 단계를 남기지 않는다", async () => {
+  const done = await doneAfterItemChange()
+  assert.equal(done.code, 0, done.lines.join("\n") + done.stderr)
+  const [item] = board(receiver)
+  assert.equal(item.status, "done")
+  assert.equal(item.stages, undefined)
+  assert.ok(!item.details.some((line: { text: string }) => line.text === "1. PR 머지"))
+})
+
+for (const [name, change] of [
+  ["열린 PR", (item: Json) => (item.pr = "9")],
+  ["일하는 worker", (item: Json) => (item.workers = [{ role: "impl", worktree: "wt", branch: "b", dispatch: "d", pr: null, status: "working", at: "2026-01-01", endedAt: null }])],
+  ["PR 없이 끝난 worker", (item: Json) => (item.workers = [{ role: "impl", worktree: "wt", branch: "b", dispatch: "d", pr: null, status: "lost", at: "2026-01-01", endedAt: "2026-01-02" }])],
+  ["직접 작업 중인 상태", (item: Json) => (item.status = "doing")],
+  ["사람이 더한 단계", (item: Json) => item.details.push({ text: "2. 운영 확인", done: false })],
+] as const) {
+  test(`${name}이 있으면 자동으로 넣은 단계가 있어도 요청 완료를 막는다`, async () => {
+    const done = await doneAfterItemChange(change)
+    assert.equal(done.code, 3, done.lines.join("\n"))
+    assert.match(done.lines[0], /^REQUEST-WORK-REMAINING R1 /)
+    assert.equal(record(receiver, "R1").state, "sent")
+  })
+}
 
 test("--knowledge 로 닫으면 결과 요약 끝에 지식 후보 절이 붙고 get 과 답 알림에도 같은 절이 보인다", async () => {
   assert.equal((await machine(sendArgs())).code, 0)

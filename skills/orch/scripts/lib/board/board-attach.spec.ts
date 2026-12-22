@@ -578,3 +578,51 @@ test("재설계 지시서는 PR 줄이 있는 항목에 새 설계 단계 줄을
   assert.deepEqual(item.details.at(-1), { text: "2. 기능 technical-design", done: false })
   assert.equal(item.workers.at(-1)["feature-steps"], "2")
 })
+
+// 인계와 요청이 기본 단계를 넣은 wait 항목
+const received = (extra = {}) => ({
+  id: "a",
+  title: "받은 일",
+  status: "wait",
+  stages: "merge=1",
+  "request-from": "sender",
+  details: [
+    { text: "보낸 곳: sender", done: false },
+    { text: "1. PR 머지", done: false },
+  ],
+  ...extra,
+})
+const SPEC_STEPS = "보드 항목 id: a\n## 보드 단계\n1. [pr] PR 열기\n2. [merge] 머지"
+
+test("받은 항목의 손대지 않은 기본 단계는 지시서의 보드 단계로 바꾼다", () => {
+  board(received())
+  launch(SPEC_STEPS)
+  assert.equal(items()[0].stages, "pr=1,merge=2")
+  assert.deepEqual(
+    items()[0].details.map((line: { text: string }) => line.text),
+    ["보낸 곳: sender", "1. PR 열기", "2. 머지"],
+  )
+  assert.equal(items()[0].status, "doing")
+})
+
+test("사람이 고치거나 더한 단계와 이미 끝난 단계는 지시서의 보드 단계로 바꾸지 않는다", () => {
+  const edited = [{ text: "1. 배포까지 확인", done: false }]
+  const added = [
+    { text: "1. PR 머지", done: false },
+    { text: "2. 운영 확인", done: false },
+  ]
+  const finished = [{ text: "1. PR 머지", done: true }]
+  for (const details of [edited, added, finished]) {
+    board(received({ details: [{ text: "보낸 곳: sender", done: false }, ...details] }))
+    launch(SPEC_STEPS)
+    assert.equal(items()[0].stages, "merge=1")
+    assert.deepEqual(items()[0].details.slice(1), details)
+  }
+})
+
+test("기능 지시서로 띄우면 손대지 않은 기본 단계를 빼 뒤의 기능 단계가 done 을 막지 않는다", () => {
+  board(received())
+  launch("보드 항목 id: a\n기능 단계: implementation\n\n## 할 일\n루프를 쓴다 (스펙: docs/features/x/spec.md)")
+  assert.equal(items()[0].stages, undefined)
+  assert.ok(!items()[0].details.some((line: { text: string }) => line.text === "1. PR 머지"))
+})
