@@ -147,6 +147,8 @@ export function experimentOf(text: string): Experiment | null {
 // spec 줄에서 / 로 시작하고 .md 로 끝나는 경로. 뒤에 글자나 점이 이어지면 경로의 끝이 아니다.
 // u 플래그로 글자를 유니코드로 본다. 옮기기 전 Python 의 \w 가 한글도 글자로 보았다.
 const SPEC_PATH = /(\/[^\s`'"]+?\.md)(?![\p{L}\p{N}\p{M}_.])/gu
+// 첫 지시 줄에는 합친 공통 지시서의 경로도 있다. 작업 지시서가 아니라서 뺀다
+const specPaths = (text: string): string[] => [...text.matchAll(SPEC_PATH)].filter((m) => basename(m[1]) !== 'spec-common.md').map((m) => realPath(m[1]))
 
 const ACTIVE = new Set(['pending', 'dispatched', 'running'])
 const PAGE_LIMIT = '100'
@@ -471,7 +473,7 @@ export function liveSpecPaths(run: string | null, knownWorkers?: Record<string, 
   for (const task of tasks.rows) {
     if (!ACTIVE.has(String(task.status)) && !activeTasks.has(task.id)) continue
     const spec = typeof task.spec === 'string' ? task.spec : ''
-    for (const m of spec.matchAll(SPEC_PATH)) paths.add(realPath(m[1]))
+    for (const path of specPaths(spec)) paths.add(path)
   }
   return paths
 }
@@ -485,7 +487,7 @@ function liveOf(workers: Record<string, unknown>[], tasks: Record<string, unknow
   for (const task of tasks) {
     if (!ACTIVE.has(String(task.status)) && !activeTasks.has(task.id)) continue
     const spec = typeof task.spec === 'string' ? task.spec : ''
-    for (const m of spec.matchAll(SPEC_PATH)) paths.add(realPath(m[1]))
+    for (const path of specPaths(spec)) paths.add(path)
   }
   return paths
 }
@@ -576,7 +578,7 @@ export function runSpecPaths(run: string, onFailure: (reason: string) => void = 
   const paths = new Set<string>()
   for (const task of tasks.rows) {
     const spec = typeof task.spec === 'string' ? task.spec : ''
-    for (const m of spec.matchAll(SPEC_PATH)) paths.add(realPath(m[1]))
+    for (const path of specPaths(spec)) paths.add(path)
   }
   return paths
 }

@@ -19,6 +19,7 @@ import { inProcess } from '../../tests/helpers/in-process.ts'
 import { orchDir } from '../lib/paths.ts'
 import { withRun, type RunOptions, type RunResult } from '../lib/proc.ts'
 import { branchesOf } from '../lib/spec/spec.ts'
+import { ownMark } from '../lib/spec/common-document.ts'
 import { ruleBodies } from '../lib/spec/common-rules.ts'
 import { readSpecFrontmatter } from '../lib/spec/spec-frontmatter.ts'
 import { prDecisionOf } from '../lib/spec/completion.ts'
@@ -95,6 +96,9 @@ beforeEach(() => {
   git('-C', repo, 'add', '-A')
   specs = join(tmp, 'specs')
   mkdirSync(specs)
+  // 공통 지시서 발견이 다른 검사의 출력에 섞이지 않게 칸이 없는 틀과 정리한 파일을 기본으로 둔다
+  ENV.SPEC_TEMPLATE = write(join(tmp, 'small-template.md'), '- 공통 규칙이다. <!-- orch-rule: verify -->\n')
+  write(join(specs, 'spec-common.md'), `${ownMark()}\n`)
 })
 
 afterEach(() => {
@@ -894,38 +898,6 @@ describe('지시서 검사', () => {
     assert.deepEqual(lint([plain]), { code: 0, stdout: '' })
   })
 
-  test('공통 지시서 사본이 옛 handoff/ 자리를 적으면 줄마다 인계 오류로 띄우기를 막고, 새 자리로 바꾸면 통과한다', () => {
-    const a = spec('spec-a', '담당: `src/a/**`')
-    const common = join(specs, 'spec-common.md')
-    write(
-      common,
-      [
-        '## 공통 규칙',
-        '- 코디네이터가 읽을 파일만 `orch paths root` 아래 `handoff/` 에 둔다.',
-        '- PR 을 못 열면 본문을 `handoff/pending/<워크트리 이름>/` 에 둔다.',
-        // 다른 낱말에 붙은 handoff/ 와 handoff-path 표지 이름, 코드 블록 안 예시는 보지 않는다
-        '- 두 맥 인계는 `board-handoff/` 와 상관없다. <!-- orch-rule: handoff-path -->',
-        '```',
-        'handoff/pending/example/',
-        '```',
-        '',
-      ].join('\n'),
-    )
-    const blocked = run(['--repo', repo, a])
-    assert.equal(blocked.code, 1, blocked.stdout)
-    const found = blocked.stdout.split('\n').filter((line) => line.includes(': 인계: '))
-    assert.deepEqual(
-      found.map((line) => /spec-common\.md:(\d+):/.exec(line)?.[1]),
-      ['2', '3'],
-      blocked.stdout,
-    )
-    assert.match(found[0], /옛 `handoff\/` 자리를 가리킨다.*orch spec sync-common --apply/)
-    write(common, readFileSync(common, 'utf8').replaceAll('`handoff/', '`from-workers/'))
-    const fixed = run(['--repo', repo, a])
-    assert.equal(fixed.code, 0, fixed.stdout)
-    assert.doesNotMatch(fixed.stdout, /인계:/)
-  })
-
   test('공통 지시서의 백틱 명령 속 절대경로와 홈 경로가 없으면 경로 경고를 내고, 있는 경로와 자리표시는 조용하다', () => {
     const a = spec('spec-a', '담당: `src/a/**`')
     const home = realpathSync(mkdtempSync(join(tmpdir(), 'spec-lint-home-')))
@@ -1078,30 +1050,6 @@ describe('지시서 검사', () => {
     assert.doesNotMatch(run(['--repo', repo, '--active', active, quiet[0]]).stdout, /원격:/)
   })
 
-  test('공통 지시서에 틀의 규칙 표지가 빠졌으면 공통 경고를 내고, 틀을 옮긴 공통 지시서는 통과한다', () => {
-    const template = readFileSync(TEMPLATE, 'utf8')
-    // 틀은 준비됨 status, MERGED 확인 뒤 worker_done, worker-ask 로 묻기, 스킬 개선 후보 보고, 공부 후보 보고,
-    // worker 가 직접 하는 검토와 병렬 작업에만 쓰는 하위 에이전트, 보드 고치기 금지, 마이그레이션 번호 예약 규칙에 표지를 단다
-    for (const rule of ['ready-status', 'done-after-merged', 'worker-ask', 'skill-feedback', 'study-candidates', 'review-in-worker', 'subagent-parallel-only', 'no-board-edit', 'migration']) {
-      assert.match(template, new RegExp(`<!-- orch-rule: ${rule} -->`))
-    }
-    const a = spec('spec-a', '담당: `src/a/**`')
-    write(join(specs, 'spec-common.md'), template)
-    assert.deepEqual(lint([a]), { code: 0, stdout: '' })
-    // 옛 규칙: PR 을 열면 끝이다
-    write(join(specs, 'spec-common.md'), '## 공통 규칙\n\n- `worker_done` 은 완료 기준을 채운 뒤 보낸다.\n')
-    const r = run(['--repo', repo, a])
-    assert.equal(r.code, 0, r.stdout)
-    assert.match(r.stdout, /^.*spec-common\.md:1: 공통: 틀의 규칙 표지 .* 가 없다/m)
-    // 번호 예약과 통합 테스트는 설정이 있는 저장소에서만 요구한다
-    const conditional = ['migration', 'integration-evidence']
-    for (const [, rule] of template.matchAll(/<!-- orch-rule: ([\w-]+) -->/g)) {
-      assert.equal(r.stdout.includes(`\`${rule}\``), !conditional.includes(rule), `${rule}\n${r.stdout}`)
-    }
-    assert.match(r.stderr, /공통 경고 1건/)
-    assert.match(r.stderr, /경로 경고 0건/)
-  })
-
   test('틀에 독립 검토와 하위 에이전트 규칙 표지가 있고, 독립 검토 규칙은 critic 을 다루지 않으며 옛 두 표지는 없다', () => {
     const template = readFileSync(TEMPLATE, 'utf8')
     const rules = ruleBodies(template)
@@ -1121,136 +1069,6 @@ describe('지시서 검사', () => {
     assert.ok(rule, 'independent-review 줄이 있다')
     for (const text of ['review.independent', 'review_checks', 'trusted_bots', 'skills/orch/references/independent-review.md']) assert.ok(rule.includes(text), text)
     assert.match(rules.get('subagent-parallel-only')?.body ?? '', /준비됨 전의 독립 리뷰/)
-  })
-
-  test('옛 review-subagents, wait-subagent 표지가 남은 공통 지시서는 은퇴 안내를 받는다', () => {
-    const template = readFileSync(TEMPLATE, 'utf8')
-    const a = spec('spec-a', '담당: `src/a/**`')
-    const old = template.replace(
-      '## 스킬 개선 후보 보고',
-      '- critic 검토는 하위 에이전트에 맡긴다. <!-- orch-rule: review-subagents -->\n- 기다린다. <!-- orch-rule: wait-subagent -->\n\n## 스킬 개선 후보 보고',
-    )
-    write(join(specs, 'spec-common.md'), old)
-    const r = run(['--repo', repo, a])
-    assert.equal(r.code, 0, r.stdout)
-    assert.match(r.stdout, /공통: review-subagents 표지는 은퇴했다\. 검토는 worker 가 직접 한다/)
-    assert.match(r.stdout, /공통: wait-subagent 표지는 은퇴했다/)
-  })
-
-  test('기능 루프 표지만 빠진 공통 지시서도 경고한다', () => {
-    const template = readFileSync(TEMPLATE, 'utf8')
-    assert.match(template, /<!-- orch-rule: feature-loop -->/)
-    const a = spec('spec-a', '담당: `src/a/**`')
-    write(join(specs, 'spec-common.md'), template.replace('<!-- orch-rule: feature-loop -->', ''))
-    const r = run(['--repo', repo, a])
-    assert.equal(r.code, 0, r.stdout)
-    assert.match(r.stdout, /공통: 틀의 규칙 표지 `feature-loop` 가 없다/)
-    assert.match(r.stderr, /공통 경고 1건/)
-  })
-
-  test('공통 지시서의 절 제목과 배치가 달라도 규칙을 비교한다', () => {
-    const template = readFileSync(TEMPLATE, 'utf8')
-    const a = spec('spec-a', '담당: `src/a/**`')
-    const flat = '## 저장소 공통 규칙\n\n' + template.replace(/^#{2,3} .+\n\n/gm, '')
-    const common = write(join(specs, 'spec-common.md'), flat)
-    assert.deepEqual(lint([a]), { code: 0, stdout: '' })
-
-    write(common, flat.replace('검증 worker 는 구현 worker 와 다른 세션이라 그 자체로 독립 검토자다.', '검증 worker 도 하위 에이전트에 맡긴다.'))
-    const result = run(['--repo', repo, a])
-    assert.match(result.stdout, /공통: 표지 `review-in-worker` 가 붙은 규칙이 틀과 다르다/)
-    assert.match(result.stderr, /공통 경고 1건/)
-  })
-
-  test('표지는 있지만 본문이 틀과 다른 규칙을 표지마다 그 항목 머리 줄로 경고한다', () => {
-    const template = readFileSync(TEMPLATE, 'utf8')
-    const a = spec('spec-a', '담당: `src/a/**`')
-    const ask = /^- .*<!-- orch-rule: worker-ask -->$/m.exec(template)
-    const board = /^- .*<!-- orch-rule: no-board-edit -->$/m.exec(template)
-    assert.ok(ask && board)
-    const old = template.replace(ask[0], ask[0] + '\n  옛 설명을 이어 쓴다.').replace(board[0], '- phase 가 끝나면 `board.ts step` 으로 보드 단계를 체크한다. <!-- orch-rule: no-board-edit -->')
-    const common = write(join(specs, 'spec-common.md'), old)
-    const r = run(['--repo', repo, a])
-    assert.equal(r.code, 0, r.stdout)
-    const lineOf = (text: string, needle: string) => text.slice(0, text.indexOf(needle)).split('\n').length
-    const askLine = lineOf(old, ask[0])
-    const boardLine = lineOf(old, '- phase 가 끝나면 `board.ts step`')
-    assert.ok(r.stdout.includes(`${common}:${askLine}: 공통: 표지 \`worker-ask\` 가 붙은 규칙이 틀과 다르다`), r.stdout)
-    assert.ok(r.stdout.includes(`${common}:${boardLine}: 공통: 표지 \`no-board-edit\` 가 붙은 규칙이 틀과 다르다`), r.stdout)
-    assert.doesNotMatch(r.stdout, /틀의 규칙 표지 .* 가 없다/)
-    assert.match(r.stderr, /공통 경고 2건/)
-    // 줄 끝 공백과 빈 줄만 다르면 같은 규칙이다
-    write(join(specs, 'spec-common.md'), template.replace(/\n\n/g, '\n\n\n').replace(/\n/g, '  \n'))
-    assert.deepEqual(lint([a]), { code: 0, stdout: '' })
-  })
-
-  test('틀 본문의 {{...}} 는 저장소가 채운 값에 맞춘다', () => {
-    const template = write(join(tmp, 'template.md'), '- 검증은 `{{VERIFY_CMD}}` 로 한다. <!-- orch-rule: verify -->\n')
-    const a = spec('spec-a', '담당: `src/a/**`')
-    const withTemplate = () => run(['--repo', repo, a], { SPEC_TEMPLATE: template })
-    write(join(specs, 'spec-common.md'), '- 검증은 `bash scripts/verify.sh` 로 한다. <!-- orch-rule: verify -->\n')
-    assert.equal(withTemplate().stdout, '')
-    write(join(specs, 'spec-common.md'), '- 검증은 건너뛴다. <!-- orch-rule: verify -->\n')
-    assert.match(withTemplate().stdout, /공통: 표지 `verify` 가 붙은 규칙이 틀과 다르다/)
-  })
-
-  test('명령 블록에 실행기 경로 풀기 한 줄이 남은 옛 사본은 표지마다 틀과 다르다고 경고한다', () => {
-    const template = readFileSync(TEMPLATE, 'utf8')
-    const old = '  command -v orch >/dev/null || orch() { _o="$(node -e \'x\')" || return 3; node "$_o" "$@"; }\n'
-    const a = spec('spec-a', '담당: `src/a/**`')
-    const check = () => run(['--repo', repo, a], { SPEC_TEMPLATE: TEMPLATE })
-    write(join(specs, 'spec-common.md'), template)
-    assert.equal(check().stdout, '')
-    for (const rule of ['migration', 'worker-ask', 'feedback-add', 'study-candidates']) {
-      const marker = '<!-- orch-rule: ' + rule + ' -->\n'
-      assert.ok(template.includes(marker), rule)
-      write(join(specs, 'spec-common.md'), template.replace(marker, marker + old))
-      assert.match(check().stdout, new RegExp(`표지 \`${rule}\` 가 붙은 규칙이 틀과 다르다`), rule)
-    }
-  })
-
-  test('공통 규칙의 머리 목록 기호만 무시하고 본문 변경은 경고한다', () => {
-    const template = write(join(tmp, 'template.md'), '5. PR 준비를 알린다. <!-- orch-rule: ready-status -->\n  이어지는 설명은 그대로 둔다.\n')
-    const a = spec('spec-a', '담당: `src/a/**`')
-    const check = () => run(['--repo', repo, a], { SPEC_TEMPLATE: template })
-    for (const prefix of ['- ', '* ', '27. ']) {
-      write(join(specs, 'spec-common.md'), `${prefix}PR 준비를 알린다. <!-- orch-rule: ready-status -->\n  이어지는 설명은 그대로 둔다.\n`)
-      assert.equal(check().stdout, '')
-    }
-    write(join(specs, 'spec-common.md'), '- PR 준비를 알린다. <!-- orch-rule: ready-status -->\n  설명을 바꿨다.\n')
-    assert.match(check().stdout, /표지 `ready-status` 가 붙은 규칙이 틀과 다르다/)
-  })
-
-  test('마이그레이션 표지는 orch 설정에 migrations 가 있는 저장소에서만 빠진 것을 알린다', () => {
-    const template = readFileSync(TEMPLATE, 'utf8')
-    const without = template.replace(/^.*<!-- orch-rule: migration -->\n/m, '')
-    assert.notEqual(without, template)
-    assert.doesNotMatch(without, /orch-rule: migration/)
-    const a = spec('spec-a', '담당: `src/a/**`')
-    write(join(specs, 'spec-common.md'), without)
-    assert.deepEqual(lint([a]), { code: 0, stdout: '' })
-    write(join(repo, '.orch', 'config.json'), JSON.stringify({ migrations: { dirs: { api: 'db/api' } } }))
-    const r = run(['--repo', repo, a])
-    assert.equal(r.code, 0, r.stdout)
-    assert.match(r.stdout, /공통: 틀의 규칙 표지 `migration` 가 없다/)
-  })
-
-  test('ADR 표지는 orch 설정에 adr.dirs 가 있는 저장소에서만 빠진 것을 알린다', () => {
-    const template = readFileSync(TEMPLATE, 'utf8')
-    const without = template.replace(/^.*<!-- orch-rule: migration -->\n/m, '')
-    assert.notEqual(without, template)
-    assert.doesNotMatch(without, /orch-rule: migration/)
-    const a = spec('spec-a', '담당: `src/a/**`')
-    write(join(specs, 'spec-common.md'), without)
-    write(join(repo, '.orch', 'config.json'), JSON.stringify({ adr: { dirs: {} } }))
-    assert.deepEqual(lint([a]), { code: 0, stdout: '' })
-    write(join(repo, '.orch', 'config.json'), JSON.stringify({ adr: { dirs: { root: 'docs/adr' } } }))
-    const r = run(['--repo', repo, a])
-    assert.equal(r.code, 0, r.stdout)
-    assert.match(r.stdout, /공통: 틀의 규칙 표지 `migration` 가 없다/)
-    write(join(specs, 'spec-common.md'), template + '\n- 옛 ADR 예약 규칙 <!-- orch-rule: adr keep -->\n')
-    const legacy = run(['--repo', repo, a])
-    assert.equal(legacy.code, 0, legacy.stdout)
-    assert.match(legacy.stdout, /공통: adr 표지는 migration 의 번호 예약 규칙에 합쳤다/)
   })
 
   test('임시 폴더 아래 경로를 가리키면 임시 경고를 내고 종료 코드는 0 이다', () => {
@@ -1760,22 +1578,6 @@ describe('--check-overlay', () => {
   })
 })
 
-test('keep 표지의 의도적 변경은 공통 본문 경고를 내지 않는다', () => {
-  const template = write(join(tmp, 'keep-template.md'), '- 새 규칙 <!-- orch-rule: local -->\n')
-  write(join(specs, 'spec-common.md'), '- 저장소 규칙 <!-- orch-rule: local keep -->\n')
-  const done = run(['--repo', repo, spec('keep', '')], { SPEC_TEMPLATE: template })
-  assert.equal(done.code, 0, done.stderr)
-  assert.doesNotMatch(done.stdout, /공통:/)
-})
-
-test('중복 표지를 공통 경고로 알리고 표지 이름과 모든 줄 번호를 보인다', () => {
-  const template = write(join(tmp, 'duplicate-template.md'), '- 새 규칙 <!-- orch-rule: local -->\n')
-  write(join(specs, 'spec-common.md'), '- 하나 <!-- orch-rule: local -->\n- 둘 <!-- orch-rule: local -->\n')
-  const done = run(['--repo', repo, spec('duplicate', '')], { SPEC_TEMPLATE: template })
-  assert.equal(done.code, 0, done.stderr)
-  assert.match(done.stdout, /공통: 같은 표지 local 가 둘 이상 있다: 1, 2줄/)
-})
-
 test('머지 조건은 merge.draft 가 없으면 경고하되 막지 않는다', () => {
   for (const text of ['머지는 real 확인 뒤에 한다', 'DB 백업 전에는 머지하지 않는다', '머지는 배포 이후에 한다']) {
     const r = lint([spec('hold', text)])
@@ -1891,12 +1693,6 @@ test('새 항목 요청과 항목 id 를 함께 쓰면 보드 오류다', () => 
   const good = lint([spec('new', '보드 항목: 새로')])
   assert.equal(good.code, 0)
   assert.doesNotMatch(good.stdout, /보드:/)
-})
-
-test('공통 지시서에서 표지 없는 항목과 표지 항목의 같은 머리 줄을 경고한다', () => {
-  write(join(specs, 'spec-common.md'), '- 같은 항목\n- 같은 항목 <!-- orch-rule: example -->\n')
-  const result = lint([spec('duplicate-head', '담당: `src/net/client.ts`')])
-  assert.match(result.stdout, /공통: 같은 머리 줄의 항목이 둘 이상 있다: 1, 2줄/)
 })
 
 describe('붙일 보드 항목', () => {
@@ -2162,15 +1958,6 @@ describe('붙일 보드 항목', () => {
   })
 })
 
-test('공통 지시서의 브라우저와 도구 출력 규칙이 낡았으면 sync-common 을 안내한다', () => {
-  const template = readFileSync(TEMPLATE, 'utf8')
-  write(join(specs, 'spec-common.md'), template.replace(' <!-- orch-rule: browser-space -->', '').replace('같은 명령의 출력 범위를 줄여 다시 실행한다', '저장한 파일을 읽는다'))
-  const result = lint([spec('common', '')])
-  assert.equal(result.code, 0)
-  assert.match(result.stdout, /공통: 틀의 규칙 표지 .*browser-space/)
-  assert.match(result.stdout, /공통: 표지 `tool-output` 가 붙은 규칙이 틀과 다르다/)
-})
-
 test('머리에서 공통 지시서를 상대 경로로 가리키면 절대 경로를 안내하고, 절대 경로와 배경 절의 예시는 넘긴다', () => {
   const common = write(join(specs, 'spec-common.md'), '공통 규칙\n')
   const r = run(['--repo', repo, spec('spec-rel', '공통 지시서: `.orch/specs/spec-common.md` 를 먼저 읽는다.')])
@@ -2319,4 +2106,48 @@ describe('공동 1등 읽기', () => {
     write(file, old.replace('gpt-6.1-sol', 'gpt-6.2-sol'))
     assert.doesNotMatch(runInProcess(['--repo', repo, file], undefined, lookup).stdout, /추천:/)
   })
+})
+
+test('정리하지 않은 공통 지시서 사본은 정리 명령을 안내하는 경고이고 막지 않는다', () => {
+  const common = write(join(specs, 'spec-common.md'), '## 공통 규칙 (모든 worker)\n\n- 낡은 문장 <!-- orch-rule: verify -->\n- 자리 `handoff/pending/x/`\n')
+  const r = run(['--repo', repo, spec('spec-a', '담당: `src/a/**`')])
+  assert.equal(r.code, 0, r.stdout)
+  assert.ok(r.stdout.includes(`${common}:1: 공통: 정리하지 않은 공통 지시서 사본이다`), r.stdout)
+  assert.match(r.stdout, /orch spec common-migrate/)
+  assert.match(r.stderr, /공통 경고 1건/)
+})
+
+test('정리한 공통 지시서의 이름 문제는 줄마다 경고하고 막지 않는다', () => {
+  const common = write(
+    join(specs, 'spec-common.md'),
+    `${ownMark()}\n- 하나 <!-- orch-rule: no-such -->\n- 둘 <!-- orch-rule: adr -->\n- 셋 <!-- orch-rule: verify -->\n- 넷 <!-- orch-rule: verify -->\n`,
+  )
+  const r = run(['--repo', repo, spec('spec-a', '담당: `src/a/**`')])
+  assert.equal(r.code, 0, r.stdout)
+  assert.ok(r.stdout.includes(`${common}:2: 공통: 공통 규칙에 없는 이름이다: no-such`), r.stdout)
+  assert.ok(r.stdout.includes(`${common}:3: 공통: adr 은 스킬이 없앤 규칙 이름이다`), r.stdout)
+  assert.ok(r.stdout.includes(`${common}:4: 공통: 같은 규칙 이름 verify 이 둘 이상 있다: 4, 5줄`), r.stdout)
+  assert.match(r.stderr, /공통 경고 3건/)
+})
+
+test('합친 문서에 쓰이는 값이 빠지면 이름과 채우는 방법을 경고하고, 값을 채우면 조용하다', () => {
+  const template = { SPEC_TEMPLATE: TEMPLATE }
+  const a = spec('spec-a', '담당: `src/a/**`')
+  write(join(repo, '.orch', 'config.json'), JSON.stringify({ finish: { base_branch: 'main' } }))
+  const r = run(['--repo', repo, a], template)
+  assert.equal(r.code, 0, r.stdout)
+  for (const name of ['verify_command', 'format_command']) assert.ok(r.stdout.includes(`공통: 빠진 값 ${name}: orch config set worker.common.${name}`), r.stdout)
+  write(join(repo, '.orch', 'config.json'), JSON.stringify({ finish: { base_branch: 'main' }, worker: { common: { verify_command: 'npm test', format_command: false } } }))
+  assert.equal(run(['--repo', repo, a], template).stdout, '')
+})
+
+test('정리한 공통 지시서가 옛 handoff/ 자리를 적으면 줄마다 인계 오류로 막고, 새 자리로 바꾸면 통과한다', () => {
+  const common = write(join(specs, 'spec-common.md'), `${ownMark()}\n- 본문은 \`handoff/pending/x/\` 에 둔다.\n\`\`\`\nhandoff/pending/\n\`\`\`\n`)
+  const a = spec('spec-a', '담당: `src/a/**`')
+  const r = run(['--repo', repo, a])
+  assert.equal(r.code, 1, r.stdout)
+  assert.ok(r.stdout.includes(`${common}:2: 인계: `), r.stdout)
+  assert.equal(r.stdout.split(': 인계: ').length, 2, '코드 블록 안의 예시는 보지 않는다')
+  write(common, readFileSync(common, 'utf8').replace('`handoff/', '`from-workers/'))
+  assert.equal(run(['--repo', repo, a]).code, 0)
 })

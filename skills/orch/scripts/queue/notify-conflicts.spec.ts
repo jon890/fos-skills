@@ -197,6 +197,12 @@ function hook(code: number): void {
   writeFileSync(join(repo, '.orch/hooks/pr-conflict.ts'), '')
 }
 
+function smallTemplate(): string {
+  const file = join(tmp, 'small-template.md')
+  writeFileSync(file, '- 공통 규칙이다. <!-- orch-rule: verify -->\n')
+  return file
+}
+
 function commonSpec(): string {
   const file = join(repo, '.orch/specs/spec-common.md')
   mkdirSync(dirname(file), { recursive: true })
@@ -238,6 +244,8 @@ beforeEach(() => {
   hookLog = join(tmp, 'hooks.jsonl')
   writeFileSync(join(tmp, 'state.json'), '{}')
   env = {
+    // 처음 쓰는 저장소도 막히지 않게 칸이 없는 틀을 쓴다
+    SPEC_TEMPLATE: smallTemplate(),
     ...process.env,
     ORCH_GH_CACHE: '0',
     ORCA: join(tmp, 'orca'),

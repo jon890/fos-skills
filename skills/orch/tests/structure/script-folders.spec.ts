@@ -18,7 +18,16 @@ const ROOT = resolve(SCRIPTS, '..', '..', '..')
 // 폐기된 명령은 명령 표에 안내만 남기고 스크립트를 지울 수 있다.
 const SCRIPT_ROWS = COMMANDS.filter((c) => !c.retired || existsSync(join(SCRIPTS, c.script)))
 const FILES = [...new Set(SCRIPT_ROWS.map((c) => c.script))].sort()
-const SKIP = [/^docs\/adr\//, /^docs\/features\//, /(^|\/)CHANGELOG\.md$/, /(^|\/)changes\//, /(^|\/)tests\//, /\.spec\.ts$/]
+const SKIP = [
+  // 지난 공통 지시서 틀의 문장을 글자 그대로 담는다. 옛 경로를 고치면 옛 사본과 비교하지 못한다
+  /^skills\/orch\/scripts\/spec\/common-history\.json$/,
+  /^docs\/adr\//,
+  /^docs\/features\//,
+  /(^|\/)CHANGELOG\.md$/,
+  /(^|\/)changes\//,
+  /(^|\/)tests\//,
+  /\.spec\.ts$/,
+]
 
 // 점으로 시작하는 폴더(에이전트 세션이 남기는 .omc 등)와 python 캐시는 git 이 무시하는 로컬 흔적이라 묶음 검사에서 뺀다.
 function isLocalLeftover(name: string): boolean {

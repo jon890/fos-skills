@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url'
 import { main as orch } from '../../bin/orch.ts'
 import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
 import { readLaunch as readLaunchRecord, recordLaunch as writeLaunchRecord } from '../lib/launch/launched.ts'
+import { ownMark } from '../lib/spec/common-document.ts'
 import { fixedSelectionLine, main } from './relaunch-worker.ts'
 import { claudeProfile, codexUsage, CREATOR } from '../../tests/fixtures/usage-limits.ts'
 import { workerPathWithOrch } from '../../tests/fixtures/worker-orch.ts'
@@ -150,8 +151,11 @@ beforeEach(() => {
   spec = join(tmp, 'spec.md')
   log = join(tmp, 'log.txt')
   stateFile = join(tmp, 'state.json')
+  writeFileSync(join(tmp, 'spec-common.md'), `${ownMark()}\n`)
+  writeFileSync(join(tmp, 'template.md'), '- 공통 규칙이다. <!-- orch-rule: verify -->\n')
   env = {
     ...process.env,
+    SPEC_TEMPLATE: join(tmp, 'template.md'),
     ...GIT_ENV,
     PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
     GIT_CEILING_DIRECTORIES: tmp,
@@ -646,6 +650,16 @@ describe('띄우기 전 확인', () => {
 })
 
 describe('다시 띄우기', () => {
+  test('정리하지 않은 저장소면 옛 worker 와 터미널을 그대로 두고 정리 명령을 알린다', async () => {
+    writeSpec('claude', 'claude-opus-5-5', 'medium')
+    writeFileSync(join(tmp, 'spec-common.md'), '정리하지 않은 사본')
+    const r = await relaunch()
+    assert.notEqual(r.code, 0, r.out)
+    assert.match(r.out, /orch spec common-migrate/)
+    assert.deepEqual(touched(orcaCalls()), [], 'abandon, 터미널 닫기, 시작을 부르지 않는다')
+    assert.ok(!existsSync(holdFile()))
+  })
+
   test('살아 있는 dispatch 는 abandon, 터미널 닫기 뒤 같은 워크트리의 같은 Task 로 띄우고 보존 표시를 지운다', async () => {
     writeSpec('claude', 'claude-opus-5-5', 'medium')
     const r = await relaunch()

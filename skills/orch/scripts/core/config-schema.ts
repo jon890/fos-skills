@@ -363,6 +363,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     apply: null,
   }),
   worker: fromKeys('worker', WORKER, {
+    common: null,
     commit_check: bool,
     readonly_tools: z.array(z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/)),
     prefer_provider: null,

@@ -102,19 +102,10 @@
 //                 결제 경로 작은 수정에서 Grok 이 잠금 순서 교착을 놓쳤다(worker-model-choice 스펙 REQ5). 첫 낱말의 줄에 한 줄만 낸다.
 //                 Grok 을 고른 지시서가 spec 단계를 맡으면 기능 단계 줄에도 경고 한 줄을 낸다.
 //                 --active 로만 넘긴 지시서는 보지 않는다. 경고이고 종료 코드에 넣지 않는다. 띄우기는 막지 않는다
-//     공통        지시서 폴더의 spec-common.md 에 틀(skills/orch/templates/spec-common.md)의 `<!-- orch-rule: <이름> -->` 표지가 빠졌거나,
-//                 표지가 붙은 규칙의 본문이 틀과 다르다.
-//                 표지는 빠지면 worker 가 옛 방식으로 움직이는 규칙(완료 보고 시점, 질문 경로, 개선 후보 보고 같은 것)을 가리킨다.
-//                 공통 지시서가 틀보다 낡으면 worker 가 PR 을 열자마자 worker_done 을 보내거나 orca ask 를 직접 불러 status 답을 놓친다.
-//                 표지가 있어도 본문이 옛것이면 같은 일이 난다(옛 종료 코드 설명, 틀이 금지한 명령).
-//                 본문은 표지가 든 목록 항목이다. 항목 머리 줄(들여쓰지 않은 줄)부터 들여쓴 이어지는 줄과 빈 줄까지 보고,
-//                 줄 끝 공백과 빈 줄은 빼고 비교한다. 틀 본문의 `{{...}}` 는 아무 글자에나 맞는다. 다른 표지는 한 줄에 하나씩 낸다.
-//                 `<!-- orch-rule: 이름 keep -->` 는 저장소가 일부러 바꾼 항목이라 본문 경고를 내지 않는다.
-//                 조건부 표지(CONDITIONAL_RULES)는 조건이 맞는 저장소에서만 빠진 것을 알린다. `migration` 은 orch 설정의
-//                 migrations.dirs, migrations.watch 또는 adr.dirs 가 있는 저장소,
-//                 `integration-evidence` 는 queue.integration_tests 규칙이 있는 저장소다.
-//                 조건이 맞지 않아도 표지가 있으면 본문은 비교한다.
-//                 저장소가 그 규칙을 일부러 바꿨을 수 있어 경고이고 종료 코드에 넣지 않는다. 지시서 폴더에 spec-common.md 가 없으면 보지 않는다
+//     공통        지시서가 가리키는 저장소의 공통 지시서 파일이 정리되지 않은 옛 사본이거나, 공통 규칙에 없는 이름, 겹친 이름, 자리가 틀린 이름을 적었거나,
+//                 합친 문서에 쓰이는 값(worker.common)이 빠졌다. 판정은 lib/spec/common-document.ts 가 한다.
+//                 경고이고 종료 코드에 넣지 않는다. 막는 판단은 띄우기만 한다. lint 가 막으면 허용할 후속 지시까지 멈추고,
+//                 이유를 적어 넘기는 --lint-ack 으로 검사를 피할 수도 있다
 //     임시        지시서가 임시 폴더 아래 경로(`/tmp/…`, `/private/tmp/…`, `/var/folders/…`, `$TMPDIR/…`, `…/scratchpad/…`)를 가리킨다.
 //                 세션이 끝나거나 재부팅하면 그 파일이 사라져 다시 띄운 worker 가 막힌다. 내용을 지시서 본문에 옮기거나 저장소나
 //                 orch 폴더에 둔다. `예외:` 줄은 보지 않는다. 경고이고 종료 코드에 넣지 않는다
@@ -134,7 +125,7 @@
 //                 꼴 안의 경로라도 이미 있는 파일이고, 지시서 자신의 반환 자리(`pending/<자기 워크트리 이름>/`, `pr-<머리의 pr>/`) 밖이고,
 //                 `재개` 절 밖이면 코디네이터가 준 입력으로 보고 오류를 내며 specs/<지시서 이름>/ 를 안내한다. worker 가 돌려줄 파일은 띄우기 전에 없다.
 //                 꼴과 지우는 때는 references/overlay.md 「orch 작업 폴더」 표가 소유한다. 꼴 밖 파일이 정리되지 않고 쌓였다(2026-11-24). 오류다
-//                 지시서 폴더의 spec-common.md 가 코드 블록 밖에서 옛 handoff/ 를 적어도 줄마다 오류를 내고 `orch spec sync-common --apply` 를 안내한다.
+//                 정리한 공통 지시서 파일의 저장소 규칙이 코드 블록 밖에서 옛 handoff/ 를 적어도 줄마다 오류를 낸다. 정리하지 않은 사본은 띄우기가 막는다.
 //                 PR 허락이 없는 worker 가 사본대로 handoff/pending/ 에 둔 본문을 worker-report 가 거절했다(후보 spec-common-handoff-path)
 //     첨부        `$(orch paths root)/specs/...` 로 적은 지시서 첨부. worker 사본 복사기가 셸 치환을 풀지 못한다. `.orch/specs/<지시서 이름>/` 나
 //                 절대경로로 적는다. 오류다
@@ -203,8 +194,8 @@
 // fixedRecommend 는 정해 둔 값(--recommended, launch-worker 가 읽은 1등, 테스트)을 돌려준다.
 
 import { confirmProblem, splitLines } from '../lib/spec/spec-confirm.ts'
-import { duplicateRuleHeads } from './sync-common.ts'
-import { CONDITIONAL_RULES, outsideFences, retiredRuleHint, ruleBodies, ruleIssues, sameBody, type RuleBody } from '../lib/spec/common-rules.ts'
+import { commonRefOf, isOwn, missingText, readCommonDocument } from '../lib/spec/common-document.ts'
+import { nameIssues, outsideFences } from '../lib/spec/common-rules.ts'
 import { featureStageLineHead, featureStageText, ORDER, parseFeatureStages, parseFeatureStagesWithError, prlessStages } from '../core/feature-stages.ts'
 import { featureSpecOf, featureSpecTarget, featureStageLine, prRowLine, prRowOf, taskFirstLine } from '../lib/spec/spec.ts'
 import { legacyMergeHoldLines, readSpecFrontmatter, specOutputPaths, type FrontmatterRead } from '../lib/spec/spec-frontmatter.ts'
@@ -246,7 +237,6 @@ import {
   SELECTION_FORMAT,
   selectionsOf,
 } from '../lib/spec/spec.ts'
-import { bundleRoot } from '../lib/bundle.ts'
 import { computedDefault, modelPolicies, riskyGrokChoice, routingPin, selectionVerdict } from '../lib/spec/selection.ts'
 import { readSelectionTable } from '../lib/accounts/limit-table.ts'
 import { canonicalEffort, canonicalModel, sameCandidate } from '../core/model-names.ts'
@@ -275,10 +265,6 @@ const FOLDER_LIKE = new RegExp(`^(?:[${W}.\\-]+/)+$`, 'u')
 // 같은 줄에 이 말이 있으면 새로 만들 경로라 「경로」 경고를 내지 않는다
 const NEW_PATH_MARK = /새로\s*(?:만들|만든|만드|생성)/
 
-// 저장소 공통 지시서가 따라야 할 틀. SPEC_TEMPLATE 은 테스트가 바꾼다. 같은 프로세스에서 여러 번 부를 수 있어 부를 때 읽는다
-function templatePath(): string {
-  return process.env.SPEC_TEMPLATE || join(bundleRoot(), 'templates', 'spec-common.md')
-}
 const COMMON = 'spec-common.md'
 // 개별 지시서 머리에서 공통 지시서를 가리키는 경로 낱말
 const COMMON_REF = /(?:^|[\s`'"(<[:])([^\s`'"()<>[\]]*spec-common\.md)(?![\w.-])/g
@@ -879,7 +865,7 @@ function commonRefWarnings(spec: Spec): Draft[] {
   return found
 }
 
-// 머리 주석의 「인계」 가운데 공통 지시서 사본 몫. 코드 블록 밖에서 옛 handoff/ 자리를 적은 줄마다 하나씩 낸다
+// 머리 주석의 「인계」 가운데 정리한 공통 지시서 파일 몫. 코드 블록 밖에서 옛 handoff/ 자리를 적은 줄마다 하나씩 낸다
 function commonHandoff(repo: Repo, common: string, text: string, fromWorkers: string): Draft[] {
   const found: Draft[] = []
   for (const [index, line] of outsideFences(splitLines(text)).entries()) {
@@ -889,66 +875,31 @@ function commonHandoff(repo: Repo, common: string, text: string, fromWorkers: st
         common,
         index + 1,
         '인계',
-        `공통 지시서가 옛 \`handoff/\` 자리를 가리킨다. 아무도 읽지 않아 worker 가 그대로 둔 파일이 코디네이터에게 닿지 않는다. ` +
-          `\`orch spec sync-common --apply\` 로 새 틀을 받는다(worker 가 돌려줄 파일은 \`${fromWorkers}/\`)`,
+        `공통 지시서가 옛 \`handoff/\` 자리를 가리킨다. 아무도 읽지 않아 worker 가 그대로 둔 파일이 코디네이터에게 닿지 않는다. ` + `worker 가 돌려줄 파일의 자리를 \`${fromWorkers}/\` 로 고친다`,
       ),
     )
   }
   return found
 }
 
-// 머리 주석의 「공통」. 지시서 폴더마다 한 번 본다. 옛 인계 자리는 막을 발견이라 errors 로 낸다
-function staleCommon(specs: string[], repo: Repo): { errors: Draft[]; warnings: Draft[] } {
-  const repoRoot = repo.root
+// 머리 주석의 「공통」. 공통 지시서 파일마다 한 번 본다. 정리한 파일의 옛 인계 자리만 막을 발견이라 errors 로 낸다
+function commonFindings(specs: string[], repo: Repo): { errors: Draft[]; warnings: Draft[] } {
   const errors: Draft[] = []
-  for (const dir of new Set(specs.map((s) => dirname(normalize(s))))) {
-    const common = join(dir, COMMON)
-    if (isFile(common)) errors.push(...commonHandoff(repo, common, readFileSync(common, 'utf8'), join(orchDir(repoRoot), 'from-workers')))
-  }
-  const templateFile = templatePath()
-  let template: Map<string, RuleBody>
-  try {
-    template = ruleBodies(readFileSync(templateFile, 'utf8'))
-  } catch {
-    return { errors, warnings: [] }
-  }
-  const required = [...template.keys()].filter((name) => !Object.hasOwn(CONDITIONAL_RULES, name) || CONDITIONAL_RULES[name](repoRoot))
-  const found: Draft[] = []
-  for (const dir of new Set(specs.map((s) => dirname(normalize(s))))) {
-    const common = join(dir, COMMON)
-    if (!isFile(common)) continue
-    const text = readFileSync(common, 'utf8')
-    found.push(...commonPaths(common, text))
-    for (const issue of [...ruleIssues(text), ...duplicateRuleHeads(text)]) found.push(draft(common, issue.no, '공통', issue.message))
-    const has = ruleBodies(text)
-    const missing = required.filter((name) => !has.has(name))
-    if (missing.length > 0) {
-      found.push(
-        draft(
-          common,
-          1,
-          '공통',
-          `틀의 규칙 표지 ${missing.map((m) => `\`${m}\``).join(', ')} 가 없다. ` + `공통 지시서가 틀(${templateFile})보다 낡았을 수 있다. 먼저 orch spec sync-common 으로 diff 를 본다`,
-        ),
-      )
+  const warnings: Draft[] = []
+  for (const common of new Set(specs.map((spec) => commonRefOf(spec, repo.root)))) {
+    const text = isFile(common) ? readFileSync(common, 'utf8') : null
+    if (text !== null) warnings.push(...commonPaths(common, text))
+    if (text !== null && isOwn(text)) {
+      errors.push(...commonHandoff(repo, common, text, join(orchDir(repo.root), 'from-workers')))
+      const issues = nameIssues(text)
+      for (const issue of [...issues.errors, ...issues.warnings]) warnings.push(draft(common, issue.no, '공통', issue.message))
+      if (issues.errors.length) continue
     }
-    for (const [name, mine] of has) {
-      const want = template.get(name)
-      const retired = retiredRuleHint(name, template)
-      if (retired) found.push(draft(common, mine.no, '공통', retired))
-      if (want && !mine.keep && !sameBody(want.body, mine.body)) {
-        found.push(
-          draft(
-            common,
-            mine.no,
-            '공통',
-            `표지 \`${name}\` 가 붙은 규칙이 틀과 다르다. ` + `먼저 orch spec sync-common 으로 diff 를 본다. 일부러 바꾼 항목은 표지 이름 뒤에 keep 을 붙여 보존한다(틀: ${templateFile}:${want.no})`,
-          ),
-        )
-      }
-    }
+    const done = readCommonDocument(repo.root, { file: common })
+    const rest = done.missing.length ? missingText(done.missing) : done.errors
+    for (const message of rest) warnings.push(draft(common, 1, '공통', message))
   }
-  return { errors, warnings: found }
+  return { errors, warnings }
 }
 
 // 백틱 한 덩이에서 디스크에 없는 절대경로와 홈 경로. 명령이면 낱말마다 본다.
@@ -1508,7 +1459,7 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
       }
     })
   }
-  const common = staleCommon(specs, repo)
+  const common = commonFindings(specs, repo)
   errors.push(...common.errors)
   warnings.push(...common.warnings)
   return { errors, warnings }

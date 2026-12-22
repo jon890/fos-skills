@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { chmodSync, existsSync, mkdirSync, rmSync, utimesSync, readFileSync, writeFileSync, symlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
+import { ownMark } from '../lib/spec/common-document.ts'
 import { type Fixture, type Row, branches, callIn, calls, exists, fx, git, gone, has, lacks, runSweep, runSweepFull, save, squashMerge, worktree } from '../../tests/fixtures/cleanup-sweep.ts'
 
 type Own = { record?: boolean | Row; status?: string; state?: string; otherTerminal?: boolean; detail?: string }
@@ -111,6 +112,7 @@ describe('launch-worker 가 기록한 user_owned 터미널', () => {
     ownTerminal(path, { record: false })
     const spec = join(fx.tmp, 'follow.md')
     writeFileSync(spec, '# 후속 작업\n허락: 로컬 검증.\nworker 선택: `codex` `gpt-6.1-sol` effort `medium`. 행: impl-explore. 이유: 구현.\n')
+    writeFileSync(join(fx.tmp, 'spec-common.md'), `${ownMark()}\n`)
     const fake = join(fx.tmp, 'follow-orca.js')
     writeFileSync(
       fake,

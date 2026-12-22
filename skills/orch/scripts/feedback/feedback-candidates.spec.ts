@@ -14,15 +14,12 @@ import { inProcess } from '../../tests/helpers/in-process.ts'
 import { linkedWorktree, repoGit, repoRunner, repoTop } from '../../tests/helpers/repo-git.ts'
 import { withGitTop } from '../../../../modules/work-board/path.ts'
 import type { RunOptions, Runner } from '../lib/proc.ts'
-import { withRun } from '../lib/proc.ts'
 import { FIELDS, parse, parseLegacy } from '../lib/records/feedback.ts'
-import { syncCommon } from '../spec/sync-common.ts'
+import { ruleBodies } from '../lib/spec/common-rules.ts'
 import { failure, main } from './feedback-candidates.ts'
 
 let repo: string
 let dir: string
-// 함수로 직접 부르는 도우미의 git 에서 저장소 위치만 가짜가 답하고 나머지는 거절한다
-const refuseAll: Runner = (argv) => ({ code: 127, stdout: '', stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}\n`, timedOut: false })
 beforeEach(() => {
   repo = realpathSync(mkdtempSync(join(tmpdir(), 'feedback-test-')))
   dir = join(repo, '.orch', 'feedback')
@@ -222,12 +219,10 @@ test('워크트리에서 실행해도 주 checkout 의 후보 폴더에 쌓인�
   assert.equal((await runAt(wt, 'list')).stdout, (await run('list')).stdout)
 })
 
-test('공통 지시서 동기화가 후보 기록 명령만 옮기고 상세 인자는 도움말에 둔다', async () => {
-  const template = readFileSync(new URL('../../templates/spec-common.md', import.meta.url), 'utf8')
-  const result = withRun(repoGit(refuseAll), () => syncCommon('## 스킬 개선 후보 보고\n', template, repo))
-  assert.ok(result.output.includes('SYNC-ADD feedback-add'))
-  assert.match(result.text, /`orch feedback add`/)
-  assert.doesNotMatch(result.text, /--structural/)
+test('공통 규칙은 후보 기록 명령만 적고 상세 인자는 도움말에 둔다', async () => {
+  const rule = ruleBodies(readFileSync(new URL('../../templates/spec-common.md', import.meta.url), 'utf8')).get('feedback-add')?.body ?? ''
+  assert.match(rule, /`orch feedback add`/)
+  assert.doesNotMatch(rule, /--structural/)
   assert.match((await run('add', '--help')).stdout, /--structural/)
 })
 

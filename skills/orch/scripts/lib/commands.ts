@@ -32,6 +32,8 @@ export type Command = {
   forbid: string[]
   allow: string[]
   passthrough: boolean
+  // 참이면 진입점이 설정 참고 파일을 갱신하지 않는다. 파일을 바꾸지 않는다고 약속한 명령에 둔다
+  readOnly: (args: string[]) => boolean
   legacy: { name: string; flags: string[] } | null
   usage: string
   retired?: { since: string; doc: string; guidance?: string }
@@ -596,7 +598,27 @@ const ROWS: Row[] = [
     usage: 'orch spec review <PR> [--out <파일>] [--impl-agent claude|codex] [--review-worker] [--force]',
   },
   { group: 'spec', verb: 'migrate', script: 'spec/spec-migrate.ts', usage: 'orch spec migrate <지시서> [--permissions <허락 목록>] [--common <경로>] [--write]' },
-  { group: 'spec', verb: 'sync-common', script: 'spec/sync-common.ts', context: ['repo', 'specs-dir'], usage: 'orch spec sync-common [--apply]' },
+  {
+    group: 'spec',
+    verb: 'common-migrate',
+    script: 'spec/common-migrate.ts',
+    context: ['repo'],
+    readOnly: (args) => !hasFlag(args, 'apply'),
+    usage: 'orch spec common-migrate [--repo DIR] [--file FILE] [--apply --confirm <지문>]',
+  },
+  {
+    group: 'spec',
+    verb: 'sync-common',
+    script: 'spec/common-migrate.ts',
+    context: ['repo'],
+    usage: 'orch spec sync-common (폐기됨)',
+    retired: {
+      since: 'common-rules-from-skill',
+      doc: 'skills/orch/references/overlay.md',
+      guidance: '공통 규칙은 띄울 때 스킬에서 바로 합친다. 저장소에 남은 사본은 orch spec common-migrate 로 정리한다.',
+    },
+  },
+  { group: 'spec', verb: 'common-check', script: 'spec/common-check.ts', readOnly: () => true, usage: 'orch spec common-check [--repo DIR]' },
   { group: 'fragments', verb: 'sync', script: 'fragments/sync.ts', usage: 'orch fragments sync [--repo DIR] [--apply]' },
   { group: 'spec', verb: 'line', script: 'spec/spec-line.ts', legacy: { name: 'spec-line', flags: [] }, usage: 'orch spec line <지시서> [--require-permission]' },
   // doctor. Run 은 문맥으로 채우지 않는다(스펙 DECISION23)
@@ -643,6 +665,7 @@ export const COMMANDS: Command[] = ROWS.map((r) => ({
   forbid: [],
   allow: [],
   passthrough: false,
+  readOnly: () => false,
   legacy: null,
   ...r,
   ...(r.group === 'wait' || (r.group === 'worker' && r.verb === 'nudge') ? { retired: { since: 'orca-wake', doc: 'skills/orch/references/waiting.md' } } : {}),

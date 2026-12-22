@@ -1379,7 +1379,7 @@ describe('저장소 판정', () => {
     assert.doesNotMatch(r.stdout, /^(?:DRAFT-CI-RETIRED|RETIRED-TEXT|HANDOFF-RETIRED) /m)
   })
 
-  test('공통 지시서 사본과 오버레이가 worker 반환 자리로 옛 handoff/ 를 적으면 줄마다 HANDOFF-RETIRED 와 sync-common 안내를 낸다', async () => {
+  test('공통 지시서 사본과 오버레이가 worker 반환 자리로 옛 handoff/ 를 적으면 줄마다 HANDOFF-RETIRED 와 정리 명령 안내를 낸다', async () => {
     write(
       join(tmp, '.orch', 'specs', 'spec-common.md'),
       [
@@ -1394,7 +1394,7 @@ describe('저장소 판정', () => {
     assert.equal(r.code, 0, r.stdout + r.stderr)
     const rows = r.stdout.split('\n')
     const found = rows.flatMap((line, i) => (line.startsWith('HANDOFF-RETIRED ') ? [line, rows[i + 1]] : []))
-    const fix = '  고칠 것: worker 가 돌려주는 파일 자리는 from-workers/ 다. 공통 지시서는 orch spec sync-common --apply 로 새 틀을 받고, 오버레이의 옛 줄은 from-workers/ 로 고친다'
+    const fix = '  고칠 것: worker 가 돌려주는 파일 자리는 from-workers/ 다. 공통 지시서는 orch spec common-migrate 로 정리하고, 오버레이의 옛 줄은 from-workers/ 로 고친다'
     assert.deepEqual(found, ['HANDOFF-RETIRED .orch/overlay.md:1', fix, 'HANDOFF-RETIRED .orch/specs/spec-common.md:2', fix])
   })
 

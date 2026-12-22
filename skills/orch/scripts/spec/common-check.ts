@@ -1,0 +1,77 @@
+// 공통 지시서를 정리하지 않았거나 값이 빠진 저장소를 찾는다. 파일과 설정을 바꾸지 않는다.
+// 사용법: orch spec common-check [--repo DIR]
+//   --repo 가 없으면 이 컴퓨터의 Orca 에 등록된 저장소 가운데 orch 설정이나 공통 지시서가 있는 곳을 모두 본다.
+// 출력은 저장소마다 한 줄이다.
+//   COMMON-OK <저장소>               정리했고 빠진 값이 없다. 공통 지시서가 없는 저장소는 값만 본다
+//   COMMON-COPY <저장소> [빠진 값]   옛 사본이 남았다
+//   COMMON-VALUES <저장소> <빠진 값> 값이 빠졌다
+//   COMMON-FAIL <저장소> <이유>      설정이나 파일을 읽지 못했거나 규칙 이름이 틀렸다
+// 종료 코드: 0 모두 COMMON-OK, 1 하나라도 아니다, 2 인자가 틀렸거나 등록 목록을 읽지 못했다.
+import { existsSync, realpathSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
+import { expandArgs } from '../lib/args.ts'
+import { mainCheckout } from '../lib/git.ts'
+import { orcaJson } from '../lib/orca.ts'
+import { pathOf } from '../lib/paths.ts'
+import { COMMON_FILE, readCommonDocument } from '../lib/spec/common-document.ts'
+import { planMigration } from './common-migrate.ts'
+
+const USAGE = '사용법: orch spec common-check [--repo DIR]'
+
+export function checkRepo(repo: string): { ok: boolean; line: string } {
+  const bad = (kind: string, rest: string) => ({ ok: false, line: `COMMON-${kind} ${repo}${rest ? ` ${rest}` : ''}` })
+  try {
+    const done = readCommonDocument(repo)
+    if (done.state === 'copy')
+      return bad(
+        'COPY',
+        planMigration(repo)
+          .missing.map((row) => row.name)
+          .join(', '),
+      )
+    if (done.missing.length) return bad('VALUES', done.missing.map((row) => row.name).join(', '))
+    if (done.errors.length) return bad('FAIL', done.errors.join('; '))
+    return { ok: true, line: `COMMON-OK ${repo}` }
+  } catch (e) {
+    return bad('FAIL', (e as Error).message.split('\n')[0])
+  }
+}
+
+// 등록된 저장소의 주 checkout. 같은 저장소를 두 번 보지 않는다
+function registered(): string[] {
+  const got = orcaJson<{ repos?: Array<{ path?: unknown }> }>(['repo', 'list'])
+  if (!got.ok) throw new Error(got.error)
+  if (!Array.isArray(got.data.repos)) throw new Error('orca repo list 의 repos 가 배열이 아니다')
+  const roots = got.data.repos.flatMap((row) => (typeof row.path === 'string' && existsSync(row.path) ? [mainCheckout(row.path)] : []))
+  return [...new Set(roots)].filter((repo) => existsSync(pathOf('config', repo)) || existsSync(join(pathOf('specs', repo), COMMON_FILE))).sort()
+}
+
+export function main(argv: string[]): number {
+  let values
+  try {
+    const options = { repo: { type: 'string' }, help: { type: 'boolean', short: 'h' } } as const
+    values = parseArgs({ args: expandArgs(argv, options), options }).values
+  } catch (e) {
+    process.stderr.write(`${USAGE}\ncommon-check: ${(e as Error).message}\n`)
+    return 2
+  }
+  if (values.help) {
+    console.log(USAGE)
+    return 0
+  }
+  let repos: string[]
+  try {
+    if (values.repo !== undefined && !existsSync(values.repo)) throw new Error(`폴더가 없다: ${values.repo}`)
+    repos = values.repo === undefined ? registered() : [mainCheckout(resolve(values.repo))]
+  } catch (e) {
+    process.stderr.write(`common-check: 볼 저장소를 정하지 못했다: ${(e as Error).message}\n`)
+    return 2
+  }
+  const rows = repos.map(checkRepo)
+  for (const { line } of rows) console.log(line)
+  return rows.every((row) => row.ok) ? 0 : 1
+}
+
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) process.exitCode = main(process.argv.slice(2))

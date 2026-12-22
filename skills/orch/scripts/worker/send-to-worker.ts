@@ -68,7 +68,8 @@ import { defaultBase, mainCheckout } from '../lib/git.ts'
 import { recipientOf, senderOf, threadOf } from '../core/message-fields.ts'
 import { withFollowUpTurn } from '../core/follow-up-turn.ts'
 import { DECISION_ACK, DECISION_HOLD, hash, isDecisionAck } from '../core/decisions.ts'
-import { workerSpecLine as copiedWorkerSpecLine } from '../lib/launch/worker-spec-copy.ts'
+import { receivedCommon, workerSpecLine as copiedWorkerSpecLine, writeWorkerCommon } from '../lib/launch/worker-spec-copy.ts'
+import { commonRefOf, readCommonDocument } from '../lib/spec/common-document.ts'
 import { holdForFix } from '../lib/board/fix-hold.ts'
 import { recordWorkerHold } from '../lib/advance/movement.ts'
 import { machineDir } from '../lib/machine/machine.ts'
@@ -750,9 +751,22 @@ async function send(argv: string[]): Promise<number> {
         err(`send-to-worker: ${(e as Error).message}`)
         return 2
       }
-      const inherited = readLaunch(described.worktree || current().cwd, a.dispatch)
-      if ((described.settings.agent || inherited?.agent || inherited?.effective?.agent) === 'claude') {
-        spec.line = copiedWorkerSpecLine(spec.line, a.spec, mainCheckout(described.worktree || current().cwd), described.worktree, (message) => err(`경고: ${message}`))
+      // 같은 대화를 이어 가는 worker 는 처음 받은 공통 지시서를 계속 쓴다. 없을 때만 새 worker 처럼 저장소 상태를 보고 합친다
+      if (existsSync(described.worktree)) {
+        const repo = mainCheckout(described.worktree)
+        try {
+          let common = receivedCommon(described.worktree, repo, a.spec)
+          if (common === null) {
+            const done = readCommonDocument(repo, { file: commonRefOf(a.spec, repo) })
+            for (const warning of done.warnings) err(`경고: 공통 지시서: ${warning}`)
+            if (done.errors.length) throw new Error(`공통 지시서: ${done.errors.join('; ')}`)
+            common = writeWorkerCommon(described.worktree, done.text)
+          }
+          spec.line = copiedWorkerSpecLine(spec.line, a.spec, repo, described.worktree, common).line
+        } catch (e) {
+          err(`send-to-worker: 후속 지시서를 준비하지 못해 보내지 않았다: ${(e as Error).message}`)
+          return 1
+        }
       }
       if (described.worktree) {
         const repo = mainCheckout(described.worktree)
@@ -845,6 +859,12 @@ async function send(argv: string[]): Promise<number> {
   for (const key of SETTING_KEYS) if (a[key]) settings[key] = a[key]
   if (!settings.agent || !settings.model) {
     out('send-to-worker: 원래 실행 설정이 없다. --agent 와 --model 을 주면 새로 띄운다')
+    return 1
+  }
+  // 새로 띄우는 worker 는 저장소 상태를 거친다. 막힐 저장소면 기존 터미널을 닫지 않는다
+  const checked = readCommonDocument(mainCheckout(worktree), { file: commonRefOf(a.spec, mainCheckout(worktree)) })
+  if (checked.errors.length) {
+    for (const error of checked.errors) out(`send-to-worker: 새로 띄우지 못해 기존 터미널 ${handle} 을 그대로 둔다. 공통 지시서: ${error}`)
     return 1
   }
   try {

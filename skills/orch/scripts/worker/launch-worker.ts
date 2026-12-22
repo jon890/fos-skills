@@ -67,9 +67,14 @@
 //     0-3. 새 터미널이고(--terminal 이 없고) claude 가 아닌 에이전트면 worker 의 셸이 PATH 로 orch 실행기를 찾는지 본다(lib/launch/worker-path.ts). 못 찾으면 고칠 명령을 내고 1 이다.
 //        공통 지시서가 `orch …` 로만 부르고 Orca 의 worker-start 가 터미널 환경을 받지 않아서, 띄우는 쪽이 PATH 를 넣을 수 없다. 워크트리를 만들기 전에 멈춘다.
 //        원격 환경 옵션(--on, --environment, --pairing-code)이 있으면 이 머신의 PATH 를 보지 않는다. 워크트리가 정해진 뒤 before-launch 이전에 같은 워크트리의 원격 터미널을
-//        `orca terminal create --environment … --command` 로 열어 `command -v orch`, `command -v node` 를 찍고 `terminal read` 로 읽은 뒤 닫는다.
-//        둘 중 없는 것이 있으면 원격에서 install-cli 를 하라고 안내하며 1 로 멈추고(워크트리는 남는다), 확인하지 못하면(터미널을 못 열었거나 LAUNCH_PROBE_WAIT 초=20 안에 못 읽음) 경고만 내고 띄운다
+//        `orca terminal create --environment … --command` 로 열어 `command -v orch`, `command -v node` 와 합친 공통 지시서, 지시서의 해시를 찍고 `terminal read` 로 읽은 뒤 닫는다.
+//        해시는 에이전트와 관계없이 이 컴퓨터의 파일과 비교한다. 다르거나 확인하지 못하면(터미널을 못 열었거나 LAUNCH_PROBE_WAIT 초=20 안에 못 읽음) `orch board handoff` 를 안내하며 1 로 멈춘다.
+//        명령 가운데 없는 것이 있으면 원격에서 install-cli 를 하라고 안내하며 1 로 멈춘다. 워크트리는 남는다
 //     1. spec-line 의 specLine(--require-permission 과 같다)으로 첫 지시 줄을 만든다
+//     1-0. 공통 지시서를 정한다(docs/features/common-rules-from-skill/design.md 의 「띄우기」). 새 worker 면 저장소 상태를 보고 공통 규칙, 저장소 값,
+//        고유 규칙을 메모리에서 합친다. 정리하지 않은 사본, 처음 쓰는 저장소의 빠진 값, 틀린 규칙 이름, 없는 common 경로면 아무것도 바꾸지 않고 1 이다.
+//        워크트리가 정해지면 모든 에이전트에 <워크트리>/.orch/worker-specs/spec-common.md 로 쓰고 지시서가 그 파일을 가리키게 한다. 쓰지 못하면 1 이다.
+//        --terminal 로 이어 쓰면 처음 받은 문서를 계속 쓴다
 //     1-1. spec-lint 로 이 지시서를 검사한다. 함께 넘기는 활성 지시서는 살아 있는 dispatch(pending, dispatched, running)가 쓰는 지시서
 //        가운데 이 지시서와 같은 폴더에 있는 것이다(lib/spec/spec.ts 의 liveSpecPaths. 이 지시서 자신과 spec-common.md 는 뺀다).
 //        활성 지시서는 --active 로 넘겨 선택 검사를 하지 않는다. 활성 지시서끼리의 겹침은 경고만 낸다.
@@ -287,7 +292,8 @@ import {
   selectionsOf,
 } from '../lib/spec/spec.ts'
 import { recordStepLaunch } from '../lib/advance/auto-advance.ts'
-import { workerSpecLine as copiedWorkerSpecLine } from '../lib/launch/worker-spec-copy.ts'
+import { receivedCommon, workerSpecLine as copiedWorkerSpecLine, writeOwnFile, writeWorkerCommon } from '../lib/launch/worker-spec-copy.ts'
+import { commonRefOf, readCommonDocument } from '../lib/spec/common-document.ts'
 import { readSpecFrontmatter, specDiagnostics, specOutputPaths } from '../lib/spec/spec-frontmatter.ts'
 import { prRowsOf } from '../../../../modules/work-board/pr-rows.ts'
 
@@ -1183,15 +1189,23 @@ function remoteSelectorOf(passthru: string[]): { option: string; args: string[] 
 
 const PROBE_READ_MIN_MS = 1000
 const PROBE_LINE = /^__ORCH_PROBE__ orch=(\S*) node=(\S*)\s*$/
+const HASH_LINE = /^__ORCH_HASH__ ([0-9a-f]*),([0-9a-f]*)\s*$/
+// 화면 한 줄에 두 해시가 들도록 앞 16자만 쓴다
+export const fileHash = (file: string): string => createHash('sha256').update(readFileSync(file)).digest('hex').slice(0, 16)
 
-// 머리 주석의 「0-3」. 원격 머신에 짧은 터미널을 열어 orch 와 node 가 PATH 에 있는지 읽고 닫는다.
-// found 는 둘 다 있다, missing 은 없는 것의 이름, unknown 은 확인하지 못한 이유다(연결 문제 같은 것이라 부르는 쪽이 막지 않는다)
-async function remoteOrchProbe(
+type RemoteProbe = { kind: 'found'; missing: string[]; hashes: string[] } | { kind: 'unknown'; reason: string }
+
+// 머리 주석의 「0-3」. 원격 머신에 짧은 터미널을 열어 orch 와 node 가 PATH 에 있는지와 두 파일의 해시를 읽고 닫는다.
+// missing 은 없는 명령의 이름이고, 없는 파일의 해시는 빈 글자다. unknown 은 확인하지 못한 이유다
+async function remoteProbe(
   selector: { option: string; args: string[] },
   worktree: string,
+  files: [string, string],
   call: (args: string[], timeoutMs?: number) => Promise<RunResult>,
-): Promise<{ kind: 'found' } | { kind: 'missing'; names: string[] } | { kind: 'unknown'; reason: string }> {
-  const command = `printf '__ORCH_%s__ orch=%s node=%s\\n' PROBE "$(command -v orch)" "$(command -v node)"`
+): Promise<RemoteProbe> {
+  // macOS 에는 sha256sum 이, 리눅스에는 shasum 이 없을 수 있다
+  const hash = (file: string) => `"$({ sha256sum ${shQuote(file)} || shasum -a 256 ${shQuote(file)}; } 2>/dev/null | cut -c1-16)"`
+  const command = [`printf '__ORCH_%s__ orch=%s node=%s\\n' PROBE "$(command -v orch)" "$(command -v node)"`, `printf '__ORCH_%s__ %s,%s\\n' HASH ${files.map(hash).join(' ')}`].join('; ')
   const created = await call(['terminal', 'create', '--worktree', `path:${worktree}`, '--title', 'orch-probe', '--command', command, '--json', ...selector.args], 60_000)
   let handle = ''
   try {
@@ -1214,12 +1228,10 @@ async function remoteOrchProbe(
       } catch {
         result = {}
       }
-      for (const line of screenLines(result)) {
-        const m = PROBE_LINE.exec(line.trim())
-        if (!m) continue
-        const names = [...(m[1] ? [] : ['orch']), ...(m[2] ? [] : ['node'])]
-        return names.length ? { kind: 'missing', names } : { kind: 'found' }
-      }
+      const rows = screenLines(result).map((line) => line.trim())
+      const path = rows.map((line) => PROBE_LINE.exec(line)).find((m) => m)
+      const hashes = rows.map((line) => HASH_LINE.exec(line)).find((m) => m)
+      if (path && hashes) return { kind: 'found', missing: [...(path[1] ? [] : ['orch']), ...(path[2] ? [] : ['node'])], hashes: [hashes[1], hashes[2]] }
       const left = deadline - Date.now()
       if (left <= 0) return { kind: 'unknown', reason: `${wait}초 안에 확인 터미널의 결과를 읽지 못했다` }
       await sleep(Math.min(Math.max(interval, 0.001) * 1000, left))
@@ -1780,6 +1792,16 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     return 1
   }
 
+  // 공통 지시서. 대기 목록, --preflight 의 통과, 이슈, 번호 예약, 워크트리보다 먼저 본다(머리 주석의 「1-0」).
+  // 터미널을 이어 쓰는 worker 는 처음 받은 문서를 계속 쓰고 저장소 상태를 보지 않는다
+  const received = reusedTerminal ? receivedCommon(realPath(a.worktree.replace(/^path:/, '')), retryRepo, a.spec) : null
+  const common = received === null ? readCommonDocument(retryRepo, { file: commonRefOf(a.spec, retryRepo) }) : null
+  for (const warning of common?.warnings ?? []) err(`경고: 공통 지시서: ${warning}`)
+  if (common?.errors.length) {
+    for (const error of common.errors) err(`거부: 공통 지시서: ${error}`)
+    return 1
+  }
+
   const recommendations = pin ? [] : snapshotTop(policyRow)
   const recommended = recommendations[0] ?? null
   const gate = lintGate(a, continuation, lint, local && !a.preflight, recommendations)
@@ -2071,8 +2093,18 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     let workerSpecLine = firstLine.line.trim()
     if (sshInstruction) workerSpecLine += ` ${sshInstruction}`
     if (preparedIssue.issue) workerSpecLine += ` ${issueLine(preparedIssue.issue)}`
-    if (passValue(passthru, '--agent') === 'claude' || (reusedTerminal && priorSelection?.agent === 'claude')) {
-      workerSpecLine = copiedWorkerSpecLine(workerSpecLine, a.spec, repo, worktree, (message) => err(`경고: ${message}`))
+    let commonPath: string
+    let copiedSpec: string
+    try {
+      commonPath = received ?? writeWorkerCommon(worktree, common!.text)
+      if (common?.state === 'absent') writeOwnFile(repo, common.file)
+      const copied = copiedWorkerSpecLine(workerSpecLine, a.spec, repo, worktree, commonPath)
+      workerSpecLine = copied.line
+      copiedSpec = copied.spec
+    } catch (e) {
+      err(`거부: 공통 지시서와 지시서를 워크트리에 쓰지 못했다: ${(e as Error).message}`)
+      err(`워크트리는 남아 있다: ${worktree}`)
+      return 1
     }
     if (passValue(passthru, '--agent') === 'grok') {
       const rules = grokRules(worktree)
@@ -2083,7 +2115,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     if (artifacts) workerSpecLine += ` ${artifacts}`
     // 핸들러는 base 를 브랜치 이름으로 받는다. --base origin/main 으로 불러도 defaultBase 와 같은 꼴(main)로 넘긴다
     const ctx: FireContext = { repo, base: (a.base || defaultBase(repo) || '').replace(/^origin\//, ''), run: a.run || null }
-    const common = {
+    const launchFields = {
       branch,
       agent: passValue(passthru, '--agent'),
       model: passValue(passthru, '--model'),
@@ -2091,21 +2123,30 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     }
     const worker = { worktree: resolve(worktree), spec: resolve(a.spec) }
 
-    // 원격 환경이면 이 머신의 PATH 가 아니라 원격 머신에서 orch 와 node 를 찾는지 본다. 확인하지 못하면(연결 문제) 막지 않고 경고만 낸다
-    if (checkPath && remoteSelector) {
+    // 원격 환경이면 원격 머신에서 합친 문서와 지시서가 이 컴퓨터의 것과 같은지, orch 와 node 를 PATH 에서 찾는지 본다.
+    // 문서가 다르거나 확인하지 못하면 worker 가 공통 규칙을 모른 채 일하므로 띄우지 않는다
+    // 환경 변수로 고른 원격도 같다. 로컬을 명시한 선택자(--environment local)는 이 컴퓨터라 실행기만 본다
+    const remote = remoteSelector ?? (local ? null : { option: '환경 변수', args: [] })
+    if (remote && (checkPath || !local)) {
       const callRemote = (args: string[], timeoutMs?: number): Promise<RunResult> => execute([orcaBin(), ...args], { timeoutMs })
-      const probed = await remoteOrchProbe(remoteSelector, worktree, callRemote)
-      if (probed.kind === 'missing') {
-        err(
-          `거부: 원격 환경(${remoteSelector.option} ${remoteSelector.args[1]})의 worker 터미널 PATH 에서 ${probed.names.join(', ')} 를 찾지 못했다. 지시서가 \`orch …\` 로만 부르므로 worker 가 첫 명령에서 막힌다`,
-        )
+      const where = `원격 환경(${[remote.option, remote.args[1]].filter(Boolean).join(' ')})`
+      const probed = await remoteProbe(remote, worktree, [commonPath, copiedSpec], callRemote)
+      const same = probed.kind === 'found' && [commonPath, copiedSpec].every((file, index) => probed.hashes[index] === fileHash(file))
+      if (local && probed.kind === 'unknown') err(`경고: worker 터미널의 PATH 에서 orch 를 찾는지 확인하지 못해 그대로 띄운다. ${probed.reason}`)
+      if (!local && !same) {
+        err(`거부: ${where}에 이 컴퓨터와 같은 공통 지시서와 지시서가 있는지 확인하지 못했다. ${probed.kind === 'unknown' ? probed.reason : '같은 경로의 파일이 없거나 내용이 다르다'}`)
+        err('그 인스턴스에는 `orch board handoff` 로 일을 넘긴다. 받는 쪽이 자기 컴퓨터에서 공통 지시서를 합쳐 띄운다')
+        err(`워크트리는 남아 있다: ${worktree}`)
+        return 1
+      }
+      if (checkPath && probed.kind === 'found' && probed.missing.length) {
+        err(`거부: ${where}의 worker 터미널 PATH 에서 ${probed.missing.join(', ')} 를 찾지 못했다. 지시서가 \`orch …\` 로만 부르므로 worker 가 첫 명령에서 막힌다`)
         err('그 머신에서 `orch doctor install-cli` 를 돌리고 ~/.local/bin 을 로그인 셸이 읽는 설정(zsh 는 ~/.zshenv)의 PATH 에 둔다. node 가 없으면 그 머신에 설치한다')
         err(`워크트리는 남아 있다: ${worktree}`)
         return 1
       }
-      if (probed.kind === 'unknown') err(`경고: 원격 PATH 에서 orch 를 찾는지 확인하지 못해 그대로 띄운다. ${probed.reason}`)
     }
-    const before = await fire('before-launch', { worker: { task: a.task || null, dispatch: null, terminal: passValue(passthru, '--terminal'), ...worker }, ...common }, ctx)
+    const before = await fire('before-launch', { worker: { task: a.task || null, dispatch: null, terminal: passValue(passthru, '--terminal'), ...worker }, ...launchFields }, ctx)
     if (before.result !== 'pass' && before.result !== 'none') {
       err(`before-launch 가 ${before.result} 로 끝나 worker 를 띄우지 않는다`)
       return 1
@@ -2336,17 +2377,17 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       task: task || null,
       terminal: terminal || null,
       worktree,
-      branch: common.branch,
+      branch: launchFields.branch,
       run: a.run || jget(result.stdout, 'dispatch.runId|task.runId|run.id|worker.runId') || failed?.run || null,
       spec: resolve(a.spec),
-      agent: reused ? (inherited?.agent ?? null) : common.agent,
+      agent: reused ? (inherited?.agent ?? null) : launchFields.agent,
       // Claude 를 계열 이름으로 띄웠으면 읽은 실제 모델 ID, 못 읽었으면 표의 모델 ID 다. 가격 집계(routing-report)가 모델 ID 로 단가를 찾는다
-      model: reused ? (inherited?.model ?? null) : (modelId ?? (generation && claude ? generation.from : common.model)),
-      effort: reused ? (inherited?.effort ?? null) : common.effort,
+      model: reused ? (inherited?.model ?? null) : (modelId ?? (generation && claude ? generation.from : launchFields.model)),
+      effort: reused ? (inherited?.effort ?? null) : launchFields.effort,
       effective,
       experiment: experimentOf(text)?.name ?? null,
       // 띄울 때 고른 계정 id. 시스템 기본 계정은 system-default 다. 모르면 칸을 두지 않는다. 같은 터미널을 다시 쓰면 앞 기록의 값이다
-      ...accountField(reused ? (inherited?.account ?? null) : settings.accountOf(common.agent)),
+      ...accountField(reused ? (inherited?.account ?? null) : settings.accountOf(launchFields.agent)),
       ...(gate.acked ? { lint_ack: gate.acked } : {}),
     }
     try {
@@ -2385,12 +2426,12 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
 
     try {
       const id = boardIdOf(text)?.id
-      if (id) recordStepLaunch(repo, id, dispatch, common.branch || null, autoStep)
+      if (id) recordStepLaunch(repo, id, dispatch, launchFields.branch || null, autoStep)
     } catch (e) {
       err(`launch-worker: 띄운 단계 기록을 남기지 못했다: ${(e as Error).message}`)
     }
     try {
-      const attached = registerBoard(repo, a.spec, worktree, a.name, common.branch || '', dispatch)
+      const attached = registerBoard(repo, a.spec, worktree, a.name, launchFields.branch || '', dispatch)
       if (attached?.attached) out(`BOARD-ATTACH ${attached.item} ${attached.role}`)
       // worker 가 붙은 PR 줄. 지시서가 번호를 정하지 않았을 때 어느 줄을 골랐는지 보인다
       if (attached?.prRow) out(`BOARD-PR-ROW ${attached.item} ${attached.prRow.number === null ? '' : `PR${attached.prRow.number} `}${attached.prRow.name}`)
@@ -2409,7 +2450,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     }
 
     try {
-      await fire('worker-launched', { worker: { task: task || null, dispatch, terminal, ...worker }, ...common }, ctx)
+      await fire('worker-launched', { worker: { task: task || null, dispatch, terminal, ...worker }, ...launchFields }, ctx)
     } catch (e) {
       // worker 는 이미 떴다. 어떤 예외로든 종료 코드를 바꾸면 코디네이터가 띄우기 실패로 읽고 같은 일을 다시 띄운다
       err(`launch-worker: worker-launched 를 내지 못했다: ${(e as Error)?.message ?? String(e)}`)

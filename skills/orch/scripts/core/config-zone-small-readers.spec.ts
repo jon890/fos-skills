@@ -92,6 +92,7 @@ test('표의 value 기본값은 실제 읽는 함수가 쓰는 값과 같다', (
   // 옮기기 전 코드의 글자 값과 실제 함수의 값. commit_check, require_frontmatter 는 CLI 테스트가 보고 여기서는 글자 값만 고정한다
   const actual: Record<string, unknown> = {
     'plugin.auto_update': true,
+    'worker.common': {},
     'worker.commit_check': true,
     'worker.readonly_tools': readonlyTools(repo),
     'worker.require_frontmatter': false,

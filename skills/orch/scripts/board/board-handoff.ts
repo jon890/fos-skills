@@ -124,6 +124,7 @@ import { environmentPeers, loadMachinePolicy, loadRepoConfig, repoConfigPath, re
 import { orcaJson } from '../lib/orca.ts'
 import { ensure } from '../lib/paths.ts'
 import { tableOfDocs } from '../lib/board/design-table.ts'
+import { commonFile } from '../lib/spec/common-document.ts'
 import { deleteSpecFrontmatter, readSpecFrontmatter, retargetReceivedSpec } from '../lib/spec/spec-frontmatter.ts'
 import { diffFindings, findingsText, messageFindings, nameFindings, readListedWords, readPrivateWords, stagedDiff, stagedNames } from '../lib/private-words.ts'
 import { stopWorker } from '../lib/worker/workers.ts'
@@ -532,10 +533,10 @@ function freeItemId(env: Env, base: string): string {
 function saveHandoffSpecs(repo: string, id: string, specs: string[] | undefined, itemId: string): string[] {
   if (!specs || specs.length === 0) return []
   const dir = ensure('specs', repo)
-  const commonFile = join(dir, 'spec-common.md')
+  const common = commonFile(repo)
   return specs.map((text, index) => {
     const file = join(dir, specs.length === 1 ? `spec-handoff-${id}.md` : `spec-handoff-${id}-${index + 1}.md`)
-    writeFileSync(file, retargetReceivedSpec(text, itemId, commonFile, repo))
+    writeFileSync(file, retargetReceivedSpec(text, itemId, common, repo))
     return file
   })
 }

@@ -65,6 +65,7 @@ describe('표의 행', () => {
       'orch worker check repo': '워크트리를 위치 인자로 받아 저장소를 따로 쓰지 않는다',
       'orch worker continue run': '띄우기 기록의 Run 을 쓴다. 문맥의 지금 Run 으로 채우면 다른 Run 의 worker 에 후속 Task 를 잘못 붙인다',
       'orch worker resume run': '옛 dispatch 의 runId 를 쓴다. 문맥의 지금 Run 으로 채우면 다른 Run 의 worker 를 잘못 잇는다',
+      'orch spec common-check repo': '인자가 없으면 등록된 저장소를 모두 본다. 작업 폴더로 채우면 그 저장소만 본다',
       'orch doctor run': '스펙 DECISION23. 스킬 첫 점검이 Run 별 점검을 하지 않는다',
       'orch night add run': '밤사이 기록은 Run 에 묶이지 않는다. --run 은 morning 의 카드만 쓴다',
       'orch night check run': '꼴 검사는 Run 을 쓰지 않는다. --run 은 morning 의 카드만 쓴다',

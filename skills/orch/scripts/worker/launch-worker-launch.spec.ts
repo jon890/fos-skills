@@ -1179,20 +1179,12 @@ describe('띄우기', () => {
 
     test('기록하지 못해도 LAUNCHED 와 종료 코드는 그대로다', async () => {
       state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-      writeFileSync(join(worktree, '.orch'), '폴더가 아니라 파일이다')
+      mkdirSync(join(worktree, '.orch'))
+      writeFileSync(join(worktree, '.orch', 'state'), '폴더가 아니라 파일이다')
       const r = await launch(['--worktree', worktree, '--', ...CODEX])
       assert.equal(r.code, 0, both(r))
       assert.match(r.stdout, /LAUNCHED ctx_1/)
       assert.match(r.stderr, /띄운 worker 를 기록하지 못했다/)
-    })
-
-    test('Claude 지시서 복사에 실패하면 원본 경로로 띄우고 경고한다', async () => {
-      state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-      writeFileSync(join(worktree, '.orch'), '폴더가 아니라 파일이다')
-      const r = await launch(['--worktree', worktree, '--', ...CLAUDE])
-      assert.equal(r.code, 0, both(r))
-      assert.match(r.stderr, /지시서 복사에 실패해 원본 경로로 띄운다/)
-      assert.ok(lines('orca orchestration worker-start')[0].includes(`지시서 ${spec} 를 끝까지 읽고`))
     })
   })
 

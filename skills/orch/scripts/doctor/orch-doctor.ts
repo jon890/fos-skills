@@ -62,7 +62,7 @@
 //     준비됨을 status 로 보내라는 줄(ready-via-status)이다. `orch worker report` 로 준비됨을 보내라는 줄과 `보내지 않` 은 보지 않는다.
 //     같은 두 파일에 worker 반환 자리로 옛 handoff/ 를 적은 줄은 HANDOFF-RETIRED <파일>:<줄> 이다(옛 폴더는 아무도 읽지 않는다).
 //     세 판정 모두 다음 줄에 고칠 것이 오고 종료 코드를 바꾸지 않는다.
-//     사본의 표지 없는 줄은 spec-lint 와 sync-common 이 은퇴 문구로 알리지 않아 worker 가 그대로 따르기 때문이다.
+//     저장소가 적은 문장은 spec-lint 가 은퇴 문구로 알리지 않아 worker 가 그대로 따르기 때문이다.
 //     검사표는 zod 에 기대므로 불러오지 못하면(의존 설치 실패) CLI-DEPS-MISSING <이유> 한 줄을 내고 설정 검사만 건너뛴다. 종료 코드는 바꾸지 않는다.
 //     ORCH_CONFIG_SCHEMA 는 테스트 전용이다. 검사표 모듈 대신 그 경로의 파일을 불러와 불러오기 실패를 흉내 낸다.
 //     UNKNOWN-HOOK 은 종료 코드를 바꾸지 않는다. 오타 난 핸들러는 불리지 않아 조용히 빠지므로 알려야 한다.
@@ -1333,13 +1333,13 @@ function hintFor(name: string, rest: string): string {
 const WAIT_READER_FIX = '  고칠 것: orch wait 은 없어졌다. Orca 깨움으로 바꾸고 references/waiting.md 를 읽는다'
 
 // 틀에서 은퇴한 문구. 오버레이와 저장소 공통 지시서 사본(specs/spec-common.md)에 남으면 worker 가 그대로 따른다.
-// 사본의 표지 없는 줄은 spec-lint 와 sync-common 이 은퇴 문구로 알리지 않으므로 doctor 가 본다
+// 정리하지 않은 사본과 저장소 고유 규칙의 문장은 spec-lint 가 은퇴 문구로 알리지 않으므로 doctor 가 본다
 const DRAFT_CI_TEXT = /\borch\s+queue\s+ready(?![\w-])/
 const DRAFT_CI_FIX = '  고칠 것: 이 줄을 지운다. 보류가 없으면 Ready 로 연다. 준비됨은 orch worker report --ready 로 알린다'
 // worker 반환 자리가 옛 handoff/ 인 줄(docs/features/orch-folder-roles/spec.md 의 REQ5). 옛 폴더는 아무도 읽지 않아
 // 그 줄대로 쓴 파일은 다음 정리가 옮길 때까지 코디네이터에게 닿지 않는다. 지시서 검사도 이 줄이 든 공통 지시서로 띄우기를 막는다
 const HANDOFF_RETIRED_TEXT = /(?<![\w-])handoff\//
-const HANDOFF_RETIRED_FIX = '  고칠 것: worker 가 돌려주는 파일 자리는 from-workers/ 다. 공통 지시서는 orch spec sync-common --apply 로 새 틀을 받고, 오버레이의 옛 줄은 from-workers/ 로 고친다'
+const HANDOFF_RETIRED_FIX = '  고칠 것: worker 가 돌려주는 파일 자리는 from-workers/ 다. 공통 지시서는 orch spec common-migrate 로 정리하고, 오버레이의 옛 줄은 from-workers/ 로 고친다'
 const RETIRED_TEXTS: { kind: string; test: (text: string) => boolean; fix: string }[] = [
   {
     // 옛 틀의 `command -v orch >/dev/null || orch() { ... }` 함수 정의. 셸 함수 정의 꼴(`orch() {`)만 본다

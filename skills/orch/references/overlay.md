@@ -13,7 +13,7 @@
 | 항목 | 담는 것 | 쓰는 단계 |
 | --- | --- | --- |
 | 기준 브랜치 | PR 의 base, `--base-branch` 에 줄 원격 브랜치 | 3, 7 |
-| 공통 지시서 위치 | `templates/spec-common.md` 를 채운 파일 경로 | 2 |
+| 공통 지시서 | 저장소 고유 규칙을 적은 파일 경로. 값은 설정 `worker.common` 에 둔다 | 2 |
 | 검증 명령 | worker 와 코디네이터가 돌릴 포맷, lint, 테스트 명령 | 2, 6 |
 | 머지 조건 | 필수 체크 이름(`--required` 로 넘길 값), base 최신을 품게 할지(`--require-up-to-date`), 관리자 우회 가능 여부, 머지 방식(merge, squash) | 7 |
 | 합친 사본 검사 | 같은 파일을 고친 PR 을 base 와 합친 사본에서 돌릴 `hooks/verify-merged.ts`, 사본 폴더(`--copy-dir`), 겹치지 않아도 검사할지(`--verify-merged-when`), 검사 없이 머지할 문서 glob(`--docs-glob`). 폴더는 저장소 hook 이 워크트리를 허용하는 곳이다 | 6, 7 |
@@ -152,6 +152,7 @@ orch config unset contracts.merge_command contracts.paths
 | `docker` | `images` | 정리가 지울 이미지 규칙의 목록. 규칙은 `repository`(저장소 이름 전체에 맞출 정규식)와 `keep`(저장소 이름마다 남길 최근 태그 수, 0 이상의 정수, 기본 1)이다. 컨테이너가 쓰는 이미지는 남긴다 |
 | `review` | `prepare` | 리뷰 worker 를 띄울 때 PR head 의 워크트리에서 한 번 돌리는 생성물 준비 명령(bash 문자열). 쓰는 법은 [`spec-writing.md`](spec-writing.md) 의 「리뷰 worker 지시서」 가 소유한다 |
 | `review` | `independent` | worker 가 준비됨 전에 작업 맥락을 모르는 하위 에이전트로 리뷰를 돌릴지(true, false). 생략하면 `queue.auto_review` 에 `review_checks` 나 `trusted_bots` 가 없을 때만 돌린다. `orch config set review.independent true --json` 으로 켠다. 머지 조건은 바뀌지 않는다. 절차는 [`independent-review.md`](independent-review.md) 가 소유한다 |
+| `worker` | `common` | 공통 지시서에 채우는 이 저장소의 값. 이름마다 한 줄 문자열이고, `false` 는 "해당 없음" 이라 그 값이 든 줄을 뺀다. `verify_command`(검증 명령)와 `format_command`(포맷 명령)는 기본값이 없어 꼭 정한다. `read_first`(먼저 읽을 문서, 기본은 추적하는 안내 문서), `commit_format`(커밋 제목 형식, 기본은 `git log` 관례), `pr_format`(PR 형식, 기본은 PR 템플릿), `design_dir`(설계 문서 폴더, 기본은 `docs/features/<기능>/`), `remote_access`(서버 접속 규칙 한 문장, 기본은 접속하지 않고 코디네이터에게 맡긴다)는 다를 때만 둔다. 저장소 경로와 기준 브랜치는 orch 가 읽는다 |
 | `worker` | `commit_check` | worker 워크트리에 커밋 검사 훅(한국어 검사, 공개 저장소의 비공개 낱말 검사)을 걸지(bool, 기본 true). false 면 그 저장소의 worker 에는 걸지 않는다. 동작은 [`launch.md`](launch.md) 의 「한국어 커밋 검사」 가 소유한다 |
 | `worker` | `readonly_tools` | worker 가 직접 쓸 수 있는 읽기 전용 도구 이름 목록. 영문, 숫자, 밑줄, 점, 하이픈을 쓰고 첫 글자는 영문, 숫자, 밑줄 중 하나다. 기본은 빈 목록이다. `ssh`, 셸, 파일 전송 도구처럼 쓰기도 가능한 범용 도구는 등록하지 않는다. 사용 기준은 [`launch.md`](launch.md#worker-가-직접-쓰는-조회-도구)를 따른다 |
 | `worker` | `require_frontmatter` | 처음 띄우는 지시서에 YAML 프론트매터를 요구할지(bool, 기본 false). 켜면 띄운 기록이 없는 줄 형식 지시서의 시작을 막는다. 켜는 시점과 확인 방법은 [`spec-writing.md`](spec-writing.md) 의 「새 작업에 YAML 을 요구한다」 가 소유한다 |
@@ -241,11 +242,11 @@ orch 의 파일은 주 checkout 의 `.orch/` 아래에 둔다. 워크트리에�
 | 경로 | 담는 것 |
 | --- | --- |
 | `overlay.md` | 이 문서가 다루는 저장소 규칙 |
-| `config.json` | 위 「마무리 설정 파일」 |
-| `specs/` | 지시서와 `spec-common.md`, 지시서에 딸린 코디네이터 입력(`specs/<지시서 이름>/`). 지우는 때는 아래 「작업 산출물의 자리와 지우는 때」 |
+| `config.json` | 위의 마무리 설정 파일 |
+| `specs/` | 지시서와 저장소 고유 규칙을 적은 `spec-common.md`, 지시서에 딸린 코디네이터 입력(`specs/<지시서 이름>/`). 보존 기한은 아래 작업 산출물 표를 따른다 |
 | `from-workers/` | worker 가 코디네이터에게 돌려주는 파일. 지우는 때는 아래 「작업 산출물의 자리와 지우는 때」 |
 | `queue/` | 머지 큐와 마무리(`finish-<PR>.out`, `.pid`) 출력 |
-| `state/` | 상주 루프와 충돌 알림이 기억하는 것. 생존·완료·끊김·미답변 기록과 무거운 검사 대기열이 있다. 알림은 Orca Run 메일함이 소유한다([`data-schema.md`](../../../docs/data-schema.md)) |
+| `state/` | 상주 루프와 충돌 알림이 기억하는 것. 생존, 완료, 끊김, 미답변 기록과 무거운 검사 대기열, 정리한 공통 지시서의 원본(`state/common-rules/`)이 있다. 알림은 Orca Run 메일함이 소유한다([`data-schema.md`](../../../docs/data-schema.md)) |
 | `hooks/` | 이벤트 핸들러 `<이벤트>.ts`. 쓰는 법은 [`hooks.md`](hooks.md) |
 | `bin/` | 저장소 포장 스크립트 |
 | `feedback/` | worker 가 쌓은 스킬 개선 후보. 다시 보는 법은 [`feedback-review.md`](feedback-review.md) |
@@ -293,6 +294,26 @@ ORCH=$(node -e 'const fs=require("node:fs"),os=require("node:os"),p=require("nod
 오버레이와 설정을 저장소에 커밋해 함께 쓰려면 `git add -f .orch/overlay.md` 로 추적한다.
 공개 저장소에 올리면 안 되는 값(서버 이름, 접속 설정 경로, 호스트 이름, 프로젝트 코드)이 있으면 추적하지 않는다.
 
+## 공통 지시서 사본 정리
+
+공통 규칙은 스킬이 직접 넘긴다. 저장소에 복사해 둔 옛 `spec-common.md` 가 남은 저장소는 worker 를 새로 띄우지 못한다. 이미 도는 worker 와 그 후속 지시는 영향을 받지 않는다.
+사본과 설정은 Git 에 없으므로 orch 를 쓰는 컴퓨터마다 따로 한다.
+
+1. 스킬을 올리기 전에 새 버전의 코드로 `orch spec common-check` 와 `orch spec common-migrate` 미리보기를 돌려 저장소마다 빠진 값과 남길 줄을 알아 둔다. 이전 버전은 `worker.common` 을 모르는 키로 보고 멈추므로 값을 미리 쓰지 않는다.
+2. 스킬을 올린 뒤 `orch loop status` 로 상주 루프가 새 번들로 도는지 확인한다.
+3. `orch spec common-check` 로 정리할 저장소의 목록을 받는다. `COMMON-OK` 가 아닌 곳이 하나라도 있으면 1, 등록 목록을 읽지 못하면 2 로 끝난다.
+4. 저장소마다 `orch spec common-migrate --repo <저장소>` 로 미리보기를 본다.
+   - 지시서가 별도 위치의 공통 지시서를 사용하면 띄우기 오류에 나온 `--file <공통 지시서>` 를 미리보기와 적용에 함께 준다.
+   - `MIGRATE-KEEP` 은 저장소 파일에 남길 줄, `MIGRATE-CHANGED` 는 저장소가 고쳤지만 최신 공통 규칙으로 바뀌어 지워질 줄이다. 지키려면 사본의 이름 표시에 `keep` 을 붙이고 다시 본다.
+   - 공통 규칙으로 옮긴 일반 규칙(대기열, 검사 기다리기, stash 와 강제 push)이 다른 문장으로 남아 있으면 적용 전에 사본에서 지우거나 이름을 붙인다.
+   - `MIGRATE-BLOCKED` 가 있으면 안내한 명령으로 값을 정하거나 사본을 고친다.
+5. 남길 줄을 확인했으면 미리보기가 낸 지문으로 적용한다. `orch spec common-migrate --repo <저장소> --apply --confirm <지문>`
+6. `common-check` 를 다시 돌려 0 으로 끝나는지 본다. 올리기 전에 기다리던 띄우기는 실패로 빠졌으니 다시 띄운다.
+
+적용하면 원본을 `state/common-rules/` 에 보관하고 되돌리는 명령을 경로까지 채워 낸다. 자동으로 지우지 않는다.
+되돌릴 때는 그 명령대로 `orch config unset worker.common` 을 먼저 하고, 원본을 저장소 파일에 덮어쓴 뒤 스킬 버전을 내린다. 순서를 바꾸면 이전 버전이 모르는 키 때문에 멈춘다.
+분류와 종료 코드는 `common-migrate.ts`, `common-check.ts` 머리 주석이 소유한다.
+
 ## 옛 구조가 남았을 때
 
 `.claude/orch-overlay.md`, `.claude/orch-finish.json`, `.omc/orch/`, `.omc/handoffs/specs/` 에 파일이 남은 저장소에서는
@@ -307,7 +328,7 @@ ORCH=$(node -e 'const fs=require("node:fs"),os=require("node:os"),p=require("nod
 - 기준 브랜치: develop. 필수 체크 `backend`, 관리자 우회 불가
 - 머지 큐는 `--require-up-to-date --required backend` 로 돌린다
 - 같은 파일을 고친 PR 은 `hooks/verify-merged.ts`에서 `cd "$copy" && ./gradlew test`를 돌리고 `--copy-dir worktrees/repo`로 머지한다
-- 공통 지시서: `.orch/specs/spec-common.md`
+- 공통 지시서의 저장소 고유 규칙: `.orch/specs/spec-common.md`
 - 검증: `scripts/verify.sh format`, `scripts/verify.sh test`
 - 머지 전 명령: DB 마이그레이션이 든 PR 은 `PR:./bin/backup-db.sh <db> "before-pr-$PR"`. DB 마다 최근 2개만 보관
 - CI runner 가 offline 이면 묻지 않고 runner 호스트를 재부팅하고, 끊긴 실행은 `gh run rerun --failed` 로 다시 돌린다
