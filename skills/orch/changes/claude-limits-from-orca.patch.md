@@ -1,3 +1,3 @@
-- Claude 사용 한도를 oh-my-claudecode 의 캐시 파일 대신 `orca account list` 의 값에서 읽어요. 30분보다 오래됐거나 지금 계정의 것인지 확인하지 못한 값은 모름으로 알려요.
+- Claude 사용 한도를 oh-my-claudecode 의 캐시 파일 대신 `orca account list` 의 값에서 읽어요. 30분보다 오래됐거나 지금 계정의 것인지 확인하지 못한 값은 모름으로 알려요. 그래도 다 쓴 창은 초기화 전까지 계속 피해요.
 - worker 를 띄울 때 계정 선택과 한도를 한 번의 조회로 읽어요.
 - Orca 는 Sonnet, Opus 전용 주간 한도를 주지 않아 이 두 창은 더 이상 확인하지 않아요.

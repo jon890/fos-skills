@@ -29,6 +29,13 @@ export function launchLimits(remote: boolean, now: number) {
     if (!Object.hasOwn(accounts, "claude")) accounts.claude = selectedClaudeAccount(undefined, accountList())
     return accounts.claude ?? null
   }
+  // 한도를 읽기 전에 계정만 묻는 곳(이어 띄우기, 라우팅 표)은 한도를 다시 읽게 하지 않는다
+  function selectedOnly(provider: Provider): ClaudeAccount | CodexAccount | null {
+    if (listed) return provider === "claude" ? claudeAccount() : codexAccount()
+    if (provider === "codex") return (accounts.codex ??= selectedCodexAccount())
+    if (!Object.hasOwn(accounts, "claude")) accounts.claude = selectedClaudeAccount()
+    return accounts.claude ?? null
+  }
 
   function reader(provider: LimitProvider): (model: string) => LimitEvidence {
     const unknown = (reason: string) => () => ({ windows: [], unknown: reason })
@@ -52,10 +59,10 @@ export function launchLimits(remote: boolean, now: number) {
     if (remote) return null
     if (provider === "grok") return SYSTEM_ACCOUNT
     if (provider === "claude") {
-      const got = claudeAccount()
+      const got = selectedOnly("claude") as ClaudeAccount | null
       return got ? (got.id ?? SYSTEM_ACCOUNT) : null
     }
-    const got = codexAccount()
+    const got = selectedOnly("codex") as CodexAccount
     return got.home ? (got.id ?? SYSTEM_ACCOUNT) : null
   }
 
