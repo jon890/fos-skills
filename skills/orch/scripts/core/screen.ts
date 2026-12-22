@@ -37,6 +37,13 @@
 //     Codex   `N background terminal(s) running`. 「• Working (」 작업 줄에서만 찾는다. Codex 의 작업 줄(`• Working (… · 2 background terminals running · /ps to view`)에서 확인했다
 //     예약된 깨우기(ScheduleWakeup)는 Claude 화면에 고정 문구를 그리지 않아(도구 그리기가 비어 있다) 판정에 넣지 않는다.
 //
+// 선택 창(choicePrompt): 사람이 번호나 y/n 으로 골라야 하는 창이 화면 맨 아래에 떠 있는지다. 이때 글을 보내면 글자가 선택으로 먹힐 수 있다.
+//     화면 아래 BLOCK_LIMIT 줄(설명이 붙은 긴 선택지도 첫 번호까지 든다)에서 아래 둘 가운데 하나를 찾고, 찾은 줄을 낸다. 없으면 null 이다. 화면 상태(readScreen)는 바꾸지 않는다.
+//     문구    권한 확인 문구(PERMISSION)나 Codex 의 한도 증액 요청(「Request a limit increase」 로 시작하는 줄)
+//     번호    1 부터 차례로 이어지는 번호 줄이 둘 이상이고, 그 가운데 커서(❯, ›)가 앞에 있거나 (y), (n) 으로 끝나는 줄이 있다
+//     찾은 줄 아래에 빈 입력란이나 새 메시지(⏺, ●, •, ■), 상태 줄(✻ 따위)이 있으면 이미 지나간 창이거나 답변 본문이라 세지 않는다.
+//     입력란에 쓰다 만 번호 목록은 선택 창과 구분되지 않아 선택 창으로 본다. 보내면 그 글과 섞이므로 보내지 않는 쪽이 맞다.
+//
 // 멈춤 해시(stallHash): 마지막 메시지 묶음과, 입력란 위 화면에 있는 오류 줄의 수로 만든다. Codex 의 오류 묶음은 「■ 」 한 줄뿐이라,
 //     이어 가게 한 worker 가 같은 오류로 다시 끝나면 묶음이 앞과 같다. 그때 화면에 오류 줄이 하나 늘어 해시가 바뀐다.
 //     앞 오류 줄이 화면 위로 밀려나 같은 수로 보이면 같은 멈춤으로 센다. 화면이 그만큼 바뀌는 동안 작업 중 화면을 보는 일이 많아 드물다.
@@ -53,6 +60,9 @@ const BOTTOM = 12
 const BLOCK_LIMIT = 40
 
 const PERMISSION = /Do you want to (proceed|make this edit|create)|Would you like to (run|make|apply)|Allow command\?/u
+const LIMIT_REQUEST = /^\s*Request a limit increase\b/u
+const OPTION = /^\s*([❯›]\s*)?(\d+)\.\s+\S/u
+const YES_NO = /\((?:y|n)\)\s*$/u
 const WORKING = /esc to interrupt|^\s*• Working \(|^\S\s+[A-Z][a-z]+…/u
 const CLAUDE_INPUT = /^\s*❯(?:\s(.*))?$/u
 const CODEX_INPUT = /^\s*›(?:\s(.*))?$/u
@@ -156,6 +166,30 @@ export function backgroundWork(raw: string[]): string | null {
     if (found) return found[1]
   }
   return null
+}
+
+// 창이 닫힌 뒤에 그려지는 줄: 새 메시지, 상태 줄, 빈 입력란
+function afterPrompt(line: string): boolean {
+  if (/^\s*[⏺●•■]/u.test(line) || STATUS.test(line)) return true
+  const input = CLAUDE_INPUT.exec(line) ?? CODEX_INPUT.exec(line)
+  const text = input && (input[1] ?? "").trim()
+  return text === "" || (text !== null && CODEX_PLACEHOLDERS.has(text))
+}
+
+// 머리 주석의 「선택 창」. 찾은 줄, 없으면 null
+export function choicePrompt(raw: string[]): string | null {
+  const tail = screenTail(raw)
+  const lines = tail.slice(tail.findLastIndex(afterPrompt) + 1)
+  const phrase = lines.find((line) => PERMISSION.test(line) || LIMIT_REQUEST.test(line))
+  if (phrase) return phrase.trim()
+  let options: string[] = []
+  for (const line of lines) {
+    const number = Number(OPTION.exec(line)?.[2] ?? 0)
+    if (number === 1) options = [line]
+    else if (number > 0 && number === options.length + 1) options.push(line)
+  }
+  if (options.length < 2) return null
+  return options.find((line) => OPTION.exec(line)?.[1])?.trim() ?? options.find((line) => YES_NO.test(line))?.trim() ?? null
 }
 
 export function classify(lines: string[]): ScreenState {

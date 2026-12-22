@@ -27,11 +27,14 @@
 // --agent/--model/--effort 는 send 거절 뒤 새로 띄우는 복구 경로에서만 실행 설정을 바꾼다.
 // --hold 는 활성 dispatch 에 메시지를 전달한 뒤 재촉을 건너뛸 조건을 적는다. 같은 dispatch 에 다음 메시지를 전달하면 대기가 풀린다.
 // 결정 수락 답은 --reply-to 스레드에만 보내며 이미 답이 있으면 다시 보내지 않는다.
+// 보내기 전에 화면을 읽어 사용 한도 화면(limitedScreen)이나 선택 창(core/screen.ts 의 choicePrompt)이면 보내지 않고 6 이다. 보낸 글자가
+// 선택으로 먹힐 수 있다. 활성 dispatch 와 끝난 dispatch 의 --spec 에 적용한다. 구조화 worker 와 화면을 읽지 못한 worker 에는 그대로 보낸다.
+// 부르는 쪽은 6 을 보내지 못한 것으로 보고 다음에 다시 보낸다.
 // ORCA, LAUNCH_WORKER 환경 변수로 실행 파일을 바꾼다. --full 조회는 lib/orca.ts 가 붙인다.
 // 다른 orch 스크립트는 프로세스를 띄우지 않고 sendToWorker 를 부른다(아래 「함수로 부르기」). CLI 입구(orch worker send)는 그대로다.
 // 짧은 출력은 REPLIED, SENT, DELIVERED, FOLLOW-UP <앞 dispatch> <새 dispatch> <새 Task>,
 // RESUMED, RESTARTED, ENDED, NOTE, FAIL 이다. 복구 자식에는 짧은 출력 신호를 넘긴다.
-// 종료 코드: 0 전달됨, 1 다시 띄우기 실패, 2 사용법/지시서 오류, 3 끝나서 보낼 수 없음, 5 Orca/영수증 오류.
+// 종료 코드: 0 전달됨, 1 다시 띄우기 실패, 2 사용법/지시서 오류, 3 끝나서 보낼 수 없음, 5 Orca/영수증 오류, 6 한도 화면이나 선택 창이라 보내지 않음.
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { orcaJson, orcaJsonOrThrow, closeTerminal } from "../lib/orca.ts"
@@ -52,7 +55,8 @@ import { RECEIPT_ENV, withInProcessChild } from "../lib/coordinator/main-guard-c
 import { pyStr, shQuote } from "../lib/py.ts"
 import { dismissQuestion } from "../lib/coordinator/questions.ts"
 import { scriptPath } from "../lib/commands.ts"
-import { classify, screenLines } from "../core/screen.ts"
+import { choicePrompt, classify, screenLines } from "../core/screen.ts"
+import { limitedScreen, STRUCTURED_PREFIX } from "../lib/worker/sessions.ts"
 import { artifactInstruction, autoStepNumberOf, boardIdOf, branchesOf, selectionsOf, specInstruction } from "../lib/spec/spec.ts"
 import { readSpecFrontmatter } from "../lib/spec/spec-frontmatter.ts"
 import { recordStepLaunch } from "../lib/advance/auto-advance.ts"
@@ -318,6 +322,19 @@ function typeOf(msgId: string, run: string): string {
     : rows(workerOrcaJson(["orchestration", "inbox", "--limit", "200"]).messages)
   const row = messages.find((m) => m.id === msgId)
   return String(row?.type ?? "")
+}
+
+// 지금 보내면 안 되는 화면이면 이유와 다음에 할 일, 보내도 되면 null 이다(머리 주석의 6)
+function screenBlock(dispatch: string, handle: string): string | null {
+  if (!handle || handle.startsWith(STRUCTURED_PREFIX)) return null
+  const read = orcaJson<Json>(["terminal", "read", "--terminal", handle, "--screen"])
+  if (!read.ok) return null
+  const lines = screenLines(objectOr(read.data))
+  if (limitedScreen(lines)) {
+    return `${dispatch} 가 사용 한도 화면에서 멈춰 보내지 않았다. orch worker relaunch --dispatch ${dispatch} 로 다음 제공자에 넘긴다. 한도가 풀렸으면 orch worker resume --dispatch ${dispatch} 로 이어 간다`
+  }
+  const prompt = choicePrompt(lines)
+  return prompt && `${dispatch} 가 선택 창(${prompt})에서 기다려 보내지 않았다. orca terminal read --terminal ${handle} --screen 으로 확인하고 창을 닫은 뒤 다시 보낸다`
 }
 
 // 제목은 `answer: ` 와 본문 첫 줄이다. worker-ask 는 제목이 아니라 본문을 답으로 읽는다
@@ -703,6 +720,11 @@ async function send(argv: string[]): Promise<number> {
     const own = coordinatorRun()
     const crossRun = (current().crossRun = !!run && !!own && own !== run)
     if (crossRun) out(`note: ${a.dispatch} 는 다른 Run ${run} 의 worker 다(이 코디네이터는 ${own}). 그 Run 으로 보내고 --from 은 붙이지 않는다`)
+    const blocked = ACTIVE.has(String(status)) || a.spec ? screenBlock(a.dispatch, handle) : null
+    if (blocked) {
+      out(`send-to-worker: ${blocked}`)
+      return 6
+    }
     if (decisionAck) return acknowledgeDecision(decisionAck, run, a.dispatch, handle, a.hold ?? DECISION_HOLD)
     if (ACTIVE.has(String(status))) {
       if (!body) {

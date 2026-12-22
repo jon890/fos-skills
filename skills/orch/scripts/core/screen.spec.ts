@@ -2,7 +2,8 @@
 
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { backgroundWork, readScreen, stallHash } from "./screen.ts"
+import { CODEX_APPROVAL, CODEX_LIMIT_REQUEST } from "../../tests/fixtures/worker-screens.ts"
+import { backgroundWork, choicePrompt, readScreen, stallHash } from "./screen.ts"
 
 function claudeScreen(status: string): string[] {
   return `⏺ 검사를 다시 돌린다.
@@ -140,4 +141,41 @@ describe("백그라운드 작업", () => {
     assert.equal(backgroundWork(["• 상태 문구는 2 background terminals running 입니다.", "› Ask Codex to do anything", "  ? for shortcuts"]), null)
     assert.equal(backgroundWork(["⏺ 1 shell", "───────────────", "❯", "───────────────", "  ⏵⏵ auto mode on"]), null)
   })
+})
+
+describe("선택 창", () => {
+  const CODEX_INPUT = "› Ask Codex to do anything\n  ? for shortcuts"
+  const CLAUDE_INPUT = "───────────────\n❯\n───────────────\n  ⏵⏵ auto mode on"
+  const found: Array<[string, string]> = [
+    ["Codex 의 한도 증액 요청 창", CODEX_LIMIT_REQUEST],
+    ["한도 안내 메시지 아래에 뜬 한도 증액 요청 창", `■ You've hit your usage limit.\n\n${CODEX_LIMIT_REQUEST}\n\n  Press enter to confirm or esc to go back`],
+    ["Codex 의 명령 승인 창", CODEX_APPROVAL],
+    ["Claude 의 권한 확인 창", "⏺ Bash(rm -rf build)\n Do you want to proceed?\n ❯ 1. Yes\n   2. No, and tell Claude what to do differently (esc)"],
+    ["아는 문구가 없고 커서가 앞에 있는 번호 선택지", "  You hit your weekly limit\n  ❯ 1. Upgrade tier\n    2. Buy more credits\n    3. Try Again"],
+    ["커서 없이 (y), (n) 으로 끝나는 번호 선택지", "Switch model?\n  1. Yes (y)\n  2. No (n)"],
+    ["설명 줄이 붙어 첫 번호가 화면 위쪽에 있는 긴 선택지", `저장 형식을 고른다\n❯ 1. JSON\n${"     설명\n".repeat(12)}  2. YAML\n     설명\nEnter to select`],
+  ]
+  for (const [label, screen] of found) {
+    test(`선택 창으로 본다: ${label}`, () => {
+      assert.notEqual(choicePrompt(screen.split("\n")), null)
+    })
+  }
+
+  const ignored: Array<[string, string]> = [
+    ["Codex 답변에 쓴 평범한 번호 목록", `• 남은 일이다.\n  1. 테스트를 고친다\n  2. PR 을 연다\n\n${CODEX_INPUT}`],
+    ["Claude 답변에 쓴 평범한 번호 목록", `⏺ 남은 일이다.\n  1. 테스트를 고친다\n  2. PR 을 연다\n${CLAUDE_INPUT}`],
+    ["입력란에 다른 글이 있는 번호 목록", "⏺ 남은 일이다.\n  1. 테스트를 고친다\n  2. PR 을 연다\n───────────────\n❯ 1번부터 해"],
+    ["작업 중에 출력한 번호 목록", "• 순서를 정했다.\n  1. 테스트를 고친다\n  2. PR 을 연다\n• Working (3s • esc to interrupt)"],
+    ["번호 목록으로 보낸 지난 입력", `› 1. 테스트를 고친다\n  2. PR 을 연다\n• 둘 다 끝냈다.\n${CODEX_INPUT}`],
+    ["대화 위쪽에 지나간 한도 증액 요청 창", `${CODEX_LIMIT_REQUEST}\n• Limit increase requested.\n${CODEX_INPUT}`],
+    ["대화 위쪽에 지나간 명령 승인 창", `${CODEX_APPROVAL}\n• 브랜치를 올렸다.\n${CODEX_INPUT}`],
+    ["답변 본문이 인용한 선택 창", `⏺ 화면에 이렇게 떴다.\n${CODEX_LIMIT_REQUEST}\n${CLAUDE_INPUT}`],
+    ["빈 입력란", `⏺ 끝났다.\n${CLAUDE_INPUT}`],
+    ["빈 화면", ""],
+  ]
+  for (const [label, screen] of ignored) {
+    test(`선택 창이 아니다: ${label}`, () => {
+      assert.equal(choicePrompt(screen.split("\n")), null)
+    })
+  }
 })

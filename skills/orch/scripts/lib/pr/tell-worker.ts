@@ -1,7 +1,7 @@
 // 브랜치의 워크트리에 붙은 살아 있는 worker 에게 글 하나를 보내는 한 벌이다. 머지 큐가 worker 가 고쳐야 하는 보류를 알릴 때 쓴다.
 // 상주 루프는 여러 Run 의 worker 행을 틱 안에서 한 번만 읽으므로 자기 찾기(loop/steps/shared.ts 의 ownerOf)를 쓴다.
 // 프로세스를 띄우지 않고 send-to-worker 함수(sendToWorker)로 보낸다.
-// send-to-worker 의 0, 1, 4 는 보낸 것으로 본다(살아 있는 dispatch 에 1 은 깨우지 못한 것이다. notify-conflicts.ts 머리 주석의 표).
+// send-to-worker 의 0, 1, 4 는 보낸 것으로 본다(살아 있는 dispatch 에 1 은 깨우지 못한 것이다. notify-conflicts.ts 머리 주석의 표). 6(한도 화면이나 선택 창)은 보내지 못한 것이다.
 
 import { SEND_MS } from "./conflicts.ts"
 import { sendToWorker } from "../../worker/send-to-worker.ts"

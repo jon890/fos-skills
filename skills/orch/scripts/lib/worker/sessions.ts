@@ -77,8 +77,9 @@ export type Stuck = {
 const LIMIT_TAIL = 20
 // Claude 의 「Claude usage limit reached」, 「You've hit your weekly limit」, Codex 의 「You've hit your usage limit」, 「Your workspace is out of credits」,
 // Grok 의 「You hit your weekly limit」('ve 없음, 2026-12-07 실측. 아래에 Upgrade tier, Buy more credits, Try Again 선택지가 나온다).
+// Codex 의 한도 증액 요청 창(「Request a limit increase from your owner」)도 한도로 멈춘 화면이다.
 // Grok 문구는 흔한 문장과 겹치지 않게 줄 머리에서 한도 종류 낱말까지 맞을 때만 본다
-export const LIMIT_LINE = /usage limit reached|you['’]ve hit your\b.*\blimit|^\s*you hit your (?:weekly|daily|monthly|usage) limit\b|out of credits/imu
+export const LIMIT_LINE = /usage limit reached|you['’]ve hit your\b.*\blimit|^\s*you hit your (?:weekly|daily|monthly|usage) limit\b|^\s*request a limit increase from your\b|out of credits/imu
 
 export function limitedScreen(lines: string[]): boolean {
   const tail = screenTail(lines, LIMIT_TAIL)
