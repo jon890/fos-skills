@@ -5,6 +5,8 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
+import { renderHelp } from "../../../skills/orch/scripts/lib/help/format.ts"
+import { SESSION_WRAPUP } from "../../../skills/orch/scripts/lib/help/tools.ts"
 import { START_PROMPT, DECIDE_PROMPT, NIGHT_PROMPT, FEEDBACK_PROMPT, WRAPUP_PROMPT } from "../hooks/register.js"
 
 test("피드백 요청문은 기존 판정 절차를 가리키고 알림까지 잇는다", () => {
@@ -134,8 +136,7 @@ test("세션 끝내기 요청문은 마무리 명령을 부르고, 보고 전에
 })
 
 test("보드와 채팅 마무리는 대화에서 적은 후보로 승인 카드를 준비하고 루프 판정을 보존한다", () => {
-  const waiting = read("skills/orch/references/waiting.md")
-  const chat = waiting.slice(waiting.indexOf("세션을 끝낼 때는"), waiting.indexOf("WAITER-LEFT 는"))
+  const chat = renderHelp(SESSION_WRAPUP)
   for (const text of [WRAPUP_PROMPT, chat]) {
     const add = text.indexOf("orch knowledge add")
     const bundle = text.indexOf("orch knowledge bundle")

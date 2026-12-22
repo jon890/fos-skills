@@ -194,9 +194,12 @@ export const STATUS: HelpDoc = {
 
 export const SESSION_WRAPUP: HelpDoc = {
   command: "orch session wrapup",
-  purpose: "세션 마무리. 끝난 워크트리와 브랜치를 정리하고, 부른 Run 에 남은 일이 없으면 상주 루프를 끄고, 보고 묶음을 낸다.",
+  purpose:
+    "세션 마무리. 끝난 워크트리와 브랜치를 정리하고, 부른 Run 에 남은 일이 없으면 상주 루프를 끄고, 보고 묶음을 낸다. 처음에는 --force 없이 부른다. " +
+    "이어서 대화에서 적지 않은 지식을 orch knowledge add --criteria-checked 로 적고 orch knowledge bundle 을 부른다. KNOWLEDGE-BUNDLE 줄이 있을 때만 미리보기와 승인 카드를 만들고, 사용자가 승인한 뒤에만 보낸다. " +
+    "묶을 후보가 없거나 보류만 있으면 카드 안내 없이 넘어간다. 준비나 등록이 실패하면 이유를 따로 보고하고, 이 명령의 루프 상태와 종료 코드는 그대로 쓴다. 출력의 묶음은 나온 차례대로 한 번 보고한다.",
   args: "[--repo DIR] [--force]",
-  options: [REPO, ["--force", "남은 일이 있어도 루프를 끈다. worker 와 큐는 멈추지 않는다"]],
+  options: [REPO, ["--force", "남은 일이 있어도 루프를 끈다. worker 와 큐는 멈추지 않는다. 사용자가 고른 뒤에만 붙인다"]],
   exit: "0 루프를 껐거나 없거나 다른 Run 때문에 남겨 뒀다, 1 일부 실패, 2 사용법 오류, 3 남은 일이 있어 끄지 않았다, 4 Run 에 묶이지 않았다",
 }
 
@@ -313,7 +316,7 @@ export const STATUS_NEXT: NextRule[] = [
 ]
 
 export const WRAPUP_NEXT: NextRule[] = [
-  [/^BUSY /, "[남은 일]을 끝내고 다시 부른다. 그대로 끄려면 --force"],
+  [/^BUSY /, "[남은 일]을 끝내고 다시 부른다. 사용자가 강제로 끄라고 했을 때만 --force 를 붙인다"],
   [/^UNBOUND /, "Run 에 묶인 터미널에서 다시 부르거나 `orch loop stop --all` 로 끈다"],
   [/^FAILED /, "이유를 해결하고 `orch session wrapup` 을 다시 부른다"],
 ]
