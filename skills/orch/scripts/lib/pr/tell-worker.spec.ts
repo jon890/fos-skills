@@ -88,13 +88,13 @@ test("워크트리나 살아 있는 dispatch 가 없거나 보내지 못하면 �
   assert.deepEqual(await tell("feat", "run_x", "b"), { skipped: "살아 있는 dispatch 없음" })
   workers([{ id: "d1", status: "running", path: join(tmp, "feat") }])
   fake.set({ dispatches: { d1: { status: "running", run: "run_x", worktree: join(tmp, "feat"), sendFail: true } } })
-  assert.deepEqual(await tell("feat", "run_x", "b"), { skipped: "d1 에 보내지 못했다(send-to-worker 종료 코드 5)" })
+  assert.deepEqual(await tell("feat", "run_x", "b"), { skipped: "d1 에 보내지 못했다(send-to-worker 종료 코드 5)", undelivered: true })
 })
 
 test("한도 화면이나 선택 창에 있는 worker 에는 보내지 않고 보내지 못했다는 이유를 낸다", async () => {
   workers([{ id: "d1", status: "running", path: join(tmp, "feat") }])
   fake.set({ dispatches: { d1: { status: "running", run: "run_x", worktree: join(tmp, "feat"), handle: "term_w" } } })
   screen = CODEX_LIMIT_REQUEST
-  assert.deepEqual(await tell("feat", "run_x", "b"), { skipped: "d1 에 보내지 못했다(send-to-worker 종료 코드 6)" })
+  assert.deepEqual(await tell("feat", "run_x", "b"), { skipped: "d1 에 보내지 못했다(send-to-worker 종료 코드 6)", undelivered: true })
   assert.deepEqual(fake.sent(), [])
 })

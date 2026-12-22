@@ -65,7 +65,7 @@ worker 를 띄운 뒤 코디네이터가 무엇을 기다리고, 깨어나면 �
 | `CONFLICT-STALLED` | 충돌을 풀 worker 를 띄웠지만 시작하다 멈췄다 | 화면을 확인하고 다시 띄울지 사용자에게 묻는다 |
 | `CONFLICT-ORPHAN` | 충돌이 났는데 맡길 worker 를 찾지 못했다 | worker 를 골라 [후속 지시서](replying.md#충돌과-리뷰-반영은-만든-worker-가-이어-받는다)를 직접 보낸다 |
 | `QUEUE-CONFLICT` | 머지 큐가 충돌 때문에 PR 을 뺐다 | PR 을 만든 worker 가 충돌을 풀게 한다 |
-| `QUEUE-DROPPED` | 머지 큐가 PR 을 뺐다 | 본문의 이유를 해결하고 다시 큐에 넣는다 |
+| `QUEUE-DROPPED` | 머지 큐가 PR 을 뺐다 | 본문의 이유를 해결하고 다시 큐에 넣는다. worker 에게 보내지 못했다고 적혀 있으면 그 이유를 대신 전한다 |
 | `QUEUE-STUCK` | 머지 큐가 멈춘 채 자리를 쥐고 있다 | 본문의 프로세스를 확인하고 `orch queue stop` 을 부른다 |
 | `FINISH-MISSING` | 머지됐는데 마무리가 돌지 않았다 | 본문의 `orch queue finish <PR>` 을 부른다 |
 | `AUTO-MERGE` | 준비된 PR 을 루프가 머지 큐에 넣었다 | 없음 |

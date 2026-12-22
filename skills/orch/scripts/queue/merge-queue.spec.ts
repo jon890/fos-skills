@@ -12,6 +12,8 @@ import { runBody } from "../../tests/fixtures/node-body.ts"
 import { queueIn, shell } from "../../tests/helpers/queue-world.ts"
 import type { Bins, Done, HookFake } from "../../tests/helpers/queue-world.ts"
 import type { RunResult } from "../lib/proc.ts"
+import { sendOrcaRun } from "../../tests/helpers/send-orca-fake.ts"
+import { CODEX_LIMIT_REQUEST } from "../../tests/fixtures/worker-screens.ts"
 import { finishSignal } from "./merge_queue.ts"
 import { assertNoPortedGh } from "../../tests/fixtures/github-memory.ts"
 
@@ -25,6 +27,7 @@ type Ctx = {
   logFile: string
   sweepLog: string
   env: NodeJS.ProcessEnv
+  bins: Bins
   hooks: Record<string, HookFake>
   command: (name: string, action: (env: NodeJS.ProcessEnv) => void | RunResult) => string
   call: (args: string[]) => Promise<Done>
@@ -85,6 +88,7 @@ function setup(t: TestContext): Ctx {
     logFile,
     sweepLog,
     env,
+    bins,
     hooks,
     command: (name, action) => {
       commands[name] = action
@@ -505,6 +509,43 @@ describe("merge_queue 기본 흐름", () => {
     r = await c.runQueue({ "1": failed }, ["--stop-on-hold", "--sweep-arg", "--run", "--sweep-arg", "run_x", "1"], "2")
     has(r.stdout, "1 worker 에게 알리지 않았다: 워크트리 없음")
   })
+
+  // PR 브랜치의 워크트리에 살아 있는 worker 를 두고 스레드 보류로 큐를 멈춘다. 차례 기록에 남은 보류 이유와 worker 에게 보낸 글을 낸다
+  async function holdWithWorker(c: Ctx, screen: string, sendFail = false): Promise<{ stdout: string; reason: string; sent: number }> {
+    const path = join(c.tmp, "wt")
+    const send = sendOrcaRun({ dispatches: { ctx_w: { status: "running", run: "run_x", worktree: path, handle: "term_w", sendFail } } })
+    const { orca } = c.bins
+    c.bins.orca = (argv, opts) => {
+      if (argv[1] === "terminal" && argv[2] === "read") return result(JSON.stringify({ ok: true, result: { terminal: { tail: screen.split("\n") } } }))
+      if (argv[2] === "worker-list")
+        return result(JSON.stringify({ ok: true, result: { workers: [{ dispatchId: "ctx_w", dispatchStatus: "running", resource: { worktreeId: `repo::${path}` } }], page: {} } }))
+      return send.runner(orca as Exclude<Bins[string], string>)(argv, opts)
+    }
+    const r = await c.runQueue({ "1": pr(), _worktrees: { feat: path } }, ["--stop-on-hold", "--sweep-arg", "--run", "--sweep-arg", "run_x", "1"], "2")
+    assert.equal(r.code, 1, both(r))
+    const dir = join(realpathSync(c.tmp), ".orch", "state", "queue-turn")
+    const turn = JSON.parse(readFileSync(join(dir, readdirSync(dir)[0]), "utf8")) as { held: { reason: string }[] }
+    return { stdout: r.stdout, reason: turn.held[0].reason, sent: send.sent().length }
+  }
+
+  test("보류 이유를 worker 에게 보냈으면 코디네이터가 받을 이유에 덧붙이지 않는다", async (t) => {
+    const held = await holdWithWorker(setup(t), "› Ask Codex to do anything")
+    assert.equal(held.sent, 1, held.stdout)
+    has(held.stdout, "1 ctx_w 에 보류 이유를 보냈다")
+    lacks(held.reason, "보내지 못했다")
+  })
+
+  for (const [label, screen, sendFail, code] of [
+    ["worker 가 한도 화면이나 선택 창에 있어", CODEX_LIMIT_REQUEST, false, 6],
+    ["전송이 실패해", "› Ask Codex to do anything", true, 5],
+  ] as const) {
+    test(`${label} 보류 이유를 보내지 못하면, 코디네이터가 받을 이유(QUEUE-DROPPED)에 대신 전하라고 적는다`, async (t) => {
+      const held = await holdWithWorker(setup(t), screen, sendFail)
+      assert.equal(held.sent, 0)
+      has(held.reason, "미해결 리뷰 스레드 2 개")
+      has(held.reason, `ctx_w 에 보내지 못했다(send-to-worker 종료 코드 ${code}). 이 이유를 worker 에게 대신 전한다`)
+    })
+  }
 
   test("체크만 실패했으면 이유 하나로 멈추고 worker 에게 알리지 않는다", async (t) => {
     const c = setup(t)

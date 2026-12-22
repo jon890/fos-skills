@@ -39,8 +39,13 @@ export async function attempt(stepContext: StepContext, state: StepState, item: 
     }
     if (e instanceof Stop) {
       out(`STOP ${e.message}`)
-      if (e instanceof WorkerFix) await tellHeld(stepContext, state, n, e.why)
-      return { kind: "held", reason: e instanceof WorkerFix ? `${e.message}: ${e.why}` : e.message, changes: {}, retryable: e instanceof HeadChanged || (e instanceof WorkerFix && e.retryable) }
+      const untold = e instanceof WorkerFix ? await tellHeld(stepContext, state, n, e.why) : ""
+      return {
+        kind: "held",
+        reason: e instanceof WorkerFix ? `${e.message}: ${e.why}${untold}` : e.message,
+        changes: {},
+        retryable: e instanceof HeadChanged || (e instanceof WorkerFix && e.retryable),
+      }
     }
     // 예상 못 한 오류도 그 PR 의 보류로 다룬다
     process.stderr.write(`${(e as Error)?.stack ?? String(e)}\n`)
