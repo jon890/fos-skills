@@ -327,7 +327,7 @@ async function joinLoop(ctx: Context, found: { pid: number; run: string }, raced
     const bound = await loopBound(ctx.repo, found.pid)
     if (bound !== null && bound !== ctx.run) {
       if (raced) unregisterRun(ctx.repo, ctx.run)
-      log(`LOOP-START-FENCED ${ctx.run} ${bound}`)
+      log(`LOOP-START-FENCED ${ctx.run} ${bound} loop`)
       log(
         `안내: 도는 루프(pid ${found.pid})는 ${bound === UNKNOWN_BOUND ? "명의를 알 수 없어(loop.json 에 bound_run 이 없다)" : `Run ${bound} 에 묶여`} ` +
           `Run ${ctx.run} 의 질문을 읽지 못한다. 그 루프가 맡은 Run 이 모두 빠진 뒤 Run ${ctx.run} 의 코디네이터 세션에서 --start 한다`,

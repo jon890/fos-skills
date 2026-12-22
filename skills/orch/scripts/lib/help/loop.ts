@@ -62,7 +62,7 @@ const TAKEOVER = "일은 MAIN-REQUEST 줄로 요청한다. 사용자가 넘겨�
 export const LOOP_NEXT: NextRule[] = [
   [/^LOOP-DEAD /, "`orch loop start`"],
   [/^LOOP-RUNS-BUSY /, "다른 세션이 등록을 바꾸는 중이다. 잠시 뒤 다시 부른다"],
-  [/^LOOP-START-FENCED (\S+) unknown$/, (m) => `도는 루프가 맡은 Run 이 모두 빠진 뒤 Run ${m[1]} 의 코디네이터 터미널에서 다시 부른다`],
+  [/^LOOP-START-FENCED (\S+) \S+ loop$/, (m) => `도는 루프가 맡은 Run 이 모두 빠진 뒤 Run ${m[1]} 의 코디네이터 터미널에서 다시 부른다`],
   [/^LOOP-START-FENCED (\S+) /, (m) => `Run ${m[1]} 의 코디네이터 터미널에서 부른다`],
   [/^LOOP-START-FAIL /, "이유를 해결하고 다시 부른다. 자세한 기록은 `.orch/state/loop.log`"],
   [/^LOOP-REPLACE-HELD /, "이 세션은 코디네이터를 맡지 않는다. LOOP-REBIND 줄로 Run 을 앞 터미널에 되돌린다. 사용자가 넘겨받기를 확인했을 때만 TAKEOVER-WITH 줄을 쓴다"],

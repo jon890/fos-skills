@@ -34,7 +34,7 @@
 //                    자식이 4(다른 --start 가 띄운 루프가 먼저 잠금을 쥐었다)로 끝나면 그 루프가 살아 있는지 다시 보고, 있으면 아래 합류와 같다.
 //                    살아 있는 루프가 있으면 보통 합류한다. 그 Run 이 아직 등록되지 않았으면 등록하고 LOOP-JOINED <pid> run=<Run id> 와 0.
 //                    다만 그 루프의 묶인 Run(loop.json 의 bound_run)이 이 Run 과 다르거나 bound_run 이 없으면(옛 루프, 명의를 읽지 못한 루프)
-//                    등록하지 않고 LOOP-START-FENCED <Run> <묶인 Run 또는 unknown> 과 `안내: …` 한 줄, 5 다. 막 뜨는 루프는 loop.json 을
+//                    등록하지 않고 LOOP-START-FENCED <Run> <묶인 Run 또는 unknown> loop 와 `안내: …` 한 줄, 5 다. 막 뜨는 루프는 loop.json 을
 //                    쓸 때까지 10초까지 기다려 판정한다
 //                    그 루프가 막 뜨는 중(loop.json 의 pid 가 아직 그 루프의 것이 아니다)이면 이미 등록된 Run 이어도 registered_at 을
 //                    새로 쓴다. 뜨는 루프가 앞 루프의 alive_at 이전 등록을 지울 때 이 Run 을 지우지 않게 하려는 것이다.

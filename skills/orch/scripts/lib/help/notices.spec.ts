@@ -1,6 +1,8 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { splitNext } from "./next.ts"
+import { modelItemId } from "../../core/model-names.ts"
+import { LOOP_NEXT } from "./loop.ts"
+import { nextAction, splitNext } from "./next.ts"
 import { hasNotice, noticeBody, noticeNext } from "./notices.ts"
 
 test("한 줄 알림은 원래 글 뒤에 할 일을 붙이고 떼면 원래 글이 나온다", () => {
@@ -69,6 +71,38 @@ test("차례가 된 PR 줄은 단계 번호가 없어 승인 카드 대신 채�
   assert.match(next, /사용자에게 묻는다/)
   assert.match(next, /board\.pr_row 에 2/)
   assert.doesNotMatch(next, /--kind step|orch board step|<번호>/)
+})
+
+test("이슈 닫기나 연결이 실패하면 루프가 다시 하므로 거절될 명령을 안내하지 않는다", () => {
+  const next = noticeNext("ISSUE-ERROR", "item-a: 이슈를 닫지 못했다: HTTP 502") ?? ""
+  assert.match(next, /루프가 다음 틱에 다시 한다/)
+  assert.doesNotMatch(next, /orch board issue/)
+  assert.match(noticeNext("ISSUE-SKIP", "item-a: 이유") ?? "", /orch board issue/)
+})
+
+test("새 모델 알림은 이름에 점이 있어도 보드에 만든 항목 id 를 가리킨다", () => {
+  const next = noticeNext("MODEL-NEW", "gpt-5.7-codex 새 모델") ?? ""
+  assert.ok(next.includes(`${modelItemId("gpt-5.7-codex")} `), next)
+  assert.doesNotMatch(next, /5\.7/)
+})
+
+test("다른 큐가 맡았거나 루프가 다시 판정하는 자동 머지는 직접 다시 걸라고 하지 않는다", () => {
+  for (const end of ["QUEUE-DUP 7 4242", "QUEUE-CLAIM-FAIL 7", "JOIN-DECLINED 7", "JOIN-HELD 7"]) {
+    const next = noticeNext("AUTO-MERGE-END", `#7 ${end} log=/tmp/queue.log`) ?? ""
+    assert.match(next, /직접 다시 걸지 않는다/, end)
+    assert.doesNotMatch(next, /orch queue merge/, end)
+  }
+  assert.match(noticeNext("AUTO-MERGE-END", "#7 QUEUE-HELD 7 log=/tmp/queue.log") ?? "", /orch queue merge/)
+})
+
+test("대기하던 띄우기가 실패하면 본문이 준 명령을 먼저 따르게 한다", () => {
+  assert.match(noticeNext("LAUNCH-WAIT-FAILED", "id-1 orch worker resume\n이유\nNEXT orch worker relaunch") ?? "", /NEXT 줄이 있으면 그 명령/)
+})
+
+test("루프 합류가 막히면 터미널이 다른 때와 도는 루프가 다른 때를 나눠 안내한다", () => {
+  assert.match(nextAction("LOOP-START-FENCED r1 X", LOOP_NEXT) ?? "", /Run r1 의 코디네이터 터미널에서 부른다/)
+  assert.match(nextAction("LOOP-START-FENCED r1 unknown", LOOP_NEXT) ?? "", /^Run r1 의 코디네이터 터미널에서 부른다/)
+  for (const bound of ["X", "unknown"]) assert.match(nextAction(`LOOP-START-FENCED r1 ${bound} loop`, LOOP_NEXT) ?? "", /도는 루프가 맡은 Run 이 모두 빠진 뒤/)
 })
 
 test("모르는 알림 이름은 규칙이 없다고 답한다", () => {

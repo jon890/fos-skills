@@ -2,6 +2,7 @@
 // 붙이는 자리는 lib/coordinator/notice-transport.ts(바로 보내는 알림)와 notice-digest.ts(모아 보내는 줄)다. 제목과 중복 억제 해시는 붙이기 전 글로 만든다.
 // 규칙은 `<알림 이름> <본문>` 에 맞춘다. 할 일이 없거나 본문이 이미 할 일을 말하는 알림은 빈 글로 둔다.
 // 새 알림을 만들면 여기에 한 줄을 더한다(tests/structure/docs-contract.spec.ts 가 빠진 이름을 찾는다).
+import { modelItemId } from "../../core/model-names.ts"
 import { nextAction } from "./next.ts"
 import type { NextRule } from "./next.ts"
 
@@ -72,6 +73,7 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^QUEUE-DROPPED #(\d+)/, (m) => `이유를 해결하고 \`orch queue merge ${m[1]}\` 로 다시 넣는다`],
   [/^QUEUE-STUCK /, "프로세스가 정말 멈췄는지 확인한 뒤 위 `멈추기:` 명령을 부른다"],
   [/^AUTO-MERGE-END [\s\S]*(?:QUEUE-DONE|JOIN-MERGED)/, "그 보드 항목의 다음 단계를 본다"],
+  [/^AUTO-MERGE-END [\s\S]*(?:QUEUE-DUP|QUEUE-CLAIM-FAIL|JOIN-DECLINED|JOIN-HELD)/, "다른 큐가 맡았거나 루프가 다시 판정한다. 직접 다시 걸지 않는다. 되풀이되면 로그에서 이유를 찾는다"],
   [/^AUTO-MERGE-END /, "로그에서 이유를 찾아 해결하고 `orch queue merge <PR>` 로 다시 건다"],
   [/^AUTO-MERGE-NO-REVIEW /, "기다린다. 리뷰가 생기면 루프가 다시 한다. 계속 없으면 `orch config get queue.auto_review` 를 확인한다"],
   [/^MIGRATION-CLASH /, "그 PR 의 worker 에게 `orch queue reserve --again` 으로 번호를 다시 받게 한다"],
@@ -104,7 +106,7 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^FOLLOWUP-READY /, "적힌 일을 하고 `orch followup done <PR>`"],
   [/^BOARD-UNMATCHED /, "`orch board show <항목>` 으로 이 머지가 끝낸 단계를 찾아 맞춘다"],
   // 띄우기 대기와 컴퓨터
-  [/^LAUNCH-WAIT-FAILED /, "첫 줄의 이유를 고치고 `orch worker launch` 로 다시 띄운다"],
+  [/^LAUNCH-WAIT-FAILED /, "본문의 이유를 고친다. NEXT 줄이 있으면 그 명령을, 없으면 `orch worker launch` 를 부른다"],
   [/^HEAVY-SLOT-HELD /, "명령줄과 PID 로 어느 worker 의 검사인지 찾아 끝났는지 묻는다. 끊을지는 사용자에게 묻는다"],
   [/^LIMIT-CHECK (\S+?):?(?:\s|$)/, (m) => `풀린 것을 확인했을 때만 \`orch worker limit-clear ${m[1]}\``],
   // 루프
@@ -120,7 +122,7 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^NIGHT-LOG /, "`orch night morning`"],
   [/^TEST-TIMES-SLOW /, "보드 항목 test-speed-slow 의 다음 단계를 정한다. 기록은 `orch test-times top`"],
   [/^TEST-TIMES-WEEKLY /, "보드와 함께 사용자에게 보인다"],
-  [/^MODEL-NEW (\S+)/, (m) => `보드 항목 model-new-${m[1]} 을 사용자에게 묻는다`],
+  [/^MODEL-NEW (\S+)/, (m) => `보드 항목 ${modelItemId(m[1])} 을 사용자에게 묻는다`],
   [/^MODEL-TABLE-STALE /, "작은 worker 로 references/agent-selection.md 의 모델 표를 고치는 PR 을 낸다"],
   [/^MODEL-LIST-OLDER /, "설치된 Codex CLI 버전을 확인한다"],
   [/^MODEL-BOARD-FAIL /, "다음 확인 때 다시 쓴다. 되풀이되면 이유를 고친다"],
@@ -130,7 +132,8 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^REQUEST-(?:HELD|REJECTED|FAILED) /, "이유를 보고 다시 요청할지 정한다"],
   [/^ISSUE-LEAK /, "적힌 위치의 비공개 낱말을 풀어 쓴다"],
   [/^ISSUE-ATTACH-REFUSED /, "이유를 고친 뒤 `orch board issue <항목> --attach <번호>` 로 다시 붙인다"],
-  [/^ISSUE-(?:SKIP|ERROR) /, "이유를 고친 뒤 `orch board issue <항목>` 으로 다시 한다"],
+  [/^ISSUE-ERROR /, "루프가 다음 틱에 다시 한다. 되풀이되면 이유를 고친다"],
+  [/^ISSUE-SKIP /, "이유를 고친 뒤 `orch board issue <항목>` 으로 다시 한다"],
   [/^ISSUE-/, ""],
   [/^CLAIM-REFUSED /, "누가 맡았는지 확인하고, 그쪽이 놓을 때까지 손대지 않는다"],
   [/^DISTRIBUTE-(?:HELD|CONFIG|NO-REPLY) /, "이유를 references/instance-distribution.md 에서 찾아 고친다"],

@@ -97,3 +97,6 @@ export function sameCandidate(a: CandidateWorker, b: CandidateWorker): boolean {
 export function sameWorker(a: { agent: string | null; model: string | null; effort: string | null }, b: { agent: string | null; model: string | null; effort: string | null }): boolean {
   return a.agent === b.agent && sameFamily(a.model, b.model) && a.effort === b.effort
 }
+
+// 새 모델을 쓸지 정하는 보드 항목의 id. 만드는 쪽(loop/model-watch.ts)과 알림의 할 일(lib/help/notices.ts)이 함께 쓴다
+export const modelItemId = (slug: string): string => `model-new-${slug.replace(/[^a-z0-9-]/g, "-")}`
