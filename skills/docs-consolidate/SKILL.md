@@ -33,7 +33,7 @@ node "$SKILL_DIR/../plan/scripts/overlay_paths.ts" --skill docs-consolidate
 | 2 | 공통 책임 문서 대조 | 이번 기능이 공통 흐름·권한·상태를 바꿨으면 그 책임 문서 행에 결과가 있다. 바꾸지 않았으면 영향 없음의 근거가 있다 |
 | 3 | 후보 기록 | 후보마다 두 위치, 공통점·차이, 제안할 소유 위치가 있다. 없으면 검토 범위와 `후보 없음` 이 있다 |
 | 4 | 문서 검사 | 고친 문서가 있으면 한국어 변경 줄 검사와 저장소 문서 검사의 종료 코드가 0 이고 verify 에 문서 재검토를 요청했다 |
-| 5 | 인계 | 결과가 PR 본문이나 그 PR 의 증거 파일에 있다 |
+| 5 | 인계 | 결과가 PR 본문이나 그 PR 의 증거 파일에 있고, [인계](../spec/references/feature-docs.md#인계) 형식으로 이 스킬을 부른 쪽에 넘겼다 |
 
 - **합의한 동작을 코드에 맞춰 바꾸지 않는다.** 이 기능 문서의 오타와 누락만 고친다. 의미 차이는 spec, technical-design, implementation 으로 돌려보낸다.
 - 공통 책임 문서의 필요한 정합성 수정은 후보로 미루지 않는다. 변경한 ADR 과 도메인 규칙은 [결정 기록의 단계별 책임](../spec/references/document-ownership.md#결정-기록의-단계별-책임)과 [단계별 책임](../spec/references/document-ownership.md#단계별-책임)의 docs-consolidate 행대로 대조한다.

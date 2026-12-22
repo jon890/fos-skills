@@ -94,6 +94,8 @@ ADR 파일의 제목과 `INDEX.md` 에 표시하는 제목을 같게 쓴다. 이
 ```bash
 # cwd: 대상 저장소 루트. 두 경로는 루트 기준이다
 PLAN_SKILL_DIR="$SKILL_DIR/../plan"
+OLD_ADR="docs/adr/012-old-decision.md"   # 대체할 ADR
+NEW_ADR="docs/adr/034-new-decision.md"   # 새 ADR
 node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" supersede "$OLD_ADR" --by "$NEW_ADR"
 ```
 
