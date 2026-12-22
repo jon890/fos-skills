@@ -1,1 +1,0 @@
-- `orch fragments sync` 와 doctor 가 루트 `AGENTS.md` 뿐 아니라 조각 표지가 든 추적 Markdown 도 함께 검사해요.
