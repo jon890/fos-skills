@@ -80,6 +80,12 @@ test("이슈 닫기나 연결이 실패하면 루프가 다시 하므로 거절�
   assert.match(noticeNext("ISSUE-SKIP", "item-a: 이유") ?? "", /orch board issue/)
 })
 
+test("tick 핸들러 실패는 시간 초과, 앞 실행의 잠금, 예외를 나눠 안내한다", () => {
+  assert.match(noticeNext("HOOK-FAIL", "tick timeout") ?? "", /hooks\.timeouts\.tick/)
+  assert.match(noticeNext("HOOK-FAIL", "tick lock") ?? "", /다음 틱에 다시 돈다/)
+  assert.match(noticeNext("HOOK-FAIL", "tick 1") ?? "", /예외를 찾아/)
+})
+
 test("새 모델 알림은 이름에 점이 있어도 보드에 만든 항목 id 를 가리킨다", () => {
   const next = noticeNext("MODEL-NEW", "gpt-5.7-codex 새 모델") ?? ""
   assert.ok(next.includes(`${modelItemId("gpt-5.7-codex")} `), next)

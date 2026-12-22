@@ -116,6 +116,8 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^MAIN-TAKEN /, "이 세션은 그 저장소에 쓰는 명령을 멈춘다"],
   [/^NOT-MAIN /, "명령과 이유를 읽고 지금 하는 일과 겹치는지 본다"],
   [/^WATCH-ERROR /, "세 번 이어져 바로 온 알림이면 이유를 고친다. 모아서 왔으면 다음 틱에 풀린다"],
+  [/^HOOK-FAIL .*\btimeout\b/, "tick 핸들러를 줄이거나 `orch config set hooks.timeouts.tick <초> --json` 으로 시간 제한을 늘린다"],
+  [/^HOOK-FAIL .*\block\b/, "앞 실행이 아직 끝나지 않았다. 다음 틱에 다시 돈다. 이어지면 앞 실행이 멈췄는지 본다"],
   [/^HOOK-FAIL /, "loop.log 의 `[hook tick]` 줄에서 예외를 찾아 저장소의 tick 핸들러를 고친다"],
   [/^LEGACY-NOTICE /, "옛 루프가 전하지 못한 알림이다. 아직 유효한 것만 처리한다"],
   // 기록과 모델
@@ -132,7 +134,7 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^REQUEST-(?:HELD|REJECTED|FAILED) /, "이유를 보고 다시 요청할지 정한다"],
   [/^ISSUE-LEAK /, "적힌 위치의 비공개 낱말을 풀어 쓴다"],
   [/^ISSUE-ATTACH-REFUSED /, "이유를 고친 뒤 `orch board issue <항목> --attach <번호>` 로 다시 붙인다"],
-  [/^ISSUE-ERROR /, "루프가 다음 틱에 다시 한다. 되풀이되면 이유를 고친다"],
+  [/^ISSUE-ERROR /, "루프가 다음 틱에 다시 한다. 같은 이유는 다시 알리지 않으니, 권한이나 설정 문제면 바로 고친다"],
   [/^ISSUE-SKIP /, "이유를 고친 뒤 `orch board issue <항목>` 으로 다시 한다"],
   [/^ISSUE-/, ""],
   [/^CLAIM-REFUSED /, "누가 맡았는지 확인하고, 그쪽이 놓을 때까지 손대지 않는다"],
