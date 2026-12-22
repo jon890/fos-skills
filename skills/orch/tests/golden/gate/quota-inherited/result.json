@@ -1,5 +1,5 @@
 {
-  "stdout": "GATE-FAIL 1\n  HEAD aaaaaaaa 에 리뷰 체크(claude-review) 성공이 없다\n",
+  "stdout": "GATE-FAIL 1\n  HEAD aaaaaaaa 에 리뷰 체크(claude-review) 성공이 없다. 다음: `--wait` 를 붙여 리뷰를 기다리거나 `orch queue review-request <PR>` 로 요청한다\n",
   "stderr": "",
   "code": 1,
   "states": {

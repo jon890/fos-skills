@@ -1,0 +1,254 @@
+// queue 묶음의 도움말과 `다음:` 규칙. 내부 동작은 각 스크립트의 머리 주석이 설명한다.
+import type { HelpDoc } from "./format.ts"
+import { nextAction, withNext } from "./next.ts"
+import type { NextRule } from "./next.ts"
+
+const NOT_MAIN: [string, string] = ["--not-main", "이유. 메인이 아닌 Run 에서 우회해 바꾼다"]
+const REPO: [string, string] = ["--repo", "대상 저장소(기본 작업 폴더)"]
+
+export const MERGE: HelpDoc = {
+  command: "orch queue merge",
+  purpose:
+    "PR 을 순서대로 머지하고 PR 마다 머지 뒤 마무리(queue finish)를 함께 건다. 오래 걸려 run_in_background 로 건다. 명령줄에 없는 큐 옵션은 설정 queue 절에서 채운다. 빠진 PR 만 다시 걸어도 마무리는 겹쳐 돌지 않는다.",
+  args: "[옵션] PR[!|~][:머지 전 명령]...",
+  options: [
+    ["PR! PR~", "판정 없이 마지막 PR, 중간 PR 로 본다. 없으면 마무리가 판정한다"],
+    ["--run", "worker 를 찾고 정리를 한정할 Run(기본 코디네이터 Run)"],
+    ["--no-finish", "마무리 없이 머지만 한다"],
+    ["--board-item", "PR=ID. 판정과 상관없이 done 으로 바꿀 보드 항목"],
+    ["--finish-config", "마무리와 큐 설정 파일"],
+    ["--finish-arg", "마무리에 더 넘길 인자(--finish-arg=--x)"],
+    ["--finish-log-dir", "마무리 출력 폴더(기본 <orch>/queue)"],
+    ["--join", "도는 큐(pid)에 PR 하나를 넘긴다. 상주 루프용"],
+    ["--join-head", "--join 의 PR HEAD SHA. --run 도 필요"],
+    NOT_MAIN,
+    ["(그 밖)", "`orch queue run` 의 옵션을 모두 받는다"],
+  ],
+  exit: "0 모두 머지, 1 보류, 충돌, 실행권 확인 실패, 마무리 띄우기 실패, 2 사용법 오류, 3 머지 뒤 핸들러 실패, 4 다른 큐가 맡음(다시 걸지 않는다), 130, 143 신호",
+}
+
+export const RUN: HelpDoc = {
+  command: "orch queue run",
+  purpose: "PR 을 순서대로 머지한다. 마무리는 걸지 않는다(보통은 `orch queue merge`). 조건에 못 미친 PR 은 빼고 다음으로 간다.",
+  args: "[옵션] PR[:머지 전 명령]...",
+  options: [
+    ["--repo", "저장소 경로(기본 .)"],
+    ["--method", "merge(기본), squash, rebase"],
+    ["--required, --required-check", "필수 체크. 뒤의 것은 쉼표가 든 이름 하나. 기본은 저장소 규칙"],
+    ["--allow-fail, --allow-fail-check", "실패를 허용할 비필수 체크"],
+    ["--require-up-to-date", "base 를 합치고 CI 를 다시 기다린 뒤 머지"],
+    ["--up-to-date-when", "always(기본), overlap(단위가 겹칠 때만)"],
+    ["--shared-paths, --shared-group, --unit-prefix, --unit-group", "overlap 의 겹침 규칙. `orch queue overlap --help`"],
+    ["--chain", "101,102. 앞 PR 이 머지돼야 뒤 PR 을 머지"],
+    ["--stop-on-hold, --continue-on-hold", "첫 보류에서 멈춤, 다음 PR 로(기본)"],
+    ["--check-timeout, --missing-timeout, --review-timeout", "분. 기본 60, 5, 20"],
+    ["--poll-min-sec, --poll-max-sec, --ci-expected-sec", "확인 간격 초. 기본 60, 300, 없음"],
+    ["--review-cap-ack", "이유. 재리뷰 상한 판정을 건너뜀"],
+    ["--declined-bot", "PR:지적ID:RunID:질문ID. 반영하지 않기로 한 지적"],
+    ["--threads-cmd", "미해결 스레드 수를 내는 명령"],
+    ["--last-of-task", "PR. task 의 마지막 PR"],
+    ["--stop-on-overlap", "base 와 바뀐 파일이 겹치면 멈춤"],
+    ["--verify-merged-when", "overlap(기본), code, always. 합친 사본 검사"],
+    ["--docs-glob, --update-docs-on-overlap", "검사를 건너뛸 문서 glob, 문서 PR 도 base 를 합침"],
+    ["--copy-dir", "임시 사본 폴더"],
+    ["--keep-branch, --no-sweep", "원격 브랜치를 남김, 끝에 정리하지 않음"],
+    ["--sweep-arg", "정리에 넘길 인자. 하나라도 주면 queue.sweep_args 는 안 씀"],
+    NOT_MAIN,
+  ],
+  exit: "0 모두 머지, 1 보류나 충돌, 2 사용법 오류, 3 머지 뒤 핸들러 실패, 4 다른 큐가 맡음(QUEUE-DUP), 130, 143 신호",
+}
+
+export const FINISH: HelpDoc = {
+  command: "orch queue finish",
+  purpose: "머지를 기다려 PR 하나의 마무리(worker 정리, 배포 확인, 마지막 PR 판정, 업무 완료, 보드)를 한다. 끝 줄이 FINISH-DONE, FINISH-FAIL 이다.",
+  args: "PR [--complete | --intermediate] [옵션]",
+  options: [
+    ["--complete, --intermediate", "마지막 PR, 중간 PR 로 본다"],
+    REPO,
+    ["--config", "옵션 값 JSON 의 finish 절(기본 <orch>/config.json)"],
+    ["--run", "worker 를 찾을 Run"],
+    ["--board-id, --board", "done 으로 바꿀 항목, 보드 파일"],
+    ["--specs-dir", "마지막 PR 이면 이 브랜치의 지시서를 휴지통으로"],
+    ["--deploy-workflow, --deploy-branch", "함께 준다. 배포 성공을 기다림"],
+    ["--task-pattern, --spec-task-pattern", "업무 번호 정규식(PR 제목, 지시서)"],
+    ["--merge-timeout, --deploy-timeout", "분. 기본 180, 120"],
+    ["--poll-interval", "초(기본 60)"],
+    ["--worker-done-timeout", "worker 종료 대기 분(기본 10). 0 은 알리기만"],
+    ["--base-branch, --sweep-arg", "정리에 넘길 값"],
+    ["--gh-host, --pid-file", "GH_HOST, 중복 실행 방지 파일"],
+    NOT_MAIN,
+  ],
+  exit: "0 FINISH-DONE 이나 이미 돎, 1 FINISH-FAIL, 2 사용법이나 설정 오류",
+}
+
+export const GATE: HelpDoc = {
+  command: "orch queue gate",
+  purpose: "머지 큐의 머지 전 조건(CI, 스레드, 충돌, 리뷰, 설정한 검사)을 머지 없이 확인한다.",
+  args: "PR [--wait] [옵션]",
+  options: [
+    ["--wait", "체크와 봇 리뷰를 기다림"],
+    ["--max-wait", "한 실행의 대기 한도 초(기본 540)"],
+    ["--review-timeout", "봇 리뷰 대기 분(기본 20, 0 은 안 기다림)"],
+    ["--no-review-request", "리뷰 요청 댓글을 달지 않음"],
+    REPO,
+    ["--required, --required-check, --allow-fail, --allow-fail-check, --threads-cmd", "`orch queue run` 과 같음"],
+    ["--declined-bot", "PR:지적ID:RunID:질문ID"],
+    ["--review-cap-ack", "이유. 재리뷰 상한 판정을 건너뜀"],
+  ],
+  exit: "0 GATE-OK 나 이미 머지, 1 GATE-FAIL(이유를 고친 뒤 다시 검사), 2 사용법 오류, 3 GATE-PENDING(같은 명령을 다시)",
+}
+
+export const REVIEW_REQUEST: HelpDoc = {
+  command: "orch queue review-request",
+  purpose: "믿는 봇의 리뷰를 지금 HEAD 에 다시 요청한다. 상한(queue.auto_review.max_rounds)이면 요청하지 않는다.",
+  args: "PR [--repo DIR]",
+  options: [REPO],
+  exit: "0 요청했거나 필요 없음, 1 조회 실패나 상한에서 사람 판단 필요, 2 사용법, 설정 오류, 믿는 봇 없음",
+}
+
+export const STOP: HelpDoc = {
+  command: "orch queue stop",
+  purpose: "멈춘 머지 큐에 SIGTERM 을 보낸다. 잠금을 쥔 프로세스가 이 저장소의 큐일 때만 보낸다. 메인 Run 만 부른다.",
+  args: "[--pid PID] [--wait SEC] [--repo DIR] [--not-main 이유]",
+  options: [["--pid", "QUEUE-STUCK 이 알린 pid. 다르면 거절"], ["--wait", "끝나기를 기다리는 초(기본 30)"], REPO, NOT_MAIN],
+  exit: "0 멈췄거나 끌 큐 없음, 1 거절, 2 사용법 오류, 3 아직 안 끝남",
+}
+
+export const CONFLICTS: HelpDoc = {
+  command: "orch queue conflicts",
+  purpose: "열린 내 PR 중 base 와 충돌하는 것을 찾아 그 PR 의 worker 에게 한 번 알린다. 머지 큐가 끝난 뒤 부른다.",
+  args: "[--repo DIR] [--base BRANCH] [--run RUN] [--state FILE] [--dry-run] [--not-main 이유]",
+  options: [
+    REPO,
+    ["--base", "기준 브랜치(기본 origin/HEAD, main)"],
+    ["--run", "worker 를 찾을 Run(기본 코디네이터 Run)"],
+    ["--state", "알린 기록 파일(기본 <orch>/state/notify-conflicts.json)"],
+    ["--dry-run", "알리지 않고 할 일만 낸다"],
+    NOT_MAIN,
+  ],
+  exit: "0 충돌 없음, 1 충돌 있음(알림 성공 여부 무관), 2 사용법이나 조회 실패",
+}
+
+export const OVERLAP: HelpDoc = {
+  command: "orch queue overlap",
+  purpose: "base 를 합치기 전에 머지해도 되는지 바뀐 단위의 겹침으로 판정한다.",
+  args: "--base REF --head REF [옵션]",
+  options: [
+    ["--base, --head", "비교할 ref(필수)"],
+    ["--shared-paths", "어느 쪽이든 바뀌면 겹침인 정규식"],
+    ["--shared-group", "이름=정규식. 양쪽이 바꿔야 겹침. 여러 번"],
+    ["--unit-prefix", "그 아래 첫 폴더가 단위(기본 modules/)"],
+    ["--unit-group", "a,b. 한 단위로 셈. 여러 번"],
+    ["--docs-glob", "세지 않을 문서 glob"],
+    ["--repo", "저장소(기본 .)"],
+  ],
+  exit: "0 바로 머지, 1 갱신 필요, 2 판정 못 함",
+}
+
+export const RESERVE: HelpDoc = {
+  command: "orch queue reserve",
+  purpose:
+    "마이그레이션이나 ADR 의 다음 번호를 예약한다. 지시서에 orch-reserved 경로가 있으면 그것을 쓴다. 파일은 RESERVED 줄의 경로로 만들고 그 줄이 없으면 만들지 않는다. 줄 끝 reused, same 은 같은 번호다. renewed, new <옛 번호> 면 기존 파일과 번호를 인용한 곳을 고친다.",
+  args: "--module M --name TEXT [옵션]",
+  options: [
+    ["--module", "migrations.dirs(java 는 watch, adr 은 adr.dirs)의 이름"],
+    ["--name", "영문 설명. java 는 폴더의 파일명 형식(snake_case, PascalCase)"],
+    ["--kind", "sql(기본), java, adr"],
+    ["--date", "YYYY-MM-DD. 날짜 꼴 ADR 만. 같은 날의 같은 설명은 거부"],
+    ["--dir", "java 의 watch 폴더가 여럿일 때 고름"],
+    ["--branch", "예약 브랜치(기본 현재 브랜치)"],
+    ["--base", "기준 브랜치(기본 origin/HEAD, main)"],
+    ["--again", "[옛 번호]. 이 예약을 다시 정함. 같은 모듈 예약이 여럿이면 옛 번호를 준다"],
+    ["--rename", "--again 과 함께. 옛 파일 이름도 바꿈"],
+    REPO,
+    NOT_MAIN,
+  ],
+  exit: "0 예약함, 1 LOOKUP-FAIL, 2 사용법이나 설정 오류, 4 잠금 실패. 1 이나 4 면 한 번 다시 부르고, 또 실패하거나 2 면 출력과 함께 ask 한다",
+}
+
+export const RESERVE_PRUNE: HelpDoc = {
+  command: "orch queue reserve prune",
+  purpose: "번호를 받지 않고 끝났거나 사라진 브랜치의 예약과 형식이 틀린 예약을 정리한다.",
+  args: "[--repo DIR] [--not-main 이유]",
+  options: [REPO, NOT_MAIN],
+  exit: "0 PRUNE-DONE, 1 LOOKUP-FAIL, 2 사용법 오류, 4 잠금 실패",
+}
+
+// 이미 할 일을 말하는 줄은 빈 문자열에 맞춰 건너뛴다
+const SAID = /Ready 로 바꾸|다시 (?:건|돌|실행|머지|부른|검사)|--required 로 준다|판단 필요|코디네이터 확인 필요|orch [a-z]|gh pr /
+
+// 머지 큐(`STOP`, `CONFLICT`, `SKIP`)와 래퍼의 출력. `QUEUE-HELD`, `QUEUE-CONFLICT`, `QUEUE-DONE` 은 읽는 코드가 줄 끝까지 맞추므로 붙이지 않는다
+export const MERGE_NEXT: NextRule[] = [
+  [/^QUEUE-DUP /, "다시 걸지 않는다. 진행 중인 큐가 끝까지 맡는다. 다른 PR 은 이 PR 을 빼고 다시 건다"],
+  [/^QUEUE-CLAIM-FAIL/, "아무것도 걸지 않았다. 같은 명령을 다시 건다"],
+  [/^QUEUE-CHECK-FAILED/, "`ps` 가 되는지 확인하고 같은 명령을 다시 건다"],
+  [/^CONFLICT (\d+) /, (m) => `worker 가 base 를 합치게 하고(\`orch queue conflicts\`) 푼 뒤 \`orch queue merge ${m[1]}\``],
+  [/^SKIP (\d+) 묶음의 앞 PR (\d+) /, (m) => `#${m[2]} 를 고친 뒤 원래 묶음에서 머지되지 않은 PR 을 모두 같은 순서로 주고 \`--chain\` 도 그 PR 들로 다시 주어 \`orch queue merge\` 를 건다`],
+  [/^STOP (\d+) .*?실패한 체크/, (m) => `\`orch ci log ${m[1]}\` 로 원인을 보고 고쳐 push 한 뒤 \`orch queue merge ${m[1]}\``],
+  [/^STOP .*?미해결 리뷰 스레드/, "지적을 반영해 스레드를 해결한 뒤 그 PR 만 다시 건다"],
+  [/^STOP (\d+) state=/, "PR 상태를 `gh pr view` 로 확인한다. 닫혔으면 큐에서 뺀다"],
+  [/^STOP .*HOOK-(?:REJECT|FAIL)/, "큐 로그의 before-merge 출력을 보고 고친 뒤 그 PR 만 다시 건다"],
+  [/^STOP .*(?:머지 전 명령 실패|머지 실패|update-branch 실패|예상 못 한 오류)/, "큐 로그의 앞 줄에서 원인을 고친 뒤 그 PR 만 다시 건다"],
+  [/^STOP \d+ (.*)$/, (m) => (SAID.test(m[1]) ? "" : "이유를 고친 뒤 그 PR 만 다시 건다")],
+  [/^HOOK-FAIL after-queue base-stale/, "주 checkout 의 기준 브랜치를 origin 에 맞춘 뒤 hooks/after-queue.ts 의 일(배포 등)을 직접 돌린다"],
+  [/^(?:HOOK-FAIL after-|AFTER-MERGED-FAILED)/, "머지는 됐다. 큐 로그의 핸들러 출력을 보고 실패한 일만 직접 다시 한다"],
+  [/^경고: cleanup-sweep\.ts 가 실패했다/, "`orch cleanup sweep` 으로 대상을 보고 `--apply` 로 정리한다"],
+]
+
+// gate 의 GATE-FAIL 아래 이유 줄
+const GATE_RULES: NextRule[] = [
+  [/충돌/, "기준 브랜치를 merge 해 충돌을 풀고 push 한 뒤 다시 검사한다"],
+  [/미해결 리뷰 스레드/, "지적을 반영해 push 하고 스레드를 해결한 뒤 다시 검사한다"],
+  [/실패한 체크/, "원인을 고쳐 push 한 뒤 다시 검사한다"],
+  [/CI 체크가 하나도 없다/, "workflow 가 돌았는지 확인한다. CI 가 없는 저장소는 코디네이터가 queue.allow_no_checks 를 켠다"],
+  [/체크가 아직 끝나지 않았다/, "`--wait` 를 붙여 다시 검사한다"],
+  [/통합 테스트 (?:기록|통과)/, "통합 테스트를 돌려 지금 HEAD 의 통과 기록을 PR 본문에 남기거나 생략 이유를 적고 다시 검사한다"],
+  [/지적(?:\(P0·P1·P2\))?을 남겼다/, "아직 안 고쳤으면 지적을 고쳐 push 하고 스레드를 해결한다. 이미 push 했으면 `--wait` 를 붙이거나 `orch queue review-request <PR>` 로 재리뷰를 받는다"],
+  [/봇 지적 스레드가 남았다|지적을 고친 커밋이 없다/, ""],
+  [SAID, ""],
+  [/리뷰|영수증/, "`--wait` 를 붙여 리뷰를 기다리거나 `orch queue review-request <PR>` 로 요청한다"],
+  [/mergeable=|조회 실패|읽지 못/, "잠시 뒤 다시 검사한다"],
+  [/./, "이유를 해결해 push 한 뒤 다시 검사한다"],
+]
+
+// queue finish 의 진행 줄 가운데 마무리를 막는 것. 끝 줄 `FINISH-FAIL` 은 읽는 코드가 줄 전체를 맞추므로 붙이지 않는다
+export const FINISH_NEXT: NextRule[] = [
+  [/머지 없이 닫혔다$/, "PR 을 다시 열지, 일을 접을지 사용자에게 묻는다"],
+  [/머지를 기다리다 시간이 지났다$/, "PR 이 머지될 수 있는지 `orch queue gate <PR>` 로 보고 머지한 뒤 `orch queue finish <PR>`"],
+  [/^배포 실패 /, "배포 로그를 보고 고친다. 배포를 다시 성공시킨 뒤 `orch queue finish <PR>`"],
+  [/^정리 남음:/, "`orch cleanup sweep` 으로 남긴 까닭을 보고 해결한 뒤 `orch queue finish <PR>`"],
+  [/^notify: worker 남음/, "`orch worker screen` 으로 그 worker 화면을 보고 이어 가게 한다"],
+  [/from-workers 산출물 정리 실패/, "원본은 남았다. `orch cleanup handoff` 로 확인해 옮긴다"],
+  [/^보드 명령이 실패했다/, "`orch board` 로 항목을 확인하고 직접 고친다"],
+  [/^보드 항목이 둘 이상이라/, "`orch queue finish <PR> --board-id <항목>` 으로 고른다"],
+]
+
+export const FINISH_RETRY = "이유를 고친 뒤 `orch queue finish <PR>` 를 다시 실행한다"
+
+export const STOP_NEXT: NextRule[] = [
+  [/^QUEUE-STOP-REFUSED.*다시 확인/, ""],
+  [/^QUEUE-STOP-REFUSED/, "`ps -o pid,command -p <pid>` 로 확인한다. 끌 큐가 아니면 그대로 둔다"],
+]
+
+export const CONFLICTS_NEXT: NextRule[] = [
+  [/^CONFLICT-ORPHAN (\d+) /, (m) => `새 worker 를 띄우지 않는다. 그 브랜치에서 base 를 합칠 담당을 사용자와 정하고 \`orch queue merge ${m[1]}\``],
+  [/(?:에 보내지 못했다\(|^CONFLICT \d+ \S+ (?:send-failed|workers-unread)$)/, "Orca 가 되는지 확인하고 `orch queue conflicts` 를 다시 실행한다"],
+]
+
+export const RESERVE_NEXT: NextRule[] = [
+  [/^LOCK-(?:TIMEOUT|LOST)/, "다른 예약이 끝난 뒤 같은 명령을 다시 실행한다"],
+  [/^LOOKUP-FAIL/, "gh 와 `git fetch origin` 이 되는지 확인하고 다시 실행한다"],
+  [/^RENAME-NONE 같은 번호/, ""],
+  [/^RENAME-NONE/, "RESERVED 줄의 경로를 확인해 파일 이름과 안의 번호를 직접 바꾼다"],
+]
+
+// 줄에 맞는 할 일이 있으면 붙인다
+export function addNext(line: string, rules: NextRule[]): string {
+  return withNext(line, nextAction(line, rules) || null)
+}
+
+// gateLines 의 결과에 GATE-FAIL 이유 줄의 할 일을 붙인다. PENDING 은 이유 줄이 이미 다시 실행하라고 말한다
+export function gateNext(lines: string[]): string[] {
+  if (!lines[0]?.startsWith("GATE-FAIL ")) return lines
+  return lines.map((line) => (line.startsWith("  ") ? addNext(line, GATE_RULES) : line))
+}

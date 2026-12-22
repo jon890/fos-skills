@@ -2,6 +2,7 @@
 
 import { statSync } from "node:fs"
 import type { FireResult } from "../../lib/coordinator/events.ts"
+import { addNext, MERGE_NEXT } from "../../lib/help/queue.ts"
 import type { Rule } from "../../lib/output.ts"
 import { emit } from "../../lib/output.ts"
 import type { RunResult } from "../../lib/proc.ts"
@@ -35,7 +36,7 @@ export function now(): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`
 }
 export function out(line: string): void {
-  emit(line, SHORT_RULES)
+  emit(addNext(line, MERGE_NEXT), SHORT_RULES)
 }
 export function log(message: string): void {
   out(`${now()} ${message}`)

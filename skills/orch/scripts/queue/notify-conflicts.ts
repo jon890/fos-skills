@@ -80,11 +80,13 @@ import { defaultBase } from "../lib/git.ts"
 import { warnLegacy } from "../lib/paths.ts"
 import { workerFor, workerRows, worktreePaths } from "../lib/worker/workers.ts"
 import { short } from "../lib/output.ts"
+import { renderHelp, usageLine } from "../lib/help/format.ts"
+import { addNext, CONFLICTS, CONFLICTS_NEXT } from "../lib/help/queue.ts"
 
-const USAGE = "사용법: notify-conflicts.ts [--repo DIR] [--base BRANCH] [--run RUN] [--state FILE] [--dry-run]"
+const USAGE = usageLine(CONFLICTS)
 
 function out(line: string): void {
-  process.stdout.write(`${line}\n`)
+  process.stdout.write(`${addNext(line, CONFLICTS_NEXT)}\n`)
 }
 
 function err(line: string): void {
@@ -129,7 +131,7 @@ async function executeMain(argv: string[]): Promise<number> {
   const a = parse(argv)
   if (a === null) return 2
   if (a === "help") {
-    out(USAGE)
+    out(renderHelp(CONFLICTS))
     return 0
   }
   const repo = resolve(a.repo)

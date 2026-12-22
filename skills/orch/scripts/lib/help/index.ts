@@ -2,6 +2,7 @@
 // tests/structure/help-limits.spec.ts 가 길이 상한, 옵션 누락, 옮기지 않은 묶음 목록을 본다.
 import { HANDOFF, SWEEP, WORKTREE } from "./cleanup.ts"
 import type { HelpDoc } from "./format.ts"
+import * as queue from "./queue.ts"
 
 export { renderHelp } from "./format.ts"
 
@@ -9,6 +10,16 @@ export const HELP: Record<string, HelpDoc> = {
   "cleanup sweep": SWEEP,
   "cleanup worktree": WORKTREE,
   "cleanup handoff": HANDOFF,
+  "queue merge": queue.MERGE,
+  "queue run": queue.RUN,
+  "queue finish": queue.FINISH,
+  "queue gate": queue.GATE,
+  "queue review-request": queue.REVIEW_REQUEST,
+  "queue stop": queue.STOP,
+  "queue conflicts": queue.CONFLICTS,
+  "queue overlap": queue.OVERLAP,
+  "queue reserve": queue.RESERVE,
+  "queue reserve prune": queue.RESERVE_PRUNE,
 }
 
 // 아직 옮기지 않은 묶음. 줄이기만 한다. 새 묶음은 처음부터 HELP 에 글을 둔다
@@ -17,7 +28,6 @@ export const UNMIGRATED_GROUPS = [
   "loop",
   "question",
   "worker",
-  "queue",
   "board",
   "config",
   "init",

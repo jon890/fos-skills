@@ -712,8 +712,8 @@ describe("충돌 알림 명령 진입 경로", () => {
   test("help 와 인자 오류의 출력·종료 코드", async () => {
     const entry = await throughEntry((start) => orch(["queue", "conflicts", "--help"], start), tmp)
     assert.equal(entry.code, 0, entry.stderr)
-    assert.equal(entry.started[0].script, "queue/notify-conflicts.ts")
-    assert.ok(entry.started[0].args.includes("--help"))
+    // 도움말은 진입점이 스크립트를 띄우지 않고 낸다
+    assert.deepEqual(entry.started, [])
     const help = await notify("--help")
     assert.equal(help.code, 0, help.both)
     assert.match(help.stdout, /사용법:/)

@@ -253,7 +253,7 @@ function logHeld(repo: string, list: Proc[]): void {
 }
 
 // 끝난 큐 로그의 끝 줄(머리 주석의 「자동 머지」 2)
-function queueEndLine(file: string): string {
+export function queueEndLine(file: string): string {
   let text: string
   try {
     text = readFileSync(file, "utf8")

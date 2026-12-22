@@ -134,7 +134,7 @@ test("링크 경로로 직접 실행해도 진입으로 보고 사용법 오류�
   assert.equal(directRun(undefined, undefined), false)
   const result = await callIn(() => main(["--unknown"]), process.env)
   assert.equal(result.code, 2, result.stdout + result.stderr)
-  assert.equal(result.stderr, "모르는 옵션: --unknown\n")
+  assert.equal(result.stderr, "모르는 옵션: --unknown. 다음: `orch queue run --help` 로 옵션을 확인한다\n")
 })
 
 test("가짜 본문의 예외도 실행 파일처럼 종료 코드와 stderr로 반환한다", (t) => {

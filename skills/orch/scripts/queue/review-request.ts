@@ -20,11 +20,14 @@ import { apiTarget } from "../lib/github/gh.ts"
 import { failureText, github } from "../lib/github/port.ts"
 import { mainCheckout, repoArgProblem } from "../lib/git.ts"
 import { oneLine } from "../lib/output.ts"
+import { renderHelp, usageLine } from "../lib/help/format.ts"
+import { withNext } from "../lib/help/next.ts"
+import { REVIEW_REQUEST } from "../lib/help/queue.ts"
 import { coordinatorCapState, loadBotReviewSnapshot, repoWriter, reviewCapLine, reviewJudgment, reviewRounds } from "../lib/review/review-bot.ts"
 import type { ReviewRounds } from "../lib/review/review-bot.ts"
 import { autoReviewHint, requestBotReview } from "../lib/review/review-request.ts"
 
-const USAGE = "usage: orch queue review-request <PR> [--repo DIR]"
+const USAGE = usageLine(REVIEW_REQUEST)
 
 function judgmentLine(rounds: number, limit: number, needed: boolean): string | null {
   if (!needed) return null
@@ -54,13 +57,13 @@ function request(repo: string, pr: string): number {
   }
   const target = { ...located, number: pr }
   if (!review || !bots || bots.length === 0) {
-    console.error("믿는 리뷰 봇이 없다: queue.auto_review.trusted_bots 가 비어 있어 요청할 봇을 모른다")
+    console.error("믿는 리뷰 봇이 없다: queue.auto_review.trusted_bots 가 비어 있어 요청할 봇을 모른다. 다음: 아래 안내대로 코디네이터가 설정한다")
     for (const line of autoReviewHint(repo, target, head)) console.error(line)
     return 2
   }
   const snapshot = loadBotReviewSnapshot(repo, target, head)
   if (!snapshot.ok) {
-    console.error(snapshot.wait)
+    console.error(withNext(snapshot.wait, "잠시 뒤 다시 실행한다"))
     return 1
   }
   const maxRounds = review.maxRounds ?? DEFAULT_REVIEW_MAX_ROUNDS
@@ -77,7 +80,7 @@ function request(repo: string, pr: string): number {
     return reportCap(counted.rounds, counted.limit, cap.kind === "confirmed" ? null : reviewJudgment(counted))
   }
   if (!bots.some((bot) => bot.requestComment)) {
-    console.log(`리뷰 ${counted.rounds}/${counted.limit}회차라 요청할 수 있지만 request_comment 가 없다`)
+    console.log(`리뷰 ${counted.rounds}/${counted.limit}회차라 요청할 수 있지만 request_comment 가 없다. 다음: 코디네이터가 queue.auto_review 의 request_comment 를 설정한다`)
     return 0
   }
   const result = requestBotReview(repo, target, head, bots, "loop", maxRounds)
@@ -101,7 +104,7 @@ export function main(argv: string[]): number {
   try {
     const parsed = parseArgs({ args: expandArgs(argv, options), options, allowPositionals: true, strict: true })
     if (parsed.values.help) {
-      console.log(USAGE)
+      console.log(renderHelp(REVIEW_REQUEST))
       return 0
     }
     positionals = parsed.positionals

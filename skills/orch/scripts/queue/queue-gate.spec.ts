@@ -2,6 +2,7 @@
 // 가짜 git 은 merge-queue.spec.ts 와 같은 본문을 쓴다(tests/fixtures/queue-fake-git.ts). GitHub 는 메모리 모델이 답한다.
 // 두 실행기는 테스트 프로세스 안에서 부른다(tests/helpers/queue-world.ts). 자식 프로세스를 띄우지 않는다.
 
+import { splitNext } from "../lib/help/next.ts"
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -141,7 +142,7 @@ function gateReason(r: Done): string {
     .split("\n")
     .slice(1)
     .filter((line) => line.startsWith("  "))
-    .map((line) => line.trim())
+    .map((line) => splitNext(line.trim()).head)
     .join("; ")
 }
 
@@ -149,7 +150,7 @@ function gateReason(r: Done): string {
 function queueReason(r: Done): string {
   const line = r.stdout.split("\n").find((l) => /^(STOP|CONFLICT) 1 /.test(l))
   assert.ok(line, `STOP 이나 CONFLICT 줄이 없다:\n${both(r)}`)
-  return line.replace(/^(STOP|CONFLICT) 1 /, "")
+  return splitNext(line).head.replace(/^(STOP|CONFLICT) 1 /, "")
 }
 
 describe("orch queue gate", () => {
@@ -250,7 +251,11 @@ describe("orch queue gate", () => {
       .trim()
       .split("\n")
       .filter((line) => /^GATE-|^ {2}\S/.test(line))
-    assert.deepEqual(lines, ["GATE-FAIL 1", "  실패한 체크 1 개. 실패 로그는 orch ci log 1 로 본다", "  미해결 리뷰 스레드 2 개"])
+    assert.deepEqual(lines, [
+      "GATE-FAIL 1",
+      "  실패한 체크 1 개. 실패 로그는 orch ci log 1 로 본다. 다음: 원인을 고쳐 push 한 뒤 다시 검사한다",
+      "  미해결 리뷰 스레드 2 개. 다음: 지적을 반영해 push 하고 스레드를 해결한 뒤 다시 검사한다",
+    ])
   })
 
   test("리뷰 설정이 없으면 경고하면서 통과한다", async (t) => {
@@ -1280,7 +1285,7 @@ describe("orch queue gate", () => {
     const c = setup(t)
     const r = await gate(c, { "1": pr({ statusCheckRollup: FAILED }) }, 0, ["--wait", "--max-wait", "10"])
     assert.equal(r.code, 1, both(r))
-    assert.match(r.stdout, /^ {2}실패한 체크 1 개.*\. 실패 로그는 orch ci log 1 로 본다$/m)
+    assert.match(r.stdout, /^ {2}실패한 체크 1 개.*\. 실패 로그는 orch ci log 1 로 본다\. 다음: 원인을 고쳐 push 한 뒤 다시 검사한다$/m)
   })
 
   // 체크 URL 의 run, job 으로 실행 목록과 job 을 찾는다(core/checks.ts 의 supersedeCancelled)

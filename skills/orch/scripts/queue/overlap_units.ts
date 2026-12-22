@@ -38,11 +38,10 @@ import { groupMap, judge, parseSharedGroup, splitGlobs, verdictText } from "../c
 import type { SharedGroup, Verdict } from "../core/overlap.ts"
 import { pyRegExp } from "../lib/py.ts"
 import { short } from "../lib/output.ts"
+import { renderHelp, usageLine } from "../lib/help/format.ts"
+import { OVERLAP } from "../lib/help/queue.ts"
 
-const USAGE = [
-  "사용법: overlap_units.ts --base REF --head REF [--shared-paths 정규식] [--shared-group 이름=정규식 ...] [--unit-prefix 접두]",
-  "                         [--unit-group a,b ...] [--docs-glob G1,G2] [--repo DIR]",
-].join("\n")
+const USAGE = usageLine(OVERLAP)
 
 function gitLines(repo: string, args: string[]): string[] {
   const done = git(repo, args)
@@ -77,7 +76,7 @@ export function main(argv: string[]): number {
     return 2
   }
   if (values.help) {
-    process.stdout.write(`${USAGE}\n`)
+    process.stdout.write(`${renderHelp(OVERLAP)}\n`)
     return 0
   }
   if (!values.base || !values.head) {

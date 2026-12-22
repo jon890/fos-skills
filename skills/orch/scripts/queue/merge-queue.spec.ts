@@ -489,7 +489,7 @@ describe("merge_queue 기본 흐름", () => {
     const r = await c.runQueue({ "1": pr() }, ["1"], "2")
     assert.equal(r.code, 1, both(r))
     has(r.stdout, "threads=2")
-    has(r.stdout, "STOP 1 미해결 리뷰 스레드 2 개\n")
+    has(r.stdout, "STOP 1 미해결 리뷰 스레드 2 개. 다음: 지적을 반영해 스레드를 해결한 뒤 그 PR 만 다시 건다\n")
     lacks(c.log(), "pulls.merge")
   })
 
@@ -499,7 +499,7 @@ describe("merge_queue 기본 흐름", () => {
     // 체크 실패도 대기 중에 멈추지 않고 스레드와 같은 줄에 모은다
     let r = await c.runQueue({ "1": failed }, ["--stop-on-hold", "1"], "1")
     assert.equal(r.code, 1, both(r))
-    has(r.stdout, "STOP 1 실패한 체크 1 개. 실패 로그는 orch ci log 1 로 본다; 미해결 리뷰 스레드 1 개\n")
+    has(r.stdout, "STOP 1 실패한 체크 1 개. 실패 로그는 orch ci log 1 로 본다; 미해결 리뷰 스레드 1 개. 다음: `orch ci log 1` 로 원인을 보고 고쳐 push 한 뒤 `orch queue merge 1`\n")
     lacks(c.log(), "pulls.merge")
     // 이유가 둘이어도 worker 에게 알리는 보류로 간다(워크트리가 없어 보내지는 못한다)
     r = await c.runQueue({ "1": failed }, ["--stop-on-hold", "--sweep-arg", "--run", "--sweep-arg", "run_x", "1"], "2")
@@ -510,7 +510,7 @@ describe("merge_queue 기본 흐름", () => {
     const c = setup(t)
     const r = await c.runQueue({ "1": pr({ statusCheckRollup: FAILED }) }, ["--stop-on-hold", "1"])
     assert.equal(r.code, 1, both(r))
-    has(r.stdout, "STOP 1 실패한 체크 1 개. 실패 로그는 orch ci log 1 로 본다\n")
+    has(r.stdout, "STOP 1 실패한 체크 1 개. 실패 로그는 orch ci log 1 로 본다. 다음: `orch ci log 1` 로 원인을 보고 고쳐 push 한 뒤 `orch queue merge 1`\n")
     lacks(r.stdout, "worker 에게")
   })
 
@@ -1383,7 +1383,7 @@ describe("merge_queue --allow-fail 과 사용법 오류", () => {
     ] as const) {
       const r = await c.runQueue({}, [...args])
       assert.equal(r.code, code, `${args.join(" ")}\n${both(r)}`)
-      assert.ok(r.stdout.startsWith("사용: merge_queue.ts [옵션] PR[:머지 전 명령] ...\n"), r.stdout)
+      has(r.stdout, "사용법: orch queue run [옵션] PR[:머지 전 명령]...")
       has(r.stdout, "종료 코드: 0 모두 머지")
     }
   })
@@ -1853,7 +1853,7 @@ describe("짧은 출력", () => {
     c.env.ORCH_OUTPUT = "short"
     const r = await c.runQueue({ "1": pr({ merge_delay: 99 }) }, ["1"])
     assert.equal(r.code, 1, both(r))
-    assert.match(r.stdout, /^STOP 1 머지 실패: merged$/m)
+    assert.match(r.stdout, /^STOP 1 머지 실패: merged\. 다음: 큐 로그의 앞 줄에서 원인을 고친 뒤 그 PR 만 다시 건다$/m)
     assert.doesNotMatch(r.stdout, /^merged$/m)
   })
 
@@ -1966,7 +1966,7 @@ describe("merge_queue before-merge 의 base 합치기 요청", () => {
     assert.equal(hookCalls(calls), 4)
     assert.equal(count(r.stdout, "HOOK-UPDATE before-merge "), 4, r.stdout)
     has(r.stdout, "HOOK-UPDATE-LIMIT 1 h3\n")
-    has(r.stdout, "STOP 1 HOOK-UPDATE 한도(3번)를 넘었다: docs 도 겹쳐 base 를 다시 합쳐야 한다\n")
+    has(r.stdout, "STOP 1 HOOK-UPDATE 한도(3번)를 넘었다: docs 도 겹쳐 base 를 다시 합쳐야 한다. 다음: 이유를 고친 뒤 그 PR 만 다시 건다\n")
     lacks(c.log(), "pulls.merge")
     const record = JSON.parse(readFileSync(join(c.tmp, ".orch", "state", "hook-update-limit.json"), "utf8")) as Record<string, Json>
     assert.equal(record["1"].head, "h3")
