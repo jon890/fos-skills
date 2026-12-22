@@ -1,5 +1,10 @@
 # CHANGELOG: orch
 
+## 0.162.1 (2026-12-22)
+
+- worker 의 Docker 자원에 이름표를 붙이는 실행 파일의 원본 이름을 `docker` 에서 `docker-label` 로 바꿔요. 이미 깔린 `~/.local/bin/docker` 는 그대로 동작해요.
+- `orch doctor` 가 `CLI-STALE` 을 내면 `orch doctor install-cli` 를 한 번 돌리면 돼요. `orch` 실행 파일의 설명 한 줄만 바뀌어 동작은 같아요.
+
 ## 0.162.0 (2026-12-22)
 
 - worker 와 리뷰어가 Claude Opus 5.6, Sonnet 5.6 으로 뜬다. 4등급 구현의 리뷰는 Opus 5.6 high 도 받는다.
