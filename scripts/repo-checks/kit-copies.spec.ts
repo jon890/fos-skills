@@ -3,7 +3,7 @@
 // 스킬·도구의 kit 복사본은 scripts/repo-checks/sync-kit.ts 가 원본과 맞추고, 아래 마지막 묶음이 바이트까지 같은지 본다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import * as kitArgs from "../../modules/kit/args.ts"
@@ -54,6 +54,20 @@ describe("kit 과 orch 의 같은 이름 함수", () => {
         outcome(() => orchPy.shSplit(text)),
       ))
   }
+})
+
+// 옛 판정은 링크로 부르거나 경로에 한글이 있을 때 아무것도 하지 않고 0 으로 끝났다. orch 의 스크립트는 아직 자기 판정을 쓴다
+test("진입 파일은 직접 실행됐는지를 스스로 비교하지 않고 kit 의 isMain 에 묻는다", () => {
+  const files = globSync(
+    ["skills/*/scripts/**/*.ts", "skills/browser/browser-driver/**/*.ts", "export-only-skills/*/scripts/**/*.ts", ".claude/skills/*/scripts/**/*.ts", "scripts/**/*.ts", "githooks/*.ts"],
+    { cwd: REPO_ROOT },
+  )
+  const own = files.filter((file) => {
+    if (file.startsWith("skills/orch/") || file.endsWith(".spec.ts")) return false
+    return /process\.argv\[1\].*import\.meta\.url|import\.meta\.url.*process\.argv\[1\]/.test(readFileSync(join(REPO_ROOT, file), "utf8"))
+  })
+  assert.ok(files.includes("skills/test-speed/scripts/bench.ts"))
+  assert.deepEqual(own, [])
 })
 
 describe("스킬·도구의 kit 복사본", () => {

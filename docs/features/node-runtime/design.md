@@ -20,13 +20,15 @@
 
 ## 책임과 경계
 
-### 스킬은 자기 폴더 안만 import 한다
+### 따로 놓이는 스킬은 자기 폴더 안만 import 한다
 
 내보내는 스킬은 팀 저장소에서 다른 배치로 놓인다. `korean-check`, `content-preview` 는 팀의 `plugins/nhn-dev/skills/` 안에, `plan` 같은 스킬은 팀 루트 `skills/` 에 있다(AiSdtSkill 2026-11-05 확인).
-플러그인 설치 캐시는 플러그인 루트 밖을 갖지 않는다. 그래서 스킬의 `.ts` 가 `../../tools/` 나 다른 스킬을 import 하면 팀 쪽에서 깨진다.
-지금 Python 도 스킬 폴더 밖을 import 하지 않는다. 이 경계를 그대로 둔다.
+그래서 내보내는 스킬의 `.ts` 가 폴더 밖을 import 하면 팀 쪽에서 깨진다. `machine-cleanup` 도 홈서버로 자기 `scripts/` 의 파일만 보내므로 같다.
+플러그인 설치본은 저장소 루트를 통째로 가지므로 `modules/` 도 함께 있다. 내보내지 않는 스킬은 `modules/` 를 바로 import 해도 깨지지 않는다(DECISION14).
 
-- 스킬(`skills/<이름>`, `export-only-skills/<이름>`)과 도구(`tools/<이름>`)의 `.ts` 는 자기 폴더와 Node 내장 모듈만 import 한다.
+- 팀 저장소로 내보내는 스킬(`scripts/team-export/export-to-team.ts` 의 `SHARED_SKILLS`)과 `machine-cleanup` 의 `.ts` 는 자기 폴더와 Node 내장 모듈만 import 한다.
+- 그 밖의 플러그인 스킬은 `modules/` 를 바로 import 하고 `scripts/kit/` 복사본을 두지 않는다. 다른 스킬의 파일은 여전히 import 하지 않는다.
+- 두 규칙은 `scripts/team-export/exported-imports.spec.ts` 가 본다.
 - 다른 스킬의 명령이 필요하면 지금처럼 자식 프로세스로 부르고, 경로는 지금의 탐색 순서(환경 변수, 형제 디렉터리, 개인 링크)를 그대로 옮긴다. 예: `content-preview` 가 `korean-check` 를 찾는 순서([code-architecture.md](../../code-architecture.md) 「스킬 사이의 경로 참조」).
 - `scripts/` 와 `githooks/` 는 저장소 관리 영역이라 `scripts/` 와 `modules/` 아래를 import 해도 된다. 팀으로 나가지 않는다.
 - 저장소 안의 공용 코드는 `modules/` 한 곳에 둔다. 실행용은 `modules/kit/`, 테스트용은 `modules/testkit/` 이다(DECISION2, DECISION3).
@@ -39,7 +41,8 @@ orch 가 이미 `skills/orch/scripts/lib/args.ts`, `lib/py.ts` 로 같은 일을
 - 원본은 `modules/kit/` 한 곳이다. 처음 쓰는 PR2 가 orch 의 두 파일에서 orch 전용 import(`./bundle.ts`)를 뺀 꼴로 만들고, `docs/code-architecture.md` 의 배치 표에 `modules/kit/` 을 더한다.
 - `kit` 은 orch `lib/py.ts` 의 상위 집합이다. `pyJson` 에 `json.dumps` 의 `indent`, `ensure_ascii` 선택을 더한다. 옛 명령이 쓰던 꼴(들여쓴 JSON, `\u` 이스케이프)을 내야 하는 영역이 처음 필요할 때 그 PR 이 더한다. 같은 이름의 함수가 orch 와 `kit` 에서 같은 입력에 같은 글자를 내는지 `kit-copies.spec.ts` 가 함께 본다.
 - `kit` 은 정규식을 실행 중에 바꾸는 함수를 갖지 않는다. 옮길 때 사람이 정규식을 고치는 기준은 아래 「동등성 확인」 의 표다. orch 의 `pyRegExp`(옵션으로 받은 정규식 글자를 바꾸되 `\w` 같은 글자는 그대로 둔다)는 orch 에만 남는다.
-- 스킬과 도구는 원본을 `<단위>/scripts/kit/` 에 복사해 둔다. 복사본은 필요한 파일만 가진다.
+- 자기 폴더 밖을 import 하지 못하는 스킬은 원본을 `<단위>/scripts/kit/` 에 복사해 둔다. 복사본은 필요한 파일만 가진다. browser-driver 는 폴더째 옮겨질 수 있어 `skills/browser/browser-driver/scripts/kit/` 에 따로 둔다.
+- `is-main.ts` 는 파일이 직접 실행됐는지 확인하고, `io.ts` 는 출력, 표준 입력, 자식 실행을 맡는다. 진입 파일은 이 확인을 직접 쓰지 않는다. 직접 쓴 곳마다 링크로 부를 때 아무것도 하지 않고 0 으로 끝나는 같은 버그가 있었다.
 - `scripts/tests/kit-copies.spec.ts` 가 모든 복사본이 원본과 바이트까지 같은지 본다. 원본을 고치면 `scripts/sync-kit.ts` 로 복사본을 맞춘다. 다르면 테스트가 파일 이름과 함께 실패한다.
 - orch 의 `lib/args.ts`, `lib/py.ts` 는 이번에 바꾸지 않는다. orch 구조 개편이 lib 를 다룰 때 `kit` 로 합칠지 정한다.
 
@@ -230,7 +233,7 @@ CI 는 `Tests` job 하나가 테스트 실행기 `scripts/run-tests.ts` 를 옵�
 
 | ID | 결정 | 답 | 누가 | 근거 |
 | --- | --- | --- | --- | --- |
-| DECISION1 | 스킬과 도구의 import 범위 | 자기 폴더와 Node 내장 모듈만 | 작성자 | 팀 저장소 배치와 플러그인 캐시가 폴더 밖을 갖지 않는다. 지금 Python 과 같은 경계다 |
+| DECISION1 | 스킬과 도구의 import 범위 | 자기 폴더와 Node 내장 모듈만. 내보내지 않는 스킬은 DECISION14 가 바꿨다 | 작성자 | 팀 저장소 배치와 플러그인 캐시가 폴더 밖을 갖지 않는다. 지금 Python 과 같은 경계다 |
 | DECISION2 | 공통 꼴 helper 의 자리 | 원본은 `modules/kit/`, 스킬과 도구는 복사본을 두고 테스트가 같은지 본다 | 사용자 2026-11-05 | 공용 코드는 `modules/` 한 곳에 둔다(실행용 `modules/kit`, 테스트용 `modules/testkit`). 처음 설계의 `scripts/kit/` 을 testkit 인터뷰에서 사용자가 바꿨고, 복사본과 대조 테스트는 그대로 두었다. 기각: `package.json` workspaces 패키지(당시 [ADR-010](../../adr/superseded/010-orch-typescript.md) 이 `package.json` 과 npm 의존을 두지 않기로 했다), `tools/kit` 을 import 한다(팀의 nhn-dev 플러그인 안 스킬에서 경로가 깨진다), 영역마다 따로 쓴다(같은 꼴이 여러 벌로 갈라진다. [ADR-010](../../adr/superseded/010-orch-typescript.md) 이 고친 문제다), 내보내기가 복사본을 만든다(이 저장소 안 설치본이 원본을 import 해 두 경로가 생긴다) |
 | DECISION3 | 테스트 helper | fos-test-speed 의 testkit(`modules/testkit/`). 이 저장소 테스트만 쓰고 팀에 싣지 않는다. 내보내는 스킬의 테스트는 Node 내장 모듈만 쓴다 | 사용자 2026-11-05 | 스펙 DECISION5. 팀 CI 가 팀 저장소 안에서 돈다. 처음 설계의 「내보내는 영역은 복사본」 을 testkit 인터뷰에서 사용자가 바꿨다 |
 | DECISION4 | 문서의 호출 꼴 | `node "$SKILL_DIR/scripts/<이름>.ts"` | 작성자 | 실행 권한이 빠진 복사에서도 돈다. Node 24 는 경고를 내지 않는다 |
@@ -243,3 +246,4 @@ CI 는 `Tests` job 하나가 테스트 실행기 `scripts/run-tests.ts` 를 옵�
 | DECISION11 | 최소 Node 버전의 원본 | `scripts/runtime-policy.json` 의 `min_node`. 진입들의 `MIN_NODE` 줄을 저장소 테스트가 대조한다 | 작성자 | 진입끼리 import 할 수 없어 값이 여러 곳에 있다 |
 | DECISION12 | 옛 이름 진입과 새 구현의 접점 | 새 `.ts` 가 `main`, `runHook` 을 export 하고 `import.meta.main` 일 때만 스스로 돈다 | 작성자 | 진입이 훅 JSON 에 안내를 끼우려면 결과를 받아야 한다. orch 가드 shim 의 꼴이다 |
 | DECISION13 | browser-driver 의 자리 | PR10 이 `skills/browser/browser-driver/` 로 옮긴다. 첫 커밋은 이름만 바꾸는 이동이다. 팀 사본 자리는 `tools/browser-driver` 로 고정하고, `tools/` 폴더는 DECISION17 의 major 에 옛 이름 진입과 함께 지운다 | 사용자 2026-11-05 | 보드 `browser-driver-placement` 의 결정이다. git 이력과 REQ3 의 옛 구현·새 구현 비교를 지킨다. 소유자가 `browser` 스킬 하나라 [ADR-021](../../adr/021-skill-directory-layout.md) 의 소유 스킬 규칙에 맞는다. 폴더 안 배치를 그대로 두는 것은 작성자가 정했다 |
+| DECISION14 | 내보내지 않는 스킬의 공통 코드 | 복사본 없이 `modules/` 를 바로 import 한다. 대상은 `harness-cleanup`, `report`, `pr-review`, `test-speed` 이고 `orch` 는 이미 그렇게 한다. 내보내는 스킬과 `machine-cleanup` 은 복사본을 쓴다 | 사용자 2026-12-22 | 플러그인 설치본에는 `modules/` 가 함께 있어 경로가 깨지지 않는다. 복사본마다 같은 버그를 따로 고친 일이 있었다. 기각: 모든 스킬이 복사본을 둔다(깨질 이유가 없는 스킬까지 복사본을 맞춰야 한다) |

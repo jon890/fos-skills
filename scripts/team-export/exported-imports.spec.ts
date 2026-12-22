@@ -1,11 +1,14 @@
-// 팀 저장소로 내보내는 폴더가 그 폴더 밖을 상대 경로로 import 하지 못하게 막는다.
+// 이 저장소 밖에 따로 놓이는 폴더가 그 폴더 밖을 상대 경로로 import 하지 못하게 막는다.
 // 팀 저장소에서는 폴더 배치가 달라(korean-check, content-preview 는 심볼릭 링크) 밖을 가리키는 상대 경로가 다른 곳을 가리킨다.
+// machine-cleanup 은 홈서버로 자기 폴더의 스크립트만 보낸다.
+// 그 밖의 플러그인 스킬은 modules/ 를 바로 import 하므로 kit 복사본을 두지 않는다(docs/features/node-runtime/design.md DECISION14).
 
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join, relative, resolve } from "node:path"
 import { describe, it } from "node:test"
 import { tempDir } from "../../modules/testkit/temp.ts"
+import { kitCopies } from "../repo-checks/sync-kit.ts"
 import { sharedSkills } from "./export-lists.ts"
 import { SKILL_ROOTS } from "../lib/skill_paths.ts"
 
@@ -65,6 +68,8 @@ export function exportedFolders(root: string): string[] {
 }
 
 const REPO_ROOT = join(import.meta.dirname, "..", "..")
+// 팀 저장소로 내보내지 않지만 scripts/ 만 따로 보내 돌리는 폴더(skills/machine-cleanup/scripts/remote.ts)
+const SENT_ALONE = ["skills/machine-cleanup/scripts"]
 
 function write(root: string, file: string, text: string): void {
   const path = join(root, file)
@@ -75,6 +80,19 @@ function write(root: string, file: string, text: string): void {
 describe("내보내는 폴더의 바깥 import", () => {
   it("저장소의 내보내는 폴더는 밖을 import 하지 않는다", () => {
     assert.deepEqual(outsideImports(REPO_ROOT, exportedFolders(REPO_ROOT)), [])
+  })
+
+  it("홈서버로 보내는 스크립트는 자기 폴더 밖을 import 하지 않는다", () => {
+    assert.deepEqual(outsideImports(REPO_ROOT, SENT_ALONE), [])
+  })
+
+  it("kit 복사본은 밖을 import 하지 못하는 폴더에만 있다. 나머지 스킬은 modules/ 를 바로 import 한다", () => {
+    const folders = [...exportedFolders(REPO_ROOT), ...SENT_ALONE]
+    const extra = kitCopies(REPO_ROOT).filter(({ copy }) => !folders.some((folder) => copy.startsWith(`${folder}/`)))
+    assert.deepEqual(
+      extra.map(({ copy }) => copy),
+      [],
+    )
   })
 
   const forms: [string, string][] = [

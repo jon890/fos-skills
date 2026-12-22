@@ -30,7 +30,7 @@
 | `extensions/work-board/` | 보드 확장 기능과 그 전용 훅, 명령, 테스트 |
 | `types/` | 확장 기능이 타입 검사에 쓰는 선언 |
 | `modules/` | 여러 영역의 테스트와 코드가 함께 쓰는 공용 모듈. 스킬이 아니다. 팀 저장소로 내보내지 않는다 |
-| `modules/kit/` | 옛 Python 명령과 같은 글자를 내는 실행용 helper(argparse 꼴 옵션 펼치기, `str.splitlines` 같은 Python 꼴). `scripts/` 와 `githooks/` 는 import 하고, 스킬과 도구는 복사본을 둔다(설계 [`features/node-runtime/design.md`](features/node-runtime/design.md) "공통 꼴 모듈 kit") |
+| `modules/kit/` | 옛 Python 명령과 같은 글자를 내는 실행용 helper(argparse 꼴 옵션 펼치기, `str.splitlines` 같은 Python 꼴)와 진입 파일이 함께 쓰는 코드(직접 실행됐는지 확인하는 `is-main.ts`, 출력과 자식 실행을 맡는 `io.ts`). 바로 import 하는 곳과 복사본을 두는 곳은 아래 "저장소 실행 규칙" 절의 import 범위가 정한다(설계 [`features/node-runtime/design.md`](features/node-runtime/design.md) "공통 꼴 모듈 kit") |
 | `modules/work-board/` | orch 와 work-board 가 사용하는 보드 항목의 형식, 줄 지문, 기본 파일 위치, 보드 저장소(`store.ts`)와 보드 동작(`ops.ts`) |
 | `modules/file-lock.ts` | 보드와 orch 상태 파일에서 함께 쓰는 파일 잠금 |
 | `modules/testkit/` | 테스트용 helper. 이 저장소의 테스트만 쓴다 |
@@ -160,7 +160,7 @@
 | 언어 | TypeScript. Python, 셸 파일을 두지 않는다. JS 는 `scripts/repo-checks/runtime-policy.json` 의 `entry_js` 와 `legacy` 에 적은 진입만 둔다. 옮기는 동안 남은 파일은 같은 파일의 `pending` 이 영역별로 허용한다 |
 | 문법 | 타입 제거가 지우는 문법만 쓴다. `enum`, `namespace`, 생성자 매개변수 속성을 쓰지 않는다. 상대 import 에 `.ts` 를 적고, 타입만 가져오면 `import type` 이다 |
 | 의존 | 의존은 루트 `package.json` 에 정확한 버전으로 두고 `package-lock.json` 을 커밋한다. `node_modules` 는 커밋하지 않는다. 사용자 머신은 Claude Code 가 설치하고 체크아웃, 워크트리, CI 는 `npm ci` 로 설치한다. bare import 는 `scripts/repo-checks/runtime-policy.json` 의 `bare_imports` 짝에서만 쓴다([ADR-030](adr/030-plugin-npm-dependencies.md)) |
-| import 범위 | 스킬과 도구는 자기 폴더, Node 내장 모듈, `bare_imports` 에 적은 의존만 import 한다. 팀 저장소와 플러그인 캐시가 폴더 밖 배치를 보장하지 않는다 |
+| import 범위 | 팀 저장소로 내보내는 스킬(`export-to-team.ts` 의 `SHARED_SKILLS`)과 홈서버로 보내는 `machine-cleanup` 은 자기 폴더, Node 내장 모듈, `bare_imports` 에 적은 의존만 import 한다. 받는 쪽에 폴더 밖의 파일이 없다. 공통 코드는 `scripts/kit/` 복사본을 쓴다. 그 밖의 플러그인 스킬은 `modules/` 도 바로 import 하고 복사본을 두지 않는다. `scripts/team-export/exported-imports.spec.ts` 가 막는다 |
 | 호출 꼴 | 문서는 `node "$SKILL_DIR/scripts/<이름>.ts"` 로 부른다 |
 | 테스트 | `node:test` 의 `*.spec.ts` 를 대상 스크립트 바로 옆(`scripts/release/bump-plugin-version.spec.ts`)이나 `tests/` 아래 둔다. 루트 `scripts/` 와 `githooks/` 는 스크립트 옆에 둔다. 돌리는 명령은 `node scripts/run-tests.ts` 이고 묶음 찾기는 그 머리 주석이 소유한다. `*.test.ts` 는 `claude plugin test .` 가 고르므로 쓰지 않는다 |
 | 주석 | 한국어로 쓴다. 함정에는 이유 주석을 단다. 머리 주석이 사용법, 옵션, 종료 코드를 소유하고 문서는 그것을 옮겨 적지 않는다 |
