@@ -80,7 +80,6 @@
   - P0, P1, P2 지적을 고쳐 push 하면 새 HEAD 에서 재리뷰를 받는다. 재리뷰에서 같은 등급의 지적이 또 나오면 고치고 다시 받는다. 문서만 바꾼 PR(바뀐 파일이 모두 Markdown)과 loop none 작은 고침 PR 도 같다. P3 이하만 고쳐 push 한 경우에는 재리뷰를 다시 요청하지 않는다.
   - 재리뷰의 기본 범위는 앞 지적의 반영 여부와 그 뒤 바뀐 줄이다. 재리뷰를 요청하는 댓글에도 이 범위를 적는다. 전체를 다시 보는 재리뷰는 코디네이터가 지시서에 고를 때만 한다.
   - 재리뷰 회차는 믿는 봇 영수증이 가리키는 서로 다른 커밋 수이고 상한은 `queue.auto_review.max_rounds`(기본 5, 첫 리뷰 포함)다. 상한에 이르면 `orch queue review-request` 가 `REVIEW-CAP` 으로 요청을 막고, 마지막 회차에 새 지적이 있으면 고치지 않고 코디네이터에게 넘긴다. 상한 뒤 판단은 worker가 스스로 정하지 않는다. 코디네이터 답이 없으면 기다린다. 단, `orch config get queue.auto_review.on_cap` 이 `coordinator` 면 그 지적을 고치고 스레드를 해결한다. 재리뷰는 요청하지 않고, `orch queue gate` 가 `코디네이터 확인 필요` 로 멈추면 `orch worker report --ready <PR> --body "<그 줄>"` 로 알린다. 확인 댓글은 코디네이터가 단다.
-  - 회신 기준은 `skills/orch/references/replying.md` 를 따른다.
   - 스레드 회신과 해결은 `orch pr reply --pr <PR> <회신 map> [--resolve --fix-commit <SHA>]` 로 한다. 워크트리 권한 설정이 이 명령을 허용해 `gh api` 를 직접 부를 때처럼 권한 검사에 막히지 않는다.
   - 사실이 틀리거나 이미 정한 결정과 부딪쳐 고치지 않고 닫는 스레드는 그 근거를 회신 본문에 적고 `--resolve --no-fix` 로 닫는다. 고친 스레드와 map 을 나눠 따로 부른다.
 - 지시서에서 사람에게 머지를 맡긴 경우를 빼고, 코디네이터가 PR 을 머지할 때까지 이 worker 가 맡는다. <!-- orch-rule: own-until-merged -->
@@ -137,7 +136,7 @@
   - 대신 게시할 본문, ask 로 확인받을 본문이 여기 해당한다.
   - 코디네이터가 준 입력은 지시서 옆 `specs/<지시서 이름>/` 에서 읽고, 그 자리에 쓰지 않는다.
   - PR 본문과 커밋 메시지 초안은 `orch paths tmp` 로 만든 고유 임시 폴더에 쓴다. 같은 터미널에서는 다시 불러도 같은 폴더가 나오지만, 핸들이 없는 환경에 대비해 출력된 경로를 작업 중에 재사용한다.
-  - 자리와 정리는 `skills/orch/references/replying.md` 를 따른다.
+  - 자리와 정리는 `skills/orch/references/overlay.md` 의 「작업 산출물의 자리와 지우는 때」 를 따른다.
 
 ## 판단이 필요할 때
 
@@ -186,7 +185,7 @@
    - status 로 보내지 않는다. Orca 가 진행 메모로만 남겨 코디네이터가 깨어나지 않는다.
    - `PASSIVE` 와 4 로 끝나면 같은 줄을 `orch worker ask` 로 보낸다.
    - 지시서가 「머지는 사람이 한다」고 정했고 완료 기준에 `준비됨` 보고가 없으면 PR 을 연 뒤 7단계로 간다.
-   - 보류나 실패는 `skills/orch/references/replying.md` 를 따른다.
+   - `GATE-FAIL` 이면 출력된 조건을 해결하고 다시 검사한다. 새 커밋을 올렸으면 다시 보고한다. 머지 없이 닫혔으면 ask 로 알린다.
 6. **지시서에서 사람에게 머지를 맡긴 경우를 빼고, 머지될 때까지 맡는다.** <!-- orch-rule: finish-own -->
    - CI 실패, 충돌, 리뷰를 직접 처리한다.
    - CI 실패 원인은 `orch ci log` 로 실패 job 의 오류 줄만 받아 본다.

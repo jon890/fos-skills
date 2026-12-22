@@ -98,7 +98,7 @@
 - 주간 알림: 마지막으로 보낸 지(`weekly_at`) 7일이 지났으면 `TEST-TIMES-WEEKLY` 로 최근 중앙값 상위 10개와 끝에 마지막 로컬 전체 실행 한 줄(걸린 시간, 맥 열림 여부)을 보낸다(스펙 DECISION7, DECISION17). 기록이 없으면 보내지 않는다.
 - 스펙의 "보드 알림" 은 상주 루프가 주 Run 에 보내는 알림(`BOARD-AUTO` 와 같은 길, `lib/run-notice.ts` 의 `sendNotice`)으로 구현한다. 코디네이터가 받아 보드와 함께 사용자에게 보인다. 보드 창에 새 구역을 만들지 않는다.
 - `TEST-TIMES-WEEKLY` 는 안내성이라 모아 보내기 목록(`lib/notice-digest.ts` 의 `DIGEST_KINDS`)에 넣는다. `TEST-TIMES-SLOW` 는 일이 생긴 알림이라 바로 보낸다.
-- 알림 꼴과 기억 방법은 [기다리기](../../../skills/orch/references/waiting.md)의 알림 규칙을 따른다. 새 알림 이름 두 개를 그 표에 더한다.
+- 알림 꼴과 기억 방법은 [알림별 할 일](../../../skills/orch/scripts/lib/help/notices.ts)의 규칙을 따른다. 새 알림 이름 두 개를 거기에 더한다.
 
 ### CI 조회
 

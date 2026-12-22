@@ -148,7 +148,7 @@
 // 알림 방식: 코디네이터가 할 일이 있는 kind 는 그 틱에 Run 메시지로 바로 보내고, WATCH-ERROR, LEGACY-NOTICE, STAGE-STALLED, LOOP-RESTARTED 는 loop.log 에 남긴 뒤
 //     state/notice-digest/<Run>.json 에 모아 pipeline.digest_sec(기본 1800)마다 DIGEST 하나로 보낸다. 같은 WATCH-ERROR 가 연속 세 번째 틱에 바로 보낸다.
 //     한 Run 에 여러 저장소의 루프가 있으면 lib/coordinator/run-notice.ts 가 머신 폴더의 run-notices/<Run>/<해시> 로 다른 루프가 보낸 같은 알림을 건너뛴다.
-//     어떤 kind 가 어느 쪽인지의 표는 lib/coordinator/notice-digest.ts 와 references/waiting.md 가 갖는다. 틱마다 Run 별로 flushDigest 를 부른다.
+//     어떤 kind 가 어느 쪽인지의 표는 lib/coordinator/notice-digest.ts 가, 알림마다 할 일은 lib/help/notices.ts 가 갖는다. 틱마다 Run 별로 flushDigest 를 부른다.
 //
 // 환경 변수: ORCA(orca 실행 파일), GH(gh 실행 파일), HEAVY_SLOT_DIR, HEAVY_HOLD_MAX(자리 보유 확인), CLEANUP_SWEEP(정리 명령. 기본은 이 폴더의 cleanup-sweep.ts),
 //     BOARD_SYNC(보드 동기화 명령. 기본은 이 폴더의 board-sync.ts), ORCH_LOOP_ALIVE_SEC(생존 타이머 간격),

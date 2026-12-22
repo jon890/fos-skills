@@ -85,6 +85,6 @@
 
 ## 표 바꾸기
 
-- 「후보로 바꿈」 이면 기록 절을 미리보기로 `orch board approval add <비교 id> --title "모델 표 바꾸기 <모델> <행>" --kind spec --preview <미리보기> --then "모델 표를 바꾸는 worker 를 띄운다"` 로 승인 대기를 올린다. 승인 처리는 [`replying.md`](replying.md) 「보드 승인」 을 따른다.
+- 「후보로 바꿈」 이면 기록 절을 미리보기로 `orch board approval add <비교 id> --title "모델 표 바꾸기 <모델> <행>" --kind spec --preview <미리보기> --then "모델 표를 바꾸는 worker 를 띄운다"` 로 승인 대기를 올린다. 승인 처리는 `orch board approval check --help` 를 따른다.
 - 승인되면 [`agent-selection.md`](agent-selection.md) 「모델」 표의 그 행을 바꾸는 worker 를 띄운다. 행 `simple-apply` 의 작은 문서 수정이다.
 - 거절이나 「지금 모델 유지」 면 기록 절에 결과만 남긴다. 표는 바꾸지 않는다.

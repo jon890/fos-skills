@@ -81,7 +81,7 @@ PR 은 머지할 순서대로 주고, 뒤 PR 이 앞 PR 에 기대면 `--chain` 
 
 체크는 PR HEAD 기준이라 같은 파일을 고친 base 와 합친 상태는 검사하지 않는다. 합친 사본을 검사하려면 `hooks/verify-merged.ts` 를, 멈추기만 하려면 `--stop-on-overlap` 을 쓴다.
 핸들러에는 검증 명령만 둔다. 사본 생성, 충돌 검사, HEAD 대조와 머지는 큐가 한다. 검증 명령은 돌릴 테스트 파일이 실제로 있는지 확인해야 한다.
-검사가 실패하면 그 PR 을 만든 worker 가 base 를 merge 해 고친다([`replying.md`](replying.md)). rebase 와 force push 는 쓰지 않는다.
+검사가 실패하면 그 PR 을 만든 worker 가 base 를 merge 해 고친다(`orch worker send --help`). rebase 와 force push 는 쓰지 않는다.
 
 머지 전 명령(`PR:명령`, `hooks/before-merge.ts`)으로 DB 백업 스크립트를 돌릴 때, 그 스크립트는 실패를 0 이 아닌 코드로 알리고 비밀번호를 명령줄과 출력에 남기지 않는다.
 
@@ -95,7 +95,7 @@ PR 은 머지할 순서대로 주고, 뒤 PR 이 앞 PR 에 기대면 `--chain` 
 **정리는 `orch cleanup sweep` 이 한다.** 머지 큐와 상주 루프가 스스로 부른다. 옵션은 `orch cleanup sweep --help` 처럼 동작마다 본다.
 **머지나 완료를 확인하면 사용자 지시를 기다리지 않고 worker 의 워크트리, 로컬 브랜치, 터미널을 정리한다.** 다른 저장소에 맡긴 작업도 같다.
 같은 워크트리에서 후속 작업을 하는 worker 가 있으면 끝날 때까지 남긴다.
-worker 터미널은 `worker_done` 뒤에도 PR 이 머지되거나 닫힐 때까지 남긴다([`replying.md`](replying.md) 의 「충돌과 리뷰 반영은 만든 worker 가 이어 받는다」).
+worker 터미널은 `worker_done` 뒤에도 PR 이 머지되거나 닫힐 때까지 남긴다. 충돌과 리뷰 반영을 그 worker 가 이어 받는다.
 진행 보드 항목은 마무리와 `board-sync` 가 done 으로 바꾸므로 직접 바꾸지 않는다([`board.md`](board.md)).
 
 머지 큐가 부르는 정리의 인자는 설정 `queue.sweep_args` 에 두고, `--sweep-arg` 로도 준다(`orch queue merge --sweep-arg --kill-holders 101`).

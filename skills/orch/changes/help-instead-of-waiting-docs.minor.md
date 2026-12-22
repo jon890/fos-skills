@@ -1,0 +1,4 @@
+- 루프 알림과 `orch loop start`, `orch worker send` 의 출력 끝에 `다음:` 으로 할 일이 붙어요. 문서를 찾지 않고 바로 이어 갈 수 있어요.
+- loop 와 worker 명령의 `--help` 가 명령마다 용도, 옵션, 종료 코드를 한 화면으로 보여 줘요.
+- `references/waiting.md` 와 `references/replying.md` 를 없앴어요. 필요한 내용은 알림과 도움말에서 볼 수 있어요.
+- 호환성: 두 문서를 링크한 저장소 오버레이는 `orch worker send --help` 와 `orch loop start --help` 로 바꿔 주세요.

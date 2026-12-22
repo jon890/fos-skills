@@ -79,12 +79,16 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^BOT-PR-HELD /, "이유와 로그를 보고 해결한다"],
   [/^EXTERNAL-PR-(?:PUSHED|REPLY) /, "PR 을 읽고 리뷰나 답을 할지 정한다. 머지와 정리는 하지 않는다"],
   // 보드와 다음 단계
-  [/^STEP-READY (\S+) auto /, (m) => `\`orch board auto-check ${m[1]}\` 이 AUTO-OK 면 사용자에게 다시 묻지 않고 띄운다. 지시서의 board.id 와 board.step 에 항목과 단계 번호를 적는다`],
+  [
+    /^STEP-READY (\S+) auto /,
+    (m) =>
+      `\`orch board auto-check ${m[1]}\` 이 AUTO-OK 면 사용자에게 다시 묻지 않고 띄운다. 지시서의 board.id 와 board.step 에 항목과 단계 번호를 적고, 답에 "다음 단계 자동 진행" 한 줄을 쓴다. AUTO-REJECT 면 띄우지 않고 이유를 확인한다. 근거가 없거나 이미 띄운 단계는 \`orch board step\` 으로 ask 로 바꿔 사용자에게 묻는다`,
+  ],
   [
     /^STEP-READY (\S+) ask (?:(\d+)[.)])?/,
     (m) => {
       const step = m[2] ?? "<번호>"
-      return `승인 카드를 올린다. \`orch board approval add step-${m[1]}-${step} --kind step --item ${m[1]} --step ${step} --keep-open --title "<제목>" --preview <파일> --then "<할 일>"\`. 승인받은 뒤에만 진행한다`
+      return `승인 카드를 올린다. \`orch board approval add step-${m[1]}-${step} --kind step --item ${m[1]} --step ${step} --keep-open --title "<제목>" --preview <파일> --then "<할 일>"\`. 승인받은 뒤에만 진행하고, 띄우면 \`orch board step ${m[1]} ${step} plain\` 으로 표시를 지운다`
     },
   ],
   [/^IDLE-ITEM /, STALLED_ITEM],
