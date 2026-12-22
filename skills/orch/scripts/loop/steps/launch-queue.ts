@@ -17,6 +17,7 @@
 //                  (lib/launch/launched.ts, lib/launch/launch-history.ts)을 따로 보아 빠진 것을 그 행으로 남긴다. 끊긴 원인은 모르므로 종료 코드와 신호를 함께 적는다.
 //                  dispatch 가 없거나 목록을 읽지 못하면, 거부 이유 줄이나 worker-start 실패 줄(START-FAIL)이 있을 때만 실패이고 없으면 LAUNCH-WAIT-UNKNOWN 이다.
 //                  표지가 없으면 worker-start 전에 멈춘 것이라 지금처럼 실패다. 보드 항목 연결은 하지 않는다.
+// 실행 설정        LAUNCH-WAIT-STARTED 는 「실제 실행: agent= model= effort=」 줄을 함께 보낸다. 값을 확인하지 못하면 「모름」 이다.
 // 알림 방식        LAUNCH-WAIT-LONG 과 LAUNCH-WAIT-STARTED 는 DIGEST 로 모으고(lib/coordinator/notice-digest.ts), 실패와 결과 모름은 바로 보낸다.
 import { constants } from "node:os"
 import { join } from "node:path"
@@ -140,9 +141,31 @@ async function probeStarted(repo: string, run: string, row: LaunchWait, result: 
     kind: "LAUNCH-WAIT-STARTED",
     text:
       `LAUNCHED ${dispatch} ${text(found.agentTerminalHandle) ?? "-"} ${worktree}\n` +
+      `${runSettings(repo, dispatch, result.stdout)}\n` +
       `실행은 판정 줄 없이 끝났지만(${exit}) 이 워크트리에 살아 있는 dispatch 가 있다. 다시 띄우지 않는다. ` +
       `${recorded}. 보드 항목 연결은 하지 않았으니 orch board list 로 확인한다`,
   }
+}
+
+// 알림에 넣는 실제 실행 설정. 실행이 낸 LAUNCH-EFFECTIVE 를 먼저 보고 빠진 값은 띄운 기록에서 채운다. 둘 다 없으면 모른다고 적는다
+function runSettings(repo: string, dispatch: string, stdout: string): string {
+  const prefix = "LAUNCH-EFFECTIVE "
+  let effective: Json = {}
+  let recorded: Json = {}
+  try {
+    const line = stdout.split("\n").find((entry) => entry.startsWith(prefix))
+    const parsed: unknown = line ? JSON.parse(line.slice(prefix.length)) : null
+    if (parsed && typeof parsed === "object") effective = parsed as Json
+  } catch {
+    // `LAUNCH-EFFECTIVE -` 는 값이 없다는 뜻이다
+  }
+  try {
+    recorded = { ...readLaunch(repo, dispatch) }
+  } catch {
+    // 기록을 못 읽어도 알림은 보낸다
+  }
+  const values = (["agent", "model", "effort"] as const).map((name) => `${name}=${text(effective[name]) ?? text(recorded[name]) ?? "모름"}`)
+  return `실제 실행: ${values.join(" ")}`
 }
 
 // 대기 항목 인자에 --no-pr 이 있는가. -- 뒤 전달 인자는 보지 않고, 고유 접두(lib/args.ts 가 받는 줄임)도 같은 옵션이다
@@ -357,7 +380,7 @@ export async function retryLaunchWaits(
     const verdict = result.stdout.split("\n").find((line) => /^(?:LAUNCHED|RESUMED|LAUNCH-WAITING-PERSON|STALLED-START) /.test(line))
     let outcome = {
       kind: verdict ? "LAUNCH-WAIT-STARTED" : "LAUNCH-WAIT-FAILED",
-      text: verdict ?? failureText(result),
+      text: verdict ? `${verdict}\n${runSettings(repo, verdict.split(" ")[1], result.stdout)}` : failureText(result),
     }
     const worktree = verdict ? null : startCallWorktree(result)
     const probed = worktree ? await probeStarted(repo, target, current, result, worktree, (deps.workers ?? workerRows)(target)) : null
