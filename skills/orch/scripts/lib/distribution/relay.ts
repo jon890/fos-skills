@@ -10,7 +10,7 @@
 //   askRelay     받은 인계 기록을 찾고, 질문 검사(core/relay.ts 의 askProblems)와 비공개 낱말 검사 뒤 기록을 만들고 [orch 질문] 을 보낸다.
 //                같은 항목에 같은 해시의 열린 질문이 있으면 번호를 새로 만들지 않고 worker 만 바꾼다(RELAY-SAME). --revise 는 다음 버전이다.
 //                전한 worker 질문은 닫은 질문 기록(lib/coordinator/questions.ts 의 dismissQuestion, 이유 relayed <번호>)에 적는다.
-//                그 항목의 첫 열린 질문이면 보드 첫 미완료 단계를 wait "맥에 질문을 전하고 답을 기다린다" 로 바꾸고 원래 표시를 stepMark 에 남긴다.
+//                그 항목의 첫 열린 질문이면 사건 단계(머지, 배포 등)를 뺀 보드 첫 미완료 단계를 wait "맥에 질문을 전하고 답을 기다린다" 로 바꾸고 원래 표시를 stepMark 에 남긴다.
 //   closeRelay   원격 세션이나 worker 세션의 직접 답. open 일 때만 closed 로 바꾸고 [orch 질문 닫힘] 을 보낸다
 //   받은 답      open 일 때만 적용한다. 바꾼 쪽만 잠금 밖에서 worker 에게 전한다. 되물음은 기록을 닫지 않는다
 //   받은 가져오기 열린 질문을 pull 로 닫아 알린 뒤 잠금 밖에서 PR3 의 되돌림을 부른다
@@ -57,6 +57,8 @@ import {
 } from "../../core/relay.ts"
 import { previewSha, updateApprovals } from "../board/approvals.ts"
 import { boardSteps, readBoard } from "../board/board.ts"
+import { stagesOf } from "../../core/board-pr-stages.ts"
+import { parseEventTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
 import { writeBoard } from "../board/board-file.ts"
 import type { BoardOp } from "../../../../../modules/work-board/ops.ts"
 import { issueTitle, parseIssueUrl } from "./claims.ts"
@@ -138,8 +140,11 @@ function boardCall(env: Env, op: BoardOp): { ok: boolean; error: string } {
   return { ok: done.code === 0, error: (done.stderr || done.stdout).trim() }
 }
 
+// 열린 단계 가운데 표시를 바꿀 수 있는 첫 단계. 사건 단계(머지, 배포 등)는 표시를 거절당해 건너뛴다
 function firstOpenStep(env: Env, item: string): { number: number; text: string } | null {
-  return boardSteps(item, env.board)?.find((row) => !row.done) ?? null
+  const row = readBoard(env.board).find((found) => found.id === item)
+  const events = new Set<number>(Object.values(row ? (stagesOf(row) ?? {}) : {}))
+  return boardSteps(item, env.board)?.find((step) => !step.done && !events.has(step.number) && !parseEventTag(step.text)) ?? null
 }
 
 function markStep(env: Env, rec: RelayRecord, condition: string): Lines {

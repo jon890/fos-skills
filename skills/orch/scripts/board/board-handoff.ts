@@ -75,7 +75,7 @@ import { readFileSync, writeFileSync } from "node:fs"
 import { isAbsolute, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { boardPath, writeBoard } from "../lib/board/board-file.ts"
-import { readBoard } from "../lib/board/board.ts"
+import { readBoard, seedDefaultSteps } from "../lib/board/board.ts"
 import type { BoardOp, Fields, RefusalKind } from "../../../../modules/work-board/ops.ts"
 import { assignee, claimContext, claimIssue, claimText, ClaimError, handOverIssue, issueTitle, parseIssueUrl, readClaims, sameSide, selfMac, type ClaimContext } from "../lib/distribution/claims.ts"
 import { senderOf } from "../core/message-fields.ts"
@@ -792,6 +792,8 @@ function adoptReceivedSpecs(env: Env, record: HandoffRecord, m: HandoffMessage):
   const files = saveHandoffSpecs(env.repo, m.id, m.specs, record.item)
   restoreReceivedStage(env, record.item, files)
   restoreReceivedPrRows(env, record, files, m.rows)
+  // 기능 단계 줄과 PR 줄을 맞춘 뒤에도 단계가 없으면 기본 단계를 넣는다
+  seedDefaultSteps(env.repo, env.board, record.item)
 }
 
 // 수신 항목을 올리거나 이어 쓴다. 이슈 제목을 읽지 못하면 이슈 번호로 제목을 대신한다
@@ -813,7 +815,10 @@ function ensureItem(env: Env, record: HandoffRecord): void {
 }
 
 function continueReceive(env: Env, record: HandoffRecord): Outcome {
-  if (!findItem(env, record.item)) ensureItem(env, record)
+  if (!findItem(env, record.item)) {
+    ensureItem(env, record)
+    seedDefaultSteps(env.repo, env.board, record.item)
+  }
   if (record.state === "registered") {
     let claimed: ReturnType<typeof claimIssue>
     try {

@@ -305,7 +305,12 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
   // 채운 값을 넘기면 동시에 띄운 구현 worker 가 모두 1번 줄에 붙는다. 줄이 하나면 1/1 이 그 줄이라 그대로 둔다
   const partUnknown = prRowsOf(item).length > 1 && !/(?:^|\s)implementation\s+\d+\/\d/.test(featureStageLine(text)?.text ?? "")
   const stageText = (stage: FeatureStage) => `기능 ${partUnknown && stage.name === "implementation" ? stage.name : featureStageText(stage)}`
+  // 인계와 요청이 항목을 만들며 넣은 기본 단계를 아무도 손대지 않았으면, 지시서가 정하는 단계로 바꾼다
+  const seeded = item && !reviewRole && item.status === "wait" && !item.pr && !item.feature && receivedFromElsewhere(item) ? untouchedDefaultSteps(repo, item) : null
+  const withoutSeed = seeded ? lines(item!.details).filter((line) => !seeded.details.includes(detailText(line))) : []
   if (featureStages) {
+    // 기능 지시서는 기능 단계 줄만 갖는다. 기본 「PR 머지」 가 남으면 뒤의 기능 단계 때문에 항목이 done 이 되지 못한다
+    if (seeded) write([{ kind: "set", id, fields: { stages: "" }, detail: detailLines(withoutSeed) }], item)
     const root = mainCheckout(repo)
     const feature = featureFolderOf(text, root)
     // 업무 칸은 fill 없이 넘긴다(worker-add 는 fill 을 받지 않는다)
@@ -335,22 +340,23 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
     }
     const given = specSteps(text)
     if (given) return given
-    return boardSettings(repo).steps ?? [...DEFAULT_STEPS]
+    return defaultSteps(repo)
   }
   // 앞 PR 이 머지돼 단계가 모두 끝난 채 doing 으로 남은 항목에 새 브랜치의 worker 를 띄우면 그 PR 의 단계를 잇는다.
   // 같은 브랜치를 다시 띄우면(--resume-remote, 재시도) 더하지 않는다
   const nextPr = !!item && item.status !== "done" && !!branch && item.branch !== branch && prNumbers(item["merged-pr"]).size > 0 && allStagesDone(item)
   const reopen = !!item && ((explicit && item.status === "done") || nextPr)
   const requestStart =
-    item &&
-    !reviewRole &&
-    !reopen &&
-    item.status === "wait" &&
-    item["request-from"] &&
-    !item.pr &&
-    !item.stages &&
-    !item.feature &&
-    ![...lines(item.details), ...lines(item.next)].some((line) => /^\d+[.)]?\s/.test(plain(line)))
+    Boolean(seeded) ||
+    (item &&
+      !reviewRole &&
+      !reopen &&
+      item.status === "wait" &&
+      item["request-from"] &&
+      !item.pr &&
+      !item.stages &&
+      !item.feature &&
+      ![...lines(item.details), ...lines(item.next)].some((line) => /^\d+[.)]?\s/.test(plain(line))))
   // 다시 열면 새 단계는 지난 단계 번호 다음부터다. next 에만 단계가 있던 항목도 그 번호 다음부터 잇는다
   const reopenStart = item && reopen ? Math.max(0, ...[...lines(item.details), ...lines(item.next)].map(plain).map((text) => Number(/^(\d+)[.)]?\s/.exec(text)?.[1] ?? 0))) + 1 : 1
   // PR 없는 일의 「할 일」 번호 → 보드 단계 번호(worker 줄의 todo-steps). worker_done 의 steps= 를 이 짝으로 옮긴다.
@@ -381,8 +387,9 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
           kind: "set",
           id,
           status: "doing",
-          fields: { ...representative, ...(stages ? { stages } : {}), ...taskFields },
-          detail: detailLines([...lines(item.details), ...fresh.details]),
+          // 빈 stages 는 칸을 지운다. 미리 넣은 단계의 짝이 남으면 안 된다
+          fields: { ...representative, ...(stages || seeded ? { stages } : {}), ...taskFields },
+          detail: detailLines([...(seeded ? withoutSeed : lines(item.details)), ...fresh.details]),
           fill: taskFill,
         },
       ],
@@ -608,6 +615,53 @@ export function boardItemObject(file: string, id: string): Record<string, unknow
   } catch {
     return null
   }
+}
+
+// 지시서에 `## 보드 단계` 가 없을 때의 단계. 띄우기, 인계, 요청이 같은 값을 쓴다
+export function defaultSteps(repo: string): MilestoneStep[] {
+  return boardSettings(repo).steps ?? [...DEFAULT_STEPS]
+}
+
+// 새 항목에 넣을 기본 단계 줄과 stages. 설정을 읽지 못하면 알리고 null 이다. 항목 만들기는 멈추지 않는다
+export function defaultMilestones(repo: string): { details: string[]; stages: string } | null {
+  try {
+    const made = milestoneLines(defaultSteps(repo))
+    return { details: made.details, stages: stagesText(made.stages) }
+  } catch (e) {
+    process.stderr.write(`보드: 기본 단계를 넣지 못했다: ${(e as Error).message}\n`)
+    return null
+  }
+}
+
+// 단계가 하나도 없는 항목(단계 줄, PR 줄, 진행률 모두 없음)에 기본 단계를 넣는다. 있으면 바꾸지 않는다
+export function seedDefaultSteps(repo: string, file: string, id: string): void {
+  const item = readBoard(file).find((row) => row.id === id) as Record<string, unknown> | undefined
+  if (!item || item.status === "done" || item.progress || prRowsOf(item).length > 0 || itemSteps(item).length > 0) return
+  const seed = defaultMilestones(repo)
+  if (!seed) return
+  const had = Array.isArray(item.details)
+    ? (item.details as BoardDetail[])
+    : String(item.details || "")
+        .split("\n")
+        .filter(Boolean)
+  const done = writeBoard(file, [{ kind: "set", id, fields: seed.stages ? { stages: seed.stages } : {}, detail: detailLines([...had, ...seed.details]) }])
+  if (done.code !== 0) process.stderr.write(`보드: 기본 단계를 넣지 못했다: ${done.stderr.trim()}\n`)
+}
+
+// 인계나 요청을 받아 만든 항목인가
+function receivedFromElsewhere(item: BoardItem): boolean {
+  if (item["request-from"]) return true
+  return Array.isArray(item.details) && item.details.some((line) => /^(인계 받음\(|보낸 곳: )/.test(detailText(line)))
+}
+
+// 항목의 단계가 기본 단계 그대로이고 끝낸 것이 없으면 그 기본 단계를 돌려준다. 사람이 고치거나 더했거나 끝냈으면 null 이다
+export function untouchedDefaultSteps(repo: string, item: BoardItem): { details: string[]; stages: string } | null {
+  const seed = defaultMilestones(repo)
+  if (!seed || (item.stages ?? "") !== seed.stages) return null
+  const steps = itemSteps(item as Record<string, unknown>)
+  const same = steps.length === seed.details.length && steps.every((step, i) => !step.done && step.text === seed.details[i])
+  const extra = (Array.isArray(item.next) ? item.next : []).some((line) => /^\d+[.)]?\s/.test(detailText(line)))
+  return same && !extra ? seed : null
 }
 
 // 항목의 단계 목록(저장소의 stepsOf). 보드를 읽지 못하거나 항목이 없으면 null 이다

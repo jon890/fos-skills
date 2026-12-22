@@ -3,7 +3,7 @@
 - **status**: `accepted`
 - **결정**: worker 를 띄울 때 만드는 보드 항목의 단계는 지시서 「할 일」 줄이 아니라 사용자 마일스톤이다.
   단계 정의는 문자열 한 줄이고, 앞의 꼬리표 `[pr]`, `[merge]`, `[deploy]`, `[release]` 가 그 단계를 끝낼 사건이다. 꼬리표가 없는 줄은 코디네이터가 끝내는 수동 단계다.
-  정하는 곳은 지시서의 `## 보드 단계` 절, `.orch/config.json` 의 `board.steps`, 기본값(`[pr] PR`, `[merge] 머지`) 순으로 처음 있는 것이다.
+  정하는 곳은 지시서의 `## 보드 단계` 절, `.orch/config.json` 의 `board.steps`, 기본값(`[merge] PR 머지`) 순으로 처음 있는 것이다.
   항목에는 사건과 단계 번호의 짝을 `stages` 필드(`pr=1,merge=2`)으로 저장한다.
   `board-sync.ts` 는 PR 이 열리면 `[pr]`, 머지되면 `[merge]`, 배포 워크플로가 머지 커밋을 성공으로 배포하면 `[deploy]` 단계를 끝낸다. `finish-pr.ts` 도 배포 확인 뒤 같은 규칙으로 고친다.
   `[release]` 단계는 `board-release.ts` 가 끝낸다. 릴리스 PR 을 주면 그 머지 커밋이 품은 PR 의 항목을 찾는다. 언제 부를지는 저장소가 정한다.

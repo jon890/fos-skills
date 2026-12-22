@@ -2,8 +2,13 @@
 // 준비 도구는 handoff-world.ts 에 있다. 분배 확장, 주소 변경, 되돌리기는 handoff-*.spec.ts 의 다른 파일이 본다.
 
 import assert from "node:assert/strict"
-import { readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { writeBoard } from "../lib/board/board-file.ts"
+import { boardSteps } from "../lib/board/board.ts"
+import { pathOf } from "../lib/paths.ts"
+import { mergedOps } from "../lib/board/board-ops.ts"
+import { stagesOf } from "../core/milestones.ts"
 import { describe, test } from "node:test"
 import { parseMarker } from "../lib/distribution/claims.ts"
 import {
@@ -194,6 +199,36 @@ describe("맥 사이 인계", () => {
     ok(done)
     assert.match(String(done.stdout), /HANDOFF-SKIP msg_1 보낸 쪽\(term_stranger on DEVICE-A\)이 이 저장소에 등록한 상대 코디네이터가 아니다/)
     assert.equal(items(w.b).length, 0)
+  })
+
+  test("단계 없는 인계를 받으면 기본 단계를 넣어, 작업 중으로 바꾸고 머지까지 마무리할 수 있다", async () => {
+    const w = world()
+    ok(await send(w))
+    ok(await syncB(w))
+    const got = items(w.b).find((row) => row.id === "issue-7")!
+    assert.equal(got.stages, "merge=1")
+    assert.deepEqual(
+      got.details.filter((line: { text: string }) => /^\d+\./.test(line.text)),
+      [{ text: "1. PR 머지", done: false }],
+    )
+    await asMac(w, w.b, () => {
+      assert.equal(writeBoard(w.b.board, [{ kind: "set", id: "issue-7", status: "doing", fields: { pr: "9" } }]).code, 0, "doing 항목에 진행률이 있다")
+      const item = items(w.b)[0]
+      const merged = mergedOps(item, boardSteps("issue-7", w.b.board)!, stagesOf(item)!, "9", "merge", { last: true, doneAfter: null, note: null })
+      assert.equal(merged.done, true)
+      assert.equal(writeBoard(w.b.board, merged.ops).code, 0)
+    })
+    assert.equal(items(w.b)[0].status, "done")
+  })
+
+  test("받는 저장소에 board.steps 가 있으면 그 단계를 넣는다", async () => {
+    const w = world()
+    const config = await asMac(w, w.b, () => pathOf("config", w.b.repo))
+    mkdirSync(dirname(config), { recursive: true })
+    writeFileSync(config, JSON.stringify({ board: { steps: ["[pr] PR", "[merge] 머지"] } }))
+    ok(await send(w))
+    ok(await syncB(w))
+    assert.equal(items(w.b)[0].stages, "pr=1,merge=2")
   })
 
   test("상대 등록이 틀려 거절한 인계는 읽은 것으로 적지 않고, 알림은 한 번만 내며, 설정을 고치고 다시 --sync 하면 한 번 처리한다", async () => {
