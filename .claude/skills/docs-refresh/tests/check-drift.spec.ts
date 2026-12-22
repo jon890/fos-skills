@@ -8,14 +8,12 @@ import { tempDir } from "../../../../modules/testkit/temp.ts"
 import {
   boardHotkeys,
   checkBoardHotkeys,
-  checkConfig,
   checkEvents,
   checkOrchCommands,
   checkPaths,
   checkReadmeOutline,
   README_OUTLINE,
   checkSkillList,
-  schemaKeys,
   pathBases,
   targetDocs,
   eventSpecs,
@@ -133,53 +131,6 @@ describe("이벤트 목록", () => {
     assert.deepEqual(
       checkEvents(flow, events).map((d) => d.line),
       [5, 6, 1],
-    )
-  })
-})
-
-describe("config 절", () => {
-  test("표의 모르는 키와 표에 없는 키를 알린다", () => {
-    const md = "## config.json 에 더하는 절\n\n| 절 | 키 |\n| --- | --- |\n| `board` | `steps`, `old` |\n"
-    const out = checkConfig(md, new Map([["board", ["steps", "task"]]]))
-    assert.deepEqual(
-      out.map((d) => d.message),
-      ["키 board.old 가 키 정의 표에 없다", "표에 board.task 가 없다(키 정의 표에 있다)"],
-    )
-  })
-
-  test("queue 는 루프, 관문, 준비 키를 모두 표 키로 읽고 finish, cleanup 은 뺀다", async () => {
-    const config = await import("../../../../skills/orch/scripts/core/config.ts")
-    const { CONFIG_KEYS } = await import("../../../../skills/orch/scripts/core/config-keys.ts")
-    const keys = schemaKeys({ SECTIONS: config.SECTIONS, CONFIG_KEYS, QUEUE_SCHEMA_KEYS: config.QUEUE_SCHEMA_KEYS })
-    assert.deepEqual(keys.get("queue"), [...config.QUEUE_LOOP_KEYS, ...config.QUEUE_GATE_KEYS, ...config.QUEUE_READINESS_KEYS])
-    assert.ok(keys.get("queue")?.includes("integration_tests") && keys.get("queue")?.includes("allow_no_checks"))
-    assert.equal(keys.has("finish") || keys.has("cleanup"), false)
-    const queueKeys = keys.get("queue")!
-    const md = `## config.json 에 더하는 절\n\n| 절 | 키 |\n| --- | --- |\n| \`queue\` | ${queueKeys.map((key) => `\`${key}\``).join(", ")} |\n`
-    assert.deepEqual(checkConfig(md, new Map([["queue", queueKeys]])), [])
-  })
-
-  test("키 정의 표에서 finish, cleanup 을 뺀 모든 절의 키를 돌려준다", async () => {
-    const config = await import("../../../../skills/orch/scripts/core/config.ts")
-    const { CONFIG_KEYS } = await import("../../../../skills/orch/scripts/core/config-keys.ts")
-    const keys = schemaKeys({ SECTIONS: config.SECTIONS, CONFIG_KEYS, QUEUE_SCHEMA_KEYS: config.QUEUE_SCHEMA_KEYS })
-    assert.deepEqual(
-      [...keys.keys()],
-      config.SECTIONS.filter((s) => s !== "finish" && s !== "cleanup"),
-    )
-    for (const [section, list] of keys) if (section !== "queue") assert.deepEqual(list, Object.keys(CONFIG_KEYS[section as keyof typeof CONFIG_KEYS]), section)
-  })
-
-  test("키 정의 표에 없는 절이 있으면 건너뛰지 않고 실패한다", () => {
-    assert.throws(() => schemaKeys({ SECTIONS: ["queue", "board", "nope"], CONFIG_KEYS: { board: { task: {} } }, QUEUE_SCHEMA_KEYS: [] }), /절 nope 가 키 정의 표/)
-  })
-
-  test("표에는 있고 문서 표에는 없는 키를 알린다", () => {
-    const md = "## config.json 에 더하는 절\n\n| 절 | 키 |\n| --- | --- |\n| `board` | `steps` |\n"
-    const keys = schemaKeys({ SECTIONS: ["board"], CONFIG_KEYS: { board: { steps: {}, task: {} } }, QUEUE_SCHEMA_KEYS: [] })
-    assert.deepEqual(
-      checkConfig(md, keys).map((d) => d.message),
-      ["표에 board.task 가 없다(키 정의 표에 있다)"],
     )
   })
 })

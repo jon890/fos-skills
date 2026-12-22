@@ -240,7 +240,7 @@ export const stallTicksForm: Form<Record<StallTickState, number>> = (raw) => {
 }
 
 // ---- pipeline 절 -------------------------------------------------------------------------------------------
-// docs/data-schema.md 「config.json 에 더하는 절」 표의 pipeline 행이다. 읽는 곳과 null 기준은 design.md 「pipeline 절을 읽는 곳의 지금 기준」 이 소유한다.
+// 키의 긴 설명은 config-details.ts 에 있다. 읽는 곳과 null 기준은 design.md 「pipeline 절을 읽는 곳의 지금 기준」 이 소유한다.
 
 const UNREAD = "읽는 코드가 없다. 지워도 동작이 같다"
 const ABSENT = { nullIsAbsent: true }
