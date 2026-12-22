@@ -25,7 +25,7 @@ import { withHookExec } from "../lib/coordinator/events.ts"
 import type { HookExec } from "../lib/coordinator/events.ts"
 import { DECISION_ACK } from "../core/decisions.ts"
 import { ownMark } from "../lib/spec/common-document.ts"
-import { CODEX_APPROVAL, CODEX_LIMIT_REQUEST } from "../../tests/fixtures/worker-screens.ts"
+import { CLAUDE_LIMIT_QUOTED, CLAUDE_RECOVERED, CODEX_APPROVAL, CODEX_LIMIT_QUOTED, CODEX_LIMIT_REQUEST, CODEX_RECOVERED } from "../../tests/fixtures/worker-screens.ts"
 import { cliMain, sendToWorker, withInherit } from "./send-to-worker.ts"
 // 다시 띄우라는 안내 줄이 가리키는 명령. 실행 규칙의 꼴이다
 const LAUNCH_HINT = `node --disable-warning=ExperimentalWarning ${fileURLToPath(new URL("./launch-worker.ts", import.meta.url))}`
@@ -370,6 +370,36 @@ describe("한도 화면과 선택 창", () => {
     const r = await send("--spec", join(tmp, "next.md"))
     assert.equal(r.code, 6, both(r))
     assert.deepEqual([...sent(), ...lines("launch")], [])
+  })
+
+  test("끝난 dispatch 가 한도 화면이면 거절될 relaunch, resume, continue 대신 터미널을 닫고 새로 띄우는 명령을 알린다", async () => {
+    const dispatches = worker("completed")
+    dispatches.ctx_1.worker.startOptions = { launch: { effective: { agent: "codex", model: "gpt-6.1-sol" } } }
+    state({ dispatches, terminals: [{ handle: "term_w" }], screen: LIMITED.split("\n") })
+    const spec = join(tmp, "next.md")
+    const r = await send("--spec", spec)
+    assert.equal(r.code, 6, both(r))
+    assert.doesNotMatch(r.stdout, /worker (?:relaunch|resume|continue)/)
+    assert.ok(r.stdout.includes("orca terminal close --terminal term_w"), r.stdout)
+    assert.ok(r.stdout.includes(`orch worker launch --spec ${spec} --worktree /w/feat --limited-provider codex`), r.stdout)
+    assert.deepEqual([...sent(), ...lines("launch")], [])
+  })
+
+  test("끝난 dispatch 의 한도 터미널을 닫은 뒤 같은 명령을 다시 부르면 후속 지시서를 보낸다", async () => {
+    state({ dispatches: worker("completed"), terminals: [], screen: LIMITED.split("\n"), read_fails: true, receipt: { delivery: "delivered", message: { id: "msg_sent" } } })
+    const r = await send("--spec", join(tmp, "next.md"))
+    assert.equal(r.code, 0, both(r))
+    assert.equal(sent().length, 1)
+  })
+
+  test("한도에서 회복한 worker 와 답변에 한도 문구를 인용한 worker 에는 보낸다", async () => {
+    for (const screen of [CODEX_RECOVERED, CLAUDE_RECOVERED, CODEX_LIMIT_QUOTED, CLAUDE_LIMIT_QUOTED]) {
+      rmSync(log, { force: true })
+      state({ dispatches: worker("running"), screen: screen.split("\n") })
+      const r = await send("--body", "이어서 한다", "--no-reply")
+      assert.equal(r.code, 0, both(r))
+      assert.equal(sent().length, 1, screen)
+    }
   })
 
   test("짧은 출력은 FAIL 한 줄이다", async () => {

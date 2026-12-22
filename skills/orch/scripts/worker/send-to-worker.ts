@@ -325,13 +325,30 @@ function typeOf(msgId: string, run: string): string {
   return String(row?.type ?? "")
 }
 
-// 지금 보내면 안 되는 화면이면 이유와 다음에 할 일, 보내도 되면 null 이다(머리 주석의 6)
-function screenBlock(dispatch: string, handle: string): string | null {
+// launch-worker 의 --limited-provider 가 받는 제공자
+const LIMITED_PROVIDERS = new Set(["claude", "codex", "grok"])
+
+// 끝난 dispatch 의 터미널이 한도 화면일 때 할 일. relaunch 와 resume 은 completed 를 거절하고, continue 는 이 명령의 --spec 을 거쳐 같은 화면에서 다시 막힌다.
+// 터미널을 닫으면 launch-worker 의 남은 터미널 검사를 통과하고, 같은 명령은 화면을 읽지 못해 그대로 보내므로 Orca 가 새 터미널을 연다
+function endedLimitHelp(described: Described, spec: string): string {
+  const agent = String(described.settings.agent ?? "")
+  const worktree = described.worktree ? shQuote(described.worktree) : "<워크트리>"
+  const skip = LIMITED_PROVIDERS.has(agent) ? ` --limited-provider ${agent}` : ""
+  return (
+    `먼저 orca terminal close --terminal ${described.handle} 로 닫는다. ` +
+    `다음 제공자에 맡기려면 orch worker launch --spec ${shQuote(spec)} --worktree ${worktree}${skip} 로 새로 띄우고, 한도가 풀렸으면 같은 명령을 다시 부른다`
+  )
+}
+
+// 지금 보내면 안 되는 화면이면 이유와 다음에 할 일, 보내도 되면 null 이다(머리 주석의 6). spec 은 끝난 dispatch 에 보낼 후속 지시서다
+function screenBlock(dispatch: string, described: Described, spec: string | undefined): string | null {
+  const { handle } = described
   if (!handle || handle.startsWith(STRUCTURED_PREFIX)) return null
   const read = orcaJson<Json>(["terminal", "read", "--terminal", handle, "--screen"])
   if (!read.ok) return null
   const lines = screenLines(objectOr(read.data))
   if (limitedScreen(lines)) {
+    if (spec && !ACTIVE.has(String(described.status))) return `끝난 ${dispatch} 의 터미널이 사용 한도 화면이라 보내지 않았다. ${endedLimitHelp(described, spec)}`
     return `${dispatch} 가 사용 한도 화면에서 멈춰 보내지 않았다. orch worker relaunch --dispatch ${dispatch} 로 다음 제공자에 넘긴다. 한도가 풀렸으면 orch worker resume --dispatch ${dispatch} 로 이어 간다`
   }
   const prompt = choicePrompt(lines)
@@ -721,7 +738,7 @@ async function send(argv: string[]): Promise<number> {
     const own = coordinatorRun()
     const crossRun = (current().crossRun = !!run && !!own && own !== run)
     if (crossRun) out(`note: ${a.dispatch} 는 다른 Run ${run} 의 worker 다(이 코디네이터는 ${own}). 그 Run 으로 보내고 --from 은 붙이지 않는다`)
-    const blocked = ACTIVE.has(String(status)) || a.spec ? screenBlock(a.dispatch, handle) : null
+    const blocked = ACTIVE.has(String(status)) || a.spec ? screenBlock(a.dispatch, described, a.spec) : null
     if (blocked) {
       out(`send-to-worker: ${blocked}`)
       return 6
