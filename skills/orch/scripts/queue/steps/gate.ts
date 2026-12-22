@@ -4,7 +4,7 @@
 // PR 본문의 기능 완료 근거 블록은 판정에 쓰지 않는다. worker 가 적은 글이 아니라 이미 있는 사실만 본다(사용자 결정 2026-11-24).
 
 import { baseHead, fetchPrHead } from "../../lib/pr/conflicts.ts"
-import { conflicts } from "../../lib/git.ts"
+import { callerGitSshEnv, conflicts } from "../../lib/git.ts"
 import { checkReadiness } from "../../lib/pr/merge-readiness.ts"
 import type { ConditionKind, PrTarget, ReadinessAsk, ReadOptions } from "../../lib/pr/merge-readiness.ts"
 import { requiredChecks } from "./checks.ts"
@@ -99,6 +99,7 @@ export function readOptions(stepContext: StepContext, state: StepState): ReadOpt
   const o = state.o
   return {
     ghRepo: o.repo,
+    gitCaller: state.caller,
     threadsCmd: o.threadsCmd,
     required: state.requiredChecks,
     allowFail: o.allowFail,
@@ -131,9 +132,10 @@ export function gateReasons(stepContext: StepContext, state: StepState, checks: 
 export function gateConflict(state: StepState): GateReason {
   const p = state.p
   const reason = `기준 브랜치 ${p.base} 와 충돌한다`
-  const base = baseHead(state.repoDir, p.base)
+  const env = callerGitSshEnv(state.repoDir, state.caller)
+  const base = baseHead(state.repoDir, p.base, env)
   if (!base.ok) return { kind: "conflict", stage: "ready", text: `${reason}. 충돌 파일을 읽지 못했다: ${base.error}` }
-  const head = fetchPrHead(state.repoDir, { number: Number(p.n), headRefName: p.branch, headRefOid: p.ph, isCrossRepository: p.cross })
+  const head = fetchPrHead(state.repoDir, { number: Number(p.n), headRefName: p.branch, headRefOid: p.ph, isCrossRepository: p.cross }, env)
   if (!head.ok) return { kind: "conflict", stage: "ready", text: `${reason}. 충돌 파일을 읽지 못했다: ${head.error}` }
   const found = conflicts(state.repoDir, base.sha, p.ph)
   const detail = !found.ok ? `충돌 파일을 읽지 못했다: ${found.error}` : found.files.length > 0 ? `충돌 파일: ${found.files.join(", ")}` : "현재 기준 브랜치에서 충돌 파일을 찾지 못했다"
