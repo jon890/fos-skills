@@ -406,7 +406,7 @@ async function claimedMain(argv: string[]): Promise<number> {
     if (!(e instanceof Usage)) throw e
     if (e.message) process.stderr.write(`${e.message}\n`)
     else out(usageText(stepContext))
-    return 2
+    return !e.message && argv.some((a) => a === "--help" || a === "-h") ? 0 : 2
   }
   try {
     return await runQueue(stepContext, queue)

@@ -1,8 +1,6 @@
 // 터미널 소유 상태와 작업 디렉터리 사용자를 확인하고 발행한 깨끗한 워크트리를 지운다.
 //
-// 사용: remove-worktree.ts DIR [--delete-branch] [--merged-head SHA] [--wait SEC]
-// OMC session-end hook과 자손은 ORCH_HOOK_WAIT초(기본 180초)까지 기다린다.
-// 원격 브랜치는 지우지 않는다. 종료: 0 삭제, 1 거부, 2 인자 오류.
+// 사용법, 옵션, 종료 코드는 lib/help/cleanup.ts 의 WORKTREE 가 소유한다(`orch cleanup worktree --help`).
 // 짧은 출력(진입점의 orch cleanup worktree, lib/output.ts): REMOVED <경로>, REMOVED branch:<브랜치>, KEPT <대상> <이유>, ABSENT <경로>,
 // NOT-WORKTREE <경로>, REFUSED <이유 첫 줄>, CLOSED <터미널> 과 Docker 줄의 판정(lib/cleanup/docker.ts 의 dockerShortLine)만 낸다.
 // 거부하는 경우: 그 경로를 쓰는 프로세스가 --wait 초 뒤에도 남았다, 커밋 안 된 변경이 있다,
@@ -27,13 +25,14 @@
 //     - upstream 이 없고 원격에 없는 커밋이 없다(lib/review/review.ts 의 verifyOriginKept)
 // 하나라도 아니면 지우지 않고 `브랜치 남김 <브랜치>: <이유>` 를 낸다. 다른 워크트리가 그 브랜치에 있으면 git 이 거절해 남는다.
 // 워크트리를 지웠으면 브랜치를 남겨도 종료 코드는 0 이다. 환경 변수 GH 로 gh 실행 파일을 바꾼다.
-// 워크트리를 지운 뒤 그 경로에 귀속된 Docker 컨테이너와 compose 네트워크를 지운다(lib/cleanup/docker.ts, 판정은 cleanup.md 의 「Docker 자원 반납」).
+// 워크트리를 지운 뒤 그 경로에 귀속된 Docker 컨테이너와 compose 네트워크를 지운다(lib/cleanup/docker.ts, 판정은 lib/cleanup/docker.ts 머리 주석).
 // 같은 때 그 워크트리를 쓰던 끝난 dispatch 의 라벨 자원(컨테이너, 이미지, 볼륨)도 회수한다. 모든 Run 의 worker 목록을 읽지 못하면
 // 라벨 회수만 건너뛰고 `Docker 정리 건너뜀: <이유>` 를 낸다. 회수하지 못한 자원은 다음 cleanup sweep 이 다시 회수한다.
 // Docker 를 쓸 수 없으면 `Docker 정리 건너뜀: <이유>` 한 줄만 내고 종료 코드는 그대로 0 이다. 환경 변수 DOCKER 로 docker 실행 파일을 바꾼다.
 // 환경 변수 ORCA 로 orca 실행 파일을 바꾼다. PATH 의 lsof, ps, sleep 을 부르고 git 2.31 이상이 필요하다.
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
+// 거부, 남김 줄 끝에는 lib/help/next.ts 로 `다음: <할 일>` 을 붙인다.
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { existsSync, realpathSync, statSync } from "node:fs"
@@ -58,9 +57,13 @@ import type { Runner } from "../lib/proc.ts"
 import type { RunResult } from "../lib/proc.ts"
 import { cwdHolders } from "../lib/process.ts"
 import { emit, short } from "../lib/output.ts"
+import { CLEANUP_NEXT, WORKTREE } from "../lib/help/cleanup.ts"
+import { renderHelp, usageError } from "../lib/help/format.ts"
+import { nextAction, splitNext, withNext } from "../lib/help/next.ts"
 import type { Rule } from "../lib/output.ts"
 
-const USAGE = "사용법: remove-worktree.ts DIR [--delete-branch] [--merged-head SHA] [--wait SEC]"
+// 할 일을 붙일 줄. 지운 줄과 진행 줄에는 붙이지 않는다
+const NEEDS_NEXT = /^(?:거부:|남김:|브랜치 남김|없음:|git worktree 가 아니다|유휴 셸 터미널 닫기 실패)/
 const HOOK = /--omc-session-end-worker|hooks\/session-end\/worker\.js/
 // 조상을 따라 올라가는 최대 단계. ps 출력의 부모 고리가 꼬여도 끝나게 한다
 const MAX_DEPTH = 50
@@ -93,7 +96,9 @@ const SHORT_RULES: Rule[] = [
 
 function out(line: string): void {
   // 여러 줄 거부는 첫 줄만 규칙을 탄다
-  emit(short() ? line.split("\n")[0] : line, SHORT_RULES)
+  const { head, action } = splitNext(short() ? line.split("\n")[0] : line)
+  const next = action ?? (NEEDS_NEXT.test(head) ? nextAction(head, CLEANUP_NEXT) || null : null)
+  emit(head, SHORT_RULES, { write: (text) => void process.stdout.write(`${withNext(text.replace(/\n$/, ""), next)}\n`) })
 }
 
 function err(line: string): void {
@@ -238,37 +243,38 @@ function originKept(repo: string, origin: string, mergedHead: string, verifySpec
   return unique.length ? `원격에 없는 커밋 ${unique.length} 개` : null
 }
 
+export const OPTIONS = {
+  ...MAIN_GUARD_OPTIONS,
+  "delete-branch": { type: "boolean", default: false },
+  "merged-head": { type: "string", default: "" },
+  wait: { type: "string", default: "0" },
+  help: { type: "boolean", short: "h" },
+} as const
+
 export function main(argv: string[], runner?: Runner): Promise<number> {
   return runner ? withRun(runner, () => executeMain(argv)) : executeMain(argv)
 }
 
 async function executeMain(argv: string[]): Promise<number> {
-  const options = {
-    ...MAIN_GUARD_OPTIONS,
-    "delete-branch": { type: "boolean", default: false },
-    "merged-head": { type: "string", default: "" },
-    wait: { type: "string", default: "0" },
-    help: { type: "boolean", short: "h" },
-  } as const
   let values
   let positionals
   try {
-    ;({ values, positionals } = parseArgs({ args: expandArgs(argv, options), options, allowPositionals: true }))
+    ;({ values, positionals } = parseArgs({ args: expandArgs(argv, OPTIONS), options: OPTIONS, allowPositionals: true }))
   } catch (e) {
-    err(`${USAGE}\nremove-worktree: ${(e as Error).message}`)
+    err(usageError(WORKTREE, `remove-worktree: ${(e as Error).message}`))
     return 2
   }
   if (values.help) {
-    out(USAGE)
+    process.stdout.write(`${renderHelp(WORKTREE)}\n`)
     return 0
   }
   if (positionals.length !== 1) {
-    err(`${USAGE}\nremove-worktree: 워크트리 경로 하나가 필요하다`)
+    err(usageError(WORKTREE, "remove-worktree: 워크트리 경로 하나가 필요하다"))
     return 2
   }
   const hookWait = process.env.ORCH_HOOK_WAIT ?? "180"
   if (!/^\d+$/.test(values.wait) || !/^\d+$/.test(hookWait)) {
-    err(`${USAGE}\nremove-worktree: --wait 와 ORCH_HOOK_WAIT 는 0 이상의 정수다`)
+    err(usageError(WORKTREE, "remove-worktree: --wait 와 ORCH_HOOK_WAIT 는 0 이상의 정수다"))
     return 2
   }
   const wait = Number(values.wait)
@@ -356,7 +362,7 @@ async function executeMain(argv: string[]): Promise<number> {
   if (!(await owned())) return 1
   const removed = git(repo, ["worktree", "remove", target])
   if (removed.code !== 0) {
-    err(removed.stderr)
+    err(withNext(removed.stderr.trim(), "`git worktree list` 와 `git worktree lock` 상태를 확인하고 다시 실행한다"))
     return 1
   }
   if (!mainGuard.worktrees) git(repo, ["worktree", "prune"])

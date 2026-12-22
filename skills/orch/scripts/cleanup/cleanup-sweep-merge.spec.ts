@@ -804,7 +804,7 @@ describe("짧은 출력", () => {
     fx.env.ORCH_OUTPUT = "short"
     const out = (await runSweep()).trim().split("\n")
     assert.ok(out.includes(`WOULD-REMOVE ${path}`), out.join("\n"))
-    assert.match(out.at(-1) ?? "", /^SWEEP-DRY [1-9]\d* \d+$/)
+    assert.match(out.at(-1) ?? "", /^SWEEP-DRY [1-9]\d* \d+\. 다음: .*--apply/)
     exists(path, out.join("\n"))
   })
 

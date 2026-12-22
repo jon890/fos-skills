@@ -1374,11 +1374,15 @@ describe("merge_queue --allow-fail 과 사용법 오류", () => {
     }
   })
 
-  test("PR 번호가 없으면 사용법을 stdout 에 찍고 2 로 끝난다", async (t) => {
+  test("PR 번호가 없으면 2, 도움말을 청하면 0 이고 둘 다 사용법을 stdout 에 찍는다", async (t) => {
     const c = setup(t)
-    for (const args of [[], ["-h"], ["--help", "1"]]) {
-      const r = await c.runQueue({}, args)
-      assert.equal(r.code, 2, `${args.join(" ")}\n${both(r)}`)
+    for (const [args, code] of [
+      [[], 2],
+      [["-h"], 0],
+      [["--help", "1"], 0],
+    ] as const) {
+      const r = await c.runQueue({}, [...args])
+      assert.equal(r.code, code, `${args.join(" ")}\n${both(r)}`)
       assert.ok(r.stdout.startsWith("사용: merge_queue.ts [옵션] PR[:머지 전 명령] ...\n"), r.stdout)
       has(r.stdout, "종료 코드: 0 모두 머지")
     }

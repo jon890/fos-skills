@@ -33,7 +33,7 @@
 | 진행 보드 | 보드 파일 위치 | 4, 7 |
 | 머지 뒤 마무리 | `<repo>/.orch/config.json` 의 `finish` 절에 gh 호스트, Run id, 배포 워크플로 파일과 브랜치, 업무 번호를 PR 제목에서 뽑는 정규식, 보드 파일과 지시서 폴더를 둔다. 업무 완료 명령은 `.orch/hooks/after-deploy.ts` 에 둔다 | 7 |
 | 산출물 정리 | 같은 파일의 `cleanup` 절. 함께 정리할 미리보기 폴더, 보드 파일, 휴지통 폴더, 기준 일수 | 7 |
-| Docker 자원 | 같은 파일의 `docker` 절. 검사 스크립트가 띄우는 임시 컨테이너의 표식과 이름, 해시 태그로 쌓이는 이미지 이름. 판정은 [`cleanup.md`](cleanup.md) 의 「Docker 자원 반납」 이 소유한다 | 7 |
+| Docker 자원 | 같은 파일의 `docker` 절. 검사 스크립트가 띄우는 임시 컨테이너의 표식과 이름, 해시 태그로 쌓이는 이미지 이름. 판정은 [`docker.ts`](../scripts/lib/cleanup/docker.ts) 머리 주석이 소유한다 | 7 |
 | 머지 큐 기본 옵션 | 같은 파일의 `queue` 절에 필수 체크, 합친 사본 검사 시점(`verify_merged_when`), 문서 glob, 머지 방식을 둔다. 머지 전 명령은 `.orch/hooks/before-merge.ts`, 합친 사본 검사 명령은 `.orch/hooks/verify-merged.ts` 에 둔다 | 7 |
 
 ## 배포 뒤 확인 켜기
@@ -153,9 +153,9 @@ orch config unset contracts.merge_command contracts.paths
 | `board` | `auto_advance` | 자동 진행 여부. 기본은 `true` 이고 `false` 면 `STEP-READY` 와 자동 띄우기를 끈다. `[wait]` 는 깨우지 않고 시각 wait 는 그대로 끝낸다. `orch board auto-check` 가 거절하며 루프도 같은 값을 읽는다. boolean 이 아니면 설정 오류다 |
 | `board` | `wait_events` | 사건 대기 줄 `[wait: 사건 <이름>]` 의 확인 명령. 사건 이름에서 `{ "command": <비지 않은 문자열>, "timeout_sec": <1–600 정수, 기본 60> }` 로 가는 객체이고, 이름은 영문 소문자·숫자로 시작하는 영문 소문자·숫자·하이픈 32자 이하다. 명령은 주 checkout 에서 `sh -c` 로 돌고 0 이면 끝남, 1 이면 아직, 그 밖은 실패다. 동작은 [`board.md`](board.md) 의 「자동 진행 표시」 가 소유한다. 아래 「사건 대기 설정」 |
 | `board` | `done_after` | 보드 항목을 done 으로 바꾸는 사건. `merge`, `deploy`, `release` 중 하나이고 기본은 `merge` 다 |
-| `docker` | `containers` | 정리가 지울 컨테이너 규칙의 목록. 규칙은 `label`(`키` 나 `키=값`)과 `name`(이름 전체에 맞출 정규식) 가운데 하나 이상을 둔 객체이고, 둘 다 두면 둘 다 맞아야 한다. `name` 에 이름 붙은 묶음 `pid` 가 있으면 그 프로세스가 없을 때만, 없으면 멈춘 컨테이너만 지운다. `cleanup-sweep.ts` 가 읽는다. 언제 무엇을 지우는지는 [`cleanup.md`](cleanup.md) 의 「Docker 자원 반납」 이 소유한다 |
+| `docker` | `containers` | 정리가 지울 컨테이너 규칙의 목록. 규칙은 `label`(`키` 나 `키=값`)과 `name`(이름 전체에 맞출 정규식) 가운데 하나 이상을 둔 객체이고, 둘 다 두면 둘 다 맞아야 한다. `name` 에 이름 붙은 묶음 `pid` 가 있으면 그 프로세스가 없을 때만, 없으면 멈춘 컨테이너만 지운다. `cleanup-sweep.ts` 가 읽는다. 검사 스크립트는 표식과 `<이름>-<PID>` 이름을 함께 붙여야 띄운 셸이 살아 있는 동안의 컨테이너가 남는다. 언제 무엇을 지우는지는 [`docker.ts`](../scripts/lib/cleanup/docker.ts) 머리 주석이 소유한다 |
 | `docker` | `images` | 정리가 지울 이미지 규칙의 목록. 규칙은 `repository`(저장소 이름 전체에 맞출 정규식)와 `keep`(저장소 이름마다 남길 최근 태그 수, 0 이상의 정수, 기본 1)이다. 컨테이너가 쓰는 이미지는 남긴다 |
-| `docker` | `shared_projects` | 여러 작업이 돌려 쓰는 compose 프로젝트 이름 목록(예: `["fos-local"]`). 머지 뒤 정리가 그 프로젝트의 컨테이너와 네트워크를 지우지 않는다. 이름이 정확히 같은 것만 맞아 `fos-local-<슬롯>` 은 지워진다. 규칙은 [`cleanup.md`](cleanup.md) 의 「Docker 자원 반납」 이 소유한다 |
+| `docker` | `shared_projects` | 여러 작업이 돌려 쓰는 compose 프로젝트 이름 목록(예: `["fos-local"]`). 머지 뒤 정리가 그 프로젝트의 컨테이너와 네트워크를 지우지 않는다. 이름이 정확히 같은 것만 맞아 `fos-local-<슬롯>` 은 지워진다. 적지 않으면 그 프로젝트를 만든 워크트리의 정리가 컨테이너를 지울 수 있다. 규칙은 [`docker.ts`](../scripts/lib/cleanup/docker.ts) 머리 주석이 소유한다 |
 | `review` | `prepare` | 리뷰 worker 를 띄울 때 PR head 의 워크트리에서 한 번 돌리는 생성물 준비 명령(bash 문자열). 쓰는 법은 [`spec-writing.md`](spec-writing.md) 의 「리뷰 worker 지시서」 가 소유한다 |
 | `review` | `independent` | worker 가 준비됨 전에 작업 맥락을 모르는 하위 에이전트로 리뷰를 돌릴지(true, false). 생략하면 `queue.auto_review` 에 `review_checks` 나 `trusted_bots` 가 없을 때만 돌린다. `orch config set review.independent true --json` 으로 켠다. 머지 조건은 바뀌지 않는다. 절차는 [`independent-review.md`](independent-review.md) 가 소유한다 |
 | `worker` | `common` | 공통 지시서에 채우는 이 저장소의 값. 이름마다 한 줄 문자열이고, `false` 는 "해당 없음" 이라 그 값이 든 줄을 뺀다. `verify_command`(검증 명령)와 `format_command`(포맷 명령)는 기본값이 없어 꼭 정한다. `read_first`(먼저 읽을 문서, 기본은 추적하는 안내 문서), `commit_format`(커밋 제목 형식, 기본은 `git log` 관례), `pr_format`(PR 형식, 기본은 PR 템플릿), `design_dir`(설계 문서 폴더, 기본은 `docs/features/<기능>/`), `remote_access`(서버 접속 규칙 한 문장, 기본은 접속하지 않고 코디네이터에게 맡긴다)는 다를 때만 둔다. 저장소 경로와 기준 브랜치는 orch 가 읽는다 |

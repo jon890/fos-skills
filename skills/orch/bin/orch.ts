@@ -59,6 +59,7 @@ const NAME = /^[A-Za-z0-9_][A-Za-z0-9_-]*$/
 type InstallRecord = typeof import("../scripts/lib/install-record.ts")
 type Commands = typeof import("../scripts/lib/commands.ts")
 type Context = typeof import("../scripts/lib/coordinator/context.ts")
+type Help = typeof import("../scripts/lib/help/index.ts")
 
 function real(path: string): string {
   try {
@@ -265,6 +266,28 @@ export async function main(argv: string[], start: EntryStart = run, hopTo: Entry
       err(retiredMessage(commands.form(retired), retired.retired.doc, retired.retired.guidance))
       return 2
     }
+    // `--full` 이 앞에 와도 도움말 요청이다
+    const asked = commands.helpRequest([first, ...stripFull(rest).args])
+    if (asked) {
+      const { command, user } = asked
+      const help = (await import(pathToFileURL(join(OWN_SCRIPTS, "lib", "help", "index.ts")).href)) as Help
+      const doc = help.helpDoc(command.group, command.verb)
+      if (doc) {
+        process.stdout.write(`${help.renderHelp(doc)}\n`)
+        return 0
+      }
+      if (help.SCRIPT_LACKS_HELP.has(command.group)) {
+        process.stdout.write(`사용법: ${command.usage}\n`)
+        return 0
+      }
+      const script = commands.scriptIn(dir, command.script)
+      if (script === null) {
+        err(`orch: ${join(dir, command.script)} 가 없다`)
+        return 2
+      }
+      err(`${command.usage}\n옵션은 아래 스크립트 사용법을 따른다. 동작으로 바뀐 옛 모드 플래그(${command.forbid.join(", ") || "없음"})는 쓰지 않는다.`)
+      return start(script, [...command.prepend, "--help", ...user.slice(1)], childEnv)
+    }
     const stripped = stripFull(rest)
     let resolved = commands.resolveNew([first, ...stripped.args])
     // 감싼 명령은 `--full` 을 떼지 않는다. 감싼 명령의 인자일 수 있다
@@ -287,11 +310,6 @@ export async function main(argv: string[], start: EntryStart = run, hopTo: Entry
     if (file === null) {
       err(`orch: ${join(dir, resolved.command.script)} 가 없다`)
       return 2
-    }
-    const lead = commands.beforeDashes(resolved.user)[0]
-    if (lead === "--help" || lead === "-h") {
-      err(`${resolved.command.usage}\n옵션은 아래 스크립트 사용법을 따른다. 동작으로 바뀐 옛 모드 플래그(${resolved.command.forbid.join(", ") || "없음"})는 쓰지 않는다.`)
-      return start(file, resolved.args, childEnv)
     }
     const context = (await import(pathToFileURL(join(OWN_SCRIPTS, "lib", "coordinator", "context.ts")).href)) as Context
     const filled = context.fillContext(resolved.command, resolved.args, workDir())
