@@ -1829,7 +1829,7 @@ async function approveApproval($, entry, event) {
 // 「오늘 시작」, 「정할 것 묻기」, 「오늘 마무리」, 「세션 끝내기」 버튼이 입력란에 채우는 요청문. 사용자가 Enter 를 눌러 보낸다.
 // 훅이 직접 보내는 prompt.submit 은 모델에 닿지 않아 쓰지 않는다
 const WORKER_REPLY_PROMPT =
-  "질문과 막힘에 답할 때는 orch worker send --dispatch <id> --reply-to <질문 id> 로 원래 질문의 스레드에 답해 줘. 보드가 스레드에 보낸 답만 「답함」 으로 세기 때문이야. --reply-to 없는 send 는 질문이 없는 새 지시에만 써 줘. 답과 무관한 새 지시는 --no-reply 로 보내 줘. 자세한 절차는 orch 스킬의 references/replying.md 를 따라 줘."
+  "질문과 막힘에 답할 때는 orch worker send --dispatch <id> --reply-to <질문 id> 로 원래 질문의 스레드에 답해 줘. 보드가 스레드에 보낸 답만 「답함」 으로 세기 때문이야. --reply-to 없는 send 는 질문이 없는 새 지시에만 써 줘. 답과 무관한 새 지시는 --no-reply 로 보내 줘. 사용자가 정할 질문은 대신 답하지 말고 나에게 물어 줘. 나머지 옵션은 orch worker send --help 로 확인해 줘."
 export const START_PROMPT = [
   "오늘 작업을 시작하자.",
   "1. 먼저 어제 미룬 결정과 아침에 확인하기로 한 목록을 모아 줘. 보드의 결정 필요(decide) 항목과 끝나지 않은 확인 단계, 어제 대화에서 미룬 결정, 답하지 않은 worker 질문을 찾아 맨 앞에 짧게 보여 주고, 지금 정할 수 있는 것은 바로 물어봐 줘.",

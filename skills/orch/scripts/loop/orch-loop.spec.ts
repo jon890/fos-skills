@@ -45,6 +45,7 @@ import {
   world,
 } from "../../tests/helpers/loop-harness.ts"
 import type { Json } from "../../tests/helpers/loop-harness.ts"
+import { noticeHead } from "../../tests/helpers/notice-head.ts"
 
 useLoopHarness()
 
@@ -697,7 +698,7 @@ describe("여러 Run", () => {
   }
   function sentRunEvents(run: string): Json[] {
     return jsonl(join(tmp, "orca-calls.jsonl")).flatMap((args: any) =>
-      args[1] === "send" && args[args.indexOf("--to") + 1] === `run:${run}` ? [{ ...JSON.parse(args[args.indexOf("--payload") + 1]), text: args[args.indexOf("--body") + 1] }] : [],
+      args[1] === "send" && args[args.indexOf("--to") + 1] === `run:${run}` ? [{ ...JSON.parse(args[args.indexOf("--payload") + 1]), text: noticeHead(args[args.indexOf("--body") + 1]) }] : [],
     )
   }
 

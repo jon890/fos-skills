@@ -36,7 +36,7 @@
 | 한도 자료 | [launch-limits.ts](../../../skills/orch/scripts/lib/launch-limits.ts)에 Grok 판독기를 연결하고 첫 PR의 미지원 응답을 실제 조회로 바꾼다. 새 Grok 판독기가 명령 실행과 응답 해석을 맡는다. [worker-account.ts](../../../skills/orch/scripts/lib/worker-account.ts)의 Claude와 Codex 계정 조회와 한도를 확인할 수 있는 제공자 집합을 구분한다. |
 | 대체 선택 | `launch-worker`가 요청 조합과 순서가 있는 대체 후보를 만들고, [model-limits.ts](../../../skills/orch/scripts/core/model-limits.ts)의 `chooseWithinLimits`가 소진 여부를 판정한다. Grok을 추가하는 후보 경로는 한도 대체에서만 쓴다. 한도로 Grok이 정해지면 첫 PR의 결제와 잠금 문구 탐지를 재사용한다. |
 | 시작 뒤 한도 확인 | [sessions.ts](../../../skills/orch/scripts/lib/sessions.ts)의 화면과 구조화 오류 판독에서 Grok의 실제 소진 문구를 확인하고, 기존 판정이 놓치는 문구만 추가한다. [stalls.ts](../../../skills/orch/scripts/loop/steps/stalls.ts)가 dispatch의 실제 제공자를 [worker-limited.ts](../../../skills/orch/scripts/lib/worker-limited.ts)에 넘긴다. [step-ready.ts](../../../skills/orch/scripts/loop/steps/step-ready.ts)와 `orch worker limit-clear`는 이미 Run과 제공자 문자열로 동작하므로 이 경로를 쓴다. |
-| 규칙 문서 | [한도 회피 스펙](../exhausted-model-avoid/spec.md)과 설계의 적용 제공자와 자료 출처, 모델 표의 대체 순서와 [한도 확인 절차](../../../skills/orch/references/replying.md#사용-한도-확인-알림)를 실제 구현에 맞춘다. [옛 사용량 라우팅](../usage-routing/design.md)은 이미 한도 회피로 대체됐다. 남은 `routing.usage_boost` 삭제 안내를 유지한다. |
+| 규칙 문서 | [한도 회피 스펙](../exhausted-model-avoid/spec.md)과 설계의 적용 제공자와 자료 출처, 모델 표의 대체 순서와 한도 확인 알림(`LIMIT-CHECK`)의 할 일을 실제 구현에 맞춘다. [옛 사용량 라우팅](../usage-routing/design.md)은 이미 한도 회피로 대체됐다. 남은 `routing.usage_boost` 삭제 안내를 유지한다. |
 
 ## 인터페이스와 데이터
 

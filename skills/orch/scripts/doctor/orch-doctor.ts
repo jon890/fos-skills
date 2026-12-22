@@ -1332,7 +1332,7 @@ function hintFor(name: string, rest: string): string {
   return row ? `  새 꼴: ${legacy?.hint ?? ["orch", row.group, ...(row.verb ? [row.verb] : [])].join(" ")}` : ""
 }
 
-const WAIT_READER_FIX = "  고칠 것: orch wait 은 없어졌다. Orca 깨움으로 바꾸고 references/waiting.md 를 읽는다"
+const WAIT_READER_FIX = "  고칠 것: orch wait 은 없어졌다. 기다리는 명령을 빼고 orch loop start 뒤 턴을 끝낸다. 메시지가 오면 Orca 가 깨운다"
 
 // 틀에서 은퇴한 문구. 오버레이와 저장소 공통 지시서 사본(specs/spec-common.md)에 남으면 worker 가 그대로 따른다.
 // 정리하지 않은 사본과 저장소 고유 규칙의 문장은 spec-lint 가 은퇴 문구로 알리지 않으므로 doctor 가 본다

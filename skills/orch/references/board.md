@@ -19,7 +19,7 @@ work-board 형식의 `board.json` 으로 worker 와 PR 현황을 보여 주는 �
 ## 승인 대기
 
 승인 대기는 보드 파일이 아니라 별도 승인 파일에 있다. `orch board approval add|list|check|cancel|decline-check` 만 읽고 쓴다(옵션은 각 `--help`). 출력은 `APPROVAL-ADD`, `APPROVAL-CANCEL`, `APPROVAL-OK`, `APPROVAL-REJECT` 줄이고 `decline-check` 는 JSON 한 줄이다. 같은 일에는 같은 id 를 쓰고, 신호를 받은 뒤 실행하기 직전에 `check` 한다.
-종류별 필수 값, `post` 미리보기를 `content-preview` 로 만드는 규칙, 채팅 승인, 거절 처리의 절차는 [`replying.md` 「보드 승인」](replying.md#보드-승인)이 소유한다.
+종류별 필수 값과 `post` 미리보기 규칙은 `orch board approval add --help`, 채팅 승인은 `cancel --help`, 거절 처리는 `decline-check --help` 에 있다.
 미리보기는 `$(orch paths previews)/<보드 항목 id>/` 에 둔다. 보존 기한 뒤 정리는 [작업 산출물의 자리와 지우는 때](overlay.md#작업-산출물의-자리와-지우는-때)를 따른다.
 
 ## 한 항목의 worker 들
@@ -110,7 +110,7 @@ PR 머지 반영은 `board-sync.ts` 가 맡는다. 코디네이터는 결정과 
 `[auto]` 는 [기능 루프의 다음 단계 worker 규칙](feature-loop.md#전이)에 따라 이어 띄울 단계, 배포, 회차 뒤 정리와 다시 재기, 리뷰 지적 반영과 머지에 붙인다. 새 사용자 결정이나 지시서 허락 밖의 real 쓰기와 배포에는 `[ask]` 를 붙인다.
 `[auto]` 줄에는 `(스펙: <경로>)`, `(계획: <경로>)`, `(앞 사건: #N merge)` 중 하나 이상의 근거를 적는다. 근거 안의 PR 번호는 그 줄을 끝내지 않는다. 줄 끝 `(#N merge)` 는 그 줄을 끝내므로 근거 대신 쓰지 않는다.
 
-`[wait: YYYY-MM-DD HH:MM]`(머신 로컬 시각), `[wait: 사건 <이름>]`(설정 `board.wait_events` 의 명령), `[wait: PR #N 머지]` 는 저절로 끝난다. 그 밖의 조건은 사람이 끝낸다. 표시를 바꾸는 명령은 `orch board step <항목> <번호> auto|ask|wait|plain` 이고, 띄우는 절차는 [`replying.md` 「다음 단계 이어 가기」](replying.md#다음-단계-이어-가기)가 소유한다.
+`[wait: YYYY-MM-DD HH:MM]`(머신 로컬 시각), `[wait: 사건 <이름>]`(설정 `board.wait_events` 의 명령), `[wait: PR #N 머지]` 는 저절로 끝난다. 그 밖의 조건은 사람이 끝낸다. 표시를 바꾸는 명령은 `orch board step <항목> <번호> auto|ask|wait|plain` 이고, 띄우는 방법은 `STEP-READY` 알림 끝의 `다음:` 과 `orch board auto-check --help` 에 있다.
 
 ## 갱신 담당
 
@@ -124,7 +124,7 @@ PR 머지 반영은 `board-sync.ts` 가 맡는다. 코디네이터는 결정과 
 | `orch followup done` | 배포 뒤 할 일의 확인 단계 |
 | 코디네이터 | decide, wait 상태, 꼬리표 없는 수동 단계, `[auto]`, `[ask]`, `[wait]` 표시, 끊긴 worker 정리, PR 줄의 문구, 루프가 못 붙인 사건(`BOARD-LINK-HOLD`, `BOARD-UNMATCHED`, `BOARD-SYNC-SKIP`) |
 
-판정의 원본은 `board-sync.ts` 와 `board.ts` 머리 주석이다. 자동 반영이 빠졌을 때만 사건 단계를 직접 고친다. 빠진 사건은 `orch board events` 로 본다(대화 압축 뒤의 [복원 목록](waiting.md#압축-뒤에-이어서-진행하기) 맨 앞에도 보인다).
+판정의 원본은 `board-sync.ts` 와 `board.ts` 머리 주석이다. 자동 반영이 빠졌을 때만 사건 단계를 직접 고친다. 빠진 사건은 `orch board events` 로 본다(대화 압축 뒤의 복원 목록 맨 앞에도 보인다).
 
 **DECISION-PENDING 을 받으면 코디네이터는 [`user-report.md`](user-report.md) 의 "결정 질문" 대로 사용자에게 묻는다.** 이미 물어 답을 기다리는 결정은 다시 묻지 않는다.
 

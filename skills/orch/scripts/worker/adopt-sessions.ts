@@ -24,8 +24,9 @@ import { mainCheckout } from "../lib/git.ts"
 import { orca } from "../lib/orca.ts"
 import { emit, short } from "../lib/output.ts"
 import { discoverAll, discoverSessions, handover } from "../lib/worker/sessions.ts"
+import { renderHelp, usageError } from "../lib/help/format.ts"
+import { ADOPT } from "../lib/help/worker.ts"
 
-const USAGE = "사용법: adopt-sessions.ts [--repo DIR] [--json] [--apply TERMINAL --run RUN [--spec FILE]]"
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   const options = {
     ...MAIN_GUARD_OPTIONS,
@@ -40,15 +41,15 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   try {
     values = parseArgs({ args: expandArgs(argv, options), options }).values
   } catch (error) {
-    process.stderr.write(`${USAGE}\n${(error as Error).message}\n`)
+    process.stderr.write(`${usageError(ADOPT, `${(error as Error).message}`)}\n`)
     return 2
   }
   if (values.help) {
-    console.log(USAGE)
+    console.log(renderHelp(ADOPT))
     return 0
   }
   if ((!values.apply && (values.run || values.spec)) || (values.apply && !values.run)) {
-    console.error(USAGE)
+    console.error(renderHelp(ADOPT))
     return 2
   }
   const repo = mainCheckout(values.repo ?? process.cwd())

@@ -26,12 +26,8 @@ import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { short } from "../lib/output.ts"
 import { apply, homeOf, pickSource, plan, profilesRoot, selectedProfile, stamp } from "../lib/accounts/claude-profile.ts"
-
-const USAGE = "사용법: link-claude-profile.ts [TARGET] [--from ID] [--include-state] [--apply]"
-
-const HELP_NOTE =
-  "자동 모드 허용 기준(autoMode.allow)은 워크트리의 .claude/settings.local.json 에서 먹지 않는다. push, PR, 리뷰 회신을 worker 에게 맡기는 저장소는\n" +
-  "대상 프로필의 사용자 settings.json 에 저장소를 한정한 허용 기준을 둔다(skills/orch/references/launch.md)."
+import { renderHelp, usageError } from "../lib/help/format.ts"
+import { LINK_PROFILE } from "../lib/help/worker.ts"
 
 const OPTIONS = {
   from: { type: "string" },
@@ -61,17 +57,16 @@ export function main(argv: string[]): number {
   try {
     parsed = parseArgs({ args: expandArgs(argv, OPTIONS), options: OPTIONS, allowPositionals: true })
   } catch (e) {
-    err(`${USAGE}\nlink-claude-profile: ${(e as Error).message}`)
+    err(usageError(LINK_PROFILE, `link-claude-profile: ${(e as Error).message}`))
     return 2
   }
   const { values, positionals } = parsed
   if (values.help) {
-    out(USAGE)
-    out(HELP_NOTE)
+    out(renderHelp(LINK_PROFILE))
     return 0
   }
   if (positionals.length > 1) {
-    err(`${USAGE}\nlink-claude-profile: 대상 프로필은 하나만 준다`)
+    err(usageError(LINK_PROFILE, "link-claude-profile: 대상 프로필은 하나만 준다"))
     return 2
   }
   const root = profilesRoot()

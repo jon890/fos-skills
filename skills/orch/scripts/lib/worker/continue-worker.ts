@@ -246,7 +246,7 @@ export async function continueWorker(
   const key = stopKey(target)
   const before = counted ? (readStops(repo)[key] ?? 0) : 0
   if (counted && before >= STOP_LIMIT) {
-    return { kind: "skip", reason: `${target.branch} 에 이미 ${before}번 이어 보냈다(상한 ${STOP_LIMIT}). 화면과 지시서를 코디네이터가 직접 본다` }
+    return { kind: "skip", reason: `${target.branch} 에 이미 ${before}번 이어 보냈다(상한 ${STOP_LIMIT}). 화면과 지시서를 코디네이터가 직접 보고 새 worker 로 이어받을지 정한다` }
   }
   const run = options.run ?? target.run
   const note = counted ? stoppedNote(target.pr?.number ?? null) : target.pr ? continueNote(target.pr.number) : earlyNote()

@@ -45,18 +45,10 @@ import { run } from "../lib/proc.ts"
 import { short } from "../lib/output.ts"
 import { prepareFixDraftRelease } from "../lib/board/fix-hold.ts"
 import { workerRows, worktreePaths } from "../lib/worker/workers.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { REPORT } from "../lib/help/worker.ts"
 
-const USAGE = [
-  "사용법: orch worker report [--from <터미널>] [--task-id <Task>] [--dispatch-id <Dispatch>]",
-  "                           (--ready <PR> [--head <SHA>] [--body <덧붙임>] | --body <본문> | --body-file <파일>) [--subject <제목>]",
-  "--from 이 없으면 ORCA_TERMINAL_HANDLE, Task 와 Dispatch 가 없으면 Orca 조회와 띄운 기록으로 채운다. 못 찾으면 dispatch 머리말의 값을 준다.",
-  "준비됨은 merge_ready 로, 검증 요청은 question 으로 보내 코디네이터를 깨운다.",
-  "--ready 는 첫 줄을 `준비됨 #<PR>, head <SHA>` 로 만든다. --head 가 없으면 PR head 를 읽는다.",
-  "지금 폴더 HEAD 나 PR 브랜치를 체크아웃한 워크트리의 HEAD 와 다르면 보내지 않고 2 로 끝난다. 그 SHA 가 맞으면 --head 로 준다.",
-  "PR head 를 읽지 못하면 로컬 HEAD 를 쓰고 경고한다.",
-  "0 REPORTED 면 턴을 끝낸다. 1 이면 수정 요청 Draft 오류 안내를 따른다. 2 는 인자나 전송 실패다. 4 PASSIVE 면 orch worker ask 로 같은 내용을 묻는다.",
-].join("\n")
-
+const USAGE = renderHelp(REPORT)
 const SHA = /^[0-9a-f]{40}$/i
 
 type Json = Record<string, unknown>

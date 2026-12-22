@@ -2,7 +2,7 @@
 //
 // 앞 PR 이 머지되면 같은 파일을 고친 뒤 PR 이 충돌한다. GitHub 의 CONFLICTING 표시는 아무도 보지 않으면
 // 그 PR 의 worker 는 모른 채 끝나고, 머지 큐에 넣은 뒤에야 STOP 으로 드러난다.
-// 충돌은 그 PR 을 만든 worker 가 이어 받는다(skills/orch/references/replying.md 「충돌과 리뷰 반영은 만든 worker 가 이어 받는다」).
+// 충돌은 그 PR 을 만든 worker 가 이어 받는다(SKILL.md 5단계).
 // 새 worker 는 어느 경우에도 띄우지 않는다. 로컬 자원을 아끼기 위해서다.
 //
 // 사용법:

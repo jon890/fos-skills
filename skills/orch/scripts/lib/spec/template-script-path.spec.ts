@@ -55,7 +55,7 @@ test("공통 지시서의 표지 항목은 규칙 한 줄과 하위 bullet 이�
 })
 
 for (const [name, command, helpText] of [
-  ["worker-ask", "worker ask", /SENT-RUN.*\n.*5 면/],
+  ["worker-ask", "worker ask", /0 ASKED 나 3 이면 턴을 끝내고[\s\S]*3 SENT-RUN, 5 출력된 메시지를 읽고/],
   ["migration", "queue reserve", /renewed.*기존 파일/],
   ["wait-in-turn", "queue gate", /GATE-FAIL.*다시 검사/],
   ["feedback-add", "feedback add", /--structural/],
@@ -89,9 +89,6 @@ test("작업 위치의 저장소 설정이 깨져 있어도 ORCH_DIR 을 준 명
 
 test("자동 리뷰 workflow 를 바꾼 경우 독립 리뷰를 요청한다", () => {
   const policy = ruleBodies(template).get("review-workflow")?.body ?? ""
-  const replying = readFileSync(new URL("../../../references/replying.md", import.meta.url), "utf8")
-  for (const text of [policy, replying]) {
-    assert.match(text, /workflow/)
-    assert.match(text, /review-fix/)
-  }
+  assert.match(policy, /workflow/)
+  assert.match(policy, /review-fix/)
 })

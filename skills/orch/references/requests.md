@@ -36,6 +36,7 @@
 | `LOOP-START-UNBOUND <Run>` | 이 터미널이 Run 에 묶이지 않았다. 다음 `LOOP-REBIND` 줄의 명령을 따른다. Orca 에 Run 이 남아 있으면 `run-use` 로 묶고 다시 시작한다. Run 이 사라졌으면 `run-create` 뒤 `orch loop start` 를 실행한다. 조회 실패는 `RUN-LOOKUP-UNKNOWN` 으로 알린다 |
 | `LOOP-REPLACE-HELD <옛 터미널> …` | 앞 코디네이터가 일하고 있다. `LOOP-REBIND` 명령으로 Run 을 앞 터미널에 되돌린다 |
 | `LOOP-START-FENCED <Run> <묶인 Run>` | 이 터미널은 다른 Run 에 묶여 있다. 시작할 Run 의 코디네이터 세션에서 실행한다 |
+| `LOOP-START-FENCED <Run> <묶인 Run 또는 unknown> loop` | 도는 루프가 다른 Run 에 묶여 있다. 그 루프가 맡은 Run 이 모두 빠진 뒤 다시 실행한다 |
 | `LOOP-START-OTHER-COORDINATOR <Run> …` | Run 이 다른 코디네이터 터미널에 묶여 있어요. 이 세션이 맡을 Run 이면 안내에 나온 `orca orchestration run-use` 로 묶고 다시 시작해요 |
 | `LOOP-START-OTHER-REPO <Run> …` | Orca 에 등록된 다른 저장소의 루프가 이미 이 Run 을 맡고 있어요. 이 저장소에서 쓸 Run 을 `orca orchestration run-create` 로 만들고 다시 시작해요 |
 

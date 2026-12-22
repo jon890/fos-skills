@@ -21,6 +21,7 @@ import type { HookExec } from "../lib/coordinator/events.ts"
 import type { RunResult } from "../lib/proc.ts"
 import { CLAUDE_LIMIT_QUOTED, CODEX_APPROVAL, CODEX_LIMIT_REQUEST, CODEX_RECOVERED } from "../../tests/fixtures/worker-screens.ts"
 import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
+import { noticeHead } from "../../tests/helpers/notice-head.ts"
 
 const SCRIPT = fileURLToPath(new URL("./orch-loop.ts", import.meta.url))
 
@@ -207,9 +208,9 @@ function runEvents(run: string): Json[] {
   return [...sentRunEvents(run), ...queuedNotices(orchFile(), run)]
 }
 
-function sentRunEvents(run: string): Json[] {
+function sentRunEvents(run: string, read = noticeHead): Json[] {
   return jsonl(join(tmp, "orca-calls.jsonl")).flatMap((args: any) =>
-    args[1] === "send" && args[args.indexOf("--to") + 1] === `run:${run}` ? [{ ...JSON.parse(args[args.indexOf("--payload") + 1]), text: args[args.indexOf("--body") + 1] }] : [],
+    args[1] === "send" && args[args.indexOf("--to") + 1] === `run:${run}` ? [{ ...JSON.parse(args[args.indexOf("--payload") + 1]), text: read(args[args.indexOf("--body") + 1]) }] : [],
   )
 }
 
@@ -1080,7 +1081,7 @@ describe("움직임 확인", () => {
         }),
       )
     const notices = () =>
-      sentRunEvents("A")
+      sentRunEvents("A", (body) => body)
         .filter((row) => row.kind === "IDLE-ITEM")
         .map((row) => {
           // 판정 글은 `다음:` 앞까지다. 뒤에는 할 일이 붙는다

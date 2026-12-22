@@ -26,8 +26,8 @@ import { continueWorker, STOP_LIMIT } from "../lib/worker/continue-worker.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { readLaunch } from "../lib/launch/launched.ts"
 import { oneLine } from "../lib/output.ts"
-
-const USAGE = "사용법: continue-worker.ts --dispatch ID [--run ID] [--repo DIR]"
+import { renderHelp, usageError } from "../lib/help/format.ts"
+import { CONTINUE } from "../lib/help/worker.ts"
 
 export async function main(argv: string[]): Promise<number> {
   const options = { ...MAIN_GUARD_OPTIONS, dispatch: { type: "string" }, run: { type: "string" }, repo: { type: "string" }, help: { type: "boolean", short: "h" } } as const
@@ -35,15 +35,15 @@ export async function main(argv: string[]): Promise<number> {
   try {
     values = parseArgs({ args: expandArgs(argv, options), options }).values
   } catch (e) {
-    process.stderr.write(`${USAGE}\ncontinue-worker: ${(e as Error).message}\n`)
+    process.stderr.write(`${usageError(CONTINUE, `continue-worker: ${(e as Error).message}`)}\n`)
     return 2
   }
   if (values.help) {
-    process.stdout.write(`${USAGE}\n`)
+    process.stdout.write(`${renderHelp(CONTINUE)}\n`)
     return 0
   }
   if (!values.dispatch) {
-    process.stderr.write(`${USAGE}\ncontinue-worker: --dispatch 가 필요하다\n`)
+    process.stderr.write(`${usageError(CONTINUE, "continue-worker: --dispatch 가 필요하다")}\n`)
     return 2
   }
   const fallbackRepo = mainCheckout(values.repo ?? process.cwd())

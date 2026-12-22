@@ -69,11 +69,11 @@ import { selectionsOf } from "../lib/spec/spec.ts"
 import { readSpecFrontmatter, specDiagnostics } from "../lib/spec/spec-frontmatter.ts"
 import { fillSelectionDefaults, leftTerminals, selectionReject, uncommitted } from "./launch-worker.ts"
 import { limitedDispatches, limitedProviders, recordWorkerLimited } from "../lib/worker/worker-limited.ts"
+import { renderHelp, usageError } from "../lib/help/format.ts"
+import { RELAUNCH } from "../lib/help/worker.ts"
 
 type Json = Record<string, unknown>
 
-const USAGE =
-  "사용법: relaunch-worker.ts --dispatch ID --run ID [--repo DIR] [--limited] [--dirty-ack REASON] [--working-ack REASON] [--lint-ack REASON] [--grade-ack REASON] [--watch SEC] [--not-main REASON] [-- WORKER_ARGS...]"
 // 자식 launch-worker 는 워크트리 대기, worker-start, --watch 를 모두 기다린다. --watch 초에 이만큼 더 준다
 const LAUNCH_MS = 900_000
 const SHOWN = 50
@@ -358,11 +358,11 @@ function again(a: Args): string {
 export async function main(argv: string[], execute: typeof runAsync = runAsync): Promise<number> {
   const a = parse(argv)
   if (a === "help") {
-    out(USAGE)
+    out(renderHelp(RELAUNCH))
     return 0
   }
   if (typeof a === "string") {
-    process.stderr.write(`${USAGE}\nrelaunch-worker: ${a}\n`)
+    process.stderr.write(`${usageError(RELAUNCH, `relaunch-worker: ${a}`)}\n`)
     return 2
   }
   let t: Target

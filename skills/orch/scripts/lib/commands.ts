@@ -668,7 +668,7 @@ export const COMMANDS: Command[] = ROWS.map((r) => ({
   readOnly: () => false,
   legacy: null,
   ...r,
-  ...(r.group === "wait" || (r.group === "worker" && r.verb === "nudge") ? { retired: { since: "orca-wake", doc: "skills/orch/references/waiting.md" } } : {}),
+  ...(r.group === "wait" || (r.group === "worker" && r.verb === "nudge") ? { retired: { since: "orca-wake", doc: "skills/orch/SKILL.md" } } : {}),
 }))
 
 export const GROUPS: string[] = [...new Set(COMMANDS.map((c) => c.group))]

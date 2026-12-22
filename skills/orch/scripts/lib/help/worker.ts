@@ -1,0 +1,249 @@
+// worker 묶음의 도움말. 코디네이터가 worker 를 띄우고 답하고 이어 맡기는 명령과, worker 가 묻고 보고하는 명령이다.
+// 출력 줄과 내부 동작은 scripts/worker/ 의 각 파일 머리 주석에 둔다.
+import type { HelpDoc } from "./format.ts"
+
+const REPO: [string, string] = ["--repo", "대상 저장소(기본 주 checkout)"]
+const RUN: [string, string] = ["--run", "Run(기본 이 터미널의 Run)"]
+const DISPATCH: [string, string] = ["--dispatch", "대상 dispatch"]
+const NOT_MAIN: [string, string] = ["--not-main", "이유. 메인이 아닌 Run 에서 우회해 쓴다"]
+const ACKS: [string, string][] = [
+  ["--dirty-ack", "이유. 커밋 안 된 변경을 새 worker 가 이어받는다"],
+  ["--lint-ack", "이유. spec-lint 가 막은 지시서로 띄운다"],
+  ["--grade-ack", "이유. 낮은 리뷰 모델로 띄운다"],
+]
+const WATCH: [string, string] = ["--watch", "시작을 지켜볼 초"]
+
+export const LAUNCH: HelpDoc = {
+  command: "orch worker launch",
+  purpose: "지시서를 검사하고 워크트리를 만들어 worker 를 띄운다. 후속 지시는 orch worker send --spec, 끊긴 worker 는 orch worker resume 이 먼저다.",
+  args: "--spec <지시서> (--name <이름> | --worktree <폴더> | --task <Task>) [옵션] [-- <worker 인자>]",
+  options: [
+    ["--spec", "지시서 파일"],
+    ["--name, --base", "새 워크트리 이름, 갈라낼 브랜치"],
+    ["--worktree", "기존 워크트리에서 띄운다"],
+    ["--resume-remote", "원격의 같은 브랜치를 이어받는다"],
+    ["--task", "있는 Task 를 다시 띄운다"],
+    ["--retry-of", "실패한 dispatch. --task 와 함께"],
+    ["--origin, --continued-from", "returned 나 stopped, 이어받는 앞 dispatch"],
+    ["--limited-provider", "이번에 건너뛸 제공자"],
+    ["--no-pr", "PR 없는 일로 기록한다"],
+    ["--preflight", "검사만 한다. --task 와 함께"],
+    WATCH,
+    ...ACKS,
+    RUN,
+    REPO,
+    NOT_MAIN,
+  ],
+  exit: "0 띄웠거나 대기 목록에 넣었다, 1 거부나 실패, 2 사용법 오류, 3 터미널을 이어 쓸 수 없다, 4 쓸 수 없는 모델이나 effort, 5 지시서 검사가 막았다",
+}
+
+export const SEND: HelpDoc = {
+  command: "orch worker send",
+  purpose:
+    "worker 에게 답이나 지시를 보내고 깨운다. 사용자가 정할 질문은 사용자에게 먼저 묻고, 고른 답을 그대로 보낸다. 질문의 답은 --reply-to, 무관한 지시는 --no-reply. 끝난 worker 에게는 --spec 으로 새 일만 준다. 끝난 worker 의 막힘에는 답하지 않는다(다시 깨어난다). orca orchestration worker-release 로 닫는다.",
+  args: "--dispatch <id> (--body <글> | --body-file <파일> | --spec <지시서>) [옵션]",
+  options: [
+    DISPATCH,
+    ["--body, --body-file", "보낼 글. 결정 블록이 여럿이면 `D1=<답>` 을 블록 순서대로 한 줄씩. 사용자가 스펙을 확인했으면 `사용자 확인: YYYY-MM-DD`"],
+    ["--reply-to", "답할 질문 id"],
+    ["--no-reply", "질문에 연결하지 않는다"],
+    ["--spec", "후속 지시서. 충돌과 리뷰 반영은 PR 을 만든 worker 에게"],
+    ["--fix-pr", "PR 을 Draft 로 바꾸고 수정을 요청한다"],
+    ["--take-over", "--fix-pr 의 요청을 다른 worker 에게 넘긴다"],
+    ["--hold", "기다릴 조건. 다음 메시지까지 재촉하지 않는다. 오래 멈추려면 orch worker pause"],
+    ["--note, --origin", "--spec 에 붙일 말, returned 나 stopped"],
+    ["--agent, --model, --effort", "새로 띄우게 될 때의 조합"],
+    RUN,
+    NOT_MAIN,
+  ],
+  exit: "0 전달했다, 1 다시 띄우기 실패, 2 사용법이나 지시서 오류, 3 끝난 worker 라 보내지 못했다, 5 Orca 오류, 6 worker 가 한도 화면이나 선택 창에 있어 보내지 않았다",
+}
+
+export const SCREEN: HelpDoc = {
+  command: "orch worker screen",
+  purpose: "worker 터미널의 화면이 작업 중인지, 입력을 기다리는지 한 낱말로 낸다. 화면 글은 orca terminal read 로 본다.",
+  args: "<터미널>",
+  options: [],
+  exit: "0 읽었다, 2 사용법 오류, 5 Orca 오류",
+}
+
+export const REPORT: HelpDoc = {
+  command: "orch worker report",
+  purpose: "worker 가 코디네이터를 깨워 보고한다. 0 이면 턴을 끝낸다.",
+  args: "(--ready <PR> [--head <SHA>] [--body <덧붙임>] | --body <본문> | --body-file <파일>) [옵션]",
+  options: [
+    ["--ready", "`준비됨 #<PR>, head <SHA>` 를 보낸다. orch queue gate 가 GATE-OK 인 뒤에 쓰고, 새 커밋을 올리면 다시 보낸다"],
+    ["--head", "준비된 SHA(기본 PR head). 로컬 HEAD 와 PR head 가 다르면 보내지 않으므로 맞는 값을 준다"],
+    ["--body, --body-file", "검증 요청이나 덧붙일 글. 대신 게시할 파일은 절대경로로 적는다"],
+    ["--subject", "제목"],
+    ["--from", "보내는 터미널(기본 ORCA_TERMINAL_HANDLE)"],
+    ["--task-id, --dispatch-id", "Task 와 Dispatch(기본 Orca 조회). 못 찾으면 dispatch 머리말의 값을 준다"],
+  ],
+  exit: "0 REPORTED, 1 수정 요청의 Draft 를 풀지 못했다(안내를 따른다), 2 인자나 전송 실패, 4 PASSIVE(같은 글을 orch worker ask 로 보낸다)",
+}
+
+export const ASK: HelpDoc = {
+  command: "orch worker ask",
+  purpose: `worker 가 코디네이터에게 묻는다. 0 ASKED 나 3 이면 턴을 끝내고, 깨어나면 orca orchestration check 로 답을 읽는다. 사용자가 정할 결정은 --decision 과 아래 블록을 4개까지 쓴다.
+  결정: 무엇을 정하는지 한 줄
+  배경: 왜 지금 정해야 하는지
+  선택지:
+  - 이름: 고르면 생기는 결과
+  - 이름: 고르면 생기는 결과
+  권장: 이름. 이유
+화면 결정에는 \`종류: 화면\` 과 \`시안: <HTML 절대경로>\` 줄을 더한다.`,
+  args: "(--question <글> | --question-file <파일>) [옵션]",
+  options: [
+    ["--question, --question-file", "질문"],
+    ["--decision", "사용자 결정 질문"],
+    ["--expires-at", "값의 만료 시각(ISO 8601). 기기 코드는 준비 신호를 먼저 묻고, 답을 받은 뒤 새 값을 보낸다"],
+    ["--check-answer", "받은 답에 블록마다 답이 있는지 본다"],
+    ["--temp-ok", "질문의 임시 폴더 경로는 기록용이다"],
+    ["--force", "읽지 않은 메시지가 있어도 묻는다"],
+    ["--options", "쉼표로 나눈 선택지"],
+    ["--from, --run", "보내는 터미널, Run"],
+  ],
+  exit: "0 보냈거나 답을 받았다, 2 오류 안내를 따른다, 3 SENT-RUN, 5 출력된 메시지를 읽고 아직 필요하면 다시 묻는다",
+}
+
+export const ADOPT: HelpDoc = {
+  command: "orch worker adopt",
+  purpose: "이전 세션에서 떨어진 worker 터미널을 찾는다. 목록을 검토한 뒤 이어받을 것만 --apply 한다.",
+  args: "[--apply <터미널> [--spec <지시서>]] [옵션]",
+  options: [["--apply", "이 Run 에 연결할 터미널"], ["--spec", "그 worker 의 지시서"], ["--json", "JSON 으로 낸다"], RUN, REPO, NOT_MAIN],
+  exit: "0 목록이나 연결 성공, 1 실패, 2 사용법 오류, 3 직접 이어받아야 한다",
+}
+
+export const PAUSE: HelpDoc = {
+  command: "orch worker pause",
+  purpose:
+    "worker 에게 하던 변경을 커밋하고 기다리게 한다. 메시지를 더 보내도 풀리지 않고 unpause 로만 풀린다. 그동안 재촉과 완료 보고 되돌리기를 하지 않고, CI 실패와 충돌, 머지 알림은 그대로 간다. 멈춘 worker 는 orch status 의 PAUSED 줄에 보인다. 이어 맡겨 생긴 새 dispatch 는 멈춰 있지 않다.",
+  args: "--dispatch <id> --reason <이유>",
+  options: [DISPATCH, ["--reason", "멈추는 이유. 사용자 결정이면 날짜도 적는다"], NOT_MAIN],
+  exit: "0 멈췄다, 1 조회나 전송 실패, 2 사용법 오류, 3 이미 끝난 worker",
+}
+
+export const UNPAUSE: HelpDoc = {
+  command: "orch worker unpause",
+  purpose: "일시 중지를 풀고 이어 하게 한다. 끊긴 worker 를 다시 띄우는 명령은 orch worker resume 이다.",
+  args: "--dispatch <id>",
+  options: [DISPATCH, NOT_MAIN],
+  exit: "0 풀었다, 1 조회나 전송 실패, 2 사용법 오류, 3 멈춘 표시가 없거나 끝난 worker",
+}
+
+export const RESUME: HelpDoc = {
+  command: "orch worker resume",
+  purpose: "끊기거나 한도로 멈춘 worker 의 앞 세션을 같은 워크트리에서 이어 띄운다. 실패하면 출력의 NEXT 를 따른다. 제공자를 바꾸려면 orch worker relaunch.",
+  args: "--dispatch <id> [옵션]",
+  options: [DISPATCH, ["--timeout-ms", "세션이 뜨기를 기다릴 시간"], ["--run", "Run(기본 그 dispatch 의 Run)"], REPO, NOT_MAIN],
+  exit: "0 이어 띄웠거나 대기 목록에 넣었다, 2 사용법 오류, 그 밖은 이어지지 않았다",
+}
+
+export const WAIT_LIST: HelpDoc = {
+  command: "orch worker wait-list",
+  purpose: "자리나 메모리를 기다리는 띄우기 목록을 낸다. 자리가 나면 루프가 띄운다.",
+  args: "[--json] [--repo DIR]",
+  options: [["--json", "JSON 으로 낸다"], REPO],
+  exit: "0 성공, 1 읽기 실패",
+}
+
+export const WAIT_DROP: HelpDoc = {
+  command: "orch worker wait-drop",
+  purpose: "띄우기 대기 목록에서 항목을 뺀다.",
+  args: "<대기 id> [옵션]",
+  options: [REPO, NOT_MAIN],
+  exit: "0 뺐다, 1 그 항목이 없거나 실패",
+}
+
+export const RELAUNCH: HelpDoc = {
+  command: "orch worker relaunch",
+  purpose:
+    "한도에 걸린 worker 를 같은 워크트리와 Task 로 다음 제공자에서 다시 띄운다. 먼저 남은 커밋과 변경을 보고 지시서에 이어서 할 일을 적는다. 사용자에게는 묻지 않고 바꾼 결과만 알린다. 쓸 제공자가 없다고 거부될 때만 풀리는 시각을 알린다(사용자 결정 2026-12-18).",
+  args: "--dispatch <id> [옵션] [-- --agent <에이전트> --model <모델> [--effort <effort>]]",
+  options: [
+    DISPATCH,
+    ["--agent, --model, --effort", "조합을 직접 고른다. 지시서의 worker 칸도 맞춘다"],
+    ["--limited", "화면으로 알 수 없어도 한도에 걸린 것으로 본다"],
+    ["--working-ack", "이유. 작업 중으로 보이는 worker 를 닫고 띄운다"],
+    ...ACKS,
+    WATCH,
+    RUN,
+    REPO,
+    NOT_MAIN,
+  ],
+  exit: "0 RELAUNCHED, 1 지시서를 고치거나 NEXT 를 따른다, 2 사용법 오류, 3 거부(옛 worker 는 그대로다)",
+}
+
+export const CONTINUE: HelpDoc = {
+  command: "orch worker continue",
+  purpose: "보고 없이 턴을 끝냈거나 머지 전에 완료를 보고한 worker 에게 같은 지시서로 남은 일을 이어 맡긴다. 같은 단계에 횟수 상한이 있다.",
+  args: "--dispatch <id> [옵션]",
+  options: [DISPATCH, ["--run", "Run(기본 그 dispatch 의 Run)"], REPO, NOT_MAIN],
+  exit: "0 이어 맡겼다, 1 조회나 전송 실패, 2 사용법 오류, 3 이어 맡길 대상이 아니다",
+}
+
+export const MAKE_WORKTREE: HelpDoc = {
+  command: "orch worker worktree",
+  purpose: "지시서의 브랜치로 워크트리만 만든다. orch worker launch 가 대신 부르므로 직접 쓸 일은 드물다.",
+  args: "[<저장소>] --spec <지시서> --name <이름> [옵션]",
+  options: [["--spec", "지시서 파일"], ["--name", "워크트리 이름"], ["--base", "갈라낼 브랜치"], ["--resume-remote", "원격의 같은 브랜치를 이어받는다"], REPO, NOT_MAIN],
+  exit: "0 만들었다, 1 거부나 실패, 2 사용법이나 지시서 오류",
+}
+
+export const CHECK: HelpDoc = {
+  command: "orch worker check",
+  purpose: "워크트리의 브랜치가 지시서와 맞는지 본다.",
+  args: "<워크트리> --spec <지시서>",
+  options: [["--spec", "지시서 파일"]],
+  exit: "0 맞다, 1 다르다, 2 사용법이나 지시서 오류",
+}
+
+export const DENY: HelpDoc = {
+  command: "orch worker deny",
+  purpose: "워크트리의 권한 설정에 worker 금지 규칙과 orch pr reply 허용을 넣는다. orch worker launch 가 자동으로 부른다.",
+  args: "<워크트리>",
+  options: [],
+  exit: "0 썼거나 이미 있다, 1 git 이 추적하는 파일이라 쓰지 않았다, 2 사용법 오류나 읽기 실패",
+}
+
+export const LINK_PROFILE: HelpDoc = {
+  command: "orch worker link-profile",
+  purpose:
+    "Claude 프로필의 설정을 기준 프로필에 맞춘다. 기본은 미리보기다. 자동 모드 허용(autoMode.allow)은 워크트리 설정에서 먹지 않으므로 대상 프로필의 사용자 settings.json 에 저장소를 한정해 둔다.",
+  args: "[<대상>] [옵션]",
+  options: [
+    ["--from", "기준 프로필"],
+    ["--include-state", "상태 파일도 맞춘다"],
+    ["--apply", "실제로 바꾼다"],
+  ],
+  exit: "0 맞췄거나 바꿀 것이 없다, 1 프로필이 없다, 2 사용법 오류",
+}
+
+export const LIMIT_CLEAR: HelpDoc = {
+  command: "orch worker limit-clear",
+  purpose: "제공자의 사용 한도가 풀린 것을 확인했을 때 확인 알림을 끝내고 새 띄우기의 후보로 되돌린다. 초기화 시각이 있는 한도는 그 시각까지 그대로다. 24시간이 지나면 저절로 정리된다.",
+  args: "<claude|codex|grok> [--run ID]",
+  options: [RUN],
+  exit: "0 LIMIT-CLEARED, 1 저장 오류, 2 사용법 오류",
+}
+
+export const WORKER_HELP: Record<string, HelpDoc> = {
+  "worker launch": LAUNCH,
+  "worker send": SEND,
+  "worker screen": SCREEN,
+  "worker report": REPORT,
+  "worker ask": ASK,
+  "worker adopt": ADOPT,
+  "worker pause": PAUSE,
+  "worker unpause": UNPAUSE,
+  "worker resume": RESUME,
+  "worker wait-list": WAIT_LIST,
+  "worker wait-drop": WAIT_DROP,
+  "worker relaunch": RELAUNCH,
+  "worker continue": CONTINUE,
+  "worker worktree": MAKE_WORKTREE,
+  "worker check": CHECK,
+  "worker deny": DENY,
+  "worker link-profile": LINK_PROFILE,
+  "worker limit-clear": LIMIT_CLEAR,
+}

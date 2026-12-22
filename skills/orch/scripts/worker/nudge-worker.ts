@@ -5,6 +5,8 @@ import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { orcaJson } from "../lib/orca.ts"
 import { classify, LINE_BREAK, screenLines } from "../core/screen.ts"
+import { renderHelp } from "../lib/help/format.ts"
+import { SCREEN } from "../lib/help/worker.ts"
 import { retiredMain } from "../lib/retired.ts"
 
 // readInput 은 --classify 가 읽을 화면 글이다. 기본은 표준 입력이고, 테스트가 바꿔 넣는다
@@ -20,7 +22,7 @@ export function main(argv: string[], readInput: () => string = () => readFileSyn
     return 2
   }
   if (values.help) {
-    console.log("사용법: orch worker screen <터미널> | nudge-worker.ts --classify")
+    console.log(renderHelp(SCREEN))
     return 0
   }
   if (values.classify) {

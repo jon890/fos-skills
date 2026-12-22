@@ -1,0 +1,125 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { modelItemId } from "../../core/model-names.ts"
+import { LOOP_NEXT } from "./loop.ts"
+import { nextAction, splitNext } from "./next.ts"
+import { hasNotice, noticeBody, noticeNext } from "./notices.ts"
+
+test("한 줄 알림은 원래 글 뒤에 할 일을 붙이고 떼면 원래 글이 나온다", () => {
+  const body = noticeBody("WORKER-STALLED", "ctx_1 45분 움직임 없음")
+  assert.equal(splitNext(body).head, "ctx_1 45분 움직임 없음")
+  assert.match(body, / 다음: .*orch worker send --dispatch ctx_1 --no-reply/)
+})
+
+test("여러 줄 알림은 할 일을 마지막 줄에 따로 둔다", () => {
+  const lines = noticeBody("WORKER-LOST", "사라진 worker\n- ctx_1 feat/a").split("\n")
+  assert.deepEqual(lines.slice(0, 2), ["사라진 worker", "- ctx_1 feat/a"])
+  assert.match(lines[2], /^다음: .*orch worker resume/)
+})
+
+test("주소로 끝나는 알림은 주소에 마침표를 붙이지 않는다", () => {
+  assert.match(noticeBody("EXTERNAL-PR-REPLY", "#7 https://github.example/o/r/pull/7"), /pull\/7 다음: /)
+})
+
+test("할 일이 없는 알림은 본문을 그대로 보낸다", () => {
+  assert.equal(noticeBody("BOT-PR-QUEUED", "#7 넣었다"), "#7 넣었다")
+})
+
+test("본문에 이미 할 일이 있으면 다시 붙이지 않는다", () => {
+  const text = "a 2. 구현. 다음: worker 를 띄운다"
+  assert.equal(noticeBody("IDLE-ITEM", text), text)
+})
+
+test("저장소 전체의 CI 실패나 리뷰 한도는 worker 에게 고치라고 하지 않는다", () => {
+  assert.match(noticeNext("CI-FAILED", "#7 test: 취소만 있음") ?? "", /worker 에게 고치라고 하지 않/)
+  assert.match(noticeNext("CI-FAILED", "#7 review: 리뷰 계정 한도로 실패했다(초기화 시각 모름). 고칠 실패가 아니다") ?? "", /worker 에게 고치라고 하지 않/)
+  assert.match(noticeNext("CI-FAILED", "#7 test: 실패") ?? "", /orch worker send/)
+})
+
+test("고칠 CI 실패가 리뷰 한도와 섞여 worker 에게 가지 못했으면 후속 지시를 보내라고 한다", () => {
+  for (const told of ["살아 있는 dispatch 없음", "보내지 못했다(종료 코드 1)", "Run id 없음"]) {
+    const next = noticeNext("CI-FAILED", `#7 test, review: ${told}; 리뷰 계정 한도: review(초기화 시각 모름)`) ?? ""
+    assert.match(next, /orch worker send/, told)
+    assert.doesNotMatch(next, /고치라고 하지 않/, told)
+  }
+})
+
+test("worker 가 고칠 일은 살아 있는 worker 와 끝난 worker 에게 보내는 명령을 나눠 준다", () => {
+  for (const [kind, text] of [
+    ["CI-FAILED", "#7 test: 보내지 못했다(종료 코드 5)"],
+    ["QUEUE-CONFLICT", "7 update-branch 가 충돌로 실패했다"],
+    ["CONFLICT-ORPHAN", "7 worker 를 찾지 못했다"],
+  ]) {
+    const next = noticeNext(kind, text) ?? ""
+    assert.match(next, /살아 있으면 `orch worker send --dispatch <id> --no-reply --body /, kind)
+    assert.match(next, /끝났으면 `orch worker send --dispatch <id> --spec /, kind)
+  }
+})
+
+test("이슈를 항목에 붙이지 못했으면 새 이슈를 만들 수 있는 명령 대신 붙이는 명령을 준다", () => {
+  assert.equal(noticeNext("ISSUE-ORPHAN", "item-a #3: 다시 띄우거나 orch board issue item-a --attach 로 붙인다") ?? "", "")
+  assert.match(noticeNext("ISSUE-ATTACH-REFUSED", "item-a: 이슈가 닫혔다") ?? "", /orch board issue <항목> --attach <번호>/)
+})
+
+test("자동 진행 단계는 확인 명령을, 물어볼 단계는 승인 카드를 할 일로 준다", () => {
+  assert.match(noticeNext("STEP-READY", "item-a auto 2. [auto] 배포") ?? "", /orch board auto-check item-a/)
+  assert.match(noticeNext("STEP-READY", "item-a ask 3. [ask] 배포") ?? "", /orch board approval add step-item-a-3 .*--step 3/)
+})
+
+test("차례가 된 PR 줄은 단계 번호가 없어 승인 카드 대신 채팅으로 묻고 PR 줄 번호로 띄우게 한다", () => {
+  const next = noticeNext("STEP-READY", "item-a ask PR2 화면") ?? ""
+  assert.match(next, /사용자에게 묻는다/)
+  assert.match(next, /board\.pr_row 에 2/)
+  assert.doesNotMatch(next, /--kind step|orch board step|<번호>/)
+})
+
+test("이슈 닫기나 연결이 실패하면 루프가 다시 하므로 거절될 명령을 안내하지 않는다", () => {
+  const next = noticeNext("ISSUE-ERROR", "item-a: 이슈를 닫지 못했다: HTTP 502") ?? ""
+  assert.match(next, /루프가 다음 틱에 다시 한다/)
+  assert.doesNotMatch(next, /orch board issue/)
+  assert.match(noticeNext("ISSUE-SKIP", "item-a: 이유") ?? "", /orch board issue/)
+})
+
+test("tick 핸들러 실패는 시간 초과, 앞 실행의 잠금, 예외를 나눠 안내한다", () => {
+  assert.match(noticeNext("HOOK-FAIL", "tick timeout") ?? "", /hooks\.timeouts\.tick/)
+  assert.match(noticeNext("HOOK-FAIL", "tick lock") ?? "", /다음 틱에 다시 돈다/)
+  assert.match(noticeNext("HOOK-FAIL", "tick 1") ?? "", /예외를 찾아/)
+})
+
+test("한도 화면이나 선택 창 때문에 보내지 못한 알림은 루프가 다시 보낼 것과 대신 전할 것을 나눈다", () => {
+  const ci = noticeNext("CI-FAILED", "#7 test: 보내지 못했다(종료 코드 6)") ?? ""
+  assert.match(ci, /할 일이 없다/)
+  assert.doesNotMatch(ci, /orch worker send/)
+  assert.match(noticeNext("QUEUE-DROPPED", "#7 충돌. ctx_w 에 보내지 못했다(send-to-worker 종료 코드 6). 이 이유를 worker 에게 대신 전한다") ?? "", /이유를 대신 전하고/)
+  assert.doesNotMatch(noticeNext("QUEUE-DROPPED", "#7 충돌") ?? "", /대신 전하고/)
+})
+
+test("새 모델 알림은 이름에 점이 있어도 보드에 만든 항목 id 를 가리킨다", () => {
+  const next = noticeNext("MODEL-NEW", "gpt-5.7-codex 새 모델") ?? ""
+  assert.ok(next.includes(`${modelItemId("gpt-5.7-codex")} `), next)
+  assert.doesNotMatch(next, /5\.7/)
+})
+
+test("다른 큐가 맡았거나 루프가 다시 판정하는 자동 머지는 직접 다시 걸라고 하지 않는다", () => {
+  for (const end of ["QUEUE-DUP 7 4242", "QUEUE-CLAIM-FAIL 7", "JOIN-DECLINED 7", "JOIN-HELD 7"]) {
+    const next = noticeNext("AUTO-MERGE-END", `#7 ${end} log=/tmp/queue.log`) ?? ""
+    assert.match(next, /직접 다시 걸지 않는다/, end)
+    assert.doesNotMatch(next, /orch queue merge/, end)
+  }
+  assert.match(noticeNext("AUTO-MERGE-END", "#7 QUEUE-HELD 7 log=/tmp/queue.log") ?? "", /orch queue merge/)
+})
+
+test("대기하던 띄우기가 실패하면 본문이 준 명령을 먼저 따르게 한다", () => {
+  assert.match(noticeNext("LAUNCH-WAIT-FAILED", "id-1 orch worker resume\n이유\nNEXT orch worker relaunch") ?? "", /NEXT 줄이 있으면 그 명령/)
+})
+
+test("루프 합류가 막히면 터미널이 다른 때와 도는 루프가 다른 때를 나눠 안내한다", () => {
+  assert.match(nextAction("LOOP-START-FENCED r1 X", LOOP_NEXT) ?? "", /Run r1 의 코디네이터 터미널에서 부른다/)
+  assert.match(nextAction("LOOP-START-FENCED r1 unknown", LOOP_NEXT) ?? "", /^Run r1 의 코디네이터 터미널에서 부른다/)
+  for (const bound of ["X", "unknown"]) assert.match(nextAction(`LOOP-START-FENCED r1 ${bound} loop`, LOOP_NEXT) ?? "", /도는 루프가 맡은 Run 이 모두 빠진 뒤/)
+})
+
+test("모르는 알림 이름은 규칙이 없다고 답한다", () => {
+  assert.equal(hasNotice("CI-FAILED"), true)
+  assert.equal(hasNotice("NO-SUCH-NOTICE"), false)
+})

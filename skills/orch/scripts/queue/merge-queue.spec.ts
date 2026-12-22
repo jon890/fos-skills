@@ -1522,9 +1522,10 @@ describe("merge_queue 보류", () => {
         return { ...JSON.parse(args[args.indexOf("--payload") + 1]), text: args[args.indexOf("--body") + 1] }
       })
     assert.deepEqual(
-      events.map((e) => [e.kind, e.pr, e.text]),
+      events.map((e) => [e.kind, e.pr, e.text.split(". 다음: ")[0]]),
       [["QUEUE-CONFLICT", 1, "1 update-branch 가 충돌로 실패했다"]],
     )
+    assert.match(events[0].text, /다음: .*orch worker send/)
     // 머지한 PR 이 있으니 정리는 돈다
     assert.equal(existsSync(c.sweepLog), true)
   })

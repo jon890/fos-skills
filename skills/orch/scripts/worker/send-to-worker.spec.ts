@@ -27,6 +27,7 @@ import { DECISION_ACK } from "../core/decisions.ts"
 import { ownMark } from "../lib/spec/common-document.ts"
 import { CLAUDE_LIMIT_QUOTED, CLAUDE_RECOVERED, CODEX_APPROVAL, CODEX_LIMIT_QUOTED, CODEX_LIMIT_REQUEST, CODEX_RECOVERED } from "../../tests/fixtures/worker-screens.ts"
 import { cliMain, sendToWorker, withInherit } from "./send-to-worker.ts"
+import { splitNext } from "../lib/help/next.ts"
 // 다시 띄우라는 안내 줄이 가리키는 명령. 실행 규칙의 꼴이다
 const LAUNCH_HINT = `node --disable-warning=ExperimentalWarning ${fileURLToPath(new URL("./launch-worker.ts", import.meta.url))}`
 
@@ -1483,7 +1484,8 @@ describe("짧은 출력", () => {
     env.ORCH_OUTPUT = "short"
     const r = await send("--body", "x")
     assert.equal(r.code, 3, both(r))
-    assert.equal(r.stdout.trim(), "ENDED ctx_1 completed no-terminal")
+    assert.equal(splitNext(r.stdout.trim()).head, "ENDED ctx_1 completed no-terminal")
+    assert.match(splitNext(r.stdout.trim()).action ?? "", /orch worker launch --spec/)
   })
 })
 

@@ -82,7 +82,7 @@ describe("orch 명령", () => {
         : argv[1] === "launch"
           ? { command: {} }
           : argv[1] === "nudge"
-            ? { command: { retired: { since: "x", doc: "waiting.md" } } }
+            ? { command: { retired: { since: "x", doc: "SKILL.md" } } }
             : argv[1] === undefined
               ? { error: "동작이 없다" }
               : { error: `모르는 동작이다: ${argv[1]}` },

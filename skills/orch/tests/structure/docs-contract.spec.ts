@@ -1,5 +1,5 @@
 // 문서의 표·목록이 코드의 원본과 같은지 본다.
-//   - waiting.md 「루프 알림」 표와 스크립트가 Run 메시지로 보내는 알림 이름, 모아 보내는 알림(DIGEST_KINDS)의 표시
+//   - scripts/lib/help/notices.ts 의 할 일 규칙과 스크립트가 Run 메시지로 보내는 알림 이름
 //   - gh-call-budget.md 「공유 캐시」 TTL 표와 lib/github/gh-budget.ts 의 기본 TTL
 // 문서만 고치거나 코드만 고치면 코디네이터가 모르는 알림이 오거나 문서와 다른 시간 동안 캐시가 남는다.
 
@@ -11,14 +11,14 @@ import { fileURLToPath } from "node:url"
 import { readTtl } from "../../scripts/lib/github/gh-budget.ts"
 import { openPrSnapshotArgs } from "../../scripts/lib/github/gh-open-prs.ts"
 import { COMMANDS } from "../../scripts/lib/commands.ts"
-import { ADVANCE_REASONS } from "../../scripts/core/auto-advance.ts"
 import { DIGEST_KINDS } from "../../scripts/lib/coordinator/notice-digest.ts"
+import { hasNotice, noticeNext } from "../../scripts/lib/help/notices.ts"
 import { check } from "../../../../export-only-skills/korean-check/scripts/check-readability.ts"
 
 const ORCH = fileURLToPath(new URL("../..", import.meta.url))
 const read = (...parts: string[]) => readFileSync(join(ORCH, ...parts), "utf8")
 
-test("자동 진행 표시와 거절 이유, 코디네이터의 다음 단계 처리는 문서와 같다", () => {
+test("자동 진행 표시는 보드 문서에, 다음 단계에 할 일은 STEP-READY 알림에 있다", () => {
   const board = section(read("references", "board.md"), "## 자동 진행 표시").join("\n")
   for (const word of ["[auto]", "[ask]", "[wait]", "(스펙:", "(계획:", "(앞 사건:", "real", "feature-loop.md#전이"]) assert.ok(board.includes(word), word)
   const featureLoop = section(read("references", "feature-loop.md"), "## 전이").join("\n")
@@ -32,11 +32,10 @@ test("자동 진행 표시와 거절 이유, 코디네이터의 다음 단계 �
     "허락 범위 밖",
   ])
     assert.ok(featureLoop.includes(word), word)
-  const reply = section(read("references", "replying.md"), "## 다음 단계 이어 가기").join("\n")
-  for (const word of ["STEP-READY auto", "STEP-READY ask", "orch board auto-check", "다음 단계 자동 진행:", "board.id", "board.step", "board.auto_advance", "--on", ...Object.values(ADVANCE_REASONS)])
-    assert.ok(reply.includes(word), word)
-  const waiting = read("references", "waiting.md")
-  for (const word of ["STEP-READY auto", "STEP-READY ask", "다음 단계 이어 가기"]) assert.ok(waiting.includes(word), word)
+  const auto = noticeNext("STEP-READY", "item auto 2. [auto] 구현") ?? ""
+  for (const word of ["orch board auto-check item", "AUTO-REJECT", "다음 단계 자동 진행", "board.id", "board.step"]) assert.ok(auto.includes(word), word)
+  const ask = noticeNext("STEP-READY", "item ask 2. [ask] 배포") ?? ""
+  for (const word of ["orch board approval add step-item-2", "--keep-open", "승인받은 뒤에만", "plain"]) assert.ok(ask.includes(word), word)
   assert.equal(read("templates", "spec-common.md").split("orch-rule: remaining-prs").length - 1, 1)
 })
 
@@ -53,7 +52,6 @@ test("보드 안내는 파일 직접 수정 대신 등록된 상태·단계 명�
 
 // 공용 스킬은 팀 저장소로 내보내므로 orch 이름을 쓰지 않는다. 보드 승인은 orch 가 소유하고 공용 스킬은 외부 승인 도구와 채팅만 안내한다.
 test("보드 승인은 orch 가 소유하고 content-preview 와 spec 은 orch 를 부르지 않는다", () => {
-  assert.ok(read("references", "replying.md").split("\n").includes("## 보드 승인"), "replying.md 에 「보드 승인」 절이 없다")
   const owner = read("SKILL.md")
   for (const word of ["`orch board approval add`", "(`post`)", "(`spec`)"]) assert.ok(owner.includes(word), `orch SKILL.md 가 보드 승인의 ${word} 를 소유하지 않는다`)
   const callers: [string, string, string][] = [
@@ -78,13 +76,7 @@ function section(text: string, heading: string): string[] {
   return end === -1 ? rest : rest.slice(0, end)
 }
 
-test("waiting.md 는 대기 종료 표지 WAITER-LEFT 와 UNANSWERED 를 설명한다", () => {
-  const doc = read("references", "waiting.md")
-  assert.match(doc, /WAITER-LEFT/)
-  assert.match(doc, /UNANSWERED/)
-})
-
-// 스크립트가 보내는 알림 이름. 이름을 글자 그대로 적은 호출만 찾는다. 줄에서 이름을 떼어 보내는 ISSUE-*, HANDOFF-*, RELAY-* 는 표의 묶음 줄이 맡는다
+// 스크립트가 보내는 알림 이름. 이름을 글자 그대로 적은 호출만 찾는다. 줄에서 이름을 떼어 보내는 ISSUE-*, HANDOFF-*, RELAY-* 는 찾지 못한다
 function sentKinds(): Set<string> {
   const scripts = join(ORCH, "scripts")
   const files = readdirSync(scripts, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".ts") && !file.endsWith(".spec.ts"))
@@ -97,23 +89,14 @@ function sentKinds(): Set<string> {
   return kinds
 }
 
-test("waiting.md 의 루프 알림 표에는 스크립트가 보내는 알림이 모두 있고, 모아 보내는 알림만 (모음) 으로 표시한다", () => {
-  const rows = section(read("references", "waiting.md"), "## 루프 알림").filter((line) => line.startsWith("| "))
-  const names = new Map<string, boolean>()
-  for (const row of rows) {
-    const cell = row.split("|")[1]
-    for (const found of cell.matchAll(/`([A-Z][A-Z-]+\*?)[^`]*`/g)) names.set(found[1], cell.includes("(모음)"))
-  }
-  const listed = (kind: string) => names.has(kind) || [...names.keys()].some((name) => name.endsWith("*") && kind.startsWith(name.slice(0, -1)))
+test("스크립트가 보내는 알림은 이름마다 할 일 규칙이 있다", () => {
   const sent = sentKinds()
   assert.ok(sent.has("CI-FAILED") && sent.has("AUTO-MERGE-NO-REVIEW"), "알림을 보내는 호출을 찾지 못했다. 찾는 규칙을 고친다")
   assert.deepEqual(
-    [...sent, ...DIGEST_KINDS].filter((kind) => !listed(kind)),
+    [...sent, ...DIGEST_KINDS].filter((kind) => !hasNotice(kind)),
     [],
-    "waiting.md 표에 없는 알림이 있다. 뜻과 할 일을 한 줄 더한다",
+    "scripts/lib/help/notices.ts 에 없는 알림이 있다. 받은 코디네이터가 할 일을 한 줄 더한다",
   )
-  const marked = [...names].filter(([, digest]) => digest).map(([name]) => name)
-  assert.deepEqual(marked.sort(), [...DIGEST_KINDS].sort(), "(모음) 표시가 DIGEST_KINDS 와 다르다")
 })
 
 test("gh-call-budget.md 의 TTL 표는 gh-budget.ts 의 기본 TTL 과 같다", () => {
@@ -217,13 +200,13 @@ test("모델 비교 절차는 두 worker 줄, 숨긴 리뷰, 머지, 판단 순�
 test("공통 지시서는 worker 가 이유 없이 기준 브랜치를 합치지 않게 한다", () => {
   const common = read("templates", "spec-common.md")
   // 준비됨 뒤에 기준 브랜치 변경을 worker 가 처리하라는 반대 문장이 없다
-  for (const doc of [common, read("SKILL.md"), read("references", "replying.md")]) assert.ok(!doc.includes("기준 브랜치 변경"))
+  for (const doc of [common, read("SKILL.md")]) assert.ok(!doc.includes("기준 브랜치 변경"))
 })
 
 test("공통 지시서의 스킬 문서 경로에 설치본을 찾을 스킬 이름이 있다", () => {
   const common = read("templates", "spec-common.md")
   assert.doesNotMatch(common, /`(?:\.\.\/)?references\/|\]\(\.\.\/references\//)
-  for (const name of ["replying", "feature-loop", "launch", "verification", "spec-writing"]) {
+  for (const name of ["feature-loop", "launch", "verification", "spec-writing"]) {
     assert.ok(common.includes(`\`skills/orch/references/${name}.md\``), name)
   }
   const paths = common.matchAll(/`(skills\/[\w-]+\/references\/[\w-]+\.md)`/g)
