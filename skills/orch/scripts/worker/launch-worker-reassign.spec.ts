@@ -108,6 +108,56 @@ describe("지시서를 고치고 다시 띄우기", () => {
     assert.ok(history().at(-1)!.effective?.selection_changes?.includes("spec_changed"))
   })
 
+  const rejectStart = async () => {
+    prepare()
+    state({ start_error_obj: { code: "invalid_argument", message: "거절" } })
+    const rejected = await launch(firstArgs(), false)
+    assert.notEqual(rejected.code, 0, both(rejected))
+    nextStart("ctx_next")
+  }
+
+  test("시작이 거절된 추첨 배정은 지시서가 그대로면 다시 추첨하지 않고 추첨 결과를 지킨다", async (t) => {
+    writeSpec(opus)
+    weightedPolicy(sol, opus)
+    const draw = t.mock.method(Math, "random", () => 0)
+    await rejectStart()
+    const unchanged = await launch(firstArgs(), false)
+    assert.equal(unchanged.code, 0, both(unchanged))
+    assert.equal(draw.mock.callCount(), 1)
+    assert.match(starts().at(-1)!, /--agent codex --model gpt-6\.2-sol/)
+  })
+
+  test("시작이 거절된 추첨 배정의 지시서를 고쳐 새로 띄우면 고친 값으로 띄운다", async (t) => {
+    writeSpec(opus)
+    weightedPolicy(sol, opus)
+    t.mock.method(Math, "random", () => 0)
+    await rejectStart()
+    writeSpec(astra)
+    const edited = await launch(firstArgs(), false)
+    assert.equal(edited.code, 0, both(edited))
+    assert.match(starts().at(-1)!, /--agent codex --model gpt-6\.3-astra/)
+    assert.ok(history().at(-1)!.effective?.selection_changes?.includes("spec_changed"))
+  })
+
+  test("첫 실행 기록에 실행 값이 없어도 추첨 배정의 고친 지시서를 따른다", async (t) => {
+    writeSpec(opus)
+    weightedPolicy(sol, opus)
+    t.mock.method(Math, "random", () => 0)
+    await launchFirst()
+    // 판정 줄 없이 끊겨 대기열이 복구한 기록에는 effective 가 없다
+    const strip = (file: string) => {
+      const rows = readFileSync(file, "utf8").trim().split("\n")
+      writeFileSync(file, rows.map((row) => JSON.stringify({ ...JSON.parse(row), effective: undefined })).join("\n") + "\n")
+    }
+    strip(join(worktree, ".orch/state/launch-history.jsonl"))
+    const launched = join(worktree, ".orch/state/launched-workers/ctx_first.json")
+    writeFileSync(launched, JSON.stringify({ ...JSON.parse(readFileSync(launched, "utf8")), effective: undefined }))
+    writeSpec(astra)
+    const retried = await launch(retryArgs(), false)
+    assert.equal(retried.code, 0, both(retried))
+    assert.match(starts().at(-1)!, /--agent codex --model gpt-6\.3-astra/)
+  })
+
   lockTest("대기열에서 다시 부른 재시도도 고친 지시서로 띄우고 알림에 실제 에이전트, 모델, effort 를 보인다", async () => {
     writeSpec(astra)
     await launchFirst()
