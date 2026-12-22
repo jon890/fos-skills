@@ -22,7 +22,7 @@ PR 이 머지될 때까지 같은 worker 가 이어 받아야 하면 자동 rele
 **PR 머지는 `orch queue merge` 로 건다. 사용자가 말하지 않아도 마무리까지 함께 건다.** 옵션은 `orch queue merge --help` 가 알려 준다.
 오래 걸리므로 Bash 도구의 `run_in_background` 로 건다. 셸의 `&` 나 `nohup` 은 쓰지 않는다.
 PR 은 머지할 순서대로 주고, 뒤 PR 이 앞 PR 에 기대면 `--chain` 으로 묶는다.
-큐 옵션과 저장소마다 다른 마무리 값은 설정의 `queue`, `finish` 절에 둔다([`overlay.md`](overlay.md)).
+큐 옵션과 저장소마다 다른 마무리 값은 `orch config set` 으로 설정의 `queue`, `finish` 절에 둔다([`overlay.md`](overlay.md)).
 
 `queue.auto_merge` 를 켠 저장소에서는 상주 루프가 머지할 수 있는 PR 을 스스로 건다. 코디네이터는 루프가 걸지 않은 PR(지시서 밖, 큐가 멈춘 같은 HEAD, 보류를 푼 PR)만 건다.
 `QUEUE-STUCK` 을 받으면 큐 로그와 PR 상태로 정말 멈췄는지 확인한 뒤에 알림의 `orch queue stop` 명령을 돌린다.
