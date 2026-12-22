@@ -21,17 +21,11 @@
 
 ## 사본 확인과 반영
 
-1. 작업 워크트리에서 `orch fragments sync` 로 조각별 차이를 확인한다. 다른 워크트리를 지정할 때는 `--repo DIR` 을 쓴다.
-2. `orch fragments sync --apply` 로 차이가 있는 표지 사이를 반영한다. 표지 밖 내용과 기존 줄바꿈, 파일 권한을 보존한다.
+1. 작업 워크트리에서 `orch fragments sync` 로 차이를 확인한다.
+2. `orch fragments sync --apply` 로 표지 사이만 반영한다.
 3. `orch doctor` 에서 `FRAGMENT-OK` 를 확인하고 해당 저장소 PR 을 연다.
 
-동기화 명령은 조각별로 `FRAGMENT-PREVIEW`, `FRAGMENT-APPLIED`, `FRAGMENT-OK` 를 표시한다. 등록한 조각이 없으면 `FRAGMENT-SKIP` 을 표시한다. 반영할 차이가 있는 경우에만 파일을 쓴다.
-
-doctor 는 파일을 읽어 `FRAGMENT-OK` 또는 `FRAGMENT-STALE` 과 시작 표지 위치를 표시한다. 낡은 조각에는 미리보기 명령도 함께 표시한다. 등록한 조각이 없으면 조각 상태 줄을 생략한다. 조각 상태는 doctor 종료 코드에 영향을 주지 않는다.
-
-잘못된 표지, 짝 누락, 중첩, 같은 이름의 중복, 원본 읽기 실패는 `FRAGMENT-INVALID` 로 표시한다. 동기화 명령은 이때 모든 파일을 그대로 두고 종료 코드 `2` 를 반환한다. 표시된 위치의 표지나 원본을 고친 뒤 다시 실행한다.
-
-다른 Markdown 이 심볼릭 링크면 링크가 가리키는 파일에서 보므로 건너뛴다. `AGENTS.md` 가 다른 파일을 가리키는 심볼릭 링크면 링크를 따라 표지를 센다. 표지가 없으면 `FRAGMENT-SKIP` 이고 doctor 는 조각 줄을 내지 않으며 파일을 쓰지 않는다. 표지가 하나라도 있거나 표지가 깨졌으면 `FRAGMENT-INVALID` 로 일반 파일이어야 한다고 알리고, 링크가 가리키는 파일은 그대로 둔다.
+`FRAGMENT-INVALID` 면 sync 는 아무 파일도 쓰지 않는다. 표시된 위치의 표지나 원본을 고친 뒤 다시 실행한다.
 
 ## 공통 worker 규칙과의 관계
 
