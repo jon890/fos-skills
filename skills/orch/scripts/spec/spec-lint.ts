@@ -36,9 +36,13 @@
 // glob 은 Python 의 fnmatch 규칙이다. `*` 는 `/` 도 넘는다. 옮기기 전 spec-lint.py 와 판정이 같게 하려는 것이다.
 //
 // 검사 (발견마다 `<파일>:<줄>: <종류>: <내용>` 한 줄):
-//     겹침        두 지시서의 담당 경로가 같은 파일을 가리킨다. 둘 다 glob 이면 패턴끼리도 대조한다.
+//     겹침        두 지시서가 같은 파일을 구체 경로(glob 과 폴더가 아닌 것)로 적었거나, 먼저 띄운 worker 가 실제로 고친 파일이
+//                 새 지시서의 담당 경로에 든다. 고친 파일은 띄운 기록의 워크트리에서 origin/<base> 와 갈라진 뒤의 커밋, 커밋하지 않은 변경,
+//                 추적하지 않는 새 파일을 모두 센다(lib/launch/worker-changes.ts). 선언이 겹치지 않아도 막는다.
+//                 폴더나 glob 만 겹치면 `겹침 경고` 로 알리고 통과한다. 아직 띄우지 않은 지시서끼리도 같다.
+//                 띄운 worker 의 워크트리를 읽지 못하면 선언이 겹치는 것만으로 막는다.
 //                 변경 조각 폴더(`*/changes`, 끝의 `/`, `/*`, `/**`)와 오버레이의 `추가 전용 폴더` 는 겹침으로 보지 않는다. 조각은 PR 마다 다른 파일이다.
-//                 같은 조각 파일 경로를 두 지시서가 적으면 지금처럼 겹침이다. 폴더가 아닌 더 넓은 glob 과 조각 파일도 겹침이다
+//                 같은 조각 파일 경로를 두 지시서가 적으면 지금처럼 겹침이다. 고친 파일 대조에서도 조각 파일은 담당에 그 경로를 적었을 때만 본다
 //     코디네이터  담당 경로가 코디네이터 소유 경로와 겹친다
 //     소유        담당 경로가 다른 지시서 소유로 정한 경로와 겹친다
 //     없음        백틱 안의 함수 호출 꼴(`name()`, `Class.method()`)이 저장소에 없다(`git grep -w`)
@@ -210,6 +214,7 @@ import { isFile, realPath } from "../lib/fs.ts"
 import { readKeys } from "../core/config-zone.ts"
 import { loadConfig } from "../lib/config.ts"
 import { allLaunches } from "../lib/launch/launched.ts"
+import { launchedChanges } from "../lib/launch/worker-changes.ts"
 import { launchHistory } from "../lib/launch/launch-history.ts"
 import { defaultBase, git } from "../lib/git.ts"
 import { orchDir, pathOf, requireMigrated } from "../lib/paths.ts"
@@ -644,6 +649,19 @@ function bareFolder(pattern: string): string {
 function changesDirClaim(pattern: string, appendOnly: readonly string[] = []): boolean {
   const bare = bareFolder(pattern)
   return /(?:^|\/)changes$/.test(bare) || appendOnly.includes(bare)
+}
+
+// glob 도 폴더도 아닌, 파일 하나를 가리키는 담당 경로
+function singleFile(repo: Repo, pattern: string): string | null {
+  const p = pattern.trim().replace(/^\.\//, "")
+  if (!p || /[*?[]/.test(p) || p.endsWith("/") || repo.files.some((f) => f.startsWith(`${p}/`))) return null
+  return p
+}
+
+// 담당 glob 에 드는 고친 파일. 변경 조각은 PR 마다 다른 파일이라 담당에 그 경로를 그대로 적었을 때만 센다
+function changedHits(repo: Repo, glob: string, changed: string[], appendOnly: readonly string[]): string[] {
+  const named = singleFile(repo, glob)
+  return changed.filter((file) => covers(glob, file) && (file === named || !(/(?:^|\/)changes\//.test(file) || appendOnly.some((dir) => file.startsWith(`${dir}/`)))))
 }
 
 function readOverlay(path: string | null): { coordinator: string[]; owners: [string, string][]; forbidden: string[]; appendOnly: string[] } {
@@ -1245,7 +1263,16 @@ function launchedBefore(root: string, path: string, warnings: Draft[]): boolean 
   }
 }
 
-function lint(repo: Repo, specs: string[], overlay: string | null, active: string[], source: LoopSource, worktree: string, recommend: Recommend): { errors: Draft[]; warnings: Draft[] } {
+function lint(
+  repo: Repo,
+  specs: string[],
+  overlay: string | null,
+  active: string[],
+  source: LoopSource,
+  baseRef: string,
+  worktree: string,
+  recommend: Recommend,
+): { errors: Draft[]; warnings: Draft[] } {
   const { coordinator, owners, forbidden, appendOnly } = readOverlay(overlay)
   const errors: Draft[] = []
   const warnings: Draft[] = []
@@ -1255,21 +1282,42 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
   const parsed = [...new Map([...specs, ...active].map((s) => [normalize(s), s])).values()].map(readSpec)
   let required: boolean | undefined
 
+  // 새로 띄우는 지시서가 아닌, 이미 띄운 지시서만 고친 파일을 읽는다
+  const running = (spec: Spec) => launched.has(spec.path) && !targets.has(spec.path)
+  const changes = new Map(parsed.filter(running).map((spec) => [spec.path, launchedChanges(repo.root, spec.path, baseRef)]))
+
   for (let i = 0; i < parsed.length; i += 1) {
     for (const b of parsed.slice(i + 1)) {
       const a = parsed[i]
+      const fresh = targets.has(a.path) || targets.has(b.path)
+      const unread = fresh && [a, b].some((spec) => changes.get(spec.path) === null)
       for (const [ga, na] of a.owned) {
         for (const [gb] of b.owned) {
           // 조각 폴더는 PR 마다 다른 파일이라 폴더끼리, 폴더와 다른 경로를 겹침으로 보지 않는다.
           // 같은 조각 파일 경로와, 폴더가 아닌 glob 과 조각 파일은 overlap 이 그대로 본다.
           if (changesDirClaim(ga, appendOnly) || changesDirClaim(gb, appendOnly)) continue
-          if (overlap(repo, ga, gb)) {
-            const blocking = targets.has(a.path) || targets.has(b.path)
-            const kind = blocking ? "겹침" : "겹침 경고"
-            const findings = blocking ? errors : warnings
-            findings.push(draft(a.name, na, kind, `\`${ga}\` 와 ${b.name} 의 \`${gb}\``))
-          }
+          if (!overlap(repo, ga, gb)) continue
+          const file = singleFile(repo, ga)
+          const blocking = fresh && (unread || (file !== null && file === singleFile(repo, gb)))
+          const why = unread ? " (띄운 worker 의 워크트리를 읽지 못해 고친 파일을 확인하지 못했다)" : ""
+          const findings = blocking ? errors : warnings
+          findings.push(draft(a.name, na, blocking ? "겹침" : "겹침 경고", `\`${ga}\` 와 ${b.name} 의 \`${gb}\`${why}`))
         }
+      }
+    }
+  }
+
+  for (const spec of parsed.filter((s) => targets.has(s.path))) {
+    for (const other of parsed.filter(running)) {
+      for (const [glob, no] of spec.owned) {
+        const hits = changedHits(repo, glob, changes.get(other.path) ?? [], appendOnly)
+        if (hits.length === 0) continue
+        const shown = hits
+          .slice(0, 5)
+          .map((f) => `\`${f}\``)
+          .join(", ")
+        const more = hits.length > 5 ? ` 외 ${hits.length - 5}개` : ""
+        errors.push(draft(spec.name, no, "겹침", `\`${glob}\` 와 ${other.name} 의 worker 가 고친 ${shown}${more}`))
       }
     }
   }
@@ -1497,7 +1545,9 @@ export function lintSpecs(options: LintOptions): Finding[] {
   const loopBase = (options.base ?? defaultBase(options.repo) ?? "main").replace(/^origin\//, "")
   const source: LoopSource = options.specRoot ? { root: options.specRoot } : { ref: options.specRef ?? `origin/${loopBase}` }
   const { errors, warnings } =
-    options.specs.length > 0 ? lint(repo, options.specs, overlay, options.active ?? [], source, options.worktree ?? "", options.recommend ?? liveRecommend()) : { errors: [], warnings: [] }
+    options.specs.length > 0
+      ? lint(repo, options.specs, overlay, options.active ?? [], source, `origin/${loopBase}`, options.worktree ?? "", options.recommend ?? liveRecommend())
+      : { errors: [], warnings: [] }
   if (options.checkOverlay) errors.push(...checkOverlay(options.repo, overlay, options.base ?? "main"))
   return [...errors.map((d) => ({ ...d, blocking: true })), ...warnings.map((d) => ({ ...d, blocking: false }))]
 }
