@@ -1794,6 +1794,37 @@ test("연동 요청을 지식 점검 없이 닫으면 종료 코드 4 이고 요
   assert.equal(file(receiver, "R1"), before)
 })
 
+async function doneAfterBoardChange(boardText: string, merged = true) {
+  assert.equal((await machine(sendArgs())).code, 0)
+  const url = "https://github.com/example/repo/pull/7"
+  if (merged) {
+    const evidence = [{ url, merge_commit: "a".repeat(40), deployment: "not_required", deploy_commit: null }]
+    writeFileSync(join(receiver, ".orch/state/requests/R1.json"), JSON.stringify({ ...record(receiver, "R1"), pr_evidence: evidence }))
+  }
+  writeFileSync(join(receiver, ".orch/board.json"), boardText)
+  const result = join(tmp, "result.json")
+  writeFileSync(result, JSON.stringify({ merged_prs: merged ? [url] : [], deployment: "not_required", summary: "확인했다" }))
+  return request(["done", "--id", "R1", "--repo", receiver, "--scope-version", "1", "--result-file", result, "--no-knowledge", "점검했다"])
+}
+
+test("보드에서 사라진 항목의 요청은 머지 근거가 있으면 닫는다", async () => {
+  const done = await doneAfterBoardChange('{"items":[]}')
+  assert.equal(done.code, 0, done.lines.join("\n"))
+  assert.equal(record(receiver, "R1").state, "done")
+})
+
+test("보드가 깨져 있으면 머지 근거가 있어도 이유를 알리고 완료를 미룬다", async () => {
+  const done = await doneAfterBoardChange("{")
+  assert.equal(done.code, 3)
+  assert.match(done.lines[0], /^REQUEST-WORK-REMAINING R1 보드를 읽지 못했다/u)
+})
+
+test("사라진 보드 항목에 머지 근거가 없으면 이유를 알리고 완료를 미룬다", async () => {
+  const done = await doneAfterBoardChange('{"items":[]}', false)
+  assert.equal(done.code, 3)
+  assert.match(done.lines[0], /^REQUEST-WORK-REMAINING R1 머지된 PR 근거가 없다/u)
+})
+
 test("--knowledge 로 닫으면 결과 요약 끝에 지식 후보 절이 붙고 get 과 답 알림에도 같은 절이 보인다", async () => {
   assert.equal((await machine(sendArgs())).code, 0)
   knowledgeCandidate("2026-12-10-aaaaaaaa", "배포 창", "후보", [{ date: "2026-12-10", fact: "배포는 화요일에 한다", from: "코디네이터", source: "실측" }])
