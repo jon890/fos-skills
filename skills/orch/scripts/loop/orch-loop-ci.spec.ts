@@ -12,6 +12,7 @@ import type { MemorySpec } from "../../tests/fixtures/github-spec.ts"
 import type { MemoryFailure, MemoryState } from "../../tests/fixtures/github-memory-model.ts"
 import { REPO_CONFIG } from "../../tests/fixtures/multi-mac.ts"
 import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
+import { CODEX_LIMIT_REQUEST } from "../../tests/fixtures/worker-screens.ts"
 import { withoutFollowUpTurn } from "../core/follow-up-turn.ts"
 import { withLocker } from "../lib/flock.ts"
 import { writeRecord } from "../lib/distribution/handoff-records.ts"
@@ -52,10 +53,11 @@ if (sub === 'worker-show') {
   const rows = [...(st.workers || []).map((row) => [row, '']), ...Object.entries(st.workers_by_run || {}).flatMap(([r, list]) => list.map((row) => [row, r]))]
   const found = rows.find(([row]) => row.dispatchId === id)
   if (!found) { process.stdout.write(JSON.stringify({ ok: false, error: { code: 'dispatch_not_found', message: id } }) + '\\n'); process.exit(1) }
-  reply({ dispatch: { id, status: found[0].dispatchStatus, runId: found[1] }, worker: { worktreeId: found[0].resource.worktreeId } })
+  reply({ dispatch: { id, status: found[0].dispatchStatus, runId: found[1] }, worker: { worktreeId: found[0].resource.worktreeId, agentTerminalHandle: found[0].agentTerminalHandle || '' } })
   process.exit(0)
 }
-if (sub === 'worker-list') reply({ workers: (st.workers_by_run && run ? st.workers_by_run[run] : st.workers) || [], page: {} })
+if (argv[0] === 'terminal' && sub === 'read') reply({ terminal: { tail: (st.screen || '').split('\\n') } })
+else if (sub === 'worker-list') reply({ workers: (st.workers_by_run && run ? st.workers_by_run[run] : st.workers) || [], page: {} })
 else if (sub === 'check' || sub === 'inbox') reply({ messages: [] })
 else reply({})
 `
@@ -224,6 +226,52 @@ function worker(number: number, status: string): string {
   writeFileSync(join(tmp, "orca.json"), JSON.stringify({ workers: [{ resource: { worktreeId: `wt::${path}` }, dispatchId: "d1", dispatchStatus: status, taskId: "t1" }] }))
   return path
 }
+
+// worker 의 터미널 화면을 정한다
+function screen(text: string): void {
+  const file = join(tmp, "orca.json")
+  const state = JSON.parse(readFileSync(file, "utf8")) as { workers: Json[] }
+  writeFileSync(file, JSON.stringify({ workers: state.workers.map((row) => ({ ...row, agentTerminalHandle: "tA" })), screen: text }))
+}
+
+describe("한도 화면이나 선택 창에 있는 worker", () => {
+  test("CI 실패를 보내지 못하면 CI-FAILED 는 한 번만 알리고, 창이 닫힌 틱에 실패를 한 번 보낸다", async () => {
+    worker(1, "running")
+    screen(CODEX_LIMIT_REQUEST)
+    github([pr(1, [check("test", "FAILURE")])])
+    await once()
+    await once()
+    assert.deepEqual(sends(), [])
+    const failed = () => events().filter((event) => event.kind === "CI-FAILED")
+    assert.deepEqual(
+      failed().map((event) => event.text),
+      ["test: 보내지 못했다(종료 코드 6)"],
+    )
+    assert.equal(received("ci-failed").length, 1)
+    screen("› Ask Codex to do anything")
+    await once()
+    await once()
+    assert.equal(sends().length, 1)
+    assert.match(sends()[0].body, /^PR #1 의 체크가 실패했다/)
+    assert.equal(failed().length, 1)
+  })
+
+  test("머지 알림을 보내지 못하면 다음 틱에 다시 보고, 창이 닫히면 한 번 보낸다", async () => {
+    worker(1, "running")
+    screen(CODEX_LIMIT_REQUEST)
+    github([pr(1, [check("test", "SUCCESS")])])
+    await once()
+    github([], ["test"], 0, { state: { prs: { 1: { state: "MERGED", headRefName: "feat-1", mergeCommit: { oid: "c0ffee" } } } } })
+    await once()
+    await once()
+    assert.deepEqual(sends(), [])
+    screen("› Ask Codex to do anything")
+    await once()
+    await once()
+    assert.equal(sends().length, 1)
+    assert.match(sends()[0].body, /^PR #1 이 MERGED 됐다/)
+  })
+})
 
 describe("여러 Run", () => {
   test("실패한 PR 의 worker 를 띄운 Run 이 주 Run 이 아니면 그 Run 으로 보내고 CI-FAILED 는 그 Run 의 알림 파일에만 쓴다", async () => {

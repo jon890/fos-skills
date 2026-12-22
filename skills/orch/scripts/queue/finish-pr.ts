@@ -598,19 +598,25 @@ async function tellMerged(args: Args, worktree: string, merge: string): Promise<
   const beforeNotice = await waitForExit(Date.now() + grace)
   if (beforeNotice !== null) return exited(beforeNotice)
   const body = mergeNotice(args.pr, merge)
-  const done = await sendToWorker(["--dispatch", dispatch, "--body", body, "--run", runId, "--no-reply"], {
-    cwd: worktree,
-    timeoutMs: SEND_TIMEOUT_MS,
-  })
+  const tell = () => sendToWorker(["--dispatch", dispatch, "--body", body, "--run", runId, "--no-reply"], { cwd: worktree, timeoutMs: SEND_TIMEOUT_MS })
+  let done = await tell()
+  // 6 은 한도 화면이나 선택 창이라 보내지 않은 것이다. 상주 루프는 마무리가 돈 PR 을 보지 않으므로 여기서 시간 안에 다시 보낸다
+  while (done.code === 6 && Date.now() < deadline) {
+    const ended = await waitForExit(Math.min(deadline, Date.now() + grace))
+    if (ended !== null) return exited(ended)
+    done = await tell()
+  }
   for (const line of (done.stdout + done.stderr).split("\n")) {
     if (line) log(`notify: ${line.replace(/\r$/, "")}`)
   }
   // 1 은 보냈지만 턴 시작을 보지 못했고, 4 는 보냈지만 깨우지 못했다. 둘 다 메시지는 갔다(send-to-worker 머리 주석)
-  if (![0, 1, 4].includes(done.code)) {
+  if (![0, 1, 4, 6].includes(done.code)) {
     log(`notify: ${dispatch} 에 머지를 알리지 못했다(종료 코드 ${done.code}). 기다리지 않고 정리한다`)
     return null
   }
-  log(`notify: ${dispatch} 에 PR #${args.pr} 머지를 알렸다. ${args.workerDoneTimeout}분까지 끝나기를 기다린다`)
+  // 끝까지 보내지 못한 worker 도 아래에서 한 번 더 보고, 입력을 기다리면 멈춘다. 알린 worker 가 시간 안에 끝나지 않은 때와 같다
+  if (done.code === 6) log(`notify: ${dispatch} 가 한도 화면이나 선택 창에 있어 ${args.workerDoneTimeout}분 동안 머지를 알리지 못했다`)
+  else log(`notify: ${dispatch} 에 PR #${args.pr} 머지를 알렸다. ${args.workerDoneTimeout}분까지 끝나기를 기다린다`)
   const afterNotice = await waitForExit(deadline)
   if (afterNotice !== null) return exited(afterNotice)
   // 머지된 PR 의 worker 가 알림 뒤에도 worker_done 없이 입력을 기다린다. 완료 보고가 코디네이터에 닿지 않은 것이라(PR #1094) 멈춰야 정리가 워크트리를 지운다

@@ -4,6 +4,7 @@
 //     머지 알림을 받지 못한 worker 의 dispatch 가 열린 채 남아 정리가 그 워크트리를 「살아 있는 worker」 로 건너뛰었다(2026-11-02 #945, #288).
 //     마무리(finish-pr)가 돈 PR(lib/queue/finish-marks.ts)은 마무리가 같은 알림을 보내므로 보지 않는다. 판정한 PR 은 결과와 함께
 //     state/merged-notified.json 에 적어 다시 보지 않는다. 보내지 못해도 적는다. 닫힌 PR 은 다음 틱의 ci 에 없어 다시 볼 수 없다.
+//     worker 가 한도 화면이나 선택 창에 있어 보내지 않았으면(종료 코드 6) `WAITING` 으로 적고, 보내거나 dispatch 가 끝날 때까지 틱마다 다시 본다.
 //     PR 이나 worker 목록을 읽지 못하면 그 PR 은 적지 않고 errors 의 merged@<주 Run> 에 이유를 둔다(errors.ts 머리 주석의 「오류 줄 억제」)
 
 import { readFileSync, renameSync, writeFileSync } from "node:fs"
@@ -21,11 +22,12 @@ import { ciEntries, iso, log, oneLine, ownerOf, relay } from "./shared.ts"
 import type { CiEntry, Lookup, OwnPr } from "./shared.ts"
 import { sendToWorker } from "../../worker/send-to-worker.ts"
 
+// 보내지 못해 다음 틱에 다시 볼 PR 의 기록 머리
+const WAITING = "WAITING"
+
 // 머리 주석의 「머지 알림」. 오류가 있으면 이유를 `; ` 로 이어 내고, 없으면 null 이다
 async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, CiEntry>, lookup: Lookup): Promise<string | null> {
   const open = new Set(mine.map((pr) => String(pr.number)))
-  const gone = Object.keys(previous).filter((n) => !open.has(n) && !finishStarted(ctx.repo, n))
-  if (gone.length === 0 || !lookup.runs.some((entry) => entry.run)) return null
   const file = join(pathOf("state", ctx.repo), "merged-notified.json")
   let seen: Record<string, unknown> = {}
   try {
@@ -34,6 +36,9 @@ async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, 
   } catch {
     seen = {}
   }
+  const waits = (n: string) => String(seen[n] ?? "").startsWith(WAITING)
+  const gone = [...new Set([...Object.keys(previous), ...Object.keys(seen).filter(waits)])].filter((n) => !open.has(n) && !finishStarted(ctx.repo, n))
+  if (gone.length === 0 || !lookup.runs.some((entry) => entry.run)) return null
   const errors: string[] = []
   let changed = false
   const note = (n: string, value: string) => {
@@ -41,7 +46,7 @@ async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, 
     changed = true
   }
   for (const n of gone) {
-    if (Object.hasOwn(seen, n)) continue
+    if (Object.hasOwn(seen, n) && !waits(n)) continue
     const got = jsonResult<Record<string, unknown>>(github().pulls.viewJson(n, "state,headRefName,mergeCommit", { cwd: ctx.repo }))
     if (!got.ok || !isObject(got.data)) {
       errors.push(`#${n}: ${got.ok ? "PR 을 읽지 못했다" : oneLine(got.error)}`)
@@ -70,6 +75,10 @@ async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, 
     const sent = await sendToWorker(["--dispatch", dispatch, "--body", body, "--run", found.run, "--no-reply"], { cwd: ctx.repo, timeoutMs: SEND_MS })
     relay(sent)
     log(`MERGED-NOTIFY #${n} ${dispatch} 종료 코드 ${sent.code}`)
+    if (sent.code === 6) {
+      note(n, `${WAITING} ${dispatch}`)
+      continue
+    }
     // 보내지 못해도 적는다. 닫힌 PR 은 다음 틱의 ci 에 없어 다시 볼 수 없고, 같은 PR 을 틱마다 다시 보내지 않게 한다
     note(n, `MERGED ${dispatch} 종료 코드 ${sent.code}`)
     if (sent.code !== 0 && sent.code !== 4) errors.push(`#${n}: ${dispatch} 에 머지를 알리지 못했다(종료 코드 ${sent.code})`)

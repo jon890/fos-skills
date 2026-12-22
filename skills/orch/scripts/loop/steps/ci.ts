@@ -22,6 +22,7 @@
 //     이어 쓰지 않는다. 그때는 CI-FAILED 로 코디네이터가 판단한다. CI-FAILED 의 text 는 `<실패한 체크 이름>: <worker 결과>` 이고 worker 결과는
 //     `보냈다 <dispatch>`, `깨우지 못했다(종료 코드 4)`, `보내지 못했다(종료 코드 <n>)`, `살아 있는 dispatch 없음`, `Run id 없음`,
 //     `worker 목록을 읽지 못했다` 가운데 하나다.
+//     worker 가 한도 화면이나 선택 창에 있어 보내지 못했으면(종료 코드 6) 항목에 unsent 를 두고 같은 HEAD 를 틱마다 다시 보낸다. CI-FAILED 는 처음 한 번만 쓴다.
 //     실패한 체크가 모두 CANCELLED 면 코디네이터가 일부러 취소한 CI 일 수 있어 worker 에게 보내지 않는다. worker 결과는 `취소만 있음` 이고
 //     CI-FAILED 는 그 PR 의 worker 를 띄운 Run 에 쓴다. 리뷰 체크(queue.auto_review.review_checks)의 실패도 다른 체크처럼 worker 에게 보낸다.
 //     리뷰가 반영할 곳을 찾아 체크를 실패시킨 것이라 worker 가 고칠 일이다.
@@ -87,7 +88,7 @@ function quotaOnlyText(resets: readonly string[]): string {
 // 체크가 실패한 PR 의 살아 있는 dispatch 에 보낸다. text 는 CI-FAILED 의 text 에 붙일 말, run 은 그 worker 를 띄운 Run 이다
 // (모르면 null. 알림은 주 Run 에 간다. 머리 주석의 「CI 감시」)
 // quota 는 같은 PR 에서 리뷰 계정 한도로 실패해 고치지 않을 체크다. 있으면 본문 끝에 그 사실을 붙인다
-async function tellWorker(ctx: Context, pr: OwnPr, failed: CiCheck[], lookup: Lookup, quota: { names: string[]; resets: string[] }): Promise<{ text: string; run: string | null }> {
+async function tellWorker(ctx: Context, pr: OwnPr, failed: CiCheck[], lookup: Lookup, quota: { names: string[]; resets: string[] }): Promise<{ text: string; run: string | null; unsent?: true }> {
   if (!lookup.runs.some((entry) => entry.run)) return { text: "Run id 없음", run: null }
   lookup.paths ??= worktreePaths(ctx.repo)
   const path = lookup.paths.get(pr.branch)
@@ -107,7 +108,7 @@ async function tellWorker(ctx: Context, pr: OwnPr, failed: CiCheck[], lookup: Lo
   relay(sent)
   if (sent.code === 0) return { text: `보냈다 ${dispatch}`, run: found.run }
   if (sent.code === 4) return { text: "깨우지 못했다(종료 코드 4)", run: found.run }
-  return { text: `보내지 못했다(종료 코드 ${sent.code})`, run: found.run }
+  return { text: `보내지 못했다(종료 코드 ${sent.code})`, run: found.run, ...(sent.code === 6 ? { unsent: true } : {}) }
 }
 
 async function fireCi(event: "ci-passed" | "ci-failed", ctx: Context, pr: OwnPr, checks: CiCheck[], required: string[], run: string | null): Promise<void> {
@@ -171,13 +172,13 @@ async function watchCi(
       continue
     }
     const sameState = before?.head === entry.head && before.state === entry.state && !before.peerSkipped
-    if (sameState && (entry.state !== "failed" || (!before.holdOnly && !before.quotaOnly))) continue
+    if (sameState && (entry.state !== "failed" || (!before.holdOnly && !before.quotaOnly && !before.unsent))) continue
     if (entry.state === "passed") {
       log(`CI-PASSED #${pr.number} ${pr.head.slice(0, 8)}`)
       await fireCi("ci-passed", ctx, pr, judged.checks, names.names, runOfPr(ctx, pr, lookup))
     } else if (entry.state === "failed") {
       const failed = judged.checks.filter(failedCheck)
-      let told: { text: string; run: string | null }
+      let told: { text: string; run: string | null; unsent?: true }
       let quota: { names: string[]; resets: string[] } = { names: [], resets: [] }
       let quotaOnly = false
       try {
@@ -213,6 +214,11 @@ async function watchCi(
         if (sameState && before.quotaOnly) continue
       }
       const text = `${failed.map((check) => check.name).join(", ")}: ${told.text}`
+      if (told.unsent) entry.unsent = true
+      if (sameState && before.unsent) {
+        log(`CI-RESEND #${pr.number} ${text}`)
+        continue
+      }
       const run = told.run ?? primaryRun(lookup)
       // 알려진 리뷰 장애(lib/review/review-outage.ts)로만 실패했으면 다시 알리지 않는다. 이벤트는 지금처럼 낸다
       if (quotaOnly && knownReviewOutage(ctx.repo, quota.resets)) {
