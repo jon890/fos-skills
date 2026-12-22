@@ -1,1 +1,0 @@
-- 설정 키의 뜻을 `orch config show --all test_times` 로 보게 안내한다
