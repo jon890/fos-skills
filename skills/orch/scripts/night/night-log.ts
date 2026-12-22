@@ -43,6 +43,7 @@ import { parseArgs } from "node:util"
 import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
 import { decisionEntries, flatten } from "../core/decisions.ts"
 import { usageError } from "../lib/help/format.ts"
+import { knowledgeNext } from "../lib/help/knowledge.ts"
 import { NIGHT_HELP, nightNext, recordHelp } from "../lib/help/records.ts"
 import { type BundleDeps, bundleStep } from "../lib/records/knowledge.ts"
 import { readApprovals } from "../lib/board/approvals.ts"
@@ -368,7 +369,8 @@ export function check(repo: string, out: (line: string) => void = (line) => cons
   return broken ? 1 : 0
 }
 
-const print = (line: string) => console.log(nightNext(line))
+// 아침 처리는 지식 묶음 단계의 줄도 함께 낸다
+const print = (line: string) => console.log(nightNext(knowledgeNext(line)))
 function usageProblem(verb: string | undefined, problem: string): string {
   const doc = NIGHT_HELP[`night ${verb}`]
   return doc ? usageError(doc, problem) : `${problem}\n${recordHelp(NIGHT_HELP, "night", undefined)}`

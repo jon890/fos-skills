@@ -430,6 +430,13 @@ describe("아침 처리", () => {
     assert.match(lines[1] ?? "", /^KNOWLEDGE-BUNDLE 2026-12-12 \S+bundle\.md 층별 team=1 /)
   })
 
+  test("orch night morning 이 내는 지식 묶음 줄에도 카드를 올리는 다음 할 일이 붙는다", async () => {
+    inRepo(() => addCandidate(repo, { layer: "team", topic: "배포 절차", fact: "사실", source: "담당자 확인 2026-12-12", kind: "새 사실", from: "코디네이터" }))
+    const r = await run(["morning", "--run", "R"])
+    assert.equal(r.code, 0, r.stderr)
+    assert.match(r.stdout, /^KNOWLEDGE-BUNDLE .+ 다음: .+/m)
+  })
+
   test("오늘 날짜의 기록만 있으면 처리할 것이 없다", async () => {
     writeRecord("2026-12-12", { ask: ["01:00 아직 아침이 아니다"] })
     assert.deepEqual(runMorning(MORNING), ["NIGHT-NONE"])

@@ -50,6 +50,12 @@ describe("기록 묶음의 다음 할 일", () => {
     assert.match(knowledgeNext("KNOWLEDGE-BUNDLE 2026-12-23 /tmp/b.md 3 카드 knowledge-ab12cd34-2026-12-23"), /approval add knowledge-ab12cd34-2026-12-23 /)
   })
 
+  test("넘길 곳 설정이 없는 묶음 줄은 카드를 올리라고 하지 않는다", () => {
+    const got = knowledgeNext("KNOWLEDGE-BUNDLE 2026-12-23 /tmp/b.md 3 맥락 문서 저장소 설정이 없다. orch config set knowledge.repo <경로> 으로 설정하면 넘길 수 있다")
+    assert.match(got, /카드를 올리지 않고/)
+    assert.doesNotMatch(got, /approval add/)
+  })
+
   test("문서에 같은 사실이 있으면 그 후보 id 를 빼는 명령을 알린다", () => {
     assert.match(documentMatchNext('KNOWLEDGE-DOCUMENT-MATCH "/a.md"', "2026-12-23-ab"), /set --id 2026-12-23-ab --status 뺌/)
   })

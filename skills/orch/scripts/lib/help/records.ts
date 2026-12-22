@@ -181,7 +181,7 @@ const FEEDBACK_RULES: NextRule[] = [
 const NIGHT_RULES: NextRule[] = [
   [/^NIGHT-BROKEN /, "그 파일을 고칠지 사용자에게 묻고, 고쳤으면 같은 명령을 다시 돌린다"],
   [/^NIGHT-REPORT /, "보고서를 열고 채팅에는 references/user-report.md 의 아침 요약대로만 남긴다"],
-  [/^NIGHT-ASK /, "오늘 결정 목록에서 함께 묻고, 답을 받아 미룬 일을 이어 갈 때 그 단계를 끝낸다"],
+  [/^NIGHT-ASK (\S+)/, (m) => `오늘 결정 목록에서 함께 묻고, 답을 받아 미룬 일을 이어 갈 때 orch board step ${m[1]} 1 done`],
   [/^NIGHT-ASKED (night-ask-\S+)/, (m) => `옛 승인 카드다. 미답 질문을 결정 목록에 함께 모으고, 채팅에서 답받으면 orch board approval cancel ${m[1]} --reason chat`],
 ]
 
