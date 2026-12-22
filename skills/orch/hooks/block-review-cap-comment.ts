@@ -5,9 +5,8 @@
 // 훅 프로세스가 시간을 넘겨 죽으면 Claude Code 도 명령을 실행한다. gh 조회는 그 전에 끊는다.
 //
 // 요청 댓글이나 확인 표지로 확정되기 전에는 설정만 본다. orca 와 gh 는 그 뒤에, worker 로 확인된 뒤에만 부른다.
-import { readFileSync, realpathSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { isAbsolute, resolve } from "node:path"
-import { pathToFileURL } from "node:url"
 import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS } from "../scripts/core/auto-merge.ts"
 import { loadConfig } from "../scripts/lib/config.ts"
 import { apiTarget } from "../scripts/lib/github/gh.ts"
@@ -15,7 +14,7 @@ import { github } from "../scripts/lib/github/port.ts"
 import { loadBotReviewSnapshot, REVIEW_CAP_CONFIRM_PREFIX, reviewRounds } from "../scripts/lib/review/review-bot.ts"
 import type { ReviewTarget } from "../scripts/lib/review/review-bot.ts"
 import { activeWorkers } from "../scripts/lib/worker/worker-terminal.ts"
-import { hookInvocation, mask, pieces, stripHeredocs } from "./shell-text.ts"
+import { directRun, hookInvocation, mask, pieces, stripHeredocs } from "./shell-text.ts"
 
 const COMMENT_PATH = /(?:^|\/)repos\/([^/]+)\/([^/]+)\/(?:issues|pulls)\/(\d+)\/comments\/?$/
 const PULL_URL = /^https?:\/\/([^/]+)\/([^/]+)\/([^/]+)\/pull\/(\d+)\/?$/
@@ -368,16 +367,6 @@ async function blockReason(command: string, cwd: string): Promise<string | null>
   return null
 }
 
-function isDirectRun(): boolean {
-  const script = process.argv[1]
-  if (!script) return false
-  try {
-    return import.meta.url === pathToFileURL(realpathSync(script)).href
-  } catch {
-    return false
-  }
-}
-
 function finish(reason: string | null): Promise<void> {
   const decision = {
     hookEventName: "PreToolUse",
@@ -401,4 +390,4 @@ export async function main(readInput?: () => string): Promise<number> {
   return 0
 }
 
-if (isDirectRun()) void main().then(() => process.exit(0))
+if (directRun(import.meta)) void main().then(() => process.exit(0))

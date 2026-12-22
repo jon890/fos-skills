@@ -17,8 +17,8 @@
 //                    command 가 문자열이 아니면 빈 문자열이다. hook 은 null 이면 통과시킨다. 테스트는 text 로 입력을 넘긴다
 //     directRun      hook 파일을 node 로 바로 띄웠는가. 테스트가 import 할 때는 false 라 main 을 부르지 않는다
 
-import { existsSync, readFileSync, realpathSync } from "node:fs"
-import { fileURLToPath } from "node:url"
+import { readFileSync } from "node:fs"
+import { isMain } from "../../../modules/kit/is-main.ts"
 
 // `<<<` here-string, `$((1<<2))` 같은 시프트는 heredoc 이 아니다
 const HEREDOC = /(?<![<\w])<<(?!<)-?\s*(['"]?)([A-Za-z_]\w*)\1/
@@ -115,15 +115,8 @@ export function hookCommand(text?: string): string | null {
   return hookInvocation(text)?.command ?? null
 }
 
-// import.meta.main 은 Node 24.2 부터 있다. 그 전 node 에서 hook 이 아무것도 하지 않고 통과시키지 않게 경로도 비교한다
 export function directRun(meta: { main?: boolean; url: string }): boolean {
-  if (meta.main) return true
-  const script = process.argv[1]
-  try {
-    return !!script && existsSync(script) && realpathSync(script) === realpathSync(fileURLToPath(meta.url))
-  } catch {
-    return false
-  }
+  return isMain(meta.url, meta.main)
 }
 
 // 훅 입력(stdin 의 JSON)에서 Bash 명령과 작업 디렉터리를 읽는다. 테스트는 text 를 넘겨 stdin 없이 부른다
