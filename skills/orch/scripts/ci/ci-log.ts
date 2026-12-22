@@ -55,7 +55,7 @@ import { allows, readSpecFrontmatter, specDiagnostics } from "../lib/spec/spec-f
 import { cleanLog, parseTarget, pickLines, splitChecks } from "../core/ci-log.ts"
 import type { FailedJob, Split } from "../core/ci-log.ts"
 import { currentChecks, FAILED_CONCLUSIONS } from "../core/checks.ts"
-import { SECRET_PATTERNS } from "../core/knowledge-secrets.ts"
+import { findSecret } from "../core/knowledge-secrets.ts"
 
 const OPTIONS = {
   job: { type: "string" },
@@ -94,11 +94,9 @@ function api<T>(where: Where, path: string, cwd: string) {
 
 function externalOutputLines(value: unknown): string[] {
   if (typeof value !== "string") return []
-  let clean = cleanLog(value).trim()
-  for (const { name, pattern } of SECRET_PATTERNS) {
-    if (name === "private-key" && pattern.test(clean)) return ["***"]
-    clean = clean.replace(new RegExp(pattern.source, pattern.flags + "g"), "***")
-  }
+  const clean = cleanLog(value).trim()
+  // 비밀값 탐지는 값을 어디까지 가려야 하는지 알려 주지 않는다. 따옴표나 줄바꿈 뒤의 값도 새지 않게 필드 전체를 가린다.
+  if (findSecret(clean)) return ["(비밀값이 감지되어 출력을 가렸다)"]
   const lines = clean
     .slice(0, 1200)
     .split("\n")

@@ -4,7 +4,7 @@
 
 머지 큐는 PR 의 `statusCheckRollup` 으로 CI 를 판정한다. 별도 스크립트에서 커밋의 Actions 실행을 조회할 때는 `gh run list --commit` 대신 `gh api repos/OWNER/REPO/actions/runs?head_sha=SHA` 로 서버에서 필터링한다.
 
-`orch ci log`는 외부 CI 실패의 주소를 보인다. GitHub 체크 실행에 요약이나 본문이 있으면 비밀값을 가리고 짧게 덧붙인다. 커밋 상태나 요약을 읽을 수 없는 체크에는 주소만 나온다.
+`orch ci log`는 외부 CI 실패의 주소를 보인다. GitHub 체크 실행에 요약이나 본문이 있으면 짧게 덧붙이고, 비밀값이 감지된 항목은 통째로 가린다. 커밋 상태나 요약을 읽을 수 없는 체크에는 주소만 나온다.
 
 번호 예약과 머지 전 검사가 주 checkout에서 Git 원격 조회를 하더라도, 같은 저장소의 호출 워크트리에 설정된 `core.sshCommand`를 쓴다. 셸에서 `GIT_SSH_COMMAND`를 줬으면 그 값이 우선한다.
 

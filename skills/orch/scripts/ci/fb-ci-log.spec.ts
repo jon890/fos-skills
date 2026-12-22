@@ -297,7 +297,27 @@ test("외부 CI 의 실패만 있으면 이름과 주소를 보이고 0 으로 �
 
 const externalCheck = { __typename: "CheckRun", name: "jenkins", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://ci.example.com/7" }
 
-test("실패한 외부 체크의 요약과 본문을 길이 제한과 비밀값 가리기를 적용해 보인다", async (t) => {
+test("실패한 외부 체크의 요약과 본문을 길이 제한 안에서 보인다", async (t) => {
+  const c = entrySetup(t)
+  c.setState({
+    pr: prWith([externalCheck]),
+    checkRuns: [
+      {
+        name: externalCheck.name,
+        details_url: externalCheck.detailsUrl,
+        conclusion: "failure",
+        output: { summary: "테스트가 실패했다", text: `ServiceTest FAILED\n${"x".repeat(6000)}\n숨겨질 끝` },
+      },
+    ],
+  })
+  const r = await c.run(["7"])
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(r.lines.slice(0, 3), ["EXTERNAL jenkins https://ci.example.com/7", "  테스트가 실패했다", "  ServiceTest FAILED"])
+  assert.ok(!r.stdout.includes("숨겨질 끝"))
+  assert.ok(r.stdout.length < 3000)
+})
+
+test("외부 CI 요약에서 토큰이 감지되어도 비밀값이 없는 본문은 보인다", async (t) => {
   const c = entrySetup(t)
   const secret = `ghp_${"a".repeat(36)}`
   c.setState({
@@ -307,16 +327,14 @@ test("실패한 외부 체크의 요약과 본문을 길이 제한과 비밀값 
         name: externalCheck.name,
         details_url: externalCheck.detailsUrl,
         conclusion: "failure",
-        output: { summary: "테스트가 실패했다", text: `ServiceTest FAILED\n${secret}\n${"x".repeat(6000)}\n숨겨질 끝` },
+        output: { summary: `실패 요약 ${secret}`, text: "ServiceTest FAILED" },
       },
     ],
   })
   const r = await c.run(["7"])
   assert.equal(r.status, 0, r.stderr)
-  assert.deepEqual(r.lines.slice(0, 3), ["EXTERNAL jenkins https://ci.example.com/7", "  테스트가 실패했다", "  ServiceTest FAILED"])
   assert.ok(!r.stdout.includes(secret))
-  assert.ok(!r.stdout.includes("숨겨질 끝"))
-  assert.ok(r.stdout.length < 3000)
+  assert.deepEqual(r.lines, ["EXTERNAL jenkins https://ci.example.com/7", "  (비밀값이 감지되어 출력을 가렸다)", "  ServiceTest FAILED"])
 })
 
 test("외부 체크 요약을 조회하지 못하면 주소를 보이고 종료 코드를 유지한다", async (t) => {
@@ -326,6 +344,28 @@ test("외부 체크 요약을 조회하지 못하면 주소를 보이고 종료 
   assert.equal(r.status, 0, r.stderr)
   assert.deepEqual(r.lines, ["EXTERNAL jenkins https://ci.example.com/7"])
   assert.ok(c.gotCalls().some((line) => line.includes("/check-runs")))
+})
+
+test("외부 CI 출력에서 비밀번호와 토큰 뒤의 문자열이 한 글자도 남지 않는다", async (t) => {
+  const c = entrySetup(t)
+  const password = "dummy multiword password"
+  const token = "dummy-token-with-visible-tail"
+  c.setState({
+    pr: prWith([externalCheck]),
+    checkRuns: [
+      {
+        name: externalCheck.name,
+        details_url: externalCheck.detailsUrl,
+        conclusion: "failure",
+        output: { summary: `password="${password}"`, text: `token=${token}` },
+      },
+    ],
+  })
+  const r = await c.run(["7"])
+  assert.equal(r.status, 0, r.stderr)
+  assert.ok(!r.stdout.includes("multiword password"), "따옴표 안의 비밀번호 뒷부분도 가려야 한다")
+  assert.ok(!r.stdout.includes(token.slice(1)), "토큰 뒷부분도 가려야 한다")
+  assert.deepEqual(r.lines, ["EXTERNAL jenkins https://ci.example.com/7", "  (비밀값이 감지되어 출력을 가렸다)", "  (비밀값이 감지되어 출력을 가렸다)"])
 })
 
 test("조회가 실패하면 ERROR 를 stderr 에 내고 1 로 끝난다", async (t) => {
