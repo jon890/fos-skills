@@ -28,9 +28,20 @@ import { checkSource, reportTeamChanges, reviewPoint } from "./team-skill-record
 import { applyExport, validateTeamRoot } from "./team-skill-worktree.ts"
 
 // 훅과 테스트가 scripts/team-export/export-lists.ts 로 이 목록을 읽는다.
-// export-lists.ts 와 post-commit 훅이 이 선언을 한 줄로 읽는다.
-// oxfmt-ignore
-export const SHARED_SKILLS = ['content-preview', 'spec', 'technical-design', 'plan', 'implementation', 'verify', 'docs-consolidate', 'docs-audit', 'review-fix', 'korean-check', 'presentation', 'browser']
+export const SHARED_SKILLS = [
+  "content-preview",
+  "spec",
+  "technical-design",
+  "plan",
+  "implementation",
+  "verify",
+  "docs-consolidate",
+  "docs-audit",
+  "review-fix",
+  "korean-check",
+  "presentation",
+  "browser",
+]
 
 // 검토를 맡기는 스킬과, 그 스킬이 읽는 에이전트 파일. 팀 저장소에는 플러그인 루트 agents/ 가 없어 스킬 안에 본문 사본을 넣는다.
 const REVIEW_BY_SKILL: Record<string, readonly string[]> = {

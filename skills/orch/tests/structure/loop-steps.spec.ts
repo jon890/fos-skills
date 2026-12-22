@@ -26,7 +26,7 @@ test("tick 은 머리 주석 「틱」 에 적은 순서대로 단계 파일을 
     for (const m of row.matchAll(/steps\/([\w-]+\.ts)/g)) documented.push(m[1])
   }
   // 바로 부르는 단계와 gh 실패 표시를 자식에게 넘기는 단계를 같은 순서로 읽는다
-  const calls = [...entry.matchAll(/collect\(state, await step\('(\w+)', \(\) => (?:withGhTickChild\(\(\) => )?\1\(ctx, state\)\)?\)\)/g)].map((m) => m[1])
+  const calls = [...entry.matchAll(/collect\(state, await step\(["'](\w+)["'], \(\) => (?:withGhTickChild\(\(\) => )?\1\(ctx, state\)\)?\)\)/g)].map((m) => m[1])
   // 단계 함수가 어느 파일의 것인지
   const owner = new Map<string, string>()
   for (const file of stepFiles) {
@@ -46,7 +46,7 @@ test("진입 파일은 단계 호출과 인자 해석만 갖고 구현 함수를
 })
 
 test("lifecycle 은 공통 파일만, 단계 파일은 lifecycle 을 import 하지 않고 아무도 진입 파일을 import 하지 않는다", async () => {
-  const imports = (text: string) => [...text.matchAll(/^import [^'\n]*'([^']+)'/gm)].map((m) => m[1])
+  const imports = (text: string) => [...text.matchAll(/^import [^'"\n]*(["'])([^'"\n]+)\1/gm)].map((m) => m[2])
   const lifecycle = readFileSync(join(loop, "lifecycle.ts"), "utf8")
   assert.deepEqual(
     imports(lifecycle)

@@ -109,9 +109,9 @@ describe("내보내는 폴더의 바깥 import", () => {
     assert.deepEqual(outsideImports(root, ["tools/t"]), ["tools/t/a.ts: ../x.ts"])
   })
 
-  it("exportedFolders 는 목록의 폴더를 고른다", () => {
+  it("exportedFolders 는 두 종류의 따옴표로 적힌 목록에서 폴더를 고른다", () => {
     const root = tempDir()
-    write(root, "scripts/team-export/export-to-team.ts", "export const SHARED_SKILLS = ['alpha', 'beta']\n")
+    write(root, "scripts/team-export/export-to-team.ts", `export const SHARED_SKILLS = ["alpha", 'beta']\n`)
     mkdirSync(join(root, "skills/alpha"), { recursive: true })
     mkdirSync(join(root, "export-only-skills/beta"), { recursive: true })
     assert.deepEqual(exportedFolders(root), ["skills/alpha", "export-only-skills/beta"])

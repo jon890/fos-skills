@@ -45,7 +45,7 @@ describe("포트 고르기", () => {
   // 모듈을 읽는 순서와 순환 import 의 live binding 은 Node 의 ESM 동작으로 본다
   test("port.ts 는 gh 구현을 값으로 직접 import 해 gh 구현을 따로 읽지 않아도 github() 의 기본값이 된다", () => {
     const source = readFileSync(join(SCRIPTS, "port.ts"), "utf8")
-    assert.match(source, /^import \{ ghPort \} from '\.\/gh-port\.ts'$/m)
+    assert.match(source, /^import \{ ghPort \} from ["']\.\/gh-port\.ts["']$/m)
     assert.match(source, /return ports\.getStore\(\) \?\? ghPort/)
   })
 })

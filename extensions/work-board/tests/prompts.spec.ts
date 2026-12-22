@@ -17,8 +17,8 @@ test("피드백 요청문은 기존 판정 절차를 가리키고 알림까지 �
 test("피드백 버튼은 개수가 있을 때만 보이고 f가 요청문을 채운다", () => {
   const hook = read("extensions/work-board/hooks/register.js")
   assert.match(hook, /feedbackCount\s*>\s*0\s*\?\s*\[\s*Button\(\{/)
-  assert.match(hook, /label: '피드백 반영 \(' \+ feedbackCount \+ '\)'/)
-  assert.match(hook, /key: 'feedback',[\s\S]*?hotkey: 'f',[\s\S]*?fillPrompt\(\$, FEEDBACK_PROMPT\)/)
+  assert.match(hook, /label: "피드백 반영 \(" \+ feedbackCount \+ "\)"/)
+  assert.match(hook, /key: "feedback",[\s\S]*?hotkey: "f",[\s\S]*?fillPrompt\(\$, FEEDBACK_PROMPT\)/)
   assert.match(hook, /every: FEEDBACK_MS, read: \(\) => loadFeedbackCount\(\$\)/)
 })
 
@@ -109,7 +109,7 @@ test("오늘 마무리 요청문은 정할 것 묻기를 보내지 않은 대화
 })
 
 test("오늘 마무리 버튼은 n 이 요청문을 채운다", () => {
-  assert.match(read("extensions/work-board/hooks/register.js"), /key: 'wrap-up-night',[\s\S]*?hotkey: 'n',[\s\S]*?fillPrompt\(\$, NIGHT_PROMPT\)/)
+  assert.match(read("extensions/work-board/hooks/register.js"), /key: "wrap-up-night",[\s\S]*?hotkey: "n",[\s\S]*?fillPrompt\(\$, NIGHT_PROMPT\)/)
 })
 
 test("세션 끝내기 요청문은 마무리 명령을 부르고, 보고 전에 대화의 지식을 점검하고, 한 번 보고하고, BUSY 면 묻고, 강제 종료는 사용자가 고른 뒤에만 한다", () => {
@@ -151,7 +151,7 @@ test("보드와 채팅 마무리는 대화에서 적은 후보로 승인 카드�
 test("세션 끝내기 버튼은 오늘 마무리 바로 뒤에서 e 가 요청문을 채운다", () => {
   assert.match(
     read("extensions/work-board/hooks/register.js"),
-    /fillPrompt\(\$, NIGHT_PROMPT\)\s*\},\s*\}\),\s*(\/\/[^\n]*\n\s*)*Button\(\{\s*key: 'end-session',\s*label: '세션 끝내기',\s*hotkey: 'e',[\s\S]*?fillPrompt\(\$, WRAPUP_PROMPT\)/,
+    /fillPrompt\(\$, NIGHT_PROMPT\)\s*\},\s*\}\),\s*(\/\/[^\n]*\n\s*)*Button\(\{\s*key: "end-session",\s*label: "세션 끝내기",\s*hotkey: "e",[\s\S]*?fillPrompt\(\$, WRAPUP_PROMPT\)/,
   )
 })
 
@@ -159,7 +159,7 @@ test("보드 스킬은 매니페스트에 없고 훅은 요청문을 직접 보�
   for (const file of [".claude-plugin/plugin.json", ".codex-plugin/plugin.json"]) {
     assert.doesNotMatch(read(file), /work-board\/board-/, file)
   }
-  assert.doesNotMatch(read("extensions/work-board/hooks/register.js"), /prompt\.submit\(|command: 'board-start'|command: 'board-decide'/)
+  assert.doesNotMatch(read("extensions/work-board/hooks/register.js"), /prompt\.submit\(|command: ["']board-start["']|command: ["']board-decide["']/)
 })
 
 test("시작 요청은 직접 JSON 수정 대신 보드 명령을 안내한다", () => {
