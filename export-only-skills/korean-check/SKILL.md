@@ -1,7 +1,7 @@
 ---
 name: korean-check
 metadata:
-  version: "0.8.6"
+  version: "0.9.0"
 description: |
   한국어로 외부에 내보내는 글을 쓰기 직전에 점검한다. 사용자가 스킬 이름을 말하지 않아도, 아래 글을 등록하려는 순간이면 먼저 연다.
   대상: PR 제목과 본문, PR 리뷰와 댓글, 이슈, 커밋 메시지, 두레이 업무와 댓글과 메신저, 메일, 사내 회신, 위키, 게시글, 아티팩트, 한국어 파일.
@@ -25,7 +25,7 @@ description: |
 
 | 판단할 것 | 읽을 파일 |
 | --- | --- |
-| 어떤 낱말을 쓸지, 문장을 어떻게 맺을지 | `references/korean-style.md` |
+| 어떤 낱말을 쓸지, 문장을 어떻게 맺을지 | `references/korean-style.md`. `references/korean-core.md` 는 규칙 폴더에 링크해 모든 세션이 읽게 하는 핵심본이다 |
 | 문서를 쓰거나 검토할 때 고쳐 쓴 예시와 되돌린 표기 | `references/korean-examples.md` |
 | 헤더와 표를 쓸지, 밖으로 나가는 글인지 | `references/writing-structure.md` |
 | 검사기가 무엇을 건너뛰는지, 훅이 언제 돌지 않는지 | `references/markdown-readability.md` |

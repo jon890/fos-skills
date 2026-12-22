@@ -107,7 +107,7 @@
 | --- | --- | --- |
 | `~/.claude/scripts/korean-style-check.py`, `check-readability.py` 링크 | korean-check 3.0.0 에서 옛 이름 진입을 지웠다. 루트 `package.json` 의 `"type": "module"` 아래에서 확장자 `.py` 는 실행되지 않는다. 새 링크는 `.ts` 이름이다(`export-only-skills/korean-check/scripts/*.ts`) | 링크와 훅 설정을 `.ts` 이름으로 바꾼다 |
 | `~/.claude/scripts/browser-driver` 링크 | 새로 거는 링크는 체크아웃의 `skills/browser/browser-driver/browser_driver.ts` 이다. 옛 `tools/browser-driver/browser_driver.py` 진입은 browser 3.0.0 에서 지웠다 | 옛 링크는 `install` 로 다시 건다 |
-| `~/.claude/rules/korean-style.md` 링크 | 체크아웃의 `export-only-skills/korean-check/references/korean-style.md` | 그대로 둔다 |
+| `~/.claude/rules/korean-core.md` 링크 | 체크아웃의 `export-only-skills/korean-check/references/korean-core.md` | 그대로 둔다. 모든 세션이 읽으므로 핵심만 두고, 전체 정책은 글을 쓸 때 스킬에서 읽는다 |
 | `~/.claude/settings.json` 의 `PostToolUse` 훅 | `~/.claude/scripts/` 의 링크 | 플러그인이 같은 편집 훅을 걸므로 지운다. 두면 같은 알림이 두 번 온다 |
 
 링크가 체크아웃을 가리키므로 훅과 규칙은 체크아웃의 현재 내용을 읽는다.
@@ -163,7 +163,7 @@
 | import 범위 | 팀 저장소로 내보내는 스킬(`export-to-team.ts` 의 `SHARED_SKILLS`)과 홈서버로 보내는 `machine-cleanup` 은 자기 폴더, Node 내장 모듈, `bare_imports` 에 적은 의존만 import 한다. 받는 쪽에 폴더 밖의 파일이 없다. 공통 코드는 `scripts/kit/` 복사본을 쓴다. 그 밖의 플러그인 스킬은 `modules/` 도 바로 import 하고 복사본을 두지 않는다. `scripts/team-export/exported-imports.spec.ts` 가 막는다 |
 | 호출 꼴 | 문서는 `node "$SKILL_DIR/scripts/<이름>.ts"` 로 부른다 |
 | 테스트 | `node:test` 의 `*.spec.ts` 를 대상 스크립트 바로 옆(`scripts/release/bump-plugin-version.spec.ts`)이나 `tests/` 아래 둔다. 루트 `scripts/` 와 `githooks/` 는 스크립트 옆에 둔다. 돌리는 명령은 `node scripts/run-tests.ts` 이고 묶음 찾기는 그 머리 주석이 소유한다. `*.test.ts` 는 `claude plugin test .` 가 고르므로 쓰지 않는다 |
-| 주석 | 한국어로 쓴다. 함정에는 이유 주석을 단다. 머리 주석이 사용법, 옵션, 종료 코드를 소유하고 문서는 그것을 옮겨 적지 않는다 |
+| 주석 | 한국어로 쓴다. 함정에는 이유 주석을 단다. 머리 주석이 사용법, 옵션, 종료 코드를 소유하고 문서는 그것을 옮겨 적지 않는다. orch 명령은 사용법, 옵션, 종료 코드를 `--help` 가 소유한다(아래 "orch 문서가 소유하는 것") |
 | 저장소 검사 | `node scripts/repo-checks/runtime-policy.ts`. 허용 목록 밖의 새 Python, 셸 파일과 JS 진입을 파일 이름과 함께 낸다. `scripts/repo-checks/runtime-policy.spec.ts` 가 테스트로 돌린다 |
 
 ## orch 코어와 핸들러
@@ -293,9 +293,11 @@ orch 는 하위 프로세스로 보드 편집 명령을 실행한다. work-board
 | 문서 | 소유하는 것 | 두지 않는 것 |
 | --- | --- | --- |
 | `skills/orch/SKILL.md` | 단계, 통과 조건, 원칙 | 옵션 설명, 스크립트 동작 |
-| `skills/orch/references/<단계>.md` | 언제 어떤 명령과 옵션을 쓰는가, 사용자에게 알릴 것, 스크립트가 다루지 않는 수동 경로 | 머리 주석의 반복, 모델 행동 관측을 이유로 단 문장 |
+| `skills/orch/references/<단계>.md` | CLI 를 실행해도 알 수 없는 것. 명령 전에 모르면 잘못 행동하는 규칙, 사용자에게 알릴 것, 스크립트가 다루지 않는 수동 경로 | 머리 주석의 반복, 모델 행동 관측을 이유로 단 문장 |
 | `skills/orch/references/hooks.md` | 이벤트를 고르는 법과 핸들러 예시 | 입력 필드 표. `lib/coordinator/events.ts` 머리 주석이 소유한다 |
-| 스크립트 머리 주석 | 사용법, 옵션, 판정, 종료 코드 | 다른 스크립트의 동작 |
+| `--help`(원본 `scripts/lib/help/`) | 용도 한 줄, 사용법, 옵션의 뜻과 기본값, 종료 코드 | 내부 동작 |
+| 명령 출력 | 판정 줄과, 이어서 할 일이 있으면 `다음: <할 일>`(`scripts/lib/help/next.ts`) | 사용법 전체 |
+| 스크립트 머리 주석 | 판정과 내부 동작. 도움말을 옮기지 않은 묶음은 사용법, 옵션, 종료 코드도 | 다른 스크립트의 동작, 도움말의 사본 |
 | `skills/orch/templates/spec-common.md` | 모든 worker 에게 같은 규칙의 유일한 원본. 저장소에 복사하지 않고 띄울 때 `lib/spec/common-document.ts` 가 합친다. `{{...}}` 는 `worker.common` 설정으로 채우는 값만 | Run 마다 바뀌는 값, 허락. 허락은 지시서의 `허락:` 줄이 소유한다 |
 | 저장소의 `.orch/specs/spec-common.md` | 그 저장소만의 규칙과, 이름을 적어 바꿔 쓴 공통 규칙 | 공통 규칙의 사본, 값 |
 | 저장소의 `.orch/overlay.md`, `config.json`, `hooks/` | 저장소 고유 값과 일 | 코어 규칙의 사본 |

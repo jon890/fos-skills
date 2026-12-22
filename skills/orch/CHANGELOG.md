@@ -1,5 +1,11 @@
 # CHANGELOG: orch
 
+## 0.163.0 (2026-12-22)
+
+- 정리 명령 `orch cleanup sweep`, `orch cleanup worktree`, `orch cleanup handoff` 의 `--help` 가 옵션의 뜻, 기본값, 종료 코드를 보여 줘요.
+- 남기거나 거부한 정리 줄이 `다음:` 뒤에 이어서 할 일을 알려 줘요.
+- 은퇴하지 않은 모든 `orch` 명령의 `--help` 와 `-h` 가 0 으로 끝나요.
+
 ## 0.162.1 (2026-12-22)
 
 - worker 의 Docker 자원에 이름표를 붙이는 실행 파일의 원본 이름을 `docker` 에서 `docker-label` 로 바꿔요. 이미 깔린 `~/.local/bin/docker` 는 그대로 동작해요.

@@ -704,28 +704,42 @@ function forbidden(c: Command, args: string[]): string | null {
 export type Resolved = { command: Command; args: string[]; user: string[] }
 
 // argv 는 묶음부터다(`['wait', '--ack', 'd1']`). user 는 사용자가 준 인자(묶음과 동작 뺀 것)다
+// 묶음 뒤 낱말에서 동작 행을 고른다. 두 낱말 동작을 먼저 본다. 동작이 아니면 동작 없는 행이다
+function matchRow(rows: Command[], rest: string[]): { command: Command; user: string[] } | null {
+  const verbs = rows.filter((c) => c.verb !== null).sort((a, b) => (b.verb as string).split(" ").length - (a.verb as string).split(" ").length)
+  for (const c of verbs) {
+    const words = (c.verb as string).split(" ")
+    if (words.every((w, i) => rest[i] === w)) return { command: c, user: rest.slice(words.length) }
+  }
+  const bare = rows.find((c) => c.verb === null)
+  return bare ? { command: bare, user: rest } : null
+}
+
+// 동작 바로 뒤가 `--help` 나 `-h` 면 그 행과 남은 인자다. 위치 인자가 필수인 명령도 사용법 오류 없이 도움말에 이른다
+export function helpRequest(argv: string[]): { command: Command; user: string[] } | null {
+  const [group, ...rest] = argv
+  const found = matchRow(
+    COMMANDS.filter((c) => c.group === group),
+    rest,
+  )
+  return found && (found.user[0] === "--help" || found.user[0] === "-h") ? found : null
+}
+
 export function resolveNew(argv: string[]): Resolved | { error: string; usage?: string } {
   const [group, ...rest] = argv
   const rows = COMMANDS.filter((c) => c.group === group)
   if (rows.length === 0) return { error: `모르는 묶음이다: ${group}` }
-  const verbs = rows.filter((c) => c.verb !== null).sort((a, b) => (b.verb as string).split(" ").length - (a.verb as string).split(" ").length)
-  let command: Command | undefined
-  let user = rest
-  for (const c of verbs) {
-    const words = (c.verb as string).split(" ")
-    if (words.every((w, i) => rest[i] === w)) {
-      command = c
-      user = rest.slice(words.length)
-      break
+  const found = matchRow(rows, rest)
+  if (!found) {
+    const shown = rest[0] === undefined ? "동작이 없다" : `모르는 동작이다: ${rest[0]}`
+    return {
+      error: `${shown}. 쓸 수 있는 동작: ${rows
+        .filter((c) => c.verb !== null)
+        .map((c) => c.verb)
+        .join(", ")}`,
     }
   }
-  if (!command) {
-    command = rows.find((c) => c.verb === null)
-    if (!command) {
-      const shown = rest[0] === undefined ? "동작이 없다" : `모르는 동작이다: ${rest[0]}`
-      return { error: `${shown}. 쓸 수 있는 동작: ${verbs.map((c) => c.verb).join(", ")}` }
-    }
-  }
+  const { command, user } = found
   const hit = forbidden(command, user)
   if (hit) {
     const others = COMMANDS.filter((c) => c.script === command.script && c !== command).map(form)

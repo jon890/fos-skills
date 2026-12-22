@@ -74,13 +74,14 @@ ln -sfn "$CHECKOUT"/export-only-skills/korean-check/scripts/check-readability.ts
 이전에 `korean-style-check.py`, `check-readability.py` 이름으로 링크를 걸어 둔 훅은 3.0.0 에서 지웠다. 두 이름은 더 돌지 않으므로 위 `.ts` 이름으로 링크와 훅 설정을 바꾼다.
 
 규칙 파일을 항상 맥락에 두려면 규칙 디렉터리에도 건다.
-그러면 스킬이 발동하지 않아도 판정 기준이 올라온다.
+그러면 스킬이 발동하지 않아도 채팅 답변이 핵심 기준을 따른다.
 
 ```bash
-ln -sfn "$CHECKOUT"/export-only-skills/korean-check/references/korean-style.md ~/.claude/rules/korean-style.md
+ln -sfn "$CHECKOUT"/export-only-skills/korean-check/references/korean-core.md ~/.claude/rules/korean-core.md
 ```
 
-**`korean-style.md` 하나만 건다.** 어휘와 문장 구성, 짧은 글 규칙은 채팅 답변에도 적용되므로 항상 로드되어야 한다.
+**`korean-core.md` 하나만 건다.** 규칙 파일은 모든 세션의 맥락을 차지하므로 핵심만 둔다.
+전에 건 `korean-style.md` 링크는 지운다. 금지어 표와 자세한 기준은 스킬이 발동할 때 읽는다.
 `writing-structure.md` 와 `korean-examples.md` 는 문서를 쓰거나 검토할 때,
 `markdown-readability.md` 는 검사기를 돌릴 때만 쓰여 스킬이 발동할 때 읽는다.
 

@@ -1,6 +1,6 @@
 // 작업이 만든 Docker 컨테이너, 네트워크, 이미지, 볼륨을 귀속을 확인한 것만 지운다.
 //
-// 무엇을 언제 지우고 무엇을 남기는지는 skills/orch/references/cleanup.md 의 「Docker 자원 반납」 이 소유한다.
+// 무엇을 언제 지우고 무엇을 남기는지는 이 머리 주석이 소유한다.
 // 이 모듈은 그 판정과 실행이다. 부르는 곳은 둘이다.
 //   - remove-worktree.ts: 워크트리를 지운 직후 worktrees 에 그 경로를, reclaim 에 그 워크트리의 끝난 dispatch 를 준다
 //   - cleanup/steps/docker.ts: 저장소마다 config.json 의 docker 절(dockerRules)을 rules 로, 그 저장소의 끝난 dispatch 를 reclaim 으로 준다
