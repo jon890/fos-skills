@@ -29,31 +29,29 @@ description: |
 
 doctor 알림을 아직 설치하지 않은 PC 면 아래 「doctor 알림 설치」 를 한 번 한다.
 
-### 1. 자동 대조
+## 1. 자동 대조
 
 ```bash
 # cwd: 저장소 루트
 node .claude/skills/docs-refresh/scripts/check-drift.ts
 ```
 
-줄마다 `DOCS-DRIFT <문서>:<줄> <무엇이 다른지>` 다. 종료 코드는 0(없음), 1(있음), 2(실행 실패)다.
-2 면 stderr 의 이유를 고치고 다시 돈다. 2 인 채로 다음 단계로 가지 않는다. 대조하지 않은 것을 맞다고 보게 된다.
-출력을 PR 본문에 그대로 붙일 수 있게 남긴다.
+종료 코드 2 는 실행 실패다. 고치기 전에는 다음 단계로 가지 않는다. 대조하지 않은 것을 맞다고 보게 된다.
+출력은 PR 본문에 그대로 붙일 수 있게 남긴다.
 
-### 2. 의미 감사
+## 2. 의미 감사
 
-docs-audit 스킬을 연다. 범위, 검증 명령, 코드 대조 grep 은 `.claude/docs-audit-overlay.md` 에 있다.
-docs-audit 의 1단계(범위 판정), 2단계(정적 검사), 3단계(의미 검사)만 돈다.
+docs-audit 스킬을 열고 그 1단계(범위 판정), 2단계(정적 검사), 3단계(의미 검사)만 돈다.
 4단계의 사용자 승인은 이 스킬의 5단계 PR 리뷰로 대신한다. 발견은 docs-audit 의 리포트 형식으로 모아 PR 본문에 쓴다.
 
 의미 검사에서는 `references/sources.md` 에서 「대조」 가 「의미」 인 행을 원본과 하나씩 읽어 맞춘다.
 1단계의 `DOCS-DRIFT` 줄은 다시 판정하지 않는다.
 
-### 3. 고치기
+## 3. 고치기
 
 - 문서를 원본에 맞춘다. 원본이 틀려 보이면 원본을 고치지 않고 PR 본문의 「따로 볼 것」 에 적는다. 문서 PR 이 동작을 바꾸지 않게 하려는 것이다.
 - 개수(스킬 수, 명령 수)를 새로 적지 않는다. 원본을 가리킨다.
-- `check-drift.ts` 가 잘못 걸었으면 문서를 고치지 않고 스크립트 규칙을 고친다. 그 규칙에 테스트를 더한다.
+- `check-drift.ts` 가 잘못 걸었으면 문서를 고치지 않고 스크립트 규칙을 고치고 테스트를 더한다.
 - 스킬 README 를 고치면 `docs/contributing.md` 「스킬 README」 의 형식을 지킨다.
 
 ```bash
@@ -62,13 +60,12 @@ node .claude/skills/docs-refresh/scripts/check-drift.ts
 node scripts/run-tests.ts scripts/release scripts/repo-checks .claude/skills/docs-refresh/tests
 ```
 
-### 4. 가독성
+## 4. 가독성
 
-원본과 맞춘 문서가 처음 읽는 사람에게 읽히는지 본다. 고친 Markdown 파일마다 [`references/readability.md`](references/readability.md) 의 「검사」 를 돌고, 「문서마다 담을 것」 표에 맞춰 넘치는 내용을 옮긴다.
-README 의 절 뼈대는 1단계의 `check-drift.ts` 가 이미 봤다. 여기서는 문단과 표가 한 가지씩만 담는지를 본다.
+고친 Markdown 파일마다 [`references/readability.md`](references/readability.md) 의 「검사」 를 돌고, 「문서마다 담을 것」 표에 맞춰 넘치는 내용을 옮긴다.
 내용을 옮겼으면 3단계의 명령을 다시 돈다. 옮긴 절을 가리키던 링크가 깨졌을 수 있다.
 
-### 5. 문서 PR
+## 5. 문서 PR
 
 `docs/` 로 시작하는 브랜치에서 문서 변경만 커밋하고 main 대상 PR 을 연다. 스크립트 규칙을 고쳤으면 그 커밋은 따로 나눈다.
 본문 양식은 `ai-sdt:create-pr` 를 따르고, 아래를 넣는다.

@@ -1,6 +1,6 @@
 # 문서마다 담을 것과 가독성 검사
 
-원본과 맞춘 뒤에도 문서가 읽히지 않으면 고친 것이 아니다. 4단계에서 이 문서로 본다.
+4단계(가독성)에서 읽는다.
 원본과의 대조는 [`sources.md`](sources.md) 가, 한국어 표현은 korean-check 가 소유한다.
 
 ## 문서마다 담을 것
@@ -18,7 +18,7 @@ README 의 절 뼈대는 사용자가 정했다(2026-11-20). `check-drift.ts` �
 ## 고치는 규칙
 
 - **새 사실은 README 에 절을 더하지 않고 위 표의 「옮길 곳」 에 둔다.** README 에는 링크 한 줄만 둔다. README 가 다시 길어지면 처음 보는 사람이 핵심을 찾지 못한다.
-- **한 문단에 한 가지만 담는다.** 명령 옵션, 도구 버전, 동시 수처럼 세부가 셋 이상 한 문단에 모이면 표나 목록으로 나눈다. 2026-11-20 에 README 「기여」 가 테스트 옵션과 CI 버전을 한 문단에 담아 「테스트를 어떻게 돌리나」 가 보이지 않았다.
+- **한 문단에 한 가지만 담는다.** 명령 옵션, 도구 버전, 동시 수처럼 세부가 셋 이상 한 문단에 모이면 표나 목록으로 나눈다.
 - **옮길 때 지우지 않는다.** 옮긴 뒤 그 절을 가리키던 곳을 고친다. 아래 명령이 찾는다.
 
 ```bash
@@ -40,5 +40,5 @@ node export-only-skills/korean-check/scripts/check-readability.ts "$DOC"
 node export-only-skills/korean-check/scripts/check.ts "$DOC"
 ```
 
-- `check-readability.ts` 는 TILDE 와 DASH 에서 1 로 끝난다. 경고(NEST, SECT)도 고친다.
-- 스크립트가 못 보는 분량과 나누는 방식은 korean-check 의 `references/writing-structure.md` 「분량 구간」, 「긴 문서에서 나누는 방식」, 「내용 점검」 으로 판정한다. 이 저장소의 설명 문서는 훑어 찾는 글이라 「긴 문서」 다.
+- 둘 다 0 이어야 한다. 종료 코드를 바꾸지 않는 경고(NEST, SECT)도 고친다.
+- 스크립트가 못 보는 분량과 나누는 방식은 [korean-check 의 writing-structure.md](../../../../export-only-skills/korean-check/references/writing-structure.md) 「분량 구간」, 「긴 문서에서 나누는 방식」, 「내용 점검」 으로 판정한다. 이 저장소의 설명 문서는 훑어 찾는 글이라 「긴 문서」 다.

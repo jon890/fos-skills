@@ -1,14 +1,9 @@
 # 문서마다 맞춰야 할 원본
 
-설명 문서의 각 자리가 어느 원본을 따라야 하는지 적은 표다.
-문서가 원본과 다르면 원본이 맞고 문서를 고친다. 원본이 틀렸다고 보이면 문서 PR 에서 고치지 않고 PR 본문에 적는다.
-
 「대조」 칸의 뜻은 이렇다.
 
 - **자동**: `scripts/check-drift.ts` 가 대조하고 `DOCS-DRIFT` 줄을 낸다. 괄호 안은 그 파일의 검사 함수다.
 - **의미**: 스크립트가 못 본다. 2단계 docs-audit 의 의미 검사에서 원본을 읽고 대조한다.
-
-개수는 적지 않는다. 목록은 원본에서 읽는다.
 
 ## 루트 README
 
@@ -35,7 +30,7 @@
 | 문서와 자리 | 원본 | 대조 |
 | --- | --- | --- |
 | `docs/flow.md` 「이벤트 목록」 의 이벤트와 「거부」 칸 | `skills/orch/scripts/lib/coordinator/events.ts` 의 `EVENTS` | 자동(`checkEvents`) |
-| `docs/flow.md` 「이벤트 목록」 의 「내는 명령」 칸 | `skills/orch/references/hooks.md` 「이벤트 고르기」 표, 각 명령의 `fire(` 호출 | 의미 |
+| `docs/flow.md` 「이벤트 목록」 의 `내는 명령` 칸 | `skills/orch/references/hooks.md` 「이벤트 고르기」 표, 각 명령의 `fire(` 호출 | 의미 |
 | `docs/flow.md` 「설치」, 「갱신」 | `scripts/repo-checks/test-plugin-install.ts`, `.claude-plugin/marketplace.json` | 의미 |
 | `docs/code-architecture.md` 「디렉터리 배치」, 「모듈 책임」 의 경로 | 저장소의 실제 폴더와 파일 | 자동(`checkPaths`) |
 | `docs/code-architecture.md` 「매니페스트」 의 JSON | `.claude-plugin/marketplace.json` | 의미 |
@@ -64,5 +59,3 @@
 - `.claude/`, `.orch/` 로 시작하는 경로. 다른 저장소나 각자의 PC 에 있는 자리를 가리킨다
 - 팀 저장소 배치를 가리키는 `tools/browser-driver`
 - 코드 펜스 안의 경로
-
-예외가 아닌데 잘못 걸리면 문서를 고치지 않고 `check-drift.ts` 의 규칙을 고친다. 고친 규칙에는 테스트를 더한다.
