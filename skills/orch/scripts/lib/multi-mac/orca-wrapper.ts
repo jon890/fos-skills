@@ -9,7 +9,8 @@
 // 저장소 판정: 세션 시작 훅이 적은 ORCH_SESSION_CWD(세션의 작업 디렉터리)와 지금 디렉터리를 모두 판정해 둘 다 통과해야 넘긴다.
 // 허용하지 않은 저장소의 세션에서 하위 스크립트가 허용 저장소로 cd 해 보내는 일을 막는다.
 // ORCH_SESSION_CWD 의 폴더가 지워졌으면(머지된 워크트리의 정리 등) 이 세션을 띄운 폴더(ORCH_SESSION_ROOT)를 대신 판정한다.
-// 허용 범위가 넓어지지 않게, 지워진 경로를 품은 저장소가 남아 있으면 그 저장소도 함께 판정한다. 띄운 폴더를 쓸 수 없으면 지금처럼 막는다.
+// 허용 범위가 넓어지지 않게, 지워진 경로가 띄운 폴더와 같은 저장소 안이었을 때만 그렇게 한다. 저장소 밖에 있던 폴더는 어느 저장소의
+// 워크트리였는지 알 수 없고, 홈 폴더 자체가 저장소인 컴퓨터도 있어 품은 저장소가 있다는 것만으로는 통과시키지 않는다.
 //
 // 진짜 orca: PATH 를 앞에서부터 보며 실행할 수 있는 `orca` 가운데 실경로의 폴더가 skills/orch/scripts/lib/multi-mac 나
 // skills/orch/scripts/lib/guard 로 끝나지 않는 첫 파일이다. 플러그인 버전이 다른 래퍼나 핸들러 가드를 진짜로 보면
@@ -22,6 +23,7 @@ import { spawnSync } from "node:child_process"
 import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs"
 import { delimiter, dirname, join, resolve } from "node:path"
 import { judgeOrca, orcaCall } from "../distribution/multi-mac-policy.ts"
+import { mainCheckout } from "../git.ts"
 import { signalCode } from "../proc.ts"
 
 const GUARD_TAILS = [join("skills", "orch", "scripts", "lib", "multi-mac"), join("skills", "orch", "scripts", "lib", "guard")]
@@ -75,9 +77,9 @@ function sessionDirs(env: NodeJS.ProcessEnv): { dirs: string[]; note: string } {
   const base = env.ORCH_SESSION_CWD
   if (!base) return { dirs: [], note: "" }
   const root = isDir(base) ? null : sessionRoot(env)
-  if (!root) return { dirs: [base], note: "" }
-  const enclosing = enclosingRepo(base)
-  return { dirs: enclosing ? [enclosing, root] : [root], note: ` (세션 작업 디렉터리 ${base} 가 없어 ${[enclosing, root].filter(Boolean).join(" 와 ")} 로 확인했다)` }
+  const enclosing = root && enclosingRepo(base)
+  if (!root || !enclosing || mainCheckout(enclosing) !== mainCheckout(root)) return { dirs: [base], note: "" }
+  return { dirs: [root], note: ` (세션 작업 디렉터리 ${base} 가 없어 ${root} 로 확인했다)` }
 }
 
 // 래퍼가 할 일을 정한다. 거부와 진짜 orca 를 찾지 못한 경우는 종료 코드와 stderr 줄, 통과면 넘길 진짜 orca 경로다.
