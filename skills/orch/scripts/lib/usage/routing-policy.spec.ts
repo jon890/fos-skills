@@ -641,6 +641,24 @@ test("네 후보의 저장 비율은 0.625, 0.325, 0.025, 0.025 이고 단독 1�
   assert.match(row?.policy_version ?? "", /^[0-9a-f]{64}$/)
 })
 
+test("저장한 기본 후보가 옛 세대면 같은 계열의 지금 세대로 옮기고 이력을 남겨 배정이 이어진다", () => {
+  const first = runPolicy({})
+  const saved = JSON.parse(readFileSync(first.file, "utf8")) as Saved
+  const old: PolicyCandidate = { agent: "claude", model: "claude-opus-5-5", effort: "high" }
+  saved.rows[0].default_candidate = old
+  saved.rows[0].history = [{ from: old, to: old, reason: "옛 이력" }]
+  writeFileSync(first.file, JSON.stringify(saved))
+  const row = runPolicy({
+    file: first.file,
+    now: NOW + WATCH_MS,
+    table: selectionTable(["| `work` | 구현 | `claude` `claude-fable-5-2` `high` / `claude` `claude-opus-5-6` `high` | 기준 |"]),
+  }).snap?.rows[0]
+  assert.equal(row?.default_candidate?.model, "claude-opus-5-6")
+  assert.equal(row?.distribution, "ready")
+  assert.equal(row?.previous_default?.model, "claude-opus-5-5")
+  assert.equal(row?.history?.length, 2)
+})
+
 test("공동 1위와 순위 없음은 기본 후보 이력을 늘리지 않는다", () => {
   const tie = runPolicy({
     rankOf: (_rowId, candidate) => (candidate.model === "claude-fable-5-2" || candidate.model === "claude-opus-5-6" ? 1 : null),

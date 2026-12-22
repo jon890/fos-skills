@@ -52,6 +52,7 @@ export type { PolicyCandidate, DefaultChange, StoredCandidate, StoredRow, Snapsh
 export { assignRatios, type RankedShare, type RatioRow } from "./routing-allocation.ts"
 
 const SOLE_FIRST_REASON = "품질 기준을 통과한 단독 1위"
+const MIGRATED_REASON = "저장한 기본 후보가 후보군에서 빠져 지금 후보로 옮김"
 
 // 품질 기준을 통과한 단독 1위만 기본 후보를 바꾼다. 공동 1위는 호출자가 soleFirst 에 null 을 넘긴다.
 export function nextDefault(current: PolicyCandidate, soleFirst: PolicyCandidate | null, at: number): { default: PolicyCandidate; changed: DefaultChange | null } {
@@ -310,7 +311,10 @@ function holdRow(id: string, previous: StoredRow | undefined, reason: string | n
 function finishRow(id: string, now: number, allowed: PolicyCandidate[], cohorts: RoutingCohorts, ranked: Ranked, previous: StoredRow | undefined, table: string, models: CodexModel[]): StoredRow {
   const history = previous?.history ?? []
   // 뺀 모델이 저장돼 있으면 읽을 때 null 이 된다. 그때는 표의 첫 후보에서 다시 시작한다
-  const current = (history.length > 0 ? previous?.default_candidate : null) ?? tableFirst(table, id, models)
+  // 저장한 기본 후보가 후보군에 없으면(옛 세대 등) 같은 계열의 지금 세대, 그것도 없으면 표의 첫 후보로 옮긴다. 남기면 추첨이 멈춘다
+  const stored = history.length > 0 ? (previous?.default_candidate ?? null) : null
+  const successor = [stored, stored && normalizePolicyCandidate(stored, models)].find((key) => key && allowed.some((candidate) => sameCandidate(candidate, key)))
+  const current = successor ?? tableFirst(table, id, models)
   const receiver = current && allowed.some((candidate) => sameCandidate(candidate, current)) ? current : null
   const shares = allowed.map((candidate) => ({ ...candidate, rank: findRanked(ranked.candidates, candidate)?.rank ?? null }))
   const ratios = assignRatios(shares, receiver)
@@ -325,6 +329,12 @@ function finishRow(id: string, now: number, allowed: PolicyCandidate[], cohorts:
   let changedAt = previous?.changed_at ?? null
   let changeReason = previous?.change_reason ?? null
   let nextHistory = [...history]
+  if (stored && current && receiver && !sameCandidate(stored, current)) {
+    nextHistory = [...nextHistory, { from: stored, to: current, at: now, reason: MIGRATED_REASON }]
+    previousDefault = stored
+    changedAt = now
+    changeReason = MIGRATED_REASON
+  }
   if (current && sole) {
     const changed = nextDefault(current, sole, now)
     defaultCandidate = changed.default
