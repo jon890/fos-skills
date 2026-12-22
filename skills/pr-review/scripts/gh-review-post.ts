@@ -38,7 +38,7 @@ import { spawnSync, write } from "./io.ts"
 import { PY_SPACE, pyInt, pyJson, pyReadText, pyStr } from "./kit/py.ts"
 import { isMainModule } from "./is-main.ts"
 
-const GRADE_RE = /^(🔴 \*\*P1 치명|🟠 \*\*P2 높음|🟡 \*\*P3 보통|🔵 \*\*P4 낮음|⚪ \*\*P5 참고)\*\*$/
+const GRADE_RE = /^(🔴 \*\*P0 긴급|🔴 \*\*P1 치명|🟠 \*\*P2 높음|🟡 \*\*P3 보통|🔵 \*\*P4 낮음|⚪ \*\*P5 참고)\*\*$/
 const SAME_PROVIDER_NOTICE = "같은 제공자 리뷰(한도)"
 
 // orch 가 이 워크트리의 리뷰를 시작할 때 남긴 값이다. 수동 리뷰와 옛 워크트리에서는 파일이 없을 수 있다.
