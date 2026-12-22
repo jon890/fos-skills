@@ -195,6 +195,21 @@ export const MERGE_NEXT: NextRule[] = [
   [/^경고: cleanup-sweep\.ts 가 실패했다/, "`orch cleanup sweep` 으로 대상을 보고 `--apply` 로 정리한다"],
 ]
 
+// --stop-on-hold 는 첫 STOP 에서 멈춰 뒤 PR 을 처리하지 않는다
+const REST = "`--stop-on-hold` 로 멈춰 뒤 PR 은 처리하지 않았다. 다시 걸 때 그 PR 들도 원래 순서와 `--chain` 을 지켜 함께 준다"
+
+export function mergeNext(stopsOnHold: boolean): NextRule[] {
+  if (!stopsOnHold) return MERGE_NEXT
+  return MERGE_NEXT.map(([pattern, action]): NextRule => {
+    if (!pattern.source.startsWith("^STOP")) return [pattern, action]
+    return [
+      pattern,
+      (m) =>
+        [(typeof action === "string" ? action : action(m)).replaceAll("그 PR 만", "그 PR 을").replace(/`orch queue merge (\d+)`/, "`orch queue merge $1 <남은 PR>`"), REST].filter(Boolean).join(". "),
+    ]
+  })
+}
+
 // gate 의 GATE-FAIL 아래 이유 줄
 const GATE_RULES: NextRule[] = [
   [/충돌/, "기준 브랜치를 merge 해 충돌을 풀고 push 한 뒤 다시 검사한다"],

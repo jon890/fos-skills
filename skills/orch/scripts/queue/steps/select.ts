@@ -10,7 +10,7 @@ import type { Attempt, Mode, SelectionResult, StepContext, StepResult } from "./
 import { Conflict, Deferred, HeadChanged, NotReady, Stop, WorkerFix } from "./model.ts"
 import type { StepState } from "./model.ts"
 import { turn } from "./pr.ts"
-import { log, out } from "./runtime.ts"
+import { log, out, stopOnHold } from "./runtime.ts"
 import { dropCopy } from "./setup.ts"
 
 // 묶음 안에서 n 보다 앞에 있고 머지되지 않고 빠진 PR. 없으면 null
@@ -168,6 +168,8 @@ export async function selectQueue(stepContext: StepContext, state: StepState): P
   const handled = new Set<number>()
   for (const [i, item] of o.items.entries()) {
     if (handled.has(i)) continue
+    // 마지막 PR 에서 멈추면 남는 PR 이 없어 뒤 PR 안내를 붙이지 않는다
+    stopOnHold(!o.continueOnHold && i < o.items.length - 1)
     const n = item.split(":")[0]
     state.remaining = left(stepContext, state, i, handled)
     state.pr = null

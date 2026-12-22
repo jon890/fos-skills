@@ -1,6 +1,7 @@
 // 명령 도움말의 원본을 찾는 자리. 옮긴 묶음은 여기서 글을 내고, 옮기지 않은 묶음은 스크립트의 지금 출력을 그대로 둔다.
 // tests/structure/help-limits.spec.ts 가 길이 상한, 옵션 누락, 옮기지 않은 묶음 목록을 본다.
 import { HANDOFF, SWEEP, WORKTREE } from "./cleanup.ts"
+import * as config from "./config.ts"
 import type { HelpDoc } from "./format.ts"
 import * as queue from "./queue.ts"
 
@@ -10,6 +11,10 @@ export const HELP: Record<string, HelpDoc> = {
   "cleanup sweep": SWEEP,
   "cleanup worktree": WORKTREE,
   "cleanup handoff": HANDOFF,
+  "config show": config.SHOW,
+  "config get": config.GET,
+  "config set": config.SET,
+  "config unset": config.UNSET,
   "queue merge": queue.MERGE,
   "queue run": queue.RUN,
   "queue finish": queue.FINISH,
@@ -29,7 +34,6 @@ export const UNMIGRATED_GROUPS = [
   "question",
   "worker",
   "board",
-  "config",
   "init",
   "routing",
   "dashboard",
@@ -53,9 +57,6 @@ export const UNMIGRATED_GROUPS = [
   "worktree",
   "slot",
 ]
-
-// 스크립트가 `--help` 를 받지 못해 진입점이 명령 표의 사용법을 내는 묶음
-export const SCRIPT_LACKS_HELP = new Set(["config"])
 
 export function helpDoc(group: string, verb: string | null): HelpDoc | undefined {
   return HELP[verb === null ? group : `${group} ${verb}`]

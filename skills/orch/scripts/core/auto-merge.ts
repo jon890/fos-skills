@@ -4,7 +4,7 @@
 // 테스트가 가짜 프로세스 없이 경계 값을 볼 수 있게 하려는 것이다.
 //
 // 판정:
-//   - autoMergeConfig  queue.auto_merge, queue.auto_review, migrations.* 를 읽는다. 키 뜻은 docs/data-schema.md 「config.json 에 더하는 절」 이 소유한다.
+//   - autoMergeConfig  queue.auto_merge, queue.auto_review, migrations.* 를 읽는다. 키 뜻은 `orch config show --all <절.키>` 가 보인다.
 //                      값이 잘못됐으면 ConfigError 다. 정규식을 읽지 못한 것도 ConfigError 로 바꿔 명령이 종료 코드 2 로 끝나게 한다.
 //                      queue.auto_review.require 의 모르는 조건 이름만은 ConfigError 가 아니라 review.unknown 에 둔다.
 //                      루프가 멈추지 않고 PR 만 걸지 않으며, orch-doctor 가 INVALID-CONFIG 로 알린다

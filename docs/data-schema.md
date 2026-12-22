@@ -1,7 +1,7 @@
 # 저장 모델
 
 이 저장소는 데이터베이스를 쓰지 않는다. 이 문서는 orch 가 저장소와 주고받는 파일 계약을 소유한다.
-지금 쓰는 `.orch/` 폴더 구조와 설정 키는 [`skills/orch/references/overlay.md`](../skills/orch/references/overlay.md) 가 소유하고, 이 문서는 개편으로 바뀌는 부분만 적는다.
+지금 쓰는 `.orch/` 폴더 구조는 [`skills/orch/references/overlay.md`](../skills/orch/references/overlay.md) 가, 설정 키는 `orch config show --all` 이 보이는 코드의 설명이 소유하고, 이 문서는 개편으로 바뀌는 부분만 적는다.
 아래는 개편 뒤의 계약이다([ADR-009](adr/009-orch-event-handlers.md), [ADR-040](adr/040-orch-typescript-runtime.md)).
 머지 순서 파일(`state/order.json`), 뒤처진 draft 의 base 합치기(`pipeline.update_behind_drafts`), 문서 PR 바로 머지, 배포 묶기, `ci-missing` 은 아직 구현하지 않았다.
 이 문서의 그 부분은 설계이고, 지금 동작은 `skills/orch/SKILL.md` 와 `skills/orch/references/` 가 소유한다.
@@ -93,94 +93,13 @@ worker 가 `worker-ask` 로, 코디네이터가 사용자에게 묻는 결정 �
 
 ## config.json 에 더하는 절
 
-`.orch/config.json` 의 지금 절(`finish`, `cleanup`, `queue`)은 그대로 읽는다. 모르는 키에 사용법 오류로 멈추는 규칙도 그대로다. 모르는 최상위 절도 같은 사용법 오류다.
-아래 절을 더한다. 값은 `orch config set`, 삭제는 `orch config unset` 으로 바꾼다([설정 바꾸기](../skills/orch/references/overlay.md#설정-바꾸기)). `finish`, `cleanup` 과 나머지 `queue` 키의 타입은 [마무리 설정 파일](../skills/orch/references/overlay.md#마무리-설정-파일)이 소유한다. 설정 명령과 doctor 의 값 검사는 `skills/orch/scripts/core/config-schema.ts` 가 맡고, 기존 명령이 읽을 때의 검사는 그대로다.
+`.orch/config.json` 은 절마다 객체 하나를 둔다. 모르는 키나 모르는 최상위 절은 사용법 오류다.
+절과 키, 타입, 짝 조건, 기본값의 원본은 코드다. `orch config show --all <절|절.키>` 로 본다. 정의는 `skills/orch/scripts/core/config-keys.ts` 와 `config-details.ts`, 값 검사는 `config-schema.ts` 에 있다. 이 문서에 키 표를 두지 않는다.
+orch 는 활성 키의 기본값을 담은 `.orch/config.reference.jsonc` 를 만들어 갱신한다. 실제 설정에는 기본값을 바꿀 키만 둔다.
 
-`orch config` 로 값을 바꾸거나 doctor 로 설정을 마이그레이션할 때는 `config.json.lock` 을 잡은 상태로 설정을 읽고 저장한다. [공용 파일 잠금 규칙](adr/029-board-write-lock.md)에 따라 저장을 마치면 잠금을 푼다.
-
-키마다 기본값과 짧은 설명은 설정 검사표(`skills/orch/scripts/core/config-schema.ts`)가 소유한다. 저장소에서는 `orch config show --all` 로 현재 값, 기본값, 재정의 여부를 보고, orch 가 만들어 갱신하는 `.orch/config.reference.jsonc` 에서 활성 키의 기본값을 읽는다. 실제 설정에는 기본값을 바꿀 키만 둔다. 아래 표는 값의 계약(타입과 뜻)만 적는다.
+값은 `orch config set`, 삭제는 `orch config unset` 으로 바꾼다([설정 바꾸기](../skills/orch/references/overlay.md#설정-바꾸기)). `orch config` 로 값을 바꾸거나 doctor 로 설정을 마이그레이션할 때는 `config.json.lock` 을 잡은 상태로 설정을 읽고 저장한다. [공용 파일 잠금 규칙](adr/029-board-write-lock.md)에 따라 저장을 마치면 잠금을 푼다.
 
 `orch init --apply` 는 확인 파일(`orch-init-confirm/1`)에서 사용자가 고른 재정의 값과 공통 지시서의 값(`worker.common`)만 이 파일에 쓴다. 처음 쓰는 저장소에는 정리 표시만 든 공통 지시서 파일도 만든다. 확인 파일은 저장소 밖 임시 폴더에 두고, 형식은 [`skills/orch/references/onboarding.md`](../skills/orch/references/onboarding.md) 의 "확인 파일" 이 소유한다.
-
-| 절 | 키 | 타입 | 담는 것 |
-| --- | --- | --- | --- |
-| `queue` | `allow_no_checks` | bool | true 면 지금 HEAD 에 CI 체크가 없어도 머지 전 검사, 머지 큐, 상주 루프가 체크를 통과로 본다. 필수 체크 이름이 설정되어 있으면 해당 체크가 나타나야 한다. CI 가 없는 저장소는 플러그인을 갱신한 뒤 켠다 |
-| `queue` | `block_skipped_required` | bool | true 면 필수 체크가 SKIPPED 로 끝났을 때 머지 전 검사, 머지 큐, 상주 루프의 자동 머지가 통과로 보지 않고 막는다. 없거나 false 면 GitHub 브랜치 보호처럼 통과로 본다. 필수가 아닌 체크의 SKIPPED 는 늘 통과다 |
-| `queue` | `required_rules` | `{ "when": { "label"?: 문자열, "paths"?: glob 이나 그 목록 }, "require": 체크 이름이나 그 목록 }` 의 목록. `when` 에는 둘 가운데 하나는 있어야 한다 | 조건이 맞는 PR 에 `require` 의 체크를 필수로 더한다. `label` 은 PR 에 그 라벨이 있다, `paths` 는 바뀐 파일(옛 경로 포함) 가운데 glob 에 맞는 것이 하나라도 있다는 뜻이고 둘 다 적으면 둘 다 맞아야 한다. 라벨과 바뀐 파일은 머지 판정이 마지막으로 읽은 값이다. 더한 체크는 나타나지 않았거나 도는 중이면 기다리고, 실패하거나 SKIPPED 면 막는다. glob 은 `**`, `*`, `?` 를 쓴다(`queue.integration_tests` 의 `paths` 와 같은 문법) |
-| `feedback` | `reviewer` | 영문이나 숫자로 시작하고 영문, 숫자, 밑줄, 점, 콜론, 하이픈만 쓰는 문자열 | 스킬 개선 후보의 판정을 맡는 이름. [피드백 검토 주기](../skills/orch/references/feedback-review.md#주기)를 따른다 |
-| `routing` | `review_author` | 비지 않은 GitHub 로그인 문자열 | 첫 자동 리뷰를 남기는 계정. 절이 없으면 첫 리뷰와 크기 등급은 null이다 |
-| `routing` | `review_pattern` | JS 정규식 문자열(`m`). P1~P5 수를 순서대로 캡처한다 | 첫 자동 리뷰 본문의 지적 수를 읽는 꼴 |
-| `routing` | `size_pattern` | JS 정규식 문자열(`m`). 첫 캡처가 크기 등급이다 | 저장소가 리뷰 본문에 적은 등급을 읽는다(`size_grade`). 리뷰 봇과 무관한 크기 구간은 따로 계산한다 |
-| `routing` | `review_sources` | 객체 목록. 항목은 `author`(GitHub 로그인), `kind`(`table` 기본, `badges`), 선택 `pattern`, `size_pattern`(`table`), `clean_pattern`(`badges`), `provider`(`codex`, `claude`, `grok`) | 첫 리뷰를 읽을 출처를 더한다. `review_author` 가 있으면 그것이 맨 앞의 `table` 출처다. `badges` 는 그 계정의 첫 PR 리뷰 인라인 댓글의 `![P0 Badge]` 꼴 배지를 센다(Codex 봇). 출처마다 따로 기록한다 |
-| `routing` | `usage_boost` | 값이 남아 있으면 시작할 때 삭제를 안내한다 | [모델 사용 한도 회피](features/exhausted-model-avoid/spec.md)가 시작 전에 고른 모델의 한도를 확인한다. 옛 설정은 제거할 때까지 읽을 수 있다 |
-| `routing` | `challengers` | 읽지 않는 옛 키예요. 값이 남아 있으면 띄울 때 삭제를 안내해요 | [스냅샷 배정](features/adaptive-routing/design.md#띄울-때의-추첨)을 사용해요 |
-| `routing` | `pins` | 작업 종류에서 `{agent, model, effort}`로 가는 객체예요 | 그 저장소의 고정 행은 성과 배정과 계산 기본 후보의 적용에서 빠져요. 지시서는 표 후보와 고정한 조합을 허용해요. 사용 한도에 걸리면 기존 한도 표를 따라 바꿔 띄워요. 모르는 행 id와 빈 값은 설정 검사가 거절해요 |
-| `issues` | `enabled`, `scope`, `link_from_task`, `project` | `enabled`, `link_from_task` 는 bool(기본 false), `scope` 는 `feature`(기본) 또는 `all`, `project` 는 `<owner>/<번호>` 문자열 | `enabled` 를 켜면 `scope` 가 정한 새 작업 항목에 이슈를 만든다. `link_from_task` 는 업무에 적힌 이슈의 연결과 그 연결에 따른 닫기를 허용한다. `project` 가 있으면 연결한 이슈를 그 Project 에 넣는다. [보드 이슈](../skills/orch/references/board.md#이슈와-맡은-쪽) |
-| `distribute` | `enabled`, `instances` | `enabled` 는 bool(기본 false), `instances` 는 겹치지 않는 인스턴스 id 문자열 배열 | [여러 인스턴스에 일 나누기](features/instance-distribution/design.md#분배-설정pr2). 켜면 상주 루프가 이 맥 대기 목록에서 오래 기다린 기능을 다른 인스턴스의 코디네이터에게 넘긴다. `instances` 는 넘길 인스턴스와 순서이고, 없으면 머신 설정 `distribute.instances` 의 순서다. 인스턴스별 상한과 대기 시간은 머신 설정이 둔다 |
-| `knowledge` | `repo`, `layers`, `search`, `search_timeout_sec`, `stale_days`, `public_sources`, `public_remote` | `repo` 는 비지 않은 문자열, `layers` 는 겹치지 않는 비지 않은 문자열 배열, `search` 는 비지 않은 문자열 배열, `search_timeout_sec` 는 1 이상의 정수(기본 20), `stale_days` 는 1 이상의 정수(기본 365), `public_sources` 는 비지 않은 문자열 배열, `public_remote` 는 비지 않은 문자열 | [지식 후보](features/knowledge-candidates/design.md#설정). `repo` 는 맥락 문서 저장소의 경로나 이름(`orch request send --to` 와 같은 값)이고, 없으면 후보를 모으기만 한다. `layers` 가 있으면 `orch knowledge add` 의 층 값이 그 가운데 하나여야 하고, 없으면 층 값을 보지 않는다. `search` 는 겹침 검색 argv 로, 맨 뒤에 주제를 붙여 맥락 문서 저장소에서 부르고 `<층>/<파일>\t<날짜 또는 ->` 줄을 읽는다. 없으면 모든 후보가 겹침 확인 못 함이다. `stale_days` 는 검색에 걸린 쪽의 마지막 확인이 이 날수보다 오래면 묶음 단계가 그 쪽의 고침 후보를 만드는 기준이다. 공개 문서에도 같은 기준을 쓴다. `public_sources` 는 받는 fos-skills 저장소에 두는 공개 지식 송신 저장소 목록(주 checkout 절대경로나 폴더 이름)이고, 없으면 공개 층 요청을 받지 않는다. `public_remote` 는 공개 지식을 읽을 fos-skills 원격의 주소나 경로로, 아침 묶음의 공개 문서 대조와 `orch knowledge search` 가 그 기본 브랜치 커밋을 고정해 `docs/knowledge/public/` 만 읽는다([공개 지식 저장소](features/knowledge-public-repo/design.md)) |
-| `hooks` | `timeouts` | 이벤트 이름에서 양수이며 타이머 상한 이하의 초로 가는 객체. 모르는 이벤트 이름은 받지 않는다 | 핸들러 시간 제한. 폐기된 `before-ready`, `pr-ready` 값은 무시하고 doctor 가 알린다 |
-| `pipeline` | `enabled` | bool | 읽는 코드가 없다. 설정 검사만 통과시킨다. 상주 루프가 하는 일은 모두 이 값과 무관하게 돈다 |
-| `pipeline` | `tick_sec` | 양수, 타이머 상한 이하 | 틱 간격 |
-| `pipeline` | `slow_sec` | 양수, 타이머 상한 이하 | 느린 단계(보드 동기화, 업무 주소 채우기, 정리)를 빠른 틱과 따로 도는 주기. 느린 틱이 3 × `slow_sec`(적어도 30분)을 넘기면 끊고 `WATCH-ERROR slow-tick` 을 낸다. 있으면 부모가 느린 틱 자식을 따로 띄워 빠른 틱을 막지 않는다. 동작은 `loop/orch-loop.ts` 머리 주석의 "느린 단계" 가 소유한다 |
-| `pipeline` | `digest_sec` | 양수, 타이머 상한 이하 | 안내성 루프 알림을 DIGEST 하나로 모아 보내는 주기(초). 대상은 [`lib/coordinator/notice-digest.ts`](../skills/orch/scripts/lib/coordinator/notice-digest.ts) 맨 위 설명을 따른다 |
-| `pipeline` | `request_ack_sec` | 양수, 타이머 상한 이하 | 받은 요청에 받음, 보류, 거절 답이 없을 때 보낸 쪽에 REQUEST-NO-ACK 를 한 번 보내기까지의 시간(초). 틱마다 다시 읽는다([ADR-035](adr/035-orch-main-coordinator.md)) |
-| `pipeline` | `main_repos` | 비지 않은 문자열 목록(빈 목록 허용) | 이 저장소의 메인이 함께 맡는 다른 저장소 경로. 그 저장소에 메인이 없으면 요청을 이 메인이 받는다([orch 요청 문서](../skills/orch/references/requests.md#여러-저장소를-맡는-메인)) |
-| `pipeline` | `docs_merge` | bool | 읽는 코드가 없다. 설정 검사만 통과시킨다. 문서 PR 바로 머지는 하지 않는다 |
-| `pipeline` | `after_queue_interval_sec` | 0 이상의 유한한 수 | 읽는 코드가 없다. 설정 검사만 통과시킨다. `after-queue` 는 묶이지 않는다 |
-| `pipeline` | `ci_missing_after_sec` | 0 이상의 유한한 수 | 읽는 코드가 없다. 설정 검사만 통과시킨다. `ci-missing` 을 내는 코드도 아직 없다 |
-| `pipeline` | `update_behind_drafts` | bool | 읽는 코드가 없다. 설정 검사만 통과시킨다. draft PR 에 base 를 합치지 않는다 |
-| `pipeline` | `ready_slots` | 옛 설정 값 | 폐기된 draft CI 슬롯 키다. 남아 있으면 doctor 가 `DRAFT-CI-RETIRED` 로 알린다 |
-| `pipeline` | `refresh_slots` | 0 이상의 정수. 아니면 설정 오류다 | 상주 루프가 머지 차례 전에 뒤처진 ready PR 에 base 를 미리 합치는 최신화를 켠다. 값은 루프가 건 최신화 가운데 CI 가 아직 도는 것의 상한이다. 0 이면 끈다. CI runner 수보다 작게 둔다. 대상과 순서는 `loop/steps/refresh.ts` 머리 주석의 "최신화" 가, 근거는 [ADR-020](adr/020-orch-loop-refresh.md) 가 소유한다 |
-| `pipeline` | `refresh_worker_paths` | 정규식 문자열이나 그 목록(Python 정규식. 목록은 `\|` 로 잇는다) | 최신화할 PR 과 base 가 모두 바꾼 파일이 이 정규식에 맞으면 update-branch 대신 그 PR 의 살아 있는 worker 에게 합치기를 보낸다. 계약 버전 파일처럼 글자 충돌이 없어도 worker 가 판단해야 하는 파일을 적는다. `refresh_slots` 가 0 이면 읽지 않는다 |
-| `pipeline` | `authors` | 비지 않은 문자열 목록(빈 목록 허용) | "내 PR" 로 볼 작성자. 루프, 원격 브랜치 정리, 충돌 알림이 이 PR 만 본다 |
-| `pipeline` | `watch_authors` | 빈 값이 없는 문자열 목록. `"*"` 는 내 PR 이 아닌 모든 사람이다. 없으면 감시하지 않는다 | 상주 루프가 이 작성자의 열린 외부 PR 에 새 head 커밋이 올라오면 `EXTERNAL-PR-PUSHED`, PR 작성자가 PR 댓글이나 리뷰 줄 댓글을 새로 달면 `EXTERNAL-PR-REPLY` 를 주 Run 에 보낸다. 처음 본 PR 은 기준만 적고 알리지 않는다. 봇 작성자는 늘 뺀다. 머지, 정리, 충돌 알림의 대상(`authors`)은 넓히지 않는다. 규칙은 `loop/steps/external-prs.ts` 머리 주석이 소유한다 |
-| `pipeline` | `stall_ticks` | `{"error": 정수, "idle": 정수}`. 모르는 키나 0 미만, 정수가 아닌 값은 사용법 오류다 | 상주 루프가 같은 멈춤 화면을 몇 틱 보면 `worker-stalled` 를 낼지. 0 이면 그 상태를 보지 않는다. 판정은 `loop/steps/stalls.ts` 머리 주석의 "멈춤 확인" 이 소유한다 |
-| `pipeline` | `stall_error_retries` | 0 이상의 정수. 아니면 설정 오류다 | 저장소에 `worker-stalled` 핸들러가 없을 때, 상주 루프가 `error` 로 멈춘 worker 에게 멈춤(`since`)마다 보내는 "계속 진행해" 의 최대 횟수. 0 이면 보내지 않고 바로 코디네이터에게 알린다. 핸들러가 있으면 읽지 않는다. 횟수 기록은 `state/stall-retries.json` 이다. 근거는 [ADR-013](adr/013-orch-worker-stalled.md) 이 소유한다 |
-| `pipeline` | `idle_min` | 0 이상의 수(분). 아니면 설정 오류다 | 열린 dispatch 의 워크트리 파일, 브랜치 커밋, 화면이 이 분 넘게 그대로면 멈춘 worker 로 본다. worker 없이 남은 보드 단계도 이 분이 지나면 알린다. 0 이면 둘 다 보지 않는다. 보드 창의 worker 줄 표시(멈춤, worker 없음 경과 시간)도 같은 값을 쓴다. 판정은 `lib/advance/movement.ts` 머리 주석이 소유한다 |
-| `pipeline` | `idle_exited` | true 나 false. 아니면 설정 오류다 | Orca 가 프로세스가 끝났다고 본(liveness `exited`) 열린 dispatch 를 멈춘 worker 로 볼지. 보드 창의 "멈춤 ,  터미널 종료" 도 같은 값을 쓴다 |
-| `contracts` | `merge_command` | bash 명령 문자열. `paths` 와 함께 둔다 | 계약 머리만 충돌한 PR 을 합치다 멈춘 임시 워크트리에서 돌릴 명령. 0 으로 끝나고 풀리지 않은 파일이 없어야 orch 가 커밋해 push 한다. 절차는 `skills/orch/scripts/lib/pr/contract-merge.ts` 머리 주석이 소유한다 |
-| `contracts` | `paths` | 정규식 문자열이나 그 목록(Python 정규식. 목록은 `\|` 로 잇는다) | 계약 파일. 충돌 파일이 모두 여기 맞을 때만 자동 합치기를 한다. 통합 테스트 기록과 리뷰 판정도 이 파일만 푼 base 합치기 커밋을 받아들인다 |
-| `board` | `task` | `dooray`: adapter, web_url(http, https 주소), project(기본 프로젝트). `url-template`: adapter, url({number} 포함), name(선택) | 보드 항목의 업무 번호를 맞추고 주소를 만드는 어댑터. 칩의 도구 이름도 정한다 |
-| `board` | `steps` | 비지 않은 문자열 목록. 줄 앞 꼬리표는 `[pr]`, `[merge]`, `[deploy]`, `[release]` 중 하나이고 한 번씩만 쓴다. 다른 꼬리표는 사용법 오류다 | 띄울 때 만드는 보드 마일스톤 단계. 지시서의 `## 보드 단계` 절이 앞선다. 근거는 [ADR-018](adr/018-board-milestone-steps.md) 가 소유한다 |
-| `board` | `task_line` | 정규식 문자열. 이름 붙은 묶음 `number` 가 있어야 하고 `title` 은 선택이다. `m`, `u` 플래그로 읽는다 | 띄울 때 지시서에서 업무 번호와 제목을 읽는다. 번호는 보드 항목의 업무 번호 칸(`task-ref`)에 들어가고, 같은 번호의 끝나지 않은 항목을 이어 쓰는 기준이 된다 |
-| `board` | `auto_advance` | `true` 나 `false`. 아니면 설정 오류다 | `false` 면 `STEP-READY` 를 끄고 `orch board auto-check` 가 거절한다. `[auto]`, `[ask]` 는 기존 멈춤 알림으로 보고, `[wait]` 는 깨우지 않으며 시각 wait 는 그대로 끝낸다 |
-| `board` | `wait_events` | 사건 이름에서 `{command, timeout_sec}` 로 가는 객체. 이름은 `[a-z0-9][a-z0-9-]*` 32자 이하, `command` 는 비지 않은 문자열, `timeout_sec` 은 1 이상 600 이하의 정수다. 다른 키나 틀린 이름은 설정 오류다 | 상주 루프의 느린 틱이 `[wait: 사건 <이름>]` 줄을 맡은 저장소의 명령으로 확인한다. 0 이면 그 줄을 끝내고 `WAIT-EVENT` 를 보낸다. 판정은 `core/wait-events.ts`, 실행과 알림은 `lib/advance/wait-events.ts` 머리 주석이 소유한다 |
-| `board` | `done_after` | `merge`, `deploy`, `release` 중 하나 | 마지막 PR 이 이 사건 단계에 이르면 보드 항목을 done 으로 바꾼다. 항목에 그 단계가 없으면 가장 늦은 사건 단계에서 바꾼다 |
-| `heavy` | `exclusive`, `normal`, `light` | 비지 않은 JS 정규식 문자열 목록(빈 목록 허용) | 무거운 검사 분류. 앞의 목록부터 맞춰 본다. 어디에도 맞지 않으면 `normal` 이다 |
-| `heavy` | `slots` | 양의 안전한 정수 | 읽지 않는다. 맥 공용 대기열은 자리 수를 맥 상태와 머신 설정의 `capacity.slot_max` 로 정하고, 남아 있으면 경고한다. 테스트용 고정 자리 수 대기열은 `--slots` 와 `HEAVY_SLOTS` 만 읽는다 |
-| `heavy` | `weights` | 정규식 문자열에서 양의 안전한 정수로 가는 객체 | 맥 공용 대기열에서 그 명령이 쓰는 자리 수. 조각 하나라도 맞는 값 가운데 가장 큰 값을 쓰고, 안전 상한보다 크면 안전 상한으로 줄인다. Gradle, Playwright 처럼 무거운 명령에 쓴다 |
-| `heavy` | `local_only` | 비지 않은 JS 정규식 문자열 목록(빈 목록 허용) | macOS 전용 검사. 조각 하나라도 맞으면 `remote.commands` 에 맞아도 원격으로 보내지 않고 맥 대기열에서 돈다 |
-| `remote` | `host` | ssh 별칭 하나. 영문이나 숫자로 시작하고 영문, 숫자, 밑줄, 점, 하이픈만 쓴다. `commands` 와 함께 둔다 | 이 저장소의 무거운 검사를 보낼 원격 호스트. 이 별칭이 허용 목록이고, 호출 옵션이나 환경 변수로 바꿀 수 없다. 보내기 직전에 `ORCH_DIR` 를 보지 않는 기본 자리의 설정을 다시 읽어 확인한다. 동작은 `skills/orch/scripts/slot/heavy-slot.ts` 머리 주석의 "원격 실행" 이 소유한다 |
-| `remote` | `commands` | 비지 않은 JS 정규식 문자열의 비지 않은 목록 | 원격 대상 명령. 명령 조각 하나라도 맞으면 대상이다 |
-| `remote` | `when` | `always` 나 `busy` | `always` 는 맥이 한가해도 원격에서, `busy` 는 맥 상태가 닫혔을 때만 원격에서 돈다 |
-| `remote` | `slots` | 양의 정수 | 그 호스트의 동시 실행 상한. 같은 호스트를 쓰는 저장소끼리 값이 다르면 그 호스트 대기열의 등록 가운데 가장 작은 값을 쓴다 |
-| `remote` | `node` | `22` 나 `22.12` 같은 버전 문자열 | 원격 node 버전. 앞자리부터 맞지 않으면 원격 준비 실패로 보고 맥에서 돈다 |
-| `remote` | `secrets` | 환경 변수 이름 문자열 목록 | 원격 검사에 필요한 비밀값의 이름. 값은 보내지 않는다. `orch doctor` 의 준비 목록에만 쓴다 |
-| `remote` | `jdk` | `21` 같은 JDK 주 버전 문자열(양의 정수) | 원격 JDK 주 버전. `JAVA_HOME` 의 java, 없으면 PATH 의 java 의 `-version` 주 버전(`1.8` 은 8)이 다르거나 java 가 없으면 원격 준비 실패로 보고 맥에서 돈다. `orch doctor` 준비 목록에 낸다 |
-| `remote` | `browsers` | `chromium` 같은 Playwright 브라우저 이름 목록(영문 소문자로 시작하고 영문 소문자, 숫자, 하이픈) | 의존성의 `playwright-core/browsers.json` 이 정한 리비전 폴더가 원격 브라우저 캐시에 없으면 원격 준비 실패로 보고 맥에서 돈다. 내려받지 않는다. `orch doctor` 준비 목록에 낸다 |
-| `heavy` | `wait_idle` | 비지 않은 JS 정규식 문자열 목록(빈 목록 허용) | 자리를 잡기 전에, 명령줄이 이 정규식에 맞는 프로세스가 없을 때까지 기다린다. 이미지 빌드처럼 대기열 밖에서 도는 무거운 프로세스가 대상이다 |
-| `review` | `prepare` | bash 명령 문자열. 문자열이 아니면 사용법 오류다 | `launch-worker` 가 지시서에 `리뷰 PR: #<N>` 줄이 있는 리뷰 worker 의 워크트리를 PR head 에 둔 뒤 그 워크트리에서 한 번 돌리는 생성물 준비 명령. 실패해도 worker 는 뜬다. 차례와 환경 변수는 `launch-worker.ts` 머리 주석의 2-1 이 소유한다 |
-| `review` | `independent` | bool. true 나 false 가 아니면 설정 오류다 | worker 가 `orch config get review.independent` 로 읽어, 준비됨을 보내기 전에 작업 맥락을 모르는 하위 에이전트로 리뷰를 돌릴지 정한다. 생략하면 `queue.auto_review` 에 `review_checks` 나 `trusted_bots` 가 없는 저장소에서만 돌린다. 머지 전 검사와 자동 머지는 이 값을 읽지 않는다. 이 키를 모르는 옛 orch 번들은 설정 오류로 멈추므로 플러그인을 갱신한 뒤에 둔다. 절차는 [독립 리뷰](../skills/orch/references/independent-review.md)가 소유한다 |
-| `docker` | `containers`, `images` | 객체 목록. 컨테이너 규칙은 `label` 과 `name` 가운데 하나 이상, 이미지 규칙은 `repository` 와 `keep`(0 이상의 정수, 기본 1)이다. 모르는 키는 설정 오류다 | 정리가 지울 임시 컨테이너와 쌓인 이미지의 규칙. 칸의 뜻은 [마무리 설정 파일](../skills/orch/references/overlay.md#마무리-설정-파일)의 `docker` 행, 판정은 `core/docker.ts` 의 `dockerRules` 가 소유한다 |
-| `worker` | `common` | 이름에서 한 줄 문자열이나 `false` 로 가는 객체. 이름은 `verify_command`, `format_command`, `read_first`, `commit_format`, `pr_format`, `design_dir`, `remote_access` 다. `null` 은 생략과 같고, 문자열 `"false"` 와 모르는 이름은 설정 오류다 | `lib/spec/common-document.ts` 가 공통 규칙의 값 칸을 채운다. `false` 는 해당 없음이라 그 값이 든 줄을 뺀다. 기본값은 [오버레이](../skills/orch/references/overlay.md#마무리-설정-파일)가 설명한다 |
-| `worker` | `commit_check` | bool. true 나 false 가 아니면 사용법 오류다 | `launch-worker` 가 worker 워크트리에 커밋 검사 훅(한국어 검사, 공개 저장소의 비공개 낱말 검사)을 걸지 정한다. false 면 그 저장소의 worker 에는 걸지 않고, 앞서 건 훅이 있으면 다시 띄울 때 푼다. 훅이 하는 일은 `lib/launch/commit-check.ts` 머리 주석이 소유한다([ADR-036](adr/036-worker-commit-korean-check.md)). 이 절을 모르는 옛 orch 번들은 설정 오류로 멈추므로 플러그인을 갱신한 뒤에 둔다 |
-| `worker` | `prefer_provider` | 값이 남아 있으면 시작할 때 삭제를 안내한다 | [worker 모델 선택](features/worker-model-choice/spec.md)으로 교대가 없어져 읽지 않는다. `launch-worker` 는 지시서의 조합으로 띄우고 지우라는 경고 한 줄을 낸다. 옛 설정은 `orch config unset` 으로 지울 수 있다 |
-| `worker` | `readonly_tools` | 도구 이름 문자열의 목록. 첫 글자는 영문, 숫자, 밑줄 중 하나이고, 뒤에는 점과 하이픈도 쓸 수 있다 | worker 가 `orch config get worker.readonly_tools` 로 확인한다. 등록한 도구의 읽기 전용 호출만 직접 한다 |
-| `worker` | `require_frontmatter` | bool. true 나 false 가 아니면 설정 오류다 | `spec-lint` 가 읽는다. true 면 이 지시서로 띄운 기록(`state/launched-workers/`, `state/launch-history.jsonl`)이 없고 이어 띄우는 것도 아닌 줄 형식 지시서를 `전환` 오류로 막고, `launch-worker` 는 `--lint-ack` 으로도 넘기지 않는다. 생략하면 false 다. 켜는 절차는 `skills/orch/references/spec-writing.md` 가 소유한다 |
-| `plugin` | `auto_update` | bool. true 나 false 가 아니면 설정 오류다 | 상주 루프가 설치된 플러그인의 새 버전을 확인하고 갱신할지 정한다. false 면 확인과 갱신을 모두 건너뛴다. 동작은 [플러그인 자동 갱신 설계](features/plugin-auto-update/design.md)가 소유한다 |
-| `queue` | `auto_merge` | bool | 상주 루프가 머지할 수 있는 PR 을 스스로 `merge-with-finish.ts` 에 건다. 대상과 순서는 `loop/steps/auto-merge.ts` 머리 주석의 "자동 머지" 가, 근거는 [ADR-016](adr/016-orch-auto-merge.md) 가 소유한다. `pipeline.enabled` 와 무관하다 |
-| `queue` | `auto_review` | `{"review_checks": [체크 이름], "review_workflows": {체크 이름: 워크플로 파일 이름}, "trusted_bots": [{"login": 봇 이름, "receipt_marker": 표지, "reviewed_commit": 정규식, "request_comment": 한 줄}], "request_after_sec": 양수, "gate_request_after_sec": 양수, "max_rounds": 1 이상의 정수, "on_cap": "human" 또는 "coordinator"}`. `review_checks` 는 없거나 비지 않은 문자열의 비지 않은 목록, `trusted_bots` 는 없거나 비지 않은 목록이다. `review_workflows` 는 없거나, `review_checks` 의 이름에서 `.github/workflows` 아래 파일 이름(`.yml`, `.yaml`)으로 가는 비지 않은 객체다. 옛 문구 판정 키(`pass`, `block`, `require`, `feature_head`, `fixed_after_block`, `fallback`)는 오류로 막지 않고 읽지 않는다 | 자동 머지와 머지 전 검사가 독립 리뷰로 인정하는 것. 지금 HEAD 에서 `review_checks` 의 체크가 success 이거나 `trusted_bots` 의 봇이 지금 HEAD 를 확인한 영수증을 남겼으면 통과다. 리뷰 댓글의 문구로는 판정하지 않는다(사용자 결정 2026-11-24). 규칙은 `core/auto-merge.ts` 머리 주석의 "judgeReview" 가 소유한다. 둘 다 없으면 `AUTO-MERGE-NO-REVIEW` 로 알린다. 이 설정이 없으면 루프는 자동 머지하지 않는다. P0, P1, P2 지적을 고친 커밋은 재리뷰를 받는다. 마지막 리뷰에 재리뷰가 필요한 지적이 없으면 앞 커밋의 영수증도 지금 HEAD 의 리뷰로 인정한다. 문서만 바꾼 PR 과 loop none 지시서 PR 에서 배지를 읽지 못한 줄 댓글은 스레드를 해결하면 재리뷰 없이 인정한다. `review_checks` 는 지금 HEAD 의 success 만 인정한다. 옛 키는 `orch-doctor` 가 `LEGACY-REVIEW-KEY` 로 알린다. `request_comment` 는 선택 값이다. 적으면 루프가 같은 HEAD 에 대해 영수증이나 진행 중 표시가 없고 앞 리뷰도 인정하지 못할 때 요청 댓글을 한 번 단다. `request_after_sec` 는 루프가 Ready PR 의 HEAD 를 본 뒤 기다리는 시간이다(기본 180초). `gate_request_after_sec` 는 머지 전 검사가 봇 리뷰를 기다리다 시작 표시를 다시 읽는 시점이다(기본 360초). `max_rounds` 는 믿는 봇 영수증이 가리키는 서로 다른 커밋 수의 상한이다(기본 5, 첫 리뷰 포함). 바로 앞 영수증에 P0, P1, P2 지적이 없던 영수증은 세지 않는다. 상한에 이르면 재리뷰를 요청하지 않는다. 회차가 상한을 넘으면 지적이 없어도 통과시키지 않는다. 상한과 같고 마지막 회차에 새 지적이 있으면 `on_cap` 을 따른다. 기본값 `human` 은 사용자 판단을 기다린다. `coordinator` 는 worker 가 지적을 고치고 스레드를 해결한 뒤 코디네이터의 확인을 받는다. 상한과 같고 새 지적이 없으면 앞 커밋의 영수증을 인정한다. `review_workflows` 는 판정에 쓰지 않는다. `orch queue gate --wait` 가 그 워크플로의 이 PR 실행이 끝나기를 기다린 뒤 판정한다(`queue/gate.ts` 머리 주석의 "리뷰 워크플로 대기"). 머지 전 검사와 루프는 현재 HEAD 의 요청 표지가 PR 댓글에 있으면 다시 달지 않는다. 키 형식과 판정 방식은 [믿는 리뷰 봇의 영수증](../skills/orch/references/overlay.md#믿는-리뷰-봇의-영수증)을 본다 |
-| `queue` | `bot_prs` | `[{"author": 봇 로그인, "head": 브랜치 패턴, "after_min": 0 이상의 정수}]`. 비지 않은 목록이다. `author` 는 앞의 `app/` 와 뒤의 `[bot]` 을 떼고 비교한다. `head` 는 `*` 만 아무 글자로 읽는 패턴이다. `after_min` 을 빼면 60 이다 | 상주 루프가 내 PR 이 아닌 열린 PR 가운데 규칙에 맞고 draft 가 아니며 `after_min` 분 넘게 열린 PR 을 `orch queue merge` 와 같은 경로(`merge-with-finish`)로 머지 큐에 넣고 주 Run 에 `BOT-PR-QUEUED` 로 한 번 알린다. 머지 전 검사(CI, 리뷰 봇 영수증)는 다른 PR 과 같이 요구한다. `queue.auto_review` 가 없으면 리뷰 없이 머지되지 않게 넣지 않고 오류로 알린다. 검사가 막으면 `BOT-PR-HELD` 로 이유와 함께 한 번 알리고 같은 HEAD 는 다시 넣지 않는다. 봇이 새 HEAD 를 push 하면 다시 넣는다. `queue.auto_merge` 와 따로 돈다. 규칙은 `loop/steps/bot-prs.ts` 머리 주석의 "봇 PR" 이 소유한다 |
-| `queue` | `integration_tests` | `[{paths, command, modules?}]`. `paths` 는 `<모듈>` 을 하나 포함한 glob 문자열이나 그 목록, `command` 는 통합 테스트 명령, `modules` 는 확인할 모듈 이름 목록(생략하면 경로에 맞는 모든 모듈) | 머지 전 검사와 머지 큐가 바뀐 모듈의 통합 테스트 기록을 PR 본문에서 확인한다. 기록 형식과 통과 조건은 [`core/integration-evidence.ts`](../skills/orch/scripts/core/integration-evidence.ts) 맨 위 설명을 따른다 |
-| `migrations` | `dirs` | 모듈 이름에서 저장소 루트 기준 폴더로. 폴더는 비지 않은 문자열이다 | `reserve-migration.ts` 가 그 모듈의 SQL 예약 경로를 만드는 폴더다. 자동 머지는 이 폴더도 감시한다. Flyway 버전 마이그레이션(`V<버전>__<설명>`)의 버전은 `.` 과 `_` 로 나눈 숫자 목록으로 비교한다 |
-| `migrations` | `watch` | 모듈 이름에서 저장소 루트 기준 추가 감시 폴더의 문자열 목록으로. 목록의 폴더는 비지 않은 문자열이다 | `dirs`에 자동으로 더해 자동 머지의 번호 충돌과 순서를 판정할 감시 전용 폴더다. 예를 들어 `src/main/java/db/migration`을 같은 모듈에 넣을 수 있다. `orch queue reserve --kind java` 는 이 폴더(여럿이면 `--dir` 로 고른 것)에 `V<버전>__<이름>.java` 경로를 예약한다. `watch`에만 있는 모듈은 `--kind java` 로만 번호를 받는다 |
-| `migrations` | `before` | 모듈 이름에서 셸 명령으로. `*` 는 나머지 모듈의 명령이고 `{module}` 을 모듈 이름으로 바꾼다 | 마이그레이션이 든 PR 을 자동 머지할 때 붙일 머지 전 명령(DB 백업). 모듈이 여럿이면 ` && ` 로 잇는다. 이 키가 있는데 규칙이 없는 모듈의 PR 은 걸지 않는다. 명령은 `merge_queue.ts` 의 `PR:명령` 처럼 돈다 |
-| `migrations` | `blocked_after_sec` | 양수 | 같은 모듈에 더 낮은 번호를 더한 열린 PR 이나 PR 이 없는 다른 브랜치의 예약(`state/migration-reservations.json`) 때문에 기다린 시간이 이 값을 넘으면 `MIGRATION-BLOCKED` 를 한 번 낸다 |
-| `test_times` | `workflow` | 비지 않은 문자열(`.github/workflows` 아래 파일 이름) | 상주 루프가 테스트 시간 기록을 모을 CI workflow. 있으면 30분에 한 번 기준 브랜치의 끝난 실행에서 결과 파일 artifact 를 받아 `state/test-times.jsonl` 에 쌓고, 느린 테스트를 보드 항목 `test-speed-slow` 와 `TEST-TIMES-SLOW`, 주 1회 `TEST-TIMES-WEEKLY` 로 알린다. 기준 브랜치에 push 로 돈 실행만 보고, `skipped` 로 끝난 job 이 있는 실행은 끊긴 실행으로 건너뛴다. 이 절을 모르는 옛 orch 번들은 설정 오류로 멈추므로 플러그인을 갱신한 뒤에 둔다. 동작은 `lib/records/test-times.ts` 머리 주석이 소유한다 |
-| `test_times` | `branch`, `artifact`, `format` | 문자열. `format` 은 `run-tests` 나 `junit` | 기준 브랜치(없으면 저장소 기본 브랜치), 받을 artifact 이름의 glob(`gh run download --pattern`, 기본 `test-times-*`), 결과 파일 형식(기본 `run-tests`). `junit` 은 testsuite 하나를 묶음 하나로 읽는다(Gradle 은 테스트 클래스, Playwright 는 spec 파일). 해석은 `core/test-times.ts` 머리 주석이 소유한다 |
-| `test_times` | `file_sec`, `total_sec`, `slowdown_pct` | 양수 | 느림 기준(기본 120, 900, 30). 최근 기록 중앙값이 묶음 하나 `file_sec` 초나 전체 `total_sec` 초를 넘거나, 4주 전 중앙값보다 `slowdown_pct`% 넘게 느려지면 올린다. 전체는 `run-tests` 형식이면 shard 마다 실행기가 잰 걸린 시간의 합이고, `junit` 형식은 결과 파일에 shard 의 실제 걸린 시간이 없어 묶음 시간의 합이다. 같은 값이라도 `junit` 쪽이 더 엄격하므로 그 저장소는 `total_sec` 을 맞춘다 |
-| `test_times` | `samples`, `min_samples` | 양의 정수. `min_samples` 는 `samples` 이하 | 중앙값에 쓰는 최근 기록 수(기본 5)와 절대 기준 판단을 시작하는 기록 수(기본 3). 4주 전 비교는 4주 전 기록이 `samples` 개 쌓여야 한다 |
-| `adr` | `dirs` | 모듈 이름에서 저장소 루트 기준 ADR 폴더로. 폴더는 비지 않은 문자열이다 | `orch queue reserve --kind adr` 가 그 이름의 ADR 경로(예: `030-<설명>.md`, `ADR-B30-<설명>.md`, `ADR-20261007-<설명>.md`)를 만드는 폴더다. 폴더마다 번호가 따로다. 번호 꼴은 다음 번호를 받고, 날짜 꼴은 결정한 날을 쓴다. 파일 꼴은 `lib/pr/reservations.ts` 머리 주석의 "ADR 번호" 가 소유한다. 자동 머지는 이 절을 읽지 않는다. 있으면 `spec-lint` 가 공통 지시서의 `adr` 표지를 요구한다 |
 
 옛 `queue.hold_check` 설정이 남으면 `orch doctor` 가 삭제 명령을 안내한다. 해당 검사도 [일반 실패 알림](../skills/orch/references/waiting.md#루프-알림)을 따른다.
 
@@ -190,8 +109,6 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 사용법 오류(종료 코드 2)로 거부하고, `orch-doctor`만 `INVALID-CONFIG`과 종료 코드 1로
 알린다. worker와 머지 큐가 끝난 뒤 `orch doctor migrate-hooks --apply` 로 이벤트
 핸들러로 옮긴다. `queue.verify_merged_when`과 `finish.task_pattern`은 계속 쓴다.
-
-타이머 상한은 `skills/orch/scripts/core/config-schema.ts` 의 `TIMER_MAX_SEC` 가 정한다. `contracts.merge_command` 와 `contracts.paths` 는 함께 넣거나 함께 지운다. 큐, 마무리의 짝 조건은 [마무리 설정 파일](../skills/orch/references/overlay.md#마무리-설정-파일)을 따른다.
 
 ## 받는 메인 조회 결과
 

@@ -48,10 +48,10 @@ describe("명령 도움말 진입", () => {
     assert.deepEqual(r.started, [["--state", "--help"]])
   })
 
-  test("스크립트가 --help 를 받지 못하는 config 는 사용법을 내고 0 으로 끝난다", async () => {
+  test("config 동작의 --help 는 스크립트를 띄우지 않고 도움말을 내고 0 으로 끝난다", async () => {
     const r = await help(["config", "show", "--help"])
     assert.equal(r.code, 0, r.stderr)
-    assert.match(r.stdout, /^사용법: orch config show/)
+    assert.match(r.stdout, /사용법: orch config show/)
     assert.deepEqual(r.started, [])
   })
 

@@ -1,9 +1,8 @@
 // <orch 루트>/config.json 읽기의 한 벌이다.
 //
-// 최상위는 절(Section)마다 객체 하나다. 지금 절(finish, cleanup, queue)의 키는 skills/orch/references/overlay.md 의
-// 「마무리 설정 파일」 표가, 더하는 절(hooks, pipeline, heavy, migrations, adr, contracts, board, review)의 키는 docs/data-schema.md 의 「config.json 에 더하는 절」 이 정한다.
+// 최상위는 절(Section)마다 객체 하나다. 절과 키의 원본은 core/config-keys.ts 이고 `orch config show --all <절>` 이 보인다.
 // 키 이름은 그 절을 읽는 명령의 옵션 이름에서 하이픈을 밑줄로 바꾼 것이다.
-// docker 절의 키와 값은 skills/orch/references/overlay.md 「마무리 설정 파일」 표가 정하고 lib/cleanup/docker.ts 의 dockerRules 가 읽는다.
+// docker 절은 lib/cleanup/docker.ts 의 dockerRules 가 읽는다.
 //
 // 판정:
 //   - 파일이 없으면 빈 객체다

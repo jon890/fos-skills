@@ -276,10 +276,6 @@ export async function main(argv: string[], start: EntryStart = run, hopTo: Entry
         process.stdout.write(`${help.renderHelp(doc)}\n`)
         return 0
       }
-      if (help.SCRIPT_LACKS_HELP.has(command.group)) {
-        process.stdout.write(`사용법: ${command.usage}\n`)
-        return 0
-      }
       const script = commands.scriptIn(dir, command.script)
       if (script === null) {
         err(`orch: ${join(dir, command.script)} 가 없다`)
