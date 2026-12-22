@@ -52,6 +52,13 @@ test("자동 진행 단계는 확인 명령을, 물어볼 단계는 승인 카�
   assert.match(noticeNext("STEP-READY", "item-a ask 3. [ask] 배포") ?? "", /orch board approval add step-item-a-3 .*--step 3/)
 })
 
+test("차례가 된 PR 줄은 단계 번호가 없어 승인 카드 대신 채팅으로 묻고 PR 줄 번호로 띄우게 한다", () => {
+  const next = noticeNext("STEP-READY", "item-a ask PR2 화면") ?? ""
+  assert.match(next, /사용자에게 묻는다/)
+  assert.match(next, /board\.pr_row 에 2/)
+  assert.doesNotMatch(next, /--kind step|orch board step|<번호>/)
+})
+
 test("모르는 알림 이름은 규칙이 없다고 답한다", () => {
   assert.equal(hasNotice("CI-FAILED"), true)
   assert.equal(hasNotice("NO-SUCH-NOTICE"), false)

@@ -84,6 +84,11 @@ export const NOTICE_NEXT: NextRule[] = [
     (m) =>
       `\`orch board auto-check ${m[1]}\` 이 AUTO-OK 면 사용자에게 다시 묻지 않고 띄운다. 지시서의 board.id 와 board.step 에 항목과 단계 번호를 적고, 답에 "다음 단계 자동 진행" 한 줄을 쓴다. AUTO-REJECT 면 띄우지 않고 이유를 확인한다. 근거가 없거나 이미 띄운 단계는 \`orch board step\` 으로 ask 로 바꿔 사용자에게 묻는다`,
   ],
+  // PR 줄(lib/advance/step-ready.ts 의 rowNotices)은 단계가 아니라 step 승인 카드를 만들 수 없다
+  [
+    /^STEP-READY (\S+) ask PR(\d+) /,
+    (m) => `앞 PR 이 머지돼 이 PR 의 차례다. 시작할지 채팅으로 사용자에게 묻는다. 승인받으면 지시서의 board.id 에 ${m[1]}, board.pr_row 에 ${m[2]} 를 적고 \`orch worker launch\` 로 띄운다`,
+  ],
   [
     /^STEP-READY (\S+) ask (?:(\d+)[.)])?/,
     (m) => {
