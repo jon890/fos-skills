@@ -6,13 +6,13 @@
 - plan 하나는 PR 하나다. PR 하나에 들어가지 않으면([크기 기준](../../plan/references/plan-size.md)) 구현 전에 plan 을 나누게 돌려보낸다. 코디네이터가 띄운 worker 도 그 PR 이 머지되면 끝낸다.
 - 결정 결과를 되돌리는 비용이 크거나, 사용자 의도에 따라 달라지거나, plan 범위를 벗어나면 선택지와 장단점을 붙여 사용자에게 묻는다.
 
-team-lead 는 조율, phase 단위 커밋, 검토 결과의 분류, PR 생성을 한다. 구현과 검토는 [위임 계약](team-spawn.md)에 따라 팀원에게 맡긴다.
+team-lead 는 이 절차를 도는 세션이다. 구현, phase 단위 커밋, 검토 결과의 분류, PR 생성을 한다. 구현을 맡기는 경우는 [implementation 의 「읽기와 실행 방식」](../SKILL.md#2-읽기와-실행-방식)이 정한다. 검토는 [위임 계약](team-spawn.md)에 따라 팀원에게 맡긴다.
 검토 팀원의 에이전트 타입, 없을 때의 대체 경로, 오버레이가 정한 타입도 그 계약을 따른다. 판정 기준과 회신 형식은 에이전트 파일 본문이 가진다.
 
 | 팀원 | 시점 | 검사 대상 | 판정 | 기준 |
 | --- | --- | --- | --- | --- |
 | **critic** | 구현 전 한 번 | plan 의 모든 phase | `APPROVE` / `REVISE` | `agents/critic.md` |
-| **executor** | phase 마다 | 배정받은 phase 하나 | 완료 보고 | [`role-executor.md`](role-executor.md) |
+| **executor** | 구현을 맡길 때 phase 마다 | 배정받은 phase 하나 | 완료 보고 | [`role-executor.md`](role-executor.md) |
 | **code-reviewer** | 모든 phase 뒤 한 번 | 누적 diff 와 `tasks/` | `PASS` / `FIX_NEEDED` | `agents/code-reviewer.md` |
 | **docs-verifier** | 모든 phase 뒤 한 번 | 누적 diff 와 `docs/` | `PASS` / `UPDATE_NEEDED` / `VIOLATION` | `agents/verifier.md` |
 
@@ -39,7 +39,7 @@ team-lead 는 조율, phase 단위 커밋, 검토 결과의 분류, PR 생성을
 | 1 | 재실행 확인 | `plan_precheck.ts` 종료 코드 0, 또는 발견 사항에 대한 사용자 확정 |
 | 2 | 작업 공간 준비 | 작업 공간이 plan 브랜치 위에 있고, main 워킹 디렉터리와 분리됐고, 팀원에게 줄 절대경로가 있다 |
 | 3 | 계획 검토 | critic 이 `APPROVE` 와 phase 별 실행 형태를 함께 회신했다 |
-| 4 | phase 구현 | 모든 phase 가 커밋됐다. executor 는 리뷰 판정까지 남겨 둔다 |
+| 4 | phase 구현 | 모든 phase 가 커밋됐다 |
 | 5 | 코드 리뷰와 문서 정합성 검토 | code-reviewer 와 docs-verifier 가 둘 다 `PASS` 다 |
 | 6 | 통합 검증과 PR | [마감](step-finish.md)의 확인이 모두 끝났고, 계획 수명 규칙에 맞춘 PR 이 있고, `pr_mergeable.ts` 가 0 으로 끝났고, 도는 팀원이 없다 |
 
@@ -64,7 +64,7 @@ node "$SKILL_DIR/scripts/plan_precheck.ts" "$PLAN" --repo "$REPO" --base "$BASE_
 ### 2. 작업 공간 준비
 
 만드는 방법은 오버레이가 소유한다. 이미 만들어진 작업 공간에서 시작했으면 그대로 쓴다.
-plan 브랜치가 원격 기준 브랜치보다 뒤처졌으면 갱신할지 사용자에게 확인한다.
+plan 브랜치가 원격 기준 브랜치보다 뒤처졌으면 묻지 않고 [마감의 「기준 브랜치 확인」](step-finish.md#기준-브랜치-확인)대로 갱신한다. 충돌에서 사용자에게 물을 것도 그 절이 정한다(사용자 결정 2026-12-22).
 
 ### 3. 계획 검토
 
@@ -82,7 +82,7 @@ node "$PLAN_SKILL_DIR/scripts/verify_task.ts" "$PLAN" --tasks-dir "${TASKS_DIR:-
 | 발견 | 처리 |
 | --- | --- |
 | 계획을 고쳐야 한다 | `REVISE` 로 되돌린다 |
-| 구현하며 챙기면 된다 | `critic minor notes` 로 executor 스폰 프롬프트에 넘긴다 |
+| 구현하며 챙기면 된다 | `critic minor notes` 로 적어 그 phase 를 구현할 때 반영한다 |
 | 이번 plan 밖이다 | 마감 단계 보고에 합친다 |
 
 `APPROVE` 를 받으면 [실행 등급](executor-routing.md)의 규모 표에서 plan 규모를 한 번 정한다.
@@ -91,10 +91,10 @@ node "$PLAN_SKILL_DIR/scripts/verify_task.ts" "$PLAN" --tasks-dir "${TASKS_DIR:-
 
 `index.json` 의 `current_phase` 부터 순서대로 돈다. 나란히 돌리는 조건은 [실행 등급](executor-routing.md#phase-를-나란히-돌리는-조건)에 있다.
 
-- 이름은 `executor-p{N}`, 등급은 [실행 등급](executor-routing.md)으로 정한다. phase 파일 절대경로, 실행 형태, `critic minor notes` 를 넘긴다.
+- 직접 구현하면 [executor 계약](role-executor.md)의 구현 범위, 테스트, 중단 조건을 따른다. phase 마다 그 회신 형식의 검증과 특이사항을 적어 두었다가 code-reviewer 와 마감 보고에 넘긴다.
+- 맡기면 이름은 `executor-p{N}`, 등급은 [실행 등급](executor-routing.md)으로 정한다. phase 파일 절대경로, 실행 형태, `critic minor notes` 를 넘기고, 그 executor 는 리뷰 판정까지 남겨 두고 재사용한다.
 - team-lead 가 아래 「커밋 전 대조」 를 통과한 그 phase 의 파일만 커밋한다.
-- executor 는 리뷰 판정까지 남겨 두고 재사용한다.
-- phase 「검증」 절에 push, 배포, 원격 접속이 필요한 명령이 있으면 executor 에게 실행하지 말라고 적고, 선행 조건과 시점을 붙여 [원격 검증 목록](../../plan/references/task-create.md#원격-검증-목록)에 더한다. 6단계에서 다룬다.
+- phase 「검증」 절에 push, 배포, 원격 접속이 필요한 명령이 있으면 실행하지 않고(맡겼으면 executor 에게 그렇게 적고), 선행 조건과 시점을 붙여 [원격 검증 목록](../../plan/references/task-create.md#원격-검증-목록)에 더한다. 6단계에서 다룬다.
 - phase 자체를 고쳐야 하는 실패면 3단계로 돌아간다.
 
 #### 커밋 전 대조
@@ -116,14 +116,14 @@ node "$PLAN_SKILL_DIR/scripts/verify_task.ts" --staged "$PHASE_FILE"
 
 | 판정 | 누가 고치나 |
 | --- | --- |
-| `FIX_NEEDED`, `VIOLATION` | 남겨 둔 그 phase 의 executor. 재개할 수 없으면 원래 등급으로 다시 띄운다. 실행 형태가 올라갔으면 그 하한을 따른다 |
+| `FIX_NEEDED`, `VIOLATION` | 그 phase 를 구현한 쪽. 맡겼던 executor 를 재개할 수 없으면 team-lead 가 고친다 |
 | `UPDATE_NEEDED` | team-lead 가 docs 를 고친다 |
 
 - 이 단계의 수정은 **검토 반영 커밋 하나로 묶고** phase 커밋과 구분되게 메시지에 밝힌다.
 - code-reviewer 회신의 「team-lead 가 정할 것」 가운데 고치지 않기로 한 것은 6단계 보고에 남긴다.
 - **반영한 뒤에는 바뀐 파일과 영향을 받는 판정 축만 다시 본다.** 재검토 요청에는 어느 파일의 어느 줄이 어떻게 바뀌었는지 담고, 회신에 재평가 범위를 남긴다.
 
-같은 지적이 반복되거나 executor 가 phase 의 「Blocked 조건」 에 걸렸으면 절차를 멈추고 사용자에게 넘긴다. 반복은 계획이 틀렸다는 신호다.
+같은 지적이 반복되거나 phase 의 「Blocked 조건」 에 걸렸으면 절차를 멈추고 사용자에게 넘긴다. 반복은 계획이 틀렸다는 신호다.
 
 ```text
 PHASE_BLOCKED: <phase NN 또는 단계 이름>
@@ -142,5 +142,5 @@ PR 하나로 끝나는 작은 일에서 `tasks/` 를 만들지 않고, 지시서
 PR 이 둘 이상이거나 세션 재시작, 계정 전환을 넘길 수 있는 일이면 쓰지 않고 `plan` 으로 `tasks/` 를 만든다. 다음 실행자가 계획과 phase 커밋으로 이어받아야 하기 때문이다.
 
 1. 위 2단계의 요구를 채운 작업 공간에 구현이 커밋돼 있는지 본다. 위 1, 3, 4단계는 돌지 않는다.
-2. 위 5단계를 돈다. code-reviewer 에게 phase 파일 대신 `$PLAN_INPUT` 을 넘기고, 발견의 phase 자리에는 `-` 를 쓴다. `FIX_NEEDED` 와 `VIOLATION` 은 executor 를 하나 띄워 고친다.
+2. 위 5단계를 돈다. code-reviewer 에게 phase 파일 대신 `$PLAN_INPUT` 을 넘기고, 발견의 phase 자리에는 `-` 를 쓴다. `FIX_NEEDED` 와 `VIOLATION` 은 team-lead 가 고친다.
 3. 위 6단계를 돈다. [마감](step-finish.md)의 「원격 검증 목록」 과 「커밋 검토와 계획서 삭제」 는 건너뛴다.

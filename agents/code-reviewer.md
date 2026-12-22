@@ -18,7 +18,7 @@ verify 가 호출하면 정확성·실패 처리·동시성·안전의 발견 �
 ## 검사 범위
 
 **모든 phase 가 끝난 누적 diff 를 `tasks/` 의 phase 파일과 대조한다.**
-발견마다 **어느 phase 의 변경인지**를 적는다. team-lead 가 남겨 둔 그 phase 의 executor 를 재사용한다.
+발견마다 **어느 phase 의 변경인지**를 적는다. team-lead 가 그 phase 를 구현한 쪽에 고치게 한다.
 task 없이 리뷰부터 도는 경로([`no-spec-workflow.md`](../skills/implementation/references/no-spec-workflow.md) "task 없이 리뷰부터 도는 경로")면 phase 파일 대신 team-lead 가 넘긴 지시서나 ADR 과 대조하고, phase 자리에 `-` 를 쓴다.
 
 이번 plan 이 변경한 파일만 본다. 범위는 **3-dot** 으로 잡는다.
@@ -45,7 +45,7 @@ git diff --name-only "origin/$BASE_BRANCH...HEAD"
   - 내부 호출 횟수와 private 함수를 단언한다
   - 실행 순서나 앞선 테스트가 남긴 상태에 기댄다
   - 시각, 난수, 네트워크, 파일 경로가 고정되지 않았다
-- **검증 보고.** executor 가 보고한 명령과 결과가 phase 의 「검증」 절과 맞는가.
+- **검증 보고.** 구현한 쪽이 보고한 명령과 결과가 phase 의 「검증」 절과 맞는가.
 phase 의 「검증」 절이 적은 명령을 다 보고했는지, 실행 결과 중 일부만 보고하지 않았는지 대조한다.
 리뷰어는 테스트를 다시 돌리지 않는다. 기능 계획의 테스트 실행은 verify 가 맡고, 스펙 없는 계획은 그 절차의 6단계가 맡는다.
 - **검증 우회.** 검사를 피해 간 자리가 있는가.
