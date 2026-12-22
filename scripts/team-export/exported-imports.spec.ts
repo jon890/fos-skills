@@ -95,6 +95,22 @@ describe("내보내는 폴더의 바깥 import", () => {
     )
   })
 
+  it("내보내지 않는 스킬의 스크립트는 자기 폴더와 modules/ 만 import 한다. 다른 스킬의 파일은 import 하지 않는다", () => {
+    const alone = new Set(exportedFolders(REPO_ROOT))
+    const folders = readdirSync(join(REPO_ROOT, "skills"))
+      .map((name) => `skills/${name}`)
+      .filter((folder) => !alone.has(folder) && folder !== "skills/orch" && existsSync(join(REPO_ROOT, folder, "scripts")))
+    const others = folders.flatMap((folder) =>
+      outsideImports(REPO_ROOT, [folder]).filter((line) => {
+        const [file, specifier] = line.split(": ")
+        if (file.endsWith(".spec.ts") || file.includes("/tests/")) return false
+        return !relative(REPO_ROOT, resolve(REPO_ROOT, dirname(file), specifier)).startsWith("modules/")
+      }),
+    )
+    assert.ok(folders.includes("skills/report"))
+    assert.deepEqual(others, [])
+  })
+
   const forms: [string, string][] = [
     ["import from", "import { a } from '../../out/x.ts'"],
     ["여러 줄 import", "import {\n  a,\n  b,\n} from '../../out/x.ts'"],

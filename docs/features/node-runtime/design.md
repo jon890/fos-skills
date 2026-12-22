@@ -42,7 +42,7 @@ orch 가 이미 `skills/orch/scripts/lib/args.ts`, `lib/py.ts` 로 같은 일을
 - `kit` 은 orch `lib/py.ts` 의 상위 집합이다. `pyJson` 에 `json.dumps` 의 `indent`, `ensure_ascii` 선택을 더한다. 옛 명령이 쓰던 꼴(들여쓴 JSON, `\u` 이스케이프)을 내야 하는 영역이 처음 필요할 때 그 PR 이 더한다. 같은 이름의 함수가 orch 와 `kit` 에서 같은 입력에 같은 글자를 내는지 `kit-copies.spec.ts` 가 함께 본다.
 - `kit` 은 정규식을 실행 중에 바꾸는 함수를 갖지 않는다. 옮길 때 사람이 정규식을 고치는 기준은 아래 「동등성 확인」 의 표다. orch 의 `pyRegExp`(옵션으로 받은 정규식 글자를 바꾸되 `\w` 같은 글자는 그대로 둔다)는 orch 에만 남는다.
 - 자기 폴더 밖을 import 하지 못하는 스킬은 원본을 `<단위>/scripts/kit/` 에 복사해 둔다. 복사본은 필요한 파일만 가진다. browser-driver 는 폴더째 옮겨질 수 있어 `skills/browser/browser-driver/scripts/kit/` 에 따로 둔다.
-- `is-main.ts` 는 파일이 직접 실행됐는지 확인하고, `io.ts` 는 출력, 표준 입력, 자식 실행을 맡는다. 진입 파일은 이 확인을 직접 쓰지 않는다. 직접 쓴 곳마다 링크로 부를 때 아무것도 하지 않고 0 으로 끝나는 같은 버그가 있었다.
+- `is-main.ts` 는 파일이 직접 실행됐는지 확인하고, `io.ts` 는 출력, 표준 입력, 자식 실행을 맡는다. 진입 파일은 이 확인을 직접 쓰지 않는다(orch 의 `scripts/` 는 아직 옮기지 않았다). 직접 쓴 곳마다 링크로 부를 때 아무것도 하지 않고 0 으로 끝나는 같은 버그가 있었다.
 - `scripts/tests/kit-copies.spec.ts` 가 모든 복사본이 원본과 바이트까지 같은지 본다. 원본을 고치면 `scripts/sync-kit.ts` 로 복사본을 맞춘다. 다르면 테스트가 파일 이름과 함께 실패한다.
 - orch 의 `lib/args.ts`, `lib/py.ts` 는 이번에 바꾸지 않는다. orch 구조 개편이 lib 를 다룰 때 `kit` 로 합칠지 정한다.
 

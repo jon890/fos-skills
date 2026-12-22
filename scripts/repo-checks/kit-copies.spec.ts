@@ -62,9 +62,12 @@ test("진입 파일은 직접 실행됐는지를 스스로 비교하지 않고 k
     ["skills/*/scripts/**/*.ts", "skills/browser/browser-driver/**/*.ts", "export-only-skills/*/scripts/**/*.ts", ".claude/skills/*/scripts/**/*.ts", "scripts/**/*.ts", "githooks/*.ts"],
     { cwd: REPO_ROOT },
   )
+  // 직접 실행 판정이 아니라 부른 스크립트의 경로가 필요해 argv[1] 을 읽는 파일
+  const allowed = ["scripts/repo-checks/test-plugin-install.ts", "scripts/test-runner/no-process-preload.ts"]
   const own = files.filter((file) => {
-    if (file.startsWith("skills/orch/") || file.endsWith(".spec.ts")) return false
-    return /process\.argv\[1\].*import\.meta\.url|import\.meta\.url.*process\.argv\[1\]/.test(readFileSync(join(REPO_ROOT, file), "utf8"))
+    if (file.startsWith("skills/orch/") || file.endsWith(".spec.ts") || file.endsWith("/kit/is-main.ts") || allowed.includes(file)) return false
+    // 변수에 받아 다음 줄에서 비교하는 꼴도 잡도록 줄이 아니라 파일 전체에서 본다
+    return /process\.argv(?:\[1\]|\.at\(1\))/.test(readFileSync(join(REPO_ROOT, file), "utf8").replace(/^\s*\/\/.*$/gm, ""))
   })
   assert.ok(files.includes("skills/test-speed/scripts/bench.ts"))
   assert.deepEqual(own, [])
