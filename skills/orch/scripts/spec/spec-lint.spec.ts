@@ -297,6 +297,21 @@ describe("계획을 쓴 뒤 담당 경로 대조(--plan)", () => {
     assert.equal(check("# 일\n").code, 0)
   })
 
+  test("파일 칸에 설명이 붙은 행도 읽는다", () => {
+    plan("| `src/ui/panel.ts` (패널) | 수정 |\n| `src/net/retry.ts` | 수정 |\n")
+    const r = check("# 일\n담당: `src/net/**`\n")
+    assert.equal(r.code, 1, r.stdout)
+    assert.match(r.stdout, /PLAN-PATHS-MISSING `src\/ui\/panel\.ts`/)
+  })
+
+  test("경로를 하나로 읽지 못하는 행이 있으면 통과로 내지 않는다", () => {
+    plan("| `src/net/client.ts`, `src/ui/panel.ts` | 수정 |\n| `src/net/retry.ts` | 수정 |\n")
+    const r = check("# 일\n담당: `src/net/**`\n")
+    assert.equal(r.code, 2, r.stdout)
+    assert.match(r.stdout, /PLAN-PATHS-UNREAD/)
+    assert.doesNotMatch(r.stdout, /PLAN-PATHS-OK/)
+  })
+
   test("변경 파일 표를 읽지 못하면 대조하지 못했다고 알리고 종료 코드 2 다", () => {
     plan("")
     const r = check("# 일\n담당: `src/net/**`\n")
