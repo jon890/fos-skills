@@ -209,7 +209,7 @@ judge 는 조회하지 않는다.
 위 조건에 맞아도 여러 작업이 돌려 쓰는 compose 프로젝트의 컨테이너는 남긴다.
 프로젝트 이름이 저장소 설정 `docker.shared_projects` 에 있거나, 같은 프로젝트를 폴더가 있는 다른 체크아웃의 실행 중 컨테이너가 쓰는 경우다.
 compose 는 바뀌지 않은 컨테이너의 `working_dir` 표식을 처음 만든 워크트리 그대로 두기 때문이다. 2026-12-22 에 머지 뒤 정리가 다른 worker 가 쓰던 공용 슬롯의 컨테이너를 지웠다.
-조건의 상세와 운영 설명은 `skills/orch/references/cleanup.md` 의 "Docker 자원 반납" 이 소유한다.
+조건의 상세와 운영 설명은 `skills/orch/scripts/lib/cleanup/docker.ts` 머리 주석이 소유한다.
 
 이미지가 복사한 `orch.dispatch` 만 있고 `orch.created` 도 없고 작업 폴더도 워크트리가 아니면 컨테이너를 지우지 않는다.
 
