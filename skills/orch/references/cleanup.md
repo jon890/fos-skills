@@ -410,6 +410,10 @@ squash 머지라 거부되면 PR 이 `MERGED` 인 것을 확인하고 `--merged-
 검증 하위 에이전트의 워크트리(`orch worktree verify-add`)는 `orch worktree verify-remove --name <이름>` 으로 지운다. 끊겨 남으면 sweep 이 6시간 뒤 지운다.
 `orca worktree rm` 을 썼으면 디렉터리가 사라진 것을 `ls -d` 로 확인한 뒤 `git -C "$REPO" worktree prune` 을 돌린다. 응답 직후에는 아직 남아 있고, 로컬 브랜치는 함께 지워진다.
 
+### 옛 handoff 폴더 옮기기
+
+옛 `handoff/` 는 `--apply` 로 도는 정리가 옮긴다. 규칙은 `scripts/lib/cleanup/legacy-handoff.ts` 머리 주석이 소유한다.
+
 ### Docker 자원 반납
 
 작업이 띄운 컨테이너, 이미지, 볼륨은 정리가 귀속을 확인한 것만 지운다. 판정과 남기는 것은 `scripts/lib/cleanup/docker.ts` 머리 주석이 소유한다.
