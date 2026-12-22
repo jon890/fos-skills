@@ -115,7 +115,7 @@ Grok 과 다른 모델은 서로 대체한다. 행 후보로 바꿀 때 effort �
 - Codex 크레딧 소진처럼 풀리는 시각을 모르는 소진도 소진으로 본다. 이때 `USAGE-DEPLETED codex` 한 줄이 나온다. 그 뒤의 새 Codex 세션에 정상 한도가 보이거나 `orch worker limit-clear codex` 를 부르면 풀린다.
 - 결제나 잠금 낱말이 있는 지시서도 한도 때문이면 Grok 으로 대체한다. 이때 경고 한 줄을 내고, 대체 사실은 `candidateOverride` 기록에 남는다.
 
-- Claude 는 선택 프로필의 상태 줄 사용량 캐시를, Codex 는 선택 계정의 세션 기록을 읽는다. Grok 은 `grok usage --json` 을 먼저 시도하고 한도가 없으면 로컬 로그인으로 [결제 API](../../../docs/data-schema.md#grok-요금제-한도)를 조회한다. 실행 파일은 `GROK_BIN`, PATH 의 `grok`, Orca 가 설치한 `agent-runtimes/grok` 순서로 찾는다. 계정을 확인할 수 없거나 모델에 적용할 값이 없으면 `USAGE-UNKNOWN <제공자> <이유>` 한 줄을 내고 그 후보를 이용한다.
+- Claude 는 `orca account list` 의 한도 값을, Codex 는 선택 계정의 세션 기록을 읽는다. Grok 은 `grok usage --json` 을 먼저 시도하고 한도가 없으면 로컬 로그인으로 [결제 API](../../../docs/data-schema.md#grok-요금제-한도)를 조회한다. 실행 파일은 `GROK_BIN`, PATH 의 `grok`, Orca 가 설치한 `agent-runtimes/grok` 순서로 찾는다. 계정을 확인할 수 없거나 모델에 적용할 값이 없으면 `USAGE-UNKNOWN <제공자> <이유>` 한 줄을 내고 그 후보를 이용한다.
 - 바꿔 띄울 때는 `LAUNCH-EFFECTIVE` 와 실행 이력의 `candidateOverride` 에 처음 선택, 실제 실행 설정, 건너뛴 모델마다의 한도 사유를 남긴다. 한도로 바뀐 리뷰 제공자가 구현 제공자와 같으면 리뷰 요약에 `같은 제공자 리뷰(한도)` 를 붙인다.
 - 직접 고른 모델과 새로 띄우는 `--task` 재시도, `orch worker relaunch` 도 확인한다. `--terminal` 이어 쓰기와 `orch worker resume` 은 같은 세션을 이어 쓴다.
 - `routing.usage_boost`나 `routing.challengers`가 설정에 남아 있으면 지우라고 안내한다.

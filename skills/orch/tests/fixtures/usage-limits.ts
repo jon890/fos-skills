@@ -2,7 +2,6 @@ import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 export const CREATOR = 'creator-codex'
-export const CREDENTIAL_ID = 'a'.repeat(64)
 
 export function rollout(
   home: string, name: string, events: unknown[], date = '2026/01/01',
@@ -24,27 +23,27 @@ export function codexUsage(home: string, used: number, creator = CREATOR): strin
   return new Date(reset * 1000).toISOString()
 }
 
-export function claudeProfile(root: string, used: number, extra: Record<string, unknown> = {}) {
+// `orca account list` 의 rateLimits 한 칸. 지금 시각의 정상 값이며 overrides 로 상태를 바꾼다
+export function claudeRateLimits(id: string | null, used: number, overrides: Record<string, unknown> = {}) {
+  return {
+    status: 'ok',
+    updatedAt: Date.now(),
+    session: null,
+    weekly: { usedPercent: used, resetsAt: Date.now() + 3600_000 },
+    usageMetadata: { readingAccount: { accountId: id, runtime: 'host', wslDistro: null } },
+    ...overrides,
+  }
+}
+
+// claude 계정 응답. 가짜 orca 는 rateLimits 를 응답의 result.rateLimits.claude 로 옮긴다
+export function claudeProfile(root: string, used: number) {
   const id = 'claude-profile'
   const home = join(root, id, 'home')
   const shared = join(root, 'shared-plugins')
-  const cache = join(shared, 'oh-my-claudecode', '.usage-cache-anthropic.json')
-  const plugin = join(root, 'fake-omc')
   mkdirSync(home, { recursive: true })
-  mkdirSync(dirname(cache), { recursive: true })
-  mkdirSync(join(plugin, 'dist', 'hud'), { recursive: true })
+  mkdirSync(shared, { recursive: true })
   symlinkSync(shared, join(home, 'plugins'), 'dir')
   writeFileSync(join(home, 'settings.json'), '{}')
   writeFileSync(join(root, 'selected-host'), home)
-  writeFileSync(join(shared, 'installed_plugins.json'), JSON.stringify({
-    plugins: { 'oh-my-claudecode@fake': [{ scope: 'user', installPath: plugin }] },
-  }))
-  writeFileSync(join(plugin, 'dist', 'hud', 'usage-api.js'),
-    `export function getUsageCredentialIdentity() { return process.env.CLAUDE_CONFIG_DIR === ${JSON.stringify(home)} ? '${CREDENTIAL_ID}' : null }`)
-  writeFileSync(cache, JSON.stringify({
-    credentialIdentity: CREDENTIAL_ID,
-    lastSuccessAt: Date.now() - 2 * 60 * 60 * 1000,
-    data: { weeklyPercent: used, weeklyResetsAt: new Date(Date.now() + 3600_000).toISOString(), ...extra },
-  }))
-  return { activeAccountId: id, accounts: [{ id, home, authMethod: 'subscription-oauth' }] }
+  return { activeAccountId: id, accounts: [{ id, home, authMethod: 'subscription-oauth' }], rateLimits: claudeRateLimits(id, used) }
 }

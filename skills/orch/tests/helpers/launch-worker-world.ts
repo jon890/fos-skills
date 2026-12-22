@@ -146,11 +146,14 @@ if (is('orchestration', 'run-list')) out({ runs: state.capacity_runs || [] })
 if (state.main_guard && is('orchestration', 'run-current')) out({ run: { id: 'other' } })
 if (state.main_guard && is('orchestration', 'send')) out({ message: { id: 'notice' } })
 if (is('account', 'list')) {
-  const provider = opt('--agent')
-  const scheduled = state.account_schedule?.[provider]
-  if (scheduled?.length) out(scheduled.shift())
-  if (state.accounts?.[provider]) out(state.accounts[provider])
-  out({}, 1)
+  const listed = {}
+  for (const provider of ['claude', 'codex']) {
+    const scheduled = state.account_schedule?.[provider]
+    const account = scheduled?.length ? scheduled.shift() : state.accounts?.[provider]
+    if (account) listed[provider] = account
+  }
+  if (!Object.keys(listed).length) out({}, 1)
+  out({ ...listed, rateLimits: { claude: listed.claude?.rateLimits } })
 }
 if (is('worktree', 'list')) {
   const lists = state.worktree_lists

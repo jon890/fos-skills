@@ -24,9 +24,10 @@ export function parseAccountList(data: unknown, provider: Provider): AccountList
   return { id, accounts, result }
 }
 
-function list(provider: Provider): AccountList | null {
-  const response = orcaJson<unknown>(["account", "list", "--agent", provider], { timeoutMs: 10_000 })
-  return response.ok ? parseAccountList(response.data, provider) : null
+// 두 제공자의 계정과 한도(rateLimits)를 한 번에 읽는다. 한도는 --agent 없는 응답에만 있다
+export function readAccountList(): unknown {
+  const response = orcaJson<unknown>(["account", "list"], { timeoutMs: 10_000 })
+  return response.ok ? response.data : null
 }
 
 function absoluteHome(value: string): string | null {
@@ -42,8 +43,8 @@ function providerId(account: Record<string, unknown>): string | null {
   return (workspace ?? provider ?? null) as string | null
 }
 
-export function selectedCodexAccount(): CodexAccount {
-  const selected = list("codex")
+export function selectedCodexAccount(data: unknown = readAccountList()): CodexAccount {
+  const selected = parseAccountList(data, "codex")
   const fail = (failure: string): CodexAccount => ({ home: null, id: null, creatorId: null, failure })
   if (!selected) return fail("Orca 가 새 worker 에 쓸 Codex 계정을 확인하지 못했")
   const { id, accounts, result } = selected
@@ -61,8 +62,8 @@ export function selectedCodexAccount(): CodexAccount {
   return { home, id, creatorId: duplicate ? null : creator, failure: null }
 }
 
-export function selectedClaudeAccount(root = profilesRoot()): ClaudeAccount | null {
-  const selected = list("claude")
+export function selectedClaudeAccount(root = profilesRoot(), data: unknown = readAccountList()): ClaudeAccount | null {
+  const selected = parseAccountList(data, "claude")
   if (!selected) return null
   const { id, accounts, result } = selected
   const matches = accounts.filter((a) => a.id === id)

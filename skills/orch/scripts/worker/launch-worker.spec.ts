@@ -630,7 +630,8 @@ describe("시작 전 모델 한도", () => {
     assert.equal(r.code, 0, both(r))
     assert.match(started(), /--agent codex --model gpt-6\.2-sol --effort medium/)
     assert.equal(override(r), undefined)
-    assert.ok(!lines("orca account list --agent claude").length)
+    // 계정과 한도는 판정에서 한 번에 읽는다. 나머지 두 번은 Task 를 만들기 전과 띄우기 직전의 계정 확인이다
+    assert.equal(lines("orca account list").length, 3)
   })
 
   // `codex app-server` 의 hooks/list 와 `codex debug models` 를 흉내 낸다. trust 는 플러그인 hook 하나의 trustStatus 다
