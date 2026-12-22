@@ -4,6 +4,7 @@ import { REPLY_MAP_FORMAT, replyMapExamples } from "../../../../review-fix/scrip
 import type { HelpDoc } from "./format.ts"
 import { nextAction, withNext } from "./next.ts"
 import { NAMES } from "../paths.ts"
+import { shQuote } from "../py.ts"
 import type { NextRule } from "./next.ts"
 
 const REPO: [string, string] = ["--repo", "대상 저장소(기본 작업 폴더)"]
@@ -279,7 +280,7 @@ export const SLOT_DOCKER: HelpDoc = {
 
 // 거절이나 사람이 이어서 할 일이 있는 줄의 할 일. 줄이 이미 말하는 것은 넣지 않는다
 export const INIT_NEXT: NextRule[] = [
-  [/^INIT-DRAFT (.+)$/, (m) => `사용자에게 확인받아 파일을 고친 뒤 \`orch init --apply ${m[1]}\``],
+  [/^INIT-DRAFT (.+)$/, (m) => `사용자에게 확인받아 파일을 고친 뒤 \`orch init --apply ${shQuote(m[1])}\``],
   [/^INIT-INVALID /, "확인 파일을 고쳐 --apply 를 다시 부른다"],
   [/^INIT-REJECTED /, "이유를 해결하고 `orch init` 으로 새 제안을 받는다"],
   [/^INIT-MISSING /, "그 값을 확인받아 확인 파일에 채운다"],

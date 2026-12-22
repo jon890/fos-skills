@@ -45,6 +45,11 @@ describe("`다음:` 안내", () => {
     assert.equal(nextAction("WAIT-STALE 501 4.2.0", DOCTOR_NEXT), "그 대기의 코디네이터 세션에서 `kill 501` 로 끝낸다")
   })
 
+  test("확인 파일 경로에 공백이 있으면 적용 명령에서 따옴표로 감싸 한 인자로 남긴다", () => {
+    const action = splitNext(tools.next("INIT-DRAFT /tmp/orch draft.json", tools.INIT_NEXT)).action
+    assert.ok(action?.includes("orch init --apply '/tmp/orch draft.json'"), String(action))
+  })
+
   test("끝난 일이 없는 CI 와 들여 쓴 줄에는 안내를 붙이지 않는다", () => {
     for (const line of ["NO-FAILED #3 진행 중 0", "  ERROR 로그 안의 줄"]) assert.equal(tools.next(line, tools.CI_NEXT), line)
   })
