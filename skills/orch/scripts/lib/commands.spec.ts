@@ -26,6 +26,12 @@ function fails(argv: string[]): string {
   return (r as { error: string }).error
 }
 
+function missingContext(command: Command, source: string): string[] {
+  if (command.passthrough) return []
+  const names = ["repo", "run", "specs-dir", "loop-repo"] as const
+  return names.filter((name) => !command.context.includes(name) && new RegExp(`(?<![\\w-])['"]?${name}['"]?: \\{ type: (['"])string\\1`).test(source)).map((name) => `${form(command)} ${name}`)
+}
+
 describe("표의 행", () => {
   test("보드 자동 진행 확인 명령은 전용 스크립트로 푼다", () => {
     assert.equal(ok(["board", "auto-check", "a"]).command.script, "board/auto-check.ts")
@@ -95,13 +101,17 @@ describe("표의 행", () => {
     for (const c of COMMANDS) {
       if (c.retired && !existsSync(join(SCRIPTS, c.script))) continue
       const src = readFileSync(join(SCRIPTS, c.script), "utf8")
-      for (const name of ["repo", "run", "specs-dir", "loop-repo"] as const) {
-        const takes = new RegExp(`(?<![\\w-])['"]?${name}['"]?: \\{ type: 'string'`).test(src)
-        const key = `${form(c)} ${name}`
-        if (takes && !c.context.includes(name) && !c.passthrough && !(key in omitted)) missing.push(key)
-      }
+      missing.push(...missingContext(c, src).filter((key) => !(key in omitted)))
     }
     assert.deepEqual(missing, [])
+  })
+
+  test("큰따옴표로 정의된 저장소 인자를 명령 표에서 빼면 누락을 알린다", () => {
+    const { command } = ok(["status"])
+    const source = readFileSync(join(SCRIPTS, command.script), "utf8")
+    assert.ok(!missingContext(command, source).includes("orch status repo"))
+    const withoutRepo = { ...command, context: command.context.filter((name) => name !== "repo") }
+    assert.ok(missingContext(withoutRepo, source).includes("orch status repo"))
   })
 
   test("orch status 는 orch-status.ts 로 풀리고 Run 을 문맥으로 채우지 않는다", () => {
