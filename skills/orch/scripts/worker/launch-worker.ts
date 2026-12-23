@@ -218,7 +218,7 @@ import { basename, dirname, join, resolve } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
-import { artifactBoardId, boardQuery, newBoardItemId, readBoard, registerBoard } from "../lib/board/board.ts"
+import { artifactBoardId, boardQuery, newBoardItemId, readBoard, registerBoard, specItemId } from "../lib/board/board.ts"
 import { findBoardItem, isNextStageMismatch } from "../core/board-find.ts"
 import { specLine } from "../spec/spec-line.ts"
 import { fixedRecommend, lintSpecs, renderFinding, UsageError as LintUsageError, type Finding, type LintOptions } from "../spec/spec-lint.ts"
@@ -1555,7 +1555,7 @@ function waitFields(repo: string, specPath: string, worktree: string): { item?: 
     text = ""
   }
   const item =
-    boardIdOf(text)?.id ??
+    specItemId(repo, text) ??
     (() => {
       try {
         const board = boardPath(repo)
@@ -2582,7 +2582,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     }
 
     try {
-      const id = boardIdOf(text)?.id
+      const id = specItemId(repo, text)
       if (id) recordStepLaunch(repo, id, dispatch, launchFields.branch || null, autoStep)
     } catch (e) {
       err(`launch-worker: 띄운 단계 기록을 남기지 못했다: ${(e as Error).message}`)

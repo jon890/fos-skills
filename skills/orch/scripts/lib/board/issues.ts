@@ -47,7 +47,7 @@ import {
   type Skip,
 } from "../../core/issue-text.ts"
 import { boardPath, writeBoard } from "./board-file.ts"
-import { boardSteps, readBoard } from "./board.ts"
+import { boardSteps, readBoard, specItemId } from "./board.ts"
 import { claimIssue, claimText, currentLogin, parseIssueUrl, permissionReader, readClaims, sameSide, syncClaim, type ClaimContext } from "../distribution/claims.ts"
 import { ConfigError, loadConfig } from "../config.ts"
 import { locked } from "../flock.ts"
@@ -62,7 +62,7 @@ import { loadMachinePolicy, repoIdentity, type SelfMac } from "../distribution/m
 import { readPrivateWords, textFindings } from "../private-words.ts"
 import { NO_LIMIT_MS } from "../proc.ts"
 import { linkRequestIssue, requestOfItem } from "../coordinator/requests.ts"
-import { boardIdOf, boardNoneOf, featureFolderOf } from "../spec/spec.ts"
+import { boardNoneOf, featureFolderOf } from "../spec/spec.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 
@@ -872,7 +872,7 @@ export function launchIssueInput(repo: string, text: string, specFile?: string):
   const featureRepo = mainCheckout(repo)
   const taskRef = specTaskRefs(text)
   return {
-    item: boardIdOf(text)?.id ?? null,
+    item: specItemId(repo, text),
     featureRepo,
     folder: featureFolderOf(text, featureRepo),
     ref: specIssueLine(text),

@@ -57,6 +57,19 @@ function newestWorktreeItem(items: BoardItem[], worktree: string): BoardItem | u
   return latest(items.filter((item) => item.worktree === worktree && !["done", "decide"].includes(String(item.status)) && typeof item.id === "string"))
 }
 
+// 지시서의 `보드 항목 id:` 가 가리키는 지금 항목의 id. 다른 항목에 합쳐진 옛 id 면 합친 항목의 id 다.
+// 띄우기와 이어 맡기기는 이 값을 이슈, 맡음, 단계 기록에 쓴다. 보드를 읽지 못하거나 항목이 없으면 적힌 id 그대로다
+export function specItemId(repo: string, text: string): string | null {
+  const id = boardIdOf(text)?.id
+  if (!id) return null
+  try {
+    const file = boardPath(repo)
+    return existsSync(file) ? String(itemById(readBoard(file), id)?.id ?? id) : id
+  } catch {
+    return id
+  }
+}
+
 // 새 항목 지시서를 시작하기 전에 registerBoard 에서 쓸 id 를 구한다.
 export function newBoardItemId(repo: string, worktree: string, name = ""): string | null {
   const fallback = name || basename(worktree) || null
@@ -71,7 +84,7 @@ export function artifactBoardId(repo: string, text: string, worktree: string, na
   const document = readSpecFrontmatter(text)
   if (document.format !== "frontmatter" || document.meta.board.none) return null
   const { id, new: fresh } = document.meta.board
-  if (id) return id
+  if (id) return specItemId(repo, text)
   if (fresh) return newBoardItemId(repo, worktree, name)
   try {
     const file = boardPath(repo)
