@@ -17,7 +17,7 @@ const WATCH: [string, string] = ["--watch", "시작을 지켜볼 초"]
 
 // `orch worker --help` 의 동작 목록 뒤에 붙는 글. 명령 여럿을 이어서 쓰는 순서다
 export const WORKER_GUIDE = `띄운 결과
-  LAUNCH-EFFECTIVE 가 실제 모델이다. candidateOverride 는 한도 등으로 바꾼 이유, generation 은 새 세대나 계정이 받는 세대로 바꾼 기록이다.
+  LAUNCH-EFFECTIVE 가 실제 모델이다. candidateOverride 는 한도 등으로 바꾼 이유, generation 은 새 세대나 계정이 받는 세대로 바꾼 기록이다. service tier 가 priority 면 사용량이 는다.
 끊긴 worker 다시 띄우기
   1. 끊겼으면 resume, 한도로 멈췄으면 relaunch 가 먼저다. relaunch 전에도 2, 3 을 하고, 4 와 5 는 relaunch 가 대신한다.
   2. 워크트리의 git log 와 git status 로 남은 커밋과 변경을 본다. 변경은 버리지 않는다.
@@ -186,11 +186,11 @@ export const WAIT_DROP: HelpDoc = {
 export const RELAUNCH: HelpDoc = {
   command: "orch worker relaunch",
   purpose:
-    "한도에 걸린 worker 를 같은 워크트리와 Task 로 다음 제공자에서 다시 띄운다. 먼저 남은 커밋과 변경을 보고 지시서에 이어서 할 일을 적는다. worker-release 를 먼저 하지 않는다. 워크트리와 지시서가 정리될 수 있다. 사용자에게는 묻지 않고 바꾼 결과만 알린다. 쓸 제공자가 없다고 거부될 때만 풀리는 시각을 알린다(사용자 결정 2026-12-18).",
+    "한도에 걸린 worker 를 같은 워크트리와 Task 로 다음 제공자에서 다시 띄운다. 이 Run 에서 한도에 걸린 제공자는 건너뛴다. 먼저 남은 커밋과 변경을 보고 지시서에 재개 절(이어서 할 일)을 적는다. worker-release 를 먼저 하지 않는다. 워크트리와 지시서가 정리될 수 있다. 사용자에게는 묻지 않고 무엇으로 바꿨는지만 한 줄로 알린다. 쓸 제공자가 없다고 거부될 때만 제공자마다 풀리는 시각을 알린다(사용자 결정 2026-12-18). 바꾸는 순서는 orch routing models --limits. 계정을 바꿨거나 한도가 풀렸으면 orch worker resume.",
   args: "--dispatch <id> [옵션] [-- --agent <에이전트> --model <모델> [--effort <effort>]]",
   options: [
     DISPATCH,
-    ["--agent, --model, --effort", "조합을 직접 고른다. 지시서의 worker 칸도 맞춘다"],
+    ["--agent, --model, --effort", "조합을 직접 고른다. 지시서의 worker 칸도 맞추고 outside 에 이유를 적는다"],
     ["--limited", "화면으로 알 수 없어도 한도에 걸린 것으로 본다"],
     ["--working-ack", "이유. 작업 중으로 보이는 worker 를 닫고 띄운다"],
     ...ACKS,
@@ -250,7 +250,7 @@ export const LINK_PROFILE: HelpDoc = {
 export const LIMIT_CLEAR: HelpDoc = {
   command: "orch worker limit-clear",
   purpose:
-    "제공자의 사용 한도가 풀린 것을 확인했을 때 확인 알림을 끝내고 새 띄우기의 후보로 되돌린다. 초기화 시각이 있는 한도는 그 시각까지 그대로다. 확인 알림은 한도 발생(Orca 경보가 초기화 시각을 알렸으면 그 시각) 뒤 24시간이 지나면 저절로 끝난다.",
+    "제공자의 사용 한도가 풀린 것을 확인했을 때 확인 알림을 끝내고 새 띄우기의 후보로 되돌린다. 아직 한도면 부르지 않는다. 초기화 시각이 있는 한도는 그 시각까지 그대로다. 확인 알림은 한도 발생(Orca 경보가 초기화 시각을 알렸으면 그 시각) 뒤 24시간이 지나면 저절로 끝난다.",
   args: "<claude|codex|grok> [--run ID]",
   options: [RUN],
   exit: "0 LIMIT-CLEARED, 1 저장 오류, 2 사용법 오류",
@@ -315,6 +315,8 @@ const LAUNCH_RULES: NextRule[] = [
     "기존 Task 를 다시 띄웠으면 이 사용법을 worker 에게 보낸다. worker 의 git push 가 `Permission denied (publickey)` 로 막히면 `ssh …` 자리에 `git push -u origin HEAD` 를 넣어 부르게 하고, 또 막히면 같은 자리에 `orch doctor` 를 넣어 확인하게 한다",
   ],
   [/^HOOK-KEPT /, '사용자에게 전해 `CODEX_HOME="<그 홈>" codex` 를 열어 hook 을 검토하게 한다. 대신 신뢰하지 않는다'],
+  // USAGE-LIMIT 은 막힌 창마다 한 줄이라, 한 번만 나오는 이 줄에 붙인다
+  [/^USAGE-RESET /, "쓸 제공자가 없어 띄우지 않았다. 위 USAGE-LIMIT 의 제공자마다 풀리는 시각을 사용자에게 알린다"],
   [/^USAGE-DEPLETED /, "사용자에게 크레딧을 사라고 하지 않는다"],
   [/^RELAUNCH-FIX /, "지시서를 그 값으로 고치고 같은 명령을 다시 부른다. 행의 후보가 아니면 후보 밖을 고른 이유(새 형식은 `worker.outside`)도 적는다"],
 ]

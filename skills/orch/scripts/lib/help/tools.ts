@@ -1,4 +1,4 @@
-// init, routing, dashboard, relay, test-times, distribute, fragments, paths, status, session, ci, pr, worktree, slot, question 묶음의
+// init, dashboard, relay, test-times, distribute, fragments, paths, status, session, ci, pr, worktree, slot, question 묶음의
 // 도움말과 `다음:` 규칙. 동작과 판정은 각 스크립트의 머리 주석이 설명한다.
 import { REPLY_MAP_FORMAT, replyMapExamples } from "../../../../review-fix/scripts/review-map-help.ts"
 import type { HelpDoc } from "./format.ts"
@@ -52,44 +52,6 @@ export const INIT: HelpDoc = {
   args: "[--repo DIR] [--json] [--out 파일] | [--repo DIR] --apply <확인 파일>",
   options: [REPO, ["--json", "제안과 초안을 JSON 으로"], ["--out", "확인 파일 초안을 저장소 밖에 쓴다"], ["--apply", "만든 뒤 설정과 공통 지시서가 안 바뀌었을 때만 쓴다"]],
   exit: "0 제안이나 적용 성공, 1 적용하지 않았거나 일부 거절, 2 사용법이나 파일 오류",
-}
-
-export const ROUTING_REPORT: HelpDoc = {
-  command: "orch routing report",
-  purpose: "PR 실측 기록을 에이전트, 모델, 지침 행으로 묶어 시간, 재작업, 비용 추정을 낸다. 모델 표를 고칠 근거로 본다.",
-  args: "[--repo DIR]... [--since YYYY-MM-DD] [--by-size | --compare] [--json | --full]",
-  options: [
-    ["--repo", "합칠 저장소. 여러 번 줄 수 있다"],
-    ["--since", "PR 종료일(UTC)부터"],
-    ["--by-size", "크기 구간으로도 묶는다"],
-    ["--compare", "지침 행과 크기마다 모델을 나란히 낸다"],
-    ["--json", "행 배열"],
-    ["--full", "표로 낸다"],
-  ],
-  exit: "0 성공, 1 읽기 실패, 2 사용법 오류",
-}
-
-export const ROUTING_TASKS: HelpDoc = {
-  command: "orch routing tasks",
-  purpose: "PR 마다 토큰과 API 환산 비용을 한 줄씩 낸다. 읽기만 한다. 값이 없으면 이유를 적는다.",
-  args: "[--repo DIR]... [--since YYYY-MM-DD] [--json]",
-  options: [
-    ["--repo", "합칠 저장소. 여러 번 줄 수 있다"],
-    ["--since", "PR 종료일(UTC)부터"],
-    ["--json", "JSON"],
-  ],
-  exit: "0 성공, 1 읽기 실패, 2 사용법 오류",
-}
-
-export const ROUTING_RECOMMEND: HelpDoc = {
-  command: "orch routing recommend",
-  purpose: "모델 표의 한 행에 대해 하루 스냅샷의 후보 순위와 근거를 낸다. 모델 표를 바꾸지 않는다.",
-  args: "--row <행> [--json]",
-  options: [
-    ["--row", "references/agent-selection.md 모델 표의 행"],
-    ["--json", "JSON"],
-  ],
-  exit: "0 조회 성공(판단 보류 포함), 1 조회 실패, 2 사용법 오류",
 }
 
 export const DASHBOARD: HelpDoc = {
@@ -317,6 +279,8 @@ export const SLOT_GUIDE = `무거운 검사
   설정이 없으면 모든 명령이 자리 하나를 쓴다. 저장소마다 heavy 절에 나눠 적는다. 예시는 \`orch config show --all heavy\`
     다른 검사와 겹치면 안 되는 전체 CI: exclusive. 로컬 스택 기동처럼 오래 걸리는 일: long. 가벼운 명령: light
   동시에 도는 수는 \`orch config show --machine capacity\` 의 slot_max 와 CPU 여유 기준이 정한다. CPU 를 늘 쓰는 프로세스가 있으면 검사가 하나씩만 도니 open_cpu, close_cpu 를 낮춘다.
+감싸지 않은 명령 막기
+  heavy.require_slot 에 맞는 명령을 감싸지 않고 부르면 Claude 의 Bash 훅이 막는다. 적는 법과 예시는 \`orch slot heavy --help\`
 원격 실행
   설정 remote 절을 두면 맞는 명령을 다른 컴퓨터에서 돌린다. \`orch config show --all remote\`
 큰 이미지 빌드
@@ -326,7 +290,10 @@ export const SLOT_GUIDE = `무거운 검사
 export const SLOT_HEAVY: HelpDoc = {
   command: "orch slot heavy",
   purpose:
-    "빌드, 전체 테스트, 브라우저 검사 같은 무거운 명령을 맥 공용 대기열에서 돈다. 짧은 검사와 오래 걸리는 일은 다른 줄에 서고, 줄 안에서는 온 순서를 지킨다. 스스로 대기열을 거치는 명령은 다시 감싸지 않는다. `--` 뒤의 옵션은 감싼 명령의 것이다.",
+    "빌드, 전체 테스트, 브라우저 검사 같은 무거운 명령을 맥 공용 대기열에서 돈다. 짧은 검사와 오래 걸리는 일은 다른 줄에 서고, 줄 안에서는 온 순서를 지킨다. 스스로 대기열을 거치는 명령은 다시 감싸지 않는다. `--` 뒤의 옵션은 감싼 명령의 것이다.\n" +
+    "저장소 설정 heavy.require_slot 에 맞는 명령을 감싸지 않고 부르면 Claude 의 Bash 훅이 막는다. 이어 쓴 명령은 하나씩 보고, heavy.light 에 맞으면 막지 않는다. `grep` 의 인자까지 막지 않게 `^` 로 명령 맨 앞에 맞춘다. 예:\n" +
+    '  "require_slot": ["^(\\\\S*/)?gradlew(\\\\s|$)", "^(bun|pnpm|npx) (run )?(playwright test|test:(browser|e2e))"]\n' +
+    '  "light": ["^(\\\\S*/)?gradlew( (--version|--stop|help))+$"]',
   args: "[--exclusive] [--long] [--slot-dir DIR] [--slots N] -- <명령>",
   options: [
     ["--exclusive", "혼자 돈다"],

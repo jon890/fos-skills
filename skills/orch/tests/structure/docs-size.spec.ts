@@ -1,10 +1,11 @@
-// 에이전트가 읽는 orch 문서가 다시 늘지 않는지 본다. 대상은 SKILL.md 와 references/*.md 다. 도움말로 알 수 있는 것은 문서에 적지 않는다.
+// 에이전트가 읽는 orch 문서가 다시 늘지 않는지 본다. 대상은 SKILL.md 하나다. 도움말로 알 수 있는 것은 문서에 적지 않는다.
+// references/ 는 없앴다(사용자 결정 2026-12-23). 표는 코드 데이터(scripts/core/model-table.ts)에, 규칙은 도움말과 알림, 양식에 둔다.
 //
 // 글자 수는 코드 포인트로 센다. 긴 줄은 200자를 넘는 줄이다. 표와 코드 블록은 세지 않는다. 표의 한 행과 명령 한 줄은 나눠 쓸 수 없기 때문이다.
 // 여유(ALLOW)는 다른 PR 이 문장 몇 개를 고칠 때마다 실패하지 않게 하는 값이고, 줄어든 폭(SHRINK)이 그보다 크게 남으면 상한을 내리게 한다.
 // 줄인 PR 은 BASE 를 실측으로 내린다. 늘려야 하면 BASE 는 두고 RAISED 에 새 값과 이유를 적는다.
 import assert from "node:assert/strict"
-import { readdirSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -16,16 +17,11 @@ export type Slack = { allow: Size; shrink: Size }
 const DOC: Slack = { allow: { chars: 500, long: 3 }, shrink: { chars: 2000, long: 10 } }
 // SKILL.md 는 세션마다 통째로 읽으므로 3,000자를 여유 없이 지킨다(사용자 결정 2026-12-22)
 const ONE_PAGE: Slack = { ...DOC, allow: { chars: 0, long: 0 } }
-const TOTAL: Slack = { allow: { chars: 2000, long: 5 }, shrink: { chars: 5000, long: 20 } }
 
 // [글자 수, 긴 줄 수]
 const BASE: Record<string, [number, number]> = {
   "SKILL.md": [3000, 0],
-  "references/agent-selection.md": [8621, 1],
-  "references/model-compare.md": [5295, 2],
-  "references/model-prices.md": [2371, 0],
 }
-const BASE_TOTAL: [number, number] = [19416, 3]
 const RAISED: Record<string, { chars: number; long: number; reason: string }> = {}
 
 export function measure(text: string): Size {
@@ -56,26 +52,24 @@ function limitOf(name: string, base: [number, number]): Size {
   return RAISED[name] ?? { chars: base[0], long: base[1] }
 }
 
-const docs = [
-  "SKILL.md",
-  ...readdirSync(join(SKILL, "references"))
-    .filter((f) => f.endsWith(".md"))
-    .map((f) => `references/${f}`),
-]
+const docs = ["SKILL.md"]
 
 describe("orch 문서의 크기", () => {
-  test("문서마다와 합계의 글자 수와 긴 줄 수가 상한 안이고 상한이 크게 남지 않는다", () => {
+  test("문서의 글자 수와 긴 줄 수가 상한 안이고 상한이 크게 남지 않는다", () => {
     const sizes = docs.map((name) => [name, measure(readFileSync(join(SKILL, name), "utf8"))] as const)
     const missing = sizes.filter(([name]) => !BASE[name] && !RAISED[name]).map(([name, s]) => `${name}: 상한이 없다. BASE 에 [0, 0], RAISED 에 [${s.chars}, ${s.long}] 과 이유를 적는다`)
     const each = sizes.flatMap(([name, size]) => (BASE[name] || RAISED[name] ? sizeProblems(name, size, limitOf(name, BASE[name] ?? [0, 0]), name === "SKILL.md" ? ONE_PAGE : DOC) : []))
-    const total = sizes.reduce((sum, [, s]) => ({ chars: sum.chars + s.chars, long: sum.long + s.long }), { chars: 0, long: 0 })
-    assert.deepEqual([...missing, ...each, ...sizeProblems("합계", total, limitOf("합계", BASE_TOTAL), TOTAL)], [])
+    assert.deepEqual([...missing, ...each], [])
+  })
+
+  test("references 폴더가 다시 생기지 않는다", () => {
+    assert.equal(existsSync(join(SKILL, "references")), false, "skills/orch/references 를 만들지 않는다. 명령을 쓰는 법은 도움말, 이어서 할 일은 출력의 `다음:`, 채울 양식은 templates/ 에 둔다")
   })
 
   test("올린 상한에는 이유가 있고 지운 문서의 상한은 남지 않는다", () => {
     for (const [name, { reason }] of Object.entries(RAISED)) assert.ok(reason.trim(), `${name}: 상한을 올린 이유를 적는다`)
     assert.deepEqual(
-      [...Object.keys(BASE), ...Object.keys(RAISED)].filter((name) => name !== "합계" && !docs.includes(name)),
+      [...Object.keys(BASE), ...Object.keys(RAISED)].filter((name) => !docs.includes(name)),
       [],
       "없어진 문서의 상한을 뺀다",
     )

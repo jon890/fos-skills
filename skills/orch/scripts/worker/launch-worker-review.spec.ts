@@ -32,7 +32,6 @@ import {
 import type { Launch } from "../../tests/helpers/launch-worker-world.ts"
 import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
 import { withGitHub } from "../lib/github/port.ts"
-import { readSelectionTable } from "../lib/accounts/limit-table.ts"
 import { reviewTarget } from "./launch-worker.ts"
 
 useLaunchWorld()
@@ -85,7 +84,7 @@ describe("리뷰 worker 준비", () => {
     gh.state.prs[5] = { headRefName: "feat/impl", url: "https://github.com/o/r/pull/5" }
     const codex = { agent: "codex", model: "gpt-6.2-sol", effort: "medium" }
     const sonnet = { agent: "claude", model: "claude-sonnet-5-5", effort: "high" }
-    const findImplementer = () => withGitHub(gh, () => withWorldGit(() => reviewTarget(proj, 5, readSelectionTable()).agent))
+    const findImplementer = () => withGitHub(gh, () => withWorldGit(() => reviewTarget(proj, 5).agent))
     assert.equal(findImplementer(), null)
     recordHistory(proj, {
       dispatch: "ctx_impl",

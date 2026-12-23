@@ -61,6 +61,7 @@ seam 은 snapshot 값이다. 값을 만드는 쪽이 실제로 둘이라 가상�
 | --- | --- | --- |
 | `orch queue gate` | `loadPr` → (`--wait` 면 `waitChecks`) → `gateReasons` → `mergeHold` 로 `HOLD` 한 줄 | `loadPr` → (`--wait` 면 `waitChecks`) → `checkReadiness(full)`. `ready` 단계 이유가 있으면 `GATE-FAIL`, `merge` 단계 이유는 `HOLD` 줄 |
 | 머지 큐 차례 시작 | `refuseSpecHold` | `checkReadiness(full, only: draft·verification·local)`. base 최신화와 체크 대기 전에 빨리 멈춘다 |
+| 머지 큐 base 합치기 바로 앞 | 없음 | `checkReadiness(full, only: local)`. 차례를 시작한 뒤 체크를 기다리는 사이 생긴 로컬 변경을 본다. 계약 머리 자동 합치기는 명령을 부르기 전과 push 바로 앞에서 본다 |
 | 머지 큐 체크 대기 실패 뒤 | `gateReasons('none')` | `checkReadiness(full, skip: ci)`. 체크 이유는 대기가 낸 것을 쓴다 |
 | 머지 큐 머지 전 | `gateReasons('failed')` → `holdWith` | `checkReadiness(full)` → `holdWith` |
 | 머지 큐 머지 직전(base 재판정 루프 안) | HEAD 다시 읽기, 체크를 캐시 없이 다시 읽기, `migrationReasons` | `checkReadiness(full, only: ci·migration·verification, fresh)`. 캐시 없이 읽은 체크 값에 HEAD 가 붙어 있어 HEAD 변경도 이 호출에서 함께 걸린다. 원격 브랜치 HEAD 대조는 머지 큐에 남는다 |

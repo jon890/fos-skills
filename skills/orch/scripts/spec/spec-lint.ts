@@ -249,8 +249,8 @@ import {
   SELECTION_FORMAT,
   selectionsOf,
 } from "../lib/spec/spec.ts"
-import { computedDefault, modelPolicies, riskyGrokChoice, routingPin, selectionVerdict } from "../lib/spec/selection.ts"
-import { readSelectionTable } from "../lib/accounts/limit-table.ts"
+import { computedDefault, riskyGrokChoice, routingPin, rowWorkers, selectionVerdict } from "../lib/spec/selection.ts"
+import { MODEL_TABLE } from "../core/model-table.ts"
 import { canonicalEffort, canonicalModel, sameCandidate } from "../core/model-names.ts"
 import { readRoutingSnapshot, snapshotTop } from "../lib/usage/routing-snapshot.ts"
 import { workerName } from "../core/routing-score.ts"
@@ -423,8 +423,8 @@ function legacyHandoffs(repo: Repo, line: string): string[] {
 }
 const DATA_PATH = /(?:\.orch|paths root\)"?)\/data\/((?:<[^>\n]*>|[^\s`'"()/<])+)/g
 const TEMP_HINT = "임시 폴더라 세션이 끝나거나 재부팅하면 사라진다. 내용을 지시서 본문에 옮기거나 저장소나 orch 폴더에 둔다"
-const GROK_HINT = "결제와 잠금 경로의 일에는 Grok 을 고르지 않는다. 그 행의 Codex 나 Claude 후보로 바꾼다(references/agent-selection.md)"
-const REMOTE_HINT = "Codex worker 는 ssh 가 권한 거부로 막힌다. worker 선택을 claude 로 바꾸고 `이유: 후보 밖: 원격 조회` 를 적는다(references/agent-selection.md)"
+const GROK_HINT = "결제와 잠금 경로의 일에는 Grok 을 고르지 않는다. 그 행의 Codex 나 Claude 후보로 바꾼다(orch routing models)"
+const REMOTE_HINT = "Codex worker 는 ssh 가 권한 거부로 막힌다. worker 선택을 claude 로 바꾸고 `이유: 후보 밖: 원격 조회` 를 적는다"
 // 공통 지시서의 백틱 안 낱말 가운데 디스크에서 확인할 절대경로와 홈 경로. 자리표시와 변수, glob 이 든 낱말은 뺀다
 // 홈 경로나 파일시스템 뿌리로 시작하는 것만 본다. `/v1/runs`, `/orch` 같은 API 주소와 명령 이름을 빼려는 것이다
 const FS_ROOTS = ["Users", "home", "root", "opt", "usr", "etc", "var", "private", "Volumes", "Applications", "Library", "System", "srv", "mnt"]
@@ -1011,14 +1011,8 @@ function recommendWarnings(spec: Spec, repo: string, recommend: Recommend): Draf
   if (routingPin(repo, row)) return []
   const tops = recommend(repo, row)
   if (!tops.length || tops.some((worker) => sameCandidate(selection, worker))) return []
-  let table: string
-  try {
-    table = readSelectionTable()
-  } catch {
-    return []
-  }
   const current = computedDefault(repo, row)
-  const allowed = [...(modelPolicies(table).get(row)?.workers ?? []), ...(current ? [current] : [])]
+  const allowed = [...rowWorkers(MODEL_TABLE, row), ...(current ? [current] : [])]
   const suggested = tops.filter((top) => allowed.some((worker) => sameCandidate(worker, top)))
   if (!suggested.length) return []
   const names = suggested.map((worker) => `\`${workerName(worker)}\``).join(", ")
@@ -1416,7 +1410,7 @@ function lint(
     if (targets.has(spec.path) && selectionsOf(text)[0]?.agent === "grok") {
       const stage = featureStageLine(text)
       if (stage && parseFeatureStages(stage.text)?.some(({ name }) => name === "spec")) {
-        warnings.push(draft(spec.name, stage.line, "Grok", "사용자 인터뷰와 스펙을 쓰는 spec 단계에는 Grok 을 고르지 않는다. 그 단계의 모델 후보로 바꾼다(references/agent-selection.md)"))
+        warnings.push(draft(spec.name, stage.line, "Grok", "사용자 인터뷰와 스펙을 쓰는 spec 단계에는 Grok 을 고르지 않는다. 그 단계의 모델 후보로 바꾼다(orch routing models)"))
       }
     }
     if (!(document.format === "frontmatter" ? document.title || document.meta.board.id : spec.lines.some((line) => /^#\s+\S/.test(line) || field(line, "보드 항목 id") !== null))) {

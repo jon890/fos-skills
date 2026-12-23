@@ -45,9 +45,12 @@ function setup(t: TestContext) {
   const committers = new Map<string, string>()
   const contractGit = conflictGit(model, join(tmp, "contract-index"))
   const ok = { code: 0, stdout: "", stderr: "", timedOut: false }
+  // 계약 합치기 명령이 도는 동안 일어나는 일
+  const during: { resolve: () => void } = { resolve: () => {} }
   const bash = shell({
     [RESOLVE]: (_env, cwd) => {
       assert.ok(cwd)
+      during.resolve()
       writeFileSync(join(cwd, "contracts/a.yaml"), "version: 3\n")
       return contractGit(["git", "add", "contracts/a.yaml"], { cwd })
     },
@@ -62,6 +65,7 @@ function setup(t: TestContext) {
     writeState,
     log,
     hooks,
+    during,
     committers,
     merged: () => log().includes("pulls.merge 1 "),
     worktreeCount: () =>
@@ -614,6 +618,27 @@ describe("merge_queue 계약 머리 자동 합치기", () => {
     assert.equal(c.git(["-C", origin, "show", `${head}:contracts/a.yaml`]), "version: 3")
     has(c.log(), `pulls.merge 1 {"method":"merge","matchHead":"${head}"}`)
     assert.equal(c.worktreeCount(), 1)
+  })
+
+  test("합치기 명령이 도는 사이 worker 가 고치기 시작하면 push 도 update-branch 도 하지 않고 보류한다", async (t) => {
+    const c = setup(t)
+    c.branches({ "contracts/a.yaml": "version: 2-feat\n" }, { "contracts/a.yaml": "version: 2-main\n" })
+    contracts(c)
+    patchPr(c, { update_fails: "merge conflict", statusCheckRollup: [CI] }, 1)
+    const before = (c.state()["1"] as Json).headRefOid as string
+    c.during.resolve = () => {
+      const tree = join(c.tmp, "worker")
+      c.git(["worktree", "add", "-q", tree, "feat"])
+      writeFileSync(join(tree, "a.txt"), "고치는 중\n")
+    }
+    const r = await run(c)
+    assert.equal(r.code, 1, both(r))
+    has(r.stdout, "커밋하지 않은 파일 1개가 있다")
+    lacks(r.stdout, "CONTRACT-MERGED")
+    lacks(c.log(), "pulls.updateBranch")
+    assert.equal(c.git(["-C", c.origin, "rev-parse", "refs/heads/feat"]), before)
+    // 주 checkout 과 worker 워크트리만 남고 합치기용 임시 워크트리는 지워진다
+    assert.equal(c.worktreeCount(), 2)
   })
 
   test("다른 파일도 충돌하면 합치지 않고 지금처럼 update-branch 충돌로 멈춘다", async (t) => {

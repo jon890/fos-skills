@@ -290,7 +290,7 @@ test("Codex effort 가 목록에 없으면 재개 전에 거부한다", async ()
   const r = await run(undefined, { CODEX_BIN: fake })
   assert.equal(r.status, 4, r.stdout + r.stderr)
   assert.match(r.stdout, /EFFORT-UNAVAILABLE gpt-6-sol medium/)
-  assert.match(r.stdout, /Claude Sonnet 5.6/)
+  assert.match(r.stdout, /같은 등급 대체 모델: claude claude-sonnet-5-6 high, grok grok-4\.7 high/)
   assert.deepEqual(writes(), [])
 })
 

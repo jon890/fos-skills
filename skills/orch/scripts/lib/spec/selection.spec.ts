@@ -1,11 +1,12 @@
 import assert from "node:assert/strict"
-import { readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { ROUTING_ROW_IDS } from "../../core/config-keys.ts"
-import { candidateOverrideOf, matchesRoutingPin, modelPolicies, modelRowIds, riskyGrokChoice, selectionVerdict } from "./selection.ts"
+import { codex, MODEL_ROWS, MODEL_TABLE, type ModelTable } from "../../core/model-table.ts"
+import { candidateOverrideOf, matchesRoutingPin, modelRowIds, riskyGrokChoice, rowWorkers, selectionVerdict } from "./selection.ts"
 import { readLaunch, recordLaunch } from "../launch/launched.ts"
 
 let repo: string
@@ -15,33 +16,20 @@ beforeEach(() => {
 afterEach(() => {
   rmSync(repo, { recursive: true, force: true })
 })
-const source = readFileSync(join(import.meta.dirname, "..", "..", "..", "references", "agent-selection.md"), "utf8")
 const sol = "worker 선택: `codex` `gpt-6.1-sol` effort `medium`. 행: impl-planned. 이유: 계획서가 수정 위치를 정했다."
 
-test("REQ1: 모델 표의 행마다 적힌 후보 조합을 표 순서대로 읽고 그 조합은 이유만으로 통과한다", () => {
-  const policies = modelPolicies(source)
-  const section = source.split("\n## 모델\n")[1].split("\n#")[0]
-  const rows = [...section.matchAll(/^\| `([^`]+)` \|[^|]+\| (.*?) \|[^|]+\|$/gm)]
-  assert.ok(rows.length > 0)
-  assert.deepEqual(
-    rows.map(([, id]) => id),
-    [...policies.keys()],
-  )
-  for (const [, id, display] of rows) {
-    const policy = policies.get(id)!
-    assert.deepEqual(
-      policy.workers.map((w) => `${w.agent} ${w.model} ${w.effort}`),
-      display.split(" / ").map((c) => c.replaceAll("`", "")),
-      id,
-    )
-    for (const worker of policy.workers) {
+test("REQ1: 모델 표의 행마다 적힌 후보 조합은 이유만으로 통과한다", () => {
+  assert.ok(MODEL_ROWS.length > 0)
+  for (const { id, candidates } of MODEL_ROWS) {
+    assert.ok(candidates.length > 0, id)
+    for (const worker of candidates) {
       const text = `worker 선택: \`${worker.agent}\` \`${worker.model}\` effort \`${worker.effort}\`. 행: ${id}. 이유: 해당 작업.`
       assert.deepEqual(selectionVerdict(text, repo), [], id)
       assert.equal(candidateOverrideOf(`${text} 후보 밖: 복사한 이유.`), null)
     }
   }
   assert.deepEqual(
-    policies.get("security-review")!.workers.map((w) => w.agent),
+    rowWorkers(MODEL_TABLE, "security-review").map((w) => w.agent),
     ["claude"],
   )
 })
@@ -58,7 +46,7 @@ test("리뷰 행은 등급 표로 올린 후보를 이유만으로 받고, 보�
 const grok = (row: string) => `worker 선택: \`grok\` \`grok-4.7\` effort \`high\`. 행: ${row}. 이유: 작은 일이다.`
 
 test("리뷰는 제공자별 후보를 두고 나머지 행은 기본 후보가 하나씩이다", () => {
-  for (const [row, { workers }] of modelPolicies(source)) {
+  for (const { id: row, candidates: workers } of MODEL_ROWS) {
     if (row === "review")
       assert.deepEqual(
         workers.map((w) => w.agent),
@@ -79,7 +67,7 @@ function writePins(pins: unknown): void {
 }
 
 test("routing.pins 가 아는 행 id 는 모델 표의 행 id 와 순서가 같다", () => {
-  assert.deepEqual([...ROUTING_ROW_IDS], modelRowIds(source))
+  assert.deepEqual([...ROUTING_ROW_IDS], modelRowIds(MODEL_TABLE))
 })
 
 test("고정한 조합은 outside 없이 통과하고 표 후보와 다른 행의 조합은 그대로 outside 가 필요하다", () => {
@@ -296,26 +284,19 @@ test("코드 블록·인용의 예시와 이유 문장 속 비교 낱말은 금�
   assert.equal(candidateOverrideOf(`${sol.replace("`medium`", "`high`")} 후보 밖: 첫 문장이다. 비교: 두 번째 문장이다.`)?.reason, "첫 문장이다. 비교: 두 번째 문장이다")
 })
 
-test("누락·중복·알 수 없는 행·읽지 못한 표는 예외 이유로도 통과하지 않는다", () => {
+test("누락·중복·알 수 없는 행은 예외 이유로도 통과하지 않는다", () => {
   assert.match(selectionVerdict("", repo).join(), /줄이 없다/)
   assert.match(selectionVerdict(`${sol}\n${sol}`, repo).join(), /하나만/)
   for (const text of [sol.replace("행: impl-planned.", ""), sol.replace("impl-planned", "unknown"), sol.replace("이유: 계획서가 수정 위치를 정했다.", "이유: .")])
     assert.ok(selectionVerdict(`${text} 후보 밖: 지정.`, repo).length)
-  assert.match(selectionVerdict(sol, repo, { table: join(repo, "missing") }).join(), /표를 읽지 못했다/)
   const model = selectionVerdict(sol.replace("impl-planned", "gpt-6.1-sol"), repo).join()
-  assert.ok(model.includes(modelRowIds(source).join(", ")))
+  assert.ok(model.includes(modelRowIds(MODEL_TABLE).join(", ")))
   assert.match(model, /행에는 작업 종류 id/)
 })
 
-test("표의 값 변경은 검사에 반영되고 빈 값이나 모르는 꼴의 후보는 읽지 못한 행으로 거절한다", () => {
-  const file = join(repo, "table.md")
-  const table = ["## 모델", "| `impl-planned` | 구현 | `codex` `gpt-6.1-sol` `low` | 기준 |", "### 다음 절", "| `ignored` | 설명 | `codex` `gpt-6.1-sol` `low` | 기준 |"].join("\n")
-  writeFileSync(file, table)
+test("표의 값을 바꾸면 그 값으로 검사한다", () => {
+  const table: ModelTable = { ...MODEL_TABLE, rows: [{ id: "impl-planned", work: "구현", candidates: [codex("gpt-6.1-sol", "low")], basis: "기준" }] }
   assert.deepEqual(modelRowIds(table), ["impl-planned"])
-  assert.deepEqual(selectionVerdict(sol.replace("`medium`", "`low`"), repo, { table: file }), [])
-  assert.match(selectionVerdict(sol, repo, { table: file }).join(), /후보 밖/)
-  for (const broken of [table.replace(" `low`", ""), table.replace("`codex`", "`unknown`"), table.replace("`low` |", "`low` / 깨진 칸 |")]) {
-    writeFileSync(file, broken)
-    assert.match(selectionVerdict(`${sol} 후보 밖: 지정.`, repo, { table: file }).join(), /worker 를 읽지 못했다/)
-  }
+  assert.deepEqual(selectionVerdict(sol.replace("`medium`", "`low`"), repo, { table }), [])
+  assert.match(selectionVerdict(sol, repo, { table }).join(), /후보 밖/)
 })

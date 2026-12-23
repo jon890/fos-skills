@@ -50,7 +50,18 @@ function setup(t: TestContext) {
   }
   for (const name of ["GH", "MERGE_QUEUE_FAKE_GIT", "ORCH_DIR", "ORCA_TERMINAL_HANDLE", "ORCH_LOOP_CALLER"]) delete env[name]
   const commands: Record<string, () => void> = {}
-  const bins = { bash: shell(commands), git: (argv: string[], opts: object) => runBody(FAKE_GIT, argv, opts), orca: () => ({ code: 1, stdout: "", stderr: "offline", timedOut: false }) }
+  // 로컬 상태를 처음 읽은 뒤 한 번 부른다. 차례를 시작한 뒤 worker 가 고치기 시작한 상황을 만든다
+  const later: { run: (() => void) | null } = { run: null }
+  const fakeGit = (argv: string[], opts: object) => {
+    const done = runBody(FAKE_GIT, argv, opts)
+    if (argv.includes("status") && later.run) {
+      const run = later.run
+      later.run = null
+      run()
+    }
+    return done
+  }
+  const bins = { bash: shell(commands), git: fakeGit, orca: () => ({ code: 1, stdout: "", stderr: "offline", timedOut: false }) }
   const state = () => JSON.parse(readFileSync(stateFile, "utf8")) as Record<string, Json>
   const base = ["--repo", tmp, "--threads-cmd", "echo 0"]
   const start = (local: Json, prs: Json) => writeFileSync(stateFile, JSON.stringify({ ...prs, _worktrees: { feat: tree }, ...local }))
@@ -59,6 +70,8 @@ function setup(t: TestContext) {
     tree,
     env,
     commands,
+    later,
+    updated: () => readFileSync(join(tmp, "log.txt"), "utf8").includes("pulls.updateBranch"),
     state,
     change: (over: Json) => writeFileSync(stateFile, JSON.stringify({ ...state(), ...over })),
     merged: (n = "1") => state()[n].state === "MERGED",
@@ -76,6 +89,10 @@ function setup(t: TestContext) {
 
 const both = (r: Done) => `종료 코드 ${r.code}\n--- stdout\n${r.stdout}\n--- stderr\n${r.stderr}`
 const stateOf = (r: Done): string => /\(상태 ([0-9a-f]{12}),/.exec(r.stdout)?.[1] ?? assert.fail(both(r))
+
+const UP_TO_DATE = ["--required", "backend", "--require-up-to-date"]
+const BACKEND = [{ name: "backend", status: "COMPLETED", conclusion: "SUCCESS" }]
+const behindPr = (): Json => pr({ statusCheckRollup: BACKEND, after_update: BACKEND })
 
 const BLOCKED: [string, Json, RegExp][] = [
   ["커밋하지 않은 변경이 있으면", { _status: DIRTY }, /커밋하지 않은 파일 1개가 있다/],
@@ -135,6 +152,18 @@ describe("로컬 변경과 머지", () => {
     assert.equal(c.merged(), false)
   })
 
+  for (const [label, local, text] of BLOCKED) {
+    test(`차례를 시작한 뒤 ${label} base 를 합치지 않고 보류하며 다시 걸 기록을 남긴다`, async (t) => {
+      const c = setup(t)
+      c.later.run = () => c.change(local)
+      const r = await c.run({ _behind: 2 }, [...UP_TO_DATE, "1"], { "1": behindPr() })
+      assert.equal(r.code, 1, both(r))
+      assert.match(r.stdout, /base\(main\) 보다 2 커밋 뒤처졌다/)
+      assert.match(r.stdout, text)
+      assert.deepEqual([c.updated(), c.merged(), c.holds()["1"]?.head], [false, false, HEAD])
+    })
+  }
+
   test("다른 저장소에서 온 PR 은 브랜치 이름이 같은 로컬 워크트리로 막지 않는다", async (t) => {
     const r = await setup(t).gate({ _status: DIRTY }, [], { "1": pr({ isCrossRepository: true }) })
     assert.equal(r.code, 0, both(r))
@@ -159,6 +188,15 @@ describe("--allow-local", () => {
     assert.equal(r.code, 0, both(r))
     assert.equal(c.merged(), true)
     assert.match(readFileSync(join(c.tmp, ".orch", "queue", "merge-1.log"), "utf8"), new RegExp(`${HEAD} LOCAL-WORK-ACK #1 ${state} 메모만 고쳤다`))
+  })
+
+  test("넘긴 로컬 상태 그대로면 뒤처진 PR 에 base 를 합치고 머지한다", async (t) => {
+    const c = setup(t)
+    const local = { _status: DIRTY, _local_head: HEAD, _behind: 2 }
+    const allow = ["--allow-local", `1:${stateOf(await c.gate(local))}:메모만 고쳤다`]
+    const r = await c.run(local, [...UP_TO_DATE, ...allow, "1"], { "1": behindPr() })
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual([c.updated(), c.merged()], [true, true])
   })
 
   test("큐가 멈추며 안내한 명령에 이유만 채워 다시 부르면 머지한다", async (t) => {

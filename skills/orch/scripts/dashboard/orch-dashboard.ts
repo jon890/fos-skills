@@ -14,7 +14,7 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { Worker } from "node:worker_threads"
-import { readModelPrices } from "../lib/usage/model-prices.ts"
+import { modelPrices } from "../lib/usage/model-prices.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { createCoordinatorReader } from "../lib/usage/coordinator-tokens.ts"
 import { createSessionFileReader } from "../lib/usage/session-files.ts"
@@ -130,7 +130,7 @@ export function main(argv: string[], onStop: OnStop = onSignals, currentTime = D
         return send(res, 200, JSON.stringify({ ...result, note: "하루 스냅샷은 등록 저장소의 최근 4주 기록과 같은 입력 크기 비중으로 후보를 비교해요." }))
       }
       if (!cached || now - cached.ctx.now >= SNAPSHOT_TTL_MS) {
-        const ctx: Context = { now, prices: readModelPrices(), home, coordinator, memo, readSessionFile, coordinatorTurns: new Map() }
+        const ctx: Context = { now, prices: modelPrices(), home, coordinator, memo, readSessionFile, coordinatorTurns: new Map() }
         const data = snapshot(ctx)
         cached = { id: ++snapshotId, readAt: Date.now(), ctx, data, tokensStarted: false }
       }

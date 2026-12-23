@@ -1,7 +1,7 @@
 // 실측 기록 집계(model-measurement 스펙 DECISION2, DECISION3). 품질은 PR을 연 effective 모델, 재시도는 첫 dispatch에 귀속한다.
 // PR 을 연 dispatch 는 기록의 opened_pr 다. 이어 맡은 dispatch(origin returned, stopped)가 준비를 알린 PR 은 수집이 이어 맡기 전 dispatch 에 둔다.
 // 모델 이름은 core/model-names.ts 의 canonicalModel 로 맞춘다.
-// 단가: references/model-prices.md 의 단가표(lib/usage/model-prices.ts)를 읽고 core/task-cost.ts 가 계산한다. 표에 없는 모델의 비용은 빈 값이다.
+// 단가: core/model-table.ts 의 단가표(lib/usage/model-prices.ts)를 읽고 core/task-cost.ts 가 계산한다. 표에 없는 모델의 비용은 빈 값이다.
 //     옛 Codex 기록의 토큰은 core/task-cost.ts 의 recordTokens 로 보정해 읽는다(model-measurement 스펙 DECISION6).
 // 일의 크기 구간(size)은 수집이 정한다(lib/usage/routing-log.ts 머리 주석의 「일의 크기」). 옛 기록은 null 이다.
 // 첫 리뷰는 출처(first_review_source)마다 따로 센다. 척도가 달라 한 칸에 섞지 않는다. 출처가 없는 옛 기록은 UNKNOWN_SOURCE 다.

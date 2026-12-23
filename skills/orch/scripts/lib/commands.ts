@@ -397,6 +397,7 @@ const ROWS: Row[] = [
   // init. 저장소를 읽어 설정을 제안하고 확인 파일로 적용한다(docs/features/orch/orch-onboarding)
   { group: "init", verb: null, script: "init/orch-init.ts", context: ["repo"], legacy: null, usage: "orch init [--json] [--out <확인 파일>] | orch init --apply <확인 파일>" },
   // routing
+  { group: "routing", verb: "models", script: "routing/routing-models.ts", context: [], usage: "orch routing models [--grades] [--limits] [--prices] [--json]" },
   {
     group: "routing",
     verb: "report",

@@ -7,7 +7,7 @@ description: |
   다른 저장소의 일은 worker 를 직접 띄우지 않고 그 저장소 메인 세션에 `orch request send` 로 요청한다.
   orca 명령 문법과 lifecycle 은 Orca 의 `orchestration` 스킬이 소유한다.
 metadata:
-  version: "0.186.0"
+  version: "0.188.0"
 ---
 
 # orch
@@ -25,7 +25,7 @@ metadata:
 | --- | --- | --- | --- |
 | 0 점검 | `orch doctor`, `orch status`, `orch worker adopt` 를 부르고 `.orch/overlay.md` 를 읽는다 | 줄마다 할 일을 마쳤다 | `orch doctor --help` |
 | 1 결정 | 요청의 전제를 코드와 운영 상태로 확인하고 기능 루프를 쓸지 정한다 | 사용자 결정에 답을 받았다 | `orch spec --help` 의 기능 루프 |
-| 2 모델 | 일의 내용으로 모델을 고른다 | 지시서의 `worker` 칸이 찼다 | [agent-selection](references/agent-selection.md) |
+| 2 모델 | 일의 내용으로 모델을 고른다 | 지시서의 `worker` 칸이 찼다 | `orch routing models` 와 그 `--help` |
 | 3 지시서 | 작업 틀을 채운다 | `orch spec lint` 가 0 이다 | `orch spec --help` |
 | 4 띄우기 | 묶인 Run 을 확인하고 `orch worker launch` | `LAUNCHED` 가 나왔다 | `orch loop --help` 의 Run 고르기, `orch worker --help` |
 | 5 답하기 | `orch loop start` 뒤 턴을 끝낸다. 깨어나면 `orca orchestration check` 로 읽고 `orch worker send` 로 답한다 | `준비됨 #<PR>, head <SHA>` 를 받았다 | `orch loop --help` |

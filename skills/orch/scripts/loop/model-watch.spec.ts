@@ -1,20 +1,21 @@
 // 루프 부모의 하루 한 번 모델 감지(scripts/loop/model-watch.ts). 실제 codex 와 gh 는 부르지 않는다.
 // codex 와 git 은 프로세스를 띄우지 않는 exec 가짜가 답한다. codex 는 CODEX_BIN 경로마다 정해 둔 목록을 내고, 없는 경로는 실행 실패다.
-// git 은 origin 기본 브랜치(main)의 표 문서(originTable)를 받아 보여 주는 것만 흉내 낸다. 루프는 표를 고치거나 PR 을 열지 않는다.
+// git 은 origin 기본 브랜치(main)의 표 파일(originTable)를 받아 보여 주는 것만 흉내 낸다. 루프는 표를 고치거나 PR 을 열지 않는다.
 import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { afterEach, beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
 import { withGitTop } from "../../../../modules/work-board/path.ts"
 import { repoGit, repoTop } from "../../tests/helpers/repo-git.ts"
+import { MODEL_ROWS } from "../core/model-table.ts"
 import { withRun } from "../lib/proc.ts"
 import type { RunOptions, RunResult } from "../lib/proc.ts"
 import { recordHistory } from "../lib/launch/launch-history.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 import { pathOf } from "../lib/paths.ts"
-import { BOARD_SKIPPED, boardDecisions, boardWriter, FIRST_COMPARE, newModels, olderList, readWatch, TABLE_PATH, WATCH_MS, watchModels, type Notice } from "./model-watch.ts"
+import { BOARD_SKIPPED, boardDecisions, boardWriter, FIRST_COMPARE, newModels, olderList, readWatch, rowsFromSource, TABLE_PATH, WATCH_MS, watchModels, type Notice } from "./model-watch.ts"
 
 const DAY = WATCH_MS
 const entry = (slug: string, description: string, visibility = "list") => ({ slug, visibility, description, supported_reasoning_levels: [{ effort: "low" }, { effort: "medium" }, { effort: "high" }] })
@@ -33,7 +34,7 @@ let tmp: string
 let saved: NodeJS.ProcessEnv
 // CODEX_BIN 경로마다 codex debug models 가 낼 목록과 종료 코드
 let codexes: Map<string, { models: unknown[]; code: number }>
-// origin 기본 브랜치의 표 문서. null 이면 받을 것이 없다
+// origin 기본 브랜치의 표 파일. null 이면 받을 것이 없다
 let originTable: string | null
 // exec 와 run 으로 부른 명령
 let calls: string[][]
@@ -331,12 +332,32 @@ describe("보드 다시 쓰기", () => {
 
 describe("낡은 표 행", () => {
   const NEXT = [...TODAY, entry("gpt-6.3-sol", "Fast, go-to model for coding.")]
-  const SOL_ROWS = readFileSync(join(import.meta.dirname, "..", "..", "references", "agent-selection.md"), "utf8")
-    .split("\n## 모델\n")[1]
-    .split("\n#")[0]
-    .split("\n")
-    .filter((line) => line.startsWith("| `") && !line.startsWith("| `security-review`") && line.includes("`gpt-6.2-sol`"))
-    .map((line) => line.split("|")[1].trim().replace(/`/g, ""))
+  // 루프가 받는 것과 같은 표 파일의 글
+  const SOURCE = readFileSync(join(import.meta.dirname, "..", "core", "model-table.ts"), "utf8")
+  const SOL_ROWS = MODEL_ROWS.filter(({ candidates }) => candidates.some(({ model }) => model === "gpt-6.2-sol")).map(({ id }) => id)
+  // 다른 체크아웃이 옛 세대를 쓰는 행을 기본 브랜치에 더한 글
+  const ADDED = SOURCE.replace("export const MODEL_ROWS: readonly ModelRow[] = [\n", (head) => `${head}  { id: "impl-new", work: "새 일", candidates: [codex("gpt-6.2-sol", "medium")], basis: "" },\n`)
+
+  test("표 파일의 글에서 읽은 행과 후보는 데이터의 값과 같다", () => {
+    assert.deepEqual(
+      rowsFromSource(SOURCE),
+      MODEL_ROWS.map(({ id, candidates }) => ({ id, candidates })),
+    )
+    assert.deepEqual(rowsFromSource("export const OTHER = []\n"), [])
+  })
+
+  test("표 파일이 없는 저장소는 원격을 보지 않고 번들의 표로 알리고, 글을 읽지 못한 저장소는 행을 알리지 않고 오류도 내지 않는다", () => {
+    const none = join(tmp, "none")
+    mkdirSync(none)
+    codexList(NEXT)
+    const stale = (repo: string) => watch(repo, 0, join(tmp, `${basename(repo)}.json`), () => null).filter((n) => n.kind === "MODEL-TABLE-STALE").length
+    assert.equal(stale(none), SOL_ROWS.length)
+    assert.ok(!calls.some((argv) => argv.includes("fetch")))
+    const broken = join(tmp, "broken")
+    mkdirSync(join(broken, dirname(TABLE_PATH)), { recursive: true })
+    writeFileSync(join(broken, TABLE_PATH), "export const MODEL_ROWS = other\n")
+    assert.equal(stale(broken), 0)
+  })
 
   test("옛 세대를 가리키는 행마다 MODEL-TABLE-STALE 을 한 번 보내고 새 세대마다 보드 항목 하나를 더한다", () => {
     const repo = join(tmp, "other")
@@ -362,12 +383,11 @@ describe("낡은 표 행", () => {
     assert.equal(written.length, 2)
   })
 
-  test("표 문서가 있는 저장소는 표를 고치지 않고, 다른 체크아웃이 기본 브랜치에 더한 옛 세대 행도 받아 알린다", () => {
+  test("표 파일이 있는 저장소는 표를 고치지 않고, 다른 체크아웃이 기본 브랜치에 더한 옛 세대 행도 받아 알린다", () => {
     const repo = join(tmp, "fos")
-    const table = readFileSync(join(import.meta.dirname, "..", "..", "references", "agent-selection.md"), "utf8")
-    mkdirSync(join(repo, "skills/orch/references"), { recursive: true })
-    writeFileSync(join(repo, TABLE_PATH), table)
-    originTable = table
+    mkdirSync(join(repo, dirname(TABLE_PATH)), { recursive: true })
+    writeFileSync(join(repo, TABLE_PATH), SOURCE)
+    originTable = SOURCE
     codexList(NEXT)
     assert.equal(watch(repo, 0, undefined, () => null).filter((n) => n.kind === "MODEL-TABLE-STALE").length, SOL_ROWS.length)
     // 루프는 기본 브랜치를 받고 읽기만 한다. 커밋, 브랜치, push 를 하지 않는다
@@ -375,8 +395,7 @@ describe("낡은 표 행", () => {
     assert.deepEqual(writes, [])
     assert.ok(calls.some((argv) => argv[0] === "git" && argv.includes("fetch")))
     // 다른 체크아웃이 옛 세대를 쓰는 행을 기본 브랜치에 더했다. 이 체크아웃의 파일은 그대로다
-    const row = table.split("\n").find((line) => line.startsWith("| `impl-explore` |"))!
-    originTable = table.replace(row, `${row}\n${row.replace("`impl-explore`", "`impl-new`")}`)
+    originTable = ADDED
     assert.deepEqual(
       watch(repo, DAY, undefined, () => null),
       [{ kind: "MODEL-TABLE-STALE", text: "impl-new gpt-6.2-sol → gpt-6.3-sol" }],
@@ -385,12 +404,10 @@ describe("낡은 표 행", () => {
 
   test("작업 브랜치만 받은 체크아웃도 기본 브랜치를 받아 그 표를 본다", () => {
     const repo = join(tmp, "single")
-    const table = readFileSync(join(import.meta.dirname, "..", "..", "references", "agent-selection.md"), "utf8")
-    mkdirSync(join(repo, "skills/orch/references"), { recursive: true })
-    writeFileSync(join(repo, TABLE_PATH), table)
+    mkdirSync(join(repo, dirname(TABLE_PATH)), { recursive: true })
+    writeFileSync(join(repo, TABLE_PATH), SOURCE)
     // 기본 브랜치에만 옛 세대 행이 더해졌다
-    const row = table.split("\n").find((line) => line.startsWith("| `impl-explore` |"))!
-    originTable = table.replace(row, `${row}\n${row.replace("`impl-explore`", "`impl-new`")}`)
+    originTable = ADDED
     codexList(NEXT)
     const stale = watch(repo, 0, undefined, () => null)
       .filter((n) => n.kind === "MODEL-TABLE-STALE")
@@ -423,18 +440,17 @@ describe("낡은 표 행", () => {
 describe("Claude 새 세대", () => {
   const CURRENT = { opus: "claude-opus-5-5", sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5", fable: "claude-fable-5-2" }
   const TABLE = [
-    "## 모델",
-    "| 행 | 쓰는 일 | 후보 | 근거 |",
-    "| `simple-apply` | 문서 | `claude` `claude-sonnet-5-5` `low` | 근거 |",
-    "| `ui-design` | 시안 | `claude` `claude-opus-5-5` `high` | 근거 |",
-    "| `review` | 리뷰 | `claude` `claude-sonnet-5-5` `high` / `codex` `gpt-6.2-sol` `medium` | 근거 |",
+    "export const MODEL_ROWS: readonly ModelRow[] = [",
+    '  { id: "simple-apply", work: "문서", candidates: [claude("claude-sonnet-5-5", "low")], basis: "근거" },',
+    '  { id: "ui-design", work: "시안", candidates: [claude("claude-opus-5-5", "high")], basis: "근거" },',
+    '  { id: "review", work: "리뷰", candidates: [claude("claude-sonnet-5-5", "high"), codex("gpt-6.2-sol", "medium")], basis: "근거" },',
+    "]",
     "",
-    "## 모델 등급",
   ].join("\n")
 
   function claudeRepo(name = "claude-repo"): string {
     const repo = join(tmp, name)
-    mkdirSync(join(repo, "skills/orch/references"), { recursive: true })
+    mkdirSync(join(repo, dirname(TABLE_PATH)), { recursive: true })
     writeFileSync(join(repo, TABLE_PATH), TABLE)
     originTable = TABLE
     return repo
@@ -463,7 +479,7 @@ describe("Claude 새 세대", () => {
     assert.deepEqual(first, [
       {
         kind: "MODEL-TABLE-STALE",
-        text: "claude-sonnet-5-5 → claude-sonnet-5-6 (바꿀 곳: 지금 세대 scripts/core/model-names.ts 의 CURRENT_FAMILY_IDS, 모델 표 references/agent-selection.md 의 행 simple-apply, review, 단가표 references/model-prices.md)",
+        text: "claude-sonnet-5-5 → claude-sonnet-5-6 (바꿀 곳: 지금 세대 scripts/core/model-names.ts 의 CURRENT_FAMILY_IDS, 모델 표 scripts/core/model-table.ts 의 행 simple-apply, review, 같은 파일의 등급, 한도 대체, 단가)",
       },
     ])
     assert.deepEqual(written, ["model-table-claude-sonnet-5-6 모델 표를 claude-sonnet-5-6 로 바꿀 때"])

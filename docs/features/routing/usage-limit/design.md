@@ -1,6 +1,6 @@
 # 사용 한도 회피와 다시 띄우기 기술 설계
 
-[기능 스펙](spec.md)의 설계다. 코드는 대체 순서를 [한도 표](../../../../skills/orch/references/agent-selection.md#사용-한도에-걸렸을-때)에서 읽는다.
+[기능 스펙](spec.md)의 설계다. 코드는 대체 순서를 [한도 표](../../../../skills/orch/scripts/core/model-table.ts)에서 읽는다.
 
 ## 요구사항 연결
 

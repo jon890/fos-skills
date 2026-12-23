@@ -91,6 +91,12 @@ export type Facts = {
 // ahead 는 PR HEAD 에 없는 로컬 커밋 수, files 는 커밋하지 않은 추적 파일 수다.
 // state 는 로컬 HEAD 와 바뀐 파일의 내용으로 만든 값이다. 커밋하거나 파일을 더 고치면 달라진다
 export type LocalWork = { path: string; state: string; ahead: number; files: number }
+
+// 로컬 변경을 알리는 글. 머지 전 조건, 상주 루프의 최신화, 계약 머리 자동 합치기가 같은 글을 쓴다
+export function localWorkText(work: LocalWork): string {
+  const parts = [...(work.ahead > 0 ? [`PR 에 없는 커밋 ${work.ahead}개`] : []), ...(work.files > 0 ? [`커밋하지 않은 파일 ${work.files}개`] : [])]
+  return `로컬 워크트리에 ${parts.join(", ")}가 있다(상태 ${work.state}, ${work.path})`
+}
 export type FactName = keyof Facts
 export type FactValues = { [K in FactName]?: Fact<Facts[K]> }
 export type ReadinessPr = { number: number; head: string; base: string; branch: string; draft: boolean; repository?: string }
@@ -422,8 +428,7 @@ export const CONDITIONS: readonly Condition[] = [
       if (!work) return {}
       const allowed = ctx.ask.auto === undefined ? ctx.ask.allowLocal?.find((one) => one.state === work.state && one.reason.trim() !== "") : undefined
       if (allowed) return { notes: [localAckLine(ctx.pr.number, allowed)] }
-      const parts = [...(work.ahead > 0 ? [`PR 에 없는 커밋 ${work.ahead}개`] : []), ...(work.files > 0 ? [`커밋하지 않은 파일 ${work.files}개`] : [])]
-      const text = `PR #${ctx.pr.number} 의 로컬 워크트리에 ${parts.join(", ")}가 있다(상태 ${work.state}, ${work.path})`
+      const text = `PR #${ctx.pr.number} 의 ${localWorkText(work)}`
       return { reasons: [reason(this, "local-work", text, "local", text)] }
     },
   },

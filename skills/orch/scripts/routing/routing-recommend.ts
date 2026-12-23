@@ -7,7 +7,7 @@ import { readRoutingPolicy, routingRecommendation, type StoredCandidate } from "
 import { workerName } from "../core/routing-score.ts"
 import { SIZE_BUCKETS, type Metric } from "../core/routing-candidates.ts"
 import { renderHelp } from "../lib/help/format.ts"
-import { ROUTING_RECOMMEND } from "../lib/help/tools.ts"
+import { ROUTING_RECOMMEND } from "../lib/help/routing.ts"
 
 const USAGE = "orch routing recommend --row <행> [--json]"
 const options = { row: { type: "string" }, json: { type: "boolean" }, help: { type: "boolean", short: "h" } } as const

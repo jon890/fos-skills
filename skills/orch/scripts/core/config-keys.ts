@@ -10,12 +10,13 @@
 // nullIsAbsent 가 true 면 null 을 생략과 같게 보고 기본값을 채운다. false 면 null 도 꼴이 판정한다(지금 거절한다).
 // 설명과 기본값 설명은 show --all 출력이라 글자를 바꾸면 출력이 달라진다.
 //
-// core 경계: 아무것도 불러오지 않는 core 모듈(json.ts, regexp.ts, board-pr-stages.ts, step-ready.ts)과 regexp.ts 만 부르는 overlap.ts 만 import 한다. config.ts 를 불러오면 순환이라 절 이름을 글자로 쓴다.
+// core 경계: 아무것도 불러오지 않는 core 모듈(json.ts, regexp.ts, board-pr-stages.ts, step-ready.ts, 형식만 불러오는 model-table.ts)과 regexp.ts 만 부르는 overlap.ts 만 import 한다. config.ts 를 불러오면 순환이라 절 이름을 글자로 쓴다.
 // zod 는 불러오지 않는다. 의존 설치가 실패한 머신에서도 설정을 읽는 명령이 돈다(스펙 REQ3).
 
 import { DEFAULT_STEP_LINES, parseSteps } from "./board-pr-stages.ts"
 import type { MilestoneStep, StageKind } from "./board-pr-stages.ts"
 import { isObject } from "./json.ts"
+import { MODEL_ROWS } from "./model-table.ts"
 import { parseSharedGroup } from "./overlap.ts"
 import type { SharedGroup } from "./overlap.ts"
 import { groupCount, pyRegExp } from "./regexp.ts"
@@ -162,9 +163,8 @@ export const reviewSourceList: Form<ReviewSourceConfig[]> = (raw) => {
   return ok(raw.map((item) => ({ ...item }) as ReviewSourceConfig))
 }
 
-// 모델 표(references/agent-selection.md 「모델」)의 행 id. 표 순서를 유지한다. 표를 고치면 이 목록도 맞춘다.
-// core 는 파일을 읽지 못하므로 동기화는 lib/spec/selection.spec.ts 가 본다.
-export const ROUTING_ROW_IDS = ["impl-planned", "impl-explore", "small-fix", "simple-apply", "design", "hard-design", "impl-hard", "visual", "ui-design", "review", "security-review"] as const
+// 모델 표의 행 id. 표 순서를 유지한다
+export const ROUTING_ROW_IDS: readonly string[] = MODEL_ROWS.map(({ id }) => id)
 
 const PIN_AGENTS = ["claude", "codex", "grok"] as const
 const PIN_EFFORTS = ["기본", "low", "medium", "high", "xhigh", "max", "ultra"] as const
@@ -175,7 +175,7 @@ const pinRows: Form<Record<string, RoutingPin>> = (raw) => {
   if (!isObject(raw)) return fail("작업 종류에서 고정 조합으로 가는 객체여야 한다")
   const rows = new Map<string, RoutingPin>()
   for (const [row, value] of Object.entries(raw)) {
-    if (!(ROUTING_ROW_IDS as readonly string[]).includes(row)) return fail("모델 표에 없는 행 id다", row)
+    if (!ROUTING_ROW_IDS.includes(row)) return fail("모델 표에 없는 행 id다", row)
     if (!isObject(value) || Object.keys(value).some((key) => !["agent", "model", "effort"].includes(key))) {
       return fail("고정 값에 agent, model, effort를 넣어야 한다", row)
     }
@@ -505,6 +505,8 @@ export const HEAVY = {
     "정규식에서 그 명령이 쓰는 자리 수로 가는 객체. 맞지 않는 명령은 1 이다",
   ),
   local_only: valued(jsRegExpList(HEAVY_LIST, false), [] as RegExp[], "macOS 전용 검사 명령의 JS 정규식 목록. 맞으면 remote.commands 에 맞아도 원격으로 보내지 않는다"),
+  // 읽는 곳이 하나 더 있다. Bash 훅 hooks/block-unqueued-heavy.ts 가 light 와 함께 읽는다
+  require_slot: valued(jsRegExpList(HEAVY_LIST, false), [] as RegExp[], "orch slot heavy 로 감싸야 하는 명령의 JS 정규식 목록. 맞는 명령을 감싸지 않고 부르면 Bash 훅이 막는다"),
   long: valued(jsRegExpList(HEAVY_LIST, false), [] as RegExp[], "로컬 스택 기동처럼 오래 걸리는 명령의 JS 정규식 목록. 맥 공용 대기열에서 모듈 검사와 다른 줄에 선다"),
 } as const satisfies SectionKeys
 

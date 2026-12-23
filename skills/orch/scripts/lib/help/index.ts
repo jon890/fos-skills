@@ -11,6 +11,7 @@ import * as queue from "./queue.ts"
 import { FEEDBACK_GUIDE, FEEDBACK_HELP, FOLLOWUP_HELP, NIGHT_HELP, STUDY_GUIDE, STUDY_HELP } from "./records.ts"
 import { REQUEST_HELP } from "./request.ts"
 import { CONFIG_GUIDE, FRAGMENTS_GUIDE, INIT_GUIDE, PATHS_GUIDE } from "./setup.ts"
+import * as routing from "./routing.ts"
 import { SPEC_GUIDE, SPEC_HELP } from "./spec.ts"
 import * as tools from "./tools.ts"
 import { VERIFICATION_GUIDE, VERIFICATION_HELP } from "./verification.ts"
@@ -54,9 +55,10 @@ export const HELP: Record<string, HelpDoc> = {
   "doctor trust-hooks": doctor.TRUST_HOOKS,
   "question close": tools.QUESTION_CLOSE,
   init: tools.INIT,
-  "routing report": tools.ROUTING_REPORT,
-  "routing tasks": tools.ROUTING_TASKS,
-  "routing recommend": tools.ROUTING_RECOMMEND,
+  "routing models": routing.ROUTING_MODELS,
+  "routing report": routing.ROUTING_REPORT,
+  "routing tasks": routing.ROUTING_TASKS,
+  "routing recommend": routing.ROUTING_RECOMMEND,
   dashboard: tools.DASHBOARD,
   "relay ask": tools.RELAY_ASK,
   "relay close": tools.RELAY_CLOSE,
@@ -101,6 +103,7 @@ export const GROUP_GUIDE: Record<string, string> = {
   question: tools.QUESTION_GUIDE,
   queue: queue.QUEUE_GUIDE,
   relay: tools.RELAY_GUIDE,
+  routing: routing.ROUTING_GUIDE,
   session: tools.SESSION_GUIDE,
   slot: tools.SLOT_GUIDE,
   spec: SPEC_GUIDE,

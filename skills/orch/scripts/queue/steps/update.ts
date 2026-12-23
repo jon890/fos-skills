@@ -2,6 +2,7 @@
 // update-branch 앞에서 계약 머리 자동 합치기(lib/pr/contract-merge.ts)를 본다. config.json 의 contracts 절이 있고 같은 저장소 PR 이며
 // origin/<base> 와 합친 충돌 파일이 모두 contracts.paths 에 맞으면 로컬에서 합쳐 push 하고 update-branch 를 부르지 않는다.
 // 합치지 못하면 `CONTRACT-MERGE-FAIL` 을 로그에 쓰고 지금처럼 update-branch 를 부른다(충돌이면 Conflict 로 worker 에게 간다).
+// update-branch 와 계약 합치기의 push 바로 앞에서 로컬 변경을 다시 본다(gate.ts 의 refuseLocalWork). 있으면 합치지 않고 그 PR 을 보류한다.
 // before-merge 핸들러의 합치기 요청(종료 코드 11)도 같은 합치기(mergeBaseOnce)를 쓴다. 횟수 한도와 보류는 mergeForHook 이 정한다.
 
 import { isPublicBranch } from "../../core/knowledge-public.ts"
@@ -14,6 +15,7 @@ import { recordHookUpdateLimit } from "../../lib/queue/hook-update-limit.ts"
 import { conflicts, git as gitIn } from "../../lib/git.ts"
 import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
 import { waitChecks } from "./checks.ts"
+import { refuseLocalWork } from "./gate.ts"
 import type { StepContext } from "./model.ts"
 import { Conflict, Deferred, HOOK_UPDATE_LIMIT, NotReady, REJUDGE_LIMIT } from "./model.ts"
 import type { StepState } from "./model.ts"
@@ -38,7 +40,7 @@ export function remoteBase(stepContext: StepContext, state: StepState): string {
 }
 
 // 머리 주석의 계약 머리 자동 합치기. push 했으면 true 다. 설정이 없거나 합칠 대상이 아니거나 실패하면 false 다
-export function contractMerged(stepContext: StepContext, state: StepState): boolean {
+export async function contractMerged(stepContext: StepContext, state: StepState): Promise<boolean> {
   const p = state.p
   if (p.cross) return false
   const settings = contractSettings(loadConfig(state.repoDir))
@@ -54,7 +56,10 @@ export function contractMerged(stepContext: StepContext, state: StepState): bool
     return false
   }
   if (!judged.conflict || !onlyContracts(judged.files, settings)) return false
-  const merged = mergeContracts(state.repoDir, { number: Number(p.n), branch: p.branch, head: p.ph, base: p.base, baseSha }, settings)
+  // 합치기 명령은 몇 분 걸릴 수 있어 부르기 전에도 본다
+  await refuseLocalWork(stepContext, state)
+  const target = { number: Number(p.n), branch: p.branch, head: p.ph, base: p.base, baseSha }
+  const merged = await mergeContracts(state.repoDir, target, settings, () => refuseLocalWork(stepContext, state))
   if (merged.kind === "pushed") {
     log(`${p.n} CONTRACT-MERGED ${merged.head.slice(0, 8)} 계약 머리만 충돌해 로컬에서 합쳐 push 했다: ${judged.files.join(", ")}`)
     if (merged.output) log(merged.output)
@@ -132,7 +137,8 @@ export async function mergeBaseOnce(stepContext: StepContext, state: StepState):
     const asked = requestBaseMerge(state.repoDir, p.branch)
     stop(asked === "unknown" ? `${n} 공개 지식 브랜치의 게시 기록이 없어 기준 브랜치를 합치지 않는다` : `${n} 공개 지식 PR 은 게시 모듈이 기준 브랜치를 합친 뒤 다시 머지한다`)
   }
-  if (!contractMerged(stepContext, state)) {
+  if (!(await contractMerged(stepContext, state))) {
+    await refuseLocalWork(stepContext, state)
     const updated = updateBranch(`${p.owner}/${p.repo}`, { number: Number(n), isDraft: false }, "merge-turn", {
       host: p.apiHost,
       expectedHead: p.ph,

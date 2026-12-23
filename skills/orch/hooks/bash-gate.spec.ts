@@ -25,6 +25,7 @@ import { main as directMerge } from "./block-direct-merge.ts"
 import { main as gitAfterCd } from "./block-git-after-cd.ts"
 import { main as reviewCapComment } from "./block-review-cap-comment.ts"
 import { main as sharedPrBody } from "./block-shared-pr-body.ts"
+import { main as unqueuedHeavy } from "./block-unqueued-heavy.ts"
 import { main as workerDone } from "./block-worker-done.ts"
 import { main as workerTerminalSend } from "./block-worker-terminal-send.ts"
 import { main as worktreePath } from "./block-worktree-path.ts"
@@ -51,6 +52,7 @@ const MAINS: Record<string, (readInput: () => string) => number | Promise<number
   "block-review-cap-comment.ts": reviewCapComment,
   "block-worktree-path.ts": worktreePath,
   "block-direct-merge.ts": directMerge,
+  "block-unqueued-heavy.ts": unqueuedHeavy,
 }
 
 // 규칙마다 걸리는 명령과, 비슷하지만 걸리지 않는 명령
@@ -122,6 +124,11 @@ const CASES: Record<string, { deny: string[]; pass: string[] }> = {
     deny: ["gh pr merge 12 --merge", "if true; then /opt/bin/gh pr merge; fi"],
     pass: ["gh pr merge --help", "echo gh pr merge 12"],
   },
+  // 무엇이 걸리는지는 아래 before 가 쓰는 설정이 정한다
+  "block-unqueued-heavy.ts": {
+    deny: ["./heavy-check all", "cd backend && ./heavy-check all", "bash -c './heavy-check all'", "PATH=/x ./heavy-check all"],
+    pass: ["orch slot heavy -- ./heavy-check all", "./heavy-check --version", "grep heavy-check a.txt"],
+  },
 }
 
 let fx: Fixture
@@ -131,6 +138,8 @@ before(() => {
   mkdirSync(join(fx.repo, ".git"))
   const orch = join(fx.repo, ".orch")
   const spec = join(orch, "spec.md")
+  mkdirSync(orch, { recursive: true })
+  writeFileSync(join(orch, "config.json"), JSON.stringify({ heavy: { require_slot: ["^\\./heavy-check(\\s|$)"], light: ["--version$"] } }))
   writeFileSync(spec, "허락: PR 을 연다.")
   const launches = join(orch, "state", "launched-workers")
   mkdirSync(launches, { recursive: true })
@@ -262,6 +271,13 @@ describe("bash-gate 의 실패 처리", () => {
       const got = await gate(inputOf("ls"), { rules, run: (file, ...rest) => (file === "bad.ts" ? bad(file, ...rest) : Promise.resolve(denies)) })
       assert.deepEqual({ code: got.code, stdout: got.stdout }, { code: 0, stdout: denial })
     }
+  })
+
+  test("사전 확인이 읽다 실패할 만큼 겹친 명령에서도 다른 규칙의 거절을 낸다", async () => {
+    const command = `gh pr merge 12 --merge; echo ${"$(".repeat(20_000)}x${")".repeat(20_000)}`
+    assert.ok(matchingRules(inputOf(command)).some(({ file }) => file === "block-unqueued-heavy.ts"))
+    const got = await gate(inputOf(command), { run: (file) => Promise.resolve(file === "block-direct-merge.ts" ? denies : { code: 1, stdout: "", stderr: "" }) })
+    assert.deepEqual({ code: got.code, stdout: got.stdout }, { code: 0, stdout: denial })
   })
 
   test("제한 시간을 넘긴 규칙은 끄고 다른 규칙의 거절을 낸다", async () => {

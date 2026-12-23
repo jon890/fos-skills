@@ -50,7 +50,7 @@
 //        explicit_selection(인자로 고름), assignment_skipped(원격이나 고정 설정처럼 지시서 변경 없이 배정을 쓰지 않음), review_floor(리뷰 등급에 못 미쳐 버림), weighted_assignment(추첨 배정이 지시서와 다른 조합으로 띄움),
 //        assignment_unlaunchable(배정이나 지시서의 조합이 모두 소진돼 띄울 수 있는 후보에서 다시 뽑음. 배정 기록은 그대로 둔다).
 //     0-0-0. `리뷰 PR:` 이 있는 지시서는 리뷰 모델이 구현 모델보다 낮은 등급이면 거부한다(사용자 결정 2026-12-18). 구현 모델은 그 PR 브랜치의 띄우기 이력에 남은
-//        실제 실행 설정이고, 등급은 references/agent-selection.md 「모델 등급」 표다. 같은 브랜치를 여러 모델이 만들었으면 가장 높은 등급과 대조한다.
+//        실제 실행 설정이고, 등급은 core/model-table.ts 의 MODEL_GRADES 다. 같은 브랜치를 여러 모델이 만들었으면 가장 높은 등급과 대조한다.
 //        추첨과 한도 대체도 낮은 후보를 뺀다. 남는 후보가 없으면 띄우지 않는다. --grade-ack 이 있으면 대조하지 않는다.
 //        PR 이나 구현 모델의 등급을 알 수 없으면 경고하고 띄운다(직접 연 PR, 이력 도입 전). --terminal 은 모델을 바꾸지 못해 보지 않는다.
 //     0-0. 지시서의 조합 그대로 세대를 정한다(교대 없음, worker-model-choice 스펙 REQ1). 사용 한도가 소진됐으면 한도 표의 같은 등급 대응으로 바꾼다.
@@ -269,8 +269,9 @@ import { assignRegistered, registerSpec } from "../lib/verification/register.ts"
 import { reviewPrOfSpec, verifyTargetOfSpec } from "../lib/review/review.ts"
 import { assignedWorkId, claimAssignment, rememberAssignmentReceipt, settleAssignment, workAssignments, type AssignmentClaim } from "../lib/launch/work-assignment.ts"
 import { latestTerminal, launchHistory, recordHistory, specCounts } from "../lib/launch/launch-history.ts"
-import { candidateOverrideOf, modelPolicies, pinnedSelection, riskyWord, routingPin, selectionVerdict } from "../lib/spec/selection.ts"
-import { limitRowOf, readSelectionTable } from "../lib/accounts/limit-table.ts"
+import { candidateOverrideOf, pinnedSelection, riskyWord, routingPin, rowWorkers, selectionVerdict } from "../lib/spec/selection.ts"
+import { MODEL_TABLE, type ModelTable } from "../core/model-table.ts"
+import { limitRowOf } from "../lib/accounts/limit-table.ts"
 import { launchLimits, type LimitReading } from "../lib/accounts/launch-limits.ts"
 import { limitResetAt } from "../lib/worker/worker-limited.ts"
 import { isPolicyCandidate, readRoutingSnapshot, snapshotTop } from "../lib/usage/routing-snapshot.ts"
@@ -929,7 +930,7 @@ function effectiveOf(output: string): Effective | null {
 }
 
 // 리뷰 PR 의 구현 제공자와 리뷰 모델이 지켜야 할 등급. 모르는 값은 null 이다
-export function reviewTarget(repo: string, pr: number, table: string): { agent: string | null; floor: ReviewFloor | null } {
+export function reviewTarget(repo: string, pr: number, table: ModelTable = MODEL_TABLE): { agent: string | null; floor: ReviewFloor | null } {
   const unknown = { agent: null, floor: null }
   try {
     const view = jsonResult<{ headRefName: string }>(github().pulls.viewJson(pr, "headRefName,url", { cwd: repo, repoFromCwd: true, timeoutMs: 10_000 }))
@@ -1016,17 +1017,11 @@ export function decideSettings(
   // 한도 대체 후보(usage-limit 스펙 REQ2). 행 후보는 모델 표의 순서와 그 칸의 effort 를 쓴다.
   // 후보를 낼 때마다 그 후보의 대응도 줄에 세워, 앞 후보가 모두 소진이면 다음 제공자까지 이어서 본다. 같은 조합은 한 번만 낸다
   function* alternatives(): Generator<Prepared> {
-    let table: string
-    try {
-      table = readSelectionTable()
-    } catch {
-      return
-    }
-    const row = modelPolicies(table).get(selection.row ?? "")?.workers ?? []
+    const row = rowWorkers(MODEL_TABLE, selection.row)
     const next = (from: Candidate): Candidate[] =>
       from.agent === "grok"
         ? row.filter((worker) => worker.agent !== "grok").map((worker) => ({ ...worker, effort: worker.effort === "기본" ? null : worker.effort }))
-        : (limitRowOf(table, from)?.same ?? []).map((entry) => ({ ...entry, effort: entry.effort ?? from.effort }))
+        : (limitRowOf(MODEL_TABLE, from)?.same ?? []).map((entry) => ({ ...entry, effort: entry.effort ?? from.effort }))
     const grokLast = featureStagesOf(text)?.some((stage) => stage.name === "spec") === true
     const seen: Candidate[] = [initial]
     const queue: Candidate[] = [initial]
@@ -1139,7 +1134,7 @@ export function decideSettings(
   }
   if (remote && agent === "codex") warnings.push("원격 worker 라 이 머신의 codex debug models 로 --model, --effort 를 검사하지 않는다")
   else {
-    const settings = checkLaunchSettings(chosen, null, codexHome(agent))
+    const settings = checkLaunchSettings(chosen, codexHome(agent))
     warnings.push(...settings.warnings)
     if (settings.reject) return reject(settings.reject, 4)
   }
@@ -1760,8 +1755,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     : !process.env.ORCA_PAIRING_CODE && (!process.env.ORCA_ENVIRONMENT || process.env.ORCA_ENVIRONMENT === "local")
   const routingSnapshot = local ? readRoutingSnapshot() : null
   const policyRow = routingSnapshot?.rows.find((row) => row.id === rowId)
-  const table = readSelectionTable()
-  const tableCandidates = modelPolicies(table).get(rowId)?.workers ?? []
+  const tableCandidates = rowWorkers(MODEL_TABLE, rowId)
   const current = policyRow?.default_candidate
   const automaticChoice = tableCandidates.some((worker) => selection && sameWorker(selection, worker)) || (!pin && isPolicyCandidate(current) && samePolicyCandidate(requested, current))
   const continuing = !!(a.task || a.continuedFrom || reusedTerminal)
@@ -1772,12 +1766,12 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
 
   // 머리 주석의 「0-0-0」
   const guardedPr = reusedTerminal ? null : reviewPrOfSpec(requestText)
-  const review = guardedPr === null ? null : reviewTarget(retryRepo, guardedPr, table)
+  const review = guardedPr === null ? null : reviewTarget(retryRepo, guardedPr)
   if (review && !review.floor) err(`경고: 리뷰 PR #${guardedPr} 의 구현 모델 등급을 확인하지 못해 리뷰 모델이 낮은지 대조하지 않는다`)
   const gradeProblem = (candidate: Candidate): string | null => {
-    const low = review?.floor ? belowReviewFloor(candidate, review.floor, table) : null
+    const low = review?.floor ? belowReviewFloor(candidate, review.floor, MODEL_TABLE) : null
     if (!low) return null
-    const better = reviewerFor(review!.agent ?? review!.floor!.worker.agent, table, review!.floor, rowId === "security-review" ? rowId : "review")
+    const better = reviewerFor(review!.agent ?? review!.floor!.worker.agent, MODEL_TABLE, review!.floor, rowId === "security-review" ? rowId : "review")
     return `${low}.${better ? ` 지시서의 worker 를 ${better.agent} ${better.model} effort ${better.effort} 로 고친다.` : ""} 일부러 낮추는 것이면 --grade-ack "<이유>" 를 준다`
   }
   if (a.gradeAck !== null && gradeProblem(requested)) out(`grade-ack: ${a.gradeAck}`)
@@ -1829,7 +1823,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     (!reviewRow || (implementer !== null && (security ? worker.agent === "claude" : worker.agent !== implementer) && !belowFloor?.(worker)))
   const tableFallback = (): PolicyCandidate | null => {
     const worker =
-      reviewRow && implementer ? reviewerFor(implementer, table, belowFloor ? review!.floor : null, security ? rowId : "review") : tableCandidates.find((candidate) => candidate.agent !== "grok")
+      reviewRow && implementer ? reviewerFor(implementer, MODEL_TABLE, belowFloor ? review!.floor : null, security ? rowId : "review") : tableCandidates.find((candidate) => candidate.agent !== "grok")
     if (!worker) return null
     if (worker.agent === "codex") {
       // 카탈로그는 같은 계열과 effort에서 실행 가능한 최신 Codex 조합을 하나만 담는다.

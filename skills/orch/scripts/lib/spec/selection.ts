@@ -1,5 +1,5 @@
 // 지침 표와 지시서의 선택 계약. lint 와 launch 차례 0 이 같은 검사를 쓴다.
-// 모델 표(references/agent-selection.md 「모델」)의 행마다 후보 칸에 `에이전트` `모델` `effort` 조합을 ` / ` 로 나눠 적는다.
+// 모델 표는 core/model-table.ts 의 MODEL_ROWS 다. 행마다 후보 조합(에이전트, 모델, effort)이 있다.
 // 지시서의 조합이 그 행의 후보이거나 routing.pins 에 고정한 조합이면 이유만으로, 아니면 `후보 밖:` 이유가 있어야 받는다.
 // launch 는 지시서의 조합 그대로 띄운다(교대 없음). 고정은 허용 조합을 더할 뿐 표 후보를 빼지 않는다.
 import { selectionsOf, type Candidate } from "./spec.ts"
@@ -8,44 +8,19 @@ import { outsideFences } from "./common-rules.ts"
 import { readSpecFrontmatter } from "./spec-frontmatter.ts"
 import { ROUTING } from "../../core/config-keys.ts"
 import { sameCandidate, sameFamily, sameWorker } from "../../core/model-names.ts"
-import { candidatesOf, readSelectionTable } from "../accounts/limit-table.ts"
+import { MODEL_TABLE, type ModelTable, type RowWorker } from "../../core/model-table.ts"
 import { gradeReviewers } from "../accounts/model-grade.ts"
 import { loadConfig } from "../config.ts"
 import { LINE_BREAK } from "../../core/text.ts"
 import { isPolicyCandidate, readRoutingSnapshot } from "../usage/routing-snapshot.ts"
 import type { StoredRow } from "../usage/routing-snapshot.ts"
 
-type ModelPolicy = { workers: Candidate[] }
-
-// 행의 후보 칸을 표 순서대로 읽는다. 조합 하나라도 꼴이 틀리면 그 행은 후보를 읽지 못한 것(빈 목록)이다
-export function modelPolicies(table: string): Map<string, ModelPolicy> {
-  const lines = table.split("\n")
-  const start = lines.indexOf("## 모델")
-  if (start === -1) return new Map()
-  const rest = lines.slice(start + 1)
-  const end = rest.findIndex((line) => /^#{1,6} /.test(line))
-  const policies = new Map<string, ModelPolicy>()
-  for (const line of end === -1 ? rest : rest.slice(0, end)) {
-    const cells = line
-      .split("|")
-      .slice(1, -1)
-      .map((cell) => cell.trim())
-    const id = /^`([a-z][a-z0-9-]*)`$/.exec(cells[0] ?? "")?.[1]
-    if (!id) continue
-    policies.set(id, { workers: cells.length === 4 ? candidatesOf(cells[2]) : [] })
-  }
-  return policies
+// 행의 후보. 표에 없는 행이면 빈 목록이다
+export function rowWorkers(table: ModelTable, row: string | null | undefined): readonly RowWorker[] {
+  return table.rows.find(({ id }) => id === row)?.candidates ?? []
 }
-
-export function modelRows(table: string): Map<string, string[]> {
-  return new Map([...modelPolicies(table)].map(([id, policy]) => [id, policy.workers.map((w) => w.model!)]))
-}
-export function modelRowIds(table: string): string[] {
-  return [...modelRows(table).keys()]
-}
-
-function readModelPolicies(): Map<string, ModelPolicy> {
-  return modelPolicies(readSelectionTable())
+export function modelRowIds(table: ModelTable): string[] {
+  return table.rows.map(({ id }) => id)
 }
 
 // Grok 을 고른 지시서의 결제와 잠금 낱말(설계 DECISION2). 코드 블록 밖 본문에서 첫 낱말의 파일 줄 번호와 낱말이다. Grok 이 아니거나 없으면 null 이다.
@@ -73,8 +48,8 @@ export function riskyWord(text: string): { no: number; word: string } | null {
 export function candidateOverrideOf(text: string): CandidateOverride | null {
   const [selection] = selectionsOf(text)
   if (!selection?.outsideReason) return null
-  const workers = readModelPolicies().get(selection.row ?? "")?.workers
-  if (!workers?.length || workers.some((w) => sameWorker(selection, w))) return null
+  const workers = rowWorkers(MODEL_TABLE, selection.row)
+  if (!workers.length || workers.some((w) => sameWorker(selection, w))) return null
   const expected = workers.find((w) => w.agent === selection.agent && sameFamily(w.model, selection.model))
   return {
     row: selection.row,
@@ -87,9 +62,9 @@ export function candidateOverrideOf(text: string): CandidateOverride | null {
 }
 
 // 리뷰 행에서 고를 수 있는 조합. 행의 후보가 먼저이고 등급 표의 리뷰 후보가 낮은 등급부터 뒤따른다. 보안 리뷰는 Claude 만이다. 리뷰 행이 아니면 빈 목록이다
-export function reviewCandidates(table: string, row: string): Candidate[] {
+export function reviewCandidates(table: ModelTable, row: string): RowWorker[] {
   if (row !== "review" && row !== "security-review") return []
-  const all = [...(modelPolicies(table).get(row)?.workers ?? []), ...gradeReviewers(table)]
+  const all = [...rowWorkers(table, row), ...gradeReviewers(table)]
   return row === "security-review" ? all.filter((worker) => worker.agent === "claude") : all
 }
 
@@ -140,7 +115,7 @@ export function computedDefault(repo: string, row: string, policy = readRoutingS
   return !routingPin(repo, row) && isPolicyCandidate(policy?.default_candidate) ? policy.default_candidate : null
 }
 
-export function selectionVerdict(text: string, repo: string, options: { launch?: boolean; table?: string; retry?: boolean; continuation?: boolean; policyRow?: StoredRow | null } = {}): string[] {
+export function selectionVerdict(text: string, repo: string, options: { launch?: boolean; table?: ModelTable; retry?: boolean; continuation?: boolean; policyRow?: StoredRow | null } = {}): string[] {
   const choices = selectionsOf(text)
   if (!choices.length) return ["`worker 선택:` 줄이 없다"]
   const selection = choices[0]
@@ -158,36 +133,25 @@ export function selectionVerdict(text: string, repo: string, options: { launch?:
     if (spec.format === "frontmatter" && spec.meta.experiment) errors.push("새 지시서에는 `experiment` 칸을 쓰지 않는다")
     else if (spec.format === "legacy" && visible.some((line) => /^\s*(?:[-*]\s+)?(?:\*\*)?experiment\s*:/.test(line))) errors.push("새 지시서에는 `experiment:` 줄을 쓰지 않는다")
   }
-  let rows: Map<string, ModelPolicy>
-  let table: string
-  try {
-    table = readSelectionTable(options.table)
-    rows = modelPolicies(table)
-  } catch {
-    return [...errors, "모델 표를 읽지 못했다"]
-  }
-  const ids = [...rows.keys()]
-  if (!ids.length) errors.push("모델 표를 읽지 못했다")
-  else if (selection.row && !ids.includes(selection.row)) {
+  const table = options.table ?? MODEL_TABLE
+  const ids = modelRowIds(table)
+  if (selection.row && !ids.includes(selection.row)) {
     const modelName = selection.row === selection.model || /^(claude|gpt|codex|gemini|o\d)-/.test(selection.row)
     errors.push(`행 id 가 모델 표에 없다: ${selection.row}. 모델 표의 행 id: ${ids.join(", ")}${modelName ? ". 행에는 작업 종류 id 를 쓴다" : ""}`)
   }
-  const policy = rows.get(selection.row ?? "")
+  const workers = rowWorkers(table, selection.row)
   if (options.continuation) return errors
-  if (policy) {
+  if (workers.length) {
     if (selection.row !== "ui-design" && !selection.outsideReason && (spec.format === "legacy" || (spec.format === "frontmatter" && spec.meta.kind === "work"))) {
       const body = spec.format === "frontmatter" ? spec.body : text
       if (asksForMockup(body)) errors.push("화면 시안을 만드는 일은 `ui-design` 행을 고른다. 다른 행을 쓸 이유가 있으면 " + outside)
     }
-    if (!policy.workers.length) errors.push(`행 ${selection.row} 의 worker 를 읽지 못했다`)
-    else {
-      const current = options.policyRow === null ? null : computedDefault(repo, selection.row!, options.policyRow)
-      // 리뷰는 구현 모델의 등급에 맞춰 올려 고른 조합도 받는다. 구현보다 낮은지는 launch 가 실행 이력으로 본다
-      const accepted = [...policy.workers, ...reviewCandidates(table, selection.row!).filter((w) => !policy.workers.some((p) => sameWorker(p, w)))]
-      const allowed = current ? [...accepted, current] : accepted
-      if (!accepted.some((w) => sameWorker(selection, w)) && !(current && sameCandidate(selection, current)) && !selection.outsideReason && !matchesRoutingPin(text, repo)) {
-        errors.push(`행 ${selection.row} 의 worker: ${allowed.map(describe).join(" / ")}. 다른 worker 면 ${outside}`)
-      }
+    const current = options.policyRow === null ? null : computedDefault(repo, selection.row!, options.policyRow)
+    // 리뷰는 구현 모델의 등급에 맞춰 올려 고른 조합도 받는다. 구현보다 낮은지는 launch 가 실행 이력으로 본다
+    const accepted = [...workers, ...reviewCandidates(table, selection.row!).filter((w) => !workers.some((p) => sameWorker(p, w)))]
+    const allowed = current ? [...accepted, current] : accepted
+    if (!accepted.some((w) => sameWorker(selection, w)) && !(current && sameCandidate(selection, current)) && !selection.outsideReason && !matchesRoutingPin(text, repo)) {
+      errors.push(`행 ${selection.row} 의 worker: ${allowed.map(describe).join(" / ")}. 다른 worker 면 ${outside}`)
     }
   }
   return errors

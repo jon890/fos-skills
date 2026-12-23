@@ -4,8 +4,8 @@
 
 ## 목표
 
-코디네이터가 일의 내용으로 [모델 표](../../../../skills/orch/references/agent-selection.md#모델)의 행을 고르고, 그 행의 조합(에이전트, 모델, effort)과 이유를 지시서에 적는다. `orch` 는 그 조합으로 worker 를 띄운다.
-새 세대가 나오면 표를 고치기 전에도 새 세대로 띄운다. 지금 쓰는 후보, 등급, 한도 대응의 값은 `agent-selection.md` 가 원본이다.
+코디네이터가 일의 내용으로 [모델 표](../../../../skills/orch/scripts/core/model-table.ts)(`orch routing models`)의 행을 고르고, 그 행의 조합(에이전트, 모델, effort)과 이유를 지시서에 적는다. `orch` 는 그 조합으로 worker 를 띄운다.
+새 세대가 나오면 표를 고치기 전에도 새 세대로 띄운다. 지금 쓰는 후보, 등급, 한도 대응의 값은 모델 표가 원본이다.
 
 ## 범위
 

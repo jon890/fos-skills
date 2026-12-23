@@ -9,8 +9,13 @@
 //     따옴표나 역슬래시로 쪼갠 낱말(`g"h"`, `me\rge`)도 셸과 규칙은 한 낱말로 읽는다. 그래서 정규식은 searchText 가 만든 글에 댄다.
 //     따옴표 안, 주석, heredoc 본문을 빼는 일은 규칙이 한다. 여기서는 빼지 않는다.
 
-// text 는 searchText 가 만든 글, command 는 원문이다
-export type BashRule = { file: string; needs: (text: string, command: string) => boolean }
+import { readFileSync, statSync } from "node:fs"
+import { createRequire } from "node:module"
+import { dirname, join, resolve } from "node:path"
+import type { unqueuedHeavy } from "../block-unqueued-heavy.ts"
+
+// text 는 searchText 가 만든 글, command 는 원문, cwd 는 명령이 도는 폴더다
+export type BashRule = { file: string; needs: (text: string, command: string, cwd: string) => boolean }
 
 // 이보다 긴 명령은 정규식이 예외로 끝날 수 있어 낱말을 보지 않고 모든 규칙에 넘긴다(예외를 거절로 바꾸는 규칙이 있다)
 const LONG_COMMAND = 200_000
@@ -40,6 +45,60 @@ function needsCrossMac(text: string, command: string): boolean {
   return opened >= 6 || (opened > 0 && CUT_WORD.test(text))
 }
 
+// 이 폴더의 저장소가 정한 감쌀 명령(heavy.require_slot). 없거나 읽지 못하면 빈 목록이다.
+// 모든 명령이 거치므로 모듈을 더 읽지 않고 `.git` 과 설정 파일만 본다. 정확한 판정은 규칙이 한다
+function requiredHere(cwd: string): RegExp[] {
+  try {
+    for (let dir = resolve(cwd); ; dir = dirname(dir)) {
+      const mark = join(dir, ".git")
+      const stat = statSync(mark, { throwIfNoEntry: false })
+      if (stat) {
+        const common = stat.isDirectory()
+          ? mark
+          : resolve(
+              dir,
+              readFileSync(mark, "utf8")
+                .replace(/^gitdir: /, "")
+                .trim(),
+            ).replace(/\/worktrees\/[^/]+$/, "")
+        const { heavy } = JSON.parse(readFileSync(join(dirname(common), ".orch", "config.json"), "utf8"))
+        return heavy.require_slot.map((source: string) => new RegExp(source))
+      }
+      if (dir === dirname(dir)) return []
+    }
+  } catch {
+    return []
+  }
+}
+
+// 따옴표, 치환, 괄호, 리다이렉션이 없는 명령. 연산자로만 나눠도 규칙과 같은 낱말이 나온다
+const PLAIN = /^[^'"\\$`(){}<>#]*$/
+
+// 규칙이 정규식을 대는 글은 낱말 목록의 앞을 몇 개 뺀 것이다(대입, 제어문, nohup 같은 도구). 어느 자리부터 읽어도 맞지 않으면 걸릴 수 없다
+function couldMatch(command: string, required: RegExp[]): boolean {
+  if (!PLAIN.test(command)) return true
+  return command.split(/[;&|\n]/).some((piece) => {
+    const words = piece.split(/[ \t\r]+/).filter(Boolean)
+    return words.some((_, i) => required.some((pattern) => pattern.test(words.slice(i).join(" "))))
+  })
+}
+
+// 무엇이 걸리는지 저장소 설정이 정해 낱말을 미리 적을 수 없다. 걸릴 수 있을 때만 규칙의 모듈을 읽어 판정을 그대로 부른다(파일만 읽고 자식을 띄우지 않는다).
+// cd 는 다른 저장소의 설정을, ORCH_DIR 은 다른 자리의 설정을 볼 수 있어 규칙에 맡긴다
+function needsUnqueuedHeavy(_text: string, command: string, cwd: string): boolean {
+  if (!/cd|pushd/.test(command) && !process.env.ORCH_DIR) {
+    const required = requiredHere(cwd)
+    if (required.length === 0 || !couldMatch(command, required)) return false
+  }
+  try {
+    const rule = createRequire(import.meta.url)("../block-unqueued-heavy.ts") as { unqueuedHeavy: typeof unqueuedHeavy }
+    return rule.unqueuedHeavy(command, cwd) !== null
+  } catch {
+    // 여기서 던지면 다른 규칙의 거절까지 사라진다. 실패를 따로 다루는 자식 프로세스에 맡긴다
+    return true
+  }
+}
+
 export const BASH_RULES: readonly BashRule[] = [
   { file: "block-cross-mac.ts", needs: needsCrossMac },
   { file: "block-shared-pr-body.ts", needs: all(/gh/, /pr/, /create|new|edit/, /-[defw]*F|--body-file/) },
@@ -54,6 +113,7 @@ export const BASH_RULES: readonly BashRule[] = [
   // 하위 명령은 변수로 올 수 있다. `worktree` 는 규칙도 글자 그대로 있을 때만 본다
   { file: "block-worktree-path.ts", needs: all(/worktree/, /add|move|\$/) },
   { file: "block-direct-merge.ts", needs: all(/gh/, /pr/, /merge/) },
+  { file: "block-unqueued-heavy.ts", needs: needsUnqueuedHeavy },
 ]
 
 // 원문, 따옴표와 역슬래시를 뺀 글 두 벌을 이어 낸다. 줄 잇기는 규칙마다 공백으로 바꾸거나 지우므로 둘 다 둔다
@@ -65,14 +125,16 @@ function searchText(command: string): string {
 // 훅 입력 글에서 돌려야 할 규칙을 목록 순서대로 고른다. 평소 꼴의 Bash 입력이 아니면 판단을 규칙에 맡겨 모두 돌린다
 export function matchingRules(input: string, rules: readonly BashRule[] = BASH_RULES): readonly BashRule[] {
   let command: unknown
+  let cwd = process.cwd()
   try {
-    const data = JSON.parse(input) as { tool_name?: unknown; tool_input?: { command?: unknown } }
+    const data = JSON.parse(input) as { cwd?: unknown; tool_name?: unknown; tool_input?: { command?: unknown } }
     if (data.tool_name === "Bash") command = data.tool_input?.command
+    if (typeof data.cwd === "string") cwd = data.cwd
   } catch {
     return rules
   }
   if (typeof command !== "string" || command === "" || command.length > LONG_COMMAND) return rules
   const original = command
   const text = searchText(original)
-  return rules.filter((rule) => rule.needs(text, original))
+  return rules.filter((rule) => rule.needs(text, original, cwd))
 }

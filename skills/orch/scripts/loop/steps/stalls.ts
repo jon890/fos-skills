@@ -132,7 +132,7 @@ async function watchStalls(
       if (limited && !limitedNotified) {
         const projection = isObject(row.projection) ? row.projection : {}
         const provider = isObject(projection.provider) && typeof projection.provider.id === "string" ? projection.provider.id.trim() : ""
-        const text = `사용 한도 ${dispatch} ${terminal}: 사용자에게 묻지 않고 지시서에 재개 절을 쓴 뒤 ${orchWord()} worker relaunch --dispatch ${shQuote(dispatch)} 로 다음 제공자에 넘기고 결과만 알린다. 쓸 제공자가 없다고 거부할 때만 사용자에게 알린다. 절차는 references/agent-selection.md 의 「사용 한도에 걸렸을 때」`
+        const text = `사용 한도 ${dispatch} ${terminal}: 사용자에게 묻지 않고 지시서에 재개 절을 쓴 뒤 ${orchWord()} worker relaunch --dispatch ${shQuote(dispatch)} 로 다음 제공자에 넘기고 결과만 알린다. 쓸 제공자가 없다고 거부할 때만 제공자마다 풀리는 시각을 사용자에게 알린다`
         try {
           sendNotice("WORKER-LIMITED", null, text, run)
           limitedNotified = true

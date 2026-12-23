@@ -24,7 +24,7 @@ permissions: ["push", "pr-create", "review-comment"]
 - kind: 새 일은 work. CI 고침, 리뷰 반영, 충돌 해결처럼 열린 PR 을 마무리하는 일은 pr 이고 pr: <번호>, board: {}, loop: {none: <이유>} 를 함께 쓴다.
 - branch: 전에 머지된 PR 의 이름을 다시 쓰지 않는다. 지워진 이름은 검사가 알지 못한다.
 - paths: 동작과 함께 바뀔 문서와 테스트도 적는다. 빠지면 worker 가 범위를 다시 묻는다.
-- worker: 행과 후보는 agent-selection.md 에서 고른다. 후보 밖이면 outside: <이유> 를 더한다. 사용 한도는 이유가 아니다. 띄우기가 바꾼다. 기본 effort 는 "기본" 으로 쓴다.
+- worker: 행과 후보는 orch routing models 에서 고르고, 고르는 규칙은 그 --help 를 따른다. 후보 밖이면 outside: <이유> 를 더한다. 사용 한도는 이유가 아니다. 띄우기가 바꾼다. 기본 effort 는 "기본" 으로 쓴다.
 - board: 이어지는 일은 id, 새 일은 {new: true}, 한 번 하고 끝나는 조사는 {none: <이유>}. 한 기능의 PR 여럿을 동시에 구현하면 id 옆에 pr_row: <설계의 PR 나눔 번호> 를 지시서마다 쓴다. 자동 진행 단계를 맡기면 step: <단계 번호> 를 쓴다.
 - loop: 기능 루프를 쓸지는 orch spec --help 의 기준으로 정한다.
   - 스펙부터 쓴다: {new: true, stages: spec}. 틀의 spec 칸은 지운다.
