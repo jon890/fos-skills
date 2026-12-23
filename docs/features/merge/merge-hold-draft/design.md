@@ -81,7 +81,7 @@ Draft 여부의 원본은 GitHub PR 의 `isDraft` 하나다. orch 는 보류 이
 
 Draft PR 에서 `orch queue gate` 는 다른 `ready` 단계 이유가 없으면 `GATE-OK <PR>` 와 `HOLD draft PR 이다. Ready 로 바꾸기 전에는 머지하지 않는다` 를 내고 종료 코드 0 으로 끝난다.
 Draft 에서 봇 리뷰가 아직 끝나지 않았으면 그 이유도 `HOLD` 줄로 낸다. 스펙 DECISION4 가 "끝나지 않으면 Ready 뒤 기존 절차로 받는다" 고 정했기 때문이다. Ready 뒤에는 리뷰 조건이 지금처럼 `ready` 단계로 돌아가 머지 큐와 루프를 막는다.
-worker 는 지금 보류와 같이 `orch worker report --ready <PR> --body` 에 그 줄을 적어 준비됨을 보낸다.
+worker 는 지금 보류와 같이 `orch worker report --ready <PR> --verification <needed 또는 not-needed> --body` 에 그 줄을 적어 준비됨을 보낸다.
 `orch queue gate --wait` 는 Draft 에서 봇 리뷰를 기다리거나 요청하지 않는다. 리뷰 미완료가 `merge` 단계라 기다릴 `ready` 이유가 없기 때문이다. Draft 의 리뷰 요청은 루프가 맡는다.
 머지 큐는 차례 시작과 머지 직전에 `only: ['hold', 'draft']` 로 다시 묻는다(`queue/steps/gate.ts`). `holdWith` 가 `draft` 종류를 `GATE-HOLD` 로 내므로 머지 큐는 `GATE-HOLD draft PR 이다 ...` 로 멈춘다.
 루프 자동 머지의 첫 대기 이유는 지금처럼 `draft` 다. 이유 종류를 `draft` 로 두므로 PR 표의 `#<PR> draft` 표시(`core/pr-row-facts.ts`)와 `only: ['draft', ...]` 조회(`loop/steps/pr-rows.ts`)는 그대로 동작한다.

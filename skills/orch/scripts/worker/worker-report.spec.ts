@@ -266,6 +266,7 @@ describe("worker-report", () => {
     const failed = await report(["--ready", "42"], SENT, 0, repo.dir, { VIEW_FAILS: "1" })
     assert.equal(failed.status, 1, failed.stderr)
     assert.match(failed.stderr, /PR 42 의 브랜치를 읽지 못했다/)
+    assert.doesNotMatch(failed.stderr, /로컬 HEAD 를 쓴다|확인하지 않고 보낸다/)
     assert.equal(failed.log, "")
 
     const bad = await report(["--ready", "7"], SENT, 0, repo.dir, { PR_FACTS: '{"headRefOid":"abc"}' })

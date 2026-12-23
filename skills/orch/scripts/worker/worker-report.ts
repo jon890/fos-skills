@@ -18,7 +18,7 @@
 //   지금 폴더 HEAD 와 같으면 그 SHA 다. 다르면 `git worktree list` 에서 headRefName 을 체크아웃한 워크트리의 HEAD 와 비교해 같으면 그 SHA 다.
 //   그래도 다르거나 그런 워크트리가 없으면 보내지 않고 2 로 끝난다. push 하지 않았거나 PR 이 앞서 있다는 뜻이다.
 //   비교한 SHA 들과 `--head <PR head>` 로 직접 넘기는 길을 함께 알린다.
-//   gh 조회가 실패하면 로컬 HEAD 를 쓰고 stderr 에 경고 한 줄을 낸다. --body 를 함께 주면 둘째 줄부터 붙인다(HOLD 이유 같은 덧붙임).
+//   PR 을 조회하지 못하면 선택을 저장할 브랜치를 몰라 보내지 않고 1 로 끝난다. 조회했는데 head 만 알 수 없으면 로컬 HEAD 를 쓰고 stderr 에 경고 한 줄을 낸다. --body 를 함께 주면 둘째 줄부터 붙인다(HOLD 이유 같은 덧붙임).
 //   보내기 전에 PR 의 기준 브랜치(baseRefName)로 plan 스킬의 plan_folders.ts 를 돌린다. 머지 전 검사와 같은 함수(planFolderCandidates)로
 //   기준 브랜치에 없는 계획 폴더를 찾으면 보내지 않고 2 로 끝나며 지울 경로를 한 줄씩 알린다.
 //   계획 폴더를 git exclude 로 숨기지 않는 까닭: 계획 폴더를 건드린 커밋이 PR 을 기능에 잇고(core/feature-link.ts), verify 가 브랜치에서 계획을 읽는다.
@@ -114,7 +114,8 @@ function resolveReadyHead(pr: string): ReadyHead | { error: string } {
   const base = got.ok ? baseOf(got.data) : null
   const branch = got.ok ? branchOf(got.data) : ""
   if (!got.ok || !SHA.test(remote)) {
-    err("worker-report: PR head 를 읽지 못해 로컬 HEAD 를 쓴다")
+    // 브랜치도 모르면 부르는 쪽이 보내지 않고 거절한다
+    if (branch) err("worker-report: PR head 를 읽지 못해 로컬 HEAD 를 쓴다")
     return { head: local, base, branch }
   }
   if (remote === local) return { head: remote, base, branch }
@@ -149,14 +150,16 @@ function choiceMissing(pr: string, argv: string[]): string {
   )
 }
 
+const notSaved = (why: string): string =>
+  withNext(`worker-report: 독립 검증 선택을 저장하지 못해 준비됨을 보내지 않았다: ${why}`, "원인을 확인하고 같은 명령을 다시 실행한다. 풀리지 않으면 orch worker ask 로 알린다")
+
 // 선택을 저장하고, 막힌 검증이 있으면 알린다. 저장하지 못하면 이유를 내고 false 다
 function saveChoice(pr: number, branch: string, choice: Choice, dispatch: string): boolean {
   try {
-    if (!branch) throw new Error(`PR ${pr} 의 브랜치를 읽지 못했다`)
     const hold = verificationHold(registerChoice(process.cwd(), { branch, pr }, choice, dispatch), pr)
     if (hold) process.stdout.write(`${withNext(`VERIFICATION-HOLD #${pr} ${hold.text}. 통과할 때까지 머지되지 않는다`, `메인 코디네이터가 이어서 한다. ${hold.next}`)}\n`)
   } catch (e) {
-    err(withNext(`worker-report: 독립 검증 선택을 저장하지 못해 준비됨을 보내지 않았다: ${(e as Error).message}`, "원인을 확인하고 같은 명령을 다시 실행한다. 풀리지 않으면 orch worker ask 로 알린다"))
+    err(notSaved((e as Error).message))
     return false
   }
   try {
@@ -399,6 +402,10 @@ export function main(argv: string[]): number {
     if (!SHA.test(head)) {
       err(`worker-report: head 는 40자리 SHA 다: ${head}`)
       return 2
+    }
+    if (!branch) {
+      err(notSaved(`PR ${values.ready} 의 브랜치를 읽지 못했다`))
+      return 1
     }
     const readyHead = head.toLowerCase()
     const refusal = planRefusal(values.ready, base, readyHead)
