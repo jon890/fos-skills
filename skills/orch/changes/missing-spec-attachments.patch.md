@@ -1,2 +1,0 @@
-- worker 를 띄우거나 후속 지시서를 보내기 전에, 함께 복사할 자료 옆의 파일과 폴더가 worker 쪽에 없으면 어느 경로인지 알려요
-- 지시서가 적은 `.orch/data/`, `.orch/specs/` 의 폴더가 없으면 `orch spec lint` 가 경고해요

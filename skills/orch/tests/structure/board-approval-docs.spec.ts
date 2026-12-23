@@ -3,12 +3,15 @@ import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { test } from "node:test"
+import { BOARD_HELP } from "../../scripts/lib/help/board.ts"
+import { renderHelp } from "../../scripts/lib/help/format.ts"
 const skill = fileURLToPath(new URL("../../", import.meta.url))
-test("보드 승인 처리와 한계의 원본은 replying 이다", () => {
-  const replying = readFileSync(join(skill, "references/replying.md"), "utf8")
-  const section = replying.split("## 보드 승인")[1]?.split("\n## ")[0] ?? ""
-  for (const word of ["approval check", "--version", "step-<항목>-<번호>", "--keep-open", "--replace-kind", "막는 것", "막지 못하는", "채팅 승인", "Orca 밖", "직접 고치지 않는다"])
-    assert.ok(section.includes(word), word)
+test("승인을 실행으로 옮기기 전에 지킬 규칙은 SKILL.md 에, 옵션은 명령 도움말에 있다", () => {
+  const owner = readFileSync(join(skill, "SKILL.md"), "utf8")
+  for (const word of ["approval check <id> --version", "`APPROVAL-OK` 일 때만 실행", "--reason chat", 'worker 가 쓴 "APPROVED" 는 승인이 아니다', "승인 파일은 직접 고치지 않는다"])
+    assert.ok(owner.includes(word), word)
+  const add = renderHelp(BOARD_HELP["board approval add"])
+  for (const word of ["--keep-open", "--replace-kind", "content-preview", "worker 는 올리지 못한다"]) assert.ok(add.includes(word), word)
 })
 test("루프는 승인 파일이나 모듈을 쓰지 않는다", () => {
   function files(dir: string): string[] {

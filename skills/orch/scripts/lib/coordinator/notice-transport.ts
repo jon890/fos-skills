@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { join } from "node:path"
 import { orcaJson } from "../orca.ts"
 import { machineDir } from "../machine/machine.ts"
+import { noticeBody } from "../help/notices.ts"
 
 // 한 Run 에 저장소마다 상주 루프가 등록되면 루프마다 같은 Run 알림을 보낸다(2026-11-10 DECISION-PENDING, WATCH-ERROR 가 두 번씩 왔다).
 // 루프는 자기 저장소(owner)를 setNoticeOwner 로 알린다. 보내기 전에 머신 폴더(lib/machine/machine.ts)의 run-notices/<Run>/<해시> 를 본다.
@@ -52,15 +53,17 @@ export function noticeOutcome(sent: NoticeDelivery): NoticeResult {
 }
 
 // options.source 는 payload 의 source 다. 기본 orch-loop 이고 요청 메시지(lib/coordinator/requests.ts)는 orch-request 를 준다. options.extra 는 payload 에 더할 칸이다
+// 본문 끝에는 이 알림을 받은 코디네이터가 할 일을 `다음:` 으로 붙인다(lib/help/notices.ts). 제목과 중복 억제 해시는 붙이기 전 글(options.tail 포함)로 만든다. options.tail 은 할 일 뒤에 둘 줄이고, options.body 는 할 일을 이미 붙인 본문이다
 // 확정 실패와 미확인 모두 중복 억제 기록을 지운다. 미확인을 보낸 것으로 보면 다른 저장소가 재전송을 건너뛴다.
 export function notifyRun(
   run: string,
   kind: string,
   text: string,
   pr: number | null = null,
-  options: { subject?: string; repo?: string; source?: string; extra?: Record<string, unknown> } = {},
+  options: { subject?: string; repo?: string; source?: string; extra?: Record<string, unknown>; tail?: string; body?: string } = {},
 ): NoticeResult {
-  const mine = noticeOwner ? claim(run, kind, text, noticeOwner, options.repo) : null
+  const plain = options.tail ? `${text}\n${options.tail}` : text
+  const mine = noticeOwner ? claim(run, kind, plain, noticeOwner, options.repo) : null
   if (mine?.peer) return { ok: true, id: "peer" }
   const args = [
     "orchestration",
@@ -70,9 +73,9 @@ export function notifyRun(
     "--type",
     "status",
     "--subject",
-    options.subject ?? `${kind} ${text.replace(/\s+/g, " ").slice(0, 80)}`,
+    options.subject ?? `${kind} ${plain.replace(/\s+/g, " ").slice(0, 80)}`,
     "--body",
-    text,
+    [options.body ?? noticeBody(kind, text), ...(options.tail ? [options.tail] : [])].join("\n"),
     "--payload",
     JSON.stringify({ source: options.source ?? "orch-loop", kind, pr, ...(options.repo ? { repo: options.repo } : {}), ...options.extra }),
   ]

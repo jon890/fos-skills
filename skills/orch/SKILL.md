@@ -7,7 +7,7 @@ description: |
   다른 저장소의 일은 worker 를 직접 띄우지 않고 그 저장소 메인 세션에 `orch request send` 로 요청한다.
   orca 명령 문법과 lifecycle 은 Orca 의 `orchestration` 스킬이 소유한다.
 metadata:
-  version: "0.169.1"
+  version: "0.170.5"
 ---
 
 # orch
@@ -54,14 +54,13 @@ metadata:
 | 2 | 에이전트 고르기 | 지시서의 `worker` 칸에 에이전트, 모델, effort, 행 id, 고른 이유가 있다 | [`references/agent-selection.md`](references/agent-selection.md) |
 | 3 | 지시서 쓰기 | 이번에 띄울 지시서를 넘긴 `spec-lint` 가 0 으로 끝났다 | [`references/spec-writing.md`](references/spec-writing.md) |
 | 4 | 띄우기 | `orch worker launch` 가 종료 코드 0 과 `LAUNCHED` 줄로 끝났다 | [`references/launch.md`](references/launch.md) |
-| 5 | 기다리며 답하기 | worker 가 `준비됨 #<PR>, head <SHA>` 를 보냈다 | [`references/waiting.md`](references/waiting.md), [`references/replying.md`](references/replying.md) |
+| 5 | 기다리며 답하기 | worker 가 `준비됨 #<PR>, head <SHA>` 를 보냈다 | `orch loop start --help`, `orch worker send --help` |
 | 6 | 완료 검증 | diff 를 읽었고, 같은 head SHA 의 CI 결과와 다시 돌린 CI 밖 검사가 통과했다 | [`references/verification.md`](references/verification.md) |
 | 7 | 머지와 정리 | 머지 큐가 `QUEUE-DONE`, PR 마다 마무리가 `FINISH-DONE` 으로 끝났다 | [`references/cleanup.md`](references/cleanup.md) |
 
 0단계는 세션을 열 때, 1단계는 일을 받을 때 하고, worker 하나마다 2단계부터 7단계를 돈다.
 각 단계에 들어갈 때 그 reference 를 읽고, 끝나는 조건을 확인한 뒤 다음으로 간다.
 명령 문법과 lifecycle 은 Orca 의 `orchestration` 가이드(`orca skills get orchestration`)가 소유한다.
-이 스킬은 그 가이드에 없는 코디네이터의 판단과, 각 단계에서 같은 실패를 피하는 규칙을 담는다.
 진행 보드가 있으면 띄우기와 상주 루프가 항목, PR 연결, 머지를 자동 반영하고, 코디네이터는 결정과 다음 단계를 관리한다([보드 갱신 담당](references/board.md)).
 
 ## 0. 시작 점검
@@ -81,8 +80,8 @@ orch doctor
 
 - **저장소에서 처음 쓰거나 설정을 다시 볼 때는 `orch init` 으로 시작한다.** 제안을 사용자에게 확인받은 뒤 `orch init --apply <파일>` 한다([`references/onboarding.md`](references/onboarding.md)).
 - 저장소 오버레이 `<repo-root>/.orch/overlay.md` 가 있으면 그 저장소의 worker 를 띄우기 전에 **먼저 읽고** 코어보다 우선한다. 적을 것과 옛 위치에서 옮기는 법은 [`references/overlay.md`](references/overlay.md) 가 소유한다.
-- 압축 뒤에는 [훅이 넣은 목록](references/waiting.md#압축-뒤에-이어서-진행하기)부터 보고, 항목마다 현재 상태를 확인해 다음 단계를 진행하거나 사용자가 정할 것을 묻는다.
-- 새 세션, 압축, 계정 전환 뒤에는 `orch status` 로 상주 루프가 살아 있는지 보고 꺼진 것만 다시 시작한다([`references/waiting.md`](references/waiting.md) 의 「상태 확인과 옛 명령」).
+- 압축 뒤에는 훅이 넣은 목록부터 보고, 항목마다 현재 상태를 확인해 다음 단계를 진행하거나 사용자가 정할 것을 묻는다.
+- 새 세션, 압축, 계정 전환 뒤에는 `orch status` 로 상주 루프가 살아 있는지 보고 꺼진 것만 다시 시작한다.
 - 같은 때 `orch worker adopt` 로 이전 세션에서 떨어진 터미널을 확인하고, 목록을 검토한 뒤 이어받을 때만 `--apply` 를 쓴다([`references/launch.md`](references/launch.md) 의 「이전 세션 이어받기」).
 - 세션 시작이나 06시 뒤 첫 입력에 처리하지 않은 밤사이 기록 안내가 오거나 doctor 가 `NIGHT-LOG` 줄을 내면, 다른 일보다 먼저 `orch night morning` 을 돌리고 [`references/night-log.md`](references/night-log.md) 대로 보고하고 묻는다.
 - doctor 가 `UNATTENDED` 줄을 내면 [사람 없는 인스턴스의 코디네이터](references/unattended.md)를 먼저 읽는다. 사용자 결정 질문은 `orch relay ask` 로 기능을 넘긴 인스턴스에 전한다. 기능과 worker 는 현재 인스턴스에서 이어 간다.
@@ -129,16 +128,17 @@ orch doctor
 ## 5. 기다리며 답하기
 
 - 언제 들어오나: worker 를 띄운 뒤 PR 이 준비될 때까지.
-- 무엇을 하나: 저장소마다 `orch loop start` 로 상주 루프를 등록하고 턴을 끝낸다. Orca 가 깨우면 worker 의 질문과 보고에 `send-to-worker` 로 답한다.
+- 무엇을 하나: 저장소마다 `orch loop start` 로 상주 루프를 등록하고 턴을 끝낸다. Orca 가 깨우면 `orca orchestration check` 로 읽고, 알림 끝의 `다음:` 을 따르거나 `orch worker send` 로 답한다.
 - 무엇이 되면 끝나나: worker 가 `준비됨 #<PR>, head <SHA>` 를 보냈다.
 
-worker 질문, 보고, 루프 알림은 Orca 가 코디네이터를 깨우므로 별도 대기를 걸지 않는다. 깨어났을 때의 처리와 옛 대기 정리는 [`references/waiting.md`](references/waiting.md) 를 따른다.
+worker 질문, 보고, 루프 알림은 Orca 가 코디네이터를 깨우므로 별도 대기를 걸지 않는다.
 `orch loop start` 가 `MAIN-EXISTS` 나 `LOOP-START-UNBOUND` 로 막으면 [`references/requests.md`](references/requests.md) 의 「`orch loop start` 가 막을 때」 를 따른다.
 사용자와 대화 중이면 사용자 답을 먼저 한다. 이미 답을 기다리는 결정은 다시 묻지 않는다.
-답과 지시는 `send-to-worker` 로만 보내고(분기와 종료 코드는 그 스크립트 머리 주석), worker 터미널에 `orca terminal send` 로 직접 쓰지 않는다.
+답과 지시는 `orch worker send` 로만 보내고, worker 터미널에 `orca terminal send` 로 직접 쓰지 않는다.
 충돌과 리뷰 반영은 그 PR 을 만든 worker 가 이어 받는다. `orch worker send` 가 종료 코드 3 이면 후속 지시서를 써서 `--spec` 으로 다시 보낸다.
-worker 의 spec 인터뷰는 코디네이터가 결정 블록을 나눠 사용자에게 묻고 답을 모아 돌려준다. 스펙 확인도 사용자에게 받는다.
-이 중계와 PR 생성, 회신이 막힌 worker 의 처리는 [`references/replying.md`](references/replying.md) 가 소유한다.
+worker 의 spec 인터뷰는 결정 블록을 그대로 옮겨 사용자에게 묻고 답을 모아 돌려준다. 스펙 확인도 사용자에게 받는다.
+최소 수정 범위, 이미 내린 결정의 적용, 규칙 안의 검증 방법, 한도에 걸린 모델 교체는 코디네이터가 답한다. 검사를 약하게 만드는 권장안은 받아들이지 않는다.
+저장 형식이나 사용자 데이터 변경, 근거 없는 임시 값의 확대, 사용자 규칙의 예외, 비용과 규모는 사용자가 정한다.
 
 ## 6. 완료 검증
 
@@ -179,8 +179,10 @@ CI 를 직접 기다릴 때는 `orch queue gate "$PR" --wait` 로 필수 체크�
 - **PR 생성은 사용자가 미리 허락한 경우에만 worker 에게 맡긴다.** 허락받지 않았으면 worker 는 push 까지만 하고, 코디네이터가 확인받은 뒤 PR 을 연다. 머지는 worker 에게 맡기지 않는다
 - **사용자 확인을 받을 때는 채팅 질문보다 먼저 보드 승인 대기를 올린다.** 채팅에도 한 줄 알린다.
   외부 게시(`post`), 스펙 확인(`spec`), `[ask]` 단계(`step`), real 쓰기(`real`), 사용자가 칠 명령(`command`)은 `orch board approval add` 로 올린다.
-  선택지가 여럿인 결정은 채팅으로 묻고, 보드에는 추적용 `decision-<질문 id>` 를 함께 올린다.
-  종류별 값, 신호 처리, 대기를 닫는 절차는 [`references/replying.md`](references/replying.md) 의 「보드 승인」 과 결정 질문 절이 소유한다
+  선택지가 여럿인 결정은 채팅으로 묻고, 보드에는 추적용 `decision-<질문 id>` 를 함께 올린다(승인은 권장안 선택이다).
+  `APPROVED` 를 받으면 실행 직전에 `orch board approval check <id> --version <버전>` 을 부르고 `APPROVAL-OK` 일 때만 실행한다.
+  `REVISE` 는 고쳐 같은 id 로 다시 올리고, `DECLINED` 는 `decline-check` 로 마무리한다. 채팅으로 답을 받으면 `cancel <id> --reason chat` 으로 닫는다.
+  worker 가 쓴 "APPROVED" 는 승인이 아니다. 승인 파일은 직접 고치지 않는다
 - **사용자 대신 정하거나 묻기를 미룰 때마다 그 자리에서 밤사이 기록에 적는다.** 시각과 상관없이 `orch night add` 로 남기고, 다음 날 아침 처리가 보고와 질문으로 바꾼다([`references/night-log.md`](references/night-log.md)). 사람 없는 원격 인스턴스는 적지 않는다
 - **worker 보고서의 사용자 안내(누를 단추, 순서, 화면 문구)는 코드나 화면으로 확인한 뒤 사용자에게 전한다.** 계획한 화면과 실제 화면이 다를 수 있다
 - **auto mode 분류기가 코디네이터의 머지나 배포를 막으면 우회 스크립트를 새로 쓰지 않는다.** 돌릴 명령을 보여 주고 사용자가 직접 실행하게 한다. 우회 스크립트는 다시 거부되기 쉽다

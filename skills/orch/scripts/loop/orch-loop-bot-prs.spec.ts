@@ -15,6 +15,7 @@ import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
 import { chain, fakeOrca, inProcessTick, loopCall } from "../../tests/helpers/loop-inproc.ts"
 import type { FakeOrca } from "../../tests/helpers/loop-inproc.ts"
 import { repoGit } from "../../tests/helpers/repo-git.ts"
+import { noticeHead } from "../../tests/helpers/notice-head.ts"
 
 const RUN = "run_t"
 const HEAD_A = "a".repeat(40)
@@ -141,7 +142,7 @@ async function once(extra: Record<string, string> = {}): Promise<string> {
 
 function events(kind: string): Json[] {
   const rows = orca.calls.flatMap((args) =>
-    args[1] === "send" && args.includes("--payload") ? [{ ...(JSON.parse(args[args.indexOf("--payload") + 1]) as Json), text: args[args.indexOf("--body") + 1] }] : [],
+    args[1] === "send" && args.includes("--payload") ? [{ ...(JSON.parse(args[args.indexOf("--payload") + 1]) as Json), text: noticeHead(args[args.indexOf("--body") + 1]) }] : [],
   )
   return [...rows, ...queuedNotices(orchFile())].filter((row) => row.kind === kind)
 }

@@ -18,36 +18,34 @@ const TOTAL: Slack = { allow: { chars: 2000, long: 5 }, shrink: { chars: 5000, l
 
 // [글자 수, 긴 줄 수]
 const BASE: Record<string, [number, number]> = {
-  "SKILL.md": [12272, 0],
+  "SKILL.md": [12247, 0],
   "references/agent-selection.md": [8621, 1],
-  "references/board.md": [8348, 14],
-  "references/cleanup.md": [9227, 1],
-  "references/doctor.md": [946, 0],
-  "references/feature-loop.md": [7877, 6],
+  "references/board.md": [8322, 14],
+  "references/cleanup.md": [9190, 1],
+  "references/doctor.md": [907, 0],
+  "references/feature-loop.md": [7861, 6],
   "references/feedback-review.md": [1310, 0],
   "references/gh-call-budget.md": [1513, 0],
   "references/heavy-checks.md": [2050, 0],
   "references/hooks.md": [4773, 0],
   "references/independent-review.md": [3029, 0],
-  "references/instance-distribution.md": [4309, 0],
+  "references/instance-distribution.md": [4291, 0],
   "references/knowledge-candidates.md": [2353, 0],
-  "references/launch.md": [28279, 23],
+  "references/launch.md": [28244, 22],
   "references/model-compare.md": [5295, 2],
   "references/model-prices.md": [2371, 0],
   "references/night-log.md": [936, 0],
   "references/onboarding.md": [2264, 1],
   "references/overlay.md": [17065, 3],
-  "references/replying.md": [29009, 37],
   "references/requests.md": [16230, 18],
   "references/shared-fragments.md": [1219, 1],
-  "references/spec-writing.md": [22101, 17],
+  "references/spec-writing.md": [22054, 17],
   "references/study-candidates.md": [1203, 0],
   "references/unattended.md": [4367, 1],
-  "references/user-report.md": [2335, 0],
-  "references/verification.md": [5849, 1],
-  "references/waiting.md": [15480, 0],
+  "references/user-report.md": [2318, 0],
+  "references/verification.md": [5778, 0],
 }
-const BASE_TOTAL: [number, number] = [220750, 126]
+const BASE_TOTAL: [number, number] = [175935, 87]
 const RAISED: Record<string, { chars: number; long: number; reason: string }> = {}
 
 export function measure(text: string): Size {

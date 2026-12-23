@@ -15,7 +15,7 @@ import { ruleBodies } from "../../scripts/lib/spec/common-rules.ts"
 const read = (relative: string) => readFileSync(fileURLToPath(new URL(relative, import.meta.url)), "utf8")
 
 test("설정을 바꾸라는 안내는 config 명령으로 이어진다", () => {
-  for (const name of ["overlay", "replying", "heavy-checks", "board", "hooks", "cleanup", "spec-writing"]) {
+  for (const name of ["overlay", "heavy-checks", "board", "hooks", "cleanup", "spec-writing"]) {
     assert.match(read(`../../references/${name}.md`), /orch config set/, name)
   }
   const overlay = read("../../references/overlay.md")

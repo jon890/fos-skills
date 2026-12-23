@@ -377,7 +377,7 @@ describe("남은 일 판정", () => {
     const got = await call()
     assert.equal(got.code, 3)
     assert.deepEqual(got.sections["남은 일"], [`- task_d1 ${join(repo, "wt", "d1")} 작업 중`])
-    assert.deepEqual(got.sections["루프 상태"], ["- BUSY 남은 일 때문에 루프를 끄지 않았다. 다음: [남은 일]을 끝내고 다시 부른다. 그대로 끄려면 --force"])
+    assert.deepEqual(got.sections["루프 상태"], ["- BUSY 남은 일 때문에 루프를 끄지 않았다. 다음: [남은 일]을 끝내고 다시 부른다. 사용자가 강제로 끄라고 했을 때만 --force 를 붙인다"])
     assert.deepEqual(got.stopCalls, [])
     assert.equal(existsSync(state("loop-runs", "r1.json")), true)
   })

@@ -2,6 +2,8 @@
 import { parseArgs } from "node:util"
 import { mainCheckout } from "../lib/git.ts"
 import { dropLaunchWait, launchWaits } from "../lib/launch/launch-queue.ts"
+import { renderHelp, usageLine } from "../lib/help/format.ts"
+import { WAIT_DROP, WAIT_LIST } from "../lib/help/worker.ts"
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 
 export async function main([command, ...args]: string[]): Promise<number> {
@@ -11,7 +13,7 @@ export async function main([command, ...args]: string[]): Promise<number> {
   })
   const repo = mainCheckout(values.repo ?? process.cwd())
   if (values.help) {
-    console.log("사용법: orch worker wait-list [--json] | orch worker wait-drop <id>")
+    console.log(renderHelp(command === "drop" ? WAIT_DROP : WAIT_LIST))
     return 0
   }
   if (command === "list") {
@@ -20,7 +22,7 @@ export async function main([command, ...args]: string[]): Promise<number> {
     else for (const row of rows) console.log(`${row.id} ${new Date(row.registeredAt).toISOString()} ${row.command} ${row.spec ?? row.args.join(" ")}`)
     return 0
   }
-  if (command !== "drop" || !values.id) throw new Error("사용법: orch worker wait-drop <id>")
+  if (command !== "drop" || !values.id) throw new Error(usageLine(WAIT_DROP))
   const guard = guardWrite(repo, "worker wait-drop", values["not-main"])
   if (guard.code !== 0) return guard.code
   if (!(await dropLaunchWait(repo, values.id))) {

@@ -31,6 +31,7 @@
 //     루프는 표를 고치지 않는다. 코디네이터가 작은 worker 로 PR 을 내 고친다(스펙 REQ3, DECISION16). 띄우기는 그동안에도 launch 가 새 세대로 바꾼다.
 //     tables 에 `stale:<행>:<옛>><새>` 와 `board:<새>` 로 알린 것을 둔다.
 // 테스트는 상태 파일, 시각, 명령 실행기, 알림을 주입한다. 실제 codex 와 gh 를 부르지 않는다.
+import { modelItemId } from "../core/model-names.ts"
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { withFileLock } from "../../../../modules/file-lock.ts"
@@ -65,8 +66,6 @@ type BoardResult = string | null | typeof BOARD_SKIPPED
 // decisions 는 그 저장소 보드에서 done 인 항목 id 와 보드 경로를 낸다. 보드가 없거나 읽지 못하면 빈 목록이다
 export type Decisions = () => { ids: Set<string>; via: string }
 export type WatchOptions = { stateFile?: string; now?: number; exec?: Exec; notify: (notice: Notice) => void; board?: (id: string, title: string) => BoardResult; decisions?: Decisions }
-
-export const modelItemId = (slug: string): string => `model-new-${slug.replace(/[^a-z0-9-]/g, "-")}`
 
 export function watchFile(): string {
   return join(machineDir(), "model-watch.json")

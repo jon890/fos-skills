@@ -74,14 +74,9 @@ import { holdForFix } from "../lib/board/fix-hold.ts"
 import { recordWorkerHold } from "../lib/advance/movement.ts"
 import { machineDir } from "../lib/machine/machine.ts"
 import { withOwnerLock } from "../lib/owner-lock.ts"
+import { renderHelp, usageError } from "../lib/help/format.ts"
+import { SEND } from "../lib/help/worker.ts"
 
-const USAGE = [
-  "사용법: send-to-worker.ts --dispatch ID (--body TEXT | --body-file FILE) [--reply-to MSG_ID | --no-reply] [--fix-pr PR [--take-over]] [--hold CONDITION] [--spec FILE] [--run RUN]",
-  "        send-to-worker.ts --dispatch ENDED_ID --spec FILE [--note TEXT] [--origin returned|stopped] [--run RUN] [--agent A --model M --effort E]",
-  "--fix-pr 는 활성 worker 에게 수정 요청을 보내기 전에 해당 PR 을 Draft 로 바꾼다.",
-  "--take-over 는 --fix-pr 의 기존 수정 요청을 새 worker 에게 넘긴다.",
-  "--hold 는 활성 worker 에게 다음 메시지를 보낼 때까지 재촉을 건너뛸 대기 조건을 적는다.",
-].join("\n")
 // 부를 때마다 읽는다. 함수로 부르면 모듈을 읽은 뒤에 바뀐 환경도 봐야 자식으로 띄우던 때와 같다
 const launchWorker = (): string => process.env.LAUNCH_WORKER || scriptPath("launch-worker")
 // 이 상태의 dispatch 는 reply 를 받는다. 나머지(completed, failed 같은 것)는 끝난 것이다
@@ -117,6 +112,13 @@ class OrcaFailed extends Error {
   }
 }
 
+// 끝난 worker 에게는 글이 전달되지 않는다. 새 일을 줄 방법을 줄 끝에 붙인다
+function endedLine(dispatch: string, status: string, noTerminal: boolean): string {
+  return noTerminal
+    ? `ENDED ${dispatch} ${status} no-terminal. 다음: 새 일이면 지시서를 써서 \`orch worker launch --spec <지시서> --worktree <폴더>\``
+    : `ENDED ${dispatch} ${status}. 다음: 새 일이면 지시서를 써서 \`orch worker send --dispatch ${dispatch} --spec <지시서>\`. 막혔다는 보고에는 답하지 않는다`
+}
+
 // 짧은 출력(진입점의 orch worker send)의 줄 규칙. docs/features/orch-cli/design.md 「짧은 출력 (PR2)」 의 worker send 행이다
 const SHORT_RULES: Rule[] = [
   [/^replied: (\S+) 에 답했다 \((\S+)\)\. 끝난 dispatch 라 깨우지 않았다/, (m) => `REPLIED ${m[1]} ${m[2] === "None" ? "-" : m[2]} no-wake`],
@@ -125,7 +127,7 @@ const SHORT_RULES: Rule[] = [
   [/^delivered: .*Orca 가 (\S+) 로 깨운다/, (m) => `DELIVERED ${m[1]}`],
   [/^relaunch: 끝난 (\S+) 의 터미널 (\S+) 에/, (m) => `RESUMED ${m[1]} ${m[2]}`],
   [/^restart: (\S+) 을 닫고/, (m) => `RESTARTED ${m[1]}`],
-  [/^ended: (\S+) 가 끝났(고|다)\(([^)]*)\)/, (m) => `ENDED ${m[1]} ${m[3]}${m[2] === "고" ? " no-terminal" : ""}`],
+  [/^ended: (\S+) 가 끝났(고|다)\(([^)]*)\)/, (m) => endedLine(m[1], m[3], m[2] === "고")],
   [/^(?:closed|retry|fallback|skipped|warning|note): (.*)/, (m) => `NOTE ${oneLine(m[1])}`],
   [/^send-to-worker: (.*)/, (m) => `FAIL ${oneLine(m[1])}`],
 ]
@@ -588,7 +590,7 @@ function parse(argv: string[]): Args | "help" | null {
     // `--body "-x"` 처럼 값이 - 로 시작해도 값으로 받는다
     values = parseArgs({ args: expandArgs(argv, options, names), options }).values as Record<string, string | boolean | undefined>
   } catch (e) {
-    err(`${USAGE}\nsend-to-worker: ${(e as Error).message}`)
+    err(usageError(SEND, `send-to-worker: ${(e as Error).message}`))
     return null
   }
   if (values.help) return "help"
@@ -597,7 +599,7 @@ function parse(argv: string[]): Args | "help" | null {
     return null
   }
   if (!values.dispatch) {
-    err(`${USAGE}\nsend-to-worker: --dispatch 가 필요하다`)
+    err(usageError(SEND, "send-to-worker: --dispatch 가 필요하다"))
     return null
   }
   if (values["fix-pr"] !== undefined && !/^[1-9][0-9]*$/.test(String(values["fix-pr"]))) {
@@ -654,7 +656,7 @@ async function send(argv: string[]): Promise<number> {
   const a = parse(argv)
   if (a === null) return 2
   if (a === "help") {
-    out(USAGE)
+    out(renderHelp(SEND))
     return 0
   }
   if (a.body && a.bodyFile) {

@@ -16,6 +16,7 @@ import { memoryLoopRepo, must, tickCall } from "../../tests/helpers/loop-tick.ts
 import type { RunResult } from "../lib/proc.ts"
 import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
 import { withoutFollowUpTurn } from "../core/follow-up-turn.ts"
+import { noticeHead } from "../../tests/helpers/notice-head.ts"
 
 // 질문 조회와 worker-list 에 답하는 가짜 orca. orca.json 의 workers 를 내고 받은 인자를 orca-calls.jsonl 에 적는다
 // worker 에게 보내는 일은 진짜 send-to-worker 함수가 한다. worker-show 는 같은 workers 행으로 답하고, dispatch 에 보낸 send 는 send.jsonl 에 적는다
@@ -224,7 +225,7 @@ function events(): Json[] {
       : []
   ).flatMap((args: any) => {
     if (args[1] !== "send" || !args.includes("--payload")) return []
-    return [{ ...JSON.parse(args[args.indexOf("--payload") + 1]), text: args[args.indexOf("--body") + 1] }]
+    return [{ ...JSON.parse(args[args.indexOf("--payload") + 1]), text: noticeHead(args[args.indexOf("--body") + 1]) }]
   })
   return [...sent, ...queuedNotices(orchFile())]
 }
