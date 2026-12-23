@@ -2,7 +2,7 @@
 
 이 저장소의 스킬은 Claude Code 플러그인 `fos-skills` 로 설치한다([README 「설치와 갱신」](../README.md#설치와-갱신)).
 이 문서는 플러그인 배포의 구조와 orch 의 코어와 핸들러 경계를 소유한다.
-기능 개발은 [orch 의 기능 루프](../skills/orch/references/feature-loop.md)가 연결하고 문서 소유권은 [기능 문서 계약](../skills/spec/references/feature-docs.md)이 소유한다. 스킬 각각의 절차는 그 스킬의 `SKILL.md` 가 소유한다.
+기능 개발은 orch 의 기능 루프(`orch spec --help`)가 연결하고 문서 소유권은 [기능 문서 계약](../skills/spec/references/feature-docs.md)이 소유한다. 스킬 각각의 절차는 그 스킬의 `SKILL.md` 가 소유한다.
 
 ## 범위
 

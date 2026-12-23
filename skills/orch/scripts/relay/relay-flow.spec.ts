@@ -85,7 +85,7 @@ describe("원격 인스턴스의 질문을 맥에서 답한다", () => {
     const w = await relayWorld()
     const id = idOf((await ask(w)).stdout)
     const again = await ask(w)
-    assert.match(again.stdout, new RegExp(`^RELAY-SAME ${id}$`, "m"))
+    assert.match(again.stdout, new RegExp(`^RELAY-SAME ${id}\\. 다음: `, "m"))
     assert.equal(subjects(w, "[orch 질문] ").length, 1)
     ok(await syncA(w))
     const revised = await relay(w.b, "ask", "--revise", id, "--question", DECISION.replace("1일", "1주"))

@@ -1,6 +1,6 @@
 // 사람 없는 원격 인스턴스의 사용자 질문을 그 기능을 넘긴 맥으로 보내고 답을 돌려받는 명령(orch relay).
 // 설계: docs/features/orch/instance-distribution/design.md 「질문 전달(PR4)」. 흐름은 lib/distribution/relay.ts, 메시지 꼴은 core/relay.ts 가 소유한다.
-// 안내: references/unattended.md 「질문 전달」.
+// 언제 묻는지는 `orch relay --help` 다.
 //
 // 사용법:
 //   orch relay ask <항목> [--kind decision|confirm] (--question <글> | --question-file <파일>) [--dispatch <d> --message <질문 id>]   원격 인스턴스. 종류 기본은 decision

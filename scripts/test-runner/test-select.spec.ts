@@ -418,7 +418,7 @@ describe("실행 중에 명령을 찾는 테스트 선택", () => {
   })
 
   test("관계없는 문서나 명령을 바꾸면 실행 중에 다른 명령을 부르는 검사를 고르지 않는다", () => {
-    for (const file of ["skills/orch/references/feature-loop.md", "skills/orch/scripts/doctor/install-cli.ts", "skills/plan/scripts/plan.ts", "skills/orch/scripts/queue/gate.spec.ts"]) {
+    for (const file of ["skills/orch/references/model-prices.md", "skills/orch/scripts/doctor/install-cli.ts", "skills/plan/scripts/plan.ts", "skills/orch/scripts/queue/gate.spec.ts"]) {
       assert.deepEqual(pick([file]).tests, [], file)
     }
   })

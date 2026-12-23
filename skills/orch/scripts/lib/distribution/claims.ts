@@ -134,8 +134,8 @@ export function currentLogin(cwd: string): string {
 
 export function selfMac(): SelfMac {
   const policy = loadMachinePolicy()
-  if (!policy.ok) throw new ClaimError(`${policy.error}. 맡음과 인계는 머신 정책의 self 칸이 필요하다(skills/orch/references/instance-distribution.md)`)
-  if (!policy.value.self) throw new ClaimError("머신 정책에 self 칸(이 인스턴스의 id, name)이 없다. skills/orch/references/instance-distribution.md 「설정」 을 따라 더한다")
+  if (!policy.ok) throw new ClaimError(`${policy.error}. 맡음과 인계는 머신 정책의 self 칸이 필요하다(orch distribute --help)`)
+  if (!policy.value.self) throw new ClaimError("머신 정책에 self 칸(이 인스턴스의 id, name)이 없다. orch distribute --help 의 상대 등록을 따라 더한다")
   return policy.value.self
 }
 

@@ -1,5 +1,5 @@
 // 보드 항목에 연결한 GitHub 이슈의 맡음, 놓음을 하고 보드의 맡은 쪽 표시(claim 칸)를 이슈 판정에 맞춘다.
-// 판정과 댓글 꼴은 lib/distribution/claims.ts, 동작 안내는 references/instance-distribution.md 「맡음과 인계」 가 소유한다.
+// 판정과 댓글 꼴은 lib/distribution/claims.ts, 사용법은 `orch board claim --help` 다.
 //
 // 사용법:
 //     board-claim.ts claim <항목> [--check] [--repo DIR] [--board PATH]

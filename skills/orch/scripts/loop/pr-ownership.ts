@@ -1,3 +1,4 @@
+// 상대 인스턴스를 등록한 저장소에서 이 인스턴스가 띄웠거나 맡은 브랜치의 PR 만 충돌 알림과 자동 머지 대상으로 고른다. 건너뛴 PR 은 loop.log 의 PEER-PR-SKIP 으로 본다.
 import { parseIssueUrl, readClaims } from "../lib/distribution/claims.ts"
 import { readRecords, recordedAtOf } from "../lib/distribution/handoff-records.ts"
 import { launchHistory } from "../lib/launch/launch-history.ts"

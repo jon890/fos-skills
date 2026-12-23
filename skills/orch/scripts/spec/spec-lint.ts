@@ -56,7 +56,7 @@
 //                                                  커밋하지 않은 스펙은 절대경로(`~/` 는 홈)로 적고 디스크에서 읽는다. 경로는 백틱으로 감싸도 된다.
 //                                                  괄호 앞 띄어쓰기는 받는다
 //                   `루프를 쓴다(스펙: 새로 쓴다)` 스펙 파일을 보지 않는다. 그 worker 는 spec 단계부터 하고 확인 전에는 plan 과 구현을 하지 않는다
-//                   `루프 없이: <이유>`           이유가 비면 막는다. 이유가 타당한지는 보지 않는다(코디네이터가 feature-loop 기준표로 정한다)
+//                   `루프 없이: <이유>`           이유가 비면 막는다. 이유가 타당한지는 보지 않는다(코디네이터가 `orch spec --help` 의 기준으로 정한다)
 //                 `리뷰 PR:` 줄(lib/review/review.ts 의 reviewPrOfSpec)이나 머리의 `중간 과정:` 줄(lib/spec/spec.ts 의 interimOf)이 있는 지시서와
 //                 --active 지시서는 보지 않는다. 기능 구현이 아니거나 이미 떠 있다.
 //                 확인받은 스펙 없이 기능 구현 worker 를 띄우는 일을 막는다. 지침만으로는 바쁠 때 건너뛰었다
@@ -1041,7 +1041,7 @@ function selectionErrors(spec: Spec, repo: string): Draft[] {
   return selectionVerdict(spec.text, repo).map((error) => draft(spec.name, line, "선택", `${error}. 형식: ${format}`))
 }
 
-// 머리 주석의 「루프」. 첫 줄 꼴과 스펙 확인 줄 규칙은 기능 루프(references/feature-loop.md)와 plan 의 check_feature.ts 를 따른다
+// 머리 주석의 「루프」. 첫 줄 꼴과 스펙 확인 줄 규칙은 지시서 틀(templates/spec-work.md)의 loop 칸 안내와 plan 의 check_feature.ts 를 따른다
 const LOOP_FORMAT = "`루프를 쓴다(스펙: <경로>)`, `루프를 쓴다(스펙: 새로 쓴다)`, `루프 없이: <이유>`"
 const LOOP_NONE = /^루프 없이\s*:(.*)$/
 const LOOP_NEW = "새로 쓴다"

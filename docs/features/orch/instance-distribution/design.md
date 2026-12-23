@@ -24,7 +24,7 @@ PR2 는 [이슈 추적](../issue-tracking/design.md)의 `lib/issues.ts`(이슈 �
 | REQ18 | PR4. `core/distribute.ts` 의 `pickInstance` 에서 사람 없는 인스턴스의 단계 조건(`needs-decision`)을 뺀다. 후보는 상한과 REQ4 의 조건만으로 고른다. 기능 단계, 스펙 확인, 기술 설계, 작은 고침 여부를 읽는 코드(`decided`, `hasDesignSection`, `isLoopNone`)도 지운다. 머신 설정 인스턴스 항목의 `unattended` 키는 옛 설정을 깨지 않게 받기만 하고 쓰지 않는다. 지시서 본문(`specs` 칸)은 지금처럼 모든 자동 인계에 담는다 |
 | REQ11 | PR3. 원격 인스턴스 Orca 서버를 맥 Orca 에 환경으로 등록하고(준비 목록), 그 위에 Claude 코디네이터 세션을 띄운 뒤 그 세션 안에서 `orch loop start` 를 부른다. 맥 쪽 경계 훅과 래퍼의 조회 차단은 바꾸지 않는다 |
 | REQ12 | PR3 의 되돌림을 PR4 가 대신한다. 원격 인스턴스 코디네이터가 새 명령 `orch relay ask <항목>` 으로 결정 블록이나 스펙 확인 요청을 그 기능을 넘긴 맥에 `[orch 질문]` 메시지로 보낸다. 기능과 worker 는 그대로 두고, 질문한 worker 는 상주 루프의 수락 답으로 기다린다. 맥은 `--sync` 가 받아 승인 카드를 올리고 코디네이터에게 알리며, 맥 코디네이터가 사용자에게 물은 뒤 `orch relay answer` 로 답을 보낸다. 원격 쪽 `--sync` 가 받은 답을 질문한 worker 에게 전한다. 되물음은 같은 질문 번호의 다음 버전(`rev`)으로 오간다 |
-| REQ13 | PR3 의 머지 전 검사와 루프 자동 머지를 그대로 쓴다. 검사가 사람 판단으로 보류하면 PR4 부터는 `--return` 대신 `orch relay ask` 로 맥에 묻는다. 코드 변경은 없고 `references/unattended.md` 의 안내만 바뀐다 |
+| REQ13 | PR3 의 머지 전 검사와 루프 자동 머지를 그대로 쓴다. 검사가 사람 판단으로 보류하면 PR4 부터는 `--return` 대신 `orch relay ask` 로 맥에 묻는다. 코드 변경은 없고 사람 없는 인스턴스 안내(`orch relay --help`)만 바뀐다 |
 | REQ19 | PR4. 질문, 답, 받음, 닫힘, 가져오기를 두 맥 인계와 같은 Orca 메시지(`orchestration send --on`, 경계 래퍼 통과)로만 보낸다. 메시지 꼴은 새 `core/relay.ts` 가, 처리는 기존 `--sync` 가 맡는다. 질문 번호는 받은 인계 번호 뒤에 순번을 붙여(`<인계 번호>-q<n>`) 어느 기능의 몇째 질문인지 알아본다 |
 | REQ20 | PR4. 질문 기록(`state/relay/<질문 번호>.json`)에 보낸 시각, 다시 보낸 시각, 받음 회신 시각을 둔다. 상주 루프의 새 `relaySyncTick` 이 분배 설정과 관계없이 `--sync` 와 `relayTick` 을 불러, 30분 뒤 한 번 다시 보내고 그 뒤 30분에도 회신이 없으면 원격 보드 항목에 맥 무응답을 표시한다. 주소 변경을 받으면 끝나지 않은 질문과 답을 새 주소로 다시 보낸다. 같은 번호, 버전, 해시의 메시지가 다시 오면 기록과 카드를 새로 만들지 않고 받음만 다시 보낸다. 다시 띄운 worker 가 같은 결정을 다시 물으면 같은 번호를 쓴다. 넘김 장부는 이슈가 닫힐 때까지 그 기능을 세므로 답을 기다리는 기능도 상한을 차지한다 |
 | REQ21 | PR4. `orch relay ask` 와 `orch relay answer` 가 보내기 전에 본문을 비공개 낱말 검사에 넣고, 걸리면 보내지 않고 걸린 자리를 내며 1 로 끝난다. 코디네이터가 풀어 쓴 뒤 다시 부른다. 두 번째도 걸리면 `ask --fallback` 은 고정 문장 알림만 보내고, `answer` 는 원격 인스턴스 세션에서 답하라는 안내 줄을 낸다 |
@@ -212,7 +212,7 @@ PR2 의 "REQ18 의 단계 조건"(기준 브랜치의 스펙 확인과 기술 �
 머신 설정에 `machine` 절을 더한다. `machine.unattended`(참, 거짓, 기본 거짓)는 원격 인스턴스에서만 참으로 둔다.
 
 - 참이면 `capacity.worker_max` 의 기본값이 3 이다. 설정에 값이 있으면 그 값을 쓴다.
-- 참이면 코디네이터 안내(`references/unattended.md`)를 따른다. PR3 에서는 사용자 결정 질문을 받는 즉시 `--return` 을 부르게 했다. PR4 부터는 "질문 전달(PR4)" 절대로 맥에 질문을 전하고 기다린다.
+- 참이면 코디네이터는 `orch relay --help` 의 안내를 따른다. PR3 에서는 사용자 결정 질문을 받는 즉시 `--return` 을 부르게 했다. PR4 부터는 "질문 전달(PR4)" 절대로 맥에 질문을 전하고 기다린다.
 - 참이면 비공개 낱말 목록(`~/.config/orch/private-words.txt`)이 없을 때 `--return` 의 push, 인계 요약, 이슈 만들기, 질문 전달(PR4)을 모두 하지 않는다.
 - 참이면 밤사이 기록(폴더 역할 기능의 `orch night`)을 쓰지 않는다(PR4, DECISION29).
 
@@ -410,7 +410,7 @@ PR2 의 `distributeTick` 은 분배가 꺼졌거나 설정이 틀리면 `--sync`
 | 인계 준비 표시 | `completion-watch` 테스트에 `preparing` 기록이 있는 항목의 완료 보고를 넣어 되돌리지 않고 한 번 알리는지, 표시가 없으면 지금처럼 되돌리는지 본다. `--prepare` 뒤 `--summary` 가 같은 번호로 이어 가는지, `--cancel` 이 `preparing` 만 지우는지, 장부가 `preparing` 을 세지 않는지 본다 |
 | REQ6 | 가짜 `gh` 로 분배 진입점의 제목과 본문(스펙 있음, 없음, 목표 절 없음), 비공개 낱말에 걸린 제목, 낱말 목록 없음, 브랜치 없는 인계의 송수신을 본다 |
 | REQ18 | `core/distribute.ts` 표 기반 테스트에서 사람 없는 인스턴스도 상한과 REQ4 조건만으로 골라지는지, 스펙 확인 전 단계와 지시서 읽기 실패도 넘어가는지, `needs-decision` 이유가 더는 나오지 않는지, 머신 설정의 `unattended` 키가 있어도 설정 오류가 아닌지 본다. 되돌아온 기능이 새로 등록한 띄우기여도 `received` 로 남는지 본다 |
-| REQ12, REQ13 | `handoff-world.ts` 의 두 상태 폴더와 가짜 Orca 로 원격의 `relay ask` 부터 맥의 카드, `relay answer`, 원격의 답 적용과 worker 전달까지 한 번에 돌린다. 결정 블록 5개 거절, 답 줄 누락 `MISSING`, 확인 요청의 주소 없음 거절, 되물음의 다음 버전, 받은 인계 기록이 없는 항목의 거절을 본다. 머지 보류는 `references/unattended.md` 안내라 문서 대조로 본다 |
+| REQ12, REQ13 | `handoff-world.ts` 의 두 상태 폴더와 가짜 Orca 로 원격의 `relay ask` 부터 맥의 카드, `relay answer`, 원격의 답 적용과 worker 전달까지 한 번에 돌린다. 결정 블록 5개 거절, 답 줄 누락 `MISSING`, 확인 요청의 주소 없음 거절, 되물음의 다음 버전, 받은 인계 기록이 없는 항목의 거절을 본다. 머지 보류는 `orch relay --help` 안내라 문서 대조로 본다 |
 | REQ19 | `core/relay.ts` 의 메시지 꼴 왕복 테스트와 틀린 꼴 거절, 등록하지 않은 장치나 다른 인계의 상대가 보낸 메시지를 `--sync` 가 건너뛰는지 본다. 경계 래퍼 테스트(`multi-mac-policy.spec.ts`)는 바꾸지 않고 그대로 통과해야 한다 |
 | REQ20 | 시계를 바꿔 가며 30분 다시 보내기, 60분 무응답 표시와 보드 단계, 늦게 온 받음 뒤 표시 되돌림, 맥 답과 닫힘 알림과 가져오기의 다시 보내기, 주소 변경 뒤 `resendDue` 가 지금 경계 설정의 주소로 가는지 본다. 같은 번호, 버전, 해시의 중복이 카드 하나와 기록 하나로 남는지, 낮은 버전이 `stale` 인지, 정리 뒤에도 순번이 다시 쓰이지 않는지, 같은 해시의 다시 묻기가 `RELAY-SAME` 인지 본다. 끝난 dispatch 의 `no-wake` 나 `ENDED` 에서 `RELAY-ANSWER` 가 나고 다시 뜬 루프에서 한 번 더 나는지 본다. 분배를 끈 저장소와 GitHub 에 연결되지 않는 틱에서도 `relaySyncTick` 이 질문을 받는지 본다 |
 | REQ21 | 비공개 낱말 목록 고정본으로 `ask` 와 `answer` 가 보내지 않고 자리만 내는지, `--fallback` 이 고정 문장만 보내는지, 맥의 두 번째 걸림이 안내 줄을 내고 카드를 열어 두는지 본다 |
@@ -427,13 +427,13 @@ PR2 의 `distributeTick` 은 분배가 꺼졌거나 설정이 틀리면 `--sync`
 
 | 기능 | 고칠 파일과 내용 | PR |
 | --- | --- | --- |
-| 두 맥 협업 | [design.md](../multi-mac/design.md) "인터페이스와 데이터" 의 "브랜치 없이 이슈만 다시 배정하는 동작은 이 인계에 포함되지 않는다" 를 브랜치 없는 인계로 고치고, 저장소 설정의 상대를 목록으로 적는다. `skills/orch/references/instance-distribution.md` 에 분배를 켠 저장소의 루프 `--sync` 와 상대 여럿을 적는다 | PR2 |
-| 두 맥 협업 | [design.md](../multi-mac/design.md) "실패와 일관성" 의 시작과 송신 행에 송신 상태 `preparing` 과 되돌리기 금지를 더하고, `references/instance-distribution.md` "맡음과 인계" 에 `--prepare` 순서를 적는다 | PR2 |
-| 두 맥 협업 | 상대 코디네이터를 알아보는 방법(DECISION16)을 [design.md](../multi-mac/design.md) "훅과 설정" 과 `references/instance-distribution.md` "설정" 에 반영한다 | PR3 |
+| 두 맥 협업 | [design.md](../multi-mac/design.md) "인터페이스와 데이터" 의 "브랜치 없이 이슈만 다시 배정하는 동작은 이 인계에 포함되지 않는다" 를 브랜치 없는 인계로 고치고, 저장소 설정의 상대를 목록으로 적는다. 인스턴스 분배 안내에 분배를 켠 저장소의 루프 `--sync` 와 상대 여럿을 적는다 | PR2 |
+| 두 맥 협업 | [design.md](../multi-mac/design.md) "실패와 일관성" 의 시작과 송신 행에 송신 상태 `preparing` 과 되돌리기 금지를 더하고, 인계 안내(`orch board handoff --help`)에 `--prepare` 순서를 적는다 | PR2 |
+| 두 맥 협업 | 상대 코디네이터를 알아보는 방법(DECISION16)을 [design.md](../multi-mac/design.md) "훅과 설정" 과 상대 등록 안내(`orch distribute --help`)에 반영한다 | PR3 |
 | 이슈 추적 | [design.md](../issue-tracking/design.md) 에 분배 진입점(위 표)과, 받은 인계로 맡은 이슈를 연결 상태로 기록하는 규칙을 더한다 | PR2 |
 | 맥 전체 부하 | 무거운 검사 안내 "원격 실행" 에 Gradle 과 브라우저 준비를 더하고, `local_only` 예시의 `playwright` 를 화면 비교 검사 예로 바꾼다. 대기 목록 항목의 새 칸은 `lib/launch-queue.ts` 머리 주석에 적는다 | PR1, PR2 |
-| 두 맥 협업 | [design.md](../multi-mac/design.md) "인터페이스와 데이터" 의 메시지 목록에 질문 전달 제목 넷과 `[orch 가져오기]` 를 더하고, 경계가 여는 호출은 그대로라고 적는다. `skills/orch/references/instance-distribution.md` 의 `--return` 줄을 가져오기 전용으로 고치고 `--pull` 과 `orch relay` 를 더한다. 되돌림 안내("되돌림은 사람 없는 인스턴스의 코디네이터가 사용자 결정 질문을 받았을 때 쓴다")는 지운다 | PR4 |
-| 사람 없는 인스턴스 안내 | `skills/orch/references/unattended.md` 의 "받는 일" 에서 단계 제한을 지우고, "사용자 결정이 필요할 때" 를 `orch relay ask` 절차로 바꾼다. "되돌림이 실패했을 때" 는 가져오기가 실패했을 때로 바꾸고, 밤사이 기록을 쓰지 않는다는 줄을 "하지 않는 일" 에 더한다. 설계 절 이름 "홈서버 코디네이터" 를 가리키는 글(이 문서, `board/board-handoff.ts`, `lib/address-notice.ts` 머리 주석)을 지금 절 이름으로 고친다 | PR4 |
+| 두 맥 협업 | [design.md](../multi-mac/design.md) "인터페이스와 데이터" 의 메시지 목록에 질문 전달 제목 넷과 `[orch 가져오기]` 를 더하고, 경계가 여는 호출은 그대로라고 적는다. 인계 안내의 `--return` 줄을 가져오기 전용으로 고치고 `--pull` 과 `orch relay` 를 더한다. 되돌림 안내("되돌림은 사람 없는 인스턴스의 코디네이터가 사용자 결정 질문을 받았을 때 쓴다")는 지운다 | PR4 |
+| 사람 없는 인스턴스 안내 | `orch relay --help` 안내의 "받는 일" 에서 단계 제한을 지우고, "사용자 결정이 필요할 때" 를 `orch relay ask` 절차로 바꾼다. "되돌림이 실패했을 때" 는 가져오기가 실패했을 때로 바꾸고, 밤사이 기록을 쓰지 않는다는 줄을 "하지 않는 일" 에 더한다. 설계 절 이름 "홈서버 코디네이터" 를 가리키는 글(이 문서, `board/board-handoff.ts`, `lib/address-notice.ts` 머리 주석)을 지금 절 이름으로 고친다 | PR4 |
 | 결정 질문 중계 | `skills/orch/references/replying.md` 에 원격 인스턴스 질문(`RELAY-QUESTION`)도 맥 worker 질문과 같은 절차로 묻고 `orch relay answer` 로 답한다는 절과, `RELAY-CLOSED`, `RELAY-LATE`, `RELAY-UNACKED`, `RELAY-ANSWER-BLOCKED` 의 할 일을 더한다 | PR4 |
 | 폴더 역할(밤사이 기록) | [spec.md](../orch-folder-roles/spec.md) REQ6 과 [design.md](../orch-folder-roles/design.md) "밤사이 기록" 에 사람 없는 원격 인스턴스는 기록과 아침 처리를 하지 않는다는 규칙(이 설계 DECISION29)을 더한다. 코드는 `orch night` 과 훅, 루프 단계, doctor 줄이 `machine.unattended` 를 보고 멈추게 한다. 밤사이 기록 구현 PR 과 PR4 가운데 나중에 머지되는 쪽이 넣는다 | PR4 |
 | 설정 스키마 | [data-schema.md](../../../data-schema.md) 에 `remote.jdk`, `remote.browsers`(PR1), 머신 설정 `distribute` 와 저장소 `distribute`, 경계 설정 `peers`, 머신 폴더 넘김 장부(PR2), 머신 설정 `machine`(PR3), 질문 기록 `state/relay/`(PR4)를 더하고, 머신 설정 인스턴스 항목의 `unattended` 를 쓰지 않는 키로 적는다(PR4) | PR1, PR2, PR3, PR4 |
@@ -444,7 +444,7 @@ PR4 하나로 REQ12, REQ13, REQ18 의 변경과 REQ19 부터 REQ24 까지를 낸
 
 - 새 파일: `core/relay.ts`, `core/decision-blocks.ts`, `lib/relay-records.ts`, `lib/relay.ts`, `relay/orch-relay.ts` 와 각 테스트.
 - 고칠 코드: `board/board-handoff.ts`(질문 전달 제목 넘기기, `--pull`, `--return` 제한, 주소 변경 때 `resendDue`), `lib/handoff-records.ts`(가져오기 메시지 꼴, `pullRequestedAt`), `core/distribute.ts` 와 `lib/distribute.ts`(단계 조건 지우기, `received` 예외 지우기, `--sync` 조건, `relayTick` 부르기), `worker/worker-ask.ts`(결정 블록 함수를 새 core 모듈에서 읽기), `lib/commands.ts`(명령 등록), `loop/steps/distribute.ts`(`relaySyncTick` 을 먼저 부르고 GitHub 에 연결되지 않는 틱에도 그것만 부르기), `cleanup/steps/state.ts`(`state/relay/` 정리). `worker/send-to-worker.ts` 와 `lib/questions.ts` 는 고치지 않고 프로세스와 기존 함수로 부른다.
-- 고칠 문서: `references/unattended.md`, `references/instance-distribution.md`, `references/replying.md`, [두 맥 협업 설계](../multi-mac/design.md), [설정 스키마](../../../data-schema.md), 그리고 이 설계를 절 이름으로 가리키는 머리 주석.
+- 고칠 문서: 사람 없는 인스턴스 안내, 인스턴스 분배 안내, 답하기 안내, [두 맥 협업 설계](../multi-mac/design.md), [설정 스키마](../../../data-schema.md), 그리고 이 설계를 절 이름으로 가리키는 머리 주석.
 - 밤사이 기록 코드(`orch night`, 아침 처리 훅, 루프 단계, doctor 줄)의 `machine.unattended` 멈춤은 밤사이 기록 구현이 먼저 머지됐을 때만 PR4 에 넣는다. 아니면 그 구현 PR 이 이 설계 DECISION29 를 따른다.
 - 바꾸지 않는 것: 경계 래퍼와 머신 정책 판정, 넘김 장부의 세기와 끝내기, 인계 요청과 회신의 메시지 꼴, 승인 카드 파일 꼴.
 - 배포 순서: 맥을 먼저 올리고 원격 인스턴스를 올린다. 둘 다 올리기 전에는 원격 코디네이터의 안내를 바꾸지 않는다. 안내는 플러그인과 함께 배포되므로, 원격 쪽에서 `orch relay ask` 가 맥에서 받음을 받지 못하면 무응답 표시로 알 수 있다.

@@ -146,7 +146,7 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
 
   "issues.enabled": `${BOOL}. 켤 때 이미 있는 기능 항목은 기존 항목으로 남아 이슈를 자동으로 만들지 않는다`,
   "issues.scope": "타입: feature 나 all",
-  "issues.link_from_task": BOOL,
+  "issues.link_from_task": `${BOOL}. 다른 인스턴스에서 받은 기능에도 적용한다. 받는 저장소에서 꺼져 있으면 업무에서 연결한 이슈는 끝나도 열린 채로 남는다`,
   "issues.project": "타입: <owner>/<번호> 문자열",
   "distribute.enabled": `${BOOL}. 인스턴스별 상한과 대기 시간은 머신 설정(orch config show --machine distribute)이 둔다`,
   "distribute.instances": "타입: 겹치지 않는 인스턴스 id 문자열 목록",
