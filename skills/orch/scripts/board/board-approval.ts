@@ -303,7 +303,7 @@ async function run(argv: string[]): Promise<number> {
   if (entry.preview && facts.previewSha !== entry.preview.sha256) return reject(id, "미리보기가 바뀜")
   if (facts.askedVersion !== null && facts.askedVersion !== entry.version) return reject(id, "버전이 다름")
   // 지식 카드의 승인은 보내기(lib/records/knowledge.ts 의 sendBundle)가 확인본을 적은 뒤에만 쓴다. 여기서 먼저 쓰면 그 승인으로 보낼 수 없다
-  if (!v.peek && entry.state === "approved" && entry.preview) {
+  if (!v.peek && entry.preview) {
     const key = ownCardKey(repo, id)
     const day = key ? readKnowledgeState(repo).days[key] : undefined
     if (day && !day.approved && !day.delivery && day.pending?.version !== entry.version) return reject(id, "지식 묶음은 보내기 명령이 확인함")
