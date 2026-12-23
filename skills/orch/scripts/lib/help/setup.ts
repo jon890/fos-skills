@@ -32,7 +32,7 @@ export const PATHS_GUIDE = `폴더마다 담는 것과 지우는 때(기한은 �
   tmp: 한 번 쓰는 파일(PR 본문 초안, 조사 결과)
   from-workers: worker 가 돌려주는 파일. pr-<번호>/ 는 PR 이 닫히면, pending/<워크트리 이름>/ 은 워크트리가 없어지고 handoff_days 뒤. 옮기지 않은 지식 파일이 든 knowledge/ 는 남긴다
   previews: 사용자가 볼 미리보기. 승인 카드는 <보드 항목 id>/. 카드가 닫히고 30분 뒤나 folder_days 뒤. 끝나지 않은 보드 항목의 것은 남긴다
-  data: 여러 날 쓰는 자료. <보드 항목 id>/. 마지막으로 바뀌고 handoff_days 뒤. 진행 중(doing)이거나 대기 중(wait)인 항목의 것은 남긴다
+  data: 여러 날 쓰는 자료. <보드 항목 id>/. 마지막으로 바뀌고 handoff_days 뒤. 끝나지 않은(doing, wait, decide) 항목의 것은 남긴다
   specs: 지시서와 그 자료(<지시서 이름>/). 워크트리를 정리할 때나 specs_days 뒤. spec-common.md 는 남긴다
   queue, state: 명령의 로그와 기록. queue_days, state_days 뒤
   night-log: 아침 처리 뒤. knowledge, study, feedback: 기한으로 지우지 않는다
