@@ -32,7 +32,7 @@ import { boardIdOf, boardNewOf, boardNoneOf, branchesOf, featureFolderOf, featur
 import { readSpecFrontmatter, specDiagnostics } from "../spec/spec-frontmatter.ts"
 import { noPrInstruction } from "../spec/completion.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
-import type { WorkerRole } from "../../core/board-workers.ts"
+import type { WorkerRole, WorkerRow } from "../../core/board-workers.ts"
 import { reviewPrOfSpec, isReviewItem, reviewOriginsByItem } from "../review/review.ts"
 import { launchHistory } from "../launch/launch-history.ts"
 import { github, jsonResult } from "../github/port.ts"
@@ -73,14 +73,10 @@ export function artifactBoardId(repo: string, text: string, worktree: string, na
   if (fresh) return newBoardItemId(repo, worktree, name)
   try {
     const file = boardPath(repo)
-    const items = itemsOfRepo(repo, file, readBoard(file))
+    const items = readBoard(file).filter((item) => item.status !== "decide")
     if (document.meta.pr === undefined) return null
     const pr = String(document.meta.pr)
-    return (
-      latest(items.filter((item) => item.status !== "decide" && prNumbers(item.pr).has(pr)))?.id ??
-      latest(items.filter((item) => item.status !== "decide" && prNumbers(item["merged-pr"]).has(pr)))?.id ??
-      null
-    )
+    return latest(itemsWithPr(repo, file, items, pr))?.id ?? latest(itemsWithPr(repo, file, items, pr, "merged-pr"))?.id ?? null
   } catch {
     return null
   }
@@ -112,12 +108,36 @@ export function boardOwnership(repo: string, items: Record<string, unknown>[]): 
 // 보드를 함께 쓰는 저장소 가운데 이 저장소의 항목만 남긴다. PR 번호는 저장소마다 따로 매겨져, 번호로 항목을 찾는 곳은 먼저 이 함수로 좁힌다.
 //   feature-repo 칸이 있으면 그 저장소의 항목이다.
 //   칸이 없으면 이 저장소가 띄운 worker 줄이 있는 항목과, 보드 파일이 이 저장소에 있을 때의 모든 항목이다. 저장소를 알 수 없는 항목은 보드가 있는 저장소의 것이다.
-// 보드가 git 저장소 밖에 있으면 주인 저장소가 없어 칸이 없는 항목을 모두 남긴다
-export function itemsOfRepo<T extends Record<string, unknown>>(repo: string, file: string, items: T[]): T[] {
+// 보드가 git 저장소 밖에 있으면 주인 저장소가 없어 칸이 없는 항목을 모두 남긴다.
+// byRows 는 번호만 알고 PR 의 브랜치를 모르는 호출이 쓴다. 보드가 이 저장소에 있어도 다른 저장소가 띄운 줄만 있는 항목은 뺀다
+export function itemsOfRepo<T extends Record<string, unknown>>(repo: string, file: string, items: T[], opts: { byRows?: boolean } = {}): T[] {
   const root = mainCheckout(repo)
   const owner = boardOwner(file)
-  const ownItems = owner === null || owner === root ? null : boardOwnership(repo, items).ownItems
-  return items.filter((item) => (item["feature-repo"] ? item["feature-repo"] === root : ownItems === null || ownItems.has(String(item.id))))
+  const guest = owner !== null && owner !== root
+  const { ownItems, foreignWorktrees } = guest || opts.byRows ? boardOwnership(repo, items) : { ownItems: new Set<string>(), foreignWorktrees: new Set<string>() }
+  const theirs = (item: T): boolean => {
+    const rows = boardWorkerRows(item)
+    return rows.length > 0 && rows.every((row) => foreignWorktrees.has(row.worktree))
+  }
+  return items.filter((item) => (item["feature-repo"] ? item["feature-repo"] === root : guest ? ownItems.has(String(item.id)) : !theirs(item)))
+}
+
+// 다른 저장소가 띄운 줄에만 걸린 PR 번호. 이 저장소의 같은 번호 PR 이 아니다
+export function foreignPrs(item: Record<string, unknown>, foreign: (row: WorkerRow) => boolean): Set<string> {
+  const rows = boardWorkerRows(item)
+  const own = new Set(rows.filter((row) => !foreign(row)).flatMap((row) => [...prNumbers(row.pr)]))
+  return new Set(
+    rows
+      .filter(foreign)
+      .flatMap((row) => [...prNumbers(row.pr)])
+      .filter((pr) => !own.has(pr)),
+  )
+}
+
+// 그 칸에 이 저장소의 그 PR 이 든 항목
+function itemsWithPr(repo: string, file: string, items: BoardItem[], pr: string, field: "pr" | "merged-pr" = "pr"): BoardItem[] {
+  const { foreignWorktrees } = boardOwnership(repo, items)
+  return itemsOfRepo(repo, file, items, { byRows: true }).filter((item) => prNumbers(item[field]).has(pr) && !foreignPrs(item, (row) => foreignWorktrees.has(row.worktree)).has(pr))
 }
 
 // 다른 저장소가 띄운 worker 줄과 그 줄에만 걸린 PR 번호를 뺀 사본. 한 항목을 여러 저장소가 나눠 쓸 때 남의 PR 번호로 찾지 않게 한다.
@@ -132,8 +152,7 @@ function withoutForeignRows(repo: string, file: string, items: BoardItem[], bran
     const foreign = rows.filter((row) => foreignWorktrees.has(row.worktree) && (strict || (branch && row.branch && row.branch !== branch && row.worktree !== worktree)))
     if (foreign.length === 0) return item
     const kept = rows.filter((row) => !foreign.includes(row))
-    const own = new Set(kept.flatMap((row) => [...prNumbers(row.pr)]))
-    const theirs = new Set(foreign.flatMap((row) => [...prNumbers(row.pr)]).filter((pr) => !own.has(pr)))
+    const theirs = foreignPrs(item, (row) => foreign.includes(row))
     const copy: BoardItem = { ...item, workers: kept, pr: [...prNumbers(item.pr)].filter((pr) => !theirs.has(pr)).join(", ") }
     // 대표 칸이 남의 줄이면 브랜치 이름이 같아도 이 저장소의 PR 로 찾지 않는다
     if (foreign.some((row) => row.worktree === item.worktree)) Object.assign(copy, { worktree: "", branch: "" })
@@ -181,8 +200,8 @@ function targetItem(
   const byBranch = (branch: string) => (branch ? latest(open.filter((item) => item.branch === branch || boardWorkerRows(item).some((row) => row.branch === branch))) : undefined)
   if (opts.reviewPr) {
     const pr = String(opts.reviewPr)
-    const local = itemsOfRepo(opts.repo, boardPath(opts.repo), eligible)
-    const linked = latest(local.filter((item) => prNumbers(item.pr).has(pr))) ?? latest(local.filter((item) => prNumbers(item["merged-pr"]).has(pr)))
+    const file = boardPath(opts.repo)
+    const linked = latest(itemsWithPr(opts.repo, file, eligible, pr)) ?? latest(itemsWithPr(opts.repo, file, eligible, pr, "merged-pr"))
     if (linked) return linked
     const head = jsonResult<{ headRefName?: string }>(github().pulls.viewJson(pr, "headRefName", { cwd: opts.repo }))
     return head.ok ? byBranch(head.data.headRefName ?? "") : undefined
@@ -286,7 +305,7 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
   if (interim && !reviewRole) {
     // 결정 항목은 업무 항목이 아니라 중간 과정을 붙이지 않는다
     const open = items.filter((row) => !["done", "decide"].includes(String(row.status)) && typeof row.id === "string")
-    let found = interim.pr ? itemsOfRepo(repo, file, open).filter((row) => prNumbers(row.pr).has(interim.pr as string)) : []
+    let found = interim.pr ? itemsWithPr(repo, file, open, interim.pr) : []
     // CI 고침 worker 의 항목은 대개 pr 칸이 차 있어, pr 칸이 빈 항목만 보는 findBoardItems 를 쓰지 않는다
     if (found.length === 0) found = open.filter((row) => row.worktree === basename(worktree) || (branch && row.branch === branch))
     if (found.length !== 1) {

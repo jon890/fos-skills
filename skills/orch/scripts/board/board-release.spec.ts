@@ -104,6 +104,26 @@ describe("board-release", () => {
     assert.equal(r.board.theirs.status, "doing")
     assert.deepEqual(r.board.theirs.details, four(3))
   })
+  test("보드가 이 저장소에 있어도 다른 저장소 worker 가 맡은 같은 번호의 PR 은 릴리스로 보지 않는다", async () => {
+    mkdirSync(join(tmp, ".orch/state"), { recursive: true })
+    writeFileSync(join(tmp, ".orch/state/launch-history.jsonl"), JSON.stringify({ at: "2026-01-01T00:00:00Z", dispatch: "d-mine", worktree: join(tmp, "wt"), spec: join(tmp, "x.md") }))
+    const row = (worktree: string, dispatch: string, pr: number): Json => ({ role: "impl", worktree, dispatch, pr, status: "done", at: "2026-01-01T00:00:00Z", endedAt: "2026-01-01T01:00:00Z" })
+    const item = (id: string, extra: Json): Json => ({ id, status: "doing", stages: STAGES, details: four(3), ...extra })
+    const r = await release(
+      [
+        item("theirs", { pr: 7, workers: [row("w-theirs", "d-theirs", 7)] }),
+        item("shared", { pr: "7, 9", workers: [row("w-mine", "d-mine", 9), row("w-other", "d-other", 7)] }),
+        item("mine", { pr: 7, workers: [row("w-own", "d-mine", 7)] }),
+        item("plain", { pr: 7 }),
+      ],
+      ["--pr", "7", "--pr", "9"],
+    )
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.deepEqual(
+      ["theirs", "shared", "mine", "plain"].map((id) => r.board[id].status),
+      ["doing", "doing", "done", "done"],
+    )
+  })
   test("릴리스 PR 의 커밋이 품은 PR 의 항목만 [release] 단계까지 끝내고 done 으로 바꾼다", async () => {
     states["100"] = { state: "MERGED", mergeCommit: { oid: commits.release }, headRefOid: commits.release }
     states["7"] = { state: "MERGED", mergeCommit: { oid: commits.feature } }

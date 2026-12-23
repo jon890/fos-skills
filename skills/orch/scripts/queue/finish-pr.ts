@@ -1037,7 +1037,7 @@ async function finish(args: Args, repo: string): Promise<number> {
   const candidate = (() => {
     try {
       const file = boardPath(repo, args.board)
-      return itemsOfRepo(repo, file, readBoard(file)).find((row) => (item ? row.id === item.id : reflectedPrs(row).has(args.pr) && isFeatureItem(row)))
+      return itemsOfRepo(repo, file, readBoard(file), { byRows: !item }).find((row) => (item ? row.id === item.id : reflectedPrs(row).has(args.pr) && isFeatureItem(row)))
     } catch {
       return undefined
     }
