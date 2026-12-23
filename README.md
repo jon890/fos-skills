@@ -89,8 +89,6 @@ flowchart TD
 | [`content-preview`](export-only-skills/content-preview/README.md) | 외부에 올릴 글을 등록 전에 미리 볼 때 |
 | [`korean-check`](export-only-skills/korean-check/README.md) | 한국어 문서와 응답이 자연스러운지 점검할 때 |
 
-팀 플러그인도 설치했으면 `content-preview`, `korean-check`, `browser` 는 접두사만 다르게 두 번 보여요.
-
 ## 설치와 갱신
 
 ```bash
