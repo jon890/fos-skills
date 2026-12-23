@@ -291,6 +291,9 @@ test("판정 명령의 인자와 출력 읽기 (R4)", () => {
     "d2",
     "--questions-unknown",
   ])
+  const open = [{ dispatchId: "d1" }]
+  assert.deepEqual(marksArgv("/p/w.ts", "/repo", "r", [], [], false, open).slice(-2), ["--workers", JSON.stringify(open)])
+  assert.ok(!marksArgv("/p/w.ts", "/repo", "", [], [], false, open).includes("--workers"), "Run 을 모르면 넘기지 않는다")
   assert.deepEqual(marksArgv("/p/w.ts", "/repo", "", [], [], false), ["node", "--disable-warning=ExperimentalWarning", "/p/w.ts", "--repo", "/repo"])
   const out = { settings: { idleMin: 30, exited: true }, workers: [{ dispatch: "d1", reason: "idle", idleMin: 45 }], error: null }
   assert.deepEqual(parseMarks(JSON.stringify(out)), { settings: out.settings, marks: { d1: out.workers[0] }, error: null })
