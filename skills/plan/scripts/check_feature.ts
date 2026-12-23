@@ -552,10 +552,18 @@ function lineScope(root: string, base: string, doc: Doc, demoted: string[]): Lin
   return { changed, demoted, baseText }
 }
 
+// git 저장소 안의 폴더인가. 저장소 밖이면 git 을 띄우지 않는다
+function insideRepo(folder: string): boolean {
+  for (let dir = pyResolve(folder); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".git"))) return true
+    if (dir === dirname(dir)) return false
+  }
+}
+
 // --base 를 주지 않았을 때의 기준. 스펙이 origin/HEAD 의 브랜치에 이미 있으면 그 브랜치이고 아니면 undefined 다.
 // main 으로 가정하지 않는다. 다른 저장소의 스펙은 커밋을 고정해 읽으므로 보지 않는다
 function publishedBase(root: string, spec: Doc): string | undefined {
-  if (!spec.path) return undefined
+  if (!spec.path || !insideRepo(root)) return undefined
   const head = gitOut(root, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
   const ref = head.stdout.trim()
   if (head.code !== 0 || !ref) return undefined
