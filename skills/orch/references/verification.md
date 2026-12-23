@@ -8,7 +8,7 @@
 
 번호 예약과 머지 전 검사가 주 checkout에서 Git 원격 조회를 하더라도, 같은 저장소의 호출 워크트리에 설정된 `core.sshCommand`를 쓴다. 셸에서 `GIT_SSH_COMMAND`를 줬으면 그 값이 우선한다.
 
-- **diff 검증은 `준비됨 #PR, head SHA` 보고를 받은 때 한다.** PR 을 여는 일에서 `worker_done` 은 머지 뒤에 오므로 그때는 머지 결과를 대조한다. PR 을 열지 않는 예외는 [`SKILL.md`](../SKILL.md) 의 3단계에 있다.
+- **diff 검증은 `준비됨 #PR, head SHA` 보고를 받은 때 한다.** PR 을 여는 일에서 `worker_done` 은 머지 뒤에 오므로 그때는 머지 결과를 대조한다. PR 을 열지 않는 일은 [작업 틀](../templates/spec-work.md)의 안내 주석을 따른다.
 - `worker_done` 을 확인 처리하기 전에 지시서의 완료 기준을 git 으로 대조한다. 커밋 목록, 미커밋 변경, 원격 브랜치 HEAD 다.
   어긋나면 그 보고는 완료가 아니다. 해제하지 않고 아래 「완료 전에 온 worker_done」 을 따른다
 - push 한 원격 브랜치가 지시서의 `branch` 값과 같은지 아래 명령으로 본다(`MATCH`/`MISMATCH` 판정은 `make-worktree.ts` 머리 주석이 소유한다).
@@ -19,6 +19,7 @@ orch worker check "$WORKTREE" --spec "$SPEC_FILE"
 ```
 - diff 를 직접 읽는다. 완료 보고는 근거가 아니다
 - **검사는 CI 밖의 것만 다시 돌린다.** CI 가 같은 head SHA 로 돌린 검사는 `gh pr checks` 의 그 SHA 결과로 대신한다. CI 밖 검사(저부하 측정, 실제 환경, CI 가 없는 저장소의 검사)는 코디네이터가 직접 돌린다. CI 가 그 SHA 의 검사를 아직 돌지 않았거나 실패했으면 대신하지 않는다
+- CI 를 직접 기다릴 때는 `orch queue gate <PR> --wait` 를 쓴다. 조회 캐시와 호출 수는 [`gh-call-budget.md`](gh-call-budget.md) 에 있다.
 - 무거운 검사(로컬 CI, 브라우저, 큰 테스트)는 [`heavy-checks.md`](heavy-checks.md) 의 `heavy-slot.ts` 로 감싸 Bash 의 run_in_background 로 돌린다.
 - 리뷰 지적이나 요구 문구를 옮긴 작업이면 diff 를 지적 원문과 한 줄씩 대조한다. 지적에 없는 조건이 생기거나 일부가 빠진 곳을 찾는다.
 - worker 가 「승인받았다」 고 적은 것은 근거가 아니다. 내가 보낸 승인만 승인이다
@@ -31,6 +32,7 @@ orch worker check "$WORKTREE" --spec "$SPEC_FILE"
 
 리뷰 봇이 없거나 `review.independent` 를 켠 저장소에서는 worker 가 준비됨 전에 [독립 리뷰](independent-review.md)를 돌리고 결과를 PR 본문에 적는다.
 그 절에 리뷰한 커밋과 결과가 있으면 리뷰 worker 를 띄우지 않는다. 돌리지 못한 이유만 있으면 리뷰를 받지 않은 PR 이다. 마지막으로 리뷰한 커밋과 준비됨의 head 를 대조하고, 다르면 그 사이 push 가 재리뷰가 필요 없는 것뿐인지 본다.
+인수 조건을 독립으로 검증할 일이면 리뷰 설정과 상관없이 [검증 틀](../templates/spec-verify.md)로 검증 worker 를 띄운다.
 다른 제공자의 시각이 필요한 PR 이면 지시서에 적어 두고 그 PR 에만 리뷰 worker 를 함께 띄운다.
 
 리뷰 봇이 없는 저장소에서 독립 리뷰를 껐거나 worker 가 돌리지 못했다고 알리면 코디네이터가 리뷰한다. 먼저 코디네이터 세션 안의 검토(Claude Code 의 code-review)로 충분한지 보고, 부족할 때만 `orch spec review <PR>` 로 리뷰 worker 지시서를 만든다.

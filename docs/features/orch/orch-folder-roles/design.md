@@ -244,5 +244,5 @@
 - 새 `scripts/loop/steps/night-log.ts` 와 루프 단계 등록, `scripts/lib/notice-digest.ts` 와 `references/waiting.md` 의 `NIGHT-LOG` 알림.
 - `docs/data-schema.md` 의 state 표(`night-log.json`, `night-log-hook/`).
 - `scripts/cleanup/steps/state.ts`: `state/night-log-hook/` 을 상태 파일 기한 목록에 더한다.
-- 문서: 새 `references/night-log.md`(기록하는 때와 아침 보고 절차), `SKILL.md` 의 0단계와 원칙, `references/replying.md` 의 사용자 결정 절, `references/overlay.md` 표.
+- 문서: 새 `references/night-log.md`(기록하는 때와 아침 보고 절차), `SKILL.md` 의 0단계와 "사용자에게 묻는 것", `references/replying.md` 의 사용자 결정 절, `references/overlay.md` 표.
 - 테스트: `night-log` 라이브러리, 명령, 훅. 변경 조각.

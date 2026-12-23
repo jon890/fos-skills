@@ -305,7 +305,7 @@ orch 명령은 보드 편집 명령을 띄우지 않고 `store.ts` 의 함수를
 
 | 문서 | 소유하는 것 | 두지 않는 것 |
 | --- | --- | --- |
-| `skills/orch/SKILL.md` | 단계, 통과 조건, 원칙 | 옵션 설명, 스크립트 동작 |
+| `skills/orch/SKILL.md` | 단계, 끝나는 조건, 사용자에게 물을 것, 하지 않을 것 | 옵션 설명, 스크립트 동작 |
 | `skills/orch/references/<단계>.md` | CLI 를 실행해도 알 수 없는 것. 명령 전에 모르면 잘못 행동하는 규칙, 사용자에게 알릴 것, 스크립트가 다루지 않는 수동 경로 | 머리 주석의 반복, 모델 행동 관측을 이유로 단 문장 |
 | `skills/orch/references/hooks.md` | 이벤트를 고르는 법과 핸들러 예시 | 입력 필드 표. `lib/coordinator/events.ts` 머리 주석이 소유한다 |
 | `--help`(원본 `scripts/lib/help/`) | 용도 한 줄, 사용법, 옵션의 뜻과 기본값, 종료 코드 | 내부 동작 |
