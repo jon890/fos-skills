@@ -48,6 +48,7 @@
 import { readdirSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { isMain, readTextReplace, spawn, write } from "./io.ts"
+import { lineKinds } from "../../../modules/kit/code-fence.ts"
 import { PY_SPACE, pySplitLines, pyStrip } from "../../../modules/kit/py.ts"
 import { exists, isDir, isFile, isRelativeTo, isSymlink, pathName, pathParent, pathParents, pjoin, pyPath, pyResolve, pyre, relativeTo, walk, WORD } from "./pylike.ts"
 import { iterTargets, resolveScope, takeScope, ValueError } from "./target_files.ts"
@@ -91,7 +92,6 @@ const BUNDLE_DIRS = ["assets/", "references/", "scripts/"]
 //   한 단 깊어져 정확히 그 형태가 된다. 스킬이 시킨 작업이 만드는 링크를
 //   스킬의 검사기가 안 보게 된다. 저장소 밖으로 나가는지는 해석 결과로 판정한다.
 const SKIP = /[<>{}*]|^~|^\$|^https?:/u
-const FENCE = pyre(/^\s*(```|~~~)/u)
 // 브랜치 이름은 `docs/branch-naming` 처럼 경로와 같은 모양이다. 줄이 브랜치를 말하면 확장자 없는 표기는 경로로 보지 않는다.
 const BRANCH_CONTEXT = new RegExp(`브랜치|(?<!${WORD})branch|checkout|switch|worktree`, "iu")
 const HEADER = pyre(/^#{1,6}\s+(.*)$/u)
@@ -100,17 +100,10 @@ const TRAILING_SPACE = new RegExp(`${PY_SPACE}+$`)
 const findall = (re: RegExp, text: string): RegExpMatchArray[] => [...text.matchAll(re)]
 const rstripPy = (text: string) => text.replace(TRAILING_SPACE, "")
 
-// 펜스 코드 블록 밖의 (줄 번호, 줄). 여는 펜스와 같은 문자로 닫히기 전까지는 블록 안이다
+// 펜스 코드 블록 밖의 (줄 번호, 줄)
 function outsideFences(lines: string[]): [number, string][] {
-  const out: [number, string][] = []
-  let fence: string | null = null
-  lines.forEach((line, i) => {
-    const m = FENCE.exec(line)
-    if (m && fence === null) fence = m[1]
-    else if (m && m[1] === fence) fence = null
-    else if (fence === null) out.push([i + 1, line])
-  })
-  return out
+  const kinds = lineKinds(lines)
+  return lines.map((line, i): [number, string] => [i + 1, line]).filter((_, i) => kinds[i] === "text")
 }
 
 function isBranchName(cand: string, line: string): boolean {

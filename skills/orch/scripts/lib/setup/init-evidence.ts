@@ -4,6 +4,7 @@
 // 아직 orch 를 쓰지 않은 저장소에서 제안만 봐도 .orch/ 가 생기기 때문이다. 이름 목록 해석은 gh.ts 의 규칙을 그대로 쓴다.
 import { readFileSync } from "node:fs"
 import { join, posix } from "node:path"
+import { lineKinds } from "../../../../../modules/kit/code-fence.ts"
 import { fingerprint } from "../../core/init.ts"
 import type { ChecksLookup, Evidence, Source, Workflow } from "../../core/init.ts"
 import { isObject } from "../../core/json.ts"
@@ -88,18 +89,16 @@ function manifestCommands(top: string, files: string[], out: Source[]): void {
 // 기여 안내의 코드 블록에서 테스트나 빌드로 보이는 줄
 function guideCommands(top: string, files: string[], out: Source[]): void {
   for (const file of GUIDES.filter((f) => files.includes(f))) {
-    let fence = false
-    for (const line of (readText(top, file) ?? "").split("\n")) {
-      if (/^\s*(```|~~~)/.test(line)) {
-        fence = !fence
-        continue
-      }
+    const lines = (readText(top, file) ?? "").split("\n")
+    const kinds = lineKinds(lines)
+    for (const [at, line] of lines.entries()) {
+      if (kinds[at] !== "code") continue
       // 줄 끝 설명 주석은 명령이 아니다
       const text = line
         .trim()
         .replace(/^\$\s+/, "")
         .replace(/\s+#\s.*$/, "")
-      if (fence && text && !text.startsWith("#") && TEST_WORD.test(text)) add(out, text, file)
+      if (text && !text.startsWith("#") && TEST_WORD.test(text)) add(out, text, file)
     }
   }
 }

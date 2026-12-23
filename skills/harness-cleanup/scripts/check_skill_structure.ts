@@ -25,6 +25,7 @@
 // 지금은 손보지 않은 스킬이 많아 경고만 낸다. 실패로 올리는 것은 스킬을 고친 뒤 따로 정한다.
 
 import { isMain, readTextReplace, write } from "./io.ts"
+import { lineKinds } from "../../../modules/kit/code-fence.ts"
 import { PY_SPACE, pyHead, pyLen, pySplitLines, pyStrip } from "../../../modules/kit/py.ts"
 import { pathName, pyPath, pyResolve, relativeTo } from "./pylike.ts"
 import { iterTargets, resolveScope, takeScope, ValueError } from "./target_files.ts"
@@ -41,7 +42,6 @@ export type Warning = { file: string; line: number; rule: string; message: strin
 // 문서 한 줄. line 은 파일 기준 1부터 센 번호다
 type Line = { line: number; text: string; code: boolean }
 
-const FENCE = /^\s*(```|~~~)/
 const HEADING = /^##\s+(\d+)\.\s+(.+?)\s*#*\s*$/
 const LIST_ITEM = /^(\d+)\.\s/
 const CODE_WORD = /(?<![A-Za-z0-9-])[A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)+(?![A-Za-z0-9-])/g
@@ -55,20 +55,9 @@ export function bodyLines(text: string): Line[] {
     const end = raw.findIndex((l, i) => i > 0 && pyStrip(l) === "---")
     start = end < 0 ? 0 : end + 1
   }
-  const out: Line[] = []
-  let fence: string | null = null
-  for (let i = start; i < raw.length; i++) {
-    const text = raw[i]
-    const m = FENCE.exec(text)
-    if (m) {
-      if (fence === null) fence = m[1]
-      else if (m[1] === fence) fence = null
-      out.push({ line: i + 1, text, code: true })
-      continue
-    }
-    out.push({ line: i + 1, text, code: fence !== null })
-  }
-  return out
+  const body = raw.slice(start)
+  const kinds = lineKinds(body)
+  return body.map((text, i) => ({ line: start + i + 1, text, code: kinds[i] !== "text" }))
 }
 
 const isTable = (l: Line) => !l.code && l.text.trimStart().startsWith("|")

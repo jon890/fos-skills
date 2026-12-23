@@ -18,6 +18,7 @@
 //
 
 import { readTextReplace, isMain, write } from "./io.ts"
+import { blankCode } from "../../../modules/kit/code-fence.ts"
 import { type Spec, parseCli, UsageError } from "./cli.ts"
 import { escapeRegExp, isDir, isFile, pjoin, walk } from "./pylike.ts"
 
@@ -172,22 +173,16 @@ function objectRange(raw: string, key: string): { line: number; from: number; to
 }
 
 function paragraphs(text: string): Para[] {
-  const raw = text.split("\n")
+  const raw = blankCode(text.split("\n"))
   const found: Para[] = []
   let current: Para = { lines: [] }
-  let fence = false
   const flush = () => {
     if (current.lines.length) found.push(current)
     current = { lines: [] }
   }
   for (let i = 0; i < raw.length; i++) {
     const line = raw[i]
-    if (/^(```|~~~)/.test(line.trim())) {
-      fence = !fence
-      flush()
-      continue
-    }
-    if (fence || line.trim() === "") {
+    if (line.trim() === "") {
       flush()
       continue
     }

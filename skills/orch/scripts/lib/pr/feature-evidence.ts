@@ -5,6 +5,7 @@
 // PR 본문의 기능 완료 근거 블록은 머지 전 검사, 마무리, 정리, 보드 어디서도 판정에 쓰지 않는다(사용자 결정 2026-11-24).
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { isAbsolute, join } from "node:path"
+import { withoutCode } from "../../../../../modules/kit/code-fence.ts"
 import { loadConfig } from "../config.ts"
 import { contractSettings } from "../../core/contracts.ts"
 import { integrationNeeds } from "../../core/integration-evidence.ts"
@@ -20,28 +21,12 @@ export function featureLoopRequested(text: string): boolean {
   return featureSpecOf(text) !== null
 }
 
-function withoutExamples(text: string): string {
-  let fence = ""
-  return text
-    .split("\n")
-    .filter((line) => {
-      const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1]
-      if (mark) {
-        if (!fence) fence = mark
-        else if (mark[0] === fence[0] && mark.length >= fence.length) fence = ""
-        return false
-      }
-      return !fence
-    })
-    .join("\n")
-}
-
 function implementationRequested(text: string): boolean {
   const spec = readSpecFrontmatter(text)
   if (spec.format === "frontmatter") {
     return !spec.meta.loop.plan_handoff && featureLoopRequested(text) && (featureStagesOf(text)?.some(({ name }) => name === "implementation") ?? false)
   }
-  const plain = withoutExamples(text)
+  const plain = withoutCode(text.split("\n")).join("\n")
   const planningOnly = /이 지시서는\s*계획까지만 맡는다/.test(plain) || /구현과\s+PR\s*은\s+코디네이터가\s+(?:계획을\s+보고\s+)?새\s+지시서로/.test(plain)
   return featureLoopRequested(text) && !planningOnly
 }
