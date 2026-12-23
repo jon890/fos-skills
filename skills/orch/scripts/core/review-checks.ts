@@ -5,7 +5,7 @@
 //
 // 통과(reviewCheckPassed): 마지막 실행이 success 로 끝났다. 자동 머지와 gate 의 리뷰 판정(core/auto-merge.ts 의 judgeReview)이 쓴다.
 // 건너뜀 인정(reviewSkipAccepted): 마지막 실행이 skipped 이고, skipped 를 뺀 실행이 없거나 그 가운데 가장 늦은 것이 success 다.
-//     앞서 실패했거나 도는 리뷰를 뒤의 건너뜀이 가리지 않게 한다(사용자 결정 2026-12-24).
+//     앞서 실패했거나 도는 리뷰를 뒤의 건너뜀이 가리지 않게 한다.
 //     정한 봇의 PR(queue.auto_review.skip_authors)에서만 쓴다(core/merge-readiness.ts 의 review 조건).
 // 도는 중(reviewRunning): 마지막 실행이 아직 끝나지 않았다(CheckRun 의 conclusion 이 비었고 status 가 COMPLETED 가 아니거나 StatusContext 의 state 가
 //     PENDING, EXPECTED). 체크가 없으면 도는 중이 아니다. 최신화가 이 동안 HEAD 를 옮기지 않게 한다(loop/steps/refresh.ts 머리 주석의 「최신화」).
