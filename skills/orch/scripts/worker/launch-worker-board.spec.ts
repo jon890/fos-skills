@@ -191,7 +191,7 @@ describe("before-launch 와 worker-launched", () => {
     env.ORCH_OUTPUT = "short"
     const r = await launchNew([], ["--agent", "grok", "--model", "grok-5"])
     assert.equal(r.code, 1, both(r))
-    assert.match(r.stdout, new RegExp(`^LAUNCH-WAITING-PERSON ctx_9 term_9 ${hookWt} agent-trust-workspace$`, "m"))
+    assert.match(r.stdout, new RegExp(`^LAUNCH-WAITING-PERSON ctx_9 term_9 ${hookWt} agent-trust-workspace\\. 다음: `, "m"))
     assert.match(r.stdout, /^START-FAIL /m)
     assert.doesNotMatch(r.stdout, /LAUNCHED/)
     assert.match(r.stderr, /사람의 선택을 기다린다/)

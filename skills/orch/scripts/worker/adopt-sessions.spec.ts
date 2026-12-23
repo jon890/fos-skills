@@ -211,7 +211,7 @@ test("기능이 없는 CLI 는 이어받기 뼈대와 안내만 만들고 닫거
   orca.setRules([{ args: ["worker-start", "--help"], stdout: "old CLI" }, ...rules])
   const r = await run(["--apply", "term_old", "--run", "r"])
   assert.equal(r.status, 3, r.stderr)
-  const file = /^ADOPT-MANUAL (.+)$/m.exec(r.stdout)![1]
+  const file = /^ADOPT-MANUAL (.+) 다음: /m.exec(r.stdout)![1]
   assert.match(readFileSync(file, "utf8"), /feat\/old/)
   rmSync(dirname(file), { recursive: true })
   assert.ok(!orca.calls().some((c) => c.argv.includes("close") || c.argv.includes("send") || (c.argv.includes("worker-start") && !c.argv.includes("--help"))))

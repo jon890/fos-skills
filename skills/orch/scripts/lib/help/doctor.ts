@@ -84,7 +84,7 @@ export const DOCTOR_NEXT: NextRule[] = [
   [/^NON-MAIN-RUN (\S+)/, (m) => `메인이 아닌데 등록된 Run 이다. Run ${m[1]} 이 띄워 남은 worker 가 있는지 본다`],
   [/^FOREIGN-WORKER (\S+) run=(\S+)/, (m) => `다른 Run 이나 저장소에서 띄운 worker 다. worktree 와 spec 을 확인하고, 지시와 머지, 정리는 원래 Run ${m[2]} 에 맡긴다`],
   [/^SKIP-(?:WORKERS|QUESTIONS|MAIN|MAIN-WORKERS) /, "Orca 가 켜져 있는지 확인하고 다시 부른다"],
-  [/^HOOK-(?:KEPT|TRUST-FAIL) /, "Codex 를 열어 그 hook 을 직접 확인한다"],
+  [/^HOOK-(?:KEPT|TRUST-FAIL) /, '사용자에게 전해 `CODEX_HOME="<그 홈>" codex` 를 열어 hook 을 검토하게 한다. 대신 신뢰하지 않는다'],
   [/^FEEDBACK-OPEN-DELEGATED /, "담당이 판정한다. 들어온 반영 요청만 PR 로 처리한다(references/feedback-review.md)"],
   [/^FEEDBACK-OPEN /, "그날 안에 references/feedback-review.md 대로 판정한다"],
   [/^FEEDBACK-TRASH-FAIL /, "그 후보 파일을 직접 옮긴다"],

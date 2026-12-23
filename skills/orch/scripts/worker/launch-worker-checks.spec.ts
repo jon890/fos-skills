@@ -6,6 +6,7 @@ import assert from "node:assert/strict"
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { delimiter, dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
+import { splitNext } from "../lib/help/next.ts"
 import { linkBin } from "../../../../modules/testkit/fake-bin.ts"
 import { recordHistory as recordHistoryImpl } from "../lib/launch/launch-history.ts"
 import { launchWaits as launchWaitsImpl } from "../lib/launch/launch-queue.ts"
@@ -901,7 +902,7 @@ describe("한국어 커밋 검사 걸기", () => {
     const r = await launch(["--worktree", wt, "--", ...CODEX])
     assert.equal(r.code, 0, both(r))
     assert.equal(hooksPath(), "/elsewhere")
-    assert.match(r.stdout, /^COMMIT-CHECK-SKIP 워크트리에 core\.hooksPath 가 이미 있다: \/elsewhere$/m)
+    assert.match(r.stdout, /^COMMIT-CHECK-SKIP 워크트리에 core\.hooksPath 가 이미 있다: \/elsewhere\. 다음: /m)
     assert.match(r.stdout, /^LAUNCHED ctx_1 /m)
   })
 
@@ -978,7 +979,7 @@ describe("짧은 출력", () => {
     env.ORCH_OUTPUT = "short"
     const r = await launch(["--worktree", worktree, "--watch", "2", "--", ...CLAUDE])
     assert.equal(r.code, 1, both(r))
-    assert.match(r.stdout, /^STALLED-START ctx_1 worktree_creating watch=2s,no-signs-of-life terminal=- screen=unavailable$/m)
+    assert.match(r.stdout, /^STALLED-START ctx_1 worktree_creating watch=2s,no-signs-of-life terminal=- screen=unavailable\. 다음: .*사용자에게 묻는다/m)
     assert.deepEqual(lines("orca orchestration worker-abandon"), [])
     assert.equal(lines("orca orchestration worker-start").length, 1)
     assert.doesNotMatch(r.stdout, /LAUNCHED/)
@@ -989,7 +990,7 @@ describe("짧은 출력", () => {
     env.ORCH_OUTPUT = "short"
     const r = await launch(["--worktree", worktree, "--watch", "1", "--", ...CLAUDE])
     assert.equal(r.code, 1, both(r))
-    assert.match(r.stdout, /^STALLED-START ctx_1 - watch=1s,no-signs-of-life terminal=- screen=unavailable$/m)
+    assert.match(r.stdout, /^STALLED-START ctx_1 - watch=1s,no-signs-of-life terminal=- screen=unavailable\. 다음: .*사용자에게 묻는다/m)
     assert.deepEqual(lines("orca orchestration worker-abandon"), [])
     assert.equal(lines("orca orchestration worker-start").length, 1)
   })
@@ -1000,7 +1001,7 @@ describe("짧은 출력", () => {
     const r = await launch(["--worktree", worktree, "--", ...CLAUDE])
     assert.equal(r.code, 1, both(r))
     const line = r.stdout.split("\n").find((l) => l.startsWith("START-FAIL ")) ?? ""
-    assert.deepEqual(JSON.parse(line.slice("START-FAIL ".length)), { ok: false, result: { failedStage: "agent_readiness" } })
+    assert.deepEqual(JSON.parse(splitNext(line).head.slice("START-FAIL ".length)), { ok: false, result: { failedStage: "agent_readiness" } })
   })
 
   test("남은 터미널 거부는 REFUSED 한 줄이다", async () => {

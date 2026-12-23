@@ -1005,7 +1005,7 @@ describe("띄우기", () => {
     assert.equal(r.code, 1, both(r))
     assert.deepEqual(lines("orca orchestration worker-abandon"), [])
     assert.equal(lines("orca orchestration worker-start").length, 1)
-    assert.match(r.stdout, /^STALLED-START ctx_1 worktree_creating watch=3s,no-signs-of-life terminal=- screen=unavailable$/m)
+    assert.match(r.stdout, /^STALLED-START ctx_1 worktree_creating watch=3s,no-signs-of-life terminal=- screen=unavailable\. 다음: /m)
     assert.doesNotMatch(r.stdout, /LAUNCHED/)
     const rows = JSON.parse(readFileSync(join(worktree, ".orch/state/work-assignments.json"), "utf8"))
     assert.equal(rows[0].first_started_at, undefined)
@@ -1045,7 +1045,7 @@ describe("띄우기", () => {
       const r = await launch(["--worktree", worktree, "--watch", "1", "--", ...CLAUDE])
       assert.equal(r.code, sample.stalled ? 1 : 0, both(r))
       if (sample.stalled) {
-        assert.match(r.stdout, new RegExp(`^STALLED-START ctx_1 worktree_creating .*terminal=term_wait screen=${sample.state}$`, "m"))
+        assert.match(r.stdout, new RegExp(`^STALLED-START ctx_1 worktree_creating .*terminal=term_wait screen=${sample.state}\\. 다음: `, "m"))
         assert.doesNotMatch(r.stdout, /LAUNCHED/)
       } else {
         assert.match(r.stdout, /LAUNCHED ctx_1/)

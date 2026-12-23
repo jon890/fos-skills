@@ -27,7 +27,7 @@
 //                      make-worktree 가 복사한 .claude/settings.local.json 과 git 저장소가 아닌 폴더는 보지 않는다.
 //                      --terminal 로 이어 쓰면 그 에이전트가 하던 변경이라 보지 않는다. 리뷰 worker(`리뷰 PR:` 줄)는 차례 2-1 이 따로 본다
 //     --dirty-ack      커밋 안 된 변경이 이어 할 일의 것이라 그대로 띄우는 이유. 빈 값은 사용법 오류다.
-//                      이유는 `dirty-ack: <이유>` 줄로 출력한다. 끊긴 worker 를 이어 띄울 때 쓴다(references/launch.md 「끊긴 worker 다시 띄우기」)
+//                      이유는 `dirty-ack: <이유>` 줄로 출력한다. 끊긴 worker 를 이어 띄울 때 쓴다(순서는 orch worker --help)
 //     --grade-ack      리뷰 모델이 구현 모델보다 낮지만 의도한 것이라 그대로 띄우는 이유. 빈 값은 사용법 오류다. 이유는 `grade-ack: <이유>` 줄로 출력한다(0-0-0)
 //     --run            worker-start 와 다시 띄우기에 줄 Run. 없으면 코디네이터에 묶인 Run 이다
 //     --no-pr      PR 없는 작업으로 기록해 완료 근거 경고를 생략한다
@@ -240,6 +240,7 @@ import { claudeGeneration, codexGeneration, parseModel, pinnedCheck, readCodexMo
 import { claudeModelOf } from "../lib/usage/tokens-claude.ts"
 import { defaultBase, git, mainCheckout } from "../lib/git.ts"
 import { lintLine } from "../lib/help/spec.ts"
+import { launchNext } from "../lib/help/worker.ts"
 import { launchesAt, latestTaskLaunch, readLaunch, recordLaunch, type CandidateOverride, type Effective } from "../lib/launch/launched.ts"
 import { closeTerminal, orca, orcaBin, repoRegistered, repoVisibility, repoVisibilityActions, withFull } from "../lib/orca.ts"
 import { idleShellVerdict, orcaTerminals, type Holder, type ShellTerminal } from "../lib/cleanup/idle-shells.ts"
@@ -333,7 +334,7 @@ const SHORT_RULES: Rule[] = [
 function out(line: string): void {
   // 여러 줄 거부(남은 터미널 목록, 변경 목록)는 첫 줄의 규칙만 탄다. 나머지 줄은 판정 줄이 아니라 빠진다
   if (short() && line.startsWith("거부: ")) emit(line.split("\n")[0], SHORT_RULES)
-  else emit(line, SHORT_RULES)
+  else emit(launchNext(line), SHORT_RULES)
 }
 
 function err(line: string): void {
@@ -1976,7 +1977,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     closeIdleShells(worktree, passValue(passthru, "--terminal") ?? "")
     const left = leftTerminals(worktree, passValue(passthru, "--terminal") ?? "")
     if (left) {
-      out(`거부: 이 워크트리에 터미널이 남아 있다. 끝났는지 보고 orca terminal close --terminal <handle> 로 닫은 뒤 다시 띄운다\n${left}`)
+      out(`거부: 이 워크트리에 터미널이 남아 있다. 이 세션이 띄운 끝난 worker 인지 보고 orca orchestration worker-release --dispatch <id> 로 닫은 뒤 다시 띄운다(터미널 목록은 --full)\n${left}`)
       return 1
     }
     // --terminal 로 이어 쓰면 남은 변경은 그 에이전트가 하던 일이라 보지 않는다
@@ -2156,7 +2157,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       copiedSpec = copied.spec
     } catch (e) {
       err(`거부: 공통 지시서와 지시서를 워크트리에 쓰지 못했다: ${(e as Error).message}`)
-      err(`워크트리는 남아 있다: ${worktree}`)
+      err(`워크트리는 남아 있다: ${worktree}. 원인을 고친 뒤 --worktree 로 이어 띄운다`)
       return 1
     }
     if (passValue(passthru, "--agent") === "grok") {
@@ -2270,7 +2271,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
         await releaseUnstarted()
       }
       out(result.stdout + result.stderr)
-      // 짧은 출력은 worker-start JSON 을 내지 않는다. 코디네이터가 고른 값과 대조하는 launch.effective 만 판정 줄로 남긴다(references/launch.md 「띄운 직후 확인」)
+      // 짧은 출력은 worker-start JSON 을 내지 않는다. 코디네이터가 고른 값과 대조하는 launch.effective 만 판정 줄로 남긴다
       if (result.code === 0 && (candidateOverride || generation || selectionChanges.length)) {
         const effective = effectiveOf(result.stdout)
         out(
@@ -2339,13 +2340,13 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       }
       if (output.includes("agent-hooks-review-prompt")) {
         err(
-          "Codex 가 hook 신뢰 확인 화면에서 멈췄다. 그 계정 홈의 어떤 플러그인이든 hook 이 바뀌면 다시 묻는다. 사람이 그 홈으로 codex 를 한 번 열어 hook 을 검토하고 신뢰를 고르기 전까지는 같은 등급 claude 로 띄운다(launch.md 「첫 화면에서 멈춤」)",
+          "Codex 가 hook 신뢰 확인 화면에서 멈췄다. 그 계정 홈의 어떤 플러그인이든 hook 이 바뀌면 다시 묻는다. 사람이 그 홈으로 codex 를 한 번 열어 hook 을 검토하고 신뢰를 고르기 전까지는 같은 등급 claude 로 띄운다",
         )
       }
       const { code, message } = startErrorFields(result.stdout)
       const reason = [code, message].filter(Boolean).join(": ")
       if (reason) err(`worker-start 오류: ${reason}`)
-      err(`worker-start 가 종료 코드 ${result.code} 로 끝났다. launch.md 의 「첫 화면에서 멈춤」 과 「시작 직후 실패」 를 본다`)
+      err(`worker-start 가 종료 코드 ${result.code} 로 끝났다. 터미널과 워크트리가 이미 있을 수 있으므로 새 Task 로 띄우지 않는다`)
       // 실패한 dispatch 도 띄운 기록에 남겨 `--task <Task> --retry-of <dispatch>` 가 워크트리와 Run 을 찾게 한다(머리 주석의 「시작 실패 기록」)
       if (!failed?.dispatch || !failed.task) return 1
       err(`다시 띄우려면 --task ${failed.task} --retry-of ${failed.dispatch} 를 준다`)
@@ -2386,9 +2387,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     if (!stalled) out(short() ? `LAUNCHED ${dispatch} ${terminal || "-"} ${worktree}` : `LAUNCHED ${dispatch} ${worktree}`)
     if (waiting) {
       out(`LAUNCH-WAITING-PERSON ${dispatch} ${terminal || "-"} ${worktree} ${waiting}`)
-      err(
-        `worker 가 첫 화면(${waiting})에서 사람의 선택을 기다린다. 대신 고르지 않는다. launch.md 「첫 화면에서 멈춤」 대로 사용자에게 그 터미널에서 고르게 한다. 고르면 Orca 가 지시를 넣고 일이 이어진다`,
-      )
+      err(`worker 가 첫 화면(${waiting})에서 사람의 선택을 기다린다. 대신 고르지 않는다. 사용자에게 그 터미널에서 고르게 한다. 고르면 Orca 가 지시를 넣고 일이 이어진다`)
     }
     const text = specText
     const reused = passValue(passthru, "--terminal")
@@ -2517,7 +2516,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       const split = argv.indexOf("--")
       hint.push(...(a.run ? ["--run", a.run] : []), ...(split < 0 ? [] : argv.slice(split)))
       err(
-        `워크트리는 남아 있다: ${worktree}\n같은 --name 으로 다시 부르면 make-worktree 가 거부한다. ` + `이어 띄우려면 --repo/--name/--base 대신 --worktree 를 준다:\n  ${hint.map(shQuote).join(" ")}`,
+        `워크트리는 남아 있다: ${worktree}\n같은 --name 으로 다시 부르면 make-worktree 가 거부한다. ` +
+          `위에 --task 안내가 나왔으면 그것을 쓴다. 없을 때만 --repo/--name/--base 대신 --worktree 로 이어 띄운다:\n  ${hint.map(shQuote).join(" ")}`,
       )
       try {
         const left = leftTerminals(worktree)
