@@ -157,7 +157,7 @@
 //        worker 는 이미 떠서 사람의 선택을 기다린다. `LAUNCH-WAITING-PERSON <dispatch> <터미널 또는 -> <워크트리> <이유>` 를 내고
 //        멈춤과 같이 기록, 보드, worker-launched 를 남긴 뒤 1 로 끝난다. 예전에는 START-FAIL 로만 끝나 사람이 고른 뒤 일한 worker 가 보드에 없었다(2026-12-04)
 //     시작 실패 기록: 그 밖의 실패 receipt 에 dispatch 와 Task 가 있으면 launched-workers 기록만 남기고
-//        stderr 에 `--task <Task> --retry-of <dispatch>` 를 낸다. 기록이 없으면 --retry-of 가 「이력에서 찾지 못했다」 로 거절했다(2026-12-04)
+//        stderr 에 `--task <Task> --retry-of <dispatch>` 를 넣은 전체 명령을 낸다. 이때 --worktree 명령은 내지 않는다. 기록이 없으면 --retry-of 가 「이력에서 찾지 못했다」 로 거절했다(2026-12-04)
 //        receipt 의 키 위치는 Orca 버전마다 달라 dispatchId, taskId, runId, blockedReason 이름으로 깊이 찾는다(failedStartOf)
 //     Grok: --agent grok 이면 첫 지시 끝에 워크트리의 AGENTS.md 를 먼저 읽으라는 문장을 붙인다. ~/.grok/config.toml(GROK_HOME)에
 //        paths.extra_rule_dirs 가 없으면 개인 지침을 받지 못한다고 stderr 에 경고한다(grokRules)
@@ -2012,6 +2012,12 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     }
   }
   let started = false
+  // 실패한 시작이 Task 를 남겼는가. 그 Task 로 다시 띄우는 명령을 이미 냈으면 --worktree 명령을 또 내지 않는다. 그 명령을 쓰면 같은 일의 Task 가 하나 더 생긴다
+  let taskHinted = false
+  const againWith = (target: string[]) => {
+    const split = argv.indexOf("--")
+    return ["node", "--disable-warning=ExperimentalWarning", scriptPath("launch-worker"), "--spec", a.spec, ...target, ...(split < 0 ? [] : argv.slice(split))].map(shQuote).join(" ")
+  }
   try {
     if (branch && (!reusedTerminal || previous)) {
       const reviewRow = reviewPr !== null || rowId === "review" || rowId === "security-review"
@@ -2351,7 +2357,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       err(`worker-start 가 종료 코드 ${result.code} 로 끝났다. 터미널과 워크트리가 이미 있을 수 있으므로 새 Task 로 띄우지 않는다`)
       // 실패한 dispatch 도 띄운 기록에 남겨 `--task <Task> --retry-of <dispatch>` 가 워크트리와 Run 을 찾게 한다(머리 주석의 「시작 실패 기록」)
       if (!failed?.dispatch || !failed.task) return 1
-      err(`다시 띄우려면 --task ${failed.task} --retry-of ${failed.dispatch} 를 준다`)
+      err(`원인을 고친 뒤 같은 Task 로 다시 띄운다:\n  ${againWith(["--repo", repo, "--task", failed.task, "--retry-of", failed.dispatch])}`)
+      taskHinted = true
     }
     const startFailed = result.code !== 0 && !waiting
     if (!startFailed) started = true
@@ -2514,12 +2521,11 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   } finally {
     if (!startInvoked) await releaseUnstarted()
     if (created && !started && !alreadyClaimed) {
-      const hint = ["node", "--disable-warning=ExperimentalWarning", scriptPath("launch-worker"), "--spec", a.spec, "--worktree", worktree]
-      const split = argv.indexOf("--")
-      hint.push(...(a.run ? ["--run", a.run] : []), ...(split < 0 ? [] : argv.slice(split)))
       err(
-        `워크트리는 남아 있다: ${worktree}\n같은 --name 으로 다시 부르면 make-worktree 가 거부한다. ` +
-          `위에 --task 안내가 나왔으면 그것을 쓴다. 없을 때만 --repo/--name/--base 대신 --worktree 로 이어 띄운다:\n  ${hint.map(shQuote).join(" ")}`,
+        `워크트리는 남아 있다: ${worktree}` +
+          (taskHinted
+            ? ""
+            : `\n같은 --name 으로 다시 부르면 make-worktree 가 거부한다. --repo/--name/--base 대신 --worktree 로 이어 띄운다:\n  ${againWith(["--worktree", worktree, ...(a.run ? ["--run", a.run] : [])])}`),
       )
       try {
         const left = leftTerminals(worktree)
