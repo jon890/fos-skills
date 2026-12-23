@@ -13,6 +13,7 @@ import { REQUEST_HELP } from "./request.ts"
 import { CONFIG_GUIDE, FRAGMENTS_GUIDE, INIT_GUIDE, PATHS_GUIDE } from "./setup.ts"
 import { SPEC_GUIDE, SPEC_HELP } from "./spec.ts"
 import * as tools from "./tools.ts"
+import { VERIFICATION_GUIDE, VERIFICATION_HELP } from "./verification.ts"
 import { WORKER_GUIDE, WORKER_HELP } from "./worker.ts"
 
 export { renderHelp } from "./format.ts"
@@ -27,6 +28,7 @@ export const HELP: Record<string, HelpDoc> = {
   ...REQUEST_HELP,
   ...SPEC_HELP,
   ...STUDY_HELP,
+  ...VERIFICATION_HELP,
   ...WORKER_HELP,
   "cleanup sweep": SWEEP,
   "cleanup worktree": WORKTREE,
@@ -103,6 +105,7 @@ export const GROUP_GUIDE: Record<string, string> = {
   slot: tools.SLOT_GUIDE,
   spec: SPEC_GUIDE,
   study: STUDY_GUIDE,
+  verification: VERIFICATION_GUIDE,
   worker: WORKER_GUIDE,
   worktree: tools.WORKTREE_GUIDE,
 }

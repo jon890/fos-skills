@@ -19,7 +19,7 @@ import type { RequiredRule } from "./config-keys.ts"
 import { integrationCandidates, integrationNeeds, integrationProblems } from "./integration-evidence.ts"
 import type { IntegrationRule } from "./integration-evidence.ts"
 import { reviewCheckPassed } from "./review-checks.ts"
-import { verificationHold, verifiedCommit } from "./verification.ts"
+import { VERIFICATION_COMMANDS, verificationHold, verifiedCommit } from "./verification.ts"
 import type { VerificationEvent } from "./verification.ts"
 import { prIssueProblems } from "./issue-text.ts"
 import { botReviewAssigned, timelineCommit } from "./review-timeline.ts"
@@ -31,7 +31,8 @@ export type ConditionKind = "draft" | "ci" | "attempted" | "threads" | "conflict
 export type ReasonKind = ConditionKind | "mergeable" | "lookup" | "head"
 // ready 는 「준비됨을 알려도 되나」, merge 는 「지금 머지해도 되나」 단계다. merge 단계에서 막는 조건은 ready 단계 조건을 모두 포함한다
 export type Stage = "ready" | "merge"
-export type Reason = { code: string; kind: ReasonKind; stage: Stage; text: string; wait?: string }
+// next 는 이 이유를 푸는 할 일이다. text 는 문구를 비교하고 기록에 남기므로 거기에 붙이지 않는다
+export type Reason = { code: string; kind: ReasonKind; stage: Stage; text: string; wait?: string; next?: string }
 
 export type Fact<T> = { ok: true; value: T; head?: string } | { ok: false; error: string; wait?: string }
 
@@ -393,15 +394,17 @@ export const CONDITIONS: readonly Condition[] = [
     needs: (ctx) => chain(ctx, ["verification"], () => (verifiedCommit(value(ctx, "verification") ?? null, ctx.pr.number) === null ? [] : ["verificationCommit"])),
     tolerates: ["verification", "verificationCommit"],
     judge(ctx) {
-      const hold = (code: string, text: string): Verdict => ({ reasons: [reason(this, code, text, "verification", text)] })
+      const target = String(ctx.pr.number)
+      const status = `\`${VERIFICATION_COMMANDS.status(target)}\``
+      const hold = (code: string, text: string, next = status): Verdict => ({ reasons: [{ ...reason(this, code, text, "verification", text), next }] })
       const record = ctx.facts.verification as Fact<Facts["verification"]>
       if (!record.ok) return hold("verification-lookup", record.error)
       const found = verificationHold(record.value, ctx.pr.number)
-      if (found) return hold(found.code, found.text)
+      if (found) return hold(found.code, found.text, found.next)
       const commit = ctx.facts.verificationCommit
       if (commit === undefined) return {}
       if (!commit.ok) return hold("verification-lookup", commit.error)
-      return commit.value === null ? {} : hold("verification-stale", `다시 독립 검증해야 한다. ${commit.value}`)
+      return commit.value === null ? {} : hold("verification-stale", `다시 독립 검증해야 한다. ${commit.value}`, `\`${VERIFICATION_COMMANDS.request(target)}\``)
     },
   },
   {

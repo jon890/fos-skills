@@ -1,0 +1,276 @@
+// `orch verification` 의 request, status, result, cancel 을 명령으로 부른다. 임시 저장소, 가짜 Orca, GitHub 메모리 모델만 쓴다.
+// 권한과 상태의 모든 칸은 core/verification-commands.spec.ts, 호출자 확인은 lib/verification/caller.spec.ts 가 본다.
+import assert from "node:assert/strict"
+import { existsSync, readFileSync } from "node:fs"
+import { describe, test } from "node:test"
+import type { TestContext } from "node:test"
+import { parseArgs } from "node:util"
+import type { ParseArgsOptionsConfig } from "node:util"
+import { addToRecord, assign, fail, merge, pass, request } from "../../tests/fixtures/verification-events.ts"
+import type { InProcessResult } from "../../tests/helpers/in-process.ts"
+import { BRANCH, breakRecord, COMMIT, staffed } from "../../tests/helpers/verification-world.ts"
+import type { VerificationWorld } from "../../tests/helpers/verification-world.ts"
+import { splitNext } from "../lib/help/next.ts"
+import { VERIFICATION_HELP } from "../lib/help/verification.ts"
+import { writeTurn } from "../lib/queue/queue-turn.ts"
+
+const REASON = ["--reason", "결제 경로를 바꿨다"]
+const answers = (verdict: string, required: string, blocking: string, commit = COMMIT) => [
+  "--commit",
+  commit,
+  "--verdict",
+  verdict,
+  "--required",
+  required,
+  "--blocking",
+  blocking,
+  "--evidence",
+  "실행 기록",
+]
+const PASS = answers("pass", "all", "none")
+const FAIL = answers("fail", "missing", "none")
+const FOUND = answers("fail", "all", "found")
+const CANCEL = ["--cause", "unneeded", "--reason", "범위에서 뺐다"]
+
+const types = (w: VerificationWorld) => w.events().map((event) => event.type)
+const show = (r: InProcessResult) => `종료 코드 ${r.code}\n${r.stdout}${r.stderr}`
+function done(r: InProcessResult): string {
+  assert.equal(r.code, 0, show(r))
+  assert.deepEqual(r.spawned, [])
+  return r.stdout
+}
+
+// 다음 할 일에 적힌 `orch verification` 명령이 도움말에 있는 동작과 옵션만 쓰는지 본다
+function commandsFit(action: string): void {
+  for (const [, command] of action.matchAll(/`(orch verification [^`]+)`/g)) {
+    const [, , verb, ...rest] = command.replace(/<[^>]*>|'[^']*'/g, "x").split(" ")
+    const doc = VERIFICATION_HELP[`verification ${verb}`]
+    assert.ok(doc, command)
+    const named = (doc.options ?? []).flatMap(([name]) => [...name.matchAll(/--([a-z-]+)/g)].map((m) => m[1]))
+    const options: ParseArgsOptionsConfig = Object.fromEntries(named.map((name) => [name, { type: name === "json" || name === "assign-self" ? "boolean" : "string" }]))
+    const parsed = parseArgs({ args: rest, options, allowPositionals: true, strict: true })
+    assert.equal(parsed.positionals.length + (parsed.values.branch ? 1 : 0), 1, command)
+  }
+}
+
+// 거절(3)은 기록을 바꾸지 않고, 할 일이 붙는다
+async function refused(w: VerificationWorld, why: RegExp, terminal: string | null, ...args: string[]): Promise<string> {
+  const before = existsSync(w.file) ? readFileSync(w.file, "utf8") : null
+  const r = await w.run(terminal, ...args)
+  assert.equal(r.code, 3, show(r))
+  const { head, action } = splitNext(r.stdout.trim())
+  assert.match(head, /^VERIFICATION-REFUSED /)
+  assert.match(head, why)
+  assert.ok(action, r.stdout)
+  commandsFit(action)
+  assert.equal(existsSync(w.file) ? readFileSync(w.file, "utf8") : null, before, "거절은 기록을 바꾸지 않는다")
+  return action
+}
+
+describe("요청부터 통과까지", () => {
+  test("코디네이터가 요청하고 담당자를 정하면 그 worker 가 통과를 기록하고, 사건마다 누가 적었는지 남는다", async (t) => {
+    const w = staffed(t)
+    assert.match(done(await w.run("term_main", "request", "1", ...REASON)), /^VERIFICATION-REQUESTED 1 새 검증을 열었다\. .*상태 대기\. 다음: 검증 worker 를 띄웠으면/)
+    assert.match(done(await w.run("term_main", "request", "1", ...REASON, "--assign", "ctx_a")), /진행 중인 검증에 묶었다.*상태 진행, 담당 worker ctx_a/)
+    assert.match(done(await w.run("term_a", "result", "1", ...PASS)), new RegExp(`^VERIFICATION-RESULT 1 상태 통과, 담당 worker ctx_a, 검증한 커밋 ${COMMIT}$`, "m"))
+    assert.deepEqual(types(w), ["request", "request", "assign", "result"])
+    assert.deepEqual(
+      w.events().map((event) => event.by),
+      [...Array.from({ length: 3 }, () => ({ kind: "coordinator", run: "run_main" })), { kind: "worker", dispatch: "ctx_a" }],
+    )
+  })
+
+  test("하위 에이전트로 검증하면 코디네이터가 결과를 기록한다", async (t) => {
+    const w = staffed(t)
+    assert.match(done(await w.run("term_main", "request", "1", ...REASON, "--assign-self")), /하위 에이전트.*orch verification result 1/)
+    done(await w.run("term_main", "result", "1", ...PASS))
+    assert.equal(w.events().at(-1)?.type, "result")
+  })
+
+  test("PR 을 열기 전에 브랜치로 요청한 검증은 그 브랜치의 PR 번호로도 결과를 적는다", async (t) => {
+    const w = staffed(t, {})
+    done(await w.run("term_main", "request", "--branch", BRANCH, ...REASON, "--assign", "ctx_a"))
+    assert.equal(w.events()[0].pr, null)
+    w.github.state.prs["7"] = { headRefName: BRANCH, state: "OPEN", closedAt: null, isCrossRepository: false }
+    done(await w.run("term_a", "result", "7", ...PASS))
+    assert.deepEqual(
+      w.events().map((event) => event.pr),
+      [7, 7, 7],
+    )
+  })
+
+  test("구현 worker 는 담당자 없이 요청할 수 있고, 실패한 뒤의 요청은 새 검증이다", async (t) => {
+    const w = staffed(t)
+    w.put(request(1), assign(1), fail(1, COMMIT))
+    assert.match(done(await w.run("term_impl", "request", "1", ...REASON)), /새 검증을 열었다/)
+    await refused(w, /담당자를 정하지 못한다/, "term_impl", "request", "1", ...REASON, "--assign", "ctx_a")
+  })
+
+  test("코디네이터가 취소하면 더 막지 않는다", async (t) => {
+    const w = staffed(t)
+    w.put(request(1))
+    assert.match(done(await w.run("term_main", "cancel", "1", ...CANCEL)), /^VERIFICATION-CANCELLED 1 /)
+    const last = w.events().at(-1)
+    assert.deepEqual(last?.type === "cancel" && [last.cause, last.reason, last.run], ["unneeded", "범위에서 뺐다", "run_main"])
+  })
+})
+
+describe("거절", () => {
+  test("구현 worker 가 자기 PR 에 기록한 통과를 받지 않는다", async (t) => {
+    const w = staffed(t)
+    w.put(request(1), assign(1))
+    await refused(w, /구현 worker 는 자기 PR 의 검증 결과를/, "term_impl", "result", "1", ...PASS)
+  })
+
+  test("담당자가 바뀐 뒤 온 앞 담당자의 늦은 통과를 받지 않고, 막는 지적은 받는다", async (t) => {
+    const w = staffed(t)
+    w.put(request(1), assign(1))
+    done(await w.run("term_main", "request", "1", ...REASON, "--assign", "ctx_b"))
+    await refused(w, /담당자가 바뀌어/, "term_a", "result", "1", ...PASS)
+    done(await w.run("term_a", "result", "1", ...FOUND))
+    assert.equal(w.events().at(-1)?.type, "result")
+  })
+
+  test("막는 지적이 나온 뒤에는 새 검증을 열어도 취소하지 못한다", async (t) => {
+    const w = staffed(t)
+    w.put(request(1), assign(1), fail(1, COMMIT, "r1", "found"))
+    await refused(w, /막는 지적이 나온 뒤/, "term_main", "cancel", "1", ...CANCEL)
+    done(await w.run("term_main", "request", "1", ...REASON))
+    await refused(w, /막는 지적이 나온 뒤/, "term_main", "cancel", "1", ...CANCEL)
+  })
+
+  test("권한이나 상태가 맞지 않으면 이유와 실행할 명령을 낸다", async (t) => {
+    const w = staffed(t)
+    await refused(w, /등록한 검증이 없다/, "term_main", "result", "1", ...FAIL)
+    await refused(w, /취소할 검증이 없다/, "term_main", "cancel", "1", ...CANCEL)
+    await refused(w, /구현이나 지금 검증을 맡은 worker 가 아니라/, "term_other", "request", "1", ...REASON)
+    w.put(request(1), assign(1))
+    await refused(w, /검증을 맡은 worker 가 아니다/, "term_other", "result", "1", ...PASS)
+    await refused(w, /담당자가 아니라 통과를/, "term_main", "result", "1", ...PASS)
+    await refused(w, /메인 코디네이터만/, "term_a", "cancel", "1", ...CANCEL)
+    await refused(w, /--assign-self 는/, "term_a", "request", "1", ...REASON, "--assign-self")
+    await refused(w, /구현에 쓰여/, "term_main", "request", "1", ...REASON, "--assign", "ctx_impl")
+    await refused(w, /이 저장소에 없다/, "term_a", "result", "1", ...answers("pass", "all", "none", "b".repeat(40)))
+    w.put(request(1), assign(1), pass(1, COMMIT))
+    await refused(w, /진행 중인 검증에만/, "term_a", "result", "1", ...PASS)
+  })
+
+  test("확인하지 못한 호출자에게는 메인 코디네이터 터미널에서 실행할 같은 명령을, 끊긴 메인에게는 다시 묶는 명령을 준다", async (t) => {
+    const w = staffed(t)
+    const action = await refused(w, /ORCA_TERMINAL_HANDLE/, null, "request", "1", ...REASON)
+    assert.equal(action, "이 저장소의 메인 코디네이터 터미널에서 `orch verification request 1 --reason '결제 경로를 바꿨다'`")
+    w.orca.terminals = []
+    assert.match(await refused(w, /끊겨 있다/, "term_new", "request", "1", ...REASON), /`orca orchestration run-use --id run_main`/)
+  })
+
+  test("닫힌 PR 과 저장소에 없는 브랜치에는 등록하지 않는다", async (t) => {
+    const w = staffed(t, { "1": { state: "CLOSED", closedAt: "2026-12-01T00:00:00Z" } })
+    await refused(w, /PR 1 은 CLOSED 상태/, "term_main", "request", "1", ...REASON)
+    await refused(w, /feat\/typo 브랜치가 이 저장소에 없다/, "term_main", "request", "--branch", "feat/typo", ...REASON)
+  })
+})
+
+describe("기록하지 못한 등록", () => {
+  async function failed(w: VerificationWorld, why: RegExp, ...args: string[]) {
+    const r = await w.run("term_main", ...args)
+    assert.equal(r.code, 1, show(r))
+    assert.match(r.stdout, /^VERIFICATION-FAILED /)
+    assert.match(r.stdout, why)
+    const { action } = splitNext(r.stdout.trim())
+    assert.ok(action, r.stdout)
+    commandsFit(action)
+  }
+
+  test("PR 조회 실패, 깨진 기록, 이미 머지된 PR 은 성공으로 답하지 않는다", async (t) => {
+    const w = staffed(t)
+    await failed(w, /PR 9 의 브랜치와 상태를 읽지 못했다/, "request", "9", ...REASON)
+    breakRecord(w)
+    await failed(w, /기록이 깨졌다.*다음: 적힌 파일을 고친 뒤/, "request", "1", ...REASON)
+    w.put(request(1), merge(1, "done"))
+    await failed(w, /이미 머지됨: PR 1/, "request", "1", ...REASON)
+    assert.deepEqual(types(w), ["request", "merge"])
+  })
+})
+
+describe("사용법 오류", () => {
+  test("빠졌거나 틀린 답은 2 로 끝나고 무엇을 채울지 알리며, 기록과 조회를 하지 않는다", async (t) => {
+    const w = staffed(t)
+    const cases: [string[], RegExp][] = [
+      [["request", "1"], /빠진 답: --reason/],
+      [["request", ...REASON], /PR 번호나 --branch/],
+      [["request", "1", "--branch", BRANCH, ...REASON], /하나만/],
+      [["request", "1", ...REASON, "--assign", "ctx_a", "--assign-self"], /함께 주지 않는다/],
+      [["result", "1", "--verdict", "pass"], /빠진 답: --commit, --required, --blocking, --evidence/],
+      [["result", "1", ...answers("pass", "all", "found")], /--verdict pass 는/],
+      [["result", "1", ...answers("pass", "missing", "none")], /--verdict pass 는/],
+      [["result", "1", ...answers("ok", "all", "none")], /--verdict 는 pass, fail 가운데 하나다/],
+      [["result", "1", ...answers("pass", "all", "none", "abc1234")], /40자리 SHA/],
+      [["cancel", "1", "--cause", "failed", "--reason", "x"], /--cause 는/],
+      [["request", "x", ...REASON], /PR 번호가 아니다/],
+      [["approve", "1"], /request\|status\|result\|cancel/],
+    ]
+    for (const [args, why] of cases) {
+      const r = await w.run("term_main", ...args)
+      assert.equal(r.code, 2, show(r))
+      assert.match(r.stderr, why)
+      assert.match(r.stderr, /다음: /)
+    }
+    assert.deepEqual([w.github.calls.length, existsSync(w.file)], [0, false])
+  })
+})
+
+describe("조회", () => {
+  test("Run 이 없는 셸에서도 상태, 이유, 담당자, 근거와 다음 할 일을 본다", async (t) => {
+    const w = staffed(t)
+    w.put(request(1), assign(1), fail(1, COMMIT))
+    const out = done(await w.run(null, "status", "1"))
+    assert.match(out, /^PR 1 feat\/x 상태 실패, 담당 worker ctx_a\. 다음: 지적을 고친 뒤 `orch verification request 1/)
+    for (const part of [/요청: 위험한 변경/, /담당: worker ctx_a/, /결과: fail, 필수 조건 missing, 막는 지적 none.*근거 실행 기록/]) assert.match(out, part)
+    const [row] = JSON.parse(done(await w.run(null, "status", "1", "--json")))
+    assert.deepEqual([row.branch, row.pr, row.status, row.events.length], [BRANCH, 1, "failed", 3])
+  })
+
+  test("대상을 주지 않으면 검증한 PR 을 모두 보여 주고, 읽지 못한 기록이 있으면 1 로 끝난다", async (t) => {
+    const w = staffed(t)
+    assert.match(done(await w.run(null, "status")), /독립 검증 기록이 없다/)
+    addToRecord(w.orch, "feat/y", merge(3, "done"))
+    addToRecord(w.orch, "feat/z", request(4))
+    const out = done(await w.run(null, "status"))
+    assert.match(out, /^PR 4 feat\/z 상태 대기/m)
+    assert.doesNotMatch(out, /feat\/y/, "머지 큐의 기록만 있는 PR 은 뺀다")
+    breakRecord(w)
+    const broken = await w.run(null, "status")
+    assert.equal(broken.code, 1)
+    assert.match(broken.stdout, /feat\/z/)
+    assert.match(broken.stderr, /VERIFICATION-FAILED 독립 검증 기록이 깨졌다/)
+  })
+})
+
+describe("옛 버전의 머지 큐", () => {
+  const turn = (over = {}) => ({ pid: 4321, prs: [1], pr: 1, phase: "체크 대기", since: "2026-12-02T00:00:00Z", held: [], ...over })
+  async function requested(t: TestContext, over: object, ps: string, ...target: string[]) {
+    const w = staffed(t)
+    await w.as("term_main", () => void writeTurn(w.repo, turn(over)))
+    w.setPs(ps)
+    return done(await w.run("term_main", "request", ...(target.length > 0 ? target : ["1"]), ...REASON))
+  }
+  const RUNNING = "4321 node merge_queue.ts --repo /x 1\n"
+
+  test("그 PR 을 가진 큐가 보류를 모르면 등록한 뒤 경고와 멈추는 명령을 낸다", async (t) => {
+    assert.match(await requested(t, {}, RUNNING), /^VERIFICATION-OLD-QUEUE 1 .*다음: `orch queue stop --pid 4321`/m)
+  })
+
+  test("이미 열린 PR 을 브랜치로 요청해도 그 PR 을 가진 옛 큐를 경고한다", async (t) => {
+    assert.match(await requested(t, {}, RUNNING, "--branch", BRANCH), /^VERIFICATION-OLD-QUEUE 1 .*orch queue stop --pid 4321/m)
+    assert.doesNotMatch(await requested(t, { prs: [2] }, RUNNING, "--branch", BRANCH), /VERIFICATION-OLD-QUEUE/)
+  })
+
+  test("보류를 아는 큐, 다른 PR 의 큐, 끝난 큐에는 경고하지 않는다", async (t) => {
+    for (const [over, ps] of [
+      [{ verification: 1 }, RUNNING],
+      [{ prs: [2] }, RUNNING],
+      [{}, "1 init\n"],
+    ] as [object, string][])
+      assert.doesNotMatch(await requested(t, over, ps), /VERIFICATION-OLD-QUEUE/)
+  })
+})

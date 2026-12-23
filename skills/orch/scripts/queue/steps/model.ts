@@ -247,4 +247,4 @@ export type StepResult<T extends object = {}> = T & { changes: Partial<StepState
 
 export type SelectionResult = StepResult<{ kind: "config"; error: ConfigError } | { kind: "held" } | { kind: "done" }>
 
-export type GateReason = Pick<Reason, "kind" | "stage" | "text">
+export type GateReason = Pick<Reason, "kind" | "stage" | "text" | "next">

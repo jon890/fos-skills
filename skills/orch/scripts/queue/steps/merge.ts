@@ -11,7 +11,7 @@ import { github } from "../../lib/github/port.ts"
 import { reviewCapAckLine } from "../../lib/review/review-bot.ts"
 import { clearVerificationHold } from "../../lib/verification/holds.ts"
 import { withVerificationLock } from "../../lib/verification/store.ts"
-import { sameEvents } from "../../core/verification.ts"
+import { sameEvents, VERIFICATION_COMMANDS } from "../../core/verification.ts"
 import type { VerificationEvent } from "../../core/verification.ts"
 import type { Reason } from "../../core/merge-readiness.ts"
 import type { ConditionKind } from "../../lib/pr/merge-readiness.ts"
@@ -69,7 +69,7 @@ export async function processPr(stepContext: StepContext, state: StepState, item
     turn(stepContext, state, TURN_PHASES.merge)
     output = mergeLocked(state, events)
     if (output) break
-    if (judged >= REJUDGE_LIMIT) holdWith(state, [verificationReason(`판정하는 동안 독립 검증 기록이 ${REJUDGE_LIMIT}번 바뀌었다`)])
+    if (judged >= REJUDGE_LIMIT) holdWith(state, [verificationReason(n, `판정하는 동안 독립 검증 기록이 ${REJUDGE_LIMIT}번 바뀌었다`)])
     // 같은 HEAD 라 before-merge 는 다시 내지 않는다
     log(`${n} 판정한 뒤 독립 검증 기록이 바뀌었다. 다시 판정한다`)
   }
@@ -129,7 +129,7 @@ async function startPr(stepContext: StepContext, state: StepState, n: string): P
 
 type MergeOutput = { ok: boolean; stdout: string; stderr: string }
 
-const verificationReason = (text: string): GateReason => ({ kind: "verification", stage: "merge", text })
+const verificationReason = (n: string, text: string): GateReason => ({ kind: "verification", stage: "merge", text, next: `\`${VERIFICATION_COMMANDS.status(n)}\`` })
 
 const mergeEvent = (state: StepState, step: "attempt" | "done" | "failed"): VerificationEvent => ({
   id: randomUUID(),
@@ -162,7 +162,7 @@ function mergeLocked(state: StepState, events: VerificationEvent[] | null): Merg
     })
   } catch (error) {
     if (called) throw error
-    return holdWith(state, [verificationReason(`독립 검증 기록을 잠그거나 쓰지 못해 머지하지 않았다: ${(error as Error).message}`)])
+    return holdWith(state, [verificationReason(state.p.n, `독립 검증 기록을 잠그거나 쓰지 못해 머지하지 않았다: ${(error as Error).message}`)])
   }
 }
 

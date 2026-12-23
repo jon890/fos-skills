@@ -12,7 +12,9 @@ import { FAKE_GIT } from "../../tests/fixtures/queue-fake-git.ts"
 import { addToRecord, assign, merge, pass, putRecord, recordEvents, request } from "../../tests/fixtures/verification-events.ts"
 import { gateIn, queueIn, shell } from "../../tests/helpers/queue-world.ts"
 import type { Done } from "../../tests/helpers/queue-world.ts"
+import { BRANCH, verificationWorld } from "../../tests/helpers/verification-world.ts"
 import type { VerificationEvent } from "../core/verification.ts"
+import { addNext, MERGE_NEXT } from "../lib/help/queue.ts"
 import { withRun } from "../lib/proc.ts"
 import { holdWith } from "./steps/gate.ts"
 import { StepState, WorkerFix } from "./steps/model.ts"
@@ -34,15 +36,15 @@ const pr = (over: Json = {}): Json => ({
   ...over,
 })
 
-function setup(t: TestContext) {
-  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "merge-queue-verification-")))
+function setup(t: TestContext, repo?: string) {
+  const tmp = repo ?? realpathSync(mkdtempSync(join(tmpdir(), "merge-queue-verification-")))
   const root = join(tmp, ".orch")
   const records = join(root, "state", "verifications")
   t.after(() => {
     if (existsSync(records)) chmodSync(records, 0o700)
     rmSync(tmp, { recursive: true, force: true })
   })
-  mkdirSync(root)
+  mkdirSync(root, { recursive: true })
   const stateFile = join(tmp, "state.json")
   const logFile = join(tmp, "log.txt")
   const commands: Record<string, () => void> = {}
@@ -130,7 +132,7 @@ describe("검증이 끝나지 않은 PR", () => {
     const r = await c.gate({ "1": pr() })
     assert.equal(r.code, 0, both(r))
     assert.match(r.stdout, /^GATE-OK 1$/m)
-    assert.match(r.stdout, /^HOLD 독립 검증이 진행 중이다$/m)
+    assert.match(r.stdout, /^HOLD 독립 검증이 진행 중이다\. 다음: `orch verification status 1`$/m)
   })
 
   test("기록이 깨졌거나 PR 에 연결되지 않았으면 머지하지 않고 보류로 적는다", async (t) => {
@@ -176,6 +178,63 @@ describe("검증이 끝나지 않은 PR", () => {
         ),
     )
     assert.deepEqual([c.holds()["1"].head, c.holds()["1"].reason], [HEAD, "독립 검증이 진행 중이다"])
+  })
+})
+
+describe("보류에 붙는 다음 할 일", () => {
+  // holdWith 가 찍는 줄. 이유가 여럿일 때도 검증의 명령은 GATE-HOLD 줄에 남는다
+  function held(t: TestContext, reasons: Parameters<typeof holdWith>[1]): { lines: string; message: string } {
+    const c = setup(t)
+    const state = new StepState(parseArgs(["--no-sweep", "1"]))
+    state.repoDir = c.tmp
+    state.pr = { n: "1", ph: HEAD } as StepState["p"]
+    let [lines, message] = ["", ""]
+    const write = t.mock.method(process.stdout, "write", (text: string) => ((lines += text), true))
+    try {
+      withRun(
+        () => ({ code: 128, stdout: "", stderr: "", timedOut: false }),
+        () => holdWith(state, reasons),
+      )
+    } catch (error) {
+      message = (error as Error).message
+    } finally {
+      write.mock.restore()
+    }
+    assert.equal(c.holds()["1"].reason, reasons.map((reason) => reason.text).join("; "), "보류 기록의 이유에는 명령을 넣지 않는다")
+    return { lines, message }
+  }
+  const waiting = { kind: "verification" as const, stage: "merge" as const, text: "독립 검증이 진행 중이다", next: "`orch verification status 1`" }
+
+  test("검증만 걸리면 GATE-HOLD 와 STOP 줄에 모두 검증 명령이 붙는다", (t) => {
+    const { lines, message } = held(t, [waiting])
+    assert.match(lines, /^GATE-HOLD 독립 검증이 진행 중이다\. 다음: `orch verification status 1`$/m)
+    assert.match(addNext(`STOP ${message}`, MERGE_NEXT), /다음: `orch verification status 1`/)
+  })
+
+  test("로컬 변경과 함께 걸리면 STOP 줄은 로컬 변경의 안내를, GATE-HOLD 줄은 검증의 명령을 낸다", (t) => {
+    const local = { kind: "local" as const, stage: "ready" as const, text: `PR #1 의 로컬 워크트리에 커밋하지 않은 변경이 있다(상태 ${"0".repeat(12)}, src/a.ts)` }
+    const { lines, message } = held(t, [waiting, local])
+    assert.match(lines, /^GATE-HOLD .*다음: `orch verification status 1`$/m)
+    assert.match(addNext(`STOP ${message}`, MERGE_NEXT), /--allow-local '1:0{12}:<이유>'/)
+  })
+})
+
+describe("명령으로 등록한 검증", () => {
+  test("요청하면 머지 큐가 막고, 담당 worker 가 통과를 기록하면 머지된다", async (t) => {
+    // 등록된 Run 이 없는 저장소다. 큐가 메인을 확인하려고 Orca 를 부르지 않는다
+    const w = verificationWorld(t)
+    w.launch({ dispatch: "ctx_a", terminal: "term_a", worktree: w.worktree("a", "verify/a"), branch: "verify/a" })
+    const c = setup(t, w.repo)
+    const state = { "1": pr({ headRefName: BRANCH }) }
+    const command = async (terminal: string, ...args: string[]) => assert.equal((await w.run(terminal, ...args)).code, 0, args.join(" "))
+    await command("term_main", "request", "1", "--reason", "결제 경로를 바꿨다", "--assign", "ctx_a")
+    const blocked = await c.run(state, "1")
+    assert.match(blocked.stdout, /^GATE-HOLD 독립 검증이 진행 중이다/m, both(blocked))
+    assert.equal(merged(c, "1"), false)
+    await command("term_a", "result", "1", "--commit", HEAD, "--verdict", "pass", "--required", "all", "--blocking", "none", "--evidence", "실행 기록")
+    const passed = await c.run(state, "1")
+    assert.equal(passed.code, 0, both(passed))
+    assert.equal(merged(c, "1"), true)
   })
 })
 
