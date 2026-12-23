@@ -22,7 +22,8 @@ import { nightDate } from "./night-log.ts"
 import { pathOf } from "../paths.ts"
 import { approvalsFile } from "../board/approvals.ts"
 import { bundleCardId } from "./knowledge-card.ts"
-import { textOf } from "../fs.ts"
+import { savedText, textOf } from "../fs.ts"
+import { stateFile } from "../state-layout.ts"
 
 // 공개 전송의 첫 승인 고정본(docs/features/knowledge/knowledge-public-repo/design.md 의 「수신과 최종 승인」). 받는 쪽이 요청 본문과 이 고정본을 대조한다.
 // destination 은 처음 보낼 때 고른 목적지다. 회신도 이 목적지에서 읽는다
@@ -67,14 +68,9 @@ function bindingOf(value: unknown): BundleBinding | undefined {
 
 // 진행 표시를 읽는다. 없으면 빈 표시다. JSON 이 깨졌으면 예외를 던진다(같은 묶음을 두 번 보내지 않으려고 추측하지 않는다)
 export function readKnowledgeState(repo: string): KnowledgeState {
-  const file = join(pathOf("state", repo), "knowledge.json")
-  let source: string
-  try {
-    source = readFileSync(file, "utf8")
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { syncedOn: null, days: {} }
-    throw e
-  }
+  const file = stateFile(repo, "knowledge.json")
+  const source = savedText(file)
+  if (source === null) return { syncedOn: null, days: {} }
   let body: unknown
   try {
     body = JSON.parse(source)

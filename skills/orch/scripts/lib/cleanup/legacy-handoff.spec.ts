@@ -54,7 +54,7 @@ describe("옛 handoff 옮기기", () => {
     assert.deepEqual(lines, [`옛 handoff 를 휴지통으로 옮길 것 ${dirname(closed)}: PR #77 이 닫혔다`, `옛 handoff 를 옮길 것 ${body} -> ${join(orch, "from-workers/pending/wt-a/body.md")}`])
     assert.ok(existsSync(body))
     assert.ok(existsSync(closed))
-    assert.equal(existsSync(movesFile(root)), false)
+    assert.equal(existsSync(String(movesFile(root))), false)
   })
 
   test("--apply 는 정리할 것을 휴지통으로, 나머지를 같은 상대 경로로 옮기고 파일마다 대응을 남긴 뒤 옛 폴더를 지운다", () => {
@@ -123,7 +123,7 @@ describe("대응 기록 정리", () => {
     )
     rmSync(join(orch, "from-workers/pending/wt-a/b.md"))
     pruneMoves(root)
-    assert.equal(existsSync(movesFile(root)), false)
+    assert.equal(existsSync(String(movesFile(root))), false)
   })
 })
 

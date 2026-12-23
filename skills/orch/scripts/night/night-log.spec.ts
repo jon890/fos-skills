@@ -338,7 +338,7 @@ describe("아침 처리", () => {
     const saved = { time: "02:00", text: "진행 표시에 적힌 질문" }
     const interrupted = { time: "03:00", text: "카드만 저장된 질문" }
     writeRecord(date, { ask: [`${saved.time} ${saved.text}`, `${interrupted.time} ${interrupted.text}`] })
-    const progress = inRepo(() => progressFile(repo))
+    const progress = inRepo(() => String(progressFile(repo)))
     mkdirSync(join(progress, ".."), { recursive: true })
     const savedId = legacyAskCardId(date, saved)
     const interruptedId = legacyAskCardId(date, interrupted)
@@ -389,7 +389,7 @@ describe("아침 처리", () => {
     const state = inRepo(() => readProgress(repo))
     assert.deepEqual(state.pendingSummary?.dates, ["2026-12-11"])
     // 이전 버전이 저장한 묶음도 같은 보고서 경로로 읽힌다.
-    const progress = inRepo(() => progressFile(repo))
+    const progress = inRepo(() => String(progressFile(repo)))
     writeFileSync(progress, JSON.stringify({ ...state, pendingSummary: { dates: state.pendingSummary?.dates, card: `night-${state.pendingSummary?.id}` } }))
     writeRecord("2026-12-10", { handled: ["01:00 뒤늦게 고친 기록"] })
     const lines = runMorning(MORNING)

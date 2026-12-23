@@ -20,7 +20,8 @@ export function mark(input: unknown, now = new Date()): string | null {
     /* 크기를 읽지 못해도 위치는 남긴다 */
   }
   const trigger = typeof event.trigger === "string" ? event.trigger : null
-  return writeCompactMark(event.cwd, { sessionId: event.session_id, transcriptPath: event.transcript_path, trigger, size }, now)
+  const mark = writeCompactMark(event.cwd, { sessionId: event.session_id, transcriptPath: event.transcript_path, trigger, size }, now)
+  return mark && String(mark)
 }
 
 // readInput 은 훅 입력(stdin)을 읽는다. 테스트가 입력 글을 바로 준다

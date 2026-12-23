@@ -212,23 +212,16 @@ test("표에 없는 이름, 구간 밖으로 나간 경로, 비동기 콜백은 
 
 // 아직 구간으로 바꾸지 않은 파일. 용도 폴더를 하나씩 바꾸며 줄이고, 다 바꾸면 없앤다
 const PENDING = new Set<string>([
-  "skills/orch/hooks/night-log-morning.ts",
   "skills/orch/scripts/cleanup/legacy-notices.ts",
   "skills/orch/scripts/cleanup/steps/finished-state.ts",
   "skills/orch/scripts/cleanup/steps/state.ts",
   "skills/orch/scripts/doctor/gh-usage.ts",
   "skills/orch/scripts/lib/board-queries/board-approvals.ts",
-  "skills/orch/scripts/lib/cleanup/legacy-handoff.ts",
   "skills/orch/scripts/lib/distribution/handoff-records.ts",
   "skills/orch/scripts/lib/github/gh-budget.ts",
   "skills/orch/scripts/lib/help/loop.ts",
   "skills/orch/scripts/lib/help/queue.ts",
   "skills/orch/scripts/lib/paths.ts",
-  "skills/orch/scripts/lib/records/feedback-loop.ts",
-  "skills/orch/scripts/lib/records/knowledge-due.ts",
-  "skills/orch/scripts/lib/records/knowledge-harvest.ts",
-  "skills/orch/scripts/lib/records/knowledge-state.ts",
-  "skills/orch/scripts/lib/records/night-log.ts",
   "skills/orch/scripts/lib/usage/account-switches.ts",
   "skills/orch/scripts/lib/usage/closed-prs.ts",
   "skills/orch/scripts/lib/usage/codex-token-factor.ts",

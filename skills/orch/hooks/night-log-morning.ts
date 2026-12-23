@@ -10,13 +10,13 @@
 // 아무것도 하지 않는 때: cwd 가 주 checkout 이 아니다(worker 는 워크트리에서 돈다), 사람 없는 원격 인스턴스다(machine.unattended),
 //   처리할 기록도 지식 묶음 할 일도 없다. 어떤 실패도 세션 시작과 입력을 막지 않는다.
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, utimesSync } from "node:fs"
-import { join } from "node:path"
+import { dirname } from "node:path"
 import { git, mainCheckout } from "../scripts/lib/git.ts"
 import { real } from "../scripts/lib/fs.ts"
 import { unattended } from "../scripts/lib/machine/machine-config.ts"
 import { bundleDue } from "../scripts/lib/records/knowledge-due.ts"
 import { dueRecords, nightDate, nightDir, withProgress } from "../scripts/lib/records/night-log.ts"
-import { pathOf } from "../scripts/lib/paths.ts"
+import { limitStateWait, stateFile } from "../scripts/lib/state-layout.ts"
 
 type Input = { hook_event_name?: unknown; cwd?: unknown; session_id?: unknown }
 
@@ -31,24 +31,17 @@ function mainRepo(cwd: string): string | null {
   return real(top.stdout.trim()) === real(main) ? main : null
 }
 
-function sessionMarker(repo: string, session: string): string | null {
-  if (!/^[A-Za-z0-9._-]+$/.test(session)) return null
-  return join(pathOf("state", repo), "night-log-hook", session)
-}
-
 // 이 세션이 오늘(nightDate) 이미 입력 안내를 받았는지 보고, 아니면 표시를 남긴다
 function firstPromptToday(repo: string, session: string, now: Date): boolean {
-  const marker = sessionMarker(repo, session)
-  if (!marker) return true
-  try {
-    if (nightDate(statSync(marker).mtime) === nightDate(now)) return false
-  } catch {
-    /* 없으면 처음이다 */
-  }
-  mkdirSync(join(marker, ".."), { recursive: true })
-  closeSync(openSync(marker, "a"))
-  utimesSync(marker, now, now)
-  return true
+  if (!/^[A-Za-z0-9._-]+$/.test(session)) return true
+  return stateFile(repo, "night-log-hook", session).write((marker) => {
+    const shown = statSync(marker, { throwIfNoEntry: false })
+    if (shown && nightDate(shown.mtime) === nightDate(now)) return false
+    mkdirSync(dirname(marker), { recursive: true })
+    closeSync(openSync(marker, "a"))
+    utimesSync(marker, now, now)
+    return true
+  })
 }
 
 export function nightNotice(input: Input, now = new Date()): string | null {
@@ -96,6 +89,8 @@ export function hookOutput(input: Input, now = new Date()): string {
 
 if (import.meta.main) {
   try {
+    // 상태를 옮기는 중이면 세션을 오래 붙잡지 않는다
+    limitStateWait()
     process.stdout.write(hookOutput(JSON.parse(readFileSync(0, "utf8")) as Input))
   } catch {
     // 세션 시작과 입력을 막지 않는다

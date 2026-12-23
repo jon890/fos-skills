@@ -71,7 +71,7 @@ import { publicCacheDir, type PublicRead, readPublicDocs } from "./knowledge-pub
 import { previewDir, save, saveSnapshot, underLock, writeState } from "./knowledge-state.ts"
 import { knowledgeDir, scan, sendCandidates } from "./knowledge-read.ts"
 
-export { previewDir, stateFile } from "./knowledge-state.ts"
+export { previewDir } from "./knowledge-state.ts"
 export { bundleCardId } from "./knowledge-card.ts"
 export { knowledgeDir, scan, type Scan } from "./knowledge-read.ts"
 

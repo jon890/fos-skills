@@ -20,12 +20,12 @@
 //     pruneMoves 가 to 가 없어진 항목을 지우고, moves 가 비면 파일을 지운다. 두 정리가 --apply 일 때 끝에 부른다.
 // 거절(legacyHandoffRefusal): 받은 경로가 옛 폴더 안이면 대응을 찾아 새 경로를 알리는 문구를 돌려준다. 부르는 명령이 stderr 에 내고 2 로 끝난다.
 
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs"
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { withFileLock } from "../../../../../modules/file-lock.ts"
 import type { RetentionCandidate } from "./folder-retention.ts"
+import { jsonOf, saveText, withStateLock } from "../fs.ts"
 import { NAMES, orchDir, pathOf } from "../paths.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 
 export const LEGACY_DIR = "handoff"
 export const REAPPEARED = "경고: 옛 handoff/ 가 다시 생겼다. 옮긴다"
@@ -37,13 +37,8 @@ export function legacyDir(repo: string): string {
   return join(orchDir(repo), LEGACY_DIR)
 }
 
-export function movesFile(repo: string): string {
-  return join(pathOf("state", repo), "from-workers-moves.json")
-}
-
-function markerFile(repo: string): string {
-  return join(pathOf("state", repo), "from-workers-moved")
-}
+export const movesFile = (repo: string): StateFile => stateFile(repo, "from-workers-moves.json")
+const markerFile = (repo: string): StateFile => stateFile(repo, "from-workers-moved")
 
 function kind(path: string): "file" | "dir" | "other" | null {
   try {
@@ -60,33 +55,23 @@ function within(path: string, dir: string): boolean {
 }
 
 export function readMoves(repo: string): Moves | null {
-  let text: string
-  try {
-    text = readFileSync(movesFile(repo), "utf8")
-  } catch {
-    return null
-  }
-  try {
-    const data = JSON.parse(text) as Partial<Moves>
-    const moves = Array.isArray(data.moves) ? data.moves.filter((m): m is Move => typeof m?.from === "string" && typeof m?.to === "string") : []
-    return { migratedAt: typeof data.migratedAt === "string" ? data.migratedAt : "", moves }
-  } catch {
-    return null
-  }
+  const data = jsonOf(movesFile(repo)) as Partial<Moves> | null
+  if (data === null) return null
+  const moves = Array.isArray(data.moves) ? data.moves.filter((m): m is Move => typeof m?.from === "string" && typeof m?.to === "string") : []
+  return { migratedAt: typeof data.migratedAt === "string" ? data.migratedAt : "", moves }
 }
 
 function writeMoves(repo: string, data: Moves): void {
   const file = movesFile(repo)
   if (!data.moves.length) {
-    rmSync(file, { force: true })
+    file.write((path) => rmSync(path, { force: true }))
     return
   }
-  writeFileAtomic(file, `${JSON.stringify(data, null, 2)}\n`)
+  saveText(file, `${JSON.stringify(data, null, 2)}\n`)
 }
 
 function withMoves<T>(repo: string, work: () => T): T {
-  mkdirSync(pathOf("state", repo), { recursive: true })
-  return withFileLock(movesFile(repo), work)
+  return withStateLock(movesFile(repo), work)
 }
 
 // 새 자리에 같은 이름이 있으면 확장자 앞에 번호를 넣는다
@@ -148,7 +133,7 @@ export function migrateLegacyHandoff(repo: string, opts: MigrateOptions): number
   const legacy = legacyDir(repo)
   if (kind(legacy) !== "dir") return 0
   const { apply, log } = opts
-  if (existsSync(markerFile(repo))) log(REAPPEARED)
+  if (markerFile(repo).read(existsSync)) log(REAPPEARED)
   const target = pathOf("from-workers", repo)
   const candidates = opts.judge(legacy) ?? []
   const trashed = new Map(candidates.map((c) => [c.path, c]))
@@ -204,7 +189,7 @@ export function migrateLegacyHandoff(repo: string, opts: MigrateOptions): number
     if (apply) {
       removeEmpty(legacy)
       // 옮기지 못한 파일이 남았으면 표지를 쓰지 않는다. 남은 폴더를 다음 정리가 다시 생긴 것으로 잘못 알리지 않게 한다
-      if (kind(legacy) === null) writeFileSync(markerFile(repo), "")
+      if (kind(legacy) === null) markerFile(repo).write((path) => writeFileSync(path, ""))
     }
     return count
   }
@@ -213,7 +198,7 @@ export function migrateLegacyHandoff(repo: string, opts: MigrateOptions): number
 
 // to 가 없어진 대응을 지운다. moves 가 비면 파일을 지운다
 export function pruneMoves(repo: string): void {
-  if (!existsSync(movesFile(repo))) return
+  if (!movesFile(repo).read(existsSync)) return
   withMoves(repo, () => {
     const data = readMoves(repo)
     if (!data) return

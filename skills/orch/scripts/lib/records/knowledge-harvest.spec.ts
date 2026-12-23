@@ -173,7 +173,7 @@ describe("from-workers/knowledge 지식 파일 거두기", () => {
       inRepo(() => unmovedKnowledgeFiles(root())),
       [],
     )
-    const record = JSON.parse(readFileSync(harvestRecordFile(root()), "utf8"))
+    const record = JSON.parse(readFileSync(String(harvestRecordFile(root())), "utf8"))
     assert.deepEqual(record.files["a.md"].ids, ["2026-12-14-aaaaaaaa"])
     assert.equal(record.files["a.md"].none, null)
   })
@@ -197,7 +197,7 @@ describe("from-workers/knowledge 지식 파일 거두기", () => {
     file("sub/a.md", "메모")
     const got = inRepo(() => markKnowledgeMoved(repo, "sub/a.md", { ids: [], none: "일반 기술이라 공부 후보로 적었다", cwd: filesDir() }))
     assert.equal(got.ok && got.rel, "sub/a.md")
-    const record = JSON.parse(readFileSync(harvestRecordFile(root()), "utf8"))
+    const record = JSON.parse(readFileSync(String(harvestRecordFile(root())), "utf8"))
     assert.equal(record.files["sub/a.md"].none, "일반 기술이라 공부 후보로 적었다")
   })
 
@@ -213,16 +213,16 @@ describe("from-workers/knowledge 지식 파일 거두기", () => {
     assert.match(!outside.ok ? outside.reason : "", /밖의 파일이다/)
     const hidden = inRepo(() => markKnowledgeMoved(repo, join(filesDir(), ".draft.md"), { ids: [], none: "이유" }))
     assert.match(!hidden.ok ? hidden.reason : "", /점으로 시작하는 이름/)
-    assert.equal(existsSync(harvestRecordFile(root())), false)
+    assert.equal(existsSync(String(harvestRecordFile(root()))), false)
   })
 
   test("깨진 옮김 기록은 목록에서 예외이고 표시는 기록을 고치지 않고 거절한다", () => {
     file("a.md", "메모")
-    write(harvestRecordFile(root()), "{깨짐")
+    write(String(harvestRecordFile(root())), "{깨짐")
     assert.throws(() => inRepo(() => unmovedKnowledgeFiles(root())))
     const got = inRepo(() => markKnowledgeMoved(repo, join(filesDir(), "a.md"), { ids: [], none: "이유" }))
     assert.match(!got.ok ? got.reason : "", /옮김 기록을 읽지 못해 고치지 않았다/)
-    assert.equal(readFileSync(harvestRecordFile(root()), "utf8"), "{깨짐")
+    assert.equal(readFileSync(String(harvestRecordFile(root())), "utf8"), "{깨짐")
   })
 
   test("정리가 남길 이름은 옮기지 않은 파일이 있으면 knowledge, 모두 옮겼으면 빈 집합, 기록이 깨졌으면 빈 집합과 경고다", () => {
@@ -240,7 +240,7 @@ describe("from-workers/knowledge 지식 파일 거두기", () => {
       inRepo(() => harvestKeep(root())),
       { keep: new Set(), warning: null },
     )
-    write(harvestRecordFile(root()), "[]")
+    write(String(harvestRecordFile(root())), "[]")
     const broken = inRepo(() => harvestKeep(root()))
     assert.deepEqual(broken.keep, new Set())
     assert.match(broken.warning ?? "", /옮김 기록을 읽지 못해/)
@@ -249,7 +249,7 @@ describe("from-workers/knowledge 지식 파일 거두기", () => {
 
 describe("압축 기록", () => {
   test("세션 id 의 기록에 대화 기록 경로, 크기, trigger 를 쓰고 같은 id 로 읽는다", () => {
-    const file = inRepo(() => writeCompactMark(repo, { sessionId: "sess-1", transcriptPath: "/t/s.jsonl", trigger: "manual", size: 42 }, new Date("2026-12-14T10:00:00Z")))
+    const file = inRepo(() => String(writeCompactMark(repo, { sessionId: "sess-1", transcriptPath: "/t/s.jsonl", trigger: "manual", size: 42 }, new Date("2026-12-14T10:00:00Z"))))
     assert.equal(file, join(repo, ".orch", "state", "compact", "sess-1.json"))
     const got = inRepo(() => readCompactMark(repo, "sess-1"))
     assert.deepEqual(got, { version: 1, session_id: "sess-1", transcript_path: "/t/s.jsonl", trigger: "manual", size: 42, at: "2026-12-14T10:00:00.000Z" })
@@ -276,7 +276,7 @@ describe("압축 기록", () => {
     write(fresh, "{}")
     utimesSync(old, new Date(now.getTime() - 8 * 86_400_000), new Date(now.getTime() - 8 * 86_400_000))
     utimesSync(fresh, new Date(now.getTime() - 86_400_000), new Date(now.getTime() - 86_400_000))
-    inRepo(() => writeCompactMark(repo, { sessionId: "new", transcriptPath: "/t", trigger: "auto", size: 1 }, now))
+    inRepo(() => String(writeCompactMark(repo, { sessionId: "new", transcriptPath: "/t", trigger: "auto", size: 1 }, now)))
     assert.equal(existsSync(old), false)
     assert.equal(existsSync(fresh), true)
   })
