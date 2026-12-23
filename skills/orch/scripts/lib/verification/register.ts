@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { basename } from "node:path"
-import { assignEvents, lastMerge, lastPull, registerEvents, requestsOf, sameAssignee, verificationState, verifySpecRegistered } from "../../core/verification.ts"
+import { assignEvents, lastMerge, launchedEvents, lastPull, registerEvents, requestsOf, sameAssignee, verificationState, verifySpecRegistered } from "../../core/verification.ts"
 import type { Assignee, RegisterSource, VerificationActor, VerificationEvent } from "../../core/verification.ts"
 import { realPath } from "../fs.ts"
 import { github } from "../github/port.ts"
@@ -117,24 +117,21 @@ export function registerSpec(repo: string, spec: string, text: string, key: stri
   return { ...target, verify: true }
 }
 
-// 고른 PR 마다 담당자를 바꾼다. 잠금 안에서 다시 읽은 사건으로 고른다
-function reassign(repo: string, branch: string, assignee: WorkerRef, ended: boolean, choose: (events: readonly VerificationEvent[], pr: number | null) => boolean): void {
+type Stamp = ReturnType<typeof stamp>
+
+// 기록에 든 PR 마다 붙일 사건을 정해 적는다. 잠금 안에서 다시 읽은 사건으로 정한다
+function appendEach(repo: string, branch: string, add: (events: readonly VerificationEvent[], pr: number | null, stamp: Stamp) => VerificationEvent[]): void {
   withVerificationLock(repo, branch, (record) => {
     for (const pr of new Set((record.events ?? []).map((event) => event.pr))) {
-      const events = record.events ?? []
-      const added = choose(events, pr) ? assignEvents(events, pr, { assignee: worker(assignee), ended, ...stamp() }) : []
+      const added = add(record.events ?? [], pr, stamp())
       if (added.length > 0) record.append(...added)
     }
   })
 }
 
-// 띄운 검증 worker 를 그 등록의 담당자로 적는다. 등록한 뒤 PR 이 연결됐을 수 있어 PR 이 아니라 등록 번호로 찾는다.
-// 그 사이 다른 검증이 새로 열렸으면 그 검증의 담당자는 바꾸지 않는다
+// 띄운 검증 worker 를 담당자로 적는다. 등록한 뒤 PR 이 연결됐을 수 있어 PR 이 아니라 등록 번호로 찾는다. 기다리는 동안 그 검증이 끝난 경우는 launchedEvents 가 정한다
 export function assignRegistered(repo: string, branch: string, key: string, assignee: WorkerRef, ended = false): void {
-  reassign(repo, branch, assignee, ended, (events, pr) => {
-    const { round } = verificationState(events, pr)
-    return requestsOf(events, "verify-spec", key).some((event) => event.pr === pr && event.round === round)
-  })
+  appendEach(repo, branch, (events, pr, at) => launchedEvents(events, pr, key, { assignee: worker(assignee), ended, ...at }))
 }
 
 // 검증을 맡은 dispatch 가 새 dispatch 로 바뀌었다. 옛 dispatch 가 담당인 검증을 모두 찾아 담당자를 바꾸고, 바꾼 것이 있으면 true 다. 맡은 검증이 없으면 아무것도 쓰지 않는다.
@@ -152,7 +149,7 @@ export function moveAssignee(repo: string, from: string, to: WorkerRef, { reopen
   for (const { branch, events } of records) {
     if (!events.some((event) => held(events, event.pr))) continue
     try {
-      reassign(repo, branch, to, false, held)
+      appendEach(repo, branch, (now, pr, at) => (held(now, pr) ? assignEvents(now, pr, { assignee: worker(to), ...at }) : []))
       moved = true
     } catch (error) {
       failures.push((error as Error).message)

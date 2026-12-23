@@ -352,6 +352,23 @@ export function assignEvents(events: readonly VerificationEvent[], pr: number | 
   ]
 }
 
+// 등록 번호(key)로 띄운 검증 worker 를 담당자로 적을 때 붙일 사건. 대기열에서 기다리는 동안 그 등록이 묶인 검증이 끝났을 수 있다.
+// 지금 검증이 통과나 실패로 끝났으면 같은 번호로 새 검증을 연다. 담당자 없는 대기면 그 검증을 맡는다. 다른 검증을 다른 담당자가 하고 있거나 취소했으면 바꾸지 않는다
+export function launchedEvents(events: readonly VerificationEvent[], pr: number | null, key: string, input: AssignInput): VerificationEvent[] {
+  const asked = requestsOf(events, "verify-spec", key).filter((event) => event.pr === pr)
+  if (asked.length === 0 || (pr !== null && lastMerge(events, pr)?.step === "done")) return []
+  const { status, round, assignee } = verificationState(events, pr)
+  if (status === "passed" || status === "failed") {
+    const { at, newId } = input
+    const common = { at, pr, round: newId() }
+    return [
+      { id: newId(), ...common, type: "request", source: "verify-spec", key, reason: asked[asked.length - 1].reason },
+      { id: newId(), ...common, type: "assign", assignee: input.assignee, ...(input.ended ? { ended: true as const } : {}) },
+    ]
+  }
+  return asked.some((event) => event.round === round) || assignee === null || status === "stopped" ? assignEvents(events, pr, input) : []
+}
+
 export type VerificationHold = { code: string; text: string; next: string }
 
 const HOLD_TEXTS: Partial<Record<VerificationStatus, string>> = {

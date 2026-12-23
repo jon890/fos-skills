@@ -1328,6 +1328,13 @@ describe("Orca 후속 일과 기록", () => {
       assert.equal(record("ctx_new").verification, events[0].type === "request" && events[0].key)
     })
 
+    test("브랜치를 적지 않은 검증 지시서로 보내도 기록에 브랜치가 남아 새 worker 가 구현 worker 로 거절되지 않는다", async () => {
+      follow()
+      const r = await send("--spec", verifier(verifySpec(`target: ${BRANCH}`).replace(/^branch:.*\n/m, "")))
+      assert.equal(r.code, 0, both(r))
+      assert.equal(record("ctx_new").branch, "verify/x")
+    })
+
     test("등록하지 못하면 후속 지시를 보내지 않는다", async () => {
       follow()
       const spec = verifier()

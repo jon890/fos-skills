@@ -290,6 +290,16 @@ describe("보충: 검증 worker 와 대기 목록", () => {
     assert.equal((await launch.tick()).gaps, null)
   })
 
+  test("대상을 틀리게 적은 검증 지시서는 오류로만 알리고 나머지는 등록한다", async (t) => {
+    const w = loop(t)
+    w.verifier("ctx_bad", {}, 'target: "-x"')
+    w.verifier("ctx_a")
+    w.orca.workers = [live("ctx_bad"), live("ctx_a")]
+    const { gaps, error } = await w.tick()
+    assert.deepEqual([gaps?.size, w.holder()], [0, "ctx_a"])
+    assert.match(String(error), /대상을 읽지 못했다/)
+  })
+
   test("worker 목록을 읽지 못하면 등록하지 않은 검증 worker 의 PR 만 이번 틱에서 뺀다", async (t) => {
     const w = loop(t, { open: [own(1), own(2, { branch: "feat/y" })] })
     w.verifier("ctx_a")

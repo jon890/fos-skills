@@ -143,11 +143,18 @@ function specText(file: string): string | null {
 }
 
 // 검증 지시서가 검증하는 열린 PR. 검증 지시서가 아니거나 열린 PR 이 없으면 null 이다. 막을 머지가 없으면 등록하지 않는다
-function verifiedPull(spec: string | null | undefined, open: readonly Open[]): Open | null {
+// 대상을 틀리게 적은 지시서는 오류 이유로만 알린다. 하나 때문에 저장소 전체의 자동 머지를 멈추지 않는다
+function verifiedPull(spec: string | null | undefined, open: readonly Open[], problems: Set<string>): Open | null {
   const text = spec ? specText(spec) : null
   if (text === null || workerRoleOf(text) !== "verify") return null
   const number = reviewPrOfSpec(text)
-  const branch = number === null ? verifyTargetOfSpec(text)?.branch : null
+  let branch: string | undefined
+  try {
+    if (number === null) branch = verifyTargetOfSpec(text)?.branch
+  } catch (error) {
+    problems.add(`검증 지시서의 대상을 읽지 못했다: ${spec}: ${oneLine(error)}`)
+    return null
+  }
   return open.find((pr) => (number === null ? pr.branch === branch : pr.number === number)) ?? null
 }
 
@@ -207,7 +214,7 @@ function supplement(ctx: StepContext, state: StepState, mine: readonly OwnPr[], 
   for (const wait of launchWaits(repo)) {
     const key = wait.verification ?? wait.id
     if (wait.outcome || wait.command !== "launch" || recordOf(key, key)) continue
-    const target = verifiedPull(wait.spec, open)
+    const target = verifiedPull(wait.spec, open, problems)
     if (!target) continue
     guard(target.branch, () => registerFrom(repo, { branch: target.branch, pr: target.number }, { source: "verify-spec", key, reason: "띄우기를 기다리는 검증 지시서가 있다" }))
   }
@@ -231,7 +238,7 @@ function supplement(ctx: StepContext, state: StepState, mine: readonly OwnPr[], 
       }
       continue
     }
-    const target = verifiedPull(launch.spec, open)
+    const target = verifiedPull(launch.spec, open, problems)
     if (!target) continue
     guard(target.branch, () => {
       const alive = holderAlive(eventsOf(target.branch), target.number, workers, state)
@@ -244,7 +251,7 @@ function supplement(ctx: StepContext, state: StepState, mine: readonly OwnPr[], 
   if (workers.unread.size > 0) {
     for (const launch of allLaunches(repo)) {
       if (!launch.run || !workers.unread.has(launch.run) || recordOf(launch.verification ?? launch.dispatch, launch.dispatch)) continue
-      const target = verifiedPull(launch.spec, open)
+      const target = verifiedPull(launch.spec, open, problems)
       if (target && !handedOver(repo, target.branch)) failed(target.branch, `검증 worker ${launch.dispatch} 가 살아 있는지 확인하지 못했다`)
     }
   }

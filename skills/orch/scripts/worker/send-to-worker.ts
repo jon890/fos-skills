@@ -74,7 +74,7 @@ import { recordHistory } from "../lib/launch/launch-history.ts"
 import { artifactBoardId, registerBoard } from "../lib/board/board.ts"
 import { launchBoardNotice } from "../lib/board/board-window.ts"
 import { fire } from "../lib/coordinator/events.ts"
-import { defaultBase, mainCheckout } from "../lib/git.ts"
+import { defaultBase, git, mainCheckout } from "../lib/git.ts"
 import { recipientOf, senderOf, threadOf } from "../core/message-fields.ts"
 import { withFollowUpTurn } from "../core/follow-up-turn.ts"
 import { DECISION_ACK, DECISION_HOLD, hash, isDecisionAck } from "../core/decisions.ts"
@@ -521,6 +521,9 @@ function registerFollowUp(a: Args, prior: Described, text: string): FollowUpVeri
   return done.verify ? { repo, branch: done.branch, number } : null
 }
 
+// 워크트리가 지금 연 브랜치. 브랜치를 적지 않은 검증 지시서의 기록에 쓴다. 비워 두면 어느 브랜치의 일이었는지 몰라 그 worker 의 결과를 받지 못한다
+const workingBranch = (worktree: string): string => (worktree ? git(worktree, ["branch", "--show-current"]).stdout.trim() : "")
+
 function assignFollowUp(verification: FollowUpVerification | null, worker: WorkerRef, ended: boolean): void {
   if (!verification) return
   try {
@@ -608,7 +611,7 @@ async function recordFollowUp(a: Args, prior: Described, run: string, receipt: J
     worktree: prior.worktree,
     run: run || null,
     spec: real(a.spec!),
-    branch: branchesOf(spec.text)[0] ?? null,
+    branch: branchesOf(spec.text)[0] ?? (verification ? workingBranch(prior.worktree) || inherited?.branch : null) ?? null,
     ...actual,
     effective: actual,
     ...(verification ? { verification: verification.number } : {}),

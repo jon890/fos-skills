@@ -6,7 +6,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe, test } from "node:test"
 import { emptyMemoryState, MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
-import { addToRecord, cancel, pass, putRecord, recordEvents, recordFile } from "../../tests/fixtures/verification-events.ts"
+import { addToRecord, assign, cancel, fail, pass, putRecord, recordEvents, recordFile, request } from "../../tests/fixtures/verification-events.ts"
 import { verifySpec, workSpec } from "../../tests/fixtures/verification-specs.ts"
 import { both, env, gitCommand, gitRepo, launch, lines, shown, spec, state, useLaunchWorld, withWorldGit, worktree } from "../../tests/helpers/launch-worker-world.ts"
 import type { Launch } from "../../tests/helpers/launch-worker-world.ts"
@@ -170,6 +170,22 @@ describe("대기열", () => {
     assert.match(done.stdout, /^LAUNCHED ctx_1/m, both(done))
     assert.deepEqual([status(7).status, dispatchOf(7), rounds()], ["running", "ctx_1", 1])
   })
+
+  for (const [name, meanwhile, holder, count] of [
+    ["실패로 끝났다", [fail(7, "a".repeat(40))], "ctx_1", 2],
+    ["통과로 끝났다", [pass(7, "a".repeat(40))], "ctx_1", 2],
+    ["고친 뒤 새 검증을 요청했다", [fail(7, "a".repeat(40)), request(7, "r2")], "ctx_1", 2],
+    ["새 검증을 다른 worker 가 하고 있다", [fail(7, "a".repeat(40)), request(7, "r2"), assign(7, "r2", "ctx_other")], "ctx_other", 2],
+  ] as const) {
+    test(`기다리는 동안 앞 검증이 끝난 뒤 뜬 worker 의 담당: ${name}`, async () => {
+      putRecord(orch(), BRANCH, [request(7), assign(7)])
+      await queued(verifySpec("pr: 7"))
+      addToRecord(orch(), BRANCH, ...meanwhile)
+      const done = await replay("ctx_1")
+      assert.match(done.stdout, /^LAUNCHED ctx_1/m, both(done))
+      assert.deepEqual([status(7).status, dispatchOf(7), rounds()], ["running", holder, count])
+    })
+  }
 
   test("같은 지시서가 기다리는 동안 한 번 더 띄우면 같은 등록으로 본다", async () => {
     await queued(verifySpec("pr: 7"))
