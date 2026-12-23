@@ -20,6 +20,7 @@ import { readApprovals } from "../scripts/lib/board/approvals.ts"
 import { readBoard } from "../scripts/lib/board/board.ts"
 import { boardPath } from "../scripts/lib/board/board-file.ts"
 import { mainCheckout } from "../scripts/lib/git.ts"
+import { limitStateWait } from "../scripts/lib/state-layout.ts"
 import { orcaJson } from "../scripts/lib/orca.ts"
 import { runAsync } from "../scripts/lib/proc.ts"
 import { snapshot } from "../scripts/lib/coordinator/questions.ts"
@@ -229,4 +230,7 @@ export async function main(argv: string[], readInput: () => string = () => readF
 }
 
 // 직접 실행할 때만 돈다. 테스트는 main 과 hookOutput 을 import 해 부른다
-if (import.meta.main) await main(process.argv.slice(2))
+if (import.meta.main) {
+  limitStateWait()
+  await main(process.argv.slice(2))
+}

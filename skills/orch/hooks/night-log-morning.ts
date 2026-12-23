@@ -13,6 +13,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, uti
 import { dirname } from "node:path"
 import { git, mainCheckout } from "../scripts/lib/git.ts"
 import { real } from "../scripts/lib/fs.ts"
+import { markClaudeSession } from "../scripts/lib/machine/session-version.ts"
 import { unattended } from "../scripts/lib/machine/machine-config.ts"
 import { bundleDue } from "../scripts/lib/records/knowledge-due.ts"
 import { dueRecords, nightDate, nightDir, withProgress } from "../scripts/lib/records/night-log.ts"
@@ -88,6 +89,7 @@ export function hookOutput(input: Input, now = new Date()): string {
 }
 
 if (import.meta.main) {
+  await markClaudeSession()
   try {
     // 상태를 옮기는 중이면 세션을 오래 붙잡지 않는다
     limitStateWait()

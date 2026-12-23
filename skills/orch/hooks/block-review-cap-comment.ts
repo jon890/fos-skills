@@ -13,6 +13,7 @@ import { apiTarget } from "../scripts/lib/github/gh.ts"
 import { github } from "../scripts/lib/github/port.ts"
 import { loadBotReviewSnapshot, REVIEW_CAP_CONFIRM_PREFIX, reviewRounds } from "../scripts/lib/review/review-bot.ts"
 import type { ReviewTarget } from "../scripts/lib/review/review-bot.ts"
+import { limitStateWait } from "../scripts/lib/state-layout.ts"
 import { activeWorkers } from "../scripts/lib/worker/worker-terminal.ts"
 import { directRun, hookInvocation, mask, pieces, stripHeredocs } from "./shell-text.ts"
 
@@ -390,4 +391,7 @@ export async function main(readInput?: () => string): Promise<number> {
   return 0
 }
 
-if (directRun(import.meta)) void main().then(() => process.exit(0))
+if (directRun(import.meta)) {
+  limitStateWait()
+  void main().then(() => process.exit(0))
+}
