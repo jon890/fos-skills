@@ -51,7 +51,7 @@
 명령마다의 줄은 각 스크립트 머리 주석의 「짧은 출력」 이 소유한다. 루프, worker, 보드는 `orch status` 로 한 번에 본다.
 
 `orch` 는 부를 때마다 설치 기록의 지금 설치된 번들을 골라 실행하므로, 갱신이나 프로필 전환 뒤에도 옛 번들을 부르지 않는다.
-PATH 에 없는 셸(Codex, 사람 셸)은 SKILL.md 「0. 시작 점검」 의 셸 함수를 쓰고, `orch doctor install-cli` 를 한 번 돌리면 `~/.local/bin/orch` 가 생긴다.
+PATH 에 없는 셸(Codex, 사람 셸)은 SKILL.md 「순서」 의 셸 함수를 쓰고, `orch doctor install-cli` 를 한 번 돌리면 `~/.local/bin/orch` 가 생긴다.
 worker 의 공통 지시서는 `orch …` 만 쓴다. 그래서 Claude 가 아닌 worker 를 띄울 때 `orch worker launch` 와 `orch worker resume` 이 worker 셸(로그인 셸)의 PATH 에 실행기와 node 가 있는지 먼저 본다.
 못 찾으면 띄우지 않고 고칠 명령을 낸다.
 <!-- orch-compat -->

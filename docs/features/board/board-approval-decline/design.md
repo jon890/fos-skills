@@ -20,7 +20,7 @@
 - [보드 창](../../../../extensions/work-board/hooks/register.js)은 `approvalControls`가 `press`를 반환하는 `post` 카드에 "보내지 않음"을 그린다. 이유 입력은 시안처럼 선택이고 기존 `Input`을 쓴다. 폼과 전송 중 표시는 카드 ID와 버전으로 묶어 같은 창에서 보낸 동안 그 카드의 답 버튼을 비활성화한다. 폼에서 빈 이유도 한 번에 제출한다. 성공 후에는 ID와 버전이 모두 같은 행만 빼고 목록을 다시 읽는다.
 - [창 전용 명령](../../../../extensions/work-board/bin/approvals.ts)은 `press`의 동작으로 `decline`을 받는다. [공개 연결점](../../../../skills/orch/scripts/lib/board-queries/board-approvals.ts)의 `recordPress`로 넘긴다. 기존 worker 확인과 [에이전트의 직접 호출 차단 훅](../../../../skills/orch/hooks/block-approval-press.ts)이 같은 경로에 적용된다.
 - [승인 코어](../../../../skills/orch/scripts/core/approvals.ts)는 상태 전이와 신호 대조를 맡는다. [승인 저장 모듈](../../../../skills/orch/scripts/lib/board/approvals.ts)은 승인 파일의 읽기와 쓰기, Orca 통신을 맡는다. `updateApprovals` 안의 `applyPress`가 최신 카드인지, 버전이 같은지, 상태가 `open`인지, 거절에 허용된 종류가 `post`인지 확인한 뒤 갱신한다. 다른 창의 승인, 수정 요청, 거절도 이 잠금을 거친다.
-- [코디네이터 절차](../../../../skills/orch/SKILL.md#원칙)가 어떤 게시 대기와 요청인지 판단한다. [승인 명령](../../../../skills/orch/scripts/board/board-approval.ts)에 코디네이터용 확인과 마무리 동작을 두고, 확인된 보드 변경은 [보드 저장소](../../../../modules/work-board/store.ts)로 보낸다. 상주 루프에는 거절을 처리하는 동작을 추가하지 않는다.
+- [코디네이터 절차](../../../../skills/orch/SKILL.md#사용자에게-묻는-것)가 어떤 게시 대기와 요청인지 판단한다. [승인 명령](../../../../skills/orch/scripts/board/board-approval.ts)에 코디네이터용 확인과 마무리 동작을 두고, 확인된 보드 변경은 [보드 저장소](../../../../modules/work-board/store.ts)로 보낸다. 상주 루프에는 거절을 처리하는 동작을 추가하지 않는다.
 
 ## 인터페이스와 데이터
 
@@ -63,7 +63,7 @@
 
 ## 도메인 규칙
 
-게시 카드에 적용하는 사용자 규칙은 [스펙](spec.md#결정)에 있다. 구현 PR에서 [기존 승인 기술 설계](../board-approval/design.md)의 명령, 상태, 신호, [데이터 스키마](../../../data-schema.md)의 이력, [코디네이터 절차](../../../../skills/orch/SKILL.md#원칙)와 [보드 명령 안내](../../../../skills/orch/references/board.md#승인-대기)를 함께 갱신한다. 기존 승인 스펙의 사람 입력 경계와 보드 저장소의 쓰기 책임을 따른다.
+게시 카드에 적용하는 사용자 규칙은 [스펙](spec.md#결정)에 있다. 구현 PR에서 [기존 승인 기술 설계](../board-approval/design.md)의 명령, 상태, 신호, [데이터 스키마](../../../data-schema.md)의 이력, [코디네이터 절차](../../../../skills/orch/SKILL.md#사용자에게-묻는-것)와 [보드 명령 안내](../../../../skills/orch/references/board.md#승인-대기)를 함께 갱신한다. 기존 승인 스펙의 사람 입력 경계와 보드 저장소의 쓰기 책임을 따른다.
 
 ## 결정
 

@@ -14,7 +14,7 @@ const ANSWER_EXIT = "0 답했다, 1 조회나 전송 실패, 2 사용법 오류,
 export const SEND: HelpDoc = {
   command: "orch request send",
   purpose:
-    "저장소의 메인에게 일을 맡긴다. 답은 Orca 메시지로 온다. 30분(pipeline.request_ack_sec) 동안 답이 없으면 REQUEST-NO-ACK 가 한 번 오고, 다시 보낼지는 보낸 쪽이 정한다. 받는 저장소에 메인이 없으면 설정 pipeline.main_repos 로 그 저장소를 맡은 메인에게 간다.",
+    "저장소의 메인에게 일을 맡긴다. 다른 저장소의 일에 직접 worker 를 띄우거나 그 일을 내 보드에 올리지 않는다. 답은 Orca 메시지로 온다. 30분(pipeline.request_ack_sec) 동안 답이 없으면 REQUEST-NO-ACK 가 한 번 오고, 다시 보낼지는 보낸 쪽이 정한다. 받는 저장소에 메인이 없으면 설정 pipeline.main_repos 로 그 저장소를 맡은 메인에게 간다.",
   args: "--to <저장소> --title <제목> (--body <글> | --body-file <파일>) [옵션]",
   options: [
     ["--to", "경로나 이름. 없는 경로도 마지막 폴더 이름으로 찾으니 출력의 repo= 를 확인한다"],

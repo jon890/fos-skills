@@ -69,6 +69,7 @@ worker 지시서에는 공통 지시서 틀의 `spec-interview` 표지 줄이 �
 
 **기능 루프의 단계 하나는 worker 한 번이 맡는다(사용자 결정 2026-12-11).** 단계마다 PR 하나를 열고, 그 지시서의 완료 기준은 PR 하나의 MERGED 다.
 한 단계가 PR 여럿으로 나뉘면 PR 마다 새 worker 를 띄운다.
+worker 는 다시 worker 를 띄우지 못한다(`nested_worker_depth_exceeded`). 일을 나눠야 하면 worker 에게는 계획서와 워크트리 준비까지만 맡기고, 소계획마다 `ready: <plan> <worktree 절대경로> <지시서 절대경로>` 를 `orch worker report --body` 로 받아 코디네이터가 띄운다.
 계획만 만드는 plan 단계는 계획을 `.orch/data/<보드 항목 id>/plan/` 에 두어 머지할 변경이 없으므로 PR 없이 끝난다. 그 지시서는 완료 기준에 `worker_done` 첫 줄을 `완료:` 로 쓴다고 적고, 계획 경로를 보고에 넣는다. 다음 단계 worker 는 위 「전이」 대로 그 보고를 받은 뒤 코디네이터가 새 지시서로 띄운다.
 plan 은 고를 수 있는 단계다. 설계 PR 이 머지되면 보드는 `[ask] 기능 implementation 1/1` 줄을 남기고, 계획을 따로 맡길 때만 그 앞에 plan 지시서를 띄운다. plan 보고를 받으면 보드는 plan 줄을 끝내고 구현 줄을 다음 차례로 둔다.
 plan 단계만 맡는 지시서가 PR 을 연다고 정하면 `spec-lint` 의 `단계` 발견이 막는다. 보드가 오지 않을 PR 머지를 기다리게 되기 때문이다.

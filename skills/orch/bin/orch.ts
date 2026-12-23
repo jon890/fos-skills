@@ -244,7 +244,8 @@ export async function main(argv: string[], start: EntryStart = run, hopTo: Entry
   delete childEnv.ORCH_OUTPUT
 
   if (first === "--help" || first === "-h") {
-    process.stdout.write(commands.helpText())
+    const help = (await import(pathToFileURL(join(OWN_SCRIPTS, "lib", "help", "index.ts")).href)) as Help
+    process.stdout.write(`${commands.helpText()}\n${help.TERMS}`)
     return 0
   }
   if (commands.isGroup(first)) {
@@ -257,7 +258,9 @@ export async function main(argv: string[], start: EntryStart = run, hopTo: Entry
       return 0
     }
     if (group) {
-      process.stdout.write(commands.helpText(first, group.prefix ?? undefined))
+      const help = (await import(pathToFileURL(join(OWN_SCRIPTS, "lib", "help", "index.ts")).href)) as Help
+      const guide = help.GROUP_GUIDE[`${first} ${group.prefix}`]
+      process.stdout.write(`${commands.helpText(first, group.prefix ?? undefined)}${guide ? `\n${guide}` : ""}`)
       return 0
     }
     const retired = commands.COMMANDS.find((c) => c.retired && c.group === first && (c.verb === null || c.verb === rest[0]))

@@ -14,11 +14,13 @@ const SKILL = join(dirname(fileURLToPath(import.meta.url)), "../..")
 export type Size = { chars: number; long: number }
 export type Slack = { allow: Size; shrink: Size }
 const DOC: Slack = { allow: { chars: 500, long: 3 }, shrink: { chars: 2000, long: 10 } }
+// SKILL.md 는 세션마다 통째로 읽으므로 3,000자를 여유 없이 지킨다(사용자 결정 2026-12-22)
+const ONE_PAGE: Slack = { ...DOC, allow: { chars: 0, long: 0 } }
 const TOTAL: Slack = { allow: { chars: 2000, long: 5 }, shrink: { chars: 5000, long: 20 } }
 
 // [글자 수, 긴 줄 수]
 const BASE: Record<string, [number, number]> = {
-  "SKILL.md": [12247, 0],
+  "SKILL.md": [3000, 0],
   "references/agent-selection.md": [8621, 1],
   "references/board.md": [8322, 14],
   "references/cleanup.md": [9190, 1],
@@ -42,7 +44,7 @@ const BASE: Record<string, [number, number]> = {
   "references/user-report.md": [2318, 0],
   "references/verification.md": [5778, 0],
 }
-const BASE_TOTAL: [number, number] = [110964, 31]
+const BASE_TOTAL: [number, number] = [102227, 31]
 const RAISED: Record<string, { chars: number; long: number; reason: string }> = {}
 
 export function measure(text: string): Size {
@@ -84,7 +86,7 @@ describe("orch 문서의 크기", () => {
   test("문서마다와 합계의 글자 수와 긴 줄 수가 상한 안이고 상한이 크게 남지 않는다", () => {
     const sizes = docs.map((name) => [name, measure(readFileSync(join(SKILL, name), "utf8"))] as const)
     const missing = sizes.filter(([name]) => !BASE[name] && !RAISED[name]).map(([name, s]) => `${name}: 상한이 없다. BASE 에 [0, 0], RAISED 에 [${s.chars}, ${s.long}] 과 이유를 적는다`)
-    const each = sizes.flatMap(([name, size]) => (BASE[name] || RAISED[name] ? sizeProblems(name, size, limitOf(name, BASE[name] ?? [0, 0]), DOC) : []))
+    const each = sizes.flatMap(([name, size]) => (BASE[name] || RAISED[name] ? sizeProblems(name, size, limitOf(name, BASE[name] ?? [0, 0]), name === "SKILL.md" ? ONE_PAGE : DOC) : []))
     const total = sizes.reduce((sum, [, s]) => ({ chars: sum.chars + s.chars, long: sum.long + s.long }), { chars: 0, long: 0 })
     assert.deepEqual([...missing, ...each, ...sizeProblems("합계", total, limitOf("합계", BASE_TOTAL), TOTAL)], [])
   })
