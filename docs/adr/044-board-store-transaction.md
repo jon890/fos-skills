@@ -1,6 +1,7 @@
 # ADR-044: 보드 쓰기는 잠금 안에서 계획 함수를 부르는 트랜잭션으로 하고 지문은 CLI 에만 둔다
 
 - **status**: `accepted`
+- **영역**: `board`
 - **decision-type**: `architecture`
 - **areas**: `data`
 - **현재 규칙의 원본**: [보드 저장소 기술 설계](../features/board/board-store/design.md#인터페이스와-데이터), 구현 뒤에는 `modules/work-board/store.ts` 의 파일 맨 위 설명.

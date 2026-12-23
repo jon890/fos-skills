@@ -1,6 +1,7 @@
 # ADR-047: 배정 시점 크기를 기준으로 모델 순위를 계산한다
 
 - **status**: `accepted`
+- **영역**: `routing`
 - **decision-type**: `architecture`
 - **areas**: `data, operations`
 - **현재 규칙의 원본**: [공정한 모델 비교 스펙](../features/routing/fair-model-compare/spec.md), [공통 실측과 순위 결과](../features/routing/fair-model-compare/design.md#공통-실측과-순위-결과).

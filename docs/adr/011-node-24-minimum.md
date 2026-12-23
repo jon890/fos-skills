@@ -1,6 +1,7 @@
 # ADR-011: orch 와 work-board 의 최소 Node 를 24 로 올린다
 
 - **status**: `accepted`
+- **영역**: `repo`
 - **결정**: orch 와 work-board 의 `.ts` 명령과 테스트는 Node 24 이상을 요구한다. CI 는 Node 24 로 돌고 `NODE_COMPILE_CACHE` 를 켠다.
   [ADR-010](superseded/010-orch-typescript.md) 의 "Node 22.18 이상" 을 대체한다. 사용자 결정 2026-10-25.
 - **맥락**: CI 는 최소 지원 버전에서 돌아 그 약속을 확인한다. 그래서 CI 가 Node 22 에 묶여 있었다.

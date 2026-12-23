@@ -1,6 +1,7 @@
 # ADR-029: 동시에 도는 보드 쓰기가 서로의 변경을 지우지 않게 `board.ts` 한 곳에서 막는다
 
 - **status**: `accepted`
+- **영역**: `board`
 - **decision-type**: `architecture`
 - **areas**: `data`
 - **현재 규칙의 원본**: [보드 명령 기술 설계의 「잠금」 과 「줄 지문과 낡은 목록 거절」](../features/board/orch-board-cli/design.md#잠금-pr1), `modules/work-board/store.ts` 와 `modules/file-lock.ts` 의 파일 맨 위 설명. 보드를 쓰는 곳을 저장소로 옮긴 결정은 [ADR-044](044-board-store-transaction.md) 다.

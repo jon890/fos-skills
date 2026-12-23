@@ -1,6 +1,7 @@
 ## ADR-048: 게시 거절의 마무리는 코디네이터가 현재 승인 기록을 확인한 뒤 반영한다
 
 - **status**: `accepted`
+- **영역**: `board`
 - **decision-type**: `architecture`
 - **areas**: `data, operations`
 - **현재 규칙의 원본**: [게시 거절 기술 설계](../features/board/board-approval-decline/design.md#코디네이터의-마무리)와 `orch board approval decline-check --help`.

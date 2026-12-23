@@ -1,6 +1,7 @@
 # ADR-046: orch 의 PR 과 이슈 읽기와 쓰기는 gh 호출 한 벌 위에 얹은 GitHub 포트로 한다
 
 - **status**: `accepted`
+- **영역**: `orch`
 - **decision-type**: `architecture`
 - **areas**: `operations`
 - **현재 규칙의 원본**: [GitHub 포트 기술 설계](../features/orch/github-port/design.md#책임과-경계), 구현 뒤에는 `skills/orch/scripts/lib/github/port.ts` 의 파일 맨 위 설명.

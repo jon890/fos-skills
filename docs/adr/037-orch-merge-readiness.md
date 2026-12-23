@@ -1,6 +1,7 @@
 # ADR-037: 머지 전 조건은 조건 표 하나가 소유하고 호출부는 범위만 고른다
 
 - **status**: `accepted`
+- **영역**: `merge`
 - **decision-type**: `architecture`
 - **areas**: `orch`
 - **현재 규칙의 원본**: `skills/orch/scripts/core/merge-readiness.ts` 의 조건 표(`CONDITIONS`)와 머리 주석. 요구사항은 [머지 판단 스펙](../features/merge/merge-readiness/spec.md)의 REQ1, REQ2 이고 구조는 [기술 설계](../features/merge/merge-readiness/technical-design.md)가 소유한다.

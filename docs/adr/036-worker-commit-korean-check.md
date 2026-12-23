@@ -1,6 +1,7 @@
 # ADR-036: worker 의 한국어 표기 검사는 워크트리에 건 git 커밋 훅으로 한다
 
 - **status**: `accepted`
+- **영역**: `orch`
 - **decision-type**: `architecture`
 - **areas**: `orch, korean-check`
 - **현재 규칙의 원본**: `skills/orch/scripts/lib/commit-check.ts`, `skills/orch/githooks/dispatch.mjs`, `export-only-skills/korean-check/scripts/check-diff.ts` 의 머리 주석. 요구사항은 [orch 단일 worker 스펙](../features/routing/orch-single-worker/spec.md)의 REQ1 이다.

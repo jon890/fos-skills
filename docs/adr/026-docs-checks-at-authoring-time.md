@@ -1,6 +1,7 @@
 # ADR-026: 문서 링크와 ADR 검사는 plan 번들 검사기 하나가 작성 단계에서 맡는다
 
 - **status**: `accepted`
+- **영역**: `repo`
 - **decision-type**: `engineering-process`
 - **areas**: `documentation, quality`
 - **현재 규칙의 원본**: [`adr-docs.ts` 머리 주석](../../skills/plan/scripts/adr-docs.ts), 인자와 부르는 법은 [plan 의 monorepo.md 「ADR 문서 검사」](../../skills/plan/references/monorepo.md#adr-문서-검사), 부르는 단계는 spec·technical-design·review-fix·docs-audit 의 `SKILL.md`

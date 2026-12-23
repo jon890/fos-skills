@@ -1,6 +1,7 @@
 # ADR-039: 기능 일의 보드 항목은 마지막 단계 PR 이 머지될 때까지 이어진다
 
 - **status**: `accepted`
+- **영역**: `board`
 - **decision-type**: `domain-policy`
 - **현재 규칙의 원본**: [기능 단위 보드 항목 스펙](../features/board/board-feature-items/spec.md), [설계](../features/board/board-feature-items/design.md), 구현 뒤 [board.md](../../skills/orch/references/board.md) 의 "기능 항목" 절
 - **결정**: 기능 폴더(`docs/features/<기능>/`)가 있는 일은 보드 항목 하나가 그 기능의 spec 부터 docs-consolidate 까지 따라간다. 항목은 `feature` 칸에 기능 폴더를 둔다. 단계 PR 이 머지되면 보드 맞추기와 PR 마무리가 같은 규칙으로 done 대신 다음 단계 줄을 `[ask]` 로 더하고, 마지막 단계가 머지될 때만 done 이 된다. 기능이 아닌 일(버그 수정, 정리)은 [ADR-018](018-board-milestone-steps.md) 의 마일스톤 규칙 그대로다. 사용자 결정 2026-11-27.

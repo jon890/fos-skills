@@ -1,6 +1,7 @@
 # ADR-035: 저장소의 루프는 메인 코디네이터 Run 하나만 맡는다
 
 - **status**: `accepted`
+- **영역**: `orch`
 - **decision-type**: `architecture`
 - **areas**: `operations`
 - **현재 규칙의 원본**: [기능 스펙](../features/orch/orch-main-coordinator/spec.md)의 REQ1~REQ13, [기술 설계](../features/orch/orch-main-coordinator/design.md), `skills/orch/scripts/loop/lifecycle.ts` 와 `skills/orch/scripts/loop/takeover.ts` 머리 주석

@@ -1,6 +1,7 @@
 # ADR-041: 충돌한 PR 은 머지 큐에서 빼고 뒤 PR 을 이어 머지한다
 
 - **status**: `accepted`
+- **영역**: `merge`
 - **decision-type**: `engineering-process`
 - **현재 규칙의 원본**: `skills/orch/scripts/merge_queue.ts` 머리 주석, [`../../skills/orch/references/cleanup.md`](../../skills/orch/references/cleanup.md) 의 "머지" 절
 - **결정**: 머지 큐는 update-branch 가 충돌로 실패하거나 mergeable 이 `CONFLICTING` 인 PR 을 `CONFLICT` 로 빼고 뒤 PR 을 이어 머지한다. 상주 루프의 알림 파일에 `QUEUE-CONFLICT` 를 쓴다.

@@ -1,6 +1,7 @@
 # ADR-042: 같은 일을 이어 가는 worker 는 새 보드 항목을 만들지 않고 기존 항목에 붙는다
 
 - **status**: `accepted`
+- **영역**: `board`
 - **decision-type**: `domain-policy`
 - **현재 규칙의 원본**: `skills/orch/scripts/lib/board.ts` 의 `registerBoard`, `skills/orch/scripts/lib/conflicts.ts`, `skills/orch/scripts/finish-pr.ts` 머리 주석, [`../../skills/orch/references/board.md`](../../skills/orch/references/board.md)
 - **결정**: 지시서에 `중간 과정: PR #N` 줄이 있으면 worker 를 띄울 때 보드 항목을 만들지 않고, 그 PR 의 기존 항목 하위 줄에 한 줄만 남긴다.

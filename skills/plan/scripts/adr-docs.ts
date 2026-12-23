@@ -88,6 +88,7 @@
 //   \p{L}\p{N}\p{M}, 공백, _, - 밖의 문자를 지우고 공백을 - 로 바꾼다. 같은 슬러그가 다시 나오면 -1, -2 를 붙인다.
 //
 // 색인 (write-index): ADR 폴더마다 INDEX.md 를 「현행」·「대체됨」 두 표로 쓴다. 열은 번호, 결정, 상태, 대체 관계다.
+//   `- **영역**: `board`` 처럼 영역을 적은 ADR 이 폴더에 하나라도 있으면 번호 뒤에 영역 열을 더한다. 영역이 없는 ADR 은 `-` 로 적는다.
 //   status 가 superseded 또는 retired 이거나 보관 폴더에 있으면 「대체됨」이다. 대체 관계는 `- **대체된 부분**:` 항목 안의 링크 가운데
 //   링크 글에 ADR 식별자가 들어 있고 대상이 ADR 파일인 것이며, 같은 ADR 폴더의 대상은 링크 글이 아니라 대상 파일의 식별자를 적는다.
 //   다른 ADR 폴더의 대상은 링크 글에 식별자와 접두가 같이 있으면 그 글을, 아니면 폴더 이름(끝의 adr, docs 를 뗀 마지막 층, 루트면 root)을 식별자 앞에 붙인다.
@@ -628,9 +629,19 @@ function read(repo: Repo, path: string) {
 
 const STATUS = /^- \*\*status\*\*:\s*`([^`]+)`/
 const REPLACED_PART = /^- \*\*대체된 부분\*\*:/
+const AREA = /^- \*\*영역\*\*:\s*`?([^`\s]+)`?\s*$/
 const DECISION_TYPE = /^- \*\*decision-type\*\*:\s*`?([\w-]+)`?/
 
-export type AdrMeta = { title: string; titleLine: number; status: string; statusLine: number; decisionType: string | null; decisionTypeLine: number; replacedBy: { adr: AdrFile; text: string }[] }
+export type AdrMeta = {
+  title: string
+  titleLine: number
+  area: string | null
+  status: string
+  statusLine: number
+  decisionType: string | null
+  decisionTypeLine: number
+  replacedBy: { adr: AdrFile; text: string }[]
+}
 
 function metaOf(repo: Repo, adr: AdrFile, byPath: Map<string, AdrFile>): AdrMeta {
   const lines = prose(read(repo, adr.path), false)
@@ -640,6 +651,7 @@ function metaOf(repo: Repo, adr: AdrFile, byPath: Map<string, AdrFile>): AdrMeta
   let statusLine = 1
   let decisionType: string | null = null
   let decisionTypeLine = 1
+  let area: string | null = null
   const replacedBy: { adr: AdrFile; text: string }[] = []
   let inReplaced = false
   lines.forEach((line, i) => {
@@ -658,6 +670,7 @@ function metaOf(repo: Repo, adr: AdrFile, byPath: Map<string, AdrFile>): AdrMeta
         statusLine = i + 1
       }
     }
+    area ??= AREA.exec(line)?.[1] ?? null
     if (decisionType === null) {
       const d = DECISION_TYPE.exec(line)
       if (d) {
@@ -680,7 +693,7 @@ function metaOf(repo: Repo, adr: AdrFile, byPath: Map<string, AdrFile>): AdrMeta
       if (target && !replacedBy.some((x) => x.adr === target)) replacedBy.push({ adr: target, text: l.text.trim() })
     }
   })
-  return { title: title ?? "제목 확인 필요", titleLine, status: status ?? "accepted", statusLine, decisionType, decisionTypeLine, replacedBy }
+  return { title: title ?? "제목 확인 필요", titleLine, area, status: status ?? "accepted", statusLine, decisionType, decisionTypeLine, replacedBy }
 }
 
 const INDEX_HEAD = "# ADR 목록\n\n결정이 필요하면 이 목록을 먼저 읽고 필요한 파일만 연다. 이 파일은 plan 스킬의 `adr-docs.ts write-index` 가 만든다. 직접 고치지 않는다.\n"
@@ -690,7 +703,7 @@ function cell(text: string) {
 }
 
 // label 이 있으면 번호 대신 그 글을 적는다(다른 ADR 폴더의 ADR 이라 접두가 필요한 경우)
-export type IndexRow = { id: string; link: string; title: string; status: string; inArchive?: boolean; replacedBy: { id: string; link: string; label?: string }[] }
+export type IndexRow = { id: string; link: string; title: string; area?: string | null; status: string; inArchive?: boolean; replacedBy: { id: string; link: string; label?: string }[] }
 
 function isArchiveStatus(status: string) {
   return status === "superseded" || status === "retired"
@@ -701,13 +714,14 @@ function archivePrefix(dir: string, opts: Options) {
 }
 
 export function renderIndex(rows: IndexRow[]): string {
+  const areas = rows.some((r) => r.area)
   const table = (items: IndexRow[]) => {
     if (items.length === 0) return "없음\n"
     const body = items.map((r) => {
       const relation = r.replacedBy.map((x) => `[${cell(x.label ?? x.id)}](${x.link})`).join(", ") || "-"
-      return `| [${r.id}](${r.link}) | ${cell(r.title)} | ${cell(r.status)} | ${relation} |\n`
+      return `| [${r.id}](${r.link}) |${areas ? ` ${cell(r.area ?? "-")} |` : ""} ${cell(r.title)} | ${cell(r.status)} | ${relation} |\n`
     })
-    return `| 번호 | 결정 | 상태 | 대체 관계 |\n| --- | --- | --- | --- |\n${body.join("")}`
+    return `| 번호 |${areas ? " 영역 |" : ""} 결정 | 상태 | 대체 관계 |\n| --- |${areas ? " --- |" : ""} --- | --- | --- |\n${body.join("")}`
   }
   const archived = (row: IndexRow) => isArchiveStatus(row.status) || row.inArchive
   const current = rows.filter((r) => !archived(r))
@@ -756,6 +770,7 @@ function indexFor(repo: Repo, dir: string, metas: Map<string, AdrMeta>, opts: Op
         id: adr.id,
         link: linkFrom(dir, adr.path),
         title: meta.title,
+        area: meta.area,
         status: meta.status,
         inArchive: !opts.flat && adr.path.startsWith(prefix),
         replacedBy: meta.replacedBy.map((t) => ({ id: t.adr.id, link: linkFrom(dir, t.adr.path), label: relationLabel(dir, t.adr, t.text) })),

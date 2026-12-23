@@ -1,6 +1,7 @@
 # ADR-032: 옛 번들의 상주 루프는 끝나기 전에 잠금을 새 번들의 루프에 넘긴다
 
 - **status**: `accepted`
+- **영역**: `orch`
 - **decision-type**: `architecture`
 - **areas**: `operations`
 - **현재 규칙의 원본**: [루프 자동 재시작 기술 설계의 「다시 뜨는 차례」](../features/orch/loop-self-update/design.md#다시-뜨는-차례), `skills/orch/scripts/loop/lifecycle.ts` 와 `loop/self-update.ts` 의 파일 맨 위 설명.

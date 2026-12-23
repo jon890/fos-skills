@@ -1,6 +1,7 @@
 # ADR-031: 업무 도구 어댑터는 보드가 아니라 orch 가 갖는다
 
 - **status**: `accepted`
+- **영역**: `board`
 - **decision-type**: `architecture`
 - **현재 규칙의 원본**: [업무 링크 기술 설계의 「책임과 경계」](../features/board/board-task-link/design.md#책임과-경계), [업무 링크 스펙 DECISION7](../features/board/board-task-link/spec.md#결정), `skills/orch/scripts/core/task-adapters.ts`.
 - **결정**: 업무 번호를 맞추고 주소로 바꾸는 판정은 `skills/orch/scripts/core/task-adapters.ts`, 설정 읽기와 업무 도구 CLI 호출은 `skills/orch/scripts/lib/task-adapters.ts` 가 맡는다. 어댑터는 저장소 설정 `board.task` 하나로 고른다. work-board 의 보드 명령은 번호(`task-ref`)와 주소(`task`) 두 칸을 받은 그대로 저장하고, 창은 도구 이름을 work-board 의 bin 명령(orch 의 어댑터를 부른다) 출력으로만 받는다.
