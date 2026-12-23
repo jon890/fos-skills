@@ -56,6 +56,7 @@ orch test-times check            # 기준을 넘은 것마다 TEST-TIMES-SLOW. �
 node "$SKILL_DIR/scripts/bench.ts" --base origin/main --runs 3 -- node scripts/run-tests.ts <고친 파일...>   # $SKILL_DIR 은 이 스킬 폴더. orch 가 없으면 --no-slot
 ```
 
+- 맥이 다른 일로 바쁘면 CPU 시간으로 비교한다. 대기나 폴링을 줄였거나 Gradle 데몬, Docker 처럼 떠 있던 프로세스가 일하면 CPU 시간에 드러나지 않으므로, 맥이 한가할 때 걸린 시간으로 비교한다.
 - 결과 표와, 쪽마다 가장 작은 값과 가운데 값 줄을 PR 본문에 옮긴다. 통과 수가 두 쪽에서 다르면 시간보다 먼저 그 까닭을 본다.
 - 테스트를 지우거나 옮겨 확인 범위가 줄었는지 줄 단위로 잴 때는 `tools.md` 의 "자식 프로세스까지 모은 줄 커버리지" 를 따른다.
 
