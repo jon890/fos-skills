@@ -106,13 +106,13 @@ export const RELAY_GUIDE = `사람 없는 원격 인스턴스의 코디네이터
   사용자에게 물을 것이 생기면 기능과 worker 는 그대로 두고 질문만 바로 relay ask 로 넘긴 인스턴스에 보낸다.
     worker 의 결정 질문과 스펙 확인 요청, 스펙에 없는 동작, 범위 변경, 삭제처럼 되돌리기 어려운 일, 사람 판단이 필요해 보류된 머지
   기술 판단(파일 위치, 함수 구성, 테스트 방식)은 묻지 않고 정한다.
-  사용자가 이 세션에 직접 답하면 worker 에게 전하기 전에 relay close 부터 부른다.
+  사용자가 이 세션에 직접 답하면 relay close 부터 부르고, RELAY-CLOSED-HERE 가 나온 뒤 worker 의 질문이면 orch worker send 로 전한다.
   기능은 사용자가 가져갈 때만 루프가 되돌린다. 스스로 되돌리지 않는다.
   세션이 다시 뜨면 orch loop start 를 부른다. 끊긴 worker 는 orch worker --help 의 순서로 띄운다.
 하지 않는 것
   AskUserQuestion 같은 로컬 질문 창. 볼 사람이 없어 세션이 멈춘다.
   다른 인스턴스의 터미널, 화면, 파일 읽기. 받은 기능을 또 넘기기(머신 설정에 distribute.instances 를 두지 않는다).
-  계정 고르기와 로그인, 밤사이 기록(orch night).
+  계정 고르기와 로그인, 밤사이 기록(orch night). 대신 정하지 않고 relay ask 로 묻는다.
 `
 
 export const RELAY_ASK: HelpDoc = {

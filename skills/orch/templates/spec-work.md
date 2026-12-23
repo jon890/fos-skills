@@ -27,8 +27,8 @@ permissions: ["push", "pr-create", "review-comment"]
 - worker: 행과 후보는 agent-selection.md 에서 고른다. 후보 밖이면 outside: <이유> 를 더한다. 사용 한도는 이유가 아니다. 띄우기가 바꾼다. 기본 effort 는 "기본" 으로 쓴다.
 - board: 이어지는 일은 id, 새 일은 {new: true}, 한 번 하고 끝나는 조사는 {none: <이유>}. 한 기능의 PR 여럿을 동시에 구현하면 id 옆에 pr_row: <설계의 PR 나눔 번호> 를 지시서마다 쓴다. 자동 진행 단계를 맡기면 step: <단계 번호> 를 쓴다.
 - loop: 기능 루프를 쓸지는 orch spec --help 의 기준으로 정한다.
-  - 스펙부터 쓴다: {new: true, stages: spec}
-  - 확인받은 스펙이 있다: spec 과 이 PR 이 맡은 stages. 설계는 technical-design, 구현은 몇 번째 PR 인지와 검증을 함께 적는다. PR 이 셋이면 implementation 1/3 verify, 마지막은 implementation 3/3 verify docs-consolidate 다. 마지막 PR 은 스펙 전체의 요구사항과 통합 동작을 확인한다고 할 일에 적는다.
+  - 스펙부터 쓴다: {new: true, stages: spec}. 틀의 spec 칸은 지운다.
+  - 확인받은 스펙이 있다: spec 과 이 PR 이 맡은 stages. 설계는 technical-design, 구현은 몇 번째 PR 인지와 검증을 함께 적는다. PR 이 셋이면 implementation 1/3 verify, implementation 2/3 verify, 마지막은 implementation 3/3 verify docs-consolidate 다. 마지막 PR 은 스펙 전체의 요구사항과 통합 동작을 확인한다고 할 일에 적는다.
   - spec 의 상대경로는 worker 가 시작할 브랜치(새 워크트리는 origin 의 기준 브랜치)에 커밋된 파일만 된다. 커밋하지 않은 스펙은 절대경로로 적는다.
   - 루프를 쓰지 않는다: {none: <이유>}. 사용자에게 띄웠다고 알릴 때 이 이유를 한 줄로 적는다.
   - 계획만 맡기면 templates/spec-plan.md 를 쓴다.

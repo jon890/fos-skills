@@ -106,7 +106,7 @@ export const NOTICE_NEXT: NextRule[] = [
   // 기능 단계와 PR 줄은 앞 단계가 머지돼 이미 허락된 다음 일이다. PR 줄(lib/advance/step-ready.ts 의 rowNotices)은 단계가 아니라 step 승인 카드도 만들 수 없다
   [
     /^STEP-READY (\S+) ask \d+[.)]?\s+(?:\[ask\]\s*)?기능 (?:spec|technical-design|plan|implementation|verify|docs-consolidate)(?![\w-])/,
-    (m) => `기능 루프의 다음 단계다. 다시 묻지 않고 지시서의 board.id 에 ${m[1]}, loop.stages 에 이 단계를 적어 바로 띄운다. ${ASK_ONLY}`,
+    (m) => `기능 루프의 다음 단계다. 다시 묻지 않고 지시서의 board.id 에 ${m[1]}, loop.stages 에 이 단계(구현이면 뒤에 verify, 마지막 구현이면 docs-consolidate 까지)를 적어 바로 띄운다. ${ASK_ONLY}`,
   ],
   [
     /^STEP-READY (\S+) ask PR(\d+) /,

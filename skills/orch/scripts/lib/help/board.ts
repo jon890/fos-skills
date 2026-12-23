@@ -263,7 +263,7 @@ export const ISSUE: HelpDoc = {
 export const HANDOFF: HelpDoc = {
   command: "orch board handoff",
   purpose:
-    "맡은 기능을 등록한 상대 인스턴스로 넘기거나 인계를 처리한다. 이슈가 없으면 orch board issue 로 만들어 맡는다. worker 가 없으면 바로 --on 과 --summary, 있으면 --prepare, worker 닫기와 push, --summary 순서다. 워크트리는 깨끗해야 한다. 인계가 끝날 때까지 양쪽 다 새 작업을 하지 않는다. 회신이 없으면 같은 명령으로 다시 보낸다. 자동으로 풀리지 않으니 급하면 사용자가 양쪽 보드와 이슈를 보고 정리한다. 상대 등록은 orch distribute --help.",
+    "맡은 기능을 등록한 상대 인스턴스로 넘기거나 인계를 처리한다. 이슈가 없으면 orch board issue 로 만들어 맡는다. worker 가 없으면 바로 --on 과 --summary, 있으면 --prepare, worker 닫기와 push, --summary 순서다. 워크트리는 깨끗해야 한다. HANDOFF-DONE 전에는 양쪽 다 새 작업을 하지 않는다. 회신이 없으면 요약 없이 다시 보낸다. 자동으로 풀리지 않으니 급하면 사용자가 양쪽 보드와 이슈를 보고 정리한다. 상대 등록은 orch distribute --help.",
   args: "<항목> --on 환경 --summary 글 | <항목> --on 환경 --prepare | <항목> --prepare --cancel | --sync [--relay-only] --run Run | <항목> --return [--run Run] | --pull 번호 [옵션]",
   options: [
     ["--on", "넘길 상대 환경"],
