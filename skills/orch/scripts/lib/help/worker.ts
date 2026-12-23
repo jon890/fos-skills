@@ -26,7 +26,7 @@ export const WORKER_GUIDE = `띄운 결과
      ready: launch --task <Task>
      failed, blocked: launch --task <Task> --retry-of <마지막 dispatch>
      dispatched: 띄우지 않고 send. 사용자가 포기하기로 했을 때만 worker-abandon 하고, 에이전트가 멈췄고 Task 가 ready 인지 본 뒤 띄운다.
-  5. 새 worker 가 뜬 뒤 옛 dispatch 를 \`orca orchestration worker-release --dispatch <id>\` 로 닫는다. 닫히지 않으면 references/cleanup.md 의 「worker 터미널을 닫는 기본 경로」 를 따른다.
+  5. 새 worker 가 뜬 뒤 옛 dispatch 를 \`orca orchestration worker-release --dispatch <id>\` 로 닫는다. 닫히지 않으면 orch cleanup --help 를 따른다.
   다시 띄우지 않으면 \`orca orchestration task-update --id <Task> --status failed --result cancelled\`.
 `
 

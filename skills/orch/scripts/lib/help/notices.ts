@@ -60,7 +60,11 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^WORKER-STALLED (\S+)/, (m) => `\`orch worker screen <터미널>\` 로 화면을 보고 \`orch worker send --dispatch ${m[1]} --no-reply --body "<이어서 할 일>"\``],
   [/^WORKER-LIMITED /, "Orca 가 같은 worker 에 대해 보낸 한도 경보에는 답하지 않는다. 답하면 worker 가 깨어나 다시 한도에 걸린다"],
   [/^DONE-SUSPECT [\s\S]*(?:되돌리지 않았다|이어 맡기지 못했다)/, ""],
-  [/^DONE-SUSPECT (\S+)/, (m) => `PR 과 근거를 확인한다. 일이 남았으면 \`orch worker continue --dispatch ${m[1]}\`, 끝났으면 완료 검증을 한다`],
+  [
+    /^DONE-SUSPECT (\S+)/,
+    (m) =>
+      `worker 를 해제하지 않고 PR 과 근거를 확인한다. \`orca orchestration worker-show\` 의 terminal.title 이 Working 이면 기다린다. 일이 남았으면 \`orch worker continue --dispatch ${m[1]}\`, 끝났으면 \`orch queue --help\` 의 머지 전 확인을 한다`,
+  ],
   [/^OLD-RUN-WORKER /, "마지막 보고를 읽는다. 그 worker 의 턴이 끝났으면 `orch loop start --take-over` 로 옮긴다"],
   // PR 과 CI
   [/^CI-FAILED [\s\S]*: 보냈다 /, ""],
@@ -105,7 +109,7 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^WAIT-EVENT /, "그 항목의 다음 단계를 진행하거나 사용자에게 묻는다"],
   [/^WAIT-EVENT-ERROR /, "설정 `board.wait_events` 나 그 명령을 고친다"],
   [/^STEP-CHECK-(?:REFUSED|FAIL) /, "이유를 고친 뒤 `orch board check` 로 다시 붙인다"],
-  [/^FOLLOWUP-READY /, "적힌 일을 하고 `orch followup done <PR>`"],
+  [/^FOLLOWUP-READY /, "배포된 환경에서 적힌 대로 확인하고 결과를 PR 이나 업무에 남긴 뒤 `orch followup done <PR> --note <결과>`. 실패하면 열어 두고 고칠 일을 새 worker 에게 맡긴다"],
   [/^BOARD-UNMATCHED /, "`orch board show <항목>` 으로 이 머지가 끝낸 단계를 찾아 맞춘다"],
   // 띄우기 대기와 컴퓨터
   [/^LAUNCH-WAIT-FAILED /, "본문의 이유를 고친다. NEXT 줄이 있으면 그 명령을, 없으면 `orch worker launch` 를 부른다"],

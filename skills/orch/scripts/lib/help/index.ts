@@ -1,7 +1,7 @@
 // 명령 도움말의 원본을 찾는 자리. 옮긴 묶음은 여기서 글을 내고, 옮기지 않은 묶음은 스크립트의 지금 출력을 그대로 둔다.
 // tests/structure/help-limits.spec.ts 가 길이 상한, 옵션 누락, 옮기지 않은 묶음 목록을 본다.
 import { APPROVAL_GUIDE, BOARD_HELP } from "./board.ts"
-import { HANDOFF, SWEEP, WORKTREE } from "./cleanup.ts"
+import { CLEANUP_GUIDE, HANDOFF, SWEEP, WORKTREE } from "./cleanup.ts"
 import * as config from "./config.ts"
 import * as doctor from "./doctor.ts"
 import type { HelpDoc } from "./format.ts"
@@ -85,13 +85,17 @@ export const UNMIGRATED_GROUPS: string[] = []
 // 두 낱말 동작의 앞 낱말까지 적은 이름(`board approval`)과 동작 없는 명령(`init`)도 쓴다
 export const GROUP_GUIDE: Record<string, string> = {
   "board approval": APPROVAL_GUIDE,
+  cleanup: CLEANUP_GUIDE,
   config: CONFIG_GUIDE,
   fragments: FRAGMENTS_GUIDE,
   init: INIT_GUIDE,
   loop: LOOP_GUIDE,
   paths: PATHS_GUIDE,
+  queue: queue.QUEUE_GUIDE,
+  slot: tools.SLOT_GUIDE,
   spec: SPEC_GUIDE,
   worker: WORKER_GUIDE,
+  worktree: tools.WORKTREE_GUIDE,
 }
 
 // `orch --help` 끝에 붙는 부르는 법과 용어

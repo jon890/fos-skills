@@ -100,13 +100,21 @@ test("캐시 분류는 읽기만 허용하고 환경 변수로 TTL 과 끄기를
   delete process.env.ORCH_GH_CACHE_TTL_SECONDS
   for (const args of [
     ["pr", "view", "7"],
+    ["pr", "list"],
+    ["pr", "checks", "7"],
     ["run", "list"],
+    ["run", "view", "7"],
     ["api", "repos/o/r"],
     ["api", "graphql", "-f", "query=query { viewer { login } }"],
   ])
     assert.equal(readTtl(args), 60)
   assert.equal(readTtl(["api", "repos/o/r/rules/branches/main"]), 300)
   assert.equal(readTtl(["repo", "view", "--json", "url"]), 300)
+  // 이미 찾은 종료 PR 은 하루 동안, 아직 없으면 60초만 기억한다
+  const history = ["pr", "list", "--state", "merged", "--head", "feature", "--json", "number"]
+  const found = (stdout: string) => ({ code: 0, stdout, stderr: "", timedOut: false })
+  assert.equal(readTtl(history, found('[{"number":1}]')), 86_400)
+  assert.equal(readTtl(history, found("[]")), 60)
   for (const args of [
     ["pr", "merge", "7"],
     ["pr", "create"],

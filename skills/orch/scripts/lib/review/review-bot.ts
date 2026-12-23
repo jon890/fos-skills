@@ -542,7 +542,7 @@ export function coordinatorCapState(
   if (confirmed) return { kind: "confirmed" }
   return {
     kind: "wait",
-    wait: `코디네이터 확인 필요: ${label}(상한)의 마지막 지적을 고쳤다. worker 는 준비됨을 보내고 확인 댓글은 달지 않는다. 코디네이터가 diff 를 읽고 지금 HEAD 의 확인 댓글을 남긴다: ${reviewCapConfirmCommand(pr, head)}`,
+    wait: `코디네이터 확인 필요: ${label}(상한)의 마지막 지적을 고쳤다. worker 는 준비됨을 보내고 확인 댓글은 달지 않는다. 코디네이터가 마지막으로 리뷰한 커밋 ${counted.lastCommit.slice(0, 8)} 부터의 diff 에서 지적이 모두 반영됐는지 보고, 까닭에 확인한 내용을 적어 댓글을 남긴다. 그 뒤 push 하면 다시 남긴다: ${reviewCapConfirmCommand(pr, head)}`,
   }
 }
 

@@ -15,6 +15,7 @@
 
 import { basename } from "node:path"
 import { globalCount } from "../lib/launch/docker-wrapper.ts"
+import { next, SLOT_NEXT } from "../lib/help/tools.ts"
 import { NO_LIMIT_MS, run } from "../lib/proc.ts"
 
 export type GateSettings = { minDiskGb: number; minMemGb: number; waitSec: number; globals: string[] }
@@ -96,7 +97,7 @@ export function main(text = process.env.ORCH_DOCKER_GATE): number {
       reason = `Docker VM 의 여유가 모자라다. ${state}(필요: 디스크 ${minDiskGb}GB, 메모리 ${minMemGb}GB)`
     }
     if (waited >= waitSec) {
-      say(`${waitSec}초를 기다려도 시작할 수 없어 빌드하지 않는다. ${reason}`)
+      say(next(`${waitSec}초를 기다려도 시작할 수 없어 빌드하지 않는다. ${reason}`, SLOT_NEXT))
       return 124
     }
     if (reason !== said) say(`기다린다. ${reason}`)

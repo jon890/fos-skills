@@ -15,15 +15,16 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
   "queue.required": "타입: 비지 않은 문자열이나 그 목록. 쉼표가 든 체크 이름은 목록으로 둔다",
   "queue.verify_merged_when":
     "합친 사본 검사 명령은 설정이 아니라 .orch/hooks/verify-merged.ts 에 둔다. overlap 은 같은 파일을 고친 PR 이 앞서 머지됐을 때만, code 는 문서만 바꾼 PR 이 아니면 늘, always 는 모두 검사한다",
-  "queue.docs_glob": "타입: 비지 않은 문자열이나 그 비지 않은 목록",
-  "queue.up_to_date_when": "overlap 은 require_up_to_date 가 true 여야 한다. 겹침 규칙은 `orch queue overlap --help`",
-  "queue.shared_paths": `타입: 비지 않은 Python 정규식 문자열이나 그 비지 않은 목록(| 로 잇는다). ${OVERLAP}`,
-  "queue.shared_groups": `타입: 이름(영문, 숫자, _, -)에서 비지 않은 Python 정규식 문자열이나 그 목록(| 로 잇는다)으로 가는 비지 않은 객체. ${OVERLAP}`,
+  "queue.docs_glob": "타입: 비지 않은 문자열이나 그 비지 않은 목록. 코드가 읽는 파일은 넣지 않는다. 겹침과 합친 사본 검사에서 빠진다",
+  "queue.up_to_date_when":
+    "overlap 은 require_up_to_date 가 true 여야 한다. 겹침 규칙은 `orch queue overlap --help`. 공용 경로가 잘 나뉜 모노레포이고, 컴파일 의존이 있는 모듈을 unit_groups 로 묶었고, 모든 모듈에 영향을 주는 경로를 shared_paths 에 모두 적었고, 머지 뒤 검사가 따로 있을 때만 쓴다. 겹치지 않으면 합친 상태를 검사하지 않아 런타임 호출만 하는 모듈 쌍, 바뀐 API 를 새로 부르는 PR, 같은 이름 공간의 자원(마이그레이션 번호, 빈 이름, 라우트, 번역 키)을 놓친다. 그런 조합이 있으면 verify_merged_when 을 code 로 둔다. 배포 워크플로가 없으면 머지 뒤 base CI 를 보는 단계가 없다. 깨진 base 는 그 PR 을 되돌리는 PR 로 복구한다",
+  "queue.shared_paths": `타입: 비지 않은 Python 정규식 문자열이나 그 비지 않은 목록(| 로 잇는다). 공용 모듈, 루트 빌드 파일, 계약, CI 설정, 공용 테스트 설정, 마이그레이션을 적는다. ${OVERLAP}`,
+  "queue.shared_groups": `타입: 이름(영문, 숫자, _, -)에서 비지 않은 Python 정규식 문자열이나 그 목록(| 로 잇는다)으로 가는 비지 않은 객체. PR 과 base 가 함께 바꿨을 때만 깨지는 경로를 묶는다. base 에 push CI 가 없으면 shared_paths 를 쓴다. ${OVERLAP}`,
   "queue.unit_prefix": "타입: 비지 않은 문자열",
-  "queue.unit_groups": `타입: [["web","bff"]] 처럼 이름이 둘 이상인 목록의 비지 않은 목록. 쉼표가 든 이름과 중복 단위는 안 된다. ${OVERLAP}`,
+  "queue.unit_groups": `타입: [["web","bff"]] 처럼 이름이 둘 이상인 목록의 비지 않은 목록. 쉼표가 든 이름과 중복 단위는 안 된다. 의존이 사슬이면 사슬 전체를 한 묶음으로 적는다. ${OVERLAP}`,
   "queue.update_docs_on_overlap": "true 면 docs_glob 이 있어야 한다",
-  "queue.require_up_to_date": `${BOOL}. 켜면 머지 큐가 뒤처진 PR 에 base 를 합치고 CI 를 다시 기다린 뒤 머지한다`,
-  "queue.sweep_args": "명령줄에 --sweep-arg 가 있으면 쓰지 않는다",
+  "queue.require_up_to_date": `${BOOL}. 켜면 머지 큐가 뒤처진 PR 에 base 를 합치고 CI 를 다시 기다린 뒤 머지한다. 저장소 오버레이가 켜라고 정한 곳에서만 켠다`,
+  "queue.sweep_args": "명령줄에 --sweep-arg 가 하나라도 있으면 통째로 쓰지 않는다. 그때는 여기 둔 --specs-dir 같은 값도 --sweep-arg 로 다시 준다",
   "queue.poll_min_sec": "타입: 1 이상 타이머 상한 이하의 정수. poll_max_sec 이하. 생략한 쪽은 기본값과 비교한다",
   "queue.poll_max_sec": "타입: 1 이상 타이머 상한 이하의 정수. poll_min_sec 이상",
   "queue.ci_expected_sec": "타입: 1 이상 타이머 상한 이하의 정수. 도는 체크는 시작 뒤 이 초가 지나는 시각까지만 자고 그 뒤로 poll_min_sec 마다 본다",
@@ -70,16 +71,18 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
   "cleanup.folder_days": DAYS,
   "cleanup.apply": BOOL,
 
-  "heavy.exclusive": `${REGEXP_LIST}. exclusive, normal, light 차례로 맞춰 본다`,
+  "heavy.exclusive": `${REGEXP_LIST}. exclusive, normal, light 차례로 맞춰 본다. 예: ["local-ci", "playwright"]`,
   "heavy.normal": REGEXP_LIST,
-  "heavy.light": REGEXP_LIST,
+  "heavy.light": `${REGEXP_LIST}. 예: ["^(git|ls|cat|true|test)(\\\\s|$)"]`,
   "heavy.wait_idle": `${REGEXP_LIST}. 이미지 빌드처럼 대기열 밖의 무거운 프로세스가 대상이다`,
-  "heavy.weights": "명령 조각에 맞는 값 가운데 가장 큰 값을 쓰고 안전 상한을 넘으면 상한으로 줄인다",
-  "heavy.local_only": REGEXP_LIST,
-  "heavy.long": `${REGEXP_LIST}. 한 번만 이 줄에 세우려면 orch slot heavy --long 을 쓴다`,
+  "heavy.weights": '명령 조각에 맞는 값 가운데 가장 큰 값을 쓰고 안전 상한을 넘으면 상한으로 줄인다. 예: {"gradlew": 2}',
+  "heavy.local_only": `${REGEXP_LIST}. 화면 비교처럼 macOS 에서만 같은 결과가 나오는 검사를 적는다. 한 번만이면 HEAVY_LOCAL=1 을 붙인다`,
+  "heavy.long": `${REGEXP_LIST}. 한 번만 이 줄에 세우려면 orch slot heavy --long 을 쓴다. 적지 않으면 모듈 검사 줄에 서서 짧은 검사를 막는다`,
 
-  "remote.host": "이 별칭이 허용 목록이고 호출 옵션이나 환경 변수로 바꾸지 못한다. remote 절을 두면 host 와 commands 가 함께 있어야 한다",
+  "remote.host":
+    "이 별칭이 허용 목록이고 호출 옵션이나 환경 변수로 바꾸지 못한다. remote 절을 두면 host 와 commands 가 함께 있어야 한다. 회사 저장소에는 회사 장비의 별칭만 적는다. 원격 준비는 orch doctor 의 REMOTE-READY 목록으로 그 인스턴스를 맡은 저장소의 메인 세션에 요청한다",
   "remote.commands": "타입: 비지 않은 JS 정규식의 비지 않은 목록. 명령 조각 하나라도 맞으면 대상이다",
+  "remote.browsers": "headless Chromium 검사는 chromium-headless-shell 도 함께 적는다. 빠지면 준비는 통과하고 검사가 실패한다",
   "remote.slots": "같은 호스트를 쓰는 저장소끼리 다르면 가장 작은 값을 쓴다",
 
   "adr.dirs": "타입: 이름에서 저장소 루트 기준 ADR 폴더로 가는 객체. 폴더마다 번호가 따로이고 날짜 꼴(ADR-YYYYMMDD-<설명>.md)은 결정한 날이다. 있으면 spec-lint 가 공통 지시서의 adr 표지를 요구한다",
@@ -124,7 +127,7 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
 
   "review.prepare":
     "리뷰 worker 를 PR head 에 둔 워크트리에서 돈다. 실패해도 worker 는 뜬다. 생성물이 있어야 테스트가 도는 저장소에 둔다(예: npm ci --ignore-scripts). 무거우면 명령 안에서 orch slot heavy 로 감싼다",
-  "review.independent": `${BOOL}. 머지 조건은 바뀌지 않는다. ${NEW_BUNDLE}`,
+  "review.independent": `${BOOL}. 기능 루프 PR 에도 같다. 절차는 templates/independent-review.md. 머지 조건은 바뀌지 않는다. ${NEW_BUNDLE}`,
   "feedback.reviewer": "타입: 영문이나 숫자로 시작하고 영문, 숫자, _, ., :, - 만 쓰는 문자열",
 
   "routing.review_author": "GitHub 로그인. 이 절을 모르는 옛 번들은 설정 오류로 멈춘다",
