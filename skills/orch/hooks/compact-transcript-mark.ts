@@ -6,6 +6,7 @@
 // Orca 조회 없이 파일만 쓴다. 터미널 handle 이 없는 세션(사람의 셸)은 아무것도 하지 않는다.
 // 세션 id 가 영문, 숫자, -, _ 만이 아니면 쓰지 않는다. 출력은 내지 않고, 압축을 막지 않게 늘 0 으로 끝난다.
 import { readFileSync, statSync } from "node:fs"
+import { limitStateWait } from "../scripts/lib/state-layout.ts"
 import { writeCompactMark } from "../scripts/lib/records/knowledge-harvest.ts"
 
 // 훅 입력이 압축 직전이면 기록을 쓰고 그 경로를, 아니면 null 을 돌려준다
@@ -20,7 +21,8 @@ export function mark(input: unknown, now = new Date()): string | null {
     /* 크기를 읽지 못해도 위치는 남긴다 */
   }
   const trigger = typeof event.trigger === "string" ? event.trigger : null
-  return writeCompactMark(event.cwd, { sessionId: event.session_id, transcriptPath: event.transcript_path, trigger, size }, now)
+  const mark = writeCompactMark(event.cwd, { sessionId: event.session_id, transcriptPath: event.transcript_path, trigger, size }, now)
+  return mark && String(mark)
 }
 
 // readInput 은 훅 입력(stdin)을 읽는다. 테스트가 입력 글을 바로 준다
@@ -34,4 +36,7 @@ export function main(readInput: () => string = () => readFileSync(0, "utf8")): n
 }
 
 // 직접 실행할 때만 돈다. 테스트는 main 과 mark 를 import 해 부른다
-if (import.meta.main) process.exitCode = main()
+if (import.meta.main) {
+  limitStateWait()
+  process.exitCode = main()
+}

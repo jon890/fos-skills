@@ -2,6 +2,7 @@
 import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from "node:fs"
 import { randomUUID } from "node:crypto"
 import { reclaim } from "../coordinator/events.ts"
+import { asStateFile, type StateFile } from "../fs.ts"
 import { identity } from "../process.ts"
 import { isQueueCommand } from "./queue-process.ts"
 
@@ -51,38 +52,42 @@ function live(file: string, seen: string): boolean {
 }
 
 // 기다리지 않고 한 번 잡는다. 회수 경합에서 내 파일이 바뀌었으면 안전하게 거절한다.
-export function acquireQueueLock(file: string): string | null {
+export function acquireQueueLock(lock: string | StateFile): string | null {
   const own = identity(process.pid)
   if (!own) throw new Error("현재 큐의 프로세스 정보를 읽지 못했다")
   const token = JSON.stringify({ pid: process.pid, identity: own, token: randomUUID() })
-  for (;;) {
-    let fd: number
-    try {
-      fd = openSync(file, "wx")
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
-      const seen = content(file)
-      if (seen === null) continue
-      if (live(file, seen)) return null
-      if (reclaim(file, seen) === "retry") continue
-      return null
+  return asStateFile(lock).write((file) => {
+    for (;;) {
+      let fd: number
+      try {
+        fd = openSync(file, "wx")
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+        const seen = content(file)
+        if (seen === null) continue
+        if (live(file, seen)) return null
+        if (reclaim(file, seen) === "retry") continue
+        return null
+      }
+      try {
+        writeSync(fd, token)
+      } finally {
+        closeSync(fd)
+      }
+      return token
     }
-    try {
-      writeSync(fd, token)
-    } finally {
-      closeSync(fd)
-    }
-    return token
-  }
+  })
 }
 
-export function ownsQueueLock(file: string, token: string): boolean {
-  return token !== "" && content(file) === token
+export function ownsQueueLock(lock: string | StateFile, token: string): boolean {
+  return token !== "" && asStateFile(lock).read(content) === token
 }
 
-export function releaseQueueLock(file: string, token: string): void {
+export function releaseQueueLock(lock: string | StateFile, token: string): void {
   try {
-    if (ownsQueueLock(file, token)) unlinkSync(file)
+    asStateFile(lock).release((file) => {
+      if (ownsQueueLock(file, token)) unlinkSync(file)
+    })
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
   }
@@ -90,8 +95,8 @@ export function releaseQueueLock(file: string, token: string): void {
 
 // 잠금을 쥔 프로세스. 잠금이 없거나 pid 를 읽지 못하면 null 이다. PID 만 든 옛 잠금은 identity 가 null 이다.
 // `orch queue stop`(queue/queue-stop.ts)이 끌 프로세스를 정하는 데 쓴다. 쥔 쪽이 살아 있는지는 부르는 쪽이 대조한다
-export function queueLockOwner(file: string): { pid: number; identity: string | null } | null {
-  const seen = content(file)?.trim()
+export function queueLockOwner(lock: string | StateFile): { pid: number; identity: string | null } | null {
+  const seen = asStateFile(lock).read(content)?.trim()
   if (!seen) return null
   if (/^\d+$/.test(seen)) return Number(seen) >= 1 ? { pid: Number(seen), identity: null } : null
   let saved: { pid?: unknown; identity?: unknown }

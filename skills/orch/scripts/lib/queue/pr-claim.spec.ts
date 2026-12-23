@@ -311,7 +311,7 @@ claimTest("inode 를 읽고 owner 를 읽는 사이에 놓이고 새 주인이 �
 
 claimTest("PR 번호는 정수로 바꿔 쓴다. 0568 과 568 은 같은 실행권이다", (t) => {
   const repo = dir(t)
-  assert.equal(claimFile(repo, "queue", "0568"), claimFile(repo, "queue", 568))
+  assert.equal(String(claimFile(repo, "queue", "0568")), String(claimFile(repo, "queue", 568)))
   const first = claimPrs(repo, "queue", ["0568"], { token: "one" })
   assert.equal(first.kind, "ok")
   const second = claimPrs(repo, "queue", ["568"], { token: "two" })

@@ -8,12 +8,10 @@
 // 쓰기는 파일 잠금(modules/file-lock.ts) 안에서 읽고 고쳐 rename 한다. 같은 열쇠는 큰 값만 남기므로 쓰는 순서가 결과를 바꾸지 않는다.
 // 부르는 곳: 띄우기(worker/launch-worker.ts)가 한도를 읽은 뒤, 상주 루프의 loop/steps/limit-cycles.ts(30분마다).
 // 쓰기 실패는 부르는 쪽이 LIMIT-CYCLES-FAIL 한 줄로 남기고 원래 동작을 계속한다.
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { withFileLock } from "../../../../../modules/file-lock.ts"
 import type { LimitReading } from "../accounts/launch-limits.ts"
-import { ensure, pathOf } from "../paths.ts"
+import { jsonOf, withStateLock } from "../fs.ts"
+import { stateFile } from "../state-layout.ts"
 
 export type LimitCycle = { provider: string; account: string; limit: string; label: string; max_used: number; first_at: string; last_at: string; resets_at: string }
 export type LimitCycles = Record<string, LimitCycle>
@@ -25,12 +23,8 @@ export const roundedReset = (resetsAt: number): number => Math.round(resetsAt / 
 export const cycleKey = (provider: string, account: string, limit: string, resetsAt: number): string => [provider, account, limit, new Date(roundedReset(resetsAt)).toISOString()].join("\t")
 
 export function readLimitCycles(repo: string): LimitCycles {
-  try {
-    const data = JSON.parse(readFileSync(join(pathOf("state", repo), FILE), "utf8"))
-    return data && typeof data === "object" && !Array.isArray(data) ? data : {}
-  } catch {
-    return {}
-  }
+  const data = jsonOf(stateFile(repo, FILE))
+  return data && typeof data === "object" && !Array.isArray(data) ? (data as LimitCycles) : {}
 }
 
 // 읽은 값을 열쇠마다 합친다. 계정을 모르는 판독과 사용량이 없는 창은 남기지 않는다
@@ -63,10 +57,9 @@ export function mergeReadings(cycles: LimitCycles, readings: LimitReading[]): Li
 
 export function recordLimitCycles(repo: string, readings: LimitReading[]): void {
   if (!readings.some((r) => r.account && r.windows.some((w) => w.used !== null))) return
-  const file = join(ensure("state", repo), FILE)
-  withFileLock(file, () => {
+  withStateLock(stateFile(repo, FILE), (path) => {
     const next = mergeReadings(readLimitCycles(repo), readings)
-    writeFileAtomic(file, `${JSON.stringify(next, null, 1)}\n`)
+    writeFileAtomic(path, `${JSON.stringify(next, null, 1)}\n`)
   })
 }
 

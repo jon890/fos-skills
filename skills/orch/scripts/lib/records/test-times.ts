@@ -29,7 +29,6 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } 
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { withFileLock } from "../../../../../modules/file-lock.ts"
 import {
   allShards,
   BOARD_ITEM_ID,
@@ -55,23 +54,20 @@ import { readBoard } from "../board/board.ts"
 import { loadConfig } from "../config.ts"
 import { gh, ghJson } from "../github/gh.ts"
 import { git } from "../git.ts"
-import { makeParent, pathOf } from "../paths.ts"
+import { jsonOf, textOf, withStateLock } from "../fs.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 
 export const POLL_MS = 30 * 60 * 1000
 export const WEEK_MS = 7 * DAY_MS
 export const RUNS_PER_POLL = 3
 
-const recordsFile = (repo: string) => join(pathOf("state", repo), "test-times.jsonl")
-const skippedFile = (repo: string) => join(pathOf("state", repo), "test-times-skipped.json")
-const notifiedFile = (repo: string) => join(pathOf("state", repo), "test-times-notified.json")
+const recordsFile = (repo: string) => stateFile(repo, "test-times.jsonl")
+const skippedFile = (repo: string) => stateFile(repo, "test-times-skipped.json")
+const notifiedFile = (repo: string) => stateFile(repo, "test-times-notified.json")
 
-function readJson(file: string): Record<string, unknown> {
-  try {
-    const data: unknown = JSON.parse(readFileSync(file, "utf8"))
-    return data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : {}
-  } catch {
-    return {}
-  }
+function readJson(file: StateFile): Record<string, unknown> {
+  const data = jsonOf(file)
+  return data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : {}
 }
 
 function parseLines(text: string): TimesRecord[] {
@@ -82,30 +78,18 @@ function parseLines(text: string): TimesRecord[] {
 }
 
 export function readRecords(repo: string): TimesRecord[] {
-  try {
-    return parseLines(readFileSync(recordsFile(repo), "utf8"))
-  } catch {
-    return []
-  }
+  return parseLines(textOf(recordsFile(repo)) ?? "")
 }
 
 // 수동 기록은 같은 run 이 있으면 건너뛴다. 자동 수집은 더 늦게 끝난 시도로 바꿀 수 있다
 export function appendRecord(repo: string, record: TimesRecord, now = Date.now(), refresh = false): boolean {
-  const file = recordsFile(repo)
-  makeParent(file, repo)
-  return withFileLock(file, () => {
-    let records: TimesRecord[] = []
-    try {
-      records = parseLines(readFileSync(file, "utf8"))
-    } catch {
-      /* 처음 쓴다 */
-    }
-    records = prune(records, now)
+  return withStateLock(recordsFile(repo), (path) => {
+    const records = prune(readRecords(repo), now)
     const index = record.source === "ci" && record.run !== null ? records.findIndex((r) => r.source === "ci" && r.run === record.run) : -1
     const added = index === -1 || (refresh && Date.parse(record.at) > Date.parse(records[index].at))
     if (index === -1) records.push(record)
     else if (added) records[index] = record
-    writeFileAtomic(file, records.map((r) => JSON.stringify(r)).join("\n") + (records.length ? "\n" : ""))
+    writeFileAtomic(path, records.map((r) => JSON.stringify(r)).join("\n") + (records.length ? "\n" : ""))
     return added
   })
 }
@@ -127,13 +111,11 @@ function readSkipped(repo: string, now: number): Record<string, Skipped> {
 }
 
 function markSkipped(repo: string, run: string, entry: Skipped, now: number): void {
-  const file = skippedFile(repo)
-  makeParent(file, repo)
-  withFileLock(file, () => {
+  withStateLock(skippedFile(repo), (path) => {
     const skipped = readSkipped(repo, now)
     if (Date.parse(skipped[run]?.updatedAt ?? "") > Date.parse(entry.updatedAt)) return
     skipped[run] = entry
-    writeFileAtomic(file, JSON.stringify(skipped))
+    writeFileAtomic(path, JSON.stringify(skipped))
   })
 }
 
@@ -144,9 +126,7 @@ export function readNotified(repo: string): Notified {
 }
 
 function writeNotified(repo: string, patch: Notified): void {
-  const file = notifiedFile(repo)
-  makeParent(file, repo)
-  withFileLock(file, () => writeFileAtomic(file, JSON.stringify({ ...readNotified(repo), ...patch })))
+  withStateLock(notifiedFile(repo), (path) => writeFileAtomic(path, JSON.stringify({ ...readNotified(repo), ...patch })))
 }
 
 export function defaultBranch(repo: string): string {

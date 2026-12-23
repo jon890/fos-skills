@@ -11,13 +11,11 @@
 import { existsSync, realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
-import { join } from "node:path"
 import { expandArgs } from "../lib/args.ts"
-import { routingRecords, type RoutingRecord } from "../lib/usage/routing-log.ts"
+import { routingLogFile, routingRecords, type RoutingRecord } from "../lib/usage/routing-log.ts"
 import { reportable } from "../lib/usage/routing-report.ts"
 import { modelPrices } from "../lib/usage/model-prices.ts"
 import { codexTokenFactor } from "../lib/usage/codex-token-factor.ts"
-import { pathOf } from "../lib/paths.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { real } from "../lib/fs.ts"
 import { canonicalModel } from "../core/model-names.ts"
@@ -48,7 +46,7 @@ export function main(argv: string[]): number {
   for (const repo of repos)
     for (const record of routingRecords(repo, warn)) {
       if (!reportable(record)) {
-        warn(new Error(`${join(pathOf("state", repo), "routing-log.jsonl")}: PR ${record.pr}: 집계 필드 형식 오류`))
+        warn(new Error(`${routingLogFile(repo)}: PR ${record.pr}: 집계 필드 형식 오류`))
         continue
       }
       const key = JSON.stringify([record.repo, record.pr])

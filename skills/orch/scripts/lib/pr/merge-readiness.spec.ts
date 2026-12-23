@@ -476,3 +476,51 @@ test("연결할 PR 을 조회하지 못하면 통과로 보지 않고 막는다"
   const got = await verificationOf(repo, memory, gitOnly())
   assert.deepEqual([got.reasons[0].code, got.reasons[0].stage], ["verification-lookup", "merge"])
 })
+
+// queue.auto_review.skip_authors: 봇 PR 을 리뷰 workflow 가 건너뛰는 저장소. gh 가 준 작성자로 직접 머지와 상주 루프의 물음을 함께 본다
+function skipRepo(t: Parameters<typeof tempDir>[1], authors: string[]): string {
+  const repo = migrationRepo(t)
+  writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify({ queue: { auto_review: { review_checks: ["claude-review"], skip_authors: authors } } }))
+  return repo
+}
+const skippedPr = (author: Record<string, unknown>, conclusion = "SKIPPED"): PrFacts => ({ author, statusCheckRollup: [{ name: "claude-review", status: "COMPLETED", conclusion }] })
+
+test("직접 거는 머지와 상주 루프는 건너뛴 리뷰 체크를 작성자에 따라 같은 결과로 판정한다", async (t) => {
+  const bot = { login: "app/release-bot", is_bot: true }
+  const cases: [string, string[], PrFacts, string[]][] = [
+    ["app/ 꼴 설정", ["app/release-bot"], skippedPr(bot), []],
+    ["[bot] 꼴 설정", ["release-bot[bot]"], skippedPr(bot), []],
+    ["이름만 적은 설정", ["release-bot"], skippedPr(bot), []],
+    ["목록에 없는 봇", ["other-bot"], skippedPr(bot), ["review-missing"]],
+    ["같은 이름의 사람", ["release-bot"], skippedPr({ login: "release-bot", is_bot: false }), ["review-missing"]],
+    ["계정 종류를 모르는 작성자", ["release-bot"], skippedPr({ login: "release-bot" }), ["review-missing"]],
+    ["목록에 있는 봇의 실패한 리뷰", ["release-bot"], skippedPr(bot, "FAILURE"), ["review-missing"]],
+    ["작성자를 읽지 못함", ["release-bot"], skippedPr({}), ["lookup"]],
+  ]
+  for (const [name, authors, facts, expected] of cases) {
+    const repo = skipRepo(t, authors)
+    const ask = (over: Parameters<typeof checkReadiness>[1]) => readiness(github(facts), gitOnly(), () => checkReadiness(target(repo), { ...over, only: ["review"] }))
+    const direct = await ask({ scope: "full", requireQuotaConfirmation: true })
+    const auto = await ask({ scope: "light", auto: { attempted: false }, stopAtFirst: true })
+    assert.deepEqual(
+      [direct, auto].map((got) => got.reasons.map((r) => r.code)),
+      [expected, expected],
+      name,
+    )
+    assert.equal(direct.basis, auto.basis, name)
+  }
+})
+
+test("리뷰 체크가 성공했거나 skip_authors 가 없으면 작성자를 조회하지 않는다", async (t) => {
+  const bot = { login: "app/release-bot", is_bot: true }
+  const reads = async (repo: string, facts: PrFacts) => {
+    const memory = github(facts)
+    await readiness(memory, gitOnly(), () => checkReadiness(target(repo), { scope: "full", only: ["review"] }))
+    return portCalls(memory).includes("pulls.view author")
+  }
+  assert.equal(await reads(skipRepo(t, ["release-bot"]), skippedPr(bot, "SUCCESS")), false)
+  assert.equal(await reads(skipRepo(t, ["release-bot"]), skippedPr(bot)), true)
+  const repo = skipRepo(t, ["release-bot"])
+  writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify({ queue: { auto_review: { review_checks: ["claude-review"] } } }))
+  assert.equal(await reads(repo, skippedPr(bot)), false)
+})

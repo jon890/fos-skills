@@ -575,6 +575,40 @@ describe("Gradle 과 브라우저 검사의 원격 준비", () => {
     }
   })
 
+  test("하위 폴더에만 gradlew 가 있으면 그 옆의 버전 목록과 래퍼 설정이 바뀔 때도 해시가 바뀐다", () => {
+    const files = [
+      "package.json",
+      "backend/gradlew",
+      "backend/build.gradle.kts",
+      "backend/gradle/libs.versions.toml",
+      "backend/gradle/wrapper/gradle-wrapper.properties",
+      "docs/gradle/libs.versions.toml",
+    ]
+    for (const name of files) {
+      mkdirSync(dirname(join(repo, name)), { recursive: true })
+      writeFileSync(join(repo, name), `${name}\n`)
+    }
+    for (const name of files.slice(2, 5)) {
+      const before = gradleHash(repo, files)
+      assert.ok(before)
+      writeFileSync(join(repo, name), "changed\n")
+      assert.notEqual(gradleHash(repo, files), before, `${name} 변경은 해시를 바꾼다`)
+    }
+    const before = gradleHash(repo, files)
+    writeFileSync(join(repo, "docs/gradle/libs.versions.toml"), "changed\n")
+    assert.equal(gradleHash(repo, files), before, "gradlew 옆이 아닌 파일은 보지 않는다")
+  })
+
+  test("맨 위에 gradlew 가 있으면 하위 폴더에 gradlew 가 더 있어도 해시가 전과 같다", () => {
+    const files = ["gradlew", "build.gradle", "gradle/libs.versions.toml", "gradle/wrapper/gradle-wrapper.properties", "sub/gradlew", "sub/gradle/libs.versions.toml"]
+    for (const name of files) {
+      mkdirSync(dirname(join(repo, name)), { recursive: true })
+      writeFileSync(join(repo, name), `${name}\n`)
+    }
+    // 하위 폴더를 보기 전의 gradleHash 가 같은 파일로 낸 값이다. 바뀌면 원격이 Gradle 캐시를 모두 다시 받는다
+    assert.equal(gradleHash(repo, files), "8914bb2149071753a9cdf653ceb2b6a4866fb3dd749bc89022cd5bb09798a50d")
+  })
+
   test("jdk, browsers, Gradle 이 없으면 원격 셸에 그 준비를 넣지 않는다", () => {
     const body = remoteScript(["x"], "abc", { lockHash: null })
     assert.doesNotMatch(body, /java|GRADLE_USER_HOME|playwright/)

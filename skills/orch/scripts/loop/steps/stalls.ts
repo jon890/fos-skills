@@ -38,14 +38,13 @@
 //     멈춤 확인 전체가 예외로 끝나면 주 Run 의 stalls 키에 이유를 둔다.
 
 import { appendFileSync } from "node:fs"
-import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isObject } from "../../core/json.ts"
 import { orchWord } from "../../lib/commands.ts"
 import { fire } from "../../lib/coordinator/events.ts"
 import { defaultBase } from "../../lib/git.ts"
 import { orcaJson } from "../../lib/orca.ts"
-import { ensure } from "../../lib/paths.ts"
+import { stateFile } from "../../lib/state-layout.ts"
 import { run as runCommand } from "../../lib/proc.ts"
 import { shQuote } from "../../lib/py.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
@@ -66,7 +65,8 @@ const ORCH_BIN = fileURLToPath(new URL("../../../bin/orch.ts", import.meta.url))
 // 쓰기 실패는 LIMIT-STOPS-FAIL 한 줄만 남기고 알림을 막지 않는다
 export function recordLimitStop(repo: string, dispatch: string, provider: string | null, now = Date.now()): void {
   try {
-    appendFileSync(join(ensure("state", repo), "limit-stops.jsonl"), `${JSON.stringify({ at: new Date(now).toISOString(), dispatch, provider })}\n`)
+    const line = `${JSON.stringify({ at: new Date(now).toISOString(), dispatch, provider })}\n`
+    stateFile(repo, "limit-stops.jsonl").write((path) => appendFileSync(path, line))
   } catch (e) {
     log(`LIMIT-STOPS-FAIL ${oneLine(e)}`)
   }

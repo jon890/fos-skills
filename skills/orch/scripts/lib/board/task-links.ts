@@ -2,13 +2,12 @@
 // reason 은 첫 실패 이유를 보존하고 at 만 마지막 시도 시각으로 갱신한다. 로그와 기록 모두 최초 원인을 남긴다.
 // state/task-links.json: { items: { [id]: { ref, at(ISO), reason } }, config?: string }. 깨진 기록은 비운다.
 // 성공 TASK-LINK <id> <번호>, 첫 실패 TASK-LINK-FAIL <id> <번호> <이유>, 설정 오류 TASK-LINK-CONFIG <이유>.
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { boardPath, writeBoard } from "./board-file.ts"
-import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync } from "node:fs"
 import { taskAdapter, resolveTaskUrl } from "./task-adapters.ts"
 import { readBoard } from "./board.ts"
-import { makeParent, pathOf } from "../paths.ts"
+import { jsonOf, saveText } from "../fs.ts"
+import { stateFile } from "../state-layout.ts"
 
 type Failure = { ref: string; at: string; reason: string }
 type RecordFile = { items: Record<string, Failure>; config?: string }
@@ -20,23 +19,20 @@ export async function fillTaskUrls(
   const result = { filled: [] as string[], failed: [] as string[] }
   const board = boardPath(repo)
   if (!existsSync(board)) return result
-  const file = join(pathOf("state", repo), "task-links.json")
+  const file = stateFile(repo, "task-links.json")
   let record: RecordFile = { items: {} }
-  try {
-    const raw = JSON.parse(readFileSync(file, "utf8"))
-    if (raw && raw.items && typeof raw.items === "object" && !Array.isArray(raw.items)) {
-      const items = Object.fromEntries(
-        Object.entries(raw.items).filter(([, v]) => {
-          const row = v as Failure | null
-          return row && typeof row.ref === "string" && typeof row.reason === "string" && typeof row.at === "string" && Number.isFinite(Date.parse(row.at))
-        }),
-      ) as Record<string, Failure>
-      record = { items, ...(typeof raw.config === "string" ? { config: raw.config } : {}) }
-    }
-  } catch {}
+  const raw = jsonOf(file) as { items?: unknown; config?: unknown } | null
+  if (raw && raw.items && typeof raw.items === "object" && !Array.isArray(raw.items)) {
+    const items = Object.fromEntries(
+      Object.entries(raw.items).filter(([, v]) => {
+        const row = v as Failure | null
+        return row && typeof row.ref === "string" && typeof row.reason === "string" && typeof row.at === "string" && Number.isFinite(Date.parse(row.at))
+      }),
+    ) as Record<string, Failure>
+    record = { items, ...(typeof raw.config === "string" ? { config: raw.config } : {}) }
+  }
   const save = () => {
-    makeParent(file, repo)
-    writeFileAtomic(file, JSON.stringify(record))
+    saveText(file, JSON.stringify(record))
   }
   let adapter
   try {
@@ -58,7 +54,7 @@ export async function fillTaskUrls(
   }
   clean()
   if (!adapter) {
-    if (existsSync(file)) save()
+    if (file.read(existsSync)) save()
     return result
   }
   const now = opts.now ?? Date.now,

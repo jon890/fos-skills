@@ -88,17 +88,17 @@
 // MERGE_QUEUE_GH_RETRIES, MERGE_QUEUE_GH_RETRY_SECONDS, MERGE_QUEUE_SLEEP_SCALE 는 머지 큐와 같다.
 
 import { createHash } from "node:crypto"
-import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { existsSync, realpathSync, rmSync } from "node:fs"
+import { dirname } from "node:path"
 import { fileURLToPath } from "node:url"
-import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { autoMergeConfig } from "../core/auto-merge.ts"
 import { allowNoChecksOf } from "../core/queue-settings.ts"
 import { ConfigError, loadConfig } from "../lib/config.ts"
 import { GhOffline, GhRateLimit, rateLimitReset, withGhRetryableErrors } from "../lib/github/gh.ts"
 import { repoArgProblem } from "../lib/git.ts"
 import { withOwnerLock } from "../lib/owner-lock.ts"
-import { makeParent, pathOf } from "../lib/paths.ts"
+import { savedText, saveText } from "../lib/fs.ts"
+import { stateFile, type StateFile } from "../lib/state-layout.ts"
 import type { run } from "../lib/proc.ts"
 import { RunDeadline, withRun, withRunDeadline } from "../lib/proc.ts"
 import { queuePollSeconds } from "../lib/github/gh-budget.ts"
@@ -165,36 +165,35 @@ function merged(n: string, sha: string | undefined): never {
 
 type Checkpoint = { head: string; waited: GateWait }
 
-function readCheckpoint(file: string): Checkpoint | null {
+function readCheckpoint(file: StateFile): Checkpoint | null {
   try {
-    const saved = JSON.parse(readFileSync(file, "utf8")) as Checkpoint | null
+    const saved = JSON.parse(savedText(file) ?? "null") as Checkpoint | null
     if (saved && typeof saved.head === "string" && saved.waited && [saved.waited.ci, saved.waited.idle, saved.waited.settle, saved.waited.review].every((n) => Number.isFinite(n) && n >= 0))
       return saved
   } catch (error) {
-    if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+    if (!(error instanceof SyntaxError)) throw error
   }
   return null
 }
 
-function checkpointFile(state: StepState): string {
+function checkpointFile(state: StepState): StateFile {
   const { apiHost, owner, repo, n } = state.p
   const decisions = state.o.declinedBot.filter((decision) => decision.pr === n)
   const hash = createHash("sha256").update(`${apiHost}/${owner}/${repo}/${n}`)
   if (decisions.length > 0) hash.update(JSON.stringify(decisions))
   const key = hash.digest("hex")
-  return join(pathOf("state", state.repoDir), "gate-waits", `${key}.json`)
+  return stateFile(state.repoDir, "gate-waits", `${key}.json`)
 }
 
-function saveCheckpoint(state: StepState, file: string, before: Checkpoint | null, resume: boolean): void {
+function saveCheckpoint(state: StepState, file: StateFile, before: Checkpoint | null, resume: boolean): void {
   if (!resume && !before) return
-  makeParent(file, state.repoDir)
-  withOwnerLock(`${file}.lock`, () => {
+  withOwnerLock(file.beside(".lock"), () => {
     // 다른 실행이 먼저 기록했으면 그 기록을 보존한다.
     if (JSON.stringify(readCheckpoint(file)) !== JSON.stringify(before)) return
     if (resume) {
-      writeFileAtomic(file, JSON.stringify({ head: state.p.ph, waited: state.gateWait }))
+      saveText(file, JSON.stringify({ head: state.p.ph, waited: state.gateWait }))
     } else {
-      rmSync(file, { force: true })
+      file.read((path) => rmSync(path, { force: true }))
     }
   })
 }
@@ -235,7 +234,7 @@ async function waitReviewRuns(stepContext: StepContext, state: StepState, rememb
 }
 
 async function gate(stepContext: StepContext, state: StepState, n: string, requestReview: boolean): Promise<GateResult> {
-  let file: string | undefined
+  let file: StateFile | undefined
   let prior: Checkpoint | null = null
   let last: GateResult | undefined
   const remember = (progress: GateResult) => {

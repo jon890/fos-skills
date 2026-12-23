@@ -41,8 +41,8 @@ async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, f
     }
     if (isOwnPr({ author: { login: item.pr.author?.login ?? "" } }, authors.get(host) ?? [])) mine.push(item)
   }
-  const statePath = notifiedFile(ctx.repo)
-  const state = loadNotified(statePath)
+  const notified = notifiedFile(ctx.repo)
+  const state = loadNotified(notified)
   const primary = primaryRun(lookup)
   const errors = new Set<string>()
   for (const { pr, files } of mine) {
@@ -82,7 +82,7 @@ async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, f
         continue
       }
     }
-    await concludeConflict(statePath, ctx.repo, fireCtx, pr, files, baseSha, outcome)
+    await concludeConflict(notified, fireCtx, pr, files, baseSha, outcome)
   }
   return errors.size > 0 ? [...errors].join("; ") : null
 }

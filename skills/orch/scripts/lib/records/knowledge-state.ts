@@ -4,7 +4,9 @@ import { dirname, join, sep } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { sha256 } from "../../core/knowledge-public.ts"
+import { saveText } from "../fs.ts"
 import { ensure, pathOf } from "../paths.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 import type { BundleSnapshot, KnowledgeState } from "./knowledge-due.ts"
 
 export function save(file: string, text: string): void {
@@ -16,14 +18,10 @@ export function underLock<T>(repo: string, work: (dir: string) => T): T {
   return withFileLock(`${dir}${sep}`, () => work(dir))
 }
 
-export function stateFile(repo: string): string {
-  return join(pathOf("state", repo), "knowledge.json")
-}
+export const progressFile = (repo: string): StateFile => stateFile(repo, "knowledge.json")
 
 export function writeState(repo: string, state: KnowledgeState): void {
-  const file = stateFile(repo)
-  mkdirSync(dirname(file), { recursive: true })
-  save(file, `${JSON.stringify(state, null, 2)}\n`)
+  saveText(progressFile(repo), `${JSON.stringify(state, null, 2)}\n`)
 }
 
 export function previewDir(repo: string, date: string): string {

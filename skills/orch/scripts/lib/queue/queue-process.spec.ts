@@ -92,7 +92,7 @@ describe("repoQueues", () => {
   })
 
   gitTest("--repo 가 없어도 이 저장소에 그 pid 의 차례 기록이 있으면 이 저장소의 큐다", () => {
-    const file = turnFile(repo, 4242)
+    const file = String(turnFile(repo, 4242))
     mkdirSync(join(file, ".."), { recursive: true })
     writeFileSync(file, JSON.stringify({ pid: 4242, prs: [9], pr: 9, phase: "체크 대기", since: new Date().toISOString(), held: [] }))
     try {

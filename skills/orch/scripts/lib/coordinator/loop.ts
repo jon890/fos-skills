@@ -1,6 +1,6 @@
 // 상주 루프(orch-loop.ts)의 상태 판정 한 벌이다. 루프 상태 읽기, 생존 판정과 Run 등록을 맡는다.
 // 사용처: orch-loop.ts(쓰는 쪽과 --status), orch-doctor.ts(session-resume 의 loop_alive).
-// 파일 형식은 docs/data-schema.md 「orch 루트에 더하는 파일」 이 정한다. 경로는 모두 <orch 루트>/state/ 아래다.
+// 파일 형식은 docs/data-schema.md 「orch 루트에 더하는 파일」 이 정한다. 자리는 lib/state-layout.ts 가 정한다.
 //
 //   loop.json            루프 상태. 루프의 부모 프로세스만 쓴다(옆 파일에 쓰고 rename). runs 가 없으면 Run 등록을 모르는 옛 루프다
 //   loop.lock            한 저장소에 루프 하나. orch-loop.ts --foreground 가 쥔다
@@ -38,7 +38,8 @@ import { runKey } from "../../core/loop.ts"
 import type { LoopState, LoopStatus, RunEntry } from "../../core/loop.ts"
 import { existsSync, readdirSync, readFileSync, unlinkSync } from "node:fs"
 import { join } from "node:path"
-import { makeParent, pathOf } from "../paths.ts"
+import { makeParent } from "../paths.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 import { envMs } from "../env.ts"
 import { run } from "../proc.ts"
 import { alive } from "../process.ts"
@@ -46,12 +47,12 @@ import { judgeLoop } from "../../core/loop.ts"
 
 export const DEFAULT_ALIVE_SEC = 30
 
-export function loopFile(repo: string, rootOverride?: string): string {
-  return join(pathOf("state", repo, rootOverride), "loop.json")
+export function loopFile(repo: string, rootOverride?: string): StateFile {
+  return stateFile({ repo, dir: rootOverride }, "loop.json")
 }
 
-function runFile(repo: string, run: string, rootOverride?: string): string {
-  return join(pathOf("state", repo, rootOverride), "loop-runs", `${runKey(run)}.json`)
+function runFile(repo: string, run: string, rootOverride?: string): StateFile {
+  return stateFile({ repo, dir: rootOverride }, "loop-runs", `${runKey(run)}.json`)
 }
 
 function readRunFile(file: string): RunEntry | null {
@@ -72,23 +73,24 @@ function readRunFile(file: string): RunEntry | null {
 // 머리 주석의 「Run 등록」. 새로 등록했으면 true, 이미 등록돼 있었으면 false
 // at 을 주면 registered_at 을 그 값으로 쓴다. 넘겨받기가 남길 Run 보다 앞에 서려고 쓴다(loop/lifecycle.ts 의 takeOver)
 export function registerRun(repo: string, run: string, specsDir: string | null, renew = false, coordinatorTerminal?: string | null, at?: string): boolean {
-  const file = runFile(repo, run)
-  const before = readRunFile(file)
-  const when = at ?? ((!renew && before?.registered_at) || new Date().toISOString())
-  const entry: RunEntry = {
-    run,
-    specs_dir: specsDir ?? before?.specs_dir ?? null,
-    registered_at: when,
-    coordinator_terminal: coordinatorTerminal === undefined ? (before?.coordinator_terminal ?? null) : coordinatorTerminal,
-  }
-  replace(file, `${JSON.stringify(entry)}\n`, repo)
-  return before === null
+  return runFile(repo, run).write((file) => {
+    const before = readRunFile(file)
+    const when = at ?? ((!renew && before?.registered_at) || new Date().toISOString())
+    const entry: RunEntry = {
+      run,
+      specs_dir: specsDir ?? before?.specs_dir ?? null,
+      registered_at: when,
+      coordinator_terminal: coordinatorTerminal === undefined ? (before?.coordinator_terminal ?? null) : coordinatorTerminal,
+    }
+    replace(file, `${JSON.stringify(entry)}\n`, repo)
+    return before === null
+  })
 }
 
 // 지웠으면 true, 등록돼 있지 않았으면 false
 export function unregisterRun(repo: string, run: string): boolean {
   try {
-    unlinkSync(runFile(repo, run))
+    runFile(repo, run).read((file) => unlinkSync(file))
     return true
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return false
@@ -98,31 +100,32 @@ export function unregisterRun(repo: string, run: string): boolean {
 
 // 파일 이름이 같아도(runKey 가 겹친다) 안의 Run 이 다르면 등록되지 않은 것이다
 export function isRegistered(repo: string, run: string, rootOverride?: string): boolean {
-  return readRunFile(runFile(repo, run, rootOverride))?.run === run
+  return runFile(repo, run, rootOverride).read(readRunFile)?.run === run
 }
 
 export function registeredRuns(repo: string): RunEntry[] {
-  const dir = join(pathOf("state", repo), "loop-runs")
-  let names: string[]
-  try {
-    names = readdirSync(dir)
-  } catch {
-    return []
-  }
-  const entries = names
-    .filter((name) => name.endsWith(".json"))
-    .map((name) => readRunFile(join(dir, name)))
-    .filter((e): e is RunEntry => e !== null)
+  const entries = stateFile(repo, "loop-runs").read((dir) => {
+    let names: string[]
+    try {
+      names = readdirSync(dir)
+    } catch {
+      return []
+    }
+    return names
+      .filter((name) => name.endsWith(".json"))
+      .map((name) => readRunFile(join(dir, name)))
+      .filter((e): e is RunEntry => e !== null)
+  })
   return entries.sort((a, b) => (a.registered_at < b.registered_at ? -1 : a.registered_at > b.registered_at ? 1 : a.run < b.run ? -1 : a.run > b.run ? 1 : 0))
 }
 
-export function lockFile(repo: string): string {
-  return join(pathOf("state", repo), "loop.lock")
+export function lockFile(repo: string): StateFile {
+  return stateFile(repo, "loop.lock")
 }
 
 // 루프 시작의 등록과 마지막 Run 의 종료 신호를 직렬화하는 잠금(loop/lifecycle.ts 머리 주석의 「등록 잠금」)
-export function runsLockFile(repo: string): string {
-  return join(pathOf("state", repo), "loop-runs.lock")
+export function runsLockFile(repo: string): StateFile {
+  return stateFile(repo, "loop-runs.lock")
 }
 
 function readText(file: string): string | null {
@@ -142,21 +145,20 @@ function replace(file: string, content: string, repo: string): void {
 }
 
 export function readLoop(repo: string, rootOverride?: string): LoopState | null {
-  let parsed: unknown
-  try {
-    const raw = readText(loopFile(repo, rootOverride))
-    if (raw === null) return null
-    parsed = JSON.parse(raw)
-  } catch {
-    return null
-  }
+  const parsed: unknown = loopFile(repo, rootOverride).read((file) => {
+    try {
+      return JSON.parse(readText(file) ?? "null")
+    } catch {
+      return null
+    }
+  })
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null
   return parsed as LoopState
 }
 
 // loop.json 을 쓴다. 루프의 부모 프로세스만 부른다(머리 주석).
 export function writeLoop(repo: string, state: LoopState): void {
-  replace(loopFile(repo), `${JSON.stringify(state, null, 1)}\n`, repo)
+  loopFile(repo).write((file) => replace(file, `${JSON.stringify(state, null, 1)}\n`, repo))
 }
 
 // 머리 주석의 「루프 프로세스」

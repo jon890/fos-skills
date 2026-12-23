@@ -5,14 +5,14 @@
 // 항목에서 제외한 PR(orch board ignore, 연결 기록의 ignored)은 기록하지 않는다. 남은 기록은 ignore 가 바로 지우고(clearUnmatched), 놓친 것은 pruneUnmatched 가 지운다.
 //   제외 여부는 이 기록의 잠금 안에서 읽는다. ignore 는 연결 기록을 먼저 바꾸고 지우므로, 동시에 돌아도 제외한 PR 의 기록이 남지 않는다.
 //   연결 기록을 읽지 못하면 제외한 PR 이 없는 것으로 보고 기록을 남긴다.
-import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync } from "node:fs"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { LockTimeout, withFileLock } from "../../../../../modules/file-lock.ts"
+import { LockTimeout } from "../../../../../modules/file-lock.ts"
 import { unmatchedMerge, unmatchedResolved as resolved } from "../../core/board.ts"
 import { parseEventTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
 import type { BoardStep } from "../../core/board.ts"
-import { makeParent, pathOf } from "../paths.ts"
+import { savedText, withLongStateLock, withStateLock } from "../fs.ts"
+import { stateFile } from "../state-layout.ts"
 import { peekFollowState, type FollowState } from "./board-follow-state.ts"
 import { notifyRun } from "../coordinator/run-notice.ts"
 import { unmatchedNext } from "../help/board.ts"
@@ -29,19 +29,18 @@ export function unmatchedResolved(steps: BoardStep[], pr: string): boolean {
   return resolved(steps, pr, eventReferences(steps))
 }
 export const unmatchedLine = (id: string, pr: string): string => withNext(`BOARD-UNMATCHED ${id} PR #${pr}`, unmatchedNext(id, pr))
-const fileOf = (repo: string) => join(pathOf("state", repo), "board-unmatched.json")
+const fileOf = (repo: string) => stateFile(repo, "board-unmatched.json")
 
 function access<T>(repo: string, write: boolean, work: (data: Store) => T): T | undefined {
   try {
     const file = fileOf(repo)
-    if (!write && !existsSync(file)) return undefined
-    makeParent(file, repo)
-    return withFileLock(file, () => {
-      const data: Store = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : { items: {} }
+    if (!write && !file.read(existsSync)) return undefined
+    return withStateLock(file, (path) => {
+      const data: Store = JSON.parse(savedText(file) ?? '{"items":{}}')
       if (!data.items || typeof data.items !== "object" || Array.isArray(data.items)) throw new Error("items 가 객체가 아니다")
       const result = work(data)
       if (write) {
-        writeFileAtomic(file, JSON.stringify(data))
+        writeFileAtomic(path, JSON.stringify(data))
       }
       return result
     })
@@ -81,7 +80,7 @@ export function recordUnmatched(repo: string, item: Record<string, unknown>, ste
 
 // 연결 기록을 ignored 로 바꾼 뒤에 부른다. 그 항목의 다른 PR 기록은 남긴다
 export function clearUnmatched(repo: string, id: string, pr: string): void {
-  if (!existsSync(fileOf(repo))) return
+  if (!fileOf(repo).read(existsSync)) return
   access(repo, true, (data) => {
     const records = data.items[id]
     if (!records) return
@@ -92,7 +91,7 @@ export function clearUnmatched(repo: string, id: string, pr: string): void {
 
 // 목록은 잠금 밖에서 얻는다. 조회 실패한 항목(undefined)은 기록을 보존하고 없는 항목(null)은 지운다.
 export function pruneUnmatched(repo: string, rows: Map<string, BoardStep[] | null | undefined>): void {
-  if (!existsSync(fileOf(repo))) return
+  if (!fileOf(repo).read(existsSync)) return
   access(repo, true, (data) => {
     const links = followLinks(repo)
     for (const [id, records] of Object.entries(data.items)) {
@@ -108,13 +107,13 @@ export function pruneUnmatched(repo: string, rows: Map<string, BoardStep[] | nul
 // 외부 전송은 별도 잠금으로 직렬화한다. 기록 잠금은 전송 전에 읽고 전송 뒤 새 목록에 합칠 때만 잡는다.
 // 전송은 발신자 재시도까지 두 번, 각 60초 한도다. 전송 잠금의 만료는 그보다 길게 둔다.
 export function notifyUnmatched(repo: string, run: string | null, send = notifyRun): void {
-  if (!run || !existsSync(fileOf(repo))) return
+  if (!run || !fileOf(repo).read(existsSync)) return
   const candidates = unmatchedRecords(repo)
   for (const [id, records] of Object.entries(candidates))
     for (const pr of Object.keys(records)) {
       try {
-        withFileLock(
-          `${fileOf(repo)}.notify`,
+        withLongStateLock(
+          fileOf(repo).beside(".notify"),
           () => {
             const entry = access(repo, false, (data) => data.items[id]?.[pr])
             if (!entry || entry.notified) return

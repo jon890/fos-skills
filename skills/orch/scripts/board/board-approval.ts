@@ -14,11 +14,14 @@ import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { callCapturedAsync } from "../lib/coordinator/captured-call.ts"
 import type { RunResult } from "../lib/proc.ts"
-import { resolve } from "node:path"
+import { createHash } from "node:crypto"
+import { dirname, join, resolve } from "node:path"
+import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
+import { isMarkdown, PREVIEW_RAW, renderApprovalPreview } from "../lib/board/approval-preview.ts"
 import { legacyHandoffRefusal } from "../lib/cleanup/legacy-handoff.ts"
 import { parseArgs } from "node:util"
 import { applyAdd, applyCancel, applyUsed, checkVerdict, formatLine, latest, stateReason, validateAdd } from "../core/approvals.ts"
-import type { AddInput, ApprovalKind, CheckFacts, CheckReason } from "../core/approvals.ts"
+import type { AddInput, ApprovalKind, CheckFacts, CheckReason, Preview } from "../core/approvals.ts"
 import { bundleKeyFromCard } from "../core/knowledge-bundle-key.ts"
 import { bundleCardId, ownCardKey } from "../lib/records/knowledge-card.ts"
 import { sha256 } from "../core/knowledge-public.ts"
@@ -26,11 +29,13 @@ import { hasSendCandidates } from "../lib/records/knowledge-read.ts"
 import { readKnowledgeState } from "../lib/records/knowledge-due.ts"
 import { saveCardPreview, underLock, writeState } from "../lib/records/knowledge-state.ts"
 import { expandArgs } from "../lib/args.ts"
-import { checkSelfWorkerRetrying, keepPreview, previewSha, readApprovals, readSignal, signalWorkers, updateApprovals } from "../lib/board/approvals.ts"
+import { checkSelfWorkerRetrying, intactSha, keepPreview, previewSha, readApprovals, readSignal, signalWorkers, updateApprovals } from "../lib/board/approvals.ts"
+import type { KeptPreview } from "../lib/board/approvals.ts"
 import { checkDecline, DeclineUsageError } from "../lib/board/approval-decline.ts"
 import { fullAsked } from "../lib/output.ts"
 import { postPreviewHint } from "../lib/board/preview-generators.ts"
 import { APPROVAL_REJECT_NEXT, boardHelp, boardUsage } from "../lib/help/board.ts"
+import { isSpecPath, specThen } from "../lib/spec/spec-card.ts"
 import { withNext } from "../lib/help/next.ts"
 const OPTIONS = {
   ...MAIN_GUARD_OPTIONS,
@@ -67,6 +72,20 @@ function madeByContentPreview(path: string): boolean {
   const html = readFileSync(path, "utf8")
   const end = html.indexOf("</head>")
   return end >= 0 && html.slice(0, end).includes(CONTENT_PREVIEW_MARK)
+}
+// Markdown 원문 옆에 HTML 을 만들어 카드에 연결한다. 만들지 못해도 카드는 원문으로 올린다
+function htmlPreview(kept: KeptPreview, title: string, source: string): Preview {
+  const raw = { path: kept.path, sha256: kept.sha256 }
+  try {
+    const html = renderApprovalPreview(readFileSync(kept.path, "utf8"), title, source)
+    const hash = createHash("sha256").update(html).digest("hex")
+    const path = join(dirname(kept.path), `approval-${hash.slice(0, 12)}.html`)
+    writeFileAtomic(path, html)
+    return { path, sha256: hash, source: raw }
+  } catch (error) {
+    err(`${PREVIEW_RAW}: ${(error as Error).message.split("\n")[0]}`)
+    return raw
+  }
 }
 const APPROVAL_VERBS = ["add", "list", "cancel", "check", "decline-check"].map((verb) => `approval ${verb}`)
 const usage = (action: string | undefined) => boardUsage(action && `approval ${action}`) || APPROVAL_VERBS.map(boardUsage).join("\n")
@@ -175,7 +194,8 @@ async function run(argv: string[]): Promise<number> {
       preview: preview ? { path: preview, sha256: "" } : null,
       item: v.item ?? null,
       step: v.step ? Number(v.step) : null,
-      then: v.then ?? null,
+      // 스펙 확인 카드는 승인 뒤 할 일을 주지 않아도 신호에 다음 할 일이 따라온다
+      then: v.then ?? (v.kind === "spec" && preview && isSpecPath(preview) ? specThen(preview) : null),
       real: v.kind === "real" ? { target: v.target ?? "", change: v.change ?? "", rollback: v.rollback ?? "" } : null,
       command: v.command ?? null,
       links: v.link ?? [],
@@ -263,7 +283,7 @@ async function run(argv: string[]): Promise<number> {
             if (kept.sha256 !== input.preview.sha256) throw new Error("등록하는 동안 미리보기가 바뀌었다. 파일을 확인하고 다시 올린다")
             if (kept.path !== input.preview.path) err(`미리보기를 복사했다: ${kept.path}${kept.copied.length ? ` (본문 ${kept.copied.length}개 함께)` : ""}`)
             for (const skipped of kept.skipped) err(`본문 후보를 복사하지 않았다(링크, 폴더, 한도 초과): ${skipped}`)
-            result.entry.preview = { path: kept.path, sha256: kept.sha256 }
+            result.entry.preview = isMarkdown(kept.path) ? htmlPreview(kept, input.title, input.preview.path) : { path: kept.path, sha256: kept.sha256 }
           }
           return { file: result.file, result }
         },
@@ -303,7 +323,7 @@ async function run(argv: string[]): Promise<number> {
   const entry = latest(readApprovals(repo), id)
   const reason = stateReason(entry)
   if (reason || !entry) return reject(id, reason ?? "기록 없음")
-  const facts: CheckFacts = { askedVersion: v.version ? Number(v.version) : null, previewSha: entry.preview ? previewSha(entry.preview.path) : null, message: { found: false }, workers: { ok: false } }
+  const facts: CheckFacts = { askedVersion: v.version ? Number(v.version) : null, previewSha: entry.preview ? intactSha(entry.preview) : null, message: { found: false }, workers: { ok: false } }
   if (entry.preview && facts.previewSha !== entry.preview.sha256) return reject(id, "미리보기가 바뀜")
   if (facts.askedVersion !== null && facts.askedVersion !== entry.version) return reject(id, "버전이 다름")
   // 지식 카드의 승인은 보내기(lib/records/knowledge.ts 의 sendBundle)가 확인본을 적은 뒤에만 쓴다. 여기서 먼저 쓰면 그 승인으로 보낼 수 없다.
@@ -323,7 +343,7 @@ async function run(argv: string[]): Promise<number> {
   const use = (file: ReturnType<typeof readApprovals>, now: Date) => {
     const next = applyUsed(file, id, entry.version, entry.press!.nonce, now)
     const current = latest(file, id)
-    if ("file" in next && current?.preview && previewSha(current.preview.path) !== current.preview.sha256) {
+    if ("file" in next && current?.preview && intactSha(current.preview) !== current.preview.sha256) {
       return { file, result: { reason: "미리보기가 바뀜" as const } }
     }
     return { file: "file" in next ? next.file : file, result: next }

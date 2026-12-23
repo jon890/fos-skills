@@ -425,7 +425,7 @@ let signalled: NodeJS.Signals | null = null
 // --join(머리 주석). 도는 큐에 넘김을 쓰고 큐가 결과를 적을 때까지 기다린다
 async function joinQueue(wrapper: Wrapper, pr: PrArg): Promise<number> {
   const target = wrapper.join as number
-  const dir = joinDir(pathOf("state", wrapper.repo), target)
+  const dir = joinDir(wrapper.repo, target)
   const file = joinFile(dir, pr.number)
   const declined = (reason: string) => {
     out(`JOIN-DECLINED ${pr.number} ${reason}`)
@@ -539,7 +539,7 @@ export async function main(argv: string[]): Promise<number> {
   const started: StartedFinish[] = []
   let keepFinishes = false
   // 머지 큐 머리 주석의 「넘김」. 상주 루프가 이 큐에 PR 을 넘기는 폴더다
-  const joins = wrapper.join === null ? joinDir(pathOf("state", wrapper.repo), process.pid) : null
+  const joins = wrapper.join === null ? joinDir(wrapper.repo, process.pid) : null
   try {
     if (!wrapper.noFinish) {
       for (const pr of prs) if (!(await startFinish(wrapper, pr, started))) return 1

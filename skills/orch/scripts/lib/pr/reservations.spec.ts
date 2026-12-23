@@ -831,8 +831,8 @@ describe("readReservations 와 writeReservations", () => {
   })
 
   function put(text: string): void {
-    mkdirSync(dirname(reservationsFile(tmp)), { recursive: true })
-    writeFileSync(reservationsFile(tmp), text)
+    mkdirSync(dirname(String(reservationsFile(tmp))), { recursive: true })
+    writeFileSync(String(reservationsFile(tmp)), text)
   }
 
   test("파일이 없으면 빈 목록이다", () => {
@@ -843,18 +843,18 @@ describe("readReservations 와 writeReservations", () => {
     const list = [res("feat-a", "V3"), res("feat-b", "V1_2")]
     writeReservations(tmp, list)
     assert.deepEqual(readReservations(tmp), { list, skipped: 0 })
-    assert.deepEqual(JSON.parse(readFileSync(reservationsFile(tmp), "utf8")), { reservations: list })
-    assert.equal(existsSync(`${reservationsFile(tmp)}.${process.pid}.tmp`), false)
+    assert.deepEqual(JSON.parse(readFileSync(String(reservationsFile(tmp)), "utf8")), { reservations: list })
+    assert.equal(existsSync(`${String(reservationsFile(tmp))}.${process.pid}.tmp`), false)
   })
 
   test("rename 이 실패하면 옆 파일을 지우고 오류를 던진다", () => {
     // 예약 파일 자리에 비지 않은 폴더가 있으면 rename 이 실패한다
-    mkdirSync(join(reservationsFile(tmp), "x"), { recursive: true })
+    mkdirSync(join(String(reservationsFile(tmp)), "x"), { recursive: true })
     assert.throws(
       () => writeReservations(tmp, [res("feat-a", "V3")]),
       (e: NodeJS.ErrnoException) => typeof e.code === "string",
     )
-    assert.equal(existsSync(`${reservationsFile(tmp)}.${process.pid}.tmp`), false, "옆 파일이 남았다")
+    assert.equal(existsSync(`${String(reservationsFile(tmp))}.${process.pid}.tmp`), false, "옆 파일이 남았다")
   })
 
   test("형식이 틀린 항목은 건너뛰고 센다", () => {
@@ -865,7 +865,7 @@ describe("readReservations 와 writeReservations", () => {
   test("ADR 예약은 따로 된 파일에 쓰고, 기본(마이그레이션) 읽기는 그것을 보지 않는다", () => {
     const adr: Reservation = { module: "root", version: [20], label: "ADR-020", branch: "feat-a", name: "x", path: "docs/adr/020-x.md", at: AT }
     writeReservations(tmp, [adr], "adr")
-    assert.notEqual(reservationsFile(tmp, "adr"), reservationsFile(tmp))
+    assert.notEqual(String(reservationsFile(tmp, "adr")), String(reservationsFile(tmp)))
     assert.deepEqual(readReservations(tmp, "adr"), { list: [adr], skipped: 0 })
     assert.deepEqual(readReservations(tmp), { list: [], skipped: 0 })
   })

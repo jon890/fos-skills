@@ -67,7 +67,7 @@ import { git, gitMayFind, mainCheckout } from "../git.ts"
 import { machineDir } from "../machine/machine.ts"
 import { boardPath } from "../board/board-file.ts"
 import { boardRepo } from "../coordinator/main-guard.ts"
-import { pathOf } from "../paths.ts"
+import { readState } from "../state-layout.ts"
 import { worktreePaths } from "../worker/workers.ts"
 import type { workerRows } from "../worker/workers.ts"
 
@@ -372,11 +372,18 @@ function idleBoardItems(
 
 // 화면 기록(<orch 루트>/state/movement.json 의 screens)을 읽는다. 상주 루프가 쓰고 stalled-workers, orch-status 는 읽기만 한다. 없거나 읽지 못하면 빈 기록이다
 export function screenMarks(repo: string): ReturnType<typeof readRecords>["screens"] {
-  try {
-    return readRecords(JSON.parse(readFileSync(join(pathOf("state", repo), "movement.json"), "utf8"))).screens
-  } catch {
-    return {}
-  }
+  return readRecords(readMovementFile(repo)).screens
+}
+
+// movement.json 의 내용. 없거나 깨졌으면 null 이다
+export function readMovementFile(repo: string): unknown {
+  return readState(repo, (state) => {
+    try {
+      return JSON.parse(readFileSync(state.at("movement.json"), "utf8"))
+    } catch {
+      return null
+    }
+  })
 }
 
 export { DEFAULT_IDLE_MIN, worktreeOf, livenessOf, tailHash, markScreen, judgeWorker, openRows, pendingStep, stalledStages, stageNotices, workerLine, stageLine } from "../../core/movement.ts"

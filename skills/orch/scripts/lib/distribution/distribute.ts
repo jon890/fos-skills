@@ -27,7 +27,7 @@
 //   DISTRIBUTE-RESENT <항목> <인계 번호>, DISTRIBUTE-NO-REPLY <항목> <인계 번호> <글>,
 //   HANDOFF-RECEIVED/HANDOFF-DONE/HANDOFF-ADDRESS/HANDOFF-RETURN-FAILED(인계 명령의 줄 그대로), ADDRESS-NOTICE <글>(lib/distribution/address-notice.ts)
 
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { basename, isAbsolute, join, relative, sep } from "node:path"
 import { captured, handoffCommit, handoffEnv, Refused, runRelayFollowups, sendHandoff, syncHandoffs, type Env } from "../../board/board-handoff.ts"
@@ -66,7 +66,9 @@ import { dropLaunchWaitsOfItem, editLaunchWaits, launchWaits } from "../launch/l
 import { distributeSettings } from "../machine/machine-config.ts"
 import { agentOf } from "../multi-mac/orca-wrapper.ts"
 import { allowedPeers, judgeOrca, loadMachinePolicy, loadRepoConfig, orcaCall, repoConfigPath, repoIdentity, type RepoPeer } from "./multi-mac-policy.ts"
-import { ensure, orchDir, pathOf } from "../paths.ts"
+import { jsonOf, saveText } from "../fs.ts"
+import { ensure, orchDir } from "../paths.ts"
+import { stateFile } from "../state-layout.ts"
 import { matchedEntry, readPrivateWords, repoVisibility } from "../private-words.ts"
 import { acquireQueueLock, releaseQueueLock } from "../queue/queue-lock.ts"
 import { defaultBranch } from "../records/test-times.ts"
@@ -90,22 +92,15 @@ const oneLine = (e: unknown) =>
 // <state>/distribute.json = { configNote?: 마지막으로 알린 설정 문제, ledger?: 줄을 다시 만든 장부의 id }
 type Memo = { configNote?: string; ledger?: string }
 
-function memoFile(repo: string): string {
-  return join(pathOf("state", repo), "distribute.json")
-}
+const memoFile = (repo: string) => stateFile(repo, "distribute.json")
 
 function readMemo(repo: string): Memo {
-  try {
-    const data = JSON.parse(readFileSync(memoFile(repo), "utf8")) as Memo
-    return data && typeof data === "object" ? data : {}
-  } catch {
-    return {}
-  }
+  const data = jsonOf(memoFile(repo)) as Memo | null
+  return data && typeof data === "object" ? data : {}
 }
 
 function writeMemo(repo: string, patch: Memo): void {
-  ensure("state", repo)
-  writeFileSync(memoFile(repo), JSON.stringify({ ...readMemo(repo), ...patch }) + "\n")
+  saveText(memoFile(repo), JSON.stringify({ ...readMemo(repo), ...patch }) + "\n")
 }
 
 // ---- 설정 -----------------------------------------------------------------------------------------------

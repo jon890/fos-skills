@@ -102,9 +102,7 @@ describe("orchDir 와 pathOf", () => {
     assert.equal(orchDir(sub), join(repo, ".orch"))
     assert.equal(pathOf("specs", repo), join(repo, ".orch/specs"))
     assert.equal(pathOf("config", repo), join(repo, ".orch/config.json"))
-    assert.equal(pathOf("heavy-slot", repo), join(repo, ".orch/state/heavy-slot"))
     assert.equal(pathOf("hooks", repo), join(repo, ".orch/hooks"))
-    assert.equal(pathOf("hooks-state", repo), join(repo, ".orch/state/hooks"))
   })
 
   test("연결된 워크트리에서 불러도 주 checkout 의 .orch 다", () => {
@@ -131,6 +129,8 @@ describe("orchDir 와 pathOf", () => {
 
   test("모르는 이름은 Error 다", () => {
     assert.throws(() => pathOf("board", repo), /모르는 이름: board/)
+    // 상태 파일은 lib/state-layout.ts 의 구간에서만 경로를 받는다
+    assert.throws(() => pathOf("state", repo), /모르는 이름: state/)
   })
 
   test("FILES 의 이름은 모두 NAMES 에 있다", () => {
@@ -141,7 +141,7 @@ describe("orchDir 와 pathOf", () => {
 describe("ensure 와 makeParent", () => {
   test("ensure 가 폴더를 만들고 info/exclude 에 한 줄만 더한다", () => {
     const target = ensure("queue", repo)
-    ensure("state", repo)
+    ensure("bin", repo)
     assert.ok(statSync(target).isDirectory())
     assert.equal(exclude().filter((line) => line === "/.orch/").length, 1)
     assert.equal(sh(repo, "status", "--porcelain"), "")
@@ -204,7 +204,7 @@ describe("ensure 와 makeParent", () => {
         .filter((line) => line !== "/.orch/")
         .join("\n"),
     )
-    ensure("state", repo)
+    ensure("bin", repo)
     assert.ok(!exclude().includes("/.orch/"))
   })
 })

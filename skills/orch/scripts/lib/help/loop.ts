@@ -76,7 +76,7 @@ export const LOOP_NEXT: NextRule[] = [
   [/^LOOP-RUNS-BUSY /, "다른 세션이 등록을 바꾸는 중이다. 잠시 뒤 다시 부른다"],
   [/^LOOP-START-FENCED (\S+) \S+ loop$/, (m) => `도는 루프가 맡은 Run 이 모두 빠진 뒤 Run ${m[1]} 의 코디네이터 터미널에서 다시 부른다`],
   [/^LOOP-START-FENCED (\S+) /, (m) => `Run ${m[1]} 의 코디네이터 터미널에서 부른다`],
-  [/^LOOP-START-FAIL /, "이유를 해결하고 다시 부른다. 자세한 기록은 `.orch/state/loop.log`"],
+  [/^LOOP-START-FAIL /, "이유를 해결하고 다시 부른다. 자세한 기록은 `orch paths state/loop.log` 가 낸 파일"],
   [/^LOOP-REPLACE-HELD /, "이 세션은 코디네이터를 맡지 않는다. LOOP-REBIND 줄로 Run 을 앞 터미널에 되돌린다. 사용자가 넘겨받기를 확인했을 때만 TAKEOVER-WITH 줄을 쓴다"],
   [/^LOOP-LEGACY /, "이 루프는 Run 하나만 맡는 옛 버전이다. 띄운 세션에서 `orch loop stop` 뒤 `orch loop start`"],
   [/^MAIN-EXISTS /, TAKEOVER],

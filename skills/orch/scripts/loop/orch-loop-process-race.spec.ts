@@ -80,7 +80,7 @@ describe("여러 Run 의 --start", () => {
     const r = await sessions(async (session) => {
       await withLockWait(
         async (lock) => {
-          if (lock !== takeover || heldB) return
+          if (String(lock) !== takeover || heldB) return
           heldB = true
           // B 가 기다리는 사이 A 가 처음부터 끝까지 시작한다. 뜬 루프는 앞 루프의 alive_at 이전 등록을 지운다
           rmSync(takeover)
@@ -118,7 +118,7 @@ describe("마지막 Run 의 --stop 과 다른 Run 의 --start 경쟁", () => {
       assert.ok(existsSync(runsLock), "종료가 등록 잠금을 쥐지 않았다")
       const starting = withLockWait(
         async (lock) => {
-          if (lock === runsLock) waited++
+          if (String(lock) === runsLock) waited++
         },
         () => session(["--run", "r2", "--start"]),
       ).then((code) => (codes.start = code))

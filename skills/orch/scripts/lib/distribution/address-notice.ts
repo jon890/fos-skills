@@ -13,31 +13,24 @@
 // 메시지 꼴은 lib/distribution/handoff-records.ts 의 formatAddress 가, 받는 쪽 처리는 board/board-handoff.ts 의 --sync 가 소유한다.
 // 돌려주는 줄: ADDRESS-NOTICE <상대 id> <터미널>, ADDRESS-NOTICE-FAIL <상대 id> <이유>
 
-import { readFileSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
 import { openRows, readLedger } from "./handoff-ledger.ts"
 import { formatAddress, readRecords, recordedAtOf } from "./handoff-records.ts"
 import { repoKey } from "../board/issues.ts"
 import { loadMachinePolicy, loadRepoConfig, repoConfigPath } from "./multi-mac-policy.ts"
 import { orcaJson } from "../orca.ts"
-import { ensure, pathOf } from "../paths.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
+import { jsonOf, saveText } from "../fs.ts"
 
 type Memo = { told: Record<string, string>; closed: string[] }
 
-function memoFile(repo: string): string {
-  return join(pathOf("state", repo), "address-notice.json")
-}
+const memoFile = (repo: string): StateFile => stateFile(repo, "address-notice.json")
 
 function readMemo(repo: string): Memo {
-  try {
-    const data = JSON.parse(readFileSync(memoFile(repo), "utf8")) as Partial<Memo> | null
-    const told = data && typeof data.told === "object" && data.told !== null ? data.told : {}
-    return {
-      told: Object.fromEntries(Object.entries(told).filter(([, value]) => typeof value === "string")),
-      closed: Array.isArray(data?.closed) ? data.closed.filter((url) => typeof url === "string") : [],
-    }
-  } catch {
-    return { told: {}, closed: [] }
+  const data = jsonOf(memoFile(repo)) as Partial<Memo> | null
+  const told = data && typeof data.told === "object" && data.told !== null ? data.told : {}
+  return {
+    told: Object.fromEntries(Object.entries(told).filter(([, value]) => typeof value === "string")),
+    closed: Array.isArray(data?.closed) ? data.closed.filter((url) => typeof url === "string") : [],
   }
 }
 
@@ -90,8 +83,7 @@ export function notifyAddress(repo: string, terminal: string | undefined, closed
   }
   const next: Memo = { told: memo.told, closed: [...known] }
   if (JSON.stringify(next) !== before) {
-    ensure("state", repo)
-    writeFileSync(memoFile(repo), JSON.stringify(next) + "\n")
+    saveText(memoFile(repo), JSON.stringify(next) + "\n")
   }
   return lines
 }

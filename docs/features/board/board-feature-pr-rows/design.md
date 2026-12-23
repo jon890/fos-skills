@@ -21,7 +21,7 @@
 | --- | --- |
 | [설계 양식](../../../../skills/technical-design/templates/design.md), [문서 검사](../../../../skills/plan/scripts/check_feature.ts) | 표의 형식과 검증 결과를 소유한다. 두 호출자가 재사용할 순수 파서를 `modules/`에 둔다 |
 | [보드 명령](../../../../extensions/work-board/bin/board.ts), [보드 항목 모델](../../../../modules/work-board/item.ts) | 줄과 워커 배정을 저장하고, CLI와 화면에서 같은 줄과 진행률을 읽을 수 있게 한다 |
-| [워커 등록](../../../skills/orch/scripts/lib/board.ts), [보드 맞추기](../../../../skills/orch/scripts/board/board-sync.ts), [PR 마무리](../../../../skills/orch/scripts/queue/finish-pr.ts), [다른 세션의 PR 반영](../../../../skills/orch/scripts/board/board-follow.ts) | 지시서를 읽어 배정하고 GitHub, Orca, 머지 전 검사에서 읽은 사실을 보드 명령에 넘긴다. [기능 단계 반영](../../../skills/orch/scripts/lib/feature-advance.ts)의 설계 머지 처리와 PR 줄 전이 규칙은 각 진입점에서 공유한다 |
+| [워커 등록](../../../../skills/orch/scripts/lib/board/board.ts), [보드 맞추기](../../../../skills/orch/scripts/board/board-sync.ts), [PR 마무리](../../../../skills/orch/scripts/queue/finish-pr.ts), [다른 세션의 PR 반영](../../../../skills/orch/scripts/board/board-follow.ts) | 지시서를 읽어 배정하고 GitHub, Orca, 머지 전 검사에서 읽은 사실을 보드 명령에 넘긴다. [기능 단계 반영](../../../../skills/orch/scripts/lib/board/feature-advance.ts)의 설계 머지 처리와 PR 줄 전이 규칙은 각 진입점에서 공유한다 |
 | [다음 단계 알림](../../../../skills/orch/scripts/loop/steps/step-ready.ts) | 보드에 저장된 줄과 선행 관계를 읽어 새로 차례가 된 줄을 알린다 |
 | [활동 모델](../../../../modules/work-board/activity.ts), [보드 창](../../../../extensions/work-board/hooks/register.js) | 저장된 줄과 최신 활동을 연결하고 표시한다. 터미널 이동에는 작업 중 표시와 같은 명령과 응답 처리를 사용한다 |
 

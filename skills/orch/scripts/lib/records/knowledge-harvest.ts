@@ -5,9 +5,8 @@
 // 요청 모듈이 이 파일을 부르므로 lib/records/knowledge.ts, request/, lib/coordinator/requests.ts, lib/cleanup/ 을 import 하지 않는다(설계 「책임과 경계」).
 
 import { createHash } from "node:crypto"
-import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs"
-import { dirname, join, relative, resolve, sep } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
+import { lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs"
+import { join, relative, resolve, sep } from "node:path"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
 import {
@@ -24,7 +23,8 @@ import {
 } from "../../core/knowledge-harvest.ts"
 import { boardItemObject } from "../board/board.ts"
 import { boardPath } from "../board/board-file.ts"
-import { realPath } from "../fs.ts"
+import { jsonOf, realPath, saveText, savedText } from "../fs.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 import { ensure, NAMES, orchDir } from "../paths.ts"
 import { knowledgeDir, scan } from "./knowledge-read.ts"
 import { nightDate } from "./night-log.ts"
@@ -82,9 +82,7 @@ export function knowledgeFilesDir(root: string): string {
   return join(root, NAMES["from-workers"], "knowledge")
 }
 
-export function harvestRecordFile(root: string): string {
-  return join(root, NAMES.state, "knowledge-harvest.json")
-}
+export const harvestRecordFile = (root: string): StateFile => stateFile({ root }, "knowledge-harvest.json")
 
 export type KnowledgeFile = { rel: string; path: string; sha256: string }
 
@@ -115,14 +113,8 @@ export function listKnowledgeFiles(root: string): KnowledgeFile[] {
 
 // 옮김 기록. 파일이 없으면 빈 기록이고 깨졌으면 던진다
 export function readHarvestRecord(root: string): HarvestRecord {
-  let text: string
-  try {
-    text = readFileSync(harvestRecordFile(root), "utf8")
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return emptyHarvestRecord()
-    throw e
-  }
-  return parseHarvestRecord(text)
+  const text = savedText(harvestRecordFile(root))
+  return text === null ? emptyHarvestRecord() : parseHarvestRecord(text)
 }
 
 // 옮기지 않은 지식 파일의 절대경로. 기록을 읽지 못하면 던진다
@@ -145,11 +137,6 @@ export function harvestKeep(root: string): { keep: Set<string>; warning: string 
   } catch (e) {
     return { keep: new Set(), warning: `지식 파일 옮김 기록을 읽지 못해 from-workers/knowledge 를 지금 규칙으로 판정한다: ${(e as Error).message.replace(/\s+/g, " ")}` }
   }
-}
-
-function saveAtomic(file: string, text: string): void {
-  mkdirSync(dirname(file), { recursive: true })
-  writeFileAtomic(file, text)
 }
 
 export type MoveResult = { ok: true; rel: string; sha256: string } | { ok: false; reason: string }
@@ -191,7 +178,7 @@ export function markKnowledgeMoved(repo: string, file: string, opts: { ids: read
     }
     const digest = sha256(readFileSync(real))
     record.files[rel] = { sha256: digest, at: (opts.now ?? new Date()).toISOString(), ids: [...opts.ids], none: opts.none }
-    saveAtomic(harvestRecordFile(root), `${JSON.stringify(record, null, 2)}\n`)
+    saveText(harvestRecordFile(root), `${JSON.stringify(record, null, 2)}\n`)
     return { ok: true, rel, sha256: digest }
   })
 }
@@ -203,31 +190,28 @@ export type CompactMark = { version: 1; session_id: string; transcript_path: str
 
 const COMPACT_KEEP_MS = 7 * 86_400_000
 
-export function compactMarkDir(repo: string): string {
-  return join(orchDir(repo), NAMES.state, "compact")
-}
-
 // 세션 id 가 꼴에 맞지 않으면 null 이다
-export function compactMarkFile(repo: string, sessionId: string): string | null {
-  return validSessionId(sessionId) ? join(compactMarkDir(repo), `${sessionId}.json`) : null
+export function compactMarkFile(repo: string, sessionId: string): StateFile | null {
+  return validSessionId(sessionId) ? stateFile(repo, "compact", `${sessionId}.json`) : null
 }
 
 // 기록을 쓰고 수정 시각이 7일 지난 기록을 지운다. 세션 id 가 꼴에 맞지 않으면 쓰지 않고 null 이다
-export function writeCompactMark(repo: string, input: { sessionId: string; transcriptPath: string; trigger: string | null; size: number | null }, now = new Date()): string | null {
+export function writeCompactMark(repo: string, input: { sessionId: string; transcriptPath: string; trigger: string | null; size: number | null }, now = new Date()): StateFile | null {
   const file = compactMarkFile(repo, input.sessionId)
   if (file === null) return null
   const mark: CompactMark = { version: 1, session_id: input.sessionId, transcript_path: input.transcriptPath, trigger: input.trigger, size: input.size, at: now.toISOString() }
-  saveAtomic(file, `${JSON.stringify(mark, null, 2)}\n`)
-  const dir = compactMarkDir(repo)
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name)
-    if (path === file || !name.endsWith(".json")) continue
-    try {
-      if (now.getTime() - statSync(path).mtimeMs > COMPACT_KEEP_MS) rmSync(path, { force: true })
-    } catch {
-      /* 지우지 못한 옛 기록은 다음 쓰기가 다시 본다 */
+  saveText(file, `${JSON.stringify(mark, null, 2)}\n`)
+  stateFile(repo, "compact").write((dir) => {
+    for (const name of readdirSync(dir)) {
+      if (name === `${input.sessionId}.json` || !name.endsWith(".json")) continue
+      const path = join(dir, name)
+      try {
+        if (now.getTime() - statSync(path).mtimeMs > COMPACT_KEEP_MS) rmSync(path, { force: true })
+      } catch {
+        /* 지우지 못한 옛 기록은 다음 쓰기가 다시 본다 */
+      }
     }
-  }
+  })
   return file
 }
 
@@ -235,18 +219,14 @@ export function writeCompactMark(repo: string, input: { sessionId: string; trans
 export function readCompactMark(repo: string, sessionId: string): CompactMark | null {
   const file = compactMarkFile(repo, sessionId)
   if (file === null) return null
-  try {
-    const data = JSON.parse(readFileSync(file, "utf8")) as Partial<CompactMark>
-    if (data.session_id !== sessionId || typeof data.transcript_path !== "string") return null
-    return {
-      version: 1,
-      session_id: sessionId,
-      transcript_path: data.transcript_path,
-      trigger: typeof data.trigger === "string" ? data.trigger : null,
-      size: typeof data.size === "number" ? data.size : null,
-      at: String(data.at ?? ""),
-    }
-  } catch {
-    return null
+  const data = jsonOf(file) as Partial<CompactMark> | null
+  if (data?.session_id !== sessionId || typeof data.transcript_path !== "string") return null
+  return {
+    version: 1,
+    session_id: sessionId,
+    transcript_path: data.transcript_path,
+    trigger: typeof data.trigger === "string" ? data.trigger : null,
+    size: typeof data.size === "number" ? data.size : null,
+    at: String(data.at ?? ""),
   }
 }

@@ -13,7 +13,7 @@
 // 종료 코드: 0 적용할 수 있는 미리보기, 적용함, 바꿀 것 없음. 1 막는 이유가 있거나 지문이 맞지 않는다. 2 인자나 파일 오류.
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
@@ -26,6 +26,7 @@ import { loadConfig } from "../lib/config.ts"
 import { atomicWrite, real } from "../lib/fs.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { ensure, pathOf, requireMigrated } from "../lib/paths.ts"
+import { stateFile } from "../lib/state-layout.ts"
 import { shQuote } from "../lib/py.ts"
 import {
   commonFile,
@@ -336,10 +337,12 @@ export function applyMigration(repo: string, confirm: string, opts: { file?: str
       const plan = planMigration(main, opts)
       if (plan.fingerprint !== confirm || realpathSync(plan.file) !== lockedFile) return { plan, backup: null, stale: true }
       if (plan.state !== "copy" || plan.blocked.length) return { plan, backup: null, stale: false }
-      const dir = join(ensure("state", main), "common-rules")
-      mkdirSync(dir, { recursive: true })
-      const backup = join(dir, `${new Date().toISOString().replace(/[:.]/g, "-")}-spec-common.md`)
-      writeFileSync(backup, readFileSync(lockedFile), { flag: "wx" })
+      const saved = stateFile(main, "common-rules", `${new Date().toISOString().replace(/[:.]/g, "-")}-spec-common.md`)
+      saved.write((path) => {
+        mkdirSync(dirname(path), { recursive: true })
+        writeFileSync(path, readFileSync(lockedFile), { flag: "wx" })
+      })
+      const backup = String(saved)
       if (Object.keys(plan.values).length) writes.config(config, plan.values)
       writes.file(lockedFile, `${ownMark(backup)}\n${plan.own}`)
       return { plan, backup, stale: false }

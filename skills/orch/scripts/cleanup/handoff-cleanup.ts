@@ -93,6 +93,7 @@ import { workerSnapshot } from "../lib/cleanup/ownership.ts"
 import { lsofOpenedBy, queueLogCandidates } from "../lib/queue/queue-logs.ts"
 import { boardPath } from "../lib/board/board-file.ts"
 import { FILES, NAMES, orchDir, requireMigrated } from "../lib/paths.ts"
+import { STATE_ROOT_NAMES } from "../lib/state-layout.ts"
 import { run } from "../lib/proc.ts"
 import { orchWord } from "../lib/commands.ts"
 import { shQuote } from "../lib/py.ts"
@@ -107,11 +108,12 @@ import type { Rule } from "../lib/output.ts"
 const BOARD_ID_LINE = /^\s*(?:[-*]\s+)?(?:\*\*)?보드 항목 id(?:\*\*)?:(?:\*\*)?\s*`([^`]+)`/m
 // from-workers(NAMES 에 있다), 옛 handoff, data 는 폴더 기한 규칙과 csv 규칙에서 뺀다. from-workers 는 lib/cleanup/folder-retention.ts 의 판정으로 따로 옮기고,
 // 옛 handoff 는 lib/cleanup/legacy-handoff.ts 의 옮기기 단계만 다룬다.
-// data 는 정기 정리가 보드 항목으로 판정한다(lib/cleanup/folder-retention.ts).
+// data 는 정기 정리가 보드 항목으로 판정한다(lib/cleanup/folder-retention.ts). 상태 파일의 자리(STATE_ROOT_NAMES)는 두 배치 모두 옮기지 않는다.
 const RESERVED = new Set([
   ...Object.entries(NAMES)
     .filter(([name]) => !FILES.has(name))
     .map(([, dir]) => dir.split("/")[0]),
+  ...STATE_ROOT_NAMES,
   "handoff",
   "data",
 ])

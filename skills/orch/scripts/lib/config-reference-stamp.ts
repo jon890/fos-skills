@@ -15,10 +15,11 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { mainCheckout } from "./git.ts"
-import { NAMES, orchDir, pathOf } from "./paths.ts"
+import { NAMES, orchDir } from "./paths.ts"
+import { stateFile } from "./state-layout.ts"
 
 export const REFERENCE_MARK = "orch-config-reference"
 const MARK_LINE = new RegExp(`^// ${REFERENCE_MARK} stamp=(\\S+)`)
@@ -84,23 +85,23 @@ export function stampLine(stamp: { stamp: string; version: string }): string {
 }
 
 type Held = { stamp: string; reason: "kept" | "failed"; at: number }
-const heldFile = (repo: string) => join(pathOf("state", repo), "config-reference.json")
+const heldFile = (repo: string) => stateFile(repo, "config-reference.json")
 
 // 생성기가 쓰지 않고 끝난 지문을 남기거나(reason) 지운다(null)
 export function markHeld(repo: string, stamp: string, reason: Held["reason"] | null, now = Date.now()): void {
-  const file = heldFile(repo)
-  if (reason === null) return rmSync(file, { force: true })
-  mkdirSync(pathOf("state", repo), { recursive: true })
-  writeFileSync(file, `${JSON.stringify({ stamp, reason, at: now })}\n`)
+  if (reason === null) return heldFile(repo).read((file) => rmSync(file, { force: true }))
+  heldFile(repo).write((file) => writeFileSync(file, `${JSON.stringify({ stamp, reason, at: now })}\n`))
 }
 
 function held(repo: string, stamp: string, now: number): boolean {
-  try {
-    const value = JSON.parse(readFileSync(heldFile(repo), "utf8")) as Held
-    return value.stamp === stamp && (value.reason === "kept" || now - value.at < RETRY_MS)
-  } catch {
-    return false
-  }
+  return heldFile(repo).read((file) => {
+    try {
+      const value = JSON.parse(readFileSync(file, "utf8")) as Held
+      return value.stamp === stamp && (value.reason === "kept" || now - value.at < RETRY_MS)
+    } catch {
+      return false
+    }
+  })
 }
 
 const isCheckout = (scriptsDir: string) => existsSync(join(resolve(scriptsDir, "..", "..", ".."), ".git"))

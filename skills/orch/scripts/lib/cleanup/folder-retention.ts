@@ -212,6 +212,13 @@ function previewNames(dir: string, path: string): Map<string, boolean> {
   return names
 }
 
+// 카드가 가리키는 이름. HTML 로 만든 카드는 원문(source)도 지킨다. 원문이 옮겨지면 check 가 미리보기가 바뀐 것으로 본다
+function cardNames(dir: string, preview: NonNullable<Approval["preview"]>): Map<string, boolean> {
+  const names = previewNames(dir, preview.path)
+  if (preview.source) for (const [name, nested] of previewNames(dir, preview.source.path)) names.set(name, (names.get(name) ?? false) || nested)
+  return names
+}
+
 type Hold = "hold" | "closed"
 
 // 카드가 그 미리보기를 지키는지(머리 주석의 previews/ 1). 닫힌 시각이 없거나 읽지 못하는 닫힌 카드는 지킨다
@@ -227,7 +234,7 @@ export function heldDataFolderNames(dir: string, entries: readonly Approval[], h
   const held = new Set<string>()
   for (const entry of entries) {
     if (!entry.preview || holdOf(entry, host) !== "hold") continue
-    for (const [name, nested] of previewNames(dir, entry.preview.path)) {
+    for (const [name, nested] of cardNames(dir, entry.preview)) {
       if (nested) held.add(name)
     }
   }
@@ -259,7 +266,7 @@ export function previewCandidates(dir: string, entries: readonly Approval[], sta
   const closed = new Set<string>()
   const expired: ExpiredCard[] = []
   for (const entry of entries) {
-    const names = entry.preview ? previewNames(dir, entry.preview.path) : new Map<string, boolean>()
+    const names = entry.preview ? cardNames(dir, entry.preview) : new Map<string, boolean>()
     const hold = holdOf(entry, host)
     // 미리보기가 없는 카드(command)는 미리보기 정리와 상관없어 닫지 않는다
     // 공유 승인 파일에서는 이 저장소 previews 안의 미리보기를 가진 카드만 이 저장소의 보존 기간으로 닫는다

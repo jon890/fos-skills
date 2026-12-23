@@ -126,7 +126,8 @@ import { orcaJson } from "../lib/orca.ts"
 import { ghBudgetSlowdown } from "../lib/github/gh.ts"
 import { slowdownLine } from "../lib/github/gh-rate-limit.ts"
 import { short } from "../lib/output.ts"
-import { makeParent, pathOf } from "../lib/paths.ts"
+import { makeParent } from "../lib/paths.ts"
+import { stateFile, type StateFile } from "../lib/state-layout.ts"
 import { refreshInChild } from "../lib/config-reference-stamp.ts"
 import { NO_LIMIT_MS, runAsync, scriptCommand, signalCode, STOP_GRACE_MS, stopChildren, stopping } from "../lib/proc.ts"
 import type { RunOptions, RunResult } from "../lib/proc.ts"
@@ -229,13 +230,13 @@ function createLock(lock: string, self = process.pid): boolean {
 }
 
 // 잠금에 적힌 pid. 없거나 정수가 아니면 NaN
-function lockPid(lock: string): number {
-  const text = (readText(lock) ?? "").trim()
+function lockPid(lock: StateFile): number {
+  const text = (lock.read(readText) ?? "").trim()
   return /^\d+$/.test(text) ? Number(text) : Number.NaN
 }
 
 // 잠금을 쥔 살아 있는 루프의 pid. 없거나, 죽었거나, 루프 프로세스가 아니면 null. 판정할 수 없으면 루프로 본다(머리 주석의 「한 저장소에 하나」)
-function lockHolder(lock: string): number | null {
+function lockHolder(lock: StateFile): number | null {
   const pid = lockPid(lock)
   return isLoopProcess(pid) !== false ? pid : null
 }
@@ -250,33 +251,34 @@ function freshEmpty(lock: string): boolean {
 
 // 잠금을 얻으면 null, 살아 있는 다른 루프가 쥐고 있으면 그 pid 다.
 // self 는 잠금에 적을 pid 다. 테스트의 가짜 자식(withLoopSpawner)만 이 프로세스가 아닌 pid 를 준다
-async function takeLock(lock: string, repo: string, from: number | null = null, self = process.pid): Promise<number | null> {
-  makeParent(lock, repo)
+async function takeLock(lock: StateFile, repo: string, from: number | null = null, self = process.pid): Promise<number | null> {
+  lock.write((path) => makeParent(path, repo))
+  const attempt = (path: string): { holder: number | null } | "retry" | "wait" => {
+    if (createLock(path, self)) return { holder: null }
+    const seen = readText(path)
+    if (seen === null) return "retry"
+    const text = seen.trim()
+    if (text === String(self)) return { holder: null }
+    if (from !== null && text === String(from) && isLoopProcess(from) !== false) return "wait"
+    // 루프 프로세스가 아닌 pid 는 죽은 잠금이다. 아래 reclaim 으로 회수한다. 판정할 수 없으면(null) 회수하지 않는다
+    if (/^\d+$/.test(text) && isLoopProcess(Number(text)) !== false) return { holder: Number(text) }
+    if (text === "" && freshEmpty(path)) return "wait"
+    return reclaim(path, seen)
+  }
   const deadline = Date.now() + startWaitMs()
   while (Date.now() < deadline) {
-    if (createLock(lock, self)) return null
-    const seen = readText(lock)
-    if (seen === null) continue
-    const text = seen.trim()
-    if (text === String(self)) return null
-    if (from !== null && text === String(from) && isLoopProcess(from) !== false) {
-      await sleep(POLL_MS)
-      continue
-    }
-    // 루프 프로세스가 아닌 pid 는 죽은 잠금이다. 아래 reclaim 으로 회수한다. 판정할 수 없으면(null) 회수하지 않는다
-    if (/^\d+$/.test(text) && isLoopProcess(Number(text)) !== false) return Number(text)
-    if (text === "" && freshEmpty(lock)) {
-      await sleep(POLL_MS)
-      continue
-    }
-    if (reclaim(lock, seen) === "wait") await sleep(POLL_MS)
+    const got = lock.write(attempt)
+    if (typeof got === "object") return got.holder
+    if (got === "wait") await sleep(POLL_MS)
   }
   throw new Error(`${lock} 를 ${startWaitMs() / 1000}초 안에 얻지 못했다`)
 }
 
-export function releaseLock(lock: string, self = process.pid): void {
+export function releaseLock(lock: StateFile, self = process.pid): void {
   try {
-    if ((readText(lock) ?? "").trim() === String(self)) unlinkSync(lock)
+    lock.release((path) => {
+      if ((readText(path) ?? "").trim() === String(self)) unlinkSync(path)
+    })
   } catch {
     // 이미 없거나 다른 루프가 쥐었다. 남의 잠금은 지우지 않는다
   }
@@ -434,8 +436,8 @@ export type StartOptions = { takeOver: boolean; confirmed: string | null }
 // 넘겨받기 잠금(takeover.ts 머리 주석의 「잠금」)을 기다리는 한도
 const TAKEOVER_WAIT_MS = 60_000
 
-function takeoverLock(repo: string): string {
-  return join(pathOf("state", repo), "takeover.lock")
+function takeoverLock(repo: string): StateFile {
+  return stateFile(repo, "takeover.lock")
 }
 
 function holdTakeover<T>(repo: string, work: () => Promise<T>): Promise<{ value: T } | null> {
@@ -452,7 +454,7 @@ function holdRuns<T>(repo: string, work: () => Promise<T>): Promise<{ value: T }
 }
 
 // 등록 잠금과 넘겨받기 잠금을 기다릴 때마다 부르는 함수. 테스트는 withLockWait 로 끼워 기다리는 사이에 다른 세션의 일을 끼운다(잠금 경합을 프로세스 없이 본다)
-export type LockWait = (lock: string) => Promise<void>
+export type LockWait = (lock: StateFile) => Promise<void>
 const lockWaits = new AsyncLocalStorage<LockWait>()
 
 export function withLockWait<T>(wait: LockWait, action: () => T): T {
@@ -461,20 +463,24 @@ export function withLockWait<T>(wait: LockWait, action: () => T): T {
 
 // 잠금을 쥐고 work 를 돈다. 한도 안에 얻지 못하면 null, 얻었으면 work 의 결과를 value 에 담는다. 죽은 pid 와 오래된 빈 잠금은 회수한다.
 // 재진입하지 않는다. 쥔 채 같은 잠금을 다시 잡으면 자기 pid 를 남의 것으로 보고 한도까지 기다린다
-async function holdLock<T>(lock: string, repo: string, waitMs: number, work: () => Promise<T>): Promise<{ value: T } | null> {
-  makeParent(lock, repo)
+async function holdLock<T>(lock: StateFile, repo: string, waitMs: number, work: () => Promise<T>): Promise<{ value: T } | null> {
+  lock.write((path) => makeParent(path, repo))
+  const attempt = (path: string): "held" | "retry" | "wait" => {
+    if (createLock(path)) return "held"
+    const seen = readText(path)
+    if (seen === null) return "wait"
+    const text = seen.trim()
+    const holder = /^\d+$/.test(text) ? Number(text) : Number.NaN
+    const stale = text === "" ? !freshEmpty(path) : !Number.isFinite(holder) || !alive(holder)
+    if (!stale) return "wait"
+    reclaim(path, seen)
+    return "retry"
+  }
   const deadline = Date.now() + waitMs
-  while (!createLock(lock)) {
-    const seen = readText(lock)
-    if (seen !== null) {
-      const text = seen.trim()
-      const holder = /^\d+$/.test(text) ? Number(text) : Number.NaN
-      const stale = text === "" ? !freshEmpty(lock) : !Number.isFinite(holder) || !alive(holder)
-      if (stale) {
-        reclaim(lock, seen)
-        continue
-      }
-    }
+  for (;;) {
+    const got = lock.write(attempt)
+    if (got === "held") break
+    if (got === "retry") continue
     if (Date.now() >= deadline) return null
     await lockWaits.getStore()?.(lock)
     await sleep(POLL_MS)
@@ -895,7 +901,7 @@ async function runStop(repo: string, run: string, checkOwner: boolean): Promise<
     if (left.length > 0) return { kind: "left", pid: loopPid(state), run, runs: left.map((e) => e.run) }
     return processStop(repo, run)
   })
-  return held === null ? { kind: "busy", lock: runsLockFile(repo) } : held.value
+  return held === null ? { kind: "busy", lock: String(runsLockFile(repo)) } : held.value
 }
 
 // --stop 의 줄과 종료 코드. quietIdle 이면 루프가 없을 때 줄을 내지 않는다(넘겨받기)
@@ -1150,9 +1156,9 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
   const update = newSelfUpdate()
   const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")
   exitScope().graceMs = TICK_STOP_GRACE_MS
-  const file = join(pathOf("state", ctx.repo), "loop.log")
+  const file = stateFile(ctx.repo, "loop.log")
   setLogFile(file)
-  makeParent(file, ctx.repo)
+  file.write((path) => makeParent(path, ctx.repo))
   if (ctx.run) {
     const found = waiterPids(ctx.run)
     if (found.ok) for (const pid of found.pids) log(`WAITER-LEFT ${pid}: 옛 대기를 직접 종료한다: kill ${pid}`)

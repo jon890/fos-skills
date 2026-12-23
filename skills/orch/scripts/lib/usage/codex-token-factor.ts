@@ -3,10 +3,10 @@
 // 처음 부를 때 이 맥의 Codex 홈 가운데 sessions 실제 경로가 같은 홈 수의 최댓값을 재어 state/codex-token-factor.json 에 {factor, measured_at} 로 남긴다.
 // 그 뒤로는 읽기만 한다. 나중에 계정을 더해 홈 수가 바뀌어도 옛 기록의 나눗셈이 바뀌지 않게 하려는 것이다.
 // 파일을 쓰지 못하면 잰 값을 그대로 돌려준다.
-import { readFileSync, realpathSync } from "node:fs"
+import { existsSync, realpathSync } from "node:fs"
 import { join } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { ensure, pathOf } from "../paths.ts"
+import { jsonOf, saveText } from "../fs.ts"
+import { stateFile } from "../state-layout.ts"
 import { codexHomes } from "./tokens-codex.ts"
 
 export type CodexTokenFactor = { factor: number; measured_at: string }
@@ -27,12 +27,8 @@ export function measureCodexFactor(homes = codexHomes()): number {
 }
 
 export function readCodexFactor(repo: string): CodexTokenFactor | null {
-  try {
-    const got = JSON.parse(readFileSync(join(pathOf("state", repo), FILE), "utf8"))
-    return Number.isFinite(got?.factor) && got.factor >= 1 && typeof got.measured_at === "string" ? got : null
-  } catch {
-    return null
-  }
+  const got = jsonOf(stateFile(repo, FILE)) as CodexTokenFactor | null
+  return got && Number.isFinite(got.factor) && got.factor >= 1 && typeof got.measured_at === "string" ? got : null
 }
 
 export function codexTokenFactor(repo: string, now = new Date()): number {
@@ -40,8 +36,8 @@ export function codexTokenFactor(repo: string, now = new Date()): number {
   if (saved) return saved.factor
   const factor = measureCodexFactor()
   try {
-    const file = join(ensure("state", repo), FILE)
-    writeFileAtomic(file, `${JSON.stringify({ factor, measured_at: now.toISOString() })}\n`)
+    // 없는 저장소를 받은 보고서가 그 폴더를 만들지 않는다
+    if (existsSync(repo)) saveText(stateFile(repo, FILE), `${JSON.stringify({ factor, measured_at: now.toISOString() })}\n`)
   } catch (e) {
     process.stderr.write(`CODEX-TOKEN-FACTOR-FAIL ${String((e as Error).message).replace(/\s+/g, " ")}\n`)
   }

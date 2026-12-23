@@ -37,7 +37,30 @@ test("보드 승인 조회는 표시할 열린 대기만 버전 순으로 내고
   source = "{깨짐"
   assert.ok((await read()).error)
   exists = false
-  assert.deepEqual(await read(), { open: [] })
   assert.equal(pathLookups, 1)
+  assert.deepEqual(await read(), { open: [] })
   assert.equal(reads, 4)
+})
+
+test("보드 창이 기억한 승인 파일이 새 자리로 옮겨지면 경로를 다시 물어 승인 대기를 그대로 보인다", async () => {
+  const entry = { id: "a", title: "제목", state: "open", version: 2, preview: null, run: "run", press: null }
+  let home = "/repo/.orch/state/approvals.json"
+  let lookups = 0
+  const read = await boardApprovalReader("/repo", "/plugin", async () => (lookups++, home), {
+    exists: async (file) => file === home,
+    read: async () => JSON.stringify({ seq: 2, entries: [entry] }),
+  })
+  assert.equal((await read()).open?.length, 1)
+  assert.equal(lookups, 1)
+  home = "/repo/.orch/store/board/approvals.json"
+  assert.equal((await read()).open?.length, 1)
+  assert.equal((await read()).open?.length, 1)
+  assert.equal(lookups, 2)
+})
+
+test("승인 파일이 처음부터 없는 저장소에서는 읽을 때마다 경로를 묻지 않고 가끔만 다시 묻는다", async () => {
+  let lookups = 0
+  const read = await boardApprovalReader("/repo", "/plugin", async () => (lookups++, "/repo/.orch/state/approvals.json"), { exists: async () => false, read: async () => "" })
+  for (let i = 0; i < 24; i++) assert.deepEqual(await read(), { open: [] })
+  assert.equal(lookups, 3)
 })

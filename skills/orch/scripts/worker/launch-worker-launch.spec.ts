@@ -1198,8 +1198,8 @@ describe("띄우기", () => {
 
     test("기록하지 못해도 LAUNCHED 와 종료 코드는 그대로다", async () => {
       state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
-      mkdirSync(join(worktree, ".orch"))
-      writeFileSync(join(worktree, ".orch", "state"), "폴더가 아니라 파일이다")
+      mkdirSync(join(worktree, ".orch", "state"), { recursive: true })
+      writeFileSync(join(worktree, ".orch", "state", "launched-workers"), "폴더가 아니라 파일이다")
       const r = await launch(["--worktree", worktree, "--", ...CODEX])
       assert.equal(r.code, 0, both(r))
       assert.match(r.stdout, /LAUNCHED ctx_1/)

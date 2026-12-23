@@ -7,7 +7,7 @@ import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { autoMergeConfig } from "../../core/auto-merge.ts"
 import type { Config } from "../../core/config.ts"
 import { GhRateLimit, withGhRateLimitErrors, withGhRetryableErrors } from "../../lib/github/gh.ts"
-import { pathOf } from "../../lib/paths.ts"
+import { orchDir } from "../../lib/paths.ts"
 import { botReviewRequested, type BotReviewData } from "../../lib/review/review-bot.ts"
 import { requestBotReview } from "../../lib/review/review-request.ts"
 import { context, initialState, stepContext, type StepState } from "./context.ts"
@@ -101,7 +101,7 @@ function setup(t: TestContext, config: Config = { queue: { auto_review: REVIEW }
   const posts = () => github.posts()
   const bots = ctx.autoMerge.review?.trustedBots ?? []
   const gateRequest = () => github.run(() => requestBotReview(repo, PR, HEAD, bots, "gate"))
-  const clearRequests = () => rmSync(join(pathOf("state", repo), "bot-review-requests"), { recursive: true })
+  const clearRequests = () => rmSync(join(join(orchDir(repo), "state"), "bot-review-requests"), { recursive: true })
   return { fake, github, tick, snapshot, posts, gateRequest, clearRequests, bots, repo }
 }
 
@@ -487,7 +487,7 @@ test("처음 본 틱에 필수 CI 가 아직이거나 이번 틱에 읽지 못�
   assert.equal(posts().length, 1, "기다리는 시간이 지나면 필수 CI 가 아직이어도 요청한다")
 
   const quiet = (extra: Partial<Pick<StepState, "ci" | "ciStale">>, pr: OwnPr = PR) => {
-    rmSync(join(pathOf("state", repo), "review-requests.json"), { force: true })
+    rmSync(join(join(orchDir(repo), "state"), "review-requests.json"), { force: true })
     const before = github.calls.length
     tick(180_001, pr, extra)
     assert.equal(github.calls.length, before, JSON.stringify(extra))

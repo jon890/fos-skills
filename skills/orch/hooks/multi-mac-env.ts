@@ -15,6 +15,7 @@
 import { appendFileSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { markClaudeSession } from "../scripts/lib/machine/session-version.ts"
 import { repoIdOf } from "../scripts/lib/multi-mac/session-repo.ts"
 
 export const GUARD_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "lib", "multi-mac")
@@ -77,4 +78,7 @@ function readStdin(): string {
   }
 }
 
-if (import.meta.main) writeEnvFile()
+if (import.meta.main) {
+  writeEnvFile()
+  await markClaudeSession({ fresh: true })
+}

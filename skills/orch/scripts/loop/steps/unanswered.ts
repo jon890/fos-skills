@@ -2,14 +2,12 @@
 // 다른 맥에서 온 질문과 질문 터미널이 사라진 질문(core/questions.ts 의 senderGone)이 있으면 본문 둘째 줄부터 질문마다 `orch question close` 명령을 적는다.
 
 import { createHash } from "node:crypto"
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isUserDecision } from "../../lib/coordinator/decisions.ts"
 import { isRemoteQuestion, senderGone } from "../../core/questions.ts"
 import type { Message } from "../../core/questions.ts"
 import { runKey } from "../../lib/coordinator/loop.ts"
-import { makeParent, pathOf } from "../../lib/paths.ts"
+import { stateFile } from "../../lib/state-layout.ts"
+import { jsonOf, saveText } from "../../lib/fs.ts"
 import { liveSendersFor, poll } from "../../lib/coordinator/questions.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
@@ -26,15 +24,9 @@ async function watchUnanswered(repo: string, run: string, pending: ReturnType<ty
   if (pending === null) return
   const overdue = overdueTechnicalQuestions(pending)
   const ids = overdue.map((m) => String(m.id)).sort()
-  const file = join(pathOf("state", repo), "unanswered", `${runKey(run)}.json`)
+  const file = stateFile(repo, "unanswered", `${runKey(run)}.json`)
   const hash = createHash("sha256").update(JSON.stringify(ids)).digest("hex")
-  let previous = ""
-  try {
-    previous = JSON.parse(readFileSync(file, "utf8")).hash
-  } catch {
-    /* 처음 확인한다 */
-  }
-  if (previous === hash) return
+  if ((jsonOf(file) as { hash?: unknown } | null)?.hash === hash) return
   // 다른 맥 질문은 답해도 이쪽에서 알 수 없어 닫는 명령을 함께 적는다(core/questions.ts 의 closeHint)
   const close = (list: string[]) => list.map((id) => `orch question close ${id} --reason <이유>`).join("; ")
   const hints = overdue
@@ -50,8 +42,7 @@ async function watchUnanswered(repo: string, run: string, pending: ReturnType<ty
   const body = ids.join(", ") + (hints.length ? `\n다른 맥 질문은 답한 뒤 닫는다: ${close(hints)}` : "") + (gone.length ? `\n질문 터미널이 사라진 질문은 답할 곳이 없으면 닫는다: ${close(gone)}` : "")
   // 제목은 지금처럼 질문 id 묶음만 담는다
   if (ids.length) sendNotice("UNANSWERED", null, body, run, null, false, { subject: `UNANSWERED ${ids.join(", ").slice(0, 80)}` })
-  makeParent(file, repo)
-  writeFileAtomic(file, JSON.stringify({ hash, ids }))
+  saveText(file, JSON.stringify({ hash, ids }))
 }
 
 export async function checkUnanswered(ctx: StepContext, state: StepState): Promise<StepResult> {

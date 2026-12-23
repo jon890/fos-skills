@@ -46,12 +46,12 @@ describe("읽기와 추가", () => {
   test("파일이 없으면 기록이 없는 것이고, 추가한 사건은 순서대로 남는다", (t) =>
     inRepo(t, (repo) => {
       assert.deepEqual(readVerification(repo, BRANCH), { ok: true, events: null })
-      assert.equal(existsSync(verificationDir(repo)), false, "읽기만 해서는 폴더를 만들지 않는다")
+      assert.equal(existsSync(String(verificationDir(repo))), false, "읽기만 해서는 폴더를 만들지 않는다")
       append(repo, request(1))
       append(repo, assign(1))
       assert.deepEqual(types(repo), ["request", "assign"])
       assert.deepEqual(readVerification(repo, "feat/y"), { ok: true, events: null })
-      assert.match(readdirSync(verificationDir(repo)).join(), /^[0-9a-f]{32}\.json$/, "임시 파일과 잠금이 남지 않는다")
+      assert.match(readdirSync(String(verificationDir(repo))).join(), /^[0-9a-f]{32}\.json$/, "임시 파일과 잠금이 남지 않는다")
     }))
 
   test("앞에서 읽은 뒤 다른 쪽이 붙인 사건을 덮어쓰지 않는다", (t) =>
@@ -66,7 +66,7 @@ describe("읽기와 추가", () => {
 
   test("깨진 파일은 경로를 담은 오류로 내고, 추가하지도 고치지도 않는다", (t) =>
     inRepo(t, (repo) => {
-      const file = verificationFile(repo, BRANCH)
+      const file = String(verificationFile(repo, BRANCH))
       mkdirSync(dirname(file), { recursive: true })
       writeFileSync(file, "{")
       const read = readVerification(repo, BRANCH)
@@ -78,7 +78,7 @@ describe("읽기와 추가", () => {
   test("권한이 없어 읽지 못한 파일은 기록이 없는 것으로 보지 않는다", { skip: process.getuid?.() === 0 }, (t) =>
     inRepo(t, (repo) => {
       append(repo, request(1))
-      chmodSync(verificationFile(repo, BRANCH), 0)
+      chmodSync(String(verificationFile(repo, BRANCH)), 0)
       const read = readVerification(repo, BRANCH)
       assert.ok(!read.ok && /EACCES/.test(read.error))
     }),

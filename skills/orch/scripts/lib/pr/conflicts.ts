@@ -10,7 +10,7 @@
 //   값은 notified 와 resumed 면 dispatch id, orphan 이면 `orphan` 이다. worker 가 push 해 HEAD 가 바뀌거나 충돌 파일이 달라지면
 //   키가 달라져 다시 알린다. base 만 움직이고 HEAD 와 충돌 파일이 같으면 다시 알리지 않는다. worker 가 아직 풀고 있는 같은 충돌이라서다.
 //   옛 키(`<PR>@<base SHA>`)는 새 키와 맞지 않아, 올린 뒤 처음 보는 충돌은 PR 마다 한 번 다시 알린다.
-//   파일이 없거나 깨졌으면 빈 기록이다. 쓰기는 lib/paths.ts 의 makeParent 로 부모 폴더를 만들고 git 이 무시하게 한 뒤 한다.
+//   파일이 없거나 깨졌으면 빈 기록이다. 쓰기는 부모 폴더를 만들고 git 이 무시하게 한 뒤 한다.
 //   notify-conflicts 와 루프가 같은 파일을 쓰므로, 머지 큐 뒤의 notify-conflicts 와 틱이 차례로 실행될 때 같은 충돌을 두 번 보내지 않는다.
 //   둘이 겹쳐 돌면 둘 다 기록을 읽은 뒤 보내므로 두 번 보낼 수 있다. 기록 파일에는 잠금이 없다.
 //
@@ -52,7 +52,9 @@ import { oneLine } from "../output.ts"
 import type { RunOptions } from "../proc.ts"
 import { splitNext } from "../help/next.ts"
 import { github, jsonResult } from "../github/port.ts"
+import { jsonOf, saveText } from "../fs.ts"
 import { makeParent, pathOf } from "../paths.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 import { LIVE_DISPATCH } from "../worker/workers.ts"
 import { readLaunch, type Launch } from "../launch/launched.ts"
 import { selectionsOf } from "../spec/spec.ts"
@@ -141,22 +143,15 @@ export function conflictSpecFiles(repo: string, pr: number): string[] {
     .map((name) => join(dir, name))
 }
 
-export function notifiedFile(repo: string): string {
-  return join(pathOf("state", repo), "notify-conflicts.json")
-}
+export const notifiedFile = (repo: string): StateFile => stateFile(repo, "notify-conflicts.json")
 
-export function loadNotified(file: string): Record<string, string> {
-  let data: unknown
-  try {
-    data = JSON.parse(readFileSync(file, "utf8"))
-  } catch {
-    return {}
-  }
+export function loadNotified(file: StateFile): Record<string, string> {
+  const data = jsonOf(file)
   return typeof data === "object" && data !== null && !Array.isArray(data) ? (data as Record<string, string>) : {}
 }
 
 // 기록에 key 를 더해 파일 전체를 다시 쓴다. 옛 명령과 같이 키를 정렬하고 두 칸 들여 쓴다.
-export function recordNotified(file: string, repo: string, key: string, value: string): void {
+export function recordNotified(file: StateFile, key: string, value: string): void {
   const state = loadNotified(file)
   state[key] = value
   const sorted = Object.fromEntries(
@@ -164,8 +159,7 @@ export function recordNotified(file: string, repo: string, key: string, value: s
       .sort()
       .map((name) => [name, state[name]]),
   )
-  makeParent(file, repo)
-  writeFileSync(file, `${JSON.stringify(sorted, null, 2)}\n`, "utf8")
+  saveText(file, `${JSON.stringify(sorted, null, 2)}\n`)
 }
 
 // send-to-worker 는 끝난 dispatch 를 이어 쓸 때 launch-worker 를 1시간까지, 살아 있는 worker 를 깨울 때 5분까지 기다린다
@@ -404,16 +398,8 @@ export function sentVerdict(sent: { code: number; stdout: string }, live: boolea
 }
 
 // resolveConflict 의 record 를 기록하고 pr-conflict 를 낸다(머리 주석의 「PR 하나의 처리」).
-export async function concludeConflict(
-  statePath: string,
-  repo: string,
-  ctx: FireContext,
-  pr: OpenPr,
-  files: string[],
-  baseSha: string,
-  outcome: Extract<ConflictOutcome, { kind: "record" }>,
-): Promise<void> {
-  recordNotified(statePath, repo, notifiedKey(pr.number, pr.headRefOid, files), outcome.value)
+export async function concludeConflict(notified: StateFile, ctx: FireContext, pr: OpenPr, files: string[], baseSha: string, outcome: Extract<ConflictOutcome, { kind: "record" }>): Promise<void> {
+  recordNotified(notified, notifiedKey(pr.number, pr.headRefOid, files), outcome.value)
   try {
     await fire("pr-conflict", { pr: prInput(pr), base_head: baseSha, files, worker: outcome.worker, action: outcome.action }, ctx)
   } catch (e) {

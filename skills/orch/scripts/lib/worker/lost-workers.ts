@@ -6,11 +6,11 @@ import { objectOr } from "../../core/json.ts"
 import { lostWorkers, retriedLost, deliberateEnd, taskClosed } from "../../core/lost-workers.ts"
 import type { Json, Lost } from "../../core/lost-workers.ts"
 import { readFileSync } from "node:fs"
-import { join } from "node:path"
 import { orcaJson } from "../orca.ts"
 import { workerRows } from "./workers.ts"
 import { judge, readScreens, screenHandles } from "./worker-state.ts"
-import { makeParent, pathOf } from "../paths.ts"
+import { makeParent } from "../paths.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 import { fire } from "../coordinator/events.ts"
 import { notifyRun } from "../coordinator/run-notice.ts"
 import { lostNotice } from "../coordinator/notice-digest.ts"
@@ -28,33 +28,36 @@ function latestDispatch(taskId: unknown): Json {
   return objectOr(orcaResult(["dispatch-show", "--task", String(taskId)])?.dispatch)
 }
 
-function loadState(file: string): Json {
-  try {
-    const data: unknown = JSON.parse(readFileSync(file, "utf8"))
-    return objectOr(data)
-  } catch {
-    return {}
-  }
+function loadState(file: StateFile): Json {
+  return file.read((path) => {
+    try {
+      return objectOr(JSON.parse(readFileSync(path, "utf8")))
+    } catch {
+      return {}
+    }
+  })
 }
 
-function loadReported(file: string, runId: string): Json {
+function loadReported(file: StateFile, runId: string): Json {
   return objectOr(loadState(file)[runId])
 }
 
-function saveReported(file: string, runId: string, kinds: Record<string, string>, repo: string, touch = false): boolean {
+function saveReported(file: StateFile, runId: string, kinds: Record<string, string>, repo: string, touch = false): boolean {
   if (Object.keys(kinds).length === 0 && !touch) return true
-  const data = loadState(file)
-  const now = new Date().toISOString().replace(/\.\d{3}Z$/, "Z")
-  const entry = objectOr(data[runId])
-  data[runId] = entry
-  for (const [dispatch, kind] of Object.entries(kinds)) {
-    if (kind === "handled" || !Object.hasOwn(entry, dispatch)) entry[dispatch] = `${kind} ${now}`
-  }
   try {
-    makeParent(file, repo)
-    // 쓰는 도중에 끊겨도 앞 내용이 깨지지 않게 옆 파일에 쓰고 바꾼다
-    writeFileAtomic(file, `${JSON.stringify(data, null, 1)}\n`)
-    return true
+    return file.write((path) => {
+      const data = loadState(file)
+      const now = new Date().toISOString().replace(/\.\d{3}Z$/, "Z")
+      const entry = objectOr(data[runId])
+      data[runId] = entry
+      for (const [dispatch, kind] of Object.entries(kinds)) {
+        if (kind === "handled" || !Object.hasOwn(entry, dispatch)) entry[dispatch] = `${kind} ${now}`
+      }
+      makeParent(path, repo)
+      // 쓰는 도중에 끊겨도 앞 내용이 깨지지 않게 옆 파일에 쓰고 바꾼다
+      writeFileAtomic(path, `${JSON.stringify(data, null, 1)}\n`)
+      return true
+    })
   } catch (e) {
     err(`wait-important: 판정한 dispatch 를 ${file} 에 적지 못했다: ${(e as Error).message}`)
     return false
@@ -124,7 +127,7 @@ function leftovers(row: Json): string {
 }
 
 export async function watchLost(repo: string, run: string, base: string, workers?: ReturnType<typeof workerRows>): Promise<void> {
-  const file = join(pathOf("state", repo), "wait-important-lost.json")
+  const file = stateFile(repo, "wait-important-lost.json")
   const got = workers ?? workerRows(run)
   if (!got.ok) throw new Error(got.error)
   // 기록이 없는 Run 은 처음 보는 것이다. 이미 끊긴 이력은 알리지 않고 적기만 한다.

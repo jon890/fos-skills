@@ -4,36 +4,26 @@
 // 기록은 state/review-outage.json 의 { key, at } 하나다. key 는 읽은 초기화 시각들을 정렬해 쉼표로 이은 것이고 모르면 빈 문자열이다.
 // 같은 key 의 기록이 OUTAGE_SEC 안에 있으면 알려진 장애다. 초기화 시각이 「6am」 처럼 날짜 없이 되풀이되므로 시간으로도 끊는다.
 // 읽거나 쓰지 못하면 알려진 장애가 아닌 것으로 본다. 알림을 한 번 더 보내는 쪽이 안전하다
-import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { makeParent, pathOf } from "../paths.ts"
+import { jsonOf, saveText } from "../fs.ts"
+import { stateFile } from "../state-layout.ts"
 
 export const OUTAGE_SEC = 12 * 60 * 60
 
-const fileOf = (repo: string) => join(pathOf("state", repo), "review-outage.json")
+const fileOf = (repo: string) => stateFile(repo, "review-outage.json")
 
 export function outageKey(resets: readonly string[]): string {
   return [...resets].sort().join(", ")
 }
 
 export function knownReviewOutage(repo: string, resets: readonly string[], now = Date.now()): boolean {
-  try {
-    const file = fileOf(repo)
-    if (!existsSync(file)) return false
-    const data = JSON.parse(readFileSync(file, "utf8")) as { key?: unknown; at?: unknown }
-    const at = Date.parse(String(data.at))
-    return data.key === outageKey(resets) && Number.isFinite(at) && now - at < OUTAGE_SEC * 1000
-  } catch {
-    return false
-  }
+  const data = jsonOf(fileOf(repo)) as { key?: unknown; at?: unknown } | null
+  const at = Date.parse(String(data?.at))
+  return data?.key === outageKey(resets) && Number.isFinite(at) && now - at < OUTAGE_SEC * 1000
 }
 
 export function recordReviewOutage(repo: string, resets: readonly string[], now = Date.now()): void {
   try {
-    const file = fileOf(repo)
-    makeParent(file, repo)
-    writeFileAtomic(file, `${JSON.stringify({ key: outageKey(resets), at: new Date(now).toISOString() })}\n`)
+    saveText(fileOf(repo), `${JSON.stringify({ key: outageKey(resets), at: new Date(now).toISOString() })}\n`)
   } catch (e) {
     console.error(`review-outage: 기록을 쓰지 못했다: ${(e as Error).message.replace(/\s+/g, " ")}`)
   }

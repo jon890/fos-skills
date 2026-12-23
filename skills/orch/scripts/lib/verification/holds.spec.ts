@@ -18,7 +18,7 @@ function inRepo(t: TestContext, action: (repo: string) => void): void {
 test("뺀 PR 을 PR 마다 적고, 머지한 PR 의 칸만 지운다", (t) =>
   inRepo(t, (repo) => {
     clearVerificationHold(repo, 1)
-    assert.equal(existsSync(verificationHoldsFile(repo)), false, "지울 칸이 없으면 파일을 만들지 않는다")
+    assert.equal(existsSync(String(verificationHoldsFile(repo))), false, "지울 칸이 없으면 파일을 만들지 않는다")
     recordVerificationHold(repo, 1, "head-1", "대기")
     recordVerificationHold(repo, 2, "head-2", "실패")
     clearVerificationHold(repo, 1)
@@ -29,9 +29,9 @@ test("뺀 PR 을 PR 마다 적고, 머지한 PR 의 칸만 지운다", (t) =>
 test("깨진 파일과 형식이 틀린 칸은 빈 기록으로 본다", (t) =>
   inRepo(t, (repo) => {
     recordVerificationHold(repo, 1, "head-1", "대기")
-    writeFileSync(verificationHoldsFile(repo), JSON.stringify({ "1": { head: "" }, x: { head: "a", at: "b", reason: "c" } }))
+    writeFileSync(String(verificationHoldsFile(repo)), JSON.stringify({ "1": { head: "" }, x: { head: "a", at: "b", reason: "c" } }))
     assert.deepEqual(readVerificationHolds(repo), {})
-    writeFileSync(verificationHoldsFile(repo), "{")
+    writeFileSync(String(verificationHoldsFile(repo)), "{")
     assert.deepEqual(readVerificationHolds(repo), {})
   }))
 

@@ -23,9 +23,7 @@
 //   저장소 사실(lib/github/gh.ts 의 ghRepoFacts)만 공유 캐시를 쓰고 이슈 목록, 상태, 스펙 내용은 캐시 없이 읽는다.
 
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, readFileSync } from "node:fs"
-import { join } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
+import { existsSync } from "node:fs"
 import { isFeatureItem } from "../../core/feature-stages.ts"
 import { stepChecksOf } from "../../core/step-check.ts"
 import {
@@ -53,7 +51,7 @@ import { boardSteps, readBoard } from "./board.ts"
 import { claimIssue, claimText, currentLogin, parseIssueUrl, permissionReader, readClaims, sameSide, syncClaim, type ClaimContext } from "../distribution/claims.ts"
 import { ConfigError, loadConfig } from "../config.ts"
 import { locked } from "../flock.ts"
-import { realPath } from "../fs.ts"
+import { realPath, savedText, saveText } from "../fs.ts"
 import { ghRepoFacts } from "../github/gh.ts"
 import { github } from "../github/port.ts"
 import type { GhFailure } from "../github/port.ts"
@@ -61,12 +59,12 @@ import { outside } from "../github/outside.ts"
 import { mainCheckout } from "../git.ts"
 import { lockFile, readRecords, recordedAtOf, type HandoffRecord } from "../distribution/handoff-records.ts"
 import { loadMachinePolicy, repoIdentity, type SelfMac } from "../distribution/multi-mac-policy.ts"
-import { pathOf } from "../paths.ts"
 import { readPrivateWords, textFindings } from "../private-words.ts"
 import { NO_LIMIT_MS } from "../proc.ts"
 import { linkRequestIssue, requestOfItem } from "../coordinator/requests.ts"
 import { boardIdOf, boardNoneOf, featureFolderOf } from "../spec/spec.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 
 export type IssueState = "creating" | "prepared" | "linked" | "skipped" | "closed" | "handed-off"
 export type Reason = Skip & { text: string; retry?: "spec" | "words" | "never" }
@@ -111,14 +109,13 @@ const ORPHAN_MS = 24 * 60 * 60 * 1000
 
 // ---- 기록 ----
 
-export function issuesFile(repo: string): string {
-  return join(pathOf("state", repo), "issues.json")
-}
+export const issuesFile = (repo: string): StateFile => stateFile(repo, "issues.json")
 
 export function readIssues(repo: string): IssuesData {
   const file = issuesFile(repo)
-  if (!existsSync(file)) return { baseline: {}, items: {}, closures: {} }
-  const data = JSON.parse(readFileSync(file, "utf8")) as Partial<IssuesData>
+  const text = savedText(file)
+  if (text === null) return { baseline: {}, items: {}, closures: {} }
+  const data = JSON.parse(text) as Partial<IssuesData>
   if (!data || typeof data !== "object") throw new Error(`이슈 기록이 객체가 아니다: ${file}`)
   const result: IssuesData = { baseline: data.baseline ?? {}, items: data.items ?? {}, closures: data.closures ?? {} }
   for (const rec of Object.values(result.items)) {
@@ -144,9 +141,7 @@ export function readIssues(repo: string): IssuesData {
 }
 
 export function writeIssues(repo: string, data: IssuesData): void {
-  const file = issuesFile(repo)
-  mkdirSync(join(file, ".."), { recursive: true })
-  writeFileAtomic(file, JSON.stringify(data, null, 1) + "\n")
+  saveText(issuesFile(repo), JSON.stringify(data, null, 1) + "\n")
 }
 
 export function withIssueLock<T>(repo: string, fn: () => T): Promise<T> {

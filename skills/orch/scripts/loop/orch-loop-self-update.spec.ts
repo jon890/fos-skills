@@ -13,6 +13,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { loopStatus, readLoop, writeLoop } from "../lib/coordinator/loop.ts"
 import type { LoopState } from "../lib/coordinator/loop.ts"
 import type { Runner } from "../lib/proc.ts"
+import { stateFile } from "../lib/state-layout.ts"
 import { HANDOVER_ENV, handOver, pendingHeir, withHeirSpawn } from "./self-update.ts"
 import type { HeirSpawn } from "./self-update.ts"
 import type { Context } from "./steps/context.ts"
@@ -145,7 +146,7 @@ async function hand(behave: (heir: Heir) => void, extra: { entry?: string; waitM
       handOver({
         ctx: { repo } as Context,
         state,
-        lock: lockFile(),
+        lock: stateFile(repo, "loop.lock"),
         entry: extra.entry ?? entry(),
         hadRuns: true,
         stopTimer: () => timers.push("stop"),
@@ -154,7 +155,7 @@ async function hand(behave: (heir: Heir) => void, extra: { entry?: string; waitM
         newVersion: "2.0.0",
         oldBundle: join(tmp, "bundle-1"),
         newBundle: join(tmp, "bundle-2"),
-        lockPid: (lock) => Number(text(lock).trim()),
+        lockPid: (lock) => Number(lock.read(text).trim()),
         createLock: (lock) => {
           try {
             closeSync(openSync(lock, "wx"))

@@ -19,11 +19,11 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { pruneFixDrafts } from "../../lib/board/fix-hold.ts"
 import { orchWord, scriptPath } from "../../lib/commands.ts"
-import { makeParent, pathOf } from "../../lib/paths.ts"
+import { stateFile } from "../../lib/state-layout.ts"
+import { jsonOf, saveText } from "../../lib/fs.ts"
 import { runAsync, scriptCommand } from "../../lib/proc.ts"
 import { shQuote } from "../../lib/py.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
@@ -63,14 +63,9 @@ function relayFinishMissing(repo: string, stdout: string, run: string | null): v
     .map((line) => /^\s*FINISH-MISSING #(\d+) (.*)$/.exec(line))
     .filter((m) => m !== null)
   if (found.length === 0) return
-  const file = join(pathOf("state", repo), "finish-missing.json")
-  let seen: Record<string, unknown> = {}
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"))
-    if (isObject(parsed)) seen = parsed
-  } catch {
-    seen = {}
-  }
+  const file = stateFile(repo, "finish-missing.json")
+  const saved = jsonOf(file)
+  const seen: Record<string, unknown> = isObject(saved) ? saved : {}
   let changed = false
   for (const m of found) {
     if (Object.hasOwn(seen, m[1])) continue
@@ -87,8 +82,7 @@ function relayFinishMissing(repo: string, stdout: string, run: string | null): v
   }
   if (!changed) return
   try {
-    makeParent(file, repo)
-    writeFileAtomic(file, `${JSON.stringify(seen)}\n`)
+    saveText(file, `${JSON.stringify(seen)}\n`)
   } catch (e) {
     log(`orch-loop: 마무리 빠짐 기록을 쓰지 못했다: ${oneLine(e)}`)
   }
@@ -99,14 +93,10 @@ export function relayApprovalExpired(repo: string, stdout: string, nowMs = Date.
   const found = lines(stdout)
     .map((line) => /^\s*APPROVAL-EXPIRED (\S+) (\S+) (.*)$/.exec(line))
     .filter((m) => m !== null)
-  const file = join(pathOf("state", repo), "approval-expired.json")
-  let seen: Record<string, unknown> = {}
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"))
-    if (isObject(parsed)) seen = parsed
-  } catch {
-    if (found.length === 0) return
-  }
+  const file = stateFile(repo, "approval-expired.json")
+  const saved = jsonOf(file)
+  if (saved === null && found.length === 0) return
+  const seen: Record<string, unknown> = isObject(saved) ? saved : {}
   let changed = false
   for (const [id, at] of Object.entries(seen)) {
     const time = typeof at === "string" ? Date.parse(at) : Number.NaN
@@ -126,8 +116,7 @@ export function relayApprovalExpired(repo: string, stdout: string, nowMs = Date.
   }
   if (!changed) return
   try {
-    makeParent(file, repo)
-    writeFileAtomic(file, `${JSON.stringify(seen)}\n`)
+    saveText(file, `${JSON.stringify(seen)}\n`)
   } catch (e) {
     log(`orch-loop: 승인 카드 만료 기록을 쓰지 못했다: ${oneLine(e)}`)
   }

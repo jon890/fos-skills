@@ -30,7 +30,7 @@
 //        pnpm 과 corepack 이 다른 버전을 스스로 내려받는 기능은 꺼서 원격에 프로그램을 설치하지 않는다
 //     아래 5-1~5-3 은 docs/features/orch/instance-distribution/spec.md REQ9, 설계 design.md "무거운 검사 원격 실행 넓히기(PR1)" 와 DECISION1~3 이다.
 //     5-1. 설정의 remote.jdk 가 있으면 `${JAVA_HOME:+$JAVA_HOME/bin/}java -version` 의 주 버전(1.8 은 8)이 같아야 한다
-//     5-2. 워크트리 루트에 gradlew 가 있으면 Gradle 저장소다. 맥이 빌드 설정 파일(gradleHash)의 sha256 을 만들어 보내고,
+//     5-2. 워크트리 루트나 하위 폴더에 gradlew 가 있으면 Gradle 저장소다(gradleDirs). 맥이 빌드 설정 파일(gradleHash)의 sha256 을 만들어 보내고,
 //          원격은 `~/.cache/orch-remote/gradle/<해시>` 를 GRADLE_USER_HOME 으로 쓴다. 래퍼 배포판과 의존성이 여기 남는다.
 //          폴더의 사용 표시 파일(.orch-last-used)을 쓸 때마다 고친다. 표시가 14일 지난 해시 폴더는 준비 단계 맨 앞(2 다음)에서 지운다.
 //          원격 계정의 ~/.gradle/gradle.properties(사설 저장소 자격 증명)가 있으면 해시 폴더에 링크로 건다. 맥에서는 보내지 않는다.
@@ -43,6 +43,8 @@
 //     6. 작업 폴더가 하위 폴더면 그리로 들어간다
 //     7. 명령을 돌리기 직전과 끝난 뒤 표준 오류에 끝 표시 `orch-remote: <난수> start`, `orch-remote: <난수> exit <코드>` 를 낸다.
 //        난수는 실행마다 만들어 검사 출력이 표시를 흉내 내지 못한다. 명령에는 HEAVY_SLOT_HELD=remote 를 물려 원격 안의 대기열 호출을 건너뛴다
+//        검사가 끝나면 검사 프로세스 그룹에 TERM 을 보낸다. 검사가 띄우고 간 프로세스(Kotlin 컴파일 데몬 등)가 메모리를 쥐고 남지 않게 한다.
+//        스스로 새 세션으로 옮긴 프로세스에는 닿지 않는다
 //     1~6 의 실패는 종료 코드 70 이다. 이유는 표준 오류에 `heavy-slot: ` 으로 시작하는 줄로 낸다.
 // 결과(설계 DECISION11): 끝 표시가 있으면 그 코드가 검사 결과다(kind result). 맥에서 다시 돌리지 않는다(스펙 DECISION11).
 //     끝 표시가 없으면 원격이 안 된 것이다(kind unavailable). 이유는 접속 실패(ssh 255), 원격 준비 실패(70), 도는 중 연결 끊김(시작 표시만 있음) 순이다.
@@ -57,7 +59,7 @@
 import { spawn, spawnSync } from "node:child_process"
 import type { ChildProcess } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs"
+import { appendFileSync, existsSync, lstatSync, readFileSync, realpathSync } from "node:fs"
 import { basename, isAbsolute, join, relative, resolve } from "node:path"
 import { loadConfig } from "../lib/config.ts"
 import { compileHeavy } from "../core/heavy.ts"
@@ -65,6 +67,7 @@ import { remoteSettings } from "../core/remote.ts"
 import type { Remote } from "../core/remote.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { pathOf } from "../lib/paths.ts"
+import { stateFile } from "../lib/state-layout.ts"
 
 export const SSH_FAILED = 255
 export const SETUP_FAILED = 70
@@ -155,6 +158,7 @@ export function remoteScript(argv: string[], nonce: string, opts: ScriptOptions)
   }
   lines.push(...jdkLines(opts.jdk), ...gradleLines(opts.gradleHash ?? null), ...browserLines(opts.browsers ?? [], deps))
   // 검사는 따로 프로세스 그룹(set -m)으로 띄우고 wait 로 기다린다. 그래야 신호 처리가 바로 돌아 검사 그룹을 끈다.
+  // dash 는 터미널이 없으면 set -m 을 켜지 못한다. 그때는 setsid 로 그룹을 나눈다. set -m 이 되면 setsid 가 한 번 더 fork 해 p 가 달라지므로 쓰지 않는다.
   // ssh -T 는 연결이 끊겨도 HUP 을 보내지 않으므로, 감시 루프가 처음 부모(sshd 쪽)가 사라지면 검사 그룹을 끈다
   if (opts.dir) lines.push(`cd ${shq(opts.dir)} || exit ${SETUP_FAILED}`)
   const stop = (code: number) => `'kill -TERM -"$p" 2>/dev/null; exit ${code}'`
@@ -164,10 +168,11 @@ export function remoteScript(argv: string[], nonce: string, opts: ScriptOptions)
     "export TMPDIR",
     "pp=$PPID",
     `printf 'orch-remote: %s start\\n' "$n" >&2`,
-    "set -m",
-    `${argv.map(shq).join(" ")} </dev/null &`,
+    "set -m 2>/dev/null",
+    "case $- in *m*) s=;; *) s=$(command -v setsid);; esac",
+    `$s ${argv.map(shq).join(" ")} </dev/null &`,
     "p=$!",
-    "set +m",
+    "set +m 2>/dev/null",
     `trap ${stop(129)} HUP`,
     `trap ${stop(130)} INT`,
     `trap ${stop(143)} TERM`,
@@ -177,6 +182,7 @@ export function remoteScript(argv: string[], nonce: string, opts: ScriptOptions)
     'wait "$p"',
     "code=$?",
     'kill "$w" 2>/dev/null',
+    'kill -TERM -"$p" 2>/dev/null',
     `printf 'orch-remote: %s exit %s\\n' "$n" "$code" >&2`,
     'exit "$code"',
   )
@@ -326,15 +332,24 @@ const revisionLines = (browsers: string[], core: string, where: string): string[
   "done",
 ]
 
-// Gradle 저장소(워크트리 루트에 gradlew)면 빌드 설정 파일의 경로와 내용으로 만든 sha256, 아니면 null.
+// gradlew 가 있는 폴더(워크트리 기준이고 `/` 로 끝난다. 루트는 빈 문자열). 루트에 있으면 루트만 낸다.
+// 하위 폴더까지 함께 보면 루트에 gradlew 가 있는 저장소의 해시가 바뀌어 캐시를 다시 받는다
+export function gradleDirs(files: string[]): string[] {
+  if (files.includes("gradlew")) return [""]
+  return files.filter((name) => name.endsWith("/gradlew")).map((name) => name.slice(0, -"gradlew".length))
+}
+
+// Gradle 저장소(gradleDirs 가 비지 않음)면 빌드 설정 파일의 경로와 내용으로 만든 sha256, 아니면 null.
 // files 는 보낼 파일 목록(packList)이다. 빌드 설정 파일은 모든 *.gradle, *.gradle.kts, gradle.properties 와
-// gradle/libs.versions.toml, gradle/wrapper/gradle-wrapper.properties 다
+// gradlew 옆의 gradle/libs.versions.toml, gradle/wrapper/gradle-wrapper.properties 다
 export function gradleHash(worktree: string, files: string[]): string | null {
-  if (!files.includes("gradlew")) return null
+  const dirs = gradleDirs(files)
+  if (dirs.length === 0) return null
+  const beside = new Set(dirs.flatMap((dir) => [`${dir}gradle/libs.versions.toml`, `${dir}gradle/wrapper/gradle-wrapper.properties`]))
   const picked = files
     .filter((name) => {
       const base = basename(name)
-      return base.endsWith(".gradle") || base.endsWith(".gradle.kts") || base === "gradle.properties" || name === "gradle/libs.versions.toml" || name === "gradle/wrapper/gradle-wrapper.properties"
+      return base.endsWith(".gradle") || base.endsWith(".gradle.kts") || base === "gradle.properties" || beside.has(name)
     })
     .sort()
   const hash = createHash("sha256")
@@ -495,9 +510,8 @@ export function sshHostname(alias: string): string | null {
 
 export function record(repo: string, row: RemoteRecord): void {
   try {
-    const dir = pathOf("state", repo, "")
-    mkdirSync(dir, { recursive: true })
-    appendFileSync(join(dir, "remote-runs.jsonl"), `${JSON.stringify(row)}\n`)
+    // orch 루트는 ORCH_DIR 를 보지 않는 기본 자리다(머리 주석의 「기록」)
+    stateFile({ repo, dir: "" }, "remote-runs.jsonl").write((path) => appendFileSync(path, `${JSON.stringify(row)}\n`))
   } catch (e) {
     process.stderr.write(`heavy-slot: 원격 실행 기록을 남기지 못했다: ${(e as Error).message}\n`)
   }

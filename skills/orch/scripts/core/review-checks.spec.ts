@@ -1,7 +1,7 @@
 // core/review-checks.ts 의 리뷰 체크 판정을 본다.
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { reviewCheckPassed, reviewRunning } from "./review-checks.ts"
+import { reviewCheckPassed, reviewRunning, reviewSkipAccepted } from "./review-checks.ts"
 
 const run = (over: Record<string, unknown>) => ({ __typename: "CheckRun", name: "claude-review", ...over })
 
@@ -25,4 +25,23 @@ test("StatusContext 는 context 와 state 로 읽고, 체크가 없으면 통과
   assert.equal(reviewRunning([{ context: "claude-review", state: "PENDING" }], "claude-review"), true)
   assert.equal(reviewCheckPassed([], "claude-review"), false)
   assert.equal(reviewRunning(null, "claude-review"), false)
+})
+
+test("건너뜀 인정은 건너뛴 실행을 빼고 남은 가장 늦은 실행이 success 이거나 남은 것이 없을 때다", () => {
+  const at = (conclusion: string | null, hour: number) => run({ status: conclusion === null ? "IN_PROGRESS" : "COMPLETED", conclusion, startedAt: `2026-12-23T0${hour}:00:00Z` })
+  const cases: [string, unknown[], boolean][] = [
+    ["모두 건너뜀", [at("SKIPPED", 0), at("SKIPPED", 1)], true],
+    ["실패 뒤 건너뜀", [at("FAILURE", 0), at("SKIPPED", 1)], false],
+    ["도는 중 뒤 건너뜀", [at(null, 0), at("SKIPPED", 1)], false],
+    ["성공 뒤 건너뜀", [at("SUCCESS", 0), at("SKIPPED", 1)], true],
+    ["실패 뒤 성공 뒤 건너뜀", [at("FAILURE", 0), at("SUCCESS", 1), at("SKIPPED", 2)], true],
+    ["성공 뒤 실패 뒤 건너뜀", [at("SUCCESS", 0), at("FAILURE", 1), at("SKIPPED", 2)], false],
+    ["건너뜀 뒤 실패", [at("SKIPPED", 0), at("FAILURE", 1)], false],
+    ["건너뜀 뒤 재실행 대기", [at("SKIPPED", 0), run({ status: "QUEUED", conclusion: null })], false],
+    ["체크 없음", [], false],
+  ]
+  for (const [name, rollup, expected] of cases) {
+    assert.equal(reviewSkipAccepted(rollup, "claude-review"), expected, name)
+    assert.equal(reviewSkipAccepted(rollup.toReversed(), "claude-review"), expected, `${name}(목록 순서 반대)`)
+  }
 })

@@ -11,7 +11,7 @@ import { test, type TestContext } from "node:test"
 import { vacantCoordinator, type TerminalFact } from "../scripts/core/main-coordinator.ts"
 import { mainDoctorLines, runRecoveryHint } from "../scripts/lib/coordinator/main-guard.ts"
 import { registerRun } from "../scripts/lib/coordinator/loop.ts"
-import { pathOf } from "../scripts/lib/paths.ts"
+import { orchDir } from "../scripts/lib/paths.ts"
 import type { RunOptions, RunResult, Runner } from "../scripts/lib/proc.ts"
 import { fakeBin, linkBin } from "../../../modules/testkit/fake-bin.ts"
 import { evalNodeBin } from "../../../modules/testkit/inproc-bin.ts"
@@ -166,7 +166,7 @@ test("명령 오류의 복구 안내는 맡은 터미널이 없거나 죽었을 
   await within(() => registerRun(repo, "run_a", null, false, "term_now"))
   assert.ok(await within(() => runRecoveryHint(repo)), "이 터미널이 등록 기록에만 남았다")
   assert.equal(await within(() => runRecoveryHint(repo, 0)), null, "조회 한도를 넘겼다")
-  const records = join(pathOf("state", repo), "launched-workers")
+  const records = join(join(orchDir(repo), "state"), "launched-workers")
   mkdirSync(records, { recursive: true })
   const recordWorker = (terminal: string, worktree: string) => writeFileSync(join(records, "ctx_w.json"), JSON.stringify({ dispatch: "ctx_w", terminal, worktree, run: "run_a" }))
   recordWorker("term_worker", process.cwd())
@@ -368,7 +368,7 @@ test("다른 세션이 재연결 잠금을 쥐고 있으면 기다리지 않고 
   await within(() => registerRun(env.repo, "run_a", null, false, "term_old"))
   arm(env, { coordinator: "term_old", terminals: [liveTerminal("term_now"), { ...liveTerminal("term_old"), status: "exited" }] })
   // 살아 있는 프로세스(이 테스트)가 쥔 잠금. 잠금 파일의 꼴은 lib/owner-lock.ts 머리 주석이 정한다
-  const lock = join(pathOf("state", env.repo), "run-rebind.lock")
+  const lock = join(join(orchDir(env.repo), "state"), "run-rebind.lock")
   mkdirSync(lock, { recursive: true })
   writeFileSync(join(lock, "owner"), `${process.pid} other-session`)
   assert.equal(await sessionStart(env.repo), rebound("run_a"))

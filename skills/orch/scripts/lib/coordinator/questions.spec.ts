@@ -1,6 +1,7 @@
 // lib/coordinator/questions.ts 의 미답변 판정과 poll 기록을 가짜 orca 로 본다. Orca 에는 닿지 않는다.
 // 가짜 orca 는 ORCA 환경 변수로 넣는다. lib/orca.ts 는 ORCA_CLI_COMMAND 를 읽지 않는다.
 
+import { plainFile } from "../fs.ts"
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -519,11 +520,11 @@ describe("poll 기록과 재알림", () => {
     const state = seenFile()
     const hint = " (다른 맥 질문: 답한 뒤 orch question close q_remote --reason <이유>)"
     assert.deepEqual(
-      poll("r", state, 1000, 600, tmp).notices.map((n) => n.line),
+      poll("r", plainFile(state), 1000, 600).notices.map((n) => n.line),
       [`QUESTION q_remote question from=term_peer on peer-mac: 두 줄 질문${hint}`],
     )
     assert.deepEqual(
-      poll("r", state, 1600, 600, tmp).notices.map((n) => n.line),
+      poll("r", plainFile(state), 1600, 600).notices.map((n) => n.line),
       [`REMINDER q_remote question from=term_peer on peer-mac: 두 줄 질문${hint}`],
     )
   })
@@ -538,13 +539,13 @@ describe("poll 기록과 재알림", () => {
       ],
     })
     const hint = (id: string) => ` (질문 터미널이 사라졌다: 답할 곳이 없으면 orch question close ${id} --reason <이유>)`
-    const got = Object.fromEntries(poll("r", seenFile(), 1000, 600, tmp).notices.map((n) => [n.message.id, n.line.endsWith(hint(String(n.message.id)))]))
+    const got = Object.fromEntries(poll("r", plainFile(seenFile()), 1000, 600).notices.map((n) => [n.message.id, n.line.endsWith(hint(String(n.message.id)))]))
     assert.deepEqual(got, { q_gone: true, q_exited: true, q_live: false })
   })
 
   test("터미널 목록을 읽지 못하면 질문 터미널이 사라졌다고 판단하지 않는다", () => {
     fake({ all: { messages: [message("q_old", "question", { from_handle: "term_old" })] } })
-    const [notice] = poll("r", seenFile(), 1000, 600, tmp).notices
+    const [notice] = poll("r", plainFile(seenFile()), 1000, 600).notices
     assert.doesNotMatch(notice.line, /orch question close/)
   })
 
@@ -563,7 +564,7 @@ describe("poll 기록과 재알림", () => {
     assert.deepEqual(readDismissed(), { q_remote: "다른 맥에서 reply 로 답함" })
     // 닫은 질문만 빠지고 같은 Run 의 답 없는 질문은 그대로 알린다
     assert.deepEqual(
-      poll("r", seenFile(), 1000, 600, tmp).notices.map((n) => n.message.id),
+      poll("r", plainFile(seenFile()), 1000, 600).notices.map((n) => n.message.id),
       ["q_local"],
     )
   })
@@ -585,11 +586,11 @@ describe("poll 기록과 재알림", () => {
     fake({ all: { messages: [message()] } })
     const state = seenFile()
     assert.deepEqual(
-      poll("r", state, 1000, 600, tmp).notices.map((n) => n.line),
+      poll("r", plainFile(state), 1000, 600).notices.map((n) => n.line),
       ["QUESTION q question from=dispatch:d: 두 줄 질문"],
     )
-    assert.deepEqual(poll("r", state, 1599, 600, tmp).notices, [])
-    const reminded = poll("r", state, 1600, 600, tmp).notices
+    assert.deepEqual(poll("r", plainFile(state), 1599, 600).notices, [])
+    const reminded = poll("r", plainFile(state), 1600, 600).notices
     assert.deepEqual(
       reminded.map((n) => [n.line, n.reminder]),
       [["REMINDER q question from=dispatch:d: 두 줄 질문", true]],
@@ -602,7 +603,7 @@ describe("poll 기록과 재알림", () => {
     // 1000 초는 1970-01-01T00:16:40Z 다. 그 전 시각이면 만료, 뒤면 아직이다
     fake({ all: { messages: [message("old", "question", { body: "코드 입력\n만료: 1970-01-01T00:10:00Z" }), message("new", "question", { body: "코드 입력\n만료: 2099-01-01T00:00:00Z" })] } })
     assert.deepEqual(
-      poll("r", seenFile(), 1000, 600, tmp)
+      poll("r", plainFile(seenFile()), 1000, 600)
         .notices.map((n) => n.line)
         .sort(),
       ["QUESTION new question from=dispatch:d: 코드 입력 만료: 2099-01-01T00:00:00Z", "QUESTION old question from=dispatch:d: [만료됨] 코드 입력 만료: 1970-01-01T00:10:00Z"],
@@ -614,11 +615,11 @@ describe("poll 기록과 재알림", () => {
     mkdirSync(dirname(seenFile()), { recursive: true })
     const raw = '{"r":{"q":"1000"}}'
     writeFileSync(seenFile(), raw)
-    assert.throws(() => poll("r", seenFile(), 1600, 600, tmp), /알림 기록 형식/)
+    assert.throws(() => poll("r", plainFile(seenFile()), 1600, 600), /알림 기록 형식/)
     assert.equal(readFileSync(seenFile(), "utf8"), raw)
     writeFileSync(seenFile(), '{"r":{"q":1000}}')
     fake({ checkSeq: ["fail"] })
-    assert.throws(() => poll("r", seenFile(), 1600, 600, tmp), /offline/)
+    assert.throws(() => poll("r", plainFile(seenFile()), 1600, 600), /offline/)
     assert.equal(readFileSync(seenFile(), "utf8"), '{"r":{"q":1000}}')
   })
 })

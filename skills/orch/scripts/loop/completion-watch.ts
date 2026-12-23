@@ -25,7 +25,6 @@
 //   머지된 PR 의 완료 보고를 DONE-SUSPECT 로 알렸다(2026-12-07 nhncloud-cli).
 //   머지 알림으로 열린 후속 Task 는 Orca 의 followUpOf 로 이전 준비 보고를 찾고, PR 의 브랜치·head·머지 커밋을 대조한다.
 import { existsSync, readFileSync, statSync } from "node:fs"
-import { join } from "node:path"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { classify, context, isReport, noPrInstruction, payload, priorReadyOf, REPORT_TYPES } from "../lib/spec/completion.ts"
 import { senderOf } from "../core/message-fields.ts"
@@ -34,7 +33,8 @@ import { orcaJson } from "../lib/orca.ts"
 import { github, jsonResult } from "../lib/github/port.ts"
 import { linkBoardPr, prTaskRef } from "../lib/board/board.ts"
 import { boardPath } from "../lib/board/board-file.ts"
-import { makeParent, pathOf } from "../lib/paths.ts"
+import { makeParent } from "../lib/paths.ts"
+import { stateFile } from "../lib/state-layout.ts"
 import { isRegistered, loopStatus, runKey } from "../lib/coordinator/loop.ts"
 import { reviewPrOfDispatch } from "../lib/review/review.ts"
 import { readLaunch } from "../lib/launch/launched.ts"
@@ -124,14 +124,13 @@ export function launchedAt(history: ReadonlyMap<string, LaunchHistory>, dispatch
 // 영구 이력이 빠진 dispatch 의 띄운 시각을 대신한다. 기록이 없거나 읽지 못하면 null
 export function launchRecordedAt(repo: string, dispatch: string): string | null {
   if (!readLaunch(repo, dispatch)) return null
-  const at = statSync(join(pathOf("state", repo), "launched-workers", `${dispatch}.json`), { throwIfNoEntry: false })?.mtimeMs
+  const at = stateFile(repo, "launched-workers", `${dispatch}.json`).read((file) => statSync(file, { throwIfNoEntry: false })?.mtimeMs)
   return at === undefined ? null : new Date(at).toISOString()
 }
 
 export async function watchCompletions(repo: string, run: string, base: string, completed?: Json[]): Promise<void> {
-  const file = join(pathOf("state", repo), "done-seen", `${runKey(run)}.json`)
-  let before: Seen | null = null
-  if (existsSync(file)) before = JSON.parse(readFileSync(file, "utf8"))
+  const file = stateFile(repo, "done-seen", `${runKey(run)}.json`)
+  const before: Seen | null = file.read((path) => (existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null))
   let done = completed ?? completionMessages(run)
   const oldest = (rows: Json[]) => rows.map(time).filter(Boolean).sort()[0] ?? ""
   if (done.length >= 100 && before && oldest(done) > before.last) {
@@ -145,8 +144,10 @@ export async function watchCompletions(repo: string, run: string, base: string, 
   seen.suspects ??= []
   seen.events ??= []
   const save = () => {
-    makeParent(file, repo)
-    writeFileAtomic(file, JSON.stringify(seen))
+    file.write((path) => {
+      makeParent(path, repo)
+      writeFileAtomic(path, JSON.stringify(seen))
+    })
   }
   if (!before) {
     seen.ids = done.map((m) => String(m.id))

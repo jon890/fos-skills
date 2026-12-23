@@ -2,7 +2,6 @@
 // 살아 있는 worker 는 묶기를 막지 않는다. worker 는 Run 으로 보고하므로 새 코디네이터가 그 보고를 받는다.
 // worker 는 안내를 건너뛴다. 다른 Run 에 묶였거나 확인에 실패하면 수동 명령을 알린다.
 import { readFileSync } from "node:fs"
-import { join } from "node:path"
 import { vacantCoordinator } from "../scripts/core/main-coordinator.ts"
 import { mainCheckout } from "../scripts/lib/git.ts"
 import { terminalFacts } from "../scripts/lib/coordinator/main-coordinator.ts"
@@ -10,7 +9,7 @@ import { readRebindRun, runRebindCommand, runRebindTarget, RUN_LOOKUP_NOTICE } f
 import { orcaJson } from "../scripts/lib/orca.ts"
 import { adoptSessionHandle } from "../scripts/lib/terminal-rebind.ts"
 import { withOwnerLock } from "../scripts/lib/owner-lock.ts"
-import { pathOf } from "../scripts/lib/paths.ts"
+import { limitStateWait, stateFile } from "../scripts/lib/state-layout.ts"
 import { directRun } from "./shell-text.ts"
 
 // Orca 가 터미널 핸들을 추가 확인할 수 있어 SessionStart 의 10초 제한에 여유를 둔다.
@@ -83,7 +82,7 @@ function notice(repo: string): string | null {
 
   try {
     return withOwnerLock(
-      join(pathOf("state", repo), "run-rebind.lock"),
+      stateFile(repo, "run-rebind.lock"),
       () => {
         // 잠금을 잡은 뒤 다시 확인한다. 먼저 묶은 세션이 코디네이터로 나타나면 여기서 멈춘다.
         if (Date.now() >= deadline) return manual
@@ -119,6 +118,7 @@ function notice(repo: string): string | null {
 // 훅 입력을 읽어 알릴 줄이 있으면 SessionStart 문맥으로 낸다. 늘 0 이다. 테스트는 readInput 으로 입력을 넘겨 이 프로세스에서 부른다
 export function main(readInput: () => string = () => readFileSync(0, "utf8")): number {
   deadline = Date.now() + LIMIT_MS
+  limitStateWait()
   try {
     const input = JSON.parse(readInput()) as { hook_event_name?: unknown; cwd?: unknown }
     if (input?.hook_event_name === "SessionStart") {

@@ -26,11 +26,11 @@
 //
 
 import { spawnSync } from "node:child_process"
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { loadConfig } from "../config.ts"
 import { real } from "../fs.ts"
-import { pathOf } from "../paths.ts"
+import { readState, type StatePlace } from "../state-layout.ts"
 import { parseTurn, TURN_PHASES, type QueueTurn } from "../queue/queue-turn.ts"
 
 export type QueueRow = { place: "turn" | "queued" | "ready" | "out"; rank: number | null; reason: string | null; at: string | null }
@@ -171,57 +171,59 @@ function readTail(files: string[]): string {
 }
 
 // autoMerge 는 설정의 queue.auto_merge 다(머리 주석의 「큐를 쓰는 저장소인가」)
-export function readView(state: string, isQueue: (pid: number, marker: string) => boolean, autoMerge: boolean): QueueView {
-  if (!existsSync(state) || !statSync(state).isDirectory()) return { enabled: autoMerge, running: false, prs: {}, error: `orch 상태 폴더가 없다: ${state}` }
-  let queued: Record<string, QueueRow> = {}
-  let running = false
-  const activePrs = new Set<number>()
-  const turnDir = join(state, "queue-turn")
-  const names = existsSync(turnDir)
-    ? readdirSync(turnDir)
-        .filter((n) => /^\d+\.json$/.test(n))
-        .sort()
-    : []
-  for (const name of names) {
-    let turn: Turn | null = null
-    try {
-      turn = parseTurn(readFileSync(join(turnDir, name), "utf8"))
-    } catch {
-      continue
-    }
-    if (!turn || `${turn.pid}.json` !== name || !isQueue(turn.pid, "merge_queue.")) continue
-    running = true
-    if (turn.pr !== null && turn.pr > 0 && turn.phase !== TURN_PHASES.end) activePrs.add(turn.pr)
-    // 큐가 둘이면 앞 파일의 순서를 둔다
-    queued = { ...turnRows(turn), ...queued }
-  }
-  if (!running && autoMerge) {
-    const record = join(state, "auto-merge.json")
-    const queue = existsSync(record) ? parseQueue(readFileSync(record, "utf8")) : null
-    if (queue && isQueue(queue.pid, "merge-with-finish.")) {
-      running = true
-      let logText = ""
+export function readView(place: StatePlace, isQueue: (pid: number, marker: string) => boolean, autoMerge: boolean): QueueView {
+  return readState(place, (state) => {
+    if (!state.exists) return { enabled: autoMerge, running: false, prs: {}, error: "orch 상태 폴더가 없다" }
+    let queued: Record<string, QueueRow> = {}
+    let running = false
+    const activePrs = new Set<number>()
+    const turnDir = state.at("queue-turn")
+    const names = existsSync(turnDir)
+      ? readdirSync(turnDir)
+          .filter((n) => /^\d+\.json$/.test(n))
+          .sort()
+      : []
+    for (const name of names) {
+      let turn: Turn | null = null
       try {
-        logText = readFileSync(queue.log, "utf8")
+        turn = parseTurn(readFileSync(join(turnDir, name), "utf8"))
       } catch {
-        // 로그가 없으면 첫 PR 을 차례로 본다
+        continue
       }
-      queued = queueRows(queue, logText)
+      if (!turn || `${turn.pid}.json` !== name || !isQueue(turn.pid, "merge_queue.")) continue
+      running = true
+      if (turn.pr !== null && turn.pr > 0 && turn.phase !== TURN_PHASES.end) activePrs.add(turn.pr)
+      // 큐가 둘이면 앞 파일의 순서를 둔다
+      queued = { ...turnRows(turn), ...queued }
     }
-  }
-  const activity = activePrs.size > 0 ? { activePrs: [...activePrs] } : {}
-  if (!autoMerge) return { enabled: running, running, prs: queued, error: null, ...activity }
-  let waits: Record<string, QueueRow> = {}
-  let error: string | null = null
-  try {
-    waits = waitRows(readTail([join(state, "loop.log.1"), join(state, "loop.log")]))
-  } catch (e) {
-    error = `루프 로그를 읽지 못했다: ${(e as Error).message}`
-  }
-  return { enabled: true, running, prs: { ...waits, ...queued }, error, ...activity }
+    if (!running && autoMerge) {
+      const record = state.at("auto-merge.json")
+      const queue = existsSync(record) ? parseQueue(readFileSync(record, "utf8")) : null
+      if (queue && isQueue(queue.pid, "merge-with-finish.")) {
+        running = true
+        let logText = ""
+        try {
+          logText = readFileSync(queue.log, "utf8")
+        } catch {
+          // 로그가 없으면 첫 PR 을 차례로 본다
+        }
+        queued = queueRows(queue, logText)
+      }
+    }
+    const activity = activePrs.size > 0 ? { activePrs: [...activePrs] } : {}
+    if (!autoMerge) return { enabled: running, running, prs: queued, error: null, ...activity }
+    let waits: Record<string, QueueRow> = {}
+    let error: string | null = null
+    try {
+      waits = waitRows(readTail([`${state.at("loop.log")}.1`, state.at("loop.log")]))
+    } catch (e) {
+      error = `루프 로그를 읽지 못했다: ${(e as Error).message}`
+    }
+    return { enabled: true, running, prs: { ...waits, ...queued }, error, ...activity }
+  })
 }
 
 export function readBoardMergeQueue(directory: string): QueueView {
   const repo = real(directory)
-  return readView(pathOf("state", repo), (pid, marker) => (commandOf(pid) ?? "").includes(marker), autoMergeOn(repo))
+  return readView(repo, (pid, marker) => (commandOf(pid) ?? "").includes(marker), autoMergeOn(repo))
 }

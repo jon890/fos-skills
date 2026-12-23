@@ -597,6 +597,7 @@ test("한 저장소가 받은 한도 초과 표시를 같은 계정의 다른 �
   const reset = Date.now() + 20 * 60_000
   const call = (name: string, who: { account?: string; machineAccount?: string; host?: string }, stderr = "") => {
     process.env.ORCH_DIR = join(top, name, ".orch")
+    mkdirSync(join(top, name), { recursive: true })
     let ran = false
     const limit = { account: "me", machineAccount: "me", host: "github.com", resource: "graphql", resetLookup: () => reset, ...who }
     const execute = () => {

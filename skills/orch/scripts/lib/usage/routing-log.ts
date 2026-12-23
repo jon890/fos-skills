@@ -23,7 +23,6 @@
 import { readFileSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { loadConfig } from "../config.ts"
 import { readKeys } from "../../core/config-zone.ts"
 import type { ReviewProvider } from "../../core/config-keys.ts"
@@ -41,7 +40,8 @@ import { restoreFirstInput, unmeasured, workAssignments, workLineage, type Input
 import type { RoutingAllocation } from "./routing-allocation.ts"
 import { launchHistory, type LaunchHistory } from "../launch/launch-history.ts"
 import { orcaJson } from "../orca.ts"
-import { ensure, pathOf } from "../paths.ts"
+import { jsonOf, savedText, saveText } from "../fs.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 import { SLACK_MS, sessionTokens, sessionUsage, TOKENS_READER, type ModelTokens, type SessionUsage } from "./session-tokens.ts"
 import type { SessionFileReader } from "./session-files.ts"
 import type { Tokens } from "../../core/task-cost.ts"
@@ -177,16 +177,13 @@ function pages(repo: string, host: string, endpoint: string, key?: string): Json
   return found
 }
 
+export const routingLogFile = (repo: string): StateFile => stateFile(repo, "routing-log.jsonl")
+
 // onInvalid 를 준 읽기 전용 보고서는 손상 줄만 건너뛴다. 쓰기는 기본 예외로 원본을 보존한다.
 export function routingRecords(repo: string, onInvalid?: (error: Error) => void): RoutingRecord[] {
-  const file = join(pathOf("state", repo), "routing-log.jsonl")
-  let text: string
-  try {
-    text = readFileSync(file, "utf8")
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return []
-    throw e
-  }
+  const file = routingLogFile(repo)
+  const text = savedText(file)
+  if (text === null) return []
   const rows: RoutingRecord[] = []
   for (const [index, line] of text.split("\n").entries()) {
     if (!line.trim()) continue
@@ -218,14 +215,12 @@ export function routingInputSize(repo: string, record: RoutingRecord): InputSize
 
 // 같은 outcome은 보존하고 closed → merged만 바꾼다. 잠금 뒤 다시 읽어 동시 PR도 보존한다.
 async function editRoutingRecords(repo: string, edit: (rows: RoutingRecord[]) => boolean): Promise<void> {
-  const dir = ensure("state", repo)
-  const file = join(dir, "routing-log.jsonl")
-  const lock = join(dir, "routing-log.lock")
+  const lock = stateFile(repo, "routing-log.lock")
   if (!(await acquireLock(lock, Date.now() + 5000))) throw new Error("기록 잠금 시간 초과")
   try {
     const rows = routingRecords(repo)
     if (!edit(rows)) return
-    writeFileAtomic(file, rows.map((row) => JSON.stringify(row)).join("\n") + "\n")
+    saveText(routingLogFile(repo), rows.map((row) => JSON.stringify(row)).join("\n") + "\n")
   } finally {
     releaseLock(lock)
   }
@@ -241,23 +236,18 @@ export async function writeRoutingRecord(repo: string, record: RoutingRecord): P
   })
 }
 
-const CORRECTIONS_FILE = "routing-corrections.json"
+const correctionsFile = (repo: string) => stateFile(repo, "routing-corrections.json")
 
 // 없거나 읽지 못하면 비어 있는 것으로 보고 다시 읽는다
 function readCorrections(repo: string): Corrections {
-  try {
-    const rows: unknown = JSON.parse(readFileSync(join(pathOf("state", repo), CORRECTIONS_FILE), "utf8"))
-    if (!object(rows)) return new Map()
-    return new Map(Object.entries(rows).flatMap(([pr, texts]) => (Array.isArray(texts) && texts.every((text) => typeof text === "string") ? [[Number(pr), texts] as const] : [])))
-  } catch {
-    return new Map()
-  }
+  const rows = jsonOf(correctionsFile(repo))
+  if (!object(rows)) return new Map()
+  return new Map(Object.entries(rows).flatMap(([pr, texts]) => (Array.isArray(texts) && texts.every((text) => typeof text === "string") ? [[Number(pr), texts] as const] : [])))
 }
 
 // 처음 만들 때도 쓴다. 못 쓰면 다음 훑기가 다시 읽을 뿐이라 부르는 쪽은 실패를 넘긴다
 function writeCorrections(repo: string, corrections: Corrections): void {
-  const file = join(ensure("state", repo), CORRECTIONS_FILE)
-  writeFileAtomic(file, JSON.stringify(Object.fromEntries(corrections)) + "\n")
+  saveText(correctionsFile(repo), JSON.stringify(Object.fromEntries(corrections)) + "\n")
 }
 
 export async function storeFollowUps(repo: string, updates: FollowUpUpdate[]): Promise<void> {
