@@ -974,6 +974,14 @@ describe("dooray-preview 표기 검사", () => {
     assert.ok(done.html.includes("05:00부터 07:00까지다."))
   })
 
+  test("표기 경고만 있는 본문은 미리보기를 만들고 경고 줄을 알린다", () => {
+    const done = generate(COMMAND, ["--mode", "comment", "--title", "t", "--md-file", "-"], { input: "자세한 내용은 §3 에 있다.\n" })
+    assert.equal(done.code, 0, done.stderr)
+    assert.match(done.stderr, /\(본문\):1 +경고 \[SECT\]/)
+    assert.ok(!done.stderr.includes("표기 검사 통과"), done.stderr)
+    assert.ok(done.html.includes("§3"))
+  })
+
   test("표기 검사기가 없으면 미리보기를 만들지 않고 종료 코드 2 로 끝난다", () => {
     const root = tempDir("preview-style-")
     const scripts = copyScripts(root)

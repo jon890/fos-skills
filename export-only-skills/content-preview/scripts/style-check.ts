@@ -61,7 +61,7 @@ export type PreviewStyleGate = { code: number; warnings: string[] }
 // 미리보기 생성기가 HTML 을 만들기 전에 이 명령과 같은 검사를 본문에 돌린다.
 // task 와 comment 는 업무 링크 검사도 한다. messenger 와 github 는 본문 표기만 본다.
 // 우회 옵션은 없다. 통과 안내는 내지 않는다. 생성기가 내는 성공 출력과 섞이지 않게 한다.
-// 종료 코드 0 은 통과, 1 은 위반이고 걸린 줄은 stderr, 2 는 검사기가 돌지 못함이다.
+// 통과해도 경고 줄은 stderr 에 낸다. 종료 코드 0 은 통과, 1 은 위반이고 걸린 줄은 stderr, 2 는 검사기가 돌지 못함이다.
 export function gatePreviewBody(body: string, mode: PreviewStyleMode): PreviewStyleGate {
   const dir = mkdtempSync(join(tmpdir(), "content-preview-style-"))
   const file = join(dir, "body.md")
@@ -97,7 +97,10 @@ export function gatePreviewBody(body: string, mode: PreviewStyleMode): PreviewSt
       return { code: 2, warnings }
     }
     const code = done.status ?? 2
-    if (code === 0) return { code: 0, warnings }
+    if (code === 0) {
+      emit((done.stdout ?? "").replace(/^표기 검사 통과:.*\n?/m, ""))
+      return { code: 0, warnings }
+    }
     emit(done.stdout ?? "")
     write(2, code === 1 ? PREVIEW_REJECTED : PREVIEW_BLOCKED)
     return { code: code === 1 ? 1 : 2, warnings }
