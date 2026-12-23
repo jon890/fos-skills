@@ -125,7 +125,8 @@ export const PR_ROW: HelpDoc = {
 
 export const IGNORE: HelpDoc = {
   command: "orch board ignore",
-  purpose: "다른 세션 PR 연결이 그 PR 을 그 항목에 붙이지 않게 하고 알림과 사건 목록에서 뺀다. 이미 merged-pr 칸에 붙은 PR 이면 그 칸에서도 뺀다. 단계 표시는 그대로다.",
+  purpose:
+    "다른 세션 PR 연결이 그 PR 을 그 항목에 붙이지 않게 하고 알림과 사건 목록에서 뺀다. 이미 merged-pr 칸에 붙은 PR 이면 그 칸에서도 뺀다. 그 PR 의 못 맞춘 머지 기록(BOARD-UNMATCHED)도 지우고 다시 남기지 않는다. 단계 표시는 그대로다.",
   args: "<항목> <PR> [옵션]",
   options: COMMON,
   exit: EXIT,
@@ -392,7 +393,7 @@ export const APPROVAL_REJECT_NEXT: Record<string, (id: string) => string> = {
 }
 
 export const unmatchedNext = (id: string, pr: string): string =>
-  `이 머지로 끝날 단계가 있으면 orch board step ${id} <번호> text "<줄 전체>" --on "${pr} merge", 없으면 orch board add-step ${id} "<PR 이 한 일>" --on "${pr} merge". stages 가 있는 항목은 --on 없이 남은 단계를 확인해 done 으로 끝낸다`
+  `이 머지로 끝날 단계가 있으면 orch board step ${id} <번호> text "<줄 전체>" --on "${pr} merge", 없으면 orch board add-step ${id} "<PR 이 한 일>" --on "${pr} merge". stages 가 있는 항목은 --on 없이 남은 단계를 확인해 done 으로 끝낸다. 이 항목과 관계없는 PR 이면 orch board ignore ${id} ${pr} 로 뺀다`
 
 export const idleNext = (id: string, step: string): string => {
   const number = /^(\d+)[.)]/.exec(step)?.[1] ?? "<번호>"

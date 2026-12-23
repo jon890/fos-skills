@@ -70,6 +70,18 @@ test("로컬 변경 알림에서 PR 번호나 상태 값을 읽지 못하면 빈
   }
 })
 
+test("못 맞춘 머지 알림은 관계없는 PR 을 빼는 명령을 항목과 PR 번호로 채워 준다", () => {
+  assert.match(noticeNext("BOARD-UNMATCHED", "item-a PR #70") ?? "", /orch board ignore item-a 70(?!\d)/)
+})
+
+test("못 맞춘 머지 알림에서 항목이나 PR 번호를 읽지 못하면 빼는 명령을 내지 않고 읽지 못했다고 알린다", () => {
+  for (const text of ["", "item-a", "item-a PR #", "PR #70"]) {
+    const next = noticeNext("BOARD-UNMATCHED", text) ?? ""
+    assert.match(next, /항목이나 PR 번호를 읽지 못해/, text)
+    assert.doesNotMatch(next, /undefined|orch board ignore/, text)
+  }
+})
+
 test("자동 진행 단계는 확인 명령을, 물어볼 단계는 승인 카드를 할 일로 준다", () => {
   assert.match(noticeNext("STEP-READY", "item-a auto 2. [auto] 배포") ?? "", /orch board auto-check item-a/)
   assert.match(noticeNext("STEP-READY", "item-a ask 3. [ask] 배포") ?? "", /orch board approval add step-item-a-3 .*--step 3/)
