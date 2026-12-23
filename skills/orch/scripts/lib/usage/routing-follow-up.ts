@@ -1,5 +1,7 @@
 import { apiTarget } from "../github/gh.ts"
 import { github, jsonResult } from "../github/port.ts"
+import { ghTransportError } from "../github/gh-tick.ts"
+import { rateLimited } from "./closed-prs.ts"
 
 export const FOLLOW_UP_MS = 14 * 86_400_000
 const PAGE_SIZE = 100
@@ -114,8 +116,8 @@ function readMergeSha(repo: string, target: Target, original: OriginalMerge): st
   return mergeCommit.oid
 }
 
-// 앞 확인이 끝까지 읽은 기록(observing)은 그 뒤에 바뀐 PR 만 다시 보면 된다. 실패한 확인은 unavailable 이 되어
-// 머지 시각부터 다시 읽으므로, 확인 시각이 앞으로 옮겨져 PR 이 빠지는 일이 없다
+// 앞 확인이 끝까지 읽은 기록(observing)은 그 뒤에 바뀐 PR 만 다시 보면 된다. 이런 기록은 목록 조회나 한도, 연결 실패에는
+// 고쳐 쓰지 않는다. 확인 시각과 찾은 PR 이 남아 다음 훑기가 이어 읽고, 페이지 한도 때문에 잃지 않는다
 function readFrom(row: OriginalMerge): number {
   const merged = timestamp(row.merged_at)
   const checked = timestamp(row.follow_up?.checked_at)
@@ -157,7 +159,7 @@ export function observeFollowUps(repo: string, records: OriginalMerge[], now: nu
     const merges = local.map((row) => timestamp(row.merged_at))
     batch = listCandidates(repo, target, Math.min(...local.map(readFrom)), Math.min(...merges), Math.min(now, Math.max(...merges) + FOLLOW_UP_MS))
   } catch {
-    return local.map((row) => unavailable(row))
+    return local.filter((row) => readFrom(row) === timestamp(row.merged_at)).map((row) => unavailable(row))
   }
   let details = 0
   const updates: FollowUpUpdate[] = []
@@ -198,8 +200,10 @@ export function observeFollowUps(repo: string, records: OriginalMerge[], now: nu
         merge_sha: oid,
         follow_up: { state: now < merged + FOLLOW_UP_MS ? "observing" : "complete", checked_at, prs: [...prs].sort((a, b) => a - b) },
       })
-    } catch {
-      updates.push(unavailable(original, oid))
+    } catch (e) {
+      const text = String((e as Error).message)
+      // 그 밖의 실패는 unavailable 로 적어 한 시간 뒤에 다시 읽는다. 남겨 두면 같은 기록이 매번 뒤의 기록을 막는다
+      if (from === merged || !(rateLimited(e) || ghTransportError(text))) updates.push(unavailable(original, oid))
       // 실패한 조회는 다음 훑기에서 다시 한다. 같은 배치에서 오류나 한도를 반복 호출하지 않는다.
       break
     }
