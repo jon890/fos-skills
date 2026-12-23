@@ -15,6 +15,9 @@
 //     정규식의 re.M 은 플래그 없이 ^ 를 (?<![^\n]), $ 를 (?![^\n]) 로 쓴다. JS 의 m 플래그는 \r, \u2028 도 줄 경계로 본다.
 //     re.M 없는 $ 는 끝 또는 끝 줄바꿈 앞이라 (?=\n?$) 로 쓴다
 //     pyInt           int(str). \p{Nd} 숫자(아랍 숫자 등)도 값으로 읽는다. 정규식이 \d 를 \p{Nd} 로 옮긴 자리의 짝이다
+//     parsePyInt      int(str). 앞뒤 공백, 부호, 밑줄 구분을 받고 그 밖이면 던진다
+//     parsePyFloat    float(str). 공백, 밑줄 구분, 유니코드 숫자, inf, nan 을 받고 그 밖이면 던진다
+//     pyRepr          repr(str)
 //     pyStrCompare    str 의 < 비교. 코드 포인트 순이다
 //     pyPathCompare   sorted(Path 목록) 의 비교. 같은 뿌리 아래 상대 경로를 / 로 나눈 조각 단위로 견준다.
 //                     그래서 a/b 가 a-c 보다 앞이다(문자열 비교는 - 가 / 보다 앞이다)
@@ -172,4 +175,42 @@ export function pyPathCompare(a: string, b: string): number {
     if (order !== 0) return order
   }
   return x.length - y.length
+}
+
+// repr(str)
+export function pyRepr(text: string): string {
+  const quote = text.includes("'") && !text.includes('"') ? '"' : "'"
+  let out = ""
+  for (const ch of text) {
+    const code = ch.codePointAt(0)!
+    if (ch === "\\") out += "\\\\"
+    else if (ch === quote) out += `\\${quote}`
+    else if (ch === "\n") out += "\\n"
+    else if (ch === "\r") out += "\\r"
+    else if (ch === "\t") out += "\\t"
+    else if (code < 0x20 || code === 0x7f) out += `\\x${code.toString(16).padStart(2, "0")}`
+    else out += ch
+  }
+  return `${quote}${out}${quote}`
+}
+
+const toAscii = (text: string) => Array.from(text, (ch) => (DIGIT.test(ch) ? String(digitValue(ch)) : ch)).join("")
+
+// int(text). 앞뒤 공백과 부호와 밑줄 구분을 받고, 그 밖이면 던진다. 유니코드 십진 숫자도 값으로 읽는다
+export function parsePyInt(text: string): number {
+  const m = new RegExp(`^${PY_SPACE}*([+-]?)(\\p{Nd}+(?:_\\p{Nd}+)*)${PY_SPACE}*$`, "u").exec(text)
+  if (!m) throw new Error(`invalid literal for int() with base 10: ${pyRepr(text)}`)
+  const value = pyInt(m[2].replaceAll("_", ""))
+  return m[1] === "-" ? -value : value
+}
+
+// float(text). 앞뒤 공백과 숫자 사이 밑줄을 받고, 그 밖이면 던진다
+export function parsePyFloat(text: string): number {
+  const stripped = pyStrip(text)
+  const special = /^([+-]?)(inf|infinity|nan)$/i.exec(stripped)
+  if (special) return special[2].toLowerCase() === "nan" ? NaN : special[1] === "-" ? -Infinity : Infinity
+  const digits = "\\p{Nd}+(?:_\\p{Nd}+)*"
+  const re = new RegExp(`^[+-]?(?:${digits}(?:\\.(?:${digits})?)?|\\.${digits})(?:[eE][+-]?${digits})?$`, "u")
+  if (!re.test(stripped)) throw new Error(`could not convert string to float: ${pyRepr(text)}`)
+  return Number(toAscii(stripped).replaceAll("_", ""))
 }

@@ -210,3 +210,22 @@ test("정리 표시에서 보관한 원본 경로를 다시 읽는다", () => {
   assert.equal(keptOriginal(ownMark()), null)
   assert.equal(keptOriginal(readFileSync(new URL("../../../templates/spec-common.md", import.meta.url), "utf8")), null)
 })
+
+test("항목 안의 코드 블록은 같은 글자의 닫는 줄까지 한 항목이다", () => {
+  const text = ["- 앞 항목", "  ~~~md", "- 예시 항목", "```", "본문", "  ~~~", "- 뒤 항목"].join("\n")
+  assert.deepEqual(
+    topItems(text).map(({ head, end }) => [head, end]),
+    [
+      [0, 6],
+      [6, 7],
+    ],
+  )
+  const longer = ["- 앞 항목", "  ````md", "```", "- 예시 항목", "```", "  ````", "- 뒤 항목"].join("\n")
+  assert.deepEqual(
+    topItems(longer).map(({ head, end }) => [head, end]),
+    [
+      [0, 6],
+      [6, 7],
+    ],
+  )
+})

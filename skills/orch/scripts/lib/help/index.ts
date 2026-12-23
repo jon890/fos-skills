@@ -1,18 +1,18 @@
 // 명령 도움말의 원본을 찾는 자리. 옮긴 묶음은 여기서 글을 내고, 옮기지 않은 묶음은 스크립트의 지금 출력을 그대로 둔다.
 // tests/structure/help-limits.spec.ts 가 길이 상한, 옵션 누락, 옮기지 않은 묶음 목록을 본다.
-import { BOARD_HELP } from "./board.ts"
+import { APPROVAL_GUIDE, BOARD_HELP } from "./board.ts"
 import { HANDOFF, SWEEP, WORKTREE } from "./cleanup.ts"
 import * as config from "./config.ts"
 import * as doctor from "./doctor.ts"
 import type { HelpDoc } from "./format.ts"
 import { KNOWLEDGE_HELP } from "./knowledge.ts"
-import { LOOP_HELP } from "./loop.ts"
+import { LOOP_GUIDE, LOOP_HELP } from "./loop.ts"
 import * as queue from "./queue.ts"
 import { FEEDBACK_HELP, FOLLOWUP_HELP, NIGHT_HELP, STUDY_HELP } from "./records.ts"
 import { REQUEST_HELP } from "./request.ts"
 import { SPEC_GUIDE, SPEC_HELP } from "./spec.ts"
 import * as tools from "./tools.ts"
-import { WORKER_HELP } from "./worker.ts"
+import { WORKER_GUIDE, WORKER_HELP } from "./worker.ts"
 
 export { renderHelp } from "./format.ts"
 
@@ -81,7 +81,20 @@ export const HELP: Record<string, HelpDoc> = {
 export const UNMIGRATED_GROUPS: string[] = []
 
 // `orch <묶음> --help` 의 동작 목록 뒤에 붙는 글. 동작 하나에 넣을 수 없는 안내가 있는 묶음만 둔다
-export const GROUP_GUIDE: Record<string, string> = { spec: SPEC_GUIDE }
+// 두 낱말 동작의 앞 낱말까지 적은 이름(`board approval`)도 쓴다
+export const GROUP_GUIDE: Record<string, string> = { "board approval": APPROVAL_GUIDE, loop: LOOP_GUIDE, spec: SPEC_GUIDE, worker: WORKER_GUIDE }
+
+// `orch --help` 끝에 붙는 용어
+export const TERMS = `용어
+  코디네이터: 사용자와 대화하며 worker 를 띄우고, 답하고, 머지하는 세션
+  worker: 코디네이터가 띄운 에이전트. 워크트리 하나에서 PR 하나를 맡는다. 띄운 실행 한 번이 dispatch 다
+  Run: 코디네이터 하나와 그 worker 들을 묶는 Orca 의 실행 단위. 저장소마다 메인 코디네이터의 Run 하나가 쓰기 명령을 맡는다
+  지시서: worker 에게 넘기는 작업 파일(--spec). 사용자가 확인한 요구사항 문서인 스펙과 다르다
+  기능 루프: 새 기능을 spec 부터 docs-consolidate 까지 단계로 나눠 진행하는 흐름. 단계 하나를 worker 한 번이 맡는다
+  상주 루프: 저장소마다 하나 떠서 질문 확인, CI 감시, 정리를 도는 프로세스(orch loop start)
+  머지 큐: PR 을 차례로 검사하고 머지하는 orch queue merge. GitHub 의 merge queue 가 아니다
+  보드: 진행 항목과 승인 대기를 보여 주는 .orch/board.json 과 그 창
+`
 
 export function helpDoc(group: string, verb: string | null): HelpDoc | undefined {
   return HELP[verb === null ? group : `${group} ${verb}`]

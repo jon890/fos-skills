@@ -18,7 +18,7 @@
 
 import { lstatSync, readdirSync, readlinkSync, statSync } from "node:fs"
 import { dirname } from "node:path"
-import { PY_SPACE, pyInt } from "../../../modules/kit/py.ts"
+import { parsePyInt, PY_SPACE, pyRepr } from "../../../modules/kit/py.ts"
 
 export const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
@@ -190,28 +190,5 @@ export function* walk(top: string): Generator<WalkStep> {
   }
 }
 
-// repr(str)
-
-export function pyRepr(text: string): string {
-  const quote = text.includes("'") && !text.includes('"') ? '"' : "'"
-  let out = ""
-  for (const ch of text) {
-    const code = ch.codePointAt(0)!
-    if (ch === "\\") out += "\\\\"
-    else if (ch === quote) out += `\\${quote}`
-    else if (ch === "\n") out += "\\n"
-    else if (ch === "\r") out += "\\r"
-    else if (ch === "\t") out += "\\t"
-    else if (code < 0x20 || code === 0x7f) out += `\\x${code.toString(16).padStart(2, "0")}`
-    else out += ch
-  }
-  return `${quote}${out}${quote}`
-}
-
-// int(text). 앞뒤 공백과 부호와 밑줄 구분을 받고, 그 밖이면 던진다. 유니코드 십진 숫자도 값으로 읽는다
-export function parsePyInt(text: string): number {
-  const m = new RegExp(`^${PY_SPACE}*([+-]?)(\\p{Nd}+(?:_\\p{Nd}+)*)${PY_SPACE}*$`, "u").exec(text)
-  if (!m) throw new Error(`invalid literal for int() with base 10: ${pyRepr(text)}`)
-  const value = pyInt(m[2].replaceAll("_", ""))
-  return m[1] === "-" ? -value : value
-}
+// repr(str), int(str)
+export { parsePyInt, pyRepr }

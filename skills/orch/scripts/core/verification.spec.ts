@@ -1,12 +1,39 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { assign, cancel, fail, merge, pass, request, stopped } from "../../tests/fixtures/verification-events.ts"
-import { parseVerification, renderVerification, sameEvents, verificationHold, verificationState, verifiedCommit } from "./verification.ts"
-import type { VerificationEvent } from "./verification.ts"
+import { hasVerification, linkEvents, parseVerification, receiveEvents, renderVerification, sameEvents, verificationHold, verificationState, verifiedCommit } from "./verification.ts"
+import type { BranchPull, VerificationEvent } from "./verification.ts"
 
 const V = "a".repeat(40)
 const status = (...events: VerificationEvent[]) => verificationState(events, 1).status
 const running = [request(1), assign(1)]
+
+describe("다른 맥에서 받은 사건", () => {
+  const stamp = { at: "2026-12-02T00:00:00.000Z", newId: () => "new" }
+  const kinds = (events: readonly VerificationEvent[]) => events.map((event) => [event.type, event.pr])
+
+  test("merge 사건만 있으면 넘길 검증이 없는 것으로 본다", () => {
+    assert.equal(hasVerification([merge(1, "attempt")]), false)
+    assert.equal(hasVerification([merge(1, "attempt"), request(1)]), true)
+  })
+
+  test("이 맥의 순서를 지키고 처음 보는 사건만 뒤에 붙이며, 비어 있던 PR 번호를 채운다", () => {
+    const [asked, tried] = [request(null), merge(1, "failed")]
+    const got = receiveEvents([asked, tried], [{ ...asked, pr: 1 }, pass(1, V)], stamp)
+    assert.deepEqual(kinds(got), [
+      ["request", 1],
+      ["merge", 1],
+      ["result", 1],
+    ])
+  })
+
+  test("받은 담당자가 진행 중이면 PR 이 없어도 중단하고, 끝난 검증이나 이미 받은 담당자는 그대로 둔다", () => {
+    const waiting = [request(null), assign(null)]
+    assert.deepEqual(kinds(receiveEvents([], waiting, stamp)).at(-1), ["stopped", null])
+    assert.equal(receiveEvents(waiting, waiting, stamp).length, 2)
+    assert.equal(receiveEvents([], [...running, pass(1, V)], stamp).length, 3)
+  })
+})
 
 describe("검증 상태 계산", () => {
   test("사건 순서마다 설계의 상태 표대로 상태가 정해진다", () => {
@@ -79,6 +106,33 @@ describe("머지를 막는 이유", () => {
     assert.equal(verifiedCommit(running, 1), null)
     assert.equal(verifiedCommit([...running, pass(1, V), fail(1, V, "r1", "found")], 1), null)
     assert.equal(verifiedCommit(null, 1), null)
+  })
+})
+
+describe("PR 연결", () => {
+  // 도우미 사건의 시각은 2026-12-01 이다
+  const pull = (number: number, over: Partial<BranchPull> = {}): BranchPull => ({ number, open: true, closedAt: null, fork: false, ...over })
+  const closed = (number: number, closedAt: string) => pull(number, { open: false, closedAt })
+  const linked = (events: VerificationEvent[], pulls: BranchPull[], ids = events.map((event) => event.id)) => linkEvents(events, pulls, new Set(ids)).map((event) => event.pr)
+
+  test("사건 뒤에 닫힌 PR 까지 보고 번호가 가장 작은 PR 에 연결한다", () => {
+    assert.deepEqual(linked([request(null)], [pull(9), closed(5, "2026-12-02T00:00:00Z")]), [5])
+  })
+
+  test("사건 시각에 이미 닫혀 있던 PR 과 포크에서 온 PR 은 뺀다", () => {
+    assert.deepEqual(linked([request(null)], [closed(2, "2026-11-30T00:00:00Z"), pull(3, { fork: true }), pull(9)]), [9])
+    assert.deepEqual(linked([request(null)], [pull(3, { fork: true })]), [null])
+  })
+
+  test("같은 검증의 사건은 첫 PR 이 닫힌 뒤에 왔어도 한 PR 에만 연결한다", () => {
+    const late = { ...pass(null, V), at: "2026-12-05T00:00:00.000Z" }
+    assert.deepEqual(linked([request(null), late], [closed(5, "2026-12-02T00:00:00Z"), pull(9)]), [5, 5])
+    assert.deepEqual(linked([request(4), late], [pull(9)]), [4, 4])
+  })
+
+  test("PR 목록을 읽은 뒤 붙은 사건과 이미 번호가 있는 사건은 바꾸지 않는다", () => {
+    const [seen, later] = [request(null), request(null, "r2")]
+    assert.deepEqual(linked([seen, later, request(7, "r3")], [pull(9)], [seen.id]), [9, null, 7])
   })
 })
 

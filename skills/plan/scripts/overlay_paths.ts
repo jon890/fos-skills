@@ -25,7 +25,7 @@
 
 import { readdirSync, statSync } from "node:fs"
 import { capture, isMain, readStdin, readTextFile, ValueError, write } from "./io.ts"
-import { type Spec, parseCli, UsageError } from "./cli.ts"
+import { type Spec, parseCli, UsageError } from "./kit/cli.ts"
 import { fnmatchcase, pathParts, pyre, pyResolve } from "./pylike.ts"
 import { pyStrCompare, pyStrip } from "./kit/py.ts"
 

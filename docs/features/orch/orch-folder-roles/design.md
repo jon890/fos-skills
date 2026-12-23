@@ -233,7 +233,7 @@
 - `scripts/doctor/orch-doctor.ts`: `HANDOFF-RETIRED` 줄. `docs/data-schema.md` 의 state 표(`from-workers-moves.json`, `from-workers-moved`).
 - `scripts/spec/spec-lint.ts`, `scripts/spec/sync-common.ts`, `scripts/lib/spec.ts`(첨부 폴더), `scripts/lib/worker-spec-copy.ts`.
 - 옛 경로 거절: `scripts/board/board-approval.ts`, `scripts/worker/worker-ask.ts`, `scripts/worker/worker-report.ts`, `scripts/request/orch-request.ts`.
-- 문서: `templates/spec-common.md`, `references/replying.md`, 지시서 쓰기 안내, `references/overlay.md`, `references/cleanup.md`, `references/launch.md`.
+- 문서: `templates/spec-common.md`, `references/replying.md`, 지시서 쓰기 안내, `references/overlay.md`, `references/cleanup.md`, 띄우기 안내.
 - 테스트: 위 모듈의 테스트와 `spec-lint`, `worker-spec-copy`, `pr-handoff`, `finish-pr` 테스트의 경로. 두 맥 인계 테스트는 고치지 않는다.
 
 ### PR 3 바꿀 파일
@@ -244,5 +244,5 @@
 - 새 `scripts/loop/steps/night-log.ts` 와 루프 단계 등록, `scripts/lib/notice-digest.ts` 와 `references/waiting.md` 의 `NIGHT-LOG` 알림.
 - `docs/data-schema.md` 의 state 표(`night-log.json`, `night-log-hook/`).
 - `scripts/cleanup/steps/state.ts`: `state/night-log-hook/` 을 상태 파일 기한 목록에 더한다.
-- 문서: 새 `references/night-log.md`(기록하는 때와 아침 보고 절차), `SKILL.md` 의 0단계와 원칙, `references/replying.md` 의 사용자 결정 절, `references/overlay.md` 표.
+- 문서: 새 `references/night-log.md`(기록하는 때와 아침 보고 절차), `SKILL.md` 의 0단계와 "사용자에게 묻는 것", `references/replying.md` 의 사용자 결정 절, `references/overlay.md` 표.
 - 테스트: `night-log` 라이브러리, 명령, 훅. 변경 조각.

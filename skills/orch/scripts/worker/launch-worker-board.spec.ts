@@ -191,7 +191,7 @@ describe("before-launch 와 worker-launched", () => {
     env.ORCH_OUTPUT = "short"
     const r = await launchNew([], ["--agent", "grok", "--model", "grok-5"])
     assert.equal(r.code, 1, both(r))
-    assert.match(r.stdout, new RegExp(`^LAUNCH-WAITING-PERSON ctx_9 term_9 ${hookWt} agent-trust-workspace$`, "m"))
+    assert.match(r.stdout, new RegExp(`^LAUNCH-WAITING-PERSON ctx_9 term_9 ${hookWt} agent-trust-workspace\\. 다음: `, "m"))
     assert.match(r.stdout, /^START-FAIL /m)
     assert.doesNotMatch(r.stdout, /LAUNCHED/)
     assert.match(r.stderr, /사람의 선택을 기다린다/)
@@ -206,7 +206,11 @@ describe("before-launch 와 worker-launched", () => {
     const r = await launchNew()
     assert.equal(r.code, 1, both(r))
     assert.doesNotMatch(r.stdout, /LAUNCH-WAITING-PERSON/)
-    assert.match(r.stderr, /다시 띄우려면 --task task_9 --retry-of ctx_9 를 준다/)
+    // 명령은 하나만 낸다. --worktree 로 다시 띄우면 같은 일의 Task 가 하나 더 생긴다
+    const commands = r.stderr.split("\n").filter((line) => /^ {2}node .*launch-worker/.test(line))
+    assert.equal(commands.length, 1, r.stderr)
+    assert.ok(commands[0].includes(` --repo ${proj} --task task_9 --retry-of ctx_9 -- `), commands[0])
+    assert.doesNotMatch(commands[0], /--worktree|--name/)
     assert.equal(existsSync(file), false)
     assert.equal(readLaunch(proj, "ctx_9")?.worktree, hookWt)
     assert.equal(readLaunch(proj, "ctx_9")?.run, "run_1")

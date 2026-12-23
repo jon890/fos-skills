@@ -57,7 +57,7 @@ import { isAbsolutePath, pyre, PyRegExp, isRelativeTo, lstripPy, pathParent, pos
 import { existsSync, statSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { capture, isExpected, isMain, readTextFile as readText, ValueError, write } from "./io.ts"
-import { type Spec, parseCli, UsageError } from "./cli.ts"
+import { type Spec, parseCli, UsageError } from "./kit/cli.ts"
 import { pySplitLines, pyStrCompare, pyStrip } from "./kit/py.ts"
 import { cellsOf, hasCellSeparator, protectCodeSpanPipes, sections } from "./kit/markdown-tables.ts"
 import { parseDesignPrRows } from "./kit/design-pr-rows.ts"

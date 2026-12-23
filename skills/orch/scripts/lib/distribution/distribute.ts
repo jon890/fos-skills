@@ -15,8 +15,9 @@
 //      잠금을 푼 뒤 맥의 답을 worker 에게 전하고, 받은 가져오기 요청의 되돌림을 한다(runRelayFollowups).
 //   3. 질문, 답, 닫힘 알림, 가져오기 요청의 다시 보내기(lib/distribution/relay.ts 의 relayTick).
 //   4. 지난번에 알린 주 Run(state/relay/notice.json)과 지금 주 Run 이 다르면 답하지 않은 질문의 카드를 지금 주 Run 으로 옮기고 다시 알린다(renotice).
-//   5. GitHub 에 닿는 틱이면 코디네이터 터미널이 바뀐 것을 아직 받지 못한 상대에게 알리고(lib/distribution/address-notice.ts), 장부를 새로 만든 뒤 처음이면 다시 만든다.
-//   알림: HANDOFF-RECEIVED/HANDOFF-DONE/HANDOFF-ADDRESS/HANDOFF-RETURN-FAILED/HANDOFF-PULL-*, RELAY-QUESTION/RELAY-ANSWER/RELAY-FOLLOWUP/RELAY-CLOSED/RELAY-LATE/
+//   5. GitHub 에 닿는 틱이면 독립 검증 기록을 넣어 보낸 인계(직접 넘긴 것도)에 회신이 없는지 보고 한 번 알린다(noteNoReplies). 다시 보내지는 않는다.
+//   6. GitHub 에 닿는 틱이면 코디네이터 터미널이 바뀐 것을 아직 받지 못한 상대에게 알리고(lib/distribution/address-notice.ts), 장부를 새로 만든 뒤 처음이면 다시 만든다.
+//   알림: HANDOFF-NO-REPLY <항목> <인계 번호> <글>, HANDOFF-RECEIVED/HANDOFF-DONE/HANDOFF-ADDRESS/HANDOFF-RETURN-FAILED/HANDOFF-PULL-*, RELAY-QUESTION/RELAY-ANSWER/RELAY-FOLLOWUP/RELAY-CLOSED/RELAY-LATE/
 //   RELAY-UNREACHABLE/RELAY-UNACKED/RELAY-DELIVERED/RELAY-WAIT, ADDRESS-NOTICE.
 // 넘기는 순서: 지시서를 읽어 비공개 낱말이면 알리고 멈춤 → 장부에 예약 → 이슈가 없으면 만들고 맡는다 → 읽을 수 있는 지시서 본문을 specs 칸으로 인계 송신 → 인계 기록이 남았으면 그 기능의 대기 항목을 지운다.
 //   기록이 남기 전에 실패하면 예약을 지우고 대기 항목을 둔다. 기록이 남은 뒤의 실패는 4 의 다시 보내기가 이어 간다.
@@ -38,6 +39,7 @@ import {
   pickInstance,
   repoDistribute,
   retryAction,
+  RETRY_MS,
   specLocalRefs,
   summaryHead,
   summaryText,
@@ -58,7 +60,7 @@ import { ghRepoVisibility } from "../github/gh.ts"
 import { github } from "../github/port.ts"
 import { git, mainCheckout } from "../git.ts"
 import { dropReservation, editLedger, endByHandoff, openCounts, openRow, openRows, readLedger, recordSend, RESERVE_STALE_MS, type EndReason, type Ledger, type LedgerRow } from "./handoff-ledger.ts"
-import { activeHandoff, lockFile, readRecord, readRecords, recordedAtOf, SUMMARY_MAX, summaryProblem, writeRecord, type HandoffRecord } from "./handoff-records.ts"
+import { activeHandoff, lockFile, noReplyDue, readRecord, readRecords, recordedAtOf, SUMMARY_MAX, summaryProblem, writeRecord, type HandoffRecord } from "./handoff-records.ts"
 import { ensureIssueForDistribution, featureRepoOf, repoKey } from "../board/issues.ts"
 import { dropLaunchWaitsOfItem, editLaunchWaits, launchWaits } from "../launch/launch-queue.ts"
 import { distributeSettings } from "../machine/machine-config.ts"
@@ -248,6 +250,7 @@ const NOTICE_KINDS = new Set([
   "HANDOFF-ADDRESS",
   "HANDOFF-RETURN-FAILED",
   "HANDOFF-PULL-RECEIVED",
+  "HANDOFF-VERIFICATION-WAIT",
   "HANDOFF-PULL-RESENT",
   "HANDOFF-PULL-UNANSWERED",
   "RELAY-QUESTION",
@@ -318,6 +321,7 @@ export async function relaySyncTick(repo: string, run: string, deps: Deps & { of
   })
   collectLines(ticked, notices, log)
   if (offline) return notices
+  await noteNoReplies(repo, now, notices)
   // 지금 코디네이터 터미널을 아직 알리지 않은 상대(시작 때 보내지 못했거나 그 뒤에 기능이 걸린 상대)에게 알린다. 실패 줄은 같은 이유를 틱마다 알리지 않게 기록에만 남긴다
   for (const line of notifyAddress(repo, process.env.ORCA_TERMINAL_HANDLE, (url) => issueClosed(repo, url))) {
     log(line)
@@ -327,13 +331,34 @@ export async function relaySyncTick(repo: string, run: string, deps: Deps & { of
   return notices
 }
 
+// 독립 검증 기록을 넣어 보낸 인계(v2)의 회신 없음 알림. 옛 버전의 상대는 이 메시지를 버리고도 알리지 않는다. 분배 설정과 관계없이 돌고, 방금 받은 회신을 처리한 뒤에 본다
+async function noteNoReplies(repo: string, now: number, notices: Notice[]): Promise<void> {
+  if (!readRecords(repo).some((record) => noReplyDue(record, now, RETRY_MS))) return
+  await locked(lockFile(repo), () => {
+    for (const record of readRecords(repo)) {
+      if (!noReplyDue(record, now, RETRY_MS)) continue
+      record.noticedAt = new Date(now).toISOString()
+      writeRecord(repo, record)
+      notices.push({
+        kind: "HANDOFF-NO-REPLY",
+        text: `${record.item} ${record.id} ${record.peer.environment} 가 독립 검증 기록이 든 인계에 회신하지 않았다. 옛 버전의 orch 는 이 메시지를 받지 않고, 새 버전도 기록을 저장하지 못하면 맡지 않는다. 다음: 그 인스턴스의 플러그인을 업데이트하고 HANDOFF-VERIFICATION-WAIT 알림이 있는지 확인한 뒤 \`orch board handoff ${record.item} --on ${record.peer.environment}\` 로 다시 보낸다`,
+      })
+    }
+  })
+}
+
 // 루프가 넘긴 인계에 회신이 없으면 한 번 다시 보내고, 그래도 없으면 한 번 알린다. 시각 칸은 저장소 인계 잠금 안에서 다시 읽고 고친다
 async function retrySends(env: Env, now: number, notices: Notice[], log: (line: string) => void): Promise<void> {
   const time = (value: string | undefined) => (value ? Date.parse(value) : null)
-  const due = (record: HandoffRecord) =>
-    record.role !== "send" || record.state === "preparing"
-      ? null
-      : retryAction({ auto: record.auto === true, done: record.state === "done", recordedAt: recordedAtOf(record), retriedAt: time(record.retriedAt), noticedAt: time(record.noticedAt) }, now)
+  const due = (record: HandoffRecord) => {
+    if (record.role !== "send" || record.state === "preparing") return null
+    const action = retryAction(
+      { auto: record.auto === true, done: record.state === "done", recordedAt: recordedAtOf(record), retriedAt: time(record.retriedAt), noticedAt: time(record.noticedAt) },
+      now,
+    )
+    // 검증 기록을 넣은 인계의 알림은 noteNoReplies 가 낸다
+    return action === "notice" && record.messageVersion === 2 ? null : action
+  }
   for (const seen of readRecords(env.repo)) {
     if (!due(seen)) continue
     await locked(lockFile(env.repo), () => {

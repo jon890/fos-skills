@@ -142,7 +142,7 @@ describe("검증이 끝나지 않은 PR", () => {
     const unlinked = setup(t)
     putRecord(unlinked.root, "feat", [request(null)])
     const u = await unlinked.run({ "1": pr() }, "1")
-    assert.match(u.stdout, /아직 PR 에 연결되지 않았다/, both(u))
+    assert.match(u.stdout, /독립 검증을 기다린다/, both(u))
     assert.equal(merged(unlinked, "1"), false)
   })
 

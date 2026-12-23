@@ -287,7 +287,7 @@ describe("띄우기 전 확인", () => {
   test("등급의 조합과 다른 인자를 주면 고칠 줄을 내고 옛 worker 를 건드리지 않는다", async () => {
     const r = await relaunch([], ["--agent", "claude", "--model", "claude-opus-5-5", "--effort", "high"])
     assert.equal(r.code, 1, r.out)
-    assert.match(r.stdout, new RegExp(`^RELAUNCH-FIX ${spec}:5 worker 선택: \`claude\` \`claude-opus-5-5\` effort \`high\`\\. 행: impl-explore\\. 이유: 테스트\\.$`, "m"))
+    assert.match(r.stdout, new RegExp(`^RELAUNCH-FIX ${spec}:5 worker 선택: \`claude\` \`claude-opus-5-5\` effort \`high\`\\. 행: impl-explore\\. 이유: 테스트\\. 다음: `, "m"))
     assert.deepEqual(touched(orcaCalls()), [])
     assert.ok(!existsSync(holdFile()))
   })

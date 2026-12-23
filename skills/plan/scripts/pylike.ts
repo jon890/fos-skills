@@ -15,7 +15,7 @@
 
 import { type Dirent, lstatSync, readdirSync, readlinkSync, statSync } from "node:fs"
 import { dirname } from "node:path"
-import { PY_SPACE } from "./kit/py.ts"
+import { PY_SPACE, pyRepr as reprText } from "./kit/py.ts"
 
 const SPACE_AT_START = new RegExp(`^${PY_SPACE}+`)
 
@@ -424,29 +424,13 @@ export function pyRepr(value: unknown): string {
   if (value === true) return "True"
   if (value === false) return "False"
   if (typeof value === "number") return String(value)
-  if (typeof value === "string") return reprString(value)
+  if (typeof value === "string") return reprText(value)
   if (Array.isArray(value)) return `[${value.map(pyRepr).join(", ")}]`
   if (typeof value === "object")
     return `{${Object.entries(value)
-      .map(([k, v]) => `${reprString(k)}: ${pyRepr(v)}`)
+      .map(([k, v]) => `${reprText(k)}: ${pyRepr(v)}`)
       .join(", ")}}`
   return String(value)
-}
-
-function reprString(text: string): string {
-  const quote = text.includes("'") && !text.includes('"') ? '"' : "'"
-  let out = ""
-  for (const ch of text) {
-    const code = ch.codePointAt(0)!
-    if (ch === "\\") out += "\\\\"
-    else if (ch === quote) out += `\\${quote}`
-    else if (ch === "\n") out += "\\n"
-    else if (ch === "\r") out += "\\r"
-    else if (ch === "\t") out += "\\t"
-    else if (code < 0x20 || code === 0x7f) out += `\\x${code.toString(16).padStart(2, "0")}`
-    else out += ch
-  }
-  return `${quote}${out}${quote}`
 }
 
 export function pyStrAny(value: unknown): string {

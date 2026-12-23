@@ -448,3 +448,31 @@ test("통과한 PR 의 base 를 받지 못하거나 기록이 깨졌으면 머�
   const broken = await verificationOf(repo, github(), gitOnly())
   assert.deepEqual([broken.reasons[0].kind, broken.reasons[0].stage], ["verification", "merge"])
 })
+
+test("브랜치만 적은 검증은 그 브랜치에서 처음 연 PR 을 막고, PR 목록은 연결할 때 한 번만 읽는다", async (t) => {
+  const repo = setup(t)
+  putRecord(join(repo, ".orch"), "feat/x", [request(null)])
+  const memory = github({ headRefName: "feat/x", state: "OPEN", closedAt: null, isCrossRepository: false })
+  const first = await verificationOf(repo, memory, gitOnly())
+  assert.equal(first.reasons[0].code, "verification-waiting")
+  await verificationOf(repo, memory, gitOnly())
+  assert.deepEqual(portCalls(memory), ["pulls.list"])
+})
+
+test("닫힌 PR 의 검증은 같은 브랜치 이름으로 새로 연 PR 을 막지 않는다", async (t) => {
+  const repo = setup(t)
+  putRecord(join(repo, ".orch"), "feat/x", [request(null)])
+  const memory = github({ headRefName: "feat/x", state: "OPEN", closedAt: null, isCrossRepository: false })
+  memory.state.prs["3"] = { headRefName: "feat/x", state: "CLOSED", closedAt: "2026-12-02T00:00:00Z", isCrossRepository: false }
+  const got = await verificationOf(repo, memory, gitOnly())
+  assert.deepEqual(got.reasons, [])
+})
+
+test("연결할 PR 을 조회하지 못하면 통과로 보지 않고 막는다", async (t) => {
+  const repo = setup(t)
+  putRecord(join(repo, ".orch"), "feat/x", [request(null)])
+  // 닫힌 시각이 없는 닫힌 PR 이라 처음 연 PR 을 정할 수 없다
+  const memory = github({ headRefName: "feat/x", state: "CLOSED", isCrossRepository: false })
+  const got = await verificationOf(repo, memory, gitOnly())
+  assert.deepEqual([got.reasons[0].code, got.reasons[0].stage], ["verification-lookup", "merge"])
+})

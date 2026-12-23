@@ -35,7 +35,7 @@
 
 import { mkdirSync, writeFileSync } from "node:fs"
 import { isMain, write } from "./io.ts"
-import { type Spec, parseCli, UsageError } from "./cli.ts"
+import { type Spec, parseCli, UsageError } from "../../../modules/kit/cli.ts"
 import { pyHead, pyJson, pyStrCompare, pyStrip } from "../../../modules/kit/py.ts"
 import { DateError, defaultProjectsDir, insideGitWorktree, isSubagent, iterMessages, iterSessionFiles, parseSince, redact, sessionId, shortId } from "./session_log.ts"
 import { isDir, parsePyInt, pjoin, pyPath, pyre } from "./pylike.ts"

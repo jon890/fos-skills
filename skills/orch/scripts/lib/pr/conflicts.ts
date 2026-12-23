@@ -44,6 +44,7 @@ import { contractSettings, mergeContracts, onlyContracts } from "./contract-merg
 import { conflicts, git } from "../git.ts"
 import { oneLine } from "../output.ts"
 import type { RunOptions } from "../proc.ts"
+import { splitNext } from "../help/next.ts"
 import { github, jsonResult } from "../github/port.ts"
 import { makeParent, pathOf } from "../paths.ts"
 import { LIVE_DISPATCH } from "../worker/workers.ts"
@@ -358,7 +359,7 @@ export async function resolveConflict(args: {
   if (verdict.kind === "orphan") return orphaned(out, number, `${dispatch} 에 보낼 수 없다(send-to-worker 종료 코드 3). 새 worker 는 띄우지 않는다`, worker, false)
   if (verdict.kind === "blocked") return orphaned(out, number, verdict.line, worker, false)
   if (verdict.kind === "stalled") {
-    const reason = `${verdict.line.replace(/^STALLED-START /, "")} 사용자 판단 필요`
+    const reason = `${splitNext(verdict.line).head.replace(/^STALLED-START /, "")} 사용자 판단 필요`
     out(`CONFLICT-STALLED ${number} ${reason}`)
     return { kind: "record", value: dispatch, action: "stalled", worker, reason }
   }

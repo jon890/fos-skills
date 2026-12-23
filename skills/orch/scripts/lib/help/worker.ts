@@ -1,6 +1,8 @@
 // worker 묶음의 도움말. 코디네이터가 worker 를 띄우고 답하고 이어 맡기는 명령과, worker 가 묻고 보고하는 명령이다.
-// 출력 줄과 내부 동작은 scripts/worker/ 의 각 파일 머리 주석에 둔다.
+// 띄우기 출력의 `다음:` 규칙도 여기 둔다. 출력 줄의 뜻과 내부 동작은 scripts/worker/ 의 각 파일 머리 주석에 있다.
 import type { HelpDoc } from "./format.ts"
+import { nextAction, withNext } from "./next.ts"
+import type { NextRule } from "./next.ts"
 
 const REPO: [string, string] = ["--repo", "대상 저장소(기본 주 checkout)"]
 const RUN: [string, string] = ["--run", "Run(기본 이 터미널의 Run)"]
@@ -13,20 +15,36 @@ const ACKS: [string, string][] = [
 ]
 const WATCH: [string, string] = ["--watch", "시작을 지켜볼 초"]
 
+// `orch worker --help` 의 동작 목록 뒤에 붙는 글. 명령 여럿을 이어서 쓰는 순서다
+export const WORKER_GUIDE = `띄운 결과
+  LAUNCH-EFFECTIVE 가 실제 모델이다. candidateOverride 는 한도 등으로 바꾼 이유, generation 은 새 세대나 계정이 받는 세대로 바꾼 기록이다.
+끊긴 worker 다시 띄우기
+  1. 끊겼으면 resume, 한도로 멈췄으면 relaunch 가 먼저다. relaunch 전에도 2, 3 을 하고, 4 와 5 는 relaunch 가 대신한다.
+  2. 워크트리의 git log 와 git status 로 남은 커밋과 변경을 본다. 변경은 버리지 않는다.
+  3. 지시서에 「재개」 절을 더한다. 끝난 커밋, 남은 변경, 다음 할 일, 앞 worker 의 회신과 사용자 결정을 옮겨 적는다. 새 worker 는 앞 대화를 모른다. 임시 폴더를 가리키지 않는다.
+  4. \`orca orchestration task-list --run <Run> --json\` 의 Task 상태로 고른다. launch 에는 --spec 을 함께 주고, 커밋 안 된 변경을 이어받으면 --dirty-ack <이유> 도 준다.
+     ready: launch --task <Task>
+     failed, blocked: launch --task <Task> --retry-of <마지막 dispatch>
+     dispatched: 띄우지 않고 send. 사용자가 포기하기로 했을 때만 worker-abandon 하고, 에이전트가 멈췄고 Task 가 ready 인지 본 뒤 띄운다.
+  5. 새 worker 가 뜬 뒤 옛 dispatch 를 \`orca orchestration worker-release --dispatch <id>\` 로 닫는다. 닫히지 않으면 references/cleanup.md 의 「worker 터미널을 닫는 기본 경로」 를 따른다.
+  다시 띄우지 않으면 \`orca orchestration task-update --id <Task> --status failed --result cancelled\`.
+`
+
 export const LAUNCH: HelpDoc = {
   command: "orch worker launch",
-  purpose: "지시서를 검사하고 워크트리를 만들어 worker 를 띄운다. 후속 지시는 orch worker send --spec, 끊긴 worker 는 orch worker resume 이 먼저다.",
+  purpose:
+    "지시서를 검사하고 워크트리를 만들어 worker 를 띄운다. 후속 지시는 orch worker send --spec, 끊긴 worker 는 orch worker resume 이 먼저다. `--` 뒤를 비우면 지시서 worker 칸의 조합으로 띄운다. 칸과 다른 조합은 거부한다.",
   args: "--spec <지시서> (--name <이름> | --worktree <폴더> | --task <Task>) [옵션] [-- <worker 인자>]",
   options: [
     ["--spec", "지시서 파일"],
     ["--name, --base", "새 워크트리 이름, 갈라낼 브랜치"],
     ["--worktree", "기존 워크트리에서 띄운다"],
-    ["--resume-remote", "원격의 같은 브랜치를 이어받는다"],
+    ["--resume-remote", "지시서의 branch 가 원격에 이미 있을 때 이어받는다"],
     ["--task", "있는 Task 를 다시 띄운다"],
     ["--retry-of", "실패한 dispatch. --task 와 함께"],
     ["--origin, --continued-from", "returned 나 stopped, 이어받는 앞 dispatch"],
     ["--limited-provider", "이번에 건너뛸 제공자"],
-    ["--no-pr", "PR 없는 일로 기록한다"],
+    ["--no-pr", "PR 없는 일로 기록한다. 다시 띄울 때도 준다"],
     ["--preflight", "검사만 한다. --task 와 함께"],
     WATCH,
     ...ACKS,
@@ -108,10 +126,18 @@ export const ASK: HelpDoc = {
 
 export const ADOPT: HelpDoc = {
   command: "orch worker adopt",
-  purpose: "이전 세션에서 떨어진 worker 터미널을 찾는다. 목록을 검토한 뒤 이어받을 것만 --apply 한다.",
+  purpose:
+    "이전 세션에서 떨어진 worker 터미널을 찾는다. 목록을 검토한 뒤 이어받을 것만 --apply 한다. LIMITED(한도로 멈춤)와 RESTART(재부팅으로 끊김)는 아래 줄의 명령을 부른다. 사용자가 이미 계정을 바꿨으면 LIMITED 도 orch worker resume 으로 이어 간다.",
   args: "[--apply <터미널> [--spec <지시서>]] [옵션]",
-  options: [["--apply", "이 Run 에 연결할 터미널"], ["--spec", "그 worker 의 지시서"], ["--json", "JSON 으로 낸다"], RUN, REPO, NOT_MAIN],
-  exit: "0 목록이나 연결 성공, 1 실패, 2 사용법 오류, 3 직접 이어받아야 한다",
+  options: [
+    ["--apply", "이 Run 에 연결할 터미널. 원래 허락 범위와 막힌 결정을 먼저 본다"],
+    ["--spec", "그 worker 의 지시서. SESSION 줄의 specs 가 하나가 아니면 그 브랜치의 것을 고른다"],
+    ["--json", "JSON 으로 낸다"],
+    RUN,
+    REPO,
+    NOT_MAIN,
+  ],
+  exit: "0 목록이나 연결 성공, 1 실패(남은 터미널과 Task 를 확인하고 자동으로 다시 하지 않는다), 2 사용법 오류, 3 연결하지 않았다(출력의 이유와 `다음:` 을 따른다)",
 }
 
 export const PAUSE: HelpDoc = {
@@ -133,9 +159,10 @@ export const UNPAUSE: HelpDoc = {
 
 export const RESUME: HelpDoc = {
   command: "orch worker resume",
-  purpose: "끊기거나 한도로 멈춘 worker 의 앞 세션을 같은 워크트리에서 이어 띄운다. 실패하면 출력의 NEXT 를 따른다. 제공자를 바꾸려면 orch worker relaunch.",
+  purpose:
+    "끊기거나 한도로 멈춘 worker 의 앞 세션을 같은 워크트리에서 이어 띄운다. 앞 대화가 남아 지시서를 고치지 않는다. claude 와 codex 만 되고, Codex 는 같은 계정에서만 이어진다. 2분 넘게 걸릴 수 있으니 Bash 도구의 timeout 을 300000 으로 주고 전경으로 부른다. 실패하면 같은 명령을 되풀이하지 말고 출력의 NEXT 를 따른다. 한도 때문에 계정을 바꿔 달라고 하지 않는다. 제공자를 바꾸려면 orch worker relaunch.",
   args: "--dispatch <id> [옵션]",
-  options: [DISPATCH, ["--timeout-ms", "세션이 뜨기를 기다릴 시간"], ["--run", "Run(기본 그 dispatch 의 Run)"], REPO, NOT_MAIN],
+  options: [DISPATCH, ["--timeout-ms", "세션이 뜨기를 기다릴 시간(기본 100000)"], ["--run", "Run(기본 그 dispatch 의 Run)"], REPO, NOT_MAIN],
   exit: "0 이어 띄웠거나 대기 목록에 넣었다, 2 사용법 오류, 그 밖은 이어지지 않았다",
 }
 
@@ -144,7 +171,7 @@ export const WAIT_LIST: HelpDoc = {
   purpose: "자리나 메모리를 기다리는 띄우기 목록을 낸다. 자리가 나면 루프가 띄운다.",
   args: "[--json] [--repo DIR]",
   options: [["--json", "JSON 으로 낸다"], REPO],
-  exit: "0 성공, 1 읽기 실패",
+  exit: "0 성공, 1 읽기 실패. 출력에 나온 파일을 다른 이름으로 옮기고, 그 안에서 아직 필요한 요청만 다시 띄운다",
 }
 
 export const WAIT_DROP: HelpDoc = {
@@ -158,7 +185,7 @@ export const WAIT_DROP: HelpDoc = {
 export const RELAUNCH: HelpDoc = {
   command: "orch worker relaunch",
   purpose:
-    "한도에 걸린 worker 를 같은 워크트리와 Task 로 다음 제공자에서 다시 띄운다. 먼저 남은 커밋과 변경을 보고 지시서에 이어서 할 일을 적는다. 사용자에게는 묻지 않고 바꾼 결과만 알린다. 쓸 제공자가 없다고 거부될 때만 풀리는 시각을 알린다(사용자 결정 2026-12-18).",
+    "한도에 걸린 worker 를 같은 워크트리와 Task 로 다음 제공자에서 다시 띄운다. 먼저 남은 커밋과 변경을 보고 지시서에 이어서 할 일을 적는다. worker-release 를 먼저 하지 않는다. 워크트리와 지시서가 정리될 수 있다. 사용자에게는 묻지 않고 바꾼 결과만 알린다. 쓸 제공자가 없다고 거부될 때만 풀리는 시각을 알린다(사용자 결정 2026-12-18).",
   args: "--dispatch <id> [옵션] [-- --agent <에이전트> --model <모델> [--effort <effort>]]",
   options: [
     DISPATCH,
@@ -209,7 +236,7 @@ export const DENY: HelpDoc = {
 export const LINK_PROFILE: HelpDoc = {
   command: "orch worker link-profile",
   purpose:
-    "Claude 프로필의 설정을 기준 프로필에 맞춘다. 기본은 미리보기다. 자동 모드 허용(autoMode.allow)은 워크트리 설정에서 먹지 않으므로 대상 프로필의 사용자 settings.json 에 저장소를 한정해 둔다.",
+    "Claude 프로필의 설정을 기준 프로필에 맞춘다. 기본은 미리보기다. 맞춘 뒤 그 계정의 Claude 세션을 다시 시작한다. 자동 모드 허용(autoMode.allow)은 워크트리 설정에서 먹지 않으므로 대상 프로필의 사용자 settings.json 에 저장소를 한정해 둔다.",
   args: "[<대상>] [옵션]",
   options: [
     ["--from", "기준 프로필"],
@@ -247,4 +274,51 @@ export const WORKER_HELP: Record<string, HelpDoc> = {
   "worker deny": DENY,
   "worker link-profile": LINK_PROFILE,
   "worker limit-clear": LIMIT_CLEAR,
+}
+
+// ---- 띄우기 출력의 할 일 -----------------------------------------------------------------------------------------
+
+// 첫 화면의 신뢰 창. 사람이 고르면 Orca 가 지시를 넣어 일이 이어진다
+const TRUST =
+  "신뢰는 대신 승인하지 않고 사용자에게 묻는다. 사용자가 그 터미널에서 고르거나, 승인받은 뒤 `orca terminal send --terminal <터미널 id> --enter` 를 부른다(변수로 적으면 훅이 막는다). 고르면 일이 이어지므로 새로 띄우지 않는다. 사용자가 거절하면 `orca orchestration worker-release --dispatch <id>` 로 닫고 claude 로 다시 띄운다"
+const REJOIN = "그 뒤 `orca terminal wait --for tui-idle` 로 입력 대기를 확인하고, 같은 --task 에 `-- --terminal <터미널>` 로 붙인다(Task 가 failed, blocked 면 --retry-of 도 준다)"
+
+const LAUNCH_RULES: NextRule[] = [
+  [/^LAUNCH-QUEUED (\S+)/, (m) => `다시 부르지 않는다. 차례가 되면 상주 루프가 띄우고 결과를 알린다. 목록은 \`orch worker wait-list\`, 빼려면 \`orch worker wait-drop ${m[1]}\``],
+  [
+    /^STALLED-START (\S+)/,
+    (m) =>
+      `끝났다고 보지 않는다. \`orca orchestration worker-show --dispatch ${m[1]}\` 의 lastFailure 와 \`orca terminal read\` 의 화면을 보고, 다시 띄울지 사용자에게 묻는다. 그 전에는 abandon 하거나 다시 띄우지 않는다. 다시 띄우는 순서는 \`orch worker --help\`. 화면이 신뢰 확인 창이면 ${TRUST}`,
+  ],
+  [/^LAUNCH-WAITING-PERSON /, TRUST],
+  [/^START-FAIL [\s\S]*agent-trust-workspace/, TRUST],
+  [/^START-FAIL [\s\S]*agent-update-prompt/, `\`orca terminal read\` 로 화면을 보고 업데이트를 건너뛰는 선택지를 고른 뒤 사용자에게 알린다. ${REJOIN}`],
+  [/^START-FAIL [\s\S]*agent-hooks-review-prompt/, `사용자에게 그 Codex 홈에서 hook 을 검토하게 한다. 대신 신뢰하지 않는다. ${REJOIN}. 기다리지 않으려면 같은 등급의 claude 로 다시 띄운다`],
+  [
+    /^START-FAIL [\s\S]*consumer_fenced/,
+    "launch 에 `--run <Run>` 을 붙여 다시 부른다. `--name` 으로 띄웠으면 워크트리가 이미 있으므로 `--name`, `--base` 대신 `--worktree <만든 경로>` 를 준다. 그래도 거절되면 다른 터미널이 그 Run 을 쥔 것이다. `orca orchestration run-list` 로 살아 있는 다른 Run 을 보고, `run-use` 가 그 Run 들의 메일을 끊는다고 알려 사용자가 고른 뒤에만 `orca orchestration run-use --id <Run>` 을 부른다",
+  ],
+  [
+    /^START-FAIL [\s\S]*agent_readiness/,
+    '새 Task 로 띄우지 않는다. 뒤에 RELAUNCH-FAIL 이 나오면 원인만 고치고 그 줄의 NEXT 를 따른다. codex 면 `~/Library/Application Support/orca/codex-accounts/*/home/config.toml` 맨 위의 `check_for_update_on_startup = false` 와 [tui] 절의 `terminal_title = ["app-name", "run-state", "project-name"]` 을 본다. 빠졌으면 더하고, 있는데도 실패하면 지시서 worker 칸을 다른 모델로 고친다. 그 뒤 사용자에게 묻지 않고 같은 Task 를 --task 로 다시 띄운다(Task 가 failed, blocked 면 --retry-of 도 준다)',
+  ],
+  [
+    /^START-FAIL /,
+    "새 Task 로 띄우지 않는다. 뒤에 RELAUNCH-FAIL 이 나오면 원인만 고치고 그 줄의 NEXT 를 따른다. 실패 단계와 남은 자원을 보고 원인을 고친 뒤, dispatch 가 있으면 같은 Task 를 --task 로 다시 띄운다(Task 가 failed, blocked 면 --retry-of 도 준다)",
+  ],
+  [/^COMMIT-CHECK-SKIP (?:주 checkout|원격 환경)/, ""],
+  [/^COMMIT-CHECK-FAIL 앞서 건 훅/, "그 워크트리에서 `git config --worktree --unset core.hooksPath` 로 푼다"],
+  [/^COMMIT-CHECK-(?:SKIP|FAIL) /, "worker 는 그대로 뜨지만 그 커밋은 한국어와 비공개 낱말 검사를 받지 않는다. 이유를 고치면 그 워크트리에 다음에 띄울 때 걸린다"],
+  [
+    /^SSH-AGENT-SHELL /,
+    "기존 Task 를 다시 띄웠으면 이 사용법을 worker 에게 보낸다. worker 의 git push 가 `Permission denied (publickey)` 로 막히면 `ssh …` 자리에 `git push -u origin HEAD` 를 넣어 부르게 하고, 또 막히면 같은 자리에 `orch doctor` 를 넣어 확인하게 한다",
+  ],
+  [/^HOOK-KEPT /, '사용자에게 전해 `CODEX_HOME="<그 홈>" codex` 를 열어 hook 을 검토하게 한다. 대신 신뢰하지 않는다'],
+  [/^USAGE-DEPLETED /, "사용자에게 크레딧을 사라고 하지 않는다"],
+  [/^RELAUNCH-FIX /, "지시서를 그 값으로 고치고 같은 명령을 다시 부른다. 행의 후보가 아니면 후보 밖을 고른 이유(새 형식은 `worker.outside`)도 적는다"],
+]
+
+// 띄우기 출력 한 줄. 할 일이 없으면 그대로 돌려준다. JSON 을 다시 읽는 LAUNCH-EFFECTIVE 와 경로로 끝나는 LAUNCHED 에는 규칙을 두지 않는다
+export function launchNext(line: string): string {
+  return withNext(line, nextAction(line, LAUNCH_RULES) || null)
 }

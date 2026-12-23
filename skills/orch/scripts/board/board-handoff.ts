@@ -16,6 +16,8 @@
 //   브랜치 없는 인계: 항목에 브랜치가 없거나, 그 브랜치가 GitHub 에도 로컬(브랜치, 워크트리)에도 없으면 브랜치 없이 보낸다. 받는 쪽이 만든다.
 //     로컬에만 있고 push 하지 않은 브랜치는 지금처럼 거절한다.
 //   넘김 장부: 기록을 남기면 머신 폴더의 넘김 장부(lib/distribution/handoff-ledger.ts)에 적는다. 사람이 직접 넘긴 인계도 인스턴스별 상한에 센다.
+//   독립 검증: 넘길 브랜치(항목, worker 줄, 함께 보내는 지시서, 머지되지 않은 PR 줄)의 검증 기록을 메시지에 넣는다. 그 목록을 인계 기록에 먼저 저장하고 브랜치마다 잠금 안에서 읽는다.
+//     PR 줄의 브랜치를 찾지 못하거나, 기록을 읽지 못하거나, 기록에 비공개 낱말이 있으면 보내지 않는다. 머지 큐가 적은 merge 사건만 있으면 넣지 않는다(메시지는 v1 그대로다).
 // --prepare: 인계 준비 표시다. 인계 기록을 preparing 상태로 만들고 보드 handoff 칸에 번호를 적는다. 이슈 댓글과 메시지는 보내지 않는다.
 //   상주 루프의 되돌리기와 다시 띄우기가 이 표시를 보고 멈춘다(lib/distribution/handoff-records.ts 의 activeHandoff). 표시를 단 뒤 worker 를 끝내고
 //   같은 명령에 --summary 를 붙이면 그 기록의 번호로 송신을 이어 간다. --prepare --cancel 은 preparing 기록만 지운다.
@@ -34,7 +36,7 @@
 //      송신에 성공하면 받은 기록에 pullDoneAt 을 적는다.
 //      push 하기 전에 origin 에 없는 커밋 전부(worker 가 이미 만든 커밋 포함)의 메시지, 파일 이름, 더한 줄을 비공개 낱말 검사에 넣는다.
 //   4, 5 의 커밋, 검사, push 가 실패하면 워크트리와 준비 표시를 그대로 두고 원래 맥에 `[orch 되돌림 실패]` 메시지로 실패 이유 낱말만 보낸다.
-//   같은 이유는 한 번만 보낸다(받은 기록의 pullFailedReason). 커밋과 push 실패는 다음 --sync 가 이어 가고, 비공개 낱말과 목록 없음은 사람이 원격 세션에서 푼다.
+//   같은 이유는 한 번만 보낸다(받은 기록의 pullFailedReason). 커밋과 push 실패, 독립 검증 기록을 보내지 못한 실패(그 기록의 비공개 낱말 포함)는 다음 --sync 가 이어 가고, 진행 중 변경의 비공개 낱말과 목록 없음은 사람이 원격 세션에서 푼다.
 // 상대 알아보기: 머신 정책의 저장소 규칙이 `match: "environment"` 인 상대는 보낸 쪽 터미널이 아니라 장치 이름(peers[].devices)으로 알아본다.
 //   그 상대의 회신은 기록에 적힌 코디네이터 주소와 지금 주소가 달라도 받는다. 그 밖의 상대는 지금처럼 터미널 주소로 대조한다.
 // 주소 변경: --sync 는 `[orch 주소 변경]` 메시지도 처리한다. 환경으로 알아보는 상대의 장치에서 왔으면 저장소 경계 설정의 그 상대 coordinator 와
@@ -47,6 +49,7 @@
 //   되돌아온 인계를 받은 맥은 그 기능의 질문 기록과 승인 카드를 닫는다.
 //   보낸 쪽은 다른 맥 꼴(`<handle> on <장치 이름>`)이고 handle 이 등록한 상대 코디네이터여야 한다(lib/distribution/handoff-records.ts remoteSender).
 //   요청: 저장소, 받는 맥, 보낸 코디네이터, 브랜치 끝을 확인하고 같은 이슈의 항목을 이어 쓰거나 새로 올린 뒤 맡음 댓글을 달고 회신한다.
+//     요청에 독립 검증 기록이 있으면 항목을 올리기 전에 저장한다(lib/verification/store.ts). 저장하지 못하면 맡지 않고 다음 --sync 에서 다시 받는다.
 //     브랜치 없는 인계(branch 와 commit 이 `-`)는 브랜치 확인을 건너뛰고 항목만 올린다.
 //     맡은 뒤 이슈 기록(lib/board/issues.ts)에 그 이슈를 연결 상태로 적어, 항목이 끝날 때 이슈 추적의 닫기 규칙이 이슈를 닫게 한다.
 //     이 맥이 넘겼던 이슈가 돌아오면 받은 기록에 returned 를 적고 넘김 장부의 그 줄을 끝낸다.
@@ -67,6 +70,7 @@
 //   HANDOFF-WAIT <항목|번호> <이유>, HANDOFF-REFUSED <이유>, HANDOFF-SKIP <메시지 id> <이유>, 끝 줄 HANDOFF-SYNC <처리한 수>,
 //   HANDOFF-STOPPED <항목> <워크트리>, HANDOFF-WIP <항목> <커밋>, HANDOFF-RETURN-FAILED <항목> <번호> <이유>(보낸 쪽과 받은 쪽 모두),
 //   HANDOFF-ADDRESS <상대 id> <옛 주소> <새 주소>, HANDOFF-PR-ROWS <항목> <설계 표로 맞춘 줄 또는 지시서에서 뺀 이유>,
+//   HANDOFF-VERIFICATION-WAIT <번호> <브랜치와 저장하지 못한 이유>,
 //   HANDOFF-STAGE <항목> <만든 기능 단계 줄 또는 만들지 못한 이유>, HANDOFF-PULL <항목> <번호> <환경>, HANDOFF-PULL-RECEIVED <항목> <번호>,
 //   질문 전달의 RELAY-* 줄(lib/distribution/relay.ts 머리 주석).
 // 종료 코드: 0 성공(--sync 는 기다리는 일이 있어도 0), 1 송신을 거절했거나 보내지 못했다, 2 사용법 오류
@@ -82,7 +86,14 @@ import { assignee, claimContext, claimIssue, claimText, ClaimError, handOverIssu
 import { senderOf } from "../core/message-fields.ts"
 import { featureStageOfLine, featureStageText, parseFeatureStages } from "../core/feature-stages.ts"
 import { prRowsOf } from "../../../../modules/work-board/pr-rows.ts"
+import { boardWorkerRows } from "../core/board-workers.ts"
+import { hasVerification } from "../core/verification.ts"
+import type { BranchRecord } from "../core/verification.ts"
 import { locked } from "../lib/flock.ts"
+import { github } from "../lib/github/port.ts"
+import { launchBranch } from "../lib/spec/spec.ts"
+import { branchOfPull, readVerification, receiveVerification, unlinkedBranches, withVerificationLock } from "../lib/verification/store.ts"
+import { launchWaits } from "../lib/launch/launch-queue.ts"
 import { readLaunch } from "../lib/launch/launched.ts"
 import { git } from "../lib/git.ts"
 import { endByHandoff, openRows, readLedger, recordSend } from "../lib/distribution/handoff-ledger.ts"
@@ -103,6 +114,7 @@ import {
   readRecords,
   readNoticed,
   readSeen,
+  reclaimVerification,
   recordedAtOf,
   remoteSender,
   removeRecord,
@@ -118,6 +130,7 @@ import {
   type HandoffRecord,
   type Peer,
   type ReturnReason,
+  type VerificationTarget,
 } from "../lib/distribution/handoff-records.ts"
 import { adoptLinkedIssue, readIssues, repoKey } from "../lib/board/issues.ts"
 import { issueKey } from "../core/issue-text.ts"
@@ -129,7 +142,7 @@ import { ensure } from "../lib/paths.ts"
 import { tableOfDocs } from "../lib/board/design-table.ts"
 import { commonFile } from "../lib/spec/common-document.ts"
 import { deleteSpecFrontmatter, readSpecFrontmatter, retargetReceivedSpec } from "../lib/spec/spec-frontmatter.ts"
-import { diffFindings, findingsText, messageFindings, nameFindings, readListedWords, readPrivateWords, stagedDiff, stagedNames } from "../lib/private-words.ts"
+import { diffFindings, findingsText, mask, matchedEntry, messageFindings, nameFindings, readListedWords, readPrivateWords, stagedDiff, stagedNames } from "../lib/private-words.ts"
 import { stopWorker } from "../lib/worker/workers.ts"
 
 const USAGE =
@@ -252,6 +265,96 @@ function checkRepo(repo: string, issueUrl: string): void {
   if (!issue || !here || issue.repo.toLowerCase() !== here) throw new Refused(`이슈 저장소(${issue?.repo ?? issueUrl})가 이 저장소의 origin(${here ?? "읽지 못함"})과 다르다`)
 }
 
+// ---- 독립 검증 기록 ----
+
+// 검증 기록을 함께 넘길 브랜치. 인계 메시지의 브랜치는 하나뿐이고 push 하지 않은 브랜치는 비어 있어, 항목에서 아는 브랜치를 모두 모은다
+function verificationTargets(env: Env, item: Record<string, unknown>, specs: readonly string[]): VerificationTarget[] {
+  const found = new Map<string, Set<number>>()
+  const add = (branch: unknown, pr?: number) => {
+    if (typeof branch !== "string" || !branch) return
+    const prs = found.get(branch) ?? new Set<number>()
+    if (pr !== undefined) prs.add(pr)
+    found.set(branch, prs)
+  }
+  add(item.branch)
+  for (const row of boardWorkerRows(item)) add(row.branch)
+  for (const branch of waitingBranches(env, item)) add(branch)
+  for (const text of specs) {
+    const read = launchBranch(text)
+    if ("branch" in read) add(read.branch)
+  }
+  const here = repoKey(env.repo)
+  for (const pr of prRowsOf(item).flatMap((row) => row.prs)) {
+    if (pr.merged || !Number.isInteger(pr.number) || pr.number < 1) continue
+    if (pr.repo && repoKey(pr.repo) !== here) {
+      const branch = branchOfPull(pr.repo, pr.number)
+      const read = branch === null ? null : readVerification(pr.repo, branch)
+      if (read && (!read.ok || hasVerification(read.events ?? []))) throw new Refused(`다른 저장소의 PR ${pr.number} 에 독립 검증 기록이 있다. 그 기록은 함께 넘어가지 않아 보내지 않는다`)
+      continue
+    }
+    add(branchOfPull(env.repo, pr.number) ?? pullBranch(env.repo, pr.number), pr.number)
+  }
+  return [...found].map(([branch, prs]) => ({ branch, prs: [...prs] }))
+}
+
+// 띄우기를 기다리는 지시서의 브랜치. 아직 보드에 없다. 지시서나 그 브랜치 줄을 읽지 못하면, PR 이 열리기 전에 맡긴 검증이 이 저장소에 하나라도 있을 때 보내지 않는다
+function waitingBranches(env: Env, item: Record<string, unknown>): string[] {
+  const files = launchWaits(env.repo).flatMap((wait) => (wait.item === item.id && wait.spec ? [wait.spec] : []))
+  return files.flatMap((file) => {
+    try {
+      const read = launchBranch(readFileSync(file, "utf8"))
+      if ("branch" in read) return [read.branch]
+    } catch {
+      /* 아래에서 읽지 못한 것으로 다룬다 */
+    }
+    const [branch] = unlinkedBranches(env.repo)
+    if (branch) throw new Refused(`띄우기를 기다리는 지시서(${file})의 브랜치를 읽지 못했다. ${branch} 의 독립 검증이 이 기능의 것인지 알 수 없어 보내지 않는다`)
+    return []
+  })
+}
+
+function pullBranch(repo: string, pr: number): string {
+  const got = github().pulls.viewJson(pr, "headRefName", { cwd: repo })
+  const branch = got.ok ? got.value.headRefName : null
+  if (typeof branch !== "string" || !branch) throw new Refused(`PR ${pr} 의 브랜치를 읽지 못했다. 독립 검증 기록이 빠질 수 있어 보내지 않는다`)
+  return branch
+}
+
+// 넘길 검증 기록. 잠금 안에서 읽어 쓰는 중인 사건을 놓치지 않는다. 사건의 이유와 근거는 사람이 쓴 글이고 메시지에서는 인코딩돼 경계 검사가 보지 못하므로 여기서 비공개 낱말을 본다
+function verificationsOf(repo: string, targets: readonly VerificationTarget[]): BranchRecord[] {
+  const records: BranchRecord[] = []
+  for (const { branch } of targets) {
+    let events: BranchRecord["events"]
+    try {
+      events = withVerificationLock(repo, branch, (record) => record.events ?? [])
+    } catch (e) {
+      throw new Refused(`${branch} 의 독립 검증 기록을 읽지 못해 보내지 않는다: ${(e as Error).message}`)
+    }
+    if (!hasVerification(events)) continue
+    const words = readPrivateWords()
+    if (matchedEntry(branch, words) !== null) throw new Refused(`함께 넘길 브랜치 이름(${mask(branch, words)})에 비공개 낱말이 있어 보내지 않는다`)
+    if (matchedEntry(JSON.stringify(events), words) !== null) throw new Refused(`${branch} 의 독립 검증 기록에 비공개 낱말이 있어 보내지 않는다`)
+    records.push({ branch, events })
+  }
+  return records
+}
+
+// 받은 검증 기록을 저장한다. 하나라도 저장하지 못하면 false 다. 앞에서 저장한 브랜치는 다시 받아도 바뀌지 않는다
+function saveVerifications(env: Env, m: HandoffMessage, messageId: string): boolean {
+  for (const { branch, events } of m.verifications ?? []) {
+    try {
+      receiveVerification(env.repo, branch, events)
+    } catch (e) {
+      // 틱마다 다시 실패할 수 있어 첫 실패만 알림 줄로 낸다
+      const key = `${messageId}:verification`
+      say(`${noticed.has(key) ? "HANDOFF-WAIT" : "HANDOFF-VERIFICATION-WAIT"} ${m.id} ${branch} 의 독립 검증 기록을 저장하지 못해 맡지 않았다: ${(e as Error).message}. 다음 --sync 에서 다시 받는다`)
+      noticed.add(key)
+      return false
+    }
+  }
+  return true
+}
+
 // ---- 송신 ----
 
 export type SendResult = { code: 0 | 1; id: string | null }
@@ -288,6 +391,9 @@ export function sendHandoff(env: Env, itemId: string, on: string, summary: strin
     const link = readIssues(env.repo).items[itemId]
     const fromTask = link?.source === "task" && issueKey(link.issue) === issueKey(item.issue)
     const specs = opts.specs?.filter((text) => text !== "")
+    const targets = verificationTargets(env, item, specs ?? [])
+    // 보낼 수 없는 기록이면 인계 기록을 남기기 전에 멈춘다. 기록이 남으면 이 맥에서 그 검증을 더 적지 못한다
+    verificationsOf(env.repo, targets)
     record = {
       version: 1,
       id: record?.id ?? newHandoffId(),
@@ -305,9 +411,12 @@ export function sendHandoff(env: Env, itemId: string, on: string, summary: strin
       updatedAt: "",
       ...(fromTask ? { issueSource: "task" } : {}),
       ...(specs && specs.length > 0 ? { specs } : {}),
+      ...(targets.length > 0 ? { verificationTargets: targets } : {}),
     }
     writeRecord(env.repo, record)
   }
+  // 사람이 다시 보냈으면 이번에도 회신이 없을 때 다시 알린다
+  if (!opts.auto && record.messageVersion === 2) delete record.noticedAt
   try {
     // 장부에 적지 못하면 상한을 세지 못한다. 넘김 댓글과 전송 전에 멈춘다
     recordSend({ instance: peer.id, repo: repoKey(env.repo), item: itemId, issue: record.issue, handoff: record.id })
@@ -321,6 +430,19 @@ export function sendHandoff(env: Env, itemId: string, on: string, summary: strin
 
 // 기록이 남은 인계의 넘김 댓글, 보드 표시, 전송. 다시 보내기도 같은 길이다
 function deliver(env: Env, record: HandoffRecord, itemId: string, ctx: ClaimContext): 0 | 1 {
+  // 옛 버전이 만든 기록에는 목록이 없다
+  if (!record.verificationTargets) {
+    const targets = verificationTargets(env, findItem(env, itemId) ?? {}, record.specs ?? [])
+    if (targets.length > 0) {
+      record.verificationTargets = targets
+      writeRecord(env.repo, record)
+    }
+  }
+  const verifications = verificationsOf(env.repo, record.verificationTargets ?? [])
+  if (verifications.length > 0) {
+    record.messageVersion = 2
+    record.verifiedBranches = verifications.map((v) => v.branch)
+  }
   // 재시도에서 받는 맥이 이미 맡았으면 넘김 댓글 없이 요청만 다시 보낸다
   const now = readClaims(ctx).state
   const taken = !now.pending && now.holder?.mac === env.peer.id
@@ -341,12 +463,15 @@ function deliver(env: Env, record: HandoffRecord, itemId: string, ctx: ClaimCont
     summary: record.summary,
     ...(record.specs && record.specs.length > 0 ? { specs: record.specs } : {}),
     ...(rows.length > 0 ? { rows } : {}),
+    ...(verifications.length > 0 ? { verifications } : {}),
   })
   if (!sent.ok) {
+    if (record.messageVersion === 2) writeRecord(env.repo, record)
     say(`HANDOFF-REFUSED 인계 ${record.id} 를 보내지 못했다: ${sent.error}. 원본과 기록은 남았다. 같은 명령으로 다시 보낸다`)
     return 1
   }
   record.state = "sent"
+  if (record.messageVersion === 2) record.sentAt = new Date().toISOString()
   writeRecord(env.repo, record)
   say(`HANDOFF-SENT ${itemId} ${record.id} ${env.peer.environment}`)
   return 0
@@ -495,6 +620,13 @@ export function returnHandoff(env: Env, itemId: string, runId: string | undefine
   const sending = activeSend(env.repo, issue, itemId)
   if (sending && sending.state !== "preparing") return done(sendHandoff(env, itemId, peer.id, undefined).code)
   if (unattended() && readListedWords().length === 0) return fail("no-word-list", "")
+  // worker 를 멈추기 전에 검증 기록을 보낼 수 있는지 본다
+  try {
+    verificationsOf(env.repo, verificationTargets(env, item, []))
+  } catch (e) {
+    if (!(e instanceof Refused)) throw e
+    return fail("verification", e.message)
+  }
   if (!sending) prepareHandoff(env, itemId, peer.id, false)
   for (const row of (Array.isArray(item.workers) ? (item.workers as Array<Record<string, unknown>>) : []).filter((r) => r.status === "working")) {
     const dispatch = typeof row.dispatch === "string" ? row.dispatch : null
@@ -708,6 +840,8 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
   }
   if (issue.repo.toLowerCase() !== here) return skip(messageId, `이슈 저장소(${issue.repo})가 이 저장소의 origin(${here})과 다르다`)
   if (record) {
+    if (!saveVerifications(env, m, messageId)) return "retry"
+    if (m.verifications) record.verifiedBranches = m.verifications.map((v) => v.branch)
     if (!record.messages.includes(messageId)) record.messages.push(messageId)
     writeRecord(env.repo, record)
     adoptReceivedSpecs(env, record, m)
@@ -738,6 +872,8 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
       return "retry"
     }
   }
+  // 항목을 올리고 맡기 전에 저장한다. 기록 없이 맡으면 검증이 끝나지 않은 PR 을 이 맥이 머지한다
+  if (!saveVerifications(env, m, messageId)) return "retry"
   const itemId = existing ? String(existing.id) : freeItemId(env, `issue-${issue.number}`)
   record = {
     version: 1,
@@ -752,6 +888,7 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
     commit: m.commit,
     summary: m.summary,
     messages: [messageId],
+    ...(m.verifications ? { verifiedBranches: m.verifications.map((v) => v.branch) } : {}),
     ...(sentBefore.length > 0 ? { returned: true } : {}),
     updatedAt: "",
   }
@@ -770,7 +907,8 @@ function closeReturnedSends(env: Env, record: HandoffRecord): void {
     if (sent.role !== "send" || sent.state === "preparing" || issueKey(sent.issue) !== issueKey(record.issue)) continue
     endByHandoff(sent.id, "returned")
     for (const line of closeRelaysOfHandoff(env, sent.id)) say(line)
-    if (sent.state === "done" && (!sent.pullRequestedAt || sent.pullSettledAt)) continue
+    const reclaimed = reclaimVerification(sent)
+    if (sent.state === "done" && (!sent.pullRequestedAt || sent.pullSettledAt) && !reclaimed) continue
     sent.state = "done"
     sent.note ??= `인계 ${record.id} 로 되돌아왔다`
     if (sent.pullRequestedAt && !sent.pullSettledAt) sent.pullSettledAt = new Date().toISOString()
@@ -1078,7 +1216,7 @@ export async function runRelayFollowups(env: Env, runId: string, opts: { relayOn
   if (opts.relayOnly) return
   for (const record of readRecords(env.repo)) {
     if (record.role !== "receive" || !record.pullRequestedAt || record.pullDoneAt) continue
-    if (record.pullFailedReason && record.pullFailedReason !== "commit" && record.pullFailedReason !== "push") continue
+    if (record.pullFailedReason === "private-words" || record.pullFailedReason === "no-word-list") continue
     const done = await locked(lockFile(env.repo), () =>
       captured(() => {
         // 잠금 밖에서 읽은 목록이라, 겹친 다른 --sync 가 이미 마쳤는지 잠금 안에서 다시 본다

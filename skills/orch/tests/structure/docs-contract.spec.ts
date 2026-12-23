@@ -13,6 +13,7 @@ import { readSelectionTable } from "../../scripts/lib/accounts/limit-table.ts"
 import { openPrSnapshotArgs } from "../../scripts/lib/github/gh-open-prs.ts"
 import { COMMANDS } from "../../scripts/lib/commands.ts"
 import { DIGEST_KINDS } from "../../scripts/lib/coordinator/notice-digest.ts"
+import { GROUP_GUIDE } from "../../scripts/lib/help/index.ts"
 import { hasNotice, noticeNext } from "../../scripts/lib/help/notices.ts"
 import { check } from "../../../../export-only-skills/korean-check/scripts/check-readability.ts"
 
@@ -53,8 +54,8 @@ test("보드 안내는 파일 직접 수정 대신 등록된 상태·단계 명�
 
 // 공용 스킬은 팀 저장소로 내보내므로 orch 이름을 쓰지 않는다. 보드 승인은 orch 가 소유하고 공용 스킬은 외부 승인 도구와 채팅만 안내한다.
 test("보드 승인은 orch 가 소유하고 content-preview 와 spec 은 orch 를 부르지 않는다", () => {
-  const owner = read("SKILL.md")
-  for (const word of ["`orch board approval add`", "(`post`)", "(`spec`)"]) assert.ok(owner.includes(word), `orch SKILL.md 가 보드 승인의 ${word} 를 소유하지 않는다`)
+  assert.ok(read("SKILL.md").includes("`orch board approval add`"), "orch SKILL.md 가 보드 승인을 먼저 올리게 하지 않는다")
+  for (const word of ["(post)", "(spec)"]) assert.ok(GROUP_GUIDE["board approval"].includes(word), `orch 의 승인 안내가 ${word} 를 소유하지 않는다`)
   const callers: [string, string, string][] = [
     ["content-preview", join(ORCH, "..", "..", "export-only-skills", "content-preview", "SKILL.md"), "`--kind post`"],
     ["spec", join(ORCH, "..", "spec", "SKILL.md"), "`--kind spec`"],
@@ -207,7 +208,7 @@ test("공통 지시서는 worker 가 이유 없이 기준 브랜치를 합치지
 test("공통 지시서의 스킬 문서 경로에 설치본을 찾을 스킬 이름이 있다", () => {
   const common = read("templates", "spec-common.md")
   assert.doesNotMatch(common, /`(?:\.\.\/)?references\/|\]\(\.\.\/references\//)
-  for (const name of ["feature-loop", "launch", "verification"]) {
+  for (const name of ["feature-loop", "verification"]) {
     assert.ok(common.includes(`\`skills/orch/references/${name}.md\``), name)
   }
   const paths = common.matchAll(/`(skills\/[\w-]+\/references\/[\w-]+\.md)`/g)

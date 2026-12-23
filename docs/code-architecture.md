@@ -30,7 +30,7 @@
 | `extensions/work-board/` | 보드 확장 기능과 그 전용 훅, 명령, 테스트 |
 | `types/` | 확장 기능이 타입 검사에 쓰는 선언 |
 | `modules/` | 여러 영역의 테스트와 코드가 함께 쓰는 공용 모듈. 스킬이 아니다. 팀 저장소로 내보내지 않는다 |
-| `modules/kit/` | 옛 Python 명령과 같은 글자를 내는 실행용 helper(argparse 꼴 옵션 펼치기, `str.splitlines` 같은 Python 꼴)와 진입 파일이 함께 쓰는 코드(직접 실행됐는지 확인하는 `is-main.ts`, 출력과 자식 실행을 맡는 `io.ts`, 임시 파일에 쓰고 이름을 바꾸는 `atomic-write.ts`, 마크다운 코드 블록을 가르는 `code-fence.ts`). 바로 import 하는 곳과 복사본을 두는 곳은 아래 "저장소 실행 규칙" 절의 import 범위가 정한다(설계 [`features/repo/node-runtime/design.md`](features/repo/node-runtime/design.md) "공통 꼴 모듈 kit") |
+| `modules/kit/` | 옛 Python 명령과 같은 글자를 내는 실행용 helper(argparse 꼴 옵션 펼치기, `str.splitlines` 같은 Python 꼴)와 진입 파일이 함께 쓰는 코드(직접 실행됐는지 확인하는 `is-main.ts`, 출력과 자식 실행을 맡는 `io.ts`, 임시 파일에 쓰고 이름을 바꾸는 `atomic-write.ts`, 마크다운 코드 블록을 가르는 `code-fence.ts`, 옵션과 위치 인자를 argparse 처럼 읽는 `cli.ts`). 바로 import 하는 곳과 복사본을 두는 곳은 아래 "저장소 실행 규칙" 절의 import 범위가 정한다(설계 [`features/repo/node-runtime/design.md`](features/repo/node-runtime/design.md) "공통 꼴 모듈 kit") |
 | `modules/work-board/` | orch 와 work-board 가 사용하는 보드 항목의 형식, 줄 지문, 기본 파일 위치, 보드 저장소(`store.ts`)와 보드 동작(`ops.ts`) |
 | `modules/file-lock.ts` | 보드와 orch 상태 파일에서 함께 쓰는 파일 잠금 |
 | `modules/testkit/` | 테스트용 helper. 이 저장소의 테스트만 쓴다 |
@@ -305,10 +305,10 @@ orch 명령은 보드 편집 명령을 띄우지 않고 `store.ts` 의 함수를
 
 | 문서 | 소유하는 것 | 두지 않는 것 |
 | --- | --- | --- |
-| `skills/orch/SKILL.md` | 단계, 통과 조건, 원칙 | 옵션 설명, 스크립트 동작 |
+| `skills/orch/SKILL.md` | 단계, 끝나는 조건, 사용자에게 물을 것, 하지 않을 것 | 옵션 설명, 스크립트 동작 |
 | `skills/orch/references/<단계>.md` | CLI 를 실행해도 알 수 없는 것. 명령 전에 모르면 잘못 행동하는 규칙, 사용자에게 알릴 것, 스크립트가 다루지 않는 수동 경로 | 머리 주석의 반복, 모델 행동 관측을 이유로 단 문장 |
 | `skills/orch/references/hooks.md` | 이벤트를 고르는 법과 핸들러 예시 | 입력 필드 표. `lib/coordinator/events.ts` 머리 주석이 소유한다 |
-| `--help`(원본 `scripts/lib/help/`) | 용도 한 줄, 사용법, 옵션의 뜻과 기본값, 종료 코드 | 내부 동작 |
+| `--help`(원본 `scripts/lib/help/`) | 용도 한 줄, 사용법, 옵션의 뜻과 기본값, 종료 코드, 묶음마다의 안내(승인 순서, Run 고르기), 용어 | 내부 동작 |
 | 명령 출력 | 판정 줄과, 이어서 할 일이 있으면 `다음: <할 일>`(`scripts/lib/help/next.ts`) | 사용법 전체 |
 | 스크립트 머리 주석 | 판정과 내부 동작. 도움말을 옮기지 않은 묶음은 사용법, 옵션, 종료 코드도 | 다른 스크립트의 동작, 도움말의 사본 |
 | `skills/orch/templates/spec-common.md` | 모든 worker 에게 같은 규칙의 유일한 원본. 저장소에 복사하지 않고 띄울 때 `lib/spec/common-document.ts` 가 합친다. `{{...}}` 는 `worker.common` 설정으로 채우는 값만 | Run 마다 바뀌는 값, 허락. 허락은 지시서 머리의 `permissions` 가 소유한다(옛 줄 형식은 `허락:` 줄) |

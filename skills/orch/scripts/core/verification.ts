@@ -88,9 +88,9 @@ const sameAssignee = (a: Assignee, b: Assignee | null): boolean => (a.kind === "
 
 export const isPass = (event: { verdict: string; required: string; blocking: string }): boolean => event.verdict === "pass" && event.required === "all" && event.blocking === "none"
 
-// PR 하나의 검증 상태. 그 PR 번호가 든 사건만 순서대로 읽고, 마지막에 시작한 round 의 상태를 낸다.
+// PR 하나의 검증 상태(pr 이 null 이면 아직 연결하지 않은 사건의 상태). 그 PR 번호가 든 사건만 순서대로 읽고, 마지막에 시작한 round 의 상태를 낸다.
 // 막는 지적은 round 를 넘어 남는다. 마지막 통과 뒤에 막는 지적이 있으면 새 round 의 취소도 받지 않는다
-export function verificationState(events: readonly VerificationEvent[], pr: number): VerificationState {
+export function verificationState(events: readonly VerificationEvent[], pr: number | null): VerificationState {
   const rounds = new Map<string, VerificationState>()
   let blocked = false
   for (const event of events) {
@@ -127,6 +127,56 @@ export function verificationState(events: readonly VerificationEvent[], pr: numb
 
 // PR 번호에 아직 연결하지 않은 사건이 있는가. 어느 PR 의 검증인지 몰라 그 브랜치의 PR 을 막는다
 export const hasUnlinked = (events: readonly VerificationEvent[]): boolean => events.some((event) => event.pr === null)
+
+// 그 브랜치를 head 로 둔 PR 하나. closedAt 은 머지됐거나 닫힌 시각이고 열려 있으면 null 이다
+export type BranchPull = { number: number; open: boolean; closedAt: string | null; fork: boolean }
+
+// 검증 한 번(round)이 연결된 PR. 번호가 든 첫 사건을 따른다
+function roundPulls(events: readonly VerificationEvent[]): Map<string, number> {
+  const found = new Map<string, number>()
+  for (const event of events) if ("round" in event && event.pr !== null && !found.has(event.round)) found.set(event.round, event.pr)
+  return found
+}
+
+// 번호가 없는 사건을 그 브랜치에서 처음 연 PR 에 연결한다. 포크에서 온 PR 과 사건 시각에 이미 닫혀 있던 PR 은 뺀다.
+// 같은 round 의 사건은 한 PR 에만 연결한다. 사건마다 고르면 첫 PR 이 닫힌 뒤 온 결과가 요청 없이 새 PR 에 붙어 그 PR 을 막는다.
+// ids 는 PR 목록을 읽기 전에 본 사건이다. 그 뒤에 붙은 사건은 목록이 낡았을 수 있어 그대로 둔다
+export function linkEvents(events: readonly VerificationEvent[], pulls: readonly BranchPull[], ids: ReadonlySet<string>): VerificationEvent[] {
+  const rounds = roundPulls(events)
+  return events.map((event) => {
+    if (event.pr !== null || !ids.has(event.id)) return event
+    const round = "round" in event ? event.round : null
+    const at = Date.parse(event.at)
+    const candidates = pulls.filter((pull) => !pull.fork && (pull.closedAt === null || Date.parse(pull.closedAt) > at)).map((pull) => pull.number)
+    const pr = (round === null ? undefined : rounds.get(round)) ?? (candidates.length > 0 ? Math.min(...candidates) : null)
+    if (pr === null) return event
+    if (round !== null) rounds.set(round, pr)
+    return { ...event, pr }
+  })
+}
+
+// 브랜치 하나의 기록. 맥 사이 인계 메시지에 넣는 단위다
+export type BranchRecord = { branch: string; events: VerificationEvent[] }
+
+// 다른 맥에 넘길 검증이 있는가. 머지 큐는 검증을 맡기지 않은 PR 에도 merge 사건을 적으므로 그 사건만 있는 기록은 세지 않는다
+export const hasVerification = (events: readonly VerificationEvent[]): boolean => events.some((event) => event.type !== "merge")
+
+// 다른 맥에서 받은 사건을 이 맥의 사건에 합친다. 이 맥의 순서를 지키고 처음 보는 id 만 뒤에 붙인다. 이 맥에서 연결하지 못한 사건은 받은 번호로 채운다.
+// 이번에 처음 합친 담당자가 진행 중인 검증을 맡고 있으면 중단을 적는다. 그 담당자는 이 맥에 없다. 같은 사건을 다시 받으면 이 맥에서 띄운 담당자를 멈추지 않는다
+export function receiveEvents(mine: readonly VerificationEvent[], incoming: readonly VerificationEvent[], stamp: { at: string; newId: () => string }): VerificationEvent[] {
+  const known = new Set(mine.map((event) => event.id))
+  const numbers = new Map(incoming.map((event) => [event.id, event.pr]))
+  const events = mine.map((event) => (event.pr === null ? { ...event, pr: numbers.get(event.id) ?? null } : event))
+  const added = incoming.filter((event) => !known.has(event.id))
+  events.push(...added)
+  for (const pr of new Set(events.map((event) => event.pr))) {
+    const { status, round, assignee } = verificationState(events, pr)
+    if (status !== "running" || round === null || assignee === null) continue
+    const last = events.findLast((event) => event.type === "assign" && event.pr === pr && event.round === round)
+    if (last && !known.has(last.id)) events.push({ id: stamp.newId(), at: stamp.at, type: "stopped", pr, round, assignee, reason: "기능을 다른 맥에서 넘겨받아 담당자가 이 맥에 없다" })
+  }
+  return events
+}
 
 // 통과한 검증의 커밋. 통과가 아니면 null 이다. 커밋 판정(lib/verification/commit.ts)은 이 값이 있을 때만 한다
 export function verifiedCommit(events: readonly VerificationEvent[] | null, pr: number): string | null {
