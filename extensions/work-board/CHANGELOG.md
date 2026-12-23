@@ -411,7 +411,7 @@ work-board 는 스킬이 아닌 mod 이므로 이 파일에서 변경 이력을 
 
 ## 1.13.0 (2026-11-03)
 
-- directory 소스 마켓플레이스의 플러그인도 `p` 로 갱신한다. 폴더가 main 이고 변경 없이 fast-forward 할 수 있으면 `git pull --ff-only origin main` 뒤 `/reload-plugins` 를 채운다
+- directory 소스 마켓플레이스의 플러그인도 `p` 로 갱신한다. 폴더가 main 이고 추적 파일 변경 없이 fast-forward 할 수 있으면 `git pull --ff-only origin main` 뒤 `/reload-plugins` 를 채운다
 - 등록된 폴더는 `--plugin-dir` 로 읽었어도 같은 설치본으로 보고, 아래 세 보호가 작업 중인 변경을 지킨다
 - main 이 아니거나, 고치는 중인 파일이 있거나, fast-forward 할 수 없으면 받지 않고 toast 에 이유를 보인다. 받은 뒤에는 머리 줄이 새 version 을 보인다
 
