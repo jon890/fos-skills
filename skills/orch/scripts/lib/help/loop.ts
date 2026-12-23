@@ -7,6 +7,16 @@ const REPO: [string, string] = ["--repo", "대상 저장소(기본 주 checkout)
 const RUN: [string, string] = ["--run", "Run(기본 이 터미널의 Run, 없으면 finish.run)"]
 const SPECS: [string, string] = ["--specs-dir", "정리에 넘길 지시서 폴더(기본 finish.specs_dir)"]
 
+// `orch loop --help` 의 동작 목록 뒤에 붙는 글. 루프와 worker 를 묶을 Run 을 고르는 법이다
+export const LOOP_GUIDE = `Run 고르기
+  worker 와 루프는 지금 묶인 Run 하나에 띄운다. \`orca orchestration run-current\` 로 본다.
+  비었을 때만 \`orca orchestration run-create --objective "<목표 한 문장>"\` 으로 만들고 \`orch loop start --run <Run>\` 을 부른다. 만든 Run 에는 바로 묶이므로 run-use 를 부르지 않는다.
+  consumer_fenced 로 거절되면 그 명령에 --run <Run> 을 붙인다. 그래도 거절되면 \`orca orchestration run-list\` 로 살아 있는 다른 Run 을 본다.
+  \`run-use --id <Run>\` 은 다른 Run 의 메일을 끊는다. 그렇게 알리고 사용자가 고른 뒤에만 부른다.
+worker 가 도는 동안
+  질문과 보고가 오면 Orca 가 깨우므로 따로 기다리지 않는다. 사용자와 대화 중이면 사용자 답을 먼저 한다.
+`
+
 export const LOOP_HELP: Record<string, HelpDoc> = {
   "loop start": {
     command: "orch loop start",

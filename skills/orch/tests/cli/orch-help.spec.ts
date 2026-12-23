@@ -60,6 +60,19 @@ describe("명령 도움말 진입", () => {
     assert.doesNotMatch((await help(["queue", "--help"])).stdout, /지시서 쓰기\n/)
   })
 
+  test("board approval 묶음의 --help 는 승인받고 실행하는 순서를 붙이고 board 묶음에는 붙이지 않는다", async () => {
+    const r = await help(["board", "approval", "--help"])
+    assert.equal(r.code, 0, r.stderr)
+    assert.match(r.stdout, /orch board approval add[\s\S]*\n승인받고 실행하기\n[\s\S]*APPROVAL-OK/)
+    assert.deepEqual(r.started, [])
+    assert.doesNotMatch((await help(["board", "--help"])).stdout, /승인받고 실행하기\n/)
+  })
+
+  test("loop 묶음의 --help 는 Run 고르는 법을, orch --help 는 용어를 붙인다", async () => {
+    assert.match((await help(["loop", "--help"])).stdout, /orch loop start[\s\S]*\nRun 고르기\n[\s\S]*run-create/)
+    assert.match((await help(["--help"])).stdout, /orch slot docker[\s\S]*\n용어\n  코디네이터: /)
+  })
+
   test("config 동작의 --help 는 스크립트를 띄우지 않고 도움말을 내고 0 으로 끝난다", async () => {
     const r = await help(["config", "show", "--help"])
     assert.equal(r.code, 0, r.stderr)

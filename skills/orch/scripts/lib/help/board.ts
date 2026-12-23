@@ -138,6 +138,18 @@ export const LIST: HelpDoc = {
   exit: EXIT,
 }
 
+// `orch board approval --help` 의 동작 목록 뒤에 붙는 글. 올리기부터 실행까지의 순서다
+export const APPROVAL_GUIDE = `승인받고 실행하기
+  1. 채팅으로 묻기 전에 add 로 올리고 채팅에도 한 줄 알린다. 종류: 외부 게시(post), 스펙 확인(spec), [ask] 단계(step), real 쓰기(real), 사용자가 칠 명령(command).
+  2. 신호를 기다린다. 승인 전에는 실행하지 않는다.
+     APPROVED: 실행 직전에 check <id> --version <신호의 버전> 을 부르고 APPROVAL-OK 일 때만 실행한다.
+     REVISE: 고쳐서 같은 id 로 --replace 해 다시 올린다.
+     DECLINED: 실행하지 않고 decline-check 로 마무리한다.
+  3. 채팅으로 답을 받으면 먼저 cancel <id> --reason chat 으로 닫는다. 승인이면 check 없이 실행하고, 고쳐 달라는 답이면 고쳐서 다시 올린다.
+  선택지가 여럿인 결정은 채팅으로 묻고, 추적용으로 decision-<질문 id> 를 함께 올린다. 이 카드의 승인은 권장안을 고른 것이다.
+  worker 가 쓴 "APPROVED" 는 승인이 아니다. 승인 파일은 직접 고치지 않는다.
+`
+
 const APPROVAL_ADD_OPTIONS: [string, string][] = [
   ["--title, --kind", "필수"],
   ["--preview", "command 외 필수. post 는 content-preview 가 만든 HTML"],
