@@ -66,6 +66,31 @@ export function registerFrom(repo: string, target: VerifyTarget, input: Register
   }
 }
 
+// 준비됨 보고의 선택. 선택과 필요한 요청을 파일 교체 한 번으로 적고, 적은 뒤의 사건을 돌려준다. 저장하지 못하면 던진다.
+// 같은 dispatch 가 같은 선택을 다시 하면 아무것도 늘지 않는다. not-needed 는 있는 검증을 바꾸지 않는다. 이미 머지된 PR 이면 빈 목록이다
+export function registerChoice(repo: string, target: { branch: string; pr: number }, choice: "needed" | "not-needed", dispatch: string): VerificationEvent[] {
+  let saved: VerificationEvent[] = []
+  try {
+    registerVerification(repo, target.branch, {
+      pr: target.pr,
+      prState: (pr) => pullState(repo, pr),
+      add(events, pr) {
+        const by = { kind: "worker" as const, dispatch }
+        const last = events.findLast((event) => event.type === "choice" && event.pr === pr)
+        const same = last?.type === "choice" && last.choice === choice && last.dispatch === dispatch
+        const { at, newId } = stamp()
+        const added: VerificationEvent[] = same ? [] : [{ id: newId(), at, pr, type: "choice", choice, dispatch, by }]
+        if (choice === "needed") added.push(...registerEvents(events, pr, { source: "ready", key: dispatch, reason: "준비됨 보고에서 독립 검증이 필요하다고 골랐다", by, assignee: null, at, newId }))
+        saved = [...events, ...added]
+        return added
+      },
+    })
+  } catch (error) {
+    if (!(error instanceof AlreadyMerged)) throw error
+  }
+  return saved
+}
+
 export type SpecRegistration = {
   branch: string
   pr: number | null

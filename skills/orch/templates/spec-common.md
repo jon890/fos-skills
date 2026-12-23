@@ -187,7 +187,8 @@
 4. **게시가 막히면 묻지 않고, push 까지 한 뒤 본문 파일 경로를 `orch worker report --body` 로 보낸다.** <!-- orch-rule: post-blocked -->
    - `gh pr create` 나 `orch pr reply` 가 거부되거나, 지금 실행의 지시가 GitHub 게시를 막는다고 판단될 때다.
    - 회신이면 스레드 id 와 회신 파일 경로를 보낸다. 코디네이터가 그 파일로 연다.
-5. 리뷰 지적 처리를 마치고 `orch queue gate` 가 `GATE-OK` 로 통과하면 `orch worker report --ready <PR 번호>` 로 `준비됨 #<PR 번호>, head <40자리 SHA>` 를 보낸다. <!-- orch-rule: ready-status -->
+5. 리뷰 지적 처리를 마치고 `orch queue gate` 가 `GATE-OK` 로 통과하면 `orch worker report --ready <PR 번호> --verification needed|not-needed` 로 `준비됨 #<PR 번호>, head <40자리 SHA>` 를 보낸다. <!-- orch-rule: ready-status -->
+   - `--verification` 에는 구현하지 않은 담당자의 독립 검증이 필요한지 고른다. 검증을 요청하겠다고 했거나, 직접 확인하지 못한 요구사항이나 위험이 남았으면 `needed` 다. 등록돼 통과할 때까지 머지되지 않는다.
    - 재리뷰 상한 정책이 `coordinator` 이고 `코디네이터 확인 필요` 가 남았으면 위 `review-once` 규칙대로 `--ready` 에 사유를 붙여 보고한다.
    - 이 명령은 `merge_ready` 메일로 코디네이터를 깨운다.
    - status 로 보내지 않는다. Orca 가 진행 메모로만 남겨 코디네이터가 깨어나지 않는다.

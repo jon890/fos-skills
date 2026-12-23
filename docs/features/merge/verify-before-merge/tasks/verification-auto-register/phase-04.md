@@ -52,3 +52,4 @@ npx -y oxfmt@0.82.0 --check
 | `skills/orch/scripts/worker/worker-report.spec.ts` | 수정 |
 | `skills/orch/scripts/lib/help/worker.ts` | 수정 |
 | `skills/orch/templates/spec-common.md` | 수정 |
+| `skills/orch/scripts/lib/verification/register.ts` | 수정 |

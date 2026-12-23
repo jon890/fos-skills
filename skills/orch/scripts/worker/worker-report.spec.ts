@@ -13,6 +13,8 @@ import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { main as orch } from "../../bin/orch.ts"
 import { portCallLine } from "../../tests/fixtures/github-memory.ts"
 import { memoryOf } from "../../tests/fixtures/github-spec.ts"
+import { assign, pass, putRecord, recordEvents, request } from "../../tests/fixtures/verification-events.ts"
+import { verificationState } from "../core/verification.ts"
 import { throughEntry } from "../../tests/helpers/entry-start.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
 import { withGitHub } from "../lib/github/port.ts"
@@ -305,6 +307,78 @@ describe("worker-report", () => {
     assert.equal(r.status, 0, r.stderr)
     assert.match(r.stderr, /계획 폴더를 확인하지 못하고 보낸다\(plan_folders: origin\/main 를 받지 못했다\)/)
     assert.match(r.log, /준비됨 #42/)
+  })
+
+  describe("독립 검증 선택", () => {
+    const FACTS = { PR_FACTS: JSON.stringify({ headRefName: "feat/x", baseRefName: "main", state: "OPEN" }) }
+    const events = () => recordEvents(tmp, "feat/x")
+    const kinds = () => events().map((event) => event.type)
+    const status = () => verificationState(events(), 42).status
+    const ready = (choice: string, out = SENT, rc = 0) => report(["--ready", "42", "--head", SHA, "--verification", choice], out, rc, undefined, FACTS)
+
+    test("needed 는 선택과 검증을 등록한 뒤 보내고, 막혔다는 사실과 할 일을 낸다", async () => {
+      const r = await ready("needed")
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual([kinds(), status()], [["choice", "request"], "waiting"])
+      assert.match(r.stdout, /VERIFICATION-HOLD #42 .*다음:[\s\S]*REPORTED msg_r/)
+      assert.match(r.log, new RegExp(`준비됨 #42, head ${SHA}`))
+    })
+
+    test("not-needed 는 선택만 적고 머지를 막지 않는다", async () => {
+      const r = await ready("not-needed")
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual([kinds(), status()], [["choice"], "none"])
+      assert.doesNotMatch(r.stdout, /VERIFICATION-HOLD/)
+    })
+
+    test("not-needed 는 이미 등록된 검증을 풀지 않고 막혀 있다고 알린다", async () => {
+      putRecord(tmp, "feat/x", [request(42), assign(42)])
+      const r = await ready("not-needed")
+      assert.equal(r.status, 0, r.stderr)
+      assert.equal(status(), "running")
+      assert.match(r.stdout, /VERIFICATION-HOLD #42 독립 검증이 진행 중이다/)
+    })
+
+    test("유효한 통과가 있으면 needed 를 골라도 통과가 그대로다", async () => {
+      putRecord(tmp, "feat/x", [request(42), assign(42), pass(42, SHA)])
+      const r = await ready("needed")
+      assert.equal(r.status, 0, r.stderr)
+      assert.equal(status(), "passed")
+      assert.doesNotMatch(r.stdout, /VERIFICATION-HOLD/)
+    })
+
+    test("전송이 실패해도 기록은 남고, 같은 명령을 다시 실행하면 검증이 늘지 않은 채 보낸다", async () => {
+      assert.equal((await ready("needed", "boom", 1)).status, 2)
+      const before = events()
+      assert.equal(status(), "waiting")
+      assert.equal((await ready("needed")).status, 0)
+      assert.deepEqual(events(), before)
+    })
+
+    test("저장하지 못하면 보내지 않고 1 로 끝나며 할 일을 낸다", async () => {
+      writeFileSync(putRecord(tmp, "feat/x", []), "{")
+      const broken = await ready("needed")
+      assert.equal(broken.status, 1)
+      assert.match(broken.stderr, /저장하지 못해 준비됨을 보내지 않았다.*깨졌다[\s\S]*다음:/)
+      const unread = await report(["--ready", "42", "--head", SHA, "--verification", "needed"], SENT, 0, undefined, { VIEW_FAILS: "1" })
+      assert.equal(unread.status, 1)
+      assert.match(unread.stderr, /PR 42 의 브랜치를 읽지 못했다/)
+      assert.equal(broken.log + unread.log, "")
+    })
+
+    test("옵션이 없으면 기록을 만들지 않고 전처럼 보낸다", async () => {
+      const r = await report(["--ready", "42", "--head", SHA], SENT, 0, undefined, FACTS)
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual(events(), [])
+    })
+
+    test("모르는 값이거나 --ready 가 없으면 보내지 않고 2 다", async () => {
+      assert.equal((await ready("maybe")).status, 2)
+      const alone = await report(["--body", "x", "--verification", "needed"])
+      assert.equal(alone.status, 2)
+      assert.match(alone.stderr, /--ready 와 함께 준다/)
+      assert.equal(alone.log, "")
+    })
   })
 
   test("--body 는 둘째 줄부터 붙고 제목은 첫 줄이다", async () => {
