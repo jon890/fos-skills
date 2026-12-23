@@ -16,6 +16,7 @@ type Target = { host: string; slug: string }
 type Candidate = { pr: number; merged: number; title: string; body: string }
 const sha = (input: unknown): input is string => typeof input === "string" && /^[a-f0-9]{40}$/i.test(input)
 const timestamp = (value: unknown): number => (typeof value === "string" ? Date.parse(value) : NaN)
+// 바꾸면 이미 읽은 PR 에는 적용되지 않는다. 저장 파일(routing-corrections.json)의 이름도 바꿔 다시 읽게 한다
 const correction = /\b(?:revert(?:s|ed|ing)?|fix(?:es|ed|ing)?|bugfix|hotfix|regression|roll(?:s|ed|ing)? back|rollback)\b|되돌[림리렸]|롤백|결함\s*수정|오류\s*수정|버그\s*수정|회귀\s*수정/
 
 function refersTo(text: string, original: OriginalMerge, target: Target): boolean {
