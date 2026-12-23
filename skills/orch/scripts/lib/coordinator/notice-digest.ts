@@ -7,6 +7,7 @@
 //   LOOP-UPDATED, BOARD-AUTO, LAUNCH-WAIT-STARTED, LAUNCH-WAIT-LONG, LIMIT-CHECK, NETWORK-DOWN, NETWORK-UP 도 모은다. 코디네이터가 받은 알림의 약 40% 가
 //   이 종류였고 깨워도 할 일이 없었다(사용자 결정 2026-12-12). LOOP-UPDATED 가 들었으면 DIGEST 본문 맨 위 줄에 유휴 시간에 알아서 업데이트된다는 설명을 둔다.
 //   APPROVAL-EXPIRED(누른 뒤 기한이 지나 정리가 닫은 승인 카드)도 모은다. 카드는 이미 닫혔고 필요하면 다시 올리면 된다.
+//   CLOUD-STARTED, CLOUD-START-FAILED(클라우드 세션의 시작과 시작 실패)도 모은다. 실패한 작업은 대기 목록으로 돌아가 맥에서 기다린다.
 //   LOOP-UPDATED 만 쌓였으면 주기가 지나도 보내지 않고 들고 있는다. 할 일 없이 코디네이터와 사람을 깨우던 알림이다(사용자 결정 2026-12-14).
 //   들고 있는 것은 다른 kind 가 섞인 DIGEST, 바로 보내는 다음 알림(run-notice.ts 의 sendNotice, deliverNotice) 끝 줄, 세션 시작 때 보는 orch status 의
 //   LOOP-UPDATED-HELD 줄에 한 줄로 묶어 보인다(loopUpdateLine).
@@ -45,6 +46,8 @@ export const DIGEST_KINDS: ReadonlySet<string> = new Set([
   "NETWORK-DOWN",
   "NETWORK-UP",
   "APPROVAL-EXPIRED",
+  "CLOUD-STARTED",
+  "CLOUD-START-FAILED",
 ])
 export const RELOAD_HINT = "루프가 새 설치본으로 다시 떴다. 열린 세션은 유휴 시간에 알아서 업데이트된다"
 export const STREAK_LIMIT = 3

@@ -104,7 +104,9 @@
 //     3-3. 기능 이슈 동기화. steps/issues.ts. 이슈 만들기, 띄울 때 준비한 이슈의 보드 연결, 닫기
 //     4. 정리. steps/cleanup.ts
 //     4-1. 대화 기록 회수. steps/session-reclaim.ts
+//     4-2. 클라우드 PR 찾기. steps/cloud-prs.ts. 첫 CI 결과를 클라우드 알림에 맡기게 CI 감시 앞에 둔다
 //     5. CI 감시. steps/ci.ts
+//     5-0. 클라우드 작업 알림. steps/cloud-notices.ts. 시작, 첫 CI 결과, 기한 지남을 알린다. 열린 PR 을 읽지 못한 틱은 시작만 알린다
 //     5-1. 머지 알림. steps/merged.ts
 //     5-3. 믿는 봇의 리뷰 요청. steps/review-request.ts
 //     6. 멈춤 확인. steps/stalls.ts
@@ -188,6 +190,8 @@ import { runBotPrs } from "./steps/bot-prs.ts"
 import { watchExternalPrs } from "./steps/external-prs.ts"
 import { syncBoard } from "./steps/board.ts"
 import { checkCi } from "./steps/ci.ts"
+import { notifyClouds } from "./steps/cloud-notices.ts"
+import { findCloudPrs } from "./steps/cloud-prs.ts"
 import { sweepRuns } from "./steps/cleanup.ts"
 import { reclaimSessions } from "./steps/session-reclaim.ts"
 import { settleConflicts } from "./steps/conflicts.ts"
@@ -303,7 +307,9 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
           return 0
         }
         // 이미 읽은 PR 과 설정으로 CI 를 판정할 수 있다. 필요한 gh 조회만 실행기에서 막는다.
+        collect(state, await step("findCloudPrs", () => findCloudPrs(ctx, state)))
         collect(state, await step("checkCi", () => checkCi(ctx, state)))
+        collect(state, await step("notifyClouds", () => notifyClouds(ctx, state)))
         if (!ghTickOffline()) collect(state, await step("notifyMerged", () => notifyMerged(ctx, state)))
         if (!ghTickOffline()) collect(state, await step("requestMissingBotReviews", () => requestMissingBotReviews(ctx, state)))
         collect(state, await step("checkStalls", () => checkStalls(ctx, state)))

@@ -25,6 +25,8 @@
 //     worker 가 한도 화면이나 선택 창에 있어 보내지 못했으면(종료 코드 6) 항목에 unsent 를 두고 같은 HEAD 를 틱마다 다시 보낸다.
 //     다시 보내는 틱에 전송이 실패하거나 worker 목록을 읽지 못하면 보냈는지, worker 가 끝났는지 모르므로 unsent 를 그대로 둔다. 그동안은 로그의 CI-RESEND 만 남긴다.
 //     보내면 unsent 를 지운다. worker 가 끝났거나 보낼 실패가 없어져(취소만 남음, base 도 실패, 리뷰 한도) 그만두면 새 결과를 CI-FAILED 로 한 번 더 쓴다.
+//     클라우드 작업의 첫 CI 결과(cloud-prs.ts 가 낸 cloudFirst)는 통과든 실패든 클라우드 알림(cloud-notices.ts)이 한 번 알린다. 실패해도 worker 를 찾거나 CI-FAILED 를
+//     쓰지 않고 ci-failed 이벤트만 낸다. 그 뒤의 실패는 다른 PR 처럼 다룬다.
 //     실패한 체크가 모두 CANCELLED 면 코디네이터가 일부러 취소한 CI 일 수 있어 worker 에게 보내지 않는다. worker 결과는 `취소만 있음` 이고
 //     CI-FAILED 는 그 PR 의 worker 를 띄운 Run 에 쓴다. 리뷰 체크(queue.auto_review.review_checks)의 실패도 다른 체크처럼 worker 에게 보낸다.
 //     리뷰가 반영할 곳을 찾아 체크를 실패시킨 것이라 worker 가 고칠 일이다.
@@ -144,6 +146,7 @@ async function watchCi(
   mine: OwnPr[],
   previous: Record<string, CiEntry>,
   lookup: Lookup,
+  cloudFirst: ReadonlySet<number>,
 ): Promise<{ ci: Record<string, CiEntry>; error: string | null; stale: Set<number>; names: Map<number, string[]> }> {
   const ci: Record<string, CiEntry> = {}
   const stale = new Set<number>()
@@ -185,6 +188,9 @@ async function watchCi(
     if (entry.state === "passed") {
       log(`CI-PASSED #${pr.number} ${pr.head.slice(0, 8)}`)
       await fireCi("ci-passed", ctx, pr, judged.checks, names.names, runOfPr(ctx, pr, lookup))
+    } else if (entry.state === "failed" && cloudFirst.has(pr.number)) {
+      log(`CI-FAILED #${pr.number} 클라우드 작업의 첫 결과라 클라우드 알림이 알린다`)
+      await fireCi("ci-failed", ctx, pr, judged.checks, names.names, primaryRun(lookup))
     } else if (entry.state === "failed") {
       const failed = judged.checks.filter(failedCheck)
       // 앞 틱에 보내지 못한 같은 실패를 다시 보내는 틱인지
@@ -263,7 +269,7 @@ export async function checkCi(ctx: StepContext, state: StepState): Promise<StepR
   let ciNames: Map<number, string[]> | undefined
   if (prs.ok) {
     try {
-      const watched = await watchCi(ctx, prs.mine, ciEntries(loaded?.ci), lookup)
+      const watched = await watchCi(ctx, prs.mine, ciEntries(loaded?.ci), lookup, state.cloudFirst)
       ci = watched.ci
       ciStale = watched.stale
       ciNames = watched.names
