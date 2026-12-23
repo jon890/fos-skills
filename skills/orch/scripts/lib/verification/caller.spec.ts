@@ -94,6 +94,8 @@ describe("worker", () => {
     const w = registered(t)
     w.orca.workers = [{ dispatchId: "ctx_z", runId: "run_main", agentTerminalHandle: "term_z" }]
     assert.deepEqual(await read(w, "term_z"), { ok: true, caller: { kind: "worker", dispatches: ["ctx_z"], implementer: false } })
+    w.orca.workers = [{ runId: "run_main", agentTerminalHandle: "term_z" }]
+    await refused(w, "term_z", /맡은 dispatch 를 Orca 가 알려 주지 않았다/)
   })
 
   test("메인이 구현 워크트리에 들어가 불러도 코디네이터다", async (t) => {

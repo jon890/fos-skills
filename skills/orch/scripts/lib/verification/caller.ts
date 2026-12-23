@@ -101,7 +101,8 @@ export async function readCaller(repo: string, branch: string): Promise<CallerRe
       if (!found.ok) return { ok: false, error: `Orca 의 worker 목록을 읽지 못했다: ${found.error}` }
       const hit = found.found.get(terminal)
       if (!hit) return readCoordinator(repo)
-      dispatches = hit.dispatchId ? [hit.dispatchId] : []
+      if (!hit.dispatchId) return { ok: false, error: "이 터미널이 맡은 dispatch 를 Orca 가 알려 주지 않았다" }
+      dispatches = [hit.dispatchId]
       own = rows.filter((launch) => dispatches.includes(launch.dispatch))
     }
     return { ok: true, caller: { kind: "worker", dispatches: [...new Set(dispatches)], implementer: implemented(repo, branch, rows, own, realPath(process.cwd())) } }

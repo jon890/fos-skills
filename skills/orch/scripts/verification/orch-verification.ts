@@ -100,7 +100,14 @@ async function callerOf({ repo, target, again }: Call): Promise<VerificationCall
   throw new Refused({ text: read.error, next: read.rebind ? `이 세션이 메인일 때만 \`${read.rebind}\` 로 다시 묶고 \`${again}\`` : `이 저장소의 메인 코디네이터 터미널에서 \`${again}\`` })
 }
 
-const actorOf = (caller: VerificationCaller): VerificationActor => (caller.kind === "coordinator" ? { kind: "coordinator", run: caller.run } : { kind: "worker", dispatch: caller.dispatches[0] })
+// 한 터미널이 dispatch 여럿을 맡았으면 이 PR 의 담당으로 적힌 것을, 없으면 가장 최근 것을 적는다
+function actorOf(caller: VerificationCaller, events: readonly VerificationEvent[] = []): VerificationActor {
+  if (caller.kind === "coordinator") return { kind: "coordinator", run: caller.run }
+  const assigned = events
+    .flatMap((event) => (event.type === "assign" && event.assignee.kind === "worker" ? [event.assignee.dispatch] : []))
+    .findLast((dispatch) => caller.dispatches.includes(dispatch))
+  return { kind: "worker", dispatch: assigned ?? caller.dispatches[0] }
+}
 
 function assigneeOf({ repo, target, values }: Call, caller: VerificationCaller): Assignee | null {
   if (values["assign-self"]) {
@@ -114,7 +121,7 @@ function assigneeOf({ repo, target, values }: Call, caller: VerificationCaller):
   throw new Refused({ text: read.error, next: `구현에 쓰지 않은 터미널과 워크트리에 검증 worker 를 띄우고 \`${VERIFICATION_COMMANDS.assign(target.arg)}\`` })
 }
 
-const newEvent = (caller: VerificationCaller) => ({ id: randomUUID(), at: new Date().toISOString(), by: actorOf(caller) })
+const newEvent = (caller: VerificationCaller, events: readonly VerificationEvent[]) => ({ id: randomUUID(), at: new Date().toISOString(), by: actorOf(caller, events) })
 const say = (line: string, next: string | null = null): void => console.log(withNext(oneLine(line), next))
 
 // 새 판정을 모르는 옛 큐가 이 PR 을 갖고 있으면 알린다. 그 큐는 보류를 보지 않고 머지한다
@@ -191,7 +198,7 @@ async function result(call: Call): Promise<number> {
   const state = amend(call, (events, pr) => {
     reject(refuseResult(events, pr, caller, answers, target.arg))
     const round = verificationState(events, pr).round!
-    return { ...newEvent(caller), type: "result", pr, round, commit, ...answers, evidence: text(values, "evidence") }
+    return { ...newEvent(caller, events), type: "result", pr, round, commit, ...answers, evidence: text(values, "evidence") }
   })
   say(`VERIFICATION-RESULT ${target.arg} ${describe(state)}`, verificationNext(state, target.arg))
   return 0
@@ -203,7 +210,7 @@ async function cancel(call: Call): Promise<number> {
   amend(call, (events, pr) => {
     reject(refuseCancel(events, pr, caller, target.arg))
     const run = caller.kind === "coordinator" ? caller.run : ""
-    return { ...newEvent(caller), type: "cancel", pr, round: verificationState(events, pr).round!, cause: text(values, "cause") as "wrong" | "unneeded", reason: text(values, "reason"), run }
+    return { ...newEvent(caller, events), type: "cancel", pr, round: verificationState(events, pr).round!, cause: text(values, "cause") as "wrong" | "unneeded", reason: text(values, "reason"), run }
   })
   say(`VERIFICATION-CANCELLED ${target.arg} 이 검증으로는 더 막지 않는다`)
   return 0
