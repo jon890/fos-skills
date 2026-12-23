@@ -7,7 +7,7 @@ import { isObject } from "../../core/json.ts"
 import { loadConfig } from "../../lib/config.ts"
 import { readKeys } from "../../core/config-zone.ts"
 import { realPath, savedText } from "../../lib/fs.ts"
-import { readState, stateFile, writeState, type StateName } from "../../lib/state-layout.ts"
+import { handOverStatePath, readState, stateFile, writeState, type StateName } from "../../lib/state-layout.ts"
 import {
   dataCandidates,
   expireApprovals,
@@ -38,7 +38,7 @@ import { pruneMerged } from "../../lib/pr/pr-lookup.ts"
 import { pidFileAlive } from "../../lib/process.ts"
 import { closedPr, RETENTION_DAY_MS, lsofOpenedBy, oldFiles, queueLogCandidates, trashRetainedFile } from "../../lib/queue/queue-logs.ts"
 import { hasUnlinked, sameEvents } from "../../core/verification.ts"
-import { readVerification, verificationDir, verificationFile, withVerificationLock } from "../../lib/verification/store.ts"
+import { readVerification, verificationFile, withVerificationLock } from "../../lib/verification/store.ts"
 import { isFinished } from "../../lib/worker/worker-state.ts"
 import { migrateLegacyNotices } from "../legacy-notices.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
@@ -304,7 +304,7 @@ const VERIFICATION_DAYS = 30
 function sweepVerifications(ctx: StepContext, { now, cutoff }: { now: number; cutoff: number }, trash: (file: string) => void): void {
   const { repo, args, log } = ctx
   const verificationCutoff = now - VERIFICATION_DAYS * RETENTION_DAY_MS
-  const records = oldFiles(String(verificationDir(repo)), /^[0-9a-f]{32}\.json$/, Math.max(cutoff, verificationCutoff)).flatMap(({ file, mtime }) => {
+  const records = oldFiles(handOverStatePath(repo, "verifications"), /^[0-9a-f]{32}\.json$/, Math.max(cutoff, verificationCutoff)).flatMap(({ file, mtime }) => {
     try {
       const data: unknown = JSON.parse(readFileSync(file, "utf8"))
       const branch = isObject(data) && typeof data.branch === "string" ? data.branch : ""
@@ -346,7 +346,7 @@ async function sweepRetention(ctx: StepContext, state: StepState): Promise<void>
   const trash = (file: string, subdir: string) => trashRetainedFile(file, subdir, args.trash, args.apply, log)
   // 후보 경로는 고를 때의 자리다. 그사이 상태가 옮겨졌으면 그 자리에 파일이 없어 남고, 다음 정리가 새 자리에서 다시 고른다
   const trashState = (file: string, name: string) => writeState(repo, () => trash(file, trashFolder(name)))
-  const at = (name: StateName, ...rest: string[]) => String(stateFile(repo, name, ...rest))
+  const at = (name: StateName, ...rest: string[]) => handOverStatePath(repo, name, ...rest)
 
   for (const file of queueLogCandidates({ dir: pathOf("queue", repo), host, days: queueDays })) trash(file, "queue")
   const handoffDays = readKeys(config, "cleanup", ["handoff_days"]).handoff_days

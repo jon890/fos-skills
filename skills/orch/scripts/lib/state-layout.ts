@@ -399,6 +399,7 @@ export function stateFile(place: StatePlace, name: StateName, ...rest: string[])
     read: (work) => section(place, false, (state) => work(state.at(name, ...rest)), {}, root),
     write: (work) => section(place, true, (state) => work(state.at(name, ...rest)), {}, root),
     beside: (suffix) => stateFile(place, ...withSuffix(name, rest, suffix)),
+    // 로그와 오류 글에 보이는 용도다. 구간을 열지 못하면 이름만 내므로 파일 작업에 쓰지 않는다. 그때는 handOverStatePath 를 쓴다
     toString() {
       try {
         return handOverStatePath({ root }, name, ...rest)

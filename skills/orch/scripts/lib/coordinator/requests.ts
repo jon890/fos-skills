@@ -28,7 +28,7 @@ import { realPath } from "../fs.ts"
 import { loadFollowups } from "../advance/followups.ts"
 import { findReachableMain, runReachable } from "./main-coordinator.ts"
 import { namesIn, saveText, savedText, withLongStateLock, withStateLock } from "../fs.ts"
-import { stateFile, type StateFile } from "../state-layout.ts"
+import { handOverStatePath, stateFile, type StateFile } from "../state-layout.ts"
 import { releaseClaim, takeClaim } from "../queue/pr-claim.ts"
 import { shQuote } from "../py.ts"
 import { notifyRun } from "./run-notice.ts"
@@ -894,7 +894,7 @@ export function archivableRequests(repo: string, cutoff: number, itemDone: (item
     .flatMap((number) => {
       try {
         const record = readRequestStrict(repo, number)
-        return record && archivable(repo, record, cutoff, itemDone) ? [{ number, file: String(recordFile(repo, number)) }] : []
+        return record && archivable(repo, record, cutoff, itemDone) ? [{ number, file: handOverStatePath(repo, "requests", `${requestId(number)}.json`) }] : []
       } catch {
         // 손상된 기록은 사람이 확인하도록 남긴다
         return []

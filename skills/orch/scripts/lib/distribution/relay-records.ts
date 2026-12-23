@@ -24,7 +24,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { isRelayId, type AnswerType, type ClosedBy, type RelayKind } from "../../core/relay.ts"
 import { jsonOf, saveText, savedText } from "../fs.ts"
-import { stateFile, type StateFile } from "../state-layout.ts"
+import { handOverStatePath, stateFile, type StateFile } from "../state-layout.ts"
 
 export type RelayState = "open" | "answered" | "closed"
 export type StepMark = { number: number; mark: "auto" | "ask" | "wait" | null; condition: string | null }
@@ -123,7 +123,7 @@ export function relayCleanupCandidates(
   for (const record of readRelays(repo)) {
     if (record.state === "open" || Date.parse(record.updatedAt) > cutoff) continue
     const over = record.role === "ask" ? (record.item !== undefined && facts.itemDone(record.item)) || facts.pulled(record.handoff) : facts.handoffEnded(record.handoff)
-    if (over) out.push(String(relayFile(repo, `${record.id}.json`)))
+    if (over) out.push(handOverStatePath(repo, "relay", `${record.id}.json`))
   }
   return out
 }

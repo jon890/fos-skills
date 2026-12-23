@@ -2,7 +2,8 @@
 // 설계: docs/features/orch/state-layout/design.md 「검증 전략」의 REQ3, REQ7. 배치 판단과 구간 자체는 scripts/lib/state-layout.spec.ts 가 본다.
 // 모두 임시 폴더에서 돌고 프로세스를 띄우지 않는다. 배치는 tests/helpers/state-layouts.ts 가 바꾼다.
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
@@ -91,6 +92,29 @@ test("GitHub 조회의 캐시와 기록은 배치가 바뀐 뒤 새 위치만 �
     filesOf(join(root, "store")).filter((name) => name.endsWith(".lock")),
     [],
   )
+})
+
+test("GitHub 조회 잠금에 pid 를 쓰지 못하면 잠금을 남기지 않아 다음 조회가 기다리지 않는다", (t) => {
+  process.env.ORCH_GH_CACHE = "1"
+  const write = fs.writeFileSync
+  let failed = 0
+  const mocked = t.mock.method(fs, "writeFileSync", (...args: Parameters<typeof write>) => {
+    if (String(args[0]).endsWith("/gh/lock/pid")) {
+      failed += 1
+      throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" })
+    }
+    return write(...args)
+  })
+  syncBuiltinESMExports()
+  try {
+    const answer = local(() => budgetGh(["pr", "list", "--json", "number,title"], repo, "same", () => ({ code: 0, stdout: "답", stderr: "", timedOut: false })))
+    assert.equal(answer.stdout, "답")
+  } finally {
+    mocked.mock.restore()
+    syncBuiltinESMExports()
+  }
+  assert.ok(failed > 0)
+  assert.equal(existsSync(join(root, "state/gh/lock")), false)
 })
 
 test("조회하는 동안 배치가 바뀌어도 결과를 새 위치의 캐시에 넣고 잠금을 남기지 않는다", () => {

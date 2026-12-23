@@ -35,7 +35,7 @@ import { HOLD_MS } from "../../lib/launch/relaunch-hold.ts"
 import { LOCK } from "../../lib/launch/resume.ts"
 import { LEFTOVER, LEFTOVER_MS } from "../../lib/owner-lock.ts"
 import { alive } from "../../lib/process.ts"
-import { stateFile, writeState, type StateName } from "../../lib/state-layout.ts"
+import { handOverStatePath, stateFile, writeState, type StateName } from "../../lib/state-layout.ts"
 import { oldFiles, RETENTION_DAY_MS } from "../../lib/queue/queue-logs.ts"
 import { isFinished } from "../../lib/worker/worker-state.ts"
 import type { StepContext } from "./context.ts"
@@ -157,7 +157,7 @@ function handoffFiles(repo: string, facts: FinishedFacts): string[] {
         // 장부를 잃었거나 다른 저장소가 새로 만들었으면 보낸 기록으로 줄을 다시 만들어야 하므로 남긴다
         return synced && !open.has(record.id) && (!record.pullRequestedAt || record.pullSettledAt !== undefined)
       })
-      .map((record) => String(stateFile(repo, "handoffs", `${record.id}.json`)))
+      .map((record) => handOverStatePath(repo, "handoffs", `${record.id}.json`))
   } catch {
     return []
   }
@@ -201,7 +201,7 @@ function sweepEmpty(ctx: StepContext, cutoff: number): void {
 export async function sweepFinishedState(ctx: StepContext, facts: FinishedFacts): Promise<void> {
   const { repo, args, log } = ctx
   const { now, cutoff } = facts
-  const at = (name: StateName, ...rest: string[]) => String(stateFile(repo, name, ...rest))
+  const at = (name: StateName, ...rest: string[]) => handOverStatePath(repo, name, ...rest)
   const move = (path: string, folder: string) => {
     if (!args.apply) {
       log(`보존 기한이 지난 파일을 휴지통으로 옮길 것 ${path}`)

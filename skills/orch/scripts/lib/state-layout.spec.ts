@@ -223,6 +223,7 @@ const PATH_RULES: Array<[RegExp, string]> = [
   [/\bNAMES(?:\.state\b|\["(?:state|heavy-slot|hooks-state)"\])/, "상태 폴더 이름으로 경로를 만든다"],
   [/\b(?:join|resolve)\(.*"(?:state|store|store-gate)"/, "상태 폴더 이름으로 경로를 만든다"],
   [/["'`/}](?:state|store)\/(?:\$\{|[a-z])/, "상태 폴더 이름으로 경로를 만든다"],
+  [/\bString\(stateFile\(/, "표시용 경로를 파일 작업에 쓴다"],
   [/\bstateDir\b/, "상태 폴더 경로를 인자나 변수로 넘긴다"],
   [/\bas StateName\b/, "표에서 확인하지 않은 이름을 구간에 넘긴다"],
 ]
@@ -245,6 +246,11 @@ const HAND_OVER = new Set<string>([
   "skills/orch/scripts/lib/board-queries/board-approvals.ts",
   // perl 이 파일을 열어 flock 으로 쥔다. 쥔 채 옮겨져도 같은 파일이라 풀리지 않는다
   "skills/orch/scripts/lib/distribution/handoff-records.ts",
+  // 정리 명령이 옮길 후보다. 옮길 때 구간을 다시 열고, 그사이 상태가 옮겨졌으면 파일이 없어 남긴다
+  "skills/orch/scripts/cleanup/steps/finished-state.ts",
+  "skills/orch/scripts/cleanup/steps/state.ts",
+  "skills/orch/scripts/lib/coordinator/requests.ts",
+  "skills/orch/scripts/lib/distribution/relay-records.ts",
 ])
 
 function pathIssues(name: string, source: string): string[] {
@@ -278,6 +284,7 @@ test("경로 검사는 직접 만든 경로, 인자로 받은 상태 폴더, 표
     'join(orchDir(repo), "state/gh/logs")',
     "const file = `${root}/state/loop.json`",
     'join(root, "store", "loop")',
+    'oldFiles(String(stateFile(repo, "compact")), pattern)',
     "function sweep(stateDir: string) {",
     "readState(repo, (state) => state.at(name as StateName))",
     'readState(repo, (state) => readFileSync(state.at("no-such.json")))',

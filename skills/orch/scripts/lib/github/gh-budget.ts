@@ -223,7 +223,13 @@ function tryLock(root: string): boolean {
     }
     return false
   }
-  writeFileSync(join(lock, "pid"), String(process.pid))
+  try {
+    writeFileSync(join(lock, "pid"), String(process.pid))
+  } catch (error) {
+    // pid 가 없는 잠금은 아무도 회수하지 않는다
+    rmSync(lock, { recursive: true, force: true })
+    throw error
+  }
   return true
 }
 
