@@ -55,7 +55,7 @@ Claude 와 Codex 가 섞인 옛 PR 은 Codex 몫만 나눌 수 없어 "토큰 �
 
 ### 단가표
 
-[model-prices.md](../../../../skills/orch/references/model-prices.md)의 표 하나를 읽는다. `-` 는 받지 않는 항목이라 더하지 않고, 빈 칸이나 없는 모델은 "단가 없음" 이다. 다른 세대의 단가로 추정하지 않는다.
+[model-table.ts](../../../../skills/orch/scripts/core/model-table.ts)의 `MODEL_PRICES` 하나를 쓴다. `-` 는 받지 않는 항목이라 더하지 않고, 빈 칸이나 없는 모델은 "단가 없음" 이다. 다른 세대의 단가로 추정하지 않는다.
 
 ### 코디네이터 세션
 

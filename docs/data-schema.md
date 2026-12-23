@@ -4,7 +4,7 @@
 지금 쓰는 `.orch/` 폴더 구조는 `orch paths --help` 가, 설정 키는 `orch config show --all` 이 보이는 코드의 설명이 소유하고, 이 문서는 개편으로 바뀌는 부분만 적는다.
 아래는 개편 뒤의 계약이다([ADR-009](adr/009-orch-event-handlers.md), [ADR-040](adr/040-orch-typescript-runtime.md)).
 머지 순서 파일(`state/order.json`), 뒤처진 draft 의 base 합치기(`pipeline.update_behind_drafts`), 문서 PR 바로 머지, 배포 묶기, `ci-missing` 은 아직 구현하지 않았다.
-이 문서의 그 부분은 설계이고, 지금 동작은 `skills/orch/SKILL.md` 와 `skills/orch/references/` 가 소유한다.
+이 문서의 그 부분은 설계이고, 지금 동작은 `skills/orch/SKILL.md` 와 `orch` 의 도움말이 소유한다.
 
 ## orch 이벤트 핸들러 입력
 

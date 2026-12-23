@@ -20,7 +20,7 @@
 | 다시 연 항목 | `보드 항목 id:` 로 정한 done 항목, 또는 merged-pr 이 있고 단계가 모두 끝난 doing 항목에 새 브랜치 worker 를 띄우면 지난 줄은 완료로 두고 마일스톤 단계 전체(설정이나 지시서의 단계, 배포 단계 포함)를 다음 번호부터 붙인다 | `lib/board.ts` 42-43, 123-133, 140행 |
 | 대표 칸을 읽는 곳 | `worktree` 칸 하나로 단계를 모두 끝낸 doing 항목 닫기, 멈춘 단계 알림, 자동 진행의 바쁨 판정, 사라진 워크트리 비우기를 한다. 열린 PR 은 `pr` 칸이 비었을 때만 연결하고 `stages` 칸은 단계 종류마다 번호 하나다 | `board-sync.ts` 17-20, 325, 380, 482-494행, `skills/orch/scripts/core/movement.ts` 133-146행, `skills/orch/scripts/core/auto-advance.ts` 31-34행, `lib/board.ts` 143, 236-258행 |
 | 창의 done 항목 | done 항목에는 worker 줄을 그리지 않고, done 항목의 worker 는 「안 붙은 worker」 로 빠진다 | `register.js` 523, 1869행 |
-| 인수 검증 | 인수 검증 worker 는 PR 을 열기 전에도 돈다. 모델 선택 행은 리뷰와 검증이 `review` 하나다 | `skills/verify/SKILL.md` 의 완료 기준, `skills/orch/references/agent-selection.md` 36행 |
+| 인수 검증 | 인수 검증 worker 는 PR 을 열기 전에도 돈다. 모델 선택 행은 리뷰와 검증이 `review` 하나다 | `skills/verify/SKILL.md` 의 완료 기준, `orch routing models` 의 `review` 행 |
 
 ## 범위
 

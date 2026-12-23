@@ -7,7 +7,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { readSelectionTable } from "../../scripts/lib/accounts/limit-table.ts"
+import { MODEL_ROWS } from "../../scripts/core/model-table.ts"
 import { COMMANDS } from "../../scripts/lib/commands.ts"
 import { DIGEST_KINDS } from "../../scripts/lib/coordinator/notice-digest.ts"
 import { GROUP_GUIDE, HELP, renderHelp } from "../../scripts/lib/help/index.ts"
@@ -100,53 +100,51 @@ test("모델 비교 기록 틀은 그대로 복사해도 한국어 검사에 실
   assert.deepEqual(failures, [])
 })
 
-test("모델 비교 절차, 두 틀, evidence 비교 절은 서로 가리키고 결정값을 담는다", () => {
-  const procedure = read("references", "model-compare.md")
-  for (const link of ["../templates/spec-compare-review.md", "../templates/model-compare-record.md", "docs/features/routing/model-measurement/spec.md"]) {
-    assert.ok(procedure.includes(link), `model-compare.md 가 ${link} 를 가리키지 않는다`)
+const comment = (name: string) => /<!--([\s\S]*?)-->/.exec(read("templates", name))?.[1] ?? ""
+// 틀의 안내 주석에서 `제목` 이나 `제목:` 으로 시작하는 줄부터 빈 줄 앞까지
+const part = (text: string, title: string) => text.split(/\n\n/).find((block) => block.trimStart().startsWith(title)) ?? ""
+
+test("모델 비교의 두 틀과 evidence 비교 절은 서로 가리키고 결정값을 담는다", () => {
+  const procedure = comment("model-compare-record.md")
+  for (const link of ["templates/spec-compare-review.md", "docs/features/routing/model-measurement/spec.md", "docs/features/routing/model-measurement/evidence.md", "scripts/core/model-table.ts"]) {
+    assert.ok(procedure.includes(link), `model-compare-record.md 가 ${link} 를 가리키지 않는다`)
   }
   // 사용자 결정값(스펙 DECISION21, 22, 24)이 절차에서 빠지면 비교가 다른 기준으로 돈다
-  for (const word of ["5건", "1.5배", "2배", "3건 이상", "5건 중 1건 이하", "후보 밖: 비교", "무승부", "나쁜 건", "orch board approval add", "--lint-ack"]) {
-    assert.ok(procedure.includes(word), `model-compare.md 에 「${word}」 가 없다`)
+  for (const word of ["5건", "1.5배", "2배", "3건 이상", "5건 중 1건 이하", "무승부", "나쁜 건", "orch board approval add", "--lint-ack"]) {
+    assert.ok(procedure.includes(word), `model-compare-record.md 에 "${word}" 가 없다`)
   }
-  for (const name of ["spec-compare-review.md", "model-compare-record.md"]) {
-    assert.ok(read("templates", name).includes("skills/orch/references/model-compare.md"), `${name} 가 절차 문서를 가리키지 않는다`)
-  }
-  assert.ok(read("templates", "model-compare-record.md").includes("docs/features/routing/model-measurement/evidence.md"))
+  assert.ok(comment("spec-compare-review.md").includes("templates/model-compare-record.md"), "숨긴 리뷰 틀이 비교 절차를 가리키지 않는다")
   const evidence = section(readFileSync(join(ORCH, "..", "..", "docs", "features", "routing", "model-measurement", "evidence.md"), "utf8"), "## 같은 일 두 모델 비교").join("\n")
-  for (const link of ["skills/orch/references/model-compare.md", "skills/orch/templates/model-compare-record.md"]) assert.ok(evidence.includes(link), link)
-  assert.ok(read("references", "agent-selection.md").includes("(model-compare.md)"), "agent-selection.md 가 model-compare.md 를 가리키지 않는다")
+  assert.ok(evidence.includes("skills/orch/templates/model-compare-record.md"))
+  for (const name of ["model-compare-record.md", "spec-compare-review.md"]) assert.ok(GROUP_GUIDE.routing.includes(`templates/${name}`), `orch routing --help 가 ${name} 를 가리키지 않는다`)
 })
 
-test("모델 비교 절차는 두 worker 줄, 숨긴 리뷰, 머지, 판단 순서를 스펙 결정대로 적는다", () => {
-  const procedure = read("references", "model-compare.md")
-  // 두 줄의 문구는 절차 문서가 원본이다. 지금 모델 줄도 후보 밖 이유를 적는다
-  const launch = section(procedure, "## 두 worker 띄우기").join("\n")
-  assert.ok(launch.includes("`후보 밖: 비교, <지금 모델> 대조(사용자 결정 2026-11-20)`"), "후보 줄의 후보 밖 이유가 없다")
-  assert.ok(launch.includes("`후보 밖: 비교 기준, <후보 모델> 대조(사용자 결정 2026-11-20)`"), "지금 모델 줄의 후보 밖 이유가 없다")
+test("모델 비교 절차는 두 worker 칸, 숨긴 리뷰, 머지, 판단 순서를 스펙 결정대로 적는다", () => {
+  const procedure = comment("model-compare-record.md")
+  // 지금 모델 쪽도 후보 밖 이유를 적는다. 없으면 띄우기가 세대를 바꾼다
+  const launch = part(procedure, "두 worker 띄우기")
+  assert.ok(launch.includes("`비교, <지금 모델> 대조(사용자 결정 2026-11-20)`"), "후보 쪽의 outside 이유가 없다")
+  assert.ok(launch.includes("`비교 기준, <후보 모델> 대조(사용자 결정 2026-11-20)`"), "지금 모델 쪽의 outside 이유가 없다")
   // 표가 옛 세대일 때 지금 모델 쪽 worker 가 MODEL-OUTDATED 로 막히지 않게 새 세대를 적는다
-  for (const word of ["MODEL-TABLE-STALE", "MODEL-OUTDATED", "새 세대를 적는다"]) assert.ok(launch.includes(word), `두 worker 띄우기에 「${word}」 가 없다`)
-  // 비교 id 와 숨긴 리뷰 틀에 모델 이름이 들어가지 않는다. 순서 파일의 뜻을 적는다
-  const start = section(procedure, "## 비교 시작").join("\n")
+  for (const word of ["MODEL-TABLE-STALE", "MODEL-OUTDATED", "새 세대를 적는다"]) assert.ok(launch.includes(word), `두 worker 띄우기에 "${word}" 가 없다`)
+  const start = part(procedure, "비교 시작")
   assert.ok(start.includes("`compare-<행>-<시작 날짜>-<번호>`") && !start.includes("compare-<모델>"), "비교 id 에 모델 이름이 들어간다")
-  const review = section(procedure, "## 숨긴 리뷰").join("\n")
-  assert.ok(review.includes("`base=A` 는 `A.diff` 가 지금 모델의 PR"), "순서 파일의 뜻이 없다")
-  assert.ok(review.includes("`spec.md`"), "리뷰어에게 모델 줄을 뺀 지시서 사본을 넘기지 않는다")
-  const template = read("templates", "spec-compare-review.md")
+  // 숨긴 리뷰: 순서 파일의 뜻과 모델 칸을 뺀 지시서 사본을 적고, 리뷰어가 읽는 본문에는 모델이 드러나는 말이 없다
+  const review = comment("spec-compare-review.md")
+  assert.ok(review.includes("`base=A` 는 A.diff 가 지금 모델의 PR"), "순서 파일의 뜻이 없다")
+  assert.ok(review.includes("spec.md"), "리뷰어에게 모델 칸을 뺀 지시서 사본을 넘기지 않는다")
+  assert.ok(review.includes("{{채울 것:"), "안내 주석을 지우지 않은 지시서를 lint 가 알리지 못한다")
+  const template = read("templates", "spec-compare-review.md").replace(/<!--[\s\S]*?-->/g, "")
+  for (const leak of ["모델 이름", "후보 모델", "지금 모델", "원래 지시서 경로", "compare-keys"]) assert.ok(!template.includes(leak), `숨긴 리뷰 틀 본문에 "${leak}" 가 있다`)
+  // 머지: 갈리면 P1, P2, 같으면 준비까지 분(스펙 DECISION24). 머지 전에는 routing-log 가 없어 띄우기 기록과 준비됨 status 에서 읽는다
+  const merge = part(procedure, "머지")
+  for (const word of ["launch-history.jsonl", "`준비됨 #<PR>`"]) assert.ok(merge.includes(word), `머지 절에 "${word}" 가 없다`)
+  // 판단은 문제, 시간, 비용 순서다(스펙 DECISION21)
+  const judge = part(procedure, "5건 뒤 판단")
     .split("\n")
-    .filter((line) => !line.startsWith("<!--"))
-    .join("\n")
-  for (const leak of ["모델 이름", "후보 모델", "지금 모델", "원래 지시서 경로", "compare-keys"]) assert.ok(!template.includes(leak), `숨긴 리뷰 틀 본문에 「${leak}」 가 있다`)
-  // 머지: 갈리면 P1·P2, 같으면 준비까지 분(스펙 DECISION24)
-  const merge = section(procedure, "## 머지와 건의 결과").join("\n")
-  // 머지 전에는 routing-log 가 없어 준비까지 분을 띄우기 기록과 준비됨 status 에서 읽는다
-  for (const word of ["launch-history.jsonl", "`준비됨 #<PR>`"]) assert.ok(merge.includes(word), `머지 절에 「${word}」 가 없다`)
-  // 판단은 문제 → 시간 → 비용 순서다(스펙 DECISION21). 정의의 원본은 DECISION24 이다
-  const judge = section(procedure, "## 5건 뒤 판단")
     .filter((line) => /^\d\. /.test(line))
     .map((line) => line.slice(3, 5))
   assert.deepEqual(judge, ["문제", "시간", "비용"])
-  assert.ok(section(procedure, "## 건마다 기록할 값").join("\n").includes("DECISION24"))
 })
 
 test("공통 지시서는 worker 가 이유 없이 기준 브랜치를 합치지 않게 한다", () => {
@@ -168,9 +166,10 @@ test("공통 지시서의 스킬 문서 경로에 설치본을 찾을 스킬 이
 })
 
 test("지시서 예시가 쓰는 선택 행은 모델 표에 있는 행이다", () => {
-  const known = new Set([...readSelectionTable().matchAll(/^\| `([a-z-]+)` \|/gm)].map((m) => m[1]))
-  assert.ok(known.has("design"), "모델 표를 읽지 못했다")
-  const files = ["references", "templates"].flatMap((dir) => readdirSync(join(ORCH, dir)).map((name) => join(dir, name))).filter((name) => name.endsWith(".md"))
+  const known = new Set(MODEL_ROWS.map(({ id }) => id))
+  const files = readdirSync(join(ORCH, "templates"))
+    .filter((name) => name.endsWith(".md"))
+    .map((name) => join("templates", name))
   const used = files.flatMap((file) => [...read(file).matchAll(/\brow: "?([a-z][a-z-]*)/g)].map((m) => ({ file, row: m[1] })))
   assert.ok(used.length > 0, "예시에서 행을 찾지 못했다")
   assert.deepEqual(

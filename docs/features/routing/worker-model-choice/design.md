@@ -1,6 +1,6 @@
 # worker 모델 선택 기술 설계
 
-[기능 스펙](spec.md)의 설계다. 후보와 등급은 코드가 [agent-selection.md](../../../../skills/orch/references/agent-selection.md)의 표를 직접 읽는다.
+[기능 스펙](spec.md)의 설계다. 후보와 등급의 값은 코드의 [model-table.ts](../../../../skills/orch/scripts/core/model-table.ts)에 있다.
 
 ## 요구사항 연결
 

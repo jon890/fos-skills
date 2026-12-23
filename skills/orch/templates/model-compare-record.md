@@ -1,5 +1,54 @@
-<!-- 모델 비교 기록 틀이다. docs/features/routing/model-measurement/evidence.md 의 「같은 일 두 모델 비교」 절 아래에 비교마다 복사한다. -->
-<!-- 칸의 출처와 판단 규칙은 skills/orch/references/model-compare.md 가 소유한다. 이 주석은 복사하지 않는다. -->
+<!-- 같은 일을 두 모델에 맡기는 비교의 절차와 기록 틀이다. 이 주석을 뺀 아래 절을 docs/features/routing/model-measurement/evidence.md 의 "같은 일 두 모델 비교" 절 아래에 비교마다 복사한다.
+결정값의 원본은 docs/features/routing/model-measurement/spec.md 의 DECISION21~24 다. 자동으로 시작하거나 두 worker 를 묶어 관리하는 코드는 없다. 코디네이터가 이 순서대로 한다.
+
+비교 시작
+1. 보드의 "새 모델 <모델>" 항목을 보고 비교할 모델을 정한다. 같은 계열의 새 세대는 비교하지 않는다. 이미 표에 있는 다른 제공자의 모델끼리 맞붙여도 된다(사용자 결정 2026-12-22).
+2. 모델 설명과 등급으로 비교할 행을 고른다. 어느 행이든 된다. evidence 에 같은 모델과 행의 판단이 있으면 다시 비교하지 않는다.
+3. 비교 id 는 `compare-<행>-<시작 날짜>-<번호>` 다(예: `compare-design-20261123-1`). 번호는 1 부터 쓰고, 보드나 evidence 에 있으면 다음 번호다.
+   이 id 가 숨긴 리뷰의 브랜치와 폴더 이름에 들어가므로 모델 이름을 넣지 않는다. 두 worker 지시서의 board.id 에 이 id 를 적어 보드 항목 하나로 모은다.
+4. 아래 절을 evidence 에 복사하고 사용자에게 "비교 시작 <모델> <행>" 을 한 줄로 알린다. 사용자가 멈추라고 하면 남은 건을 띄우지 않고 상태에 중단과 날짜를 적는다.
+5. 그 행에 새 일이 올 때마다 한 건씩, 행마다 5건을 맡긴다.
+
+두 worker 띄우기
+- 지시서 본문을 하나로 쓰고 두 파일로 복사한다. branch 와 worker 칸만 다르다.
+  - 지금 모델: branch 는 `<브랜치>-base`, worker 는 행의 값, outside 는 `비교 기준, <후보 모델> 대조(사용자 결정 2026-11-20)`
+  - 후보 모델: branch 는 `<브랜치>-cand`, worker 는 후보 모델과 행의 effort, outside 는 `비교, <지금 모델> 대조(사용자 결정 2026-11-20)`
+- 두 쪽 모두 outside 를 적는다. 있으면 띄우기가 적은 모델의 세대를 유지한다.
+- 지금 모델이 Codex 인데 MODEL-TABLE-STALE 알림이나 MODEL-OUTDATED 거절이 나오면 화살표 오른쪽의 새 세대를 적는다. 평소 띄우기도 그 세대로 뜬다. 표는 비교에서 고치지 않고 알림대로 따로 고친다.
+- experiment 칸은 쓰지 않는다. 띄우기가 거절한다.
+- permissions 는 두 쪽에 PR 열기까지 똑같이 적는다. 머지는 코디네이터가 한다.
+- 워크트리 이름(--name)도 `-base`, `-cand` 로 나눈다. 담당 경로가 겹치므로 두 번째 띄우기에 `--lint-ack "모델 비교: 같은 지시서를 두 모델에"` 를 준다.
+- LAUNCH-EFFECTIVE 를 본다. 한도 때문에 다른 모델로 떴으면 그 실행은 원래 모델의 표본에서 뺀다.
+
+숨긴 리뷰: 두 PR 이 모두 준비됨을 보내면 평소 리뷰와 별도로 templates/spec-compare-review.md 의 순서로 맡긴다.
+
+머지
+- 두 리뷰어가 같은 쪽을 골랐으면 그 PR 을 머지하고 그 쪽의 이김으로 센다.
+- 갈렸으면 무승부로 센다. 평소 리뷰의 P1, P2 수가 적은 쪽을 머지하고, 그것도 같으면 준비까지 분이 짧은 쪽을 머지한다.
+  머지 전에는 routing-log.jsonl 에 값이 없다. `"$(orch paths root)/state/launch-history.jsonl"` 에서 그 브랜치를 처음 띄운 시각(at)과 Run 메일함에서 그 worker 가 처음 `준비됨 #<PR>` 을 보낸 시각의 차를 분으로 쓴다.
+- 한쪽이 PR 을 준비하지 못했거나 abandon 됐으면 다른 쪽을 머지하고, 실패한 쪽의 나쁜 건으로 센다.
+- 머지하지 않은 PR 은 `gh pr close` 로 닫고 그 worker 에게 "비교에서 다른 쪽을 머지해 닫았다. worker_done 을 보내고 끝낸다" 를 보낸다. 터미널과 워크트리는 orch cleanup --help 대로 정리한다.
+
+칸의 출처: 두 PR 이 머지되거나 닫힌 뒤 `"$(orch paths root)/state/routing-log.jsonl"` 에서 PR 번호로 줄을 찾는다.
+- 리뷰 P1, P2: first_review 의 P1, P2
+- 첫 CI: ci_failures 가 0 이면 통과, 아니면 실패
+- 리뷰 뒤 고친 커밋: fix_commits_after_review
+- 막힘, 재시도: escalations 와, retry_of 가 있는 dispatch 수
+- 준비까지 분: minutes_to_ready
+- 토큰 비용: orch routing tasks 의 cost_usd
+- 숨긴 리뷰: 두 리뷰어의 worker_done 에 적힌 선택을 순서 파일로 푼 결과
+- 나쁜 건: 후보가 리뷰 P1, P2, 첫 CI 실패, 리뷰 뒤 고친 커밋, 막힘, 재시도 가운데 하나라도 지금 모델보다 많으면 "예" 다. 실패한 쪽도 나쁜 건이다.
+
+5건 뒤 판단: 차례로 보고, 하나라도 넘지 못하면 "지금 모델 유지" 다.
+1. 문제: 후보의 나쁜 건이 5건 중 1건 이하다.
+2. 시간: 준비까지 분의 중앙값이 지금 모델의 1.5배 이하다. 숨긴 리뷰에서 후보가 3건 이상 이겼으면 2배 이하다.
+3. 비용: 5건의 토큰 비용 합이 지금 모델보다 낮거나 같다. 더 비싸면 숨긴 리뷰에서 3건 이상 이겼을 때만 넘은 것이다.
+
+표 바꾸기
+- 모두 넘었으면 "후보로 바꿈" 이다. 기록 절을 미리보기로 `orch board approval add <비교 id> --title "모델 표 바꾸기 <모델> <행>" --kind spec --preview <미리보기> --then "모델 표를 바꾸는 worker 를 띄운다"` 를 부른다. 승인 처리는 orch board approval check --help 를 따른다.
+- 승인되면 scripts/core/model-table.ts 의 그 행을 바꾸는 worker 를 행 simple-apply 로 띄운다. 처음 보는 계열이면 등급과 단가도 함께 넣는다.
+- 거절이나 "지금 모델 유지" 면 결과만 적고 표는 바꾸지 않는다.
+-->
 
 ### {{시작 날짜}} {{후보 모델}} 대 {{지금 모델}}, 행 {{행}}
 
