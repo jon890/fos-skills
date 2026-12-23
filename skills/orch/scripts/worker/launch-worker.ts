@@ -142,7 +142,7 @@
 //        꺼내기와 준비 명령은 2-1 과 같고 출력은 `VERIFY-CHECKOUT <브랜치> <SHA>` 다. 준비 명령 환경에는 ORCH_REVIEW_PR 대신 ORCH_VERIFY_BRANCH 를 둔다.
 //        검증 worker 가 직접 detached 로 옮기지 않게 하려는 것이다. 정리는 cleanup/steps/worktrees.ts 머리 주석의 「검증 워크트리」 가 맡는다
 //     3. before-launch 이벤트를 낸다. 결과가 pass 나 none 이 아니면(거부, 실패, 시간 초과, 잠금 실패) 띄우지 않고 1 이다.
-//        거부만 보고 실패를 지나치면 죽은 핸들러가 막으려던 띄우기를 하게 된다(docs/flow.md 「갈래」 의 「거부처럼 멈춘다」)
+//        거부만 보고 실패를 지나치면 죽은 핸들러가 막으려던 띄우기를 하게 된다(docs/features/orch-events/flow.md 「핸들러 결과에 따른 동작」 의 「거부처럼 멈춘다」)
 //     4. `orca worktree list` 에 그 경로가 보일 때까지 기다린다
 //     5. worker-start 로 띄우고 --watch 초 동안 단계를 본다
 //        실패하면 출력의 error 를 `worker-start 오류: <code>: <message>` 한 줄로 낸다

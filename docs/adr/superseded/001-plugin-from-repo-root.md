@@ -26,4 +26,4 @@
   - 감당할 것: 스킬을 더하거나 이름을 바꾸면 `skills` 배열을 함께 고쳐야 한다. 빠뜨리면 그 스킬이 플러그인에 들어가지 않는다. 매니페스트 테스트가 루트의 `SKILL.md` 를 가진 디렉터리 집합과 배열을 대조한다.
   - 감당할 것: 소스가 저장소 루트라 `scripts/`, `hooks/`, `docs/`, `tasks/` 같은 저장소 관리 파일도 설치 캐시에 복사된다. 스킬로 읽히지 않으므로 동작에는 영향이 없다.
   - 감당할 것: 스킬은 `fos-skills:planning` 처럼 접두사가 붙은 이름으로 불린다. 같은 이름의 `~/.claude/skills/<이름>` 링크와 함께 두면 둘 다 목록에 뜬다.
-- **적용 범위**: 배치와 모듈 책임은 [code-architecture.md](../../code-architecture.md) 가, 설치와 전환의 순서는 [flow.md](../../flow.md) 가 소유한다.
+- **적용 범위**: 배치와 모듈 책임은 [code-architecture.md](../../code-architecture.md) 가, 설치와 전환의 순서는 [플러그인 설치와 갱신 흐름](../../features/plugin-install/flow.md) 이 소유한다.

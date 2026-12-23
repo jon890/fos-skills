@@ -131,7 +131,7 @@ CI 는 PR 과 main push 에서 돌아요. 각 shard 가 `node scripts/run-tests.
 
 ## 고치는 동안
 
-작업 트리를 세션에 로드하는 방법은 [고치는 동안의 확인](flow.md#고치는-동안의-확인)에 있어요.
+작업 트리를 세션에 로드하는 방법은 [고치는 동안의 확인](features/plugin-install/flow.md#고치는-동안의-확인)에 있어요.
 
 설치 기록에 user 범위 설치본이 있으면 `orch` 실행기는 `--plugin-dir` 로 로드한 작업 트리가 아니라 설치본으로 넘겨요.
 작업 트리의 orch 스크립트를 돌리려면 `ORCH_SCRIPTS_DIR` 을 줘요.

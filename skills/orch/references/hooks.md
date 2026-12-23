@@ -71,7 +71,7 @@ if (input.branch?.startsWith('release/')) {
 | `HOOK-FAIL <이벤트> lock` | 같은 이벤트의 앞 실행이 잠금을 놓지 않았다 | 앞 실행이 끝난 뒤 다시 부른다 |
 
 거부할 수 있는 이벤트에서는 `HOOK-FAIL` 도 거부처럼 멈춘다. 모르는 실패로 머지하거나 지우지 않기 위해서다.
-나머지 이벤트에서 명령의 종료 코드에 반영하는지는 `docs/flow.md` 「갈래」 표가 소유한다.
+나머지 이벤트에서 명령의 종료 코드에 반영하는지는 `docs/features/orch-events/flow.md` 「핸들러 결과에 따른 동작」 이 소유한다.
 지난 실행은 `<orch 루트>/state/hooks.jsonl` 에 한 줄씩 남는다.
 
 ## 옛 설정 칸 옮기기

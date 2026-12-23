@@ -7,9 +7,10 @@
 
 | 문서 | 독자 | 담는 것 | 담지 않는 것과 옮길 곳 |
 | --- | --- | --- | --- |
-| 루트 `README.md` | 이 저장소를 처음 보는 사람 | 한 줄 소개, 흐름 그림과 단계 한 줄씩, 스킬 표(이름과 언제 쓰나), 설치·갱신 명령, 대화 예시 하나, 보드 화면 한 장, 기여 3~4줄 | 단계별 기준과 문서 배치는 `docs/flow.md`, 테스트 옵션·저장소 구조·버전 규칙은 `docs/contributing.md`, 스킬 사용법은 스킬 README |
+| 루트 `README.md` | 이 저장소를 처음 보는 사람 | 한 줄 소개, 흐름 그림과 단계 한 줄씩, 스킬 표(이름과 언제 쓰나), 설치·갱신 명령, 대화 예시 하나, 보드 화면 한 장, 기여 3~4줄 | 단계별 기준과 문서 배치는 `docs/features/feature-development/flow.md`, 테스트 옵션·저장소 구조·버전 규칙은 `docs/contributing.md`, 스킬 사용법은 스킬 README |
 | `docs/contributing.md` | 이 저장소를 고치는 사람 | 테스트 명령과 옵션, 저장소 구조, 공용 도구, 스킬을 더할 때 고칠 곳, 스킬 README 규칙, 버전과 변경 이력 | 스킬을 쓰는 법 |
-| `docs/flow.md` | 흐름을 자세히 보려는 사람 | 단계마다 넘어가는 기준, 설치·갱신·고치는 동안의 확인, orch 이벤트 | 파일 배치는 `docs/code-architecture.md` |
+| `docs/flow.md` | 흐름 문서를 찾는 사람 | 흐름 이름, 언제 읽는지 한 줄, 링크 | 흐름의 내용은 `docs/features/<기능>/flow.md` |
+| `docs/features/<기능>/flow.md` | 그 흐름을 자세히 보려는 사람 | 흐름 하나의 그림, 순서, 상황별 동작 | 파일 배치는 `docs/code-architecture.md`, 요구사항과 설계는 같은 폴더의 스펙과 설계 |
 | 스킬 README, 보드 README | 그 스킬을 처음 쓰는 사람 | `docs/contributing.md` 「스킬 README」 의 절 | 판정 규칙, 조회 한도, 저장 형식은 그 스킬의 `references/` |
 
 README 의 절 뼈대는 사용자가 정했다(2026-11-20). `check-drift.ts` 의 `checkReadmeOutline` 이 절 이름, 순서, `###` 하위 절을 자동으로 본다.
@@ -27,7 +28,7 @@ TITLE="버전과 변경 이력"
 git grep -nE "README( 의)? [「\"]$TITLE" -- ':!docs/features'
 ```
 
-`docs/features/` 는 그때의 기록이라 고치지 않는다. 팀으로 내보내는 스킬의 문서는 팀 저장소에서도 뜻이 통하게 `fos-skills 저장소 docs/contributing.md` 처럼 저장소 이름을 붙인다.
+`docs/features/` 의 스펙과 설계는 그때의 기록이라 고치지 않는다. `flow.md` 는 지금 동작을 적은 문서라 `'docs/features/*/flow.md'` 로 한 번 더 찾아 고친다. 팀으로 내보내는 스킬의 문서는 팀 저장소에서도 뜻이 통하게 `fos-skills 저장소 docs/contributing.md` 처럼 저장소 이름을 붙인다.
 
 ## 검사
 

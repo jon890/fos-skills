@@ -322,7 +322,7 @@ PR4-PR7 은 바뀌는 동작만 기대값을 고친다. 그때 가짜 gh 테스�
 문서는 그 동작을 바꾸는 PR 이 함께 고친다.
 
 - `queue/gate.ts`, `queue/merge_queue.ts`, `loop/steps/auto-merge.ts` 의 파일 맨 위 설명
-- [`docs/flow.md`](../../flow.md) 의 자동 머지 그림, `docs/data-schema.md`
+- [`flow.md`](flow.md) 의 자동 머지 그림, `docs/data-schema.md`
 - `skills/orch/references/cleanup.md`, `spec-writing.md` 의 보류 설명, `replying.md` 의 `HOLD` 설명(여러 줄), `overlay.md` 의 "기능 PR 만 리뷰 설정이 필요하다" 문장
 - [ADR-016](../../adr/016-orch-auto-merge.md) 의 "적용 범위" 줄(PR3)과 "감당할 것" 보탬(PR7)
 
