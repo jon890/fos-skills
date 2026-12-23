@@ -48,7 +48,7 @@
 - CPU 여유: 가장 새 표본과 60초 이상 앞선 표본 가운데 가장 새 것의 차이로 센다. 그런 표본이 없으면 가장 오래된 표본과 비교하되, 이 짧은 창으로는 닫힘으로만 바꾸고 열림으로는 바꾸지 않는다. 남은 표본이 없으면(부르는 간격이 3분을 넘거나 첫 호출) 잠금 밖에서 5초씩 두 번 재고, 두 측정의 낮은 여유를 60초 창 대신 써서 열림도 판단한다. 상주 루프처럼 몇 분 간격으로만 불러도 한가한 맥이 열리게 하려는 것이다. 이때 `log.jsonl` 줄에 `shortCheck: true` 를 남긴다.
 - 메모리 free: macOS 는 `mem-gate.ts` 가 쓰는 `memory_pressure` 의 free percentage(한 번 0.01초)를 읽는 함수를 내보내 함께 쓴다. Linux 는 `/proc/meminfo` 의 `MemAvailable / MemTotal` 과 자기 cgroup 부터 루트까지의 메모리 상한에 남은 비율(비울 수 있는 파일 캐시는 쓴 양에서 뺀다) 가운데 가장 작은 값을 쓴다([여러 인스턴스 설계 DECISION14](../instance-distribution/design.md#결정)). 그 밖의 플랫폼과 `/proc/meminfo` 를 읽지 못한 Linux 는 `os.freemem()` 을 `os.totalmem()` 으로 나눠 센다.
 - 상태: `capacity/state.json` 의 `{ open, changedAt, reason }`. 스펙의 "맥 상태 판단" 규칙으로 바꾼다. 파일이 없거나, 마지막 표본이 2분보다 오래됐으면 닫힘에서 다시 시작한다. 낡은 열림을 이어 가지 않게 하려는 것이다. `reason` 은 닫힌 까닭(`cpu` 나 `memory`)이다.
-- 기준값은 상수로 두고 테스트용 환경 변수(`ORCH_CAPACITY_*`)만 받는다. 사용자가 정한 값이라 설정 키로 열지 않는다.
+- 기준값은 환경 변수(`ORCH_CAPACITY_*`), 머신 설정, 기본값 순서로 읽는다(`lib/machine/capacity-limits.ts`).
 - 판단할 때마다 `capacity/log.jsonl` 에 시각, CPU 여유, 메모리 free, 1분 load, 상태를 한 줄 더하고 하루 지난 줄은 지운다. load 는 판단에 쓰지 않고 기준을 다시 정할 근거로만 남긴다.
 
 내보내는 함수:

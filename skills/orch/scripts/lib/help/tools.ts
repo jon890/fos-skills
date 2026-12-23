@@ -308,7 +308,7 @@ export const SLOT_HEAVY: HelpDoc = {
 export const SLOT_MEM: HelpDoc = {
   command: "orch slot mem",
   purpose:
-    "메모리에 여유가 생길 때까지 기다린 뒤 명령을 돈다. slot heavy 가 자동으로 부르므로 따로 부를 일은 드물다. 기준 환경 변수(기본값): MIN_FREE_PCT(머신 설정 capacity.min_mem, 35), EASY_FREE_PCT(그보다 2 높은 값), MAX_SWAP_MB(10240), MAX_WAIT(3600초), POLL(30초).",
+    "메모리에 여유가 생길 때까지 기다린 뒤 명령을 돈다. slot heavy 가 자동으로 부르므로 따로 부를 일은 드물다. 기준 환경 변수(기본값): MIN_FREE_PCT(머신 설정 capacity.min_mem, 35), EASY_FREE_PCT(capacity.min_mem 보다 2 높은 값, 37), MAX_SWAP_MB(10240), MAX_WAIT(3600초), POLL(30초).",
   args: "-- <명령>",
   options: [],
   exit: "명령의 종료 코드, 1 시간 초과나 조회 실패, 126 명령 실행 불가, 127 명령 없음",
