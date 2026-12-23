@@ -1,0 +1,2 @@
+- README 의 데스크톱 앱 조작 안내가 Orca 의 `orca-computer-use` 스킬을 가리켜요.
+- README 의 문장을 다른 스킬과 같은 `~해요` 체로 맞춰요.
