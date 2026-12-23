@@ -92,31 +92,53 @@ function ruled(rules: Rule[]) {
   return { setRules: (next: Rule[]) => (current = next), calls: () => [...log], answer }
 }
 
-// 이 명령들이 git 에 묻는 것만 아는 가짜 저장소. origin 이 null 이면 리모트가 없다. status 는 `git status --short` 의 줄이다
+// 이 명령들이 git 에 묻는 것만 아는 가짜 저장소. origin 이 null 이면 리모트가 없다. status 는 `git status --short` 의 줄이다.
+// 커밋은 이름과 부모로만 두고, 브랜치마다 가리킨 커밋의 기록(reflog)을 남긴다. 실제 git 과 같은 답인지는 실제 저장소로 따로 대조했다
 function fakeGit(origin: string | null) {
   const state = {
-    origin,
-    branch: "main",
     status: [] as string[],
-    // 이름이 있는 다른 원격의 푸시 주소와 git config 값
-    remotes: {} as Record<string, string>,
+    // 커밋마다 부모. base 는 처음부터 있다
+    parents: { base: "" } as Record<string, string>,
+    // 브랜치마다 가리킨 커밋의 기록. 마지막이 지금이다
+    branches: { main: ["base"] } as Record<string, string[]>,
+    branch: "main",
+    // 원격마다 푸시 주소. fetchUrls 에 없으면 가져오는 주소도 같다
+    remotes: (origin === null ? {} : { origin: [origin] }) as Record<string, string[]>,
+    fetchUrls: {} as Record<string, string>,
     config: {} as Record<string, string>,
-    // HEAD 가 포함하는 커밋과, 그 커밋 뒤에 쌓인 `git log --oneline` 줄
-    contains: [] as string[],
-    ahead: [] as string[],
   }
+  const tip = (name: string) => state.branches[name].at(-1)!
+  const lineage = (commit: string): string[] => (commit ? [commit, ...lineage(state.parents[commit])] : [])
+  const resolve = (name: string) => (name === "HEAD" ? tip(state.branch) : name)
+  const yes = (value: boolean): Answer => ({ code: value ? 0 : 1 })
+  const lines = (list: string[]): Answer => ({ stdout: list.map((line) => `${line}\n`).join("") })
   const answer = (args: string[]): Answer => {
     const key = args.join(" ")
-    if (key === "remote get-url origin") return state.origin === null ? { code: 2, stderr: "error: No such remote 'origin'\n" } : { stdout: `${state.origin}\n` }
-    if (key === "status --porcelain" || key === "status --short") return { stdout: state.status.map((line) => `${line}\n`).join("") }
-    if (key === "branch --show-current") return { stdout: `${state.branch}\n` }
-    if (args[0] === "config" && args[1] === "--get") return args[2] in state.config ? { stdout: `${state.config[args[2]]}\n` } : { code: 1 }
-    if (key.startsWith("remote get-url --push --all ")) {
-      const url = args[4] === "origin" ? state.origin : state.remotes[args[4]]
-      return url ? { stdout: `${url}\n` } : { code: 2, stderr: "error: No such remote\n" }
+    const last = args.at(-1)!
+    if (key.startsWith("remote get-url ")) {
+      const urls = state.remotes[last]
+      if (!urls) return { code: 2, stderr: `error: No such remote '${last}'\n` }
+      return lines(key.includes("--push --all") ? urls : [state.fetchUrls[last] ?? urls[0]])
     }
-    if (key.startsWith("merge-base --is-ancestor ") && args[3] === "HEAD") return { code: state.contains.includes(args[2]) ? 0 : 1 }
-    if (key.startsWith("log --oneline --first-parent ") && args[3].endsWith("..HEAD")) return { stdout: state.ahead.map((line) => `${line}\n`).join("") }
+    if (key === "remote") return lines(Object.keys(state.remotes).sort())
+    if (key === "status --porcelain" || key === "status --short") return lines(state.status)
+    if (key === "branch --show-current") return lines([state.branch])
+    if (key === "rev-parse HEAD") return lines([tip(state.branch)])
+    if (key.startsWith("config --get ")) return last in state.config ? lines([state.config[last]]) : { code: 1 }
+    if (key.startsWith("show-ref --verify --quiet refs/heads/")) return yes(last.slice("refs/heads/".length) in state.branches)
+    if (key.startsWith("merge-base --is-ancestor ")) {
+      const [older, newer] = args.slice(2).map(resolve)
+      return older in state.parents && newer in state.parents ? yes(lineage(newer).includes(older)) : { code: 128, stderr: "fatal: Not a valid commit name\n" }
+    }
+    if (key.startsWith("log -g --format=%H refs/heads/")) return lines([...state.branches[args[3].slice("refs/heads/".length)]].reverse())
+    if (key.startsWith("log --oneline --first-parent ") && last.endsWith("..HEAD")) {
+      const old = lineage(last.slice(0, -"..HEAD".length))
+      return lines(lineage(resolve("HEAD")).filter((commit) => !old.includes(commit)))
+    }
+    if (key.startsWith("checkout -q ") && args[2] in state.branches) {
+      state.branch = args[2]
+      return {}
+    }
     throw new Error(`가짜 git 이 모르는 명령: git ${key}`)
   }
   return { state, answer }
