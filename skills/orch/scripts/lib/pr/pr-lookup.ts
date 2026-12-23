@@ -93,7 +93,13 @@ export class PrLookup {
     return new Map([...this.details(numbers)].map(([number, detail]) => [number, detail.state]))
   }
 
-  details(numbers: readonly number[], includeHead = false): Map<number, { state: string; head: string | null }> {
+  // states 와 같지만 묶음 조회만 한다. 읽지 못한 번호를 하나씩 다시 묻지 않아 호출이 BATCH 개마다 한 번으로 정해진다.
+  // 번호가 많고 다음 실행이 다시 물어도 되는 정리가 쓴다
+  batchStates(numbers: readonly number[]): Map<number, string> {
+    return new Map([...this.details(numbers, false, false)].map(([number, detail]) => [number, detail.state]))
+  }
+
+  details(numbers: readonly number[], includeHead = false, oneByOne = true): Map<number, { state: string; head: string | null }> {
     const found = new Map<number, { state: string; head: string | null }>()
     const save = (n: number, node: unknown) => {
       if (isObject(node) && PR_STATES.has(node.state as string)) {
@@ -107,7 +113,7 @@ export class PrLookup {
       const done = github().pulls.byNumbers({ host: target.host, slug: `${target.owner}/${target.name}` }, chunk, includeHead, { cwd: this.repo })
       if (done.ok) for (const [n, node] of done.value) save(n, node)
     }
-    for (const n of todo) {
+    for (const n of oneByOne ? todo : []) {
       if (found.has(n)) continue
       const done = jsonResult<{ state?: unknown }>(github().pulls.viewJson(String(n), includeHead ? "state,headRefName" : "state", { cwd: this.repo, refresh: true }))
       if (done.ok) save(n, done.data)

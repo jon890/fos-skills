@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { describe, test } from "node:test"
 import type { VerificationEvent } from "../core/verification.ts"
 import { type Row, branches, calls, exists, fx, gone, has, lacks, runSweep, squashMerge, sweepCalls, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
-import { merge, putRecord, request } from "../../tests/fixtures/verification-events.ts"
+import { assign, cancel, merge, pass, putRecord, request, stopped } from "../../tests/fixtures/verification-events.ts"
 
 const WORKING = ["⏺ 테스트를 고친다.", "✳ Thinking… (12s · esc to interrupt)"]
 const IDLE = ["⏺ 끝났다.", "───────────", "❯ ", "───────────"]
@@ -140,6 +140,42 @@ describe("독립 검증 기록의 보존 기한", () => {
     gone(ended, out)
     exists(join(trash(), "state/verifications", ended.split("/").at(-1)!), out)
     for (const file of stay) exists(file, out)
+  })
+
+  test("머지 기록만 있으면 state_days 를, 검증 사건이 하나라도 있으면 30일을 따른다", async () => {
+    fx.prViews = { "41": { state: "MERGED" }, "42": { state: "CLOSED" } }
+    const merged = [merge(41, "attempt"), merge(41, "done")]
+    const ended = record("feat/merge-only", merged, 4)
+    const verified: VerificationEvent[][] = [[request(41)], [assign(41)], [pass(41, "a".repeat(40))], [stopped(41)], [cancel(41)]]
+    const stay = [
+      record("feat/merge-recent", merged, 2),
+      record("feat/merge-closed", [merge(42, "failed")], 4),
+      ...verified.map((events, i) => record(`feat/verified-${i}`, [...events, ...merged], 29)),
+    ]
+    const out = await sweep()
+    gone(ended, out)
+    for (const file of stay) exists(file, out)
+  })
+
+  test("state_days 를 늘리면 머지 기록도 그만큼 남긴다", async () => {
+    fx.prViews = { "41": { state: "MERGED" } }
+    const kept = record("feat/merge-only", [merge(41, "done")], 4)
+    writeFileSync(join(fx.repo, ".orch/config.json"), JSON.stringify({ cleanup: { state_days: 5 } }))
+    exists(kept, await sweep())
+  })
+
+  test("PR 상태는 40개마다 한 번에 묻고, 묶음 조회가 실패해도 PR 마다 다시 묻지 않는다", async () => {
+    const numbers = Array.from({ length: 90 }, (_, i) => 101 + i)
+    fx.prViews = Object.fromEntries(numbers.map((n) => [String(n), { state: "MERGED" }]))
+    const files = numbers.map((n) => record(`feat/n${n}`, [merge(n, "done")], 4))
+    fx.ghFailOn = ["pullRequest(number:"]
+    const failed = await sweep()
+    for (const file of files) exists(file, failed)
+    assert.deepEqual([sweepCalls("pulls.byNumbers").length, sweepCalls("pulls.viewJson").length], [3, 0])
+    fx.ghFailOn = []
+    const out = await sweep()
+    for (const file of files) gone(file, out)
+    assert.equal(sweepCalls("pulls.byNumbers").length, 6)
   })
 
   test("기록이 깨졌거나 PR 조회가 실패하면 남긴다", async () => {
