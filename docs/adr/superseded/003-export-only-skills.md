@@ -20,4 +20,4 @@
     테스트는 이 목록에 없는 스킬이 배열에서 빠지거나 내보내기 전용 원본이 다시 등록되면 실패한다.
   - 플러그인 버전은 [ADR-019](../019-plugin-version-auto-bump.md) 를 따라 main 머지마다 workflow 가 올린다.
     스킬 본문과 스크립트 동작을 바꾸지 않으므로 스킬 버전은 그대로 둔다.
-- **적용 범위**: 배치와 테스트는 [code-architecture.md](../../code-architecture.md) 가, 설치는 [flow.md](../../flow.md) 가 소유한다.
+- **적용 범위**: 배치와 테스트는 [code-architecture.md](../../code-architecture.md) 가, 설치는 [플러그인 설치와 갱신 흐름](../../features/plugin-install/flow.md) 이 소유한다.

@@ -36,7 +36,7 @@
 | `modules/testkit/` | 테스트용 helper. 이 저장소의 테스트만 쓴다 |
 | `scripts/` | 이 저장소의 설치, 검사, 내보내기, 버전 관리. 맨 위에는 `run-tests.ts` 만 두고, 나머지는 목적별 폴더(`test-runner/`, `release/`, `team-export/`, `repo-checks/`, `docs/`, `lib/`)에 둔다 |
 | `githooks/` | Git pre-commit, commit-msg 와 post-commit. 확장자 없는 node 진입이 같은 이름의 `.ts` 본체를 부른다. 훅을 거는 `install.ts` 도 여기 있다. Claude 훅이 아님 |
-| `docs/` | 이 저장소의 책임 문서와 결정 이력 |
+| `docs/` | 이 저장소의 책임 문서와 결정 이력. 새 흐름은 `docs/features/<기능>/flow.md` 에 쓰고 목차인 [`flow.md`](flow.md) 에 한 줄을 더한다 |
 
 배치의 결정은 [ADR-021](adr/021-skill-directory-layout.md)이 소유한다. 스킬별 자산은 소유 스킬과 함께 이동한다.
 `skills/` 자동 탐색에 내보내기 전용 원본이 섞이지 않게 별도 루트로 둔다. 두 매니페스트의 설치 스킬 목록은 계속 일치시킨다.
@@ -90,7 +90,7 @@
 | `skills/orch/scripts/lib/launch/commit-check.ts` 가 복사하는 `korean-check` | 자기 번들의 형제 폴더 `export-only-skills/korean-check` 의 `scripts/` 와 `references/` 다. import 하지 않고 worker 워크트리의 훅 폴더에 복사한다. 캐시에서도 같은 상대 경로다 |
 | `export-only-skills/content-preview/scripts/style-check.ts` 가 `korean-check` 를 찾는 순서 | `KOREAN_CHECK` 환경 변수, 형제 디렉터리, `~/.claude/skills/korean-check` 순이다. 캐시에서는 형제 디렉터리에서 찾는다 |
 | `export-only-skills/content-preview/scripts/show-preview.ts` 가 드라이버를 찾는 순서 | `BROWSER_DRIVER_PATH`, 위로 올라가며 찾은 `skills/browser/browser-driver/` 또는 기존 팀 사본의 `tools/browser-driver/`, `~/.claude/scripts/browser-driver` 순이다. 캐시에서는 루트의 `skills/browser/browser-driver/` 에서 찾는다 |
-| `skills/browser/SKILL.md` 가 드라이버를 찾는 순서 | `BROWSER_DRIVER_PATH`, 플러그인 루트의 `bin/browser-driver`(팀 저장소 사본에만 있다), `$SKILL_DIR/browser-driver/`, `~/.claude/scripts/browser-driver` 순이다. 드라이버가 스킬 폴더 안에 있어 캐시에서도 같은 상대 경로다 |
+| `skills/browser/SKILL.md` 가 드라이버를 찾는 순서 | `BROWSER_DRIVER_PATH`, 플러그인 루트 `bin` 폴더의 `browser-driver`(팀 저장소 사본에만 있다), `$SKILL_DIR/browser-driver/`, `~/.claude/scripts/browser-driver` 순이다. 드라이버가 스킬 폴더 안에 있어 캐시에서도 같은 상대 경로다 |
 | `skills/harness-cleanup/scripts/check_references.ts` 의 설치된 스킬 이름 수집 | `~/.claude/plugins` 아래에서 `SKILL.md` 를 가진 디렉터리 이름을 모은다. 스킬이 `skills/` 아래에 있지 않아도 찾는다 |
 
 루트 `bin/` 에는 orch 실행기 `orch` 하나만 둔다. 설치 기록에서 번들을 골라 `skills/orch/bin/orch.ts` 에 넘기기만 한다. 번들 고르기의 원본은 `skills/orch/scripts/lib/install-record.ts` 이고, 실행기 머리 주석이 그 사본임을 적는다. `browser-driver` 명령은 팀 저장소의 플러그인이 PATH 에 추가한다. docker 래퍼의 원본은 루트가 아니라 `skills/orch/bin/docker-label` 에 두고 `orch doctor install-cli` 가 `~/.local/bin/docker` 로 복사한다. 근거는 [ADR-004](adr/004-no-plugin-bin.md) 와 [자원 회수 설계](features/resource-reclaim/design.md) 가 소유한다.
@@ -171,7 +171,7 @@
 이 절은 orch 개편 뒤의 구조다([ADR-009](adr/009-orch-event-handlers.md), [ADR-040](adr/040-orch-typescript-runtime.md)).
 머지 순서 파일(`state/order.json`), 뒤처진 draft 의 base 합치기(`pipeline.update_behind_drafts`), 문서 PR 바로 머지, 배포 묶기, `ci-missing` 은 아직 구현하지 않았다. 뒤처진 PR 의 base 합치기는 `pipeline.refresh_slots`([ADR-020](adr/020-orch-loop-refresh.md)), 머지할 수 있는 PR 을 머지 큐에 거는 자동 머지는 `queue.auto_merge`([ADR-016](adr/016-orch-auto-merge.md))로 켠다.
 이 문서의 그 부분은 설계이고, 지금 동작은 `skills/orch/SKILL.md` 와 `skills/orch/references/` 가 소유한다.
-이벤트의 시점은 [flow.md](flow.md) 의 "orch 이벤트", 핸들러 입력은 [data-schema.md](data-schema.md) 가, 설정 키는 `skills/orch/scripts/core/config-keys.ts` 와 `config-details.ts` 가 소유한다.
+이벤트의 시점은 [orch 이벤트 흐름](features/orch-events/flow.md), 핸들러 입력은 [data-schema.md](data-schema.md) 가, 설정 키는 `skills/orch/scripts/core/config-keys.ts` 와 `config-details.ts` 가 소유한다.
 
 ### 사용자 결정 (2026-10-24)
 

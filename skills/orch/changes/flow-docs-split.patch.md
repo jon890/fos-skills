@@ -1,0 +1,1 @@
+- 핸들러가 실패했을 때의 동작을 찾는 안내가 나눈 흐름 문서 `docs/features/orch-events/flow.md` 를 가리켜요.
