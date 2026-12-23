@@ -1,4 +1,0 @@
-- 구현 지시서의 `merge.verification` 칸에 이유를 적거나 검증 지시서를 띄우면 독립 검증이 자동으로 등록돼요. 통과할 때까지 그 PR 은 머지되지 않아요.
-- 검증 worker 를 이어 띄우거나 후속 일을 맡기거나 메인 코디네이터를 바꾸면 검증 담당자도 함께 바뀌어요.
-- `orch worker report --ready` 에 `--verification needed|not-needed` 를 줄 수 있어요. 주지 않아도 전처럼 보고돼요.
-- 상주 루프가 빠진 등록을 채우고, 결과 없이 끝난 담당자를 중단으로 적고, 막힌 PR 을 `VERIFICATION-HOLD` 로 한 번 알려요.
