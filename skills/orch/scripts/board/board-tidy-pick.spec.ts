@@ -4,6 +4,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, test } from "node:test"
+import { lineProblem } from "../../../../extensions/work-board/hooks/line-rules.js"
 import { git, gitRepo, run, states, step, tmp, worker, type Json } from "../../tests/helpers/board-sync-world.ts"
 import { boardWriteSeam } from "../lib/board/board-file.ts"
 import { main as tidyMain } from "./board-tidy.ts"
@@ -347,6 +348,18 @@ for (const [name, rest] of [
     assert.ok(texts(byId("a")).includes("합친 항목의 업무: 나 (P/2)"), JSON.stringify(byId("a")))
   })
 }
+
+test("업무 번호를 남기는 줄은 제목이 길면 제목만 줄이고 번호는 그대로 둔다", async () => {
+  states["5"] = "OPEN"
+  const only = { details: [step("1. PR #5 머지", false)] }
+  save(withPr("a", "가", 5, { ...only, "task-ref": "P/1" }), withPr("b", "긴".repeat(90), 5, { ...only, "task-ref": "P/2" }))
+  await ok([])
+  await proposed(["묶음", ["a", "b"]])
+  await ok(["pick", "1"])
+  const line = texts(byId("a")).find((text) => text.startsWith("합친 항목의 업무:"))!
+  assert.match(line, /긴… \(P\/2\)$/)
+  assert.equal(lineProblem(line), null)
+})
 
 test("PR 만 같고 할 일이 다른 두 항목은 자동으로 합치지 않고 후보로 알리며, 고르면 머지 뒤에도 두 항목의 할 일이 남는다", async () => {
   states["5"] = "OPEN"
