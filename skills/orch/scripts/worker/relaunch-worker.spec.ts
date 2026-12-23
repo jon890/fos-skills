@@ -85,6 +85,15 @@ if (is('orchestration', 'worker-abandon')) {
 }
 if (is('orchestration', 'worker-start')) {
   if (state.start_fails) out({ failedStage: 'agent_readiness' }, 1)
+  // 새 dispatch 를 만든 뒤 연결이 끊겨 receipt 에 dispatch id 가 없는 실패
+  if (state.start_loses) {
+    const lost = state.start_loses
+    state.start_loses = null
+    state.dispatches[lost] = { runId: 'run_1', taskId: state.lost_task || 'task_1', status: 'failed', terminal: null }
+    state.latest = lost
+    state.task = 'failed'
+    out({}, 1)
+  }
   const id = state.next_ids.shift()
   state.dispatches[id] = { runId: 'run_1', taskId: 'task_1', status: 'dispatched', terminal: 'term_new' }
   state.latest = id
@@ -262,9 +271,9 @@ function inRelaunch(action: () => Promise<number>, callEnv = env) {
   )
 }
 
-async function relaunch(extra: string[] = [], worker = ["--agent", "claude", "--model", "claude-opus-5-5", "--effort", "medium"], callEnv = env) {
+async function relaunch(extra: string[] = [], worker = ["--agent", "claude", "--model", "claude-opus-5-5", "--effort", "medium"], callEnv = env, dispatch = "ctx_old") {
   rmSync(join(env.ORCH_MACHINE_DIR!, "worker-launch"), { recursive: true, force: true })
-  const done = await inRelaunch(() => main(["--dispatch", "ctx_old", "--run", "run_1", ...extra, "--", ...worker], execute), callEnv)
+  const done = await inRelaunch(() => main(["--dispatch", dispatch, "--run", "run_1", ...extra, "--", ...worker], execute), callEnv)
   return { code: done.code, out: done.stdout + done.stderr, stdout: done.stdout }
 }
 
@@ -715,6 +724,26 @@ describe("다시 띄우기", () => {
     assert.equal(order.length, 1, order.join("\n"))
     assert.match(order[0], /worker-start/)
     assert.ok(!existsSync(holdFile()))
+  })
+
+  test("시작이 dispatch id 없이 실패해 기록이 없어도 Orca 에 남은 새 dispatch 로 같은 Task 를 다시 띄운다", async () => {
+    writeSpec("claude", "claude-opus-5-5", "medium")
+    state({ start_loses: "ctx_lost" })
+    const failed = await relaunch()
+    assert.equal(failed.code, 1, failed.out)
+    assert.match(failed.stdout, /^RELAUNCH-FAIL launch /m)
+    assert.equal(readLaunch(repo, "ctx_lost"), null, "시작이 실패한 dispatch 의 기록이 없어야 이 상황이다")
+    const old = await relaunch()
+    assert.equal(old.code, 3, old.out)
+    assert.match(old.stdout, /더 새 dispatch ctx_lost 가 있다/)
+    writeFileSync(log, "")
+    const r = await relaunch([], undefined, env, "ctx_lost")
+    assert.equal(r.code, 0, r.out)
+    assert.match(r.stdout, /^RELAUNCHED ctx_lost ctx_new$/m)
+    const order = touched(orcaCalls())
+    assert.equal(order.length, 1, order.join("\n"))
+    assert.match(order[0], /--task task_1 --retry-of ctx_lost /)
+    assert.equal(readLaunch(repo, "ctx_new")?.worktree, wt)
   })
 
   test("abandon 이 실패하면 보존 표시를 거두고 아무것도 띄우지 않는다", async () => {

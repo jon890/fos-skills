@@ -159,6 +159,7 @@
 //        멈춤과 같이 기록, 보드, worker-launched 를 남긴 뒤 1 로 끝난다. 예전에는 START-FAIL 로만 끝나 사람이 고른 뒤 일한 worker 가 보드에 없었다(2026-12-04)
 //     시작 실패 기록: 그 밖의 실패 receipt 에 dispatch 와 Task 가 있으면 launched-workers 기록만 남기고
 //        stderr 에 `--task <Task> --retry-of <dispatch>` 를 넣은 전체 명령을 낸다. 이때 --worktree 명령은 내지 않는다. 기록이 없으면 --retry-of 가 「이력에서 찾지 못했다」 로 거절했다(2026-12-04)
+//        receipt 에 dispatch 가 없으면(Orca 연결이 끊긴 실패) 기록하지 못한다. 그 dispatch 로 --retry-of 를 주면 Orca 의 worker-show 로 같은 Task 인지 확인하고 그 Task 의 앞 기록을 쓴다(launchForRetry)
 //        receipt 의 키 위치는 Orca 버전마다 달라 dispatchId, taskId, runId, blockedReason 이름으로 깊이 찾는다(failedStartOf)
 //     Grok: --agent grok 이면 첫 지시 끝에 워크트리의 AGENTS.md 를 먼저 읽으라는 문장을 붙인다. ~/.grok/config.toml(GROK_HOME)에
 //        paths.extra_rule_dirs 가 없으면 개인 지침을 받지 못한다고 stderr 에 경고한다(grokRules)
@@ -242,7 +243,7 @@ import { claudeModelOf } from "../lib/usage/tokens-claude.ts"
 import { defaultBase, git, mainCheckout } from "../lib/git.ts"
 import { lintLine } from "../lib/help/spec.ts"
 import { launchNext } from "../lib/help/worker.ts"
-import { launchesAt, latestTaskLaunch, readLaunch, recordLaunch, type CandidateOverride, type Effective } from "../lib/launch/launched.ts"
+import { launchesAt, readLaunch, recordLaunch, type CandidateOverride, type Effective } from "../lib/launch/launched.ts"
 import { closeTerminal, orca, orcaBin, repoRegistered, repoVisibility, repoVisibilityActions, withFull } from "../lib/orca.ts"
 import { idleShellVerdict, orcaTerminals, type Holder, type ShellTerminal } from "../lib/cleanup/idle-shells.ts"
 import { holdersOf, REAL_HOST } from "../cleanup/steps/processes.ts"
@@ -264,7 +265,7 @@ import { configureShellSshAgent, configureSshAgent } from "../lib/launch/ssh-age
 import { checkWorkerOrch } from "../lib/launch/worker-path.ts"
 import { reviewPrOfSpec, verifyTargetOfSpec } from "../lib/review/review.ts"
 import { assignedWorkId, claimAssignment, rememberAssignmentReceipt, settleAssignment, workAssignments, type AssignmentClaim } from "../lib/launch/work-assignment.ts"
-import { latestTerminal, launchHistory, recordHistory, specCounts } from "../lib/launch/launch-history.ts"
+import { lastLaunchOfTask, latestTerminal, launchForRetry, launchHistory, recordHistory, specCounts } from "../lib/launch/launch-history.ts"
 import { candidateOverrideOf, pinnedSelection, riskyWord, routingPin, rowWorkers, selectionVerdict } from "../lib/spec/selection.ts"
 import { MODEL_TABLE, type ModelTable } from "../core/model-table.ts"
 import { limitRowOf } from "../lib/accounts/limit-table.ts"
@@ -1587,6 +1588,12 @@ function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: stri
 // 원격 확인에 쓰는 시간. ssh 나 인증이 물으면 멈추지 않고 확인하지 못한 것으로 본다
 const REMOTE_CHECK_MS = 20_000
 
+// Orca 가 그 dispatch 의 것으로 답한 Task. 읽지 못하면 빈 문자열이다
+function dispatchTask(dispatch: string): string {
+  const shown = orca(["orchestration", "worker-show", "--dispatch", dispatch, "--json"])
+  return shown.code === 0 ? jget(shown.stdout, "dispatch.taskId") : ""
+}
+
 // 새 워크트리를 만들 때 지시서 브랜치가 원격에 있는지와 --resume-remote 가 맞는지를 대기열에 넣기 전에 본다.
 // make-worktree 도 같은 거부를 하지만, 대기열에 들어간 뒤 루프가 띄울 때 나면 원인이 늦게 알림 끝에 묻힌다.
 // 원격을 읽지 못하거나 지시서 브랜치를 읽지 못하면 null 이다. 그때는 make-worktree 가 판정한다
@@ -1656,11 +1663,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   let retryDispatch: string | null = null
   let retryLaunch: ReturnType<typeof readLaunch> = null
   if (a.task) {
-    const prior = a.retryOf
-      ? (launchHistory(retryRepo).find((row) => row.dispatch === a.retryOf) ?? readLaunch(retryRepo, a.retryOf))
-      : (launchHistory(retryRepo)
-          .filter((row) => row.task === a.task)
-          .at(-1) ?? latestTaskLaunch(retryRepo, a.task))
+    const prior = a.retryOf ? launchForRetry(retryRepo, a.retryOf, a.task, () => dispatchTask(a.retryOf) === a.task) : lastLaunchOfTask(retryRepo, a.task)
     if (!specExists) {
       err(missingSpecMessage(a.spec))
       if (prior?.task === a.task && prior.spec && isFile(prior.spec)) {

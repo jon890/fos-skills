@@ -13,7 +13,7 @@
 //     1. worker-show 로 옛 dispatch 의 Run, Task, 상태, 터미널, 워크트리를 읽는다
 //     2. 그 Run 이 --run(진입점은 run-current 로 채운다)과 같은지 본다. 다른 Run 의 worker 는 그 Run 의 코디네이터가 다시 띄운다
 //     3. 그 dispatch 의 띄우기 기록(lib/launch/launched.ts, 없으면 lib/launch/launch-history.ts)이 이 저장소에 있고, 기록의 워크트리가 1 의 워크트리와 같은지 본다.
-//        지시서는 기록의 spec 이다. 기록이 없으면 이 Run 이 띄운 worker 인지 확인할 수 없어 멈춘다
+//        지시서는 기록의 spec 이다. 시작이 dispatch id 없이 실패해 그 dispatch 의 기록이 없으면 같은 Task 의 앞 기록을 쓴다. 그것도 없으면 이 Run 이 띄운 worker 인지 확인할 수 없어 멈춘다
 //     4. 같은 Task 에 더 새 dispatch 가 없는지 본다(dispatch-show --task). 그것이 살아 있으면 「새 worker 가 이미 떠 있다」 로 멈춘다.
 //        상태가 completed 면 다시 띄우지 않는다(`orch worker continue` 를 쓴다)
 //     4-1. 살아 있는 dispatch 는 화면이 사용 한도 안내인지 본다(lib/worker/sessions.ts 의 limitedScreen, 구조화 worker 는 structuredScreen).
@@ -55,7 +55,7 @@ import { expandArgs } from "../lib/args.ts"
 import { orchWord, scriptPath } from "../lib/commands.ts"
 import { real } from "../lib/fs.ts"
 import { mainCheckout } from "../lib/git.ts"
-import { launchHistory } from "../lib/launch/launch-history.ts"
+import { launchForRetry } from "../lib/launch/launch-history.ts"
 import { readLaunch } from "../lib/launch/launched.ts"
 import { closeTerminal, orcaJson } from "../lib/orca.ts"
 import { shortEnv } from "../lib/output.ts"
@@ -149,7 +149,8 @@ function target(dispatch: string, run: string, repoArg: string | null): Target {
   if (!raw || !existsSync(raw)) throw new Refused(`dispatch 의 워크트리 ${raw || "-"} 가 없다`)
   const worktree = real(resolve(raw))
   const repo = repoArg ? mainCheckout(repoArg) : mainCheckout(worktree)
-  const recorded = readLaunch(repo, dispatch) ?? launchHistory(repo).find((row) => row.dispatch === dispatch) ?? null
+  // task 는 위에서 Orca 가 이 dispatch 의 것으로 답한 값이다
+  const recorded = readLaunch(repo, dispatch) ?? launchForRetry(repo, dispatch, task, () => true)
   if (!recorded) throw new Refused(`이 저장소(${repo})에 dispatch ${dispatch} 의 띄우기 기록이 없다. 이 Run 이 띄운 worker 인지 확인할 수 없다`)
   if (real(recorded.worktree) !== worktree) throw new Refused(`띄우기 기록의 워크트리 ${recorded.worktree} 가 Orca 의 워크트리 ${worktree} 와 다르다`)
   if (recorded.run && recorded.run !== run) throw new Refused(`띄우기 기록의 Run ${recorded.run} 이 이 Run(${run})과 다르다`)

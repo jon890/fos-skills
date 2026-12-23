@@ -607,6 +607,25 @@ describe("선택 정책과 영구 이력", () => {
     assert.deepEqual(lines("make"), [])
   })
 
+  test("띄우기 기록이 없는 실패 dispatch 는 Orca 가 같은 Task 의 것이라고 답할 때만 앞 기록의 워크트리로 다시 띄운다", async () => {
+    select()
+    recordHistory(tmp, prior())
+    const args = ["--repo", tmp, "--task", "task_1", "--retry-of", "ctx_lost", "--", "--agent", "codex", "--model", "gpt-6.1-sol", "--effort", "medium"]
+    const lost = (taskId: string) => ({ dispatch: { id: "ctx_lost", taskId, status: "failed" } })
+    for (const dispatches of [{}, { ctx_lost: lost("task_other") }]) {
+      state({ next_ids: ["ctx_1"], dispatches: { ...dispatches, ctx_1: shown("input_accepted") } })
+      const refused = await launch(args, false)
+      assert.equal(refused.code, 1, both(refused))
+      assert.match(refused.stderr, /다시 띄울 dispatch 와 Task 를 이력에서 찾지 못했다/)
+      assert.deepEqual(lines("orca orchestration worker-start"), [])
+    }
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_lost: lost("task_1"), ctx_1: shown("input_accepted") } })
+    const r = await launch(args, false)
+    assert.equal(r.code, 0, both(r))
+    assert.ok(lines("orca orchestration worker-start")[0].includes(`--task task_1 --retry-of ctx_lost --worktree path:${worktree}`))
+    assert.equal(JSON.parse(readFileSync(join(tmp, ".orch/state/launch-history.jsonl"), "utf8").trim().split("\n")[1]).retry_of, "ctx_lost")
+  })
+
   test("기존 Task 를 다시 띄우다 새 실행 없이 거절되면 배정을 해제한다", async () => {
     gitCommand(["init", "-q", "-b", "feat/a", worktree])
     gitCommand(["-C", worktree, "commit", "-q", "--allow-empty", "-m", "init"])
