@@ -19,7 +19,7 @@ import { record } from "../../scripts/slot/remote-run.ts"
 import { nightNotice } from "../../hooks/night-log-morning.ts"
 import { runGolden } from "../fixtures/golden-run.ts"
 import { runLoopOrder } from "../fixtures/loop-order-run.ts"
-import { startScript } from "../helpers/entry-start.ts"
+import { SCRIPTS, startScript } from "../helpers/entry-start.ts"
 import { inProcess } from "../helpers/in-process.ts"
 import { repoRunner } from "../helpers/repo-git.ts"
 import { toNewLayout } from "../helpers/state-layouts.ts"
@@ -58,6 +58,8 @@ test("고정 입력의 명령은 상태 파일이 새 배치에 있어도 옛 �
 test("Run 이 둘인 틱은 새 배치에서도 로그, 결과, 바깥 호출의 순서가 기록과 같다", () => runLoopOrder(false, { newLayout: true }))
 
 test("orch 를 쓰지 않는 저장소에서 상태를 읽는 명령과 훅을 불러도 .orch 폴더가 생기지 않는다", async () => {
+  // 설치본으로 넘어가지 않고 이 체크아웃의 명령을 부른다
+  const env = { ORCH_SCRIPTS_DIR: SCRIPTS, CLAUDE_CONFIG_DIR: join(top, "claude") }
   for (const args of [
     ["loop", "status"],
     ["request", "list"],
@@ -65,7 +67,7 @@ test("orch 를 쓰지 않는 저장소에서 상태를 읽는 명령과 훅을 �
     ["board", "approval", "list"],
     ["paths", "state/loop.log"],
   ]) {
-    const done = await inProcess(() => orch([...args, "--repo", repo], startScript), { cwd: repo, runner: repoRunner })
+    const done = await inProcess(() => orch([...args, "--repo", repo], startScript), { cwd: repo, runner: repoRunner, env })
     assert.doesNotMatch(done.stderr, /명령이 없다|모르는|사용법/, `${args.join(" ")}\n${done.stderr}`)
     assert.equal(existsSync(root), false, args.join(" "))
   }
