@@ -3,17 +3,20 @@
 // 1. 확인 뒤 바뀐 행(unconfirmedChanges)
 //    - 확인 표시는 제목과 첫 `##` 사이의 `확인:` 줄과 `재확인:` 줄이다. 그 표시가 지금 값이 된 커밋의 스펙과 지금 스펙을 비교한다.
 //      그 커밋은 첫 부모를 따라 거슬러 찾고, 합친 커밋에서 온 표시는 그 표시를 가진 부모 쪽으로 따라간다(git blame 과 같은 순서).
+//      파일을 옮긴 커밋을 만나면 옛 경로로 이어 찾는다(git 이 이름 바꿈으로 알아보는 만큼).
 //    - 보는 행은 요구사항 행과, 확인 때나 지금 누가 칸이 `사용자` 인 결정 행의 결정과 답이다.
-//    - 기준 브랜치에 이미 있는 내용은 이번 변경이 아니라 막지 않는다. 기준 커밋과 갈라진 지점 어느 쪽과 같아도 이미 있는 내용이다.
+//    - 확인한 커밋 뒤에 기준 브랜치 쪽에서 바꾼 내용은 이번 변경이 아니라 막지 않는다. 기준 커밋과 갈라진 지점 어느 쪽과 같아도 된다.
+//      작업 브랜치에서 확인받은 내용을 되돌리거나 지운 것은 기준 브랜치와 같아져도 막는다.
 //    - 확인 표시를 아직 커밋하지 않았거나 커밋한 적 없는 스펙은 비교할 판이 없어 지나간다.
 //      얕게 받은 checkout 처럼 확인한 커밋을 알 수 없거나, 기준 브랜치를 알 수 없으면 막지 않고 경고만 낸다.
 // 2. 옛 글 경고(staleLines): 기준과 갈라진 지점보다 결정의 답이 바뀌었거나 결정이 빠졌는데, 그 번호를 적은 줄이 그대로면 알린다.
 //
-// 뜻이 같다고 보는 차이: 띄어쓰기, 표 정렬, 링크 주소, 굵게와 인라인 코드 기호, 낱말 하나의 자모 한 개(오타).
-// 숫자나 기호가 달라지면 오타로 보지 않는다. 검사기가 뜻을 가릴 수 없는 경계는 덜 막는 쪽에 둔다.
+// 뜻이 같다고 보는 차이: 띄어쓰기, 표 정렬, Markdown 링크의 주소, 굵게와 인라인 코드 기호, 낱말 끝의 마침표와 쉼표,
+// 두 글자 이상 한글 낱말의 자모 한 개(오타). 숫자, 기호, 라틴 문자, URL 은 글자가 같아야 한다.
+// 검사기가 뜻을 가릴 수 없는 경계(`매월`과 `매일`처럼 둘 다 낱말인 자모 한 개)는 덜 막는 쪽에 둔다.
 
 import { existsSync } from "node:fs"
-import { basename, dirname, join, relative } from "node:path"
+import { dirname, join, relative } from "node:path"
 import { capture } from "./io.ts"
 import { cellsOf, hasCellSeparator } from "./kit/markdown-tables.ts"
 import { pySplitLines, pyStrip } from "./kit/py.ts"
@@ -44,21 +47,46 @@ export function originHead(folder: string): string | undefined {
   return head.code === 0 ? head.stdout.trim() || undefined : undefined
 }
 
+// 저장소 최상위와 그 기준의 경로. 옮긴 파일의 옛 폴더가 없어도 읽을 수 있게 최상위에서 git 을 부른다
+type Spot = { top: string; rel: string }
+
+function spotOf(path: string): Spot | undefined {
+  const shown = gitOut(dirname(path), ["rev-parse", "--show-toplevel"])
+  const top = shown.code === 0 ? shown.stdout.trim() : ""
+  return top ? { top, rel: relative(top, path) } : undefined
+}
+
 // 그 커밋의 파일 내용. 커밋이나 파일이 없으면 undefined 다
-function textAt(path: string, commit: string): string | undefined {
-  const shown = gitOut(dirname(path), ["show", `${commit}:./${basename(path)}`])
+function textAt(spot: Spot, commit: string): string | undefined {
+  const shown = gitOut(spot.top, ["show", `${commit}:${spot.rel}`])
   return shown.code === 0 ? shown.stdout : undefined
+}
+
+// 이 커밋에서 이름을 바꿔 생긴 파일이면 옛 위치
+function renamedFrom(spot: Spot, commit: string): Spot | undefined {
+  const listed = gitOut(spot.top, ["diff", "--name-status", "-z", "-M", `${commit}^`, commit])
+  if (listed.code !== 0) return undefined
+  const parts = listed.stdout.split("\0")
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    if (!parts[i].startsWith("R")) continue
+    if (parts[i + 2] === spot.rel) return { top: spot.top, rel: parts[i + 1] }
+    i++
+  }
+  return undefined
 }
 
 type Line = { no: number; text: string; h2: string; h3: string }
 
-// 코드 블록 밖의 줄과 그 줄이 든 절. 주석 안의 줄도 뺀다
+// 코드 블록이나 인라인 코드 안의 `<!--` 는 주석이 아니다
+const COMMENT = /(^[ \t]*(```|~~~)[\s\S]*?^[ \t]*\2|`[^`\n]*`)|<!--[\s\S]*?-->/gm
+
+// 코드 블록 밖의 줄과 그 줄이 든 절. 주석 안의 글은 뺀다
 function documentLines(text: string): Line[] {
   const lines: Line[] = []
   let fence: string | null = null
   let h2 = ""
   let h3 = ""
-  const visible = text.replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/[^\n]/g, ""))
+  const visible = text.replace(COMMENT, (all, code) => (code ? all : all.replace(/[^\n]/g, "")))
   pySplitLines(visible).forEach((line, index) => {
     const marker = /^\s*(`{3,}|~{3,})/.exec(line)
     if (marker) {
@@ -87,11 +115,15 @@ function confirmMark(text: string): string {
 
 type Row = { no: number; cells: string[] }
 
+const inSection = (section: string) => (line: Line) => line.h2 === section
+// 스펙 안 기술 설계 절의 결정 표
+const inlineDecisions = (line: Line) => line.h2 === "기술 설계" && line.h3 === DECISIONS
+
 // 한 절의 표에서 ID 행을 ID 로 모은다. 같은 ID 가 둘이면 처음 것만 본다(중복은 check_feature 가 막는다)
-function idRows(text: string, section: string, id: RegExp): Map<string, Row> {
+function idRows(text: string, wanted: (line: Line) => boolean, id: RegExp): Map<string, Row> {
   const rows = new Map<string, Row>()
   for (const line of documentLines(text)) {
-    if (line.h2 !== section || !pyStrip(line.text).startsWith("|")) continue
+    if (!wanted(line) || !pyStrip(line.text).startsWith("|")) continue
     const cells = cellsOf(line.text)
     if (cells.length > 0 && id.test(cells[0]) && !rows.has(cells[0])) rows.set(cells[0], { no: line.no, cells })
   }
@@ -99,15 +131,14 @@ function idRows(text: string, section: string, id: RegExp): Map<string, Row> {
 }
 
 const LINK = /!?\[([^\]\n]*)\]\([^\s)]+(?:\([^\s()]*\)[^\s)]*)*(?:\s+"[^"\n]*")?\)/g
-const URL = /\bhttps?:\/\/[^\s`<>)]+/g
 
 // 뜻과 무관한 표기를 뺀 낱말
 function words(cell: string): string[] {
-  const plain = cell
-    .replace(LINK, "$1")
-    .replace(URL, "")
-    .replace(/`|\*\*|__/g, "")
-  return plain.split(/\s+/).filter(Boolean)
+  const plain = cell.replace(LINK, "$1").replace(/`|\*\*|__/g, "")
+  return plain
+    .split(/\s+/)
+    .map((word) => word.replace(/[.,]+$/, ""))
+    .filter(Boolean)
 }
 
 // 글자 하나를 더하거나 빼거나 바꾸거나, 이웃한 두 글자가 뒤바뀐 것 안쪽인가
@@ -122,21 +153,29 @@ function oneEditApart(a: string[], b: string[]): boolean {
   return left === 2 && right === 2 && a[head] === b[head + 1] && a[head + 1] === b[head]
 }
 
-// 값을 나타내는 숫자와 기호. 하나라도 달라지면 뜻이 바뀐 것으로 본다
-const values = (text: string) => (text.match(/\p{Nd}+|[\p{S}<>=!]/gu) ?? []).join(" ")
+const HANGUL_WORD = /^\p{Script=Hangul}{2,}$/u
 
-// 오타 한 곳. 한글은 자모로 풀어 센다(조희→조회는 하나, 있다→없다는 둘). 한 글자 낱말(안, 못, O, X)은 오타로 보지 않는다
-function isTypo(a: string, b: string): boolean {
-  if (Math.min([...a].length, [...b].length) < 2 || values(a) !== values(b)) return false
-  return oneEditApart([...a.normalize("NFD")], [...b.normalize("NFD")])
+// 오타 한 곳. 자모로 풀어 센다(조희→조회는 하나, 있다→없다는 둘). 한 글자 낱말(안, 못)과 한글 밖의 글자가 섞인 낱말은 오타로 보지 않는다
+const isTypo = (a: string, b: string) => HANGUL_WORD.test(a) && HANGUL_WORD.test(b) && oneEditApart([...a.normalize("NFD")], [...b.normalize("NFD")])
+
+// 낱말끼리 맞춘다. 띄어쓰기만 다른 곳은 이어 붙인 글자가 같은 묶음으로 맞춘다
+function sameWords(a: string[], b: string[], i = 0, j = 0): boolean {
+  if (i === a.length || j === b.length) return i === a.length && j === b.length
+  if ((a[i] === b[j] || isTypo(a[i], b[j])) && sameWords(a, b, i + 1, j + 1)) return true
+  for (let n = 2; n <= 4; n++) {
+    if (i + n <= a.length && a.slice(i, i + n).join("") === b[j] && sameWords(a, b, i + n, j + 1)) return true
+    if (j + n <= b.length && b.slice(j, j + n).join("") === a[i] && sameWords(a, b, i + 1, j + n)) return true
+  }
+  return false
 }
+
+// 띄어 쓴 숫자를 붙이면 값이 달라져 따로 본다
+const digits = (text: string) => (text.match(/\p{Nd}+/gu) ?? []).join(" ")
 
 export function sameMeaning(before: string, after: string): boolean {
   const a = words(before)
   const b = words(after)
-  if (a.join("") === b.join("")) return values(a.join(" ")) === values(b.join(" "))
-  if (a.length === b.length && a.every((word, i) => word === b[i] || isTypo(word, b[i]))) return true
-  return isTypo(a.join(""), b.join(""))
+  return digits(a.join(" ")) === digits(b.join(" ")) && sameWords(a, b)
 }
 
 type Compared = { id: string; kind: "생겼다" | "빠졌다" | "바뀌었다"; row?: Row }
@@ -164,50 +203,84 @@ const userDecided = (row?: Row) => (row?.cells[3] ?? "").startsWith("사용자")
 // 요구사항 행과 사용자 결정 행의 달라진 것. 열쇠는 ID 다
 function confirmedChanges(before: string, after: string): Map<string, Compared> {
   const changes = [
-    ...changedRows(idRows(before, REQUIREMENTS, ID), idRows(after, REQUIREMENTS, ID), requirementCells),
-    ...changedRows(idRows(before, DECISIONS, DECISION_ID), idRows(after, DECISIONS, DECISION_ID), decisionCells, (old, now) => userDecided(old) || userDecided(now)),
+    ...changedRows(idRows(before, inSection(REQUIREMENTS), ID), idRows(after, inSection(REQUIREMENTS), ID), requirementCells),
+    ...changedRows(idRows(before, inSection(DECISIONS), DECISION_ID), idRows(after, inSection(DECISIONS), DECISION_ID), decisionCells, (old, now) => userDecided(old) || userDecided(now)),
   ]
   return new Map(changes.map((change) => [change.id, change]))
 }
 
-type ConfirmPoint = { commit: string } | { unknown: true } | undefined
+// spots 는 지금 위치와 옮기기 전 위치다
+type ConfirmPoint = { commit: string; text: string; spots: Spot[] } | { unknown: true } | undefined
 
 // 확인 표시가 지금 값이 된 커밋. 비교할 판이 없으면 undefined, 있어야 하는데 못 찾으면 unknown 이다
-function confirmPoint(path: string, mark: string): ConfirmPoint {
-  const folder = dirname(path)
-  const head = gitOut(folder, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
+function confirmPoint(start: Spot, mark: string): ConfirmPoint {
+  let spot = start
+  const spots = [spot]
+  const head = gitOut(spot.top, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
   if (head.code !== 0) return undefined
   const marked = (commit: string) => {
-    const text = textAt(path, commit)
+    const text = textAt(spot, commit)
     return text !== undefined && confirmMark(text) === mark
   }
   let at = head.stdout.trim()
   // 작업 트리의 표시가 HEAD 와 다르면 방금 다시 확인한 것이다
   if (!marked(at)) return undefined
   for (;;) {
-    const log = gitOut(folder, ["log", "--first-parent", "--format=%H", at, "--", basename(path)])
+    const log = gitOut(spot.top, ["log", "--first-parent", "--format=%H", at, "--", spot.rel])
     let found: string | undefined
     for (const commit of log.code === 0 ? log.stdout.split("\n").filter(Boolean) : []) {
       if (!marked(commit)) break
       found = commit
     }
     if (!found) return { unknown: true }
-    const listed = gitOut(folder, ["rev-list", "--parents", "-n", "1", found])
+    const listed = gitOut(spot.top, ["rev-list", "--parents", "-n", "1", found])
     const side = listed.stdout.trim().split(" ").slice(2).find(marked)
     if (side) {
       at = side
       continue
     }
     // 얕게 받은 저장소의 경계 커밋은 앞 판을 볼 수 없어, 그 커밋이 확인한 커밋인지 알 수 없다
-    const cut = gitOut(folder, ["cat-file", "-e", `${found}^`]).code !== 0 && gitOut(folder, ["rev-parse", "--is-shallow-repository"]).stdout.trim() === "true"
-    return cut ? { unknown: true } : { commit: found }
+    const parent = gitOut(spot.top, ["rev-parse", "--verify", "--quiet", `${found}^`])
+    const readable = parent.code === 0 && gitOut(spot.top, ["cat-file", "-e", `${found}^`]).code === 0
+    if (!readable && gitOut(spot.top, ["rev-parse", "--is-shallow-repository"]).stdout.trim() === "true") return { unknown: true }
+    const text = textAt(spot, found)!
+    const old = readable && textAt(spot, `${found}^`) === undefined ? renamedFrom(spot, found) : undefined
+    if (old) {
+      const previous = spot
+      spot = old
+      at = parent.stdout.trim()
+      if (marked(at)) {
+        spots.push(old)
+        continue
+      }
+      spot = previous
+    }
+    return { commit: found, text, spots }
   }
 }
 
 // 기준 커밋과, 기준에서 갈라진 지점
-function baseCommits(path: string, base: string): { tip: string; fork: string } {
-  const merged = gitOut(dirname(path), ["merge-base", base, "HEAD"])
+function baseCommits(spot: Spot, base: string): { tip: string; fork: string } {
+  const merged = gitOut(spot.top, ["merge-base", base, "HEAD"])
   return { tip: base, fork: merged.code === 0 ? merged.stdout.trim() : base }
+}
+
+// 확인한 커밋 뒤에 기준 브랜치 쪽에서 바꿔 이미 머지한 것은 이번 변경에서 뺀다
+function withoutPublished(changes: Compared[], confirmed: { commit: string; spots: Spot[] }, text: string, base: string): Compared[] {
+  const spot = confirmed.spots[0]
+  const anyText = (commit: string) => confirmed.spots.map((each) => textAt(each, commit)).find((each) => each !== undefined)
+  const { tip, fork } = baseCommits(spot, base)
+  let left = changes
+  for (const commit of new Set([tip, fork])) {
+    const published = anyText(commit)
+    if (published === undefined) continue
+    const shared = gitOut(spot.top, ["merge-base", confirmed.commit, commit])
+    const before = anyText(shared.code === 0 ? shared.stdout.trim() : confirmed.commit) ?? ""
+    const own = confirmedChanges(published, text)
+    const theirs = confirmedChanges(before, published)
+    left = left.filter((change) => own.has(change.id) || !theirs.has(change.id))
+  }
+  return left
 }
 
 export type HistoryResult = { problems: string[]; warnings: string[] }
@@ -218,25 +291,16 @@ const HOW = "사용자에게 다시 확인받고 확인 줄의 날짜를 고친�
 export function unconfirmedChanges(path: string, text: string, base: string | undefined): HistoryResult {
   const result: HistoryResult = { problems: [], warnings: [] }
   const mark = confirmMark(text)
-  if (!mark || !insideRepo(dirname(path))) return result
-  const point = confirmPoint(path, mark)
+  const spot = mark && insideRepo(dirname(path)) ? spotOf(path) : undefined
+  if (!spot) return result
+  const point = confirmPoint(spot, mark)
   if (!point) return result
   if ("unknown" in point) {
     result.warnings.push("경고: 사용자가 확인한 커밋을 Git 기록에서 찾지 못해 확인 뒤 바뀐 행을 검사하지 않았다. 얕게 받은 checkout 이면 이력을 더 받는다")
     return result
   }
-  const confirmed = textAt(path, point.commit)
-  if (confirmed === undefined) return result
-  let changes = [...confirmedChanges(confirmed, text).values()]
-  if (base !== undefined) {
-    const { tip, fork } = baseCommits(path, base)
-    for (const commit of new Set([tip, fork])) {
-      const published = textAt(path, commit)
-      if (published === undefined) continue
-      const own = confirmedChanges(published, text)
-      changes = changes.filter((change) => own.has(change.id))
-    }
-  }
+  let changes = [...confirmedChanges(point.text, text).values()]
+  if (base !== undefined && changes.length) changes = withoutPublished(changes, point, text, base)
   for (const { id, kind, row } of changes) {
     const line = `${row ? `${row.no}행: ` : ""}${id}: 사용자 확인 뒤 ${DECISION_ID.test(id) ? "사용자 결정 행" : "요구사항 행"}이 ${kind}(확인한 커밋 ${point.commit.slice(0, 7)}). ${HOW}`
     if (base === undefined) result.warnings.push(`경고(기준 브랜치를 몰라 막지 않는다. --base 를 준다): ${line}`)
@@ -253,8 +317,8 @@ const OWNED = /(스펙|설계)(?:의)?\s*(?:REQ|R|DECISION|D)[0-9]+(?:\s*(?:[·,
 const without = (line: string, owner: string) => line.replace(OWNED, (all, name) => (name === owner ? "" : all))
 
 // 답이 바뀌었거나 빠진 결정의 ID
-function answerChanges(before: string, after: string): string[] {
-  const changes = changedRows(idRows(before, DECISIONS, DECISION_ID), idRows(after, DECISIONS, DECISION_ID), (row) => row.cells.slice(2, 3))
+function answerChanges(before: string, after: string, wanted = inSection(DECISIONS)): string[] {
+  const changes = changedRows(idRows(before, wanted, DECISION_ID), idRows(after, wanted, DECISION_ID), (row) => row.cells.slice(2, 3))
   return changes.filter((change) => change.kind !== "생겼다").map((change) => change.id)
 }
 
@@ -262,16 +326,19 @@ export type Source = { path: string; text: string }
 
 // spec 과 design 은 저장소 안 문서다. design 이 스펙 자신이면(스펙 안 기술 설계 절) 넘기지 않는다
 export function staleLines(cwd: string, spec: Source, design: Source | undefined, base: string): string[] {
-  if (!insideRepo(dirname(spec.path))) return []
-  const { fork } = baseCommits(spec.path, base)
-  const specBefore = textAt(spec.path, fork)
-  const designBefore = design && textAt(design.path, fork)
+  const spot = insideRepo(dirname(spec.path)) ? spotOf(spec.path) : undefined
+  if (!spot) return []
+  const { fork } = baseCommits(spot, base)
+  const specBefore = textAt(spot, fork)
+  const designSpot = design && spotOf(design.path)
+  const designBefore = designSpot && textAt(designSpot, fork)
   const specChanged = specBefore === undefined ? [] : answerChanges(specBefore, spec.text)
+  const inlineChanged = specBefore === undefined ? [] : answerChanges(specBefore, spec.text, inlineDecisions)
   const designChanged = design && designBefore !== undefined ? answerChanges(designBefore, design.text) : []
   const warnings: string[] = []
   const scan = (doc: Source, before: string | undefined, wanted: (line: Line) => boolean, own: string[]) => {
     if (before === undefined || specChanged.length + own.length === 0) return
-    const kept = new Set(pySplitLines(before).map(pyStrip))
+    const kept = new Set(documentLines(before).map((line) => pyStrip(line.text)))
     for (const line of documentLines(doc.text)) {
       if (!wanted(line) || !kept.has(pyStrip(line.text))) continue
       // ID 칸에 자기 번호를 쓴 결정 행은 참조가 아니다
@@ -284,7 +351,8 @@ export function staleLines(cwd: string, spec: Source, design: Source | undefined
     }
   }
   // 스펙 안 기술 설계 절의 줄도 설계의 줄이다
-  scan(spec, specBefore, (line) => line.h2 === REQUIREMENTS || line.h2 === "기술 설계", [])
+  scan(spec, specBefore, (line) => line.h2 === REQUIREMENTS, [])
+  scan(spec, specBefore, (line) => line.h2 === "기술 설계", inlineChanged)
   if (design) scan(design, designBefore, () => true, designChanged)
   return warnings
 }

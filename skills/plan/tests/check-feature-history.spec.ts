@@ -200,6 +200,58 @@ test("기준 브랜치를 알 수 없으면 막지 않고 알리며, --base 를 
   assert.equal(check(repo, "--base", base).code, 1)
 })
 
+test("작업 브랜치에서 다시 확인받은 행을 지우거나 main 의 옛 답으로 되돌리면 실패한다", () => {
+  const added = edit("| REQ2 | 멱등성 | 반복해도 부작용 없음 |\n", "| REQ2 | 멱등성 | 반복해도 부작용 없음 |\n| REQ3 | 알림 | 취소하면 알린다 |\n")
+  const reconfirmed = added.replace("확인: 2026-11-02", "확인: 2026-11-05").replace("| 취소 권한 | 소유자만 |", "| 취소 권한 | 소유자와 관리자 |")
+  const repo = confirmed()
+  publish(repo)
+  repo.file(SPEC, reconfirmed)
+  commit(repo, "reconfirm")
+  assert.equal(check(repo).code, 0, check(repo).stdout)
+  repo.file(SPEC, reconfirmed.replace("| REQ3 | 알림 | 취소하면 알린다 |\n", "").replace("| 취소 권한 | 소유자와 관리자 |", "| 취소 권한 | 소유자만 |"))
+  commit(repo, "revert")
+  const result = check(repo)
+  assert.equal(result.code, 1, result.stdout + result.stderr)
+  assert.match(result.stdout, /^REQ3: 사용자 확인 뒤 요구사항 행이 빠졌다/m)
+  assert.match(result.stdout, /DECISION1: 사용자 확인 뒤/)
+})
+
+test("확인 뒤 바꾼 스펙의 폴더를 옮겨 커밋해도 실패한다", () => {
+  const repo = confirmed()
+  repo.file(SPEC, CHANGED)
+  commit(repo, "review fix")
+  const moved = "docs/features/job-cancel/spec.md"
+  repo.file(moved, CHANGED)
+  repo.git("rm", "--quiet", SPEC)
+  commit(repo, "rename")
+  const result = repo.run(FEATURE, [moved])
+  assert.equal(result.code, 1, result.stdout + result.stderr)
+  assert.match(result.stdout, /REQ1: 사용자 확인 뒤/)
+})
+
+test("인라인 코드의 주석 여는 기호 뒤에 있는 행도 검사한다", () => {
+  const before = edit("| 타 사용자는 거부 |", "| 본문의 `<!--` 는 그대로 둔다 |").replace("## 결정", "<!-- 작성 안내 -->\n## 결정")
+  const repo = confirmed(before)
+  repo.file(SPEC, before.replace("반복해도 부작용 없음", "두 번째는 거부"))
+  const result = check(repo)
+  assert.equal(result.code, 1, result.stdout + result.stderr)
+  assert.match(result.stdout, /REQ2: 사용자 확인 뒤/)
+})
+
+test("스펙 안 기술 설계의 결정 답을 바꾸면 그 절의 옛 줄을 경고하고, 줄 끝에 주석이 있는 줄도 경고한다", () => {
+  const inline = (answer: string) =>
+    `${VALID_REQ}## 기술 설계\n### 검증 전략\nDECISION7 대로 저장을 확인한다. <!-- 메모 -->\n### 결정\n| ID | 결정 | 답 | 누가 | 근거 |\n| --- | --- | --- | --- | --- |\n| DECISION7 | 저장 방식 | ${answer} | 작성자 | 기존 관례 |\n`
+  const repo = new Repo("plan-history-", true)
+  repo.file(SPEC, inline("파일"))
+  commit(repo, "base")
+  publish(repo)
+  repo.git("checkout", "--quiet", "-b", "feature")
+  repo.file(SPEC, inline("메모리"))
+  const result = check(repo)
+  assert.equal(result.code, 0, result.stdout)
+  assert.match(result.stderr, /spec\.md:[0-9]+: DECISION7 의 답이 바뀌었는데/)
+})
+
 // 결정 번호를 적은 요구사항 행과 설계 줄. 답을 바꾸기 전 내용을 main 에 머지해 둔다
 const REFERENCING = VALID_REQ.replace("| 타 사용자는 거부 |", "| DECISION2 의 응답을 준다 |").replace("| 반복해도 부작용 없음 |", "| DECISION12 와 무관하다 |")
 const STALE_DESIGN = DESIGN.replace("권한을 상태 변경 전에 검사한다.", "반복 취소는 200 을 낸다(스펙 DECISION2).")
@@ -276,6 +328,7 @@ test("뜻 비교는 오타와 띄어쓰기를 같게 보고 숫자, 부정, 한 
     ["할수 있다", "할 수 있다"],
     ["**거부**한다.", "거부한다"],
     ["[문서](a.md) 를 본다", "[문서](b.md) 를 본다"],
+    ["타 사용자의 조희를 거부한다", "타 사용자의 조회를 거부 한다"],
   ]) {
     assert.ok(sameMeaning(before, after), `${before} / ${after}`)
   }
@@ -288,6 +341,16 @@ test("뜻 비교는 오타와 띄어쓰기를 같게 보고 숫자, 부정, 한 
     ["안 보낸다", "못 보낸다"],
     ["3 ≥ n", "3 ≤ n"],
     ["공개한다", "비공개한다"],
+    ["월 1회 보낸다", "일 1회 보낸다"],
+    ["100ms 안에", "100s 안에"],
+    ["10MB 까지", "10GB 까지"],
+    ["GET 으로 받는다", "SET 으로 받는다"],
+    ["알림 O", "알림 X"],
+    ["-5 를 저장한다", "5 를 저장한다"],
+    ["50% 를 쓴다", "50 를 쓴다"],
+    ["1 000건", "1000건"],
+    ["`http://localhost:8080` 만 허용", "`http://0.0.0.0:80` 만 허용"],
+    ["https://a.example.com에만 보낸다", "https://a.example.com에도 보낸다"],
   ]) {
     assert.ok(!sameMeaning(before, after), `${before} / ${after}`)
   }
