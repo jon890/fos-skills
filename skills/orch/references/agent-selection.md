@@ -100,6 +100,7 @@ Haiku, `luna`, `terra` 계열은 성능이 낮아 표와 비교 후보군에서 
 
 - `outside` 로 정한 모델은 세대를 바꾸지 않는다. 고른 Codex 모델에 새 세대가 있으면 `MODEL-OUTDATED` 로 거절하므로 지시서를 고친다.
 - 상주 루프가 `MODEL-TABLE-STALE` 을 알리면 코디네이터가 작은 worker 로 이 표를 고치는 PR 을 낸다. 루프는 표를 고치지 않는다.
+- Claude 의 새 세대 알림(`MODEL-TABLE-STALE` 에 `바꿀 곳:` 이 있다)이면 표와 함께 적힌 지금 세대 값과 단가표도 같은 PR 에서 고친다.
 - `CODEX-OUTDATED` 의 갱신은 사용자가 한다.
 - 세대 판정은 `scripts/lib/accounts/model-generation.ts`, 새 모델 감지는 `scripts/loop/model-watch.ts` 머리 주석이 설명한다.
 

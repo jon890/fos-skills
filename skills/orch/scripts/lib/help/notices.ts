@@ -125,7 +125,10 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^TEST-TIMES-SLOW /, "보드 항목 test-speed-slow 의 다음 단계를 정한다. 기록은 `orch test-times top`"],
   [/^TEST-TIMES-WEEKLY /, "보드와 함께 사용자에게 보인다"],
   [/^MODEL-NEW (\S+)/, (m) => `보드 항목 ${modelItemId(m[1])} 을 사용자에게 묻는다`],
-  [/^MODEL-TABLE-STALE /, "작은 worker 로 references/agent-selection.md 의 모델 표를 고치는 PR 을 낸다"],
+  [
+    /^MODEL-TABLE-STALE /,
+    "작은 worker 로 알림이 가리키는 곳(Codex 는 모델 표의 행, Claude 는 바꿀 곳에 적힌 지금 세대 값, 모델 표, 단가표)을 고치는 PR 을 낸다. 모델 표는 references/agent-selection.md 에 있다",
+  ],
   [/^MODEL-LIST-OLDER /, "설치된 Codex CLI 버전을 확인한다"],
   [/^MODEL-BOARD-FAIL /, "다음 확인 때 다시 쓴다. 되풀이되면 이유를 고친다"],
   // 다른 저장소와 인스턴스

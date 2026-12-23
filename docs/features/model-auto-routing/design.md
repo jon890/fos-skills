@@ -16,6 +16,17 @@
 | REQ6 | `doctor/codex-version.ts` 가 `codex` 명령(CODEX_BIN 또는 PATH)을 찾고, 있으면 `codex --version` 과 GitHub 최신 릴리스의 `tag_name` 을 비교해 `CODEX-OUTDATED <설치> <최신>` 과 `  codex update` 를 낸다. codex 가 없거나 둘 중 하나를 읽지 못하면 줄이 없다 |
 | REQ23 | 지시서가 `후보 밖:` 으로 Codex 모델을 직접 골랐으면 `pinnedCheck` 가 판정한다. worker 계정 목록에 같은 계열의 그 effort 를 지원하는 새 세대가 있으면 `MODEL-OUTDATED <옛> → <새>` 와 「지시서를 새 세대로 고친다」 로 launch 는 4, relaunch 는 abandon 전에 `RELAUNCH-REFUSED` 다. 목록 조회가 실패해도 감지 기록(`model-watch.json` 의 `models`)이 그런 새 세대를 알면 같게 거절하고, 모르면 `MODEL-CHECK-SKIP` 경고를 낸다. 새 세대를 알지만 그 계정이 받지 못하거나 effort 를 지원하지 않을 때만 옛 세대로 띄우고 `effective.generation`(from 과 to 가 같다)에 이유를 남긴다. 사용량 전환은 `후보 밖` 지시서를 바꾸지 않으므로 대상이 아니다 |
 
+## Claude 새 세대 알림(REQ24)
+
+`loop/model-watch.ts` 가 Codex 감지와 같은 잠금과 `model-watch.json` 안에서 처리한다.
+
+- 근거는 띄우기 기록과 지우지 않는 띄우기 이력(`launch-history.jsonl`)의 `effective.modelId`(세션 기록에서 읽은 실제 모델)다. `model` 칸은 읽지 못하면 표의 ID 가 남아 쓰지 않는다.
+- 판정은 `lib/accounts/model-generation.ts` 의 `newerClaude` 다. 지금 세대 값은 `CURRENT_FAMILY_IDS` 다. ID 끝의 날짜는 세대로 읽지 않는다.
+- 알림의 행 이름은 `git fetch` 없이 마지막으로 받은 `origin` 기본 브랜치의 표(없으면 체크아웃이나 번들의 표)에서 읽는다.
+- 저장소마다 하루 한 번 본다. 저장소 기록의 `tables` 에 `claude-checked`, `stale:claude:<새>`, `board:<새>` 를 둔다. 옛 상태 파일은 그대로 읽는다.
+- 알림 종류와 보드 항목 ID(`model-table-<새>`)는 낡은 표 행(REQ3)과 같아 알림의 할 일 안내를 함께 쓴다.
+- 그 저장소에서 새 모델로 뜬 worker 가 한 번도 없으면 알 수 없다. 표의 Claude 행은 계열 이름으로 띄우므로(REQ5) 첫 띄우기 기록에 새 ID 가 남는다.
+
 ## 책임과 경계
 
 - **`lib/model-generation.ts`(새 파일)**: 이름의 계열과 세대 읽기, 세대 비교, `codex debug models` 읽기와 캐시, 띄울 세대 판정, 표 문서의 바꿀 모델과 다시 쓰기를 소유한다. `lib/model-check.ts` 는 이 파일의 목록을 쓴다.
@@ -67,6 +78,7 @@ PR 2(여러 계정의 사용량)는 하지 않는다(스펙 DECISION31). PR 3(�
 
 - `tests/lib-model-generation.spec.ts`: 이름 읽기, 세대 비교, 현재 세대, 띄울 세대(새 세대, 옛 세대로 내림, 바꾸지 않음), Claude 계열 이름, 실제 표의 바꿀 모델과 다시 쓰기, 자리의 effort, worker 계정 홈, 한도 표의 대체 후보.
 - `tests/model-watch.spec.ts`: 가짜 codex 로 기준점, 하루 한 번, 한 번만 알림, codex 없음, 보드 항목, 저장소마다의 알림, 번들 표와 저장소 표의 `MODEL-TABLE-STALE`, 보드 항목, 다른 체크아웃이 기본 브랜치에 더한 행, 낡은 목록으로 덮지 않기(`olderList`).
+- `scripts/loop/model-watch.spec.ts` "Claude 새 세대": 가짜 띄우기 기록으로 한 번만 알림, 알리지 않는 ID, 저장소마다의 알림, Codex 감지와의 실패 분리.
 - `tests/codex-version.spec.ts`: 가짜 codex 와 `file:` 주소로 낡음, 최신, codex 없음, 읽기 실패.
 - `tests/launch-worker.spec.ts` 「모델 세대」: 가짜 orca 와 가짜 codex 로 `worker-start` 인자, `LAUNCH-EFFECTIVE`, 띄우기 기록, 가짜 Claude 세션 기록으로 `modelId`, 직접 고른 옛 세대의 거절과 예외, 조회 실패와 감지 기록, 원격 worker.
 - `tests/relaunch-worker.spec.ts`: 직접 고른 옛 세대 거절, 세대 판정 뒤 모델 검사, 사용량 판정이 먼저인 차례.
