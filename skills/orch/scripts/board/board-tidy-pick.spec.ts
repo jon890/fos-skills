@@ -317,6 +317,7 @@ for (const [name, rows, reason] of [
     () => [todo("a", "가", { details: [step("1. PR #5 반영 뒤 문서 고치기", false)] }), withPr("b", "나", 5)],
     /PR #5 머지로 함께 끝나는 단계가 있다: 1\. PR #5 반영 뒤 문서 고치기/,
   ],
+  ["한 항목은 업무 번호만, 다른 항목은 업무 주소만 있으면", () => [todo("a", "가", { "task-ref": "P/1" }), todo("b", "나", { task: "https://t/2" })], /업무 주소가 같은지 알 수 없다/],
   ["아직 오지 않은 사건 꼬리표가 있으면", () => [todo("a", "가"), todo("b", "나", { details: [step("1. 배포 (#7 deploy)", false)] })], /사건 꼬리표가 있다/],
 ] as [string, () => Json[], RegExp][]) {
   test(`${name} 사용자에게 제안하지 않고 이유를 알린다`, async () => {

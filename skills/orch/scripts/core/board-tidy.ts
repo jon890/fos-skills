@@ -171,6 +171,9 @@ export function planBundle(all: TidyFacts[], name: (item: Item) => string): Bund
   }
   const differ = (key: string) => new Set(all.map(({ item }) => item[key]).filter(filled)).size > 1
   if (differ("owner")) return { problem: "담당자가 서로 다르다" }
+  // 번호가 있으면 단계 줄에 남기지만, 주소만 있으면 옮길 자리가 없다. 다른 항목의 업무와 같은 주소일 때만 묶는다
+  const tasks = all.map(({ item }) => item).filter((item) => filled(item.task) || filled(item["task-ref"]))
+  if (tasks.some((item) => !filled(item["task-ref"]) && tasks.some((other) => other.task !== item.task))) return { problem: "업무 주소가 같은지 알 수 없다" }
   const requests = all.filter((facts) => facts.request)
   if (requests.length) {
     const [request] = requests
@@ -185,8 +188,6 @@ export function planBundle(all: TidyFacts[], name: (item: Item) => string): Bund
   }
   if (all.filter(({ item }) => filled(item.issue)).length > 1) return { problem: "이슈가 연결된 항목이 둘 이상이다" }
   if (new Set(all.flatMap(({ prs }) => prs.map(({ pr }) => pr))).size > 1) return { problem: "끝나지 않은 PR 이 둘 이상이다. PR 이 끝난 뒤 다시 묶는다" }
-  // 번호가 있으면 단계 줄에 남기지만, 주소만 있으면 옮길 자리가 없다
-  if (differ("task") && all.some(({ item }) => filled(item.task) && !filled(item["task-ref"]))) return { problem: "업무 주소가 서로 다르다" }
   const [first, ...rest] = all
   const keep = rest.reduce((kept, facts) => keepFirst(kept, facts)[0], first)
   return { kind: "items", parts: [keep, ...all.filter((facts) => facts !== keep)] }
