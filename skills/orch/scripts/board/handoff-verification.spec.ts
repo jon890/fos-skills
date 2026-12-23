@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { describe } from "node:test"
 import { parseMessageV1 } from "../../tests/fixtures/handoff-parse-v1.ts"
 import { addToRecord, assign, fail, merge, pass, putRecord, recordEvents, request } from "../../tests/fixtures/verification-events.ts"
-import { asMac, box, giveBack, handedOver, holder, items, ok, rawBox, send, syncA, syncB, world, worldOf, type Mac, type World } from "../../tests/helpers/handoff-world.ts"
+import { asMac, box, giveBack, handedOver, holder, items, ok, pullAsked, rawBox, send, syncA, syncB, world, worldOf, type Mac, type World } from "../../tests/helpers/handoff-world.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { verificationHold } from "../core/verification.ts"
 import type { VerificationEvent } from "../core/verification.ts"
@@ -97,6 +97,16 @@ describe("빠질 수 있으면 보내지 않는다", () => {
     assert.doesNotMatch(String((await send(w)).stdout), /secretword/)
   })
 
+  test("검증을 맡긴 브랜치의 이름에 비공개 낱말이 있으면 가려서 알리고 멈춘다", async () => {
+    const w = world()
+    editItem(w.a, { workers: [{ role: "impl", worktree: "wt", branch: "feat/secretword", status: "done" }] })
+    ok(await send(w))
+    const verified = world()
+    editItem(verified.a, { workers: [{ role: "impl", worktree: "wt", branch: "feat/secretword", status: "done" }] })
+    putRecord(orch(verified.a), "feat/secretword", [request(1)])
+    await refused(verified, /^HANDOFF-REFUSED 함께 넘길 브랜치 이름\(feat\/\*\*\*\)에 비공개 낱말이 있어/m)
+  })
+
   test("기다리는 지시서를 읽지 못하면, PR 이 열리기 전에 맡긴 검증이 있을 때만 멈춘다", async () => {
     const w = world()
     mkdirSync(join(orch(w.a), "queue"), { recursive: true })
@@ -139,6 +149,22 @@ describe("보낸 뒤의 등록", () => {
     assert.equal((await asMac(w, w.a, () => claimIssue(claimContext(w.a.repo, ISSUE)))).ok, true)
     await append(w.a, "feat/x", assign(1))
     assert.deepEqual(types(w.a), ["request", "assign"])
+  })
+
+  test("맡음 댓글을 단 직후 담당자 지정이 실패해도, 다시 맡으면 검증을 적을 수 있다", async () => {
+    const w = world()
+    ok(await send(w))
+    ok(await syncB(w))
+    ok(await syncA(w))
+    await asMac(w, w.b, () => releaseIssue(claimContext(w.b.repo, ISSUE)))
+    const patch = (over: Record<string, unknown>) => writeFileSync(w.gh, JSON.stringify({ ...JSON.parse(readFileSync(w.gh, "utf8")), ...over }))
+    const claim = () => asMac(w, w.a, () => claimIssue(claimContext(w.a.repo, ISSUE)))
+    patch({ fail: ["/assignees"] })
+    await assert.rejects(claim())
+    patch({ fail: [] })
+    assert.equal((await claim()).note, "이미 맡았다")
+    await append(w.a, "feat/x", request(1))
+    assert.deepEqual(types(w.a), ["request"])
   })
 
   test("검증 기록을 함께 넘긴 다른 브랜치의 PR 은 보낸 맥이 머지하지 않고 받은 맥이 맡는다", async () => {
@@ -211,6 +237,18 @@ describe("받는 맥의 저장", () => {
     assert.match(String(back.stdout), /^HANDOFF-RETURN-FAILED issue-7 ho-\S+ 독립 검증 기록을 함께 보낼 수 없다/m)
     assert.equal(rawBox(w).closed, undefined)
     assert.match(String((await syncA(w)).stdout), /독립 검증 기록을 함께 보낼 수 없다/)
+  })
+})
+
+describe("가져오기 요청의 되돌림", () => {
+  test("PR 조회가 한 번 실패해 되돌리지 못하면 한 번 알리고, 다음 --sync 가 이어서 되돌린다", async () => {
+    const w = await handedOver()
+    editItem(w.b, prRow({ repo: "", number: 12 }))
+    pullAsked(w)
+    assert.match(String((await syncB(w)).stdout), /^HANDOFF-RETURN-FAILED issue-7 .*PR 12 의 브랜치를 읽지 못했다/m)
+    assert.doesNotMatch(String((await syncB(w)).stdout), /HANDOFF-RETURN-FAILED|HANDOFF-SENT/)
+    putPulls(w, { "12": { headRefName: "feat/x" } })
+    assert.match(String((await syncB(w)).stdout), /^HANDOFF-SENT issue-7 /m)
   })
 })
 
