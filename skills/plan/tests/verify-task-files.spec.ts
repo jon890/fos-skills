@@ -200,6 +200,16 @@ test("변경 파일 표의 호환 이름과 잘못된 행", () => {
   assert.ok(has(row.violations, "변경 파일 목록이 비었다"))
 })
 
+test("경로에 백틱이 없는 변경 파일 행을 건너뛰지 않고 알린다", () => {
+  const repo = new Repo()
+  repo.file("docs/flow.md")
+  writePlan(repo, "plan1-x", [{ entries: [] }])
+  repo.file("tasks/plan1-x/phase-01.md", require_text("## 변경 파일\n| 파일 | 변경 |\n| :--- | --- |\n| `a.py` | 신규 |\n| src/b.py | 신규 |\n"))
+  const wrong = verify(repo, ["plan1-x", "--audit"]).violations.filter((line) => line.includes("변경 파일 행"))
+  assert.equal(wrong.length, 1, wrong.join("\n"))
+  assert.match(wrong[0], /백틱.*src\/b\.py/)
+})
+
 test("변경 파일 행의 형식 오류와 중복을 알린다", () => {
   const repo = new Repo()
   repo.file("docs/flow.md")
