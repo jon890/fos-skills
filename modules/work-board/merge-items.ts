@@ -236,6 +236,8 @@ export function mergeBundle(parts: BundlePart[], title: string, defaults: Readon
     } else if (!link && left.length === 0 && (open.length > 0 || lines.every((line) => numberOf(line) === undefined))) {
       add(item, (old) => `${old}${ref}`, `${item.id}${ref}`)
     }
+    // 옮긴 단계가 없으면 업무 번호를 적을 줄이 없어 참고 줄로 남긴다
+    if (ref && !own && !steps.some((line) => line.text.endsWith(ref))) notes.push({ text: `합친 항목의 업무: ${titleOf(item)}${ref}`, done: false })
     rows.push(...rowsOf(item).map((row) => movedTodo(row, numbers)))
     for (const check of listOf(item, "checks") as Row[]) {
       const to = numbers.get(Number(check.step))

@@ -332,6 +332,22 @@ for (const [name, rows, reason] of [
   })
 }
 
+for (const [name, rest] of [
+  ["머지 단계가 겹쳐 빠져도", {}],
+  ["단계를 모두 끝냈어도", { status: "wait", pr: undefined, stages: undefined, details: [step("1. 조사", true)], next: [{ text: "비용 확인", done: false }] }],
+] as [string, Json][]) {
+  test(`합쳐지는 항목의 업무 번호는 그 항목의 ${name} 사라지지 않는다`, async () => {
+    states["5"] = "OPEN"
+    const only = { details: [step("1. PR #5 머지", false)] }
+    save(withPr("a", "가", 5, { ...only, "task-ref": "P/1" }), withPr("b", "나", 5, { ...only, "task-ref": "P/2", ...rest }))
+    await ok([])
+    await proposed(["묶음", ["a", "b"]])
+    await ok(["pick", "1"])
+    assert.equal(byId("a")["task-ref"], "P/1")
+    assert.ok(texts(byId("a")).includes("합친 항목의 업무: 나 (P/2)"), JSON.stringify(byId("a")))
+  })
+}
+
 test("PR 만 같고 할 일이 다른 두 항목은 자동으로 합치지 않고 후보로 알리며, 고르면 머지 뒤에도 두 항목의 할 일이 남는다", async () => {
   states["5"] = "OPEN"
   save(withPr("a", "가", 5), withPr("b", "나", 5, { details: [step("1. 정리 PR #5 머지", false), step("2. 문서", false)] }))
