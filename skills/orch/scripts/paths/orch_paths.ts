@@ -3,6 +3,7 @@
 // 사용법:
 //     orch_paths.ts [--repo DIR] [--ensure] NAME
 //     orch_paths.ts [--repo DIR] check
+//     orch_paths.ts [--repo DIR] layout [revert|enable]
 //     NAME 은 lib/paths.ts 의 NAMES(overlay, config, specs, queue, hooks, bin 등)나 root, board, tmp 다. 절대경로 한 줄을 낸다. --repo 의 기본은 현재 디렉터리다.
 //     tmp 는 터미널마다 임시 폴더 하나를 낸다. ORCA_TERMINAL_HANDLE 이 있으면 같은 터미널의 호출은 늘 같은 폴더를 받고,
 //     없으면 호출할 때마다 새 폴더를 만든다. 폴더는 만든 사용자만 쓴다(0700). 같은 이름을 다른 사용자가 먼저 만들었거나
@@ -13,9 +14,10 @@
 //     --ensure  폴더를 만들고 git 이 루트를 무시하게 한다. 파일 이름이면 그 부모 폴더를 만든다.
 //               옛 구조가 남아 있으면 만들지 않고 종료 코드 2 다. 빈 새 폴더에서 조용히 시작하지 않게 한다
 //     check     옛 구조가 남아 있으면 옮기는 명령을 알리고 종료 코드 2 다. 셸 스크립트가 시작할 때 부른다
+//     layout    상태 파일의 배치를 보고, 되돌리고, 자동 옮기기를 다시 켠다(state-layout-command.ts)
 //     옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 //
-// 종료 코드: 0 냈다, 2 사용법 오류이거나 옛 구조가 남아 있다(check, --ensure)
+// 종료 코드: 0 냈다, 2 사용법 오류이거나 옛 구조가 남아 있다(check, --ensure), 3 도는 일이 있어 되돌리지 않았다(layout revert)
 
 import { createHash } from "node:crypto"
 import { lstatSync, mkdirSync, mkdtempSync } from "node:fs"
@@ -29,9 +31,10 @@ import { ensure, ensureIgnored, NAMES, orchDir, pathOf, requireMigrated } from "
 import { resolveOldName, writeState } from "../lib/state-layout.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { PATHS } from "../lib/help/tools.ts"
+import { LAYOUT_ACTIONS, stateLayout, type LayoutAction } from "./state-layout-command.ts"
 
 const CHOICES = ["root", "board", "check", "tmp", ...Object.keys(NAMES)]
-const USAGE = `사용법: orch_paths.ts [--repo DIR] [--ensure] {${CHOICES.join(",")},state/<이름>}`
+const USAGE = `사용법: orch_paths.ts [--repo DIR] [--ensure] {${CHOICES.join(",")},state/<이름>} | layout [${LAYOUT_ACTIONS.join("|")}]`
 const STATE = /^state\/(?=.)/
 // 상태 폴더를 통째로 가리키던 옛 이름
 const OLD_STATE = new Set(["state", "state/", "heavy-slot", "hooks-state"])
@@ -77,6 +80,9 @@ export function main(argv: string[]): number {
   if (values.help) {
     process.stdout.write(`${renderHelp(PATHS)}\n`)
     return 0
+  }
+  if (positionals[0] === "layout" && positionals.length <= 2 && !values.ensure && (positionals.length === 1 || (LAYOUT_ACTIONS as readonly string[]).includes(positionals[1]))) {
+    return stateLayout(resolve(values.repo ?? "."), (positionals[1] ?? null) as LayoutAction, (line) => process.stdout.write(`${line}\n`))
   }
   if (positionals.length !== 1 || !(CHOICES.includes(positionals[0]) || STATE.test(positionals[0]))) {
     const given =
