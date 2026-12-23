@@ -961,8 +961,11 @@ async function finish(args: Args, repo: string): Promise<number> {
         : `정리 남음: ${branch} 의 워크트리나 로컬 브랜치가 남았다. cleanup-sweep.ts 출력을 본다`,
     )
   }
-  // 이 세션의 기준 폴더로 남은 것은 worker 의 일이 끝났으므로 산출물을 옮긴다. 진행 중인 지시서가 쓰는 것은 cleanupPrHandoff 가 남긴다
-  if (!workerClean && cleanup.kept !== "session" && existsSync(join(pathOf("from-workers", repo), `pr-${args.pr}`))) {
+  const handoffLeft = !workerClean && existsSync(join(pathOf("from-workers", repo), `pr-${args.pr}`))
+  if (handoffLeft && cleanup.kept === "session" && ended === null) {
+    // 정리는 기준 폴더를 worker 상태보다 먼저 보므로, 이 이유로 남은 것이 worker 가 끝났다는 뜻은 아니다. 다시 돌려도 같아 실패로 두지 않는다
+    log(`PR ${args.pr} from-workers 산출물 유지: worker 가 끝난 것을 확인하지 못했다. 다음 정리가 다시 본다`)
+  } else if (handoffLeft && cleanup.kept !== "session") {
     log(`PR ${args.pr} from-workers 산출물 유지: worker 정리가 끝나지 않았다`)
     problems.push(`PR ${args.pr} from-workers 산출물 정리를 기다린다`)
     handoffProblem = true

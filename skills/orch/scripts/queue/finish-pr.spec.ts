@@ -372,10 +372,11 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
   test("이 세션의 기준 폴더라 남긴 워크트리는 정리를 되풀이하지 않고, from-workers 가 있어도 마무리를 끝낸다", async (t) => {
     for (const say of ["남김 <WT>: 이 세션의 기준 폴더라 지우지 않는다", "KEPT <WT> 이 세션의 기준 폴더라 지우지 않는다"]) {
       const c = setup(t)
+      c.state.orca = { workers: [{ dispatchId: "ctx_w", dispatchStatus: "completed", resource: { worktreeId: `repo::${c.wt}` } }] }
       const handoff = join(c.repo, ".orch", "from-workers", "pr-77")
       mkdirSync(handoff, { recursive: true })
       writeFileSync(join(handoff, "body.md"), "본문")
-      const r = await c.finish(DEPLOY, { FAKE_SWEEP_REMOVES: "0", FAKE_SWEEP_SAY: say })
+      const r = await c.finish(["--run", "run_1", ...DEPLOY], { FAKE_SWEEP_REMOVES: "0", FAKE_SWEEP_SAY: say })
       assert.equal(r.code, 0, both(r))
       assert.equal(lastLine(r), "FINISH-DONE", both(r))
       has(r.stdout, "정리 남음")
@@ -383,6 +384,22 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
       assert.equal(starting(c.calls(), "sweep").length, 1)
       assert.equal(existsSync(c.wt), true)
       assert.equal(existsSync(handoff), false)
+    }
+  })
+
+  test("기준 폴더로 남긴 워크트리의 worker 가 살아 있거나 끝났는지 모르면 from-workers 를 남긴 채 마무리를 끝낸다", async (t) => {
+    for (const workers of [[{ dispatchId: "ctx_w", dispatchStatus: "running" }], []]) {
+      const c = setup(t)
+      c.state.orca = { workers: workers.map((row) => ({ ...row, resource: { worktreeId: `repo::${c.wt}` } })) }
+      const handoff = join(c.repo, ".orch", "from-workers", "pr-77")
+      mkdirSync(handoff, { recursive: true })
+      writeFileSync(join(handoff, "ask-body.md"), "본문")
+      const env = { FAKE_SWEEP_REMOVES: "0", FAKE_SWEEP_SAY: "남김 <WT>: 이 세션의 기준 폴더라 지우지 않는다" }
+      const r = await c.finish(["--run", "run_1", "--worker-done-timeout", "0.001", ...DEPLOY], env)
+      assert.equal(r.code, 0, both(r))
+      assert.equal(lastLine(r), "FINISH-DONE", both(r))
+      has(r.stdout, "from-workers 산출물 유지: worker 가 끝난 것을 확인하지 못했다")
+      assert.equal(existsSync(join(handoff, "ask-body.md")), true)
     }
   })
 

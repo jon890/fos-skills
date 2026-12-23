@@ -219,6 +219,7 @@ beforeEach(() => {
   delete fx.env.ORCH_DIR
   delete fx.env.ORCH_SESSION_CWD
   delete fx.env.ORCH_SWEEP_CACHE
+  delete fx.env.ORCH_FROM_LOOP
   delete fx.env.ORCH_HOOK_WAIT
   delete fx.env.GIT_DIR
   fx.prs = {}
