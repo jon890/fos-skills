@@ -13,8 +13,12 @@ export type TidyFacts = {
   prs: { pr: string; state: PrState }[]
   // 열린 단계가 모두 반영하지 않은 PR 하나의 머지로 끝나면 그 PR 과 단계 번호
   end: { pr: string; merge: number; prStep?: number } | null
-  // 첫 열린 단계가 [wait] 면 그 조건에 적힌 낱말
-  firstWait: string[]
+  // 끝나지 않은 PR 이 하나일 때 그 PR 과 열린 머지 단계. 머지 단계가 없으면 merge 가 비고, 하나로 정하지 못하면 "unclear" 다
+  link: { pr: string; merge?: number; prStep?: number } | "unclear" | null
+  // link 의 단계 말고도 그 PR 의 머지로 끝나는 열린 단계의 글. 합친 항목의 머지는 번호가 적힌 단계를 모두 끝낸다
+  shared: string | null
+  // 열린 [wait] 단계와 그 조건에 적힌 낱말. first 는 첫 열린 단계인지다
+  waits: { first: boolean; words: string[] }[]
   // 작업 중인 worker 줄이 있다(줄이 없는 옛 항목은 워크트리가 남아 있다)
   working: boolean
   // 작업 중이거나, 항목의 워크트리나 브랜치 워크트리가 남아 있다
@@ -25,6 +29,8 @@ export type TidyFacts = {
   loose: string | null
   // 이 항목을 통째로 바꾸면 안 되는 이유. 부르는 쪽만 아는 것이다(다른 저장소, 리뷰, 인계, 승인 카드, 배포 뒤 할 일 …)
   held: string | null
+  // 사용자가 고른 묶음에서 held 대신 보는 이유. 끝난 줄에만 남은 사건 꼬리표는 이유로 보지 않는다
+  heldPicked: string | null
   // 요청 항목이면 상태. from 은 우리가 보낸 요청이다. closed 가 null 이면 기록을 읽지 못한 것이다
   request: { side: "from" | "to"; closed: boolean | null; seed: string[] | null; own: number[] } | null
 }
@@ -55,23 +61,42 @@ function deployOpen(facts: TidyFacts): boolean {
   })
 }
 
-// 중복이어도 합치지 않는 이유. 합쳐도 되면 null 이다
-export function mergeBlock(facts: TidyFacts): string | null {
+// 합치지 않는 이유. 합쳐도 되면 null 이다. picked 는 사용자가 직접 고른 묶음이다.
+// 단계와 PR 말고 남은 일(정할 것, 남은 일 줄, 번호 없는 다음 할 일)은 묻지 않고 합칠 때만 막는다. 합치면 그대로 옮기고, 합친 항목은 그 일이 남은 동안 닫히지 않는다
+export function mergeBlock(facts: TidyFacts, picked = false): string | null {
   if (facts.working) return "worker 가 작업 중이다"
-  if (facts.held) return facts.held
+  const held = picked ? facts.heldPicked : facts.held
+  if (held) return held
   if (facts.request?.side === "to") return "다른 저장소에서 받은 요청이다"
   if (facts.prs.some(({ state }) => state === null)) return "연결된 PR 의 상태를 조회하지 못했다"
   if (facts.prs.some(({ state }) => state !== "OPEN")) return "반영하지 않은 머지되거나 닫힌 PR 이 있다"
   if (deployOpen(facts)) return "PR 이 있고 배포나 릴리스 단계가 열려 있다"
-  if (facts.loose) return facts.loose
+  if (!picked && facts.loose) return facts.loose
   const unknown = Object.keys(facts.item).filter((key) => !KNOWN.has(key) && filled(facts.item[key]))
   return unknown.length ? `합칠 때 옮기지 못하는 칸이 있다(${unknown.join(", ")})` : null
 }
+
+const MANY = "끝나지 않은 PR 이 둘 이상이다"
+const UNCLEAR = "PR 의 머지로 끝낼 단계를 하나로 정하지 못한다"
 
 // 둘 다 값이 있고 다르면 하나를 잃는다
 function conflict(keep: Item, drop: Item, keys: string[]): string | null {
   const key = keys.find((name) => filled(keep[name]) && filled(drop[name]) && keep[name] !== drop[name])
   return key ? `두 항목의 ${key} 값이 다르다` : null
+}
+
+// 번호 없이 주소만 있는 업무는 다른 항목의 업무와 같은 주소일 때만 합친다. 섞으면 번호와 주소가 다른 업무를 가리키거나 한쪽을 잃는다
+function unclearTask(items: Item[]): string | null {
+  const tasks = items.filter((item) => filled(item.task) || filled(item["task-ref"]))
+  return tasks.some((item) => !filled(item["task-ref"]) && tasks.some((other) => other.task !== item.task)) ? "업무 주소가 같은지 알 수 없다" : null
+}
+
+// 합친 뒤에는 PR 의 머지가 다른 할 일까지 끝내는가. 이미 합친 항목의 단계는 앞 합치기가 그 머지로 끝나게 붙인 것이라 보지 않는다
+function sharedMerge({ item, prs, link, shared }: TidyFacts): string | null {
+  if (absorbedIds(item).length > 0) return null
+  if (prs.length > 1) return MANY
+  if (link === "unclear") return UNCLEAR
+  return link && shared ? `PR #${link.pr} 머지로 함께 끝나는 단계가 있다: ${shared}` : null
 }
 
 function samePr(a: TidyFacts, b: TidyFacts): boolean {
@@ -118,13 +143,19 @@ export function nextTidy(all: TidyFacts[], skip: (plan: TidyPlan) => boolean): {
       if (!samePr(a, b)) continue
       const [keep, drop] = keepFirst(a, b)
       const block =
-        mergeBlock(keep) ?? mergeBlock(drop) ?? conflict(keep.item, drop.item, ["issue", "task-ref", "task", "owner"]) ?? (filled(drop.item.checks) ? "없어질 항목에 배포 뒤 확인이 있다" : null)
+        mergeBlock(keep) ??
+        mergeBlock(drop) ??
+        conflict(keep.item, drop.item, ["issue", "task-ref", "task", "owner"]) ??
+        unclearTask([keep.item, drop.item]) ??
+        sharedMerge(keep) ??
+        sharedMerge(drop) ??
+        (filled(drop.item.checks) ? "없어질 항목에 배포 뒤 확인이 있다" : null)
       add("same-pr", keep, drop, `PR #${a.end!.pr} 의 머지만 남았다`, block)
     }
   }
   for (const request of rows.filter((facts) => facts.request?.side === "from")) {
     for (const other of rows) {
-      if (other === request || !other.firstWait.includes(request.item.id)) continue
+      if (other === request || !other.waits.some((wait) => wait.first && wait.words.includes(request.item.id))) continue
       const block =
         mergeBlock(request) ??
         mergeBlock(other) ??
@@ -133,14 +164,86 @@ export function nextTidy(all: TidyFacts[], skip: (plan: TidyPlan) => boolean): {
         (request.request!.seed === null ? "요청 항목에 기본 단계 말고 다른 진행이 있다" : null) ??
         // 이슈 기록은 항목 id 로 찾아, 이슈가 연결된 항목의 id 를 없애면 끝난 일로 보일 수 있다
         (filled(other.item.issue) ? "기다리는 항목에 이슈가 연결됐다" : null) ??
-        conflict(request.item, other.item, ["task-ref", "task", "owner"])
+        conflict(request.item, other.item, ["task-ref", "task", "owner"]) ??
+        unclearTask([request.item, other.item]) ??
+        sharedMerge(other)
       add("same-request", request, other, `${request.item.id} 의 답을 기다린다`, block)
     }
   }
   return { plan: plans.find((plan) => !skip(plan)) ?? null, notices: [...new Set(notices)] }
 }
 
-// 되돌린 합치기의 id 집합 안에 드는 합치기인가. 앞서 흡수한 id 도 함께 본다
+// 묶음의 첫 항목이 남는다. request 면 요청 항목이 남고 같은 요청의 규칙으로 옮긴다
+export type BundlePlan = { kind: "items" | "request"; parts: TidyFacts[] }
+
+// 항목 하나만 보고 정하는, 묶지 않는 이유
+function pickBlock(facts: TidyFacts): string | null {
+  const block = mergeBlock(facts, true)
+  if (block) return block
+  if (facts.prs.length > 1) return MANY
+  return facts.link === "unclear" ? UNCLEAR : null
+}
+
+// 요청의 답을 기다리는 단계가 있는가. id 를 그대로 적었거나, 조건에 저장소 이름과 요청 번호를 함께 적은 것이다
+function waitsRequest(facts: TidyFacts, id: string): boolean {
+  const [, repo, number] = /^req-(.+)-(\d+)$/.exec(id) ?? []
+  return facts.waits.some(({ words }) => words.includes(id) || (repo !== undefined && words.some((word) => word.toLowerCase() === repo.toLowerCase()) && words.includes(number)))
+}
+
+// 사용자가 고른 항목들을 어떻게 합칠지. 합칠 수 없으면 이유다. name 은 이유에 보일 항목 이름을 만든다
+export function planBundle(all: TidyFacts[], name: (item: Item) => string): BundlePlan | { problem: string } {
+  for (const facts of all) {
+    const block = pickBlock(facts)
+    if (block) return { problem: `${name(facts.item)}: ${block}` }
+  }
+  const differ = (key: string) => new Set(all.map(({ item }) => item[key]).filter(filled)).size > 1
+  if (differ("owner")) return { problem: "담당자가 서로 다르다" }
+  const task = unclearTask(all.map(({ item }) => item))
+  if (task) return { problem: task }
+  const requests = all.filter((facts) => facts.request)
+  if (requests.length) {
+    const [request] = requests
+    const other = all.find((facts) => facts !== request)!
+    const only = "보낸 요청의 항목은 그 요청의 답을 기다리는 항목 하나와만 묶는다"
+    if (requests.length > 1 || all.length !== 2 || !waitsRequest(other, request.item.id)) return { problem: `${name(request.item)}: ${only}` }
+    if (request.request!.closed !== false) return { problem: `${name(request.item)}: 요청이 끝났거나 상태를 읽지 못했다` }
+    if (request.request!.seed === null) return { problem: `${name(request.item)}: 요청 항목에 기본 단계 말고 다른 진행이 있다` }
+    if (filled(other.item.issue)) return { problem: `${name(other.item)}: 이슈가 연결됐다` }
+    if (differ("task") || differ("task-ref")) return { problem: "업무 번호가 서로 다르다" }
+    return { kind: "request", parts: [request, other] }
+  }
+  if (all.filter(({ item }) => filled(item.issue)).length > 1) return { problem: "이슈가 연결된 항목이 둘 이상이다" }
+  if (new Set(all.flatMap(({ prs }) => prs.map(({ pr }) => pr))).size > 1) return { problem: "끝나지 않은 PR 이 둘 이상이다. PR 이 끝난 뒤 다시 묶는다" }
+  const [first, ...rest] = all
+  const keep = rest.reduce((kept, facts) => keepFirst(kept, facts)[0], first)
+  return { kind: "items", parts: [keep, ...all.filter((facts) => facts !== keep)] }
+}
+
+// 묶음 제안의 재료. hints 는 제목이 달라도 이어져 보이는 항목들이다. 비슷한 작업인지는 코디네이터가 판단한다
+export type Candidates = { items: TidyFacts[]; hints: { ids: string[]; reason: string }[] }
+
+export function candidates(all: TidyFacts[], declined: (ids: string[]) => boolean): Candidates {
+  const rows = all.filter((facts) => facts.item.status !== "done" && pickBlock(facts) === null)
+  const plain = rows.filter((facts) => !facts.request)
+  const hints: Candidates["hints"] = []
+  const shown = new Set(plain)
+  for (const request of rows.filter((facts) => facts.request)) {
+    for (const other of plain) {
+      const ids = [request.item.id, other.item.id]
+      if ("problem" in planBundle([request, other], (item) => item.id) || declined(ids)) continue
+      hints.push({ ids, reason: "보낸 요청과 그 답을 기다리는 일이다" })
+      shown.add(request)
+    }
+  }
+  for (const pr of new Set(plain.flatMap(({ prs }) => prs.map((one) => one.pr)))) {
+    const ids = plain.filter(({ prs }) => prs.some((one) => one.pr === pr)).map(({ item }) => item.id)
+    if (ids.length > 1 && !declined(ids)) hints.push({ ids, reason: `같은 PR #${pr} 에 연결돼 있다` })
+  }
+  const items = rows.filter((facts) => shown.has(facts))
+  return items.length < 2 || declined(items.map(({ item }) => item.id)) ? { items: [], hints: [] } : { items, hints }
+}
+
+// 되돌렸거나 사용자가 고르지 않은 id 집합 안에 드는 합치기인가. 앞서 흡수한 id 도 함께 본다
 export function declinedMerge(items: Item[], ids: string[], declined: string[][]): boolean {
   const all = ids.flatMap((id) => [id, ...absorbedIds(items.find((item) => item.id === id))])
   return declined.some((set) => all.every((id) => set.includes(id)))

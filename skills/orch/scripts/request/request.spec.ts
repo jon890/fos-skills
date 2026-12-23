@@ -2257,6 +2257,21 @@ test("PR 이 있고 배포나 릴리스 단계가 열려 있으면 같은 요청
   }
 })
 
+for (const [name, line, reason, pr] of [
+  ["열린 PR 이 둘이면", "PR #12 반영 뒤 문서 고치기", /합치지 않았다: 끝나지 않은 PR 이 둘 이상이다/, "12, 13"],
+  ["다른 할 일에도 PR 번호가 적혀 있으면", "PR #12 반영 뒤 문서 고치기", /합치지 않았다: PR #12 머지로 함께 끝나는 단계가 있다: 3\. PR #12 반영/],
+  ["다른 할 일이 PR 과 상관없으면", "문서 고치기", null],
+] as [string, string, RegExp | null, string?][]) {
+  test(`같은 요청을 기다리는 항목의 ${name} 아침 정리가 ${reason ? "합치지 않고 이유를 알린다" : "합친다"}`, async () => {
+    assert.equal((await send()).code, 0)
+    addToSender({ id: "work", title: "로그인", status: "wait", pr: pr ?? 12, stages: "merge=2", details: [waiting, { text: "2. PR 머지", done: false }, { text: `3. ${line}`, done: false }] })
+    const facts = { state: "OPEN", isDraft: false, headRefName: "f", title: "x" }
+    const text = await tidySender(new MemoryGitHub({ prs: { "12": facts, "13": facts } } as never))
+    if (reason) assert.match(text, reason)
+    assert.equal(board(sender).length, reason ? 2 : 1, text)
+  })
+}
+
 test("답을 쓰는 사이 아침 정리가 요청 항목에 다른 항목을 합쳐도 옮겨 온 단계를 덮거나 닫지 않는다", async () => {
   assert.equal((await send()).code, 0)
   const file = join(sender, ".orch/board.json")
@@ -2294,6 +2309,92 @@ test("같은 요청의 답을 기다리는 항목은 아침 정리가 요청 항
   assert.equal((await request(["done", "--id", "R1", "--repo", receiver, "--no-knowledge", "점검했다"])).code, 0)
   assert.deepEqual([board(sender)[0].status, stepsLeft(board(sender)[0])], ["doing", [true, false]])
 })
+
+// 요청 번호를 글로만 적은 항목(`receiver 요청 1 완료`)은 id 가 없어 확실한 중복이 아니다
+const wordedWait = { text: "2. [wait: Receiver 요청 1 완료] 안내를 맞추는 PR 머지", done: false }
+const pairWork = {
+  id: "work",
+  title: "검사 도구를 없애고 자동 검사만 남긴다",
+  status: "doing",
+  "merged-pr": 3,
+  details: [{ text: "1. 도구를 없애는 PR 머지 (#3 merge)", done: true }, wordedWait, { text: "3. 설치 확인", done: false }],
+}
+const pairSteps = (item: Json) => item.details.filter((line: Json) => /^\d\./.test(line.text)).map((line: Json) => line.done)
+const tidyArgs = async (args: string[], gh = new MemoryGitHub()): Promise<Awaited<ReturnType<typeof call>>> =>
+  call(() => withGitHub(gh, () => tidyMain([...args, "--repo", sender, "--run", "rA"])), sender)
+const proposePair = async (items: string[], gh?: MemoryGitHub) => {
+  const path = join(tmp, "groups.json")
+  writeFileSync(path, JSON.stringify([{ title: "검사 도구 없애기", items, reason: "같은 요청이다" }]))
+  return tidyArgs(["propose", path], gh)
+}
+
+for (const [name, last, code] of [
+  ["머지할 때 다른 할 일까지 끝나게 되면 제안하지 않고 이유를 알린다", "PR #5 반영 뒤 문서 고치기", 1],
+  ["머지 단계에만 PR 이 적혀 있으면 제안한다", "문서 고치기", 0],
+] as [string, string, number][]) {
+  test(`답을 기다리는 항목의 PR 을 ${name}`, async () => {
+    assert.equal((await send()).code, 0)
+    const gh = new MemoryGitHub({ prs: { "5": { state: "OPEN", isDraft: false, headRefName: "f", title: "x" } } } as never)
+    const lines = ["1. PR #5 머지", "2. [wait: Receiver 요청 1 완료] 확인", `3. ${last}`]
+    addToSender({ id: "work", title: "안내 고치기", status: "doing", pr: 5, stages: "merge=1", details: lines.map((text) => ({ text, done: false })) })
+    await tidySender(gh)
+    const done = await proposePair(["work", "req-receiver-1"], gh)
+    assert.equal(done.code, code, done.stdout + done.stderr)
+    if (code) assert.match(done.stdout, /PR #5 머지로 함께 끝나는 단계가 있다: 3\. PR #5 반영 뒤 문서 고치기/)
+  })
+}
+
+test("요청 번호를 글로만 적은 항목은 보낸 요청 항목과 자동으로 합치지 않고 같은 일일 수 있다고 알린다", async () => {
+  assert.equal((await send()).code, 0)
+  addToSender(pairWork, { id: "other", title: "다른 일", status: "wait", details: [{ text: "1. [wait: receiver 요청 2 완료] 확인", done: false }] })
+  const text = await tidySender()
+  assert.equal(board(sender).length, 3)
+  assert.match(text, /같은 일일 수 있음: ".*"\(req-receiver-1\), "검사 도구를 없애고 자동 검사만 남긴다"\(work\)\. 보낸 요청과 그 답을 기다리는 일이다/)
+  for (const items of [
+    ["req-receiver-1", "other"],
+    ["req-receiver-1", "work", "other"],
+  ]) {
+    const refused = await proposePair(items)
+    assert.equal(refused.code, 1)
+    assert.match(refused.stdout, /그 요청의 답을 기다리는 항목 하나와만 묶는다/)
+  }
+})
+
+for (const [name, after] of [
+  [
+    "답이 끝나도 옮겨 온 단계가 그대로 남아 닫히지 않는다",
+    async () => {
+      assert.equal((await request(["done", "--id", "R1", "--repo", receiver, "--no-knowledge", "점검했다"])).code, 0)
+      const [item, ...rest] = board(sender)
+      assert.deepEqual([rest, item.id, item.status, pairSteps(item)], [[], "req-receiver-1", "doing", [true, false, false]])
+    },
+  ],
+  [
+    "되돌리면 두 항목이 그대로 돌아온다",
+    async (before: Json[]) => {
+      assert.equal((await tidyArgs(["undo"])).code, 0)
+      const plain = (rows: Json[]) => rows.map(({ stepAt: _stepAt, ...rest }) => rest)
+      assert.deepEqual(plain(board(sender)), plain(before))
+    },
+  ],
+] as [string, (before: Json[]) => Promise<void>][]) {
+  test(`같은 요청으로 고른 두 항목은 요청 항목 하나에 모이고, ${name}`, async () => {
+    assert.equal((await send()).code, 0)
+    addToSender(pairWork)
+    await tidySender()
+    const before = board(sender)
+    assert.equal((await proposePair(["work", "req-receiver-1"])).code, 0)
+    const picked = await tidyArgs(["pick", "1"])
+    assert.equal(picked.code, 0, picked.stdout + picked.stderr)
+    const [item, ...rest] = board(sender)
+    assert.deepEqual([rest, item.id, item.title, item.absorbed, item["merged-pr"], pairSteps(item)], [[], "req-receiver-1", "검사 도구 없애기", ["work"], 3, [true, false, false]])
+    assert.ok(
+      item.details.some((line: Json) => line.text === "1. 도구를 없애는 PR 머지 (PR #3)" && line.done),
+      "끝난 줄의 사건 꼬리표는 참고 글이 된다",
+    )
+    await after(before)
+  })
+}
 
 test("답이 끝난 요청 항목이 worker 줄 때문에 남아 있으면 아침 정리가 닫고, 남은 단계가 있으면 알리기만 한다", async () => {
   assert.equal((await send()).code, 0)

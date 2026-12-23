@@ -294,10 +294,10 @@ export const SYNC: HelpDoc = {
 export const TIDY: HelpDoc = {
   command: "orch board tidy",
   purpose:
-    "하루(한국 시간 06시부터)에 한 번 보드를 정리한다. 동기화를 먼저 돌리고, 끝난 항목을 닫고, 같은 PR 이나 같은 요청만 기다리는 두 항목을 하나로 합친다. 오늘 이미 했으면 그 결과를 다시 낸다. undo 는 오늘 정리가 바꾼 항목을 되돌리고, 그 뒤 진행이 있었던 항목은 그대로 두고 알린다. 동기화가 반영한 PR 은 orch board undo 로 되돌린다.",
-  args: "[undo] [옵션]",
+    '하루(한국 시간 06시부터)에 한 번 보드를 맞추고, 끝난 항목을 닫고, 확실한 중복을 합친다. 그다음 묶을 수 있는 후보를 낸다. propose 는 비슷한 작업의 묶음을 검사해 사용자에게 물을 글을 낸다(4개까지). pick 은 고른 묶음을 합치고 나머지는 다시 제안하지 않는다. 답이 없으면 pick 을 부르지 않는다. undo 는 오늘 정리를 되돌리고, 그 뒤 진행이 있었던 항목은 두고 알린다. 동기화가 반영한 PR 은 orch board undo 로 되돌린다.\n  제안 파일: [{"title":"새 제목","items":["id","id"],"reason":"이유"}]',
+  args: "[propose <파일> | pick <번호,...|none> | undo] [옵션]",
   options: [...COMMON.filter(([name]) => name !== "--full"), ["--run", "동기화 알림을 보낼 Run"]],
-  exit: "0 성공(보드가 없으면 건너뛴다), 1 동기화나 저장 실패(다시 부르면 이어서 한다), 되돌리지 못한 항목이 있음, 2 사용법 오류",
+  exit: "0 성공(보드가 없으면 건너뛴다), 1 동기화나 저장 실패(다시 부르면 이어서 한다), 되돌리거나 합치지 못한 것이 있음, 2 사용법 오류",
 }
 
 export const RELEASE: HelpDoc = {

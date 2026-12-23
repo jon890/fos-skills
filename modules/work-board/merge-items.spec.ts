@@ -4,8 +4,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
-import { mergeSamePr, mergeSameRequest } from "./merge-items.ts"
-import { stepsOf, type Item } from "./ops.ts"
+import { mergeBundle, mergeSamePr, mergeSameRequest } from "./merge-items.ts"
+import { hasOpenNext, stepsOf, type Item } from "./ops.ts"
 import { readBoard, transact } from "./store.ts"
 
 let dir: string
@@ -128,4 +128,103 @@ test("흡수하는 항목의 next 줄에 번호가 붙었으면 번호를 떼고
     [1],
   )
   assert.deepEqual((merged.details as { text: string; done: boolean }[]).slice(-2), [line("다음 할 일"), line("끝난 일", true)])
+})
+
+test("단계가 next 에 있는 항목에 합치면 참고 줄은 details 에 두어, 끝나지 않은 다음 할 일로 세지 않는다", () => {
+  const end = { pr: "5", merge: 1 }
+  const steps = { details: undefined, next: [line("1. PR #5 머지")] }
+  const same = mergeSamePr(item("a", steps), item("b", { details: [line("참고"), line("1. PR #5 머지")] }), { keep: end, drop: end })
+  const picked = mergeBundle(
+    [
+      { item: item("a", steps), link: end },
+      { item: item("b", { details: [line("참고"), line("1. 문서")] }), link: null },
+    ],
+    "새 제목",
+    new Set(),
+  ).item
+  for (const merged of [same, picked]) {
+    assert.equal(hasOpenNext(merged), false)
+    assert.ok((merged.details as { text: string }[]).some(({ text }) => text === "참고"))
+  }
+  assert.deepEqual(
+    stepsOf(picked).steps.map((step) => step.text),
+    ["1. PR #5 머지", "2. b 제목: 문서"],
+  )
+})
+
+const bundle = (parts: [Item, Parameters<typeof mergeBundle>[0][number]["link"]][], title = "새 제목") =>
+  mergeBundle(
+    parts.map(([one, link]) => ({ item: one, link })),
+    title,
+    new Set(["PR 머지"]),
+  )
+const stepTexts = (merged: Item) => stepsOf(merged).steps.map((step) => step.text)
+
+test("묶을 때 PR 이 없는 항목의 기본 머지 단계는 빼고 제목을 단계로 두며, 고친 머지 단계는 할 일로 남긴다", () => {
+  const seed = { stages: "merge=1", details: [line("1. PR 머지")] }
+  const { item: merged } = bundle([
+    [item("a", seed), null],
+    [item("b", seed), null],
+    [item("c", { stages: "merge=1", details: [line("1. 문서 PR 머지")] }), null],
+    [item("d", { details: [] }), null],
+    [item("e", { details: [line("1. 끝낸 일", true)] }), null],
+  ])
+  assert.deepEqual(stepTexts(merged), ["1. a 제목", "2. b 제목", "3. c 제목: 문서 PR 머지", "4. d 제목"])
+  assert.equal(merged.stages, undefined)
+  assert.deepEqual(merged.absorbed, ["b", "c", "d", "e"])
+})
+
+test("PR 이 연결된 항목에 머지 단계가 없으면 옛 제목으로 머지 단계를 더해 그 PR 과 잇는다", () => {
+  const { item: merged, merges } = bundle([
+    [item("a", { details: [line("1. 문서")] }), null],
+    [item("b", { pr: 5, details: [line("1. 화면")] }), { pr: "5" }],
+  ])
+  assert.deepEqual(stepTexts(merged), ["1. 문서", "2. b 제목: 화면", "3. b 제목 PR #5 머지"])
+  assert.deepEqual([merged.stages, merged.pr, merges], ["merge=3", 5, [3]])
+})
+
+test("묶을 때 worker 줄과 배포 뒤 확인의 단계 번호를 새 번호로 바꾸고, 다른 업무 번호는 그 단계 줄 끝에 남긴다", () => {
+  const { item: merged } = bundle([
+    [
+      item("a", { "task-ref": "P/1", task: "https://t/1", details: [line("1. 준비", true), line("2. 문서")], workers: [{ worktree: "w", at: "2026-12-01", stages: "merge=2", "todo-steps": "1=2" }] }),
+      null,
+    ],
+    [
+      item("b", {
+        "task-ref": "P/2",
+        task: "https://t/2",
+        "merged-pr": 3,
+        details: [line("1. PR #3 머지", true), line("2. 배포 확인")],
+        checks: [{ step: 2, run: "x", expect: "y", pr: "3", body: "배포 확인" }],
+        workers: [{ worktree: "v", at: "2026-12-02", "todo-steps": "1=1,2=2" }],
+      }),
+      null,
+    ],
+  ])
+  assert.deepEqual(stepTexts(merged), ["1. 준비", "2. 문서", "3. b 제목: 배포 확인 (P/2)"])
+  assert.deepEqual([merged["task-ref"], merged.task, merged["merged-pr"]], ["P/1", "https://t/1", 3])
+  assert.deepEqual(merged.checks, [{ step: 3, run: "x", expect: "y", pr: "3", body: "b 제목: 배포 확인 (P/2)" }])
+  assert.deepEqual(merged.workers, [
+    { worktree: "w", at: "2026-12-01", "todo-steps": "1=2" },
+    { worktree: "v", at: "2026-12-02", "todo-steps": "2=3" },
+  ])
+})
+
+test("업무 번호와 주소, 브랜치와 워크트리는 한 항목의 값을 함께 쓰고 섞지 않는다", () => {
+  const { item: merged } = bundle([
+    [item("a", { "task-ref": "P/1", branch: "old" }), null],
+    [item("b", { task: "https://t/2", "task-ref": "P/2", pr: 5, branch: "feat/5" }), { pr: "5", merge: 1 }],
+  ])
+  assert.deepEqual([merged["task-ref"], merged.task, merged.branch], ["P/1", undefined, "feat/5"])
+})
+
+test("옛 제목을 붙여 80자를 넘으면 제목을 줄이고, 제목 속 PR 번호는 단계의 사건으로 읽히지 않게 한다", () => {
+  const body = "가".repeat(70)
+  const { item: merged } = bundle([
+    [item("a"), { pr: "5", merge: 1 }],
+    [item("b", { title: `PR #5 다음에 ${"나".repeat(40)}`, details: [line(`1. ${body}`), line("2. [auto] 문서")] }), null],
+  ])
+  const [, second, third] = stepTexts(merged)
+  assert.equal(second, `2. PR 5 다음…: ${body}`)
+  assert.match(third, /^3\. \[auto\] PR 5 다음에 나+: 문서$/)
 })
