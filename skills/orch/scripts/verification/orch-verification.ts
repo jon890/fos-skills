@@ -125,15 +125,20 @@ const newEvent = (caller: VerificationCaller, events: readonly VerificationEvent
 const say = (line: string, next: string | null = null): void => console.log(withNext(oneLine(line), next))
 
 // 새 판정을 모르는 옛 큐가 이 PR 을 갖고 있으면 알린다. 그 큐는 보류를 보지 않고 머지한다
-function warnOldQueue(repo: string, pr: number | null): void {
-  if (pr === null) return
-  const old = readTurns(repo, () => true).filter((turn) => turn.prs.includes(pr) && turn.verification !== 1)
+// 브랜치로 등록했으면 이미 열린 PR 에 연결해 번호를 얻는다. PR 을 조회하지 못하면 옛 큐를 모두 알린다
+function warnOldQueue(repo: string, branch: string, registered: number | null): void {
+  const turns = readTurns(repo, () => true).filter((turn) => turn.verification !== 1)
+  if (turns.length === 0) return
+  const linked = registered === null ? linkVerification(repo, branch) : null
+  const pr = linked?.ok ? pullOf(branchTarget(branch), linked.events ?? []) : registered
+  if (pr === null && linked?.ok !== false) return
+  const old = turns.filter((turn) => pr === null || turn.prs.includes(pr))
   if (old.length === 0) return
   const listed = processes()
   const running = listed && new Set(repoQueues(listed, repo).map((proc) => proc.pid))
   for (const { pid } of old) {
     if (running && !running.has(pid)) continue
-    say(`VERIFICATION-OLD-QUEUE ${pr} 등록은 했지만 옛 버전의 머지 큐(pid ${pid})가 이 PR 을 검증 없이 머지할 수 있다`, `\`orch queue stop --pid ${pid}\` 로 멈추고 다시 건다`)
+    say(`VERIFICATION-OLD-QUEUE ${pr ?? branch} 등록은 했지만 옛 버전의 머지 큐(pid ${pid})가 이 PR 을 검증 없이 머지할 수 있다`, `\`orch queue stop --pid ${pid}\` 로 멈추고 다시 건다`)
   }
 }
 
@@ -173,7 +178,7 @@ async function request(call: Call): Promise<number> {
     `VERIFICATION-REQUESTED ${target.arg} ${done.opened ? "새 검증을 열었다" : "진행 중인 검증에 묶었다"}. 통과할 때까지 머지하지 않는다. ${describe(done.state)}`,
     verificationNext(done.state, target.arg),
   )
-  warnOldQueue(repo, done.pr)
+  warnOldQueue(repo, target.branch, done.pr)
   return 0
 }
 

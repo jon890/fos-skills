@@ -61,6 +61,7 @@ export function verificationWorld(t: TestContext, prs: Record<string, PrFacts> =
   const branches = new Set([BRANCH])
   const commits = new Set([COMMIT])
   let ps = ""
+  let mainBranch = "main"
 
   function fakeOrca(args: string[]): RunResult {
     const name = args[0] === "orchestration" ? args[1] : `${args[0]} ${args[1]}`
@@ -87,7 +88,7 @@ export function verificationWorld(t: TestContext, prs: Record<string, PrFacts> =
     if (commit) return commits.has(commit[1]) ? ok("") : failed("없는 커밋", 128)
     if (line.endsWith("worktree list --porcelain")) {
       return ok(
-        [[repo, "main"], ...Object.entries(worktrees).map(([branch, dir]) => [dir, branch])].map(([dir, branch]) => `worktree ${dir}\nHEAD ${COMMIT}\nbranch refs/heads/${branch}\n`).join("\n"),
+        [[repo, mainBranch], ...Object.entries(worktrees).map(([branch, dir]) => [dir, branch])].map(([dir, branch]) => `worktree ${dir}\nHEAD ${COMMIT}\nbranch refs/heads/${branch}\n`).join("\n"),
       )
     }
     return repoGit(refuse)(argv, opts)
@@ -111,6 +112,7 @@ export function verificationWorld(t: TestContext, prs: Record<string, PrFacts> =
     branches,
     commits,
     worktree,
+    openInMain: (branch: string) => (mainBranch = branch),
     setPs: (text: string) => (ps = text),
     launch: (over: Partial<Launch> & { dispatch: string }) =>
       withRun(

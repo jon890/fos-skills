@@ -248,16 +248,21 @@ describe("조회", () => {
 
 describe("옛 버전의 머지 큐", () => {
   const turn = (over = {}) => ({ pid: 4321, prs: [1], pr: 1, phase: "체크 대기", since: "2026-12-02T00:00:00Z", held: [], ...over })
-  async function requested(t: TestContext, over: object, ps: string) {
+  async function requested(t: TestContext, over: object, ps: string, ...target: string[]) {
     const w = staffed(t)
     await w.as("term_main", () => void writeTurn(w.repo, turn(over)))
     w.setPs(ps)
-    return done(await w.run("term_main", "request", "1", ...REASON))
+    return done(await w.run("term_main", "request", ...(target.length > 0 ? target : ["1"]), ...REASON))
   }
   const RUNNING = "4321 node merge_queue.ts --repo /x 1\n"
 
   test("그 PR 을 가진 큐가 보류를 모르면 등록한 뒤 경고와 멈추는 명령을 낸다", async (t) => {
     assert.match(await requested(t, {}, RUNNING), /^VERIFICATION-OLD-QUEUE 1 .*다음: `orch queue stop --pid 4321`/m)
+  })
+
+  test("이미 열린 PR 을 브랜치로 요청해도 그 PR 을 가진 옛 큐를 경고한다", async (t) => {
+    assert.match(await requested(t, {}, RUNNING, "--branch", BRANCH), /^VERIFICATION-OLD-QUEUE 1 .*orch queue stop --pid 4321/m)
+    assert.doesNotMatch(await requested(t, { prs: [2] }, RUNNING, "--branch", BRANCH), /VERIFICATION-OLD-QUEUE/)
   })
 
   test("보류를 아는 큐, 다른 PR 의 큐, 끝난 큐에는 경고하지 않는다", async (t) => {

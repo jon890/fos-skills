@@ -113,6 +113,31 @@ describe("worker", () => {
     }
   })
 
+  test("주 checkout 이 대상 브랜치를 열고 있어도 그 아래 폴더의 독립된 워크트리에서 부른 검증 worker 는 구현 worker 가 아니다", async (t) => {
+    const w = registered(t)
+    w.openInMain(BRANCH)
+    const nested = w.worktree("repo/worktrees/verify", "verify/n")
+    w.launch({ dispatch: "ctx_n", terminal: "term_n", worktree: nested, branch: "verify/n" })
+    const implementer = async (cwd: string) => {
+      const got = await read(w, "term_n", cwd)
+      return got.ok && got.caller.kind === "worker" ? got.caller.implementer : null
+    }
+    assert.deepEqual([await implementer(nested), await implementer(w.repo)], [false, true])
+  })
+
+  test("이력에만 남은 dispatch 가 여럿이면 최근 것을 앞에 둔다", async (t) => {
+    const w = registered(t)
+    for (const [dispatch, day] of [
+      ["ctx_first", "01"],
+      ["ctx_last", "02"],
+    ])
+      await w.as(null, () =>
+        recordHistory(w.repo, { dispatch, terminal: "term_h", worktree: join(w.root, "gone"), run: "run_main", branch: "verify/h", at: `2026-12-${day}T00:00:00Z` } as LaunchHistory),
+      )
+    const got = await read(w, "term_h")
+    assert.deepEqual(got.ok && got.caller.kind === "worker" && got.caller.dispatches, ["ctx_last", "ctx_first"])
+  })
+
   test("지금 기록에서 지워진 구현 띄우기도 이력에서 찾는다", async (t) => {
     const w = staffed(t)
     await w.as(null, () =>

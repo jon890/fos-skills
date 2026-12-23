@@ -7,13 +7,13 @@
 // 구현에 쓰였는가(implementer): 그 터미널이나 워크트리의 띄우기 기록 가운데 하나가 대상 브랜치이거나, 그 워크트리나 작업 폴더가 지금 그 브랜치를 열고 있다.
 
 import { readdirSync, readFileSync } from "node:fs"
-import { join, sep } from "node:path"
+import { join } from "node:path"
 import type { Assignee, VerificationCaller } from "../../core/verification.ts"
 import { registeredRuns } from "../coordinator/loop.ts"
 import { findMain } from "../coordinator/main-coordinator.ts"
 import { callerRun, readRebindRun, runRebindCommand, runRebindTarget } from "../coordinator/main-guard.ts"
 import { realPath } from "../fs.ts"
-import { mainCheckout } from "../git.ts"
+import { git, mainCheckout } from "../git.ts"
 import { launchHistory } from "../launch/launch-history.ts"
 import { allLaunches } from "../launch/launched.ts"
 import type { Launch } from "../launch/launched.ts"
@@ -27,7 +27,8 @@ export type CallerRead = { ok: true; caller: VerificationCaller } | { ok: false;
 
 const LOOKUP_MS = 90_000
 
-const launches = (repo: string): Launch[] => [...allLaunches(repo), ...launchHistory(repo)]
+// 최신순. 이력 파일은 오래된 것부터 쌓인다
+const launches = (repo: string): Launch[] => [...allLaunches(repo), ...launchHistory(repo).sort((a, b) => String(b.at).localeCompare(String(a.at)))]
 
 // 띄우기 기록의 브랜치. 칸이 없으면 지시서에서 읽고, 그래도 모르면 null 이다
 function branchOf(launch: Launch): string | null {
@@ -40,9 +41,13 @@ function branchOf(launch: Launch): string | null {
   }
 }
 
-const inside = (path: string, folder: string): boolean => path === folder || path.startsWith(folder + sep)
+// 작업 폴더가 든 워크트리. 다른 워크트리가 주 checkout 폴더 아래에 있을 수 있어 경로 앞부분으로 비교하지 않는다
+function worktreeOf(folder: string): string | null {
+  const done = git(folder, ["rev-parse", "--show-toplevel"])
+  return done.code === 0 ? realPath(done.stdout.trim()) : null
+}
 
-// own 의 터미널이나 워크트리가 branch 의 구현에 쓰였는가. here 는 worker 가 명령을 부른 폴더다. 알 수 없으면 던진다
+// own 의 터미널이나 워크트리가 branch 의 구현에 쓰였는가. here 는 worker 가 명령을 부른 워크트리다. 알 수 없으면 던진다
 function implemented(repo: string, branch: string, rows: Launch[], own: Launch[], here: string | null): boolean {
   const main = realPath(mainCheckout(repo))
   const terminals = new Set(own.flatMap((launch) => (launch.terminal ? [launch.terminal] : [])))
@@ -53,7 +58,7 @@ function implemented(repo: string, branch: string, rows: Launch[], own: Launch[]
   const opened = branchWorktree(repo, branch)
   if (!opened.ok) throw new Error(`${branch} 를 연 워크트리를 읽지 못했다: ${opened.error}`)
   const path = opened.found ? realPath(opened.found.path) : null
-  if (path !== null && (worktrees.has(path) || (here !== null && inside(here, path)))) return true
+  if (path !== null && (worktrees.has(path) || here === path)) return true
   const unknown = related.find((_, i) => branches[i] === null)
   if (unknown) throw new Error(`${unknown.dispatch} 가 어느 브랜치의 일이었는지 기록에 없다`)
   return false
@@ -105,7 +110,7 @@ export async function readCaller(repo: string, branch: string): Promise<CallerRe
       dispatches = [hit.dispatchId]
       own = rows.filter((launch) => dispatches.includes(launch.dispatch))
     }
-    return { ok: true, caller: { kind: "worker", dispatches: [...new Set(dispatches)], implementer: implemented(repo, branch, rows, own, realPath(process.cwd())) } }
+    return { ok: true, caller: { kind: "worker", dispatches: [...new Set(dispatches)], implementer: implemented(repo, branch, rows, own, worktreeOf(process.cwd())) } }
   } catch (error) {
     return { ok: false, error: `부른 worker 를 확인하지 못했다: ${(error as Error).message}` }
   }
