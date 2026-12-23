@@ -26,9 +26,10 @@
 // 동점 키가 없으면 디렉터리 읽기 순서가 순서를 정해 실행마다 최신이 달라진다.
 
 import type { Generation } from "../accounts/model-generation.ts"
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { realPath } from "../fs.ts"
+import { git } from "../git.ts"
 import { ensure, pathOf } from "../paths.ts"
 
 export type CandidateOverride = {
@@ -68,6 +69,8 @@ export type Launch = {
   branch?: string | null
   // 띄울 때 준 --base. spec-lint 가 이 worker 가 고친 파일을 셀 때 쓴다. 주지 않았거나 옛 기록이면 없다
   base?: string
+  // 기록할 때 base 와 갈라진 커밋. recordLaunch 가 채운다. base 가 squash 로 머지되고 지워진 뒤에도 worker 의 커밋만 가려낸다
+  base_commit?: string
   dispatch: string
   work_id?: string
   task?: string | null
@@ -103,6 +106,8 @@ export function recordLaunch(repo: string, launch: Launch): void {
   const file = fileOf(repo, launch.dispatch, true)
   if (!file) throw new Error(`dispatch id 를 파일 이름으로 쓸 수 없다: ${launch.dispatch}`)
   mkdirSync(join(file, ".."), { recursive: true })
+  const forked = launch.base && !launch.base_commit && existsSync(join(launch.worktree, ".git")) ? git(launch.worktree, ["merge-base", `origin/${launch.base}`, "HEAD"]) : null
+  if (forked?.code === 0 && forked.stdout.trim()) launch = { ...launch, base_commit: forked.stdout.trim() }
   const tmp = `${file}.${process.pid}.tmp`
   writeFileSync(tmp, `${JSON.stringify({ ...launch, worktree: realPath(launch.worktree) })}\n`, "utf8")
   renameSync(tmp, file)
@@ -132,6 +137,7 @@ export function readLaunch(repo: string, dispatch: string): Launch | null {
       ...(typeof v.not_main === "string" ? { not_main: v.not_main } : {}),
       ...(typeof v.work_id === "string" ? { work_id: v.work_id } : {}),
       ...(typeof v.base === "string" && v.base ? { base: v.base } : {}),
+      ...(typeof v.base_commit === "string" && v.base_commit ? { base_commit: v.base_commit } : {}),
     }
     const raw = typeof v.effective === "object" && v.effective !== null ? (v.effective as Effective) : null
     const override = raw?.candidateOverride

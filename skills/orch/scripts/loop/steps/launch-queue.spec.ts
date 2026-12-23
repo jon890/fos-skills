@@ -716,6 +716,8 @@ test("종료 코드 문구는 신호로 끝난 코드에 신호 이름을, 시�
 test("끊긴 띄우기의 복구 기록에 --base 로 준 기준 브랜치를 남긴다", () => {
   assert.equal(baseArg(["--spec", "a.md", "--base", "origin/release"]), "release")
   assert.equal(baseArg(["--spec", "a.md", "--base=feat/x"]), "feat/x")
+  assert.equal(baseArg(["--bas", "release", "--spec", "a.md"]), "release")
+  assert.equal(baseArg(["--base", "a", "--ba=b"]), "b")
   assert.equal(baseArg(["--spec", "a.md", "--", "--base", "x"]), undefined)
   assert.equal(baseArg(["--spec", "a.md"]), undefined)
 })

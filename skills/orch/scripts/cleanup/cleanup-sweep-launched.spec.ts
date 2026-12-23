@@ -621,6 +621,22 @@ describe("상태 파일 보존 기한", () => {
     gone(review, await runSweep(["--apply", "--trash", trash]))
   })
 
+  test("브랜치 없는 워크트리에서 도는 리뷰 worker 가 살아 있으면 그 지시서의 PR 산출물을 남긴다", async () => {
+    const trash = join(fx.tmp, "trash")
+    const path = worktree("review-live")
+    git("-C", path, "checkout", "-q", "--detach")
+    ownTerminal(path, { status: "dispatched", state: "running" })
+    fx.workers[0].taskId = "task_o"
+    fx.tasks = [{ id: "task_o", status: "dispatched", spec: "PR 을 리뷰한다" }]
+    const spec = file("specs/spec-review-pr-585.md", "# 리뷰\n리뷰 PR: #585\n", 0)
+    file("state/launched-workers/ctx_review.json", JSON.stringify({ dispatch: "ctx_review", worktree: path, spec }), 0)
+    fx.prViews["585"] = { state: "MERGED" }
+    const review = file("from-workers/pr-585/review.md", "검토", 0)
+    const out = await runSweep(["--apply", "--trash", trash])
+    exists(review, out)
+    has(out, "PR 585 의 worker 가 아직 살아 있다")
+  })
+
   test("진행 중인 지시서가 가리키는 from-workers 검토 파일은 PR 이 머지돼도 정기 정리가 남기고, 그 작업이 끝나면 옮긴다", async () => {
     const trash = join(fx.tmp, "trash")
     const review = file("from-workers/pr-581/review.md", "검토", 0)

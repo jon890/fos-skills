@@ -22,7 +22,8 @@ import {
 import type { RetentionCandidate } from "../../lib/cleanup/folder-retention.ts"
 import { approvalsShared, readApprovals } from "../../lib/board/approvals.ts"
 import { boardPath } from "../../lib/board/board-file.ts"
-import { readLaunch } from "../../lib/launch/launched.ts"
+import { launchesAt, readLaunch } from "../../lib/launch/launched.ts"
+import { reviewPrOf } from "../../lib/review/review.ts"
 import { readBoard } from "../../lib/board/board.ts"
 import { openRows, readLedger } from "../../lib/distribution/handoff-ledger.ts"
 import { migrateLegacyHandoff, pruneMoves } from "../../lib/cleanup/legacy-handoff.ts"
@@ -170,9 +171,13 @@ function sweepLegacyHandoff(ctx: StepContext, state: StepState, now: number, han
 async function livePrs(ctx: StepContext, state: StepState, ended: ReadonlySet<number>): Promise<Set<number> | null> {
   const found = new Set<number>()
   for (const [worktree, branch] of state.listed) {
-    if (!branch) continue
     const prs = new Set<number>()
-    for (const [head, sure] of prCandidates(ctx.repo, branch)) {
+    // 리뷰 worker 의 워크트리에는 브랜치가 없다. 그 지시서가 보는 PR 을 읽는다
+    for (const { spec } of launchesAt(ctx.repo, worktree)) {
+      const pr = spec ? reviewPrOf(basename(spec), existsSync(spec) ? readFileSync(spec, "utf8") : null) : null
+      if (pr !== null && ended.has(pr)) prs.add(pr)
+    }
+    for (const [head, sure] of branch ? prCandidates(ctx.repo, branch) : []) {
       if (!sure) continue
       const listed = prList(ctx.repo, head)
       if (!listed.ok) return null

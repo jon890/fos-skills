@@ -174,13 +174,13 @@ export function noPrArg(args: string[]): boolean {
   return args.slice(0, split).some((word) => word.length > "--no-".length && "--no-pr".startsWith(word))
 }
 
-// 대기 항목 인자의 --base 값. 띄운 기록과 같게 origin/ 을 뗀다. -- 뒤 전달 인자는 보지 않는다
+// 대기 항목 인자의 --base 값. 띄운 기록과 같게 origin/ 을 뗀다. -- 뒤 전달 인자는 보지 않고, 줄임과 마지막 값 우선은 launch-worker 와 같다
 export function baseArg(args: string[]): string | undefined {
   const split = args.includes("--") ? args.indexOf("--") : args.length
   const own = args.slice(0, split)
-  const at = own.findIndex((word) => word === "--base" || word.startsWith("--base="))
+  const at = own.findLastIndex((word) => word.length > 2 && "--base".startsWith(word.split("=")[0]) && word.startsWith("--b"))
   if (at < 0) return undefined
-  const value = own[at] === "--base" ? own[at + 1] : own[at].slice("--base=".length)
+  const value = own[at].includes("=") ? own[at].slice(own[at].indexOf("=") + 1) : own[at + 1]
   return value?.replace(/^origin\//, "") || undefined
 }
 

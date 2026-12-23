@@ -2371,13 +2371,25 @@ describe("먼저 띄운 worker 가 고친 파일과의 겹침", () => {
     })
   }
 
-  test("띄울 때의 기준 브랜치가 머지된 뒤 지워졌으면 기본 브랜치와 견줘 그 worker 의 변경만 센다", () => {
-    const { file, tree } = launched("담당: `src/ui/**`\n", { base: "feat-gone" })
+  test("띄울 때의 기준 브랜치가 squash 로 머지되고 지워졌으면 적어 둔 커밋 뒤의 그 worker 변경만 센다", () => {
+    mergedByOthers()
+    const commit = git("-C", repo, "rev-parse", "HEAD").trim()
+    const { file, tree } = launched("담당: `src/ui/**`\n", { base: "feat-gone", base_commit: commit })
+    // 기준 브랜치의 커밋이 기본 브랜치에 그대로는 없는 꼴이다
+    git("-C", repo, "update-ref", "refs/remotes/origin/main", "HEAD~1")
     const args = ["--repo", repo, "--active", file, spec("spec-new", "담당: `src/net/`\n")]
     const clean = run(args)
     assert.equal(clean.code, 0, clean.stdout)
     write(join(tree, "src/net/retry.ts"), "export const retry = 2\n")
     assert.match(run(args).stdout, /worker 가 고친 `src\/net\/retry\.ts`/)
+  })
+
+  test("지워진 기준 브랜치의 커밋을 적어 두지 않은 옛 기록이면 남의 변경을 그 worker 의 것으로 세지 않는다", () => {
+    mergedByOthers()
+    const { file } = launched("담당: `src/ui/**`\n", { base: "feat-gone" })
+    git("-C", repo, "update-ref", "refs/remotes/origin/main", "HEAD~1")
+    const r = run(["--repo", repo, "--active", file, spec("spec-new", "담당: `src/net/`\n")])
+    assert.equal(r.code, 0, r.stdout)
   })
 
   test("기준 브랜치가 머지된 뒤 worker 가 기본 브랜치를 합쳤으면 그때 들어온 남의 변경은 세지 않는다", () => {

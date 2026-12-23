@@ -411,6 +411,7 @@ export const STEPS: Step[] = [
   g("bf", "PR 을 병합 커밋으로 합친다", "merge", "-q", "--no-ff", "-m", "Merge pull request #1 from me/pr", "pr"),
   g("bf", "첫 부모만 따라간 커밋을 오래된 것부터", "log", "--first-parent", "--reverse", "--format=%H%x00%s", "HEAD~1..HEAD"),
   g("bf", "두 부모 사이 커밋마다 바꾼 파일", "-c", "core.quotePath=false", "log", "--no-renames", "--format=", "--name-status", "HEAD^1..HEAD^2"),
+  g("bf", "병합 커밋은 모든 부모와 다른 파일만 낸다", "log", "-c", "--format=", "--name-only", "--no-renames", "-z", "HEAD", "--not", "HEAD^1"),
   g("bf", "병합 커밋은 이름 상태를 내지 않는다", "log", "-1", "--format=%s", "--name-status", "HEAD"),
   g("bf", "첫 부모와 병합 커밋의 이름 상태", "-c", "core.quotePath=false", "diff", "--no-renames", "--name-status", "HEAD^1", "HEAD"),
   g("bf", "quotePath 를 끄지 않으면 한글 경로를 감싼다", "diff", "--no-renames", "--name-status", "HEAD^1", "HEAD"),
