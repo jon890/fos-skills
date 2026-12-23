@@ -1150,6 +1150,8 @@ export class MemoryGit {
     let limit = Infinity
     let nameOnly = false
     let nameStatus = false
+    // -c. 병합 커밋은 모든 부모와 다른 파일만 낸다
+    let combined = false
     let firstParent = false
     let reverse = false
     let patch = false
@@ -1179,6 +1181,7 @@ export class MemoryGit {
       else if (a === "-n") limit = Number(args[++i])
       else if (a === "--name-only") nameOnly = true
       else if (a === "--name-status") nameStatus = true
+      else if (a === "-c") combined = true
       else if (a === "--first-parent") firstParent = true
       else if (a === "--reverse") reverse = true
       else if (a === "-p") patch = true
@@ -1239,6 +1242,7 @@ export class MemoryGit {
       } else if (nameOnly) {
         const names = this.changes(parent, c.tree, filter)
           .filter((x) => scopes === null || inScope(x.path))
+          .filter((x) => !combined || c.parents.every((sha) => this.treeOf(sha)[x.path] !== c.tree[x.path]))
           .map((x) => x.path)
         out += header ? `${header}${zero ? "\0" : names.length ? "\n\n" : "\n"}` : ""
         out += names.map((n) => `${n}${zero ? "\0" : "\n"}`).join("")
