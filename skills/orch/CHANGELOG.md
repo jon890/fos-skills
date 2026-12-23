@@ -1,5 +1,17 @@
 # CHANGELOG: orch
 
+## 0.195.0 (2026-12-23)
+
+- 호환성: `orch worker report --ready` 에 `--verification needed` 나 `not-needed` 를 꼭 줘야 해요. 없으면 보내지 않고 바로 실행할 두 명령을 알려 줘요.
+- worker 의 PR 은 독립 검증이 필요한지 고른 뒤에만 자동 머지돼요. 직접 거는 `orch queue merge`, 봇 PR, 사람이 연 PR 은 전과 같아요.
+- 고르지 않은 채 worker 가 끝나거나 멈추거나 준비됨을 보낸 PR 은 `VERIFICATION-CHOICE-MISSING` 으로 한 번 알려 줘요.
+
+## 0.194.0 (2026-12-23)
+
+- `code-review` 공통 조각에 "지적을 올리는 기준"과 "다시 리뷰할 때"를 더했어요. 조각을 쓰는 저장소는 `orch fragments sync` 로 받아요.
+- 같은 이름의 절을 따로 둔 저장소는 조각을 맞출 때 겹친 절을 지워요.
+- 조각 첫 문장이 P3 도 모두 보고하라고 하던 것을 고쳐, P3 은 상한까지만 올리게 해요.
+
 ## 0.193.0 (2026-12-23)
 
 - 대상이 `이 저장소` 인 개선 후보를 기각했거나 채택한 PR 이 머지됐으면 `orch cleanup sweep` 이 `~/.Trash/orch-feedback/<저장소>/` 로 옮겨요. 상주 루프가 정리할 때 함께 돌아요.
