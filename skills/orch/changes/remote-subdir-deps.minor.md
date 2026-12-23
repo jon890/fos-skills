@@ -1,0 +1,3 @@
+- 원격 검사가 하위 폴더의 의존성도 준비해요. 설정 `remote.deps` 에 `["web"]` 처럼 폴더를 적으면 lock 파일로 npm 과 pnpm 을 구분해 설치해요.
+- 원격 브라우저 확인이 `remote.deps` 폴더에서 `playwright-core` 를 찾아요. pnpm 처럼 `node_modules` 바로 아래에 없어도 찾고, 실패하면 찾은 폴더를 알려요.
+- 원격 pnpm 이 없거나 `packageManager` 와 버전이 다르면 이유를 내고 맥에서 돌아요. `orch doctor` 의 `REMOTE-READY` 목록에도 이 조건이 나와요.
