@@ -1,5 +1,0 @@
-- 원인을 확인했고, 두 번 이상 났거나 작업이나 자료를 잃었고, 막는 검사가 없는 스킬 개선 후보만 `orch feedback add` 로 적어요. 빠진 기준을 알리고 파일을 만들지 않아요.
-- 호환성: `orch feedback add` 의 `--significance`, `--nontrivial`, `--structural` 대신 `--cause`, `--times` 나 `--lost`, `--unguarded` 를 써요.
-- 호환성: `orch feedback set` 은 보류를 받지 않아요. 후보나 `기각(이유)` 로 정해요. 이미 있는 보류 파일은 그대로 읽어요.
-- `orch doctor` 가 남은 보류를 `FEEDBACK-HELD` 로 그 파일이 있는 저장소에 알려요. `feedback.reviewer` 를 둔 저장소의 출력은 그대로예요.
-- 도구의 결함은 코디네이터가 묻지 않고 고친 뒤 결과를 알리고, 일하는 방식, 비용, 사용자에게 보이는 절차가 달라지는 것만 물어요.
