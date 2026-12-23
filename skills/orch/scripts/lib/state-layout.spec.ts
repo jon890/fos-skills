@@ -164,13 +164,19 @@ test("옮기는 중이면 한도까지 기다린 뒤 STATE-MOVING 으로 끝나�
   assert.deepEqual(marks(), [])
 })
 
-test("옮기던 프로세스가 죽었으면 한도를 기다리지 않고 이어 하는 방법을 알린다", () => {
+test("옮기던 프로세스가 시작 전에 죽었으면 한도를 기다리지 않고 진행 기록을 지운 뒤 옛 배치로 연다", () => {
   oldLayout()
   for (const owner of ["4242 mover", null]) {
     moving(owner)
     const started = Date.now()
-    withPidTable(alivePids(), () => assert.throws(() => readState({ root }, () => {}), /STATE-MOVING .*죽었다.*갱신/))
+    withPidTable(alivePids(), () =>
+      assert.equal(
+        readState({ root }, (state) => state.layout),
+        "old",
+      ),
+    )
     assert.ok(Date.now() - started < 5_000)
+    assert.equal(existsSync(join(root, "store-gate", "move.json")), false)
     rmSync(join(root, "store-gate"), { recursive: true })
   }
 })
@@ -230,6 +236,7 @@ const PATH_RULES: Array<[RegExp, string]> = [
 // 상태 폴더가 아닌 것이 규칙에 걸리는 파일과 그 까닭
 const NOT_STATE: Record<string, string> = {
   "skills/orch/scripts/lib/state-layout.ts": "경로를 만드는 곳이다",
+  "skills/orch/scripts/lib/state-move.ts": "두 배치 사이에서 폴더를 옮기는 곳이다",
   "skills/orch/scripts/loop/plugin-auto-update.ts": "머신 폴더의 갱신 기록이다",
   "scripts/docs/board-shot/demo.ts": "화면 사진에 쓸 옛 배치의 저장소를 임시 폴더에 만든다",
 }

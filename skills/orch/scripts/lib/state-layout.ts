@@ -4,7 +4,7 @@
 // 배치는 둘이다. orch 루트마다 따로 정하고, `.orch/state` 의 종류로 구분한다(layoutAt).
 //   옛 배치  <orch 루트>/state/<이름>
 //   새 배치  <orch 루트>/store/<폴더>/<이름>. 폴더는 아래 표가 정한다. state 자리에는 옮겼다고 적은 파일이 있다
-// 이 버전은 옮기지 않는다. 옮긴 저장소를 만나면 새 배치로 읽고 쓰기만 한다.
+// 옮기기와 되돌리기는 lib/state-move.ts 가 한다. 여기서는 죽은 옮기기를 만났을 때 이어 하기만 부른다.
 //
 // 상태 구간(readState, writeState):
 //   경로는 콜백이 받는 at() 으로만 만든다. 파일을 읽고 고쳐 쓰는 한 묶음을 구간 하나에 넣는다. 경로를 밖으로 내보내면 오류다.
@@ -20,7 +20,7 @@
 //   옮기는 쪽은 진행 기록을 먼저 만들고 표시가 없어지기를 기다린다. 서로 자기 것을 만든 뒤 상대를 보므로 함께 진행하지 않는다.
 //   표시 이름은 `<pid>-<프로세스 시작 epoch ms>-<무작위>` 다. 죽은 프로세스가 남긴 표시는 pid 와 시작 시각으로 구분한다.
 //   한 프로세스에서 겹친 구간은 바깥 구간의 표시와 배치를 함께 쓴다.
-//   옮기는 프로세스는 store-gate/mover.lock(lib/owner-lock.ts)을 쥔다. 진행 기록이 있는데 쥔 쪽이 죽었으면 기다리지 않고 끝낸다.
+//   옮기는 프로세스는 store-gate/mover.lock(lib/owner-lock.ts)을 쥔다. 진행 기록이 있는데 쥔 쪽이 죽었으면 이 구간이 이어서 끝내고 연다.
 //   잠금은 StateFile 의 release 로 놓는다. 놓을 때 구간을 열지 못하면 기억해 두고, 이 프로세스가 그 루트의 다음 구간을 열 때 먼저 놓는다.
 //     그대로 두면 살아 있는 자기 pid 가 잠금에 남아 아무도 회수하지 못하고, 끝난 일의 결과 대신 놓기 오류가 나간다.
 //     한 번 한도까지 기다린 루트에서는 뒤의 놓기가 다시 기다리지 않는다. 오래 자는 명령은 releaseLeftLocks 로 자는 동안에도 놓는다.
@@ -35,7 +35,8 @@ import { join, sep } from "node:path"
 import { asStateFile, plainFile, type StateFile } from "./fs.ts"
 import { peek } from "./owner-lock.ts"
 import { ensureIgnored, orchDir } from "./paths.ts"
-import { alive } from "./process.ts"
+import { alive, sameProcess } from "./process.ts"
+import { resumeMove } from "./state-move.ts"
 
 export { asStateFile, plainFile, type StateFile }
 
@@ -278,8 +279,11 @@ let marks = 0
 const pause = new Int32Array(new SharedArrayBuffer(4))
 const POLL_MS = 20
 
-function moverAlive(gate: string): boolean {
-  return alive(Number(/^(\d+) /.exec(peek(join(gate, "mover.lock"))?.owner ?? "")?.[1]))
+// mover.lock 을 쥔 프로세스가 살아 있는지. 시작 시각도 비교한다. 맥이 다시 켜져 다른 프로세스가 그 pid 를 물려받으면 아무도 이어 하지 못한다
+export function moverAlive(owner: string): boolean {
+  const [, pid, origin] = /^(\d+) (?:(\d+)-)?/.exec(owner) ?? []
+  if (pid === undefined) return false
+  return origin === undefined ? alive(Number(pid)) : sameProcess(Number(pid), Number(origin))
 }
 
 function createMark(gate: string): string {
@@ -327,10 +331,17 @@ function enter(root: string, place: StatePlace, write: boolean, waitMs: number):
     }
     if (!existsSync(move)) return mark
     leave(mark)
-    // 옮기는 쪽이 마치며 잠금을 놓는 순간과 겹칠 수 있어, 이어서 세 번 죽은 것으로 보일 때만 끝낸다
-    orphan = moverAlive(gate) ? 0 : orphan + 1
+    // 옮기는 쪽이 마치며 잠금을 놓는 순간과 겹칠 수 있어, 이어서 세 번 죽은 것으로 보일 때만 이어 한다
+    orphan = moverAlive(peek(join(gate, "mover.lock"))?.owner ?? "") ? 0 : orphan + 1
     if (orphan > 2) {
-      throw unavailable(`STATE-MOVING ${root} 의 상태를 옮기던 프로세스가 끝나기 전에 죽었다. orch 를 최신 버전으로 갱신한 뒤 같은 명령을 다시 부르면 이어서 옮긴다`)
+      try {
+        resumeMove(root)
+      } catch (error) {
+        const why = denied(error) ? "이 명령에는 상태 폴더에 쓸 권한이 없다. 샌드박스 밖에서 같은 명령을 부르면 이어서 옮긴다" : error instanceof Error ? error.message : String(error)
+        throw unavailable(`STATE-MOVING ${root} 의 상태를 옮기던 프로세스가 끝나기 전에 죽었고, 이어서 끝내지 못했다. ${why}`)
+      }
+      orphan = 0
+      continue
     }
     if (Date.now() - started >= waitMs) throw unavailable(`STATE-MOVING ${root} 의 상태를 옮기는 중이다. ${waitMs / 1000}초를 기다리고 그만뒀다. 잠시 뒤 다시 부른다`)
     Atomics.wait(pause, 0, 0, POLL_MS)
@@ -402,6 +413,16 @@ function section<T>(place: StatePlace, write: boolean, work: (state: StateSectio
       openSections.delete(root)
       leave(mark)
     }
+  }
+}
+
+// 옮기는 프로세스가 조건을 다시 볼 때 쓴다. 자기 진행 기록을 기다리지 않고 구간을 열게 한다
+export function inMoverSection<T>(root: string, layout: Layout, work: () => T): T {
+  openSections.set(root, layout)
+  try {
+    return work()
+  } finally {
+    openSections.delete(root)
   }
 }
 
