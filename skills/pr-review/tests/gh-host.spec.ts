@@ -2,9 +2,9 @@
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
 
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
-import { main } from "../scripts/gh_host.ts"
-import { setup } from "./helpers.ts"
+import { describe, test, type TestContext } from "node:test"
+import { main, pointsTo } from "../scripts/gh_host.ts"
+import { call, setup } from "./helpers.ts"
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
 const COMMAND = main
@@ -42,9 +42,11 @@ describe("gh_host", () => {
 
   for (const [origin, host] of [
     ["https://ghe.example.com/o/r.git", "ghe.example.com"],
-    // ssh:// 주소의 사용자 부분은 떼지 않는다. 실제로는 ssh -G 가 호스트로 되돌린다
-    ["ssh://git@ghe.example.com/o/r.git", "git@ghe.example.com"],
+    ["ssh://git@ghe.example.com/o/r.git", "ghe.example.com"],
+    ["ssh://git@ghe.example.com:2222/o/r.git", "ghe.example.com"],
     ["git@ghe.example.com:o/r.git", "ghe.example.com"],
+    ["ghe.example.com:o/r.git", "ghe.example.com"],
+    ["ssh://git@ssh.github.com:443/o/r.git", "github.com"],
   ]) {
     test(`origin 주소 ${origin}`, (t) => {
       const s = setup(t, { origin })
@@ -124,4 +126,51 @@ describe("gh_host", () => {
       assert.match(done.stderr, /사용법/)
     }
   })
+})
+
+describe("원격 주소가 가리키는 저장소", () => {
+  // ssh config 의 별칭. 없는 이름은 ssh -G 처럼 그대로 돌려준다
+  const ALIAS: Record<string, string> = { "github-personal": "github.com", "github-443": "ssh.github.com" }
+  const points = (t: TestContext, url: string) => {
+    let answer = false
+    const run = () => {
+      answer = pointsTo(url, "github.com", "o/r")
+      return 0
+    }
+    call(t, run, [], { spawn: ([, , host]) => ({ stdout: `hostname ${ALIAS[host] ?? host}\n` }) })
+    return answer
+  }
+
+  for (const url of [
+    "https://github.com/o/r.git",
+    "https://me:token@github.com/O/R/",
+    "git@github.com:o/r.git",
+    "github.com:o/r.git",
+    "ssh://git@github.com/o/r.git",
+    "ssh://git@ssh.github.com:443/o/r.git",
+    "git@ssh.github.com:o/r.git",
+    "git@github-personal:o/r.git",
+    "github-443:o/r.git",
+  ]) {
+    test(`github.com 의 o/r 로 읽는다: ${url}`, (t) => assert.equal(points(t, url), true))
+  }
+
+  for (const url of [
+    "https://github.com/x/r.git",
+    "github.com:x/r.git",
+    "https://github.com@evil.example/o/r.git",
+    "https://ssh.github.com.evil.example/o/r.git",
+    "git@ssh.github.com.evil.example:o/r.git",
+    "git@xssh.github.com:o/r.git",
+    "evil.example:github.com/o/r.git",
+    "github.com@evil.example:o/r.git",
+    "https://github-personal/o/r.git",
+    "file://github.com/o/r.git",
+    "./github.com:o/r.git",
+    "/srv/github.com/o/r.git",
+    "github.com/o/r.git",
+    "",
+  ]) {
+    test(`github.com 의 o/r 로 보지 않는다: ${url || "빈 주소"}`, (t) => assert.equal(points(t, url), false))
+  }
 })

@@ -38,8 +38,9 @@
 import { capture, isMain, write } from "./io.ts"
 import { pySplitLines, pyStrip } from "./kit/py.ts"
 
-const SCP_LIKE = /^[^@/]*@([^:/]+)[:/]/
-const URL_LIKE = /^[a-z]+:\/\/([^/]+)\//
+// git 처럼 첫 콜론이 슬래시보다 앞이고 `://` 가 아니면 scp 꼴이다. 사용자 부분은 없어도 된다
+const SCP_LIKE = /^(?:[^:/]*@)?([^@:/]+):(?!\/\/)/
+const URL_LIKE = /^(?:https?|(?:git\+)?ssh):\/\/(?:[^/]*@)?([^@/]+)\//
 const HOSTNAME_LINE = /^([A-Za-z0-9.-]+\.[A-Za-z]{2,})$/
 
 export class HostError extends Error {}
@@ -57,28 +58,28 @@ function run(argv: string[], anyExit = false): string | null {
   return anyExit ? done.stdout + done.stderr : null
 }
 
+// ssh 주소의 포트는 뗀다. gh 의 호스트 이름에 들어가지 않는다
 function fromUrl(url: string): string {
-  for (const pattern of [SCP_LIKE, URL_LIKE]) {
-    const m = pattern.exec(url)
-    if (m) return m[1]
-  }
-  return ""
+  const host = (SCP_LIKE.exec(url) ?? URL_LIKE.exec(url))?.[1] ?? ""
+  return isHttp(url) ? host : host.replace(/:\d+$/, "")
 }
+
+const isHttp = (url: string) => /^https?:/.test(url)
+
+// GitHub 는 SSH 를 443 포트의 이 이름으로도 받는다. 같은 저장소다
+const canonicalSsh = (host: string) => (host.toLowerCase() === "ssh.github.com" ? "github.com" : host)
 
 // SSH config 별칭이면 실제 호스트로 되돌린다. 못 찾으면 그대로 둔다
 function viaSshConfig(host: string): string {
-  const out = run(["ssh", "-G", host])
-  if (!out) return host
-  for (const line of pySplitLines(out)) {
-    if (line.startsWith("hostname ")) return pyStrip(line.slice("hostname ".length)) || host
-  }
-  return host
+  const out = run(["ssh", "-G", host]) ?? ""
+  const line = pySplitLines(out).find((text) => text.startsWith("hostname "))
+  return canonicalSsh(pyStrip(line?.slice("hostname ".length) ?? "") || host)
 }
 
 // 원격 주소가 github 의 그 저장소를 가리키는가. SSH config 별칭은 실제 호스트로 되돌려 본다. 읽지 못하는 주소면 false 다
 export function pointsTo(url: string, wantHost: string, slug: string): boolean {
   const trimmed = pyStrip(url).replace(/\/+$/, "")
-  const host = fromUrl(trimmed).replace(/^.*@/, "").replace(/:\d+$/, "")
+  const host = fromUrl(trimmed).replace(/:\d+$/, "")
   const repo = trimmed
     .replace(/\.git$/, "")
     .split(/[:/]/)
@@ -86,7 +87,7 @@ export function pointsTo(url: string, wantHost: string, slug: string): boolean {
     .join("/")
   if (!host || repo.toLowerCase() !== slug.toLowerCase()) return false
   const same = (name: string) => name.toLowerCase() === wantHost.toLowerCase()
-  return same(host) || (!/^https?:/.test(trimmed) && same(viaSshConfig(host)))
+  return same(host) || (!isHttp(trimmed) && same(viaSshConfig(host)))
 }
 
 // `gh` 에 로그인된 호스트. 출력 순서를 그대로 쓴다.
