@@ -395,20 +395,25 @@ function bundle(repo: string, proposal: Pick<TidyProposal, "title" | "ids">, wor
   const plan = planBundle(all, named)
   if ("problem" in plan) return plan
   const { parts } = plan
+  const link = parts.find((facts) => facts.link)?.link as Exclude<TidyFacts["link"], "unclear">
   let merged: Item
-  if (plan.kind === "request") merged = mergeRequestBundle(parts[0].item, parts[1].item, parts[0].request!.seed!, proposal.title)
-  else {
+  // PR 의 머지로 끝나도 되는 단계. 요청 묶음은 기다리는 항목의 단계 번호를 그대로 옮긴다
+  let merges: (number | undefined)[]
+  if (plan.kind === "request") {
+    merged = mergeRequestBundle(parts[0].item, parts[1].item, parts[0].request!.seed!, proposal.title)
+    merges = [link?.merge, link?.prStep]
+  } else {
     const made = mergeBundle(
       parts.map(({ item, link }) => ({ item, link: link as Exclude<typeof link, "unclear"> })),
       proposal.title,
       stepTexts(repo),
     )
     merged = made.item
-    // 합친 항목의 PR 머지는 그 번호가 적힌 단계를 모두 끝낸다. 머지 뒤에도 할 일이면 사라지므로 합치지 않는다
-    const link = parts.find((facts) => facts.link)?.link as { pr: string } | undefined
-    const extra = link ? stepsOf(merged).steps.find((step) => mergePrSteps([step], link.pr).length > 0 && !made.merges.includes(step.number)) : undefined
-    if (extra) return { problem: `PR #${link!.pr} 머지로 함께 끝나는 단계가 있다: ${extra.text}` }
+    merges = made.merges
   }
+  // 합친 항목의 PR 머지는 그 번호가 적힌 단계를 모두 끝낸다. 머지 뒤에도 할 일이면 사라지므로 합치지 않는다
+  const extra = link ? stepsOf(merged).steps.find((step) => mergePrSteps([step], link.pr).length > 0 && !merges.includes(step.number)) : undefined
+  if (extra) return { problem: `PR #${link!.pr} 머지로 함께 끝나는 단계가 있다: ${extra.text}` }
   const at = (item: Item) => world.items.findIndex((one) => one.id === item.id)
   return { before: parts.map(({ item }) => ({ item, at: at(item) })), after: world.status({ ...merged, status: joinedStatus(parts.map(({ item }) => item.status)) }) }
 }

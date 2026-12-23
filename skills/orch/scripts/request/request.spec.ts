@@ -2305,11 +2305,28 @@ const pairWork = {
   details: [{ text: "1. 도구를 없애는 PR 머지 (#3 merge)", done: true }, wordedWait, { text: "3. 설치 확인", done: false }],
 }
 const pairSteps = (item: Json) => item.details.filter((line: Json) => /^\d\./.test(line.text)).map((line: Json) => line.done)
-const tidyArgs = async (args: string[]): Promise<Awaited<ReturnType<typeof call>>> => call(() => withGitHub(new MemoryGitHub(), () => tidyMain([...args, "--repo", sender, "--run", "rA"])), sender)
-const proposePair = async (items: string[]) => {
+const tidyArgs = async (args: string[], gh = new MemoryGitHub()): Promise<Awaited<ReturnType<typeof call>>> =>
+  call(() => withGitHub(gh, () => tidyMain([...args, "--repo", sender, "--run", "rA"])), sender)
+const proposePair = async (items: string[], gh?: MemoryGitHub) => {
   const path = join(tmp, "groups.json")
   writeFileSync(path, JSON.stringify([{ title: "검사 도구 없애기", items, reason: "같은 요청이다" }]))
-  return tidyArgs(["propose", path])
+  return tidyArgs(["propose", path], gh)
+}
+
+for (const [name, last, code] of [
+  ["머지할 때 다른 할 일까지 끝나게 되면 제안하지 않고 이유를 알린다", "PR #5 반영 뒤 문서 고치기", 1],
+  ["머지 단계에만 PR 이 적혀 있으면 제안한다", "문서 고치기", 0],
+] as [string, string, number][]) {
+  test(`답을 기다리는 항목의 PR 을 ${name}`, async () => {
+    assert.equal((await send()).code, 0)
+    const gh = new MemoryGitHub({ prs: { "5": { state: "OPEN", isDraft: false, headRefName: "f", title: "x" } } } as never)
+    const lines = ["1. PR #5 머지", "2. [wait: Receiver 요청 1 완료] 확인", `3. ${last}`]
+    addToSender({ id: "work", title: "안내 고치기", status: "doing", pr: 5, stages: "merge=1", details: lines.map((text) => ({ text, done: false })) })
+    await tidySender(gh)
+    const done = await proposePair(["work", "req-receiver-1"], gh)
+    assert.equal(done.code, code, done.stdout + done.stderr)
+    if (code) assert.match(done.stdout, /PR #5 머지로 함께 끝나는 단계가 있다: 3\. PR #5 반영 뒤 문서 고치기/)
+  })
 }
 
 test("요청 번호를 글로만 적은 항목은 보낸 요청 항목과 자동으로 합치지 않고 같은 일일 수 있다고 알린다", async () => {
