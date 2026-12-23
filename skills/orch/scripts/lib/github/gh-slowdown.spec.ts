@@ -6,7 +6,7 @@ import { test } from "node:test"
 import type { TestContext } from "node:test"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
-import { ghBudgetSlowdown } from "./gh.ts"
+import { ghBudgetSlowdown, withGhRetryableErrors } from "./gh.ts"
 import { withGitHub } from "./port.ts"
 import { withRun } from "../proc.ts"
 import type { RunResult } from "../proc.ts"
@@ -102,4 +102,13 @@ test("rate_limit 이 헤더보다 적게 남았다고 하면 rate_limit 값을 �
     rateLimitHeaders: { graphql: { remaining: 4000, limit: 5000, reset: RESET } },
   })
   inMemory(memory, () => assert.equal(ghBudgetSlowdown(repo, NOW).factor, 4))
+})
+
+test("머지 전 검사 안에서 헤더 조회가 한도나 연결 실패로 끝나도 rate_limit 값으로 늦춘다", (t) => {
+  for (const failure of [{ kind: "rateLimit" }, { kind: "offline" }] as const) {
+    const repo = setup(t)
+    const memory = new MemoryGitHub({ rateLimits: { graphql: { remaining: 600, limit: 5000, reset: RESET } } })
+    memory.failNext("checks.rateLimitHeaders", failure)
+    inMemory(memory, () => withGhRetryableErrors(() => assert.equal(ghBudgetSlowdown(repo, NOW).factor, 4, failure.kind)))
+  }
 })

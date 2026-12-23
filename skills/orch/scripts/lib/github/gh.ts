@@ -78,8 +78,13 @@ export function ghBudgetSlowdown(cwd: string, now = Date.now()): Slowdown {
     if (!headers) {
       const probed: BudgetResources = {}
       for (const name of BUDGET_RESOURCES) {
-        const got = github().checks.rateLimitHeaders(host, name, { cwd })
-        if (got.ok && got.value) probed[name] = got.value
+        // 머지 전 검사 안의 gh() 는 한도와 연결 실패를 던진다. 조회 하나의 실패로 이미 읽은 값을 버리지 않는다
+        try {
+          const got = github().checks.rateLimitHeaders(host, name, { cwd })
+          if (got.ok && got.value) probed[name] = got.value
+        } catch (e) {
+          if (e instanceof GhRateLimit && e.resetAt) probed[name] = { remaining: 0, limit: 5000, reset: e.resetAt / 1000 }
+        }
       }
       headers = probed
       recordBudget(root, account, host, headers, now, HEADER_SHARE)
