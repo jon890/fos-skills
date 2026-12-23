@@ -70,63 +70,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node --disable-warning=ExperimentalWarning \"${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/block-cross-mac.ts\"",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "node --disable-warning=ExperimentalWarning \"${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/block-shared-pr-body.ts\"",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "node --disable-warning=ExperimentalWarning \"${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/block-background-wait.ts\"",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "node --disable-warning=ExperimentalWarning \"${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/block-git-after-cd.ts\"",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "node --disable-warning=ExperimentalWarning \"${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/block-broken-commit-subject.ts\"",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "node --disable-warning=ExperimentalWarning \"${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/block-worker-terminal-send.ts\"",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "node --disable-warning=ExperimentalWarning \"${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/block-worker-done.ts\"",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "node --disable-warning=ExperimentalWarning \"${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/block-approval-press.ts\"",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "node --disable-warning=ExperimentalWarning \"${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/require-spec-line.ts\"",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "node --disable-warning=ExperimentalWarning \"${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/block-review-cap-comment.ts\"",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "node --disable-warning=ExperimentalWarning \"${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/block-worktree-path.ts\"",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "node --disable-warning=ExperimentalWarning \"${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/block-direct-merge.ts\"",
-            "timeout": 10
+            "command": "node --disable-warning=ExperimentalWarning \"${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/bash-gate.ts\"",
+            "timeout": 15
           }
         ]
       }

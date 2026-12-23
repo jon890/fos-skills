@@ -29,6 +29,7 @@ import { main as gitAfterCd } from "./block-git-after-cd.ts"
 import { main as workerTerminalSend } from "./block-worker-terminal-send.ts"
 import { main as requireSpecLine } from "./require-spec-line.ts"
 import { directRun } from "./shell-text.ts"
+import { BASH_RULES } from "./lib/bash-rules.ts"
 
 const HOOKS = fileURLToPath(new URL(".", import.meta.url))
 
@@ -1013,7 +1014,7 @@ describe("require-spec-line", () => {
 })
 
 describe("hooks.json", () => {
-  test("워크트리 만들기만 60초이고 나머지 hook 은 node 로 10초다", async () => {
+  test("워크트리 만들기는 60초, Bash 진입점은 15초, 나머지 hook 은 10초이고 Bash 규칙은 따로 등록하지 않는다", async () => {
     const config = JSON.parse(readFileSync(join(HOOKS, "hooks.json"), "utf8"))
     // 이벤트 종류와 관계없이 등록된 command 훅을 함께 본다
     const hooks: { command: string; timeout: number }[] = Object.values(config.hooks as Record<string, { hooks: unknown[] }[]>)
@@ -1025,9 +1026,14 @@ describe("hooks.json", () => {
     for (const script of scripts) {
       const command = `node --disable-warning=ExperimentalWarning "\${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/${script}"`
       const entry = hooks.find((h) => h.command === command)
+      if (BASH_RULES.some((rule) => rule.file === script)) {
+        assert.equal(entry, undefined, `${script} 는 lib/bash-rules.ts 의 목록에만 둔다`)
+        continue
+      }
       assert.ok(entry, `${script} 를 부르는 명령이 없다: ${hooks.map((h) => h.command).join("\n")}`)
       // orca worktree create 의 45초가 지난 뒤 git 폴백이 끝나게 WorktreeCreate 만 60초다
-      assert.equal(entry.timeout, script === "worktree-create.ts" ? 60 : 10, script)
+      const timeouts: Record<string, number> = { "worktree-create.ts": 60, "bash-gate.ts": 15 }
+      assert.equal(entry.timeout, timeouts[script] ?? 10, script)
     }
     for (const h of hooks) {
       const file = h.command.match(/orch\/hooks\/([^"]+)"/)?.[1] ?? ""

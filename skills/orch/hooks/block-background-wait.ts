@@ -12,7 +12,7 @@
 //     `orch wait` 묶음의 다른 동작(`orch wait triage`, `orch wait ack-lost` 같은 것)은 대기가 아니라 보지 않는다. 동작 이름은 명령 표에서 읽는다.
 //
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
-// hooks.json 은 이 파일을 PATH 의 `node` 로 부른다. node 를 찾지 못하면 Claude Code 는 오류를 보이고 막지 않는다.
+// 진입점 bash-gate.ts 가 이 파일을 node 로 띄운다. 판정 범위를 넓히면 lib/bash-rules.ts 의 사전 확인도 함께 넓힌다.
 
 import { COMMANDS } from "../scripts/lib/commands.ts"
 import { directRun, hookCommand, QUOTED, stripHeredocs } from "./shell-text.ts"

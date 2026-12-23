@@ -7,8 +7,8 @@ import { describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { inProcess } from "../tests/helpers/in-process.ts"
 import { main } from "./block-background-wait.ts"
+import { BASH_RULES } from "./lib/bash-rules.ts"
 
-const HOOKS_JSON = fileURLToPath(new URL("./hooks.json", import.meta.url))
 const PLUGIN = fileURLToPath(new URL("../../../.claude-plugin/plugin.json", import.meta.url))
 
 async function runHook(input: string) {
@@ -95,11 +95,9 @@ describe("block-background-wait", () => {
     }
   })
 
-  test("플러그인 매니페스트가 hooks.json 을 싣고 hooks.json 이 이 hook 을 node 로 부른다", async () => {
+  test("플러그인 매니페스트가 hooks.json 을 싣고 Bash 규칙 목록에 이 hook 이 있다", async () => {
     const manifest = JSON.parse(readFileSync(PLUGIN, "utf8"))
     assert.ok(manifest.hooks.includes("./skills/orch/hooks/hooks.json"), JSON.stringify(manifest.hooks))
-    const entries = JSON.parse(readFileSync(HOOKS_JSON, "utf8")).hooks.PreToolUse
-    const commands: string[] = entries.filter((e: { matcher: string }) => e.matcher === "Bash").flatMap((e: { hooks: { command: string }[] }) => e.hooks.map((h) => h.command))
-    assert.ok(commands.includes('node --disable-warning=ExperimentalWarning "${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/block-background-wait.ts"'), commands.join("\n"))
+    assert.ok(BASH_RULES.some((rule) => rule.file === "block-background-wait.ts"))
   })
 })

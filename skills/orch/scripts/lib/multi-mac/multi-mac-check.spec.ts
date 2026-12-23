@@ -5,7 +5,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
-import { checkReport } from "./multi-mac-check.ts"
+import { checkReport, hooksRegistered } from "./multi-mac-check.ts"
 import { inFixture, makeFixture, otherBundle, type Fixture } from "../../../tests/fixtures/multi-mac.ts"
 
 const GUARD = import.meta.dirname
@@ -83,6 +83,19 @@ describe("두 맥 경계 설치 점검", () => {
       writeFileSync(fresh, saved)
       rmSync(old, { force: true })
     }
+  })
+
+  test("훅 등록 점검은 진입점과 규칙 목록에 두 맥 훅이 모두 있거나 옛 버전처럼 직접 등록했을 때만 통과한다", () => {
+    const file = join(fx.root, "hooks.json")
+    const registered = (script: string, rules?: { file: string }[]) => {
+      const entry = (name: string) => [{ matcher: "Bash", hooks: [{ command: `node "/p/skills/orch/hooks/${name}"` }] }]
+      writeFileSync(file, JSON.stringify({ hooks: { PreToolUse: entry(script), SessionStart: entry("multi-mac-env.ts") } }))
+      return hooksRegistered(file, rules)
+    }
+    assert.equal(registered("bash-gate.ts"), null)
+    assert.equal(registered("block-cross-mac.ts", []), null)
+    assert.match(registered("bash-gate.ts", [{ file: "block-direct-merge.ts" }]) ?? "", /block-cross-mac\.ts 가 없다/)
+    assert.match(registered("block-direct-merge.ts") ?? "", /block-cross-mac\.ts 가 없다/)
   })
 
   test("설치 점검은 래퍼가 PATH 에 없으면 FAIL 이다", () => {

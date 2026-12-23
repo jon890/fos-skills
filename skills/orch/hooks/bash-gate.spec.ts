@@ -1,0 +1,304 @@
+// Bash 훅의 진입점(bash-gate.ts)이 규칙을 따로 등록했을 때와 같은 결과를 내는지 본다.
+//
+// 옛 방식은 모든 규칙의 main 을 차례로 부른 결과이고, 새 방식은 gate 가 사전 확인으로 고른 규칙만 부른 결과다.
+// 자식 프로세스는 띄우지 않는다. gate 의 run 자리에 규칙의 main 을 이 프로세스에서 부르는 함수를 넣는다.
+// 가짜 orca 는 이 터미널을 worker 로 답하고, GitHub 은 열린 PR 42 를 가진 메모리 모델이다.
+
+import assert from "node:assert/strict"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { after, before, describe, test } from "node:test"
+import { evalNodeBin } from "../../../modules/testkit/inproc-bin.ts"
+import { withProbe } from "../scripts/lib/distribution/multi-mac-policy.ts"
+import { withGitHub } from "../scripts/lib/github/port.ts"
+import { fakeBin, type FakeBin } from "../tests/fixtures/fake-bin.ts"
+import { memoryOf } from "../tests/fixtures/github-spec.ts"
+import { makeFixture, probeOf, type Fixture } from "../tests/fixtures/multi-mac.ts"
+import { inProcess } from "../tests/helpers/in-process.ts"
+import { repoRunner } from "../tests/helpers/repo-git.ts"
+import { gate, RULE_LIMIT_MS, type RuleResult, type RunRule } from "./bash-gate.ts"
+import { main as approvalPress } from "./block-approval-press.ts"
+import { main as backgroundWait } from "./block-background-wait.ts"
+import { main as brokenCommitSubject } from "./block-broken-commit-subject.ts"
+import { hookOutput as crossMac } from "./block-cross-mac.ts"
+import { main as directMerge } from "./block-direct-merge.ts"
+import { main as gitAfterCd } from "./block-git-after-cd.ts"
+import { main as reviewCapComment } from "./block-review-cap-comment.ts"
+import { main as sharedPrBody } from "./block-shared-pr-body.ts"
+import { main as workerDone } from "./block-worker-done.ts"
+import { main as workerTerminalSend } from "./block-worker-terminal-send.ts"
+import { main as worktreePath } from "./block-worktree-path.ts"
+import { BASH_RULES, matchingRules, type BashRule } from "./lib/bash-rules.ts"
+import { main as requireSpecLine } from "./require-spec-line.ts"
+
+const HANDLE = "term_worker"
+const DISPATCH = "ctx_test"
+
+const MAINS: Record<string, (readInput: () => string) => number | Promise<number>> = {
+  "block-cross-mac.ts": (readInput) => {
+    process.stdout.write(crossMac(readInput()))
+    return 0
+  },
+  "block-shared-pr-body.ts": sharedPrBody,
+  "block-background-wait.ts": backgroundWait,
+  "block-git-after-cd.ts": gitAfterCd,
+  // 미전송 커밋의 제목은 늘 깨져 있다고 답한다
+  "block-broken-commit-subject.ts": (readInput) => brokenCommitSubject(readInput, () => ({ code: 0, stdout: "abc\0python3 fix.py\0" })),
+  "block-worker-terminal-send.ts": workerTerminalSend,
+  "block-worker-done.ts": workerDone,
+  "block-approval-press.ts": approvalPress,
+  "require-spec-line.ts": requireSpecLine,
+  "block-review-cap-comment.ts": reviewCapComment,
+  "block-worktree-path.ts": worktreePath,
+  "block-direct-merge.ts": directMerge,
+}
+
+// 규칙마다 걸리는 명령과, 비슷하지만 걸리지 않는 명령
+const CASES: Record<string, { deny: string[]; pass: string[] }> = {
+  "block-cross-mac.ts": {
+    deny: [
+      "orca terminal list --environment peer-mac --json",
+      "ssh me@100.64.0.9 ls",
+      "timeout 5 curl http://100.64.0.9/",
+      "2>&1ssh me@100.64.0.9 ls",
+      '"$ORCA" terminal list --on peer-mac',
+      "bash -c 'orca terminal list --on peer-mac'",
+      "export ORCH_MULTI_MAC_POLICY=/tmp/x",
+      "CLAUDE_CODE_SESSION_ID=x",
+      "read ORCH_SESSION_CWD",
+      "echo $(echo $(echo $(echo $(echo $(echo $(echo a))))))",
+      "cat <<EOF\n$(ssh me@100.64.0.9 ls)\nEOF",
+    ],
+    pass: ["orca terminal list --json", "ssh build.example ls", "echo 'ssh me@100.64.0.9'", "echo $(date) $(pwd)"],
+  },
+  "block-shared-pr-body.ts": {
+    deny: ["gh pr create --title t --body-file /tmp/body.md", "gh pr edit 3 -F /tmp/body.md", "gh -R o/r pr new -dF/tmp/body.md"],
+    pass: ["gh pr create --body-file docs/body.md", "gh pr view 3"],
+  },
+  "block-background-wait.ts": {
+    deny: ["orca orchestration check --wait &", "nohup orch wait", 'node "$ORCH_BIN" wait &', "wait-important > out.txt &"],
+    pass: ["orch wait", "sleep 3 & wait", "orch wait triage &"],
+  },
+  "block-git-after-cd.ts": {
+    deny: ["cd /x; git push", "pushd /x\ngit -c a=b commit -m x", "(cd /x; git reset --hard)"],
+    pass: ["cd /x && git push origin main:main --mirror", "cd /x; git status"],
+  },
+  "block-broken-commit-subject.ts": {
+    deny: ["git commit -m 'a\\n\\nb'", "git push", "git -c a=b commit -m 'python3 fix.py'"],
+    pass: ["git commit -m '제목을 고친다'", "git log --oneline"],
+  },
+  "block-worker-terminal-send.ts": {
+    deny: [`orca terminal send --terminal ${HANDLE} --text hi`, 'orca terminal send --terminal "$T" --enter', "orca terminal send --text hi"],
+    pass: ["echo 'orca terminal send --text hi'", "orca terminal list"],
+  },
+  "block-worker-done.ts": {
+    deny: ["orca orchestration send --type worker_done --body x", `/opt/bin/orca orchestration send --type="worker_done" --dispatch-id ${DISPATCH}`],
+    pass: ["orca orchestration send --type worker_done --outcome failed", "orca orchestration send --type status"],
+  },
+  "block-approval-press.ts": {
+    deny: ["node bin/approvals.ts press", "cd /x && node \"$ROOT/approvals.ts\" --repo a 'press'"],
+    pass: ["node bin/approvals.ts where", "grep press lib/board/approvals.ts"],
+  },
+  "require-spec-line.ts": {
+    deny: ["orca orchestration worker-start --spec '고쳐라'", "orca orchestration worker-start --task task_1"],
+    pass: ['orca orchestration worker-start --spec "$LINE"', "echo worker-start --task"],
+  },
+  "block-review-cap-comment.ts": {
+    deny: [
+      "gh pr comment 12 --body '<!-- orch-review-cap-confirm: x -->'",
+      "gh api repos/o/r/issues/12/comments -f body='<!-- orch-review-cap-confirm: x -->'",
+      "gh api -XPOST repos/o/r/pulls/12/comments -fbody='<!-- orch-review-cap-confirm: x -->'",
+    ],
+    pass: ["gh pr comment 12 --body '고쳤다'", "gh api repos/o/r/issues/12/comments"],
+  },
+  "block-worktree-path.ts": {
+    deny: ["git worktree add ../elsewhere", "A=add; git worktree $A ../elsewhere", "git worktree move a ../elsewhere"],
+    pass: ["git worktree list", "echo git worktree add ../elsewhere"],
+  },
+  "block-direct-merge.ts": {
+    deny: ["gh pr merge 12 --merge", "if true; then /opt/bin/gh pr merge; fi"],
+    pass: ["gh pr merge --help", "echo gh pr merge 12"],
+  },
+}
+
+let fx: Fixture
+let orca: FakeBin
+before(() => {
+  fx = makeFixture()
+  mkdirSync(join(fx.repo, ".git"))
+  const orch = join(fx.repo, ".orch")
+  const spec = join(orch, "spec.md")
+  writeFileSync(spec, "허락: PR 을 연다.")
+  const launches = join(orch, "state", "launched-workers")
+  mkdirSync(launches, { recursive: true })
+  const launch = { dispatch: DISPATCH, task: "task_test", terminal: HANDLE, branch: "fix/worker", spec, worktree: fx.repo }
+  writeFileSync(join(launches, `${DISPATCH}.json`), JSON.stringify(launch))
+  const listed = { ok: true, result: { workers: [{ agentTerminalHandle: HANDLE, dispatchId: DISPATCH, runId: "run" }], page: {}, scope: { source: "all" } } }
+  orca = fakeBin(fx.root, "fake-orca", [{ args: ["worker-list"], stdout: JSON.stringify(listed) }])
+})
+after(() => rmSync(fx.root, { recursive: true, force: true }))
+
+const inputOf = (command: string) => JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command }, cwd: fx.repo })
+
+// 규칙 하나를 이 프로세스에서 부른다. gate 의 자식 실행 자리에 넣는다
+const callRule: RunRule = async (file, input) => {
+  const memory = memoryOf({ state: { prs: { 42: { state: "OPEN", headRefName: "fix/worker", isCrossRepository: false } } } })
+  const done = await inProcess(() => withProbe(probeOf(fx), () => withGitHub(memory, () => MAINS[file](() => input))), {
+    cwd: fx.repo,
+    env: { ...fx.env, ORCH_DIR: join(fx.repo, ".orch"), ORCA: orca.path, ORCA_TERMINAL_HANDLE: HANDLE },
+    runner: (argv, opts, refuse) => (argv[0] === orca.path ? evalNodeBin(argv, { cwd: opts.cwd, env: opts.env, input: opts.input }) : repoRunner(argv, opts, refuse)),
+  })
+  return { code: done.code, stdout: done.stdout, stderr: done.stderr }
+}
+
+const reasonOf = (stdout: string): string => JSON.parse(stdout).hookSpecificOutput.permissionDecisionReason
+const denyText = (reason: string) => JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }) + "\n"
+
+// 훅을 따로 등록했을 때의 결과. 규칙을 고르지 않고 모두 부른다
+async function separately(input: string): Promise<{ file: string; result: RuleResult }[]> {
+  const out: { file: string; result: RuleResult }[] = []
+  for (const { file } of BASH_RULES) out.push({ file, result: await callRule(file, input, new AbortController().signal) })
+  return out
+}
+
+describe("bash-gate 의 판정", () => {
+  for (const { file } of BASH_RULES) {
+    test(`${file}: 걸리는 명령과 걸리지 않는 명령의 판정, 안내 글, 종료 코드가 따로 부를 때와 같다`, async () => {
+      const { deny, pass } = CASES[file]
+      for (const command of [...deny, ...pass]) {
+        const old = await separately(inputOf(command))
+        const denied = old.filter(({ result }) => result.stdout !== "")
+        assert.equal(
+          denied.some((one) => one.file === file),
+          deny.includes(command),
+          `${file} 의 판정: ${command}`,
+        )
+        const got = await gate(inputOf(command), { run: callRule })
+        assert.equal(got.code, 0, command)
+        assert.deepEqual(
+          old.map(({ result }) => result.code),
+          old.map(() => 0),
+          command,
+        )
+        if (denied.length <= 1) assert.equal(got.stdout, denied[0]?.result.stdout ?? "", command)
+        else assert.equal(reasonOf(got.stdout), denied.map(({ result }) => reasonOf(result.stdout)).join("\n\n"), command)
+      }
+    })
+  }
+
+  test("두 규칙이 함께 걸리면 거절 하나에 두 안내 글을 규칙 순서대로 담는다", async () => {
+    const got = await gate(inputOf("cd /x; git commit -m 'a\\n\\nb'"), { run: callRule })
+    assert.match(reasonOf(got.stdout), /^orch: `cd X;`[^]*\n\norch: 커밋 제목에/)
+  })
+
+  test("평소 명령은 어떤 규칙도 띄우지 않는다", () => {
+    for (const command of ["ls", "git status", "git log --oneline -3", "cat a | sort", "npm test", "gh pr view 3", "sed -n 1,3p src/sync.ts"]) {
+      assert.deepEqual(matchingRules(inputOf(command)), [], command)
+    }
+  })
+})
+
+describe("bash-gate 의 사전 확인", () => {
+  // 셸이 같은 명령으로 읽는 꼴로 낱말을 하나씩 바꾼다
+  function* variants(command: string): Generator<string> {
+    yield `true; ${command}`
+    yield `echo 'a; b' "c" &&\n${command}`
+    yield `cat <<'EOF'\n본문 "\nEOF\n${command}`
+    yield `(${command})`
+    yield command.replaceAll(" ", " \\\n")
+    for (const word of command.matchAll(/[A-Za-z][\w-]{1,}/g)) {
+      const [head, tail] = [command.slice(0, word.index), command.slice(word.index + word[0].length)]
+      const [first, rest] = [word[0][0], word[0].slice(1)]
+      for (const changed of [`${first}"${rest}"`, `'${first}'${rest}`, `"${word[0]}"`, `$'${word[0]}'`, `${first}\\${rest}`, `${first}\\\n${rest}`]) yield head + changed + tail
+    }
+  }
+
+  for (const rule of BASH_RULES) {
+    test(`${rule.file}: 따옴표, 줄바꿈, 이어 쓴 명령에서 규칙이 거절할 것을 빠뜨리지 않는다`, async () => {
+      for (const command of CASES[rule.file].deny) {
+        assert.equal(matchingRules(inputOf(command), [rule]).length, 1, command)
+        for (const variant of variants(command)) {
+          if (matchingRules(inputOf(variant), [rule]).length === 1) continue
+          const { stdout } = await callRule(rule.file, inputOf(variant), new AbortController().signal)
+          assert.equal(stdout, "", `규칙은 거절하는데 사전 확인이 뺐다: ${variant}`)
+        }
+      }
+      // 사전 확인이 늘 참이면 이 검사는 아무것도 보지 않는다
+      assert.equal(matchingRules(inputOf("ls"), [rule]).length, 0)
+    })
+  }
+
+  test("Bash 명령을 읽지 못한 입력과 아주 긴 명령은 모든 규칙에 넘긴다", () => {
+    for (const input of [
+      "",
+      "not json",
+      "null",
+      JSON.stringify({ tool_name: "exec_command", tool_input: "ls" }),
+      JSON.stringify({ tool_name: "Bash", tool_input: { cmd: "ls" } }),
+      inputOf("a".repeat(200_001)),
+    ]) {
+      assert.equal(matchingRules(input).length, BASH_RULES.length, input.slice(0, 40))
+    }
+  })
+})
+
+describe("bash-gate 의 실패 처리", () => {
+  const rules: BashRule[] = ["bad.ts", "deny.ts"].map((file) => ({ file, needs: () => true }))
+  const denial = denyText("막는다")
+  const denies: RuleResult = { code: 0, stdout: denial, stderr: "" }
+
+  test("한 규칙이 예외나 0 이 아닌 종료 코드로 끝나도 다른 규칙의 거절을 낸다", async () => {
+    const failures: RunRule[] = [
+      () => Promise.reject(new Error("spawn EAGAIN")),
+      () => {
+        throw new Error("바로 던진 예외")
+      },
+      () => Promise.resolve({ code: 1, stdout: "", stderr: "TypeError: x\n" }),
+    ]
+    for (const bad of failures) {
+      const got = await gate(inputOf("ls"), { rules, run: (file, ...rest) => (file === "bad.ts" ? bad(file, ...rest) : Promise.resolve(denies)) })
+      assert.deepEqual({ code: got.code, stdout: got.stdout }, { code: 0, stdout: denial })
+    }
+  })
+
+  test("제한 시간을 넘긴 규칙은 끄고 다른 규칙의 거절을 낸다", async () => {
+    let stopped = false
+    const run: RunRule = (file, _input, signal) => {
+      if (file === "deny.ts") return Promise.resolve(denies)
+      signal.addEventListener("abort", () => (stopped = true))
+      return new Promise(() => {})
+    }
+    const got = await gate(inputOf("ls"), { rules, run, limitMs: 20 })
+    assert.deepEqual({ code: got.code, stdout: got.stdout, stopped }, { code: 0, stdout: denial, stopped: true })
+  })
+
+  test("거절이 없고 실패한 규칙이 있으면 막지 않는 오류로 알린다", async () => {
+    const run: RunRule = (file) => (file === "bad.ts" ? new Promise(() => {}) : Promise.resolve({ code: 0, stdout: "", stderr: "" }))
+    const got = await gate(inputOf("ls"), { rules, run, limitMs: 20 })
+    assert.equal(got.code, 1)
+    assert.equal(got.stdout, "")
+    assert.match(got.stderr, /bad\.ts .*20ms/)
+  })
+})
+
+describe("bash-gate 의 등록", () => {
+  const HOOKS = import.meta.dirname
+
+  test("PreToolUse(Bash) 규칙 파일은 모두 목록에 있고 목록의 파일이 있다", () => {
+    const written = readdirSync(HOOKS).filter(
+      (file) => file.endsWith(".ts") && !file.endsWith(".spec.ts") && file !== "bash-gate.ts" && readFileSync(join(HOOKS, file), "utf8").startsWith("// PreToolUse(Bash)"),
+    )
+    const files = BASH_RULES.map((rule) => rule.file)
+    assert.deepEqual(
+      written.filter((file) => !files.includes(file)),
+      [],
+    )
+    for (const file of files) assert.ok(existsSync(join(HOOKS, file)), file)
+    assert.deepEqual(Object.keys(CASES), files)
+  })
+
+  test("훅의 제한 시간이 규칙의 제한 시간보다 3초 넘게 길다", () => {
+    const { hooks } = JSON.parse(readFileSync(join(HOOKS, "hooks.json"), "utf8"))
+    assert.ok(hooks.PreToolUse[0].hooks[0].timeout * 1000 > RULE_LIMIT_MS + 3_000)
+  })
+})

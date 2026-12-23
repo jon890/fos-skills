@@ -7,6 +7,7 @@ import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { hookOutput } from "./block-cross-mac.ts"
+import { BASH_RULES } from "./lib/bash-rules.ts"
 import { inFixture, makeFixture, type Fixture } from "../tests/fixtures/multi-mac.ts"
 
 const HOOKS_JSON = fileURLToPath(new URL("./hooks.json", import.meta.url))
@@ -105,10 +106,9 @@ describe("block-cross-mac 훅", () => {
     )
   })
 
-  test("hooks.json 의 PreToolUse(Bash) 와 SessionStart 에 등록돼 있다", () => {
+  test("Bash 규칙 목록과 hooks.json 의 SessionStart 에 있다", () => {
     const data = JSON.parse(readFileSync(HOOKS_JSON, "utf8"))
-    const bash = data.hooks.PreToolUse.find((g: { matcher: string }) => g.matcher === "Bash")
-    assert.ok(bash.hooks.some((h: { command: string }) => h.command.includes("skills/orch/hooks/block-cross-mac.ts")))
+    assert.ok(BASH_RULES.some((rule) => rule.file === "block-cross-mac.ts"))
     assert.ok(
       data.hooks.SessionStart.some(
         (g: { matcher?: string; hooks: Array<{ command: string }> }) => g.matcher === undefined && g.hooks.some((h) => h.command.includes("skills/orch/hooks/multi-mac-env.ts")),

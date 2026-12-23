@@ -28,7 +28,7 @@
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny JSON 을 stdout 으로 낸다. 읽지 못한 입력, 다른 도구, 다른 이벤트는 통과한다.
 // tool_name 과 hook_event_name 이 없으면 Bash, PreToolUse 로 본다. 키가 있고 값이 null 이면 통과한다.
 // tool_name 은 Bash, exec_command, shell_command 만 본다. command 가 빈 문자열이면 cmd 를 본다.
-// hooks.json 은 이 파일을 PATH 의 node 로 부른다.
+// 진입점 bash-gate.ts 가 이 파일을 node 로 띄운다. 판정 범위를 넓히면 lib/bash-rules.ts 의 사전 확인도 함께 넓힌다.
 
 import { readFileSync } from "node:fs"
 import { judge } from "./lib/worktree-path.ts"

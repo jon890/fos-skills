@@ -24,7 +24,7 @@
 //     - 종료 코드가 0 이 아니거나, JSON 이 아니거나, result.workers(run-list 는 result.runs, terminal show 는 result.terminal)
 //       꼴이 아니면 조회 실패로 거부한다
 //     - orca 호출은 모두 합쳐 hook 시작부터 7초 안에 끝낸다. 호출마다 남은 시간을 넘기고, 남은 시간이 없으면 부르지 않고 거부한다.
-//       hooks.json 의 timeout 이 10초이고, hook 이 시간을 넘겨 죽으면 Claude Code 는 막지 않고 명령을 실행하기 때문이다.
+//       진입점 bash-gate.ts 가 규칙마다 10초를 주고, 시간을 넘긴 규칙은 빼고 판정해 명령이 실행되기 때문이다.
 //       Run 이 늘어 3~5단계가 한도를 넘으면 거부된다. fail-closed 의 의도된 비용이다
 //     - 조회는 runAsync 로만 한다. 동기 실행은 TERM 을 무시하는 자식이 끝날 때까지 돌아오지 않는다.
 //       판정을 낸 뒤 process.exit 로 끝내 아직 도는 조회가 hook 을 붙잡지 않게 한다
@@ -44,7 +44,7 @@
 // 판정 중의 예상 밖 예외(조회 실패로 분류하지 못한 것)도 거부한다. hook 이 예외로 죽으면 Claude Code 는 막지 않고 명령을 실행한다.
 //
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
-// hooks.json 은 이 파일을 PATH 의 `node` 로 부른다. node 를 찾지 못하면 Claude Code 는 오류를 보이고 막지 않는다.
+// 진입점 bash-gate.ts 가 이 파일을 node 로 띄운다. 판정 범위를 넓히면 lib/bash-rules.ts 의 사전 확인도 함께 넓힌다.
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
