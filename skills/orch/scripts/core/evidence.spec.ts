@@ -18,6 +18,11 @@ test("스펙·계획·앞 사건 근거만 읽고 같은 괄호를 뗀다", () =
   for (const text of ["3. 머지 (#665 merge)", "2. PR #665 리뷰 반영"]) assert.equal(withoutEvidence(text), text)
 })
 
+test("PR 없이 보고로 끝난 앞 단계는 (앞 사건: 보고) 근거로 읽는다", () => {
+  assert.deepEqual(parseEvidence("x (앞 사건: 보고)"), [{ kind: "report", text: "앞 사건: 보고" }])
+  assert.equal(withoutEvidence("2. [auto] 기능 verify (앞 사건: 보고)"), "2. [auto] 기능 verify ")
+})
+
 test("PR 참조를 고를 때 근거 번호는 제외하고 일반 참조는 보존한다", () => {
   const steps = [
     { number: 1, done: false, text: "1. PR #665 구현" },

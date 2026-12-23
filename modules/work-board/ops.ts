@@ -42,7 +42,7 @@ import {
   type TableRow,
 } from "./pr-rows.ts"
 import { isBoardPriority } from "./priority.ts"
-import { featureStageLineHead, featureStageOfLine, openFeatureStageLine, sameFeatureStage } from "../../skills/orch/scripts/core/feature-stages.ts"
+import { featureStageLineHead, featureStageOfLine, nextStageLine, openFeatureStageLine, sameFeatureStage } from "../../skills/orch/scripts/core/feature-stages.ts"
 import { STEP, parseEventTag, stageTag, withEventTag } from "../../extensions/work-board/hooks/event-tags.js"
 import { withStepMark, parseStepMark } from "../../extensions/work-board/hooks/step-marks.js"
 import { lineProblem, waitConditionProblem } from "../../extensions/work-board/hooks/line-rules.js"
@@ -1337,7 +1337,7 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     if (done.size) throw new Refused(`끝낼 단계가 없다: ${id}`)
     // 더할 단계를 이미 맡은 열린 줄(미리 적은 `기능 implementation 2/4` 등)이 있으면 더하지 않고 그 줄을 다음 단계로 둔다
     // PR 줄이 있는 항목은 구현 이후를 PR 줄로 진행하므로 다음 구현 단계 줄을 더하지 않는다
-    const add = hasPrRows(item) && a.advanceAdd && laterStage(a.advanceAdd.replace(/^\[ask\] /, "")) ? undefined : a.advanceAdd
+    const add = hasPrRows(item) && a.advanceAdd && laterStage(a.advanceAdd.replace(/^\[(?:auto|ask)\] /, "")) ? undefined : a.advanceAdd
     const addStage = add ? featureStageOfLine(`1. ${add}`) : undefined
     if (add && !(addStage && openFeatureStageLine(lines, addStage))) {
       refuseLine(add)
@@ -1640,9 +1640,9 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
           const head = (line: Line) => featureStageLineHead(line.text).replace(STEP, "").trim()
           const wanted = a.featureStages.map((stage) => featureStageOfLine(`1. ${stage}`))
           // 같은 단계를 맡은 열린 줄. 진행 표시([auto], [wait])와 구현 전체 수가 달라도 같은 단계면 그 줄을 쓴다(core/feature-stages.ts 의 sameFeatureStage).
-          // [ask] 줄은 아래 이어받기가 맡는다. 코디네이터가 먼저 적은 줄 옆에 같은 단계 줄을 하나 더 만들던 일을 막는다
+          // 다음 단계 줄(nextStageLine)은 아래 이어받기가 표시를 떼고 맡는다. 코디네이터가 먼저 적은 줄 옆에 같은 단계 줄을 하나 더 만들던 일을 막는다
           const sameOpen = (line: Line, index: number) => {
-            if (line.done || head(line).startsWith("[ask] ")) return false
+            if (line.done || nextStageLine(line.text)) return false
             const stage = featureStageOfLine(line.text)
             return stage && wanted[index] ? sameFeatureStage(stage, wanted[index]!) : head(line) === a.featureStages![index]
           }
@@ -1658,7 +1658,7 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
                 assigned.add(number)
                 return number
               }
-              const asked = index === 0 ? steps.find((line) => !line.done && adoptsAskStage(stage, featureStageLineHead(line.text))) : undefined
+              const asked = index === 0 ? steps.find((line) => !line.done && nextStageLine(line.text) && adoptsAskStage(stage, featureStageLineHead(line.text))) : undefined
               if (asked) {
                 const head = featureStageLineHead(asked.text)
                 const suffix = asked.text.slice(head.length)
@@ -1672,10 +1672,10 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
               return max
             })
             .join(",")
-          // 맡은 단계와 같은 단계를 기다리던 열린 [ask] 줄은 이 worker 가 이어받았으므로 지운다. 남기면 같은 단계 줄이 둘이 된다
+          // 맡은 단계와 같은 단계를 기다리던 열린 다음 단계 줄은 이 worker 가 이어받았으므로 지운다. 남기면 같은 단계 줄이 둘이 된다
           steps = steps.filter((line) => {
             const number = parseStep(line)?.[0]
-            if (number === undefined || line.done || assigned.has(number) || !head(line).startsWith("[ask] ")) return true
+            if (number === undefined || line.done || assigned.has(number) || !nextStageLine(line.text)) return true
             const stage = featureStageOfLine(line.text)
             return !a.featureStages!.some((text, index) => adoptsAskStage(text, featureStageLineHead(line.text)) || (stage && wanted[index] && sameFeatureStage(stage, wanted[index]!)))
           })

@@ -10,7 +10,7 @@
 //   구현 근거가 있으면 설계 문서나 스펙을 함께 고쳐도 implementation 하나다. 스펙과 설계를 함께 바꾼 PR 만 둘로 갈린다.
 //   폴더를 옮기거나 문서 안의 경로만 고친 파일(pathOnly)은 근거가 아니다. 문서 폴더를 정리한 PR 이 그 기능의 스펙이나 설계 PR 로 붙지 않게 한다.
 // 판정: 단계가 없으면 skip, 둘 이상이면 hold ambiguous, 첫 미완료 기능 단계와 이름이 다르면 hold stage-mismatch, 같으면 link 다.
-import { advanceLines, featureStageOfLine, type FeatureStage } from "./feature-stages.ts"
+import { advanceLines, featureStageOfLine, type FeatureStage, type FollowFrom } from "./feature-stages.ts"
 import type { BoardStep } from "./board.ts"
 
 // pathOnly 는 옮기거나 경로만 고쳐 내용이 그대로인 파일이다(markPathOnly). 단계 근거로 세지 않는다
@@ -159,14 +159,14 @@ export function firstOpenFeatureStep(steps: BoardStep[]): { step: BoardStep; sta
 export const stageLabel = (stage: FeatureStage | null | undefined): string | null => (stage ? (stage.name === "implementation" ? `implementation ${stage.part}/${stage.total}` : stage.name) : null)
 
 // hasRows 는 항목에 PR 줄이 있는가다. 그런 항목은 설계 단계 줄이 끝난 뒤에도 설계 문서만 고친 머지를 재설계로 받는다
-export function linkVerdict(stages: StageName[], steps: BoardStep[], hasRows = false): LinkVerdict {
+export function linkVerdict(stages: StageName[], steps: BoardStep[], hasRows: boolean, from: FollowFrom): LinkVerdict {
   if (!stages.length) return { kind: "skip" }
   const first = firstOpenFeatureStep(steps)
   const current = stageLabel(first?.stage)
   if (stages.length > 1) return { kind: "hold", reason: "ambiguous", stages, current }
   if (hasRows && stages[0] === "technical-design" && first?.stage.name !== "technical-design") return { kind: "redesign" }
   if (!first || first.stage.name !== stages[0]) return { kind: "hold", reason: "stage-mismatch", stages, current }
-  return { kind: "link", stage: stages[0], plan: advanceLines(steps, [first.step], [first.stage]) }
+  return { kind: "link", stage: stages[0], plan: advanceLines(steps, [first.step], [first.stage], from) }
 }
 
 export const holdText: Record<HoldReason, string> = {

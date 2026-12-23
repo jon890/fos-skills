@@ -85,6 +85,8 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
     "이 별칭이 허용 목록이고 호출 옵션이나 환경 변수로 바꾸지 못한다. remote 절을 두면 host 와 commands 가 함께 있어야 한다. 회사 저장소에는 회사 장비의 별칭만 적는다. 원격 준비는 orch doctor 의 REMOTE-READY 목록으로 그 인스턴스를 맡은 저장소의 메인 세션에 요청한다",
   "remote.commands": "타입: 비지 않은 JS 정규식의 비지 않은 목록. 명령 조각 하나라도 맞으면 대상이다",
   "remote.browsers": "headless Chromium 검사는 chromium-headless-shell 도 함께 적는다. 빠지면 준비는 통과하고 검사가 실패한다",
+  "remote.deps":
+    'package.json 이 하위 폴더에만 있는 저장소에 적는다. 예: web/ 이 pnpm workspace 면 {"commands": ["test:browser"], "deps": ["web"], "browsers": ["chromium", "chromium-headless-shell"]}. 적으면 루트는 자동으로 설치하지 않으니 필요하면 "." 도 적는다. 폴더에 package-lock.json 이나 pnpm-lock.yaml 이 하나 있어야 한다. pnpm 은 원격에 있어야 하고 그 폴더 package.json 의 packageManager 와 버전이 같아야 한다. 어긋나면 맥에서 돈다. 설치 스크립트는 돌리지 않는다',
   "remote.slots": "같은 호스트를 쓰는 저장소끼리 다르면 가장 작은 값을 쓴다",
 
   "adr.dirs": "타입: 이름에서 저장소 루트 기준 ADR 폴더로 가는 객체. 폴더마다 번호가 따로이고 날짜 꼴(ADR-YYYYMMDD-<설명>.md)은 결정한 날이다. 있으면 spec-lint 가 공통 지시서의 adr 표지를 요구한다",

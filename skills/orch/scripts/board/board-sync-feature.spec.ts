@@ -4,6 +4,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
+import { statusLine } from "../../../../extensions/work-board/hooks/register.js"
 import { run as editBoard } from "../../../../extensions/work-board/tests/board-run.ts"
 import { tmp, board, states, run, mergeCommit, sync, load, step, worker } from "../../tests/helpers/board-sync-world.ts"
 import type { Json } from "../../tests/helpers/board-sync-world.ts"
@@ -25,7 +26,7 @@ test("설계 PR 머지를 반영하고 같은 틱을 다시 돌려도 다음 단
   assert.equal(got.board.a.status, "doing")
   assert.equal(got.board.a["merged-pr"], 77)
   assert.equal(got.board.a.pr, undefined)
-  const expected = [step("1. 기능 technical-design", true), step("2. [ask] 기능 implementation 1/1", false)]
+  const expected = [step("1. 기능 technical-design", true), step("2. [auto] 기능 implementation 1/1 (앞 사건: #77 merge)", false)]
   assert.deepEqual(got.board.a.details, expected)
   const again = await run(["--board", board, "--repo", tmp])
   assert.equal(again.code, 0, again.stderr)
@@ -72,7 +73,8 @@ test("반영 다음 틱의 상태 맞추기는 같은 기록에 들어가 되돌
     "feature-repo": tmp,
     pr: 77,
     workers: [{ worktree: "old", role: "impl", pr: 77, "feature-steps": "1", status: "done" }],
-    details: [step("1. 기능 technical-design", false)],
+    // 옛 보드의 [ask] 줄이 있으면 반영은 줄을 더하지 않고 그 줄이 다음 단계다
+    details: [step("1. 기능 technical-design", false), step("2. [ask] 기능 implementation 1/1", false)],
   }
   const got = await sync([item])
   assert.equal(got.code, 0, got.result.stderr)
@@ -86,6 +88,48 @@ test("반영 다음 틱의 상태 맞추기는 같은 기록에 들어가 되돌
   assert.equal(undo.code, 0, undo.stderr)
   assert.equal(load().a.status, "doing")
   assert.deepEqual(load().a.details, item.details)
+})
+
+test("자동 진행을 끈 저장소의 머지 반영은 지금처럼 [ask] 다음 단계 줄을 더한다", async () => {
+  states["77"] = "MERGED"
+  mergeCommit("77")
+  mkdirSync(join(tmp, ".orch"), { recursive: true })
+  writeFileSync(join(tmp, ".orch", "config.json"), JSON.stringify({ board: { auto_advance: false } }))
+  const got = await sync([
+    {
+      id: "a",
+      status: "doing",
+      feature: "docs/features/a",
+      "feature-repo": tmp,
+      pr: 77,
+      workers: [{ worktree: "old", role: "impl", pr: 77, "feature-steps": "1", status: "done" }],
+      details: [step("1. 기능 technical-design", false)],
+    },
+  ])
+  assert.equal(got.code, 0, got.result.stderr)
+  assert.deepEqual(got.board.a.details, [step("1. 기능 technical-design", true), step("2. [ask] 기능 implementation 1/1", false)])
+})
+
+test("머지 반영이 더한 다음 단계 줄만 남은 항목은 다음 틱에도 진행 중이고 보드 창의 대기와 결정 필요에 세지 않는다", async () => {
+  states["77"] = "MERGED"
+  mergeCommit("77")
+  const item = {
+    id: "a",
+    status: "doing",
+    feature: "docs/features/a",
+    "feature-repo": tmp,
+    pr: 77,
+    workers: [{ worktree: "old", role: "impl", pr: 77, "feature-steps": "1", status: "done" }],
+    details: [step("1. 기능 technical-design", false)],
+  }
+  const got = await sync([item])
+  assert.equal(got.code, 0, got.result.stderr)
+  const next = await run(["--board", board, "--repo", tmp])
+  assert.equal(next.code, 0, next.stderr)
+  assert.equal(load().a.status, "doing")
+  const line = statusLine([load().a], { questions: 0, workers: [], prs: [] })
+  assert.match(line, /진행 1/)
+  assert.doesNotMatch(line, /대기|결정 필요|승인/)
 })
 
 test("사건 꼬리표의 머지 반영은 기록을 남기고 되돌린 머지 사건은 다시 끝내지 않는다", async () => {
@@ -148,7 +192,7 @@ test("기능 단계를 확인하지 못한 항목만 건너뛰고 경고를 낸 
   assert.equal(got.code, 0, got.result.stderr)
   assert.match(got.result.stdout, /^BOARD-SYNC-SKIP b stage-count: PR #78 /m)
   assert.equal(got.board.a["merged-pr"], 77)
-  assert.deepEqual(got.board.a.details, [step("1. 기능 technical-design", true), step("2. [ask] 기능 implementation 1/1", false)])
+  assert.deepEqual(got.board.a.details, [step("1. 기능 technical-design", true), step("2. [auto] 기능 implementation 1/1 (앞 사건: #77 merge)", false)])
   assert.deepEqual(got.board.b, broken)
 })
 
@@ -168,7 +212,7 @@ test("중간 구현 PR 은 검증까지 끝내고 다음 구현 차수를 준비
   ])
   assert.equal(got.code, 0, got.result.stderr)
   assert.equal(got.board.a.status, "doing")
-  assert.deepEqual(got.board.a.details, [wait, manual, step("3. 기능 implementation 1/2", true), step("4. 기능 verify", true), step("5. [ask] 기능 implementation 2/2", false)])
+  assert.deepEqual(got.board.a.details, [wait, manual, step("3. 기능 implementation 1/2", true), step("4. 기능 verify", true), step("5. [auto] 기능 implementation 2/2 (앞 사건: #77 merge)", false)])
 })
 
 test("기능의 마지막 PR 머지만 항목을 완료한다", async () => {
@@ -200,7 +244,7 @@ test("스펙 PR 을 브랜치로 찾아 연결하고 머지 파일에서 기능 
   assert.equal(got.board.a["merged-pr"], 77)
   assert.equal(got.board.a.feature, "docs/features/a")
   assert.equal(got.board.a["feature-repo"], tmp)
-  assert.deepEqual(got.board.a.details, [step("1. 기능 spec", true), step("2. [ask] 기능 technical-design", false)])
+  assert.deepEqual(got.board.a.details, [step("1. 기능 spec", true), step("2. [auto] 기능 technical-design (앞 사건: #77 merge)", false)])
 })
 
 test("마지막 기능 PR 머지 뒤 완료 줄을 정리해도 수동 단계가 끝나면 항목을 닫는다", async () => {
@@ -267,7 +311,7 @@ test("PR 없는 기능 단계는 담당자의 성공 보고로만 다음 차례�
   assert.equal(got.board.a.status, "doing")
   assert.equal(got.board.a["merged-pr"], undefined)
   assert.equal((got.board.a.workers as Json[])[0]["feature-report"], "done")
-  const expected = [step("1. 기능 spec", true), step("2. [ask] 기능 technical-design", false)]
+  const expected = [step("1. 기능 spec", true), step("2. [auto] 기능 technical-design (앞 사건: 보고)", false)]
   assert.deepEqual(got.board.a.details, expected)
   const replay = await run(["--board", board, "--repo", tmp, "--worker-ends", '{"d1":"done"}'])
   assert.equal(replay.code, 0, replay.stderr)

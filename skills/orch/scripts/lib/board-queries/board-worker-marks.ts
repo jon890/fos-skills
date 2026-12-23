@@ -81,6 +81,8 @@ function screens(repo: string): Record<string, ScreenMark> {
 export function readBoardWorkerMarks(input: {
   repo: string
   run?: string
+  // 부르는 쪽이 이미 읽은 살아 있는 행(board-worker-list.ts 의 OpenRow). 주면 run 의 목록을 다시 읽지 않는다
+  workers?: readonly Json[]
   asking?: readonly string[]
   merging?: readonly string[]
   questionsUnknown?: boolean
@@ -94,8 +96,8 @@ export function readBoardWorkerMarks(input: {
     return { ok: false, error: error.message }
   }
 
-  if (!input.run) return { ok: true, view: { settings, workers: [], error: null } }
-  const rows = workerRows(input.run)
+  if (!input.run && !input.workers) return { ok: true, view: { settings, workers: [], error: null } }
+  const rows = input.workers ? { ok: true as const, rows: [...input.workers] } : workerRows(input.run ?? null, undefined, { remember: "live" })
   if (!rows.ok) return { ok: true, view: { settings, workers: [], error: rows.error } }
 
   const workers = markWorkers({

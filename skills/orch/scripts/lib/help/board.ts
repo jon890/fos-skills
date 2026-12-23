@@ -22,7 +22,7 @@ export const BOARD_GUIDE = `누가 고치나(보드가 없는 저장소는 건�
 단계에 적는 것
   사용자가 볼 마일스톤만 적는다. 구현 세부, PR 과 CI 상태, 확인 기록은 적지 않는다. 표시를 고르는 법은 step --help.
 기능 루프 항목
-  기능 하나의 진행을 담는다. 단계는 \`N. 기능 <단계>\` 이고 뒤에는 \`: 설명\` 이나 \`(설명)\` 만 붙인다. 머지되면 루프가 그 줄을 끝내고 다음 단계를 [ask] 로 더한다. 설계에 "PR 나눔" 표가 있으면 구현부터는 pr-row 로 고친다.
+  기능 하나의 진행을 담는다. 단계는 \`N. 기능 <단계>\` 이고 뒤에는 \`: 설명\` 이나 \`(설명)\` 만 붙인다. 머지되면 루프가 그 줄을 끝내고 다음 단계를 [auto] 로 더한다. 설계에 "PR 나눔" 표가 있으면 구현부터는 pr-row 로 고친다.
 이 명령에 없는 칸
   \`node <플러그인 폴더>/extensions/work-board/bin/board.ts\` 의 set, 번호 없는 줄은 mark(완료)와 detail-edit(글). finish.board 로 옮긴 보드면 --file 을 준다. 검사하지 않는 set 의 --detail 과 --next 로 줄 규칙을 피하지 않는다.
 `
@@ -46,7 +46,7 @@ export const SET: HelpDoc = {
 export const STEP: HelpDoc = {
   command: "orch board step",
   purpose: `번호가 붙은 단계를 고친다. auto, ask, wait, plain 은 번호 뒤의 표시만 바꾼다.
-  [auto] 이미 허락된 일. 묻지 않고 띄운다. 기능 루프의 다음 단계, 배포, 리뷰 반영, 머지, 회차 뒤 정리에 붙이고, 글에 (스펙: <경로>), (계획: <경로>), (앞 사건: #N merge) 중 하나를 근거로 적는다.
+  [auto] 이미 허락된 일. 묻지 않고 띄운다. 기능 루프의 다음 단계, 배포, 리뷰 반영, 머지, 회차 뒤 정리에 붙이고, 글에 (스펙: <경로>), (계획: <경로>), (앞 사건: #N merge) 중 하나를 근거로 적는다. PR 없는 보고 뒤는 (앞 사건: 보고)다. 앞 사건만 근거인 기능 단계 줄은 auto-check 없이 STEP-READY 의 다음: 대로 띄운다. board.auto_advance 가 false 면 다음 단계 줄은 [ask] 다.
   [ask] 사용자에게 묻는다. 새 결정, 지시서의 허락 밖인 real 쓰기와 배포.
   [wait] 기다린다. \`YYYY-MM-DD HH:MM\`(이 컴퓨터 시각), \`PR #N 머지\`, \`사건 <이름>\`(설정 board.wait_events)은 저절로 끝난다. 그 밖은 \`누구/무엇\` 40자 안으로 적고 조건이 풀리면 코디네이터가 done 으로 끝낸다.
 사건 단계([pr], [merge], [deploy], [release], 줄 끝 \`(#N merge)\`)는 그 사건이 끝낸다. 표시를 붙이지 않는다.`,
@@ -125,7 +125,8 @@ export const PR_ROW: HelpDoc = {
 
 export const IGNORE: HelpDoc = {
   command: "orch board ignore",
-  purpose: "다른 세션 PR 연결이 그 PR 을 그 항목에 붙이지 않게 하고 알림과 사건 목록에서 뺀다. 이미 merged-pr 칸에 붙은 PR 이면 그 칸에서도 뺀다. 단계 표시는 그대로다.",
+  purpose:
+    "다른 세션 PR 연결이 그 PR 을 그 항목에 붙이지 않게 하고 알림과 사건 목록에서 뺀다. 이미 merged-pr 칸에 붙은 PR 이면 그 칸에서도 뺀다. 그 PR 의 못 맞춘 머지 기록(BOARD-UNMATCHED)도 지우고 다시 남기지 않는다. 단계 표시는 그대로다.",
   args: "<항목> <PR> [옵션]",
   options: COMMON,
   exit: EXIT,
@@ -392,7 +393,7 @@ export const APPROVAL_REJECT_NEXT: Record<string, (id: string) => string> = {
 }
 
 export const unmatchedNext = (id: string, pr: string): string =>
-  `이 머지로 끝날 단계가 있으면 orch board step ${id} <번호> text "<줄 전체>" --on "${pr} merge", 없으면 orch board add-step ${id} "<PR 이 한 일>" --on "${pr} merge". stages 가 있는 항목은 --on 없이 남은 단계를 확인해 done 으로 끝낸다`
+  `이 머지로 끝날 단계가 있으면 orch board step ${id} <번호> text "<줄 전체>" --on "${pr} merge", 없으면 orch board add-step ${id} "<PR 이 한 일>" --on "${pr} merge". stages 가 있는 항목은 --on 없이 남은 단계를 확인해 done 으로 끝낸다. 이 항목과 관계없는 PR 이면 orch board ignore ${id} ${pr} 로 뺀다`
 
 export const idleNext = (id: string, step: string): string => {
   const number = /^(\d+)[.)]/.exec(step)?.[1] ?? "<번호>"

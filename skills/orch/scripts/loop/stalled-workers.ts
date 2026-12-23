@@ -90,7 +90,7 @@ export function main(argv: string[]): number {
     return 2
   }
   const now = Date.now()
-  const workers = collectWorkers({ runs, rowsOf: (run) => workerRows(run), settings, now, screens: screenMarks(repo) })
+  const workers = collectWorkers({ runs, rowsOf: (run) => workerRows(run, undefined, { remember: "live" }), settings, now, screens: screenMarks(repo) })
   let failed = workers.errors.size > 0
   for (const [run, reason] of workers.errors) process.stderr.write(`stalled-workers: ${run}: ${reason}\n`)
   let stages: StageVerdict[] = []

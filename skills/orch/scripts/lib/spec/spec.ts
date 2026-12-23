@@ -240,6 +240,14 @@ export function workerRoleOf(text: string): "verify" | null {
   return /^\s*(?:[-*]\s*)?worker 역할\s*:\s*검증\s*$/m.test(text.split(/^##\s/m)[0]) ? "verify" : null
 }
 
+// 구현 지시서의 `merge.verification` 칸. 이 브랜치나 PR 은 독립 검증을 통과하기 전에 머지하지 않는다. 줄 형식 지시서에는 이 칸이 없다
+export function verificationNeedOf(text: string): { branch: string; pr: number | null; reason: string } | null {
+  const spec = readSpecFrontmatter(text)
+  if (spec.format !== "frontmatter" || !["work", "pr"].includes(spec.meta.kind)) return null
+  const reason = spec.meta.merge?.verification
+  return reason && spec.meta.branch ? { branch: spec.meta.branch, pr: spec.meta.pr ?? null, reason } : null
+}
+
 export function autoStepNumberOf(text: string): number | null {
   const spec = readSpecFrontmatter(text)
   if (spec.format === "frontmatter") return spec.meta.board.step ?? null

@@ -70,6 +70,18 @@ test("로컬 변경 알림에서 PR 번호나 상태 값을 읽지 못하면 빈
   }
 })
 
+test("못 맞춘 머지 알림은 관계없는 PR 을 빼는 명령을 항목과 PR 번호로 채워 준다", () => {
+  assert.match(noticeNext("BOARD-UNMATCHED", "item-a PR #70") ?? "", /orch board ignore item-a 70(?!\d)/)
+})
+
+test("못 맞춘 머지 알림에서 항목이나 PR 번호를 읽지 못하면 빼는 명령을 내지 않고 읽지 못했다고 알린다", () => {
+  for (const text of ["", "item-a", "item-a PR #", "PR #70"]) {
+    const next = noticeNext("BOARD-UNMATCHED", text) ?? ""
+    assert.match(next, /항목이나 PR 번호를 읽지 못해/, text)
+    assert.doesNotMatch(next, /undefined|orch board ignore/, text)
+  }
+})
+
 test("자동 진행 단계는 확인 명령을, 물어볼 단계는 승인 카드를 할 일로 준다", () => {
   assert.match(noticeNext("STEP-READY", "item-a auto 2. [auto] 배포") ?? "", /orch board auto-check item-a/)
   assert.match(noticeNext("STEP-READY", "item-a ask 3. [ask] 배포") ?? "", /orch board approval add step-item-a-3 .*--step 3/)
@@ -85,6 +97,16 @@ test("기능 루프의 다음 단계는 승인 카드를 올리지 않고 바로
   for (const step of ["기능 공개", "기능 verify 뒤 real 배포", "기능 spec 공개 승인"]) assert.match(noticeNext("STEP-READY", `item-a ask 5. [ask] ${step}`) ?? "", /approval add/, step)
 })
 
+test("앞 사건만 근거인 [auto] 기능 단계는 auto-check 없이 바로 띄우고, 계획이나 스펙을 근거로 적은 줄은 auto-check 를 거친다", () => {
+  for (const step of ["2. [auto] 기능 implementation 1/1 (앞 사건: #77 merge)", "3. [auto] 기능 verify (앞 사건: 보고)"]) {
+    const next = noticeNext("STEP-READY", `item-a auto ${step}`) ?? ""
+    assert.match(next, /다시 묻지 않고 지시서의 board\.id 에 item-a.*바로 띄운다/, step)
+    assert.doesNotMatch(next, /auto-check|approval add/, step)
+  }
+  for (const step of ["2. [auto] 기능 verify (계획: docs/a)", "2. [auto] 기능 implementation 1/1 (스펙: docs/a/spec.md)", "2. [auto] 기능 verify"])
+    assert.match(noticeNext("STEP-READY", `item-a auto ${step}`) ?? "", /orch board auto-check item-a/, step)
+})
+
 test("넘겨받은 기능, 원격에서 온 답, 되돌림 실패는 이유마다 할 일을 준다", () => {
   assert.match(noticeNext("HANDOFF-RECEIVED", "item-a h1") ?? "", /spec-handoff-h1\.md 로 worker 를 띄운다.*spec-handoff-h1-1\.md 부터/)
   assert.match(noticeNext("RELAY-ANSWER", "h1-q1 item-a") ?? "", /orch relay show h1-q1 --delivered/)
@@ -98,7 +120,7 @@ test("넘겨받은 기능, 원격에서 온 답, 되돌림 실패는 이유마�
 })
 
 test("차례가 된 PR 줄은 승인 카드 없이 PR 줄 번호로 바로 띄우게 한다", () => {
-  const next = noticeNext("STEP-READY", "item-a ask PR2 화면") ?? ""
+  const next = noticeNext("STEP-READY", "item-a auto PR2 화면") ?? ""
   assert.match(next, /다시 묻지 않고/)
   assert.match(next, /board\.pr_row 에 2/)
   assert.doesNotMatch(next, /--kind step|orch board step|<번호>/)

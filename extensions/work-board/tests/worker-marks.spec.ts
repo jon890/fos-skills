@@ -157,3 +157,15 @@ test("명령은 worker 목록과 멈춤 상태를 내고, 조회 실패는 JSON 
     error: "orca orchestration worker-list --run r --limit 100 가 종료 코드 1 로 끝났다: 조회 실패",
   })
 })
+
+test("부르는 쪽이 살아 있는 worker 를 넘기면 목록을 다시 읽지 않고 같은 판정을 낸다", () => {
+  const args = ["--run", "r", "--asking", "t1"]
+  const listed = runScript(tree, args, { stdout: workerOutput([row()]) })
+  const unread = { code: 1, stderr: "읽으면 안 된다" }
+  const given = runScript(tree, [...args, "--workers", JSON.stringify([row()])], unread)
+  assert.equal(given.code, 0, given.stderr)
+  assert.deepEqual(JSON.parse(given.stdout), JSON.parse(listed.stdout))
+  const none = runScript(tree, [...args, "--workers", "[]"], unread)
+  assert.deepEqual([JSON.parse(none.stdout).workers, JSON.parse(none.stdout).error], [[], null])
+  for (const broken of ["{", "{}", "[1]"]) assert.equal(runScript(tree, [...args, "--workers", broken], unread).code, 2, broken)
+})

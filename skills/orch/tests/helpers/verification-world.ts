@@ -29,8 +29,11 @@ export type OrcaFacts = {
   runs: Row[]
   terminals: Row[]
   workers: Row[]
-  // 실패로 답할 명령(`run-current`, `run-list`, `worker-list`, `terminal list`)
+  // 실패로 답할 명령(`run-current`, `run-list`, `worker-list`, `terminal list`, `send`)
   fail: string[]
+  // 부른 명령의 이름과, 보낸 알림의 본문
+  calls: string[]
+  sent: string[]
 }
 
 const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false })
@@ -57,20 +60,27 @@ export function verificationWorld(t: TestContext, prs: Record<string, PrFacts> =
     terminals: [{ handle: "term_main", agentIdentity: "claude", connected: true }],
     workers: [],
     fail: [],
+    calls: [],
+    sent: [],
   }
   const branches = new Set([BRANCH])
   const commits = new Set([COMMIT])
   let ps = ""
+  // 테스트가 먼저 답할 git 명령. undefined 면 아래 기본 답을 쓴다
+  let extraGit: (line: string) => RunResult | undefined = () => undefined
+  const gitCalls: string[] = []
   let mainBranch = "main"
 
   function fakeOrca(args: string[]): RunResult {
     const name = args[0] === "orchestration" ? args[1] : `${args[0]} ${args[1]}`
+    orca.calls.push(name)
     if (orca.fail.includes(name)) return failed(JSON.stringify({ ok: false, error: "가짜 실패" }))
     const answers: Record<string, () => unknown> = {
       "run-current": () => ({ run: orca.current === null ? null : { id: orca.current } }),
       "run-list": () => ({ runs: orca.runs }),
       "run-show": () => ({ run: orca.runs.find((run) => run.id === args[args.indexOf("--id") + 1]) }),
       "terminal list": () => ({ terminals: orca.terminals }),
+      send: () => ({ message: { id: `msg_${orca.sent.push(args[args.indexOf("--body") + 1])}` } }),
       "worker-list": () => ({ workers: orca.workers, scope: { source: "all" }, page: {} }),
     }
     return answers[name] ? ok(JSON.stringify({ ok: true, result: answers[name]() })) : failed(`가짜 orca 가 모르는 명령: ${args.join(" ")}`)
@@ -81,6 +91,9 @@ export function verificationWorld(t: TestContext, prs: Record<string, PrFacts> =
     if (basename(argv[0]) === "ps") return ok(ps)
     if (basename(argv[0]) !== "git") return refuse(argv, opts)
     const line = argv.join(" ")
+    gitCalls.push(line)
+    const extra = extraGit(line)
+    if (extra) return extra
     const ref = /rev-parse --verify --quiet refs\/heads\/(\S+)$/.exec(line)
     if (ref) return branches.has(ref[1]) ? ok(`${COMMIT}\n`) : failed("")
     if (/rev-parse --verify --quiet refs\/remotes\//.test(line)) return failed("")
@@ -113,6 +126,8 @@ export function verificationWorld(t: TestContext, prs: Record<string, PrFacts> =
     commits,
     worktree,
     openInMain: (branch: string) => (mainBranch = branch),
+    gitCalls,
+    answerGit: (answer: typeof extraGit) => (extraGit = answer),
     setPs: (text: string) => (ps = text),
     launch: (over: Partial<Launch> & { dispatch: string }) =>
       withRun(

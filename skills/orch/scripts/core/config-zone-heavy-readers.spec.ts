@@ -41,7 +41,7 @@ test("빈 설정에서 판정 함수는 옮기기 전과 같은 기본값을 낸
   assert.deepEqual(compileHeavy(undefined), { exclusive: [], normal: [], light: [], wait_idle: [], local_only: [], require_slot: [], long: [], weights: [] })
   assert.equal(remoteSettings(undefined), null)
   assert.equal(remoteSettings({}), null)
-  assert.deepEqual(remoteSettings(REMOTE_MIN), { host: "h", commands: [/x/], when: "always", slots: 2, secrets: [], browsers: [] })
+  assert.deepEqual(remoteSettings(REMOTE_MIN), { host: "h", commands: [/x/], when: "always", slots: 2, secrets: [], browsers: [], deps: [] })
   assert.deepEqual(adrDirs({}), {})
   assert.equal(contractSettings({}), null)
   const merge = autoMergeConfig({})
@@ -69,6 +69,7 @@ test("show --all 의 value 기본값은 판정 함수가 빈 설정에서 쓰는
     "remote.slots": remote.slots,
     "remote.secrets": remote.secrets,
     "remote.browsers": remote.browsers,
+    "remote.deps": remote.deps,
     "migrations.watch": merge.watch,
     "migrations.blocked_after_sec": merge.blockedAfterSec,
     "docker.containers": dockerRules({}).containers,

@@ -395,7 +395,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     public_remote: z.string().trim().min(1, "knowledge.public_remote 는 비지 않은 문자열이다"),
   }),
   // host 와 commands 가 함께 있는지는 짝 규칙이 본다
-  remote: fromKeys("remote", REMOTE, { host: null, commands: null, when: null, slots: null, node: null, secrets: null, jdk: null, browsers: null }),
+  remote: fromKeys("remote", REMOTE, { host: null, commands: null, when: null, slots: null, node: null, secrets: null, jdk: null, browsers: null, deps: null }),
 }
 
 // 키의 설명과 기본값. 모르는 키면 undefined

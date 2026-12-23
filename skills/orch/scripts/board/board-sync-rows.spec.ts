@@ -247,7 +247,7 @@ describe("사람 차례만 남은 항목", () => {
       "feature-repo": tmp,
       pr: 77,
       workers: [{ worktree: "old", role: "impl", pr: 77, "feature-steps": "1", status: "done" }],
-      details: [step("1. 기능 technical-design", false)],
+      details: [step("1. 기능 technical-design", false), step("2. [ask] 기능 implementation 1/1", false)],
     }
     const first = await sync([item])
     assert.equal(first.code, 0, first.result.stderr)
@@ -318,7 +318,7 @@ test("표가 하나짜리여도 PR 줄 하나가 생기고, 표가 없는 설계
   mergeCommit("78", { "docs/features/b/spec.md": ROW_SPEC, "docs/features/b/design.md": "# 설계\n\n## 검증 전략\n\n본다.\n" })
   const none = await sync([{ ...designWorkerItem(), id: "b", feature: "docs/features/b", pr: 78, workers: [{ worktree: "old", role: "impl", pr: 78, "feature-steps": "1", status: "done" }] }])
   assert.equal(none.board.b["pr-rows"], undefined)
-  assert.deepEqual(none.board.b.details, [step("1. 기능 technical-design", true), step("2. [ask] 기능 implementation 1/1", false)])
+  assert.deepEqual(none.board.b.details, [step("1. 기능 technical-design", true), step("2. [auto] 기능 implementation 1/1 (앞 사건: #78 merge)", false)])
 })
 
 for (const scenario of [

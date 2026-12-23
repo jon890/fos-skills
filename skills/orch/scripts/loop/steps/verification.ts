@@ -1,0 +1,407 @@
+// 자동 머지보다 먼저 독립 검증 기록을 맞춘다(설계 docs/features/merge/verify-before-merge/design.md 의 "루프 단계").
+// 등록과 담당자 규칙은 lib/verification/register.ts 와 core/verification.ts 가 갖고, 여기서는 빠진 것을 찾아 부른다.
+//
+//     1. 보충. 열린 PR 의 지시서 칸 `merge.verification`, 살아 있는 검증 worker, 띄우기 대기 목록의 검증 지시서 가운데 등록되지 않은 것을 등록하고, 빠진 담당자를 적는다.
+//        대상은 이번 틱에 읽은 열린 PR 뿐이다. PR 을 열기 전의 등록은 launch-worker 가 맡는다. 다른 맥에 넘긴 브랜치는 건드리지 않는다.
+//        머지한 PR 에 등록했던 지시서는 같은 브랜치의 다음 PR 에 등록하지 않는다. 지시서가 남아 있을 뿐 새 일이 아니다. 닫힌 PR 이면 새 PR 에 등록한다.
+//        등록하지 못한 브랜치는 verificationGaps 로 자동 머지에 넘겨 그 PR 만 뺀다. 지시서 폴더, 띄우기 기록, 대기 목록을 읽지 못해
+//        대상을 모르면 verificationGaps 가 null 이고, 그 틱은 자동 머지를 하지 않는다. 형식이 틀린 지시서는 오류 이유로만 알린다.
+//     2. 중단. 진행 중인 검증의 담당자가 결과 없이 끝났으면 stopped 를 적는다. 살아 있는지 모르면 적지 않는다(endedReason).
+//     3. 알림. 막힌 내 PR 마다 VERIFICATION-HOLD 를 주 Run 에 쓴다. PR, HEAD, 검증 번호, 이유 종류가 같으면 다시 보내지 않는다.
+//        전송에 성공한 뒤에만 state/verification-notices.json 에 적으므로, 실패하면 다음 틱이 다시 보낸다.
+//
+// 검증 기록도 표시도 없는 저장소에서는 파일만 읽는다. GitHub 호출과 자식 프로세스가 늘지 않는다. worker 목록은 멈춤 확인이 읽은 것을 함께 쓴다.
+
+import { randomUUID } from "node:crypto"
+import { existsSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
+import { isObject, objectOr } from "../../core/json.ts"
+import { dispatchReleased } from "../../core/lost-workers.ts"
+import { lastMerge, requestsOf, sameAssignee, verificationHold, verificationState, verifiedCommit, verifySpecRegistered } from "../../core/verification.ts"
+import type { Assignee, BranchRecord, VerificationEvent, VerificationHold } from "../../core/verification.ts"
+import { findMain } from "../../lib/coordinator/main-coordinator.ts"
+import { sendNotice } from "../../lib/coordinator/run-notice.ts"
+import { handedOver } from "../../lib/distribution/handoff-records.ts"
+import { withNext } from "../../lib/help/next.ts"
+import { allLaunches, launchUnreadable, readLaunch } from "../../lib/launch/launched.ts"
+import { launchWaits } from "../../lib/launch/launch-queue.ts"
+import { makeParent, pathOf } from "../../lib/paths.ts"
+import { checkReadiness } from "../../lib/pr/merge-readiness.ts"
+import { verificationSpecs } from "../../lib/pr/spec-targets.ts"
+import { reviewPrOfSpec, verifyTargetOfSpec } from "../../lib/review/review.ts"
+import { workerRoleOf } from "../../lib/spec/spec.ts"
+import { assignRegistered, pullState, registerFrom } from "../../lib/verification/register.ts"
+import { linkVerification, readVerification, verificationRecords, withVerificationLock } from "../../lib/verification/store.ts"
+import { readPause } from "../../lib/worker/pause.ts"
+import { isLive, LOST_DETAILS } from "../../lib/worker/worker-state.ts"
+import { workerRows } from "../../lib/worker/workers.ts"
+import type { StepContext, StepResult, StepState } from "./context.ts"
+import { reporter } from "./errors.ts"
+import { iso, log, oneLine, rowsOf } from "./shared.ts"
+import type { OwnPr } from "./shared.ts"
+
+type Row = Record<string, unknown>
+type Events = readonly VerificationEvent[]
+type Open = { number: number; branch: string }
+
+// 중단을 적을 때 기록 잠금을 기다리는 시간. 머지 큐가 쥐고 있으면 다음 틱이 다시 본다
+const STOP_WAIT_MS = 2_000
+
+// ---- 알림 기록 ----
+
+// sent 는 `<PR>@<HEAD>@<검증 번호>@<이유 종류>` 에서 보낸 시각으로 간다.
+// merged 는 머지된 것을 GitHub 에서 확인한 앞 PR 이다. 머지 큐를 거치지 않고 머지한 PR 을 틱마다 다시 조회하지 않으려는 것이다
+type Notices = { sent: Record<string, string>; merged: number[] }
+
+const noticeFile = (repo: string): string => join(pathOf("state", repo), "verification-notices.json")
+
+// 없거나 깨졌으면 빈 기록이다. 같은 알림이 한 번 더 갈 뿐이다
+function readNotices(repo: string): Notices {
+  let raw: unknown = null
+  try {
+    raw = JSON.parse(readFileSync(noticeFile(repo), "utf8"))
+  } catch {
+    // 빈 기록
+  }
+  const { sent, merged } = objectOr(raw)
+  return {
+    sent: isObject(sent) ? Object.fromEntries(Object.entries(sent).filter((entry): entry is [string, string] => typeof entry[1] === "string")) : {},
+    merged: Array.isArray(merged) ? merged.filter((pr) => Number.isInteger(pr)) : [],
+  }
+}
+
+// 바뀐 것이 없으면 쓰지 않는다. 검증을 쓰지 않는 저장소에는 파일이 생기지 않는다
+function writeNotices(repo: string, before: string, notices: Notices): string {
+  const next = JSON.stringify(notices)
+  if (next === before) return before
+  const file = noticeFile(repo)
+  if (!existsSync(file)) makeParent(file, repo)
+  writeFileAtomic(file, `${next}\n`)
+  return next
+}
+
+// ---- worker 의 상태 ----
+
+type Workers = {
+  // dispatch 마다의 행. Orca 가 최신부터 주는 순서를 지킨다
+  rows: Map<string, Row>
+  // 목록을 읽지 못한 Run
+  unread: Set<string>
+}
+
+function readWorkers(ctx: StepContext): Workers {
+  const workers: Workers = { rows: new Map(), unread: new Set() }
+  for (const { run } of ctx.lookup.runs) {
+    if (!run) continue
+    const got = rowsOf(run, ctx.lookup)
+    if (!got.ok || got.shapeOk === false) workers.unread.add(run)
+    else for (const row of got.rows) if (row.dispatchId && !workers.rows.has(String(row.dispatchId))) workers.rows.set(String(row.dispatchId), row)
+  }
+  return workers
+}
+
+const currentAssign = (events: Events, pr: number | null, round: string | null) =>
+  events.findLast((event): event is VerificationEvent & { type: "assign" } => event.type === "assign" && event.pr === pr && event.round === round)
+
+// 목록에 있는 검증 worker 가 결과를 낼 수 없게 된 이유. 아직 낼 수 있으면 null 이다.
+// ended 는 끝난 dispatch 의 터미널에 다시 맡긴 것이다. 그 dispatch 가 끝나 있는 것은 이유가 아니다.
+// 사용 한도와 일시 중지로 멈춘 worker 는 이어서 할 수 있으므로 이유가 아니다. 한도 알림도 fired 를 켜므로 멈춤의 종류까지 본다
+function endedReason(row: Row, ended: boolean, state: StepState): string | null {
+  const { terminalState, resource, projection, dispatchStatus } = row
+  const { ownershipState, releaseState } = objectOr(resource)
+  const { stage, liveness } = objectOr(projection)
+  if ([terminalState, ownershipState, releaseState].includes("released")) return "검증 worker 를 반납했다"
+  if (LOST_DETAILS.has(String(objectOr(stage).detail)) || objectOr(liveness).verdict === "exited") return "검증 worker 의 터미널이 사라졌다"
+  if (ended) return null
+  if (dispatchReleased(row) || !isLive(row)) return `검증 worker 가 결과를 적지 않고 끝났다(${String(dispatchStatus)})`
+  const dispatch = String(row.dispatchId)
+  const stall = state.stalls?.[dispatch]
+  const stuck = stall?.fired === true && stall.state !== "limited" && !state.limited.has(dispatch) && !readPause(dispatch)
+  return stuck ? "검증 worker 가 멈췄고 자동으로 다시 진행시키지 못했다" : null
+}
+
+// 지금 담당자가 아직 결과를 낼 수 있는가. 모르면 참이다. 살아 있을지 모르는 담당자를 바꾸지 않는다
+function holderAlive(events: Events, pr: number | null, workers: Workers, state: StepState): boolean {
+  const { assignee, round } = verificationState(events, pr)
+  if (!assignee) return false
+  if (assignee.kind === "agent") return true
+  const row = workers.rows.get(assignee.dispatch)
+  return row ? endedReason(row, currentAssign(events, pr, round)?.ended === true, state) === null : workers.unread.size > 0
+}
+
+// ---- 1. 보충 ----
+
+// 지시서의 글. 지시서가 지워졌으면 null 이고, 그 밖의 실패는 던진다
+function specText(file: string): string | null {
+  try {
+    return readFileSync(file, "utf8")
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
+    throw error
+  }
+}
+
+// 검증 지시서가 검증하는 열린 PR. 검증 지시서가 아니거나 열린 PR 이 없으면 null 이다. 막을 머지가 없으면 등록하지 않는다
+// 대상을 틀리게 적은 지시서는 오류 이유로만 알린다. 하나 때문에 저장소 전체의 자동 머지를 멈추지 않는다
+function verifiedPull(spec: string | null | undefined, open: readonly Open[], problems: Set<string>): Open | null {
+  const text = spec ? specText(spec) : null
+  if (text === null || workerRoleOf(text) !== "verify") return null
+  const number = reviewPrOfSpec(text)
+  let branch: string | undefined
+  try {
+    if (number === null) branch = verifyTargetOfSpec(text)?.branch
+  } catch (error) {
+    problems.add(`검증 지시서의 대상을 읽지 못했다: ${spec}: ${oneLine(error)}`)
+    return null
+  }
+  return open.find((pr) => (number === null ? pr.branch === branch : pr.number === number)) ?? null
+}
+
+function supplement(ctx: StepContext, state: StepState, mine: readonly OwnPr[], open: readonly Open[], workers: Workers, notices: Notices, problems: Set<string>): Map<string, string> {
+  const { repo } = ctx
+  const gaps = new Map<string, string>()
+  const { records } = verificationRecords(repo)
+  const failed = (branch: string, reason: string) => {
+    gaps.set(branch, reason)
+    problems.add(`${branch}: ${reason}`)
+  }
+  // 브랜치 하나의 실패로 나머지를 멈추지 않는다
+  const guard = (branch: string, action: () => void) => {
+    try {
+      if (!handedOver(repo, branch)) action()
+    } catch (error) {
+      failed(branch, `독립 검증을 등록하지 못했다: ${oneLine(error)}`)
+    }
+  }
+  const eventsOf = (branch: string): Events => {
+    const read = readVerification(repo, branch)
+    if (!read.ok) throw new Error(read.error)
+    return read.events ?? []
+  }
+  const recordOf = (key: string, dispatch: string): BranchRecord | undefined => records.find(({ events }) => verifySpecRegistered(events, key, dispatch))
+
+  // 지시서 칸
+  const { specs, invalid, unread } = verificationSpecs(repo, ctx.runs)
+  for (const line of invalid) problems.add(`지시서 형식이 틀려 독립 검증 표시를 보지 못했다: ${line}`)
+  if (unread.length > 0) throw new Error(`지시서를 읽지 못했다: ${unread.join("; ")}`)
+  const kept = new Set<number>()
+  for (const pr of mine) {
+    for (const spec of specs.filter((one) => one.branch === pr.branch && (one.pr ?? pr.number) === pr.number)) {
+      const known = records.find(({ branch }) => branch === pr.branch)
+      if (known && requestsOf(known.events, "spec", spec.path).some((event) => event.pr === pr.number)) continue
+      guard(pr.branch, () => {
+        // PR 을 열기 전에 등록한 요청이면 먼저 이 PR 에 연결한다
+        const linked = linkVerification(repo, pr.branch)
+        if (!linked.ok) throw new Error(linked.error)
+        const events = linked.events ?? []
+        const before = requestsOf(events, "spec", spec.path).at(-1)?.pr
+        if (before === null || before === pr.number) return
+        if (before !== undefined && !open.some((one) => one.number === before)) {
+          if (lastMerge(events, before)?.step === "done") return
+          const status = notices.merged.includes(before) ? "MERGED" : pullState(repo, before)
+          if (status === null) throw new Error(`앞 PR ${before} 이 머지됐는지 읽지 못했다`)
+          if (status === "MERGED") return void kept.add(before)
+        }
+        registerFrom(repo, { branch: pr.branch, pr: pr.number }, { source: "spec", key: spec.path, reason: spec.reason })
+        log(`VERIFICATION-REGISTERED #${pr.number} 지시서 ${spec.path}`)
+      })
+    }
+  }
+  notices.merged = [...kept]
+
+  // 띄우기 대기 목록의 검증 지시서. 다시 띄울 때와 같은 번호를 쓴다(lib/launch/launch-queue.ts 의 verificationNumber)
+  for (const wait of launchWaits(repo)) {
+    const key = wait.verification ?? wait.id
+    if (wait.outcome || wait.command !== "launch" || recordOf(key, key)) continue
+    const target = verifiedPull(wait.spec, open, problems)
+    if (!target) continue
+    guard(target.branch, () => registerFrom(repo, { branch: target.branch, pr: target.number }, { source: "verify-spec", key, reason: "띄우기를 기다리는 검증 지시서가 있다" }))
+  }
+
+  // 살아 있는 검증 worker. 최신부터 봐서 가장 나중에 띄운 worker 가 담당자가 된다
+  for (const [dispatch, row] of workers.rows) {
+    if (!isLive(row)) continue
+    const launch = readLaunch(repo, dispatch)
+    if (!launch) {
+      if (launchUnreadable(repo, dispatch)) throw new Error(`${dispatch} 의 띄우기 기록을 읽지 못했다`)
+      continue
+    }
+    const key = launch.verification ?? dispatch
+    const worker = { dispatch, terminal: launch.terminal }
+    const record = recordOf(key, dispatch)
+    if (record) {
+      if (missingAssign(record.events, key, dispatch, workers, state)) {
+        guard(record.branch, () => {
+          if (missingAssign(eventsOf(record.branch), key, dispatch, workers, state)) assignRegistered(repo, record.branch, key, worker)
+        })
+      }
+      continue
+    }
+    const target = verifiedPull(launch.spec, open, problems)
+    if (!target) continue
+    guard(target.branch, () => {
+      const alive = holderAlive(eventsOf(target.branch), target.number, workers, state)
+      registerFrom(repo, { branch: target.branch, pr: target.number }, { source: "verify-spec", key, reason: "등록되지 않은 검증 worker 가 떠 있다", ...(alive ? {} : { assignee: worker }) })
+      log(`VERIFICATION-REGISTERED #${target.number} 검증 worker ${dispatch}`)
+    })
+  }
+
+  // 목록을 읽지 못한 Run 의 검증 worker 는 살아 있는지 모른다. 등록하지 않은 것이 있으면 그 PR 만 이번 틱에 걸지 않는다
+  if (workers.unread.size > 0) {
+    for (const launch of allLaunches(repo)) {
+      if (!launch.run || !workers.unread.has(launch.run) || recordOf(launch.verification ?? launch.dispatch, launch.dispatch)) continue
+      const target = verifiedPull(launch.spec, open, problems)
+      if (target && !handedOver(repo, target.branch)) failed(target.branch, `검증 worker ${launch.dispatch} 가 살아 있는지 확인하지 못했다`)
+    }
+  }
+  return gaps
+}
+
+// 등록은 했는데 그 worker 가 담당자로 적힌 적이 없는가. 띄운 뒤나 이어 띄운 뒤에 담당자를 적지 못한 경우다.
+// 지금 담당자가 살아 있으면, 번호로 등록하고 띄운 worker 의 등록이 그 담당자보다 나중일 때만 바꾼다.
+// 번호 없는 옛 worker 의 등록은 여기서 뒤늦게 적은 것이라 순서가 띄운 순서와 다르다
+function missingAssign(events: Events, key: string, dispatch: string, workers: Workers, state: StepState): boolean {
+  const request = requestsOf(events, "verify-spec", key).at(-1)
+  if (!request || (request.pr !== null && lastMerge(events, request.pr)?.step === "done")) return false
+  const { status, round } = verificationState(events, request.pr)
+  if (round !== request.round || !["waiting", "running", "stopped"].includes(status)) return false
+  if (events.some((event) => event.type === "assign" && event.round === round && event.assignee.kind === "worker" && event.assignee.dispatch === dispatch)) return false
+  const current = currentAssign(events, request.pr, round)
+  return !current || !holderAlive(events, request.pr, workers, state) || (key !== dispatch && events.indexOf(request) > events.indexOf(current))
+}
+
+// ---- 2. 중단 ----
+
+function stopEnded(ctx: StepContext, state: StepState, workers: Workers, problems: Set<string>): void {
+  const { repo } = ctx
+  const { records, errors } = verificationRecords(repo)
+  for (const error of errors) problems.add(error)
+  let main: ReturnType<typeof findMain> | undefined
+  // 이번 틱의 목록에 없는 dispatch 마다 한 번만 확인한 결과
+  const missing = new Map<string, string | null>()
+
+  // 목록에 없는 담당자. 목록을 읽은 뒤에 띄웠을 수 있어 맡은 Run 의 목록을 새로 읽는다. Run 을 모르거나 읽지 못하면 null 이다
+  const missingReason = (dispatch: string): string | null => {
+    const run = readLaunch(repo, dispatch)?.run
+    if (!run) return null
+    const got = workerRows(run, undefined, { shapeStatus: true })
+    if (!got.ok || got.shapeOk === false) return null
+    return got.rows.some((row) => row.dispatchId === dispatch) ? null : "검증 worker 가 Orca 의 worker 목록에 없다"
+  }
+  const reasonOf = (assignee: Assignee, ended: boolean): string | null => {
+    if (assignee.kind === "agent") {
+      main ??= findMain(repo)
+      return main.kind === "main" && main.run !== assignee.run ? `검증을 맡은 코디네이터(${assignee.run})가 메인이 아니다. 지금 메인은 ${main.run} 이다` : null
+    }
+    const row = workers.rows.get(assignee.dispatch)
+    if (row) return endedReason(row, ended, state)
+    if (!missing.has(assignee.dispatch)) missing.set(assignee.dispatch, missingReason(assignee.dispatch))
+    return missing.get(assignee.dispatch) ?? null
+  }
+  const stopped = (events: Events, pr: number | null): VerificationEvent | null => {
+    const { status, round, assignee } = verificationState(events, pr)
+    if (status !== "running" || round === null || !assignee || (pr !== null && lastMerge(events, pr)?.step === "done")) return null
+    const assign = currentAssign(events, pr, round)
+    const reason = assign && sameAssignee(assign.assignee, assignee) ? reasonOf(assignee, assign.ended === true) : null
+    return reason === null ? null : { id: randomUUID(), at: iso(), type: "stopped", pr, round, assignee, reason }
+  }
+
+  for (const { branch, events } of records) {
+    for (const pr of new Set(events.map((event) => event.pr))) {
+      try {
+        if (!stopped(events, pr) || handedOver(repo, branch)) continue
+        // 그 사이 결과가 적혔거나 담당자가 바뀌었을 수 있어 잠금 안에서 다시 본다
+        withVerificationLock(
+          repo,
+          branch,
+          (record) => {
+            const event = stopped(record.events ?? [], pr)
+            if (!event || event.type !== "stopped") return
+            record.append(event)
+            log(`VERIFICATION-STOPPED ${pr === null ? branch : `#${pr}`} ${event.reason}`)
+          },
+          STOP_WAIT_MS,
+        )
+      } catch (error) {
+        problems.add(`${branch}: 독립 검증의 중단을 적지 못했다: ${oneLine(error)}`)
+      }
+    }
+  }
+}
+
+// ---- 3. 알림 ----
+
+// 그 PR 이 독립 검증 때문에 막힌 이유. 머지 전 판정과 같은 규칙이다. 통과한 검증만 git 으로 커밋을 확인한다
+async function holdOf(ctx: StepContext, pr: OwnPr, sent: (round: string | null, code: string) => boolean, problems: Set<string>): Promise<{ hold: VerificationHold; round: string | null } | null> {
+  const first = readVerification(ctx.repo, pr.branch)
+  if (first.ok && !first.events?.some((event) => event.type !== "merge")) return null
+  const read = linkVerification(ctx.repo, pr.branch)
+  if (!read.ok) return { hold: { code: "verification-lookup", text: read.error, next: "기록 파일을 읽을 수 있게 고친다" }, round: null }
+  const { round } = verificationState(read.events ?? [], pr.number)
+  const hold = verificationHold(read.events, pr.number)
+  if (hold) return { hold, round }
+  // 이미 알린 HEAD 는 다시 확인하지 않는다. 확인할 때마다 git fetch 가 돈다
+  if (verifiedCommit(read.events, pr.number) === null || sent(round, "verification-stale")) return null
+  const { repo } = ctx
+  const { number, head, base, branch, host, slug, draft } = pr
+  const [reason] = (await checkReadiness({ repo, number, head, base, branch, host, slug, draft }, { scope: "light", only: ["verification"] })).reasons
+  if (!reason) return null
+  // 커밋을 확인하지 못한 것은 다음 틱에 풀릴 수 있다. 보류로 알리지 않고 오류 이유로 낸다
+  if (reason.code !== "verification-stale") {
+    problems.add(`#${number} ${reason.text}`)
+    return null
+  }
+  return { hold: { code: reason.code, text: reason.text, next: reason.next ?? "" }, round }
+}
+
+async function notifyHolds(ctx: StepContext, mine: readonly OwnPr[], notices: Notices, save: () => void, problems: Set<string>): Promise<void> {
+  const numbers = new Set(mine.map((pr) => String(pr.number)))
+  for (const key of Object.keys(notices.sent)) if (!numbers.has(key.slice(0, key.indexOf("@")))) delete notices.sent[key]
+  for (const pr of mine) {
+    const keyOf = (round: string | null, code: string) => [pr.number, pr.head, round ?? "-", code].join("@")
+    const found = ctx.skipPeerPr(pr.number, pr.branch) ? null : await holdOf(ctx, pr, (round, code) => Object.hasOwn(notices.sent, keyOf(round, code)), problems)
+    if (!found) continue
+    const key = keyOf(found.round, found.hold.code)
+    if (Object.hasOwn(notices.sent, key)) continue
+    const text = withNext(`#${pr.number} HEAD ${pr.head.slice(0, 8)} ${found.hold.text}`, found.hold.next)
+    log(`VERIFICATION-HOLD ${text}`)
+    try {
+      sendNotice("VERIFICATION-HOLD", pr.number, text, ctx.primary, ctx.repo)
+    } catch (error) {
+      log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(error)}`)
+      continue
+    }
+    notices.sent[key] = iso()
+    save()
+  }
+}
+
+export async function syncVerifications(ctx: StepContext, state: StepState): Promise<StepResult> {
+  const { report, errors } = reporter(ctx)
+  const { prs } = state
+  const problems = new Set<string>()
+  let verificationGaps: Map<string, string> | null = null
+  try {
+    const workers = readWorkers(ctx)
+    const notices = readNotices(ctx.repo)
+    let saved = JSON.stringify(notices)
+    const save = () => void (saved = writeNotices(ctx.repo, saved, notices))
+    if (prs.ok) {
+      // 대상을 모르면 등록만 못 한다. 이미 있는 기록의 중단과 알림은 그대로 한다
+      try {
+        verificationGaps = supplement(ctx, state, prs.mine, [...prs.mine, ...(prs.others ?? [])], workers, notices, problems)
+      } catch (error) {
+        problems.add(`독립 검증을 맡긴 PR 을 모두 확인하지 못해 이번 틱은 자동 머지를 하지 않는다: ${oneLine(error)}`)
+      }
+    }
+    stopEnded(ctx, state, workers, problems)
+    if (prs.ok) await notifyHolds(ctx, prs.mine, notices, save, problems)
+    save()
+  } catch (error) {
+    verificationGaps = null
+    problems.add(oneLine(error))
+  }
+  report("verification", problems.size > 0 ? [...problems].join("; ") : null)
+  return { errors, verificationGaps }
+}

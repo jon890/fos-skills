@@ -160,6 +160,9 @@ export type StepState = {
   tails: Map<string, string[]>
   // 멈춤 확인이 이번 틱에 사용 한도로 본 dispatch. 화면이 없는 구조화 worker 도 든다. 움직임 확인이 쓴다
   limited: Set<string>
+  // 독립 검증 단계가 낸다. 검증을 등록하지 못한 브랜치에서 이유로 간다. 자동 머지가 그 PR 을 걸지 않는다.
+  // null 이면 어느 PR 에 검증을 맡겼는지 모른다. 자동 머지가 그 틱을 건너뛴다
+  verificationGaps: Map<string, string> | null
   // 충돌 처리가 낸다. 최신화가 쓴다. found 가 null 이면 충돌 찾기를 하지 않았거나 실패했다
   conflictBase: string
   found: Found | null
@@ -187,6 +190,7 @@ export function initialState(): StepState {
     base: "",
     tails: new Map(),
     limited: new Set(),
+    verificationGaps: null,
     conflictBase: "",
     found: null,
   }

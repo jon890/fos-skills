@@ -129,7 +129,7 @@ REQ10 의 `process_exited` 는 행만으로 사람이나 코디네이터가 터�
 ### 원격 실행(PR4)
 
 `slot/remote-run.ts` 가 git 추적 파일과 무시되지 않은 미추적 파일(`git ls-files -co --exclude-standard`)을 tar 로 묶어 `ssh -o BatchMode=yes -T <별칭>` 의 표준 입력으로 보낸다. 원격 셸 본문은 표준 입력이 tar 라 `sh -c` 인자로 준다.
-원격 스크립트는 `mktemp -d` 에 풀고 trap 으로 지운다. 의존성은 `~/.cache/orch-remote/deps/<lockfile sha256>` 에 설치해 두고 링크로 쓴다. 준비 단계 실패는 종료 코드 70, 접속 실패는 255 로 "원격이 안 됨" 이다.
+원격 스크립트는 `mktemp -d` 에 풀고 trap 으로 지운다. 의존성은 `~/.cache/orch-remote/deps/<lockfile sha256>` 에 설치해 두고 링크로 쓴다. 하위 폴더의 의존성은 [remote.deps](../instance-distribution/design.md#무거운-검사-원격-실행-넓히기pr1) 가 정한다. 준비 단계 실패는 종료 코드 70, 접속 실패는 255 로 "원격이 안 됨" 이다.
 끝 표시(DECISION11)에는 실행마다 만든 난수를 넣어 검사 출력이 표시를 흉내 내지 못하게 한다. 표시 줄은 화면에 내지 않는다.
 명령이 끝까지 돌면 그 종료 코드를 그대로 돌려주고, 출력 끝에 `heavy-slot: 원격 <별칭>(<hostname>)에서 돌았다` 를 낸다.
 

@@ -1,7 +1,7 @@
 // 정리가 지우는 launched-workers 와 별개로, 선택 근거와 실험 배정에 쓰는 영구 이력이다.
 import { appendFileSync, closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs"
 import { join } from "node:path"
-import type { Launch } from "./launched.ts"
+import { latestTaskLaunch, readLaunch, type Launch } from "./launched.ts"
 import { ensure, pathOf } from "../paths.ts"
 
 // origin 은 이어 맡기기(lib/worker/continue-worker.ts)로 생긴 후속 dispatch 의 까닭이다. returned 는 머지 전 완료 보고를 되돌린 것, stopped 는 멈춘 worker 이어 보내기다.
@@ -88,4 +88,23 @@ export function latestTerminal(repo: string, terminal: string): LaunchHistory | 
       .sort((a, b) => b.at.localeCompare(a.at))
       .at(0) ?? null
   )
+}
+
+// 같은 Task 의 가장 최근 띄우기 기록. 영구 이력이 없으면 정리용 기록에서 찾는다
+export function lastLaunchOfTask(repo: string, task: string): Launch | null {
+  return (
+    launchHistory(repo)
+      .filter((row) => row.task === task)
+      .at(-1) ?? latestTaskLaunch(repo, task)
+  )
+}
+
+// dispatch 의 띄우기 기록. 시작이 dispatch id 없이 실패하면(Orca 연결이 끊긴 때) Orca 에만 dispatch 가 남고 기록이 없다.
+// 그때는 같은 Task 의 앞 기록에서 워크트리, 지시서, Run 을 이어받는다. confirmed 는 Orca 가 그 dispatch 를 그 Task 의 것으로 답했는지다.
+// 확인하지 못하면 null 이라, 잘못 적은 dispatch 로 다른 일을 띄우지 않는다
+export function launchForRetry(repo: string, dispatch: string, task: string, confirmed: () => boolean): Launch | null {
+  const own = launchHistory(repo).find((row) => row.dispatch === dispatch) ?? readLaunch(repo, dispatch)
+  if (own) return own
+  const last = lastLaunchOfTask(repo, task)
+  return last && confirmed() ? { ...last, dispatch, terminal: null } : null
 }

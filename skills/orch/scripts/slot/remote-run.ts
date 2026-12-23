@@ -22,6 +22,12 @@
 //     4. 설정의 remote.node 가 있으면 원격 `node --version` 을 앞자리부터 맞춰 본다
 //     5. 워크트리 루트에 package-lock.json 이 있으면 `~/.cache/orch-remote/deps/<lockfile sha256>` 에 `npm ci --ignore-scripts` 로 한 번 설치해 두고
 //        node_modules 를 링크로 건다. 원격에 남는 것은 이 의존성 캐시와 아래 Gradle 캐시뿐이다(스펙 REQ11)
+//        설정의 remote.deps 가 있으면 루트 대신 그 목록의 폴더를 설치한다(depsPlan, depsLines). 이때는 node_modules 를 캐시하지 않는다.
+//        workspace 의 상대 링크(node_modules/<패키지> -> ../packages/<패키지>)가 캐시를 만든 다른 실행의 폴더를 가리켜 옛 코드를 검사하기 때문이다.
+//        대신 패키지 관리자의 내려받기 캐시를 `~/.cache/orch-remote/packages/<pnpm|npm>-<lock 파일 sha256>` 에 두고 실행마다 푼 폴더에 설치한다.
+//        그래서 lock 이 같고 workspace 의 다른 파일이 달라도 섞이지 않는다. 동시 설치와 중단된 설치는 두 도구의 캐시가 견딘다.
+//        사용 표시와 14일 기준은 5-2 의 Gradle 캐시와 같고, remote.deps 를 쓰는 검사가 돌 때 지운다. pnpm 은 원격에 있어야 하고 packageManager 와 버전이 같아야 한다.
+//        pnpm 과 corepack 이 다른 버전을 스스로 내려받는 기능은 꺼서 원격에 프로그램을 설치하지 않는다
 //     아래 5-1~5-3 은 docs/features/orch/instance-distribution/spec.md REQ9, 설계 design.md "무거운 검사 원격 실행 넓히기(PR1)" 와 DECISION1~3 이다.
 //     5-1. 설정의 remote.jdk 가 있으면 `${JAVA_HOME:+$JAVA_HOME/bin/}java -version` 의 주 버전(1.8 은 8)이 같아야 한다
 //     5-2. 워크트리 루트에 gradlew 가 있으면 Gradle 저장소다. 맥이 빌드 설정 파일(gradleHash)의 sha256 을 만들어 보내고,
@@ -33,7 +39,7 @@
 //     5-3. 설정의 remote.browsers 가 있으면 링크한 의존성의 playwright-core/browsers.json 이 정한 리비전 폴더
 //          (`<이름의 - 를 _ 로>-<리비전>`, revisionOverrides 의 리비전도 후보)가 브라우저 캐시(PLAYWRIGHT_BROWSERS_PATH,
 //          없으면 ${XDG_CACHE_HOME:-~/.cache}/ms-playwright, macOS 는 ~/Library/Caches/ms-playwright)에 있어야 한다.
-//          내려받지 않는다. playwright-core 가 없어도 준비 실패다
+//          내려받지 않는다. playwright-core 가 없어도 준비 실패다. remote.deps 가 있으면 그 폴더마다 찾는다(browserLines)
 //     6. 작업 폴더가 하위 폴더면 그리로 들어간다
 //     7. 명령을 돌리기 직전과 끝난 뒤 표준 오류에 끝 표시 `orch-remote: <난수> start`, `orch-remote: <난수> exit <코드>` 를 낸다.
 //        난수는 실행마다 만들어 검사 출력이 표시를 흉내 내지 못한다. 명령에는 HEAVY_SLOT_HELD=remote 를 물려 원격 안의 대기열 호출을 건너뛴다
@@ -97,7 +103,11 @@ export function loadRemote(repo: string): { remote: Remote | null; localOnly: Re
 // 원격 셸 본문. lockHash 는 package-lock.json 의 sha256(없으면 null)이다
 // gradleHash 는 Gradle 빌드 설정의 sha256(Gradle 저장소가 아니면 null)이다
 // dir 는 워크트리 기준 하위 폴더(없으면 빈 문자열)다
-export type ScriptOptions = { node?: string; jdk?: string; browsers?: string[]; lockHash: string | null; gradleHash?: string | null; dir?: string }
+// deps 는 설정의 remote.deps 를 depsPlan 으로 푼 것이다. 비지 않으면 lockHash 를 보지 않는다
+export type ScriptOptions = { node?: string; jdk?: string; browsers?: string[]; lockHash: string | null; gradleHash?: string | null; dir?: string; deps?: Deps[] }
+
+// 원격에서 의존성을 설치할 폴더 하나. version 은 package.json 의 packageManager 가 정한 버전이고, 설치할 수 없으면 error 가 이유다
+export type Deps = { dir: string; manager: "npm" | "pnpm"; hash: string; version?: string } | { dir: string; error: string }
 
 export function remoteScript(argv: string[], nonce: string, opts: ScriptOptions): string {
   const lines = [
@@ -117,7 +127,9 @@ export function remoteScript(argv: string[], nonce: string, opts: ScriptOptions)
     `command -v git >/dev/null 2>&1 || { echo "heavy-slot: 원격에 git 이 없다" >&2; exit ${SETUP_FAILED}; }`,
     `{ git -c init.defaultBranch=main init -q && git -c core.excludesFile=/dev/null add -A; } || { echo "heavy-slot: 원격 임시 폴더에 git 저장소를 만들지 못했다" >&2; exit ${SETUP_FAILED}; }`,
   ]
+  const deps = opts.deps ?? []
   lines.push(gradleSweepLine())
+  if (deps.length > 0) lines.push(sweepLine("packages"))
   if (opts.node) {
     const want = shq(opts.node)
     lines.push(
@@ -125,7 +137,8 @@ export function remoteScript(argv: string[], nonce: string, opts: ScriptOptions)
       `case "$v" in v${want}|v${want}.*) ;; *) echo "heavy-slot: 원격 node $v 가 설정의 ${opts.node} 와 다르다" >&2; exit ${SETUP_FAILED};; esac`,
     )
   }
-  if (opts.lockHash) {
+  if (deps.length > 0) lines.push(...depsLines(deps))
+  else if (opts.lockHash) {
     lines.push(
       `c="$HOME/.cache/orch-remote/deps/${opts.lockHash}"`,
       'if [ ! -d "$c/node_modules" ]; then',
@@ -140,7 +153,7 @@ export function remoteScript(argv: string[], nonce: string, opts: ScriptOptions)
       `ln -s "$c/node_modules" node_modules || exit ${SETUP_FAILED}`,
     )
   }
-  lines.push(...jdkLines(opts.jdk), ...gradleLines(opts.gradleHash ?? null), ...browserLines(opts.browsers ?? []))
+  lines.push(...jdkLines(opts.jdk), ...gradleLines(opts.gradleHash ?? null), ...browserLines(opts.browsers ?? [], deps))
   // 검사는 따로 프로세스 그룹(set -m)으로 띄우고 wait 로 기다린다. 그래야 신호 처리가 바로 돌아 검사 그룹을 끈다.
   // ssh -T 는 연결이 끊겨도 HUP 을 보내지 않으므로, 감시 루프가 처음 부모(sshd 쪽)가 사라지면 검사 그룹을 끈다
   if (opts.dir) lines.push(`cd ${shq(opts.dir)} || exit ${SETUP_FAILED}`)
@@ -186,10 +199,45 @@ function jdkLines(jdk: string | undefined): string[] {
 // 준비 단계 맨 앞에서 사용 표시가 14일 지난 Gradle 해시 폴더를 지운다(설계 DECISION1). Gradle 저장소가 아닌 검사도 지운다.
 // find -mtime +N 은 지난 일수를 내림해 N 보다 커야 맞으므로 14일 지난 것을 고르려고 13 을 쓴다.
 // 지우기 직전에 표시의 나이를 다시 봐, 그 사이 다른 검사가 같은 폴더를 쓰기 시작했으면 지우지 않는다
-export function gradleSweepLine(): string {
+export const gradleSweepLine = (): string => sweepLine("gradle")
+
+// `~/.cache/orch-remote/<kind>/<해시>` 폴더를 사용 표시로 정리한다. Gradle 캐시와 remote.deps 의 내려받기 캐시가 같이 쓴다
+function sweepLine(kind: "gradle" | "packages"): string {
   const days = GRADLE_STALE_DAYS - 1
   const recheck = `[ -n "$(find "$1" -mtime +${days} 2>/dev/null)" ] && rm -rf "\${1%/*}"`
-  return `find "$HOME/.cache/orch-remote/gradle" -mindepth 2 -maxdepth 2 -name .orch-last-used -mtime +${days} -exec sh -c ${shq(recheck)} _ {} \\; 2>/dev/null`
+  return `find "$HOME/.cache/orch-remote/${kind}" -mindepth 2 -maxdepth 2 -name .orch-last-used -mtime +${days} -exec sh -c ${shq(recheck)} _ {} \\; 2>/dev/null`
+}
+
+// 5. remote.deps 의 폴더마다 설치한다. 설치할 수 없는 폴더가 하나라도 있으면 아무것도 설치하지 않고 끝낸다.
+// pnpm 의 버전 바꾸기는 10 까지 manage_package_manager_versions, 11 부터 pm_on_fail 로 끈다
+function depsLines(deps: Deps[]): string[] {
+  const bad = deps.find((one) => "error" in one)
+  if (bad && "error" in bad) return [fail(`원격 의존성을 준비하지 못한다. 설정의 remote.deps 폴더 ${bad.dir}: ${bad.error}`)]
+  const lines = ['pm() { COREPACK_ENABLE_NETWORK=0 npm_config_manage_package_manager_versions=false pnpm_config_pm_on_fail=ignore pnpm "$@" </dev/null; }']
+  for (const one of deps) {
+    if ("error" in one) continue
+    const { dir, manager, hash, version } = one
+    const at = shq(dir)
+    lines.push(`command -v ${manager} >/dev/null 2>&1 || ${fail(`원격에 ${manager} 이 없다(remote.deps 의 ${dir} 에 필요하다)`)}`)
+    if (manager === "pnpm") {
+      lines.push(
+        `pv=$(cd ${at} && pm --version 2>/dev/null) || ${fail(`원격 pnpm 의 버전을 ${dir} 폴더에서 읽지 못했다`)}`,
+        ...(version
+          ? [`[ "$pv" = ${shq(version)} ] || { echo "heavy-slot: 원격 pnpm $pv 가 "${shq(`${dir}/package.json 의 packageManager pnpm@${version}`)}" 과 다르다" >&2; exit ${SETUP_FAILED}; }`]
+          : []),
+      )
+    }
+    lines.push(
+      `pc="$HOME/.cache/orch-remote/packages/${manager}-${hash}"`,
+      `{ mkdir -p "$pc" && touch "$pc/.orch-last-used"; } || ${fail("원격 의존성 캐시 폴더를 만들지 못했다")}`,
+      `(cd ${at} && ${
+        manager === "pnpm"
+          ? 'pm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir "$pc/store"'
+          : 'npm ci --ignore-scripts --no-audit --no-fund --prefer-offline --cache "$pc/cache" </dev/null'
+      } >&2) || ${fail(`원격 의존성 설치가 실패했다(${dir}, ${manager})`)}`,
+    )
+  }
+  return lines
 }
 
 // 5-2. Gradle 해시 캐시와 데몬 끄기, JVM 임시 폴더
@@ -224,25 +272,59 @@ const BROWSER_DIR_JS = [
   "})",
 ].join("\n")
 
-function browserLines(browsers: string[]): string[] {
+// deps 가 있으면 그 폴더마다 playwright-core 를 찾아 모두 확인한다. pnpm 은 직접 의존성만 node_modules 바로 아래에 두므로
+// playwright, @playwright/test 의 링크를 따라가 옆에 있는 것을 보고, 하위 패키지만 쓰면 .pnpm 의 것을 모두 본다. 경로의 `..` 은 링크를 푼 자리 기준이다
+function browserLines(browsers: string[], deps: Deps[]): string[] {
   if (browsers.length === 0) return []
+  const node = `command -v node >/dev/null 2>&1 || ${fail("원격에 node 가 없어 브라우저 리비전을 읽지 못한다")}`
+  if (deps.length === 0) {
+    return [
+      "pj=node_modules/playwright-core/browsers.json",
+      `[ -f "$pj" ] || ${fail("원격 의존성에 playwright-core 가 없어 브라우저 리비전을 알 수 없다(package-lock.json 에 playwright 가 있어야 한다)")}`,
+      ...browserCacheLines("node_modules/playwright-core"),
+      node,
+      ...revisionLines(browsers, "playwright-core", ""),
+    ]
+  }
+  const dirs = deps.map((one) => one.dir)
   return [
-    "pj=node_modules/playwright-core/browsers.json",
-    `[ -f "$pj" ] || ${fail("원격 의존성에 playwright-core 가 없어 브라우저 리비전을 알 수 없다(package-lock.json 에 playwright 가 있어야 한다)")}`,
-    'case "${PLAYWRIGHT_BROWSERS_PATH:-}" in',
-    "  0) pb=node_modules/playwright-core/.local-browsers;;",
-    '  "") if [ "$(uname -s)" = Darwin ]; then pb="$HOME/Library/Caches/ms-playwright"; else pb="${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright"; fi;;',
-    "  *) pb=$PLAYWRIGHT_BROWSERS_PATH;;",
-    "esac",
-    `command -v node >/dev/null 2>&1 || ${fail("원격에 node 가 없어 브라우저 리비전을 읽지 못한다")}`,
-    `for b in ${browsers.map(shq).join(" ")}; do`,
-    `  bd=$(node -e ${shq(BROWSER_DIR_JS)} "$b" <"$pj") || { echo "heavy-slot: playwright-core 의 browsers.json 에서 브라우저 $b 의 리비전을 읽지 못했다" >&2; exit ${SETUP_FAILED}; }`,
-    "  ok=",
-    '  for x in $bd; do [ -d "$pb/$x" ] && ok=1; done',
-    `  [ -n "$ok" ] || { echo "heavy-slot: 원격 브라우저 캐시 $pb 에 "$bd" 가 없다(npx playwright install $b 로 준비한다)" >&2; exit ${SETUP_FAILED}; }`,
+    "cores=",
+    `for q in ${dirs.map(shq).join(" ")}; do`,
+    "  hit=",
+    '  for x in "$q/node_modules/playwright-core" "$q/node_modules/playwright/../playwright-core" "$q/node_modules/@playwright/test/../../playwright/../playwright-core"; do',
+    '    [ -z "$hit" ] && [ -f "$x/browsers.json" ] && hit=$x',
+    "  done",
+    '  [ -n "$hit" ] || for x in "$q"/node_modules/.pnpm/playwright-core@*/node_modules/playwright-core; do [ -f "$x/browsers.json" ] && hit="$hit $x"; done',
+    '  cores="$cores $hit"',
+    "done",
+    `[ -n "$(echo $cores)" ] || ${fail(`원격 의존성에 playwright-core 가 없어 브라우저 리비전을 알 수 없다(remote.deps 의 ${dirs.join(", ")} 에서 찾았다. 이 가운데 한 폴더의 lock 파일에 playwright 가 있어야 한다)`)}`,
+    node,
+    "for core in $cores; do",
+    "pj=$core/browsers.json",
+    ...browserCacheLines("$core"),
+    ...revisionLines(browsers, "$core", ". 리비전은 $core 에서 읽었다"),
     "done",
   ]
 }
+
+// 브라우저 캐시 폴더(pb)를 정한다. core 는 셸에서 읽는 playwright-core 폴더다
+const browserCacheLines = (core: string): string[] => [
+  'case "${PLAYWRIGHT_BROWSERS_PATH:-}" in',
+  `  0) pb=${core}/.local-browsers;;`,
+  '  "") if [ "$(uname -s)" = Darwin ]; then pb="$HOME/Library/Caches/ms-playwright"; else pb="${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright"; fi;;',
+  "  *) pb=$PLAYWRIGHT_BROWSERS_PATH;;",
+  "esac",
+]
+
+// $pj 가 정한 리비전 폴더가 $pb 에 있는지 본다. where 는 실패 문구에 붙일 출처다
+const revisionLines = (browsers: string[], core: string, where: string): string[] => [
+  `for b in ${browsers.map(shq).join(" ")}; do`,
+  `  bd=$(node -e ${shq(BROWSER_DIR_JS)} "$b" <"$pj") || { echo "heavy-slot: ${core} 의 browsers.json 에서 브라우저 $b 의 리비전을 읽지 못했다" >&2; exit ${SETUP_FAILED}; }`,
+  "  ok=",
+  '  for x in $bd; do [ -d "$pb/$x" ] && ok=1; done',
+  `  [ -n "$ok" ] || { echo "heavy-slot: 원격 브라우저 캐시 $pb 에 "$bd" 가 없다${where}(npx playwright install $b 로 준비한다)" >&2; exit ${SETUP_FAILED}; }`,
+  "done",
+]
 
 // Gradle 저장소(워크트리 루트에 gradlew)면 빌드 설정 파일의 경로와 내용으로 만든 sha256, 아니면 null.
 // files 는 보낼 파일 목록(packList)이다. 빌드 설정 파일은 모든 *.gradle, *.gradle.kts, gradle.properties 와
@@ -364,6 +446,45 @@ export function lockHash(worktree: string): string | null {
   return createHash("sha256").update(readFileSync(lock)).digest("hex")
 }
 
+// remote.deps 의 폴더마다 lock 파일로 패키지 관리자를 정하고 캐시 이름에 쓸 해시와 필요한 pnpm 버전을 읽는다.
+// has 는 보낼 파일인지다. git 이 무시해 보내지 않는 lock 파일은 없는 것으로 본다. orch doctor 의 준비 목록도 쓴다
+export function depsPlan(worktree: string, dirs: string[], has: (path: string) => boolean): Deps[] {
+  return dirs.map((dir) => {
+    const at = (name: string) => (dir === "." ? name : `${dir}/${name}`)
+    const locks = ["package-lock.json", "pnpm-lock.yaml"].filter((name) => has(at(name)))
+    if (locks.length > 1) return { dir, error: `${locks.join(" 과 ")} 이 함께 있어 npm 과 pnpm 중 무엇으로 설치할지 알 수 없다` }
+    if (locks.length === 0) {
+      const other = ["yarn.lock", "bun.lock", "bun.lockb", "npm-shrinkwrap.json"].find((name) => has(at(name)))
+      return { dir, error: other ? `${other} 은 지원하지 않는다. package-lock.json 이나 pnpm-lock.yaml 이 있어야 한다` : "lock 파일(package-lock.json 이나 pnpm-lock.yaml)이 없다" }
+    }
+    const manager = locks[0] === "pnpm-lock.yaml" ? "pnpm" : "npm"
+    try {
+      const hash = createHash("sha256")
+        .update(readFileSync(join(worktree, at(locks[0]))))
+        .digest("hex")
+      const pkg = JSON.parse(readFileSync(join(worktree, at("package.json")), "utf8"))
+      // packageManager 가 없으면 pnpm 11 부터 devEngines.packageManager 를 보고 다른 버전을 내려받는다
+      const engine = pkg?.devEngines?.packageManager
+      const declared: unknown = pkg?.packageManager ?? (engine === undefined ? undefined : `${engine?.name}@${engine?.version}`)
+      if (declared === undefined) return { dir, manager, hash }
+      // `pnpm@12.25.1+sha512.…` 의 해시는 버전이 아니다
+      const [, name, version] = /^([a-z]+)@(\d+\.\d+\.\d+[^+]*)(?:\+.*)?$/.exec(String(declared)) ?? []
+      if (name !== manager) return { dir, error: `package.json 의 packageManager ${JSON.stringify(declared)} 가 ${locks[0]} 과 맞지 않거나 12.25.1 처럼 정확한 버전이 아니다` }
+      return { dir, manager, hash, version }
+    } catch (e) {
+      return { dir, error: `package.json 이나 ${locks[0]} 을 읽지 못했다: ${(e as Error).message}` }
+    }
+  })
+}
+
+// 맥에서 이미 아는 설치할 수 없는 폴더의 이유. 있으면 runRemote 가 보내지 않고 끝낸다. 원격 셸 본문도 같은 이유로 70 이다
+export function depsFailure(deps: Deps[]): RunResult | null {
+  for (const one of deps) {
+    if ("error" in one) return { kind: "unavailable", reason: `원격 준비가 실패했다(종료 코드 ${SETUP_FAILED}). 설정의 remote.deps 폴더 ${one.dir}: ${one.error}` }
+  }
+  return null
+}
+
 // 별칭이 ssh 설정에서 가리키는 실제 호스트. 접속하지 않는다(`ssh -G`). 읽지 못하면 null
 export function sshHostname(alias: string): string | null {
   const done = spawnSync("ssh", ["-G", alias], { encoding: "utf8", timeout: 10_000 })
@@ -444,8 +565,13 @@ export function runRemote(
 ): Promise<RunResult> {
   let body: Buffer
   let files: string[]
+  let deps: Deps[]
   try {
     files = packList(worktree)
+    const sent = new Set(files)
+    deps = depsPlan(worktree, remote.deps, (path) => sent.has(path))
+    const failed = depsFailure(deps)
+    if (failed) return Promise.resolve(failed)
     body = pack(worktree, files)
   } catch (e) {
     return Promise.resolve({ kind: "unavailable", reason: (e as Error).message })
@@ -458,6 +584,7 @@ export function runRemote(
     lockHash: lockHash(worktree),
     gradleHash: gradleHash(worktree, files),
     dir,
+    deps,
   })
   return new Promise((resolve) => {
     const [cmd, ...args] = guard(["ssh", ...SSH_OPTIONS, remote.host, `sh -c ${shq(script)}`])

@@ -233,6 +233,7 @@ test("일반 줄이 PR 줄의 번호, 이름, 실제 PR 을 진행 낱말과 함
 test("PR 줄이 있는 항목만 구현 이후 자동 단계 줄을 숨기고, 자동 상태만 바뀐 것은 지문을 바꾸지 않는다", () => {
   const item = itemOf([entry(1, "저장")])
   assert.equal(hiddenStageLine(item, "3. [ask] 기능 implementation 1/1"), true)
+  assert.equal(hiddenStageLine(item, "3. [auto] 기능 implementation 1/1 (앞 사건: #5 merge)"), true)
   assert.equal(hiddenStageLine(item, "4. 기능 verify: 인수 확인"), true)
   assert.equal(hiddenStageLine(item, "2. 기능 technical-design"), false)
   assert.equal(hiddenStageLine(item, "5. 배포 뒤 확인"), false)

@@ -30,9 +30,9 @@ const NOT_BACKGROUND = /\d*>&\d*-?|&>>?|&&|\|&/g
 const LINE_BREAK = /\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/
 
 const REASON =
-  "orch: `orch wait`(옛 `wait-important`)와 `orca orchestration check --wait` 를 셸의 `&` 나 nohup 으로 띄우지 않는다. " +
+  "orch: `orch wait` 는 없어졌다(옛 `wait-important` 도 같다). `orca orchestration check --wait` 는 셸의 `&` 나 nohup 으로 띄우지 않는다. " +
   "끝나도 완료 알림이 오지 않고 고아 프로세스가 남는다. " +
-  "Bash 도구의 run_in_background 로 `&` 없이 돌린다. orch 코디네이터는 따로 기다리지 않는다. orch loop start 뒤 턴을 끝내면 Orca 가 깨운다."
+  "그 명령은 Bash 도구의 run_in_background 로 `&` 없이 돌린다. orch 코디네이터는 따로 기다리지 않는다. orch loop start 뒤 턴을 끝내면 Orca 가 깨운다."
 
 function backgroundedWait(command: string): boolean {
   // heredoc 본문은 명령이 아니라 입력이라 보지 않는다

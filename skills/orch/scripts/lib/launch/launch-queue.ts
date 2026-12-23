@@ -37,6 +37,8 @@ export type LaunchRequest = {
   resumeDispatch?: string
   item?: string
   stage?: string
+  // 검증 지시서를 등록한 번호(lib/verification/register.ts). 다시 띄울 때 이 번호를 써서 검증이 늘지 않게 한다
+  verification?: string
 }
 
 export type LaunchWait = LaunchRequest & {
@@ -68,6 +70,7 @@ function list(file: string): LaunchWait[] {
           (row.worktree === undefined || typeof row.worktree === "string") &&
           (row.item === undefined || typeof row.item === "string") &&
           (row.stage === undefined || typeof row.stage === "string") &&
+          (row.verification === undefined || typeof row.verification === "string") &&
           (row.distributeNote === undefined || typeof row.distributeNote === "string") &&
           (row.spec === null || typeof row.spec === "string") &&
           Number.isFinite(row.registeredAt),
@@ -85,6 +88,14 @@ function list(file: string): LaunchWait[] {
 
 export function launchWaits(repo: string): LaunchWait[] {
   return list(join(pathOf("queue", repo), "launch-wait.json"))
+}
+
+// 이 띄우기가 쓸 검증 등록 번호. 대기열이 다시 부른 것이면 그 항목의, 같은 지시서가 아직 기다리면 그 항목의 번호다. 번호가 없는 옛 항목은 항목 id 가 번호를 대신한다.
+// admitLaunch 와 deferLaunch 가 REPLAY_ID 를 지우므로 그 앞에서 부른다
+export function verificationNumber(repo: string, spec: string): string {
+  const replay = process.env[REPLAY_ID]
+  const row = launchWaits(repo).find((entry) => (replay ? entry.id === replay : !entry.outcome && entry.command === "launch" && entry.spec === spec))
+  return row?.verification ?? row?.id ?? replay ?? randomUUID()
 }
 
 export function launchClaimActive(row: LaunchWait): boolean {

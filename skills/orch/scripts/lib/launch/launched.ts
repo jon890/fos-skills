@@ -17,6 +17,7 @@
 // 내보내는 것:
 //     recordLaunch   기록을 쓴다. 실패하면 던진다
 //     readLaunch     기록을 읽는다. 없거나 형식이 다르면 null
+//     launchUnreadable  기록 파일은 있는데 읽지 못하면 true
 //     forgetLaunch   기록을 지운다. 없어도 통과한다
 //     launchesAt     그 워크트리를 가리키는 기록 전부. 폴더가 없으면 빈 목록
 //     latestTaskLaunch  같은 Task 의 가장 최근 기록. 영구 이력 도입 전 ready Task 의 호환에 쓴다
@@ -87,6 +88,8 @@ export type Launch = {
   experiment?: string | null
   // 띄울 때 고른 계정 id(model-measurement 설계 「계정 기록」). 시스템 기본은 system-default, null 은 모름. 옛 기록에 없다
   account?: string | null
+  // 검증 지시서를 띄우며 검증을 등록한 번호. 이어하기와 메인 교체도 그대로 넘긴다. 번호 없이 띄운 옛 기록을 이어 띄우면 앞 dispatch 를 적는다
+  verification?: string
 }
 
 const DIR = "launched-workers"
@@ -135,6 +138,7 @@ export function readLaunch(repo: string, dispatch: string): Launch | null {
       ...(invalidStamp || v.invalid_main_guard === true ? { invalid_main_guard: true as const } : stamp ? { main_guard: stamp } : {}),
       ...(typeof v.not_main === "string" ? { not_main: v.not_main } : {}),
       ...(typeof v.work_id === "string" ? { work_id: v.work_id } : {}),
+      ...(typeof v.verification === "string" && v.verification ? { verification: v.verification } : {}),
       ...(typeof v.base === "string" && v.base ? { base: v.base } : {}),
       ...(typeof v.base_commit === "string" && v.base_commit ? { base_commit: v.base_commit } : {}),
     }
@@ -203,6 +207,12 @@ export function readLaunch(repo: string, dispatch: string): Launch | null {
   } catch {
     return null
   }
+}
+
+// 기록 파일은 있는데 읽지 못하거나 형식이 다른가. 기록이 없는 worker 와 구분한다
+export function launchUnreadable(repo: string, dispatch: string): boolean {
+  const file = fileOf(repo, dispatch)
+  return file !== null && existsSync(file) && readLaunch(repo, dispatch) === null
 }
 
 export function forgetLaunch(repo: string, dispatch: string): void {

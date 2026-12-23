@@ -7,6 +7,7 @@ import { join } from "node:path"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import type { TestContext } from "node:test"
 import { notifyUnmatched, recordUnmatched, unmatchedLine, unmatchedRecords, pruneUnmatched } from "./board-unmatched.ts"
+import { followStateFile, setRecord, updateFollowState, type LinkState } from "./board-follow-state.ts"
 import { syncBoard } from "../../loop/steps/board.ts"
 import type { StepContext, StepState } from "../../loop/steps/context.ts"
 import type { RunOptions, RunResult } from "../proc.ts"
@@ -89,6 +90,51 @@ test("사라진 항목·끝난 단계·해당 PR 의 끝난 꼬리표만 기록�
   assert.deepEqual(Object.keys(records).sort(), ["failed", "tag"])
   assert.deepEqual(Object.keys(records.tag), ["71"])
   assert.deepEqual(Object.keys(records.failed), ["70", "71"])
+})
+
+const link = (repo: string, id: string, pr: string, state: LinkState) => updateFollowState(repo, (data) => setRecord(data, id, pr, { state, mergedAt: "", stages: [], notified: null }))
+
+test("제외한 PR 은 못 맞춘 머지로 다시 기록하지 않고, 같은 PR 의 다른 항목과 다른 PR 은 기록한다", (t) => {
+  const repo = fixture(t)
+  link(repo, "a", "70", "ignored")
+  link(repo, "a", "71", "linked")
+  assert.equal(recordUnmatched(repo, { id: "a" }, pending, "70"), null)
+  assert.equal(recordUnmatched(repo, { id: "a" }, pending, "71"), unmatchedLine("a", "71"))
+  assert.equal(recordUnmatched(repo, { id: "b" }, pending, "70"), unmatchedLine("b", "70"))
+  const records = unmatchedRecords(repo)
+  assert.deepEqual([Object.keys(records.a), Object.keys(records.b)], [["71"], ["70"]])
+  const sent: number[] = []
+  notifyUnmatched(repo, "run", (_run, _kind, _text, pr) => {
+    sent.push(Number(pr))
+    return { ok: true as const, id: "sent" }
+  })
+  assert.deepEqual(sent, [71, 70])
+})
+
+test("정리는 이미 제외한 PR 의 남은 기록만 지우고 제외하지 않은 PR 의 기록은 남긴다", (t) => {
+  const repo = fixture(t)
+  for (const pr of ["70", "71"]) recordUnmatched(repo, { id: "a" }, pending, pr)
+  recordUnmatched(repo, { id: "b" }, pending, "70")
+  link(repo, "a", "70", "ignored")
+  link(repo, "a", "71", "held")
+  pruneUnmatched(
+    repo,
+    new Map([
+      ["a", pending],
+      ["b", pending],
+    ]),
+  )
+  const records = unmatchedRecords(repo)
+  assert.deepEqual([Object.keys(records.a), Object.keys(records.b)], [["71"], ["70"]])
+})
+
+test("연결 기록을 읽지 못하면 못 맞춘 머지 기록을 지우지 않고 새 머지도 기록한다", (t) => {
+  const repo = fixture(t)
+  recordUnmatched(repo, { id: "a" }, pending, "70")
+  writeFileSync(followStateFile(repo), "{깨진 글")
+  pruneUnmatched(repo, new Map([["a", pending]]))
+  assert.equal(recordUnmatched(repo, { id: "a" }, pending, "71"), unmatchedLine("a", "71"))
+  assert.deepEqual(Object.keys(unmatchedRecords(repo).a), ["70", "71"])
 })
 
 test("show 는 풀린 기록을 숨기고 파일을 쓰지 않는다", async (t) => {

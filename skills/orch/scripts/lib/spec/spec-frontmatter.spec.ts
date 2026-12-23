@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe } from "node:test"
+import { verifySpec, workSpec } from "../../../tests/fixtures/verification-specs.ts"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { allows, deleteSpecFrontmatter, readSpecFrontmatter, retargetReceivedSpec, specOutputPaths } from "./spec-frontmatter.ts"
 import { artifactInstruction, boardIdOf, branchesOf, experimentOf, featureSpecOf, featureStagesOf, launchBranch, prRowLine, selectionsOf, specInstruction } from "./spec.ts"
@@ -325,6 +326,16 @@ describe("Draft 보류와 Ready 전환", () => {
     assert.equal(errors.length, 1)
     assert.equal(errors[0].line, input.split("\n").findIndex((line) => line.includes("ready_when")) + 1)
     assert.match(errors[0].message, /`merge\.ready_when` 은 `merge\.draft` 가 있을 때만 적는다/)
+  })
+
+  test("독립 검증이 필요한 이유는 work 와 pr 지시서에서만 받고, 빈 이유는 거절한다", () => {
+    assert.equal(readSpecFrontmatter(workSpec("feat/x", "권한을 바꾼다")).format, "frontmatter")
+    assert.equal(readSpecFrontmatter(workSpec("feat/x", "권한을 바꾼다", "pr: 7")).format, "frontmatter")
+    assert.match(errorsOf(workSpec("feat/x", '""'))[0].message, /merge\.verification/)
+    for (const kind of ["verify", "review"]) {
+      const input = verifySpec("pr: 7").replace("kind: verify", `kind: ${kind}`).replace("permissions: []", "merge: {verification: 이유}\npermissions: []")
+      assert.match(errorsOf(input)[0].message, /work 와 pr 지시서에만/, kind)
+    }
   })
 
   test("pr-ready 만 있으면 그 허락 줄에서 거절한다", () => {

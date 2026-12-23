@@ -21,6 +21,8 @@ import { parseArgs } from "../queue/steps/options.ts"
 import { memoryLoopRepo, must, tickCall } from "../../tests/helpers/loop-tick.ts"
 import { BOT, BOT_SETTING, receipt } from "../../tests/fixtures/codex-review.ts"
 import { cancel, putRecord, request } from "../../tests/fixtures/verification-events.ts"
+import { workSpec } from "../../tests/fixtures/verification-specs.ts"
+import type { VerificationEvent } from "../core/verification.ts"
 import { noticeHead } from "../../tests/helpers/notice-head.ts"
 
 const RUN = "run_t"
@@ -1302,6 +1304,57 @@ describe("독립 검증", () => {
     triedBefore(minutesAgo(19))
     assert.match(await once(), /AUTO-MERGE-WAIT #1 독립 검증을 기다린다/)
     assert.deepEqual(queues, [])
+  })
+
+  test("지시서에 독립 검증 칸이 있는 PR 만 같은 틱에 등록해 막고 나머지는 건다", async () => {
+    write(join(repo, "specs", "spec-a.md"), workSpec("feat-1", "위험하다"))
+    spec("specs", "spec-b.md", ["feat-2"])
+    github([pr(1), pr(2)])
+    assert.match(await once(), /AUTO-MERGE-WAIT #1 독립 검증을 기다린다/)
+    assert.deepEqual(queued(), queueArgs("2"))
+    assert.equal(events("VERIFICATION-HOLD").length, 1)
+  })
+
+  test("등록하지 못한 PR 만 빼고 나머지는 건다", async () => {
+    const file = join(repo, "specs", "spec-a.md")
+    write(file, workSpec("feat-1", "위험하다"))
+    spec("specs", "spec-b.md", ["feat-2"])
+    // 같은 지시서를 등록했던 앞 PR 9 의 상태를 GitHub 가 답하지 못한다
+    putRecord(orchFile(), "feat-1", [{ ...request(9), source: "spec", key: file } as VerificationEvent])
+    github([pr(1), pr(2)])
+    assert.match(await once(), /AUTO-MERGE-WAIT #1 독립 검증을 등록하지 못했다/)
+    assert.deepEqual(queued(), queueArgs("2"))
+  })
+
+  test("검증을 맡긴 PR 을 모두 확인하지 못한 틱은 아무것도 걸지 않고, 읽히면 건다", async () => {
+    write(orchFile("queue", "launch-wait.json"), "{")
+    github([pr(1)])
+    assert.match(await once(), /AUTO-MERGE-WAIT 독립 검증을 맡긴 PR 을 확인하지 못해/)
+    assert.deepEqual(queues, [])
+    rmSync(orchFile("queue", "launch-wait.json"))
+    await once()
+    assert.deepEqual(queued(), queueArgs("1"))
+  })
+
+  test("검증 표시가 없는 PR 은 독립 검증 단계를 더하기 전과 같은 호출로 건다", async () => {
+    // 프로세스가 기억하는 조회(현재 사용자 등)를 빈 틱으로 먼저 채운다. 앞서 돈 테스트에 따라 호출 수가 달라지지 않게 한다
+    await once()
+    rmSync(env.GITHUB_MEMORY_CALLS!, { force: true })
+    orcaCalls.length = 0
+    github([pr(1)])
+    await once()
+    assert.deepEqual(queued(), queueArgs("1"))
+    // 단계를 빼고 돌린 틱에서 잰 호출이다
+    assert.deepEqual(
+      memoryCalls(env.GITHUB_MEMORY_CALLS!).map((call) => call.method),
+      ["pulls.list", "repos.currentUser", "repos.requiredChecks", "pulls.viewJson", "pulls.list"],
+    )
+    assert.deepEqual(
+      // 터미널 목록은 앞서 돈 테스트에 따라 부르지 않기도 해서 뺀다
+      orcaCalls.map((args) => args.slice(0, 2).join(" ")).filter((name) => name !== "terminal list"),
+      ["orchestration run-current", "orchestration worker-list", ...Array(3).fill("orchestration check"), "orchestration send"],
+    )
+    assert.equal(threadCalls.length, 1)
   })
 
   test("큐가 검증 때문에 뺀 HEAD 는 검증이 풀리면 한 번 다시 건다", async () => {

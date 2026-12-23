@@ -485,7 +485,8 @@ describe("block-worker-terminal-send", () => {
       assert.equal(v.decision, "deny", command)
       assert.match(v.reason, /term_worker-1/)
       assert.match(v.reason, /orch worker send/)
-      assert.match(v.reason, /orch worker nudge/)
+      assert.match(v.reason, /`orch worker screen term_worker-1`/)
+      assert.doesNotMatch(v.reason, /nudge/)
       // 안내하는 호출은 옮긴 .ts 를 node 로 부르는 꼴이다
       assert.ok(v.reason.includes("`orch worker send --dispatch <id> --body ...`"), v.reason)
       assert.doesNotMatch(v.reason, /\.py\b/)
