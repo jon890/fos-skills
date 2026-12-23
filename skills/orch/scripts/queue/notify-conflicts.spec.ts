@@ -780,6 +780,32 @@ describe("계약 머리 자동 합치기", () => {
     )
   })
 
+  for (const [label, during] of [
+    ["로컬 워크트리에 커밋하지 않은 변경이 있으면", false],
+    ["합치기 명령이 도는 사이 worker 가 고치기 시작하면", true],
+  ] as const) {
+    test(`${label} push 하지 않고 worker 에게 알린다`, async () => {
+      const path = setupConflict()
+      const edit = () => writeFileSync(join(path, "c.txt"), "고치는 중\n")
+      let resolved = 0
+      contracts("printf '1\\nboth\\n3\\n' > a.txt && git add a.txt")
+      mergeResult = (cwd) => {
+        resolved += 1
+        edit()
+        writeFileSync(join(cwd, "a.txt"), "1\nboth\n3\n")
+        const added = runGit(["git", "add", "a.txt"], { cwd })
+        assert.equal(added.code, 0, added.stderr)
+        return { code: 0, stdout: "" }
+      }
+      if (!during) edit()
+      const r = await notify()
+      assert.match(r.stdout, /^CONTRACT-MERGE-FAIL 7 로컬 워크트리에 커밋하지 않은 파일 1개가 있다/m, r.both)
+      assert.equal(resolved, during ? 1 : 0)
+      assert.equal(sent().length, 1)
+      assert.equal(git(repo, "ls-remote", "origin", "refs/heads/feat").split("\t")[0], git(repo, "rev-parse", "feat"))
+    })
+  }
+
   test("명령이 풀지 못하면 CONTRACT-MERGE-FAIL 을 내고 지금처럼 worker 에게 알린다", async () => {
     setupConflict()
     contracts("echo 본문 충돌이 남았다; exit 1")

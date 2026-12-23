@@ -19,6 +19,7 @@
 //   6. `git commit --no-verify -m <메시지>` 뒤 `git push --no-verify origin HEAD:refs/heads/<브랜치>`. 강제 push 는 하지 않는다.
 //      그 사이 브랜치가 움직였으면 push 가 거부되어 failed 다. 훅을 건너뛰는 것은 임시 워크트리에 생성물이 없어 저장소 훅이 실패할 수 있어서다.
 //      합친 결과의 검증은 PR CI 가 맡는다
+//      push 바로 앞에서 beforePush 를 부른다. 이유를 내면 push 하지 않고 failed 다. 합치기 명령이 도는 사이 worker 가 고치기 시작했는지 부르는 쪽이 본다
 //   pushed 의 head 는 push 한 merge 커밋 SHA 다.
 //
 // 머지 큐의 통합 테스트 기록과 리뷰 판정은 이 merge 커밋을 「base 합치기」 로 받아들인다(lib/pr/feature-evidence.ts 의 baseMergesOnly 에 resolved 로 paths 를 준다).
@@ -54,7 +55,7 @@ function tail(text: string): string {
   return text.trimEnd().split("\n").slice(-20).join("\n")
 }
 
-export function mergeContracts(repo: string, target: ContractTarget, settings: ContractSettings): ContractMerge {
+export async function mergeContracts(repo: string, target: ContractTarget, settings: ContractSettings, beforePush: () => string | null | Promise<string | null>): Promise<ContractMerge> {
   const dir = mkdtempSync(join(tmpdir(), "orch-contract-"))
   let added = false
   try {
@@ -88,6 +89,8 @@ export function mergeContracts(repo: string, target: ContractTarget, settings: C
     const commit = git(dir, ["commit", "--no-verify", "-m", message])
     if (commit.code !== 0) return { kind: "failed", reason: `merge 커밋을 만들지 못했다: ${commit.stderr.trim()}`, output }
     const head = git(dir, ["rev-parse", "HEAD"]).stdout.trim()
+    const held = await beforePush()
+    if (held !== null) return { kind: "failed", reason: held, output }
     const push = git(dir, ["push", "--no-verify", "origin", `HEAD:refs/heads/${target.branch}`])
     if (push.code !== 0) return { kind: "failed", reason: `push 가 거부됐다: ${tail(push.stderr).split("\n").pop() ?? ""}`, output }
     return { kind: "pushed", head, output }

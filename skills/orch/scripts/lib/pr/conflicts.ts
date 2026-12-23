@@ -18,6 +18,8 @@
 //   resolveConflict   먼저 계약 머리 자동 합치기(lib/pr/contract-merge.ts)를 본다. config.json 의 contracts 절이 있고, 같은 저장소 PR 이고,
 //                     충돌 파일이 모두 contracts.paths 에 맞으면 합쳐 push 하고 `CONTRACT-MERGED <PR> <새 HEAD 앞 8자리>` 를 낸 뒤 skip 이다.
 //                     새 HEAD 를 다음 실행이 다시 본다. 합치지 못하면 `CONTRACT-MERGE-FAIL <PR> <이유>` 를 내고 아래처럼 worker 에게 보낸다.
+//                     브랜치의 로컬 워크트리에 PR 에 없는 변경이 있거나 그 상태를 읽지 못해도 합치지 않는다. worker 의 push 가 거절되지 않게
+//                     합치기 전과 push 바로 앞에서 본다(lib/pr/local-work.ts 의 localWorkHold).
 //                     dryRun 이면 `CONTRACT-MERGE <PR> 합칠 것` 만 내고 skip 이다.
 //                     그다음 찾은 worker 에게 보내고 결과를 낸다. 보내는 방법과 send-to-worker 종료 코드의 분류는
 //                     notify-conflicts.ts 머리 주석의 표가 원본이다. 그 명령의 줄은 out 으로, 이유 줄은 stderr 로 같은 문구로 낸다.
@@ -41,7 +43,9 @@ import { fire } from "../coordinator/events.ts"
 import type { FireContext } from "../coordinator/events.ts"
 import { loadConfig } from "../config.ts"
 import { contractSettings, mergeContracts, onlyContracts } from "./contract-merge.ts"
+import type { ContractMerge } from "./contract-merge.ts"
 import { conflicts, git } from "../git.ts"
+import { localWorkHold } from "./local-work.ts"
 import { oneLine } from "../output.ts"
 import type { RunOptions } from "../proc.ts"
 import { splitNext } from "../help/next.ts"
@@ -298,7 +302,10 @@ export async function resolveConflict(args: {
       out(`CONTRACT-MERGE ${number} 합칠 것: ${files.join(", ")}`)
       return { kind: "skip" }
     }
-    const merged = mergeContracts(repo, { number, branch: pr.headRefName, head: pr.headRefOid, base, baseSha }, contracts)
+    const localHold = () => localWorkHold(repo, pr.headRefName, pr.headRefOid)
+    const held = localHold()
+    const merged: ContractMerge =
+      held === null ? await mergeContracts(repo, { number, branch: pr.headRefName, head: pr.headRefOid, base, baseSha }, contracts, localHold) : { kind: "failed", reason: held, output: "" }
     if (merged.kind === "pushed") {
       out(`CONTRACT-MERGED ${number} ${merged.head.slice(0, 8)}`)
       if (merged.output) out(`  ${merged.output.replaceAll("\n", "\n  ")}`)
