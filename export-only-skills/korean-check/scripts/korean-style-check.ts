@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 한국어 표기 정책 검사 — 금지어를 찾고, 인라인 `+` 연결은 경고로 알린다.
 //
-// 금지어 목록의 단일 소스는 이 스킬의 `references/korean-style.md` 의 「어색한 말 매핑 표」다.
+// 금지어 목록의 단일 소스는 `references/korean-style.md` 의 「어색한 말 매핑 표」다.
 // 별도 데이터 파일을 두지 않는다. 검사기가 쓰는 정보는 그 표의 부분집합이라,
 // 사본을 만들면 원본과 갈라지는 문제만 되돌아온다.
 // 다른 위치의 표를 쓰려면 `KOREAN_STYLE_RULES` 로 경로를 준다.
@@ -18,6 +18,10 @@
 // 표 행, 링크 정의 줄, 링크 대상 URL, 자동 링크 URL 이 여기 해당한다.
 // 제목은 검사한다. 제목에 쓴 금지어도 본문과 같은 무게로 읽힌다.
 // 산술식은 제외 목록에 없다. `GPU 수 × (A + B)` 처럼 코드 스팬으로 감싸면 빠진다.
+// 링크는 문구를 검사하고 URL 만 뺀다. 파일 경로와 한 줄 HTML 주석은 빼지 않는다. 기호 검사가 빼는 것은 check-readability.ts 머리말에 있다.
+//
+// 발견 줄에는 걸린 말과 권장 표현이 함께 나온다. 오탐일 때 할 일(FALSE_POSITIVE_HINT)은 stderr 에 한 번 덧붙인다.
+// 저장소마다 두는 예외 파일은 둘이다. 형식과 쓰는 곳은 README.md 의 「검사에서 빼는 것」 에 있다.
 //
 // 종료 코드 — CI 와 스크립트가 실패로 잡을 수 있게 결과를 코드로도 낸다.
 //
@@ -29,13 +33,32 @@
 // 편집 직후 자동 검사 (settings.json 은 머신 로컬이라 추적하지 않으므로 여기 남긴다).
 // 하네스 설정의 PostToolUse 훅에 `node <이 파일 경로> --hook` 을 걸면 .md 를 쓸 때마다 검사한다.
 // Claude Code 의 예시는 README.md 의 「훅 설정」이 소유한다.
+// 훅은 편집 도구가 파일을 바꿨을 때만 돈다. Bash 의 heredoc, sed, Python 으로 만든 파일은 훅을 거치지 않는다.
 // --hook 은 파일을 통째로 검사한 뒤, git diff HEAD 에서 더하거나 바꾼 줄의 발견만 알린다. 가독성 발견도 같은 범위로 나눈다.
 // 가독성 실패에 붙는 제안 줄도 그 발견과 같은 줄로 묶이고, 건수에는 넣지 않는다.
 // 에이전트 지침 문서에서 낫표와 가운뎃점을 경고로 낮추는 규칙은 check-readability.ts 가 그대로 적용한다.
 // 손대지 않은 줄의 발견은 건수 한 줄로만 알린다. 추적하지 않는 파일은 모든 줄이 이번 변경이다.
 // git 저장소 밖이거나 diff 를 구하지 못하면 파일 전체를 알린다. 줄 범위는 check-diff.ts 의 --base HEAD 와 같다.
 // 상대 경로는 프로세스의 현재 폴더 기준으로 절대 경로로 바꾼 뒤 git 에 넘긴다. 작업 폴더만 바꾸고 원 경로를 넘기면 경로가 두 번 붙는다.
-// 알리는 줄의 계약은 references/markdown-readability.md 의 「훅이 알리는 줄」이 소유한다.
+//
+// 매핑 표를 고칠 때
+//
+// - 표는 검사기가 실패로 막는 유일한 목록이다. 누가 봐도 어색한 음차, 비유어, 지어낸 번역어만 넣고, 애매하면 넣지 않는다.
+//   평범한 우리말은 넣지 않는다. 영어 원어는 금지어가 아니라 원어 열에 적는다. 검사기는 첫 열과 권장 열만 읽는다.
+// - 한국어 금지어는 조사가 붙은 형태를 잡으려고 부분 문자열로 찾는다. 다른 낱말까지 걸리면 활용형이나 구절로 등록한다.
+//   `판`, `정점` 은 `판단`, `수정점검` 까지 걸려 등록하지 않는다. 버전 뜻의 `판` 은 `판을`, `판 번호` 같은 구절로 등록한다.
+//   `서는` 은 `문서는` 까지 걸려 `서는 화면` 처럼 구절로, `이 선다` 처럼 조사까지 붙여 등록한다.
+//   `잇다` 의 과거형은 `설정이었다` 가 걸려 `을 이었` 처럼 목적어 조사까지 붙였다. `잇따라`, `이어서` 는 걸리지 않는다.
+//   `기계` 는 `기계 학습` 때문에 `기계가`, `기계로`, `기계적` 만 등록한다.
+//   `새다` 는 `새 파일`, `밤새는` 과 겹치지 않는 활용형만 등록한다. `새는`, `새면`, `새고` 는 일부러 넣지 않았다(2026-12-18).
+//   `가르치다`, `갈라지다` 는 활용형이 겹치지 않게 `가르치` 나 `갈라` 단독을 등록하지 않았다.
+//   `닿` 은 다른 뜻의 낱말이 사실상 없어 조각 하나로 모든 활용형을 잡는다(2026-12-17).
+// - 다른 뜻의 합성어가 걸리면 COMPOUND_ALLOW 에, 금지어 앞에 글자가 붙는 합성어가 걸리면 금지어의 첫 글자를 WORD_START_PREFIXES 에 더한다.
+//   앞에 붙은 합성어까지 잡아야 하는 말(`시험` 의 `재시험`)은 첫 글자를 더하지 않는다.
+//   한 저장소에만 있는 고유명사는 COMPOUND_ALLOW 가 아니라 그 저장소의 .claude/korean-check-allow.txt 에 적는다.
+// - `표` 와 `칸` 은 문서 표에도 써서 표에 올리지 않는다. DB 의 table 과 column 을 옮긴 쓰임만 DB_CONTEXT_PATTERNS 로 막는다.
+//   `표를 만들`, `표를 지우` 는 문서 표를 다루는 문장에도 흔해 등록하지 않았다.
+// - 금지어나 패턴을 바꾸면 막는 표본과 통과하는 표본을 테스트에 함께 넣는다.
 //
 // 이 파일은 명령으로 실행될 때만 스스로 돈다.
 
@@ -109,6 +132,9 @@ const ALLOW_MIN_LENGTH = 2
 export const WORD_START_PREFIXES = ["판", "날", "손", "거", "걸", "서", "갈", "실", "잇", "걷", "가르", "가를", "가름"]
 
 const CODE_PLACEHOLDER = "\x00"
+
+// 금지어가 걸렸을 때 한 번 덧붙이는 안내. 코드 스팬은 두 검사기 모두 보지 않는다
+export const FALSE_POSITIVE_HINT = "오탐(고유명사, 인용)이면 그 글자를 백틱으로 감싼다. 여러 문서에 나오는 이름은 저장소의 .claude/korean-check-allow.txt 에 한 줄로 적는다(파일 검사에만 적용)."
 
 // Python 의 \s 와 같은 공백 글자(정규식 문자 클래스의 안쪽)
 const SPACE = PY_SPACE.slice(1, -1)
@@ -225,7 +251,7 @@ function tableRows(rules: string): { terms: string[]; advice: string }[] {
 }
 
 // 금지어마다 매핑 표의 권장 열 글을 붙인다. 권장 열이 빈 행의 금지어는 넣지 않는다.
-// check-diff 의 --staged 가 커밋을 거절할 때 금지어 옆에 보일 글이다. 발견 줄의 형식은 바꾸지 않는다.
+// 발견 줄이 이 글을 보인다. 이 저장소 밖의 등록 전 훅도 이 함수와 rulesPath 를 import 하므로 이름을 바꾸지 않는다.
 export function loadAdvice(rules: string): Map<string, string> {
   const advice = new Map<string, string>()
   for (const row of tableRows(rules)) if (row.advice) for (const term of row.terms) advice.set(term, row.advice)
@@ -403,7 +429,7 @@ function pyRepr(text: string): string {
 }
 
 // 한 파일을 검사해 (위반 줄 목록, 경고 줄 목록) 을 반환한다.
-export function scan(path: string, matchers: Matcher[]): [string[], string[]] {
+export function scan(path: string, matchers: Matcher[], advice: Map<string, string> = new Map()): [string[], string[]] {
   const found: string[] = []
   const warnings: string[] = []
   let inFront = false
@@ -446,7 +472,7 @@ export function scan(path: string, matchers: Matcher[]): [string[], string[]] {
 
     for (const [term, search] of matchers) {
       const match = search(line)
-      if (match) found.push(describe(path, n, raw, term, match, "korean-style 매핑 표의 권장 표현으로"))
+      if (match) found.push(describe(path, n, raw, term, match, advice.has(term) ? `권장: ${advice.get(term)}` : "다른 말로 바꾼다"))
     }
     for (const [term, pattern] of DB_CONTEXT_PATTERNS) {
       if (term !== "DB 표" && !DB_WORD.test(withSpans)) continue
@@ -474,6 +500,7 @@ function sameFile(a: string, b: string): boolean {
 // 검사는 끝까지 돌린다. 첫 파일에서 멈추면 나머지 위반이 안 보인다.
 export function check(paths: string[], rules: string, matchers: Matcher[]): number {
   let status = 0
+  const advice = loadAdvice(rules)
   for (const path of paths) {
     // 없는 경로를 건너뛰고 0 으로 끝내면 오타 난 경로가 통과로 보인다.
     if (!isFile(path)) {
@@ -486,10 +513,12 @@ export function check(paths: string[], rules: string, matchers: Matcher[]): numb
     // 규칙 파일 자신은 건너뛴다 — 매핑 표가 곧 금지어 목록이라 전부 위반으로 잡힌다.
     if (isFile(rules) && sameFile(path, rules)) continue
 
-    const [found, warnings] = scan(path, matchers)
+    const [found, warnings] = scan(path, matchers, advice)
     if (found.length || warnings.length) write(1, `${[...found, ...warnings].join("\n")}\n`)
     if (found.length) status = Math.max(status, 1)
   }
+  // 안내는 stderr 에 둔다. stdout 은 발견 줄만 내야 호출한 쪽이 그대로 읽는다
+  if (status === 1) write(2, `${FALSE_POSITIVE_HINT}\n`)
   return status
 }
 
@@ -579,7 +608,7 @@ export function runHook(input: string, rules: string, matchers: Matcher[]): obje
   if (typeof target !== "string" || !target.endsWith(".md") || !isFile(target)) return null
   if (isFile(rules) && sameFile(target, rules)) return null
 
-  const [found, warnings] = scan(target, matchers)
+  const [found, warnings] = scan(target, matchers, loadAdvice(rules))
   // 가독성 실패는 금지어 뒤, 경고는 금지어 검사기의 경고 뒤에 둔다. 실패부터 읽히게 하려는 것이다
   const readable = checkReadability(target)
   const failed = readable.filter(isFailure)
@@ -587,7 +616,8 @@ export function runHook(input: string, rules: string, matchers: Matcher[]): obje
   const rows = hookRows(target, [...found, ...failed.flatMap((f) => findingRows(f)), ...warnings, ...rest.flatMap((f) => findingRows(f))])
   if (!rows) return null
 
-  const context = "한국어 표기 정책 점검 — 방금 편집한 파일에서 발견했다. 금지어와 실패는 지금 고치고(제안 줄이 있으면 참고한다), 경고는 문맥을 보고 판단한다.\n" + rows.join("\n")
+  const context =
+    `한국어 표기 정책 점검 — 방금 편집한 파일에서 발견했다. 금지어와 실패는 지금 고치고(제안 줄이 있으면 참고한다), 경고는 문맥을 보고 판단한다. ${FALSE_POSITIVE_HINT}\n` + rows.join("\n")
   return { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: context } }
 }
 

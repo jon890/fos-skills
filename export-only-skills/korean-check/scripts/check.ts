@@ -10,11 +10,11 @@
 //   node check.ts --diff [<기준>] [-- <파일.md>...]
 //                                          git diff 로 더한 줄의 발견만 판정한다.
 //                                          기준 기본값은 HEAD. 인자와 출력은 check-diff.ts 가 소유한다
-//   node check.ts --staged                 커밋 훅용. 스테이징한 .md 의 더한 줄만 판정하고 금지어마다 권장 표현을 붙인다.
+//   node check.ts --staged                 커밋 훅용. 스테이징한 .md 의 더한 줄만 판정한다.
 //                                          HEAD 의 .md 에 같은 줄이 있으면 옮기거나 복사한 줄로 보고 판정에서 뺀다.
 //                                          짝이 되는 HEAD 줄에 이미 있던 발견도 빼 따로 알린다.
 //                                          발견이 없으면 아무것도 내지 않는다. 동작과 출력은 check-diff.ts 가 소유한다
-//   node check.ts --where                  이 스킬 디렉터리 경로를 낸다
+//   node check.ts --where                  korean-check 폴더 경로를 낸다
 //
 // 종료 코드:
 //   0  통과. 경고만 있어도 0 이다
@@ -127,7 +127,7 @@ export function main(argv: string[]): number {
       rmSync(tmpdir, { recursive: true, force: true })
     }
 
-    if (status === 0) write(1, "표기 검사 통과: 문자열. 의미 점검은 별도\n")
+    if (status === 0) write(1, "표기 검사 통과: 문자열\n")
     return status
   }
 
@@ -152,7 +152,7 @@ export function main(argv: string[]): number {
   worst(runScript(STYLE, argv).code)
   worst(runScript(READABILITY, argv).code)
 
-  if (status === 0) write(1, `표기 검사 통과: ${argv.length}개 파일. 의미 점검은 별도\n`)
+  if (status === 0) write(1, `표기 검사 통과: ${argv.length}개 파일\n`)
   return status
 }
 

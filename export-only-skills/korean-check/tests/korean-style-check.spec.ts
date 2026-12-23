@@ -625,13 +625,14 @@ describe("종료 코드와 옵션", () => {
 
 describe("훅 모드", () => {
   const hook = (payload: unknown, env?: NodeJS.ProcessEnv) => style(["--hook"], { input: typeof payload === "string" ? payload : JSON.stringify(payload), env })
-  const intro = "한국어 표기 정책 점검 — 방금 편집한 파일에서 발견했다. 금지어와 실패는 지금 고치고(제안 줄이 있으면 참고한다), 경고는 문맥을 보고 판단한다.\n"
+  const intro =
+    "한국어 표기 정책 점검 — 방금 편집한 파일에서 발견했다. 금지어와 실패는 지금 고치고(제안 줄이 있으면 참고한다), 경고는 문맥을 보고 판단한다. 오탐(고유명사, 인용)이면 그 글자를 백틱으로 감싼다. 여러 문서에 나오는 이름은 저장소의 .claude/korean-check-allow.txt 에 한 줄로 적는다(파일 검사에만 적용).\n"
 
   test("발견이 있어도 0 이고 JSON 한 줄을 낸다", () => {
     const path = write(join(tempDir(), "a.md"), "# 장애를 트리아지한다\n")
     const done = hook({ tool_input: { file_path: path } })
     assert.equal(done.code, 0)
-    const ctx = `${intro}${path}:1: 금지어 "트리아지" (열 7, 걸린 글자 "트리아지") — korean-style 매핑 표의 권장 표현으로`
+    const ctx = `${intro}${path}:1: 금지어 "트리아지" (열 7, 걸린 글자 "트리아지") — 권장: 분류, 분류 작업`
     assert.equal(done.stdout, `{"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": ${JSON.stringify(ctx)}}}\n`)
   })
   test("금지어와 경고가 함께 있으면 금지어 줄 뒤에 경고 줄이 온다", () => {
@@ -706,7 +707,7 @@ describe("훅 모드", () => {
     const done = hook({ tool_input: { file_path: path } })
     assert.equal(done.code, 0)
     const rows = rowsOf(done.stdout)
-    assert.equal(rows[0], `${path}:1: 금지어 "트리아지" (열 5, 걸린 글자 "트리아지") — korean-style 매핑 표의 권장 표현으로`)
+    assert.equal(rows[0], `${path}:1: 금지어 "트리아지" (열 5, 걸린 글자 "트리아지") — 권장: 분류, 분류 작업`)
     assert.equal(rows.length, 1)
   })
   // 편집 훅 하나로 가독성 검사기의 발견도 알린다. 바꾼 줄 범위와 기존 줄 건수는 금지어와 같다
