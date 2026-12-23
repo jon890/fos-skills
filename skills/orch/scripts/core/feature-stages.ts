@@ -227,7 +227,7 @@ export function featureMergePlan(item: BoardItem, steps: BoardStep[], source: st
   if (!owner || owner.stages.length !== owner.owned.size) return null
   const { covered, stages } = owner
   const discover = typeof source === "string" && !item.feature && stages.some((stage) => stage.name === "spec")
-  const specs = [...new Set(files.filter((file) => /^docs\/features\/[^/]+\/spec\.md$/.test(file)))]
+  const specs = [...new Set(files.filter((file) => /^docs\/features\/.+\/spec\.md$/.test(file)))]
   return {
     ...advanceLines(steps, covered, stages),
     // 설계 단계를 끝내는 머지인가. PR 나눔 표를 읽을지 정한다(lib/board/feature-advance.ts)
