@@ -8,6 +8,25 @@ import { ask, board, cards, DECISION, idOf, relay, relays, relayWorld, sent, sub
 import { bodyOf } from "../../tests/helpers/send-orca-fake.ts"
 
 describe("원격 인스턴스의 질문을 맥에서 답한다", () => {
+  test("--answer 뒤에 답 없이 다른 옵션이 오면 옵션 이름을 답으로 저장하지 않고 사용법 오류로 끝낸다", async () => {
+    const w = await relayWorld()
+    const id = idOf((await ask(w)).stdout)
+    ok(await syncA(w))
+    const refused = await relay(w.a, "answer", id, "--answer", "--followup")
+    assert.equal(refused.status, 2, `${refused.stdout}${refused.stderr}`)
+    assert.equal(relays(w.a)[0].answer, undefined)
+  })
+
+  test("`--` 로 시작하는 답을 --answer 로 주면 원문 그대로 저장되고 원격의 worker 에게 전해진다", async () => {
+    const w = await relayWorld()
+    const id = idOf((await ask(w)).stdout)
+    ok(await syncA(w))
+    ok(await relay(w.a, "answer", id, "--answer", "--long 으로 간다"))
+    ok(await syncB(w))
+    assert.equal(relays(w.b)[0].answer, "--long 으로 간다")
+    assert.match(bodyOf(sent(w).at(-1)!), /--long 으로 간다/)
+  })
+
   test("질문을 보내면 맥에 승인 카드가 뜨고, 맥의 답이 원격의 worker 에게 전해진다", async () => {
     const w = await relayWorld()
     const asked = await ask(w)

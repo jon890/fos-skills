@@ -24,6 +24,7 @@ import {
   type Context,
 } from "./multi-mac-policy.ts"
 import { offline, POLICY, REPO_CONFIG } from "../../../tests/fixtures/multi-mac.ts"
+import { withFull } from "../orca.ts"
 
 function ctx(over: Partial<Context> = {}): Context {
   return {
@@ -41,6 +42,30 @@ function ctx(over: Partial<Context> = {}): Context {
 // ssh 의 실제 접속 호스트는 tests/fixtures/multi-mac.ts 의 `ssh -G` 흉내가 답한다. 이 맥의 ~/.ssh/config 는 읽지 않는다
 const shell = (command: string, over: Partial<Context> = {}) => offline(() => judgeShell(command, ctx(over)))
 const allowed = (command: string, over: Partial<Context> = {}) => shell(command, over).allow
+
+// orch 가 Orca 에 넘기는 꼴(withFull)을 orca 래퍼와 같은 방식으로 판정한다
+describe("multi-mac-policy 와 `-` 로 시작하는 글", () => {
+  const judged = (...rest: string[]) => {
+    const argv = withFull(["orchestration", "send", "--on", "peer-mac", "--to", "term_peer", ...rest])
+    return offline(() => judgeOrca(orcaCall(argv.map((text) => ({ text, dynamic: false }))), ctx()))
+  }
+
+  for (const body of ["--long 은 긴 출력이다", "- 첫 항목\n- 둘째 항목", "--on"]) {
+    test(`본문이 ${JSON.stringify(body.split(" ")[0].split("\n")[0])} 로 시작해도 등록한 상대에게 보낼 수 있다`, () => {
+      assert.deepEqual(judged("--subject", body, "--body", body), { allow: true })
+    })
+  }
+
+  test("`-` 로 시작하는 본문에 비공개 낱말이 있으면 막는다", () => {
+    const verdict = judged("--body", "-- secretword 를 알려 준다")
+    assert.equal(verdict.allow, false)
+    assert.match(verdict.allow ? "" : verdict.reason, /`--body` 에 비공개 낱말/)
+  })
+
+  test("허용하지 않은 옵션은 `--이름=값` 꼴이어도 막는다", () => {
+    for (const extra of [["--body-file=-"], ["--payload={}"]]) assert.equal(judged(...extra).allow, false, extra[0])
+  })
+})
 
 describe("multi-mac-policy 셸 명령 판정", () => {
   test("상대 맥의 조회와 실행은 막는다", () => {

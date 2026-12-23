@@ -30,6 +30,7 @@ before(() => {
     { args: ["stale-and-error"], stdout: "stdout 오류", stderr: "STALE-BUNDLE orch: 옛 설치본\nstderr 오류", code: 1 },
     { args: ["notok"], stdout: JSON.stringify({ ok: false, error: { code: "nope", message: "거부" } }) },
     { args: ["noresult"], stdout: JSON.stringify({ ok: true }) },
+    { args: ["refused"], stdout: JSON.stringify({ ok: false, error: { code: "invalid_argument", message: "Unknown flag --long" } }, null, 2), code: 1 },
     { args: ["pretty"], stdout: JSON.stringify({ ok: true, result: { a: 1 } }, null, 2) },
   ])
   process.env.ORCA = fake.path
@@ -76,12 +77,49 @@ describe("orca", () => {
   })
 })
 
+describe("orcaJson 의 실패 이유", () => {
+  test("Orca 의 오류 코드와 이유를 맨 앞에 두어 여러 줄 본문 뒤에서 잘리지 않고, 보낸 글도 그대로 남는다", () => {
+    const got = orcaJson(["refused", "--body", "첫 줄\n둘째 줄"])
+    assert.equal(got.ok, false)
+    const error = got.ok ? "" : got.error
+    assert.equal(error.split("\n")[0], "invalid_argument: Unknown flag --long. orca refused --body 첫 줄")
+    assert.match(error, /둘째 줄 가 종료 코드 1 로 끝났다: /)
+  })
+})
+
 describe("withFull", () => {
   test("orchestration 명령에만 --full 을 한 번 붙인다", () => {
     assert.deepEqual(withFull(["orchestration", "worker-show", "--dispatch", "d"]), ["orchestration", "worker-show", "--dispatch", "d", "--full"])
     assert.deepEqual(withFull(["orchestration", "check", "--full", "--json"]), ["orchestration", "check", "--full", "--json"])
     assert.deepEqual(withFull(["terminal", "list"]), ["terminal", "list"])
     assert.deepEqual(withFull([]), [])
+  })
+
+  test("`-` 로 시작하는 제목, 본문, 질문, 선택지는 `--이름=값` 한 인자로 합친다", () => {
+    assert.deepEqual(withFull(["orchestration", "send", "--subject", "--long 은", "--body", "- 첫 항목", "--to", "run:r"]), [
+      "orchestration",
+      "send",
+      "--subject=--long 은",
+      "--body=- 첫 항목",
+      "--to",
+      "run:r",
+      "--full",
+    ])
+    assert.deepEqual(withFull(["orchestration", "ask", "--question", "-x 를 켤까", "--options", "--on,--off", "--full"]), [
+      "orchestration",
+      "ask",
+      "--question=-x 를 켤까",
+      "--options=--on,--off",
+      "--full",
+    ])
+  })
+
+  test("본문이 `--full` 이어도 본문으로 남고 --full 옵션을 따로 붙인다", () => {
+    assert.deepEqual(withFull(["orchestration", "reply", "--id", "m", "--body", "--full"]), ["orchestration", "reply", "--id", "m", "--body=--full", "--full"])
+  })
+
+  test("`-` 로 시작하지 않는 글은 두 인자 그대로 둔다", () => {
+    assert.deepEqual(withFull(["orchestration", "send", "--body", "본문 --long", "--full"]), ["orchestration", "send", "--body", "본문 --long", "--full"])
   })
 
   test("orca 도 orchestration 명령에 --full 을 붙인다", () => {

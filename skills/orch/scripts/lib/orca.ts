@@ -14,6 +14,11 @@
 // resource, thread_id, created_at, run_id)을 빼며 본문을 200자로 자른다. orch 는 전체 기록의 키를 읽으므로
 // orchestration 명령에는 늘 withFull 로 --full 을 붙인다. 붙이지 않으면 값이 빈 채로 판정이 엇나간다
 // (띄운 worker 의 단계를 읽지 못해 abandon 하고 다시 띄우거나, 살아 있는 dispatch 를 끝난 것으로 본다).
+//
+// 제목, 본문, 질문처럼 자유로운 글은 무엇으로 시작하든 값으로 넘어가야 한다. Orca(1.4.320)는 `--` 로 시작하는 다음 인자를
+// 값이 아니라 옵션으로 읽어 `Unknown flag` 로 거절한다. 원격 인스턴스 경계 판정(lib/distribution/multi-mac-policy.ts 의 orcaCall)은
+// `-` 하나로 시작하는 다음 인자도 값으로 읽지 않는다. 그래서 값이 `-` 로 시작하면 `--이름=값` 한 인자로 합치고,
+// 그 밖의 값은 두 인자 그대로 둔다. 부르는 쪽은 늘 두 인자로 적고 withFull 이나 orca() 를 거친다.
 
 import { resolve, sep } from "node:path"
 import { shQuote } from "./py.ts"
@@ -26,13 +31,29 @@ export function orcaBin(): string {
   return process.env.ORCA || "orca"
 }
 
-// orchestration 명령이면 --full 을 붙인 인자를 낸다. 실행 파일을 뺀 인자를 받는다. 이미 있으면 그대로 둔다
-export function withFull(args: string[]): string[] {
-  if (args[0] !== "orchestration" || args.includes("--full")) return args
-  return [...args, "--full"]
+// 값이 자유로운 글인 Orca 옵션
+const TEXT_OPTIONS: ReadonlySet<string> = new Set(["--subject", "--body", "--question", "--options"])
+
+function joinDashText(args: string[]): string[] {
+  const out: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    if (TEXT_OPTIONS.has(args[i]) && args[i + 1]?.startsWith("-")) out.push(`${args[i]}=${args[++i]}`)
+    else out.push(args[i])
+  }
+  return out
 }
 
-export function orca(args: string[], opts?: RunOptions): RunResult {
+// Orca 에 넘길 꼴로 고친다. 실행 파일을 뺀 인자를 받는다. `-` 로 시작하는 글은 합치고(머리 주석),
+// orchestration 명령에는 --full 을 한 번 붙인다
+export function withFull(args: string[]): string[] {
+  const joined = joinDashText(args)
+  if (joined[0] !== "orchestration" || joined.includes("--full")) return joined
+  return [...joined, "--full"]
+}
+
+export function orca(given: string[], opts?: RunOptions): RunResult {
+  // 아래의 --from, --run 확인이 `-` 로 시작하는 글을 옵션으로 읽지 않게 먼저 합친다
+  const args = joinDashText(given)
   const previous = process.env.ORCA_TERMINAL_HANDLE
   const call = steerRunCurrent(args, opts)
   const done = run([orcaBin(), ...withFull(call.args)], call.opts)
@@ -226,6 +247,13 @@ function brief(text: string): string {
   return line.length > 500 ? `${line.slice(0, 500)}...` : line
 }
 
+// Orca 오류 봉투의 `code: message` 한 줄. 봉투가 아니면 빈 문자열이다
+function errorHead(envelope: unknown): string {
+  const error = objectOr(objectOr(envelope).error)
+  const parts = [error.code, error.message].filter((part): part is string => typeof part === "string" && part !== "")
+  return parts.join(": ").replace(/\s+/g, " ")
+}
+
 // --json 을 붙여 부르고 응답 봉투의 result 를 data 로 낸다. 봉투 전체가 아니다.
 // 시간 초과여도 온전한 ok: true 와 result 가 있으면 성공이다. 그 밖의 비정상 종료는 실패이며,
 // 시간 초과 실패에는 재조회 판단용 timedOut 을 붙인다. 종료 코드 124 만으로 시간 초과를 추측하지 않는다.
@@ -234,6 +262,9 @@ export function orcaJson<T>(args: string[], opts?: RunOptions): { ok: true; data
   const command = `orca ${args.join(" ")}`
   const { done, envelope, parsed } = readEnvelope(args, opts)
   const envelopeObject = parsed && isObject(envelope) ? envelope : null
+  // 이유가 보낸 글 뒤에만 있으면 첫 줄이나 앞부분만 보는 호출자에게 잘린다. Orca 의 코드와 메시지는 맨 앞에도 둔다
+  const head = errorHead(envelope)
+  const lead = head ? `${head}. ` : ""
   const rejected = !done.timedOut && envelopeObject?.ok === false && objectOr(envelopeObject.error).code !== "agent_session_operation_unknown"
   const completed = done.timedOut && envelopeObject?.ok === true && "result" in envelopeObject
   if (done.code !== 0 && !completed) {
@@ -242,7 +273,7 @@ export function orcaJson<T>(args: string[], opts?: RunOptions): { ok: true; data
       .filter((line) => !line.startsWith("STALE-BUNDLE "))
       .join("\n")
     const detail = [brief(done.stdout), brief(stderr)].filter(Boolean).join(" ")
-    return { ok: false, ...(done.timedOut ? { timedOut: true } : {}), ...(rejected ? { rejected: true } : {}), error: `${command} 가 종료 코드 ${done.code} 로 끝났다: ${detail}` }
+    return { ok: false, ...(done.timedOut ? { timedOut: true } : {}), ...(rejected ? { rejected: true } : {}), error: `${lead}${command} 가 종료 코드 ${done.code} 로 끝났다: ${detail}` }
   }
   if (!parsed) return { ok: false, error: `${command} 의 출력이 JSON 이 아니다: ${brief(done.stdout)}` }
   if (typeof envelope !== "object" || envelope === null || Array.isArray(envelope)) {
@@ -250,7 +281,7 @@ export function orcaJson<T>(args: string[], opts?: RunOptions): { ok: true; data
   }
   const body = envelope as { ok?: unknown; result?: unknown; error?: unknown }
   if (body.ok === false)
-    return { ok: false, ...(rejected ? { rejected: true } : {}), error: `${command} 가 실패를 알렸다: ${brief([JSON.stringify(body.error ?? null), done.stderr].filter(Boolean).join(" "))}` }
+    return { ok: false, ...(rejected ? { rejected: true } : {}), error: `${lead}${command} 가 실패를 알렸다: ${brief([JSON.stringify(body.error ?? null), done.stderr].filter(Boolean).join(" "))}` }
   if (!("result" in body)) return { ok: false, error: `${command} 의 응답에 result 가 없다` }
   return { ok: true, data: body.result as T }
 }

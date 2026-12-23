@@ -71,7 +71,7 @@ import { join } from "node:path"
 import { legacyHandoffRefusals } from "../lib/cleanup/legacy-handoff.ts"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
-import { orcaBin, withFull } from "../lib/orca.ts"
+import { failureDetail, orcaBin, withFull } from "../lib/orca.ts"
 import { run, runAsync } from "../lib/proc.ts"
 import { short } from "../lib/output.ts"
 import { sessionTempPaths } from "../lib/spec/temp-path.ts"
@@ -407,7 +407,7 @@ export async function main(argv: string[]): Promise<number> {
     }
     err(output)
     if (code && !DISPATCH_GONE.has(code)) {
-      err(`worker-ask: ask 가 ${code} 로 실패했다. 끝난 dispatch 의 오류가 아니라 Run 메일함으로 대신 보내지 않는다`)
+      err(`worker-ask: ask 가 ${code} 로 실패했다. 끝난 dispatch 의 오류가 아니라 Run 메일함으로 대신 보내지 않는다. 이유: ${failureDetail(done.stdout, done.stderr)}`)
       return 2
     }
     err(`worker-ask: ask 가 실패했다(${code || "코드 없음"}). Dispatch 가 끝났을 수 있어 Run 메일함으로 대신 보낸다`)
@@ -422,7 +422,7 @@ export async function main(argv: string[]): Promise<number> {
     if (!short()) process.stdout.write(sent.stdout)
     process.stderr.write(sent.stderr)
     if (sent.code !== 0) {
-      err("worker-ask: 대신 보내기도 실패했다")
+      err(`worker-ask: 대신 보내기도 실패했다: ${failureDetail(sent.stdout, sent.stderr)}`)
       return 2
     }
     const sentId = sentIdOf(sent.stdout)

@@ -19,6 +19,7 @@
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
 import { handoffEnv, Refused } from "../board/board-handoff.ts"
 import { boardPath } from "../lib/board/board-file.ts"
 import { ClaimError } from "../lib/distribution/claims.ts"
@@ -74,7 +75,10 @@ function print(result: Result): number {
 export async function main(argv: string[]): Promise<number> {
   let parsed
   try {
-    parsed = parseArgs({ args: argv, allowPositionals: true, options: OPTIONS })
+    // `--answer "--long ..."` 처럼 글이 - 로 시작해도 값으로 받는다
+    // 글 자리에 다른 옵션 이름이 오면 글을 빠뜨린 것이다. 합치지 않아 parseArgs 가 사용법 오류를 낸다
+    const omitted = argv.some((token, i) => (argv[i - 1] === "--question" || argv[i - 1] === "--answer") && token.startsWith("--") && Object.hasOwn(OPTIONS, token.slice(2)))
+    parsed = parseArgs({ args: expandArgs(argv, OPTIONS, omitted ? [] : ["question", "answer"]), allowPositionals: true, options: OPTIONS })
   } catch (e) {
     console.error(`${(e as Error).message}\n${USAGE}\n다음: orch relay <동작> --help 로 옵션을 확인한다`)
     return 2
