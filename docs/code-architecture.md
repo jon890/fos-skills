@@ -308,7 +308,7 @@ orch 명령은 보드 편집 명령을 띄우지 않고 `store.ts` 의 함수를
 | `skills/orch/SKILL.md` | 단계, 끝나는 조건, 사용자에게 물을 것, 하지 않을 것 | 옵션 설명, 스크립트 동작 |
 | `skills/orch/references/<단계>.md` | CLI 를 실행해도 알 수 없는 것. 명령 전에 모르면 잘못 행동하는 규칙, 사용자에게 알릴 것, 스크립트가 다루지 않는 수동 경로 | 머리 주석의 반복, 모델 행동 관측을 이유로 단 문장 |
 | `skills/orch/references/hooks.md` | 이벤트를 고르는 법과 핸들러 예시 | 입력 필드 표. `lib/coordinator/events.ts` 머리 주석이 소유한다 |
-| `--help`(원본 `scripts/lib/help/`) | 용도 한 줄, 사용법, 옵션의 뜻과 기본값, 종료 코드 | 내부 동작 |
+| `--help`(원본 `scripts/lib/help/`) | 용도 한 줄, 사용법, 옵션의 뜻과 기본값, 종료 코드, 묶음마다의 안내(승인 순서, Run 고르기), 용어 | 내부 동작 |
 | 명령 출력 | 판정 줄과, 이어서 할 일이 있으면 `다음: <할 일>`(`scripts/lib/help/next.ts`) | 사용법 전체 |
 | 스크립트 머리 주석 | 판정과 내부 동작. 도움말을 옮기지 않은 묶음은 사용법, 옵션, 종료 코드도 | 다른 스크립트의 동작, 도움말의 사본 |
 | `skills/orch/templates/spec-common.md` | 모든 worker 에게 같은 규칙의 유일한 원본. 저장소에 복사하지 않고 띄울 때 `lib/spec/common-document.ts` 가 합친다. `{{...}}` 는 `worker.common` 설정으로 채우는 값만 | Run 마다 바뀌는 값, 허락. 허락은 지시서 머리의 `permissions` 가 소유한다(옛 줄 형식은 `허락:` 줄) |

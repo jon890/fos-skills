@@ -27,7 +27,7 @@ metadata:
 | 1 결정 | 요청의 전제를 코드와 운영 상태로 확인하고 기능 루프를 쓸지 정한다 | 사용자 결정에 답을 받았다 | [feature-loop](references/feature-loop.md) |
 | 2 모델 | 일의 내용으로 모델을 고른다 | 지시서의 `worker` 칸이 찼다 | [agent-selection](references/agent-selection.md) |
 | 3 지시서 | 작업 틀을 채운다 | `orch spec lint` 가 0 이다 | `orch spec --help` |
-| 4 띄우기 | `orch worker launch` | `LAUNCHED` 가 나왔다 | `orch worker --help` |
+| 4 띄우기 | 묶인 Run 을 확인하고 `orch worker launch` | `LAUNCHED` 가 나왔다 | `orch loop --help` 의 Run 고르기, `orch worker --help` |
 | 5 답하기 | `orch loop start` 뒤 턴을 끝낸다. 깨어나면 `orca orchestration check` 로 읽고 `orch worker send` 로 답한다 | `준비됨 #<PR>, head <SHA>` 를 받았다 | `orch loop --help` |
 | 6 검증 | diff 를 읽고 CI 밖 검사를 돌린다. worker 의 보고는 근거가 아니다 | 그 head 의 검사가 통과했다 | [verification](references/verification.md) |
 | 7 머지 | `orch queue merge` 가 정리까지 한다 | `QUEUE-DONE`, PR 마다 `FINISH-DONE` | [cleanup](references/cleanup.md) |
