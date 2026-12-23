@@ -140,8 +140,10 @@ export function workerRows(
   const seen = new Set<string>()
   let shapeOk = true
   const fetch = ({ state, cursor }: PageRequest): { ok: true; page: WorkerPage } | { ok: false; error: string } => {
-    if (cursor && seen.has(cursor)) return { ok: false, error: "worker-list 의 다음 페이지가 앞 페이지와 같다" }
-    if (cursor) seen.add(cursor)
+    // 좁힌 조회와 전체 조회는 커서 값이 같을 수 있어 상태와 함께 본다
+    const key = JSON.stringify([state, cursor])
+    if (cursor && seen.has(key)) return { ok: false, error: "worker-list 의 다음 페이지가 앞 페이지와 같다" }
+    if (cursor) seen.add(key)
     const args = ["orchestration", "worker-list", ...(run ? ["--run", run] : []), ...(state ? ["--terminal-state", state] : []), "--limit", "100", ...(cursor ? ["--cursor", cursor] : [])]
     let got = orcaJson<unknown>(args, opts)
     if (!got.ok && got.timedOut) got = orcaJson<unknown>(args, opts)

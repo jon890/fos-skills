@@ -80,8 +80,10 @@ const shared: BoardWorkerMemory = new Map()
 export async function readBoardWorkerList(runId: string, run: (argv: string[]) => Promise<string>, memories: BoardWorkerMemory = shared) {
   const cursors = new Set<string>()
   const fetch = async ({ state, cursor }: PageRequest) => {
-    if (cursor && cursors.has(cursor)) throw new Error("worker 목록의 다음 페이지가 앞 페이지와 같아요")
-    if (cursor) cursors.add(cursor)
+    // 좁힌 조회와 전체 조회는 커서 값이 같을 수 있어 상태와 함께 본다
+    const key = JSON.stringify([state, cursor])
+    if (cursor && cursors.has(key)) throw new Error("worker 목록의 다음 페이지가 앞 페이지와 같아요")
+    if (cursor) cursors.add(key)
     const args = ["orca", "orchestration", "worker-list", "--run", runId, ...(state ? ["--terminal-state", state] : []), "--full", ...(cursor ? ["--cursor", cursor] : []), "--json"]
     const data = JSON.parse(await run(args))
     if (data?.ok === false) throw new Error("worker 목록 조회 실패")

@@ -189,6 +189,17 @@ test("좁힌 조회가 실패하면 끝까지 읽어 같은 목록을 낸다", a
   assert.deepEqual((await orca.board(memories)).ids, ["late"])
 })
 
+test("좁힌 조회를 여러 쪽 읽고도 찾지 못하면 커서 값이 같아도 끝까지 읽어 같은 목록을 낸다", async () => {
+  const kept = Array.from({ length: 350 }, (_, i) => row(`kept-${i}`, "completed", "succeeded", "retained", "external"))
+  const orca = new FakeOrca([...kept, row("taken", "dispatched", "ready", "retained", "user_owned")])
+  const memories: BoardWorkerMemory = new Map()
+  orca.tick()
+  await orca.board(memories)
+  orca.rows[350] = ended("taken")
+  assert.deepEqual(orca.tick().rows, orca.rows)
+  assert.deepEqual((await orca.board(memories)).ids, [])
+})
+
 test("옵션과 개수를 모르는 옛 Orca 에서는 늘 끝까지 읽고 기억을 남기지 않는다", async () => {
   const orca = new FakeOrca([...history(300), live("late")])
   orca.old = true
