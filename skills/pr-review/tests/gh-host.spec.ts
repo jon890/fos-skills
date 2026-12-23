@@ -1,4 +1,4 @@
-// review-fix 의 gh_host 명령 경계 테스트. 가짜 gh, ssh 와 메모리 가짜 git 저장소의 origin 으로 호스트 결정을 본다.
+// pr-review 의 gh_host 명령 경계 테스트. 가짜 gh, ssh 와 메모리 가짜 git 저장소의 origin 으로 호스트 결정을 본다.
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
 
 import assert from "node:assert/strict"

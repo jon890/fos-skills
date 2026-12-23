@@ -7,9 +7,9 @@
 
 import { readFileSync } from "node:fs"
 
-import { pyHead, pyLen, pyStr } from "../../../modules/kit/py.ts"
-import { write } from "../../../modules/kit/io.ts"
-import { isMain } from "../../../modules/kit/is-main.ts"
+import { pyHead, pyLen, pyStr } from "./kit/py.ts"
+import { write } from "./kit/io.ts"
+import { isMain } from "./kit/is-main.ts"
 
 export type Comment = { id: number; in_reply_to_id?: number | null; user: { login: string }; path: string; line?: number | null; body: string }
 

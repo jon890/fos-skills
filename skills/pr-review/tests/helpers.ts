@@ -1,4 +1,4 @@
-// review-fix 명령 테스트의 공용 helper. 명령의 main 을 이 프로세스에서 부르고, 자식 프로세스(gh, ssh, git)는 메모리 가짜로 대신한다.
+// pr-review 명령 테스트의 공용 helper. 명령의 main 을 이 프로세스에서 부르고, 자식 프로세스(gh, ssh, git)는 메모리 가짜로 대신한다.
 // 프로세스를 띄우지 않는다(docs/contributing.md 의 "테스트에서 프로세스를 띄우지 않기"). 스크립트는 io.ts 의 host 로만 운영체제에 닿는다.
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다. GitHub 에는 닿지 않는다.
 
@@ -110,7 +110,7 @@ const THREADS = join(import.meta.dirname, "..", "scripts", "review_threads.ts")
 // 임시 폴더(root)와 가짜 gh, ssh, git. origin 을 주면 그 주소의 리모트를 건다. null 이면 리모트가 없다.
 // exec 는 GH_HOST 를 지운 환경에서 main 을 부른다. collect_review 가 띄우는 `node review_threads.ts` 는 그 main 을 이 프로세스에서 부른다
 export function setup(t: TestContext, opts: { origin?: string | null } = {}) {
-  const root = tempDir("review-fix-", t)
+  const root = tempDir("pr-review-", t)
   const gh = ruled([])
   const ssh = ruled([{ stdout: "hostname github.com\n" }])
   const git = fakeGit(opts.origin === undefined ? "git@github.com:o/r.git" : opts.origin)

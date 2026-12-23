@@ -11,11 +11,11 @@
 //   수정 모드: gh-review-post.ts --edit <owner/repo> <PR번호> <댓글id> <본문.md> <핵심낱말>...
 //     이미 등록한 인라인 리뷰의 본문을 바꾼다. 검증은 인라인 리뷰와 같다.
 //
-// 인라인 리뷰의 첫 줄은 `🟠 **P2 높음**` 처럼 색 원과 등급이어야 한다. 표기는 references/grading.md 가 소유한다.
+// 인라인 리뷰의 첫 줄은 `🟠 **P2 높음**` 처럼 색 원과 등급이어야 한다. 표기는 references/grades.md 가 소유한다.
 // 요약의 첫 줄은 `## 코드 리뷰` 로 시작해야 한다.
 // 인라인 리뷰와 요약에는 AI 가 작성했다는 안내를 본문 끝에 붙인다. 이미 있으면 다시 붙이지 않는다.
 // 안내 문구는 기본이 「AI 가 작성했습니다」 다. 사람이 미리보기를 보고 등록을 확인한 흐름(pr-review)만
-//   맨 앞에 `--human-reviewed` 를 붙여 「등록 전에 사람이 확인했습니다」 를 쓴다. 자동 등록(orch 리뷰 worker)은 붙이지 않는다.
+//   맨 앞에 `--human-reviewed` 를 붙여 「등록 전에 사람이 확인했습니다」 를 쓴다. 자동 등록(리뷰 worker)은 붙이지 않는다.
 //   예: gh-review-post.ts --human-reviewed --batch <owner/repo> ...
 //
 // 핵심 낱말은 하나 이상 필수다. 그 리뷰에만 있는 문구를 넣는다.
@@ -24,7 +24,7 @@
 // DRY_RUN=1 도 같은 검사를 하며 등록하지 않는다. 이때도 GitHub 조회를 위한 네트워크와 gh 인증이 필요하다.
 // gh api --paginate --slurp 를 지원하는 gh 를 쓴다. patch 가 없는 파일은 파일 단위 댓글을 안내하며 거절한다.
 //
-// 호스트는 git remote 에서 자동으로 찾는다. GH_HOST 로 덮어쓸 수 있다.
+// 호스트는 gh_host.ts 가 저장소 이름으로 찾는다. GH_HOST 로 덮어쓸 수 있다.
 // payload 는 매번 새 임시 파일에 쓰고, 등록 직전에 본문을 검증한다.
 //
 // 종료 코드: 0 등록했다(또는 DRY_RUN 검증을 통과했다), 1 인자 오류·본문/줄 위치 검증 거부·등록 뒤 줄에 붙은 인라인이 모자람,
@@ -33,17 +33,17 @@
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { spawnSync, write } from "../../../modules/kit/io.ts"
-import { PY_SPACE, pyInt, pyJson, pyReadText, pyStr } from "../../../modules/kit/py.ts"
-import { isMain } from "../../../modules/kit/is-main.ts"
-import { detectHost, HostError } from "./gh-host.ts"
+import { spawnSync, write } from "./kit/io.ts"
+import { PY_SPACE, pyInt, pyJson, pyReadText, pyStr } from "./kit/py.ts"
+import { isMain } from "./kit/is-main.ts"
+import { HostError, resolveHost } from "./gh_host.ts"
 
 const GRADE_RE = /^(🔴 \*\*P0 긴급|🔴 \*\*P1 치명|🟠 \*\*P2 높음|🟡 \*\*P3 보통|🔵 \*\*P4 낮음|⚪ \*\*P5 참고)\*\*$/
 const SAME_PROVIDER_NOTICE = "같은 제공자 리뷰(한도)"
 
-// orch 가 이 워크트리의 리뷰를 시작할 때 남긴 값이다. 수동 리뷰와 옛 워크트리에서는 파일이 없을 수 있다.
+// 작업을 맡긴 도구가 이 워크트리의 리뷰를 시작할 때 남긴 값이다. 수동 리뷰와 옛 워크트리에서는 파일이 없을 수 있다.
 function reviewLimitNotice(repo: string, pr: string): boolean {
-  const found = spawnSync("git", ["rev-parse", "--git-path", "orch-review-launch.json"], { encoding: "utf8", timeout: 2000 })
+  const found = spawnSync("git", ["rev-parse", "--git-path", "review-launch.json"], { encoding: "utf8", timeout: 2000 })
   if (found.status !== 0 || !found.stdout.trim()) return false
   try {
     const value = JSON.parse(readFileSync(found.stdout.trim(), "utf8"))
@@ -220,11 +220,12 @@ export function run(argv: string[], env: NodeJS.ProcessEnv = process.env): void 
   if (!nonEmpty(bodyFile)) die(`본문 파일이 비어 있습니다: ${bodyFile}`)
   let host: string
   try {
-    host = detectHost(env)
+    const [owner, name] = repo.split("/")
+    host = resolveHost(owner, name)
   } catch (error) {
     if (!(error instanceof HostError)) throw error
     if (error.message) write(2, `${error.message}\n`)
-    return die("git remote 에서 호스트를 찾지 못했습니다. GH_HOST 를 지정하세요.")
+    return die("저장소의 호스트를 찾지 못했습니다. GH_HOST 를 지정하세요.")
   }
 
   // 본문 검증 — 옛 payload 가 등록되는 사고를 막는 마지막 검사
@@ -243,7 +244,7 @@ export function run(argv: string[], env: NodeJS.ProcessEnv = process.env): void 
   }
   const bodyHead = firstLine(read(bodyFile))
   if (mode === "review" || mode === "edit") {
-    if (!GRADE_RE.test(bodyHead)) die("본문 첫 줄이 색 원과 등급(예: 🟠 **P2 높음**)이 아닙니다. references/grading.md 의 표기를 확인하세요.")
+    if (!GRADE_RE.test(bodyHead)) die("본문 첫 줄이 색 원과 등급(예: 🟠 **P2 높음**)이 아닙니다. references/grades.md 의 표기를 확인하세요.")
   } else if (mode === "summary" || mode === "batch") {
     if (!bodyHead.startsWith("## 코드 리뷰")) die("요약 첫 줄이 '## 코드 리뷰' 로 시작하지 않습니다.")
   }
