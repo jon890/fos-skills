@@ -185,7 +185,8 @@ export function setStatus(repo: string, id: string, next: "뺌" | "넘김", note
     if (c.status === null) return { ok: false, reason: `${id} 의 상태를 모른다: ${c.values["상태"] ?? ""}` }
     const count = c.status === "후보" && kindOf(c) !== "저장소 문서" ? selfFactCount(repo, c) : null
     if (count === null && !canSet(c, next)) return { ok: false, reason: `${id} 는 ${c.values["상태"]} 에서 ${next} 로 바꿀 수 없다` }
-    const shown = count ?? (c.status === "후보" && kindOf(c) === "저장소 문서" ? approvedDocCount(repo, c.id) : null)
+    // 뺌 은 지금 카드에 보인 사실까지 모두 빼겠다는 결정이라 승인받은 수로 나누지 않는다
+    const shown = count ?? (next === "넘김" && c.status === "후보" && kindOf(c) === "저장소 문서" ? approvedDocCount(repo, c.id) : null)
     if (shown !== null) c = splitExtra(dir, c, shown)
     const value = `${next}: ${note}`
     save(join(dir, `${c.id}.md`), `${withField(c.lines, c, "상태", value).join("\n")}`)
@@ -926,11 +927,13 @@ function selfBodyFile(repo: string, date: string): string {
   return join(previewDir(repo, date), "self.md")
 }
 
-// 승인받은 카드에 보였던 저장소 문서 후보의 사실 수. 그 뒤 더해진 사실까지 함께 닫지 않게 한다. 승인받은 카드가 없거나 기록을 읽지 못하면 null 이다
+// 승인받은 카드에 보였던 저장소 문서 후보의 사실 수. 그 뒤 더해진 사실까지 함께 닫지 않게 한다. 승인받은 카드가 없거나 기록을 읽지 못하면 null 이다.
+// 보낸 묶음은 채팅 승인으로 카드가 cancelled 가 됐거나 승인 기록이 정리됐어도 day.approved 로 안다. 저장소 문서 후보만 든 카드는 보낸 기록이 없어 승인 기록이 정리되면 모른다
 function approvedDocCount(repo: string, id: string): number | null {
   try {
     const approvals = readApprovals(repo)
     const counts = Object.entries(readKnowledgeState(repo).days).flatMap(([key, day]) => {
+      if (day.approved !== null) return day.candidates[id] ?? []
       const card = latest(approvals, bundleCardId(repo, key))
       if (!card || (card.state !== "used" && stateReason(card) !== null)) return []
       return (day.bindings?.[card.version]?.snapshot.candidates ?? day.candidates)[id] ?? []

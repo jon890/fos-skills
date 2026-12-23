@@ -412,6 +412,15 @@ describe("하루 한 번", () => {
     assert.match(candidateText(left[0].slice(0, -3)), /^상태: 후보$/m)
   })
 
+  test("다음 날 카드에 보인 사실까지 빼면 새 후보로 되살아나지 않는다", () => {
+    const id = approveDocCard()
+    const next = new Date("2026-12-13T01:00:00Z")
+    bundle({}, { now: next })
+    addCard("knowledge-2026-12-13")
+    assert.equal(setStatus(repo, id, "뺌", "필요 없다").ok, true)
+    assert.deepEqual(bundle({}, { now: next, rebuild: true }).lines, [])
+  })
+
   test("--rebuild 는 카드가 있어도 지금 후보로 다시 만들지만 승인을 받은 뒤에는 거절하고 전송 기록을 그대로 둔다", () => {
     add("team", "배포 절차")
     bundle()

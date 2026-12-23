@@ -676,3 +676,13 @@ describe("공개 층 보내기", () => {
     assert.notEqual(again, a, "공개 층은 뺀 주제라도 새 후보로 받는다")
   })
 })
+
+test("채팅으로 승인해 보낸 묶음에서도 승인 뒤 더해진 저장소 문서 사실은 넘김으로 함께 닫히지 않는다", async () => {
+  add("배포 절차")
+  const doc = add("문서 규칙", { repoDoc: "docs/x.md" })
+  bundle()
+  assert.equal((await send(deps().deps, { chat: true })).code, 0)
+  add("문서 규칙", { repoDoc: "docs/x.md", fact: "승인 뒤 사실" })
+  assert.equal(setStatus(repo, doc, "넘김", "PR").ok, true)
+  assert.doesNotMatch(readFileSync(join(repo, ".orch/knowledge", `${doc}.md`), "utf8"), /승인 뒤 사실/)
+})
