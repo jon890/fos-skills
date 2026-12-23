@@ -1,12 +1,12 @@
 // loop/state-move-tick.ts 의 자동 옮기기와 알림을 임시 저장소에서 본다. 프로세스를 띄우지 않는다.
-// 알림과 프로세스 목록은 손으로 준다. 옮기는 일과 조건의 사례는 lib/state-move.spec.ts, lib/state-move-check.spec.ts 가 다룬다.
+// 알림과 프로세스 목록은 손으로 준다. 옮기는 일과 조건의 사례는 lib/state-move.spec.ts, lib/layout/move-check.spec.ts 가 다룬다.
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import { withRun } from "../lib/proc.ts"
-import type { Process } from "../lib/state-move-check.ts"
+import type { Process } from "../lib/layout/move-check.ts"
 import { moveState, readLast, removeHold, withMoveProbe } from "../lib/state-move.ts"
 import { fakePs } from "../../tests/helpers/fake-ps.ts"
 import { repoRunner } from "../../tests/helpers/repo-git.ts"

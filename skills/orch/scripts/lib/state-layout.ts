@@ -35,158 +35,17 @@ import { join, sep } from "node:path"
 import { asStateFile, plainFile, type StateFile } from "./fs.ts"
 import { peek } from "./owner-lock.ts"
 import { ensureIgnored, orchDir } from "./paths.ts"
-import { alive, sameProcess } from "./process.ts"
-import { resumeMove } from "./state-move.ts"
+import { folderOf, isWholeFolder, MARKER_TEXT, type Layout, type StateName } from "./state-folders.ts"
+import { moverAlive, resumeMove } from "./state-move.ts"
 
 export { asStateFile, plainFile, type StateFile }
+export { folderOf, MARKER_TEXT, RETIRED_NAMES, STATE_FOLDERS, type Layout, type StateFolder, type StateName } from "./state-folders.ts"
 
-// 폴더마다 드는 이름. 이름 뒤에 `.` 과 글자가 붙은 것(잠금, 임시 파일, `.1` 로그)은 원래 이름을 따라간다.
-// 상태 파일을 새로 만들면 여기에 더한다
-export const STATE_FOLDERS = {
-  loop: [
-    "loop.json",
-    "loop.lock",
-    "loop-runs",
-    "loop-runs.lock",
-    "loop.log",
-    "handover.err",
-    "takeover.json",
-    "takeover.lock",
-    "main-open.json",
-    "main-open.lock",
-    "run-rebind.lock",
-    "movement.json",
-    "hooks",
-    "hooks.jsonl",
-    "config-reference.json",
-  ],
-  workers: [
-    "launched-workers",
-    "resume",
-    "relaunch-hold",
-    "relaunch-lock",
-    "work-assignments.json",
-    "work-assignments.lock",
-    "continue-stops.json",
-    "stall-retries.json",
-    "verify-worktrees",
-    "dispatch-links.jsonl",
-  ],
-  merge: [
-    "merge-queue.lock",
-    "queue-turn",
-    "queue-join",
-    "auto-merge.json",
-    "auto-merge",
-    "bot-prs.json",
-    "bot-prs",
-    "external-prs.json",
-    "pr-claims",
-    "finish-started",
-    "finish-rerun",
-    "merged-at",
-    "merged-prs.json",
-    "gate-waits",
-    "gate-activity",
-    "bot-review-requests",
-    "review-requests.json",
-    "review-outage.json",
-    "refresh.json",
-    "hook-update-limit.json",
-    "verifications",
-    "verification-holds.json",
-    "migration-reservations.json",
-    "migration-reservations.lock",
-    "adr-reservations.json",
-  ],
-  notices: [
-    "merged-notified.json",
-    "notify-conflicts.json",
-    "queue-dropped.json",
-    "queue-stuck.json",
-    "board-stale-notified.json",
-    "test-times-notified.json",
-    "approval-expired.json",
-    "finish-missing.json",
-    "questions-seen.json",
-    "questions-closed.json",
-    "notice-digest",
-    "done-seen",
-    "unanswered",
-    "decision-pending",
-    "address-notice.json",
-    "takeover-notice.json",
-    "wait-important-lost.json",
-    "verification-notices.json",
-  ],
-  board: [
-    "approvals.json",
-    "board-follow.json",
-    "board-unmatched.json",
-    "board-checks.json",
-    "issues.json",
-    "task-links.json",
-    "fix-drafts.json",
-    "spec-cards.json",
-    "followups.json",
-    "requests",
-    "handoffs",
-    "relay",
-    "distribute.json",
-  ],
-  notes: ["night-log.json", "night-log-hook", "knowledge.json", "knowledge-harvest.json", "compact", "feedback-board-cache.json", "from-workers-moves.json", "from-workers-moved"],
-  records: [
-    "launch-history.jsonl",
-    "routing-log.jsonl",
-    "routing-log.lock",
-    "routing-corrections.json",
-    "routing-closed.json",
-    "test-times.jsonl",
-    "test-times-skipped.json",
-    "remote-runs.jsonl",
-    "local-checks.jsonl",
-    "limit-cycles.json",
-    "limit-stops.jsonl",
-    "account-switches.jsonl",
-    "step-launches.jsonl",
-    "codex-token-factor.json",
-    "common-rules",
-  ],
-  // 새 배치에서 폴더와 이름이 하나다(store/gh/)
-  gh: ["gh"],
-} as const
-
-// 쓰는 코드가 없어 옮길 때 없애는 이름. 옛 배치에 남은 것을 읽고 치우는 코드만 쓴다. 새 배치에서는 넘기지 못한 것만 unknown/ 에 있다
-export const RETIRED_NAMES = ["review-fallback", "review-fallback.json", "board-decisions.json", "wait", "no-wait", "heavy-slot", "loop-events", "loop-events.jsonl", "step-ready.json"] as const
-
-export type StateFolder = keyof typeof STATE_FOLDERS
-export type StateName = (typeof STATE_FOLDERS)[StateFolder][number] | (typeof RETIRED_NAMES)[number]
-
-const UNKNOWN = "unknown"
 const OLD_DIR = "state"
 const NEW_DIR = "store"
 const GATE = "store-gate"
 // orch 루트 바로 아래에서 상태가 쓰는 이름. 오래된 폴더를 옮기는 정리(cleanup/handoff-cleanup.ts)가 건드리지 않는다
 export const STATE_ROOT_NAMES: readonly string[] = [OLD_DIR, NEW_DIR, GATE, `${OLD_DIR}.moving`, `${NEW_DIR}.moving`]
-
-const FOLDER_OF: ReadonlyMap<string, string> = new Map<string, string>([
-  ...Object.entries(STATE_FOLDERS).flatMap(([folder, names]) => names.map((name): [string, string] => [name, folder])),
-  ...RETIRED_NAMES.map((name): [string, string] => [name, UNKNOWN]),
-])
-
-// 이름이 들 새 폴더. 표에 없으면 null
-export function folderOf(name: string): string | null {
-  const exact = FOLDER_OF.get(name)
-  if (exact) return exact
-  // `approvals.json.lock` 처럼 뒤에 붙은 것을 하나씩 떼어 본다
-  for (let cut = name.lastIndexOf("."); cut > 0; cut = name.lastIndexOf(".", cut - 1)) {
-    const folder = FOLDER_OF.get(name.slice(0, cut))
-    if (folder) return folder
-  }
-  return null
-}
-
-export type Layout = "old" | "new"
 
 // 문자열은 저장소다. dir 은 ORCH_DIR 대신 쓸 값이고 빈 문자열이면 기본 .orch 다. root 는 orch 루트를 바로 준다
 export type StatePlace = string | { repo: string; dir?: string } | { root: string }
@@ -245,11 +104,6 @@ function kindOf(path: string): "dir" | "file" | null {
   return stat ? (stat.isDirectory() ? "dir" : "file") : null
 }
 
-export const MARKER_TEXT = `orch 상태 파일은 옆의 store/ 폴더로 옮겼다. 이 파일은 옛 버전이 여기에 새 기록을 만들지 못하게 막으므로 지우지 않는다.
-파일의 지금 위치: orch paths state/<옛 이름>
-되돌리는 방법: orch paths layout revert
-`
-
 // 루트의 배치. 진행 기록은 부르는 쪽이 먼저 본다. 표지 파일이 없는 새 배치면 다시 만든다
 function layoutAt(root: string): Layout {
   for (const name of [`${OLD_DIR}.moving`, `${NEW_DIR}.moving`]) {
@@ -278,13 +132,6 @@ let marks = 0
 
 const pause = new Int32Array(new SharedArrayBuffer(4))
 const POLL_MS = 20
-
-// mover.lock 을 쥔 프로세스가 살아 있는지. 시작 시각도 비교한다. 맥이 다시 켜져 다른 프로세스가 그 pid 를 물려받으면 아무도 이어 하지 못한다
-export function moverAlive(owner: string): boolean {
-  const [, pid, origin] = /^(\d+) (?:(\d+)-)?/.exec(owner) ?? []
-  if (pid === undefined) return false
-  return origin === undefined ? alive(Number(pid)) : sameProcess(Number(pid), Number(origin))
-}
 
 function createMark(gate: string): string {
   const mark = join(gate, `${markPrefix}-${marks++}`)
@@ -353,7 +200,7 @@ function baseOf(root: string, layout: Layout, name: string): string {
   if (layout === "old") return join(root, OLD_DIR)
   const folder = folderOf(name)
   if (folder === null) throw new Error(`상태 표에 없는 이름: ${name}`)
-  return folder === name ? join(root, NEW_DIR) : join(root, NEW_DIR, folder)
+  return isWholeFolder(name) ? join(root, NEW_DIR) : join(root, NEW_DIR, folder)
 }
 
 // 이 프로세스에서 열린 구간의 배치. 표시를 만든 구간만 든다

@@ -128,7 +128,7 @@ export function main(argv: string[]): number {
   } else if (STATE.test(name)) {
     const path = statePath(repo, name.replace(STATE, ""), values.ensure === true)
     if (path === null) {
-      process.stderr.write(`orch_paths: 상태 파일 표에 없는 이름: ${name}\n다음: 이름을 확인한다. 표는 lib/state-layout.ts 의 STATE_FOLDERS 다\n`)
+      process.stderr.write(`orch_paths: 상태 파일 표에 없는 이름: ${name}\n다음: 이름을 확인한다. 표는 lib/state-folders.ts 의 STATE_FOLDERS 다\n`)
       return 2
     }
     process.stdout.write(`${path}\n`)

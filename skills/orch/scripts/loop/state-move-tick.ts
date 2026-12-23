@@ -1,4 +1,4 @@
-// 상주 루프가 틱 사이에 상태를 새 배치로 옮기고 결과를 알린다. 옮기는 일은 lib/state-move.ts, 조건과 잠금은 lib/state-move-check.ts 가 맡는다.
+// 상주 루프가 틱 사이에 상태를 새 배치로 옮기고 결과를 알린다. 옮기는 일은 lib/state-move.ts, 조건과 잠금은 lib/layout/move-check.ts 가 맡는다.
 // 설계: docs/features/orch/state-layout/design.md
 //
 // 부르는 때: 틱 자식과 느린 틱이 모두 끝났고 스스로 다시 뜰 일이 없을 때(loop/lifecycle.ts). 모두 동기라 도는 동안 생존 타이머와 로그가 끼어들지 않는다.
@@ -15,8 +15,8 @@ import { boardKey, readBoardNotices, readyFile } from "../lib/advance/step-ready
 import { boardPath } from "../lib/board/board-file.ts"
 import { run } from "../lib/proc.ts"
 import { readState, stateFile } from "../lib/state-layout.ts"
-import { moveWhenIdle, oldSessions, processTable, whyNotMove, type Place, type Process } from "../lib/state-move-check.ts"
-import { layoutOf, placesOf, resultText, rootOf, trashOf } from "../lib/state-move-report.ts"
+import { moveWhenIdle, oldSessions, processTable, whyNotMove, rootOf, type Place, type Process } from "../lib/layout/move-check.ts"
+import { layoutOf, placesOf, resultText, trashOf } from "../lib/layout/move-report.ts"
 import { readHold, readLast, updateLast, type LastFile } from "../lib/state-move.ts"
 
 export type StateMoveHost = {

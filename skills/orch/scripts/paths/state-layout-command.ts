@@ -5,8 +5,8 @@
 // 종료 코드: 0 했거나 냈다, 3 되돌리지 않았다(되돌릴 것이 없으면 0)
 import { existsSync } from "node:fs"
 import { readState } from "../lib/state-layout.ts"
-import { moveWhenIdle, type Place } from "../lib/state-move-check.ts"
-import { layoutOf, placesOf, resultText, rootOf, trashOf } from "../lib/state-move-report.ts"
+import { moveWhenIdle, rootOf, type Place } from "../lib/layout/move-check.ts"
+import { layoutOf, placesOf, resultText, trashOf } from "../lib/layout/move-report.ts"
 import { readHold, readLast, removeHold, updateLast } from "../lib/state-move.ts"
 
 export const LAYOUT_ACTIONS = ["revert", "enable"] as const

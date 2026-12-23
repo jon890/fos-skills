@@ -253,7 +253,7 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 ## orch 루트에 더하는 파일
 
 이 표에는 다른 저장소나 보드가 읽는 파일만 적는다.
-`store/<폴더>/<이름>` 은 상태 파일이다. 이름마다의 폴더는 `skills/orch/scripts/lib/state-layout.ts` 의 `STATE_FOLDERS` 가 정한다.
+`store/<폴더>/<이름>` 은 상태 파일이다. 이름마다의 폴더는 `skills/orch/scripts/lib/state-folders.ts` 의 `STATE_FOLDERS` 가 정한다.
 상주 루프가 옮기기 전의 저장소와 되돌린 저장소에서는 같은 파일이 `state/<이름>` 에 있다. 지금 경로는 `orch paths state/<이름>` 으로 보고, 저장소가 어느 쪽인지는 `orch paths layout` 으로 본다.
 
 | 경로 | 담는 것 | 지우는 때 |

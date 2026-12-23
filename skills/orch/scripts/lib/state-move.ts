@@ -2,7 +2,7 @@
 // 설계: docs/features/orch/state-layout/design.md 「실패와 일관성」. 배치와 상태 구간은 lib/state-layout.ts 가 맡는다.
 //
 // 부르는 곳은 셋이다. 상주 루프의 틱(loop/state-move-tick.ts), 되돌리는 명령(paths/state-layout-command.ts),
-//   죽은 옮기기를 만난 상태 구간(lib/state-layout.ts 의 enter). 옮겨도 되는지의 조건은 lib/state-move-check.ts 가 본다.
+//   죽은 옮기기를 만난 상태 구간(lib/state-layout.ts 의 enter). 옮겨도 되는지의 조건은 lib/layout/move-check.ts 가 본다.
 //
 // 파일(모두 <orch 루트>/store-gate/ 아래):
 //   mover.lock   옮기는 프로세스의 잠금(lib/owner-lock.ts). 내용은 `<pid> <프로세스 시작 epoch ms>-<무작위>` 다
@@ -29,8 +29,8 @@ import { basename, dirname, join } from "node:path"
 import { isObject } from "../core/json.ts"
 import { realPath } from "./fs.ts"
 import { peek, reclaimDead, release, tryTake } from "./owner-lock.ts"
-import { sameProcess } from "./process.ts"
-import { folderOf, inMoverSection, MARKER_TEXT, moverAlive, type Layout } from "./state-layout.ts"
+import { alive, sameProcess } from "./process.ts"
+import { folderOf, isWholeFolder, MARKER_TEXT, UNKNOWN, type Layout } from "./state-folders.ts"
 
 // 이름 하나. old 는 state 아래, new 는 store 아래의 자리다. removed 면 옮기지 않고 휴지통으로 보낸다
 type Entry = { old: string; new: string; removed?: boolean } & Count
@@ -81,7 +81,7 @@ export type MoveOptions = {
   trash: string
   // 내용을 넘겨받아 없애도 되는 이름. 넘기지 못한 것은 unknown/ 에 남는다
   handedOver?: readonly string[]
-  // 열린 구간이 모두 끝난 뒤 조건을 다시 본다. 이유를 내면 물러난다
+  // 열린 구간이 모두 끝난 뒤 조건을 다시 본다. 이유를 내면 물러난다. 상태를 읽으려면 lib/state-layout.ts 의 inMoverSection 안에서 읽는다
   recheck?: () => string | null
   waitMs?: number
 }
@@ -165,6 +165,13 @@ export const readHold = (root: string): { at: string; reason: string | null } | 
   const file = placesOf(root).hold
   // 내용을 읽지 못해도 있으면 옮기지 않는다
   return existsSync(file) ? ((readObject(file) ?? { at: "", reason: null }) as { at: string; reason: string | null }) : null
+}
+
+// mover.lock 을 쥔 프로세스가 살아 있는지. 시작 시각도 비교한다. 맥이 다시 켜져 다른 프로세스가 그 pid 를 물려받으면 아무도 이어 하지 못한다
+export function moverAlive(owner: string): boolean {
+  const [, pid, origin] = /^(\d+) (?:(\d+)-)?/.exec(owner) ?? []
+  if (pid === undefined) return false
+  return origin === undefined ? alive(Number(pid)) : sameProcess(Number(pid), Number(origin))
 }
 
 // mover.lock 을 잡고 돌린다. 다른 프로세스가 쥐었으면 null 을 낸다. 쥔 프로세스가 죽었으면 회수한다
@@ -254,10 +261,9 @@ function listOld(at: Places, handedOver: readonly string[]): Entry[] {
   return readdirSync(at.state)
     .sort()
     .map((name) => {
-      const known = folderOf(name)
-      // gh 폴더의 이름은 gh 하나다. gh.<글자> 는 그 안에 넣지 않는다
-      const folder = known === null || (known === "gh" && name !== "gh") ? "unknown" : known
-      const place = folder === "gh" ? "gh" : `${folder}/${name}`
+      const folder = folderOf(name)
+      // 한 폴더가 곧 이름인 것(gh)에 글자가 붙은 이름은 그 폴더 안에 넣지 않는다
+      const place = isWholeFolder(name) ? name : `${folder === null || isWholeFolder(folder) ? UNKNOWN : folder}/${name}`
       const count = countOf(join(at.state, name), place)!
       const removed = under(DROPPED, name) || under(handedOver, name) || (LEGACY_NOTICES.includes(name) && count.files === 0)
       return { old: name, new: place, ...(removed ? { removed } : {}), ...count }
@@ -267,7 +273,7 @@ function listOld(at: Places, handedOver: readonly string[]): Entry[] {
 function listNew(at: Places): Entry[] {
   const places = readdirSync(at.store)
     .sort()
-    .flatMap((folder) => (folder === "gh" || kindOf(join(at.store, folder)) !== "dir" ? [folder] : readdirSync(join(at.store, folder)).map((name) => `${folder}/${name}`)))
+    .flatMap((folder) => (isWholeFolder(folder) || kindOf(join(at.store, folder)) !== "dir" ? [folder] : readdirSync(join(at.store, folder)).map((name) => `${folder}/${name}`)))
   const used = new Set<string>()
   return places.map((place) => {
     const old = freeName(basename(place), (name) => used.has(name))
@@ -408,7 +414,7 @@ function backward(at: Places, record: MoveRecord): void {
     for (const entry of record.entries!) if (!entry.removed) shift(join(at.storeMoving, entry.new), join(at.stateMoving, entry.old))
     for (const folder of readdirSync(at.storeMoving)) {
       const dir = join(at.storeMoving, folder)
-      const names = kindOf(dir) === "dir" && folder !== "gh" ? readdirSync(dir).map((name) => `${folder}/${name}`) : [folder]
+      const names = kindOf(dir) === "dir" && !isWholeFolder(folder) ? readdirSync(dir).map((name) => `${folder}/${name}`) : [folder]
       for (const place of names)
         shift(
           join(at.storeMoving, place),
@@ -564,7 +570,7 @@ export function moveState(root: string, options: MoveOptions): MoveAnswer {
     }
     try {
       writeRecord(at, record)
-      const reason = waitForSections(at, options.waitMs ?? 5_000) ?? inMoverSection(root, options.to === "new" ? "old" : "new", () => options.recheck?.() ?? null)
+      const reason = waitForSections(at, options.waitMs ?? 5_000) ?? options.recheck?.() ?? null
       if (reason !== null) return withdraw(reason)
       if (options.to === "new") addKeepLines(at)
       record.entries = options.to === "new" ? listOld(at, options.handedOver ?? []) : listNew(at)

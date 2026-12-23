@@ -16,27 +16,28 @@
 
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, statSync, writeSync } from "node:fs"
 import { basename, join } from "node:path"
-import { isObject } from "../core/json.ts"
-import { readKeys } from "../core/config-zone.ts"
-import { loadConfig } from "./config.ts"
-import { reclaim } from "./coordinator/events.ts"
-import { isLoopProcess } from "./coordinator/loop.ts"
-import { mainCheckout } from "./git.ts"
-import { readSessionMark } from "./machine/session-version.ts"
-import { LEFTOVER } from "./owner-lock.ts"
-import { orchDir } from "./paths.ts"
-import { alive, pidFileAlive, PS_ENV, startMs } from "./process.ts"
-import { run } from "./proc.ts"
-import { holderLiveness } from "./queue/pr-claim.ts"
-import { acquireQueueLock, ownsQueueLock, releaseQueueLock } from "./queue/queue-lock.ts"
-import { isQueueCommand, repoArgOf } from "./queue/queue-process.ts"
-import { readState, stateFile, writeState, type Layout, type StateName, type StateSection } from "./state-layout.ts"
-import { moveState, readHold, type MoveAnswer } from "./state-move.ts"
+import { isObject } from "../../core/json.ts"
+import { readKeys } from "../../core/config-zone.ts"
+import { loadConfig } from "../config.ts"
+import { reclaim } from "../coordinator/events.ts"
+import { isLoopProcess } from "../coordinator/loop.ts"
+import { mainCheckout } from "../git.ts"
+import { readSessionMark } from "../machine/session-version.ts"
+import { LEFTOVER } from "../owner-lock.ts"
+import { orchDir } from "../paths.ts"
+import { alive, pidFileAlive, PS_ENV, startMs } from "../process.ts"
+import { run } from "../proc.ts"
+import { holderLiveness } from "../queue/pr-claim.ts"
+import { acquireQueueLock, ownsQueueLock, releaseQueueLock } from "../queue/queue-lock.ts"
+import { isQueueCommand, repoArgOf } from "../queue/queue-process.ts"
+import { inMoverSection, readState, stateFile, writeState, type Layout, type StateName, type StateSection } from "../state-layout.ts"
+import { moveState, readHold, type MoveAnswer } from "../state-move.ts"
 
 // 두 배치를 아는 첫 플러그인 버전
 export const AWARE_VERSION = "0.677.0"
 
 export type Place = { repo: string; dir?: string }
+export const rootOf = (place: Place): string => orchDir(place.repo, place.dir)
 export type Process = { pid: number; ppid: number; started: number | null; command: string }
 export type Session = { pid: number; command: string; why: string }
 
@@ -187,7 +188,7 @@ function busy(place: Place, table: Process[]): string | null {
     return repo === null || repo === main
   })
   if (queue) return `머지 큐나 마무리가 돈다(pid ${queue.pid})`
-  const finishes = join(orchDir(place.repo, place.dir), "queue")
+  const finishes = join(rootOf(place), "queue")
   const finish = existsSync(finishes) ? readdirSync(finishes).find((name) => /^finish-\d+\.pid$/.test(name) && pidFileAlive(join(finishes, name))) : undefined
   if (finish) return `PR ${/\d+/.exec(finish)![0]} 의 마무리가 돈다`
   return readState(place, heldLock)
@@ -203,7 +204,7 @@ function dataExtensions(repo: string): string[] {
 
 // 자동으로 옮기지 않는 이유. 옮겨도 되면 null
 export function whyNotMove(place: Place, table: Process[] | null = processTable()): string | null {
-  if (readHold(orchDir(place.repo, place.dir)) !== null) return "되돌린 저장소다. 다시 켤 때까지 옮기지 않는다"
+  if (readHold(rootOf(place)) !== null) return "되돌린 저장소다. 다시 켤 때까지 옮기지 않는다"
   const extensions = dataExtensions(place.repo)
   if (extensions.length > 0) return `cleanup.data_ext 에 상태 파일의 확장자(${extensions.join(", ")})가 있다. 빼야 옮긴다`
   if (table === null) return "프로세스 목록을 읽지 못했다"
@@ -282,12 +283,13 @@ export function moveWhenIdle(place: Place, options: RunMove, look: () => Process
       if (lock === null) return { kind: "deferred", reason }
       locks.push(lock)
     }
-    return moveState(orchDir(place.repo, place.dir), {
+    return moveState(rootOf(place), {
       ...options,
-      recheck: () => {
-        const lost = locks.find((lock) => !lock.owned())
-        return lost ? `${lost.name} 을 다른 프로세스가 가져갔다` : why()
-      },
+      recheck: () =>
+        inMoverSection(rootOf(place), options.to === "new" ? "old" : "new", () => {
+          const lost = locks.find((lock) => !lock.owned())
+          return lost ? `${lost.name} 을 다른 프로세스가 가져갔다` : why()
+        }),
     })
   } finally {
     for (const lock of locks.toReversed()) lock.release()

@@ -1,16 +1,16 @@
-// lib/state-move-check.ts 의 옮길 조건과 잠금을 임시 저장소에서 본다. 프로세스를 띄우지 않는다.
+// lib/layout/move-check.ts 의 옮길 조건과 잠금을 임시 저장소에서 본다. 프로세스를 띄우지 않는다.
 // 프로세스 목록은 손으로 만든 표를 주고, 살아 있는 다른 프로세스는 이 테스트의 부모 pid 로 흉내 낸다.
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
-import { fakePs } from "../../tests/helpers/fake-ps.ts"
-import { repoRunner } from "../../tests/helpers/repo-git.ts"
-import { withRun } from "./proc.ts"
-import { identity } from "./process.ts"
-import { moveWhenIdle, olderThan, oldSessions, processTable, whyNotMove, type Process } from "./state-move-check.ts"
-import { withMoveProbe } from "./state-move.ts"
+import { fakePs } from "../../../tests/helpers/fake-ps.ts"
+import { repoRunner } from "../../../tests/helpers/repo-git.ts"
+import { withRun } from "../proc.ts"
+import { identity } from "../process.ts"
+import { moveWhenIdle, olderThan, oldSessions, processTable, whyNotMove, type Process } from "./move-check.ts"
+import { withMoveProbe } from "../state-move.ts"
 
 let top: string
 let repo: string

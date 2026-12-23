@@ -24,7 +24,7 @@
 | `cleanup/handoff-cleanup.ts` | 오래된 폴더를 옮기는 규칙에서 `state`, `store`, `store-gate`, `state.moving`, `store.moving` 을 뺀다 | 1 |
 | `lib/machine/session-version.ts`(새) | 세션이 쓰는 플러그인 버전의 표시를 쓰고 읽는다. 머신 폴더를 쓰므로 `lib/machine/` 에 둔다 | 1 |
 | `lib/state-move.ts`(새) | 옮기기, 이어 하기, 되돌리기, 앞뒤 비교. 상태 파일의 내용은 로그 경로 두 곳만 고친다 | 2 |
-| `lib/state-move-check.ts`(새) | 옮길 조건과 네 잠금. 조건이 맞으면 `lib/state-move.ts` 를 부른다. 루프와 명령이 함께 쓴다 | 2 |
+| `lib/layout/move-check.ts`(새) | 옮길 조건과 네 잠금. 조건이 맞으면 `lib/state-move.ts` 를 부른다. 루프와 명령이 함께 쓴다 | 2 |
 | `loop/state-move-tick.ts`(새) | 저장소의 루트마다 옛 알림을 넘기고 옮기기를 부른다. 결과와 못 옮긴 이유를 알린다 | 2 |
 | `loop/lifecycle.ts` | 틱 자식과 느린 틱이 모두 끝난 사이, 스스로 다시 뜨기 판단 다음에 위 모듈을 부른다. 옮기는 코드가 모두 동기라 그동안 생존 타이머와 로그가 끼어들지 않는다 | 2 |
 | `paths/orch_paths.ts` | `orch paths state/<옛 이름>` 이 지금 경로를 낸다(PR 1). `orch paths layout`, `layout revert`, `layout enable` 로 상태를 보고, 되돌리고, 다시 켠다(PR 2) | 1, 2 |

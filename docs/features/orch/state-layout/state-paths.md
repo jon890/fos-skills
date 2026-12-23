@@ -1,7 +1,7 @@
 # orch 상태 파일의 새 위치와 경로 사용처
 
 [기술 설계](design.md)의 근거다. 2026-12-23 커밋 `402a1f6ba` 의 코드에서 찾았다.
-파일 위치의 원본은 `skills/orch/scripts/lib/state-layout.ts` 의 표다. 이 문서는 설계 때의 기록이고, PR 1 을 구현하면서 그 뒤에 생긴 파일과 달라진 처리를 고쳤다.
+파일 위치의 원본은 `skills/orch/scripts/lib/state-folders.ts` 의 표다. 이 문서는 설계 때의 기록이고, PR 1 을 구현하면서 그 뒤에 생긴 파일과 달라진 처리를 고쳤다.
 
 ## 파일별 새 위치
 

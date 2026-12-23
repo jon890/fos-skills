@@ -115,7 +115,9 @@ const LIB_TOP = [
   "process",
   "py",
   "retired",
+  "state-folders",
   "state-layout",
+  "state-move",
   "stdout-pipe",
   "terminal-rebind",
 ]

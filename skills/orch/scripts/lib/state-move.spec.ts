@@ -26,7 +26,7 @@ import { afterEach, beforeEach, test } from "node:test"
 import * as old from "../../tests/fixtures/old-state-writers.ts"
 import { withRun } from "./proc.ts"
 import { sameProcess, withPidTable } from "./process.ts"
-import { readState, stateFile, writeState } from "./state-layout.ts"
+import { inMoverSection, readState, stateFile, writeState } from "./state-layout.ts"
 import { moveState, readHold, readLast, removeHold, resumeMove, updateLast, withMoveProbe, type MoveOptions, type MoveResult } from "./state-move.ts"
 
 let top: string
@@ -498,7 +498,7 @@ test("구간 안에서 띄운 자식이 상태를 쓰려고 기다려도 옮기�
 
 test("진행 기록을 만든 뒤 다시 본 조건이 맞지 않으면 물러나고, 그 확인은 상태를 읽을 수 있다", () => {
   fill()
-  deferred(move({ recheck: () => (stateFile({ root }, "approvals.json").read(existsSync) ? "큐가 돈다" : null) }), /큐가 돈다/)
+  deferred(move({ recheck: () => inMoverSection(root, "old", () => (stateFile({ root }, "approvals.json").read(existsSync) ? "큐가 돈다" : null)) }), /큐가 돈다/)
   assert.equal(existsSync(at("store-gate/move.json")), false)
   assert.equal(existsSync(at("state/approvals.json")), true)
 })

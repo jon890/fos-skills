@@ -139,6 +139,8 @@ describe("스크립트 폴더", () => {
       "loop/plugin-auto-update.ts": "orch-loop 부모가 설치본을 확인하고 갱신할 때 쓰는 모듈이다. 직접 실행하지 않는다",
       "loop/plugin-hook-trust.ts": "orch-loop 부모가 Codex 설치본의 변경을 감지하고 훅 신뢰를 갱신할 때 쓴다",
       "loop/self-update.ts": "orch-loop 의 부모가 옛 번들 판정과 다시 뜨기에 쓰는 모듈이다. 직접 실행하지 않는다",
+      "loop/state-move-tick.ts": "orch-loop 의 부모가 틱 사이에 상태를 새 배치로 옮기는 모듈이다. 직접 실행하지 않는다",
+      "paths/state-layout-command.ts": "orch paths layout 이 부르는 모듈이다. 직접 실행하지 않는다",
       "loop/takeover.ts": "orch-loop --start 의 메인 넘겨받기가 쓰는 worker 옮기기 모듈이다. 직접 실행하지 않는다",
       "loop/model-watch.ts": "orch-loop 부모가 하루 한 번 새 모델과 새 세대를 보는 모듈이다. 직접 실행하지 않는다",
       "loop/pr-ownership.ts": "충돌 알림과 자동 머지 단계가 같은 PR 담당 판정을 쓰도록 한다. 직접 실행하지 않는다",
