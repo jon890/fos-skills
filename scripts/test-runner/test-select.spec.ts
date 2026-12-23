@@ -2,10 +2,11 @@
 // 프로세스를 띄우지 않는다. 저장소의 git 은 git 메모리 가짜이고, 명령이 부르는 git 도 scripts/lib/spawn.ts 의 useSpawn 으로 같은 가짜에 보낸다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { after, before, describe, test } from "node:test"
+import { fileURLToPath } from "node:url"
 import { MemoryGit } from "../../modules/testkit/git-memory.ts"
 import { useSpawn } from "../lib/spawn.ts"
 import { changedAction, parseArgs } from "../run-tests.ts"
@@ -358,6 +359,25 @@ describe("폴더를 훑는 검사 선택", () => {
     })
   }
 
+  test("orch 스크립트를 고치면 스크립트 폴더 전체를 훑는 구조 검사를 모두 고른다", () => {
+    const dir = fileURLToPath(new URL("../../skills/orch/tests/structure/", import.meta.url))
+    const changed = "skills/orch/scripts/lib/help/board.ts"
+    const available = readdirSync(dir).filter((name) => name.endsWith(".spec.ts"))
+    // 새 검사를 만들고 등록을 빠뜨리면 여기서 걸린다. scripts/ 를 재귀로 훑는지는 소스로 가린다
+    const scanning = available.filter((name) => {
+      const source = readFileSync(join(dir, name), "utf8")
+      return /readdirSync\([^)]*(?:withFileTypes|recursive)/.test(source) || /readdirSync\(dir\)\.flatMap/.test(source)
+    })
+    const all = available.map((name) => `skills/orch/tests/structure/${name}`)
+    const s = select({ changes: { changed: [changed], deleted: [] }, known: [...all, changed], tests: all, read: () => "" })
+    // core/ 만 훑는 검사와 파일 배치 검사는 따로 등록돼 있다
+    const elsewhere = ["core-boundary.spec.ts", "script-folders.spec.ts"]
+    assert.deepEqual(
+      s.directTests,
+      scanning.filter((name) => !elsewhere.includes(name)).map((name) => `skills/orch/tests/structure/${name}`),
+    )
+  })
+
   test("구조 검사와 직접 참조한 테스트를 함께 고르고 같은 검사는 한 번만 넣는다", () => {
     const changed = "skills/orch/scripts/core/sample.ts"
     const available = [dependency, core]
@@ -423,6 +443,8 @@ describe("needsHeavy", () => {
   test("전체, 플러그인 테스트, 고른 수가 기준 이상이면 대기열을 거친다", () => {
     assert.equal(needsHeavy({ ...base, tests: Array.from({ length: SELECT_HEAVY_MIN - 1 }, (_, i) => `t${i}`) }), false)
     assert.equal(needsHeavy({ ...base, tests: Array.from({ length: SELECT_HEAVY_MIN }, (_, i) => `t${i}`) }), true)
+    const structure = ["skills/orch/tests/structure/a.spec.ts", "skills/orch/tests/structure/b.spec.ts"]
+    assert.equal(needsHeavy({ ...base, tests: [...Array.from({ length: SELECT_HEAVY_MIN - 1 }, (_, i) => `t${i}`), ...structure] }), false)
     assert.equal(needsHeavy({ ...base, full: true, reason: "x" }), true)
     assert.equal(needsHeavy({ ...base, plugin: true }), true)
   })

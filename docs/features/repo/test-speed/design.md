@@ -48,7 +48,7 @@
 - 실행 설정: 바뀐 파일이 `package.json`, `package-lock.json`, `tsconfig*.json`, `scripts/run-tests.ts`, `scripts/run-tests-reporter.ts`, `scripts/test-select.ts` 가운데 하나면 전체를 돈다(스펙 DECISION4). 이 목록은 `test-select.ts` 의 `RUNTIME_FILES` 와 `tsconfig*.json` 패턴이 소유한다.
 - 플러그인 테스트: 바뀐 파일이 `.claude-plugin/` 아래이거나 `SKILL.md` 면 고른 테스트 수와 관계없이(0 개여도) `claude plugin test .` 를 같은 결과 폴더에서 한 단계로 돈다(스펙 DECISION21).
 - tsc: 바뀐 `.ts` 파일이 하나라도 있으면(지운 것 포함) 돈다. 타입 오류는 import 그래프 밖으로도 번지기 때문이다.
-- 대기열: 전체를 돌거나, 플러그인 테스트를 돌거나, 고른 파일이 `SELECT_HEAVY_MIN`(기본 20, 설계 DECISION3) 이상이고 `HEAVY_SLOT_HELD` 가 없으면, 실행기가 같은 인자로 `orch slot heavy -- node scripts/run-tests.ts ...` 를 다시 띄우고 그 종료 코드를 낸다. orch 가 없으면 감싸라는 안내와 함께 2 로 끝난다.
+- 대기열: 전체를 돌거나, 플러그인 테스트를 돌거나, 고른 파일이 orch 구조 검사를 빼고 `SELECT_HEAVY_MIN`(기본 20, 설계 DECISION3) 이상이고 `HEAVY_SLOT_HELD` 가 없으면, 실행기가 같은 인자로 `orch slot heavy -- node scripts/run-tests.ts ...` 를 다시 띄우고 그 종료 코드를 낸다. orch 가 없으면 감싸라는 안내와 함께 2 로 끝난다.
 - 출력: 첫 줄에 `골라 돌리기: 바뀐 파일 N개, 고른 테스트 M개` 를 쓴다. 고른 테스트가 0 개이고 tsc 와 플러그인 테스트도 돌 일이 없으면 `골라 돌리기: 고른 테스트 0개, CI 에 맡긴다` 를 쓰고 0 으로 끝난다. 전체로 바꾸면 그 까닭(바뀐 실행 설정 파일)을 쓴다. `--changed --list` 는 돌리지 않고 고른 목록(tsc 와 플러그인 테스트가 돌 일이면 그 줄도)만 내며 대기열을 거치지 않는다. `--changed` 는 파일 인자, `--tsc-only`, `--shard` 와 함께 쓰지 않고(2), 기준을 찾지 못하면 2 로 끝난다.
 
 ### 기록 줄(`state/test-times.jsonl`)
