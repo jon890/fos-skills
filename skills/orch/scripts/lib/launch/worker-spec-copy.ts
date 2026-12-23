@@ -1,7 +1,9 @@
 // 지시서와 명시적으로 가리킨 로컬 파일을 worker 워크트리의 git 무시 폴더에 복사해 외부 읽기 확인 창을 피한다.
 // 공통 지시서는 복사하지 않는다. 합친 문서(lib/spec/common-document.ts)를 .orch/worker-specs/spec-common.md 에 쓰고 지시서가 그 파일을 가리키게 한다.
 // 워크트리마다 worker 는 한 번에 하나라 자리도 하나다. 틀과 설정은 모른다.
-// 상대 경로는 공통 지시서의 자리를 가리킬 때만 합친 문서로 바꾼다. 저장소에도 같은 이름의 추적 파일(틀)이 있을 수 있어 이름으로 바꾸지 않는다.
+// `spec-common.md` 의 상대 경로는 공통 지시서의 자리를 가리킬 때만 합친 문서로 바꾼다. 저장소에도 같은 이름의 추적 파일(틀)이 있을 수 있어 이름으로 바꾸지 않는다.
+// 다른 파일이면 후보 경로(저장소 루트, 지시서 폴더 순)마다 워크트리의 자리를 구해, 있으면 그 파일을 가리킨다.
+// 적은 그대로 그 파일이 열리면 글자를 두고 아니면 절대 경로로 쓴다. 워크트리에 없으면 복사한다.
 // 복사는 파일마다 한 자리에 모으므로, 보고서 옆의 `eval/` 처럼 원본 폴더를 기준으로 적은 상대 경로는 사본에서 열리지 않는다.
 // 옆 폴더의 크기와 쓰임을 알 수 없어 함께 복사하지 않고, 띄우기 전에 besideWarnings 가 알린다.
 import { createHash } from "node:crypto"
@@ -172,6 +174,12 @@ export function copyWorkerSpec(spec: string, repo: string, worktree: string, com
   // 공통 지시서의 자리. 아직 없는 저장소 파일을 가리켜도 합친 문서로 본다
   const places = [commonRefOf(spec, repo), commonFile(repo), join(sourceDir, COMMON_FILE), join(orchDir(root), "specs", COMMON_FILE), join(root, ".orch", "specs", COMMON_FILE)]
   const commons = new Set(places.flatMap((file) => (fileAt(file) ? [file, realpathSync(file)] : [file])))
+  // 그 파일이 워크트리에서 놓이는 자리. 워크트리 안의 파일은 그대로고, 저장소의 파일은 같은 상대 경로다. 둘 다 아니면 없다
+  const realWorktree = realpathSync(worktree)
+  const placeInWorktree = (file: string): string | null => {
+    if (inside(file, realWorktree)) return join(worktree, relative(realWorktree, file))
+    return inside(file, root) ? join(worktree, relative(root, file)) : null
+  }
   const canCopy = copyable(root, sourceDir)
   const copy = (file: string): string => {
     const real = realpathSync(file)
@@ -207,17 +215,18 @@ export function copyWorkerSpec(spec: string, repo: string, worktree: string, com
             : copy(resolved)
       return replacement + token.slice(candidate.length)
     })
-    // `spec-common.md` 를 상대 경로로 적은 자리. 저장소 루트, 지시서 폴더 순으로 푼다. worker 는 워크트리 루트에서 열므로 차례로 본다.
-    // 1. 공통 지시서의 자리면 합친 문서  2. 적은 그대로 워크트리에서 열리면 그대로
-    // 3. 워크트리의 다른 자리에 있으면 그 절대 경로  4. 워크트리에 없으면 복사본. 복사할 수 없거나 원본도 없으면 그대로
+    // 공통 지시서를 상대 경로(`.orch/specs/spec-common.md`)로 가리키면 워크트리에는 git 이 무시한 .orch/ 가 없어
+    // worker 가 열지 못한다. 규칙은 머리 주석에 있다
     contents = contents.replace(COMMON_RELATIVE, (token: string, lead: string, rel: string) => {
       const candidates = [join(root, rel), join(sourceDir, rel)]
       const target = candidates.find(fileAt)
       if (target ? commons.has(realpathSync(target)) : candidates.some((file) => commons.has(file))) return lead + common
-      if (!target || fileAt(join(worktree, rel))) return token
-      const inWorktree = inside(target, root) ? join(worktree, relative(root, target)) : ""
-      if (inWorktree && fileAt(inWorktree)) return lead + inWorktree
-      return canCopy(realpathSync(target)) ? lead + copy(target) : token
+      for (const file of candidates) {
+        const place = placeInWorktree(file)
+        if (place && fileAt(place)) return place === join(worktree, rel) ? token : lead + place
+        if (fileAt(file) && canCopy(realpathSync(file))) return lead + copy(file)
+      }
+      return token
     })
     if (document?.format === "frontmatter") contents = updateSpecFrontmatter(contents, ["common"], common)
     writeFileSync(destination, contents)

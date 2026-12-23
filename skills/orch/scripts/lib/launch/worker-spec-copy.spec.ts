@@ -339,3 +339,37 @@ test("지시서 폴더 기준으로 적은 추적 파일은 워크트리의 절�
     w.done()
   }
 })
+
+// 저장소의 docs/specs 에 지시서를 두고 `../templates/spec-common.md` 를 적는다. inside 가 참이면 지시서가 워크트리 안에 있다
+function relativeTemplate(files: ("root" | "worktree" | "outside")[], inside = false) {
+  const w = place()
+  const tops = { root: w.root, worktree: w.worktree, outside: dirname(w.worktree) }
+  for (const top of files) {
+    const dir = top === "outside" ? join(tops[top], "templates") : join(tops[top], "docs", "templates")
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, "spec-common.md"), `${top}\n`)
+  }
+  const spec = join(inside ? w.worktree : w.root, "docs", "specs", "s.md")
+  mkdirSync(dirname(spec), { recursive: true })
+  writeFileSync(spec, "틀: `../templates/spec-common.md`\n")
+  try {
+    return { body: readFileSync(copyWorkerSpec(spec, w.root, w.worktree, commonAt(w.worktree)), "utf8"), expected: `틀: \`${join(w.worktree, "docs", "templates", "spec-common.md")}\`\n` }
+  } finally {
+    w.done()
+  }
+}
+
+test("`../` 경로가 워크트리 밖의 파일로 열리면 그대로 두지 않고 워크트리의 파일을 가리킨다", () => {
+  const got = relativeTemplate(["root", "worktree", "outside"])
+  assert.equal(got.body, got.expected)
+})
+
+test("주 checkout 에 원본이 없어도 워크트리에 있는 파일은 절대 경로로 가리킨다", () => {
+  const got = relativeTemplate(["worktree"])
+  assert.equal(got.body, got.expected)
+})
+
+test("지시서가 워크트리 안에 있어도 지시서 폴더 기준 경로는 워크트리의 절대 경로가 된다", () => {
+  const got = relativeTemplate(["worktree"], true)
+  assert.equal(got.body, got.expected)
+})
