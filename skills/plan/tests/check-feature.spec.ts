@@ -76,7 +76,7 @@ test("스펙의 넘길 예외는 설계를 함께 검사할 때 남아 있으면
   const left = check(repo, SPEC, "--design", DESIGN_PATH)
   assert.equal(left.code, 1)
   assert.match(left.stdout, /「설계로 넘길 것」 이 남아 있다/)
-  repo.file(SPEC, `${VALID_REQ}\n## 설계로 넘길 것\n<!-- 안내 -->\n`)
+  repo.file(SPEC, `${VALID_REQ}\n## 설계로 넘길 것\n<!-- 안내 -->\n\n<!--\n## 설계로 넘길 것\n- 예시\n-->\n`)
   assert.doesNotMatch(check(repo, SPEC, "--design", DESIGN_PATH).stdout, /설계로 넘길 것/)
 })
 
@@ -360,7 +360,7 @@ test("확인 뒤 결정을 고치며 날짜를 둘 이상 적은 누가 칸과 �
   const decider = check(feature(VALID.replace("사용자 2026-11-02", "사용자 2026-11-29, 사용자가 뺌 2026-11-30")), SPEC)
   assert.equal(decider.code, 1)
   assert.ok(
-    lines(decider).some((line) => line.includes("예: 사용자 2026-12-01") && line.includes("마지막 결정자 하나만 두고 이전 결정은 답이나 근거 칸으로 옮긴다")),
+    lines(decider).some((line) => line.includes("예: 사용자 2026-12-01") && line.includes("마지막 결정자 하나만 두고 이전 결정은 지운다")),
     decider.stdout,
   )
   // 날짜가 하나뿐인 틀린 꼴에는 예시만 붙인다

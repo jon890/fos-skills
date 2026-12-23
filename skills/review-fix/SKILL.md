@@ -127,7 +127,7 @@ gh pr view "$PR" --json baseRefName,mergeable,mergeStateStatus
 - 앞 지적의 수정 없이는 뒤 지적의 수정이 성립하지 않아 중간 커밋이 깨지는 경우. 커밋 본문에 반영한 지적을 줄로 나눠 적는다. 같은 줄을 만지는 것만으로는 여기 들지 않는다
 
 이번 커밋에서 `docs/features/**/{spec,design}.md` 를 고쳤으면 커밋 전에 기능별로 아래 검사를 통과시킨다.
-설계가 없으면 `--design` 을 빼고, 설계가 스펙 안에 있으면 두 인자에 같은 경로를 준다.
+설계가 없거나 스펙만 바꾸는 PR 이면 `--design` 을 빼고, 설계가 스펙 안에 있으면 두 인자에 같은 경로를 준다.
 
 ```bash
 node "$PLAN_SKILL_DIR/scripts/check_feature.ts" "$SPEC" --design "$DESIGN" --base "$BASE"

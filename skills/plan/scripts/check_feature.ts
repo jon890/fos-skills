@@ -46,7 +46,7 @@
 // - 옛 `## 미결정` 절은 결정 표로 바꾸라고 알린다.
 // - 요구사항 표와 결정 표에서 코드가 바뀌면 낡는 서술은 stderr 로 경고한다. 종료 코드에는 영향을 주지 않는다.
 // - 스펙이나 설계의 본문이 정한 분량(LENGTH_LIMITS)을 넘으면 stderr 로 경고한다. 주석, 링크 주소, 「설계로 넘길 것」, 스펙 안의 기술 설계 절은 세지 않는다.
-// - 설계나 계획을 함께 검사할 때 스펙에 「설계로 넘길 것」 이 남아 있으면 실패한다. 드문 경우가 검증에서 빠지지 않게 하려는 것이다.
+// - 설계나 계획을 함께 검사할 때 스펙에 「설계로 넘길 것」 이 남아 있으면 실패한다(다른 저장소의 스펙은 경고). 드문 경우가 검증에서 빠지지 않게 하려는 것이다.
 // - 그 밖의 절(기술 설계 절 제외)의 코드 경로와 `## 지금 동작`, `## 다른 스펙의 결정 변경` 절도 stderr 로 경고한다.
 //   기준은 spec 의 references/feature-docs.md 「스펙에 담지 않는 것」 이다. 다른 문서(.md)로 가는 링크는 경고하지 않는다.
 // 의미 완전성, 실제 실행 결과, 사용자 합의의 내용은 판정하지 않는다.
@@ -304,7 +304,7 @@ function checkDecisions(body: string, proxyDecisions?: string[], scope?: LineSco
         problems,
         scope,
         line,
-        `${did}: 누가 칸은 「사용자 YYYY-MM-DD」(괄호 설명 가능), 「작성자」, 「작성자(위임)」, 「코디네이터 대리 YYYY-MM-DD」 중 하나다(지금 ${decider || "빈칸"}). 예: 사용자 2026-12-01${manyDates(decider) ? ". 날짜가 둘 이상이다. 마지막 결정자 하나만 두고 이전 결정은 답이나 근거 칸으로 옮긴다" : ""}`,
+        `${did}: 누가 칸은 「사용자 YYYY-MM-DD」(괄호 설명 가능), 「작성자」, 「작성자(위임)」, 「코디네이터 대리 YYYY-MM-DD」 중 하나다(지금 ${decider || "빈칸"}). 예: 사용자 2026-12-01${manyDates(decider) ? ". 날짜가 둘 이상이다. 마지막 결정자 하나만 두고 이전 결정은 지운다" : ""}`,
       )
     const explanation = /\(([^()]*)\)$/.exec(decider)?.[1] ?? ""
     if (/대기|미정|tbd/i.test(explanation)) problems.push(`${did}: 누가 칸의 괄호 설명에 미확정 상태가 있다(${explanation}). 결정을 확정한 뒤 기록한다`)
@@ -340,7 +340,7 @@ function checkConfirmed(head: string): string[] {
     if (!malformed && text.startsWith("확인:")) malformed = text
   }
   if (malformed) {
-    const revised = manyDates(malformed) ? ". 날짜가 둘 이상이다. 마지막으로 확인받은 날짜 하나만 두고, 고친 날짜와 내용은 바뀐 결정 행의 누가 칸과 근거 칸에 적는다" : ""
+    const revised = manyDates(malformed) ? ". 날짜가 둘 이상이다. 마지막으로 확인받은 날짜 하나만 두고, 고친 날짜는 바뀐 결정 행의 누가 칸에 적는다" : ""
     return [`확인 줄은 「확인: YYYY-MM-DD」 날짜 하나만 둔다(지금 ${malformed}). 예: 확인: 2026-12-01${revised}`]
   }
   return ["사용자 확인 줄(제목 아래 「확인: YYYY-MM-DD」)이 없다. 사용자가 스펙을 확인하기 전에는 계획을 만들지 않는다"]
@@ -419,7 +419,7 @@ function checkLength(kind: keyof typeof LENGTH_LIMITS, found: Map<string, string
 }
 
 function checkHandoff(text: string): string[] {
-  const left = [...sections(text)].some(([name, body]) => HANDOFF.test(name) && pyStrip(body.replace(/<!--[\s\S]*?-->/g, "")) !== "")
+  const left = [...sections(text.replace(/<!--[\s\S]*?-->/g, ""))].some(([name, body]) => HANDOFF.test(name) && pyStrip(body) !== "")
   return left ? ["스펙에 「설계로 넘길 것」 이 남아 있다. 줄마다 설계의 검증 전략(확인할 예외)이나 결정으로 옮기고 이 절을 지운다"] : []
 }
 
@@ -825,7 +825,11 @@ export function run(argv: string[], cwd: string): Run {
     base ??= publishedBase(spec)
     let ids: Set<string>
     ;[ids, problems] = checkSpec(spec.text, draft && planArg === undefined && designArg === undefined, warnings, specProxyDecisions, scopeFor(spec))
-    if (designArg !== undefined || planArg !== undefined) problems.push(...checkHandoff(spec.text))
+    if (designArg !== undefined || planArg !== undefined) {
+      // 커밋으로 고정한 다른 저장소의 스펙은 여기서 고칠 수 없어 경고로 알린다
+      if (spec.path === undefined) warnings.push(...checkHandoff(spec.text).map((problem) => `경고: ${problem}`))
+      else problems.push(...checkHandoff(spec.text))
+    }
     if (designArg !== undefined) {
       const design = readDoc(cwd, designArg)
       if (design.key !== spec.key) warnings.push(...checkLength("기술 설계", sections(design.text)))
