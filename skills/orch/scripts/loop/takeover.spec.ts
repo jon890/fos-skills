@@ -6,6 +6,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import { withGitTop } from "../../../../modules/work-board/path.ts"
+import { assign, pass, putRecord, recordEvents, request, stopped } from "../../tests/fixtures/verification-events.ts"
+import { verifySpec } from "../../tests/fixtures/verification-specs.ts"
+import { verificationState } from "../core/verification.ts"
 import { readLaunch, recordLaunch } from "../lib/launch/launched.ts"
 import { withRun } from "../lib/proc.ts"
 import type { RunOptions, RunResult } from "../lib/proc.ts"
@@ -154,6 +157,26 @@ test(
       item.workers.some((w: Json) => w.dispatch === "new_h1" && w.status === "working"),
       JSON.stringify(item.workers),
     )
+  }),
+)
+
+test(
+  "검증 worker 를 새 Run 으로 옮기면 진행 중인 검증은 담당자만 바뀌고, 중단이면 새 검증을 열고, 통과면 그대로 둔다",
+  world(() => {
+    for (const [end, expected] of [
+      [[], ["running", false, "new_h1"]],
+      [[stopped(1, "r1", "d1")], ["running", true, "new_h1"]],
+      [[pass(1, "a".repeat(40))], ["passed", false, "d1"]],
+    ] as const) {
+      scene()
+      writeFileSync(join(tmp, "spec-a.md"), verifySpec("pr: 1"))
+      const orch = join(repo, ".orch")
+      putRecord(orch, "feat/x", [request(1), assign(1, "r1", "d1"), ...end])
+      assert.equal(moveWorkers(repo, ["r_old"], "r_new").lines[0], "WORKER-MOVED h1 d1 new_h1")
+      const { status, round, assignee } = verificationState(recordEvents(orch, "feat/x"), 1)
+      assert.deepEqual([status, round !== "r1", assignee?.kind === "worker" && assignee.dispatch], expected)
+      assert.equal(readLaunch(repo, "new_h1")?.verification, "d1")
+    }
   }),
 )
 

@@ -13,6 +13,10 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { after, afterEach, beforeEach } from "node:test"
+import { assign, cancel, fail, pass, putRecord, recordEvents, request, stopped } from "../../tests/fixtures/verification-events.ts"
+import { verifySpec } from "../../tests/fixtures/verification-specs.ts"
+import { verificationState } from "../core/verification.ts"
+import type { VerificationEvent } from "../core/verification.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { readLaunch, recordLaunch } from "../lib/launch/launched.ts"
 import { LAUNCHER_MARK } from "../lib/commands.ts"
@@ -409,6 +413,50 @@ test("resume 으로 이은 dispatch 는 Orca 의 launch 가 비어도 기록의 
   assert.equal(req.model, "gpt-6-luna")
   assert.equal(req.effort, "high")
   assert.equal(readLaunch(repo, "ctx_new")!.model, "gpt-6-luna")
+})
+
+// 검증 worker 를 이어 띄운 뒤의 기록. end 는 이어 띄우기 전에 검증이 끝난 사건이다
+async function resumeVerifier(...end: VerificationEvent[]) {
+  setState((s) => {
+    s.dispatch.status = "failed"
+    s.tasks[0].status = "ready"
+    s.terminals = []
+  })
+  const spec = join(root, "verify.md")
+  writeFileSync(spec, verifySpec("pr: 1"))
+  recordLaunch(repo, { dispatch: "ctx_old", task: "task_a", terminal: "term_old", worktree, branch: "verify/x", run: "run_a", spec, agent: "claude", model: "m", effort: "low" })
+  const orch = join(repo, ".orch")
+  putRecord(orch, "feat/x", [request(1), assign(1, "r1", "ctx_old"), ...end])
+  const r = await run()
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  const { status, round, assignee } = verificationState(recordEvents(orch, "feat/x"), 1)
+  return { status, opened: round !== "r1", holder: assignee?.kind === "worker" ? assignee.dispatch : null, out: r.stdout + r.stderr }
+}
+
+test("검증 worker 를 이어 띄우면 진행 중인 검증의 담당자가 새 dispatch 로 바뀐다", async () => {
+  const kept = await resumeVerifier()
+  assert.deepEqual([kept.status, kept.opened, kept.holder], ["running", false, "ctx_new"])
+  // 번호 없이 띄운 옛 기록은 앞 dispatch 가 번호를 대신해 루프가 새 검증으로 등록하지 않는다
+  assert.equal(readLaunch(repo, "ctx_new")?.verification, "ctx_old")
+})
+
+for (const [name, end, expected] of [
+  ["중단", stopped(1, "r1", "ctx_old"), ["running", true, "ctx_new"]],
+  ["통과", pass(1, "a".repeat(40)), ["passed", false, "ctx_old"]],
+  ["실패", fail(1, "a".repeat(40)), ["failed", false, "ctx_old"]],
+  ["취소", cancel(1), ["cancelled", false, "ctx_old"]],
+] as const) {
+  test(`${name}된 검증의 worker 를 이어 띄우면 ${expected[1] ? "새 검증을 연다" : "검증을 바꾸지 않는다"}`, async () => {
+    const got = await resumeVerifier(end)
+    assert.deepEqual([got.status, got.opened, got.holder], expected)
+  })
+}
+
+test("담당자를 바꾸지 못해도 이어진 worker 를 되돌리지 않고 경고한다", async () => {
+  writeFileSync(putRecord(join(repo, ".orch"), "feat/broken", []), "{")
+  const got = await resumeVerifier()
+  assert.match(got.out, /RESUME-WARN 독립 검증의 담당자를 바꾸지 못했다.*깨졌다/)
+  assert.match(got.out, /^RESUMED ctx_new/m)
 })
 
 test("보드의 옛 dispatch 줄을 새 dispatch 로 바꿔 옛 것이 failed 로 닫혀도 끊김으로 남지 않게 한다", async () => {

@@ -57,3 +57,4 @@ npx -y oxfmt@0.82.0 --check
 | `skills/orch/scripts/worker/send-to-worker.spec.ts` | 수정 |
 | `skills/orch/scripts/loop/takeover.ts` | 수정 |
 | `skills/orch/scripts/loop/takeover.spec.ts` | 수정 |
+| `skills/orch/scripts/lib/verification/register.ts` | 수정 |

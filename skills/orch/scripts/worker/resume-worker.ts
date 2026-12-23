@@ -60,13 +60,14 @@ import { orchWord } from "../lib/commands.ts"
 import { real } from "../lib/fs.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { readLaunch, recordLaunch } from "../lib/launch/launched.ts"
+import { carriedNumber, moveAssignee } from "../lib/verification/register.ts"
 import { launchLimits } from "../lib/accounts/launch-limits.ts"
 import { recordAccountSwitch } from "../lib/usage/account-switches.ts"
 import { admitLaunch, REPLAY_FROM, REPLAY_ID, START_FENCED } from "../lib/launch/launch-queue.ts"
 import type { WorkerLease } from "../lib/machine/machine-capacity.ts"
 import { relinkBoard } from "../lib/board/board-relink.ts"
 import { orca, orcaJson } from "../lib/orca.ts"
-import { emit } from "../lib/output.ts"
+import { emit, oneLine } from "../lib/output.ts"
 import { ensure } from "../lib/paths.ts"
 import { run } from "../lib/proc.ts"
 import { checkLaunchSettings } from "../lib/accounts/model-check.ts"
@@ -502,6 +503,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     // 실행 설정을 옮겨 적어 이 dispatch 가 다시 멈췄을 때도 resume 할 수 있게 한다
     recordLaunch(repo, {
       ...readLaunch(repo, dispatchId),
+      ...carriedNumber(readLaunch(repo, dispatchId)),
       ...(readLaunch(repo, dispatchId)?.completion === "none" ? { completion: "none" as const } : {}),
       dispatch: newDispatch,
       task: target.task,
@@ -517,6 +519,12 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     })
   } catch (error) {
     emit(`RESUME-WARN launched-workers 기록을 쓰지 못했다: ${(error as Error).message}`)
+  }
+  // 이 worker 가 맡은 독립 검증의 담당자를 바꾼다. 바꾸지 않으면 새 dispatch 의 결과를 받지 않는다. 실패하면 상주 루프가 채운다
+  try {
+    moveAssignee(repo, dispatchId, { dispatch: newDispatch, terminal: fresh })
+  } catch (error) {
+    emit(`RESUME-WARN 독립 검증의 담당자를 바꾸지 못했다. 상주 루프가 다시 적는다: ${oneLine((error as Error).message)}`)
   }
   // 보드 줄이 옛 dispatch 에 남으면 옛 것이 failed 로 닫힐 때 새 dispatch 가 성공해도 끊김으로 남는다
   const board = relinkBoard(repo, target.worktree, branch, dispatchId, newDispatch)

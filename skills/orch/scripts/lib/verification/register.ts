@@ -3,11 +3,13 @@
 // 등록 실패를 알리고 멈출지, 경고만 낼지는 부르는 쪽이 정한다.
 
 import { randomUUID } from "node:crypto"
+import { readFileSync } from "node:fs"
 import { basename } from "node:path"
 import { assignEvents, lastMerge, lastPull, registerEvents, requestsOf, sameAssignee, verificationState, verifySpecRegistered } from "../../core/verification.ts"
 import type { Assignee, RegisterSource, VerificationActor, VerificationEvent } from "../../core/verification.ts"
 import { realPath } from "../fs.ts"
 import { github } from "../github/port.ts"
+import type { Launch } from "../launch/launched.ts"
 import { reviewPrOfSpec, verifyTargetOfSpec } from "../review/review.ts"
 import { verificationNeedOf, workerRoleOf } from "../spec/spec.ts"
 import { usedForImplementation } from "./caller.ts"
@@ -110,21 +112,39 @@ export function assignRegistered(repo: string, branch: string, key: string, assi
   })
 }
 
-// 검증을 맡은 dispatch 가 새 dispatch 로 바뀌었다. 옛 dispatch 가 담당인 검증을 모두 찾아 담당자를 바꾼다. 맡은 검증이 없으면 아무것도 쓰지 않는다.
-// 이미 머지한 PR 의 검증은 새로 열지 않는다. 읽지 못한 기록이 있어도 나머지는 바꾸고, 끝에서 던진다
-export function moveAssignee(repo: string, from: string, to: WorkerRef): void {
+// 검증을 맡은 dispatch 가 새 dispatch 로 바뀌었다. 옛 dispatch 가 담당인 검증을 모두 찾아 담당자를 바꾸고, 바꾼 것이 있으면 true 다. 맡은 검증이 없으면 아무것도 쓰지 않는다.
+// 중단된 검증은 새로 연다. reopen 이 거짓이면(후속 지시) 진행 중인 것만 바꾼다. 이미 머지한 PR 의 검증은 새로 열지 않는다.
+// 읽지 못한 기록이 있어도 나머지는 바꾸고, 끝에서 던진다
+export function moveAssignee(repo: string, from: string, to: WorkerRef, { reopen = true } = {}): boolean {
   const old = worker({ dispatch: from, terminal: null })
-  const held = (events: readonly VerificationEvent[], pr: number | null): boolean =>
-    sameAssignee(old, verificationState(events, pr).assignee) && (pr === null || lastMerge(events, pr)?.step !== "done")
+  const held = (events: readonly VerificationEvent[], pr: number | null): boolean => {
+    const { status, assignee } = verificationState(events, pr)
+    return sameAssignee(old, assignee) && (status === "running" || (reopen && status === "stopped")) && (pr === null || lastMerge(events, pr)?.step !== "done")
+  }
   const { records, errors } = verificationRecords(repo)
   const failures = [...errors]
+  let moved = false
   for (const { branch, events } of records) {
     if (!events.some((event) => held(events, event.pr))) continue
     try {
       reassign(repo, branch, to, false, held)
+      moved = true
     } catch (error) {
       failures.push((error as Error).message)
     }
   }
   if (failures.length > 0) throw new Error(failures.join(" / "))
+  return moved
+}
+
+// 이어 띄운 worker 의 기록에 남길 등록 번호. 번호 없이 띄운 옛 검증 worker 는 앞 dispatch 가 번호를 대신한다.
+// 이 값이 없으면 루프가 새 dispatch 를 등록하지 않은 검증으로 보고, 이미 통과한 PR 에 새 검증을 연다
+export function carriedNumber(launch: Launch | null): { verification?: string } {
+  if (!launch) return {}
+  if (launch.verification) return { verification: launch.verification }
+  try {
+    return launch.spec && workerRoleOf(readFileSync(launch.spec, "utf8")) === "verify" ? { verification: launch.dispatch } : {}
+  } catch {
+    return {}
+  }
 }

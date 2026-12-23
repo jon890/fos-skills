@@ -40,6 +40,7 @@
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { orcaJson, orcaJsonOrThrow, closeTerminal } from "../lib/orca.ts"
 import { objectOr } from "../core/json.ts"
+import { randomUUID } from "node:crypto"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
@@ -62,6 +63,10 @@ import { artifactInstruction, autoStepNumberOf, boardIdOf, branchesOf, selection
 import { readSpecFrontmatter } from "../lib/spec/spec-frontmatter.ts"
 import { recordStepLaunch } from "../lib/advance/auto-advance.ts"
 import { selectionVerdict } from "../lib/spec/selection.ts"
+import { withNext } from "../lib/help/next.ts"
+import { oldQueueWarnings } from "../lib/verification/old-queue.ts"
+import { assignRegistered, carriedNumber, moveAssignee, registerSpec } from "../lib/verification/register.ts"
+import type { WorkerRef } from "../lib/verification/register.ts"
 import { readLaunch, recordLaunch } from "../lib/launch/launched.ts"
 import type { Effective } from "../lib/launch/launched.ts"
 import { assignedWorkId } from "../lib/launch/work-assignment.ts"
@@ -314,9 +319,10 @@ function sendAsResult(base: string[], run: string): Json {
 }
 
 function sendAs(base: string[], run: string): string {
-  const result = sendAsResult(base, run)
-  return String(objectOr(result.message).id || result.messageId || result.id || "")
+  return sentId(sendAsResult(base, run))
 }
+
+const sentId = (result: Json): string => String(objectOr(result.message).id || result.messageId || result.id || "")
 
 // inbox 에서 본 그 메시지의 종류. 못 찾으면 빈 문자열이다
 function typeOf(msgId: string, run: string): string {
@@ -420,10 +426,12 @@ function acknowledgeDecision(id: string, run: string, dispatch: string, handle: 
 }
 
 // reply 할 곳이 없을 때 그 dispatch 에 새 메시지로 보낸다. 제목은 본문 첫 줄이다
-function sendNew(dispatchId: string, body: string, run: string): string {
+const sendNew = (dispatchId: string, body: string, run: string): string => sentId(sendNewResult(dispatchId, body, run))
+
+function sendNewResult(dispatchId: string, body: string, run: string): Json {
   const subject = Array.from(body.split("\n")[0].trim()).slice(0, SUBJECT_MAX).join("") || "코디네이터 후속 지시"
   const base = ["orchestration", "send", ...(run ? ["--run", run] : []), "--to", `dispatch:${dispatchId}`, "--subject", subject, "--body", body]
-  return sendAs(base, run)
+  return sendAsResult(base, run)
 }
 
 // 이미 답한 question 이면 다음 후보로 한 번만 더 시도한다. 답을 단 메시지 id 와 새 답의 id 를 낸다.
@@ -501,8 +509,54 @@ function followUpSpec(file: string, repo: string, note = ""): { text: string; li
   }
 }
 
-async function recordFollowUp(a: Args, prior: Described, run: string, receipt: Json, spec: ReturnType<typeof followUpSpec>): Promise<number> {
+// 후속 지시서의 독립 검증. 보내기 전에 등록하고, 답을 받은 뒤 일을 맡은 dispatch 를 담당자로 적는다
+type FollowUpVerification = { repo: string; branch: string; number: string }
+
+function registerFollowUp(a: Args, prior: Described, text: string): FollowUpVerification | null {
+  const repo = prior.worktree || current().cwd
+  const number = randomUUID()
+  const done = registerSpec(repo, a.spec!, text, number, prior.worktree ? { terminal: prior.handle || null, worktree: prior.worktree } : undefined)
+  if (!done) return null
+  for (const warning of oldQueueWarnings(repo, done.branch, done.pr)) err(withNext(warning.text, warning.next))
+  return done.verify ? { repo, branch: done.branch, number } : null
+}
+
+function assignFollowUp(verification: FollowUpVerification | null, worker: WorkerRef, ended: boolean): void {
+  if (!verification) return
+  try {
+    assignRegistered(verification.repo, verification.branch, verification.number, worker, ended)
+  } catch (e) {
+    err(`send-to-worker: 독립 검증의 담당자를 적지 못했다: ${oneLine((e as Error).message)}`)
+  }
+}
+
+// 검증 지시서가 아닌 후속 지시로 새 dispatch 가 생겼다. 앞 dispatch 가 진행 중인 검증을 맡고 있었으면 새 dispatch 로 바꾼다
+function moveFollowUp(repo: string, from: string, to: WorkerRef): boolean {
+  try {
+    return moveAssignee(repo, from, to, { reopen: false })
+  } catch (e) {
+    err(`send-to-worker: 독립 검증의 담당자를 바꾸지 못했다: ${oneLine((e as Error).message)}`)
+    return false
+  }
+}
+
+// 끝난 dispatch 에 보낸 짧은 메시지가 새 dispatch 를 만들었다. 진행 중인 검증을 맡고 있었을 때만 담당자와 띄우기 기록을 새 dispatch 로 잇는다.
+// 기록이 없으면 그 터미널이 부른 결과 기록을 교체된 옛 담당자의 것으로 보고 거절한다
+function keepVerifier(from: string, dispatch: string, handle: string, repo: string): void {
+  if (!dispatch || dispatch === from || !moveFollowUp(repo, from, { dispatch, terminal: handle })) return
+  const prior = readLaunch(repo, from)
+  if (!prior) return
+  try {
+    recordLaunch(repo, { ...prior, ...carriedNumber(prior), dispatch, terminal: handle })
+  } catch (e) {
+    err(`send-to-worker: 검증을 이어 맡은 ${dispatch} 를 기록하지 못했다: ${(e as Error).message}`)
+  }
+}
+
+async function recordFollowUp(a: Args, prior: Described, run: string, receipt: Json, spec: ReturnType<typeof followUpSpec>, verification: FollowUpVerification | null): Promise<number> {
   if (receipt.delivery === "delivered") {
+    // 끝난 dispatch 의 터미널이 이어서 일한다. 그 dispatch 는 Orca 에서 계속 끝나 있어 표시를 붙인다
+    assignFollowUp(verification, { dispatch: a.dispatch, terminal: prior.handle || null }, true)
     const sent = String(objectOr(receipt.message).id || receipt.messageId || receipt.id || "")
     out(`sent: 후속 Task 대신 dispatch:${a.dispatch} 에 새 메시지로 보냈다 (${sent || "None"})`)
     out(`delivered: Orca 가 ${sent || a.dispatch} 로 깨운다. delivery=delivered 이므로 새 Task 기록은 남기지 않는다`)
@@ -557,12 +611,15 @@ async function recordFollowUp(a: Args, prior: Described, run: string, receipt: J
     branch: branchesOf(spec.text)[0] ?? null,
     ...actual,
     effective: actual,
+    ...(verification ? { verification: verification.number } : {}),
   }
   try {
     recordLaunch(repo, launch)
   } catch (e) {
     err(`send-to-worker: 후속 worker 기록을 쓰지 못했다: ${(e as Error).message}`)
   }
+  if (verification) assignFollowUp(verification, { dispatch, terminal }, false)
+  else moveFollowUp(repo, a.dispatch, { dispatch, terminal })
   // origin 은 이어 맡기기(lib/worker/continue-worker.ts)가 준 까닭이다. routing 기록이 이 dispatch 를 다시 띄운 것으로 세지 않고 앞 dispatch 에 PR 을 붙인다
   try {
     recordHistory(repo, { ...launch, at: new Date().toISOString(), title: spec.title, row: choice.row, retry_of: a.dispatch, ...(a.origin ? { origin: a.origin } : {}) })
@@ -839,13 +896,20 @@ async function send(argv: string[]): Promise<number> {
     if (a.spec && spec) {
       if (body) out("note: 끝난 dispatch 에는 --body 가 가지 않는다. 후속 지시는 --spec 지시서에 적어야 한다")
       let receipt: Json | null = null
+      let verification: FollowUpVerification | null
+      try {
+        verification = registerFollowUp(a, described, spec.text)
+      } catch (e) {
+        err(`send-to-worker: 독립 검증을 등록하지 못해 보내지 않았다: ${(e as Error).message}`)
+        return 1
+      }
       try {
         receipt = sendAsResult(["orchestration", "send", ...(run ? ["--run", run] : []), "--to", `dispatch:${a.dispatch}`, "--subject", spec.title, "--body", spec.line], run)
       } catch (e) {
         if (!(e instanceof OrcaFailed) || !e.rejected) throw e
         err(`send-to-worker: 후속 지시 전송이 거절돼 launch-worker 로 다시 띄운다: ${e.message}`)
       }
-      if (receipt) return recordFollowUp(a, described, run, receipt, spec)
+      if (receipt) return recordFollowUp(a, described, run, receipt, spec, verification)
     }
     alive = handle ? liveHandles().has(handle) : false
   } catch (e) {
@@ -869,7 +933,9 @@ async function send(argv: string[]): Promise<number> {
     try {
       const screen = workerOrcaJson(["terminal", "read", "--terminal", handle, "--screen"])
       if (classify(screenLines(screen)) === "working") {
-        const sent = sendNew(a.dispatch, body, run)
+        const receipt = sendNewResult(a.dispatch, body, run)
+        const sent = sentId(receipt)
+        keepVerifier(a.dispatch, String(receipt.dispatchId || ""), handle, worktree || current().cwd)
         err(`send-to-worker: 지시서 없이 후속 Task 로 보냈으므로 띄우기 기록에 남지 않는다: ${a.dispatch}`)
         out(`sent: 닫힌 dispatch:${a.dispatch} 에 새 메시지로 보냈다 (${sent || "None"})`)
         return 0
