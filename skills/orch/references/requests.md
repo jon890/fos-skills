@@ -161,7 +161,7 @@ orch request fail <n> --reason "<이유>" (--knowledge <후보 id>[,<후보 id>]
 | `REQUEST-RESULT-REQUIRED` | `done`에 결과가 없거나, 결과에 머지된 PR도 요약도 없다 |
 | `REQUEST-RESULT-UNCONFIRMED` | 결과의 PR 목록이나 배포 상태가 기록한 근거와 다르다. 머지되지 않은 PR을 적었으면 `REQUEST-PR-NOT-MERGED`, 다른 저장소의 PR을 적었으면 `REQUEST-PR-OTHER-REPO`가 stderr에 함께 나온다. 다른 저장소의 PR은 `summary`에 적는다. `done`에서는 배포가 `unknown`이거나, 배포가 필요한 저장소에서 PR이 있는데 배포가 `success`가 아니어도 이 코드다. 확인하지 못했으면 `fail`로 결과와 이유를 남긴다 |
 
-PR의 머지 여부를 조회하지 못하면 `REQUEST-PR-LOOKUP-FAIL`과 종료 코드 1을 받고 요청은 그대로다. 같은 명령을 다시 부른다.
+PR의 머지 여부를 조회하지 못하면 `REQUEST-PR-LOOKUP-FAIL`과 종료 코드 1을 받고 요청은 그대로다. 같은 명령을 다시 부르고, 오류가 origin 주소를 가리키면 주소부터 고친다.
 
 `finish-pr`은 중간 PR부터 머지 근거를 기록한다. 마지막 PR을 마무리할 때 남은 단계와 배포, 범위 적용을 함께 확인한다. 필요한 배포가 미확인이거나 최신 범위의 적용이 남았으면 이를 확인한 뒤 마무리를 다시 실행한다. 최종 완료를 처리하는 중에 범위를 수락하거나 별도로 끝내려 하면 `REQUEST-FINISHING`을 받는다. 마무리가 끝난 뒤 요청 상태를 다시 조회한다.
 

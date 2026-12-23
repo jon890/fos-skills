@@ -125,7 +125,7 @@ function command(bin: string, args: string[], cwd: string): string {
 
 // 셸의 GH_HOST 가 다른 호스트를 가리켜도 저장소 origin 의 호스트로 조회한다. GH_REPO 도 따르지 않는다.
 // origin 호스트를 읽지 못하면 gh 가 정하게 둔다.
-function originHost(repo: string): string | undefined {
+export function originHost(repo: string): string | undefined {
   let url: string
   try {
     url = command("git", ["remote", "get-url", "origin"], repo)

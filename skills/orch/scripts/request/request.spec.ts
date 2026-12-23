@@ -154,6 +154,7 @@ function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
       writeFileSync(join(tmp, "notice-lock"), String(existsSync(join(state.reject_on_request, ".orch/state/requests/R1.json.lock"))))
     return done
   }
+  if (argv[0] === "ssh" && argv[1] === "-G") return { code: 0, stdout: "hostname github.com\n", stderr: "", timedOut: false }
   if (argv[0] === "git" && argv.includes("get-url")) return { code: 0, stdout: "git@github-alias:Example/repo.git\n", stderr: "", timedOut: false }
   if (argv[0] === "git" && argv.includes("ls-files")) return { code: 1, stdout: "", stderr: "", timedOut: false }
   return repoGit(refuse)(argv, opts)
@@ -1948,11 +1949,14 @@ test("머지되지 않은 PR 을 적은 완료는 거절하고 근거를 남기�
 })
 
 test("다른 저장소의 머지된 PR 로는 닫지 않는다", async () => {
-  const { done, before, calls } = await doneWithDirectPr(MERGED, { deployment: "not_required", summary: "고쳤다" }, "https://github.com/unrelated/project/pull/8")
-  assert.equal(done.code, 3)
-  assert.match(done.stderr, /REQUEST-PR-OTHER-REPO R1 .*unrelated\/project/)
-  assert.equal(calls.length, 0)
-  assert.equal(file(receiver, "R1"), before)
+  // 이름이 같아도 호스트가 다르면 다른 저장소다
+  for (const url of ["https://github.com/unrelated/project/pull/8", "https://ghe.example.com/example/repo/pull/8"]) {
+    const { done, before, calls } = await doneWithDirectPr(MERGED, { deployment: "not_required", summary: "고쳤다" }, url)
+    assert.equal(done.code, 3)
+    assert.ok(done.stderr.includes(`REQUEST-PR-OTHER-REPO R1 ${url}`), done.stderr)
+    assert.equal(calls.length, 0)
+    assert.equal(file(receiver, "R1"), before)
+  }
 })
 
 test("PR 의 머지 여부를 조회하지 못하면 종료 코드 1 이고 요청은 그대로다", async () => {

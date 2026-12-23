@@ -76,6 +76,7 @@ import { apiTarget } from "../lib/github/gh.ts"
 import { github, jsonResult } from "../lib/github/port.ts"
 import { git, mainCheckout, repoArgProblem } from "../lib/git.ts"
 import { parseRemote } from "../lib/distribution/multi-mac-policy.ts"
+import { originHost } from "../lib/records/feedback-loop.ts"
 import { findReceivingMain, resolveReceiver, runAlive } from "../lib/coordinator/main-coordinator.ts"
 import { clearOpenedMain, ensureMain, OPEN_MAIN_OPTIONS, openMainUsage, type FoundMain, type OpenMainClock } from "../lib/coordinator/open-main.ts"
 import { shQuote } from "../lib/py.ts"
@@ -564,13 +565,20 @@ function directEvidence(repo: string, number: number, result: RequestResult): Pr
   }
   if (!missing.length) return []
   // 남은 일 검사(directWorkProblem)는 번호만 본다. 다른 저장소의 같은 번호 PR 이 이 저장소 PR 의 근거가 되지 않게 한다.
-  // origin 의 호스트는 ssh 별칭일 수 있어 owner/name 만 비교한다
   const own = parseRemote(git(repo, ["remote", "get-url", "origin"]).stdout)?.repo
-  if (!own) throw new RequestFailure(1, "REQUEST-PR-LOOKUP-FAIL", "받는 저장소의 origin 주소를 읽지 못해 PR 이 이 저장소의 것인지 확인하지 못했다", requestId(number))
+  const host = originHost(repo)
+  if (!own || !host)
+    throw new RequestFailure(
+      1,
+      "REQUEST-PR-LOOKUP-FAIL",
+      "받는 저장소의 origin 주소를 읽지 못해 PR 이 이 저장소의 것인지 확인하지 못했다. git remote get-url origin 의 주소를 고친 뒤 다시 부른다",
+      requestId(number),
+    )
   const found: PrEvidence[] = []
   for (const url of missing) {
-    if (apiTarget(url)?.slug.toLowerCase() !== own) {
-      process.stderr.write(`REQUEST-PR-OTHER-REPO ${requestId(number)} ${url} 받는 저장소(${own})의 PR 만 적는다. 다른 저장소의 PR 은 summary 에 적는다\n`)
+    const target = apiTarget(url)
+    if (target?.slug.toLowerCase() !== own || target.host.toLowerCase() !== host.toLowerCase()) {
+      process.stderr.write(`REQUEST-PR-OTHER-REPO ${requestId(number)} ${url} 받는 저장소(${host}/${own})의 PR 만 적는다. 다른 저장소의 PR 은 summary 에 적는다\n`)
       continue
     }
     const got = jsonResult<{ state?: unknown; mergeCommit?: { oid?: unknown } | null }>(github().pulls.viewJson(url, "state,mergeCommit", { cwd: repo, cache: false }))
