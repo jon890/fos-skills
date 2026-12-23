@@ -192,6 +192,27 @@ test("추적하는 다른 Markdown 의 표지도 sync 와 doctor 가 찾고, 코
   assert.equal(readFileSync(untracked, "utf8"), original)
 })
 
+test("코드 리뷰 조각을 맞추면 옛 글이 새 글로 바뀌고, 저장소가 가진 절은 그대로이며 다시 맞춰도 바뀌지 않는다", async (t) => {
+  const root = tempDir("fragments-", t)
+  mem = new MemoryGit()
+  mem.run(["init", "-q", root])
+  mkdirSync(join(root, "docs"))
+  const file = join(root, "docs", "code-review.md")
+  const document = (body: string) => `# 코드 리뷰 기준\n\n## 등급\n\n${block("code-review", body)}\n## 특히 볼 것\n\n- 저장소가 볼 것\n\n## 지적하지 않는 것\n\n- 저장소가 뺀 것\n`
+  const old = "변경 사항을 검토하고 Codex 배지 P0~P3 에 해당하는 지적을 모두 보고한다.\n\n| 등급 | 뜻 |\n| --- | --- |\n| P3 | 개선 제안 |\n"
+  writeFileSync(file, document(old))
+  mem.run(["-C", root, "add", "docs/code-review.md"])
+
+  assert.match((await run(root, ["--apply"])).stdout, /FRAGMENT-APPLIED code-review/)
+  assert.equal(readFileSync(file, "utf8"), document(review))
+  assert.match((await run(root, ["--apply"])).stdout, /FRAGMENT-OK code-review/)
+  assert.equal(readFileSync(file, "utf8"), document(review))
+})
+
+test("코드 리뷰 조각의 제목은 ### 부터 써서 AGENTS.md 의 Code Review Rules 절을 끊지 않는다", () => {
+  assert.doesNotMatch(review, /^#{1,2} /m)
+})
+
 test("다른 Markdown 의 표지가 깨졌으면 그 파일을 알리고 어느 파일도 고치지 않는다", async (t) => {
   const root = tempDir("fragments-", t)
   mem = new MemoryGit()
