@@ -213,9 +213,11 @@ import { emit, oneLine, short } from "../lib/output.ts"
 import type { Rule } from "../lib/output.ts"
 import { orchWord, scriptPath } from "../lib/commands.ts"
 import { sendToWorker } from "../worker/send-to-worker.ts"
+import { liveOrQueuedSpecs } from "../cleanup/steps/specs.ts"
 
 const CLEANUP_TRIES = 5
-const KEPT_ON_PURPOSE = /끊긴 worker |끊김인지 확인하지 못한 /
+const KEPT_LOST = /끊긴 worker |끊김인지 확인하지 못한 /
+const KEPT_SESSION = /이 세션의 기준 폴더라 /
 // 옛 명령의 자식 실행 시간 제한(초). 정리 스크립트만 600초였다
 const RUN_TIMEOUT_MS = 300_000
 const SWEEP_TIMEOUT_MS = 600_000
@@ -467,16 +469,18 @@ function localBranchExists(repo: string, branch: string): boolean {
 // 정리 스크립트를 돌려 그 브랜치의 워크트리와 로컬 브랜치가 사라질 때까지 다시 시도한다. 사라졌으면 true.
 // 로컬 브랜치 이름이 PR 의 head 브랜치 이름과 다르면 head 이름으로는 워크트리가 보이지 않는다.
 // 정리 출력에 그 워크트리를 일부러 남긴 줄(`남김 <경로>: …` 이나 짧은 출력의 `KEPT <경로> …`)이 있는지
-// 돌려주는 값은 남긴 까닭이다. 끊긴 worker 면 'lost', 그런 줄이 없으면 null 이다
-export function keptOnPurpose(output: string, path: string): "lost" | null {
+// 돌려주는 값은 남긴 까닭이다. 끊긴 worker 면 'lost', 이 세션의 기준 폴더면 'session', 그런 줄이 없으면 null 이다
+export function keptOnPurpose(output: string, path: string): "lost" | "session" | null {
   for (const line of output.split("\n")) {
     const text = line.trim()
-    if ((text.startsWith(`남김 ${path}: `) || text.startsWith(`KEPT ${path} `)) && KEPT_ON_PURPOSE.test(text)) return "lost"
+    if (!text.startsWith(`남김 ${path}: `) && !text.startsWith(`KEPT ${path} `)) continue
+    if (KEPT_LOST.test(text)) return "lost"
+    if (KEPT_SESSION.test(text)) return "session"
   }
   return null
 }
 
-type Cleanup = { clean: boolean; kept: "lost" | null }
+type Cleanup = { clean: boolean; kept: "lost" | "session" | null }
 
 // 그래서 보이지 않아도 정리 스크립트를 한 번은 돌린다. 그 스크립트가 PR 을 upstream 이름 등으로 찾아 정리한다
 async function cleanupWorker(args: Args, repo: string, branch: string): Promise<Cleanup> {
@@ -495,7 +499,7 @@ async function cleanupWorker(args: Args, repo: string, branch: string): Promise<
     }
     const left = worktreePath(repo, branch)
     if (!left && !localBranchExists(repo, branch)) return { clean: true, kept: null }
-    // 이 PR 의 워크트리를 정리가 끊긴 worker 로 일부러 남겼으면 다시 돌려도 같다(cleanup/steps/worktrees.ts 의 「남기는 워크트리」).
+    // 이 PR 의 워크트리를 정리가 끊긴 worker 나 이 세션의 기준 폴더로 일부러 남겼으면 다시 돌려도 같다(cleanup/steps/worktrees.ts 의 「남기는 워크트리」).
     // 다른 워크트리의 남김 줄로는 멈추지 않는다
     const kept = left ? keptOnPurpose(done.stdout, left) : null
     if (kept) return { clean: false, kept }
@@ -951,16 +955,25 @@ async function finish(args: Args, repo: string): Promise<number> {
   const cleanup = await cleanupWorker(args, repo, branch)
   const workerClean = cleanup.clean
   if (!workerClean) {
-    log(`정리 남음: ${branch} 의 워크트리나 로컬 브랜치가 남았다. cleanup-sweep.ts 출력을 본다`)
+    log(
+      cleanup.kept === "session"
+        ? `정리 남음: ${branch} 의 워크트리가 이 세션의 기준 폴더다. 이 세션이 다른 폴더로 옮기면 다음 정리가 지운다`
+        : `정리 남음: ${branch} 의 워크트리나 로컬 브랜치가 남았다. cleanup-sweep.ts 출력을 본다`,
+    )
   }
-  if (!workerClean && existsSync(join(pathOf("from-workers", repo), `pr-${args.pr}`))) {
+  const handoffLeft = !workerClean && existsSync(join(pathOf("from-workers", repo), `pr-${args.pr}`))
+  if (handoffLeft && cleanup.kept === "session" && ended === null) {
+    // 정리는 기준 폴더를 worker 상태보다 먼저 보므로, 이 이유로 남은 것이 worker 가 끝났다는 뜻은 아니다. 다시 돌려도 같아 실패로 두지 않는다
+    log(`PR ${args.pr} from-workers 산출물 유지: worker 가 끝난 것을 확인하지 못했다. 다음 정리가 다시 본다`)
+  } else if (handoffLeft && cleanup.kept !== "session") {
     log(`PR ${args.pr} from-workers 산출물 유지: worker 정리가 끝나지 않았다`)
     problems.push(`PR ${args.pr} from-workers 산출물 정리를 기다린다`)
     handoffProblem = true
   } else {
     try {
-      const handoff = cleanupPrHandoff(repo, args.pr)
+      const handoff = cleanupPrHandoff(repo, args.pr, () => liveOrQueuedSpecs(repo))
       if (handoff.moved) log(`PR ${args.pr} from-workers 산출물을 휴지통으로 옮김: ${handoff.trash}`)
+      if (handoff.held) log(`PR ${args.pr} from-workers 산출물 유지: ${handoff.held}. 그 작업이 끝나면 다음 정리가 옮긴다`)
       if (handoff.legacy > 0) log(`규칙 밖의 옛 from-workers 파일 ${handoff.legacy}개는 남김`)
     } catch (e) {
       log(`PR ${args.pr} from-workers 산출물 정리 실패: ${(e as Error).message}`)

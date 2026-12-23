@@ -69,6 +69,63 @@ describe("orca 래퍼 판정", () => {
     assert.match(r.message, /acme-corp\/internal/)
   })
 
+  describe("세션 기준 폴더가 지워졌을 때", () => {
+    const SEND = ["orchestration", "send", "--on", "peer-mac", "--to", "term_peer", "--body", "b"]
+    const session = (root: string, over: NodeJS.ProcessEnv = {}) => ({ ORCH_SESSION_ROOT: root, ORCH_SESSION_ROOT_ID: "s1", CLAUDE_CODE_SESSION_ID: "s1", ...over })
+    const gone = () => join(fx.repo, "worktrees", "removed")
+    before(() => {
+      for (const dir of [fx.repo, fx.outside]) mkdirSync(join(dir, ".git"), { recursive: true })
+    })
+    function denied(r: ReturnType<typeof decide>): string {
+      assert.ok("code" in r && r.code === 126, JSON.stringify(r))
+      return r.message
+    }
+
+    test("세션을 띄운 폴더가 허용 저장소면 그 폴더로 확인하고 보낸다", () => {
+      assert.deepEqual(decide(SEND, { ORCH_SESSION_CWD: gone(), ...session(fx.repo) }), { bin: join(bin, "orca") })
+    })
+
+    test("지워진 폴더가 띄운 저장소 밖에 있었으면 어느 저장소였는지 알 수 없어 막는다", () => {
+      const outside = join(fx.root, "removed-worktree")
+      assert.ok(denied(decide(SEND, { ORCH_SESSION_CWD: outside, ...session(fx.repo) })).includes(`세션 작업 디렉터리(${outside})가 없다`))
+    })
+
+    test("상위 폴더 자체가 저장소여도 띄운 저장소가 아니면 막는다", () => {
+      const home = join(fx.root, "home")
+      mkdirSync(join(home, ".git"), { recursive: true })
+      const inside = join(home, "work", "removed")
+      assert.match(denied(decide(SEND, { ORCH_SESSION_CWD: inside, ...session(fx.repo) })), /가 없다/)
+    })
+
+    test("띄운 폴더를 모르면 없는 경로를 알리며 막는다", () => {
+      const message = denied(decide(SEND, { ORCH_SESSION_CWD: gone() }))
+      assert.ok(message.includes(`세션 작업 디렉터리(${gone()})가 없다`), message)
+      assert.doesNotMatch(message, /origin 이 GitHub 저장소가 아니거나/)
+    })
+
+    test("띄운 폴더가 다른 세션의 값이거나 그 폴더도 없으면 막는다", () => {
+      for (const extra of [session(fx.repo, { ORCH_SESSION_ROOT_ID: "s0" }), session(fx.repo, { CLAUDE_CODE_SESSION_ID: undefined }), session(join(fx.root, "also-removed"))]) {
+        assert.match(denied(decide(SEND, { ORCH_SESSION_CWD: gone(), ...extra })), /가 없다/)
+      }
+    })
+
+    test("띄운 폴더나 지금 폴더가 허용 목록 밖이면 없는 경로와 확인한 폴더를 알리며 막는다", () => {
+      const byRoot = denied(decide(SEND, { ORCH_SESSION_CWD: join(fx.outside, "worktrees", "removed"), ...session(fx.outside) }))
+      assert.match(byRoot, /acme-corp\/internal/)
+      assert.ok(byRoot.includes(fx.outside), byRoot)
+      assert.match(denied(decide(SEND, { ORCH_SESSION_CWD: gone(), ...session(fx.repo) }, fx.outside)), /acme-corp\/internal/)
+    })
+
+    test("지워진 폴더가 허용 목록 밖 저장소 안에 있었으면 띄운 폴더가 허용 저장소여도 막는다", () => {
+      const inside = join(fx.outside, "worktrees", "feature")
+      assert.match(denied(decide(SEND, { ORCH_SESSION_CWD: inside, ...session(fx.repo) })), /가 없다/)
+    })
+
+    test("기준 폴더가 있으면 띄운 폴더로 대신하지 않는다", () => {
+      assert.match(denied(decide(SEND, { ORCH_SESSION_CWD: fx.outside, ...session(fx.repo) })), /acme-corp\/internal/)
+    })
+  })
+
   test("PATH 에 래퍼 말고 orca 가 없으면 127 로 끝낸다", () => {
     const r = decide(["terminal", "list"], { PATH: `${GUARD}:/nowhere` })
     assert.deepEqual(r, { code: 127, message: "orch 두 맥 경계: PATH 에서 래퍼가 아닌 진짜 orca 를 찾지 못했다" })

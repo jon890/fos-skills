@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { ownMark } from "../spec/common-document.ts"
-import { copyWorkerSpec, receivedCommon, workerCommonPath as commonAt, workerSpecLine, writeOwnFile, writeWorkerCommon } from "./worker-spec-copy.ts"
+import { besideWarnings, copyWorkerSpec, receivedCommon, workerCommonPath as commonAt, workerSpecLine, writeOwnFile, writeWorkerCommon } from "./worker-spec-copy.ts"
 import { coordinatorCommandWarning } from "../spec/spec.ts"
 
 test("직접 실행처럼 읽히는 허락 줄만 경고한다", () => {
@@ -80,6 +80,78 @@ test("계획과 인계 파일을 .orch/ 상대 경로로 적어도 worker 가 �
     assert.ok(body.includes("워크트리의 `.orch/scratch/` 에 둔다."), body)
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// 주 checkout 의 orch 자료 폴더에 보고서와 옆 폴더를 둔 저장소. files 의 경로는 저장소 루트 기준이다
+function attachmentRepo(files: Record<string, string>): { root: string; spec: string; done: () => void } {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "worker-spec-beside-")))
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, rel)), { recursive: true })
+    writeFileSync(join(root, rel), text.replaceAll("<root>", root))
+  }
+  return { root, spec: join(root, ".orch/specs/spec-task.md"), done: () => rmSync(root, { recursive: true, force: true }) }
+}
+
+test("복사할 보고서가 옆 폴더와 옆 파일을 가리키면 worker 쪽에 없는 경로와 적을 절대 경로를 알린다", () => {
+  const { root, spec, done } = attachmentRepo({
+    ".orch/specs/spec-task.md": "# 일\n\n조사: `.orch/data/item/report.md` 를 읽는다\n",
+    ".orch/data/item/report.md": "결과는 `eval/a.json` 과 eval/b.json, 표본은 cases/를 본다. [요약](summary.md) 도 있다. 새로 만들 곳은 `out/x.json` 이다.\n코드는 src/app.ts 다.\n",
+    ".orch/data/item/eval/a.json": "{}",
+    ".orch/data/item/eval/b.json": "{}",
+    ".orch/data/item/cases/one.md": "표본",
+    ".orch/data/item/summary.md": "요약",
+    ".orch/data/item/src/app.ts": "",
+    "src/app.ts": "",
+  })
+  try {
+    const found = besideWarnings(spec, root, (rel) => rel.startsWith("src/"))
+    assert.equal(found.length, 1, JSON.stringify(found))
+    assert.equal(found[0].line, 3)
+    assert.match(found[0].text, /`report\.md` 옆의 `eval\/`, `cases\/`, `summary\.md` /)
+    for (const rel of ["eval/", "cases/", "summary.md"]) assert.ok(found[0].text.includes(`\`${join(root, ".orch/data/item", rel)}\``), found[0].text)
+    assert.doesNotMatch(found[0].text, /out\/|src\//, "없는 파일과 저장소가 추적하는 파일은 알리지 않는다")
+  } finally {
+    done()
+  }
+})
+
+test("옆 자료의 절대 경로를 지시서에 이미 적었으면 알리지 않고, 지시서 옆 첨부를 상대 경로로 적었으면 알린다", () => {
+  const { root, spec, done } = attachmentRepo({
+    ".orch/specs/spec-task.md": "조사: `.orch/data/item/report.md`, 폴더 `<root>/.orch/data/item/eval/`\n첨부는 `spec-task/input.md` 다. 다른 일은 spec-other.md 가 맡는다.\n",
+    ".orch/specs/spec-other.md": "",
+    ".orch/specs/spec-task/input.md": "입력",
+    ".orch/data/item/report.md": "`eval/a.json`",
+    ".orch/data/item/eval/a.json": "{}",
+  })
+  try {
+    const found = besideWarnings(spec, root, () => false)
+    assert.deepEqual(
+      found.map(({ line }) => line),
+      [2],
+      JSON.stringify(found),
+    )
+    assert.match(found[0].text, /`spec-task\.md` 옆의 `spec-task\/` /)
+  } finally {
+    done()
+  }
+})
+
+test("worker 가 저장소 자리에서 그대로 읽는 추적 문서와 복사하지 않는 반환 파일의 옆 자료는 알리지 않는다", () => {
+  const { root, spec, done } = attachmentRepo({
+    ".orch/specs/spec-task.md": "설계 `<root>/docs/design.md`, 검토 `.orch/from-workers/pr-1/review.md`\n",
+    "docs/design.md": "`img/a.md`",
+    "docs/img/a.md": "",
+    ".orch/from-workers/pr-1/review.md": "`log/a.txt`",
+    ".orch/from-workers/pr-1/log/a.txt": "",
+  })
+  try {
+    assert.deepEqual(
+      besideWarnings(spec, root, (rel) => rel.startsWith("docs/")),
+      [],
+    )
+  } finally {
+    done()
   }
 })
 

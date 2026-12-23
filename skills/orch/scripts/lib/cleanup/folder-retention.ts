@@ -11,6 +11,8 @@
 //       `plan-…-preview.html` 같은 이름이 쌓였다(2026-11-24)
 //     - host.keep 의 이름은 어떤 이유로도 옮기지 않는다. 부르는 쪽이 옮기지 않은 지식 파일이 있으면 `knowledge` 를 넘긴다
 //       (lib/records/knowledge-harvest.ts 의 harvestKeep). 이 파일은 지식 모듈을 import 하지 않는다(docs/features/knowledge-harvest/design.md 결정 DECISION10)
+//     - liveSpecHold 가 이유를 내면 부르는 쪽이 남긴다. worker 지시서의 다른 첨부는 worker 폴더로 복사하지만 from-workers 의 파일은
+//       worker 가 고쳐 돌려줄 수 있어 원본을 가리킨 채 둔다(lib/launch/worker-spec-copy.ts). 그래서 읽는 중인 원본을 옮기지 않는다
 // data/ 의 이름 꼴은 `data/<보드 항목 id>/` 다.
 //     - 진행·대기 항목과 이름이 같거나 사용 중인 승인 미리보기가 들어 있는 폴더는 남긴다.
 //       나머지 폴더는 days 일 넘게 바뀌지 않았으면 `data-stale`. 보호 이름을 읽지 못하면(null) 폴더를 남긴다
@@ -35,7 +37,8 @@ import { basename, dirname, join, resolve, sep } from "node:path"
 import { applyExpire, pressExpired } from "../../core/approvals.ts"
 import type { Approval } from "../../core/approvals.ts"
 import { updateApprovals } from "../board/approvals.ts"
-import { realPath } from "../fs.ts"
+import { inside, realPath } from "../fs.ts"
+import { NAMES } from "../paths.ts"
 
 export type RetentionReason = "pr-closed" | "stale" | "nonconforming" | "data-stale" | "approval-closed" | "preview-stale"
 export type RetentionCandidate = { path: string; rel: string; reason: RetentionReason; pr: number | null }
@@ -147,6 +150,25 @@ export function handoffCandidates(dir: string, host: HandoffHost): RetentionCand
     }
   }
   return found.sort((a, b) => a.rel.localeCompare(b.rel))
+}
+
+// 진행 중인 지시서가 가리켜 옮기지 않을 이유. 없으면 빈 문자열이다. live 는 진행 중이거나 띄우기를 기다리는 지시서 경로이고 읽지 못했으면 null 이다.
+// 지시서 본문의 `from-workers/<이름>` 을 찾으므로 절대 경로, 상대 경로, `$(orch paths root)/…` 꼴이 모두 맞는다
+export function liveSpecHold(candidate: Pick<RetentionCandidate, "path" | "rel">, live: ReadonlySet<string> | null): string {
+  if (live === null) return "진행 중인 지시서 목록을 읽지 못했다"
+  const rel = `${NAMES["from-workers"]}/${candidate.rel}`.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const mention = new RegExp(`(?<![\\w-])${rel}(?![\\w-]|\\.\\w)`)
+  const root = realPath(candidate.path)
+  for (const spec of live) {
+    let text = ""
+    try {
+      text = readFileSync(spec, "utf8")
+    } catch {
+      // 지워진 지시서는 경로만 본다
+    }
+    if (inside(realPath(spec), root) || mention.test(text)) return `진행 중인 지시서 ${basename(spec)} 가 가리킨다`
+  }
+  return ""
 }
 
 export function dataCandidates(dir: string, host: DataHost): RetentionCandidate[] {

@@ -601,6 +601,24 @@ describe("상태 파일 보존 기한", () => {
     assert.ok(existsSync(join(trash, "from-workers/pr-565-review-3n09s8zy/out.md")))
   })
 
+  test("진행 중인 지시서가 가리키는 from-workers 검토 파일은 PR 이 머지돼도 정기 정리가 남기고, 그 작업이 끝나면 옮긴다", async () => {
+    const trash = join(fx.tmp, "trash")
+    const review = file("from-workers/pr-581/review.md", "검토", 0)
+    const other = file("from-workers/pr-582/review.md", "검토", 0)
+    const spec = file("specs/spec-follow.md", `# 후속\n\n검토: \`${review}\`\n`, 0)
+    fx.prViews["581"] = { state: "MERGED" }
+    fx.prViews["582"] = { state: "MERGED" }
+    fx.tasks = [{ id: "task_f", status: "dispatched", spec: `지시서 ${spec} 를 끝까지 읽는다` }]
+    const dry = await runSweep(["--trash", trash])
+    has(dry, `from-workers 산출물을 남긴다 ${dirname(review)}: 진행 중인 지시서 spec-follow.md`)
+    has(dry, `from-workers 산출물을 휴지통으로 옮길 것 ${dirname(other)}`)
+    const out = await runSweep(["--apply", "--trash", trash])
+    exists(review, out)
+    gone(other, out)
+    fx.tasks = [{ id: "task_f", status: "completed", spec: `지시서 ${spec} 를 끝까지 읽는다` }]
+    gone(review, await runSweep(["--apply", "--trash", trash]))
+  })
+
   test("옮기지 않은 지식 파일이 있는 from-workers/knowledge 는 기한이 지나도 정기 정리가 남기고, 모두 옮기면 지금 규칙대로 옮긴다", async () => {
     const trash = join(fx.tmp, "trash")
     const note = file("from-workers/knowledge/deploy.md", "배포 절차 메모")
