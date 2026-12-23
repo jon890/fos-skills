@@ -550,17 +550,17 @@
     "skills/plan/tests/verify-task-rules.spec.ts": 6.8,
     "skills/plan/tests/verify-task-size.spec.ts": 1.7,
     "skills/plan/tests/verify-task.spec.ts": 18.9,
+    "skills/pr-review/tests/check-reply-body.spec.ts": 1.1,
+    "skills/pr-review/tests/checkout-pr.spec.ts": 1,
+    "skills/pr-review/tests/collect-review.spec.ts": 3.2,
+    "skills/pr-review/tests/fold-fixup.spec.ts": 1.8,
+    "skills/pr-review/tests/gh-host.spec.ts": 2,
     "skills/pr-review/tests/gh-review.spec.ts": 11.7,
+    "skills/pr-review/tests/review-threads.spec.ts": 10.2,
     "skills/presentation/tests/check-deck.spec.ts": 8.8,
     "skills/report/tests/check-report.spec.ts": 4.5,
     "skills/report/tests/render-mermaid.spec.ts": 0.9,
     "skills/report/tests/skill-doc.spec.ts": 0.1,
-    "skills/review-fix/tests/check-reply-body.spec.ts": 1.1,
-    "skills/review-fix/tests/checkout-pr.spec.ts": 1,
-    "skills/review-fix/tests/collect-review.spec.ts": 3.2,
-    "skills/review-fix/tests/fold-fixup.spec.ts": 1.8,
-    "skills/review-fix/tests/gh-host.spec.ts": 2,
-    "skills/review-fix/tests/review-threads.spec.ts": 10.2,
     "skills/test-speed/tests/bench.spec.ts": 1.3
   }
 }
