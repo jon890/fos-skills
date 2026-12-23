@@ -11,16 +11,11 @@ import { describe, test } from "node:test"
 import { tempDir } from "../../modules/testkit/temp.ts"
 import { checkScripts } from "../../skills/orch/scripts/doctor/orch-doctor.ts"
 import { withRun } from "../../skills/orch/scripts/lib/proc.ts"
+import { entryNames, oldCallFinder } from "./command-refs.ts"
 
 const ROOT = join(import.meta.dirname, "..", "..")
-// 정규식의 \\b 는 Python 처럼 한글도 글자로 보게 \\p{L}, \\p{N} 으로 쓴다
-const ORCH_SCRIPTS = join(ROOT, "skills/orch/scripts")
 // 기록이라 옛 꼴이 남는 곳. 기능 문서, 변경 이력, ADR
 const SKIP = ["docs/features/orch/orch-cli/", "skills/orch/CHANGELOG.md", "docs/adr/"]
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-}
 
 describe("문서가 부르는 스크립트", () => {
   const skills = [...globSync("skills/*/SKILL.md", { cwd: ROOT }), ...globSync("export-only-skills/*/SKILL.md", { cwd: ROOT })].map((p) => dirname(p)).sort()
@@ -48,33 +43,16 @@ describe("문서가 부르는 스크립트", () => {
   })
 
   test("문서는 orch 를 새 꼴로 부른다", () => {
-    // 진입 스크립트는 묶음 폴더(scripts/<묶음>/) 아래에 있다. core, lib, handlers 는 진입 스크립트가 아니다
-    const entries = new Set(
-      globSync("*/*.ts", { cwd: ORCH_SCRIPTS })
-        .filter((p) => !["core", "lib", "handlers"].includes(dirname(p)))
-        .map((p) => p.split("/").pop()!.replace(/\.ts$/, "")),
-    )
-    assert.ok(entries.has("merge_queue"))
-    for (const p of globSync("*.py", { cwd: ORCH_SCRIPTS })) entries.add(p.replace(/\.py$/, ""))
-    const joined = [...entries]
-      .sort((a, b) => b.length - a.length)
-      .map(escapeRegExp)
-      .join("|")
-    const old = new RegExp(`"\\$SKILL_DIR/bin/orch\\.ts"\\s+[a-z_-]+|(?:\\$SKILL_DIR|\\$\\{?ORCH_SCRIPTS\\}?)/(?:scripts/)?(?:[a-z]+/)?(?:${joined})\\.(?:ts|py)(?![\\p{L}\\p{N}_])`, "u")
-    // 산문의 맨 `<이름>.ts --옵션` 도 옛 꼴이다. 새 꼴은 `orch <묶음> <동작>` 이라 파일 이름에 옵션을 붙여 부르지 않는다.
-    // 머리 주석을 가리키는 파일 이름 언급(예: `merge_queue.ts` 의 머리 주석)은 뒤에 옵션이 없어 걸리지 않는다
-    const bare = new RegExp(`(?<![\\p{L}\\p{N}_/.-])(?:${joined})\\.(?:ts|py)\\s+--?[a-z]`, "u")
+    const oldCalls = oldCallFinder(ROOT)
+    const joined = entryNames(ROOT)
+    assert.ok(joined.split("|").includes("merge_queue"))
     // 요청문은 Markdown 이 아니라 경로 꼴이 다르다(코디네이터에게 보내는 글)
     const prompt = new RegExp(`skills/orch/scripts/(?:[a-z]+/)?(?:${joined})\\.ts|(?<![\\p{L}\\p{N}_])(?:${joined})\\.ts 답장`, "u")
     const files = ["README.md", ...["skills", "export-only-skills", "docs", "extensions"].flatMap((top) => globSync(`${top}/**/*.md`, { cwd: ROOT }))]
     const found: string[] = []
     for (const rel of files) {
       if (SKIP.some((skip) => rel.startsWith(skip)) || rel.includes("/tests/")) continue
-      const rows = readFileSync(join(ROOT, rel), "utf8").split("\n")
-      rows.forEach((row, i) => {
-        if (row.includes("orch-compat") || (i > 0 && rows[i - 1].includes("orch-compat"))) return
-        if (old.test(row) || bare.test(row)) found.push(`${rel}:${i + 1}: ${row.trim().slice(0, 120)}`)
-      })
+      found.push(...oldCalls(rel, readFileSync(join(ROOT, rel), "utf8")))
     }
     const register = "extensions/work-board/hooks/register.js"
     readFileSync(join(ROOT, register), "utf8")

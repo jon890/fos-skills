@@ -2,11 +2,14 @@
 // 실제 git commit 으로 보는 흐름은 pre-commit.spec.ts 가 맡는다.
 
 import assert from "node:assert/strict"
+import type { spawnSync } from "node:child_process"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import { tempDir } from "../modules/testkit/temp.ts"
-import { neutralFindings, oxfmtRunner, oxlintRunner } from "./pre-commit.ts"
+import { fragmentRefProblems } from "../scripts/docs/command-refs.ts"
+import { captureOutput } from "../modules/testkit/capture.ts"
+import { main, neutralFindings, oxfmtRunner, oxlintRunner } from "./pre-commit.ts"
 
 const enoent = Object.assign(new Error("spawnSync oxlint ENOENT"), { code: "ENOENT" })
 
@@ -98,5 +101,55 @@ describe("pre-commit 의 내보내는 스킬 파일 개인 도구 이름 검사"
     const result = neutralFindings(repo(), ["skills/shared/SKILL.md"], staged({ "skills/shared/SKILL.md": "orch\n" }, "// 목록 없음\n"))
     assert.match(result.skipped ?? "", /SHARED_SKILLS/)
     assert.deepEqual(result.findings, [])
+  })
+})
+
+describe("pre-commit 의 변경 조각 명령 참조 검사", () => {
+  const ROOT = join(import.meta.dirname, "..")
+  const FRAGMENT = "skills/orch/changes/refs-test.patch.md"
+  const problems = (text: string, path = FRAGMENT) => fragmentRefProblems(ROOT, [path], () => text)
+
+  test("조각이 동작 없는 orch 명령을 적으면 CI 와 같은 MISSING 줄을 낸다", () => {
+    assert.deepEqual(problems("- `orch relay` 로 알려요.\n"), [`MISSING ${FRAGMENT}:1 orch relay`])
+  })
+
+  test("조각이 없는 스크립트를 가리키거나 orch 를 파일 경로로 부르면 줄을 낸다", () => {
+    assert.deepEqual(problems("- `$SKILL_DIR/scripts/no-such.ts` 를 써요.\n"), [`MISSING ${FRAGMENT}:1 scripts/no-such.ts`])
+    assert.match(problems("- `$SKILL_DIR/scripts/doctor/orch-doctor.ts` 를 써요.\n").join("\n"), /^OLD-CALL .*refs-test\.patch\.md:1: /)
+  })
+
+  test("있는 명령과 있는 스크립트를 적은 조각은 통과한다", () => {
+    assert.deepEqual(problems("- `orch relay --help` 와 `$SKILL_DIR/scripts/doctor` 를 안내해요.\n"), [])
+  })
+
+  test("스테이징된 내용을 읽지 못한 조각은 따로 알린다", () => {
+    assert.deepEqual(
+      fragmentRefProblems(ROOT, [FRAGMENT], () => null),
+      [`${FRAGMENT}: 스테이징된 내용을 읽지 못했다`],
+    )
+  })
+
+  function commit(staged: string, status: number, checker = "scripts/docs/command-refs.ts") {
+    const spawned: string[][] = []
+    const run = ((command: string, args: string[]) => {
+      if (command !== "git") {
+        spawned.push([command, ...args])
+        return { status }
+      }
+      if (args[0] === "diff") return { status: 0, stdout: `:000000 100644 0000000 1234567 A\0${staged}\0` }
+      if (args[0] === "ls-files") return { status: 0, stdout: args.includes("scripts/docs/command-refs.ts") ? checker : "" }
+      return { status: 0, stdout: "- 고쳐요.\n" }
+    }) as unknown as typeof spawnSync
+    const done = captureOutput(() => main([], run))
+    return { code: done.result, spawned }
+  }
+
+  test("조각을 커밋하면 검사기를 조각 경로와 함께 띄우고 걸리면 커밋을 막는다", () => {
+    assert.deepEqual(commit(FRAGMENT, 1), { code: 1, spawned: [[process.execPath, "scripts/docs/command-refs.ts", FRAGMENT]] })
+  })
+
+  test("조각이 없는 커밋과 검사기가 없는 저장소에서는 검사기를 띄우지 않는다", () => {
+    assert.deepEqual(commit("docs/a.md", 1).spawned, [])
+    assert.deepEqual(commit(FRAGMENT, 1, "").spawned, [])
   })
 })
