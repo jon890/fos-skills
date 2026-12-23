@@ -55,7 +55,7 @@ worker 가 한 질문과 보고를 코디네이터가 놓치지 않는다. orch 
 | REQ14 | `orch wait` 이 하던 감시 일(끊긴 worker 찾기, worker-done·worker-lost 이벤트, 보드의 pr 칸 채우기)은 상주 루프가 맡는다. 루프가 죽은 것은 doctor, `orch status`, 다음 루프 시작이 알린다 | 터미널이 사라진 dispatch 가 있으면 한 틱 안에 그 Run 에 WORKER_LOST 알림이 오고 worker-lost 이벤트가 한 번 불린다. 근거가 ready 인 worker_done 뒤 한 틱 안에 보드 pr 칸이 채워지고 worker-done 이벤트가 불린다. 루프를 죽이면 `orch status` 와 doctor 가 그 사실을 보인다 |
 | REQ15 | 질문이 답 없이 일정 시간 남으면 그 Run 에 「미답변 질문 남음」 알림을 한 번 보낸다 | 지금 재알림 기준 시간이 지나도 답이 없는 질문이 있으면 그 질문 id 가 든 메시지가 Run 에 한 번 온다. 같은 질문 묶음으로는 다시 오지 않고, 묶음이 바뀌면 다시 온다 |
 | REQ16 | 사용자 결정 알림(decision-pending)의 이벤트와 저장소 핸들러 계약은 그대로다. 기본 핸들러만 Orca 메시지를 Run 에 보낸다 | 저장소 핸들러가 없으면 결정이 남을 때 Run 에 Orca 메시지가 오고 코디네이터 터미널에 직접 입력되지 않는다. 저장소 핸들러가 있으면 그 핸들러만 불린다. send 가 실패하면 지금 재시도 규칙대로 다시 낸다 |
-| REQ17 | 멈춘 worker 를 다시 시도시키는 저장소 핸들러는 `orch worker send` 를 쓴다. doctor 가 `orch worker nudge` 를 쓰는 저장소 핸들러를 알린다 | references/hooks.md 예시가 `orch worker send` 를 쓴다. nudge 를 부르는 핸들러가 있는 저장소에서 doctor 가 그 파일을 한 줄로 알린다 |
+| REQ17 | 멈춘 worker 를 다시 시도시키는 저장소 핸들러는 `orch worker send` 를 쓴다. doctor 가 `orch worker nudge` 를 쓰는 저장소 핸들러를 알린다 | 핸들러 안내 예시가 `orch worker send` 를 쓴다. nudge 를 부르는 핸들러가 있는 저장소에서 doctor 가 그 파일을 한 줄로 알린다 |
 | REQ18 | 마친 worker 에게 주는 후속 일도 지시서 파일로 쓰고 send 로 보낸 뒤 띄우기 기록에 남긴다 | 후속 일의 지시서도 `허락:` 줄 검사를 거친다. 보낸 뒤 `state/launch-history.jsonl` 에 새 dispatch 와 Task 가 남고 `orch status` 와 보드가 그 일을 보인다 |
 | REQ19 | 사용자와 대화 중에 깨어난 코디네이터는 사용자 답을 먼저 한다 | references/waiting.md 에 「사용자 답을 먼저 하고 깨운 메시지는 답에 덧붙이거나 다음 턴에 처리한다. 결정 질문이면 사용자에게 같이 묻는다」 규칙이 있다 |
 

@@ -117,7 +117,7 @@
 | 요청 참조(지금은 `orch request done --help`) | 두 옵션, 종료 코드 4, 지식 후보 절, 자동 닫기, 지식 묶음 요청 면제가 실제 동작과 같다 | 정합 |
 | [메인 코디네이터 설계](../../orch/orch-main-coordinator/design.md) | 요청 기록의 `knowledge` 칸(`lines`, `at`)과 명령 표의 새 옵션이 기록 파일과 같다 | 정합 |
 | [세션 마무리 설계](../../orch/coordinator-session-wrapup/design.md), [데이터 형식](../../../data-schema.md) | `[지식 점검]` 묶음의 항목과 종료 코드 예외가 출력과 같다. `state/knowledge-harvest.json`과 `state/compact/<세션 id>.json` 항목이 기록 파일과 같다 | 정합 |
-| `orch paths --help`, [지식 후보 모으기](../../../../skills/orch/references/knowledge-candidates.md) | `knowledge/` 폴더 보존 예외와 압축 직후, 세션 마무리, 지식 파일 점검 안내가 실제 정리 결과와 안내 출력과 같다 | 정합 |
+| 오버레이 안내, [지식 후보 모으기](../../../../skills/orch/references/knowledge-candidates.md) | `knowledge/` 폴더 보존 예외와 압축 직후, 세션 마무리, 지식 파일 점검 안내가 실제 정리 결과와 안내 출력과 같다 | 정합 |
 | [기술 설계](design.md) REQ7 담당(REQ7 반영 때 대조) | 설계는 REQ7을 verify 단계가 실측한다고 적었다. 실제로는 코디네이터가 실측했고 결과는 docs-consolidate 단계에서 이 문서에 반영했다 | 문구 수정 |
 | [기술 설계](design.md) 압축 기록과 직후 안내(REQ7 반영 때 대조) | 실측한 `state/compact/<세션 id>.json`의 칸과 `지식 점검` 절의 세 줄이 설계의 꼴과 같다. 검증 기준 커밋 뒤 관련 코드 변경은 테스트용 진입점 정리(`knowledge-candidates.ts`의 `main` 내보내기, `requests.ts`의 잠금 옵션 인자)뿐이라 동작이 그대로다 | 정합 |
 
