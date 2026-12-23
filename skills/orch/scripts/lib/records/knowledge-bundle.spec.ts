@@ -330,6 +330,100 @@ describe("하루 한 번", () => {
     assert.deepEqual(Object.keys(days["2026-12-12-2"].candidates), [second])
   })
 
+  test("승인받고 보내지 않은 카드가 있으면 보내라고 알리고, 보내지 못한 채 승인만 쓰인 카드의 후보는 새 카드에 담는다", () => {
+    const first = add("team", "아침 후보")
+    bundle()
+    addCard("knowledge-2026-12-12")
+    const mark = (state: "approved" | "used") => updateApprovals(repo, (file) => ({ file: { ...file, entries: file.entries.map((entry) => ({ ...entry, state })) }, result: null }))
+    const explicit = () => {
+      const lines: string[] = []
+      assert.equal(bundleStep(repo, { now: NOW, mode: "explicit", out: (line) => lines.push(line), warn: () => {} }), 0)
+      return lines
+    }
+    mark("approved")
+    assert.deepEqual(explicit(), ["KNOWLEDGE-APPROVED knowledge-2026-12-12 1"])
+    mark("used")
+    assert.match(explicit()[0], /^KNOWLEDGE-BUNDLE 2026-12-12-2 /)
+    assert.deepEqual(Object.keys(readKnowledgeState(repo).days["2026-12-12-2"].candidates), [first])
+  })
+
+  for (const status of ["넘김", "뺌"] as const)
+    test(`승인한 카드의 후보가 모두 ${status} 으로 끝났으면 같은 날 새 후보를 새 카드에 담는다`, () => {
+      const first = add("team", "아침 후보")
+      bundle()
+      addCard("knowledge-2026-12-12")
+      updateApprovals(repo, (file) => ({ file: { ...file, entries: file.entries.map((entry) => ({ ...entry, state: "approved" as const })) }, result: null }))
+      const file = join(repo, ".orch/knowledge", `${first}.md`)
+      writeFileSync(file, readFileSync(file, "utf8").replace(/^상태: .*$/m, `상태: ${status}: 직접 처리했다`))
+      const second = add("team", "나중 후보")
+      const lines: string[] = []
+      assert.equal(bundleStep(repo, { now: NOW, mode: "explicit", out: (line) => lines.push(line), warn: () => {} }), 0)
+      assert.match(lines[0], /^KNOWLEDGE-BUNDLE 2026-12-12-2 /)
+      assert.deepEqual(Object.keys(readKnowledgeState(repo).days["2026-12-12-2"].candidates), [second])
+    })
+
+  test("승인한 카드에 저장소 문서 후보만 남았으면 그 후보를 다시 묶지 않고, 새 후보만 새 카드에 담는다", () => {
+    add("team", "문서 규칙", "실측", { repoDoc: "docs/x.md" })
+    bundle()
+    addCard("knowledge-2026-12-12")
+    updateApprovals(repo, (file) => ({ file: { ...file, entries: file.entries.map((entry) => ({ ...entry, state: "approved" as const })) }, result: null }))
+    const explicit = () => {
+      const lines: string[] = []
+      assert.equal(bundleStep(repo, { now: NOW, mode: "explicit", out: (line) => lines.push(line), warn: () => {} }), 0)
+      return lines
+    }
+    assert.deepEqual(explicit(), [])
+    // 승인 확인이 승인을 쓴 뒤에도 같다
+    updateApprovals(repo, (file) => ({ file: { ...file, entries: file.entries.map((entry) => ({ ...entry, state: "used" as const })) }, result: null }))
+    assert.deepEqual(explicit(), [])
+    assert.deepEqual(Object.keys(readKnowledgeState(repo).days), ["2026-12-12"])
+    const second = add("team", "나중 후보")
+    assert.match(explicit()[0], /^KNOWLEDGE-BUNDLE 2026-12-12-2 /)
+    assert.deepEqual(Object.keys(readKnowledgeState(repo).days["2026-12-12-2"].candidates), [second])
+  })
+
+  const approveDocCard = () => {
+    const id = add("team", "문서 규칙", "실측", { repoDoc: "docs/x.md" })
+    bundle()
+    addCard("knowledge-2026-12-12")
+    updateApprovals(repo, (file) => ({ file: { ...file, entries: file.entries.map((entry) => ({ ...entry, state: "approved" as const })) }, result: null }))
+    add("team", "문서 규칙", "승인 뒤 실측", { repoDoc: "docs/x.md" })
+    return id
+  }
+  const candidateText = (id: string) => readFileSync(join(repo, ".orch", "knowledge", `${id}.md`), "utf8")
+
+  test("승인한 저장소 문서 후보에 사실이 더해지면 그 사실만 새 후보로 떼어 새 카드에 담는다", () => {
+    const id = approveDocCard()
+    const lines: string[] = []
+    assert.equal(bundleStep(repo, { now: NOW, mode: "explicit", out: (line) => lines.push(line), warn: () => {} }), 0)
+    assert.match(lines[0], /^KNOWLEDGE-BUNDLE 2026-12-12-2 /)
+    const [extra, ...rest] = Object.keys(readKnowledgeState(repo).days["2026-12-12-2"].candidates)
+    assert.deepEqual(rest, [])
+    assert.notEqual(extra, id)
+    assert.match(candidateText(extra), /승인 뒤 실측/)
+    assert.doesNotMatch(candidateText(id), /승인 뒤 실측/)
+  })
+
+  test("승인한 저장소 문서 후보를 넘김으로 닫아도 승인 뒤 더해진 사실은 후보로 남는다", () => {
+    const id = approveDocCard()
+    assert.equal(setStatus(repo, id, "넘김", "PR").ok, true)
+    assert.doesNotMatch(candidateText(id), /승인 뒤 실측/)
+    const left = readdirSync(join(repo, ".orch", "knowledge")).filter(
+      (name) => name.endsWith(".md") && name !== `${id}.md` && /승인 뒤 실측/.test(readFileSync(join(repo, ".orch", "knowledge", name), "utf8")),
+    )
+    assert.equal(left.length, 1)
+    assert.match(candidateText(left[0].slice(0, -3)), /^상태: 후보$/m)
+  })
+
+  test("다음 날 카드에 보인 사실까지 빼면 새 후보로 되살아나지 않는다", () => {
+    const id = approveDocCard()
+    const next = new Date("2026-12-13T01:00:00Z")
+    bundle({}, { now: next })
+    addCard("knowledge-2026-12-13")
+    assert.equal(setStatus(repo, id, "뺌", "필요 없다").ok, true)
+    assert.deepEqual(bundle({}, { now: next, rebuild: true }).lines, [])
+  })
+
   test("--rebuild 는 카드가 있어도 지금 후보로 다시 만들지만 승인을 받은 뒤에는 거절하고 전송 기록을 그대로 둔다", () => {
     add("team", "배포 절차")
     bundle()

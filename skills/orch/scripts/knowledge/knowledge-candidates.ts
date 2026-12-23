@@ -65,6 +65,7 @@
 //     KNOWLEDGE-CRITERIA <slug>                같은 뺀 이유로 스킬 개선 후보를 새로 만들었다. stderr. 파일이 이미 있으면 내지 않는다
 //     KNOWLEDGE-BUNDLE <날짜> <본문 경로> <개수>  묶음을 만들었다. 코디네이터가 content-preview 로 카드를 올린다
 //     KNOWLEDGE-BUNDLED <날짜>                 오늘 카드까지 올라갔다
+//     KNOWLEDGE-APPROVED <카드> <버전>          승인받고 아직 보내지 않은 카드가 있어 새로 묶지 않았다
 //     KNOWLEDGE-REBUILD-REFUSED <날짜>          승인 뒤라 다시 만들지 않았다(1)
 //     KNOWLEDGE-REPLY <id> <상태 칸>           회신으로 상태가 바뀌었다
 //     KNOWLEDGE-REPLY-MISMATCH R<번호> <수>     완료됐는데 회신 꼴이 다르다. 사용자에게 확인받아 set 으로 적는다
