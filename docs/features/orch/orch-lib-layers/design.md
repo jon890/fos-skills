@@ -152,7 +152,7 @@
 
 `tests/core-boundary.spec.ts`(신규)가 `skills/orch/scripts/core/**/*.ts` 를 글자로 읽어 본다. 실패하면 파일과 줄을 낸다. 테스트는 `scripts/run-tests.ts` 가 모든 `*.spec.ts` 와 함께 CI 에서 돌린다.
 
-- import 는 `core/` 안의 상대 경로와 `node:path`, `node:crypto` 만 받는다. 타입만 가져오는 `import type` 도 같은 규칙이다.
+- import 는 `core/` 안의 상대 경로와 `node:path`, `node:crypto` 만 받는다. 예외는 검사의 목록에 적은 `modules/` 의 순수 파일과 `config-schema.ts` 의 `zod` 다. 목록의 파일도 같은 검사를 받는다. 타입만 가져오는 `import type` 도 같은 규칙이다.
 - 금지 낱말: `process.`, `Date.now(`, 인자 없는 `new Date()`, `require(`, 동적 `import(`, `globalThis`. 시각이 필요한 판정은 `now` 를 인자로 받는다.
 - 결과를 정하는 코드의 테스트(`tests/core-*.spec.ts`)는 `tests/fixtures/fake-bin.ts` 를 import 하지 않고 `ORCA`, `GH`, `PATH` 를 바꾸지 않는다. 같은 spec 이 이것도 본다.
 
