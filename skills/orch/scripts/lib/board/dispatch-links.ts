@@ -12,7 +12,7 @@ export function recordDispatchLink(repo: string, before: string, after: string):
   appendFileSync(join(ensure("state", repo), FILE), `\n${JSON.stringify({ at: new Date().toISOString(), before, after })}\n`, "utf8")
 }
 
-// dispatches 에서 이어진 새 dispatch 를 더한다. 줄은 바뀐 순서라 한 번 읽으면 여러 번 이어 띄운 것도 따라간다. 손상된 줄은 건너뛴다
+// 기록의 dispatch 를 모두 더한다. 이 저장소가 worker 를 다시 띄울 때만 쓰는 파일이라 옛것과 새것이 모두 이 저장소의 dispatch 다. 손상된 줄은 건너뛴다
 export function addLinkedDispatches(repo: string, dispatches: Set<string>): void {
   let text: string
   try {
@@ -25,7 +25,7 @@ export function addLinkedDispatches(repo: string, dispatches: Set<string>): void
     if (!line) continue
     try {
       const link = JSON.parse(line) as { before?: unknown; after?: unknown } | null
-      if (typeof link?.before === "string" && typeof link.after === "string" && dispatches.has(link.before)) dispatches.add(link.after)
+      for (const dispatch of [link?.before, link?.after]) if (typeof dispatch === "string") dispatches.add(dispatch)
     } catch {
       /* 손상된 줄 */
     }

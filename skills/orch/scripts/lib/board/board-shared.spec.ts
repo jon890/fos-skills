@@ -101,3 +101,9 @@ test("연결 기록이 없는 옛 줄도 띄우기 기록이 남아 있으면 �
   writeFileSync(join(s.guest, ".orch/state/launched-workers/d-resumed.json"), JSON.stringify({ dispatch: "d-resumed", worktree: join(s.guest, "wt") }))
   assert.deepEqual(findBoardItems(s.file, "7", "feat/g", null, s.guest), { by: "pr", ids: ["resumed"] })
 })
+
+test("처음 이어 띄운 연결이 기록에 없어도 다음에 이어 띄운 worker 의 줄은 이 저장소의 것으로 본다", (t) => {
+  const s = setup(t, [{ id: "resumed", pr: "7", workers: [row("wt", "d-third", { pr: 7 })] }], { guest: ["d-old"] })
+  writeFileSync(join(s.guest, ".orch/state/dispatch-links.jsonl"), `손상된 줄\n${JSON.stringify({ before: "d-second", after: "d-third" })}\n`)
+  assert.deepEqual(findBoardItems(s.file, "7", "feat/g", null, s.guest), { by: "pr", ids: ["resumed"] })
+})
