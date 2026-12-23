@@ -14,7 +14,7 @@ import { MemoryGitHub, portCallLine, type MemoryFailure } from "../../tests/fixt
 const SCRIPT = fileURLToPath(new URL("./handoff-cleanup.ts", import.meta.url))
 const DAY = 86400
 
-type HandoffModel = { open?: string[]; states?: Record<string, string>; merged?: Record<string, string>; fails?: boolean }
+type HandoffModel = { open?: string[]; states?: Record<string, string>; merged?: Record<string, string>; heads?: Record<string, number>; fails?: boolean }
 
 class HandoffGitHub extends MemoryGitHub {
   private readonly model: HandoffModel
@@ -37,6 +37,8 @@ class HandoffGitHub extends MemoryGitHub {
       const at = this.model.merged?.[query.head]
       return at ? [{ mergedAt: at }] : []
     }
+    const number = query.head === undefined ? undefined : this.model.heads?.[query.head]
+    if (number !== undefined) return [{ number, state: this.model.states?.[number] ?? "OPEN", headRefName: query.head, headRefOid: "aaaaaaa" }]
     return (this.model.open ?? []).map((headRefName) => ({ headRefName }))
   }
 }
@@ -109,6 +111,10 @@ function fakeGit(argv: string[], extra: NodeJS.ProcessEnv): RunResult {
       return result(0, [...worktrees].map(([branch, dir]) => `worktree ${dir}\nHEAD aaaaaaa\nbranch refs/heads/${branch}\n\n`).join(""))
   }
   if (args[0] === "check-ignore") return result(1)
+  // 브랜치의 PR 찾기(steps/prs.ts 의 prCandidates). upstream 이 없는 브랜치로 답한다
+  if (args[0] === "config" && args[1] === "--get") return result(1)
+  if (args[0] === "for-each-ref") return result(0)
+  if (args[0] === "rev-parse" && args[1] === "--verify") return result(0, "aaaaaaa\n")
   if (args[0] === "ls-remote") return result(extra.FAKE_LS_REMOTE_CODE ? Number(extra.FAKE_LS_REMOTE_CODE) : remoteBranches.has(args[4]) ? 0 : 2)
   throw new Error(`예상하지 않은 Git 호출: ${args.join(" ")}`)
 }
@@ -120,6 +126,7 @@ function fakeOrca(args: string[], extra: NodeJS.ProcessEnv): RunResult {
   const runTasks = JSON.parse(extra.FAKE_RUN_TASKS ?? "{}")
   const reply = (data: object) => result(0, JSON.stringify({ ok: true, result: data }))
   if (args.includes("run-list")) return reply({ runs: Object.keys(runTasks).map((id) => ({ id })) })
+  if (args[0] === "terminal" && extra.FAKE_TERMINALS_FAIL === "1") return result(1)
   if (args[0] === "terminal") return reply({ terminals: [] })
   if (args.includes("task-list")) {
     if ((!run && extra.FAKE_RUN_REQUIRED === "1") || run === extra.FAKE_FAILED_RUN) return result(1)
@@ -878,6 +885,30 @@ describe("handoff-cleanup", () => {
       assert.match(r.stderr, /남긴다 \.orch\/from-workers\/pr-77: 진행 중인 지시서 spec-follow\.md/)
       assert.equal(existsSync(review), true)
       assert.equal(existsSync(merged), false)
+    })
+
+    test("머지된 PR 의 worker 가 살아 있거나 조회하지 못하면 폴더를 남기고, worker 가 끝나면 옮긴다", async () => {
+      const path = join(tmp, "wt", "feat-live")
+      worktrees.set("feat-live", path)
+      const mine = make(".orch/from-workers/pr-77/review.md", "검토")
+      const other = make(".orch/from-workers/pr-79/body.md", "머지된 PR")
+      const row = (over: object) => ({
+        FAKE_RUN_TASKS: JSON.stringify({ run_a: [{ id: "t1", status: "dispatched", spec: "리뷰 지적을 반영한다" }] }),
+        FAKE_WORKERS: JSON.stringify([{ runId: "run_a", taskId: "t1", dispatchId: "d1", resource: { worktreeId: `repo::${path}` }, ...over }]),
+      })
+      const model = { states: { "77": "MERGED", "79": "MERGED" }, heads: { "feat-live": 77 } }
+      const live = await ok(["--apply"], row({ dispatchStatus: "dispatched", workerState: "running" }), model)
+      assert.match(live.stderr, /남긴다 \.orch\/from-workers\/pr-77: PR 77 의 worker 가 아직 살아 있다/)
+      assert.equal(existsSync(mine), true)
+      assert.equal(existsSync(other), false)
+
+      const done = row({ dispatchStatus: "completed", workerState: "completed" })
+      const unknown = await ok(["--apply"], { ...done, FAKE_TERMINALS_FAIL: "1" }, model)
+      assert.match(unknown.stderr, /pr-77: 살아 있는 worker 의 PR 을 조회하지 못했다/)
+      assert.equal(existsSync(mine), true)
+
+      await ok(["--apply"], done, model)
+      assert.equal(existsSync(mine), false)
     })
 
     test("CLOSED, MERGED PR 폴더만 옮기고 OPEN, 비슷한 번호와 다른 자료는 남긴다", async () => {

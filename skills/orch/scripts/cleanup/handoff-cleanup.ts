@@ -25,7 +25,8 @@
 //     - <orch>/from-workers/ 의 끝난 산출물: 머지되거나 닫힌 PR 의 것, 이름 꼴 밖이거나 워크트리가 없어진 pending 으로
 //       cleanup.handoff_days(기본 3)일이 지난 것. 판정은 lib/cleanup/folder-retention.ts 의 handoffCandidates 다. --run 이면 보지 않는다.
 //       옮기지 않은 지식 파일이 있으면 knowledge/ 는 남긴다. 옮김 기록을 읽지 못하면 경고 줄(stderr)을 내고 지금 규칙을 따른다.
-//       진행 중이거나 띄우기를 기다리는 지시서가 가리키는 것은 남긴다(같은 파일의 liveSpecHold)
+//       진행 중이거나 띄우기를 기다리는 지시서가 가리키는 것은 남긴다(같은 파일의 liveSpecHold).
+//       그 PR 의 worker 가 살아 있거나 PR 과 worker 를 조회하지 못하면 남긴다(steps/live-prs.ts)
 //       <orch>/data/ 는 여기서 보지 않는다(정기 정리가 본다)
 //     - <previews>/<폴더나 파일>: 미리보기 폴더. 기본은 <orch>/previews 이고 설정의 cleanup.previews 가 null 이면 보지 않는다.
 //       판정은 정기 정리와 같은 lib/cleanup/folder-retention.ts 의 previewCandidates 이고 --run 과 상관없이 본다. 아직 쓰는 승인 카드(열림,
@@ -83,8 +84,12 @@ import { harvestKeep } from "../lib/records/knowledge-harvest.ts"
 import type { ExpiredCard } from "../lib/cleanup/folder-retention.ts"
 import type { Approval } from "../core/approvals.ts"
 import { approvalsShared, readApprovals } from "../lib/board/approvals.ts"
-import { lookupOf } from "./steps/prs.ts"
+import { livePrHold, livePrs } from "./steps/live-prs.ts"
+import { lookupOf, prefetchPrs } from "./steps/prs.ts"
+import { RepoError, worktrees } from "./steps/shared.ts"
 import { liveOrQueuedSpecs, queuedSpecPaths, unsuccessfulSpecPaths } from "./steps/specs.ts"
+import { liveTerminals } from "./steps/terminals.ts"
+import { workerSnapshot } from "../lib/cleanup/ownership.ts"
 import { lsofOpenedBy, queueLogCandidates } from "../lib/queue/queue-logs.ts"
 import { boardPath } from "../lib/board/board-file.ts"
 import { FILES, NAMES, orchDir, requireMigrated } from "../lib/paths.ts"
@@ -391,6 +396,27 @@ function handoffHost(args: Args, repo: string, now: number): HandoffHost {
   }
 }
 
+// 끝난 PR 가운데 살아 있는 worker 가 맡은 것. 워크트리나 터미널 목록을 읽지 못하면 null 이다
+async function ownedPrs(repo: string, ended: ReadonlySet<number>): Promise<Set<number> | null> {
+  if (!ended.size) return new Set()
+  let listed: [string, string][]
+  try {
+    listed = worktrees(repo)
+  } catch (e) {
+    if (!(e instanceof RepoError)) throw e
+    return null
+  }
+  if (!listed.length) return new Set()
+  const terminals = liveTerminals()
+  if (!terminals) return null
+  // 브랜치마다 gh 를 부르지 않게 이름을 묶어 먼저 읽는다
+  prefetchPrs(
+    repo,
+    listed.flatMap(([, branch]) => branch || []),
+  )
+  return livePrs(repo, listed, ended, workerSnapshot().forWorktree, terminals)
+}
+
 async function candidates(args: Args, repo: string, orch: string, previews: string | null, board: string, now: number): Promise<Found> {
   const found: string[] = []
   // --run 이면 Run 에 묶을 수 없는 후보를 옮기지 않고 까닭을 낸다(머리 주석의 「Run 범위」)
@@ -539,7 +565,7 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
     }
   }
 
-  // from-workers 의 끝난 산출물. 판정은 lib/cleanup/folder-retention.ts 가 소유한다. 정기 정리(steps/state.ts)와 달리 그 PR 의 worker 가 살아 있는지는 보지 않는다.
+  // from-workers 의 끝난 산출물. 판정은 lib/cleanup/folder-retention.ts 가 소유한다. 정기 정리(steps/state.ts)처럼 그 PR 의 worker 가 살아 있으면 남긴다.
   // 워크트리 목록을 읽지 못하면 pending 은 남긴다
   // 옮기지 않은 지식 파일이 있으면 from-workers/knowledge 를 남긴다(docs/features/knowledge-harvest/design.md 「지식 파일 거두기」)
   if (args.run === null) {
@@ -547,8 +573,9 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
     if (warning) err(warning)
     const candidates = handoffCandidates(join(orch, NAMES["from-workers"]), { ...handoffHost(args, repo, now), keep })
     const using = candidates.length ? liveOrQueuedSpecs(repo) : null
+    const owned = await ownedPrs(repo, new Set(candidates.flatMap(({ pr }) => (pr === null ? [] : [pr]))))
     for (const candidate of candidates) {
-      const why = liveSpecHold(candidate, using)
+      const why = liveSpecHold(candidate, using) || livePrHold(candidate.pr, owned)
       if (why) err(`남긴다 ${join(basename(orch), relative(orch, candidate.path))}: ${why}`)
       else push(candidate.path, orch)
     }

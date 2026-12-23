@@ -1,0 +1,1 @@
+- `orch cleanup handoff` 가 머지된 PR 의 worker 가 살아 있으면 그 worker 가 돌려준 자료를 남겨요. worker 를 조회하지 못해도 남겨요.
