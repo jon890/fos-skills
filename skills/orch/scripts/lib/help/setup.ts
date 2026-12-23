@@ -45,7 +45,7 @@ export const PATHS_GUIDE = `폴더마다 담는 것과 지우는 때(기한은 �
 `
 
 export const FRAGMENTS_GUIDE = `여러 저장소가 함께 쓰는 지침 조각
-  원본은 fos-skills 의 skills/orch/fragments/<이름>.md 다. 저장소의 사본을 고치지 않는다. 원본을 고쳐 플러그인을 배포하고, 저장소마다 플러그인을 갱신한 뒤 아래 순서로 반영한다.
+  원본은 fos-skills 의 skills/orch/fragments/<이름>.md 다. 저장소의 사본을 고치지 않는다. 원본의 제목은 ### 부터 쓴다. 원본을 고쳐 플러그인을 배포하고, 저장소마다 플러그인을 갱신한 뒤 아래 순서로 반영한다.
 표지 붙이기
   AGENTS.md 나 추적하는 Markdown 에 들여쓰기 없이 두 줄을 넣는다. 이름은 원본 파일에서 .md 를 뺀 것이다.
     <!-- orch-fragment: code-review begin -->
