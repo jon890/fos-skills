@@ -15,6 +15,7 @@ import { cloudEnabled } from "../cloud/gate.ts"
 import { cloudRefusal, unfinishedClouds } from "../cloud/records.ts"
 import { locked } from "../flock.ts"
 import { publishWaiting, type LastTry } from "../machine/launch-turn.ts"
+import type { LaunchRequest, LaunchWait } from "./launch-wait-row.ts"
 import { loopStatus } from "../coordinator/loop.ts"
 import { reserveWorker, type WorkerLease } from "../machine/machine-capacity.ts"
 import { ensure, pathOf } from "../paths.ts"
@@ -30,39 +31,7 @@ export const WAIT_NOTICE_MS = 30 * 60_000
 // 같은 항목의 정리가 단계 줄을 고치기 전에 띄우기가 막힌 이유. 자리는 잡지 않는다(deferLaunch).
 export const FINISH_WAIT_REASON = "같은 보드 항목의 정리(finish)가 돌아 단계가 아직 맞지 않는다. 정리가 끝나면 다시 판정한다"
 
-export type LaunchRequest = {
-  command: "launch" | "resume"
-  spec: string | null
-  args: string[]
-  cwd: string
-  run?: string
-  worktree?: string
-  reuseTerminal?: string
-  replaceTerminal?: string
-  resumeDispatch?: string
-  item?: string
-  stage?: string
-  // 검증 지시서를 등록한 번호(lib/verification/register.ts). 다시 띄울 때 이 번호를 써서 검증이 늘지 않게 한다
-  verification?: string
-  // 클라우드 세션에서 시작해도 되는 요청. key 와 issue 는 띄우기가 준비한 이슈다(lib/cloud/dispatch.ts)
-  cloud?: { key: string | null; issue: string | null }
-  // 표시했지만 정리를 기다리느라 이슈 준비와 맡음 확인을 거치지 않은 요청. 루프가 맥이 막혀 있어도 다시 띄워 본다
-  cloudPending?: true
-}
-
-export type LaunchWait = LaunchRequest & {
-  id: string
-  registeredAt: number
-  notifiedAt: number | null
-  claimedAt?: number
-  claimedBy?: number
-  claimedIdentity?: string
-  outcome?: { kind: string; text: string }
-  lastTry?: LastTry
-  distributeNote?: string
-  cloudBlocked?: string
-  cloudReturned?: string
-}
+export type { LaunchRequest, LaunchWait } from "./launch-wait-row.ts"
 
 const textOrNone = (value: unknown) => value === undefined || typeof value === "string"
 const cloudFields = (row: Record<string, unknown>) =>

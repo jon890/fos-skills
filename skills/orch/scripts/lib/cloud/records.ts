@@ -11,7 +11,7 @@
 import { existsSync, readFileSync } from "node:fs"
 import { isObject } from "../../core/json.ts"
 import { savedText, saveText, real } from "../fs.ts"
-import type { LaunchWait } from "../launch/launch-queue.ts"
+import type { LaunchWait } from "../launch/launch-wait-row.ts"
 import { withOwnerLock } from "../owner-lock.ts"
 import { launchBranch } from "../spec/spec.ts"
 import { stateFile, type StatePlace } from "../state-layout.ts"

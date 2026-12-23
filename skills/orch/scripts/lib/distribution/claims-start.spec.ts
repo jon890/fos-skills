@@ -1,4 +1,4 @@
-// worker 를 띄우기 전의 맡음 확인(worker/launch-worker.ts 의 claimStartRefusal, lib/distribution/claims.ts 의 startCheck)을 대역 gh 로 본다.
+// worker 를 띄우기 전의 맡음 확인(lib/launch/claim-start.ts, lib/distribution/claims.ts 의 startCheck)을 대역 gh 로 본다.
 
 import assert from "node:assert/strict"
 import { readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -6,10 +6,10 @@ import { join } from "node:path"
 import { after, describe, test } from "node:test"
 import { claimBody } from "./claims.ts"
 import { writeRecord } from "./handoff-records.ts"
-import { claimStartRefusal as refusal } from "../launch/claim-start.ts"
+import { claimStartRefusal as startRefusal } from "../launch/claim-start.ts"
 import { claimFixture, claimMarker, inClaim, ISSUE, ME, PEER } from "../../../tests/helpers/claims-fixture.ts"
 
-const claimStartRefusal = (repo: string, id: string) => refusal(repo, id, { out: (line) => void process.stdout.write(`${line}\n`), err: (line) => void process.stderr.write(`${line}\n`) })
+const claimStartRefusal = (repo: string, id: string) => startRefusal(repo, id, { out: (line) => void process.stdout.write(`${line}\n`), err: (line) => void process.stderr.write(`${line}\n`) })
 
 const roots: string[] = []
 after(() => {
