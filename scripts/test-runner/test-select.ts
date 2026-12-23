@@ -25,6 +25,7 @@
 //   바뀐 파일에서 역방향으로 닿는 *.spec.ts 를 모은다. 테스트는 tests/ 폴더 아래에 있어도, 스크립트 옆에 있어도 된다.
 //   바뀐 파일 자체가 테스트면 넣고, 바뀐 `<이름>.ts` 옆에 `<이름>.spec.ts` 가 있으면 참조가 없어도 넣는다.
 //   폴더를 훑거나 실행 중에 명령을 찾는 검사는 STRUCTURAL_CHECKS 에 등록된 경로가 바뀌면 직접 관련 테스트로 고른다.
+//   기록한 입력으로 명령을 돌리는 고정 출력 검사(RECORDED_CHECKS)는 그 명령이 import 하는 파일이 바뀌면 직접 관련 테스트로 고른다.
 //   실행 설정(RUNTIME_FILES)이 바뀌었거나 그래프 계산이 실패하면 전체를 돈다. 고르기 실패가 통과로 보이지 않게 하려는 것이다.
 //   tsc 는 바뀐 .ts 파일이 하나라도 있으면 돈다(지운 것 포함). 타입 오류는 import 그래프 밖으로도 번진다.
 //   플러그인 테스트(claude plugin test .)는 `.claude-plugin/` 아래나 SKILL.md, *.test.ts 가 바뀌었을 때 돈다(스펙 DECISION21).
@@ -68,15 +69,6 @@ const STRUCTURAL_CHECKS = [
   { path: /^skills\/report\/.+\.md$/, tests: ["skills/report/tests/skill-doc.spec.ts"] },
   { path: /^skills\/orch\/references\/.+\.md$|^docs\/.+\.md$/, tests: ["skills/orch/tests/structure/script-folders.spec.ts"] },
   { path: /^skills\/orch\/scripts\/loop\//, tests: ["skills/orch/tests/structure/loop-steps.spec.ts", "skills/orch/tests/structure/script-folders.spec.ts"] },
-  // 고정 입력의 script 칸과 루프가 부르는 스크립트(golden-run.ts, golden-*-cases.ts).
-  {
-    path: /^skills\/orch\/(?:scripts\/(?:(?:queue|loop|cleanup)\/(?!.*\.spec\.ts$).+\.ts$|board\/board-(?:sync|follow)\.ts$|spec\/review-spec\.ts$|lib\/help\/(?:queue|cleanup|board|index|next)\.ts$)|tests\/(?:golden\/|fixtures\/golden-))/,
-    tests: ["skills/orch/tests/cli/golden.spec.ts"],
-  },
-  {
-    path: /^skills\/orch\/(?:scripts\/loop\/(?!.*\.spec\.ts$).+\.ts$|tests\/(?:loop-order\/|fixtures\/(?:loop-order-run|golden-run|golden-inproc|orch-script-inproc)\.ts$))/,
-    tests: ["skills/orch/tests/cli/loop-order.spec.ts"],
-  },
   // 공통 지시서의 명령을 진입점에서 이름으로 부르고 실제 도움말과 사용법 오류를 본다(template-script-path.spec.ts).
   {
     path: /^skills\/orch\/scripts\/(?:queue\/(?:gate|reserve-migration)|worker\/worker-ask|feedback\/feedback-candidates|study\/study-candidates|knowledge\/knowledge-candidates|config\/orch-config|lib\/help\/(?:queue|records|knowledge|config|index|format|next))\.ts$/,
@@ -101,7 +93,7 @@ const STRUCTURAL_CHECKS = [
   { path: /^skills\/orch\/scripts\/board\/board-approval\.ts$/, tests: ["skills/orch/scripts/lib/approval-cmd/approval-cmd.spec.ts"] },
   { path: /^skills\/orch\/scripts\/config\/orch-config\.ts$/, tests: ["skills/orch/scripts/config/config-reference.spec.ts", "skills/orch/scripts/lib/machine/machine-config.spec.ts"] },
   { path: /^skills\/orch\/scripts\/worker\/launch-wait\.ts$/, tests: ["skills/orch/scripts/loop/steps/launch-queue.spec.ts"] },
-  // 모델 표와 한도 대체 표를 써서 worker 를 띄우는 테스트.
+  // 모델 표와 한도 대체 표를 써서 worker 를 띄우는 테스트. import 로도 닿지만 여러 단계를 거쳐 직접 관련 테스트에는 들지 않는다.
   {
     path: /^skills\/orch\/scripts\/core\/model-table\.ts$/,
     tests: [
@@ -119,6 +111,14 @@ const STRUCTURAL_CHECKS = [
   { path: /^export-only-skills\/korean-check\/scripts\/check\.ts$/, tests: ["skills/report/tests/check-report.spec.ts"] },
   // 내보내는 스킬 목록에 맞는지는 검사 자체가 판단한다.
   { path: /^(?:skills|export-only-skills)\/[^/]+\/.+\.md$/, tests: ["scripts/team-export/exported-neutral-wording.spec.ts"] },
+]
+
+// 기록한 입력의 script 칸에 적힌 명령을 실행 중에 import 해서 돌리는 고정 출력 검사(golden-run.ts 의 runGolden).
+// 테스트와 그 명령에서 import 로 닿는 파일이 바뀌면 출력이 달라질 수 있어 직접 관련 테스트로 고른다.
+// 폴더 이름을 늘어놓지 않는다. 모듈을 옮기거나 새 폴더를 만들면 빠져서 CI 에서만 실패했다(PR #1419, #1436).
+const RECORDED_CHECKS = [
+  { test: "skills/orch/tests/cli/golden.spec.ts", records: "skills/orch/tests/golden/", scripts: "skills/orch/scripts/" },
+  { test: "skills/orch/tests/cli/loop-order.spec.ts", records: "skills/orch/tests/loop-order/", scripts: "skills/orch/scripts/" },
 ]
 
 // 고른 파일이 이 수 이상이면 대기열을 거친다(설계 DECISION3, 2026-12-06 실측 파일 평균 19초).
@@ -417,6 +417,41 @@ export function hookModules(known: string[], read: (file: string) => string): st
   return out.sort()
 }
 
+// 실행에 남는 상대 경로 import. import, export from, 동적 import() 를 센다. 타입만 가져오는 문장은 실행 때 지워져 출력에 영향이 없으므로 뺀다.
+const RUNTIME_IMPORT = /\b(?:import|export)\s+(type\s+)?(?:[\w$]+\s*,?\s*)?(?:\*(?:\s*as\s+[\w$]+)?|\{[^}]*\})?\s*from\s*["'](\.[^"']+)["']|\bimport\s*\(?\s*["'](\.[^"']+)["']/g
+
+// 시작 파일에서 import 를 따라 닿는 파일. 시작 파일도 넣는다. known 에 없는 경로는 따라가지 않는다.
+export function importedFiles(starts: string[], known: Set<string>, read: (file: string) => string): Set<string> {
+  const seen = new Set<string>()
+  const queue = [...starts]
+  while (queue.length) {
+    const file = queue.pop()!
+    if (seen.has(file) || !known.has(file)) continue
+    seen.add(file)
+    if (!CODE_FILE.test(file)) continue
+    for (const [, typeOnly, from, bare] of read(file).matchAll(RUNTIME_IMPORT)) {
+      if (!typeOnly) queue.push(posix.normalize(posix.join(posix.dirname(file), from ?? bare)))
+    }
+  }
+  return seen
+}
+
+// 바뀐 파일이 출력에 영향을 주는 고정 출력 검사. 지운 파일은 아직 그 경로를 가리키는 import 나 script 칸으로 찾는다.
+function recordedChecks(all: string[], known: string[], deleted: string[], available: Set<string>, read: (file: string) => string): string[] {
+  const present = new Set(known)
+  const paths = new Set([...known, ...deleted])
+  // 지운 파일은 내용이 없다
+  const source = (file: string) => (present.has(file) ? read(file) : "")
+  return RECORDED_CHECKS.filter(({ test, records, scripts }) => {
+    if (!available.has(test)) return false
+    if (all.some((file) => file.startsWith(records))) return true
+    const inputs = known.filter((file) => file.startsWith(records) && file.endsWith("/input.json"))
+    const commands = new Set(inputs.map((file) => posix.join(scripts, (JSON.parse(read(file)) as { script: string }).script)))
+    const used = importedFiles([test, ...commands], paths, source)
+    return all.some((file) => used.has(file))
+  }).map(({ test }) => test)
+}
+
 type SelectInput = {
   changes: Changes
   // 지금 있는 파일(git 이 추적하거나 무시하지 않는 것)
@@ -457,6 +492,7 @@ export function select(input: SelectInput): Selection {
     const code = known.filter((file) => CODE_FILE.test(file))
     const graph = buildGraph(code, read, [...known, ...changes.deleted])
     const dirs = [...graph.dirUsers]
+    for (const test of recordedChecks(all, known, changes.deleted, available, read)) direct.add(test)
     for (const file of all) {
       for (const user of graph.users.get(file) ?? []) if (available.has(user)) direct.add(user)
       for (const [dir, users] of dirs) {

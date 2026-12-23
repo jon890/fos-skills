@@ -2,7 +2,7 @@
 // 프로세스를 띄우지 않는다. 저장소의 git 은 git 메모리 가짜이고, 명령이 부르는 git 도 scripts/lib/spawn.ts 의 useSpawn 으로 같은 가짜에 보낸다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { after, before, describe, test } from "node:test"
@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url"
 import { MemoryGit } from "../../modules/testkit/git-memory.ts"
 import { useSpawn } from "../lib/spawn.ts"
 import { changedAction, parseArgs } from "../run-tests.ts"
-import { changedFiles, extractRefs, headline, isRuntime, isTestSide, knownFiles, needsHeavy, select, SELECT_HEAVY_MIN, selectInRepo, TEST_FILE, type Selection } from "./test-select.ts"
+import { changedFiles, extractRefs, headline, importedFiles, isRuntime, isTestSide, knownFiles, needsHeavy, select, SELECT_HEAVY_MIN, selectInRepo, TEST_FILE, type Selection } from "./test-select.ts"
 
 const roots: string[] = []
 after(() => {
@@ -402,7 +402,25 @@ describe("실행 중에 명령을 찾는 테스트 선택", () => {
   const launchQueue = "skills/orch/scripts/loop/steps/launch-queue.spec.ts"
   const tests = [golden, template, loopOrder, mainGuard, boardEdit, config, launchQueue]
 
-  const pick = (changed: string[], deleted: string[] = []) => select({ changes: { changed, deleted }, known: [...tests, ...changed], tests, read: () => "" })
+  // 고정 출력 검사는 기록의 script 칸에 적힌 명령에서 import 를 따라가 고르므로 기록과 명령의 내용을 준다
+  const sources: Record<string, string> = {
+    "skills/orch/tests/golden/gate/ok/input.json": JSON.stringify({ script: "queue/gate.ts" }),
+    "skills/orch/tests/golden/loop/ok/input.json": JSON.stringify({ script: "loop/orch-loop.ts" }),
+    "skills/orch/tests/loop-order/ok/input.json": JSON.stringify({ script: "loop/orch-loop.ts" }),
+    "skills/orch/scripts/queue/gate.ts": 'import { help } from "../lib/help/queue.ts"\nimport type { Shape } from "../lib/shape.ts"\n',
+    "skills/orch/scripts/lib/help/queue.ts": "export const help = 1\n",
+    "skills/orch/scripts/lib/shape.ts": "export type Shape = 1\n",
+    "skills/orch/scripts/loop/orch-loop.ts": 'export { step } from "./steps/step.ts"\n',
+    "skills/orch/scripts/loop/steps/step.ts": 'export const step = () => import("../../lib/github/new/call.ts")\n',
+    "skills/orch/scripts/lib/github/new/call.ts": "export const call = 1\n",
+  }
+  const pick = (changed: string[], deleted: string[] = []) =>
+    select({
+      changes: { changed, deleted },
+      known: [...new Set([...tests, ...Object.keys(sources), ...changed])].filter((file) => !deleted.includes(file)),
+      tests,
+      read: (file) => sources[file] ?? "",
+    })
 
   test("PR #1391 처럼 queue 출력과 도움말을 고치면 부하가 높아도 고정 입력과 공통 지시서 검사를 실제로 돌린다", () => {
     const selection = pick(["skills/orch/scripts/queue/gate.ts", "skills/orch/scripts/lib/help/queue.ts", "skills/orch/scripts/queue/finish-pr.ts"])
@@ -423,6 +441,21 @@ describe("실행 중에 명령을 찾는 테스트 선택", () => {
     }
   })
 
+  test("명령이 여러 단계를 거쳐 import 하는 파일을 고치거나 지우면 처음 보는 폴더라도 고정 출력 검사를 고른다", () => {
+    const deep = "skills/orch/scripts/lib/github/new/call.ts"
+    assert.deepEqual(pick([deep]).directTests, [golden, loopOrder].sort())
+    assert.deepEqual(pick([], [deep]).directTests, [golden, loopOrder].sort())
+  })
+
+  test("기록 파일을 고치면 그 기록을 쓰는 고정 출력 검사만 고른다", () => {
+    assert.deepEqual(pick(["skills/orch/tests/golden/gate/ok/result.json"]).directTests, [golden])
+    assert.deepEqual(pick(["skills/orch/tests/loop-order/ok/result.json"]).directTests, [loopOrder])
+  })
+
+  test("명령이 타입만 가져오는 파일을 고치면 출력이 그대로라 고정 출력 검사를 직접 고르지 않는다", () => {
+    assert.deepEqual(pick(["skills/orch/scripts/lib/shape.ts"]).directTests, [])
+  })
+
   test("다른 스킬의 표기 검사기를 경로로 불러 실행하는 테스트를 고른다", () => {
     const tests = ["skills/presentation/tests/check-deck.spec.ts", "skills/report/tests/check-report.spec.ts"]
     const file = "export-only-skills/korean-check/scripts/korean-style-check.ts"
@@ -435,6 +468,91 @@ describe("실행 중에 명령을 찾는 테스트 선택", () => {
     assert.deepEqual(pick(["skills/orch/scripts/config/orch-config.ts"]).directTests, [config, template].sort())
     assert.deepEqual(pick(["skills/orch/scripts/worker/launch-wait.ts"]).directTests, [launchQueue])
     assert.deepEqual(pick(["skills/orch/scripts/loop/orch-loop.ts"]).directTests, [golden, loopOrder].sort())
+  })
+})
+
+describe("이 저장소의 파일로 보는 고정 출력 검사 선택", () => {
+  const root = fileURLToPath(new URL("../../", import.meta.url))
+  const golden = "skills/orch/tests/cli/golden.spec.ts"
+  const loopOrder = "skills/orch/tests/cli/loop-order.spec.ts"
+  const tests = [golden, loopOrder]
+  // 두 PR 의 코드와 고정 출력 검사가 있는 폴더만 읽는다. 그래프를 만드는 시간이 파일 수만큼 늘고, 두 검사가 아닌 테스트는 여기서 보지 않는다
+  const known = globSync("{skills/orch,modules}/**/*.{ts,js,json}", { cwd: root }).filter((file) => !TEST_FILE.test(file) || tests.includes(file))
+  const read = (file: string) => readFileSync(join(root, file), "utf8")
+  const direct = (changed: string[]) => {
+    const present = new Set(known)
+    const selection = select({ changes: { changed, deleted: changed.filter((file) => !present.has(file)) }, known, tests, read })
+    assert.equal(selection.full, false, selection.reason)
+    return selection.directTests
+  }
+
+  // 두 PR 에서 바뀐 파일 가운데 고정 출력 기록과 테스트를 뺀 것이다. 기록은 CI 가 실패한 뒤에야 고쳤다
+  const pulls = [
+    {
+      name: "PR #1419",
+      changed: [
+        "docs/data-schema.md",
+        "docs/features/github-port/design.md",
+        "skills/orch/changes/gh-calls-cleanup.patch.md",
+        "skills/orch/references/gh-call-budget.md",
+        "skills/orch/scripts/lib/github/gh-budget.ts",
+        "skills/orch/scripts/lib/github/gh-port.ts",
+        "skills/orch/scripts/lib/github/gh-rate-limit.ts",
+        "skills/orch/scripts/lib/github/gh.ts",
+        "skills/orch/scripts/lib/github/types.ts",
+        "skills/orch/scripts/lib/usage/routing-follow-up.ts",
+        "skills/orch/scripts/lib/usage/routing-log.ts",
+        "skills/orch/tests/fixtures/github-memory-model.ts",
+      ],
+    },
+    {
+      name: "PR #1436",
+      changed: [
+        "docs/data-schema.md",
+        "skills/orch/changes/gh-cache-scope.patch.md",
+        "skills/orch/references/gh-call-budget.md",
+        "skills/orch/scripts/lib/github/gh-budget.ts",
+        "skills/orch/scripts/lib/github/gh-call.ts",
+        "skills/orch/scripts/lib/github/gh-rate-limit.ts",
+        "skills/orch/scripts/lib/github/gh-scope.ts",
+        "skills/orch/scripts/lib/github/gh.ts",
+      ],
+    },
+  ]
+  for (const { name, changed } of pulls) {
+    test(`${name} 의 바뀐 파일이면 기록을 고치기 전에도 고정 출력 검사를 직접 관련 테스트로 고른다`, () => {
+      assert.deepEqual(direct(changed), tests)
+    })
+  }
+
+  test("고정 출력 검사가 돌리지 않는 문서, 스크립트, 테스트를 바꾸면 고르지 않는다", () => {
+    const unrelated = [
+      "docs/contributing.md",
+      "skills/orch/references/gh-call-budget.md",
+      "skills/orch/scripts/doctor/install-cli.ts",
+      "skills/orch/scripts/queue/reserve-migration.ts",
+      "skills/orch/scripts/lib/github/gh.spec.ts",
+      "scripts/docs/doc-script-refs.spec.ts",
+    ]
+    assert.deepEqual(direct(unrelated), [])
+  })
+
+  test("import 문장의 여러 꼴을 따라가고 타입만 가져오는 문장과 패키지 이름은 따라가지 않는다", () => {
+    const sources: Record<string, string> = {
+      "a/start.ts": [
+        'import one, { x } from "./one.ts"',
+        "import {\n  y,\n  type Z,\n} from '../b/two.ts'",
+        'import "./three.ts"',
+        'export * as four from "./four.ts"',
+        'const five = await import("./five.ts")',
+        'export type Local = { a: string }\nexport { six } from "./six.ts"',
+        'import type { T } from "./type-only.ts"',
+        'import { z } from "zod"',
+      ].join("\n"),
+    }
+    const found = ["a/one.ts", "b/two.ts", "a/three.ts", "a/four.ts", "a/five.ts", "a/six.ts"]
+    const files = new Set(["a/start.ts", "a/type-only.ts", ...found])
+    assert.deepEqual([...importedFiles(["a/start.ts"], files, (file) => sources[file] ?? "")].sort(), ["a/start.ts", ...found].sort())
   })
 })
 
