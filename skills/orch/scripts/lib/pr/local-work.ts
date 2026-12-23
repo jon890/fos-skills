@@ -1,4 +1,5 @@
-// 이 PC 에서 PR 브랜치를 연 워크트리에 PR 에 없는 변경이 있는지 읽는다. 막을지는 core/merge-readiness.ts 의 local-work 조건이 정한다.
+// 이 PC 에서 PR 브랜치를 연 워크트리에 PR 에 없는 변경이 있는지 읽는다. 머지를 막을지는 core/merge-readiness.ts 의 local-work 조건이 정한다.
+// 원격 브랜치에 base 를 합치는 상주 루프의 두 자리(최신화, 충돌 처리의 계약 머리 자동 합치기)는 localWorkHold 로 묻는다.
 //
 // 변경으로 보는 것: PR HEAD 에 없는 로컬 커밋(서로 갈라진 경우 포함), 추적하는 파일의 커밋하지 않은 변경.
 // 변경이 아닌 것: 워크트리가 없거나 폴더가 사라짐, PR HEAD 가 로컬보다 앞서기만 함(큐가 base 를 합친 뒤), 추적하지 않는 파일.
@@ -8,6 +9,7 @@
 import { createHash } from "node:crypto"
 import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs"
 import { join, sep } from "node:path"
+import { localWorkText } from "../../core/merge-readiness.ts"
 import type { Fact, LocalWork } from "../../core/merge-readiness.ts"
 import { loopCaller } from "../coordinator/main-guard-context.ts"
 import { realPath } from "../fs.ts"
@@ -90,6 +92,14 @@ export function readLocalWork(repo: string, branch: string, head: string, fetch:
     return { ok: false, error: `로컬 워크트리의 바뀐 파일을 읽지 못했다: ${oneLine((error as Error).message)}` }
   }
   return { ok: true, value: { path: tree.path, state: hash.digest("hex").slice(0, STATE_CHARS), ahead, files: changes.length } }
+}
+
+// 원격 브랜치에 base 를 합치지 않을 이유. 합쳐도 되면 null 이다. 합치면 worker 의 다음 push 가 거절되므로, 상태를 읽지 못해도 합치지 않는다.
+// head 가 낡아 방금 push 한 커밋을 로컬에만 있는 것으로 봐도 이유를 낸다. 부르는 쪽이 다음 실행에서 새 HEAD 로 다시 본다
+export function localWorkHold(repo: string, branch: string, head: string): string | null {
+  const work = readLocalWork(repo, branch, head, () => git(repo, ["fetch", "-q", "origin", head]))
+  if (!work.ok) return work.error
+  return work.value ? localWorkText(work.value) : null
 }
 
 // 로컬 변경을 넘기는 옵션(--allow-local)을 거절할 이유. 코디네이터와 사람만 쓴다. 쓸 수 있으면 null 이다.

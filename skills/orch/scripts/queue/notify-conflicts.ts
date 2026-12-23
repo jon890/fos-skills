@@ -60,7 +60,8 @@
 // GH, ORCA 환경 변수로 실행 파일을 바꾼다. worker 에게는 프로세스를 띄우지 않고 send-to-worker 함수(sendToWorker)로 보낸다.
 //
 // 짧은 출력(진입점의 orch queue conflicts, lib/output.ts): 위 줄 대신 PR 마다 `CONFLICT <PR> <브랜치> <결과>` 한 줄이다. 결과는 notified, resumed,
-//     already(이미 알렸다), would-notify, would-relaunch(--dry-run), send-failed, workers-unread 다. worker 가 없는 PR 은 `CONFLICT-ORPHAN` 한 줄만 낸다.
+//     already(이미 알렸다), would-notify, would-relaunch(--dry-run), send-failed, workers-unread,
+//     local-work(worker 가 없고 로컬 변경 때문에 계약 파일 자동 합치기를 미뤘다. 다음 실행이 다시 본다) 다. worker 가 없는 PR 은 `CONFLICT-ORPHAN` 한 줄만 낸다.
 //     충돌한 내 PR 이 없으면 `NO-CONFLICT <base> <SHA 앞 8자리>` 다.
 //
 // 종료 코드: 0 충돌한 내 PR 이 없다, 1 충돌한 내 PR 이 있다(알렸든 못 알렸든), 2 사용법 오류(설정 파일 오류 포함)나 조회 실패
@@ -198,6 +199,7 @@ async function executeMain(argv: string[]): Promise<number> {
       } else if (/ 에 알릴 것: /.test(line)) result = "would-notify"
       else if (/ 에 이어 쓸 것: /.test(line)) result = "would-relaunch"
       else if (/ 에 보내지 못했다\(/.test(line)) result = "send-failed"
+      else if (line === "  로컬 변경이 없어지면 다시 합친다") result = "local-work"
       else if (/^ {2}\S+ 에 알렸다/.test(line)) result ||= "notified"
     }
     if (!brief) out(`#${number} CONFLICTING ${pr.headRefName}: ${files.join(" ")}`)

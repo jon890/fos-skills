@@ -326,6 +326,80 @@ describe("update-branch", () => {
   })
 })
 
+describe("로컬에서 고치는 중인 PR", () => {
+  test("push 하지 않은 커밋이 있으면 update-branch 하지 않고 REFRESH-WAIT 를 내며, 그 커밋이 PR 에 올라가면 최신화한다", async () => {
+    const a = branch("feat-7", { "modules/api/A.java": "api\n" })
+    advanceMain({ "contracts/a.yaml": "b\n" })
+    commit(a.path, { "modules/api/B.java": "b\n" }, "fix")
+    prs({ number: 7, name: "feat-7", head: a.head })
+    const waits = lines(await once(), "REFRESH-WAIT")
+    assert.equal(waits.length, 1)
+    assert.match(waits[0], /^REFRESH-WAIT #7 로컬 워크트리에 PR 에 없는 커밋 1개가 있다\(상태 [0-9a-f]{12}, .*feat-7\)\(공용 경로: contracts\/a\.yaml\)$/)
+    assert.deepEqual([updates(), records()], [[], {}])
+    // push 했지만 이 틱의 PR 목록이 아직 앞 HEAD 면 한 번 더 미룬다
+    git(a.path, "push", "-q", "origin", "feat-7")
+    assert.equal(lines(await once(), "REFRESH-WAIT").length, 1)
+    assert.deepEqual(updates(), [])
+    const head = git(a.path, "rev-parse", "HEAD")
+    prs({ number: 7, name: "feat-7", head })
+    await once()
+    assert.deepEqual(updates(), [[7, head]])
+  })
+
+  test("커밋하지 않은 추적 파일의 변경이 있으면 update-branch 하지 않고, 되돌리면 같은 base 에서도 최신화한다", async () => {
+    const a = branch("feat-7", { "modules/api/A.java": "api\n" })
+    advanceMain({ "contracts/a.yaml": "b\n" })
+    write(join(a.path, "modules/api/A.java"), "고치는 중\n")
+    prs({ number: 7, name: "feat-7", head: a.head })
+    assert.match(lines(await once(), "REFRESH-WAIT").join("\n"), /^REFRESH-WAIT #7 로컬 워크트리에 커밋하지 않은 파일 1개가 있다\(/)
+    assert.deepEqual([updates(), records()], [[], {}])
+    write(join(a.path, "modules/api/A.java"), "api\n")
+    await once()
+    assert.deepEqual(updates(), [[7, a.head]])
+  })
+
+  test("워크트리가 없는 PR 과 추적하지 않는 파일만 있는 PR 은 최신화한다", async () => {
+    const a = branch("feat-7", { "modules/api/A.java": "api\n" }, false)
+    const b = branch("feat-8", { "modules/web/W.java": "web\n" })
+    advanceMain({ "contracts/a.yaml": "b\n" })
+    write(join(b.path, "memo.txt"), "메모\n")
+    prs({ number: 7, name: "feat-7", head: a.head }, { number: 8, name: "feat-8", head: b.head })
+    assert.deepEqual(lines(await once(), "REFRESH-WAIT"), [])
+    assert.deepEqual(updates(), [
+      [7, a.head],
+      [8, b.head],
+    ])
+  })
+
+  test("로컬 상태를 읽지 못하면 이유를 남기고 미루며, 다음 틱에 읽으면 최신화한다", async () => {
+    const a = branch("feat-7", { "modules/api/A.java": "api\n" })
+    advanceMain({ "contracts/a.yaml": "b\n" })
+    prs({ number: 7, name: "feat-7", head: a.head })
+    const run = memGit.run.bind(memGit)
+    memGit.run = (args, opts) => (args.includes("status") && args.includes("-z") ? { code: 128, stdout: "", stderr: "fatal: 상태 실패", timedOut: false } : run(args, opts))
+    assert.match(lines(await once(), "REFRESH-WAIT").join("\n"), /^REFRESH-WAIT #7 로컬 워크트리의 변경을 읽지 못했다\(.*feat-7\): fatal: 상태 실패\(/)
+    assert.deepEqual([updates(), records()], [[], {}])
+    memGit.run = run
+    await once()
+    assert.deepEqual(updates(), [[7, a.head]])
+  })
+
+  test("worker 에게 맡기는 최신화는 로컬 변경이 있어도 그 worker 에게 보낸다", async () => {
+    config({ refresh_worker_paths: ["^contracts/version"] })
+    const a = branch("feat-7", { "contracts/version.txt": "1a\n2\n3\n" })
+    advanceMain({ "contracts/version.txt": "1\n2\n3c\n" })
+    write(join(a.path, "contracts/version.txt"), "고치는 중\n")
+    workers([{ id: "d1", status: "running", path: a.path }])
+    prs({ number: 7, name: "feat-7", head: a.head })
+    await once()
+    assert.deepEqual(
+      sends().map((row) => row.to),
+      ["dispatch:d1"],
+    )
+    assert.deepEqual(updates(), [])
+  })
+})
+
 describe("머지 큐", () => {
   test("차례 PR 은 건드리지 않고, 큐의 앞 PR 과 겹치는 PR 은 미루고, 겹치지 않는 PR 만 건다", async () => {
     const a = branch("feat-7", { "modules/api/A.java": "api7\n" })

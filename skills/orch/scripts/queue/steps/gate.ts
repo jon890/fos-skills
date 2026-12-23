@@ -174,6 +174,14 @@ export async function refuseMergeHold(stepContext: StepContext, state: StepState
   return record?.ok ? record.value : null
 }
 
+// 원격 브랜치에 base 를 합치기 바로 앞에서 로컬 변경을 다시 본다. 차례를 시작한 뒤 CI 를 기다리는 사이 worker 가 고치기 시작했으면
+// 합치지 않고 보류한다. 합치면 worker 의 push 가 거절된다. --allow-local 로 넘긴 상태는 그대로 넘긴다. 합쳐도 되면 null 이다
+export async function refuseLocalWork(stepContext: StepContext, state: StepState): Promise<null> {
+  const readiness = await askReadiness(stepContext, state, { only: ["local"] })
+  if (readiness.reasons.length > 0) holdWith(state, readiness.reasons)
+  return null
+}
+
 // 큐가 독립 검증이나 로컬 변경(why) 때문에 뺀 PR 을 적는다. 이유가 풀린 뒤 자동 머지가 같은 HEAD 를 다시 건다. 적지 못해도 보류는 그대로 한다
 export function noteRetryHold(state: StepState, n: string, head: string, why: string, reason: string): void {
   try {
