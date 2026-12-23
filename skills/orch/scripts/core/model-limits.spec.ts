@@ -3,7 +3,7 @@ import { appendFileSync, utimesSync } from "node:fs"
 import { test } from "node:test"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
 import { chooseWithinLimits, exhaustedWindows, refusalLines } from "./model-limits.ts"
-import { readClaudeLimits } from "../lib/accounts/claude-limits.ts"
+import { AUTH_ENV, readClaudeLimits } from "../lib/accounts/claude-limits.ts"
 import { readCodexLimits } from "../lib/accounts/codex-limits.ts"
 import { parseAccountList, selectedClaudeAccount, selectedCodexAccount } from "../lib/accounts/worker-account.ts"
 import { claudeRateLimits, CREATOR, rollout, session, token, turn, window } from "../../tests/fixtures/usage-limits.ts"
@@ -153,14 +153,33 @@ test("Claude 의 오래됐거나 읽기 오류인 값은 초기화 전의 100% �
 })
 
 test("Claude 는 셸에 별도 인증 환경이 있으면 계정 한도를 쓰지 않는다", () => {
-  const key = "CLAUDE_CODE_OAUTH_TOKEN"
-  const original = process.env[key]
-  process.env[key] = "fake-override"
+  for (const key of AUTH_ENV) {
+    process.env[key] = "fake-override"
+    try {
+      assert.ok(readClaudeLimits(CLAUDE, { claude: limitsOf() }, now)("opus").unknown, key)
+    } finally {
+      delete process.env[key]
+    }
+  }
+})
+
+test("바깥 셸에 인증 환경 변수가 모두 있어도 한도 고정 입력을 불러오면 없을 때와 같은 한도를 읽는다", async () => {
+  const rateLimits = { claude: limitsOf() }
+  const read = () => readClaudeLimits(CLAUDE, rateLimits, now)("opus")
+  const expected = read()
+  assert.equal(expected.unknown, undefined)
   try {
-    assert.ok(readClaudeLimits(CLAUDE, { claude: limitsOf() }, now)("opus").unknown)
+    for (const key of AUTH_ENV) process.env[key] = "outer-shell"
+    assert.ok(read().unknown)
+    // 쿼리를 붙이면 모듈을 새로 불러와, 바깥 변수가 있는 셸에서 테스트 파일을 시작한 때와 같다
+    await import("../../tests/fixtures/usage-limits.ts?outer-shell")
+    assert.deepEqual(
+      AUTH_ENV.filter((key) => key in process.env),
+      [],
+    )
+    assert.deepEqual(read(), expected)
   } finally {
-    if (original === undefined) delete process.env[key]
-    else process.env[key] = original
+    for (const key of AUTH_ENV) delete process.env[key]
   }
 })
 
