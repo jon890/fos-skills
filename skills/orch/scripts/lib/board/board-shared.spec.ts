@@ -78,3 +78,13 @@ test("feature-repo 칸이 있으면 띄우기 이력과 상관없이 그 저장�
   const ids = (repo: string) => itemsOfRepo(repo, s.file, items).map((one) => one.id)
   assert.deepEqual([ids(s.guest), ids(s.owner)], [["g"], ["o", "none"]])
 })
+
+test("이어 띄운 worker 의 줄은 새 dispatch 가 띄우기 이력에 없어도 이 저장소의 것으로 본다", (t) => {
+  const s = setup(t, [{ id: "resumed", pr: "7", workers: [row("wt", "d-resumed", { pr: 7, branch: "feat/g" })] }], { owner: ["d-owner"], guest: ["d-old"] })
+  const ids = (repo: string) => itemsOfRepo(repo, s.file, [s.item("resumed")], { byRows: true }).map((one) => one.id)
+  assert.deepEqual(ids(s.guest), [], "띄우기 기록이 없으면 보드를 함께 쓰는 저장소의 것이라고 단정하지 않는다")
+  mkdirSync(join(s.guest, ".orch/state/launched-workers"), { recursive: true })
+  writeFileSync(join(s.guest, ".orch/state/launched-workers/d-resumed.json"), JSON.stringify({ dispatch: "d-resumed", worktree: join(s.guest, "wt") }))
+  assert.deepEqual(ids(s.guest), ["resumed"])
+  assert.deepEqual(findBoardItems(s.file, "7", "feat/g", null, s.guest), { by: "pr", ids: ["resumed"] })
+})

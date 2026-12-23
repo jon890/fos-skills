@@ -35,6 +35,7 @@ import { boardWorkerRows } from "../../core/board-workers.ts"
 import type { WorkerRole, WorkerRow } from "../../core/board-workers.ts"
 import { reviewPrOfSpec, isReviewItem, reviewOriginsByItem } from "../review/review.ts"
 import { launchHistory } from "../launch/launch-history.ts"
+import { allLaunches } from "../launch/launched.ts"
 import { github, jsonResult } from "../github/port.ts"
 import { workerRows } from "../worker/workers.ts"
 import { isLive } from "../worker/worker-state.ts"
@@ -82,18 +83,22 @@ export function artifactBoardId(repo: string, text: string, worktree: string, na
   }
 }
 
-// 띄우기 이력으로 공유 보드의 항목 주인을 찾는다. 워크트리 이름이 겹치거나 이력을 읽지 못하면 끊김 판정에서 남의 워크트리라고 단정하지 않는다.
+// 띄우기 이력으로 공유 보드의 항목 주인을 찾는다. worker 를 이어 띄우거나 다른 Run 으로 옮기면 새 dispatch 는 이력에 없고 띄우기 기록(launched-workers)에만 있어 함께 본다.
+// 그 기록은 나중에 정리되므로, 이력에 있는 워크트리 이름의 줄은 dispatch 를 몰라도 남의 것으로 단정하지 않는다. 워크트리 이름이 겹치거나 이력을 읽지 못하면 끊김 판정에서 남의 워크트리라고 단정하지 않는다.
 export function boardOwnership(repo: string, items: Record<string, unknown>[]): { ownItems: Set<string>; foreignWorktrees: Set<string> } {
   const ownItems = new Set<string>()
   const foreignWorktrees = new Set<string>()
   let dispatches: Set<string>
+  const localWorktrees = new Set<string>()
   try {
-    dispatches = new Set(launchHistory(repo).map((row) => row.dispatch))
+    const history = launchHistory(repo)
+    dispatches = new Set(history.map((row) => row.dispatch))
+    if (history.length > 0) for (const launch of allLaunches(repo)) dispatches.add(launch.dispatch)
+    for (const row of history) localWorktrees.add(basename(row.worktree))
   } catch {
     return { ownItems, foreignWorktrees }
   }
   if (dispatches.size === 0) return { ownItems, foreignWorktrees }
-  const localWorktrees = new Set<string>()
   for (const item of items) {
     for (const row of boardWorkerRows(item)) {
       if (row.dispatch && dispatches.has(row.dispatch)) ownItems.add(String(item.id))

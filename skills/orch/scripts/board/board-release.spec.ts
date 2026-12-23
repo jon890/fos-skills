@@ -115,13 +115,15 @@ describe("board-release", () => {
         item("shared", { pr: "7, 9", workers: [row("w-mine", "d-mine", 9), row("w-other", "d-other", 7)] }),
         item("mine", { pr: 7, workers: [row("w-own", "d-mine", 7)] }),
         item("plain", { pr: 7 }),
+        // 이어 띄워 dispatch 가 바뀐 줄. 워크트리는 이력에 있다
+        item("resumed", { pr: 7, workers: [row("wt", "d-resumed", 7)] }),
       ],
       ["--pr", "7", "--pr", "9"],
     )
     assert.equal(r.code, 0, r.result.stderr)
     assert.deepEqual(
-      ["theirs", "shared", "mine", "plain"].map((id) => r.board[id].status),
-      ["doing", "doing", "done", "done"],
+      ["theirs", "shared", "mine", "plain", "resumed"].map((id) => r.board[id].status),
+      ["doing", "doing", "done", "done", "done"],
     )
   })
   test("릴리스 PR 의 커밋이 품은 PR 의 항목만 [release] 단계까지 끝내고 done 으로 바꾼다", async () => {
