@@ -44,7 +44,8 @@ node "$SKILL_DIR/scripts/checkout_pr.ts" "$PR"
 gh pr view "$PR" --json baseRefName,mergeable,mergeStateStatus
 ```
 
-첫 명령이 1 이면 커밋하지 않은 변경이 있는 것이니 내용을 보이고 사용자에게 확인받는다. 4 나 5 면 코드를 바꾸지 않고 멈춘다.
+첫 명령이 1 이면 커밋하지 않은 변경이 있는 것이니 내용을 보이고 사용자에게 확인받는다. 3, 4, 5 면 코드를 바꾸지 않고 이유를 알린다.
+출력의 push 명령과 푸시하지 않은 커밋 목록은 6단계에서 쓴다.
 
 - `mergeable: CONFLICTING` 이나 `mergeStateStatus: DIRTY` 면 수정하기 전에 [conflict-resolution.md](conflict-resolution.md) 로 conflict 부터 해결한다.
 - `mergeable: UNKNOWN` 은 아직 계산 중인 것이니 잠시 뒤 다시 조회한다.
@@ -135,15 +136,18 @@ node "$SKILL_DIR/scripts/fold_fixup.ts" "$CAUSE"
 ## 6. 커밋과 push
 
 ```bash
-git log --oneline --no-merges '@{u}..HEAD'
+PR_HEAD="$(gh pr view "$PR" --json headRefOid --jq .headRefOid)"
+git log --oneline --first-parent "$PR_HEAD..HEAD"
 ```
 
 `origin/<base>..HEAD` 로 보면 PR 작성자의 기존 커밋까지 들어온다.
 
-- 반영한 지적 가운데 하나라도 사람이 남겼으면 커밋 목록을 사용자에게 보여주고 승인받은 뒤 push 한다.
+- 반영한 지적 가운데 하나라도 사람이 남겼거나, 2단계에서 푸시하지 않은 커밋이 나왔으면 전체 커밋 목록을 사용자에게 보여주고 승인받은 뒤 push 한다.
 - 모두 봇이 남겼으면(`"bot": true`) 검증을 통과한 뒤 묻지 않고 push 하고 커밋 목록을 알린다. `bot` 값이 없으면 사람으로 본다.
+- 봇이 연 스레드라도 사람이 답글로 지시했으면 사람의 지적이다. 이때 `bot` 은 `false` 다.
+- push 는 2단계가 낸 push 명령으로 한다.
 
-나눈 방식이 거절되면 `git reset --soft '@{u}'` 로 되돌려 다시 나눈다. base 로 되돌리면 기존 커밋까지 뭉쳐진다.
+나눈 방식이 거절되면 `git reset --soft "$PR_HEAD"` 로 되돌려 다시 나눈다. 고치기 전부터 있던 커밋이 있으면 그 마지막 커밋으로 되돌린다. base 로 되돌리면 기존 커밋까지 뭉쳐진다.
 
 **지적과 커밋 해시의 대응 표를 파일로 남긴다.** 회신과 결과 보고가 읽는다.
 
