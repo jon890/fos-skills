@@ -59,8 +59,9 @@ function checkFragmentRefs(fragments: string[], run: typeof spawnSync): number {
     process.stderr.write("변경 조각의 명령 참조 검사에 걸려 커밋하지 않았다. 조각을 고쳐 스테이징한 뒤 다시 커밋한다.\n")
     return 1
   }
-  const lines = (result.stderr ?? "").split("\n")
-  const reason = result.error?.message ?? lines.find((line) => /^\w*Error\b/.test(line)) ?? `종료 코드 ${result.status}`
+  // 오류로 죽었으면 오류 줄을, 검사기가 스스로 건너뛰었으면 그 한 줄을 이유로 쓴다
+  const lines = (result.stderr ?? "").split("\n").filter(Boolean)
+  const reason = result.error?.message ?? lines.find((line) => /^\w*Error\b/.test(line)) ?? (lines.length === 1 ? lines[0] : `종료 코드 ${result.status}`)
   process.stderr.write(`pre-commit: 변경 조각의 명령 참조를 검사하지 못했다. ${reason}\n`)
   return 0
 }

@@ -7,7 +7,7 @@ import { globSync, mkdirSync, writeFileSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
 import { describe, test } from "node:test"
 import { tempDir } from "../modules/testkit/temp.ts"
-import { fragmentRefProblems, VIOLATION } from "../scripts/docs/command-refs.ts"
+import { fragmentRefProblems, main as checkRefs, VIOLATION } from "../scripts/docs/command-refs.ts"
 import { captureOutput } from "../modules/testkit/capture.ts"
 import { main, neutralFindings, oxfmtRunner, oxlintRunner } from "./pre-commit.ts"
 
@@ -134,12 +134,37 @@ describe("pre-commit 의 변경 조각 명령 참조 검사", () => {
     assert.deepEqual(problems("- `$SKILL_DIR/scripts/bench.ts` 를 써요.\n", without, fragment), [`MISSING ${fragment}:1 scripts/bench.ts`])
   })
 
-  test("작업 트리에서만 지운 명령 스크립트는 인덱스에 있으면 통과한다", () => {
-    const deleted = () => false
-    assert.deepEqual(
-      fragmentRefProblems(TRACKED, [FRAGMENT], () => "- `orch board show x` 를 써요.\n", deleted),
-      [],
-    )
+  test("명령 표에 있어도 스크립트가 인덱스에 없으면 걸린다", () => {
+    const without = TRACKED.filter((path) => path !== "skills/orch/scripts/wait/watch-questions.ts")
+    assert.deepEqual(problems("- `orch wait questions` 를 써요.\n", without), [`MISSING ${FRAGMENT}:1 orch wait questions`])
+    assert.deepEqual(problems("- `orch wait questions` 를 써요.\n"), [])
+  })
+
+  // 검사기의 main 에 git 대신 가짜를 준다. 인덱스에는 TRACKED 가 있고 조각은 하나다
+  function check(fragment: string, git: { files?: string[]; intent?: string[]; dirtyTable?: boolean } = {}) {
+    const run = ((_command: string, args: string[]) => {
+      const list = (paths: string[]) => ({ status: 0, stdout: paths.map((path) => `${path}\0`).join("") })
+      if (args[0] === "ls-files") return list([...TRACKED, ...(git.files ?? [])])
+      if (args[0] === "diff" && args.includes("--quiet")) return { status: git.dirtyTable ? 1 : 0, stdout: "" }
+      if (args[0] === "diff") return list(git.intent ?? [])
+      return { status: 0, stdout: fragment }
+    }) as unknown as typeof spawnSync
+    return captureOutput(() => checkRefs([FRAGMENT], ROOT, run))
+  }
+
+  test("git add -N 만 한 스크립트는 커밋에 없으므로 가리키는 조각이 걸린다", () => {
+    const script = "skills/orch/scripts/extra.ts"
+    const fragment = "- `$SKILL_DIR/scripts/extra.ts` 를 써요.\n"
+    assert.equal(check(fragment, { files: [script] }).result, 0)
+    const done = check(fragment, { files: [script], intent: [script] })
+    assert.equal(done.result, VIOLATION)
+    assert.equal(done.stderr, `MISSING ${FRAGMENT}:1 scripts/extra.ts\n`)
+  })
+
+  test("명령 표가 인덱스와 다르거나 추적되지 않으면 위반이 아닌 종료 코드와 이유 한 줄을 낸다", () => {
+    const dirty = check("- `orch relay` 를 써요.\n", { dirtyTable: true })
+    assert.equal(dirty.result, 1)
+    assert.match(dirty.stderr, /^명령 표에 스테이징하지 않은 변경이 있다: skills\/orch\/scripts\/lib\/commands\.ts\n$/)
   })
 
   test("스테이징된 내용을 읽지 못한 조각은 따로 알린다", () => {
@@ -180,6 +205,12 @@ describe("pre-commit 의 변경 조각 명령 참조 검사", () => {
       assert.equal(done.code, 0, done.stderr)
       assert.match(done.stderr, /^pre-commit: 변경 조각의 명령 참조를 검사하지 못했다\. (SyntaxError: Unexpected token|spawn 실패)\n/)
     }
+  })
+
+  test("검사기가 건너뛴 이유를 한 줄로 내면 그 줄을 붙여 알린다", () => {
+    const done = commit(FRAGMENT, { status: 1, stderr: "명령 표에 스테이징하지 않은 변경이 있다: x\n" })
+    assert.equal(done.code, 0, done.stderr)
+    assert.match(done.stderr, /^pre-commit: 변경 조각의 명령 참조를 검사하지 못했다\. 명령 표에 스테이징하지 않은 변경이 있다: x\n/)
   })
 
   test("조각이 없는 커밋과 검사기가 없는 저장소에서는 검사기를 띄우지 않는다", () => {

@@ -483,12 +483,13 @@ function exists(target: string): boolean {
   }
 }
 
-export function checkScripts(skillDir: string): Checked {
+// hasCommand 는 `orch <묶음> <동작>` 의 스크립트가 있는지 보는 함수다. 기본은 작업 트리이고, pre-commit 의 조각 검사는 인덱스로 본다
+export function checkScripts(skillDir: string, hasCommand: (path: string) => boolean = exists): Checked {
   const lines: string[] = []
   const seen = new Set<string>()
   for (const doc of markdownFiles(skillDir)) {
     const rows = readFileSync(doc, "utf8").split(/\r\n|\r|\n/)
-    lines.push(...newFormMissing(doc, rows, skillDir, seen))
+    lines.push(...newFormMissing(doc, rows, skillDir, seen, hasCommand))
     rows.forEach((text, index) => {
       const entry = [
         ...[...text.matchAll(BIN_REF)].map((m) => ["bin", `bin/${m.groups?.name}`] as const),
@@ -1476,7 +1477,7 @@ function codeParts(rows: string[]): { index: number; text: string }[] {
   return parts
 }
 
-function newFormMissing(doc: string, rows: string[], skillDir: string, seen: Set<string>): string[] {
+function newFormMissing(doc: string, rows: string[], skillDir: string, seen: Set<string>, hasCommand: (path: string) => boolean): string[] {
   const lines: string[] = []
   for (const { index, text } of codeParts(rows)) {
     if (rows[index].includes("orch-compat") || (index > 0 && rows[index - 1].includes("orch-compat"))) continue
@@ -1496,7 +1497,7 @@ function newFormMissing(doc: string, rows: string[], skillDir: string, seen: Set
       }
       const target = join(SCRIPTS_DIR, resolved.command.script)
       seen.add(target)
-      if (!exists(target)) lines.push(`MISSING ${relative(skillDir, doc)}:${index + 1} ${shown}`)
+      if (!hasCommand(target)) lines.push(`MISSING ${relative(skillDir, doc)}:${index + 1} ${shown}`)
     }
   }
   return lines

@@ -3,7 +3,9 @@
 //
 // 사용: node scripts/docs/command-refs.ts <스테이징한 변경 조각 경로 ...>
 //   경로는 지금 폴더(커밋하는 저장소의 최상위) 기준이다. 조각 내용과 스크립트가 있는지는 작업 트리가 아니라 인덱스로 본다.
-//   명령 표(skills/orch/scripts/lib/commands.ts)와 검사 코드는 작업 트리의 것을 쓴다.
+//   `git add -N` 만 한 파일은 커밋에 들어가지 않으므로 인덱스에 없는 것으로 본다.
+//   검사 코드와 명령 표는 작업 트리의 것을 불러온다. 명령 표(skills/orch/scripts/lib/commands.ts)에 스테이징하지 않은 변경이 있거나
+//   추적되지 않으면 검사하지 않는다. CI 가 다시 본다.
 //
 // 검사:
 //   - SKILL.md 가 있는 스킬의 조각은 orch doctor 의 checkScripts 로 본다(없는 `orch <묶음> <동작>`, 없는 스크립트)
@@ -11,19 +13,20 @@
 //
 // 출력: 표준 오류에 위반마다 한 줄. `MISSING <조각>:<줄> <경로>` 나 `OLD-CALL <조각>:<줄>: <줄 내용>`
 // 종료 코드: 0 위반 없음, 3 위반이 있거나 스테이징된 조각을 읽지 못했다. 그 밖의 값은 검사를 실행하지 못한 것이다
-//   (불러오는 파일의 문법 오류, git 실패). pre-commit 은 3 일 때만 커밋을 막는다
+//   (불러오는 파일의 문법 오류, git 실패, 스테이징하지 않은 명령 표). pre-commit 은 3 일 때만 커밋을 막는다
 
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, join, relative } from "node:path"
 import { checkScripts } from "../../skills/orch/scripts/doctor/orch-doctor.ts"
-import { COMMANDS, SCRIPTS_DIR } from "../../skills/orch/scripts/lib/commands.ts"
+import { SCRIPTS_DIR } from "../../skills/orch/scripts/lib/commands.ts"
 import { isMain } from "../../modules/kit/is-main.ts"
 import { SKILL_ROOTS } from "../lib/skill_paths.ts"
 
 // pre-commit.ts 가 같은 값을 갖는다. 그쪽은 이 모듈을 불러오지 않는다
 export const VIOLATION = 3
+const COMMAND_TABLE = "skills/orch/scripts/lib/commands.ts"
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -61,17 +64,10 @@ export function oldCallFinder(files: string[]): (rel: string, text: string) => s
   }
 }
 
-// checkScripts 는 작업 트리의 명령 스크립트를 본다. 작업 트리에서만 지운 것이면 인덱스에는 있으므로 위반이 아니다
-function deletedOnlyInWorktree(line: string, tracked: Set<string>, exists: (path: string) => boolean): boolean {
-  const [, group, verb] = / orch (\S+)(?: (\S+))?$/.exec(line) ?? []
-  return COMMANDS.some(
-    (c) => c.group === group && (c.verb === null || c.verb === verb || c.verb.startsWith(`${verb} `)) && !exists(join(SCRIPTS_DIR, c.script)) && tracked.has(`skills/orch/scripts/${c.script}`),
-  )
-}
-
 // 인덱스의 스크립트 이름만 빈 파일로 만든 임시 폴더에 조각을 두고 checkScripts 를 돌린다. 내용은 읽지 않고 있는지만 본다.
 // 문서(.md)는 조각만 두므로 다른 문서는 검사하지 않는다
-function missingRefs(tracked: Set<string>, units: Map<string, Map<string, string>>, exists: (path: string) => boolean): string[] {
+function missingRefs(tracked: Set<string>, units: Map<string, Map<string, string>>): string[] {
+  const hasCommand = (path: string) => tracked.has(join("skills/orch/scripts", relative(SCRIPTS_DIR, path)))
   const snapshot = realpathSync(mkdtempSync(join(tmpdir(), "fragment-refs-")))
   try {
     for (const path of tracked) {
@@ -82,8 +78,8 @@ function missingRefs(tracked: Set<string>, units: Map<string, Map<string, string
     return [...units].flatMap(([unit, texts]) => {
       mkdirSync(join(snapshot, unit, "changes"), { recursive: true })
       for (const [path, text] of texts) writeFileSync(join(snapshot, path), text)
-      return checkScripts(join(snapshot, unit))
-        .lines.filter((line) => line.startsWith("MISSING ") && !deletedOnlyInWorktree(line, tracked, exists))
+      return checkScripts(join(snapshot, unit), hasCommand)
+        .lines.filter((line) => line.startsWith("MISSING "))
         .map((line) => line.replace("MISSING ", `MISSING ${unit}/`))
     })
   } finally {
@@ -92,7 +88,7 @@ function missingRefs(tracked: Set<string>, units: Map<string, Map<string, string
 }
 
 // 조각의 명령 참조 문제. files 는 인덱스의 파일 목록, read 는 스테이징된 내용이고 읽지 못하면 null 이다
-export function fragmentRefProblems(files: string[], paths: string[], read: (path: string) => string | null, exists: (path: string) => boolean = existsSync): string[] {
+export function fragmentRefProblems(files: string[], paths: string[], read: (path: string) => string | null): string[] {
   const problems: string[] = []
   const units = new Map<string, Map<string, string>>()
   const tracked = new Set(files)
@@ -110,19 +106,29 @@ export function fragmentRefProblems(files: string[], paths: string[], read: (pat
     if (!(SKILL_ROOTS as readonly string[]).includes(top) || !tracked.has(`${unit}/SKILL.md`)) continue
     units.set(unit, (units.get(unit) ?? new Map()).set(path, text))
   }
-  if (units.size > 0) problems.push(...missingRefs(tracked, units, exists))
+  if (units.size > 0) problems.push(...missingRefs(tracked, units))
   return problems
 }
 
-export function main(paths: string[], root: string = process.cwd()): number {
-  const git = (args: string[]) => spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
-  const listed = git(["ls-files", "-z"])
-  if (listed.error || listed.status !== 0) throw new Error(`인덱스의 파일 목록을 읽지 못했다: ${listed.error?.message ?? listed.stderr.trim()}`)
+export function main(paths: string[], root: string = process.cwd(), run: typeof spawnSync = spawnSync): number {
+  const git = (args: string[]) => run("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
+  const names = (args: string[]) => {
+    const listed = git(args)
+    if (listed.error || listed.status !== 0) throw new Error(`인덱스의 파일 목록을 읽지 못했다: ${listed.error?.message ?? listed.stderr.trim()}`)
+    return listed.stdout.split("\0").filter(Boolean)
+  }
+  // 작업 트리와 인덱스를 견줘 새로 더한 것으로 나오는 파일은 `git add -N` 만 한 것이다
+  const intent = new Set(names(["diff", "--name-only", "--diff-filter=A", "-z"]))
+  const files = names(["ls-files", "-z"]).filter((file) => !intent.has(file))
+  if (!files.includes(COMMAND_TABLE) || git(["diff", "--quiet", "--", COMMAND_TABLE]).status !== 0) {
+    process.stderr.write(`명령 표에 스테이징하지 않은 변경이 있다: ${COMMAND_TABLE}\n`)
+    return 1
+  }
   const read = (path: string) => {
     const blob = git(["show", `:${path}`])
     return blob.error || blob.status !== 0 ? null : blob.stdout
   }
-  const problems = fragmentRefProblems(listed.stdout.split("\0").filter(Boolean), paths, read)
+  const problems = fragmentRefProblems(files, paths, read)
   for (const problem of problems) process.stderr.write(`${problem}\n`)
   return problems.length > 0 ? VIOLATION : 0
 }
