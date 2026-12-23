@@ -192,7 +192,6 @@ async function watchStalls(
         : before.hash === hash
           ? { ...before, run, ticks: before.ticks + 1 }
           : { ...before, run, hash, errors: Math.max(before.errors, screen.errors), ticks: 1, fired: before.fired && !grew }
-      if (limitedNotified) entry.limitedNotified = true
       stalls[dispatch] = entry
       if (entry.ticks < limit || entry.fired) continue
       const notified = await notifyStall(ctx, run, row, entry, screenTail(lines), base)

@@ -909,6 +909,38 @@ describe("머지 알림", () => {
     assert.match(sends()[0].body, /^PR #1 이 MERGED 됐다/)
   })
 
+  test("worker 목록을 읽지 못한 틱에 머지된 PR 의 알림은 다음 틱에 한 번 보낸다", async () => {
+    worker(1, "running")
+    github([pr(1, [check("test", "SUCCESS")])])
+    await once()
+    merged(1)
+    screen("› Ask Codex to do anything", { list_fails: true })
+    await once()
+    assert.deepEqual(sends(), [])
+    screen("› Ask Codex to do anything")
+    await once()
+    await once()
+    assert.equal(sends().length, 1)
+  })
+
+  test("선택 창에 막혔던 머지 알림은 다시 보내다 전송이 실패해도 잃지 않고 다음 틱에 한 번 보낸다", async () => {
+    worker(1, "running")
+    screen(CODEX_APPROVAL)
+    github([pr(1, [check("test", "SUCCESS")])])
+    await once()
+    merged(1)
+    await once()
+    screen("› Ask Codex to do anything")
+    writeFileSync(join(tmp, "send.json"), JSON.stringify({ fail: true }))
+    await once()
+    assert.deepEqual(sends(), [])
+    writeFileSync(join(tmp, "send.json"), JSON.stringify({}))
+    await once()
+    await once()
+    assert.equal(sends().length, 1)
+    assert.match(sends()[0].body, /^PR #1 이 MERGED 됐다/)
+  })
+
   test("마무리가 돈 PR 과 머지 없이 닫힌 PR 에는 알리지 않는다", async () => {
     worker(1, "running")
     github([pr(1, [check("test", "SUCCESS")])])
