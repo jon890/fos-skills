@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
-import { GRADLE_STALE_DAYS, SETUP_FAILED, gradleHash, gradleSweepLine, judge, lockHash, packList, remoteArgv, remoteScript } from "./remote-run.ts"
+import { GRADLE_STALE_DAYS, SETUP_FAILED, gradleHash, gradleSweepLine, judge, lockHash, packList, remoteArgv, remoteScript, shortCommand } from "./remote-run.ts"
 import { exitCode, remoteLog, wrappedArgs } from "../../../../scripts/run-tests.ts"
 
 test("전송 목록은 추적 파일과 무시 대상이 아닌 새 파일을 담고 삭제된 파일을 뺀다", (t) => {
@@ -137,4 +137,10 @@ test("원격 검사 결과는 성공, 테스트 실패, 명령을 찾지 못한 
   for (const code of [exitCode(2, 0), exitCode(1, 1), 127]) {
     assert.deepEqual(judge(code, true, code), { kind: "result", code })
   }
+})
+
+test("원격 실행 기록에는 긴 명령의 앞부분과 전체 길이만 남기고 짧은 명령은 그대로 남긴다", () => {
+  assert.equal(shortCommand(["node", "a.spec.ts"]), "node a.spec.ts")
+  assert.equal(shortCommand(["x".repeat(500)]), "x".repeat(500))
+  assert.equal(shortCommand(["x".repeat(20_000)]), `${"x".repeat(500)}… (전체 20000자)`)
 })
