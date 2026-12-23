@@ -1,7 +1,7 @@
 // PR 줄이 없는 기능 항목의 마지막 구현 단계를 머지 반영이 언제 닫는지 본다(core/feature-stages.ts 의 implementationHold).
 // 반영 계획(featureAdvance)을 실제 보드 동작(applyOp)으로 메모리 보드에 적용해 단계 줄을 확인한다
 import assert from "node:assert/strict"
-import { test } from "node:test"
+import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { applyOp, stepsOf } from "../../../../../modules/work-board/ops.ts"
 import { featureAdvance } from "./feature-advance.ts"
@@ -65,7 +65,11 @@ test("요청 137 순서: 구현 PR 을 둘 띄워 하나씩 머지하고 뒤 PR 
   // 마지막 PR(PR4)의 머지에서는 지금처럼 단계를 닫고 verify 를 더한다
   item.workers.push(row(4, 1177))
   const last = merge(repo, item, "1177", false)
-  assert.deepEqual(last.lines, ["✓ 1. 기능 spec", "✓ 2. 기능 technical-design", "✓ 3. 기능 implementation", "  4. [ask] 기능 verify"], "마지막 구현 PR 머지에서 단계를 닫지 않았다")
+  assert.deepEqual(
+    last.lines,
+    ["✓ 1. 기능 spec", "✓ 2. 기능 technical-design", "✓ 3. 기능 implementation", "  4. [auto] 기능 verify (앞 사건: #1177 merge)"],
+    "마지막 구현 PR 머지에서 단계를 닫지 않았다",
+  )
   assert.equal(String(item["merged-pr" as never]), "1161, 1160, 1168, 1177")
 })
 
@@ -84,14 +88,14 @@ test("같은 단계를 맡은 다른 worker 가 PR 없이 작업 중이면 마�
   assert.equal(asked, false, "다른 줄로 이미 닫지 않기로 했으면 마지막 PR 판정(gh 조회)을 부르지 않는다")
 
   const lost = featureItem([row(1, 1160), row(2, undefined, "lost")])
-  assert.deepEqual(merge(repo, lost, "1160", false).lines.at(-1), "  4. [ask] 기능 verify", "PR 없이 끊긴 worker 줄을 기다려 단계를 닫지 못했다")
+  assert.deepEqual(merge(repo, lost, "1160", false).lines.at(-1), "  4. [auto] 기능 verify (앞 사건: #1160 merge)", "PR 없이 끊긴 worker 줄을 기다려 단계를 닫지 못했다")
 })
 
 test("구현 차수가 남은 단계(implementation 1/2)는 뒤 PR 이 남아도 지금처럼 다음 차수 줄로 넘긴다", (t) => {
   const repo = tempDir("feature-hold-", t)
   const item = featureItem([row(1, 1160)], "3. 기능 implementation 1/2")
   const { lines } = merge(repo, item, "1160", true)
-  assert.deepEqual(lines.slice(2), ["✓ 3. 기능 implementation 1/2", "  4. [ask] 기능 implementation 2/2"])
+  assert.deepEqual(lines.slice(2), ["✓ 3. 기능 implementation 1/2", "  4. [auto] 기능 implementation 2/2 (앞 사건: #1160 merge)"])
 })
 
 test("구현을 보류하면 같은 worker 가 함께 맡은 verify, docs-consolidate 도 닫지 않는다", (t) => {

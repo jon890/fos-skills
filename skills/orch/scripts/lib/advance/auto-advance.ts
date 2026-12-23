@@ -6,7 +6,9 @@ import { hideEventTag, parseEventTag, stageTag } from "../../../../../extensions
 import { parseStepMark } from "../../../../../extensions/work-board/hooks/step-marks.js"
 import { ADVANCE_REASONS as R, autoAdvanceOf, eventDone, itemBusy, judgeAdvance } from "../../core/auto-advance.ts"
 import type { AdvanceInput, AdvanceVerdict, BoardView } from "../../core/auto-advance.ts"
-import { parseEvidence } from "../../core/evidence.ts"
+import { parseEvidence, type Evidence } from "../../core/evidence.ts"
+import { boardWorkerRows } from "../../core/board-workers.ts"
+import { featureStageOfLine, nextFeatureStage, sameFeatureStage } from "../../core/feature-stages.ts"
 import { boardSteps, prNumbers, readBoard } from "../board/board.ts"
 import { boardPath } from "../board/board-file.ts"
 import { loadConfig } from "../config.ts"
@@ -59,6 +61,32 @@ function boardViews(file: string, items: Record<string, unknown>[], pr: string):
   }))
 }
 
+// (앞 사건: 보고) 근거는 바로 앞 기능 단계를 맡은 worker 가 완료 보고를 남겨 그 줄이 끝났을 때만 참이다.
+// 구현 차수까지 맞아야 하고 다른 단계의 옛 보고로는 통과하지 않는다. 기능 단계 줄이 아니면 거짓이다.
+// 보고로 끝나는 단계는 plan 뿐이라, clear-done 이 앞 줄과 단계 번호를 지운 보고는 첫 구현 차수의 근거로 본다
+function stageReported(file: string, item: Record<string, unknown>, line: string): boolean {
+  const stage = featureStageOfLine(line)
+  if (!stage) return false
+  const reports = boardWorkerRows(item).filter((row) => row["feature-report"] === "done")
+  if (stage.name === "implementation" && stage.part === 1 && reports.some((row) => !row["feature-steps"])) return true
+  const reported = new Set(reports.flatMap((row) => row["feature-steps"]?.split(",") ?? []))
+  return (boardSteps(String(item.id), file) ?? []).some((step) => {
+    const before = step.done && reported.has(String(step.number)) ? featureStageOfLine(step.text) : undefined
+    const next = before && nextFeatureStage([before])
+    return Boolean(next && sameFeatureStage(next, stage))
+  })
+}
+
+// 앞 사건 근거(PR 사건, 완료 보고)가 끝났는지 답하는 함수. line 은 근거를 적은 단계 줄이다. auto-check 와 다음 단계 알림이 같은 판정을 쓴다
+export function pastEvidence(file: string, items: Record<string, unknown>[], item: Record<string, unknown>) {
+  const views = new Map<string, BoardView[]>()
+  return (evidence: Extract<Evidence, { kind: "event" | "report" }>, line: string): boolean => {
+    if (evidence.kind === "report") return stageReported(file, item, line)
+    if (!views.has(evidence.pr)) views.set(evidence.pr, boardViews(file, items, evidence.pr))
+    return eventDone(views.get(evidence.pr)!, evidence.pr, evidence.event)
+  }
+}
+
 function busyOf(repo: string, item: Record<string, unknown>, launches: ReturnType<typeof stepLaunches>, run?: string): boolean | null {
   const runs = new Set([...registeredRuns(repo).map((row) => row.run), ...(run ? [run] : [])])
   if (!runs.size) return null
@@ -106,12 +134,11 @@ export function checkAdvance(
     const launches = stepLaunches(repo, id, step.key)
     input.launched = launches.length > 0
     input.busy = busyOf(repo, item, launches, opts.run)
-    const views = new Map<string, BoardView[]>()
+    const done = pastEvidence(file, items, item)
     input.evidence = parseEvidence(step.body).map((evidence) => {
       let problem: string | null = null
-      if (evidence.kind === "event") {
-        if (!views.has(evidence.pr)) views.set(evidence.pr, boardViews(file, items, evidence.pr))
-        if (!eventDone(views.get(evidence.pr)!, evidence.pr, evidence.event)) problem = R.eventPending
+      if (evidence.kind === "event" || evidence.kind === "report") {
+        if (!done(evidence, step.text)) problem = R.eventPending
       } else {
         const expanded = evidence.path.startsWith("~/") ? join(homedir(), evidence.path.slice(2)) : evidence.path
         const target = isAbsolute(expanded) ? expanded : join(mainCheckout(repo), expanded)

@@ -130,7 +130,7 @@ board-follow 는 틱마다 먼저 `git fetch -q origin <base>` 를 한다. 실�
 
 단계가 둘 이상이면 `hold: ambiguous`, 첫 미완료 기능 단계와 다르면 `hold: stage-mismatch`, 항목이 둘 이상이면 `hold: many-items`, 단계가 없으면 `skip` 이다. `many-items` 는 후보 항목마다 기록하고, 후보 가운데 하나의 첫 미완료 기능 단계가 바뀌거나 후보가 하나로 줄면 다시 판정한다. 알림은 PR 마다 한 번이다.
 폴더를 옮기거나 문서 안의 경로만 고친 문서는 단계 근거에서 뺀다. 경로를 뺀 내용이 옛 문서와 같으면 옮기기만 한 것으로 본다. 옮기면서 내용도 바꾼 문서는 근거로 센다. 문서 폴더를 정리한 PR 이 그 안의 모든 기능에 스펙이나 설계 PR 로 연결되던 문제를 막는다(사용자 2026-12-23).
-`link` 의 계획은 끝낼 기능 단계 줄 번호, 더할 `[ask] 기능 <다음 단계>` 줄, 상태다. `featureMergePlan` 과 같은 `nextFeatureStage` 와 줄 중복 확인을 쓴다. 이 계산을 `core/feature-stages.ts` 의 내부 함수로 빼서 두 계획이 함께 쓴다.
+`link` 의 계획은 끝낼 기능 단계 줄 번호, 더할 다음 단계 줄(board-feature-items 설계의 "다음 단계 줄의 표시"), 상태다. `featureMergePlan` 과 같은 `nextFeatureStage` 와 줄 중복 확인을 쓴다. 이 계산을 `core/feature-stages.ts` 의 내부 함수로 빼서 두 계획이 함께 쓴다.
 
 **연결 기록** `<orch 루트>/state/board-follow.json`:
 
@@ -159,7 +159,7 @@ board.ts 의 쓰기에 `--auto <종류>:<PR>`(종류는 `merge`, `link`, `check`
 "auto-undo": {
   "kind": "merge", "pr": "1277", "at": "<시각>",
   "before": { "lines": { "3": { "text": "...", "done": false } }, "fields": { "status": "doing", "pr": "1277", "merged-pr": null } },
-  "after":  { "lines": { "3": { "text": "...", "done": true }, "4": { "text": "4. [ask] 기능 implementation 1/1", "done": false } }, "fields": { "status": "doing", "pr": null, "merged-pr": "1277" } }
+  "after":  { "lines": { "3": { "text": "...", "done": true }, "4": { "text": "4. [auto] 기능 implementation 1/1 (앞 사건: #1277 merge)", "done": false } }, "fields": { "status": "doing", "pr": null, "merged-pr": "1277" } }
 }
 ```
 

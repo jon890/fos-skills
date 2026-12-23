@@ -508,7 +508,7 @@ function parse(argv: string[]): Args | "help" {
       !values["if-rev"] ||
       values.done === undefined ||
       (values.done !== "" && !numbered.test(values.done)) ||
-      (values.add !== undefined && (values.status !== "doing" || !values.add.startsWith("[ask] 기능 "))) ||
+      (values.add !== undefined && (values.status !== "doing" || !/^\[(?:auto|ask)\] 기능 /.test(values.add))) ||
       Boolean(values.feature) !== Boolean(values["feature-repo"]) ||
       (values.final && values.add !== undefined))
   )

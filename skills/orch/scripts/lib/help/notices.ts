@@ -2,6 +2,7 @@
 // 붙이는 자리는 lib/coordinator/notice-transport.ts(바로 보내는 알림)와 notice-digest.ts(모아 보내는 줄)다. 제목과 중복 억제 해시는 붙이기 전 글로 만든다.
 // 규칙은 `<알림 이름> <본문>` 에 맞춘다. 할 일이 없거나 본문이 이미 할 일을 말하는 알림은 빈 글로 둔다.
 // 새 알림을 만들면 여기에 한 줄을 더한다(tests/structure/docs-contract.spec.ts 가 빠진 이름을 찾는다).
+import { followStageLine } from "../../core/feature-stages.ts"
 import { modelItemId } from "../../core/model-names.ts"
 import { nextAction } from "./next.ts"
 import type { NextRule } from "./next.ts"
@@ -12,6 +13,8 @@ const LOST =
   "워크트리에서 git status 와 git log 로 남은 커밋과 변경을 확인한다(변경은 버리지 않는다). 본문에 PID 가 있으면 그 PID 만 끈다. 그 뒤 `orch worker resume --dispatch <id>`, 이어지지 않으면 지시서에 이어서 할 일을 적고 `orch worker launch` 로 다시 띄운다"
 const STALLED_ITEM = '`orch board show <항목>` 과 `orch worker wait-list` 로 확인하고, worker 차례면 띄운다. 기다릴 일이면 `orch board step <항목> <번호> wait "<조건>"`, 사용자 몫이면 ask 로 바꾼다'
 const ASK_ONLY = "새 사용자 결정이나 허락 밖의 real 쓰기와 배포가 있을 때만 먼저 묻는다"
+const nextStage = (item: string) =>
+  `기능 루프의 다음 단계다. 다시 묻지 않고 지시서의 board.id 에 ${item}, loop.stages 에 이 단계(구현이면 뒤에 verify, 마지막 구현이면 docs-consolidate 까지)를 적어 바로 띄운다. ${ASK_ONLY}`
 const REMOTE_SESSION = "사용자가 원격 인스턴스 세션을 열어 확인하게 한다"
 
 // 붙일 글이 없는 알림. 읽고 넘어가거나 본문의 명령을 따른다
@@ -98,20 +101,19 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^BOT-PR-HELD /, "이유와 로그를 보고 해결한다"],
   [/^EXTERNAL-PR-(?:PUSHED|REPLY) /, "PR 을 읽고 리뷰나 답을 할지 정한다. 머지와 정리는 하지 않는다"],
   // 보드와 다음 단계
-  [
-    /^STEP-READY (\S+) auto /,
-    (m) =>
-      `\`orch board auto-check ${m[1]}\` 이 AUTO-OK 면 사용자에게 다시 묻지 않고 띄운다. 지시서의 board.id 와 board.step 에 항목과 단계 번호를 적고, 답에 "다음 단계 자동 진행" 한 줄을 쓴다. AUTO-REJECT 면 띄우지 않고 이유를 확인한다. 근거가 없거나 이미 띄운 단계는 \`orch board step\` 으로 ask 로 바꿔 사용자에게 묻는다`,
-  ],
   // 기능 단계와 PR 줄은 앞 단계가 머지돼 이미 허락된 다음 일이다. PR 줄(lib/advance/step-ready.ts 의 rowNotices)은 단계가 아니라 step 승인 카드도 만들 수 없다
   [
-    /^STEP-READY (\S+) ask \d+[.)]?\s+(?:\[ask\]\s*)?기능 (?:spec|technical-design|plan|implementation(?:\s+\d+\/\d+)?|verify|docs-consolidate)\s*(?:[:(（]|$)/,
-    (m) => `기능 루프의 다음 단계다. 다시 묻지 않고 지시서의 board.id 에 ${m[1]}, loop.stages 에 이 단계(구현이면 뒤에 verify, 마지막 구현이면 docs-consolidate 까지)를 적어 바로 띄운다. ${ASK_ONLY}`,
-  ],
-  [
-    /^STEP-READY (\S+) ask PR(\d+) /,
+    /^STEP-READY (\S+) (?:auto|ask) PR(\d+) /,
     (m) => `앞 PR 이 머지돼 이 PR 의 차례다. 다시 묻지 않고 지시서의 board.id 에 ${m[1]}, board.pr_row 에 ${m[2]} 를 적어 \`orch worker launch\` 로 띄운다. ${ASK_ONLY}`,
   ],
+  [
+    /^STEP-READY (\S+) auto ([^\n]*)/,
+    (m) =>
+      followStageLine(m[2])
+        ? nextStage(m[1])
+        : `\`orch board auto-check ${m[1]}\` 이 AUTO-OK 면 사용자에게 다시 묻지 않고 띄운다. 지시서의 board.id 와 board.step 에 항목과 단계 번호를 적고, 답에 "다음 단계 자동 진행" 한 줄을 쓴다. AUTO-REJECT 면 띄우지 않고 이유를 확인한다. 근거가 없거나 이미 띄운 단계는 \`orch board step\` 으로 ask 로 바꿔 사용자에게 묻는다`,
+  ],
+  [/^STEP-READY (\S+) ask \d+[.)]?\s+(?:\[ask\]\s*)?기능 (?:spec|technical-design|plan|implementation(?:\s+\d+\/\d+)?|verify|docs-consolidate)\s*(?:[:(（]|$)/, (m) => nextStage(m[1])],
   [
     /^STEP-READY (\S+) ask (?:(\d+)[.)])?/,
     (m) => {

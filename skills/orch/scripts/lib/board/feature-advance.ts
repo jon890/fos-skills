@@ -13,6 +13,8 @@ import { addRowPr, applyTable, branchRowNumber, hasPrRows, hiddenStageLine, merg
 import { featureMergePlan, featureStageOfLine, implementationHold, isFeatureItem } from "../../core/feature-stages.ts"
 import { prNumbers, type BoardItem, type BoardStep } from "../../core/board.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
+import { autoAdvanceOf } from "../../core/auto-advance.ts"
+import { ConfigError, loadConfig } from "../config.ts"
 import { designNewer, designTable } from "./design-table.ts"
 import { github, jsonResult } from "../github/port.ts"
 import { mainCheckout } from "../git.ts"
@@ -30,6 +32,16 @@ export type FeatureAdvance = {
   rows?: "apply" | "merge"
 }
 export type AdvanceProblem = { problem: string }
+
+// 다음 단계 줄의 표시를 정하는 설정 board.auto_advance. 읽지 못하면 사용자에게 묻는 [ask] 로 두고 반영은 막지 않는다
+export function followAuto(repo: string): boolean {
+  try {
+    return autoAdvanceOf(loadConfig(repo))
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error
+    return false
+  }
+}
 
 export const advanceProblem = (plan: FeatureAdvance | AdvanceProblem | null): plan is AdvanceProblem => plan !== null && "problem" in plan
 
@@ -50,7 +62,8 @@ export function featureAdvance(
 ): FeatureAdvance | AdvanceProblem | null {
   const pr = typeof source === "string" ? source : null
   if (!isFeatureItem(item) || (pr && prNumbers(item["merged-pr"]).has(pr))) return null
-  const plan = featureMergePlan(item, steps, source, [])
+  const auto = followAuto(repo)
+  const plan = featureMergePlan(item, steps, source, [], auto)
   if (!plan) return pr ? (rowMerge(repo, item, steps, pr) ?? stageRowMerge(repo, item, steps, pr)) : null
   const files = pr && plan.featureUnknown ? jsonResult<{ files?: { path: string; additions?: number }[] }>(github().pulls.viewJson(pr, "files", { cwd: repo })) : null
   const resolved =
@@ -60,6 +73,7 @@ export function featureAdvance(
           steps,
           source,
           files.data.files.filter((file) => file.additions !== 0).map((file) => file.path),
+          auto,
         )!
       : plan
   const head = { kind: "feature-advance", id: item.id, ...(typeof source === "string" ? { pr: source } : { report: source.report }), done: resolved.done.join(","), guard: {} } as const
