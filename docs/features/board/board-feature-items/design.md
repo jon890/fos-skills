@@ -3,14 +3,14 @@
 스펙: [spec.md](spec.md)
 
 보드 항목이 기능 하나의 단계를 끝까지 따라가게 하고, 띄울 때 항목을 찾지 못하면 막고, 사건으로 대기를 푼다.
-기존 장치(`[ask]` 단계 알림, 시각 대기, 지시서 검사 `spec-lint`, 보드 잠금)를 재사용한다. 새 상태는 만들지 않는다.
+기존 장치(`STEP-READY` 단계 알림, 시각 대기, 지시서 검사 `spec-lint`, 보드 잠금)를 재사용한다. 새 상태는 만들지 않는다.
 
 ## 요구사항 연결
 
 | ID | 해결 방법 |
 | --- | --- |
 | REQ1 | 보드 항목에 새 칸 `feature`(기능 폴더 경로)와 `feature-repo`(그 폴더가 있는 주 checkout 실경로)를 둔다. 기능 항목인지는 `core/feature-stages.ts` 의 `isFeatureItem` 이 정한다. 두레이 업무는 기존 `task-ref` 칸을 그대로 쓴다. 띄우기(`lib/board.ts` 의 `registerBoard`)가 지시서의 루프 줄 스펙 경로에서 폴더를 읽어 채운다. 기능이 아닌 일은 지금 경로 그대로다 |
-| REQ2 | 지시서 머리의 `기능 단계:` 줄이 그 PR 이 맡는 단계를 정하고, 띄우기가 단계마다 `N. 기능 <단계>` 줄을 쓰고 그 번호들을 worker 줄의 새 칸 `feature-steps` 에 남긴다. PR 머지를 반영하는 두 경로(`board/board-sync.ts`, `queue/finish-pr.ts`)가 같은 core 함수 `featureMergePlan` 으로 그 줄들만 끝내고, 마지막 단계가 아니면 done 대신 `[ask] 기능 <다음 단계>` 줄을 더한다. 쓰기는 새 보드 명령 `feature-advance` 한 번이다. `[ask]` 줄은 기존 `STEP-READY` 알림이 코디네이터에게 알린다 |
+| REQ2 | 지시서 머리의 `기능 단계:` 줄이 그 PR 이 맡는 단계를 정하고, 띄우기가 단계마다 `N. 기능 <단계>` 줄을 쓰고 그 번호들을 worker 줄의 새 칸 `feature-steps` 에 남긴다. PR 머지를 반영하는 두 경로(`board/board-sync.ts`, `queue/finish-pr.ts`)가 같은 core 함수 `featureMergePlan` 으로 그 줄들만 끝내고, 마지막 단계가 아니면 done 대신 `[auto] 기능 <다음 단계> (앞 사건: #N merge)` 줄을 더한다. 쓰기는 새 보드 명령 `feature-advance` 한 번이다. 그 줄은 기존 `STEP-READY` 알림이 코디네이터에게 알린다 |
 | REQ3 | 항목 찾기 규칙을 순수 함수 `core/board-find.ts` 의 `findBoardItem` 하나로 모은다. `spec-lint` 의 새 발견 `보드` 가 워크트리를 만들기 전에 이 함수로 찾고, 못 찾으면 막는다. `registerBoard` 도 같은 함수로 붙일 항목을 정한다. 기능 폴더가 다른 항목은 어느 단계에서도 후보가 아니다. `보드 항목 없음: <이유>` 줄은 `lib/spec.ts` 가 읽는다 |
 | REQ4 | 대기 줄의 조건을 `[wait: 사건 <이름>]` 꼴로 쓰면 사건 대기다. 설정 `board.wait_events` 가 사건 이름마다 확인 명령과 시간 상한을 둔다. 새 루프 단계 `loop/steps/wait-events.ts` 가 느린 틱마다 자기 저장소가 맡은 항목의 줄만 확인한다. 명령은 그룹 종료를 보장하는 새 실행 함수로 돈다. 종료 코드 0 이면 그 줄을 끝내고 `WAIT-EVENT` 를 알리고, 실패 알림은 보드별 기록으로 한 번만 보낸다 |
 | REQ5 | 보드 파일을 흉내 내는 기존 테스트 틀(`skills/orch/tests/board-sync.spec.ts`, `board-attach.spec.ts`, `spec-lint` 테스트, `finish-pr` 테스트)에 경우를 더한다. 사건 대기는 가짜 명령 스크립트로 본다. 아래 「검증 전략」 |
@@ -103,19 +103,34 @@ PR 머지는 두 경로가 반영한다. 마무리(`finish-pr`)가 돌고 있으
 
 1. PR 번호의 worker 줄에서 `feature-steps` 를 읽는다. 없으면(옛 항목, 띄우기를 거치지 않고 연결한 PR) 계획 없음을 돌려주고 부르는 쪽은 지금 규칙으로 반영한다.
 2. 끝낼 줄: `feature-steps` 의 번호 가운데 끝나지 않은 줄.
-3. 그 줄들의 `기능 <단계>` 로 `nextFeatureStage` 를 구한다. 다음 단계가 있으면 더할 줄 `[ask] 기능 <다음 단계>` 와 상태 `doing` 을 낸다. 같은 글의 줄이 이미 있으면 더하지 않는다. 없으면 상태 `done` 이고 worktree 칸을 비운다. 남은 수동 줄이 있으면 done 대신 doing 이다(지금의 마일스톤 규칙과 같다).
+3. 그 줄들의 `기능 <단계>` 로 `nextFeatureStage` 를 구한다. 다음 단계가 있으면 더할 줄(아래 "다음 단계 줄의 표시")과 상태 `doing` 을 낸다. 같은 글의 줄이 이미 있으면 더하지 않는다. 없으면 상태 `done` 이고 worktree 칸을 비운다. 남은 수동 줄이 있으면 done 대신 doing 이다(지금의 마일스톤 규칙과 같다).
 4. `merged-pr` 에 PR 을 더하고 `pr` 칸에서 뺀다. `feature` 칸이 비었으면 위 규칙으로 채운다.
 
 쓰기는 새 보드 명령 한 번이다.
 
 ```text
-board.ts feature-advance <id> --pr <N> --done 3,4 [--add "[ask] 기능 implementation 1/1"] --status doing|done [--feature <폴더> --feature-repo <경로>] --if-rev <지문>
+board.ts feature-advance <id> --pr <N> --done 3,4 [--add "[auto] 기능 implementation 1/1 (앞 사건: #77 merge)"] --status doing|done [--feature <폴더> --feature-repo <경로>] --if-rev <지문>
 ```
 
 - `worker-link` 처럼 한 잠금 안에서 읽고 한 번 저장한다. 줄 끝내기, 줄 더하기, 상태, `pr`·`merged-pr` 칸이 함께 저장되거나 함께 저장되지 않는다.
 - `--if-rev` 는 부르는 쪽이 읽은 줄 지문이다. 다르면 저장하지 않고 다음 틱(마무리는 다음 재시도)에 다시 읽어 계획한다. `merged-pr` 에 PR 이 이미 있으면 할 일이 없다는 뜻이라 종료 코드 0 으로 아무것도 하지 않는다.
 
-`[ask]` 줄이라 `board.auto_advance` 가 켜져 있으면 다음 틱의 `STEP-READY <id> ask 기능 <다음 단계>` 가 코디네이터에게 간다. 꺼져 있으면 알림도 꺼진다. 사용자가 단계 알림을 끈 설정을 그대로 따른다. worker 는 띄우지 않는다(스펙 DECISION2).
+#### 다음 단계 줄의 표시
+
+기능 루프의 다음 단계는 다시 묻지 않고 띄운다. 그래서 승인 대기(`[ask]`)가 아니라 `[auto]` 로 적고 앞 사건을 근거로 둔다.
+
+| 앞 단계가 끝난 방법 | 더하는 줄 |
+| --- | --- |
+| PR 머지 | `[auto] 기능 <다음 단계> (앞 사건: #<PR> merge)` |
+| PR 없는 완료 보고(계획) | `[auto] 기능 <다음 단계> (앞 사건: 보고)` |
+| `board.auto_advance` 가 `false` 인 저장소 | `[ask] 기능 <다음 단계>` |
+
+- 앞 사건만 근거인 이 줄(`core/feature-stages.ts` 의 `followStageLine`)은 앞 사건이 끝났으면 살아 있는 worker 나 열린 PR 과 상관없이 `STEP-READY <id> auto <줄>` 을 한 번 보낸다. 앞 worker 를 정리하기 전이나 다른 PR 이 열려 있을 때도 알림이 빠지지 않게 하려는 것이다. 알림의 `다음:` 은 `auto-check` 없이 바로 띄우라고 한다.
+- 스펙이나 계획 경로를 근거로 적은 `[auto]` 줄은 지금처럼 worker 와 PR 을 보고 `auto-check` 를 거친다. 확인 줄이 없는 스펙은 근거가 되지 않는다.
+- `board.auto_advance` 를 끄면 `STEP-READY` 가 오지 않는다. 사용자가 단계 알림을 끈 설정을 그대로 따른다.
+- worker 는 띄우지 않는다(스펙 DECISION2). `worker launch` 가 그 단계를 맡으면 worker 줄에 단계 번호를 적고 `[auto]`, `[ask]` 표시를 뗀다.
+- 이미 있는 `[ask] 기능 <단계>` 줄은 옮기지 않고 그대로 이어받는다.
+- 앞 PR 이 모두 머지돼 차례가 된 PR 줄의 알림도 `auto` 로 나간다. 표에서 빠진 PR 줄과 배정이 풀린 worker 는 사람이 정하므로 `ask` 다.
 
 마무리(`finish-pr`)의 업무 판정:
 
@@ -154,9 +169,9 @@ board.ts feature-advance <id> --pr <N> --done 3,4 [--add "[ask] 기능 implement
 
 | 보드의 항목 | 허용하는 첫 단계 |
 | --- | --- |
-| 끝나지 않은 `[ask] 기능 <X>` 줄이 있다 | `X` 하나. `implementation` 은 차수 `k/n` 까지 같아야 한다 |
+| 끝나지 않은 다음 단계 줄(`[auto] … (앞 사건 …)` 또는 `[ask]`) `기능 <X>` 가 있다 | `X` 하나. `implementation` 은 차수 `k/n` 까지 같아야 한다 |
 | 기능 단계 줄이 없다(새 항목, 기능이 아닌 일로 만든 항목) | `루프를 쓴다(스펙: 새로 쓴다)` 면 `spec`. 확인된 스펙이면 `technical-design`, 그 기능 폴더에 `design.md` 가 시작 브랜치에 있으면 `implementation 1/n` 도 받는다 |
-| 기능 단계 줄이 모두 끝났고 `[ask]` 줄이 없다 | 막는다. 코디네이터가 단계 줄을 정리하거나 `보드 항목 id:` 로 다른 항목을 고른다 |
+| 기능 단계 줄이 모두 끝났고 다음 단계 줄이 없다 | 막는다. 코디네이터가 단계 줄을 정리하거나 `보드 항목 id:` 로 다른 항목을 고른다 |
 
 거부 문구(`spec-lint` 한 줄):
 
@@ -237,8 +252,8 @@ board.ts feature-advance <id> --pr <N> --done 3,4 [--add "[ask] 기능 implement
 | ID | 경계 | 확인 |
 | --- | --- | --- |
 | REQ1 | `board-attach.spec.ts`(가짜 보드와 `registerBoard`) | 루프 줄 스펙 경로로 `feature`, `feature-repo` 칸이 채워진다. 기능이 아닌 지시서는 칸이 비고 지금의 마일스톤 줄이 생긴다 |
-| REQ2 | `board-sync.spec.ts`(가짜 gh 와 보드) | 「`기능 technical-design` 단계 PR 머지 → 항목 doing, `[ask] 기능 implementation 1/1` 줄이 생긴다」. `implementation 2/3` 머지 뒤 `3/3` 줄, `docs-consolidate` 머지 뒤 done. 같은 틱을 두 번 돌려도 줄이 하나다 |
-| REQ2 | `board-sync.spec.ts` | `implementation 1/2 verify` 를 맡은 중간 PR 의 머지는 그 두 줄만 끝내고, 앞에 남은 `[wait]` 줄과 수동 줄은 남긴다. 다음 줄은 `[ask] 기능 implementation 2/2` 이고 항목은 doing 이다(`docs-consolidate` 줄이 생기거나 done 이 되지 않는다) |
+| REQ2 | `board-sync.spec.ts`(가짜 gh 와 보드) | 「`기능 technical-design` 단계 PR 머지 → 항목 doing, `[auto] 기능 implementation 1/1 (앞 사건: #<PR> merge)` 줄이 생긴다」. `implementation 2/3` 머지 뒤 `3/3` 줄, `docs-consolidate` 머지 뒤 done. 같은 틱을 두 번 돌려도 줄이 하나다 |
+| REQ2 | `board-sync.spec.ts` | `implementation 1/2 verify` 를 맡은 중간 PR 의 머지는 그 두 줄만 끝내고, 앞에 남은 `[wait]` 줄과 수동 줄은 남긴다. 다음 줄은 `[auto] 기능 implementation 2/2` 이고 항목은 doing 이다(`docs-consolidate` 줄이 생기거나 done 이 되지 않는다) |
 | REQ2 | `finish-pr` 테스트 | 마무리가 먼저 돈 경우에도 같은 결과다. 그 뒤 `board-sync` 는 아무것도 하지 않는다. 설계 PR 의 `after-deploy` 입력 `last_of_task` 가 거짓이다 |
 | REQ2 | `board.spec.ts`(work-board) | `feature-advance` 가 `--if-rev` 가 다르면 아무것도 저장하지 않고, 같으면 줄, 상태, `merged-pr` 를 한 번에 저장한다 |
 | REQ2 | `core/feature-stages.ts` 단위 테스트 | 다음 단계 계산(남은 구현 차수가 `verify` 보다 먼저), `featureMergePlan`, `기능 단계:` 판독의 경계값 |
@@ -256,7 +271,7 @@ board.ts feature-advance <id> --pr <N> --done 3,4 [--add "[ask] 기능 implement
 | 보드 항목은 기능 하나의 진행이다. 기능이 아닌 일은 지금 뜻 그대로다 | `core/feature-stages.ts`, `lib/board.ts`, `board/board-sync.ts`, `queue/finish-pr.ts` | [ADR-039](../../../adr/039-board-item-per-feature.md), `orch board --help` 의 "기능 루프 항목" |
 | 지시서 머리 줄 `기능 단계:`, `보드 항목 없음:` | `lib/spec.ts`, `spec-lint.ts` | [작업 틀](../../../../skills/orch/templates/spec-work.md), `spec-lint.ts` 머리 주석 |
 | 사건 대기와 확인 명령 | `lib/wait-events.ts`, 설정 검사 | `orch board step --help`, `orch config --help` |
-| 단계 머지 뒤 다음 단계 알림 | `[ask]` 줄과 `STEP-READY` | `orch spec --help` 의 기능 루프, `STEP-READY` 알림의 `다음:` |
+| 단계 머지 뒤 다음 단계 알림 | `[auto]` 줄과 `STEP-READY` | `orch spec --help` 의 기능 루프, `STEP-READY` 알림의 `다음:` |
 
 ## PR 분해
 
@@ -278,7 +293,7 @@ board.ts feature-advance <id> --pr <N> --done 3,4 [--add "[ask] 기능 implement
 | --- | --- | --- | --- | --- |
 | DECISION1 | 기능 폴더를 둘 칸 | 새 칸 `feature` 와 `feature-repo`. `task`, `task-ref` 는 재사용하지 않는다 | 작성자 | 두 칸은 업무 연동이 뜻을 정해 쓰고 있어, 업무가 있는 기능에서 값이 부딪친다. 공유 보드에서는 상대 경로만으로 기능을 구분하지 못한다 |
 | DECISION2 | PR 이 맡는 단계를 아는 법 | 지시서 머리 `기능 단계:` 줄과, 띄울 때 worker 줄에 남기는 단계 줄 번호 목록 | 작성자 | 구현 PR 이 여럿이면 산출물만으로는 몇 번째 PR 인지 알 수 없다. 번호 범위로 끝내면 앞에 남은 다른 줄까지 끝낸다 |
-| DECISION3 | 다음 단계 알림 | 다음 단계 줄을 `[ask]` 로 더해 기존 `STEP-READY` 로 알린다 | 작성자 | 알림 기록, 한 번만 보내기, 보드 공유가 이미 있다. 새 알림 종류를 만들지 않는다 |
+| DECISION3 | 다음 단계 알림 | 다음 단계 줄을 `[auto]` 로 더해 기존 `STEP-READY` 로 알린다. 처음에는 `[ask]` 였으나 묻지 않고 띄우는 규칙과 표시가 어긋나 바꿨다("다음 단계 줄의 표시") | 작성자 | 알림 기록, 한 번만 보내기, 보드 공유가 이미 있다. 새 알림 종류를 만들지 않는다 |
 | DECISION4 | 항목 찾기 거부를 하는 곳 | `spec-lint` 의 발견 `보드`. 검사기는 1, 띄우기는 5 로 끝난다 | 작성자 | 스펙 DECISION3 「지시서 검사의 다른 줄과 같은 방식」. 워크트리를 만들기 전에 막는다 |
 | DECISION5 | 업무·기능으로 찾은 항목이 둘 이상일 때 | 고르지 않고 거부한다 | 작성자 | 같은 업무나 기능의 열린 항목이 둘이면 이미 잘못 만든 것이라 최근 것을 고르면 엇갈린 항목에 붙는다 |
 | DECISION6 | 사건 대기 확인 주기 | 느린 틱, 보드 맞추기 뒤 | 작성자 | 시각 대기가 같은 틱에 풀린다. 외부 명령을 빠른 틱마다 돌리지 않는다 |
