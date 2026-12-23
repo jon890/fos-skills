@@ -58,7 +58,7 @@ describe("findBoardItems", () => {
       { id: "by-pr", pr: "#77, #78" },
       { id: "by-branch", branch: "feat/x" },
     ])
-    assert.deepEqual(findBoardItems(file, "77", "feat/x", null), { by: "pr", ids: ["by-pr"] })
+    assert.deepEqual(findBoardItems(file, "77", "feat/x", null, tmp), { by: "pr", ids: ["by-pr"] })
   })
 
   test("pr 칸에 없으면 pr 칸이 빈 항목을 브랜치나 워크트리 이름으로 찾는다", () => {
@@ -68,10 +68,10 @@ describe("findBoardItems", () => {
       { id: "worktree", worktree: "x-wt" },
       { id: "unrelated", branch: "feat/y", worktree: "y-wt" },
     ])
-    assert.deepEqual(findBoardItems(file, "77", "feat/x", null), { by: "branch", ids: ["branch"] })
-    assert.deepEqual(findBoardItems(file, "77", "feat/z", "x-wt"), { by: "branch", ids: ["worktree"] })
-    assert.deepEqual(findBoardItems(file, "77", "feat/x", "x-wt"), { by: "branch", ids: ["branch", "worktree"] })
-    assert.equal(findBoardItems(file, "77", "feat/z", null), null)
+    assert.deepEqual(findBoardItems(file, "77", "feat/x", null, tmp), { by: "branch", ids: ["branch"] })
+    assert.deepEqual(findBoardItems(file, "77", "feat/z", "x-wt", tmp), { by: "branch", ids: ["worktree"] })
+    assert.deepEqual(findBoardItems(file, "77", "feat/x", "x-wt", tmp), { by: "branch", ids: ["branch", "worktree"] })
+    assert.equal(findBoardItems(file, "77", "feat/z", null, tmp), null)
   })
 
   test("브랜치로 찾을 때 done 항목과 merged-pr 에 이 PR 이 든 항목은 뺀다", () => {
@@ -80,7 +80,7 @@ describe("findBoardItems", () => {
       { id: "handled", status: "doing", branch: "feat/x", "merged-pr": "#77" },
       { id: "open", status: "doing", branch: "feat/x", "merged-pr": 70 },
     ])
-    assert.deepEqual(findBoardItems(file, "77", "feat/x", null), { by: "branch", ids: ["open"] })
+    assert.deepEqual(findBoardItems(file, "77", "feat/x", null, tmp), { by: "branch", ids: ["open"] })
   })
 
   test("pr 칸이 차 있어도 구현·후속 줄의 브랜치나 워크트리가 같고 그 줄의 pr 이 비었으면 줄로 찾는다", () => {
@@ -91,9 +91,9 @@ describe("findBoardItems", () => {
       { id: "review", status: "doing", pr: 9, workers: [row("review", "wd", "feat/a", null)] },
       { id: "handled", status: "doing", pr: 9, "merged-pr": "77", workers: [row("impl", "we", "feat/a", null)] },
     ])
-    assert.deepEqual(findBoardItems(file, "77", "feat/a", null), { by: "branch", ids: ["rows"], rows: { rows: "wa" } })
-    assert.deepEqual(findBoardItems(file, "77", "other", "wa"), { by: "branch", ids: ["rows"], rows: { rows: "wa" } })
-    assert.equal(findBoardItems(file, "77", "feat/z", null), null)
+    assert.deepEqual(findBoardItems(file, "77", "feat/a", null, tmp), { by: "branch", ids: ["rows"], rows: { rows: "wa" } })
+    assert.deepEqual(findBoardItems(file, "77", "other", "wa", tmp), { by: "branch", ids: ["rows"], rows: { rows: "wa" } })
+    assert.equal(findBoardItems(file, "77", "feat/z", null, tmp), null)
   })
 
   test("대표 브랜치로 찾은 항목도 같은 브랜치의 줄이 있으면 rows 에 담는다", () => {
@@ -105,14 +105,14 @@ describe("findBoardItems", () => {
         workers: [{ role: "follow", worktree: "wb", branch: "feat/b", pr: null, stages: "pr=3,merge=4", status: "working", at: "2026-01-02", dispatch: null, endedAt: null }],
       },
     ])
-    assert.deepEqual(findBoardItems(file, "77", "feat/b", null), { by: "branch", ids: ["rep"], rows: { rep: "wb" } })
+    assert.deepEqual(findBoardItems(file, "77", "feat/b", null, tmp), { by: "branch", ids: ["rep"], rows: { rep: "wb" } })
   })
 
   test("줄의 pr 만 저장된 항목도 그 PR 로 찾는다", () => {
     const file = board([
       { id: "half", status: "doing", pr: 78, workers: [{ role: "follow", worktree: "wb", branch: "feat/b", pr: 77, status: "working", at: "2026-01-02", dispatch: null, endedAt: null }] },
     ])
-    assert.deepEqual(findBoardItems(file, "77", "feat/z", null), { by: "pr", ids: ["half"] })
+    assert.deepEqual(findBoardItems(file, "77", "feat/z", null, tmp), { by: "pr", ids: ["half"] })
   })
 
   test("리뷰·검증 줄의 대상 PR 로는 항목을 찾지 않는다", () => {
@@ -121,9 +121,9 @@ describe("findBoardItems", () => {
       { id: "review-only", status: "doing", workers: [row("review", 77), row("verify", 77)] },
       { id: "impl", status: "doing", pr: 77 },
     ])
-    assert.deepEqual(findBoardItems(file, "77", "feat/z", null), { by: "pr", ids: ["impl"] })
+    assert.deepEqual(findBoardItems(file, "77", "feat/z", null, tmp), { by: "pr", ids: ["impl"] })
     const only = board([{ id: "review-only", status: "doing", workers: [row("review", 77)] }])
-    assert.equal(findBoardItems(only, "77", "feat/z", null), null)
+    assert.equal(findBoardItems(only, "77", "feat/z", null, tmp), null)
   })
 
   test("줄로 찾은 항목은 linkBoardPr 이 pr 칸에 더하고 그 줄의 pr 을 채운다", () => {
@@ -138,7 +138,7 @@ describe("findBoardItems", () => {
         workers: [{ role: "impl", worktree: "wa", branch: "feat/a", pr: null, status: "done", at: "2026-01-01", dispatch: null, endedAt: "2026-01-02" }],
       },
     ])
-    assert.equal(linkBoardPr(file, "77", "feat/a"), "rows")
+    assert.equal(linkBoardPr(tmp, file, "77", "feat/a"), "rows")
     const row = (JSON.parse(readFileSync(file, "utf8")) as { items: Array<Record<string, any>> }).items[0]
     assert.equal(row.pr, "9, 77")
     assert.equal(row.workers[0].pr, 77)
@@ -147,7 +147,7 @@ describe("findBoardItems", () => {
 
   test("빈 브랜치 이름은 branch 칸이 없는 항목과 맞지 않는다", () => {
     const file = board([{ id: "blank" }])
-    assert.equal(findBoardItems(file, "77", "", null), null)
+    assert.equal(findBoardItems(file, "77", "", null, tmp), null)
   })
 
   test("숫자 id 는 문자열로 내고, 같은 PR 이 든 항목이 둘이면 모두 낸다", () => {
@@ -155,14 +155,14 @@ describe("findBoardItems", () => {
       { id: 7, pr: "77" },
       { id: "b", pr: "#77" },
     ])
-    assert.deepEqual(findBoardItems(file, "77", "feat/x", null), { by: "pr", ids: ["7", "b"] })
+    assert.deepEqual(findBoardItems(file, "77", "feat/x", null, tmp), { by: "pr", ids: ["7", "b"] })
   })
 
   test("보드가 없거나 깨졌으면 null 이다", () => {
-    assert.equal(findBoardItems(join(tmp, "missing.json"), "77", "feat/x", null), null)
+    assert.equal(findBoardItems(join(tmp, "missing.json"), "77", "feat/x", null, tmp), null)
     const broken = join(tmp, "broken.json")
     writeFileSync(broken, "{broken")
-    assert.equal(findBoardItems(broken, "77", "feat/x", null), null)
+    assert.equal(findBoardItems(broken, "77", "feat/x", null, tmp), null)
   })
 })
 
@@ -225,7 +225,7 @@ test("PR 업무 번호는 설정 규칙으로 읽고 한글과 기본 프로젝�
 
 test("하이픈으로 시작하는 업무 번호도 PR 과 함께 연결한다", () => {
   const file = board([{ id: "dash", status: "wait", branch: "feat/dash" }])
-  assert.equal(linkBoardPr(file, "99", "feat/dash", "-x"), "dash")
+  assert.equal(linkBoardPr(tmp, file, "99", "feat/dash", "-x"), "dash")
   assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0]["task-ref"], "-x")
-  assert.equal(findBoardItems(file, "99", "feat/dash", null)?.by, "pr")
+  assert.equal(findBoardItems(file, "99", "feat/dash", null, tmp)?.by, "pr")
 })

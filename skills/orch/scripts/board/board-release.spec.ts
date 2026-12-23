@@ -95,6 +95,15 @@ describe("board-release", () => {
       ],
     )
   })
+  test("보드가 다른 저장소에 있으면 저장소를 알 수 없는 항목은 PR 번호가 같아도 릴리스로 끝내지 않는다", async () => {
+    const owner = join(tmp, "owner")
+    mkdirSync(join(owner, ".git"), { recursive: true })
+    board = join(owner, "board.json")
+    const r = await release([{ id: "theirs", status: "doing", pr: 7, stages: STAGES, details: four(3) }], ["--pr", "7"])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.theirs.status, "doing")
+    assert.deepEqual(r.board.theirs.details, four(3))
+  })
   test("릴리스 PR 의 커밋이 품은 PR 의 항목만 [release] 단계까지 끝내고 done 으로 바꾼다", async () => {
     states["100"] = { state: "MERGED", mergeCommit: { oid: commits.release }, headRefOid: commits.release }
     states["7"] = { state: "MERGED", mergeCommit: { oid: commits.feature } }

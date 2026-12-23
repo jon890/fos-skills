@@ -3,7 +3,7 @@
 // 기능 단계는 board-sync-feature.spec.ts, 사람 차례와 PR 줄은 board-sync-rows.spec.ts 가 본다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
 import { test } from "node:test"
 import { tmp, board, states, setStates, run, sync, load, step, worker, git, gitRepo } from "../../tests/helpers/board-sync-world.ts"
@@ -665,6 +665,26 @@ test("다른 저장소의 구현 줄만 있는 항목은 대표 브랜치로도 
   const r = await run(["--board", board, "--repo", mine.repo, "--open-prs", JSON.stringify([{ number: 9, headRefName: "tc/548" }])], { env: mine.env })
   assert.equal(r.code, 0, r.stderr)
   assert.equal(load().a.pr, undefined)
+})
+
+test("보드가 있는 저장소의 옛 항목은 보드를 함께 쓰는 저장소에서 같은 번호의 PR 이 머지돼도 닫지 않고, 보드가 있는 저장소의 머지로 닫는다", async () => {
+  const owner = repoWith(join(tmp, "owner"), ["d-owner"])
+  const guest = repoWith(join(tmp, "guest"), ["d-guest"])
+  const shared = join(owner.repo, "board.json")
+  const old = { id: "old", status: "doing", pr: 588, worktree: "gone", details: [step("1. 머지", true)] }
+  const mine = { id: "mine", status: "doing", pr: 588, details: [step("1. 머지", true)], workers: [worker("impl", "w", "d-guest", { pr: 588, status: "done", endedAt: "2026-01-01T01:00:00Z" })] }
+  writeFileSync(shared, JSON.stringify({ items: [old, mine] }))
+  const items = () => Object.fromEntries((JSON.parse(readFileSync(shared, "utf8")) as { items: Json[] }).items.map((item) => [item.id, item]))
+  const tick = async (who: { repo: string; env: Record<string, string> }) => {
+    writeFileSync(join(who.repo, "state.json"), JSON.stringify({ "588": "MERGED" }))
+    const r = await run(["--board", shared, "--repo", who.repo, "--open-prs", "[]"], { env: who.env })
+    assert.equal(r.code, 0, r.stderr)
+  }
+  await tick(guest)
+  assert.deepEqual([items().old.status, String(items().old.pr), items().old.worktree], ["doing", "588", "gone"])
+  assert.equal(items().mine.status, "done", "이 저장소의 worker 가 맡은 항목은 그대로 닫는다")
+  await tick(owner)
+  assert.equal(items().old.status, "done")
 })
 
 test("--worker-revivals 는 dispatch 와 working|done|superseded 객체만 받는다", async () => {

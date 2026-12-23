@@ -169,7 +169,7 @@ import { withoutEvidence } from "../core/evidence.ts"
 import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
 import { boardWorkerRows } from "../core/board-workers.ts"
 import { hasPrRows } from "../../../../modules/work-board/pr-rows.ts"
-import { hasEventTags, findBoardItems, noteLine, readBoard, boardSteps } from "../lib/board/board.ts"
+import { hasEventTags, findBoardItems, itemsOfRepo, noteLine, readBoard, boardSteps } from "../lib/board/board.ts"
 import { linesRev, prRowsRev } from "../../../../modules/work-board/item.ts"
 import type { BoardOp } from "../../../../modules/work-board/ops.ts"
 import { intermediateOps, mergePrSteps, mergedOps, rewriteFirst, sameLinesPlan, withAutoOps } from "../lib/board/board-ops.ts"
@@ -1036,10 +1036,8 @@ async function finish(args: Args, repo: string): Promise<number> {
   let advanceRev: { rev: string; prRev: string } | null = null
   const candidate = (() => {
     try {
-      const root = mainCheckout(repo)
-      return readBoard(boardPath(repo, args.board)).find(
-        (row) => (!row["feature-repo"] || row["feature-repo"] === root) && (item ? row.id === item.id : reflectedPrs(row).has(args.pr) && isFeatureItem(row)),
-      )
+      const file = boardPath(repo, args.board)
+      return itemsOfRepo(repo, file, readBoard(file)).find((row) => (item ? row.id === item.id : reflectedPrs(row).has(args.pr) && isFeatureItem(row)))
     } catch {
       return undefined
     }

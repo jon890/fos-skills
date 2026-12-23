@@ -32,7 +32,7 @@ import { resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { boardHelp } from "../lib/help/board.ts"
 import { expandArgs } from "../lib/args.ts"
-import { taggedBoardSteps, boardSteps, prNumbers, linesRev } from "../lib/board/board.ts"
+import { itemsOfRepo, taggedBoardSteps, boardSteps, prNumbers, linesRev } from "../lib/board/board.ts"
 import { mergedOps, opArgs, rewriteFirst, sameLinesPlan } from "../lib/board/board-ops.ts"
 import type { BoardOp } from "../../../../modules/work-board/ops.ts"
 import { boardFormatProblem } from "../../../../modules/work-board/format.ts"
@@ -148,7 +148,8 @@ export function main(argv: string[]): number {
     const parsed = JSON.parse(readFileSync(board, "utf8")) as { items?: unknown }
     const problem = boardFormatProblem(parsed)
     if (problem) throw new Error(problem)
-    items = (Array.isArray(parsed.items) ? parsed.items : []).filter(isRecord)
+    // 보드를 함께 쓰는 다른 저장소의 항목은 PR 번호가 같아도 이 저장소의 릴리스가 아니다
+    items = itemsOfRepo(repo, board, (Array.isArray(parsed.items) ? parsed.items : []).filter(isRecord))
   } catch (e) {
     err(`board-release: 보드를 읽지 못했다: ${board}: ${(e as Error).message}`)
     return 1
