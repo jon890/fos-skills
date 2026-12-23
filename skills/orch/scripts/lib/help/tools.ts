@@ -371,7 +371,7 @@ export const INIT_NEXT: NextRule[] = [
 export const RELAY_NEXT: NextRule[] = [
   [/^RELAY-REFUSED /, "이유를 해결한다. 기록은 `orch relay status` 로 본다"],
   [/^RELAY-SAME /, "같은 질문이 이미 열려 있어 답을 받을 worker 만 바꿨다. 답을 기다린다"],
-  [/^RELAY-CLOSED-HERE /, "받은 답을 worker 에게 전하고 이어 간다"],
+  [/^RELAY-CLOSED-HERE /, "받은 답으로 이어 간다. 코디네이터가 닫은 worker 의 질문이면 답을 worker 에게 전한다"],
   [/^MISSING /, "빠진 결정의 답을 모두 적어 다시 보낸다"],
 ]
 

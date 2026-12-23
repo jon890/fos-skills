@@ -14,7 +14,7 @@ describe("질문 전달의 엇갈림", () => {
     ok(await syncA(w))
     const closed = await relay(w.b, "close", id, "--by", "session", "--answer", "1일로 한다")
     ok(closed)
-    assert.match(closed.stdout, new RegExp(`^RELAY-CLOSED-HERE ${id}$`, "m"))
+    assert.match(closed.stdout, new RegExp(`^RELAY-CLOSED-HERE ${id}\\. 다음: `, "m"))
     // 닫힘 알림이 닿기 전에 맥에서 답했다
     ok(await relay(w.a, "answer", id, "--answer", "1시간"))
     const back = await syncB(w)
