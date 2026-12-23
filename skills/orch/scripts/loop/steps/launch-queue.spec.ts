@@ -11,7 +11,7 @@ import { admitLaunch, deferLaunch, dropLaunchWait, dropLaunchWaitsOfItem, editLa
 import { reserveWorker } from "../../lib/machine/machine-capacity.ts"
 import type { RunOptions, RunResult, Runner } from "../../lib/proc.ts"
 import { acquireQueueLock, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
-import { coordinatorFor, exitText, failureText, noPrArg, retryLaunchWaits, startCallWorktree } from "./launch-queue.ts"
+import { baseArg, coordinatorFor, exitText, failureText, noPrArg, retryLaunchWaits, startCallWorktree } from "./launch-queue.ts"
 import { claimAssignment, rememberAssignmentReceipt, workAssignments } from "../../lib/launch/work-assignment.ts"
 import { launchHistory } from "../../lib/launch/launch-history.ts"
 import { readLaunch, recordLaunch } from "../../lib/launch/launched.ts"
@@ -713,8 +713,17 @@ test("종료 코드 문구는 신호로 끝난 코드에 신호 이름을, 시�
   assert.equal(startCallWorktree({ code: 1, stdout: "", stderr: "a", timedOut: false }), null)
 })
 
-test("끊긴 띄우기의 복구 기록은 --no-pr 로 넣은 요청을 PR 없는 작업으로 남긴다", async () => {
-  const waiting = await admitLaunch(repo, { ...request("nopr"), args: ["--spec", "nopr.md", "--no-pr", "--name", "nopr"] })
+test("끊긴 띄우기의 복구 기록에 --base 로 준 기준 브랜치를 남긴다", () => {
+  assert.equal(baseArg(["--spec", "a.md", "--base", "origin/release"]), "release")
+  assert.equal(baseArg(["--spec", "a.md", "--base=feat/x"]), "feat/x")
+  assert.equal(baseArg(["--bas", "release", "--spec", "a.md"]), "release")
+  assert.equal(baseArg(["--base", "a", "--ba=b"]), "b")
+  assert.equal(baseArg(["--spec", "a.md", "--", "--base", "x"]), undefined)
+  assert.equal(baseArg(["--spec", "a.md"]), undefined)
+})
+
+test("끊긴 띄우기의 복구 기록은 --no-pr 로 넣은 요청을 PR 없는 작업으로, --base 로 준 브랜치를 기준으로 남긴다", async () => {
+  const waiting = await admitLaunch(repo, { ...request("nopr"), args: ["--spec", "nopr.md", "--no-pr", "--base", "origin/release", "--name", "nopr"] })
   assert.ok("id" in waiting)
   process.env.ORCH_CAPACITY_FORCE = "open"
   const worktree = join(root, "wt-nopr")
@@ -729,6 +738,7 @@ test("끊긴 띄우기의 복구 기록은 --no-pr 로 넣은 요청을 PR 없�
   assert.equal(noPrArg(["--spec", "a.md", "--", "--no-pr"]), false)
   assert.equal(noPrArg(["--no-p"]), true)
   assert.equal(noPrArg(["--no-"]), false)
+  assert.equal(readLaunch(repo, "ctx_live")?.base, "release")
 })
 
 test("대기열이 비어 있어도 처음 선택을 기다리던 실행이 일하기 시작하면 최초 배정과 이력을 잇는다", async () => {

@@ -174,6 +174,16 @@ export function noPrArg(args: string[]): boolean {
   return args.slice(0, split).some((word) => word.length > "--no-".length && "--no-pr".startsWith(word))
 }
 
+// 대기 항목 인자의 --base 값. 띄운 기록과 같게 origin/ 을 뗀다. -- 뒤 전달 인자는 보지 않고, 줄임과 마지막 값 우선은 launch-worker 와 같다
+export function baseArg(args: string[]): string | undefined {
+  const split = args.includes("--") ? args.indexOf("--") : args.length
+  const own = args.slice(0, split)
+  const at = own.findLastIndex((word) => word.length > 2 && "--base".startsWith(word.split("=")[0]) && word.startsWith("--b"))
+  if (at < 0) return undefined
+  const value = own[at].includes("=") ? own[at].slice(own[at].indexOf("=") + 1) : own[at + 1]
+  return value?.replace(/^origin\//, "") || undefined
+}
+
 function specText(spec: string | null): string {
   if (!spec) return ""
   try {
@@ -193,9 +203,11 @@ async function recordFound(repo: string, run: string, row: LaunchWait, found: Js
     const inHistory = launchHistory(repo).some((entry) => entry.dispatch === dispatch)
     if (recorded && inHistory) return "띄우기 기록은 이미 있다"
     const head = git(worktree, ["symbolic-ref", "--short", "HEAD"])
+    const base = baseArg(row.args)
     const launch = recorded ?? {
       // 정상 띄우기와 같은 판정으로 PR 없는 작업을 남긴다. 빠지면 완료 감시가 그 완료 보고를 PR 작업으로 보고 되돌린다
       ...(launchSkipsPr(noPrArg(row.args), specText(row.spec)) ? { completion: "none" as const } : {}),
+      ...(base ? { base } : {}),
       dispatch,
       task: text(found.taskId),
       terminal: text(found.agentTerminalHandle),

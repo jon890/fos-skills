@@ -4458,6 +4458,25 @@
    "cwd": "bf",
    "git": [
     "log",
+    "-c",
+    "--format=",
+    "--name-only",
+    "--no-renames",
+    "-z",
+    "HEAD",
+    "--not",
+    "HEAD^1"
+   ],
+   "note": "병합 커밋은 모든 부모와 다른 파일만 낸다",
+   "expect": {
+    "code": 0,
+    "stdout": "docs/알림/spec.md\u0000x.ts\u0000docs/알림/spec.md\u0000x.ts\u0000"
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "log",
     "-1",
     "--format=%s",
     "--name-status",

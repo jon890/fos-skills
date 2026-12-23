@@ -220,6 +220,8 @@ export function codeBlocks(text: string): { start: number; language: string; bod
 // 신규와 수정이 섞인 glob 행의 종류다
 export const MIXED = "신규/수정"
 
+const TABLE_RULE = /^\s*\|[\s:|-]*-[\s:|-]*$/
+
 function manifest(path: string, text: string, out: string[], warnings: string[]): Entry[] {
   let body = section(text, "변경 파일")
   if (!body && section(text, "Critical Files")) {
@@ -231,8 +233,13 @@ function manifest(path: string, text: string, out: string[], warnings: string[])
     return []
   }
   const entries: Entry[] = []
-  for (const line of pySplitLines(body)) {
-    if (!lstripPy(line).startsWith("|") || !line.includes("`")) continue
+  const lines = pySplitLines(body)
+  for (const [index, line] of lines.entries()) {
+    if (!lstripPy(line).startsWith("|") || TABLE_RULE.test(line) || TABLE_RULE.test(lines[index + 1] ?? "")) continue
+    if (!line.includes("`")) {
+      out.push(`${path} — 변경 파일 행의 경로를 백틱으로 감싼다: ${line}`)
+      continue
+    }
     const stripped = pyStrip(line)
     let end = stripped.length
     let start = 0
