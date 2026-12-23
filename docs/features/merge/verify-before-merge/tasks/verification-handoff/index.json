@@ -1,0 +1,58 @@
+{
+  "name": "verification-handoff",
+  "description": "독립 검증 기록을 PR 에 연결하고 맥 사이 인계에 함께 넘긴다",
+  "pr_scope": "PR 번호가 없는 검증 사건을 그 브랜치에서 처음 연 PR 에 연결하고, 검증 기록이 있는 기능을 orch-handoff v2 로 넘겨 받은 맥에서도 보류되게 한다.",
+  "deferred": [
+    {
+      "what": "orch verification 명령(REQ3, REQ4, REQ12, REQ14)",
+      "why": "설계의 PR 나눔 3번이다. 연결과 인계가 먼저 있어야 기록이 생기는 때부터 모든 경로가 보류를 지킨다",
+      "after": "이 PR 의 머지"
+    },
+    {
+      "what": "검증 자동 등록과 보류 알림(REQ1, REQ8, REQ9, REQ10)",
+      "why": "설계의 PR 나눔 4번이다",
+      "after": "명령 PR 의 머지"
+    },
+    {
+      "what": "준비됨 보고의 필수 선택(REQ2, REQ15)",
+      "why": "설계의 PR 나눔 5번이다",
+      "after": "자동 등록 PR 의 머지"
+    }
+  ],
+  "status": "pending",
+  "created_at": "2026-12-23",
+  "spec": "docs/features/merge/verify-before-merge/spec.md",
+  "design": "docs/features/merge/verify-before-merge/design.md",
+  "verification_plan": "verification-plan.md",
+  "requirements": [
+    "REQ13"
+  ],
+  "total_phases": 3,
+  "current_phase": 1,
+  "phases": [
+    {
+      "number": 1,
+      "file": "phase-01.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ13"
+      ]
+    },
+    {
+      "number": 2,
+      "file": "phase-02.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ13"
+      ]
+    },
+    {
+      "number": 3,
+      "file": "phase-03.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ13"
+      ]
+    }
+  ]
+}
