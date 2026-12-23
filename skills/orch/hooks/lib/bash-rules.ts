@@ -20,21 +20,28 @@ const all =
   (text: string) =>
     patterns.every((pattern) => pattern.test(text))
 
-// 낱말 하나로 실행되는 프로그램 이름. 규칙이 리다이렉션을 공백으로 지우므로 앞뒤에 숫자와 기호가 붙은 것도 맞춘다(`2>&1ssh`)
-const program = (names: string) => new RegExp(`(?<![A-Za-z_])(?:${names})(?![A-Za-z_/.-])`)
-
+// 두 맥 규칙이 보는 프로그램 이름과 원격 지정 옵션(변수로 부른 실행 파일과 `bash -c` 를 거친 것).
+// 규칙이 리다이렉션을 공백으로 지우므로 앞뒤에 숫자와 기호가 붙은 것도 맞춘다(`2>&1ssh`, `--on2>&1`)
+const PROGRAMS = "(?<![A-Za-z_])(?:orca|ssh|scp|sftp|rsync|mosh|curl|wget|nc|telnet)"
+const REMOTE_OPTIONS = "--(?:on|environment|host|pairing-code)"
 const CROSS_MAC = [
-  program("orca|ssh|scp|sftp|rsync|mosh|curl|wget|nc|telnet"),
-  // 변수로 부른 실행 파일과 `bash -c` 를 거친 원격 지정
-  /--(?:on|environment|host|pairing-code)\b/,
+  new RegExp(`${PROGRAMS}(?![A-Za-z_/.-])`),
+  new RegExp(`${REMOTE_OPTIONS}(?![A-Za-z_])`),
   // 대상과 정책을 바꾸는 변수
   /ORCA_ENVIRONMENT|ORCH_|CLAUDE_CODE_SESSION_ID/,
 ]
-// 규칙은 명령 치환이 여섯 겹이면 확인할 수 없어 거절한다. 그때 원문에는 여는 표시가 여섯 개 이상 있다
-const deepSubstitution = (command: string) => (command.match(/[$<>]\(|`/g) ?? []).length >= 6
+// 규칙은 닫히지 않은 명령 치환의 마지막 글자를 겹마다 하나씩 잘라 읽는다. 줄 끝에서는 뒤에 몇 글자가 더 붙은 낱말도 맞춘다
+const CUT_WORD = new RegExp(`(?:${PROGRAMS}|${REMOTE_OPTIONS}).{0,6}$`, "m")
+
+function needsCrossMac(text: string, command: string): boolean {
+  if (CROSS_MAC.some((pattern) => pattern.test(text))) return true
+  const opened = (command.match(/[$<>]\(|`/g) ?? []).length
+  // 규칙은 명령 치환이 여섯 겹이면 확인할 수 없어 거절한다. 그때 여는 표시가 여섯 개 이상 있다
+  return opened >= 6 || (opened > 0 && CUT_WORD.test(text))
+}
 
 export const BASH_RULES: readonly BashRule[] = [
-  { file: "block-cross-mac.ts", needs: (text, command) => CROSS_MAC.some((pattern) => pattern.test(text)) || deepSubstitution(command) },
+  { file: "block-cross-mac.ts", needs: needsCrossMac },
   { file: "block-shared-pr-body.ts", needs: all(/gh/, /pr/, /create|new|edit/, /-[defw]*F|--body-file/) },
   { file: "block-background-wait.ts", needs: all(/wait/, /orch|ORCH|wait-important/, /&|nohup|setsid|disown/) },
   { file: "block-git-after-cd.ts", needs: all(/cd|pushd/, /git/, /merge|commit|push|reset|rebase/) },
