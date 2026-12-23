@@ -1896,9 +1896,10 @@ export const WRAPUP_PROMPT = [
 export const FEEDBACK_PROMPT = [
   "스킬 개선 피드백을 반영하자.",
   "1. orch feedback collect 로 후보와 지금 보낼 수 있는 알림을 모아 보여 줘.",
-  "2. 판정할 후보는 orch feedback --help 의 순서에 따라 core 에 필요한지부터 판정하고, 근거와 권장안을 사용자에게 올려 줘.",
-  "3. 사용자가 고른 후보만 지시서로 써서 worker 에게 맡기고, PR 머지와 플러그인 버전 올림을 확인해 줘.",
-  "4. orch feedback notify 로 반영 또는 기각 결과를 원래 저장소에 알려 줘.",
+  "2. 판정할 후보는 orch feedback --help 의 순서에 따라 core 에 필요한지부터 판정하고, 후보나 기각으로 정해 줘. 보류로 두지 마.",
+  "3. 도구의 결함은 묻지 말고 고친 뒤 결과만 알려 줘. 일하는 방식, 비용, 나에게 보이는 절차가 달라지는 것만 근거와 권장안을 붙여 물어봐 줘.",
+  "4. 고칠 후보는 지시서로 써서 worker 에게 맡기고, PR 머지와 플러그인 버전 올림을 확인해 줘.",
+  "5. orch feedback notify 로 반영 또는 기각 결과를 원래 저장소에 알려 줘.",
 ].join("\n")
 
 function fillPrompt($, text) {
