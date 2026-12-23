@@ -47,7 +47,7 @@ command -v orch >/dev/null || orch() { node "$SKILL_DIR/../../bin/orch" "$@"; }
 아래는 대신 정하지 않는다. 권장안을 붙여 `orch question --help` 대로 묻는다. 결과와 상태는 `orch session --help` 대로 보고한다.
 
 - 저장 형식이나 사용자 데이터 변경, 사용자 규칙의 예외, 근거 없는 임시 값의 확대, 비용과 규모
-- 외부 게시, 스펙 확인, real 쓰기, 사용자가 칠 명령. 채팅보다 먼저 `orch board approval add` 로 올린다(`orch board approval --help`)
+- 스펙 확인, 외부 게시, real 쓰기, 사용자가 칠 명령. 스펙 확인 말고는 채팅보다 먼저 `orch board approval add` 로 올린다(`orch board approval --help`)
 - worker 에게 PR 생성을 맡길지, 머지까지 맡지 않은 PR 을 머지할지, 다른 Run 이나 루프를 넘겨받을지, 다른 저장소의 세션을 열지
 
 최소 수정 범위, 이미 내린 결정의 적용, 규칙 안의 검증 방법, 한도에 걸린 모델 교체는 묻지 않고 정한다. 검사를 약하게 만드는 안은 받지 않는다.
