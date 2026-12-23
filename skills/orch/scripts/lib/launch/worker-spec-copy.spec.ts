@@ -278,3 +278,31 @@ test("이어 쓰는 worker 의 공통 지시서는 합친 문서, 최근 복사�
     w.done()
   }
 })
+
+test("지시서에 적은 저장소 추적 파일 templates/spec-common.md 는 사본 경로로 바뀌지 않고, 공통 지시서 참조만 합친 문서를 가리킨다", () => {
+  // 바뀌면 worker 가 추적하지 않는 사본을 고쳐 PR 에서 요청한 변경이 빠진다. 옛 줄 형식, 새 형식, 후속 지시의 첫 줄이 같은 복사를 쓴다
+  const w = place()
+  try {
+    const tracked = "skills/orch/templates/spec-common.md"
+    const added = "docs/templates/spec-common.md"
+    for (const top of [w.root, w.worktree]) {
+      mkdirSync(dirname(join(top, tracked)), { recursive: true })
+      writeFileSync(join(top, tracked), "틀\n")
+    }
+    writeFileSync(w.own, `${ownMark()}\n`)
+    const common = writeWorkerCommon(w.worktree, "합친 문서\n")
+    const body = [`고칠 파일: \`${tracked}\``, `목록: ["${tracked}"]`, `상대: ./${tracked} 를 고친다.`, `새로 만든다: ${added}`, "공통: `.orch/specs/spec-common.md`", ""].join("\n")
+    const expected = body.replace("`.orch/specs/spec-common.md`", `\`${common}\``)
+    writeFileSync(w.spec, body)
+    assert.equal(readFileSync(copyWorkerSpec(w.spec, w.root, w.worktree, common), "utf8"), expected, "옛 줄 형식")
+    assert.equal(readFileSync(workerSpecLine(`지시서 ${w.spec} 를 읽는다.`, w.spec, w.root, w.worktree, common).spec, "utf8"), expected, "후속 지시")
+
+    const head = `---\nversion: 1\nkind: work\nbranch: feat/x\ncommon: "${w.own}"\npaths: ["${tracked}"]\nworker: {agent: codex, model: gpt-6.2-sol, effort: medium, row: impl-explore, reason: 테스트}\nboard: {none: 테스트}\nloop: {none: 테스트}\npermissions: []\n---\n# 일\n\n`
+    writeFileSync(w.spec, head + body)
+    const copied = readFileSync(copyWorkerSpec(w.spec, w.root, w.worktree, common), "utf8")
+    assert.ok(copied.includes(`paths: [ "${tracked}" ]`), copied)
+    assert.ok(copied.endsWith(expected), copied)
+  } finally {
+    w.done()
+  }
+})
