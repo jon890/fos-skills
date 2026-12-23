@@ -841,7 +841,8 @@ export function run(argv: string[], cwd: string): Run {
         problems.push(...changed.problems)
         warnings.push(...changed.warnings)
       }
-      if (base !== undefined) warnings.push(...staleLines(cwd, { path: spec.path, text: spec.text }, designSource, base))
+      // 기준에 없는 새 스펙도 확인한 때의 판과 비교할 수 있어 기준이 없어도 부른다
+      warnings.push(...staleLines(cwd, { path: spec.path, text: spec.text }, designSource, base ?? originHead(dirname(spec.path))))
     }
     if (planArg !== undefined) {
       const planPath = planIndexPath(posixJoin(cwd, pyPath(planArg)))

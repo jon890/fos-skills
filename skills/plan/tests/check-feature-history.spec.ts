@@ -23,12 +23,13 @@ const publish = (repo: Repo) => {
 }
 
 // 빈 main 을 머지한 뒤 작업 브랜치에서 확인받은 스펙을 커밋한 저장소
-function confirmed(spec = VALID_REQ): Repo {
+function confirmed(spec = VALID_REQ, others: Record<string, string> = {}): Repo {
   const repo = new Repo("plan-history-", true)
   commit(repo, "base")
   publish(repo)
   repo.git("checkout", "--quiet", "-b", "feature")
   repo.file(SPEC, spec)
+  for (const [path, text] of Object.entries(others)) repo.file(path, text)
   commit(repo, "confirm")
   return repo
 }
@@ -252,6 +253,57 @@ test("스펙 안 기술 설계의 결정 답을 바꾸면 그 절의 옛 줄을 
   assert.match(result.stderr, /spec\.md:[0-9]+: DECISION7 의 답이 바뀌었는데/)
 })
 
+test("양쪽에서 각각 다시 확인받은 변경을 합치면 통과하고, 확인 없이 되돌리면 실패한다", () => {
+  const mine = CHANGED.replace("확인: 2026-11-02", "확인: 2026-11-05")
+  const theirs = VALID_REQ.replace("| 멱등성 | 반복해도 부작용 없음 |", "| 멱등성 | 두 번째는 무시 |").replace("확인: 2026-11-02", "확인: 2026-11-07")
+  const both = theirs.replace("| 타 사용자는 거부 |", "| 관리자만 거부 |")
+  const repo = confirmed()
+  repo.git("checkout", "--quiet", "-b", "other")
+  repo.file(SPEC, theirs)
+  commit(repo, "other reconfirm")
+  repo.git("checkout", "--quiet", "feature")
+  repo.file(SPEC, mine)
+  commit(repo, "mine reconfirm")
+  const ours = repo.git("rev-parse", "HEAD").trim()
+  repo.file(SPEC, both)
+  commit(repo, "resolved")
+  const merge = repo.git("commit-tree", repo.git("rev-parse", "HEAD^{tree}").trim(), "-p", ours, "-p", "other", "-m", "merge").trim()
+  repo.git("reset", "--quiet", "--hard", merge)
+  assert.equal(check(repo).code, 0, check(repo).stdout)
+  repo.file(SPEC, theirs)
+  const reverted = check(repo)
+  assert.equal(reverted.code, 1, reverted.stdout + reverted.stderr)
+  assert.match(reverted.stdout, /REQ1: 사용자 확인 뒤/)
+})
+
+test("기준 브랜치에 없는 새 스펙도 확인 뒤 결정의 답을 바꾸면 옛 줄을 경고한다", () => {
+  const before = VALID_REQ.replace("| 타 사용자는 거부 |", "| DECISION2 의 응답을 준다 |")
+  const repo = new Repo("plan-history-", true)
+  repo.file("README.md", "x\n")
+  commit(repo, "base")
+  publish(repo)
+  repo.git("checkout", "--quiet", "-b", "feature")
+  repo.file(SPEC, before)
+  commit(repo, "confirm")
+  repo.file(SPEC, before.replace("| 반복 응답 | 200 |", "| 반복 응답 | 409 |"))
+  const result = check(repo)
+  assert.match(result.stderr, /spec\.md:[0-9]+: DECISION2 의 답이 바뀌었는데/)
+})
+
+test("설계에 같은 결정 번호가 있거나 다른 문서를 가리키는 줄은 스펙의 답이 바뀌어도 경고하지 않는다", () => {
+  const table = "| ID | 결정 | 답 | 누가 | 근거 |\n| --- | --- | --- | --- | --- |\n| DECISION2 | 저장 방식 | 파일 | 작성자 | 기존 관례 |\n"
+  const design = DESIGN.replace("없음: 기존 구조를 유지한다.\n", table).replace(
+    "권한을 상태 변경 전에 검사한다.",
+    "저장은 DECISION2 대로 한다.\n알림은 docs/features/notify/spec.md#DECISION1 을 따른다.\n응답은 스펙 DECISION2 를 따른다.",
+  )
+  const repo = confirmed(VALID_REQ, { [DESIGN_PATH]: design })
+  repo.file(SPEC, VALID_REQ.replace("| 반복 응답 | 200 |", "| 반복 응답 | 409 |").replace("| 취소 권한 | 소유자만 |", "| 취소 권한 | 관리자만 |"))
+  const stale = check(repo)
+    .stderr.split("\n")
+    .filter((line) => line.includes("답이 바뀌었는데") && line.includes("design.md"))
+  assert.equal(stale.length, 1, stale.join("\n"))
+})
+
 // 결정 번호를 적은 요구사항 행과 설계 줄. 답을 바꾸기 전 내용을 main 에 머지해 둔다
 const REFERENCING = VALID_REQ.replace("| 타 사용자는 거부 |", "| DECISION2 의 응답을 준다 |").replace("| 반복해도 부작용 없음 |", "| DECISION12 와 무관하다 |")
 const STALE_DESIGN = DESIGN.replace("권한을 상태 변경 전에 검사한다.", "반복 취소는 200 을 낸다(스펙 DECISION2).")
@@ -351,6 +403,15 @@ test("뜻 비교는 오타와 띄어쓰기를 같게 보고 숫자, 부정, 한 
     ["1 000건", "1000건"],
     ["`http://localhost:8080` 만 허용", "`http://0.0.0.0:80` 만 허용"],
     ["https://a.example.com에만 보낸다", "https://a.example.com에도 보낸다"],
+    ["`__tests__` 폴더는 뺀다", "`tests` 폴더는 뺀다"],
+    ["`__init__.py` 만 읽는다", "`init.py` 만 읽는다"],
+    ["__init__.py 만 읽는다", "init.py 만 읽는다"],
+    ["`**/.env` 는 막는다", "`/.env` 는 막는다"],
+    ["**/a 와 **/b", "/a 와 /b"],
+    ["`src/**` 만 허용", "`src/` 만 허용"],
+    ["`..` 는 거부한다", "`.` 는 거부한다"],
+    ["삼일 뒤 삭제한다", "사일 뒤 삭제한다"],
+    ["일주일 보관한다", "이주일 보관한다"],
   ]) {
     assert.ok(!sameMeaning(before, after), `${before} / ${after}`)
   }
