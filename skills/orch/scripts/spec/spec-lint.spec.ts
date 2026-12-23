@@ -610,6 +610,25 @@ describe("지시서 검사", () => {
     assert.equal(count(r.stdout, "경로:"), 1, r.stdout)
   })
 
+  test("복사할 자료가 가리키는 옆 폴더와 없는 .orch/data 폴더는 막지 않고 경로 경고로 알린다", () => {
+    const data = join(repo, ".orch", "data", "beside")
+    try {
+      write(join(data, "report.md"), "결과는 `eval/a.json` 이다.\n")
+      write(join(data, "eval", "a.json"), "{}")
+      const a = spec("spec-beside", `조사: \`${join(data, "report.md")}\`\n자료: \`.orch/data/beside/\` 와 \`.orch/data/gone/\`\n`)
+      const r = run(["--repo", repo, a], {}, true)
+      const found = r.stdout.split("\n").filter((line) => line.includes(": 경로: "))
+      assert.equal(found.length, 1, r.stdout)
+      assert.match(found[0], /spec-beside\.md:2: 경로: 폴더 `\.orch\/data\/gone\/` 가 저장소에 없다/)
+      const b = spec("spec-beside-only", `조사: \`${join(data, "report.md")}\`\n`)
+      const only = run(["--repo", repo, b], {}, true)
+      assert.match(only.stdout, /spec-beside-only\.md:1: 경로: `report\.md` 옆의 `eval\/` /)
+      assert.doesNotMatch(only.stdout, /SPEC-ERROR.*경로/)
+    } finally {
+      rmSync(data, { recursive: true, force: true })
+    }
+  })
+
   test("본문 백틱의 없는 절대경로, 홈 경로, 저장소 폴더는 경로 경고를 내고, 있는 경로와 새로 만든다는 줄, 코드 블록과 인계 자리는 조용하다", () => {
     const home = realpathSync(mkdtempSync(join(tmpdir(), "spec-lint-home-")))
     try {

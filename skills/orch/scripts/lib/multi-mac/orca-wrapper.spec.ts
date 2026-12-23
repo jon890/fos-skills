@@ -7,6 +7,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
 import { realOrca, route } from "./orca-wrapper.ts"
+import { repoIdOf } from "./session-repo.ts"
 import { inFixture, makeFixture, otherBundle, type Fixture } from "../../../tests/fixtures/multi-mac.ts"
 
 const GUARD = import.meta.dirname
@@ -67,6 +68,70 @@ describe("orca 래퍼 판정", () => {
     const r = decide(["orchestration", "send", "--on", "peer-mac", "--to", "term_peer", "--body", "b"], { ORCH_SESSION_CWD: fx.outside })
     assert.ok("code" in r && r.code === 126)
     assert.match(r.message, /acme-corp\/internal/)
+  })
+
+  describe("세션 기준 폴더가 지워졌을 때", () => {
+    const SEND = ["orchestration", "send", "--on", "peer-mac", "--to", "term_peer", "--body", "b"]
+    // 훅은 기준 폴더가 있을 때 그 저장소를 적는다. 따로 주지 않으면 띄운 폴더와 같은 저장소였던 것으로 둔다
+    const session = (root: string, over: NodeJS.ProcessEnv = {}) => ({
+      ORCH_SESSION_CWD_REPO: repoIdOf(root) ?? "",
+      ORCH_SESSION_ROOT: root,
+      ORCH_SESSION_ROOT_ID: "s1",
+      CLAUDE_CODE_SESSION_ID: "s1",
+      ...over,
+    })
+    const gone = () => join(fx.repo, "worktrees", "removed")
+    before(() => {
+      for (const dir of [fx.repo, fx.outside]) mkdirSync(join(dir, ".git"), { recursive: true })
+    })
+    function denied(r: ReturnType<typeof decide>): string {
+      assert.ok("code" in r && r.code === 126, JSON.stringify(r))
+      return r.message
+    }
+
+    test("세션을 띄운 폴더가 허용 저장소면 그 폴더로 확인하고 보낸다", () => {
+      assert.deepEqual(decide(SEND, { ORCH_SESSION_CWD: gone(), ...session(fx.repo) }), { bin: join(bin, "orca") })
+    })
+
+    test("지워진 폴더가 띄운 저장소의 워크트리였으면 저장소 밖에 있었어도 보낸다", () => {
+      const outside = join(fx.root, "removed-worktree")
+      assert.deepEqual(decide(SEND, { ORCH_SESSION_CWD: outside, ...session(fx.repo) }), { bin: join(bin, "orca") })
+    })
+
+    test("허용한 저장소 안에 있던 다른 저장소의 폴더가 지워졌으면 지우기 전처럼 막는다", () => {
+      const nested = join(fx.repo, "worktrees", "other-repo")
+      mkdirSync(join(nested, ".git"), { recursive: true })
+      const extra = session(fx.repo, { ORCH_SESSION_CWD_REPO: repoIdOf(nested) ?? "" })
+      rmSync(nested, { recursive: true })
+      assert.ok(denied(decide(SEND, { ORCH_SESSION_CWD: nested, ...extra })).includes(`세션 작업 디렉터리(${nested})가 없다`))
+    })
+
+    test("지워진 폴더의 저장소를 적은 값이 없으면 막는다", () => {
+      for (const id of ["", undefined]) assert.match(denied(decide(SEND, { ORCH_SESSION_CWD: gone(), ...session(fx.repo, { ORCH_SESSION_CWD_REPO: id }) })), /가 없다/)
+    })
+
+    test("띄운 폴더를 모르면 없는 경로를 알리며 막는다", () => {
+      const message = denied(decide(SEND, { ORCH_SESSION_CWD: gone() }))
+      assert.ok(message.includes(`세션 작업 디렉터리(${gone()})가 없다`), message)
+      assert.doesNotMatch(message, /origin 이 GitHub 저장소가 아니거나/)
+    })
+
+    test("띄운 폴더가 다른 세션의 값이거나 그 폴더도 없으면 막는다", () => {
+      for (const extra of [session(fx.repo, { ORCH_SESSION_ROOT_ID: "s0" }), session(fx.repo, { CLAUDE_CODE_SESSION_ID: undefined }), session(join(fx.root, "also-removed"))]) {
+        assert.match(denied(decide(SEND, { ORCH_SESSION_CWD: gone(), ...extra })), /가 없다/)
+      }
+    })
+
+    test("띄운 폴더나 지금 폴더가 허용 목록 밖이면 없는 경로와 확인한 폴더를 알리며 막는다", () => {
+      const byRoot = denied(decide(SEND, { ORCH_SESSION_CWD: join(fx.outside, "worktrees", "removed"), ...session(fx.outside) }))
+      assert.match(byRoot, /acme-corp\/internal/)
+      assert.ok(byRoot.includes(fx.outside), byRoot)
+      assert.match(denied(decide(SEND, { ORCH_SESSION_CWD: gone(), ...session(fx.repo) }, fx.outside)), /acme-corp\/internal/)
+    })
+
+    test("기준 폴더가 있으면 띄운 폴더로 대신하지 않는다", () => {
+      assert.match(denied(decide(SEND, { ORCH_SESSION_CWD: fx.outside, ...session(fx.repo) })), /acme-corp\/internal/)
+    })
   })
 
   test("PATH 에 래퍼 말고 orca 가 없으면 127 로 끝낸다", () => {

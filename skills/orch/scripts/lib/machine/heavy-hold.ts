@@ -1,4 +1,5 @@
-// 무거운 검사 자리를 오래 쥔 등록을 찾는다. 상주 루프(loop/steps/heavy-slot.ts 의 「자리 보유 확인」)가 틱마다 부른다.
+// 무거운 검사 자리를 오래 쥔 등록을 찾는다. 상주 루프(loop/steps/heavy-slot.ts 의 「자리 보유 확인」)가 틱마다 부르고,
+// 차례를 기다리는 heavy-slot.ts 가 진행 줄을 낼 때 부른다.
 //
 // heavy-slot.ts 는 자리를 잡을 때 등록(<pid>.json)에 held_at(자리를 잡은 시각, epoch ms)과 command(명령줄)를 적는다.
 // 이 모듈은 잠금 없이 등록을 읽기만 한다. 등록을 지우거나 프로세스를 끊지 않는다. 끊을지는 사용자가 정한다.
@@ -15,7 +16,8 @@ import { alive } from "../process.ts"
 
 export const DEFAULT_HOLD_MAX_SEC = 1800
 
-export type Held = { pid: number; heldAt: number; command: string }
+// worktree 는 그 검사를 돌리는 작업 공간이다. 저장소 밖에서 돌리면 없다
+export type Held = { pid: number; heldAt: number; command: string; worktree?: string }
 
 export function holdMaxSec(): number {
   const value = Number(process.env.HEAVY_HOLD_MAX)
@@ -43,7 +45,7 @@ export function overHeld(dir: string, maxSec: number, now: number, isAlive: (pid
     const pid = Number(name.slice(0, -".json".length))
     if (now - row.held_at <= maxSec * 1000 || !isAlive(pid)) continue
     if (worktrees && !(typeof row.worktree === "string" && worktrees.has(row.worktree))) continue
-    found.push({ pid, heldAt: row.held_at, command: typeof row.command === "string" ? row.command : "" })
+    found.push({ pid, heldAt: row.held_at, command: typeof row.command === "string" ? row.command : "", ...(typeof row.worktree === "string" ? { worktree: row.worktree } : {}) })
   }
   return found.sort((a, b) => a.heldAt - b.heldAt || a.pid - b.pid)
 }

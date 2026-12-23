@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import type { Approval } from "../../core/approvals.ts"
-import { dataCandidates, handoffCandidates, keepNames, PREVIEW_GRACE_MS, previewCandidates } from "./folder-retention.ts"
+import { dataCandidates, handoffCandidates, keepNames, liveSpecHold, PREVIEW_GRACE_MS, previewCandidates } from "./folder-retention.ts"
 
 const DAY = 86_400_000
 const NOW = Date.parse("2026-12-12T03:00:00Z")
@@ -229,6 +229,26 @@ test(".keep 이 없으면 빈 목록이고 있는데 읽지 못하면 던져 남
   assert.deepEqual(keepNames(dir), new Set())
   mkdirSync(join(dir, ".keep"))
   assert.throws(() => keepNames(dir))
+})
+
+test("진행 중인 지시서가 가리키는 from-workers 항목만 남길 이유를 내고, 번호나 이름의 앞부분만 같은 항목은 내지 않는다", () => {
+  const spec = join(dir, "spec-follow.md")
+  const hold = (rel: string, live: Set<string> | null) => liveSpecHold({ path: join(dir, "from-workers", rel), rel }, live)
+  for (const text of [
+    `\`${join(dir, "from-workers/pr-12/review.md")}\` 를 읽는다`,
+    "`.orch/from-workers/pr-12/review.md` 를 읽는다",
+    "$(orch paths root)/from-workers/pr-12 의 검토",
+    "자료: from-workers/pr-12.",
+  ]) {
+    writeFileSync(spec, text)
+    assert.match(hold("pr-12", new Set([spec])), /spec-follow\.md/, text)
+    for (const other of ["pr-1", "pr-123", "pending/pr-12"]) assert.equal(hold(other, new Set([spec])), "", `${other}: ${text}`)
+  }
+  assert.equal(hold("pr-12", new Set()), "", "끝난 지시서만 있으면 옮긴다")
+  assert.equal(hold("pr-12", new Set([join(dir, "missing.md")])), "")
+  // Task 가 from-workers 의 글을 바로 가리킨 경우
+  assert.match(hold("pr-12", new Set([join(dir, "from-workers/pr-12/review.md")])), /review\.md/)
+  assert.match(hold("pr-12", null), /읽지 못했다/)
 })
 
 test("from-workers 판정은 keep 의 이름을 기한이 지나도 후보로 내지 않고, keep 이 없으면 같은 폴더를 이름 꼴 밖으로 옮긴다", () => {

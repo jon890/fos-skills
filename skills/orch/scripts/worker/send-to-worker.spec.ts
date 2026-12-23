@@ -1020,6 +1020,25 @@ describe("Orca 후속 일과 기록", () => {
       assert.equal(readFileSync(common, "utf8"), "처음 받은 문서")
     })
 
+  test("후속 지시서와 함께 복사할 자료의 옆 폴더가 worker 쪽에 없으면 경로를 알리고 보낸다", async () => {
+    follow()
+    const worktree = join(tmp, "wt")
+    mkdirSync(join(worktree, ".orch", "worker-specs"), { recursive: true })
+    writeFileSync(join(worktree, ".orch", "worker-specs", "spec-common.md"), "처음 받은 문서")
+    const st = readState()
+    st.dispatches.ctx_1.worker.worktreeId = `repo::${worktree}`
+    state(st)
+    mkdirSync(join(tmp, "eval"))
+    writeFileSync(join(tmp, "eval", "a.json"), "{}")
+    writeFileSync(join(tmp, "report.md"), "결과는 `eval/a.json` 이다.\n")
+    const spec = join(tmp, "next.md")
+    writeFileSync(spec, `${readFileSync(spec, "utf8")}\n조사: \`${join(tmp, "report.md")}\`\n`)
+    const r = await send("--spec", spec)
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stderr, /경고: next\.md:\d+: `report\.md` 옆의 `eval\/` 는 worker 쪽 사본 옆에 없다/)
+    assert.equal(lines("orca orchestration send").length, 1)
+  })
+
   for (const delivery of ["follow_up", "reopened"]) {
     test(`${delivery} 는 새 터미널과 Task 를 기록하고 launch 를 부르지 않는다`, async () => {
       follow(delivery)

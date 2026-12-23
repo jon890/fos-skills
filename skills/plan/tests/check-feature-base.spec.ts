@@ -39,7 +39,7 @@ test("--base 를 주면 예전 줄의 누가 칸 위반은 경고로 낮추고 �
   assert.match(good.stderr, /DECISION3: 누가 칸/)
 })
 
-test("--base 를 주지 않으면 예전 줄의 위반도 지금처럼 실패로 낸다", () => {
+test("원격 기준 브랜치가 없는 저장소에서 --base 를 주지 않으면 예전 줄의 위반도 실패로 낸다", () => {
   const repo = committed()
   repo.file(SPEC, VALID_REQ + LEGACY + GOOD_NEW)
   const result = check(repo)
@@ -81,4 +81,45 @@ test("--base 커밋을 찾지 못하면 사용 오류 2 로 끝낸다", () => {
   const result = check(committed(), "--base", "no-such-branch")
   assert.equal(result.code, 2)
   assert.match(result.stderr, /--base no-such-branch 커밋을 찾지 못했다/)
+})
+
+// 예전 행이 든 스펙이 원격 기준 브랜치(origin/HEAD)에 이미 있는 저장소
+function published(): Repo {
+  const repo = committed()
+  repo.git("update-ref", "refs/remotes/origin/main", repo.git("rev-parse", "HEAD").trim())
+  repo.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+  return repo
+}
+
+test("기준 브랜치에 이미 있는 스펙은 --base 를 주지 않아도 예전 줄의 위반을 경고로 낮추고 새 줄의 위반만 실패로 낸다", () => {
+  const repo = published()
+  const same = check(repo)
+  assert.equal(same.code, 0, same.stdout)
+  assert.equal(same.stdout, PASSED)
+  assert.match(same.stderr, /경고\(--base origin\/main 에 이미 있던 줄\): DECISION3: 누가 칸/)
+
+  repo.file(SPEC, VALID_REQ + LEGACY + BAD_NEW)
+  const bad = check(repo)
+  assert.equal(bad.code, 1, bad.stdout)
+  assert.match(bad.stdout, /DECISION4: 누가 칸/)
+  assert.doesNotMatch(bad.stdout, /DECISION3/)
+})
+
+test("기준 브랜치에 없는 새 스펙은 --base 를 주지 않으면 모든 줄의 위반을 실패로 낸다", () => {
+  const repo = published()
+  repo.file("docs/features/retry/spec.md", VALID_REQ + LEGACY)
+  repo.git("add", ".")
+  repo.git("commit", "--quiet", "-m", "new spec on branch")
+  const result = repo.run(FEATURE, ["docs/features/retry/spec.md"])
+  assert.equal(result.code, 1)
+  assert.match(result.stdout, /DECISION3: 누가 칸/)
+  assert.doesNotMatch(result.stderr, /이미 있던 줄/)
+})
+
+test("기준 브랜치에 이미 있는 스펙이어도 열린 답은 --base 없이 실패로 남긴다", () => {
+  const repo = published()
+  repo.file(SPEC, `${VALID_REQ}| DECISION3 | 재시도 | 미정 | 작성자 | 아직 안 정함 |\n`)
+  const result = check(repo)
+  assert.equal(result.code, 1)
+  assert.match(result.stdout, /DECISION3: 답이 닫히지 않았다/)
 })

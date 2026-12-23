@@ -1028,6 +1028,30 @@ describe("맥 상태 방식의 실행", () => {
     assert.notEqual(run.command(), undefined)
   })
 
+  test("기준보다 오래 자리를 쥔 검사가 있으면 진행 줄마다 그 PID, 경과 시간, 작업 공간을 한 줄로 알리고, 기준 안이면 알리지 않는다", async () => {
+    machineConfig({ slot_max: 1 })
+    const place = gitRepo("long")
+    const holder = new Queue(machineSlots(), 0, { pid: 999_006, alive: () => true, mode: "machine", weight: 1, slotMax: 1, worktree: place, lock: mem.lock })
+    await holder.register(false)
+    assert.equal((await holder.claimMachine(true)).ok, true)
+    const file = join(machineSlots(), "999006.json")
+    const waitWith = async (heldMinutes: number) => {
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), held_at: Date.now() - heldMinutes * 60_000 }))
+      const run = launch(["--", "true"], {
+        env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "open", HEAVY_POLL: "0.01", HEAVY_PROGRESS_SEC: "0.05", HEAVY_RAISE_SEC: "600", HEAVY_HOLD_MAX: "1800" }),
+        cwd: gitRepo("queued"),
+      })
+      await until(() => run.stderr().includes("2분째 차례를 기다린다"), "둘째 진행 줄")
+      assert.deepEqual(run.spawned, [], "점유자를 알려도 차례와 승인은 그대로다")
+      run.signal("SIGTERM")
+      return (await run.done).stderr
+    }
+    const long = await waitWith(95)
+    assert.ok(long.includes(`heavy-slot: 오래 쥔 검사: pid 999006, 95분째, 작업 공간 ${place}\n`), long)
+    assert.doesNotMatch(await waitWith(10), /오래 쥔 검사/)
+    await holder.cleanup()
+  })
+
   test("CPU 로 닫혔으면 넘기기 시간 뒤 돌고, 메모리로 닫혔으면 넘기지 않는다", async () => {
     const cpu = await slot(["--", "true"], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "cpu", HEAVY_POLL: "0.02", HEAVY_STATE_WAIT: "0.1" }) })
     assert.equal(cpu.code, 0, cpu.stderr)

@@ -66,6 +66,7 @@ export const HANDOFF: HelpDoc = {
 // 남기거나 실패한 줄의 할 일. 줄에 이미 할 일이 있는 것(다시 띄우기, 다음 실행)은 맞지 않게 둔다
 export const CLEANUP_NEXT: NextRule[] = [
   [/끊긴 worker|끊김인지|다시 띄우|다음 실행/, ""],
+  [/세션의 기준 폴더/, "작업 폴더를 주 checkout 으로 옮긴다. 기준 폴더는 세션을 압축하거나 재개할 때 바뀌니 그 뒤에 다시 실행한다"],
   [/커밋 안 된 변경/, "`git -C <워크트리> status` 로 보고 커밋해 push 하거나 버린 뒤 다시 실행한다"],
   [/머지된 커밋 \S+ 와 같지도/, "그 PR 의 head SHA(headRefOid) 를 --merged-head 에 주거나 남은 커밋을 push 한다"],
   [/원격에 없는 커밋 \d+/, "남길 커밋은 push 한다. squash 머지된 PR 이면 --merged-head <PR head SHA> 를 준다"],

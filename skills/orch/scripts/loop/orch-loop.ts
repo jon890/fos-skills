@@ -400,6 +400,9 @@ async function executeMain(argv: string[], entrypoint: string, tickRunner?: Tick
       tickNumber = Number(raw)
     }
     if (mode === "foreground") interval = aliveSec()
+    // 루프가 띄우는 명령이 띄운 세션의 값(ORCH_SESSION_CWD)을 지금 세션의 것으로 읽지 않게 한다(lib/cleanup/ownership.ts 의 sessionBase).
+    // 그 값을 지우면 두 맥 경계의 확인이 느슨해지므로 지우지 않는다
+    if (mode === "foreground" || mode === "tick") process.env.ORCH_FROM_LOOP = "1"
   } catch (e) {
     process.stderr.write(`${usageError(helpFor(argv), `orch-loop: ${(e as Error).message}`)}\n`)
     return 2

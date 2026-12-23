@@ -16,7 +16,9 @@
 // - 기준 커밋에 없던 문서(새 파일, 옮긴 파일)는 모든 줄을 바뀐 줄로 본다. 다른 저장소 참조 문서는 줄을 나누지 않는다.
 // - 줄은 앞뒤 공백을 뺀 글자로 비교한다. 바뀐 줄과 글자가 같은 예전 줄은 바뀐 줄로 보아 실패 쪽에 둔다.
 // - 표 모양 위반은 줄이 그대로여도 기준 문서에 같은 위반(줄 번호 뺌)이 있었을 때만 낮춘다. 머리 행이나 구분 줄만 고쳐 생긴 위반은 실패다.
-// --base 를 주지 않으면 모든 줄을 이번 변경으로 본다.
+// --base 를 주지 않았는데 검사할 스펙이 기준 브랜치(origin/HEAD)에 이미 있으면 그 브랜치를 --base 로 쓴다. 이미 머지된 스펙으로 다음 PR 의
+// 계획을 세울 때, 옵션을 빠뜨려 예전 행 때문에 막히지 않게 하려는 것이다. 기준 브랜치에 없는 새 스펙과 origin/HEAD 가 없는 저장소는
+// 모든 줄을 이번 변경으로 본다.
 //
 // 스펙과 기술 설계 경로는 저장소 루트 기준 상대경로다. 다른 저장소의 문서는 `<저장소>:<경로>@<커밋 SHA>` 로 적고,
 // 주 checkout 옆 폴더의 그 저장소에서 `git show <커밋>:<경로>` 로 읽는다. 커밋이 없거나 저장소를 못 찾으면 2 로 끝낸다.
@@ -105,7 +107,8 @@ options:
   --draft               사용자 확인 줄을 요구하지 않는다(인터뷰 중 형식 검사)
   --list-proxy-decisions
                         검사 통과 뒤 스펙과 --design 으로 지정한 문서의 코디네이터 대리 결정 행을 출력한다
-  --base BASE           이 커밋 뒤 바뀌지 않은 줄의 행 형식 위반은 경고로 낮춘다(예: origin/main)
+  --base BASE           이 커밋 뒤 바뀌지 않은 줄의 행 형식 위반은 경고로 낮춘다(예: origin/main).
+                        기본은 스펙이 origin/HEAD 의 브랜치에 이미 있을 때 그 브랜치
 `
 
 const SPEC: Spec = {
@@ -549,6 +552,24 @@ function lineScope(root: string, base: string, doc: Doc, demoted: string[]): Lin
   return { changed, demoted, baseText }
 }
 
+// git 저장소 안의 폴더인가. 저장소 밖이면 git 을 띄우지 않는다
+function insideRepo(folder: string): boolean {
+  for (let dir = pyResolve(folder); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".git"))) return true
+    if (dir === dirname(dir)) return false
+  }
+}
+
+// --base 를 주지 않았을 때의 기준. 스펙이 origin/HEAD 의 브랜치에 이미 있으면 그 브랜치이고 아니면 undefined 다.
+// main 으로 가정하지 않는다. 다른 저장소의 스펙은 커밋을 고정해 읽으므로 보지 않는다
+function publishedBase(root: string, spec: Doc): string | undefined {
+  if (!spec.path || !insideRepo(root)) return undefined
+  const head = gitOut(root, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
+  const ref = head.stdout.trim()
+  if (head.code !== 0 || !ref) return undefined
+  return gitOut(dirname(spec.path), ["cat-file", "-e", `${ref}:./${basename(spec.path)}`]).code === 0 ? ref : undefined
+}
+
 // 인수 검증 계획과 remote-verification.md 가 같이 쓰는 허용 값이다. 양식(templates/verification-plan.md)의 주석이 이 값을 옮겨 적고, 테스트가 둘을 대조한다
 export const VERIFICATION_TIMINGS = ["PR 전", "PR 뒤"]
 export const PREREQUISITE_STARTS = ["없음", "push", "머지", "배포"]
@@ -755,7 +776,7 @@ export function run(argv: string[], cwd: string): Run {
   const draft = parsed.options.draft === true
   const listProxyDecisions = parsed.options["list-proxy-decisions"] === true
   const requireVerification = parsed.options["require-verification"] === true
-  const base = parsed.options.base as string | undefined
+  let base = parsed.options.base as string | undefined
   if (requireVerification && planArg === undefined) {
     return { code: 2, stdout: "", stderr: `${USAGE.split("\n")[0]}\ncheck_feature.ts: error: --require-verification 은 --plan 과 함께 쓴다\n` }
   }
@@ -764,24 +785,23 @@ export function run(argv: string[], cwd: string): Run {
   }
   const demoted: string[] = []
   const scopes = new Map<string, LineScope | undefined>()
-  const scopeFor =
-    base === undefined
-      ? undefined
-      : (doc: Doc) => {
-          if (!scopes.has(doc.key)) scopes.set(doc.key, lineScope(cwd, base, doc, demoted))
-          return scopes.get(doc.key)
-        }
+  const scopeFor = (doc: Doc): LineScope | undefined => {
+    if (base === undefined) return undefined
+    if (!scopes.has(doc.key)) scopes.set(doc.key, lineScope(cwd, base, doc, demoted))
+    return scopes.get(doc.key)
+  }
   let problems: string[]
   const warnings: string[] = []
   const specProxyDecisions: string[] | undefined = listProxyDecisions ? [] : undefined
   const designProxyDecisions: string[] | undefined = listProxyDecisions ? [] : undefined
   try {
     const spec = readDoc(cwd, specArg)
+    base ??= publishedBase(cwd, spec)
     let ids: Set<string>
-    ;[ids, problems] = checkSpec(spec.text, draft && planArg === undefined && designArg === undefined, warnings, specProxyDecisions, scopeFor?.(spec))
+    ;[ids, problems] = checkSpec(spec.text, draft && planArg === undefined && designArg === undefined, warnings, specProxyDecisions, scopeFor(spec))
     if (designArg !== undefined) {
       const design = readDoc(cwd, designArg)
-      problems.push(...checkDesign(design.text, ids, design.key === spec.key, designProxyDecisions, scopeFor?.(design)))
+      problems.push(...checkDesign(design.text, ids, design.key === spec.key, designProxyDecisions, scopeFor(design)))
     }
     if (planArg !== undefined) {
       const planPath = planIndexPath(posixJoin(cwd, pyPath(planArg)))

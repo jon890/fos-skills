@@ -68,6 +68,8 @@
 //     치울 때는 PR 이 MERGED 일 때와 같게 그 경로의 터미널(Orca 가 다시 연 빈 셸 포함)을 모두 닫고, --kill-holders 면 남은 프로세스도 끈다
 //
 // 남기는 워크트리(정리 대상이어도 지우지 않는다. 스펙 docs/features/cleanup-keep-lost/spec.md):
+//     세션 기준 폴더  이 세션의 기준 폴더이거나 그 폴더를 품은 워크트리는 종류와 상관없이 맨 앞에서 남긴다.
+//                  상주 루프는 보지 않는다. 이유는 lib/cleanup/ownership.ts 의 sessionBase 가 적는다
 //     끊긴 worker  모든 Run 의 그 경로 worker 행(삭제 직전 소유 확인과 같은 행) 가운데 가장 최근 dispatch 가
 //                  lib/worker/worker-state.ts 의 heldDispatch 다. 재부팅이나 Orca 재시작으로 끊긴 것, 에이전트 프로세스가 끝난 것(process_exited.
 //                  PR 이 MERGED 면 빼고)(lost)과 끊김인지 모르는 failed(unknown)다.
@@ -278,7 +280,7 @@ import { heldDispatch, isFinished, isLive, judge, readScreens, screenHandles } f
 import type { Held } from "../../lib/worker/worker-state.ts"
 import { isObject } from "../../core/json.ts"
 import { liveReviewPrs, liveVerify, originBranch, reviewPrOf, reviewPrOfBranch, verifyOriginKept, verifySpecOf } from "../../lib/review/review.ts"
-import { blocker as ownershipBlocker, LookupError, rowHandles, workerWorktree } from "../../lib/cleanup/ownership.ts"
+import { blocker as ownershipBlocker, LookupError, rowHandles, sessionBase, workerWorktree } from "../../lib/cleanup/ownership.ts"
 import { realPath } from "../../lib/fs.ts"
 import { dockerWorktreeBlocker, finishedReclaims, reclaimCandidates, sharedProjects } from "../../lib/cleanup/docker.ts"
 import { ConfigError, loadConfig } from "../../lib/config.ts"
@@ -654,6 +656,8 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     keep(reason, `건너뜀 ${path}: ${reason}`)
     return true
   }
+  const base = sessionBase(path)
+  if (base) return keep(base, `남김 ${path}: ${base}`)
   const mine = workersAt(workers, path, terminals)
   // 머리 주석의 「기록한 검증 워크트리」 와 「옛 검증 워크트리」. 하위 에이전트가 만들어 worker 행이 없으므로 Run 범위 판정 앞에서 본다
   if (!branch) {
