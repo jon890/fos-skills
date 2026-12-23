@@ -219,8 +219,8 @@ const is = (e: Entry, ...words: string[]) => words.every((w) => e.args.includes(
 const calls = (...words: string[]) => log().filter((e) => is(e, ...words))
 const writes = () => log().filter((e) => is(e, "terminal", "create") || is(e, "worker-abandon") || is(e, "terminal", "close") || is(e, "worker-start"))
 
-test("맥이 닫히면 기존 dispatch 를 건드리지 않고 재개를 대기 목록에 둔다", async () => {
-  const r = await run(["--dispatch", "ctx_old"], { ORCH_CAPACITY_FORCE: "cpu" })
+test("메모리가 모자라면 기존 dispatch 를 건드리지 않고 재개를 대기 목록에 둔다", async () => {
+  const r = await run(["--dispatch", "ctx_old"], { ORCH_CAPACITY_FORCE: "memory" })
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /^LAUNCH-QUEUED /m)
   assert.deepEqual(writes(), [])
@@ -228,6 +228,13 @@ test("맥이 닫히면 기존 dispatch 를 건드리지 않고 재개를 대기 
   assert.equal(waiting.command, "resume")
   assert.ok(waiting.args.includes("ctx_old"))
   assert.equal(waiting.worktree, worktree)
+})
+
+test("CPU 여유가 없어도 메모리가 넉넉하면 끊긴 worker 를 기다리지 않고 이어 띄운다", async () => {
+  const r = await run(["--dispatch", "ctx_old"], { ORCH_CAPACITY_FORCE: "cpu" })
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /^RESUMED ctx_new /m)
+  assert.doesNotMatch(r.stdout, /LAUNCH-QUEUED/)
 })
 
 test("상한에 찬 사용 한도 worker 는 옛 터미널을 닫은 뒤 같은 자리에서 재개한다", async () => {

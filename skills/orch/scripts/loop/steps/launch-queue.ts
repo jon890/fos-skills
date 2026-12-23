@@ -1,13 +1,13 @@
 // 주 Run 이 자기 저장소와 자체 메인이 없는 담당 저장소의 대기 목록을 다시 시도하고 지연과 결과를 알린다.
 //
-// 한 틱에 여러 건  맥이 열려 있는 동안 맨 앞부터 차례로 띄운다(받은 요청 99). 한 건이 자리를 받으면(선점되거나 끝나면) 증원 간격
-//                  (머신 설정 capacity.grow_interval_sec)을 기다린 뒤 맥 상태를 다시 보고 다음 건을 띄운다. 맥이 닫히거나, 다시 대기로 끝나거나
+// 한 틱에 여러 건  띄울 여유(lib/machine/machine-capacity.ts 의 launchBlock)가 있는 동안 맨 앞부터 차례로 띄운다(받은 요청 99). 한 건이 자리를 받으면(선점되거나 끝나면) 증원 간격
+//                  (머신 설정 capacity.grow_interval_sec)을 기다린 뒤 여유를 다시 보고 다음 건을 띄운다. 여유가 없거나, 다시 대기로 끝나거나
 //                  BATCH_MS 가 지나면 새로 띄우기를 멈춘다. 잠금 경쟁과 증원 간격은 기한 안에서 남은 시간을 기다렸다가 다시 시도한다.
 //                  띄운 실행은 모두 끝날 때까지 기다려 결과를 알린다.
 // 시작 명의        요청의 Run 에 묶인 코디네이터를 조회한다. 조회가 낡은 핸들로 거절되고 이 저장소의 살아 있는 터미널이 하나면 그 핸들로 한 번 더 조회한다.
 //                  그래도 확인하지 못하면 자리를 예약하지 않고 용량만 파악해 LAUNCH-WAIT-READY 를 알린다.
 // 거절된 시작      그 코디네이터로 띄우기가 거절되면 LAUNCH-WAIT-READY 에 run-use 와 루프를 다시 띄우는 명령을 적는다. 루프는 스스로 run-use 하지 않는다.
-// 시도 기록        맥이 닫혀 시도하지 못해도 맨 앞 항목의 lastTry 를 고쳐 맥 공용 차례 등록부(lib/machine/launch-turn.ts)에 이 저장소가 차례를 기다림을 알린다.
+// 시도 기록        여유가 없어 시도하지 못해도 맨 앞 항목의 lastTry 를 고쳐 맥 공용 차례 등록부(lib/machine/launch-turn.ts)에 이 저장소가 차례를 기다림을 알린다.
 // 인계 중인 기능    그 기능에 끝나지 않은 맥 사이 인계 기록(준비 표시 포함)이 있으면 띄우지 않고 LAUNCH-WAIT-HANDOFF 로 끝낸다(lib/distribution/handoff-hold.ts).
 // 30분 알림        LAUNCH-WAIT-LONG 둘째 줄에 막는 것(이 저장소의 앞 요청이나 마지막으로 뜨지 못한 이유)을 적는다.
 // 실패 알림        LAUNCH-WAIT-FAILED 는 거부 이유 줄(`거부: `, `REFUSED `, `...-REFUSED `)을 맨 앞에 두고 출력 끝을 그 뒤에 붙인다.
@@ -44,7 +44,7 @@ import {
 import { reconcileWaitingAssignments, recoverAssignment } from "../../lib/launch/work-assignment.ts"
 import { readLaunch, recordLaunch } from "../../lib/launch/launched.ts"
 import { TURN_BUSY_MS } from "../../lib/machine/launch-turn.ts"
-import { describe, observe, reserveWorker } from "../../lib/machine/machine-capacity.ts"
+import { launchBlock, observe, reserveWorker } from "../../lib/machine/machine-capacity.ts"
 import { growIntervalSec } from "../../lib/machine/machine-config.ts"
 import { orchDir, pathOf } from "../../lib/paths.ts"
 import { runAsync, scriptCommand, type RunResult } from "../../lib/proc.ts"
@@ -307,7 +307,7 @@ function blocker(row: LaunchWait, rows: LaunchWait[]): string {
   if (ahead && ahead.id !== row.id) {
     return `막는 것: 이 저장소에 먼저 등록한 요청 ${ahead.id}${ahead.lastTry ? `(마지막 이유: ${ahead.lastTry.reason})` : ""}`
   }
-  return row.lastTry ? `막는 것: ${row.lastTry.reason}` : "막는 것: 아직 시도하지 않았다(맥이 열린 틱이 없었다)"
+  return row.lastTry ? `막는 것: ${row.lastTry.reason}` : "막는 것: 루프가 아직 이 요청을 시도하지 않았다"
 }
 
 export async function retryLaunchWaits(
@@ -454,10 +454,11 @@ export async function retryLaunchWaits(
           continue
         }
         const observed = await (deps.observe ?? observe)()
-        if (!observed.open) {
+        const blocked = launchBlock(observed)
+        if (blocked) {
           // 시도하지 못했어도 이 저장소가 차례를 기다리고 있음을 등록부에 남긴다
           await update(next.id, (entry) => {
-            entry.lastTry = { at: clock(), reason: describe(observed), cause: "closed" }
+            entry.lastTry = { at: clock(), reason: blocked, cause: "closed" }
           })
           return
         }

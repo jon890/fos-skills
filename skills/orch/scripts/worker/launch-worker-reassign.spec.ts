@@ -181,7 +181,7 @@ describe("지시서를 고치고 다시 띄우기", () => {
     writeSpec(astra)
     await launchFirst()
     writeSpec(opus, "후보 밖: 직접 지정.")
-    env.ORCH_CAPACITY_FORCE = "cpu"
+    env.ORCH_CAPACITY_FORCE = "memory"
     const queued = await launch(retryArgs(), false)
     assert.match(queued.stdout, /^LAUNCH-QUEUED /m, both(queued))
     env.ORCH_CAPACITY_FORCE = "open"

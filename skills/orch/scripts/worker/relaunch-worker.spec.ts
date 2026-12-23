@@ -757,7 +757,7 @@ describe("다시 띄우기의 갈래", () => {
 
   test("대기한 다시 띄우기가 시작되면 워크트리 보존 표시를 지운다", async () => {
     writeSpec("claude", "claude-opus-5-5", "medium")
-    env.ORCH_CAPACITY_FORCE = "cpu"
+    env.ORCH_CAPACITY_FORCE = "memory"
     const waiting = await relaunch()
     assert.equal(waiting.code, 0, waiting.out)
     assert.match(waiting.stdout, /^LAUNCH-QUEUED /m)
@@ -784,7 +784,7 @@ describe("다시 띄우기의 갈래", () => {
   test("대기 목록에 들어간 띄우기는 지시서의 보드 항목을 함께 적어 분배가 기능을 알아보게 한다", async () => {
     writeSpec("claude", "claude-opus-5-5", "medium")
     writeFileSync(spec, readFileSync(spec, "utf8").replace("# 일\n", "# 일\n\n보드 항목 id: feat-a\n"))
-    env.ORCH_CAPACITY_FORCE = "cpu"
+    env.ORCH_CAPACITY_FORCE = "memory"
     const waiting = await relaunch()
     assert.equal(waiting.code, 0, waiting.out)
     assert.match(waiting.stdout, /^LAUNCH-QUEUED /m)
@@ -801,7 +801,7 @@ describe("다시 띄우기의 갈래", () => {
     mkdirSync(join(repo, ".orch"), { recursive: true })
     writeFileSync(configFile, JSON.stringify({ ...config, finish: { ...config.finish, board } }))
     writeFileSync(board, JSON.stringify({ items: [{ id: "feat-b", title: "기능 B", status: "wait", branch: "feat/a" }] }))
-    env.ORCH_CAPACITY_FORCE = "cpu"
+    env.ORCH_CAPACITY_FORCE = "memory"
     const waiting = await relaunch()
     assert.equal(waiting.code, 0, waiting.out)
     assert.match(waiting.stdout, /^LAUNCH-QUEUED /m)
