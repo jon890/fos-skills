@@ -244,6 +244,8 @@ test("풀리는 시각을 모르는 소진은 걸림 표시가 있을 때만 소
   assert.deepEqual(refusalLines(only), ["USAGE-LIMIT 한도: a 크레딧 소진, 풀리는 시각 모름", "USAGE-RESET 풀리는 시각을 모른다"])
   const mixed = refusalLines([...only, { model: "b", windows: [{ label: "주간", used: 100, resetsAt: now + 5 }] }])
   assert.equal(mixed.at(-1), `USAGE-RESET 가장 먼저 풀리는 시각 ${time(5)}`)
+  const alerted = refusalLines(only.map((entry) => ({ ...entry, windows: entry.windows.map((window) => ({ ...window, alertedAt: Date.parse(time(5)) })) })))
+  assert.deepEqual(alerted, [`USAGE-LIMIT 한도: a 크레딧 소진, Orca 경보의 초기화 시각 ${time(5)}`, `USAGE-RESET Orca 경보의 초기화 시각 ${time(5)}(그때 풀렸는지 확인한다)`])
 })
 
 test("크레딧 소진 기록을 소진으로 보고, 모델 전용 한도에는 적용하지 않는다", (t) => {

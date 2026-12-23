@@ -90,7 +90,7 @@ worker 가 저장소의 로컬 실제 검증 단계(실제 모델을 부르는 �
 
 - 기능 단계에 `spec` 이 있는 지시서는 한도 대체에서도 Claude 를 먼저, Grok 을 마지막에 본다. 결제나 잠금 낱말이 있는 지시서도 한도 때문이면 Grok 으로 대체하고 경고한다.
 - 한도로 바뀐 리뷰 제공자가 구현 제공자와 같으면 리뷰 요약에 `같은 제공자 리뷰(한도)` 를 붙인다.
-- `USAGE-DEPLETED codex` 는 `orch worker limit-clear codex` 로 푼다.
+- `USAGE-DEPLETED codex` 는 한도가 풀린 것을 확인한 뒤 `orch worker limit-clear codex` 로 푼다.
 
 ### 새 모델과 새 세대
 

@@ -1,6 +1,7 @@
 // launch-worker.ts 의 거부와 사용법, worker 선택 줄 대조, 시작 전 모델 한도, 모델 세대를 가짜 orca 로 본다. Orca 에는 닿지 않는다.
 // launch-worker.spec.ts 에서 나눈 파일이다. 공유 준비와 도우미는 launch-worker-world.ts 에 있다.
 
+import { recordLimitReset, recordWorkerLimited } from "../lib/worker/worker-limited.ts"
 import assert from "node:assert/strict"
 import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
@@ -812,6 +813,24 @@ describe("시작 전 모델 한도", () => {
     assert.match(started(), /--agent claude --model opus --effort medium/)
     assert.equal(override(r)?.reason, "한도: gpt-6.2-sol 크레딧 소진, 풀리는 시각 모름")
     assert.equal(r.stdout.match(/^USAGE-DEPLETED codex .*limit-clear codex/gm)?.length, 1)
+  })
+
+  test("Orca 경보로 초기화 시각을 알면 Codex 소진 안내에 그 시각을 보이고, 충전을 전제로 말하지 않는다", async () => {
+    grok(10)
+    state({ ...once, accounts: { codex: codexCredits(), claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0) } })
+    writeFileSync(spec, PLANNED)
+    const until = Date.now() + 86_400_000
+    await callIn(async () => {
+      recordWorkerLimited(Date.now(), { run: "run_1", provider: "codex", dispatch: "d" })
+      recordLimitReset("run_1", "d", until, Date.now())
+      return 0
+    }, env)
+    const r = await launch(["--worktree", worktree], false)
+    assert.equal(r.code, 0, both(r))
+    const line = r.stdout.split("\n").find((text) => text.startsWith("USAGE-DEPLETED codex")) ?? ""
+    assert.ok(line.includes(new Date(until).toISOString()), line)
+    assert.doesNotMatch(line, /채웠/)
+    assert.match(override(r)?.reason ?? "", /Orca 경보의 초기화 시각/)
   })
 
   test("limit-clear codex 를 부른 뒤에는 앞서 본 크레딧 소진을 풀고 Codex 로 띄운다", async () => {

@@ -8,10 +8,15 @@ import { machineDir } from "../machine/machine.ts"
 
 const fileOf = () => join(machineDir(), "worker-limited.json")
 // dispatches 는 그 제공자로 한도에 걸린 것을 orch 가 본 dispatch 다. 이 기록이 있는 동안 그 dispatch 의 Orca 멈춤 경보는 질문이 아니다(lib/coordinator/questions.ts)
-type Check = { run: string; provider: string; at: number; checkedAt?: number; claim?: { id: string; at: number }; dispatches?: string[] }
+// until 은 그 dispatch 의 Orca 경보가 알린 초기화 시각이다. 그때까지 확인 알림을 미룬다. 저절로 풀지는 않는다
+type Check = { run: string; provider: string; at: number; until?: number; checkedAt?: number; claim?: { id: string; at: number }; dispatches?: string[] }
 type Limited = { at: number; checks?: Record<string, Check> }
 export const LIMIT_CHECK_MS = 60 * 60_000
 export const LIMIT_CHECK_TTL_MS = 24 * LIMIT_CHECK_MS
+// 한도 창은 길어야 일주일이다. 이보다 먼 시각은 잘못 읽은 것으로 보고 적지 않는다
+const UNTIL_MAX_MS = 8 * LIMIT_CHECK_TTL_MS
+// 초기화 시각을 알면 그 시각부터 24시간을 센다
+const expired = (check: Check, now: number) => now - Math.max(check.at, check.until ?? 0) >= LIMIT_CHECK_TTL_MS
 function readLimited(): Limited | null {
   try {
     const value = JSON.parse(readFileSync(fileOf(), "utf8"))
@@ -59,11 +64,12 @@ export function notifyLimitChecks(runs: string[], now: number, notify: (check: C
         const value = readLimited()
         const check = value?.checks?.[key]
         if (!value || !check) return null
-        if (now - check.at >= LIMIT_CHECK_TTL_MS) {
+        if (expired(check, now)) {
           delete value.checks![key]
           saveLimited(value, lock)
           return null
         }
+        if (check.until && now < check.until) return null
         if (!runs.includes(check.run) || now - (check.checkedAt ?? check.at) < LIMIT_CHECK_MS) return null
         // 잠금 안에서는 전송 예약만 한다. 프로세스가 사라져도 기한 뒤 다시 시도한다.
         if (check.claim && now - check.claim.at < 180_000) return null
@@ -116,17 +122,37 @@ export function addLimitedDispatch(run: string, provider: string, dispatch: stri
   })
 }
 
-// 이 Run 에서 한도 기록이 살아 있는 dispatch. limit-clear 로 지웠거나 24시간이 지난 기록은 뺀다.
+// Orca 경보가 알린 초기화 시각을 그 dispatch 의 한도 기록에 적는다. 기록이 없으면(limit-clear 나 만료) 새로 만들지 않는다
+export function recordLimitReset(run: string, dispatch: string, until: number, now: number): void {
+  if (until <= now || until > now + UNTIL_MAX_MS) return
+  const stale = (check: Check) => check.run === run && check.dispatches?.includes(dispatch) && (check.until ?? 0) < until
+  if (!Object.values(readLimited()?.checks ?? {}).some(stale)) return
+  withFileLock(fileOf(), (lock) => {
+    const value = readLimited()
+    const checks = Object.values(value?.checks ?? {}).filter(stale)
+    if (!value || !checks.length) return
+    for (const check of checks) check.until = until
+    saveLimited(value, lock)
+  })
+}
+
+// 그 제공자의 한도 기록 가운데 Orca 경보가 알린 가장 늦은 초기화 시각. 지났거나 모르면 null 이다
+export function limitResetAt(provider: string, now: number): number | null {
+  const times = Object.values(readLimited()?.checks ?? {}).flatMap((check) => (check.provider === provider && check.until && check.until > now ? [check.until] : []))
+  return times.length ? Math.max(...times) : null
+}
+
+// 이 Run 에서 한도 기록이 살아 있는 dispatch. limit-clear 로 지웠거나 만료된(expired) 기록은 뺀다.
 export function limitedDispatches(run: string, now: number): Set<string> {
   const found = new Set<string>()
   for (const check of Object.values(readLimited()?.checks ?? {})) {
-    if (check.run !== run || now - check.at >= LIMIT_CHECK_TTL_MS || !Array.isArray(check.dispatches)) continue
+    if (check.run !== run || expired(check, now) || !Array.isArray(check.dispatches)) continue
     for (const dispatch of check.dispatches) if (typeof dispatch === "string" && dispatch) found.add(dispatch)
   }
   return found
 }
 
-// 이 Run 에서 한도 기록이 살아 있는 제공자. 다시 띄우기가 앞서 걸린 제공자로 되돌아가지 않는 데 쓴다. 풀리는 조건은 limitedDispatches 와 같다.
+// 이 Run 에서 한도 기록이 살아 있는 제공자. 다시 띄우기가 앞서 걸린 제공자로 되돌아가지 않는 데 쓴다. limit-clear 로 지웠거나 한도를 본 지 24시간이 지나면 뺀다. 초기화 시각은 확인하지 못한 값이라 이 기간을 늘리지 않는다.
 export function limitedProviders(run: string, now: number): string[] {
   return Object.values(readLimited()?.checks ?? {})
     .filter((check) => check.run === run && now - check.at < LIMIT_CHECK_TTL_MS)

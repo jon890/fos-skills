@@ -58,7 +58,7 @@
 //        Grok 이 소진되면 지시서 행의 후보를, Codex 나 Claude 가 소진되면 한도 표에 적힌 대응을 순서대로 본다. 본 후보도 소진이면 그 후보의 대응까지 이어서 본다.
 //        지시서가 spec 단계를 맡으면 Grok 은 다른 후보를 모두 본 뒤에만 고른다(사용자 결정 2026-12-17).
 //        --limited-provider 는 relaunch-worker 가 실행 중 한도에 걸린 제공자를 넘기는 값이다. 한도 기록에 아직 보이지 않아도 이번 띄우기에서 소진으로 본다.
-//        풀리는 시각을 모르는 소진(Codex 크레딧)이면 `USAGE-DEPLETED <제공자> <푸는 방법>` 한 줄을 낸다.
+//        풀리는 시각을 모르는 소진(Codex 크레딧)이면 `USAGE-DEPLETED <제공자> <푸는 방법>` 한 줄을 낸다. Orca 경보가 초기화 시각을 알렸으면 그 시각을 함께 보인다.
 //        행 후보로 바꿀 때 effort 는 그 후보 칸의 값이다. 한도로 Grok 이 정해졌는데 지시서 본문에 결제나 잠금 낱말이 있으면 경고 한 줄을 낸다(멈추지 않는다).
 //        모든 후보가 소진됐으면 워크트리와 Task 를 만들기 전에 초기화 시각을 안내하고 멈춘다. 자료가 없으면 USAGE-UNKNOWN 을 내고 이용을 허용한다.
 //        직접 고른 모델(후보 밖:)에도 한도 검사를 한다. 세대 고정 규칙은 원래 모델에만 적용한다.
@@ -265,6 +265,7 @@ import { latestTerminal, launchHistory, recordHistory, specCounts } from "../lib
 import { candidateOverrideOf, modelPolicies, pinnedSelection, riskyWord, routingPin, selectionVerdict } from "../lib/spec/selection.ts"
 import { limitRowOf, readSelectionTable } from "../lib/accounts/limit-table.ts"
 import { launchLimits, type LimitReading } from "../lib/accounts/launch-limits.ts"
+import { limitResetAt } from "../lib/worker/worker-limited.ts"
 import { isPolicyCandidate, readRoutingSnapshot, snapshotTop } from "../lib/usage/routing-snapshot.ts"
 import type { PolicyCandidate } from "../lib/usage/routing-snapshot.ts"
 import { normalizePolicyCandidate } from "../lib/usage/routing-policy.ts"
@@ -1070,19 +1071,22 @@ export function decideSettings(
     rest,
     ({ agent, model }) => {
       if ((agent !== "codex" && agent !== "claude" && agent !== "grok") || !model) return { windows: [] }
-      const evidence = usage.read(agent, model)
+      const found = usage.read(agent, model)
+      const alertedAt = found.windows.some((window) => window.resetsAt === null) || opts.limitedProviders?.includes(agent) ? alertedReset(agent, now) : undefined
+      const evidence = alertedAt ? { ...found, windows: found.windows.map((window) => (window.resetsAt === null ? { ...window, alertedAt } : window)) } : found
+      const when = alertedAt ? `Orca 경보의 초기화 시각은 ${new Date(alertedAt).toISOString()} 다.` : "풀리는 시각을 모른다."
       if (!depleted.has(agent) && evidence.windows.some((window) => window.resetsAt === null)) {
-        notices.push(`USAGE-DEPLETED ${agent} 풀리는 시각을 모른다. 다시 채웠으면 ${orchWord()} worker limit-clear ${agent} 로 푼다. 정상 한도가 적힌 새 기록이 생겨도 풀린다`)
+        notices.push(`USAGE-DEPLETED ${agent} ${when} 한도가 풀린 것을 확인했으면 ${orchWord()} worker limit-clear ${agent} 로 푼다. 정상 한도가 적힌 새 기록이 생겨도 풀린다`)
         depleted.add(agent)
       }
       // 실행 중 한도에 걸린 제공자다. 한도 기록이 시각까지 알면 그 값을 쓰고, 모르면 이번 띄우기에서만 소진으로 본다
       if (opts.limitedProviders?.includes(agent)) {
         if (exhaustedWindows(evidence.windows, now).length) return evidence
         if (!depleted.has(agent)) {
-          notices.push(`USAGE-DEPLETED ${agent} 이 Run 의 worker 가 실행 중 한도에 걸렸다. 풀렸으면 ${orchWord()} worker limit-clear ${agent} 로 푼다`)
+          notices.push(`USAGE-DEPLETED ${agent} 이 Run 의 worker 가 실행 중 한도에 걸렸다. ${when} 한도가 풀린 것을 확인했으면 ${orchWord()} worker limit-clear ${agent} 로 푼다`)
           depleted.add(agent)
         }
-        return { windows: [{ label: "실행 중 한도", used: null, resetsAt: null, reached: true }] }
+        return { windows: [{ label: "실행 중 한도", used: null, resetsAt: null, reached: true, ...(alertedAt ? { alertedAt } : {}) }] }
       }
       if (evidence.unknown && !unknown.has(agent)) {
         notices.push(`USAGE-UNKNOWN ${agent} ${evidence.unknown}`)
@@ -1149,6 +1153,15 @@ function generationOf({ agent, model, effort }: Candidate, worker?: WorkerHome):
   if (agent !== "codex") return null
   const list = readCodexModels(undefined, worker)
   return list.failure === null ? codexGeneration(model, effort, list.models) : null
+}
+
+// Orca 경보가 알린 초기화 시각. 안내에만 쓰므로 기록을 읽지 못하면 모르는 것으로 본다
+function alertedReset(agent: string, now: number): number | undefined {
+  try {
+    return limitResetAt(agent, now) ?? undefined
+  } catch {
+    return undefined
+  }
 }
 
 function isDir(target: string): boolean {
