@@ -3,15 +3,17 @@
 
 import { alive } from "../process.ts"
 import { createHash, randomUUID } from "node:crypto"
-import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { orchDir } from "../paths.ts"
 import type { RunResult } from "../proc.ts"
 import { runDeadlineLeft } from "../proc.ts"
 import { isObject } from "../../core/json.ts"
 import { ghCaller } from "./gh-caller.ts"
-import { activeMark, exemptFromMark, headerResetAt, headerResource, markUntil, rateLimitedLine, rateLimitedResult, rateLimitOutput, readMarks, recordMark } from "./gh-rate-limit.ts"
+import { activeMark, exemptFromMark, headerResetAt, headerResource, machineGhDir, markUntil, rateLimitedLine, rateLimitedResult, rateLimitOutput, readMarks, recordMark } from "./gh-rate-limit.ts"
 import type { RateLimitedResult } from "./gh-rate-limit.ts"
+import { readScopes, writeScopes } from "./gh-scope.ts"
 
 function digest(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex")
@@ -100,15 +102,12 @@ export function queuePollSeconds(attempt: number, min = 60, max = 300, expectedL
   return Math.min(backoff, Math.max(min, expectedLeft))
 }
 
-// fetched 는 응답을 받으려고 gh 를 실행하기 시작한 시각(ms)이다
-type Entry = { expires: number; fetched?: number; generation: string; result: RunResult }
+// fetched 는 응답을 받으려고 gh 를 실행하기 시작한 시각(ms)이다. scopes 는 이 조회가 기대는 범위의 표시다(gh-scope.ts)
+type Scopes = Record<string, string>
+type Entry = { expires: number; fetched?: number; generation: string; scopes?: Scopes; result: RunResult }
 const roots = new Map<string, string>()
 
-// 저장소의 gh 상태 폴더(orch 작업 폴더의 state/gh). 캐시, 기록, 한도 표시가 함께 쓴다
-export function ghStateRoot(repo: string): string {
-  return cacheRoot(repo)
-}
-
+// 저장소의 gh 상태 폴더(orch 작업 폴더의 state/gh). 캐시와 기록을 둔다
 function cacheRoot(repo: string): string {
   const key = JSON.stringify([repo, process.env.ORCH_DIR])
   let root = roots.get(key)
@@ -129,13 +128,58 @@ function generation(root: string): string {
 
 function invalidate(root: string): void {
   try {
-    const temporary = join(root, `generation.${randomUUID()}.tmp`)
-    writeFileSync(temporary, randomUUID(), { mode: 0o600 })
-    renameSync(temporary, join(root, "generation"))
+    writeFileAtomic(join(root, "generation"), randomUUID(), { mode: 0o600 })
   } catch {
     /* 캐시 폴더를 쓸 수 없어도 호출 결과를 유지한다. */
   }
 }
+
+const scopeFile = (root: string, name: string) => join(root, "cache", `scope-${name}`)
+
+// 범위마다 지금 표시. 좁은 쓰기가 없었으면 빈 글이다
+function scopeStamps(root: string, names: readonly string[]): Scopes {
+  return Object.fromEntries(
+    names.map((name) => {
+      try {
+        return [name, readFileSync(scopeFile(root, name), "utf8")]
+      } catch {
+        return [name, ""]
+      }
+    }),
+  )
+}
+
+// 쓰기가 바꾸는 범위의 표시를 바꾼다. 하나라도 못 바꾸면 모두 비운다
+function invalidateScopes(root: string, names: readonly string[]): void {
+  try {
+    for (const name of names) writeFileAtomic(scopeFile(root, name), randomUUID(), { mode: 0o600 })
+  } catch {
+    invalidate(root)
+  }
+  removeStaleEntries(root)
+}
+
+// 표시가 달라졌거나 만료돼 쓸 수 없게 된 캐시 파일을 지운다. 표시를 모르는 옛 버전이 읽지 않게 하려는 것이다.
+// scopes 가 없는 파일은 옛 버전이 적은 것이라 무엇의 응답인지 알 수 없어 함께 지운다
+function removeStaleEntries(root: string): void {
+  const dir = join(root, "cache")
+  try {
+    for (const name of readdirSync(dir)) {
+      if (!name.endsWith(".json")) continue
+      try {
+        const { scopes, expires }: Partial<Entry> = JSON.parse(readFileSync(join(dir, name), "utf8"))
+        if (scopes && Number(expires) > Date.now() && sameStamps(scopes, scopeStamps(root, Object.keys(scopes)))) continue
+      } catch {
+        /* 깨진 파일도 지운다. */
+      }
+      rmSync(join(dir, name), { force: true })
+    }
+  } catch {
+    /* 캐시 폴더를 읽을 수 없으면 남긴다. 이 버전은 표시로 알아본다. */
+  }
+}
+
+const sameStamps = (entry: Scopes | undefined, now: Scopes) => Object.entries(now).every(([name, stamp]) => (entry?.[name] ?? "") === stamp)
 
 export type BudgetOptions = {
   lockWaitMs?: number
@@ -147,15 +191,16 @@ export type BudgetOptions = {
   prHistory?: boolean
   // 이 시각(ms) 뒤에 받은 응답만 캐시로 쓴다. 틱 안의 캐시를 끈 열린 PR 조회가 그 틱에 받은 공유 목록만 쓰게 한다(lib/github/gh-open-prs.ts)
   freshSince?: number
-  // 한도 초과 공유 표시(lib/github/gh-rate-limit.ts)의 키. account 는 accountKey, host 는 API 호스트 이름이다.
+  // 한도 초과 공유 표시(lib/github/gh-rate-limit.ts)의 키. account 는 accountKey(저장소 파일), machineAccount 는 machineAccountKey(머신 폴더), host 는 API 호스트 이름이다.
   // resetLookup 은 오류에 초기화 시각이 없을 때 자원의 초기화 시각을 읽는다(`gh api rate_limit`). 주지 않으면 표시를 읽지도 쓰지도 않는다
-  limit?: { account: string; host: string; resource: string; resetLookup?: (resource: string) => number | undefined }
+  limit?: { account: string; machineAccount: string; host: string; resource: string; resetLookup?: (resource: string) => number | undefined }
 }
 
-// 캐시 파일 한 개를 응답으로 쓸 수 있는가. 세대가 같고 만료 전이며, freshSince 를 주면 그 시각 뒤에 실행을 시작한 응답이어야 한다.
+// 캐시 파일 한 개를 응답으로 쓸 수 있는가. 세대와 범위 표시(scopes)가 같고 만료 전이며, freshSince 를 주면 그 시각 뒤에 실행을 시작한 응답이어야 한다.
 // fetched 가 없는 옛 파일은 freshSince 를 채우지 못한다
-export function entryUsable(entry: Partial<Entry>, epoch: string, now: number, freshSince?: number): boolean {
+export function entryUsable(entry: Partial<Entry>, epoch: string, now: number, freshSince?: number, scopes: Scopes = {}): boolean {
   if (entry.generation !== epoch || typeof entry.expires !== "number" || entry.expires <= now) return false
+  if (!sameStamps(entry.scopes, scopes)) return false
   if (!entry.result || typeof entry.result.stdout !== "string" || typeof entry.result.code !== "number") return false
   return freshSince === undefined || (typeof entry.fetched === "number" && entry.fetched >= freshSince)
 }
@@ -186,6 +231,8 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
   const limit = options.limit && process.env.ORCH_GH_CACHE !== "0" && !exemptFromMark(args) ? options.limit : undefined
   let limited = false
   const writable = !readOnly(args)
+  // 쓰기가 바꾸는 범위. null 이면 저장소 캐시를 모두 비운다
+  const touched = writable ? writeScopes(args) : null
   const configuredTtl = process.env.ORCH_GH_CACHE_TTL_SECONDS
   const disabled = options.passthrough || process.env.ORCH_GH_CACHE === "0" || (configuredTtl !== undefined && Number(configuredTtl) === 0)
   const ttl = disabled || writable ? 0 : options.cacheKey && options.ttlSeconds ? 60 : readTtl(args)
@@ -197,6 +244,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
   let hit = false
   let result: RateLimitedResult
   let epoch = ""
+  let scopes: Scopes = {}
   try {
     mkdirSync(join(root, "cache"), { recursive: true, mode: 0o700 })
     const deadline = Date.now() + Math.min(options.lockWaitMs ?? 65_000, runDeadlineLeft() ?? Infinity)
@@ -225,10 +273,11 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
   }
   try {
     epoch = generation(root)
+    if (ttl > 0) scopes = scopeStamps(root, readScopes(args))
     if (locked && ttl > 0 && !options.refresh) {
       try {
         const entry: Entry = JSON.parse(readFileSync(file, "utf8"))
-        if (entryUsable(entry, epoch, Date.now(), options.freshSince)) {
+        if (entryUsable(entry, epoch, Date.now(), options.freshSince, scopes)) {
           hit = true
           return (result = entry.result)
         }
@@ -237,13 +286,14 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
       }
     }
     // 실행하지 않을 쓰기는 캐시를 비우지 않는다. 비우면 표시가 풀릴 때까지 캐시로 답하던 조회까지 실패한다
-    const mark = limit ? activeMark(readMarks(root), limit.account, limit.host, limit.resource, Date.now()) : null
+    const mark = limit ? sharedMark(root, limit) : null
     if (mark) {
       limited = true
       return (result = rateLimitedResult(mark))
     }
-    // 쓰기 실패도 서버에서 반영됐을 수 있다. 저장소 전체를 비워 PR 목록과 run 조회도 무효화한다.
-    if (writable) {
+    // 쓰기 실패도 서버에서 반영됐을 수 있어 실행하기 전에 비운다. 무엇을 바꾸는지 모르면 저장소 전체를 비운다.
+    if (touched) invalidateScopes(root, touched)
+    else if (writable) {
       invalidate(root)
       try {
         rmSync(join(root, "cache"), { recursive: true, force: true })
@@ -259,9 +309,9 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
       try {
         const seconds = options.ttlSeconds?.(result) ?? readTtl(args, result, options.prHistory)
         if (seconds <= 0) return result
-        const temporary = `${file}.${randomUUID()}.tmp`
-        writeFileSync(temporary, JSON.stringify({ expires: Date.now() + seconds * 1000, fetched, generation: epoch, result }), { mode: 0o600 })
-        renameSync(temporary, file)
+        // 읽는 동안 이 조회가 기대는 범위가 바뀌었으면 옛 응답일 수 있어 남기지 않는다
+        if (!sameStamps(scopes, scopeStamps(root, Object.keys(scopes)))) return result
+        writeFileAtomic(file, JSON.stringify({ expires: Date.now() + seconds * 1000, fetched, generation: epoch, scopes, result }), { mode: 0o600 })
       } catch {
         /* 캐시 저장 실패는 호출 성공을 바꾸지 않는다. */
       }
@@ -269,7 +319,10 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
     return result
   } finally {
     // 쓰기가 끝나기 전에 시작한 읽기도 다음 호출에서 다시 조회하게 한다.
-    if (!hit && !limited && writable) invalidate(root)
+    if (!hit && !limited && writable) {
+      if (touched) invalidateScopes(root, touched)
+      else invalidate(root)
+    }
     if (locked) {
       try {
         rmSync(lock, { recursive: true, force: true })
@@ -301,6 +354,13 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
   }
 }
 
+// 이 머신과 이 저장소의 표시 가운데 걸리는 것. 저장소 표시에 machineAccount 가 있으면 그 값도 같아야 한다(gh auth switch 뒤의 다른 계정을 막지 않는다)
+function sharedMark(root: string, limit: NonNullable<BudgetOptions["limit"]>) {
+  const now = Date.now()
+  const local = readMarks(root).filter((mark) => mark.machineAccount === undefined || mark.machineAccount === limit.machineAccount)
+  return activeMark(readMarks(machineGhDir()), limit.machineAccount, limit.host, limit.resource, now) ?? activeMark(local, limit.account, limit.host, limit.resource, now)
+}
+
 // 한도 초과로 끝난 호출이면 초기화 시각을 표시에 적고, 결과 첫 줄에 `RATE-LIMITED <시각>` 을 붙여 부른 쪽이 다시 시도할 시각을 알게 한다
 function markRateLimit(root: string, limit: NonNullable<BudgetOptions["limit"]>, result: RunResult): RateLimitedResult {
   const text = `${result.stderr}\n${result.stdout}`
@@ -308,6 +368,9 @@ function markRateLimit(root: string, limit: NonNullable<BudgetOptions["limit"]>,
   const now = Date.now()
   const resource = headerResource(text) ?? limit.resource
   const until = markUntil(headerResetAt(text, now) ?? limit.resetLookup?.(resource), now)
-  recordMark(root, { account: limit.account, host: limit.host, resource, until, at: now }, now)
+  const mark = { account: limit.account, host: limit.host, resource, until, at: now }
+  recordMark(machineGhDir(), { ...mark, account: limit.machineAccount }, now)
+  // 저장소 파일만 읽는 옛 버전의 프로세스도 같은 시각까지 쉬게 한다
+  recordMark(root, { ...mark, machineAccount: limit.machineAccount }, now)
   return { ...result, stderr: `${rateLimitedLine(until)}\n${result.stderr}`, rateLimitedUntil: until }
 }

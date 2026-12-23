@@ -62,7 +62,7 @@ test("서로 다른 워크트리에서 일반 목록과 head 및 base 조회를 
     assert.equal(done.code, 0, done.stderr)
   }
   const fake: Fake = { calls: [], mem, answer: () => JSON.stringify([row(3, "fix", "main"), row(2, "feature", "release"), row(1, "feature", "main")]) }
-  const env = { ORCH_DIR: undefined, ORCH_GH_CACHE: "1", ORCH_GH_CACHE_TTL_SECONDS: undefined }
+  const env = { ORCH_DIR: undefined, ORCH_MACHINE_DIR: join(repo, "machine"), ORCH_GH_CACHE: "1", ORCH_GH_CACHE_TTL_SECONDS: undefined }
   const actual = [
     await invoke(fake, repo, env, ["pr", "list", "--state", "open", "--limit", "2", "--json", "number,title"]),
     await invoke(fake, worktree, env, ["pr", "list", "--head", "feature", "--limit", "1", "--json", "number"]),
@@ -102,7 +102,7 @@ test("열린 PR 목록 한도 밖의 head 는 직접 찾고 판정 조회는 공
       return plainAnswer
     },
   }
-  const env = { ORCH_DIR: join(repo, ".orch"), ORCH_GH_CACHE: "1", ORCH_GH_CACHE_TTL_SECONDS: undefined }
+  const env = { ORCH_DIR: join(repo, ".orch"), ORCH_MACHINE_DIR: join(repo, "machine"), ORCH_GH_CACHE: "1", ORCH_GH_CACHE_TTL_SECONDS: undefined }
   const filtered = ["pr", "list", "--head", "feature", "--json", "number"]
   const plain = ["pr", "list", "--json", "number"]
   assert.deepEqual(await invoke(fake, repo, env, filtered), { ok: true, data: [{ number: 41 }] })
@@ -146,7 +146,7 @@ test("틱 안에서 캐시를 끈 열린 PR 조회 여럿은 틱 시작 뒤에 �
     calls: [],
     answer: (args) => (args.includes(fields) ? JSON.stringify([row(2, "feature", "main"), row(1, "fix", "feature")]) : '[{"number":99}]'),
   }
-  const env = { ORCH_DIR: join(repo, ".orch"), ORCH_GH_CACHE: "1", ORCH_GH_CACHE_TTL_SECONDS: undefined }
+  const env = { ORCH_DIR: join(repo, ".orch"), ORCH_MACHINE_DIR: join(repo, "machine"), ORCH_GH_CACHE: "1", ORCH_GH_CACHE_TTL_SECONDS: undefined }
   const heads = ["pr", "list", "--state", "open", "--limit", "1000", "--json", "baseRefName,headRefName"]
   const numbers = ["pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefName"]
   const merged = ["pr", "list", "--state", "merged", "--head", "feature", "--json", "number"]

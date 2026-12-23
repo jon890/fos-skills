@@ -57,7 +57,7 @@ function fixture(t: TestContext) {
   const run = (query: string, extra: Record<string, string | undefined> = {}, cwd = dir) => {
     let stdout = "",
       stderr = ""
-    const env = { ...GH_ENV, ORCH_DIR: join(dir, ".orch"), ...extra }
+    const env = { ...GH_ENV, ORCH_DIR: join(dir, ".orch"), ORCH_MACHINE_DIR: join(dir, "machine"), ...extra }
     const code = withEnv(env, () =>
       withRun(runner, () =>
         main(query === "" ? [] : [query], {
@@ -94,7 +94,7 @@ test("같은 저장소의 세션과 워크트리가 orch 캐시를 나누고, �
   assert.deepEqual(one, two)
   assert.deepEqual(two, three)
   assert.equal(f.calls.length, 1)
-  const ordinary = withEnv({ ...GH_ENV, ORCH_DIR: join(f.dir, ".orch") }, () =>
+  const ordinary = withEnv({ ...GH_ENV, ORCH_DIR: join(f.dir, ".orch"), ORCH_MACHINE_DIR: join(f.dir, "machine") }, () =>
     withRun(
       (argv) => {
         if (argv[0] === "gh") f.calls.push(argv)

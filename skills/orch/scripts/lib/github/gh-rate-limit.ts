@@ -1,4 +1,5 @@
-// GitHub API 한도 초과를 같은 저장소의 orch 프로세스끼리 나눠 아는 표시(state/gh/rate-limit.json)다.
+// GitHub API 한도 초과를 이 머신의 orch 프로세스끼리 나눠 아는 표시(머신 폴더의 github/rate-limit.json)다. 한도는 계정마다 하나라 저장소를 나누지 않는다.
+// 저장소의 state/gh/rate-limit.json 에도 같은 표시를 적고 둘 다 읽는다. 저장소 파일만 아는 옛 버전과 함께 돌 수 있어서다.
 // 한 호출이 한도 초과로 실패하면 인증 주체(account), 호스트, 자원(graphql, core, search)마다 초기화 시각을 적는다.
 // 인증 주체는 인증 환경 변수의 해시(accountKey)라 토큰 원문을 적지 않는다. 다른 계정으로 바꾸면 그 계정은 표시에 걸리지 않는다. 그 시각까지 같은 호스트와 자원의 gh 호출은
 // 실행하지 않고 `RATE-LIMITED <초기화 시각>` 으로 바로 실패한다. 한도가 바닥난 뒤에도 루프, 머지 큐, 예약이 계속 불러 한도가 풀리자마자
@@ -8,18 +9,20 @@
 // `ORCH_GH_CACHE=0` 이면 캐시와 함께 이 표시도 쓰지 않는다. 테스트가 가짜 한도 오류로 실제 저장소에 표시를 남기지 않게 하려는 것이다.
 // 판정은 순수 함수이고 파일 읽기와 쓰기만 readMarks, recordMark 가 한다. 쓰는 곳은 lib/github/gh-budget.ts 의 budgetGh 다.
 //
-// 남은 한도로 늦추기(state/gh/budget.json): 한도가 바닥나기 전에 자동 대기의 조회 간격을 늘린다. budgetSlowdown 이 남은 비율로
+// 남은 한도로 늦추기(머신 폴더의 github/budget.json): 한도가 바닥나기 전에 자동 대기의 조회 간격을 늘린다. budgetSlowdown 이 남은 비율로
 // 배수를 정한다(SLOWDOWN 표, 50% 미만 2배, 20% 미만 4배). 초기화 시각이 지났거나 값을 읽지 못하면 1 이다.
 // 남은 한도는 `gh api rate_limit` 응답의 자원별 remaining, limit, reset 이고, 인증 주체와 호스트마다 BUDGET_SHARE_MS 동안
-// 같은 저장소의 orch 프로세스가 나눠 쓴다(readBudget, recordBudget). 읽는 곳은 lib/github/gh.ts 의 ghBudgetSlowdown 이다.
+// 이 머신의 orch 프로세스가 저장소와 상관없이 나눠 쓴다(readBudget, recordBudget). 읽는 곳은 lib/github/gh.ts 의 ghBudgetSlowdown 이다.
 //
 // `rate_limit` 은 실제 사용량보다 많이 남았다고 답할 때가 있다(2026-12-23 실측: 같은 시점에 rate_limit 4,620, `api user` 헤더 3,115.
 // 바닥난 때에는 rate_limit 4,177, 헤더 0). rate_limit 응답 자체의 헤더도 같은 값이라, 자원마다 실제 조회 한 번(`api -i`)의
-// X-RateLimit-* 헤더를 함께 읽고 남은 수가 적은 쪽을 믿는다(leastRemaining). 이 조회는 한도를 1 쓰므로 HEADER_SHARE_MS 동안 나눠 쓴다(state/gh/budget-headers.json)
+// X-RateLimit-* 헤더를 함께 읽고 남은 수가 적은 쪽을 믿는다(leastRemaining). 이 조회는 한도를 1 쓰므로 HEADER_SHARE_MS 동안 나눠 쓴다(머신 폴더의 github/budget-headers.json)
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { createHash, randomUUID } from "node:crypto"
+import { mkdirSync, readFileSync, statSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { homedir } from "node:os"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import type { RunResult } from "../proc.ts"
 import { isObject } from "../../core/json.ts"
 
@@ -27,13 +30,38 @@ export const UNKNOWN_RESET_MS = 60_000
 export const MAX_MARK_MS = 3_600_000
 export const RATE_LIMITED = "RATE-LIMITED"
 
-export type RateLimitMark = { account: string; host: string; resource: string; until: number; at: number }
+// 한도 기록을 두는 머신 폴더. 루트는 lib/machine/machine.ts 의 machineDir 과 같다. github 폴더는 다른 lib 폴더를 import 하지 않아 여기서 만든다
+export function machineGhDir(): string {
+  return join(process.env.ORCH_MACHINE_DIR || join(homedir(), ".cache", "orch"), "github")
+}
 
-// 인증 주체 식별자. gh 가 쓰는 인증 환경 변수의 해시 앞 16자다. 모두 비면 기본 로그인(gh auth)의 같은 값이다
+// machineAccount 는 저장소 파일에만 있다. 옛 버전이 적은 표시에는 없고, 옛 버전은 이 칸을 보지 않는다
+export type RateLimitMark = { account: string; machineAccount?: string; host: string; resource: string; until: number; at: number }
+
+// 인증 주체 식별자. gh 가 쓰는 인증 환경 변수의 해시 앞 16자다. 모두 비면 기본 로그인(gh auth)의 같은 값이다.
+// 저장소의 표시 파일이 쓴다. 옛 버전과 같은 값이어야 서로의 표시를 알아본다
 export function accountKey(env: NodeJS.ProcessEnv): string {
   const values = ["GH_CONFIG_DIR", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"].map((name) => env[name] ?? null)
   return createHash("sha256").update(JSON.stringify(values)).digest("hex").slice(0, 16)
 }
+
+// 머신 폴더의 기록에 쓰는 인증 주체 식별자. 환경 변수가 같아도 `gh auth switch` 로 기본 로그인을 바꾸면 달라야 다른 계정을 막지 않는다.
+// gh 로그인 파일(hosts.yml)에는 토큰이 있을 수 있어 읽지 않고, 위치와 고친 시각만 해시에 넣는다. 같은 계정으로 다시 로그인해도 값이 바뀌지만
+// 표시와 남은 한도를 한 번 더 읽을 뿐이다
+export function machineAccountKey(env: NodeJS.ProcessEnv): string {
+  const dir = env.GH_CONFIG_DIR || join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "gh")
+  let changed: number | null = null
+  try {
+    changed = statSync(join(dir, "hosts.yml")).mtimeMs
+  } catch {
+    /* 파일이 없거나 볼 수 없으면 환경 변수와 위치로만 구분한다. */
+  }
+  return createHash("sha256")
+    .update(JSON.stringify([accountKey(env), dir, changed]))
+    .digest("hex")
+    .slice(0, 16)
+}
+
 export type RateLimitedResult = RunResult & { rateLimitedUntil?: number }
 
 // 한도 초과 응답인지. 아니면 null 이다
@@ -133,9 +161,7 @@ export function readMarks(root: string): RateLimitMark[] {
 export function recordMark(root: string, mark: RateLimitMark, now: number): void {
   try {
     mkdirSync(root, { recursive: true, mode: 0o700 })
-    const temporary = join(root, `${FILE}.${randomUUID()}.tmp`)
-    writeFileSync(temporary, JSON.stringify(mergeMarks(readMarks(root), mark, now)) + "\n", { mode: 0o600 })
-    renameSync(temporary, join(root, FILE))
+    writeFileAtomic(join(root, FILE), JSON.stringify(mergeMarks(readMarks(root), mark, now)) + "\n", { mode: 0o600 })
   } catch {
     /* 표시를 못 적어도 호출 결과는 그대로 돌려준다. */
   }
@@ -225,9 +251,7 @@ export function recordBudget(root: string, account: string, host: string, resour
     mkdirSync(root, { recursive: true, mode: 0o700 })
     const key = host.toLowerCase()
     const shares = readShares(root, kind.file).filter((share) => now - share.at < kind.ms && !(share.account === account && share.host === key))
-    const temporary = join(root, `${kind.file}.${randomUUID()}.tmp`)
-    writeFileSync(temporary, JSON.stringify([...shares, { account, host: key, at: now, resources }]) + "\n", { mode: 0o600 })
-    renameSync(temporary, join(root, kind.file))
+    writeFileAtomic(join(root, kind.file), JSON.stringify([...shares, { account, host: key, at: now, resources }]) + "\n", { mode: 0o600 })
   } catch {
     /* 공유 파일을 못 적으면 다음 호출이 다시 읽는다. */
   }

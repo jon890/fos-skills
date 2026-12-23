@@ -26,6 +26,7 @@ const ALLOWED: Record<string, string> = {
   "lib/github/gh-call.ts": "포트 아래 gh() 한 벌",
   "lib/github/gh-budget.ts": "포트 아래 gh() 한 벌",
   "lib/github/gh-port.ts": "포트의 gh 구현",
+  "lib/github/gh-rate-limit.ts": "gh 설정 폴더의 이름이다. 실행 파일이 아니다",
 }
 const FORBIDDEN = new Set(["gh", "ghJson", "ghBin"])
 

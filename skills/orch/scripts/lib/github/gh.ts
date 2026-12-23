@@ -15,9 +15,8 @@ import { readKeys } from "../../core/config-zone.ts"
 import type { RunResult } from "../proc.ts"
 import { run } from "../proc.ts"
 import { apiHostname, GhRateLimit, remoteHost } from "./gh-call.ts"
-import { ghStateRoot } from "./gh-budget.ts"
 import type { BudgetResources, Slowdown } from "./gh-rate-limit.ts"
-import { accountKey, BUDGET_RESOURCES, HEADER_SHARE, leastRemaining, readBudget, recordBudget, resourcesSlowdown } from "./gh-rate-limit.ts"
+import { BUDGET_RESOURCES, HEADER_SHARE, leastRemaining, machineAccountKey, machineGhDir, readBudget, recordBudget, resourcesSlowdown } from "./gh-rate-limit.ts"
 import { failureText, github } from "./port.ts"
 import type { HeadRun } from "../../core/checks.ts"
 import { parseHeadRuns } from "../../core/checks.ts"
@@ -56,7 +55,7 @@ export function rateLimitReset(limit: GhRateLimit, cwd: string, now = Date.now()
 }
 
 // 남은 GitHub 한도로 정한 자동 대기 간격 배수(lib/github/gh-rate-limit.ts 의 「남은 한도로 늦추기」).
-// 같은 인증 주체와 호스트가 1분 안에 읽은 값이 있으면 그것을 쓰고, 없으면 한도를 쓰지 않는 `gh api rate_limit` 로 읽어 공유한다.
+// 이 머신에서 같은 인증 주체와 호스트가 1분 안에 읽은 값이 있으면 그것을 쓰고, 없으면 한도를 쓰지 않는 `gh api rate_limit` 로 읽어 공유한다.
 // 실제 조회의 응답 헤더도 함께 읽어 적은 쪽을 쓴다(lib/github/gh-rate-limit.ts).
 // ORCH_GH_CACHE=0 이면 한도 초과 표시처럼 읽지 않고, 둘 다 읽지 못하면 지금 간격(배수 1)이다
 export function ghBudgetSlowdown(cwd: string, now = Date.now()): Slowdown {
@@ -64,8 +63,8 @@ export function ghBudgetSlowdown(cwd: string, now = Date.now()): Slowdown {
   try {
     const origin = run(["git", "remote", "get-url", "origin"], { cwd }).stdout.trim()
     const host = apiHostname(process.env.GH_HOST || remoteHost(origin) || "github.com", cwd)
-    const root = ghStateRoot(cwd)
-    const account = accountKey(process.env)
+    const root = machineGhDir()
+    const account = machineAccountKey(process.env)
     let resources = readBudget(root, account, host, now)
     if (!resources) {
       try {

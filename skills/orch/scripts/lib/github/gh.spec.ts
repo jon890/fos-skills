@@ -14,7 +14,13 @@ import { withGitHub } from "./port.ts"
 
 let dir: string
 let fake: FakeBin
-const saved = { GH: process.env.GH, GH_HOST: process.env.GH_HOST, ORCH_DIR: process.env.ORCH_DIR, GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES }
+const saved = {
+  GH: process.env.GH,
+  GH_HOST: process.env.GH_HOST,
+  ORCH_DIR: process.env.ORCH_DIR,
+  ORCH_MACHINE_DIR: process.env.ORCH_MACHINE_DIR,
+  GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES,
+}
 const RULES = [
   { args: ["api", "user"], stdout: "octo\n" },
   { args: ["pr", "list"], stdout: JSON.stringify([{ number: 7 }]) },
@@ -31,6 +37,7 @@ before(() => {
   // ownAuthors 가 읽는 저장소는 git 밖 폴더라 주 checkout 이 그 폴더 자신이다. 임시 폴더 위의 git 저장소를 올라가 찾지 않게 막는다
   process.env.GIT_CEILING_DIRECTORIES = dir
   delete process.env.ORCH_DIR
+  process.env.ORCH_MACHINE_DIR = join(dir, "machine")
 })
 
 after(() => {

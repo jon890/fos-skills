@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -12,6 +12,7 @@ import {
   exemptFromMark,
   headerResetAt,
   headerResource,
+  machineAccountKey,
   markUntil,
   MAX_MARK_MS,
   mergeMarks,
@@ -101,6 +102,20 @@ test("인증 주체 식별자는 토큰이 다르면 다르고 토큰 원문을 
   assert.notEqual(one, accountKey({ GH_CONFIG_DIR: "/other" }))
   assert.equal(one, accountKey({ GH_TOKEN: "secret-one", PATH: "/bin" }))
   assert.doesNotMatch(one, /secret/)
+})
+
+test("머신 공유 식별자는 환경 변수가 같아도 gh 기본 로그인을 바꾸면 달라진다", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "gh-login-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const env = { GH_CONFIG_DIR: dir }
+  const hosts = join(dir, "hosts.yml")
+  writeFileSync(hosts, "github.com:\n  user: one\n")
+  utimesSync(hosts, 1000, 1000)
+  const one = machineAccountKey(env)
+  assert.equal(machineAccountKey({ ...env, PATH: "/bin" }), one)
+  utimesSync(hosts, 2000, 2000)
+  assert.notEqual(machineAccountKey(env), one, "gh auth switch 뒤에도 앞 계정의 표시를 쓴다")
+  assert.notEqual(machineAccountKey({}), machineAccountKey({ XDG_CONFIG_HOME: "/other" }), "로그인 정보를 다른 곳에서 읽으면 다른 주체다")
 })
 
 test("남은 한도가 50% 이상이면 지금 간격, 50% 미만이면 2배, 20% 미만이면 4배로 늘린다", () => {

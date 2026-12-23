@@ -96,7 +96,16 @@ test("코어와 가드가 gh 를 중복 기록하지 않고 가드의 쓰기도 
       else process.env.ORCH_GH_BUDGET_PARENT = saved
     }
   }
-  const env = { GH: SHIM.gh, ORCH_REAL_GH: REAL.gh, ORCH_REPO: tmp, ORCH_DIR: root, ORCH_GH_CACHE: "1", ORCH_GH_CACHE_TTL_SECONDS: undefined, ORCH_GH_BUDGET_PARENT: undefined }
+  const env = {
+    GH: SHIM.gh,
+    ORCH_REAL_GH: REAL.gh,
+    ORCH_REPO: tmp,
+    ORCH_DIR: root,
+    ORCH_MACHINE_DIR: join(root, "machine"),
+    ORCH_GH_CACHE: "1",
+    ORCH_GH_CACHE_TTL_SECONDS: undefined,
+    ORCH_GH_BUDGET_PARENT: undefined,
+  }
   const core = async () => {
     const result = await inProcess(() => (process.stdout.write(gh(["pr", "view", "7"], { cwd: tmp }).stdout), 0), { runner, env })
     assert.equal(result.code, 0, result.stderr)

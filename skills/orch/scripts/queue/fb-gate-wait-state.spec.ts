@@ -207,7 +207,11 @@ test("남은 GraphQL 한도가 20% 미만이면 CI 조회 간격을 4배로 늘�
   // 남은 한도 읽기는 한도 표시처럼 ORCH_GH_CACHE=0 이면 하지 않는다. 이 테스트만 켜고, 읽은 한도와 대기 기록이 섞이지 않게 실행마다 orch 폴더를 따로 둔다
   const reset = Math.floor(Date.now() / 1000) + 1800
   const flags = ["--wait", "--max-wait", "600", "--poll-min-sec", "60", "--poll-max-sec", "60"]
-  const run = (remaining: number) => setup(t, { ORCH_GH_CACHE: "1", ORCH_DIR: tempDir("gate-slowdown-orch-", t) }).gate({ resources: { graphql: { remaining, limit: 5000, reset } } }, flags)
+  const run = (remaining: number) =>
+    setup(t, { ORCH_GH_CACHE: "1", ORCH_DIR: tempDir("gate-slowdown-orch-", t), ORCH_MACHINE_DIR: tempDir("gate-slowdown-machine-", t) }).gate(
+      { resources: { graphql: { remaining, limit: 5000, reset } } },
+      flags,
+    )
   const rollups = (calls: Call[]) => calls.filter((call) => call.method === "checks.rollup").length
   const plenty = await run(4000)
   assert.equal(plenty.code, 3, plenty.stdout + plenty.stderr)
