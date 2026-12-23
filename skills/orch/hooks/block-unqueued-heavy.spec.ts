@@ -5,6 +5,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
+import { compileHeavy } from "../scripts/core/heavy.ts"
+import { classify } from "../scripts/slot/heavy-slot.ts"
 import { inProcess } from "../tests/helpers/in-process.ts"
 import { main, unqueuedHeavy } from "./block-unqueued-heavy.ts"
 import { matchingRules } from "./lib/bash-rules.ts"
@@ -93,6 +95,10 @@ describe("감싸지 않은 무거운 명령", () => {
       ["t() { ./gradlew test; }; t", `t() { ${S}./gradlew test; }; t`],
       ["echo $((1<<2)) && ./gradlew test", `echo $((1<<2)) && ${S}./gradlew test`],
       ["for m in a b; do ./gradlew :$m:test; done", `for m in a b; do ${S}./gradlew :$m:test; done`],
+      ["bash -euo pipefail -c './gradlew test'", `${S}bash -euo pipefail -c './gradlew test'`],
+      ["bash -o pipefail -c './gradlew test'", `${S}bash -o pipefail -c './gradlew test'`],
+      ["bash -o pipefail gradlew test", `${S}bash -o pipefail gradlew test`],
+      ["export PATH=/jdk/bin:$PATH; ./gradlew test", `export PATH=/jdk/bin:$PATH; ${S}./gradlew test`],
       // 앞 명령만 감싸고 뒤는 빠뜨린 꼴
       [`${S}./gradlew build && ./gradlew test`, `${S}./gradlew build && ${S}./gradlew test`],
     ]
@@ -103,13 +109,24 @@ describe("감싸지 않은 무거운 명령", () => {
   })
 
   test("감싸면 orch 를 찾지 못하는 꼴은 틀린 명령 대신 감싸는 형식을 안내한다", async () => {
-    for (const command of ["PATH=/jdk/bin ./gradlew test", "command -p ./gradlew test", "exec -a name ./gradlew test"]) {
+    for (const command of ["PATH=/jdk/bin ./gradlew test", "command -p ./gradlew test", "exec -a name ./gradlew test", "export PATH=/x; ./gradlew test", "PATH=/x\n./gradlew test"]) {
       assert.equal(wrappedOf(command), null, command)
       const reason = await reasonOf(command)
       assert.match(reason ?? "", /bash -c '<명령 전체>'/)
       assert.ok(!reason?.includes("gradlew"), command)
     }
   })
+})
+
+test("light 로 시작하는 `bash -c` 글도 감싸면 대기열이 가벼운 명령으로 보지 않는다", () => {
+  const heavy = compileHeavy(HEAVY)
+  for (const script of ["cd backend\n./gradlew test", "echo $(./gradlew test)", "echo `./gradlew test`", "cd backend & ./gradlew test", "cd backend && ./gradlew test"]) {
+    assert.equal(wrappedOf(`bash -c '${script}'`), `orch slot heavy -- bash -c '${script}'`)
+    assert.equal(classify(["bash", "-c", script], heavy), "normal", script)
+  }
+  for (const script of ["cd backend && ls", "echo a 2>&1", "ls &> a.txt"]) assert.equal(classify(["bash", "-c", script], heavy), "light", script)
+  // require_slot 이 없는 저장소의 분류는 그대로다
+  assert.equal(classify(["bash", "-c", "cd a\nls"], compileHeavy({ light: HEAVY.light })), "light")
 })
 
 describe("막지 않는 명령", () => {
@@ -194,6 +211,9 @@ describe("설정을 읽는 저장소", () => {
     assert.ok(wrappedOf(`(cd ${plain} && ls); ./gradlew test`))
     assert.ok(wrappedOf('cd "$DIR" && ./gradlew test'))
     assert.ok(wrappedOf("cd 없는-폴더; ./gradlew test"))
+    for (const joined of ["&", "|"]) assert.ok(wrappedOf(`cd ${plain} ${joined} ./gradlew test`))
+    assert.ok(wrappedOf(`ls | cd ${plain}; ./gradlew test`))
+    passes(`ls | cat; cd ${plain} || exit; ./gradlew test`)
   })
 
   test("ORCH_DIR 은 그 저장소 안을 가리킬 때만 따른다", async () => {

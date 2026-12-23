@@ -90,8 +90,13 @@ function needsUnqueuedHeavy(_text: string, command: string, cwd: string): boolea
     const required = requiredHere(cwd)
     if (required.length === 0 || !couldMatch(command, required)) return false
   }
-  const rule = createRequire(import.meta.url)("../block-unqueued-heavy.ts") as { unqueuedHeavy: typeof unqueuedHeavy }
-  return rule.unqueuedHeavy(command, cwd) !== null
+  try {
+    const rule = createRequire(import.meta.url)("../block-unqueued-heavy.ts") as { unqueuedHeavy: typeof unqueuedHeavy }
+    return rule.unqueuedHeavy(command, cwd) !== null
+  } catch {
+    // 여기서 던지면 다른 규칙의 거절까지 사라진다. 실패를 따로 다루는 자식 프로세스에 맡긴다
+    return true
+  }
 }
 
 export const BASH_RULES: readonly BashRule[] = [

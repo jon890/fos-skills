@@ -273,6 +273,13 @@ describe("bash-gate 의 실패 처리", () => {
     }
   })
 
+  test("사전 확인이 읽다 실패할 만큼 겹친 명령에서도 다른 규칙의 거절을 낸다", async () => {
+    const command = `gh pr merge 12 --merge; echo ${"$(".repeat(20_000)}x${")".repeat(20_000)}`
+    assert.ok(matchingRules(inputOf(command)).some(({ file }) => file === "block-unqueued-heavy.ts"))
+    const got = await gate(inputOf(command), { run: (file) => Promise.resolve(file === "block-direct-merge.ts" ? denies : { code: 1, stdout: "", stderr: "" }) })
+    assert.deepEqual({ code: got.code, stdout: got.stdout }, { code: 0, stdout: denial })
+  })
+
   test("제한 시간을 넘긴 규칙은 끄고 다른 규칙의 거절을 낸다", async () => {
     let stopped = false
     const run: RunRule = (file, _input, signal) => {

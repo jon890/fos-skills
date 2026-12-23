@@ -19,7 +19,7 @@
 //     설정은 앞선 `cd` 를 따라간 폴더의 저장소에서 읽는다. 값에 변수가 있거나 그 폴더가 없으면 세션 폴더로 본다. 괄호 안의 cd 는 바깥을 바꾸지 않는다.
 //
 // 안내: 걸린 명령의 첫 낱말 앞에 `orch slot heavy -- ` 만 끼운다. 나머지 글자를 그대로 두어 cd, 대입, 따옴표, 리다이렉션의 뜻이 바뀌지 않는다.
-//     orch 를 찾지 못하게 되는 자리(PATH 를 바꾸는 대입, 옵션이 붙은 command 와 exec)면 고친 명령 대신 감싸는 형식을 안내한다.
+//     orch 를 찾지 못하게 되는 자리(PATH 를 통째로 바꾸는 대입의 뒤, 옵션이 붙은 command 와 exec)면 고친 명령 대신 감싸는 형식을 안내한다.
 //
 // 판정하지 못하는 것: 스크립트 파일 안의 호출, xargs, find -exec, eval, 변수에 든 명령, 셸에 넘기는 heredoc 본문.
 // 무심코 부르는 것을 막는 장치이고 보안 경계가 아니다.
@@ -35,7 +35,8 @@ import { directRun, hookInvocation } from "./shell-text.ts"
 // text 는 따옴표를 푼 낱말, shown 은 정규식에 댈 글, start 는 원문의 자리다
 type Word = { start: number; text: string; shown: string }
 // scope 는 괄호나 명령 치환 하나다. cd 는 그 안에서만 이어진다
-type Command = { words: Word[]; scope: number }
+// detached 는 파이프에 물렸거나 `&` 로 띄운 명령이다. 서브셸에서 돌아 cd 가 뒤 명령에 남지 않는다
+type Command = { words: Word[]; scope: number; detached: boolean }
 type Heredoc = { end: string; tabs: boolean }
 
 const BLANK = /[ \t\r]/
@@ -73,8 +74,14 @@ class Lexer {
     let words: Word[] = []
     // 다음 낱말이 리다이렉션의 대상이면 그 연산자다
     let redirect: string | null = null
-    const end = () => {
-      if (words.length > 0) this.commands.push({ words, scope })
+    let piped = false
+    const end = (operator = "") => {
+      const pipe = operator === "|" || operator === "|&"
+      if (words.length > 0) {
+        this.commands.push({ words, scope, detached: piped || pipe || operator === "&" })
+        piped = false
+      }
+      if (operator !== "") piped = pipe
       words = []
       redirect = null
     }
@@ -102,8 +109,9 @@ class Lexer {
         this.list(")", this.parents.size, scope)
       } else if (this.operator()) redirect = this.takeOperator()
       else if (/[;&|)]/.test(char)) {
-        end()
-        this.at++
+        const operator = /^(?:&&|\|\||\|&|.)/.exec(this.src.slice(this.at, this.at + 2))?.[0] ?? char
+        end(operator)
+        this.at += operator.length
       } else {
         const word = this.word(scope)
         // 바로 뒤에 리다이렉션이 붙은 숫자는 인자가 아니라 파일 기술자 번호다
@@ -255,6 +263,8 @@ const RUNNER_VALUE_FLAGS: Record<string, readonly string[]> = {
 const SHELLS = new Set(["sh", "bash", "zsh", "dash"])
 const ASSIGNMENT = /^[A-Za-z_]\w*\+?=/
 
+const replacesPath = ({ text }: Word) => text.startsWith("PATH=") && !/\$(?:PATH\b|\{PATH\})/.test(text)
+
 type Executed = { words: Word[]; safe: boolean }
 
 // 앞의 대입과 셸 키워드를 뺀다. 남은 첫 낱말 앞이 `orch slot heavy --` 를 끼울 자리이고, safe 는 그 자리에서 orch 를 찾을 수 있는가다
@@ -264,7 +274,7 @@ function executed(all: Word[]): Executed {
   while (words.length > 0) {
     const { text } = words[0]
     if (ASSIGNMENT.test(text)) {
-      if (text.startsWith("PATH=") && !/\$(?:PATH\b|\{PATH\})/.test(text)) safe = false
+      if (replacesPath(words[0])) safe = false
       words = words.slice(1)
     } else if (CONTROL.has(text)) words = words.slice(1)
     else if (text === "time" || text === "command" || text === "exec") {
@@ -290,7 +300,14 @@ function layers(words: Word[]): { layers: Word[][]; script: string | null } {
     const program = basename(rest[0].text)
     if (SHELLS.has(program)) {
       let i = 1
-      for (; rest[i]?.text.startsWith("-"); i++) if (/^-[a-zA-Z]*c$/.test(rest[i].text)) return { layers: out, script: rest[i + 1]?.text ?? null }
+      let inline = false
+      while (rest[i] && /^[-+]/.test(rest[i].text)) {
+        const option = rest[i].text
+        if (/^-[a-zA-Z]*c/.test(option)) inline = true
+        // `-o pipefail`, `-euo pipefail` 의 값은 옵션도 글도 아니다
+        i += /^[-+][a-zA-Z]*o[a-zA-Z]*$/.test(option) || option === "--rcfile" || option === "--init-file" ? 2 : 1
+      }
+      if (inline) return { layers: out, script: rest[i]?.text ?? null }
       rest = rest.slice(i)
     } else if (RUNNERS.has(program)) {
       const valued = RUNNER_VALUE_FLAGS[program] ?? []
@@ -364,11 +381,15 @@ function hitsIn(command: string, cwd: string, rulesAt: (dir: string) => Rules | 
     return dir
   }
   const hits: Hit[] = []
-  for (const { words: all, scope } of lexer.commands) {
+  // 앞선 명령이 PATH 를 통째로 바꿨다. 그 뒤에서는 orch 를 찾을 수 있다고 볼 수 없다
+  let lostPath = false
+  for (const { words: all, scope, detached } of lexer.commands) {
     const dir = dirOf(scope)
     const { words, safe } = executed(all)
+    if (words.length === 0 ? !safe : /^(?:export|declare|typeset)$/.test(words[0].text) && words.some(replacesPath)) lostPath = true
     if (words.length === 0) continue
     if (words[0].text === "cd" || words[0].text === "pushd") {
+      if (detached) continue
       const target = words.slice(1).find((word) => !/^-[LPe@-]+$/.test(word.text))?.text ?? "~"
       const moved = resolve(dir, expandHome(target))
       dirs.set(scope, target === "-" || /[$`]/.test(target) || !existsSync(moved) ? cwd : moved)
@@ -381,7 +402,7 @@ function hitsIn(command: string, cwd: string, rulesAt: (dir: string) => Rules | 
     const texts = inner.map((layer) => layer.map((word) => word.shown).join(" "))
     const matches = (patterns: RegExp[]) => texts.some((text) => patterns.some((pattern) => pattern.test(text)))
     const found = (matches(rules.required) && !matches(rules.light)) || (script !== null && hitsIn(script, dir, rulesAt).length > 0)
-    if (found) hits.push({ at: words[0].start, safe, dir })
+    if (found) hits.push({ at: words[0].start, safe: safe && !lostPath, dir })
   }
   return hits
 }
