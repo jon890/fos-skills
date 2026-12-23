@@ -103,6 +103,11 @@ export class WorkerRunCache {
     return this.marks.get(run.id) ?? null
   }
 
+  // 그대로 쓴 저장분의 표식만 새로 옮긴다. 새 표식을 받지 못했으면 남은 표식을 지우지 않게 쓰지 않는다
+  advance(run: RunInfo, rows: Row[], mark: string | null): void {
+    if (mark !== null && mark !== this.markOf(run)) this.remember(run, rows, mark)
+  }
+
   read(run: RunInfo, live: ReadonlySet<unknown>): Row[] | null {
     this.marks.delete(run.id)
     try {

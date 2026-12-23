@@ -46,6 +46,11 @@ describe("최신 dispatch 목록으로 저장분 확인", () => {
     assert.equal(await remote.newest.unchanged("run_a", [], "mark", never), false)
   })
 
+  test("원격 dispatch 가 한 쪽만큼 붙으면 빠진 것이 있을 수 있어 맞다고 하지 않는다", async () => {
+    const { newest } = pages([[row("mark"), ...fill("a", PAGE - 1), ...fill("remote")]])
+    assert.equal(await newest.unchanged("run_a", [], "mark", never), false)
+  })
+
   test("표식이 없거나 정한 쪽 안에서 찾지 못하면 맞다고 하지 않는다", async () => {
     const { newest, calls } = pages(Array.from({ length: MAX_PAGES + 2 }, (_, i) => fill(`p${i}`)))
     assert.equal(await newest.unchanged("run_a", [], null, never), false)
