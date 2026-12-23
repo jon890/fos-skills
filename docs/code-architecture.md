@@ -30,7 +30,7 @@
 | `extensions/work-board/` | 보드 확장 기능과 그 전용 훅, 명령, 테스트 |
 | `types/` | 확장 기능이 타입 검사에 쓰는 선언 |
 | `modules/` | 여러 영역의 테스트와 코드가 함께 쓰는 공용 모듈. 스킬이 아니다. 팀 저장소로 내보내지 않는다 |
-| `modules/kit/` | 옛 Python 명령과 같은 글자를 내는 실행용 helper(argparse 꼴 옵션 펼치기, `str.splitlines` 같은 Python 꼴)와 진입 파일이 함께 쓰는 코드(직접 실행됐는지 확인하는 `is-main.ts`, 출력과 자식 실행을 맡는 `io.ts`, 임시 파일에 쓰고 이름을 바꾸는 `atomic-write.ts`, 마크다운 코드 블록을 가르는 `code-fence.ts`). 바로 import 하는 곳과 복사본을 두는 곳은 아래 "저장소 실행 규칙" 절의 import 범위가 정한다(설계 [`features/repo/node-runtime/design.md`](features/repo/node-runtime/design.md) "공통 꼴 모듈 kit") |
+| `modules/kit/` | 옛 Python 명령과 같은 글자를 내는 실행용 helper(argparse 꼴 옵션 펼치기, `str.splitlines` 같은 Python 꼴)와 진입 파일이 함께 쓰는 코드(직접 실행됐는지 확인하는 `is-main.ts`, 출력과 자식 실행을 맡는 `io.ts`, 임시 파일에 쓰고 이름을 바꾸는 `atomic-write.ts`, 마크다운 코드 블록을 가르는 `code-fence.ts`, 옵션과 위치 인자를 argparse 처럼 읽는 `cli.ts`). 바로 import 하는 곳과 복사본을 두는 곳은 아래 "저장소 실행 규칙" 절의 import 범위가 정한다(설계 [`features/repo/node-runtime/design.md`](features/repo/node-runtime/design.md) "공통 꼴 모듈 kit") |
 | `modules/work-board/` | orch 와 work-board 가 사용하는 보드 항목의 형식, 줄 지문, 기본 파일 위치, 보드 저장소(`store.ts`)와 보드 동작(`ops.ts`) |
 | `modules/file-lock.ts` | 보드와 orch 상태 파일에서 함께 쓰는 파일 잠금 |
 | `modules/testkit/` | 테스트용 helper. 이 저장소의 테스트만 쓴다 |

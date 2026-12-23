@@ -1,8 +1,12 @@
 // 명령줄 인자를 옛 Python(argparse)과 같은 뜻으로 읽는다.
 //
-// plan 스킬의 cli.ts 에 이 폴더의 명령이 필요한 둘을 더했다. 스킬은 자기 폴더 밖을 import 하지 않으므로 복사본이다.
+// 옵션 명세에서 고를 수 있는 것
 //     OptionSpec.append   argparse 의 action="append". 옵션을 거듭 주면 값을 모두 모은 배열이다
 //     OptionSpec.int      argparse 의 type=int. 정수가 아니면 `invalid int value` 사용법 오류다(파싱 도중이라 필수 인자 누락보다 먼저 난다)
+//     OptionSpec.float    argparse 의 type=float. 실수가 아니면 `invalid float value` 사용법 오류다
+//     OptionSpec.plus     argparse 의 nargs="+". 뒤따르는 위치 인자 꼴 낱말을 모두 값으로 먹는다(하나 이상). `--옵션=값` 은 값 하나다.
+//                         거듭 주면 마지막 묶음이다. extend 를 함께 주면 묶음을 이어 붙인다(action="extend")
+//     OptionSpec.check    type=함수. 값 하나를 받아 맞지 않으면 사용법 오류 문장(`argument --옵션: 문장`)을 돌려준다
 //     Spec.help === false  add_help=False 와 같다. -h, --help 는 도움말이 아니라 모르는 옵션이다
 //
 // 읽는 법
@@ -14,9 +18,20 @@
 //     값 없는 `nargs="?"` 위치 인자는 옵션 앞에서 빈 채로 정해지지 않고 뒤 덩어리를 기다린다.
 //     사용법 오류는 `prog: error: 이유` 를 stderr 에 내고 종료 코드 2 다.
 
-import { parsePyInt, pyRepr } from "./pylike.ts"
+import { parsePyFloat, parsePyInt, pyRepr } from "./py.ts"
 
-export type OptionSpec = { name: string; value: boolean; required?: boolean; choices?: string[]; append?: boolean; int?: boolean }
+export type OptionSpec = {
+  name: string
+  value: boolean
+  required?: boolean
+  choices?: string[]
+  append?: boolean
+  int?: boolean
+  float?: boolean
+  plus?: boolean
+  extend?: boolean
+  check?: (text: string) => string | null
+}
 // nargs: 1 은 꼭 하나, '?' 는 없거나 하나, '*' 는 몇이든
 export type PositionalSpec = { name: string; nargs: 1 | "?" | "*" }
 export type Spec = { options: OptionSpec[]; positionals: PositionalSpec[]; help?: boolean }
@@ -95,9 +110,15 @@ export function parseCli(argv: string[], spec: Spec): Parsed {
       return { help: true, options: {}, positionals: {} }
     }
     const option = kind.spec
+    let values: string[] | undefined
     if (!option.value) {
       if (kind.explicit !== undefined) throw new UsageError(`argument --${option.name}: ignored explicit argument '${kind.explicit}'`)
       options[option.name] = true
+    } else if (option.plus && kind.explicit === undefined) {
+      // 뒤따르는 위치 인자 꼴 낱말을 모두 먹는다. `--` 와 옵션 꼴에서 멈춘다
+      values = []
+      while (i + 1 < argv.length && argv[i + 1] !== "--" && classify(argv[i + 1], spec).kind === "positional") values.push(argv[++i])
+      if (values.length === 0) throw new UsageError(`argument --${option.name}: expected at least one argument`)
     } else {
       let given: string
       if (kind.explicit !== undefined) {
@@ -108,19 +129,35 @@ export function parseCli(argv: string[], spec: Spec): Parsed {
         given = value
         i++
       }
-      if (option.append) options[option.name] = [...((options[option.name] as string[] | undefined) ?? []), given]
+      if (option.plus) values = [given]
+      else if (option.append) options[option.name] = [...((options[option.name] as string[] | undefined) ?? []), given]
       else options[option.name] = given
     }
+    if (values) options[option.name] = option.extend ? [...((options[option.name] as string[] | undefined) ?? []), ...values] : values
     const given = options[option.name]
-    if (option.int && typeof given === "string") {
-      try {
-        parsePyInt(given)
-      } catch {
-        throw new UsageError(`argument --${option.name}: invalid int value: ${pyRepr(given)}`)
+    const checked = values ?? (typeof given === "string" ? [given] : option.append && Array.isArray(given) ? given.slice(-1) : [])
+    for (const text of checked) {
+      if (option.int) {
+        try {
+          parsePyInt(text)
+        } catch {
+          throw new UsageError(`argument --${option.name}: invalid int value: ${pyRepr(text)}`)
+        }
       }
-    }
-    if (option.choices && typeof given === "string" && !option.choices.includes(given)) {
-      throw new UsageError(`argument --${option.name}: invalid choice: '${given}' (choose from ${option.choices.map((c) => `'${c}'`).join(", ")})`)
+      if (option.float) {
+        try {
+          parsePyFloat(text)
+        } catch {
+          throw new UsageError(`argument --${option.name}: invalid float value: ${pyRepr(text)}`)
+        }
+      }
+      if (option.check) {
+        const message = option.check(text)
+        if (message !== null) throw new UsageError(`argument --${option.name}: ${message}`)
+      }
+      if (option.choices && !option.choices.includes(text)) {
+        throw new UsageError(`argument --${option.name}: invalid choice: ${pyRepr(text)} (choose from ${option.choices.map((c) => pyRepr(c)).join(", ")})`)
+      }
     }
   }
   const missing = spec.options.filter((option) => option.required && options[option.name] === undefined).map((option) => `--${option.name}`)

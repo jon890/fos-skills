@@ -1,22 +1,11 @@
 // 공통 지시서의 항목과 이름 표시를 읽는 규칙, 이름 표, 조건부 규칙. 합치기(common-document.ts), 정리, lint 가 함께 쓴다.
 import { ConfigError, loadConfig } from "../config.ts"
+import { blankCode as outsideFences, lineKinds } from "../../../../../modules/kit/code-fence.ts"
 import { integrationRules } from "../../core/integration-evidence.ts"
 
 const RULE_MARK = /<!--\s*orch-rule:\s*([A-Za-z0-9_-]+)([^>]*?)-->/g
-const FENCE = /^\s*(```|~~~)/
-// 코드 블록(``` 나 ~~~) 안의 줄을 빈 줄로 바꾼다. 줄 번호는 그대로다. 예시로 인용한 제목과 줄을 판정에 쓰지 않으려는 것이다
-export function outsideFences(lines: string[]): string[] {
-  let fence: string | null = null
-  return lines.map((line) => {
-    const m = FENCE.exec(line)
-    if (m) {
-      if (fence === null) fence = m[1]
-      else if (fence === m[1]) fence = null
-      return ""
-    }
-    return fence === null ? line : ""
-  })
-}
+// 코드 블록 안의 줄을 빈 줄로 바꾼다. 줄 번호는 그대로다. 예시로 인용한 제목과 줄을 판정에 쓰지 않으려는 것이다
+export { outsideFences }
 
 export type RuleMark = { name: string; no: number; keep: boolean; error?: string }
 export function ruleMarks(text: string): RuleMark[] {
@@ -135,17 +124,16 @@ export type TopItem = { head: number; end: number; lines: string[]; name: string
 const TOP_ITEM = /^(?:[-*+]|\d+[.)])\s+/
 export function topItems(text: string): TopItem[] {
   const lines = splitRuleLines(text)
+  const kinds = lineKinds(lines)
   const visible = outsideFences(lines)
   const items: TopItem[] = []
   for (let head = 0; head < lines.length; head++) {
     if (!TOP_ITEM.test(visible[head])) continue
     let end = head + 1
-    let fence = false
     while (end < lines.length) {
       const line = lines[end]
       // 들여쓴 코드 블록 안에서는 들여쓰지 않은 줄도 항목의 내용이다
-      if (!fence && line.trim() !== "" && !/^\s/.test(line)) break
-      if (FENCE.test(line)) fence = !fence
+      if ((kinds[end] === "text" || kinds[end] === "open") && line.trim() !== "" && !/^\s/.test(line)) break
       end++
     }
     while (lines[end - 1].trim() === "") end--

@@ -7,7 +7,6 @@ import { join } from "node:path"
 import { describe, test } from "node:test"
 import { tempDir } from "../../../modules/testkit/temp.ts"
 import { inProcess, write } from "./helpers.ts"
-import { parseCli, UsageError } from "../scripts/cli.ts"
 import { isRelativeTo, parsePyInt, pathName, pathParents, pathStem, pathSuffix, pjoin, pyPath, pyRepr, pyResolve, pyre, relativeTo, walk } from "../scripts/pylike.ts"
 import { DateError, defaultProjectsDir, isSubagent, parseSince, redact, sessionId, shortId } from "../scripts/session_log.ts"
 import { countScripts, isTarget, iterTargets, resolveScope, takeScope } from "../scripts/target_files.ts"
@@ -120,33 +119,6 @@ describe("session_log", () => {
     } finally {
       process.env = saved
     }
-  })
-})
-
-describe("cli", () => {
-  const spec = {
-    help: false,
-    options: [
-      { name: "skill", value: true, append: true },
-      { name: "n", value: true, int: true },
-      { name: "flag", value: false },
-    ],
-    positionals: [],
-  }
-
-  test("append 옵션은 값을 모두 모으고 접두로 줄여 쓸 수 있다", () => {
-    assert.deepEqual(parseCli(["--sk", "a", "--skill=b", "--skill", "c"], spec).options.skill, ["a", "b", "c"])
-  })
-
-  test("int 옵션은 정수가 아니면 사용법 오류다", () => {
-    assert.throws(() => parseCli(["--n", "x"], spec), new UsageError("argument --n: invalid int value: 'x'"))
-    assert.equal(parseCli(["--n", " 7"], spec).options.n, " 7")
-  })
-
-  test("help 를 끄면 -h 는 모르는 옵션이다", () => {
-    assert.throws(() => parseCli(["-h"], spec), UsageError)
-    assert.throws(() => parseCli(["--help"], spec), UsageError)
-    assert.equal(parseCli(["-h"], { ...spec, help: true }).help, true)
   })
 })
 

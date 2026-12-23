@@ -17,6 +17,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
+import { lineKinds } from "../../../../modules/kit/code-fence.ts"
 import { COMMON_VALUES, type CommonValueName, type CommonValues } from "../core/config-keys.ts"
 import { readKeys } from "../core/config-zone.ts"
 import { isObject } from "../core/json.ts"
@@ -119,20 +120,30 @@ export type MigrationPlan = {
 }
 
 // 사본의 줄마다 지울지 정한다. 모르는 것은 남긴다
-function classify(copy: string, known: Known): { drop: Set<number>; items: TopItem[] } {
+function classify(copy: string, known: Known): { drop: Set<number>; items: TopItem[]; unclosed: number; spilled: number[] } {
   const lines = splitRuleLines(copy)
+  const kinds = lineKinds(lines)
   const items = topItems(copy)
+  // 닫지 않은 코드 블록은 파일 끝까지 이어진다. 그 블록이 든 항목은 뒤의 저장소 글까지 품으므로 지우지 않는다. 없으면 -1
+  const unclosed = kinds.at(-1) === "code" || kinds.at(-1) === "open" ? kinds.lastIndexOf("open") : -1
+  // 항목이 품은 들여쓰지 않은 줄(코드 블록 안). 닫는 줄을 잘못 쓰면 뒤 블록의 닫는 줄까지 저장소 글이 앞 항목에 들어가므로, 이런 항목은 지우지 않고 알린다
+  const spilled: number[] = []
   const isKnown = (index: number) => lines[index].trim() === "" || matchKnown(lines[index], known) !== null
   const drop = new Set<number>()
   const span = (head: number, end: number) => Array.from({ length: end - head }, (_, offset) => head + offset)
   const marks = ruleMarks(copy)
   for (const item of items) {
+    if (unclosed >= item.head && unclosed < item.end) continue
     const rows = span(item.head, item.end)
     const own = marks.filter((mark) => mark.no - 1 >= item.head && mark.no - 1 < item.end)
     const current = item.name !== null && RULE_NAMES.includes(item.name)
     // 한 항목에 이름이 둘 이상이거나 뒤꼬리를 읽지 못하면 남겨서 막는다
     const clear = own.length === 1 && !own[0].keep && !own[0].error
-    if (current ? clear : own.every((mark) => !mark.keep) && (item.name !== null || own.length === 0) && rows.every(isKnown)) for (const row of rows) drop.add(row)
+    if (current ? clear : own.every((mark) => !mark.keep) && (item.name !== null || own.length === 0) && rows.every(isKnown)) {
+      const spill = rows.slice(1).find((row) => /^\S/.test(lines[row]))
+      if (spill === undefined) for (const row of rows) drop.add(row)
+      else spilled.push(spill)
+    }
   }
   // 항목 밖의 줄. 제목과 주석은 한 줄씩, 나머지는 문단이나 코드 블록마다 본다. 여는 줄만 지워져 코드 블록이 깨지지 않게 하려는 것이다
   const inItem = (index: number) => items.some((item) => index >= item.head && index < item.end)
@@ -142,17 +153,16 @@ function classify(copy: string, known: Known): { drop: Set<number>; items: TopIt
       continue
     }
     const single = /^#{1,6}\s/.test(lines[index]) || /^<!--.*-->\s*$/.test(lines[index])
-    const fence = /^\s*(```|~~~)/.exec(lines[index])?.[1]
     let end = index + 1
-    if (fence) {
-      while (end < lines.length && !lines[end].trim().startsWith(fence)) end++
-      end = Math.min(end + 1, lines.length)
-    } else if (!single) while (end < lines.length && lines[end].trim() !== "" && !inItem(end) && !/^(?:#{1,6}\s|<!--|\s*(?:```|~~~))/.test(lines[end])) end++
+    if (kinds[index] === "open") {
+      while (kinds[end] === "code") end++
+      if (kinds[end] === "close") end++
+    } else if (!single) while (end < lines.length && lines[end].trim() !== "" && !inItem(end) && kinds[end] === "text" && !/^(?:#{1,6}\s|<!--)/.test(lines[end])) end++
     const rows = span(index, end)
     if (rows.every(isKnown)) for (const row of rows) drop.add(row)
     index = end
   }
-  return { drop, items }
+  return { drop, items, unclosed, spilled }
 }
 
 export function planMigration(repo: string, opts: { file?: string; template?: string } = {}): MigrationPlan {
@@ -173,7 +183,7 @@ export function planMigration(repo: string, opts: { file?: string; template?: st
   const copy = raw!
   const known = knownSentences(template)
   const lines = splitRuleLines(copy)
-  const { drop, items } = classify(copy, known)
+  const { drop, items, unclosed, spilled } = classify(copy, known)
 
   // 값. 지울 줄에서만 읽는다. 남는 줄의 값은 그 줄과 함께 남는다
   const found = new Map<string, Set<string>>()
@@ -195,6 +205,8 @@ export function planMigration(repo: string, opts: { file?: string; template?: st
   })
 
   const blocked: string[] = []
+  if (unclosed >= 0) blocked.push(`${unclosed + 1}줄: 코드 블록이 닫히지 않아 어디까지가 예시인지 알 수 없다. 여는 줄과 같은 글자로 같은 길이 이상인 줄을 넣어 닫는다`)
+  for (const row of spilled) blocked.push(`${row + 1}줄: 앞 항목의 코드 블록 안에 들여쓰지 않은 줄이 있어 저장소의 글인지 알 수 없다. 앞 코드 블록의 닫는 줄을 바로잡거나, 예시면 들여쓴다`)
   const defaults = valueDefaults(trackedFiles(main))
   const now = slotValues(main, config, configured)
   const values: CommonValues = {}

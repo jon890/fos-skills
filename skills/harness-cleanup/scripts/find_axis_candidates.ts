@@ -19,7 +19,7 @@
 
 import { readTextReplace, isMain, write } from "./io.ts"
 import { blankCode } from "../../../modules/kit/code-fence.ts"
-import { type Spec, parseCli, UsageError } from "./cli.ts"
+import { type Spec, parseCli, UsageError } from "../../../modules/kit/cli.ts"
 import { escapeRegExp, isDir, isFile, pjoin, walk } from "./pylike.ts"
 
 const USAGE = `개인 지침 문장 가운데 설정, 훅, 스킬이 맡을 후보를 낸다.
