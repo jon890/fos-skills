@@ -87,7 +87,6 @@ flowchart TD
 | [`report`](skills/report/README.md) | 있는 내용을 한눈에 보이는 HTML 보고서로 정리할 때 |
 | [`browser`](skills/browser/README.md) | CLI 나 API 로 안 되는 웹 작업을 브라우저로 끝낼 때 |
 | [`content-preview`](export-only-skills/content-preview/README.md) | 외부에 올릴 글을 등록 전에 미리 볼 때 |
-| [`korean-check`](export-only-skills/korean-check/README.md) | 한국어 문서와 응답이 자연스러운지 점검할 때 |
 
 ## 설치와 갱신
 

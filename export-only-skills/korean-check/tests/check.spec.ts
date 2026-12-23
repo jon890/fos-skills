@@ -9,11 +9,11 @@ import { describe, test } from "node:test"
 import { CHECK, SKILL_DIR, cleanEnv, run, tempDir, write } from "./helpers.ts"
 
 const check = (args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) => run(CHECK, { ...opts, args })
-const PASS = (what: string) => `표기 검사 통과: ${what}. 의미 점검은 별도\n`
+const PASS = (what: string) => `표기 검사 통과: ${what}\n`
 const file = (text: string, name = "a.md") => write(join(tempDir(), name), text)
 
 describe("--where", () => {
-  test("스킬 디렉터리의 실체 경로를 낸다", () => {
+  test("korean-check 폴더의 실체 경로를 낸다", () => {
     const done = check(["--where"])
     assert.deepEqual([done.code, done.stdout], [0, `${realpathSync(SKILL_DIR)}\n`])
   })
@@ -29,6 +29,13 @@ describe("파일 모드", () => {
     const done = check([path])
     assert.equal(done.code, 1)
     assert.ok(done.stdout.startsWith(`${path}:1: 금지어 "트리아지"`) && !done.stdout.includes("표기 검사 통과"), done.stdout)
+  })
+  test("금지어가 있으면 발견 줄에 권장 표현을 내고, 오탐일 때 할 일은 파일이 여럿이어도 stderr 에 한 번만 낸다", () => {
+    const done = check([file("장애를 트리아지한다.\n"), file("결과를 스윕한다.\n")])
+    assert.match(done.stdout, /금지어 "트리아지".*— 권장: 분류, 분류 작업\n/)
+    assert.match(done.stdout, /금지어 "스윕".*— 권장: 전수 검사, 한 번에 검사, 훑기\n/)
+    assert.deepEqual(done.stderr.match(/오탐[^\n]*백틱[^\n]*korean-check-allow\.txt/g)?.length, 1, done.stderr)
+    assert.equal(check([file("문제 없다.\n")]).stderr, "")
   })
   test("경고만 있으면 0 이고 경고 뒤에 통과 줄이 온다", () => {
     const path = file("자세한 내용은 §3 에 있다.\n")
@@ -84,7 +91,7 @@ describe("--text", () => {
   test("금지어는 임시 경로 대신 (문자열) 로 보이고 1 이다", () => {
     const done = check(["--text", "장애를 트리아지한다"])
     assert.equal(done.code, 1)
-    assert.equal(done.stdout, '(문자열):1: 금지어 "트리아지" (열 5, 걸린 글자 "트리아지") — korean-style 매핑 표의 권장 표현으로\n')
+    assert.equal(done.stdout, '(문자열):1: 금지어 "트리아지" (열 5, 걸린 글자 "트리아지") — 권장: 분류, 분류 작업\n')
   })
   test("여러 인자는 공백으로 이은 한 문자열이다", () => {
     assert.ok(check(["--text", "장애를", "트리아지한다"]).stdout.includes('(열 5, 걸린 글자 "트리아지")'))

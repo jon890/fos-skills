@@ -63,13 +63,15 @@ const fields = [
   "필수 칸을 검사한다",
   "--evidence",
   "로그:12",
-  "--significance",
-  "조사를 줄인다",
-  "--nontrivial",
-  "수기 양식의 반복 문제다",
-  "--structural",
-  "명령이 검사한다",
+  "--cause",
+  "add 가 빈 칸을 검사하지 않는다",
+  "--times",
+  "2",
+  "--unguarded",
+  "feedback-candidates.ts 에 검사가 없다",
 ]
+// 이름의 옵션과 값을 뺀 인자
+const without = (...names: string[]) => fields.filter((_, index) => !names.includes(fields[index - (index % 2)]))
 
 test("다른 저장소의 후보를 모을 때 기존 칸 뒤에 후보 이름과 절대경로를 붙인다", async () => {
   const other = join(repo, "other repo")
@@ -117,6 +119,68 @@ test("필수 옵션은 하나씩 빠지거나 비면 사용법 오류이고 파�
   assert.equal(existsSync(dir), false)
 })
 
+test("원인, 횟수나 잃은 것, 막는 검사 확인 가운데 하나라도 없으면 빠진 것을 알리고 파일을 만들지 않는다", async () => {
+  const cases: Array<[string[], RegExp[], RegExp[]]> = [
+    [without("--cause"), [/확인한 원인\(--cause\)/], [/--times\)|--unguarded\)/]],
+    [without("--times"), [/발생 횟수\(--times\)나 잃은 작업, 자료\(--lost\)/], [/--cause\)|--unguarded\)/]],
+    [[...without("--times"), "--times", "1"], [/두 번 이상/], [/--cause\)|--unguarded\)/]],
+    [without("--unguarded"), [/막는 검사가 없다는 확인\(--unguarded\)/], [/--cause\)|--times\)/]],
+    [without("--cause", "--times", "--unguarded"), [/--cause\)/, /--times\)/, /--unguarded\)/], []],
+  ]
+  for (const [args, present, absent] of cases) {
+    const result = await run("add", ...args)
+    assert.equal(result.status, 2, result.stderr)
+    const line = result.stderr.split("\n").find((row) => row.startsWith("빠진 기준: ")) ?? ""
+    for (const pattern of present) assert.match(line, pattern)
+    for (const pattern of absent) assert.doesNotMatch(line, pattern)
+    assert.match(line, /완료 보고에 한 줄로만 남긴다/)
+  }
+  for (const times of ["0", "-1", "두 번", "1.5"]) assert.equal((await run("add", ...without("--times"), "--times", times)).status, 2, times)
+  assert.equal(existsSync(dir), false)
+})
+
+test("한 번 난 일도 잃은 것이 있으면 적고 받은 기준을 판단 칸에 남긴다", async () => {
+  assert.equal((await run("add", ...fields)).status, 0)
+  assert.equal(
+    parse(readFileSync(join(dir, "a.md"), "utf8"))!.values.판단,
+    "확인한 원인: add 가 빈 칸을 검사하지 않는다 / 발생 횟수: 2 / 막는 검사가 없다는 확인: feedback-candidates.ts 에 검사가 없다",
+  )
+  const lost = await run("add", ...without("--slug", "--times"), "--slug", "b", "--times", "1", "--lost", "커밋하지 않은 변경")
+  assert.equal(lost.status, 0, lost.stderr)
+  assert.match(parse(readFileSync(join(dir, "b.md"), "utf8"))!.values.판단, /발생 횟수: 1 \/ 잃은 것: 커밋하지 않은 변경/)
+  const lostOnly = await run("add", ...without("--slug", "--times"), "--slug", "c", "--lost", "작업 기록")
+  assert.equal(lostOnly.status, 0, lostOnly.stderr)
+})
+
+test("보류로는 바꾸지 못하고 후보나 기각으로 정하라고 안내한다", async () => {
+  assert.equal((await run("add", ...fields)).status, 0)
+  const before = readFileSync(join(dir, "a.md"), "utf8")
+  for (const status of ["보류(재발을 기다린다)", "보류", "보류()"]) {
+    const result = await run("set", "--slug", "a", "--status", status)
+    assert.equal(result.status, 2, status)
+    assert.match(result.stderr, /보류는 쓰지 않는다.*후보.*기각\(이유\)/)
+  }
+  assert.equal(readFileSync(join(dir, "a.md"), "utf8"), before)
+})
+
+test("옛 칸으로 쓴 보류 파일을 목록에서 읽고 상태를 바꿔도 나머지 내용이 남는다", async () => {
+  mkdirSync(dir, { recursive: true })
+  const file = join(dir, "old.md")
+  // 대상 칸이 생기기 전의 꼴과, 판단 칸에 옛 세 이유를 적은 꼴이다
+  const rows = ["- 상황: 실행하다가", "- 문제: 실패했다", "- 바라는 기능: 검사", "- 근거: log:1", "- 판단: 유의미한가: 가 / 단순 함정이 아닌가: 나 / 구조로 막을 수 있는가: 다"]
+  for (const target of [[], ["- 대상: core 스킬"]]) {
+    writeFileSync(file, ["## 옛 후보", "- 스킬: orch (SKILL.md)", ...target, ...rows, "- 상태: 보류(재발을 기다린다)", ""].join("\n"))
+    assert.equal((await run("list", "--open")).stdout, "old\t보류(재발을 기다린다)\t옛 후보\n")
+    for (const status of ["후보", "기각(한 번뿐이었다)"]) {
+      const result = await run("set", "--slug", "old", "--status", status)
+      assert.equal(result.status, 0, result.stderr)
+      const text = readFileSync(file, "utf8")
+      for (const row of ["## 옛 후보", "- 스킬: orch (SKILL.md)", ...rows, `- 상태: ${status}`]) assert.ok(text.includes(`${row}\n`), row)
+      assert.equal(parse(text)!.values.대상, target.length ? "core 스킬" : "확인 필요")
+    }
+  }
+})
+
 test("정해진 순서로 저장하고 목록과 상태를 바꾸며 다른 칸을 유지한다", async () => {
   assert.equal((await run("add", ...fields)).status, 0)
   const file = join(dir, "a.md")
@@ -126,15 +190,15 @@ test("정해진 순서로 저장하고 목록과 상태를 바꾸며 다른 칸�
   assert.equal(before.values.대상, "core 스킬")
   assert.equal((await run("add", ...fields)).status, 1)
   assert.match((await run("list", "--open")).stdout, /^a\t후보\t/)
-  for (const status of ["보류(재발 기록을 기다린다)", "채택 #123", "기각(이미 해결했다)", "후보"]) {
+  for (const status of ["채택 #123", "기각(이미 해결했다)", "후보"]) {
     const result = await run("set", "--slug", "a", "--status", status)
     assert.equal(result.status, 0, result.stderr)
     const after = parse(readFileSync(file, "utf8"))!
     assert.deepEqual({ ...after.values, 상태: "후보" }, before.values)
-    assert.equal((await run("list", "--open")).stdout.includes("a\t"), status === "후보" || status.startsWith("보류("))
+    assert.equal((await run("list", "--open")).stdout.includes("a\t"), status === "후보")
     assert.ok((await run("list")).stdout.includes(status))
   }
-  for (const status of ["채택", "기각()", "보류()", "기각( )", "보류(  )", "채택 #0", "아무거나"]) assert.equal((await run("set", "--slug", "a", "--status", status)).status, 2)
+  for (const status of ["채택", "기각()", "기각( )", "채택 #0", "아무거나"]) assert.equal((await run("set", "--slug", "a", "--status", status)).status, 2)
   assert.equal((await run("add", ...fields.slice(0, 5), "다른 값", ...fields.slice(6))).status, 2)
   assert.equal((await run("set", "--slug", "absent", "--status", "후보")).status, 1)
   assert.equal((await run("add", ...fields, "--apply")).status, 2)
@@ -153,7 +217,7 @@ test("core 판정 뒤 저장소 몫으로 돌릴 때 원래 후보의 대상만 
   assert.equal(parse(readFileSync(file, "utf8"))?.values.대상, "이 저장소")
 })
 
-test("옛 메모는 기본으로 미리 보기만 하고 모르는 칸과 상태를 확인 필요로 남긴다", async () => {
+test("옛 메모는 기본으로 미리 보기만 하고 모르는 칸은 확인 필요, 모르는 상태는 후보로 옮긴다", async () => {
   mkdirSync(dir, { recursive: true })
   const file = join(dir, "old.md")
   const text = "# 메모\n\n## 첫 문제\n- 상황: 실행하다가\n- 실제로 한 것: 다른 명령\n\n## 둘째 문제\n- 근거: log:2\n"
@@ -163,7 +227,8 @@ test("옛 메모는 기본으로 미리 보기만 하고 모르는 칸과 상태
   assert.match(result.stdout, /DRY-RUN 1 files 2 candidates/)
   assert.match(result.stdout, /- 상황: 실행하다가/)
   assert.match(result.stdout, /- 문제: 확인 필요/)
-  assert.match(result.stdout, /보류\(확인 필요/)
+  assert.match(result.stdout, /- 상태: 후보\n/)
+  assert.doesNotMatch(result.stdout, /보류\(/)
   assert.match(result.stdout, /실제로 한 것: 다른 명령/)
   assert.equal(readFileSync(file, "utf8"), text)
   assert.deepEqual(readdirSync(dir), ["old.md"])
@@ -222,8 +287,8 @@ test("워크트리에서 실행해도 주 checkout 의 후보 폴더에 쌓인�
 test("공통 규칙은 후보 기록 명령만 적고 상세 인자는 도움말에 둔다", async () => {
   const rule = ruleBodies(readFileSync(new URL("../../templates/spec-common.md", import.meta.url), "utf8")).get("feedback-add")?.body ?? ""
   assert.match(rule, /`orch feedback add`/)
-  assert.doesNotMatch(rule, /--structural/)
-  assert.match((await run("add", "--help")).stdout, /--structural/)
+  assert.doesNotMatch(rule, /--unguarded/)
+  assert.match((await run("add", "--help")).stdout, /--unguarded/)
 })
 
 test("하이픈으로 시작하는 설명도 옵션 대신 값으로 저장한다", async () => {
@@ -246,6 +311,9 @@ test("다시 보기와 보류 기록은 앞 후보의 근거에 붙이고 별도
   assert.equal(candidates.length, 2)
   assert.equal(candidates[0].title, "원래 문제")
   assert.match(candidates[0].values.근거, /재발을 기다린다.*추가 근거/)
+  const [held] = parseLegacy("## 문제\n- 상태: 보류(재발을 기다린다)\n", "held.md")
+  assert.equal(held.values.상태, "후보")
+  assert.match(held.values.근거, /원문: .*보류\(재발을 기다린다\)/)
   const [table] = parseLegacy("# 후보 모음\n| 후보 | 근거 |\n| a | log |\n## 보류\n다음에 본다\n", "table.md")
   assert.equal(table.title, "후보 모음")
   assert.match(table.values.근거, /다음에 본다/)

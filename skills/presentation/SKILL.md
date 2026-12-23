@@ -6,7 +6,7 @@ description: |
   외부에 게시하는 본문은 `content-preview` 가, 문서 감사는 `docs-audit` 가 맡는다.
   혼자 읽는 HTML 보고서는 이 스킬의 범위가 아니다.
 metadata:
-  version: "0.3.9"
+  version: "0.3.10"
 ---
 
 # presentation
@@ -45,7 +45,7 @@ metadata:
 4. 장을 채운다. 한 장에 주장 하나다.
 5. 장마다 발표자 노트를 함께 쓴다.
 6. `node "$SKILL_DIR/scripts/check-deck.ts" "$DECK" --browser` 로 검사한다.
-7. `references/slide-rules.md` 로 덱 전체를 훑는다. 발표에만 해당하는 규칙이고, 언어 규칙은 `korean-check` 스킬의 `references/korean-style.md` 와 `references/writing-structure.md` 를 따른다.
+7. `references/slide-rules.md` 로 덱 전체를 훑는다. 발표에만 해당하는 규칙이고, 낱말과 문장 규칙은 [`korean-core.md`](../../export-only-skills/korean-check/references/korean-core.md) 를 따른다.
 
 캡처는 `data:image/png;base64,` 로 파일 안에 박는다. 외부 파일에 의존하면 다른 기기에서 깨진다.
 

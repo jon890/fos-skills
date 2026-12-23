@@ -1472,7 +1472,7 @@ describe("저장소 판정", () => {
     assert.equal(r.stdout, "OK-SCRIPTS 0\n")
   })
 
-  test("새 양식에서 후보와 보류만 세고 채택과 기각은 세지 않는다", async () => {
+  test("후보와 남은 옛 보류를 따로 세고 채택과 기각은 세지 않으며, 담당을 두면 전처럼 합쳐 센다", async () => {
     const dir = join(tmp, ".orch", "feedback")
     for (const [slug, status] of Object.entries({ a: "후보", b: "보류(근거 확인)", c: "채택 #123", d: "기각(해결됨)" })) {
       write(
@@ -1491,10 +1491,10 @@ describe("저장소 판정", () => {
     }
     const r = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill])
     assert.equal(r.code, 0, r.stderr)
-    assert.equal(r.stdout, `OK-SCRIPTS 0\nFEEDBACK-OPEN 2 ${dir}\nFEEDBACK-NOTICE 문제가 생겼다: 기각(해결됨)\n`)
+    assert.equal(r.stdout, `OK-SCRIPTS 0\nFEEDBACK-OPEN 1 ${dir}\nFEEDBACK-HELD 1 ${dir}\nFEEDBACK-NOTICE 문제가 생겼다: 기각(해결됨)\n`)
     assert.equal(existsSync(join(dir, "d.md")), false)
     assert.equal(existsSync(join(tmp, "feedback-trash", basename(tmp), "d.md")), true)
-    assert.equal((await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill])).stdout, `OK-SCRIPTS 0\nFEEDBACK-OPEN 2 ${dir}\n`)
+    assert.equal((await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill])).stdout, `OK-SCRIPTS 0\nFEEDBACK-OPEN 1 ${dir}\nFEEDBACK-HELD 1 ${dir}\n`)
 
     write(join(tmp, ".orch", "config.json"), JSON.stringify({ feedback: { reviewer: "bot:feedback-bot" } }))
     const delegated = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill])
@@ -1505,8 +1505,41 @@ describe("저장소 판정", () => {
     const invalid = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill])
     assert.equal(invalid.code, 1)
     assert.match(invalid.stdout, /^INVALID-CONFIG feedback\.reviewer /m)
-    assert.match(invalid.stdout, /^FEEDBACK-OPEN 2 /m)
+    assert.match(invalid.stdout, /^FEEDBACK-OPEN 1 /m)
     assert.doesNotMatch(invalid.stdout, /FEEDBACK-OPEN-DELEGATED/)
+  })
+
+  test("core 몫이어도 남은 보류는 파일이 있는 저장소의 doctor 가 후보나 기각으로 정하라고 알리고 파일을 바꾸지 않는다", async () => {
+    const core = join(tmp, "fos-skills"),
+      other = join(tmp, "sample")
+    write(join(core, ".orch", "feedback", ".keep"), "")
+    const file = join(other, ".orch", "feedback", "held.md")
+    const text = renderFeedback("held", {
+      스킬: "orch (SKILL.md)",
+      대상: "core 스킬",
+      상황: "실행 중",
+      문제: "반복 실패",
+      "바라는 기능": "검사",
+      근거: "log:1",
+      판단: "기준별 근거",
+      상태: "보류(재발을 기다린다)",
+    })
+    write(file, text)
+    const repos = [
+      { path: core, displayName: "fos-skills" },
+      { path: other, displayName: "sample" },
+    ]
+    const at = (repo: string) => doctorRaw(["--skip-version", "--skip-questions", "--skill-dir", skill, "--repo", repo], { env: { FAKE_REPOS: JSON.stringify(repos) } })
+    const own = await at(other)
+    assert.equal(own.code, 0, own.stderr)
+    assert.match(own.stdout, /^FEEDBACK-HELD 1 .*\n?.*orch feedback add --help.*후보.*기각\(이유\)/m)
+    assert.doesNotMatch(own.stdout, /FEEDBACK-OPEN/)
+    assert.doesNotMatch((await at(core)).stdout, /FEEDBACK-/)
+    // 담당을 둔 저장소는 전처럼 core 몫을 알리지 않으므로 fos-skills 가 센다
+    write(join(other, ".orch", "config.json"), JSON.stringify({ feedback: { reviewer: "bot:feedback-bot" } }))
+    assert.doesNotMatch((await at(other)).stdout, /FEEDBACK-/)
+    assert.match((await at(core)).stdout, new RegExp(`^FEEDBACK-OPEN 1 ${core}`, "m"))
+    assert.equal(readFileSync(file, "utf8"), text)
   })
 
   test("fos-skills doctor는 등록된 다른 저장소의 core 후보도 센다", async () => {

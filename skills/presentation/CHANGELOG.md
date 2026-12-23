@@ -3,6 +3,11 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.3.10 (2026-12-23)
+
+- 덱 검사에서 금지어가 걸리면 권장 표현도 함께 알려요.
+- 낱말과 문장 규칙은 `korean-check` 의 `references/korean-core.md` 를 따라요.
+
 ## 0.3.9 (2026-12-23)
 
 - README 의 문장을 다른 스킬과 같은 `~해요` 체로 맞춰요.

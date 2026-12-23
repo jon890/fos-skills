@@ -41,6 +41,10 @@ describe("autoMergeConfig", () => {
     ["queue.auto_review.review_workflows 의 체크가 review_checks 에 없다", { queue: { auto_review: { review_checks: ["x"], review_workflows: { y: "review.yml" } } } }],
     ["queue.auto_review.review_workflows 의 값이 경로", { queue: { auto_review: { review_checks: ["x"], review_workflows: { x: ".github/workflows/review.yml" } } } }],
     ["queue.auto_review.review_workflows 가 빈 객체", { queue: { auto_review: { review_checks: ["x"], review_workflows: {} } } }],
+    ["queue.auto_review.skip_authors 가 문자열", { queue: { auto_review: { review_checks: ["x"], skip_authors: "app/bot" } } }],
+    ["queue.auto_review.skip_authors 가 빈 목록", { queue: { auto_review: { review_checks: ["x"], skip_authors: [] } } }],
+    ["queue.auto_review.skip_authors 에 계정 이름이 아닌 값", { queue: { auto_review: { review_checks: ["x"], skip_authors: ["app/"] } } }],
+    ["queue.auto_review.skip_authors 만 있고 review_checks 가 없다", { queue: { auto_review: { skip_authors: ["app/bot"] } } }],
     ["migrations.blocked_after_sec 가 0", { migrations: { blocked_after_sec: 0 } }],
     ["migrations.dirs 의 값이 빈 문자열", { migrations: { dirs: { api: "" } } }],
     ["migrations.watch 의 값이 문자열", { migrations: { watch: { api: "src/main/java/db/migration" } } }],
@@ -57,6 +61,11 @@ describe("autoMergeConfig", () => {
   test("review_workflows 는 리뷰 체크 이름에서 워크플로 파일 이름으로 읽는다", () => {
     const got = autoMergeConfig({ queue: { auto_review: { review_checks: ["claude-review"], review_workflows: { "claude-review": "claude-review.yml" } } } })
     assert.deepEqual(got.review, { checks: ["claude-review"], workflows: { "claude-review": "claude-review.yml" }, maxRounds: 5 })
+  })
+
+  test("skip_authors 는 app/이름, 이름[bot], 이름을 대소문자와 관계없이 같은 봇으로 읽는다", () => {
+    const got = autoMergeConfig({ queue: { auto_review: { review_checks: ["claude-review"], skip_authors: ["app/Release-Bot", "release-bot[bot]", "release-bot", "other[bot]"] } } })
+    assert.deepEqual(got.review, { checks: ["claude-review"], skipAuthors: ["release-bot", "other"], maxRounds: 5 })
   })
 
   // 사용자 결정 2026-11-24: 리뷰 댓글 문구로 판정하지 않는다. 옛 키는 설정 오류로 막지 않고 읽지 않는다

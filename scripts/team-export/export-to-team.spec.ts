@@ -256,6 +256,27 @@ describe("export-to-team 원본과 어긋남", () => {
 })
 
 describe("export-to-team 이 내보내지 않는 파일과 권한", () => {
+  test("SKILL.md 가 없는 korean-check 폴더는 팀 사본의 SKILL.md 를 지우고 검사기와 핵심 규칙을 내보낸다", (t) => {
+    const e = setup(t)
+    nestSources(e)
+    const target = join(e.team, "skills/korean-check")
+    write(join(target, "SKILL.md"), "---\nname: korean-check\nmetadata:\n  version: 1.0.0\n---\n\n옛 스킬 본문\n")
+    publishTeam(e)
+    e.skill = "korean-check"
+    acknowledge(e)
+    const source = join(e.repo, "export-only-skills/korean-check")
+    write(join(source, "scripts/check.ts"), "export {}\n")
+    write(join(source, "references/korean-core.md"), "# 핵심 규칙\n")
+    publishSource(e)
+
+    apply(e)
+
+    assert.ok(!existsSync(join(target, "SKILL.md")))
+    assert.equal(read(join(target, "scripts/check.ts")), "export {}\n")
+    assert.equal(read(join(target, "references/korean-core.md")), "# 핵심 규칙\n")
+    assert.equal(run(e).code, 0)
+  })
+
   test("원본의 한국어 편집 훅은 팀 사본에 들어가지 않는다", (t) => {
     const e = setup(t)
     nestSources(e)

@@ -165,7 +165,7 @@ describe("이번 변경과 기존 줄", () => {
     write(join(root, "doc.md"), OLD + "\n새로 더한 문장이다.\n")
     assert.equal(
       diff(root).stdout,
-      '## 이번 변경 (HEAD 이후 더한 줄)\n발견 없음\n\n## 기존 줄 (참고. 종료 코드에 넣지 않는다)\ndoc.md:3: 금지어 "트리아지" (열 5, 걸린 글자 "트리아지") — korean-style 매핑 표의 권장 표현으로\n',
+      '## 이번 변경 (HEAD 이후 더한 줄)\n발견 없음\n\n## 기존 줄 (참고. 종료 코드에 넣지 않는다)\ndoc.md:3: 금지어 "트리아지" (열 5, 걸린 글자 "트리아지") — 권장: 분류, 분류 작업\n',
     )
   })
   test("금지어 검사기의 줄이 가독성 검사기의 줄보다 앞이다", () => {
@@ -347,27 +347,25 @@ describe("--staged", () => {
     git(root, "add", "--", name)
   }
 
-  test("더한 줄의 금지어는 1 이고 권장 표현을 붙인다. 기존 줄의 발견은 내지 않는다", () => {
+  test("더한 줄의 금지어는 1 이고 발견 줄에 권장 표현을, stderr 에 오탐일 때 할 일을 낸다. 기존 줄의 발견은 내지 않는다", () => {
     const root = makeRepo()
     stage(root, "doc.md", OLD + "\n결과를 스윕한다.\n")
     const done = staged(root)
     assert.equal(done.code, 1, done.stdout + done.stderr)
     const rows = done.stdout.trimEnd().split("\n")
-    assert.equal(rows.length, 2, done.stdout)
-    assert.ok(rows[0].startsWith('doc.md:7: 금지어 "스윕"'), rows[0])
-    assert.ok(rows[1].startsWith('권장 표현: "스윕" → ') && rows[1].length > '권장 표현: "스윕" → '.length, rows[1])
+    assert.equal(rows.length, 1, done.stdout)
+    assert.ok(rows[0].startsWith('doc.md:7: 금지어 "스윕"') && rows[0].endsWith("— 권장: 전수 검사, 한 번에 검사, 훑기"), rows[0])
+    assert.match(done.stderr, /백틱으로 감싼다.*korean-check-allow\.txt/)
     assert.ok(!done.stdout.includes("트리아지"))
   })
-  test("금지어가 같은 줄이 여럿이어도 권장 표현은 낱말마다 한 줄이다", () => {
+  test("금지어가 여러 낱말이면 발견 줄마다 그 낱말의 권장 표현을 붙이고 안내는 한 번만 낸다", () => {
     const root = makeRepo()
-    stage(root, "doc.md", OLD + "\n결과를 스윕한다.\n\n다시 스윕한다.\n\n결과를 트리아지한다.\n")
-    const hints = staged(root)
-      .stdout.split("\n")
-      .filter((row) => row.startsWith("권장 표현:"))
-    assert.deepEqual(
-      hints.map((row) => /"([^"]+)"/.exec(row)?.[1]),
-      ["스윕", "트리아지"],
-    )
+    stage(root, "doc.md", OLD + "\n결과를 스윕한다.\n\n결과를 트리아지한다.\n")
+    const done = staged(root)
+    const rows = done.stdout.trimEnd().split("\n")
+    assert.match(rows[0], /금지어 "스윕".*— 권장: 전수 검사/)
+    assert.match(rows[1], /금지어 "트리아지".*— 권장: 분류/)
+    assert.equal(done.stderr.trimEnd().split("\n").length, 1, done.stderr)
   })
   test("더한 줄에 경고만 있으면 0 이고 경고 줄만 낸다", () => {
     const root = makeRepo()
@@ -375,7 +373,7 @@ describe("--staged", () => {
     const done = staged(root)
     assert.equal(done.code, 0, done.stdout + done.stderr)
     assert.ok(done.stdout.includes("doc.md:7: 경고: 인라인 + 연결"), done.stdout)
-    assert.ok(!done.stdout.includes("권장 표현"))
+    assert.equal(done.stderr, "")
   })
   test("발견이 없거나 스테이징한 .md 가 없으면 아무것도 내지 않는다", () => {
     const root = makeRepo()
@@ -482,12 +480,12 @@ describe("--staged", () => {
     assert.equal(done.code, 0, done.stdout)
     assert.ok(done.stdout.includes("경고"), done.stdout)
   })
-  test("DB 문맥 패턴은 1 이고 권장 표현 줄이 없다", () => {
+  test("DB 문맥 패턴은 1 이고 발견 줄에 고칠 말을 낸다", () => {
     const root = makeRepo()
     stage(root, "db.md", ["DB", "표를 만든다."].join(" ") + "\n")
     const done = staged(root)
     assert.equal(done.code, 1, done.stdout)
-    assert.ok(!done.stdout.includes("권장 표현"), done.stdout)
+    assert.match(done.stdout, /DB 의 표는 테이블, 칸은 컬럼으로/)
   })
   test("이름에 glob 글자가 든 파일도 그 파일만 본다", () => {
     const root = makeRepo()
@@ -584,7 +582,7 @@ describe("--staged", () => {
     const [quiet, noted = ""] = copied.stdout.split("## 옮기거나 복사한 줄")
     assert.equal(quiet.trim(), "")
     assert.match(noted, /copy\.md:2  실패 \[QUOTE\]/)
-    assert.ok(!copied.stdout.includes("권장 표현"), copied.stdout)
+    assert.equal(copied.stderr, "")
 
     stage(root, "mix.md", source + "결과를 스윕한다.\n")
     const mixed = staged(root)
@@ -593,8 +591,8 @@ describe("--staged", () => {
     assert.match(fresh, /mix\.md:3: 금지어 "스윕"/)
     assert.ok(!fresh.includes("QUOTE"), fresh)
     assert.match(moved, /mix\.md:2  실패 \[QUOTE\]/)
-    assert.ok(fresh.includes('권장 표현: "스윕"'), fresh)
-    assert.ok(!moved.includes("권장 표현"), moved)
+    assert.match(fresh, /금지어 "스윕".*— 권장: /)
+    assert.ok(!moved.includes("권장:"), moved)
   })
   test("앞뒤 공백이 다르면 같은 줄이 아니고, .md 가 아닌 파일이나 아직 커밋되지 않은 줄도 기준이 아니다", () => {
     const root = makeRepo()
@@ -641,7 +639,7 @@ describe("--staged", () => {
     assert.equal(fresh.trim(), "")
     assert.match(noted, /INDEX\.md:5  실패 \[QUOTE\]/)
     assert.match(noted, /INDEX\.md:5  제안 \[QUOTE\]/)
-    assert.ok(!done.stdout.includes("권장 표현"), done.stdout)
+    assert.equal(done.stderr, "")
   })
   test("문장에 금지어를 넣으면 금지어만 실패하고 그 줄의 옛 낫표는 바꾸기 전 발견이다", () => {
     const root = makeRepo()
@@ -654,8 +652,8 @@ describe("--staged", () => {
     assert.match(fresh, /note\.md:1: 금지어 "스윕"/)
     assert.ok(!fresh.includes("QUOTE"), fresh)
     assert.match(noted, /note\.md:1  실패 \[QUOTE\]/)
-    assert.ok(fresh.includes('권장 표현: "스윕"'), fresh)
-    assert.ok(!noted.includes("권장 표현"), noted)
+    assert.match(fresh, /금지어 "스윕".*— 권장: /)
+    assert.ok(!noted.includes("권장:"), noted)
   })
   test("새로 더한 색인 행의 낫표는 커밋을 막는다", () => {
     const root = makeRepo()
@@ -850,7 +848,7 @@ describe("check --diff, --staged", () => {
     git(root, "add", ".")
     const done = check(["--staged"], { cwd: root, env: GIT_ENV })
     assert.equal(done.code, 1, done.stdout + done.stderr)
-    assert.ok(done.stdout.startsWith('doc.md:7: 금지어 "스윕"') && done.stdout.includes('권장 표현: "스윕"'), done.stdout)
+    assert.ok(done.stdout.startsWith('doc.md:7: 금지어 "스윕"') && done.stdout.includes("— 권장: "), done.stdout)
     assert.equal(check(["--staged", "--base", "main"], { cwd: root, env: GIT_ENV }).code, 2)
   })
 })
@@ -878,7 +876,7 @@ describe("편집 훅의 바꾼 줄 범위", () => {
     const done = hook({ tool_input: { file_path: path } }, GIT_ENV)
     assert.equal(done.code, 0)
     const rows = rowsOf(done.stdout)
-    assert.deepEqual(rows, [`${path}:3: 금지어 "스윕" (열 5, 걸린 글자 "스윕") — korean-style 매핑 표의 권장 표현으로`, "기존 줄 발견 1건. 이번 변경이 아니라 고치지 않는다."])
+    assert.deepEqual(rows, [`${path}:3: 금지어 "스윕" (열 5, 걸린 글자 "스윕") — 권장: 전수 검사, 한 번에 검사, 훑기`, "기존 줄 발견 1건. 이번 변경이 아니라 고치지 않는다."])
     assert.ok(!done.stdout.includes("트리아지"))
   })
   test("이번 변경 줄이 깨끗하면 커밋된 금지어 문장은 없고 건수만 있다", () => {
@@ -914,7 +912,7 @@ describe("편집 훅의 바꾼 줄 범위", () => {
     const path = write(join(root, "new.md"), "장애를 트리아지한다.\n")
     const done = hook({ tool_input: { file_path: path } }, GIT_ENV)
     const rows = rowsOf(done.stdout)
-    assert.equal(rows[0], `${path}:1: 금지어 "트리아지" (열 5, 걸린 글자 "트리아지") — korean-style 매핑 표의 권장 표현으로`)
+    assert.equal(rows[0], `${path}:1: 금지어 "트리아지" (열 5, 걸린 글자 "트리아지") — 권장: 분류, 분류 작업`)
     assert.equal(rows.length, 1)
   })
   test("커밋이 없어 diff 를 구하지 못하면 파일 전체를 알린다", () => {
@@ -923,7 +921,7 @@ describe("편집 훅의 바꾼 줄 범위", () => {
     git(root, "add", ".")
     const done = hook({ tool_input: { file_path: path } }, GIT_ENV)
     const rows = rowsOf(done.stdout)
-    assert.equal(rows[0], `${path}:1: 금지어 "트리아지" (열 5, 걸린 글자 "트리아지") — korean-style 매핑 표의 권장 표현으로`)
+    assert.equal(rows[0], `${path}:1: 금지어 "트리아지" (열 5, 걸린 글자 "트리아지") — 권장: 분류, 분류 작업`)
     assert.ok(!rows.some((row) => row.startsWith("기존 줄 발견")))
   })
   test("상대 경로는 그 파일의 diff 로 보고 손대지 않은 줄은 건수만 알린다", () => {
@@ -936,7 +934,7 @@ describe("편집 훅의 바꾼 줄 범위", () => {
     const done = style(["--hook"], { input: JSON.stringify({ tool_input: { file_path: relative } }), env: GIT_ENV, cwd: root })
     assert.equal(done.code, 0)
     const rows = rowsOf(done.stdout)
-    assert.deepEqual(rows, [`${relative}:3: 금지어 "스윕" (열 5, 걸린 글자 "스윕") — korean-style 매핑 표의 권장 표현으로`, "기존 줄 발견 1건. 이번 변경이 아니라 고치지 않는다."])
+    assert.deepEqual(rows, [`${relative}:3: 금지어 "스윕" (열 5, 걸린 글자 "스윕") — 권장: 전수 검사, 한 번에 검사, 훑기`, "기존 줄 발견 1건. 이번 변경이 아니라 고치지 않는다."])
     assert.ok(!done.stdout.includes("트리아지"))
   })
   test("바꾼 줄의 낫표와 가운뎃점은 제안과 함께 알리고 기존 줄의 낫표는 제안 없이 건수에 한 번만 센다", () => {

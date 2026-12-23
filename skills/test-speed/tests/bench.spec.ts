@@ -2,11 +2,13 @@
 // 기준 복사본의 Git 명령과 측정 실행에는 가짜의 결과를 넣는다. 내보낸 스킬에서도 Node 내장 모듈로 실행한다.
 
 import assert from "node:assert/strict"
+import type { ChildProcess, SpawnOptions } from "node:child_process"
+import { EventEmitter } from "node:events"
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, describe, test } from "node:test"
-import { heavyCommand, main, makeBaseCopy, bench, order, parseArgs, nodeLogPassCount, passCount, render, type RunResult } from "../scripts/bench.ts"
+import { cpuCommand, cpuRunner, heavyCommand, main, makeBaseCopy, bench, order, parseArgs, parseCpu, nodeLogPassCount, passCount, render, type RunResult } from "../scripts/bench.ts"
 
 const roots: string[] = []
 after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })))
@@ -76,30 +78,40 @@ describe("순서와 표", () => {
 
   test("한쪽에 실패한 실행이 있으면 그쪽 요약 줄에 실패한 순서와 비교 무의미 경고를 붙인다", () => {
     const lines = render([
-      { index: 1, side: "before", seconds: 12, load: 1, passed: null, code: 1 },
-      { index: 2, side: "after", seconds: 4, load: 1, passed: 5, code: 0 },
+      { index: 1, side: "before", seconds: 12, cpu: null, load: 1, passed: null, code: 1 },
+      { index: 2, side: "after", seconds: 4, cpu: null, load: 1, passed: 5, code: 0 },
     ])
-    assert.equal(lines[4], "before: 가장 작은 값 12.0s, 가운데 값 12.0s, 실패한 실행 1회(1번)라 비교 무의미")
-    assert.equal(lines[5], "after: 가장 작은 값 4.0s, 가운데 값 4.0s")
+    assert.equal(lines[4], "before: 가장 작은 값 12.0s, 가운데 값 12.0s, CPU -, 실패한 실행 1회(1번)라 비교 무의미")
+    assert.equal(lines[5], "after: 가장 작은 값 4.0s, 가운데 값 4.0s, CPU -")
   })
 
-  test("표는 실행마다 순서, 쪽, 시간, 부하, 통과, 종료 코드 칸을 내고 쪽마다 가장 작은 값과 가운데 값 줄을 붙인다", () => {
+  test("표는 실행마다 순서, 쪽, 시간, CPU 시간, 부하, 통과, 종료 코드 칸을 내고 쪽마다 가장 작은 값과 가운데 값 줄을 붙인다", () => {
     const results: RunResult[] = [
-      { index: 1, side: "before", seconds: 10, load: 2, passed: 5, code: 0 },
-      { index: 2, side: "after", seconds: 4, load: 2.5, passed: 5, code: 0 },
-      { index: 3, side: "before", seconds: 12, load: 3, passed: null, code: 1 },
-      { index: 4, side: "after", seconds: 6, load: 1, passed: 5, code: 0 },
+      { index: 1, side: "before", seconds: 10, cpu: 20.5, load: 2, passed: 5, code: 0 },
+      { index: 2, side: "after", seconds: 4, cpu: 8, load: 2.5, passed: 5, code: 0 },
+      { index: 3, side: "before", seconds: 12, cpu: 30.25, load: 3, passed: null, code: 1 },
+      { index: 4, side: "after", seconds: 6, cpu: 9, load: 1, passed: 5, code: 0 },
     ]
     assert.deepEqual(render(results), [
-      "| 순서 | 쪽 | 시간(초) | 부하(1분) | 통과 | 종료 코드 |",
-      "| --- | --- | --- | --- | --- | --- |",
-      "| 1 | before | 10.0 | 2.0 | 5 | 0 |",
-      "| 2 | after | 4.0 | 2.5 | 5 | 0 |",
-      "| 3 | before | 12.0 | 3.0 | - | 1 |",
-      "| 4 | after | 6.0 | 1.0 | 5 | 0 |",
-      "before: 가장 작은 값 10.0s, 가운데 값 11.0s, 실패한 실행 1회(3번)라 비교 무의미",
-      "after: 가장 작은 값 4.0s, 가운데 값 5.0s",
+      "| 순서 | 쪽 | 시간(초) | CPU(초) | 부하(1분) | 통과 | 종료 코드 |",
+      "| --- | --- | --- | --- | --- | --- | --- |",
+      "| 1 | before | 10.0 | 20.50 | 2.0 | 5 | 0 |",
+      "| 2 | after | 4.0 | 8.00 | 2.5 | 5 | 0 |",
+      "| 3 | before | 12.0 | 30.25 | 3.0 | - | 1 |",
+      "| 4 | after | 6.0 | 9.00 | 1.0 | 5 | 0 |",
+      "before: 가장 작은 값 10.0s, 가운데 값 11.0s, CPU 가장 작은 값 20.50s, CPU 가운데 값 25.38s, 실패한 실행 1회(3번)라 비교 무의미",
+      "after: 가장 작은 값 4.0s, 가운데 값 5.0s, CPU 가장 작은 값 8.00s, CPU 가운데 값 8.50s",
     ])
+  })
+
+  test("CPU 시간을 재지 못한 실행은 칸에 - 를 내고, 요약 줄은 잰 실행의 값만 쓴다", () => {
+    const lines = render([
+      { index: 1, side: "before", seconds: 3, cpu: 2, load: 1, passed: 5, code: 0 },
+      { index: 2, side: "before", seconds: 3, cpu: null, load: 1, passed: 5, code: 0 },
+    ])
+    assert.equal(lines[2], "| 1 | before | 3.0 | 2.00 | 1.0 | 5 | 0 |")
+    assert.equal(lines[3], "| 2 | before | 3.0 | - | 1.0 | 5 | 0 |")
+    assert.equal(lines[4], "before: 가장 작은 값 3.0s, 가운데 값 3.0s, CPU 가장 작은 값 2.00s, CPU 가운데 값 2.00s")
   })
 
   test("명령이 없거나 --runs 가 1 미만이면 인자 오류 문자열을 낸다", () => {
@@ -140,6 +152,82 @@ describe("기준 복사본", () => {
   })
 })
 
+// 프로세스를 띄우지 않는 가짜 실행. 띄운 명령과 연 파이프 수를 남기고, 정해 둔 결과를 순서대로 낸다
+type Ending = { out?: string; err?: string; report?: string; code?: number | null; signal?: string; error?: boolean }
+function fakeStart(endings: Ending[]) {
+  const calls: { argv: string[]; pipes: number }[] = []
+  function start(file: string, args: string[], options: SpawnOptions): ChildProcess {
+    const ending = endings[calls.length] ?? assert.fail(`정해 두지 않은 실행 ${file}`)
+    const pipes = options.stdio?.length ?? 0
+    calls.push({ argv: [file, ...args], pipes })
+    const streams = Array.from({ length: pipes }, () => new EventEmitter())
+    const child = Object.assign(new EventEmitter(), { stdout: streams[1], stderr: streams[2], stdio: streams })
+    setImmediate(() => {
+      if (ending.error) return child.emit("error", new Error("ENOENT"))
+      if (ending.out) streams[1].emit("data", ending.out)
+      if (ending.err) streams[2].emit("data", ending.err)
+      if (ending.report) streams[3].emit("data", ending.report)
+      return child.emit("close", ending.code === undefined ? 0 : ending.code, ending.signal ?? null)
+    })
+    return child as unknown as ChildProcess
+  }
+  return { calls, start }
+}
+
+describe("CPU 시간", () => {
+  const command = ["node", "-v"]
+  const probed: Ending = { report: "0 0.01" }
+
+  test("fd 3 의 user 와 sys 를 더하고, 비었거나 꼴이 다르면 null 이다", () => {
+    assert.equal(parseCpu("1.5 0.25"), 1.75)
+    assert.equal(parseCpu("0 0"), 0)
+    assert.equal(parseCpu(""), null)
+    assert.equal(parseCpu("x0 0"), null)
+    assert.equal(parseCpu("1.5"), null)
+  })
+
+  test("잴 수 있으면 미리 한 번만 확인하고, 실행마다 감싼 명령의 CPU 시간을 낸다", async () => {
+    const { calls, start } = fakeStart([probed, { report: "2 0.5" }, { report: "3 0.5" }])
+    const run = cpuRunner(start)
+    assert.equal((await run(command, "/")).cpu, 2.5)
+    assert.equal((await run(command, "/")).cpu, 3.5)
+    assert.deepEqual(calls.slice(1), [
+      { argv: cpuCommand(command), pipes: 4 },
+      { argv: cpuCommand(command), pipes: 4 },
+    ])
+    assert.deepEqual(cpuCommand(command).slice(-3), ["--", "node", "-v"])
+  })
+
+  test("감싸도 명령의 표준 출력, 표준 오류, 종료 코드를 그대로 내고 CPU 시간 값을 출력에 섞지 않는다", async () => {
+    const { start } = fakeStart([probed, { out: "out\n", err: "err\n", report: "2 0.5", code: 7 }])
+    const { output, code, cpu } = await cpuRunner(start)(command, "/")
+    assert.deepEqual({ output, code, cpu }, { output: "out\nerr\n", code: 7, cpu: 2.5 })
+  })
+
+  test("명령을 찾지 못하면 종료 코드 127 이고 CPU 시간은 비운다", async () => {
+    const { start } = fakeStart([probed, { report: "x0 0", code: 127 }])
+    const { output, code, cpu } = await cpuRunner(start)(command, "/")
+    assert.deepEqual({ output, code, cpu }, { output: "", code: 127, cpu: null })
+  })
+
+  for (const [name, probe] of [
+    ["perl 이 없으면", { error: true }],
+    ["perl 이 로캘 경고를 내면", { ...probed, err: "perl: warning: Setting locale failed.\n" }],
+    ["perl 이 실패하면", { ...probed, code: 2 }],
+    ["perl 이 CPU 시간을 내지 않으면", {}],
+  ] as [string, Ending][]) {
+    test(`${name} 명령을 감싸지 않고 돌려 CPU 시간만 비운다`, async () => {
+      const { calls, start } = fakeStart([probe, { out: "v24\n", code: 3 }, { code: null, signal: "SIGTERM" }, { error: true }])
+      const run = cpuRunner(start)
+      const { output, code, cpu } = await run(command, "/")
+      assert.deepEqual({ output, code, cpu }, { output: "v24\n", code: 3, cpu: null })
+      assert.equal((await run(command, "/")).code, 128)
+      assert.equal((await run(command, "/")).code, 127)
+      assert.deepEqual(calls[1], { argv: command, pipes: 3 })
+    })
+  }
+})
+
 async function invoke(args: string[], options: Parameters<typeof main>[1] = {}) {
   let stdout = ""
   let stderr = ""
@@ -169,15 +257,15 @@ describe("명령 경계", () => {
         bench(opts, log, runGit, async (command, cwd) => {
           assert.deepEqual(command, ["node", "-v"])
           sides.push(readFileSync(join(cwd, "side.txt"), "utf8"))
-          return { seconds: 0.1, code: 0, output: "ℹ pass 3\n" }
+          return { seconds: 0.1, cpu: 0.5, code: 0, output: "ℹ pass 3\n" }
         }),
     })
     assert.equal(done.code, 0, done.stderr)
     assert.deepEqual(sides, ["before", "after", "before", "after"])
     const rows = done.stdout.trim().split("\n")
-    assert.equal(rows[0], "| 순서 | 쪽 | 시간(초) | 부하(1분) | 통과 | 종료 코드 |")
+    assert.equal(rows[0], "| 순서 | 쪽 | 시간(초) | CPU(초) | 부하(1분) | 통과 | 종료 코드 |")
     assert.deepEqual(
-      rows.slice(2, 6).map((row) => row.split(" | ").slice(1, 2).concat(row.split(" | ").slice(4))),
+      rows.slice(2, 6).map((row) => row.split(" | ").slice(1, 2).concat(row.split(" | ").slice(5))),
       [
         ["before", "3", "0 |"],
         ["after", "3", "0 |"],
@@ -185,7 +273,7 @@ describe("명령 경계", () => {
         ["after", "3", "0 |"],
       ],
     )
-    assert.match(rows[6], /^before: 가장 작은 값 \d+\.\ds, 가운데 값 \d+\.\ds$/)
+    assert.match(rows[6], /^before: 가장 작은 값 \d+\.\ds, 가운데 값 \d+\.\ds, CPU 가장 작은 값 0\.50s, CPU 가운데 값 0\.50s$/)
     assert.ok(done.logs, done.stdout)
     assert.equal(readFileSync(join(done.logs, "1-before.log"), "utf8"), "ℹ pass 3\n")
     assert.ok(existsSync(join(done.logs, "4-after.log")))
@@ -196,15 +284,16 @@ describe("명령 경계", () => {
   test("실패한 실행이 있으면 종료 코드 1 이다", async () => {
     const { root, base, runGit } = repo()
     const done = await invoke(["--repo", root, "--base", base, "--runs", "1", "--no-slot", "--", "node"], {
-      measure: (opts, log) => bench(opts, log, runGit, async (_command, cwd) => ({ seconds: 0.1, code: cwd === root ? 1 : 0, output: "" })),
+      measure: (opts, log) => bench(opts, log, runGit, async (_command, cwd) => ({ seconds: 0.1, cpu: null, code: cwd === root ? 1 : 0, output: "" })),
     })
     assert.equal(done.code, 1, done.stderr)
-    assert.match(done.stdout, /\| 2 \| after \| [\d.]+ \| [\d.]+ \| - \| 1 \|/)
+    assert.match(done.stdout, /\| 2 \| after \| [\d.]+ \| - \| [\d.]+ \| - \| 1 \|/)
   })
 
   test("대기열은 측정할 명령을 환경으로 넘기고 자리를 받은 뒤 그 명령을 측정한다", async () => {
     const argv = ["--runs", "1", "--", "node", "run-tests.ts-marker.js"]
     const done = await invoke(argv, {
+      runGit: () => ({ ok: true, out: "a".repeat(40), err: "" }),
       wrap: async (forwarded) => {
         const { args, env } = heavyCommand(forwarded)
         assert.deepEqual(args.slice(0, 3), ["slot", "heavy", "--"])
@@ -222,6 +311,47 @@ describe("명령 경계", () => {
       },
     })
     assert.equal(done.code, 0, done.stderr)
+  })
+
+  for (const [name, given, ref] of [
+    ["지정한 HEAD", ["--base", "HEAD"], "HEAD"],
+    ["기본값 origin/main", [], "origin/main"],
+  ] as const) {
+    test(`대기열에 넣은 뒤 ${name} 이 다른 커밋을 가리켜도 넣을 때의 커밋을 기준으로 비교한다`, async () => {
+      const { root, base, runGit } = repo()
+      let tip = base
+      const moving: typeof runGit = (args, cwd) => (args[2] === `${ref}^{commit}` ? { ok: true, out: tip, err: "" } : runGit(args, cwd))
+      const sides: string[] = []
+      // 측정할 명령에 든 --base 와 -- 는 건드리지 않는다
+      const command = ["node", "x.ts", "--base", "other", "--", "y"]
+      const done = await invoke(["--repo", root, ...given, "--runs", "1", "--", ...command], {
+        runGit: moving,
+        wrap: async (forwarded) => {
+          tip = "b".repeat(40)
+          const wrapped = await invoke([], {
+            env: { ...heavyCommand(forwarded).env, HEAVY_SLOT_HELD: "1" },
+            measure: (opts, log) =>
+              bench(opts, log, moving, async (got, cwd) => {
+                assert.deepEqual(got, command)
+                sides.push(readFileSync(join(cwd, "side.txt"), "utf8"))
+                return { seconds: 0.1, cpu: null, code: 0, output: "" }
+              }),
+          })
+          assert.match(wrapped.stderr, new RegExp(`= ${base.slice(0, 12)},`))
+          return wrapped.code
+        },
+      })
+      assert.equal(done.code, 0, done.stderr)
+      assert.deepEqual(sides, ["before", "after"])
+      assert.ok(done.stderr.includes(`비교 기준: ${ref} = ${base.slice(0, 12)}`), done.stderr)
+    })
+  }
+
+  test("기준 커밋을 찾지 못하면 대기열에 넣지 않고 이유와 함께 종료 코드 2 다", async () => {
+    const { root, runGit } = repo()
+    const done = await invoke(["--repo", root, "--base", "no-such-ref", "--", "true"], { runGit })
+    assert.equal(done.code, 2)
+    assert.match(done.stderr, /기준 커밋을 찾지 못했다: no-such-ref/)
   })
 
   test("원격에서 돌게 되면 측정하지 않고 이유와 함께 종료 코드 2 다", async () => {

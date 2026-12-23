@@ -10,13 +10,12 @@
 //     load      판단에 쓰지 않는다. 기준을 다시 정할 근거로 기록에만 남긴다
 //
 // 판단(decide)
-//     닫힘에서 열림  창이 60초 이상(또는 짧은 측정, 아래 observe)이고 CPU 여유 OPEN_CPU(30) 이상이고 메모리 free MEM(35) 이상
-//     열림에서 닫힘  CPU 여유 CLOSE_CPU(15) 미만(까닭 cpu)이거나 메모리 free MEM 미만(까닭 memory)
+//     닫힘에서 열림  창이 60초 이상(또는 짧은 측정, 아래 observe)이고 CPU 여유 OPEN_CPU(기본 30) 이상이고 메모리 free MEM(기본 35) 이상
+//     열림에서 닫힘  CPU 여유 CLOSE_CPU(기본 15) 미만(까닭 cpu)이거나 메모리 free MEM 미만(까닭 memory)
 //     그 밖          직전 상태를 유지한다. 닫힘을 유지할 때 까닭은 지금 값으로 다시 정한다
 //     까닭은 메모리를 먼저 본다. 둘 다 모자라면 memory 다
 //     직전 상태가 없거나 마지막 표본이 2분보다 오래됐으면 직전 상태를 닫힘으로 본다. 낡은 열림을 이어 가지 않는다
-//     CPU 기준은 환경 변수 ORCH_CAPACITY_OPEN_CPU, ORCH_CAPACITY_CLOSE_CPU, 머신 설정 capacity.open_cpu, capacity.close_cpu, 위 상수 순서로 읽는다.
-//     머신 설정이 틀렸으면(닫힘이 열림 이상인 경우 포함) 한 번 알리고 설정 값 대신 상수를 쓴다. 메모리 기준은 테스트만 ORCH_CAPACITY_MEM 으로 바꾼다
+//     기준값은 환경 변수, 머신 설정, 기본값 순서로 읽는다(capacity-limits.ts)
 //
 // 파일(머신 폴더 lib/machine/machine.ts 의 capacity/, 잠금 capacity/lock 아래에서만 쓴다)
 //     samples.json  최근 3분 표본 [{ at, boot, busy, idle }]. 부팅 시각이 지금과 다른 표본은 버린다(재부팅하면 누적값이 처음부터 다시 센다)
@@ -33,7 +32,7 @@
 //     남은 표본이 있으면 짧은 측정 없이 60초 창을 기다린다. 대기열 잠금(queue.lock) 안에서 부르지 않는다.
 //     메모리를 읽지 못하면 메모리 free 를 0 으로 보아 닫힌다.
 // launchBlock(observed)
-//     worker 를 띄우지 못하는 이유 한 줄. 띄울 수 있으면 null 이다. 메모리 free 가 MEM(35) 미만이면 기다린다.
+//     worker 를 띄우지 못하는 이유 한 줄. 띄울 수 있으면 null 이다. 메모리 free 가 MEM 미만이면 기다린다.
 //     CPU 여유는 머신 설정 capacity.launch_cpu 가 있을 때만 보고, 그 값 미만이면 기다린다(스펙 DECISION39).
 // reserveWorker(deps)
 //     맥 전체 worker 상한과 증원 간격(머신 설정 capacity.grow_interval_sec, 기본 120초)을 확인하고 Orca 목록에 반영되기 전까지 한 자리를 예약한다.
@@ -49,16 +48,17 @@ import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { objectOr } from "../../core/json.ts"
 import { locked } from "../flock.ts"
 import { machineDir } from "./machine.ts"
-import { ConfigError } from "../../core/config.ts"
-import { DEFAULT_CLOSE_CPU, DEFAULT_OPEN_CPU } from "../../core/machine-config.ts"
+import { memLimit, thresholds } from "./capacity-limits.ts"
 import { describeWaiter, earlierWaiter, type WaitCause } from "./launch-turn.ts"
-import { cpuLimits, growIntervalSec, launchCpu, workerMax } from "./machine-config.ts"
+import { growIntervalSec, launchCpu, workerMax } from "./machine-config.ts"
 import { readMemory } from "./memory.ts"
 import { allWorkers, LookupError, rowHandles, type WorkerRow } from "../cleanup/ownership.ts"
 import { identity } from "../process.ts"
 import { acquireQueueLock, releaseQueueLock } from "../queue/queue-lock.ts"
 import { isLive } from "../worker/worker-state.ts"
 import { terminalFacts } from "../coordinator/main-coordinator.ts"
+
+export { thresholds }
 
 export type Reason = "cpu" | "memory" | null
 export type State = { open: boolean; changedAt: number; reason: Reason; lastSampleAt: number }
@@ -75,42 +75,6 @@ const LOG_KEEP_MS = 24 * 3600 * 1000
 const LOG_PRUNE_MS = 3600 * 1000
 // 직전 판단을 다시 쓰는 시간. 검사 대기열은 5초마다 부른다
 const REUSE_MS = 3000
-
-function threshold(name: string, fallback: number): number {
-  const value = Number(process.env[name])
-  return process.env[name] !== undefined && Number.isFinite(value) ? value : fallback
-}
-
-// 머신 설정이 틀렸을 때 프로세스마다 한 번만 알린다. 판단은 5초마다 불려 매번 내면 화면이 찬다
-let warnedConfig: string | null = null
-
-// 머신 설정의 CPU 기준. 설정 파일이 틀렸으면 알리고 둘 다 상수로 둔다(한쪽만 쓰면 짝 규칙이 깨질 수 있다)
-function configCpu(): { open: number | undefined; close: number | undefined } {
-  try {
-    return cpuLimits()
-  } catch (e) {
-    if (!(e instanceof ConfigError)) throw e
-    if (warnedConfig !== e.message) {
-      warnedConfig = e.message
-      process.stderr.write(`INVALID-CONFIG ${e.message}. CPU 기준은 기본값(열림 ${DEFAULT_OPEN_CPU}, 닫힘 ${DEFAULT_CLOSE_CPU})을 쓴다\n`)
-    }
-    return { open: undefined, close: undefined }
-  }
-}
-
-// 메모리 free 기준(%). 검사 대기열과 worker 띄우기가 같은 값을 쓴다
-function memLimit(): number {
-  return threshold("ORCH_CAPACITY_MEM", 35)
-}
-
-export function thresholds() {
-  const config = configCpu()
-  return {
-    openCpu: threshold("ORCH_CAPACITY_OPEN_CPU", config.open ?? DEFAULT_OPEN_CPU),
-    closeCpu: threshold("ORCH_CAPACITY_CLOSE_CPU", config.close ?? DEFAULT_CLOSE_CPU),
-    mem: memLimit(),
-  }
-}
 
 // 두 표본 사이에 CPU 가 논 비율(%). 시간이 흐르지 않았으면 0 이다
 export function cpuIdlePct(older: Sample, newer: Sample): number {

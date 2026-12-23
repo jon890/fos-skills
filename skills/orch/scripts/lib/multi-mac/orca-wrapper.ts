@@ -1,6 +1,7 @@
 // 두 맥 경계의 orca 래퍼 본체다. 같은 폴더의 확장자 없는 shim(orca)이 main 을 부른다.
 //
-// 하위 스크립트와 orch 내부 호출이 평소처럼 `orca` 를 불러도 PreToolUse 훅과 같은 판정(lib/distribution/multi-mac-policy.ts)을 거치게 한다.
+// 하위 스크립트가 평소처럼 `orca` 를 불러도 PreToolUse 훅과 같은 판정(lib/distribution/multi-mac-policy.ts)을 거치게 한다.
+// lib/orca.ts 를 불러온 orch 프로세스가 run, runAsync 로 부르는 orca 는 orca-direct.ts 가 같은 판정(route)을 자기 프로세스에서 하고 이 래퍼를 띄우지 않는다.
 // 셸이 이미 펼친 인자를 받으므로 변수와 명령 치환은 보지 않는다. ORCA_ENVIRONMENT 는 이 프로세스의 환경에서 읽는다.
 //
 // 에이전트 판별: CLAUDECODE=1 이면 claude 다. 그 밖(Codex, 사용자 셸, 판별 못 함)은 교차 맥 호출을 막는다.
@@ -22,7 +23,7 @@
 import { spawnSync } from "node:child_process"
 import { accessSync, constants, realpathSync, statSync } from "node:fs"
 import { delimiter, dirname, join, resolve } from "node:path"
-import { judgeOrca, orcaCall } from "../distribution/multi-mac-policy.ts"
+import { inboxSender, judgeOrca, orcaCall } from "../distribution/multi-mac-policy.ts"
 import { signalCode } from "../proc.ts"
 import { repoIdOf } from "./session-repo.ts"
 
@@ -35,6 +36,11 @@ function realOr(p: string): string {
   } catch {
     return resolve(p)
   }
+}
+
+// PATH 의 폴더 dir 에 있는 orca 가 이 래퍼(다른 버전 포함)인가
+export function isWrapperDir(dir: string): boolean {
+  return [dirname(realOr(join(dir, "orca"))), realOr(dir)].some((found) => found.endsWith(GUARD_TAILS[0]))
 }
 
 export function agentOf(env: NodeJS.ProcessEnv): string | null {
@@ -73,6 +79,13 @@ function sessionDirs(env: NodeJS.ProcessEnv): { dirs: string[]; note: string } {
   return { dirs: [root], note: ` (세션 작업 디렉터리 ${base} 가 없어 ${root} 로 확인했다)` }
 }
 
+// reply 판정이 받은편지함을 읽을 orca. ORCA 로 지정했으면 그 값이고, 아니면 그 조회도 판정해 나온 진짜 orca 다
+function inboxOrca(env: NodeJS.ProcessEnv, cwd: string): string {
+  if (env.ORCA) return env.ORCA
+  const routed = route(["orchestration", "inbox"], env, cwd)
+  return "bin" in routed ? routed.bin : "orca"
+}
+
 // 래퍼가 할 일을 정한다. 거부와 진짜 orca 를 찾지 못한 경우는 종료 코드와 stderr 줄, 통과면 넘길 진짜 orca 경로다.
 // 프로세스를 띄우지 않으므로 테스트는 이 함수로 판정과 진짜 orca 찾기를 본다
 export type Route = { code: number; message: string } | { bin: string }
@@ -85,7 +98,7 @@ export function route(argv: string[], env: NodeJS.ProcessEnv = process.env, cwd 
   try {
     const session = sessionDirs(env)
     for (const dir of new Set([...session.dirs, cwd])) {
-      verdict = judgeOrca(call, { cwd: dir, agent: agentOf(env) })
+      verdict = judgeOrca(call, { cwd: dir, agent: agentOf(env), sender: (id) => inboxSender(id, inboxOrca(env, cwd), cwd) })
       if (verdict.allow) continue
       verdict = { allow: false, reason: `${verdict.reason}${session.note}` }
       break
@@ -98,6 +111,10 @@ export function route(argv: string[], env: NodeJS.ProcessEnv = process.env, cwd 
   return bin ? { bin } : { code: 127, message: "orch 두 맥 경계: PATH 에서 래퍼가 아닌 진짜 orca 를 찾지 못했다" }
 }
 
+export function launchError(bin: string, err: Error): string {
+  return `orch 두 맥 경계: ${bin} 를 실행하지 못했다: ${err.message}`
+}
+
 export function main(argv: string[]): number {
   const routed = route(argv)
   if ("code" in routed) {
@@ -107,7 +124,7 @@ export function main(argv: string[]): number {
   const { bin } = routed
   const done = spawnSync(bin, argv, { stdio: "inherit" })
   if (done.error) {
-    process.stderr.write(`orch 두 맥 경계: ${bin} 를 실행하지 못했다: ${done.error.message}\n`)
+    process.stderr.write(`${launchError(bin, done.error)}\n`)
     return 127
   }
   if (done.signal) return signalCode(done.signal)

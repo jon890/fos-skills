@@ -44,10 +44,9 @@
 // 옵션은 argparse 처럼 긴 옵션의 고유한 접두(--bas)와 `--base=값` 을 받는다. 모르는 옵션과 값 없는 --base 는 사용법 오류(2)다.
 //
 // 출력은 「이번 변경」 과 「기존 줄」 두 묶음이다. 기존 줄의 발견은 종료 코드에 넣지 않는다.
-// --staged 의 출력은 다르다. 더한 줄의 발견 줄만 내고(경로는 저장소 루트 기준), 그 뒤에 금지어마다
-// `권장 표현: "<금지어>" → <매핑 표의 권장 열>` 한 줄을 처음 나온 차례로 낸다. DB 문맥 패턴처럼 매핑 표에 행이 없는 발견은
-// 발견 줄에 고칠 말이 있어 권장 표현 줄이 없다. 옮기거나 복사한 줄의 발견과 바꾸기 전 줄에 있던 발견은
-// 그 아래에 따로 내고 종료 코드와 권장 표현에 넣지 않는다.
+// --staged 의 출력은 다르다. 더한 줄의 발견 줄만 낸다(경로는 저장소 루트 기준). 권장 표현은 발견 줄에 들어 있다.
+// 옮기거나 복사한 줄의 발견과 바꾸기 전 줄에 있던 발견은 그 아래에 따로 내고 종료 코드에 넣지 않는다.
+// 이번 변경에 금지어가 있으면 두 모드 모두 오탐일 때 할 일을 stderr 에 한 번 낸다.
 // 이번 변경, 바꾸기 전 발견, 옮긴 줄 모두 발견이 없으면 아무것도 내지 않는다. 훅이 그대로 내보내도 조용하다.
 //
 // 종료 코드:
@@ -65,7 +64,7 @@ import { tmpdir } from "node:os"
 import { basename, dirname, join, relative, resolve } from "node:path"
 import { ExclusionError, isExcluded, readExclusions } from "./exclude.ts"
 import { isMain, spawnSync, write } from "./io.ts"
-import { loadAdvice, loadTerms, rulesPath } from "./korean-style-check.ts"
+import { FALSE_POSITIVE_HINT, loadTerms, rulesPath } from "./korean-style-check.ts"
 import { renameSources } from "./renames.ts"
 import { normalizeNewlines, pyDecode, pySplitLines, pyStrCompare, pyStrip } from "./kit/py.ts"
 
@@ -78,7 +77,7 @@ const HUNK_SIDES = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
 // 두 검사기의 발견 줄은 「경로:줄번호:」 또는 「경로:줄번호  경고/실패」 로 시작한다.
 const FINDING = /^(.+?):(\d+)[: ]/
 const isFailure = (row: string) => BANNED_ROW.test(row) || /  실패 \[(?:TILDE|DASH|QUOTE|DOT)\]/.test(row)
-// --staged 가 금지어 발견 줄을 알아보는 꼴. 낱말은 권장 표현 줄을 고르는 데 쓴다
+// 금지어 발견 줄을 알아보는 꼴. 낱말은 바꾸기 전 줄의 발견과 맞춰 보는 데 쓴다
 const BANNED_ROW = /: 금지어 "([^"]+)"/
 const ALLOW_FILE = join(".claude", "korean-check-allow.txt")
 const MAX_BUFFER = 256 * 1024 * 1024
@@ -295,6 +294,7 @@ export function main(argv: string[]): number {
   }
 
   write(1, `## 이번 변경 (${base} 이후 더한 줄)\n${fresh.length ? fresh.join("\n") : "발견 없음"}\n\n## 기존 줄 (참고. 종료 코드에 넣지 않는다)\n${old.length ? old.join("\n") : "발견 없음"}\n`)
+  if (fresh.some((row) => BANNED_ROW.test(row))) write(2, `${FALSE_POSITIVE_HINT}\n`)
   return status
 }
 
@@ -706,16 +706,11 @@ function checkStaged(root: string): number {
     }
     if (!fresh.length && !moved.length && !kept.length) return 0
 
-    const parts: string[] = []
-    if (fresh.length) {
-      const terms = [...new Set(fresh.map((row) => BANNED_ROW.exec(row)?.[1]).filter((term): term is string => term !== undefined))]
-      const advice = terms.length ? loadAdvice(rules) : new Map<string, string>()
-      const hints = terms.filter((term) => advice.has(term)).map((term) => `권장 표현: "${term}" → ${advice.get(term)}`)
-      parts.push(...fresh, ...hints)
-    }
+    const parts: string[] = [...fresh]
     if (kept.length) parts.push("## 바꾸기 전 줄에 있던 발견 (참고. 종료 코드에 넣지 않는다)", ...kept)
     if (moved.length) parts.push("## 옮기거나 복사한 줄 (참고. 종료 코드에 넣지 않는다)", ...moved)
     write(1, `${parts.join("\n")}\n`)
+    if (fresh.some((row) => BANNED_ROW.test(row))) write(2, `${FALSE_POSITIVE_HINT}\n`)
     return fresh.some(isFailure) ? 1 : 0
   } finally {
     rmSync(tmp, { recursive: true, force: true })

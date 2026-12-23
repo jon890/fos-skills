@@ -4,6 +4,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
+import { logArtifact } from "./ci-failure-log.ts"
 
 const workflow = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8")
 
@@ -57,6 +58,18 @@ test("실패해도 결과 폴더의 node.log 를 짧은 보존 기간으로 arti
   assert.match(upload, /path: \$\{\{ runner\.temp \}\}\/run-tests\/node\.log/)
   const days = Number(/retention-days: (\d+)/.exec(upload)?.[1])
   assert.ok(days >= 1 && days <= 14, `보존 기간이 짧다: ${days}`)
+})
+
+test("실행기가 job 로그에 알리는 산출물 이름이 workflow 가 올리는 이름과 같다", () => {
+  // 갈래 이름(matrix.shard)은 1부터 차례로 매겨 실행기의 --shard 번호와 같다
+  const shards = /^ {8}shard: \[(.+)\]$/m.exec(workflow)?.[1].split(", ").map(Number)
+  assert.deepEqual(
+    shards,
+    shards?.map((_, i) => i + 1),
+  )
+  assert.equal(logArtifact("/t/node.log", { index: 2 }), "run-tests-logs-2")
+  assert.match(step("Upload test logs"), /name: run-tests-logs-\$\{\{ matrix\.shard \}\}/)
+  assert.ok(checksJob().includes(`name: ${logArtifact("/t/tsc.log")}\n`))
 })
 
 test("checks job 에서 고정 버전의 Oxlint를 앞 단계가 실패해도 실행하고 경고도 실패로 처리한다", () => {

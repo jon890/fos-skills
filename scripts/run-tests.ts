@@ -43,9 +43,9 @@
 //   checkout 마다 따로 두어 워크트리와 함께 지워지게 한다. 시작할 때 항목 수가 COMPILE_CACHE_MAX_ENTRIES 를 넘으면 폴더를 비운다.
 //
 // tsc:
-//   node 는 타입을 지우기만 해서 잘못된 속성 접근이 실행 때까지 드러나지 않는다. 저장소에 package.json 과
-//   node_modules 를 두지 않으므로(docs/code-architecture.md 「저장소 실행 규칙」 의 「의존」) TypeScript 는 저장소 밖
-//   사용자 캐시 폴더에 설치한다. 버전은 TYPESCRIPT, NODE_TYPES 상수가 소유하고, 폴더는 FOS_TSC_DIR 로 바꾼다.
+//   node 는 타입을 지우기만 해서 잘못된 속성 접근이 실행 때까지 드러나지 않는다. 루트 package.json 에는 스크립트가 실행할 때 쓰는
+//   의존만 두고 검사에만 쓰는 TypeScript 는 넣지 않으므로 TypeScript 는 저장소 밖 사용자 캐시 폴더에 설치한다.
+//   버전은 TYPESCRIPT, NODE_TYPES 상수가 소유하고, 폴더는 FOS_TSC_DIR 로 바꾼다.
 //   저장소 루트의 의존(zod, 루트 package.json)은 저장소 안 node_modules 에 둔다. tsc 는 moduleResolution 이 bundler 라 그것을 찾는다.
 //
 // 의존 설치 확인:
@@ -86,6 +86,10 @@
 //   `원격 로그 <파일>:` 머리 아래 표준 출력으로 낸다. node.log 는 spec 출력의 `✖ failing tests:` 부터, 없으면 끝부분이다.
 //   로그마다 끝 REMOTE_LOG_LINES 줄까지만 낸다.
 //
+// CI 에서 돌 때(GITHUB_ACTIONS=true):
+//   실패가 있으면 끝 줄 앞에 실패한 테스트 이름과 오류를 `실패 로그 <파일>:` 머리 아래 표준 출력으로 낸다. `orch ci log` 가 이것을 읽는다.
+//   고르는 부분과 상한은 test-runner/ci-failure-log.ts 가 소유한다. 로컬 실행은 로그 경로만 낸다.
+//
 // 결과 폴더에는 단계별 로그와 summary.txt 를 쓴다. summary.txt 는 node 파일과 tsc 가 끝날 때마다
 // 한 줄씩 늘고(`통과 <이름> <초>s`, `실패 <이름> <초>s (<이유>) 로그: <로그>`), 모두 끝나면
 // `결과: 통과 P, 실패 F, 전체 T, 걸린 시간 Ss` 끝 줄을 쓴다. --shard 로 돌았으면 끝 줄 뒤에 `, shard I/N` 을 붙인다.
@@ -109,6 +113,7 @@ import { createInterface } from "node:readline"
 import { fileURLToPath } from "node:url"
 import { isMain } from "../modules/kit/is-main.ts"
 import { spawnSync } from "./lib/spawn.ts"
+import { ciFailureLog, logArtifact } from "./test-runner/ci-failure-log.ts"
 import { loadShardTimes, splitByTime, type Times } from "./test-runner/shard-times.ts"
 import { headline, needsHeavy, selectInRepo, TEST_FILE, type Selection } from "./test-runner/test-select.ts"
 
@@ -660,6 +665,7 @@ async function run(opts: Options, cwd: string, launch: typeof spawn, preset?: Ta
   const boardNote = homeBoardNote(homeBoard, before, boardSnapshot(homeBoard))
   if (boardNote) console.log(boardNote)
   if (process.env.HEAVY_SLOT_HELD === "remote") for (const log of failedLogs) console.log(remoteLog(log).join("\n"))
+  else if (process.env.GITHUB_ACTIONS === "true") for (const log of failedLogs) console.log(ciFailureLog(log, logArtifact(log, opts.shard)).join("\n"))
   // shard 로 돌았으면 끝 줄에 몫을 붙인다. 상주 루프가 모든 shard 의 요약을 받았는지 센다(skills/orch/scripts/lib/records/test-times.ts)
   const end = `${END_PREFIX}통과 ${passed}, 실패 ${failed}, 전체 ${passed + failed}, 걸린 시간 ${seconds(started).toFixed(1)}s${opts.shard ? `, shard ${opts.shard.index}/${opts.shard.count}` : ""}`
   appendFileSync(summary, end + "\n")

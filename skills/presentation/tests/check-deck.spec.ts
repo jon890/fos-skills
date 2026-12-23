@@ -212,10 +212,10 @@ describe("금지어", () => {
     assert.deepEqual(new Set(terms), new Set(DECK_BANNED))
   })
 
-  test("전역 금지어는 korean-check 의 표에서 읽는다", () => {
+  test("전역 금지어는 korean-check 의 표에서 읽고, 편집 훅이 못 보는 덱이라 권장 표현도 함께 낸다", () => {
     const s = setup()
     const done = s.run([s.write(DECK.replace("안녕 1", "시험 결과"))])
-    assert.deepEqual([done.code, done.stdout], [1, `· 장 2개\n${bad("금지어: 시험")}`])
+    assert.deepEqual([done.code, done.stdout], [1, `· 장 2개\n${bad("금지어: 시험 (권장: 테스트)")}`])
   })
 
   test("덱 고유 금지어", () => {
@@ -233,7 +233,7 @@ describe("금지어", () => {
   test("style 과 script 안의 낱말, 같은 낱말의 되풀이는 한 번만 센다", () => {
     const s = setup()
     const done = s.run([s.write(DECK.replace("body{color:#000}", 'body{content:"시험"}').replace("var a = 1;", "var 시험 = 1;").replace("안녕 1", "시험 시험").replace("안녕 2", "시험"))])
-    assert.equal(done.stdout, `· 장 2개\n${bad("금지어: 시험")}`)
+    assert.equal(done.stdout, `· 장 2개\n${bad("금지어: 시험 (권장: 테스트)")}`)
   })
 
   test("korean-check 가 없으면 건너뛰었다고 알리고 덱 고유 금지어는 본다", () => {
@@ -251,7 +251,7 @@ describe("금지어", () => {
     cpSync(join(KOREAN_CHECK, "scripts"), join(sibling, "scripts"), { recursive: true, filter: (src) => !src.includes("__pycache__") })
     const env = { KOREAN_CHECK_DIR: undefined }
     const done = s.run([s.write(DECK.replace("안녕 1", "시험 결과"))], env)
-    assert.equal(done.stdout, `· 장 2개\n${bad("금지어: 시험")}`)
+    assert.equal(done.stdout, `· 장 2개\n${bad("금지어: 시험 (권장: 테스트)")}`)
     assert.deepEqual(s.checkers, [join(sibling, "scripts", "korean-style-check.ts")])
   })
 })

@@ -7,7 +7,7 @@ description: |
   하네스 지침(CLAUDE.md, AGENTS.md, rules, 스킬)의 감사는 이 스킬의 범위가 아니다.
   기능 검증 뒤 문서 대조와 공통화는 `docs-consolidate` 가 맡는다.
 metadata:
-  version: "0.11.0"
+  version: "0.11.1"
 ---
 # docs-audit
 
@@ -100,7 +100,7 @@ VERSION=""    # 이 SKILL.md 의 metadata.version
 node "$SKILL_DIR/scripts/static_check.ts" "" "$SCOPE" | node "$SKILL_DIR/scripts/findings.ts" record --checker static_check --checker-version "$VERSION" --out "$FINDINGS"
 ```
 
-범위에 표현 검사(예: `korean-check`)를 돌렸으면 그 출력도 `record` 에 그 검사기의 이름과 버전, `--append` 를 주어 같은 파일에 모은다. 읽는 출력 꼴과 필드는 `findings.ts` 머리 주석이 소유한다.
+범위에 표현 검사(예: korean-check 의 `check.ts`)를 돌렸으면 그 출력도 `record` 에 그 검사기의 이름과 버전, `--append` 를 주어 같은 파일에 모은다. 읽는 출력 꼴과 필드는 `findings.ts` 머리 주석이 소유한다.
 `해석하지 못한 줄` 이 나오면 그 줄이 지적인지 보고, 지적이면 리포트의 검증 공백에 적는다.
 
 ## 3. 의미 검사

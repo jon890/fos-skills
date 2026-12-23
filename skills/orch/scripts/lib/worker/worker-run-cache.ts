@@ -1,6 +1,8 @@
 // 끝난 Run 의 worker 행만 머신 폴더의 worker-runs/<실행 파일과 Run id의 해시>.json 에 기억한다.
 // run-list 에 완료 상태가 없어 worker-list 의 모든 dispatch 가 completed/failed/abandoned/canceled 이고,
 // working/ready 행이 없으며 updated_at 이 10분 이상 지난 Run 만 저장한다. 갱신 시각이 없으면 저장하지 않는다.
+// 일이 끝났어도 프로세스가 켜진 행(liveness live)이 있으면 저장하지 않고, 이미 저장된 것도 쓰지 않는다.
+// 터미널을 닫아도 updated_at 이 그대로라, 저장하면 닫힌 worker 를 맥 전체 worker 상한에서 계속 센다.
 // run-list 의 updated_at 이 바뀌면 무효다. 같은 시각이어도 현재 살아 있는 터미널 handle 이 행에 있으면 다시 읽는다.
 // Orca 는 새 dispatch 를 만들어도 Run 의 updated_at 을 바꾸지 않는다. 저장분을 쓰기 전에 모든 Run 의 최신 dispatch 목록으로
 // 저장 뒤 새 dispatch 가 없는지 본다(newest-dispatches.ts). 그것으로 알 수 없으면 worker-list --limit 1 로 최근 dispatch 와 page.total 을 본다. worker-list 는 새 dispatch 를 먼저 준다.
@@ -22,7 +24,12 @@ type Row = Record<string, unknown>
 const OLD_MS = 600_000
 
 function settled(rows: Row[]): boolean {
-  return rows.every((r) => ["completed", "failed", "abandoned", "canceled"].includes(String(r.dispatchStatus)) && !["working", "ready"].includes(String(r.workerState)))
+  return rows.every((r) => ["completed", "failed", "abandoned", "canceled"].includes(String(r.dispatchStatus)) && !["working", "ready"].includes(String(r.workerState)) && !running(r))
+}
+
+function running(row: Row): boolean {
+  const liveness = isObject(row.projection) ? row.projection.liveness : undefined
+  return isObject(liveness) && liveness.verdict === "live"
 }
 
 function handles(row: Row): unknown[] {

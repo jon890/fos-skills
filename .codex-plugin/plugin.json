@@ -9,7 +9,6 @@
   "hooks": "./skills/orch/hooks/codex-hooks.json",
   "skills": [
     "./export-only-skills/content-preview",
-    "./export-only-skills/korean-check",
     "./skills/browser",
     "./skills/docs-audit",
     "./skills/docs-consolidate",

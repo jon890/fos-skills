@@ -1,5 +1,10 @@
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { AUTH_ENV } from '../../scripts/lib/accounts/claude-limits.ts'
+
+// 테스트를 띄운 셸에 별도 인증 변수가 있으면 readClaudeLimits 가 아래 가짜 한도를 읽지 않고 모름을 낸다.
+// 실행기 없이 `node --test` 로 파일 하나만 돌려도 결과가 같도록, 이 파일을 불러올 때 비운다. 이 값이 필요한 테스트는 스스로 넣는다.
+for (const key of AUTH_ENV) delete process.env[key]
 
 export const CREATOR = 'creator-codex'
 

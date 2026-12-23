@@ -1,5 +1,5 @@
 // 명령 경계로 볼 수 없는 내부 함수 사례. WORD_START_PREFIXES 에 글자가 둘 이상일 때 각각의 글자로 시작하는 금지어에 경계가 걸린다.
-// checker-maintenance.md 가 말하는 「막아야 하는 구절과 통과해야 하는 합성어를 함께 넣는다」 의 예시다.
+// korean-style-check.ts 머리말의 「매핑 표를 고칠 때」 가 말하는 「막아야 하는 구절과 통과해야 하는 합성어를 함께 넣는다」 의 예시다.
 // 실제 규칙 파일의 금지어를 쓰지 않으려고 접두사와 금지어를 바꿔 넣는다.
 
 import assert from "node:assert/strict"

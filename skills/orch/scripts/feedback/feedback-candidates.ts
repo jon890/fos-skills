@@ -10,13 +10,13 @@ import { expandArgs } from "../lib/args.ts"
 import { usageError } from "../lib/help/format.ts"
 import { FEEDBACK_HELP, feedbackNext, recordHelp } from "../lib/help/records.ts"
 import { ensure, pathOf } from "../lib/paths.ts"
-import { isOpen, parse, parseLegacy, render, scan, targetOf, TARGETS, validStatus, type Field } from "../lib/records/feedback.ts"
+import { isOpen, judgment, parse, parseLegacy, render, scan, targetOf, TARGETS, validStatus, type Field } from "../lib/records/feedback.ts"
 import { collectFeedback, feedbackTrash, notifyFeedback } from "../lib/records/feedback-loop.ts"
 import { oneLine, validSlug } from "../lib/records/study.ts"
 
 const OPTIONS = {
   ...Object.fromEntries(
-    ["slug", "title", "target", "skill", "file", "situation", "problem", "want", "evidence", "significance", "nontrivial", "structural", "status", "repo", "trash"].map((key) => [
+    ["slug", "title", "target", "skill", "file", "situation", "problem", "want", "evidence", "cause", "times", "lost", "unguarded", "status", "repo", "trash"].map((key) => [
       key,
       { type: "string" as const },
     ]),
@@ -39,12 +39,30 @@ function migratedSlug(file: string, index: number): string {
   return `migrated-${name}-${hash}-${index + 1}`
 }
 
+// 적는 기준. 빠진 것을 한 번에 알리고 파일을 만들지 않는다
+function criteriaOf(values: Record<string, unknown>): Parameters<typeof judgment>[0] {
+  const given = (key: string): string | undefined => {
+    const value = values[key]
+    return typeof value === "string" && value.trim() ? oneLine(value) : undefined
+  }
+  const [cause, count, lost, unguarded] = ["cause", "times", "lost", "unguarded"].map(given)
+  if (count !== undefined && !/^[1-9]\d*$/.test(count)) throw new Usage("--times 는 1 이상의 정수다")
+  const times = count === undefined ? undefined : Number(count)
+  const missing = [
+    ...(cause ? [] : ["확인한 원인(--cause)"]),
+    ...(lost || (times ?? 0) >= 2 ? [] : ["두 번 이상의 발생 횟수(--times)나 잃은 작업, 자료(--lost)"]),
+    ...(unguarded ? [] : ["이미 막는 검사가 없다는 확인(--unguarded)"]),
+  ]
+  if (!cause || !unguarded || missing.length) throw new Usage(`빠진 기준: ${missing.join(", ")}. 채울 수 없으면 후보로 적지 않고 완료 보고에 한 줄로만 남긴다`)
+  return { cause, times, lost, unguarded }
+}
+
 export function main(argv: string[]): number {
   try {
     let parsed
     try {
       parsed = parseArgs({
-        args: expandArgs(argv, OPTIONS, ["title", "skill", "file", "situation", "problem", "want", "evidence", "significance", "nontrivial", "structural", "status"]),
+        args: expandArgs(argv, OPTIONS, ["title", "skill", "file", "situation", "problem", "want", "evidence", "cause", "times", "lost", "unguarded", "status"]),
         options: OPTIONS,
         allowPositionals: true,
       })
@@ -59,7 +77,7 @@ export function main(argv: string[]): number {
     const [command, ...rest] = positionals
     if (!["add", "list", "set", "migrate", "collect", "notify"].includes(command) || rest.length) throw new Usage("add, list, set, migrate, collect, notify 가운데 하나를 준다")
     const allowed: Record<string, string[]> = {
-      add: ["slug", "title", "target", "skill", "file", "situation", "problem", "want", "evidence", "significance", "nontrivial", "structural"],
+      add: ["slug", "title", "target", "skill", "file", "situation", "problem", "want", "evidence", "cause", "times", "lost", "unguarded"],
       list: ["open"],
       set: ["slug", "status", "target"],
       migrate: ["apply", "trash"],
@@ -106,6 +124,7 @@ export function main(argv: string[]): number {
       if (!validSlug(slug)) throw new Usage("--slug 는 영문 소문자, 숫자, 하이픈으로 80자 안이다")
       const file = join(dir, `${slug}.md`)
       if (command === "add") {
+        const criteria = criteriaOf(values)
         const title = need("title")
         const target = need("target")
         if (!TARGETS.includes(target as (typeof TARGETS)[number])) throw new Usage('--target 은 "core 스킬" 또는 "이 저장소" 다')
@@ -116,7 +135,7 @@ export function main(argv: string[]): number {
           문제: need("problem"),
           "바라는 기능": need("want"),
           근거: need("evidence"),
-          판단: `유의미한가: ${need("significance")} / 단순 함정이 아닌가: ${need("nontrivial")} / 구조로 막을 수 있는가: ${need("structural")}`,
+          판단: judgment(criteria),
           상태: "후보",
         }
         if (existsSync(file)) throw new Refused(`파일이 이미 있다: ${file}`)
@@ -125,7 +144,8 @@ export function main(argv: string[]): number {
         process.stdout.write(`ADDED ${slug} ${file}\n`)
       } else {
         const status = need("status")
-        if (!validStatus(status) || status.startsWith("반영됨 ")) throw new Usage("--status 는 후보, 채택 #PR, 기각(이유), 보류(이유) 가운데 하나다")
+        if (/^보류(?:\(|$)/.test(status)) throw new Usage("보류는 쓰지 않는다. 적는 기준을 채우면 후보, 하나라도 못 채우면 기각(이유) 으로 정한다")
+        if (!validStatus(status) || status.startsWith("반영됨 ")) throw new Usage("--status 는 후보, 채택 #PR, 기각(이유) 가운데 하나다")
         const target = values.target === undefined ? undefined : need("target")
         if (target !== undefined && !TARGETS.includes(target as (typeof TARGETS)[number])) throw new Usage('--target 은 "core 스킬" 또는 "이 저장소" 다')
         const candidate = found.candidates.find((c) => c.slug === slug)

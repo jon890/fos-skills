@@ -313,6 +313,34 @@ describe("orch queue gate", () => {
     }
   })
 
+  test("skip_authors 의 봇 PR 은 건너뛴 리뷰 체크로 막지 않고 gate 와 머지 큐가 근거 줄을 낸다. 같은 이름의 사람은 막는다", async (t) => {
+    const c = setup(t)
+    writeFileSync(join(c.tmp, ".orch", "config.json"), JSON.stringify({ queue: { auto_review: { review_checks: ["claude-review"], skip_authors: ["release-bot[bot]"] } } }))
+    const state = (author: Json) => ({
+      "1": pr({
+        author,
+        statusCheckRollup: [
+          { status: "COMPLETED", conclusion: "SUCCESS" },
+          { name: "claude-review", status: "COMPLETED", conclusion: "SKIPPED" },
+        ],
+      }),
+    })
+    const note = "리뷰 체크 claude-review 건너뜀 인정(작성자 app/release-bot, queue.auto_review.skip_authors)"
+    const human = state({ login: "release-bot", is_bot: false })
+    const blocked = await gate(c, human, 0)
+    assert.equal(blocked.code, 1, both(blocked))
+    assert.match(gateReason(blocked), /리뷰 체크\(claude-review\) 성공이 없다/)
+    const held = await queue(c, human, 0)
+    assert.notEqual(held.code, 0, both(held))
+    const bot = state({ login: "app/release-bot", is_bot: true })
+    const passed = await gate(c, bot, 0)
+    assert.equal(passed.code, 0, both(passed))
+    assert.ok(passed.stdout.includes(note), both(passed))
+    const merged = await queue(c, bot, 0)
+    assert.equal(merged.code, 0, both(merged))
+    assert.ok(merged.stdout.includes(`경고: 1 ${note}`), both(merged))
+  })
+
   describe("자동 리뷰 체크의 사용 한도 실패", () => {
     const JOB = "22"
     const reviewRow = (name = "claude-review") => ({ name, status: "COMPLETED", conclusion: "FAILURE", detailsUrl: `https://git.example.com/owner/repo/actions/runs/11/job/${JOB}` })
