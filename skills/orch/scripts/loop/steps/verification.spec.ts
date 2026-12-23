@@ -509,6 +509,32 @@ describe("선택 알림", () => {
     })
   }
 
+  test("이미 등록한 검증이 있으면 다시 등록하라고 하지 않고, 통과했으면 머지를, 진행 중이면 그 검증부터 안내한다", async (t) => {
+    for (const [events, expected] of [
+      [[request(1), assign(1), pass(1, COMMIT)], /독립 검증을 이미 통과했다. `orch queue merge 1`$/],
+      [[request(1), assign(1)], /등록된 독립 검증부터 끝낸다\. .*통과한 뒤 `orch queue merge 1`$/],
+    ] as const) {
+      const w = chosen(t)
+      w.put(...events)
+      w.orca.workers = [completed("ctx_impl", w.at), live("ctx_a")]
+      await w.tick()
+      assert.equal(w.notices().length, 1)
+      assert.match(w.notices()[0], expected)
+      assert.doesNotMatch(w.notices()[0], /검증이 필요 없으면/)
+    }
+  })
+
+  test("도는 머지 큐가 맡은 PR 은 알리지 않고, 큐가 머지하지 못하고 끝나면 알린다", async (t) => {
+    const w = chosen(t)
+    w.write(".orch/state/queue-turn/4242.json", JSON.stringify({ pid: 4242, prs: [1], pr: 1, phase: "체크 대기", since: "2026-12-01T00:00:00Z", held: [] }))
+    w.setPs(`4242 node /x/queue/merge_queue.ts --repo ${w.repo} 1\n`)
+    await w.tick()
+    assert.deepEqual(w.notices(), [])
+    w.setPs("")
+    await w.tick()
+    assert.equal(w.notices().length, 1)
+  })
+
   test("worker 가 선택 없이 준비됨을 보냈으면 그 worker 에게 다시 보고하라고 보낼 명령을 준다", async (t) => {
     const w = chosen(t)
     w.orca.workers = [live("ctx_impl", w.at)]

@@ -11,7 +11,7 @@
 //        전송에 성공한 뒤에만 state/verification-notices.json 에 적으므로, 실패하면 다음 틱이 다시 보낸다.
 //     4. 선택 알림. 자동 머지 대상인 내 PR 에 독립 검증이 필요한지의 선택(choice 사건)이 없고, 그 worker 가 끝났거나 멈췄거나 없거나, 선택 없이 준비됨을 이미 보냈으면
 //        VERIFICATION-CHOICE-MISSING 을 주 Run 에 PR 마다 한 번 쓴다. 키는 `<PR>@choice` 라 커밋이 붙어도 다시 보내지 않는다. 전송과 기록은 3 과 같다.
-//        자동 머지를 끈 저장소와 Draft 는 보지 않는다. 선택을 기다려서 멈춘 것이 아니다. worker 의 목록을 읽지 못한 틱에도 보내지 않는다.
+//        자동 머지를 끈 저장소와 Draft 는 보지 않는다. 선택을 기다려서 멈춘 것이 아니다. worker 의 목록을 읽지 못한 틱과 도는 머지 큐가 그 PR 을 맡은 동안에도 보내지 않는다.
 //        선택이 있는 PR 은 기록 파일만 읽는다. 선택이 없고 worker 가 일하는 PR 이 있을 때만 틱마다 그 Run 의 보고를 한 번 읽는다.
 //
 // 검증 기록도 표시도 없는 저장소에서는 파일만 읽는다. GitHub 호출과 자식 프로세스가 늘지 않는다. worker 목록은 멈춤 확인이 읽은 것을 함께 쓴다.
@@ -46,6 +46,8 @@ import { orcaJson } from "../../lib/orca.ts"
 import { makeParent, pathOf } from "../../lib/paths.ts"
 import { checkReadiness } from "../../lib/pr/merge-readiness.ts"
 import { specTargets, verificationSpecs } from "../../lib/pr/spec-targets.ts"
+import { isQueueCommand, processes } from "../../lib/queue/queue-process.ts"
+import { readTurns } from "../../lib/queue/queue-turn.ts"
 import { reviewPrOfSpec, verifyTargetOfSpec } from "../../lib/review/review.ts"
 import { context as questionContext, readyOf } from "../../lib/spec/completion.ts"
 import { workerRoleOf } from "../../lib/spec/spec.ts"
@@ -424,6 +426,25 @@ function readyReports(run: string): { pr: number; dispatch: string }[] {
   })
 }
 
+// 고를 worker 가 없을 때 코디네이터가 할 일. 이미 등록된 검증이 있으면 그 상태에 맞춘다. 통과한 PR 에 다시 등록하면 그 통과가 효력을 잃는다
+function mergeSteps(repo: string, { number, branch }: OwnPr): string {
+  const read = readVerification(repo, branch)
+  const events = read.ok ? read.events : null
+  const merge = `\`orch queue merge ${number}\``
+  const hold = verificationHold(events, number)
+  if (hold) return `등록된 독립 검증부터 끝낸다. ${hold.next}. 통과한 뒤 ${merge}`
+  if (events && verificationState(events, number).status === "passed") return `독립 검증을 이미 통과했다. ${merge}`
+  return `검증이 필요 없으면 ${merge}. 필요하면 \`${VERIFICATION_COMMANDS.request(String(number))}\` 로 등록하고, 통과한 뒤 ${merge}`
+}
+
+// 도는 머지 큐가 맡은 PR. 직접 건 큐는 선택을 기다리지 않아 알릴 것이 없다. 프로세스를 읽지 못하면 null 이다
+function queuedPrs(repo: string): Set<number> | null {
+  const list = processes()
+  if (list === null) return null
+  const queues = new Set(list.filter((proc) => isQueueCommand(proc.command)).map((proc) => proc.pid))
+  return new Set(readTurns(repo, (pid) => queues.has(pid)).flatMap((turn) => turn.prs))
+}
+
 function notifyChoices(ctx: StepContext, state: StepState, mine: readonly OwnPr[], notices: Notices, save: () => void, problems: Set<string>): void {
   const { repo, autoMerge, lookup } = ctx
   // 리뷰 설정이 없는 저장소는 어떤 PR 도 스스로 걸지 않는다(조건 표의 review-config)
@@ -453,8 +474,7 @@ function notifyChoices(ctx: StepContext, state: StepState, mine: readonly OwnPr[
     const { found } = owner
     const why = found ? endedReason(found.row, false, state, "worker", "선택을") : "맡은 worker 를 찾지 못했다"
     if (!found || why) {
-      const merge = `\`orch queue merge ${number}\``
-      return { why: why ?? "", next: `검증이 필요 없으면 ${merge}. 필요하면 \`${VERIFICATION_COMMANDS.request(String(number))}\` 로 등록하고, 통과한 뒤 ${merge}` }
+      return { why: why ?? "", next: mergeSteps(repo, pr) }
     }
     if (!found.run) return null
     const dispatch = String(found.row.dispatchId)
@@ -468,10 +488,15 @@ function notifyChoices(ctx: StepContext, state: StepState, mine: readonly OwnPr[
     }
   }
 
+  // 알릴 PR 이 있을 때만 프로세스 목록을 읽는다
+  let queued: Set<number> | null | undefined
   for (const pr of waiting) {
     const found = missing(pr)
     // 보고를 읽는 사이 worker 가 골랐을 수 있다
     if (!found || !choiceNeeded(repo, pr)) continue
+    if (queued === undefined) queued = queuedPrs(repo)
+    // 큐가 맡았거나 큐를 확인하지 못했으면 다음 틱에 다시 본다
+    if (queued === null || queued.has(pr.number)) continue
     announce(
       ctx,
       "VERIFICATION-CHOICE-MISSING",
