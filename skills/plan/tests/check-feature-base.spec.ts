@@ -123,3 +123,16 @@ test("기준 브랜치에 이미 있는 스펙이어도 열린 답은 --base 없
   assert.equal(result.code, 1)
   assert.match(result.stdout, /DECISION3: 답이 닫히지 않았다/)
 })
+
+test("주 checkout 에서 worktrees/ 아래 워크트리의 스펙을 검사해도 새 줄의 위반을 실패로 낸다", () => {
+  const repo = published()
+  repo.git("worktree", "add", "--quiet", "-b", "feature", "worktrees/feature")
+  const spec = `worktrees/feature/${SPEC}`
+  repo.file(spec, VALID_REQ + LEGACY + BAD_NEW)
+  for (const args of [[], ["--base", "origin/main"]]) {
+    const result = repo.run(FEATURE, [spec, ...args])
+    assert.equal(result.code, 1, result.stdout + result.stderr)
+    assert.match(result.stdout, /DECISION4: 누가 칸/)
+    assert.doesNotMatch(result.stdout, /DECISION3/)
+  }
+})

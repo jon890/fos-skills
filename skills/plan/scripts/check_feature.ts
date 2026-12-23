@@ -537,10 +537,11 @@ function readDoc(root: string, value: unknown): Doc {
 }
 
 // 기준 커밋 뒤 이 문서에서 더하거나 고친 줄을 모은다. 줄을 나누지 않는 문서(새 파일, 다른 저장소)는 undefined 다
-function lineScope(root: string, base: string, doc: Doc, demoted: string[]): LineScope | undefined {
+function lineScope(base: string, doc: Doc, demoted: string[]): LineScope | undefined {
   if (!doc.path) return undefined
   if (gitOut(dirname(doc.path), ["cat-file", "-e", `${base}:./${basename(doc.path)}`]).code !== 0) return undefined
-  const diff = gitOut(root, ["diff", "-U0", "--no-color", "--no-ext-diff", base, "--", doc.path])
+  // 문서가 든 폴더에서 돌린다. 주 checkout 에서 돌리면 worktrees/ 아래 문서는 추적하지 않아 바뀐 줄이 없다고 나온다
+  const diff = gitOut(dirname(doc.path), ["diff", "-U0", "--no-color", "--no-ext-diff", base, "--", doc.path])
   if (diff.code !== 0) throw new ValueError(`git diff ${base} 를 읽지 못했다: ${diff.stderr.trim()}`)
   const baseText = gitOut(dirname(doc.path), ["show", `${base}:./${basename(doc.path)}`]).stdout
   const changed = new Set<string>()
@@ -562,12 +563,14 @@ function insideRepo(folder: string): boolean {
 
 // --base 를 주지 않았을 때의 기준. 스펙이 origin/HEAD 의 브랜치에 이미 있으면 그 브랜치이고 아니면 undefined 다.
 // main 으로 가정하지 않는다. 다른 저장소의 스펙은 커밋을 고정해 읽으므로 보지 않는다
-function publishedBase(root: string, spec: Doc): string | undefined {
-  if (!spec.path || !insideRepo(root)) return undefined
-  const head = gitOut(root, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
+function publishedBase(spec: Doc): string | undefined {
+  if (!spec.path) return undefined
+  const folder = dirname(spec.path)
+  if (!insideRepo(folder)) return undefined
+  const head = gitOut(folder, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
   const ref = head.stdout.trim()
   if (head.code !== 0 || !ref) return undefined
-  return gitOut(dirname(spec.path), ["cat-file", "-e", `${ref}:./${basename(spec.path)}`]).code === 0 ? ref : undefined
+  return gitOut(folder, ["cat-file", "-e", `${ref}:./${basename(spec.path)}`]).code === 0 ? ref : undefined
 }
 
 // 인수 검증 계획과 remote-verification.md 가 같이 쓰는 허용 값이다. 양식(templates/verification-plan.md)의 주석이 이 값을 옮겨 적고, 테스트가 둘을 대조한다
@@ -787,7 +790,7 @@ export function run(argv: string[], cwd: string): Run {
   const scopes = new Map<string, LineScope | undefined>()
   const scopeFor = (doc: Doc): LineScope | undefined => {
     if (base === undefined) return undefined
-    if (!scopes.has(doc.key)) scopes.set(doc.key, lineScope(cwd, base, doc, demoted))
+    if (!scopes.has(doc.key)) scopes.set(doc.key, lineScope(base, doc, demoted))
     return scopes.get(doc.key)
   }
   let problems: string[]
@@ -796,7 +799,7 @@ export function run(argv: string[], cwd: string): Run {
   const designProxyDecisions: string[] | undefined = listProxyDecisions ? [] : undefined
   try {
     const spec = readDoc(cwd, specArg)
-    base ??= publishedBase(cwd, spec)
+    base ??= publishedBase(spec)
     let ids: Set<string>
     ;[ids, problems] = checkSpec(spec.text, draft && planArg === undefined && designArg === undefined, warnings, specProxyDecisions, scopeFor(spec))
     if (designArg !== undefined) {

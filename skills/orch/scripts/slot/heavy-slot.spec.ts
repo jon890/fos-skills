@@ -1005,7 +1005,7 @@ describe("맥 상태 방식의 실행", () => {
     run.signal("SIGTERM")
     const done = await run.done
     assert.equal(done.code, 143)
-    assert.equal(done.stderr.split("\n").filter((row) => row.includes(line(1))).length, 1)
+    assert.equal(done.stderr.split("\n").filter((row) => row.includes(` ${line(1)}`)).length, 1)
     assert.match(done.stderr, /heavy-slot: 맥이 바쁘다\(CPU 여유 5%, 메모리 free 50%\)/)
     assert.deepEqual(run.spawned, [])
   })
