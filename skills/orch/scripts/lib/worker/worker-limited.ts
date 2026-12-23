@@ -15,8 +15,6 @@ export const LIMIT_CHECK_MS = 60 * 60_000
 export const LIMIT_CHECK_TTL_MS = 24 * LIMIT_CHECK_MS
 // 한도 창은 길어야 일주일이다. 이보다 먼 시각은 잘못 읽은 것으로 보고 적지 않는다
 const UNTIL_MAX_MS = 8 * LIMIT_CHECK_TTL_MS
-// 초기화 시각을 알면 그 시각부터 24시간을 센다
-const expired = (check: Check, now: number) => now - Math.max(check.at, check.until ?? 0) >= LIMIT_CHECK_TTL_MS
 function readLimited(): Limited | null {
   try {
     const value = JSON.parse(readFileSync(fileOf(), "utf8"))
@@ -64,7 +62,8 @@ export function notifyLimitChecks(runs: string[], now: number, notify: (check: C
         const value = readLimited()
         const check = value?.checks?.[key]
         if (!value || !check) return null
-        if (expired(check, now)) {
+        // 초기화 시각을 알면 그 시각부터 24시간 동안 확인을 요청한다
+        if (now - Math.max(check.at, check.until ?? 0) >= LIMIT_CHECK_TTL_MS) {
           delete value.checks![key]
           saveLimited(value, lock)
           return null
@@ -142,17 +141,18 @@ export function limitResetAt(provider: string, now: number): number | null {
   return times.length ? Math.max(...times) : null
 }
 
-// 이 Run 에서 한도 기록이 살아 있는 dispatch. limit-clear 로 지웠거나 만료된(expired) 기록은 뺀다.
+// 이 Run 에서 한도 기록이 살아 있는 dispatch. limit-clear 로 지웠거나 24시간이 지난 기록은 뺀다.
+// 초기화 시각은 이 기간을 늘리지 않는다. 한 기록에 dispatch 가 여럿이라, 늘리면 시각을 모르는 worker 의 멈춤까지 며칠 숨긴다
 export function limitedDispatches(run: string, now: number): Set<string> {
   const found = new Set<string>()
   for (const check of Object.values(readLimited()?.checks ?? {})) {
-    if (check.run !== run || expired(check, now) || !Array.isArray(check.dispatches)) continue
+    if (check.run !== run || now - check.at >= LIMIT_CHECK_TTL_MS || !Array.isArray(check.dispatches)) continue
     for (const dispatch of check.dispatches) if (typeof dispatch === "string" && dispatch) found.add(dispatch)
   }
   return found
 }
 
-// 이 Run 에서 한도 기록이 살아 있는 제공자. 다시 띄우기가 앞서 걸린 제공자로 되돌아가지 않는 데 쓴다. limit-clear 로 지웠거나 한도를 본 지 24시간이 지나면 뺀다. 초기화 시각은 확인하지 못한 값이라 이 기간을 늘리지 않는다.
+// 이 Run 에서 한도 기록이 살아 있는 제공자. 다시 띄우기가 앞서 걸린 제공자로 되돌아가지 않는 데 쓴다. 풀리는 조건은 limitedDispatches 와 같다.
 export function limitedProviders(run: string, now: number): string[] {
   return Object.values(readLimited()?.checks ?? {})
     .filter((check) => check.run === run && now - check.at < LIMIT_CHECK_TTL_MS)

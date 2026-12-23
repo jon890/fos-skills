@@ -40,7 +40,7 @@ function setup(t: TestContext) {
     }
     if (args[1] === "worker-list") return st.workerFail ? failed : reply(st.rawWorkers || { workers: st.workers || [], page: {} })
     if (args[0] === "terminal" && args[1] === "read") return reply({ terminal: { tail: st.screen ? st.screen.split("\n") : [] } })
-    return reply({ messages: [] })
+    return reply({ messages: st.messages ?? [] })
   }
   let config: Json = { pipeline: { idle_min: 0, idle_exited: false, authors: ["me"] } }
   const configure = (extra: Json = {}) => {
@@ -387,6 +387,27 @@ test("한도 확인은 보드 설정 없이 제공자를 읽어 한 시간 뒤 �
   await c.tick(NOW + 120 * MIN)
   assert.equal(notices().length, 2)
   assert.ok(direct(c, "DIGEST").every((args) => args[args.indexOf("--to") + 1] === "run:R"))
+})
+
+test("Orca 한도 경보가 초기화 시각을 알리면 그때까지 한도 확인을 보내지 않고, 그 시각에 보낸다", async (t) => {
+  const c = setup(t)
+  c.config({ board: { auto_advance: false } })
+  const until = NOW + 180 * MIN
+  const payload = { taskId: "t", dispatchId: "d", handle: "term_d", stopReason: "errored", failureKind: "usageLimitReached", resetsAt: new Date(until).toISOString() }
+  const alert = { id: "msg_rest_a", run_id: "R", type: "escalation", subject: "Worker hit its usage limit", body: "", from_handle: "term_d", to_handle: "run:R", payload: JSON.stringify(payload) }
+  c.fake({ workers: [worker({ projection: { provider: { id: "codex" } } })], screen: "You've hit your usage limit", messages: [alert] })
+  await c.tick()
+  await c.tick(NOW + MIN)
+  const rows = Object.values(JSON.parse(readFileSync(join(c.root, "machine/worker-limited.json"), "utf8")).checks) as Json[]
+  assert.deepEqual(
+    rows.map((row) => row.until),
+    [until],
+  )
+  c.fake({})
+  await c.tick(until - 1)
+  assert.equal(limitChecks(c).length, 0)
+  await c.tick(until)
+  assert.equal(limitChecks(c).length, 1)
 })
 
 test("Grok worker 가 주간 한도 화면에서 멈추면 한 시간 뒤 grok 한도 확인을 보낸다", async (t) => {
