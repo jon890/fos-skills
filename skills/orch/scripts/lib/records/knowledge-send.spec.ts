@@ -762,6 +762,20 @@ describe("다시 묶은 날의 승인 범위", () => {
     assert.doesNotMatch(text(doc), /카드에 없던 사실/)
   })
 
+  test("카드를 올린 뒤 사실이 더해진 후보도 직접 처리한 결과를 적고, 더해진 사실은 새 후보로 남긴다", async () => {
+    const sent = add("배포 절차")
+    rebundle()
+    const version = card(DAY, "첫 카드", "open")
+    add("배포 절차", { fact: "카드에 없던 사실" })
+    rebundle()
+    await chat(version)
+    assert.equal(setStatus(repo, sent, "넘김", "PR").ok, true)
+    assert.doesNotMatch(text(sent), /카드에 없던 사실/)
+    rebundle()
+    const [left] = Object.keys(readKnowledgeState(repo).days[`${DAY}-2`].candidates)
+    assert.match(text(left), /카드에 없던 사실/)
+  })
+
   test("채팅으로 승인한 뒤 새 카드도 승인받았으면 새 카드에 보인 사실까지 승인된 것으로 본다", async () => {
     add("배포 절차")
     const doc = docFact("첫 사실")
@@ -783,6 +797,9 @@ describe("다시 묶은 날의 승인 범위", () => {
     docFact("첫 사실")
     rebundle()
     await chat(card(DAY, "첫 카드", "open"))
+    const dropped = add("뺄 주제")
+    rebundle()
+    setStatus(repo, dropped, "뺌", "중복")
     assert.equal(setStatus(repo, sent, "넘김", "PR").ok, true)
     const next = add("새 주제")
     rebundle()

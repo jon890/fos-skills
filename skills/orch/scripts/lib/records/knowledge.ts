@@ -655,7 +655,8 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
       if (candidates === null || sendCandidates(dir, { candidates }).length) return null
       // 채팅으로 승인한 뒤 다시 묶은 카드에 승인받지 않은 것이 있으면 그 카드로 마저 승인받는다
       const chatOnly = day.approved === null && cardCounts(repo, approvals, key, day) === null
-      return chatOnly && Object.entries(day.candidates).some(([id, count]) => count > (candidates[id] ?? 0)) ? null : candidates
+      const open = Object.entries(day.candidates).filter(([id]) => byId.get(id)?.status === "후보")
+      return chatOnly && open.some(([id, count]) => count > (candidates[id] ?? 0)) ? null : candidates
     }
     const spent = (key: string, day: KnowledgeDay) => latest(approvals, bundleCardId(repo, key))?.state === "used" || finished(key, day) !== null
     const pending = explicit
@@ -960,11 +961,14 @@ function selfFactCount(repo: string, c: Candidate): number | null {
     return null
   }
   for (const [date, day] of Object.entries(state.days).sort(([a], [b]) => b.localeCompare(a))) {
-    const count = day.candidates[c.id]
-    if (count === undefined) continue
+    // 본문은 승인받은 카드의 사실 수로 만든다. 그 뒤 사실을 더해 다시 묶었으면 지금 묶음의 수와 다르다
+    const shown = [day.candidates, day.selfApproved, ...Object.values(day.bindings ?? {}).map((binding) => binding.snapshot.candidates)]
+    const counts = [...new Set(shown.flatMap((candidates) => candidates?.[c.id] ?? []))].sort((a, b) => b - a)
+    if (!counts.length) continue
     try {
       const body = readFileSync(selfBodyFile(repo, date), "utf8")
-      if (body.includes(`\n${sendSection(c, count)}\n`)) return count
+      const count = counts.find((n) => body.includes(`\n${sendSection(c, n)}\n`))
+      if (count !== undefined) return count
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
     }
