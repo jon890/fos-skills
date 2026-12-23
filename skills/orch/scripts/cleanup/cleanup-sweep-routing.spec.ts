@@ -108,6 +108,18 @@ test("오래된 이력과 이미 기록한 이력은 종료 PR을 다시 찾지 
   assert.equal(f.calls().length, count)
 })
 
+test("이미 적은 PR 은 같은 브랜치에 새 실행 이력이 남아 있어도 다시 조회하지 않는다", async () => {
+  f.history(launch())
+  f.save()
+  await sweepRouting(f.dir, NOW)
+  assert.equal(f.rows().length, 1)
+  // PR 이 끝나기 전에 띄웠지만 기록에 들지 않은 실행
+  f.history(launch({ dispatch: "ctx_left" }))
+  const count = f.calls().filter((args) => args[0] === "pr" && args[1] === "view").length
+  await sweepRouting(f.dir, NOW + 60_000)
+  assert.equal(f.calls().filter((args) => args[0] === "pr" && args[1] === "view").length, count)
+})
+
 test("cleanup CLI가 apply일 때만 run 없이 routing을 쓴다", async () => {
   const state = join(fx.repo, ".orch/state")
   mkdirSync(state, { recursive: true })
