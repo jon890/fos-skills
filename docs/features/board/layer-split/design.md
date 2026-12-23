@@ -21,7 +21,7 @@
 | --- | --- |
 | 개발 보드 | 개발 요청, 승인함, worker 질문과 GitHub 조회를 다룬다. 두레이 알림 조회, 상태 표시와 키 입력은 PR #886에서 제거했다 |
 | 팀 비서 | 질문 조사, 대상 후보와 근거, 저장소별 승인 및 전송 연결, 수신 상태와 원래 요청자의 회신을 소유한다. 알림 조회, 숨기기, 응답 승인과 설정 및 상태 파일의 호환도 맡는다 |
-| orch 요청 | [요청 명령](../../../../skills/orch/scripts/request/orch-request.ts)은 기존 메인 확인과 명령 입출력을 담당한다. [요청 저장 모듈](../../../skills/orch/scripts/lib/requests.ts)은 받는 저장소의 기록과 번호, 잠금, 보드와 메시지 반영을 담당한다. [상태 판정](../../../../skills/orch/scripts/core/main-coordinator.ts)은 상태와 범위 변경 허용 조건을 소유한다 |
+| orch 요청 | [요청 명령](../../../../skills/orch/scripts/request/orch-request.ts)은 기존 메인 확인과 명령 입출력을 담당한다. [요청 저장 모듈](../../../../skills/orch/scripts/lib/coordinator/requests.ts)은 받는 저장소의 기록과 번호, 잠금, 보드와 메시지 반영을 담당한다. [상태 판정](../../../../skills/orch/scripts/core/main-coordinator.ts)은 상태와 범위 변경 허용 조건을 소유한다 |
 | 저장소 메인 | 요청 수락과 변경 반영을 결정하고 개발 루프에서 진행한다. [PR 마무리](../../../../skills/orch/scripts/queue/finish-pr.ts)는 실제 머지 및 배포 확인 결과를 요청 기록에 남긴다. [루프의 요청 단계](../../../../skills/orch/scripts/loop/steps/requests.ts)는 남은 보드 반영과 알림 발송을 재시도한다 |
 
 알림과 개발 데이터는 각각 팀 비서와 orch가 소유한다. 팀 비서는 승인한 내용, 송신 Run, 전송 식별자, 대상 저장소, 요청 번호 및 읽은 응답 버전을 연결한다. orch는 로컬 CLI 경계만 공개한다. 팀 비서는 보드 파일이나 요청 상태 파일을 직접 읽거나 바꾸지 않는다. 별도 서비스 없이 저장소별 메인과 받는 쪽 기록을 사용한다. [메인 코디네이터 결정](../../../adr/035-orch-main-coordinator.md)
