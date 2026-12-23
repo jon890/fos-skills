@@ -1,6 +1,6 @@
 // 도움말이 다시 늘거나 옵션을 빠뜨리지 않는지 본다. 도움말 원본은 scripts/lib/help/ 다.
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -9,7 +9,7 @@ import { OPTIONS as WORKTREE_OPTIONS } from "../../scripts/cleanup/remove-worktr
 import { SWEEP_OPTIONS } from "../../scripts/cleanup/steps/cli.ts"
 import { FINISH_OPTIONS } from "../../scripts/core/finish-options.ts"
 import { QUEUE_VALUE_OPTIONS } from "../../scripts/core/queue-options.ts"
-import { COMMANDS } from "../../scripts/lib/commands.ts"
+import { COMMANDS, GROUPS } from "../../scripts/lib/commands.ts"
 import { renderHelp, usageLine } from "../../scripts/lib/help/format.ts"
 import type { HelpDoc } from "../../scripts/lib/help/format.ts"
 import { GROUP_GUIDE, HELP, UNMIGRATED_GROUPS } from "../../scripts/lib/help/index.ts"
@@ -391,5 +391,48 @@ describe("명령 도움말", () => {
     assert.deepEqual(missingOptions(sample, ["--a"]), [])
     assert.deepEqual(missingOptions(sample, ["--b"]), ["--b"])
     assert.deepEqual(missingOptions({ ...sample, args: "[--a] [--c]" }, []), ["--c"])
+  })
+})
+
+// 글에 적힌 `orch <묶음> <동작>` 가운데 명령 표에 없거나 없어진 것. 주석 줄은 사람에게 보이지 않아 보지 않는다.
+// 「orch wait 는 없어졌다」 처럼 없어졌다고 알리는 문장은 안내가 아니라 뺀다
+function staleCommands(text: string): string[] {
+  const found: string[] = []
+  for (const line of text.split("\n")) {
+    if (/^\s*\/\//.test(line)) continue
+    for (const m of line.matchAll(/(?<![\w./-])orch ([a-z][a-z-]*)((?: [a-z][a-z-]*)*)/g)) {
+      const words = m[2].trim().split(" ").filter(Boolean)
+      const rows = COMMANDS.filter((c) => c.group === m[1])
+      const row = rows.filter((c) => c.verb !== null && c.verb.split(" ").every((word, i) => words[i] === word)).sort((a, b) => (b.verb as string).length - (a.verb as string).length)[0]
+      const bare = rows.find((c) => c.verb === null)
+      // `orch board approval` 처럼 두 낱말 동작의 앞 낱말과 `orch board` 처럼 묶음만 적은 것은 도움말이 있는 이름이다
+      const lead = rows.some((c) => !c.retired) && (words.length === 0 || rows.some((c) => c.verb?.startsWith(`${words[0]} `)))
+      const live = row ? !row.retired : bare ? !bare.retired : lead
+      if ((GROUPS.includes(m[1]) && live) || /^`? (?:는|은) 없어졌다/.test(line.slice((m.index ?? 0) + m[0].length))) continue
+      found.push(m[0])
+    }
+  }
+  return found
+}
+
+describe("안내하는 명령", () => {
+  test("훅과 도움말의 안내 문구는 지금 있는 orch 명령만 가리킨다", () => {
+    const root = join(SCRIPTS, "..")
+    const found = ["hooks", "hooks/lib", "scripts/lib/help"].flatMap((dir) =>
+      readdirSync(join(root, dir))
+        .filter((name) => name.endsWith(".ts") && !name.endsWith(".spec.ts"))
+        .flatMap((name) => staleCommands(readFileSync(join(root, dir, name), "utf8")).map((command) => `${dir}/${name}: ${command}`)),
+    )
+    assert.deepEqual(found, [])
+  })
+
+  test("없어진 명령, 모르는 동작과 묶음은 걸리고 지금 있는 명령과 없어졌다는 알림은 걸리지 않는다", () => {
+    assert.deepEqual(staleCommands("`orch worker nudge` 를 쓴다\n`orch wait triage` 와 `orch worker nope`, `orch nope run`"), [
+      "orch worker nudge",
+      "orch wait triage",
+      "orch worker nope",
+      "orch nope run",
+    ])
+    assert.deepEqual(staleCommands("`orch worker send --dispatch <id>` 와 `orch board approval`, `orch slot --help`\n`orch wait` 는 없어졌다\n// orch worker nudge"), [])
   })
 })
