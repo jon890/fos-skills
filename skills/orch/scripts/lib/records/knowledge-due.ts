@@ -37,6 +37,8 @@ export type KnowledgeDay = {
   returned?: string[]
   applied?: boolean
   chatVersion?: number
+  // 채팅으로 승인받고 직접 처리한 묶음의 후보마다 사실 수. 보낸 기록이 없어 따로 남긴다
+  selfApproved?: Record<string, number>
   plain?: { destination: string; body: string; ids: string[] }
   snapshot?: BundleSnapshot
   bindings?: Record<string, BundleBinding>
@@ -92,6 +94,7 @@ export function readKnowledgeState(repo: string): KnowledgeState {
       if (Array.isArray(value.returned)) state.days[date].returned = value.returned.filter((id): id is string => typeof id === "string")
       const day = state.days[date]
       if (typeof value.chatVersion === "number") day.chatVersion = value.chatVersion
+      if (isObject(value.selfApproved)) day.selfApproved = countsOf(value.selfApproved)
       if (typeof value.applied === "boolean") day.applied = value.applied
       if (isObject(value.plain) && typeof value.plain.destination === "string" && typeof value.plain.body === "string" && Array.isArray(value.plain.ids)) {
         day.plain = { destination: value.plain.destination, body: value.plain.body, ids: value.plain.ids.filter((id): id is string => typeof id === "string") }

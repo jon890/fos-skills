@@ -3,7 +3,7 @@
 
 import { readdirSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
-import { type Candidate, parse } from "../../core/knowledge.ts"
+import { type Candidate, kindOf, parse } from "../../core/knowledge.ts"
 import { pathOf } from "../paths.ts"
 
 export type Scan = { candidates: Candidate[]; broken: string[] }
@@ -34,4 +34,21 @@ export function scan(dir: string): Scan {
     else out.broken.push(file)
   }
   return out
+}
+
+// 묶음의 후보 가운데 다른 저장소로 보낼 것. 저장소 문서 후보와 이미 처리한 후보는 뺀다
+export function sendCandidates(dir: string, day: { candidates: Record<string, number> }): Array<{ candidate: Candidate; count: number }> {
+  const all = new Map(scan(dir).candidates.map((c) => [c.id, c]))
+  const list: Array<{ candidate: Candidate; count: number }> = []
+  for (const [id, count] of Object.entries(day.candidates)) {
+    const candidate = all.get(id)
+    if (!candidate || candidate.status !== "후보" || kindOf(candidate) === "저장소 문서" || kindOf(candidate) === null) continue
+    list.push({ candidate, count })
+  }
+  return list
+}
+
+// 이 후보들 가운데 다른 저장소로 보낼 것이 있는지. 저장소 문서 후보뿐이면 보내기가 아니라 승인 확인이 승인을 쓴다
+export function hasSendCandidates(repo: string, candidates: Record<string, number>): boolean {
+  return sendCandidates(knowledgeDir(repo), { candidates }).length > 0
 }

@@ -373,6 +373,9 @@ describe("하루 한 번", () => {
       return lines
     }
     assert.deepEqual(explicit(), [])
+    // 승인 확인이 승인을 쓴 뒤에도 같다
+    updateApprovals(repo, (file) => ({ file: { ...file, entries: file.entries.map((entry) => ({ ...entry, state: "used" as const })) }, result: null }))
+    assert.deepEqual(explicit(), [])
     assert.deepEqual(Object.keys(readKnowledgeState(repo).days), ["2026-12-12"])
     const second = add("team", "나중 후보")
     assert.match(explicit()[0], /^KNOWLEDGE-BUNDLE 2026-12-12-2 /)

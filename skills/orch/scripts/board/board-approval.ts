@@ -22,6 +22,7 @@ import type { AddInput, ApprovalKind, CheckFacts, CheckReason } from "../core/ap
 import { bundleKeyFromCard } from "../core/knowledge-bundle-key.ts"
 import { bundleCardId, ownCardKey } from "../lib/records/knowledge-card.ts"
 import { sha256 } from "../core/knowledge-public.ts"
+import { hasSendCandidates } from "../lib/records/knowledge-read.ts"
 import { readKnowledgeState } from "../lib/records/knowledge-due.ts"
 import { saveCardPreview, underLock, writeState } from "../lib/records/knowledge-state.ts"
 import { expandArgs } from "../lib/args.ts"
@@ -302,11 +303,13 @@ async function run(argv: string[]): Promise<number> {
   const facts: CheckFacts = { askedVersion: v.version ? Number(v.version) : null, previewSha: entry.preview ? previewSha(entry.preview.path) : null, message: { found: false }, workers: { ok: false } }
   if (entry.preview && facts.previewSha !== entry.preview.sha256) return reject(id, "미리보기가 바뀜")
   if (facts.askedVersion !== null && facts.askedVersion !== entry.version) return reject(id, "버전이 다름")
-  // 지식 카드의 승인은 보내기(lib/records/knowledge.ts 의 sendBundle)가 확인본을 적은 뒤에만 쓴다. 여기서 먼저 쓰면 그 승인으로 보낼 수 없다
+  // 지식 카드의 승인은 보내기(lib/records/knowledge.ts 의 sendBundle)가 확인본을 적은 뒤에만 쓴다. 여기서 먼저 쓰면 그 승인으로 보낼 수 없다.
+  // 저장소 문서 후보뿐이면 보낼 것이 없으므로 다른 카드처럼 여기서 쓴다
   if (!v.peek && entry.preview) {
     const key = ownCardKey(repo, id)
     const day = key ? readKnowledgeState(repo).days[key] : undefined
-    if (day && !day.approved && !day.delivery && day.pending?.version !== entry.version) return reject(id, "지식 묶음은 보내기 명령이 확인함")
+    const candidates = day?.bindings?.[entry.version]?.snapshot.candidates ?? day?.candidates ?? {}
+    if (day && !day.approved && !day.delivery && day.pending?.version !== entry.version && hasSendCandidates(repo, candidates)) return reject(id, "지식 묶음은 보내기 명령이 확인함")
   }
   facts.message = readSignal(entry)
   const caller = process.env.ORCA_TERMINAL_HANDLE ?? ""

@@ -148,6 +148,11 @@ test("지식 카드의 최신 확인본만 등록하고 같은 버전을 유지�
       writeFileSync(file, JSON.stringify(state))
     }
     const render = (body: string) => writeFileSync(f.preview, marked(`<script type="text/markdown" id="src">${body}</script>`))
+    const candidate = (kind: string) => {
+      mkdirSync(join(f.root, ".orch/knowledge"), { recursive: true })
+      writeFileSync(join(f.root, ".orch/knowledge/a.md"), `---\n종류: ${kind}\n층: team\n주제: 주제\n상태: 후보\n---\n- 2026-12-12 | 사실 | 실측 | 코디네이터\n`)
+    }
+    candidate("새 사실")
     prepare("첫 사실", { a: 1 })
     render("첫 사실")
     assert.match((await f.add(id)).out, / 1$/)
@@ -167,6 +172,12 @@ test("지식 카드의 최신 확인본만 등록하고 같은 버전을 유지�
     assert.match(direct.out, new RegExp(`^APPROVAL-REJECT ${id} 지식 묶음은 보내기 명령이 확인함\\. 다음: .*orch knowledge send --card ${id}`))
     assert.equal(f.read().entries.at(-1)!.state, "approved")
     assert.equal((await f.run(["check", id, "--version", "2", "--peek"])).out, `APPROVAL-OK ${id}`)
+    // 저장소 문서 후보뿐이면 보낼 것이 없으므로 막지 않는다
+    candidate("저장소 문서")
+    const approved = readFileSync(join(f.root, ".orch/state/approvals.json"), "utf8")
+    assert.equal((await f.run(["check", id, "--version", "2"])).out, `APPROVAL-OK ${id}`)
+    writeFileSync(join(f.root, ".orch/state/approvals.json"), approved)
+    candidate("새 사실")
     // 보내기는 확인본을 먼저 적고 부르므로 쓴다
     const state = readState()
     state.days[key].pending = { version: 2, binding: state.days[key].bindings![2] }

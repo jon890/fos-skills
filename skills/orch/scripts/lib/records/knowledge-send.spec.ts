@@ -351,6 +351,8 @@ describe("보내기", () => {
     assert.ok(body.includes("배포 절차 사실"))
     assert.ok(!body.includes("묶은 뒤 알게 된 사실"))
     assert.deepEqual(calls, { checks: 0, delivers: [], cancels: [] })
+    // 채팅으로 승인받은 사실 수만 남긴다
+    stateBefore.days["2026-12-12"].selfApproved = { [id]: 1 }
     assert.deepEqual(readKnowledgeState(repo), stateBefore)
     assert.equal(status(id), "후보")
     assert.deepEqual((await send(d)).lines, lines)
@@ -685,4 +687,18 @@ test("채팅으로 승인해 보낸 묶음에서도 승인 뒤 더해진 저장�
   add("문서 규칙", { repoDoc: "docs/x.md", fact: "승인 뒤 사실" })
   assert.equal(setStatus(repo, doc, "넘김", "PR").ok, true)
   assert.doesNotMatch(readFileSync(join(repo, ".orch/knowledge", `${doc}.md`), "utf8"), /승인 뒤 사실/)
+})
+
+test("채팅으로 승인하고 직접 처리한 묶음의 저장소 문서 사실은 넘김 뒤 다시 묻지 않는다", async () => {
+  add("배포 절차")
+  const doc = add("문서 규칙", { repoDoc: "docs/x.md" })
+  add("문서 규칙", { repoDoc: "docs/x.md", fact: "둘째 사실" })
+  bundle()
+  const { deps: d } = deps({ findMain: () => ({ kind: "main", run: "run-a", terminal: "self", alive: [] }) })
+  assert.match((await send(d, { chat: true })).lines[0], /^KNOWLEDGE-SELF /)
+  add("문서 규칙", { repoDoc: "docs/x.md", fact: "승인 뒤 사실" })
+  assert.equal(setStatus(repo, doc, "넘김", "PR").ok, true)
+  const text = readFileSync(join(repo, ".orch/knowledge", `${doc}.md`), "utf8")
+  assert.match(text, /둘째 사실/)
+  assert.doesNotMatch(text, /승인 뒤 사실/)
 })

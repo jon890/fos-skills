@@ -69,7 +69,7 @@ import { knowledgeDeliveryId } from "../../core/knowledge-harvest.ts"
 import { candidatesHash, matchesTopic, PAYLOAD_KIND, PAYLOAD_VERSION, type PayloadCandidate, payloadBody, PUBLIC_LAYER, publicDeliveryId, sha256 } from "../../core/knowledge-public.ts"
 import { publicCacheDir, type PublicRead, readPublicDocs } from "./knowledge-public-read.ts"
 import { previewDir, save, saveSnapshot, underLock, writeState } from "./knowledge-state.ts"
-import { knowledgeDir, scan } from "./knowledge-read.ts"
+import { knowledgeDir, scan, sendCandidates } from "./knowledge-read.ts"
 
 export { previewDir, stateFile } from "./knowledge-state.ts"
 export { bundleCardId } from "./knowledge-card.ts"
@@ -652,7 +652,8 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
     // 승인됐어도 보낼 후보가 남지 않은 카드(직접 처리했거나 모두 뺐다)는 끝난 묶음이다. 보내라고 안내하면 보낼 후보가 없어 실패한다
     const finished = (key: string, day: KnowledgeDay): Record<string, number> | null => {
       const card = latest(approvals, bundleCardId(repo, key))
-      if (!card || stateReason(card) !== null) return null
+      // 저장소 문서 후보뿐인 카드는 승인 확인이 승인을 쓴다(board/board-approval.ts)
+      if (!card || (card.state !== "used" && stateReason(card) !== null)) return null
       const candidates = day.bindings?.[card.version]?.snapshot.candidates ?? day.candidates
       return sendCandidates(dir, { ...day, candidates }).length ? null : candidates
     }
@@ -912,17 +913,6 @@ function splitExtra(dir: string, c: Candidate, count: number): Candidate {
   return parse(kept, c.id) ?? c
 }
 
-function sendCandidates(dir: string, day: KnowledgeDay): Array<{ candidate: Candidate; count: number }> {
-  const all = new Map(scan(dir).candidates.map((c) => [c.id, c]))
-  const list: Array<{ candidate: Candidate; count: number }> = []
-  for (const [id, count] of Object.entries(day.candidates)) {
-    const candidate = all.get(id)
-    if (!candidate || candidate.status !== "후보" || kindOf(candidate) === "저장소 문서" || kindOf(candidate) === null) continue
-    list.push({ candidate, count })
-  }
-  return list
-}
-
 function selfBodyFile(repo: string, date: string): string {
   return join(previewDir(repo, date), "self.md")
 }
@@ -934,6 +924,7 @@ function approvedDocCount(repo: string, id: string): number | null {
     const approvals = readApprovals(repo)
     const counts = Object.entries(readKnowledgeState(repo).days).flatMap(([key, day]) => {
       if (day.approved !== null) return day.candidates[id] ?? []
+      if (day.selfApproved) return day.selfApproved[id] ?? []
       const card = latest(approvals, bundleCardId(repo, key))
       if (!card || (card.state !== "used" && stateReason(card) !== null)) return []
       return (day.bindings?.[card.version]?.snapshot.candidates ?? day.candidates)[id] ?? []
@@ -990,9 +981,10 @@ function payloadCandidate(c: Candidate): PayloadCandidate {
   return { id: c.id, layer: (c.values["층"] ?? "").trim(), topic: c.values["주제"] ?? "", kind: c.values["종류"] ?? "", fix: kindOf(c) === "기존 쪽 고침" ? (c.values["고칠 쪽"] ?? "") : "", facts }
 }
 
-function prepareSelfBody(repo: string, date: string, out: (line: string) => void): number {
+function prepareSelfBody(repo: string, date: string, chat: boolean, out: (line: string) => void): number {
   return underLock(repo, (dir) => {
-    const day = readKnowledgeState(repo).days[date]
+    const state = readKnowledgeState(repo)
+    const day = state.days[date]
     if (day?.delivery?.number) {
       out(`KNOWLEDGE-ALREADY-SENT R${day.delivery.number}`)
       return 0
@@ -1012,6 +1004,10 @@ function prepareSelfBody(repo: string, date: string, out: (line: string) => void
         true,
       ),
     )
+    if (chat) {
+      day.selfApproved = day.candidates
+      writeState(repo, state)
+    }
     out(`KNOWLEDGE-SELF ${file}`)
     return 0
   })
@@ -1174,7 +1170,7 @@ export async function sendBundle(repo: string, opts: SendOptions): Promise<numbe
       main = received.main
     }
     if (main.terminal !== "loop") clearOpenedMain(dir, main.terminal, warn, true)
-    if (mode !== "public" && (main.run === opts.run || main.run === before.run)) return prepareSelfBody(repo, key, out)
+    if (mode !== "public" && (main.run === opts.run || main.run === before.run)) return prepareSelfBody(repo, key, opts.chat === true, out)
   }
   if (!before.approved && !opts.chat && opts.version === undefined) {
     warn("--version 이나 --chat 을 준다")
