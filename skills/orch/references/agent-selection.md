@@ -78,7 +78,7 @@ worker 가 저장소의 로컬 실제 검증 단계(실제 모델을 부르는 �
 | --- | --- | --- |
 | Claude Opus 5.6 | `gpt-6.2-sol` `high`, `gpt-6.2-sol` `medium`, `grok` `grok-4.7` `high` | Claude Sonnet 5.6 |
 | `gpt-6.2-sol` `high` | Claude Opus 5.6, `grok` `grok-4.7` `high` | `gpt-6.2-sol` `medium` |
-| `gpt-6.2-sol` `medium` | Claude Opus 5.6 `medium`, `grok` `grok-4.7` `high` | Claude Sonnet 5.6 |
+| `gpt-6.2-sol` `medium` | Claude Sonnet 5.6 `high`, `grok` `grok-4.7` `high` | 없음. 한도가 풀릴 때까지 기다린다 |
 | Claude Sonnet 5.6 | `gpt-6.2-sol`, `grok` `grok-4.7` `high` | 없음. 한도가 풀릴 때까지 기다린다 |
 | `gpt-6.2-sol` `low` | Claude Sonnet 5.6, `grok` `grok-4.7` `high` | 없음. 한도가 풀릴 때까지 기다린다 |
 | `gpt-6.2-sol` | Claude Sonnet 5.6, `grok` `grok-4.7` `high` | 없음. 한도가 풀릴 때까지 기다린다 |

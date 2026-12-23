@@ -438,7 +438,7 @@ describe("띄우기 전 확인", () => {
       const r = await relaunch([], ["--agent", "codex", "--model", "gpt-6.2-sol", "--effort", "medium"])
       assert.equal(r.code, 0, r.out)
       const started = orcaCalls().find((line) => line.includes("worker-start")) ?? ""
-      assert.match(started, used === 100 ? /--agent claude --model opus/ : /--agent codex --model gpt-6\.2-sol/)
+      assert.match(started, used === 100 ? /--agent claude --model sonnet/ : /--agent codex --model gpt-6\.2-sol/)
       assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { opus: "claude" })
       const effective = readLaunch(repo, "ctx_new")?.effective
       assert.equal(effective?.alternation, undefined)
@@ -523,7 +523,7 @@ describe("띄우기 전 확인", () => {
     const before = readFileSync(spec, "utf8")
     const r = await relaunch([], [])
     assert.equal(r.code, 0, r.out)
-    assert.match(startedLine(), /--agent claude --model opus --effort medium/)
+    assert.match(startedLine(), /--agent claude --model sonnet --effort high/)
     assert.equal(readLaunch(repo, "ctx_new")?.effective?.candidateOverride?.reason, "한도: gpt-6.2-sol 실행 중 한도 소진, 풀리는 시각 모름")
     assert.equal(readFileSync(spec, "utf8"), before)
   })

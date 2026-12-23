@@ -218,7 +218,7 @@ describe("spec-lint 검사", () => {
     assert.deepEqual(lintCall().recommend, [challenger, codex])
     const history = JSON.parse(readFileSync(join(worktree, ".orch/state/launch-history.jsonl"), "utf8").trim().split("\n").at(-1)!)
     assert.deepEqual(history.recommended, challenger)
-    assert.match(lines("orca orchestration worker-start")[0], /--agent claude --model opus/)
+    assert.match(lines("orca orchestration worker-start")[0], /--agent claude --model sonnet/)
   })
 
   test("기록이 없어 1등이 없으면 지시서 검사에 1등 없음을 넘기고 이력의 1등은 null 이다", async () => {

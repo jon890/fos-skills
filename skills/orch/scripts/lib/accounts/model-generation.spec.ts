@@ -242,7 +242,7 @@ describe("직접 고른 옛 세대", () => {
 describe("한도 표의 대체 후보", () => {
   test("지금 표의 sol 은 medium·high 가 Opus, low 가 Sonnet 을 Grok 보다 먼저 보고 옛 sol 은 같은 계열 줄로 찾는다", () => {
     assert.equal(limitRowOf(TABLE, { model: "gpt-6.2-sol", effort: "high" })?.cell, "Claude Opus 5.6, `grok` `grok-4.7` `high`")
-    assert.equal(limitRowOf(TABLE, { model: "gpt-6.2-sol", effort: "medium" })?.cell, "Claude Opus 5.6 `medium`, `grok` `grok-4.7` `high`")
+    assert.equal(limitRowOf(TABLE, { model: "gpt-6.2-sol", effort: "medium" })?.cell, "Claude Sonnet 5.6 `high`, `grok` `grok-4.7` `high`")
     assert.equal(limitRowOf(TABLE, { model: "gpt-6.2-sol", effort: "low" })?.cell, "Claude Sonnet 5.6, `grok` `grok-4.7` `high`")
     assert.equal(limitRowOf(TABLE, { model: "gpt-6.1-sol", effort: "low" })?.cell, "Claude Sonnet 5.6, `grok` `grok-4.7` `high`")
     assert.doesNotMatch(TABLE.split("### 사용 한도에 걸렸을 때")[1].split("###")[0], /gpt-6\.1-sol|`gpt-6-sol`/)
