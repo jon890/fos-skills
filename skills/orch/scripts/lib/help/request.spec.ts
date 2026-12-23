@@ -44,6 +44,10 @@ describe("요청과 메인 확인 출력의 할 일", () => {
     assert.match(noticeNext("REQUEST-SCOPE-ANSWERED", "REQ3 「제목」의 범위 변경") ?? "", /get --to .*--id 3 /)
   })
 
+  test("앞 메인이 남긴 요청이 공개 지식 요청이면 답하지 않게 한다", () => {
+    for (const state of ["sent", "accepted"]) assert.match(loop(`REQUEST-OPEN R7 ${state} 제목`), /knowledge-public- 으로 시작하면 .*답하지 않는다/)
+  })
+
   test("루프 시작이 막히면 넘겨받기는 사용자에게 묻고 묶이지 않은 터미널은 복구 명령을 부르게 한다", () => {
     assert.match(loop("TAKEOVER-CONFIRM r1 terminal=t"), /루프에서 빠진다고 사용자에게 알리고 묻는다. 대신 답하지 않는다/)
     assert.match(loop("LOOP-START-UNBOUND r1"), /LOOP-REBIND/)

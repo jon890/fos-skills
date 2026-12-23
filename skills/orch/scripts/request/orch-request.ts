@@ -542,7 +542,7 @@ function answer(action: RequestAction, values: Values, machine: boolean): number
     action === "accept"
       ? withNext(
           answered,
-          `worker 에게 맡기면 지시서의 board.id 에 ${result.record.board.to} 를 적는다. 머지 뒤 마무리가 완료를 보낸다. PR 없이 끝나거나 직접 처리하면 \`orch request done ${number}\` 으로 닫는다`,
+          `worker 에게 맡기면 지시서의 board.id 에 ${result.record.board.to} 를 적는다. 머지 뒤 마무리가 완료를 보낸다. PR 없이 끝나거나 직접 처리하면 \`orch request done ${number} --repo ${shQuote(repo)}${result.record.delivery_id === undefined ? "" : " --scope-version <버전> --result-file <JSON>"}\` 으로 닫는다`,
         )
       : answered,
   )

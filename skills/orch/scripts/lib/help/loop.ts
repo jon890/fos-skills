@@ -57,6 +57,7 @@ export const LOOP_HELP: Record<string, HelpDoc> = {
   },
 }
 
+const PUBLIC = "delivery_id 가 knowledge-public- 으로 시작하면 상주 루프가 받고 닫으니 답하지 않는다"
 const TAKEOVER = "일은 MAIN-REQUEST 줄로 요청한다. 사용자가 넘겨받기를 확인했을 때만 TAKEOVER-WITH 줄을 쓴다"
 
 // loop 명령의 판정 줄에 붙일 할 일. 짧은 출력에서만 붙인다(긴 출력에는 `안내:` 줄이 따로 있다)
@@ -77,8 +78,8 @@ export const LOOP_NEXT: NextRule[] = [
   [/^TAKEOVER-FAIL start$/, "이 Run 이 이미 메인이다. 같은 명령을 다시 부른다"],
   [/^WORKER-NOT-MOVED /, "이 worker 는 앞 Run 에 남았다. `orch status` 의 OLD-RUN-WORKER 줄에서 마지막 보고를 보고, 작업이 끝나 쉬면 `orch loop start --take-over` 로 옮긴다"],
   [/^WORKER-MOVE-FAIL (\S+) (.+)$/, (m) => `\`orch worker adopt --apply ${m[1]} --spec ${shQuote(m[2])}\``],
-  [/^REQUEST-OPEN R(\d+) sent /, (m) => `앞 메인이 답하지 않은 요청이다. \`orch request get --repo <이 저장소> --id ${m[1]} --json\` 으로 읽고 \`orch request accept --help\` 대로 답한다`],
-  [/^REQUEST-OPEN R(\d+) /, (m) => `앞 메인이 끝내지 않은 요청이다. \`orch request get --repo <이 저장소> --id ${m[1]} --json\` 으로 읽고 이어 맡는다`],
+  [/^REQUEST-OPEN R(\d+) sent /, (m) => `앞 메인이 답하지 않은 요청이다. \`orch request get --repo <이 저장소> --id ${m[1]} --json\` 으로 읽고 \`orch request accept --help\` 대로 답한다. ${PUBLIC}`],
+  [/^REQUEST-OPEN R(\d+) /, (m) => `앞 메인이 끝내지 않은 요청이다. \`orch request get --repo <이 저장소> --id ${m[1]} --json\` 으로 읽고 이어 맡는다. ${PUBLIC}`],
   [/^TAKEOVER-BUSY /, "다른 세션이 넘겨받는 중이다. 끝난 뒤 다시 부른다"],
   [/^LOOP-STOP-SHARED /, "자기 Run 만 빼려면 `orch loop stop --run <Run>`"],
   [/^LOOP-STOP-FOREIGN /, "LOOP-STOP-NOTIFY 줄로 그 Run 의 코디네이터에게 알린다. `--force` 는 사용자가 직접 멈추라고 했을 때만 쓴다"],

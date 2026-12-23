@@ -416,6 +416,8 @@ test("Run 없는 연동 요청은 루프에서 전송을 복구하고 범위 변
   const accepted = await cli(["accept", "R1", "--repo", receiver])
   assert.equal(accepted.status, 0)
   assert.equal(noticeHead(accepted.stdout.trim()), "REQUEST-ACCEPTED R1 to=- REQ1 「로그인 고침」")
+  // 번호는 저장소마다 따로 매기므로, 다른 저장소에서 답해도 안내한 완료 명령이 받은 저장소를 가리킨다
+  assert.ok(accepted.stdout.includes(`orch request done 1 --repo ${receiver} --scope-version <버전> --result-file <JSON>`), accepted.stdout)
   assert.equal(accepted.stderr, "")
   const proposal = ["propose-scope", "R1", "--to", receiver, "--repo", sender, "--proposal-id", "a", "--scope-version", "1", "--body-file", join(tmp, "body.md"), "--json"]
   assert.equal((await machine([...proposal, "--run", "rA"])).value.code, "REQUEST-UNKNOWN")

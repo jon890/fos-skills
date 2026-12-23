@@ -217,9 +217,9 @@ export const REQUEST_NEXT: NextRule[] = [
   [/^REQUEST-SEND-UNCONFIRMED /, "갔는지 모른다. 알림은 기록이 없어 루프가 다시 보내지 않으니, 다시 보낼지 정한다"],
   [/^BOARD-FAIL /, "요청이나 답은 이미 갔다. 다시 보내지 않고 보드를 쓰지 못한 이유를 고친다"],
   // 답
-  [/^REQUEST-UNKNOWN /, "`orch request list` 로 번호를 확인한다"],
+  [/^REQUEST-UNKNOWN /, "번호는 저장소마다 따로 매긴다. `orch request list --repo <받은 저장소>` 로 번호를 확인한다"],
   [/^REQUEST-CLOSED /, "이미 끝난 요청이다. 다시 답하지 않는다"],
-  [/^REQUEST-REFUSED \S+ accepted reject/, "이미 맡은 요청이다. 끝내지 못하면 `orch request fail` 로 닫는다"],
+  [/^REQUEST-REFUSED \S+ accepted reject/, "이미 맡은 요청이다. 끝내지 못하면 `orch request fail <번호> --repo <받은 저장소>` 로 닫는다"],
   [/^REQUEST-REFUSED /, `지금 상태에서 받지 않는 답이다. ${GET_STATE} 으로 상태를 본다`],
   [/^REQUEST-NOTIFY-SKIP .* request get --to /, "답은 기록했다. 사용자에게 위 조회 명령을 전한다"],
   [/^REQUEST-NOTIFY-PENDING /, "답은 기록했다. 다시 답하지 않는다. 루프가 알림을 다시 보낸다"],
@@ -227,11 +227,11 @@ export const REQUEST_NEXT: NextRule[] = [
   [/^REQUEST-KNOWLEDGE-UNKNOWN /, "`orch knowledge list` 로 id 를 확인한다. 뺀 후보는 쓰지 못한다"],
   [/^REQUEST-FINISHING /, `마무리가 요청을 닫는 중이다. 끝난 뒤 ${GET_STATE} 으로 상태를 다시 본다`],
   [/^REQUEST-SCOPE-VERSION-MISMATCH /, `그 사이 새 범위를 수락했다. ${GET_STATE} 의 scope_version 과 scope_body 를 다시 확인한다`],
-  [/^REQUEST-SCOPE-NOT-APPLIED /, "수락한 범위를 계획에 반영하고 `orch request mark-scope-applied` 를 부른 뒤 다시 닫는다"],
+  [/^REQUEST-SCOPE-NOT-APPLIED /, "수락한 범위를 계획에 반영하고 `orch request mark-scope-applied <번호> --repo <받은 저장소>` 를 부른 뒤 다시 닫는다"],
   [/^REQUEST-WORK-REMAINING /, "이유가 가리키는 PR, worker, 단계, 후속 작업을 끝낸 뒤 다시 닫는다"],
   [/^REQUEST-RESULT-REQUIRED /, "--result-file 에 머지된 PR 이나 summary 를 적는다"],
   [
     /^REQUEST-RESULT-UNCONFIRMED /,
-    "결과의 PR 이나 배포가 확인한 근거와 다르다. 머지된 이 저장소의 PR 만 merged_prs 에 적고 다른 저장소의 PR 은 summary 에 적는다. 배포가 필요한데 성공을 확인하지 못했으면 `orch request fail` 로 결과와 이유를 남긴다",
+    "결과의 PR 이나 배포가 확인한 근거와 다르다. 머지된 이 저장소의 PR 만 merged_prs 에 적고 다른 저장소의 PR 은 summary 에 적는다. 배포가 필요한데 성공을 확인하지 못했으면 `orch request fail <번호> --repo <받은 저장소>` 로 결과와 이유를 남긴다",
   ],
 ]

@@ -159,6 +159,10 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 | `REQUEST-RESULT-UNCONFIRMED` | 결과의 PR 이나 배포가 기록한 근거와 다르다. `done` 에서 배포가 `unknown` 이거나, 배포가 필요한 저장소의 PR 인데 `success` 가 아니어도 이 코드다 |
 | `REQUEST-PR-LOOKUP-FAIL` | PR 의 머지 여부를 조회하지 못했다. 요청은 그대로다 |
 | `REQUEST-FINISHING` | 머지 뒤 마무리가 요청을 닫는 중이다 |
+| `REQUEST-CLOSED`, `REQUEST-REFUSED` | 이미 끝난 요청이다. 지금 상태가 받지 않는 답이다 |
+| `REQUEST-KNOWLEDGE-REQUIRED`, `REQUEST-KNOWLEDGE-UNKNOWN` | `done`, `fail` 에 지식 점검이 빠졌다. 없거나 뺀 지식 후보 ID 다 |
+| `REQUEST-SCOPE-CONFLICT`, `REQUEST-SCOPE-UNKNOWN` | 같은 제안 ID 의 내용이나 이미 한 답과 다르다. 없는 제안이다 |
+| `REQUEST-MAIN-UNKNOWN`, `REQUEST-REPO-FAIL` | 받는 메인을 판정하지 못했다. 저장소를 찾거나 읽지 못했다 |
 
 ## 보드 파일
 
