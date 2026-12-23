@@ -74,6 +74,7 @@
 //        공백뿐인 조각은 버린다. 괄호를 뗀 뒤에야 비는 조각(`()` 같은 것)은 남아 light 에 맞지 않는다(옛 heavy-slot.py 와 같다)
 //     3. 조각 하나라도 heavy.exclusive 에 맞으면 exclusive. 모든 자리가 빌 때 혼자 실행한다
 //     4. 아니면 조각 하나라도 heavy.normal 에 맞으면 normal
+//        heavy.require_slot 이 있는 저장소에서는 조각 안에 줄바꿈, 명령 치환, `&` 가 있어도 normal 이다
 //     5. 아니면 모든 조각이 heavy.light 의 정규식 가운데 하나에 맞을 때만 light. 대기열을 거치지 않고 바로 실행한다
 //     6. 그 밖은 normal. 자리 하나를 쓴다
 //     --exclusive 와 HEAVY_EXCLUSIVE=1 은 분류와 관계없이 exclusive 다.
@@ -199,11 +200,16 @@ export function weightOf(argv: string[], heavy: Heavy, slotMax: number): { weigh
   return { weight: slotMax, warning: `heavy-slot: 경고: 무게 ${weight} 가 안전 상한 ${slotMax} 보다 커서 ${slotMax} 로 센다` }
 }
 
+// parts 가 나누지 않는 자리에 명령이 더 있을 수 있는 글: 줄바꿈, 명령 치환, 리다이렉션이 아닌 `&`
+const HIDDEN_COMMAND = /\n|\$\(|`|[<>]\(|(?<![<>&])&(?![>&])/
+
 export function classify(argv: string[], heavy: Heavy): Kind {
   const pieces = parts(argv)
   const any = (patterns: RegExp[]) => pieces.some((piece) => patterns.some((pattern) => pattern.test(piece)))
   if (any(heavy.exclusive)) return "exclusive"
   if (any(heavy.normal)) return "normal"
+  // 훅은 이 명령을 감쌌으니 통과시킨다. 조각 안에 가려진 명령을 light 로 보면 무거운 명령이 대기열 밖에서 돈다
+  if (heavy.require_slot.length > 0 && pieces.some((piece) => HIDDEN_COMMAND.test(piece))) return "normal"
   const light = pieces.length > 0 && pieces.every((piece) => heavy.light.some((pattern) => pattern.test(piece)))
   return light ? "light" : "normal"
 }
