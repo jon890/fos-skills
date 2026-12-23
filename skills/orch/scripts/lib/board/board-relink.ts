@@ -1,11 +1,12 @@
 // 보드의 worker 줄을 새 dispatch 로 바꾼다. worker 를 새 dispatch 로 다시 띄운 명령(takeover 의 Run 옮기기, worker resume)이 쓴다.
 // 줄이 옛 dispatch 를 가리키면 옛 것이 failed 로 닫힐 때 새 dispatch 가 성공해도 끊김으로 남는다(2026-12-05 fos-assistant 의 끊김 15줄).
-// 보드가 없거나 옛 dispatch 의 줄이 없으면 아무것도 하지 않는다. 바꾸지 못하면 이유 한 줄을 돌려주고, 그 밖에는 null 이다.
+// 보드가 없거나 옛 dispatch 의 줄이 없으면 아무것도 하지 않는다. 바꾼 dispatch 는 dispatch-links.ts 에 남긴다. 바꾸거나 남기지 못하면 이유 한 줄을 돌려주고, 그 밖에는 null 이다.
 
 import { existsSync } from "node:fs"
 import { basename } from "node:path"
 import { boardWorkerRows } from "../../core/board-workers.ts"
 import { readBoard } from "./board.ts"
+import { recordDispatchLink } from "./dispatch-links.ts"
 import { boardPath, writeBoard } from "./board-file.ts"
 import { oneLine } from "../output.ts"
 
@@ -21,8 +22,15 @@ export function relinkBoard(repo: string, worktree: string, branch: string | nul
   for (const item of items) {
     const row = boardWorkerRows(item).find((r) => r.dispatch === before)
     if (!row) continue
+    let unrecorded = ""
+    try {
+      recordDispatchLink(repo, before, after)
+    } catch (e) {
+      unrecorded = `새 dispatch ${after} 의 연결 기록을 남기지 못했다: ${oneLine(String(e))}`
+    }
     const done = writeBoard(file, [{ kind: "worker-add", id: String(item.id), role: row.role, fields: { worktree: basename(worktree), ...(branch ? { branch } : {}) }, dispatch: after }])
-    return done.code === 0 ? null : `보드 ${String(item.id)} 의 worker 줄을 새 dispatch ${after} 로 바꾸지 못했다: ${oneLine(done.stderr || done.stdout)}`
+    if (done.code === 0) return unrecorded || null
+    return `보드 ${String(item.id)} 의 worker 줄을 새 dispatch ${after} 로 바꾸지 못했다: ${oneLine(done.stderr || done.stdout)}`
   }
   return null
 }
