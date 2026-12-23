@@ -40,7 +40,7 @@ export function resultText(root: string, result: MoveResult): string {
   return [
     head,
     ...(result.diff.length > 0 ? [`옮기기 전과 다른 것: ${listed(result.diff)}`] : []),
-    ...(result.outcome === "moved" && result.removed.length > 0 ? [`쓰는 코드가 없어 휴지통(${result.trash})으로 옮긴 것: ${listed(result.removed)}`] : []),
+    ...(result.removed.length > 0 ? [`쓰는 코드가 없어 휴지통(${result.trash})으로 옮긴 것${result.outcome === "moved" ? "" : "(되살리지 않았다)"}: ${listed(result.removed)}`] : []),
     ...(result.outcome === "moved" && result.unknown.length > 0 ? [`orch 가 모르는 이름이라 store/unknown/ 에 둔 것: ${listed(result.unknown)}`] : []),
     ...(result.late.length > 0 ? [`옮기는 동안 옛 버전이 다시 만들어 late-<시각> 폴더에 따로 둔 것: ${listed(result.late)}`] : []),
   ].join(". ")

@@ -197,7 +197,7 @@ git grep -nE '(pathOf|ensure)\("(state|heavy-slot|hooks-state)"|NAMES\.state|NAM
 | `extensions/work-board/bin/worker-marks.ts`, `extensions/work-board/bin/github.ts` | orch 의 조회 함수를 import 한다 | 함수 안에서 바뀌므로 그대로 둔다 |
 | `templates/model-compare-record.md` | 셸에서 `$(orch paths root)/state/<파일>` 을 읽는다 | PR 2 가 `$(orch paths state/<파일>)` 로 바꾼다. 옮기기 전까지는 지금 꼴도 맞다 |
 | `scripts/lib/help/loop.ts`, `scripts/lib/help/queue.ts`, `templates/hook.ts` | 도움말과 주석에 `.orch/state/` 를 적는다 | 위 명령으로 바꿔 적는다. `templates/hook.ts` 는 PR 2 가 고친다 |
-| `docs/data-schema.md`, `extensions/work-board/references/behavior.md` | `state/<파일>` 로 적는다 | PR 1 이 이름과 폴더의 표를 가리키는 줄을 더하고, PR 2 가 위치를 고친다 |
+| `docs/data-schema.md`, `extensions/work-board/references/behavior.md` | `state/<파일>` 로 적는다 | PR 1 이 이름과 폴더의 표를 가리키는 줄을 더하고, PR 2 가 `docs/data-schema.md` 의 위치를 고친다. `behavior.md` 의 위치는 보드 확장을 고치는 PR 이 맡는다 |
 | 저장소의 `.orch/hooks/` 핸들러 | 이 맥의 저장소에는 상태 파일을 직접 읽는 핸들러가 없다 | 필요하면 `orch paths state/<파일>` 을 쓴다 |
 
 ## 다른 프로세스에 경로를 넘기는 곳

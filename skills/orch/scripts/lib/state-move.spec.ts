@@ -354,6 +354,7 @@ test("옮기다 오류가 나면 되돌리고, 되돌리다 오류가 나면 잠
   try {
     const result = done(move())
     assert.deepEqual([result.outcome, result.reason], ["rolled-back", "EIO: 디스크 오류"])
+    for (const name of ["heavy-slot", "wait"]) assert.equal(result.removed.includes(name), !existsSync(at(`state/${name}`)), `${name}: 휴지통으로 간 것만 결과에 적는다`)
   } finally {
     restore()
   }

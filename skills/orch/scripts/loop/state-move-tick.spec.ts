@@ -111,8 +111,9 @@ test("머지 큐나 설정 때문에 24시간 넘게 못 옮기면 그 이유를
   assert.match(sent[1], /data_ext/)
 })
 
-test("옮기다가 스스로 되돌리면 이유와 다른 것을 알리고 다음 틱에 다시 옮기지 않는다", () => {
+test("옮기다가 스스로 되돌리면 이유와 다른 것과 되살리지 않은 휴지통 파일을 알리고 다음 틱에 다시 옮기지 않는다", () => {
   put(join(root, "state/launch-history.jsonl"), "{}\n")
+  put(join(root, "state/heavy-slot/1.json"), "{}")
   withMoveProbe(
     (step) => {
       if (step === "빈 폴더" && existsSync(join(root, "store.moving"))) put(join(root, "store.moving/records/launch-history.jsonl"), "")
@@ -122,6 +123,7 @@ test("옮기다가 스스로 되돌리면 이유와 다른 것을 알리고 다�
   tick()
   assert.equal(sent.length, 1)
   assert.match(sent[0], /^STATE-REVERTED .*이유: .*launch-history\.jsonl: .*줄 1 → 0/)
+  assert.match(sent[0], /휴지통\(.*\)으로 옮긴 것\(되살리지 않았다\): heavy-slot/)
   assert.equal(existsSync(join(root, "state/launch-history.jsonl")), true)
   removeHold(root)
   tick()

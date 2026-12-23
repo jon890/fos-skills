@@ -198,6 +198,17 @@ export function updateLast(root: string, change: (last: LastFile) => LastFile): 
   return withMover(at, () => put(at, at.last, `${JSON.stringify(change(readLast(root)))}\n`)) !== null
 }
 
+// 옛 배치인 저장소의 자동 옮기기를 끈다. 다른 프로세스가 옮기는 중이거나 그사이 새 배치가 됐으면 끄지 않고 false
+export function holdOld(root: string): boolean {
+  const at = placesOf(root)
+  const kept = withMover(at, () => {
+    if (existsSync(at.move) || kindOf(at.store) !== null) return false
+    if (!existsSync(at.hold)) put(at, at.hold, `${JSON.stringify({ at: new Date().toISOString(), reason: null })}\n`)
+    return true
+  })
+  return kept?.value === true
+}
+
 // 자동 옮기기를 다시 켠다. 꺼져 있지 않았으면 false
 export function removeHold(root: string): boolean {
   const at = placesOf(root)
@@ -458,7 +469,8 @@ function finish(at: Places, record: MoveRecord): MoveResult {
     files: sum("files"),
     bytes: sum("bytes"),
     lines: sum("lines"),
-    removed: record.entries!.filter((entry) => entry.removed).map((entry) => entry.old),
+    // 스스로 되돌렸으면 휴지통으로 가기 전에 멈춘 이름은 옛 위치에 그대로 있다
+    removed: record.entries!.filter((entry) => entry.removed && (record.direction === "new" || kindOf(join(at.state, entry.old)) === null)).map((entry) => entry.old),
     trash: record.trash,
     unknown: kept.filter((entry) => entry.new.startsWith("unknown/")).map((entry) => entry.old),
     late: record.late,

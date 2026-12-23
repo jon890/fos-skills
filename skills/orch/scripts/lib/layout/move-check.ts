@@ -259,6 +259,14 @@ function takeQueueLock(place: Place): Lock | null {
   return token === null ? null : { name: "merge-queue.lock", owned: () => ownsQueueLock(file, token), release: () => releaseQueueLock(file, token) }
 }
 
+// 이 루트의 상주 루프가 도는지. 이 프로세스가 쥔 잠금은 세지 않는다
+export function loopRuns(place: Place): boolean {
+  const pid = readState(place, (state) => holderOf(state.at("loop.lock")))
+  // 쥔 쪽을 알 수 없으면 도는 것으로 본다
+  if (pid === null || pid === "?") return pid !== null
+  return pid !== process.pid && isLoopProcess(pid) !== false
+}
+
 export type RunMove = { to: Layout; trash: string; handedOver?: readonly string[] }
 
 // 조건을 보고 네 잠금을 잡은 뒤 옮기거나 되돌린다. 조건은 진행 기록을 만든 뒤 다시 본다

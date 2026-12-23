@@ -1,13 +1,14 @@
 // orch paths layout [revert|enable]. 상태 파일의 배치를 보고, 옛 위치로 되돌리고, 자동 옮기기를 다시 켠다.
 //   (없음)   루트마다 LAYOUT 줄과 마지막 결과, 못 옮기고 있는 이유, 자동 옮기기가 꺼졌는지를 낸다
-//   revert   옛 위치로 되돌리고 자동 옮기기를 끈다. 상주 루프, 머지 큐, 마무리가 돌면 거절한다
+//   revert   옛 위치로 되돌리고 자동 옮기기를 끈다. 상주 루프, 머지 큐, 마무리가 돌면 거절한다. 이미 옛 위치면 자동 옮기기만 끈다.
+//            상주 루프의 잠금은 저장소 자신의 루트에만 있으므로 그 루프가 돌면 기본 .orch 도 되돌리지 않는다
 //   enable   자동 옮기기를 다시 켠다. 옮기는 일은 상주 루프가 조건이 맞을 때 한다
-// 종료 코드: 0 했거나 냈다, 3 되돌리지 않았다(되돌릴 것이 없으면 0)
+// 종료 코드: 0 했거나 냈다, 3 되돌리지 않았거나 자동 옮기기를 끄지 못했다
 import { existsSync } from "node:fs"
 import { readState } from "../lib/state-layout.ts"
-import { moveWhenIdle, rootOf, type Place } from "../lib/layout/move-check.ts"
+import { loopRuns, moveWhenIdle, rootOf, type Place } from "../lib/layout/move-check.ts"
 import { layoutOf, placesOf, resultText, trashOf } from "../lib/layout/move-report.ts"
-import { readHold, readLast, removeHold, updateLast } from "../lib/state-move.ts"
+import { holdOld, readHold, readLast, removeHold, updateLast } from "../lib/state-move.ts"
 
 export const LAYOUT_ACTIONS = ["revert", "enable"] as const
 export type LayoutAction = (typeof LAYOUT_ACTIONS)[number] | null
@@ -21,15 +22,21 @@ function open(place: Place): "new" | "old" | null {
 
 export function stateLayout(repo: string, action: LayoutAction, out: (line: string) => void): number {
   let code = 0
+  const looping = action === "revert" && open({ repo }) !== null && loopRuns({ repo })
   for (const place of placesOf(repo)) {
     const root = rootOf(place)
     const layout = open(place)
     if (action === null) show(root, layout, out)
     else if (layout === null) out(`LAYOUT-NONE ${root} 에 상태 파일이 없다`)
     else if (action === "enable") out(removeHold(root) ? `LAYOUT-ENABLED ${root} 상주 루프가 조건이 맞을 때 옮긴다` : `LAYOUT-ENABLED ${root} 이미 켜져 있다`)
-    else if (layout === "old") out(`LAYOUT-OLD ${root} 이미 옛 위치에 있다`)
-    else {
-      const answer = moveWhenIdle(place, { to: "old", trash: trashOf(repo) })
+    else if (layout === "old") {
+      if (holdOld(root)) out(`LAYOUT-OLD ${root} 이미 옛 위치에 있다. 자동 옮기기를 껐다. 다시 켜기: orch paths layout enable`)
+      else {
+        out(`LAYOUT-KEPT ${root} 다른 프로세스가 상태를 옮기는 중이라 자동 옮기기를 끄지 못했다. 잠시 뒤 다시 부른다`)
+        code = 3
+      }
+    } else {
+      const answer = looping ? { kind: "deferred" as const, reason: "상주 루프가 돈다" } : moveWhenIdle(place, { to: "old", trash: trashOf(repo) })
       if (answer.kind === "deferred") {
         out(`LAYOUT-KEPT ${root} 되돌리지 않았다. ${answer.reason}. 멈춘 뒤 다시 부른다(상주 루프는 orch loop stop)`)
         code = 3
