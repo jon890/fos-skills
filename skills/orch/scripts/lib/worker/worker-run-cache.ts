@@ -2,8 +2,8 @@
 // run-list 에 완료 상태가 없어 worker-list 의 모든 dispatch 가 completed/failed/abandoned/canceled 이고,
 // working/ready 행이 없으며 updated_at 이 10분 이상 지난 Run 만 저장한다. 갱신 시각이 없으면 저장하지 않는다.
 // run-list 의 updated_at 이 바뀌면 무효다. 같은 시각이어도 현재 살아 있는 터미널 handle 이 행에 있으면 다시 읽는다.
-// Orca 는 새 dispatch 를 만들어도 Run 의 updated_at 을 바꾸지 않는다. 저장분을 쓰기 전에
-// worker-list --limit 1 로 최근 dispatch 와 page.total 을 본다. worker-list 는 새 dispatch 를 먼저 준다.
+// Orca 는 새 dispatch 를 만들어도 Run 의 updated_at 을 바꾸지 않는다. 저장분을 쓰기 전에 모든 Run 의 최신 dispatch 목록으로
+// 저장 뒤 새 dispatch 가 없는지 본다(newest-dispatches.ts). 그것으로 알 수 없으면 worker-list --limit 1 로 최근 dispatch 와 page.total 을 본다. worker-list 는 새 dispatch 를 먼저 준다.
 // 개수가 같고 그 dispatch 가 저장분에 있을 때만 캐시를 쓴다. 아니면 그 Run 을 새로 읽는다.
 // 따라서 끝난 Run 의 터미널을 사용자가 넘겨받아도 옛 소유 상태로 닫거나 입력을 허락하지 않고,
 // 저장 뒤에 맡은 살아 있는 작업이 목록에서 빠지지 않는다.
@@ -96,13 +96,27 @@ export class WorkerRunCache {
     return join(machineDir(), "worker-runs", `${key}.json`)
   }
 
+  // read 가 돌려준 저장분의 표식(newest-dispatches.ts). 옛 저장분에는 없다
+  private readonly marks = new Map<string, string>()
+
+  markOf(run: RunInfo): string | null {
+    return this.marks.get(run.id) ?? null
+  }
+
+  // 그대로 쓴 저장분의 표식만 새로 옮긴다. 새 표식을 받지 못했으면 남은 표식을 지우지 않게 쓰지 않는다
+  advance(run: RunInfo, rows: Row[], mark: string | null): void {
+    if (mark !== null && mark !== this.markOf(run)) this.remember(run, rows, mark)
+  }
+
   read(run: RunInfo, live: ReadonlySet<unknown>): Row[] | null {
+    this.marks.delete(run.id)
     try {
       const data = JSON.parse(readFileSync(this.file(run), "utf8"))
       if (!this.old(run) || data.updated !== run.updated_at || !Array.isArray(data.rows)) return null
       if (!data.rows.every((r: unknown) => r && typeof r === "object" && !Array.isArray(r))) return null
       if (!settled(data.rows)) return null
       if (data.rows.some((r: Row) => handles(r).some((h) => h && live.has(h)))) return null
+      if (typeof data.mark === "string") this.marks.set(run.id, data.mark)
       return data.rows
     } catch {
       return null
@@ -114,12 +128,13 @@ export class WorkerRunCache {
     return Number.isFinite(at) && Date.now() - at >= OLD_MS
   }
 
-  remember(run: RunInfo, rows: Row[]): void {
+  // mark 는 rows 를 읽기 전에 받은 표식이다
+  remember(run: RunInfo, rows: Row[], mark: string | null = null): void {
     if (!this.old(run) || !settled(rows)) return
     try {
       const file = this.file(run)
       mkdirSync(join(machineDir(), "worker-runs"), { recursive: true })
-      writeFileAtomic(file, JSON.stringify({ updated: run.updated_at, rows }))
+      writeFileAtomic(file, JSON.stringify({ updated: run.updated_at, rows, ...(mark === null ? {} : { mark }) }))
     } catch {
       /* 캐시 쓰기 실패는 다음 조회만 늘린다 */
     }

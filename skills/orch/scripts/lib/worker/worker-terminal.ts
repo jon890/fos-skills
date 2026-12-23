@@ -1,6 +1,7 @@
 // worker-list 를 페이지 끝까지 읽고 scope 가 all 이 아니면 모든 Run 을 읽는다.
 // hook 은 active 뒤 기억과 terminal show 를 거쳐 LIVE_STATES 를 읽는다. approval 은 released 도 읽으며 지름길을 쓰지 않는다.
 // Run 별 조회는 상태로 고르지 않는다. runAsync 와 기한을 쓰며 실패하면 판정 불가로 돌려준다.
+import { NewestDispatches, UNBOUND } from "./newest-dispatches.ts"
 import { WorkerRunCache, decideProbe, probeFromList, type RunInfo } from "./worker-run-cache.ts"
 import { orcaBin, withFull } from "../orca.ts"
 import { runAsync, type RunResult } from "../proc.ts"
@@ -27,6 +28,8 @@ class QueryError extends Error {
 class Scanner {
   deadline: number
   cache: WorkerRunCache
+  // 이 조회가 멈춰도 Run 별 확인을 할 시간이 남게 첫 쪽만, 남은 기한의 절반까지만 기다린다. 바쁜 맥에서도 호출 하나는 1초 안팎이다(2026-12-23 실측)
+  newest = new NewestDispatches((args) => this.orcaResult(args, UNBOUND, 0.5), 1)
   queries = 0
   completed = 0
   lastQuery = "-"
@@ -42,8 +45,8 @@ class Scanner {
   failure(error: unknown): LookupFailure {
     return { ok: false, error: error instanceof Error ? error.message : String(error), timeout: error instanceof QueryError && error.timeout, stats: this.stats() }
   }
-  async orcaResult(args: string[]): Promise<Record<string, unknown>> {
-    const left = this.deadline - Date.now()
+  async orcaResult(args: string[], where: { cwd?: string; env?: Record<string, undefined> } = {}, share = 1): Promise<Record<string, unknown>> {
+    const left = Math.ceil((this.deadline - Date.now()) * share)
     if (left <= 0) throw new QueryError("시간 초과", true)
     const label = `orca ${args.join(" ")}`
     this.queries++
@@ -55,7 +58,7 @@ class Scanner {
     })
     let done: RunResult | typeof TIMEOUT
     try {
-      done = await Promise.race([runAsync([orcaBin(), ...withFull(args), "--json"], { timeoutMs: left }), limit])
+      done = await Promise.race([runAsync([orcaBin(), ...withFull(args), "--json"], { timeoutMs: left, ...where }), limit])
     } finally {
       clearTimeout(timer)
     }
@@ -133,15 +136,20 @@ class Scanner {
     return runs.sort((a, b) => String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")))
   }
 
-  // 저장한 목록의 최근 dispatch 와 행 수가 그대로면 그 Run 은 다시 읽지 않는다.
+  // 저장한 뒤 새 dispatch 가 없으면 그 Run 은 다시 읽지 않는다. 최신 목록으로 알 수 없으면 최근 dispatch 와 행 수로 확인한다.
   // 확인에 실패하거나 빠진 행이 있을 수 있으면 null 이라 호출자가 전체를 읽는다.
   async cachedRows(run: RunInfo, wanted: ReadonlySet<unknown>): Promise<Record<string, unknown>[] | null> {
     const rows = this.cache.read(run, wanted)
     if (!rows) return null
+    const mark = await this.newest.mark()
+    const advance = () => this.cache.advance(run, rows, mark)
+    if (await this.newest.unchanged(run.id, rows, this.cache.markOf(run), advance)) return rows
     try {
       const result = await this.orcaResult(["orchestration", "worker-list", "--run", run.id, "--limit", "1"])
       const probe = probeFromList(result, 1)
-      return probe !== null && decideProbe(rows, probe).use === "cache" ? rows : null
+      if (probe === null || decideProbe(rows, probe).use !== "cache") return null
+      advance()
+      return rows
     } catch (error) {
       if (error instanceof QueryError && error.timeout) throw error
       return null
@@ -159,8 +167,9 @@ class Scanner {
         let rows = await this.cachedRows(run, new Set())
         if (!rows) {
           rows = []
+          const mark = await this.newest.mark()
           await this.scanWorkers(["--run", run.id], new Set([NO_HANDLE]), new Map(), undefined, rows)
-          this.cache.remember(run, rows)
+          this.cache.remember(run, rows, mark)
         }
         this.runsRead++
         for (const w of rows) {
@@ -205,12 +214,17 @@ class Scanner {
                 return
               }
               const rows: Record<string, unknown>[] = []
-              void this.scanWorkers(["--run", run.id], wanted, found, () => settled || allFound(), rows).then(
+              let mark: string | null = null
+              const scan = async () => {
+                mark = await this.newest.mark()
+                await this.scanWorkers(["--run", run.id], wanted, found, () => settled || allFound(), rows)
+              }
+              void scan().then(
                 () => {
                   if (settled) return
                   running--
                   this.runsRead++
-                  if (!allFound()) cache.remember(run, rows)
+                  if (!allFound()) cache.remember(run, rows, mark)
                   launch()
                 },
                 (err: unknown) => {

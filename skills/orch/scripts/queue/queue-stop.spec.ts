@@ -20,6 +20,7 @@ import { withRun } from "../lib/proc.ts"
 import { watchQueueStuck } from "../loop/steps/queue-turns.ts"
 import { main as stopQueue } from "./queue-stop.ts"
 
+// 가짜 pid 는 운영체제가 줄 수 없는 큰 수다. 작은 수면 테스트 프로세스의 pid 와 우연히 같아 "이 명령이다" 로 거절된다
 let dir: string
 let repo: string
 
@@ -96,7 +97,7 @@ async function stop(fake: ReturnType<typeof world>, ...args: string[]) {
 
 describe("orch queue stop", () => {
   test("이 저장소의 머지 큐가 쥔 잠금이면 SIGTERM 으로 끈다", async (t) => {
-    const queue: Proc = { pid: 4101, ppid: 1, command: queueCommand(repo), started: STARTED, stops: "term" }
+    const queue: Proc = { pid: 999944101, ppid: 1, command: queueCommand(repo), started: STARTED, stops: "term" }
     const fake = world(t, [queue])
     writeLock(lockFor(queue.pid, identityOf(queue)))
     const r = await stop(fake, "--pid", String(queue.pid))
@@ -106,31 +107,31 @@ describe("orch queue stop", () => {
   })
 
   test("동기 자식에 걸린 큐는 바로 아래 자식을 끊어 신호 처리기가 돌게 한다", async (t) => {
-    const queue: Proc = { pid: 4102, ppid: 1, command: queueCommand(repo), started: STARTED, stops: "child" }
-    const child: Proc = { pid: 4103, ppid: 4102, command: "sleep 30", started: STARTED, stops: "term" }
+    const queue: Proc = { pid: 999944102, ppid: 1, command: queueCommand(repo), started: STARTED, stops: "child" }
+    const child: Proc = { pid: 999944103, ppid: 999944102, command: "sleep 30", started: STARTED, stops: "term" }
     const fake = world(t, [queue, child])
     writeLock(lockFor(queue.pid, identityOf(queue)))
     // 기다림 0초: 첫 확인에서 큐가 살아 있어 바로 자식을 끊고, 그 뒤 확인에서 큐가 끝난 것을 본다
     const r = await stop(fake, "--wait", "0")
     assert.equal(r.code, 0, r.stdout)
-    assert.match(r.stdout, /^QUEUE-STOP-CHILD 4103 sleep 30$/m)
+    assert.match(r.stdout, /^QUEUE-STOP-CHILD 999944103 sleep 30$/m)
     assert.match(r.stdout, /^QUEUE-STOPPED /m)
-    assert.deepEqual(fake.sent, ["SIGTERM 4102", "SIGTERM 4103"])
+    assert.deepEqual(fake.sent, ["SIGTERM 999944102", "SIGTERM 999944103"])
     assert.equal(fake.alive(queue.pid), false)
   })
 
   test("잠금이 없거나 쥔 pid 가 끝났으면 끌 큐가 없다", async (t) => {
     const fake = world(t, [])
     assert.match((await stop(fake)).stdout, /^QUEUE-STOP-NONE 큐 잠금이 없다/m)
-    writeLock(lockFor(4199, "끝난 프로세스"))
+    writeLock(lockFor(999944199, "끝난 프로세스"))
     const r = await stop(fake)
     assert.equal(r.code, 0, r.stdout)
-    assert.match(r.stdout, /^QUEUE-STOP-NONE 잠금의 pid 4199 가 이미 끝났다/m)
+    assert.match(r.stdout, /^QUEUE-STOP-NONE 잠금의 pid 999944199 가 이미 끝났다/m)
     assert.deepEqual(fake.sent, [])
   })
 
   test("--pid 가 잠금의 pid 와 다르면 끄지 않는다", async (t) => {
-    const queue: Proc = { pid: 4104, ppid: 1, command: queueCommand(repo), started: STARTED, stops: "term" }
+    const queue: Proc = { pid: 999944104, ppid: 1, command: queueCommand(repo), started: STARTED, stops: "term" }
     const fake = world(t, [queue])
     writeLock(lockFor(queue.pid, identityOf(queue)))
     const r = await stop(fake, "--pid", String(queue.pid + 100000))
@@ -140,7 +141,7 @@ describe("orch queue stop", () => {
   })
 
   test("시작 시각이나 명령줄이 잠금과 다르면 pid 재사용으로 보고 끄지 않는다", async (t) => {
-    const queue: Proc = { pid: 4105, ppid: 1, command: queueCommand(repo), started: STARTED, stops: "term" }
+    const queue: Proc = { pid: 999944105, ppid: 1, command: queueCommand(repo), started: STARTED, stops: "term" }
     const fake = world(t, [queue])
     writeLock(lockFor(queue.pid, "Mon Jan  1 00:00:00 2026 node merge_queue.ts"))
     const r = await stop(fake)
@@ -152,8 +153,8 @@ describe("orch queue stop", () => {
   test("머지 큐가 아닌 프로세스나 다른 저장소의 큐는 끄지 않는다", async (t) => {
     const elsewhere = join(dir, "elsewhere")
     mkdirSync(join(elsewhere, ".git"), { recursive: true })
-    const other: Proc = { pid: 4106, ppid: 1, command: `node ${join(dir, "not-a-queue.mjs")} --repo ${repo}`, started: STARTED, stops: "term" }
-    const foreign: Proc = { pid: 4107, ppid: 1, command: queueCommand(elsewhere), started: STARTED, stops: "term" }
+    const other: Proc = { pid: 999944106, ppid: 1, command: `node ${join(dir, "not-a-queue.mjs")} --repo ${repo}`, started: STARTED, stops: "term" }
+    const foreign: Proc = { pid: 999944107, ppid: 1, command: queueCommand(elsewhere), started: STARTED, stops: "term" }
     const fake = world(t, [other, foreign])
     writeLock(lockFor(other.pid, identityOf(other)))
     const notQueue = await stop(fake)
@@ -174,18 +175,18 @@ describe("orch queue stop", () => {
   })
 
   test("진입점은 orch queue stop 을 queue-stop.ts 에 같은 인자로 넘긴다", async () => {
-    const r = await throughEntry((start) => orch(["queue", "stop", "--repo", repo, "--pid", "4242"], start), dir)
+    const r = await throughEntry((start) => orch(["queue", "stop", "--repo", repo, "--pid", "999944242"], start), dir)
     assert.equal(r.code, 0, r.stderr)
     assert.deepEqual(
       r.started.map((s) => [s.script, s.args]),
-      [["queue/queue-stop.ts", ["--repo", repo, "--pid", "4242"]]],
+      [["queue/queue-stop.ts", ["--repo", repo, "--pid", "999944242"]]],
     )
   })
 })
 
 describe("상주 루프의 QUEUE-STUCK 알림", () => {
   test("멈춘 큐를 기록 하나마다 한 번만 알리고, 끝난 큐의 기억은 지운다", (t) => {
-    let listing = "4242 1 21:00:00 node /x/merge_queue.ts --repo /x\n4300 4242 20:00:00 git fetch origin\n"
+    let listing = "999944242 1 21:00:00 node /x/merge_queue.ts --repo /x\n999944300 999944242 20:00:00 git fetch origin\n"
     const ps: Runner = (argv) =>
       argv[0] === "ps" ? { code: 0, stdout: listing, stderr: "", timedOut: false } : { code: 127, stdout: "", stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}\n`, timedOut: false }
     const before = process.env.PS
@@ -206,7 +207,7 @@ describe("상주 루프의 QUEUE-STUCK 알림", () => {
     const now = Date.parse("2026-12-01T21:00:00Z")
     const since = new Date(now - 1260 * 60_000).toISOString()
     mkdirSync(join(repo, ".orch", "state", "queue-turn"), { recursive: true })
-    writeFileSync(join(repo, ".orch", "state", "queue-turn", "4242.json"), JSON.stringify({ pid: 4242, prs: [961], pr: 961, phase: "머지", since, held: [] }))
+    writeFileSync(join(repo, ".orch", "state", "queue-turn", "999944242.json"), JSON.stringify({ pid: 999944242, prs: [961], pr: 961, phase: "머지", since, held: [] }))
     const asked: number[] = []
     const merged = (pr: number) => {
       asked.push(pr)
@@ -215,11 +216,11 @@ describe("상주 루프의 QUEUE-STUCK 알림", () => {
 
     assert.equal(watch(now, merged), null)
     const notice = printed.join("\n")
-    assert.match(notice, /QUEUE-STUCK pid 4242 #961 머지 1260분째 그대로다\(PR 은 이미 MERGED\)/)
-    assert.match(notice, /멈추기: \S*orch\S* queue stop --repo \S+ --pid 4242/)
-    assert.match(notice, /4300 4242 20:00:00 git fetch origin/)
+    assert.match(notice, /QUEUE-STUCK pid 999944242 #961 머지 1260분째 그대로다\(PR 은 이미 MERGED\)/)
+    assert.match(notice, /멈추기: \S*orch\S* queue stop --repo \S+ --pid 999944242/)
+    assert.match(notice, /999944300 999944242 20:00:00 git fetch origin/)
     const file = join(repo, ".orch", "state", "queue-stuck.json")
-    assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, "utf8"))), [`4242:961:${since}`])
+    assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, "utf8"))), [`999944242:961:${since}`])
 
     printed.length = 0
     assert.equal(watch(now + 60_000, merged), null)

@@ -16,7 +16,8 @@
 //
 // 범위 읽기: `run-list` 를 끝까지 따라 Run 마다 `worker-list --run` 을 읽는다. 먼저 Run 목록을 읽어야
 // 호출 터미널의 바인딩 유무와 관계없이 끝난 Run 의 머신 캐시를 쓸 수 있다(worker-run-cache.ts).
-// 캐시가 맞아도 최근 dispatch 하나와 행 수를 확인한다. 저장 뒤에 생긴 행이 있으면 그 Run 을 새로 읽는다.
+// 캐시가 맞아도 모든 Run 의 최신 목록으로 새 dispatch 가 없는지 본다(newest-dispatches.ts). 그것으로 알 수 없을 때만 그 Run 의
+// 최근 dispatch 하나와 행 수를 확인한다. 저장 뒤에 생긴 행이 있으면 그 Run 을 새로 읽는다.
 // run-list 를 읽을 수 없는 옛 Orca 에서는 scope.source 가 all 인 완전한 목록만 대신 쓴다.
 // 범위 없는 worker-list 는 호출 터미널이나 작업 디렉터리에 묶인 Run 만 줄 수 있다(lib/orca.ts).
 //
@@ -35,6 +36,7 @@ import { isObject } from "../../core/json.ts"
 import { realPath, inside } from "../fs.ts"
 import { orcaBin, withFull } from "../orca.ts"
 import { runAsync } from "../proc.ts"
+import { NewestDispatches, UNBOUND } from "../worker/newest-dispatches.ts"
 import { WorkerRunCache, decideProbe, probeFromList, type RunInfo } from "../worker/worker-run-cache.ts"
 import { readFileSync } from "node:fs"
 
@@ -67,8 +69,8 @@ function given(value: unknown): boolean {
   return value !== undefined && value !== null && value !== "" && value !== 0 && value !== false
 }
 
-async function query(args: string[]): Promise<Record<string, unknown>> {
-  const done = await runAsync([orcaBin(), ...withFull(args), "--json"], { timeoutMs: QUERY_TIMEOUT_MS })
+async function query(args: string[], where: { cwd?: string; env?: Record<string, undefined> } = {}): Promise<Record<string, unknown>> {
+  const done = await runAsync([orcaBin(), ...withFull(args), "--json"], { timeoutMs: QUERY_TIMEOUT_MS, ...where })
   let data: unknown
   try {
     data = JSON.parse(done.stdout)
@@ -160,19 +162,23 @@ export async function allWorkers(onRuns?: (runs: RunInfo[]) => void, known: Read
   if (!Array.isArray(terminals)) throw new LookupError("터미널 목록 형식 오류")
   const live = new Set(terminals.map((t) => (isObject(t) ? t.handle : undefined)))
   const cache = new WorkerRunCache()
+  const newest = new NewestDispatches((args) => query(args, UNBOUND))
+  const mark = ids.length > 0 ? await newest.mark() : null
   return readRuns(ids, async (run) => {
     const seeded = known.get(run.id)
     if (seeded) return seeded
     const cached = cache.read(run, live)
     if (cached) {
+      if (await newest.unchanged(run.id, cached, cache.markOf(run), () => cache.advance(run, cached, mark))) return cached
       const reused = await reuseCached(run, cached)
       if (reused) {
-        if (reused !== cached) cache.remember(run, reused)
+        if (reused === cached) cache.advance(run, cached, mark)
+        else cache.remember(run, reused, mark)
         return reused
       }
     }
     const workers = await runWorkers(run.id)
-    cache.remember(run, workers)
+    cache.remember(run, workers, mark)
     return workers
   })
 }
