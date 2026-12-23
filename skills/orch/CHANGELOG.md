@@ -1,5 +1,16 @@
 # CHANGELOG: orch
 
+## 0.198.1 (2026-12-24)
+
+- `backend/gradlew` 처럼 하위 폴더에만 `gradlew` 가 있는 저장소도 원격 검사가 Gradle 데몬을 끄고 전용 캐시를 써요.
+- 원격 검사가 끝나면 검사가 띄우고 간 프로세스를 끄고, 원격의 `sh` 가 dash 여도 연결이 끊기면 검사를 꺼요.
+- `orch doctor` 의 원격 준비 목록도 하위 폴더의 `gradlew` 를 보고 Gradle 줄을 내요.
+
+## 0.198.0 (2026-12-24)
+
+- 머신 설정 `capacity.min_mem` 으로 검사와 worker 를 시작할 메모리 free 최소 비율(%)을 바꿀 수 있어요. 기본은 35예요.
+- 검사 대기열, worker 띄우기, 메모리 대기(`orch slot mem`)가 이 값을 함께 써요. 5 이상 100 이하만 받아요.
+
 ## 0.197.0 (2026-12-24)
 
 - `queue.auto_review.skip_authors` 에 적은 봇이 연 PR 은 리뷰 체크가 건너뛰어졌어도(`SKIPPED`) 머지할 수 있어요.

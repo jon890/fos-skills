@@ -1,3 +1,0 @@
-- `backend/gradlew` 처럼 하위 폴더에만 `gradlew` 가 있는 저장소도 원격 검사가 Gradle 데몬을 끄고 전용 캐시를 써요.
-- 원격 검사가 끝나면 검사가 띄우고 간 프로세스를 끄고, 원격의 `sh` 가 dash 여도 연결이 끊기면 검사를 꺼요.
-- `orch doctor` 의 원격 준비 목록도 하위 폴더의 `gradlew` 를 보고 Gradle 줄을 내요.
