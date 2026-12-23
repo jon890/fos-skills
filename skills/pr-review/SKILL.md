@@ -5,7 +5,7 @@ description: |
   "/pr-review", "PR 리뷰해줘", "코드 리뷰 해줘", "이 PR 봐줘", "리뷰 남겨줘", "리뷰 댓글 달아줘" 같은 요청에 쓴다.
   이미 달린 리뷰를 코드에 반영하는 일은 `review-fix` 가 맡는다. 방향이 반대다.
 metadata:
-  version: "0.4.0"
+  version: "0.4.1"
 ---
 
 # pr-review

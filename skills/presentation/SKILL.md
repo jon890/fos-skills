@@ -6,7 +6,7 @@ description: |
   외부에 게시하는 본문은 `content-preview` 가, 문서 감사는 `docs-audit` 가 맡는다.
   혼자 읽는 HTML 보고서는 이 스킬의 범위가 아니다.
 metadata:
-  version: "0.3.8"
+  version: "0.3.9"
 ---
 
 # presentation

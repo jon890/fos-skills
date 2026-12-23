@@ -1,5 +1,9 @@
 # CHANGELOG: test-speed
 
+## 0.4.4 (2026-12-23)
+
+- README 에 고치기 전 코드와 번갈아 돌려 시간을 비교한다고 적어요.
+
 ## 0.4.3 (2026-12-22)
 
 - 설정 키의 뜻을 `orch config show --all test_times` 로 보게 안내한다
