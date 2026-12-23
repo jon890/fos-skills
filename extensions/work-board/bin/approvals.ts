@@ -13,7 +13,7 @@
 //         terminal 은 이 프로세스의 ORCA_TERMINAL_HANDLE 이다. 변수가 없으면(Orca 밖 창) worker 는 false 다.
 //         worker 는 승인 쪽 판정(active, 남은 터미널 상태, released)이고 조회가 실패하면 null 이다.
 //         timeout 은 worker 가 null 인 까닭이 Orca 조회 시간 초과인지다. 창은 이때 「Orca 응답이 늦어」 안내를 보인다.
-//         --live 는 active 와 남은 터미널 상태만 읽는다(released 를 건너뛴다). 창이 60초마다 다시 읽을 때 쓴다
+//         --live 는 이 맥의 세션이 함께 쓰는 worker 터미널 목록(최대 5분 전)으로 답한다. 창이 60초마다 다시 읽을 때 쓴다
 //     approvals.ts press <id> <버전> approve|revise|decline [--note=<글>] --origin <kind> --repo DIR
 //         승인, 수정 요청, 거절을 기록하고 대기를 올린 Run 으로 신호를 보낸다. 성공하면 PRESS-OK <메시지 id>
 //         글은 --note=<글> 한 낱말로 준다. 글이 - 로 시작해도 옵션으로 읽히지 않게 하려는 것이다
