@@ -1,0 +1,121 @@
+// 보드 항목 합치기(merge-items.ts)와 사본으로 바꾸기(ops.ts 의 swap)를 임시 보드 파일로 본다. 설계: docs/features/board/board-morning-tidy/design.md
+import assert from "node:assert/strict"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, beforeEach, test } from "node:test"
+import { mergeSamePr, mergeSameRequest } from "./merge-items.ts"
+import type { Item } from "./ops.ts"
+import { readBoard, transact } from "./store.ts"
+
+let dir: string
+let file: string
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "merge-items-"))
+  file = join(dir, "board.json")
+})
+afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+const line = (text: string, done = false) => ({ text, done })
+const item = (id: string, rest: Record<string, unknown> = {}): Item =>
+  ({ id, title: `${id} 제목`, status: "doing", createdAt: "2026-12-01T09:00:00+09:00", details: [line("1. PR #5 머지")], ...rest }) as Item
+const save = (...items: Item[]) => writeFileSync(file, JSON.stringify({ items }))
+const ids = () => readBoard(file).items.map((one) => one.id)
+const swap = (from: Item[], to: { item: Item; at?: number }[], loose = false) => transact(file, () => [{ kind: "swap", from, to, loose }])
+
+test("사본과 같은 항목만 바꾸고, 흡수한 항목은 되돌릴 때 원래 자리로 돌아온다", () => {
+  const [a, b, c] = [item("a"), item("b"), item("c")]
+  save(b, a, c)
+  const merged = { ...a, absorbed: ["b"] }
+  assert.equal(swap([a, b], [{ item: merged }]).ok, true)
+  assert.deepEqual(ids(), ["a", "c"])
+  assert.deepEqual(readBoard(file).items[0].absorbed, ["b"])
+  assert.ok(existsSync(`${file}.bak`), "항목을 지우므로 사본을 남긴다")
+  assert.equal(swap([merged], [{ item: a }, { item: b, at: 0 }], true).ok, true)
+  assert.deepEqual(ids(), ["b", "a", "c"])
+  assert.equal("absorbed" in readBoard(file).items[1], false)
+})
+
+test("사본과 하나라도 다르면 보드 파일의 바이트를 그대로 둔다", () => {
+  const [a, b] = [item("a"), item("b")]
+  save({ ...a, workers: [{ worktree: "wt", role: "follow", status: "working" }] } as Item, b)
+  const before = readFileSync(file)
+  const result = swap([a, b], [{ item: { ...a, absorbed: ["b"] } }])
+  assert.equal(!result.ok && result.refusal.kind, "stale")
+  assert.deepEqual(readFileSync(file), before)
+})
+
+test("되돌리기는 stepAt 과 동기화가 비운 worktree 만 다른 항목을 받고, 흡수한 id 의 새 항목이 있으면 거절한다", () => {
+  const a = item("a", { worktree: "gone" })
+  const merged = { ...a, absorbed: ["b"] }
+  const { worktree: _gone, ...cleared } = merged as typeof merged & { worktree?: unknown }
+  const back = [{ item: a }, { item: item("b"), at: 1 }]
+  save({ ...cleared, stepAt: "2026-12-24T09:00:00+09:00" } as Item)
+  assert.equal(swap([merged], back).ok, false, "엄격한 비교는 비운 worktree 도 다르다고 본다")
+  assert.equal(swap([merged], back, true).ok, true)
+  save(merged as Item, item("b", { title: "새 항목" }))
+  const refused = swap([merged], back, true)
+  assert.equal(!refused.ok && refused.refusal.kind, "exists")
+})
+
+test("같은 PR 의 머지만 남은 두 항목을 합치면 글이 다른 단계는 옛 제목과 PR 번호를 붙여 남긴다", () => {
+  const keep = item("a", { pr: 5, stages: "merge=2", details: [line("1. 구현", true), line("2. PR #5 머지")], "auto-undo": { kind: "merge" }, progress: "1/2" })
+  const drop = item("b", { pr: 5, "merged-pr": 3, "auto-undone": ["2"], priority: 1, details: [line("보낸 곳: 메모"), line("1. 준비", true), line("2. 문서까지 PR 머지")] })
+  const merged = mergeSamePr(keep, drop, { keep: { pr: "5", merge: 2 }, drop: { pr: "5", merge: 2 } })
+  assert.equal(merged.id, "a")
+  assert.equal(merged.stages, "merge=2")
+  assert.equal(merged.pr, 5)
+  assert.equal(merged["merged-pr"], 3)
+  assert.deepEqual(merged["auto-undone"], ["2"])
+  assert.equal(merged.priority, 1)
+  assert.deepEqual(merged.absorbed, ["b"])
+  assert.equal("auto-undo" in merged || "progress" in merged, false)
+  assert.deepEqual(merged.details, [line("1. 구현", true), line("2. PR #5 머지"), line("합친 항목: b 제목"), line("보낸 곳: 메모"), line("3. b 제목: 문서까지 PR #5 머지")])
+})
+
+test("같은 PR 의 두 항목에서 머지 단계의 글이 같으면 한 줄만 남긴다", () => {
+  const merged = mergeSamePr(item("a", { pr: 5 }), item("b", { pr: 5, details: [line("4. PR #5 머지")] }), { keep: { pr: "5", merge: 1 }, drop: { pr: "5", merge: 4 } })
+  assert.deepEqual(merged.details, [line("1. PR #5 머지"), line("합친 항목: b 제목")])
+  assert.equal(merged.stages, "merge=1")
+})
+
+test("합칠 때 두 항목의 worker 줄을 모두 옮기고, 같은 워크트리는 늦은 줄에 앞 줄의 PR 을 채운다", () => {
+  const row = (worktree: string, at: string, rest = {}) => ({ worktree, at, role: "follow", status: "done", pr: null, stages: "merge=1", ...rest })
+  const merged = mergeSamePr(item("a", { workers: [row("w1", "2026-12-01", { pr: 5 }), row("w2", "2026-12-02")] }), item("b", { workers: [row("w1", "2026-12-03", { "todo-steps": "1=1" })] }), {
+    keep: { pr: "5", merge: 1 },
+    drop: { pr: "5", merge: 1 },
+  })
+  const { stages: _s, ...later } = row("w1", "2026-12-03", { pr: 5 })
+  const { stages: _t, ...second } = row("w2", "2026-12-02")
+  assert.deepEqual(merged.workers, [second, later], "합쳐 없앤 단계의 todo-steps 와 줄의 stages 는 지운다")
+})
+
+test("긴 옛 제목은 줄이고, 줄여도 80자를 넘으면 뺀다", () => {
+  const drop = (text: string) => item("b", { title: "가".repeat(70), details: [line(`1. ${text}`)] })
+  const end = { keep: { pr: "5", merge: 1 }, drop: { pr: "5", merge: 1 } }
+  const last = (text: string) => (mergeSamePr(item("a"), drop(text), end).details as { text: string }[]).at(-1)!.text
+  const long = `${"설명 ".repeat(10)}PR #5 머지`
+  assert.match(last(long), /^2\. 가+…: 설명 .*PR #5 머지$/)
+  const full = `${"나".repeat(70)} PR #5 머지`
+  assert.equal(last(full), `2. ${full}`)
+})
+
+test("같은 요청을 기다리는 항목을 합치면 요청 항목이 남고 기본 단계만 빠지며, 다른 쪽의 단계와 stages 를 그대로 옮긴다", () => {
+  const request = item("req-other-3", { title: "요청 제목", status: "wait", "request-to": "other", stages: "merge=1", details: [line("받는 곳: /other"), line("1. PR 머지")] })
+  const other = item("work", {
+    stages: "merge=3",
+    issue: "https://github.com/a/b/issues/1",
+    details: [line("1. 준비", true), line("2. [wait: req-other-3 완료] 답 확인"), line("3. PR 머지")],
+    workers: [{ worktree: "w", at: "2026-12-01", role: "impl", status: "done", "todo-steps": "1=1" }],
+    checks: [{ step: 3, run: "x", expect: "y" }],
+  })
+  const merged = mergeSameRequest(request, other, ["1. PR 머지"])
+  assert.equal(merged.id, "req-other-3")
+  assert.equal(merged["request-to"], "other")
+  assert.equal(merged.stages, "merge=3")
+  assert.equal(merged.issue, other.issue)
+  assert.deepEqual(merged.checks, other.checks)
+  assert.deepEqual(merged.workers, other.workers)
+  assert.deepEqual(merged.details, [line("받는 곳: /other"), line("합친 항목: work 제목"), ...(other.details as unknown[])])
+  assert.equal(mergeSameRequest(request, item("plain", { details: [line("1. [wait: req-other-3]")] }), ["1. PR 머지"]).stages, undefined)
+})

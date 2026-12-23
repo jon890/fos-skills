@@ -10,6 +10,7 @@
 //   --pr-rows, --links, --facts 는 글이면 그 자리에서 JSON 으로 해석하고, 해석한 값이면 꼴만 본다.
 
 import { createHash } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
 import { FIELDS, GET_FIELDS, LEAD_MARK, adoptsAskStage, stepSource, fieldText, itemTitle, linesRev, normalizeLine, normalizeLines, prRowsRev, type Line } from "./item.ts"
 import {
   OPEN_ORDER,
@@ -97,7 +98,10 @@ export type BoardOp =
       retainMs: number
     })
   | (Common & { kind: "del"; exact?: boolean; ifHandoff?: string })
-  | { kind: "del-done"; id?: string; all?: boolean; auto?: undefined }
+  | { kind: "del-done"; id?: string; all?: boolean; except?: string[]; auto?: undefined }
+  // 항목을 통째로 바꾼다. 보드의 항목이 from 의 사본과 같을 때만 to 로 바꾸고, to 에 없는 from 의 항목은 지운다. at 은 없던 항목을 넣을 자리다.
+  // stepAt 은 비교하지 않는다. loose 면 동기화가 비운 worktree 도 같은 것으로 본다(orch board tidy 의 합치기, 닫기, 되돌리기)
+  | { kind: "swap"; from: Item[]; to: { item: Item; at?: number }[]; loose?: boolean; id?: undefined; auto?: undefined }
   | { kind: "clear-done"; id?: string; all?: boolean; except?: string[]; auto?: undefined }
   | (Common & { kind: "step-edit"; number: Num; text: string; event?: string })
   | (Common & { kind: "step-add"; text: string; event?: string })
@@ -242,13 +246,14 @@ function argsOf(op: BoardOp): A {
     case "del":
       return { ...base, exact: op.exact ?? false, ifHandoff: op.ifHandoff }
     case "del-done":
-      return { ...base, all: op.all ?? false }
+      return { ...base, all: op.all ?? false, except: op.except }
     case "clear-done":
       return { ...base, all: op.all ?? false, except: op.except }
     case "step-mark":
       return { ...base, status: str(op.number), text: op.mark, condition: op.condition }
     case "undo":
     case "approval-decline":
+    case "swap":
       return base
     case "step-check":
       return { ...base, status: str(op.number), clear: op.clear, run: op.run, expect: op.expect, fields: op.pr === undefined ? {} : { pr: op.pr } }
@@ -327,7 +332,7 @@ export function applyOp(op: BoardOp, board: Board, now: Date = new Date()): OpRe
     warnings.push({ kind, message })
   }
   try {
-    const result = op.kind === "approval-decline" ? applyApprovalDecline(op, board, now) : apply(argsOf(op), board, warn, now)
+    const result = op.kind === "approval-decline" ? applyApprovalDecline(op, board, now) : op.kind === "swap" ? applySwap(op, board) : apply(argsOf(op), board, warn, now)
     if (result instanceof Unchanged) return { ok: true, changed: false, value: result.value, warnings }
     if (typeof result === "boolean") return { ok: true, changed: result, warnings }
     return { ok: true, changed: true, value: result, warnings }
@@ -350,7 +355,7 @@ function fieldFormatProblem(op: BoardOp): string | null {
 
 // 저장 앞에 사본(<보드 파일>.bak)을 남기는 동작인가. 줄을 통째로 바꾸는 set 과 항목이나 단계를 지우는 동작이다
 export function backsUp(op: BoardOp, value: OpValue | undefined): boolean {
-  return (op.kind === "set" && (op.detail !== undefined || op.next !== undefined)) || (value !== undefined && ("deleted" in value || "cleared" in value))
+  return op.kind === "swap" || (op.kind === "set" && (op.detail !== undefined || op.next !== undefined)) || (value !== undefined && ("deleted" in value || "cleared" in value))
 }
 
 // 되돌린 PR 로 다시 자동 반영하려는 동작이면 그 거절을 돌려준다. 대상 항목이 없으면 동작 적용이 「항목이 없다」 를 낸다
@@ -459,6 +464,41 @@ function applyApprovalDecline(op: ApprovalDeclineOp, board: Board, now: Date): b
   }
   item["approval-decline-handled"] = [...retainedDeclines(item, now, op.retainMs), { id: op.approvalId, version: op.version, closedAt: op.closedAt }]
   return true
+}
+
+// 사본과 지금 항목이 같은가. 되돌리기가 "정리한 뒤 진행이 있었는가" 를 볼 때도 쓴다
+export function sameItem(now: Item, copy: Item, loose = false): boolean {
+  const plain = (item: Item): Item => {
+    const { stepAt: _stepAt, ...rest } = item
+    return JSON.parse(JSON.stringify(rest)) as Item
+  }
+  const [left, right] = [plain(now), plain(copy)]
+  if (loose && !left.worktree) for (const item of [left, right]) delete item.worktree
+  return isDeepStrictEqual(left, right)
+}
+
+function applySwap(op: Extract<BoardOp, { kind: "swap" }>, board: Board): OpValue {
+  const current = op.from.map((copy) => {
+    const item = find(board, copy.id)
+    if (!item) throw noItem(copy.id)
+    if (!sameItem(item, copy, op.loose)) throw new Refused(`사본을 만든 뒤 항목이 바뀌었다: ${copy.id}`, "stale")
+    return item
+  })
+  for (const { item } of op.to) if (!current.some((one) => one.id === item.id) && find(board, item.id)) throw new Refused(`같은 id 의 항목이 새로 생겼다: ${item.id}`, "exists")
+  const kept = new Set(op.to.map(({ item }) => item.id))
+  board.items = board.items.filter((item) => !current.includes(item) || kept.has(item.id))
+  for (const { item, at } of [...op.to].sort((a, b) => (a.at ?? 0) - (b.at ?? 0))) {
+    const value = structuredClone(item)
+    const old = find(board, item.id)
+    if (!old) {
+      board.items.splice(Math.min(at ?? board.items.length, board.items.length), 0, value)
+      continue
+    }
+    // 같은 객체를 고쳐 저장소가 단계가 바뀐 때만 stepAt 을 새로 찍게 한다
+    for (const key of Object.keys(old)) delete old[key]
+    Object.assign(old, value)
+  }
+  return { swapped: [...kept], removed: op.from.map((item) => item.id).filter((id) => !kept.has(id)) }
 }
 
 export type GetField = (typeof GET_FIELDS)[number]
@@ -834,6 +874,7 @@ export function itemObject(item: Item) {
     "claim",
     "handoff",
     "done-reason",
+    "absorbed",
     "feature-final-pr",
     "feature-final-report",
     "createdAt",
@@ -1228,9 +1269,9 @@ function restoreRows(item: Item, before: Snap): void {
 // 거절은 Refused 를 던진다. 거절해도 받은 보드를 되돌리지 않는다
 function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | Unchanged {
   if (a.cmd === "del-done" && a.all) {
-    const removed = board.items.filter((item) => item.status === "done")
+    const removed = board.items.filter((item) => item.status === "done" && !(a.except ?? []).includes(item.id))
     if (!removed.length) return new Unchanged({ deleted: [] })
-    board.items = board.items.filter((item) => item.status !== "done")
+    board.items = board.items.filter((item) => !removed.includes(item))
     return { deleted: removed.map((item) => item.id) }
   }
   if (a.cmd === "clear-done") {
