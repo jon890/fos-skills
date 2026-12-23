@@ -251,6 +251,7 @@ const NOTICE_KINDS = new Set([
   "HANDOFF-RETURN-FAILED",
   "HANDOFF-PULL-RECEIVED",
   "HANDOFF-VERIFICATION-WAIT",
+  "HANDOFF-UNOWNED",
   "HANDOFF-PULL-RESENT",
   "HANDOFF-PULL-UNANSWERED",
   "RELAY-QUESTION",
@@ -263,6 +264,12 @@ const NOTICE_KINDS = new Set([
   "RELAY-DELIVERED",
   "RELAY-WAIT",
 ])
+
+// 자동으로 넘긴 뒤 어느 맥도 맡지 않는 PR 의 안내. 코디네이터가 명령의 출력을 보지 못하므로 알림에 붙인다
+function unownedText(lines: string[]): string {
+  const line = lines.find((entry) => entry.startsWith("HANDOFF-UNOWNED "))
+  return line ? `. ${line.slice("HANDOFF-UNOWNED ".length)}` : ""
+}
 
 function collectLines(lines: string[], notices: Notice[], log: (line: string) => void): void {
   for (const line of lines) {
@@ -383,7 +390,7 @@ async function retrySends(env: Env, now: number, notices: Notice[], log: (line: 
         const failed = sent.lines.find((line) => line.startsWith("HANDOFF-REFUSED "))
         notices.push({
           kind: "DISTRIBUTE-RESENT",
-          text: `${record.item} ${record.id}${failed ? ` 다시 보내지 못했다: ${failed.slice("HANDOFF-REFUSED ".length)}` : " 회신이 없어 같은 인계를 다시 보냈다"}`,
+          text: `${record.item} ${record.id}${failed ? ` 다시 보내지 못했다: ${failed.slice("HANDOFF-REFUSED ".length)}` : " 회신이 없어 같은 인계를 다시 보냈다"}${unownedText(sent.lines)}`,
         })
       } catch (e) {
         if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
@@ -587,7 +594,13 @@ async function handOver(env: Env, plan: Extract<Plan, { state: "on" }>, waiting:
     recorded = sent.value.id !== null
     const failed = sent.lines.find((line) => line.startsWith("HANDOFF-REFUSED "))
     await dropLaunchWaitsOfItem(repo, id)
-    return { sent: true, notice: { kind: "DISTRIBUTED", text: `${id} ${instance.id} ${sent.value.id}${failed ? ` 보내지 못해 30분 뒤 다시 보낸다: ${failed.slice("HANDOFF-REFUSED ".length)}` : ""}` } }
+    return {
+      sent: true,
+      notice: {
+        kind: "DISTRIBUTED",
+        text: `${id} ${instance.id} ${sent.value.id}${failed ? ` 보내지 못해 30분 뒤 다시 보낸다: ${failed.slice("HANDOFF-REFUSED ".length)}` : ""}${unownedText(sent.lines)}`,
+      },
+    }
   } catch (e) {
     if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
     return held("handoff", `인계를 보내지 못했다: ${oneLine(e)}`)

@@ -17,8 +17,13 @@ function localBranches(repo: string): (branch: string) => boolean {
   const handoffs = new Map(
     readRecords(repo)
       .sort((a, b) => recordedAtOf(a) - recordedAtOf(b))
-      // 독립 검증 기록을 함께 넘긴 브랜치도 받은 맥이 맡는다. 보낸 맥에는 옛 검증 결과만 남아 그 결과로 머지할 수 있다
-      .flatMap((record) => [...new Set([record.branch, ...(record.verifiedBranches ?? [])])].filter(Boolean).map((branch) => [branch, record] as const)),
+      // 기능 하나는 한 맥이 맡으므로, 넘긴 기능에서 알던 브랜치는 모두 받은 맥의 것이다. 되돌아오면 목록을 지워 다시 이 맥의 것이 된다.
+      // 받은 기록과 목록이 없는 옛 기록은 대표 브랜치와 검증 기록을 함께 넘긴 브랜치만 안다
+      .flatMap((record) =>
+        [...new Set([record.branch, ...(record.verificationTargets ?? []).map((target) => target.branch), ...(record.verifiedBranches ?? [])])]
+          .filter(Boolean)
+          .map((branch) => [branch, record] as const),
+      ),
   )
   const policy = loadMachinePolicy()
   const self = policy.ok ? policy.value.self : undefined

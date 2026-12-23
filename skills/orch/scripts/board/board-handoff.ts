@@ -71,6 +71,7 @@
 //   HANDOFF-STOPPED <항목> <워크트리>, HANDOFF-WIP <항목> <커밋>, HANDOFF-RETURN-FAILED <항목> <번호> <이유>(보낸 쪽과 받은 쪽 모두),
 //   HANDOFF-ADDRESS <상대 id> <옛 주소> <새 주소>, HANDOFF-PR-ROWS <항목> <설계 표로 맞춘 줄 또는 지시서에서 뺀 이유>,
 //   HANDOFF-VERIFICATION-WAIT <번호> <브랜치와 저장하지 못한 이유>,
+//   HANDOFF-UNOWNED <번호> <넘긴 뒤 어느 맥도 자동으로 맡지 않는 열린 PR 과 다음 할 일>,
 //   HANDOFF-STAGE <항목> <만든 기능 단계 줄 또는 만들지 못한 이유>, HANDOFF-PULL <항목> <번호> <환경>, HANDOFF-PULL-RECEIVED <항목> <번호>,
 //   질문 전달의 RELAY-* 줄(lib/distribution/relay.ts 머리 주석).
 // 종료 코드: 0 성공(--sync 는 기다리는 일이 있어도 0), 1 송신을 거절했거나 보내지 못했다, 2 사용법 오류
@@ -93,6 +94,7 @@ import { locked } from "../lib/flock.ts"
 import { github } from "../lib/github/port.ts"
 import { launchBranch } from "../lib/spec/spec.ts"
 import { branchOfPull, readVerification, receiveVerification, unlinkedBranches, withVerificationLock } from "../lib/verification/store.ts"
+import { branchPulls } from "../lib/verification/pulls.ts"
 import { launchWaits } from "../lib/launch/launch-queue.ts"
 import { readLaunch } from "../lib/launch/launched.ts"
 import { git } from "../lib/git.ts"
@@ -277,16 +279,21 @@ function verificationTargets(env: Env, item: Record<string, unknown>, specs: rea
     found.set(branch, prs)
   }
   add(item.branch)
-  for (const row of boardWorkerRows(item)) add(row.branch)
+  const here = repoKey(env.repo)
+  const pulls = prRowsOf(item).flatMap((row) => row.prs)
+  const isHere = (pr: { repo: string }) => !pr.repo || repoKey(pr.repo) === here
+  // 다른 저장소의 PR 을 맡은 worker 는 뺀다. 같은 이름의 브랜치가 이 저장소에 있으면 그 PR 까지 상대의 것으로 본다
+  const elsewhere = new Set(pulls.filter((pr) => !isHere(pr)).map((pr) => pr.number))
+  for (const pr of pulls) if (isHere(pr)) elsewhere.delete(pr.number)
+  for (const row of boardWorkerRows(item)) if (row.pr === null || !elsewhere.has(row.pr)) add(row.branch)
   for (const branch of waitingBranches(env, item)) add(branch)
   for (const text of specs) {
     const read = launchBranch(text)
     if ("branch" in read) add(read.branch)
   }
-  const here = repoKey(env.repo)
-  for (const pr of prRowsOf(item).flatMap((row) => row.prs)) {
+  for (const pr of pulls) {
     if (pr.merged || !Number.isInteger(pr.number) || pr.number < 1) continue
-    if (pr.repo && repoKey(pr.repo) !== here) {
+    if (!isHere(pr)) {
       const branch = branchOfPull(pr.repo, pr.number)
       const read = branch === null ? null : readVerification(pr.repo, branch)
       if (read && (!read.ok || hasVerification(read.events ?? []))) throw new Refused(`다른 저장소의 PR ${pr.number} 에 독립 검증 기록이 있다. 그 기록은 함께 넘어가지 않아 보내지 않는다`)
@@ -318,6 +325,22 @@ function pullBranch(repo: string, pr: number): string {
   const branch = got.ok ? got.value.headRefName : null
   if (typeof branch !== "string" || !branch) throw new Refused(`PR ${pr} 의 브랜치를 읽지 못했다. 독립 검증 기록이 빠질 수 있어 보내지 않는다`)
   return branch
+}
+
+// 넘긴 브랜치 가운데 받은 맥의 자동 머지가 자기 것으로 알 수 없는 열린 PR 을 알린다. 이 맥도 더는 머지하지 않아, 알리지 않으면 아무도 맡지 않은 채 남는다
+function sayUnowned(env: Env, record: HandoffRecord): void {
+  const known = new Set([record.branch, ...(record.verifiedBranches ?? [])])
+  const open: string[] = []
+  for (const { branch } of record.verificationTargets ?? []) {
+    if (known.has(branch)) continue
+    const got = branchPulls(env.repo, branch)
+    if (got.ok) open.push(...got.pulls.filter((pull) => pull.open && !pull.fork).map((pull) => `PR ${pull.number}`))
+    else open.push(`${mask(branch, readPrivateWords())} 의 PR(조회 실패)`)
+  }
+  if (open.length > 0)
+    say(
+      `HANDOFF-UNOWNED ${record.id} ${open.join(", ")} 은 이 맥이 더 머지하지 않고 ${env.peer.environment} 도 자동으로 맡지 않는다. 다음: ${env.peer.environment} 에서 그 브랜치의 worker 를 띄우거나 \`orch queue merge <PR>\` 로 직접 건다`,
+    )
 }
 
 // 넘길 검증 기록. 잠금 안에서 읽어 쓰는 중인 사건을 놓치지 않는다. 사건의 이유와 근거는 사람이 쓴 글이고 메시지에서는 인코딩돼 경계 검사가 보지 못하므로 여기서 비공개 낱말을 본다
@@ -474,6 +497,7 @@ function deliver(env: Env, record: HandoffRecord, itemId: string, ctx: ClaimCont
   if (record.messageVersion === 2) record.sentAt = new Date().toISOString()
   writeRecord(env.repo, record)
   say(`HANDOFF-SENT ${itemId} ${record.id} ${env.peer.environment}`)
+  sayUnowned(env, record)
   return 0
 }
 
