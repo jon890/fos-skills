@@ -24,7 +24,7 @@
 // 고르기:
 //   바뀐 파일에서 역방향으로 닿는 *.spec.ts 를 모은다. 테스트는 tests/ 폴더 아래에 있어도, 스크립트 옆에 있어도 된다.
 //   바뀐 파일 자체가 테스트면 넣고, 바뀐 `<이름>.ts` 옆에 `<이름>.spec.ts` 가 있으면 참조가 없어도 넣는다.
-//   폴더를 훑는 검사는 STRUCTURAL_CHECKS 에 등록된 경로가 바뀌면 함께 고른다.
+//   폴더를 훑거나 실행 중에 명령을 찾는 검사는 STRUCTURAL_CHECKS 에 등록된 경로가 바뀌면 직접 관련 테스트로 고른다.
 //   실행 설정(RUNTIME_FILES)이 바뀌었거나 그래프 계산이 실패하면 전체를 돈다. 고르기 실패가 통과로 보이지 않게 하려는 것이다.
 //   tsc 는 바뀐 .ts 파일이 하나라도 있으면 돈다(지운 것 포함). 타입 오류는 import 그래프 밖으로도 번진다.
 //   플러그인 테스트(claude plugin test .)는 `.claude-plugin/` 아래나 SKILL.md, *.test.ts 가 바뀌었을 때 돈다(스펙 DECISION21).
@@ -60,6 +60,45 @@ const STRUCTURAL_CHECKS = [
   { path: /^skills\/report\/.+\.md$/, tests: ["skills/report/tests/skill-doc.spec.ts"] },
   { path: /^skills\/orch\/references\/.+\.md$|^docs\/.+\.md$/, tests: ["skills/orch/tests/structure/script-folders.spec.ts"] },
   { path: /^skills\/orch\/scripts\/loop\//, tests: ["skills/orch/tests/structure/loop-steps.spec.ts", "skills/orch/tests/structure/script-folders.spec.ts"] },
+  // 고정 입력의 script 칸과 루프가 부르는 스크립트(golden-run.ts, golden-*-cases.ts).
+  {
+    path: /^skills\/orch\/(?:scripts\/(?:(?:queue|loop|cleanup)\/(?!.*\.spec\.ts$).+\.ts$|board\/board-(?:sync|follow)\.ts$|spec\/review-spec\.ts$|lib\/help\/(?:queue|cleanup|board|index|next)\.ts$)|tests\/(?:golden\/|fixtures\/golden-))/,
+    tests: ["skills/orch/tests/cli/golden.spec.ts"],
+  },
+  {
+    path: /^skills\/orch\/(?:scripts\/loop\/(?!.*\.spec\.ts$).+\.ts$|tests\/(?:loop-order\/|fixtures\/(?:loop-order-run|golden-run|golden-inproc|orch-script-inproc)\.ts$))/,
+    tests: ["skills/orch/tests/cli/loop-order.spec.ts"],
+  },
+  // 공통 지시서의 명령을 진입점에서 이름으로 부르고 실제 도움말과 사용법 오류를 본다(template-script-path.spec.ts).
+  {
+    path: /^skills\/orch\/scripts\/(?:queue\/(?:gate|reserve-migration)|worker\/worker-ask|feedback\/feedback-candidates|study\/study-candidates|knowledge\/knowledge-candidates|config\/orch-config|lib\/help\/(?:queue|records|knowledge|config|index|format|next))\.ts$/,
+    tests: ["skills/orch/scripts/lib/spec/template-script-path.spec.ts"],
+  },
+  // 쓰기 명령을 진입점에서 부르는 메인 Run 검사(main-guard.spec.ts).
+  {
+    path: /^skills\/orch\/scripts\/(?:request\/orch-request|worker\/(?:launch-worker|make-worktree|send-to-worker|continue-worker|resume-worker|adopt-sessions)|queue\/(?:merge-with-finish|merge_queue|queue-stop|finish-pr|notify-conflicts|reserve-migration)|cleanup\/(?:cleanup-sweep|remove-worktree|handoff-cleanup)|board\/board-(?:edit|sync|follow|release|approval))\.ts$/,
+    tests: ["skills/orch/scripts/lib/coordinator/main-guard.spec.ts"],
+  },
+  // 진입점의 startScript 또는 공용 테스트 도우미에서 스크립트를 불러 실행한다.
+  {
+    path: /^skills\/orch\/scripts\/board\/board-edit\.ts$/,
+    tests: [
+      "skills/orch/scripts/board/board-edit-next.spec.ts",
+      "skills/orch/scripts/board/board-edit-repo.spec.ts",
+      "skills/orch/scripts/board/board-edit-step.spec.ts",
+      "skills/orch/scripts/board/board-follow.spec.ts",
+    ],
+  },
+  { path: /^skills\/orch\/scripts\/board\/board-follow\.ts$/, tests: ["skills/orch/scripts/loop/steps/board-path-callers.spec.ts"] },
+  { path: /^skills\/orch\/scripts\/board\/board-approval\.ts$/, tests: ["skills/orch/scripts/lib/approval-cmd/approval-cmd.spec.ts"] },
+  { path: /^skills\/orch\/scripts\/config\/orch-config\.ts$/, tests: ["skills/orch/scripts/config/config-reference.spec.ts", "skills/orch/scripts/lib/machine/machine-config.spec.ts"] },
+  { path: /^skills\/orch\/scripts\/worker\/launch-wait\.ts$/, tests: ["skills/orch/scripts/loop/steps/launch-queue.spec.ts"] },
+  // 다른 스킬에 있는 표기 검사기를 실행하는 테스트(check-deck, check-report).
+  {
+    path: /^export-only-skills\/korean-check\/scripts\/(?:korean-style-check|check-readability|io|renames)\.ts$/,
+    tests: ["skills/presentation/tests/check-deck.spec.ts", "skills/report/tests/check-report.spec.ts"],
+  },
+  { path: /^export-only-skills\/korean-check\/scripts\/check\.ts$/, tests: ["skills/report/tests/check-report.spec.ts"] },
   // 내보내는 스킬 목록에 맞는지는 검사 자체가 판단한다.
   { path: /^(?:skills|export-only-skills)\/[^/]+\/.+\.md$/, tests: ["scripts/team-export/exported-neutral-wording.spec.ts"] },
 ]

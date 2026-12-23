@@ -76,8 +76,8 @@
 //     MISSING-BOARD <절>.board <경로> 는 finish.board 나 cleanup.board 가 적은 보드 파일이 없을 때 낸다. 마무리와 정리가 빈 보드로 판정하므로
 //     알린다(옛 .omc/board.json 을 그대로 둔 설정이 있었다, 2026-12-03). 경고라 종료 코드를 바꾸지 않는다.
 //     BOARD-FEATURE-MISSING <항목> <경로> 는 done 이 아닌 항목의 feature 폴더가 없을 때 낸다. 기능 id 는 경로의 마지막 폴더 이름이다.
-//     같은 id 폴더가 docs/features 아래 다른 곳에 하나면 다음 줄에 feature 경로를 바꾸는 orch board 명령이 없다는 사실과 후보 경로를 낸다.
-//     그 명령은 만들지 않는다. 둘 이상이면 후보만 낸다. feature-repo 가 있으면 그 checkout 만 보고, 그 checkout 이 없으면 후보를 내지 않는다.
+//     같은 id 폴더가 docs/features 아래 다른 곳에 있으면 orch board set --feature 명령을 안내한다. 하나면 그 경로를, 여럿이면 후보 목록을 낸다.
+//     feature-repo 가 있으면 그 checkout 만 보고, 그 checkout 이 없으면 후보를 내지 않는다.
 //     finish.board 가 비어 있지 않은 문자열이면 그 파일만 본다. 없거나 빈 문자열이면 git 저장소의 기본 보드만 본다. 문자열이 아니면 건너뛴다.
 //     보드가 없거나 JSON 이 깨졌으면 내지 않는다. 경고라 종료 코드를 바꾸지 않는다.
 //     BOARD-OLD-FORMAT <경로> 는 그 보드가 옛 형식(items 객체, status goal)일 때 내고, 다음 줄에 고칠 것을 낸다. 이때 feature 검사는 하지 않는다.
@@ -247,7 +247,7 @@
 //     FEEDBACK-OPEN-DELEGATED <개수> reviewer=<담당>  위임된 스킬 개선 후보가 있다
 //     FEEDBACK-NOTICE <제목>: <결과>             받은 반영·기각 결과. 출력 뒤 휴지통으로 옮긴다
 //     QUEUE-STUCK pid <pid> #<PR> <단계> <분>분째 그대로다  머지 큐가 멈춘 것 같다(위 「멈춘 큐 판정」). 다음 줄에 멈추는 명령이 온다
-//     BOARD-FEATURE-MISSING <항목> <경로>         feature 폴더가 없다(위 「저장소 판정」). 후보가 하나면 다음 줄에 고칠 명령이 없다는 사실과 후보가 온다. 둘 이상이면 후보만 온다
+//     BOARD-FEATURE-MISSING <항목> <경로>         feature 폴더가 없다(위 「저장소 판정」). 후보가 있으면 같은 줄에 경로를 바꾸는 명령이 온다. 여럿이면 후보 목록도 온다
 //     STUDY-OPEN <개수> <폴더>                    글을 쓰지도 빼지도 않은 공부 후보가 있다(위 「공부 후보 판정」)
 //     ORCA-SHAPE worker-list <키,키>              worker-list 행에 orch 가 읽는 키가 없다(위 「Orca 형식 판정」). 다음 줄에 안내가 온다
 //     CLI-MISSING <경로>, CLI-STALE <경로>        ~/.local/bin/orch 가 없거나 낡았다(위 「orch 명령 판정」). 다음 줄에 고칠 명령이 온다
@@ -336,6 +336,7 @@ import type { Proc } from "../lib/queue/queue-process.ts"
 import { queueTree, readTurns, stuckLine, stuckTurn } from "../lib/queue/queue-turn.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { DOCTOR, doctorNext } from "../lib/help/doctor.ts"
+import { withNext } from "../lib/help/next.ts"
 
 const USAGE = "사용법: orch-doctor.ts [--skill-dir DIR] [--remote URL] [--branch main] [--skip-version] [--run ID] [--skip-questions] [--repo DIR] [--dry-run | --apply]"
 const SHA = /^[0-9a-f]{7,40}$/
@@ -612,7 +613,7 @@ export function remoteLines(repo: string, config: Config, hostnameOf: (alias: st
 }
 
 // 머리 주석의 MISSING-BOARD. 설정이 적은 보드 파일이 없으면 마무리와 정리가 빈 보드로 판정한다
-// 머리 주석의 BOARD-FEATURE-MISSING. feature 경로를 바꾸는 orch board 명령은 없다.
+// 머리 주석의 BOARD-FEATURE-MISSING. 후보가 있으면 feature 경로를 바꾸는 명령을 안내한다.
 function missingFeatureLines(repo: string, config: Config): string[] {
   const file = featureBoardFile(repo, config)
   if (!file) return []
@@ -634,14 +635,17 @@ function missingFeatureLines(repo: string, config: Config): string[] {
     if (!feature || !id || /[\r\n\s]/.test(feature) || /[\r\n\s]/.test(id)) continue
     const checkout = featureCheckout(repo, item)
     if (featureDirExists(checkout, feature)) continue
-    lines.push(`BOARD-FEATURE-MISSING ${id} ${feature}`)
+    const line = `BOARD-FEATURE-MISSING ${id} ${feature}`
     const name = featureId(feature)
     const candidates = checkout && name && name !== "." && name !== ".." ? featureCandidates(checkout, name, feature) : []
+    const command = `${orchWord()} board set ${shQuote(id)} --repo ${shQuote(repo)} --feature`
     if (candidates.length === 1) {
-      lines.push("  고칠 명령 없음: feature 경로를 바꾸는 orch board 명령이 없다")
-      lines.push(`  후보: ${candidates[0]}`)
-    } else {
+      lines.push(withNext(line, `${command} ${shQuote(candidates[0])}`))
+    } else if (candidates.length > 1) {
+      lines.push(withNext(line, `후보 가운데 하나를 골라 ${command} <폴더> 를 부른다`))
       for (const candidate of candidates) lines.push(`  후보: ${candidate}`)
+    } else {
+      lines.push(line)
     }
   }
   return lines
@@ -692,7 +696,9 @@ function featureDirExists(checkout: string | null, feature: string): boolean {
 // docs/features 아래 마지막 폴더 이름이 id 인 디렉터리. 기록된 경로와 같으면 뺀다.
 function featureCandidates(checkout: string, id: string, recorded: string): string[] {
   const root = join(checkout, "docs", "features")
+  let realCheckout: string
   try {
+    realCheckout = realpathSync(checkout)
     if (!statSync(root).isDirectory()) return []
   } catch {
     return []
@@ -709,7 +715,8 @@ function featureCandidates(checkout: string, id: string, recorded: string): stri
     } catch {
       continue
     }
-    if (seen.has(realDir)) continue
+    const within = relative(realCheckout, realDir)
+    if (within === ".." || within.startsWith(".." + sep) || isAbsolute(within) || seen.has(realDir)) continue
     seen.add(realDir)
     let names: string[]
     try {
@@ -721,6 +728,8 @@ function featureCandidates(checkout: string, id: string, recorded: string): stri
       const child = join(dir, name)
       try {
         if (!statSync(child).isDirectory()) continue
+        const within = relative(realCheckout, realpathSync(child))
+        if (!within || within === ".." || within.startsWith(".." + sep) || isAbsolute(within)) continue
       } catch {
         continue
       }

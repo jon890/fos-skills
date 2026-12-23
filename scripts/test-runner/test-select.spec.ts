@@ -372,6 +372,52 @@ describe("폴더를 훑는 검사 선택", () => {
   })
 })
 
+describe("실행 중에 명령을 찾는 테스트 선택", () => {
+  const golden = "skills/orch/tests/cli/golden.spec.ts"
+  const template = "skills/orch/scripts/lib/spec/template-script-path.spec.ts"
+  const loopOrder = "skills/orch/tests/cli/loop-order.spec.ts"
+  const mainGuard = "skills/orch/scripts/lib/coordinator/main-guard.spec.ts"
+  const boardEdit = "skills/orch/scripts/board/board-edit-repo.spec.ts"
+  const config = "skills/orch/scripts/config/config-reference.spec.ts"
+  const launchQueue = "skills/orch/scripts/loop/steps/launch-queue.spec.ts"
+  const tests = [golden, template, loopOrder, mainGuard, boardEdit, config, launchQueue]
+
+  const pick = (changed: string[], deleted: string[] = []) => select({ changes: { changed, deleted }, known: [...tests, ...changed], tests, read: () => "" })
+
+  test("PR #1391 처럼 queue 출력과 도움말을 고치면 부하가 높아도 고정 입력과 공통 지시서 검사를 실제로 돌린다", () => {
+    const selection = pick(["skills/orch/scripts/queue/gate.ts", "skills/orch/scripts/lib/help/queue.ts", "skills/orch/scripts/queue/finish-pr.ts"])
+    assert.deepEqual(selection.tests, [mainGuard, template, golden].sort())
+    const action = changedAction(selection, parseArgs(["--changed"]), {}, 1)
+    assert.equal(action.kind, "staged")
+    assert.deepEqual(action.targets.node, selection.tests)
+  })
+
+  test("명령 파일을 지워도 그 명령을 부르는 고정 입력과 공통 지시서 검사를 고른다", () => {
+    const selection = pick([], ["skills/orch/scripts/queue/gate.ts"])
+    assert.deepEqual(selection.directTests, [template, golden].sort())
+  })
+
+  test("관계없는 문서나 명령을 바꾸면 실행 중에 다른 명령을 부르는 검사를 고르지 않는다", () => {
+    for (const file of ["skills/orch/references/doctor.md", "skills/orch/scripts/doctor/install-cli.ts", "skills/plan/scripts/plan.ts", "skills/orch/scripts/queue/gate.spec.ts"]) {
+      assert.deepEqual(pick([file]).tests, [], file)
+    }
+  })
+
+  test("다른 스킬의 표기 검사기를 경로로 불러 실행하는 테스트를 고른다", () => {
+    const tests = ["skills/presentation/tests/check-deck.spec.ts", "skills/report/tests/check-report.spec.ts"]
+    const file = "export-only-skills/korean-check/scripts/korean-style-check.ts"
+    const selection = select({ changes: { changed: [file], deleted: [] }, known: [file, ...tests], tests, read: () => "" })
+    assert.deepEqual(selection.directTests, tests)
+  })
+
+  test("보드와 설정의 공용 도우미, 루프가 실행하는 대기 명령의 검사도 직접 관련 테스트로 고른다", () => {
+    assert.deepEqual(pick(["skills/orch/scripts/board/board-edit.ts"]).directTests, [boardEdit, mainGuard].sort())
+    assert.deepEqual(pick(["skills/orch/scripts/config/orch-config.ts"]).directTests, [config, template].sort())
+    assert.deepEqual(pick(["skills/orch/scripts/worker/launch-wait.ts"]).directTests, [launchQueue])
+    assert.deepEqual(pick(["skills/orch/scripts/loop/orch-loop.ts"]).directTests, [golden, loopOrder].sort())
+  })
+})
+
 describe("needsHeavy", () => {
   const base: Selection = { full: false, changed: 1, tests: [], tsc: false, plugin: false }
   test("전체, 플러그인 테스트, 고른 수가 기준 이상이면 대기열을 거친다", () => {
