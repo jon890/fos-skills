@@ -13,7 +13,7 @@ const COMMON: [string, string][] = [REPO, BOARD, FULL, NOT_MAIN]
 const EXIT = "0 성공, 1 거절, 2 사용법이나 설정 오류"
 
 // `orch board --help` 의 동작 목록 뒤에 붙는 글. 누가 무엇을 고치는지와 단계에 적는 것이다
-export const BOARD_GUIDE = `누가 고치나(board.json 은 직접 고치지 않는다)
+export const BOARD_GUIDE = `누가 고치나(보드가 없는 저장소는 건너뛴다. board.json 은 직접 고치지 않는다)
   띄우기와 루프: 항목 만들기, PR 연결, PR 이 열리고 머지되고 배포되면 끝나는 단계, worker 의 보고와 끊김, 사람 차례만 남은 항목의 wait 와 doing, done. 빠졌으면 events 가 내는 명령으로 고치고, 틀렸으면 undo 로 되돌린다.
   코디네이터: decide 와 wait 상태, 사건이 없는 단계, [auto] [ask] [wait] 표시, PR 줄의 문구, 끊긴 worker 줄, 루프가 못 붙인 사건(BOARD-LINK-HOLD, BOARD-UNMATCHED, BOARD-SYNC-SKIP).
   저장소의 릴리스 절차: release. worker 는 보드를 고치지 않는다.
@@ -24,7 +24,7 @@ export const BOARD_GUIDE = `누가 고치나(board.json 은 직접 고치지 않
 기능 루프 항목
   기능 하나의 진행을 담는다. 단계는 \`N. 기능 <단계>\` 이고 뒤에는 \`: 설명\` 이나 \`(설명)\` 만 붙인다. 머지되면 루프가 그 줄을 끝내고 다음 단계를 [ask] 로 더한다. 설계에 "PR 나눔" 표가 있으면 구현부터는 pr-row 로 고친다.
 이 명령에 없는 칸
-  \`node <플러그인 폴더>/extensions/work-board/bin/board.ts\` 의 set, 번호 없는 줄은 mark(완료)와 detail-edit(글). finish.board 로 옮긴 보드면 --file 을 준다.
+  \`node <플러그인 폴더>/extensions/work-board/bin/board.ts\` 의 set, 번호 없는 줄은 mark(완료)와 detail-edit(글). finish.board 로 옮긴 보드면 --file 을 준다. 검사하지 않는 set 의 --detail 과 --next 로 줄 규칙을 피하지 않는다.
 `
 
 export const SET: HelpDoc = {

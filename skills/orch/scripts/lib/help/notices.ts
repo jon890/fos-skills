@@ -53,7 +53,7 @@ export const NOTICE_NEXT: NextRule[] = [
     /^UNANSWERED /,
     '질문마다 `orch worker send --dispatch <id> --reply-to <질문 id> --body "<답>"`. 사용자가 정할 것이면 사용자에게 묻는다. 답할 터미널이 없거나 이미 답했으면 `orch question close <질문 id> --reason <이유>`',
   ],
-  [/^DECISION-PENDING /, "질문을 옮기고 답을 보내는 방법은 `orch worker send --help`"],
+  [/^DECISION-PENDING /, "`orch question --help` 대로 사용자에게 묻고, 답은 `orch worker send --help` 대로 보낸다"],
   [/^WORKER-LOST /, LOST],
   [/^WORKER-IDLE \S+ exited /, LOST],
   [/^WORKER-IDLE (\S+)/, (m) => `\`orch worker continue --dispatch ${m[1]}\``],

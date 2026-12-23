@@ -645,8 +645,10 @@ function missingFeatureLines(repo: string, config: Config): string[] {
     } else if (candidates.length > 1) {
       lines.push(withNext(line, `후보 가운데 하나를 골라 ${command} <폴더> 를 부른다`))
       for (const candidate of candidates) lines.push(`  후보: ${candidate}`)
+    } else if (checkout) {
+      lines.push(withNext(line, `폴더를 옮겼으면 ${command} <새 폴더>, 없앴으면 ${command} '' 를 부른다`))
     } else {
-      lines.push(line)
+      lines.push(withNext(line, "feature-repo 의 체크아웃이 이 컴퓨터에 없다. 그 경로를 확인하고 연결은 지우지 않는다"))
     }
   }
   return lines
@@ -801,7 +803,7 @@ async function reviewCiUnset(repo: string, config: Config): Promise<string[]> {
   const checks = [...new Set(flows.flatMap((flow) => flow.jobs))]
   const set = checks.length > 0 ? `${orchWord()} config set queue.auto_review --json ${shQuote(JSON.stringify({ review_checks: checks }))}` : null
   const fix = set ? `${orchWord()} init 또는 ${set}` : `${orchWord()} init`
-  return [`REVIEW-CI-UNSET ${flows.map((flow) => flow.file).join(", ")} 리뷰 워크플로가 있는데 queue.auto_review 가 비어 있다. 고칠 명령: ${fix}`]
+  return [`REVIEW-CI-UNSET ${flows.map((flow) => flow.file).join(", ")} 리뷰 워크플로가 있는데 queue.auto_review 가 비어 있어 리뷰 봇이 없는 저장소로 본다. 먼저 채운다. 고칠 명령: ${fix}`]
 }
 
 // 머리 주석의 NO-CI-REPO. 워크플로가 없고 queue.allow_no_checks 가 꺼진 저장소를 머지 큐가 멈추기 전에 알린다. 종료 코드에는 영향이 없다.

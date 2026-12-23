@@ -264,7 +264,7 @@ test("doctor 는 설정이 가리키는 보드 파일이 없으면 알린다", a
 })
 
 // 후보를 찾지 못한 기능 폴더 줄에 붙는 할 일
-const featureNext = (id: string) => `. 다음: 폴더를 옮겼으면 \`orch board set ${id} --feature <새 폴더>\`, 없앴으면 --feature '' 로 지운다`
+const featureNext = (id: string) => `. 다음: 폴더를 옮겼으면 orch board set ${id} --repo ${tmp} --feature <새 폴더>, 없앴으면 orch board set ${id} --repo ${tmp} --feature '' 를 부른다`
 
 describe("없는 기능 폴더", () => {
   const args = () => ["--skip-version", "--skip-questions", "--repo", tmp]
@@ -336,7 +336,9 @@ describe("없는 기능 폴더", () => {
     board([{ id: "gone", status: "doing", feature: "docs/features/missing/shared-trajectory", "feature-repo": join(tmp, "missing-checkout") }])
     const missing = await doctorRaw(args())
     assert.equal(missing.code, 0, missing.stdout + missing.stderr)
-    assert.deepEqual(featureLines(missing.stdout), ["BOARD-FEATURE-MISSING gone docs/features/missing/shared-trajectory" + featureNext("gone")])
+    assert.deepEqual(featureLines(missing.stdout), [
+      "BOARD-FEATURE-MISSING gone docs/features/missing/shared-trajectory" + ". 다음: feature-repo 의 체크아웃이 이 컴퓨터에 없다. 그 경로를 확인하고 연결은 지우지 않는다",
+    ])
     board([{ id: "other", status: "doing", feature: "docs/features/missing/shared-trajectory", "feature-repo": other }])
     const found = await doctorRaw(args())
     assert.equal(found.code, 0, found.stdout + found.stderr)
@@ -1079,7 +1081,7 @@ describe("저장소 판정", () => {
     const r = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.deepEqual(reviewCiLines(r.stdout), [
-      `REVIEW-CI-UNSET .github/workflows/claude-review.yml 리뷰 워크플로가 있는데 queue.auto_review 가 비어 있다. 고칠 명령: ${WORD} init 또는 ${WORD} config set queue.auto_review --json '{"review_checks":["claude-review"]}'`,
+      `REVIEW-CI-UNSET .github/workflows/claude-review.yml 리뷰 워크플로가 있는데 queue.auto_review 가 비어 있어 리뷰 봇이 없는 저장소로 본다. 먼저 채운다. 고칠 명령: ${WORD} init 또는 ${WORD} config set queue.auto_review --json '{"review_checks":["claude-review"]}'`,
     ])
   })
 
@@ -1110,7 +1112,9 @@ describe("저장소 판정", () => {
     trackWorkflow("pr-review.yml", "name: ci\non: push\n")
     const r = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill])
     assert.equal(r.code, 0, r.stdout + r.stderr)
-    assert.deepEqual(reviewCiLines(r.stdout), [`REVIEW-CI-UNSET .github/workflows/pr-review.yml 리뷰 워크플로가 있는데 queue.auto_review 가 비어 있다. 고칠 명령: ${WORD} init`])
+    assert.deepEqual(reviewCiLines(r.stdout), [
+      `REVIEW-CI-UNSET .github/workflows/pr-review.yml 리뷰 워크플로가 있는데 queue.auto_review 가 비어 있어 리뷰 봇이 없는 저장소로 본다. 먼저 채운다. 고칠 명령: ${WORD} init`,
+    ])
   })
 
   function noCiLines(stdout: string): string[] {
