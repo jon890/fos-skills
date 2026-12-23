@@ -13,7 +13,7 @@ ADR 폴더와 색인 생성은 [`plan-overlay.md`](plan-overlay.md) 가 갖는�
 - `extensions/work-board/README.md`
 
 스킬의 `SKILL.md` 와 `references/` 는 하네스 지침이라 `harness-cleanup` 이 맡는다. 이 범위에 넣지 않는다.
-`docs/features/` 의 나머지 문서와 `docs/adr/` 는 기능 문서와 결정 기록이다. 설명 문서 감사에서는 링크 대상으로만 읽는다.
+`docs/features/` 의 나머지 문서와 `docs/adr/` 는 기능 문서와 결정 기록이다. 설명 문서 감사에서는 링크 대상으로만 읽는다. 만들지 않은 결정을 찾을 때는 `docs/features/*/*/spec.md` 와 `docs/adr/` 를 범위로 잡는다.
 
 ## 검증 명령
 
