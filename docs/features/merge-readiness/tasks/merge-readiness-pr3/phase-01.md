@@ -12,7 +12,7 @@
 
 **요구사항** REQ1
 
-**근거 문서**: `docs/features/merge-readiness/technical-design.md` 의 "질문과 답", "조건 표", "체크 판단", "루프의 대기 문구", "커밋과 PR 순서"
+**근거 문서**: `docs/features/merge/merge-readiness/technical-design.md` 의 "질문과 답", "조건 표", "체크 판단", "루프의 대기 문구", "커밋과 PR 순서"
 
 ## 의도 메모
 

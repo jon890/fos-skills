@@ -1,6 +1,6 @@
 // 사용자 결정 질문 블록의 나누기, 형식 검사, 답 줄 대조. 파일을 읽지 않는다. 시안 파일이 있는지는 부르는 쪽이 isFile 로 넘긴다.
 // 형식의 원본은 docs/data-schema.md "사용자 결정 질문 형식" 이다. worker/worker-ask.ts 의 --decision 과 orch relay(lib/distribution/relay.ts)가 함께 쓴다.
-// 설계: docs/features/instance-distribution/design.md "책임과 경계" 의 core/decision-blocks.ts.
+// 설계: docs/features/orch/instance-distribution/design.md "책임과 경계" 의 core/decision-blocks.ts.
 
 import { isAbsolute } from "node:path"
 

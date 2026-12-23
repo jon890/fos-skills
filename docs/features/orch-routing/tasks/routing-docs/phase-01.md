@@ -12,7 +12,7 @@
 
 **요구사항**: REQ2, REQ8(문서 쪽)
 
-**근거 문서**: `docs/features/orch-routing/spec.md`, `docs/features/orch-routing/design.md`, `docs/features/orch-routing/evidence.md`
+**근거 문서**: `docs/features/routing/orch-routing/spec.md`, `docs/features/routing/orch-routing/design.md`, `docs/features/routing/orch-routing/evidence.md`
 
 - 스펙 결정: DECISION1(근거 꼴), DECISION2(Opus 만), DECISION7(실험 줄), DECISION9(Codex 행 조건), DECISION14(`xhigh`, `max` 포함), DECISION20(행 id). 설계 DECISION1(id 의 원본은 모델 표).
 - 이 PR 이 머지돼도 새 요소(`행:`, `high 근거:`)의 검사는 아직 없다. 문서는 「적는다」 규칙만 쓰고 「`spec-lint` 가 막는다」 는 문장은 쓰지 않는다. 지금 검사를 말하는 기존 문장(`spec-writing.md` 의 「요소가 빠지면 `선택` 발견으로 막고」, `agent-selection.md` 머리, `SKILL.md` 1단계)에는 「지금 검사는 에이전트·모델·effort·비교·이유만 본다. `행:` 과 `high 근거:` 는 코디네이터가 확인한다」 를 붙인다. 검사 문장은 검사를 넣는 뒤 PR 이 더한다. 지금 없는 동작을 문서가 말하면 코디네이터가 검사를 믿고 확인을 건너뛴다.
@@ -37,7 +37,7 @@
 ### 2. 같은 파일에 「Opus `high`」 절(「모델」 아래 `###`)
 
 - 규칙: Claude Opus 5.5 에 `high`, `xhigh`, `max` 를 고르려면 `worker 선택:` 줄에 「high 근거: medium 실패 <dispatch id>」 나 「high 근거: 사용자 지정 YYYY-MM-DD」 를 적는다. 근거로 적는 dispatch 는 그 저장소에서 Opus `medium` 으로 띄운 dispatch 다. 브랜치는 달라도 된다. 실패였는지는 코디네이터가 판단한다. 실험 후보 면제는 실험 줄과 함께 뒤 PR 이 더하므로 지금은 쓰지 않는다.
-- 이유: evidence 의 요지(같은 크기에서 Opus `high` 가 준비 두 배, 비용 두 배 남짓이고 품질 차이가 없다, 지시서의 83% 가 Opus `high`, 한도에 걸린 PR 은 모두 Opus) 세 줄과 `docs/features/orch-routing/evidence.md` 링크(측정 2026-11-05, ai-analysis PR 486건).
+- 이유: evidence 의 요지(같은 크기에서 Opus `high` 가 준비 두 배, 비용 두 배 남짓이고 품질 차이가 없다, 지시서의 83% 가 Opus `high`, 한도에 걸린 PR 은 모두 Opus) 세 줄과 `docs/features/routing/orch-routing/evidence.md` 링크(측정 2026-11-05, ai-analysis PR 486건).
 - Sonnet `high`, sol `high` 는 이 규칙 밖이고 표의 effort 칸을 따른다(DECISION2).
 
 ### 3. 같은 파일 「effort」 표
@@ -54,7 +54,7 @@
 - 「형식」 항목: PR 하나에 JSON 한 줄. 키 목록은 스펙 「기록 항목」 을 가리키고 복제하지 않는다. 토큰만 남기고 금액은 집계 때 계산하며 본문은 남기지 않는다(DECISION4).
 - 「쓰는 자리」 항목: `<orch 루트>/state/routing-log.jsonl`(DECISION6). 지금 문장의 「launched-workers 에 에이전트, 모델, effort 가 없어 함께 더한다」 는 지운다. 그 내용은 스펙 REQ4 가 갖는다.
 - 「쓰는 주체」 항목: 머지된 PR 은 `finish-pr` 가, 머지 없이 닫힌 PR 과 마무리가 빠진 머지 PR 은 `cleanup-sweep` 이 쓴다(DECISION5, 설계 DECISION10).
-- 「구현은 후속으로 남겼다」 는 「구현 중이다. 스펙 `docs/features/orch-routing/spec.md`」 로 바꾼다.
+- 「구현은 후속으로 남겼다」 는 「구현 중이다. 스펙 `docs/features/routing/orch-routing/spec.md`」 로 바꾼다.
 - 다시 보는 주기는 그대로(행마다 10건 또는 한 달) 두고, 수치마다 측정일과 표본 수를 적는다고 더한다(DECISION8).
 
 ### 6. `skills/orch/references/spec-writing.md` 「넣을 것」 의 `worker 선택:` 항목
@@ -79,7 +79,7 @@
 python3 export-only-skills/korean-check/scripts/korean-style-check.py skills/orch/references/agent-selection.md skills/orch/references/spec-writing.md skills/orch/SKILL.md skills/orch/changes/routing-guide.minor.md
 node scripts/check-skill-docs.ts orch
 node scripts/run-tests.ts scripts/tests
-python3 skills/plan/scripts/run_doc_checks.py --skill spec docs/features/orch-routing/spec.md
+python3 skills/plan/scripts/run_doc_checks.py --skill spec docs/features/routing/orch-routing/spec.md
 awk '/^## 모델/,/^### 두 모델/' skills/orch/references/agent-selection.md | grep -c '^| `[a-z-]*` |'
 awk '/^## 모델/,/^### 두 모델/' skills/orch/references/agent-selection.md | grep -o '^| `[a-z-]*` |' | sort | uniq -d | wc -l
 grep -c '결정이 닫혀 질문 없이 끝낼 Task' skills/orch/references/agent-selection.md
@@ -90,7 +90,7 @@ awk '/^### 실측 기록/,/^## effort/' skills/orch/references/agent-selection.m
 grep -c '행: <id>\|행: ' skills/orch/references/spec-writing.md
 grep -c 'experiment:' skills/orch/references/spec-writing.md
 grep -c '지금 검사는\|지금은 행 id' skills/orch/references/spec-writing.md skills/orch/references/agent-selection.md skills/orch/SKILL.md
-test -f docs/features/orch-routing/evidence.md
+test -f docs/features/routing/orch-routing/evidence.md
 git diff --name-only origin/main -- skills/orch/scripts skills/orch/tests | wc -l
 ```
 

@@ -1,5 +1,5 @@
 // 맥이 새 일을 받을 수 있는지(열림, 닫힘)를 판단한다. 맥 공용 검사 대기열(slot/heavy-slot.ts)과 worker 띄우기(lib/launch/launch-queue.ts)가 함께 쓴다.
-// 스펙: docs/features/machine-load/spec.md 「맥 상태 판단」. 설계: docs/features/machine-load/design.md 「맥 상태」.
+// 스펙: docs/features/orch/machine-load/spec.md 「맥 상태 판단」. 설계: docs/features/orch/machine-load/design.md 「맥 상태」.
 //
 // 지표
 //     CPU 여유  os.cpus() 의 코어별 누적 시간(user, nice, sys, idle, irq) 합의 표본 차이로 센 노는 비율(%).

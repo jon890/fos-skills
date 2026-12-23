@@ -8,7 +8,7 @@
 //   capacity.grow_interval_sec  맥 전체 worker 수를 늘린 뒤 다음 증원까지 기다리는 초(양의 안전한 정수, 기본 DEFAULT_GROW_INTERVAL_SEC)
 //   distribute.instances, distribute.wait_min  기다리는 기능을 넘길 인스턴스와 대기 시간. 검사와 기본값은 core/distribute.ts 가 소유한다
 //   machine.unattended   사람 없는 원격 인스턴스인지(참, 거짓, 기본 거짓). 참이면 capacity.worker_max 의 기본값이 DEFAULT_UNATTENDED_WORKER_MAX 이고,
-//                        코디네이터는 references/unattended.md 를 따른다. 설계: docs/features/instance-distribution/design.md 의 "원격 인스턴스 코디네이터(PR3)"
+//                        코디네이터는 references/unattended.md 를 따른다. 설계: docs/features/orch/instance-distribution/design.md 의 "원격 인스턴스 코디네이터(PR3)"
 //   machine.session_keep_days  orch 워크트리 대화 기록을 지우기 전 보관 일수(양의 안전한 정수, 기본 DEFAULT_SESSION_KEEP_DAYS). JSON false 면 지우지 않는다. 0 은 거절한다
 //   machine.disk_free_gb  홈 폴더 여유 알림 기준(GB, 1024^3, 0 이상의 유한한 수, 기본 DEFAULT_DISK_FREE_GB). 0 이면 여유가 음수가 될 수 없어 알림이 나가지 않는다. 음수와 JSON false 는 거절한다
 //

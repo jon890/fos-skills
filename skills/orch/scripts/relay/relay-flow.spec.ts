@@ -1,5 +1,5 @@
 // 사람 없는 원격 인스턴스(B)가 사용자 질문을 넘긴 맥(A)으로 보내고 답을 받아 worker 에게 전하는 흐름을 본다. 메시지는 가짜 orca 우편함으로만 오간다.
-// 스펙: docs/features/instance-distribution/spec.md 의 REQ12(보내기 전 검사), REQ21(맥 승인 카드와 답), REQ22(worker 전달), REQ23(보드 단계 표시).
+// 스펙: docs/features/orch/instance-distribution/spec.md 의 REQ12(보내기 전 검사), REQ21(맥 승인 카드와 답), REQ22(worker 전달), REQ23(보드 단계 표시).
 import assert from "node:assert/strict"
 import { readFileSync, writeFileSync } from "node:fs"
 import { describe, test } from "node:test"

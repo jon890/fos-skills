@@ -108,7 +108,7 @@ receipt 의 `blockedReason` 이 `agent-trust-workspace` 이면 실패가 아니�
 
 ## 띄우기 대기 목록
 
-`orch worker launch` 와 `orch worker resume` 은 맥이 바쁘거나, 맥 전체 worker 상한에 찼거나, worker 수를 늘린 뒤 2분이 지나지 않았으면 `LAUNCH-QUEUED <id> <이유>` 를 내고 끝난다. 이미 끝난 worker 의 자리를 채울 때는 2분을 기다리지 않는다. 맥 상태와 worker 상한은 [머신 설정](../../../docs/features/machine-load/design.md#머신-설정) 을 따른다.
+`orch worker launch` 와 `orch worker resume` 은 맥이 바쁘거나, 맥 전체 worker 상한에 찼거나, worker 수를 늘린 뒤 2분이 지나지 않았으면 `LAUNCH-QUEUED <id> <이유>` 를 내고 끝난다. 이미 끝난 worker 의 자리를 채울 때는 2분을 기다리지 않는다. 맥 상태와 worker 상한은 [머신 설정](../../../docs/features/orch/machine-load/design.md#머신-설정) 을 따른다.
 같은 보드 항목의 정리(finish)가 돌아 다음 단계가 아직 맞지 않을 때도 `LAUNCH-QUEUED` 로 기다린다. 정리가 끝나면 상주 루프가 그 요청을 다시 띄울지 본다. 자리를 차지하지는 않는다.
 
 `--terminal` 로 이미 집계된 로컬 에이전트에 후속 작업을 붙일 때는 같은 자리를 이어 쓴다. 이때 맥 상태와 worker 상한으로 새 자리를 기다리지 않는다.

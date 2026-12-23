@@ -48,7 +48,7 @@
 //              실측(2026-11-20, 모든 Run 의 terminal_missing 48행): dispatch 의 lastFailure 가 모두
 //              「The assigned worker terminal is no longer live after orchestration recovery.」 였고, Run 에는 stopReason lost 인 멈춤 보고가 왔다
 //              process_exited: 에이전트 프로세스가 스스로 끝나 닫힌 dispatch 다(Orca 의 「Agent process lost」).
-//              2026-12-06 에 오류로 보고 정리해, 다시 띄우기 전에 워크트리가 지워졌다(docs/features/machine-load/spec.md REQ10).
+//              2026-12-06 에 오류로 보고 정리해, 다시 띄우기 전에 워크트리가 지워졌다(docs/features/orch/machine-load/spec.md REQ10).
 //              행의 detail 만으로는 사람이나 코디네이터가 터미널을 닫은 것과 구분하지 못한다(실측 2026-11-20 74건 가운데 68건이
 //              「Terminal closed by operator request」). 그래서 heldDispatch 는 PR 이 MERGED 인 경로에서는 process_exited 를 남기지 않는다.
 //              보드도 머지 뒤 process_exited 를 done 으로 본다(core/board-workers.ts 의 exitedAfterMerge)

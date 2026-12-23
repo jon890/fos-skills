@@ -134,8 +134,8 @@ export function checkOrchCommands(md: string, table: CommandTable): Omit<Drift, 
   return out
 }
 
-// 4. docs/features/orch-events/flow.md 「이벤트 목록」 과 events.ts 의 EVENTS
-const EVENTS_DOC = "docs/features/orch-events/flow.md"
+// 4. docs/features/orch/orch-events/flow.md 「이벤트 목록」 과 events.ts 의 EVENTS
+const EVENTS_DOC = "docs/features/orch/orch-events/flow.md"
 
 export function eventSpecs(eventsTs: string): Map<string, boolean> {
   const block = eventsTs.slice(eventsTs.indexOf("export const EVENTS"))
@@ -209,7 +209,7 @@ export function checkPaths(md: string, bases: string[], exists: (path: string) =
 }
 
 // 7. 루트 README 의 절 뼈대. 처음 보는 사람이 핵심만 읽게 사용자가 정한 순서다(사용자 결정 2026-11-20).
-// 절을 더하거나 `###` 하위 절을 두면 상세가 README 로 돌아온 것이다. 상세는 docs/features/<기능>/flow.md, docs/contributing.md, 스킬 README 에 둔다.
+// 절을 더하거나 `###` 하위 절을 두면 상세가 README 로 돌아온 것이다. 상세는 docs/features/<영역>/<기능>/flow.md, docs/contributing.md, 스킬 README 에 둔다.
 // 뼈대를 바꾸는 것은 사용자 결정이라, 바꾸면 이 목록과 ../references/readability.md 를 함께 고친다
 export const README_OUTLINE = ["흐름", "스킬 목록", "설치와 갱신", "처음 써 보기", "화면", "기여"]
 
@@ -249,13 +249,14 @@ export function pathBases(doc: string, components: string[]): string[] {
   return components.includes(dir) ? ["", dir] : ["", ...components]
 }
 
-// 흐름 문서(docs/features/<기능>/flow.md). 목차인 docs/flow.md 에서 빠진 문서도 대조하게 폴더를 훑는다. 스펙과 설계는 그때의 기록이라 대조하지 않는다
+// 흐름 문서(docs/features/<영역>/<기능>/flow.md). 목차인 docs/flow.md 에서 빠진 문서도 대조하게 폴더를 훑는다. 스펙과 설계는 그때의 기록이라 대조하지 않는다
 export function flowDocs(root: string): string[] {
   const features = join(root, "docs/features")
   if (!existsSync(features)) return []
-  return readdirSync(features)
+  return readdirSync(features, { withFileTypes: true })
+    .filter((area) => area.isDirectory())
+    .flatMap((area) => readdirSync(join(features, area.name)).map((name) => `docs/features/${area.name}/${name}/flow.md`))
     .sort()
-    .map((name) => `docs/features/${name}/flow.md`)
     .filter((doc) => existsSync(join(root, doc)))
 }
 

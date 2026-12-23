@@ -14,7 +14,7 @@
 - `docs-consolidate`: 기능 문서를 맞추고 공통으로 뺄 규칙을 찾아요
 - `orch`: 위 단계를 worker 에게 맡기고 PR 머지와 정리까지 이어 가요
 
-단계마다 넘어가는 기준과 문서 배치는 [기능 개발 흐름](docs/features/feature-development/flow.md) 에 있어요.
+단계마다 넘어가는 기준과 문서 배치는 [기능 개발 흐름](docs/features/repo/feature-development/flow.md) 에 있어요.
 
 <details>
 <summary>그림의 Mermaid 원본</summary>

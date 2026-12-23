@@ -90,7 +90,7 @@ export function waitReasons(item) {
   ]
 }
 
-// 외부 대기. waitReasons 의 후보 줄 가운데 다른 사람의 답, 외부 회신, 배포를 기다리는 줄만 고른다(docs/features/coordinator-session-wrapup/design.md 「보고 자료」).
+// 외부 대기. waitReasons 의 후보 줄 가운데 다른 사람의 답, 외부 회신, 배포를 기다리는 줄만 고른다(docs/features/orch/coordinator-session-wrapup/design.md 「보고 자료」).
 //   - 사건 꼬리표나 사건 표시가 deploy, release 인 단계(배포 대기)
 //   - [wait: <조건>] 이나 [wait] 단계는 조건(없으면 본문)에 외부 낱말이 있을 때
 //   - 표시 없는 옛 줄은 기다림 낱말과 외부 낱말이 함께 적혔을 때

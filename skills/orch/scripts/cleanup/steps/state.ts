@@ -174,7 +174,7 @@ async function sweepHandoff(ctx: StepContext, state: StepState, now: number, han
   if (!directory(dir)) return
   const lookup = lookupOf(repo)
   const worktrees = new Set(state.listed.map(([worktree]) => basename(worktree)))
-  // 옮기지 않은 지식 파일이 있으면 from-workers/knowledge 를 남긴다(docs/features/knowledge-harvest/design.md 「지식 파일 거두기」)
+  // 옮기지 않은 지식 파일이 있으면 from-workers/knowledge 를 남긴다(docs/features/knowledge/knowledge-harvest/design.md 「지식 파일 거두기」)
   const { keep, warning } = harvestKeep(orchDir(repo))
   if (warning) log(warning)
   try {

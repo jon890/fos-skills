@@ -1,4 +1,4 @@
-// 배포 뒤 확인(docs/features/board-follow/design.md 「배포 뒤 확인」)의 루프 실행. 상주 루프의 보통 틱이 다음 단계 알림 바로 앞에서 부른다(loop/steps/step-checks.ts).
+// 배포 뒤 확인(docs/features/board/board-follow/design.md 「배포 뒤 확인」)의 루프 실행. 상주 루프의 보통 틱이 다음 단계 알림 바로 앞에서 부른다(loop/steps/step-checks.ts).
 // 명령 허용, 통과, 재시도 시간의 규칙은 core/step-check.ts 가 소유한다. 정의는 보드 항목의 checks 칸(board.ts 의 「배포 뒤 확인」)이다.
 //
 // 대상: 끝나지 않은 항목의 열린 단계에 붙은 정의. 끝난 항목은 할 일 끝내기 재시도만 하고 기록을 지키며 명령은 돌리지 않는다. 맡는 저장소는 사건 대기와 같다(lib/advance/wait-events.ts 의 itemOwners).

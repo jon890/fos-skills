@@ -1,5 +1,5 @@
 // orch init --apply 가 확인 파일의 변경만 설정에 반영하고 저장소 파일을 상태대로 다루는지 임시 저장소로 본다.
-// 스펙: docs/features/orch-onboarding/spec.md 의 REQ5, REQ6, REQ7 과 docs/features/common-rules-from-skill/spec.md 의 REQ7.
+// 스펙: docs/features/orch/orch-onboarding/spec.md 의 REQ5, REQ6, REQ7 과 docs/features/orch/common-rules-from-skill/spec.md 의 REQ7.
 import assert from "node:assert/strict"
 import { existsSync, writeFileSync } from "node:fs"
 import { join } from "node:path"

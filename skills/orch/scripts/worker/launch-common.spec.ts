@@ -1,5 +1,5 @@
 // 띄우기가 공통 규칙, 저장소 값, 고유 규칙을 합친 문서를 worker 에게 넘기는지 본다. orca, git, make-worktree 는 가짜다(tests/helpers/launch-worker-world.ts).
-// 스펙: docs/features/common-rules-from-skill/spec.md 의 REQ1, REQ2, REQ4, REQ8.
+// 스펙: docs/features/orch/common-rules-from-skill/spec.md 의 REQ1, REQ2, REQ4, REQ8.
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"

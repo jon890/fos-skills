@@ -3,7 +3,7 @@
 **일의 내용으로 행을 고르고, 그 행의 후보와 이유를 지시서에 적는다. `launch-worker` 는 이 조합을 기준으로 띄운다.**
 에이전트·모델·effort 가운데 하나라도 행의 후보와 다르면 `worker` 칸의 `outside` 에 이유를 적는다. 사용자가 지정한 경우도 같다. 사용 한도는 적지 않는다. 띄우기가 [한도 표](#사용-한도에-걸렸을-때)로 바꾸고 이유를 남긴다.
 줄의 형식은 [`spec-writing.md`](spec-writing.md) 의 「넣을 것」 이 소유한다. 명령 예시는 고른 값을 `$AGENT`, `$MODEL`, `$EFFORT` 변수로 받는다.
-선택 근거와 실측은 [evidence.md](../../../docs/features/orch-routing/evidence.md), 사용자 결정은 [worker 모델 선택 스펙](../../../docs/features/worker-model-choice/spec.md) 에 둔다.
+선택 근거와 실측은 [evidence.md](../../../docs/features/routing/orch-routing/evidence.md), 사용자 결정은 [worker 모델 선택 스펙](../../../docs/features/routing/worker-model-choice/spec.md) 에 둔다.
 
 <a id="기본-후보에서-뺀-모델"></a>
 
@@ -28,9 +28,9 @@
 | `security-review` | 공격 경로를 재현하는 보안 리뷰 | `claude` `claude-sonnet-5-6` `high` | Claude 만 고르고, 구현 모델보다 낮으면 [등급 표](#모델-등급)의 Claude 로 올린다 |
 
 - 행과 다른 조합을 쓸 이유가 있으면 `worker.outside: "<이유>"` 를 적는다. effort 를 바꾸거나 Opus high 이상, ultra 를 고르는 것도 같다. 화면 시안을 만드는 일은 `ui-design` 행이다.
-- 저장소 설정 `routing.pins` 는 행마다 조합 하나를 고정한다. 모델 인자를 생략한 신규 작업은 [하루 스냅샷](../../../docs/features/adaptive-routing/design.md#띄울-때의-추첨)의 비율로 추첨할 수 있다.
+- 저장소 설정 `routing.pins` 는 행마다 조합 하나를 고정한다. 모델 인자를 생략한 신규 작업은 [하루 스냅샷](../../../docs/features/routing/adaptive-routing/design.md#띄울-때의-추첨)의 비율로 추첨할 수 있다.
 - **결제와 잠금 경로의 일에는 Grok 을 고르지 않는다.** 결제 경로 작은 수정에서 Grok 이 잠금 순서 교착을 놓쳤다(2026-12-07).
-- **사용자 인터뷰와 스펙을 쓰는 `spec` 단계에는 Grok 을 고르지 않는다.** 목표와 먼 결정을 여러 번 묻고 위임받은 내용도 다시 물었다(사용자 결정 2026-12-17, [실측 기록](../../../docs/features/orch-routing/evidence.md#2026-12-17-grok-의-spec-단계-실측)).
+- **사용자 인터뷰와 스펙을 쓰는 `spec` 단계에는 Grok 을 고르지 않는다.** 목표와 먼 결정을 여러 번 묻고 위임받은 내용도 다시 물었다(사용자 결정 2026-12-17, [실측 기록](../../../docs/features/routing/orch-routing/evidence.md#2026-12-17-grok-의-spec-단계-실측)).
 - 원격 조회가 필요한 일은 `claude` 로 고르고 `worker.outside` 에 이유를 적는다.
 - 기본 effort 는 `기본` 이라고 적고 `--effort` 를 생략한다.
 
@@ -86,7 +86,7 @@ worker 가 저장소의 로컬 실제 검증 단계(실제 모델을 부르는 �
 | `gpt-6.3-astra` | Claude Fable 5.2, `grok` `grok-4.7` `high` | Claude Opus 5.6 |
 
 `orch worker relaunch` 에 조합을 직접 줄 때만 지시서의 `worker` 칸에 반영하고 `outside` 에 이유를 적는다.
-띄우기의 한도 확인과 대체 순서는 `scripts/lib/accounts/` 가 정하고 결과는 `LAUNCH-EFFECTIVE` 줄로 본다. 모델 사용 한도 회피의 근거는 [설계](../../../docs/features/exhausted-model-avoid/design.md)에 있다.
+띄우기의 한도 확인과 대체 순서는 `scripts/lib/accounts/` 가 정하고 결과는 `LAUNCH-EFFECTIVE` 줄로 본다. 모델 사용 한도 회피의 근거는 [설계](../../../docs/features/routing/exhausted-model-avoid/design.md)에 있다.
 
 - 기능 단계에 `spec` 이 있는 지시서는 한도 대체에서도 Claude 를 먼저, Grok 을 마지막에 본다. 결제나 잠금 낱말이 있는 지시서도 한도 때문이면 Grok 으로 대체하고 경고한다.
 - 한도로 바뀐 리뷰 제공자가 구현 제공자와 같으면 리뷰 요약에 `같은 제공자 리뷰(한도)` 를 붙인다.
@@ -107,11 +107,11 @@ Haiku, `luna`, `terra` 계열은 성능이 낮아 표와 비교 후보군에서 
 ### 같은 일 두 모델 비교
 
 **같은 계열의 새 세대가 아닌 새 모델은 같은 지시서를 지금 모델과 함께 맡겨 비교한 뒤, 사용자가 승인해야 이 표에 넣는다.**
-코디네이터가 [`model-compare.md`](model-compare.md) 의 절차대로 행마다 5건을 맡기고, 숨긴 리뷰와 세 머지 전 검사로 판단한다. 기록은 [evidence](../../../docs/features/orch-routing/evidence.md) 의 「같은 일 두 모델 비교」 절에 쌓는다.
+코디네이터가 [`model-compare.md`](model-compare.md) 의 절차대로 행마다 5건을 맡기고, 숨긴 리뷰와 세 머지 전 검사로 판단한다. 기록은 [evidence](../../../docs/features/routing/orch-routing/evidence.md) 의 「같은 일 두 모델 비교」 절에 쌓는다.
 
 ### 실측 기록
 
-PR 마다 토큰을 `<orch 루트>/state/routing-log.jsonl` 에 쌓는다. 기록 형식은 스펙 [「기록 항목」](../../../docs/features/orch-routing/spec.md) 을 따른다.
+PR 마다 토큰을 `<orch 루트>/state/routing-log.jsonl` 에 쌓는다. 기록 형식은 스펙 [「기록 항목」](../../../docs/features/routing/orch-routing/spec.md) 을 따른다.
 `orch routing report`, `tasks`, `recommend` 와 `orch dashboard` 로 본다(옵션은 각 `--help`). 비용은 [`model-prices.md`](model-prices.md) 의 단가표로 계산하고 단가가 바뀌면 그 표를 PR 로 고친다.
 기록이 한 행에 열 건 쌓이거나 한 달이 지나면 행별로 모아 이 표의 후보와 effort 를 다시 본다. 수치마다 측정일과 표본 수를 함께 적는다.
 

@@ -1,6 +1,6 @@
 // heavy 절(config.json)을 읽는다. slot/heavy-slot.ts 와 slot/remote-run.ts 가 쓴다. 값의 꼴은 키 정의 표(config-keys.ts 의 HEAVY)가 소유하고 검사표도 그 표를 쓴다.
 // local_only 는 원격 실행 대상이어도 맥에서만 돌릴 명령(macOS 전용 검사)의 정규식 목록이다(spec.md REQ12).
-// weights 는 { 정규식: 양의 정수 } 객체다. 맥 공용 대기열에서 그 명령이 쓰는 자리 수다(docs/features/machine-load/spec.md REQ15).
+// weights 는 { 정규식: 양의 정수 } 객체다. 맥 공용 대기열에서 그 명령이 쓰는 자리 수다(docs/features/orch/machine-load/spec.md REQ15).
 
 import { readKeys } from "./config-zone.ts"
 import type { Config } from "./config.ts"

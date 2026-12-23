@@ -262,7 +262,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     }
     report(existing)
     if (created) warn("설정 파일을 새로 만듦")
-    // 이슈 기능을 켜는 순간의 기능 항목은 기존 항목으로 남겨 자동으로 만들지 않는다(docs/features/issue-tracking/design.md 의 baseline)
+    // 이슈 기능을 켜는 순간의 기능 항목은 기존 항목으로 남겨 자동으로 만들지 않는다(docs/features/orch/issue-tracking/design.md 의 baseline)
     const issueChange = changes.find((change) => change.changed && within("issues.enabled", change.names.join(".")))
     if (issueChange) {
       const issues = await import("../lib/board/issues.ts")

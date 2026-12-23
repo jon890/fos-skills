@@ -1,4 +1,4 @@
-// 창이 Claude 를 띄운 폴더(시작 폴더)의 저장소를 보이는지 본다(docs/features/board-session-root/spec.md).
+// 창이 Claude 를 띄운 폴더(시작 폴더)의 저장소를 보이는지 본다(docs/features/board/board-session-root/spec.md).
 // 세션은 /a 에서 떴고 명령이 /b 로 cd 했다. $.session.root() 는 /a, $.session.cwd() 는 /b 다.
 import { test, expect } from "claude-code/testing"
 

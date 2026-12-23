@@ -1,7 +1,7 @@
 // 맥 사이 인계 테스트(handoff-*.spec.ts)가 함께 쓰는 준비 도구다. 두 맥의 저장소, GitHub 메모리 모델, 가짜 orca 로 board-handoff.ts 를 부른다.
 // 프로세스를 띄우지 않는다(사용자 결정 2026-12-14). 맥마다 환경 변수와 작업 폴더를 바꿔 끼운 채 명령의 main 을 이 프로세스에서 부른다.
 //   git    git 메모리 가짜(modules/testkit/git-memory.ts). 두 저장소의 origin 은 git@github.com:jon890/fos-skills.git 이고, 가짜가 같은 bare 저장소로 연결한다
-//          작업 파일은 임시 폴더의 실제 파일이다. 끼우는 자리는 docs/features/git-memory-fake/design.md 다
+//          작업 파일은 임시 폴더의 실제 파일이다. 끼우는 자리는 docs/features/repo/git-memory-fake/design.md 다
 //   GitHub 상태 파일의 메모리 모델(GITHUB_ISSUES_STATE, tests/fixtures/issues-github.ts)
 //   orca   ORCA 경로를 부르면 handoff-fake-orca.ts 의 fakeOrca 가 답한다. 두 맥이 우편함 파일을 함께 쓴다
 // 테스트가 46개로 늘어 한 파일이 4분 가까이 걸리자 파일을 나누며 이 파일로 뺐다.

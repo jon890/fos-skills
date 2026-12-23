@@ -1,5 +1,5 @@
 // git 메모리 가짜. 테스트가 git 프로세스를 띄우지 않게 git 의 인자(argv)를 받아 실제 git 과 같은 꼴의 결과를 낸다(사용자 결정 2026-12-14).
-// 끼우는 자리와 지원 범위의 설계는 docs/features/git-memory-fake/design.md 가 소유한다. 실제 git 과 같은 결과인지는
+// 끼우는 자리와 지원 범위의 설계는 docs/features/repo/git-memory-fake/design.md 가 소유한다. 실제 git 과 같은 결과인지는
 // tests/git-memory.spec.ts 가 실제 git 에서 한 번 기록한 고정 입력(tests/git-memory-contract.json)과 대조한다.
 //
 // 모델

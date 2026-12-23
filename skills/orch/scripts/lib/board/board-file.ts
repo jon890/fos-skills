@@ -14,7 +14,7 @@ import { mainCheckout } from "../git.ts"
 
 // orch 가 보드를 쓰는 입구. 보드 저장소의 transact 를 부르고, board.ts CLI 가 내던 글(stdout 의 결과 JSON 한 줄,
 // stderr 의 경고와 거절 글, 종료 코드 0/1)을 함께 돌려준다. 호출부가 사람에게 보이던 글과 종료 코드를 그대로 낼 수 있게 하려는 것이다.
-// 갈래는 글이 아니라 result.refusal.kind 로 나눈다(docs/features/board-store/design.md 「거절과 경고의 종류」).
+// 갈래는 글이 아니라 result.refusal.kind 로 나눈다(docs/features/board/board-store/design.md 「거절과 경고의 종류」).
 // stdout 은 동작마다 결과 값이 있으면 JSON 한 줄이다. 동작 하나면 CLI 와 같다.
 // 잠금 대기는 waitMs, 없으면 BOARD_LOCK_WAIT_MS(CLI 와 같은 환경 변수), 없으면 5초다.
 export type BoardWrite = { result: TxResult; code: number; stdout: string; stderr: string }

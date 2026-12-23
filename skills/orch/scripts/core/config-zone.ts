@@ -1,4 +1,4 @@
-// 설정 타입 구역. 명령은 readKeys 로 옮긴 절에서 자기가 읽는 키만, 기본값이 채워진 타입 값으로 받는다(docs/features/config-zone/design.md).
+// 설정 타입 구역. 명령은 readKeys 로 옮긴 절에서 자기가 읽는 키만, 기본값이 채워진 타입 값으로 받는다(docs/features/orch/config-zone/design.md).
 //
 // 규칙(스펙 DECISION3, DECISION7, DECISION9)
 //   - 절이 객체가 아니거나 절에 모르는 키가 있으면 ConfigError 다. 모르는 키는 이름 순 첫 키 하나만 알린다

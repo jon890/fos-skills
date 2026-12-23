@@ -1,6 +1,6 @@
 // orch 가 보드 저장소에 넘기는 보드 동작(BoardOp)을 만든다. 예전에는 core 의 함수가 board.ts 명령 인자를 만들었다.
 // 보드 저장소의 동작 타입과 단계 표시 파서를 쓰는 코드는 여기 둔다.
-// 설계: docs/features/board-store/design.md 「orch 호출부가 바뀌는 꼴」.
+// 설계: docs/features/board/board-store/design.md 「orch 호출부가 바뀌는 꼴」.
 import { linesRev, prRowsRev } from "../../../../../modules/work-board/item.ts"
 import { find, type AutoFlag, type BoardOp } from "../../../../../modules/work-board/ops.ts"
 import type { PurePlan } from "../../../../../modules/work-board/store.ts"

@@ -1909,7 +1909,7 @@ describe("짧은 출력", () => {
   })
 })
 
-// before-merge 핸들러가 종료 코드 11 로 base 합치기를 요청한다(docs/features/hook-update-branch/spec.md).
+// before-merge 핸들러가 종료 코드 11 로 base 합치기를 요청한다(docs/features/merge/hook-update-branch/spec.md).
 // codes 는 그 PR 의 호출마다 낼 종료 코드이고 다 쓰면 마지막 것을 되풀이한다. 11 을 낼 때는 base 가 움직인 것으로 _behind 를 1 로 둔다.
 // only 를 주면 그 PR 에만 codes 를 쓰고 다른 PR 은 0 이다. 호출마다 PR 번호를 calls 파일에 한 줄씩 적는다
 function updateHook(c: Ctx, codes: number[], opts: { only?: number; behind?: boolean } = {}): string {

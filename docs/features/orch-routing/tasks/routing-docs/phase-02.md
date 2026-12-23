@@ -12,7 +12,7 @@
 
 **요구사항**: REQ3
 
-**근거 문서**: `docs/features/orch-routing/spec.md`(DECISION3, DECISION10), `docs/features/orch-routing/design.md`, `docs/features/orch-routing/evidence.md` 표 2
+**근거 문서**: `docs/features/routing/orch-routing/spec.md`(DECISION3, DECISION10), `docs/features/routing/orch-routing/design.md`, `docs/features/routing/orch-routing/evidence.md` 표 2
 
 - 표지 규칙: 틀(`skills/orch/templates/spec-common.md`)의 `<!-- orch-rule: <이름> -->` 가 붙은 목록 항목을 `spec-lint` 가 저장소 사본과 비교한다(`skills/orch/scripts/spec-lint.ts` 머리 주석 「공통」). 표지 항목의 본문은 항목 머리 줄부터 들여쓴 줄까지다.
 - 기존 항목의 본문을 바꾸면 모든 저장소에 `공통` 경고가 난다. 이번에는 기존 항목(`ready-status`, `status-only`)을 바꾸지 않고 새 표지 항목 둘을 더해, 사본은 새 항목만 옮기면 되게 한다.

@@ -1,5 +1,5 @@
 // 세션 마무리(session-wrapup.ts)의 보고 묶음. 루프를 끌지 정하는 데는 쓰지 않고, 정리 뒤 상태를 다시 읽어 코디네이터가 보고에 옮길 줄만 만든다.
-// 원본을 읽기만 한다. 계약은 docs/features/coordinator-session-wrapup/design.md 의 「보고 자료」, 출력 형식은 docs/data-schema.md 의 「세션 마무리 출력」 이다.
+// 원본을 읽기만 한다. 계약은 docs/features/orch/coordinator-session-wrapup/design.md 의 「보고 자료」, 출력 형식은 docs/data-schema.md 의 「세션 마무리 출력」 이다.
 //
 //     보드 대기          보드 파일(lib/board/board-file.ts 의 boardPath)의 status 가 wait 인 항목의 id 와 제목. 보드 창과 같은 우선순위 차례다
 //     외부 대기          그 항목들의 대기 사유 가운데 외부 답, 회신, 배포를 기다리는 줄(extensions/work-board/hooks/wait-reasons.js 의 externalWaitReasons)
@@ -15,7 +15,7 @@
 //                        상태와 적은 쪽을 가리지 않는다. 첫 줄은 건수, 후보마다 `<주제> [<상태>] (<id>)`, 옮기지 않은 지식 파일마다
 //                        `옮기지 않은 지식 파일: <절대경로>`(lib/records/knowledge-harvest.ts 의 unmovedKnowledgeFilesOf), 끝에 출처 꼴 예와 적는 안내 줄이다.
 //                        옮김 기록을 읽지 못하면 그 자리에 `옮기지 않은 지식 파일: 확인 실패: <이유>` 한 줄이다.
-//                        설계는 docs/features/knowledge-harvest/design.md 의 「세션 마무리의 지식 점검 묶음」 이다
+//                        설계는 docs/features/knowledge/knowledge-harvest/design.md 의 「세션 마무리의 지식 점검 묶음」 이다
 //
 // 묶음마다 읽기에 실패하면 그 묶음만 `확인 실패: <이유>` 한 줄이고 failed 가 true 다. 보드 파일을 읽지 못하면 보드 대기와 외부 대기가 함께 실패한다.
 // 예외: 지식 점검 묶음은 읽기에 실패해도 failed 를 세우지 않는다. 건수 줄 자리에 `확인 실패: <이유>` 를 두고 안내 두 줄은 그대로 낸다.

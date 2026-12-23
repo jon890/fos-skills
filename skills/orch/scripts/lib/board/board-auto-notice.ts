@@ -1,4 +1,4 @@
-// 자동 반영 알림(docs/features/board-follow/design.md 「반영 알림」). 루프 보드 단계가 board-sync 뒤에 부른다(loop/steps/board.ts).
+// 자동 반영 알림(docs/features/board/board-follow/design.md 「반영 알림」). 루프 보드 단계가 board-sync 뒤에 부른다(loop/steps/board.ts).
 //
 // 보드 항목의 되돌리기 기록(auto-undo, board.ts 의 「자동 반영 기록」)마다 주 Run 에 한 번 알린다.
 // 기본 전송은 DIGEST 로 모은다(lib/coordinator/notice-digest.ts 의 DIGEST_KINDS). 반영이 맞는지는 사람이 보드에서 확인하고, 바로 깨울 일이 아니다.

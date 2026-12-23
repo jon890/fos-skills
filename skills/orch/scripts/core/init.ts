@@ -1,5 +1,5 @@
 // orch init 의 판정. 근거 값(lib/setup/init-evidence.ts 가 모은다)으로 제안을 만들고, 확인 파일을 검사해 적용할 변경을 정한다.
-// 파일과 프로세스를 다루지 않는다. 설계는 docs/features/orch-onboarding/design.md 의 「저장소 조사와 적용」 과 「실패와 일관성」 이다.
+// 파일과 프로세스를 다루지 않는다. 설계는 docs/features/orch/orch-onboarding/design.md 의 「저장소 조사와 적용」 과 「실패와 일관성」 이다.
 //
 // 필수 확인값은 기준 브랜치, 필수 CI 체크, 검증 명령 셋이다. 상태는 넷이다.
 //   ready   제안이 하나다. choice proposed 로 받을 수 있다

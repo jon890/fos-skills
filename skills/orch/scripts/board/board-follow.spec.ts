@@ -530,7 +530,7 @@ test("기술 설계 절 바로 뒤의 다른 절만 지운 PR 은 기술 설계�
   assert.deepEqual(s.tick(), ["BOARD-FOLLOW feat PR #181 skip", "BOARD-FOLLOW-DONE 0"])
 })
 
-// 여기부터 PR 줄(docs/features/board-feature-pr-rows 의 REQ2, REQ8). 다른 세션에서 머지한 설계 PR 의 PR 나눔 표를 머지 커밋에서 읽는다
+// 여기부터 PR 줄(docs/features/board/board-feature-pr-rows 의 REQ2, REQ8). 다른 세션에서 머지한 설계 PR 의 PR 나눔 표를 머지 커밋에서 읽는다
 const ROW_SPEC = ["# 기능", "", "## 요구사항과 인수 조건", "", "| ID | 요구사항 | 인수 조건 |", "| --- | --- | --- |", "| REQ1 | 저장 | 저장된다 |", "| REQ2 | 화면 | 보인다 |", ""].join("\n")
 const rowDesign = (...rows: string[]) => ["# 설계", "", "## PR 나눔", "", "| 번호 | 이름 | 맡는 요구사항 | 앞 PR |", "| --- | --- | --- | --- |", ...rows, ""].join("\n")
 type RowOf = { id: string; number: number | null; was?: number; name: string; status: string; prs: { number: number }[] }

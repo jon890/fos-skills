@@ -1,4 +1,4 @@
-// 끊긴 worker 의 워크트리에 남은 부모 없는 프로세스 찾기다(docs/features/machine-load/spec.md REQ9).
+// 끊긴 worker 의 워크트리에 남은 부모 없는 프로세스 찾기다(docs/features/orch/machine-load/spec.md REQ9).
 // 사용처: lib/worker/lost-workers.ts 가 WORKER-LOST 알림에 PID, 명령줄, `kill <pid>` 를 붙인다. 루프는 끄지 않는다.
 //
 // 찾는 법(설계의 "남은 프로세스 알림(PR3)"):

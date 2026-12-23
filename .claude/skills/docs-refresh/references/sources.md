@@ -12,7 +12,7 @@
 | 절 이름과 순서 | 사용자가 정한 뼈대([`readability.md`](readability.md)) | 자동(`checkReadmeOutline`) |
 | 「스킬 목록」 표의 행 | `.claude-plugin/plugin.json` 의 `skills` | 자동(`checkSkillList`) |
 | 「스킬 목록」 표의 「언제 쓰나」 | 각 스킬 `SKILL.md` 의 목표 줄과 `description` | 의미 |
-| 「설치와 갱신」 의 명령 | `.claude-plugin/marketplace.json`, `docs/features/plugin-install/flow.md` 「설치」 | 의미 |
+| 「설치와 갱신」 의 명령 | `.claude-plugin/marketplace.json`, `docs/features/repo/plugin-install/flow.md` 「설치」 | 의미 |
 | 「기여」 의 명령 | `docs/contributing.md` 「준비」, 「테스트」, 「PR」 | 의미 |
 | 문서 안의 `orch <묶음> <동작>` | `skills/orch/scripts/lib/commands.ts` 의 명령 표 | 자동(`checkOrchCommands`) |
 
@@ -29,13 +29,13 @@
 
 | 문서와 자리 | 원본 | 대조 |
 | --- | --- | --- |
-| `docs/features/orch-events/flow.md` 「이벤트 목록」 의 이벤트와 「거부」 칸 | `skills/orch/scripts/lib/coordinator/events.ts` 의 `EVENTS` | 자동(`checkEvents`) |
-| `docs/features/orch-events/flow.md` 「이벤트 목록」 의 `내는 명령` 칸 | `skills/orch/references/hooks.md` 「이벤트 고르기」 표, 각 명령의 `fire(` 호출 | 의미 |
-| `docs/flow.md` 의 표 | `docs/features/*/flow.md` 파일 목록과 각 문서의 첫 문단 | 의미 |
-| `docs/features/merge-readiness/flow.md` | `skills/orch/scripts/core/merge-readiness.ts` 의 조건 표, `skills/orch/scripts/loop/steps/auto-merge.ts` 머리 주석 | 의미 |
-| `docs/features/last-pr/flow.md` | `skills/orch/scripts/lib/pr/last-pr.ts`, `skills/orch/scripts/queue/finish-pr.ts` 머리 주석 | 의미 |
-| `docs/features/migration-reserve/flow.md` | `skills/orch/scripts/queue/reserve-migration.ts` 머리 주석 | 의미 |
-| `docs/features/plugin-install/flow.md` 「설치」, 「갱신」 | `scripts/repo-checks/test-plugin-install.ts`, `.claude-plugin/marketplace.json` | 의미 |
+| `docs/features/orch/orch-events/flow.md` 「이벤트 목록」 의 이벤트와 「거부」 칸 | `skills/orch/scripts/lib/coordinator/events.ts` 의 `EVENTS` | 자동(`checkEvents`) |
+| `docs/features/orch/orch-events/flow.md` 「이벤트 목록」 의 `내는 명령` 칸 | `skills/orch/references/hooks.md` 「이벤트 고르기」 표, 각 명령의 `fire(` 호출 | 의미 |
+| `docs/flow.md` 의 표 | `docs/features/*/*/flow.md` 파일 목록과 각 문서의 첫 문단 | 의미 |
+| `docs/features/merge/merge-readiness/flow.md` | `skills/orch/scripts/core/merge-readiness.ts` 의 조건 표, `skills/orch/scripts/loop/steps/auto-merge.ts` 머리 주석 | 의미 |
+| `docs/features/merge/last-pr/flow.md` | `skills/orch/scripts/lib/pr/last-pr.ts`, `skills/orch/scripts/queue/finish-pr.ts` 머리 주석 | 의미 |
+| `docs/features/merge/migration-reserve/flow.md` | `skills/orch/scripts/queue/reserve-migration.ts` 머리 주석 | 의미 |
+| `docs/features/repo/plugin-install/flow.md` 「설치」, 「갱신」 | `scripts/repo-checks/test-plugin-install.ts`, `.claude-plugin/marketplace.json` | 의미 |
 | `docs/code-architecture.md` 「디렉터리 배치」, 「모듈 책임」 의 경로 | 저장소의 실제 폴더와 파일 | 자동(`checkPaths`) |
 | `docs/code-architecture.md` 「매니페스트」 의 JSON | `.claude-plugin/marketplace.json` | 의미 |
 | `docs/data-schema.md` 「공통 필드와 이벤트별 필드」 | `skills/orch/scripts/lib/coordinator/events.ts` 머리 주석 | 의미 |

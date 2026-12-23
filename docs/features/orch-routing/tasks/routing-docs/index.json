@@ -21,8 +21,8 @@
   ],
   "status": "pending",
   "created_at": "2026-11-05",
-  "spec": "docs/features/orch-routing/spec.md",
-  "design": "docs/features/orch-routing/design.md",
+  "spec": "docs/features/routing/orch-routing/spec.md",
+  "design": "docs/features/routing/orch-routing/design.md",
   "verification_plan": "phase-02.md",
   "requirements": [
     "REQ2",

@@ -3,7 +3,7 @@
 - **status**: `accepted`
 - **decision-type**: `architecture`
 - **areas**: `operations`
-- **현재 규칙의 원본**: [기능 스펙](../features/orch-main-coordinator/spec.md)의 REQ1~REQ13, [기술 설계](../features/orch-main-coordinator/design.md), `skills/orch/scripts/loop/lifecycle.ts` 와 `skills/orch/scripts/loop/takeover.ts` 머리 주석
+- **현재 규칙의 원본**: [기능 스펙](../features/orch/orch-main-coordinator/spec.md)의 REQ1~REQ13, [기술 설계](../features/orch/orch-main-coordinator/design.md), `skills/orch/scripts/loop/lifecycle.ts` 와 `skills/orch/scripts/loop/takeover.ts` 머리 주석
 - **결정**: 저장소의 메인은 그 저장소 루프에 등록된 Run 가운데 코디네이터 터미널에서 에이전트가 실행 중인 첫 Run 이다. 메인이 있으면 다른 Run 은 루프에 등록하지 않고 `orch request send` 로 메인에게 일을 요청한다.
   메인이 없으면 `orch loop start` 를 부른 세션이 넘겨받는다. 도는 루프를 멈추고 자기 명의로 다시 띄우며, 앞 Run 의 그 저장소 worker 를 자기 Run 으로 옮긴다. 메인이 살아 있어도 사용자 확인을 받은 명시적 넘겨받기는 허용한다.
   요청 기록과 요청 번호는 받는 저장소가 소유한다.

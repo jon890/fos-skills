@@ -3,13 +3,13 @@
 - **status**: `accepted`
 - **decision-type**: `architecture`
 - **areas**: `quality, operations`
-- **현재 규칙의 원본**: [저장소 실행 규칙](../code-architecture.md#저장소-실행-규칙), [`scripts/repo-checks/runtime-policy.json`](../../scripts/repo-checks/runtime-policy.json), 이행 순서는 [node-runtime 스펙](../features/node-runtime/spec.md)
+- **현재 규칙의 원본**: [저장소 실행 규칙](../code-architecture.md#저장소-실행-규칙), [`scripts/repo-checks/runtime-policy.json`](../../scripts/repo-checks/runtime-policy.json), 이행 순서는 [node-runtime 스펙](../features/repo/node-runtime/spec.md)
 - **결정**: 저장소의 스크립트, 검사기, git 훅, 테스트는 TypeScript 로 쓰고 Node 24 의 타입 제거로 바로 실행한다. Python 과 셸 파일을 두지 않는다.
   JS 는 타입 제거가 미치지 않는 진입에만 쓴다. 확장자 없는 git 훅과 실행기, 옛 이름 진입, 이미 있는 work-board hooks 모듈이 여기 해당한다.
   스킬과 도구는 자기 폴더와 Node 내장 모듈만 import 한다. 사용자 결정 2026-11-04, 2026-11-05.
   [ADR-040](040-orch-typescript-runtime.md) 과 [ADR-011](011-node-24-minimum.md) 이 orch 와 work-board 에 정한 언어와 Node 버전을 저장소 전체로 넓힌다.
 - **대체된 부분**: 「Node 내장 모듈만 import 한다」 와 「npm 의존을 두지 않는다」 는 orch 에 한해 [ADR-030](030-plugin-npm-dependencies.md) 이 바꿨다.
-  「자기 폴더만 import 한다」 는 팀 저장소로 내보내는 스킬과 `machine-cleanup` 에만 남는다. 그 밖의 플러그인 스킬은 `modules/` 를 바로 import 한다([node-runtime 설계](../features/node-runtime/design.md) DECISION14).
+  「자기 폴더만 import 한다」 는 팀 저장소로 내보내는 스킬과 `machine-cleanup` 에만 남는다. 그 밖의 플러그인 스킬은 `modules/` 를 바로 import 한다([node-runtime 설계](../features/repo/node-runtime/design.md) DECISION14).
 - **맥락**: orch, work-board, inbox 를 옮긴 뒤에도 다른 스킬과 저장소 관리 명령에 Python 124개 파일(약 2만 3천 줄)과 셸 16개가 남았다(2026-11-05 실측).
   두 언어가 같은 꼴의 helper(옵션 줄임 처리, JSON 출력 꼴, 셸 인용)를 따로 두었고, 테스트도 `node --test` 와 `unittest` 두 벌로 돌았다.
   사용자는 한 언어로 유지보수, 테스트와 실행 속도, python3 가 없는 환경 지원을 얻으려 했다(스펙 DECISION1).
@@ -26,4 +26,4 @@
   - 감당할 것: 공용 helper 의 복사본을 원본과 맞춰 두어야 한다.
   - 감당할 것: 이행하는 동안 팀 저장소의 사본은 옛 Python 에 머물러 원본과 어긋난다.
   - 감당할 것: Node 24 미만에서는 명령이 안내 없이 실패한다.
-- **적용 범위**: 규칙은 [`../code-architecture.md`](../code-architecture.md) 「저장소 실행 규칙」, 남은 파일과 허용 진입은 `scripts/repo-checks/runtime-policy.json`, 이행 순서는 `docs/features/node-runtime/spec.md` 가 소유한다.
+- **적용 범위**: 규칙은 [`../code-architecture.md`](../code-architecture.md) 「저장소 실행 규칙」, 남은 파일과 허용 진입은 `scripts/repo-checks/runtime-policy.json`, 이행 순서는 `docs/features/repo/node-runtime/spec.md` 가 소유한다.

@@ -1,5 +1,5 @@
 // 진입 스크립트가 명령 묶음과 같은 폴더(scripts/<묶음>/)에 있고, 저장소 안에 옛 배치(scripts/<파일>.ts)를 가리키는 경로가 남지 않는지 본다.
-// 스펙: docs/features/orch-cli/spec.md 의 REQ9, DECISION6. 다른 저장소의 직접 경로 호출은 doctor 의 DIRECT-PATH 가 본다.
+// 스펙: docs/features/orch/orch-cli/spec.md 의 REQ9, DECISION6. 다른 저장소의 직접 경로 호출은 doctor 의 DIRECT-PATH 가 본다.
 //
 // 기록 문서(ADR, 기능 문서, 변경 이력과 조각)는 그때의 배치를 적은 것이라 보지 않는다. tests/ 아래 파일과 스크립트 옆 *.spec.ts 는 옛 경로를 판정하는 입력을 갖고 있어 보지 않는다.
 // 절 참조 검사는 ADR 의 「적용 범위」 줄도 본다. 이 줄은 현재 규칙의 원본을 가리킨다.

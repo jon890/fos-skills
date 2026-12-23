@@ -1,5 +1,5 @@
 // 머지된 설계 PR 의 「PR 나눔」 표를 머지 커밋에서 읽는다. 보드 맞추기, PR 마무리, 다른 세션 PR 연결이 함께 쓴다.
-// 계약은 docs/features/board-feature-pr-rows/design.md 의 「머지 반영」 이 소유한다.
+// 계약은 docs/features/board/board-feature-pr-rows/design.md 의 「머지 반영」 이 소유한다.
 //   - 표는 작업 폴더가 아니라 머지 커밋의 문서에서 읽는다. 세 경로가 같은 PR 에서 같은 표를 얻는다
 //   - 설계 문서(<기능>/design.md)가 없으면 스펙(<기능>/spec.md)의 `## 기술 설계` 절 아래 `### PR 나눔` 을 읽는다
 //   - 결과: valid(표의 줄), absent(정상으로 읽었는데 표가 없다), invalid(표가 깨졌다), unreadable(머지 커밋이나 문서를 읽지 못했다)

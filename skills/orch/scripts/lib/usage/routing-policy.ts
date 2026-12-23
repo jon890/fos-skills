@@ -1,5 +1,5 @@
 // 하루 재계산이 저장할 배정 비율과 기본 후보 변경.
-// 계약은 docs/features/adaptive-routing/design.md 의 「배정 비율」과 「기본 후보」다.
+// 계약은 docs/features/routing/adaptive-routing/design.md 의 「배정 비율」과 「기본 후보」다.
 // 순위 식은 core/routing-score.ts 가 소유한다. 이 파일은 순위 결과를 다시 해석하지 않는다.
 //
 // 스냅샷: 머신 폴더의 routing-policy.json. git 에 두지 않는다.

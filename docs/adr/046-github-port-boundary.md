@@ -3,9 +3,9 @@
 - **status**: `accepted`
 - **decision-type**: `architecture`
 - **areas**: `operations`
-- **현재 규칙의 원본**: [GitHub 포트 기술 설계](../features/github-port/design.md#책임과-경계), 구현 뒤에는 `skills/orch/scripts/lib/github/port.ts` 의 파일 맨 위 설명.
+- **현재 규칙의 원본**: [GitHub 포트 기술 설계](../features/orch/github-port/design.md#책임과-경계), 구현 뒤에는 `skills/orch/scripts/lib/github/port.ts` 의 파일 맨 위 설명.
 - **결정**: orch 의 머지 전 검사, 머지 큐, 상주 루프와 정리, 이슈와 분배는 PR, PR 체크, 이슈, 판단에 쓰는 저장소 사실을 GitHub 포트 하나로 읽고 쓴다. 포트에는 실제 gh 구현과 메모리 모델이 있다. 실제 gh 구현은 메서드마다 옮기기 전과 같은 인자로 `lib/github/gh.ts` 의 `gh()` 를 부르고, 응답 캐시, 호출 예산, 틱 건너뛰기, API 한도 예외, 호스트 고르기는 그 아래 한 벌에 그대로 둔다. 테스트는 메모리 모델로 GitHub 상태를 꾸미고 명령을 같은 프로세스에서 부른다.
-  사용자 결정 2026-12-13([스펙](../features/github-port/spec.md) DECISION1 ~ DECISION6, DECISION11).
+  사용자 결정 2026-12-13([스펙](../features/orch/github-port/spec.md) DECISION1 ~ DECISION6, DECISION11).
 - **맥락**: orch 는 60여 개 파일이 gh 명령줄을 직접 만들고, 테스트는 받은 인자의 부분 문자열로 응답을 고르는 가짜 gh 실행 파일로 GitHub 를 흉내 냈다. gh 명령줄을 바꾸면 가짜도 고쳐야 했고, 분배 테스트 한 파일이 가짜 gh 를 373번 띄웠다(스펙 DECISION1). 한편 상주 루프가 몇 분마다 돌아 호출 수가 늘면 API 한도에 바로 이르므로, 캐시와 호출 예산은 그대로 지켜야 했다(스펙 DECISION4). 운영 처리는 모두 `gh()` 아래에서 인자를 보고 동작한다(설계 "설계 단계 실측").
 - **대안 기각**:
   - 포트 위에 캐시와 재시도를 새로 둔다: 운영 처리가 두 벌이 되고, 캐시 열쇠가 바뀌어 갱신 전 루프와 새 명령이 같은 캐시를 나눠 쓰지 못한다.

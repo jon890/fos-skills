@@ -46,7 +46,7 @@ worker 가 맡은 기능 단계는 `N. 기능 <단계>` 번호 줄이다. 머지
 
 ### PR 줄
 
-설계 문서에 "PR 나눔" 표가 있는 기능 항목은 구현 이후를 PR 줄로 보인다. 계약의 원본은 [PR 줄 스펙](../../../docs/features/board-feature-pr-rows/spec.md)과 [설계](../../../docs/features/board-feature-pr-rows/design.md)다.
+설계 문서에 "PR 나눔" 표가 있는 기능 항목은 구현 이후를 PR 줄로 보인다. 계약의 원본은 [PR 줄 스펙](../../../docs/features/board/board-feature-pr-rows/spec.md)과 [설계](../../../docs/features/board/board-feature-pr-rows/design.md)다.
 
 - 줄은 설계 PR 머지 때 표에서 생긴다. 표가 없으면 `기능 implementation 1/1` 단계 줄이다. 진행 상태는 루프가 쓴다.
 - 코디네이터는 진행 문구, 기다림, 잘못 붙은 PR 을 `orch board pr-row` 로만 고친다. PR 줄의 진행을 일반 단계 줄에 적지 않는다.

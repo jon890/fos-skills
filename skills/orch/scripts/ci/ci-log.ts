@@ -1,5 +1,5 @@
 // 실패한 CI job 의 로그를 실행이 끝나기 전에도 받아 실패 줄만 보이고, 주 checkout 에서는 실패 job 을 다시 돌린다.
-// 계약은 docs/features/orch-ci-log/spec.md, 동작과 출력 줄은 design.md 의 「인터페이스와 데이터」 와 「실패와 일관성」 이다.
+// 계약은 docs/features/merge/orch-ci-log/spec.md, 동작과 출력 줄은 design.md 의 「인터페이스와 데이터」 와 「실패와 일관성」 이다.
 // 순수 함수(인자 풀기, 로그 정리, 줄 고르기, 롤업 나누기)는 core/ci-log.ts 에 있다.
 //
 // 사용법:

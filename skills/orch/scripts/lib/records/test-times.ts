@@ -1,5 +1,5 @@
 // 테스트 시간 기록 파일 읽기와 쓰기, CI 기록 모으기, 보드 항목과 알림이다. 해석과 판단은 core/test-times.ts 가 소유한다.
-// 스펙: docs/features/test-speed/spec.md 의 REQ1 부터 REQ3, REQ10. 설계: docs/features/test-speed/design.md.
+// 스펙: docs/features/repo/test-speed/spec.md 의 REQ1 부터 REQ3, REQ10. 설계: docs/features/repo/test-speed/design.md.
 //
 // 파일(<orch 루트>/state 아래)
 //   test-times.jsonl          기록 줄. 한 줄이 실행 하나다. 꼴은 core/test-times.ts 머리 주석의 「기록 줄」

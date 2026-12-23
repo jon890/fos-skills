@@ -1,4 +1,4 @@
-// 단가표(references/model-prices.md) 판독과 비용 계산(core/task-cost.ts). 계약은 docs/features/smart-routing/design.md 의 「단가표」 다.
+// 단가표(references/model-prices.md) 판독과 비용 계산(core/task-cost.ts). 계약은 docs/features/routing/smart-routing/design.md 의 「단가표」 다.
 import assert from "node:assert/strict"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"

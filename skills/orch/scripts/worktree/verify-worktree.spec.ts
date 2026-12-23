@@ -1,5 +1,5 @@
 // worktree/verify-worktree.ts(orch worktree verify-add, verify-remove)의 main 을 같은 프로세스에서 부르고, git 은 공용 메모리 가짜로 답한다.
-// 스펙: docs/features/verify-worktree/spec.md 의 REQ1, REQ2.
+// 스펙: docs/features/repo/verify-worktree/spec.md 의 REQ1, REQ2.
 //
 // 가짜 git 은 modules/testkit/git-memory.ts 의 MemoryGit 이다. 워크트리를 만들면 폴더와 `.git` 파일을 실제로 만들고, 지우면 폴더를 지운다.
 // git 이 아닌 명령은 거절로 남아 spawned 에 쌓인다.

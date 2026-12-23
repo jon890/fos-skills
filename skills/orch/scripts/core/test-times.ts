@@ -1,5 +1,5 @@
 // 테스트 시간 기록의 해석과 판단이다. 파일과 네트워크를 만지지 않는다. 읽기, 쓰기, CI 조회와 보드 반영은 lib/records/test-times.ts 가 맡는다.
-// 스펙: docs/features/test-speed/spec.md 의 REQ1 부터 REQ4, REQ9, REQ10. 설계: docs/features/test-speed/design.md 「기록 줄」, 「판단」.
+// 스펙: docs/features/repo/test-speed/spec.md 의 REQ1 부터 REQ4, REQ9, REQ10. 설계: docs/features/repo/test-speed/design.md 「기록 줄」, 「판단」.
 //
 // 결과 파일
 //   run-tests  scripts/run-tests.ts 의 summary.txt. `통과 <이름> <초>s`, `실패 <이름> <초>s (<이유>) …` 줄과 끝 줄

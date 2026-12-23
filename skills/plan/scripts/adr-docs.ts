@@ -4,7 +4,7 @@
 // 왜 필요한가:
 //   같은 규칙을 저장소 스크립트, docs-audit, plan 이 따로 갖고 조금씩 다르게 판정했다. 이 파일 하나가 규칙의
 //   원본이다. spec, technical-design, review-fix, docs-audit 가 작성 단계에서 부르고, 저장소 CI 에 사본을 두지 않는다
-//   (docs/features/docs-check-ownership/spec.md DECISION1, DECISION5).
+//   (docs/features/repo/docs-check-ownership/spec.md DECISION1, DECISION5).
 //
 // 사용법 (cwd: 대상 저장소 안. 루트는 git rev-parse --show-toplevel 로 찾는다)
 //   node adr-docs.ts check [--adr-dir GLOB]... [--archive-dir-name NAME] [--flat] [--index generated|ids] [--changed-since REF] [--scope PATH] [--docs-audit]

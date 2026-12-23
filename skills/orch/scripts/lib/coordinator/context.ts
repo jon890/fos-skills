@@ -1,5 +1,5 @@
 // 새 꼴 명령의 문맥 기본값. 명령 표(commands.ts)의 context 칸에 든 인자를 사용자가 주지 않았으면 「명시 > 문맥 > 설정」 순서로 채운다.
-// 진입점(bin/orch.ts)만 부른다. 옛 꼴은 문맥을 읽지 않는다(스펙 DECISION18). 계약은 docs/features/orch-cli/design.md 의 「문맥 풀기」 다.
+// 진입점(bin/orch.ts)만 부른다. 옛 꼴은 문맥을 읽지 않는다(스펙 DECISION18). 계약은 docs/features/orch/orch-cli/design.md 의 「문맥 풀기」 다.
 //
 // 출처:
 //     repo       작업 폴더가 git 저장소 안이면 그 주 checkout(mainCheckout). 밖이면 채우지 않는다

@@ -1,7 +1,7 @@
 # orch 처음 쓰기와 온보딩
 
 코디네이터가 저장소에서 orch 를 처음 쓰거나, 기존 설정을 지금 기본값에 맞춰 다시 볼 때 따르는 절차다.
-판정 규칙은 `scripts/core/init.ts`, 쓰기 규칙은 `scripts/lib/setup/init-apply.ts` 머리 주석이 소유한다. 기능의 결정은 `docs/features/orch-onboarding/spec.md` 다.
+판정 규칙은 `scripts/core/init.ts`, 쓰기 규칙은 `scripts/lib/setup/init-apply.ts` 머리 주석이 소유한다. 기능의 결정은 `docs/features/orch/orch-onboarding/spec.md` 다.
 
 ## 절차
 

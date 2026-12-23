@@ -1,5 +1,5 @@
 // core/test-times.ts 의 결과 파일 해석, 판단, 상위 목록, 설정 읽기를 고정 입력으로 본다.
-// 스펙: docs/features/test-speed/spec.md 의 REQ2, REQ4, REQ9, DECISION3, DECISION13, DECISION18.
+// 스펙: docs/features/repo/test-speed/spec.md 의 REQ2, REQ4, REQ9, DECISION3, DECISION13, DECISION18.
 
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"

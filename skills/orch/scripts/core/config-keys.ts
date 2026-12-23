@@ -1,4 +1,4 @@
-// 설정 키 정의 표. 옮긴 절의 키마다 값 꼴, null 처리, 기본값, 설명을 한 곳에 둔다(ADR-045, docs/features/config-zone/design.md).
+// 설정 키 정의 표. 옮긴 절의 키마다 값 꼴, null 처리, 기본값, 설명을 한 곳에 둔다(ADR-045, docs/features/orch/config-zone/design.md).
 //
 // 이 표가 원본이고 나머지는 여기서 만든다.
 //   - 명령은 core/config-zone.ts 의 readKeys 로 자기가 읽는 키만 받는다. 생략한 키에는 이 표의 기본값이 채워진다
@@ -302,7 +302,7 @@ export const FEEDBACK = {
   reviewer: optional(anything, "판정자를 정하지 않는다", "스킬 개선 후보의 판정을 맡는 이름"),
 } as const satisfies SectionKeys
 
-// 공통 지시서의 값 이름과 틀의 칸(docs/features/common-rules-from-skill/design.md 의 「저장소 값」). 기본값은 lib/spec/common-document.ts 가 채운다
+// 공통 지시서의 값 이름과 틀의 칸(docs/features/orch/common-rules-from-skill/design.md 의 「저장소 값」). 기본값은 lib/spec/common-document.ts 가 채운다
 export const COMMON_VALUES = {
   verify_command: "VERIFY_CMD",
   format_command: "FORMAT_CMD",
@@ -374,7 +374,7 @@ export const KNOWLEDGE = {
   ),
   search_timeout_sec: valued(orAbsent(positiveInt), DEFAULT_KNOWLEDGE_SEARCH_TIMEOUT_SEC, "겹침 검색 한 번의 시간 한도(초)"),
   stale_days: valued(orAbsent(positiveInt), DEFAULT_KNOWLEDGE_STALE_DAYS, "겹침 검색에 걸린 쪽의 마지막 확인이 이 날수보다 오래면 묶음 단계가 고침 후보를 만든다"),
-  // 공개 지식 저장소(docs/features/knowledge-public-repo/design.md). 받는 쪽 허용 목록과 검색 원격은 송신 목적지 repo 와 따로 읽는다
+  // 공개 지식 저장소(docs/features/knowledge/knowledge-public-repo/design.md). 받는 쪽 허용 목록과 검색 원격은 송신 목적지 repo 와 따로 읽는다
   public_sources: optional(
     orAbsent(nonEmptyStringList),
     "공개 층 요청을 받지 않는다",
@@ -394,7 +394,7 @@ export const ROUTING = {
   usage_boost: legacy("읽지 않는 옛 키다. 지운다"),
 } as const satisfies SectionKeys
 
-// 표 밖 읽기: lib/board/issues.ts 의 issuesConfig 는 설정 오류면 꺼짐으로 보고 절의 모르는 키를 보지 않는다(docs/features/issue-tracking/design.md 의 "저장소 설정")
+// 표 밖 읽기: lib/board/issues.ts 의 issuesConfig 는 설정 오류면 꺼짐으로 보고 절의 모르는 키를 보지 않는다(docs/features/orch/issue-tracking/design.md 의 "저장소 설정")
 export const ISSUES = {
   enabled: valued(anything, false as unknown, "true 면 이 저장소의 새 보드 항목 중 scope 가 정한 항목에 GitHub 이슈를 만든다"),
   scope: valued(anything, "feature" as unknown, "이슈를 자동으로 만드는 범위. feature 는 기능 항목, all 은 모든 새 작업 항목"),
@@ -402,7 +402,7 @@ export const ISSUES = {
   project: optional(anything, "Project 에 넣지 않는다", "새 이슈를 넣을 GitHub Project. <owner>/<번호>"),
 } as const satisfies SectionKeys
 
-// 표 밖 읽기: core/distribute.ts 의 repoDistribute 는 던지지 않고 문제 목록을 돌려준다(docs/features/instance-distribution/design.md 의 「분배 설정」).
+// 표 밖 읽기: core/distribute.ts 의 repoDistribute 는 던지지 않고 문제 목록을 돌려준다(docs/features/orch/instance-distribution/design.md 의 「분배 설정」).
 // 인스턴스의 상한과 대기 시간은 머신 설정이 둔다
 export const DISTRIBUTE = {
   enabled: valued(anything, false as unknown, "true 면 이 맥에서 오래 기다린 기능을 다른 인스턴스로 넘긴다"),

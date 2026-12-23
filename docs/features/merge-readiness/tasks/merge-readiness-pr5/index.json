@@ -16,8 +16,8 @@
   ],
   "status": "pending",
   "created_at": "2026-11-26",
-  "spec": "docs/features/merge-readiness/spec.md",
-  "design": "docs/features/merge-readiness/technical-design.md",
+  "spec": "docs/features/merge/merge-readiness/spec.md",
+  "design": "docs/features/merge/merge-readiness/technical-design.md",
   "verification_plan": "phase-01.md",
   "requirements": [
     "REQ2",

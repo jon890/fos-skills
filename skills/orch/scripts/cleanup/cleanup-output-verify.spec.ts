@@ -1,5 +1,5 @@
 // 짧은 출력(ORCH_OUTPUT=short, 곧 `orch cleanup sweep`)에서 검증 워크트리 줄이 빠지지 않는지 본다.
-// 스펙: docs/features/verify-worktree/spec.md 의 REQ3, REQ4, DECISION5. 줄 규칙은 scripts/cleanup/steps/output.ts 의 sweepLine 이 소유한다.
+// 스펙: docs/features/repo/verify-worktree/spec.md 의 REQ3, REQ4, DECISION5. 줄 규칙은 scripts/cleanup/steps/output.ts 의 sweepLine 이 소유한다.
 
 import assert from "node:assert/strict"
 import { describe } from "node:test"

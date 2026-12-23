@@ -1,5 +1,5 @@
 // PR 실행권: PR 하나의 머지 큐 실행(queue)과 마무리(finish)를 각각 한 프로세스만 맡게 한다.
-// 설계는 docs/features/queue-dedupe/design.md 가 소유한다.
+// 설계는 docs/features/merge/queue-dedupe/design.md 가 소유한다.
 //
 // 실행권은 <orch 루트>/state/pr-claims/<종류>-<PR> 디렉터리 하나다. 만들기, 죽은 실행권 회수, 놓기는 lib/owner-lock.ts 의
 // rename 규칙을 그대로 쓴다. 그래서 같은 PR 을 동시에 잡으려 해도 한쪽만 잡고, 잡을 때 기다리는 잠금이 없다.

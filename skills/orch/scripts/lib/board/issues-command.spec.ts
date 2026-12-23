@@ -1,4 +1,4 @@
-// orch board issue 의 요청 연결, 기능 항목이 아닌 항목, 설정을 켤 때의 기존 항목 목록을 본다. 스펙: docs/features/issue-tracking/spec.md REQ2, REQ4
+// orch board issue 의 요청 연결, 기능 항목이 아닌 항목, 설정을 켤 때의 기존 항목 목록을 본다. 스펙: docs/features/orch/issue-tracking/spec.md REQ2, REQ4
 import assert from "node:assert/strict"
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"

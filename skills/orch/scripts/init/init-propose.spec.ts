@@ -1,5 +1,5 @@
 // orch init 의 제안 단계를 임시 저장소와 대역 gh 로 본다. 제안은 설정과 공통 지시서를 쓰지 않고 후보 명령을 실행하지 않는다.
-// 스펙: docs/features/orch-onboarding/spec.md 의 REQ4, REQ6, REQ7.
+// 스펙: docs/features/orch/orch-onboarding/spec.md 의 REQ4, REQ6, REQ7.
 // 프로세스를 띄우지 않는다. 저장소는 git 메모리 가짜, gh 는 실행기가 답하는 대역이다(tests/helpers/init-repo.ts).
 // 진입점(bin/orch.ts)이 `orch init` 을 init/orch-init.ts 로 푸는지는 throughEntry 로 함수로 본다.
 import assert from "node:assert/strict"

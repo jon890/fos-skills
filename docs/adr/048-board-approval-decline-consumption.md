@@ -3,9 +3,9 @@
 - **status**: `accepted`
 - **decision-type**: `architecture`
 - **areas**: `data, operations`
-- **현재 규칙의 원본**: [게시 거절 기술 설계](../features/board-approval-decline/design.md#코디네이터의-마무리)와 `orch board approval decline-check --help`.
+- **현재 규칙의 원본**: [게시 거절 기술 설계](../features/board/board-approval-decline/design.md#코디네이터의-마무리)와 `orch board approval decline-check --help`.
 - **결정**: 승인 확인 경계에 게시 거절 확인과 마무리를 더한다. 코디네이터가 현재 거절 기록과 실제 신호를 확인한 뒤 연결된 보드 변경을 반영한다. 반영 결과는 승인 이력에 남긴다.
-- **맥락**: [승인 카드 설계](../features/board-approval/design.md#인터페이스와-데이터)는 정해진 승인 명령과 게시 전 확인을 정의한다. 외부 게시를 거절하면 게시 승인 확인과 별개로 해당 요청의 남은 일을 판단해야 한다. 카드가 놓인 창과 요청을 맡은 Run이 다를 수 있고, 코디네이터가 신호를 받기 전에 카드가 교체될 수 있다.
+- **맥락**: [승인 카드 설계](../features/board/board-approval/design.md#인터페이스와-데이터)는 정해진 승인 명령과 게시 전 확인을 정의한다. 외부 게시를 거절하면 게시 승인 확인과 별개로 해당 요청의 남은 일을 판단해야 한다. 카드가 놓인 창과 요청을 맡은 Run이 다를 수 있고, 코디네이터가 신호를 받기 전에 카드가 교체될 수 있다.
 - **대안 기각**:
   - 누른 창에서 연결된 요청까지 닫는다. 창은 다른 작업이 남았는지 판단할 정보가 없고, 승인 화면이 보드 상태 쓰기까지 맡게 된다.
   - 신호 제목을 받고 코디네이터가 곧바로 닫는다. 이전 버전의 신호와 중복 신호가 현재 단계를 바꿀 수 있다.

@@ -1,6 +1,6 @@
 // orch ci log 의 순수 함수. 인자 풀기, job 로그 정리, 실패 줄 고르기, 롤업 행 나누기를 둔다.
 // 파일과 프로세스를 건드리지 않는다. 진입점은 scripts/ci/ci-log.ts 다.
-// 계약은 docs/features/orch-ci-log/spec.md 와 design.md 의 「인터페이스와 데이터」 다.
+// 계약은 docs/features/merge/orch-ci-log/spec.md 와 design.md 의 「인터페이스와 데이터」 다.
 //
 // 지금 실행을 고르는 규칙과 실패 판정은 core/checks.ts 의 currentChecks, judgeChecks, failedCheck 를 그대로 쓴다.
 // 이 파일은 새 판정 규칙을 만들지 않는다.

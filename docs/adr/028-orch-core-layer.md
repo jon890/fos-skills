@@ -2,7 +2,7 @@
 
 - **status**: `accepted`
 - **decision-type**: `architecture`
-- **현재 규칙의 원본**: [기술 설계의 두 층 경계](../features/orch-lib-layers/design.md#두-층-경계pr4), [core 경계 검사](../../skills/orch/tests/core-boundary.spec.ts), [코드 배치](../code-architecture.md#배치).
+- **현재 규칙의 원본**: [기술 설계의 두 층 경계](../features/orch/orch-lib-layers/design.md#두-층-경계pr4), [core 경계 검사](../../skills/orch/tests/core-boundary.spec.ts), [코드 배치](../code-architecture.md#배치).
 - **결정**: 입력 값으로 결과를 정하는 코드는 `skills/orch/scripts/core/` 가 소유하고, 파일·프로세스·외부 명령을 읽고 쓰는 코드는 `lib/` 와 명령 파일이 맡는다. 의존은 실행 코드에서 core 로만 향한다. 기존 lib import 경로는 재수출이나 얇은 호출 함수로 유지한다.
 - **맥락**: 판정과 외부 실행이 섞이면 작은 규칙을 확인하는 테스트에도 가짜 명령과 임시 저장소가 필요했다. 순수 함수 테스트가 외부 실행에 다시 기대지 않도록 폴더와 소스 검사로 경계를 고정한다.
 - **대안 기각**: 파일 맨 위 표지만 두면 새 파일이 표지를 빠뜨렸을 때 잡지 못한다. 별도 lint 의존을 더하는 대신 기존 node 테스트에서 import 와 외부 상태 접근을 검사한다.

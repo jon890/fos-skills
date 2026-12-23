@@ -261,7 +261,7 @@ export function knowledgeSettings(repo: string, warn: (line: string) => void): S
   }
 }
 
-// 공개 지식 설정(docs/features/knowledge-public-repo/design.md). 받는 쪽 허용 목록과 검색 원격은 송신 목적지 repo 와 따로 읽는다.
+// 공개 지식 설정(docs/features/knowledge/knowledge-public-repo/design.md). 받는 쪽 허용 목록과 검색 원격은 송신 목적지 repo 와 따로 읽는다.
 // 설정을 읽지 못하거나 꼴이 틀리면 없는 것으로 본다. 허용 목록이 없으면 공개 수신을 막는다
 export type PublicSettings = { sources: string[] | null; remote: string | null }
 

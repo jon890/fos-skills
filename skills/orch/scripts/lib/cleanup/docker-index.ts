@@ -2,7 +2,7 @@
 //
 // 위치: <머신 설정 폴더>/docker-created/<dispatch>.json. 머신 설정 폴더는 lib/machine/machine-config.ts 의 machineConfigPath 의 폴더다
 // (기본 ~/.config/orch). 저장소 state 는 cleanup.state_days 로 옮겨지고 ~/.cache/orch 는 지워져도 되는 값만 두는 곳이라,
-// Docker 가 오래 꺼져 있어도 회수 근거가 남도록 이 자리에 둔다(docs/features/resource-reclaim/design.md 「생성 인덱스」).
+// Docker 가 오래 꺼져 있어도 회수 근거가 남도록 이 자리에 둔다(docs/features/orch/resource-reclaim/design.md 「생성 인덱스」).
 // 내용: { dispatch, repo, worktree, daemon, resources: { containers, images, volumes } }. repo 와 worktree 는 실경로다.
 // daemon 은 자원을 만든 Docker 데몬의 ID(`docker info` 의 ID)다. 정리는 지금 데몬과 같은 인덱스만 회수한다. 다른 데몬에 없는 자원을
 // 이미 지운 것으로 보고 회수 근거를 잃지 않게 하려는 것이다. 한 인덱스에는 한 데몬의 자원만 둔다.

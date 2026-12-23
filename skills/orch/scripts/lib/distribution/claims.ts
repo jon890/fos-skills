@@ -1,5 +1,5 @@
-// 이슈의 맡음, 놓음, 넘김 댓글로 지금 맡은 쪽을 판정한다. 설계: docs/features/multi-mac/design.md 「맡음 판정」,
-// 규칙의 원본: docs/features/issue-tracking/spec.md 「맡음 규칙」.
+// 이슈의 맡음, 놓음, 넘김 댓글로 지금 맡은 쪽을 판정한다. 설계: docs/features/orch/multi-mac/design.md 「맡음 판정」,
+// 규칙의 원본: docs/features/orch/issue-tracking/spec.md 「맡음 규칙」.
 //
 // 댓글 꼴: 첫 줄 `<!-- orch-claim v1 {"kind":"claim","mac":"<맥 id>","name":"<맥 이름>"} -->` 와 사람이 읽는 한 줄.
 //   kind 는 claim(맡음), release(놓음), handoff(넘김)다. 넘김은 to(받는 맥 id), toName, handoff(인계 번호)를 더한다.

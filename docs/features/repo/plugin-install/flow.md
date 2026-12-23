@@ -1,0 +1,134 @@
+# 플러그인 설치와 갱신 흐름
+
+플러그인 `fos-skills` 를 설치하고, 새 버전으로 갱신하고, 스킬을 고치는 동안 확인하는 순서다.
+설치와 갱신의 명령은 [README 「설치와 갱신」](../../../../README.md#설치와-갱신)에 있다.
+
+## 설치
+
+사람이 터미널에서 시작한다. 어느 컴퓨터에서나 같은 명령을 쓴다.
+
+```mermaid
+---
+config:
+  look: handDrawn
+---
+flowchart TD
+    A[marketplace add jon890/fos-skills] --> B{등록됐는가}
+    B -- 아니오 --> B1[네트워크와 저장소 주소를 확인하고 다시 실행한다]
+    B -- 이미 등록됨 --> C
+    B -- 예 --> C[plugin install fos-skills@fos-skills]
+    C --> D[plugin details fos-skills@fos-skills]
+    D --> E{등록한 Skills 가 모두 보이는가}
+    E -- 예 --> F[세션을 새로 열어 쓴다]
+    E -- 아니오 --> G[plugin.json 의 skills 배열에서 빠진 스킬을 찾는다]
+    G --> H[저장소에서 배열을 고쳐 main 에 push 한 뒤 갱신한다]
+    class A,C,D,G,H step
+    class B,E ask
+    class F good
+    class B1 stop
+    classDef step fill:#E8F1FB,stroke:#3B7DD8,stroke-width:1.5px,color:#0B2545
+    classDef ask fill:#FFF4E0,stroke:#E09A1A,stroke-width:1.5px,color:#4A3000
+    classDef good fill:#E9F7EF,stroke:#2E9E5B,stroke-width:1.5px,color:#0E3B22
+    classDef stop fill:#FDECEC,stroke:#D64545,stroke-width:1.5px,color:#4A0F0F
+```
+
+| 상황 | 동작 |
+| --- | --- |
+| 마켓플레이스가 이미 등록돼 있다 | 등록을 건너뛰고 설치로 간다 |
+| 플러그인이 이미 설치돼 있다 | 설치 대신 아래 "갱신" 을 따른다 |
+| 등록한 스킬이 보이지 않는다 | `.claude-plugin/plugin.json` 의 `skills` 배열을 확인한다 |
+
+`skills` 배열에서 빠진 스킬은 저장소의 매니페스트 테스트도 찾아낸다.
+
+### 두 번 보이는 스킬
+
+`content-preview` 와 `korean-check` 의 원본은 `export-only-skills/` 에 있다.
+이 플러그인도 두 스킬을 등록한다([ADR-034](../../../adr/034-export-only-skills-registered.md)).
+팀 플러그인도 설치했으면 `content-preview`, `korean-check`, `browser` 가 접두사만 다르게 두 번 보인다.
+스킬 파일은 이 플러그인의 설치 캐시에도 있어 경로로 직접 읽고 실행할 수 있다.
+
+## 갱신
+
+머지마다 workflow 가 플러그인 버전을 올린다. 설치한 쪽은 그 버전을 받는다.
+버전을 정하는 규칙은 [버전과 변경 이력](../../../contributing.md#버전과-변경-이력)에 있다.
+
+상주 루프가 도는 컴퓨터에서는 루프가 설치본을 스스로 갱신한다([플러그인 자동 갱신](../plugin-auto-update/spec.md)).
+아래는 명령으로 직접 갱신할 때의 순서다.
+
+```mermaid
+---
+config:
+  look: handDrawn
+---
+sequenceDiagram
+    participant W as 작업 트리
+    participant G as GitHub main
+    participant C as 설치 캐시
+    participant S as 세션
+    W->>G: 커밋하고 PR 을 머지한다
+    G->>G: plugin-version workflow 가 스킬 조각과 플러그인 version 을 올린다
+    Note over W,G: 머지 전에는 설치한 쪽에 가지 않는다
+    C->>G: plugin update fos-skills@fos-skills
+    G-->>C: 새 version 의 복사본
+    Note over C: 캐시 디렉터리 이름이 새 version 으로 바뀐다
+    S->>C: 세션을 새로 열면 새 복사본을 읽는다
+```
+
+| 상황 | 동작 |
+| --- | --- |
+| `already at the latest version` 이 나온다 | main 의 버전이 그대로다. PR 머지와 `Plugin version` workflow 의 성공을 확인한다 |
+| 커밋하지 않은 변경이 있다 | 설치본에 가지 않는다. 아래 "고치는 동안의 확인" 으로 본다 |
+| 갱신한 뒤에도 옛 내용이 보인다 | 열려 있던 세션은 옛 복사본을 읽는다. 세션을 새로 연다 |
+
+### 예전 버전 체계에서 옮길 때
+
+플러그인 버전은 `0.21.0` 부터 새로 시작했다([ADR-038](../../../adr/038-pre-release-versions.md)).
+그 전의 설치본에서 처음 옮길 때는 이렇게 한다.
+
+1. 갱신 명령을 실행한다.
+2. 실행 중인 Claude 세션에서 `/reload-plugins` 를 실행한다.
+
+옛 설치본으로 도는 루프는 버전을 숫자 크기로 비교한다. 새 설치 기록을 읽은 루프는 새 번들로 이어 간다.
+실행 중인 세션은 이전 캐시를 계속 쓸 수 있다.
+버전 `1.0.0` 을 다시 쓰기 전에는 옛 캐시와 버전 비교를 어떻게 전환할지 먼저 정한다.
+
+## 고치는 동안의 확인
+
+설치본은 main 에 머지된 뒤에만 바뀐다. 고치는 동안에는 작업 트리를 그 세션에만 직접 로드한다.
+
+```bash
+claude --plugin-dir "$(git rev-parse --show-toplevel)"
+```
+
+```mermaid
+---
+config:
+  look: handDrawn
+---
+flowchart TD
+    A[작업 트리에서 스킬을 고친다] --> B[claude --plugin-dir 작업 트리]
+    B --> C[스킬을 불러 Base directory 줄을 읽는다]
+    C --> D{작업 트리 경로인가}
+    D -- 예 --> E[고친 내용으로 동작을 확인한다]
+    D -- 캐시 경로 --> F[설치본이 불린 것이다. plugin disable 로 설치본을 끄고 다시 연다]
+    E --> G[커밋하고 PR 을 올린다]
+    G --> H[머지 뒤 plugin update]
+    class A,B,C,G,H step
+    class D ask
+    class E good
+    class F stop
+    classDef step fill:#E8F1FB,stroke:#3B7DD8,stroke-width:1.5px,color:#0B2545
+    classDef ask fill:#FFF4E0,stroke:#E09A1A,stroke-width:1.5px,color:#4A3000
+    classDef good fill:#E9F7EF,stroke:#2E9E5B,stroke-width:1.5px,color:#0E3B22
+    classDef stop fill:#FDECEC,stroke:#D64545,stroke-width:1.5px,color:#4A0F0F
+```
+
+- 작업 트리는 `fos-skills@inline` 으로 로드된다. 커밋하지 않은 변경도 읽는다.
+- 설치본 `fos-skills@fos-skills` 도 함께 켜져 있다. 같은 이름의 스킬 가운데 어느 쪽이 불리는지는 실측하지 못했다.
+- 그래서 스킬을 부른 뒤 본문 앞의 `Base directory for this skill` 줄로 어느 복사본인지 확인한다.
+
+스크립트만 고쳤으면 세션 없이 작업 트리의 스크립트와 테스트를 직접 실행한다.
+작업 트리의 `orch` 명령을 돌리는 방법은 [기여 문서](../../../contributing.md#고치는-동안)에 있다.
+
+`~/.claude/scripts/` 의 훅 링크와 `~/.claude/rules/korean-core.md` 는 체크아웃을 가리킨다.
+이 둘은 체크아웃에서 고치면 push 하지 않아도 바로 반영된다.

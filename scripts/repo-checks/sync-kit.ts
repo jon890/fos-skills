@@ -2,7 +2,7 @@
 // 스킬과 도구가 가진 kit 복사본(<단위>/scripts/kit/<파일>.ts)을 원본(modules/kit/<파일>.ts, modules/testkit/<파일>.ts)과 바이트까지 같게 맞춘다.
 //
 // 왜 복사본을 두나: 팀 저장소로 내보내는 스킬과 홈서버로 보내는 machine-cleanup 은 받는 쪽에 폴더 밖 파일이 없어
-//   자기 폴더와 Node 내장 모듈만 import 한다(docs/features/node-runtime/design.md 「공통 꼴 모듈 kit」).
+//   자기 폴더와 Node 내장 모듈만 import 한다(docs/features/repo/node-runtime/design.md 「공통 꼴 모듈 kit」).
 //   그 밖의 스킬은 modules/ 를 바로 import 하고 복사본을 두지 않는다. 원본은 modules/kit/ 이고,
 //   내보내는 스킬의 테스트가 쓰는 git 메모리 가짜는 modules/testkit/ 에 있다.
 //   원본의 위치는 scripts/repo-checks/runtime-policy.json 의 kit_sources 가 갖는다.

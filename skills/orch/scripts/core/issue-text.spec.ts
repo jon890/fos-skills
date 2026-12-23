@@ -24,8 +24,8 @@ test("목표 절이 없거나 빈 스펙은 목표가 없다", () => {
 })
 
 test("이슈 본문은 목표, 스펙 링크, 토큰 표지이고 표지에서 토큰을 다시 읽는다", () => {
-  const link = specUrl("jon890/fos-skills", "main", "docs/features/issue-tracking/")
-  assert.equal(link, "https://github.com/jon890/fos-skills/blob/main/docs/features/issue-tracking/spec.md")
+  const link = specUrl("jon890/fos-skills", "main", "docs/features/orch/issue-tracking/")
+  assert.equal(link, "https://github.com/jon890/fos-skills/blob/main/docs/features/orch/issue-tracking/spec.md")
   const body = issueBody("목표다.", link, "tok-1")
   assert.equal(body, `목표다.\n\n스펙: ${link}\n\n<!-- orch-issue tok-1 -->`)
   assert.equal(issueToken(body), "tok-1")

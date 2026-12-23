@@ -1,5 +1,5 @@
 // worker 훅이 부르는 비공개 낱말 검사기(lib/private-words.ts 의 main)를 git 메모리 가짜의 워크트리에서 본다. git 과 gh 를 띄우지 않는다(사용자 결정 2026-12-14).
-// 스펙은 docs/features/private-leak-guard/spec.md 의 REQ1~REQ3, REQ5~REQ7 이다. 훅이 검사기를 언제 부르고 결과로 무엇을 고르는지는 githooks/dispatch.spec.ts 가 본다.
+// 스펙은 docs/features/merge/private-leak-guard/spec.md 의 REQ1~REQ3, REQ5~REQ7 이다. 훅이 검사기를 언제 부르고 결과로 무엇을 고르는지는 githooks/dispatch.spec.ts 가 본다.
 // 가상 낱말과 가짜 장치 이름만 쓴다. 목록, 머신 정책, 머신 폴더는 임시 폴더로 바꾸고, 공개 여부 조회는 main 에 넣는 가짜다.
 
 import assert from "node:assert/strict"

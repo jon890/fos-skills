@@ -1,4 +1,4 @@
-// 「머지해도 되나」 의 조건 표와 판단(설계 docs/features/merge-readiness/technical-design.md, ADR-037).
+// 「머지해도 되나」 의 조건 표와 판단(설계 docs/features/merge/merge-readiness/technical-design.md, ADR-037).
 // 머지 전 검사(orch queue gate), 머지 큐, 루프 자동 머지는 lib/pr/merge-readiness.ts 의 checkReadiness 로 이 판단을 부르고 범위(light, full)만 고른다.
 // 루프만 보는 조건(이미 건 HEAD, 리뷰 설정 없음)은 ask.auto 가 있을 때만 켜진다.
 // 조건을 더하거나 빼거나 순서를 바꾸는 일은 아래 CONDITIONS 표에서만 한다. 값은 읽지 않는다(ADR-028). 값을 읽는 일은 lib 가 한다.
@@ -73,7 +73,7 @@ export type Facts = {
   // 지시서의 머지 보류 이유(비공개 낱말은 위치로 바꾼 것)
   // 보드 항목 목록
   boardItems: BoardItem[]
-  // PR 의 보드 항목에 연결한 이슈(docs/features/issue-tracking/design.md 의 "PR 본문의 이슈 참조").
+  // PR 의 보드 항목에 연결한 이슈(docs/features/orch/issue-tracking/design.md 의 "PR 본문의 이슈 참조").
   // linkedAt 은 이슈 기록이 보드에 적은 시각(없으면 null), prCreatedAt 은 PR 을 만든 시각이다
   issueLink: { issue: string; linkedAt: string | null; prCreatedAt: string }
   // 공개 지식 경로를 바꾼 PR 을 최신 base 와 합친 결과의 공개 검사(lib/records/knowledge-public-merge.ts). 통과면 null, 아니면 위반이나 검사 불가 사유다

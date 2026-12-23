@@ -84,11 +84,11 @@
 //     보드 명령과 창이 그 파일을 읽지 않으므로 알린다. 경고라 종료 코드를 바꾸지 않는다.
 //     REMOTE-ALIAS-MISSING <별칭> 은 remote.host 의 별칭이 ssh 설정에 없을 때(`ssh -G` 의 hostname 이 별칭 그대로) 낸다.
 //     REMOTE-READY <별칭>(<hostname>) 은 remote 절이 있으면 원격 인스턴스 준비 목록(접속, node, 의존성, 비밀값, 대상 명령, JDK, 브라우저, Gradle 저장소면 Gradle 캐시)을 들여 쓴 줄로 낸다.
-//     둘 다 접속하지 않고, 경고라 종료 코드를 바꾸지 않는다(remoteLines, 스펙 docs/features/machine-load/spec.md REQ14, REQ17).
+//     둘 다 접속하지 않고, 경고라 종료 코드를 바꾸지 않는다(remoteLines, 스펙 docs/features/orch/machine-load/spec.md REQ14, REQ17).
 //
 // 비공개 낱말 목록 판정(늘 본다):
 //     비공개 낱말 목록(lib/private-words.ts 의 privateWordsPath)에 낱말이 없고 --repo 가 GitHub 공개 저장소면 PRIVATE-WORDS-MISSING 을 낸다.
-//     목록이 없으면 worker 커밋 검사와 머지 전 검사가 비공개 낱말을 보지 않는다(스펙 docs/features/private-leak-guard/spec.md 의 REQ2).
+//     목록이 없으면 worker 커밋 검사와 머지 전 검사가 비공개 낱말을 보지 않는다(스펙 docs/features/merge/private-leak-guard/spec.md 의 REQ2).
 //     공개 여부는 머지 전 검사와 같은 조회와 기억(lib/github/gh.ts 의 ghRepoVisibility)을 쓴다. 목록이 있으면 조회하지 않는다.
 //     읽지 못했거나 비공개면 내지 않는다. 알림일 뿐이라 검사처럼 공개로 보지 않는다. 경고라 종료 코드를 바꾸지 않는다.
 //
@@ -578,7 +578,7 @@ async function checkRepo(repo: string, schema: Schema | null, read: ReturnType<t
   return lines
 }
 
-// 머리 주석의 REMOTE-ALIAS-MISSING 과 REMOTE-READY(스펙 docs/features/machine-load/spec.md REQ14, REQ17).
+// 머리 주석의 REMOTE-ALIAS-MISSING 과 REMOTE-READY(스펙 docs/features/orch/machine-load/spec.md REQ14, REQ17).
 // remote 절이 없거나 틀렸으면 내지 않는다(틀린 값은 INVALID-CONFIG 가 알린다). 별칭은 `ssh -G` 로만 풀고 접속하지 않는다
 export function remoteLines(repo: string, config: Config, hostnameOf: (alias: string) => string | null = sshHostname): string[] {
   let remote: ReturnType<typeof remoteSettings>
@@ -602,7 +602,7 @@ export function remoteLines(repo: string, config: Config, hostnameOf: (alias: st
     `  의존성: ${lock ? "package-lock.json 으로 원격에서 npm ci --ignore-scripts 가 된다. 캐시는 원격 ~/.cache/orch-remote/deps/ 에 남는다" : "저장소 루트에 package-lock.json 이 없어 설치하지 않는다"}`,
     `  비밀값: ${remote.secrets.length ? `${remote.secrets.join(", ")} 가 원격 환경에 있다(값은 보내지 않는다)` : "remote.secrets 가 없어 필요 없다"}`,
     `  대상 명령: ${remote.commands.map((pattern) => pattern.source).join(", ")} (when ${remote.when}, 자리 ${remote.slots})`,
-    // 아래 셋은 docs/features/instance-distribution/spec.md REQ10 이 더했다
+    // 아래 셋은 docs/features/orch/instance-distribution/spec.md REQ10 이 더했다
     `  JDK: ${remote.jdk ? `주 버전 ${remote.jdk} 의 java 가 JAVA_HOME 이나 PATH 에 있다` : "remote.jdk 가 없어 JDK 버전을 보지 않는다"}`,
     `  브라우저: ${remote.browsers.length ? `${remote.browsers.join(", ")} 가 의존성의 Playwright 리비전대로 ~/.cache/ms-playwright 에 있고 시스템 라이브러리가 있다(npx playwright install --with-deps ${remote.browsers.join(" ")})` : "remote.browsers 가 없어 브라우저를 보지 않는다"}`,
   )
@@ -1347,7 +1347,7 @@ const WAIT_READER_FIX = "  고칠 것: orch wait 은 없어졌다. 기다리는 
 // 정리하지 않은 사본과 저장소 고유 규칙의 문장은 spec-lint 가 은퇴 문구로 알리지 않으므로 doctor 가 본다
 const DRAFT_CI_TEXT = /\borch\s+queue\s+ready(?![\w-])/
 const DRAFT_CI_FIX = "  고칠 것: 이 줄을 지운다. 보류가 없으면 Ready 로 연다. 준비됨은 orch worker report --ready 로 알린다"
-// worker 반환 자리가 옛 handoff/ 인 줄(docs/features/orch-folder-roles/spec.md 의 REQ5). 옛 폴더는 아무도 읽지 않아
+// worker 반환 자리가 옛 handoff/ 인 줄(docs/features/orch/orch-folder-roles/spec.md 의 REQ5). 옛 폴더는 아무도 읽지 않아
 // 그 줄대로 쓴 파일은 다음 정리가 옮길 때까지 코디네이터에게 닿지 않는다. 지시서 검사도 이 줄이 든 공통 지시서로 띄우기를 막는다
 const HANDOFF_RETIRED_TEXT = /(?<![\w-])handoff\//
 const HANDOFF_RETIRED_FIX = "  고칠 것: worker 가 돌려주는 파일 자리는 from-workers/ 다. 공통 지시서는 orch spec common-migrate 로 정리하고, 오버레이의 옛 줄은 from-workers/ 로 고친다"

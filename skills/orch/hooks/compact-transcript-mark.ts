@@ -1,7 +1,7 @@
 // 압축 직전 기록. PreCompact 훅 입력의 session_id, transcript_path, trigger 와 그 순간의 파일 크기를
 // <orch 루트>/state/compact/<session_id>.json 에 남긴다(lib/records/knowledge-harvest.ts 의 writeCompactMark).
 // 압축 직후 훅(compact-board-context.ts)이 같은 세션 id 로 읽어 지식 점검 안내에 압축 전 대화 기록 위치를 보인다.
-// 근거는 docs/features/knowledge-harvest/design.md 의 「압축 직전 기록과 직후 안내」 다.
+// 근거는 docs/features/knowledge/knowledge-harvest/design.md 의 「압축 직전 기록과 직후 안내」 다.
 //
 // Orca 조회 없이 파일만 쓴다. 터미널 handle 이 없는 세션(사람의 셸)은 아무것도 하지 않는다.
 // 세션 id 가 영문, 숫자, -, _ 만이 아니면 쓰지 않는다. 출력은 내지 않고, 압축을 막지 않게 늘 0 으로 끝난다.

@@ -2,7 +2,7 @@
 //   gh 는 lib/proc.ts 의 withRun 에 준 메모리 가짜가 시나리오로 답한다. 저장소는 `.git` 폴더 하나이고 위치를 묻는 git 은 tests/helpers/repo-git.ts 가 답한다.
 //   `orch test-times top` 은 orch-test-times.ts 의 main 을 함수로 부른다.
 // CI 기록 모으기와 끊긴 실행 건너뛰기, 보드 항목 만들기와 목록 바꾸기, doing 항목 지키기, 닫힌 항목 다시 열기, 주간 알림과 30분 간격.
-// 스펙: docs/features/test-speed/spec.md 의 REQ1 부터REQ3, DECISION13, DECISION19. 설계: docs/features/test-speed/design.md 「보드 항목과 알림」, 「CI 조회」.
+// 스펙: docs/features/repo/test-speed/spec.md 의 REQ1 부터REQ3, DECISION13, DECISION19. 설계: docs/features/repo/test-speed/design.md 「보드 항목과 알림」, 「CI 조회」.
 
 import assert from "node:assert/strict"
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"

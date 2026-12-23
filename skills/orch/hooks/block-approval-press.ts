@@ -1,6 +1,6 @@
 // PreToolUse(Bash) hook: 보드 창 전용 스크립트 `approvals.ts press` 를 Bash 도구로 부르는 호출을 거부한다.
 //
-// 승인 기록은 사람이 보드 창에서 누른 버튼만 쓴다(docs/features/board-approval/spec.md REQ4).
+// 승인 기록은 사람이 보드 창에서 누른 버튼만 쓴다(docs/features/board/board-approval/spec.md REQ4).
 // 이 hook 이 없으면 코디네이터가 한 줄로 스스로 승인할 수 있다. 창의 $.process.run 은 Bash 도구를 거치지 않아 막히지 않는다.
 //
 // 판정: 명령 조각(`;`, `&&`, `|` 로 나눈 한 줄) 안에 인터프리터(node, tsx, bun, deno) 뒤로 `approvals.ts` 가 있고, 그 뒤에 동작 낱말 `press` 가 있으면 거부한다.

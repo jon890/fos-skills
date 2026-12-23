@@ -1,4 +1,4 @@
-// orch doctor 의 원격 실행 점검(remoteLines)을 본다. 스펙 docs/features/machine-load/spec.md REQ14, REQ17.
+// orch doctor 의 원격 실행 점검(remoteLines)을 본다. 스펙 docs/features/orch/machine-load/spec.md REQ14, REQ17.
 // 별칭 풀이(ssh -G)는 대역 함수로 바꾼다. 접속하지 않는다.
 
 import assert from "node:assert/strict"
@@ -51,7 +51,7 @@ test("별칭이 풀리면 준비 목록만 내고, node 버전, lockfile 설치,
   assert.match(text, /대상 명령: run-tests\\\.ts \(when always, 자리 3\)/)
 })
 
-// docs/features/instance-distribution/spec.md REQ10
+// docs/features/orch/instance-distribution/spec.md REQ10
 test("remote.jdk 와 remote.browsers 를 두면 준비 목록에 JDK 주 버전과 브라우저 이름을 낸다", () => {
   const config = { remote: { host: "homeserver", commands: ["gradlew"], jdk: "21", browsers: ["chromium", "firefox"] } }
   const text = remoteLines(repo, config, () => "192.168.0.10").join("\n")

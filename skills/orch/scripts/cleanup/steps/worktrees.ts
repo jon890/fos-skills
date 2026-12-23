@@ -67,7 +67,7 @@
 //     하나라도 아니면 남기고 `남김 <경로>: PR 없음, upstream 이 남아 있다. 치우지 않는 이유: <이유>` 를 낸다.
 //     치울 때는 PR 이 MERGED 일 때와 같게 그 경로의 터미널(Orca 가 다시 연 빈 셸 포함)을 모두 닫고, --kill-holders 면 남은 프로세스도 끈다
 //
-// 남기는 워크트리(정리 대상이어도 지우지 않는다. 스펙 docs/features/cleanup-keep-lost/spec.md):
+// 남기는 워크트리(정리 대상이어도 지우지 않는다. 스펙 docs/features/orch/cleanup-keep-lost/spec.md):
 //     세션 기준 폴더  이 세션의 기준 폴더이거나 그 폴더를 품은 워크트리는 종류와 상관없이 맨 앞에서 남긴다.
 //                  상주 루프는 보지 않는다. 이유는 lib/cleanup/ownership.ts 의 sessionBase 가 적는다
 //     끊긴 worker  모든 Run 의 그 경로 worker 행(삭제 직전 소유 확인과 같은 행) 가운데 가장 최근 dispatch 가
@@ -130,7 +130,7 @@
 // 기록한 검증 워크트리(워크트리마다. 브랜치가 없을 때 「일하는 중」 앞에서, --run 과 상관없이):
 //     검증 하위 에이전트가 `orch worktree verify-add` 로 만든 워크트리는 lib/cleanup/verify-records.ts 의 기록이 있다.
 //     하위 에이전트는 worker 가 아니라 worker 행이 없어, --run 의 「이 Run 의 워크트리가 아니다」 앞에서 본다.
-//     아래가 모두 참이면 `git worktree remove --force` 로 지우고 기록도 지운다(스펙 docs/features/verify-worktree/spec.md 의 DECISION1).
+//     아래가 모두 참이면 `git worktree remove --force` 로 지우고 기록도 지운다(스펙 docs/features/repo/verify-worktree/spec.md 의 DECISION1).
 //       - 기록의 at 에서 VERIFY_TTL_MS(6시간)가 지났다
 //       - 그 경로나 하위 폴더를 작업 디렉터리로 쓰는 프로세스가 없다
 //     같은 경로에 이 정리가 읽은 worker 행이나 띄우기 기록이 있으면 낡은 기록으로 보고 보통 판정을 따른다.

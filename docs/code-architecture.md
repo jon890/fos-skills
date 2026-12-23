@@ -30,17 +30,30 @@
 | `extensions/work-board/` | 보드 확장 기능과 그 전용 훅, 명령, 테스트 |
 | `types/` | 확장 기능이 타입 검사에 쓰는 선언 |
 | `modules/` | 여러 영역의 테스트와 코드가 함께 쓰는 공용 모듈. 스킬이 아니다. 팀 저장소로 내보내지 않는다 |
-| `modules/kit/` | 옛 Python 명령과 같은 글자를 내는 실행용 helper(argparse 꼴 옵션 펼치기, `str.splitlines` 같은 Python 꼴)와 진입 파일이 함께 쓰는 코드(직접 실행됐는지 확인하는 `is-main.ts`, 출력과 자식 실행을 맡는 `io.ts`). 바로 import 하는 곳과 복사본을 두는 곳은 아래 "저장소 실행 규칙" 절의 import 범위가 정한다(설계 [`features/node-runtime/design.md`](features/node-runtime/design.md) "공통 꼴 모듈 kit") |
+| `modules/kit/` | 옛 Python 명령과 같은 글자를 내는 실행용 helper(argparse 꼴 옵션 펼치기, `str.splitlines` 같은 Python 꼴)와 진입 파일이 함께 쓰는 코드(직접 실행됐는지 확인하는 `is-main.ts`, 출력과 자식 실행을 맡는 `io.ts`). 바로 import 하는 곳과 복사본을 두는 곳은 아래 "저장소 실행 규칙" 절의 import 범위가 정한다(설계 [`features/repo/node-runtime/design.md`](features/repo/node-runtime/design.md) "공통 꼴 모듈 kit") |
 | `modules/work-board/` | orch 와 work-board 가 사용하는 보드 항목의 형식, 줄 지문, 기본 파일 위치, 보드 저장소(`store.ts`)와 보드 동작(`ops.ts`) |
 | `modules/file-lock.ts` | 보드와 orch 상태 파일에서 함께 쓰는 파일 잠금 |
 | `modules/testkit/` | 테스트용 helper. 이 저장소의 테스트만 쓴다 |
 | `scripts/` | 이 저장소의 설치, 검사, 내보내기, 버전 관리. 맨 위에는 `run-tests.ts` 만 두고, 나머지는 목적별 폴더(`test-runner/`, `release/`, `team-export/`, `repo-checks/`, `docs/`, `lib/`)에 둔다 |
 | `githooks/` | Git pre-commit, commit-msg 와 post-commit. 확장자 없는 node 진입이 같은 이름의 `.ts` 본체를 부른다. 훅을 거는 `install.ts` 도 여기 있다. Claude 훅이 아님 |
-| `docs/` | 이 저장소의 책임 문서와 결정 이력. 새 흐름은 `docs/features/<기능>/flow.md` 에 쓰고 목차인 [`flow.md`](flow.md) 에 한 줄을 더한다 |
+| `docs/` | 이 저장소의 책임 문서와 결정 이력. 새 흐름은 `docs/features/<영역>/<기능>/flow.md` 에 쓰고 목차인 [`flow.md`](flow.md) 에 한 줄을 더한다 |
 
 배치의 결정은 [ADR-021](adr/021-skill-directory-layout.md)이 소유한다. 스킬별 자산은 소유 스킬과 함께 이동한다.
 `skills/` 자동 탐색에 내보내기 전용 원본이 섞이지 않게 별도 루트로 둔다. 두 매니페스트의 설치 스킬 목록은 계속 일치시킨다.
-`modules/` 는 옛 test-speed 스펙의 DECISION7 이 정했다. 지금 [test-speed 스펙](features/test-speed/spec.md)이 그 스펙을 덮어써서, 그 결정은 커밋 6c5a85d2 바로 앞 버전(`git show 6c5a85d2^:docs/features/test-speed/spec.md`)에 있다.
+`modules/` 는 옛 test-speed 스펙의 DECISION7 이 정했다. 지금 [test-speed 스펙](features/repo/test-speed/spec.md)이 그 스펙을 덮어써서, 그 결정은 커밋 6c5a85d2 바로 앞 버전(`git show 6c5a85d2^:docs/features/test-speed/spec.md`)에 있다.
+
+### 기능 문서의 영역
+
+기능 문서는 `docs/features/<영역>/<기능>/` 에 둔다. 두 영역에 걸치면 그 기능이 바꾸는 동작이 속한 쪽에 두고, 새 영역은 사용자와 정한다.
+
+| 영역 | 담는 것 |
+| --- | --- |
+| `board` | 보드 화면과 명령, 공부 패널 |
+| `routing` | worker 모델 선택과 사용 한도 |
+| `merge` | 리뷰, 머지 전 검사, 머지 큐, 배포 뒤 확인 |
+| `knowledge` | 지식 후보와 스킬 피드백 |
+| `orch` | 루프, 코디네이터, 설정, 여러 맥처럼 위 네 영역에 들지 않는 orch 동작 |
+| `repo` | 플러그인 설치와 버전, 테스트, orch 가 아닌 스킬 |
 
 ## 매니페스트
 
@@ -93,7 +106,7 @@
 | `skills/browser/SKILL.md` 가 드라이버를 찾는 순서 | `BROWSER_DRIVER_PATH`, 플러그인 루트 `bin` 폴더의 `browser-driver`(팀 저장소 사본에만 있다), `$SKILL_DIR/browser-driver/`, `~/.claude/scripts/browser-driver` 순이다. 드라이버가 스킬 폴더 안에 있어 캐시에서도 같은 상대 경로다 |
 | `skills/harness-cleanup/scripts/check_references.ts` 의 설치된 스킬 이름 수집 | `~/.claude/plugins` 아래에서 `SKILL.md` 를 가진 디렉터리 이름을 모은다. 스킬이 `skills/` 아래에 있지 않아도 찾는다 |
 
-루트 `bin/` 에는 orch 실행기 `orch` 하나만 둔다. 설치 기록에서 번들을 골라 `skills/orch/bin/orch.ts` 에 넘기기만 한다. 번들 고르기의 원본은 `skills/orch/scripts/lib/install-record.ts` 이고, 실행기 머리 주석이 그 사본임을 적는다. `browser-driver` 명령은 팀 저장소의 플러그인이 PATH 에 추가한다. docker 래퍼의 원본은 루트가 아니라 `skills/orch/bin/docker-label` 에 두고 `orch doctor install-cli` 가 `~/.local/bin/docker` 로 복사한다. 근거는 [ADR-004](adr/004-no-plugin-bin.md) 와 [자원 회수 설계](features/resource-reclaim/design.md) 가 소유한다.
+루트 `bin/` 에는 orch 실행기 `orch` 하나만 둔다. 설치 기록에서 번들을 골라 `skills/orch/bin/orch.ts` 에 넘기기만 한다. 번들 고르기의 원본은 `skills/orch/scripts/lib/install-record.ts` 이고, 실행기 머리 주석이 그 사본임을 적는다. `browser-driver` 명령은 팀 저장소의 플러그인이 PATH 에 추가한다. docker 래퍼의 원본은 루트가 아니라 `skills/orch/bin/docker-label` 에 두고 `orch doctor install-cli` 가 `~/.local/bin/docker` 로 복사한다. 근거는 [ADR-004](adr/004-no-plugin-bin.md) 와 [자원 회수 설계](features/orch/resource-reclaim/design.md) 가 소유한다.
 
 스킬 문서에서 다른 스킬의 경로를 구할 때는 `$SKILL_DIR` 을 쓴다.
 훅 설정 파일인 `hooks.json` 에서는 `${CLAUDE_PLUGIN_ROOT}` 로 훅 경로를 찾는다.
@@ -171,7 +184,7 @@
 이 절은 orch 개편 뒤의 구조다([ADR-009](adr/009-orch-event-handlers.md), [ADR-040](adr/040-orch-typescript-runtime.md)).
 머지 순서 파일(`state/order.json`), 뒤처진 draft 의 base 합치기(`pipeline.update_behind_drafts`), 문서 PR 바로 머지, 배포 묶기, `ci-missing` 은 아직 구현하지 않았다. 뒤처진 PR 의 base 합치기는 `pipeline.refresh_slots`([ADR-020](adr/020-orch-loop-refresh.md)), 머지할 수 있는 PR 을 머지 큐에 거는 자동 머지는 `queue.auto_merge`([ADR-016](adr/016-orch-auto-merge.md))로 켠다.
 이 문서의 그 부분은 설계이고, 지금 동작은 `skills/orch/SKILL.md` 와 `skills/orch/references/` 가 소유한다.
-이벤트의 시점은 [orch 이벤트 흐름](features/orch-events/flow.md), 핸들러 입력은 [data-schema.md](data-schema.md) 가, 설정 키는 `skills/orch/scripts/core/config-keys.ts` 와 `config-details.ts` 가 소유한다.
+이벤트의 시점은 [orch 이벤트 흐름](features/orch/orch-events/flow.md), 핸들러 입력은 [data-schema.md](data-schema.md) 가, 설정 키는 `skills/orch/scripts/core/config-keys.ts` 와 `config-details.ts` 가 소유한다.
 
 ### 사용자 결정 (2026-10-24)
 
@@ -240,7 +253,7 @@ skills/orch/tests/                구조 검사, 진입점 테스트, 도우미�
 
 `skills/orch/scripts/` 의 명령은 외부 조회, 기록에 `lib/`, 값 판정에 `core/` 를 import 한다. core 는 실행 모듈을 import 하지 않는다. 명령끼리는 import 하지 않고 자식 프로세스로 부른다.
 `modules/work-board/` 의 `path.ts` 와 `item.ts` 는 보드 파일의 기본 위치와 항목 형식, 줄 지문을 정의한다. orch 와 보드 편집 명령이 두 파일을 참조한다.
-`store.ts` 는 보드 파일을 읽고 잠금 안에서 동작 목록을 한 번에 저장하는 보드 저장소이고, `ops.ts` 는 메모리 보드에 동작을 적용한다. 보드 파일을 쓰는 코드는 `store.ts` 하나다. 경계는 [`features/board-store/design.md`](features/board-store/design.md) 에 있다.
+`store.ts` 는 보드 파일을 읽고 잠금 안에서 동작 목록을 한 번에 저장하는 보드 저장소이고, `ops.ts` 는 메모리 보드에 동작을 적용한다. 보드 파일을 쓰는 코드는 `store.ts` 하나다. 경계는 [`features/board/board-store/design.md`](features/board/board-store/design.md) 에 있다.
 `modules/file-lock.ts` 는 대상 파일 옆의 잠금 파일을 관리한다. 보드 편집 명령과 orch 상태 파일 쓰기에서 같은 잠금 규칙을 쓴다.
 orch 는 하위 프로세스로 보드 편집 명령을 실행한다. work-board 의 조회 명령은 worker, 머지 큐, 승인 대기 등의 상태를 읽을 때 orch 모듈을 참조한다.
 옛 코드는 하이픈이 든 파일을 `importlib` 로 읽어 함수를 빌려 썼다. 그 함수는 `lib/` 로 옮긴다.

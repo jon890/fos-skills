@@ -2,7 +2,7 @@
 
 사람 없는 원격 인스턴스에서 도는 코디네이터가 따르는 규칙이다.
 머신 설정 `machine.unattended` 가 참이면 이 문서를 따른다. `orch doctor` 가 `UNATTENDED` 줄로 알린다.
-제품 결정은 [인스턴스 분배 스펙](../../../docs/features/instance-distribution/spec.md), 구조는 [설계](../../../docs/features/instance-distribution/design.md)의 "원격 인스턴스 코디네이터(PR3)" 와 "질문 전달(PR4)" 이 소유한다.
+제품 결정은 [인스턴스 분배 스펙](../../../docs/features/orch/instance-distribution/spec.md), 구조는 [설계](../../../docs/features/orch/instance-distribution/design.md)의 "원격 인스턴스 코디네이터(PR3)" 와 "질문 전달(PR4)" 이 소유한다.
 
 ## 받는 일
 

@@ -1,4 +1,4 @@
-// PR 줄을 다루는 보드 동작을 임시 보드로 본다(docs/features/board-feature-pr-rows 의 REQ2 ~ REQ9)
+// PR 줄을 다루는 보드 동작을 임시 보드로 본다(docs/features/board/board-feature-pr-rows 의 REQ2 ~ REQ9)
 // 상태 규칙은 저장소 interface(tx)로, 출력 글(list, steps, view, 결과 JSON, 거절 글, 사용법 오류)은 runIn 으로 본다
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"

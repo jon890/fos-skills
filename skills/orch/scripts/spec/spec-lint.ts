@@ -179,7 +179,7 @@
 //     전환        검사 대상이 줄 형식 지시서다. 경고이고 종료 코드에 넣지 않는다. 저장소 설정 worker.require_frontmatter 가 true 이고
 //                 --active 로 받지 않았고 이 지시서로 띄운 기록(lib/launch/launched.ts, 지금 파일이 생긴 뒤의 lib/launch/launch-history.ts 행)도 없으면 오류다.
 //                 기록을 읽지 못하면 막지 않고 경고한다.
-//                 오류는 `orch spec migrate` 를 안내하고, launch-worker 의 --lint-ack 으로 넘기지 못한다(docs/features/spec-frontmatter/spec.md 의 REQ5)
+//                 오류는 `orch spec migrate` 를 안내하고, launch-worker 의 --lint-ack 으로 넘기지 못한다(docs/features/orch/spec-frontmatter/spec.md 의 REQ5)
 //     오버레이    (--check-overlay) 오버레이의 백틱 값과 config.json 의 문자열 값에서 읽은 상대 경로가 origin/<base> 에 없다.
 //                 명령(`bash scripts/verify.sh --fast`)이면 낱말마다 본다. `/` 가 든 확장자 있는 낱말만 경로로 본다.
 //                 파일 이름만 적은 것(스킬 스크립트일 수 있다), 절대경로, `~`, `$`, glob, `<...>` 가 든 값,

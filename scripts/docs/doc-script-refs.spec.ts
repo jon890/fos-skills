@@ -1,5 +1,5 @@
 // 스킬 문서가 `$SKILL_DIR/scripts/<이름>` 과 상대 링크, 새 꼴 `orch <묶음> <동작>` 으로 부르는 스크립트가 모두 있는지 본다.
-// 문서가 orch 스크립트를 옛 진입점이나 파일 경로로 부르지 않는지도 본다(docs/features/orch-cli/spec.md 의 REQ8).
+// 문서가 orch 스크립트를 옛 진입점이나 파일 경로로 부르지 않는지도 본다(docs/features/orch/orch-cli/spec.md 의 REQ8).
 //
 // 문서만 고치고 스크립트를 빠뜨리거나 이름을 바꾸면, 설치한 쪽은 그 단계에서 「파일이 없다」 로 멈춘다.
 // doctor의 문서 판정 함수를 직접 불러 Orca·질문·설치 환경과 분리한다.
@@ -16,7 +16,7 @@ const ROOT = join(import.meta.dirname, "..", "..")
 // 정규식의 \\b 는 Python 처럼 한글도 글자로 보게 \\p{L}, \\p{N} 으로 쓴다
 const ORCH_SCRIPTS = join(ROOT, "skills/orch/scripts")
 // 기록이라 옛 꼴이 남는 곳. 기능 문서, 변경 이력, ADR
-const SKIP = ["docs/features/orch-cli/", "skills/orch/CHANGELOG.md", "docs/adr/"]
+const SKIP = ["docs/features/orch/orch-cli/", "skills/orch/CHANGELOG.md", "docs/adr/"]
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")

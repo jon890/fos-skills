@@ -1,4 +1,4 @@
-// Grok worker 의 토큰 판독(smart-routing 스펙 REQ2). 계약은 docs/features/smart-routing/design.md 의 「토큰 판독기」 다.
+// Grok worker 의 토큰 판독(smart-routing 스펙 REQ2). 계약은 docs/features/routing/smart-routing/design.md 의 「토큰 판독기」 다.
 // 홈은 GROK_HOME, 없으면 ~/.grok 이다. sessions/ 아래 폴더 이름을 URL 디코딩한 경로가 워크트리 실제 경로와 같은 폴더에서
 // 세션마다 usage.json 의 turns[] 가운데 endedAt 이 기간 안인 턴을 더한다.
 //     inputTokens 는 캐시 읽기를 포함한 값이라 입력은 inputTokens - cachedReadTokens 다.

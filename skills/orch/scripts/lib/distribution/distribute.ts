@@ -1,5 +1,5 @@
 // 이 맥에서 오래 기다린 기능을 다른 인스턴스의 코디네이터에게 넘긴다. 상주 루프의 분배 단계(loop/steps/distribute.ts)가 틱마다 부른다.
-// 설계: docs/features/instance-distribution/design.md 「대기 목록과 분배 판단」, 「넘김 장부」, 「다시 보내기와 기록 잠금」. 판단은 core/distribute.ts 가 한다.
+// 설계: docs/features/orch/instance-distribution/design.md 「대기 목록과 분배 판단」, 「넘김 장부」, 「다시 보내기와 기록 잠금」. 판단은 core/distribute.ts 가 한다.
 //
 // distributeTick 의 순서
 //   1. 넘김 장부 끝내기(closeLedgerRows). 분배를 끈 저장소의 루프도 한다. 인계 기록으로 보는 판단은 그 저장소의 루프만 하고, 이슈 조회는 머신에서 CHECK_MS 에 한 번만 돈다.

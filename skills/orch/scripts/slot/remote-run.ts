@@ -1,5 +1,5 @@
 // 무거운 검사 하나를 저장소의 원격 호스트에서 돌린다. heavy-slot.ts 가 원격 대상이라 판단한 명령만 부른다.
-// 스펙 docs/features/machine-load/spec.md REQ11, REQ13, REQ16, REQ17. 설계 design.md "원격 실행(PR4)", DECISION11.
+// 스펙 docs/features/orch/machine-load/spec.md REQ11, REQ13, REQ16, REQ17. 설계 design.md "원격 실행(PR4)", DECISION11.
 // 묶어 보내는 방식은 skills/machine-cleanup/scripts/remote.ts 를 따른다.
 //
 // 보내는 것: 워크트리에서 git 이 추적하는 파일과 추적하지 않지만 무시 대상이 아닌 파일(`git ls-files -co --exclude-standard`).
@@ -22,7 +22,7 @@
 //     4. 설정의 remote.node 가 있으면 원격 `node --version` 을 앞자리부터 맞춰 본다
 //     5. 워크트리 루트에 package-lock.json 이 있으면 `~/.cache/orch-remote/deps/<lockfile sha256>` 에 `npm ci --ignore-scripts` 로 한 번 설치해 두고
 //        node_modules 를 링크로 건다. 원격에 남는 것은 이 의존성 캐시와 아래 Gradle 캐시뿐이다(스펙 REQ11)
-//     아래 5-1~5-3 은 docs/features/instance-distribution/spec.md REQ9, 설계 design.md "무거운 검사 원격 실행 넓히기(PR1)" 와 DECISION1~3 이다.
+//     아래 5-1~5-3 은 docs/features/orch/instance-distribution/spec.md REQ9, 설계 design.md "무거운 검사 원격 실행 넓히기(PR1)" 와 DECISION1~3 이다.
 //     5-1. 설정의 remote.jdk 가 있으면 `${JAVA_HOME:+$JAVA_HOME/bin/}java -version` 의 주 버전(1.8 은 8)이 같아야 한다
 //     5-2. 워크트리 루트에 gradlew 가 있으면 Gradle 저장소다. 맥이 빌드 설정 파일(gradleHash)의 sha256 을 만들어 보내고,
 //          원격은 `~/.cache/orch-remote/gradle/<해시>` 를 GRADLE_USER_HOME 으로 쓴다. 래퍼 배포판과 의존성이 여기 남는다.

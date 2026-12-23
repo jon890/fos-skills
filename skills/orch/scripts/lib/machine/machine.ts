@@ -13,7 +13,7 @@ export function machineDir(): string {
   return process.env.ORCH_MACHINE_DIR || join(homedir(), ".cache", "orch")
 }
 
-// 맥 공용 무거운 검사 대기열 폴더. 모든 저장소가 함께 쓴다(slot/heavy-slot.ts, docs/features/machine-load/spec.md REQ1)
+// 맥 공용 무거운 검사 대기열 폴더. 모든 저장소가 함께 쓴다(slot/heavy-slot.ts, docs/features/orch/machine-load/spec.md REQ1)
 export function machineSlotDir(): string {
   return join(machineDir(), "heavy-slot")
 }

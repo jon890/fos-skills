@@ -1848,7 +1848,7 @@ test("진입점은 답과 목록 하위 명령을 request/orch-request.ts 로 �
   }
 })
 
-// --- 요청을 닫을 때의 지식 점검(docs/features/knowledge-harvest/spec.md REQ1~REQ3) ---
+// --- 요청을 닫을 때의 지식 점검(docs/features/knowledge/knowledge-harvest/spec.md REQ1~REQ3) ---
 
 function knowledgeCandidate(id: string, topic: string, status: string, facts: { date: string; fact: string; from: string; source?: string }[]): void {
   const dir = join(receiver, ".orch/knowledge")

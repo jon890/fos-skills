@@ -124,7 +124,7 @@ function endedLine(dispatch: string, status: string, noTerminal: boolean): strin
     : `ENDED ${dispatch} ${status}. 다음: 새 일이면 지시서를 써서 \`orch worker send --dispatch ${dispatch} --spec <지시서>\`. 막혔다는 보고에는 답하지 않는다`
 }
 
-// 짧은 출력(진입점의 orch worker send)의 줄 규칙. docs/features/orch-cli/design.md 「짧은 출력 (PR2)」 의 worker send 행이다
+// 짧은 출력(진입점의 orch worker send)의 줄 규칙. docs/features/orch/orch-cli/design.md 「짧은 출력 (PR2)」 의 worker send 행이다
 const SHORT_RULES: Rule[] = [
   [/^replied: (\S+) 에 답했다 \((\S+)\)\. 끝난 dispatch 라 깨우지 않았다/, (m) => `REPLIED ${m[1]} ${m[2] === "None" ? "-" : m[2]} no-wake`],
   [/^replied: (\S+) 에 답했다 \((\S+)\)/, (m) => `REPLIED ${m[1]} ${m[2] === "None" ? "-" : m[2]}`],

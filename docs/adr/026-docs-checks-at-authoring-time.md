@@ -7,7 +7,7 @@
 - **결정**: 깨진 링크·앵커, 링크 없는 ADR 번호, ADR 색인, 번호 중복, 대체된 ADR 위치는 plan 번들의 TypeScript 검사기 `adr-docs.ts` 하나가 판정한다.
   문서를 쓰거나 고치는 네 스킬(spec, technical-design, review-fix, docs-audit)이 이 검사기를 부르고, 색인 생성을 켠 저장소에서는 ADR 을 바꾼 스킬이 색인을 다시 만든다.
   저장소 CI 에는 같은 검사의 사본을 두지 않는다. 스킬 밖에서 고친 문서의 위반은 다음 review-fix 나 docs-audit 가 잡는다.
-  사용자 결정 2026-11-05([docs-check-ownership 스펙](../features/docs-check-ownership/spec.md) DECISION1, DECISION5).
+  사용자 결정 2026-11-05([docs-check-ownership 스펙](../features/repo/docs-check-ownership/spec.md) DECISION1, DECISION5).
 - **맥락**: 같은 규칙을 저장소 스크립트(ai-analysis `check-docs.py`), docs-audit `static_check.py`, plan 의 ADR 위치 검사기가 따로 갖고 조금씩 다르게 판정했다.
   앵커 슬러그 규칙과 검사 범위가 서로 달랐고, 저장소 생성기에는 접두가 붙은 링크 글을 대체 관계에서 빼는 버그도 있었다.
   ai-analysis CI 가 가장 자주 막은 검사가 이 넷이었다. 작성 단계에서 끝내면 그 실패가 CI 까지 가지 않는다.

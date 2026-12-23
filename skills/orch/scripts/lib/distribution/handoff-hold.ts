@@ -1,5 +1,5 @@
 // 다른 인스턴스로 넘기려고 표시했거나 넘기는 중인 기능인지 본다. 상주 루프가 그 기능의 worker 를 되돌리거나 다시 띄우지 않게 하려는 것이다.
-// 설계: docs/features/instance-distribution/design.md 「인계 준비 표시」. 2026-12-07 다른 저장소에서, 인계하려고 닫은 worker 를
+// 설계: docs/features/orch/instance-distribution/design.md 「인계 준비 표시」. 2026-12-07 다른 저장소에서, 인계하려고 닫은 worker 를
 // 루프가 "PR 을 열기 전에 완료 보고가 왔다" 로 보고 같은 워크트리에 다섯 번 다시 띄웠다.
 // 쓰는 곳: loop/completion-watch.ts(완료 보고 뒤 되돌리기), loop/steps/launch-queue.ts(대기 목록 재시도), worker/launch-worker.ts(이슈 없는 항목의 시작).
 import { existsSync } from "node:fs"

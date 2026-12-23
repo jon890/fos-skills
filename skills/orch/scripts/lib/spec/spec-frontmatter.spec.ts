@@ -30,7 +30,7 @@ const HEAD = [
   "board:",
   "  id: spec-frontmatter",
   "loop:",
-  "  spec: docs/features/spec-frontmatter/spec.md",
+  "  spec: docs/features/orch/spec-frontmatter/spec.md",
   "  stages: implementation 1/3 verify",
   "permissions: [push, pr-create]",
   "pr_base: main",
@@ -82,7 +82,7 @@ describe("명령에서 읽는 값", () => {
     assert.deepEqual(launchBranch(input), { branch })
     assert.equal(selectionsOf(input)[0]?.agent, "codex")
     assert.equal(boardIdOf(input)?.id, "spec-frontmatter")
-    assert.equal(featureSpecOf(input), "docs/features/spec-frontmatter/spec.md")
+    assert.equal(featureSpecOf(input), "docs/features/orch/spec-frontmatter/spec.md")
     assert.deepEqual(featureStagesOf(input), [{ name: "implementation", part: 1, total: 3 }, { name: "verify" }])
   })
 
@@ -125,7 +125,7 @@ describe("작업에 배정하는 파일 위치", () => {
     const same = artifactInstruction(doc(), "/repo", "/worker/worktree-a", "my-board")
     assert.match(same, /orch paths tmp.*pr-body-worktree-a\.md/)
     assert.match(same, /data\/my-board\//)
-    assert.match(same, /docs\/features\/spec-frontmatter\/tasks\/spec-frontmatter-reader\/\x60/)
+    assert.match(same, /docs\/features\/orch\/spec-frontmatter\/tasks\/spec-frontmatter-reader\/\x60/)
     assert.match(same, /PR을 열기 전에 이 계획 폴더를 지우고 plan 스킬의 \x60scripts\/plan_folders\.ts --base <기준 브랜치>\x60/)
     const planOnly = withLine(HEAD, HEAD.indexOf("  stages: implementation 1/3 verify"), "  plan_handoff: true")
     const shared = artifactInstruction(doc(planOnly), "/repo", "/other/worktree-b", "my-board")

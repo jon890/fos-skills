@@ -1,4 +1,4 @@
-// 작업 하나의 토큰을 단가표로 API 정가 비용으로 바꾼다. 계약은 docs/features/smart-routing/design.md 의 「단가표」 다.
+// 작업 하나의 토큰을 단가표로 API 정가 비용으로 바꾼다. 계약은 docs/features/routing/smart-routing/design.md 의 「단가표」 다.
 //     토큰이 null 인 항목(제공자가 주지 않음)과 단가가 `-`(null) 인 항목은 더하지 않는다.
 //     토큰이 있는데 단가가 비었거나(undefined) 표에 모델이 없으면 "단가 없음" 이다. 토큰 기록 자체가 없으면 "토큰 기록 없음" 이다.
 // 옛 Codex 기록 보정(recordTokens): 스펙 DECISION39. 기록에 tokens_reader 가 없고 tokens_source 가 session 이며 dispatch 가 모두 Codex 면
