@@ -113,6 +113,12 @@ test("틀의 제목과 주석은 지우고, 아래에 남길 줄이 있는 제�
   assert.deepEqual(texts(plan.keep), ["## 공통 규칙 (모든 worker)", "### 도구 사용", "- 우리 도구 규칙", "## 우리 절", "우리 문단이다.", "```bash", "npm run ours", "```"])
 })
 
+test("저장소의 코드 블록은 안에 다른 코드 블록 표시가 있어도 닫는 줄까지 통째로 남긴다", () => {
+  const block = ["````md", "```", "## 공통 규칙 (모든 worker)", "```", "npm run ours", "````"]
+  const plan = world(`## 우리 절\n\n${block.join("\n")}\n`).plan()
+  assert.deepEqual([texts(plan.keep), plan.remove], [["## 우리 절", ...block], []])
+})
+
 const COPY = [
   "## 공통 규칙 (모든 worker)",
   "",

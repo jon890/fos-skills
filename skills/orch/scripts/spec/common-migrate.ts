@@ -17,6 +17,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
+import { lineKinds } from "../../../../modules/kit/code-fence.ts"
 import { COMMON_VALUES, type CommonValueName, type CommonValues } from "../core/config-keys.ts"
 import { readKeys } from "../core/config-zone.ts"
 import { isObject } from "../core/json.ts"
@@ -121,6 +122,7 @@ export type MigrationPlan = {
 // 사본의 줄마다 지울지 정한다. 모르는 것은 남긴다
 function classify(copy: string, known: Known): { drop: Set<number>; items: TopItem[] } {
   const lines = splitRuleLines(copy)
+  const kinds = lineKinds(lines)
   const items = topItems(copy)
   const isKnown = (index: number) => lines[index].trim() === "" || matchKnown(lines[index], known) !== null
   const drop = new Set<number>()
@@ -142,12 +144,11 @@ function classify(copy: string, known: Known): { drop: Set<number>; items: TopIt
       continue
     }
     const single = /^#{1,6}\s/.test(lines[index]) || /^<!--.*-->\s*$/.test(lines[index])
-    const fence = /^\s*(```|~~~)/.exec(lines[index])?.[1]
     let end = index + 1
-    if (fence) {
-      while (end < lines.length && !lines[end].trim().startsWith(fence)) end++
-      end = Math.min(end + 1, lines.length)
-    } else if (!single) while (end < lines.length && lines[end].trim() !== "" && !inItem(end) && !/^(?:#{1,6}\s|<!--|\s*(?:```|~~~))/.test(lines[end])) end++
+    if (kinds[index] === "open") {
+      while (kinds[end] === "code") end++
+      if (kinds[end] === "close") end++
+    } else if (!single) while (end < lines.length && lines[end].trim() !== "" && !inItem(end) && kinds[end] === "text" && !/^(?:#{1,6}\s|<!--)/.test(lines[end])) end++
     const rows = span(index, end)
     if (rows.every(isKnown)) for (const row of rows) drop.add(row)
     index = end
