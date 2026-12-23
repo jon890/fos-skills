@@ -5,7 +5,8 @@ import type { LimitEvidence, LimitWindow } from "../../core/model-limits.ts"
 import { parseModel } from "./model-generation.ts"
 import type { ClaudeAccount } from "./worker-account.ts"
 
-const AUTH_ENV = [
+// 테스트는 이 목록으로 바깥 환경을 비운다(tests/fixtures/usage-limits.ts)
+export const AUTH_ENV = [
   "ANTHROPIC_BASE_URL",
   "ANTHROPIC_AUTH_TOKEN",
   "ANTHROPIC_API_KEY",
