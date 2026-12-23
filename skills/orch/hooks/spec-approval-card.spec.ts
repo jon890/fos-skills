@@ -11,11 +11,13 @@ import { describe, test } from "node:test"
 import { matchRule } from "../../../modules/testkit/fake-bin.ts"
 import type { FakeRule } from "../../../modules/testkit/fake-bin.ts"
 import { inProcess } from "../tests/helpers/in-process.ts"
+import { toNewLayout } from "../tests/helpers/state-layouts.ts"
 import { freshReference } from "../tests/helpers/entry-start.ts"
 import { linkedWorktree, repoGit } from "../tests/helpers/repo-git.ts"
 import { applyPress } from "../scripts/core/approvals.ts"
 import type { Approval, ApprovalFile } from "../scripts/core/approvals.ts"
 import type { RunOptions, RunResult, Runner } from "../scripts/lib/proc.ts"
+import { MARKER_TEXT } from "../scripts/lib/state-layout.ts"
 import { transcriptLines } from "../scripts/lib/spec/spec-transcript.ts"
 import { APPROVAL_CMD } from "./approval-env.ts"
 import { main } from "./spec-approval-card.ts"
@@ -479,6 +481,53 @@ describe("worker 의 스펙 확인 요청", () => {
     const f = asked("docs/features/cancel/spec.md 의 경로를 옮겨도 될까요?")
     await f.stop()
     assert.deepEqual(f.cards(), [])
+  })
+})
+
+describe("상태 파일을 옮긴 저장소", () => {
+  const saved = (f: ReturnType<typeof fixture>, name: string) => JSON.parse(readFileSync(join(f.root, ".orch/store/board", name), "utf8"))
+  const states = (f: ReturnType<typeof fixture>) => (saved(f, "approvals.json") as ApprovalFile).entries.map((card) => card.state)
+  // 옮기던 프로세스가 죽은 저장소. 상태를 여는 쪽은 기다리지 않고 바로 STATE-MOVING 을 받는다
+  const stuck = (f: ReturnType<typeof fixture>, orch: string) => f.write(join(orch, "store-gate/move.json"), "{}")
+
+  test("카드와 올린 기록이 새 폴더에 남고, 다시 끝내도 하나이며, 확인 줄이 생기면 거둔다", async () => {
+    const f = reviewed()
+    toNewLayout(join(f.root, ".orch"))
+    assert.match(await f.stop(), /^SPEC-CARD spec-cancel-[0-9a-f]{8} .* 승인 카드를 올렸다$/)
+    assert.deepEqual(states(f), ["open"])
+    const [[id, row]] = Object.entries(saved(f, "spec-cards.json") as Record<string, { file: string }>)
+    assert.match(id, /^spec-cancel-/)
+    assert.equal(row.file, f.spec)
+    assert.equal(await f.stop(), "")
+    assert.deepEqual(states(f), ["open"])
+    f.write(f.spec, specText({ confirmed: true }))
+    assert.match(await f.stop(), /확인 줄이 생겨 승인 카드를 거뒀다/)
+    assert.deepEqual(states(f), ["cancelled"])
+    assert.equal(readFileSync(join(f.root, ".orch/state"), "utf8"), MARKER_TEXT, "옛 상태 폴더를 다시 만들지 않는다")
+  })
+
+  test("옮기기 전에 올린 카드는 옮긴 뒤에 다시 올리지 않는다", async () => {
+    const f = reviewed()
+    await f.stop()
+    toNewLayout(join(f.root, ".orch"))
+    assert.equal(await f.stop(), "")
+    assert.deepEqual(states(f), ["open"])
+  })
+
+  test("옮기는 중이면 카드를 올리지 않고 실패 한 줄만 보인다", async () => {
+    const f = reviewed()
+    stuck(f, join(f.root, ".orch"))
+    assert.match(await f.stop(), /^SPEC-CARD-FAIL .*STATE-MOVING[^\n]*$/)
+    assert.deepEqual(f.cards(), [])
+  })
+
+  test("보드가 있는 다른 저장소의 상태를 옮기는 중이면 승인 카드가 없는 것으로 보지 않고 실패 한 줄만 보인다", async () => {
+    const f = reviewed()
+    const other = fixture()
+    f.write(join(f.root, ".orch/config.json"), JSON.stringify({ finish: { board: other.board } }))
+    stuck(other, join(other.root, ".orch"))
+    assert.match(await f.stop({ ORCH_DIR: undefined }), /^SPEC-CARD-FAIL 스펙 승인 카드 훅이 실패했다: STATE-MOVING[^\n]*$/)
+    assert.deepEqual(other.cards(), [])
   })
 })
 

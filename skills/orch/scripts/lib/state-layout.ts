@@ -125,6 +125,7 @@ export const STATE_FOLDERS = {
     "issues.json",
     "task-links.json",
     "fix-drafts.json",
+    "spec-cards.json",
     "followups.json",
     "requests",
     "handoffs",

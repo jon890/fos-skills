@@ -26,7 +26,9 @@ export async function main(
     const tool = process.env.AI_SDT_APPROVAL_CMD
     if (!applies(input) || !terminal || (tool && !tool.endsWith(APPROVAL_CMD_SUFFIX))) return 0
     // Orca 터미널이 아닌 세션의 턴마다 orch 전체를 읽지 않게 여기서 부른다
+    const { limitStateWait } = await import("../scripts/lib/state-layout.ts")
     const { raiseSpecCards } = await import("../scripts/lib/spec/spec-card-raise.ts")
+    limitStateWait()
     lines = await raiseSpecCards({
       cwd: typeof input.cwd === "string" && input.cwd ? input.cwd : process.cwd(),
       terminal,

@@ -11,7 +11,7 @@
 | `workers/` | `launched-workers/`, `resume/`, `relaunch-hold/`, `relaunch-lock/`, `work-assignments.json`, `work-assignments.lock`, `continue-stops.json`, `stall-retries.json`, `verify-worktrees/`, `dispatch-links.jsonl` |
 | `merge/` | `merge-queue.lock`, `queue-turn/`, `queue-join/`, `auto-merge.json`, `auto-merge/`, `bot-prs.json`, `bot-prs/`, `external-prs.json`, `pr-claims/`, `finish-started/`, `finish-rerun/`, `merged-at/`, `merged-prs.json`, `gate-waits/`, `gate-activity/`, `bot-review-requests/`, `review-requests.json`, `review-outage.json`, `refresh.json`, `hook-update-limit.json`, `verifications/`, `verification-holds.json`, `migration-reservations.json`, `migration-reservations.lock`, `adr-reservations.json` |
 | `notices/` | `merged-notified.json`, `notify-conflicts.json`, `queue-dropped.json`, `queue-stuck.json`, `board-stale-notified.json`, `test-times-notified.json`, `approval-expired.json`, `finish-missing.json`, `questions-seen.json`, `questions-closed.json`, `notice-digest/`, `done-seen/`, `unanswered/`, `decision-pending/`, `address-notice.json`, `takeover-notice.json`, `verification-notices.json`, `wait-important-lost.json` |
-| `board/` | `approvals.json`, `board-follow.json`, `board-unmatched.json`, `board-checks.json`, `issues.json`, `task-links.json`, `fix-drafts.json`, `followups.json`, `requests/`, `handoffs/`, `relay/`, `distribute.json` |
+| `board/` | `approvals.json`, `board-follow.json`, `board-unmatched.json`, `board-checks.json`, `issues.json`, `task-links.json`, `fix-drafts.json`, `spec-cards.json`, `followups.json`, `requests/`, `handoffs/`, `relay/`, `distribute.json` |
 | `notes/` | `night-log.json`, `night-log-hook/`, `knowledge.json`, `knowledge-harvest.json`, `compact/`, `feedback-board-cache.json`, `from-workers-moves.json`, `from-workers-moved` |
 | `records/` | `launch-history.jsonl`, `routing-log.jsonl`, `routing-log.lock`, `routing-corrections.json`, `routing-closed.json`, `test-times.jsonl`, `test-times-skipped.json`, `remote-runs.jsonl`, `local-checks.jsonl`, `limit-cycles.json`, `limit-stops.jsonl`, `account-switches.jsonl`, `step-launches.jsonl`, `codex-token-factor.json`, `common-rules/` |
 | `gh/` | 안의 배치를 그대로 옮긴다 |
@@ -101,6 +101,7 @@ git grep -nE '(pathOf|ensure)\("(state|heavy-slot|hooks-state)"|NAMES\.state|NAM
 | `scripts/lib/records/test-times.ts` | 3 | `test-times-notified.json`, `test-times.jsonl`, `test-times-skipped.json` | `notices/`, `records/` |
 | `scripts/lib/review/review-outage.ts` | 1 | `review-outage.json` | `merge/` |
 | `scripts/lib/review/review-request.ts` | 1 | `bot-review-requests` | `merge/` |
+| `scripts/lib/spec/spec-card-raise.ts` | 1 | `spec-cards.json` | `board/` |
 | `scripts/lib/terminal-rebind.ts` | 1 | `loop-runs` | `loop/` |
 | `scripts/lib/usage/account-switches.ts` | 2 | `account-switches.jsonl` | `records/` |
 | `scripts/lib/usage/closed-prs.ts` | 2 | `routing-closed.json` | `records/` |
