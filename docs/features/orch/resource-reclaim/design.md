@@ -77,9 +77,9 @@ machine-cleanup 은 orch 를 import 하지 않는다.
 
 | 지금 규칙 | 기준 문서 | 고치는 PR | 바뀌는 내용 |
 | --- | --- | --- | --- |
-| 이름 있는 볼륨은 남긴다 | `skills/orch/references/cleanup.md` 의 Docker 자원 반납 | Docker 회수 PR | 라벨 `orch.dispatch` 가 비어 있지 않은 볼륨은 아래 삭제 규칙으로 지운다. 라벨이 없거나 빈 볼륨은 지금처럼 남긴다 |
+| 이름 있는 볼륨은 남긴다 | 머지와 정리 안내의 Docker 자원 반납 | Docker 회수 PR | 라벨 `orch.dispatch` 가 비어 있지 않은 볼륨은 아래 삭제 규칙으로 지운다. 라벨이 없거나 빈 볼륨은 지금처럼 남긴다 |
 | 워크트리가 사라진 대화 기록은 사람 승인으로 지운다 | `skills/machine-cleanup/references/targets.md` 의 워크트리가 사라진 대화 기록 명령. `git-and-sessions.md` 는 그 절차를 가리킨다 | 루프 PR | 보관 기간이 지난 orch 워크트리 기록은 루프가 지운다. 워크트리가 남아 있는 기록과 orch 워크트리가 아닌 기록은 승인 경로에 남긴다 |
-| 실행 중인 컨테이너가 경로를 쓰면 워크트리를 남긴다 | `skills/orch/references/cleanup.md` 의 정리, `dockerWorktreeBlocker` | Docker 회수 PR | 이번 회수가 지울 컨테이너는 워크트리를 남기는 이유에서 뺀다. 그 밖 컨테이너는 지금처럼 워크트리를 남긴다 |
+| 실행 중인 컨테이너가 경로를 쓰면 워크트리를 남긴다 | 머지와 정리 안내의 정리, `dockerWorktreeBlocker` | Docker 회수 PR | 이번 회수가 지울 컨테이너는 워크트리를 남기는 이유에서 뺀다. 그 밖 컨테이너는 지금처럼 워크트리를 남긴다 |
 | 머신 설정 키 | `docs/data-schema.md` 의 머신 설정, `skills/orch/scripts/core/machine-config.ts` | 루프 PR | `machine.session_keep_days`, `machine.disk_free_gb` 를 더한다 |
 | 생성 인덱스 형식 | `docs/data-schema.md` | Docker 회수 PR | 아래 인덱스 필드를 스키마 절로 추가한다 |
 | compose 라벨 안내 | `skills/orch/templates/spec-common.md` | Docker 회수 PR | 라벨 키와 환경 변수 이름을 안내 줄로 넣는다. 띄우기 때 복사되는 공통 지시서의 원본은 이 템플릿이다 |

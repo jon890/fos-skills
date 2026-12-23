@@ -1,16 +1,13 @@
 // 문서의 표·목록이 코드의 원본과 같은지 본다.
 //   - scripts/lib/help/notices.ts 의 할 일 규칙과 스크립트가 Run 메시지로 보내는 알림 이름
-//   - gh-call-budget.md 「공유 캐시」 TTL 표와 lib/github/gh-budget.ts 의 기본 TTL
-// 문서만 고치거나 코드만 고치면 코디네이터가 모르는 알림이 오거나 문서와 다른 시간 동안 캐시가 남는다.
+// 문서만 고치거나 코드만 고치면 코디네이터가 모르는 알림이 온다.
 
 import assert from "node:assert/strict"
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { readTtl } from "../../scripts/lib/github/gh-budget.ts"
 import { readSelectionTable } from "../../scripts/lib/accounts/limit-table.ts"
-import { openPrSnapshotArgs } from "../../scripts/lib/github/gh-open-prs.ts"
 import { COMMANDS } from "../../scripts/lib/commands.ts"
 import { DIGEST_KINDS } from "../../scripts/lib/coordinator/notice-digest.ts"
 import { GROUP_GUIDE } from "../../scripts/lib/help/index.ts"
@@ -101,50 +98,6 @@ test("스크립트가 보내는 알림은 이름마다 할 일 규칙이 있다"
   )
 })
 
-test("gh-call-budget.md 의 TTL 표는 gh-budget.ts 의 기본 TTL 과 같다", () => {
-  const rows = section(read("references", "gh-call-budget.md"), "## 공유 캐시").filter((line) => /^\| .*\| \d+초 \|/.test(line))
-  const ttl = new Map(
-    rows.map((line) => {
-      const cells = line.split("|").map((c) => c.trim())
-      return [cells[1], Number(/^(\d+)초$/.exec(cells[2])![1])] as const
-    }),
-  )
-  assert.equal(ttl.size, rows.length, "같은 조회가 표에 두 번 있다")
-
-  const saved = { cache: process.env.ORCH_GH_CACHE, ttl: process.env.ORCH_GH_CACHE_TTL_SECONDS }
-  delete process.env.ORCH_GH_CACHE
-  delete process.env.ORCH_GH_CACHE_TTL_SECONDS
-  try {
-    const pick = (prefix: string) => [...ttl].find(([name]) => name.startsWith(prefix))![1]
-    // 표 행마다 대표 호출 하나를 코드에 물어 같은 시간인지 본다
-    const snapshot = (stdout: string) => ({ code: 0, stdout, stderr: "", timedOut: false })
-    const history = ["pr", "list", "--state", "merged", "--head", "feature", "--json", "number"]
-    const probes: [string, string[], ReturnType<typeof snapshot>?][] = [
-      ["열린 PR 공유 스냅샷", openPrSnapshotArgs],
-      ["종료 PR 이 있는", history, snapshot('[{"number":1}]')],
-      ["종료 PR 이 없는", history, snapshot("[]")],
-      ["표시·목록용", ["pr", "view", "1"]],
-      ["표시·목록용", ["pr", "list"]],
-      ["표시·목록용", ["pr", "checks", "1"]],
-      ["표시·목록용", ["run", "list"]],
-      ["표시·목록용", ["run", "view", "1"]],
-      ["표시용 REST GET", ["api", "repos/o/r/pulls"]],
-      ["표시용 REST GET", ["api", "graphql", "-f", "query=query { viewer { login } }"]],
-      ["표시용 브랜치 규칙 GET", ["api", "repos/o/r/rules/branches/main"]],
-      ["`repo view`", ["repo", "view"]],
-    ]
-    for (const [row, args, result] of probes) assert.equal(readTtl(args, result), pick(row), `${args.join(" ")} 의 TTL 이 표 「${row}」 행과 다르다`)
-  } finally {
-    for (const [key, value] of [
-      ["ORCH_GH_CACHE", saved.cache],
-      ["ORCH_GH_CACHE_TTL_SECONDS", saved.ttl],
-    ] as const) {
-      if (value === undefined) delete process.env[key]
-      else process.env[key] = value
-    }
-  }
-})
-
 test("모델 비교 기록 틀은 그대로 복사해도 한국어 검사에 실패하지 않는다", () => {
   const failures = check(join(ORCH, "templates", "model-compare-record.md")).filter((found) => !found.warn)
   assert.deepEqual(failures, [])
@@ -208,10 +161,10 @@ test("공통 지시서는 worker 가 이유 없이 기준 브랜치를 합치지
 test("공통 지시서의 스킬 문서 경로에 설치본을 찾을 스킬 이름이 있다", () => {
   const common = read("templates", "spec-common.md")
   assert.doesNotMatch(common, /`(?:\.\.\/)?references\/|\]\(\.\.\/references\//)
-  for (const name of ["feature-loop", "verification"]) {
-    assert.ok(common.includes(`\`skills/orch/references/${name}.md\``), name)
+  for (const name of ["references/feature-loop", "templates/independent-review"]) {
+    assert.ok(common.includes(`\`skills/orch/${name}.md\``), name)
   }
-  const paths = common.matchAll(/`(skills\/[\w-]+\/references\/[\w-]+\.md)`/g)
+  const paths = common.matchAll(/`(skills\/[\w-]+\/(?:references|templates)\/[\w-]+\.md)`/g)
   for (const [, ref] of paths) {
     assert.ok(read("..", "..", ref).trim(), ref)
   }

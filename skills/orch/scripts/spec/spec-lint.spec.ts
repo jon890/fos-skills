@@ -1159,7 +1159,7 @@ describe("지시서 검사", () => {
     const rules = ruleBodies(readFileSync(TEMPLATE, "utf8"))
     const rule = rules.get("independent-review")?.body
     assert.ok(rule, "independent-review 줄이 있다")
-    for (const text of ["review.independent", "review_checks", "trusted_bots", "skills/orch/references/independent-review.md"]) assert.ok(rule.includes(text), text)
+    for (const text of ["review.independent", "review_checks", "trusted_bots", "skills/orch/templates/independent-review.md"]) assert.ok(rule.includes(text), text)
     assert.match(rules.get("subagent-parallel-only")?.body ?? "", /준비됨 전의 독립 리뷰/)
   })
 
@@ -1635,7 +1635,7 @@ describe("--check-overlay", () => {
       "- 검증: `bash src/net/verify.sh --fast` 와 `src/local.ts`\n" +
         "- 문서: `docs/adr/001.md`, `$SKILL_DIR/scripts/x.py`, `merge-queue.sh`, `docs/<이름>.md`\n" +
         "- 로컬: `.orch/bin/start.sh`, `~/bin/x.sh`, `/abs/x.sh`\n" +
-        "- 바깥: `references/cleanup.md`, `scratchpad/aapi.sh`, `origin/release-1.2.x`, `github.com/o/r.git`\n" +
+        "- 바깥: `references/board.md`, `scratchpad/aapi.sh`, `origin/release-1.2.x`, `github.com/o/r.git`\n" +
         "- 예외: `src/local-only.sh` 는 로컬에만 둔다\n",
     )
     const r = checkOverlay(over)

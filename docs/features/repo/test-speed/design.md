@@ -142,7 +142,7 @@
 ## 다른 기능의 규칙 변경
 
 - `docs/contributing.md` 의 "테스트" 절이 바뀐다(PR1). 공통 지시서 틀은 바꾸지 않고, 이 저장소 사본의 검증 줄은 머지 뒤 코디네이터가 고친다.
-- `skills/orch/references/heavy-checks.md` 에 골라 돌리기가 많을 때 스스로 대기열을 거친다는 한 줄을 더한다(PR1).
+- 무거운 검사 안내에 골라 돌리기가 많을 때 스스로 대기열을 거친다는 한 줄을 더한다(PR1).
 - 상주 루프 머리 주석의 "틱" 목록, `core/config.ts` 의 절 목록, `docs/data-schema.md` 의 설정 절, `references/waiting.md` 의 알림 표, `lib/commands.ts` 의 명령 표가 바뀐다(PR2). 기록 파일은 orch 만 읽으므로 `docs/data-schema.md` 의 상태 파일 표에는 넣지 않는다.
 - 바꾸는 스킬마다 `changes/<슬러그>.<등급>.md` 조각을 더한다.
 

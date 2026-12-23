@@ -208,8 +208,8 @@
 | --- | --- |
 | [지시서 검사](../../../../skills/orch/scripts/spec/spec-lint.ts) | 사본과 틀의 비교를 없애고, 저장소 상태, 빠진 값, 이름 문제를 경고로 알린다. 막는 판단은 띄우기만 한다. lint 가 막으면 허용할 후속 지시까지 멈추고, 이유를 적어 넘기는 `--lint-ack` 으로 검사를 피할 수도 있다. 옛 `handoff/` 자리 검사는 정리한 파일에서만 오류로 둔다. 없는 경로 검사는 남긴다 |
 | [저장소 점검](../../../../skills/orch/scripts/doctor/orch-doctor.ts) | `sync-common` 을 안내하던 문구를 정리 명령으로 바꾼다 |
-| 지시서 쓰기 안내(`orch spec --help`), `orch config --help`, `orch init --help`, [정리](../../../../skills/orch/references/cleanup.md), `orch fragments --help` | 사본을 만들고 맞추는 절차를 값과 고유 규칙을 적는 방법으로 바꾼다. 바꾸는 날의 절차와 되돌리기를 넣는다 |
-| [무거운 검사](../../../../skills/orch/references/heavy-checks.md) | 알림을 기다리며 턴을 끝내라는 안내를 스펙 DECISION6 에 맞춘다 |
+| 지시서 쓰기 안내(`orch spec --help`), `orch config --help`, `orch init --help`, `orch cleanup --help`, `orch fragments --help` | 사본을 만들고 맞추는 절차를 값과 고유 규칙을 적는 방법으로 바꾼다. 바꾸는 날의 절차와 되돌리기를 넣는다 |
+| 무거운 검사 안내(`orch slot --help`) | 알림을 기다리며 턴을 끝내라는 안내를 스펙 DECISION6 에 맞춘다 |
 | [지시서 프론트매터 스펙](../spec-frontmatter/spec.md) | REQ6 과 DECISION5 를 이 기능이 대신한다고 적는다 |
 | [온보딩 스펙](../orch-onboarding/spec.md)과 [설계](../orch-onboarding/design.md) | 검증 명령을 쓰는 곳을 설정으로 바꾼다 |
 | [설정 스키마](../../../data-schema.md), [코드 구조](../../../code-architecture.md) | `worker.common`, 보관 폴더, 틀의 책임을 적는다 |

@@ -45,7 +45,7 @@ flowchart TD
 - 같은 업무의 남은 지시서가 없다. 지시서 폴더를 설정하지 않았으면 이 조건은 보지 않는다.
 
 정확한 조건은 `skills/orch/scripts/lib/pr/last-pr.ts` 머리 주석에 있다.
-표시를 언제 붙이는지는 [머지와 정리의 「마지막 PR 판정」](../../../../skills/orch/references/cleanup.md#마지막-pr-판정)에 있다.
+표시를 언제 붙이는지는 `orch queue merge --help` 의 `PR!`, `PR~` 에 있다.
 
 ## 판정하지 못했을 때
 

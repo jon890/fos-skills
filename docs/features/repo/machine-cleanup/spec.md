@@ -15,7 +15,7 @@
   - `gh` 가 설치돼 로그인돼 있다. `orca` 명령은 Orca 앱이 아니라 화면 낭독기다.
   - Claude·Codex 대화 기록 폴더(`~/.claude/projects`, `~/.codex/sessions`)가 없다. 에이전트는 Hermes 이고, 세션은 Hermes 의 profile 마다 SQLite 에 있고, 세션 DB 는 수백 MB 에 이를 수 있다(2026-11-21 사전 확인). assistant 가 대화를 지우면 그 Hermes 세션도 지운다.
   - git 저장소는 운영 checkout 과 Hermes 가 읽는 에이전트 런타임 저장소다. 에이전트 런타임 저장소에는 빌드 스크립트가 만든 임시 워크트리가 붙어 있다. fos-home-infra 의 결정 기록은 에이전트 런타임 저장소에서 브랜치를 옮기기만 해도 운영이 깨질 수 있다고 적는다.
-- `mac-cleanup` 이름을 쓰는 곳: `.claude-plugin/plugin.json`, `README.md`, `docs/contributing.md`, `tsconfig.json`, `skills/orch/references/cleanup.md`, `skills/orch/scripts/lib/docker.ts`, `skills/orch/scripts/lib/claude-profile.ts`, 기능 문서(`docs/features/repo/mac-cleanup-container-runtime/`, `docs/features/repo/node-runtime/`, `docs/features/orch/orch-cli/spec.md`), 개인 오버레이 `~/.claude/overlays/mac-cleanup.md`.
+- `mac-cleanup` 이름을 쓰는 곳: `.claude-plugin/plugin.json`, `README.md`, `docs/contributing.md`, `tsconfig.json`, orch 의 정리 안내, `skills/orch/scripts/lib/docker.ts`, `skills/orch/scripts/lib/claude-profile.ts`, 기능 문서(`docs/features/repo/mac-cleanup-container-runtime/`, `docs/features/repo/node-runtime/`, `docs/features/orch/orch-cli/spec.md`), 개인 오버레이 `~/.claude/overlays/mac-cleanup.md`.
 
 ## 범위
 

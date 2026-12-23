@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
 
-const doc = readFileSync(new URL("../../references/independent-review.md", import.meta.url), "utf8")
+const doc = readFileSync(new URL("../../templates/independent-review.md", import.meta.url), "utf8")
 
 test("독립 리뷰 양식의 표는 상위 불릿 아래에 2칸 들여 쓴다", () => {
   const form = /```markdown\n(## 독립 리뷰\n[\s\S]*?)\n```/.exec(doc)?.[1]

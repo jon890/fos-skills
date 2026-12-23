@@ -10,7 +10,7 @@
 | REQ2 | 같은 스크립트의 `remove` 가 `git worktree remove --force` 로 지우고 기록을 지운다. 기록이 없거나 기록의 경로가 다르면 worker 의 워크트리일 수 있어 거부하고, HEAD 가 기록한 커밋에서 움직였으면 그 커밋을 잃지 않게 거부한다 |
 | REQ3 | `cleanup/steps/worktrees.ts` 의 `sweepWorktree` 가 브랜치 없는 워크트리에 기록이 있으면 Run 범위 판정보다 먼저 `sweepRecordedVerify` 로 보낸다. 6시간이 지났고 그 경로나 하위 폴더를 작업 폴더로 쓰는 프로세스가 없으면 지우고 기록도 지운다 |
 | REQ4 | 같은 자리에서 기록이 없고, 저장소 안에 있고, 폴더 이름이 `verify-` 로 시작하며, 띄우기 기록과 worker 행이 없는 detached 워크트리는 `옛 검증 워크트리 <경로>: …` 한 줄을 내고 남긴다 |
-| REQ5 | `references/verification.md` 에 하위 에이전트 지시 예시를, `templates/spec-verify.md` 에 하위 에이전트로 검증할 때 쓰는 명령 안내를 둔다 |
+| REQ5 | `orch worktree --help` 에 하위 에이전트 지시 예시를, `templates/spec-verify.md` 에 하위 에이전트로 검증할 때 쓰는 명령 안내를 둔다 |
 
 ## 책임과 경계
 
