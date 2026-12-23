@@ -468,6 +468,28 @@ test("토큰 절약 진단은 패턴마다 해당 작업과 더 든 비용을 �
   assert.ok(alpha.share.value! > 0 && alpha.share.value! < 1)
 })
 
+test("작업 상세가 토큰을 입력, 출력, 캐시 읽기, 캐시 쓰기로 나눠 내고, 못 읽었으면 이유를 낸다", () => {
+  const started = new Date(NOW - 1000).toISOString()
+  write(a, "routing-log.jsonl", [record("test/known", 1, started), record("test/unread", 2, started, { tokens: null })])
+  const s = snapshot(ctx())
+  assert.deepEqual(taskLogJson(s, a, "1", ctx())!.tokens, M(1_000_000))
+  assert.deepEqual(taskLogJson(s, a, "2", ctx())!.tokens, { value: null, reason: "토큰 기록 없음" })
+})
+
+test("진단은 토큰을 읽지 못한 PR 을 0 으로 세지 않고, 빠진 수나 이유를 보인다", () => {
+  const started = new Date(NOW - 1000).toISOString()
+  const known = record("test/known", 1, started, {})
+  const unread = record("test/unread", 2, started, { tokens: null })
+  const alpha = () => diagnosisJson(snapshot(ctx()), ctx(), "all", "this-week").coordinator.find((c) => c.repo === a)!
+  write(a, "routing-log.jsonl", [unread])
+  assert.deepEqual(alpha().task_tokens, { value: null, reason: "토큰 기록 없음", missing: 1 })
+  assert.equal(alpha().share.value, null)
+  write(a, "routing-log.jsonl", [known, unread])
+  assert.ok(alpha().task_tokens.value! > 0)
+  assert.equal(alpha().task_tokens.missing, 1)
+  assert.equal(alpha().share.missing, 1)
+})
+
 test("추천은 존재하는 등록 저장소의 최초 배정과 PR을 합치고 표본이 부족해도 관측값을 보인다", () => {
   process.env.ORCH_DASHBOARD_REPOS = [a, b, b, empty].join("\n")
   const started = new Date(NOW - 1000).toISOString()

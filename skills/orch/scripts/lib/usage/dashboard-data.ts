@@ -780,6 +780,7 @@ export function taskLogJson(s: Snapshot, repo: string, key: string, ctx?: Contex
       input_size: record.input_size ?? null,
       size: record.size ?? null,
       cost,
+      tokens: recordTokens(record, s.factor) ?? missing(NO_TOKENS),
       executions,
       reason: reasonOf(record.dispatches),
       reviews,
@@ -808,6 +809,7 @@ export function taskLogJson(s: Snapshot, repo: string, key: string, ctx?: Contex
         steps,
         status: "active",
         ...(active.record.allocation ? { allocation: active.record.allocation } : {}),
+        tokens: recordTokens(active.record, s.factor) ?? missing(active.pending ? READING : NO_TOKENS),
         executions: taskExecutions(active.record, s, ctx, active.pending),
         reason: reasonOf(active.record.dispatches),
       }
@@ -817,12 +819,17 @@ export function taskLogJson(s: Snapshot, repo: string, key: string, ctx?: Contex
 export function diagnosisJson(s: Snapshot, ctx: Context, repo: string, period: Period, deadline = Date.now() + 10_000) {
   const { current } = periodRange(period, ctx.now)
   const tasks: DiagTask[] = []
-  const shares: Array<{ repo: string; name: string; share: Value; coordinator_tokens: number | null; task_tokens: number }> = []
+  const shares: Array<{ repo: string; name: string; share: Value; coordinator_tokens: number | null; task_tokens: Value }> = []
   for (const d of pick(s, repo)) {
     let taskTokens = 0
+    let counted = 0
+    let unread = 0
     for (const r of d.records.filter((x) => within(endOf(x), current))) {
       const tokens = recordTokens(r, s.factor)
-      if (tokens) taskTokens += KEYS.reduce((a, k) => a + (tokens[k] ?? 0), 0)
+      if (tokens) {
+        taskTokens += KEYS.reduce((a, k) => a + (tokens[k] ?? 0), 0)
+        counted++
+      } else unread++
       const cost = recordCost(r, s.factor, ctx.prices)
       const sorted = [...r.dispatches].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
       const opener = sorted.find((x) => x.opened_pr) ?? sorted[0]
@@ -852,8 +859,14 @@ export function diagnosisJson(s: Snapshot, ctx: Context, repo: string, period: P
       repo: d.repo.path,
       name: d.repo.name,
       coordinator_tokens: coordinatorTokens,
-      task_tokens: taskTokens,
-      share: coordinatorTokens === null ? missing(c.status ?? NO_RECORD) : coordinatorTokens + taskTokens ? { value: coordinatorTokens / (coordinatorTokens + taskTokens) } : missing(NO_TOKENS),
+      // PR 토큰을 하나도 못 읽었으면 0 으로 세지 않는다. 0 으로 세면 코디네이터 비율이 100% 가 된다
+      task_tokens: unread && !counted ? { ...missing(NO_TOKENS), missing: unread } : { value: taskTokens, missing: unread },
+      share:
+        coordinatorTokens === null
+          ? missing(c.status ?? NO_RECORD)
+          : (unread && !counted) || !(coordinatorTokens + taskTokens)
+            ? { ...missing(NO_TOKENS), missing: unread }
+            : { value: coordinatorTokens / (coordinatorTokens + taskTokens), missing: unread },
     })
   }
   const titles = new Map<string, { repo: string; title: string; pr: number }>(

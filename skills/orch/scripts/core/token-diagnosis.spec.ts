@@ -55,3 +55,11 @@ test("한도로 이어 받은 작업은 바뀌기 전 worker 비용이고 비용
   assert.equal(p.extra_total, 3)
   assert.equal(p.unknown, 1)
 })
+
+test("해당 작업의 비용을 모두 모르면 더 든 비용을 0 이 아니라 비워 둔다", () => {
+  const task = { key: "a", cache_read: null, cache_read_rate: null, cost: null, local_test_sec: null, review_rounds: 8 }
+  const reviews = diagnose([task]).find((p) => p.id === "reviews")!
+  assert.equal(reviews.extra_total, null)
+  assert.equal(reviews.unknown, 1)
+  assert.equal(diagnose([]).find((p) => p.id === "reviews")!.extra_total, 0)
+})
