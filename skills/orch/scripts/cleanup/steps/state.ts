@@ -36,11 +36,12 @@ import { claimFile } from "../../lib/queue/pr-claim.ts"
 import { pruneMerged } from "../../lib/pr/pr-lookup.ts"
 import { pidFileAlive } from "../../lib/process.ts"
 import { closedPr, RETENTION_DAY_MS, lsofOpenedBy, oldFiles, queueLogCandidates, trashRetainedFile } from "../../lib/queue/queue-logs.ts"
-import { isFinished } from "../../lib/worker/worker-state.ts"
+import { isFinished, isLive } from "../../lib/worker/worker-state.ts"
 import { migrateLegacyNotices } from "../legacy-notices.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
-import { lookupOf, prCandidates } from "./prs.ts"
+import { lookupOf, prCandidates, prList } from "./prs.ts"
 import { git, lines } from "./shared.ts"
+import { workersAt } from "./terminals.ts"
 
 // 현재 큐의 종료 알림이 아직 로그를 읽을 수 있다. 기록을 읽지 못한 경우에는 로그 폴더 전체를 남긴다.
 function activeAutoLog(stateDir: string): string | null | undefined {
@@ -165,6 +166,28 @@ function sweepLegacyHandoff(ctx: StepContext, state: StepState, now: number, han
   })
 }
 
+// 끝난 PR 가운데 그 브랜치의 워크트리에 살아 있는 worker 가 있는 번호. 그 worker 가 pr-<번호>/ 를 읽고 있을 수 있다. 조회하지 못하면 null 이다
+async function livePrs(ctx: StepContext, state: StepState, ended: ReadonlySet<number>): Promise<Set<number> | null> {
+  const found = new Set<number>()
+  for (const [worktree, branch] of state.listed) {
+    if (!branch) continue
+    const prs = new Set<number>()
+    for (const [head, sure] of prCandidates(ctx.repo, branch)) {
+      if (!sure) continue
+      const listed = prList(ctx.repo, head)
+      if (!listed.ok) return null
+      for (const pr of listed.prs) if (ended.has(Number(pr.number))) prs.add(Number(pr.number))
+    }
+    if (!prs.size) continue
+    try {
+      if (workersAt(await ctx.args.worktreeWorkers(worktree), worktree, ctx.terminals).some(isLive)) for (const pr of prs) found.add(pr)
+    } catch {
+      return null
+    }
+  }
+  return found
+}
+
 // from-workers 의 끝난 산출물(references/overlay.md 「orch 작업 폴더」). 판정은 lib/cleanup/folder-retention.ts 가 소유한다
 async function sweepHandoff(ctx: StepContext, state: StepState, now: number, handoffDays: number): Promise<void> {
   const { repo, args, log } = ctx
@@ -179,8 +202,11 @@ async function sweepHandoff(ctx: StepContext, state: StepState, now: number, han
   try {
     const candidates = handoffCandidates(dir, { now, days: handoffDays, worktrees, prStates: (numbers) => lookup.states(numbers), keep })
     const live = candidates.length ? await (args.allLiveSpecs ?? allLiveSpecPaths)() : null
+    const ended = new Set(candidates.flatMap((candidate) => (candidate.pr === null ? [] : [candidate.pr])))
+    const owned = ended.size ? await livePrs(ctx, state, ended) : new Set<number>()
+    const held = (pr: number | null) => (pr === null ? "" : owned === null ? "살아 있는 worker 의 PR 을 조회하지 못했다" : owned.has(pr) ? `PR ${pr} 의 worker 가 아직 살아 있다` : "")
     const free = candidates.filter((candidate) => {
-      const why = liveSpecHold(candidate, live)
+      const why = liveSpecHold(candidate, live) || held(candidate.pr)
       if (why) log(`from-workers 산출물을 남긴다 ${candidate.path}: ${why}`)
       return !why
     })
