@@ -47,9 +47,28 @@ type BoardFiles = {
   read: (file: string) => Promise<string>
 }
 
-// 주 checkout 을 바꾸거나 창을 열 때 만든다. 파일을 읽는 동안에는 같은 경로를 쓴다.
+// 승인 파일이 처음부터 없는 저장소에서 경로를 다시 묻는 간격(읽은 횟수). 물을 때마다 프로세스를 띄운다
+const ASK_AGAIN = 12
+
+// 주 checkout 을 바꾸거나 창을 열 때 만든다. 파일이 있는 동안에는 같은 경로를 쓰고, 없으면 경로를 다시 묻는다.
+// 상태 파일을 새 자리로 옮기면 기억한 경로의 파일이 없어진다. 다시 묻지 않으면 승인 대기가 없는 것처럼 보인다
 export async function boardApprovalReader(repo: string, pluginRoot: string, run: (argv: string[]) => Promise<string>, files: BoardFiles): Promise<() => Promise<ApprovalView>> {
-  const file = (await run(["node", "--disable-warning=ExperimentalWarning", pluginRoot + "/skills/orch/scripts/lib/board-queries/board-approvals.ts", repo])).trim()
-  if (!file.startsWith("/")) throw new Error("승인 파일 경로를 찾지 못했어요")
-  return async () => ((await files.exists(file)) ? openApprovals(await files.read(file)) : { open: [] })
+  const ask = async (): Promise<string> => {
+    const found = (await run(["node", "--disable-warning=ExperimentalWarning", pluginRoot + "/skills/orch/scripts/lib/board-queries/board-approvals.ts", repo])).trim()
+    if (!found.startsWith("/")) throw new Error("승인 파일 경로를 찾지 못했어요")
+    return found
+  }
+  let file = await ask()
+  let missing = 0
+  let seen = false
+  return async () => {
+    if (!(await files.exists(file))) {
+      // 있던 파일이 없어졌으면 바로, 처음부터 없었으면 가끔 다시 묻는다. 묻지 못하면 앞 경로를 쓴다
+      if (seen || ++missing % ASK_AGAIN === 0) file = await ask().catch(() => file)
+      seen = false
+      if (!(await files.exists(file))) return { open: [] }
+    }
+    seen = true
+    return openApprovals(await files.read(file))
+  }
 }

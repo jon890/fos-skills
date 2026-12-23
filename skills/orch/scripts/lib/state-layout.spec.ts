@@ -210,17 +210,6 @@ test("표에 없는 이름, 구간 밖으로 나간 경로, 비동기 콜백은 
 
 // 아래는 제품 코드의 글을 훑는 검사다.
 
-// 아직 구간으로 바꾸지 않은 파일. 용도 폴더를 하나씩 바꾸며 줄이고, 다 바꾸면 없앤다
-const PENDING = new Set<string>([
-  "skills/orch/scripts/cleanup/steps/finished-state.ts",
-  "skills/orch/scripts/lib/board-queries/board-approvals.ts",
-  "skills/orch/scripts/lib/distribution/handoff-records.ts",
-  "skills/orch/scripts/lib/help/loop.ts",
-  "skills/orch/scripts/lib/help/queue.ts",
-  "skills/orch/scripts/lib/paths.ts",
-  "scripts/docs/board-shot/demo.ts",
-])
-
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name)
@@ -241,6 +230,7 @@ const PATH_RULES: Array<[RegExp, string]> = [
 const NOT_STATE: Record<string, string> = {
   "skills/orch/scripts/lib/state-layout.ts": "경로를 만드는 곳이다",
   "skills/orch/scripts/loop/plugin-auto-update.ts": "머신 폴더의 갱신 기록이다",
+  "scripts/docs/board-shot/demo.ts": "화면 사진에 쓸 옛 배치의 저장소를 임시 폴더에 만든다",
 }
 // 구간 밖으로 경로를 넘겨도 되는 파일(state-paths.md 「다른 프로세스에 경로를 넘기는 곳」)
 const HAND_OVER = new Set<string>([
@@ -251,6 +241,10 @@ const HAND_OVER = new Set<string>([
   "skills/orch/scripts/queue/steps/join.ts",
   // 옛 버전의 자식이 읽을 절대경로다. 새 버전의 자식은 함께 넘긴 이름으로 찾는다
   "skills/orch/scripts/lib/coordinator/main-guard-context.ts",
+  // 보드 창이 읽는다. 기억한 경로에 파일이 없으면 창이 다시 묻는다
+  "skills/orch/scripts/lib/board-queries/board-approvals.ts",
+  // perl 이 파일을 열어 flock 으로 쥔다. 쥔 채 옮겨져도 같은 파일이라 풀리지 않는다
+  "skills/orch/scripts/lib/distribution/handoff-records.ts",
 ])
 
 function pathIssues(name: string, source: string): string[] {
@@ -269,15 +263,9 @@ function pathIssues(name: string, source: string): string[] {
 
 test("제품 코드는 상태 폴더의 경로를 직접 만들지 않고, 표에 있는 이름만 구간에 넘긴다", () => {
   const files = ["skills/orch", "extensions", "modules", "scripts"].flatMap((dir) => sources(join(plugin, dir)))
-  const issues = files.map((file) => relative(plugin, file)).map((name) => ({ name, found: pathIssues(name, readFileSync(join(plugin, name), "utf8")) }))
   assert.deepEqual(
-    issues.filter(({ name }) => !PENDING.has(name)).flatMap(({ found }) => found),
+    files.map((file) => relative(plugin, file)).flatMap((name) => pathIssues(name, readFileSync(join(plugin, name), "utf8"))),
     [],
-  )
-  assert.deepEqual(
-    [...PENDING].filter((name) => !issues.some((entry) => entry.name === name && entry.found.length > 0)),
-    [],
-    "다 바꾼 파일은 PENDING 에서 뺀다",
   )
 })
 

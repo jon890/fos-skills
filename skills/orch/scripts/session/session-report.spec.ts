@@ -11,7 +11,7 @@ import { tempDir } from "../../../../modules/testkit/temp.ts"
 import { withGitTop } from "../../../../modules/work-board/path.ts"
 import { real } from "../lib/fs.ts"
 import { withRun, type RunResult } from "../lib/proc.ts"
-import { pathOf } from "../lib/paths.ts"
+import { orchDir, pathOf } from "../lib/paths.ts"
 import type { FeedbackRepo } from "../lib/records/feedback-loop.ts"
 import { render } from "../lib/records/feedback.ts"
 import { doneTodaySection, readReport, REPORT_TITLES, type ReportDeps, type ReportSection } from "./report.ts"
@@ -315,11 +315,11 @@ function finish(number: number, at: string): void {
 
 function stamp(number: number, at: string): void {
   const iso = new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z")
-  write(join(pathOf("state", repo), "merged-at", String(number)), `${iso}\n`)
+  write(join(join(orchDir(repo), "state"), "merged-at", String(number)), `${iso}\n`)
 }
 
 function requestRecord(number: number, title: string, state: string, at: string, historyState = state): void {
-  write(join(pathOf("state", repo), "requests", `R${number}.json`), {
+  write(join(join(orchDir(repo), "state"), "requests", `R${number}.json`), {
     id: `R${number}`,
     number,
     title,
@@ -367,7 +367,7 @@ describe("세션 마무리의 오늘 끝낸 일", () => {
     requestRecord(9, "거절한 요청", "rejected", TODAY)
     requestRecord(4, "어제 요청", "done", YESTERDAY)
     requestRecord(5, "이력 없는 완료", "done", TODAY, "sent")
-    write(join(pathOf("state", repo), "requests", "R6.json"), {
+    write(join(join(orchDir(repo), "state"), "requests", "R6.json"), {
       id: "R6",
       number: 6,
       title: "어제 닫고 오늘 고친 요청",
@@ -422,7 +422,7 @@ describe("세션 마무리의 오늘 끝낸 일", () => {
   })
 
   test("머지 시각 폴더가 파일이거나 안의 시각을 읽지 못하면 확인 실패를 더하고 실패로 세지 않는다", () => {
-    write(join(pathOf("state", repo), "merged-at"), "폴더가 아님")
+    write(join(join(orchDir(repo), "state"), "merged-at"), "폴더가 아님")
     const asFile = todaySection()
     assert.equal(asFile.failed, false)
     assert.deepEqual(asFile.items, ["확인 실패: 머지 시각을 읽지 못했다: 머지 시각 폴더가 폴더가 아니다"])
@@ -430,7 +430,7 @@ describe("세션 마무리의 오늘 끝낸 일", () => {
 
   test("머지 시각 파일의 내용이 시각이 아니면 그 번호는 빼고 확인 실패를 더한다", () => {
     stamp(12, TODAY)
-    write(join(pathOf("state", repo), "merged-at", "18"), "어제\n")
+    write(join(join(orchDir(repo), "state"), "merged-at", "18"), "어제\n")
     const got = todaySection()
     assert.equal(got.failed, false)
     assert.deepEqual(got.items, ["#12", "확인 실패: 머지 시각을 읽지 못했다: 18: 시각이 아니다"])
@@ -438,7 +438,7 @@ describe("세션 마무리의 오늘 끝낸 일", () => {
 
   test("깨진 요청 기록은 확인 실패로 알리고 나머지 요청은 남긴다", () => {
     requestRecord(3, "남은 요청", "done", TODAY)
-    write(join(pathOf("state", repo), "requests", "R8.json"), "{ 깨진")
+    write(join(join(orchDir(repo), "state"), "requests", "R8.json"), "{ 깨진")
     const got = todaySection()
     assert.equal(got.failed, false)
     assert.equal(got.items[0], "REQ3 「남은 요청」")

@@ -14,7 +14,7 @@ import { withRun } from "../lib/proc.ts"
 import type { RunOptions, RunResult } from "../lib/proc.ts"
 import { recordHistory } from "../lib/launch/launch-history.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
-import { pathOf } from "../lib/paths.ts"
+import { orchDir } from "../lib/paths.ts"
 import { BOARD_SKIPPED, boardDecisions, boardWriter, FIRST_COMPARE, newModels, olderList, readWatch, rowsFromSource, TABLE_PATH, WATCH_MS, watchModels, type Notice } from "./model-watch.ts"
 
 const DAY = WATCH_MS
@@ -531,7 +531,7 @@ describe("Claude 새 세대", () => {
     const repo = claudeRepo()
     codexList(TODAY)
     const dir = join(
-      withRun(exec, () => pathOf("state", repo)),
+      withRun(exec, () => join(orchDir(repo), "state")),
       "launched-workers",
     )
     mkdirSync(join(dir, ".."), { recursive: true })

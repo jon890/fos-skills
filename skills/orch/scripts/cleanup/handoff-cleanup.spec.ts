@@ -473,6 +473,18 @@ describe("handoff-cleanup", () => {
     }
   })
 
+  test("새 배치의 상태 폴더와 표지 파일은 3일이 지나도 옮기지 않고, 같은 날짜의 모르는 폴더만 옮긴다", async () => {
+    rmSync(join(orch, "state"), { recursive: true })
+    make(".orch/state", "표지", 5)
+    const kept = [make(".orch/store/loop/loop.json", "{}", 5), make(".orch/store-gate/last.json", "{}", 5)]
+    for (const dir of ["store/loop", "store", "store-gate"]) age(join(orch, dir), 5)
+    const unknown = make(".orch/old-notes/a.txt", "x", 5)
+    age(join(orch, "old-notes"), 5)
+    await ok(["--apply"])
+    for (const file of [...kept, join(orch, "state")]) assert.ok(existsSync(file), file)
+    assert.equal(existsSync(unknown), false)
+  })
+
   test("orch 가 쓰는 오래된 폴더와 그 안의 후보 문서는 남긴다", async () => {
     for (const name of ["study", "feedback", "hooks"]) {
       const file = make(`.orch/${name}/candidate.md`, "아직 고르지 않은 후보", 9)

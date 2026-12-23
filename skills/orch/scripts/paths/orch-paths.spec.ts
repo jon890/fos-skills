@@ -81,11 +81,35 @@ describe("orch_paths.ts", () => {
     assert.equal(git("-C", repo, "status", "--porcelain"), "")
   })
 
-  test("root, board 와 원본에 없던 hooks, hooks-state 도 받는다", async () => {
+  test("root, board, hooks 도 받는다", async () => {
     assert.equal((await cmd(orchPaths, ["--repo", repo, "root"])).stdout, `${join(repo, ".orch")}\n`)
     assert.equal((await cmd(orchPaths, ["--repo", repo, "board"])).stdout, `${join(repo, ".orch/board.json")}\n`)
     assert.equal((await cmd(orchPaths, ["--repo", repo, "hooks"])).stdout, `${join(repo, ".orch/hooks")}\n`)
-    assert.equal((await cmd(orchPaths, ["--repo", repo, "hooks-state"])).stdout, `${join(repo, ".orch/state/hooks")}\n`)
+  })
+
+  test("state/<옛 이름> 은 두 배치에서 그 상태 파일의 지금 경로를 낸다", async () => {
+    const at = async (name: string) => (await cmd(orchPaths, ["--repo", repo, name])).stdout
+    assert.equal(await at("state/loop.log"), `${join(repo, ".orch/state/loop.log")}\n`)
+    assert.equal(await at("state/gh/logs"), `${join(repo, ".orch/state/gh/logs")}\n`)
+    assert.equal(existsSync(join(repo, ".orch")), false, "경로만 물었는데 폴더가 생겼다")
+    mkdirSync(join(repo, ".orch/store"), { recursive: true })
+    writeFileSync(join(repo, ".orch/state"), "표지")
+    assert.equal(await at("state/loop.log"), `${join(repo, ".orch/store/loop/loop.log")}\n`)
+    assert.equal(await at("state/gh/logs"), `${join(repo, ".orch/store/gh/logs")}\n`)
+    const made = await cmd(orchPaths, ["--repo", repo, "--ensure", "state/requests"])
+    assert.equal(made.stdout, `${join(repo, ".orch/store/board/requests")}\n`)
+    assert.ok(statSync(made.stdout.trim()).isDirectory())
+  })
+
+  test("없어진 state, heavy-slot, hooks-state 와 표에 없는 상태 이름은 다음 할 일을 알리고 2 로 끝난다", async () => {
+    for (const name of ["state", "heavy-slot", "hooks-state"]) {
+      const r = await cmd(orchPaths, ["--repo", repo, name])
+      assert.equal(r.code, 2, name)
+      assert.match(r.stderr, /orch paths state\/loop\.log/)
+    }
+    const unknown = await cmd(orchPaths, ["--repo", repo, "state/no-such.json"])
+    assert.equal(unknown.code, 2)
+    assert.match(unknown.stderr, /표에 없는 이름/)
   })
 
   test("--ensure root 는 루트를 만들고 git 이 무시하게 한다", async () => {

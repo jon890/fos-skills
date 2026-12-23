@@ -45,8 +45,9 @@ const RUN_DIRS = ["notice-digest", "done-seen", "unanswered", "decision-pending"
 const RUN_FILE = /^(run_[a-z0-9]+)(?:\.network)?\.json$/i
 const EMPTY_DIRS = ["relaunch-hold", "queue-turn", "queue-join", "loop-events", "hooks"] as const
 
+const TRASH_ROOT = "state"
 // 휴지통 안의 자리. 배치가 바뀌어도 같은 이름에 모은다
-export const trashFolder = (name: string): string => join("state", name)
+export const trashFolder = (name: string): string => `${TRASH_ROOT}/${name}`
 
 type Workers = { dispatches: Set<string>; runs: Set<string> }
 export type FinishedFacts = {

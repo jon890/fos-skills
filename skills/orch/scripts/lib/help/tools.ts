@@ -193,7 +193,7 @@ export const FRAGMENTS_SYNC: HelpDoc = {
 
 export const PATHS: HelpDoc = {
   command: "orch paths",
-  purpose: `orch 작업 폴더의 절대경로 한 줄을 낸다. 이름: root, board, tmp, ${Object.keys(NAMES).join(", ")}. tmp 는 터미널마다 같은 임시 폴더다. check 는 옛 구조가 남았는지 본다.`,
+  purpose: `orch 작업 폴더의 절대경로 한 줄을 낸다. 이름: root, board, tmp, ${Object.keys(NAMES).join(", ")}, state/<상태 파일>. tmp 는 터미널마다 같은 임시 폴더다. check 는 옛 구조가 남았는지 본다.`,
   args: "<이름> [--repo DIR] [--ensure]",
   options: [REPO, ["--ensure", "폴더를 만들고 git 이 루트를 무시하게 한다"]],
   exit: "0 냈다, 2 사용법 오류이거나 옛 구조가 남았다",

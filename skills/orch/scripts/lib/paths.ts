@@ -11,10 +11,7 @@
 //   reference    config.reference.jsonc  활성 설정 키의 기본값과 설명. orch 가 만들고 갱신한다(lib/setup/config-reference.ts)
 //   specs        specs/             지시서와 spec-common.md. 옛 위치의 PR 본문 pr-<이름>.md 는 그 부모(루트)에 있다
 //   queue        queue/             머지 큐와 마무리 출력, pid
-//   state        state/             대기와 알림이 기억하는 것
-//   heavy-slot   state/heavy-slot/  무거운 검사 대기열의 상태
 //   hooks        hooks/             저장소의 이벤트 핸들러
-//   hooks-state  state/hooks/       이벤트 핸들러의 잠금
 //   bin          bin/               저장소 포장 스크립트
 //   feedback     feedback/          worker 가 쌓은 스킬 개선 후보(orch feedback --help)
 //   study        study/             일하다 생긴 공부 후보(orch study --help)
@@ -23,6 +20,8 @@
 //   from-workers from-workers/      worker 가 코디네이터에게 돌려주는 파일. pr-<번호>/ 와 pending/<워크트리 이름>/ 두 꼴이다.
 //                                   옛 handoff/ 는 첫 --apply 정리가 이리로 옮긴다(lib/cleanup/legacy-handoff.ts)
 //   night-log    night-log/         밤사이 기록 <YYYY-MM-DD>.md. orch night add 만 쓰고 orch night morning 이 처리 뒤 휴지통으로 옮긴다(lib/records/night-log.ts)
+//
+// 명령이 기억하는 상태 파일은 여기 이름이 없다. 배치가 둘이라 lib/state-layout.ts 의 상태 구간에서만 경로를 받는다.
 //
 // 보드 기본 위치는 work-board 가 정한다. lib/board/board-file.ts 가 finish.board 와 함께 해석한다.
 //
@@ -49,10 +48,7 @@ export const NAMES: Readonly<Record<string, string>> = Object.freeze({
   reference: "config.reference.jsonc",
   specs: "specs",
   queue: "queue",
-  state: "state",
-  "heavy-slot": "state/heavy-slot",
   hooks: "hooks",
-  "hooks-state": "state/hooks",
   bin: "bin",
   feedback: "feedback",
   study: "study",

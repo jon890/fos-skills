@@ -42,8 +42,8 @@ test("항목 id 의 가장 최근 띄우기 지시서에 리뷰 PR 줄이 없으
     ]
       .map((row) => JSON.stringify(row))
       .join("\n") + "\n"
-  const { pathOf } = await import("../paths.ts")
-  writeFileSync(join(pathOf("state", tmp), "launch-history.jsonl"), lines)
+  const { orchDir } = await import("../paths.ts")
+  writeFileSync(join(join(orchDir(tmp), "state"), "launch-history.jsonl"), lines)
   const byItem = reviewPrsByItem(tmp)
   assert.equal(reviewPrOfItem("review-pr-5-x", byItem), null)
   assert.equal(boardItemOfDispatch(tmp, "ctx_b"), "review-pr-5-x")
