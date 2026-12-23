@@ -18,7 +18,7 @@
 // 바닥난 때에는 rate_limit 4,177, 헤더 0). rate_limit 응답 자체의 헤더도 같은 값이라, 자원마다 실제 조회 한 번(`api -i`)의
 // X-RateLimit-* 헤더를 함께 읽고 남은 수가 적은 쪽을 믿는다(leastRemaining). 이 조회는 한도를 1 쓰므로 HEADER_SHARE_MS 동안 나눠 쓴다(머신 폴더의 github/budget-headers.json)
 
-import { mkdirSync, readFileSync } from "node:fs"
+import { mkdirSync, readFileSync, statSync } from "node:fs"
 import { createHash } from "node:crypto"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -38,12 +38,29 @@ export function machineGhDir(): string {
 export type RateLimitMark = { account: string; host: string; resource: string; until: number; at: number }
 
 // 인증 주체 식별자. gh 가 쓰는 인증 환경 변수의 해시 앞 16자다. 모두 비면 기본 로그인(gh auth)의 같은 값이다.
-// GH_CONFIG_DIR 이 없으면 gh 는 XDG_CONFIG_HOME 아래에서 로그인을 읽으므로, 그 값이 있을 때만 해시에 넣는다
+// 저장소의 표시 파일이 쓴다. 옛 버전과 같은 값이어야 서로의 표시를 알아본다
 export function accountKey(env: NodeJS.ProcessEnv): string {
   const values = ["GH_CONFIG_DIR", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"].map((name) => env[name] ?? null)
-  if (!env.GH_CONFIG_DIR && env.XDG_CONFIG_HOME) values.push(env.XDG_CONFIG_HOME)
   return createHash("sha256").update(JSON.stringify(values)).digest("hex").slice(0, 16)
 }
+
+// 머신 폴더의 기록에 쓰는 인증 주체 식별자. 환경 변수가 같아도 `gh auth switch` 로 기본 로그인을 바꾸면 달라야 다른 계정을 막지 않는다.
+// gh 로그인 파일(hosts.yml)에는 토큰이 있을 수 있어 읽지 않고, 위치와 고친 시각만 해시에 넣는다. 같은 계정으로 다시 로그인해도 값이 바뀌지만
+// 표시와 남은 한도를 한 번 더 읽을 뿐이다
+export function machineAccountKey(env: NodeJS.ProcessEnv): string {
+  const dir = env.GH_CONFIG_DIR || join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "gh")
+  let changed: number | null = null
+  try {
+    changed = statSync(join(dir, "hosts.yml")).mtimeMs
+  } catch {
+    /* 파일이 없거나 볼 수 없으면 환경 변수와 위치로만 구분한다. */
+  }
+  return createHash("sha256")
+    .update(JSON.stringify([accountKey(env), dir, changed]))
+    .digest("hex")
+    .slice(0, 16)
+}
+
 export type RateLimitedResult = RunResult & { rateLimitedUntil?: number }
 
 // 한도 초과 응답인지. 아니면 null 이다

@@ -16,7 +16,7 @@ import type { RunResult } from "../proc.ts"
 import { run } from "../proc.ts"
 import { apiHostname, GhRateLimit, remoteHost } from "./gh-call.ts"
 import type { BudgetResources, Slowdown } from "./gh-rate-limit.ts"
-import { accountKey, BUDGET_RESOURCES, HEADER_SHARE, leastRemaining, machineGhDir, readBudget, recordBudget, resourcesSlowdown } from "./gh-rate-limit.ts"
+import { BUDGET_RESOURCES, HEADER_SHARE, leastRemaining, machineAccountKey, machineGhDir, readBudget, recordBudget, resourcesSlowdown } from "./gh-rate-limit.ts"
 import { failureText, github } from "./port.ts"
 import type { HeadRun } from "../../core/checks.ts"
 import { parseHeadRuns } from "../../core/checks.ts"
@@ -64,7 +64,7 @@ export function ghBudgetSlowdown(cwd: string, now = Date.now()): Slowdown {
     const origin = run(["git", "remote", "get-url", "origin"], { cwd }).stdout.trim()
     const host = apiHostname(process.env.GH_HOST || remoteHost(origin) || "github.com", cwd)
     const root = machineGhDir()
-    const account = accountKey(process.env)
+    const account = machineAccountKey(process.env)
     let resources = readBudget(root, account, host, now)
     if (!resources) {
       try {

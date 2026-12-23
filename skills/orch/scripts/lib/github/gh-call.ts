@@ -11,7 +11,7 @@ import type { BudgetOptions } from "./gh-budget.ts"
 import { openPrSelection, openPrSnapshotArgs, openPrSnapshotUse, selectOpenPrs, validOpenPrSnapshot } from "./gh-open-prs.ts"
 import { ghTickOffline, ghTickStart, ghTransportFailed, recordGhNetworkResult } from "./gh-tick.ts"
 import { git, mainCheckout } from "../git.ts"
-import { accountKey, headerResetAt, headerResource, rateLimitApiReset, rateLimitOutput } from "./gh-rate-limit.ts"
+import { accountKey, headerResetAt, headerResource, machineAccountKey, rateLimitApiReset, rateLimitOutput } from "./gh-rate-limit.ts"
 import type { RateLimitedResult } from "./gh-rate-limit.ts"
 
 export type GhOptions = { host?: string; cwd?: string; timeoutMs?: number; killSignal?: NodeJS.Signals; cache?: boolean; repoFromCwd?: boolean } & Pick<
@@ -153,7 +153,7 @@ function ghDirect(args: string[], opts: GhOptions): GhResult {
       : (() => {
           const api = apiHostname(host, opts.cwd)
           const resetLookup = (name: string) => rateLimitApiReset(run([ghBin(), "api", "--hostname", api, "rate_limit"], { cwd: opts.cwd, env, timeoutMs: 15_000 }).stdout, name, Date.now())
-          return { account: accountKey(process.env), host: api, resource, resetLookup }
+          return { account: accountKey(process.env), machineAccount: machineAccountKey(process.env), host: api, resource, resetLookup }
         })()
   const result = budgetGh(
     args,

@@ -138,6 +138,18 @@ test("좁은 쓰기는 쓴 PR 의 캐시 파일을 지워 범위 표시를 모�
   assert.notEqual(call(view(7, "state")), first, "쓰기 뒤에 늦게 저장된 옛 버전의 응답을 썼다")
 })
 
+test("좁은 쓰기는 다른 PR 의 만료된 캐시 파일도 지워 쌓이지 않게 한다", (t) => {
+  const { cache, call } = setup(t)
+  const entries = () => readdirSync(cache).filter((name) => name.endsWith(".json"))
+  call(view(8, "state"))
+  const [file] = entries()
+  writeFileSync(join(cache, file), JSON.stringify({ ...JSON.parse(readFileSync(join(cache, file), "utf8")), expires: 1 }))
+  call(view(9, "state"))
+  call(COMMENT, { passthrough: true })
+  assert.equal(entries().length, 1)
+  assert.equal(existsSync(join(cache, file)), false)
+})
+
 test("옛 버전이 캐시 폴더를 통째로 비우고 세대를 바꾸면 범위 표시가 있어도 다시 읽는다", (t) => {
   const { cache, call } = setup(t)
   call(COMMENT, { passthrough: true })

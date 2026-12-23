@@ -331,7 +331,7 @@ test("워크트리끼리는 명시한 PR 캐시를 공유하고 인증값이 다
         process.stdout.write(gh(["pr", "view", "7"], { cwd }).stdout)
         return 0
       },
-      { runner, env: { GH: "gh", GH_TOKEN: token, ORCH_GH_CACHE: "1", ORCH_DIR: join(repo, ".orch"), ORCH_GH_CACHE_TTL_SECONDS: undefined } },
+      { runner, env: { GH: "gh", GH_TOKEN: token, ORCH_GH_CACHE: "1", ORCH_DIR: join(repo, ".orch"), ORCH_MACHINE_DIR: join(repo, "machine"), ORCH_GH_CACHE_TTL_SECONDS: undefined } },
     )
     assert.equal(result.code, 0, result.stderr)
     assert.equal(result.stdout, '{"number":7}')
@@ -471,6 +471,7 @@ test("한도 초과를 받으면 초기화 시각까지 같은 자원 호출을 
   const lookups: string[] = []
   const limit = {
     account: "me",
+    machineAccount: "me",
     host: "github.com",
     resource: "graphql",
     resetLookup: (resource: string) => {
@@ -545,7 +546,7 @@ test("한도 초과를 받으면 초기화 시각까지 같은 자원 호출을 
       calls++
       return { code: 0, stdout: "{}", stderr: "", timedOut: false }
     },
-    { limit: { ...limit, account: "other" } },
+    { limit: { ...limit, account: "other", machineAccount: "other" } },
   )
   assert.equal(other.code, 0, "다른 계정의 호출은 표시에 걸리지 않는다")
   assert.equal(calls, 4)
@@ -586,10 +587,10 @@ test("한 저장소가 받은 한도 초과 표시를 같은 계정의 다른 �
   process.env.ORCH_GH_CACHE = "1"
   process.env.ORCH_MACHINE_DIR = join(top, "machine")
   const reset = Date.now() + 20 * 60_000
-  const call = (name: string, who: { account?: string; host?: string }, stderr = "") => {
+  const call = (name: string, who: { account?: string; machineAccount?: string; host?: string }, stderr = "") => {
     process.env.ORCH_DIR = join(top, name, ".orch")
     let ran = false
-    const limit = { account: "me", host: "github.com", resource: "graphql", resetLookup: () => reset, ...who }
+    const limit = { account: "me", machineAccount: "me", host: "github.com", resource: "graphql", resetLookup: () => reset, ...who }
     const execute = () => {
       ran = true
       return { code: stderr ? 1 : 0, stdout: "", stderr, timedOut: false }
@@ -599,7 +600,7 @@ test("한 저장소가 받은 한도 초과 표시를 같은 계정의 다른 �
   }
   assert.equal(call("one", {}, "GraphQL: API rate limit already exceeded\n").until, reset)
   assert.deepEqual(call("two", {}), { ran: false, until: reset }, "같은 계정인데 다른 저장소가 다시 불렀다")
-  assert.equal(call("two", { account: "other" }).ran, true, "다른 계정까지 막았다")
+  assert.equal(call("two", { machineAccount: "other" }).ran, true, "다른 계정까지 막았다")
   assert.equal(call("two", { host: "ghe.example.com" }).ran, true, "다른 호스트까지 막았다")
 
   // 옛 버전은 저장소 파일만 읽고 쓴다. 새 버전은 그 파일에도 적고, 거기에만 있는 표시도 지킨다

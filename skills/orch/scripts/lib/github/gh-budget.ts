@@ -159,7 +159,7 @@ function invalidateScopes(root: string, names: readonly string[]): void {
   removeStaleEntries(root)
 }
 
-// 표시가 달라져 쓸 수 없게 된 캐시 파일을 지운다. 표시를 모르는 옛 버전이 읽지 않게 하려는 것이다.
+// 표시가 달라졌거나 만료돼 쓸 수 없게 된 캐시 파일을 지운다. 표시를 모르는 옛 버전이 읽지 않게 하려는 것이다.
 // scopes 가 없는 파일은 옛 버전이 적은 것이라 무엇의 응답인지 알 수 없어 함께 지운다
 function removeStaleEntries(root: string): void {
   const dir = join(root, "cache")
@@ -167,8 +167,8 @@ function removeStaleEntries(root: string): void {
     for (const name of readdirSync(dir)) {
       if (!name.endsWith(".json")) continue
       try {
-        const { scopes }: Partial<Entry> = JSON.parse(readFileSync(join(dir, name), "utf8"))
-        if (scopes && sameStamps(scopes, scopeStamps(root, Object.keys(scopes)))) continue
+        const { scopes, expires }: Partial<Entry> = JSON.parse(readFileSync(join(dir, name), "utf8"))
+        if (scopes && Number(expires) > Date.now() && sameStamps(scopes, scopeStamps(root, Object.keys(scopes)))) continue
       } catch {
         /* 깨진 파일도 지운다. */
       }
@@ -191,9 +191,9 @@ export type BudgetOptions = {
   prHistory?: boolean
   // 이 시각(ms) 뒤에 받은 응답만 캐시로 쓴다. 틱 안의 캐시를 끈 열린 PR 조회가 그 틱에 받은 공유 목록만 쓰게 한다(lib/github/gh-open-prs.ts)
   freshSince?: number
-  // 한도 초과 공유 표시(lib/github/gh-rate-limit.ts)의 키. account 는 accountKey, host 는 API 호스트 이름이다.
+  // 한도 초과 공유 표시(lib/github/gh-rate-limit.ts)의 키. account 는 accountKey(저장소 파일), machineAccount 는 machineAccountKey(머신 폴더), host 는 API 호스트 이름이다.
   // resetLookup 은 오류에 초기화 시각이 없을 때 자원의 초기화 시각을 읽는다(`gh api rate_limit`). 주지 않으면 표시를 읽지도 쓰지도 않는다
-  limit?: { account: string; host: string; resource: string; resetLookup?: (resource: string) => number | undefined }
+  limit?: { account: string; machineAccount: string; host: string; resource: string; resetLookup?: (resource: string) => number | undefined }
 }
 
 // 캐시 파일 한 개를 응답으로 쓸 수 있는가. 세대와 범위 표시(scopes)가 같고 만료 전이며, freshSince 를 주면 그 시각 뒤에 실행을 시작한 응답이어야 한다.
@@ -286,7 +286,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
       }
     }
     // 실행하지 않을 쓰기는 캐시를 비우지 않는다. 비우면 표시가 풀릴 때까지 캐시로 답하던 조회까지 실패한다
-    const mark = limit ? activeMark([...readMarks(machineGhDir()), ...readMarks(root)], limit.account, limit.host, limit.resource, Date.now()) : null
+    const mark = limit ? sharedMark(root, limit) : null
     if (mark) {
       limited = true
       return (result = rateLimitedResult(mark))
@@ -354,6 +354,12 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
   }
 }
 
+// 이 머신과 이 저장소의 표시 가운데 걸리는 것
+function sharedMark(root: string, limit: NonNullable<BudgetOptions["limit"]>) {
+  const now = Date.now()
+  return activeMark(readMarks(machineGhDir()), limit.machineAccount, limit.host, limit.resource, now) ?? activeMark(readMarks(root), limit.account, limit.host, limit.resource, now)
+}
+
 // 한도 초과로 끝난 호출이면 초기화 시각을 표시에 적고, 결과 첫 줄에 `RATE-LIMITED <시각>` 을 붙여 부른 쪽이 다시 시도할 시각을 알게 한다
 function markRateLimit(root: string, limit: NonNullable<BudgetOptions["limit"]>, result: RunResult): RateLimitedResult {
   const text = `${result.stderr}\n${result.stdout}`
@@ -362,7 +368,7 @@ function markRateLimit(root: string, limit: NonNullable<BudgetOptions["limit"]>,
   const resource = headerResource(text) ?? limit.resource
   const until = markUntil(headerResetAt(text, now) ?? limit.resetLookup?.(resource), now)
   const mark = { account: limit.account, host: limit.host, resource, until, at: now }
-  recordMark(machineGhDir(), mark, now)
+  recordMark(machineGhDir(), { ...mark, account: limit.machineAccount }, now)
   // 저장소 파일만 읽는 옛 버전의 프로세스도 같은 시각까지 쉬게 한다
   recordMark(root, mark, now)
   return { ...result, stderr: `${rateLimitedLine(until)}\n${result.stderr}`, rateLimitedUntil: until }
