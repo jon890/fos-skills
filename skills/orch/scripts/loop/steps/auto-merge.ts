@@ -16,6 +16,8 @@
 //        큐가 실행권을 잡지 못해 아무것도 걸지 않고 끝났으면(로그에 QUEUE-DUP 나 QUEUE-CLAIM-FAIL 줄이 있다. lib/queue/pr-claim.ts) 끝 줄은 그 마지막 줄이고,
 //        그때 건 PR 의 tried 를 모두 지워 다음 틱이 다시 판정한다. QUEUE-DUP 줄에 나온 PR 도 지운다. 그 PR 을 쥔 큐도 다른 PR 에서 막혀
 //        물러났을 수 있어, 아무도 맡지 않은 PR 이 `이미 건 HEAD` 로 남는다(PR 558, PR 568 리뷰). 쥔 큐가 도는 동안에는 아래 큐 확인이 다시 걸기를 막는다
+//        큐가 GitHub API 한도를 기다리다 끝났으면(로그의 마지막 API-WAIT 뒤에 API-RESUME 이 없다. lib/queue/limit-wait.ts) 그 전에 STOP, CONFLICT, SKIP 으로 뺀 PR 을 빼고
+//        tried 를 지워 다음 틱이 다시 판정한다. 이미 머지된 PR 은 열린 PR 이 아니라 다시 걸리지 않는다
 //        아직 돌면 이 틱에는 새 큐를 걸지 않고 AUTO-MERGE-HELD 줄을 쓴 뒤 아래 「넘김」 만 한다. 이 저장소의 다른 머지 큐만 돌아도 걸지 않는다. 이 저장소의 큐인지는 lib/queue/queue-process.ts 의 repoQueues 가 정한다
 //        (명령줄의 --repo 가 같은 주 checkout 이거나 이 저장소에 그 pid 의 차례 기록이 있다). 다른 저장소의 큐와 테스트 프로세스(`node --test`,
 //        테스트 파일 경로가 든 명령줄)는 이 판정에 들지 않는다. 머신 전체를 보던 때 다른 저장소의 큐와 테스트 실행이 자동 머지를 몇십 분씩 막았다
@@ -128,6 +130,7 @@ import type { PrTarget } from "../../lib/pr/merge-readiness.ts"
 import { specTargets } from "../../lib/pr/spec-targets.ts"
 import { makeParent, pathOf } from "../../lib/paths.ts"
 import { launchDetached, run as runSync, scriptCommand } from "../../lib/proc.ts"
+import { endedInLimitWait } from "../../lib/queue/limit-wait.ts"
 import { turnLine } from "../../lib/queue/queue-turn.ts"
 import { repoQueues } from "../../lib/queue/queue-process.ts"
 import { completePullFiles } from "../../lib/pr/pr-files.ts"
@@ -311,16 +314,18 @@ function endJoins(ctx: Context, state: AutoMergeState, list: Proc[]): void {
 // 큐가 실행권을 잡지 못해 아무것도 걸지 않고 끝났을 때 로그에 남는 줄(lib/queue/pr-claim.ts 의 refusal)
 const NOT_ADMITTED = /^(QUEUE-DUP|QUEUE-CLAIM-FAIL)\b/
 
-// 걸지 못하고 끝난 큐가 건 PR 의 tried 를 모두 지운다(머리 주석의 「자동 머지」 2)
-function forgetNotAdmitted(state: AutoMergeState, queue: QueueRecord): void {
+// 걸지 못하고 끝난 큐가 건 PR 의 tried 를 모두 지운다. GitHub API 한도를 기다리다 끝난 큐는 이유를 내고 뺀 PR 만 남긴다(머리 주석의 「자동 머지」 2)
+function forgetUndecided(state: AutoMergeState, queue: QueueRecord): void {
   let rows: string[]
   try {
     rows = readFileSync(queue.log, "utf8").split(/\r?\n/)
   } catch {
     return
   }
-  if (!rows.some((line) => NOT_ADMITTED.test(line))) return
+  const dropped = rows.some((line) => NOT_ADMITTED.test(line)) ? new Set<number>() : endedInLimitWait(rows)
+  if (!dropped) return
   for (const n of queue.prs) {
+    if (dropped.has(n)) continue
     for (const key of Object.keys(state.tried)) if (key.startsWith(`${n}@`) && state.tried[key] === queue.at) delete state.tried[key]
   }
 }
@@ -608,7 +613,7 @@ async function autoMergeStep(
       joining = queue
     } else {
       if (!notifyAutoMerge(ctx, "AUTO-MERGE-END", null, `${queueEndLine(queue.log)} log=${queue.log}`, queue.run)) return
-      forgetNotAdmitted(state, queue)
+      forgetUndecided(state, queue)
       state.queue = null
     }
   }
