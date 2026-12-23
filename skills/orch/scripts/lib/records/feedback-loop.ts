@@ -229,7 +229,10 @@ export function collectFeedback(repos = feedbackRepos(), trash = join(homedir(),
       for (const name of names.reverse()) {
         const file = join(dir, name)
         const candidate = parse(readFileSync(file, "utf8"), file, slug)
-        if (candidate && isCore(candidate) && (candidate.values.상태.startsWith("반영됨 ") || candidate.values.상태.startsWith("기각("))) return { repo, candidate }
+        if (!candidate) continue
+        const status = candidate.values.상태
+        // 저장소 몫 대표는 채택 상태 그대로 옮겨진다(trashFinished). 휴지통에 있어도 폴더에 있을 때와 같은 결과를 알린다
+        if (status.startsWith("기각(") || (isCore(candidate) ? status.startsWith("반영됨 ") : acceptedPr(candidate))) return { repo, candidate }
       }
     } catch {
       /* 휴지통에 대표 기록이 없으면 계속 기다린다 */

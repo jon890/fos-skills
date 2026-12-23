@@ -458,6 +458,32 @@ test("휴지통에 옮긴 기각 대표도 나중에 생긴 중복 후보의 결
   assert.equal(collectFeedback(repos, trash).rows[0].resultStatus, "기각(대표 rejected: 기각(효과 없음))")
 })
 
+test("저장소 몫 대표를 휴지통으로 옮긴 뒤에도 core 중복 후보에 같은 결과를 알린다", () => {
+  candidate(core, "accepted", "채택 #2", "이 저장소")
+  candidate(core, "rejected", "기각(효과 없음)", "이 저장소")
+  candidate(local, "dup-accepted", "기각(중복: fos-skills/accepted)", "core 스킬")
+  candidate(local, "dup-rejected", "기각(중복: fos-skills/rejected)", "core 스킬")
+  const repos = [
+    { name: "fos-skills", path: core },
+    { name: "sample", path: local },
+  ]
+  const trash = join(root, "trash")
+  const results = () =>
+    collectFeedback(repos, trash)
+      .rows.filter((row) => row.repo.name === "sample")
+      .map(({ candidate: { slug }, group, pr, version, resultStatus }) => ({ slug, group, pr, version, resultStatus }))
+  const before = results()
+  assert.deepEqual(
+    before.map((row) => row.group),
+    ["보낼 알림", "보낼 알림"],
+  )
+  const { finished } = finishedLocal(core, () => new Map([[2, "MERGED"]]))
+  assert.equal(finished.length, 2)
+  for (const row of finished) trashFinished(row.candidate, join(trash, "fos-skills"))
+  assert.deepEqual(finishedLocal(core, () => new Map()).finished, [])
+  assert.deepEqual(results(), before)
+})
+
 test("고른 뒤에 상태가 바뀌거나 사라진 후보는 옮기지 않고, 옮긴 후보의 남은 전송 표시는 지운다", () => {
   const changed = candidate(local, "changed", "기각(효과 없음)", "이 저장소")
   const removed = candidate(local, "removed", "기각(효과 없음)", "이 저장소")
