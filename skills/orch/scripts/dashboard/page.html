@@ -260,6 +260,7 @@ function renderDetail(log) {
       ended ? ` · 입력 크기 ${SIZE_OF(log.input_size?.bucket)} · 결과 PR 크기 ${SIZE_OF(log.size?.bucket)}` : '',
       log.size ? ` (${log.size.lines}줄, ${log.size.files}개 파일)` : ''),
     log.cost ? el('p', {}, '작업 전체 비용 ', show(log.cost, usd)) : null,
+    log.tokens ? el('p', {}, '토큰 ', tokens(log.tokens)) : null,
     log.reason ? el('p', {}, '추천 모델과 다른 이유 ', log.reason) : null,
     el('h3', {}, '모델별 실행'),
     el('ul', {}, log.executions.map(run => el('li', {}, fullWorker(run.worker),
@@ -350,7 +351,7 @@ function tasks({ scope, cards, active, corrupt, excluded_mixed }) {
 function diagnosis(d) {
   const rows = d.patterns.flatMap(p => {
     const tr = el('tr', { class: 'click' }, el('td', {}, p.title, el('div', { class: 'tok' }, p.threshold)), el('td', { class: 'n' }, p.tasks.length),
-      el('td', { class: 'n' }, usd(p.extra_total), p.unknown ? el('span', { class: 'tok' }, ` (비용 모름 ${p.unknown}건)`) : null), el('td', {}, p.method), el('td', {}, p.fix))
+      el('td', { class: 'n' }, p.extra_total === null ? '-' : usd(p.extra_total), p.unknown ? el('span', { class: 'tok' }, ` (비용 모름 ${p.unknown}건)`) : null), el('td', {}, p.method), el('td', {}, p.fix))
     tr.addEventListener('click', () => {
       if (tr.nextSibling && tr.nextSibling.classList && tr.nextSibling.classList.contains('log')) { tr.nextSibling.remove(); return }
       tr.after(el('tr', { class: 'log' }, el('td', { colspan: '5' }, p.tasks.length ? el('ol', {}, p.tasks.map(t => el('li', {}, `${t.repo || ''} ${t.title || t.key}${t.pr ? ' #' + t.pr : ''} `, t.extra == null ? el('span', { class: 'why' }, '비용 모름') : usd(t.extra)))) : '해당 작업 없음')))
@@ -358,7 +359,7 @@ function diagnosis(d) {
     return [tr]
   })
   const coord = table(['저장소', '코디네이터 토큰', 'PR 작업 토큰', '코디네이터 비율'],
-    d.coordinator.map(c => el('tr', {}, el('td', {}, c.name), el('td', { class: 'n' }, c.coordinator_tokens == null ? '-' : num(c.coordinator_tokens)), el('td', { class: 'n' }, num(c.task_tokens)), el('td', { class: 'n' }, show(c.share, pct)))))
+    d.coordinator.map(c => el('tr', {}, el('td', {}, c.name), el('td', { class: 'n' }, c.coordinator_tokens == null ? '-' : num(c.coordinator_tokens)), el('td', { class: 'n' }, show(c.task_tokens, num)), el('td', { class: 'n' }, show(c.share, pct)))))
   return [table(['패턴', '해당 작업', '더 든 비용 추정', '추정 방법', '줄이는 법'], rows), el('h2', {}, '코디네이터 몫', el('span', { class: 's' }, '전체 토큰 가운데 코디네이터 세션 몫')), coord]
 }
 

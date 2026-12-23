@@ -3,7 +3,7 @@
 //     local-tests    로컬 테스트 시간 합계 30분 초과. 더 든 비용 = 작업 비용 x (넘은 시간 / 전체 시간)
 //     reviews        리뷰 4회 초과(모든 출처 합). 더 든 비용 = 작업 비용 x (넘은 회차 / 전체 회차)
 //     limit-handoff  한도로 멈춰 다른 모델로 이어 받음. 더 든 비용 = 바뀌기 전 worker 의 비용
-// 비용을 모르는 작업도 패턴에는 들고, 추정 합계에서 빼고 뺀 수(unknown)를 함께 낸다.
+// 비용을 모르는 작업도 패턴에는 들고, 추정 합계에서 빼고 뺀 수(unknown)를 함께 낸다. 모두 모르면 합계는 0 이 아니라 null 이다.
 export const CACHE_READ_LIMIT = 60_000_000
 export const LOCAL_TEST_LIMIT_SEC = 30 * 60
 export const REVIEW_LIMIT = 4
@@ -26,7 +26,7 @@ export type Pattern = {
   method: string
   fix: string
   tasks: Array<{ key: string; extra: number | null }>
-  extra_total: number
+  extra_total: number | null
   unknown: number
 }
 
@@ -72,6 +72,7 @@ export function diagnose(tasks: DiagTask[]): Pattern[] {
       const extra = pick(t)
       return extra === undefined ? [] : [{ key: t.key, extra }]
     })
-    return { ...def, tasks: hits, extra_total: hits.reduce((a, h) => a + (h.extra ?? 0), 0), unknown: hits.filter((h) => h.extra === null).length }
+    const unknown = hits.filter((h) => h.extra === null).length
+    return { ...def, tasks: hits, extra_total: unknown && unknown === hits.length ? null : hits.reduce((a, h) => a + (h.extra ?? 0), 0), unknown }
   })
 }
