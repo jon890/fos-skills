@@ -72,6 +72,7 @@
 //     1. 명령줄이 `bash -c` 나 `sh -c` 면 그 본문을, 아니면 인자를 공백으로 이은 글자를 본다
 //     2. `&&`, `||`, `;`, `|` 로 조각을 나누고, 조각마다 앞의 `time`, `/usr/bin/time`, `/usr/bin/time -l` 과 앞뒤 괄호를 뗀다.
 //        공백뿐인 조각은 버린다. 괄호를 뗀 뒤에야 비는 조각(`()` 같은 것)은 남아 light 에 맞지 않는다(옛 heavy-slot.py 와 같다)
+//        heavy.require_slot 이 있는 저장소에서는 줄바꿈, `&`, 명령 치환에서도 나누고, 옵션이 섞인 셸 호출의 본문도 본다
 //     3. 조각 하나라도 heavy.exclusive 에 맞으면 exclusive. 모든 자리가 빌 때 혼자 실행한다
 //     4. 아니면 조각 하나라도 heavy.normal 에 맞으면 normal
 //     5. 아니면 모든 조각이 heavy.light 의 정규식 가운데 하나에 맞을 때만 light. 대기열을 거치지 않고 바로 실행한다
@@ -121,6 +122,7 @@ import { real, realPath } from "../lib/fs.ts"
 import { git } from "../lib/git.ts"
 import { pathOf } from "../lib/paths.ts"
 import { execCommand, killGroup, run, scriptCommand, signalCode } from "../lib/proc.ts"
+import { shellCall } from "../core/shell-args.ts"
 import { alive } from "../lib/process.ts"
 import { scriptPath } from "../lib/commands.ts"
 import { locked as lockedFile } from "../lib/flock.ts"
@@ -176,10 +178,13 @@ export function newTicket(): number {
 
 // 명령을 조각으로 나눈다. 옛 heavy-slot.py 의 classify 와 같은 꼴이다.
 // 공백뿐인 조각은 괄호를 떼기 전에 버린다. `()` 처럼 괄호를 뗀 뒤에야 비는 조각은 남는다(옛 classify 와 같다).
-export function parts(argv: string[]): string[] {
-  const body = (argv[0] === "bash" || argv[0] === "sh") && argv[1] === "-c" ? argv.slice(2).join(" ") : argv.join(" ")
+// deep 이면 줄바꿈, 리다이렉션이 아닌 `&`, 명령 치환에서도 나누고, `bash -euo pipefail -c` 처럼 옵션이 섞인 셸 호출에서도 글을 꺼낸다.
+export function parts(argv: string[], deep = false): string[] {
+  const shell = deep ? shellCall(argv) : null
+  const inline = (argv[0] === "bash" || argv[0] === "sh") && argv[1] === "-c" ? argv.slice(2).join(" ") : argv.join(" ")
+  const body = shell?.inline ? argv.slice(shell.at).join(" ") : inline
   return body
-    .split(/&&|\|\||;|\|/)
+    .split(deep ? /&&|\|\||;|\||\n|(?<![<>&])&(?![>&])|\$\(|`|[<>]\(/ : /&&|\|\||;|\|/)
     .filter((part) => part.trim())
     .map((part) =>
       part
@@ -190,17 +195,23 @@ export function parts(argv: string[]): string[] {
     )
 }
 
+// 훅이 감싼 명령을 안내하는 저장소(heavy.require_slot)에서는 훅이 막은 명령을 대기열도 찾아야 한다. 놓치면 무거운 명령이 light 로 대기열 밖에서 돈다.
+// 다른 저장소의 분류는 바꾸지 않는다
+function partsFor(argv: string[], heavy: Heavy): string[] {
+  return parts(argv, heavy.require_slot.length > 0)
+}
+
 // 맥 공용 대기열에서 이 명령이 쓰는 자리 수. 조각마다 heavy.weights 에 맞는 값 가운데 가장 큰 값, 없으면 1 이다.
 // slotMax 보다 크면 slotMax 로 줄이고 경고 문구를 함께 낸다
 export function weightOf(argv: string[], heavy: Heavy, slotMax: number): { weight: number; warning?: string } {
   let weight = 1
-  for (const piece of parts(argv)) for (const [pattern, value] of heavy.weights) if (pattern.test(piece)) weight = Math.max(weight, value)
+  for (const piece of partsFor(argv, heavy)) for (const [pattern, value] of heavy.weights) if (pattern.test(piece)) weight = Math.max(weight, value)
   if (weight <= slotMax) return { weight }
   return { weight: slotMax, warning: `heavy-slot: 경고: 무게 ${weight} 가 안전 상한 ${slotMax} 보다 커서 ${slotMax} 로 센다` }
 }
 
 export function classify(argv: string[], heavy: Heavy): Kind {
-  const pieces = parts(argv)
+  const pieces = partsFor(argv, heavy)
   const any = (patterns: RegExp[]) => pieces.some((piece) => patterns.some((pattern) => pattern.test(piece)))
   if (any(heavy.exclusive)) return "exclusive"
   if (any(heavy.normal)) return "normal"
@@ -210,7 +221,7 @@ export function classify(argv: string[], heavy: Heavy): Kind {
 
 // 맥 공용 대기열에서 이 명령이 설 줄. 조각 하나라도 heavy.long 에 맞으면 long 이다
 export function laneOf(argv: string[], heavy: Heavy): Lane {
-  return parts(argv).some((piece) => heavy.long.some((pattern) => pattern.test(piece))) ? "long" : "short"
+  return partsFor(argv, heavy).some((piece) => heavy.long.some((pattern) => pattern.test(piece))) ? "long" : "short"
 }
 
 // 파일 잠금 아래에서 동기 함수를 부른다. 기본은 lib/flock.ts 의 locked 다
@@ -1192,7 +1203,7 @@ export async function main(argv: string[], given: Partial<SlotDeps> = {}): Promi
     process.stderr.write(`heavy-slot: ${e.message}\n`)
     return 2
   }
-  const target: Target = remoteTarget(parts(args.command), remote, localOnly, process.env.HEAVY_LOCAL === "1")
+  const target: Target = remoteTarget(partsFor(args.command, heavy), remote, localOnly, process.env.HEAVY_LOCAL === "1")
   if (!target.remote && target.why === "local-only") process.stderr.write("heavy-slot: heavy.local_only 에 맞아 원격으로 보내지 않는다\n")
   if (!target.remote && target.why === "forced-local") process.stderr.write("heavy-slot: HEAVY_LOCAL=1 이라 원격으로 보내지 않는다\n")
   let plan: RemotePlan | null = null
