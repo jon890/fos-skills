@@ -90,7 +90,7 @@ flowchart TD
 
 - 첫 낱말들이 그 PR 이 맡는 단계다. 순서대로, 건너뛰지 않고 적는다. `implementation` 만 `k/n` 을 붙여 몇 번째 구현 PR 인지 적고, 없으면 `1/1` 이다. `k < n` 인 구현 PR 은 `docs-consolidate` 를 맡을 수 없다. 기능의 마지막 단계라 남은 구현 차수보다 앞설 수 없다.
 - `spec-lint` 의 발견 `단계`: `## 할 일` 첫 줄이 `루프를 쓴다(...)` 인데 `기능 단계:` 줄이 없거나, 모르는 단계 이름, 거꾸로 된 순서, `k > n`, `k < n` 인데 `docs-consolidate` 를 맡으면 막는다. `루프 없이:`, `리뷰 PR:`, `중간 과정:` 지시서는 보지 않는다. 보드와 대조하는 시작 단계 규칙은 「띄울 때 항목 찾기」 에 있다.
-- 단계 줄: 띄우기가 맡은 단계마다 `N. 기능 <단계>` 줄을 쓴다(`implementation` 은 `기능 implementation 2/3`). 시작 단계와 같은 `[ask] 기능 <단계>` 줄이 이미 있으면 새로 더하지 않고 그 줄의 `[ask]` 를 지운다. 기능 항목에는 기본 마일스톤(`[pr] PR`, `[merge] 머지`)과 항목 `stages` 칸을 만들지 않는다.
+- 단계 줄: 띄우기가 맡은 단계마다 `N. 기능 <단계>` 줄을 쓴다(`implementation` 은 `기능 implementation 2/3`). 시작 단계와 같은 다음 단계 줄(`[auto] … (앞 사건 …)` 또는 `[ask]`)이 이미 있으면 새로 더하지 않고 그 줄의 표시를 지운다. 기능 항목에는 기본 마일스톤(`[pr] PR`, `[merge] 머지`)과 항목 `stages` 칸을 만들지 않는다.
 - PR 이 맡은 줄 기록: `worker-add --feature-steps 3,4` 로 그 worker 줄에 단계 줄 번호를 남긴다. 같은 워크트리를 다시 띄우면(재시도, `--resume-remote`) 기존 값을 그대로 둔다. 머지 반영은 PR 번호로 worker 줄(`pr`)을 찾아 이 번호들만 끝낸다. 번호 범위가 아니라 목록이라, 앞에 남은 다른 대기 줄이나 수동 줄을 끝내지 않는다. `clear-done` 은 `stages` 처럼 이 번호도 새 번호로 바꾼다.
 - 다음 단계 계산(`nextFeatureStage(covered)`): 남은 구현 차수가 먼저다. 맡은 단계에 `implementation k/n` 이 있고 `k < n` 이면, 뒤에 `verify` 를 함께 맡았어도 다음은 `implementation k+1/n` 이다. 구현 PR 마다 그 PR 의 검증을 함께 하기 때문이다([작업 틀](../../../../skills/orch/templates/spec-work.md)의 `loop` 칸 안내). 그 밖에는 맡은 단계 가운데 마지막의 순서상 다음 단계다. `docs-consolidate` 를 맡았으면 다음이 없고 기능의 마지막 단계다.
   - 예: `implementation 1/2 verify` 머지 뒤 다음은 `implementation 2/2` 다. `implementation 2/2 verify` 머지 뒤 다음은 `docs-consolidate` 다.
@@ -125,6 +125,7 @@ board.ts feature-advance <id> --pr <N> --done 3,4 [--add "[auto] 기능 implemen
 | PR 없는 완료 보고(계획) | `[auto] 기능 <다음 단계> (앞 사건: 보고)` |
 | `board.auto_advance` 가 `false` 인 저장소 | `[ask] 기능 <다음 단계>` |
 
+- `(앞 사건: 보고)` 는 바로 앞 기능 단계를 맡은 worker 가 완료 보고를 남겨 그 줄이 끝났을 때만 근거가 된다.
 - 앞 사건만 근거인 이 줄(`core/feature-stages.ts` 의 `followStageLine`)은 앞 사건이 끝났으면 살아 있는 worker 나 열린 PR 과 상관없이 `STEP-READY <id> auto <줄>` 을 한 번 보낸다. 앞 worker 를 정리하기 전이나 다른 PR 이 열려 있을 때도 알림이 빠지지 않게 하려는 것이다. 알림의 `다음:` 은 `auto-check` 없이 바로 띄우라고 한다.
 - 스펙이나 계획 경로를 근거로 적은 `[auto]` 줄은 지금처럼 worker 와 PR 을 보고 `auto-check` 를 거친다. 확인 줄이 없는 스펙은 근거가 되지 않는다.
 - 이 줄은 사람 차례가 아니다. 다음 단계 줄만 남은 항목은 `wait` 로 바뀌지 않고 `doing` 에 남는다.
