@@ -108,6 +108,7 @@ worker 터미널은 `worker_done` 뒤에도 PR 이 머지되거나 닫힐 때까
 | --- | --- | --- |
 | `.orch/queue` 의 끝난 머지 큐 로그와 마무리 로그 | 1일 | `cleanup.queue_days` |
 | `.orch/state` 의 띄우기 기록, 마무리 표시, 자동 머지 로그 | 3일 | `cleanup.state_days` |
+| `.orch/state` 의 끝난 요청, 인계, 재개, 리뷰 요청 표시, 검사 대기, Run 별 알림 기록. 끝난 근거를 읽지 못하면 남긴다. 폴더별 기준은 `scripts/cleanup/steps/finished-state.ts` 머리 주석이 소유한다 | 3일 | `cleanup.state_days` |
 | `.orch/state/gh/logs` | 1일 | `cleanup.gh_log_days` |
 | `.orch/from-workers`, `.orch/data`, `.orch/specs` | [`overlay.md`](overlay.md) 의 「작업 산출물의 자리와 지우는 때」 | `cleanup.handoff_days`, `cleanup.specs_days` |
 

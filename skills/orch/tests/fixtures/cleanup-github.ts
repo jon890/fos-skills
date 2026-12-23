@@ -71,8 +71,8 @@ export class CleanupGitHub extends MemoryGitHub {
     }
     if (query.state === 'open') {
       return [
-        ...(this.st.open_bases ?? []).map((b: string) => ({ baseRefName: b, headRefName: 'open-head' })),
-        ...(this.st.open_heads ?? []).map((h: string) => ({ baseRefName: 'main', headRefName: h })),
+        ...(this.st.open_bases ?? []).map((b: string) => ({ baseRefName: b, headRefName: 'open-head', headRefOid: '0'.repeat(40) })),
+        ...(this.st.open_heads ?? []).map((h: string) => ({ baseRefName: 'main', headRefName: h, headRefOid: this.st.prs?.[h]?.[1] ?? '1'.repeat(40) })),
       ]
     }
     return super.listRows(query)
