@@ -14,10 +14,10 @@
 // 추천은 등록 저장소의 최초 배정과 종료 기록을 같은 시각으로 묶어 읽는다.
 // 작업 줄의 reason: dispatch 가 띄울 때의 1등(recommended)과 다른 후보로 떴으면 그 dispatch 의 이유(지시서 worker.reason)를 보인다(스펙 REQ5).
 import { existsSync, readFileSync, statSync } from "node:fs"
-import { basename, join, resolve } from "node:path"
+import { basename, resolve } from "node:path"
 import { mainCheckout } from "../git.ts"
 import { orcaJson } from "../orca.ts"
-import { pathOf } from "../paths.ts"
+import { stateFile } from "../state-layout.ts"
 import { real } from "../fs.ts"
 import { launchNote, liveEvents, routingRecords, routingSettings, type RoutingRecord } from "./routing-log.ts"
 import { launchHistory, type LaunchHistory } from "../launch/launch-history.ts"
@@ -220,7 +220,6 @@ function loadRepo(repo: Repo): RepoData {
       const prev = latest.get(a.launch.worktree)
       if (!prev || Date.parse(prev.at) < Date.parse(a.at)) latest.set(a.launch.worktree, a)
     }
-    const state = pathOf("state", repo.path)
     const factor = readCodexFactor(repo.path)?.factor ?? null
     let assignments: RepoData["assignments"]
     if (latest.size) {
@@ -235,8 +234,12 @@ function loadRepo(repo: Repo): RepoData {
       records,
       corrupt,
       active: [...latest.values()],
-      checks: jsonLines<LocalCheck>(join(state, "local-checks.jsonl")),
-      stops: new Set(jsonLines<{ dispatch: string }>(join(state, "limit-stops.jsonl")).map((s) => s.dispatch)),
+      checks: stateFile(repo.path, "local-checks.jsonl").read((file) => jsonLines<LocalCheck>(file)),
+      stops: new Set(
+        stateFile(repo.path, "limit-stops.jsonl")
+          .read((file) => jsonLines<{ dispatch: string }>(file))
+          .map((s) => s.dispatch),
+      ),
       cycles: readLimitCycles(repo.path),
       factor,
       hasRecords: records.length > 0 || active.length > 0,

@@ -8,15 +8,13 @@
 import { parseArgs } from "node:util"
 import { statSync } from "node:fs"
 import { expandArgs } from "../lib/args.ts"
-import { routingRecords, type RoutingRecord } from "../lib/usage/routing-log.ts"
+import { routingLogFile, routingRecords, type RoutingRecord } from "../lib/usage/routing-log.ts"
 import { mixedCount, reportable, reportRows, type ReportRow } from "../lib/usage/routing-report.ts"
 import { modelPrices } from "../lib/usage/model-prices.ts"
 import { codexTokenFactor } from "../lib/usage/codex-token-factor.ts"
 import { fullAsked } from "../lib/output.ts"
-import { pathOf } from "../lib/paths.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { real } from "../lib/fs.ts"
-import { join } from "node:path"
 import { renderHelp } from "../lib/help/format.ts"
 import { ROUTING_REPORT } from "../lib/help/routing.ts"
 
@@ -105,11 +103,8 @@ function report(argv: string[]): number {
   const repos = new Set((args.repo ?? [process.cwd()]).map((repo) => mainCheckout(real(repo))))
   for (const repo of repos) {
     const warn = (e: Error) => process.stderr.write(`ROUTING-LOG-WARN ${e.message}\n`)
-    const file = join(pathOf("state", repo), "routing-log.jsonl")
-    try {
-      statSync(file)
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
+    const file = routingLogFile(repo)
+    if (!file.read((path) => statSync(path, { throwIfNoEntry: false }))) {
       warn(new Error(`${file}: 기록 없음`))
       continue
     }

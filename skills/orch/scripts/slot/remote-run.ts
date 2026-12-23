@@ -57,7 +57,7 @@
 import { spawn, spawnSync } from "node:child_process"
 import type { ChildProcess } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs"
+import { appendFileSync, existsSync, lstatSync, readFileSync, realpathSync } from "node:fs"
 import { basename, isAbsolute, join, relative, resolve } from "node:path"
 import { loadConfig } from "../lib/config.ts"
 import { compileHeavy } from "../core/heavy.ts"
@@ -65,6 +65,7 @@ import { remoteSettings } from "../core/remote.ts"
 import type { Remote } from "../core/remote.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { pathOf } from "../lib/paths.ts"
+import { stateFile } from "../lib/state-layout.ts"
 
 export const SSH_FAILED = 255
 export const SETUP_FAILED = 70
@@ -495,9 +496,8 @@ export function sshHostname(alias: string): string | null {
 
 export function record(repo: string, row: RemoteRecord): void {
   try {
-    const dir = pathOf("state", repo, "")
-    mkdirSync(dir, { recursive: true })
-    appendFileSync(join(dir, "remote-runs.jsonl"), `${JSON.stringify(row)}\n`)
+    // orch 루트는 ORCH_DIR 를 보지 않는 기본 자리다(머리 주석의 「기록」)
+    stateFile({ repo, dir: "" }, "remote-runs.jsonl").write((path) => appendFileSync(path, `${JSON.stringify(row)}\n`))
   } catch (e) {
     process.stderr.write(`heavy-slot: 원격 실행 기록을 남기지 못했다: ${(e as Error).message}\n`)
   }

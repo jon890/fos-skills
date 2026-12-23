@@ -124,7 +124,7 @@ import type { Heavy } from "../core/heavy.ts"
 import { killGraceMs } from "../lib/env.ts"
 import { real, realPath } from "../lib/fs.ts"
 import { defaultBase, git } from "../lib/git.ts"
-import { pathOf } from "../lib/paths.ts"
+import { readState, stateFile } from "../lib/state-layout.ts"
 import { execCommand, killGroup, run, scriptCommand, signalCode } from "../lib/proc.ts"
 import { shellCall } from "../core/shell-args.ts"
 import { alive } from "../lib/process.ts"
@@ -1154,9 +1154,8 @@ export function recordLocalCheck(cwd: string, queuedAt: number, ranAt: number, e
       ...(lane ? { lane } : {}),
     }
     // orch 를 쓰지 않는 저장소에는 폴더를 만들지 않는다. state 폴더가 이미 있을 때만 남긴다
-    const state = pathOf("state", worktree)
-    if (!existsSync(state)) return
-    appendFileSync(join(state, "local-checks.jsonl"), `${JSON.stringify(line)}\n`)
+    if (!readState(worktree, (state) => state.exists)) return
+    stateFile(worktree, "local-checks.jsonl").write((path) => appendFileSync(path, `${JSON.stringify(line)}\n`))
   } catch (e) {
     process.stderr.write(`LOCAL-CHECKS-FAIL ${String((e as Error).message).replace(/\s+/g, " ")}\n`)
   }
