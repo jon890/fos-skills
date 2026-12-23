@@ -1,4 +1,4 @@
-// orch pr reply 가 인자를 review-fix 의 reply-batch 로 넘기는지 본다. GitHub 호출은 reply-batch 의 테스트가 맡는다
+// orch pr reply 가 인자를 pr-review 의 reply-batch 로 넘기는지 본다. GitHub 호출은 reply-batch 의 테스트가 맡는다
 // 프로세스를 띄우지 않는다. reply-batch 실행은 가짜(ReplyDeps)나 review_threads.ts 의 main 을 이 프로세스에서 부르는 것으로 대신한다.
 // 진입점이 `orch pr reply` 를 이 스크립트로 넘기는지는 진입점 main 을 함수로 불러 본다(tests/helpers/entry-start.ts).
 import assert from "node:assert/strict"
@@ -8,7 +8,7 @@ import { join } from "node:path"
 import { test, type TestContext } from "node:test"
 import { fileURLToPath } from "node:url"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
-import { main as threads } from "../../../review-fix/scripts/review_threads.ts"
+import { main as threads } from "../../../pr-review/scripts/review_threads.ts"
 import { main as orch } from "../../bin/orch.ts"
 import { throughEntry } from "../../tests/helpers/entry-start.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
@@ -98,10 +98,10 @@ for (const { scenario, argv, stream, status } of [
   })
 }
 
-test("review-fix 스크립트가 설치돼 있지 않으면 3 으로 끝나고 무엇이 빠졌는지 알린다", (t) => {
+test("pr-review 스크립트가 설치돼 있지 않으면 3 으로 끝나고 무엇이 빠졌는지 알린다", (t) => {
   const err = speak(t)
   assert.equal(main(["--pr", "12", "map.tsv"], "/nonexistent/review_threads.ts"), 3)
-  assert.match(err.join("\n"), /review-fix 스크립트가 없다/)
+  assert.match(err.join("\n"), /pr-review 스크립트가 없다/)
 })
 
 // reply-batch 를 부르는 대신 차례대로 결과를 내는 가짜. 부른 인자와 stdin, 기다린 초를 남긴다
@@ -184,7 +184,7 @@ test("진입점은 orch pr reply 를 이 스크립트로 넘긴다", async (t) =
   )
 })
 
-test("설치된 review-fix 의 reply-batch 까지 닿고, 그 스크립트의 종료 코드를 그대로 낸다", async (t) => {
+test("설치된 pr-review 의 reply-batch 까지 닿고, 그 스크립트의 종료 코드를 그대로 낸다", async (t) => {
   const dir = tempDir("pr-reply-", t)
   const map = join(dir, "map.json")
   // 꼴이 틀린 map 은 reply-batch 가 GitHub 를 부르기 전에 2 로 멈춘다

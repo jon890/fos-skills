@@ -32,8 +32,10 @@ permissions: [review-comment]
    자동 머지가 그런 HEAD 에 앞 판정을 인정한다. `git log --no-merges <준비된 HEAD>..<지금 HEAD> --not origin/<기준 브랜치>` 가 비었으면 merge 만 더한 것이다. 이 확인에 필요한 fetch 는 해도 된다.
    다른 커밋이 끼었으면 ask 로 알린다.
 2. `## 범위` 절이 정한 변경과 그 호출 쪽을 읽고 정확성, 회귀, 누락된 테스트와 문서를 본다. 코드를 고치거나 커밋하지 않는다.
-3. 리뷰를 PR 에 COMMENT 로 등록한다. 본문은 첫 지시에서 안내한 임시 폴더에 쓴다. 승인(APPROVE)과 변경 요청(REQUEST_CHANGES)은 하지 않는다.
-   PR head 를 꺼낸 리뷰 워크트리에서 `pr-review` 스킬의 `gh-review-post.ts` 를 실행한다. 스크립트가 현재 워크트리의 Git 정보에서 한도에 따른 리뷰 표시를 읽는다. `--human-reviewed` 는 붙이지 않는다. 사람이 보지 않고 등록하므로 끝 안내가 「AI 가 작성했습니다」 만 말해야 한다. 「사람이 확인했습니다」 는 사실과 다르다.
+3. 등록하기 전에 `pr-review` 스킬의 `checkout_pr.ts --check {{N}}` 으로 누구의 PR 인지 확인한다.
+   0(내 PR)이면 바로 등록한다. 4(다른 사람의 PR)나 5(확인하지 못함)면 `content-preview` 스킬로 미리보기를 만들고, `orch worker ask` 로 그 경로를 보내 사용자가 확인했다는 답을 받은 뒤에만 등록한다.
+   리뷰는 PR 에 COMMENT 로 등록한다. 본문은 첫 지시에서 안내한 임시 폴더에 쓴다. 승인(APPROVE)과 변경 요청(REQUEST_CHANGES)은 하지 않는다.
+   PR head 를 꺼낸 리뷰 워크트리에서 `pr-review` 스킬의 `gh-review-post.ts` 를 실행한다. 스크립트가 현재 워크트리의 Git 정보에서 한도에 따른 리뷰 표시를 읽는다. `--human-reviewed` 는 사용자가 미리보기를 확인했을 때만 붙인다. 바로 등록할 때 붙이면 "사람이 확인했습니다" 라는 안내가 사실과 다르다.
 4. 본문 머리에 등급별 건수 표를 둔다. `.orch/config.json` 의 `routing.review_pattern` 이 이 표를 읽으므로 칸 이름과 순서를 바꾸지 않는다. P0 지적은 행을 더하지 않고 P1 건수에 더한다.
 
    ```markdown
