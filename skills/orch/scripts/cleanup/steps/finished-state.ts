@@ -134,16 +134,20 @@ function handoffFiles(repo: string, facts: FinishedFacts): string[] {
     const ledger = readLedger()
     const synced = ledgerSynced(repo, ledger)
     const open = new Set(openRows(ledger).map((row) => row.handoff))
-    const issueClosed = new Set(ledger.rows.filter((row) => row.endReason === "issue-closed").map((row) => row.handoff))
+    const issueClosed = new Set(ledger.rows.filter((row) => row.endReason === "issue-closed").map((row) => issueKey(row.issue)))
     const issues = readIssues(repo)
     const unclosed = new Set(
       Object.values(issues.items)
+        .filter((item) => item.state !== "skipped")
         .map((item) => issueKey(item.issue))
-        .filter((key) => key !== null && !issues.closures[key]?.closed),
+        .filter((key) => key !== null && !issues.closures[key]?.closed && !issueClosed.has(key)),
     )
     return old
       .filter((record) => {
-        if (asked.has(record.id) || (unclosed.has(issueKey(record.issue)) && !issueClosed.has(record.id))) return false
+        if (asked.has(record.id)) return false
+        // 처음 받아 되돌려 보낸 쪽은 이슈를 닫지 않으므로 이슈를 기다리지 않는다
+        const givenBack = record.role === "receive" && !record.returned && record.pullDoneAt !== undefined
+        if (!givenBack && unclosed.has(issueKey(record.issue))) return false
         if (record.role === "receive") return record.pullDoneAt !== undefined || (facts.itemDone?.(record.item) ?? false)
         // 장부를 잃었거나 다른 저장소가 새로 만들었으면 보낸 기록으로 줄을 다시 만들어야 하므로 남긴다
         return synced && !open.has(record.id) && (!record.pullRequestedAt || record.pullSettledAt !== undefined)

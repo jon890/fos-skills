@@ -270,8 +270,8 @@ describe("맥 사이 인계 기록", () => {
   })
 
   const ISSUE = "https://github.com/o/r/issues/7"
-  function issues(closed: boolean): void {
-    file("issues.json", { baseline: {}, items: { "item-1": { item: "item-1", issue: ISSUE, state: "handed-off" } }, closures: { "o/r#7": closed ? { closed: true } : {} } })
+  function issues(closed: boolean, state = "handed-off"): void {
+    file("issues.json", { baseline: {}, items: { "item-1": { item: "item-1", issue: ISSUE, state } }, closures: { "o/r#7": closed ? { closed: true } : {} } })
   }
 
   test("되돌아온 기능의 이슈를 아직 닫지 않았으면 보낸 기록과 받은 기록을 남기고, 닫은 뒤에 옮긴다", async () => {
@@ -284,11 +284,20 @@ describe("맥 사이 인계 기록", () => {
     moved(pair, await sweep())
   })
 
-  test("다른 맥에서 이슈가 닫혀 장부의 줄이 끝난 인계는 옮긴다", async () => {
+  test("다른 맥에서 이슈가 닫혀 장부의 줄이 끝났으면 같은 이슈의 인계를 모두 옮긴다", async () => {
     board([])
-    ledger({ id: "ledger", rows: [{ instance: "x", repo: fx.repo, item: "item-1", handoff: id(1), recordedAt: at, endedAt: at, endReason: "issue-closed" }] })
+    ledger({ id: "ledger", rows: [{ instance: "x", repo: fx.repo, item: "item-1", handoff: id(1), recordedAt: at, endedAt: at, endReason: "issue-closed", issue: ISSUE }] })
     issues(false)
-    moved([handoff(1, "send", "done", { issue: ISSUE })], await sweep())
+    moved([handoff(1, "send", "done", { issue: ISSUE }), handoff(2, "receive", "replied", { issue: ISSUE, returned: true })], await sweep())
+  })
+
+  test("처음 받아 되돌려 보낸 인계와 이슈 연결을 보류한 인계는 이슈가 닫히기를 기다리지 않고 옮긴다", async () => {
+    board([])
+    ledger({ id: "ledger", rows: [] })
+    issues(false)
+    moved([handoff(1, "receive", "replied", { issue: ISSUE, pullDoneAt: at })], await sweep())
+    issues(false, "skipped")
+    moved([handoff(2, "receive", "replied", { issue: ISSUE })], await sweep())
   })
 
   test("이슈 기록을 읽지 못했거나, 장부를 다른 저장소가 새로 만들었으면 남긴다", async () => {
