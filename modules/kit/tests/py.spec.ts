@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { pyDecode, pyHead, pyInt, pyLen, pyPathCompare, pySplitLines } from '../py.ts'
+import { parsePyFloat, pyDecode, pyHead, pyInt, pyLen, pyPathCompare, pySplitLines } from '../py.ts'
 
 describe('pySplitLines', () => {
   const cases: [string, boolean, string[]][] = [
@@ -50,5 +50,28 @@ describe('pyInt 와 pyDecode', () => {
   test('UTF-8 이 아니면 던지고 BOM 은 남긴다', () => {
     assert.throws(() => pyDecode(Uint8Array.from([0x61, 0xff])))
     assert.equal(pyDecode(Uint8Array.from([0xef, 0xbb, 0xbf, 0x61])), '\ufeffa')
+  })
+})
+
+describe("parsePyFloat", () => {
+  test("float(str)", () => {
+    const ok: [string, number][] = [
+      ["1", 1],
+      ["1.5", 1.5],
+      [" 3 ", 3],
+      ["1_0", 10],
+      ["+.5", 0.5],
+      ["5.", 5],
+      ["1e1", 10],
+      ["1E-2", 0.01],
+      ["١٢", 12],
+      ["inf", Infinity],
+      ["-Infinity", -Infinity],
+      ["1e400", Infinity],
+      ["1_0.0_1", 10.01],
+    ]
+    for (const [text, value] of ok) assert.equal(parsePyFloat(text), value, text)
+    assert.ok(Number.isNaN(parsePyFloat("NaN")))
+    for (const bad of ["", "1__0", "_1", "1_", "0x10", "1e", "--5", "infinit", "1.2.3", " ", ".", "e1"]) assert.throws(() => parsePyFloat(bad), undefined, bad)
   })
 })

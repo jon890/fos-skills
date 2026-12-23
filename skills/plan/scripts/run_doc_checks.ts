@@ -18,7 +18,7 @@
 //     2  실행하지 못했다. 저장소 밖이다
 
 import { isMain, returncode, spawnSync, ValueError, write } from "./io.ts"
-import { type Spec, parseCli, UsageError } from "./cli.ts"
+import { type Spec, parseCli, UsageError } from "./kit/cli.ts"
 import { codes, lookup, targets } from "./overlay_values.ts"
 import { repoRoot } from "./overlay_paths.ts"
 

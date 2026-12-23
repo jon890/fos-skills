@@ -6,7 +6,6 @@ import { join } from "node:path"
 import { describe, test } from "node:test"
 import { tempDir } from "../../../modules/testkit/temp.ts"
 import { Sandbox, write } from "./helpers.ts"
-import { parseCli, UsageError, type Spec } from "../scripts/cli.ts"
 import { gapBytes, parseDuBytes, parseTrimBytes, parseUsedBytes, shouldRetry, trimUntilDone, type Measure } from "../scripts/colima_trim.ts"
 import { classifyImage, normalizeImage, rmiTarget, shortId } from "../scripts/docker_images.ts"
 import { classifyKind, classifyVolume, parseCreated, parseSize, peekCount, pickPeekImage, summarizeKinds } from "../scripts/docker_volumes.ts"
@@ -21,7 +20,6 @@ import {
   loadJson,
   mktimeLocal,
   normpath,
-  parsePyFloat,
   PyFloat,
   pyFixed,
   pyFloatRepr,
@@ -144,27 +142,6 @@ describe("pylike: 서식", () => {
 })
 
 describe("pylike: 변환", () => {
-  test("float(str)", () => {
-    const ok: [string, number][] = [
-      ["1", 1],
-      ["1.5", 1.5],
-      [" 3 ", 3],
-      ["1_0", 10],
-      ["+.5", 0.5],
-      ["5.", 5],
-      ["1e1", 10],
-      ["1E-2", 0.01],
-      ["١٢", 12],
-      ["inf", Infinity],
-      ["-Infinity", -Infinity],
-      ["1e400", Infinity],
-      ["1_0.0_1", 10.01],
-    ]
-    for (const [text, value] of ok) assert.equal(parsePyFloat(text), value, text)
-    assert.ok(Number.isNaN(parsePyFloat("NaN")))
-    for (const bad of ["", "1__0", "_1", "1_", "0x10", "1e", "--5", "infinit", "1.2.3", " ", ".", "e1"]) assert.throws(() => parsePyFloat(bad), undefined, bad)
-  })
-
   test("fromisoformat 은 오프셋, Z, 소수 초, 날짜만, 기본 꼴을 읽는다", () => {
     assert.equal(fromIsoFormat("2026-10-14T22:14:51+09:00"), Date.parse("2026-10-14T13:14:51Z") / 1000)
     assert.equal(fromIsoFormat("2026-10-14T13:14:51Z"), Date.parse("2026-10-14T13:14:51Z") / 1000)
@@ -238,59 +215,6 @@ describe("pylike: JSON", () => {
     assert.deepEqual(loadJson('{"s": "NaN Infinity"}'), { s: "NaN Infinity" })
     assert.throws(() => loadJson('{"a": nope}'))
     assert.throws(() => loadJson(""))
-  })
-})
-
-describe("cli: nargs=+ 와 extend", () => {
-  const spec: Spec = {
-    options: [
-      { name: "only", value: true, plus: true, choices: ["a", "b"] },
-      { name: "kind", value: true, plus: true, extend: true, choices: ["x", "y"] },
-      { name: "n", value: true, int: true },
-      { name: "f", value: true, float: true },
-      { name: "flag", value: false },
-    ],
-    positionals: [{ name: "file", nargs: 1 }],
-  }
-  const parse = (...argv: string[]) => parseCli(argv, spec)
-
-  test("뒤따르는 낱말을 모두 먹고 옵션과 -- 에서 끊는다", () => {
-    assert.deepEqual(parse("F", "--only", "a", "b").options.only, ["a", "b"])
-    assert.deepEqual(parse("F", "--only", "a", "--flag").options.only, ["a"])
-    assert.equal(parse("--only", "a", "--", "F").positionals.file, "F")
-  })
-
-  test("거듭 주면 plus 는 마지막, extend 는 이어 붙인다", () => {
-    assert.deepEqual(parse("F", "--only", "a", "--only", "b").options.only, ["b"])
-    assert.deepEqual(parse("F", "--kind", "x", "--kind", "y", "x").options.kind, ["x", "y", "x"])
-  })
-
-  test("=값은 값 하나다", () => {
-    assert.deepEqual(parse("F", "--only=a").options.only, ["a"])
-    assert.throws(() => parse("F", "--only=a", "b"), UsageError)
-  })
-
-  test("값 누락과 잘못된 값은 사용법 오류다", () => {
-    for (const argv of [
-      ["F", "--only"],
-      ["F", "--only", "--flag"],
-      ["--only", "a", "F"],
-      ["F", "--only", "a", "z"],
-      ["F", "--n", "1.5"],
-      ["F", "--f", "x"],
-      ["F", "--n", "--", "1"],
-      ["F", "--kind", "x", "--", "y"],
-    ])
-      assert.throws(() => parse(...argv), UsageError, argv.join(" "))
-    assert.throws(() => parse("F", "--only"), /expected at least one argument/)
-    assert.throws(() => parse("F", "--only", "z"), /invalid choice: 'z' \(choose from 'a', 'b'\)/)
-    assert.throws(() => parse("F", "--f", "x"), /invalid float value: 'x'/)
-  })
-
-  test("음수와 공백이 든 값은 위치 인자 꼴이라 값으로 먹는다", () => {
-    assert.equal(parse("F", "--n", "-5").options.n, "-5")
-    assert.equal(parse("F", "--f", "-1.5").options.f, "-1.5")
-    assert.throws(() => parse("F", "--f", "-inf"), UsageError)
   })
 })
 

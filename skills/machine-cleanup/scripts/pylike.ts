@@ -37,7 +37,7 @@
 import { lstatSync, readdirSync, readlinkSync, statSync, type BigIntStats } from "node:fs"
 import { homedir } from "node:os"
 import { dirname as nodeDirname } from "node:path"
-import { PY_SPACE, pyInt } from "./kit/py.ts"
+import { parsePyFloat, parsePyInt, PY_SPACE, pyRepr } from "./kit/py.ts"
 
 // os.path
 
@@ -275,57 +275,8 @@ export function pyFloorDiv(a: number, b: number): number {
   return div - floored > 0.5 ? floored + 1 : floored
 }
 
-// repr(str)
-export function pyRepr(text: string): string {
-  const quote = text.includes("'") && !text.includes('"') ? '"' : "'"
-  let out = ""
-  for (const ch of text) {
-    const code = ch.codePointAt(0)!
-    if (ch === "\\") out += "\\\\"
-    else if (ch === quote) out += `\\${quote}`
-    else if (ch === "\n") out += "\\n"
-    else if (ch === "\r") out += "\\r"
-    else if (ch === "\t") out += "\\t"
-    else if (code < 0x20 || code === 0x7f) out += `\\x${code.toString(16).padStart(2, "0")}`
-    else out += ch
-  }
-  return `${quote}${out}${quote}`
-}
-
-// 변환
-
-const DIGIT = /^\p{Nd}$/u
-
-function digitValue(ch: string): number {
-  let cp = ch.codePointAt(0)!
-  if (cp >= 0x30 && cp <= 0x39) return cp - 0x30
-  const start = cp
-  while (DIGIT.test(String.fromCodePoint(cp - 1))) cp--
-  return (start - cp) % 10
-}
-
-const toAscii = (text: string) => Array.from(text, (ch) => (DIGIT.test(ch) ? String(digitValue(ch)) : ch)).join("")
-
-const STRIP = new RegExp(`^${PY_SPACE}+|${PY_SPACE}+$`, "g")
-
-// int(text). 앞뒤 공백과 부호와 밑줄 구분을 받고, 그 밖이면 던진다. 유니코드 십진 숫자도 값으로 읽는다
-export function parsePyInt(text: string): number {
-  const m = new RegExp(`^${PY_SPACE}*([+-]?)(\\p{Nd}+(?:_\\p{Nd}+)*)${PY_SPACE}*$`, "u").exec(text)
-  if (!m) throw new Error(`invalid literal for int() with base 10: ${pyRepr(text)}`)
-  const value = pyInt(m[2].replaceAll("_", ""))
-  return m[1] === "-" ? -value : value
-}
-
-// float(text). 앞뒤 공백과 숫자 사이 밑줄을 받고, 그 밖이면 던진다
-export function parsePyFloat(text: string): number {
-  const stripped = text.replace(STRIP, "")
-  const special = /^([+-]?)(inf|infinity|nan)$/i.exec(stripped)
-  if (special) return special[2].toLowerCase() === "nan" ? NaN : special[1] === "-" ? -Infinity : Infinity
-  const digits = "\\p{Nd}+(?:_\\p{Nd}+)*"
-  const re = new RegExp(`^[+-]?(?:${digits}(?:\\.(?:${digits})?)?|\\.${digits})(?:[eE][+-]?${digits})?$`, "u")
-  if (!re.test(stripped)) throw new Error(`could not convert string to float: ${pyRepr(text)}`)
-  return Number(toAscii(stripped).replaceAll("_", ""))
-}
+// repr, 변환
+export { parsePyFloat, parsePyInt, pyRepr }
 
 const isLeap = (year: number) => (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
 const daysInMonth = (year: number, month: number) => [31, isLeap(year) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]

@@ -62,7 +62,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { posix } from "node:path"
 import { capture, isExpected, isMain, readTextFile, spawnSync, ValueError, write } from "./io.ts"
-import { type Spec, parseCli, UsageError } from "./cli.ts"
+import { type Spec, parseCli, UsageError } from "./kit/cli.ts"
 import { run as checkFeature, PREREQUISITE_STARTS, VERIFICATION_TIMINGS } from "./check_feature.ts"
 import * as overlayValues from "./overlay_values.ts"
 import { type Estimate, type Kind as SizeKind, excludedByDefault, fileLines, lineLimitFinding, topFileContributors } from "./pr_size.ts"

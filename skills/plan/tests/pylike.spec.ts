@@ -5,7 +5,6 @@ import assert from "node:assert/strict"
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { test } from "node:test"
-import { parseCli, UsageError } from "../scripts/cli.ts"
 import {
   fnmatchcase,
   globRel,
@@ -287,49 +286,4 @@ test("globRel 은 빈 패턴과 절대 패턴을 거부한다", () => {
   const root = tempDir("plan-glob-")
   assert.throws(() => globRel(root, ""))
   assert.throws(() => globRel(root, "/etc/*"))
-})
-
-const SPEC = {
-  options: [
-    { name: "audit", value: false },
-    { name: "staged", value: true },
-    { name: "tasks-dir", value: true },
-    { name: "skill", value: true, required: true, choices: ["spec", "technical-design"] },
-  ],
-  positionals: [{ name: "plan", nargs: "?" as const }],
-}
-
-const usage = (argv: string[]) => {
-  try {
-    parseCli(argv, SPEC)
-    return null
-  } catch (error) {
-    if (error instanceof UsageError) return error.message
-    throw error
-  }
-}
-
-test("parseCli 는 argparse 의 옵션 해석을 따른다", () => {
-  const ok = (argv: string[]) => parseCli(argv, SPEC)
-  assert.deepEqual(ok(["--skill", "spec", "x"]).positionals, { plan: "x" })
-  assert.deepEqual(ok(["x", "--skill=spec", "--aud"]).options, { skill: "spec", audit: true })
-  assert.deepEqual(ok(["--skill", "spec", "--tasks-dir", "-5"]).options["tasks-dir"], "-5")
-  assert.equal(ok(["--skill", "spec", "--", "-x"]).positionals.plan, "-x")
-  assert.equal(ok(["--skill", "spec", "- x"]).positionals.plan, "- x")
-  assert.equal(ok(["--skill", "spec", "--skill", "technical-design"]).options.skill, "technical-design")
-  assert.equal(ok(["-h"]).help, true)
-  assert.equal(ok(["--he"]).help, true)
-  // 옵션 앞에서 비어 있던 위치 인자는 뒤 덩어리를 기다린다
-  assert.equal(ok(["--audit", "x", "--skill", "spec"]).positionals.plan, "x")
-  assert.match(usage(["--skill", "spec", "a", "--audit", "b"]) ?? "", /unrecognized arguments: b/)
-  assert.match(usage(["--skill", "spec", "a", "b"]) ?? "", /unrecognized arguments: b/)
-  assert.match(usage(["--skill", "spec", "--nope"]) ?? "", /unrecognized arguments: --nope/)
-  assert.match(usage(["--skill", "spec", "-x"]) ?? "", /unrecognized arguments: -x/)
-  assert.match(usage(["--skill"]) ?? "", /expected one argument/)
-  assert.match(usage(["--skill", "spec", "--tasks-dir", "-x"]) ?? "", /expected one argument/)
-  assert.match(usage(["--skill", "spec", "--audit=1"]) ?? "", /ignored explicit argument '1'/)
-  assert.match(usage(["x"]) ?? "", /required: --skill/)
-  assert.match(usage(["--skill", "unknown"]) ?? "", /invalid choice/)
-  assert.match(usage(["--skill", "spec", "--s"]) ?? "", /ambiguous option: --s could match --staged, --skill/)
-  assert.match(usage(["-hx"]) ?? "", /ignored explicit argument 'x'/)
 })

@@ -42,7 +42,7 @@
 //      또는 tasks 이력에 계획 디렉터리가 있는데 이름 형식으로 해석한 번호가 0개다(형식이 저장소와 다르다)
 
 import { capture, isMain, spawnSync, write } from "./io.ts"
-import { looksLikeOption } from "./cli.ts"
+import { looksLikeOption } from "./kit/cli.ts"
 import { planNumbers } from "./plan_numbers.ts"
 
 const HELP = `원격 브랜치와 git 이력까지 훑어 이미 쓰인 plan 번호와 다음 번호를 낸다.
