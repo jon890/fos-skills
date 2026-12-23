@@ -1,5 +1,9 @@
 # CHANGELOG: orch
 
+## 0.195.1 (2026-12-23)
+
+- 게시 미리보기를 거절할 때의 안내에서 `content-preview` 의 옛 단계 번호를 뺐어요.
+
 ## 0.195.0 (2026-12-23)
 
 - 호환성: `orch worker report --ready` 에 `--verification needed` 나 `not-needed` 를 꼭 줘야 해요. 없으면 보내지 않고 바로 실행할 두 명령을 알려 줘요.

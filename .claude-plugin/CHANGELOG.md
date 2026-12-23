@@ -3,6 +3,10 @@
 버전은 `plugin.json`의 `version`과 같다. main에 머지될 때 GitHub Actions가 버전을 올리고 한 줄을 더한다.
 자동 올림 등급과 직접 번호를 정하는 경우는 [버전과 변경 이력](../docs/contributing.md#버전과-변경-이력)을 따른다.
 
+## 0.668.0 (2026-12-23)
+
+- docs-audit 0.11.1, docs-consolidate 0.3.8, orch 0.195.1, plan 0.27.1, presentation 0.3.10, report 0.6.5, spec 0.9.3, content-preview 0.7.0, korean-check 0.10.0 (#1487)
+
 ## 0.667.1 (2026-12-23)
 
 - 바뀐 곳: docs, skills (#1486)

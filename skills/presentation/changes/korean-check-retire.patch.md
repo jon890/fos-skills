@@ -1,2 +1,0 @@
-- 덱 검사에서 금지어가 걸리면 권장 표현도 함께 알려요.
-- 낱말과 문장 규칙은 `korean-check` 의 `references/korean-core.md` 를 따라요.

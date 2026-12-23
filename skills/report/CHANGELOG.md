@@ -3,6 +3,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.6.5 (2026-12-23)
+
+- 의미 점검 단계를 없앴어요. 구조 검사와 표기 검사를 통과하면 보고서를 띄워요.
+
 ## 0.6.4 (2026-12-23)
 
 - 코디네이터의 보고에 담을 것과 묻는 법을 `orch session --help` 와 `orch question --help` 에서 찾아요.
