@@ -223,7 +223,7 @@
 - `scripts/cleanup/handoff-cleanup.ts`: 미리보기를 `push`(Run 에 묶인 후보만 받는 함수) 밖에서 새 판정으로 보고, 카드 만료 단계와 `APPROVAL-EXPIRED` 줄을 정기 정리와 같이 둔다. 미리보기에서 `referenced` 를 쓰지 않는다.
 - `scripts/loop/steps/cleanup.ts`, `scripts/lib/notice-digest.ts`: `APPROVAL-EXPIRED` 알림과 그 종류 등록.
 - `references/waiting.md` 의 알림 표, `docs/data-schema.md` 의 state 표(`approval-expired.json`).
-- 오버레이 안내의 `previews/` 줄, `references/cleanup.md` 의 정리 설명, 머리 주석.
+- 오버레이 안내의 `previews/` 줄, 머지와 정리 안내의 정리 설명, 머리 주석.
 - 테스트: `folder-retention`, `cleanup-sweep`, `handoff-cleanup`, 루프 정리 단계의 테스트 파일. 변경 조각 `skills/orch/changes/`.
 
 ### PR 2 바꿀 파일
@@ -233,7 +233,7 @@
 - `scripts/doctor/orch-doctor.ts`: `HANDOFF-RETIRED` 줄. `docs/data-schema.md` 의 state 표(`from-workers-moves.json`, `from-workers-moved`).
 - `scripts/spec/spec-lint.ts`, `scripts/spec/sync-common.ts`, `scripts/lib/spec.ts`(첨부 폴더), `scripts/lib/worker-spec-copy.ts`.
 - 옛 경로 거절: `scripts/board/board-approval.ts`, `scripts/worker/worker-ask.ts`, `scripts/worker/worker-report.ts`, `scripts/request/orch-request.ts`.
-- 문서: `templates/spec-common.md`, `references/replying.md`, 지시서 쓰기 안내, 오버레이 안내, `references/cleanup.md`, 띄우기 안내.
+- 문서: `templates/spec-common.md`, `references/replying.md`, 지시서 쓰기 안내, 오버레이 안내, 머지와 정리 안내, 띄우기 안내.
 - 테스트: 위 모듈의 테스트와 `spec-lint`, `worker-spec-copy`, `pr-handoff`, `finish-pr` 테스트의 경로. 두 맥 인계 테스트는 고치지 않는다.
 
 ### PR 3 바꿀 파일

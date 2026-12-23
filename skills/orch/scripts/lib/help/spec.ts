@@ -38,8 +38,11 @@ const LINT: HelpDoc = {
 
 const REVIEW: HelpDoc = {
   command: "orch spec review",
-  purpose:
-    "남의 PR 을 읽고 리뷰만 쓰는 worker 의 지시서를 만든다. 구현한 쪽과 다른 제공자를 고르고 PR 번호, 브랜치, 보드 칸을 채운다. 믿는 봇이나 리뷰 CI 를 설정한 저장소는 만들지 않고 기다릴 대상을 알린다. worker 가 끝나면 PR 에 등록된 리뷰의 등급별 건수 표를 직접 확인한다. 이 일에는 준비됨 보고가 없다.",
+  purpose: `남의 PR 을 읽고 리뷰만 쓰는 worker 의 지시서를 만든다. 먼저 필요한지 본다.
+  queue.auto_review 에 review_checks 나 trusted_bots 가 있으면 지금 HEAD 의 그 리뷰 결과와 해결된 스레드로 충분하다.
+  아니면 PR 본문의 독립 리뷰 절을 본다. 리뷰한 커밋이 준비됨의 head 이거나 그 뒤 push 가 재리뷰가 필요 없는 것(P3 이하 수정)뿐이면 충분하다.
+  절이 없거나 돌리지 못한 이유만 있으면 이 세션에서 code-review 로 리뷰하고, 부족할 때만 부른다.
+구현한 쪽과 다른 제공자를 고르고 PR 번호, 브랜치, 보드 칸을 채운다. 믿는 봇이나 리뷰 CI 를 설정한 저장소는 만들지 않고 기다릴 대상을 알린다. worker 가 끝나면 PR 에 등록된 리뷰의 등급별 건수 표를 직접 확인한다. 이 일에는 준비됨 보고가 없다.`,
   args: "<PR> [옵션]",
   options: [
     ["--review-worker", "봇이나 리뷰 CI 가 있어도 만든다"],

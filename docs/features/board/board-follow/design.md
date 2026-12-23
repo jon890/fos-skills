@@ -228,7 +228,7 @@ finish-pr 이 루프 밖에서 쓴 반영도 다음 틱에 같은 알림을 받�
 - **되돌린 PR 의 재반영.** 되돌리기는 `pr` 칸과 `merged-pr` 칸을 반영 전으로 돌려 PR 이 다시 "머지됐지만 반영 안 됨" 으로 보인다. 그래서 반영하는 모든 경로가 `auto-undone` 을 `merged-pr` 와 같이 보고, board.ts 가 마지막으로 거절한다. 압축 뒤 사건 목록도 `auto-undone` 의 PR 을 머지 사건에서 뺀다.
 - **확인 실행.** 셸 없이 인자 목록으로 실행하고, 그룹 종료로 남은 프로세스를 정리한다. 출력은 끝 2000자만 저장한다. 상태 파일을 읽지 못하면 그 틱에는 돌리지 않는다.
 - **배포 순서.** PR 1 은 읽기만 해서 순서 제약이 없다. PR 2 에서 board.ts 의 새 표시와 호출하는 스크립트는 같은 PR 이라 함께 배포된다. 옛 board.ts 가 남은 설치에서 새 표시를 받으면 사용법 오류로 끝나므로, 플러그인 버전이 같이 올라가는 것을 전제로 한다. PR 3 의 `checks` 칸은 옛 board.ts 가 읽지 않고 보존만 한다.
-- **gh 예산.** 연결은 기준 브랜치에 새 머지 커밋이 생긴 틱에만 `gh pr list` 한 번을 부른다. rebase 판정에 커밋 제목이 필요한 PR 만 `gh pr view --json commits` 를 더 부른다. 확인 명령의 gh 조회는 정의마다 60초에 한 번, 30분까지다. 사건 목록은 압축과 `orch board events` 때만 부른다. 루프와 훅의 조회는 [gh 호출 예산](../../../../skills/orch/references/gh-call-budget.md)의 공유 캐시를 거친다. 확인 명령은 코디네이터가 적은 명령을 그대로 실행하므로 캐시 밖이고, 횟수는 위 간격으로 묶는다.
+- **gh 예산.** 연결은 기준 브랜치에 새 머지 커밋이 생긴 틱에만 `gh pr list` 한 번을 부른다. rebase 판정에 커밋 제목이 필요한 PR 만 `gh pr view --json commits` 를 더 부른다. 확인 명령의 gh 조회는 정의마다 60초에 한 번, 30분까지다. 사건 목록은 압축과 `orch board events` 때만 부른다. 루프와 훅의 조회는 `skills/orch/scripts/lib/github/gh-budget.ts` 의 공유 캐시를 거친다. 확인 명령은 코디네이터가 적은 명령을 그대로 실행하므로 캐시 밖이고, 횟수는 위 간격으로 묶는다.
 
 ## 검증 전략
 
@@ -264,7 +264,7 @@ finish-pr 이 루프 밖에서 쓴 반영도 다음 틱에 같은 알림을 받�
 | `extensions/work-board/references/behavior.md` | `--auto`, `undo`, `step-check`, 새 칸 | 2, 3 |
 | `skills/implementation/references/step-finish.md` | 계획을 지우는 구현 PR 은 본문에 `기능: docs/features/<기능>/` 한 줄을 둔다. 커밋을 합쳐 머지하는 저장소에서는 이 줄이 다른 세션 PR 연결의 유일한 근거다 | 2 |
 | `skills/orch/references/feature-loop.md` | 위 줄의 규칙을 링크만 한다 | 2 |
-| `skills/orch/references/gh-call-budget.md` | 새 자동 조회 둘(연결의 `gh pr list`, 확인 명령) | 2, 3 |
+| gh 호출 예산 안내 | 새 자동 조회 둘(연결의 `gh pr list`, 확인 명령) | 2, 3 |
 | `docs/data-schema.md` | 보드 칸 `createdAt`, `auto-undo`, `auto-undone`, `checks` 와 상태 파일 `state/board-follow.json`, `state/board-checks.json`, 머신 파일 `board-auto-notified.json` | 2, 3 |
 | `docs/flow.md` | 운영 공백 표에 다른 세션이 머지한 기능 PR 이 보드 단계에 안 붙는 공백. 이벤트 표는 그대로 둔다 | 2 |
 

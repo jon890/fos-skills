@@ -23,4 +23,4 @@
   - 감당할 것: `task_pattern` 을 지우려던 계획을 거둔다. 판정이 계속 읽는다.
   - 감당할 것: 같은 업무의 PR 둘을 한 큐에 넣으면 앞 PR 의 마무리가 판정할 때 뒤 PR 이 이미 머지돼 둘 다 마지막으로 볼 수 있다. 업무 완료 명령이 두 번 돈다. 완료 명령은 같은 업무에 두 번 불려도 되는 것이어야 한다.
   - 감당할 것: 판정은 머지 뒤 상태로 본다. 아직 지시서도 PR 도 없는 뒤 작업은 모른다. 그때는 `PR~` 를 붙인다.
-- **적용 범위**: 판정은 `orch/scripts/lib/last-pr.ts`, 마무리 순서와 보드 항목은 `orch/scripts/finish-pr.ts`, 코디네이터의 쓰는 법은 [`../../orch/references/cleanup.md`](../../skills/orch/references/cleanup.md) 의 "머지" 가 소유한다.
+- **적용 범위**: 판정은 `orch/scripts/lib/last-pr.ts`, 마무리 순서와 보드 항목은 `orch/scripts/finish-pr.ts`, 코디네이터의 쓰는 법은 `orch queue merge --help` 가 소유한다.

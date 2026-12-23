@@ -46,12 +46,14 @@
 - 무거운 검사(빌드, 전체 테스트, 브라우저 검사)는 `orch slot heavy -- <명령>` 으로 감싼다. <!-- orch-rule: heavy-queue -->
   - 무엇을 무겁게 보는지는 `orch config show heavy` 의 분류를 따른다.
   - 스스로 대기열을 거치는 명령은 다시 감싸지 않는다.
-  - 사용법은 `skills/orch/references/heavy-checks.md` 를 따른다.
+  - 옵션과 종료 코드는 `orch slot heavy --help` 를 따른다.
 - 검사와 CI 는 끝날 때까지 기다려 결과를 받은 뒤 턴을 끝낸다. <!-- orch-rule: wait-for-checks -->
   - 도구의 시간 제한을 넘는 검사는 백그라운드로 띄우고, 결과를 기다리는 명령을 이어서 부른다.
   - 백그라운드로 띄우고 턴을 끝내면 보고 없이 멈춘 것으로 처리된다.
 - 변경이 `orch config get queue.integration_tests` 의 규칙에 걸리면 해당 모듈의 테스트를 실행하고 현재 커밋의 결과를 PR 에 적는다. <!-- orch-rule: integration-evidence -->
-  - 형식은 `skills/orch/references/verification.md` 를 따른다.
+  - PR 본문의 검증 절에 `통합 테스트 통과: <모듈> | <명령> | <40자리 커밋>` 줄을 적는다. 명령과 커밋에 백틱을 쓰지 않고 줄 끝에 설명을 붙이지 않는다.
+  - 주석이나 문구만 바꿔 테스트를 생략했으면 `통합 테스트 생략: <모듈> <이유>` 줄을 적는다.
+  - 기록 뒤 규칙의 `paths` 안이 바뀌면 다시 돌린다. base 병합, 계획 폴더 삭제, `paths` 밖 변경뿐이면 기록을 그대로 둔다.
 
 ### PR과 리뷰
 
@@ -73,8 +75,8 @@
   - 리뷰와 검증 요청은 `orch worker report --body` 로 보낸다. status 는 코디네이터에게 가지 않는다.
   - 결과는 `review-fix` 로 반영한다.
   - 아래 독립 리뷰를 직접 돌린 PR 은 요청하지 않는다.
-- 준비됨을 보내기 전에 작업 맥락을 모르는 새 하위 에이전트로 독립 리뷰를 돌린다. 돌릴지와 방법은 `skills/orch/references/independent-review.md` 를 따른다. <!-- orch-rule: independent-review -->
-  - `orch config get review.independent` 가 `true` 면 돌리고 `false` 면 돌리지 않는다. 값이 없으면 `queue.auto_review` 에 `review_checks` 와 `trusted_bots` 가 모두 없을 때만 돌린다.
+- 준비됨을 보내기 전에 작업 맥락을 모르는 새 하위 에이전트로 독립 리뷰를 돌린다. 방법은 `skills/orch/templates/independent-review.md` 를 따른다. <!-- orch-rule: independent-review -->
+  - `orch config get review.independent` 가 `true` 면 돌리고 `false` 면 돌리지 않는다. 값이 없으면 `queue.auto_review` 에 `review_checks` 와 `trusted_bots` 가 모두 없을 때만 돌린다. 리뷰 워크플로 파일만 있고 설정이 비었으면 없는 것으로 본다. 다른 오류로 끝나면 오류 줄을 `orch worker ask` 로 알린다.
   - 기능 루프 PR 도 돌린다. verify 의 리뷰로 대신하지 않는다.
   - 지적의 반영과 재리뷰는 아래 `review-once` 규칙과 같다. 리뷰한 커밋, 리뷰어, 지적과 처리를 PR 본문의 독립 리뷰 절에 적는다.
   - 돌리지 못하면 이유를 준비됨의 `--body` 에 적는다.
@@ -91,6 +93,9 @@
   - 새 지시서에 `ci-rerun` 허락이 있으면 현재 PR의 실패한 CI 작업을 `orch ci log --rerun`으로 다시 돌릴 수 있다.
   - 워크트리 권한 설정이 `gh pr merge` 를 막는다.
 - 기준 브랜치와 충돌하면 코디네이터가 보낸 후속 지시서대로 이 worker 가 푼다. <!-- orch-rule: base-conflict -->
+  - 충돌 파일을 `git checkout --ours` 나 `--theirs` 로 한쪽만 고르지 않는다. 다른 쪽에만 있던 줄이 사라진다. 충돌 구간마다 양쪽을 합친다.
+  - 푼 뒤 `git diff origin/{{BASE}} -- <파일>` 의 `-` 줄 가운데 의도하지 않은 것을 되살린다.
+  - push 전에 포맷, lint, 타입 검사와 바뀐 파일의 테스트를 돌린다.
 
 ### 진행 보고
 
@@ -131,7 +136,7 @@
   - `orch.created` 는 compose 파일에 넣지 않는다. 라벨 줄이 빠진 compose 로 빌드한 이미지는 정리 출력의 `라벨 없어 남김` 줄로 보인다.
 - 큰 이미지 빌드는 `orch slot docker -- <빌드 명령>` 으로 감싸고 백그라운드로 돌린다. <!-- orch-rule: docker-build-slot -->
   - 여러 worker 가 같은 Docker VM 을 쓴다. 이 명령이 다른 빌드가 끝나고 VM 의 디스크와 메모리에 여유가 생길 때까지 기다린다.
-  - 124 로 끝나면 자기 작업이 만든 이미지만 지우고 다시 부른다. 기준값은 `skills/orch/references/heavy-checks.md` 의 "큰 이미지 빌드" 절을 따른다.
+  - 여유가 모자라 124 로 끝나면 자기 작업이 만든 이미지만 지우고 다시 부른다. 기준값은 `orch slot docker --help` 를 따른다.
 - 도구의 긴 출력은 필요한 줄만 골라 받는다. <!-- orch-rule: tool-output -->
   - 하네스가 출력을 워크트리 밖 파일에 저장하면 같은 명령의 출력 범위를 줄여 다시 실행한다. 그 파일을 직접 읽지 않는다.
   - 화면이나 출력을 파일로 남길 때는 워크트리 안에서 Git 이 무시하는 폴더(예: `.orch/scratch/`)에 둔다.

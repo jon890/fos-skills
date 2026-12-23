@@ -287,7 +287,7 @@ export const PLUGIN = {
 } as const satisfies SectionKeys
 
 // 읽는 곳: prepare 는 worker/launch-worker.ts 의 prepareReview.
-// independent 는 코드가 읽지 않는다. worker 가 `orch config get` 으로 읽고 references/independent-review.md 대로 정한다. 머지 전 검사의 판정에는 쓰지 않는다
+// independent 는 코드가 읽지 않는다. worker 가 `orch config get` 으로 읽고 templates/independent-review.md 대로 정한다. 머지 전 검사의 판정에는 쓰지 않는다
 export const REVIEW = {
   prepare: optional(text("bash 명령 문자열이어야 한다"), "준비하지 않는다", "리뷰 worker 의 워크트리에서 한 번 돌릴 생성물 준비 명령"),
   independent: computedBy(

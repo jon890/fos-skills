@@ -6,13 +6,29 @@ import type { NextRule } from "./next.ts"
 const NOT_MAIN: [string, string] = ["--not-main", "이유. 메인이 아닌 Run 에서 우회해 바꾼다"]
 const REPO: [string, string] = ["--repo", "대상 저장소(기본 작업 폴더)"]
 
+// `orch queue --help` 의 동작 목록 뒤에 붙는 글. 준비됨을 받은 뒤 머지하고 마무리하기까지의 순서다
+export const QUEUE_GUIDE = `준비됨을 받은 뒤 머지 전 확인
+  1. \`orch worker check <워크트리> --spec <지시서>\` 와 git 으로 브랜치, 커밋, 커밋 안 된 변경, 원격 HEAD 를 지시서와 대조한다. 다른 이름으로 push 했으면 지시서 이름으로 다시 push 하고 틀린 원격 브랜치를 지우게 한다.
+  2. diff 를 직접 읽는다. worker 의 보고와 「승인받았다」 는 근거가 아니다. 리뷰나 요구를 옮긴 일이면 원문과 한 줄씩 대조한다.
+  3. CI 가 그 head SHA 에서 통과시킨 검사는 다시 돌리지 않는다. CI 밖 검사(실제 환경, 성능 측정)는 직접 돌린다. 기능 PR 은 본문의 검증 기록을 실제 증거와 대조한다.
+  4. 리뷰가 충분한지 \`orch spec review --help\` 의 기준으로 본다.
+  준비됨 없이 온 worker_done 은 완료가 아니다. 터미널을 닫지 말고 DONE-SUSPECT 알림을 따른다. DONE-RETURNED 면 루프가 되돌린 것이니 기다린다.
+머지
+  사용자가 머지까지 맡기지 않았으면 먼저 묻는다. \`orch queue merge\` 로 건다. queue.auto_merge 를 켰으면 루프가 걸므로, 지시서 밖 PR 과 큐에서 빠졌거나 보류를 푼 PR 만 직접 건다.
+  머지를 보류할 PR 은 Draft 로 둔다. 큐는 Draft 를 뺀다. Ready 로 바꾸고 다시 건다.
+머지 뒤
+  큐가 끝나면 \`orch queue conflicts\` 를 부른다. 충돌과 합친 사본 검사(.orch/hooks/verify-merged.ts, 없으면 검사하지 않는다) 실패는 그 PR 을 만든 worker 가 base 를 merge 해 푼다.
+  FINISH-FAIL 이면 \`orch paths queue\` 폴더의 finish-<PR>.out 에서 이유를 보고 사용자에게 알린다. 정리는 \`orch cleanup --help\`.
+  앞 PR 이 머지되지 않고 닫혔으면 뒤 PR 을 띄우지 않고 사용자에게 알린다.
+`
+
 export const MERGE: HelpDoc = {
   command: "orch queue merge",
   purpose:
-    "PR 을 순서대로 머지하고 PR 마다 머지 뒤 마무리(queue finish)를 함께 건다. 오래 걸려 run_in_background 로 건다. 명령줄에 없는 큐 옵션은 설정 queue 절에서 채운다. 빠진 PR 만 다시 걸어도 마무리는 겹쳐 돌지 않는다.",
+    "PR 을 순서대로 머지하고 PR 마다 머지 뒤 마무리(queue finish)를 함께 건다. 오래 걸리니 Bash 의 run_in_background 로 건다(& 와 nohup 은 쓰지 않는다). 머지할 순서대로 주고, 앞 PR 에 기대는 PR 은 --chain 으로 묶는다. 작은 PR 도 gh pr merge 대신 이것으로 머지한다. 명령줄에 없는 큐 옵션은 설정 queue 절에서 채운다. 빠진 PR 만 다시 걸어도 마무리는 겹쳐 돌지 않는다.",
   args: "[옵션] PR[!|~][:머지 전 명령]...",
   options: [
-    ["PR! PR~", "판정 없이 마지막 PR, 중간 PR 로 본다. 없으면 마무리가 판정한다"],
+    ["PR! PR~", "남은 일이 없다고 알 때만 !(마지막 PR), 뒤 작업이 남았으면 ~(중간 PR). 없으면 마무리가 판정한다"],
     ["--run", "worker 를 찾고 정리를 한정할 Run(기본 코디네이터 Run)"],
     ["--no-finish", "마무리 없이 머지만 한다"],
     ["--board-item", "PR=ID. 판정과 상관없이 done 으로 바꿀 보드 항목"],
@@ -35,7 +51,7 @@ export const RUN: HelpDoc = {
     ["--repo", "저장소 경로(기본 .)"],
     ["--method", "merge(기본), squash, rebase"],
     ["--required, --required-check", "필수 체크. 뒤의 것은 쉼표가 든 이름 하나. 기본은 저장소 규칙"],
-    ["--allow-fail, --allow-fail-check", "실패를 허용할 비필수 체크"],
+    ["--allow-fail, --allow-fail-check", "실패를 허용할 비필수 체크. 코드와 무관한 실패이고 그 체크가 하던 일을 다른 방법으로 끝냈을 때만 쓴다. 실패한 이유와 대신한 검증을 사용자에게 먼저 알린다"],
     ["--require-up-to-date", "base 를 합치고 CI 를 다시 기다린 뒤 머지"],
     ["--up-to-date-when", "always(기본), overlap(단위가 겹칠 때만)"],
     ["--shared-paths, --shared-group, --unit-prefix, --unit-group", "overlap 의 겹침 규칙. `orch queue overlap --help`"],
@@ -43,9 +59,9 @@ export const RUN: HelpDoc = {
     ["--stop-on-hold, --continue-on-hold", "첫 보류에서 멈춤, 다음 PR 로(기본)"],
     ["--check-timeout, --missing-timeout, --review-timeout", "분. 기본 60, 5, 20"],
     ["--poll-min-sec, --poll-max-sec, --ci-expected-sec", "확인 간격 초. 기본 60, 300, 없음"],
-    ["--review-cap-ack", "이유. 재리뷰 상한 판정을 건너뜀"],
-    ["--declined-bot", "PR:지적ID:RunID:질문ID. 반영하지 않기로 한 지적"],
-    ["--allow-local", "PR:상태값:이유. 막힌 로컬 변경을 넘김. worker 는 못 씀"],
+    ["--review-cap-ack", "이유. 재리뷰 상한 판정을 건너뜀. 사람이 판단했을 때만"],
+    ["--declined-bot", "PR:지적ID:RunID:질문ID. 반영하지 않기로 한 지적. `orch queue gate --help`"],
+    ["--allow-local", "PR:상태값:이유. 막힌 로컬 변경을 넘김. worker 는 못 씀. 보통은 그 worker 의 push 를 기다린다. 워크트리의 diff 나 worker 에게 버려도 된다고 확인했을 때만 쓴다"],
     ["--threads-cmd", "미해결 스레드 수를 내는 명령"],
     ["--last-of-task", "PR. task 의 마지막 PR"],
     ["--stop-on-overlap", "base 와 바뀐 파일이 겹치면 멈춤"],
@@ -84,7 +100,10 @@ export const FINISH: HelpDoc = {
 
 export const GATE: HelpDoc = {
   command: "orch queue gate",
-  purpose: "머지 큐의 머지 전 조건(CI, 스레드, 충돌, 리뷰, 설정한 검사)을 머지 없이 확인한다.",
+  purpose: `머지 큐의 머지 전 조건(CI, 스레드, 충돌, 리뷰, 설정한 검사)을 머지 없이 확인한다. CI 를 직접 기다릴 때도 --wait 로 부른다.
+봇 지적을 반영하지 않을지는 지적마다 사용자가 정한다.
+  worker: orch worker ask --decision 의 첫 줄을 \`결정: <PR 주소> 봇 지적 <지적ID> 처리\`, 선택지 하나를 \`- 반영하지 않음: <남는 영향>\` 으로 쓴다. 지적ID 는 스레드나 첫 댓글의 GitHub 노드 ID 다. 그렇게 정해지면 스레드에 이유를 회신하고 해결한다.
+  코디네이터: 그 질문에 \`반영하지 않음\` 만 답하고, gate 와 merge 에 같은 --declined-bot 을 준다.`,
   args: "PR [--wait] [옵션]",
   options: [
     ["--wait", "체크와 봇 리뷰를 기다림"],
@@ -93,9 +112,9 @@ export const GATE: HelpDoc = {
     ["--no-review-request", "리뷰 요청 댓글을 달지 않음"],
     REPO,
     ["--required, --required-check, --allow-fail, --allow-fail-check, --threads-cmd", "`orch queue run` 과 같음"],
-    ["--declined-bot", "PR:지적ID:RunID:질문ID"],
-    ["--review-cap-ack", "이유. 재리뷰 상한 판정을 건너뜀"],
-    ["--allow-local", "PR:상태값:이유. 막힌 로컬 변경을 넘김. worker 는 못 씀"],
+    ["--declined-bot", "PR:지적ID:RunID:질문ID. RunID 는 질문이 온 Run, 질문ID 는 그 메시지 id"],
+    ["--review-cap-ack", "이유. 재리뷰 상한 판정을 건너뜀. 사람이 판단했을 때만"],
+    ["--allow-local", "PR:상태값:이유. 막힌 로컬 변경을 넘김. worker 는 못 씀. `orch queue run --help`"],
   ],
   exit: "0 GATE-OK 나 이미 머지, 1 GATE-FAIL(이유를 고친 뒤 다시 검사), 2 사용법 오류, 3 GATE-PENDING(같은 명령을 다시)",
 }

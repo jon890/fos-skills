@@ -25,6 +25,10 @@
 //   머지, base 합치기, gh pr ready, orca terminal send 는 126 으로 막힌다. worker 에게는 worker send 로 보낸다.
 //   오래 걸리면 `orch config set hooks.timeouts.<이벤트> <초> --json` 으로 시간 제한을 늘린다.
 //
+//   verify-merged 의 명령은 돌릴 테스트 파일이 실제로 있는지 확인한다.
+//   before-merge 에서 DB 백업 스크립트를 돌리면, 그 스크립트는 실패를 0 이 아닌 코드로 알리고 비밀번호를 명령줄과 출력에 남기지 않는다.
+//   커밋의 Actions 실행은 `gh run list --commit` 대신 `gh api "repos/OWNER/REPO/actions/runs?head_sha=SHA"` 로 찾는다.
+//
 // 결과 읽기
 //   출력은 `[hook <이벤트>]` 를 붙여 명령의 출력에 섞이고, 지난 실행은 .orch/state/hooks.jsonl 에 남는다. 통과하면 HOOK- 줄이 없다.
 //   HOOK-REJECT: 이유를 고치고 같은 명령을 다시 부른다

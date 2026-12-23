@@ -4,6 +4,20 @@ import type { NextRule } from "./next.ts"
 
 const NOT_MAIN: [string, string] = ["--not-main", "이유. 메인이 아닌 Run 에서 우회해 바꾼다"]
 
+// `orch cleanup --help` 의 동작 목록 뒤에 붙는 글. 정리하는 때와 스크립트가 못 하는 정리다
+export const CLEANUP_GUIDE = `정리하는 때
+  머지 큐와 상주 루프가 sweep 을 부른다. 끝난 것이 남았으면 묻지 않고 sweep --apply 나 handoff --apply 를 부른다(산출물은 휴지통으로 간다).
+  PR 이 머지되거나 닫히기 전의 worker, 같은 워크트리의 후속 worker, 다른 세션이 띄운 것은 남긴다.
+  git worktree remove 를 바로 쓰지 않는다. 거절되면 줄 끝의 \`다음:\` 을 따른다.
+worker 터미널 닫기
+  \`orca orchestration worker-release --dispatch <id>\`. retained 면 \`worker-show --dispatch <id> --full\` 의 retainedReason 을 본다. 사용자가 남긴 것은 닫지 않는다.
+  identity_unproven 이면 내가 띄운 dispatch 의 agentTerminalHandle 이고, 화면에 작업이나 사용자의 흔적이 없고, 빈 셸만 돌 때만 \`orca terminal close --terminal <터미널>\`.
+  worker_done 뒤에도 이어 쓸 worker 는 \`worker-keep-open --dispatch <id>\` 로 남긴다.
+다른 저장소에 맡긴 PR
+  주 checkout 에 .orch 가 있으면 \`orch queue merge --repo <저장소> <PR>\`. 이미 직접 머지했으면 \`orch queue finish --repo <저장소> <PR>\`. .orch 가 없어서 gh pr merge 로 머지했으면 MERGED 를 확인하고 바로 \`orch cleanup sweep --repo <저장소> --run <worker 를 띄운 Run> --kill-holders --apply\`.
+  남은 것은 worker-release(ownershipState 가 owned 일 때만), cleanup worktree, \`git push origin --delete <브랜치>\` 차례로 지운다.
+`
+
 export const SWEEP: HelpDoc = {
   command: "orch cleanup sweep",
   purpose: "끝난 워크트리, 브랜치(원격 포함), 터미널, 지시서, from-workers, Docker 자원, 옛 파일을 정리한다. 기본 dry-run.",
@@ -29,11 +43,12 @@ export const SWEEP: HelpDoc = {
 
 export const WORKTREE: HelpDoc = {
   command: "orch cleanup worktree",
-  purpose: "끝난 워크트리 하나를 지운다. 커밋 안 된 변경이나 원격에 없는 커밋이 있으면 거부한다. 원격 브랜치는 두고 간다.",
+  purpose:
+    "끝난 워크트리 하나를 지운다. 커밋 안 된 변경이나 원격에 없는 커밋이 있으면 거부한다. 원격 브랜치는 두고 간다. orca worktree rm 을 이미 썼으면 폴더가 사라진 뒤 git worktree prune 을 부른다.",
   args: "<워크트리> [--delete-branch] [--merged-head SHA] [--wait SEC] [--not-main 이유]",
   options: [
     ["--delete-branch", "열린 PR 이 없으면 로컬 브랜치도 지운다"],
-    ["--merged-head", "머지된 PR 의 head SHA. 그 조상 커밋은 원격에 있는 것으로 본다. squash 머지에 쓴다"],
+    ["--merged-head", "머지된 PR 의 head SHA. 그 조상 커밋은 원격에 있는 것으로 본다. squash 머지라 거절되면 PR 이 MERGED 인 것을 확인하고 묻지 않고 준다"],
     ["--wait", "그 경로를 쓰는 프로세스를 기다리는 초(기본 0). OMC session-end hook 은 ORCH_HOOK_WAIT(180)초까지"],
     NOT_MAIN,
   ],

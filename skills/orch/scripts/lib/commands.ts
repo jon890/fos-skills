@@ -283,7 +283,7 @@ const ROWS: Row[] = [
     script: "queue/ci-ready.ts",
     legacy: { name: "ci-ready", flags: [] },
     usage: "orch queue ready (폐기됨)",
-    retired: { since: "draft-ci", doc: "skills/orch/references/cleanup.md", guidance: "보류가 없으면 Ready 로 연다." },
+    retired: { since: "draft-ci", doc: "orch queue --help", guidance: "보류가 없으면 Ready 로 연다." },
   },
   { group: "queue", verb: "gate", script: "queue/gate.ts", context: ["repo"], legacy: null, usage: "orch queue gate <PR>" },
   { group: "queue", verb: "review-request", script: "queue/review-request.ts", context: ["repo"], legacy: null, usage: "orch queue review-request <PR>" },

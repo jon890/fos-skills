@@ -23,13 +23,9 @@ const BASE: Record<string, [number, number]> = {
   "SKILL.md": [3000, 0],
   "references/agent-selection.md": [8621, 1],
   "references/board.md": [8322, 14],
-  "references/cleanup.md": [9190, 1],
   "references/doctor.md": [907, 0],
   "references/feature-loop.md": [7861, 6],
   "references/feedback-review.md": [1310, 0],
-  "references/gh-call-budget.md": [1513, 0],
-  "references/heavy-checks.md": [2050, 0],
-  "references/independent-review.md": [3029, 0],
   "references/instance-distribution.md": [4291, 0],
   "references/knowledge-candidates.md": [2353, 0],
   "references/model-compare.md": [5295, 2],
@@ -38,9 +34,8 @@ const BASE: Record<string, [number, number]> = {
   "references/study-candidates.md": [1203, 0],
   "references/unattended.md": [4367, 1],
   "references/user-report.md": [2318, 0],
-  "references/verification.md": [5778, 0],
 }
-const BASE_TOTAL: [number, number] = [76630, 26]
+const BASE_TOTAL: [number, number] = [54208, 25]
 const RAISED: Record<string, { chars: number; long: number; reason: string }> = {}
 
 export function measure(text: string): Size {

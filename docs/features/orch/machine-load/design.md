@@ -20,7 +20,7 @@
 | REQ11 | PR4. heavy-slot 이 저장소 설정 `remote` 절의 대상 명령이면 원격 실행기로 보낸다. 묶어 보내고 원격 임시 폴더에서 돈 뒤 지우는 방식은 machine-cleanup 의 `remote.ts` 를 따른다 |
 | REQ12 | PR4. `remote.commands` 정규식에 맞고 `heavy.local_only`(macOS 전용 분류)에 맞지 않는 명령만 원격 대상이다. `remote` 절이 없으면 원격 경로를 타지 않는다 |
 | REQ13 | PR4. 원격 실행기의 종료 코드로 "원격이 안 됨"(접속 255, 준비 실패 전용 코드)과 검사 결과를 나눈다. 안 됨이면 맥 대기열 등록을 그대로 쓴다 |
-| REQ14 | PR4. `orch doctor` 와 heavy-checks 문서가 원격 대상 저장소의 준비 목록(node 버전, lockfile 설치 명령, 비밀값 필요 여부, 별칭)을 낸다 |
+| REQ14 | PR4. `orch doctor` 와 무거운 검사 안내(`orch slot --help`)가 원격 대상 저장소의 준비 목록(node 버전, lockfile 설치 명령, 비밀값 필요 여부, 별칭)을 낸다 |
 | REQ16 | PR4. 원격 호스트는 실행 직전에 저장소 설정을 다시 읽은 `remote.host` 하나뿐이다. 옵션과 환경 변수로 바꾸는 경로를 만들지 않는다 |
 | REQ17 | PR4. 저장소 orch 루트 `state/remote-runs.jsonl` 에 시도마다 한 줄을 더한다. 별칭이 가리키는 실제 호스트는 `ssh -G <별칭>` 의 hostname 으로 적는다(접속하지 않는다) |
 | REQ18 | PR4. 머신 폴더 `remote-slot/<실제 호스트>/`(별칭을 `ssh -G` 로 푼 hostname)에 같은 대기열 구조를 두고 자리 수를 `remote.slots`(기본 2)로 고정한다. 맥 상태는 보지 않는다 |
@@ -156,7 +156,7 @@ heavy-slot 은 부른 시각의 순서 번호를 먼저 잡고, 원격이 안 �
 ## 다른 기능의 규칙 변경
 
 - [cleanup-keep-lost 스펙](../cleanup-keep-lost/spec.md): PR3 에서 REQ4 의 "오류로 끝난 failed" 에서 `process_exited` 가 빠진다는 한 줄을 그 스펙 범위 절에 더한다. 코드 원본은 `lib/worker-state.ts` 머리 주석의 "failed 의 이유" 다.
-- `skills/orch/references/heavy-checks.md`: PR1 에서 맥 공용 대기열, 맥 상태, 무게, 부른 쪽 감시를 반영한다. "저장소마다 대기열 폴더를 달리하면 서로 제한하지 않는다" 문단은 테스트용 고정 자리 수 대기열 설명으로 바꾼다.
+- 무거운 검사 안내(`orch slot --help`): PR1 에서 맥 공용 대기열, 맥 상태, 무게, 부른 쪽 감시를 반영한다. "저장소마다 대기열 폴더를 달리하면 서로 제한하지 않는다" 문단은 테스트용 고정 자리 수 대기열 설명으로 바꾼다.
 - `docs/data-schema.md`: PR1 에서 `heavy.weights` 행과 `heavy.slots` 의 뜻, "머신 설정" 절을 더한다.
 
 ## 결정

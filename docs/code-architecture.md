@@ -311,6 +311,7 @@ orch 명령은 보드 편집 명령을 띄우지 않고 `store.ts` 의 함수를
 | `--help`(원본 `scripts/lib/help/`) | 용도 한 줄, 사용법, 옵션의 뜻과 기본값, 종료 코드, 묶음마다의 안내(승인 순서, Run 고르기, 저장소 설정), 용어 | 내부 동작 |
 | 명령 출력 | 판정 줄과, 이어서 할 일이 있으면 `다음: <할 일>`(`scripts/lib/help/next.ts`) | 사용법 전체 |
 | 스크립트 머리 주석 | 판정과 내부 동작. 도움말을 옮기지 않은 묶음은 사용법, 옵션, 종료 코드도 | 다른 스크립트의 동작, 도움말의 사본 |
+| `skills/orch/templates/independent-review.md` | worker 가 준비됨 전에 독립 리뷰를 돌리는 순서, 리뷰어에게 줄 글, PR 본문의 절 | 돌릴지와 재리뷰 기준. `spec-common.md` 가 소유한다 |
 | `skills/orch/templates/spec-common.md` | 모든 worker 에게 같은 규칙의 유일한 원본. 저장소에 복사하지 않고 띄울 때 `lib/spec/common-document.ts` 가 합친다. `{{...}}` 는 `worker.common` 설정으로 채우는 값만 | Run 마다 바뀌는 값, 허락. 허락은 지시서 머리의 `permissions` 가 소유한다(옛 줄 형식은 `허락:` 줄) |
 | 저장소의 `.orch/specs/spec-common.md` | 그 저장소만의 규칙과, 이름을 적어 바꿔 쓴 공통 규칙 | 공통 규칙의 사본, 값 |
 | 저장소의 `.orch/overlay.md`, `config.json`, `hooks/` | 저장소 고유 값과 일 | 코어 규칙의 사본 |

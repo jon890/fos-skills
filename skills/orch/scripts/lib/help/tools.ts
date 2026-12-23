@@ -232,6 +232,15 @@ export const PR_REPLY: HelpDoc = {
   exit: "0 성공, 1 GitHub 호출 실패, 2 사용법 오류, 3 확인이 필요해 아무것도 달지 않았다(코디네이터에게 묻는다)",
 }
 
+// `orch worktree --help` 의 동작 목록 뒤에 붙는 글. PR 전 검증을 하위 에이전트에게 맡길 때 지시에 넣는다
+export const WORKTREE_GUIDE = `검증을 하위 에이전트에게 맡길 때
+  git worktree add 를 직접 쓰지 않는다. 하위 에이전트가 끊겨도 정리가 6시간 뒤 지우려면 verify-add 의 기록이 있어야 한다.
+  지시에 아래를 넣는다. <이름> 은 PR 이나 브랜치를 알아볼 짧은 이름, <커밋> 은 검증할 head 의 SHA 다.
+    검증할 워크트리는 \`orch worktree verify-add --name <이름> --sha <커밋>\` 으로 만들고, 출력의 VERIFY-WORKTREE 줄의 경로에서 일한다.
+    의존성은 그 안에서 lockfile 로 설치한다. 다른 워크트리의 의존성 폴더를 링크하거나 빌려 쓰지 않는다.
+    코드를 고치거나 커밋하지 않는다. 끝나면 결과와 상관없이 워크트리 밖에서 \`orch worktree verify-remove --name <이름>\` 으로 지운다.
+`
+
 export const VERIFY_ADD: HelpDoc = {
   command: "orch worktree verify-add",
   purpose: "검증 하위 에이전트가 볼 detached 워크트리를 만들고 기록한다. 의존성은 그 워크트리에서 따로 설치한다. 끝나면 verify-remove 로 지운다.",
@@ -248,6 +257,19 @@ export const VERIFY_REMOVE: HelpDoc = {
   exit: "0 지웠거나 이미 없다, 1 거부하거나 실패, 2 사용법 오류",
 }
 
+// `orch slot --help` 의 동작 목록 뒤에 붙는 글. 감쌀 명령과 저장소 설정을 고르는 법이다
+export const SLOT_GUIDE = `무거운 검사
+  빌드, 전체 검사, 브라우저 검사는 \`orch slot heavy -- <명령>\` 으로 감싼다. 대기열은 컴퓨터에 하나이고 모든 저장소의 worker 가 함께 쓰므로 동시에 걸어도 차례로 돈다.
+  대기가 도구의 시간 제한을 넘을 수 있으니 백그라운드로 띄우고, worker 는 결과를 받은 뒤 턴을 끝낸다.
+  설정이 없으면 모든 명령이 자리 하나를 쓴다. 저장소마다 heavy 절에 나눠 적는다. 예시는 \`orch config show --all heavy\`
+    다른 검사와 겹치면 안 되는 전체 CI: exclusive. 로컬 스택 기동처럼 오래 걸리는 일: long. 가벼운 명령: light
+  동시에 도는 수는 \`orch config show --machine capacity\` 의 slot_max 와 CPU 여유 기준이 정한다. CPU 를 늘 쓰는 프로세스가 있으면 검사가 하나씩만 도니 open_cpu, close_cpu 를 낮춘다.
+원격 실행
+  설정 remote 절을 두면 맞는 명령을 다른 컴퓨터에서 돌린다. \`orch config show --all remote\`
+큰 이미지 빌드
+  여러 저장소가 Docker VM 하나를 함께 쓴다. \`orch slot docker -- <빌드 명령>\` 으로 감싼다.
+`
+
 export const SLOT_HEAVY: HelpDoc = {
   command: "orch slot heavy",
   purpose:
@@ -256,7 +278,7 @@ export const SLOT_HEAVY: HelpDoc = {
   options: [
     ["--exclusive", "혼자 돈다"],
     ["--long", "로컬 스택 기동처럼 오래 걸리는 일의 줄에 선다. 늘 그런 명령은 heavy.long 설정에 둔다"],
-    ["--slot-dir", "맥 공용이 아닌 대기열(테스트와 진단)"],
+    ["--slot-dir", "맥 공용이 아닌 대기열. 테스트와 진단에만 쓴다"],
     ["--slots", "--slot-dir 대기열의 자리 수"],
   ],
   exit: "명령의 종료 코드, 1 대기열이나 메모리 실패, 2 인자 오류, 124 대기 초과, 127 명령 없음",
@@ -273,7 +295,8 @@ export const SLOT_MEM: HelpDoc = {
 
 export const SLOT_DOCKER: HelpDoc = {
   command: "orch slot docker",
-  purpose: "큰 이미지 빌드를 한 번에 하나씩, Docker VM 에 디스크와 메모리 여유가 있을 때 시작한다. 오래 걸리니 백그라운드로 띄운다.",
+  purpose:
+    "큰 이미지 빌드를 한 번에 하나씩, Docker VM 에 디스크와 메모리 여유가 있을 때 시작한다. 겹치면 디스크가 차거나 메모리 부족(137)으로 죽는다. 오래 걸리니 백그라운드로 띄운다. 빌드가 쓸 크기를 알면 --min-disk, --min-mem 을 올린다.",
   args: "[--min-disk GB] [--min-mem GB] [--wait 초] -- <빌드 명령>",
   options: [
     ["--min-disk", "VM 여유 디스크 GiB(기본 20)"],
@@ -340,6 +363,8 @@ export const WORKTREE_NEXT: NextRule[] = [
 
 export const SLOT_NEXT: NextRule[] = [
   [/wait_idle 대기가 /, "그 프로세스가 끝난 뒤 같은 명령을 다시 부른다"],
+  [/^\d+초를 기다려도 시작할 수 없어 빌드하지 않는다\. 다른 이미지 빌드가 돌고 있다/, "그 빌드가 끝난 뒤 다시 부른다"],
+  [/^\d+초를 기다려도 시작할 수 없어 빌드하지 않는다/, "자기 작업이 만든 이미지만 지우고 다시 부른다. 다른 작업의 이미지는 지우지 않고 코디네이터에게 알린다"],
   [/^mem-gate: (?:timeout|memory probe failed)/, "메모리를 쓰는 다른 일이 끝난 뒤 다시 부른다"],
 ]
 

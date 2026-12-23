@@ -3,7 +3,7 @@
 - **status**: `accepted`
 - **영역**: `merge`
 - **decision-type**: `engineering-process`
-- **현재 규칙의 원본**: `skills/orch/scripts/merge_queue.ts` 머리 주석, [`../../skills/orch/references/cleanup.md`](../../skills/orch/references/cleanup.md) 의 "머지" 절
+- **현재 규칙의 원본**: `skills/orch/scripts/merge_queue.ts` 머리 주석, `orch queue --help`
 - **결정**: 머지 큐는 update-branch 가 충돌로 실패하거나 mergeable 이 `CONFLICTING` 인 PR 을 `CONFLICT` 로 빼고 뒤 PR 을 이어 머지한다. 상주 루프의 알림 파일에 `QUEUE-CONFLICT` 를 쓴다.
   앞 PR 이 먼저 들어가야 하는 PR 은 `--chain` 으로 묶고, 묶음 안 앞 PR 이 빠지면 뒤 PR 도 `SKIP` 한다.
   사용자 결정 2026-10-26: 머지 큐에서 머지, 정리, 업무 완료, 보드 갱신이 코디네이터의 추가 지시 없이 이어진다.

@@ -431,7 +431,7 @@ PR2 의 `distributeTick` 은 분배가 꺼졌거나 설정이 틀리면 `--sync`
 | 두 맥 협업 | [design.md](../multi-mac/design.md) "실패와 일관성" 의 시작과 송신 행에 송신 상태 `preparing` 과 되돌리기 금지를 더하고, `references/instance-distribution.md` "맡음과 인계" 에 `--prepare` 순서를 적는다 | PR2 |
 | 두 맥 협업 | 상대 코디네이터를 알아보는 방법(DECISION16)을 [design.md](../multi-mac/design.md) "훅과 설정" 과 `references/instance-distribution.md` "설정" 에 반영한다 | PR3 |
 | 이슈 추적 | [design.md](../issue-tracking/design.md) 에 분배 진입점(위 표)과, 받은 인계로 맡은 이슈를 연결 상태로 기록하는 규칙을 더한다 | PR2 |
-| 맥 전체 부하 | `skills/orch/references/heavy-checks.md` "원격 실행" 에 Gradle 과 브라우저 준비를 더하고, `local_only` 예시의 `playwright` 를 화면 비교 검사 예로 바꾼다. 대기 목록 항목의 새 칸은 `lib/launch-queue.ts` 머리 주석에 적는다 | PR1, PR2 |
+| 맥 전체 부하 | 무거운 검사 안내 "원격 실행" 에 Gradle 과 브라우저 준비를 더하고, `local_only` 예시의 `playwright` 를 화면 비교 검사 예로 바꾼다. 대기 목록 항목의 새 칸은 `lib/launch-queue.ts` 머리 주석에 적는다 | PR1, PR2 |
 | 두 맥 협업 | [design.md](../multi-mac/design.md) "인터페이스와 데이터" 의 메시지 목록에 질문 전달 제목 넷과 `[orch 가져오기]` 를 더하고, 경계가 여는 호출은 그대로라고 적는다. `skills/orch/references/instance-distribution.md` 의 `--return` 줄을 가져오기 전용으로 고치고 `--pull` 과 `orch relay` 를 더한다. 되돌림 안내("되돌림은 사람 없는 인스턴스의 코디네이터가 사용자 결정 질문을 받았을 때 쓴다")는 지운다 | PR4 |
 | 사람 없는 인스턴스 안내 | `skills/orch/references/unattended.md` 의 "받는 일" 에서 단계 제한을 지우고, "사용자 결정이 필요할 때" 를 `orch relay ask` 절차로 바꾼다. "되돌림이 실패했을 때" 는 가져오기가 실패했을 때로 바꾸고, 밤사이 기록을 쓰지 않는다는 줄을 "하지 않는 일" 에 더한다. 설계 절 이름 "홈서버 코디네이터" 를 가리키는 글(이 문서, `board/board-handoff.ts`, `lib/address-notice.ts` 머리 주석)을 지금 절 이름으로 고친다 | PR4 |
 | 결정 질문 중계 | `skills/orch/references/replying.md` 에 원격 인스턴스 질문(`RELAY-QUESTION`)도 맥 worker 질문과 같은 절차로 묻고 `orch relay answer` 로 답한다는 절과, `RELAY-CLOSED`, `RELAY-LATE`, `RELAY-UNACKED`, `RELAY-ANSWER-BLOCKED` 의 할 일을 더한다 | PR4 |

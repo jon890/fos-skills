@@ -11,14 +11,14 @@ import { CONFIG_KEYS } from "../../scripts/core/config-keys.ts"
 import { docOf, KEYS } from "../../scripts/core/config-schema.ts"
 import { showAllRows } from "../../scripts/lib/setup/config-reference.ts"
 import { CONFIG_GUIDE } from "../../scripts/lib/help/setup.ts"
+import { SLOT_GUIDE } from "../../scripts/lib/help/tools.ts"
 import { ruleBodies } from "../../scripts/lib/spec/common-rules.ts"
 
 const read = (relative: string) => readFileSync(fileURLToPath(new URL(relative, import.meta.url)), "utf8")
 
 test("설정을 바꾸라는 안내는 config 명령으로 이어진다", () => {
-  for (const name of ["heavy-checks", "board", "cleanup"]) {
-    assert.match(read(`../../references/${name}.md`), /orch config set/, name)
-  }
+  assert.match(read("../../references/board.md"), /orch config set/)
+  assert.match(SLOT_GUIDE, /orch config show --all heavy/)
   assert.match(CONFIG_GUIDE, /orch config show --all/)
   assert.match(read("../../templates/overlay.md"), /orch config set/)
 })

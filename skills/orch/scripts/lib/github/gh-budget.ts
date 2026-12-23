@@ -33,7 +33,11 @@ const READ_COMMANDS = new Set(["pr view", "pr list", "pr checks", "run list", "r
 // GitHub 의 상태를 바꾸지 않지만 결과를 캐시하지 않는 명령. 쓰기로 세지 않아 저장소 gh 캐시를 비우지 않는다(lib/records/test-times.ts 의 artifact 내려받기)
 const UNCACHED_READS = new Set(["run download"])
 
-// 기본 TTL 표는 references/gh-call-budget.md 에 있다.
+// 기본 TTL(초). 다른 도구가 바꾼 값은 이 시간이 지난 뒤 보인다. 머지 판정에 쓰는 조회는 이 캐시를 쓰지 않거나 짧게만 쓴다(lib/github/gh.ts).
+//   60      표시와 목록 조회(pr view, pr list, pr checks, run list, run view), REST GET, GraphQL query, 종료 PR 이 없는 기록 조회
+//   300     repo view, 브랜치 규칙 GET. 드물게 바뀐다
+//   86400   종료 PR 을 찾은 pr list --state merged, closed. 지난 결과는 바뀌지 않는다
+// 호출 수를 실측으로 비교할 때는 같은 PR, 같은 시간, 같은 동시 프로세스 조건을 쓴다. 재현하지 못하면 테스트에서 센 수임을 밝힌다.
 function defaultTtl(args: string[], result?: RunResult, prHistory = true): number {
   let seconds = 60
   const command = args.slice(0, 2).join(" ")

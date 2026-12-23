@@ -1,7 +1,7 @@
 # orch: GitHub 포트 기술 설계
 
 스펙은 [spec.md](spec.md), 용어는 루트 [`GLOSSARY.md`](../../../../GLOSSARY.md), 장기 결정은 [ADR-046](../../../adr/046-github-port-boundary.md) 이다.
-gh 응답 캐시와 호출 예산의 기본값은 [`skills/orch/references/gh-call-budget.md`](../../../../skills/orch/references/gh-call-budget.md) 가 그대로 소유한다.
+gh 응답 캐시와 호출 예산의 기본값은 `skills/orch/scripts/lib/github/gh-budget.ts` 가 그대로 소유한다.
 
 ## 요구사항 연결
 
@@ -302,4 +302,4 @@ orch 밖 두 곳은 이 표에 없다. review-fix 스킬의 `review_threads.ts` 
 - 지움: `tests/fixtures/merge-queue-fakes.ts` 의 `FAKE_GH`, `claims-fake-gh.ts`, 이것을 쓰던 실행기 갈래, 고정 입력 기록의 gh 실행 파일 갈래.
 - 테스트: `issues*.spec.ts`, `distribute-*.spec.ts`, `claims*.spec.ts`, `launch-issue.spec.ts`, `continue-worker.spec.ts`, `handoff-*.spec.ts`, `config-schema-readers.spec.ts` 와 `init-repo.ts` 의 영역 사례. 아직 가짜 gh 를 쓰는 영역 테스트가 남았으면 모두 바꾼다. 범위 밖 명령의 테스트(`fb-ci-log.spec.ts`, `test-times-loop.spec.ts`)는 지역 가짜를 그대로 쓴다.
 - 확인: 분배 한 틱의 고정 입력 기록, 호출 수 비교, `skills/orch/scripts` 와 `skills/orch/hooks` 전체의 정적 테스트(허용 목록은 "범위 밖으로 남는 직접 호출"), `merge-queue-fakes.ts` 가 `FAKE_GH` 를 내보내지 않고 `claims-fake-gh.ts` 가 없음.
-- 문서: `skills/orch/references/gh-call-budget.md` 에 포트가 `gh()` 위에 있다는 한 줄을 더하고, `docs/code-architecture.md` 에 orch 의 GitHub 경계가 있으면 그 줄을 고친다.
+- 문서: gh 호출 예산 안내에 포트가 `gh()` 위에 있다는 한 줄을 더하고, `docs/code-architecture.md` 에 orch 의 GitHub 경계가 있으면 그 줄을 고친다.

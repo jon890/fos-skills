@@ -1,0 +1,5 @@
+- `orch queue --help` 가 준비됨을 받은 뒤 검증하고 머지하고 마무리하는 순서를, `orch cleanup --help` 가 워크트리와 터미널을 정리하는 법을 알려 줘요.
+- `orch slot --help` 가 무거운 검사와 이미지 빌드를 감싸는 법을, `orch worktree --help` 가 하위 에이전트에게 검증을 맡길 때 줄 글을 알려 줘요.
+- 충돌을 푸는 법과 통합 테스트 기록의 형식을 worker 가 받는 공통 지시서에서 바로 볼 수 있어요.
+- 호환성: `references/` 의 `cleanup.md`, `verification.md`, `heavy-checks.md`, `gh-call-budget.md` 가 없어졌어요. 링크를 위 도움말로 바꿔 주세요.
+- 호환성: `references/independent-review.md` 는 `templates/independent-review.md` 로 옮겼어요.
