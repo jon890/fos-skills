@@ -1,5 +1,6 @@
 // PR 마무리의 판단과 보드 쓰기를 같은 프로세스에서 확인한다. GitHub, git, Orca 와 가짜 명령은 메모리에서 답한다.
 
+import { mergeSamePr } from "../../../../modules/work-board/merge-items.ts"
 import { render as renderKnowledge } from "../core/knowledge.ts"
 import assert from "node:assert/strict"
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
@@ -2600,4 +2601,86 @@ test("마무리의 기능 머지 반영은 되돌리기 기록을 남기고, 되
   assert.deepEqual(after.details, original.details)
   assert.equal(after.status, undone.status)
   assert.equal(inputs(event).at(-1)?.last_of_task, false)
+})
+
+// 합친 항목(orch board tidy 가 적는 absorbed 칸)은 마지막 PR 판정과 상관없이 그 PR 의 단계만 끝낸다
+const absorbedItem = (rest: Json = {}): Json => ({
+  id: "a",
+  title: "합친 항목",
+  status: "doing",
+  worktree: "wt",
+  branch: "feat/x",
+  pr: 77,
+  stages: "merge=2",
+  absorbed: ["b"],
+  details: ["1. 문서 확인", "2. PR #77 머지", "3. 옛 제목: 정리 PR #77 머지"],
+  ...rest,
+})
+const doneOf = (item: Json) => (item.details as { done: boolean }[]).map((one) => one.done)
+
+for (const [name, args] of [
+  ["마지막 PR 로 판정해도", ["--complete"]],
+  ["업무 번호로 마지막 PR 을 판정해도", COMPLETE],
+  ["판정하지 못해도", []],
+  ["항목을 --board-id 로 줘도", ["--complete", "--board-id", "b"]],
+] as const) {
+  test(`합친 항목의 PR 마무리는 ${name} 그 PR 의 단계만 끝내고, 이어 도는 보드 맞추기도 수동 단계를 남긴다`, async (t) => {
+    const c = setup(t)
+    const file = join(c.tmp, "board.json")
+    writeFileSync(file, JSON.stringify({ items: [absorbedItem()] }))
+    const r = await c.finish([...args, "--board", file])
+    assert.equal(r.code, 0, both(r))
+    const [after] = JSON.parse(readFileSync(file, "utf8")).items
+    assert.deepEqual(doneOf(after), [false, true, true], both(r))
+    assert.equal(after.status, "doing")
+    assert.equal(after["merged-pr"], 77)
+    assert.equal(after.pr, undefined)
+    const synced = await c.syncBoard(file)
+    assert.equal(synced.code, 0, both(synced))
+    const [again] = JSON.parse(readFileSync(file, "utf8")).items
+    assert.deepEqual([again.status, doneOf(again)], ["doing", [false, true, true]], both(synced))
+  })
+}
+
+test("합친 항목에 남은 단계가 없으면 마무리 다음의 보드 맞추기가 닫고, 후속 PR 이 열려 있으면 그 PR 의 단계와 함께 남긴다", async (t) => {
+  const c = setup(t)
+  const file = join(c.tmp, "board.json")
+  writeFileSync(file, JSON.stringify({ items: [absorbedItem({ details: [{ text: "1. 문서 확인", done: true }, "2. PR #77 머지"] })] }))
+  assert.equal((await c.finish(["--complete", "--board", file])).code, 0)
+  const synced = await c.syncBoard(file)
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, "done", both(synced))
+
+  const d = setup(t)
+  const next = join(d.tmp, "board.json")
+  writeFileSync(
+    next,
+    JSON.stringify({
+      items: [
+        absorbedItem({
+          stages: undefined,
+          pr: "77, 78",
+          details: ["1. PR #77 머지", "2. PR #78 머지"],
+        }),
+      ],
+    }),
+  )
+  const r = await d.finish(["--complete", "--board", next])
+  assert.equal(r.code, 0, both(r))
+  const [after] = JSON.parse(readFileSync(next, "utf8")).items
+  assert.deepEqual([after.status, after.pr, after["merged-pr"], doneOf(after)], ["doing", 78, 77, [true, false]], both(r))
+})
+
+test("정리가 실제로 만든 합친 항목도 마무리와 보드 맞추기를 이어 돌리면 두 항목의 머지 단계가 끝나고 닫힌다", async (t) => {
+  const c = setup(t)
+  const file = join(c.tmp, "board.json")
+  const item = (id: string, text: string) => ({ id, title: `작업 ${id}`, status: "doing", pr: 77, stages: "merge=1", details: [{ text, done: false }] })
+  const end = { pr: "77", merge: 1 }
+  const merged = mergeSamePr({ ...item("a", "1. PR #77 머지"), worktree: "wt", branch: "feat/x" }, item("b", "1. 정리 PR #77 머지"), { keep: end, drop: end })
+  writeFileSync(file, JSON.stringify({ items: [merged] }))
+  const r = await c.finish(["--complete", "--board", file])
+  assert.equal(r.code, 0, both(r))
+  const synced = await c.syncBoard(file)
+  const [after] = JSON.parse(readFileSync(file, "utf8")).items
+  assert.equal(after.status, "done", both(synced))
+  assert.ok(after.details.filter((line: Json) => /^\d/.test(String(line.text))).every((line: Json) => line.done))
 })

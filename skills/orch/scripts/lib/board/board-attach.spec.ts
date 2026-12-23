@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { beforeEach, afterEach } from "node:test"
 import { test } from "../../../tests/helpers/command-test.ts"
+import { findBoardItem } from "../../core/board-find.ts"
 import { registerBoard } from "./board.ts"
 import { boardWriteSeam } from "./board-file.ts"
 import type { BoardOp } from "../../../../../modules/work-board/ops.ts"
@@ -643,4 +644,71 @@ test("기능 지시서로 띄우면 손대지 않은 기본 단계를 빼 뒤의
   launch("보드 항목 id: a\n기능 단계: implementation\n\n## 할 일\n루프를 쓴다 (스펙: docs/features/x/spec.md)")
   assert.equal(items()[0].stages, undefined)
   assert.ok(!items()[0].details.some((line: { text: string }) => line.text === "1. PR 머지"))
+})
+
+// 합친 항목(absorbed 칸, orch board tidy). 합치기 전에 쓴 지시서의 id 는 흡수한 항목을 가리킨다
+const joined = (extra = {}) =>
+  base({
+    absorbed: ["old-id"],
+    pr: null,
+    stages: "merge=2",
+    workers: undefined,
+    worktree: undefined,
+    branch: undefined,
+    details: ["1. 문서 확인", "2. PR 머지"].map((text) => ({ text, done: false })),
+    ...extra,
+  })
+const joinedTexts = () => items()[0].details.map((one: { text: string }) => one.text)
+
+test("흡수된 id 를 적은 지시서로 띄우면 새 항목을 만들지 않고 합친 항목에 붙는다", () => {
+  board(joined())
+  assert.equal(launch("보드 항목 id: old-id")?.item, "a")
+  assert.deepEqual(
+    items().map((one) => one.id),
+    ["a"],
+  )
+  assert.equal(items()[0].workers[0].worktree, "new")
+  assert.deepEqual(joinedTexts(), ["1. 문서 확인", "2. PR 머지"], "아직 PR 이 없으면 항목의 머지 단계를 쓴다")
+  assert.equal(launch("보드 항목 id: old-id\n리뷰 PR: 7", "rev", "review/7", "d2")?.item, "a", "리뷰도 같은 항목에 붙는다")
+  assert.deepEqual(findBoardItem(items(), { worktree: "", branch: "", ref: null, taskNumber: null, feature: null, explicit: "old-id" }), { item: items()[0] }, "띄우기 전 검사도 같은 항목을 찾는다")
+})
+
+test("그 id 의 항목이 따로 있으면 흡수한 항목이 아니라 그 항목에 붙는다", () => {
+  board(joined(), base({ id: "old-id", worktree: "x", branch: "x", workers: [] }))
+  assert.equal(launch("보드 항목 id: old-id")?.item, "old-id")
+})
+
+test("합친 항목은 앞 PR 이 머지돼 열린 PR 이 없어도 후속 worker 의 PR 머지 단계를 줄에 더한다", () => {
+  const details = [
+    { text: "1. 문서 확인", done: false },
+    { text: "2. PR #5 머지", done: true },
+  ]
+  const { absorbed: _absorbed, ...plain } = joined({ "merged-pr": 5, details })
+  board(plain)
+  launch("보드 항목 id: a")
+  assert.equal(items()[0].details.length, 2, "합치지 않은 항목은 지금처럼 더하지 않는다")
+  board(joined({ "merged-pr": 5, details }))
+  launch("보드 항목 id: a")
+  assert.deepEqual(joinedTexts(), ["1. 문서 확인", "2. PR #5 머지", "3. PR 머지 (new)"])
+  assert.equal(items()[0].workers[0].stages, "merge=3")
+  assert.equal(items()[0].stages, "merge=2")
+  launch("보드 항목 id: a")
+  assert.equal(items()[0].details.length, 3, "같은 worker 를 다시 띄우면 더하지 않는다")
+})
+
+test("앞 worker 의 PR 이 아직 연결되지 않은 합친 항목에 새 worker 를 띄우면 머지 단계를 따로 더한다", () => {
+  board(joined({ workers: [row("impl", "old")] }))
+  launch("보드 항목 id: a")
+  assert.equal(items()[0].workers.at(-1).stages, "merge=3")
+})
+
+test("stages 가 없는 합친 항목에는 후속 PR 의 머지 단계를 줄이 아니라 항목에 적는다", () => {
+  board(joined({ stages: undefined, details: [{ text: "1. 문서 확인", done: false }] }))
+  launch("보드 항목 id: a")
+  assert.deepEqual(joinedTexts(), ["1. 문서 확인", "2. PR 머지 (new)"])
+  assert.equal(items()[0].stages, "merge=2")
+  assert.equal(items()[0].workers[0].stages, undefined)
+  board(joined({ stages: undefined, pr: 7, details: [{ text: "1. PR #7 머지", done: false }] }))
+  launch("보드 항목 id: a")
+  assert.equal(items()[0].stages, undefined, "stages 없이 열린 PR 이 있으면 그 PR 이 새 단계를 끝내지 않게 더하지 않는다")
 })

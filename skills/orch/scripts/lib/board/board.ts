@@ -9,7 +9,7 @@
 import { normalizeRef, urlFromLine } from "../../core/task-adapters.ts"
 import type { TaskAdapter } from "../../core/task-adapters.ts"
 import { taskAdapter } from "./task-adapters.ts"
-import { INTERIM, prNumbers, NOTE, detailText, detailLines, WORKER_REPORT_STEP } from "../../core/board.ts"
+import { INTERIM, absorbedIds, itemById, prNumbers, NOTE, detailText, detailLines, WORKER_REPORT_STEP } from "../../core/board.ts"
 import { withoutCode } from "../../../../../modules/kit/code-fence.ts"
 import { linesRev } from "../../../../../modules/work-board/item.ts"
 import { hasPrRows, prRowsOf } from "../../../../../modules/work-board/pr-rows.ts"
@@ -200,7 +200,7 @@ function targetItem(
 ): BoardItem | undefined {
   const same = latest(items.filter((item) => boardWorkerRows(item).some((row) => row.worktree === opts.worktree)))
   if (same || opts.freshOnly) return same
-  const explicit = items.find((item) => item.id === opts.explicit)
+  const explicit = itemById(items, opts.explicit)
   if (explicit) return explicit
   const eligible = items.filter((item) => item.status !== "decide")
   const open = eligible.filter((item) => item.status !== "done")
@@ -339,7 +339,9 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
     )
     return r
   }
-  const given = boardIdOf(text)
+  const written = boardIdOf(text)
+  // 합치기 전에 쓴 지시서의 id 는 그 id 를 흡수한 항목으로 읽는다
+  const given = written && { ...written, id: itemById(items, written.id)?.id ?? written.id }
   const explicit = freshOnly ? undefined : given?.id
   // id 줄에 설명이 붙었는데 그 id 가 보드에 없으면 설명을 id 로 잘못 쓴 줄일 수 있어 새 항목을 만들지 않는다
   if (given?.note && !items.some((row) => row.id === given.id)) {
@@ -483,7 +485,8 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
   add(undefined, id, r.role, "", todoMap(1))
   return r
   // 앞 PR 이 열려 있는 마일스톤 항목에 새 브랜치의 후속 줄이 붙을 때 더할 PR·머지 단계. 더한 번호를 `pr=N,merge=M` 로 돌려준다.
-  // 앞 PR 이 아직 이어지지 않았거나 이미 머지됐으면, 같은 워크트리 재시도나 같은 브랜치이면, 단계 항목이 아니면 더하지 않는다(빈 문자열)
+  // 앞 PR 이 아직 이어지지 않았거나 이미 머지됐으면, 같은 워크트리 재시도나 같은 브랜치이면, 단계 항목이 아니면 더하지 않는다(빈 문자열).
+  // 합친 항목은 머지가 그 PR 의 단계만 끝내므로, 열린 PR 이 없거나 stages 가 없어도 더한다. stages 가 없으면 항목에 적고 빈 문자열을 돌려준다
   function followStages(item: BoardItem): string {
     if (reportOnly) return ""
     const merged = prNumbers(item["merged-pr"])
@@ -493,7 +496,18 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
         .filter((row) => row.role === "impl" || row.role === "follow")
         .map((row) => row.branch),
     ])
-    if (!branch || known.has(branch) || current(item) || !stagesOf(item) || ![...prNumbers(item.pr)].some((pr) => !merged.has(pr))) return ""
+    const linked = [...prNumbers(item.pr)].some((pr) => !merged.has(pr))
+    const own = stagesOf(item)
+    const absorbed = absorbedIds(item).length > 0
+    if (!branch || known.has(branch) || current(item) || (!absorbed && (!own || !linked))) return ""
+    if (absorbed && !linked && own) {
+      // 항목의 머지 단계가 열려 있고 그 단계를 쓸 다른 worker 가 없으면 이 worker 의 PR 이 그 단계를 쓴다
+      const free = itemSteps(item).some((step) => step.number === own.merge && !step.done)
+      const taken = boardWorkerRows(item).some((row) => (row.role === "impl" || row.role === "follow") && !row.stages && ![...prNumbers(row.pr)].some((pr) => merged.has(pr)))
+      if (free && !taken) return ""
+    }
+    // stages 없이 열린 PR 이 있는 항목에 stages 를 적으면 그 PR 이 새 단계를 끝낸다
+    if (!own && linked) return ""
     const defs = milestones()
     const numbers: number[] = []
     // 단계 정의에 [pr] 단계가 없으면(기본 「PR 머지」 한 줄) 머지 단계 하나만 더한다.
@@ -510,7 +524,11 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
       }
       numbers.push(number)
     }
-    return numbers.length === 2 ? `pr=${numbers[0]},merge=${numbers[1]}` : `merge=${numbers[0]}`
+    const added = numbers.length === 2 ? `pr=${numbers[0]},merge=${numbers[1]}` : `merge=${numbers[0]}`
+    if (own) return added
+    // 줄의 stages 는 항목에 stages 가 있을 때만 읽힌다(board-sync.ts)
+    write([{ kind: "set", id, fields: { stages: added } }])
+    return ""
   }
   // read 를 주면 잠금 안의 그 항목 줄이 읽은 때와 같을 때만 쓴다. 달라졌거나 새로 만들 id 가 그 사이 생겼으면 처음부터 다시 읽는다
   function write(ops: BoardOp[], read?: BoardItem): void {

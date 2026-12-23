@@ -15,15 +15,16 @@ import { basename } from "node:path"
 import type { LockOptions } from "../../../../../modules/file-lock.ts"
 import { lineBody, lineProblem, MAX_BODY } from "../../../../../extensions/work-board/hooks/line-rules.js"
 import { requestDisplayName } from "../../../../../extensions/work-board/hooks/request-tag.js"
-import { itemObject, readBoard, stepsOf } from "../../../../../modules/work-board/store.ts"
-import { detailLines, detailText, prNumbers, type BoardDetail } from "../../core/board.ts"
+import { itemObject, readBoard, stepsOf, type PurePlan } from "../../../../../modules/work-board/store.ts"
+import { absorbedIds, detailLines, detailText, prNumbers, type BoardDetail } from "../../core/board.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
 import { boardIds, canFinishScope, isClosed, nextRequestState, replyKind, replyTarget, REQUEST_STATES } from "../../core/main-coordinator.ts"
 import type { RequestAction, RequestState } from "../../core/main-coordinator.ts"
 import { orchWord } from "../commands.ts"
 import { boardItemObject, defaultMilestones, untouchedDefaultSteps } from "../board/board.ts"
 import { boardPath, writeBoard } from "../board/board-file.ts"
-import type { Fields } from "../../../../../modules/work-board/ops.ts"
+import { waitsForItem } from "../board/board-ops.ts"
+import type { BoardOp, Fields } from "../../../../../modules/work-board/ops.ts"
 import { realPath } from "../fs.ts"
 import { loadFollowups } from "../advance/followups.ts"
 import { findReachableMain, runReachable } from "./main-coordinator.ts"
@@ -431,7 +432,7 @@ function failure(repo: string, item: string, done: { code: number; stdout: strin
 
 // 만들 때 넣은 기본 단계를 아무도 손대지 않았고 PR 도 worker 줄도 없는 wait 항목이면 시작한 계획이 없는 것이다. PR 없이 끝난 worker 줄도 시작한 것이다.
 // 그 단계 줄을 뺀 항목을 돌려주고, 아니면 null 이다
-function unstartedSeed(repo: string, item: ReturnType<typeof readBoard>["items"][number]): { rest: BoardDetail[] } | null {
+export function unstartedSeed(repo: string, item: ReturnType<typeof readBoard>["items"][number]): { rest: BoardDetail[] } | null {
   const raw = item as unknown as Parameters<typeof untouchedDefaultSteps>[1]
   if (raw.status !== "wait" || raw.pr || boardWorkerRows(itemObject(item)).length > 0) return null
   const seed = untouchedDefaultSteps(repo, raw)
@@ -439,11 +440,23 @@ function unstartedSeed(repo: string, item: ReturnType<typeof readBoard>["items"]
   return { rest: (Array.isArray(raw.details) ? (raw.details as BoardDetail[]) : []).filter((line) => !seed.details.includes(detailText(line))) }
 }
 
+// 답이 끝난 합친 요청 항목(absorbed 칸)의 쓰기. 이 요청을 기다리던 [wait] 단계를 끝내고, 옮겨 온 단계나 작업 중인 worker 가 남았으면 doing 으로 둔다
+function answeredPlan(id: string): PurePlan {
+  return (board) => {
+    const item = board.items.find((row) => row.id === id)
+    if (!item || item.status === "done") return []
+    const open = stepsOf(item).steps.filter((step) => !step.done)
+    const waits = open.filter((step) => waitsForItem(step.text, id))
+    const busy = open.length > waits.length || boardWorkerRows(item).some((row) => row.status === "working")
+    return [...waits.map((step): BoardOp => ({ kind: "step", id, number: step.number, exact: true })), { kind: "set", id, status: busy ? "doing" : "done" }]
+  }
+}
+
 // 보드 항목 하나를 만들거나 고친다(머리 주석의 「보드」).
 // 새 항목은 마일스톤 단계(lib/board/milestones.ts)를 갖고 wait 로 만든다. 받은 메인이 `보드 항목 id: <id>` 로 worker 를 붙이면
 // lib/board/board.ts 의 기존 항목 분기가 doing 으로 바꾸고, finish-pr 이 마일스톤 항목으로 머지와 배포를 반영한다.
 // 있는 항목은 이력 한 줄만 detail-add 로 더한다. 단계 줄을 지우지 않으려는 것이다. 끝 상태면 done 으로 바꾸되
-// worker 가 붙은 받는 쪽 항목(workers 칸이 있다)은 상태를 마무리(finish-pr)에 맡긴다
+// worker 가 붙은 받는 쪽 항목(workers 칸이 있다)은 상태를 마무리(finish-pr)에 맡긴다. 다른 항목을 흡수한 항목은 answeredPlan 이 쓴다
 function writeItem(repo: string, file: string, item: string, title: string, tag: Fields, head: string, line: string, closed: boolean, created: boolean, recover = false): BoardOutcome {
   if (!existsSync(file)) return { repo, item, result: "skipped" }
   let shownItem: RequestBoardItem = {}
@@ -479,7 +492,10 @@ function writeItem(repo: string, file: string, item: string, title: string, tag:
     const added = writeBoard(file, [{ kind: "detail-add", id: item, text: line }])
     if (added.code !== 0) return failure(repo, item, added)
   }
-  if (closed) {
+  if (closed && absorbedIds(readBoard(file).items.find((row) => row.id === item)).length > 0) {
+    const done = writeBoard(file, answeredPlan(item))
+    if (done.code !== 0) return failure(repo, item, done)
+  } else if (closed) {
     const attached = Array.isArray(shownItem.workers) && shownItem.workers.length > 0
     if ((!attached || recover) && (!recover || shownItem.status !== "done")) {
       // 시작하지 않은 기본 단계는 빼고 닫는다. 남기면 끝난 항목이 0/1 로 보인다

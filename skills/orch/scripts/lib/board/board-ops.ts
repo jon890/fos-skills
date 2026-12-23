@@ -19,6 +19,12 @@ export function mergeWaitStep(step: BoardStep, pr: string): boolean {
   return merge?.[1] === pr
 }
 
+// 조건에 그 항목 id 를 적은 [wait] 단계인가. 요청의 답을 기다리는 단계를 요청 항목 id 로 알아본다
+export function waitsForItem(text: string, id: string): boolean {
+  const mark = parseStepMark(text)
+  return mark?.mark === "wait" && (mark.condition ?? "").split(/[^\w.-]+/).includes(id)
+}
+
 // 일반 단계는 근거 괄호 밖의 번호를 본다. wait 단계는 조건 전체가 그 PR 머지를 가리켜야 한다.
 // 줄 끝 사건 꼬리표는 호출자가 별도로 처리한다.
 export function mergePrSteps(steps: BoardStep[], pr: string): number[] {
@@ -127,6 +133,21 @@ export function mergedOps(
     ],
     done: advanced.done,
   }
+}
+
+// 합친 항목(absorbed 칸이 있다)에 머지를 반영하는 동작. board-sync.ts 와 finish-pr.ts 가 함께 쓴다.
+// 마지막 PR 인지 보지 않고, 그 PR 의 묶음과 글에 그 PR 을 적은 단계만 끝낸다. 항목은 board-sync 가 단계가 모두 끝난 것을 보고 닫는다
+export function absorbedMergeOps(
+  item: BoardItem | Record<string, unknown>,
+  steps: BoardStep[],
+  stages: Stages,
+  pr: string,
+  opts: { doneAfter: StageKind | null; remaining: string[]; kinds: Map<number, StageKind> },
+): BoardOp[] {
+  const { ops } = mergedOps(item, steps, stages, pr, "merge", { ...opts, last: false, note: null })
+  const closing = new Set(ops.flatMap((op) => (op.kind === "step" ? [Number(op.number)] : [])))
+  const named = mergePrSteps(steps, pr).filter((number) => !closing.has(number))
+  return [...ops.slice(0, -1), ...named.map((number): BoardOp => ({ kind: "step", id: String(item.id), number: String(number) })), ops.at(-1)!]
 }
 
 // [pr] 단계가 없는 묶음의 머지 줄에 그 PR 번호를 적는 step-edit 동작(core/milestones.ts 의 prMergeEditLines)

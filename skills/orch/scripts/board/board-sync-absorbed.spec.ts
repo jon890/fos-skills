@@ -1,0 +1,89 @@
+// 합친 보드 항목(absorbed 칸)의 보드 맞추기를 실제 board-sync 로 본다. 설계: docs/features/board/board-morning-tidy/design.md 「합칠 때 PR 머지 단계의 연결」
+import assert from "node:assert/strict"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { test } from "node:test"
+import { load, states, step, sync, run, board, tmp, type Json } from "../../tests/helpers/board-sync-world.ts"
+
+const merged = (rest: Json = {}): Json => ({
+  id: "a",
+  title: "합친 항목",
+  status: "doing",
+  pr: 5,
+  stages: "merge=2",
+  absorbed: ["b"],
+  details: [step("1. 문서 확인", false), step("2. PR #5 머지", false), step("3. 옛 제목: 정리 PR #5 머지", false)],
+  ...rest,
+})
+const done = (item: Json) => (item.details as { done: boolean }[]).map((one) => one.done)
+async function again(): Promise<Json> {
+  writeFileSync(join(tmp, "state.json"), JSON.stringify(states))
+  const result = await run(["--board", board, "--repo", tmp])
+  assert.equal(result.code, 0, result.stderr)
+  return load().a
+}
+
+test("합친 항목은 PR 이 머지되면 그 PR 의 단계만 끝나고 앞의 수동 단계는 남는다", async () => {
+  states["5"] = "MERGED"
+  const { board: after } = await sync([merged()])
+  assert.deepEqual(done(after.a), [false, true, true])
+  assert.equal(after.a.status, "doing")
+  assert.equal(after.a.pr, undefined)
+  assert.equal(after.a["merged-pr"], 5)
+  assert.deepEqual(await again(), after.a, "다음 동기화가 남은 단계를 건드리지 않는다")
+})
+
+test("absorbed 가 없는 같은 항목은 지금처럼 마지막 PR 의 머지로 앞의 수동 단계까지 끝난다", async () => {
+  states["5"] = "MERGED"
+  const { absorbed: _absorbed, ...plain } = merged({ details: [step("1. 문서 확인", false), step("2. PR #5 머지", false)] })
+  const { board: after } = await sync([plain])
+  assert.equal(after.a.status, "done")
+  assert.deepEqual(done(after.a), [true, true])
+})
+
+test("합친 항목은 stages 가 있어도 단계가 모두 끝나면 다음 동기화가 닫는다", async () => {
+  states["5"] = "MERGED"
+  const { board: after } = await sync([merged({ details: [step("1. 문서 확인", true), step("2. PR #5 머지", false)] })])
+  assert.equal(after.a.status, "doing")
+  assert.equal((await again()).status, "done")
+})
+
+test("absorbed 가 없고 stages 가 있는 항목은 PR 없이 단계가 모두 끝나도 지금처럼 닫지 않는다", async () => {
+  const { absorbed: _absorbed, pr: _pr, ...plain } = merged({ details: [step("1. 문서 확인", true), step("2. 머지", true)] })
+  const { board: after } = await sync([plain])
+  assert.equal(after.a.status, "doing")
+})
+
+test("합친 항목의 첫 PR 과 후속 PR 은 어떤 순서로 머지돼도 자기 단계만 끝난다", async () => {
+  const both = () =>
+    merged({
+      pr: "5, 6",
+      details: [step("1. 문서 확인", false), step("2. PR #5 머지", false), step("3. PR #6 머지 (w6)", false)],
+      workers: [{ worktree: "w6", branch: "feat/w6", role: "follow", status: "done", pr: 6, stages: "merge=3", at: "2026-12-24" }],
+    })
+  for (const [first, second, middle] of [
+    ["5", "6", [false, true, false]],
+    ["6", "5", [false, false, true]],
+  ] as const) {
+    for (const key of Object.keys(states)) delete states[key]
+    states[first] = "MERGED"
+    states[second] = "OPEN"
+    const { board: after } = await sync([both()])
+    assert.deepEqual(done(after.a), middle, `${first} 먼저`)
+    states[second] = "MERGED"
+    const last = await again()
+    assert.deepEqual(done(last), [false, true, true], `${first} 다음 ${second}`)
+    assert.equal(last.status, "doing")
+  }
+})
+
+test("stages 가 없는 합친 항목도 마지막 PR 판정 없이 그 PR 을 적은 단계만 끝나고 남은 일 줄이 생기지 않는다", async () => {
+  states["5"] = "MERGED"
+  // 판정 규칙이 있어도 합친 항목에는 쓰지 않는다
+  mkdirSync(join(tmp, ".orch"), { recursive: true })
+  writeFileSync(join(tmp, ".orch", "config.json"), JSON.stringify({ finish: { task_pattern: "^\\[(P-[0-9]+)\\]" } }))
+  const { stages: _stages, ...plain } = merged()
+  const { board: after, result } = await sync([plain])
+  assert.deepEqual(done(after.a), [false, true, true])
+  assert.doesNotMatch(result.stdout, /마지막 PR 판정/)
+})
