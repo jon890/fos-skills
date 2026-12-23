@@ -20,6 +20,9 @@
 //        `리뷰 체크 <체크> 이 끝나지 않았다`. 끝나기 전에 HEAD 를 옮기면 그 리뷰 결과를 버리게 된다.
 //        lib/queue/refresh.ts 의 aheadInQueue 가 큐의 앞 PR 을 내면 `머지 큐의 앞 PR #<번호> 이 머지된 뒤 최신화한다`.
 //        쓴 자리가 refresh_slots 이상이면 `최신화 자리 <쓴 수>/<상한> 가 찼다`. 부르기 직전에 차례 기록을 다시 읽어 차례 PR 이 되었으면 차례다
+//        update 로 판정한 PR 만 updateBranch 를 부르기 바로 앞에서 이 PC 의 워크트리를 본다(lib/pr/local-work.ts 의 localWorkHold).
+//        PR 에 없는 커밋이나 추적 파일의 변경이 있으면 `로컬 워크트리에 …가 있다`, 읽지 못하면 그 오류가 이유다. 합치면 worker 의 push 가 거절된다.
+//        기록하지 않아 push 되거나 변경이 없어지면 다음 틱이 다시 판정한다. worker 로 판정한 PR 은 worker 가 제 워크트리에서 합치므로 보지 않는다
 //     4. update: lib/github/gh.ts 의 updateBranch(이유 refresh, expected_head_sha 는 판정한 HEAD)를 부른다. 성공하면 기록의 value 가 updated 이고
 //        `REFRESH #<PR> update-branch base <브랜치>(<SHA 앞 8자리>) HEAD <앞 8자리>: <판정 이유>` 를 로그에 쓴다.
 //        실패하면 value 가 failed 이고 `#<PR> update-branch 실패: …` 를 오류 이유로 둔다. 같은 base 에는 다시 부르지 않는다
@@ -37,6 +40,7 @@ import { isPublicBranch } from "../../core/knowledge-public.ts"
 import { requestBaseMerge } from "../../lib/records/knowledge-public-store.ts"
 import { SEND_MS } from "../../lib/pr/conflicts.ts"
 import type { Found } from "../../lib/pr/conflicts.ts"
+import { localWorkHold } from "../../lib/pr/local-work.ts"
 import { reviewRunning } from "../../core/review-checks.ts"
 import { updateBranch } from "../../lib/github/gh.ts"
 import { readHookUpdateLimits, updateLimited } from "../../lib/queue/hook-update-limit.ts"
@@ -147,6 +151,11 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
     }
     const at = iso()
     if (judged.action === "update") {
+      const local = localWorkHold(ctx.repo, pr.branch, pr.head)
+      if (local !== null) {
+        wait(pr, `${local}(${judged.reason})`)
+        continue
+      }
       const done = updateBranch(pr.slug, { number: pr.number, isDraft: pr.draft }, "refresh", { host: pr.host, expectedHead: pr.head })
       if (done.code === 0) {
         records[String(pr.number)] = { base: found.baseSha, from: pr.head, at, action: "update", value: "updated" }
