@@ -2,6 +2,7 @@
 
 import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync } from "node:fs"
 import { basename, dirname, join, resolve, sep } from "node:path"
+import { withFileLock } from "../../../../modules/file-lock.ts"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 
 // 실경로. 없거나 읽지 못하면 절대경로로만 바꾼다.
@@ -103,6 +104,17 @@ export function saveText(file: StateFile, text: string): void {
   file.write((path) => {
     mkdirSync(dirname(path), { recursive: true })
     writeFileAtomic(path, text)
+  })
+}
+
+type LockWork<T> = Parameters<typeof withFileLock<T>>
+type HeldLock = Parameters<LockWork<unknown>[1]>[0]
+
+// 폴더를 만들고 파일을 잠근 채 work 를 부른다. 잠금은 구간 안에서 잡고 놓으므로 work 는 로컬 파일 작업만 한다
+export function withStateLock<T>(file: StateFile, work: (path: string, lock: HeldLock) => T, options?: LockWork<T>[2]): T {
+  return file.write((path) => {
+    mkdirSync(dirname(path), { recursive: true })
+    return withFileLock(path, (lock) => work(path, lock), options)
   })
 }
 

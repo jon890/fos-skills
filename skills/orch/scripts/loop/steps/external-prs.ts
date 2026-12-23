@@ -149,7 +149,7 @@ export async function watchExternalPrs(ctx: StepContext, state: StepState): Prom
     try {
       saveText(file, `${JSON.stringify(record, null, 1)}\n`)
     } catch (e) {
-      found.push(`state/external-prs.json 을 쓰지 못했다: ${oneLine(e)}`)
+      found.push(`external-prs.json 을 쓰지 못했다: ${oneLine(e)}`)
     }
   }
   report("external-prs", found.length > 0 ? found.join("; ") : null)

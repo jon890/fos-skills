@@ -192,7 +192,7 @@ export async function runBotPrs(ctx: StepContext, state: StepState): Promise<Ste
     try {
       saveText(file, `${JSON.stringify(record, null, 1)}\n`)
     } catch (e) {
-      found.add(`state/bot-prs.json 을 쓰지 못했다: ${oneLine(e)}`)
+      found.add(`bot-prs.json 을 쓰지 못했다: ${oneLine(e)}`)
     }
   }
   report("bot-prs", found.size > 0 ? [...found].join("; ") : null)

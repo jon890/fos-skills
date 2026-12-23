@@ -15,15 +15,14 @@
 //   같은 WATCH-ERROR 가 연속 세 번째 틱에(streaks) 그 틱에 바로 한 번 보낸다.
 // 파일: { sent_at: ISO, items: [{ kind, text, at }], streaks: { <키>: { reason, count, sent } } }. 보낸 뒤에만 items 를 비운다.
 import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { makeParent, pathOf } from "../paths.ts"
+import { stateFile } from "../state-layout.ts"
+import { saveText, textOf, withStateLock } from "../fs.ts"
 import { runKey } from "./loop.ts"
 import { noticeNext } from "../help/notices.ts"
 import { withNext } from "../help/next.ts"
 import { notifyRun } from "./notice-transport.ts"
 import type { GhNetworkObservation } from "../github/gh-tick.ts"
-import { withFileLock } from "../../../../../modules/file-lock.ts"
 
 // 같은 틱의 끊김 본문. 호출한 쪽이 WORKER-LOST 로 바로 보낸다.
 export function lostNotice(lines: string[]): string {
@@ -57,14 +56,13 @@ type Outage = { host: string; ticks: TickKind[] }
 // NETWORK-DOWN, NETWORK-UP 은 DIGEST 로 모은다.
 export function reportNetworkChanges(repo: string, run: string, tick: TickKind, observations: GhNetworkObservation[]): void {
   if (!observations.length) return
-  const file = join(pathOf("state", repo), "notice-digest", `${runKey(run)}.network.json`)
+  const file = stateFile(repo, "notice-digest", `${runKey(run)}.network.json`)
   const failures = new Set(observations.filter(({ failed }) => failed).map(({ host }) => host))
-  if (!failures.size && !existsSync(file)) return
-  makeParent(file, repo)
-  withFileLock(file, (lock) => {
+  if (!failures.size && !file.read(existsSync)) return
+  withStateLock(file, (path, lock) => {
     let active: Outage[] = []
     try {
-      const data: unknown = JSON.parse(readFileSync(file, "utf8"))
+      const data: unknown = JSON.parse(readFileSync(path, "utf8"))
       if (Array.isArray(data)) active = data.filter((entry) => entry && typeof entry.host === "string" && Array.isArray(entry.ticks))
     } catch {
       /* 처음 기록하거나 파일이 깨졌다 */
@@ -89,7 +87,7 @@ export function reportNetworkChanges(repo: string, run: string, tick: TickKind, 
       }
     }
     if (!lock.held()) return
-    writeFileAtomic(file, JSON.stringify(active))
+    writeFileAtomic(path, JSON.stringify(active))
   })
 }
 
@@ -97,13 +95,13 @@ type Item = { kind: string; text: string; at: string }
 type Streak = { reason: string; count: number; sent: boolean }
 type Digest = { sent_at: string; items: Item[]; streaks: Record<string, Streak> }
 
-const fileOf = (repo: string, run: string) => join(pathOf("state", repo), "notice-digest", `${runKey(run)}.json`)
+const fileOf = (repo: string, run: string) => stateFile(repo, "notice-digest", `${runKey(run)}.json`)
 
 function load(repo: string, run: string): Digest | null {
-  const file = fileOf(repo, run)
-  if (!existsSync(file)) return null
+  const text = textOf(fileOf(repo, run))
+  if (text === null) return null
   try {
-    const data = JSON.parse(readFileSync(file, "utf8"))
+    const data = JSON.parse(text)
     if (data && typeof data === "object" && Array.isArray(data.items))
       return { sent_at: String(data.sent_at ?? ""), items: data.items, streaks: data.streaks && typeof data.streaks === "object" ? data.streaks : {} }
   } catch {
@@ -113,9 +111,7 @@ function load(repo: string, run: string): Digest | null {
 }
 
 function save(repo: string, run: string, data: Digest): void {
-  const file = fileOf(repo, run)
-  makeParent(file, repo)
-  writeFileAtomic(file, JSON.stringify(data))
+  saveText(fileOf(repo, run), JSON.stringify(data))
 }
 
 // 모아 보낼 kind 의 알림을 쌓는다

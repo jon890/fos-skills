@@ -10,12 +10,11 @@
 //     미답변 질문을 보낸 worker(waiting)와 닫히지 않은 미답변 질문(pending)을 뒤 단계에 넘긴다. 질문을 읽지 못한 Run 은 waiting 이 null 이고 pending 이 없다.
 
 import { recordLimitReset } from "../../lib/worker/worker-limited.ts"
-import { join } from "node:path"
 import { senderOf } from "../../core/message-fields.ts"
 import { orchWord } from "../../lib/commands.ts"
 import { context as questionContext } from "../../lib/spec/completion.ts"
 import { isUserDecision } from "../../lib/coordinator/decisions.ts"
-import { pathOf } from "../../lib/paths.ts"
+import { stateFile } from "../../lib/state-layout.ts"
 import { shQuote } from "../../lib/py.ts"
 import { closedReason, notifyQuestion, poll, pruneSharedClosed, readClosed, shareClosedQuestion, writeClosed } from "../../lib/coordinator/questions.ts"
 import type { ClosedLookup, QuestionLookup } from "../../lib/coordinator/questions.ts"
@@ -61,7 +60,7 @@ export async function checkQuestions(ctx: StepContext, _state: StepState): Promi
   const waiting = new Map<string, Waiting>()
   const pendingDecisions = new Map<string, ReturnType<typeof poll>["pending"]>()
   const acknowledged = new Map<string, Set<string>>()
-  const closedFile = join(pathOf("state", ctx.repo), "questions-closed.json")
+  const closedFile = stateFile(ctx.repo, "questions-closed.json")
   const closed = readClosed(closedFile)
   const share = (run: string, id: string, reason: string) => {
     try {
@@ -89,7 +88,7 @@ export async function checkQuestions(ctx: StepContext, _state: StepState): Promi
         // 완료 조회 실패로 질문 확인까지 멈추지 않는다. 완료 보고 단계가 자기 오류를 기록한다.
         log(`orch-loop: 질문에서 완료 보고를 읽지 못했다: ${oneLine(e)}`)
       }
-      const polled = poll(run, join(pathOf("state", ctx.repo), "questions-seen.json"), Date.now() / 1000, REMIND_AFTER_SEC, ctx.repo, { rows, done, tasks })
+      const polled = poll(run, stateFile(ctx.repo, "questions-seen.json"), Date.now() / 1000, REMIND_AFTER_SEC, { rows, done, tasks })
       notices = polled.notices
       for (const skipped of polled.limited) {
         if (skipped.until !== null) {
@@ -163,7 +162,7 @@ export async function checkQuestions(ctx: StepContext, _state: StepState): Promi
   }
   if (closedChanged) {
     try {
-      writeClosed(closedFile, closed, ctx.repo)
+      writeClosed(closedFile, closed)
     } catch (e) {
       log(`orch-loop: 닫힌 질문 기록을 쓰지 못했다: ${oneLine(e)}`)
     }

@@ -524,7 +524,7 @@ async function autoMerge(ctx: StepContext, mine: OwnPr[], names: Map<number, str
       saveText(file, `${JSON.stringify(state, null, 1)}\n`)
     } catch (e) {
       log(`orch-loop: state/auto-merge.json 을 쓰지 못했다: ${oneLine(e)}`)
-      if (!failed) errors.add(`state/auto-merge.json 을 쓰지 못했다: ${oneLine(e)}`)
+      if (!failed) errors.add(`auto-merge.json 을 쓰지 못했다: ${oneLine(e)}`)
     }
   }
   return errors.size > 0 ? [...errors].join("; ") : null

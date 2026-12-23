@@ -188,7 +188,7 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
   try {
     writeRefresh(file, ctx.repo, records)
   } catch (e) {
-    errors.add(`state/refresh.json 을 쓰지 못했다: ${oneLine(e)}`)
+    errors.add(`refresh.json 을 쓰지 못했다: ${oneLine(e)}`)
   }
   return errors.size > 0 ? [...errors].join("; ") : null
 }

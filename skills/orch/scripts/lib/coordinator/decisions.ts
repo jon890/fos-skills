@@ -6,15 +6,14 @@
 //     그동안은 앞 실패와 같은 이유로 던져 루프가 같은 WATCH-ERROR 를 다시 쓰지 않는다. 묶음이 바뀌거나(새 결정, 답한 결정)
 //     코디네이터가 바뀌면 기다리지 않는다. 틱마다 다시 내던 때는 미룬 결정으로 「정할 것 묻기」 가 몇 분마다 왔다(2026-11-04).
 
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { DECISION_ACK, DECISION_HOLD, isUserDecision, decisionEntries, sameKeys } from "../../core/decisions.ts"
-import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync } from "node:fs"
 import { readBoard } from "../board/board.ts"
 import { fire } from "./events.ts"
 import { registeredRuns, runKey } from "./loop.ts"
 import { boardPath } from "../board/board-file.ts"
-import { makeParent, pathOf } from "../paths.ts"
+import { stateFile } from "../state-layout.ts"
+import { saveText, savedText } from "../fs.ts"
 import type { Message } from "./questions.ts"
 import { LIVE_DISPATCH, workerRows } from "../worker/workers.ts"
 import { sendToWorker } from "../../worker/send-to-worker.ts"
@@ -48,8 +47,9 @@ export async function notifyDecisions(
     items,
     workers.rows.filter((w) => LIVE_DISPATCH.has(String(w.dispatchStatus))),
   )
-  const file = join(pathOf("state", repo), "decision-pending", `${runKey(run)}.json`)
-  const before: Seen = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : { announced: [], notified: [] }
+  const file = stateFile(repo, "decision-pending", `${runKey(run)}.json`)
+  const text = savedText(file)
+  const before: Seen = text !== null ? JSON.parse(text) : { announced: [], notified: [] }
   if (!Array.isArray(before.announced) || !Array.isArray(before.notified)) throw new Error(`결정 알림 기록 형식이 잘못됐다: ${file}`)
   const ids = entries.flatMap(({ question }) => (question?.id ? [String(question.id)] : []))
   const accepted = ids.filter((id) => acknowledged.has(id) || before.acknowledged?.includes(id))
@@ -62,8 +62,7 @@ export async function notifyDecisions(
     retry: null,
   }
   const save = () => {
-    makeParent(file, repo)
-    writeFileAtomic(file, JSON.stringify(accepted.length ? { ...seen, acknowledged: accepted } : seen))
+    saveText(file, JSON.stringify(accepted.length ? { ...seen, acknowledged: accepted } : seen))
   }
   const ackErrors: string[] = []
   const closed = new Set<string>()

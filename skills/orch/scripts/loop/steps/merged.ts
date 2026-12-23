@@ -8,15 +8,13 @@
 //     닫힌 PR 은 다음 틱의 ci 에 없으므로, PR 이나 worker 목록을 읽지 못했거나 워크트리 목록이 비었으면(git 이 실패한 것일 수 있다) `WAITING` 으로 적어 다음 틱에 다시 보고
 //     errors 의 merged@<주 Run> 에 이유를 둔다(errors.ts 머리 주석의 「오류 줄 억제」)
 
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { mergeNotice } from "../../core/merge-notice.ts"
 import { SEND_MS } from "../../lib/pr/conflicts.ts"
 import { finishStarted } from "../../lib/queue/finish-marks.ts"
 import { github, jsonResult } from "../../lib/github/port.ts"
-import { makeParent, pathOf } from "../../lib/paths.ts"
+import { stateFile } from "../../lib/state-layout.ts"
+import { jsonOf, saveText } from "../../lib/fs.ts"
 import { LIVE_DISPATCH, worktreePaths } from "../../lib/worker/workers.ts"
 import type { Context, StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
@@ -30,14 +28,9 @@ const WAITING = "WAITING"
 // 머리 주석의 「머지 알림」. 오류가 있으면 이유를 `; ` 로 이어 내고, 없으면 null 이다
 async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, CiEntry>, lookup: Lookup): Promise<string | null> {
   const open = new Set(mine.map((pr) => String(pr.number)))
-  const file = join(pathOf("state", ctx.repo), "merged-notified.json")
-  let seen: Record<string, unknown> = {}
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"))
-    if (isObject(parsed)) seen = parsed
-  } catch {
-    seen = {}
-  }
+  const file = stateFile(ctx.repo, "merged-notified.json")
+  const saved = jsonOf(file)
+  const seen: Record<string, unknown> = isObject(saved) ? saved : {}
   const waits = (n: string) => String(seen[n] ?? "").startsWith(WAITING)
   const gone = [...new Set([...Object.keys(previous), ...Object.keys(seen).filter(waits)])].filter((n) => !open.has(n) && !finishStarted(ctx.repo, n))
   if (gone.length === 0 || !lookup.runs.some((entry) => entry.run)) return null
@@ -95,8 +88,7 @@ async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, 
     if (sent.code !== 0 && sent.code !== 4) errors.push(`#${n}: ${dispatch} 에 머지를 알리지 못했다(종료 코드 ${sent.code})`)
   }
   if (changed) {
-    makeParent(file, ctx.repo)
-    writeFileAtomic(file, `${JSON.stringify(seen)}\n`)
+    saveText(file, `${JSON.stringify(seen)}\n`)
   }
   return errors.length ? errors.join("; ") : null
 }
