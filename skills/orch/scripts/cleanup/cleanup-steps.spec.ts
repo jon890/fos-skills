@@ -18,6 +18,7 @@ test("진입 파일은 단계 호출을 모으고 단계 구현을 갖지 않는
     ["specs", "cleanupSpecs"],
     ["remote-branches", "cleanupRemoteBranches"],
     ["state", "cleanupState"],
+    ["feedback", "cleanupFeedback"],
     ["docker", "cleanupDocker"],
   ]) {
     const module = await import(new URL(`../../scripts/cleanup/steps/${file}.ts`, import.meta.url).href)

@@ -1,5 +1,5 @@
 // 여러 저장소의 피드백 조회와 알림 조건. collect는 읽기 전용, notify만 원래 파일을 고친다.
-import { existsSync, readdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
@@ -195,7 +195,7 @@ export function releasedVersion(repo: string, mergeSha: string): string | null {
   return versionResult(repo, mergeSha).version ?? null
 }
 
-export function collectFeedback(repos = feedbackRepos(), trash = join(homedir(), ".Trash", "orch-feedback")): FeedbackCollected {
+export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()): FeedbackCollected {
   const core = repos.find((row) => row.name === "fos-skills")
   if (!core) throw new Error("Orca 저장소 목록에 fos-skills가 없다")
   const rows: FeedbackRow[] = [],
@@ -229,7 +229,10 @@ export function collectFeedback(repos = feedbackRepos(), trash = join(homedir(),
       for (const name of names.reverse()) {
         const file = join(dir, name)
         const candidate = parse(readFileSync(file, "utf8"), file, slug)
-        if (candidate && isCore(candidate) && (candidate.values.상태.startsWith("반영됨 ") || candidate.values.상태.startsWith("기각("))) return { repo, candidate }
+        if (!candidate) continue
+        const status = candidate.values.상태
+        // 저장소 몫 대표는 채택 상태 그대로 옮겨진다(trashFinished). 휴지통에 있어도 폴더에 있을 때와 같은 결과를 알린다
+        if (status.startsWith("기각(") || (isCore(candidate) ? status.startsWith("반영됨 ") : acceptedPr(candidate))) return { repo, candidate }
       }
     } catch {
       /* 휴지통에 대표 기록이 없으면 계속 기다린다 */
@@ -297,6 +300,43 @@ export function collectFeedback(repos = feedbackRepos(), trash = join(homedir(),
   const collected = { rows, errors, core }
   saveBoardCache(collected)
   return collected
+}
+
+// 옮긴 후보가 모이는 휴지통. 그 아래 저장소 폴더 이름으로 나눈다
+export function feedbackTrash(): string {
+  return process.env.ORCH_FEEDBACK_TRASH || join(homedir(), ".Trash", "orch-feedback")
+}
+
+export type FinishedLocal = { finished: Array<{ candidate: Candidate; why: string }>; unknown: Array<{ candidate: Candidate; pr: number }> }
+// 끝난 저장소 몫 후보. 기각했거나(중복 포함) 채택한 PR 이 MERGED 인 것이다. 대상 칸이 비었거나 읽지 못하는 파일은 저장소 몫으로 보지 않는다.
+// states 는 PR 번호를 한 번에 받아 상태를 돌려주고, 읽지 못한 번호는 담지 않는다. 채택한 후보가 없으면 부르지 않는다
+export function finishedLocal(repo: string, states: (numbers: number[]) => Map<number, string>): FinishedLocal {
+  const local = scan(pathOf("feedback", repo)).candidates.filter((candidate) => !isCore(candidate))
+  const numbers = local.flatMap((candidate) => acceptedPr(candidate) ?? [])
+  const found = numbers.length ? states(numbers) : new Map<number, string>()
+  const out: FinishedLocal = { finished: [], unknown: [] }
+  for (const candidate of local) {
+    const status = candidate.values.상태
+    const pr = acceptedPr(candidate)
+    if (status.startsWith("기각(")) out.finished.push({ candidate, why: status })
+    else if (pr && found.get(pr) === "MERGED") out.finished.push({ candidate, why: `PR #${pr} MERGED` })
+    else if (pr && !found.has(pr)) out.unknown.push({ candidate, pr })
+  }
+  return out
+}
+
+// 고른 뒤에 파일이 바뀌었거나 사라졌으면 옮기지 않고 null 이다. 휴지통에 같은 이름이 있으면 번호를 붙인다
+export function trashFinished(candidate: Candidate, dir: string): string | null {
+  try {
+    if (readFileSync(candidate.file, "utf8") !== candidate.text) return null
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
+    throw error
+  }
+  const dest = moveToTrash(candidate.file, dir)
+  // core 였을 때 남은 전송 표시가 있으면 함께 지운다. 남으면 같은 이름의 새 후보가 이미 알린 것으로 읽힌다
+  rmSync(sentMarker(candidate.file), { force: true })
+  return dest
 }
 
 export function saveStatus(candidate: Candidate, status: string): void {

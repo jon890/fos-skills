@@ -79,7 +79,7 @@ export const FEEDBACK_GUIDE = `다시 보는 때
 올리기와 반영
   4. 고칠 후보를 스킬과 저장소로 나눠 근거와 함께 사용자에게 한 번에 묻는다.
   5. 고른 것만 지시서로 써 worker 에게 맡긴다. 같은 스킬은 PR 하나로 묶는다. PR 이 열리면 채택 #PR 로 바꾼다.
-  6. core 몫은 머지돼 플러그인 버전이 오른 뒤 notify 를 부른다. 저장소 몫은 그 저장소의 doctor 가 알린다. PR 이 머지 없이 닫혔고 다시 볼 것이면 후보로 돌린다.
+  6. core 몫은 머지돼 플러그인 버전이 오른 뒤 notify 를 부른다. 저장소 몫은 기각하거나 PR 이 머지되면 cleanup sweep 이나 doctor 가 휴지통으로 옮긴다. PR 이 머지 없이 닫혔고 다시 볼 것이면 후보로 돌린다.
 `
 
 export const FEEDBACK_HELP: Record<string, HelpDoc> = {

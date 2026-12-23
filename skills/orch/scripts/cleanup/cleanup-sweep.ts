@@ -8,6 +8,7 @@ import type { StepContext, StepState } from "./steps/context.ts"
 import type { WorkerRow } from "../lib/cleanup/ownership.ts"
 import { cleanupBranches } from "./steps/branches.ts"
 import { cleanupDocker } from "./steps/docker.ts"
+import { cleanupFeedback } from "./steps/feedback.ts"
 import { cleanupRemoteBranches } from "./steps/remote-branches.ts"
 import { cleanupReviews } from "./steps/reviews.ts"
 import { cleanupSpecs } from "./steps/specs.ts"
@@ -66,6 +67,8 @@ async function sweepRepo(repo: string, args: Args, workers: WorkerRow[], termina
   Object.assign(state, await cleanupRemoteBranches(ctx, state))
   markStage("state")
   Object.assign(state, await cleanupState(ctx, state))
+  markStage("feedback")
+  Object.assign(state, await cleanupFeedback(ctx, state))
   markStage("docker")
   Object.assign(state, await cleanupDocker(ctx, state))
   if (!ctx.args.apply) return state.code

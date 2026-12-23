@@ -2,7 +2,6 @@
 // 종료 코드: 0 성공, 1 중복·없는 후보·옮기기 실패, 2 사용법 오류.
 import { createHash } from "node:crypto"
 import { constants, copyFileSync, existsSync, realpathSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
-import { homedir } from "node:os"
 import { basename, join, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
@@ -12,7 +11,7 @@ import { usageError } from "../lib/help/format.ts"
 import { FEEDBACK_HELP, feedbackNext, recordHelp } from "../lib/help/records.ts"
 import { ensure, pathOf } from "../lib/paths.ts"
 import { isOpen, parse, parseLegacy, render, scan, targetOf, TARGETS, validStatus, type Field } from "../lib/records/feedback.ts"
-import { collectFeedback, notifyFeedback } from "../lib/records/feedback-loop.ts"
+import { collectFeedback, feedbackTrash, notifyFeedback } from "../lib/records/feedback-loop.ts"
 import { oneLine, validSlug } from "../lib/records/study.ts"
 
 const OPTIONS = {
@@ -75,7 +74,7 @@ export function main(argv: string[]): number {
     }
     if (command === "collect" || command === "notify") {
       if (values.repo) throw new Usage(`${command} 에 --repo 를 쓸 수 없다`)
-      const trash = resolve(typeof values.trash === "string" ? values.trash : join(homedir(), ".Trash", "orch-feedback"))
+      const trash = resolve(typeof values.trash === "string" ? values.trash : feedbackTrash())
       const collected = collectFeedback(undefined, trash)
       if (command === "collect") {
         for (const group of ["판정할 core 후보", "저장소 몫", "보낼 알림", "버전 대기", "PR 머지 대기", "닫힌 PR", "조회 실패", "보류", "받은 알림"]) {
@@ -142,7 +141,7 @@ export function main(argv: string[]): number {
         process.stdout.write(`SET ${slug} ${status}\n`)
       }
     } else {
-      const trash = resolve(typeof values.trash === "string" ? values.trash : join(homedir(), ".Trash", "orch-feedback"))
+      const trash = resolve(typeof values.trash === "string" ? values.trash : feedbackTrash())
       if (trash === resolve(dir) || trash.startsWith(`${resolve(dir)}${sep}`)) throw new Usage("--trash 는 후보 폴더 밖에 둔다")
       const parsed = found.legacy.map((file) => ({
         file,

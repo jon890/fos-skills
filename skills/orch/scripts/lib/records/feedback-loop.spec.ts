@@ -16,7 +16,7 @@ import { main as feedbackCandidates } from "../../feedback/feedback-candidates.t
 import type { GhCall } from "../github/gh-port.ts"
 import { withGhCall } from "../github/gh-port.ts"
 import type { RunResult } from "../proc.ts"
-import { collectFeedback, feedbackRepos, localFeedbackCount, notifyFeedback, prResult, releasedVersion, versionResult } from "./feedback-loop.ts"
+import { collectFeedback, feedbackRepos, finishedLocal, localFeedbackCount, notifyFeedback, prResult, releasedVersion, sentMarker, trashFinished, versionResult } from "./feedback-loop.ts"
 import { duplicateOf, parse, render } from "./feedback.ts"
 
 let root: string, core: string, local: string, merged: string
@@ -456,6 +456,53 @@ test("휴지통에 옮긴 기각 대표도 나중에 생긴 중복 후보의 결
   })
   candidate(local, "duplicate", "기각(중복: rejected)", "core 스킬")
   assert.equal(collectFeedback(repos, trash).rows[0].resultStatus, "기각(대표 rejected: 기각(효과 없음))")
+})
+
+test("저장소 몫 대표를 휴지통으로 옮긴 뒤에도 core 중복 후보에 같은 결과를 알린다", () => {
+  candidate(core, "accepted", "채택 #2", "이 저장소")
+  candidate(core, "rejected", "기각(효과 없음)", "이 저장소")
+  candidate(local, "dup-accepted", "기각(중복: fos-skills/accepted)", "core 스킬")
+  candidate(local, "dup-rejected", "기각(중복: fos-skills/rejected)", "core 스킬")
+  const repos = [
+    { name: "fos-skills", path: core },
+    { name: "sample", path: local },
+  ]
+  const trash = join(root, "trash")
+  const results = () =>
+    collectFeedback(repos, trash)
+      .rows.filter((row) => row.repo.name === "sample")
+      .map(({ candidate: { slug }, group, pr, version, resultStatus }) => ({ slug, group, pr, version, resultStatus }))
+  const before = results()
+  assert.deepEqual(
+    before.map((row) => row.group),
+    ["보낼 알림", "보낼 알림"],
+  )
+  const { finished } = finishedLocal(core, () => new Map([[2, "MERGED"]]))
+  assert.equal(finished.length, 2)
+  for (const row of finished) trashFinished(row.candidate, join(trash, "fos-skills"))
+  assert.deepEqual(finishedLocal(core, () => new Map()).finished, [])
+  assert.deepEqual(results(), before)
+})
+
+test("고른 뒤에 상태가 바뀌거나 사라진 후보는 옮기지 않고, 옮긴 후보의 남은 전송 표시는 지운다", () => {
+  const changed = candidate(local, "changed", "기각(효과 없음)", "이 저장소")
+  const removed = candidate(local, "removed", "기각(효과 없음)", "이 저장소")
+  const marked = candidate(local, "marked", "기각(효과 없음)", "이 저장소")
+  writeFileSync(sentMarker(marked), "전송 표시\n")
+  const { finished } = finishedLocal(local, () => new Map())
+  candidate(local, "changed", "후보", "이 저장소")
+  rmSync(removed)
+  const trash = join(root, "trash")
+  assert.deepEqual(
+    finished.map((row) => [row.candidate.slug, trashFinished(row.candidate, trash)]),
+    [
+      ["changed", null],
+      ["marked", join(trash, "marked.md")],
+      ["removed", null],
+    ],
+  )
+  assert.equal(existsSync(changed), true)
+  assert.equal(existsSync(sentMarker(marked)), false)
 })
 
 test("메시지 뒤 휴지통 이동이 실패해도 같은 알림을 다시 보내지 않는다", () => {

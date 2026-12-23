@@ -20,7 +20,7 @@ worker 터미널 닫기
 
 export const SWEEP: HelpDoc = {
   command: "orch cleanup sweep",
-  purpose: "끝난 워크트리, 브랜치(원격 포함), 터미널, 지시서, from-workers, Docker 자원, 옛 파일을 정리한다. 기본 dry-run.",
+  purpose: "끝난 워크트리, 브랜치(원격 포함), 터미널, 지시서, from-workers, Docker 자원, 개선 후보, 옛 파일을 정리한다. 기본 dry-run.",
   args: "[--apply] [--repo DIR]... [--run RUN] [--base BRANCH] [--specs-dir DIR] [--kill-holders] [--close-own-taken-over] [--remove-kept DIR]... [--remote-branches] [--agent-glob GLOB] [--trash DIR] [--wait SEC] [--poll-interval SEC] [--not-main 이유]",
   options: [
     ["--apply", "실제로 정리한다"],
