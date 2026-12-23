@@ -1,13 +1,14 @@
 // lib/cleanup/ownership.ts 를 가짜 orca 로 본다. 사용자 보유와 조회 실패는 삭제 허가로 바뀌지 않는다.
 
 import assert from "node:assert/strict"
-import { mkdtempSync, realpathSync, rmSync } from "node:fs"
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe } from "node:test"
 import { fakeCommand, fakeCommandRules, test } from "../../../tests/helpers/command-test.ts"
 import type { FakeBin, FakeRule } from "../../../tests/fixtures/fake-bin.ts"
 import { allWorkers, blocker, cached, rowHandles, workerSnapshot } from "./ownership.ts"
+import { machineDir } from "../machine/machine.ts"
 import { WorkerRunCache, decideProbe } from "../worker/worker-run-cache.ts"
 import type { WorkerRow } from "./ownership.ts"
 
@@ -309,6 +310,27 @@ describe("실행 단위 스냅샷과 끝난 Run 캐시", () => {
       cache.remember(other, rows)
       assert.equal(cache.read(other, new Set()), null)
     }
+  })
+
+  test("일은 끝났지만 아직 켜져 있던 worker 의 목록은 저장하지 않아, 닫힌 뒤에도 켜진 것으로 남지 않는다", () => {
+    const cache = new WorkerRunCache()
+    const run = { id: "run_closing", updated_at: old }
+    const closing = { ...finished("closing"), projection: { liveness: { verdict: "live" } } }
+    cache.remember(run, [closing])
+    assert.equal(cache.read(run, new Set()), null)
+
+    const closed = { ...finished("closing"), projection: { liveness: { verdict: "exited" } } }
+    cache.remember(run, [closed])
+    assert.deepEqual(cache.read(run, new Set()), [closed])
+
+    // 고치기 전 버전이 켜진 행을 저장해 둔 파일
+    const dir = join(machineDir(), "worker-runs")
+    for (const name of readdirSync(dir)) {
+      const file = join(dir, name)
+      const data = JSON.parse(readFileSync(file, "utf8"))
+      if (data.rows[0]?.dispatchId === "ctx_closing") writeFileSync(file, JSON.stringify({ ...data, rows: [closing] }))
+    }
+    assert.equal(cache.read(run, new Set()), null)
   })
 
   test("캐시한 끝난 Run 을 다음 전체 조회에서 건너뛰고 넘겨받은 터미널이 살아나면 새로 읽어 막는다", async () => {
