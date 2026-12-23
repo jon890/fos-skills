@@ -34,7 +34,7 @@ describe("browser SKILL.md", () => {
   })
 
   test("description 이 호출 경계를 안내하고 본문이 드라이버 사용법을 가리킨다", () => {
-    for (const phrase of ["사람이 할 일", "사내 시스템 전용 스킬(APMS, GRM 등)이 있으면 그 스킬을 먼저 쓴다"]) {
+    for (const phrase of ["사람이 할 일", "사내 시스템 전용 스킬이 있으면 그 스킬을 먼저 쓴다"]) {
       assert.ok(description.includes(phrase), phrase)
     }
     assert.ok(body.includes("browser-driver/README.md"))
