@@ -29,7 +29,6 @@
 
 import { closeSync, existsSync, openSync, readFileSync, renameSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withOwnerLock } from "../owner-lock.ts"
 import { boardItemId, boardTitle, checkedFollowups, dueFollowups, markDeployed, markDone, markNotified, noticeText, parseFollowups, pruneFollowups, undeployedFollowups } from "../../core/followups.ts"
 import type { Followup } from "../../core/followups.ts"
@@ -40,7 +39,9 @@ import { deployVerdict, parseRuns } from "../../core/deploy.ts"
 import type { RunRow } from "../../core/deploy.ts"
 import { outside } from "../github/outside.ts"
 import { git } from "../git.ts"
+import { saveText, savedText } from "../fs.ts"
 import { makeParent, pathOf } from "../paths.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 import { launchDetached, scriptCommand } from "../proc.ts"
 import { scriptPath } from "../commands.ts"
 import { askRerun } from "../queue/finish-claim.ts"
@@ -48,30 +49,33 @@ import { pidFileAlive } from "../process.ts"
 
 export type { Followup } from "../../core/followups.ts"
 
-export function followupsFile(repo: string): string {
-  return join(pathOf("state", repo), "followups.json")
-}
+export const followupsFile = (repo: string): StateFile => stateFile(repo, "followups.json")
 
 export function loadFollowups(repo: string): Followup[] {
   const file = followupsFile(repo)
-  if (!existsSync(file)) return []
+  const text = savedText(file)
+  if (text === null) return []
   try {
-    return parseFollowups(JSON.parse(readFileSync(file, "utf8")))
+    return parseFollowups(JSON.parse(text))
   } catch (e) {
     if (!(e instanceof SyntaxError)) throw e
-    return withOwnerLock(`${file}.lock`, () => readItems(file))
+    return withOwnerLock(file.beside(".lock"), () => readItems(file))
   }
 }
 
 // 잠금 안에서 부른다. 머리 주석의 「파일」 대로 깨진 파일은 옮기고 빈 목록이다
-function readItems(file: string): Followup[] {
-  if (!existsSync(file)) return []
+function readItems(file: StateFile): Followup[] {
+  const text = savedText(file)
+  if (text === null) return []
   try {
-    return parseFollowups(JSON.parse(readFileSync(file, "utf8")))
+    return parseFollowups(JSON.parse(text))
   } catch (e) {
     if (!(e instanceof SyntaxError)) throw e
-    const moved = `${file}.broken-${new Date().toISOString().replace(/[:.]/g, "-")}`
-    renameSync(file, moved)
+    const moved = file.write((path) => {
+      const broken = `${path}.broken-${new Date().toISOString().replace(/[:.]/g, "-")}`
+      renameSync(path, broken)
+      return broken
+    })
     process.stderr.write(`배포 뒤 할 일 목록이 JSON 이 아니라 ${moved} 로 옮기고 빈 목록으로 다시 시작한다: ${e.message}\n`)
     return []
   }
@@ -82,16 +86,15 @@ type Change<T> = (items: Followup[]) => { items: Followup[]; value: T }
 // 잠금 안에서 읽고 고쳐 쓴 뒤 after 에 지금 목록을 준다. change 가 같은 배열을 돌려주면 쓰지 않는다
 function locked<T, R>(repo: string, change: Change<T>, after: (items: Followup[], value: T) => R): R {
   const file = followupsFile(repo)
-  makeParent(file, repo)
   return withOwnerLock(
-    `${file}.lock`,
+    file.beside(".lock"),
     () => {
       const before = readItems(file)
       const got = change(before)
       let items = before
       if (got.items !== before) {
         items = pruneFollowups(got.items, Date.now())
-        writeFileAtomic(file, `${JSON.stringify({ items }, null, 2)}\n`)
+        saveText(file, `${JSON.stringify({ items }, null, 2)}\n`)
       }
       return after(items, got.value)
     },
@@ -234,7 +237,7 @@ export type TickResult = { deployed: number[]; notified: number[]; error: string
 // 머리 주석의 「루프 확인」
 export function followupTick(repo: string, deps: TickDeps): TickResult {
   const result: TickResult = { deployed: [], notified: [], error: null }
-  if (!existsSync(followupsFile(repo))) return result
+  if (!followupsFile(repo).read(existsSync)) return result
   const now = deps.now ?? (() => new Date().toISOString())
   const cache = { runs: null as RunRow[] | null }
   const deployed = deps.deployed ?? ((merge: string) => deps.deploy !== null && deployedNow(repo, merge, deps.deploy, cache))

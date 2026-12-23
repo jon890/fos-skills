@@ -3,35 +3,28 @@ import { createHash, randomUUID } from "node:crypto"
 import { copyFileSync, lstatSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { applyPress, emptyFile, parseFile, prune, revertPress, signalMatches } from "../../core/approvals.ts"
 import type { Approval, ApprovalFile, CheckFacts, PressInput } from "../../core/approvals.ts"
 import { isObject } from "../../core/json.ts"
 import { payloadOf, recipientOf, senderOf, subjectOf } from "../../core/message-fields.ts"
 import { orcaJson } from "../orca.ts"
-import { inside, realPath } from "../fs.ts"
-import { makeParent, pathOf } from "../paths.ts"
+import { inside, realPath, savedText, withStateLock } from "../fs.ts"
+import { makeParent, orchDir, pathOf } from "../paths.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 import { approvalRoot } from "./board-file.ts"
 import { APPROVAL_STATES, lookupWorkerTerminals } from "../worker/worker-terminal.ts"
 
 // 2026-11-10 실제 bound Run: 11089, 10019, 9270ms. 최댓값의 3배와 30초 중 큰 값.
 export const WORKER_LOOKUP_MS = 33_267
 // finish.board 를 설정한 저장소는 보드가 있는 루트의 승인 파일을 쓴다(보드창이 그 파일을 읽는다). 카드를 올리는 add·check·cancel 과 지식 게시(knowledge send)가 같은 파일을 본다
-export function approvalsFile(repo: string): string {
-  return join(pathOf("state", approvalRoot(repo)), "approvals.json")
-}
+export const approvalsFile = (repo: string): StateFile => stateFile(approvalRoot(repo), "approvals.json")
 // 승인 파일이 저장소 자신의 루트가 아니라 finish.board 가 가리키는 다른 루트에 있는지. 그러면 같은 보드를 쓰는 다른 저장소의 카드가 함께 들어 있다
 export function approvalsShared(repo: string): boolean {
-  return approvalsFile(repo) !== join(pathOf("state", repo), "approvals.json")
+  return orchDir(approvalRoot(repo)) !== orchDir(repo)
 }
-function readAt(file: string): ApprovalFile {
-  let source: string
-  try {
-    source = readFileSync(file, "utf8")
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyFile()
-    throw error
-  }
+function readAt(file: StateFile): ApprovalFile {
+  const source = savedText(file)
+  if (source === null) return emptyFile()
   try {
     return parseFile(source)
   } catch (error) {
@@ -47,7 +40,7 @@ function moveAt(file: string, now: Date): string {
   return moved
 }
 export function moveBroken(repo: string, now: Date): string {
-  return moveAt(approvalsFile(repo), now)
+  return approvalsFile(repo).write((path) => moveAt(path, now))
 }
 export function updateApprovals<T>(
   repo: string,
@@ -55,7 +48,7 @@ export function updateApprovals<T>(
   options: { recoverBroken?: boolean; onBroken?: (path: string) => void } = {},
 ): T {
   const target = approvalsFile(repo)
-  return withFileLock(target, (lock) => {
+  return withStateLock(target, (path, lock) => {
     const now = new Date()
     let file: ApprovalFile
     try {
@@ -64,13 +57,13 @@ export function updateApprovals<T>(
       if (!options.recoverBroken) throw error
       // 읽기 권한 오류는 손상으로 취급하지 않는다.
       if ((error as NodeJS.ErrnoException).code) throw error
-      const moved = moveAt(target, now)
+      const moved = moveAt(path, now)
       options.onBroken?.(moved)
       file = { seq: now.getTime(), entries: [] }
     }
     const next = change(file, now)
     if (next.file === file) return next.result
-    writeFileAtomic(target, JSON.stringify(prune(next.file, now), null, 2) + "\n", {
+    writeFileAtomic(path, JSON.stringify(prune(next.file, now), null, 2) + "\n", {
       beforeRename: () => {
         if (!lock.held()) throw new Error(`승인 파일 잠금을 잃었다: ${target}`)
       },

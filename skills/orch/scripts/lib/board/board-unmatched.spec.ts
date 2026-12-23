@@ -131,7 +131,7 @@ test("정리는 이미 제외한 PR 의 남은 기록만 지우고 제외하지 
 test("연결 기록을 읽지 못하면 못 맞춘 머지 기록을 지우지 않고 새 머지도 기록한다", (t) => {
   const repo = fixture(t)
   recordUnmatched(repo, { id: "a" }, pending, "70")
-  writeFileSync(followStateFile(repo), "{깨진 글")
+  writeFileSync(String(followStateFile(repo)), "{깨진 글")
   pruneUnmatched(repo, new Map([["a", pending]]))
   assert.equal(recordUnmatched(repo, { id: "a" }, pending, "71"), unmatchedLine("a", "71"))
   assert.deepEqual(Object.keys(unmatchedRecords(repo).a), ["70", "71"])

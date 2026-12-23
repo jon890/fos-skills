@@ -1,13 +1,11 @@
 import { randomUUID } from "node:crypto"
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { apiTarget } from "../github/gh.ts"
 import { failureText, github, type RepoRef } from "../github/port.ts"
 import { git } from "../git.ts"
 import { withOwnerLock } from "../owner-lock.ts"
-import { makeParent, pathOf } from "../paths.ts"
+import { saveText, savedText } from "../fs.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 
 const SHA = /^[a-f0-9]{40}$/i
 
@@ -20,18 +18,10 @@ function repositoryKey(ref: RepoRef, pr: string | number): string {
   return `${ref.host}/${ref.slug}#${pr}`.toLowerCase()
 }
 
-function draftFile(repo: string): string {
-  return join(pathOf("state", repo), "fix-drafts.json")
-}
+const draftFile = (repo: string): StateFile => stateFile(repo, "fix-drafts.json")
 
-function readDrafts(file: string): FixDrafts {
-  let data: unknown
-  try {
-    data = JSON.parse(readFileSync(file, "utf8"))
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {}
-    throw error
-  }
+function readDrafts(file: StateFile): FixDrafts {
+  const data: unknown = JSON.parse(savedText(file) ?? "{}")
   if (
     !isObject(data) ||
     Object.entries(data).some(
@@ -43,8 +33,8 @@ function readDrafts(file: string): FixDrafts {
   return data as FixDrafts
 }
 
-function writeDrafts(file: string, records: FixDrafts): void {
-  writeFileAtomic(file, `${JSON.stringify(records, null, 2)}\n`)
+function writeDrafts(file: StateFile, records: FixDrafts): void {
+  saveText(file, `${JSON.stringify(records, null, 2)}\n`)
 }
 
 function openPr(repo: string, pr: string) {
@@ -65,8 +55,7 @@ function setDraft(repo: string, target: RepoRef, pr: string, draft: boolean): vo
 
 export function holdForFix(repo: string, pr: string, dispatch: string, takeOver: boolean): boolean {
   const file = draftFile(repo)
-  makeParent(file, repo)
-  return withOwnerLock(`${file}.lock`, () => {
+  return withOwnerLock(file.beside(".lock"), () => {
     const remote = openPr(repo, pr)
     const local = git(repo, ["branch", "--show-current"])
     if (local.code !== 0 || local.stdout.trim() !== remote.branch) {
@@ -108,7 +97,7 @@ export function prepareFixDraftRelease(repo: string, pr: string, dispatch: strin
   if (pending?.dispatch !== dispatch) return
 
   return () =>
-    withOwnerLock(`${file}.lock`, () => {
+    withOwnerLock(file.beside(".lock"), () => {
       const current = readDrafts(file)
       const record = current[key]
       if (record?.dispatch !== dispatch || record.nonce !== pending.nonce) return
@@ -155,7 +144,7 @@ export function pruneFixDrafts(repo: string, openPrs: readonly { url: string; nu
     }
   }
   if (closed.length === 0) return
-  withOwnerLock(`${file}.lock`, () => {
+  withOwnerLock(file.beside(".lock"), () => {
     const current = readDrafts(file)
     const expired = closed.filter((key) => current[key]?.nonce === records[key]?.nonce)
     if (expired.length === 0) return

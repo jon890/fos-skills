@@ -20,11 +20,11 @@
 //   deliveredAt        원격 쪽에서 답을 worker 에게 전한 시각. noticedRun 은 전하지 않은 답이나 열린 질문을 마지막으로 알린 주 Run 이다
 //   blocked            맥 쪽 답이 비공개 낱말 검사에 걸린 횟수. 두 번째부터 원격 세션에서 답하라고 안내한다
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isRelayId, type AnswerType, type ClosedBy, type RelayKind } from "../../core/relay.ts"
-import { pathOf } from "../paths.ts"
+import { jsonOf, saveText, savedText } from "../fs.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 
 export type RelayState = "open" | "answered" | "closed"
 export type StepMark = { number: number; mark: "auto" | "ask" | "wait" | null; condition: string | null }
@@ -72,52 +72,44 @@ export type RelayRecord = {
   updatedAt: string
 }
 
-export function relayDir(repo: string): string {
-  return join(pathOf("state", repo), "relay")
-}
+const relayFile = (repo: string, name: string): StateFile => stateFile(repo, "relay", name)
 
 export function readRelays(repo: string): RelayRecord[] {
-  const dir = relayDir(repo)
-  if (!existsSync(dir)) return []
-  const out: RelayRecord[] = []
-  for (const name of readdirSync(dir)) {
-    if (!name.endsWith(".json") || !isRelayId(name.slice(0, -5))) continue
-    try {
-      out.push(JSON.parse(readFileSync(join(dir, name), "utf8")) as RelayRecord)
-    } catch {
-      // 반쯤 쓴 파일은 없다(rename). 깨진 파일은 건너뛰고 다음 정리에 맡긴다
+  const out = stateFile(repo, "relay").read((dir) => {
+    const found: RelayRecord[] = []
+    if (!existsSync(dir)) return found
+    for (const name of readdirSync(dir)) {
+      if (!name.endsWith(".json") || !isRelayId(name.slice(0, -5))) continue
+      try {
+        found.push(JSON.parse(readFileSync(join(dir, name), "utf8")) as RelayRecord)
+      } catch {
+        // 반쯤 쓴 파일은 없다(rename). 깨진 파일은 건너뛰고 다음 정리에 맡긴다
+      }
     }
-  }
+    return found
+  })
   return out.sort((a, b) => a.id.localeCompare(b.id, "en", { numeric: true }))
 }
 
 export function readRelay(repo: string, id: string): RelayRecord | null {
   if (!isRelayId(id)) return null
-  const file = join(relayDir(repo), `${id}.json`)
-  return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as RelayRecord) : null
+  const text = savedText(relayFile(repo, `${id}.json`))
+  return text === null ? null : (JSON.parse(text) as RelayRecord)
 }
 
 export function writeRelay(repo: string, record: RelayRecord): void {
-  const dir = relayDir(repo)
-  mkdirSync(dir, { recursive: true })
   record.updatedAt = new Date().toISOString()
-  const target = join(dir, `${record.id}.json`)
-  writeFileAtomic(target, JSON.stringify(record, null, 1) + "\n")
+  saveText(relayFile(repo, `${record.id}.json`), JSON.stringify(record, null, 1) + "\n")
 }
 
 // 루프가 마지막으로 열린 질문을 알린 주 Run. 주 Run 이 바뀌면 카드의 run 을 옮기고 다시 알린다
 export function readNoticeRun(repo: string): string | null {
-  try {
-    const data = JSON.parse(readFileSync(join(relayDir(repo), "notice.json"), "utf8")) as { run?: unknown }
-    return typeof data.run === "string" ? data.run : null
-  } catch {
-    return null
-  }
+  const data = jsonOf(relayFile(repo, "notice.json")) as { run?: unknown } | null
+  return typeof data?.run === "string" ? data.run : null
 }
 
 export function writeNoticeRun(repo: string, run: string): void {
-  mkdirSync(relayDir(repo), { recursive: true })
-  writeFileSync(join(relayDir(repo), "notice.json"), JSON.stringify({ run }) + "\n")
+  saveText(relayFile(repo, "notice.json"), JSON.stringify({ run }) + "\n")
 }
 
 // 정기 정리가 옮길 기록. 원격 쪽은 그 보드 항목이 끝났거나(없거나 done) 가져오기로 넘어갔고, 맥 쪽은 넘김 장부의 그 인계 줄이 끝났으며,
@@ -131,7 +123,7 @@ export function relayCleanupCandidates(
   for (const record of readRelays(repo)) {
     if (record.state === "open" || Date.parse(record.updatedAt) > cutoff) continue
     const over = record.role === "ask" ? (record.item !== undefined && facts.itemDone(record.item)) || facts.pulled(record.handoff) : facts.handoffEnded(record.handoff)
-    if (over) out.push(join(relayDir(repo), `${record.id}.json`))
+    if (over) out.push(String(relayFile(repo, `${record.id}.json`)))
   }
   return out
 }

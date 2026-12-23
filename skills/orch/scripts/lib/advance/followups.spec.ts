@@ -67,7 +67,7 @@ test("목록 파일이 없으면 배포도 알림도 보지 않는다", (t) => {
   })
   assert.deepEqual(got, { deployed: [], notified: [], error: null })
   assert.equal(sent.length, 0)
-  assert.equal(existsSync(followupsFile(dir)), false)
+  assert.equal(existsSync(String(followupsFile(dir))), false)
 })
 
 test("배포를 확인한 항목을 한 번 묶어 알리고 다음 틱에는 되풀이하지 않는다", (t) => {
@@ -170,7 +170,7 @@ test("늦게 끝난 대기 쓰기가 끝냄을 덮지 않는다", (t) => {
   mkdirSync(join(dir, ".orch"), { recursive: true })
   writeFileSync(board, JSON.stringify({ items: [] }))
   const log: string[] = []
-  const lock = `${followupsFile(dir)}.lock`
+  const lock = `${String(followupsFile(dir))}.lock`
   let contended: unknown = null
   boardWriteSeam.before = (_file, plan) => {
     const status = Array.isArray(plan) ? plan[0]?.status : null
@@ -201,7 +201,7 @@ test("늦게 끝난 대기 쓰기가 끝냄을 덮지 않는다", (t) => {
 
 test("목록 파일이 JSON 이 아니면 옮겨 두고 빈 목록으로 다시 시작한다", (t) => {
   const dir = repo(t)
-  const file = followupsFile(dir)
+  const file = String(followupsFile(dir))
   mkdirSync(join(file, ".."), { recursive: true })
   writeFileSync(file, "{")
   const warned: string[] = []

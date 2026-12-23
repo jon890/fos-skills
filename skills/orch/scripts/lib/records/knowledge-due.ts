@@ -22,6 +22,7 @@ import { nightDate } from "./night-log.ts"
 import { pathOf } from "../paths.ts"
 import { approvalsFile } from "../board/approvals.ts"
 import { bundleCardId } from "./knowledge-card.ts"
+import { textOf } from "../fs.ts"
 
 // 공개 전송의 첫 승인 고정본(docs/features/knowledge/knowledge-public-repo/design.md 의 「수신과 최종 승인」). 받는 쪽이 요청 본문과 이 고정본을 대조한다.
 // destination 은 처음 보낼 때 고른 목적지다. 회신도 이 목적지에서 읽는다
@@ -177,8 +178,9 @@ function statuses(repo: string): Map<string, string> {
 }
 
 function approvalFile(repo: string): ApprovalFile {
+  const text = textOf(approvalsFile(repo))
   try {
-    return parseFile(readFileSync(approvalsFile(repo), "utf8"))
+    return text === null ? { seq: 0, entries: [] } : parseFile(text)
   } catch {
     return { seq: 0, entries: [] }
   }

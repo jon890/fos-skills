@@ -1,16 +1,12 @@
 // 자동 진행 단계의 띄운 기록은 지우지 않고 한 줄씩 덧붙인다.
-import { appendFileSync, readFileSync } from "node:fs"
-import { join } from "node:path"
-import { ensure, pathOf } from "../paths.ts"
+import { appendFileSync } from "node:fs"
+import { savedText } from "../fs.ts"
+import { stateFile } from "../state-layout.ts"
+
+const launchesFile = (repo: string) => stateFile(repo, "step-launches.jsonl")
 
 export function stepLaunches(repo: string, item: string, step: string): Array<{ dispatch: string; branch: string | null }> {
-  let text: string
-  try {
-    text = readFileSync(join(pathOf("state", repo), "step-launches.jsonl"), "utf8")
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return []
-    throw e
-  }
+  const text = savedText(launchesFile(repo)) ?? ""
   return text.split("\n").flatMap((line) => {
     try {
       const row = JSON.parse(line)
@@ -22,13 +18,10 @@ export function stepLaunches(repo: string, item: string, step: string): Array<{ 
 }
 
 export function appendStepLaunch(repo: string, row: { item: string; number: number; step: string; dispatch: string; branch: string | null }): void {
-  const file = join(ensure("state", repo), "step-launches.jsonl")
-  let separator = ""
-  try {
-    const text = readFileSync(file, "utf8")
-    if (text && !text.endsWith("\n")) separator = "\n"
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
-  }
-  appendFileSync(file, `${separator}${JSON.stringify({ at: new Date().toISOString(), ...row })}\n`, "utf8")
+  const file = launchesFile(repo)
+  file.write((path) => {
+    const text = savedText(file)
+    const separator = text && !text.endsWith("\n") ? "\n" : ""
+    appendFileSync(path, `${separator}${JSON.stringify({ at: new Date().toISOString(), ...row })}\n`, "utf8")
+  })
 }

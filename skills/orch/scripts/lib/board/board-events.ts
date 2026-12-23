@@ -16,7 +16,6 @@
 // 되돌린 PR(auto-undone)은 머지 사건에서 뺀다. 배포 뒤 확인(checks 칸)이 붙은 열린 단계는 루프가 끝내므로 배포 사건(배포 단계, 배포 뒤 할 일 미러 줄)에서 뺀다.
 //
 // 시간 예산: deadline(Date.now() 기준 시각)을 주면 외부 조회 앞마다 넘었는지 보고 EventsTimeout 을 던진다.
-import { existsSync, readFileSync } from "node:fs"
 import { stepSource } from "../../../../../modules/work-board/item.ts"
 import { hiddenStageLine, prRowsOf } from "../../../../../modules/work-board/pr-rows.ts"
 import { parseStep } from "../../../../../extensions/work-board/hooks/register.js"
@@ -43,6 +42,7 @@ import { mainCheckout } from "../git.ts"
 import type { RunRow } from "../../core/deploy.ts"
 import { peekFollowState, type FollowState } from "./board-follow-state.ts"
 import { firstOpenFeatureStep } from "../../core/feature-link.ts"
+import { textOf } from "../fs.ts"
 
 export type BoardEvent = { item: string; kind: "merge" | "report" | "deploy"; pr?: string; dispatch?: string; at: string; text: string; fix: string }
 export type Merged = { mergedAt: string; mergeCommit: string }
@@ -363,9 +363,9 @@ export function unreflectedEvents(repo: string, options: { messages?: () => Json
     },
     followups: () => {
       // loadFollowups 는 깨진 파일을 옮겨 쓰므로 쓰지 않는다. 읽지 못하면 배포 뒤 할 일 사건만 뺀다
-      const file = followupsFile(root)
+      const text = textOf(followupsFile(root))
       try {
-        return existsSync(file) ? parseFollowups(JSON.parse(readFileSync(file, "utf8"))) : []
+        return text === null ? [] : parseFollowups(JSON.parse(text))
       } catch {
         return []
       }

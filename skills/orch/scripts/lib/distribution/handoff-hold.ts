@@ -13,7 +13,7 @@ export type Hold = { item: string; handoff: string }
 // 보드 항목을 id, worker 줄의 워크트리나 dispatch, 브랜치 순서로 찾고 그 항목의 끝나지 않은 인계 기록(준비 표시 포함)을 돌려준다.
 // 인계 기록이 하나도 없는 저장소에서는 보드를 읽지 않는다. 보드나 기록을 읽지 못하면 막지 않는다(null)
 export function handoffHold(repo: string, where: { item?: string | null; worktree?: string | null; dispatch?: string | null; branch?: string | null }): Hold | null {
-  if (!existsSync(handoffDir(repo))) return null
+  if (!handoffDir(repo).read(existsSync)) return null
   try {
     const active = readRecords(repo).filter((record) => !finished(record))
     if (active.length === 0 || !existsSync(boardPath(repo))) return null

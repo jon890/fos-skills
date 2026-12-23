@@ -1,8 +1,9 @@
 // 파일 경로 판정의 한 벌이다. 실경로, 파일 여부, 하위 경로 판정을 orch 모듈이 같은 규칙으로 쓰게 한다.
 
-import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync } from "node:fs"
+import { randomBytes } from "node:crypto"
+import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, resolve, sep } from "node:path"
-import { withFileLock } from "../../../../modules/file-lock.ts"
+import { claimFile, claimStale, LockTimeout, peekLock, replaceStale, withFileLock, type LockOptions } from "../../../../modules/file-lock.ts"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 
 // 실경로. 없거나 읽지 못하면 절대경로로만 바꾼다.
@@ -116,6 +117,47 @@ export function withStateLock<T>(file: StateFile, work: (path: string, lock: Hel
     mkdirSync(dirname(path), { recursive: true })
     return withFileLock(path, (lock) => work(path, lock), options)
   })
+}
+
+function sleepFor(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+// 네트워크를 부르는 work 를 위한 잠금이다. 잠금 파일과 넘겨받는 규칙은 modules/file-lock.ts 의 withFileLock 과 같아 서로 막는다.
+// 구간은 잡을 때와 놓을 때만 연다. 그사이 배치가 바뀌어도 놓을 때 지금 자리의 잠금을 푼다. work 안의 파일도 손잡이로 읽고 쓴다
+export function withLongStateLock<T>(file: StateFile, work: () => T, options: LockOptions = {}): T {
+  const { waitMs = 5000, staleMs = 30_000, pollMs = 50, pause = sleepFor } = options
+  const lock = file.beside(".lock")
+  const token = `${process.pid}-${randomBytes(8).toString("hex")}`
+  const started = Date.now()
+  let claim: string | undefined
+  const attempt = (path: string): boolean => {
+    mkdirSync(dirname(path), { recursive: true })
+    try {
+      writeFileSync(path, token, { flag: "wx" })
+      return true
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+    }
+    const seen = peekLock(path, staleMs)
+    if (!seen?.stale || !claimStale(path, seen, token) || !replaceStale(path, seen, token)) return false
+    claim = seen.key
+    return true
+  }
+  while (!lock.write(attempt)) {
+    const left = waitMs - (Date.now() - started)
+    if (left <= 0) throw new LockTimeout(`파일 잠금을 ${waitMs / 1000}초 안에 잡지 못했다: ${lock}`)
+    pause(Math.min(pollMs, left))
+  }
+  try {
+    return work()
+  } finally {
+    lock.write((path) => {
+      if (textOf(plainFile(path)) !== token) return
+      if (claim) rmSync(claimFile(path, claim), { force: true })
+      rmSync(path)
+    })
+  }
 }
 
 // 폴더 안의 이름. 없거나 읽지 못하면 빈 목록이다

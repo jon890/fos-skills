@@ -19,10 +19,8 @@
 //   열쇠에 단계 번호를 넣지 않는다. clear-done 이 번호를 다시 매겨도 멈춘 확인이 다시 돌지 않게 하려는 것이다. 붙인 시각은 정의마다 다르다.
 //   다시 붙이면 attachedAt 이 바뀌어 새 기록이 되고 처음부터 센다. 보드에 없는 정의의 기록은 쓸 때 지운다.
 //   파일 옆 잠금 안에서 읽고 고쳐 rename 한다. 읽지 못하면 그 틱은 돌리지 않는다. 알림은 보낸 뒤에 기록한다(잃는 것보다 한 번 더 받는 쪽).
-import { existsSync, mkdirSync, readFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { existsSync } from "node:fs"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { checkCommand, checkDefProblem, checkPassed, checkWindow, stepBody, stepChecksOf, STEP_CHECK_TIMEOUT_MS } from "../../core/step-check.ts"
 import type { StepCheckDef } from "../../core/step-check.ts"
 import { followupStepPr } from "../../core/followups.ts"
@@ -39,10 +37,11 @@ import type { RunRow } from "../../core/deploy.ts"
 import { github, jsonResult } from "../github/port.ts"
 import { mainCheckout } from "../git.ts"
 import { boardSettings } from "../board/milestones.ts"
-import { pathOf } from "../paths.ts"
 import { runGroup } from "../proc.ts"
 import { boardKey } from "./step-ready.ts"
 import { itemOwners, WAIT_EVENT_MAX_OUTPUT } from "./wait-events.ts"
+import { savedText, withStateLock } from "../fs.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 
 // 설정 worker.readonly_tools. 확인 명령의 첫 낱말로 받는 등록 도구다(설계 DECISION32)
 export function readonlyTools(repo: string): string[] {
@@ -84,18 +83,14 @@ export type StepChecksDeps = {
 export type StepChecksResult = { passed: string[]; failed: string[]; refused: string[]; errors: string[] }
 
 const OUTPUT_KEEP = 2000
-export const stepChecksFile = (repo: string): string => join(pathOf("state", repo), "board-checks.json")
+export const stepChecksFile = (repo: string): StateFile => stateFile(repo, "board-checks.json")
 const oneLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").trim()
 const emptyRecord = (): CheckRecord => ({ deployedAt: null, lastRunAt: null, lastCode: null, lastOutput: "", refused: null, notified: null, stopped: false, passed: false, followup: null })
 
-function readRecords(file: string): Record<string, CheckRecord> {
-  let body: unknown
-  try {
-    body = JSON.parse(readFileSync(file, "utf8"))
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {}
-    throw error
-  }
+function readRecords(file: StateFile): Record<string, CheckRecord> {
+  const text = savedText(file)
+  if (text === null) return {}
+  const body: unknown = JSON.parse(text)
   if (!isObject(body) || !isObject(body.checks)) throw new Error("배포 뒤 확인 상태가 객체가 아니다")
   const records: Record<string, CheckRecord> = {}
   for (const [key, value] of Object.entries(body.checks)) if (isObject(value)) records[key] = { ...emptyRecord(), ...(value as Partial<CheckRecord>) }
@@ -122,7 +117,7 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
   if (!existsSync(board)) return result
   // 끝난 항목도 읽는다. 마지막 단계의 통과로 항목이 done 이 되면(decide 항목) 할 일 끝내기 재시도와 기록이 남아야 한다. 명령은 돌리지 않는다
   const items = readBoard(board).filter((item) => stepChecksOf(item as Record<string, unknown>).length > 0)
-  if (!items.length && !existsSync(file)) return result
+  if (!items.length && !file.read(existsSync)) return result
   const nowMs = () => (deps.now ?? Date.now)()
   const iso = () => new Date(nowMs()).toISOString()
   const prefix = `${boardKey(board)}#`
@@ -135,8 +130,7 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
   const targets: Target[] = []
   const pendingFollowups: { key: string; pr: number; id: string }[] = []
   let records: Record<string, CheckRecord>
-  mkdirSync(dirname(file), { recursive: true })
-  records = withFileLock(file, () => readRecords(file), { waitMs: 15_000, staleMs: 10 * 60_000 })
+  records = withStateLock(file, () => readRecords(file), { waitMs: 15_000, staleMs: 10 * 60_000 })
   const reset = new Set<string>()
   for (const item of items) {
     const id = String(item.id)
@@ -318,9 +312,9 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
   }
 
   // 기록 쓰기. 다른 루프가 그 사이 쓴 값 위에 이번 틱의 기록만 덮고, 이 보드에서 사라진 정의의 기록은 지운다
-  withFileLock(
+  withStateLock(
     file,
-    () => {
+    (path) => {
       const current = readRecords(file)
       const next: Record<string, CheckRecord> = {}
       for (const [key, value] of Object.entries({ ...current, ...updates })) {
@@ -328,8 +322,8 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
         next[key] = value
       }
       // 바뀐 것이 없으면 쓰지 않는다
-      if (JSON.stringify(next) === JSON.stringify(current) && existsSync(file)) return
-      writeFileAtomic(file, JSON.stringify({ checks: next }) + "\n")
+      if (JSON.stringify(next) === JSON.stringify(current) && existsSync(path)) return
+      writeFileAtomic(path, JSON.stringify({ checks: next }) + "\n")
     },
     { waitMs: 15_000, staleMs: 10 * 60_000 },
   )

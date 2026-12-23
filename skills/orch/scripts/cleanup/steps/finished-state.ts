@@ -152,7 +152,7 @@ function handoffFiles(repo: string, facts: FinishedFacts): string[] {
         // 장부를 잃었거나 다른 저장소가 새로 만들었으면 보낸 기록으로 줄을 다시 만들어야 하므로 남긴다
         return synced && !open.has(record.id) && (!record.pullRequestedAt || record.pullSettledAt !== undefined)
       })
-      .map((record) => join(handoffDir(repo), `${record.id}.json`))
+      .map((record) => join(String(handoffDir(repo)), `${record.id}.json`))
   } catch {
     return []
   }

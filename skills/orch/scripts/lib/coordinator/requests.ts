@@ -10,10 +10,8 @@
 // 메시지: lib/coordinator/run-notice.ts 의 notifyRun 으로 `orca orchestration send --to run:<Run>` 을 보낸다. payload 의 source 는 orch-request 다.
 //     답의 대상은 core 의 replyTarget 이다. 보낸 Run 에 닿는지는 lib/coordinator/main-coordinator.ts 의 runReachable 로 본다. 터미널이 바뀌었어도 루프가 그 Run 으로 살아 있으면 닿는다.
 
-import { existsSync, readdirSync, readFileSync, unlinkSync } from "node:fs"
-import { basename, join } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { withFileLock } from "../../../../../modules/file-lock.ts"
+import { existsSync, readdirSync, unlinkSync } from "node:fs"
+import { basename } from "node:path"
 import type { LockOptions } from "../../../../../modules/file-lock.ts"
 import { lineBody, lineProblem, MAX_BODY } from "../../../../../extensions/work-board/hooks/line-rules.js"
 import { requestDisplayName } from "../../../../../extensions/work-board/hooks/request-tag.js"
@@ -29,7 +27,8 @@ import type { Fields } from "../../../../../modules/work-board/ops.ts"
 import { realPath } from "../fs.ts"
 import { loadFollowups } from "../advance/followups.ts"
 import { findReachableMain, runReachable } from "./main-coordinator.ts"
-import { makeParent, pathOf } from "../paths.ts"
+import { namesIn, saveText, savedText, withLongStateLock, withStateLock } from "../fs.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 import { releaseClaim, takeClaim } from "../queue/pr-claim.ts"
 import { shQuote } from "../py.ts"
 import { notifyRun } from "./run-notice.ts"
@@ -86,9 +85,7 @@ export type RequestRecord = {
 
 export const SOURCE = "orch-request"
 
-export function requestsDir(repo: string): string {
-  return join(pathOf("state", repo), "requests")
-}
+export const requestsDir = (repo: string): StateFile => stateFile(repo, "requests")
 
 export function requestId(number: number): string {
   return `R${number}`
@@ -100,33 +97,32 @@ export function parseRequestId(text: string): number | null {
   return found ? Number(found[1]) : null
 }
 
-function recordFile(repo: string, number: number): string {
-  return join(requestsDir(repo), `${requestId(number)}.json`)
+const seqFile = (repo: string): StateFile => stateFile(repo, "requests", "seq.json")
+
+function recordFile(repo: string, number: number): StateFile {
+  return stateFile(repo, "requests", `${requestId(number)}.json`)
 }
 
-function write(file: string, value: unknown, repo: string): void {
-  if (!existsSync(file)) makeParent(file, repo)
-  writeFileAtomic(file, `${JSON.stringify(value, null, 1)}\n`)
+function write(file: StateFile, value: unknown): void {
+  saveText(file, `${JSON.stringify(value, null, 1)}\n`)
 }
 
 // 다음 번호를 잡는다. 잠금 안에서 읽고 올린다. 번호는 다시 쓰지 않는다
 export function allocateNumber(repo: string): number {
-  const file = join(requestsDir(repo), "seq.json")
-  makeParent(file, repo)
-  return withFileLock(file, () => allocateLocked(repo, file))
+  return withStateLock(seqFile(repo), () => allocateLocked(repo))
 }
 
-function allocateLocked(repo: string, file: string, last?: number): number {
+function allocateLocked(repo: string, last?: number): number {
+  const file = seqFile(repo)
   let next = 1
-  try {
-    const parsed = JSON.parse(readFileSync(file, "utf8")) as { next?: unknown }
+  const text = savedText(file)
+  if (text !== null) {
+    const parsed = JSON.parse(text) as { next?: unknown }
     if (typeof parsed.next === "number" && Number.isSafeInteger(parsed.next) && parsed.next > 0) next = parsed.next
     else if (last !== undefined) throw new Error(`요청 번호 기록이 손상됐다: ${file}`)
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
   }
   if (last !== undefined && (next <= last || next >= Number.MAX_SAFE_INTEGER)) throw new Error(`요청 번호 기록을 확인한다: ${file}`)
-  write(file, { next: next + 1 }, repo)
+  write(file, { next: next + 1 })
   return next
 }
 
@@ -194,18 +190,11 @@ function validEvidence(value: PrEvidence): boolean {
   )
 }
 
-function archiveFile(repo: string): string {
-  return join(requestsDir(repo), "closed.json")
-}
+const archiveFile = (repo: string): StateFile => stateFile(repo, "requests", "closed.json")
 
 function readArchive(repo: string): Record<string, unknown> {
-  let raw: string
-  try {
-    raw = readFileSync(archiveFile(repo), "utf8")
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return {}
-    throw e
-  }
+  const raw = savedText(archiveFile(repo))
+  if (raw === null) return {}
   const parsed: unknown = JSON.parse(raw)
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(`끝난 요청 보관본이 손상됐다: ${archiveFile(repo)}`)
   return parsed as Record<string, unknown>
@@ -213,12 +202,8 @@ function readArchive(repo: string): Record<string, unknown> {
 
 // 요청 기록이나 정리가 남긴 보관본. 둘 다 없으면 undefined 다
 function readRaw(repo: string, number: number): unknown {
-  try {
-    return JSON.parse(readFileSync(recordFile(repo, number), "utf8")) as unknown
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
-    return readArchive(repo)[requestId(number)]
-  }
+  const text = savedText(recordFile(repo, number))
+  return text === null ? readArchive(repo)[requestId(number)] : (JSON.parse(text) as unknown)
 }
 
 export function readRequest(repo: string, number: number): RequestRecord | null {
@@ -233,11 +218,11 @@ export function readRequest(repo: string, number: number): RequestRecord | null 
 // 오늘 끝낸 일 목록용이다. 파일이 없으면 record 가 null 이다. 읽기, JSON, 기본 형식이 실패하면 error 에 이유를 담고 예외를 던지지 않는다
 export function readRequestReport(repo: string, number: number): { record: RequestRecord | null; error: string | null } {
   const file = recordFile(repo, number)
-  let raw: string
+  let raw: string | null
   try {
-    raw = readFileSync(file, "utf8")
+    raw = savedText(file)
+    if (raw === null) return { record: null, error: null }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { record: null, error: null }
     return { record: null, error: `${file}: ${(error as Error).message}` }
   }
   let parsed: unknown
@@ -291,13 +276,7 @@ function checked(repo: string, number: number, r: unknown): RequestRecord {
 }
 
 function deliveryRecords(repo: string): RequestRecord[] {
-  let names: string[]
-  try {
-    names = readdirSync(requestsDir(repo))
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return []
-    throw e
-  }
+  const names = requestsDir(repo).read((dir) => (existsSync(dir) ? readdirSync(dir) : []))
   const found = names
     .filter((name) => /^R\d+\.json$/.test(name))
     .map((name) => {
@@ -339,26 +318,22 @@ export function requestResponse(record: RequestRecord) {
 }
 
 export function writeRequest(record: RequestRecord): void {
-  write(recordFile(record.repo, record.number), record, record.repo)
+  write(recordFile(record.repo, record.number), record)
 }
 
 export function forgetRequest(repo: string, number: number): void {
-  try {
-    unlinkSync(recordFile(repo, number))
-  } catch {
-    /* 없으면 그만이다 */
-  }
+  recordFile(repo, number).write((path) => {
+    try {
+      unlinkSync(path)
+    } catch {
+      /* 없으면 그만이다 */
+    }
+  })
 }
 
 // 번호 순
 export function listRequests(repo: string): RequestRecord[] {
-  let names: string[]
-  try {
-    names = readdirSync(requestsDir(repo))
-  } catch {
-    return []
-  }
-  return names
+  return namesIn(requestsDir(repo))
     .filter((name) => /^R\d+\.json$/.test(name))
     .map((name) => readRequest(repo, Number(name.slice(1, -5))))
     .filter((r): r is RequestRecord => r !== null)
@@ -662,9 +637,7 @@ export function answerRequest(repo: string, number: number, action: RequestActio
 const REQUEST_LOCK = { waitMs: 60_000, staleMs: 180_000 }
 
 function lockRequest<T>(repo: string, number: number, work: () => T): T {
-  const file = recordFile(repo, number)
-  makeParent(file, repo)
-  return withFileLock(file, work, REQUEST_LOCK)
+  return withLongStateLock(recordFile(repo, number), work, REQUEST_LOCK)
 }
 
 function replyText(record: RequestRecord, state: RequestState, reason: string | null): string {
@@ -807,8 +780,7 @@ export function boardLines(boards: BoardOutcome[]): string[] {
 
 // 자동 완료를 보내지 못했을 때 기록에 남긴다(finish-pr). 기록이 없거나 끝났으면 아무것도 하지 않는다
 export function markPendingDone(repo: string, number: number, reason: string, now: string): void {
-  makeParent(recordFile(repo, number), repo)
-  withFileLock(
+  withStateLock(
     recordFile(repo, number),
     () => {
       const record = readRequest(repo, number)
@@ -821,8 +793,7 @@ export function markPendingDone(repo: string, number: number, reason: string, no
 
 // 요청으로 올린 기능 항목의 이슈를 적는다(lib/board/issues.ts). 같은 주소면 바꾸지 않는다. 응답이 바뀌므로 response_version 을 올린다
 export function linkRequestIssue(repo: string, number: number, url: string): void {
-  makeParent(recordFile(repo, number), repo)
-  withFileLock(
+  withStateLock(
     recordFile(repo, number),
     () => {
       const record = readRequest(repo, number)
@@ -835,8 +806,7 @@ export function linkRequestIssue(repo: string, number: number, url: string): voi
 
 // 답 없음 알림을 보냈다고 남긴다. 그사이 답이 왔으면 그 기록을 덮지 않게 잠그고 다시 읽는다
 export function markAckNoticed(repo: string, number: number, at: string): void {
-  makeParent(recordFile(repo, number), repo)
-  withFileLock(
+  withStateLock(
     recordFile(repo, number),
     () => {
       const record = readRequest(repo, number)
@@ -876,17 +846,15 @@ type DeliveryInput = Pick<RequestRecord, "repo" | "title" | "body" | "from"> & {
 // seq.json 잠금에서 식별자 조회부터 원본 기록까지 끝낸다. 외부 반영은 번호 잠금을 놓은 뒤 요청 잠금에서 한다.
 // lock 은 잠금 대기의 덮어쓰기다. 테스트가 기다리는 사이(pause)에 다른 전송을 넣는 자리다
 export function registerDelivery(input: DeliveryInput, mainRun: () => string, lock: LockOptions = {}): { kind: "existing" | "conflict" | "created"; record: RequestRecord } {
-  const file = join(requestsDir(input.repo), "seq.json")
-  makeParent(file, input.repo)
-  return withFileLock(
-    file,
+  return withLongStateLock(
+    seqFile(input.repo),
     () => {
       const records = deliveryRecords(input.repo)
       const existing = findDelivery(records, input.repo, { repo: input.from.repo, run: input.from.run, id: input.deliveryId })
       if (existing) return { kind: existing.title === input.title && existing.body === input.body ? "existing" : "conflict", record: existing }
       const toRun = mainRun()
       const last = records.reduce((max, r) => Math.max(max, r.number), 0)
-      const number = allocateLocked(input.repo, file, last)
+      const number = allocateLocked(input.repo, last)
       const record: RequestRecord = {
         ...newRecord({ ...input, number, toRun, now: new Date().toISOString() }),
         delivery_id: input.deliveryId,
@@ -919,20 +887,14 @@ function archivable(repo: string, record: RequestRecord, cutoff: number, itemDon
 }
 
 export function archivableRequests(repo: string, cutoff: number, itemDone: (item: string) => boolean): { number: number; file: string }[] {
-  let names: string[]
-  try {
-    names = readdirSync(requestsDir(repo))
-  } catch {
-    return []
-  }
-  return names
+  return namesIn(requestsDir(repo))
     .filter((name) => /^R\d+\.json$/.test(name))
     .map((name) => Number(name.slice(1, -5)))
     .sort((a, b) => a - b)
     .flatMap((number) => {
       try {
         const record = readRequestStrict(repo, number)
-        return record && archivable(repo, record, cutoff, itemDone) ? [{ number, file: recordFile(repo, number) }] : []
+        return record && archivable(repo, record, cutoff, itemDone) ? [{ number, file: String(recordFile(repo, number)) }] : []
       } catch {
         // 손상된 기록은 사람이 확인하도록 남긴다
         return []
@@ -942,12 +904,12 @@ export function archivableRequests(repo: string, cutoff: number, itemDone: (item
 
 // 보관본에 남긴 뒤 move 로 원본을 옮긴다. 잠금을 기다리는 사이 바뀌었으면 옮기지 않는다
 export function archiveRequest(repo: string, number: number, cutoff: number, itemDone: (item: string) => boolean, move: () => void): void {
-  withFileLock(
+  withStateLock(
     recordFile(repo, number),
-    () => {
-      const record = existsSync(recordFile(repo, number)) ? readRequestStrict(repo, number) : null
+    (path) => {
+      const record = existsSync(path) ? readRequestStrict(repo, number) : null
       if (!record || !archivable(repo, record, cutoff, itemDone)) return
-      withFileLock(archiveFile(repo), () => write(archiveFile(repo), { ...readArchive(repo), [requestId(number)]: record }, repo))
+      withStateLock(archiveFile(repo), () => write(archiveFile(repo), { ...readArchive(repo), [requestId(number)]: record }))
       move()
     },
     { staleMs: REQUEST_LOCK.staleMs },
@@ -1146,14 +1108,12 @@ function scopeCompletionProblem(record: RequestRecord, expected: number | undefi
   return null
 }
 
-function closingClaim(record: RequestRecord): string {
-  return join(requestsDir(record.repo), "closing", record.id)
-}
+const closingClaim = (record: RequestRecord): StateFile => stateFile(record.repo, "requests", "closing", record.id)
 
 // 요청 잠금에서만 부른다. 남은 실행권은 프로세스가 끝났으면 회수할 수 있다.
 function requestIsClosing(record: RequestRecord): boolean {
   const file = closingClaim(record)
-  if (!existsSync(file)) return false
+  if (!file.read(existsSync)) return false
   const taken = takeClaim(file)
   if (taken.kind !== "taken") return true
   releaseClaim(taken.claim)
