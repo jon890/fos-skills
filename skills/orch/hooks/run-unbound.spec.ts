@@ -146,6 +146,26 @@ test("명령 오류의 복구 안내는 맡은 터미널이 없거나 죽었을 
   assert.equal(await within(() => runRecoveryHint(repo)), null, "Run 을 조회하지 못했다")
   arm(env, { coordinator: "term_dead", terminalError: true })
   assert.equal(await within(() => runRecoveryHint(repo)), null, "터미널 목록을 조회하지 못했다")
+  arm(env, { coordinator: "term_booting", terminals: [liveTerminal("term_now"), { handle: "term_booting", connected: true }] })
+  assert.equal(await within(() => runRecoveryHint(repo)), null, "막 시작해 에이전트를 모르는 터미널이 맡고 있다")
+  arm(env, { dispatch: "ctx_a" })
+  assert.equal(await within(() => runRecoveryHint(repo)), null, "Orca 가 worker 라고 답한다")
+  arm(env)
+  process.env.ORCA_TERMINAL_HANDLE = "term_gone"
+  const stale = (await within(() => runRecoveryHint(repo))) ?? ""
+  assert.match(stale, /term_gone.* 연결된 터미널이 아니다/, "이 창의 핸들이 낡았다")
+  assert.doesNotMatch(stale, /run-use/)
+  process.env.ORCA_TERMINAL_HANDLE = "term_now"
+  // 먼저 등록된 Run 이 죽었어도 다른 등록 Run 의 메인이 살아 있으면 그 메인을 밀어내지 않는다
+  await within(() => registerRun(repo, "run_b", null, false, "term_live"))
+  arm(env, { coordinator: "term_dead", terminals: [liveTerminal("term_now"), liveTerminal("term_live")] })
+  assert.equal(await within(() => runRecoveryHint(repo)), null, "다른 Run 의 메인이 살아 있다")
+  arm(env, { coordinator: "term_dead" })
+  assert.ok(await within(() => runRecoveryHint(repo)), "두 Run 의 터미널이 모두 죽었다")
+  const records = join(pathOf("state", repo), "launched-workers")
+  mkdirSync(records, { recursive: true })
+  writeFileSync(join(records, "ctx_w.json"), JSON.stringify({ dispatch: "ctx_w", terminal: "term_now", worktree: join(repo, "wt"), run: "run_a" }))
+  assert.equal(await within(() => runRecoveryHint(repo)), null, "띄우기 기록에 있는 worker 터미널이다")
 })
 
 test("doctor 는 풀린 등록 Run 을 알리고, 이 터미널이 코디네이터면 알리지 않는다", async (t) => {

@@ -14,13 +14,13 @@
 //   doctor 의 기존 종료 코드는 바꾸지 않는다. 정확한 기록 필드는 lib/launch/launched.ts 와 docs/data-schema.md 가 소유한다.
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, writeFileSync } from "node:fs"
-import { basename, dirname, isAbsolute, join } from "node:path"
+import { basename, dirname, isAbsolute, join, sep } from "node:path"
 import { envMs } from "../env.ts"
 import { mainCheckout } from "../git.ts"
 import { github, jsonResult } from "../github/port.ts"
 import { allLaunches, readLaunch } from "../launch/launched.ts"
 import type { Launch, MainGuardStamp } from "../launch/launched.ts"
-import { vacantCoordinator } from "../../core/main-coordinator.ts"
+import { runTerminals, vacantCoordinator } from "../../core/main-coordinator.ts"
 import { findMain, runCoordinators, terminalFacts } from "./main-coordinator.ts"
 import { readLoop, registeredRuns } from "./loop.ts"
 import { agentPaneTerminal, orca, orcaJson } from "../orca.ts"
@@ -28,6 +28,7 @@ import { orchWord } from "../commands.ts"
 import { ensure } from "../paths.ts"
 import { realPath } from "../fs.ts"
 import { shQuote } from "../py.ts"
+import { senderRejectedText } from "../terminal-rebind.ts"
 import { notifyRun } from "./run-notice.ts"
 import { inheritOverride, loopCaller, newOverrideToken, overrideHash, shareOverride } from "./main-guard-context.ts"
 
@@ -269,9 +270,47 @@ export function runUnboundNotice(repo: string): string | null {
   return shown.kind === "unknown" ? `${line}\n${RUN_LOOKUP_NOTICE}` : line
 }
 
-// Run 연결이 없어 실패한 명령이 오류 뒤에 붙이는 복구 안내다. 다른 살아 있는 터미널이 Run 을 맡고 있거나, 맡은 터미널을 확인하지 못했으면 null 이다
-export function runRecoveryHint(repo: string): string | null {
-  const notice = runUnboundNotice(repo)
-  if (!notice || notice.includes(RUN_LOOKUP_NOTICE)) return null
-  return `Run 연결이 끊겼다. 이 세션이 이 저장소의 메인이면 아래를 처리한 뒤 다시 부른다\n${notice}`
+// orch 가 띄운 worker 의 터미널이나 워크트리에서 부르는지 이 저장소의 띄우기 기록으로 본다
+function inLaunchedWorker(repo: string, terminal: string | null): boolean {
+  const here = realPath(process.cwd())
+  const main = mainCheckout(repo)
+  return allLaunches(repo).some((launch) => {
+    if (terminal && launch.terminal === terminal) return true
+    const worktree = realPath(launch.worktree)
+    return worktree !== main && (here === worktree || here.startsWith(worktree + sep))
+  })
+}
+
+// Run 연결이 없어 실패한 명령이 오류와 함께 내는 복구 안내다. 아래 가운데 하나면 null 이다. Run 을 잘못 옮기면 그 Run 의 코디네이터가 끊긴다.
+//   등록된 Run 이 없다. 등록된 Run 하나라도 연결된 터미널이 맡고 있다(막 시작해 agentIdentity 가 아직 없는 터미널도 같다).
+//   worker 에서 불렀다. Run, 터미널, 코디네이터 가운데 하나라도 limitMs 안에 조회하지 못했다.
+export function runRecoveryHint(repo: string, limitMs = 5_000): string | null {
+  const deadline = Date.now() + limitMs
+  const left = () => Math.max(1, deadline - Date.now())
+  const terminal = process.env.ORCA_TERMINAL_HANDLE || null
+  try {
+    const target = runRebindTarget(repo, null)
+    if (!target || inLaunchedWorker(repo, terminal)) return null
+    const terminals = terminalFacts(left())
+    if (typeof terminals === "string") return null
+    const coordinators = runCoordinators(left())
+    if (typeof coordinators === "string") return null
+    const handles = registeredRuns(repo).flatMap((entry) => runTerminals(entry, coordinators))
+    if (handles.some((handle) => terminals.get(handle)?.connected)) return null
+    if (terminal && !terminals.get(terminal)?.connected) {
+      return `ORCA_TERMINAL_HANDLE 의 ${shQuote(terminal)} 이 연결된 터미널이 아니다. \`orca terminal list\` 에서 이 창의 핸들을 찾아 고친다`
+    }
+    const shown = readRebindRun(target.run, left())
+    if (shown.kind === "unknown") return null
+    if (terminal) {
+      // orch 를 거치지 않고 띄운 worker 는 기록이 없어 Orca 가 아는 dispatch 로 본다. 연결이 끊겨 거절된 것이 아닌 실패는 worker 인지 모르는 것이다
+      const context = orcaJson<{ dispatchId?: unknown }>(["orchestration", "check", "--terminal", terminal, "--peek", "--types", "question"], { timeoutMs: left() })
+      if (context.ok ? context.data?.dispatchId : !senderRejectedText(context.error)) return null
+    }
+    if (Date.now() >= deadline) return null
+    return `이 세션이 이 저장소의 메인일 때만 다시 묶는다\nRUN-UNBOUND ${target.run} 다시 묶기: ${runRebindCommand(repo, target.run, shown)}`
+  } catch {
+    // 안내를 만들지 못해도 원래 오류와 종료 코드는 그대로 둔다
+    return null
+  }
 }

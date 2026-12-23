@@ -81,20 +81,16 @@ const kindRefusal = (openKind: string, next: string) => `열린 ${openKind} 대�
 async function coordinatorAllowed(repo: string): Promise<boolean> {
   const check = await checkSelfWorkerRetrying(err)
   if (check.worker === false) return true
-  err(
-    check.worker === true
-      ? "worker 터미널에서는 승인 대기를 올리거나 거두지 않는다"
-      : check.timeout
-        ? "worker 판정이 다시 물어도 Orca 응답 지연으로 시간을 넘겼다. 잠시 뒤 다시 부른다"
-        : "worker 터미널인지 판정하지 못했다. 잠시 뒤 다시 부른다",
-  )
-  // worker 이거나 Orca 가 늦은 것이면 Run 연결이 원인이 아니다
-  if (check.worker === null && !check.timeout) hintRecovery(repo)
+  if (check.worker === true) err("worker 터미널에서는 승인 대기를 올리거나 거두지 않는다")
+  else if (check.timeout) err("worker 판정이 다시 물어도 Orca 응답 지연으로 시간을 넘겼다. 잠시 뒤 다시 부른다")
+  else err(`worker 터미널인지 판정하지 못했다. ${hintRecovery(repo) ? "위 안내대로 고친 뒤" : "잠시 뒤"} 다시 부른다`)
   return false
 }
-function hintRecovery(repo: string): void {
+// 복구 안내를 오류보다 먼저 낸다. 마지막 줄을 실패 이유로 적는 호출자(knowledge-public-review.ts)가 있다
+function hintRecovery(repo: string): boolean {
   const hint = runRecoveryHint(repo)
   if (hint) err(hint)
+  return hint !== null
 }
 async function run(argv: string[]): Promise<number> {
   let parsed: ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>>
@@ -201,8 +197,8 @@ async function run(argv: string[]): Promise<number> {
       return 2
     }
     if (!input.run.trim()) {
-      err("지금 Run 을 찾지 못했다")
       hintRecovery(repo)
+      err("지금 Run 을 찾지 못했다")
       return 1
     }
     if (input.kind === "command" && !input.terminal) {
