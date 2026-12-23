@@ -14,7 +14,7 @@
 //     - liveSpecHold 가 이유를 내면 부르는 쪽이 남긴다. worker 지시서의 다른 첨부는 worker 폴더로 복사하지만 from-workers 의 파일은
 //       worker 가 고쳐 돌려줄 수 있어 원본을 가리킨 채 둔다(lib/launch/worker-spec-copy.ts). 그래서 읽는 중인 원본을 옮기지 않는다
 // data/ 의 이름 꼴은 `data/<보드 항목 id>/` 다.
-//     - 진행·대기 항목과 이름이 같거나 사용 중인 승인 미리보기가 들어 있는 폴더는 남긴다.
+//     - 진행·대기·결정 필요 항목과 이름이 같거나 사용 중인 승인 미리보기가 들어 있는 폴더는 남긴다.
 //       나머지 폴더는 days 일 넘게 바뀌지 않았으면 `data-stale`. 보호 이름을 읽지 못하면(null) 폴더를 남긴다
 //     - 폴더가 아닌 항목은 days 일 넘게 바뀌지 않았으면 `nonconforming`
 // previews/ 는 previewCandidates 한 판정을 두 정리(정기 정리, orch cleanup handoff)가 함께 쓴다. Run 과 상관없이 본다.
@@ -72,7 +72,7 @@ export type PreviewResult = {
 export type DataHost = {
   now: number
   days: number
-  // 진행·대기 항목과 사용 중인 승인 미리보기가 지키는 폴더 이름. 판정할 수 없으면 null
+  // 진행·대기·결정 필요 항목과 사용 중인 승인 미리보기가 지키는 폴더 이름. 판정할 수 없으면 null
   protectedNames: ReadonlySet<string> | null
 }
 

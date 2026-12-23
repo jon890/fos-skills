@@ -689,29 +689,29 @@ describe("상태 파일 보존 기한", () => {
     assert.ok(!existsSync(join(fx.repo, ".orch", "handoff")))
   })
 
-  test("진행 및 대기 항목과 같은 이름만 보존한다", async () => {
+  test("진행, 대기, 결정 필요 항목과 같은 이름만 보존한다", async () => {
     const trash = join(fx.tmp, "trash")
     dataConfig([
       { id: "item-a", status: "doing" },
       { id: "item-b", status: "wait" },
+      { id: "item-c", status: "decide" },
     ])
     const doing = dataFile("item-a")
     const waiting = dataFile("item-b")
+    const deciding = dataFile("item-c")
     const suffixed = dataFile("item-a-suffix")
     const out = await runSweep(["--apply", "--trash", trash])
     assert.equal(readFileSync(doing, "utf8"), "item-a")
     assert.equal(readFileSync(waiting, "utf8"), "item-b")
+    assert.equal(readFileSync(deciding, "utf8"), "item-c")
     gone(dirname(suffixed), out)
     assert.equal(readFileSync(join(trash, "data/item-a-suffix/body.md"), "utf8"), "item-a-suffix")
   })
 
   test("기본 기한을 넘긴 자료를 적용할 때만 옮긴다", async () => {
     const trash = join(fx.tmp, "trash")
-    dataConfig([
-      { id: "item-done", status: "done" },
-      { id: "item-decide", status: "decide" },
-    ])
-    const names = ["item-done", "item-decide", "item-unlisted"]
+    dataConfig([{ id: "item-done", status: "done" }])
+    const names = ["item-done", "item-unlisted"]
     const stale = names.map((name) => dataFile(name))
     const fresh = dataFile("item-fresh")
     const now = new Date()

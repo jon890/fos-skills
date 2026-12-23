@@ -232,7 +232,7 @@ function protectedDataNames(ctx: StepContext, dir: string, now: number, config: 
   }
   const names = heldDataFolderNames(dir, entries, { now, graceMs: PREVIEW_GRACE_MS, folderDays })
   for (const [id, status] of statuses) {
-    if (status === "doing" || status === "wait") names.add(id)
+    if (status === "doing" || status === "wait" || status === "decide") names.add(id)
   }
   return names
 }
