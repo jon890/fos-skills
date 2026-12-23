@@ -72,6 +72,7 @@ describe("다음: 이 붙은 줄", () => {
     }
     assert.equal(splitNext(unmatchedLine("a", "70")).head, "BOARD-UNMATCHED a PR #70")
     assert.equal(unmatchedLine("a", "70"), withNext("BOARD-UNMATCHED a PR #70", unmatchedNext("a", "70")))
+    assert.match(unmatchedLine("a", "70"), /관계없는 PR 이면 orch board ignore a 70(?!\d)/)
   })
 
   test("거절 줄은 판정 낱말 뒤에 다음 할 일을 붙인다", async () => {

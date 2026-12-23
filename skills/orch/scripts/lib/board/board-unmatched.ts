@@ -2,6 +2,9 @@
 // 기록 실패는 머지 마무리를 실패로 바꾸지 않는다. 성공한 전송만 notified 에 남긴다.
 // 기록을 지우는 때(pruneUnmatched): 항목이 없어졌거나, 끝나지 않은 단계가 없거나, 이 PR 의 꼬리표가 붙은 단계가 끝났을 때다.
 //   다른 PR 의 꼬리표가 붙은 단계가 끝나도 이 PR 의 기록은 남는다.
+// 항목에서 제외한 PR(orch board ignore, 연결 기록의 ignored)은 기록하지 않는다. 남은 기록은 ignore 가 바로 지우고(clearUnmatched), 놓친 것은 pruneUnmatched 가 지운다.
+//   제외 여부는 이 기록의 잠금 안에서 읽는다. ignore 는 연결 기록을 먼저 바꾸고 지우므로, 동시에 돌아도 제외한 PR 의 기록이 남지 않는다.
+//   연결 기록을 읽지 못하면 제외한 PR 이 없는 것으로 보고 기록을 남긴다.
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
@@ -10,6 +13,7 @@ import { unmatchedMerge, unmatchedResolved as resolved } from "../../core/board.
 import { parseEventTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
 import type { BoardStep } from "../../core/board.ts"
 import { makeParent, pathOf } from "../paths.ts"
+import { peekFollowState, type FollowState } from "./board-follow-state.ts"
 import { notifyRun } from "../coordinator/run-notice.ts"
 import { unmatchedNext } from "../help/board.ts"
 import { withNext } from "../help/next.ts"
@@ -51,11 +55,22 @@ export function unmatchedRecords(repo: string): Store["items"] {
   return access(repo, false, (data) => data.items) ?? {}
 }
 
+function followLinks(repo: string): FollowState["prs"] {
+  try {
+    return peekFollowState(repo).prs
+  } catch (e) {
+    console.error(`board-unmatched: 연결 기록을 읽지 못해 제외한 PR 을 확인하지 못했다: ${(e as Error).message.replace(/\s+/g, " ")}`)
+    return {}
+  }
+}
+const isIgnored = (links: FollowState["prs"], id: string, pr: string): boolean => links[id]?.[pr]?.state === "ignored"
+
 // 보드 쓰기가 성공한 뒤에만 호출한다. 기존 notified 는 덮지 않는다.
 export function recordUnmatched(repo: string, item: Record<string, unknown>, steps: BoardStep[], pr: string): string | null {
   if (!unmatchedMerge(item, steps, pr, eventReferences(steps))) return null
   const saved = access(repo, true, (data) => {
     const id = String(item.id)
+    if (isIgnored(followLinks(repo), id, pr)) return false
     if (!Object.hasOwn(data.items, id)) Object.defineProperty(data.items, id, { value: Object.create(null), enumerable: true, configurable: true })
     const records = data.items[id]
     records[pr] ??= { at: new Date().toISOString(), notified: null }
@@ -64,15 +79,27 @@ export function recordUnmatched(repo: string, item: Record<string, unknown>, ste
   return saved ? unmatchedLine(String(item.id), pr) : null
 }
 
+// 연결 기록을 ignored 로 바꾼 뒤에 부른다. 그 항목의 다른 PR 기록은 남긴다
+export function clearUnmatched(repo: string, id: string, pr: string): void {
+  if (!existsSync(fileOf(repo))) return
+  access(repo, true, (data) => {
+    const records = data.items[id]
+    if (!records) return
+    delete records[pr]
+    if (Object.keys(records).length === 0) delete data.items[id]
+  })
+}
+
 // 목록은 잠금 밖에서 얻는다. 조회 실패한 항목(undefined)은 기록을 보존하고 없는 항목(null)은 지운다.
 export function pruneUnmatched(repo: string, rows: Map<string, BoardStep[] | null | undefined>): void {
   if (!existsSync(fileOf(repo))) return
   access(repo, true, (data) => {
+    const links = followLinks(repo)
     for (const [id, records] of Object.entries(data.items)) {
       if (!rows.has(id)) continue
       const steps = rows.get(id)
       if (steps === undefined) continue
-      for (const pr of Object.keys(records)) if (steps === null || unmatchedResolved(steps, pr)) delete records[pr]
+      for (const pr of Object.keys(records)) if (steps === null || isIgnored(links, id, pr) || unmatchedResolved(steps, pr)) delete records[pr]
       if (Object.keys(records).length === 0) delete data.items[id]
     }
   })

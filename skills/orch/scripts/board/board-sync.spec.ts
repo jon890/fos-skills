@@ -8,6 +8,10 @@ import { basename, join } from "node:path"
 import { test } from "node:test"
 import { tmp, board, states, setStates, run, sync, load, step, worker, git, gitRepo } from "../../tests/helpers/board-sync-world.ts"
 import type { Json } from "../../tests/helpers/board-sync-world.ts"
+import { setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
+import { recordUnmatched, unmatchedRecords } from "../lib/board/board-unmatched.ts"
+import { withRun } from "../lib/proc.ts"
+import { repoRunner } from "../../tests/helpers/repo-git.ts"
 
 test("PR 없는 보고 단계는 담당 worker 의 완료를 받으면 끝난다", async () => {
   mkdirSync(join(tmp, "report"))
@@ -786,4 +790,17 @@ test("시각 wait 는 첫 단계가 아니어도 지난 줄만 끝내고, 표시
     const marked = rows.filter((row) => typeof row === "object" && row.done === true).map((row) => (row as Json).text)
     assert.deepEqual(marked, status === "done" ? [] : [details[2]])
   }
+})
+
+test("항목에서 제외한 PR 의 머지는 못 맞춘 머지로 알리지 않고, 남아 있던 기록은 정리하며 다른 PR 의 기록은 남긴다", async () => {
+  states["7"] = "MERGED"
+  const steps = [{ number: 1, done: false, text: "1. 수동 확인" }]
+  withRun(repoRunner, () => {
+    for (const pr of ["6", "8"]) assert.ok(recordUnmatched(tmp, { id: "a" }, steps, pr))
+    for (const pr of ["6", "7"]) updateFollowState(tmp, (state) => setRecord(state, "a", pr, { state: "ignored", mergedAt: "", stages: [], notified: null }))
+  })
+  const r = await sync([{ id: "a", status: "doing", pr: "7", details: ["1. 수동 확인"] }])
+  assert.equal(r.code, 0, r.result.stderr)
+  assert.doesNotMatch(r.result.stdout, /BOARD-UNMATCHED/)
+  assert.deepEqual(Object.keys(withRun(repoRunner, () => unmatchedRecords(tmp)).a), ["8"])
 })

@@ -4,6 +4,7 @@
 // 새 알림을 만들면 여기에 한 줄을 더한다(tests/structure/docs-contract.spec.ts 가 빠진 이름을 찾는다).
 import { followStageLine } from "../../core/feature-stages.ts"
 import { modelItemId } from "../../core/model-names.ts"
+import { unmatchedNext } from "./board.ts"
 import { nextAction } from "./next.ts"
 import type { NextRule } from "./next.ts"
 import { LOCAL_WORK } from "./queue.ts"
@@ -128,7 +129,8 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^WAIT-EVENT-ERROR /, "설정 `board.wait_events` 나 그 명령을 고친다"],
   [/^STEP-CHECK-(?:REFUSED|FAIL) /, "이유를 고친 뒤 `orch board check` 로 다시 붙인다"],
   [/^FOLLOWUP-READY /, "배포된 환경에서 적힌 대로 확인하고 결과를 PR 이나 업무에 남긴 뒤 `orch followup done <PR> --note <결과>`. 실패하면 열어 두고 고칠 일을 새 worker 에게 맡긴다"],
-  [/^BOARD-UNMATCHED /, "`orch board show <항목>` 으로 이 머지가 끝낸 단계를 찾아 맞춘다"],
+  [/^BOARD-UNMATCHED (\S+) PR #(\d+)/, (m) => unmatchedNext(m[1], m[2])],
+  [/^BOARD-UNMATCHED /, "`orch board show <항목>` 으로 이 머지가 끝낸 단계를 찾아 맞춘다. 이 알림에서 항목이나 PR 번호를 읽지 못해 관계없는 PR 을 빼는 명령은 내지 못했다"],
   // 띄우기 대기와 컴퓨터
   [/^LAUNCH-WAIT-FAILED /, "본문의 이유를 고친다. NEXT 줄이 있으면 그 명령을, 없으면 `orch worker launch` 를 부른다"],
   [/^HEAVY-SLOT-HELD /, "명령줄과 PID 로 어느 worker 의 검사인지 찾아 끝났는지 묻는다. 끊을지는 사용자에게 묻는다"],
