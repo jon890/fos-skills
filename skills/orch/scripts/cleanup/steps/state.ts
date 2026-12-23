@@ -38,7 +38,6 @@ import { pidFileAlive } from "../../lib/process.ts"
 import { closedPr, RETENTION_DAY_MS, lsofOpenedBy, oldFiles, queueLogCandidates, trashRetainedFile } from "../../lib/queue/queue-logs.ts"
 import { hasUnlinked, sameEvents } from "../../core/verification.ts"
 import { readVerification, verificationDir, verificationFile, withVerificationLock } from "../../lib/verification/store.ts"
-// 독립 검증 기록(lib/verification/store.ts). 파일에 든 PR 이 모두 MERGED 로 확인되고 기한이 지난 것만 옮긴다.
 import { isFinished } from "../../lib/worker/worker-state.ts"
 import { migrateLegacyNotices } from "../legacy-notices.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
