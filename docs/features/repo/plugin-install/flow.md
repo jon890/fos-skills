@@ -40,13 +40,6 @@ flowchart TD
 
 `skills` 배열에서 빠진 스킬은 저장소의 매니페스트 테스트도 찾아낸다.
 
-### 두 번 보이는 스킬
-
-`content-preview` 와 `korean-check` 의 원본은 `export-only-skills/` 에 있다.
-이 플러그인도 두 스킬을 등록한다([ADR-034](../../../adr/034-export-only-skills-registered.md)).
-팀 플러그인도 설치했으면 `content-preview`, `korean-check`, `browser` 가 접두사만 다르게 두 번 보인다.
-스킬 파일은 이 플러그인의 설치 캐시에도 있어 경로로 직접 읽고 실행할 수 있다.
-
 ## 갱신
 
 머지마다 workflow 가 플러그인 버전을 올린다. 설치한 쪽은 그 버전을 받는다.
