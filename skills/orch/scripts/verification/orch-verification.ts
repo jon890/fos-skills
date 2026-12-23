@@ -16,7 +16,7 @@
 import { randomUUID } from "node:crypto"
 import { parseArgs } from "node:util"
 import type { ParseArgsOptionsConfig } from "node:util"
-import { isCommit, refuseCancel, refuseRequest, refuseResult, callerRole, requestEvents, VERIFICATION_COMMANDS, verificationNext, verificationState } from "../core/verification.ts"
+import { isCommit, refuseCancel, refuseRequest, refuseResult, callerRole, requestEvents, VERIFICATION_COMMANDS, verificationNext, verificationState, lastPull } from "../core/verification.ts"
 import type { Assignee, Refusal, VerificationActor, VerificationCaller, VerificationEvent, VerificationState } from "../core/verification.ts"
 import { expandArgs } from "../lib/args.ts"
 import { git, mainCheckout, repoArgProblem } from "../lib/git.ts"
@@ -27,9 +27,9 @@ import { withNext } from "../lib/help/next.ts"
 import { VERIFICATION_HELP } from "../lib/help/verification.ts"
 import { oneLine } from "../lib/output.ts"
 import { shQuote } from "../lib/py.ts"
-import { processes, repoQueues } from "../lib/queue/queue-process.ts"
-import { readTurns } from "../lib/queue/queue-turn.ts"
 import { readAssignee, readCaller } from "../lib/verification/caller.ts"
+import { oldQueueWarnings } from "../lib/verification/old-queue.ts"
+import { pullState } from "../lib/verification/register.ts"
 import { branchOfPull, linkVerification, registerVerification, verificationRecords, withVerificationLock } from "../lib/verification/store.ts"
 
 const TARGET_OPTIONS = { branch: { type: "string" }, repo: { type: "string" }, help: { type: "boolean" } } as const
@@ -89,10 +89,8 @@ function requestTarget(repo: string, pr: number | null, branch: string): Target 
 const recordTarget = (repo: string, pr: number | null, branch: string): Target =>
   pr === null ? branchTarget(branch) : { branch: branchOfPull(repo, pr) ?? lookUpPull(repo, pr).branch, pr, arg: String(pr) }
 
-// --branch 로 부른 결과, 취소, 조회가 볼 PR. 그 브랜치에서 마지막으로 검증을 적은 PR 이고, 아직 연결하지 않았으면 null 이다
-function pullOf(target: Target, events: readonly VerificationEvent[]): number | null {
-  return target.pr ?? events.findLast((event) => "round" in event)?.pr ?? null
-}
+// --branch 로 부른 결과, 취소, 조회가 볼 PR
+const pullOf = (target: Target, events: readonly VerificationEvent[]): number | null => target.pr ?? lastPull(events)
 
 async function callerOf({ repo, target, again }: Call): Promise<VerificationCaller> {
   const read = await readCaller(repo, target.branch)
@@ -124,24 +122,6 @@ function assigneeOf({ repo, target, values }: Call, caller: VerificationCaller):
 const newEvent = (caller: VerificationCaller, events: readonly VerificationEvent[]) => ({ id: randomUUID(), at: new Date().toISOString(), by: actorOf(caller, events) })
 const say = (line: string, next: string | null = null): void => console.log(withNext(oneLine(line), next))
 
-// 새 판정을 모르는 옛 큐가 이 PR 을 갖고 있으면 알린다. 그 큐는 보류를 보지 않고 머지한다
-// 브랜치로 등록했으면 이미 열린 PR 에 연결해 번호를 얻는다. PR 을 조회하지 못하면 옛 큐를 모두 알린다
-function warnOldQueue(repo: string, branch: string, registered: number | null): void {
-  const turns = readTurns(repo, () => true).filter((turn) => turn.verification !== 1)
-  if (turns.length === 0) return
-  const linked = registered === null ? linkVerification(repo, branch) : null
-  const pr = linked?.ok ? pullOf(branchTarget(branch), linked.events ?? []) : registered
-  if (pr === null && linked?.ok !== false) return
-  const old = turns.filter((turn) => pr === null || turn.prs.includes(pr))
-  if (old.length === 0) return
-  const listed = processes()
-  const running = listed && new Set(repoQueues(listed, repo).map((proc) => proc.pid))
-  for (const { pid } of old) {
-    if (running && !running.has(pid)) continue
-    say(`VERIFICATION-OLD-QUEUE ${pr ?? branch} 등록은 했지만 옛 버전의 머지 큐(pid ${pid})가 이 PR 을 검증 없이 머지할 수 있다`, `\`orch queue stop --pid ${pid}\` 로 멈추고 다시 건다`)
-  }
-}
-
 async function request(call: Call): Promise<number> {
   const { repo, target, values } = call
   const reason = text(values, "reason")
@@ -154,10 +134,7 @@ async function request(call: Call): Promise<number> {
   let done = { pr: target.pr, state: verificationState([], null), opened: false }
   registerVerification(repo, target.branch, {
     pr: target.pr,
-    prState: (pr) => {
-      const got = github().pulls.viewJson(pr, "state", { cwd: repo, cache: false })
-      return got.ok && typeof got.value.state === "string" ? got.value.state : null
-    },
+    prState: (pr) => pullState(repo, pr),
     add(events, pr) {
       reject(refuseRequest(callerRole(events, pr, caller), assigns, target.arg))
       const added = requestEvents(events, pr, {
@@ -178,7 +155,7 @@ async function request(call: Call): Promise<number> {
     `VERIFICATION-REQUESTED ${target.arg} ${done.opened ? "새 검증을 열었다" : "진행 중인 검증에 묶었다"}. 통과할 때까지 머지하지 않는다. ${describe(done.state)}`,
     verificationNext(done.state, target.arg),
   )
-  warnOldQueue(repo, target.branch, done.pr)
+  for (const warning of oldQueueWarnings(repo, target.branch, done.pr)) say(warning.text, warning.next)
   return 0
 }
 

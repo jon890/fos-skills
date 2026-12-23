@@ -102,6 +102,8 @@ function buildSchema(z: typeof Z) {
         hold: z.unknown().optional(),
         draft: text.optional(),
         ready_when: text.optional(),
+        // 독립 검증이 필요한 이유. 있으면 띄울 때 검증을 등록하고 통과할 때까지 머지하지 않는다
+        verification: text.optional(),
       })
       .optional(),
     // 모델 비교 실험의 이름과 후보. 줄 형식 `experiment:` 줄(lib/spec/spec.ts 의 experimentOf)과 같은 값이다.
@@ -174,6 +176,9 @@ function kindProblems(meta: SpecFrontmatter): Problem[] {
   }
   if (meta.merge?.ready_when !== undefined && meta.merge.draft === undefined) {
     found.push({ path: ["merge", "ready_when"], message: "`merge.ready_when` 은 `merge.draft` 가 있을 때만 적는다" })
+  }
+  if (meta.merge?.verification !== undefined && meta.kind !== "work" && meta.kind !== "pr") {
+    found.push({ path: ["merge", "verification"], message: "독립 검증이 필요한 이유(`merge.verification`)는 work 와 pr 지시서에만 적는다" })
   }
   if (meta.permissions.includes("pr-ready") && meta.merge?.ready_when === undefined) {
     found.push({ path: ["permissions", meta.permissions.indexOf("pr-ready")], message: "`pr-ready` 는 `merge.ready_when` 이 있을 때만 적는다" })

@@ -1,8 +1,20 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { assign, cancel, fail, merge, pass, request, stopped } from "../../tests/fixtures/verification-events.ts"
-import { hasVerification, linkEvents, parseVerification, receiveEvents, renderVerification, sameEvents, verificationHold, verificationState, verifiedCommit } from "./verification.ts"
-import type { BranchPull, VerificationEvent } from "./verification.ts"
+import {
+  assignEvents,
+  hasVerification,
+  linkEvents,
+  parseVerification,
+  receiveEvents,
+  registerEvents,
+  renderVerification,
+  sameEvents,
+  verificationHold,
+  verificationState,
+  verifiedCommit,
+} from "./verification.ts"
+import type { BranchPull, RegisterSource, VerificationEvent } from "./verification.ts"
 
 const V = "a".repeat(40)
 const status = (...events: VerificationEvent[]) => verificationState(events, 1).status
@@ -170,5 +182,114 @@ describe("기록 해석", () => {
     assert.equal(sameEvents(events, [...events]), true)
     assert.equal(sameEvents(events, [...events, assign(1)]), false)
     assert.equal(sameEvents(events, [{ ...events[0], pr: 1 }]), false)
+  })
+})
+
+// 상태마다 그 상태를 만드는 사건
+const STATES: Record<string, VerificationEvent[]> = {
+  waiting: [request(1)],
+  running,
+  passed: [...running, pass(1, V)],
+  failed: [...running, fail(1, V)],
+  stopped: [...running, stopped(1)],
+  cancelled: [...running, cancel(1)],
+}
+let made = 0
+const stampOf = () => ({ at: "2026-12-03T00:00:00.000Z", newId: () => `new-${(made += 1)}` })
+const workerOf = (dispatch: string) => ({ kind: "worker" as const, dispatch, terminal: null })
+const register = (events: VerificationEvent[], source: RegisterSource, key: string, dispatch: string | null = null) => [
+  ...events,
+  ...registerEvents(events, 1, { source, key, reason: "이유", assignee: dispatch === null ? null : workerOf(dispatch), ...stampOf() }),
+]
+
+describe("출처마다 다른 등록", () => {
+  // 새 검증이 열리면 opened 다. 그 밖에는 있던 검증에 묶여 상태가 그대로다
+  const result = (before: VerificationEvent[], after: VerificationEvent[]) => {
+    const [was, now] = [verificationState(before, 1), verificationState(after, 1)]
+    return was.round === now.round ? (after.length === before.length ? "ignored" : now.status) : `opened ${now.status}`
+  }
+  const table: [RegisterSource, Record<string, string>][] = [
+    ["spec", { waiting: "waiting", running: "running", passed: "passed", failed: "failed", stopped: "stopped", cancelled: "opened waiting" }],
+    ["ready", { waiting: "waiting", running: "running", passed: "passed", failed: "failed", stopped: "stopped", cancelled: "opened waiting" }],
+    ["verify-spec", { waiting: "waiting", running: "running", passed: "opened waiting", failed: "opened waiting", stopped: "opened waiting", cancelled: "opened waiting" }],
+  ]
+  for (const [source, expected] of table) {
+    for (const [state, want] of Object.entries(expected)) {
+      test(`${source}: ${state} 에 등록하면 ${want} 이다`, () => assert.equal(result(STATES[state], register(STATES[state], source, "새 키")), want))
+    }
+    test(`${source}: 기록이 없으면 대기로 시작한다`, () => assert.equal(verificationState(register([], source, "키"), 1).status, "waiting"))
+  }
+
+  test("검증 지시서는 진행 중인 검증에 묶이며 담당자를 바꾼다", () => {
+    const state = verificationState(register(running, "verify-spec", "K", "ctx_b"), 1)
+    assert.deepEqual([state.status, state.round, state.assignee], ["running", "r1", workerOf("ctx_b")])
+  })
+
+  test("같은 지시서 칸은 취소한 뒤에도 다시 등록되지 않고, 다른 PR 에서는 등록된다", () => {
+    const asked = register([], "spec", "/a.md")
+    const cancelled = [...asked, cancel(1, verificationState(asked, 1).round!)]
+    assert.equal(result(cancelled, register(cancelled, "spec", "/a.md")), "ignored")
+    assert.equal(result(cancelled, register(cancelled, "spec", "/b.md")), "opened waiting")
+    const next = registerEvents(cancelled, 2, { source: "spec", key: "/a.md", reason: "이유", assignee: null, ...stampOf() })
+    assert.equal(verificationState([...cancelled, ...next], 2).status, "waiting")
+  })
+
+  test("같은 준비됨을 다시 실행하면 사건이 늘지 않고, 취소한 뒤에는 새 검증이다", () => {
+    const asked = register([], "ready", "ctx_impl")
+    assert.equal(result(asked, register(asked, "ready", "ctx_impl")), "ignored")
+    const cancelled = [...asked, cancel(1, verificationState(asked, 1).round!)]
+    assert.equal(result(cancelled, register(cancelled, "ready", "ctx_impl")), "opened waiting")
+  })
+
+  test("같은 등록 번호의 검증 지시서는 검증이 끝난 뒤에도, 다른 PR 에서도 다시 등록되지 않는다", () => {
+    const asked = register([], "verify-spec", "K", "ctx_b")
+    const done = [...asked, pass(1, V, verificationState(asked, 1).round!)]
+    assert.equal(result(done, register(done, "verify-spec", "K", "ctx_b")), "ignored")
+    assert.deepEqual(registerEvents(done, 2, { source: "verify-spec", key: "K", reason: "이유", assignee: null, ...stampOf() }), [])
+  })
+
+  test("등록 번호가 없는 옛 기록은 담당자로 적힌 dispatch 를 등록된 것으로 본다", () => {
+    assert.equal(result(STATES.passed, register(STATES.passed, "verify-spec", "ctx_a", "ctx_a")), "ignored")
+    assert.equal(result(STATES.passed, register(STATES.passed, "verify-spec", "ctx_a", "ctx_new")), "ignored", "이어하기한 worker")
+  })
+})
+
+describe("담당자 교체", () => {
+  const move = (events: VerificationEvent[], dispatch: string, ended = false) => [...events, ...assignEvents(events, 1, { assignee: workerOf(dispatch), ended, ...stampOf() })]
+
+  test("대기와 진행이면 담당자만 바뀐다", () => {
+    for (const state of ["waiting", "running"]) {
+      const got = verificationState(move(STATES[state], "ctx_b"), 1)
+      assert.deepEqual([got.status, got.round, got.assignee], ["running", "r1", workerOf("ctx_b")], state)
+    }
+  })
+
+  test("중단이면 앞 요청의 출처와 키를 이어 새 검증을 연다", () => {
+    const events = move(STATES.stopped, "ctx_b")
+    const got = verificationState(events, 1)
+    assert.equal(got.status, "running")
+    assert.notEqual(got.round, "r1")
+    assert.deepEqual(
+      events.filter((event) => event.type === "request").map((event) => [event.source, event.key, event.reason]),
+      [
+        ["coordinator", "k", "위험한 변경"],
+        ["coordinator", "k", "위험한 변경"],
+      ],
+    )
+  })
+
+  test("통과, 실패, 취소와 기록 없음이면 바꾸지 않는다", () => {
+    for (const state of ["passed", "failed", "cancelled"]) assert.equal(move(STATES[state], "ctx_b").length, STATES[state].length, state)
+    assert.deepEqual(move([], "ctx_b"), [])
+  })
+
+  test("이미 담당인 dispatch 를 다시 적지 않고, 끝난 dispatch 에 다시 맡긴 것만 표시를 붙여 적는다", () => {
+    assert.equal(move(running, "ctx_a").length, running.length)
+    assert.equal(move(STATES.stopped, "ctx_a").length, STATES.stopped.length)
+    const again = move(running, "ctx_a", true)
+    assert.deepEqual(again.at(-1), { ...again.at(-1), type: "assign", ended: true })
+    assert.equal(move(again, "ctx_a", true).length, again.length)
+    assert.equal(verificationState(move(STATES.stopped, "ctx_a", true), 1).status, "running")
+    assert.equal(parseVerification(renderVerification("feat/x", again), "feat/x").ok, true)
   })
 })

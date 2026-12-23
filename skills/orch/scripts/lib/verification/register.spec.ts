@@ -1,0 +1,161 @@
+// 등록과 담당자 교체가 저장된 기록에 남는 것을 본다. 상태마다 붙는 사건은 core/verification.spec.ts 가 본다.
+import assert from "node:assert/strict"
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { describe, test } from "node:test"
+import type { TestContext } from "node:test"
+import { tempDir } from "../../../../../modules/testkit/temp.ts"
+import { emptyMemoryState, MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
+import { assign, merge, pass, putRecord, recordEvents, recordFile, request, stopped } from "../../../tests/fixtures/verification-events.ts"
+import { verifySpec } from "../../../tests/fixtures/verification-specs.ts"
+import { verificationState } from "../../core/verification.ts"
+import type { VerificationEvent } from "../../core/verification.ts"
+import type { PrFacts } from "../github/port.ts"
+import { withGitHub } from "../github/port.ts"
+import { withRun } from "../proc.ts"
+import { assignRegistered, moveAssignee, registerFrom, verifyTarget } from "./register.ts"
+
+const BRANCH = "feat/x"
+const B = { dispatch: "ctx_b", terminal: "term_b" }
+
+function world(t: TestContext, prs: Record<string, PrFacts> = {}) {
+  const repo = tempDir("verification-register-", t)
+  const orch = join(repo, ".orch")
+  mkdirSync(orch)
+  const github = new MemoryGitHub(emptyMemoryState())
+  for (const [number, over] of Object.entries(prs)) github.state.prs[number] = { headRefName: BRANCH, state: "OPEN", closedAt: null, isCrossRepository: false, ...over }
+  return {
+    repo,
+    orch,
+    github,
+    put: (...events: VerificationEvent[]) => putRecord(orch, BRANCH, events),
+    events: () => recordEvents(orch, BRANCH),
+    state: (pr: number | null) => verificationState(recordEvents(orch, BRANCH), pr),
+    run: <T>(action: () => T): T =>
+      withGitHub(github, () =>
+        withRun(
+          () => ({ code: 128, stdout: "", stderr: "", timedOut: false }),
+          () => action(),
+        ),
+      ),
+  }
+}
+
+describe("등록", () => {
+  test("PR 번호를 알면 그 PR 에, 브랜치만 알면 PR 없이 적는다", (t) => {
+    const w = world(t)
+    w.run(() => registerFrom(w.repo, { branch: BRANCH, pr: null }, { source: "spec", key: "/a.md", reason: "위험하다" }))
+    assert.equal(w.state(null).status, "waiting")
+    const other = world(t)
+    other.run(() => registerFrom(other.repo, { branch: BRANCH, pr: 7 }, { source: "verify-spec", key: "K", reason: "띄웠다", assignee: B }))
+    assert.deepEqual(other.state(7).assignee, { kind: "worker", ...B })
+  })
+
+  test("기록이 깨졌으면 던지고 파일을 고치지 않는다", (t) => {
+    const w = world(t)
+    writeFileSync(w.put(), "{")
+    assert.throws(() => w.run(() => registerFrom(w.repo, { branch: BRANCH, pr: 7 }, { source: "spec", key: "/a.md", reason: "위험하다" })), /깨졌다/)
+  })
+
+  test("이미 머지된 PR 이면 등록하지 않고 오류도 내지 않는다", (t) => {
+    const w = world(t)
+    w.put(merge(7, "done"))
+    w.run(() => registerFrom(w.repo, { branch: BRANCH, pr: 7 }, { source: "spec", key: "/a.md", reason: "위험하다" }))
+    assert.equal(w.events().length, 1)
+  })
+
+  test("이미 등록한 검증 지시서는 GitHub 를 읽지 못해도 성공한다", (t) => {
+    const w = world(t)
+    const input = { source: "verify-spec" as const, key: "K", reason: "띄웠다" }
+    w.run(() => registerFrom(w.repo, { branch: BRANCH, pr: null }, input))
+    const before = w.events()
+    w.github.failNext("pulls.list", { kind: "timeout" })
+    w.run(() => registerFrom(w.repo, { branch: BRANCH, pr: null }, input))
+    assert.deepEqual(w.events(), before)
+  })
+
+  test("같은 등록을 되풀이해도 기록이 그대로다", (t) => {
+    const w = world(t)
+    const again = () => w.run(() => registerFrom(w.repo, { branch: BRANCH, pr: 7 }, { source: "verify-spec", key: "K", reason: "띄웠다" }))
+    again()
+    const before = w.events()
+    again()
+    assert.deepEqual(w.events(), before)
+  })
+})
+
+describe("검증 지시서의 대상", () => {
+  const spec = (line: string) => verifySpec(line)
+
+  test("PR 이 적혀 있으면 그 PR 의 브랜치를, target 만 있으면 그 브랜치를 낸다", (t) => {
+    const w = world(t, { "7": {} })
+    assert.deepEqual(
+      w.run(() => verifyTarget(w.repo, spec("pr: 7"))),
+      { branch: BRANCH, pr: 7 },
+    )
+    assert.deepEqual(
+      w.run(() => verifyTarget(w.repo, spec("target: feat/y"))),
+      { branch: "feat/y", pr: null },
+    )
+  })
+
+  test("닫혔거나 머지된 PR 은 막을 머지가 없어 대상이 없다", (t) => {
+    const w = world(t, { "7": { state: "MERGED" }, "8": { state: "CLOSED" } })
+    for (const pr of [7, 8]) {
+      assert.equal(
+        w.run(() => verifyTarget(w.repo, spec(`pr: ${pr}`))),
+        null,
+      )
+    }
+  })
+
+  test("대상 줄이 없는 옛 검증 지시서는 대상이 없고, PR 을 읽지 못하면 던진다", (t) => {
+    const w = world(t)
+    assert.equal(
+      w.run(() => verifyTarget(w.repo, "# 검증\n\nworker 역할: 검증\n")),
+      null,
+    )
+    assert.throws(() => w.run(() => verifyTarget(w.repo, spec("pr: 7"))), /PR 7 의 브랜치/)
+  })
+})
+
+describe("담당자", () => {
+  test("등록 번호로 연 검증에만 담당자를 적는다", (t) => {
+    const w = world(t)
+    w.run(() => registerFrom(w.repo, { branch: BRANCH, pr: 7 }, { source: "verify-spec", key: "K", reason: "띄웠다" }))
+    w.run(() => assignRegistered(w.repo, BRANCH, "다른 번호", B))
+    assert.equal(w.state(7).status, "waiting")
+    w.run(() => assignRegistered(w.repo, BRANCH, "K", B))
+    assert.equal(w.state(7).assignee?.kind === "worker" && w.state(7).assignee.dispatch, "ctx_b")
+  })
+
+  test("옛 dispatch 가 맡은 검증만 새 dispatch 로 바뀐다", (t) => {
+    const w = world(t)
+    w.put(request(1), assign(1), request(2, "r2"), assign(2, "r2", "ctx_other"))
+    w.run(() => moveAssignee(w.repo, "ctx_a", B))
+    const dispatches = [1, 2].map((pr) => {
+      const { assignee } = w.state(pr)
+      return assignee?.kind === "worker" ? assignee.dispatch : null
+    })
+    assert.deepEqual(dispatches, ["ctx_b", "ctx_other"])
+  })
+
+  test("맡은 검증이 없거나 통과했거나 PR 이 머지됐으면 기록을 쓰지 않는다", (t) => {
+    for (const events of [[request(1)], [request(1), assign(1), pass(1, "a".repeat(40))], [request(1), assign(1), stopped(1), merge(1, "done")]]) {
+      const w = world(t)
+      w.put(...events)
+      w.run(() => moveAssignee(w.repo, "ctx_a", B))
+      assert.equal(w.events().length, events.length)
+      assert.equal(readdirSync(join(w.orch, "state", "verifications")).length, 1)
+    }
+  })
+
+  test("깨진 다른 기록이 있어도 담당자를 바꾸고, 읽지 못한 것은 오류로 알린다", (t) => {
+    const w = world(t)
+    w.put(request(1), assign(1))
+    writeFileSync(recordFile(w.orch, "feat/broken"), "{")
+    assert.throws(() => w.run(() => moveAssignee(w.repo, "ctx_a", B)), /깨졌다/)
+    const { assignee } = w.state(1)
+    assert.equal(assignee?.kind === "worker" && assignee.dispatch, "ctx_b")
+  })
+})

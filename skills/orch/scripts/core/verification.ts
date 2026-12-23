@@ -18,7 +18,8 @@ type Common = { id: string; at: string; pr: number | null; by?: VerificationActo
 type Round = Common & { round: string }
 export type VerificationEvent =
   | (Round & { type: "request"; source: string; key: string; reason: string })
-  | (Round & { type: "assign"; assignee: Assignee })
+  // ended 는 Orca 에서 이미 끝난 dispatch 의 터미널에 다시 맡긴 것이다. 그 dispatch 가 끝나 있다고 중단으로 보지 않는다
+  | (Round & { type: "assign"; assignee: Assignee; ended?: true })
   | (Round & { type: "result"; commit: string; verdict: "pass" | "fail"; required: "all" | "missing"; blocking: "none" | "found"; evidence: string })
   | (Round & { type: "stopped"; assignee: Assignee; reason: string })
   | (Round & { type: "cancel"; cause: "wrong" | "unneeded"; reason: string; run: string })
@@ -93,7 +94,7 @@ export function renderVerification(branch: string, events: readonly Verification
   return `${JSON.stringify({ version: VERIFICATION_VERSION, branch, events }, null, 2)}\n`
 }
 
-const sameAssignee = (a: Assignee, b: Assignee | null): boolean => (a.kind === "worker" ? b?.kind === "worker" && a.dispatch === b.dispatch : b?.kind === "agent" && a.run === b.run)
+export const sameAssignee = (a: Assignee, b: Assignee | null): boolean => (a.kind === "worker" ? b?.kind === "worker" && a.dispatch === b.dispatch : b?.kind === "agent" && a.run === b.run)
 
 export const isPass = (event: { verdict: string; required: string; blocking: string }): boolean => event.verdict === "pass" && event.required === "all" && event.blocking === "none"
 
@@ -141,6 +142,9 @@ function replay(events: readonly VerificationEvent[], pr: number | null): { stat
 
 // PR 번호에 아직 연결하지 않은 사건이 있는가. 어느 PR 의 검증인지 몰라 그 브랜치의 PR 을 막는다
 export const hasUnlinked = (events: readonly VerificationEvent[]): boolean => events.some((event) => event.pr === null)
+
+// 그 브랜치에서 마지막으로 검증을 적은 PR. 아직 연결하지 않았으면 null 이다
+export const lastPull = (events: readonly VerificationEvent[]): number | null => events.findLast((event) => "round" in event)?.pr ?? null
 
 // 그 브랜치를 head 로 둔 PR 하나. closedAt 은 머지됐거나 닫힌 시각이고 열려 있으면 null 이다
 export type BranchPull = { number: number; open: boolean; closedAt: string | null; fork: boolean }
@@ -291,6 +295,61 @@ export function requestEvents(events: readonly VerificationEvent[], pr: number |
   const added: VerificationEvent[] = [{ id: newId(), at, type: "request", pr, round, source, key, reason, by }]
   if (assignee && !(open && sameAssignee(assignee, state.assignee))) added.push({ id: newId(), at, type: "assign", pr, round, assignee, by })
   return added
+}
+
+// 명령이 아닌 등록의 출처: 지시서의 merge.verification 칸, 준비됨의 needed, 검증 지시서 띄우기
+export type RegisterSource = "spec" | "ready" | "verify-spec"
+export type RegisterInput = Omit<RequestInput, "source" | "by"> & { source: RegisterSource; by?: VerificationActor }
+
+const isOpen = (state: VerificationState): boolean => state.status === "waiting" || state.status === "running"
+type RequestEvent = VerificationEvent & { type: "request" }
+export const requestsOf = (events: readonly VerificationEvent[], source: string, key: string): RequestEvent[] =>
+  events.filter((event): event is RequestEvent => event.type === "request" && event.source === source && event.key === key)
+
+// 검증 지시서의 등록 번호나 그 worker 가 이미 적혀 있는가. 등록 번호가 없는 옛 띄우기 기록은 dispatch 가 번호를 대신한다
+export const verifySpecRegistered = (events: readonly VerificationEvent[], key: string, dispatch: string): boolean =>
+  requestsOf(events, "verify-spec", key).length > 0 || events.some((event) => event.type === "assign" && event.assignee.kind === "worker" && [key, dispatch].includes(event.assignee.dispatch))
+
+// 출처마다 다른 등록 규칙(설계의 "등록이 새 검증이 되는 조건"). 이미 등록한 것이면 빈 목록이다.
+// 지시서 칸과 준비됨은 끝난 검증에도 묶는다. 결과를 바꾸지 않으므로 통과는 통과로, 실패는 실패로 남는다. 취소한 뒤에만 새 검증을 연다.
+// 검증 지시서를 띄운 것은 다시 검증하려는 것이라 끝난 검증 뒤에는 늘 새로 연다. 대기열이나 루프가 같은 등록을 되풀이하는 것은 키로 막는다
+export function registerEvents(events: readonly VerificationEvent[], pr: number | null, input: RegisterInput): VerificationEvent[] {
+  const { source, key, reason, by, assignee, at, newId } = input
+  const state = verificationState(events, pr)
+  if (source === "verify-spec" && verifySpecRegistered(events, key, assignee?.kind === "worker" ? assignee.dispatch : key)) return []
+  const same = requestsOf(events, source, key).filter((event) => event.pr === pr)
+  if (source === "ready" ? same.some((event) => event.round === state.round && state.status !== "cancelled") : same.length > 0) return []
+  const joins = source === "verify-spec" ? isOpen(state) : state.status !== "cancelled"
+  const round = joins && state.round !== null ? state.round : newId()
+  const common = { at, pr, round, ...(by ? { by } : {}) }
+  const added: VerificationEvent[] = [{ id: newId(), ...common, type: "request", source, key, reason }]
+  if (assignee) added.push({ id: newId(), ...common, type: "assign", assignee })
+  return added
+}
+
+export type AssignInput = { assignee: Assignee; ended?: boolean; at: string; newId: () => string }
+
+// 담당 dispatch 가 바뀌었을 때 붙일 사건(설계의 "담당자가 바뀌는 경로"). 대기와 진행이면 담당자만 적고, 중단이면 앞 요청을 이어 새 검증을 연다.
+// 통과, 실패, 취소면 바꾸지 않는다. 바꿀 것이 없으면 빈 목록이다
+export function assignEvents(events: readonly VerificationEvent[], pr: number | null, input: AssignInput): VerificationEvent[] {
+  const { assignee, at, newId } = input
+  const state = verificationState(events, pr)
+  const ended = input.ended ? { ended: true as const } : {}
+  const current = events.findLast((event) => event.type === "assign" && event.pr === pr && event.round === state.round)
+  const known = sameAssignee(assignee, state.assignee)
+  if (isOpen(state)) {
+    if (known && (!input.ended || (current?.type === "assign" && current.ended))) return []
+    return [{ id: newId(), at, pr, round: state.round!, type: "assign", assignee, ...ended }]
+  }
+  // 중단된 담당자를 다시 적는 것은 그 터미널에 다시 맡겼을 때뿐이다. 아니면 중단과 새 검증이 되풀이된다
+  if (state.status !== "stopped" || (known && !input.ended)) return []
+  const asked = events.findLast((event): event is RequestEvent => event.type === "request" && event.pr === pr && event.round === state.round)
+  if (!asked) return []
+  const round = newId()
+  return [
+    { id: newId(), at, pr, round, type: "request", source: asked.source, key: asked.key, reason: asked.reason },
+    { id: newId(), at, pr, round, type: "assign", assignee, ...ended },
+  ]
 }
 
 export type VerificationHold = { code: string; text: string; next: string }
