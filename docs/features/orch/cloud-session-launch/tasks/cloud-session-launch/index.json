@@ -1,0 +1,82 @@
+{
+  "name": "cloud-session-launch",
+  "description": "맥에서 기다리는 표시한 작업을 Claude 클라우드 세션에서 시작하고 추적",
+  "pr_scope": "표시한 대기 작업을 클라우드 세션에서 시작하고 PR 과 멈춤을 추적한다.",
+  "deferred": [],
+  "size_exception": "스펙의 결정으로 시작과 추적을 나누지 않는다. 추적 없이 시작만 머지하면 열린 PR 과 멈춘 작업을 놓친다.",
+  "status": "pending",
+  "created_at": "2026-12-24",
+  "spec": "docs/features/orch/cloud-session-launch/spec.md",
+  "design": "docs/features/orch/cloud-session-launch/design.md",
+  "verification_plan": "verification-plan.md",
+  "requirements": [
+    "REQ1",
+    "REQ2",
+    "REQ3",
+    "REQ4",
+    "REQ5",
+    "REQ6",
+    "REQ7"
+  ],
+  "total_phases": 6,
+  "current_phase": 1,
+  "phases": [
+    {
+      "number": 1,
+      "file": "phase-01.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ3",
+        "REQ7"
+      ]
+    },
+    {
+      "number": 2,
+      "file": "phase-02.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ2",
+        "REQ6"
+      ]
+    },
+    {
+      "number": 3,
+      "file": "phase-03.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ1",
+        "REQ4"
+      ]
+    },
+    {
+      "number": 4,
+      "file": "phase-04.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ1",
+        "REQ3",
+        "REQ6"
+      ]
+    },
+    {
+      "number": 5,
+      "file": "phase-05.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ4",
+        "REQ5",
+        "REQ6",
+        "REQ7"
+      ]
+    },
+    {
+      "number": 6,
+      "file": "phase-06.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ4",
+        "REQ6"
+      ]
+    }
+  ]
+}
