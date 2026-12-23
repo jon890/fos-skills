@@ -66,8 +66,8 @@ describe("collect_review", () => {
     const done = s.exec(COMMAND, ["o", "r", "5"])
     assert.deepEqual([done.code, done.stdout], [0, PLAIN])
     const calls = s.gh.calls()
-    assert.deepEqual(calls[0].argv, ["api", "repos/o/r/pulls/5/reviews", "--jq", REVIEW_JQ])
-    assert.deepEqual(calls[1].argv, ["api", "repos/o/r/pulls/5/comments", "--jq", COMMENT_JQ])
+    assert.deepEqual(calls[0].argv, ["api", "--paginate", "repos/o/r/pulls/5/reviews?per_page=100", "--jq", REVIEW_JQ])
+    assert.deepEqual(calls[1].argv, ["api", "--paginate", "repos/o/r/pulls/5/comments?per_page=100", "--jq", COMMENT_JQ])
     assert.deepEqual(calls[2].argv, ["api", "--paginate", "repos/o/r/issues/5/comments?per_page=100", "--jq", ISSUE_JQ])
     assert.deepEqual(calls[3].argv.slice(0, 2), ["api", "graphql"])
     // origin 이 대상 저장소와 같아 호스트를 구하려고 gh 를 따로 부르지 않았다
