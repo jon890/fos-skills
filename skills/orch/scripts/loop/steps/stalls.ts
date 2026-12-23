@@ -6,7 +6,7 @@
 //     저장소에 worker-stalled 핸들러가 있으면 그것이 다시 시도시킬지와 횟수를 정한다(references/hooks.md, ADR-013). 핸들러가 없으면 코어 기본이 돈다:
 //     state=error 멈춤마다 pipeline.stall_error_retries(기본 3, 0 이면 끈다)번까지 `orch worker send` 로 「계속 진행해」 를 보낸다(lib/worker/stall-retry.ts).
 //     상한에 닿았거나 error 가 아닌 멈춤이면 코디네이터에게 알린다. 일시 중지한 worker(lib/worker/pause.ts)에게도 보내지 않고 코디네이터에게 알린다.
-//     사용 한도 화면은 stall_ticks 와 무관하게 dispatch 마다 WORKER-LIMITED 알림을 한 번 쓰고 state/limit-stops.jsonl 에 한 줄 남긴다. 알림은 사용자에게 묻지 말고
+//     사용 한도 화면은 stall_ticks 와 무관하게 한도 멈춤마다 WORKER-LIMITED 알림을 한 번 쓰고 state/limit-stops.jsonl 에 한 줄 남긴다. 알림은 사용자에게 묻지 말고
 //     `orch worker relaunch --dispatch <id>` 로 다음 제공자에 넘긴 뒤 결과만 알리라고 안내한다(사용자 결정 2026-12-18). 쓸 제공자가 없을 때만 사용자에게 알린다.
 //     터미널 worker 와 구조화 worker 의 안내가 같다. 루프는 입력하지 않는다.
 //     멈춤은 error(모델 오류로 멈춘 화면)와 idle(입력란이 빈 화면)이다. pipeline.stall_ticks 가 상태마다 기준 틱 수를 정하고, 0 이면 보지 않는다.
@@ -18,10 +18,10 @@
 //     그 Run 의 질문을 읽지 못한 틱은 질문을 기다리는지 모르므로 idle 항목을 세지도 지우지도 않는다.
 //     멈춤 항목(loop.json 의 stalls[<dispatch>]): run, terminal, state, hash(core/screen.ts 의 stallHash), errors(그 멈춤에서 본 가장 많은
 //     오류 줄 수), since(그 상태를 처음 본 틱의 ISO 8601 UTC 시각), ticks(같은 상태와 같은 hash 를 본 틱 수. 핸들러가 처리한 뒤로 다시 센다),
-//     fired(코디네이터에게 알렸는지), limitedNotified(선택. 이 dispatch 의 사용 한도를 이미 알렸는지).
+//     fired(코디네이터에게 알렸는지), limitedNotified(선택. 이번 한도 멈춤을 이미 알렸는지).
 //     한도 알림을 쓰지 못하면 다음 틱에 다시 시도한다. 머신 한도 기록(lib/worker/worker-limited.ts)에 dispatch 를 함께 적어,
 //     그 기록이 있는 동안 질문 확인이 이 dispatch 의 Orca 멈춤 경보를 질문에서 뺀다(lib/coordinator/questions.ts 의 「한도에 걸린 dispatch」).
-//     사용 한도를 알린 뒤에는 회복한 화면에서도 limitedNotified 를 보존한다. 일반 멈춤이 없으면 state=limited 인 항목으로 기록만 둔다.
+//     사용 한도를 알린 뒤에는 한도가 아닌 화면(작업 중, 유휴, 오류 등)을 볼 때까지 limitedNotified 를 보존한다. 판단하지 못한 화면(unknown)은 회복으로 보지 않는다. 그 뒤 또 한도에 걸리면 다시 알린다. 일반 멈춤이 없으면 state=limited 인 항목으로 기록만 둔다.
 //     입력란 아래 상태 줄(경과 시간, 컨텍스트 사용량)은 hash 에 들지 않아 그 줄만 바뀐 화면은 같은 멈춤이다.
 //     상태나 터미널이 바뀌면 새 항목이다. 같은 상태에서 hash 만 바뀌면 since 는 두고 ticks 1 로 다시 센다.
 //     fired 는 오류 줄 수가 errors 보다 늘 때만 false 로 되돌린다. 코디네이터가 이어 가게 한 worker 가 같은 오류로 다시 끝나면
@@ -32,7 +32,7 @@
 //     그래서 같은 화면이 기준 틱 수만큼 더 이어지면 핸들러를 다시 부른다. 횟수 상한은 핸들러가 since 로 센다.
 //     핸들러가 없거나 0 이 아니면(10 은 넘김이다) 그 Run 에 Orca 메시지로 WORKER-STALLED 를 쓰고 fired 를 true 로 둔다. 같은 hash 가 이어지는 동안 다시 내지 않는다.
 //     text 는 `<dispatch> <state> <ticks>틱 <terminal>` 이다.
-//     작업 중이거나 멈춤이 아니면 일반 멈춤 항목은 빠지되 한도 알림 기록은 남긴다. dispatch 가 끝났거나 등록에서 빠진 Run 의 항목은 결과에서 빠진다.
+//     작업 중이거나 멈춤이 아니면 항목이 빠진다. 판단하지 못한 화면이면 한도 알림 기록만 남긴다. dispatch 가 끝났거나 등록에서 빠진 Run 의 항목은 결과에서 빠진다.
 //     worker-list 를 읽지 못한 Run 의 항목과 화면을 읽지 못한 dispatch 의 항목은 그대로 옮기고, 그 Run 의 errors 의 stalls@<Run> 에 이유를 둔다.
 //     같은 틱에 그 Run 의 질문 확인도 실패했으면 stalls@<Run> 은 로그에만 쓰고 비워 둔다. Orca 가 꺼진 틱에 같은 원인으로 두 번 깨우지 않는다.
 //     멈춤 확인 전체가 예외로 끝나면 주 Run 의 stalls 키에 이유를 둔다.
@@ -80,6 +80,7 @@ async function watchStalls(
   waiting: Map<string, Waiting>,
   base: string,
   tails: Map<string, string[]> = new Map(),
+  limitedNow: Set<string> = new Set(),
 ): Promise<{ stalls: Record<string, Stall>; errors: Map<string, string | null> }> {
   const stalls: Record<string, Stall> = {}
   const errors = new Map<string, string | null>()
@@ -125,8 +126,9 @@ async function watchStalls(
         limited = limitedScreen(lines)
         screen = readScreen(lines)
       }
-      // 사용 한도는 설정과 관계없이 dispatch 생애에 한 번 알린다. 회복한 화면에서도 기록을 유지한다.
-      let limitedNotified = previous[dispatch]?.limitedNotified === true
+      if (limited) limitedNow.add(dispatch)
+      // 사용 한도는 설정과 관계없이 한도 멈춤마다 한 번 알린다. 한도가 아닌 화면을 확인하면 그 멈춤이 끝난 것이다. 판단하지 못한 화면에서는 기록을 유지한다
+      let limitedNotified = previous[dispatch]?.limitedNotified === true && (limited || screen.state === "unknown")
       if (limited && !limitedNotified) {
         const projection = isObject(row.projection) ? row.projection : {}
         const provider = isObject(projection.provider) && typeof projection.provider.id === "string" ? projection.provider.id.trim() : ""
@@ -158,7 +160,7 @@ async function watchStalls(
           }
         }
       }
-      // 정상 화면으로 돌아와도 한도 알림 기록은 두되 일반 오류 감시는 계속한다.
+      // 판단하지 못한 화면에서는 한도 알림 기록만 둔다.
       if (limited || limitedNotified) {
         stalls[dispatch] = { run, terminal, state: "limited", hash: "", errors: 0, since: iso(), ticks: 0, fired: limitedNotified, limitedNotified }
       }
@@ -190,7 +192,6 @@ async function watchStalls(
         : before.hash === hash
           ? { ...before, run, ticks: before.ticks + 1 }
           : { ...before, run, hash, errors: Math.max(before.errors, screen.errors), ticks: 1, fired: before.fired && !grew }
-      if (limitedNotified) entry.limitedNotified = true
       stalls[dispatch] = entry
       if (entry.ticks < limit || entry.fired) continue
       const notified = await notifyStall(ctx, run, row, entry, screenTail(lines), base)
@@ -268,8 +269,9 @@ export async function checkStalls(ctx: StepContext, state: StepState): Promise<S
   let stalls: Record<string, Stall> | undefined
   // 움직임 확인(6-1)이 화면이 바뀌었는지 보려고 받는다
   const tails = new Map<string, string[]>()
+  const limited = new Set<string>()
   try {
-    const watched = await watchStalls(ctx, lookup, stallEntries(loaded?.stalls), waiting, base, tails)
+    const watched = await watchStalls(ctx, lookup, stallEntries(loaded?.stalls), waiting, base, tails, limited)
     stalls = watched.stalls
     for (const [run, reason] of watched.errors) {
       // 같은 틱에 그 Run 의 질문 확인도 실패했으면(Orca 꺼짐) 그 알림 하나로 둔다. 질문 확인이 살아난 뒤에도 실패하면 그때 알린다
@@ -286,5 +288,5 @@ export async function checkStalls(ctx: StepContext, state: StepState): Promise<S
     // 조용히 멈춤 확인을 잃지 않게 주 Run 에 알린다
     report("stalls", `멈춤 확인을 하지 못했다: ${oneLine(e)}`)
   }
-  return { errors, base, ...(stalls ? { stalls } : {}), tails }
+  return { errors, base, ...(stalls ? { stalls } : {}), tails, limited }
 }

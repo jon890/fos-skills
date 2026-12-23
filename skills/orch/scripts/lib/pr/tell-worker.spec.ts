@@ -12,6 +12,7 @@ import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { bodyOf, sendOrca } from "../../../tests/helpers/send-orca-fake.ts"
 import type { SendOrca } from "../../../tests/helpers/send-orca-fake.ts"
+import { CODEX_LIMIT_REQUEST } from "../../../tests/fixtures/worker-screens.ts"
 
 let tmp = ""
 let repo = ""
@@ -19,6 +20,8 @@ let fake: SendOrca
 let memory: MemoryGit
 // worker-list 가 낼 행
 let rows: unknown[] = []
+// worker 터미널의 화면
+let screen = ""
 const env = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@e", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@e" }
 
 function git(cwd: string, ...args: string[]): void {
@@ -34,6 +37,7 @@ function workers(list: { id: string; status: string; path: string }[]): void {
 function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
   if (argv[0] === "git") return memory.run(argv.slice(1), { cwd: opts.cwd, env: opts.env })
   if (argv[0] !== fake.orca) return refuse(argv, opts)
+  if (argv[1] === "terminal" && argv[2] === "read") return { code: 0, stdout: `${JSON.stringify({ ok: true, result: { terminal: { tail: screen.split("\n") } } })}\n`, stderr: "", timedOut: false }
   return fake.answer(argv.slice(1)) ?? { code: 0, stdout: `${JSON.stringify({ ok: true, result: { workers: rows, page: {} } })}\n`, stderr: "", timedOut: false }
 }
 
@@ -55,6 +59,7 @@ async function tell(branch: string, run: string, body: string) {
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "lib-tell-worker-")))
   repo = join(tmp, "repo")
+  screen = ""
   memory = new MemoryGit()
   git(tmp, "init", "-q", "-b", "main", repo)
   git(repo, "commit", "-q", "--allow-empty", "-m", "init")
@@ -83,5 +88,13 @@ test("워크트리나 살아 있는 dispatch 가 없거나 보내지 못하면 �
   assert.deepEqual(await tell("feat", "run_x", "b"), { skipped: "살아 있는 dispatch 없음" })
   workers([{ id: "d1", status: "running", path: join(tmp, "feat") }])
   fake.set({ dispatches: { d1: { status: "running", run: "run_x", worktree: join(tmp, "feat"), sendFail: true } } })
-  assert.deepEqual(await tell("feat", "run_x", "b"), { skipped: "d1 에 보내지 못했다(send-to-worker 종료 코드 5)" })
+  assert.deepEqual(await tell("feat", "run_x", "b"), { skipped: "d1 에 보내지 못했다(send-to-worker 종료 코드 5)", undelivered: true })
+})
+
+test("한도 화면이나 선택 창에 있는 worker 에는 보내지 않고 보내지 못했다는 이유를 낸다", async () => {
+  workers([{ id: "d1", status: "running", path: join(tmp, "feat") }])
+  fake.set({ dispatches: { d1: { status: "running", run: "run_x", worktree: join(tmp, "feat"), handle: "term_w" } } })
+  screen = CODEX_LIMIT_REQUEST
+  assert.deepEqual(await tell("feat", "run_x", "b"), { skipped: "d1 에 보내지 못했다(send-to-worker 종료 코드 6)", undelivered: true })
+  assert.deepEqual(fake.sent(), [])
 })

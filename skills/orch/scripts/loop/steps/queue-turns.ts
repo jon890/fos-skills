@@ -1,6 +1,6 @@
 // 큐 기록: 열린 PR 과 상관없이 틱마다 돈다. lib/queue/queue-turn.ts 의 차례 기록을 읽는다. 명령줄에 `merge_queue.` 가 든 프로세스의 기록은 도는 큐,
 //     아닌 pid 의 기록은 끝난 큐다. 두 쪽의 held 가운데 아직 옮기지 않은 항목마다 `QUEUE-DROPPED #<PR> pid <pid>: <이유>` 를 로그에 쓴다.
-//     옮긴 항목은 state/queue-dropped.json 의 `<pid>:<PR>` 키로 기억한다. 끝난 큐의 기록은 옮긴 뒤 지우고 그 pid 의 키도 지운다.
+//     옮긴 항목은 state/queue-dropped.json 의 `<pid>:<PR>` 키로 기억한다. 재판정으로 이유가 바뀌면 새 이유를 다시 옮긴다. 끝난 큐의 기록은 옮긴 뒤 지우고 그 pid 의 키도 지운다.
 //     머지 큐가 뺀 PR 과 이유를, 누가 큐를 걸었든 loop.log 하나에서 보게 하려는 것이다. 코디네이터가 고쳐야 다시 큐에 오르므로 주 Run 에 QUEUE-DROPPED(pr 은 PR 번호, text 는 `#<PR> <이유>`)를
 //     바로 보낸다. 같은 PR 의 같은 이유는 `reason:<PR>:<이유>` 키로 기억해 큐를 다시 돌려도 한 번만 보낸다. 보내지 못하면 기록하지 않아 다음 틱이 다시 보낸다.
 //     PS 를 읽지 못하면 errors 의 queue-turn 에 `프로세스 목록을 읽지 못했다` 를 둔다
@@ -53,10 +53,10 @@ function watchQueueTurns(repo: string, run: string | null): string | null {
     let all = true
     for (const held of turn.held) {
       const key = `${turn.pid}:${held.pr}`
-      if (Object.hasOwn(seen, key)) continue
+      const same = `reason:${held.pr}:${held.reason}`
+      if (Object.hasOwn(seen, key) && Object.hasOwn(seen, same)) continue
       log(`QUEUE-DROPPED #${held.pr} pid ${turn.pid}: ${held.reason}`)
       // 코디네이터가 고쳐야 다시 큐에 오르므로 바로 보낸다. 같은 PR 의 같은 이유는 큐를 다시 돌려도 한 번만 보낸다
-      const same = `reason:${held.pr}:${held.reason}`
       if (!Object.hasOwn(seen, same)) {
         try {
           sendNotice("QUEUE-DROPPED", held.pr, `#${held.pr} ${held.reason}`, run, repo)

@@ -18,6 +18,7 @@ import { inProcess } from "../../tests/helpers/in-process.ts"
 import type { Done, HookFake } from "../../tests/helpers/queue-world.ts"
 import { runBody } from "../../tests/fixtures/node-body.ts"
 import { finishWorld } from "../../tests/fixtures/finish-pr-run.ts"
+import { CODEX_LIMIT_REQUEST } from "../../tests/fixtures/worker-screens.ts"
 
 // 정리 스크립트를 다시 부르는 횟수. finish-pr.ts 의 동작 규칙 값이다
 const CLEANUP_TRIES = 5
@@ -40,6 +41,7 @@ process.exit(Number(process.env.FAKE_EXIT_TASK_CLI || '0'))
 // worker 에게 머지를 알리는 일은 진짜 send-to-worker 함수가 이 가짜의 worker-show 와 send 로 한다.
 // send 는 FAKE_SEND_ENDS 면 상태의 worker 를 끝난 것(1 이면 completed, 다른 값이면 그 값)으로 바꾼다. 알림을 받은 worker 가 끝난 것처럼 worker-list 에 보이게 한다.
 // worker-show 는 알림 전 상태(shown)를 그대로 낸다. 마무리의 종료 확인은 worker-list 로만 하고, 보드 줄 판정은 알림 전 상태를 보게 하려는 것이다
+// terminal read 는 screens 의 화면을 부를 때마다 하나씩 내고 마지막 화면은 되풀이한다
 // worker-list --run 은 runId 가 적힌 행이면 그 Run 의 행만 낸다. worker-stop 은 그 dispatch 를 멈춘 상태(failed, stopped)로 바꾼다
 const FAKE_ORCA = `${LOG}fs.appendFileSync(process.env.FAKE_LOG, 'orca ' + args.join(' ') + '\\n')
 const whole = JSON.parse(fs.readFileSync(process.env.FAKE_STATE, 'utf8'))
@@ -62,6 +64,12 @@ else if (args.includes('worker-list')) {
 else if (args.includes('task-list')) say(1, JSON.stringify({ ok: true, result: { tasks: orca.tasks || [] } }))
 else if (args.includes('run-list')) say(1, JSON.stringify({ ok: true, result: { runs: orca.runs || [] } }))
 else if (args[0] === 'terminal' && args[1] === 'list') say(1, JSON.stringify({ ok: true, result: { terminals: orca.terminals || [] } }))
+else if (args[0] === 'terminal' && args[1] === 'read') {
+  const screens = orca.screens || []
+  const text = screens.length > 1 ? screens.shift() : screens[0] || ''
+  fs.writeFileSync(process.env.FAKE_STATE, JSON.stringify(whole))
+  say(1, JSON.stringify({ ok: true, result: { terminal: { tail: text.split('\\n') } } }))
+}
 else if (args[0] === 'orchestration' && args[1] === 'send') {
   if (orca.send_fails) { say(1, JSON.stringify({ ok: false, error: { code: 'runtime_unavailable', message: 'offline' } })); process.exit(1) }
   const to = args[args.indexOf('--to') + 1] || ''
@@ -78,7 +86,7 @@ else if (args.includes('worker-show')) {
   const status = (orca.dispatches || {})[id] ?? row?.shown ?? row?.dispatchStatus
   if (status === undefined) { say(1, JSON.stringify({ ok: false, error: { code: 'dispatch_not_found', message: 'Dispatch ' + id + ' was not found.' } })); process.exit(1) }
   const projection = (orca.projections || {})[id]
-  const worker = row ? { worker: { worktreeId: row.resource?.worktreeId || '' } } : {}
+  const worker = row ? { worker: { worktreeId: row.resource?.worktreeId || '', agentTerminalHandle: row.agentTerminalHandle || '' } } : {}
   say(1, JSON.stringify({ ok: true, result: { dispatch: { id, status, ...(row?.runId ? { runId: row.runId } : {}) }, ...worker, ...(projection ? { projection } : {}) } }))
 }
 else process.exit(3)
@@ -2154,6 +2162,54 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
     lacks(r.stdout, "끝나기를 기다린다")
   })
 
+  const prompted = (c: Ctx, screens: string[]) => {
+    live(c)
+    const orca = c.state.orca as { workers: Json[]; screens?: string[] }
+    orca.workers[0].agentTerminalHandle = "term_w"
+    orca.screens = screens
+  }
+
+  test("한도 화면이나 선택 창에 있는 worker 에는 창이 닫힌 뒤 머지를 한 번 알린다", async (t) => {
+    const c = setup(t)
+    prompted(c, [CODEX_LIMIT_REQUEST, CODEX_LIMIT_REQUEST, "› Ask Codex to do anything"])
+    const r = await c.finish(["--run", "run_1", "--complete"], { FAKE_SEND_ENDS: "1" })
+    assert.equal(r.code, 0, both(r))
+    assert.equal(starting(c.calls(), SEND).length, 1, c.calls().join("\n"))
+    has(r.stdout, "notify: worker 끝남: ctx_w (completed)")
+  })
+
+  test("시한 무렵에야 머지를 알렸으면 worker 가 읽을 시간을 준 뒤에 멈춘다", async (t) => {
+    const c = setup(t)
+    prompted(c, [CODEX_LIMIT_REQUEST, "› Ask Codex to do anything"])
+    Object.assign(c.state.orca as Json, { projections: { ctx_w: { stage: { activity: "done" } } } })
+    const r = await c.finish(["--run", "run_1", "--complete", "--worker-done-timeout", "0.02"], { FAKE_SEND_ENDS: "1" })
+    assert.equal(r.code, 0, both(r))
+    assert.equal(starting(c.calls(), SEND).length, 1, c.calls().join("\n"))
+    has(r.stdout, "notify: worker 끝남: ctx_w (completed)")
+    lacks(c.calls().join("\n"), "worker-stop")
+  })
+
+  test("기다리는 시간이 지나도 창이 그대로면 보내지 않고 알리지 못했다고 남긴 뒤 정리를 이어 간다", async (t) => {
+    const c = setup(t)
+    prompted(c, [CODEX_LIMIT_REQUEST])
+    const r = await c.finish(["--run", "run_1", "--complete", "--worker-done-timeout", "0.001"])
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(starting(c.calls(), SEND), [])
+    has(r.stdout, "동안 머지를 알리지 못했다")
+    assert.ok(starting(c.calls(), "sweep ").length > 0, c.calls().join("\n"))
+  })
+
+  test("머지를 끝내 알리지 못한 채 입력을 기다리는 worker 를 멈추면, 머지 알림 뒤가 아니라 알리지 못한 채 멈췄다고 남긴다", async (t) => {
+    const c = setup(t)
+    prompted(c, [CODEX_LIMIT_REQUEST])
+    Object.assign(c.state.orca as Json, { projections: { ctx_w: { stage: { activity: "done" } } } })
+    const r = await c.finish(["--run", "run_1", "--complete", "--worker-done-timeout", "0.001"])
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(starting(c.calls(), SEND), [])
+    has(r.stdout, "notify: worker 멈춤: ctx_w 에 머지를 알리지 못한 채")
+    lacks(r.stdout, "머지 알림 뒤")
+  })
+
   test("살아 있는 worker 가 없으면 알리지 않는다", async (t) => {
     const c = setup(t)
     live(c, "completed")
@@ -2187,7 +2243,7 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
     // 멈춤이 정리보다 먼저다. 다른 워크트리의 worker 는 건드리지 않는다
     assert.ok(stop < calls.findIndex((line) => line.startsWith("sweep ")), calls.join("\n"))
     lacks(calls.join("\n"), "ctx_other")
-    has(r.stdout, "notify: worker 멈춤: ctx_w")
+    has(r.stdout, "notify: worker 멈춤: ctx_w 가 머지 알림 뒤")
     has(r.stdout, "notify: worker 끝남: ctx_w (failed)")
   })
 

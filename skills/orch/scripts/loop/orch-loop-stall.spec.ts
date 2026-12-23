@@ -19,6 +19,7 @@ import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { lastJson, memoryLoopRepo, must, tickCall } from "../../tests/helpers/loop-tick.ts"
 import type { HookExec } from "../lib/coordinator/events.ts"
 import type { RunResult } from "../lib/proc.ts"
+import { CLAUDE_LIMIT_QUOTED, CODEX_APPROVAL, CODEX_LIMIT_REQUEST, CODEX_RECOVERED } from "../../tests/fixtures/worker-screens.ts"
 import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
 import { noticeHead } from "../../tests/helpers/notice-head.ts"
 
@@ -871,6 +872,69 @@ describe("움직임 확인", () => {
     assert.deepEqual(idleEvents("A"), [])
   })
 
+  test("한도 증액 요청 창에서 멈춘 worker 는 재촉하지도 WORKER-IDLE 로 알리지도 않고 WORKER-LIMITED 만 한 번 알린다", async () => {
+    orca({ workers_by_run: { A: [moving("d1", "tA", worktree("wt-a", 45))] }, screens: { tA: CODEX_LIMIT_REQUEST } })
+    sameScreenSince("d1", CODEX_LIMIT_REQUEST, 40)
+    await tick()
+    await tick()
+    await tick()
+    assert.deepEqual(sends(), [])
+    assert.deepEqual(idleEvents("A"), [])
+    assert.equal(runEvents("A").filter((row) => row.kind === "WORKER-LIMITED").length, 1)
+  })
+
+  test("사용 한도로 멈춘 구조화 worker 는 화면이 없어도 재촉하지도 WORKER-IDLE 로 알리지도 않는다", async () => {
+    orca({
+      workers_by_run: { A: [moving("d1", "structworker_a", worktree("wt-a", 45))] },
+      shows: { d1: { worker: { stage: "input_accepted", lastError: "Agent hit an error: You have reached your session limit" } } },
+    })
+    await tick()
+    await tick()
+    await tick()
+    assert.deepEqual(sends(), [])
+    assert.deepEqual(idleEvents("A"), [])
+    assert.equal(runEvents("A").filter((row) => row.kind === "WORKER-LIMITED").length, 1)
+  })
+
+  test("한도를 알린 worker 가 회복한 뒤 다시 멈추면 재촉한다", async () => {
+    const workers = { A: [moving("d1", "tA", worktree("wt-a", 45))] }
+    orca({ workers_by_run: workers, screens: { tA: CODEX_LIMIT_REQUEST } })
+    sameScreenSince("d1", CODEX_LIMIT_REQUEST, 40)
+    await tick()
+    assert.deepEqual(idleNudges(), [])
+    orca({ workers_by_run: workers, screens: { tA: CLAUDE_IDLE } })
+    sameScreenSince("d1", CLAUDE_IDLE, 40)
+    await tick()
+    assert.equal(idleNudges().length, 1)
+  })
+
+  for (const [label, screen] of [
+    ["한도에서 회복해 새 답변을 낸 뒤", CODEX_RECOVERED],
+    ["답변에 한도 문구를 인용한 뒤", CLAUDE_LIMIT_QUOTED],
+  ]) {
+    test(`${label} 멈춘 worker 는 WORKER-LIMITED 로 알리지 않고 재촉한다`, async () => {
+      orca({ workers_by_run: { A: [moving("d1", "tA", worktree("wt-a", 45))] }, screens: { tA: screen } })
+      sameScreenSince("d1", screen, 40)
+      await tick()
+      assert.equal(idleNudges().length, 1)
+      assert.deepEqual(
+        runEvents("A").filter((row) => row.kind === "WORKER-LIMITED"),
+        [],
+      )
+    })
+  }
+
+  test("명령 승인 창에서 멈춘 worker 는 재촉하지 않고 다음 틱에 WORKER-IDLE 로 코디네이터에게 한 번 알린다", async () => {
+    orca({ workers_by_run: { A: [moving("d1", "tA", worktree("wt-a", 45))] }, screens: { tA: CODEX_APPROVAL } })
+    sameScreenSince("d1", CODEX_APPROVAL, 40)
+    await tick()
+    assert.deepEqual(idleEvents("A"), [])
+    await tick()
+    await tick()
+    assert.deepEqual(sends(), [])
+    assert.deepEqual(idleEvents("A"), ["d1 idle N분 wt-a tA"])
+  })
+
   test("일시 중지한 worker 는 오래 움직이지 않아도 재촉하거나 알리지 않고, 표시를 지우면 다시 재촉한다", async () => {
     const idle = { workers_by_run: { A: [moving("d1", "tA", worktree("wt-a", 45))] }, screens: { tA: CLAUDE_WORKING }, run_current: { run: null } }
     orca(idle)
@@ -1193,7 +1257,7 @@ test("크레딧 소진은 멈춤 감시를 꺼도 dispatch 마다 한 번 알린
   assert.deepEqual(sends(), [])
 })
 
-test("한도 알림 뒤 회복했다 일반 오류로 멈추면 오류 감시를 계속한다", async () => {
+test("한도 알림 뒤 회복했다 일반 오류로 멈추면 오류 감시를 계속하고, 다시 한도에 걸리면 한 번 더 알린다", async () => {
   register("A", "2026-01-01T00:00:00Z")
   const state = { workers_by_run: { A: [worker("d1", "tA")] }, screens: { tA: "Your workspace is out of credits" } }
   orca(state)
@@ -1206,6 +1270,38 @@ test("한도 알림 뒤 회복했다 일반 오류로 멈추면 오류 감시를
   await tick()
   await tick()
   assert.equal(stalledEvents("A").length, 1)
+  state.screens.tA = "Your workspace is out of credits"
+  orca(state)
+  await tick()
+  await tick()
+  assert.equal(runEvents("A").filter((row) => row.kind === "WORKER-LIMITED").length, 2)
+})
+
+test("한도에서 회복한 유휴 화면만 보고 다시 한도에 걸려도 한 번 더 알린다", async () => {
+  register("A", "2026-01-01T00:00:00Z")
+  const state = { workers_by_run: { A: [worker("d1", "tA")] }, screens: { tA: "Your workspace is out of credits" } }
+  const limited = () => runEvents("A").filter((row) => row.kind === "WORKER-LIMITED").length
+  orca(state)
+  await tick()
+  state.screens.tA = CODEX_RECOVERED
+  orca(state)
+  await tick()
+  assert.equal(limited(), 1)
+  state.screens.tA = "Your workspace is out of credits"
+  orca(state)
+  await tick()
+  await tick()
+  assert.equal(limited(), 2)
+})
+
+test("한도 알림 뒤 판단하지 못한 화면을 거쳐 같은 한도 화면을 보면 다시 알리지 않는다", async () => {
+  register("A", "2026-01-01T00:00:00Z")
+  const state = { workers_by_run: { A: [worker("d1", "tA")] }, screens: { tA: "Your workspace is out of credits" } }
+  orca(state)
+  await tick()
+  state.screens.tA = "화면을 다시 그리는 중"
+  orca(state)
+  await tick()
   state.screens.tA = "Your workspace is out of credits"
   orca(state)
   await tick()

@@ -22,6 +22,9 @@
 //     이어 쓰지 않는다. 그때는 CI-FAILED 로 코디네이터가 판단한다. CI-FAILED 의 text 는 `<실패한 체크 이름>: <worker 결과>` 이고 worker 결과는
 //     `보냈다 <dispatch>`, `깨우지 못했다(종료 코드 4)`, `보내지 못했다(종료 코드 <n>)`, `살아 있는 dispatch 없음`, `Run id 없음`,
 //     `worker 목록을 읽지 못했다` 가운데 하나다.
+//     worker 가 한도 화면이나 선택 창에 있어 보내지 못했으면(종료 코드 6) 항목에 unsent 를 두고 같은 HEAD 를 틱마다 다시 보낸다.
+//     다시 보내는 틱에 전송이 실패하거나 worker 목록을 읽지 못하면 보냈는지, worker 가 끝났는지 모르므로 unsent 를 그대로 둔다. 그동안은 로그의 CI-RESEND 만 남긴다.
+//     보내면 unsent 를 지운다. worker 가 끝났거나 보낼 실패가 없어져(취소만 남음, base 도 실패, 리뷰 한도) 그만두면 새 결과를 CI-FAILED 로 한 번 더 쓴다.
 //     실패한 체크가 모두 CANCELLED 면 코디네이터가 일부러 취소한 CI 일 수 있어 worker 에게 보내지 않는다. worker 결과는 `취소만 있음` 이고
 //     CI-FAILED 는 그 PR 의 worker 를 띄운 Run 에 쓴다. 리뷰 체크(queue.auto_review.review_checks)의 실패도 다른 체크처럼 worker 에게 보낸다.
 //     리뷰가 반영할 곳을 찾아 체크를 실패시킨 것이라 worker 가 고칠 일이다.
@@ -84,30 +87,36 @@ function quotaOnlyText(resets: readonly string[]): string {
   return `리뷰 계정 한도로 실패했다(${resetText(resets)}). 고칠 실패가 아니다`
 }
 
+// worker 에게 보낸 결과. blocked 는 한도 화면이나 선택 창이라 보내지 않은 것, unknown 은 보냈는지나 worker 가 끝났는지 모르는 것,
+// stopped 는 받을 worker 가 끝났거나 보낼 실패가 아니라 보내지 않은 것이다
+type Told = { text: string; run: string | null; delivery: "sent" | "blocked" | "unknown" | "stopped" }
+
 // 체크가 실패한 PR 의 살아 있는 dispatch 에 보낸다. text 는 CI-FAILED 의 text 에 붙일 말, run 은 그 worker 를 띄운 Run 이다
 // (모르면 null. 알림은 주 Run 에 간다. 머리 주석의 「CI 감시」)
 // quota 는 같은 PR 에서 리뷰 계정 한도로 실패해 고치지 않을 체크다. 있으면 본문 끝에 그 사실을 붙인다
-async function tellWorker(ctx: Context, pr: OwnPr, failed: CiCheck[], lookup: Lookup, quota: { names: string[]; resets: string[] }): Promise<{ text: string; run: string | null }> {
-  if (!lookup.runs.some((entry) => entry.run)) return { text: "Run id 없음", run: null }
+async function tellWorker(ctx: Context, pr: OwnPr, failed: CiCheck[], lookup: Lookup, quota: { names: string[]; resets: string[] }): Promise<Told> {
+  if (!lookup.runs.some((entry) => entry.run)) return { text: "Run id 없음", run: null, delivery: "unknown" }
   lookup.paths ??= worktreePaths(ctx.repo)
   const path = lookup.paths.get(pr.branch)
-  if (!path) return { text: "살아 있는 dispatch 없음", run: null }
+  // 워크트리 목록이 통째로 비었으면 git 이 실패한 것일 수 있어 worker 가 끝났다고 보지 않는다
+  if (!path) return { text: "살아 있는 dispatch 없음", run: null, delivery: lookup.paths.size === 0 ? "unknown" : "stopped" }
   const owner = ownerOf(path, lookup)
   if (!owner.ok) {
     log(`orch-loop: worker 목록을 읽지 못했다: ${oneLine(owner.error)}`)
-    return { text: "worker 목록을 읽지 못했다", run: null }
+    return { text: "worker 목록을 읽지 못했다", run: null, delivery: "unknown" }
   }
   const found = owner.found
-  if (!found || !found.run || !LIVE_DISPATCH.has(String(found.row.dispatchStatus))) return { text: "살아 있는 dispatch 없음", run: found?.run ?? null }
+  if (!found || !found.run || !LIVE_DISPATCH.has(String(found.row.dispatchStatus))) return { text: "살아 있는 dispatch 없음", run: found?.run ?? null, delivery: "stopped" }
   const dispatch = String(found.row.dispatchId)
   const shown = failed.map((check) => (check.url ? `${check.name} ${check.url}` : check.name)).join(", ")
   const quotaNote = quota.names.length > 0 ? ` 리뷰 계정 한도로 실패한 체크(${quota.names.join(", ")})는 고치지 않는다(${resetText(quota.resets)}).` : ""
   const body = `PR #${pr.number} 의 체크가 실패했다: ${shown}. 실패를 고치고 검사를 다시 돌린 뒤 push 한다. 머지 전 검사가 통과하면 orch worker report --ready ${pr.number} 로 알린다.${quotaNote}`
   const sent = await sendToWorker(["--dispatch", dispatch, "--body", body, "--run", found.run, "--no-reply"], { cwd: ctx.repo, timeoutMs: SEND_MS })
   relay(sent)
-  if (sent.code === 0) return { text: `보냈다 ${dispatch}`, run: found.run }
-  if (sent.code === 4) return { text: "깨우지 못했다(종료 코드 4)", run: found.run }
-  return { text: `보내지 못했다(종료 코드 ${sent.code})`, run: found.run }
+  if (sent.code === 0) return { text: `보냈다 ${dispatch}`, run: found.run, delivery: "sent" }
+  if (sent.code === 4) return { text: "깨우지 못했다(종료 코드 4)", run: found.run, delivery: "sent" }
+  // 3 은 그 사이 worker 가 끝난 것이다(send-to-worker 머리 주석의 「종료 코드」)
+  return { text: `보내지 못했다(종료 코드 ${sent.code})`, run: found.run, delivery: sent.code === 6 ? "blocked" : sent.code === 3 ? "stopped" : "unknown" }
 }
 
 async function fireCi(event: "ci-passed" | "ci-failed", ctx: Context, pr: OwnPr, checks: CiCheck[], required: string[], run: string | null): Promise<void> {
@@ -171,13 +180,15 @@ async function watchCi(
       continue
     }
     const sameState = before?.head === entry.head && before.state === entry.state && !before.peerSkipped
-    if (sameState && (entry.state !== "failed" || (!before.holdOnly && !before.quotaOnly))) continue
+    if (sameState && (entry.state !== "failed" || (!before.holdOnly && !before.quotaOnly && !before.unsent))) continue
     if (entry.state === "passed") {
       log(`CI-PASSED #${pr.number} ${pr.head.slice(0, 8)}`)
       await fireCi("ci-passed", ctx, pr, judged.checks, names.names, runOfPr(ctx, pr, lookup))
     } else if (entry.state === "failed") {
       const failed = judged.checks.filter(failedCheck)
-      let told: { text: string; run: string | null }
+      // 앞 틱에 보내지 못한 같은 실패를 다시 보내는 틱인지
+      const resend = sameState && before.unsent === true
+      let told: Told
       let quota: { names: string[]; resets: string[] } = { names: [], resets: [] }
       let quotaOnly = false
       try {
@@ -197,15 +208,15 @@ async function watchCi(
           }
         }
         told = cancelled
-          ? { text: CANCELLED_ONLY, run: runOfPr(ctx, pr, lookup) }
+          ? { text: CANCELLED_ONLY, run: runOfPr(ctx, pr, lookup), delivery: "stopped" }
           : fixable.length === 0
-            ? { text: quotaOnlyText(quota.resets), run: runOfPr(ctx, pr, lookup) }
+            ? { text: quotaOnlyText(quota.resets), run: runOfPr(ctx, pr, lookup), delivery: "stopped" }
             : baseFailed
-              ? { text: `${pr.base} 도 실패`, run: runOfPr(ctx, pr, lookup) }
+              ? { text: `${pr.base} 도 실패`, run: runOfPr(ctx, pr, lookup), delivery: "stopped" }
               : await tellWorker(ctx, pr, fixable, lookup, quota)
         if (fixable.length > 0 && quotaNames.length > 0) told.text += `; 리뷰 계정 한도: ${quotaNames.join(", ")}(${resetText(quota.resets)})`
       } catch (e) {
-        told = { text: `보내지 못했다(${oneLine(e)})`, run: null }
+        told = { text: `보내지 못했다(${oneLine(e)})`, run: null, delivery: "unknown" }
       }
       // 한도 실패만 있는 HEAD 는 다음 틱에 다시 판정한다. 뒤에 끝난 다른 체크의 실패를 놓치지 않으려는 것이다(머리 주석의 「리뷰 한도」)
       if (quotaOnly) {
@@ -213,9 +224,15 @@ async function watchCi(
         if (sameState && before.quotaOnly) continue
       }
       const text = `${failed.map((check) => check.name).join(", ")}: ${told.text}`
+      // 다시 보내던 실패는 보냈거나 그만둘 까닭을 확인할 때까지 표시를 둔다. 그만두면 아래에서 새 결과를 알린다(머리 주석의 「worker 에게 보내기」)
+      if (told.delivery === "blocked" || (resend && told.delivery === "unknown")) entry.unsent = true
+      if (resend && told.delivery !== "stopped") {
+        log(`CI-RESEND #${pr.number} ${text}`)
+        continue
+      }
       const run = told.run ?? primaryRun(lookup)
-      // 알려진 리뷰 장애(lib/review/review-outage.ts)로만 실패했으면 다시 알리지 않는다. 이벤트는 지금처럼 낸다
-      if (quotaOnly && knownReviewOutage(ctx.repo, quota.resets)) {
+      // 알려진 리뷰 장애(lib/review/review-outage.ts)로만 실패했으면 다시 알리지 않는다. 이벤트는 지금처럼 낸다. 다시 보내기를 그만두는 틱은 앞 알림과 결과가 달라 알린다
+      if (quotaOnly && !resend && knownReviewOutage(ctx.repo, quota.resets)) {
         log(`CI-QUOTA #${pr.number} ${text}: 알려진 리뷰 한도라 다시 알리지 않는다`)
         if (!sameState) await fireCi("ci-failed", ctx, pr, judged.checks, names.names, run)
         continue

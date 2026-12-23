@@ -78,7 +78,8 @@
 //   worker 가 고쳐야 하는 보류(통합 테스트 기록 누락, 미해결 리뷰 스레드, 합친 사본 검사 실패. 이유가 여럿이면 모두 한 번에)는 그 PR 브랜치의 살아 있는 worker 에게
 //   PR 을 머지 큐에서 뺀 이유와 준비 보고 방법을 보낸다(lib/pr/tell-worker.ts). Run 은 --sweep-arg 로 준 --run 이고,
 //   Run 이나 worker 가 없으면 `<PR> worker 에게 알리지 않…` 줄만 찍는다. 체크 실패와 충돌은 보내지 않는다. 상주 루프의 CI 감시와
-//   충돌 처리가 그 worker 에게 이미 보낸다
+//   충돌 처리가 그 worker 에게 이미 보낸다. worker 가 있는데 보내지 못했으면(한도 화면이나 선택 창, 전송 실패) 큐가 다시 보내지 않고
+//   held 의 이유 끝에 `<dispatch> 에 보내지 못했다(…). 이 이유를 worker 에게 대신 전한다` 를 붙인다. 상주 루프가 그 이유를 QUEUE-DROPPED 로 코디네이터에게 보낸다
 //
 // 앞지르기: --require-up-to-date 와 --up-to-date-when overlap 이고 --stop-on-hold 가 아닐 때만 한다. 차례 PR 이 update-branch 로 base 를
 //   합쳐 체크를 다시 기다려야 하면, 기다리기 전에 그 뒤의 PR 을 차례로 보고 아래를 모두 채우는 PR 을 먼저 머지한다.

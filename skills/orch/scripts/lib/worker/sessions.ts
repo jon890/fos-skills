@@ -10,7 +10,7 @@ import type { WorkerRow } from "../cleanup/ownership.ts"
 import { pathOf } from "../paths.ts"
 import { orchWord } from "../commands.ts"
 import { shQuote } from "../py.ts"
-import { classify, LINE_BREAK, screenLines, screenTail } from "../../core/screen.ts"
+import { choicePrompt, classify, LINE_BREAK, screenLines, screenTail } from "../../core/screen.ts"
 import type { Screen, ScreenState } from "../../core/screen.ts"
 import { branchesOf } from "../spec/spec.ts"
 import { LIVE_DISPATCH, worktreePaths } from "./workers.ts"
@@ -77,12 +77,38 @@ export type Stuck = {
 const LIMIT_TAIL = 20
 // Claude 의 「Claude usage limit reached」, 「You've hit your weekly limit」, Codex 의 「You've hit your usage limit」, 「Your workspace is out of credits」,
 // Grok 의 「You hit your weekly limit」('ve 없음, 2026-12-07 실측. 아래에 Upgrade tier, Buy more credits, Try Again 선택지가 나온다).
+// Codex 의 한도 증액 요청 창(「Request a limit increase from your owner」)도 한도로 멈춘 화면이다.
 // Grok 문구는 흔한 문장과 겹치지 않게 줄 머리에서 한도 종류 낱말까지 맞을 때만 본다
-export const LIMIT_LINE = /usage limit reached|you['’]ve hit your\b.*\blimit|^\s*you hit your (?:weekly|daily|monthly|usage) limit\b|out of credits/imu
+export const LIMIT_LINE = /usage limit reached|you['’]ve hit your\b.*\blimit|^\s*you hit your (?:weekly|daily|monthly|usage) limit\b|^\s*request a limit increase from your\b|out of credits/imu
 
+// 에이전트가 새로 쓴 메시지의 첫 줄과, 사람이 쓴 입력이나 입력란의 첫 줄
+const ANSWER = /^\s*[⏺●•]/u
+const INPUT = /^\s*[❯›]/u
+// Codex 가 한도 증액이나 크레딧 요청 창을 닫으며 남기는 안내. 답변과 같은 「• 」 로 시작하지만 한도가 풀린 것이 아니다(Codex 실행 파일의 문구에서 확인했다)
+const LIMIT_REQUEST_RESULT =
+  /^\s*•\s+(?:Limit increase requested|A limit increase was already requested|Could not request a limit increase|Workspace owner (?:notified|was already notified)|Could not notify your workspace owner)/u
+
+// 에이전트 화면이 그린 한도 안내인지. 답변과 입력에 인용한 문구는 아니다.
+//     안내는 「⎿」 뒤에 오거나(Claude) 들여 쓰지 않은 줄이다(Codex 의 「■ 」). 답변 본문과 입력의 이어지는 줄은 들여 쓴다.
+//     들여 쓴 줄과 한도 증액 요청 문구는 그 줄 아래에 선택 창이 떠 있을 때만 안내다(Grok 의 선택지, Codex 의 요청 창). 명령 승인 창은 한도와 관계없다
+function limitNotice(lines: string[], at: number): boolean {
+  const line = lines[at]
+  if (!LIMIT_LINE.test(line) || ANSWER.test(line) || INPUT.test(line)) return false
+  if (/^(?:\S|\s*⎿)/u.test(line) && !/^request a limit/iu.test(line)) return true
+  const rest = lines.slice(at)
+  return choicePrompt(rest) !== null && classify(rest) !== "permission"
+}
+
+// 사용 한도에서 멈춘 화면인지. 마지막 한도 안내와 입력란 사이에 새 답변이 있으면 회복한 worker 라 한도가 아니다.
+// 사람이 보낸 글만 있으면 아직 답하지 못한 것이라 한도다. 입력란 아래의 「⏺ main」 같은 에이전트 목록은 답변으로 세지 않는다
 export function limitedScreen(lines: string[]): boolean {
   const tail = screenTail(lines, LIMIT_TAIL)
-  return classify(tail) !== "working" && tail.some((line) => LIMIT_LINE.test(line))
+  if (classify(tail) === "working") return false
+  const notice = tail.findLastIndex((_, at) => limitNotice(tail, at))
+  if (notice < 0) return false
+  const input = tail.findLastIndex((line) => INPUT.test(line))
+  const after = tail.slice(notice + 1, input > notice ? input : undefined)
+  return !after.some((line) => ANSWER.test(line) && !LIMIT_REQUEST_RESULT.test(line))
 }
 
 // 구조화 worker(터미널 handle 이 structworker_ 로 시작하거나 startOptions.mode.mode 가 structured)는 화면이 없어 `terminal read` 가 실패한다.

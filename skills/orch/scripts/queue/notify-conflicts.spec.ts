@@ -362,6 +362,14 @@ describe("살아 있는 dispatch", () => {
     assert.deepEqual(sentVerdict({ code: 0, stdout: "" }, true), { kind: "delivered", note: "" })
   })
 
+  test("한도 화면이나 선택 창이라 보내지 않은 6 은 보내지 못한 것으로 쳐 기록하지 않는다", () => {
+    assert.deepEqual(sentVerdict({ code: 6, stdout: "send-to-worker: d1 가 선택 창에서 기다린다\n" }, true), { kind: "failed" })
+    assert.deepEqual(sentVerdict({ code: 6, stdout: "note: 앞줄\nsend-to-worker: 끝난 d1 의 터미널이 사용 한도 화면이다\n" }, false), {
+      kind: "blocked",
+      line: "끝난 d1 의 터미널이 사용 한도 화면이다",
+    })
+  })
+
   test("send-to-worker 가 5 면 기록하지 않아 두 번째 실행이 다시 보낸다", async () => {
     setupConflict()
     hook(0)

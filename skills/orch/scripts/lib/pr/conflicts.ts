@@ -356,6 +356,7 @@ export async function resolveConflict(args: {
     return { kind: "usage" }
   }
   if (verdict.kind === "orphan") return orphaned(out, number, `${dispatch} 에 보낼 수 없다(send-to-worker 종료 코드 3). 새 worker 는 띄우지 않는다`, worker, false)
+  if (verdict.kind === "blocked") return orphaned(out, number, verdict.line, worker, false)
   if (verdict.kind === "stalled") {
     const reason = `${verdict.line.replace(/^STALLED-START /, "")} 사용자 판단 필요`
     out(`CONFLICT-STALLED ${number} ${reason}`)
@@ -370,12 +371,14 @@ export async function resolveConflict(args: {
   return { kind: "record", value: dispatch, action: live ? "notified" : "resumed", worker, reason: null }
 }
 
-export type SentVerdict = { kind: "usage" } | { kind: "orphan" } | { kind: "stalled"; line: string } | { kind: "failed" } | { kind: "delivered"; note: string }
+export type SentVerdict = { kind: "usage" } | { kind: "blocked"; line: string } | { kind: "orphan" } | { kind: "stalled"; line: string } | { kind: "failed" } | { kind: "delivered"; note: string }
 
 // send-to-worker 의 종료 코드와 stdout 을 notify-conflicts.ts 머리 주석의 표대로 나눈다. live 는 살아 있는 dispatch 에 보낸 것이다
 export function sentVerdict(sent: { code: number; stdout: string }, live: boolean): SentVerdict {
   if (sent.code === 2) return { kind: "usage" }
   if (sent.code === 3) return { kind: "orphan" }
+  // 끝난 worker 의 화면은 저절로 풀리지 않고 상주 루프의 멈춤 확인도 보지 않는다. 살아 있는 worker 는 다음 실행이 다시 보낸다
+  if (sent.code === 6 && !live) return { kind: "blocked", line: /^send-to-worker: (.+)$/m.exec(sent.stdout)?.[1] ?? "worker 의 화면이 막혀 보내지 않았다" }
   const stalled = sent.code === 1 ? STALLED_START.exec(sent.stdout)?.[0] : null
   if (stalled) return { kind: "stalled", line: stalled }
   const delivered = sent.code === 0 || sent.code === 4 || (sent.code === 1 && (live || RELAUNCHED.test(sent.stdout)))

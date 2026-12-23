@@ -86,6 +86,14 @@ test("tick 핸들러 실패는 시간 초과, 앞 실행의 잠금, 예외를 �
   assert.match(noticeNext("HOOK-FAIL", "tick 1") ?? "", /예외를 찾아/)
 })
 
+test("한도 화면이나 선택 창 때문에 보내지 못한 알림은 루프가 다시 보낼 것과 대신 전할 것을 나눈다", () => {
+  const ci = noticeNext("CI-FAILED", "#7 test: 보내지 못했다(종료 코드 6)") ?? ""
+  assert.match(ci, /할 일이 없다/)
+  assert.doesNotMatch(ci, /orch worker send/)
+  assert.match(noticeNext("QUEUE-DROPPED", "#7 충돌. ctx_w 에 보내지 못했다(send-to-worker 종료 코드 6). 이 이유를 worker 에게 대신 전한다") ?? "", /이유를 대신 전하고/)
+  assert.doesNotMatch(noticeNext("QUEUE-DROPPED", "#7 충돌") ?? "", /대신 전하고/)
+})
+
 test("새 모델 알림은 이름에 점이 있어도 보드에 만든 항목 id 를 가리킨다", () => {
   const next = noticeNext("MODEL-NEW", "gpt-5.7-codex 새 모델") ?? ""
   assert.ok(next.includes(`${modelItemId("gpt-5.7-codex")} `), next)

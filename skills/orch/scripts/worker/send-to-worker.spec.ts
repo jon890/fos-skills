@@ -23,7 +23,9 @@ import { repoGit } from "../../tests/helpers/repo-git.ts"
 import { withGitExec } from "../../../../modules/kit/git-exec.ts"
 import { withHookExec } from "../lib/coordinator/events.ts"
 import type { HookExec } from "../lib/coordinator/events.ts"
+import { DECISION_ACK } from "../core/decisions.ts"
 import { ownMark } from "../lib/spec/common-document.ts"
+import { CLAUDE_LIMIT_QUOTED, CLAUDE_RECOVERED, CODEX_APPROVAL, CODEX_LIMIT_QUOTED, CODEX_LIMIT_REQUEST, CODEX_RECOVERED } from "../../tests/fixtures/worker-screens.ts"
 import { cliMain, sendToWorker, withInherit } from "./send-to-worker.ts"
 import { splitNext } from "../lib/help/next.ts"
 // 다시 띄우라는 안내 줄이 가리키는 명령. 실행 규칙의 꼴이다
@@ -55,6 +57,7 @@ function opt(name) {
 const is = (a, b) => args[0] === a && args[1] === b
 if (state.fail) print('boom', 1)
 if (is('terminal', 'list')) out({ terminals: state.terminals || [] })
+if (is('terminal', 'read') && state.read_fails) out({}, 1)
 if (is('terminal', 'read')) out({ terminal: { tail: state.screen || [] } })
 if (is('terminal', 'close')) out({}, state.close_fails ? 1 : 0)
 if (is('orchestration', 'worker-show')) {
@@ -326,6 +329,113 @@ test("함수로 부를 때 cwd 옵션의 폴더에서 상대 경로를 읽고 Or
   assert.match(logText(), /--body 본문 파일/)
   const cwds = new Set(readFileSync(join(tmp, "cwd.log"), "utf8").trim().split("\n"))
   assert.deepEqual([...cwds], [tmp])
+})
+
+describe("한도 화면과 선택 창", () => {
+  const LIMITED = "■ You've hit your usage limit.\n› Ask Codex to do anything"
+  const sent = () => [...lines("orca orchestration reply"), ...lines("orca orchestration send")]
+  const ways: Array<[string, string[]]> = [
+    ["질문의 답", ["--body", "그렇게 한다", "--reply-to", "m_q"]],
+    ["새 지시", ["--body", "이어서 한다", "--no-reply"]],
+    ["결정 수락 답", ["--body", DECISION_ACK, "--reply-to", "m_q"]],
+    // Draft 전환이 먼저 돌면 저장소가 아닌 워크트리라 1 로 끝난다
+    ["PR 수정 요청", ["--body", "고친다", "--fix-pr", "7"]],
+  ]
+  for (const [label, args] of ways) {
+    test(`한도 증액 요청 창이 뜬 worker 에는 보내지 않고 6 과 다음에 할 일을 낸다: ${label}`, async () => {
+      state({ dispatches: worker("running"), screen: CODEX_LIMIT_REQUEST.split("\n"), inbox: [message("m_q", "dispatch:ctx_1", "question", 5)] })
+      const r = await send(...args)
+      assert.equal(r.code, 6, both(r))
+      assert.match(r.stdout, /사용 한도 화면.*orch worker relaunch --dispatch ctx_1/)
+      assert.deepEqual(sent(), [])
+    })
+  }
+
+  test("한도 안내에서 멈춘 worker 에는 입력란이 비어 있어도 보내지 않는다", async () => {
+    state({ dispatches: worker("running"), screen: LIMITED.split("\n") })
+    const r = await send("--body", "이어서 한다", "--no-reply")
+    assert.equal(r.code, 6, both(r))
+    assert.deepEqual(sent(), [])
+  })
+
+  test("resume 을 받지 않는 Grok worker 가 한도 화면이면 relaunch 와 창을 닫는 방법만 알린다", async () => {
+    const dispatches = worker("running")
+    dispatches.ctx_1.worker.startOptions = { launch: { effective: { agent: "grok", model: "grok-code" } } }
+    state({ dispatches, screen: LIMITED.split("\n") })
+    const r = await send("--body", "이어서 한다", "--no-reply")
+    assert.equal(r.code, 6, both(r))
+    assert.match(r.stdout, /orch worker relaunch --dispatch ctx_1.*orca terminal read --terminal term_w --screen/)
+    assert.doesNotMatch(r.stdout, /worker resume/)
+  })
+
+  test("명령 승인 창이 뜬 worker 에는 보내지 않고 창을 닫은 뒤 다시 보내라고 알린다", async () => {
+    state({ dispatches: worker("running"), screen: CODEX_APPROVAL.split("\n") })
+    const r = await send("--body", "이어서 한다", "--no-reply")
+    assert.equal(r.code, 6, both(r))
+    assert.match(r.stdout, /선택 창\(Would you like to run.*orca terminal read --terminal term_w --screen/)
+    assert.deepEqual(sent(), [])
+  })
+
+  test("끝난 dispatch 의 터미널에 선택 창이 떠 있으면 후속 지시서도 보내지 않고 다시 띄우지 않는다", async () => {
+    state({ dispatches: worker("completed"), terminals: [{ handle: "term_w" }], screen: CODEX_LIMIT_REQUEST.split("\n") })
+    const r = await send("--spec", join(tmp, "next.md"))
+    assert.equal(r.code, 6, both(r))
+    assert.deepEqual([...sent(), ...lines("launch")], [])
+  })
+
+  test("끝난 dispatch 가 한도 화면이면 거절될 relaunch, resume, continue 대신 터미널을 닫고 새로 띄우는 명령을 알린다", async () => {
+    const dispatches = worker("completed")
+    dispatches.ctx_1.worker.startOptions = { launch: { effective: { agent: "codex", model: "gpt-6.1-sol" } } }
+    state({ dispatches, terminals: [{ handle: "term_w" }], screen: LIMITED.split("\n") })
+    const spec = join(tmp, "next.md")
+    const r = await send("--spec", spec)
+    assert.equal(r.code, 6, both(r))
+    assert.doesNotMatch(r.stdout, /worker (?:relaunch|resume|continue)/)
+    assert.ok(r.stdout.includes("orca terminal close --terminal term_w"), r.stdout)
+    assert.ok(r.stdout.includes(`orch worker launch --spec ${spec} --worktree /w/feat --limited-provider codex`), r.stdout)
+    assert.deepEqual([...sent(), ...lines("launch")], [])
+  })
+
+  test("끝난 dispatch 의 한도 터미널을 닫은 뒤 같은 명령을 다시 부르면 후속 지시서를 보낸다", async () => {
+    state({ dispatches: worker("completed"), terminals: [], screen: LIMITED.split("\n"), read_fails: true, receipt: { delivery: "delivered", message: { id: "msg_sent" } } })
+    const r = await send("--spec", join(tmp, "next.md"))
+    assert.equal(r.code, 0, both(r))
+    assert.equal(sent().length, 1)
+  })
+
+  test("한도에서 회복한 worker 와 답변에 한도 문구를 인용한 worker 에는 보낸다", async () => {
+    for (const screen of [CODEX_RECOVERED, CLAUDE_RECOVERED, CODEX_LIMIT_QUOTED, CLAUDE_LIMIT_QUOTED]) {
+      rmSync(log, { force: true })
+      state({ dispatches: worker("running"), screen: screen.split("\n") })
+      const r = await send("--body", "이어서 한다", "--no-reply")
+      assert.equal(r.code, 0, both(r))
+      assert.equal(sent().length, 1, screen)
+    }
+  })
+
+  test("짧은 출력은 FAIL 한 줄이다", async () => {
+    env.ORCH_OUTPUT = "short"
+    state({ dispatches: worker("running"), screen: CODEX_LIMIT_REQUEST.split("\n") })
+    const r = await send("--body", "이어서 한다", "--no-reply")
+    assert.equal(r.code, 6, both(r))
+    assert.match(r.stdout, /^FAIL ctx_1 가 사용 한도 화면[^\n]*\n$/)
+  })
+
+  test("화면을 읽지 못하면 지금처럼 보낸다", async () => {
+    state({ dispatches: worker("running"), screen: CODEX_LIMIT_REQUEST.split("\n"), read_fails: true })
+    const r = await send("--body", "이어서 한다", "--no-reply")
+    assert.equal(r.code, 0, both(r))
+    assert.equal(sent().length, 1)
+  })
+
+  test("구조화 worker 는 화면을 읽지 않고 보낸다", async () => {
+    const dispatches = worker("running")
+    dispatches.ctx_1.worker.agentTerminalHandle = "structworker_1"
+    state({ dispatches, screen: CODEX_LIMIT_REQUEST.split("\n") })
+    const r = await send("--body", "이어서 한다", "--no-reply")
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(lines("orca terminal read"), [])
+  })
 })
 
 describe("살아 있는 dispatch", () => {

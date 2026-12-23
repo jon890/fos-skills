@@ -35,6 +35,7 @@
 //     4                          notified(깨우지 못함)  resumed                기록. 알림 줄 끝에 `(깨우지 못했다, 종료 코드 4)`
 //     1                          notified(reply 는 남음) 아래 참고              살아 있는 경로는 기록한다. 기록하지 않으면 다음 실행이 같은 reply 를 또 보낸다
 //     3                          orphan                 orphan                 기록. `CONFLICT-ORPHAN <PR> <이유>`. 같은 키로 다시 알리지 않는다
+//     6                          보내지 못함            orphan                 끝난 worker 의 한도 화면이나 선택 창은 저절로 풀리지 않아 3 처럼 한 번 알리고 기록한다. 이유에 할 일을 적는다
 //     5 와 그 밖                  보내지 못함            보내지 못함            기록하지 않는다. `보내지 못했다(… 종료 코드 N)` 와 stderr 의 이유
 //     2                          사용법 오류            사용법 오류            그 자리에서 멈추고 명령 종료 코드 2
 //     끝난 dispatch 의 1: send-to-worker 의 1 은 다시 띄우기의 실패지만, launch-worker 가 worker-start 를 이미 성공한 뒤에

@@ -796,6 +796,22 @@ describe("큐가 도는 동안", () => {
     assert.equal(events("QUEUE-DROPPED").length, 2)
   })
 
+  test("도는 큐가 같은 PR 을 다른 이유로 다시 보류하면 새 이유를 한 번 더 보낸다", async () => {
+    writeFileSync(join(tmp, "ps-lines.txt"), "99998 node merge_queue.ts 9 10\n")
+    const since = new Date(clock).toISOString()
+    const hold = (reason: string) => write(orchFile("state", "queue-turn", "99998.json"), JSON.stringify({ pid: 99998, prs: [10], pr: 10, phase: "체크 대기", since, held: [{ pr: 9, reason }] }))
+    github([pr(1)])
+    hold("9 풀리지 않은 스레드")
+    await once()
+    hold("9 실패한 체크 1 개")
+    await once()
+    await once()
+    assert.deepEqual(
+      events("QUEUE-DROPPED").map((row) => row.text),
+      ["#9 9 풀리지 않은 스레드", "#9 9 실패한 체크 1 개"],
+    )
+  })
+
   test("끝난 큐의 QUEUE-DROPPED 전송이 실패하면 차례 기록을 남겨 다음 틱이 다시 보낸다", async () => {
     writeFileSync(join(tmp, "ps-lines.txt"), "")
     const since = new Date(clock).toISOString()
