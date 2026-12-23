@@ -5,8 +5,10 @@
 //   답하지 않은 worker 의 스펙 확인 요청: 결정 질문이 아니고 spec.md 경로와 「스펙 확인」 문구나 스펙 본문이 든 질문이다. worker 가 요청을 보낸 것이 검토를 마쳤다는 신호다
 // 그 밖에, 여기서 올린 카드가 열려 있는데 스펙에 확인 줄이 생겼으면(채팅으로 승인) 카드를 거둔다. 스펙 파일은 고치지 않고 승인도 대신하지 않는다.
 //
-// 아무것도 하지 않는 경우: 보드가 없는 저장소, 사람 없는 원격 인스턴스, Run 에 묶이지 않은 터미널, worker 터미널.
-// 올린 기록: <orch 작업 폴더>/state/spec-cards.json 의 {<카드 id>: {sha, file}}. 같은 내용을 다시 올리지 않는 데 쓴다.
+// 아무것도 하지 않는 경우: 보드가 없는 저장소, 사람 없는 원격 인스턴스, Run 에 묶이지 않은 터미널, worker 터미널, 메인이 아닌 Run.
+// 훅의 제한 시간 안에 끝나도록 START_LIMIT_MS 가 지나면 새 카드 명령을 시작하지 않고 다음 턴에 맡긴다.
+// 올린 기록: <orch 작업 폴더>/state/spec-cards.json 의 {<카드 id>: {sha, file, path}}. path 는 저장소 기준 경로다.
+//   같은 내용을 다시 올리지 않는 데와, 워크트리가 지워진 뒤 main checkout 의 확인 줄을 보고 거두는 데 쓴다.
 // 돌려주는 값: 사용자에게 보일 줄. `SPEC-CARD ...` 는 올렸거나 거둔 카드, `SPEC-CARD-FAIL ...` 은 실패다.
 
 import { existsSync, readFileSync, realpathSync } from "node:fs"
@@ -22,11 +24,13 @@ import type { Message } from "../../core/questions.ts"
 import { boardApproval } from "../../board/board-approval.ts"
 import { readApprovals } from "../board/approvals.ts"
 import { boardPath } from "../board/board-file.ts"
+import { findMain } from "../coordinator/main-coordinator.ts"
 import { snapshot } from "../coordinator/questions.ts"
 import { git, mainCheckout } from "../git.ts"
 import { readLaunch } from "../launch/launched.ts"
 import { unattended } from "../machine/machine-config.ts"
 import { orcaJson } from "../orca.ts"
+import { withOwnerLock } from "../owner-lock.ts"
 import { makeParent, pathOf } from "../paths.ts"
 import { cardToRaise, isConfirmed, isSpecPath, readDraftSpec, reviewSkippable, specCardId, specThen, workerSpecThen } from "./spec-card.ts"
 import type { CardRecord, Spec } from "./spec-card.ts"
@@ -34,6 +38,8 @@ import { specActivity, specMentions, transcriptLines } from "./spec-transcript.t
 
 const ORCA_TIMEOUT_MS = 10_000
 const ADD_TIMEOUT_MS = 60_000
+// 훅 제한 시간(hooks.json 90초)에서 카드 명령 하나의 한도를 뺀 값보다 작다
+const START_LIMIT_MS = 25_000
 
 type Item = { spec: Spec; then: string }
 
@@ -132,6 +138,8 @@ function approvals(repo: string): ApprovalFile {
 const firstLine = (text: string) => text.trim().split("\n")[0] ?? ""
 
 export async function raiseSpecCards(input: { cwd: string; terminal: string; transcript: string | null }): Promise<string[]> {
+  const started = performance.now()
+  const late = () => performance.now() - started > START_LIMIT_MS
   const repo = mainCheckout(input.cwd)
   if (unattended() || !hasBoard(repo)) return []
   const run = currentRun(input.terminal)
@@ -140,45 +148,61 @@ export async function raiseSpecCards(input: { cwd: string; terminal: string; tra
   const record = readRecord(recordFile)
   const open = approvals(repo)
   const stale = Object.entries(record).filter(([id, row]) => {
-    const text = latest(open, id)?.state === "open" ? readText(row.file) : null
+    if (latest(open, id)?.state !== "open") return false
+    // 워크트리가 지워졌으면 main checkout 의 같은 경로를 본다
+    const text = readText(row.file) ?? readText(join(repo, row.path))
     return text !== null && isConfirmed(text)
   })
-  // 같은 스펙이 두 길로 잡히면 뒤의 worker 요청이 이긴다
-  const items = new Map<string, Item>()
+  // 같은 스펙은 워크트리가 달라도 하나다. 두 길로 잡히면 뒤의 worker 요청이 이긴다
+  const items = new Map<string, Item & { path: string }>()
+  const put = (item: Item) => {
+    const place = placeOf(item.spec.file)
+    if (place) items.set(specCardId(place.name, place.path), { ...item, path: place.path })
+  }
   const failed: string[] = []
-  for (const item of ownSpecs(input.transcript, input.cwd)) items.set(item.spec.file, item)
+  ownSpecs(input.transcript, input.cwd).forEach(put)
   try {
-    for (const item of workerRequests(repo, run)) items.set(item.spec.file, item)
+    workerRequests(repo, run).forEach(put)
   } catch (error) {
     // 질문 조회가 실패해도 이 세션이 쓴 스펙의 카드는 올린다
     failed.push(`SPEC-CARD-FAIL ${firstLine(String((error as Error)?.message ?? error))}`)
   }
   if ((items.size === 0 && stale.length === 0 && failed.length === 0) || isWorker(input.terminal)) return []
+  // 메인이 아닌 Run 은 카드 명령이 NOT-MAIN 으로 거절된다. 턴마다 실패 줄을 내지 않게 먼저 본다
+  const main = findMain(repo)
+  if (main.kind === "main" && main.run !== run) return []
 
   const lines = failed
-  const save = () => {
+  // 같은 저장소의 다른 세션도 쓰는 파일이라 잠그고 다시 읽어 합친다
+  const remember = (id: string, row: CardRecord[string]) => {
     makeParent(recordFile, repo)
-    writeFileAtomic(recordFile, JSON.stringify(record, null, 2) + "\n")
+    withOwnerLock(`${recordFile}.lock`, () => writeFileAtomic(recordFile, JSON.stringify({ ...readRecord(recordFile), [id]: row }, null, 2) + "\n"))
+    record[id] = row
   }
   for (const [id] of stale) {
+    if (late()) break
     const done = await boardApproval(["cancel", id, "--reason", "chat", "--repo", repo], { timeoutMs: ADD_TIMEOUT_MS })
     lines.push(done.code === 0 ? `SPEC-CARD ${id} 확인 줄이 생겨 승인 카드를 거뒀다` : `SPEC-CARD-FAIL ${id} 승인 카드를 거두지 못했다: ${firstLine(done.stderr)}`)
   }
-  for (const { spec, then } of items.values()) {
-    const place = placeOf(spec.file)
-    if (!place) continue
-    const id = cardToRaise(approvals(repo).entries, record, specCardId(place.name, place.path), spec, readText)
-    if (!id) continue
-    const done = await boardApproval(["add", id, "--title", `스펙 확인: ${spec.title}`, "--kind", "spec", "--preview", spec.file, "--then", then, "--run", run, "--repo", repo, "--replace"], {
+  for (const [canonical, { spec, then, path }] of items) {
+    const plan = cardToRaise(approvals(repo).entries, record, { id: canonical, path, run, spec }, readText)
+    if (!plan) continue
+    const row = { sha: spec.sha, file: spec.file, path }
+    if (!plan.raise) {
+      // 카드를 올리고 기록하기 전에 훅이 끊겼으면 여기서 채운다. 기록이 있어야 확인 줄이 생길 때 거둔다
+      if (record[plan.id]?.sha !== spec.sha) remember(plan.id, row)
+      continue
+    }
+    if (late()) break
+    const done = await boardApproval(["add", plan.id, "--title", `스펙 확인: ${spec.title}`, "--kind", "spec", "--preview", spec.file, "--then", then, "--run", run, "--repo", repo, "--replace"], {
       timeoutMs: ADD_TIMEOUT_MS,
     })
     if (done.code !== 0) {
-      lines.push(`SPEC-CARD-FAIL ${place.path} 승인 카드를 올리지 못했다: ${firstLine(done.stderr)}`)
+      lines.push(`SPEC-CARD-FAIL ${path} 승인 카드를 올리지 못했다: ${firstLine(done.stderr)}`)
       continue
     }
-    record[id] = { sha: spec.sha, file: spec.file }
-    save()
-    lines.push(`SPEC-CARD ${id} ${place.path} 승인 카드를 올렸다`)
+    remember(plan.id, row)
+    lines.push(`SPEC-CARD ${plan.id} ${path} 승인 카드를 올렸다`)
   }
   return lines
 }

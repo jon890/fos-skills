@@ -76,22 +76,26 @@ export function workerSpecThen(question: string, file: string): string {
   return `worker 질문 ${question} 에 사용자 확인을 답해 ${file} 에 \`확인: YYYY-MM-DD\`(승인한 날) 줄을 적고 스펙 PR 을 올리게 한다. 그 뒤 다음 단계(technical-design 부터)를 띄운다`
 }
 
-export type CardRecord = Record<string, { sha: string; file: string }>
+export type CardRecord = Record<string, { sha: string; file: string; path: string }>
+// raise 가 false 면 같은 내용의 카드가 id 로 이미 열려 있다. 부르는 쪽은 기록만 채운다
+export type CardPlan = { id: string; raise: boolean }
+export type CardTarget = { id: string; path: string; run: string; spec: Spec }
 
-// 올릴 카드 id. 같은 내용을 이미 올렸거나 누군가 올린 카드가 있으면 null 이다.
-// 열림, 고쳐 달라, 승인, 거둔 카드 모두 내용이 같으면 다시 올리지 않는다. 끝난 카드는 7일 뒤 승인 파일에서 지워져 record 로도 본다.
-// 사람이 다른 id 로 올린 열린 스펙 카드는 스펙 제목이 같으면 그 id 를 새 판으로 바꿔 같은 스펙의 카드를 하나로 둔다
-export function cardToRaise(entries: Approval[], record: CardRecord, id: string, spec: Spec, preview: (path: string) => string | null): string | null {
-  if (record[id]?.sha === spec.sha) return null
-  const cards = entries.filter((entry) => entry.kind === "spec")
-  // content-preview 가 만든 HTML 미리보기는 스펙 원문을 그대로 담는다
+// 올릴 카드. 이 스펙의 카드 가운데 마지막 판이 지금 내용과 같으면 올리지 않는다. 열림, 고쳐 달라, 승인, 거둠을 가리지 않는다.
+// 내용을 되돌리면(A, B, A) 마지막 판 B 와 달라 다시 올린다. 끝난 카드는 7일 뒤 승인 파일에서 지워져 그때는 record 로 본다.
+// 이 스펙의 카드: 고정 id, 이 훅이 올린 기록이 있는 id, 같은 내용을 담은 카드, 같은 Run 에서 사람이 같은 제목으로 올려 둔 열린 카드다.
+// 승인 파일을 여러 저장소가 함께 쓸 수 있어 사람이 올린 카드는 Run 까지 같아야 이 스펙의 것으로 본다
+export function cardToRaise(entries: Approval[], record: CardRecord, target: CardTarget, preview: (path: string) => string | null): CardPlan | null {
+  const { id, path, run, spec } = target
+  // content-preview 가 만든 HTML 미리보기는 스펙 원문을 그대로 담는다. md 사본은 일부만 같아도 다른 판이라 해시로만 본다
   const body = spec.text.trim()
-  if (cards.some((entry) => entry.preview && (entry.preview.sha256 === spec.sha || preview(entry.preview.path)?.includes(body)))) return null
-  if (cards.some((entry) => entry.state === "open" && entry.id === id)) return id
-  const manual = cards.find((entry) => {
-    if (entry.state !== "open" || record[entry.id] || !entry.preview) return false
-    const text = preview(entry.preview.path)
-    return text !== null && titleOf(text) === spec.title
-  })
-  return manual?.id ?? id
+  const sameContent = (entry: Approval) =>
+    entry.preview !== null && (entry.preview.sha256 === spec.sha || (!entry.preview.path.endsWith(".md") && (preview(entry.preview.path)?.includes(body) ?? false)))
+  const manual = (entry: Approval) => entry.state === "open" && entry.run === run && !record[entry.id] && entry.preview !== null && titleOf(preview(entry.preview.path) ?? "") === spec.title
+  const mine = entries.filter((entry) => entry.kind === "spec" && (entry.id === id || record[entry.id]?.path === path || sameContent(entry) || manual(entry)))
+  if (!mine.length) return Object.values(record).some((row) => row.path === path && row.sha === spec.sha) ? null : { id, raise: true }
+  const last = mine.reduce((latest, entry) => (entry.version > latest.version ? entry : latest))
+  const open = mine.find((entry) => entry.state === "open")
+  if (sameContent(last)) return open === last ? { id: last.id, raise: false } : null
+  return { id: open?.id ?? id, raise: true }
 }

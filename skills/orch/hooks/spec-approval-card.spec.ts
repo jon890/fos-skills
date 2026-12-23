@@ -82,7 +82,8 @@ function fixture() {
       { args: ["check", "--run", "R", "--all"], stdout: envelope({ messages: questions }) },
       { args: ["inbox"], stdout: envelope({ messages: replies }) },
       { args: ["task-list"], stdout: envelope({ tasks: [] }) },
-      { args: ["terminal", "list"], stdout: envelope({ terminals: [] }) },
+      { args: ["run-list"], stdout: envelope({ runs: [{ id: "other", coordinator_handle: "term_m" }] }) },
+      { args: ["terminal", "list"], stdout: envelope({ terminals: [{ handle: "term_m", agentIdentity: "claude", connected: true }] }) },
       { stdout: envelope({ workers: [], scope: { source: "all" }, page: {} }) },
     ]
     const rule = matchRule(rules, argv.slice(1))
@@ -157,9 +158,12 @@ describe("메인 세션이 쓴 스펙", () => {
     assert.equal(readFileSync(f.spec, "utf8"), specText({ second: true }), "훅은 스펙 파일을 고치지 않는다")
   })
 
-  test("사용자에게 구조화 질문을 하기 직전에도 카드가 올라간다", async () => {
+  test("스펙 확인을 묻는 구조화 질문 직전에는 올리고, 검토 뒤 더 묻는 인터뷰 질문 앞에서는 올리지 않는다", async () => {
     const f = reviewed()
-    await f.stop({}, { hook_event_name: "PreToolUse", tool_name: "AskUserQuestion" })
+    const before = (question: string) => f.stop({}, { hook_event_name: "PreToolUse", tool_name: "AskUserQuestion", tool_input: { questions: [{ question }] } })
+    await before("취소 권한을 관리자에게도 줄까요?")
+    assert.deepEqual(f.cards(), [])
+    await before("이 스펙을 확인해 주시겠어요?")
     assert.equal(f.cards().length, 1)
   })
 
@@ -272,13 +276,59 @@ describe("메인 세션이 쓴 스펙", () => {
     assert.equal(f.cards().length, 1)
     f.write(f.spec, specText({ goal: "관리자도 취소할 수 있다." }))
     await f.stop()
+    f.write(f.spec, specText({ goal: "자기 작업만 취소한다." }))
+    await f.stop()
     assert.deepEqual(
       f.cards().map((card) => [card.id, card.state]),
       [
         ["manual", "replaced"],
+        ["manual", "replaced"],
         ["manual", "open"],
       ],
     )
+  })
+
+  test("다른 Run 이 같은 제목으로 올린 카드는 덮지 않고 따로 올린다", async () => {
+    const f = reviewed()
+    await f.stop()
+    const file = join(f.root, ".orch/state/approvals.json")
+    const current = JSON.parse(readFileSync(file, "utf8")) as ApprovalFile
+    const copy = join(f.root, "manual/spec.md")
+    f.write(copy, specText({ goal: "다른 저장소의 스펙이다." }))
+    writeFileSync(file, JSON.stringify({ ...current, entries: current.entries.map((card) => ({ ...card, id: "other-repo", run: "R2", preview: { path: copy, sha256: "x" } })) }))
+    rmSync(join(f.root, ".orch/state/spec-cards.json"))
+    await f.stop()
+    assert.deepEqual(
+      f.cards().map((card) => [card.id === "other-repo", card.state]),
+      [
+        [true, "open"],
+        [false, "open"],
+      ],
+    )
+  })
+
+  test("스펙을 이전 내용으로 되돌리면 그 내용을 새 판으로 올려 옛 내용의 카드가 남지 않는다", async () => {
+    const f = reviewed()
+    await f.stop()
+    f.write(f.spec, specText({ goal: "관리자도 취소할 수 있다." }))
+    await f.stop()
+    f.write(f.spec, specText())
+    await f.stop()
+    const cards = f.cards()
+    assert.deepEqual(
+      cards.map((card) => card.state),
+      ["replaced", "replaced", "open"],
+    )
+    assert.equal(cards[2].preview?.sha256, cards[0].preview?.sha256)
+  })
+
+  test("카드를 올리고 기록이 남지 않았어도 다음 턴에 채워 확인 줄이 생기면 거둔다", async () => {
+    const f = reviewed()
+    await f.stop()
+    rmSync(join(f.root, ".orch/state/spec-cards.json"))
+    assert.equal(await f.stop(), "")
+    f.write(f.spec, specText({ confirmed: true }))
+    assert.match(await f.stop(), /확인 줄이 생겨 승인 카드를 거뒀다/)
   })
 
   test("채팅으로 확인받아 확인 줄이 생기면 훅이 올린 열린 카드를 거둔다", async () => {
@@ -346,6 +396,15 @@ describe("worker 의 스펙 확인 요청", () => {
     assert.deepEqual(decision.cards(), [])
   })
 
+  test("worker 워크트리가 지워져도 main checkout 의 같은 스펙에 확인 줄이 생기면 카드를 거둔다", async () => {
+    const f = asked("스펙 확인 요청: docs/features/cancel/spec.md")
+    await f.stop()
+    rmSync(join(f.root, "worktrees/w1"), { recursive: true })
+    f.ask()
+    f.write(join(f.root, "docs/features/cancel/spec.md"), specText({ second: true, confirmed: true }))
+    assert.match(await f.stop(), /확인 줄이 생겨 승인 카드를 거뒀다/)
+  })
+
   test("확인 요청이 아닌 worker 질문은 올리지 않는다", async () => {
     const f = asked("docs/features/cancel/spec.md 의 경로를 옮겨도 될까요?")
     await f.stop()
@@ -376,6 +435,13 @@ describe("카드를 올리지 않는 환경", () => {
     assert.deepEqual(other.cards(), [])
     await other.stop({ AI_SDT_APPROVAL_CMD: APPROVAL_CMD })
     assert.equal(other.cards().length, 1, "orch 감싸기를 가리키면 올린다")
+  })
+
+  test("메인이 아닌 Run 의 세션은 실패 줄 없이 아무것도 올리지 않는다", async () => {
+    const f = reviewed()
+    f.write(join(f.root, ".orch/state/loop-runs/other.json"), JSON.stringify({ run: "other", coordinator_terminal: "term_m", registered_at: new Date().toISOString() }))
+    assert.equal(await f.stop(), "")
+    assert.deepEqual(f.cards(), [])
   })
 
   test("worker 질문을 읽지 못해도 이 세션이 쓴 스펙의 카드는 올리고 실패 한 줄을 보인다", async () => {
