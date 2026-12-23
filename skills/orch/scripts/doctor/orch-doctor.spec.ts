@@ -627,9 +627,9 @@ describe("설치본 판정", () => {
 })
 
 describe("스크립트 판정", () => {
-  test("문서에 적은 묶음 도움말은 있는 명령이고, 없는 묶음과 동작의 도움말은 MISSING 이다", async () => {
+  test("문서에 적은 묶음 도움말과 위치 인자가 필수인 동작의 도움말은 있는 명령이고, 없는 묶음과 동작의 도움말은 MISSING 이다", async () => {
     const skill = join(tmp, "help-refs", "orch")
-    write(join(skill, "SKILL.md"), `\`${WORD} spec --help\` \`${WORD} board approval --help\`\n\`${WORD} nope --help\`\n\`${WORD} spec nope --help\`\n`)
+    write(join(skill, "SKILL.md"), `\`${WORD} spec --help\` \`${WORD} board approval --help\` \`${WORD} spec review --help\`\n\`${WORD} nope --help\`\n\`${WORD} spec nope --help\`\n`)
     const r = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill])
     assert.deepEqual(
       r.stdout.split("\n").filter((line) => line.startsWith("MISSING ")),
