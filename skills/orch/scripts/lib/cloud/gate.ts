@@ -21,6 +21,7 @@ import { ghRepoFacts } from "../github/gh.ts"
 import { machineDir } from "../machine/machine.ts"
 import { cloudSettings, type CloudSettings } from "../machine/machine-config.ts"
 import { orchDir } from "../paths.ts"
+import type { SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { cloudRecords, counted } from "./records.ts"
 
 export type Verdict<T = unknown> = ({ ok: true } & T) | { ok: false; reason: string }
@@ -45,6 +46,20 @@ export function cloudRepo(repo: string): Verdict<{ slug: string; base: string }>
   if (!allowed.ok) return { ok: false, reason: `이 저장소에서는 클라우드 세션을 쓸 수 없다: ${allowed.reason}` }
   if (!facts.defaultBranch) return { ok: false, reason: "저장소의 기본 브랜치를 읽지 못했다" }
   return { ok: true, slug, base: facts.defaultBranch }
+}
+
+// `cloud: true` 를 적을 수 없는 지시서의 이유. 맥의 워크트리, 보드 진행, 다른 시작 브랜치가 있어야 하거나 스스로 PR 을 열지 못하는 작업이다
+export function cloudSpecProblems(meta: SpecFrontmatter, defaultBranch: string): { path: string[]; text: string }[] {
+  const found: { path: string[]; text: string }[] = []
+  if (meta.kind !== "work") found.push({ path: ["kind"], text: `${meta.kind} 지시서는 클라우드에 맡길 수 없다. work 만 받는다` })
+  if (meta.loop.none === undefined) found.push({ path: ["loop"], text: "기능 루프를 쓰는 지시서는 클라우드에 맡길 수 없다. loop.none 인 작은 작업만 받는다" })
+  if (meta.worker.agent !== "claude") found.push({ path: ["worker", "agent"], text: `클라우드 세션은 Claude 만 실행한다. worker.agent 가 ${meta.worker.agent} 다` })
+  if (!meta.permissions.includes("pr-create")) found.push({ path: ["permissions"], text: "클라우드 작업은 PR 로 끝난다. permissions 에 pr-create 가 없다" })
+  if (meta.reserve !== undefined) found.push({ path: ["reserve"], text: "번호 예약은 맥에서만 한다. 예약이 있는 지시서는 클라우드에 맡길 수 없다" })
+  if (meta.merge?.verification !== undefined) found.push({ path: ["merge", "verification"], text: "독립 검증은 맥의 워크트리에서 한다. 검증이 있는 지시서는 클라우드에 맡길 수 없다" })
+  if (meta.pr_base !== undefined && meta.pr_base.replace(/^origin\//, "") !== defaultBranch)
+    found.push({ path: ["pr_base"], text: `클라우드 세션은 기본 브랜치 ${defaultBranch} 에서 시작한다. pr_base 가 ${meta.pr_base} 다` })
+  return found
 }
 
 export type CloudAccount = ClaudeAccount & { configDir: string }
