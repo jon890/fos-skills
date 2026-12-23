@@ -363,6 +363,7 @@ export const WORKTREE_NEXT: NextRule[] = [
 
 export const SLOT_NEXT: NextRule[] = [
   [/wait_idle 대기가 /, "그 프로세스가 끝난 뒤 같은 명령을 다시 부른다"],
+  [/^\d+초를 기다려도 시작할 수 없어 빌드하지 않는다\. 다른 이미지 빌드가 돌고 있다/, "그 빌드가 끝난 뒤 다시 부른다"],
   [/^\d+초를 기다려도 시작할 수 없어 빌드하지 않는다/, "자기 작업이 만든 이미지만 지우고 다시 부른다. 다른 작업의 이미지는 지우지 않고 코디네이터에게 알린다"],
   [/^mem-gate: (?:timeout|memory probe failed)/, "메모리를 쓰는 다른 일이 끝난 뒤 다시 부른다"],
 ]
