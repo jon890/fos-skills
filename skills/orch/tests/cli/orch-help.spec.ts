@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { main } from "../../bin/orch.ts"
 import { inProcess } from "../helpers/in-process.ts"
 import { helpRequest } from "../../scripts/lib/commands.ts"
-import { HELP, renderHelp } from "../../scripts/lib/help/index.ts"
+import { GROUP_GUIDE, HELP, renderHelp } from "../../scripts/lib/help/index.ts"
 import { NAMES } from "../../scripts/lib/paths.ts"
 
 const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), "../../scripts")
@@ -68,6 +68,13 @@ describe("명령 도움말 진입", () => {
     assert.doesNotMatch((await help(["board", "--help"])).stdout, /승인받고 실행하기\n/)
   })
 
+  test("저장소 설정 묶음의 --help 는 안내를 붙이고 동작 없는 명령도 자기 도움말 뒤에 붙인다", async () => {
+    assert.match((await help(["config", "--help"])).stdout, /orch config unset[\s\S]*\n저장소마다 다른 것을 두는 자리/)
+    assert.match((await help(["fragments", "--help"])).stdout, /orch fragments sync[\s\S]*\n표지 붙이기\n/)
+    assert.match((await help(["init", "--help"])).stdout, /사용법: orch init[\s\S]*종료 코드: [\s\S]*\n확인 파일\n/)
+    assert.match((await help(["paths", "--help"])).stdout, /사용법: orch paths[\s\S]*종료 코드: [\s\S]*\n폴더마다 담는 것과 지우는 때/)
+  })
+
   test("loop 묶음의 --help 는 Run 고르는 법을, orch --help 는 용어를 붙인다", async () => {
     assert.match((await help(["loop", "--help"])).stdout, /orch loop start[\s\S]*\nRun 고르기\n[\s\S]*run-create/)
     assert.match((await help(["--help"])).stdout, /orch slot docker[\s\S]*\n용어\n  코디네이터: /)
@@ -90,7 +97,9 @@ describe("명령 도움말 진입", () => {
     for (const [name, doc] of Object.entries(HELP)) {
       const r = await help([...name.split(" "), "--help"])
       assert.equal(r.code, 0, `${name}: ${r.stderr}`)
-      assert.equal(r.stdout, `${renderHelp(doc)}\n`, name)
+      // init 과 paths 는 동작이 없어 묶음 안내가 자기 도움말 뒤에 붙는다
+      const guide = GROUP_GUIDE[name] ? `\n${GROUP_GUIDE[name]}` : ""
+      assert.equal(r.stdout, `${renderHelp(doc)}\n${guide}`, name)
       assert.deepEqual(r.started, [], name)
     }
   })

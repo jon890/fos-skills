@@ -614,7 +614,7 @@ const ROWS: Row[] = [
     usage: "orch spec sync-common (폐기됨)",
     retired: {
       since: "common-rules-from-skill",
-      doc: "skills/orch/references/overlay.md",
+      doc: "orch spec common-migrate --help",
       guidance: "공통 규칙은 띄울 때 스킬에서 바로 합친다. 저장소에 남은 사본은 orch spec common-migrate 로 정리한다.",
     },
   },
@@ -629,7 +629,7 @@ const ROWS: Row[] = [
     script: "doctor/migrate-orch-dir.ts",
     legacy: { name: "migrate-orch-dir", flags: [] },
     usage: "orch doctor migrate (폐기됨)",
-    retired: { since: "drop-omc-migrate", doc: "skills/orch/references/overlay.md", guidance: "옛 위치(.omc, .claude)가 남았으면 orch paths check 가 알리는 자리로 직접 옮긴다." },
+    retired: { since: "drop-omc-migrate", doc: "orch paths --help", guidance: "옛 위치(.omc, .claude)가 남았으면 orch paths check 가 알리는 자리로 직접 옮긴다." },
   },
   { group: "doctor", verb: "migrate-hooks", script: "doctor/migrate-hooks.ts", context: ["repo", "run"], legacy: null, usage: "orch doctor migrate-hooks [--apply]" },
   { group: "doctor", verb: "gh-usage", script: "doctor/gh-usage.ts", legacy: { name: "gh-usage", flags: [] }, usage: "orch doctor gh-usage" },

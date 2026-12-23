@@ -107,7 +107,7 @@ import type { Rule } from "../lib/output.ts"
 const BOARD_ID_LINE = /^\s*(?:[-*]\s+)?(?:\*\*)?보드 항목 id(?:\*\*)?:(?:\*\*)?\s*`([^`]+)`/m
 // from-workers(NAMES 에 있다), 옛 handoff, data 는 폴더 기한 규칙과 csv 규칙에서 뺀다. from-workers 는 lib/cleanup/folder-retention.ts 의 판정으로 따로 옮기고,
 // 옛 handoff 는 lib/cleanup/legacy-handoff.ts 의 옮기기 단계만 다룬다.
-// data 는 정기 정리가 보드 항목으로 판정한다(references/overlay.md 「orch 작업 폴더」).
+// data 는 정기 정리가 보드 항목으로 판정한다(lib/cleanup/folder-retention.ts).
 const RESERVED = new Set([
   ...Object.entries(NAMES)
     .filter(([name]) => !FILES.has(name))

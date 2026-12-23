@@ -133,7 +133,7 @@
 //                 from-workers/ 를 적는다. 접두 없는 `from-workers/...` 는 꼴만 본다.
 //                 꼴 안의 경로라도 이미 있는 파일이고, 지시서 자신의 반환 자리(`pending/<자기 워크트리 이름>/`, `pr-<머리의 pr>/`) 밖이고,
 //                 `재개` 절 밖이면 코디네이터가 준 입력으로 보고 오류를 내며 specs/<지시서 이름>/ 를 안내한다. worker 가 돌려줄 파일은 띄우기 전에 없다.
-//                 꼴과 지우는 때는 references/overlay.md 「orch 작업 폴더」 표가 소유한다. 꼴 밖 파일이 정리되지 않고 쌓였다(2026-11-24). 오류다
+//                 꼴과 지우는 때는 `orch paths --help` 와 lib/cleanup/folder-retention.ts 가 갖는다. 꼴 밖 파일이 정리되지 않고 쌓였다(2026-11-24). 오류다
 //                 정리한 공통 지시서 파일의 저장소 규칙이 코드 블록 밖에서 옛 handoff/ 를 적어도 줄마다 오류를 낸다. 정리하지 않은 사본은 띄우기가 막는다.
 //                 PR 허락이 없는 worker 가 사본대로 handoff/pending/ 에 둔 본문을 worker-report 가 거절했다(후보 spec-common-handoff-path)
 //     첨부        `$(orch paths root)/specs/...` 로 적은 지시서 첨부. worker 사본 복사기가 셸 치환을 풀지 못한다. `.orch/specs/<지시서 이름>/` 나

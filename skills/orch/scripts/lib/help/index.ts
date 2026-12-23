@@ -10,6 +10,7 @@ import { LOOP_GUIDE, LOOP_HELP } from "./loop.ts"
 import * as queue from "./queue.ts"
 import { FEEDBACK_HELP, FOLLOWUP_HELP, NIGHT_HELP, STUDY_HELP } from "./records.ts"
 import { REQUEST_HELP } from "./request.ts"
+import { CONFIG_GUIDE, FRAGMENTS_GUIDE, INIT_GUIDE, PATHS_GUIDE } from "./setup.ts"
 import { SPEC_GUIDE, SPEC_HELP } from "./spec.ts"
 import * as tools from "./tools.ts"
 import { WORKER_GUIDE, WORKER_HELP } from "./worker.ts"
@@ -81,11 +82,25 @@ export const HELP: Record<string, HelpDoc> = {
 export const UNMIGRATED_GROUPS: string[] = []
 
 // `orch <묶음> --help` 의 동작 목록 뒤에 붙는 글. 동작 하나에 넣을 수 없는 안내가 있는 묶음만 둔다
-// 두 낱말 동작의 앞 낱말까지 적은 이름(`board approval`)도 쓴다
-export const GROUP_GUIDE: Record<string, string> = { "board approval": APPROVAL_GUIDE, loop: LOOP_GUIDE, spec: SPEC_GUIDE, worker: WORKER_GUIDE }
+// 두 낱말 동작의 앞 낱말까지 적은 이름(`board approval`)과 동작 없는 명령(`init`)도 쓴다
+export const GROUP_GUIDE: Record<string, string> = {
+  "board approval": APPROVAL_GUIDE,
+  config: CONFIG_GUIDE,
+  fragments: FRAGMENTS_GUIDE,
+  init: INIT_GUIDE,
+  loop: LOOP_GUIDE,
+  paths: PATHS_GUIDE,
+  spec: SPEC_GUIDE,
+  worker: WORKER_GUIDE,
+}
 
-// `orch --help` 끝에 붙는 용어
-export const TERMS = `용어
+// `orch --help` 끝에 붙는 부르는 법과 용어
+export const TERMS = `부르는 법
+  저장소(--repo)와 Run(--run)은 주지 않으면 작업 폴더와 코디네이터 터미널에서 읽는다. 다른 저장소나 Run 이면 준다.
+  기본 출력은 판정 줄과 결과다. 설명과 진행 줄은 --full 로 본다.
+  orca orchestration 조회를 직접 부를 때는 --full 을 붙인다. 없으면 dispatchStatus, thread_id 같은 값이 빠진다.
+  저장소 스크립트에서 orch 를 부르는 줄은 templates/repo-script.md 에 있다. 플러그인 경로를 적지 않는다.
+용어
   코디네이터: 사용자와 대화하며 worker 를 띄우고, 답하고, 머지하는 세션
   worker: 코디네이터가 띄운 에이전트. 워크트리 하나에서 PR 하나를 맡는다. 띄운 실행 한 번이 dispatch 다
   Run: 코디네이터 하나와 그 worker 들을 묶는 Orca 의 실행 단위. 저장소마다 메인 코디네이터의 Run 하나가 쓰기 명령을 맡는다

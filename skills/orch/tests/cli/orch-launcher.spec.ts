@@ -3,7 +3,7 @@
 // 프로세스를 띄우지 않는다. 실행기는 require 해 판단 함수(resolveEntry, childCommand, exitCodeOf)를 tests/helpers/in-process.ts 의
 // inProcess 안에서 부른다. 실행기 사본을 둔 자리마다 그 파일을 require 해 자리(__dirname)에 따른 고르기를 본다.
 // 자식에게 표준 입출력과 신호를 넘기는 일은 node 가 맡는 동작으로 보고, 넘길 명령과 종료 코드로 바꾸는 판단만 본다.
-// overlay.md 의 한 줄 풀이(node -e)는 modules/testkit/inproc-bin.ts 의 evalNodeBin 으로 평가한다. install-cli 는 main 을 부른다.
+// repo-script.md 의 한 줄 풀이(node -e)는 modules/testkit/inproc-bin.ts 의 evalNodeBin 으로 평가한다. install-cli 는 main 을 부른다.
 
 import assert from "node:assert/strict"
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
@@ -21,7 +21,7 @@ import { inProcess } from "../helpers/in-process.ts"
 
 const LAUNCHER = fileURLToPath(new URL("../../../../bin/orch", import.meta.url))
 const WRAPPER = fileURLToPath(new URL("../../bin/docker-label", import.meta.url))
-const OVERLAY = fileURLToPath(new URL("../../references/overlay.md", import.meta.url))
+const REPO_SCRIPT = fileURLToPath(new URL("../../templates/repo-script.md", import.meta.url))
 const requireLauncher = createRequire(import.meta.url)
 
 type Launcher = {
@@ -74,7 +74,7 @@ function installRecord(config: string, entries: { scope: string; installPath: st
   writeFileSync(join(config, "plugins", "installed_plugins.json"), JSON.stringify({ version: 2, plugins: { "fos-skills@fos-skills": entries } }))
 }
 
-// overlay.md 의 `ORCH=$(node -e '<코드>')` 줄을 평가한다. 셸과 node 를 띄우지 않는다
+// repo-script.md 의 `ORCH=$(node -e '<코드>')` 줄을 평가한다. 셸과 node 를 띄우지 않는다
 async function overlayLine(code: string, extra: Record<string, string>): Promise<{ status: number; stdout: string; stderr: string }> {
   const file = join(tmp, "overlay-line.cjs")
   writeFileSync(file, `#!/usr/bin/env node\n${code}\n`)
@@ -91,8 +91,8 @@ async function overlayLine(code: string, extra: Record<string, string>): Promise
 }
 
 describe("번들 고르기 사례 표", () => {
-  const snippet = readFileSync(OVERLAY, "utf8").match(/ORCH=\$\(node -e '(.*?)'\) && "\$ORCH"/)?.[1]
-  assert.ok(snippet, "overlay.md 에서 실행기를 푸는 줄을 찾지 못했다")
+  const snippet = readFileSync(REPO_SCRIPT, "utf8").match(/ORCH=\$\(node -e '(.*?)'\) && "\$ORCH"/)?.[1]
+  assert.ok(snippet, "repo-script.md 에서 실행기를 푸는 줄을 찾지 못했다")
   for (const c of CASES) {
     test(c.name, async () => {
       const { config, path } = layout(tmp, c)

@@ -416,9 +416,10 @@ export function renderProposal(proposal: Proposal): string {
     "",
     "## 다음 할 일",
     "",
-    "1. 먼저 확인할 값과 고른 제안을 사용자에게 확인받는다.",
-    "2. orch init --out <파일> 로 확인 파일 초안을 만들고 required 의 choice(proposed, input, keep, none)와 value, changes 를 채운다.",
+    "1. 먼저 확인할 값을 근거와 함께 사용자에게 확인받는다. 나머지는 기본값을 따르고, 제안과 정리 후보는 사용자가 고른 것만 적용한다. 믿는 리뷰 봇(trusted_bots)은 따로 확인받는다.",
+    '2. orch init --out "$(orch paths tmp)/init-confirm.json" 으로 확인 파일 초안을 만들고 확인받은 값만 채운다. 채우는 법은 orch init --help 에 있다.',
     "3. orch init --apply <파일> 로 적용한다. 그 사이 설정이나 공통 지시서가 바뀌면 적용하지 않고 새 제안을 낸다.",
+    "4. 값으로 적을 수 없는 저장소 절차는 .orch/overlay.md 에, 정한 시점에 돌릴 명령은 .orch/hooks/ 에 둔다. 나누는 기준은 orch config --help 에 있다.",
   )
   return `${lines.join("\n")}\n`
 }

@@ -76,7 +76,8 @@ const COMMON_CHECK: HelpDoc = {
 
 const COMMON_MIGRATE: HelpDoc = {
   command: "orch spec common-migrate",
-  purpose: "저장소에 복사해 둔 옛 공통 지시서를 고유 규칙만 남긴 파일로 정리한다. 기본은 미리보기다. 순서와 되돌리는 법은 references/overlay.md 의 「공통 지시서 사본 정리」 에 있다.",
+  purpose:
+    "저장소에 복사해 둔 옛 공통 지시서를 고유 규칙만 남긴 파일로 정리한다. 기본은 미리보기다. 사본이 남으면 worker 를 새로 띄우지 못한다. MIGRATE-KEEP 은 남길 줄, MIGRATE-CHANGED 는 최신 규칙으로 바뀌어 지워질 줄이다. 지워질 줄을 지키려면 사본의 이름 표시에 keep 을 붙이고 다시 본다. 공통 규칙과 뜻이 같은 줄이 남으면 사본에서 지운다. MIGRATE-BLOCKED 는 값을 정하거나 설정과 사본의 값을 같게 맞춰 푼다. 적용한 뒤 common-check 를 다시 돌리고, 실패로 빠진 띄우기 대기는 다시 띄운다. 사본은 Git 에 없어 컴퓨터마다 따로 정리한다. 되돌리는 명령은 적용 출력에 나오며 적힌 차례대로 한다.",
   args: "[--repo DIR] [--file FILE] [--apply --confirm <지문>]",
   options: [REPO, ["--file", "지시서의 common 이 다른 곳을 가리킬 때 그 파일"], ["--apply", "정리한다. --confirm 과 함께"], ["--confirm", "미리보기의 MIGRATE-FINGERPRINT 값"]],
   exit: "0 미리보기, 적용, 바꿀 것 없음. 1 막는 이유가 있거나 지문이 다르다, 2 사용법이나 파일 오류",

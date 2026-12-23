@@ -169,7 +169,7 @@ function sweepLegacyHandoff(ctx: StepContext, state: StepState, now: number, han
   })
 }
 
-// from-workers 의 끝난 산출물(references/overlay.md 「orch 작업 폴더」). 판정은 lib/cleanup/folder-retention.ts 가 소유한다
+// from-workers 의 끝난 산출물. 판정은 lib/cleanup/folder-retention.ts 가 소유한다
 async function sweepHandoff(ctx: StepContext, state: StepState, now: number, handoffDays: number): Promise<void> {
   const { repo, args, log } = ctx
   const dir = pathOf("from-workers", repo)

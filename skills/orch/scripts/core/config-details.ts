@@ -32,7 +32,7 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
     '타입: [{"when":{"label"?: 문자열,"paths"?: glob 이나 그 목록},"require": 체크 이름이나 그 목록}]. when 에는 하나 이상 두고 둘 다 두면 둘 다 맞아야 한다. paths 는 바뀐 파일(옛 경로 포함)에 맞추고 glob 은 **, *, ? 를 쓴다',
   "queue.auto_merge": "queue.auto_review 에 review_checks 도 trusted_bots 도 없으면 루프는 어떤 PR 도 걸지 않는다. pipeline.enabled 와 무관하다",
   "queue.auto_review":
-    "review_checks 의 체크가 지금 HEAD 에서 success 이거나 trusted_bots 의 봇이 지금 HEAD 를 확인한 영수증을 남기면 독립 리뷰로 본다. 리뷰 댓글의 문구로는 정하지 않는다. review_checks 의 체크는 리뷰 지적이 있으면 실패하는 workflow 여야 하고 필수 체크로도 둔다. trusted_bots 항목: login(GitHub 봇 계정, [bot] 은 있어도 없어도 된다), receipt_marker(리뷰 영수증임을 알리는 고정 문구, 한 줄 전체 일치), reviewed_commit(첫 캡처 그룹이 리뷰한 커밋인 JS 정규식), request_comment(선택, 리뷰를 요청할 때 다는 댓글). 설정 예시는 skills/orch/references/overlay.md 의 「믿는 리뷰 봇의 영수증」",
+    'review_checks 의 체크가 지금 HEAD 에서 success 이거나 trusted_bots 의 봇이 지금 HEAD 를 확인한 영수증을 남기면 독립 리뷰로 본다. 리뷰 댓글의 문구로는 정하지 않는다. review_checks 의 체크는 리뷰 지적이 있으면 실패하는 workflow 여야 하고 필수 체크로도 둔다. trusted_bots 항목: login(GitHub 봇 계정, [bot] 은 있어도 없어도 된다), receipt_marker(리뷰 영수증임을 알리는 고정 문구, 한 줄 전체 일치), reviewed_commit(첫 캡처 그룹이 리뷰한 커밋인 JS 정규식), request_comment(선택, 리뷰가 없는 HEAD 에 다는 요청 댓글). P0, P1, P2 지적을 고친 커밋은 새 영수증이 있어야 하고, 마지막 리뷰에 그런 지적이 없으면 뒤 커밋도 앞 영수증으로 인정한다. review_checks 가 리뷰 계정의 사용 한도로 실패하면 막지 않고 코디네이터가 diff 를 직접 읽는다. 예: {"review_checks":["claude-review"]} 또는 {"trusted_bots":[{"login":"chatgpt-codex-connector[bot]","receipt_marker":"<!-- codex-review-receipt:v1 -->","reviewed_commit":"^\\\\*\\\\*Reviewed commit:\\\\*\\\\* `([0-9a-fA-F]{7,40})`[ \\\\t]*\\\\r?$","request_comment":"@codex review"}]}',
   "queue.bot_prs":
     "타입: [{author, head, after_min}] 비지 않은 목록. author 는 앞의 app/ 와 뒤의 [bot] 을 떼고 비교하고 head 는 * 만 아무 글자로 읽는다. after_min 기본 60(분). queue.auto_review 가 없으면 넣지 않고 오류로 알린다. queue.auto_merge 와 따로 돈다",
   "queue.integration_tests":
@@ -45,6 +45,7 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
   "board.auto_advance": `${BOOL}. false 면 [wait] 는 깨우지 않고 시각 wait 는 그대로 끝낸다`,
   "board.wait_events": `타입: 이름(영문 소문자나 숫자로 시작, 소문자 숫자 - 32자 이하)에서 {command, timeout_sec(1~600)}. 명령은 주 checkout 에서 sh -c 로 돌고 0 은 끝남, 1 은 아직, 그 밖은 실패다. 출력은 1MB 이하. ${NEW_BUNDLE}`,
 
+  "finish.base_branch": "바꾸면 `git remote set-head origin <브랜치>` 도 부른다. worker 워크트리는 origin/HEAD 에서 만든다",
   "finish.gh_host": "github.com 이 아닌 저장소에서만 둔다",
   "finish.deploy_workflow": "deploy_branch 와 둘 다 채우거나 둘 다 비운다",
   "finish.deploy_branch": "deploy_workflow 와 둘 다 채우거나 둘 다 비운다",
@@ -82,7 +83,7 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
 
   "adr.dirs": "타입: 이름에서 저장소 루트 기준 ADR 폴더로 가는 객체. 폴더마다 번호가 따로이고 날짜 꼴(ADR-YYYYMMDD-<설명>.md)은 결정한 날이다. 있으면 spec-lint 가 공통 지시서의 adr 표지를 요구한다",
   "contracts.merge_command":
-    "paths 와 함께 넣거나 함께 지운다. 임시 워크트리(MERGE_HEAD 가 base)에서 bash 로 돌고, 푼 파일은 git add 하고 못 풀면 0 이 아닌 코드로 끝낸다. 환경에 ORCH_BASE, ORCH_BASE_SHA, ORCH_PR, ORCH_PR_BRANCH 가 있다",
+    "병렬 PR 이 계약 파일 맨 위의 버전과 변경 설명을 함께 고쳐 자주 충돌할 때 둔다. worker 없이 합쳐 push 하고 결과는 PR CI 가 검증한다. paths 와 함께 넣거나 함께 지운다. 임시 워크트리(MERGE_HEAD 가 base)에서 bash 로 돌고, 푼 파일은 git add 하고 못 풀면 0 이 아닌 코드로 끝낸다. 환경에 ORCH_BASE, ORCH_BASE_SHA, ORCH_PR, ORCH_PR_BRANCH 가 있다",
   "contracts.paths": "타입: Python 정규식 문자열이나 그 목록(| 로 잇는다). 충돌 파일이 모두 맞을 때만 자동으로 합친다. merge_command 와 함께 둔다",
 
   "migrations.dirs": "타입: 모듈 이름에서 저장소 루트 기준 폴더로. 자동 머지도 감시한다. Flyway 버전(V<버전>__<설명>)은 . 과 _ 로 나눈 숫자 목록으로 비교한다",
@@ -111,11 +112,11 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
   "pipeline.authors": "타입: 비지 않은 문자열 목록(빈 목록 허용). 루프, 원격 브랜치 정리, 충돌 알림, 쌓인 PR base 옮기기가 이 PR 만 본다",
   "pipeline.watch_authors": "새 head 커밋과 PR 작성자의 새 댓글을 알린다. 처음 본 PR 은 기준만 적고 봇 작성자는 뺀다",
   "pipeline.stall_ticks": '타입: {"error": 0 이상 정수, "idle": 0 이상 정수}',
-  "pipeline.stall_error_retries": "타입: 0 이상의 정수. 0 이면 보내지 않고 바로 코디네이터에게 알린다",
+  "pipeline.stall_error_retries": "타입: 0 이상의 정수. 0 이면 보내지 않고 바로 코디네이터에게 알린다. 횟수나 보낼 말을 저장소가 달리 정할 때만 hooks/worker-stalled.ts 를 둔다",
   "pipeline.idle_min": "타입: 0 이상의 수(분). worker 없이 남은 보드 단계와 보드 창의 worker 줄 표시도 이 값을 쓴다",
   "pipeline.idle_exited": BOOL,
   "pipeline.refresh_slots":
-    "타입: 0 이상의 정수. 루프가 건 최신화 가운데 CI 가 도는 PR 수의 상한이다. CI runner 수보다 작게 둔다. queue.require_up_to_date 가 false 면 돌지 않고, 최신화 여부는 queue 의 up_to_date_when, shared_paths, shared_groups, unit_groups, docs_glob 으로 정한다",
+    "타입: 0 이상의 정수. 루프가 건 최신화 가운데 CI 가 도는 PR 수의 상한이다. CI runner 수보다 작게 둔다. worker 의 push 와 머지 큐도 같은 runner 를 쓰므로 5대면 2~3 을 권하고, PR 하나가 job 여럿을 함께 돌리면 더 줄인다. queue.require_up_to_date 가 false 면 돌지 않고, 최신화 여부는 queue 의 up_to_date_when, shared_paths, shared_groups, unit_groups, docs_glob 으로 정한다",
   "pipeline.refresh_worker_paths": "타입: Python 정규식 문자열이나 목록. refresh_slots 가 0 이면 읽지 않는다. 계약 버전 파일처럼 글자 충돌이 없어도 worker 가 판단해야 하는 파일을 적는다",
 
   "plugin.auto_update": `${BOOL}. false 여도 다른 저장소의 루프에는 영향이 없다. 갱신에 성공하면 쓰지 않는 옛 버전 폴더를 지운다`,

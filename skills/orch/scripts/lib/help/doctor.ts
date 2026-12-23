@@ -25,7 +25,8 @@ export const DOCTOR: HelpDoc = {
 
 export const MIGRATE_HOOKS: HelpDoc = {
   command: "orch doctor migrate-hooks",
-  purpose: "5.2.0 에서 지운 설정 키를 <orch 루트>/hooks/ 의 핸들러로 옮긴다. 기본은 만들 파일과 지울 키만 보인다. 있는 핸들러는 덮지 않는다.",
+  purpose:
+    "5.2.0 에서 지운 설정 키를 <orch 루트>/hooks/ 의 핸들러로 옮긴다. 기본은 만들 파일과 지울 키만 보인다. 있는 핸들러는 덮지 않는다. 옮긴 뒤 옛 명령이 그대로 들었는지, 커밋하면 안 되는 값이 없는지 본다.",
   args: "[--repo DIR] [--run Run] [--apply]",
   options: [
     ["--repo", "대상 저장소(기본 작업 폴더)"],
