@@ -2,6 +2,7 @@
 // worker 가 열린 PR 을 맡은 동안 worker_done 을 보내면 거부한다.
 // 터미널, 지시서, PR 을 확인하지 못하면 통과시킨다(fail-open). 완료 보고를 영영 막으면 worker 가 멈춘다.
 import { readFileSync } from "node:fs"
+import { readyCommand } from "../scripts/core/verification.ts"
 import { launchSkipsPr } from "../scripts/lib/spec/completion.ts"
 import { github } from "../scripts/lib/github/port.ts"
 import { readLaunch } from "../scripts/lib/launch/launched.ts"
@@ -50,7 +51,7 @@ async function blockReason(command: string, cwd: string): Promise<string | null>
     if (!listed.ok || !Array.isArray(listed.value)) continue
     const rows = listed.value as { number: number; headRefName: string; isCrossRepository: boolean }[]
     const pr = rows.find((row) => row?.headRefName === branch && row.isCrossRepository === false && Number.isSafeInteger(row.number) && row.number > 0)
-    if (pr) return `PR #${pr.number} 이 열려 있다. CI 와 리뷰를 기다려 \`orch worker report --ready ${pr.number}\` 로 준비됨을 보내고, 머지를 확인한 뒤에 worker_done 을 보낸다.`
+    if (pr) return `PR #${pr.number} 이 열려 있다. CI 와 리뷰를 기다려 \`${readyCommand(pr.number)}\` 로 준비됨을 보내고, 머지를 확인한 뒤에 worker_done 을 보낸다.`
   }
   return null
 }

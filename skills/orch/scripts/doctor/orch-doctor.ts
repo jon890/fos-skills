@@ -285,6 +285,7 @@ import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { isFeedbackReviewer, RETIRED_DRAFT_CI_EVENTS } from "../core/config.ts"
 import { isObject } from "../core/json.ts"
+import { readyCommand } from "../core/verification.ts"
 import { machineProblems } from "../core/machine-config.ts"
 import { machineConfigPath, unattended } from "../lib/machine/machine-config.ts"
 import { bundleDue } from "../lib/records/knowledge-due.ts"
@@ -1362,7 +1363,7 @@ const WAIT_READER_FIX = "  고칠 것: orch wait 은 없어졌다. 기다리는 
 // 틀에서 은퇴한 문구. 오버레이와 저장소 공통 지시서 사본(specs/spec-common.md)에 남으면 worker 가 그대로 따른다.
 // 정리하지 않은 사본과 저장소 고유 규칙의 문장은 spec-lint 가 은퇴 문구로 알리지 않으므로 doctor 가 본다
 const DRAFT_CI_TEXT = /\borch\s+queue\s+ready(?![\w-])/
-const DRAFT_CI_FIX = "  고칠 것: 이 줄을 지운다. 보류가 없으면 Ready 로 연다. 준비됨은 orch worker report --ready 로 알린다"
+const DRAFT_CI_FIX = `  고칠 것: 이 줄을 지운다. 보류가 없으면 Ready 로 연다. 준비됨은 ${readyCommand()} 로 알린다`
 // worker 반환 자리가 옛 handoff/ 인 줄(docs/features/orch/orch-folder-roles/spec.md 의 REQ5). 옛 폴더는 아무도 읽지 않아
 // 그 줄대로 쓴 파일은 다음 정리가 옮길 때까지 코디네이터에게 닿지 않는다. 지시서 검사도 이 줄이 든 공통 지시서로 띄우기를 막는다
 const HANDOFF_RETIRED_TEXT = /(?<![\w-])handoff\//
@@ -1394,7 +1395,7 @@ const RETIRED_TEXTS: { kind: string; test: (text: string) => boolean; fix: strin
       if (report >= 0 && Math.abs(ready - report) <= 80) return false
       return /준비됨[^.\n]{0,60}status\s*(?:메시지|로)/.test(text) || /「준비됨」\s*status\s*로/.test(text) || /「준비됨\s*status」/.test(text)
     },
-    fix: "  고칠 것: 준비됨은 status 로 보내지 않는다. orch worker report --ready 로 보낸다",
+    fix: `  고칠 것: 준비됨은 status 로 보내지 않는다. ${readyCommand()} 로 보낸다`,
   },
 ]
 

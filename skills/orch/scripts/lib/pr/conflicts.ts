@@ -37,6 +37,7 @@
 //   셋 중 하나라도 채우지 못하면 지시서를 쓰지 않고 orphan 으로 기록해 CONFLICT-ORPHAN 을 한 번만 알린다.
 
 import { notifiedKey } from "../../core/conflicts.ts"
+import { readyCommand } from "../../core/verification.ts"
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { INTERIM } from "../board/board.ts"
@@ -197,7 +198,7 @@ function message(number: number, base: string, baseSha: string, files: string[])
   const shown = files.slice(0, SHOWN_FILES).join(", ") + (files.length > SHOWN_FILES ? ` 외 ${files.length - SHOWN_FILES}개` : "")
   return (
     `PR #${number} 이 base ${base}(${baseSha.slice(0, 8)}) 와 충돌한다. 충돌 파일: ${shown}. ` +
-    `origin/${base} 를 합쳐 충돌을 풀고 검사를 다시 돌린 뒤 push 한다. ${RESERVE_AGAIN} 머지 전 검사가 통과하면 orch worker report --ready ${number} 로 알린다.`
+    `origin/${base} 를 합쳐 충돌을 풀고 검사를 다시 돌린 뒤 push 한다. ${RESERVE_AGAIN} 머지 전 검사가 통과하면 ${readyCommand(number)} 로 알린다.`
   )
 }
 
@@ -236,7 +237,7 @@ function followUp(repo: string, pr: OpenPr, base: string, baseSha: string, files
     `1. \`origin/${base}\` 를 합쳐 아래 충돌 파일을 푼다`,
     `2. ${RESERVE_AGAIN}`,
     "3. 저장소 검증 명령을 돌린다",
-    `4. push 한 뒤 머지 전 검사가 통과하면 orch worker report --ready ${pr.number} 로 알린다`,
+    `4. push 한 뒤 머지 전 검사가 통과하면 ${readyCommand(pr.number)} 로 알린다`,
     "",
     "## 충돌 파일",
     "",

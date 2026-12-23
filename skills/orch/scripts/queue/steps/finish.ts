@@ -1,5 +1,6 @@
 // 머지 뒤 이벤트, worker 알림과 정리 넘기기.
 
+import { readyCommand } from "../../core/verification.ts"
 import { scriptPath } from "../../lib/commands.ts"
 import { ConfigError } from "../../lib/config.ts"
 import type { FireContext } from "../../lib/coordinator/events.ts"
@@ -145,7 +146,7 @@ export async function tellHeld(stepContext: StepContext, state: StepState, n: st
     log(`${n} worker 에게 알리지 않는다(${run ? "브랜치 모름" : "Run 모름"})`)
     return ""
   }
-  const body = `PR #${n} 을 머지 큐에서 뺐다: ${why}. 고쳐 push 한 뒤 머지 전 검사가 통과하면 orch worker report --ready ${n} 로 알린다.`
+  const body = `PR #${n} 을 머지 큐에서 뺐다: ${why}. 고쳐 push 한 뒤 머지 전 검사가 통과하면 ${readyCommand(n)} 로 알린다.`
   const told = await tellBranchWorker(state.repoDir, branch, run, body)
   log(`${n} ${"sent" in told ? `${told.sent} 에 보류 이유를 보냈다` : `worker 에게 알리지 않았다: ${told.skipped}`}`)
   return "undelivered" in told ? `. ${told.skipped}. 이 이유를 worker 에게 대신 전한다` : ""

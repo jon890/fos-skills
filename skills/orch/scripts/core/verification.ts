@@ -215,6 +215,8 @@ export const VERIFICATION_COMMANDS = {
   result: (target: string) => `orch verification result ${target} ${RESULT_FORM}`,
   cancel: (target: string) => `orch verification cancel ${target} --cause wrong|unneeded --reason <이유>`,
 }
+// worker 에게 안내하는 준비됨 보고. 안내하는 글은 모두 이 함수로 만든다. 선택은 자리표시라 하나로 바꿔 실행한다
+export const readyCommand = (pr: string | number = "<PR 번호>"): string => `orch worker report --ready ${pr} --verification <needed 또는 not-needed>`
 const code = (command: string): string => `\`${command}\``
 
 // 상태마다 이어서 할 일. 막지 않는 상태(none, cancelled)와 통과는 null 이다
@@ -368,6 +370,11 @@ export function launchedEvents(events: readonly VerificationEvent[], pr: number 
   }
   return asked.some((event) => event.round === round) || assignee === null || status === "stopped" ? assignEvents(events, pr, input) : []
 }
+
+// 이 PR 에 독립 검증이 필요한지 한 번이라도 골랐는가. 고른 뒤 커밋이 붙어도 그대로다(스펙 REQ15)
+export const hasChoice = (events: readonly VerificationEvent[] | null, pr: number): boolean => events?.some((event) => event.type === "choice" && event.pr === pr) ?? false
+
+export const CHOICE_MISSING = "독립 검증이 필요한지 아직 고르지 않았다"
 
 export type VerificationHold = { code: string; text: string; next: string }
 

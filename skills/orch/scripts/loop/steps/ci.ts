@@ -41,6 +41,7 @@
 //     밀린 취소는 실패로 세지 않고, 새 실행이 끝나지 않았거나 끝났는데 그 체크가 롤업에 없으면 진행 중으로 센다(core/checks.ts 의 supersedeCancelled). 머지 전 검사와 같은 판정이다.
 
 import { reviewCheckName } from "../../core/merge-readiness.ts"
+import { readyCommand } from "../../core/verification.ts"
 import { SEND_MS } from "../../lib/pr/conflicts.ts"
 import { fire } from "../../lib/coordinator/events.ts"
 import { currentChecks, hasCancelled } from "../../core/checks.ts"
@@ -110,7 +111,7 @@ async function tellWorker(ctx: Context, pr: OwnPr, failed: CiCheck[], lookup: Lo
   const dispatch = String(found.row.dispatchId)
   const shown = failed.map((check) => (check.url ? `${check.name} ${check.url}` : check.name)).join(", ")
   const quotaNote = quota.names.length > 0 ? ` 리뷰 계정 한도로 실패한 체크(${quota.names.join(", ")})는 고치지 않는다(${resetText(quota.resets)}).` : ""
-  const body = `PR #${pr.number} 의 체크가 실패했다: ${shown}. 실패를 고치고 검사를 다시 돌린 뒤 push 한다. 머지 전 검사가 통과하면 orch worker report --ready ${pr.number} 로 알린다.${quotaNote}`
+  const body = `PR #${pr.number} 의 체크가 실패했다: ${shown}. 실패를 고치고 검사를 다시 돌린 뒤 push 한다. 머지 전 검사가 통과하면 ${readyCommand(pr.number)} 로 알린다.${quotaNote}`
   const sent = await sendToWorker(["--dispatch", dispatch, "--body", body, "--run", found.run, "--no-reply"], { cwd: ctx.repo, timeoutMs: SEND_MS })
   relay(sent)
   if (sent.code === 0) return { text: `보냈다 ${dispatch}`, run: found.run, delivery: "sent" }

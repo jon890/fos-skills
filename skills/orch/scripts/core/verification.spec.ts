@@ -1,4 +1,6 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { describe, test } from "node:test"
 import { assign, cancel, fail, merge, pass, request, stopped } from "../../tests/fixtures/verification-events.ts"
 import {
@@ -6,6 +8,7 @@ import {
   hasVerification,
   linkEvents,
   parseVerification,
+  readyCommand,
   receiveEvents,
   registerEvents,
   renderVerification,
@@ -19,6 +22,14 @@ import type { BranchPull, RegisterSource, VerificationEvent } from "./verificati
 const V = "a".repeat(40)
 const status = (...events: VerificationEvent[]) => verificationState(events, 1).status
 const running = [request(1), assign(1)]
+
+test("공통 지시서 틀의 준비됨 명령은 코드가 안내하는 명령과 같고, 그대로 실행해도 파이프로 읽히지 않는다", () => {
+  const template = readFileSync(join(import.meta.dirname, "..", "..", "templates", "spec-common.md"), "utf8")
+  const written = [...template.matchAll(/`(orch worker report --ready[^`]*)`/g)].map((found) => found[1])
+  assert.ok(written.length > 0)
+  for (const command of written) assert.ok(command === readyCommand() || command.startsWith(`${readyCommand()} `), command)
+  assert.doesNotMatch(readyCommand(7), /\|/)
+})
 
 describe("다른 맥에서 받은 사건", () => {
   const stamp = { at: "2026-12-02T00:00:00.000Z", newId: () => "new" }

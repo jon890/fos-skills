@@ -9,6 +9,7 @@
 // 한 번만 되돌린다. 두 번째 종료는 막지 않아 worker 가 영영 못 끝내지 않는다.
 // 사람이 맡은 차례를 기다리는 대기는 지시서가 머지를 사람에게 맡긴 경우로만 알아본다.
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs"
+import { readyCommand } from "../scripts/core/verification.ts"
 import { launchSkipsPr } from "../scripts/lib/spec/completion.ts"
 import { github } from "../scripts/lib/github/port.ts"
 import { readLaunch } from "../scripts/lib/launch/launched.ts"
@@ -156,7 +157,7 @@ async function blockReason(input: Record<string, unknown>): Promise<string | nul
   const commands = executedCommands(transcript)
   const work = lastIndex(commands, WORK, { unquoted: true })
   if (work < 0 || work < lastIndex(commands, WAITING, { skipFailed: true })) return null
-  return `PR #${pr.number} 이 열려 있고 검사나 리뷰를 기다리는 중이다. 턴을 끝내지 말고 이 턴에서 \`orch queue gate ${pr.number} --wait\` 를 전경으로 실행한다. 종료 코드 3(GATE-PENDING)이면 같은 명령을 다시 실행한다. 통과하면 \`orch worker report --ready ${pr.number}\` 로 준비됨을 보낸다. 코디네이터나 사용자의 답이 필요하면 \`orch worker ask\` 로 묻고 끝낸다.`
+  return `PR #${pr.number} 이 열려 있고 검사나 리뷰를 기다리는 중이다. 턴을 끝내지 말고 이 턴에서 \`orch queue gate ${pr.number} --wait\` 를 전경으로 실행한다. 종료 코드 3(GATE-PENDING)이면 같은 명령을 다시 실행한다. 통과하면 \`${readyCommand(pr.number)}\` 로 준비됨을 보낸다. 코디네이터나 사용자의 답이 필요하면 \`orch worker ask\` 로 묻고 끝낸다.`
 }
 
 // 훅 입력을 읽어 막을 이유가 있으면 Stop 거부 JSON 을 낸다. 늘 0 이다. 테스트는 readInput 으로 입력을 넘겨 이 프로세스에서 부른다

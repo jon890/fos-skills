@@ -1386,7 +1386,7 @@ describe("저장소 판정", () => {
       "RETIRED-TEXT .orch/specs/spec-common.md:2 orch-function",
       "  고칠 것: 이 줄을 지운다. orch 는 PATH 의 실행기로 부른다(orch doctor 의 CLI-* 줄을 본다)",
       "DRAFT-CI-RETIRED .orch/specs/spec-common.md:3",
-      "  고칠 것: 이 줄을 지운다. 보류가 없으면 Ready 로 연다. 준비됨은 orch worker report --ready 로 알린다",
+      "  고칠 것: 이 줄을 지운다. 보류가 없으면 Ready 로 연다. 준비됨은 orch worker report --ready <PR 번호> --verification <needed 또는 not-needed> 로 알린다",
       "RETIRED-TEXT .orch/specs/spec-common.md:5 tmpdir-pr-body",
       "  고칠 것: PR 본문은 `orch paths tmp` 로 만든 고유 임시 폴더에 쓴다. 틀의 handoff-path 와 「끝내기」 3 을 옮긴다",
     ])
@@ -1418,7 +1418,7 @@ describe("저장소 판정", () => {
       "RETIRED-TEXT .orch/specs/spec-common.md:4 ready-via-status",
       "RETIRED-TEXT .orch/specs/spec-common.md:5 ready-via-status",
     ])
-    assert.equal(r.stdout.split("  고칠 것: 준비됨은 status 로 보내지 않는다. orch worker report --ready 로 보낸다").length - 1, 4)
+    assert.equal(r.stdout.split("  고칠 것: 준비됨은 status 로 보내지 않는다. orch worker report --ready <PR 번호> --verification <needed 또는 not-needed> 로 보낸다").length - 1, 4)
   })
 
   test("지금 틀의 공통 지시서 사본에는 은퇴 문구 경고를 내지 않는다", async () => {
