@@ -268,3 +268,10 @@ export function runUnboundNotice(repo: string): string | null {
   const line = `RUN-UNBOUND ${target.run} 다시 묶기: ${runRebindCommand(repo, target.run, shown)}`
   return shown.kind === "unknown" ? `${line}\n${RUN_LOOKUP_NOTICE}` : line
 }
+
+// Run 연결이 없어 실패한 명령이 오류 뒤에 붙이는 복구 안내다. 다른 살아 있는 터미널이 Run 을 맡고 있거나, 맡은 터미널을 확인하지 못했으면 null 이다
+export function runRecoveryHint(repo: string): string | null {
+  const notice = runUnboundNotice(repo)
+  if (!notice || notice.includes(RUN_LOOKUP_NOTICE)) return null
+  return `Run 연결이 끊겼다. 이 세션이 이 저장소의 메인이면 아래를 처리한 뒤 다시 부른다\n${notice}`
+}

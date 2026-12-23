@@ -577,6 +577,39 @@ test("잘못된 인자는 Orca 없이 거절하고 worker 조회 실패는 구�
     f.clean()
   }
 })
+test("Run 연결이 끊겨 실패하면 다시 묶는 명령을 오류에 함께 내고, 다른 터미널이 맡고 있으면 내지 않는다", async () => {
+  const f = fixture()
+  try {
+    mkdirSync(join(f.root, ".orch/state/loop-runs"), { recursive: true })
+    writeFileSync(join(f.root, ".orch/state/loop-runs/run_a.json"), JSON.stringify({ run: "run_a", coordinator_terminal: "term_old", registered_at: new Date().toISOString() }))
+    const rules = (terminals: string[]): FakeRule[] => [
+      { args: ["run-current"], stdout: envelope({ run: null }) },
+      { args: ["run-list"], stdout: envelope({ runs: [{ id: "run_a", coordinator_handle: "term_old" }] }) },
+      { args: ["run-show"], stdout: envelope({ run: { id: "run_a", coordinator_handle: "term_old" } }) },
+      { args: ["terminal", "list"], stdout: envelope({ terminals: terminals.map((handle) => ({ handle, agentIdentity: "claude", connected: true })) }) },
+      { code: 1 },
+    ]
+    const noRun = ["add", "a", "--title", "제목", "--kind", "post", "--preview", f.preview]
+    const command = /RUN-UNBOUND run_a 다시 묶기: orca orchestration run-use --id run_a/
+    f.fake.setRules(rules(["term_c"]))
+    for (const [result, reason] of [
+      [await f.run(noRun), /^지금 Run 을 찾지 못했다/],
+      [await f.add(), /^worker 터미널인지 판정하지 못했다/],
+    ] as const) {
+      assert.equal(result.code, 1)
+      assert.match(result.err, reason)
+      assert.match(result.err, command)
+    }
+    f.fake.setRules(rules(["term_c", "term_old"]))
+    for (const result of [await f.run(noRun), await f.add()]) {
+      assert.equal(result.code, 1)
+      assert.doesNotMatch(result.err, /run-use/)
+    }
+    assert.equal(existsSync(f.file), false)
+  } finally {
+    f.clean()
+  }
+})
 test("다시 올리기, 끝난 기록 보존, keep-open, list 와 cancel", async () => {
   const f = fixture()
   try {

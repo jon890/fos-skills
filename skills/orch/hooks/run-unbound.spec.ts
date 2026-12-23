@@ -9,7 +9,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
 import { vacantCoordinator, type TerminalFact } from "../scripts/core/main-coordinator.ts"
-import { mainDoctorLines } from "../scripts/lib/coordinator/main-guard.ts"
+import { mainDoctorLines, runRecoveryHint } from "../scripts/lib/coordinator/main-guard.ts"
 import { registerRun } from "../scripts/lib/coordinator/loop.ts"
 import { pathOf } from "../scripts/lib/paths.ts"
 import type { RunOptions, RunResult, Runner } from "../scripts/lib/proc.ts"
@@ -127,6 +127,26 @@ function arm(
     useError ? { args: ["run-use"], stdout: failure("consumer_fenced"), code: 1 } : { args: ["run-use"], stdout: envelope({ run: { id: "run_a" } }) },
   ])
 }
+
+test("명령 오류의 복구 안내는 맡은 터미널이 없거나 죽었을 때만 다시 묶는 명령을 낸다", async (t) => {
+  const env = scene(t)
+  const { repo } = env
+  arm(env)
+  assert.equal(await within(() => runRecoveryHint(repo)), null, "등록된 Run 이 없다")
+  await within(() => registerRun(repo, "run_a", null, false, null))
+  const hint = (await within(() => runRecoveryHint(repo))) ?? ""
+  assert.ok(hint.includes(rebound("run_a")), hint)
+  arm(env, { coordinator: "term_dead" })
+  assert.ok((await within(() => runRecoveryHint(repo)))?.includes(rebound("run_a")), "맡은 터미널이 죽었다")
+  arm(env, { coordinator: "term_live", terminals: [liveTerminal("term_now"), liveTerminal("term_live")] })
+  assert.equal(await within(() => runRecoveryHint(repo)), null, "다른 살아 있는 터미널이 맡고 있다")
+  arm(env, { coordinator: "term_now", current: "run_a" })
+  assert.equal(await within(() => runRecoveryHint(repo)), null, "이 터미널이 이미 맡고 있다")
+  arm(env, { lookupError: "runtime_unavailable" })
+  assert.equal(await within(() => runRecoveryHint(repo)), null, "Run 을 조회하지 못했다")
+  arm(env, { coordinator: "term_dead", terminalError: true })
+  assert.equal(await within(() => runRecoveryHint(repo)), null, "터미널 목록을 조회하지 못했다")
+})
 
 test("doctor 는 풀린 등록 Run 을 알리고, 이 터미널이 코디네이터면 알리지 않는다", async (t) => {
   const env = scene(t)
