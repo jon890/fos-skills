@@ -5,7 +5,7 @@ import assert from "node:assert/strict"
 import { existsSync, readFileSync, symlinkSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
-import { PREREQUISITE_STARTS, VERIFICATION_TIMINGS } from "../scripts/check_feature.ts"
+import { LENGTH_LIMITS, PREREQUISITE_STARTS, VERIFICATION_TIMINGS } from "../scripts/check_feature.ts"
 import { DESIGN, FEATURE, Repo, SKILL_DIR, type Result, UNCONFIRMED, VALID, VALID_REQ } from "./fixtures.ts"
 // check_feature.ts 가 통과일 때 표준 출력에 내는 결과 요약 줄
 const PASSED = "check_feature: 통과(종료 코드 0)\n"
@@ -53,6 +53,31 @@ test("스펙 표의 소스 경로, 줄 번호와 코드 개수는 경고만 낸�
   const invalid = check(feature(spec.replace("| REQ2 |", "| REQ1 |")), SPEC)
   assert.equal(invalid.code, 1)
   assert.match(invalid.stdout, /요구사항 ID 중복/)
+})
+
+test("스펙과 설계의 본문이 기준 분량을 넘으면 경고만 내고, 주석과 링크 주소와 넘길 예외는 세지 않는다", () => {
+  const long = (limit: number) => "가".repeat(limit)
+  const over = check(feature(VALID_REQ.replace("## 범위\n", `## 범위\n${long(LENGTH_LIMITS.스펙)}\n`)), SPEC)
+  assert.equal(over.code, 0)
+  assert.match(over.stderr, /경고: 스펙 본문이 [0-9]+자로 기준 2000자를 넘는다/)
+  const ignored = `<!-- ${long(2000)} -->\n[근거](docs/${long(2000)}.md)\n`
+  const within = check(feature(`${VALID_REQ.replace("## 범위\n", `## 범위\n${ignored}`)}\n## 설계로 넘길 것\n- ${long(2000)}\n`), SPEC)
+  assert.equal(within.code, 0)
+  assert.doesNotMatch(within.stderr, /스펙 본문이/)
+  const repo = feature(VALID_REQ)
+  repo.file(DESIGN_PATH, DESIGN.replace("## 책임과 경계\n", `## 책임과 경계\n${long(LENGTH_LIMITS["기술 설계"])}\n`))
+  assert.match(check(repo, SPEC, "--design", DESIGN_PATH).stderr, /경고: 기술 설계 본문이 [0-9]+자로 기준 4000자를 넘는다/)
+})
+
+test("스펙의 넘길 예외는 설계를 함께 검사할 때 남아 있으면 실패하고, 스펙만 볼 때는 통과한다", () => {
+  const repo = feature(`${VALID_REQ}\n## 설계로 넘길 것 (필요할 때만)\n<!-- 안내 -->\n- 동시에 취소하면 먼저 저장된 쪽을 따른다.\n`)
+  repo.file(DESIGN_PATH, DESIGN)
+  assert.equal(check(repo, SPEC).code, 0)
+  const left = check(repo, SPEC, "--design", DESIGN_PATH)
+  assert.equal(left.code, 1)
+  assert.match(left.stdout, /「설계로 넘길 것」 이 남아 있다/)
+  repo.file(SPEC, `${VALID_REQ}\n## 설계로 넘길 것\n<!-- 안내 -->\n`)
+  assert.doesNotMatch(check(repo, SPEC, "--design", DESIGN_PATH).stdout, /설계로 넘길 것/)
 })
 
 test("화면에 보일 줄 수 범위와 개수는 허용하고 파일의 줄 번호는 경고한다", () => {

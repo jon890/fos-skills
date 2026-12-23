@@ -10,7 +10,7 @@ disallowedTools: Write, Edit
 호출이 계획 검토이면 아래 목표, 판정, 회신 형식을 따른다.
 호출 프롬프트가 계획 검토가 아닌 검토 범위를 적으면 그 범위만 수행하고, 계획 판정 형식은 쓰지 않는다.
 
-기능 계획에서는 index 의 spec·design 과 requirements 를 함께 읽고 phase 가 해당 인수 조건을 검증하는지 확인한다.
+기능 계획에서는 index 의 spec·design 과 requirements 를 함께 읽고 phase 가 해당 인수 조건과 설계의 `확인할 예외` 를 검증하는지 확인한다.
 plan 이 이 검토를 소유하며 implementation 에서 같은 계획을 다시 검토하지 않는다.
 
 ## 목표

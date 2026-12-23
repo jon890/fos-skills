@@ -45,6 +45,8 @@
 //   `--plan` 과 함께 쓰면 계획이 가리킨 스펙에도 확인 줄을 요구한다. 확인 전에는 계획을 만들지 않는다.
 // - 옛 `## 미결정` 절은 결정 표로 바꾸라고 알린다.
 // - 요구사항 표와 결정 표에서 코드가 바뀌면 낡는 서술은 stderr 로 경고한다. 종료 코드에는 영향을 주지 않는다.
+// - 스펙이나 설계의 본문이 정한 분량(LENGTH_LIMITS)을 넘으면 stderr 로 경고한다. 주석, 링크 주소, 「설계로 넘길 것」, 스펙 안의 기술 설계 절은 세지 않는다.
+// - 설계나 계획을 함께 검사할 때 스펙에 「설계로 넘길 것」 이 남아 있으면 실패한다. 드문 경우가 검증에서 빠지지 않게 하려는 것이다.
 // - 그 밖의 절(기술 설계 절 제외)의 코드 경로와 `## 지금 동작`, `## 다른 스펙의 결정 변경` 절도 stderr 로 경고한다.
 //   기준은 spec 의 references/feature-docs.md 「스펙에 담지 않는 것」 이다. 다른 문서(.md)로 가는 링크는 경고하지 않는다.
 // 의미 완전성, 실제 실행 결과, 사용자 합의의 내용은 판정하지 않는다.
@@ -400,6 +402,27 @@ function checkSpecBoundary(found: Map<string, string>): string[] {
   return warnings
 }
 
+// 본문 분량의 기준(글자). 이유와 넘겼을 때 할 일은 spec 의 references/feature-docs.md 「분량」 이 소유한다
+export const LENGTH_LIMITS = { 스펙: 2000, "기술 설계": 4000 } as const
+const HANDOFF = /^설계로 넘길 것(?:\s*\(|$)/u
+
+function checkLength(kind: keyof typeof LENGTH_LIMITS, found: Map<string, string>): string[] {
+  let length = 0
+  for (const [name, body] of found) {
+    if (kind === "스펙" && (HANDOFF.test(name) || name === "기술 설계")) continue
+    length += pyStrip(body.replace(/<!--[\s\S]*?-->/g, "").replace(MARKDOWN_LINK, "$1")).length
+  }
+  const limit = LENGTH_LIMITS[kind]
+  if (length <= limit) return []
+  const hint = kind === "스펙" ? "되풀이한 문장을 합치고 드문 경우는 「설계로 넘길 것」 으로 옮긴다" : "코드에 있는 타입, 필드, 함수 설명은 원본을 가리키게 줄인다"
+  return [`경고: ${kind} 본문이 ${length}자로 기준 ${limit}자를 넘는다. ${hint}`]
+}
+
+function checkHandoff(text: string): string[] {
+  const left = [...sections(text)].some(([name, body]) => HANDOFF.test(name) && pyStrip(body.replace(/<!--[\s\S]*?-->/g, "")) !== "")
+  return left ? ["스펙에 「설계로 넘길 것」 이 남아 있다. 줄마다 설계의 검증 전략(확인할 예외)이나 결정으로 옮기고 이 절을 지운다"] : []
+}
+
 function checkDomainChanges(rawBody: string, draft = false): string[] {
   const body = pyStrip(rawBody.replace(pyre(/<!--[\s\S]*?-->/g), ""))
   if (!body || body.startsWith("도메인 규칙 변경 없음:")) return []
@@ -420,7 +443,7 @@ function checkDomainChanges(rawBody: string, draft = false): string[] {
 
 export function checkSpec(text: string, draft = false, warnings?: string[], proxyDecisions?: string[], scope?: LineScope): [Set<string>, string[]] {
   const found = sections(text)
-  if (warnings) warnings.push(...checkStaleSpecDetails(found), ...checkSpecBoundary(found))
+  if (warnings) warnings.push(...checkLength("스펙", found), ...checkStaleSpecDetails(found), ...checkSpecBoundary(found))
   const problems: string[] = []
   const ids: string[] = []
   if (found.has("미결정") && !found.has("결정")) problems.push("옛 「미결정」 절을 「결정」 표로 바꾼다(spec 의 references/interview.md)")
@@ -802,8 +825,10 @@ export function run(argv: string[], cwd: string): Run {
     base ??= publishedBase(spec)
     let ids: Set<string>
     ;[ids, problems] = checkSpec(spec.text, draft && planArg === undefined && designArg === undefined, warnings, specProxyDecisions, scopeFor(spec))
+    if (designArg !== undefined || planArg !== undefined) problems.push(...checkHandoff(spec.text))
     if (designArg !== undefined) {
       const design = readDoc(cwd, designArg)
+      if (design.key !== spec.key) warnings.push(...checkLength("기술 설계", sections(design.text)))
       problems.push(...checkDesign(design.text, ids, design.key === spec.key, designProxyDecisions, scopeFor(design)))
     }
     if (planArg !== undefined) {
