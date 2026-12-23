@@ -3,7 +3,7 @@
 // 모델별 토큰은 turn_context 의 model 을 따라 누적값의 늘어난 몫을 나눈다. 하위 에이전트 rollout(session_meta.source 가 객체)의 모델은
 // models 에 넣지 않는다.
 // 홈은 CODEX_HOME, ~/.codex, Orca Codex 계정의 home 이다. 이 홈들의 sessions 가 같은 실제 폴더를 가리킬 수 있어
-// rollout 은 실제 경로로 한 번만 센다(smart-routing 스펙 DECISION39. 고치기 전에는 홈 수만큼 같은 파일을 더했다).
+// rollout 은 실제 경로로 한 번만 센다(model-measurement 스펙 DECISION6. 고치기 전에는 홈 수만큼 같은 파일을 더했다).
 import { readdirSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"

@@ -1,7 +1,7 @@
-// 작업 하나의 토큰을 단가표로 API 정가 비용으로 바꾼다. 계약은 docs/features/routing/smart-routing/design.md 의 「단가표」 다.
+// 작업 하나의 토큰을 단가표로 API 정가 비용으로 바꾼다. 계약은 docs/features/routing/model-measurement/design.md 의 「단가표」 다.
 //     토큰이 null 인 항목(제공자가 주지 않음)과 단가가 `-`(null) 인 항목은 더하지 않는다.
 //     토큰이 있는데 단가가 비었거나(undefined) 표에 모델이 없으면 "단가 없음" 이다. 토큰 기록 자체가 없으면 "토큰 기록 없음" 이다.
-// 옛 Codex 기록 보정(recordTokens): 스펙 DECISION39. 기록에 tokens_reader 가 없고 tokens_source 가 session 이며 dispatch 가 모두 Codex 면
+// 옛 Codex 기록 보정(recordTokens): 스펙 DECISION6. 기록에 tokens_reader 가 없고 tokens_source 가 session 이며 dispatch 가 모두 Codex 면
 //     홈 중복 수(factor)로 나눈다. Claude 와 Codex 가 섞인 옛 기록은 Codex 몫만 나눌 수 없어 "토큰 기록 없음" 으로 본다.
 //     orca-usage 에서 읽은 기록은 Codex 홈을 돌지 않아 나누지 않는다.
 import { canonicalModel, usedModel } from "./model-names.ts"
@@ -85,7 +85,7 @@ export function recordTokens(record: RecordLike, factor: number | null): Tokens 
   return { input: div(tokens.input), output: div(tokens.output), cache_read: div(tokens.cache_read), cache_write: div(tokens.cache_write) }
 }
 
-// 작업 하나의 비용(smart-routing 스펙 DECISION36). dispatch 마다 토큰이 있으면 그 dispatch 의 모델 단가로 나눠 더한다.
+// 작업 하나의 비용(model-measurement 스펙 DECISION5). dispatch 마다 토큰이 있으면 그 dispatch 의 모델 단가로 나눠 더한다.
 // 다시 띄우거나 이어 받아 모델이 바뀐 PR 을 PR 을 연 모델 단가로만 계산하지 않으려는 것이다. 한 dispatch 라도 단가가 없으면 "단가 없음" 이다.
 // dispatch 별 토큰이 없는 옛 기록은 보정한 PR 토큰(recordTokens)을 PR 을 연 모델 단가로 계산한다
 export function recordCost(record: RecordLike, factor: number | null, prices: Prices): Cost {

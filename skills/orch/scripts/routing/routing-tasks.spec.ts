@@ -1,4 +1,4 @@
-// orch routing tasks: PR 마다 토큰과 API 환산 비용(smart-routing 스펙 REQ5).
+// orch routing tasks: PR 마다 토큰과 API 환산 비용(model-measurement 스펙 REQ3).
 // 프로세스를 띄우지 않는다. routing-tasks.ts 의 main 을 in-process.ts 의 inProcess 로 부른다. git 은 거절되어 임시 폴더가 저장소 밖으로 읽힌다.
 // 진입점(bin/orch.ts)이 `orch routing tasks` 를 이 스크립트로 푸는지 함수로 본다.
 import assert from "node:assert/strict"

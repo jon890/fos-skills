@@ -48,7 +48,7 @@
 | | `orch worker nudge`, `orch worker screen <터미널>` | `nudge-worker`, `nudge-worker --state` | `--state` 가 동작으로 |
 | | `orch worker ask` | `worker-ask` | 없음 |
 | | `orch worker adopt [--apply <터미널>]` | `adopt-sessions` | 없음 |
-| | `orch worker resume --dispatch <id>` | `resume-worker` | 없음(새 명령, docs/features/routing/limit-resume) |
+| | `orch worker resume --dispatch <id>` | `resume-worker` | 없음(새 명령, docs/features/routing/usage-limit) |
 | | `orch worker relaunch --dispatch <id> -- <worker 인자>` | (새로) | 사용 한도로 멈춘 worker 를 같은 워크트리와 지시서로 다른 모델에 다시 띄운다. Run 은 지금 코디네이터의 Run 이고 옛 dispatch 의 Run 과 다르면 거부한다 |
 | | `orch worker continue --dispatch <id>` | (새로) | 머지 전에 `worker_done` 을 보낸 worker 를 같은 워크트리에서 이어 맡긴다. Run 은 띄우기 기록의 것을 쓴다 |
 | | `orch worker pause --dispatch <id> --reason <이유>`, `orch worker unpause --dispatch <id>` | (새로) | 살아 있는 worker 를 일시 중지하고 푼다. 멈춘 동안 루프가 재촉하지 않는다 |

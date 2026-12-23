@@ -4,7 +4,7 @@
 - **영역**: `routing`
 - **decision-type**: `architecture`
 - **areas**: `data, operations`
-- **현재 규칙의 원본**: [적응 배정 기술 설계](../features/routing/adaptive-routing/design.md#하루-스냅샷), [모델 표](../../skills/orch/references/agent-selection.md), [하루 한 번 모델 감지](../../skills/orch/scripts/loop/model-watch.ts).
+- **현재 규칙의 원본**: [모델 실측 기술 설계](../features/routing/model-measurement/design.md#하루-스냅샷), [모델 표](../../skills/orch/references/agent-selection.md), [하루 한 번 모델 감지](../../skills/orch/scripts/loop/model-watch.ts).
 - **결정**: 작업 종류별 배정 비율과 기본 후보는 이 머신 폴더의 하루 스냅샷이 가진다. 모델 표는 공개된 시작 후보로 두고, 하루 재계산이 그 표를 고치지 않는다.
 - **맥락**: 순위는 [ADR-047](047-fair-routing-cohort-ranking.md)이 이미 정한다. 그 순위로 실제 배정 비율과 기본 후보를 바꾸려면 결과를 어디에 둘지 정해야 한다. 측정은 이 머신에 등록된 저장소 전체에서 나오고, 모델 표는 git으로 배포되는 공개 문서다. 한 머신의 실측으로 그 문서를 다시 쓰면 다른 체크아웃의 표와 어긋난다.
 - **대안 기각**:

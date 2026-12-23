@@ -88,7 +88,7 @@ test("worker 는 조회 도구 이름 목록을 그대로 확인할 수 있다",
   await refused(["set", "worker.readonly_tools", '["ssh host"]', "--json"], /worker\.readonly_tools/)
 })
 
-test("REQ6: 옛 키 worker.prefer_provider 가 남은 설정도 읽히고 unset 으로 지울 수 있다", async () => {
+test("옛 키 worker.prefer_provider 가 남은 설정도 읽히고 unset 으로 지울 수 있다", async () => {
   put({ worker: { prefer_provider: "codex" } })
   assert.equal(JSON.parse((await ok(["get", "worker.prefer_provider"])).stdout), "codex")
   await ok(["unset", "worker.prefer_provider"])

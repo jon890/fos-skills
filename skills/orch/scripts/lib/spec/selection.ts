@@ -48,7 +48,7 @@ function readModelPolicies(): Map<string, ModelPolicy> {
   return modelPolicies(readSelectionTable())
 }
 
-// Grok 을 고른 지시서의 결제와 잠금 낱말(스펙 DECISION17). 코드 블록 밖 본문에서 첫 낱말의 파일 줄 번호와 낱말이다. Grok 이 아니거나 없으면 null 이다.
+// Grok 을 고른 지시서의 결제와 잠금 낱말(설계 DECISION2). 코드 블록 밖 본문에서 첫 낱말의 파일 줄 번호와 낱말이다. Grok 이 아니거나 없으면 null 이다.
 // 한국어는 조사나 합성어가 붙어도 찾는다. `락` 은 허락, 연락, 맥락, 누락 같은 다른 낱말의 끝 글자일 때 뺀다.
 // 영어는 대소문자를 무시하고 낱말 경계에서 찾는다. `.` 나 `-` 바로 뒤는 파일 이름(yarn.lock, package-lock.json, pnpm-lock.yaml)으로 보고 뺀다
 const RISKY = /(결제|환불|정산|잠금|(?<![허연탈하쾌맥누수단폭급추일낙])락|교착|트랜잭션)|(?<![A-Za-z0-9_.-])(payments?|refunds?|locks?|mutex(?:es)?|deadlocks?|transactions?)(?![A-Za-z0-9_])/i
@@ -57,7 +57,7 @@ export function riskyGrokChoice(text: string): { no: number; word: string } | nu
   return selection?.agent === "grok" ? riskyWord(text) : null
 }
 
-// 지시서 본문의 첫 결제나 잠금 낱말. 한도 대체로 Grok 이 정해졌을 때 launch 도 같은 탐지를 쓴다(worker-model-choice 스펙 REQ9)
+// 지시서 본문의 첫 결제나 잠금 낱말. 한도 대체로 Grok 이 정해졌을 때 launch 도 같은 탐지를 쓴다(usage-limit 스펙 DECISION11)
 export function riskyWord(text: string): { no: number; word: string } | null {
   const spec = readSpecFrontmatter(text)
   const body = spec.format === "frontmatter" ? spec.body : text

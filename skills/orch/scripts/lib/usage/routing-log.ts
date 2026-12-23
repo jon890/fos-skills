@@ -8,9 +8,9 @@
 //     출처마다 척도가 달라 first_reviews 에 출처와 시각을 함께 남긴다. first_review 와 리뷰 뒤 커밋은 가장 이른 출처의 것이다.
 // 리뷰 회차: 같은 출처들의 리뷰를 모두 세어 review_rounds 와 reviews([{source, at, commit}])에 남긴다. 표 출처는 표나 크기 꼴이 든 리뷰와 댓글,
 //     배지 출처는 그 계정의 PR 리뷰와 「문제 없음」 댓글이 한 회차다. 같은 커밋에 두 번 받아도 둘이다. 출처 설정이 없거나 조회에 실패하면 null 이다.
-// 처리 로그(smart-routing PR 2): events 에 준비 시각(ready_at), 질문과 첫 답 시각(questions), CI 실행 시각과 판정(ci)을 남긴다.
+// 처리 로그: events 에 준비 시각(ready_at), 질문과 첫 답 시각(questions), CI 실행 시각과 판정(ci)을 남긴다.
 //     minutes_waiting_user_to_end 는 첫 dispatch 부터 머지나 닫힘까지 질문이 답을 기다린 시간이다. 겹친 구간은 한 번 세고, 답 없는 질문이 있으면 null 이다.
-// 이유와 1등(smart-routing PR 3): 띄우기 이력의 reason(지시서의 worker.reason)과 recommended(띄울 때 한도가 남은 1등 {agent, model, effort})를
+// 이유와 1등: 띄우기 이력의 reason(지시서의 worker.reason)과 recommended(띄울 때 한도가 남은 1등 {agent, model, effort})를
 //     dispatches[].reason, dispatches[].recommended 로 옮긴다. 이력에 없으면(옛 이력, 줄 형식 지시서, 1등 없음) null 이다.
 // 일의 크기: 리뷰 봇과 무관하게 PR 의 바뀐 줄(additions+deletions), 파일 수, 건드린 최상위 모듈 수와 그 셋으로 정한 구간을 size 에 남긴다.
 //     구간 경계(sizeBucket)는 2026-11-20~27 12개 저장소 PR 261건의 세 분위수에서 정한 고정값이다.
@@ -89,7 +89,7 @@ export type RoutingRecord = {
     alternation?: boolean
     spec_todos?: number | null
     spec_files?: number | null
-    // 아래는 smart-routing PR 1 이 더한 칸이라 옛 기록에 없다. tokens 는 세션 판독일 때만 있고 아니면 null 이다
+    // 아래는 옛 기록에 없다. tokens 는 세션 판독일 때만 있고 아니면 null 이다
     tokens?: Tokens | null
     tokens_source?: TokensSource | null
     // 세션 기록에서 읽은 본 세션의 실제 모델과, 하위 에이전트까지 모델별로 나눈 토큰. 옛 기록과 세션을 못 읽은 실행에 없다
@@ -99,7 +99,7 @@ export type RoutingRecord = {
     account?: string | null
     accounts?: Array<{ at: string; account: string }>
     segments?: Segment[] | null
-    // smart-routing PR 3 이 더한 칸. 옛 기록에 없다
+    // 옛 기록에 없다
     reason?: string | null
     recommended?: { agent: string | null; model: string | null; effort: string | null } | null
   }>
@@ -119,7 +119,7 @@ export type RoutingRecord = {
   size?: PrSize | null
   returned?: number | null
   stopped?: number | null
-  // 리뷰 회차(smart-routing REQ3). 옛 기록에 없다. 리뷰 조회에 실패하면 null 이다
+  // 리뷰 회차. 옛 기록에 없다. 리뷰 조회에 실패하면 null 이다
   review_rounds?: number | null
   reviews?: ReviewRound[] | null
   fix_commits_after_review: number | null
@@ -134,7 +134,7 @@ export type RoutingRecord = {
   tokens_source?: TokensSource
   // 판독 버전(lib/usage/session-tokens.ts 의 TOKENS_READER). 없는 옛 기록의 Codex 토큰은 읽을 때 보정한다(core/task-cost.ts)
   tokens_reader?: number
-  // 처리 로그 시각과 머지까지 사용자 대기(smart-routing PR 2). 옛 기록에 없다. 읽지 못한 묶음은 null 이다
+  // 처리 로그 시각과 머지까지 사용자 대기. 옛 기록에 없다. 읽지 못한 묶음은 null 이다
   events?: RoutingEvents | null
   minutes_waiting_user_to_end?: number | null
 }
@@ -830,7 +830,7 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
   })
 }
 
-// 진행 중인 작업의 처리 로그(smart-routing 설계 「실측 기록 칸」). 기록과 같은 꼴로 dispatch 들의 메일함에서 질문과 준비 시각을 읽는다.
+// 진행 중인 작업의 처리 로그. 기록과 같은 꼴로 dispatch 들의 메일함에서 질문과 준비 시각을 읽는다.
 // PR 번호를 아직 모를 수 있어 어느 PR 의 준비든 받는다. 메일함을 읽지 못하면 null 이다
 export function liveEvents(rows: LaunchHistory[], now = Date.now()): RoutingEvents | null {
   if (!rows.length) return null

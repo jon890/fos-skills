@@ -1,6 +1,6 @@
 // 사용 한도로 멈췄거나 재부팅으로 끊긴 worker 를 같은 워크트리에서 claude --resume / codex resume 으로 다시 띄워 같은 Task 에 잇는다.
 // 사용법: resume-worker.ts --dispatch ID [--run ID] [--repo DIR] [--timeout-ms N]   (진입점: orch worker resume --dispatch <id>)
-// 계약은 docs/features/routing/limit-resume/spec.md 와 design.md 다. 세션 찾기와 실행 줄은 lib/launch/resume.ts, 새 터미널 쪽은 resume-exec.ts 가 맡는다.
+// 계약은 docs/features/routing/usage-limit/spec.md 와 design.md 다. 세션 찾기와 실행 줄은 lib/launch/resume.ts, 새 터미널 쪽은 resume-exec.ts 가 맡는다.
 //
 // 차례:
 //     1. 잠금을 잡고 대상을 판정한다. limited 면 옛 화면 끝 20줄을 RESUME-SCREEN 으로 남긴다
@@ -490,7 +490,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     branch = [...worktreePaths(repo)].find(([, path]) => real(path) === target.worktree)?.[0] ?? null
     const spec = readLaunch(repo, dispatchId)?.spec ?? null
     if (!spec) emit("RESUME-WARN spec 기록 없음")
-    // 새 터미널은 지금 Orca 가 고른 계정으로 돈다. 앞 기록과 다르면 바뀐 때를 남긴다(smart-routing 설계 「계정 기록」)
+    // 새 터미널은 지금 Orca 가 고른 계정으로 돈다. 앞 기록과 다르면 바뀐 때를 남긴다(model-measurement 설계 「계정 기록」)
     const before = readLaunch(repo, dispatchId)?.account ?? null
     let account = before
     try {

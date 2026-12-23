@@ -1,4 +1,4 @@
-// 토큰 절약 진단 네 패턴(smart-routing 스펙 REQ14, DECISION19, DECISION34).
+// 토큰 절약 진단 네 패턴(model-measurement 스펙 REQ9, DECISION19).
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { diagnose, type DiagTask } from "./token-diagnosis.ts"

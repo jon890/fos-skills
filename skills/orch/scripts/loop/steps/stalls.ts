@@ -62,7 +62,7 @@ import type { Lookup, Stall, StallState, Waiting } from "./shared.ts"
 
 const ORCH_BIN = fileURLToPath(new URL("../../../bin/orch.ts", import.meta.url))
 
-// 한도로 멈춘 dispatch 하나를 state/limit-stops.jsonl 에 남긴다(smart-routing 설계 「새 상태 파일」). 토큰 절약 진단의 「한도 멈춤 뒤 이어 받음」 이 읽는다.
+// 한도로 멈춘 dispatch 하나를 state/limit-stops.jsonl 에 남긴다(형식은 docs/data-schema.md). 토큰 절약 진단의 「한도 멈춤 뒤 이어 받음」 이 읽는다.
 // 쓰기 실패는 LIMIT-STOPS-FAIL 한 줄만 남기고 알림을 막지 않는다
 export function recordLimitStop(repo: string, dispatch: string, provider: string | null, now = Date.now()): void {
   try {

@@ -1,5 +1,5 @@
 // 모델 이름 맞추기와 계열, 세대 비교. 띄우기, 집계, 비용 계산이 같은 규칙을 쓴다.
-// 계약은 docs/features/routing/model-auto-routing/spec.md(REQ1~REQ5)와 docs/features/routing/smart-routing/design.md 의 「책임과 경계」 다.
+// 계약은 docs/features/routing/worker-model-choice/design.md 의 「세대」 다.
 //
 // 이름 꼴:
 //     codex   `gpt-<세대>-<계열>`. 세대는 점으로 나눈 숫자다(`gpt-6.2-sol` 은 계열 sol, 세대 6.2). 꼴이 다르면(`codex-auto-review`) 계열이 없다
@@ -76,7 +76,7 @@ export function compareGeneration(a: number[] | null, b: number[] | null): numbe
   return 0
 }
 
-// 같은 제공자의 같은 계열이면 세대가 달라도 같은 행의 모델로 본다(model-auto-routing 스펙 REQ2: 옛 세대가 적힌 지시서를 거절하지 않는다)
+// 같은 제공자의 같은 계열이면 세대가 달라도 같은 행의 모델로 본다(worker-model-choice 스펙 REQ6: 옛 세대가 적힌 지시서를 거절하지 않는다)
 export function sameFamily(a: string | null | undefined, b: string | null | undefined): boolean {
   if (a === b) return true
   const left = parseModel(a)

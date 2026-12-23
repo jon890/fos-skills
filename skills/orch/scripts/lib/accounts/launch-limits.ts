@@ -7,7 +7,7 @@ import { limitClearedAt } from "../worker/limit-cleared.ts"
 import { readAccountList, selectedClaudeAccount, selectedCodexAccount, type ClaudeAccount, type CodexAccount, type Provider } from "./worker-account.ts"
 
 type Accounts = { claude?: ClaudeAccount | null; codex?: CodexAccount }
-// 시스템 기본 계정의 id. null 은 계정을 모르는 것만 뜻한다(smart-routing 설계 「계정 기록」)
+// 시스템 기본 계정의 id. null 은 계정을 모르는 것만 뜻한다(model-measurement 설계 「계정 기록」)
 export const SYSTEM_ACCOUNT = "system-default"
 // 이번 판정에서 읽은 한도. 한도 주기 기록(lib/usage/limit-cycles.ts)이 받는다. launchLimits 는 파일을 쓰지 않는다
 export type LimitReading = { provider: LimitProvider; account: string | null; at: number; windows: LimitEvidence["windows"] }

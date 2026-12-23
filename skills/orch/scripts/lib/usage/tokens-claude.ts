@@ -1,5 +1,5 @@
 // Claude worker 의 토큰 판독. 세션 본문 <홈>/projects/<워크트리 이름>/<세션>.jsonl 과 그 세션의 하위 에이전트
-// <홈>/projects/<워크트리 이름>/<세션>/subagents/agent-*.jsonl 에서 기간 안의 assistant 응답 usage 를 더한다(smart-routing 스펙 DECISION40).
+// <홈>/projects/<워크트리 이름>/<세션>/subagents/agent-*.jsonl 에서 기간 안의 assistant 응답 usage 를 더한다(model-measurement 스펙 DECISION6).
 // 홈은 CLAUDE_CONFIG_DIR, ~/.claude, Orca 프로필의 home 이다. 프로필의 projects 가 ~/.claude/projects 를 가리키는 링크라 같은 파일이
 // 여러 경로로 보인다. 파일은 실제 경로로 한 번만 읽고, 응답은 message.id 로 한 번만 센다(스트리밍으로 같은 id 가 여러 줄 남는다).
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs"

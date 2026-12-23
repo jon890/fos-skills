@@ -1,4 +1,4 @@
-// 로컬 대시보드 탭 JSON(smart-routing 스펙 REQ8~REQ15, REQ21). 가짜 기록을 넣은 임시 저장소 둘과 기록 없는 저장소 하나로 본다.
+// 로컬 대시보드 탭 JSON(model-measurement 스펙 REQ8, REQ9). 가짜 기록을 넣은 임시 저장소 둘과 기록 없는 저장소 하나로 본다.
 import assert from "node:assert/strict"
 import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"

@@ -1,5 +1,5 @@
 // 제공자별 토큰 판독기의 꼴. 등록표(lib/usage/session-tokens.ts)와 판독기 파일(lib/tokens-*.ts)이 함께 쓴다.
-// 계약은 docs/features/routing/smart-routing/design.md 의 「토큰 판독기」 다.
+// 계약은 docs/features/routing/model-measurement/design.md 의 「토큰 판독기」 다.
 import type { ModelTokens, Tokens } from "./task-cost.ts"
 
 export type { ModelTokens, Tokens } from "./task-cost.ts"

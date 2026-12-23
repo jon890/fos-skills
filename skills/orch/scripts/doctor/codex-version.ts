@@ -1,4 +1,4 @@
-// orch doctor 의 「Codex CLI 판정」. 설치된 Codex CLI 가 최신 버전보다 낮으면 CODEX-OUTDATED 와 갱신 명령 한 줄을 낸다(스펙 REQ6).
+// orch doctor 의 「Codex CLI 판정」. 설치된 Codex CLI 가 최신 버전보다 낮으면 CODEX-OUTDATED 와 갱신 명령 한 줄을 낸다(worker-model-choice 스펙 REQ8).
 // Codex CLI 가 낡으면 `codex debug models` 에 새 세대가 나오지 않아, 띄우기의 새 세대 전환(lib/accounts/model-generation.ts)도 일어나지 않는다.
 //
 // 대상: `codex` 명령이 있는 머신만이다. CODEX_BIN, 없으면 PATH 에서 처음 찾은 실행 파일 `codex` 다. 없으면 아무 줄도 내지 않는다.

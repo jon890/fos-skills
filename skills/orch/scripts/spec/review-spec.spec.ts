@@ -170,7 +170,7 @@ test("구현 worker 가 Codex 면 Claude 리뷰이고 가장 늦은 구현 행�
   const [choice] = selectionsOf(readFileSync(file(), "utf8"))
   assert.deepEqual([choice.agent, choice.model, choice.effort], ["claude", "claude-sonnet-5-6", "high"])
 })
-test("REQ6: 리뷰는 지시서나 차례의 제공자 대신 실제 구현 제공자의 반대쪽을 고른다", async () => {
+test("REQ3: 리뷰는 지시서나 차례의 제공자 대신 실제 구현 제공자의 반대쪽을 고른다", async () => {
   const from = { agent: "codex", model: "gpt-6.2-sol", effort: "medium" }
   recordHistory(
     repo,
@@ -192,7 +192,7 @@ test("REQ6: 리뷰는 지시서나 차례의 제공자 대신 실제 구현 제�
   assert.equal(r.code, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /impl=claude\/claude-opus-5-5 review=codex\/gpt-6\.2-sol\/high/)
 })
-test("REQ7: Grok 이 만든 PR 은 같은 등급 이상의 Grok 이 아닌 첫 후보로 리뷰 지시서를 만들고 lint 가 막지 않는다", async () => {
+test("REQ3: Grok 이 만든 PR 은 같은 등급 이상의 Grok 이 아닌 첫 후보로 리뷰 지시서를 만들고 lint 가 막지 않는다", async () => {
   recordHistory(repo, row("d1", "fix/precommit", "grok", "2026-11-10T00:00:00Z", { model: "grok-4.7", effort: "high" }))
   const r = await make("262")
   assert.equal(r.code, 0, r.stdout + r.stderr)
@@ -202,7 +202,7 @@ test("REQ7: Grok 이 만든 PR 은 같은 등급 이상의 Grok 이 아닌 첫 �
   const checked = await lint(file())
   assert.equal(checked.status, 0, checked.stdout + checked.stderr)
 })
-test("REQ7: 리뷰 자동 생성은 표의 후보를 쓰고 어느 제공자가 만들어도 Grok 을 고르지 않는다", async () => {
+test("REQ3: 리뷰 자동 생성은 표의 후보를 쓰고 어느 제공자가 만들어도 Grok 을 고르지 않는다", async () => {
   const table = ["## 모델", "| `review` | 리뷰 | `grok` `grok-4.7` `high` / `codex` `gpt-6.2-sol` `medium` / `claude` `claude-sonnet-5-5` `high` | 기준 |"].join("\n")
   assert.deepEqual(reviewerFor("grok", table) && [reviewerFor("grok", table)!.agent, reviewerFor("grok", table)!.model, reviewerFor("grok", table)!.effort], ["codex", "gpt-6.2-sol", "medium"])
   assert.equal(reviewerFor("claude", table)?.agent, "codex")

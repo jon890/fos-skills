@@ -898,7 +898,7 @@ describe("질문 판정", () => {
     assert.ok(!r.stdout.includes("UNANSWERED"), r.stdout)
   })
 
-  // 판정 함수는 codex-version.spec.ts 가 본다. 여기서는 doctor 출력에 줄이 나오고 종료 코드를 바꾸지 않는지 본다(스펙 REQ6)
+  // 판정 함수는 codex-version.spec.ts 가 본다. 여기서는 doctor 출력에 줄이 나오고 종료 코드를 바꾸지 않는지 본다(worker-model-choice 스펙 REQ8)
   test("낡은 Codex CLI 는 CODEX-OUTDATED 와 갱신 명령 줄을 내고 종료 코드를 바꾸지 않는다", async () => {
     const codex = join(tmp, "codex")
     linkBin(tmp, "codex", "console.log('codex-cli 0.166.0')")
