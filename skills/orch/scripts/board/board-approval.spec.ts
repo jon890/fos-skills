@@ -106,6 +106,20 @@ function fixture() {
   ]
   return { root, preview, env, file, fake, read, write, run, orch, add, approve, register, unbound, clean: () => rmSync(root, { recursive: true, force: true }) }
 }
+test("spec.md 를 --then 없이 spec 카드로 올리면 승인 뒤 할 일을 채우고, 준 값과 다른 미리보기는 그대로 둔다", async () => {
+  const f = fixture()
+  const spec = join(f.root, "docs/features/demo/spec.md")
+  mkdirSync(join(f.root, "docs/features/demo"), { recursive: true })
+  writeFileSync(spec, "# 데모\n")
+  const add = (id: string, preview: string, extra: string[] = []) => f.run(["add", id, "--title", "제목", "--kind", "spec", "--preview", preview, "--run", "R", ...extra])
+  assert.equal((await add("filled", spec)).code, 0)
+  assert.equal((await add("given", spec, ["--then", "직접 적은 일"])).code, 0)
+  assert.equal((await add("html", f.preview)).code, 0)
+  const then = Object.fromEntries(f.read().entries.map((entry) => [entry.id, entry.then]))
+  assert.ok(then.filled?.startsWith(`${spec} 제목 아래에 \`확인: YYYY-MM-DD\``), then.filled ?? "")
+  assert.equal(then.given, "직접 적은 일")
+  assert.equal(then.html, null)
+})
 test("finish.board 가 다른 루트의 보드를 가리키면 승인 카드를 그 루트의 승인 파일에 올리고 거두고 조회한다", async () => {
   const f = fixture()
   const board = realpathSync(mkdtempSync(join(tmpdir(), "approval-board-")))

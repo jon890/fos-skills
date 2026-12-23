@@ -31,6 +31,7 @@ import { checkDecline, DeclineUsageError } from "../lib/board/approval-decline.t
 import { fullAsked } from "../lib/output.ts"
 import { postPreviewHint } from "../lib/board/preview-generators.ts"
 import { APPROVAL_REJECT_NEXT, boardHelp, boardUsage } from "../lib/help/board.ts"
+import { isSpecPath, specThen } from "../lib/spec/spec-card.ts"
 import { withNext } from "../lib/help/next.ts"
 const OPTIONS = {
   ...MAIN_GUARD_OPTIONS,
@@ -175,7 +176,8 @@ async function run(argv: string[]): Promise<number> {
       preview: preview ? { path: preview, sha256: "" } : null,
       item: v.item ?? null,
       step: v.step ? Number(v.step) : null,
-      then: v.then ?? null,
+      // 스펙 확인 카드는 승인 뒤 할 일을 주지 않아도 신호에 다음 할 일이 따라온다
+      then: v.then ?? (v.kind === "spec" && preview && isSpecPath(preview) ? specThen(preview) : null),
       real: v.kind === "real" ? { target: v.target ?? "", change: v.change ?? "", rollback: v.rollback ?? "" } : null,
       command: v.command ?? null,
       links: v.link ?? [],
