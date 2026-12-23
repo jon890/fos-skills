@@ -171,10 +171,11 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
 | 2 | 2 | `ci-pending` | ci | ready | light | `체크가 아직 끝나지 않았다(진행 중 <n>, 나타나지 않은 필수 체크 <이름>)` | `CI pending` |
 | 2 | 2 | `ci-none` | ci | ready | light | `PR 에 CI 체크가 하나도 없다` | `CI pending` |
 | 3 | 17 | `verification-unlinked`, `verification-waiting`, `verification-running`, `verification-failed`, `verification-stopped`, `verification-stale`, `verification-lookup` | verification | merge | light | 검증 상태마다 정한 문구(`core/verification.ts`)나 다시 검증해야 하는 이유. 조회 실패도 이 종류로 낸다 | 같다 |
-| 4 | 18 | `local-work` | local | ready | light | `PR #<n> 의 로컬 워크트리에 PR 에 없는 커밋 <n>개, 커밋하지 않은 파일 <n>개가 있다(상태 <12자리>, <경로>)`. git 을 읽지 못하면 조회 실패 | 같다 |
-| 5 | 없음 | `attempted` | attempted | merge | light, auto 만 | 없음 | `이미 건 HEAD` |
-| 6 | 없음 | `review-config` | review | merge | light, auto 만 | 없음 | `자동 머지는 queue.auto_review 의 trusted_bots 나 review_checks 가 필요하다` |
-| 7 | 3 | `threads` | threads | ready | light | `미해결 리뷰 스레드 <n> 개` | `미해결 스레드 <n>` |
+| 4 | 없음 | `verification-choice` | verification-choice | merge | light, auto 만 | 없음 | `독립 검증이 필요한지 아직 고르지 않았다` |
+| 5 | 18 | `local-work` | local | ready | light | `PR #<n> 의 로컬 워크트리에 PR 에 없는 커밋 <n>개, 커밋하지 않은 파일 <n>개가 있다(상태 <12자리>, <경로>)`. git 을 읽지 못하면 조회 실패 | 같다 |
+| 6 | 없음 | `attempted` | attempted | merge | light, auto 만 | 없음 | `이미 건 HEAD` |
+| 7 | 없음 | `review-config` | review | merge | light, auto 만 | 없음 | `자동 머지는 queue.auto_review 의 trusted_bots 나 review_checks 가 필요하다` |
+| 8 | 3 | `threads` | threads | ready | light | `미해결 리뷰 스레드 <n> 개` | `미해결 스레드 <n>` |
 | 9 | 5 | `review-missing`, `review-wait` | review | ready (Draft 는 merge) | light | `HEAD <앞 8자리> 에 <없는 것>이 없다` 나 봇이 거절한 이유 | 같다 |
 | 10 | 7 | `migration` | migration | ready | light | 지금 문구 그대로 | 루프는 묻지 않는다(DECISION5) |
 | 11 | 4 | `conflict`, `mergeable` | conflict, mergeable | ready | full | 지금 문구 그대로 | 없음 |
@@ -184,7 +185,8 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
 | 16 | 16 | `public-knowledge` | public | ready | light | `공개 지식 검사 위반: <경로> <사유>` 나 `공개 지식 검사 불가: <사유>`. `docs/knowledge/public/` 이 있거나 `knowledge.public_sources` 를 둔 저장소에서만 켜고, 공개 지식 경로를 바꾼 PR 만 최신 기준 브랜치와 합친 트리로 본다([공개 지식 저장소 설계](../../knowledge/knowledge-public-repo/design.md#첫-공개와-머지-검사)) | 같다 |
 
 - `head` 는 표의 조건이 아니다. HEAD 가 붙은 값이 snapshot 에 들어올 때마다 core 가 먼저 보고, 다르면 조건을 더 보지 않는다. 문구는 `검사 중 HEAD 가 바뀌었다 checked=<8자리> now=<8자리>` 이고 `wait` 는 `HEAD 가 바뀌었다` 다.
-- 리뷰 설정이 없으면 9번은 보지 않는다. 8번은 그때만 걸린다.
+- 리뷰 설정이 없으면 `review-missing` 과 `review-wait` 는 보지 않는다. `review-config` 는 그때만 걸린다.
+- `verification-choice` 는 worker 가 준비됨 보고에서 독립 검증이 필요한지 고른 기록(`choice`)이 이 PR 번호로 있으면 걸리지 않는다. 고른 뒤 커밋이 붙어도 다시 보지 않는다([독립 검증 설계](../verify-before-merge/design.md)).
 - `local-work` 는 워크트리 HEAD 가 PR HEAD 의 조상이거나 같고 추적 파일이 깨끗하면 걸리지 않는다. 큐가 base 를 합쳐 PR HEAD 만 앞선 경우와 추적하지 않는 파일만 있는 경우가 여기 든다. 두 HEAD 가 갈라졌으면 막는다. PR 브랜치를 rebase 중인 워크트리는 git 목록에 브랜치 이름이 없어 rebase 기록으로 찾고, rebase 전 브랜치 끝의 커밋도 함께 본다.
 - `local-work` 를 넘기는 것은 코디네이터의 `--allow-local PR번호:상태:이유` 뿐이다. 상태 값은 워크트리 HEAD 와 변경 내용으로 만들어, 그 뒤 커밋이나 수정이 생기면 다시 막힌다. 루프의 물음(`auto`)에는 이 값을 쓰지 않고, 루프와 worker 가 주면 명령이 거절한다. 넘긴 이유는 `LOCAL-WORK-ACK` 줄로 그 PR 의 큐 로그에 남긴다.
 - `review-config` 는 스레드 조회 앞에서 리뷰 설정을 확인한다(DECISION11).
@@ -279,7 +281,7 @@ doctor 는 아래를 찾으면 `DRAFT-CI-RETIRED <자리>` 경고를 낸다. 종
 - **조회 실패**: 통과로 보지 않는다. 값 하나에 `lookup` 이유 하나다. gh 재시도 횟수와 간격(`MERGE_QUEUE_GH_RETRIES`, `MERGE_QUEUE_GH_RETRY_SECONDS`)은 호출부가 `ReadOptions` 로 넘긴 지금 값을 쓴다.
 - **판단 중 HEAD 변경**: 값마다 읽은 HEAD 를 대조하고, 다르면 그 이유 하나만 남긴다. 머지 큐는 다시 시도하고, 머지 전 검사는 실패로 내고, 루프는 다음 틱에 다시 본다.
 - **판단과 머지 사이**: 머지 큐가 머지 직전에 체크(캐시 없이, HEAD 포함)와 마이그레이션을 다시 묻고, `gh pr merge` 바로 앞에서 Draft 인지 다시 확인한 뒤 `--match-head-commit` 으로 머지한다. 확인의 자리와 순서가 지금과 같다.
-- **루프의 gh 비용**: 가벼운 범위에서 gh 를 부르는 값은 스레드, PR 조회 한 번, 영수증뿐이고 앞 조건을 모두 넘은 PR 만 읽는다. 후보 하나에 두세 번으로 지금과 같다. REQ6 으로 PR 조회가 캐시를 쓰지 않게 되지만 이 조회까지 오는 PR 은 CI 가 통과했고 Draft 가 아니고 미해결 스레드가 없는 PR 뿐이다. 리뷰 설정이 없는 저장소에서는 모든 PR 이 8번에 걸리므로 PR7 이 8번을 gh 조회 앞으로 옮겨 틱마다의 헛된 조회를 없앤다(DECISION11).
+- **루프의 gh 비용**: 가벼운 범위에서 gh 를 부르는 값은 스레드, PR 조회 한 번, 영수증뿐이고 앞 조건을 모두 넘은 PR 만 읽는다. 후보 하나에 두세 번으로 지금과 같다. REQ6 으로 PR 조회가 캐시를 쓰지 않게 되지만 이 조회까지 오는 PR 은 CI 가 통과했고 Draft 가 아니고 미해결 스레드가 없는 PR 뿐이다. 리뷰 설정이 없는 저장소에서는 모든 PR 이 `review-config` 에 걸리므로 PR7 이 이 조건을 gh 조회 앞으로 옮겨 틱마다의 헛된 조회를 없앤다(DECISION11).
 - **머지 전 검사와 머지 큐의 gh 비용**: 값을 읽는 호출은 지금 것을 그대로 옮긴다. 조회를 합쳐 호출 수를 줄이는 일은 이번 범위가 아니다.
 - **보드 읽기**: 머지 전 검사와 머지 큐가 새로 보드 파일을 읽는다. 잠금 없이 한 번 읽는다. 보드는 옆 파일에 쓰고 rename 하므로 반쯤 쓰인 파일을 읽지 않는다. 읽지 못하면 `merge` 단계의 `lookup` 이유라 직접 머지가 멈춘다.
 - **배포 순서**: PR6 이 머지되면 체크가 없는 PR 은 준비 안 됨이 된다. CI 가 없는 저장소는 플러그인을 갱신한 뒤 `queue.allow_no_checks` 를 켠다. 이전 버전은 이 키를 설정 오류로 보므로 키를 먼저 넣지 않는다.
