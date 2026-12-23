@@ -603,14 +603,30 @@ test("직접 올린 .md 카드는 종류와 상관없이 HTML 을 연결하고, 
     f.clean()
   }
 })
+test("스크립트, 주석, raw HTML 이 든 .md 는 본문이 잘리거나 사라지지 않게 글자로 담는다", async () => {
+  const f = fixture()
+  try {
+    const plan = join(f.root, ".orch/previews/demo/plan.md")
+    writeFileSync(plan, "# 계획\n\n`<!--` 와 `<script>` 를 설명한다. </script> add <id> <!-- 메모 -->\n")
+    const result = await f.run(["add", "a", "--title", "제목", "--kind", "spec", "--preview", plan, "--run", "R"])
+    assert.equal(result.err, "")
+    const html = readFileSync(f.read().entries[0].preview!.path, "utf8")
+    assert.ok(html.includes("add &lt;id&gt; &lt;!-- 메모 --&gt;"))
+    assert.ok(!html.includes("<!-- 메모"))
+    assert.match(html, /<textarea id="src" hidden>\n# 계획/)
+    assert.match(html, /renderer: \{ html:/)
+  } finally {
+    f.clean()
+  }
+})
 test("HTML 로 만들지 못하는 .md 는 원문을 연결해 카드를 올리고 이유를 stderr 에 낸다", async () => {
   const f = fixture()
   try {
     const plan = join(f.root, ".orch/previews/demo/plan.md")
-    writeFileSync(plan, "# 계획\n\n<script></script>\n")
+    writeFileSync(plan, `# 계획\n\n${"가".repeat(400_000)}\n`)
     const result = await f.run(["add", "a", "--title", "제목", "--kind", "spec", "--preview", plan, "--run", "R"])
     assert.equal(result.code, 0, result.err)
-    assert.equal(result.err, "미리보기를 HTML 로 만들지 못해 원문을 연결했다: 본문에 </script> 가 있다")
+    assert.equal(result.err, "미리보기를 HTML 로 만들지 못해 원문을 연결했다: 본문이 1MB 를 넘는다")
     assert.deepEqual(f.read().entries[0].preview, { path: plan, sha256: previewSha(plan) })
   } finally {
     f.clean()

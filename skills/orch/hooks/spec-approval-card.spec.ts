@@ -197,7 +197,7 @@ describe("메인 세션이 쓴 스펙", () => {
   })
 
   test("HTML 로 만들지 못하는 본문은 카드를 빠뜨리지 않고 원문을 연결한 채 이유를 알린다", async () => {
-    const f = reviewed({ goal: "본문에 </script> 를 적는다." })
+    const f = reviewed({ goal: "가".repeat(400_000) })
     const lines = (await f.stop()).split("\n")
     assert.match(lines[0], /승인 카드를 올렸다$/)
     assert.match(lines[1], /^SPEC-CARD-FAIL .* 원문을 연결했다/)

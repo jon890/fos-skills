@@ -106,10 +106,9 @@ orch board approval add/list/cancel/check → board/board-approval.ts → lib/ap
 
 | 칸 | 뜻 |
 | --- | --- |
-| `preview` | `{ path, sha256 }`. `.md` 를 받으면 `path`, `sha256` 은 그것으로 만든 HTML 이고 `source` `{ path, sha256 }` 에 원문을 둔다. 같은 내용인지는 원문 해시로 가르고, `check` 는 둘 다 다시 잰다. HTML 을 만들지 못하면 원문을 그대로 연결하고 이유를 stderr 에 낸다(`lib/board/approval-preview.ts`) |
+| `preview` | `{ path, sha256 }`. `.md` 를 받으면 `path`, `sha256` 은 그것으로 만든 HTML 이고 `source` `{ path, sha256 }` 에 원문을 둔다. 같은 내용인지는 원문 해시로 가르고, `check` 는 둘 다 다시 잰다. HTML 을 만들지 못하면 원문을 그대로 연결하고 이유를 stderr 에 낸다(`lib/board/approval-preview.ts`). `command` 는 null 이고 경로는 `add` 때 절대경로로 바꿔 둔다 |
 | `seq` | 마지막으로 매긴 버전. `add` 마다 1 늘린다. 기록을 7일 뒤 지워도 줄지 않으므로 같은 id 로 다시 올려도 버전이 겹치지 않는다 |
 | `state` | `open`(열림), `approved`(승인, 아직 안 씀), `used`(사용함), `revise`(고쳐 달라), `declined`(보내지 않음), `cancelled`(취소), `replaced`(바뀜) |
-| `preview` | `command` 는 null. 경로는 `add` 때 절대경로로 바꿔 둔다 |
 | `real` | `real` 종류만 `{ target, change, rollback }` |
 | `command` | `command` 종류만 채운다. 한글로 시작하거나 명령 꼴이 아닌 한글 문장이면 `add` 가 사용법 오류로 거절하고 `--kind step` 을 안내한다. 다른 머신의 명령일 수 있어 PATH 는 보지 않는다 |
 | `links` | 게시 대상 주소 목록. `add --link` 를 여러 번 받는다. https 주소만 받는다. 칸이 없는 옛 기록은 빈 목록으로 읽는다 |
