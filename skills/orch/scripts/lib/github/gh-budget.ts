@@ -354,10 +354,11 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
   }
 }
 
-// 이 머신과 이 저장소의 표시 가운데 걸리는 것
+// 이 머신과 이 저장소의 표시 가운데 걸리는 것. 저장소 표시에 machineAccount 가 있으면 그 값도 같아야 한다(gh auth switch 뒤의 다른 계정을 막지 않는다)
 function sharedMark(root: string, limit: NonNullable<BudgetOptions["limit"]>) {
   const now = Date.now()
-  return activeMark(readMarks(machineGhDir()), limit.machineAccount, limit.host, limit.resource, now) ?? activeMark(readMarks(root), limit.account, limit.host, limit.resource, now)
+  const local = readMarks(root).filter((mark) => mark.machineAccount === undefined || mark.machineAccount === limit.machineAccount)
+  return activeMark(readMarks(machineGhDir()), limit.machineAccount, limit.host, limit.resource, now) ?? activeMark(local, limit.account, limit.host, limit.resource, now)
 }
 
 // 한도 초과로 끝난 호출이면 초기화 시각을 표시에 적고, 결과 첫 줄에 `RATE-LIMITED <시각>` 을 붙여 부른 쪽이 다시 시도할 시각을 알게 한다
@@ -370,6 +371,6 @@ function markRateLimit(root: string, limit: NonNullable<BudgetOptions["limit"]>,
   const mark = { account: limit.account, host: limit.host, resource, until, at: now }
   recordMark(machineGhDir(), { ...mark, account: limit.machineAccount }, now)
   // 저장소 파일만 읽는 옛 버전의 프로세스도 같은 시각까지 쉬게 한다
-  recordMark(root, mark, now)
+  recordMark(root, { ...mark, machineAccount: limit.machineAccount }, now)
   return { ...result, stderr: `${rateLimitedLine(until)}\n${result.stderr}`, rateLimitedUntil: until }
 }

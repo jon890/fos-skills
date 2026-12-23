@@ -601,12 +601,16 @@ test("한 저장소가 받은 한도 초과 표시를 같은 계정의 다른 �
   assert.equal(call("one", {}, "GraphQL: API rate limit already exceeded\n").until, reset)
   assert.deepEqual(call("two", {}), { ran: false, until: reset }, "같은 계정인데 다른 저장소가 다시 불렀다")
   assert.equal(call("two", { machineAccount: "other" }).ran, true, "다른 계정까지 막았다")
+  assert.equal(call("one", { machineAccount: "other" }).ran, true, "한도 초과를 받은 저장소에서 계정을 바꿨는데 막았다")
   assert.equal(call("two", { host: "ghe.example.com" }).ran, true, "다른 호스트까지 막았다")
 
   // 옛 버전은 저장소 파일만 읽고 쓴다. 새 버전은 그 파일에도 적고, 거기에만 있는 표시도 지킨다
   const local = join(top, "one", ".orch/state/gh/rate-limit.json")
   assert.equal(JSON.parse(readFileSync(local, "utf8"))[0].until, reset)
   rmSync(join(top, "machine"), { recursive: true })
+  const old = JSON.parse(readFileSync(local, "utf8"))
+  delete old[0].machineAccount
+  writeFileSync(local, JSON.stringify(old))
   assert.equal(call("one", {}).ran, false, "옛 버전이 적은 저장소 표시를 무시했다")
   assert.equal(call("two", {}).ran, true)
 })

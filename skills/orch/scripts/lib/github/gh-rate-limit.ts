@@ -35,7 +35,8 @@ export function machineGhDir(): string {
   return join(process.env.ORCH_MACHINE_DIR || join(homedir(), ".cache", "orch"), "github")
 }
 
-export type RateLimitMark = { account: string; host: string; resource: string; until: number; at: number }
+// machineAccount 는 저장소 파일에만 있다. 옛 버전이 적은 표시에는 없고, 옛 버전은 이 칸을 보지 않는다
+export type RateLimitMark = { account: string; machineAccount?: string; host: string; resource: string; until: number; at: number }
 
 // 인증 주체 식별자. gh 가 쓰는 인증 환경 변수의 해시 앞 16자다. 모두 비면 기본 로그인(gh auth)의 같은 값이다.
 // 저장소의 표시 파일이 쓴다. 옛 버전과 같은 값이어야 서로의 표시를 알아본다
